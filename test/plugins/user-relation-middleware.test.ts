@@ -170,7 +170,8 @@ describe('plugin-user-relation: middleware', () => {
   it('用户在关系图中有事件 → 注入摘要 system 块', async () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
-    const ev = await service.createEvent({ title: '讨论直播', summary: 'A 提议直播', evidence: SEEN });
+    const prefix = `${'甲'.repeat(59)}𠀀`;
+    const ev = await service.createEvent({ title: '讨论直播', summary: `${prefix}尾`, evidence: SEEN });
     await service.addPersonEventEdge({
       fromPersonId: 'onebot:u1',
       toEventId: ev.id,
@@ -185,7 +186,50 @@ describe('plugin-user-relation: middleware', () => {
     expect(injected).toBeDefined();
     const content = typeof injected?.content === 'string' ? injected.content : '';
     expect(content).toContain('讨论直播');
+    expect(content).toContain(`initiator / positive：${prefix}…`);
+  });
+
+  it('同一事件选本人最近强化的角色，列出其他参与者且按权重排序', async () => {
+    const { host, service } = await setup();
+    const store = new RelationStore(host.memory.use);
+    const event = await service.createEvent({ title: '讨论', evidence: SEEN });
+    const preceding = await service.createEvent({ title: '筹备', evidence: SEEN });
+    await service.addEventEventEdge({
+      fromEventId: preceding.id,
+      toEventId: event.id,
+      relationType: 'related',
+      evidence: SEEN,
+    });
+    for (const id of ['u1', 'u2', 'u3']) await service.observePerson('onebot', id);
+    const edge = await service.addPersonEventEdge({
+      fromPersonId: 'onebot:u1',
+      toEventId: event.id,
+      role: 'reporter',
+      evidence: SEEN,
+    });
+    await store.upsertEdge({ ...edge, id: 'second', role: 'initiator', lastReinforcedAt: edge.lastReinforcedAt + 1 });
+    for (const [id, weight] of [
+      ['u2', 0.2],
+      ['u3', 0.9],
+    ] as const) {
+      await service.addPersonEventEdge({
+        fromPersonId: `onebot:${id}`,
+        toEventId: event.id,
+        role: 'participant',
+        weight,
+        evidence: SEEN,
+      });
+    }
+    const messages = await runMiddleware(host, service, { inputs: [said('u1', 'direct')], maxDepth: 2 });
+    const content = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/user-relation'))?.content;
     expect(content).toContain('initiator');
+    expect(content).not.toContain('reporter');
+    expect(
+      String(content)
+        .split('\n')
+        .find(line => line.includes('参与者:'))
+        ?.trim(),
+    ).toBe('└ 参与者: u3(participant), u2(participant)');
   });
 
   it('一轮两条点名的输入：两位的子图合在一块里，各人的小节标题注明是谁', async () => {

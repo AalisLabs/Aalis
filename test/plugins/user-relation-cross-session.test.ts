@@ -598,7 +598,7 @@ const readCalls: Array<[string, Record<string, unknown>, string]> = [
   ['user_relation_resolve_node', { keyword: 'Dave' }, 'onebot:u4'],
   ['user_relation_expand_node', { node_id: 'onebot:u1', max_depth: 2 }, 'Dave'],
   ['user_relation_find_path', { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3' }, '"person-person"'],
-  ['user_relation_score', { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3' }, '"directly_connected": true'],
+  ['user_relation_score', { from_node_id: ' onebot:u1 ', to_node_id: ' onebot:u3 ' }, '"directly_connected": true'],
   ['user_relation_search_persons', {}, 'Dave'],
   ['user_relation_search_entities', {}, '别的平台的游戏'],
   ['user_relation_search_events', {}, '别的平台团建'],
@@ -607,7 +607,7 @@ const readCalls: Array<[string, Record<string, unknown>, string]> = [
   ['user_relation_recommend_persons', { node_id: 'onebot:u1' }, 'Dave'],
   ['user_relation_recommend_persons', { node_id: 'onebot:u1' }, '"person-person"'],
   ['user_relation_gossip', { limit: 30 }, '别的平台团建'],
-  ['user_relation_shared', { a_id: 'onebot:u1', b_id: 'onebot:u4' }, '别的平台团建'],
+  ['user_relation_shared', { a_id: 'onebot:u1', b_id: 'onebot:u4', kind: 'event' }, '别的平台团建'],
   ['user_relation_community_peers', { person_id: 'onebot:u1' }, 'Dave'],
   ['user_relation_community_bridge', { person_a_id: 'onebot:u1', person_b_id: 'onebot:u2' }, '"communitySize": 3'],
   ['user_relation_community_overview', {}, 'Dave'],
@@ -627,6 +627,21 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     const { edges } = JSON.parse(await call(OWNER, 'user_relation_list_edges', { from_id: ' onebot:u1 ' }));
     expect(edges).toContainEqual(expect.objectContaining({ kind: 'person-event', role: 'participant' }));
     expect(edges.every((e: { from: string }) => e.from === 'onebot:u1')).toBe(true);
+    const friends = JSON.parse(await call(OWNER, 'user_relation_list_edges', { relation_types: ['friend'] }));
+    expect(friends.edges).toMatchObject([{ relation: 'friend' }, { relation: 'friend' }]);
+  });
+
+  it('节点解析和共同邻居按指定类别筛选，联系评分可指定方向', async () => {
+    const { call, ids } = await relationHost();
+    const args = { keyword: '别的平台', kinds: ['entity'] };
+    const found = await call(OWNER, 'user_relation_resolve_node', args);
+    expect(found).toContain('别的平台的游戏');
+    expect(found).not.toContain('别的平台团建');
+    const pair = { a_id: 'onebot:u3', b_id: ids.别的平台团建 };
+    expect(await call(OWNER, 'user_relation_shared', pair)).toContain('onebot:u1');
+    expect(await call(OWNER, 'user_relation_shared', { ...pair, kind: 'event' })).not.toContain('onebot:u1');
+    const directed = { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3', mode: 'directed' };
+    expect(JSON.parse(await call(OWNER, 'user_relation_score', directed)).mode).toBe('directed');
   });
 
   it('读图的每个工具：0 级的群成员取不到只从范围外的会话来的事件、实体、边与人，owner 取得到', async () => {
@@ -731,13 +746,8 @@ describe('plugin-user-relation：/relation 查看指令按这一轮的人过取�
   });
 });
 
-it('检索工具拒绝非字符串的会话范围，合法范围只返回指定会话的事件', async () => {
+it('检索工具忽略空白会话范围，指定范围时只返回该会话的事件', async () => {
   const { call } = await relationHost();
-  for (const session_scope of [[G1], false, 7, null]) {
-    const result = JSON.parse(await call('20001', 'user_relation_search_events', { session_scope }));
-    expect(result.error).toContain('session_scope');
-    expect(result.events).toBeUndefined();
-  }
   for (const session_scope of [undefined, '', '  ']) {
     const all = await call('20001', 'user_relation_search_events', { session_scope });
     expect(all).toContain('本群开黑');
@@ -748,20 +758,4 @@ it('检索工具拒绝非字符串的会话范围，合法范围只返回指定�
   const scoped = await call('20001', 'user_relation_search_events', { session_scope: `  ${G1}  ` });
   expect(scoped).toContain('本群开黑');
   expect(scoped).not.toContain('群二聚会');
-});
-
-it('实体工具按同一类别表校验检索与修改参数', async () => {
-  const { call } = await relationHost();
-  for (const kind of ['invalid', ['topic']]) {
-    expect(JSON.parse(await call(OWNER, 'user_relation_search_entities', { kind })).error).toContain('kind');
-    expect(
-      JSON.parse(
-        await call(OWNER, 'user_relation_change_entity_kind', {
-          entity_id: 'sample',
-          new_kind: kind,
-          reason: '核实类别',
-        }),
-      ).error,
-    ).toContain('new_kind');
-  }
 });

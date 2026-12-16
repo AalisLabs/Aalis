@@ -29,7 +29,7 @@ import type {
   PersonPersonEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { takenGraph } from './utils.js';
+import { takenGraph, truncate } from './utils.js';
 
 interface MiddlewareConfig {
   /** BFS 最大深度（0=仅起点，1=直接邻居，2=同事件其他参与者 / 朋友的朋友） */
@@ -101,8 +101,7 @@ async function buildBlock(
   ];
   if (personIds.length === 0) return null;
 
-  // 全图只加载一次，交给下面几处消费者（各人的子图遍历 + 全局热点）。`loadAll()` 是 O(全图)
-  // （实测 3090 条 / 41 MB / ≈540 ms），读两遍是本插件最大的一笔固定开销。
+  // 一次读图，所有发言者的子图、社群和热点共用同一份可见快照。
   const { graph, seenAt } = takenGraph(await service.loadAll(), takes);
   const sections: string[][] = [];
   for (const personId of personIds) {
@@ -166,15 +165,24 @@ async function personSection(
   const personById = new Map(subgraph.persons.map(p => [p.id, p]));
   const entityById = new Map(subgraph.entities.map(e => [e.id, e]));
   const eventById = new Map(subgraph.events.map(e => [e.id, e]));
-  const personEventEdges = subgraph.edges.filter((e): e is PersonEventEdge => e.kind === 'person-event');
   const personPersonEdges = subgraph.edges.filter((e): e is PersonPersonEdge => e.kind === 'person-person');
   const personEntityEdges = subgraph.edges.filter((e): e is PersonEntityEdge => e.kind === 'person-entity');
   const eventEventEdges = subgraph.edges.filter((e): e is EventEventEdge => e.kind === 'event-event');
 
-  // 自己参与的事件（用于"近期事件"小节）
-  const selfEventEdges = personEventEdges.filter(e => e.fromPersonId === personId);
-  const selfEventIds = new Set(selfEventEdges.map(e => e.toEventId));
-  const selfEvents = subgraph.events.filter(e => selfEventIds.has(e.id));
+  const roleByEventId = new Map<string, PersonEventEdge>();
+  const othersByEventId = new Map<string, PersonEventEdge[]>();
+  for (const e of subgraph.edges) {
+    if (e.kind !== 'person-event') continue;
+    if (e.fromPersonId === personId) {
+      const prev = roleByEventId.get(e.toEventId);
+      if (!prev || e.lastReinforcedAt > prev.lastReinforcedAt) roleByEventId.set(e.toEventId, e);
+    } else {
+      const others = othersByEventId.get(e.toEventId);
+      if (others) others.push(e);
+      else othersByEventId.set(e.toEventId, [e]);
+    }
+  }
+  const selfEvents = subgraph.events.filter(e => roleByEventId.has(e.id));
 
   // 自己的人-人边
   const selfPpEdges = personPersonEdges.filter(e => e.fromPersonId === personId || e.toPersonId === personId);
@@ -195,18 +203,13 @@ async function personSection(
 
   // ---- 近期事件（含其他参与者） ----
   if (selfEvents.length > 0) {
-    const roleByEventId = new Map<string, PersonEventEdge>();
-    for (const e of selfEventEdges) {
-      const prev = roleByEventId.get(e.toEventId);
-      if (!prev || e.lastReinforcedAt > prev.lastReinforcedAt) roleByEventId.set(e.toEventId, e);
-    }
     const sortedEvents = [...selfEvents].sort((a, b) => b.lastMentionedAt - a.lastMentionedAt).slice(0, cfg.maxEvents);
 
     lines.push(heading('近期参与的事件'));
     for (const ev of sortedEvents) {
-      const r = roleByEventId.get(ev.id);
-      const role = r?.role ?? 'participant';
-      const sentiment = r?.sentiment ? ` / ${r.sentiment}` : '';
+      const r = roleByEventId.get(ev.id)!;
+      const role = r.role;
+      const sentiment = r.sentiment ? ` / ${r.sentiment}` : '';
       const category = ev.category ? ` [${ev.category}]` : '';
       const summary = ev.summary ? `：${truncate(ev.summary, 60)}` : '';
       const tier = quickTier(ev.lastPageRank, ev.lastPageRankAt, ev.weight, ev.lastReinforcedAt);
@@ -214,9 +217,7 @@ async function personSection(
       const aliasTag = ev.aliases && ev.aliases.length > 0 ? `（别名: ${ev.aliases.slice(0, 2).join('/')}）` : '';
       lines.push(`- ${ev.title}${aliasTag}${category}${tierTag} — ${role}${sentiment}${summary}`);
       // 其他参与者
-      const others = personEventEdges
-        .filter(e => e.toEventId === ev.id && e.fromPersonId !== personId)
-        .sort((a, b) => b.weight - a.weight);
+      const others = [...(othersByEventId.get(ev.id) ?? [])].sort((a, b) => b.weight - a.weight);
       if (others.length > 0) {
         const visible = others.slice(0, cfg.maxParticipantsPerEvent);
         const overflow = others.length - visible.length;
@@ -284,13 +285,12 @@ async function personSection(
       selfPpEdges.map(e => (e.fromPersonId === personId ? e.toPersonId : e.fromPersonId)),
     );
     for (const ev of selfEvents) {
-      const others = personEventEdges.filter(e => e.toEventId === ev.id && e.fromPersonId !== personId);
-      for (const e of others) {
+      for (const e of othersByEventId.get(ev.id) ?? []) {
         if (directRelated.has(e.fromPersonId)) continue; // 直接关系已覆盖，不重复列
         const c = cooccurrence.get(e.fromPersonId) ?? { count: 0, lastTs: 0, eventTitles: [] };
         c.count++;
         c.lastTs = Math.max(c.lastTs, e.lastReinforcedAt);
-        const title = eventById.get(ev.id)?.title;
+        const title = ev.title;
         if (title && !c.eventTitles.includes(title)) c.eventTitles.push(title);
         cooccurrence.set(e.fromPersonId, c);
       }
@@ -373,8 +373,4 @@ function shortSentiment(s: string): string {
   if (s === 'negative') return '-';
   if (s === 'neutral') return '~';
   return s;
-}
-
-function truncate(s: string, n: number): string {
-  return s.length > n ? `${s.slice(0, n)}…` : s;
 }

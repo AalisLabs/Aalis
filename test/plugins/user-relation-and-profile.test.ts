@@ -461,15 +461,18 @@ it('跨类型端点按类别区分，角色相同的两端分别计入度数', (
   expect(getEdgeOtherEnd(e, 'a')).toEqual({ otherId: 'b', otherKind: 'event', isIncoming: true });
   expect(getEdgeOtherEnd(e, 'b')).toEqual({ otherId: 'a', otherKind: 'entity', isIncoming: false });
   expect(getEdgeOtherEnd(e, 'c')).toBeNull();
-  expect(edgeDedupKey(e)).toBe('eent|b|a|related');
+  expect(edgeDedupKey(e)).not.toBe(edgeDedupKey({ ...e, fromEventId: 'a', toEntityId: 'b' }));
   expect(isEdgeSelfLoop({ ...e, toEntityId: 'b' })).toBe(false);
   const loop = { ...e, kind: 'event-event' as const, toEventId: 'b' };
   expect(getEdgeOtherEnd(loop, 'b')?.isIncoming).toBe(false);
   expect(isEdgeSelfLoop(loop)).toBe(true);
   expect(computeEdgeStats('event', [e, loop]).get('b')).toEqual({ edgeCount: 3, weightSum: 1.5 });
   expect(computeEdgeStats('entity', [e, loop])).toEqual(new Map([['a', { edgeCount: 1, weightSum: 0.5 }]]));
-  expect(edgeDedupKey({ ...loop, toEventId: 'a', directed: false })).toBe('ee|a|b|related|u');
-  expect(edgeDedupKey({ ...loop, toEventId: 'a' })).toBe('ee|b|a|related|d');
+  const ab = { ...loop, fromEventId: 'a', toEventId: 'b' };
+  const ba = { ...loop, toEventId: 'a' };
+  expect(edgeDedupKey({ ...ab, directed: false })).toBe(edgeDedupKey({ ...ba, directed: false }));
+  expect(edgeDedupKey(ab)).not.toBe(edgeDedupKey(ba));
+  expect(edgeDedupKey(ba)).not.toBe(edgeDedupKey(e));
 });
 
 it('同社群伙伴先按排名降序排列，再取指定人数', async () => {

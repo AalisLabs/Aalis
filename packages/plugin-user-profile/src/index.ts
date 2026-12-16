@@ -181,15 +181,19 @@ interface UserProfile {
   /** 关于该用户的事实列表（最新更新的在末尾） */
   facts: Fact[];
   /** 0~100，基于持续互动累计并随时间衰减的关系强度 */
-  relationScore?: number;
+  relationScore: number;
   /** 已观察到的入站互动次数 */
-  interactionCount?: number;
+  interactionCount: number;
   /** 最近一次互动时间 */
   lastInteractionAt?: number;
   /** 上次结算关系分的时间。触发回复与归档的先后顺序不固定。 */
   scoreAt?: number;
   /** 关系分按配置精度展示，下一次结算带上舍入差额 */
   scoreRemainder?: number;
+}
+
+function emptyProfile(): UserProfile {
+  return { facts: [], relationScore: 0, interactionCount: 0 };
 }
 
 type UserProfileConfig = ConfigOf<typeof configSchema>;
@@ -446,13 +450,8 @@ function registerUserProfile({
     }
   }
 
-  function normalizeTemporality(v: unknown, category?: FactCategory): FactTemporality {
-    if (v === 'permanent' || v === 'temporary') return v;
-    return category === '近期处境' ? 'temporary' : 'permanent';
-  }
-
   function normalizeTextField(v: unknown): string | undefined {
-    return trimmed(v).slice(0, 40) || undefined;
+    return clipText(trimmed(v), 40, '') || undefined;
   }
 
   /** 解析 metadata 中的事实数组；缺正文、id、时效或时间戳的条目跳过 */
@@ -543,8 +542,8 @@ function registerUserProfile({
     if (clearing || generation !== clearGen) throw new Error('档案已清空，取消写入');
     const payload: Record<string, unknown> = {
       facts: profile.facts,
-      relationScore: profile.relationScore ?? 0,
-      interactionCount: profile.interactionCount ?? 0,
+      relationScore: profile.relationScore,
+      interactionCount: profile.interactionCount,
       lastInteractionAt: profile.lastInteractionAt,
       scoreAt: profile.scoreAt,
       scoreRemainder: profile.scoreRemainder,
@@ -673,19 +672,13 @@ function registerUserProfile({
   interface ExtractAddItem {
     text: string;
     category?: FactCategory;
-    /** 没写的在解析时按分类补上 */
-    temporality: FactTemporality;
-    timeHint?: string;
-    sourceQuote: string;
-  }
-  interface ExtractUpdateItem {
-    id: string;
-    text: string;
-    category?: FactCategory;
-    /** 没写的不补：改写已有的事实时照旧用它原来的时效 */
+    /** 新增时按类别补缺省时效，改写时沿用已有事实的时效。 */
     temporality?: FactTemporality;
     timeHint?: string;
     sourceQuote: string;
+  }
+  interface ExtractUpdateItem extends ExtractAddItem {
+    id: string;
   }
   interface ExtractRemoveItem {
     id: string;
@@ -703,59 +696,42 @@ function registerUserProfile({
   }
 
   /** 解析 LLM 输出里的 add / update / remove 三类事实操作。sourceQuote 去除首尾空白，由调用方校验；它不入库（mergeFactList 逐字段构造 Fact） */
-  function parseFactOps(obj: Record<string, unknown>): ExtractResult {
-    const add: ExtractAddItem[] = Array.isArray(obj.add)
-      ? (obj.add as unknown[]).flatMap(x => {
-          if (!x || typeof x !== 'object') return [];
-          const o = x as Record<string, unknown>;
-          const text = trimmed(o.text);
-          if (!text) return [];
-          const category = normalizeCategory(o.category);
-          const sourceQuote = trimmed(o.sourceQuote);
-          return [
-            {
-              text,
-              category,
-              temporality: normalizeTemporality(o.temporality, category),
-              timeHint: normalizeTextField(o.timeHint),
-              sourceQuote,
-            },
-          ];
-        })
-      : [];
-    const update: ExtractUpdateItem[] = Array.isArray(obj.update)
-      ? (obj.update as unknown[]).flatMap(x => {
-          if (!x || typeof x !== 'object') return [];
-          const o = x as Record<string, unknown>;
-          const id = trimmed(o.id);
-          const text = trimmed(o.text);
-          if (!id || !text) return [];
-          const category = normalizeCategory(o.category);
-          const sourceQuote = trimmed(o.sourceQuote);
-          return [
-            {
-              id,
-              text,
-              category,
-              temporality: o.temporality === 'permanent' || o.temporality === 'temporary' ? o.temporality : undefined,
-              timeHint: normalizeTextField(o.timeHint),
-              sourceQuote,
-            },
-          ];
-        })
-      : [];
+  function parseFactOps({
+    add: additions = [],
+    update: updates = [],
+    remove: removals = [],
+  }: Record<string, unknown>): ExtractResult | undefined {
+    if (!Array.isArray(additions) || !Array.isArray(updates) || !Array.isArray(removals)) return undefined;
+    const readItem = (x: unknown): ExtractAddItem | undefined => {
+      if (!x || typeof x !== 'object') return;
+      const o = x as Record<string, unknown>;
+      const text = trimmed(o.text);
+      if (!text) return;
+      return {
+        text,
+        category: normalizeCategory(o.category),
+        temporality: o.temporality === 'permanent' || o.temporality === 'temporary' ? o.temporality : undefined,
+        timeHint: normalizeTextField(o.timeHint),
+        sourceQuote: trimmed(o.sourceQuote),
+      };
+    };
+    const add = additions.map(readItem).filter(item => item !== undefined);
+    const update = updates.flatMap((x: unknown) => {
+      const item = readItem(x);
+      if (!item) return [];
+      const id = trimmed((x as Record<string, unknown>).id);
+      return id ? [{ ...item, id }] : [];
+    });
     // 只给 id 的字符串没有原话：当成只有 id 的一项，校验时按没给原话丢弃并 warn，不静默放过
-    const remove: ExtractRemoveItem[] = Array.isArray(obj.remove)
-      ? (obj.remove as unknown[]).flatMap(x => {
-          const item = typeof x === 'string' ? { id: x } : x;
-          if (!item || typeof item !== 'object') return [];
-          const o = item as Record<string, unknown>;
-          const id = trimmed(o.id);
-          if (!id) return [];
-          const sourceQuote = trimmed(o.sourceQuote);
-          return [{ id, sourceQuote }];
-        })
-      : [];
+    const remove: ExtractRemoveItem[] = removals.flatMap((x: unknown) => {
+      const item = typeof x === 'string' ? { id: x } : x;
+      if (!item || typeof item !== 'object') return [];
+      const o = item as Record<string, unknown>;
+      const id = trimmed(o.id);
+      if (!id) return [];
+      const sourceQuote = trimmed(o.sourceQuote);
+      return [{ id, sourceQuote }];
+    });
     return { add, update, remove };
   }
 
@@ -869,7 +845,12 @@ function registerUserProfile({
         }
         logger.use.debug('[user-profile] LLM 重试后解析成功');
       }
-      const { add, update, remove } = parseFactOps(reply.parsed);
+      const ops = parseFactOps(reply.parsed);
+      if (!ops) {
+        logger.use.warn('[user-profile] 提取操作集合必须是数组，这一批留到下一次');
+        return undefined;
+      }
+      const { add, update, remove } = ops;
 
       // 增改删都要附原话：按行拆开（quote 可能跨多条消息，LLM 用 \n 拼接），每行规整后（normalizeForQuoteMatch）要落在目标用户
       // 自己写的某一条话里（见 buildTargetUserCorpus），任一片段找不到整条丢弃并 warn；规整后不含字母或数字的行不算片段，一个
@@ -909,9 +890,9 @@ function registerUserProfile({
     }
   }
 
-  function clipText(s: string): string {
+  function clipText(s: string, limit = cfg.maxFactCharsPerItem, suffix = '…'): string {
     const chars = Array.from(s);
-    return chars.length > cfg.maxFactCharsPerItem ? `${chars.slice(0, cfg.maxFactCharsPerItem - 1).join('')}…` : s;
+    return chars.length > limit ? chars.slice(0, limit - suffix.length).join('') + suffix : s;
   }
 
   function relationIncrementFor(triggerType: IncomingMessage['triggerType'] | 'witness'): number {
@@ -930,7 +911,7 @@ function registerUserProfile({
     const now = Date.now();
     const last = profile.scoreAt ?? profile.lastInteractionAt ?? now;
     const elapsed = Math.max(0, now - last);
-    const score = (profile.relationScore ?? 0) + (profile.scoreRemainder ?? 0);
+    const score = profile.relationScore + (profile.scoreRemainder ?? 0);
     const decayed = Math.max(0, score - (elapsed / 86_400_000) * cfg.relationScoreDecayPerDay);
     const exact = Math.min(100, decayed + relationIncrementFor(triggerType));
     const factor = 10 ** relationScorePrecision;
@@ -940,7 +921,7 @@ function registerUserProfile({
       relationScore,
       scoreRemainder: exact - relationScore,
       scoreAt: Math.max(last, now),
-      interactionCount: (profile.interactionCount ?? 0) + (countInteraction ? 1 : 0),
+      interactionCount: profile.interactionCount + (countInteraction ? 1 : 0),
       lastInteractionAt: countInteraction ? now : profile.lastInteractionAt,
     };
   }
@@ -955,6 +936,19 @@ function registerUserProfile({
     const now = Date.now();
     const byId = new Map<string, Fact>();
     for (const f of existing) byId.set(f.id, f);
+
+    const insert = (item: ExtractAddItem, text: string) => {
+      const id = genShortId(byId);
+      byId.set(id, {
+        id,
+        text,
+        category: item.category,
+        temporality: item.temporality ?? (item.category === '近期处境' ? 'temporary' : 'permanent'),
+        observedAt: now,
+        timeHint: item.timeHint,
+        updatedAt: now,
+      });
+    };
 
     // 1. remove
     for (const id of remove) byId.delete(id);
@@ -974,16 +968,7 @@ function registerUserProfile({
           updatedAt: now,
         });
       } else {
-        const id = genShortId(byId);
-        byId.set(id, {
-          id,
-          text,
-          category: u.category,
-          temporality: normalizeTemporality(u.temporality, u.category),
-          observedAt: now,
-          timeHint: u.timeHint,
-          updatedAt: now,
-        });
+        insert(u, text);
       }
     }
 
@@ -992,16 +977,7 @@ function registerUserProfile({
     for (const a of add) {
       const text = clipText(a.text);
       if (textSet.has(text)) continue;
-      const id = genShortId(byId);
-      byId.set(id, {
-        id,
-        text,
-        category: a.category,
-        temporality: a.temporality,
-        observedAt: now,
-        timeHint: a.timeHint,
-        updatedAt: now,
-      });
+      insert(a, text);
       textSet.add(text);
     }
 
@@ -1076,7 +1052,7 @@ function registerUserProfile({
       // 以 LLM 返回后重读的档案为合并基底：调用期间档案可能被清空或删了事实，以调用前的快照
       // 为基底会把删掉的内容整份写回；重读也保住期间写入的 relationScore 等字段
       return await editProfile(userKey, async generation => {
-        const fresh = (await loadProfile(mem, userKey)) ?? { facts: [] };
+        const fresh = (await loadProfile(mem, userKey)) ?? emptyProfile();
         if (!current()) return true;
         const { facts: newFacts, evicted } = mergeFactList(
           fresh.facts,
@@ -1119,7 +1095,9 @@ function registerUserProfile({
     const userKey = userKeyOf(platform, userId);
     const current = () => pending.get(countKey) === state;
     const turn = (chains.get(userKey) ?? Promise.resolve(true)).then(() =>
-      current() ? extractBatch(state.sessionId, userId, platform, nickname, batch, current) : true,
+      current() && !lifecycle.use.signal.aborted
+        ? extractBatch(state.sessionId, userId, platform, nickname, batch, current)
+        : true,
     );
     chains.set(userKey, turn);
     track(
@@ -1142,11 +1120,7 @@ function registerUserProfile({
   ): Promise<void> {
     const mem = selectedMemory();
     await editProfile(userKey, async generation => {
-      const profile = (await loadProfile(mem, userKey)) ?? {
-        facts: [],
-        relationScore: 0,
-        interactionCount: 0,
-      };
+      const profile = (await loadProfile(mem, userKey)) ?? emptyProfile();
       await saveProfile(generation, mem, userKey, applyRelationUpdate(profile, triggerType));
     });
   }
@@ -1270,8 +1244,8 @@ function registerUserProfile({
     return textLines([
       t('profileHead', { key: userKey }),
       t('profileMeta', {
-        score: (profile.relationScore ?? 0).toFixed(relationScorePrecision),
-        count: profile.interactionCount ?? 0,
+        score: profile.relationScore.toFixed(relationScorePrecision),
+        count: profile.interactionCount,
       }),
       ...groupFacts(profile.facts).flatMap(([cat, items]) => [
         '',
@@ -1282,8 +1256,8 @@ function registerUserProfile({
   }
 
   function renderRelationLine(profile: UserProfile): string {
-    const score = profile.relationScore ?? 0;
-    const count = profile.interactionCount ?? 0;
+    const score = profile.relationScore;
+    const count = profile.interactionCount;
     if (score <= 0 && count <= 0) return '';
     return `关系强度：${score.toFixed(relationScorePrecision)}/100；累计互动：${count} 次。`;
   }
@@ -1490,17 +1464,8 @@ function registerUserProfile({
     groups: ['user-profile'],
     policy: { level: 0, confirm: false },
     handler: async args => {
-      const a = args as {
-        user_key?: string;
-        platform?: string;
-        user_id?: string;
-      };
-      let userKey = '';
-      if (a.user_key && typeof a.user_key === 'string') {
-        userKey = a.user_key.trim();
-      } else if (a.platform && a.user_id) {
-        userKey = userKeyOf(String(a.platform), String(a.user_id));
-      }
+      const { user_key, platform, user_id } = args as { user_key?: string; platform?: string; user_id?: string };
+      const userKey = user_key ? user_key.trim() : platform && user_id ? userKeyOf(platform, user_id) : '';
       if (!userKey) {
         return JSON.stringify({
           ok: false,
@@ -1524,8 +1489,8 @@ function registerUserProfile({
         userKey,
         found: true,
         factCount: profile.facts.length,
-        relationScore: profile.relationScore ?? 0,
-        interactionCount: profile.interactionCount ?? 0,
+        relationScore: profile.relationScore,
+        interactionCount: profile.interactionCount,
         lastInteractionAt: profile.lastInteractionAt ?? null,
         facts: factsBlock,
       };

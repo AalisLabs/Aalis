@@ -3,9 +3,10 @@ import type { BoundCommands, CommandBuilder, CommandHandler } from '../../packag
 import { memory } from '../../packages/api-memory/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import { type EvictionConfig, registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
+import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import type { EvictionConfig } from '../../packages/plugin-user-relation/src/utils.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { ref } from '../fixtures/service-ref.js';
@@ -91,7 +92,10 @@ describe('plugin-user-relation: pruneOrphans 收敛性', () => {
 // ════════════════════════════════════════════════════════════
 
 /** 捕获 /relation 指令的 action，按指令名直接调用，交回原样的回复 */
-function captureCommands(): { commands: BoundCommands; run(name: string): Promise<string | TextRef | undefined> } {
+function captureCommands(): {
+  commands: BoundCommands;
+  run(name: string, ...args: string[]): Promise<string | TextRef | undefined>;
+} {
   const handlers = new Map<string, CommandHandler>();
   const commands = {
     command(name: string): CommandBuilder {
@@ -110,14 +114,17 @@ function captureCommands(): { commands: BoundCommands; run(name: string): Promis
   } as unknown as BoundCommands;
   return {
     commands,
-    async run(name) {
+    async run(name, ...args) {
       const handler = handlers.get(name);
       if (!handler) throw new Error(`指令未注册：${name}`);
       // /relation 的指令只回话，不交回接着走
-      return ((await handler({
-        session: { sessionId: 's', platform: 'test', people: [], raw: '' },
-        options: {},
-      })) ?? undefined) as string | TextRef | undefined;
+      return ((await handler(
+        {
+          session: { sessionId: 's', platform: 'test', people: [], raw: '' },
+          options: {},
+        },
+        ...args,
+      )) ?? undefined) as string | TextRef | undefined;
     },
   };
 }
@@ -130,15 +137,15 @@ const NO_EVICTION: EvictionConfig = {
   pagerankDamping: 0.85,
   pagerankIterations: 20,
   pagerankEpsilon: 0.0001,
-  hysteresisPct: 0.2,
-  targetPct: 0.8,
+  evictHysteresisPct: 0.2,
+  evictTargetPct: 0.8,
   weightDecayHalfLifeDays: 0,
   weightDecayFloor: 0.3,
   communityAlgorithm: 'louvain',
 };
 
 describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', () => {
-  async function makeGraph() {
+  async function makeGraph(eviction = NO_EVICTION) {
     const { app, service } = await makeService();
     const cmd = captureCommands();
     registerRelationCommands(
@@ -153,7 +160,7 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
       },
       service,
       {
-        eviction: NO_EVICTION,
+        eviction,
         consolidateAutoLink: false,
         consolidateSkipLowScorePairs: false,
         consolidateLowScoreThreshold: 0,
@@ -185,6 +192,27 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     const orphan = await service.createEntity({ name: '真孤儿', entityKind: 'topic', evidence: [] });
     return { app, service, cmd, kept: [onlyEventEntity.id, partOfTarget.id, child.id, parent.id], orphan };
   }
+
+  it('查看人物时列出各条边的端点，角色边显示角色，人际边显示关系词', async () => {
+    const { app, service, cmd, kept } = await makeGraph();
+    const a = await service.observePerson('p', 'a');
+    const b = await service.observePerson('p', 'b');
+    await service.addPersonEventEdge({ fromPersonId: a.id, toEventId: kept[0], role: 'initiator' });
+    await service.addPersonEntityEdge({ fromPersonId: a.id, toEntityId: kept[1], role: 'enthusiast' });
+    await service.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'mentor' });
+    const result = await cmd.run('relation.show <kind:string> <id:text>', 'person', a.id);
+    expect(result).toContain(`[person-event] p:a → ${kept[0]} (initiator)`);
+    expect(result).toContain(`[person-entity] p:a → ${kept[1]} (enthusiast)`);
+    expect(result).toContain('[person-person] p:a → p:b (mentor)');
+    await app.stop();
+  });
+
+  it.each([0, 1])('压缩时实体上限为 %i，先删孤儿，配额启用时再按上限淘汰', async maxEntities => {
+    const { app, service, cmd } = await makeGraph({ ...NO_EVICTION, maxEntities });
+    await cmd.run('relation.compress');
+    expect((await service.loadAll()).entities).toHaveLength(maxEntities ? 0 : 3);
+    await app.stop();
+  });
 
   it('relation.orphans 只列出不被任何边引用的节点', async () => {
     const { app, cmd, orphan } = await makeGraph();

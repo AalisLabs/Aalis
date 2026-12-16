@@ -24,7 +24,6 @@ import type { RelationService } from './service.js';
 import type {
   EntityKind,
   EntityNode,
-  EventCategory,
   EventNode,
   EvidenceRef,
   PersonEntityRole,
@@ -33,10 +32,10 @@ import type {
   PersonNode,
   RelationEdge,
   RelationGraphSnapshot,
-  Sentiment,
 } from './types.js';
 import {
   EntityKinds,
+  EventCategories,
   PersonEventRoles,
   PersonHierarchyValues,
   RecommendedEntityEntityRelationTypes,
@@ -44,10 +43,19 @@ import {
   RecommendedEventEventRelationTypes,
   RecommendedPersonEntityRoles,
   RecommendedPersonRelationTypes,
+  Sentiments,
 } from './types.js';
-import { edgeReferences, hasGraphQuota, normalizeName, normalizeRelationType, stringList } from './utils.js';
+import {
+  buildEvictQuota,
+  type EvictionConfig,
+  edgeReferences,
+  hasGraphQuota,
+  normalizeName,
+  normalizeRelationType,
+  stringList,
+} from './utils.js';
 
-export interface ExtractorConfig {
+export interface ExtractorConfig extends EvictionConfig {
   triggerEveryNMessages: number;
   /** 提取时把"最近 N 天的活跃事件"作为候选清单交给 LLM 复用 */
   candidateEventDays: number;
@@ -60,38 +68,6 @@ export interface ExtractorConfig {
   strictSelfAssertion: boolean;
   /** 自动老化：每次写入完成后扫一遍并按 quota 删除（profile 风格，不开调度器）。默认 true。 */
   evictionEnabled: boolean;
-  /** 人物节点总数上限；超过则按 (age/mentionCount/PR) 排序删除老旧低活跃节点。0=不限。 */
-  maxPersons: number;
-  /** 事件节点总数上限；按裸事件优先级、年龄、有效权重、证据数与 PageRank 排序。0=不限。 */
-  maxEvents: number;
-  /** 实体节点总数上限。0=不限。 */
-  maxEntities: number;
-  /** 边总数上限（按有效权重乘两端 PageRank 均值排序）。0=不限。 */
-  maxEdges: number;
-  /** PageRank 阻尼系数，淘汰打分用。默认 0.85 */
-  pagerankDamping: number;
-  /** PageRank 最大迭代次数。默认 20（图较大时可调大） */
-  pagerankIterations: number;
-  /** PageRank 收敛阈值（L1 误差），达到即提前停止。默认 1e-4 */
-  pagerankEpsilon: number;
-  /** 淘汰滞回：count >= ceil(quota * (1+pct)) 才触发；用以避免每写一条都裁。默认 0.2 */
-  evictHysteresisPct: number;
-  /** 触发后裁到 floor(quota·pct)。默认 0.8，配合 hysteresis=0.2 → 单次清理 ~40% quota */
-  evictTargetPct: number;
-  /**
-   * Weight 时间衰减半衰期（天）。effW = raw × max(0.5^(days/halfLife), floor)。
-   * 用于"老高 weight 节点不再被反复强化时自动让出淘汰保护名额"。
-   * 0 或负值 = 关闭衰减（行为向后兼容）。默认 180 天。
-   */
-  weightDecayHalfLifeDays: number;
-  /** Weight 衰减下限因子，effW 不会低于 raw × floor。保留"老朋友"底色。默认 0.3 */
-  weightDecayFloor: number;
-  /**
-   * evictByQuota 之后运行的社群发现算法。默认 'louvain'。
-   * - 'louvain' / 'leiden'：硬划分，每个节点恰好属于一个社群（leiden 额外保证社群内部连通）
-   * - 'slpa'：Speaker-Listener Label Propagation，原生重叠社区；跨群人物能获得多个社群隶属度
-   */
-  communityAlgorithm: 'louvain' | 'leiden' | 'slpa';
   /**
    * 超配额（isOverQuota）触发淘汰前先运行一次 consolidate（去重/整理/层级推断）。默认 true。
    */
@@ -223,8 +199,6 @@ interface LLMExtraction {
   }>;
 }
 
-const VALID_SENTIMENTS: Sentiment[] = ['positive', 'negative', 'neutral', 'mixed'];
-const VALID_CATEGORIES: EventCategory[] = ['discussion', 'conflict', 'collaboration', 'incident', 'milestone', 'other'];
 /** 人物之间的别名关系词（规整后）：提取时不落库 */
 const PERSON_ALIAS_RELATIONS = new Set(['is-alias-of', 'alt-account-of']);
 
@@ -253,7 +227,7 @@ interface SessionBatches {
 }
 
 /** RelationExtractor 用到的能力 */
-export interface ExtractorCaps {
+interface ExtractorCaps {
   events: ServiceSelection<Events>;
   logger: ServiceSelection<Logger>;
   memory: ServiceSelection<MemoryService>;
@@ -361,7 +335,7 @@ export class RelationExtractor {
 
   /**
    * 提取一个窗口：时间戳从 since 到 end 的对话，开头带 since 之前的 {@link LEAD_MESSAGES} 条只作上文。交回 true 是这一批提取成了
-   * （窗口里没有可提取的内容、没有可用模型或模型明确返回空结果也算）。重试后仍截断、无法解析为 JSON 对象或字段类型不符时返回 false。模型调用出错时抛出异常。
+   * （窗口里没有可提取的内容、没有可用模型或模型明确返回空结果也算）。重试后仍无法通过解析和校验时返回 false。模型调用出错时抛出异常。
    */
   private async extractWindow(sessionId: string, { since, end }: { since: number; end: number }): Promise<boolean> {
     if (!this.caps.memory.present) {
@@ -406,7 +380,7 @@ export class RelationExtractor {
     const first = await callLLM(modelEntry.use, promptMessages, signal);
     let result = readExtraction(first);
     if (result.kind === 'parse-error') {
-      // 输出截断、无法解析为 JSON 对象或字段类型不符时，向模型说明原因并重试一次。
+      // 向模型说明输出未通过校验的原因，重试一次。
       this.caps.logger.use.warn(
         `[user-relation] LLM 输出${result.why}（model=${modelEntry.id}），尝试重试一次。原文前 200 字：${first.text.slice(0, 200)}`,
       );
@@ -761,9 +735,7 @@ export class RelationExtractor {
         continue;
       }
       const ev = mkEvidence(e.evidence);
-      const category = VALID_CATEGORIES.includes(e.category as EventCategory)
-        ? (e.category as EventCategory)
-        : undefined;
+      const category = EventCategories.find(c => c === e.category);
       let eventId: string | undefined;
       if (e.existingEventId) {
         const reinforced = await this.service.reinforceEvent(e.existingEventId, {
@@ -845,7 +817,7 @@ export class RelationExtractor {
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
       const role = PersonEventRoles.includes(pe.role as PersonEventRole) ? (pe.role as PersonEventRole) : 'participant';
-      const sentiment = VALID_SENTIMENTS.includes(pe.sentiment as Sentiment) ? (pe.sentiment as Sentiment) : undefined;
+      const sentiment = Sentiments.find(s => s === pe.sentiment);
       const ev = mkEvidence(pe.evidence);
       const fromPersonId = identityKey(pe.personPlatform, pe.personUserId);
       // person-event 不再强制自证：evidence 能从原文佐证该人参与即可，避免跟贴型参与者被误删。
@@ -866,7 +838,7 @@ export class RelationExtractor {
       const role = RecommendedPersonEntityRoles.includes(pe.role as PersonEntityRole)
         ? (pe.role as PersonEntityRole)
         : 'mentioned';
-      const sentiment = VALID_SENTIMENTS.includes(pe.sentiment as Sentiment) ? (pe.sentiment as Sentiment) : undefined;
+      const sentiment = Sentiments.find(s => s === pe.sentiment);
       const ev = mkEvidence(pe.evidence);
       const fromPersonId = identityKey(pe.personPlatform, pe.personUserId);
       // person-entity 不再强制自证；偏好类关系已在提示词中引导交给 user-profile。
@@ -1017,15 +989,10 @@ export class RelationExtractor {
       // - 顺序与 /relation maintain 一致：先 consolidate（合并别名/层级/事件去重）→ 再 evict
       //   （在去重后的图上跑 PageRank 淘汰），使 PageRank 入出度更完整、决策更稳。
       // - 配额未超时直接跳过，避免每次提取都跑 PageRank / consolidate。
+      const quota = buildEvictQuota(this.cfg);
       let overQuota = false;
       try {
-        overQuota = await this.service.isOverQuota({
-          maxPersons: this.cfg.maxPersons,
-          maxEvents: this.cfg.maxEvents,
-          maxEntities: this.cfg.maxEntities,
-          maxEdges: this.cfg.maxEdges,
-          hysteresisPct: this.cfg.evictHysteresisPct,
-        });
+        overQuota = await this.service.isOverQuota(quota);
       } catch (err) {
         if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] isOverQuota 检查失败: ${stringifyErr(err)}`);
       }
@@ -1058,22 +1025,7 @@ export class RelationExtractor {
           }
         }
         try {
-          const evicted = await this.service.evictByQuota({
-            maxPersons: this.cfg.maxPersons,
-            maxEvents: this.cfg.maxEvents,
-            maxEntities: this.cfg.maxEntities,
-            maxEdges: this.cfg.maxEdges,
-            pagerankDamping: this.cfg.pagerankDamping,
-            pagerankIterations: this.cfg.pagerankIterations,
-            pagerankEpsilon: this.cfg.pagerankEpsilon,
-            hysteresisPct: this.cfg.evictHysteresisPct,
-            targetPct: this.cfg.evictTargetPct,
-            decay: {
-              halfLifeDays: this.cfg.weightDecayHalfLifeDays,
-              floor: this.cfg.weightDecayFloor,
-            },
-            communityAlgorithm: this.cfg.communityAlgorithm,
-          });
+          const evicted = await this.service.evictByQuota(quota);
           if (
             this.cfg.debug &&
             (evicted.deletedPersons || evicted.deletedEvents || evicted.deletedEntities || evicted.deletedEdges)
@@ -1294,10 +1246,10 @@ function buildExtractionPrompt(
       '严格输出**单个 JSON 对象**（不要任何解释文字、不要 ```json 包裹），结构如下：',
       '{',
       '  "persons": [{ "platform": str, "userId": str, "displayName"?: str }],',
-      '  "events": [{ "refKey": str, "existingEventId"?: str|null, "title": str(<=30字), "summary"?: str(<=80字), "category"?: "discussion"|"conflict"|"collaboration"|"incident"|"milestone"|"other", "evidence": { "messageIds": str[], "quote": str } }],',
+      `  "events": [{ "refKey": str, "existingEventId"?: str|null, "title": str(<=30字), "summary"?: str(<=80字), "category"?: "${EventCategories.join('"|"')}", "evidence": { "messageIds": str[], "quote": str } }],`,
       `  "entities": [{ "refKey": str, "existingEntityId"?: str|null, "name": str(<=20字), "aliases"?: str[], "summary"?: str(<=80字), "entityKind": "${EntityKinds.join('"|"')}", "evidence": { "messageIds": str[], "quote": str } }],`,
-      `  "personEventEdges": [{ "personPlatform": str, "personUserId": str, "eventRefKey": str, "role": "${PersonEventRoles.join('"|"')}", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
-      `  "personEntityEdges": [{ "personPlatform": str, "personUserId": str, "entityRefKey": str, "role": "${RecommendedPersonEntityRoles.join('"|"')}", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
+      `  "personEventEdges": [{ "personPlatform": str, "personUserId": str, "eventRefKey": str, "role": "${PersonEventRoles.join('"|"')}", "sentiment"?: "${Sentiments.join('"|"')}", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
+      `  "personEntityEdges": [{ "personPlatform": str, "personUserId": str, "entityRefKey": str, "role": "${RecommendedPersonEntityRoles.join('"|"')}", "sentiment"?: "${Sentiments.join('"|"')}", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
       '  "personPersonEdges": [{ "fromPlatform": str, "fromUserId": str, "toPlatform": str, "toUserId": str, "relationType": str, "directed"?: bool, "hierarchy"?: "superior"|"peer"|"subordinate"|"unknown", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],',
       `  "eventEventEdges": [{ "fromEventRefKey": str, "toEventRefKey": str, "relationType": str(推荐: ${RecommendedEventEventRelationTypes.join(' / ')}), "directed"?: bool, "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
       `  "eventEntityEdges": [{ "eventRefKey": str, "entityRefKey": str, "relationType": str(推荐: ${RecommendedEventEntityRelationTypes.join(' / ')}), "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
@@ -1590,5 +1542,15 @@ function readExtraction(reply: {
   const { parsed } = parseLLMJsonObject(reply.text);
   if (!parsed) return { kind: 'parse-error', why: '不是合法的 JSON 对象' };
   if (!validExtraction(parsed)) return { kind: 'parse-error', why: '提取字段类型不正确' };
+  for (const [kind, items] of [
+    ['事件', parsed.events],
+    ['实体', parsed.entities],
+  ] as const) {
+    const refs = new Set<string>();
+    for (const { refKey } of items ?? []) {
+      if (refs.has(refKey)) return { kind: 'parse-error', why: `${kind}引用键重复` };
+      refs.add(refKey);
+    }
+  }
   return extractionCount(parsed) ? { kind: 'ok', value: parsed } : { kind: 'empty' };
 }

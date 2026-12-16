@@ -4,7 +4,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import { type EvictionConfig, registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
+import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 
@@ -32,7 +32,7 @@ async function setup() {
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
   registerRelationCommands({ commands, gateway: ref(), llm: ref(), logger: silent } as never, service, {
-    eviction: {} as EvictionConfig,
+    eviction: {} as import('../../packages/plugin-user-relation/src/utils.js').EvictionConfig,
     consolidateAutoLink: false,
     consolidateSkipLowScorePairs: false,
     consolidateLowScoreThreshold: 0,

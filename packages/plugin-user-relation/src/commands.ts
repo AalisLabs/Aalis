@@ -35,8 +35,8 @@ import type {
   RelationEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { findOrphans, hasGraphQuota } from './utils.js';
-import { ENTITY_KIND_NAMES, nameIn } from './webui.js';
+import { buildEvictQuota, type EvictionConfig, edgeEndpoints, findOrphans, hasGraphQuota } from './utils.js';
+import { ENTITY_KIND_NAMES, edgeRelation, nameIn } from './webui.js';
 
 /** /relation 指令用到的能力 */
 interface CommandsCaps {
@@ -89,25 +89,6 @@ function consolidateSummary(counts: ConsolidateCounts): TextRef {
     );
   }
   return parts.reduce((head, tail) => t('andThen', { head, tail }));
-}
-
-/** 容量淘汰配置：index.ts 解析一次，extractor 与 /relation compress、maintain、rewrite-weights 共用 */
-export interface EvictionConfig {
-  maxPersons: number;
-  maxEvents: number;
-  maxEntities: number;
-  maxEdges: number;
-  pagerankDamping: number;
-  pagerankIterations: number;
-  pagerankEpsilon: number;
-  hysteresisPct: number;
-  targetPct: number;
-  /** Weight 时间衰减半衰期（天），0=关闭 */
-  weightDecayHalfLifeDays: number;
-  /** Weight 衰减下限因子 */
-  weightDecayFloor: number;
-  /** 社群发现算法 */
-  communityAlgorithm: 'louvain' | 'leiden' | 'slpa';
 }
 
 export function registerRelationCommands(
@@ -330,26 +311,6 @@ export function registerRelationCommands(
     };
   }
 
-  /** compress / maintain 共用的 evictByQuota 配额 */
-  function buildEvictQuota(ev: EvictionConfig): Parameters<RelationService['evictByQuota']>[0] {
-    return {
-      maxPersons: ev.maxPersons,
-      maxEvents: ev.maxEvents,
-      maxEntities: ev.maxEntities,
-      maxEdges: ev.maxEdges,
-      pagerankDamping: ev.pagerankDamping,
-      pagerankIterations: ev.pagerankIterations,
-      pagerankEpsilon: ev.pagerankEpsilon,
-      hysteresisPct: ev.hysteresisPct,
-      targetPct: ev.targetPct,
-      decay: {
-        halfLifeDays: ev.weightDecayHalfLifeDays,
-        floor: ev.weightDecayFloor,
-      },
-      communityAlgorithm: ev.communityAlgorithm,
-    };
-  }
-
   // ---- consolidate（整理：别名候选 / 遗留数据去重） ----
   cmds
     .command('relation.consolidate', t('consolidateDescription'), {
@@ -506,24 +467,9 @@ export function registerRelationCommands(
         const ev = options.eviction;
         ackBackground(argv.session, t('ackCompress'));
         const before = await service.loadAll();
-        let deletedPersons = 0;
-        let deletedEvents = 0;
-        let deletedEntities = 0;
-        let deletedEdges = 0;
-        if (hasGraphQuota(ev)) {
-          // evictByQuota 内部已经先做 pruneOrphans，再做配额淘汰；不要在外面重复调
-          const r = await service.evictByQuota(buildEvictQuota(ev));
-          deletedPersons = r.deletedPersons;
-          deletedEvents = r.deletedEvents;
-          deletedEntities = r.deletedEntities;
-          deletedEdges = r.deletedEdges;
-        } else {
-          // 没配置配额：只清孤儿
-          const orphans = await service.pruneOrphans();
-          deletedPersons = orphans.deletedPersons;
-          deletedEvents = orphans.deletedEvents;
-          deletedEntities = orphans.deletedEntities;
-        }
+        const { deletedPersons, deletedEvents, deletedEntities, deletedEdges } = hasGraphQuota(ev)
+          ? await service.evictByQuota(buildEvictQuota(ev))
+          : { ...(await service.pruneOrphans()), deletedEdges: 0 };
         return textLines([
           t('compressed'),
           t('compressedPersons', {
@@ -665,8 +611,7 @@ function formatPerson(p: PersonNode, events: EventNode[], entities: EntityNode[]
   for (const e of events.slice(0, 20)) lines.push(`  - ${e.id}  ${e.title}`);
   lines.push(`entities (${entities.length}):`);
   for (const e of entities.slice(0, 20)) lines.push(`  - ${e.id}  [${e.entityKind}] ${e.name}`);
-  lines.push(`edges (${edges.length}):`);
-  for (const e of edges.slice(0, 20)) lines.push(`  - ${formatEdgeLine(e)}`);
+  appendEdges(lines, edges, 20);
   return lines.join('\n');
 }
 
@@ -674,8 +619,7 @@ function formatEvent(e: EventNode, edges: RelationEdge[]): string {
   const lines = [`# Event ${e.id}`, `title: ${e.title}`];
   if (e.category) lines.push(`category: ${e.category}`);
   if (e.summary) lines.push(`summary: ${e.summary}`);
-  lines.push(`edges (${edges.length}):`);
-  for (const ed of edges.slice(0, 30)) lines.push(`  - ${formatEdgeLine(ed)}`);
+  appendEdges(lines, edges, 30);
   return lines.join('\n');
 }
 
@@ -683,16 +627,14 @@ function formatEntity(ent: EntityNode, edges: RelationEdge[]): string {
   const lines = [`# Entity ${ent.id}`, `name: ${ent.name}`, `kind: ${ent.entityKind}`];
   if (ent.aliases?.length) lines.push(`aliases: ${ent.aliases.join(', ')}`);
   if (ent.summary) lines.push(`summary: ${ent.summary}`);
-  lines.push(`edges (${edges.length}):`);
-  for (const ed of edges.slice(0, 30)) lines.push(`  - ${formatEdgeLine(ed)}`);
+  appendEdges(lines, edges, 30);
   return lines.join('\n');
 }
 
-function formatEdgeLine(e: RelationEdge): string {
-  if (e.kind === 'person-event') return `[${e.kind}] ${e.fromPersonId} → ${e.toEventId} (${e.role})`;
-  if (e.kind === 'person-person') return `[${e.kind}] ${e.fromPersonId} → ${e.toPersonId} (${e.relationType})`;
-  if (e.kind === 'person-entity') return `[${e.kind}] ${e.fromPersonId} → ${e.toEntityId} (${e.role})`;
-  if (e.kind === 'event-event') return `[event-event] ${e.fromEventId} → ${e.toEventId} (${e.relationType})`;
-  if (e.kind === 'event-entity') return `[event-entity] ${e.fromEventId} → ${e.toEntityId} (${e.relationType})`;
-  return `[entity-entity] ${e.fromEntityId} → ${e.toEntityId} (${e.relationType})`;
+function appendEdges(lines: string[], edges: RelationEdge[], limit: number) {
+  lines.push(`edges (${edges.length}):`);
+  for (const e of edges.slice(0, limit)) {
+    const [from, to] = edgeEndpoints(e);
+    lines.push(`  - [${e.kind}] ${from} → ${to} (${edgeRelation(e)})`);
+  }
 }

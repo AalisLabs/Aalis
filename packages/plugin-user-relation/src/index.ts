@@ -32,7 +32,7 @@ import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';
-import { type EvictionConfig, registerRelationCommands } from './commands.js';
+import { registerRelationCommands } from './commands.js';
 import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from './extractor.js';
 import { registerRelationContribution } from './middleware.js';
 import { startRenameWatcher } from './rename-watcher.js';
@@ -359,28 +359,8 @@ function start(caps: Caps): void {
   // 改名也应反映到已存在的 Person 节点（仅同步，不创建新节点）。
   startRenameWatcher({ events: caps.events.use, logger: caps.logger.use }, service);
 
-  const debug = cfg.debug;
-
-  // 容量淘汰配置只解析一次，extractor 的自动淘汰与 /relation 指令共用
-  const eviction: EvictionConfig = {
-    maxPersons: cfg.maxPersons,
-    maxEvents: cfg.maxEvents,
-    maxEntities: cfg.maxEntities,
-    maxEdges: cfg.maxEdges,
-    pagerankDamping: cfg.pagerankDamping,
-    pagerankIterations: cfg.pagerankIterations,
-    pagerankEpsilon: cfg.pagerankEpsilon,
-    hysteresisPct: cfg.evictHysteresisPct,
-    targetPct: cfg.evictTargetPct,
-    weightDecayHalfLifeDays: cfg.weightDecayHalfLifeDays,
-    weightDecayFloor: cfg.weightDecayFloor,
-    communityAlgorithm: cfg.communityAlgorithm,
-  };
-
   // ─── 提取（写入）─── 受 extractionEnabled 控制；triggerEveryNMessages ≤ 0 即关闭自动提取，不挂监听
-  const extractionEnabled = cfg.extractionEnabled;
-  const triggerEveryN = cfg.triggerEveryNMessages;
-  if (extractionEnabled && triggerEveryN > 0) {
+  if (cfg.extractionEnabled && cfg.triggerEveryNMessages > 0) {
     const lookup = (id: string) => (caps.sessionManager.present ? caps.sessionManager.use.getSession(id) : undefined);
     const isOwner = (platform: string, userId: string) =>
       caps.authority.present && caps.authority.use.isOwner(platform, userId);
@@ -395,35 +375,16 @@ function start(caps: Caps): void {
       },
       service,
       {
-        triggerEveryNMessages: triggerEveryN,
-        candidateEventDays: cfg.candidateEventDays,
-        candidateEventLimit: cfg.candidateEventLimit,
-        senderNeighborhoodEdgeLimit: cfg.senderNeighborhoodEdgeLimit,
+        ...cfg,
         // 两项不齐按没填处理，与其余模型字段一致
         extractionModel:
           cfg.extractionModel?.provider && cfg.extractionModel.model
             ? { provider: cfg.extractionModel.provider, model: cfg.extractionModel.model }
             : undefined,
-        strictSelfAssertion: cfg.strictSelfAssertion,
-        evictionEnabled: cfg.evictionEnabled,
-        maxPersons: eviction.maxPersons,
-        maxEvents: eviction.maxEvents,
-        maxEntities: eviction.maxEntities,
-        maxEdges: eviction.maxEdges,
-        pagerankDamping: eviction.pagerankDamping,
-        pagerankIterations: eviction.pagerankIterations,
-        pagerankEpsilon: eviction.pagerankEpsilon,
-        evictHysteresisPct: eviction.hysteresisPct,
-        evictTargetPct: eviction.targetPct,
-        weightDecayHalfLifeDays: eviction.weightDecayHalfLifeDays,
-        weightDecayFloor: eviction.weightDecayFloor,
-        communityAlgorithm: eviction.communityAlgorithm,
-        consolidateAfterEviction: cfg.consolidateAfterEviction,
         consolidateLLMModelRef: cfg.consolidationModel,
         consolidateAutoLink: cfg.consolidationAutoLink,
         consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
         consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
-        debug,
       },
       // 受众只有 owner 的会话（WebUI 与终端建的、对端是 owner 的私聊）不提取，子会话取根会话的：会话管理缺席时判不出、
       // 照常提取，authority 缺席时没有人是 owner
@@ -483,8 +444,8 @@ function start(caps: Caps): void {
         findPathHardMaxDepth: cfg.findPathHardMaxDepth,
         searchEventsDefaultLimit: cfg.searchEventsDefaultLimit,
         searchEventsHardMaxLimit: cfg.searchEventsHardMaxLimit,
-        communityAlgorithm: eviction.communityAlgorithm,
-        debug,
+        communityAlgorithm: cfg.communityAlgorithm,
+        debug: cfg.debug,
       },
     );
   }
@@ -510,7 +471,7 @@ function start(caps: Caps): void {
               },
             }
           : {}),
-        eviction,
+        eviction: cfg,
         consolidateAutoLink: cfg.consolidationAutoLink,
         consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
         consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,

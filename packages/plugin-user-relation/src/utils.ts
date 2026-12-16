@@ -41,6 +41,7 @@ export function mergeAliases(
   existing: string[] | undefined,
   incoming: string[] | undefined,
   primaryName?: string,
+  mergedName?: string,
 ): string[] | undefined {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -57,6 +58,12 @@ export function mergeAliases(
     out.push(trimmed);
   };
   for (const a of existing ?? []) tryPush(a);
+  // 被合并的节点随即删除。满额时为它的名称让出最后一个位置。
+  if (mergedName) {
+    tryPush(mergedName);
+    if (out.length > MAX_ALIASES_PER_ENTITY)
+      out.splice(MAX_ALIASES_PER_ENTITY - 1, out.length - MAX_ALIASES_PER_ENTITY);
+  }
   for (const a of incoming ?? []) {
     if (out.length >= MAX_ALIASES_PER_ENTITY) break;
     tryPush(a);
@@ -361,29 +368,21 @@ export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
       passthrough.push(e);
       continue;
     }
-    const arr = buckets.get(qk);
-    if (!arr) {
-      buckets.set(qk, [{ ...e, messageIds: [...new Set(e.messageIds)] }]);
-      continue;
-    }
-    // 在桶内寻找 messageIds 有交集的现存条目并合并；否则新增一条
-    const incomingIds = new Set(e.messageIds);
-    let mergedInto: EvidenceRef | undefined;
+    const arr = buckets.get(qk) ?? [];
+    if (!arr.length) buckets.set(qk, arr);
+    // 桶内各组已经两两不交。新证据可能同时连通多组，保留最先命中的位置。
+    const ids = new Set(e.messageIds);
+    let merged: EvidenceRef | undefined;
     for (let i = 0; i < arr.length; i++) {
       const cur = arr[i];
-      if (cur.messageIds.some(id => incomingIds.has(id))) {
-        const unionIds = [...new Set([...cur.messageIds, ...e.messageIds])];
-        arr[i] = {
-          ...cur,
-          messageIds: unionIds,
-          extractedAt: Math.max(cur.extractedAt, e.extractedAt),
-          quote: cur.quote ?? e.quote,
-        };
-        mergedInto = arr[i];
-        break;
-      }
+      if (!cur.messageIds.some(id => ids.has(id))) continue;
+      if (!merged) merged = cur;
+      else arr.splice(i--, 1);
+      for (const id of cur.messageIds) ids.add(id);
+      merged.extractedAt = Math.max(merged.extractedAt, cur.extractedAt, e.extractedAt);
     }
-    if (!mergedInto) arr.push({ ...e, messageIds: [...new Set(e.messageIds)] });
+    if (merged) merged.messageIds = [...ids];
+    else arr.push({ ...e, messageIds: [...ids] });
   }
   // 2) 合并后做 messageIds-key 兜底去重 + 按 extractedAt DESC 截断
   const merged: EvidenceRef[] = [...passthrough];
@@ -403,7 +402,7 @@ export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
 
 /** 两条 evidence 是否识别为「同一条」（来自同会话 + 同批 messageIds）。 */
 export function evidenceKey(e: EvidenceRef): string {
-  return `${e.sessionId}|${[...(e.messageIds ?? [])].sort().join(',')}`;
+  return `${e.sessionId}|${[...e.messageIds].sort().join(',')}`;
 }
 
 /** quote 归一化去重键：仅当 quote 存在且非空时返回 `${sessionId}|q:${stripped}`；否则返回 undefined。 */
@@ -461,12 +460,17 @@ export function isDirectedEntityEntityRelation(relationType: string): boolean {
   return DIRECTED_ENTITY_ENTITY_RELATIONS.has(relationType);
 }
 
+export function truncate(s: string, n: number): string {
+  const chars = Array.from(s);
+  return chars.length > n ? `${chars.slice(0, n).join('')}…` : s;
+}
+
 /** description 裁剪：去首尾空白、限长 40 字，空串返回 undefined */
 export function trimDescription(d: string | undefined): string | undefined {
   if (!d) return undefined;
   const t = d.trim();
   if (!t) return undefined;
-  return t.length > 40 ? `${t.slice(0, 40)}…` : t;
+  return truncate(t, 40);
 }
 
 // ============================================================
@@ -485,8 +489,14 @@ export function edgeReferences(e: RelationEdge, id: string, kind: NodeKind): boo
   return edgeEndpoints(e).some((v, i) => v === id && EDGE_ENDPOINT_KINDS[e.kind][i] === kind);
 }
 
+type RelationIdentity =
+  | Pick<PersonPersonEdge, 'kind' | 'fromPersonId' | 'toPersonId' | 'relationType' | 'directed'>
+  | Pick<EventEventEdge, 'kind' | 'fromEventId' | 'toEventId' | 'relationType' | 'directed'>
+  | Pick<EntityEntityEdge, 'kind' | 'fromEntityId' | 'toEntityId' | 'relationType' | 'directed'>
+  | Pick<EventEntityEdge, 'kind' | 'fromEventId' | 'toEntityId' | 'relationType' | 'directed'>;
+
 /** 边的 [from, to] 端点 id（覆盖 6 种 edge kind） */
-export function edgeEndpoints(e: RelationEdge): [string, string] {
+export function edgeEndpoints(e: RelationIdentity | RoleEdge): [string, string] {
   switch (e.kind) {
     case 'person-event':
       return [e.fromPersonId, e.toEventId];
@@ -657,19 +667,24 @@ export function isEdgeSelfLoop(e: RelationEdge): boolean {
   return a === b && from === to;
 }
 
-/** 边的去重键（用于合并冲突检测）。无向边按字典序规范化端点。角色边不按键去重，按 foldRoleEdges 折叠 */
-export function edgeDedupKey(e: Exclude<RelationEdge, RoleEdge>): string {
+/** 建边与合并共用的去重键。无向边按字典序排列端点，账号与关系词可含分隔符。角色边按 foldRoleEdges 折叠。 */
+export function edgeDedupKey(e: RelationIdentity): string {
   const ends = edgeEndpoints(e);
-  if (e.kind === 'event-entity') return `eent|${ends[0]}|${ends[1]}|${e.relationType}`;
   if (!e.directed) ends.sort();
-  const prefix = { 'person-person': 'pp', 'event-event': 'ee', 'entity-entity': 'entent' }[e.kind];
-  return `${prefix}|${ends[0]}|${ends[1]}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
+  return JSON.stringify([e.kind, ...ends, e.relationType, e.directed]);
+}
+
+export function findEdge<T extends RelationIdentity>(snap: RelationGraphSnapshot, query: T) {
+  const key = edgeDedupKey(query);
+  return snap.edges.find(
+    (e): e is Extract<RelationEdge, { kind: T['kind'] }> => e.kind === query.kind && edgeDedupKey(e) === key,
+  );
 }
 
 /** 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper.id，合并 evidence、weight 取强化、时间取较新 */
 export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T {
   const allEvidence = trimEvidence([...keeper.evidence, ...incoming.evidence]);
-  const weight = clamp01(reinforceWeight(keeper.weight ?? 0, incoming.weight ?? 0));
+  const weight = clamp01(reinforceWeight(keeper.weight, incoming.weight));
   const lastReinforcedAt = Math.max(keeper.lastReinforcedAt, incoming.lastReinforcedAt);
   const firstSeenAt = Math.min(keeper.firstSeenAt, incoming.firstSeenAt);
   const description = keeper.description ?? incoming.description;
@@ -752,7 +767,7 @@ export function computePageRank(
     outWeightSum.set(from, (outWeightSum.get(from) ?? 0) + w);
   };
   for (const e of snap.edges) {
-    const w = Math.max(e.weight ?? 0.5, 0.05);
+    const w = Math.max(e.weight, 0.05);
     const [from, to] = edgeEndpoints(e);
     const directed = !('directed' in e) || e.directed;
     addOut(from, to, w);
@@ -767,26 +782,25 @@ export function computePageRank(
   }
 
   // 个性化向量（归一化）
-  const seedRaw = new Map<string, number>();
+  const seed = new Map<string, number>();
   let seedTotal = 0;
   for (const id of allIds) {
     const k = kindOf.get(id);
     const s = k === 'person' ? opts.personSeed : k === 'entity' ? opts.entitySeed : opts.eventSeed;
-    seedRaw.set(id, s);
+    seed.set(id, s);
     seedTotal += s;
   }
-  const seed = new Map<string, number>();
-  for (const [id, v] of seedRaw) seed.set(id, v / Math.max(seedTotal, 1));
+  for (const [id, v] of seed) seed.set(id, v / Math.max(seedTotal, 1));
 
   // 初始化 PR = 个性化向量
-  let pr = new Map<string, number>(seed);
+  let pr = seed;
   const d = opts.damping;
   for (let iter = 0; iter < opts.maxIter; iter++) {
     const next = new Map<string, number>();
     let danglingMass = 0;
     for (const id of allIds) {
       const w = outWeightSum.get(id);
-      if (!w || w === 0) danglingMass += pr.get(id) ?? 0;
+      if (!w) danglingMass += pr.get(id) ?? 0;
     }
     for (const id of allIds) {
       // teleport + dangling 均匀按 seed 分布
@@ -852,7 +866,7 @@ export function computePageRank(
 
 /**
  * 把 RelationGraphSnapshot 收成无向加权邻接表（self-loop 跳过）。
- * Louvain / Leiden / modularity 共用此函数；directed 边只加一次但仍然双向贡献社群分配。
+ * 有向边与对称边都在两个方向各计一次权重。
  */
 type LouvainAdj = Map<string, Map<string, number>>;
 function buildUndirectedAdj(snap: RelationGraphSnapshot): LouvainAdj {
@@ -871,7 +885,7 @@ function buildUndirectedAdj(snap: RelationGraphSnapshot): LouvainAdj {
     mb.set(a, (mb.get(a) ?? 0) + w);
   };
   for (const e of snap.edges) {
-    const w = Math.max(e.weight ?? 0.5, 0.05);
+    const w = Math.max(e.weight, 0.05);
     const [from, to] = edgeEndpoints(e);
     addUndirected(from, to, w);
   }
@@ -919,73 +933,41 @@ export function computeModularity(snap: RelationGraphSnapshot, communityMap: Map
 }
 
 /**
- * 按图规模自适应推导 Louvain/Leiden 的分辨率 γ。
- *
- * 公式：γ = clamp(0.6, 2.5, 0.5 + log10(n / 30))，其中 n = snap.persons.length。
- * - n ≤ 30 → 0.6（地板，小图保持粗粒度，避免每人一个社群）
- * - n = 100 → ≈1.02（接近标准 Louvain）
- * - n = 150 → ≈1.20（解决我们当前 36 人巨型社群被过度合并的问题）
- * - n = 500 → ≈1.72
- * - n ≥ 750 → 2.5（天花板，避免极细碎导致 c0~c100 难以消费）
- *
- * 背景：标准 Louvain（γ=1）存在 "resolution limit"（Fortunato & Barthélemy 2007）——
- * 节点数越多越倾向于把小社群合并成超级社群。让 γ 随 n 单调微增是文献推荐做法。
- *
- * 不依赖边数 / 平均度：实现简单、可解释，对当前 < 1000 节点的图足够；如果后续图规模或密度
- * 差异显著（比如某 scope 节点很少但边很密），再升级到 sqrt(2m/(n·d_target)) 的密度感知公式。
- *
- * persons 为空 → 返回 1.0（标准默认，安全兜底）。
+ * 按人物数 n 自适应选择 Louvain 和 Leiden 的分辨率。无人时用标准值 1。
+ * 有人时 γ = clamp(0.6, 2.5, 0.5 + log10(n / 30))。
+ * n = 30 时为 0.6，n = 750 时约为 1.90，n ≥ 3000 时为 2.5。
  */
 export function computeAdaptiveResolution(snap: RelationGraphSnapshot): number {
-  const n = snap.persons?.length ?? 0;
-  if (n <= 0) return 1.0;
+  const n = snap.persons.length;
+  if (n === 0) return 1.0;
   const raw = 0.5 + Math.log10(n / 30);
   return Math.max(0.6, Math.min(2.5, raw));
 }
 
 /**
- * Louvain 社群发现（无向加权图，单次 coarsening）。
- *
- * 适用场景：在 PageRank 算完后随即把节点聚类成"小圈子"——
- * - 群里有几个核心团体
- * - 某人最常一起出现的是谁
- *
- * 实现要点：
- * - 把全图视为无向加权图：所有边权重双向叠加；有向边只在 from→to 方向加权一次，无向边两端各加一次。
- * - 阶段 1：局部移动——每个节点尝试加入邻居社群，按 modularity 增益 ΔQ 贪心选最大；扫一轮无改进即收敛。
- * - 阶段 2：coarsening——把社群当超节点，社群间边权聚合，再跑一轮局部移动（标准 Louvain 多轮，
- *   实测两轮已经稳定；我们的图 < 1000 节点，再多收益边际递减）。
- * - 返回 `nodeId → communityId` 映射，communityId 是字符串（c0/c1/...）。
- *
- * 复杂度：O(E · iter)，iter ≤ 10。对 360 节点几乎 instant。
- *
- * 不做：
- * - 不返回 modularity 值（请用独立的 computeModularity）
- * - resolution（γ）参数：默认 1.0（标准 Louvain）；> 1 → 划得更细更多社群；< 1 → 划得更粗更少社群。
- *   实现：把 ΔQ 公式里的 `kii * sigmaTot(C) / 2m` 项乘以 γ（标准做法，对应 RB 多分辨率模块度）。
- *   常用范围：0.5 ~ 3.0。极端值（< 0.1 / > 10）会导致全图一个社群 / 每节点自成社群。
+ * Louvain 在无向加权图上按邻接表插入顺序做局部移动，再把社群缩成节点做第二轮。
+ * 分辨率 γ 默认 1，越大划分越细。非正数或非有限值取默认值，其余限制在 0.01 到 100。
  */
 export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?: number }): Map<string, string> {
+  return louvainPartition(buildUndirectedAdj(snap), opts);
+}
+
+function louvainPartition(adj: LouvainAdj, opts?: { resolution?: number }): Map<string, string> {
   // 单轮局部移动的最大扫描次数与最小 ΔQ 改进阈值
   const maxIter = 10;
   const minImp = 1e-6;
-  // resolution：clamp 到合理范围避免数值溢出 / 全图坍缩；超出仍允许但提示
   const gamma = (() => {
     const raw = opts?.resolution ?? 1.0;
     if (!Number.isFinite(raw) || raw <= 0) return 1.0;
     return Math.max(0.01, Math.min(raw, 100));
   })();
 
-  const adj = buildUndirectedAdj(snap);
-  type AdjList = LouvainAdj;
-
   const allIds = Array.from(adj.keys());
   if (allIds.length === 0) return new Map();
 
   /** 对当前图（adj + 节点 ki = 邻居权之和）跑一轮局部移动，返回 nodeId→communityIdx */
-  const runLocalMove = (graph: AdjList): Map<string, number> => {
+  const runLocalMove = (graph: LouvainAdj): Map<string, number> => {
     const ids = Array.from(graph.keys());
-    if (ids.length === 0) return new Map();
     const ki = new Map<string, number>();
     let twoM = 0;
     for (const id of ids) {
@@ -1005,15 +987,14 @@ export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?
     const comTotalK = new Map<number, number>(); // 社群总度数 Σ_tot
     for (let i = 0; i < ids.length; i++) {
       node2com.set(ids[i], i);
-      comTotalK.set(i, ki.get(ids[i]) ?? 0);
+      comTotalK.set(i, ki.get(ids[i])!);
     }
 
     for (let iter = 0; iter < maxIter; iter++) {
       let improved = 0;
-      // 随机顺序更鲁棒，但为可复现先按字典序
       for (const i of ids) {
         const ci = node2com.get(i)!;
-        const kii = ki.get(i) ?? 0;
+        const kii = ki.get(i)!;
         // 邻居社群权 Σ_in
         const neighborWeightToCom = new Map<number, number>();
         for (const [j, w] of graph.get(i)!) {
@@ -1022,23 +1003,23 @@ export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?
         }
         // 把 i 移出 ci
         const wToCi = neighborWeightToCom.get(ci) ?? 0;
-        comTotalK.set(ci, (comTotalK.get(ci) ?? 0) - kii);
+        comTotalK.set(ci, comTotalK.get(ci)! - kii);
         // 计算移入每个候选社群的 ΔQ：2*(wToC - γ * ki * sigma_tot(C) / 2m)
         // 等价比较：argmax_c { wToC - γ * ki * sigma_tot(C) / 2m }
         // γ > 1：放大对 sigma_tot 大社群的惩罚 → 倾向多个小社群
         // γ < 1：缩小惩罚 → 倾向少数大社群
         let bestCom = ci;
-        let bestGain = wToCi - (gamma * (kii * (comTotalK.get(ci) ?? 0))) / twoM;
+        let bestGain = wToCi - (gamma * (kii * comTotalK.get(ci)!)) / twoM;
         for (const [c, wToC] of neighborWeightToCom) {
           if (c === ci) continue;
-          const gain = wToC - (gamma * (kii * (comTotalK.get(c) ?? 0))) / twoM;
+          const gain = wToC - (gamma * (kii * comTotalK.get(c)!)) / twoM;
           if (gain > bestGain + minImp) {
             bestGain = gain;
             bestCom = c;
           }
         }
         // 把 i 加入 bestCom
-        comTotalK.set(bestCom, (comTotalK.get(bestCom) ?? 0) + kii);
+        comTotalK.set(bestCom, comTotalK.get(bestCom)! + kii);
         if (bestCom !== ci) {
           node2com.set(i, bestCom);
           improved++;
@@ -1053,7 +1034,7 @@ export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?
   const firstPass = runLocalMove(adj);
 
   // 阶段 2：用 firstPass 的社群作为超节点，构造新图再跑一轮
-  const superAdj: AdjList = new Map();
+  const superAdj: LouvainAdj = new Map();
   for (const id of allIds) {
     const c = firstPass.get(id)!;
     const key = `c${c}`;
@@ -1077,12 +1058,7 @@ export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?
   let counter = 0;
   for (const id of allIds) {
     const inter = `c${firstPass.get(id)!}`;
-    const finalIdx = secondPass.get(inter);
-    if (finalIdx === undefined) {
-      // 不应发生：兜底自成一社群
-      result.set(id, `c${counter++}`);
-      continue;
-    }
+    const finalIdx = secondPass.get(inter)!;
     if (!finalRemap.has(finalIdx)) finalRemap.set(finalIdx, `c${counter++}`);
     result.set(id, finalRemap.get(finalIdx)!);
   }
@@ -1110,11 +1086,11 @@ export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?
  */
 export function computeLeiden(snap: RelationGraphSnapshot, opts?: { resolution?: number }): Map<string, string> {
   // Step 1: 先跑 Louvain
-  const louvain = computeLouvain(snap, opts);
+  const adj = buildUndirectedAdj(snap);
+  const louvain = louvainPartition(adj, opts);
   if (louvain.size === 0) return louvain;
 
   // Step 2: 按 Louvain 社群分组，组内做 BFS 连通分量
-  const adj = buildUndirectedAdj(snap);
   const groups = new Map<string, string[]>();
   for (const [id, c] of louvain) {
     if (!groups.has(c)) groups.set(c, []);
@@ -1174,7 +1150,7 @@ export function computeLeiden(snap: RelationGraphSnapshot, opts?: { resolution?:
  *
  * **复杂度**：O(N · avgDeg · T)。对 400 节点 + T=20 几乎 instant；< 1000 节点都可放心用。
  *
- * **确定性**：内置 mulberry32 伪随机种子（由 node id 串字典序导出），跨进程同一 snapshot 输出
+ * **确定性**：内置 mulberry32 伪随机种子（按邻接表插入顺序从节点编号导出），跨进程同一 snapshot 输出
  * 完全可复现；避免 Math.random 让 evictByQuota 每次结果都漂移。
  *
  * **不做**：
@@ -1215,11 +1191,6 @@ export function computeSlpa(snap: RelationGraphSnapshot): Map<string, CommunityM
     // 频率分布抽样：边权不影响抽样概率（speaker 的"个人意志"），只影响 listener 计票
     let total = 0;
     for (const c of mem.values()) total += c;
-    if (total <= 0) {
-      // 兜底：返回第一个 key
-      const it = mem.keys().next();
-      return it.done ? '' : it.value;
-    }
     let pick = rand() * total;
     for (const [label, c] of mem) {
       pick -= c;
@@ -1280,12 +1251,12 @@ export function computeSlpa(snap: RelationGraphSnapshot): Map<string, CommunityM
           bestLabel = label;
         }
       }
-      keep.push({ rawLabel: bestLabel, freq: Math.max(bestC, 1) });
+      keep.push({ rawLabel: bestLabel, freq: bestC });
     }
     // 归一化到 weight ∈ (0, 1] 且 Σweight = 1
     let sum = 0;
     for (const k of keep) sum += k.freq;
-    if (sum > 0) for (const k of keep) k.freq = k.freq / sum;
+    for (const k of keep) k.freq /= sum;
     keep.sort((a, b) => b.freq - a.freq || a.rawLabel.localeCompare(b.rawLabel));
     pending.set(id, keep);
   }
@@ -1473,19 +1444,11 @@ export function jaccardChars(a: string, b: string): number {
   let inter = 0;
   for (const c of setA) if (setB.has(c)) inter++;
   const uni = setA.size + setB.size - inter;
-  if (uni === 0) return 0;
   return inter / uni;
 }
 
 /**
- * 计算两个 event 的字符级 Jaccard。专用于 consolidate 候选评估：
- * - title 必算（normalize 后通常很短，含义稳定）；
- * - summary 仅在**两边都有**时参与加权：fused = 0.6·titleJac + 0.4·summaryJac；
- * - 任一方缺 summary → 退化为 titleJac，避免"一方有长 summary、一方空"导致并集被
- *   单侧 token 拉大、相似度被人为压低（这是历史上同会话同主题事件未被合并的主因）。
- *
- * 这里把 title/summary 分开算，比 `jaccardChars('${title} ${summary}', '${title} ${summary}')`
- * 更稳定：原写法把 title 字符稀释到 summary 池里，标题完全相同时也会被低估。
+ * 标题和摘要分别按归一化后的字符集合算 Jaccard。双方都有摘要时标题占 0.6、摘要占 0.4，否则只看标题。
  */
 export function eventPairJaccard(
   a: { title: string; summary?: string },
@@ -1543,6 +1506,57 @@ export function computeEntityEmbeddingHash(name: string, summary?: string, entit
  */
 export function embeddingHashFor(textHash: string, modelId: string | undefined): string {
   return modelId ? `${textHash}@${modelId}` : textHash;
+}
+
+/** 提取器和手动压缩共用的配额。 */
+export interface EvictionConfig {
+  /** 人物节点总数上限；超过则按 (age/mentionCount/PR) 排序删除老旧低活跃节点。0=不限。 */
+  maxPersons: number;
+  /** 事件节点总数上限；按裸事件优先级、年龄、有效权重、证据数与 PageRank 排序。0=不限。 */
+  maxEvents: number;
+  /** 实体节点总数上限。0=不限。 */
+  maxEntities: number;
+  /** 边总数上限（按有效权重乘两端 PageRank 均值排序）。0=不限。 */
+  maxEdges: number;
+  /** PageRank 阻尼系数，淘汰打分用。默认 0.85 */
+  pagerankDamping: number;
+  /** PageRank 最大迭代次数。默认 20（图较大时可调大） */
+  pagerankIterations: number;
+  /** PageRank 收敛阈值（L1 误差），达到即提前停止。默认 1e-4 */
+  pagerankEpsilon: number;
+  /** 淘汰滞回：count >= ceil(quota * (1+pct)) 才触发；用以避免每写一条都裁。默认 0.2 */
+  evictHysteresisPct: number;
+  /** 触发后裁到 floor(quota × pct)。默认 0.8，配合 hysteresis=0.2 → 单次清理 ~40% quota */
+  evictTargetPct: number;
+  /** 权重衰减半衰期，默认 180 天，非正值关闭衰减。计算见 effectiveWeight。 */
+  weightDecayHalfLifeDays: number;
+  /** 权重衰减下限因子，默认 0.3。 */
+  weightDecayFloor: number;
+  /**
+   * evictByQuota 之后运行的社群发现算法。默认 'louvain'。
+   * - 'louvain' / 'leiden'：硬划分，每个节点恰好属于一个社群（leiden 额外保证社群内部连通）
+   * - 'slpa'：Speaker-Listener Label Propagation，原生重叠社区；跨群人物能获得多个社群隶属度
+   */
+  communityAlgorithm: 'louvain' | 'leiden' | 'slpa';
+}
+
+export function buildEvictQuota(ev: EvictionConfig) {
+  return {
+    maxPersons: ev.maxPersons,
+    maxEvents: ev.maxEvents,
+    maxEntities: ev.maxEntities,
+    maxEdges: ev.maxEdges,
+    pagerankDamping: ev.pagerankDamping,
+    pagerankIterations: ev.pagerankIterations,
+    pagerankEpsilon: ev.pagerankEpsilon,
+    hysteresisPct: ev.evictHysteresisPct,
+    targetPct: ev.evictTargetPct,
+    decay: {
+      halfLifeDays: ev.weightDecayHalfLifeDays,
+      floor: ev.weightDecayFloor,
+    },
+    communityAlgorithm: ev.communityAlgorithm,
+  };
 }
 
 export function hasGraphQuota(q: { maxPersons: number; maxEvents: number; maxEntities: number; maxEdges: number }) {

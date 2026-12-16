@@ -90,18 +90,22 @@ const addsWork = {
   remove: [],
 };
 
+function extractWithExpiredFact() {
+  return extract(
+    [
+      { id: 'f0', text: '名叫阿一', temporality: 'permanent', daysAgo: 200 },
+      { id: 'f1', text: '最近在备考', temporality: 'temporary', daysAgo: 100 },
+      { id: 'f2', text: '喜欢猫', temporality: 'permanent', daysAgo: 30 },
+      { id: 'f3', text: '喜欢爵士乐', temporality: 'permanent', daysAgo: 20 },
+      { id: 'f4', text: '最近在学吉他', temporality: 'temporary', daysAgo: 10 },
+    ],
+    addsWork,
+  );
+}
+
 describe('plugin-user-profile: 事实超过上限时先淘汰已不注入的近况', () => {
   it('过期的近况先走：比它更久没改写的长期事实留下', async () => {
-    const run = await extract(
-      [
-        { id: 'f0', text: '名叫阿一', temporality: 'permanent', daysAgo: 200 },
-        { id: 'f1', text: '最近在备考', temporality: 'temporary', daysAgo: 100 },
-        { id: 'f2', text: '喜欢猫', temporality: 'permanent', daysAgo: 30 },
-        { id: 'f3', text: '喜欢爵士乐', temporality: 'permanent', daysAgo: 20 },
-        { id: 'f4', text: '最近在学吉他', temporality: 'temporary', daysAgo: 10 },
-      ],
-      addsWork,
-    );
+    const run = await extractWithExpiredFact();
     await vi.waitFor(async () => expect((await run.stored()).map(f => f.text)).toContain('在上海上班'));
     expect((await run.stored()).map(f => f.text)).toEqual([
       '名叫阿一',
@@ -134,19 +138,18 @@ describe('plugin-user-profile: 事实超过上限时先淘汰已不注入的近�
   });
 
   it('淘汰时记一条 info：写条数，不写淘汰的事实', async () => {
-    const run = await extract(
-      [
-        { id: 'f0', text: '名叫阿一', temporality: 'permanent', daysAgo: 200 },
-        { id: 'f1', text: '最近在备考', temporality: 'temporary', daysAgo: 100 },
-        { id: 'f2', text: '喜欢猫', temporality: 'permanent', daysAgo: 30 },
-        { id: 'f3', text: '喜欢爵士乐', temporality: 'permanent', daysAgo: 20 },
-        { id: 'f4', text: '最近在学吉他', temporality: 'temporary', daysAgo: 10 },
-      ],
-      addsWork,
-    );
+    const run = await extractWithExpiredFact();
     await vi.waitFor(() => expect(run.infos.some(line => line.includes('淘汰 1 条'))).toBe(true));
     expect(run.infos.some(line => line.includes('最近在备考') || line.includes('onebot:u1'))).toBe(false);
   });
+});
+
+it.each(['', '尾'])('新增事实保留明确的短期时效，时间线索按四十个码点截断，后缀为 %j', async tail => {
+  const text = `${'甲'.repeat(39)}𠮷`;
+  const run = await extract([], { add: [{ ...addsWork.add[0], temporality: 'temporary', timeHint: text + tail }] });
+  await vi.waitFor(async () =>
+    expect(await run.stored()).toMatchObject([{ timeHint: text, temporality: 'temporary' }]),
+  );
 });
 
 describe('plugin-user-profile: 改写事实时没写时效', () => {
@@ -171,4 +174,16 @@ describe('plugin-user-profile: 改写事实时没写时效', () => {
     await vi.waitFor(async () => expect((await run.stored()).map(f => f.text)).toEqual(['最近在搬家']));
     expect((await run.stored())[0].temporality).toBe('temporary');
   });
+});
+
+it.each([
+  [undefined, 'temporary'],
+  ['permanent', 'permanent'],
+])('改写不存在的编号按新增处理，时效为 %j 时只按分类补缺省值', async (temporality, expected) => {
+  const run = await extract([], {
+    update: [{ id: 'missing', text: '最近在搬家', category: '近期处境', temporality, sourceQuote: '最近在搬家' }],
+  });
+  await vi.waitFor(async () =>
+    expect(await run.stored()).toMatchObject([{ text: '最近在搬家', temporality: expected }]),
+  );
 });

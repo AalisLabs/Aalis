@@ -61,8 +61,9 @@ export const nameIn = (names: Readonly<Record<string, string | TextRef>>, value:
   Object.hasOwn(names, value) ? names[value] : value;
 
 /** 边上的关系：人物对事件、实体是角色，其余是关系类型 */
-const edgeLabel = (edge: RelationEdge) =>
-  nameIn(RELATION_NAMES, edge.kind === 'person-event' || edge.kind === 'person-entity' ? edge.role : edge.relationType);
+export const edgeRelation = (e: RelationEdge) =>
+  e.kind === 'person-event' || e.kind === 'person-entity' ? e.role : e.relationType;
+const edgeLabel = (edge: RelationEdge) => nameIn(RELATION_NAMES, edgeRelation(edge));
 
 /** 实体类型的显示名（存储里的值照旧）；/relation orphans 同用 */
 export const ENTITY_KIND_NAMES: Record<EntityKind, TextRef> = {

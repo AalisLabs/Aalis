@@ -62,7 +62,7 @@ describe('plugin-user-profile: user_profile_lookup', () => {
     expect(Object.keys(parameters.properties)).toEqual(['user_key', 'platform', 'user_id']);
   });
 
-  it('user_key 直查与 platform + user_id 组合查到同一份档案', async () => {
+  it('user_key 与组合参数都能查档案，同时给出时优先用去除首尾空白的 user_key', async () => {
     const { call } = await setup();
     const expected = {
       ok: true,
@@ -76,6 +76,7 @@ describe('plugin-user-profile: user_profile_lookup', () => {
       relationSummary: '关系强度：12.5/100；累计互动：7 次。',
     };
     expect(await call({ user_key: 'onebot:u1' })).toEqual(expected);
+    expect(await call({ user_key: ' onebot:u1 ', platform: 'onebot', user_id: 'u2' })).toEqual(expected);
     expect(await call({ platform: 'onebot', user_id: 'u1' })).toEqual(expected);
   });
 

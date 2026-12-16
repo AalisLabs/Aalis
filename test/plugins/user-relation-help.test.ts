@@ -3,7 +3,7 @@ import { type AuthorityService, thresholdRank } from '../../packages/api-authori
 import type { BoundCommands } from '../../packages/api-commands/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
-import { type EvictionConfig, registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
+import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import type { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 
@@ -27,7 +27,7 @@ function relationRegistry(level: number): CommandRegistry {
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
   registerRelationCommands({ commands, gateway: {}, llm: {}, logger: silent } as never, {} as RelationService, {
-    eviction: {} as EvictionConfig,
+    eviction: {} as import('../../packages/plugin-user-relation/src/utils.js').EvictionConfig,
     consolidateAutoLink: false,
     consolidateSkipLowScorePairs: false,
     consolidateLowScoreThreshold: 0,

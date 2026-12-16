@@ -11,8 +11,9 @@ import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js'
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import { type EvictionConfig, registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
+import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
+import type { EvictionConfig } from '../../packages/plugin-user-relation/src/utils.js';
 import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';

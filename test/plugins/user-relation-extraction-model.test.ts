@@ -43,30 +43,35 @@ async function extractWith(extractionModel: Record<string, unknown>): Promise<st
   await app.plugins.register(memoryInMemory);
   await app.plugins.register(userRelationPlugin, {
     extractionEnabled: true,
-    triggerEveryNMessages: 1,
+    triggerEveryNMessages: 2,
     agentInjection: false,
     toolsEnabled: false,
     commandsEnabled: false,
     extractionModel,
   });
   expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
-  await host.memory.use.saveMessage(SESSION, {
-    role: 'user',
-    content: '<原文>',
-    timestamp: 1,
-    metadata: { messageId: 'm1', userId: 'u1', platform: 'onebot' },
-  });
-  await host.events.use.emit('inbound:message:archived', {
-    sessionId: SESSION,
-    incoming: { content: '<原文>', sessionId: SESSION, platform: 'onebot', userId: 'u1' },
-    archivedMessage: { role: 'user', content: '<原文>', timestamp: 1 },
-  });
+  for (const timestamp of [1, 2]) {
+    const archivedMessage = { role: 'user' as const, content: '<原文>', timestamp };
+    await host.memory.use.saveMessage(SESSION, {
+      ...archivedMessage,
+      metadata: { messageId: String(timestamp), userId: 'u1', platform: 'onebot' },
+    });
+    await host.events.use.emit('inbound:message:archived', {
+      sessionId: SESSION,
+      incoming: { content: '<原文>', sessionId: SESSION, platform: 'onebot', userId: 'u1' },
+      archivedMessage,
+    });
+    if (timestamp === 1) {
+      await new Promise(resolve => setImmediate(resolve));
+      expect(called).toHaveLength(0);
+    }
+  }
   await vi.waitFor(() => expect(called).toHaveLength(1));
   return called;
 }
 
 describe('plugin-user-relation：提取模型', () => {
-  it('两项都填了按它取', async () => {
+  it('收满配置的两条消息才提取，模型两项都填时按它取', async () => {
     expect(await extractWith({ provider: 'p-low', model: 'a' })).toEqual(['a']);
   });
 

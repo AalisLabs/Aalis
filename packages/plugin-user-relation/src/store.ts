@@ -17,12 +17,18 @@
  * 真要扩到 10k+ 再加索引（届时换 namespace 划分即可）。
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
+import { clearMetadataNamespaces, type MemoryService, type MetadataEntry } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
 
-import { PersonEventRoles, RecommendedPersonEntityRoles } from './types.js';
+import {
+  EventCategories,
+  PersonEventRoles,
+  PersonHierarchyValues,
+  RecommendedPersonEntityRoles,
+  Sentiments,
+} from './types.js';
 import { EDGE_ENDPOINT_KINDS, edgeEndpoints, edgeReferences, type NodeKind, stringList } from './utils.js';
 export const RELATION_NAMESPACE = 'user-relation';
 /**
@@ -93,11 +99,42 @@ export interface MergeRejectRecord {
 const isText = (v: unknown): v is string => typeof v === 'string';
 const optionalText = (v: unknown) => v === undefined || isText(v);
 
+const optionalNumber = (v: unknown) => v === undefined || Number.isFinite(v);
+function validHistory(value: unknown, kind: 'weight' | 'name') {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every(
+        item =>
+          item &&
+          Number.isFinite(item.at) &&
+          optionalText(item.by) &&
+          optionalText(item.reason) &&
+          (kind === 'name'
+            ? isText(item.from) && isText(item.to)
+            : Number.isFinite(item.from) &&
+              Number.isFinite(item.to) &&
+              (item.action === 'strengthen' || item.action === 'weaken')),
+      ))
+  );
+}
+
 // 同时检查键与内容，避免损坏的编号在下一次读改写时指向其他记录。
 function validRecord(prefix: string, key: string, data: Record<string, unknown>): boolean {
   if (!data || !isText(data.id) || !data.id || key !== prefix + data.id) return false;
   if (!Number.isFinite(data.firstSeenAt)) return false;
-  if (prefix !== EDGE_PREFIX && (!Number.isFinite(data.mentionCount) || !Number.isFinite(data.lastMentionedAt)))
+  if (
+    prefix !== EDGE_PREFIX &&
+    (!Number.isFinite(data.mentionCount) ||
+      !Number.isFinite(data.lastMentionedAt) ||
+      !optionalNumber(data.lastPageRank) ||
+      !optionalNumber(data.lastPageRankAt) ||
+      !optionalText(data.communityId) ||
+      !optionalNumber(data.communityIdAt) ||
+      (data.communityMemberships !== undefined &&
+        (!Array.isArray(data.communityMemberships) ||
+          !data.communityMemberships.every(m => m && isText(m.id) && Number.isFinite(m.weight)))))
+  )
     return false;
   if (prefix === PERSON_PREFIX) {
     return (
@@ -111,7 +148,7 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
   if (
     !Number.isFinite(data.weight) ||
     !Number.isFinite(data.lastReinforcedAt) ||
-    (data.decayBase !== undefined && !Number.isFinite(data.decayBase)) ||
+    !optionalNumber(data.decayBase) ||
     !Array.isArray(data.evidence) ||
     !data.evidence.every(
       e =>
@@ -124,11 +161,23 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
       !isText(data.kind) ||
       !Object.hasOwn(EDGE_ENDPOINT_KINDS, data.kind) ||
       !optionalText(data.description) ||
-      (data.weightHistory !== undefined && !Array.isArray(data.weightHistory))
+      !validHistory(data.weightHistory, 'weight')
     )
       return false;
     const edge = data as unknown as RelationEdge;
     if (!edgeEndpoints(edge).every(isText)) return false;
+    if (
+      (edge.kind === 'person-event' || edge.kind === 'person-entity') &&
+      edge.sentiment !== undefined &&
+      !Sentiments.includes(edge.sentiment)
+    )
+      return false;
+    if (
+      edge.kind === 'person-person' &&
+      edge.hierarchy !== undefined &&
+      !PersonHierarchyValues.includes(edge.hierarchy)
+    )
+      return false;
     if (edge.kind === 'person-entity') return RecommendedPersonEntityRoles.includes(edge.role);
     if (edge.kind === 'person-event') return PersonEventRoles.includes(edge.role);
     return isText(edge.relationType) && typeof edge.directed === 'boolean';
@@ -136,17 +185,21 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
   if (
     !optionalText(data.summary) ||
     (data.aliases !== undefined && !stringList(data.aliases)) ||
-    (data.nameHistory !== undefined && !Array.isArray(data.nameHistory))
+    !optionalText(data.embeddingHash) ||
+    !validHistory(data.nameHistory, 'name')
   )
     return false;
   if (prefix === EVENT_PREFIX)
     return (
       isText(data.title) &&
+      (data.category === undefined || EventCategories.some(category => category === data.category)) &&
       isText(data.sessionScope) &&
       Array.isArray(data.occurrences) &&
       data.occurrences.every(Number.isFinite)
     );
-  return isText(data.name) && isText(data.entityKind);
+  return (
+    isText(data.name) && isText(data.entityKind) && (data.summaryStale === undefined || data.summaryStale === true)
+  );
 }
 
 export class RelationStore {
@@ -195,7 +248,7 @@ export class RelationStore {
       cancelled: current?.cancelled ?? cancelled,
     };
     if (!write) return this.context.run(context, run);
-    // 只串行化读改写，模型推理和整图扫描不占写入队列。失败交还调用方，后续写仍可继续。
+    // 串行化读改写，模型推理不占写入队列。失败交还调用方，后续写仍可继续。
     const result = this.tail.then(() => this.context.run(context, run));
     this.tail = result.then(
       () => {},
@@ -211,15 +264,22 @@ export class RelationStore {
 
   private clearGen = 0;
   private clearing = 0;
-  /** 已发出、尚未落定的写入。清空先等它们落定再列举删除，否则晚到的一条会落在删除之后 */
-  private readonly inflightPuts = new Set<Promise<void>>();
+  /** 清空先等在途增删落定再列举删除，避免迟到的写入残留或删除同键新记录。 */
+  private readonly inflightWrites = new Set<Promise<void>>();
 
-  /** 本类的 saveMetadata 都经这里发出，登记在 inflightPuts 直到落定 */
   private put(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
     if (this.cleared) throw new Error('关系图已清空或来源会话已删除，取消写入');
-    const p = this.memory.saveMetadata(namespace, key, data);
-    this.inflightPuts.add(p);
-    const settle = () => this.inflightPuts.delete(p);
+    return this.trackWrite(this.memory.saveMetadata(namespace, key, data));
+  }
+
+  private remove(namespace: string, key: string) {
+    if (this.cleared) return;
+    return this.trackWrite(this.memory.deleteMetadata(namespace, key));
+  }
+
+  private trackWrite(p: Promise<void>) {
+    this.inflightWrites.add(p);
+    const settle = () => this.inflightWrites.delete(p);
     p.then(settle, settle);
     return p;
   }
@@ -240,7 +300,7 @@ export class RelationStore {
   }
 
   async deletePerson(platform: string, userId: string): Promise<void> {
-    await this.memory.deleteMetadata(RELATION_NAMESPACE, personKey(platform, userId));
+    await this.remove(RELATION_NAMESPACE, personKey(platform, userId));
   }
 
   // ----- Event -----
@@ -255,8 +315,8 @@ export class RelationStore {
   }
 
   async deleteEvent(eventId: string): Promise<void> {
-    await this.memory.deleteMetadata(RELATION_NAMESPACE, eventKey(eventId));
-    await this.memory.deleteMetadata(RELATION_VECTOR_NAMESPACE, vectorKey('event', eventId));
+    await this.remove(RELATION_NAMESPACE, eventKey(eventId));
+    await this.remove(RELATION_VECTOR_NAMESPACE, vectorKey('event', eventId));
   }
 
   // ----- Entity -----
@@ -271,8 +331,8 @@ export class RelationStore {
   }
 
   async deleteEntity(entityId: string): Promise<void> {
-    await this.memory.deleteMetadata(RELATION_NAMESPACE, entityKey(entityId));
-    await this.memory.deleteMetadata(RELATION_VECTOR_NAMESPACE, vectorKey('entity', entityId));
+    await this.remove(RELATION_NAMESPACE, entityKey(entityId));
+    await this.remove(RELATION_VECTOR_NAMESPACE, vectorKey('entity', entityId));
   }
 
   // ----- Edge -----
@@ -287,7 +347,7 @@ export class RelationStore {
   }
 
   async deleteEdge(edgeId: string): Promise<void> {
-    await this.memory.deleteMetadata(RELATION_NAMESPACE, edgeKey(edgeId));
+    await this.remove(RELATION_NAMESPACE, edgeKey(edgeId));
   }
 
   // ----- MergeReject 缓存（consolidate LLM 否决合并的持久化去重） -----
@@ -306,40 +366,42 @@ export class RelationStore {
   }
 
   async deleteMergeReject(aId: string, bId: string): Promise<void> {
-    await this.memory.deleteMetadata(RELATION_NAMESPACE, mergeRejectKey(aId, bId));
+    await this.remove(RELATION_NAMESPACE, mergeRejectKey(aId, bId));
   }
 
   /** 当某个节点被合并/删除时，清理所有涉及它的 MergeReject 缓存（旧 id 不再有效）。 */
-  async deleteMergeRejects(ids: ReadonlySet<string>): Promise<void> {
-    const entries = await this.memory.listMetadata(RELATION_NAMESPACE);
+  async deleteMergeRejects(ids: ReadonlySet<string>, known?: MetadataEntry[]): Promise<void> {
+    const entries = known ?? (await this.memory.listMetadata(RELATION_NAMESPACE));
     for (const { key, data } of entries) {
       if (!key.startsWith(MERGE_REJECT_PREFIX)) continue;
       const r = data as unknown as MergeRejectRecord;
       if (ids.has(r.aId) || ids.has(r.bId)) {
-        await this.memory.deleteMetadata(RELATION_NAMESPACE, key);
+        await this.remove(RELATION_NAMESPACE, key);
       }
     }
   }
 
   // ----- 全量加载（webui / 注入用） -----
 
-  async loadAll(): Promise<RelationGraphSnapshot> {
+  /** 清理时顺带收集否决记录，避免为了删除缓存再扫全图。 */
+  async loadAll(rejects?: MetadataEntry[]): Promise<RelationGraphSnapshot> {
     const entries = await this.memory.listMetadata(RELATION_NAMESPACE);
-    const persons: PersonNode[] = [];
-    const events: EventNode[] = [];
-    const entities: EntityNode[] = [];
-    const edges: RelationEdge[] = [];
-
-    for (const { key, data } of entries) {
+    const graph: RelationGraphSnapshot = { persons: [], events: [], entities: [], edges: [] };
+    for (const entry of entries) {
+      const { key, data } = entry;
+      if (rejects && key.startsWith(MERGE_REJECT_PREFIX)) {
+        rejects.push(entry);
+        continue;
+      }
       const prefix = this.validPrefix(key, data);
       if (!prefix) continue;
-      if (prefix === PERSON_PREFIX) persons.push(data as unknown as PersonNode);
-      else if (prefix === EVENT_PREFIX) events.push(stripInlineVector(data) as unknown as EventNode);
-      else if (prefix === ENTITY_PREFIX) entities.push(stripInlineVector(data) as unknown as EntityNode);
-      else edges.push(data as unknown as RelationEdge);
+      if (prefix === PERSON_PREFIX) graph.persons.push(data as unknown as PersonNode);
+      else if (prefix === EVENT_PREFIX) graph.events.push(stripInlineVector(data) as unknown as EventNode);
+      else if (prefix === ENTITY_PREFIX) graph.entities.push(stripInlineVector(data) as unknown as EntityNode);
+      else graph.edges.push(data as unknown as RelationEdge);
     }
 
-    return { persons, events, entities, edges };
+    return graph;
   }
 
   /**
@@ -357,7 +419,7 @@ export class RelationStore {
     const memory = this.memory;
     this.clearing++;
     try {
-      await Promise.allSettled(this.inflightPuts);
+      await Promise.allSettled(this.inflightWrites);
       const [graphKeys] = await clearMetadataNamespaces(
         memory,
         [RELATION_NAMESPACE, RELATION_VECTOR_NAMESPACE],

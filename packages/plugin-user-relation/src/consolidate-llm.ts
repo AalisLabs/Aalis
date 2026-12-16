@@ -32,7 +32,7 @@ export interface PairNeighborProfile {
 export interface PairScores {
   /** 余弦相似（embedding 向量内积）0..1 */
   cosineScore?: number;
-  /** 文本/集合 Jaccard 相似 0..1（事件用 title+aliases token；实体用 name+aliases） */
+  /** 事件计分见 eventPairJaccard。实体宽召回的名称与别名集合无交集。 */
   jaccardScore?: number;
   /** 结构相似（Katz + AA 等图相似度融合）0..1 */
   structuralScore?: number;
@@ -107,7 +107,7 @@ function fmtEvidence(qs?: string[]): string {
  * - isSame=false, hierarchy=undefined：两实体不相关或冲突，调用方应记 mergeReject
  * - isSame=false, hierarchy={parentId,childId}：两实体存在 part-of 关系（父子/包含），
  *   调用方应**拒绝合并**，改建 entity-entity[part-of] 边，避免父概念被并入子概念（或反之）。
- * 模型调用失败时另带 failed（isSame=false）：没有判过，调用方不合并、也不记 mergeReject，下次整理再判。
+ * 调用失败或判定无效时另带 failed（isSame=false）：没有判过，调用方不合并、也不记 mergeReject，下次整理再判。
  */
 interface AliasPairResult {
   isSame: boolean;
@@ -119,7 +119,7 @@ interface AliasPairResult {
 /**
  * (A) 判断两个实体的关系。LLM 输出 JSON 三态 verdict：
  *   {"verdict": "same" | "different", "reason": string} 或 {"verdict": "hierarchy", "parent": "A" | "B", "reason": string}。
- * 解析失败、verdict 非法或 hierarchy 缺 parent → isSame=false。
+ * 无法解析、verdict 非法或 hierarchy 缺少合法 parent 时返回 failed。
  *
  * F2 / 统一改造：给 LLM 喂"对称且丰富"的上下文，便于科学判断是否合并：
  *   - 双方 ≤3 条 evidence 文本片段
@@ -192,18 +192,18 @@ export async function verifyAliasPair(
   try {
     const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as { verdict?: unknown; reason?: unknown; parent?: unknown } | undefined;
-    if (!parsed) return { isSame: false, reason: 'LLM 输出无法解析' };
+    if (!parsed) return { isSame: false, failed: true, reason: 'LLM 输出无法解析' };
     const reason = typeof parsed.reason === 'string' ? parsed.reason : '';
     if (parsed.verdict === 'same') return { isSame: true, reason };
     if (parsed.verdict === 'hierarchy') {
       const parent = parsed.parent === 'A' || parsed.parent === 'B' ? parsed.parent : null;
-      if (!parent) return { isSame: false, reason: `${reason}（hierarchy 但 parent 字段缺失，按 different 处理）` };
+      if (!parent) return { isSame: false, failed: true, reason: 'hierarchy 缺少合法的 parent' };
       const parentId = parent === 'A' ? a.id : b.id;
       const childId = parent === 'A' ? b.id : a.id;
       return { isSame: false, reason, hierarchy: { parentId, childId } };
     }
     if (parsed.verdict === 'different') return { isSame: false, reason };
-    return { isSame: false, reason: `LLM verdict 字段非法："${String(parsed.verdict)}"` };
+    return { isSame: false, failed: true, reason: `LLM verdict 字段非法："${String(parsed.verdict)}"` };
   } catch (err) {
     signal?.throwIfAborted();
     return { isSame: false, failed: true, reason: `LLM 调用失败: ${err instanceof Error ? err.message : String(err)}` };
@@ -215,7 +215,7 @@ export async function verifyAliasPair(
  * 类比 verifyAliasPair，针对 EventNode 字段（title/summary/category/aliases）。
  *
  * 调用方应已经过结构相似 + 文本相似双向过滤（避免对全图 N² 个 pair 调 LLM）。
- * 解析失败 → 视为 false（保守不合并）；模型调用失败另带 failed，同 verifyAliasPair。
+ * 调用失败或 isSame 不是布尔值时返回 failed。
  *
  * 统一改造：与 verifyAliasPair 对称，同时接收邻居剖面（计数 + top-K 名字+权重）+ 多维相似度分数。
  */
@@ -271,7 +271,8 @@ export async function verifyEventPair(
   try {
     const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as { isSame?: unknown; reason?: unknown } | undefined;
-    if (!parsed || typeof parsed.isSame !== 'boolean') return { isSame: false, reason: 'LLM 输出无法解析' };
+    if (!parsed || typeof parsed.isSame !== 'boolean')
+      return { isSame: false, failed: true, reason: 'LLM 输出无法解析' };
     return { isSame: parsed.isSame, reason: typeof parsed.reason === 'string' ? parsed.reason : '' };
   } catch (err) {
     signal?.throwIfAborted();
@@ -339,15 +340,14 @@ export async function rewriteEntitySummary(
 /**
  * (C) 推断实体父子层级：给定一批「名称上有包含关系」的实体对，让 LLM 确认是否真实存在 part-of 关系。
  * 输入：候选列表，每项 {parent, child}（parent 名称是 child 名称的子串）。
- * 输出：每项 {parentId, childId, confirmed, reason}。
- * 解析失败 / LLM 表示 false → confirmed=false。
+ * 只返回模型明确确认的父子编号，顺序与候选一致。
  */
 export async function inferEntityHierarchy(
   logger: Logger | undefined,
   model: LLMModel,
   candidates: Array<{ parent: EntityNode; child: EntityNode }>,
   signal?: AbortSignal,
-): Promise<Array<{ parentId: string; childId: string; confirmed: boolean; reason: string }>> {
+): Promise<Array<{ parentId: string; childId: string }>> {
   if (candidates.length === 0) return [];
   const candidateLines = candidates.map(
     (c, i) =>
@@ -369,39 +369,20 @@ export async function inferEntityHierarchy(
   ];
   try {
     const raw = await chatText(model, prompt, 0, signal);
-    const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown; reason?: unknown }> | undefined;
+    const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown }> | undefined;
     if (!Array.isArray(parsed)) {
       logger?.warn('[user-relation] inferEntityHierarchy: LLM 输出无法解析为数组');
-      return candidates.map(c => ({
-        parentId: c.parent.id,
-        childId: c.child.id,
-        confirmed: false,
-        reason: 'LLM 输出解析失败',
-      }));
+      return [];
     }
-    return candidates.map((c, i) => {
-      const item = parsed.find(x => x.index === i);
-      if (!item || typeof item.isPartOf !== 'boolean') {
-        return { parentId: c.parent.id, childId: c.child.id, confirmed: false, reason: 'LLM 未返回该项' };
-      }
-      return {
-        parentId: c.parent.id,
-        childId: c.child.id,
-        confirmed: item.isPartOf,
-        reason: typeof item.reason === 'string' ? item.reason : '',
-      };
-    });
+    return candidates.flatMap((c, i) =>
+      parsed.find(x => x.index === i)?.isPartOf === true ? [{ parentId: c.parent.id, childId: c.child.id }] : [],
+    );
   } catch (err) {
     signal?.throwIfAborted();
     logger?.warn(
       `[user-relation] inferEntityHierarchy LLM 调用失败: ${err instanceof Error ? err.message : String(err)}`,
     );
-    return candidates.map(c => ({
-      parentId: c.parent.id,
-      childId: c.child.id,
-      confirmed: false,
-      reason: `LLM 失败: ${err instanceof Error ? err.message : String(err)}`,
-    }));
+    return [];
   }
 }
 

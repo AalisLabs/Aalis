@@ -179,6 +179,35 @@ it('多次回写不能让同一未强化事件的权重低于原值的 30%', asy
     await app.stop();
   }
 });
+
+it.each([{ weight: 0.8 }, { lastReinforcedAt: 2 }])('衰减计算前已有另一笔权重更新 %j，跳过这一条', async patch => {
+  const { service, app, store } = await setup();
+  const event = { ...(await service.createEvent({ title: '聚会', evidence: [] })), lastReinforcedAt: 1 };
+  await store.upsertEvent(event);
+  const load = store.loadAll.bind(store);
+  vi.spyOn(store, 'loadAll').mockImplementationOnce(async () => {
+    const before = await load();
+    await store.upsertEvent({ ...event, ...patch });
+    return before;
+  });
+  expect((await service.rewriteWeights({ halfLifeDays: 1, floor: 0.3 })).events).toBe(0);
+  expect(await store.getEvent(event.id)).toEqual({ ...event, ...patch });
+  await app.stop();
+});
+
+it('权重已到下限时不推进强化时间或计作衰减写入', async () => {
+  const { service, app, store } = await setup();
+  const event = {
+    ...(await service.createEvent({ title: '聚会', evidence: [] })),
+    lastReinforcedAt: 1,
+    weight: 0.3,
+    decayBase: 1,
+  };
+  await store.upsertEvent(event);
+  expect((await service.rewriteWeights({ halfLifeDays: 1, floor: 0.3 })).events).toBe(0);
+  expect(await store.getEvent(event.id)).toEqual(event);
+  await app.stop();
+});
 it('没有可用模型时整理边不扫描待重写摘要', async () => {
   const { app, service, store } = await setup();
   await service.createEntity({ name: '地点', entityKind: 'place', evidence: [] });
@@ -324,7 +353,7 @@ it('按实体编号强化也会增加权重', async () => {
   await app.stop();
   expect(next?.weight).toBeCloseTo(entity.weight + 0.3);
 });
-it.each(['maxPersons', 'maxEvents', 'maxEntities'])('按 %s 淘汰时回执计入级联删边和孤儿', async limit => {
+it.each(['maxPersons', 'maxEvents', 'maxEntities'])('按 %s 淘汰后只对剩余边算配额，回执计入孤儿', async limit => {
   const { app, service } = await setup();
   const person = await service.observePerson('test', 'a');
   const event = await service.createEvent({ title: '事件', evidence: [] });
@@ -334,12 +363,14 @@ it.each(['maxPersons', 'maxEvents', 'maxEntities'])('按 %s 淘汰时回执计�
   const report = await service.evictByQuota({
     maxEvents: 0,
     maxEntities: 0,
-    maxEdges: 0,
+    maxEdges: 2,
+    targetPct: 0.4,
     [limit]: 1,
     hysteresisPct: 0,
   });
   const graph = await service.loadAll();
   await app.stop();
+  expect(graph.edges).toHaveLength(limit === 'maxEvents' ? 0 : 1);
   expect(report).toEqual({
     deletedPersons: 1 - graph.persons.length,
     deletedEvents: 1 - graph.events.length,
@@ -395,6 +426,14 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { platform: 1 },
         { displayName: {} },
         { lastSeenAt: false },
+        { lastPageRank: 'bad' },
+        { lastPageRankAt: null },
+        { communityId: 1 },
+        { communityIdAt: 'bad' },
+        { communityMemberships: {} },
+        { communityMemberships: [null] },
+        { communityMemberships: [{ id: 1, weight: 1 }] },
+        { communityMemberships: [{ id: 'c', weight: '1' }] },
         { mentionCount: '1' },
         { lastMentionedAt: null },
       ],
@@ -410,6 +449,14 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { summary: {} },
         { aliases: [0] },
         { nameHistory: {} },
+        { nameHistory: [null] },
+        { nameHistory: [{ from: '甲', to: '乙', at: '0' }] },
+        { nameHistory: [{ from: 0, to: '乙', at: 0 }] },
+        { nameHistory: [{ from: '甲', to: 0, at: 0 }] },
+        { nameHistory: [{ from: '甲', to: '乙', at: 0, by: 1 }] },
+        { nameHistory: [{ from: '甲', to: '乙', at: 0, reason: false }] },
+        { embeddingHash: 7 },
+        { summaryStale: 'true' },
         { decayBase: 'a' },
       ],
       () => store.getEntity(entity.id),
@@ -420,6 +467,8 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
       [
         { id: 'x' },
         { title: 1 },
+        { category: '无效' },
+        { lastPageRank: null },
         { firstSeenAt: null },
         { lastReinforcedAt: false },
         { sessionScope: 1 },
@@ -443,7 +492,14 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { fromPersonId: 1 },
         { role: 'unknown' },
         { description: {} },
+        { sentiment: '无效' },
+        { kind: 'person-entity', toEntityId: entity.id, role: 'visitor', sentiment: '无效' },
+        { kind: 'person-person', toPersonId: '1:3', directed: false, relationType: 'mentor', hierarchy: '无效' },
         { weightHistory: {} },
+        { weightHistory: [null] },
+        ...[{ from: '0' }, { to: '1' }, { action: '加' }, { at: false }, { by: 1 }, { reason: 3 }].map(patch => ({
+          weightHistory: [{ from: 0, to: 1, at: 1, action: 'strengthen', ...patch }],
+        })),
       ],
       () => store.getEdge(edge.id),
     ],
@@ -548,18 +604,17 @@ it('裸事件优先淘汰，即使有归属的事件更久未强化', async () =
   }
 });
 
-it.each<'louvain' | 'leiden' | 'slpa'>([
-  'louvain',
-  'leiden',
-  'slpa',
-])('%s 为三类节点写回重要性和主社群，同类排名只计同类', async communityAlgorithm => {
+it.each(['louvain', 'leiden', 'slpa'] as const)('%s 未删时只查一次孤儿并写回排名与社群', async communityAlgorithm => {
   const { service, app } = await setup();
   const p = await service.observePerson('test', 'a');
   const ev = await service.createEvent({ title: '事件', evidence: [] });
   const en = await service.createEntity({ name: '地点', entityKind: 'place', evidence: [] });
   await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
   await service.addEventEntityEdge({ fromEventId: ev.id, toEntityId: en.id, relationType: 'part-of' });
-  await service.evictByQuota({ ...unlimited, communityAlgorithm });
+  const checks = vi.spyOn(graphUtils, 'findOrphans');
+  await service.evictByQuota({ ...unlimited, maxEvents: 1, targetPct: 1, hysteresisPct: 0, communityAlgorithm });
+  expect(checks).toHaveBeenCalledTimes(1);
+  checks.mockRestore();
   const snap = await service.loadAll();
   for (const node of [...snap.persons, ...snap.entities, ...snap.events]) {
     expect(node.lastPageRank).toBeGreaterThan(0);
@@ -672,4 +727,293 @@ it.each([true, false])('推断共同父实体时核对所有兄弟仍在，期�
   expect(graph.entities.map(e => e.name).includes('植物园')).toBe(!removed);
   expect(graph.edges).toHaveLength(removed ? 0 : 2);
   for (const edge of graph.edges) expect(edge).toMatchObject({ relationType: 'part-of', weight: 0.7 });
+});
+
+it('社群查询跳过排名损坏的成员并按键告警', async () => {
+  const { app, service, store, mem, warn } = await setup();
+  const a = await service.observePerson('p', 'a');
+  const b = await service.observePerson('p', 'b');
+  await store.upsertPerson({ ...a, communityId: 'c' });
+  await mem.saveMetadata('user-relation', `person:${b.id}`, { ...b, communityId: 'c', lastPageRank: 'bad' });
+  expect(await service.getCommunityPeers(a.id)).toMatchObject({ communitySize: 1, peers: [] });
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('person:p:b'));
+  await app.stop();
+});
+
+it.each(['还没开馆', '尚未开馆'])('模型返回“%s”时摘要已更新，保留新摘要和待重写标记', async content => {
+  const { app, service, store } = await setup();
+  const ent = await service.createEntity({
+    name: '图书馆',
+    entityKind: 'place',
+    summary: '尚未开馆',
+    evidence: evidence(1),
+  });
+  await store.upsertEntity({ ...ent, summaryStale: true });
+  const result = await service.consolidate(
+    consolidationOptions(async () => {
+      await service.reinforceEntity(ent.id, { summary: '今天已经开馆', evidence: evidence(2).slice(1) });
+      return { content };
+    }),
+  );
+  expect(await store.getEntity(ent.id)).toMatchObject({ summary: '今天已经开馆', summaryStale: true });
+  expect(result.summariesRewritten).toBe(0);
+  await app.stop();
+});
+
+it('摘要核验时实体被同编号的另一条记录取代，即使摘要相同也跳过写回', async () => {
+  const { app, service, store } = await setup();
+  const ent = await service.createEntity({
+    name: '图书馆',
+    entityKind: 'place',
+    summary: '尚未开馆',
+    evidence: evidence(1),
+  });
+  await store.upsertEntity({ ...ent, summaryStale: true });
+  const replacement = { ...ent, firstSeenAt: ent.firstSeenAt + 1, name: '展馆' };
+  const result = await service.consolidate(
+    consolidationOptions(async () => {
+      await store.deleteEntity(ent.id);
+      await store.upsertEntity(replacement);
+      return { content: '图书馆尚未开馆' };
+    }),
+  );
+  expect(await store.getEntity(ent.id)).toEqual(replacement);
+  expect(result.summariesRewritten).toBe(0);
+  await app.stop();
+});
+
+async function sharedEvent(count: number) {
+  const ctx = await setup();
+  const { service, store } = ctx;
+  const event = await service.createEvent({ title: '讨论', evidence: evidence(1) });
+  const person = await service.observePerson('p', '0');
+  const edge = await service.addPersonEventEdge({
+    fromPersonId: person.id,
+    toEventId: event.id,
+    role: 'participant',
+    evidence: evidence(1),
+  });
+  for (let i = 1; i < count; i++) {
+    const id = `p:${i}`;
+    await store.upsertPerson({ ...person, id, userId: String(i) });
+    await store.upsertEdge({ ...edge, id: `e${i}`, fromPersonId: id });
+  }
+  return ctx;
+}
+const personQuota = { ...unlimited, maxPersons: 2, hysteresisPct: 0, targetPct: 1 };
+
+it('配额只够一条边时留下得分较高的边和它的端点', async () => {
+  const { app, service, store } = await sharedEvent(2);
+  const [strong, weak] = (await store.loadAll()).edges;
+  await store.upsertEdge({ ...weak, weight: 0.05 });
+  await store.upsertEdge({ ...strong, weight: 1 });
+  await service.evictByQuota({ ...unlimited, maxEdges: 1, hysteresisPct: 0, targetPct: 1 });
+  const graph = await store.loadAll();
+  expect(graph.edges.map(e => e.id)).toEqual([strong.id]);
+  expect(graph.persons.map(p => p.id)).toEqual([graphUtils.edgeEndpoints(strong)[0]]);
+  await app.stop();
+});
+
+it.each(['人物', '事件', '实体', '边'])('待删的孤立%s在读图后变化时放弃这一批，不按过期结果写回排名', async kind => {
+  const { app, service, store } = await sharedEvent(1);
+  const {
+    events: [kept],
+  } = await store.loadAll();
+  const person = await service.observePerson('p', 'a');
+  const event = await service.createEvent({ title: '会议', evidence: [] });
+  const entity = await service.createEntity({ name: '会场', entityKind: 'place', evidence: [] });
+  const edge = await service.addPersonEventEdge({ fromPersonId: 'p:missing', toEventId: kept.id, role: 'participant' });
+  const load = store.loadAll.bind(store);
+  vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
+    const before = await load(...args);
+    if (kind === '人物') await store.upsertPerson({ ...person, displayName: '甲' });
+    if (kind === '事件') await store.upsertEvent({ ...event, summary: '已经散会' });
+    if (kind === '实体') await store.upsertEntity({ ...entity, name: '大厅' });
+    if (kind === '边') await store.upsertEdge({ ...edge, weight: 0.01 });
+    return before;
+  });
+  expect(await service.evictByQuota(unlimited)).toEqual({
+    deletedPersons: 0,
+    deletedEvents: 0,
+    deletedEntities: 0,
+    deletedEdges: 0,
+  });
+  const graph = await store.loadAll();
+  expect([graph.persons.length, graph.events.length, graph.entities.length, graph.edges.length]).toEqual([2, 2, 1, 2]);
+  expect(await store.getEvent(kept.id)).toEqual(kept);
+  await app.stop();
+});
+
+it('读图后清空时，衰减和排名都不再查询失效的记录', async () => {
+  const { app, service, store, mem } = await sharedEvent(1);
+  const [event] = (await store.loadAll()).events;
+  await store.upsertEvent({ ...event, lastReinforcedAt: 1 });
+  const load = store.loadAll.bind(store);
+  const reads = vi.spyOn(mem, 'getMetadata');
+  vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
+    const before = await load(...args);
+    await service.clearAll(silentLogger());
+    reads.mockClear();
+    return before;
+  });
+  await service.evictByQuota({ ...unlimited, decay: { halfLifeDays: 1, floor: 0.3 } });
+  expect(reads.mock.calls.filter(([ns]) => ns === 'user-relation')).toHaveLength(0);
+  expect(await load()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+  await app.stop();
+});
+
+it('淘汰不把快照里的衰减、排名或社群写到同编号的替换记录上', async () => {
+  const { app, service, store } = await sharedEvent(1);
+  const {
+    events: [event],
+    persons: [person],
+  } = await store.loadAll();
+  await store.upsertEvent({ ...event, lastReinforcedAt: 1 });
+  const nextEvent = { ...event, lastReinforcedAt: 1, firstSeenAt: event.firstSeenAt + 1 };
+  const nextPerson = { ...person, firstSeenAt: person.firstSeenAt + 1 };
+  const load = store.loadAll.bind(store);
+  vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
+    const snapshot = await load(...args);
+    await store.upsertEvent(nextEvent);
+    await store.upsertPerson(nextPerson);
+    return snapshot;
+  });
+  await service.evictByQuota({ ...unlimited, decay: { halfLifeDays: 1, floor: 0.3 } });
+  expect(await store.getEvent(event.id)).toEqual(nextEvent);
+  expect(await store.getPerson(person.platform, person.userId)).toEqual(nextPerson);
+  await app.stop();
+});
+
+it('并发淘汰的回执只计实际删除的人物和边', async () => {
+  const { app, service } = await sharedEvent(3);
+  const [a, b] = await Promise.all([service.evictByQuota(personQuota), service.evictByQuota(personQuota)]);
+  const graph = await service.loadAll();
+  expect([graph.persons.length, graph.edges.length]).toEqual([2, 2]);
+  expect(graph.persons.map(p => p.id).sort()).toEqual(['p:1', 'p:2']);
+  expect([a.deletedPersons + b.deletedPersons, a.deletedEdges + b.deletedEdges]).toEqual([1, 1]);
+  await app.stop();
+});
+
+it.each([50, 100, 200])('一次遍历完成 %i 人的衰减、配额淘汰、孤儿清理与社群写回', async n => {
+  const { app, service, mem, store } = await sharedEvent(n);
+  const orphan = await service.createEntity({ name: '孤立', entityKind: 'thing', evidence: [] });
+  await store.upsertEntity({ ...orphan, lastReinforcedAt: 1 });
+  const scans = vi.spyOn(mem, 'listMetadata');
+  const result = await service.evictByQuota({
+    ...personQuota,
+    maxPersons: n / 2,
+    decay: { halfLifeDays: 1, floor: 0.3 },
+  });
+  expect(scans.mock.calls.filter(([ns]) => ns === 'user-relation')).toHaveLength(1);
+  scans.mockRestore();
+  expect(result).toEqual({ deletedPersons: n / 2, deletedEdges: n / 2, deletedEntities: 1, deletedEvents: 0 });
+  const graph = await service.loadAll();
+  expect(graph.edges.map(e => graphUtils.edgeEndpoints(e)[0]).sort()).toEqual(graph.persons.map(p => p.id).sort());
+  expect(graph.persons).toHaveLength(n / 2);
+  expect(graph.persons.every(p => p.communityId && p.lastPageRank)).toBe(true);
+  await app.stop();
+});
+
+it.each(['清空', '重建'] as const)('读图后%s人物时淘汰不能删除同账号的新记录及关联边', async action => {
+  const { app, service, store, mem } = await setup();
+  const a = await service.observePerson('p', 'a');
+  const b = await service.observePerson('p', 'b');
+  const c = await service.observePerson('p', 'c');
+  const base = { fromPersonId: a.id, toPersonId: b.id, relationType: 'mentor' };
+  await service.addPersonPersonEdge(base);
+  await service.addPersonPersonEdge({ ...base, toPersonId: c.id });
+  await store.upsertPerson({ ...a, lastMentionedAt: 1 });
+  const load = store.loadAll.bind(store);
+  const other = new RelationService(new RelationStore(mem));
+  vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
+    const snapshot = await load(...args);
+    if (action === '清空') await service.clearAll(silentLogger());
+    else await other.deletePerson('p', 'a');
+    await other.observePerson('p', 'a', '重建甲');
+    await other.observePerson('p', 'b', '重建乙');
+    await other.addPersonPersonEdge({ ...base, evidence: evidence(1) });
+    return snapshot;
+  });
+  const result = await service.evictByQuota({ ...personQuota, hysteresisPct: 0.2 });
+  expect(result.deletedPersons).toBe(0);
+  const graph = await load();
+  expect(graph.persons.map(p => p.displayName)).toEqual(expect.arrayContaining(['重建甲', '重建乙']));
+  expect(graph.edges).toMatchObject([base]);
+  await app.stop();
+});
+
+it('清空先等已发出的删除，清理与清空的回执不重复计数', async () => {
+  const { app, service, mem } = await setup();
+  await service.observePerson('p', 'a');
+  const started = deferred(),
+    release = deferred();
+  const remove = mem.deleteMetadata.bind(mem);
+  vi.spyOn(mem, 'deleteMetadata').mockImplementationOnce(async (...args) => {
+    started.resolve();
+    await release.promise;
+    await remove(...args);
+  });
+  const pruning = service.pruneOrphans();
+  await started.promise;
+  const clearing = service.clearAll(silentLogger());
+  release.resolve();
+  expect((await pruning).deletedPersons).toBe(1);
+  expect(await clearing).toBe(0);
+  expect((await service.loadAll()).persons).toEqual([]);
+  await app.stop();
+});
+
+it('清空前取得写入资格的操作不能再删同键新记录', async () => {
+  const { app, store, service } = await setup();
+  await service.observePerson('p', 'a');
+  const release = deferred();
+  const work = service.withGraph(async () => {
+    await release.promise;
+    await store.deletePerson('p', 'a');
+  });
+  await service.clearAll(silentLogger());
+  const person = await service.observePerson('p', 'a');
+  release.resolve();
+  await work;
+  expect(await store.getPerson('p', 'a')).toEqual(person);
+  await app.stop();
+});
+
+it.each(['人物', '事件', '实体', '边'])('清空后按原样重建的%s不被在途清理删除或计数', async kind => {
+  const { app, service, store } = await setup();
+  if (kind === '人物') await service.observePerson('p', 'a');
+  if (kind === '事件') await service.createEvent({ title: '聚会', evidence: [] });
+  if (kind === '实体') await service.createEntity({ name: '会场', entityKind: 'place', evidence: [] });
+  if (kind === '边')
+    await service.addPersonEventEdge({ fromPersonId: 'p:a', toEventId: 'absent', role: 'participant' });
+  const load = store.loadAll.bind(store);
+  const ready = deferred(),
+    release = deferred();
+  vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
+    const snapshot = await load(...args);
+    ready.resolve();
+    await release.promise;
+    return snapshot;
+  });
+  const first = await load();
+  const work = service.pruneOrphans();
+  await ready.promise;
+  try {
+    await service.clearAll(silentLogger());
+    for (const p of first.persons) await store.upsertPerson(p);
+    for (const e of first.events) await store.upsertEvent(e);
+    for (const e of first.entities) await store.upsertEntity(e);
+    for (const e of first.edges) await store.upsertEdge(e);
+  } finally {
+    release.resolve();
+  }
+  expect(await work).toEqual({
+    deletedPersons: 0,
+    deletedEvents: 0,
+    deletedEntities: 0,
+    deletedDanglingEdges: 0,
+  });
+  expect(await load()).toEqual(first);
+  await app.stop();
 });

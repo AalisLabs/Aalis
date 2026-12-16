@@ -7,6 +7,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { type Message, WellKnownKinds, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { accepted } from '../helpers/accepted.js';
 
 // ════════════════════════════════════════════════════════════
 // 画像提取看这个人在这个会话里上次提取之后说的全部话，每句带前后各几条对话（默认 2）：压缩归档过的也读得到，工具记录、
@@ -263,6 +264,21 @@ describe('plugin-user-profile: 提取在跑、失败与结转', () => {
     for (const i of targets.slice(0, 5)) expect(run.prompt(1)).not.toContain(lines[i].content);
   });
 
+  it.each(['add', 'remove', 'update'])('%s 不是数组时整批不写，下一批仍带上本次发言', async key => {
+    const run = await setup({ extractEveryNMessages: 1, extractionContextMessages: 0 });
+    const lines = chat(2, [0, 1]);
+    await run.save(lines);
+    await run.announce(lines[0]);
+    await run.calledTimes(1);
+    const fact = { text: '喜欢茶', sourceQuote: '<m00>' };
+    run.calls[0].resolve({ content: JSON.stringify({ add: [fact], [key]: fact }) });
+    await run.announce(lines[1]);
+    await run.calledTimes(2);
+    expectExactly(run.prompt(1), 2, [0, 1]);
+    expect(await run.facts()).toEqual([]);
+    expect(run.warns).toContainEqual(expect.stringContaining('提取操作集合必须是数组'));
+  });
+
   it('模型调用失败：这一批留到下一批一起提取', async () => {
     const run = await setup();
     const targets = range(0, 9).map(i => i * 10);
@@ -409,7 +425,7 @@ it('同一会话编号重新使用时，已撤销的提取完成不能清掉新�
   expectExactly(run.prompt(1), 4, [2, 3]);
 });
 
-it('排队等同一个人的提取时删除来源会话，轮到它时不再发送会话片段', async () => {
+it.each(['停用插件', '删除来源会话'])('同一个人的另一会话排队提取时%s，轮到它时不再调用模型', async action => {
   const run = await setup({ extractEveryNMessages: 1 });
   const msg = line(0, 'u1');
   await run.save([msg], 's0');
@@ -418,8 +434,11 @@ it('排队等同一个人的提取时删除来源会话，轮到它时不再发�
   const waiting = line(1, 'u1');
   await run.save([waiting]);
   await run.announce(waiting);
-  await run.app.bind({ events }).events.use.emit('session:deleted', SESSION);
-  run.calls[0].resolve({ content: '{}' });
-  await new Promise(r => setImmediate(r));
+  if (action === '停用插件') await accepted(run.app.plugins.disable(userProfile.name));
+  else {
+    await run.app.bind({ events }).events.use.emit('session:deleted', SESSION);
+    run.calls[0].resolve({ content: '{}' });
+    await new Promise(r => setImmediate(r));
+  }
   expect(run.calls).toHaveLength(1);
 });

@@ -82,13 +82,15 @@ export interface PersonNode {
 }
 
 /** 事件类别（粗分类，仅供 UI 上色与过滤） */
-export type EventCategory =
-  | 'discussion' // 群内讨论某话题 / 作品 / 观点
-  | 'conflict' // 冲突 / 争执 / 对线
-  | 'collaboration' // 合作 / 共同行动
-  | 'incident' // 突发事件 / 事故
-  | 'milestone' // 里程碑 / 成就
-  | 'other';
+export const EventCategories = [
+  'discussion', // 群内讨论某话题 / 作品 / 观点
+  'conflict', // 冲突 / 争执 / 对线
+  'collaboration', // 合作 / 共同行动
+  'incident', // 突发事件 / 事故
+  'milestone', // 里程碑 / 成就
+  'other',
+] as const;
+export type EventCategory = (typeof EventCategories)[number];
 
 interface DecayingWeight {
   /** 首次衰减前的权重，每次强化或手动调整后重新取基准 */
@@ -238,7 +240,8 @@ export interface EdgeWeightAudit {
 export const PersonEventRoles = ['initiator', 'participant', 'witness', 'target', 'reporter'] as const;
 export type PersonEventRole = (typeof PersonEventRoles)[number];
 
-export type Sentiment = 'positive' | 'negative' | 'neutral' | 'mixed';
+export const Sentiments = ['positive', 'negative', 'neutral', 'mixed'] as const;
+export type Sentiment = (typeof Sentiments)[number];
 
 /** 人 → 事件 边 */
 export interface PersonEventEdge extends DecayingWeight {

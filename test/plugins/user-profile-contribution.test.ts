@@ -151,7 +151,7 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     );
   });
 
-  it('多块返回：主发言者档案 → 其他参与者，块序稳定且共用同一 injector 键', async () => {
+  async function twoParticipants() {
     const { host, memory } = await setup({ maxOtherParticipants: 3 });
     await seedPrimaryProfile(memory);
     await memory.saveMetadata(PROFILE_NS, 'onebot:u2', {
@@ -165,6 +165,11 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     const messages = baseMessages([
       { role: 'user', content: '我也在', metadata: { userId: 'u2', platform: 'onebot', nickname: '小二' } },
     ]);
+    return { host, messages };
+  }
+
+  it('多块返回：主发言者档案 → 其他参与者，块序稳定且共用同一 injector 键', async () => {
+    const { host, messages } = await twoParticipants();
     await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
       turnInput({ userId: 'u1', platform: 'onebot', triggerType: 'direct' }),
     ]);
@@ -194,19 +199,7 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
   });
 
   it('一轮两条点名的输入：两位各给完整档案，在场参与者摘要里不再有他们', async () => {
-    const { host, memory } = await setup({ maxOtherParticipants: 3 });
-    await seedPrimaryProfile(memory);
-    await memory.saveMetadata(PROFILE_NS, 'onebot:u2', {
-      facts: [makeFact('f201', '常在深夜发言', '其他')],
-      relationScore: 3,
-      interactionCount: 2,
-      lastInteractionAt: TS,
-      updatedAt: TS,
-    });
-
-    const messages = baseMessages([
-      { role: 'user', content: '我也在', metadata: { userId: 'u2', platform: 'onebot', nickname: '小二' } },
-    ]);
+    const { host, messages } = await twoParticipants();
     await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
       turnInput({ userId: 'u1', triggerType: 'direct' }),
       turnInput({ userId: 'u2', triggerType: 'immediate' }),

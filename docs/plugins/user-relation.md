@@ -42,7 +42,7 @@ export default definePlugin({
 
 每满 N 条记一批，批尾取这 N 条里最大的时间戳（识别完附件才补发事件的那一句，时间戳早于它之后到的话）。提取的窗口是这个会话上一批之后到这一批批尾为止的全部对话，经 api-memory 的 `readSince` 按时间往后读，压缩归档过的也读到。对话按 `isDialogue` 认（见 [schema-message](../api/schema-message.md#发言与对话的判据)）：真人的发言、她的可见回复与平台通知；工具记录、指令的回复、插件与指令发的附件和带来源的输入不算，它们不是谁在会话里说话，不交给模型抽关系：子任务会话不会凭任务消息建出 `<平台>:parent:<父会话>` 这个人。窗口开头另带上一批末尾的两条对话，放在只作上文的标题下：证据与发言人只认窗口里的。提取新建的事件都属于这个会话（`sessionScope` 是它），图里已有的全局事件照常可以按 id 复用强化。
 
-同一会话同时只跑一次提取：在跑时满了的批等它跑完立刻补，补的那次读到待提取各批中时间戳最大的批尾；停用、停机时中止的不补。模型调用出错，或重试后输出仍被截断、无法解析为 JSON 对象或字段类型不符时，插件记一条告警，把这一批留到下一批一起提取。每满一批就检查积压，即使模型还在运行也只保留最近两批，丢掉最早一批时记一条告警。删除会话时清除该会话的提取进度，丢弃迟到的模型结果，已开始建图的批次停止后续写入。
+同一会话同时只跑一次提取：在跑时满了的批等它跑完立刻补，补的那次读到待提取各批中时间戳最大的批尾；停用、停机时中止的不补。模型调用出错，或重试后输出仍被截断、无法解析为 JSON 对象或字段类型不符时，插件记一条告警，把这一批留到下一批一起提取。事件和实体各自使用独立的 `refKey`，两类可以同名。同一批内同类引用键重复时，插件向模型说明类别并重试一次。重试仍重复时，插件不写图，保留消息到下一批一起提取。每满一批就检查积压，即使模型还在运行也只保留最近两批，丢掉最早一批时记一条告警。删除会话时清除该会话的提取进度，丢弃迟到的模型结果，已开始建图的批次停止后续写入。
 
 提取写入时人物只认确定的事实：窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（元数据的 `Mentions`，按那条消息的平台拼成 `<平台>:<账号>`）、这一轮读到的图里已有的人。模型输出的其余人物不落库，引用他们的边一起丢掉，不按名字或此刻登记了哪些平台认。提取提示里对她的称呼取人设名（按触发提取的会话取一次 `getPersonaName`），人设服务缺席或卡没取名时用「机器人」。
 
@@ -150,12 +150,12 @@ $$
 
 整理里的模型调用（别名、事件核验，层级与父实体推断，摘要重写）与实体、事件的向量化接本插件这次激活的中止信号：停用、停机时停在当前这一步、抛中止原因，之前做完的写入留着；写图都在这一步的模型调用或向量化之后，每一步要么做完要么没做。淘汰前的整理被中止时不告警，也不接着淘汰。停用、停机时，关完之前等在途的提取（连同其后的整理与老化）与在途的整理、事件查重、淘汰与孤儿清理（`/relation` 指令、工具与抽取器调进来的都在内）、改名同步落定：已经开始的写入写完，之后不再有写入。开始关之后不再发起新的整理、事件查重、淘汰、孤儿清理与改名同步，几步连着做的停在已发起的那一步：`/relation maintain` 回已中止，提取之后不再接着老化。
 
-插件在写入队列里核对核验对象是否仍在，并在队列内完成同端点边的整理。提取也在同一队列内写完节点与边。全图清空使清空前及清空期间取得的快照失效。插件读图时跳过损坏的节点和边，按记录键告警。
+插件在写入队列里核对核验对象是否仍在，并在队列内完成同端点边的整理。提取也在同一队列内写完节点与边。全图清空使清空前及清空期间取得的快照失效。淘汰每批只读一次全图，从这份图中找出关联边。插件在写入队列里核对待删记录，回执只计实际删除的节点和边。读图时，插件跳过损坏的节点和边，按记录键告警。可选的排名、时间和社群权重等数值一旦填写就必须是有限数。
 
 主要工作：
 1. **遗留边整理**（计入 `eventEdgesNormalized`，只计真有边被并掉的组）：同一人对同一事件、同一实体的角色边按建边规则折叠（见下）；同一 (event, entity) 只保留强度最高的关系（part-of > related > about），其余边的 evidence 并入保留边后删除
 2. **实体层级推断**（`entityHierarchyCandidates` / `entityHierarchyEdgesCreated`）：实体 A 的规范名是 B 的真子串（A 至少 3 个字符，且两者之间尚无 entity-entity 边）时，A 记为 B 的父实体候选。配置了 `consolidationModel` 时经 `inferEntityHierarchy` 核验后建 `part-of` 边（不受 `autoLink` 限制）；未配置时只统计候选
-3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败或输出被截断的这次跳过、不记否决，下次整理再判（事件核验同样）；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；重写没成的（中止、模型失败或回空）下次整理补写
+3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败、输出被截断、缺少判定或判定不合法时，插件跳过这一对，不记否决，下次整理再判。事件核验也遵循这条规则；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；模型调用中止、失败或回空时，下次整理补写。模型等候期间摘要有更新时，插件保留现有摘要和待重写标记
 
 角色边的建边规则（建边、整理与合并共用这一条）：同一人对同一事件、同一实体，同一角色只留一条。人与事件里 participant 与 initiator 并存时并入 initiator；witness 只在没有别的角色时保留，否则并入最强的那个（initiator > participant > target > reporter > witness）；initiator、target、reporter 各自保留，可以并存。人与实体只留最强的角色（enthusiast > creator > owner > critic > participant > visitor > mentioned）。被并掉的边的证据转到并入它的那条上，权重按强化累加，并入的那条没有态度（`sentiment`）时带上被并的那条的。建边时连同要写入的角色一起判，写入并到的那条；升到更强的角色时原来那条改成新角色，id 不变。
 
@@ -172,7 +172,7 @@ $$
 ### 合并语义 (`mergeAlias`)
 
 1. 方向：留下的一方由调用方定。提取按模型给的边方向（`A is-alias-of B` 即 A 并进 B），整理在没有方向时（严格等价、宽召回与事件重复合并）按合并分（`pickCanonicalByMergeScore`）挑，会话里与全局事件同名的事件并进全局事件，`user_relation_merge_nodes` 工具按调用方指定的 canonical；任一端已不在图里时什么都不改
-2. `canonical.aliases ← uniq(canonical.aliases ∪ {alias.name 或 alias.title} ∪ alias.aliases) \ {canonical 名称}`
+2. 主节点保留自己的别名，再收录被合并节点的名称和别名，排除主节点名称。事件按标题原文去重。实体在合并和强化时都按规整后的名字去重，最多保留 20 个别名。已满时，插件为被合并实体尚未收录的名称留出最后一个位置。
 3. 所有引用 `alias.id` 的边 ⇒ rewire 到 `canonical.id`；人与事件、人与实体的角色边改指后与同一人在 canonical 上已有的按建边规则折叠（见第 2 节），同一次整理里合并的事件、实体不用等下一次整理
 4. 删除 `alias` 节点
 5. 节点层面不保留合并记录，合并不可逆（经 `user_relation_merge_nodes` 工具合并时会在日志中写一条审计记录）
@@ -234,7 +234,9 @@ $$
 
 ### 合并规则（addPersonPersonEdge）
 
-新观察给出具体值（非 `unknown`）时一律采用新值；新观察为 `unknown` 或未填时保留已有值：
+同一对端点的有向关系与对称关系分别保存。对称关系反向描述时，插件先按已存方向互换 `superior` 与 `subordinate`，平级保持不变。即使证据已经收录，新观察也能补全层级。只补层级时不重复强化边。
+
+新观察给出具体值时采用新值，给出 `unknown` 或未填时保留已有值。
 
 $$
 \text{hierarchy}_{\text{merged}} = \begin{cases}
@@ -243,7 +245,7 @@ $$
 \end{cases}
 $$
 
-这样模糊判断可以升级为具体判断，也不会被后续没有信息量的观察抹平。
+边的描述最多保留前 40 个码点，超长时在末尾加省略号。同一会话中引文相同的证据按消息编号合并。一条证据同时与多组重合时，插件把这些组并为一条，取全部消息编号和最近的提取时间。
 
 ---
 
@@ -309,7 +311,7 @@ $$
 - `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。综合分即节点的 `compositeScore`，两端都低于阈值说明两端都在 edge 档，合并价值低；默认阈值 0.2 与分档（`scoreToTier`）里 edge 档的边界一致。
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。
-- `communityAlgorithm`：算出的社群写进节点的社群缓存，`user_relation_community_peers` 与 `user_relation_community_bridge` 读它；`user_relation_community_overview` 不传 `algorithm` 时用这里的算法，模型调用时可以临时传 `algorithm` 换一个。louvain 是经典的硬划分；leiden 是 Louvain 加上内部连通性修正（refinement）；slpa 即 Speaker-Listener Label Propagation，原生重叠社区，跨群人物能有多个社群隶属度。
+- `communityAlgorithm`：算出的社群写进节点的社群缓存，`user_relation_community_peers` 与 `user_relation_community_bridge` 读它。`user_relation_community_peers` 统计可见的全部同社群成员（不含本人）后再分页，每页最多 20 人。`user_relation_community_overview` 不传 `algorithm` 时用这里的算法，模型调用时可以临时传 `algorithm` 换一个。louvain 是经典的硬划分；leiden 是 Louvain 加上内部连通性修正（refinement）；slpa 即 Speaker-Listener Label Propagation，原生重叠社区，跨群人物能有多个社群隶属度。
 - `evictTargetPct`：触发后裁到 `floor(上限 × 该值)`，取值限在 0.1 到 1。
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor` 控制每一段衰减。插件按 `max(当前权重 × 0.5^(距上次写回的天数 / 半衰期), 基准权重 × 下限因子)` 写回。基准取初始权重或最近一次强化、调整后的权重，连续衰减沿用同一基准。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。

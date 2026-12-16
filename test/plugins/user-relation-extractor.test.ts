@@ -257,11 +257,12 @@ describe('plugin-user-relation: extractor', () => {
     expect(snap.persons).toHaveLength(2);
     expect(snap.events).toHaveLength(1);
     expect(infos).toContainEqual(expect.stringContaining('persons=2, events=1, entities=0, edges=3'));
-    expect(snap.events[0].title).toBe('讨论直播计划');
+    expect(snap.events[0]).toMatchObject({ title: '讨论直播计划', category: 'discussion' });
     expect(snap.events[0].evidence[0]?.quote).toBe('本周直播');
 
     const peEdges = snap.edges.filter(e => e.kind === 'person-event');
     expect(peEdges).toHaveLength(2);
+    expect(peEdges.find(e => e.role === 'initiator')?.sentiment).toBe('positive');
     expect(peEdges.map(e => e.kind === 'person-event' && e.role).sort()).toEqual(['initiator', 'participant']);
 
     const ppEdges = snap.edges.filter(e => e.kind === 'person-person');
@@ -359,6 +360,59 @@ describe('plugin-user-relation: extractor', () => {
     expect(snap.persons).toHaveLength(0);
   });
 
+  const linked = {
+    events: [{ refKey: '1', title: '看花' }],
+    entities: [{ refKey: '1', name: '花', entityKind: 'thing' }],
+    eventEntityEdges: [{ eventRefKey: '1', entityRefKey: '1', relationType: 'about' }],
+  };
+  const duplicates = [
+    ['事件', { ...linked, events: [...linked.events, { refKey: '1', title: '读书' }] }],
+    ['实体', { ...linked, entities: [...linked.entities, { refKey: '1', name: '书' }] }],
+  ] as const;
+
+  it('事件与实体可以同用一个引用键，边的两端分别指向对应节点', async () => {
+    const { mem, service, extractor, calls } = await setup(JSON.stringify(linked));
+    await mem.saveMessage('s', line(1));
+    expect(await extractNow(extractor, 's')).toBe(true);
+    expect(calls).toHaveLength(1);
+    const graph = await service.loadAll();
+    expect(graph.events).toMatchObject([{ title: '看花' }]);
+    expect(graph.entities).toMatchObject([{ name: '花' }]);
+    expect(graph.edges).toMatchObject([
+      { kind: 'event-entity', fromEventId: graph.events[0].id, toEntityId: graph.entities[0].id },
+    ]);
+  });
+
+  it.each(duplicates)('%s引用键重复时说明类别，重试改正后只写入改正的一批', async (kind, bad) => {
+    const { mem, service, extractor, calls } = await setup([
+      { content: JSON.stringify(bad) },
+      { content: JSON.stringify(linked) },
+    ]);
+    await mem.saveMessage('s', line(1));
+    expect(await extractNow(extractor, 's')).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].messages.at(-1)?.content).toContain(`${kind}引用键重复`);
+    const graph = await service.loadAll();
+    expect(graph.events).toMatchObject([{ title: '看花' }]);
+    expect(graph.entities).toMatchObject([{ name: '花' }]);
+    expect(graph.edges).toHaveLength(1);
+  });
+
+  it.each(duplicates)('%s引用键重试后仍重复，图不变，下一批包含本批消息', async (_, bad) => {
+    const reply = { content: JSON.stringify(bad) };
+    const ctx = await setup([reply, reply, { content: EMPTY_EXTRACTION }]);
+    const before = await ctx.service.loadAll();
+    for (const i of [1, 2, 3]) await say(ctx, 's', line(i));
+    await ctx.extractor.settled();
+    expect(ctx.calls).toHaveLength(2);
+    expect(await ctx.service.loadAll()).toEqual(before);
+    for (const i of [4, 5, 6]) await say(ctx, 's', line(i));
+    await ctx.extractor.settled();
+    expect(ctx.calls).toHaveLength(3);
+    const { window } = sections(ctx.calls[2]);
+    for (let i = 1; i <= 6; i++) expect(window).toContain(`<第${i}句>`);
+  });
+
   it('LLM 报了 length（被输出上限截断）：JSON 完整也不收，重试一次、提示写明被截断；重试仍截断就算这一批失败', async () => {
     const llmJson = JSON.stringify({
       persons: [{ platform: 'onebot', userId: 'a', displayName: 'Alice' }],
@@ -443,6 +497,7 @@ describe('plugin-user-relation: extractor', () => {
     await extractNow(extractor, 'sN');
     const snapAfterSeed = await service.loadAll();
     expect(snapAfterSeed.entities.some(e => e.name === '三角洲')).toBe(true);
+    expect(snapAfterSeed.edges.find(e => e.kind === 'person-entity')?.sentiment).toBe('positive');
     const other = await service.observePerson('onebot', 'bob');
     await service.addPersonPersonEdge({
       fromPersonId: 'onebot:alice',
