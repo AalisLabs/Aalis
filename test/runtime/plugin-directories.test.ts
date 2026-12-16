@@ -866,6 +866,38 @@ describe('接上的目录的句柄', () => {
     expect(instances(app)).toEqual([]);
   });
 
+  it('remove 发起前一个实例的卸载时，它的取消监听把后面一个 id 卸掉、换成别处登记的：换上的那一个不卸', async () => {
+    const held: PluginDefinition[] = [];
+    const { app, directory } = await attached(held);
+    const elsewhere = definePlugin({ name: 'zz-b', apply() {} });
+    const started = deferred<void>();
+    // 初始化还没返回时被卸：取消监听在发起卸载的那个调用栈里跑
+    const first = definePlugin({
+      name: 'zz-a',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        return new Promise<void>(resolve => {
+          lifecycle.use.signal.addEventListener('abort', () => {
+            void app.plugins.unload('zz-b');
+            void app.plugins.register(elsewhere);
+            resolve();
+          });
+          started.resolve();
+        });
+      },
+    });
+    // 停用着登记：没有激活，卸载当场离开注册表，同一个 id 随即能再登记
+    const second = definePlugin({ name: 'zz-b', apply() {} });
+    held.push(first, second);
+    const registering = app.plugins.register(first);
+    await started.promise;
+    await app.plugins.register(second, {}, 'zz-b', { disabled: true });
+    await directory.remove();
+    await registering;
+    expect(app.plugins.getPlugin('zz-b')?.definition).toBe(elsewhere);
+    expect(instances(app)).toEqual(['zz-b']);
+  });
+
   // 发现驱动问过加载器来源没撤掉、到登记之间没有间隙；在这一段里调的 remove（如配置同步的日志回调里）看不到将要登记的
   it('remove 在发现驱动过了来源检查、还没登记的那一段里调：随后登记上的也卸下', async () => {
     const mine = definePlugin({ name: 'zz-a', apply() {} });

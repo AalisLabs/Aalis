@@ -114,7 +114,7 @@ describe('本插件偏好的持久化', () => {
     expect(third.chosen('zz-picky')).toEqual(['zz-a', 'rank']);
   });
 
-  it('热重载：文件里改了的全局与本插件偏好即时生效，删掉的撤回', async () => {
+  it('热重载：配置源推来的文档里改了的全局与本插件偏好即时生效，删掉的撤回', async () => {
     let changed: ((next: ConfigDocument) => void) | undefined;
     const provider: ConfigProvider = {
       save() {},

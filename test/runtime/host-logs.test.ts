@@ -91,6 +91,12 @@ describe('host-logs：补发途中到的实时记录', () => {
     return { path, log, logs: createHostLogs(hub, { path, flush: async () => {} }, log) };
   }
 
+  it('条数不到 1（0、负数、0.5）：一条不给', async () => {
+    const { log, logs } = direct();
+    for (let i = 0; i < 3; i++) log.info(`日志 ${i}`);
+    expect([await logs.recent(0), await logs.recent(-1), await logs.recent(0.5)]).toEqual([[], [], []]);
+  });
+
   it('以最近一页最小的 seq 为 before 取上一页，两页各自升序，上一页不含分界那一条', async () => {
     const { log, logs } = direct();
     for (let i = 0; i < 5; i++) log.info(`日志 ${i}`);

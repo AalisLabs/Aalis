@@ -341,21 +341,26 @@ export function attachPluginDirectory(
   const directory = loader.attach(dir, shared);
   const settled = (what: string, action: Promise<unknown>): Promise<unknown> =>
     action.catch(err => log.error(`${what}失败:`, err));
-  /** 在册的实例里，定义是从这次接上的目录导入的那些 */
-  const instances = (): PluginStatusEntry[] =>
-    app.plugins.getStatus().filter(status => {
-      const definition = app.plugins.getPlugin(status.instanceId)?.definition;
-      return definition !== undefined && directory.holds(definition);
-    });
+  /** 这个 id 上此刻在册的实例，定义是不是从这次接上的目录导入的；给了 name 的，还要是这个插件的 */
+  const ours = (instanceId: string, name?: string): boolean => {
+    const definition = app.plugins.getPlugin(instanceId)?.definition;
+    return definition !== undefined && directory.holds(definition) && (name === undefined || definition.name === name);
+  };
+  /** 在册的实例里，定义是从这次接上的目录导入的那些；给了 name 的只要这个插件的 */
+  const instances = (name?: string): PluginStatusEntry[] =>
+    app.plugins.getStatus().filter(status => ours(status.instanceId, name));
   /**
-   * 卸到一个不剩：卸下 `entries()` 交回的各实例，卸完再看，卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、
-   * 还没登记）又登记上的接着卸。每一圈先看停机开始了没有：开始之后的卸载一律被拒，那些实例由停机关掉
+   * 卸到一个不剩：卸下 `instances(name)` 交回的各实例，卸完再看，卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、
+   * 还没登记）又登记上的接着卸。每一圈先看停机开始了没有：开始之后的卸载一律被拒，那些实例由停机关掉。
+   * 逐个发起时再认一遍：前一个实例还在初始化时被卸，它的取消监听就在发起卸载的调用栈里跑，里面可能把后面某个 id 上的
+   * 实例卸掉、换成别处登记的，那一个不是这个目录的，不卸
    */
-  const unloadAll = async (what: string, entries: () => PluginStatusEntry[]): Promise<void> => {
+  const unloadAll = async (what: string, name?: string): Promise<void> => {
     do {
       if (app.stopping) return;
-      await settled(what, Promise.all(entries().map(({ instanceId }) => app.plugins.unload(instanceId))));
-    } while (entries().length > 0);
+      const unloads = instances(name).map(({ instanceId }) => ours(instanceId, name) && app.plugins.unload(instanceId));
+      await settled(what, Promise.all(unloads));
+    } while (instances(name).length > 0);
   };
   const sync = directorySync(directory.dir, {
     holds(name) {
@@ -370,7 +375,7 @@ export function attachPluginDirectory(
     },
     unload(name) {
       log.info(`${directory.dir} 里已没有插件 "${name}"，卸下`);
-      return unloadAll(`卸下插件 "${name}" `, () => instances().filter(status => status.name === name));
+      return unloadAll(`卸下插件 "${name}" `, name);
     },
   });
 
@@ -385,7 +390,7 @@ export function attachPluginDirectory(
     async remove() {
       removed = true;
       directory.detach();
-      await unloadAll(`卸下 ${directory.dir} 里的插件`, instances);
+      await unloadAll(`卸下 ${directory.dir} 里的插件`);
     },
   };
 }

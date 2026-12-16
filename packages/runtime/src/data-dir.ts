@@ -201,11 +201,23 @@ export function derivePaths(
   });
 }
 
+/** 这个路径上有没有东西。只有「不存在」（ENOENT）算没有；别的错误（进不去、路径中间一段不是目录等）照抛 */
+export function pathExists(path: string): boolean {
+  try {
+    statSync(path);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
 /**
- * 初始化的判据：主配置文件存在。只有「不存在」算没初始化；别的错误（数据目录进不去等）照抛，不把它说成没初始化
+ * 初始化的判据：主配置文件存在。只有「不存在」算没初始化；别的错误（数据目录进不去、它的路径上放的不是目录等）照抛，
+ * 不把它说成没初始化
  */
 export function isDataDirInitialized(paths: HostPaths): boolean {
-  return statSync(paths.config, { throwIfNoEntry: false }) !== undefined;
+  return pathExists(paths.config);
 }
 
 /**

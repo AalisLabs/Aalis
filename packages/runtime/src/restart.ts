@@ -85,7 +85,7 @@ export interface RespawnOptions {
    */
   unstoppedEnv?: Record<string, string>;
   /**
-   * 等待子进程 IPC ready 的超时（毫秒，默认 30000）。
+   * 等待子进程 IPC ready 的超时（毫秒，默认 30000）。不超过 2147483647：用定时器计时，更长的会被它当成 1 毫秒。
    *
    * **超时按成功处理**：真正的失败信号是「子进程在 ready 之前退出」，不是超时。
    */
@@ -220,7 +220,7 @@ export function createServiceRestartStrategy(
  * 3. spawn 新进程（保留 execArgv，带 IPC 通道）
  * 4. 等 ready / 夭折 / 超时三者之一：
  *    - ready 或超时 → 放手、`exit(0)`
- *    - **ready 前夭折** → 有回滚凭据则还原工程并重生旧版；否则记 fatal 后 `exit(1)`。夭折有三种来路，同样处理：
+ *    - **ready 前夭折** → 有回滚凭据则还原工程并重生旧版；否则报错后 `exit(1)`。夭折有三种来路，同样处理：
  *      就绪前退出、`error` 事件（操作系统没建出进程）、spawn 当场抛错（参数与环境超出容量等）
  *
  * 本进程把数据目录交给了一个已经建出来的后继进程，退出之前就先向本进程的父进程报就绪（{@link reportReady}），等发送落定：

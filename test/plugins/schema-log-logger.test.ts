@@ -24,7 +24,7 @@ describe('LogHub', () => {
     expect(seen).toEqual(['root:sub x']);
   });
 
-  it('minLevel 低于阈值的日志被丢弃', () => {
+  it('级别低于 minLevel 的日志被丢弃', () => {
     const hub = new LogHub();
     const seen: string[] = [];
     hub.onEntry(e => seen.push(e.level));

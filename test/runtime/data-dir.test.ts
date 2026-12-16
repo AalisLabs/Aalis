@@ -363,6 +363,12 @@ describe('initDataDir', () => {
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 
+  it('数据目录的路径上放的是普通文件：照系统给的原因抛，不说成没初始化', () => {
+    const file = join(tmp(), 'h');
+    writeFileSync(file, '');
+    expect(() => isDataDirInitialized(derivePaths(file, '/app', { name: 'aalis' }))).toThrow(/ENOTDIR/);
+  });
+
   it('已存在的空目录沿用并收紧为 0700', () => {
     const dataDir = join(tmp(), 'h');
     mkdirSync(dataDir);

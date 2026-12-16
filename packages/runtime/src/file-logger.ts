@@ -11,7 +11,7 @@ const LOG_HISTORY_COUNT = 5;
 export interface FileLoggerHandle {
   /** 日志文件的绝对路径 */
   readonly path: string;
-  /** 等调用这一刻已记下的写完（写不进去的，等到点出这种失败的那条也写过）；此后才记的不等 */
+  /** 等调用所在的这一段同步代码结束时已记下的写完（写不进去的，等到点出这种失败的那条也写过）；这之后才记的不等 */
   flush(): Promise<void>;
   /**
    * 退订 LogHub，再等已排着的写完 —— 与 ConsoleSinkHandle.dispose 对称。调用之后记的不再写进来，兑现之后文件不再变。

@@ -596,6 +596,28 @@ describe('start 数据目录（真实子进程）', () => {
     30_000,
   );
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '默认加载器的安装集进不去（没有搜索权限）：报出是哪个目录、系统给的原因后 exit 1，不说成没有 package.json',
+    async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+      const app = join(dir, 'install');
+      mkdirSync(app);
+      writeFileSync(join(app, 'package.json'), '{"name":"x","private":true}');
+      chmodSync(app, 0o400);
+      try {
+        const r = await run(dir, [], { AALIS_E2E_MODE: 'default-loader', AALIS_E2E_APP_DIR: app });
+        expect(r.code).toBe(1);
+        expect(r.stderr).toContain(`[aalis] Cannot read the install directory ${app}: EACCES`);
+        expect(r.stderr).not.toContain('has no package.json');
+        expect(r.stderr).not.toMatch(/^\s+at /m);
+      } finally {
+        chmodSync(app, 0o700);
+      }
+    },
+    30_000,
+  );
+
   it('--init 遇到已初始化的数据目录：拒绝并 exit 1，不覆盖', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warn\nplugins: {}\n');

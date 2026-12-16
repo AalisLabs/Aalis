@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
 import { hostLogs } from '@aalis/api-host-logs';
@@ -34,6 +34,7 @@ import {
   isDataDirInitialized,
   nameForms,
   parseHostArgs,
+  pathExists,
   resolveDataDir,
 } from './data-dir.js';
 import { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
@@ -239,8 +240,12 @@ export async function start(opts: StartOptions): Promise<App> {
   // 交给插件的数据目录是真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个路径
   // （记忆库按它记归属）
   const paths = derivePaths(realpathSync.native(declared.data), appDir, { ...names, profile: resolved.profile });
-  // 默认加载器从安装集的 package.json 找插件：没有它一个插件都装不上，在这里写明原因、不启动
-  if (!opts.pluginLoader && !existsSync(join(paths.app, 'package.json'))) {
+  // 默认加载器从安装集的 package.json 找插件：没有它一个插件都装不上，在这里写明原因、不启动。安装集进不去的照实报，不说成没有
+  const manifestPath = join(paths.app, 'package.json');
+  if (
+    !opts.pluginLoader &&
+    !loadOrExit(() => pathExists(manifestPath), `Cannot read the install directory ${paths.app}: `)
+  ) {
     console.error(
       `${tag} The install directory ${paths.app} has no package.json, so there are no plugins to load.\n` +
         `${tag} appDir must point to the directory of the entry file, which holds package.json, for example ${START_EXAMPLE}.`,
@@ -302,7 +307,7 @@ export async function start(opts: StartOptions): Promise<App> {
   const fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
   const runtimeScope = `${name}:runtime`;
 
-  // ── fatal handler（此后的异步启动过程都由它接住）──
+  // ── fatal handler（此后没人接的异常与拒绝由它接住；`start()` 自己被拒的交给调用方）──
   let fileLogger: FileLoggerHandle | undefined;
   // 崩溃记录还没写完又来一个的：各自打印、各自写崩溃记录，先写完的那一个结束进程
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
@@ -475,7 +480,7 @@ export async function start(opts: StartOptions): Promise<App> {
 
   // 向重启我们的父进程回报「已启动」（见 restart.ts 的 reportReady）；本进程照常运行，不等发送落定
   void reportReady();
-  // 握手完成后解除 IPC 对事件循环的持有——否则父进程退出前本进程无法自然结束。
+  // 发出之后就解除 IPC 对事件循环的持有（不等发送落定）——否则父进程退出前本进程无法自然结束。
   process.channel?.unref();
 
   // 配置外部变更热重载（provider 不支持 watch 时为 no-op）；文件里新增的后缀实例经发现驱动登记。

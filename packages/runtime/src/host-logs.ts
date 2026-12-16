@@ -65,7 +65,7 @@ export function createHostLogs(
   logger: Logger,
 ): HostLogs {
   const recent: HostLogs['recent'] = async (limit, options = {}) => {
-    if (!file || limit <= 0) return [];
+    if (!file || limit < 1) return [];
     await file.flush();
     const { before, match } = options;
     return readTail(
