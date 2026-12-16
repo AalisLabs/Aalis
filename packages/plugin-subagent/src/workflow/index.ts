@@ -689,7 +689,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
   }
 
   tools.register({
-    // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与子代理、停后台任务同一规则，
+    // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与派子代理同一规则，
     // 只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
     policy: { level: 'owner', confirm: true },
     touches: ['local:write'],

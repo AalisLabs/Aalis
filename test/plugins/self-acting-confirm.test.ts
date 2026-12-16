@@ -24,8 +24,8 @@ import { passingReach } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子代理的建、改设置、删，
-// 编排的定义、跑、删，停后台任务（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。只看不改的（等子代理、列会话、
-// 列编排、看运行记录、看定时任务）定 2 级、不确认。定时任务的建、停、启、删按目标会话与任务的主人判（见 scheduler-scope.test.ts），
+// 编排的定义、跑、删（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。停本会话的后台任务 0 级、不确认，谁的一轮都
+// 停得了。只看不改的（等子代理、列会话、列编排、看运行记录、看定时任务）定 2 级、不确认。定时任务的建、停、启、删按目标会话与任务的主人判（见 scheduler-scope.test.ts），
 // 这里经真守卫核任务的主人那一层：动自己建的范围内 0 级，动别人建的范围外只有 owner、要确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
 // 真工具注册表、权限插件、子代理（含编排）与定时任务插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排
@@ -57,7 +57,7 @@ nodes:
     type: tool
     tool: scheduler_list_jobs
 `;
-/** 只有 owner、要确认的工具与一次合法调用的参数（background_stop 的任务 id 由用例补上） */
+/** 只有 owner、要确认的工具与一次合法调用的参数 */
 const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
   ['subagent_create', { task: '<任务>' }],
   ['subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>' }],
@@ -65,7 +65,6 @@ const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
   ['workflow_define', { yaml: YAML }],
   ['workflow_run', { id: WF }],
   ['workflow_remove', { id: WF }],
-  ['background_stop', {}],
 ];
 /** 只看不改的：2 级、不确认 */
 const READ_ONLY: Array<[string, Record<string, unknown>]> = [
@@ -224,7 +223,7 @@ async function expectRefused(
   reason: string,
 ) {
   const taskId = await s.startTask(OWNER);
-  const result = await s.call(name, name === 'background_stop' ? { taskId } : args, who);
+  const result = await s.call(name, args, who);
   expect(String(result.error)).toContain(reason);
   expect(s.did).toEqual([]);
   expect(s.jobs()).toEqual([]);
@@ -269,9 +268,6 @@ describe('owner 的一轮', () => {
     expect(s.did.at(-1), '工具节点在编排的锚会话里调').toBe(`anchor ${WF}`);
     expect((await s.call('workflow_remove', { id: WF }, OWNER)).ok).toBe(true);
     expect(await s.workflows()).toEqual([]);
-
-    const taskId = await s.startTask(OWNER);
-    expect(await s.call('background_stop', { taskId }, OWNER)).toMatchObject({ taskId, status: 'stopped' });
   });
 
   it.each(OWNER_CONFIRM)('确认没关、没有审批服务：%s 照旧要确认，被拒、不生效', async (name, args) => {
@@ -298,14 +294,15 @@ describe('别人的一轮', () => {
     s.setLevel(MEMBER, 2);
     await expectRefused(s, name, args, MEMBER, `"tool:${name}" ${OWNER_ONLY}`);
   });
+});
 
-  it('自己发起的后台任务也停不了：停后台任务不另判发起者，与别的只有 owner 的工具同一规则', async () => {
-    const s = await boot();
-    s.setLevel(MEMBER, 2);
-    const taskId = await s.startTask(MEMBER);
-    expect(String((await s.call('background_stop', { taskId }, MEMBER)).error)).toContain(NEEDS_CONFIRM);
-    expect(s.running(taskId)).toBe(true);
-  });
+it('停本会话的后台任务不出卡、不看是谁发起的：0 级群友与 owner 的一轮都停得了', async () => {
+  const s = await boot();
+  for (const who of [MEMBER, OWNER]) {
+    const taskId = await s.startTask(OWNER);
+    expect(await s.call('background_stop', { taskId }, who)).toMatchObject({ taskId, status: 'stopped' });
+    expect(s.running(taskId)).toBe(false);
+  }
 });
 
 describe('定时任务：动自己建的范围内 0 级，动别人建的范围外只有 owner（范围外一律要确认）', () => {

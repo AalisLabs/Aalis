@@ -91,7 +91,7 @@ function setup() {
 }
 
 describe('发给模型的参数表', () => {
-  it('门槛高于默认等级、声明了确认、没写声明的工具补上 `_approval`（reason 必填、不许别的项）；人人可用、不确认的不补；后台任务工具里只有要确认的 background_stop 补', async () => {
+  it('门槛高于默认等级、声明了确认、没写声明的工具补上 `_approval`（reason 必填、不许别的项）；人人可用、不确认的不补，后台任务工具都是这样', async () => {
     const s = setup();
     s.register('t_open', {}, { x: { type: 'string' } });
     s.register('t_level', { policy: { level: 1, confirm: false } });
@@ -109,7 +109,7 @@ describe('发给模型的参数表', () => {
     expect(Object.keys(s.params('t_confirm') ?? {})).toEqual(['x', '_approval']);
     expect(s.params('t_undeclared')).toHaveProperty('_approval');
     const taskTools = ['background_list', 'background_output', 'background_wait', 'background_stop'];
-    expect(taskTools.filter(name => '_approval' in (s.params(name) ?? {}))).toEqual(['background_stop']);
+    expect(taskTools.filter(name => '_approval' in (s.params(name) ?? {}))).toEqual([]);
   });
 
   it('声明了 touches 的工具人人可用、不确认也补上 `_approval`：这次碰的有在范围外的就要人批', () => {

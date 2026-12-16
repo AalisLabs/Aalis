@@ -166,30 +166,35 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
 });
 
 describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
-  it('子代理的建、删、改设置；工作流的定义、跑、删；停后台任务', async () => {
-    const found = {
-      ...pick(await policiesOf(subagent), [
-        'subagent_create',
-        'subagent_delete',
-        'subagent_set_setting',
-        'workflow_define',
-        'workflow_run',
-        'workflow_remove',
-      ]),
-      // 后台任务工具是工具表自带的，不经插件登记
-      ...pick(
-        new Map(
-          backgroundTaskTools({ limits: { maxWaitSeconds: 1 } } as never).map(t => [
-            t.definition.function.name,
-            t.policy ?? UNDECLARED_POLICY,
-          ]),
-        ),
-        ['background_stop'],
-      ),
-    };
+  it('子代理的建、删、改设置；工作流的定义、跑、删', async () => {
+    const found = pick(await policiesOf(subagent), [
+      'subagent_create',
+      'subagent_delete',
+      'subagent_set_setting',
+      'workflow_define',
+      'workflow_run',
+      'workflow_remove',
+    ]);
     for (const [name, policy] of Object.entries(found)) {
       expect(policy, name).toEqual({ level: 'owner', confirm: true });
     }
+  });
+
+  it('停自己会话里的后台任务与自己派的子代理：0 级、不确认', async () => {
+    // 后台任务工具是工具表自带的，不经插件登记
+    const background = new Map(
+      backgroundTaskTools({ limits: { maxWaitSeconds: 1 } } as never).map(t => [
+        t.definition.function.name,
+        t.policy ?? UNDECLARED_POLICY,
+      ]),
+    );
+    expect({
+      ...pick(await policiesOf(subagent), ['subagent_stop']),
+      ...pick(background, ['background_stop']),
+    }).toEqual({
+      subagent_stop: { level: 0, confirm: false },
+      background_stop: { level: 0, confirm: false },
+    });
   });
 
   it('定时任务的建、删、停、启：范围内 0 级、不确认，范围外只有 owner（建任务按目标会话判，删、停、启按任务的主人判）', async () => {

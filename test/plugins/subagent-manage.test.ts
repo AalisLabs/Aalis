@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type BackgroundTask, backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -9,13 +9,14 @@ import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { fieldsPlugin, SCHEMA, startSettings } from '../fixtures/session-settings.js';
-import { startSubagentHub } from '../fixtures/subagent.js';
+import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 按 id 管子代理的三个工具（subagent_wait 见结果的用例）只认调用所在会话的直接子代理：孙代理、别的会话的子代理、根会话与不存在的
+// 按 id 管子代理的四个工具（subagent_wait 见结果的用例）只认调用所在会话的直接子代理：孙代理、别的会话的子代理、根会话与不存在的
 // id 回同一句「子代理不存在」，不执行。subagent_set_setting 改直接子代理这个会话自己那一层的一项，写法与门槛同 /session.set（会话
-// 设置管理面的 setAs），按这一轮的人判；回执取原文。subagent_delete 连同它下面各级一起删。
+// 设置管理面的 setAs），按这一轮的人判；回执取原文。subagent_stop 连同它下面各级在跑的回合、排着的输入与后台任务一起停，会话留着，
+// 停下的结果不再通知。subagent_delete 连同它下面各级一起删。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'onebot', userId: '99999' };
@@ -51,10 +52,11 @@ describe('只认直接子代理', () => {
     return { hub, mine, grandchild, other, othersChild, call };
   }
 
-  it('改设置与删除对孙代理、别的会话的子代理、根会话与不存在的 id 回同一句，不带会话 id，不执行', async () => {
+  it('改设置、停下与删除对孙代理、别的会话的子代理、根会话与不存在的 id 回同一句，不带会话 id，不执行', async () => {
     const { hub, mine, grandchild, other, othersChild, call } = await setup();
     const argsOf: Record<string, (id: string) => Record<string, unknown>> = {
       subagent_set_setting: id => ({ id, key: 'persona', value: '<人设>' }),
+      subagent_stop: id => ({ id }),
       subagent_delete: id => ({ id }),
     };
     for (const [tool, args] of Object.entries(argsOf)) {
@@ -68,6 +70,7 @@ describe('只认直接子代理', () => {
     expect(hub.sm.getSession(othersChild.id)).toBeDefined();
     expect(hub.sm.getSession(grandchild.id)).toBeDefined();
     expect(hub.fieldsOf.agent().get(grandchild.id).persona).toBe('default');
+    expect(hub.aborted).toEqual([]);
 
     expect(JSON.parse(await call('subagent_delete', { id: mine }))).toEqual({
       id: mine,
@@ -76,6 +79,176 @@ describe('只认直接子代理', () => {
     });
     expect(hub.sm.getSession(mine)).toBeUndefined();
     expect(hub.sm.getSession(grandchild.id)).toBeUndefined();
+  });
+});
+
+describe('subagent_stop', () => {
+  const CTX = { sessionId: ROOM, platform: 'onebot', userId: OWNER.userId, inbound: {} };
+
+  async function setup(opts: SubagentHubOptions = {}) {
+    const hub = await startSubagentHub({ rooms: { [ROOM]: '群' }, ...opts });
+    apps.push(hub.app);
+    const create = async (sessionId = ROOM, turnId = 'tp') =>
+      (await hub.call('subagent_create', { task: '<任务>' }, { ...CTX, sessionId, turnId })).id as string;
+    /** 最早那条送达开一轮，跑到 agent 被叫停它为止，按被停下收尾 */
+    const untilStopped = (during?: () => Promise<unknown>) =>
+      hub.deliveryTurn('aborted', {
+        during: async () => {
+          const id = hub.delivered.at(-1)?.message.sessionId;
+          await during?.();
+          await vi.waitFor(() => expect(hub.aborted.map(each => each.sessionId)).toContain(id));
+        },
+      });
+    const stop = (id: string) => hub.call('subagent_stop', { id }, CTX);
+    return { hub, create, untilStopped, stop };
+  }
+
+  it('停下在跑的一轮、放掉排着的输入，等它停下再回；会话留着，停下的结果不再通知，之前攒着的结果照常通知', async () => {
+    const { hub, create, untilStopped, stop } = await setup();
+    let id = '';
+    await hub.turn(ROOM, 'replied', {
+      during: async turnId => {
+        id = await create(ROOM, turnId);
+        await hub.deliveryTurn('replied', { reply: '<先前的结果>' });
+        await hub.call('session_send', { to: id, message: '<追问>' }, { ...CTX, turnId });
+        // 等它停下的那一会儿里，另一个子代理交回了结果
+        const turn = untilStopped(async () => {
+          await create(ROOM, turnId);
+          await hub.deliveryTurn('replied', { reply: '<另一个的结果>' });
+        });
+        expect(await stop(id)).toEqual({ id, name: 'general-1', status: 'stopped', message: '已停止' });
+        await turn;
+      },
+    });
+    expect(hub.aborted).toEqual([{ sessionId: id, options: expect.objectContaining({ queued: true }) }]);
+    expect(hub.sm.getSession(id)).toBeDefined();
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+    expect(hub.notices[0].content).toContain('<先前的结果>');
+    expect(hub.notices[0].content).toContain('<另一个的结果>');
+    expect(hub.notices[0].content).not.toContain('被停下了');
+  });
+
+  it('连同它再派出的各级与它们在跑的后台任务一起停；别的会话的不动，被停下的中间一级不因下一级停下再开一轮', async () => {
+    const tasks = new Map<string, BackgroundTask>();
+    const stopped: string[] = [];
+    const background = definePlugin({
+      name: 'zz-background',
+      uses: { provide },
+      apply: ({ provide }) => {
+        provide.use(backgroundTasks, {
+          list: ({ sessionId } = {}) => [...tasks.values()].filter(each => each.sessionId === sessionId),
+          output: () => undefined,
+          stop: async taskId => {
+            stopped.push(taskId);
+            return undefined;
+          },
+          moveToBackground: () => 0,
+        });
+      },
+    });
+    const { hub, create, stop } = await setup({ plugins: [background] });
+    const child = await create();
+    const task = (id: string, sessionId: string, status: BackgroundTask['status'] = 'running') =>
+      tasks.set(id, {
+        id,
+        sessionId,
+        kind: 'tool-call',
+        label: '<命令>',
+        call: { tool: '<命令>', args: {}, turnId: '<回合>', callId: '<调用>' },
+        status,
+        startedAt: 0,
+      });
+    let grandchild = '';
+    const childTurn = hub.deliveryTurn('aborted', {
+      during: async () => {
+        grandchild = await create(child, 'tc');
+        task('bg_child', child);
+        task('bg_grandchild', grandchild);
+        task('bg_done', grandchild, 'completed');
+        task('bg_room', ROOM);
+        await vi.waitFor(() => expect(hub.aborted.map(each => each.sessionId)).toContain(child));
+      },
+    });
+    await vi.waitFor(() => expect(tasks.size).toBe(4));
+    const grandchildTurn = hub.deliveryTurn('aborted', {
+      during: () => vi.waitFor(() => expect(hub.aborted.map(each => each.sessionId)).toContain(grandchild)),
+    });
+    expect(await stop(child)).toMatchObject({ id: child, status: 'stopped' });
+    await Promise.all([childTurn, grandchildTurn]);
+    expect(hub.aborted.map(each => each.sessionId)).toEqual([child, grandchild]);
+    expect(stopped).toEqual(['bg_child', 'bg_grandchild']);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.notices.filter(notice => notice.sessionId === child)).toEqual([]);
+    // 回合都停了，只剩后台任务在跑的：照样是停下了东西
+    stopped.length = 0;
+    expect(await stop(child)).toMatchObject({ status: 'stopped', message: '已停止' });
+    expect(stopped).toEqual(['bg_child', 'bg_grandchild']);
+  });
+
+  it('被停下的子代理订的空闲通知一起撤掉，别的订阅照常', async () => {
+    const { hub, create, stop } = await setup();
+    const [child, sibling] = [await create(), await create()];
+    await hub.deliveryTurn('replied');
+    /** 各次订阅等的那个「空闲」的放行 */
+    const released: Array<() => void> = [];
+    const subscribe = (sessionId: string) =>
+      hub.call('session_notify_idle', { to: sibling }, { ...CTX, sessionId, turnId: 'tc' });
+    await hub.deliveryTurn('replied', {
+      during: async () => {
+        for (const subscriber of [child, ROOM]) {
+          expect(await subscribe(subscriber)).toEqual({ subscribed: true });
+          released.push(hub.idles.get(sibling) as () => void);
+        }
+        await stop(child);
+      },
+    });
+    for (const release of released) release();
+    const idleNotices = () => hub.notices.filter(notice => notice.source === 'subagent:idle');
+    await vi.waitFor(() => expect(idleNotices()).not.toEqual([]));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(idleNotices().map(notice => notice.sessionId)).toEqual([ROOM]);
+  });
+
+  it('没有在跑的：照实回它最近一轮怎么结束的，agent 不在也一样', async () => {
+    for (const withoutAgent of [false, true]) {
+      const { hub, create, stop } = await setup({ withoutAgent });
+      const id = await create();
+      await hub.deliveryTurn('replied');
+      expect(await stop(id)).toEqual({ id, name: 'general-1', status: 'completed', message: '没有在跑的' });
+    }
+  });
+
+  it('3 秒内停不下来：回还没停下；它停下时照常通知', async () => {
+    const { hub, create, stop } = await setup();
+    let id = '';
+    await hub.turn(ROOM, 'replied', {
+      during: async turnId => {
+        id = await create(ROOM, turnId);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+          const reply = stop(id);
+          await vi.advanceTimersByTimeAsync(3000);
+          expect(await reply).toMatchObject({ id, status: 'active', message: expect.stringContaining('还没停下') });
+        } finally {
+          vi.useRealTimers();
+        }
+        await hub.deliveryTurn('aborted');
+      },
+    });
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+    expect(hub.notices[0].content).toContain('被停下了');
+  });
+
+  it('agent 不在：有在跑的停不了，回错误', async () => {
+    const { hub, stop } = await setup({ withoutAgent: true });
+    const { id } = await hub.sm.createChildSession(ROOM, { name: '<子代理>' });
+    let reply: { error?: string } | undefined;
+    await hub.turn(id, 'replied', {
+      during: async () => {
+        reply = await stop(id);
+      },
+    });
+    expect(reply?.error).toContain('agent');
   });
 });
 

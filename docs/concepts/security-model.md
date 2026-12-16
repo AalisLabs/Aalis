@@ -209,7 +209,7 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
 续做）不论是谁的、在哪个会话，都出得了审批卡（子任务里不出卡）：门槛不够的与要确认的给够这次门槛的人批，判定要问的给 owner 批。判定的入口只有执行守卫上下文的 `inbound`（这一轮从哪里来）与
 `people`（这一轮的人），消费方不自己读受众。停下一轮也跟人走，不看等级：`/stop`
 只有这一轮里说过话的人（进了这一轮的各条输入代表的人，排着的不算）与 owner 能停，没有账号的发出者停不了，把这一轮在前台
-跑的调用转到后台的 `/bg` 同一道门槛；停后台任务不在此列，只有 owner、要确认（见下文「替 owner 在后台继续做的工具」）。会话的「新消息进来的方式」设成打断时（只有 owner 能改这一项，默认是
+跑的调用转到后台的 `/bg` 同一道门槛；她自己停本会话的后台任务与自己派的子代理不在此列，0 级、不确认（见下文「替 owner 在后台继续做的工具」）。会话的「新消息进来的方式」设成打断时（只有 owner 能改这一项，默认是
 处理时追加），这个会话里谁的话都会停下由真人消息开的、在跑的一轮，不看等级，owner 开的一轮也一样：被停下的一轮不留回复，
 执行中的工具收到中止信号（还在前台的命令随之停下），已经执行的工具调用不撤回（[plugin-agent](../plugins/plugin-agent.md#新消息怎么处理)）。
 
@@ -423,10 +423,9 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 定门槛的纪律：引用其他工具的门槛作判据前先读其注释的真实理由（`browser_navigate` 的 1 级
 源于会话里在场的人共用这个会话的页面与登录态，`file_read` 只有 owner 源于本机隐私，均与「出网」无关）。
 
-执行器的后台任务工具（`plugin-tools`）里，`background_list`、`background_output`、`background_wait` 声明 0 级、不确认，
-按会话放行：本会话里的后台任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」，不确认
-存在与否。取输出也不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。
-`background_stop` 只有 owner、要确认，见下文「替 owner 在后台继续做的工具」。结束通知开的那一轮仍按发起它的人的身份运行。
+执行器的后台任务工具（`plugin-tools`）里，`background_list`、`background_output`、`background_wait`、`background_stop` 声明 0 级、不确认，
+按会话放行：本会话里的后台任务谁都能查、能停，不论是谁发起的；别的会话里的一律回「不存在」，不确认
+存在与否。取输出也不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。结束通知开的那一轮仍按发起它的人的身份运行。
 
 浏览器工具（`plugin-tool-browser`）的页面与登录态都归打开它的根会话，子会话归它的根会话。每个根会话用自己的浏览器上下文，
 cookie、localStorage 与缓存不跨会话，别的会话打开同一站点不带这个会话的登录态。同一根会话里的页面能取、能关，别的会话取不到，
@@ -513,7 +512,6 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 | `plugin-subagent` | `subagent_create`、`subagent_set_setting`、`subagent_delete` | `session_send`（范围内 1 级、不确认） | `subagent_wait`、`session_list` |
 | `plugin-subagent`（工作流） | `workflow_define`、`workflow_run`、`workflow_remove` | | `workflow_list`、`workflow_get_runs` |
 | `plugin-scheduler` | | `scheduler_create_job`、`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job`（范围内 0 级、不确认） | `scheduler_list_jobs` |
-| `plugin-tools` | `background_stop` | | （列出、取输出、等待是 0 级，见上） |
 
 按执行守卫现有的两轴判（§2）：
 
@@ -542,7 +540,9 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 那一轮。批了 `workflow_run` 或 `subagent_create` 只放行这一次调用，不放行里面的步骤：编排的节点与它开的一轮都不是人亲手
 发起的，出不了审批卡，要确认的被拒（owner 关掉了确认、碰的又都在范围内的，或所在会话开了免确认的除外）；节点往已有会话送指令或正文之前，运行身份另要够 `session_send`
 的普通门槛，不够的节点失败；人亲手那一轮派出的子代理里要确认的照样出卡给 owner。
-停一轮的 `/stop` 与转到后台的 `/bg` 不在此列，按「这一轮里说过话的人与 owner」判（plugin-agent）。
+停一轮的 `/stop` 与转到后台的 `/bg` 不在此列，按「这一轮里说过话的人与 owner」判（plugin-agent）。她停本会话的后台任务（`background_stop`）
+与自己派的子代理（`subagent_stop`，不删）也不在此列，0 级、不确认：停只是少做一件这个会话自己起的事，不越出这个会话；代价是群里的人
+能叫她停下 owner 在这个群里起的。
 
 ### 宿主通知的身份
 

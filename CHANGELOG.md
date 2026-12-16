@@ -468,6 +468,8 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-tools、@aalis/plugin-subagent：她停自己的东西不用批。`background_stop`（停本会话的后台任务）改为 0 级、不确认，原先 2 级、要确认；新增 `subagent_stop`，停一个直接子代理连同它下面各级在跑的一轮、排着的消息与后台任务，不删会话，0 级、不确认，停出来的结果不再通知。删子代理（`subagent_delete`）照旧要 owner 批。`session_list` 给空闲的子代理带上最近一轮怎么结束的（`last`：`completed`、`stopped`、`error`、`interrupted`）。
+- @aalis/plugin-subagent：整棵子代理一起停下时（界面上的「全部停止」、`subagent_stop`），中间一级不再因为下一级停下的通知又自己开一轮。
 - @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-sandbox-os：批准读或写一个受保护的目录，连它下面一起放，文件工具与沙箱里的命令一样；下面另有规则管的照样要批，批过读的不连带写、批过写的不连带读。原先受保护的位置只放批过的那一个路径：批了读 `~/.ssh`，列得出它、读不了里面的文件；范围外的写，命令连下面一起放而文件工具只认那一个路径。批过的目标由新加的 `withApproved` 并进触及，存储兜底与沙箱策略都从它取，`SandboxPolicy` 去掉 `readAllow` 与 `writeAllow`：自己写沙箱后端的删掉这两段。
 - @aalis/plugin-sandbox-os：沙箱里的命令看得到受保护位置的属性（有没有、大小、时间），内容照旧读不到、目录照旧列不出：`ls -la` 一个装着受保护目录的目录（如用户主目录、`~/Library`）照常列完。原先它查不到那一项的属性，报「Operation not permitted」、退出码是 1。隔离档另看得到批过写的地方的属性：原先批了写范围外的目录，`rm`、`mv` 照样失败，它们动手之前要先查属性。
 - @aalis/plugin-session-manager：会话附件的文件名第一个点之前是 Windows 的保留设备名（CON、PRN、AUX、NUL、COM1 至 COM9、LPT1 至 LPT9 与跟上标 ¹ ² ³ 的 COM、LPT，不分大小写）时在它后面加 `_`：原名 `con.png` 存成 `con_.<内容哈希>.png`，`con.backup.png` 存成 `con_.backup.<内容哈希>.png`。原先存成 `con.<内容哈希>.png`，在 Windows 上这是设备名，建不出这个文件。
@@ -1989,7 +1991,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tools、@aalis/plugin-commands（破坏性）：没写声明的工具与指令按 2 级、要确认，没有权限插件时按失败关闭拒绝。`/shutdown`、`/restart` 先说的那一句发到会话自己的平台，原先发到执行身份的平台（注入的指令两者不同时发不进会话）。
 - 行为变化（破坏性）：第一方的工具与指令逐个写明声明，照原先的生效值，下面几组除外：
   - 碰本机的工具普通门槛只有 owner：读写文件（`file_*`、`cd`）、`exec`、office 的读写（各 `*_save`、`doc_add_image`、`ppt_add_image`、`pdf_convert`）、`send_attachment`、`analyze_image` 另有范围内门槛 0；`http_download`、`env_get`、`run_python`、`run_javascript`、技能的写入与删除（`skill_create`、`skill_update`、`skill_add_file`、`skill_delete`、`skill_remove_file`）、`workflow_define`、`mcp_set_server_enabled` 没有。原先 `cd`、office、`send_attachment`、`analyze_image` 0 级，文件的读与枚举、技能的写入 1 级，文件的写、`exec`、下载、读环境变量、跑代码、技能的删除、工作流定义、开关 MCP 服务器 2 级。确认照原先的。
-  - 子任务的建、追问、删、改设置，工作流的定义、跑、删，定时任务的建、删、停、启，`background_stop`：只有 owner、要确认，原先 2 级、要确认。
+  - 子任务的建、追问、删、改设置，工作流的定义、跑、删，定时任务的建、删、停、启：只有 owner、要确认，原先 2 级、要确认。
   - `http_request`、`system_info`：2 级、不确认，原先 0 级。
   - 取别的会话的工具普通门槛只有 owner，范围内门槛：`session_get_history`、`onebot_get_session_history`、`recent_messages`、`memory_recall` 1，`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 0；原先只有一个门槛，前四个里 `onebot_get_session_history` 0 级、其余 1 级，后三个 0 级。
   - `/dir add`、`/dir rm` 只有 owner，原先 2 级。

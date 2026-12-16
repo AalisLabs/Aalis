@@ -1,11 +1,9 @@
 // ════════════════════════════════════════════════════════════
-// 四个后台任务工具（执行器提供）：列出、取输出、等待、停止本会话里的后台任务。按会话放行：本会话里的后台任务谁都能查，不论
-// 是谁发起的；别的会话里的回「不存在」。列出、取输出与等待 0 级起可用、不确认，也不另设等级闸：任务的输出与结果本来就在这个
-// 会话里，与前台调用的结果一样谁在场谁看得到。停与子任务、编排同一规则，只限 owner、要确认，不另判是谁发起的。
-// 结束通知开的那一轮仍按发起它的人的身份运行。
+// 四个后台任务工具（执行器提供）：列出、取输出、等待、停止本会话里的后台任务。按会话放行：本会话里的后台任务谁都能查、能停，
+// 不论是谁发起的；别的会话里的回「不存在」。四个都是 0 级起可用、不确认，也不另设等级闸：任务的输出与结果本来就在这个会话里，与
+// 前台调用的结果一样谁在场谁看得到；停与 /stop 停这个会话在跑的一轮同一规则。结束通知开的那一轮仍按发起它的人的身份运行。
 // ════════════════════════════════════════════════════════════
 
-import type { OperationPolicy } from '@aalis/api-authority';
 import type { BackgroundTask, RegisteredTool, ToolCallContext, ToolExecutionResult } from '@aalis/api-tools';
 import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, viewOf } from './background.js';
 
@@ -31,7 +29,6 @@ function tool(
   description: string,
   properties: Record<string, unknown>,
   required: string[],
-  policy: OperationPolicy,
   handler: Tool['handler'],
 ): Tool {
   return {
@@ -43,7 +40,7 @@ function tool(
         parameters: { type: 'object', properties, required, additionalProperties: false },
       },
     },
-    policy,
+    policy: { level: 0, confirm: false },
     handler,
   };
 }
@@ -61,7 +58,6 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         '失败或中断的带原因，命令带退出码。',
       {},
       [],
-      { level: 0, confirm: false },
       async (_args, ctx) => JSON.stringify({ tasks: inSession(ctx).map(viewOf) }),
     ),
 
@@ -71,7 +67,6 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         '早于保留范围的取不到时 truncated 为 true。结束的任务一并给出工具的结果。',
       { taskId, after: { type: 'integer', description: '只取这个位置之后的输出（上次返回的 end）' } },
       ['taskId'],
-      { level: 0, confirm: false },
       async (args, ctx) => {
         const { after } = args;
         if (after !== undefined && !(Number.isInteger(after) && (after as number) >= 0)) {
@@ -100,7 +95,6 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         },
       },
       ['taskIds'],
-      { level: 0, confirm: false },
       async (args, ctx) => {
         const { taskIds, waitSeconds = DEFAULT_YIELD_SECONDS } = args;
         if (!Array.isArray(taskIds) || taskIds.length === 0) return error('taskIds 要是非空的任务 id 列表');
@@ -120,7 +114,6 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
       '停掉一个后台任务，等它停下后如实回报（最多等 3 秒）。被停掉的任务不再通知你。',
       { taskId },
       ['taskId'],
-      { level: 'owner', confirm: true },
       async (args, ctx) => {
         const task = find(ctx, args.taskId);
         if (!task) return missing(args.taskId);

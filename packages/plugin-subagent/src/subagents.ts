@@ -127,6 +127,8 @@ const RESULT_NOTICE = 'subagent-result';
 const IDLE_NOTICE = 'session-idle';
 
 const NOT_FOUND = '子代理不存在';
+/** 停子代理最多等它停下多久，与执行器的 background_stop 相同 */
+const STOP_GRACE_MS = 3000;
 const HOUR_MS = 3_600_000;
 /** 到期定时器的最长延时：超过 2^31−1 毫秒的延时 Node 按 1 毫秒触发，截到一天、到点重判 */
 const MAX_TIMER_MS = 24 * HOUR_MS;
@@ -300,6 +302,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       if (!busy(target.id) && rootId !== undefined && treeFull(sm, rootId)) return fullText();
     }
   }
+  const runningTasks = (sessionId: string) =>
+    backgroundTasks.present ? backgroundTasks.use.list({ sessionId }).filter(task => task.status === 'running') : [];
   const bump = (map: Map<string, number>, id: string, by: number) => {
     const n = (map.get(id) ?? 0) + by;
     if (n > 0) map.set(id, n);
@@ -355,12 +359,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   // ---- 送达与结果 ----
 
+  const wasStopped = ({ outcome }: TurnResult) => outcome === 'aborted' || outcome === 'none';
+
   /** 一份结果的写法：交给模型的一句 */
   function describe(sm: SessionManagerService, { session, result }: Handoff): string {
     const record = sm.getSession(session);
     const head = `${record ? nameOf(record) : session}（${session}）`;
-    const stopped = result.outcome === 'aborted' || result.outcome === 'none';
-    if (stopped && record && spent(unitOf(sm, record))) return `${head}用完预算，已停下。`;
+    if (wasStopped(result) && record && spent(unitOf(sm, record))) return `${head}用完预算，已停下。`;
     switch (result.outcome) {
       case 'replied':
         return `${head}这一轮回复了：\n${result.reply ?? ''}`;
@@ -377,11 +382,15 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     }
   }
 
-  /** 注入一条结果通知：一组结果合成一条，身份是这组共同的那一轮；交给父会话的另写它还有几个子代理在跑 */
+  /**
+   * 注入一条结果通知：一组结果合成一条，身份是这组共同的那一轮；交给父会话的另写它还有几个子代理在跑。收的子会话自己刚被停下、
+   * 交来的也都是停下与没开轮的（整棵一起停）：不发，发了它又开一轮
+   */
   function notify(to: string, group: Handoff[]): void {
     const sm = tracked;
     const target = sm?.getSession(to);
     if (!sm || !target) return;
+    if (lastTurns.get(to)?.outcome === 'aborted' && group.every(({ result }) => wasStopped(result))) return;
     // 锚会话不跑回合：节点自己等，等不到的结果不交给谁
     if (recordOf(target).workflow !== undefined) {
       logger.use.info(`编排 ${recordOf(target).workflow} 的节点子代理这一轮结束了，没人等，结果不交回`);
@@ -634,7 +643,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   function createTool(): Omit<RegisteredTool, 'pluginName'> {
     return {
       groups: ['subagent'],
-      // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与编排、停后台任务同一规则，只限 owner、要确认
+      // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与编排同一规则，只限 owner、要确认
       policy: { level: 'owner', confirm: true },
       definition: {
         type: 'function',
@@ -801,9 +810,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
    */
   function statusOf(session: SessionInfo, last: TurnResult | undefined): string {
     if (busy(session.id)) return 'active';
-    if (!last) return session.status;
-    if (last.outcome === 'replied' || last.outcome === 'silent') return 'completed';
-    return last.outcome === 'aborted' ? 'stopped' : last.outcome;
+    return last ? endOf(last) : session.status;
+  }
+  function endOf({ outcome }: TurnResult): string {
+    if (outcome === 'replied' || outcome === 'silent') return 'completed';
+    return outcome === 'aborted' ? 'stopped' : outcome;
   }
 
   tools.use.register({
@@ -920,6 +931,53 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   tools.use.register({
     groups: ['subagent'],
+    // 只停本会话派出的、不删：与停本会话的后台任务（执行器的 background_stop）同一规则。回执只有名字与状态，不带任务与结果
+    policy: { level: 0, confirm: false },
+    definition: {
+      type: 'function',
+      function: {
+        name: 'subagent_stop',
+        description:
+          '停下本会话的一个直接子代理，连同它再派出的各级：停掉在跑的一轮与后台任务、放掉排着的消息，等它停下后如实回报（最多等 3 秒）。' +
+          '会话与对话记录留着，之后还能用 session_send 叫它接着做。被停掉的这一轮不再通知你。',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string', description: '子代理 id' } },
+          required: ['id'],
+          additionalProperties: false,
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      const sm = sessionManager.use;
+      if (typeof args.id !== 'string') return failed('id 须为文字');
+      const id = args.id.trim();
+      const session = id ? directChild(sm, id, callCtx.sessionId) : undefined;
+      if (!session) return failed(`${NOT_FOUND}: ${id}`);
+      const ids = [id, ...descendantsOf(sm, id).map(each => each.id)];
+      const tasks = ids.flatMap(each => runningTasks(each));
+      const active = ids.some(busy);
+      if (active && !agent.present) return failed('agent 服务不可用，停不了在跑的一轮');
+      // 停下之前已经攒着的结果不是这次停出来的，照常通知
+      const before = new Set(held.get(callCtx.sessionId));
+      for (const subscription of idleWatch) if (ids.includes(subscription.subscriber)) idleWatch.delete(subscription);
+      if (active) for (const each of ids) agent.use.abort(each, { queued: true, reason: '派它的会话叫停' });
+      await Promise.all([
+        ...tasks.map(task => backgroundTasks.use.stop(task.id)),
+        waitUntil(() => !ids.some(busy), STOP_GRACE_MS, callCtx.signal),
+      ]);
+      const answer = { id, name: nameOf(session), status: statusOf(session, lastTurns.get(id) ?? session.lastTurn) };
+      if (ids.some(busy)) return json({ ...answer, message: '已发出停止，3 秒内还没停下；它停下后会通知你' });
+      const rest = (held.get(callCtx.sessionId) ?? []).filter(item => item.session !== id || before.has(item));
+      if (rest.length > 0) held.set(callCtx.sessionId, rest);
+      else held.delete(callCtx.sessionId);
+      return json({ ...answer, message: active || tasks.length > 0 ? '已停止' : '没有在跑的' });
+    },
+  });
+
+  tools.use.register({
+    groups: ['subagent'],
     // 销毁子代理连同它没做完的事：与 subagent_create 同一规则
     policy: { level: 'owner', confirm: true },
     definition: {
@@ -1015,7 +1073,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         name: 'session_list',
         description: [
           '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加在这个会话能读到的范围内的别的根会话。',
-          '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数；self 是本会话。',
+          '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数，空闲的带最近一轮怎么结束的（last：completed 做完、stopped 被停下、error 出错、interrupted 被打断）；self 是本会话。',
         ].join('\n'),
         parameters: { type: 'object', properties: {}, additionalProperties: false },
       },
@@ -1026,6 +1084,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const sessions = listable(sm, callCtx.sessionId, callCtx.people).map(s => {
         const calls = running.get(s.id);
         const state = inTurn(s) ? 'busy' : 'idle';
+        const last = s.parentId === undefined ? undefined : (lastTurns.get(s.id) ?? s.lastTurn);
         return {
           id: s.id,
           name: nameOf(s),
@@ -1033,6 +1092,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
           ...(s.parentId === undefined ? {} : { parent: s.parentId, type: typeNameOf(s), depth: depthOf(sm, s) }),
           state,
           ...(state === 'busy' && calls ? { doing: calls[calls.length - 1].tool } : {}),
+          ...(state === 'idle' && last ? { last: endOf(last) } : {}),
           ...(s.id === callCtx.sessionId ? { self: true } : {}),
         };
       });
@@ -1188,8 +1248,6 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   /** 跟随中的会话管理：定时器只在它在场时排 */
   let tracked: SessionManagerService | undefined;
 
-  const hasRunningTask = (sessionId: string) =>
-    backgroundTasks.present && backgroundTasks.use.list({ sessionId }).some(task => task.status === 'running');
   const startOf = (child: SessionInfo) => endedAt.get(child.id) ?? child.lastTurn?.endedAt;
 
   /** 后代忙时祖先也不能级联销毁，后代空闲后按每一层自己的结束时刻重排。 */
@@ -1228,7 +1286,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     if (!sm || child?.parentId === undefined) return;
     if (
       lifecycle.use.signal.aborted ||
-      [child, ...descendantsOf(sm, childId)].some(s => busy(s.id) || hasRunningTask(s.id))
+      [child, ...descendantsOf(sm, childId)].some(s => busy(s.id) || runningTasks(s.id).length > 0)
     )
       return;
     const start = startOf(child);

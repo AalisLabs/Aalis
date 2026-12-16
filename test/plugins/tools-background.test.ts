@@ -1535,13 +1535,11 @@ describe('四个后台任务工具', () => {
         await w.registry.execute('background_list', {}, turn({ selection: { groups: ['zz-g'], switches: {} } }).ctx),
       ).tasks,
     ).toEqual([]);
-    // 列出、取输出与等待 0 级起可用、不确认；停只限 owner、要确认
+    // 四个都是 0 级起可用、不确认
     for (const name of NAMES) {
       const tool = w.registry.getAll().find(t => t.name === name);
       expect(tool?.pluginName).toBe('@aalis/plugin-tools');
-      expect(tool?.policy, name).toEqual(
-        name === 'background_stop' ? { level: 'owner', confirm: true } : { level: 0, confirm: false },
-      );
+      expect(tool?.policy, name).toEqual({ level: 0, confirm: false });
     }
   });
 
@@ -1555,10 +1553,10 @@ describe('四个后台任务工具', () => {
     expect(w.warnings.some(m => m.includes('background_list'))).toBe(true);
   });
 
-  describe('本会话里谁发起的都看得到，别的会话里的回「不存在」；停不另判是谁发起的，等级与确认交给执行守卫', () => {
+  describe('本会话里谁发起的都看得到、停得了，别的会话里的回「不存在」', () => {
     const starter = { sessionId: GROUP, platform: 'onebot', userId: '30001' };
     const callers: Array<{ name: string; ctx: Partial<ToolCallRequest>; sees: boolean }> = [
-      { name: '同一房间的另一个人（守卫放行）', ctx: { ...starter, userId: '30002' }, sees: true },
+      { name: '同一房间的另一个人', ctx: { ...starter, userId: '30002' }, sees: true },
       { name: '同一个人在别的会话', ctx: { ...starter, sessionId: OTHER }, sees: false },
     ];
     for (const caller of callers) {

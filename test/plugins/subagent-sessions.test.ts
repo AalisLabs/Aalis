@@ -92,6 +92,34 @@ describe('session_list', () => {
   });
 });
 
+describe('session_list 的子代理', () => {
+  it('空闲的写最近一轮怎么结束的：做完、出错、被停下、被打断；没跑过一轮的与在跑的不写，根会话不写', async () => {
+    const { hub, create } = await setup();
+    const child = await create();
+    const lastOf = async (id: string) =>
+      (await hub.call('session_list', {}, CTX)).sessions.find((s: { id: string }) => s.id === id);
+    expect(await lastOf(child)).not.toHaveProperty('last');
+    await hub.deliveryTurn('replied', {
+      during: async () => expect(await lastOf(child)).not.toHaveProperty('last'),
+    });
+    for (const [outcome, last] of [
+      ['silent', 'completed'],
+      ['error', 'error'],
+      ['aborted', 'stopped'],
+      ['interrupted', 'interrupted'],
+      ['replied', 'completed'],
+    ] as const) {
+      await hub.turn(child, outcome);
+      expect(await lastOf(child), outcome).toMatchObject({ state: 'idle', last });
+    }
+    await hub.turn(child, 'replied', {
+      during: async () => expect(await lastOf(child)).not.toHaveProperty('last'),
+    });
+    await hub.turn(ROOM, 'replied');
+    expect(await lastOf(ROOM)).not.toHaveProperty('last');
+  });
+});
+
 describe('session_notify_idle', () => {
   it('对方此刻空闲：回 idle，不订阅', async () => {
     const { hub } = await setup();
@@ -151,7 +179,7 @@ describe('session_notify_idle', () => {
 });
 
 describe('权限声明', () => {
-  it('七个工具都在 subagent 组；建、删、改设置只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级（碰读）、传话范围内 1 级（碰读与操作），这两个按范围判', async () => {
+  it('八个工具都在 subagent 组；建、删、改设置只限 owner、要确认，停下 0 级、不确认，只看的 2 级，空闲通知范围内 2 级（碰读）、传话范围内 1 级（碰读与操作），这两个按范围判', async () => {
     const { hub } = await setup();
     const declared = Object.fromEntries(
       [...hub.registered]
@@ -163,6 +191,7 @@ describe('权限声明', () => {
       subagent_create: { groups: ['subagent'], policy: owner, touches: undefined },
       subagent_wait: { groups: ['subagent'], policy: { level: 2, confirm: false }, touches: undefined },
       subagent_set_setting: { groups: ['subagent'], policy: owner, touches: undefined },
+      subagent_stop: { groups: ['subagent'], policy: { level: 0, confirm: false }, touches: undefined },
       subagent_delete: { groups: ['subagent'], policy: owner, touches: undefined },
       session_list: { groups: ['subagent'], policy: { level: 2, confirm: false }, touches: undefined },
       session_send: {

@@ -22,7 +22,7 @@ export default definePlugin({
     storage,                                      // 子代理类型与编排定义在内容目录里，运行历史在私有目录里
     cronEngine,                                   // 编排的 cron 与 interval 触发器经它订阅、校验
     sessionManager: optional(sessionManager),
-    agent: optional(agent),                       // 给子会话写模型（assignModel）、停下用完预算的回合、空闲通知等它的 idle
+    agent: optional(agent),                       // 给子会话写模型（assignModel）、停下用完预算与被叫停的回合、空闲通知等它的 idle
     sessionSettings: optional(sessionSettings),   // 建子会话时写下父会话此刻的设置、写子会话的工具分组、按这一轮的人改子会话的设置
     gateway: optional(gateway),                   // 任务与传话经它送达；结果与空闲通知也只有它收
     document: optional(ownHostConfig),            // 「子代理模型」的全局层
@@ -67,8 +67,9 @@ model: <提供者实例 id>/<模型 id>  # 可选
 | `subagent_create` | `task`（必填）、`type`（不填为 `general`）、`name`（不填自动起） | owner / 要 | 派一个子代理，不等它，回 `{ id, name, type, status }` |
 | `subagent_wait` | `ids`（必填）、`timeout_seconds` | 2 / 不要 | 等直接子代理做完这一轮；`timeout_seconds` 为 0 时不等，回此刻状态 |
 | `subagent_set_setting` | `id`、`key`、`value` | owner / 要 | 改一个直接子代理这个会话自己那一层的一项设置 |
+| `subagent_stop` | `id` | 0 / 不要 | 停一个直接子代理，连同它下面各级：在跑的一轮、排着的消息与后台任务；会话与对话记录留着 |
 | `subagent_delete` | `id` | owner / 要 | 删一个直接子代理，连同它下面各级与对话记录；会一起停下它在跑的一轮与后台任务、撤掉指着它的定时任务 |
-| `session_list` | 无 | 2 / 不要 | 列能传话的会话与它们在跑一轮还是空闲 |
+| `session_list` | 无 | 2 / 不要 | 列能传话的会话、它们在跑一轮还是空闲，空闲的子代理最近一轮怎么结束的 |
 | `session_send` | `to`（会话 id 或名字）、`message`、`wait`（默认 false） | 范围内 1 / 不要；范围外只限 owner / 要 | 给另一个会话传话 |
 | `session_notify_idle` | `to` | 范围内 2 / 不要；范围外只限 owner / 要 | 另一个会话空闲时通知本会话一次 |
 
@@ -80,9 +81,9 @@ model: <提供者实例 id>/<模型 id>  # 可选
 | `workflow_get_runs` | `workflowId`、`limit`（默认 20） | 2 / 不要 | 最近的运行历史，按时间倒序 |
 | `workflow_remove` | `id`（必填） | owner / 要，按定义文件判 | 删掉一个定义，连同定义文件与锚会话 |
 
-`subagent_wait`、`subagent_set_setting`、`subagent_delete` 只认调用所在会话的直接子代理（会话记录的 `parentId` 是调用所在会话）：孙代理、别的会话的子代理、根会话与不存在的 id 一律回「子代理不存在」，不交出状态、任务与结果，也不执行。
+`subagent_wait`、`subagent_set_setting`、`subagent_stop`、`subagent_delete` 只认调用所在会话的直接子代理（会话记录的 `parentId` 是调用所在会话）：孙代理、别的会话的子代理、根会话与不存在的 id 一律回「子代理不存在」，不交出状态、任务与结果，也不执行。
 
-`workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create`、停后台任务同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
+`workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create` 同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
 
 `workflow_define` 与 `workflow_remove` 另在写、删之前按定义文件的真实路径交[触及](./plugin-reach.md)的判定：定义在本插件的内容目录里，整个内容目录在只有写要批的路径里，全机档放行，其余档要问，关闭档拒；不存在的定义删不了，不交判定。判定不许的不定义、不删，回 `error`。触及不在时这两个工具不可用。
 
@@ -122,7 +123,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 子代理里不是送达开的一轮（后台任务的结束通知开的、有人直接在子代理会话里说话开的）结束时，结果按同一条规则交给它的父会话，身份随那一轮。只对从会话的一轮里发出的送达交回结果；不在会话的一轮里发出的只记一条日志。
 
-通知：`source` 为 `subagent:result`，`hostNotice` 的种类是 `subagent-result`、`id` 是结束这一轮的会话 id（几个合成一条时用逗号连起来），`text` 是给人看的「<名字>这一轮结束了」；`content` 写给模型：「<名字>（\<id>）这一轮回复了：」接回复原文，或静默、被停下、被打断（带原因，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做）、出错（带原因）、没开这一轮、用完预算；交给父会话的另写「你还有 k 个子代理在跑」。`fromTurn` 是发件那一轮。通知只在内存里攒着，重启或本插件重载时丢掉；发件会话已删的不发。
+通知：`source` 为 `subagent:result`，`hostNotice` 的种类是 `subagent-result`、`id` 是结束这一轮的会话 id（几个合成一条时用逗号连起来），`text` 是给人看的「<名字>这一轮结束了」；`content` 写给模型：「<名字>（\<id>）这一轮回复了：」接回复原文，或静默、被停下、被打断（带原因，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做）、出错（带原因）、没开这一轮、用完预算；交给父会话的另写「你还有 k 个子代理在跑」。`fromTurn` 是发件那一轮。通知只在内存里攒着，重启或本插件重载时丢掉；发件会话已删的不发。收的子会话自己刚被停下、交来的也都是停下与没开轮的（整棵一起停，如 `subagent_stop` 与界面上的「全部停止」）不发：发了它又开一轮。
 
 ## 等待（`subagent_wait`）
 
@@ -140,9 +141,13 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 已知的限制：两个会话互相等（如父会话在 `subagent_wait` 等子代理，子代理带 `wait` 给父会话传话）时，各自等满时限才放开。
 
+## 停下子代理（`subagent_stop`）
+
+停一个直接子代理连同它下面各级：经 agent 的 `abort` 停掉在跑的回合、放掉排着的消息，停掉在跑的后台任务，撤掉它们订的空闲通知，最多等 3 秒。会话与对话记录留着，之后照常能用 `session_send` 叫它接着做。谁的一轮都能停、不确认，与停本会话的后台任务（执行器的 `background_stop`）同一规则，回执因此只有 `{ id, name, status, message }`，不带任务与结果。停出来的结果不再通知；叫停之前已经攒着的照常通知。3 秒内没停下的照实说，它停下后照常通知。有在跑的而 agent 不在时回错误，什么都不停。
+
 ## 列会话（`session_list`）
 
-列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`。不带内容。
+列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断），没跑过一轮的没有。不带内容。
 
 ## 空闲通知（`session_notify_idle`）
 

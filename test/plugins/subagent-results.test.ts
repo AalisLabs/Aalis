@@ -135,6 +135,47 @@ describe('结果通知', () => {
     ]);
   });
 
+  it('派它的子代理自己也被停下了（整棵一起停）：停下与没开轮的结果不交给它，不为这个再开一轮；别的结果照常交', async () => {
+    const { hub, create } = await setup({ config: { maxConcurrent: 0 } });
+    const child = await create();
+    const nested = async () =>
+      (await hub.call('subagent_create', { task: '<任务>' }, { ...CTX, sessionId: child, inbound: {}, turnId: 'tc' }))
+        .id;
+    const ids: string[] = [];
+    await hub.deliveryTurn('aborted', {
+      during: async () => {
+        for (let i = 0; i < 4; i++) ids.push(await nested());
+        await hub.deliveryTurn('aborted');
+      },
+    });
+    await hub.deliveryTurn('aborted');
+    await hub.dropDelivery();
+    const toChild = () => hub.notices.filter(notice => notice.sessionId === child);
+    await vi.waitFor(() => expect(hub.notices.filter(notice => notice.sessionId === ROOM)).toHaveLength(1));
+    expect(toChild()).toEqual([]);
+    await hub.deliveryTurn('replied', { reply: '<做完的结果>' });
+    await vi.waitFor(() => expect(toChild()).toHaveLength(1));
+    expect(toChild()[0].hostNotice?.id).toBe(ids[3]);
+  });
+
+  it('自己被停下了的，攒着的一组里有做完的：整组照常交，停下的也写在里面', async () => {
+    const { hub, create } = await setup();
+    const child = await create();
+    const ids: string[] = [];
+    await hub.deliveryTurn('aborted', {
+      during: async turnId => {
+        for (const outcome of ['aborted', 'replied'] as const) {
+          const ctx = { ...CTX, sessionId: child, inbound: {}, turnId };
+          ids.push((await hub.call('subagent_create', { task: '<任务>' }, ctx)).id);
+          await hub.deliveryTurn(outcome);
+        }
+      },
+    });
+    const toChild = () => hub.notices.filter(notice => notice.sessionId === child);
+    await vi.waitFor(() => expect(toChild()).toHaveLength(1));
+    expect(toChild()[0].hostNotice?.id).toBe(ids.join(','));
+  });
+
   it('不在会话的一轮里派的：结果不交回', async () => {
     const { hub } = await setup();
     await hub.call('subagent_create', { task: '<任务>' }, CTX);
