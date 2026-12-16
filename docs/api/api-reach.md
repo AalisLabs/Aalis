@@ -156,7 +156,7 @@ function withRealRoots(lists: ProtectedLists, realOf: (path: string) => string |
 function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean;
 ```
 
-两张清单由触及服务的提供者按部署算好交来（参考实现的内置类别与写法见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)）。`byName` 标按名字匹配写的规则（正则，不指具体位置，如任何目录下的 `.env*`）：它会撞上依赖包里同名的文件，沙箱里围栏下 `node_modules` 的放行只放开这种（见「沙箱策略」）。没有这一项的是写成具体位置的：整个换掉装着它的那几级也要问（见上文「解析与判定」），沙箱里那几级不能改名、删除、新建（见「沙箱策略」的 `locatedDeny`），围栏下 `node_modules` 的放行放不开它。判定按 JS 正则比（macOS 与 Windows 上不分大小写，点号也中换行），沙箱的生成器把同一条原样交给系统，两边意思要相同：只用两边都认的写法（参考实现收的子集见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)；`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同）。要锚在某个目录上的正则用 `under` 加 `rest` 给（`rest` 以 `^` 开头；余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
+两张清单由触及服务的提供者按部署算好交来（参考实现的内置类别与写法见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)）。`byName` 标按名字匹配写的规则（正则，不指具体位置，如任何目录下的 `.env*`）：只管匹配上的路径。没有这一项的是写成具体位置的：整个换掉装着它的那几级也要问（见上文「解析与判定」），沙箱里那几级不能改名、删除、新建（见「沙箱策略」的 `writeDeny`）。判定按 JS 正则比（macOS 与 Windows 上不分大小写，点号也中换行），沙箱的生成器把同一条原样交给系统，两边意思要相同：只用两边都认的写法（参考实现收的子集见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)；`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同）。要锚在某个目录上的正则用 `under` 加 `rest` 给（`rest` 以 `^` 开头；余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
 
 `withRealRoots` 按真实路径补上链接出去的根，路径上有符号链接、`realOf` 给出的真实路径与写法不同的才补：以具体路径为根的规则（`{ path }`）按真实路径再加一份同样的规则，根下的例外随根挪过去；按正则写的规则，例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上），只看某个目录下面的（`under`）另按那个目录的真实路径再加一份。真实路径要碰文件系统，由调用方在激活时取好（触及插件；还不存在的，取最近存在的上级的真实路径、接上余下各段，上级或它自己是断掉的链接时顺着指向处取；取不到的不给），之后链接改指向不跟踪。目录可能链接到别处的，提供者以它为根单列一条，才能按真实路径补上。
 
@@ -171,9 +171,7 @@ interface SandboxPolicy {
   readWithin?: readonly string[];       // 有这一项时读默认拒、只放它列的根（系统目录与工具链目录由生成器另放）；没有时默认可读
   readDeny: readonly PathRule[];        // 读写都要批的：拒读内容、拒列目录，属性照旧看得到
   write: readonly string[];             // 可写的根，含这条命令批过的写
-  writeDeny: readonly PathRule[];       // 两张清单里按名字写的拒写
-  writeExceptions: readonly PathRule[]; // 拒写之后放回：锚定在围栏各根下的 node_modules
-  locatedDeny: readonly PathRule[];     // 两张清单里写成具体位置的拒写，连同装着它们的那几级，排在上面各段之后
+  writeDeny: readonly PathRule[];       // 两张清单里的都拒写，连同装着写成具体位置的那些的那几级
   alwaysDeny: readonly PathRule[];      // 排在读写各段之后、读写一律拒：macOS 上的终端设备（判定的 terminal-device 同一份），别的系统上为空
   network: 'off' | { proxyPort: number }; // 联网时出网只连得上本机 proxyPort 上的公网代理
   unixSockets: readonly string[];       // 可连的 unix socket 所在目录：围栏各根（workRoots）与本会话临时区
@@ -188,10 +186,10 @@ function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean
 各段的先后（后面的压过前面的），沙箱的生成器照这个顺序翻译：
 
 - 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒。拒的是读内容与列目录，属性照旧看得到：列它的上级（`ls -la`）要查它的属性，查不到就报错退出；
-- 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `locatedDeny` 拒；
+- 写：默认拒 → `write` 放 → `writeDeny` 拒；
 - 最后 `alwaysDeny` 读写一律拒，前面放的（含生成器另放的系统目录）都放不回。
 
-`locatedDeny` 里装着各条规则的那几级（与判定里整个换掉要问的同一组位置）各是一条只中那一处的规则（`{ under: 那一级, rest: '^$' }`），拒写它就是它本身不能改名、删除、新建，里面照写；具体的几级（具体路径的上级，目录加余下一截的那个目录与它的上级）只列在 `write` 的根里、不在那条规则的例外里的，根外本来写不了。
+`writeDeny` 里装着各条写成具体位置的规则的那几级（与判定里整个换掉要问的同一组位置）各是一条只中那一处的规则（`{ under: 那一级, rest: '^$' }`），拒写它就是它本身不能改名、删除、新建，里面照写；具体的几级（具体路径的上级，目录加余下一截的那个目录与它的上级）只列在 `write` 的根里、不在那条规则的例外里的，根外本来写不了。依赖包里与受保护的同名的文件（如 `node_modules/<包>/.vscode`）同样写不了：Seatbelt 对改名只核两端的路径，放行了就能在 `node_modules` 里摆好、把上级目录改名挪进项目。npm 装带这种文件的包时丢掉这几个文件，pnpm 报错装不上，要经批准在沙箱外装。
 
 只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`commandOnline` 判这条命令该不该联网：命令在沙箱里跑，且触及的 `network` 为真或这条命令批过联网；只看许不许。该联网且触及的 `proxy` 给得出端口时 `network` 是 `{ proxyPort }`：出网只连得上本机这个端口上的公网代理，直连远端、连本机别的端口都拒，代理再按网络服务的规则只放行公网（见 [network 服务](../services/network.md)第 2.5 节）；不该联网或给不出代理时是 `off`。两种都不管命令自己起的服务：联网时能监听、应答，不联网时监听不了。`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
 

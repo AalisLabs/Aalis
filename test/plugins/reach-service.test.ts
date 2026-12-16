@@ -1141,9 +1141,9 @@ describe('别的场所的文件夹', () => {
     const dm = inWindow(paths.places, 'private', MEMBER);
     const group = inWindow(paths.places, 'group', '20001');
     expect(hits(policy.readDeny, dm)).toBe(true);
-    expect(hits(policy.locatedDeny, dm)).toBe(true);
+    expect(hits(policy.writeDeny, dm)).toBe(true);
     expect(hits(policy.readDeny, group)).toBe(false);
-    expect(hits(policy.locatedDeny, group)).toBe(false);
+    expect(hits(policy.writeDeny, group)).toBe(false);
   });
 
   it('放窗口文件夹的目录链接到别处：按真实路径照样要问', async () => {

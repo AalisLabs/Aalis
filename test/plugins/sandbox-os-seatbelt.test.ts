@@ -55,8 +55,6 @@ const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
   readDeny: [],
   write: [W],
   writeDeny: [],
-  writeExceptions: [],
-  locatedDeny: [],
   alwaysDeny: [],
   network: 'off',
   unixSockets: [],
@@ -133,29 +131,19 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(writes(p, join(W, 'pzqqr', 'x', 'f'))).toBe(true);
   });
 
-  it('规则自带的例外不拦；拒写之后放回的照写；具体位置的拒写压过放回', () => {
-    mkdirSync(join(W, 'locked', 'node_modules', 'ctl'), { recursive: true });
+  it('规则自带的例外不拦', () => {
     const p = policy({
-      writeDeny: [
-        { pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.example$' }] },
-        { path: join(W, 'locked') },
-      ],
-      writeExceptions: [{ under: W, rest: '^/locked/node_modules/' }],
-      locatedDeny: [{ path: join(W, 'locked', 'node_modules', 'ctl') }],
+      writeDeny: [{ pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.example$' }] }],
     });
     expect(writes(p, join(W, '.env.local'))).toBe(false);
     expect(writes(p, join(W, '.env.example'))).toBe(true);
-    expect(writes(p, join(W, 'locked', 'a'))).toBe(false);
-    expect(writes(p, join(W, 'locked', 'node_modules', 'm'))).toBe(true);
-    expect(writes(p, join(W, 'locked', 'node_modules', 'ctl', 'x'))).toBe(false);
   });
 
-  it('一律拒的排在读写各段之后：可读、可写的根与放回的写都放不回，读写都拒', () => {
+  it('一律拒的排在读写各段之后：可读、可写的根放不回，读写都拒', () => {
     const blocked = join(W, 'blocked');
     writeFileSync(blocked, 'x');
     const p = policy({
       readWithin: [W],
-      writeExceptions: [{ under: blocked, rest: '^$' }],
       alwaysDeny: [{ under: blocked, rest: '^$' }],
     });
     expect(reads(p, blocked)).toBe(false);

@@ -45,8 +45,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 受保护的路径是触及插件的两项配置：读写都要批的（guardReadWrite）与只有写要批的（guardWrite）。每项是一列勾选：内置类别以 @
 // 打头，按这次的部署现算，默认全勾；末尾是自己加的，~/ 开头的是用户主目录下的路径，绝对路径，存储地址，其余是接在斜杠后面的
-// 正则（数据目录自己所在的路径不算）。写成具体位置的条目，上面各级目录整个换掉也要批；沙箱里工作目录下 node_modules 的放行
-// 只放开按名字匹配写的。判定与沙箱读同一份，改了配置跟着变。
+// 正则（数据目录自己所在的路径不算）。写成具体位置的条目，上面各级目录整个换掉也要批。判定与沙箱读同一份，改了配置
+// 跟着变。
 // ════════════════════════════════════════════════════════════
 
 /** 每个路径在这张清单里命中与否，与期望逐条比对 */
@@ -418,7 +418,7 @@ describe('自己加的路径', () => {
             for (const source of forms(matcher)) expect(sandboxUnsupported(source), source).toBeUndefined();
       }
     const policy = sandboxPolicyOf(reachOf({ ...PROJECT, gitDirs: ['/u/code/proj.git'] }));
-    for (const rule of [...policy.writeDeny, ...policy.writeExceptions, ...policy.locatedDeny])
+    for (const rule of policy.writeDeny)
       for (const source of forms(rule)) expect(sandboxUnsupported(source), source).toBeUndefined();
   });
 });

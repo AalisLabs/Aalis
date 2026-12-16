@@ -123,8 +123,8 @@ export type PathMatcher =
   | { readonly under: string; readonly rest: string };
 
 /**
- * 清单里的一条：命中 matcher 且不在 except 里。byName：这一条是按名字匹配写的（正则，不指具体位置），会撞上依赖包里同名的
- * 文件，沙箱里工作目录下 node_modules 的放行只放开这种；没有这一项的是写成具体位置的，一律不放开
+ * 清单里的一条：命中 matcher 且不在 except 里。byName：这一条是按名字匹配写的（正则，不指具体位置），只管匹配上的路径；没有这一
+ * 项的是写成具体位置的，装着它的各级目录也不能整个换掉（{@link holds}）
  */
 export type PathRule = PathMatcher & { readonly except?: readonly PathMatcher[]; readonly byName?: true };
 
@@ -248,7 +248,7 @@ function ancestorsOf(path: string): string[] {
 }
 
 /**
- * 写成具体位置的规则 rules 在 {@link holds} 里的那些位置各给一条只中那一处的规则：沙箱里拒写它们，就改不了名、删不掉、建不出，
+ * rules 里写成具体位置的在 {@link holds} 里的那些位置各给一条只中那一处的规则：沙箱里拒写它们，就改不了名、删不掉、建不出，
  * 里面照写。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里、不在规则的例外里
  * 的，根外本来写不了；余下一截开头整段的几级照给，带着规则的例外
  */
@@ -256,7 +256,7 @@ function holdersIn(rules: readonly PathRule[], write: readonly string[], platfor
   const holders = new Map<string, PathRule>();
   const add = (holder: PathRule) => holders.set(JSON.stringify(holder), holder);
   for (const rule of rules) {
-    if ('pattern' in rule) continue;
+    if (rule.byName || 'pattern' in rule) continue;
     const dirs = 'path' in rule ? ancestorsOf(rule.path) : [rule.under, ...ancestorsOf(rule.under)];
     for (const dir of dirs)
       if (write.some(root => hit({ path: root }, dir, platform)) && !excepted(rule, dir, platform))
@@ -543,7 +543,7 @@ export function withApproved<R extends Reach>(
  * 沙箱策略：只由触及生成，工具不自己拼。各段的先后（后面的压过前面的），生成器照这个顺序翻译：
  * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒读内容、拒列目录，
  *   属性（有没有、大小、时间）照旧看得到：列它的上级（ls -la）要查它的属性，查不到就报错退出；
- * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒；
+ * - 写：默认拒 → write 放 → writeDeny 拒；
  * - 最后 alwaysDeny 读写一律拒，前面放的都放不回。
  */
 export interface SandboxPolicy {
@@ -556,15 +556,11 @@ export interface SandboxPolicy {
   readonly readDeny: readonly PathRule[];
   /** 可写的根，含这条命令批过的写 */
   readonly write: readonly string[];
-  /** 两张清单里按名字匹配写的（byName）拒写；本会话临时区与这条命令批过的写在例外里 */
-  readonly writeDeny: readonly PathRule[];
-  /** 拒写之后放回：锚定在围栏各根（workRoots，写不限在围栏内的档位为空）下的项目内 node_modules */
-  readonly writeExceptions: readonly PathRule[];
   /**
-   * 两张清单里写成具体位置的拒写（例外同上），连同整个换掉就换掉了它们管的那一截的位置（只中那一处的规则，具体的几级只列在可写
-   * 的根里的），排在上面各段之后
+   * 两张清单里的都拒写，本会话临时区与这条命令批过的写在例外里；另有整个换掉就换掉了写成具体位置的那些管的一截的位置（只中那一
+   * 处的规则，具体的几级只列在可写的根里的）。依赖包里同名的不放：改名只核两端的路径，放了就能在那里摆好、把上级目录改名挪到别处
    */
-  readonly locatedDeny: readonly PathRule[];
+  readonly writeDeny: readonly PathRule[];
   /** 排在读写各段之后、读写一律拒的：macOS 上的终端设备，与判定直接拒的是同一份；别的系统上为空 */
   readonly alwaysDeny: readonly PathRule[];
   /**
@@ -591,22 +587,18 @@ export function commandOnline(reach: Reach, approved: readonly ReachRequest[]): 
 /**
  * 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略。approved 是这条
  * 命令批过的目标，读与写各自先并进触及（{@link withApproved}），策略按并过的算；该联网（{@link commandOnline}）且有公网代理时联网，
- * 只连得上它。工作目录下 node_modules 的放行排在按名字匹配写的拒写之后、写成具体位置的拒写之前：装依赖写进来的同名文件放得进，写成
- * 具体位置的一处在哪都拦
+ * 只连得上它
  */
 export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] = []): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
   const reading = withApproved(reach, approved, 'read');
   const writing = withApproved(reach, approved, 'write');
   const writeGuards = [...writing.lists.guardReadWrite, ...writing.lists.guardWrite];
-  const located = writeGuards.filter(rule => !rule.byName);
   return {
     ...(reach.traits.read === 'fence' && { readWithin: reading.readRoots ?? [] }),
     readDeny: reading.lists.guardReadWrite,
     write: writing.writable,
-    writeDeny: writeGuards.filter(rule => rule.byName),
-    writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
-    locatedDeny: [...located, ...holdersIn(located, writing.writable, reach.lists.platform)],
+    writeDeny: [...writeGuards, ...holdersIn(writeGuards, writing.writable, reach.lists.platform)],
     alwaysDeny: alwaysDenied(reach.lists.platform),
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],

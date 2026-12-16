@@ -135,8 +135,6 @@ const POLICY: SandboxPolicy = {
   readDeny: [],
   write: ['/zz/w'],
   writeDeny: [],
-  writeExceptions: [],
-  locatedDeny: [],
   alwaysDeny: [],
   network: 'off',
   unixSockets: [],

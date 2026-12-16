@@ -277,6 +277,17 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
       expect((await exec(command)).exitCode, command).not.toBe(0);
   });
 
+  it('受保护的名字在 node_modules 里也写不了，摆好再把上级目录改名挪进项目造不出来；依赖包别的文件照写', async () => {
+    const { project, exec } = await start(true);
+    const made = await exec(
+      'mkdir -p node_modules/p/lib; echo ok > node_modules/p/lib/a.js; ' +
+        'for f in .git .vscode .husky AGENTS.md .env; do echo x > node_modules/p/$f; mkdir node_modules/p/$f; done; ' +
+        'mv node_modules/p copied; ls -A copied',
+    );
+    expect(made.stdout).toBe('lib\n');
+    expect(readFileSync(join(project, 'copied', 'lib', 'a.js'), 'utf-8')).toBe('ok\n');
+  });
+
   it('批过的受保护目录下面另有自己条目的照旧碰不到，它本身也挪不走', async () => {
     const vault = dir(join(dirs.base, 'outside', 'vault'));
     const keys = dir(join(vault, 'keys'));

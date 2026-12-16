@@ -16,8 +16,7 @@ import { DEFAULT_PLACE, LISTS, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } fro
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
 // - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（读写都要批的，规则自带例外）拒；
-// - 写：默认拒 → write 放 → writeDeny（两张清单里按名字匹配写的）拒 → writeExceptions（锚定在可写根下的 node_modules）放回
-//   → locatedDeny（两张清单里写成具体位置的）拒；
+// - 写：默认拒 → write 放 → writeDeny（两张清单里的，连同装着写成具体位置的那几级）拒；
 // 这条命令批过的目标先并进触及：进可读、可写的根，中了它的那几条规则把它与它下面列为例外。
 // - 最后 alwaysDeny（macOS 上的终端设备）读写一律拒，前面放的都放不回。
 // 下面的 canRead、canWrite 照这个先后对一个路径求值，生成器（Seatbelt、bwrap）必须给出同样的结果。
@@ -36,11 +35,7 @@ function canRead(policy: SandboxPolicy, path: string): boolean {
 }
 
 function canWrite(policy: SandboxPolicy, path: string): boolean {
-  let ok = under(policy.write, path);
-  if (hit(policy.writeDeny, path)) ok = false;
-  if (hit(policy.writeExceptions, path)) ok = true;
-  if (hit(policy.locatedDeny, path)) ok = false;
-  return ok && !hit(policy.alwaysDeny, path);
+  return under(policy.write, path) && !hit(policy.writeDeny, path) && !hit(policy.alwaysDeny, path);
 }
 
 describe('只在沙箱里执行的触及才有沙箱策略', () => {
@@ -98,7 +93,7 @@ describe('命令联网与读的范围按触及的属性', () => {
 describe('工作区档', () => {
   const policy = sandboxPolicyOf(reachOf(PROJECT));
 
-  it('写：可写范围放行，两张清单里的拒，项目里的 node_modules 例外只在锚定的根下、只放开按名字匹配写的', () => {
+  it('写：可写范围放行，两张清单里的拒，node_modules 里同名的也拒（上级目录改个名就挪得到项目里）', () => {
     const cases: Array<[string, boolean]> = [
       ['/u/code/proj/src/a.ts', true],
       ['/u/extra/x', true],
@@ -115,20 +110,19 @@ describe('工作区档', () => {
       ['/u/code/proj/.vscode', false],
       ['/u/code/proj/.git/modules/sub', false],
       ['/u/code/proj/.git/worktrees/wt', false],
-      ['/u/code/proj/node_modules/pkg/.vscode/settings.json', true],
-      ['/u/code/proj/packages/a/node_modules/pkg/.husky/x', true],
-      ['/u/extra/node_modules/pkg/.vscode/settings.json', true],
-      [`${SESSION_TMP}/node_modules/pkg/.vscode/settings.json`, false], // 临时区不是锚定的根
-      [`${PATHS.self}/skills/s/node_modules/pkg/.vscode/settings.json`, false], // self 也不是
+      ['/u/code/proj/node_modules/pkg/index.js', true],
+      ['/u/code/proj/node_modules/pkg/.vscode/settings.json', false],
+      ['/u/code/proj/packages/a/node_modules/pkg/.husky/x', false],
+      [`${SESSION_TMP}/node_modules/pkg/.vscode/settings.json`, false],
       [`${PATHS.state}/db`, false],
     ];
     expect(cases.map(([path]) => [path, canWrite(policy, path)])).toEqual(cases);
   });
 
-  it('主目录就是运行中的安装集时，Aalis 的程序（写成具体位置）压过 node_modules 例外', () => {
+  it('主目录就是运行中的安装集时，Aalis 的程序拒写，源码照写', () => {
     const running = sandboxPolicyOf(reachOf({ place: { home: '/opt/aalis' } }));
     expect(canWrite(running, '/opt/aalis/packages/core/src/index.ts')).toBe(true);
-    expect(canWrite(running, '/opt/aalis/node_modules/x/.vscode/settings.json')).toBe(false);
+    expect(canWrite(running, '/opt/aalis/node_modules/x/index.js')).toBe(false);
     expect(canWrite(running, '/opt/aalis/packages/core/dist/index.js')).toBe(false);
   });
 
@@ -140,10 +134,10 @@ describe('工作区档', () => {
     const repo = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] }));
     expect(canWrite(repo, '/u/code/proj/meta')).toBe(false);
     expect(canWrite(repo, '/u/code/proj/src')).toBe(true);
-    expect(repo.locatedDeny.some(rule => 'under' in rule && rule.under === '/u/code')).toBe(false);
+    expect(repo.writeDeny.some(rule => 'under' in rule && rule.under === '/u/code')).toBe(false);
   });
 
-  it('目录加余下一截的条目：那个目录本身同样写不了；余下一截里不是整段的名字（zz(a|b) 的 zz）不算；整条正则的只拒它中的', () => {
+  it('目录加余下一截的条目：那个目录本身同样写不了；余下一截里不是整段的名字（zz(a|b) 的 zz）不算；整条正则的与按名字匹配写的只拒它中的', () => {
     const lists = {
       platform: 'linux' as const,
       guardReadWrite: [],
@@ -151,6 +145,7 @@ describe('工作区档', () => {
         { under: '/u/code/proj/app', rest: '^/packages/[^/]+/dist(/|$)' },
         { under: '/u/code/proj', rest: '^/zz(a|b)/c$' },
         { pattern: '^/u/code/proj/p/q$' },
+        { under: '/u/code/proj/lib', rest: '/x$', byName: true as const },
       ],
     };
     const policy = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj' }, lists }));
@@ -158,6 +153,8 @@ describe('工作区档', () => {
     expect(canWrite(policy, '/u/code/proj/zz')).toBe(true);
     expect(canWrite(policy, '/u/code/proj/p/q')).toBe(false);
     expect(canWrite(policy, '/u/code/proj/p')).toBe(true);
+    expect(canWrite(policy, '/u/code/proj/lib/a/x')).toBe(false);
+    expect(canWrite(policy, '/u/code/proj/lib')).toBe(true);
   });
 
   it('git 目录不叫 .git 时按这份触及的 git 目录拒写钩子与配置，它里面的 HEAD 照常可写', () => {
@@ -166,29 +163,9 @@ describe('工作区档', () => {
     expect(canWrite(bare, '/u/code/proj.git/config')).toBe(false);
     expect(canWrite(bare, '/u/code/proj.git/worktrees/wt/HEAD')).toBe(true);
     expect(canWrite(bare, '/u/code/proj.git/objects/ab/cd')).toBe(true);
-    // 伪装裸仓库要的 HEAD 是按名字写的：工作目录里拦，依赖包里同名的照写
+    // 伪装裸仓库要的 HEAD：工作目录里拦，依赖包里同名的也拦
     expect(canWrite(bare, '/u/code/proj-wt/HEAD')).toBe(false);
-    expect(canWrite(bare, '/u/code/proj-wt/node_modules/pkg/HEAD')).toBe(true);
-  });
-
-  it('node_modules 例外只放开按名字匹配写的（byName）：写成具体位置的不论在哪张清单都不放开', () => {
-    const lists: ProtectedLists = {
-      platform: 'linux',
-      guardReadWrite: [{ path: '/u/code/proj/node_modules/zz-secret' }, { pattern: '/zz-key$', byName: true }],
-      guardWrite: [{ path: '/u/code/proj/node_modules/.zz-hooks' }, { pattern: '/zz-name$', byName: true }],
-    };
-    const own = sandboxPolicyOf(reachOf({ ...PROJECT, lists }));
-    const cases: Array<[string, boolean]> = [
-      ['/u/code/proj/node_modules/.zz-hooks/x', false],
-      ['/u/code/proj/node_modules/zz-secret', false],
-      ['/u/code/proj/node_modules/pkg/zz-name', true],
-      ['/u/code/proj/node_modules/pkg/zz-key', true],
-      ['/u/code/proj/src/zz-name', false],
-      ['/u/code/proj/src/zz-key', false],
-    ];
-    expect(cases.map(([path]) => [path, canWrite(own, path)])).toEqual(cases);
-    expect(own.writeDeny.length > 0 && own.writeDeny.every(rule => rule.byName)).toBe(true);
-    expect(own.locatedDeny.length > 0 && own.locatedDeny.every(rule => !rule.byName)).toBe(true);
+    expect(canWrite(bare, '/u/code/proj-wt/node_modules/pkg/HEAD')).toBe(false);
   });
 
   it('读：读写都要批的拒，本会话临时区放回', () => {
@@ -239,10 +216,9 @@ describe('终端设备', () => {
 describe('只读档', () => {
   const policy = sandboxPolicyOf(reachOf({ ...PROJECT, tier: 'readonly' }));
 
-  it('断网，可写只有本会话临时区，没有 node_modules 例外', () => {
+  it('断网，可写只有本会话临时区', () => {
     expect(policy.network).toBe('off');
     expect(policy.write).toEqual([SESSION_TMP]);
-    expect(policy.writeExceptions).toEqual([]);
     expect(policy.unixSockets).toEqual([SESSION_TMP]);
     expect(canWrite(policy, '/u/code/proj/src/a.ts')).toBe(false);
   });

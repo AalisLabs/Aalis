@@ -4,7 +4,7 @@
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
 //   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → 查属性放回，读限在根里时只放回
 //   读写的各根、它们的各级上级与根目录下的链接；
-//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒；
+//   写：只放 write → writeDeny 拒；
 //   读写各段之后 alwaysDeny 读写一律拒，前面放的（含系统目录里的 /dev）都放不回；
 //   联网：unix socket 只放给的目录里的，开关都一样；关时 IP 一律不通；开时出网只放本机公网代理的那个端口，命令起的服务照样
 //   能监听、应答。
@@ -111,8 +111,6 @@ function writeClauses(policy: SandboxPolicy): string[] {
     ...clause('allow', 'file-write*', subpaths(policy.write)),
     ...clause('allow', 'file-write-data', literals(DEVICES)),
     ...clause('deny', 'file-write*', policy.writeDeny.map(ruleFilter)),
-    ...clause('allow', 'file-write*', policy.writeExceptions.map(ruleFilter)),
-    ...clause('deny', 'file-write*', policy.locatedDeny.map(ruleFilter)),
   ];
 }
 

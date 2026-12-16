@@ -637,7 +637,9 @@ const REMOVED: Array<[string, string]> = [
   ['denyRead', '受保护清单的拒读清单：改为读写都要批的路径 guardReadWrite'],
   ['deny-read', '要问的原因「在拒读清单里」：改为 guard-read-write（读写都要批的位置）'],
   ['control-plane', '要问的原因「写宿主控制面」：并进 guard-write（改要批的位置）'],
-  ['controlDeny', '沙箱策略里宿主控制面的拒写：改为按具体位置的拒写 locatedDeny'],
+  ['controlDeny', '沙箱策略里宿主控制面的拒写：并进拒写 writeDeny'],
+  ['locatedDeny', '沙箱策略里写成具体位置的拒写：并进拒写 writeDeny'],
+  ['writeExceptions', '沙箱策略里拒写之后放回的依赖包目录：依赖包里与受保护的同名的也拒写'],
   ['deriveMcpToolPolicy', 'MCP 工具的 auto 档（按工具自报的注解定门槛）：改为只看服务器配的档位，缺省只有 owner'],
   ['app.plugin(', 'App 上的登记入口：与 app.plugins.register 是同一件事，只留后者'],
   // 联网的设置管命令、往文档里插网址图片与按网址下载，不只管命令
