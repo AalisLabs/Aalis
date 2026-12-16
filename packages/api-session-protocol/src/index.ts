@@ -885,8 +885,8 @@ export const SessionSubscribeParamsSchema = z.object({
 });
 
 /**
- * 历史一页：before 取上一页（或快照）的 before，缺省是最新一页。limit 是这一页最多归并多少条存档消息（缺省 100）；
- * 一轮的工具调用组不拆在两页，所以一页可能略多。在途回合的条目不在历史里，由订阅的快照与推送给出
+ * 历史一页：before 取上一页（或快照）的 before，缺省是最新一页。limit 是计划归并的存档消息条数（缺省 100）。
+ * 同一轮即使隔着其他消息也不拆页，向前扩入的回合也要读全，实际条数可能超过 limit。在途条目由快照与推送给出
  */
 export const SessionHistoryParamsSchema = z.object({
   sessionId: z.string(),
@@ -1133,8 +1133,8 @@ export const sessionMethods = {
   'workspace/add': { params: WorkspaceAddParamsSchema, result: z.object({ workspace: WorkspaceGroupSchema }) },
   /**
    * 取消登记项目工作区：删掉根会话记在它下面的全部会话树（含已归档的，停下在跑的回合），再删工作区记录；文件夹里的文件不动。
-   * 删会话出错时工作区照样取消登记，错回成内部错误（internalError）、消息是删会话的错：收到它就是「已经取消登记、有会话
-   * 没删干净」。默认工作区回参数错误，没有这个工作区回 not-found。删要等：做完之前
+   * 收到 internalError 时工作区可能还在。有会话要删却缺少贡献点服务时一个会话都不删，删除开始后清理出错仍取消登记。
+   * 以随后 sessions/changed 推送的工作区列表为准。默认工作区回参数错误，没有这个工作区回 not-found。做完之前
    * workspaces 里照样列着它，会话数随删除递减；这期间在它里面建会话、再取消登记它，都回 not-found
    */
   'workspace/remove': { params: WorkspaceRemoveParamsSchema, result: EmptySchema },

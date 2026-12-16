@@ -56,6 +56,7 @@ import { CLIENT, client, DETACHED_SURFACE, type Frame } from '../fixtures/sessio
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -216,7 +217,7 @@ async function setup({
     );
   };
 
-  return { app, host, store, sm, files, warns, turn, server: () => host.sessionProtocol.use };
+  return { app, host, store, sm, files, disk, warns, turn, server: () => host.sessionProtocol.use };
 }
 
 describe('握手', () => {
@@ -964,6 +965,32 @@ describe('已读记录的读取', () => {
     expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { [s.id]: 1_000 } });
   });
 
+  it('重载等已读记录写完，新连接保存第二个会话后两条记录都在', async () => {
+    const { app, server, disk, files, sm } = await setup();
+    await sm.ensureSession('first');
+    await sm.ensureSession('second');
+    const hold = holdStep();
+    const write = disk.writeFile.bind(disk);
+    disk.writeFile = async (uri, data) => {
+      if (uri === SEEN_URI) await hold.wait();
+      await write(uri, data);
+    };
+    const a = client(server());
+    await a.init();
+    const pending = a.raw({ jsonrpc: '2.0', id: 9, method: 'session/markSeen', params: { sessionId: 'first' } });
+    await hold.entered;
+    const reload = app.plugins.reload(sessionServerPlugin.name);
+    await new Promise(resolve => setImmediate(resolve));
+    hold.release();
+    await pending;
+    expect(await reload).toBe(true);
+    const b = client(server());
+    await b.init();
+    clock(2_000);
+    await b.call('session/markSeen', { sessionId: 'second' });
+    expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { first: 1_000, second: 2_000 } });
+  });
+
   it('落盘失败：markSeen 回 internalError，不当成功', async () => {
     const { server, sm, warns } = await setup({ unwritable: true });
     const s = await sm.createSession({ name: 'S' });
@@ -1040,6 +1067,27 @@ describe('建、改名、归档、删除与批量', () => {
     expect(sm.getSession(session.id)?.createdFrom).toBe(DETACHED_SURFACE.name);
     expect(sm.getSession(session.id)?.originPlatform).toBeUndefined();
     expect(sm.getSession(child.id)).not.toHaveProperty('createdFrom');
+  });
+
+  it('附件清理报告失败时单删回内部错误，批删列出失败项，会话均已删除', async () => {
+    const { host, server, sm } = await setup();
+    const c = client(server());
+    await c.init();
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      data.results.push({ source: 'session-attachments', type: 'file', success: false, message: '文件清理失败' });
+      await next();
+    });
+    const first = await sm.createSession();
+    const second = await sm.createSession();
+    expect(await c.fail('session/delete', { sessionId: first.id })).toMatchObject({
+      code: RPC_ERROR_CODES.internalError,
+      message: '文件清理失败',
+    });
+    expect(await c.call('session/batch', { op: 'delete', ids: [second.id] })).toEqual({
+      failed: [{ sessionId: second.id, message: '文件清理失败' }],
+    });
+    expect(sm.getSession(first.id)).toBeUndefined();
+    expect(sm.getSession(second.id)).toBeUndefined();
   });
 
   it('rename、archive 与 unarchive（都连同子会话）、delete；已归档的只在 archived 的列表里；会话不存在回 not-found', async () => {
@@ -1671,6 +1719,24 @@ describe('工作区', () => {
     expect((await c.fail('workspace/remove', { key: 'workspace:default' })).code).toBe(RPC_ERROR_CODES.invalidParams);
     expect((await c.fail('workspace/remove', { key: 'workspace:zz-nope' })).data?.code).toBe('not-found');
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+  });
+
+  it('没有贡献点服务时取消登记回内部错误，会话仍在，推送的列表仍有该工作区', async () => {
+    const { app, server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const { session } = await c.call('session/create', { workspace: workspace.key });
+    expect(await app.plugins.disable(contributionsPlugin.name)).toBe(true);
+    await pluginsSettled(app);
+    const before = c.notifications('sessions/changed').length;
+    expect((await c.fail('workspace/remove', { key: workspace.key })).code).toBe(RPC_ERROR_CODES.internalError);
+    expect(sm.getSession(session.id)).toBeDefined();
+    expect(sm.getPlace(workspace.key)).toBeDefined();
+    expect(c.notifications('sessions/changed').slice(before).at(-1)?.workspaces).toContainEqual(
+      expect.objectContaining({ key: workspace.key, sessions: 1 }),
+    );
   });
 
   it('workspace/remove：删会话出错时工作区照样取消登记，错回给调用方，sessions/changed 照推', async () => {

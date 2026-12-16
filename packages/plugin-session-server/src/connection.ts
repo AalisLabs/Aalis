@@ -115,6 +115,8 @@ const isActual = (parent: Readonly<Record<string, unknown>>) =>
 /** 原样数据：不渲染的属性，按键与所在的对象认 */
 export const raw: LocalizeSkip = (key, parent) => {
   switch (key) {
+    case 'params':
+      return parent.kind === 'command';
     case 'args':
     case 'output':
     case 'result':
@@ -318,6 +320,10 @@ export function createSessionServer(
     }
   }
 
+  function unsubscribeAll(sessionId: string): void {
+    for (const conn of connections) conn.unsubscribe(sessionId);
+  }
+
   /** 有连接订阅着的会话 */
   function subscribedSessions(): Set<string> {
     return new Set([...connections].flatMap(conn => [...conn.subscriptions.keys()]));
@@ -331,5 +337,5 @@ export function createSessionServer(
     }
   }
 
-  return { connect, notify, notifySession, subscribedSessions, disconnectAll };
+  return { connect, notify, notifySession, subscribedSessions, unsubscribeAll, disconnectAll };
 }

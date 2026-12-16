@@ -5,6 +5,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -17,7 +18,6 @@ const oldSession = {
   name: '上次运行的会话',
   status: 'completed',
   children: [],
-  config: {},
   createdAt: 1,
   updatedAt: 1,
 };
@@ -70,14 +70,9 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const fallback = fakeMemory();
     const preferred = fakeMemory({ 'old-1': oldSession });
     const list = preferred.listMetadata;
-    let listing = false;
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const listing = holdStep();
     preferred.listMetadata = async namespace => {
-      listing = true;
-      await gate;
+      await listing.wait();
       return list(namespace);
     };
     const app = new App({ logger: silentLogger() });
@@ -88,9 +83,9 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const sm = () => host.sessionManager.use;
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
-    await expect.poll(() => listing).toBe(true);
+    await listing.entered;
     await sm().ensureSession('draft', { name: '加载窗口里建的会话', status: 'waiting' });
-    release();
+    listing.release();
     await expect.poll(() => sm().getSession('old-1')?.name).toBe('上次运行的会话');
     await pluginsSettled(app);
 
@@ -105,16 +100,9 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const second = fakeMemory();
     const list = fallback.listMetadata;
     let gated = false;
-    let listing = false;
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const listing = holdStep();
     fallback.listMetadata = async namespace => {
-      if (gated) {
-        listing = true;
-        await gate;
-      }
+      if (gated) await listing.wait();
       return list(namespace);
     };
     const warns: unknown[][] = [];
@@ -137,10 +125,10 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     // 首选后端撤回，改读后备；后备的表读完之前，同一个 id 的新实例上线
     gated = true;
     withdraw();
-    await expect.poll(() => listing).toBe(true);
+    await listing.entered;
     await sm().ensureSession('draft', { name: '加载窗口里建的会话', status: 'waiting' });
     host.provide.use(memory, second as never, { priority: 10, entryId: 'memory-preferred' });
-    release();
+    listing.release();
     const writeBackFailures = () => warns.filter(args => args[0] === '换后端时写回旧后端失败:');
     await expect.poll(writeBackFailures).toHaveLength(1);
     await pluginsSettled(app);

@@ -157,7 +157,7 @@ function runGateway({
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
    * 指令相位放行、会话代号没变时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
    * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
-   * 收录后按会话排队。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
+   * 等收录之前按会话排队，没收录的在收尾时交出位置。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
    * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令经 preceding 等前面的都判完、agent 那里这个会话也空了再执行。
    * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
@@ -171,9 +171,9 @@ function runGateway({
    */
   async function processInbound(message: IncomingMessage): Promise<void> {
     message.arrival = ++arrivals;
-    /** 这一条在会话队里的位子：收录之后才有 */
-    let line: ReturnType<typeof enqueue> | undefined;
+    const { before, place, hand } = enqueue(message.sessionId);
     try {
+      logger.use.debug(`排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
       const generation = generationOf(message.sessionId);
       if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) {
         logger.use.debug(
@@ -189,9 +189,6 @@ function runGateway({
         );
         return true;
       };
-      line = enqueue(message.sessionId);
-      logger.use.debug(`排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
-      const { before, place, hand } = line;
       // 每条消息重新取当前胜者：agent 换人后下一条消息即跟上
       const data: InboundPhaseData = {
         message,
@@ -260,7 +257,7 @@ function runGateway({
     } catch (err) {
       logger.use.warn(`入站处理异常: ${err}`);
     } finally {
-      line?.hand();
+      hand();
       message.handedOver ??= Date.now();
     }
   }

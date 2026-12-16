@@ -101,7 +101,6 @@ export function storedRoom(sessionId: string, name?: string): Record<string, unk
     ...(name === undefined ? {} : { name }),
     children: [],
     status: 'waiting',
-    config: {},
     createdAt: 0,
     updatedAt: 0,
     originPlatform: platform,
@@ -145,8 +144,7 @@ export async function seedRooms(
   for (const [id, name] of Object.entries(rooms)) {
     const { platform, sessionType, targetId } = parse(id);
     const key = windowKey({ platform, type: sessionType, targetId });
-    if (!windows.has(key))
-      windows.set(key, { key, kind: 'window', name: name ?? key, config: {}, createdAt: 0, updatedAt: 0 });
+    if (!windows.has(key)) windows.set(key, { key, kind: 'window', name: name ?? key, createdAt: 0, updatedAt: 0 });
   }
   await memory.commitMetadata([
     ...Object.entries(rooms).map(([id, name]) => ({

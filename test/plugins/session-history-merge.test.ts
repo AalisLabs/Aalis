@@ -77,7 +77,7 @@ function readPage(
 }
 
 /** 每页都与一次交回全部存档的后端对照，连同条目编号、时间戳与游标一起比。 */
-async function checkedPage(stored: Message[], limit: number, before?: string, open?: Set<string>) {
+async function checkedPage(stored: Message[], limit: number, before?: string, open?: HistoryQuery['open']) {
   const query = { limit, before, open };
   let readAll = false;
   const recent: MemoryService['getFullHistory'] = async (_, count = Infinity) => {
@@ -85,8 +85,9 @@ async function checkedPage(stored: Message[], limit: number, before?: string, op
     readAll ||= count >= stored.length;
     return stored.slice(-count);
   };
+  const whole = await readPage(async () => stored, { ...query, open: open && new Map(open) });
   const actual = await readPage(recent, query);
-  expect(actual).toEqual(await readPage(async () => stored, query));
+  expect(actual).toEqual(whole);
   return { ...actual, readAll };
 }
 
@@ -116,7 +117,25 @@ describe('历史分页', () => {
   });
 
   it('在途回合尚未落库，已有别轮的记录时不多带更早的回合', async () => {
-    const page = await checkedPage(stamp(previous), 1, undefined, new Set(['a']));
+    const page = await checkedPage(stamp(previous), 1, undefined, new Map([['a', {}]]));
+    expect(page.before).toBe('199');
+    expect(page.readAll).toBe(false);
+  });
+
+  it.each([200, undefined])('页首时间戳与回合记录相同或缺失时继续向前找等回执的回合（%s）', async timestamp => {
+    const stored: Message[] = stamp([...previous, reply('a'), reply('b'), ask()]);
+    stored[201].timestamp = timestamp;
+    const open = new Map([['a', { recorded: 200 }]]);
+    const page = await checkedPage(stored, 1, undefined, open);
+    expect(open.has('a')).toBe(true);
+    expect(page.before).toBe(timestamp === undefined ? '200' : '200~1');
+    expect(page.readAll).toBe(false);
+  });
+
+  it('读到更早的时间仍缺少等回执的回合记录，从快照剔除它，不再为它翻页', async () => {
+    const open = new Map([['gone', { recorded: 199 }]]);
+    const page = await checkedPage(stamp(previous), 1, undefined, open);
+    expect(open.size).toBe(0);
     expect(page.before).toBe('199');
     expect(page.readAll).toBe(false);
   });
@@ -135,7 +154,7 @@ describe('历史分页', () => {
   });
 
   it('在途回合还没出现在页里也要向前找，只有自己的记录时也不能截断', async () => {
-    const open = new Set(['a']);
+    const open = new Map([['a', {}]]);
     for (const tail of [ask(), reply('a')]) {
       const page = await checkedPage(stamp([...previous, ask('a'), ...group, tail]), 1, undefined, open);
       expect(page.before).toBe('200');

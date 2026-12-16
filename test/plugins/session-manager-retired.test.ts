@@ -8,6 +8,7 @@ import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -335,29 +336,24 @@ describe('generationOf：删过几次，跟会话表一起存', () => {
     const commit = mem.commitMetadata;
     /** 每一批写的删过的次数 */
     const written: Array<Array<[string, unknown]>> = [];
-    let hold: { entered: () => void; gate: Promise<void> } | undefined;
+    let hold: ReturnType<typeof holdStep> | undefined;
     mem.commitMetadata = async ops => {
       const deletions = ops.filter(o => o.op === 'put' && o.namespace === 'sessions-deletions');
       if (deletions.length > 0) written.push(deletions.map(o => [o.key, o.data]));
       const held = hold;
       hold = undefined;
-      if (held && deletions.length > 0) {
-        held.entered();
-        await held.gate;
-      }
+      if (held && deletions.length > 0) await held.wait();
       return commit(ops);
     };
     const { app, sm } = await setup(mem);
     await sm().ensureSession('zz-local');
-    let entered!: () => void;
-    const inFlight = new Promise<void>(resolve => (entered = resolve));
-    let release!: () => void;
-    hold = { entered, gate: new Promise<void>(resolve => (release = resolve)) };
+    const first = holdStep();
+    hold = first;
     await sm().deleteSession('zz-local');
-    await inFlight;
+    await first.entered;
     await sm().ensureSession('zz-local');
     await sm().deleteSession('zz-local');
-    release();
+    first.release();
     await app.stop();
 
     expect(written).toEqual([[['zz-local', { times: 1 }]], [['zz-local', { times: 2 }]]]);

@@ -421,14 +421,12 @@ export function archivedItem(
   return undefined;
 }
 
-/** 成组的消息：她的回复（不是发出的附件）、带 toolCallId 的工具结果，与带时间线的回合记录（没落库回复的一轮记在它上面） */
-const inGroup = (m: Message) =>
-  (m.role === 'assistant' && !sentRefs(m)) ||
-  (m.role === 'tool' && !!m.toolCallId) ||
-  (!!m.segments?.length && !!recordedTurn(m));
+/** 她的回复（不含发出的附件）与带 toolCallId 的工具结果 */
+export const isOutput = (m: Message) =>
+  (m.role === 'assistant' && !sentRefs(m)) || (m.role === 'tool' && !!m.toolCallId);
 
-/** agent 为她这一轮写下的产出：这一步的工具调用组、回复（成组的消息）与回合记录（记录它的事件标记） */
-export const producedBy = (m: Message) => inGroup(m) || !!recordedTurn(m);
+/** 历史还把带时间线的回合记录并入这组（没落库回复的一轮记在它上面） */
+const inGroup = (m: Message) => isOutput(m) || (!!m.segments?.length && !!recordedTurn(m));
 
 /** cur 接着 prev 在同一组：都是成组的消息，且属于同一轮（旧数据没记回合的不分） */
 function sameGroup(prev: Message, cur: Message): boolean {
@@ -807,38 +805,43 @@ function wellFormed(message: Message): boolean {
   );
 }
 
-export type HistoryQuery = { before?: string; limit: number; open?: ReadonlySet<string>; skip(m: Message): boolean };
+export type HistoryQuery = {
+  before?: string;
+  limit: number;
+  open?: Map<string, { recorded?: number }>;
+  skip(m: Message): boolean;
+};
 
 /**
  * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
  * 订阅快照传入 stamps 收集各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
- * 在途回合还没有自己的记录，看到别轮的记录就够。其余缺记录的回合可能中途退出，也可能只读到迟来的补记，要继续找或读到头。
+ * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录，读过记录时刻仍找不到的已被回滚，从快照 open 中去掉。
  * skip 挑出不进历史的消息（在途回合落了库的那些），它们照样占位置。字段不对的消息（{@link wellFormed}）
  * 不进历史，也不占位置，读到了就记一条 warn。before 指向的消息已不在存档里（被回滚删掉）时回 not-found。
  */
 export async function readHistory(
   memory: MemoryService,
   sessionId: string,
-  page: HistoryQuery,
+  { before, limit, open = new Map(), skip }: HistoryQuery,
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
   stamps?: number[],
 ): Promise<{ items: SessionItem[]; before?: string }> {
-  read: for (let want = page.limit + 1; ; want *= 2) {
+  read: for (let want = limit + 1; ; want *= 2) {
     const { messages: stored, exhausted } = await readRecent(memory, sessionId, want);
     const idOf = itemIdsOf(stored);
     const kept = stored.filter(wellFormed);
     const units = groupToolCalls(kept);
     const raw = units.flatMap(({ at }) => at.map(i => kept[i] as Message));
     const loose = new Set(units.flatMap(({ at, shape }) => (shape === 'loose' ? at.map(i => kept[i]) : [])));
-    const end = page.before === undefined ? raw.length : raw.findIndex(m => idOf(m) === page.before);
+    const end = before === undefined ? raw.length : raw.findIndex(m => idOf(m) === before);
     if (end < 0) {
-      if (exhausted) throw failure('not-found', t('historyCursorExpired', { before: String(page.before) }));
+      if (exhausted) throw failure('not-found', t('historyCursorExpired', { before: String(before) }));
       continue;
     }
-    let start = Math.max(0, end - page.limit);
+    let start = Math.max(0, end - limit);
     const first = new Map<string, number>();
     const records = new Set<string>();
     for (let i = 0; i < end; i++) {
@@ -850,8 +853,13 @@ export async function readHistory(
     // 最早的记录只能给后面的回合定界。快照里的在途回合可能还没出现在读回的这一段里。
     const [oldest] = records;
     const complete = (turn: string) =>
-      exhausted || (oldest !== undefined && turn !== oldest && (records.has(turn) || page.open?.has(turn)));
-    for (const turn of page.open ?? []) {
+      exhausted || (oldest !== undefined && turn !== oldest && (records.has(turn) || open.has(turn)));
+    for (const [turn, { recorded }] of open) {
+      if (recorded !== undefined && !records.has(turn)) {
+        if (!exhausted && (stored[0].timestamp ?? Infinity) >= recorded) continue read;
+        open.delete(turn);
+        continue;
+      }
       if (!complete(turn)) continue read;
       start = Math.min(start, first.get(turn) ?? start);
     }
@@ -868,7 +876,7 @@ export async function readHistory(
     if (dropped > 0) logger.warn(`会话 ${sessionId} 的存档里读到 ${dropped} 条字段不对的消息，没进历史`);
     // 回复的投递失败记在回复之后，可能落在更新的一页：从这一页的开头往后全看
     const items = mergeArchive(
-      raw.slice(start, end).filter(m => !page.skip(m)),
+      raw.slice(start, end).filter(m => !skip(m)),
       context,
       context.room ? replyFailures(raw.slice(start)) : undefined,
       idOf,

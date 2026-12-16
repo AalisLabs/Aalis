@@ -15,6 +15,7 @@ export interface SeenStore {
   mark(sessionId: string, at: number): Promise<void>;
   /** 会话删掉后丢掉它的记录 */
   forget(sessionId: string): Promise<void>;
+  flushed(): Promise<void>;
 }
 
 /**
@@ -54,6 +55,7 @@ export async function openSeenStore(
 
   return {
     get: sessionId => seen.get(sessionId),
+    flushed: () => writing,
     async mark(sessionId, at) {
       seen.set(sessionId, at);
       await persist();

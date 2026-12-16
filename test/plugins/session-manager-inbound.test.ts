@@ -5,6 +5,7 @@ import { type App, definePlugin } from '../../packages/core/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站收录先于入站相位：会话管理的 recordInbound 可等待，网关在跑入站相位之前等它。房间由适配器找或建（openRoom）之后交出的
@@ -21,14 +22,6 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
-
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>(r => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
 
 const fromGroup = (sessionId: string): IncomingMessage => ({
   content: '<消息>',
@@ -205,7 +198,7 @@ describe('网关等收录', () => {
     await vi.waitFor(() => expect(sent, '没有 agent 时回兜底的那句').toEqual([LOCAL]));
   });
 
-  it('按固定 id 建档的会话删除期间到的一条（发出之前照常按 id 补建）：等删完，按新的一代照常派发', async () => {
+  it('按固定 id 建档的会话删除期间同时请求补建与入站：等删完，按新的一代照常派发', async () => {
     const { app, host, sm, inbound } = await startSettings({ first: [gatewayPlugin] });
     apps.push(app);
     const LOCAL = 'zz-local';
@@ -226,13 +219,12 @@ describe('网关等收录', () => {
     });
     const deleting = sm.deleteSession(LOCAL);
     await entered.promise;
-    // 会话不在表里就先按 id 补建（新的一代带名字，与删掉的那一代分得开），再发出这一条
-    await sm.ensureSession(LOCAL, { name: '<新的一代>' });
+    const creating = sm.ensureSession(LOCAL, { name: '<新的一代>' });
     const emitting = inbound({ sessionId: LOCAL, platform: 'webui', userId: 'console' });
     await new Promise(resolve => setImmediate(resolve));
     expect(sent, '删完之前不派发').toEqual([]);
     gate.resolve();
-    await Promise.all([deleting, emitting, dispatched]);
+    await Promise.all([deleting, creating, emitting, dispatched]);
     expect(sent, '没有 agent 时回兜底的那句').toEqual([LOCAL]);
     expect(sm.getSession(LOCAL)).toMatchObject({ name: '<新的一代>' });
   });

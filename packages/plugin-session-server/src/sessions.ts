@@ -56,12 +56,10 @@ interface SessionDeps {
   isRunning(sessionId: string): boolean;
   /** 各会话在跑的后台任务数：要遍历登记表，一批摘要取一次 */
   runningTasks(): ReadonlyMap<string, number>;
-  /** 摘要因会话表之外的原因变了（已读），推给 watch 的连接 */
-  changed(sessionId: string): void;
+  /** 已读时推会话摘要，增删附加目录时只推各组。空工作区没有根会话可发 session:updated */
+  changed(sessionId?: string): void;
   /** 登记或取消登记了工作区：推给 watch 的连接（带最新的各组），会话设置的层列表也变了 */
   workspacesChanged(): void;
-  /** 改了工作区的附加目录：推给 watch 的连接（带最新的各组）。工作区里没有根会话时，会话管理不发 session:updated */
-  dirsChanged(): void;
   /**
    * 登记工作区时判目录，给出各组里的主目录，增删工作区的附加目录；不在时 workspace/add、workspace/dirs/* 回 unsupported，
    * 各组不带目录
@@ -120,9 +118,9 @@ function matches(info: SessionInfo, q: string): boolean {
 export function createSessions(deps: SessionDeps) {
   const { sm, seen } = deps;
 
-  const requireSession = (id: string): SessionInfo => {
+  const requireSession = (id: string, expected?: SessionInfo): SessionInfo => {
     const session = sm.getSession(id);
-    if (!session) throw failure('not-found', t('noSession', { id }));
+    if (!session || (expected && session !== expected)) throw failure('not-found', t('noSession', { id }));
     return session;
   };
 
@@ -256,9 +254,6 @@ export function createSessions(deps: SessionDeps) {
 
   /** 工作区的场所键 */
   const workspaceKey = (workspace: WorkspaceInfo) => `workspace:${workspace.id}`;
-
-  /** 场所是 key 的根会话（含已归档的）：取消登记工作区删的就是它们的会话树 */
-  const rootsIn = (key: string) => sm.listSessions({ parentId: null }).filter(root => sm.placeOf(root.id).key === key);
 
   /**
    * 删之前看会一起停掉的：given 连同各级子会话（重复的只算一次），给的之外的子会话个数，与登记处每一份数出的个数（只列大于 0 的）。
@@ -603,12 +598,15 @@ export function createSessions(deps: SessionDeps) {
       await (op === 'archive' ? inArchiveOrder(run) : run());
       return { failed };
     },
-    'sessions/holdings': params =>
-      holdingsOf(
-        'workspace' in params
-          ? rootsIn(workspaceKey(requireWorkspace(params.workspace)))
-          : params.sessionIds.flatMap(id => sm.getSession(id) ?? []),
-      ),
+    'sessions/holdings': params => {
+      if ('workspace' in params) {
+        requireWorkspace(params.workspace);
+        return holdingsOf(
+          sm.listSessions({ parentId: null }).filter(root => sm.placeOf(root.id).key === params.workspace),
+        );
+      }
+      return holdingsOf(params.sessionIds.flatMap(id => sm.getSession(id) ?? []));
+    },
     'workspace/add': async ({ path }) => {
       if (!deps.reach.present) throw failure('unsupported', t('noReach'));
       const check = await deps.reach.use.checkDir(path);
@@ -626,7 +624,7 @@ export function createSessions(deps: SessionDeps) {
       if (workspace.root === undefined) {
         throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('defaultWorkspaceStays'));
       }
-      // 删会话出错时工作区照样取消登记了：错照样上抛，各组照样推
+      // 没有贡献点服务时可能一个会话都没删，清理出错时工作区已取消登记。两种情况都上抛并推送实际列表
       removing.add(key);
       try {
         await sm.removeWorkspace(workspace.id);
@@ -643,7 +641,7 @@ export function createSessions(deps: SessionDeps) {
       requireWorkspace(key);
       const check = await service.addDir({ kind: 'workspace', key }, path).finally(() => requireWorkspace(key));
       if ('refusal' in check) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, check.refusal);
-      deps.dirsChanged();
+      deps.changed();
       return {};
     },
     'workspace/dirs/remove': async ({ key, path }) => {
@@ -652,7 +650,7 @@ export function createSessions(deps: SessionDeps) {
       const removed = await service.removeDir({ kind: 'workspace', key }, path);
       requireWorkspace(key);
       if (removed === undefined) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('dirNotListed', { path }));
-      deps.dirsChanged();
+      deps.changed();
       return {};
     },
     'session/config/get': ({ sessionId }, conn) => sessionRows(sessionId, conn.peer),

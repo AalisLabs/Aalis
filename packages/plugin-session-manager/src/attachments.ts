@@ -537,8 +537,8 @@ function stemOf({ name, kind }: AttachmentInput): string {
 }
 
 /** 去掉路径：`/` 与 `\` 之后的最后一段 */
-function baseName(name: string | undefined): string {
-  return (name ?? '').split(/[/\\]/).pop() ?? '';
+function baseName(name = ''): string {
+  return name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
 }
 
 /** 内容 SHA-256 的前 16 位小写十六进制。存进来的字节都在普通的 ArrayBuffer 上（解码、读文件得来），不是共享内存 */

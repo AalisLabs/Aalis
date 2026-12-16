@@ -12,6 +12,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -132,10 +133,7 @@ async function setup(
 describe('房间记下接管它的适配器实例：建档时解析，没记下的下一次有消息进来时补记', () => {
   /** canHandle 等到 release 才回答，用来卡住解析；asked 记下被问过的会话 */
   function gatedAdapter() {
-    let release: () => void = () => {};
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = deferred();
     const asked: string[] = [];
     const adapter: Partial<PlatformAdapter> = {
       platform: 'onebot',

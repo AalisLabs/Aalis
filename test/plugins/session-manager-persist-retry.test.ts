@@ -19,7 +19,6 @@ const session = (id: string) => ({
   name: id,
   status: 'completed',
   children: [],
-  config: {},
   createdAt: 1,
   updatedAt: 1,
 });

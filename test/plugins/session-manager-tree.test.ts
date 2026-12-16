@@ -252,13 +252,6 @@ describe('会话记录被删除或替换', () => {
 
   it.each(['interrupted', 'replied'] as const)('同一编号重新建档，上一轮以 %s 结束不影响新记录', async outcome => {
     const { host, sm, order } = await setup();
-    const hold = holdStep();
-    host.provide.use(agent, {
-      async clearing(_ids: string[], finish: () => Promise<void>) {
-        await hold.wait();
-        await finish();
-      },
-    } as never);
     const sessionId = 'fixed';
     await sm.ensureSession(sessionId);
     const turn = {
@@ -266,10 +259,8 @@ describe('会话记录被删除或替换', () => {
       turnId: 'first',
       inputs: [{ message: { sessionId, platform: 'webui', content: '提问' } }],
     };
-    let deleting: Promise<void> | undefined;
     await host.hooks.use.run('agent:turn:before', turn, async () => {
-      deleting = sm.deleteSession(sessionId);
-      await hold.entered;
+      await sm.deleteSession(sessionId);
       await sm.ensureSession(sessionId, { name: '新记录' });
       if (outcome === 'replied') {
         await host.hooks.use.run('agent:turn:before', { ...turn, turnId: 'next' });
@@ -277,15 +268,28 @@ describe('会话记录被删除或替换', () => {
       }
       await host.hooks.use.run('agent:turn:after', { ...turn, outcome, reply: '回复', error: '停止' });
     });
-    expect(order).toEqual([]);
-    hold.release();
-    await deleting;
     expect(order).toEqual(['clear']);
     const current = sm.getSession(sessionId);
     expect(current?.lastTurn?.outcome).toBe(outcome === 'replied' ? 'silent' : undefined);
     expect(current?.lastReplyAt).toBeUndefined();
     expect(current).toMatchObject({ name: '新记录', status: outcome === 'replied' ? 'completed' : 'waiting' });
   });
+});
+
+it('更新会话合并元数据，改标题也通知并更新时间，必需记录不存在时报错', async () => {
+  const { host, sm } = await setup({}, { s: stored('s', { metadata: { a: 1 } }) });
+  const updates: string[] = [];
+  host.events.use.on('session:updated', session => void updates.push(session.id));
+  const info = await sm.updateSession('s', { name: '任务', status: 'completed', metadata: { b: 2 } });
+  expect(info).toMatchObject({ name: '任务', status: 'completed', metadata: { a: 1, b: 2 } });
+  expect(info.updatedAt).toBeGreaterThan(1);
+  await sm.updateSessionTitle('s', '标题');
+  expect(sm.getSession('s')?.title).toBe('标题');
+  expect(updates).toEqual(['s', 's']);
+  await expect(sm.updateSession('missing', {})).rejects.toThrow('会话不存在: missing');
+  await expect(sm.updateSessionTitle('missing', '标题')).rejects.toThrow('会话不存在: missing');
+  await expect(sm.completeSession('missing')).rejects.toThrow('会话不存在: missing');
+  await expect(sm.setCurrentDir('missing', '/sample')).rejects.toThrow('会话不存在: missing');
 });
 
 it('冷启动只去掉类型不对的元数据、任务指令和结果，更新后不把坏值写回', async () => {
@@ -361,6 +365,69 @@ describe('删除会话', () => {
     });
     return { host, sm, warns, ids, errors: [...errors.values()], steps };
   }
+
+  it('重载等整棵会话树清完，后续子会话也从新实例和存储消失', async () => {
+    const { app, host, sm, mem } = await setup();
+    const parent = await sm.createSession();
+    const first = await sm.createChildSession(parent.id);
+    const second = await sm.createChildSession(parent.id);
+    const hold = holdStep();
+    mem.clearSession = async id => {
+      if (id === first.id) await hold.wait();
+    };
+    const deleting = sm.deleteSession(parent.id);
+    await hold.entered;
+    const reload = app.plugins.reload(sessionManagerPlugin.name);
+    await new Promise(resolve => setImmediate(resolve));
+    hold.release();
+    await deleting;
+    expect(await reload).toBe(true);
+    for (const { id } of [parent, first, second]) {
+      expect(host.sessionManager.use.getSession(id)).toBeUndefined();
+      expect(mem.meta.has(id)).toBe(false);
+    }
+  });
+
+  it('消息历史清理失败时交出存储给的原因，会话已经摘掉', async () => {
+    const { sm, mem } = await setup();
+    const { id } = await sm.createSession();
+    mem.clearSession = async () => {
+      throw new Error('存储不可写');
+    };
+    await expect(sm.deleteSession(id)).rejects.toThrow('存储不可写');
+    expect(sm.getSession(id)).toBeUndefined();
+  });
+
+  it('同一次清理交回失败项后抛错，调用方收到带原文的失败项和抛错', async () => {
+    const { sm, host } = await setup();
+    const { id } = await sm.createSession();
+    const message = { i18n: 'test', key: 'clear', source: '附件清理失败' };
+    const error = new Error('中断清理');
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      await next();
+      data.results.push({ source: 'session-attachments', type: 'file', success: false, message });
+      throw error;
+    });
+    await expect(sm.deleteSession(id)).rejects.toMatchObject({ errors: [{ text: message }, error] });
+    expect(sm.getSession(id)).toBeUndefined();
+  });
+
+  it('清理方交回的失败与抛错一并交出，余下会话照样清完', async () => {
+    const { host, sm, ids, errors, steps } = await treeFailing(['second']);
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      if (data.sessionId === ids.first) {
+        data.results.push({ source: 'session-attachments', type: 'file', success: false, message: '文件清理失败' });
+        data.results.push({ source: 'memory', success: false, message: '历史清理失败' });
+      }
+      await next();
+    });
+    await expect(sm.deleteSession(ids.parent)).rejects.toMatchObject({
+      errors: [new Error('文件清理失败'), new Error('历史清理失败'), errors[0]],
+    });
+    expect(steps).toContain(`cleared:${ids.first}`);
+    expect(steps.at(-1)).toBe(`cleared:${ids.parent}`);
+    expect(sm.listSessions()).toEqual([]);
+  });
 
   it('删带子会话的会话时第一个子会话清数据抛错：余下的子会话照样删，这个会话照样发 session:deleted、清数据，全部做完再交出这个抛错', async () => {
     const { sm, ids, errors, steps } = await treeFailing(['first']);

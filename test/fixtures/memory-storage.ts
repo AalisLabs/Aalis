@@ -1,6 +1,8 @@
+import { memoryStorage as memoryFiles } from './memory-files.js';
+
 /**
- * 只够 scheduler 读写持久化文件的内存 storage：一个 data 根加 readFile / writeFile，不是通用 storage 桩。
- * `seed` 预置文件内容；`files` 供测试读写盘结果，`service` 交给 provide。根名不认识时与 storage-local 一样报「未知存储根」
+ * 定时任务读写 data 根下的持久化文件。会话管理清理附件时，也从同一张文件表列目录。
+ * `seed` 预置文件内容；`files` 供测试读写盘结果，`service` 交给 provide。读写时根名不认识与 storage-local 一样报「未知存储根」
  */
 export function memoryStorage(seed: Record<string, string> = {}) {
   const files = new Map<string, string>(Object.entries(seed));
@@ -11,6 +13,7 @@ export function memoryStorage(seed: Record<string, string> = {}) {
   return {
     files,
     service: {
+      list: memoryFiles(files).list,
       async readFile(uri: string) {
         knownRoot(uri);
         const v = files.get(uri);

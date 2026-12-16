@@ -326,6 +326,28 @@ describe('写入（write）', () => {
     expect([...files.keys()]).toEqual([]);
   });
 
+  it('固定 ID 等删除清完才建回，建档后写入的附件留在新会话里', async () => {
+    const { app, sm, files, attachments } = await boot();
+    await sm.ensureSession(GROUP);
+    const hold = hanging('session:deleted', GROUP);
+    await hold.install(app);
+    const deleting = sm.deleteSession(GROUP);
+    await hold.entered;
+    const creating = sm.ensureSession(GROUP, { name: '新会话' });
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      expect(sm.getSession(GROUP)).toBeUndefined();
+    } finally {
+      hold.release();
+      await deleting;
+    }
+    const expected = { id: GROUP, name: '新会话' };
+    expect(await creating).toMatchObject(expected);
+    expect(sm.getSession(GROUP)).toMatchObject(expected);
+    const uri = await attachments.write(GROUP, { kind: 'file', bytes: BLOB }, { from: 'test' });
+    expect(files.get(uri)).toEqual(new Uint8Array(BLOB));
+  });
+
   it('直接写入等内容哈希时会话被删，下一代同地址的附件照常写入', async () => {
     const files: MemoryFiles = new Map();
     const { storage: store, calls } = gated(files);

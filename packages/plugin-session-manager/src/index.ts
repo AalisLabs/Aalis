@@ -271,6 +271,8 @@ class SessionManager implements SessionManagerService {
    * {@link retired}；见 recordInbound）
    */
   private removing = new Map<string, Promise<void>>();
+  /** 关停等整批删除落定，包含后续根会话、工作区记录和换表后的写回。 */
+  private readonly removals = new Set<Promise<number>>();
   /**
    * 删过、不会再回来的会话 id（isRetired），从开始删除那一步起记下、一直留着：找或建与新建会话不再交出这些 id，按 id 建档
    * （ensureSession）抛错，带着它们的入站都是删除之前的一代，删除期间与删完之后都在 recordInbound 里放掉，不往删掉的 id 下记东西。
@@ -613,12 +615,14 @@ class SessionManager implements SessionManagerService {
 
   /**
    * 按精确 id 幂等 upsert：命中走 updateSession（emit `session:updated`），未命中以传入 id 建档，建出的记录没有出生平台与创建来源。
-   * 在会话表里没有的会话上写设置时用。删过的 id（{@link retired}，删除进行中的也是）抛错、不建档：建回来的
+   * 固定 id 等同一 id 的删除清完再建档，避免清掉新写的附件。删过的 id（{@link retired}，删除进行中的也是）抛错、不建档：建回来的
    * 记录收不到入站（收录放掉），却在列表里、能挂子会话与写设置
    */
   async ensureSession(id: string, patch: SessionUpdates = {}): Promise<SessionInfo> {
+    if (this.retired.has(id)) throw new Error(`会话 ${id} 已删除，不会再回来：不按这个 id 建档`);
+    const removing = this.removing.get(id);
+    if (removing) return removing.then(() => this.ensureSession(id, patch));
     if (!this.sessions.has(id)) {
-      if (this.retired.has(id)) throw new Error(`会话 ${id} 已删除，不会再回来：不按这个 id 建档`);
       const created = this.register(id, patch, {});
       await this.announce(created);
       return created;
@@ -1031,17 +1035,24 @@ class SessionManager implements SessionManagerService {
     return result.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  async updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo> {
+  private requireSession(id: string): SessionInfo {
     const session = this.sessions.get(id);
     if (!session) throw new Error(`会话不存在: ${id}`);
+    return session;
+  }
 
+  private async updated(session: SessionInfo): Promise<void> {
+    session.updatedAt = Date.now();
+    this.markDirty();
+    await this.caps.events.use.emit('session:updated', session);
+  }
+
+  async updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo> {
+    const session = this.requireSession(id);
     if (updates.name !== undefined) session.name = updates.name;
     if (updates.status !== undefined) session.status = updates.status;
     if (updates.metadata !== undefined) session.metadata = { ...session.metadata, ...updates.metadata };
-    session.updatedAt = Date.now();
-
-    this.markDirty();
-    await this.caps.events.use.emit('session:updated', session);
+    await this.updated(session);
     return session;
   }
 
@@ -1057,6 +1068,16 @@ class SessionManager implements SessionManagerService {
    * 服务不在时无法叫停会话名下的事，有要删的会话就抛错，一个都不删
    */
   private async removeAll(sessions: readonly SessionInfo[], workspace?: string): Promise<number> {
+    const removal = this.removeTrees(sessions, workspace);
+    this.removals.add(removal);
+    try {
+      return await removal;
+    } finally {
+      this.removals.delete(removal);
+    }
+  }
+
+  private async removeTrees(sessions: readonly SessionInfo[], workspace?: string): Promise<number> {
     if (sessions.length > 0 && !this.caps.contributions.present) throw new TextError(t('noHoldings'));
     const { places, store, unregistering } = this;
     const run: Removal = {
@@ -1156,7 +1177,7 @@ class SessionManager implements SessionManagerService {
       for (const child of children) removed += await this.remove(child, run);
       await this.stopHoldings(id, failures);
       await this.caps.events.use.emit('session:deleted', id);
-      await this.clearDeletedSessionData(id, run.memory);
+      await this.clearDeletedSessionData(id, run);
     };
     try {
       await (this.caps.agent.present ? this.caps.agent.use.clearing([id], finish, '会话删除') : finish());
@@ -1191,28 +1212,29 @@ class SessionManager implements SessionManagerService {
     });
   }
 
-  private async clearDeletedSessionData(id: string, target: MemoryService): Promise<void> {
+  private async clearDeletedSessionData(id: string, { memory, failures }: Removal): Promise<void> {
     const clearData: HookContextMap['memory:clear'] = {
       scope: 'session',
       sessionId: id,
       results: [],
     };
 
-    await this.caps.hooks.use.run('memory:clear', clearData, async () => {
-      try {
-        await target.clearSession(id);
-        clearData.results.push({ source: 'memory', success: true, message: '会话消息历史已清空' });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        clearData.results.push({ source: 'memory', success: false, message: `会话消息历史清空失败: ${msg}` });
+    try {
+      await this.caps.hooks.use.run('memory:clear', clearData, async () => {
+        try {
+          await memory.clearSession(id);
+          clearData.results.push({ source: 'memory', success: true, message: '会话消息历史已清空' });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          clearData.results.push({ source: 'memory', success: false, message: `会话消息历史清空失败: ${msg}` });
+        }
+      });
+    } finally {
+      for (const { source, success, message } of clearData.results) {
+        if (success) continue;
+        this.caps.logger.use.warn(`会话数据清理失败 [${id}] ${source}: ${toSource(message)}`);
+        failures.push(typeof message === 'string' ? new Error(message) : new TextError(message));
       }
-    });
-
-    const failed = clearData.results.filter(r => !r.success);
-    if (failed.length > 0) {
-      this.caps.logger.use.warn(
-        `会话数据清理存在失败项 [${id}]: ${failed.map(r => `${r.source}: ${toSource(r.message)}`).join('; ')}`,
-      );
     }
   }
 
@@ -1248,8 +1270,7 @@ class SessionManager implements SessionManagerService {
 
   async setCurrentDir(sessionId: string, dir: string): Promise<void> {
     requireDir(dir);
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error(`会话不存在: ${sessionId}`);
+    const session = this.requireSession(sessionId);
     session.currentDir = dir;
     this.markDirty();
     await this.caps.events.use.emit('session:updated', session);
@@ -1356,16 +1377,13 @@ class SessionManager implements SessionManagerService {
   // ---- 生命周期 ----
 
   async completeSession(id: string, result?: string): Promise<void> {
-    const session = this.sessions.get(id);
-    if (!session) throw new Error(`会话不存在: ${id}`);
-
+    const session = this.requireSession(id);
     session.status = 'completed';
     session.result = result;
     session.updatedAt = Date.now();
 
     this.markDirty();
 
-    // 发事件通知
     await this.caps.events.use.emit('session:completed', session);
 
     this.caps.logger.use.info(
@@ -1445,12 +1463,9 @@ class SessionManager implements SessionManagerService {
   }
 
   async updateSessionTitle(sessionId: string, title: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error(`会话不存在: ${sessionId}`);
+    const session = this.requireSession(sessionId);
     session.title = title;
-    session.updatedAt = Date.now();
-    this.markDirty();
-    await this.caps.events.use.emit('session:updated', session);
+    await this.updated(session);
   }
 
   /** 同一处只告警一次：key 缺省为这句话本身 */
@@ -1537,6 +1552,7 @@ class SessionManager implements SessionManagerService {
    * 一建就是 active（createChildSession 建的子任务即是），首轮还没开始就停机的由这里收成 completed。
    */
   async shutdown(): Promise<void> {
+    while (this.removals.size) await Promise.allSettled(this.removals);
     this.closed = true;
     for (const session of this.sessions.values()) {
       if (session.status !== 'active') continue;

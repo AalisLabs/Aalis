@@ -64,7 +64,7 @@ describe('会话种类字段', () => {
   });
 
   it('加载时不采信存储值：按父会话与出生平台重算', async () => {
-    const stale = { name: '群', status: 'completed', children: [], config: {}, createdAt: 1, updatedAt: 1 };
+    const stale = { name: '群', status: 'completed', children: [], createdAt: 1, updatedAt: 1 };
     const { sm } = await setup({
       [GROUP]: { ...stale, ...ORIGIN, id: GROUP, kind: 'owner' },
       [`${GROUP}::abcd1234`]: { ...stale, id: `${GROUP}::abcd1234`, parentId: GROUP, kind: 'room' },

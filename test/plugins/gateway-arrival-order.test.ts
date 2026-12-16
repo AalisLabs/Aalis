@@ -3,19 +3,22 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway, INBOUND_PHASE_ORDER } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { fakeMemory } from '../fixtures/session-memory.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 网关按先后：同一个会话的入站收录之后就排进一条队。记进聊天记录（agent 的 arrive）等前面的都定了位置（记下了；没记的到交给
+// 网关按先后：同一个会话的入站等收录之前就排进一条队。记进聊天记录（agent 的 arrive）等前面的都定了位置（记下了；没记的到交给
 // agent、或在指令相位里处理掉为止），交给 agent 等它前面的都判完（被挡下、出错、放掉，或已交给 agent）。指令相位里处理掉、又要等
 // 前面的先处理的一条（排队的指令）经 preceding 等前面的都判完、agent 那里这个会话空了；它处理完之前后到的不交给 agent。别的会话
 // 不等；网关重载时在途的旧一条与新到的照样排在同一条队里。
@@ -30,7 +33,7 @@ afterEach(async () => {
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 
-async function setup() {
+async function setup(recordInbound: (message: IncomingMessage) => Promise<boolean> = async () => true) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -61,7 +64,7 @@ async function setup() {
   } as never);
   host.provide.use(sessionManager, {
     ...sessionTableManager([storedRoom(ROOM)]),
-    recordInbound: async () => true,
+    recordInbound,
     generationOf: () => generation,
   } as never);
   await app.plugins.register(gatewayPlugin);
@@ -151,6 +154,31 @@ describe('网关按先后', () => {
     await Promise.all([first, last]);
     expect(s.calls.filter(call => call.startsWith('arrive:'))).toEqual(['arrive:<甲>', 'arrive:<乙>']);
     expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
+  });
+
+  it.each([true, false])('先到的还在等收录，排队指令与后到的消息等它，其他会话照常派发（收录 %s）', async accept => {
+    const gate = deferred<boolean>();
+    const s = await setup(async message => (message.content === '先到' ? gate.promise : true));
+    s.consume('指令');
+    const first = s.send('先到');
+    const command = s.send('指令');
+    const last = s.send('后到');
+    await s.send('别处', { sessionId: 'other' });
+    await tick();
+    expect(s.calls).toEqual(['arrive:别处', 'handle:别处']);
+    gate.resolve(accept);
+    await Promise.all([first, command, last]);
+    expect(s.calls.slice(2).filter(call => call !== 'arrive:后到')).toEqual([
+      ...(accept ? ['arrive:先到', 'handle:先到'] : []),
+      'idle',
+      '指令:true',
+      'handle:后到',
+    ]);
+    expect(s.calls.filter(call => call.startsWith('arrive:'))).toEqual([
+      'arrive:别处',
+      ...(accept ? ['arrive:先到'] : []),
+      'arrive:后到',
+    ]);
   });
 
   it('网关等收录返回时会话开始删除，这条消息不进指令相位，也不交给 agent', async () => {
@@ -281,4 +309,35 @@ describe('网关按先后', () => {
     await s.host.gateway.use.ingressMessage(message);
     expect(message.handedOver).toBeGreaterThanOrEqual(before);
   });
+});
+
+it('删除固定 ID 会话时已到的入站，不应被清理刚收尾才到的第二条抢先', async () => {
+  const app = new App({ logger: silentLogger() });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, sessionManager, gateway });
+  const received: string[] = [];
+  const cleared = deferred();
+  host.provide.use(memory, fakeMemory() as never);
+  host.provide.use(agent, {
+    async clearing(_ids: readonly string[] | undefined, work: () => Promise<unknown>) {
+      await work();
+      cleared.resolve();
+    },
+    arrive: async () => {},
+    handleMessage: async (m: IncomingMessage) => {
+      received.push(m.content);
+    },
+  } as never);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(gatewayPlugin);
+  const sm = host.sessionManager.use;
+  const send = (content: string) => host.gateway.use.ingressMessage({ sessionId: 'fixed', platform: 'test', content });
+  await sm.ensureSession('fixed');
+  const deletion = sm.deleteSession('fixed');
+  const first = send('先到');
+  await cleared.promise;
+  await Promise.resolve();
+  await Promise.all([deletion, first, send('后到')]);
+  expect(received).toEqual(['先到', '后到']);
 });

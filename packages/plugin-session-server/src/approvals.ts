@@ -101,7 +101,7 @@ interface Grant {
 type Answered = { who: ApprovalIdentity; surface: SurfaceRecord; note?: string; forTurn?: true } | { grant: Grant };
 
 /** 工具卡认审批用的几项：推出的审批对象，或发起时就结算、没有对象的请求 */
-type ApprovalRef = Pick<Approval, 'id' | 'sessionId' | 'turnId' | 'callId'>;
+type ApprovalRef = Pick<Approval, 'id' | 'turnId' | 'callId'>;
 
 /** 审批所在的会话：聊天窗口（记了聊天窗口的根会话），或子会话 */
 type SessionKind = 'window' | 'subtask';
@@ -324,7 +324,7 @@ export function createApprovals(deps: ApprovalDeps) {
     }
     // 没推出就结算的（发起时没人在场等）工具卡同样带上结算：历史里显示真实的结局，不是「失败」
     const { turnId, callId, tool } = pending.req;
-    tell('结算', () => deps.changed({ id: pending.id, sessionId, turnId, callId }, settlement));
+    tell('结算', () => deps.changed({ id: pending.id, turnId, callId }, settlement));
     // 每个结算一行 info，发起时没人在场的请求也在里面，运行状况的日志按提供审批服务的实例筛出它们
     deps.logger.info(`审批结算：会话 ${sessionId}，工具 ${tool}，${OUTCOMES[state]}（${reasonOf(source, by)}）`);
     audit({

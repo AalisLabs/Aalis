@@ -1,5 +1,9 @@
 # Changelog
 
+- @aalis/plugin-session-manager 停用时等整批删除完成再收口落盘。固定 ID 的会话等删除清理完才重新建档，写入新会话的附件随之保留。各清理方通过 `memory:clear` 报告的失败与抛错一并交给调用方。
+- @aalis/plugin-gateway 在等待收录之前按会话排队，同一会话的消息和排队指令按到达顺序交接。未收录的消息在处理结束时交出位置。
+- @aalis/plugin-session-server 按回合记录确定等待送达回执的回复在快照中的位置，翻页不重复，回滚后也不再显示。会话删除时撤销订阅，取快照期间删除或同 ID 重建都回 `not-found`。服务在回合中途重载时，接手的实例在回合结束时推送 `session/resync`。
+- @aalis/plugin-session-server 原样发送命令工具卡的 `display.params`。服务停用时等已读记录写完。`session/delete` 清理不完整时回 `internalError`，会话已删除。
 - @aalis/plugin-agent 在每次模型请求和用量快照的消息预算中扣除当次工具定义的估算量，丢掉历史能放下本轮输入时照常回答。`token:usage` 的总预算与用量都包含工具定义，工具开销不会重复扣减而导致提前压缩。工具结果摘要保留完整字符。代理只转述宿主通知时，核对链接中星号后面的参数和路径，忽略通知与回复链接末尾的 `.`、`!`、`;`、`:`。
 - @aalis/cli 首句新建会话、手动切换会话或自动重订阅时，如果实例拒绝订阅，客户端就放弃该会话。等待 `/resume` 的订阅回应时断线，客户端也会放弃目标并提示切换失败。两种情况下，客户端都逐条报告等待订阅的消息没有发出，包括新建会话的首句。之后新输入的消息才会新建会话。每次按 `Tab` 补全时，客户端按这次取回的指令更新候选，没有匹配项就撤下候选。系统提示和失败原因随窗口宽度折行，窄屏也能看全 `/continue`。客户端退出时也会关闭正在建立的 WebSocket。
 - @aalis/plugin-subagent 在工作流页和 `workflow_define` 为省略 `id` 的新编排生成独立的 `wf-` 标识。停用时，插件等已开始的定义写入和定义者登记完成后再等运行历史写完。
@@ -1822,7 +1826,7 @@
 
 - @aalis/api-agent（破坏性）：`AgentService` 加必需方法 `arrive(message)`：网关过了指令相位、判定要不要回之前交来，等它返回再往下走。群里不带来源的话在这里经存档的 `recordArrival` 记下；会话被按住（清消息历史、删会话）期间到的等放开再记，放开时换了一代的不记；`clearing` 在清之前等这里正在写的写完。自己实现 agent 的要补上。
 - @aalis/schema-message（破坏性）：`IncomingMessage` 加进程内的 `recordedAt`（不落库、不进模型）：一到就记下的那一条的时间戳，存档的 `recordArrival` 写上，读历史的一方据此认出这一轮的输入。加 `recordedStamps(inputs)`：几条输入记在会话历史里的时间戳（归档交回的那一条的与 `recordedAt`），交给模型时去重、连对话回滚、检索片段去重共用这一份。存档元数据的键加 `Arrived`（群里一到就记下、还没判完的入站：补成最终的样子时不再带）。`TurnRecord` 加必需的 `from`：这一轮的截断点。agent 取第一条输入的位置与同一会话此前截断点中较晚的一个，用于读上文和写回合记录。`IncomingMessage` 加进程内的 `handedOver`（不落库、不进模型）：这条输入交进 agent 通道的时刻，agent 写。加 `placeOf`（输入的位置取 `recordedAt`，没有时取 `handedOver`）、`afterCut`（会话历史里这一条在截断点之后、可能还没交给她：还带着 `Arrived`、时间戳不早于截断点）与 `settledBefore`（最后一条回合记录的截断点，没有时为负无穷），读历史当上文、压缩与扩窗的一方共用。`IncomingMessage.arrival`（到达序号）只用于日志关联。
-- @aalis/plugin-gateway：同一会话按收录返回的先后排队。过了指令相位且代号仍相符的消息，等前面的消息都记入历史或放行后，调 agent 的 `arrive`，再进触发相位。被指令相位吞掉的消息也传递前面的等待。派发相位等前面各条都判完，其他会话独立排队。网关重载时在途的与新到的消息排在同一条队里。
+- @aalis/plugin-gateway：过了指令相位且代号仍相符的消息，等前面的消息都记入历史或放行后，调 agent 的 `arrive`，再进触发相位。被指令相位吞掉的消息也传递前面的等待。派发相位等前面各条都判完，其他会话独立排队。网关重载时在途的与新到的消息排在同一条队里。
 - @aalis/api-message-archive（破坏性）：加必需方法 `recordArrival(message)`：记调用时这条消息的样子，不等附件识别、不带回合，元数据带 `Arrived`，把时间戳写在消息的 `recordedAt` 上，这时不发 `inbound:message:archived`；记忆后端没有 `replaceMessageAt` 时补不了，不记、不写 `recordedAt`。带附件的在记下之后（不记的照样）交给媒体服务的 `processMessage` 开始识别、不等它：群里的图一到就开始识别，不管判定由哪个触发插件做，原先按规则判定时判成不回的图在归档时才开始识别、要回的在交给她之后才开始。调它的一方要把存档声明成必需。`archiveIncoming` 的语义变了：带 `recordedAt` 的（同一个对象或中间件换成的拷贝）不再另记，按时间戳把那一条补成现在的样子（正文与元数据，不再带 `Arrived`、不记回合，时间戳不变）；那一条已被删掉（清了消息历史、删了会话）时在它到的位置另记一条（时间戳就是那一条的），也不带 `Arrived`、不记回合；交回的是补完的那一条。`archiveIncoming` 不等附件识别：记下调用时的样子就兑现，识别还没落定的，落定之后按同一个时间戳补上描述（存档停用时等这一笔做完；那一条在这之前已被删掉的不补），记忆后端没有 `replaceMessageAt` 时等识别落定再记；原先先等识别做完再记、再兑现，被判定或流控吞掉的带图的话，吞掉它的钩子等到识别做完才返回。同一条消息只交给 `archiveIncoming` 一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交），`inbound:message:archived` 在它记成最终的样子（附件识别落定之后）时发一次：向量记忆按位置读取定稿，用户档案与关系图的计数、判定的运行期自检各只见到一次，见到的是最终的样子；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。删了会话时钟不归零：之后的一代接着往后排，删除之前一到就记下的话之后补的时候改不到新一代的哪一条。
 - @aalis/plugin-message-archive：实现上一条。记下时附件描述还没写好的图（识别还没落定，或媒体服务不在）在归档正文里先写成它的引用 `[图片 | ref:<地址>]`（地址同附件清单的取法；地址不明的、正文里已有它的引用的不写），识别落定之后补成带描述的样子：原先不写，正文里不带图片引用的会话（如网页会话）上文里看不出那里有张图。删会话（`session:deleted`）时忘掉这个会话读过的下限，时钟不归零。她发出的网址图片与视频补描述改成按时间戳经记忆的 `replaceMessageAt` 换那一条（原先按正文替换这个会话里最近一条含它的），记忆后端没有它时不补。
 - @aalis/api-memory：必填方法 `replaceMessageAt(sessionId, timestamp, content, metadata)`：把这个时间戳的消息（含归档，归档与否不变）的正文与元数据换成给的，返回改到的条数。加 `readRecent(memory, sessionId, n)`：最近 `n` 条，读含归档的历史，另交回有没有更早的了（读回的条数按读法的口径数）。加 `recentBefore(memory, sessionId, { before, limit, keep })`：时间戳早于 `before` 的最近 `limit` 条 `keep` 认的消息，经 `readRecent` 读，截完、筛完不够时读的条数加倍再读。
@@ -1997,7 +2001,7 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 - 行为变化：owner 的 IM 私聊不再属于默认工作区，有自己的窗口场所（键 `<平台>:<类型>:<她的账号>`，经几个机器人账号的私聊是同一个），收到消息时建它的场所记录。给默认工作区设的值不再套到它上面，要对它生效的改设在它的窗口上；只给房间的设置项（回复策略与流控的生效范围、语言等）在它的场所层生效。WebUI 里它的头部副信息由「默认工作区 · <平台>」变成「<类型的显示名> · <平台>」（如「私聊 · onebot」），会话设置里「改到」的称呼由「这个工作区」变成「这个私聊」；房间页里它那一行有「场所设置」，会话设置的层列表里多出它的窗口。房间类别不变，它照旧是受众只有 owner 的会话。读表时带着出生平台的旧记录都按这条规则算：早先带出生平台 `cli` 的终端会话记录同样成了窗口。
 - 行为变化：取消登记工作区会删掉场所是它的会话树（含子会话与归档的；停下在跑的回合，清各自的消息历史与按会话存的数据），不再把它们归到默认工作区；项目文件夹与 worktree 里的文件不动。
-- @aalis/api-session-manager（破坏性）：删 `WorkBinding`、`SessionInfo.work` 与 `SessionCreation.work`，在项目工作区里建会话不再带绑定目录。`SessionInfo` 加 `worktrees`（只在根会话上，没有时不写），`PlaceInfo` 加 `extraRoots`（没有时不写）；`setExtraRoots` 改成按场所写：收场所（`SessionPlace`），不再收会话 id，整份替换这个场所的附加目录（窗口还没有记录时建上，工作区没有记录、种类与键或与已有的记录对不上时抛错，给空列表即去掉），给场所是它的根会话各发一次 `session:updated`；`addWorktree` 对任何会话都能调，写到它的根会话上，会话不存在、找不到根会话（父会话链断了）时抛错。附加目录随场所记录落盘：删会话不动它，取消登记工作区时随记录删除。记下的目录都要是绝对路径：`addWorkspace`、`setExtraRoots`、`addWorktree`、`setCurrentDir` 收到不是绝对路径的抛错。`isUnfiled` 只看出生平台与创建来源。`placeOf` 对有出生平台的根会话一律给窗口。`removeWorkspace` 改为连同会话树一起删，取消登记期间在这个工作区里建根会话被拒，删会话抛错时照样取消登记，取消登记期间它的目录不能再登记。替换实现照这些改。
+- @aalis/api-session-manager（破坏性）：删 `WorkBinding`、`SessionInfo.work` 与 `SessionCreation.work`，在项目工作区里建会话不再带绑定目录。`SessionInfo` 加 `worktrees`（只在根会话上，没有时不写），`PlaceInfo` 加 `extraRoots`（没有时不写）；`setExtraRoots` 改成按场所写：收场所（`SessionPlace`），不再收会话 id，整份替换这个场所的附加目录（窗口还没有记录时建上，工作区没有记录、种类与键或与已有的记录对不上时抛错，给空列表即去掉），给场所是它的根会话各发一次 `session:updated`；`addWorktree` 对任何会话都能调，写到它的根会话上，会话不存在、找不到根会话（父会话链断了）时抛错。附加目录随场所记录落盘：删会话不动它，取消登记工作区时随记录删除。记下的目录都要是绝对路径：`addWorkspace`、`setExtraRoots`、`addWorktree`、`setCurrentDir` 收到不是绝对路径的抛错。`isUnfiled` 只看出生平台与创建来源。`placeOf` 对有出生平台的根会话一律给窗口。`removeWorkspace` 改为连同会话树一起删，取消登记期间在这个工作区里建根会话被拒，删除开始后清理出错仍取消登记，取消登记期间它的目录不能再登记。替换实现照这些改。
 - @aalis/plugin-session-manager：不再用权限服务，`authority` 从可选依赖里去掉。读表时旧记录上的 `work` 按不认识的字段留着、不告警；`worktrees` 类型不对或不是绝对路径时去掉并告警（`currentDir` 同样要是绝对路径），场所记录上的 `extraRoots` 同样；项目工作区的场所记录目录不是绝对路径时整条不载入，移到 `places-rejected`；窗口与默认工作区的记录带着目录的去掉它。
 - @aalis/api-gateway：新增 `windowDirSegments(parts)`，把窗口键的三段各自转成文件夹名：只含 `[a-z0-9_-]`，可逆，没有大写，Windows 的保留设备名改写。
 - @aalis/api-reach（破坏性）：`ReachInput.binding` 换成必填的 `extraRoots` 与 `worktrees`；不再依赖 @aalis/api-session-manager。
@@ -2016,7 +2020,7 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 会话管理里能登记、取消登记项目工作区，也能在工作区里建会话，会话协议与 WebUI 里原先没有入口：协议的建会话只收名字与父会话，列表里看不出一个会话属于哪个工作区。
 
-- @aalis/api-session-protocol（破坏性）：新形状 `WorkspaceGroupSchema`（类型 `WorkspaceGroup`）：工作区的一组，带场所键 `key`、显示名 `name`、项目工作区登记的目录 `root`（默认工作区没有）与会话数 `sessions`（根会话记在它下面的会话树里的会话，含各级子会话与已归档的，即取消登记会删掉的数目）。`sessions/list` 的结果与 `sessions/changed` 各多一个必有的 `workspaces`：工作区的各组，默认工作区在前、其后按登记先后，不受分区、搜索与分页影响；自己实现协议服务端的要补上。`session/create` 加可选的 `workspace`（工作区的场所键），不与 `parentId` 同时给，没有这个工作区回 `not-found`。新方法 `workspace/add { path }`（经触及服务判目录后登记，不能用的回参数错误、消息是它给的原因，同一个目录已登记的回已有的那一组；触及服务不在时回 `unsupported`）、`workspace/remove { key }`（删掉它下面的全部会话树再删工作区记录，文件不动；默认工作区回参数错误；已经取消登记、删会话出了错时回内部错误）、`dirs/list { path? }`（列一个本机文件夹下的子文件夹，给界面逐层选目录）。功能位 `FeaturesSchema` 加 `workspaces`：触及服务在不在。工作区登记与取消登记之后推 `session/config/changed`（会话设置的层列表变了）。
+- @aalis/api-session-protocol（破坏性）：新形状 `WorkspaceGroupSchema`（类型 `WorkspaceGroup`）：工作区的一组，带场所键 `key`、显示名 `name`、项目工作区登记的目录 `root`（默认工作区没有）与会话数 `sessions`（根会话记在它下面的会话树里的会话，含各级子会话与已归档的，即取消登记会删掉的数目）。`sessions/list` 的结果与 `sessions/changed` 各多一个必有的 `workspaces`：工作区的各组，默认工作区在前、其后按登记先后，不受分区、搜索与分页影响；自己实现协议服务端的要补上。`session/create` 加可选的 `workspace`（工作区的场所键），不与 `parentId` 同时给，没有这个工作区回 `not-found`。新方法 `workspace/add { path }`（经触及服务判目录后登记，不能用的回参数错误、消息是它给的原因，同一个目录已登记的回已有的那一组；触及服务不在时回 `unsupported`）、`workspace/remove { key }`（删掉它下面的全部会话树再删工作区记录，文件不动；默认工作区回参数错误；收到 `internalError` 时工作区可能仍在，以随后推送的 `sessions/changed` 中的 `workspaces` 为准）、`dirs/list { path? }`（列一个本机文件夹下的子文件夹，给界面逐层选目录）。功能位 `FeaturesSchema` 加 `workspaces`：触及服务在不在。工作区登记与取消登记之后推 `session/config/changed`（会话设置的层列表变了）。
 - @aalis/plugin-session-server：实现上面这些；可选依赖加触及服务（`reach`），它上下线时推 `features/changed`。`dirs/list` 只交子文件夹的名字（不跟符号链接，不列点开头的与名字里带换行的），结果只到 owner 的客户端，不经拒读清单；登记时的目录校验照常挡住受保护的目录。
 - @aalis/plugin-session-settings：可以设的各层（`layers()`，设置页「会话默认」照它列）里，工作区照 `listWorkspaces()` 的先后排（默认工作区最前，其后按登记先后），与会话列表里各组的先后一致；原先按场所键排，项目工作区的键是随机编号。
 - @aalis/plugin-webui-client：左栏的「我的」换成「工作区」：一个工作区一组，默认工作区在最上，组可以折叠，组头有空间时显示未归档的根会话数，组头有在这个工作区里新建会话的加号，同名的项目工作区在名字后面写出登记的目录里足以分开它们的那几段，项目工作区的「更多」里能取消登记（确认框写明会删掉的会话数，含已归档的与子会话，文件夹里的文件不动）。「工作区」标题行有「新建工作区」（触及服务在时才有）：路径框，加服务端逐层列出的本机文件夹。从组头的加号进的新会话页标题写「新会话：工作区名」，建在那个工作区里。搜索结果里 owner 的会话的出处由「我的」改为它所在工作区的名字（同名的带区分段）。搜索结果里各项的出处（工作区名、房间的组名、页面所属的插件名）最多占半行，写不下的省尾巴。各对话框的标题遇到不带空白的长串时折行，不再撑出框外。会话头部的副信息：同名的项目工作区带区分段，没有场所的根会话（空记录）原先不写、现在写默认工作区。插件前端拿到的会话列表与增量不带工作区的各组。
@@ -2048,7 +2052,7 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 - @aalis/api-commands：`CommandMeta` 加 `immediate`（不排队、当场执行），同名的几层按栈顶的声明。
 - @aalis/plugin-agent：`/stop` 声明 `immediate`。
 - @aalis/api-gateway（破坏性）：`InboundPhaseData` 加必填的 `preceding()`，给指令相位里处理掉这一条的一方在会话的入站先后里等前面的都处理完，交回会话是不是还是这一条到时的那一代；自己拼相位数据的一方要给它。
-- @aalis/plugin-gateway：同一个会话的入站收录之后就排进会话的队，原先过了指令相位才排；指令相位里等着的一条（如等意图确认）挡着后到的交给 agent，原先不挡。
+- @aalis/plugin-gateway：同一会话里，指令相位还在等待（如等待意图确认）时，网关不会把后到的消息交给 agent。
 - @aalis/api-agent（破坏性）：`AgentService` 加必填的 `idle(sessionId)`：这个会话某一刻空闲（没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的）时落定。实现者要提供它。
 
 ### 会话里的一步：插件可以报自己正在做什么

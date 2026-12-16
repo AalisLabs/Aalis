@@ -25,8 +25,8 @@
 // 写下回合记录之前它在这一轮的最下面，她的输出推出时带 insertBefore 排在它之前，她没有还没落定的输出时新出现的别的条目同样排在
 // 它之前；写下回合记录时它以那一条的时间戳落定。在做的步骤不进聊天记录，排在出现时这个会话里写下的最后一条之后。快照里各条按这些位置并进历史，与实时、收尾之后的历史同序。
 //
-// 回合结束之后还在等平台送达结果的，也算没收尾：迟到的结果按实时条目的 itemId 推出，这段时间里订阅的快照
-// 照样给出实时条目，两边对得上。存档里另有记录：回复没收下的由适配器记投递失败，经工具发出、收下了的、审批的结算、
+// 回合结束后还在等平台送达结果的也算没收尾。快照剔除已回滚的回合，留在快照里的回合按实时条目的 itemId
+// 推出迟到的送达结果。存档里另有记录：回复没收下的由适配器记投递失败，经工具发出、收下了的、审批的结算、
 // 回合停止时还没结束的、命令的退出码与转到后台的任务 id 在工具结果落库前写进它的元数据（toolMetadata），
 // 历史据此标出同样的结局。
 //
@@ -74,9 +74,9 @@ import {
   HISTORY_PAGE,
   type HistoryQuery,
   type IsOwner,
+  isOutput,
   type MergeContext,
   notAccepted,
-  producedBy,
   REJECTED_TOPIC,
   readHistory,
   recordedTurn,
@@ -176,7 +176,7 @@ interface TimelineDeps {
   signFile(sessionId: string, uri: string, name: string): string | undefined;
   /** 这个会话里按 alias 或露出名找到的工具登记 */
   declared(sessionId: string, tool: string): ReturnType<ToolService['getAll']>[number] | undefined;
-  requireSession(id: string): SessionInfo;
+  requireSession(id: string, expected?: SessionInfo): SessionInfo;
   summarize(info: SessionInfo): SessionSummary;
   /** 她的话发进房间的会话：房间本身。房间的子会话没有窗口，她在里面说的话不交给平台 */
   isRoom(sessionId: string): boolean;
@@ -436,7 +436,7 @@ export function createTimeline(deps: TimelineDeps) {
    * 这个会话不进历史的存档消息：属于 shown 里的回合（取快照时还没收尾，由在途条目给出），或这个会话里取快照（seq 为 at）
    * 之后才结束、才开始的回合（由推送给出）。别的会话的回合不算：带它的 id 的条目不并进它（见 written）
    */
-  const skipFor = (sessionId: string, at: number, shown: ReadonlySet<string>) => (stored: Message) => {
+  const skipFor = (sessionId: string, at: number, shown: Pick<ReadonlySet<string>, 'has'>) => (stored: Message) => {
     const turnId = turnOf(stored);
     if (turnId === undefined) return false;
     const turn = turns.get(turnId);
@@ -768,24 +768,25 @@ export function createTimeline(deps: TimelineDeps) {
     const turnId = turnOf(stored);
     const turn = turnId === undefined ? undefined : turns.get(turnId);
     const ours = turn?.sessionId === sessionId;
-    if (ours && producedBy(stored)) {
-      if (stored.role === 'assistant' && !stored.toolCalls?.length) {
-        const visible = stored.metadata?.[WellKnownMetadataKeys.VisibleContent];
-        // 没有流式正文的回复（只报不答的宿主通知那一轮，模型只出了思考的）在写下时出现，发出时补上模型与送达结果：等到发出才出现的
-        // 话，写下与发出之间写进聊天记录的会排到它前面
-        if (turn.candidates.length === 0) {
-          const said = message(turn, typeof visible === 'string' ? visible : (stored.content ?? ''));
-          turn.candidates.push(said);
-          push(turn, 'item/started', said);
+    if (ours) {
+      const record = recordedTurn(stored);
+      if (record || isOutput(stored)) {
+        if (stored.role === 'assistant' && !stored.toolCalls?.length) {
+          const visible = stored.metadata?.[WellKnownMetadataKeys.VisibleContent];
+          // 无流式正文时在写下回复时就占好位置，避免发出前的其他消息排到它前面。结构化回复还保留原始信封。
+          if (turn.candidates.length === 0) {
+            const said = message(turn, typeof visible === 'string' ? visible : (stored.content ?? ''));
+            turn.candidates.push(said);
+            push(turn, 'item/started', said);
+          }
+          const last = turn.candidates.at(-1);
+          if (last && typeof visible === 'string') last.raw = stored.content ?? '';
         }
-        // 记了可见正文的是结构化输出的信封：回复那一条（发出时收尾）带上它，与历史同一份
-        const last = turn.candidates.at(-1);
-        if (last && typeof visible === 'string') last.raw = stored.content ?? '';
+        land(turn, at);
+        turn.issued = stored.role === 'assistant' && stored.toolCalls?.length ? at : undefined;
+        if (record) turn.recorded = at;
+        return;
       }
-      land(turn, at);
-      turn.issued = stored.role === 'assistant' && stored.toolCalls?.length ? at : undefined;
-      if (recordedTurn(stored)) turn.recorded = at;
-      return;
     }
     const item = archivedItem(stored, itemContext(sessionId));
     if (!item) return;
@@ -912,12 +913,16 @@ export function createTimeline(deps: TimelineDeps) {
     deps.notify(sessionId, 'session/resync', { sessionId, epoch, seq: ++seq });
   }
 
-  /** 清空历史或删会话后，已结束的回合不再参与快照，迟到的回执也不再推送。 */
+  /** 回滚、清空历史或删会话后，丢弃这轮条目和迟到的回执。 */
+  function discard(turn: Turn): void {
+    turns.delete(turn.turnId);
+    turn.receiptWait?.abort();
+  }
+
   function clearHistory(sessionId: string | undefined): void {
-    for (const [id, turn] of turns) {
+    for (const turn of turns.values()) {
       if (turn.end === undefined || (sessionId !== undefined && turn.sessionId !== sessionId)) continue;
-      turns.delete(id);
-      turn.receiptWait?.abort();
+      discard(turn);
     }
   }
 
@@ -959,7 +964,6 @@ export function createTimeline(deps: TimelineDeps) {
     const at = seq;
     const usage = usages.get(sessionId);
     const open = unsettledOf(sessionId);
-    const ongoing = structuredClone(open.flatMap(turn => [...turn.items.values()]));
     const streaming = open.flatMap(turn => (turn.streaming ? [turn.streaming.itemId] : []));
     const running = [...(steps.get(sessionId)?.values() ?? [])];
     const inProgress = structuredClone(running.map(({ item }) => item));
@@ -968,7 +972,11 @@ export function createTimeline(deps: TimelineDeps) {
     );
     const approvals = structuredClone(deps.approvalsOf(sessionId));
     // 读历史期间这些回合可能收尾、被清掉，按此刻抄下的回合排除它们的存档
-    const shown = new Set(open.map(turn => turn.turnId));
+    const shown = new Map<string, { recorded?: number; items: SessionItem[] }>();
+    for (const turn of open) {
+      const recorded = turn.end === undefined ? undefined : turn.recorded;
+      shown.set(turn.turnId, { recorded, items: structuredClone([...turn.items.values()]) });
+    }
     const { release, cancel } = conn.subscribe(sessionId);
     pending.push(at);
     try {
@@ -978,8 +986,12 @@ export function createTimeline(deps: TimelineDeps) {
         { limit: HISTORY_PAGE, open: shown, skip: skipFor(sessionId, at, shown) },
         stamps,
       );
+      for (const turn of open) if (!shown.has(turn.turnId)) discard(turn);
+      const ongoing = [...shown.values()].flatMap(turn => turn.items);
       const entries = (await (deps.todoList.present ? deps.todoList.use.get(sessionId) : undefined)) ?? [];
       const rewindable = deps.checkpoint.present ? await deps.checkpoint.use.turns(sessionId) : [];
+      // 同一 id 删后建回的记录也不接收这次快照。
+      deps.requireSession(sessionId, info);
       // 读快照期间也可能收到更新的写入，不能把已交出的位置往前移。
       const seen = writtenAt.get(sessionId);
       let last = -Infinity;
@@ -1016,6 +1028,7 @@ export function createTimeline(deps: TimelineDeps) {
       };
     } catch (err) {
       cancel();
+      deps.requireSession(sessionId, info);
       throw err;
     } finally {
       pending.splice(pending.indexOf(at), 1);
@@ -1044,7 +1057,9 @@ export function createTimeline(deps: TimelineDeps) {
     /** agent:turn:after：记下这一轮的结局，收尾时用 */
     outcome: (turnId: string, outcome: Outcome) => {
       const turn = live(turnId);
-      if (turn) turn.outcome = outcome;
+      if (!turn) return false;
+      turn.outcome = outcome;
+      return true;
     },
     stream,
     tool,

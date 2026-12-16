@@ -166,17 +166,18 @@ async function run(caps: Caps): Promise<void> {
     void events.use.emit('token:request', pinned ? { sessionId } : { sessionId, platform: platformName });
   };
 
+  const isRunning = (id: string) => timeline.isRunning(id);
+  const approvalsOf = (sessionId: string) => approval.service.list({ sessionId });
   const sessions = createSessions({
     sm,
     seen,
-    isRunning: id => timeline.isRunning(id),
+    isRunning,
     runningTasks: () => background.runningBySession(),
-    changed: id => push([id], []),
+    changed: sessionChanged,
     workspacesChanged: () => {
-      push([], []);
+      sessionChanged();
       configChanged();
     },
-    dirsChanged: () => push([], []),
     reach: caps.reach,
     platform: caps.platform,
     settings: caps.sessionSettings,
@@ -199,7 +200,7 @@ async function run(caps: Caps): Promise<void> {
     requestUsage,
     compressAt: (sessionId, platform) =>
       caps.compression.present ? caps.compression.use.compressAt(sessionId, platform) : undefined,
-    approvalsOf: sessionId => approval.service.list({ sessionId }),
+    approvalsOf,
     signal: lifecycle.use.signal,
     logger: logger.use,
   });
@@ -229,11 +230,11 @@ async function run(caps: Caps): Promise<void> {
     todoList: caps.todoList,
     commands: caps.commands,
     requireSession: sessions.requireSession,
-    isRunning: id => timeline.isRunning(id),
+    isRunning,
     isOwner,
     runningBackground: id => background.runningBySession().get(id) ?? 0,
     ownerPrompt: timeline.ownerPrompt,
-    approvalsOf: sessionId => approval.service.list({ sessionId }),
+    approvalsOf,
   });
   const background = createBackground({
     tasks: caps.backgroundTasks,
@@ -241,9 +242,9 @@ async function run(caps: Caps): Promise<void> {
     displaySpec,
     requireSession: sessions.requireSession,
     descendantsOf: sessions.descendantsOf,
-    isRunning: id => timeline.isRunning(id),
+    isRunning,
     notify: build => server.notify('background/changed', build, conn => conn.watchingBackground),
-    sessionChanged: id => push([id], []),
+    sessionChanged,
   });
   const changes = createChanges({
     checkpoint: caps.checkpoint,
@@ -291,25 +292,22 @@ async function run(caps: Caps): Promise<void> {
   // 触及服务上下线时工作区的各组多出或少掉 dirs，而界面收到 features/changed 只换功能位、不重取列表：各组重推一遍
   caps.reach.watch(() => {
     refreshFeatures();
-    push([], []);
+    sessionChanged();
   });
 
   /**
-   * 把这些会话连同各级父会话的最新摘要与删掉的 id 推给 watch 的连接，附最新的房间分组与工作区的各组：父会话的摘要里有按子树算的
+   * 把这个会话连同各级父会话的最新摘要与删掉的 id 推给 watch 的连接，附最新的房间分组与工作区的各组：父会话的摘要里有按子树算的
    * 字段（在跑的后台工作数、token 合计），子会话的回合与任务进出、token 记账都会改它
    */
-  function push(ids: string[], removes: string[]): void {
+  function sessionChanged(id?: string, removes: string[] = []): void {
     server.notify(
       'sessions/changed',
       () => {
-        const changed = new Map<string, SessionInfo>();
-        for (const id of ids) {
-          const info = sm.getSession(id);
-          for (const each of info ? [info, ...sessions.ancestorsOf(info)] : []) changed.set(each.id, each);
-        }
+        const info = id === undefined ? undefined : sm.getSession(id);
+        const changed = info ? [info, ...sessions.ancestorsOf(info)] : [];
         const tasks = background.runningBySession();
         return {
-          upserts: [...changed.values()].map(info => sessions.summarize(info, tasks)),
+          upserts: changed.map(each => sessions.summarize(each, tasks)),
           removes,
           groups: sessions.groups(),
           workspaces: sessions.workspaces(),
@@ -319,12 +317,13 @@ async function run(caps: Caps): Promise<void> {
     );
   }
 
-  const upsert = (session: SessionInfo) => push([session.id], []);
+  const upsert = (session: SessionInfo) => sessionChanged(session.id);
   events.use.on('session:created', upsert);
   events.use.on('session:updated', upsert);
   events.use.on('session:completed', upsert);
   events.use.on('session:deleted', id => {
-    push([], [id]);
+    sessionChanged(undefined, [id]);
+    server.unsubscribeAll(id);
     timeline.forget(id);
     seen.forget(id).catch(err => logger.use.warn(`删除会话后清理已读记录失败 (${id}):`, err));
   });
@@ -347,17 +346,18 @@ async function run(caps: Caps): Promise<void> {
       caps.persona.present &&
       caps.persona.use.hasStructuredOutput?.({ sessionId, platform: message.platform }) === true;
     const turn = timeline.begin(data.turnId, sessionId, message.source, structured);
-    push([sessionId], []);
+    sessionChanged(sessionId);
     try {
       await turn.run(next);
     } finally {
       approval.turnEnded(data.turnId);
       turn.end();
-      push([sessionId], []);
+      sessionChanged(sessionId);
     }
   });
   hooks.use.middleware('agent:turn:after', async (data, next) => {
-    timeline.outcome(data.turnId, data.outcome);
+    // 这一轮在服务重载前开始，当前实例没有它的实时条目。
+    if (!timeline.outcome(data.turnId, data.outcome)) timeline.resync(data.sessionId);
     await next();
   });
   // 工具返回时回合的中止信号已触发：停止时这次调用还没结束。转到后台的调用此时已在登记表里
@@ -444,10 +444,10 @@ async function run(caps: Caps): Promise<void> {
   // 取消信号在开始关的那一刻断开，先于对外登记的撤回：这时结算没结的审批，还挂着的审批面上拿到过卡的客户端收得到结算
   // （必需审批服务的插件已先关完、它登记的审批面已摘掉；可选地用它的不排先后）；之后的请求直接拒绝
   lifecycle.use.signal.addEventListener('abort', () => approval.close());
-  // 对外登记撤回之后断开现有连接：客户端重连时接到新的提供者。停用完成之前把审计写完
-  lifecycle.use.onDispose(() => {
+  // 对外登记撤回之后断开现有连接：客户端重连时接到新的提供者。停用完成之前把审计和已读记录写完
+  lifecycle.use.onDispose(async () => {
     background.dispose();
     server.disconnectAll('会话服务已停止');
-    return approval.flushed();
-  }, '断开会话连接、写完审计');
+    await Promise.all([approval.flushed(), seen.flushed()]);
+  }, '断开会话连接、写完审计和已读记录');
 }
