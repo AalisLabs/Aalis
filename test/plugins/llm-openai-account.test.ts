@@ -457,6 +457,7 @@ describe('登记模型', () => {
     expect(handles()).toEqual([]);
     expect(sent).toEqual([]);
     expect((await statusOf(pages)).状态).toBe('还没登录');
+    expect(await pages.data(PAGE, 'openaiSignInLink')).toMatchObject({ key: 'signInHint' });
   });
 
   it('刷新模型列表：按账号现在的列表增删条目', async () => {
@@ -856,8 +857,11 @@ describe('流式回复', () => {
   });
 });
 
+/** ChatGPT 设置里查看与管理订阅用量的一页 */
+const USAGE_PAGE = 'https://chatgpt.com/settings/usage';
+
 describe('出错', () => {
-  it('订阅额度用完（429）：报给人看的错、不重试，说去 ChatGPT 设置里看用量', async () => {
+  it('订阅额度用完（429）：报给人看的错、不重试，给出 ChatGPT 用量页的地址', async () => {
     const { handles, state, sent } = await start({ credentials: signedIn() });
     state.reply = () =>
       Response.json(
@@ -868,7 +872,7 @@ describe('出错', () => {
     const { error } = await outcome(collect(first(handles()), ASK));
 
     expect(isTransient(error)).toBe(false);
-    expect(String(error)).toContain('用量');
+    expect(String(error)).toContain(USAGE_PAGE);
     expect(responsesOf(sent)).toHaveLength(1);
   });
 
@@ -885,7 +889,7 @@ describe('出错', () => {
     const { error } = await outcome(collect(first(handles()), ASK));
 
     expect(isTransient(error)).toBe(false);
-    expect(String(error)).toContain('用量');
+    expect(String(error)).toContain(USAGE_PAGE);
   });
 
   it('403：报给人看的错，写明可能是出口不在支持的地区、去网络插件的 instanceEgress 指代理出口', async () => {
@@ -1187,10 +1191,17 @@ describe('令牌', () => {
     expect(responsesOf(sent)).toEqual([]);
   });
 
-  it('续期被拒（invalid_grant）：登录失效，请求报要重新登录，模型随后撤下，凭据只留登记信息', async () => {
+  it.each([
+    'invalid_grant',
+    'invalid_refresh_token',
+    'token_expired',
+    'refresh_token_expired',
+    'refresh_token_invalidated',
+    'refresh_token_reused',
+  ])('续期被拒（%s）：登录失效，请求报要重新登录，模型随后撤下，凭据只留登记信息', async code => {
     const { handles, state, stored, pages } = await start({ credentials: signedIn() });
     expireSoon();
-    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    state.token = () => Response.json({ error: code }, { status: 400 });
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
@@ -1588,6 +1599,7 @@ describe('账号页', () => {
     expect(writes.every(w => w.secret === true)).toBe(true);
     expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
     expect(await statusOf(pages)).toMatchObject({ 状态: '已登录', 账号: 'owner@example.com' });
+    expect(JSON.stringify(await pages.data(PAGE, 'openaiSignInLink'))).toContain(`](${USAGE_PAGE})`);
     // 回调口用完就关
     expect(await isListening(Number(new URL(q.redirect_uri).port))).toBe(false);
   });

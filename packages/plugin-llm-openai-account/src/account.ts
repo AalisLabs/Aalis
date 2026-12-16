@@ -15,8 +15,15 @@ const SCOPE = 'openid profile email offline_access resource.invoke chatgpt.token
 const PLAN_SCOPE = 'chatgpt.tokens.use.direct';
 /** 第一次登录用它做动态注册，回调带回签发给本机的 client id */
 const DYNAMIC_CLIENT = 'dynamic_agent_client';
-/** 续期时报这两种错误，长期令牌就用不了了，只能重新登录 */
-const TERMINAL_REFRESH = new Set(['invalid_grant', 'refresh_token_reused']);
+/** 续期时报这几种错误，长期令牌就用不了了，只能重新登录 */
+const TERMINAL_REFRESH = new Set([
+  'invalid_grant',
+  'invalid_refresh_token',
+  'token_expired',
+  'refresh_token_expired',
+  'refresh_token_invalidated',
+  'refresh_token_reused',
+]);
 
 const FILE = 'credentials.json';
 /** 点「登录」之后多久没完成就关掉回调口 */

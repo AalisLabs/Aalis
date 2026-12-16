@@ -262,7 +262,10 @@ async function apply(caps: Caps): Promise<void> {
       {
         type: 'markdown',
         id: 'openaiSignInLink',
-        data: () => (account.link ? `[Continue with ChatGPT](${account.link})` : t('signInHint')),
+        data: () =>
+          account.link
+            ? `[Continue with ChatGPT](${account.link})`
+            : t(account.state === 'signedIn' ? 'usageLink' : 'signInHint'),
       },
       { type: 'actions', actions: ['openaiSignIn', 'openaiSignOut'] },
     ],
