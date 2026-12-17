@@ -62,7 +62,7 @@ function landInMemory(): string[] {
       },
       async readFile(uri: string) {
         const data = files.get(uri);
-        if (!data) throw new Error(`ENOENT: ${uri}`);
+        if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
         return data;
       },
     } as never,

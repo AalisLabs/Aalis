@@ -24,7 +24,7 @@ import {
 } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
-import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf, toSource, withText } from '@aalis/schema-i18n';
 import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
 import { type PathState, type StateReader, stateOf, unchanged } from './path-state.js';
@@ -35,7 +35,7 @@ interface CheckpointFileRecord {
   path: string;
   /** write=覆盖已有, write-new=新创建, delete=删除, rename=改名或移动, mkdir=新建的目录（回滚时已空才删） */
   action: 'write' | 'write-new' | 'delete' | 'rename' | 'mkdir';
-  /** rename 的目标路径（回滚时原路移回；存储实现没给目标时缺省） */
+  /** rename 的目标路径（回滚时原路移回）；别的动作没有 */
   toPath?: string;
   /** 原始大小（有快照时） */
   originalSize?: number;
@@ -43,11 +43,8 @@ interface CheckpointFileRecord {
   blob?: string;
   /** 原文件的权限位（有快照时）：写回删掉或移走的文件时照它新建 */
   mode?: number;
-  /**
-   * 没有备份的原因（过大、读取失败、目录等），这一条不可回滚。可以是文字对象（旧清单是字符串），回滚时原样放进
-   * RollbackResult.errors
-   */
-  skipped?: string | TextRef;
+  /** 没有备份的原因（过大、读取失败、目录等），这一条不可回滚；回滚时原样放进 RollbackResult.errors */
+  skipped?: TextRef;
 }
 
 /** 回滚要动的各路径（{@link actedOn}）的样子，按路径记；记的时候读不出的没有这一项 */
@@ -69,8 +66,8 @@ export interface TurnManifest {
    * 提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
    */
   messageTimestamps?: number[];
-  /** 这一轮结束时回滚要动的各路径的样子，回滚前据此判它们之后被改过没有；没有这一项的（升级前的清单）一律按改过处理 */
-  after?: PathStates;
+  /** 这一轮结束时回滚要动的各路径的样子（提交时记下，之前为空），回滚前据此判它们之后被改过没有 */
+  after: PathStates;
   /** 这一轮开始与结束时的会话状态记下了，在回合目录的 states.json 里（{@link TurnStates}）：清单常整批读，状态另放 */
   states?: true;
   /** 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销之后删掉 */
@@ -177,7 +174,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     fn: () => Promise<T>,
     received: () => number[] = () => [],
   ): Promise<T> {
-    const manifest: TurnManifest = { turnId, sessionId, startedAt: Date.now(), files: [] };
+    const manifest: TurnManifest = { turnId, sessionId, startedAt: Date.now(), files: [], after: {} };
     const turn: ActiveTurn = { ...recording(this.turnDir(sessionId, turnId), manifest.files), manifest, received };
     this.running.set(turnId, turn);
     this.logger.debug(`checkpoint 回合开始 ${sessionId} turn=${turnId}`);
@@ -334,15 +331,20 @@ export class CheckpointServiceImpl implements CheckpointService {
     if (this.inTmp(path) && (toPath === undefined || this.inTmp(toPath))) return;
     rec.views.set(path, files);
     if (toPath !== undefined) rec.views.set(toPath, files);
-    // 去重按路径，但 rename 不能因此被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时，
-    // f 已快照过 → 移动整条不记入 → 回滚照 write 条目去写/删源端（ENOENT），文件还留在目标端。
-    // 对这种回合补记一条不带 blob 的 rename（内容已由更早的条目备份，不重复备份）：
-    // LIFO 回滚先由它把目标移回源端，再由更早的 write/write-new 条目恢复原文或删除。
-    if (rec.snapshotted.has(path)) {
-      if (op === 'rename' && toPath) rec.files.push({ path, action: 'rename', toPath });
+    // 去重按路径：同一路径这一轮只备份最早的原内容。被移走或删掉之后，这个路径与它下面的路径（按路径段，`d` 不含 `dx`）上不再是
+    // 这一轮开始时的那份，之后在它们上面的写入照一次新的改动记（写入不存在的路径就是新建），回滚逆序先撤掉它。移动的目标不算
+    // 记过：移来之后改写目标，目标另记一条带备份的写入，回滚先写回再移回
+    const recorded = rec.snapshotted.has(path);
+    if (op === 'rename' || op === 'delete') {
+      const under = `${path}${sep}`;
+      for (const p of rec.snapshotted) if (p === path || p.startsWith(under)) rec.snapshotted.delete(p);
+    } else rec.snapshotted.add(path);
+    // rename 不能因去重被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时补记一条不带 blob 的 rename（内容已由更早的条目备份，
+    // 不重复备份）：LIFO 回滚先由它把目标移回源端，再由更早的 write/write-new 条目恢复原文或删除
+    if (recorded) {
+      if (op === 'rename') rec.files.push({ path, action: 'rename', toPath });
       return;
     }
-    rec.snapshotted.add(path);
     if (op === 'mkdir') {
       rec.files.push({ path, action: 'mkdir' });
       return;
@@ -545,12 +547,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       !ambiguousBoundary &&
       (scope === 'code' || target.states === true) &&
       ordered.every(id => byId.has(id)) &&
-      selected.every(
-        m =>
-          m.messageTimestamps !== undefined &&
-          m.after !== undefined &&
-          (scope === 'chat' || m.files.every(f => !f.skipped)),
-      ) &&
+      selected.every(m => m.messageTimestamps !== undefined && (scope === 'chat' || m.files.every(f => !f.skipped))) &&
       !this.live().some(m => m.sessionId === sessionId);
     const revision = await this.historyHash({ targetTurnId, scope, history, manifests });
     return {
@@ -602,7 +599,6 @@ export class CheckpointServiceImpl implements CheckpointService {
       const states = scope === 'code' ? undefined : await this.statesOfTurn(target);
       const rangeId = crypto.randomUUID();
       const undo = {
-        sessionId,
         turnIds: preview.turnIds,
         fileTurnIds: scope === 'chat' ? [] : manifests.filter(m => m!.files.length > 0).map(m => m!.turnId),
         messages: removed,
@@ -650,7 +646,6 @@ export class CheckpointServiceImpl implements CheckpointService {
   async undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult> {
     let record:
       | {
-          sessionId: string;
           turnIds: string[];
           fileTurnIds: string[];
           messages: Message[];
@@ -665,10 +660,6 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     if (
       !record ||
-      !Array.isArray(record.turnIds) ||
-      !Array.isArray(record.fileTurnIds) ||
-      !Array.isArray(record.messages) ||
-      record.sessionId !== sessionId ||
       !(await Promise.all(record.turnIds.map(id => this.getManifest(sessionId, id)))).every(Boolean) ||
       this.rangeRewinding.has(sessionId)
     )
@@ -833,7 +824,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     const undo = recording(joinUri(turnDir, 'undo'), []);
     // 写回按回滚方此刻能改的范围：经它的凭据开本机文件视图，写不了的照实报错，不另开后门
     await this.scope.run(undo, () =>
-      this.revert({ files: manifest.files, after: manifest.after ?? {} }, turnDir, credential, result),
+      this.revert({ files: manifest.files, after: manifest.after }, turnDir, credential, result),
     );
     undo.open = false;
     if (undo.files.length === 0) return;
@@ -894,28 +885,29 @@ export class CheckpointServiceImpl implements CheckpointService {
           } catch (delErr) {
             if (!isStorageNotFound(delErr)) throw delErr;
           }
-        } else if (file.action === 'rename' && file.toPath) {
+        } else if (file.action === 'rename') {
+          const toPath = file.toPath as string;
           // 改名/移动 → 优先原路移回：目录与超限大文件也能复原，且不会在目标端留一份重复。
           // 移不动（目标已被占、移动失败等）才回落到「写回源端 + 删目标」。
           try {
-            await view.move(file.toPath, file.path);
+            await view.move(toPath, file.path);
             result.restored.push(file.path);
           } catch (moveErr) {
             if (!file.blob) throw moveErr;
             const data = await this.storage.readFile(joinUri(dir, `blobs/${file.blob}`));
-            await view.writeFile(file.path, Buffer.from(data as Uint8Array), { mode: file.mode });
+            await view.writeFile(file.path, data, { mode: file.mode });
             result.restored.push(file.path);
             // 源端复原即算成功；删目标是善后动作，单独 try：目标已不在（ENOENT——别处已清）就是期望状态，才忽略；
             // 其它失败（权限被拒等）如实入 errors，也不谎报 deleted。
             try {
-              await view.delete(file.toPath);
-              result.deleted.push(file.toPath);
+              await view.delete(toPath);
+              result.deleted.push(toPath);
             } catch (delErr) {
               const reason = textOf(delErr);
               if (isStorageNotFound(delErr)) {
-                this.logger.debug(`回滚善后：目标 ${file.toPath} 已不在，跳过删除: ${toSource(reason)}`);
+                this.logger.debug(`回滚善后：目标 ${toPath} 已不在，跳过删除: ${toSource(reason)}`);
               } else {
-                result.errors.push({ path: file.toPath, reason });
+                result.errors.push({ path: toPath, reason });
               }
             }
           }
@@ -932,7 +924,7 @@ export class CheckpointServiceImpl implements CheckpointService {
           result.errors.push({ path: file.path, reason: file.skipped });
         } else if (file.blob) {
           const data = await this.storage.readFile(joinUri(dir, `blobs/${file.blob}`));
-          await view.writeFile(file.path, Buffer.from(data as Uint8Array), { mode: file.mode });
+          await view.writeFile(file.path, data, { mode: file.mode });
           result.restored.push(file.path);
         }
       } catch (err) {
@@ -1093,27 +1085,17 @@ export class CheckpointServiceImpl implements CheckpointService {
       }
     }
     if (this.cfg.keepSessions <= 0) return;
-    let sessions: Array<{ name: string; uri: string }>;
+    let sessions: StorageEntry[];
     try {
-      const listed = await this.storage.list(this.cfg.rootUri);
-      sessions = listed.entries.filter(e => e.isDirectory).map(e => ({ name: e.name, uri: e.uri }));
+      sessions = (await this.storage.list(this.cfg.rootUri)).entries.filter(e => e.isDirectory);
     } catch {
       return;
     }
     if (sessions.length <= this.cfg.keepSessions) return;
 
-    // 按 session 目录的最新 mtime 排序，淘汰最旧的
-    const sessionInfo: Array<{ name: string; uri: string; mtime: number }> = [];
-    for (const item of sessions) {
-      try {
-        const s = await this.storage.stat(item.uri);
-        sessionInfo.push({ name: item.name, uri: item.uri, mtime: new Date(s.mtime).getTime() || 0 });
-      } catch {
-        /* skip */
-      }
-    }
-    sessionInfo.sort((a, b) => b.mtime - a.mtime);
-    const toDelete = sessionInfo.slice(this.cfg.keepSessions);
+    // 按会话目录的修改时间排序，淘汰最旧的
+    sessions.sort((a, b) => Date.parse(b.mtime) - Date.parse(a.mtime));
+    const toDelete = sessions.slice(this.cfg.keepSessions);
     for (const item of toDelete) {
       try {
         await this.storage.delete(item.uri);
@@ -1132,6 +1114,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── 会话级清理 ────────────
   // 与 plugin-commands / plugin-session-manager 的 memory:clear 调度对齐，
   // 避免 /clear 与 deleteSession 后 checkpoint 目录泄露。
+  /** 清掉这个会话的检查点，交回清掉的回合数；目录不在是没有检查点，别的失败抛出 */
   async clearSession(sessionId: string): Promise<number> {
     const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
     try {
@@ -1142,32 +1125,42 @@ export class CheckpointServiceImpl implements CheckpointService {
       if (count > 0) this.logger.info(`checkpoint 清理 session=${sessionId} 共 ${count} 个 turn`);
       return count;
     } catch (err) {
-      // 目录不存在是正常情况
-      this.logger.debug(`checkpoint clearSession ${sessionId} 跳过: ${(err as Error).message}`);
-      return 0;
+      if (isStorageNotFound(err)) return 0;
+      throw err;
     }
   }
 
+  /**
+   * 清掉全部会话的检查点，交回会话数。一个会话删不掉不拦住别的：删完能删的再抛出，一处原样抛出，几处合成一个挂着给人看的文字的
+   * AggregateError。目录不在是没有检查点，列不出的抛出
+   */
   async clearAll(): Promise<number> {
+    let sessions: StorageEntry[];
     try {
-      const listed = await this.storage.list(this.cfg.rootUri);
-      const sessions = listed.entries.filter(e => e.isDirectory);
-      for (const item of sessions) {
-        try {
-          await this.storage.delete(item.uri);
-        } catch (err) {
-          this.logger.warn(`checkpoint clearAll 删 ${item.name} 失败: ${(err as Error).message}`);
-        }
-      }
-      if (sessions.length > 0) {
-        this.logger.info(`checkpoint 全量清理：${sessions.length} 个 session`);
-        this._emitChanged();
-      }
-      return sessions.length;
+      sessions = (await this.storage.list(this.cfg.rootUri)).entries.filter(e => e.isDirectory);
     } catch (err) {
-      this.logger.debug(`checkpoint clearAll 跳过: ${(err as Error).message}`);
-      return 0;
+      if (isStorageNotFound(err)) return 0;
+      throw err;
     }
+    const failures: unknown[] = [];
+    for (const item of sessions) {
+      try {
+        await this.storage.delete(item.uri);
+      } catch (err) {
+        this.logger.warn(`checkpoint clearAll 删 ${item.name} 失败: ${(err as Error).message}`);
+        failures.push(err);
+      }
+    }
+    if (sessions.length > 0) {
+      this.logger.info(`checkpoint 全量清理：${sessions.length} 个 session`);
+      this._emitChanged();
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      const text = t('clearAllFailed', { count: failures.length });
+      throw withText(new AggregateError(failures, text.source), text);
+    }
+    return sessions.length;
   }
 }
 
@@ -1185,12 +1178,11 @@ function rollbackResult(errors: RollbackResult['errors'] = []): RollbackResult {
 }
 
 /**
- * 回滚要动的路径：新建的、有备份的（写入、删除与没有目标的移动写回原处）、带目标的移动的两端；新建的目录与没有备份的条目不算。
- * 去重保序
+ * 回滚要动的路径：新建的、有备份的写入与删除、移动的两端；新建的目录与没有备份的条目不算。去重保序
  */
 function actedOn(files: CheckpointFileRecord[]): string[] {
   const paths = files.flatMap(f =>
-    f.action === 'rename' && f.toPath ? [f.path, f.toPath] : f.action === 'write-new' || f.blob ? [f.path] : [],
+    f.action === 'rename' ? [f.path, f.toPath as string] : f.action === 'write-new' || f.blob ? [f.path] : [],
   );
   return [...new Set(paths)];
 }

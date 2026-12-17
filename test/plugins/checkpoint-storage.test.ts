@@ -10,11 +10,12 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { type Hooks, hooks as hooksCap } from '../../packages/api-hooks/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
@@ -31,6 +32,7 @@ import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { fullCredential } from '../fixtures/reach.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -308,6 +310,104 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(existsSync(join(ws, 'dst', 'o.txt'))).toBe(false);
   });
 
+  /** ws 下的样子：名字对内容，目录记作 dir */
+  const tree = () =>
+    Object.fromEntries(
+      readdirSync(ws)
+        .sort()
+        .map(name => {
+          const path = join(ws, name);
+          return [name, statSync(path).isDirectory() ? 'dir' : readFileSync(path, 'utf-8')];
+        }),
+    );
+
+  it('改写、移走之后在原路径新建同名文件：新建的照新的改动记，回滚删掉它、移回再写回原文', async () => {
+    writeFileSync(join(ws, 'a.txt'), 'orig');
+    const turnId = await runTurn('s20', async () => {
+      await files.writeFile(join(ws, 'a.txt'), 'edited');
+      await files.move(join(ws, 'a.txt'), join(ws, 'b.txt'));
+      await files.writeFile(join(ws, 'a.txt'), 'fresh');
+    });
+    expect(await svc.rollback('s20', turnId, 'code', credential)).toMatchObject({
+      ok: true,
+      errors: [],
+      conflicts: [],
+    });
+    expect(tree()).toEqual({ 'a.txt': 'orig' });
+  });
+
+  it('删掉之后在原路径新建同名文件：回滚删掉新建的、写回原文', async () => {
+    writeFileSync(join(ws, 'a.txt'), 'orig');
+    const turnId = await runTurn('s21', async () => {
+      await files.delete(join(ws, 'a.txt'));
+      await files.writeFile(join(ws, 'a.txt'), 'fresh');
+    });
+    expect(await svc.rollback('s21', turnId, 'code', credential)).toMatchObject({
+      ok: true,
+      errors: [],
+      conflicts: [],
+    });
+    expect(tree()).toEqual({ 'a.txt': 'orig' });
+  });
+
+  it('改写目录下的文件、把目录移走，再在原处写同名文件：回滚后目录下是原文，移走的那份不留', async () => {
+    mkdirSync(join(ws, 'd'));
+    writeFileSync(join(ws, 'd', 'x'), 'orig');
+    const turnId = await runTurn('s24', async () => {
+      await files.writeFile(join(ws, 'd', 'x'), 'edited');
+      await files.move(join(ws, 'd'), join(ws, 'e'));
+      await files.writeFile(join(ws, 'd', 'x'), 'fresh');
+    });
+    expect(await svc.rollback('s24', turnId, 'code', credential)).toMatchObject({
+      ok: true,
+      errors: [],
+      conflicts: [],
+    });
+    expect(tree()).toEqual({ d: 'dir' });
+    expect(readFileSync(join(ws, 'd', 'x'), 'utf-8')).toBe('orig');
+  });
+
+  it('移走、删掉一个路径只让它与它下面的路径重新记：名字以它开头的兄弟路径照旧只记最早的一次', async () => {
+    writeFileSync(join(ws, 'd'), 'D');
+    writeFileSync(join(ws, 'dx'), 'orig');
+    const turnId = await runTurn('s25', async () => {
+      await files.writeFile(join(ws, 'dx'), 'e1');
+      await files.delete(join(ws, 'd'));
+      await files.writeFile(join(ws, 'dx'), 'e2');
+    });
+    expect((await svc.getManifest('s25', turnId))?.files.map(f => [f.path, f.action])).toEqual([
+      [join(ws, 'dx'), 'write'],
+      [join(ws, 'd'), 'delete'],
+    ]);
+    expect(await svc.rollback('s25', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(tree()).toEqual({ d: 'D', dx: 'orig' });
+  });
+
+  it('新建目录、删掉它、再在同一路径写文件：回滚后这个文件不在', async () => {
+    const turnId = await runTurn('s22', async () => {
+      await files.writeFile(join(ws, 'out', 'a.txt'), '1');
+      await files.delete(join(ws, 'out'));
+      await files.writeFile(join(ws, 'out'), 'file');
+    });
+    expect(await svc.rollback('s22', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(tree()).toEqual({});
+  });
+
+  it('改写、移走、再改写目标：目标另记一条带备份的写入，回滚先写回目标、移回，再写回原文', async () => {
+    writeFileSync(join(ws, 'a.txt'), 'orig');
+    const turnId = await runTurn('s23', async () => {
+      await files.writeFile(join(ws, 'a.txt'), 'edited');
+      await files.move(join(ws, 'a.txt'), join(ws, 'b.txt'));
+      await files.writeFile(join(ws, 'b.txt'), 'changed');
+    });
+    expect(await svc.rollback('s23', turnId, 'code', credential)).toMatchObject({
+      ok: true,
+      errors: [],
+      conflicts: [],
+    });
+    expect(tree()).toEqual({ 'a.txt': 'orig' });
+  });
+
   it('回滚过的一轮再回滚文件被拒、文件不动；撤销之后再回滚照常', async () => {
     writeFileSync(join(ws, 'c.txt'), 'body-c');
 
@@ -441,6 +541,96 @@ describe('checkpoint × storage (真 fs)', () => {
     const result = await svc.rollback('s8', turnId, 'code', credential);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'd', 'inside.txt'), 'utf-8')).toBe('keep');
+  });
+
+  // 回合目录只读：里面的清单与备份删不掉
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '清检查点删不掉的如实报：memory:clear 的结果行报清空失败；全部清掉时先删完能删的，删不掉的一起报，列不出会话的也报；检查点目录还没建不算失败',
+    async () => {
+      const root = join(await storage.resolveLocalPath('data:/'), 'checkpoints');
+      const locked: string[] = [];
+      const turnIn = async (sessionId: string, lock: boolean) => {
+        await svc.runTurn(`turn-${sessionId}`, sessionId, () => files.writeFile(join(ws, `${sessionId}.txt`), 'x'));
+        if (!lock) return;
+        locked.push(join(root, sessionId, `turn-${sessionId}`));
+        chmodSync(locked.at(-1)!, 0o555);
+      };
+      const clear = async (scope: 'session' | 'all') => {
+        const data = { scope, sessionId: 'a', types: ['checkpoint'], results: [] as Array<Record<string, unknown>> };
+        await hooks.run('memory:clear', data as never, async () => {});
+        return data.results;
+      };
+      try {
+        // 检查点目录还没建：没有检查点，不算失败
+        expect(await clear('all')).toMatchObject([{ success: true }]);
+        await turnIn('a', true);
+        await turnIn('b', false);
+        expect(await clear('session')).toMatchObject([{ source: 'checkpoint', type: 'checkpoint', success: false }]);
+        expect(await svc.turns('a')).toHaveLength(1);
+
+        // 只有一个删不掉：报它自己的错
+        expect(await clear('all')).toMatchObject([
+          { success: false, message: { key: 'clearFailed', params: { error: expect.stringContaining('EACCES') } } },
+        ]);
+        expect(existsSync(join(root, 'b'))).toBe(false);
+
+        await turnIn('c', true);
+        expect(await clear('all')).toEqual([
+          {
+            source: 'checkpoint',
+            type: 'checkpoint',
+            success: false,
+            message: t('clearFailed', { error: t('clearAllFailed', { count: 2 }) }),
+          },
+        ]);
+        expect(await svc.turns('a')).toHaveLength(1);
+        expect(await svc.turns('c')).toHaveLength(1);
+
+        // 列不出有哪些会话：报失败
+        locked.push(root);
+        chmodSync(root, 0o333);
+        expect(await clear('all')).toMatchObject([
+          { success: false, message: { key: 'clearFailed', params: { error: expect.stringContaining('EACCES') } } },
+        ]);
+      } finally {
+        for (const dir of locked) chmodSync(dir, 0o755);
+      }
+    },
+  );
+
+  it('会话目录超出 keepSessions 时，按会话目录的修改时间淘汰最旧的', async () => {
+    const keeping = new CheckpointServiceImpl(
+      parseServiceConfig({ rootDir: 'data:/keep', keepSessions: 2 }),
+      silentLogger(),
+      storage,
+      () => [],
+    );
+    keeping.setDeps({
+      memory: { use: { readEntries: readEntriesOf([]) } } as never,
+      emitMessagesDeleted: () => {},
+      emitHistoryChanged: () => {},
+      emitChanged: () => {},
+    });
+    const root = join(await storage.resolveLocalPath('data:/'), 'keep');
+    for (const [sessionId, seconds] of [
+      ['s1', 5],
+      ['s2', 1],
+      ['s3', 6],
+    ] as const) {
+      await storage.writeFile(
+        `data:/keep/${sessionId}/t/manifest.json`,
+        JSON.stringify({ turnId: 't', sessionId, startedAt: 1, files: [], after: {} }),
+      );
+      utimesSync(join(root, sessionId), seconds, seconds);
+    }
+    // 只有对话的一轮也提交，提交之后回收
+    await keeping.runTurn(
+      't9',
+      's9',
+      async () => {},
+      () => [1],
+    );
+    await vi.waitFor(() => expect(readdirSync(root).sort()).toEqual(['s3', 's9']));
   });
 
   it('这一轮被下游钩子拦下、到不了回合结束：这一轮照样结束并落盘', async () => {

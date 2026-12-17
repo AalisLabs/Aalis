@@ -71,7 +71,7 @@ function gatedStorage(seed: Record<string, string>) {
     async list(uri: string): Promise<StorageListResult> {
       listCalls.set(uri, (listCalls.get(uri) ?? 0) + 1);
       const entries = children(uri);
-      if (entries.length === 0) throw new Error(`ENOENT: ${uri}`);
+      if (entries.length === 0) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
       const result: StorageListResult = { path: uri.slice('data:/'.length), entries };
       if (hold?.uri === uri) {
         const { gate } = hold;
@@ -84,13 +84,13 @@ function gatedStorage(seed: Record<string, string>) {
     async stat(uri: string) {
       const text = files.get(uri);
       const isDirectory = text === undefined && children(uri).length > 0;
-      if (text === undefined && !isDirectory) throw new Error(`ENOENT: ${uri}`);
+      if (text === undefined && !isDirectory) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
       const name = uri.split('/').pop() ?? '';
       return { name, path: uri.slice('data:/'.length), uri, isDirectory, size: text?.length ?? 0, mtime: '' };
     },
     async readFile(uri: string) {
       const text = files.get(uri);
-      if (text === undefined) throw new Error(`ENOENT: ${uri}`);
+      if (text === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
       return text;
     },
     async writeFile(uri: string, data: string) {
@@ -120,7 +120,7 @@ function gatedStorage(seed: Record<string, string>) {
     },
     /** 触发 watch 回调（相当于 storage 层去抖后投递一次变化） */
     fire(uri: string): void {
-      for (const l of listeners) l({ type: 'change', uri, path: uri.slice('data:/'.length) });
+      for (const l of listeners) l({ uri, path: uri.slice('data:/'.length) });
     },
   };
 }

@@ -25,6 +25,7 @@ const SOURCE = {
   clearedSession: '当前会话的检查点已清空（{count, number} 轮）',
   noneInSession: '当前会话无检查点',
   clearFailed: '检查点清空失败：{error}',
+  clearAllFailed: '{count, number} 个会话的检查点没删掉',
   notSnapshotUnreadable: '未快照（原文件读取失败，不可回滚）',
   notSnapshotDirectory: '未快照（目录或读取失败）',
   tooLarge: '文件过大 ({size} > {max})',

@@ -280,7 +280,7 @@ const storagePlugin = definePlugin({
       resolveLocalPath: async () => dir,
       watch: (_uri, listener) => {
         const watcher = watch(dir, { recursive: true }, () =>
-          listener({ type: 'change', uri: 'self:/custom-plugins', path: 'custom-plugins' }),
+          listener({ uri: 'self:/custom-plugins', path: 'custom-plugins' }),
         );
         return () => watcher.close();
       },

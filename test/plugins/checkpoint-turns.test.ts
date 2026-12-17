@@ -85,12 +85,15 @@ describe('checkpoint 能回滚的回合', () => {
     const changed = withDeps(svc);
     await svc.runTurn('t1', 's1', () => files.writeFile('/w/a.txt', 'a'));
     await vi.waitFor(() => expect(changed).toEqual(['s1']));
-    // 会话目录的修改时间：s1 旧、s2 新
-    const stat = storage.stat;
-    storage.stat = async (uri: string) => ({
-      ...(await stat(uri)),
-      mtime: new Date(uri.endsWith('/s1') ? 1000 : 2000).toISOString(),
-    });
+    // 列目录交回会话目录的修改时间：s1 旧、s2 新；读不出属性的不列（同本机存储）
+    const list = storage.list;
+    storage.list = async (uri: string) => {
+      const listed = await list(uri);
+      const entries = listed.entries
+        .filter(entry => !unreadable.has(entry.uri))
+        .map(entry => ({ ...entry, mtime: new Date(entry.uri.endsWith('/s1') ? 1000 : 2000).toISOString() }));
+      return { ...listed, entries };
+    };
     await svc.runTurn('t2', 's2', () => files.writeFile('/w/b.txt', 'b'));
     await vi.waitFor(() => expect(changed).toEqual(['s1', undefined, 's2']));
     expect(await svc.turns('s1')).toEqual([]);

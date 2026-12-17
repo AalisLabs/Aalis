@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TurnManifest } from '../../packages/plugin-checkpoint/src/service.js';
 import { t } from '../../packages/plugin-checkpoint/src/texts.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
@@ -153,7 +152,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect((await svc.turns('s'))[0]).toMatchObject({ turnId: 't1', chat: true });
   });
 
-  it('旧清单只含后段时间戳时，预览从归档中更早的目标回合输入开始', async () => {
+  it('清单只记了后段的时间戳时，预览从历史里更早的、带目标回合 id 的输入开始', async () => {
     const { svc } = makeCheckpointService();
     const messages: Message[] = [
       { role: 'user', content: 'first', timestamp: 5, metadata: { turnId: 't1' } },
@@ -567,7 +566,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(disk.get('/w/f.txt')).toBe('f0');
   });
 
-  it('别的会话在这一轮之后改同一个文件：同样跳过', async () => {
+  it('别的会话在这一轮之后改同一个文件：同样跳过；什么都没动的回滚不留撤销', async () => {
     const { svc, disk, files } = makeCheckpointService();
     disk.set('/w/a.txt', 'a0');
     await turn(svc, 's1', 't1', () => files.writeFile('/w/a.txt', 'by-s1'));
@@ -575,30 +574,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
 
     expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, conflicts: ['/w/a.txt'] });
     expect(disk.get('/w/a.txt')).toBe('by-s2');
-  });
-
-  it('清单整个没有这一轮结束时的样子（升级前的格式）：各路径一律按改过处理、不动；什么都没动的回滚不留撤销', async () => {
-    const { svc, disk } = makeCheckpointService();
-    const manifest: TurnManifest = {
-      turnId: 't1',
-      sessionId: 's',
-      startedAt: 1,
-      endedAt: 2,
-      files: [
-        { path: '/w/a.txt', action: 'write', blob: '0.bin', originalSize: 2 },
-        { path: '/w/n.txt', action: 'write-new' },
-      ],
-    };
-    disk.set(`${ROOT}/s/t1/manifest.json`, JSON.stringify(manifest));
-    disk.set(`${ROOT}/s/t1/blobs/0.bin`, 'a0');
-    disk.set('/w/a.txt', 'a1');
-    disk.set('/w/n.txt', 'n');
-
-    const result = await svc.rollback('s', 't1', 'code', CREDENTIAL);
-    expect(result).toMatchObject({ ok: true, restored: [], deleted: [], conflicts: ['/w/a.txt', '/w/n.txt'] });
-    expect(disk.get('/w/a.txt')).toBe('a1');
-    expect(disk.get('/w/n.txt')).toBe('n');
-    expect((await svc.undoRollback('s', 't1', CREDENTIAL)).errors).toEqual([{ path: '', reason: t('noUndo') }]);
+    expect((await svc.undoRollback('s1', 't1', CREDENTIAL)).errors).toEqual([{ path: '', reason: t('noUndo') }]);
   });
 
   it('先回滚后一轮、再回滚前一轮：两轮都照常回滚', async () => {

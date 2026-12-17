@@ -23,7 +23,7 @@ function slowStorage(done: { written: boolean }): StorageService {
       done.written = true;
     },
     async readFile() {
-      throw new Error('不存在');
+      throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
     },
   } as unknown as StorageService;
 }
@@ -31,7 +31,7 @@ function slowStorage(done: { written: boolean }): StorageService {
 function pluginSlowStorage(done: { written: boolean; uri?: string }): StorageService {
   return {
     async readFile() {
-      throw new Error('不存在');
+      throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
     },
     async writeFile(uri: string) {
       await new Promise(r => setTimeout(r, 40));
@@ -73,7 +73,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     const payloads: string[] = [];
     const flaky = {
       async readFile() {
-        throw new Error('不存在');
+        throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
       },
       async writeFile(_uri: string, data: string) {
         payloads.push(data);
@@ -108,7 +108,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     } as unknown as Logger;
     const storage = {
       async readFile() {
-        throw new Error('不存在');
+        throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
       },
       async writeFile() {
         throw Object.create(null);
@@ -129,7 +129,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     let failing = false;
     const storage = {
       async readFile() {
-        throw new Error('不存在');
+        throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
       },
       async writeFile(_uri: string, data: string) {
         if (failing) throw new Error('ENOSPC');
@@ -192,7 +192,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     const payloads: string[] = [];
     const store = {
       async readFile() {
-        throw new Error('不存在');
+        throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
       },
       async writeFile(_uri: string, data: string) {
         payloads.push(data);

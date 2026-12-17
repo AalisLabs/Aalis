@@ -1,12 +1,16 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   chmodSync,
   closeSync,
   constants,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -184,6 +188,17 @@ function swapForLink(path: string, target: string): void {
   symlinkSync(target, path);
 }
 
+/** 临时目录所在的卷不分大小写（macOS 与 Windows 的默认） */
+const caseInsensitive = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-case-'));
+  try {
+    writeFileSync(join(dir, 'a'), '');
+    return existsSync(join(dir, 'A'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 describe('本机文件视图', () => {
   it('不带品牌符号的凭据开不了', () => {
     expect(() => storage.local?.({ ...credentialOf('workspace') } as ReachCredential)).toThrow(/凭据/);
@@ -303,6 +318,98 @@ describe('本机文件视图', () => {
     expect(statSync(join(project, 'a.sh')).mode & 0o777).toBe(0o755);
   });
 
+  it('名字有 250 字节的已有文件写得了：临时文件名不随原名变长', async () => {
+    const long = join(project, `${'a'.repeat(246)}.txt`);
+    writeFileSync(long, 'old');
+    await storage.local!(credentialOf('isolated')).writeFile(long, 'new');
+    expect(readFileSync(long, 'utf8')).toBe('new');
+  });
+
+  it.each([
+    ['文件', (path: string) => writeFileSync(path, 'S')],
+    ['目录', (path: string) => mkdirSync(path)],
+  ])('移动%s：交快照之前先占住目标，快照期间别人在目标位置建不出东西，改名换掉的是占位', async (kind, make) => {
+    const files = storage.local!(credentialOf('isolated'));
+    make(join(project, 's'));
+    const others: string[] = [];
+    duringSnapshot = op => {
+      if (op !== 'rename') return;
+      try {
+        writeFileSync(join(project, 't'), 'other', { flag: 'wx' });
+        others.push('建成');
+      } catch (err) {
+        others.push(String((err as NodeJS.ErrnoException).code));
+      }
+    };
+    await files.move(join(project, 's'), join(project, 't'));
+    expect(others).toEqual(['EEXIST']);
+    expect(existsSync(join(project, 's'))).toBe(false);
+    if (kind === '文件') expect(readFileSync(join(project, 't'), 'utf8')).toBe('S');
+    else expect(statSync(join(project, 't')).isDirectory()).toBe(true);
+  });
+
+  it('目标在查过之后、占住之前出现：报目标已存在，不交移动的快照，那份与源都不动', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    writeFileSync(join(project, 's'), 'S');
+    const target = join(project, 'new', 't');
+    // 目标的上级还不在：顺带建它时交的快照之后、占住目标之前，别人建出了目标
+    duringSnapshot = op => {
+      if (op !== 'mkdir') return;
+      mkdirSync(join(project, 'new'));
+      writeFileSync(target, 'other');
+    };
+    await expect(files.move(join(project, 's'), target)).rejects.toThrow(/已存在/);
+    expect(mutations.map(([, op]) => op)).toEqual(['mkdir']);
+    expect(readFileSync(target, 'utf8')).toBe('other');
+    expect(readFileSync(join(project, 's'), 'utf8')).toBe('S');
+  });
+
+  it.each([
+    ['文件', (path: string) => writeFileSync(path, 'S')],
+    ['目录', (path: string) => mkdirSync(path)],
+  ])('移动%s时交快照失败：删掉占位，目标不留，源不动', async (_kind, make) => {
+    const files = storage.local!(credentialOf('isolated'));
+    make(join(project, 's'));
+    duringSnapshot = op => {
+      if (op === 'rename') throw new Error('快照写不进');
+    };
+    await expect(files.move(join(project, 's'), join(project, 't'))).rejects.toThrow('快照写不进');
+    expect(existsSync(join(project, 't'))).toBe(false);
+    expect(existsSync(join(project, 's'))).toBe(true);
+  });
+
+  it('移动目录时别人往占位目录里放了东西：改名失败，那份东西留着，源不动', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    mkdirSync(join(project, 's'));
+    writeFileSync(join(project, 's', 'x'), 'S');
+    duringSnapshot = op => {
+      if (op === 'rename') writeFileSync(join(project, 't', 'y'), 'other');
+    };
+    await expect(files.move(join(project, 's'), join(project, 't'))).rejects.toThrow();
+    expect(readFileSync(join(project, 't', 'y'), 'utf8')).toBe('other');
+    expect(readFileSync(join(project, 's', 'x'), 'utf8')).toBe('S');
+  });
+
+  it.skipIf(!caseInsensitive)(
+    '大小写不敏感的卷上只改大小写的移动照常改名；移到自己、移到同一个文件的另一个名字（硬链接，同一目录或别的目录）报目标已存在',
+    async () => {
+      const files = storage.local!(credentialOf('isolated'));
+      writeFileSync(join(project, 'readme.md'), 'R');
+      await files.move(join(project, 'readme.md'), join(project, 'README.md'));
+      expect(readdirSync(project)).toEqual(['README.md']);
+      expect(readFileSync(join(project, 'README.md'), 'utf8')).toBe('R');
+      expect(mutations).toEqual([[join(project, 'readme.md'), 'rename', join(project, 'README.md')]]);
+      await expect(files.move(join(project, 'README.md'), join(project, 'README.md'))).rejects.toThrow(/已存在/);
+      linkSync(join(project, 'README.md'), join(project, 'B.md'));
+      await expect(files.move(join(project, 'README.md'), join(project, 'b.md'))).rejects.toThrow(/已存在/);
+      mkdirSync(join(project, 'sub'));
+      linkSync(join(project, 'README.md'), join(project, 'sub', 'README.md'));
+      await expect(files.move(join(project, 'README.md'), join(project, 'sub', 'readme.md'))).rejects.toThrow(/已存在/);
+      expect(readdirSync(project).sort()).toEqual(['B.md', 'README.md', 'sub']);
+      expect(readdirSync(join(project, 'sub'))).toEqual(['README.md']);
+    },
+  );
+
   it('写的目标是目录、移动的源不存在：拒，且不给检查点留记录（否则回滚会按新建删掉整个目录）', async () => {
     const files = storage.local!(credentialOf('isolated'));
     mkdirSync(join(project, 'd'));
@@ -390,6 +497,83 @@ describe('本机文件视图', () => {
     expect(existsSync(viaView)).toBe(false);
     expect(existsSync(viaUri)).toBe(false);
     expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('k');
+  });
+
+  it('存储地址的删除不跟随最后一段的链接：指到上级目录、指到数据目录上级的链接删掉的都是链接本身', async () => {
+    const sessions = join(paths.tmp, 'sessions');
+    mkdirSync(join(sessions, 'a'), { recursive: true });
+    writeFileSync(join(sessions, 'a', 'keep.txt'), 'k');
+    symlinkSync(sessions, join(sessions, 'b'));
+    // 数据目录的上级里有密钥文件：链接本身不是目录，不按子树拦
+    symlinkSync(base, join(paths.tmp, 'up'));
+    await storage.delete('tmp:/sessions/b');
+    await storage.delete('tmp:/up');
+    expect(existsSync(join(sessions, 'b')) || existsSync(join(paths.tmp, 'up'))).toBe(false);
+    expect(readFileSync(join(sessions, 'a', 'keep.txt'), 'utf8')).toBe('k');
+    expect(readFileSync(join(data, 'secrets.yaml'), 'utf8')).toBe('key: SECRET\n');
+    await expect(storage.delete('tmp:/sessions/..')).rejects.toThrow('不能删除根目录');
+  });
+
+  it('存储地址的改名与移动不跟随源的最后一段链接：动的是链接本身，它指到的不动', async () => {
+    mkdirSync(join(paths.tmp, 'real'));
+    writeFileSync(join(paths.tmp, 'real', 'x'), 'x');
+    symlinkSync(join(paths.tmp, 'real'), join(paths.tmp, 'l1'));
+    symlinkSync(join(paths.tmp, 'real'), join(paths.tmp, 'l2'));
+    await storage.move('tmp:/l1', 'tmp:/m/l1');
+    await storage.rename('tmp:/l2', 'n');
+    expect(lstatSync(join(paths.tmp, 'm', 'l1')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(paths.tmp, 'n')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(paths.tmp, 'real', 'x'), 'utf8')).toBe('x');
+  });
+
+  it('存储地址的删除与移动：源的上级经链接落到根外的拒，`..` 越到根外再经链接绕回根里的也拒', async () => {
+    writeFileSync(join(outside, 'o'), 'o');
+    writeFileSync(join(paths.tmp, 'f'), 'f');
+    symlinkSync(outside, join(paths.tmp, 'out'));
+    symlinkSync(paths.tmp, join(data, 'back'));
+    for (const from of ['out/o', '../back/f']) {
+      await expect(storage.delete(`tmp:/${from}`)).rejects.toThrow('路径不合法');
+      await expect(storage.move(`tmp:/${from}`, 'tmp:/g')).rejects.toThrow('路径不合法');
+    }
+    expect(readFileSync(join(outside, 'o'), 'utf8')).toBe('o');
+    expect(readFileSync(join(paths.tmp, 'f'), 'utf8')).toBe('f');
+  });
+
+  it('存储地址的删除与移动：源的上级经根里的链接仍落在根里的照常', async () => {
+    mkdirSync(join(paths.tmp, 'real'));
+    for (const name of ['a', 'b', 'c']) writeFileSync(join(paths.tmp, 'real', name), name);
+    symlinkSync(join(paths.tmp, 'real'), join(paths.tmp, 'alias'));
+    await storage.delete('tmp:/alias/a');
+    await storage.move('tmp:/alias/c', 'tmp:/c2');
+    expect(readdirSync(join(paths.tmp, 'real'))).toEqual(['b']);
+    expect(readFileSync(join(paths.tmp, 'c2'), 'utf8')).toBe('c');
+  });
+
+  it('存储地址的移动：源不存在时报不存在，不建目标的上级', async () => {
+    await expect(storage.move('tmp:/none', 'tmp:/nd/x')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(existsSync(join(paths.tmp, 'nd'))).toBe(false);
+  });
+
+  it('存储地址的改名：新名字已在时拒，那份不动', async () => {
+    writeFileSync(join(paths.tmp, 'a'), 'a');
+    writeFileSync(join(paths.tmp, 'b'), 'b');
+    await expect(storage.rename('tmp:/a', 'b')).rejects.toThrow('目标名称已存在');
+    expect(readFileSync(join(paths.tmp, 'b'), 'utf8')).toBe('b');
+  });
+
+  it('存储地址的写入与以写的方式交出本地路径：最后一段是链接的拒', async () => {
+    writeFileSync(join(outside, 'o'), 'o');
+    symlinkSync(join(outside, 'o'), join(paths.tmp, 'lnk'));
+    await expect(storage.writeFile('tmp:/lnk', 'x')).rejects.toThrow('不允许写入符号链接');
+    await expect(storage.resolveLocalPath!('tmp:/lnk', 'write')).rejects.toThrow('不允许写入符号链接');
+    expect(lstatSync(join(paths.tmp, 'lnk')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outside, 'o'), 'utf8')).toBe('o');
+  });
+
+  it('存储地址：根下以两个点开头的名字在根内，`..` 越到根外的照旧拒', async () => {
+    await storage.writeFile('tmp:/..notes.txt', 'n');
+    expect(readFileSync(join(paths.tmp, '..notes.txt'), 'utf8')).toBe('n');
+    await expect(storage.writeFile('tmp:/../x.txt', 'x')).rejects.toThrow('路径不合法');
   });
 
   it('stat 带权限位；新建文件可指定权限位，覆写已有文件照旧沿用它的', async () => {
@@ -518,6 +702,51 @@ describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级�
     swapWhenSnapshotting('delete');
     await expect(storage.local!(credentialOf('isolated')).delete(join(sub(), 'v'))).rejects.toThrow();
     expect(readFileSync(join(outside, 'v', 'keep'), 'utf8')).toBe('K');
+  });
+
+  it('存储地址的删除：删的途中树里的目录被别的进程原子换成指到外面的链接，外面的文件一个都不少', async () => {
+    for (let i = 0; i < 100; i++) writeFileSync(join(outside, `doc${i}`), 'K');
+    // 一个进程在要删的目录里把 4 个装着文件的目录与 4 个指到 outside 的链接来回互换（renameatx_np 的 RENAME_SWAP，两个名字
+    // 一直都在），备好了建 ready。删的途中碰不碰得上换的那一刻不定（跟随链接的删法一轮约三成碰上），跑 20 轮
+    const script = [
+      'my ($top, $out) = @ARGV; my $n = 4;',
+      'for my $i (0..$n-1) { mkdir "$top/d$i"; for my $j (0..20) { open my $f, ">", "$top/d$i/f$j"; close $f } symlink($out, "$top/l$i") }',
+      'open my $r, ">", "$top/ready"; close $r;',
+      'my $end = time + 20; while (time < $end) { for my $i (0..$n-1) { syscall(488, -2, "$top/d$i\\0", -2, "$top/l$i\\0", 2) } }',
+    ].join('\n');
+    for (let round = 0; round < 20; round++) {
+      const top = join(paths.tmp, `swap${round}`);
+      mkdirSync(top);
+      const swapper = spawn('/usr/bin/perl', ['-e', script, top, outside], { stdio: 'ignore' });
+      try {
+        await vi.waitFor(() => expect(existsSync(join(top, 'ready'))).toBe(true), { timeout: 5000, interval: 5 });
+        // 删得完删不完看换的时机，不论：只看外面的文件
+        await storage.delete(`tmp:/swap${round}`).catch(() => {});
+      } finally {
+        if (swapper.exitCode === null) {
+          swapper.kill();
+          await once(swapper, 'exit');
+        }
+      }
+    }
+    expect(readdirSync(outside)).toHaveLength(100);
+  });
+
+  it.each([
+    ['改名', () => storage.rename('tmp:/box/f', 'g')],
+    ['移动', () => storage.move('tmp:/box/f', 'tmp:/moved/f')],
+  ])('存储地址的%s：判过之后源的上级换成指到外面的链接，外面的文件不动', async (_op, act) => {
+    mkdirSync(join(paths.tmp, 'box'));
+    writeFileSync(join(paths.tmp, 'box', 'f'), 'in');
+    writeFileSync(join(outside, 'f'), 'K');
+    // 查宿主控制文件时取源的身份，取完把 box 换成指到外面的链接
+    fsCalls.after = (call, path) => {
+      if (call !== 'stat' || path !== join(paths.tmp, 'box', 'f')) return;
+      fsCalls.after = undefined;
+      swapForLink(join(paths.tmp, 'box'), outside);
+    };
+    await expect(act()).rejects.toMatchObject({ code: 'ELOOP' });
+    expect(readdirSync(outside)).toEqual(['f']);
   });
 
   it('只删空目录：不删链接指向的目录里的同名空目录', async () => {

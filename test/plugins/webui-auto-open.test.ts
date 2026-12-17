@@ -38,7 +38,7 @@ async function start(tokenMode: string, disk: Map<string, string>, autoOpen: boo
   const fakeStorage = {
     async readFile(uri: string) {
       const value = disk.get(uri);
-      if (value === undefined) throw new Error(`ENOENT: ${uri}`);
+      if (value === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
       return value;
     },
     async writeFile(uri: string, value: string) {
@@ -46,7 +46,7 @@ async function start(tokenMode: string, disk: Map<string, string>, autoOpen: boo
       if (uri === ACCESS) listened++; // listen 回调写 access.txt：据此知道这次监听已走完（打开浏览器在同一回调里）
     },
     async delete(uri: string) {
-      if (!disk.delete(uri)) throw new Error(`ENOENT: ${uri}`);
+      if (!disk.delete(uri)) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     },
     async resolveLocalPath() {
       return '/tmp/zz-webui-auto-open/access.txt';

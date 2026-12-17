@@ -17,7 +17,7 @@ export function memoryStorage(seed: Record<string, string> = {}) {
       async readFile(uri: string) {
         knownRoot(uri);
         const v = files.get(uri);
-        if (v === undefined) throw new Error(`ENOENT: ${uri}`);
+        if (v === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
         return v;
       },
       async writeFile(uri: string, data: string | Buffer) {

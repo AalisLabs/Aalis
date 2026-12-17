@@ -17,7 +17,7 @@ function recordingStorage(): { storage: StorageService; writes: string[] } {
       writes.push(typeof data === 'string' ? data : Buffer.from(data).toString());
     },
     async readFile() {
-      throw new Error('不存在');
+      throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
     },
   } as unknown as StorageService;
   return { storage, writes };

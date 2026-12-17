@@ -33,7 +33,7 @@ describe('RunStore.flushed', () => {
     let inFlight = 0;
     const storage = {
       readFile: async () => {
-        throw new Error('ENOENT');
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
       },
       writeFile: async () => {
         inFlight++;

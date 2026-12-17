@@ -12,7 +12,7 @@
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "会话检查点：保存与回滚对话状态",
+  "description": "会话检查点：每一轮改动本机文件之前备份原内容，能回滚这一轮的文件与对话",
   "displayName": "回滚检查点",
   "type": "module",
   "keywords": [

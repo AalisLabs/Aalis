@@ -75,11 +75,11 @@ export interface CheckpointService {
    * 同一会话里同时有几轮在跑时，按写入发生在哪一轮的异步上下文里归属，不在任何一轮里的改动不记。
    * 同一 path 在这一轮里已快照过就不再备份内容（保留最早的原始内容）；
    * 但 op='rename' 仍会补记一条不带备份的条目，否则「先改写再移走」的移动会整条丢失。
+   * path 被移走（op='rename'）或删掉（op='delete'）之后，之后在它与它下面的路径上的写入照一次新的改动记（写入不存在的路径就是新建）。
    * op='mkdir' 是视图要新建这个目录（此刻不存在）：自动建的上级目录要新建的每一级各调一次、从上往下，回滚时目录已空才删。
    * files 是这次改动所经的视图，原内容经它读：先 stat（不存在时抛 code 为 ENOENT 的错）看大小与权限位，超过大小上限的不读内容；
    * 这一轮结束时也经它按流读改过的路径，记下回滚前要比的样子。
-   * toPath 只对 op='rename' 有意义：改动后的目标路径，回滚时据它把文件原路移回
-   * （缺省则退化为「只把原内容写回源路径」，目标端会留一份重复）。
+   * op='rename' 时必给 toPath：改动后的目标路径，回滚时据它把文件原路移回；别的 op 不给。
    */
   beforeMutate(
     path: string,
@@ -111,7 +111,7 @@ export interface CheckpointService {
   turns(sessionId: string): Promise<CheckpointTurn[]>;
   /**
    * 这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径：回合按开始的时刻、回合里按改动的先后，每个
-   * 路径取最早的一次（改名按目标路径算，没有目标路径的按源路径）。回滚不删记录，回滚过的照列
+   * 路径取最早的一次（改名按目标路径算）。回滚不删记录，回滚过的照列
    */
   changes(sessionId: string): Promise<CheckpointChange[]>;
 }
@@ -160,7 +160,7 @@ export interface CheckpointChange {
   path: string;
   /** write 是覆盖已有的，write-new 是新建，delete 是删除，rename 是改名或移动 */
   action: 'write' | 'write-new' | 'delete' | 'rename';
-  /** rename 的目标路径；存储实现没给时没有 */
+  /** rename 的目标路径；别的动作没有 */
   toPath?: string;
   /** 改动前的内容：null 是改动前不存在，undefined 是没留备份（超过大小上限、读不出或是目录）；备份读不出时抛出 */
   original(): Promise<Buffer | null | undefined>;

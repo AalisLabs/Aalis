@@ -34,7 +34,7 @@ const files = new Map<string, string>();
 const fakeStorage = {
   readFile: async (uri: string) => {
     const v = files.get(uri);
-    if (v === undefined) throw new Error(`ENOENT: ${uri}`);
+    if (v === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     return v;
   },
   writeFile: async (uri: string, data: string | Buffer) => {

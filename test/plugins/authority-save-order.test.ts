@@ -47,7 +47,7 @@ async function boot() {
   host.provide.use(webuiServer, pages.service);
   host.provide.use(storage, {
     readFile: async () => {
-      throw new Error('不存在');
+      throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
     },
     writeFile: async () => undefined,
   } as never);

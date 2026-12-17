@@ -138,7 +138,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     const accessWrites: string[] = [];
     const fake = {
       async readFile(uri: string) {
-        if (uri !== 'data:/webui/token') throw new Error(`ENOENT: ${uri}`);
+        if (uri !== 'data:/webui/token') throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
         await readGate;
         return PERSISTED;
       },

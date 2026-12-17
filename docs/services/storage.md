@@ -65,7 +65,7 @@ export type StorageRoot = (typeof STORAGE_ROOTS)[number];
 
 **`StorageEntry`** 与 **`StorageStat`** 字段相近，都带 `uri`/`path`/`isDirectory`/`size`/`mtime`/`ext`；`StorageStat` 额外有 `birthtime`。
 
-**`StorageWatchEvent`**：`{ type: 'change'; uri: string; path: string }`——当前实现把创建/修改/删除统一上报为 `change`。
+**`StorageWatchEvent`**：`{ uri: string; path: string }`——创建、修改与删除都报这一种。
 
 **`StorageWriteOptions`**：`{ secret?: boolean }`——`secret` 表示内容是凭据（访问 token 一类），只给运行 Aalis 的系统用户读写。
 
@@ -101,7 +101,7 @@ export interface BoundStorage extends StorageMethods {
 | `storageRootOf(value)` | 是存储地址、且根名在 `STORAGE_ROOTS` 里时回根名，否则回 `undefined`，不抛错。 |
 | `toStorageUri(input, fallbackRoot='data')` / `parseStorageUri` | 契约级路径文法。`toStorageUri` 遇本机路径（宿主机绝对路径与 `~/…`）抛配置错误，写明要填 storage URI 并举例。 |
 | `isHostAbsolutePath(input)` | 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）判据。 |
-| `isStorageNotFound(err)` | 「目标不存在」判据：有 `code` 时只认 `'ENOENT'`，没有 `code` 才退回文案正则。整份读入再整份回写的消费者据它区分「全新」与「读不出」：后者应拒写，免得一次回写冲掉读不懂的原文件。 |
+| `isStorageNotFound(err)` | 「目标不存在」判据：只认 `code` 为 `'ENOENT'`，文案不看。整份读入再整份回写的消费者据它区分「全新」与「读不出」：后者应拒写，免得一次回写冲掉读不懂的原文件。 |
 
 ---
 
@@ -255,7 +255,7 @@ root 名不认识时抛「未知存储根」并附存储根列表；在只读的
 ## 7. 边界与注意事项
 
 1. **rename 仅同目录改名**。同根跨目录移动改用 `move`。
-2. **watch 去抖 + 平台降级**：事件统一为 `change`。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
+2. **watch 去抖**：创建、修改与删除报同一种事件。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
 3. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出这个视图（写入不在回合里时它直接返回，不读原文件；原内容经视图的 `stat` 与 `createReadStream` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
 
 ---

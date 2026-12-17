@@ -1,13 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import {
-  type BigIntStats,
-  constants,
-  createReadStream,
-  type FSWatcher,
-  watch as fsWatch,
-  type Stats,
-  statSync,
-} from 'node:fs';
+import { type BigIntStats, constants, createReadStream, watch as fsWatch, type Stats, statSync } from 'node:fs';
 import {
   chmod,
   type FileHandle,
@@ -109,7 +101,7 @@ interface Root {
 
 function isInside(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel === '' || (!!rel && !rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function normalizeRelPath(relPath: string): string {
@@ -136,18 +128,22 @@ function parseUri(uri: string): { root: string; relPath: string } {
  *   macOS 与 Windows 的卷默认不分），落在控制文件路径之下的也拒（不许把它建成目录）；
  *   ino 按 bigint 取：Windows 的 64 位文件 ID 转成 number 会丢低位，不同文件可能撞号；
  * - 整个子树：删除、移动、改名一个目录，或以写、删的方式把目录的本地路径交给别的工具时，按目录身份 (dev, ino)
- *   看它是不是控制文件的祖先目录。按身份而不按路径比：macOS 的 firmlink 与 bind mount 给同一个目录不同的路径。
+ *   看它是不是控制文件的祖先目录。按身份而不按路径比：macOS 的 firmlink 与 bind mount 给同一个目录不同的路径。指到目录的
+ *   链接不查子树：删、移的是链接本身。
  * 控制文件每次现查：主配置保存时整份换掉，inode 会变。
  */
 class HostFileGuard {
   constructor(private readonly files: { secrets: string; config: string }) {}
 
   /**
-   * `read`：读内容（只挡密钥文件）；`write`：写、删、移动（两个都挡）；`subtree`：目标是目录时连子树一起查。
+   * `read`：读内容（只挡密钥文件）；`write`：写、删、移动（两个都挡）；`subtree`：目标本身是目录（不是指到目录的链接）时连子树
+   * 一起查。
    */
   async check(abs: string, mode: 'read' | 'write', subtree = false): Promise<void> {
     const guarded = mode === 'read' ? [this.files.secrets] : [this.files.secrets, this.files.config];
     const target = await identify(abs);
+    // 子树只对目录本身查：最后一段是链接时删、移的是链接，它指到的子树不动
+    const directory = subtree && (await lstatOf(abs))?.isDirectory() ? target.stat : undefined;
     for (const file of guarded) {
       const control = await identify(file);
       const sameFile =
@@ -157,8 +153,7 @@ class HostFileGuard {
         target.stat.ino === control.stat.ino;
       // 含路径相同（isInside 对同一路径判内）
       const underControl = isInside(foldCase(control.real), foldCase(target.real));
-      const containsControl =
-        subtree && target.stat?.isDirectory() === true && (await ancestorIds(control.real)).has(idOf(target.stat));
+      const containsControl = directory !== undefined && (await ancestorIds(control.real)).has(idOf(directory));
       if (sameFile || underControl) {
         // 读时只查密钥文件：主配置只在写时拦
         if (file !== this.files.secrets) throw new TextError(t('writeConfig'));
@@ -364,25 +359,20 @@ class ScopedStorageService implements StorageService {
     const relPath = this.parseSelfUri(uri);
     this.requireWritable();
     if (!relPath) throw new TextError(t('renameRoot'));
-    const abs = await this.resolveExisting(relPath);
+    const abs = await this.resolveEntry(relPath);
     const newRel = normalizeRelPath(`${dirname(relPath) === '.' ? '' : dirname(relPath)}/${newName}`);
     const target = await this.resolveForWrite(newRel);
     await this.guard.check(abs, 'write', true);
     await this.guard.check(target, 'write');
-    try {
-      await lstat(target);
-      throw new TextError(t('nameExists'));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
-    await rename(abs, target);
+    if (await lstatOf(target)) throw new TextError(t('nameExists'));
+    await rename(noFollow(abs), target);
     this.logger.info(`storage.rename ${toUri(this.root.name, relPath)} -> ${toUri(this.root.name, newRel)}`);
     return toUri(this.root.name, newRel);
   }
 
   /**
    * 移动/重命名到完整目标路径（可跨目录，须同根）。自动建目标父目录，目标已存在拒绝。
-   * parseSelfUri 对两端都校验根归属——跨根天然被拒；resolveExisting/resolveForWrite
+   * parseSelfUri 对两端都校验根归属——跨根天然被拒；resolveEntry/resolveForWrite
    * 各自 isInside 约束在根内——宿主绝对路径与 `..` 逃逸都被挡（与其它写操作同防护）。
    */
   async move(fromUri: string, targetUri: string): Promise<string> {
@@ -391,18 +381,13 @@ class ScopedStorageService implements StorageService {
     this.requireWritable();
     if (!fromRel) throw new TextError(t('moveRoot'));
     if (!toRel) throw new TextError(t('targetRoot'));
-    const absFrom = await this.resolveExisting(fromRel);
+    const absFrom = await this.resolveEntry(fromRel);
     const absTo = await this.resolveForWrite(toRel);
     await this.guard.check(absFrom, 'write', true);
     await this.guard.check(absTo, 'write');
-    try {
-      await lstat(absTo);
-      throw new TextError(t('targetExists'));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
+    if (await lstatOf(absTo)) throw new TextError(t('targetExists'));
     await mkdir(dirname(absTo), { recursive: true }); // 自动建目标父目录（同 writeFile 语义）
-    await rename(absFrom, absTo); // fs.rename：原子、跨目录、零拷贝
+    await rename(noFollow(absFrom), absTo); // fs.rename：原子、跨目录、零拷贝
     this.logger.info(`storage.move ${toUri(this.root.name, fromRel)} -> ${toUri(this.root.name, toRel)}`);
     return toUri(this.root.name, toRel);
   }
@@ -425,13 +410,11 @@ class ScopedStorageService implements StorageService {
   async delete(uri: string): Promise<void> {
     const relPath = this.parseSelfUri(uri);
     this.requireWritable();
-    if (!relPath) throw new TextError(t('deleteRoot'));
-    const abs = await this.resolveExisting(relPath);
-    // `sub/..` 这类解析回根本身的路径同样是删根——上面的字面空路径守卫挡不住
-    // （isInside 对 rel==='' 判内、normalizeRelPath 不中和 `..`）。
-    if (abs === this.root.realPath) throw new TextError(t('deleteRoot'));
+    // 字面空路径与 `sub/..` 这类解析回根本身的路径都是删根（normalizeRelPath 不中和 `..`）
+    if (resolve(this.root.realPath, relPath) === this.root.realPath) throw new TextError(t('deleteRoot'));
+    const abs = await this.resolveEntry(relPath);
     await this.guard.check(abs, 'write', true);
-    await removeTree(abs);
+    await removeTree(noFollow(abs));
     this.logger.info(`storage.delete ${toUri(this.root.name, relPath)}`);
   }
 
@@ -449,7 +432,7 @@ class ScopedStorageService implements StorageService {
   /**
    * 监听某个 URI 下的变化。基于 fs.watch + 50ms 去抖。
    *
-   * - 目录 URI：尝试 recursive 监听整个子树；若平台不支持 recursive，降级为只监听该目录顶层（warn）。
+   * - 目录 URI：递归监听整个子树。
    * - 文件 URI：监听其父目录并按文件名过滤（只报该文件的事件；不直接 watch 文件本身，见实现处说明）。
    * - 事件路径会归一化为相对该 URI 的 storage URI 路径并去抖（同一相对路径 50ms 内只触发一次）。
    */
@@ -466,16 +449,13 @@ class ScopedStorageService implements StorageService {
 
     const emit = (eventRelToRoot: string): void => {
       if (closed) return;
-      const norm = eventRelToRoot.replace(/\\/g, '/');
-      const existing = pending.get(norm);
+      const existing = pending.get(eventRelToRoot);
       if (existing) clearTimeout(existing);
       const timer = setTimeout(() => {
-        pending.delete(norm);
-        if (closed) return;
+        pending.delete(eventRelToRoot);
         const event: StorageWatchEvent = {
-          type: 'change',
-          uri: toUri(this.root.name, norm),
-          path: norm,
+          uri: toUri(this.root.name, eventRelToRoot),
+          path: eventRelToRoot,
         };
         try {
           listener(event);
@@ -483,15 +463,13 @@ class ScopedStorageService implements StorageService {
           this.logger.warn(`storage.watch listener 抛错 ${event.uri}: ${err}`);
         }
       }, debounceMs);
-      pending.set(norm, timer);
+      pending.set(eventRelToRoot, timer);
     };
 
-    let watcher: FSWatcher;
     // 文件 URI：监听父目录并按文件名过滤，不直接 watch 文件本身——后者回调给的 filename 是文件自己的
     // 名字（拼到 baseRelToRoot 后路径翻倍），且绑定 inode，原子写（临时文件 rename 覆盖）之后再无事件
     const fileName = statSync(absBase).isFile() ? basename(absBase) : null;
-    const handle = (filename: string | Buffer | null): void => {
-      const name = !filename ? null : typeof filename === 'string' ? filename : filename.toString('utf8');
+    const handle = (name: string | null): void => {
       if (fileName !== null) {
         if (name === null || name === fileName) emit(baseRelToRoot);
         return;
@@ -505,23 +483,13 @@ class ScopedStorageService implements StorageService {
       emit(rel);
     };
 
-    try {
-      watcher =
-        fileName !== null
-          ? fsWatch(dirname(absBase), (_event, filename) => handle(filename))
-          : fsWatch(absBase, { recursive: true }, (_event, filename) => handle(filename));
-      this.logger.debug(
-        `storage.watch ${toUri(this.root.name, baseRelToRoot)} ${fileName !== null ? '(file)' : '(recursive)'}`,
-      );
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM') {
-        this.logger.warn(`storage.watch 当前平台不支持 recursive，仅监听顶层: ${toUri(this.root.name, baseRelToRoot)}`);
-        watcher = fsWatch(absBase, (_event, filename) => handle(filename));
-      } else {
-        throw err;
-      }
-    }
+    const watcher =
+      fileName !== null
+        ? fsWatch(dirname(absBase), (_event, filename) => handle(filename))
+        : fsWatch(absBase, { recursive: true }, (_event, filename) => handle(filename));
+    this.logger.debug(
+      `storage.watch ${toUri(this.root.name, baseRelToRoot)} ${fileName !== null ? '(file)' : '(recursive)'}`,
+    );
 
     watcher.on('error', e => this.logger.warn(`storage.watch 错误 ${toUri(this.root.name, baseRelToRoot)}: ${e}`));
 
@@ -533,11 +501,7 @@ class ScopedStorageService implements StorageService {
       offDispose?.();
       for (const timer of pending.values()) clearTimeout(timer);
       pending.clear();
-      try {
-        watcher.close();
-      } catch {
-        // ignore
-      }
+      watcher.close();
       this.logger.debug(`storage.watch 已停止 ${toUri(this.root.name, baseRelToRoot)}`);
     };
     offDispose = this.onDispose(unwatch, `storage.watch ${toUri(this.root.name, baseRelToRoot)}`);
@@ -566,18 +530,26 @@ class ScopedStorageService implements StorageService {
     return resolved;
   }
 
+  /**
+   * 删除、改名与移动的源：上级取真实路径、核在根内，接上最后一段，最后一段不跟随（是链接时动的是链接本身）；不存在时抛 ENOENT
+   */
+  private async resolveEntry(relPath: string): Promise<string> {
+    const lexical = resolve(this.root.realPath, relPath);
+    if (!isInside(this.root.realPath, lexical)) throw new TextError(t('badPath'));
+    const parent = await realpath(dirname(lexical));
+    if (!isInside(this.root.realPath, parent)) throw new TextError(t('badPath'));
+    const abs = join(parent, basename(lexical));
+    await lstat(abs);
+    return abs;
+  }
+
   private async resolveForWrite(relPath: string): Promise<string> {
     const lexical = resolve(this.root.realPath, relPath);
     if (!isInside(this.root.realPath, lexical)) throw new TextError(t('badPath'));
     const existingParent = await this.findExistingParent(dirname(lexical));
     const parent = await realpath(existingParent);
     if (!isInside(this.root.realPath, parent)) throw new TextError(t('badPath'));
-    try {
-      const target = await lstat(lexical);
-      if (target.isSymbolicLink()) throw new TextError(t('symlink'));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
+    if ((await lstatOf(lexical))?.isSymbolicLink()) throw new TextError(t('symlink'));
     return lexical;
   }
 
@@ -615,7 +587,7 @@ class ScopedStorageService implements StorageService {
 
 /**
  * 删时要进的目录最长这么多字节：再接一段名字（最长 255 字节）也在 macOS 的路径长度上限（1024 字节，含结尾的空字节）以内。
- * 本机文件视图交来的路径已带 /.nofollow 前缀，算在里面
+ * 交来的路径已带 /.nofollow 前缀，算在里面
  */
 const DEEP_DIR_BYTES = 1023 - 1 - 255;
 
@@ -645,8 +617,8 @@ async function removeTree(top: string): Promise<void> {
 
 /** 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处 */
 async function atomicWrite(abs: string, data: string | Buffer, mode: number | undefined): Promise<void> {
-  // 随机段避免同进程同毫秒并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）
-  const tmp = `${abs}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`;
+  // 随机名避免并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）；不带原名，原名放得下临时名就放得下
+  const tmp = join(dirname(abs), `.${randomBytes(8).toString('hex')}.tmp`);
   try {
     await writeFile(tmp, data, { mode });
     if (mode !== undefined) await chmod(tmp, mode).catch(() => {});
@@ -783,15 +755,45 @@ class LocalView implements LocalFiles {
   async move(from: string, to: string): Promise<{ from: string; to: string }> {
     const source = await landing(from);
     const target = await landing(to);
-    await lstat(source);
+    const moving = await lstat(source);
     await this.permit(source, true);
     await this.permit(target, true);
     await this.guard.check(source, 'write', true);
     await this.guard.check(target, 'write');
-    if (await lstatOf(target)) throw new TextError(t('targetExists'));
+    const existing = await lstatOf(target);
+    // 大小写不敏感的卷上只改大小写：目标就是源本身（身份相同、同一个上级、名字折叠后相同），照常改名，不占位。目标的写法是目录里
+    // 另有的一项时不算（大小写敏感的卷上名字只差大小写的两个硬链接）；同一个文件的别的名字（硬链接）也不算：改名对同一个文件的
+    // 两个名字什么都不做却报成功
+    const recase =
+      existing !== undefined &&
+      existing.dev === moving.dev &&
+      existing.ino === moving.ino &&
+      dirname(source) === dirname(target) &&
+      foldCase(basename(source)) === foldCase(basename(target)) &&
+      !(await readdir(noFollow(dirname(target)))).includes(basename(target));
     await this.makeDir(dirname(target));
-    await this.snapshot(source, 'rename', target);
-    await rename(noFollow(source), noFollow(target));
+    // 先以独占方式占住目标（源是目录建空目录，否则建空文件）再交快照：快照读源文件期间别人在目标位置建出的东西不会被改名盖掉。
+    // 目标已在（早就在的与查过之后才出现的）就占不住，报目标已存在，这时还没有记下这次移动
+    if (!recase) {
+      try {
+        if (moving.isDirectory()) await mkdir(noFollow(target));
+        else await (await open(noFollow(target), 'wx')).close();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new TextError(t('targetExists'));
+        throw err;
+      }
+    }
+    try {
+      await this.snapshot(source, 'rename', target);
+      // Windows 上改名换不掉已有的目录：先删目录占位，从这里到改名之间别人在目标位置建出的东西让改名失败
+      if (!recase && moving.isDirectory() && process.platform === 'win32') await rmdir(noFollow(target));
+      // 空目录与文件的占位由改名原子地换掉
+      await rename(noFollow(source), noFollow(target));
+    } catch (err) {
+      // 删掉自己的占位；删不掉的（目录里被放进了东西）留着，报原来的错
+      if (!recase) await (moving.isDirectory() ? rmdir : unlink)(noFollow(target)).catch(() => {});
+      throw err;
+    }
     this.logger.info(`storage.local.move ${source} -> ${target}`);
     return { from: source, to: target };
   }

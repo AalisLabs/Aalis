@@ -36,7 +36,7 @@ interface StorageEntry { name; path; uri; isDirectory; size; mtime; ext; }
 interface StorageStat  { ...StorageEntry; birthtime; }
 interface StorageListResult { path: string; entries: StorageEntry[]; }
 interface StorageReadStreamResult { stream: Readable; stat: StorageStat; }
-interface StorageWatchEvent { type: 'change'; uri: string; path: string; }
+interface StorageWatchEvent { uri: string; path: string; } // 创建、修改与删除都报这一种
 type StorageWatchListener = (event: StorageWatchEvent) => void;
 type StorageUnwatch = () => void;
 ```
@@ -88,7 +88,7 @@ interface LocalFiles {
 - 每次操作按凭据此刻的判定（`credential.allows`）再核一次，不行的抛错。工具在调用之前已经经 `require` 交过判定，这里兜住判定之后路径换成链接、指到别处的情形；再判之后的读写不跟随路径上的符号链接（macOS 上），判过之后有一级被换成链接时抛错，不碰链接指到的地方。移动的两端与删除按整个换掉判（`whole`）。凭据认这次调用批过的一次性目标。
 - 列目录不列读不得的项（读写都要批的、经链接指到范围外的）；各项的 `path` 是目录的真实路径接上名字，先目录后文件，各按名字排。
 - `readFile` 与 `createReadStream` 只读普通文件：目录、命名管道、设备等抛错，不打开（命名管道打开时要等写入方，设备读不到头）。
-- 写入、建目录与删除交回那个真实路径，移动交回两端的真实路径；写入自动建上级目录、原子写，覆写沿用原文件的权限位，新建时用 `options.mode`（低 9 位，不给时按默认）；`exclusive` 为真时目标已存在就抛错、不覆盖；移动的目标已存在时抛错。
+- 写入、建目录与删除交回那个真实路径，移动交回两端的真实路径；写入自动建上级目录、原子写，覆写沿用原文件的权限位，新建时用 `options.mode`（低 9 位，不给时按默认）；`exclusive` 为真时目标已存在就抛错、不覆盖；移动的目标已存在时抛错，大小写不敏感的卷上只改大小写的移动（目标就是源本身）照常改名。
 - `delete` 把目录连同其下一起删；`rmdir` 只删空目录，不存在、不是目录、不空时分别抛 `code` 为 `ENOENT`、`ENOTDIR`、`ENOTEMPTY` 的错，什么都不动。
 - 写入、移动、删除与新建目录之前交检查点快照（[api-checkpoint](./api-checkpoint.md)，在场时），路径是真实路径：写入、移动顺带建的上级目录与 `mkdir` 要新建的每一级各交一次（op 为 `mkdir`，从上往下），原内容由检查点经这个视图读。存储地址的各方法不交检查点。
 - 密钥文件与主配置照旧按身份拦。
@@ -144,7 +144,7 @@ interface LocalCall {
 
 function localCall(
   deps: { reach: Pick<ReachService, 'forCall'>; storage: Pick<BoundStorage, 'local'> },
-  call: Parameters<ReachService['forCall']>[0] & { approveFor?: ... }, // 工具的调用上下文
+  call: Parameters<ReachService['forCall']>[0] & { approveFor: ... }, // 工具的调用上下文
 ): Promise<LocalCall>;
 ```
 
@@ -176,7 +176,7 @@ function localCall(
 - `isStorageUri` / `isWebUrl` / `toStorageUri` / `parseStorageUri` — 契约级路径文法
 - `storageRootOf(value)` — 是存储地址、且根名在 `STORAGE_ROOTS` 里时回根名，否则回 `undefined`，不抛错
 - `isHostAbsolutePath(input)` — 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）判据：不是存储地址，`toStorageUri` 抛配置错误
-- `isStorageNotFound(err)` — 「目标不存在」判据：有 `code` 时只认 `ENOENT`，没有 `code` 才看错误文案
+- `isStorageNotFound(err)` — 「目标不存在」判据：只认 `code` 为 `ENOENT`，文案不看
 - `canIssueFileHandle(uri)` — 能不能给这个存储地址签发界面下载用的句柄：根是存储根，且不是 `data`（插件状态，里面有 WebUI 的 token 与审计）、`pluginData` 或 `logs`（里面写着聊天内容与调用记录）。按根名判、不按路径。会话条目的文件句柄（plugin-session-server）与页面单元格的文件句柄（plugin-webui-server）共用这一条
 
 ## 相关

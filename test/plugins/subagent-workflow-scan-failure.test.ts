@@ -13,18 +13,18 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const RUNS_FILE = 'pluginData:/subagent/workflow-runs.json';
 
-function fakeStorage(listError: string) {
+function fakeStorage(listCode: string) {
   const files = new Map<string, string>();
   files.set(RUNS_FILE, JSON.stringify({ runs: [], onceFired: { 'zz-old': 1 } }));
   return {
     files,
     service: {
       async list(uri: string): Promise<never> {
-        throw new Error(`${listError} ${uri}`);
+        throw Object.assign(new Error(`${listCode}: scandir ${uri}`), { code: listCode });
       },
       async readFile(uri: string) {
         const v = files.get(uri);
-        if (v === undefined) throw new Error(`ENOENT: ${uri}`);
+        if (v === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
         return v;
       },
       async writeFile(uri: string, data: string | Buffer) {
@@ -35,8 +35,8 @@ function fakeStorage(listError: string) {
 }
 
 /** 启动一次子代理插件再停掉（dispose 等落盘），返回运行历史文件里的 once 记录 */
-async function bootOnce(listError: string): Promise<Record<string, number>> {
-  const store = fakeStorage(listError);
+async function bootOnce(listCode: string): Promise<Record<string, number>> {
+  const store = fakeStorage(listCode);
   const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   // 宿主侧提供桩 storage：只实现本用例走到的那几个方法
@@ -54,10 +54,10 @@ async function bootOnce(listError: string): Promise<Record<string, number>> {
 
 describe('workflow once 记录与定义扫描', () => {
   it('列目录失败（EACCES）那次启动不清掉记录', async () => {
-    expect(await bootOnce('EACCES: permission denied, scandir')).toEqual({ 'zz-old': 1 });
+    expect(await bootOnce('EACCES')).toEqual({ 'zz-old': 1 });
   });
 
   it('目录不存在（ENOENT）= 零定义，记录照常清', async () => {
-    expect(await bootOnce('ENOENT: no such file or directory, scandir')).toEqual({});
+    expect(await bootOnce('ENOENT')).toEqual({});
   });
 });

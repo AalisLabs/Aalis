@@ -90,19 +90,14 @@ export async function readWithin(root: string, rel: string, maxBytes?: number): 
 }
 
 /**
- * 递归监听目录，变动静下 quietMs 毫秒才调一次 onChange；监听出错时关掉并交给 onError，之后不再调。挂不上（目录不存在、
+ * 递归监听目录，变动静下 300 毫秒才调一次 onChange；监听出错时关掉并交给 onError，之后不再调。挂不上（目录不存在、
  * 系统不支持递归监听、句柄用完）时抛错。交回关掉监听
  */
-export function watchDir(
-  dir: string,
-  onChange: () => void,
-  onError: (err: unknown) => void,
-  quietMs = 300,
-): () => void {
+export function watchDir(dir: string, onChange: () => void, onError: (err: unknown) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const watcher = watch(dir, { recursive: true }, () => {
     clearTimeout(timer);
-    timer = setTimeout(onChange, quietMs);
+    timer = setTimeout(onChange, 300);
   });
   const close = () => {
     clearTimeout(timer);

@@ -25,6 +25,7 @@ export default defineLocale<Source>()({
   clearedSession: 'Cleared the checkpoints of this session ({count, plural, one {# turn} other {# turns}})',
   noneInSession: 'This session has no checkpoints',
   clearFailed: 'Clearing checkpoints failed: {error}',
+  clearAllFailed: 'Checkpoints of {count, plural, one {# session} other {# sessions}} were not deleted',
   notSnapshotUnreadable: 'Not snapshotted (the original file could not be read; cannot be rewound)',
   notSnapshotDirectory: 'Not snapshotted (a directory, or reading failed)',
   tooLarge: 'File too large ({size} > {max})',

@@ -25,7 +25,7 @@ function makeFakeStorage(): StorageService {
   return {
     async writeFile() {},
     async readFile(uri: string) {
-      throw new Error(`ENOENT: ${uri}`);
+      throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     },
     async resolveLocalPath() {
       return '/tmp/aalis-test-root/webui/access.txt';
@@ -37,7 +37,7 @@ function makeFakeStorage(): StorageService {
       throw new Error('未实现');
     },
     async delete(uri: string) {
-      throw new Error(`ENOENT: ${uri}`);
+      throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     },
     async mkdir() {},
   } as unknown as StorageService;

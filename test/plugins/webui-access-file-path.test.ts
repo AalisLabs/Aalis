@@ -43,7 +43,7 @@ function makeFakeStorage(
       }
     },
     async readFile(uri: string) {
-      if (!written.has(uri)) throw new Error(`ENOENT: ${uri}`);
+      if (!written.has(uri)) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
       return '';
     },
     async resolveLocalPath(uri: string, access: 'read' | 'write' | 'delete' = 'read') {
@@ -51,7 +51,7 @@ function makeFakeStorage(
       // ENOENT，这正是竞态前提）；'write' 走 resolveForWrite，不要求文件已存在、不会抛。
       // 假实现若不分流，把调用改成 'write' 这类变异就察觉不到。
       if (access !== 'write' && !written.has(uri)) {
-        throw new Error(`ENOENT: no such file, realpath '${uri}'`);
+        throw Object.assign(new Error(`ENOENT: no such file, realpath '${uri}'`), { code: 'ENOENT' });
       }
       return ABS;
     },
@@ -62,7 +62,7 @@ function makeFakeStorage(
       throw new Error('未实现');
     },
     async delete(uri: string) {
-      if (!written.delete(uri)) throw new Error(`ENOENT: ${uri}`);
+      if (!written.delete(uri)) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     },
     async mkdir() {
       /* noop */

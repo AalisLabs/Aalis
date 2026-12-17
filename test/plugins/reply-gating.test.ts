@@ -113,7 +113,7 @@ function memoryStorage(files: Map<string, string>): never {
   return {
     async readFile(uri: string) {
       const data = files.get(uri);
-      if (data === undefined) throw new Error(`不存在: ${uri}`);
+      if (data === undefined) throw Object.assign(new Error(`不存在: ${uri}`), { code: 'ENOENT' });
       return data;
     },
     async writeFile(uri: string, data: string) {

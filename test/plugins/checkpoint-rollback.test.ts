@@ -211,6 +211,7 @@ describe('checkpoint：清单里没有备份的原因', () => {
       startedAt: 1,
       endedAt: 2,
       files: [{ path: '/w/big.bin', action: 'write', skipped: reason }],
+      after: {},
     };
     const { svc, disk } = makeService();
     disk.set(`${ROOT}/sess-a/turn-a/manifest.json`, JSON.stringify(manifest));
@@ -228,6 +229,7 @@ describe('checkpoint：这一轮建的目录', () => {
       startedAt: 1,
       endedAt: 2,
       files: ['/w/gone', '/w/file', '/w/full', '/w/locked'].map(path => ({ path, action: 'mkdir' as const })),
+      after: {},
     };
     const { svc, disk, files } = makeService();
     disk.set(`${ROOT}/sess-a/turn-a/manifest.json`, JSON.stringify(manifest));

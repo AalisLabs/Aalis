@@ -52,12 +52,8 @@ export interface StorageReadStreamResult {
   stat: StorageStat;
 }
 
-/**
- * 文件变化事件。当前实现统一上报 `change`（含创建/修改/删除）；
- * `type` 字段保留扩展空间以便后续细分。
- */
+/** 文件变化事件：创建、修改与删除都报这一种 */
 export interface StorageWatchEvent {
-  type: 'change';
   /** 完整 storage URI，如 `self:/demo/notes/a.md` */
   uri: string;
   /** 根内相对路径 */
@@ -121,7 +117,9 @@ export interface LocalFiles {
     data: string | Buffer,
     options?: { readonly exclusive?: true; readonly mode?: number },
   ): Promise<string>;
-  /** 目标已存在时抛错，自动建目标的上级目录；交回两端的真实路径 */
+  /**
+   * 目标已存在时抛错（大小写不敏感的卷上只改大小写的移动，目标就是源本身，照常改名），自动建目标的上级目录；交回两端的真实路径
+   */
   move(from: string, to: string): Promise<{ from: string; to: string }>;
   /** 递归建，已存在时不做什么；交回真实路径 */
   mkdir(path: string): Promise<string>;
@@ -232,15 +230,11 @@ export function isWebUrl(s: string): boolean {
 /**
  * 判定 storage 操作抛出的错误是否表示「目标不存在」—— 契约级判据，全体消费者复用，勿各自重抄。
  *
- * 先看 `code`：有 code 时只认 `'ENOENT'`，文案里带 not found 的其它错误（EACCES 等）不算；
- * 没有 code 时才退回文案正则，兼顾不透传 errno 的提供者。提供者的「未知存储根」不含这些字样，
- * 判为读失败而非不存在。
+ * 只认 `code` 为 `'ENOENT'`（提供者不存在时都带它，见 {@link StorageService.readFile}）：文案里带 not found 的其它错误
+ * （EACCES 等）、没有 code 的错误都不算，判为读失败而非不存在。
  */
 export function isStorageNotFound(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null | undefined)?.code;
-  if (code !== undefined) return code === 'ENOENT';
-  const message = (err as { message?: unknown } | null | undefined)?.message;
-  return /ENOENT|not found|不存在/i.test(typeof message === 'string' ? message : String(err));
+  return (err as { code?: unknown } | null | undefined)?.code === 'ENOENT';
 }
 
 /**
@@ -318,10 +312,7 @@ export function parseStorageUri(uri: string): ParsedStorageUri {
   if (idx <= 0) {
     throw new Error(`存储 URI 不合法: "${uri}"（应为 <根名>:/<相对路径>，例如 workspace:/notes/a.md）`);
   }
-  const root = uri.slice(0, idx);
-  const rest = uri.slice(idx + 2).replace(/^\/+/, '');
-  const segments = rest ? rest.split('/').filter(Boolean) : [];
-  return { root, segments: normalizeSegments(segments) };
+  return { root: uri.slice(0, idx), segments: normalizeSegments(uri.slice(idx + 2).split('/')) };
 }
 
 // ----- 服务描述符 -----

@@ -20,8 +20,10 @@ const { gates, removing } = vi.hoisted(() => ({
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const rm: typeof actual.rm = (path, options) => {
-    removing.push(String(path));
-    const gate = gates.get(String(path));
+    // 存储删除给 rm 的路径在 macOS 上带 /.nofollow 前缀，按去掉前缀的比
+    const target = String(path).replace(/^\/\.nofollow/, '');
+    removing.push(target);
+    const gate = gates.get(target);
     return gate ? gate.promise.then(() => actual.rm(path, options)) : actual.rm(path, options);
   };
   return { ...actual, default: { ...actual, rm }, rm };

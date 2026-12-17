@@ -25,7 +25,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 function memoryFiles(files: Record<string, string>): Partial<LocalFiles> {
   const content = (path: string) => {
     const data = files[path];
-    if (data === undefined) throw new Error(`不存在: ${path}`);
+    if (data === undefined) throw Object.assign(new Error(`不存在: ${path}`), { code: 'ENOENT' });
     return data;
   };
   return {

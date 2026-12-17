@@ -150,7 +150,7 @@ async function boot(opts: BootOptions = {}) {
     readFile:
       opts.readFile ??
       (async () => {
-        if (opts.usersJson === undefined) throw new Error('不存在');
+        if (opts.usersJson === undefined) throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
         return opts.usersJson;
       }),
     writeFile: opts.writeFile ?? (async () => undefined),
