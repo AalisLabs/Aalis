@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CommandService } from '@aalis/api-commands';
-import { describeUnmet, failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
+import { describeUnmet, failureText, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import type { HostRestart } from '@aalis/api-host-restart';
 import type { ToolService } from '@aalis/api-tools';
 import type { ErrorResponse } from '@aalis/api-webui';
@@ -9,6 +9,7 @@ import {
   type HostConfig,
   isConfigSaveRefused,
   type Logger,
+  liveSeats,
   type PluginManagerService,
   type PluginSourceService,
   type PluginState,

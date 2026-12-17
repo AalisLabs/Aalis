@@ -139,3 +139,5 @@ interface Services {
 宿主要用内置五项的接口经 `app.bind`，如 `app.bind({ lifecycle }).lifecycle.use`；动态查询与登记元数据经 `app.bind({ services }).services.use`。
 
 哪个插件此刻在提供什么，看实际的登记：`services.inspect` 的每一条带登记方的位次 `seat`（宿主的根是空串，插件是它的实例 id），本次激活以任何逻辑身份登记的条目都算它的。条目 id 的格式由服务契约约定，core 不检查。
+
+插件被定下要关（停用、初始化失败、失去必需的服务等）到它开始关之间，它登记的条目还在服务登记里，这些条目不算有提供者。`liveSeats(status)` 按插件状态快照（`plugins.getStatus()`）给出条目算数的登记方：宿主的根，与在运行（`active`）、在激活（`activating`）的插件实例。要判一个服务此刻有没有人提供，只数 `seat` 在这个集合里的条目。

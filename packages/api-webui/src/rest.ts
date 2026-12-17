@@ -103,7 +103,7 @@ export interface PluginListItem extends PluginBlockers {
   declaredProvides?: string[];
   /**
    * 此刻实际在提供的服务：服务名 → 这个实例在服务登记里的条数（同一个服务可以登记几条，如模型插件每个模型一条）。只数在运行、
-   * 在激活的实例，与判缺同一条（api-doctor 的 liveSeats）：被拿下之后、关到撤回之前，它的条目还在服务登记里，这里为空
+   * 在激活的实例，与判缺同一条（core 的 liveSeats）：被拿下之后、关到撤回之前，它的条目还在服务登记里，这里为空
    */
   providing: Record<string, number>;
   requiredServices: string[];

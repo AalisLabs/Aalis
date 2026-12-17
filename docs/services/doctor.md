@@ -115,8 +115,6 @@ function servicesBySeat(services: {
   names(): string[];
   inspect(name: string): ReadonlyArray<Pick<ServiceInfo, 'seat'>>;
 }): ServicesBySeat;
-/** 服务登记里条目算数的登记方：宿主的根（空串）与在运行、在激活的插件实例；判缺与卸载前算谁会断服务都按它认提供者 */
-function liveSeats(status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state'>[]): ReadonlySet<string>;
 /**
  * 每个 pending 插件没满足的 required 服务，按实例 id。status 是 plugins.getStatus()，bySeat 是同一刻的 servicesBySeat，
  * declared 按插件名给包清单声明的服务
@@ -131,7 +129,7 @@ function describeUnmet(unmet: UnmetDependencies): TextRef;
 ```
 
 - 只收普通数据：插件状态快照、按登记方聚起来的服务登记与包清单声明。required 与 optional 按状态里 `uses` 每项的 `kind` 分。
-- 有没有提供者看服务登记，只认 `liveSeats` 给的登记方的条目：宿主的根（`seat` 为空串），与在运行（`active`）或在激活（`activating`）的插件实例。插件被定下要关（停用、初始化失败、失去必需的服务等）到关完都显示 `deactivating`，它登记的条目到它开始关时才撤回，这之间的条目不算有提供者：core 判一个插件起不起得来时也不算被定下要关的提供者。市场卸载一个插件之前算「谁会因此断掉服务」，目标与别家在提供什么也按这一条认。宿主在根上提供的服务（`host-config`、`host-paths` 等）不在任何插件名下，照样不算缺。
+- 有没有提供者看服务登记，只认 `@aalis/core` 的 `liveSeats(status)` 给的登记方的条目：宿主的根（`seat` 为空串），与在运行（`active`）或在激活（`activating`）的插件实例。插件被定下要关（停用、初始化失败、失去必需的服务等）到关完都显示 `deactivating`，它登记的条目到它开始关时才撤回，这之间的条目不算有提供者：core 判一个插件起不起得来时也不算被定下要关的提供者。市场卸载一个插件之前算「谁会因此断掉服务」，目标与别家在提供什么也按这一条认。宿主在根上提供的服务（`host-config`、`host-paths` 等）不在任何插件名下，照样不算缺。
 - 往下追根时每个实例提供的服务取两处的并集：此刻登记着的（`seat` 是它的实例 id 的条目），与它的包清单声明要提供的（`declared`，宿主的插件来源的 `declaredProvides`）。停用、出错、在等依赖的插件没有登记着的条目时，只有 `declared` 认得出它会提供什么；宿主没有插件来源时 `declared` 什么都给不出，这些插件就认不出。卸载在途的插件不算提供者。
 - 提供者自己的状态：失败、停用就是根；正在关、带着失败说明的（初始化失败、还在回滚）也是失败的根；在激活是「在启动」；在运行、包清单声明了这个服务、此刻却没登记着（一直没登记，或激活之后自己撤回了，例如模型全被删掉的模型插件）也是根，它不会自己补上，算缺；pending 的接着往下追它自己没满足的服务，它缺一样就是缺，只是在等就是在等，什么都不缺（还没起）也算在启动；正在关、没有失败的按 pending 追（重启、改配置、失去必需服务的关完回到 pending 再起；停用、卸载的关完之后按那时的状态重判）。追回已经走过的插件就是成环。
 - 一个服务有几个已装的提供者：有一个只是在等，这个服务就是在等（它发布了就有）；都不是时各提供者追到的根都列出来，链与根都相同的只算一条。

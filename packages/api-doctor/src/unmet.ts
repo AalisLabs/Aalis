@@ -8,13 +8,13 @@
 //
 // 只收普通数据：插件状态快照（core 的 `plugins.getStatus()`）与按登记方聚起来的服务登记（`servicesBySeat` 造，读一遍
 // core 的 `services`）。required 与 optional 按状态里 `uses` 每项的 kind 分。
-// 有没有提供者看服务登记，只认 `liveSeats` 给的登记方（宿主的根与在运行、在激活的插件）的条目。往下追根时每个实例提供的
+// 有没有提供者看服务登记，只认 core 的 `liveSeats` 给的登记方（宿主的根与在运行、在激活的插件）的条目。往下追根时每个实例提供的
 // 服务取它此刻登记着的并上它的包清单声明的：没在跑的插件没有登记着的条目时，只有包清单认得出它会提供什么；宿主在根上
 // 提供的服务不在任何插件名下，只用来判有没有提供者。
 // 说法是本包字典的文字对象，出口按读者语言渲染。
 // ============================================================
 
-import type { PluginStatusEntry, ServiceInfo } from '@aalis/core';
+import { liveSeats, type PluginStatusEntry, type ServiceInfo } from '@aalis/core';
 import { type TextRef, textClauses } from '@aalis/schema-i18n';
 import { failureText } from './failure.js';
 import { t } from './texts.js';
@@ -35,15 +35,6 @@ export function servicesBySeat(services: {
     }
   }
   return bySeat;
-}
-
-/**
- * 服务登记里条目算数的登记方：宿主的根（空串）与在运行、在激活的插件实例。正在关的插件（deactivating）从被定下要关到开始关
- * 之间，它登记的条目还在服务登记里，这些不算：core 判一个插件起不起得来时也不算被定下要关的提供者。判缺与卸载前算谁会断服务
- * 都按这一条认提供者
- */
-export function liveSeats(status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state'>[]): ReadonlySet<string> {
-  return new Set(['', ...status.filter(p => p.state === 'active' || p.state === 'activating').map(p => p.instanceId)]);
 }
 
 /** 判据读的插件状态：core 插件状态快照里的这几项 */

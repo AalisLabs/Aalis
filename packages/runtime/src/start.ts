@@ -13,6 +13,7 @@ import {
   createPluginDiscovery,
   installConfigHotReload,
   installHostConfig,
+  liveSeats,
   type PluginLoader,
   type PluginStatusEntry,
   pluginSource,
@@ -130,17 +131,13 @@ export function versionLine(label: string, pkg: string, manifest: string, via?: 
 
 /**
  * 仍是 pending 的插件各自 required、此刻却没有提供者的服务（插件实例 id → 服务名，按声明的先后）；都有提供者的不在结果里。
- * 提供者只认宿主的根（登记方为空串）与在运行、在激活的插件登记的条目，被定下要关的插件还登记着的不算：与内核判一条登记
- * 起不起得来同一口径。只给出内核的事实，为什么没有（提供它的插件失败、停用、没装）不追
+ * 提供者只认 core 的 `liveSeats` 给的登记方登记的条目。只给出内核的事实，为什么没有（提供它的插件失败、停用、没装）不追
  */
 export function unprovidedServices(
   status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state' | 'uses'>[],
   registry: { inspect(service: string): ReadonlyArray<Pick<ServiceInfo, 'seat'>> },
 ): Map<string, string[]> {
-  const live = new Set([
-    '',
-    ...status.filter(p => p.state === 'active' || p.state === 'activating').map(p => p.instanceId),
-  ]);
+  const live = liveSeats(status);
   const unprovided = new Map<string, string[]>();
   for (const { instanceId, state, uses } of status) {
     if (state !== 'pending') continue;

@@ -674,7 +674,7 @@ interface PluginListItem {
   error?: string;
   self?: true; // 提供这个界面：不能从界面停用或卸载
   declaredProvides?: string[]; // 包清单（aalis.service.provides）声明要提供的服务；读不到包清单时没有（宿主没有插件来源，或它不是经插件来源加载的）
-  providing: Record<string, number>; // 此刻实际在提供的服务：服务名 → 这个实例在服务登记里的条数；只数在运行、在激活的实例，与判缺同一条（api-doctor 的 liveSeats），被拿下之后、条目撤回之前为空
+  providing: Record<string, number>; // 此刻实际在提供的服务：服务名 → 这个实例在服务登记里的条数；只数在运行、在激活的实例，与判缺同一条（core 的 liveSeats），被拿下之后、条目撤回之前为空
   requiredServices: string[];
   optionalServices: string[];
   servicePreferences: Record<string, string>; // 本插件偏好：它声明的服务里设了的，服务名 → 偏好的提供者

@@ -1,4 +1,4 @@
-import { failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
+import { failureText, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { hostPaths } from '@aalis/api-host-paths';
 import { hostRestart, type RestartRollback } from '@aalis/api-host-restart';
 import { network } from '@aalis/api-network';
@@ -18,6 +18,7 @@ import {
   definePlugin,
   hostConfig,
   lifecycle,
+  liveSeats,
   logger,
   optional,
   type PluginStatusEntry,
@@ -141,7 +142,7 @@ type ServiceRegistry = Parameters<typeof servicesBySeat>[0];
  * 正在提供的看服务的登记：登记方是 target 的某个实例。马上就提供的看包清单（`declared`，按插件名问）：target 有实例在激活、
  * 正在关（还没定下来，关完可能再起，与在激活同样对待），或 pending 而只是在等（按 api-doctor 的共享判据不缺什么，它要的在启动，
  * 启动后就提供）时，它声明的服务都算；disabled、error、pending 而缺服务与在运行却没登记的，它声明的不算。别的提供者只算此刻
- * 登记着的（宿主的根或别的插件实例，替代得是确定的）。两边的登记都只认 api-doctor 的 `liveSeats` 给的登记方，与判缺同一条：
+ * 登记着的（宿主的根或别的插件实例，替代得是确定的）。两边的登记都只认 core 的 `liveSeats` 给的登记方，与判缺同一条：
  * 正在关、条目还没撤回的不算。已禁用（disabled / disposed）的依赖者不算，正在关的照算。纯函数，便于单测。
  */
 export function findServiceDependents(

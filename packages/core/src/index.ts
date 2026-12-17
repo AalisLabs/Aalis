@@ -32,6 +32,7 @@ export {
 } from './config-sync.js';
 export { installHostConfig } from './host-config.js';
 export * from './host-config-contract.js';
+export { liveSeats } from './live-seats.js';
 export {
   createPluginDiscovery,
   moduleDefinitionOf,

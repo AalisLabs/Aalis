@@ -1,12 +1,12 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { liveSeats } from '@aalis/api-doctor';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
 import {
   declaredProvidesOf,
   type Logger,
+  liveSeats,
   type PluginManagerService,
   type ServiceSelection,
   type Services,
