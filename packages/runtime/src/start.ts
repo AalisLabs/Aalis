@@ -309,13 +309,16 @@ export async function start(opts: StartOptions): Promise<App> {
   /**
    * 停机走完后的退出：写完日志，退出码按先来的那次。退出之前向重启出本进程的父进程回报（见 restart.ts 的 reportReady）：
    * 停机在启动途中就开始的，父进程还在等本进程报就绪，只看到它退出会当成新版没起来、把更新回滚再启动旧版，而这次退出是有意的。
-   * 已经回报过、或没有这样的父进程时，这一步什么都不做
+   * 没有这样的父进程时这一步什么都不做；启动完时回报过的再发一遍，父进程只认头一次。
+   * 等回报落定的那一段里致命错误的收尾开始了的，退出同样让给它：flushLogs 只挡得住它返回之前开始的
    */
   const exit = (code: number): void => {
     exitCode ??= code;
     void flushLogs()
       .then(reportReady)
-      .then(() => process.exit(exitCode));
+      .then(() => {
+        if (!fatal) process.exit(exitCode);
+      });
   };
   // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
   const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);

@@ -428,6 +428,23 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(last?.message).toContain('Unhandled promise rejection: Error: e2e 收尾时漏接');
   });
 
+  it('以 --service 运行、重启的停机途中插件的收尾留下未处理的拒绝：重启的退出同样不抢在前面，崩溃记录是日志文件的最后一行，exit 1', async () => {
+    const dir = project();
+    const r = await run(dir, ['--service'], { AALIS_E2E_MODE: 'restart', AALIS_E2E_DISPOSE_REJECT: '1' });
+    expect(r.code).toBe(1);
+    const last = parseLogLine(readLog(dir).split('\n').filter(Boolean).at(-1) as string);
+    expect(last?.message).toContain('Unhandled promise rejection: Error: e2e 收尾时漏接');
+  });
+
+  it('停机走完、向父进程的回报还没落定时出了未捕获的异常：停机的退出同样不抢在前面，崩溃记录是日志文件的最后一行，exit 1', async () => {
+    const dir = project();
+    const r = await run(dir, [], { AALIS_E2E_STARTUP_SIGNAL: 'host-shutdown', AALIS_E2E_READY_THROW: '1' });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('Uncaught exception: Error: e2e 回报途中');
+    const last = parseLogLine(readLog(dir).split('\n').filter(Boolean).at(-1) as string);
+    expect(last?.message).toContain('Uncaught exception: Error: e2e 回报途中');
+  });
+
   it('崩溃记录长过文件一次写入的长度、这期间还在记日志：崩溃记录没被别的日志插断，是日志文件的最后一行', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_REJECT: 'long', AALIS_E2E_SIGNAL: '' }, 30_000);

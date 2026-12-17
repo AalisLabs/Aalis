@@ -27,6 +27,8 @@
 //                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed。写成 `<信号>@gen2` 则只有第二代这样做
 //   AALIS_E2E_DISPOSE_REJECT  设了就让 e2e-probe 收尾时留下一个未处理的拒绝，收尾照常返回
+//   AALIS_E2E_READY_THROW  设了就当本进程是带 IPC 启动的（装一个 process.send 的替身）：向父进程回报的那次发送晚一拍落定，
+//                      落定之前先抛一个没人接的异常。配 AALIS_E2E_STARTUP_SIGNAL（启动途中就停机的，回报只在退出之前发一次）
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完；
@@ -272,6 +274,15 @@ if (process.env.AALIS_E2E_CLOCK_JUMP !== undefined) {
     jumped = true;
     writeFileSync(resolve(process.cwd(), 'clock-jumped'), '');
   }, 200).unref();
+}
+if (process.env.AALIS_E2E_READY_THROW) {
+  process.send = ((_message: unknown, callback: () => void) => {
+    setImmediate(() => {
+      setImmediate(callback);
+      throw new Error('e2e 回报途中');
+    });
+    return true;
+  }) as typeof process.send;
 }
 const app = await start(opts);
 writeFileSync(resolve(process.cwd(), `started.${gen}`), '');
