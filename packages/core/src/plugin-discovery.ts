@@ -116,7 +116,7 @@ export function createPluginDiscovery(
   const loaderLog = log.child('loader');
 
   /**
-   * 按文档取一个实例的配置与停用标记，当场交给 `hand`（登记，或换上新定义），悬空引用的 error 排在交出之后：取到与交出
+   * 按文档取一个实例的配置，当场交给 `hand`（登记，或换上新定义），悬空引用的 error 排在交出之后：取到与交出
    * 之间不执行外来代码。内核登记时读的定义字段、日志的订阅方都是外来代码，可以在回调里改文档与共用的密钥；先取好、隔着
    * 它们才交出的，交出去的是改之前的那一份，运行态与文档对不上。排在交出之后，它们改的时候这个实例已在册，照已登记
    * 实例的规矩跟着换
@@ -124,10 +124,10 @@ export function createPluginDiscovery(
   const handOver = <T>(
     definition: PluginDefinition,
     instanceId: string,
-    hand: (config: Record<string, unknown>, disabled: boolean) => T,
+    hand: (config: Record<string, unknown>) => T,
   ): T => {
     const { config, dangling } = doc.resolvePluginConfig(instanceId, definition.configSchema);
-    const handed = hand(config, doc.isPluginDisabled(instanceId));
+    const handed = hand(config);
     if (dangling.length > 0) log.error(describeDangling(instanceId, dangling, doc.secretsLabel).source);
     return handed;
   };
@@ -146,8 +146,8 @@ export function createPluginDiscovery(
         log.error(`插件 "${definition.name}" 未声明 reusable，配置里的实例 "${instanceId}" 不登记`);
         return false;
       }
-      return handOver(definition, instanceId, (config, disabled) =>
-        app.plugins.register(definition, config, instanceId, { disabled }),
+      return handOver(definition, instanceId, config =>
+        app.plugins.register(definition, config, instanceId, { disabled: doc.isPluginDisabled(instanceId) }),
       );
     } catch (err) {
       if (main) failures.set(instanceId, textOf(err));
