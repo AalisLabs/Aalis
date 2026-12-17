@@ -212,19 +212,25 @@ export function createConfigStore(
   // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们；
   // 密钥存储能落盘时，主配置按文件换下文档就作废（见 watch）
   const pending = new Map<string, unknown>();
-  // 密钥文件拒写过：配置落盘的宿主上，下一次密钥文件变更按文件核对，不再并进 pending（见 watch）
+  // 密钥文件拒写过：配置落盘的宿主上，下一次密钥文件变更按文件核对，pending 不再并进读入的内容（见 watch）
   let secretsRefused = false;
   // 还有保存没落定时，最后发起的那一次落定即兑现（失败也兑现），下一次保存接在它后面；都落定了为 undefined
   let saving: Promise<unknown> | undefined;
   // 文档按文件换下的次数（见 watch）：保存开始时定格的文档，途中被换下就作废
   let replaced = 0;
   // 待删的键：文档落盘之后，不再被任何配置引用的就从密钥存储里删掉。按文档被文件换下时（见 watch）留不留分两种。
-  // created 是宿主新建的键（提交时密钥存储里还没有的）：那时它可能已经写进密钥文件，留着，之后的落盘照判。
+  // created 是宿主新建的键（提交时密钥存储里还没有的）：写进过密钥文件的留着，之后的落盘照判；一次都没写成就作废的
+  // 随它的值一起去掉（见 voidPending），密钥文件里之后读到的同名键是手加的。
   // dropped 是宿主的写入换掉或删掉的段里引用的键，与经 removeSecret 点名要删的键：记号随那次还没落盘的改动走，改动被文件
   // 换下就作废，之后引用是手改去掉的，手改不触发删除。配置同步写回时被它裁掉的字段里的引用不记（keepSecrets），那些键
   // 留着、没人引用；写进原处已有的键、手加进密钥存储还没被引用的键，都不在其中
   const created = new Set<string>();
   const dropped = new Set<string>();
+  /** 没写成的密钥作废。`written` 是作废之前密钥文件上的那一份：不在里面的键宿主一次都没写成过，不再算它新建的 */
+  const voidPending = (written: ReadonlyMap<string, unknown>): void => {
+    for (const key of pending.keys()) if (!written.has(key)) created.delete(key);
+    pending.clear();
+  };
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
   let onChangeCallback: ((previous: Readonly<ConfigDocument>) => void) | null = null;
@@ -448,7 +454,7 @@ export function createConfigStore(
         // 还没写进密钥文件的密钥都是随还没落盘的文档改动提交的（密钥先写、写成了才写主配置）：文档按文件换下，它们对应的
         // 改动已经不在了，同密钥文件拒写之后按文件核对，一并作废、values 退回密钥文件上那一份。密钥存储不落盘的宿主没有那一份，照旧
         if (secrets?.provider?.save) {
-          pending.clear();
+          voidPending(fileSecrets);
           values = new Map(fileSecrets);
         }
         onChangeCallback?.(previous);
@@ -456,6 +462,7 @@ export function createConfigStore(
       const secretsWatch = secrets?.provider?.watch?.(next => {
         // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
         const previous = intoDocument(config);
+        const written = fileSecrets;
         // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
         fileSecrets = secretMap(next, secretsLabel);
         values = new Map(fileSecrets);
@@ -464,7 +471,7 @@ export function createConfigStore(
         const reconcile = secretsRefused && provider?.save !== undefined;
         secretsRefused = false;
         if (reconcile) {
-          pending.clear();
+          voidPending(written);
           config = intoDocument(fileDoc);
           replaced++;
           dropped.clear();

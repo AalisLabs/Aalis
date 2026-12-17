@@ -765,6 +765,63 @@ describe('孤儿键', () => {
     expect(w.host().unreferencedSecrets()).toEqual(['k']);
   });
 
+  // 宿主新建的键一次都没写成就随那次改动作废：密钥文件里之后读到的同名键不是宿主写的
+  it.each([
+    [
+      '密钥文件拒写之后按文件核对',
+      async (w: ReturnType<typeof world>) => {
+        w.failSecretsSave.times = 1;
+        await expect(w.store.persist(NO_NOTES)).rejects.toThrow(ConfigSaveRefusedError);
+      },
+    ],
+    [
+      '还没保存、文档先按配置文件换下',
+      async (w: ReturnType<typeof world>) => w.emit.config?.({ logLevel: 'error', plugins: { p: {} } }),
+    ],
+  ])('新建的键没写成就作废（%s）：随后读进来的同名键是手加的，之后的保存不删它', async (_label, voided) => {
+    const w = world({ plugins: { p: {} } });
+    w.store.watch(() => {});
+    w.store.commitSecrets(new Map([['p.apiKey', 'host-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', { apiKey: { $secret: 'p.apiKey' } });
+    await voided(w);
+    // 密钥文件的手改读进来：里面有手加的同名键，主配置还没引用它
+    w.emit.secrets?.({ 'p.apiKey': 'user-PLACEHOLDER' });
+    expect(w.store.getPluginConfig('p')).toEqual({});
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets, '没为删它重写密钥文件').toEqual([]);
+    expect(w.host().unreferencedSecrets()).toEqual(['p.apiKey']);
+  });
+
+  // 写成过的不一样：它是宿主留在密钥文件里的，引用它的文档没落盘就该删
+  it('新建的键写进了密钥文件、主配置没写成，文档按文件换下：这个键仍算宿主新建的，下一次保存删掉', async () => {
+    const w = world({ plugins: { p: {} } });
+    w.store.watch(() => {});
+    w.store.commitSecrets(new Map([['p.apiKey', 'host-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', { apiKey: { $secret: 'p.apiKey' } });
+    w.failConfigSave.on = true;
+    await expect(w.store.persist(NO_NOTES)).rejects.toThrow('写盘失败');
+    w.failConfigSave.on = false;
+    expect(w.savedSecrets).toEqual([{ 'p.apiKey': 'host-PLACEHOLDER' }]);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: {} } });
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1)).toEqual({});
+  });
+
+  it('新建的键写进了密钥文件、主配置没写成，随后改的值还没写就作废：这个键仍算宿主新建的，下一次保存删掉', async () => {
+    const w = world({ plugins: { p: {} } });
+    w.store.watch(() => {});
+    w.store.commitSecrets(new Map([['p.apiKey', 'first-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', { apiKey: { $secret: 'p.apiKey' } });
+    w.failConfigSave.on = true;
+    await expect(w.store.persist(NO_NOTES)).rejects.toThrow('写盘失败');
+    w.failConfigSave.on = false;
+    // 这个键已在密钥文件里；再改它的值，还没保存文档就按配置文件换下
+    w.store.commitSecrets(new Map([['p.apiKey', 'second-PLACEHOLDER']]));
+    w.emit.config?.({ logLevel: 'error', plugins: { p: {} } });
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1)).toEqual({});
+  });
+
   it('被拒的 setPluginConfig 不算换掉过这些键：之后手改配置文件去掉引用，同样不触发删除', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'v' });
     w.store.watch(() => {});
