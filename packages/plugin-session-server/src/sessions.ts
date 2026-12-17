@@ -332,16 +332,15 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /**
-   * 经 workspace/remove 正在取消登记的工作区的场所键。会话管理删完会话树才删记录，这期间照样列出它（各组照旧带它），但在它里面
-   * 建会话、再取消登记它都会被拒，所以按没有这个工作区回 not-found；原因写它正在取消登记、带上它的名字（列表里还列着它，
+   * 场所键是 key 的工作区。正在取消登记的（会话管理的 unregistering）删完会话树才删记录，这期间照样列出它（各组照旧带它），但在
+   * 它里面建会话、再取消登记它都会被拒，所以按没有这个工作区回 not-found；原因写它正在取消登记、带上它的名字（列表里还列着它，
    * 只写场所键的话看不出是哪一个）
    */
-  const removing = new Set<string>();
-
   const requireWorkspace = (key: string): WorkspaceInfo => {
     const workspace = sm.listWorkspaces().find(each => workspaceKey(each) === key);
     if (!workspace) throw failure('not-found', t('noWorkspace', { key }));
-    if (removing.has(key)) throw failure('not-found', t('workspaceUnregistering', { name: placeLabel(workspace) }));
+    if (workspace.unregistering)
+      throw failure('not-found', t('workspaceUnregistering', { name: placeLabel(workspace) }));
     return workspace;
   };
 
@@ -577,9 +576,7 @@ export function createSessions(deps: SessionDeps) {
         const root = rootSessionOf(requireSession(parent.id, parent), id => sm.getSession(id));
         if (!root) throw failure('not-found', t('noSession', { id: parent.id }));
         const place = placeOf(root);
-        if (place && removing.has(place.key)) {
-          throw failure('not-found', t('workspaceUnregistering', { name: place.name }));
-        }
+        if (place?.kind === 'workspace') requireWorkspace(place.key);
         metadata = settings.childMetadata(parent.id, { platform });
       }
       // 根会话的创建来源取这条连接所在审批面的登记名（传输层登记得到），不取连接自报的；子会话不带，按根会话取
@@ -637,8 +634,8 @@ export function createSessions(deps: SessionDeps) {
       if (!deps.reach.present) throw failure('unsupported', t('noReach'));
       const check = await deps.reach.use.checkDir(path);
       if ('refusal' in check) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, check.refusal);
-      // 这个目录的工作区正在取消登记（见 removing）：会话管理这时不让再登记它，原因用本插件的字典（随读者的语言）
-      if (sm.listWorkspaces().some(each => each.root === check.path && removing.has(workspaceKey(each)))) {
+      // 这个目录的工作区正在取消登记：会话管理这时不让再登记它，原因用本插件的字典（随读者的语言）
+      if (sm.listWorkspaces().some(each => each.root === check.path && each.unregistering)) {
         throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('workspaceRemoving', { path: check.path }));
       }
       const added = sm.addWorkspace(check.path);
@@ -651,11 +648,9 @@ export function createSessions(deps: SessionDeps) {
         throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('defaultWorkspaceStays'));
       }
       // 没有贡献点服务时可能一个会话都没删，清理出错时工作区已取消登记。两种情况都上抛并推送实际列表
-      removing.add(key);
       try {
         await sm.removeWorkspace(workspace.id);
       } finally {
-        removing.delete(key);
         deps.workspacesChanged();
       }
       return {};

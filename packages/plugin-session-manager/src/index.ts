@@ -1353,7 +1353,10 @@ class SessionManager implements SessionManagerService {
     return [...this.places.values()]
       .filter(record => record.kind === 'workspace')
       .sort((a, b) => defaultFirst(a.key, b.key) || a.createdAt - b.createdAt)
-      .map(workspaceInfo);
+      .map(record => ({
+        ...workspaceInfo(record),
+        ...(this.unregistering.has(record.key) ? { unregistering: true as const } : {}),
+      }));
   }
 
   async removeWorkspace(id: string): Promise<void> {
@@ -1831,7 +1834,8 @@ const uses = {
   /** 房间建档时取平台的类型声明记下聊天窗口（适配器不在时不建档）；解析接管房间的适配器实例（originInstance） */
   platform: optional(platform),
   /**
-   * 按会话取读范围与自动带进来的会话；缺席时别的会话一律在范围外、被动的不取（读不到某个会话收窄过的范围）。
+   * 按会话取读范围与自动带进来的会话；缺席时两项按一项不勾（读不到某个会话收窄过的范围）：同一个场所的仍在范围内、别的场所的在
+   * 范围外，被动的只取同一会话、同一棵会话树与当前窗口的地址。
    * plugin-session-settings 以 required 用会话管理：这边可选，读取器的登记随它上线补上
    */
   sessionFields: optional(sessionFields),

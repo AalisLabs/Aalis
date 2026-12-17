@@ -97,6 +97,7 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
         commands: ref(),
         self: 'console',
         versions: () => () => undefined,
+        logger: silentLogger(),
       });
     },
   });

@@ -140,6 +140,9 @@ const mergeContext: MergeContext = {
   signFile: uri => (uri.startsWith('data:/') ? `handle:${uri}` : undefined),
   declared: () => undefined,
 };
+/** 按 mergeContext 归并一段存档：条目 id 按时间戳，不收集时间戳 */
+const merge = (stored: Message[]) =>
+  mergeArchive(stored, mergeContext, undefined, message => String(message.timestamp ?? 0), [], false);
 
 describe('IM 房间的出站在送达之后记进历史', () => {
   it('插件发的图与音频各记成一条通知（role notice），Source 是出站的 source，带着的描述照记；不识图，也不算她的发言', async () => {
@@ -200,7 +203,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     });
     expect(archivedItem(card, mergeContext)).toBeUndefined();
     expect(archivedItem(other, mergeContext)).toMatchObject({ kind: 'notice', text: '这张已经处理过。' });
-    expect(mergeArchive([card, other], mergeContext).map(item => item.kind)).toEqual(['notice']);
+    expect(merge([card, other]).map(item => item.kind)).toEqual(['notice']);
   });
 
   it('她发的存储地址的文件记成 OutboundFile，带原样的地址与文件名；会话服务回看时还原成带句柄的文件', async () => {
@@ -223,7 +226,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
         metadata: { source: 'agent', ref: file, name: '周报.pdf' },
       },
     ]);
-    expect(mergeArchive(stored, mergeContext).map(item => item.kind === 'agent-message' && item)).toEqual([
+    expect(merge(stored).map(item => item.kind === 'agent-message' && item)).toEqual([
       expect.objectContaining({ attachments: [{ kind: 'file', name: '周报.pdf', src: `handle:${file}` }] }),
     ]);
   });
@@ -430,7 +433,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(1));
     const stored = await history(ROOM);
     expect(stored[0].kind).toBe('outbound-file');
-    expect(mergeArchive(stored, mergeContext).map(item => item.kind === 'agent-message' && item)).toEqual([
+    expect(merge(stored).map(item => item.kind === 'agent-message' && item)).toEqual([
       expect.objectContaining({ attachments: [{ kind: 'file', name: '手册.pdf', src: url }] }),
     ]);
   });

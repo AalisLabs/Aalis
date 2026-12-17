@@ -726,23 +726,23 @@ function callsBefore(timeline: readonly ContentSegment[], group: readonly Messag
 
 /**
  * 一段存档消息（按 groupToolCalls 挪过的次序）归并成条目，顺序同它；记着回合记录的那条之后接这一轮的回合条目。一张工具卡只出
- * 一次（见 mergeGroup）。failures 见 replyFailures；idOf 给各条消息的条目 id，缺省按 {@link archivedItemId}。给了 stamps 时按条目的
- * 先后填进各条目还原自的存档消息的时间戳：成组归并的取这一组第一条的（时间线在写下它时落定这一步），回合条目取记着回合记录的那条的。
+ * 一次（见 mergeGroup）。failures 见 replyFailures；idOf 给各条消息的条目 id。stamps 按条目的先后填进各条目还原自的存档消息的
+ * 时间戳：成组归并的取这一组第一条的（时间线在写下它时落定这一步），回合条目取记着回合记录的那条的。
  * cut 是按读到的切的页（见 readHistory）：一轮的开头可能在这一页之前，时间线里排在它在这一页的第一次调用之前的调用由更早的页从
  * 它们的存档画出，这里当作已出过
  */
 export function mergeArchive(
   raw: readonly Message[],
   context: MergeContext,
-  failures?: ReadonlyMap<string, TextRef>,
-  idOf: (message: Message) => string = archivedItemId,
-  stamps?: number[],
-  cut = false,
+  failures: ReadonlyMap<string, TextRef> | undefined,
+  idOf: (message: Message) => string,
+  stamps: number[],
+  cut: boolean,
 ): SessionItem[] {
   const items: SessionItem[] = [];
   const push = (item: SessionItem, from: Message) => {
     items.push(item);
-    stamps?.push(from.timestamp ?? 0);
+    stamps.push(from.timestamp ?? 0);
   };
   const shownCalls = new Map<string, Set<string>>();
   const timelines = new Map<string, readonly ContentSegment[]>();
@@ -851,7 +851,7 @@ export const BOUNDING_PAGES = 8;
 
 /**
  * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
- * 传入 marks 时收集各条目还原自的存档消息的时间戳，交回 before 时另记下页首的时间戳，带 before 读时记下 before 那一条的。
+ * marks 收集各条目还原自的存档消息的时间戳，交回 before 时另记下页首的时间戳，带 before 读时记下 before 那一条的。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
  * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录（在读回的整段里找：带 before 的一页里它可能在 before 之后），
@@ -868,7 +868,7 @@ export async function readHistory(
   { before, limit, open, skip }: HistoryQuery,
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
-  marks?: PageMarks,
+  marks: PageMarks,
 ): Promise<{ items: SessionItem[]; before?: string }> {
   read: for (let want = limit + 1; ; want *= 2) {
     const { messages: stored, exhausted } = await readRecent(memory, sessionId, want);
@@ -932,12 +932,12 @@ export async function readHistory(
       context,
       context.room ? replyFailures(raw.slice(start)) : undefined,
       idOf,
-      marks?.stamps,
+      marks.stamps,
       last && !exhausted,
     );
-    if (marks && before !== undefined) marks.tail = raw[end].timestamp ?? 0;
+    if (before !== undefined) marks.tail = raw[end].timestamp ?? 0;
     if (start === 0 && exhausted) return { items };
-    if (marks) marks.head = raw[start].timestamp;
+    marks.head = raw[start].timestamp;
     return { items, before: idOf(raw[start]) };
   }
 }

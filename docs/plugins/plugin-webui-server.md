@@ -176,7 +176,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 ## REST API
 
-除 `/api/auth/login`、`/api/auth/status`、`/api/auth/logout` 与登录页的脚本 `/api/auth/login.js` 外，所有 `/api/*` 都需登录（cookie），未登录返回 401，不读请求体；未命中的 `/api/*` 路径返回 404 JSON（不落到 SPA 后备路由）。改状态的请求另校验来源，见上文。失败一律回 4xx 或 5xx 与 `{ error, issues?, applied? }`（入站核对回的 421、403 除外，那两种是纯文本）；请求体不是 JSON、路径参数解不开与处理函数出错也是，回应不带堆栈，原因记在日志里。
+除 `/api/auth/login`、`/api/auth/status`、`/api/auth/logout` 与登录页的脚本 `/api/auth/login.js` 外，所有 `/api/*` 都需登录（cookie），未登录返回 401，不读请求体；未命中的 `/api/*` 路径返回 404 JSON（不落到 SPA 后备路由）。改状态的请求另校验来源，见上文。失败一律回 4xx 或 5xx 与 `{ error, issues?, applied? }`（入站核对回的 421、403 除外，那两种是纯文本；带 `?token=` 的 GET 走一键登录，口令不对或来源地址被锁时回登录页，即 HTML 的 401、429）；请求体不是 JSON、路径参数解不开与处理函数出错也是，回应不带堆栈，原因记在日志里。
 
 每条路由的请求与返回的类型见 [api-webui](../api/api-webui.md) 的「管理面 REST」。本插件的路由一律经 `route()`（`src/route.ts`）按那张路由表登记，回 JSON 的处理函数只能回表里的回应或失败，编译期就核；都经 `route()` 登记由 `test/architecture/webui-routes.test.ts` 守住；`test/plugins/webui-rest-contract.test.ts` 启动时记下 express 上实际登记的路由与表逐条对上，并核各路由实际的回应与类型对得上。下表写各路由的行为。
 

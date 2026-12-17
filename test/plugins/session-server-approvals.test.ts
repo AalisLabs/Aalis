@@ -43,7 +43,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 会话服务提供的审批（approvals）：卡上写的、客户端在场才问、聊天窗口里的直接推、同会话排队、先答先得与两项核验、这一轮的
 // 那个人撤自己的卡、这一轮都批、各种结算（没人在场、等满时限、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
-// 以及审批在会话协议上的样子（推送、快照、工具卡、会话列表）。能不能出卡由发起方（执行守卫）判，不在这里测。
+// 以及审批在会话协议上的样子（推送、快照、工具卡）。能不能出卡由发起方（执行守卫）判，不在这里测。
 // 审批面由测试插件登记；WebUI 的连接经会话协议上报在场与应答，聊天窗口的推送与应答经带聊天窗口推送的审批面。时钟用假的，不真等。
 // ════════════════════════════════════════════════════════════
 
@@ -130,9 +130,15 @@ interface AuditLine {
 
 /** chat 为真时另登记带聊天窗口推送的审批面 chat（插件 @test/chat-surface），推给它的记在 windows */
 async function setup({ chat = false }: { chat?: boolean } = {}) {
-  /** 记下的 info 日志 */
+  /** 记下的 info 与 warn 日志 */
   const infos: string[] = [];
-  const logger: Logger = { ...silent, info: message => void infos.push(message), child: () => logger };
+  const warns: string[] = [];
+  const logger: Logger = {
+    ...silent,
+    info: message => void infos.push(message),
+    warn: message => void warns.push(message),
+    child: () => logger,
+  };
   const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
@@ -283,6 +289,7 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
     auditFile,
     openTurn,
     infos,
+    warns,
     toggle,
   };
 }
@@ -988,20 +995,26 @@ describe('结算', () => {
     expect(lines.map(line => line.type)).toEqual(['request', 'request', 'decision', 'decision']);
   });
 
-  it('会话列表的推送出错（传输层发送抛错）：审批照常推出、等满时限照常结算', async () => {
-    const { host, mine, connect, request, flush } = await setup();
+  it('工具卡的推送出错（订阅着这个会话的连接发送抛错）：推出与结算各告警一次，审批照常推出、照常结算', async () => {
+    const { mine, connect, request, flush, openTurn, warns } = await setup();
     const c = await connect();
-    const watcher = client(host.sessionProtocol.use, { identity: OWNER, surface: DETACHED_SURFACE });
-    await watcher.init();
-    await watcher.call('sessions/watch', {});
+    const watcher = await connect({ active: false });
+    await watcher.subscribe(mine);
+    const turn = openTurn(mine);
+    await turn.tool('start', 'call-1', { command: 'ls' });
+    const push = watcher.frames.push;
     watcher.frames.push = () => {
       throw new Error('send boom');
     };
-    const r = request(mine);
+    const r = request(mine, { turnId: turn.turnId, callId: 'call-1' });
     await flush();
     expect(pushed(c)).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(WAIT_MS);
-    expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
+    await approve(c, pushed(c)[0]);
+    await flush();
+    expect(r.outcome).toMatchObject({ approved: true });
+    expect(warns.filter(line => line.startsWith('审批'))).toEqual(['审批推出的通知出错:', '审批结算的通知出错:']);
+    watcher.frames.push = push;
+    await turn.end();
   });
 
   it('会话服务拆卸：没结的审批按 cancelled 结算并告诉模型，结算推给拿到过它的连接；停用完成时审计已经写完', async () => {

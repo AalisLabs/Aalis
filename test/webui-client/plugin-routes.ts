@@ -4,6 +4,7 @@ import { type App, pluginsService, services } from '../../packages/core/src/inde
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 export function pluginRoutes(app: App): {
   invoke: ReturnType<typeof captureRoutes>['invoke'];
@@ -21,6 +22,7 @@ export function pluginRoutes(app: App): {
     services: bound.services.use,
     self: 'zz-webui',
     versions: () => () => undefined,
+    logger: silentLogger(),
   });
   const list = async () => JSON.parse(JSON.stringify((await invoke('GET /api/plugins')).body));
   return { invoke, list };

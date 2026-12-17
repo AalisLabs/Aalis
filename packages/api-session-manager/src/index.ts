@@ -69,6 +69,11 @@ export interface WorkspaceInfo {
   name?: string;
   /** 目录的真实路径：只有项目工作区带 */
   root?: string;
+  /**
+   * 正在取消登记（从 removeWorkspace 开始到它落定）时为 true，其余时候不带：这期间照样列出，在它里面建根会话、再取消登记它、
+   * 再登记它的目录都被拒
+   */
+  unregistering?: true;
 }
 
 /** IM 房间的聊天窗口：建档时记下，之后不变 */
@@ -505,7 +510,7 @@ export interface SessionManagerService {
    * 返回那一个（existed 为 true），它正在取消登记时抛错；否则生成随机的固定编号，显示名取文件夹名
    */
   addWorkspace(root: string): { workspace: WorkspaceInfo; existed: boolean };
-  /** 全部工作区：默认工作区在前，其后按登记先后 */
+  /** 全部工作区：默认工作区在前，其后按登记先后；正在取消登记的照样列出，带 unregistering */
   listWorkspaces(): WorkspaceInfo[];
   /**
    * 取消登记项目工作区：场所是它的会话树整棵删掉（含归档的，与 deleteSession 相同），再删工作区记录（连同它的

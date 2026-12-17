@@ -170,6 +170,7 @@ interface WorkspaceInfo {
   id: string;                     // 默认工作区为 default
   name?: string;
   root?: string;
+  unregistering?: true;           // 正在取消登记（removeWorkspace 开始到它落定）时带
 }
 /** 场所的显示名：没有名字时为「默认工作区」（文字对象） */
 function placeLabel(place: Pick<PlaceInfo, 'name'>): string | TextRef;
@@ -187,7 +188,7 @@ function placeLabel(place: Pick<PlaceInfo, 'name'>): string | TextRef;
 工作区：
 
 - `addWorkspace(root)`：root 是已校验的真实路径（目录校验由调用方做），不是绝对路径时抛错。同一个真实路径只登记一个，已登记的返回那一个（`existed: true`），它正在取消登记时抛错；否则生成随机的固定编号（不由路径算），显示名取文件夹名，允许重名。
-- `listWorkspaces()`：全部工作区，默认工作区在前，其后按登记先后。目录在不在由用到它的一方在用时检查，不存储。
+- `listWorkspaces()`：全部工作区，默认工作区在前，其后按登记先后。正在取消登记的照样列出，带 `unregistering: true`。目录在不在由用到它的一方在用时检查，不存储。
 - `removeWorkspace(id)`：场所是这个工作区的会话树整棵删掉（含归档的；与 `deleteSession` 相同，停下在跑的回合、叫停各自名下的事、各发 `session:deleted`、清各自的数据），再删工作区记录（连同它的 `metadata`）；项目文件夹里的文件一律不动。取消登记期间在这个工作区里建根会话被拒（途中在还没删到的会话下开的子会话随会话树一起删）；删除开始后清理出错时工作区照样取消登记，错交给调用方（一处原样交出，几处合成一个 `AggregateError`）；取消登记期间它的目录不能再登记。默认工作区、没有记录的与正在取消登记的 ID 抛错；有要删的会话而贡献点服务不在时与 `deleteSession` 一样抛错，什么都不动。之后再添加同一个目录得到的是新工作区。
 
 ## 服务接口（节选）

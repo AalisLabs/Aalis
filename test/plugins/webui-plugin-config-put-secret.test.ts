@@ -4,6 +4,7 @@ import type { HostConfig } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // PUT /api/plugins/:name/config 是部分更新：交给宿主的配置整体替换运行态与配置文档，路由以配置文档里的已存值为基线，
@@ -49,6 +50,7 @@ function setup() {
     services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
     self: 'zz-webui',
     versions: () => () => undefined,
+    logger: silentLogger(),
   });
   const put = (body: unknown) =>
     invoke('PUT /api/plugins/:name/config', {

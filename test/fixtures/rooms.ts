@@ -6,7 +6,7 @@ import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import {
-  ACCESS_UNKNOWN,
+  accessOf,
   type RoomAddress,
   type SessionInfo,
   type SessionManagerService,
@@ -201,13 +201,9 @@ export function roomsDouble(): Pick<
     recordInbound: async () => true,
     generationOf: () => 0,
     isRetired: () => false,
-    // 只认同一会话 id；聊天地址判不出当前会话在哪个窗口，按范围外
+    // 契约里会话管理不在时的退路
     canAccess: (current, target, action) =>
-      current === target
-        ? { ok: true, inRange: true, passive: action === 'read' }
-        : typeof target === 'string'
-          ? { ok: false, reason: ACCESS_UNKNOWN }
-          : { ok: true, inRange: false, passive: false },
+      accessOf({ present: false, use: undefined as never }, current, target, action),
   };
 }
 

@@ -1992,6 +1992,49 @@ describe('工作区', () => {
     await removing;
   });
 
+  it('取消登记途中会话服务重载：新的激活照样认得它正在取消登记，建会话、再取消登记回 not-found，再登记这个目录回参数错误，原因用本插件的字典', async () => {
+    const { app, host, server, sm } = await setup({ checkDir: asIs });
+    const c = client(server());
+    await c.init();
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    await c.call('session/create', { name: '甲', workspace: workspace.key });
+    const { session: second } = await c.call('session/create', { name: '乙', workspace: workspace.key });
+    const entered = deferred();
+    const held = deferred();
+    // 停在删「甲」的途中，「乙」还在表里
+    host.hooks.use.middleware('memory:clear', async (_data, next) => {
+      entered.resolve();
+      await held.promise;
+      await next();
+    });
+    const removing = c.call('workspace/remove', { key: workspace.key });
+    await entered.promise;
+    await app.plugins.reload(sessionServerPlugin.name);
+    const d = client(server());
+    await d.init();
+    const asked = async () => ({
+      create: await d.fail('session/create', { workspace: workspace.key }),
+      remove: await d.fail('workspace/remove', { key: workspace.key }),
+      child: await d.fail('session/create', { parentId: second.id }),
+      add: await d.fail('workspace/add', { path: '/zz/proj' }),
+    });
+    const refusals = await asked().finally(() => held.resolve());
+    // 发起取消登记的那条连接随重载断开，收不到回应；取消登记照样做完
+    await expect(removing).rejects.toThrow('没有回应');
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    const notFound = {
+      code: RPC_ERROR_CODES.applicationError,
+      data: { code: 'not-found' },
+      message: '这个工作区正在取消登记：proj',
+    };
+    expect(refusals).toMatchObject({
+      create: notFound,
+      remove: notFound,
+      child: notFound,
+      add: { code: RPC_ERROR_CODES.invalidParams, message: '这个目录的工作区正在取消登记：/zz/proj' },
+    });
+  });
+
   it('session/create { workspace }：根会话建在那个工作区里（摘要的场所是它），默认工作区的键也认；没有这个工作区回 not-found、不建', async () => {
     const { server, sm } = await setup({ checkDir: check });
     const c = client(server());

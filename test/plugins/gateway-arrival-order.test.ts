@@ -67,11 +67,8 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
       message.handedOver = Date.now();
     },
   } as never);
-  host.provide.use(sessionManager, {
-    ...sessionTableManager([storedRoom(ROOM)]),
-    recordInbound,
-    generationOf: () => generation,
-  } as never);
+  const sm = { ...sessionTableManager([storedRoom(ROOM)]), recordInbound, generationOf: () => generation };
+  let withdrawSm = host.provide.use(sessionManager, sm as never);
   await app.plugins.register(gatewayPlugin);
   await pluginsSettled(app);
   /** 卡住正文是 content 的那条在 phase 相位，release 放它往下走 */
@@ -110,6 +107,11 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
     /** 会话管理开始删这个会话：换代号 */
     retire() {
       generation++;
+    },
+    /** 会话管理下线（重载的空档）；smBack 让它回来，代号照旧 */
+    smGone: () => withdrawSm(),
+    smBack() {
+      withdrawSm = host.provide.use(sessionManager, sm as never);
     },
   };
 }
@@ -320,6 +322,47 @@ describe('网关按先后', () => {
     idle.resolve();
     await command;
     expect(s.calls).toEqual(['idle', '指令:false']);
+  });
+
+  it('处理途中会话管理与 agent 一起下线（重载的空档）：会话没删，不按代号放掉，照常回服务不可用', async () => {
+    const s = await setup();
+    const replies: string[] = [];
+    s.host.events.use.on('outbound:message', msg => void replies.push(msg.content));
+    const held = s.holdAt('inbound:trigger', '<甲>');
+    const pending = s.send('<甲>');
+    await held.reached;
+    s.smGone();
+    s.withdraw();
+    held.release();
+    await pending;
+    expect(s.calls).toEqual(['arrive:<甲>']);
+    expect(replies).toEqual([expect.stringContaining('Agent 服务不可用')]);
+  });
+
+  it('到达时会话管理不在、处理途中它回来：不按代号放掉，照常交给 agent', async () => {
+    const s = await setup();
+    s.smGone();
+    const held = s.holdAt('inbound:trigger', '<乙>');
+    const pending = s.send('<乙>');
+    await held.reached;
+    s.smBack();
+    held.release();
+    await pending;
+    expect(s.calls).toEqual(['arrive:<乙>', 'handle:<乙>']);
+  });
+
+  it('preceding 等的期间会话管理下线：会话没删，交回真', async () => {
+    const s = await setup();
+    const idle = deferred();
+    s.holdIdle(idle.promise);
+    s.consume('<指令>');
+    const command = s.send('<指令>');
+    await tick();
+    expect(s.calls).toEqual(['idle']);
+    s.smGone();
+    idle.resolve();
+    await command;
+    expect(s.calls).toEqual(['idle', '指令:true']);
   });
 
   it('前一条判定出错、派发相位不往下走：后一条照常交给 agent', async () => {

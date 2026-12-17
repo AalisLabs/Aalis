@@ -225,8 +225,8 @@ interface PluginRoutesCaps {
   dataDir?: string;
   /** 本地已装包的版本，每取一次列表现查一遍（装卸与更新会改它） */
   versions(): (name: string) => string | undefined;
-  /** 保存全局配置后重启失败时记 error；测试可不传 */
-  logger?: Logger;
+  /** 保存全局配置后重启失败时记 error */
+  logger: Logger;
 }
 
 /** 注册插件管理 + 全局配置相关 REST 路由 */
@@ -465,7 +465,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       caps.restart.use.restart();
     } catch (err) {
       const reason = t('restartFailed', { error: textOf(err) });
-      caps.logger?.error(reason.source);
+      caps.logger.error(reason.source);
       res.status(500).json({ error: reason });
       return;
     }

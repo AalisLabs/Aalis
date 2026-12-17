@@ -67,15 +67,24 @@ const context = (room = false): MergeContext => ({
   declared: () => undefined,
 });
 
-const merged = (raw: Message[]): Entry[] => mergeArchive(raw, context()).map(fromItem);
+/** 条目 id 按存档消息的时间戳（经存档写下的各条时间戳各不相同），不收集时间戳；cut 见 mergeArchive */
+const mergeByStamp = (raw: readonly Message[], ctx: MergeContext, cut = false) =>
+  mergeArchive(raw, ctx, undefined, message => String(message.timestamp ?? 0), [], cut);
+
+const merged = (raw: Message[]): Entry[] => mergeByStamp(raw, context()).map(fromItem);
 
 function readPage(
   getFullHistory: MemoryService['getFullHistory'],
   query: Omit<HistoryQuery, 'skip'> = { limit: Infinity, open: new Map() },
 ) {
-  return readHistory({ getFullHistory } as MemoryService, 'r', { ...query, skip: () => false }, context(true), {
-    warn() {},
-  });
+  return readHistory(
+    { getFullHistory } as MemoryService,
+    'r',
+    { ...query, skip: () => false },
+    context(true),
+    { warn() {} },
+    { stamps: [] },
+  );
 }
 
 /**
@@ -310,7 +319,7 @@ describe('历史分页', () => {
 
 describe('历史归并', () => {
   it('同组有些消息缺回合编号时，条目沿用组里首个有值的编号', () => {
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         { role: 'assistant', content: '甲' },
         { role: 'assistant', content: '乙', metadata: { turnId: 't' } },
@@ -508,6 +517,7 @@ describe('历史归并', () => {
       { limit: 100, open: new Map(), skip: () => false },
       { ...context(true), signFile: (uri, name) => `句柄 ${uri} ${name}` },
       { warn: () => {} },
+      { stamps: [] },
     );
     expect(items.map(item => [item.kind, item.turnId, item.itemId.startsWith('c1') ? 'c1' : undefined])).toEqual([
       ['user-message', undefined, undefined],
@@ -553,13 +563,14 @@ describe('历史归并', () => {
       { limit: 1, open: new Map(), skip: () => false },
       context(),
       { warn() {} },
+      { stamps: [] },
     );
     expect(items.map(i => i.kind === 'tool-call' && [i.status, i.result])).toEqual([['aborted', undefined]]);
     expect(SessionItemSchema.safeParse(items[0]).success).toBe(true);
   });
 
   it('单独存档的工具结果为 null 时算没有结果，空字符串仍是已完成的结果', () => {
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         {
           role: 'assistant',
@@ -589,7 +600,7 @@ describe('历史归并', () => {
     ];
     const memory = { getFullHistory: async (_: string, n: number) => stored.slice(-n) } as unknown as MemoryService;
     const page = (limit: number) =>
-      readHistory(memory, 'r', { limit, open: new Map(), skip: () => false }, context(), { warn() {} });
+      readHistory(memory, 'r', { limit, open: new Map(), skip: () => false }, context(), { warn() {} }, { stamps: [] });
     expect((await page(3)).items.map(item => item.itemId)).toEqual(['3', '4', '6']);
     stored.splice(1, 1);
     expect((await page(2)).before).toBe('4');
@@ -640,7 +651,7 @@ describe('历史归并', () => {
 
   it('存档里的附件清单与发言人写的话按类型取：不是数组、种类不认识、名字与地址不是字符串的项不认，空串的发言照样是发言', () => {
     const K = WellKnownMetadataKeys;
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         {
           role: 'user',
@@ -673,7 +684,7 @@ describe('历史归并', () => {
     const A = 'attachments:/s/image.a.jpg';
     const B = 'attachments:/s/image.b.jpg';
     const V = 'attachments:/s/video.c.mp4';
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         {
           role: 'user',
@@ -724,7 +735,7 @@ describe('历史归并', () => {
     const K = WellKnownMetadataKeys;
     const ENV = '<forward id="F1" count=1 participants="丙(3)">\n1. 丙(3): 你好\n</forward>';
     const FACTS = { count: 1, participants: ['丙(3)'], text: '1. 丙(3): 你好' };
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         {
           role: 'user',
@@ -775,7 +786,7 @@ describe('历史归并', () => {
 
   it('提问的文字里适配器写下的 @ 标记写成「@名字」（@她、@别人、@全体、没有 id 的旧写法都是，带附件、带转发的也换）；手打的标记（起始字符已换成全角）照原样，没有转发与附件时首尾空白照留', () => {
     const K = WellKnownMetadataKeys;
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         {
           role: 'user',
@@ -886,7 +897,7 @@ describe('历史归并', () => {
   });
 
   it('回复的模型与 token 按类型取：存档里是 null 或空串的（存储把 undefined 存成 null）当没有，条目照样过协议的校验', () => {
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         { role: 'user', content: '在吗', timestamp: 1 },
         {
@@ -948,6 +959,7 @@ describe('历史归并', () => {
         { before, limit: 2, open: new Map(), skip: () => false },
         context(),
         { warn: () => {} },
+        { stamps: [] },
       );
       shapes.push(
         page.items.map(i => (i.kind === 'tool-call' ? `tool:${i.name}` : 'text' in i ? String(i.text) : i.kind)),
@@ -991,7 +1003,7 @@ describe('历史归并', () => {
   });
 
   it('时间线里记了时刻的思考段各是一步（与实时推送一样）：时刻取它第一段到的时刻，带用时与记下的 token；没记时刻的照旧接在前一段思考后面', () => {
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         { role: 'user', content: '查一下', timestamp: 1 },
         {
@@ -1039,7 +1051,7 @@ describe('历史归并', () => {
       timestamp,
       segments: [{ type: 'reasoning_text', ...thought } as never, { type: 'text', content: '好了' }],
     });
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         { role: 'user', content: '在吗', timestamp: 1 },
         reply(2, { content: '甲', startTime: null, endTime: null, tokens: null }),
@@ -1094,7 +1106,7 @@ describe('历史归并', () => {
       timestamp,
       metadata: { [K.HostNoticeKind]: 'zz-kind', ...metadata },
     });
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         notice(1, {
           [K.HostNoticeId]: 'bg_1',
@@ -1130,7 +1142,7 @@ describe('服务端归并的条目', () => {
   ] as const)('工具撤下后按存档退出码 %j 判定结果，不补命令展示', (exitCode, status) => {
     const args = { command: 'example' };
     const result = JSON.stringify({ stdout: '', stderr: '', exitCode });
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         { role: 'assistant', timestamp: 1, ...callTool('exec', args, 'p') },
         { role: 'tool', timestamp: 2, toolCallId: 'p', content: result, metadata: { callId: 'c', exitCode } },
@@ -1166,7 +1178,7 @@ describe('服务端归并的条目', () => {
       { role: 'tool', content: '读到的内容', toolCallId: 'b', timestamp: 3 },
       { role: 'tool', content: '对不上调用的结果', toolCallId: 'x', timestamp: 4 },
     ];
-    const calls = mergeArchive(raw, context()).filter(i => i.kind === 'tool-call');
+    const calls = mergeByStamp(raw, context()).filter(i => i.kind === 'tool-call');
     expect(calls.map(i => i.kind === 'tool-call' && [i.name, i.result, i.status])).toEqual([
       ['search', '搜索结果', 'completed'],
       ['read', '读到的内容', 'completed'],
@@ -1200,7 +1212,7 @@ describe('服务端归并的条目', () => {
         ],
       },
     ];
-    const calls = mergeArchive(raw, context()).filter(i => i.kind === 'tool-call');
+    const calls = mergeByStamp(raw, context()).filter(i => i.kind === 'tool-call');
     expect(calls.map(i => i.itemId)).toEqual(['call-1', '2/1', 'call-2']);
   });
 
@@ -1228,7 +1240,7 @@ describe('服务端归并的条目', () => {
         ],
       },
     ];
-    const items = mergeArchive(raw, {
+    const items = mergeByStamp(raw, {
       ...context(),
       declared: tool =>
         tool === 'exec' ? { display: { kind: 'command', fields: { command: 'command' } } } : undefined,
@@ -1260,7 +1272,7 @@ describe('服务端归并的条目', () => {
         segments: [{ type: 'tool_call', name: 'x', args: null as unknown as Record<string, unknown>, result: 'ok' }],
       },
     ];
-    const items = mergeArchive(raw, context());
+    const items = mergeByStamp(raw, context());
     expect(items.filter(i => i.kind === 'tool-call').map(i => i.kind === 'tool-call' && i.args)).toEqual([
       {},
       {},
@@ -1294,7 +1306,7 @@ describe('服务端归并的条目', () => {
       { role: 'tool', content: 'ok', toolCallId: 'a', timestamp: 4 },
     ];
     const said = (room: boolean) =>
-      mergeArchive(raw, context(room)).flatMap(i =>
+      mergeByStamp(raw, context(room)).flatMap(i =>
         i.kind === 'agent-message' ? [[i.text, toSource(i.undelivered?.reason)]] : [],
       );
     expect(said(true)).toEqual([
@@ -1350,7 +1362,7 @@ describe('服务端归并的条目', () => {
       },
     ];
     const shown = (room: boolean) =>
-      mergeArchive(raw, context(room)).flatMap(i =>
+      mergeByStamp(raw, context(room)).flatMap(i =>
         i.kind === 'agent-message'
           ? [['agent', i.text, toSource(i.undelivered?.reason)]]
           : i.kind === 'notice'
@@ -1394,7 +1406,7 @@ describe('服务端归并的条目', () => {
       { role: 'user', content: '人呢', timestamp: 3 },
       { role: 'assistant', content: '来了', timestamp: 4 },
     ];
-    expect(mergeArchive(raw, context()).flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.raw]] : []))).toEqual([
+    expect(mergeByStamp(raw, context()).flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.raw]] : []))).toEqual([
       ['在', '{"mood":"平静","message":"在"}'],
       ['来了', undefined],
     ]);
@@ -1420,7 +1432,7 @@ describe('服务端归并的条目', () => {
         metadata: { ...turn, [WellKnownMetadataKeys.TurnRecord]: { outcome: 'aborted', from: 0 } },
       },
     ];
-    expect(mergeArchive(raw, context(true)).map(i => [i.kind, i.at])).toEqual([
+    expect(mergeByStamp(raw, context(true)).map(i => [i.kind, i.at])).toEqual([
       ['user-message', 10],
       ['agent-message', 11],
       ['tool-call', 11],
@@ -1435,7 +1447,7 @@ describe('服务端归并的条目', () => {
       { role: 'tool', content: 'ok', toolCallId: 'gone', timestamp: 21, metadata: turn },
       { role: 'assistant', content: '在', timestamp: 22, metadata: turn },
     ];
-    expect(mergeArchive(raw, context()).map(i => [i.kind, i.itemId])).toEqual([
+    expect(mergeByStamp(raw, context()).map(i => [i.kind, i.itemId])).toEqual([
       ['user-message', '20'],
       ['agent-message', '22/0'],
     ]);
@@ -1472,7 +1484,7 @@ describe('服务端归并的条目', () => {
 
     it('按读到的切的页里它从第二次调用开始：时间线从这一页的第一次调用前面画起，被别的消息隔开的后一组接着画，没写下结果的调用照样画出', () => {
       const raw = [call(2, 2), result(2, 3), { role: 'user', content: '路过', timestamp: 4 }, call(3, 5), final(6)];
-      expect(mergeArchive(raw, context(), undefined, undefined, undefined, true).map(fromItem)).toEqual([
+      expect(mergeByStamp(raw, context(), true).map(fromItem)).toEqual([
         said('二'),
         card(2),
         { kind: 'user', text: '路过', files: [] },
@@ -1519,7 +1531,7 @@ describe('服务端归并的条目', () => {
       },
       { role: 'assistant', kind: 'outbound-audio', content: '[音频: 一段话 | ref:data:/a.wav]', timestamp: 5 },
     ];
-    const items = mergeArchive(raw, context());
+    const items = mergeByStamp(raw, context());
     expect(items.map(i => [i.kind, i.turnId])).toEqual([
       ['user-message', undefined],
       ['user-message', undefined],
@@ -1535,7 +1547,7 @@ describe('服务端归并的条目', () => {
     // 语音按存档格式（音频）还原
     expect(items[5]).toMatchObject({ attachments: [{ kind: 'audio', src: 'data:/a.wav' }] });
     expect(new Set(items.map(i => i.itemId)).size).toBe(items.length);
-    expect(mergeArchive(raw, context()).map(i => i.itemId)).toEqual(items.map(i => i.itemId));
+    expect(mergeByStamp(raw, context()).map(i => i.itemId)).toEqual(items.map(i => i.itemId));
   });
 
   it('回合里发出的 [错误] 记成的事件标记：还原出的通知带这一轮的 id，与实时推送一样并进回合；没记回合的不带', () => {
@@ -1545,7 +1557,7 @@ describe('服务端归并的条目', () => {
       if (!message) throw new Error('outboundMarkerMessage 没给出事件标记');
       return turnId ? { ...message, metadata: { [WellKnownMetadataKeys.TurnId]: turnId } } : message;
     };
-    const items = mergeArchive(
+    const items = mergeByStamp(
       [
         { role: 'assistant', content: '答', timestamp: 1, metadata: { [WellKnownMetadataKeys.TurnId]: 'turn-9' } },
         { ...marker('[错误] 出错了', 'turn-9'), timestamp: 2 },

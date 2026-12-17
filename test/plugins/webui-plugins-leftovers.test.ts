@@ -14,6 +14,7 @@ import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/rou
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件列表交出配置文档里留下的段与密钥存储里没人引用的键，两样都可以删。留下的段是没有装载的插件的段：实例与它的模块都没登记，
@@ -103,6 +104,7 @@ async function world() {
     services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
     self: 'zz-webui',
     versions: () => () => undefined,
+    logger: silentLogger(),
   });
   return {
     doc,

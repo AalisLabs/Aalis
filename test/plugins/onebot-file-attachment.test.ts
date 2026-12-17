@@ -758,6 +758,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       { limit: 100, open: new Map(), skip: () => false },
       room,
       { warn() {} },
+      { stamps: [] },
     );
     return {
       live: toSource(notAccepted(result.error, result)),

@@ -591,6 +591,8 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-gateway：收到入站时或之后比对代号时会话管理不在（如它重载的空档），不再把这条当成会话删除之前的一代放掉：两次取到的代号都有而且不同才放掉，其余照常往下走，agent 不在时照常回「Agent 服务不可用」，排队的指令经 `preceding` 照常执行。原先有一次取不到代号就算换了代，这条不交给 agent、也不回提示，指令也不执行。
+- @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-session-server：`WorkspaceInfo` 加 `unregistering`，`listWorkspaces()` 列出正在取消登记的工作区时带 `unregistering: true`。会话服务按它认正在取消登记的工作区，不再自己另记：取消登记途中会话服务重载过，在这个工作区里建会话、再取消登记它照样回 `not-found`，再登记它的目录照样回 `invalidParams`，原因用会话服务的字典；原先重载之后回 `internalError`，原因是会话管理里写死的中文。不经会话协议开始的取消登记同样认得。
 - @aalis/plugin-authority：权限页建组、改条目与删组时，别的组按校验之后的写回：`authorityGroups` 整项不是映射的按没有组，不再拆开写进去（原先写成一个字符串时逐字拆成一串单字符的组键），放行条目不是列表的组不写回（原先原样写回）。裁决同样不认整项不是映射的，原先写成列表时按下标当组名。
 - @aalis/api-commands（破坏性）、@aalis/plugin-commands、@aalis/plugin-authority：`Command` 加 `aliasPolicy`（按 alias 执行时的权限声明，这一层与祖先各层的里最严的），`getAll` 的每项都带，替换实现要给出它。权限页「操作门槛」里同名指令栈顶那一层的一行同时管原名与 alias 两条路，两条路的声明不同时，插件的声明、生效的声明与改门槛的回执都分开写两项、各带敲法；原先只写原名那一条（取各层里最严的），按 alias 敲时实际用的门槛可能比页上写的低。
 - @aalis/api-session-settings：新导出 `sessionFieldLevel(spec)`：一项的门槛，即声明的 `minLevel`，没写即只有 owner。
@@ -2991,8 +2993,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 被动的取法另按会话设置判
 
-- @aalis/api-session-manager（破坏性）：取用判定 `TakeVerdict` 的 `ok: true` 一支加 `passive: boolean`，答被动的取法（自动发生、不是有人要的）能不能取；实现 `canTake` 的要补上它：同一会话、同一棵会话树为 `true`，别的在范围内、并且目标没有主人或当前会话许被动的取私聊时为 `true`，其余为 `false`。`takeFrom` 在会话管理不在时，同一会话 id 也答 `passive: true`。
-- @aalis/plugin-session-manager：被动的取法能不能取按当前会话的「自动带进来的会话」`passiveScope` 判（见「未发布」开头 @aalis/plugin-session-manager 删 `takeScope` 的那一条），同一会话、同一棵会话树照答 `true`。
+- @aalis/api-session-manager（破坏性）：取用判定 `TakeVerdict` 的 `ok: true` 一支加 `passive: boolean`，答被动的取法（自动发生、不是有人要的）能不能取，怎么判见「未发布」开头 @aalis/api-session-manager 把对别的会话做事分读与操作的那一条。`takeFrom` 在会话管理不在时，同一会话 id 也答 `passive: true`。
+- @aalis/plugin-session-manager：被动的取法读时同一会话、同一棵会话树答 `true`，别的按当前会话的「自动带进来的会话」`passiveScope` 判（见「未发布」开头 @aalis/plugin-session-manager 删 `takeScope` 的那一条）；操作时一律为 `false`。
 - @aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：跨会话历史的被动注入、向量的被动召回与关系图的注入改看判定的 `passive`，原先看 `inRange`。工具（`recent_messages`、`memory_recall`、文件与媒体）不看它，照旧。
 
 ### 子会话不带人设

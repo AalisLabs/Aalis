@@ -6,6 +6,7 @@ import { hostedApp, panelBoot } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 停机开始后 core 的管理动作一律返回 false。插件还在注册表里时，路由要回「拒绝」（409），不能说插件不存在。
 // 真实 App + 真实路由，配置落盘用内存 provider；不监听端口、不连任何外部服务。
@@ -33,6 +34,7 @@ function world(config: Partial<ConfigDocument>) {
         services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
         self: 'console',
         versions: () => () => undefined,
+        logger: silentLogger(),
       });
     },
   });

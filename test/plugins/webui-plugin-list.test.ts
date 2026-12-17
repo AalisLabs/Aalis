@@ -79,6 +79,7 @@ function mountPluginRoutes(
     services: app.bind({ services }).services.use,
     self: 'zz-webui',
     versions: () => () => undefined,
+    logger: silentLogger(),
   });
   return { invoke };
 }

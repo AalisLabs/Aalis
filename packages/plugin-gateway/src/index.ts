@@ -174,7 +174,8 @@ function runGateway({
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
    * 会话管理在场时，收到消息就记下会话代号，再等 recordInbound 收录。新房间等建档落定（记录落盘、建档通知与窗口的场所记录），
    * 各读取方在相位里按记下的字段取。收录交回 false 或会话代号与收到时不同就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
-   * 每个相位、arrive 与 handleMessage 之前都比对代号，避免触发判定和流控给已删除的会话建状态、排定时器、影子归档。
+   * 每个相位、arrive 与 handleMessage 之前都比对代号，避免触发判定和流控给已删除的会话建状态、排定时器、影子归档；收到时或比对时
+   * 会话管理不在（如它重载的空档）的不比，照常往下走。
    * 没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。所有相位之前先打到达序号
    * （这次运行内递增），判定、吞噬、开轮与回合结束各行据它串起这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
    * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
@@ -192,9 +193,14 @@ function runGateway({
         );
         return;
       }
-      /** 会话代号与收到消息时不同就记一行并交回 true */
+      /** 会话代号与收到消息时不同：两次都取得到才比，有一次会话管理不在的不算 */
+      const superseded = (): boolean => {
+        const now = generationOf(message.sessionId);
+        return generation !== undefined && now !== undefined && now !== generation;
+      };
+      /** superseded 时记一行并交回 true */
       const stale = (phase: InboundPhase): boolean => {
-        if (generationOf(message.sessionId) === generation) return false;
+        if (!superseded()) return false;
         logger.use.debug(
           `[${phase}] 会话删除之前的一代${arrivalTag(message)}，放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
         );
@@ -212,7 +218,7 @@ function runGateway({
           place();
           await before?.handed;
           await data.agent?.idle(message.sessionId);
-          return generationOf(message.sessionId) === generation;
+          return !superseded();
         },
       };
       const phaseDone = (phase: InboundPhase, reachedEnd: boolean, start: number) => {

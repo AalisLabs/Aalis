@@ -107,6 +107,7 @@ describe('金丝雀密钥不进主配置文件', () => {
       services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
       self: 'zz-webui',
       versions: () => () => undefined,
+      logger: silentLogger(),
     });
 
     const put = await invoke('PUT /api/plugins/:name/config', {

@@ -282,7 +282,7 @@ export function createTimeline(deps: TimelineDeps) {
     isOwner: deps.isOwner,
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
   });
-  function readPage(sessionId: string, page: HistoryQuery, marks?: PageMarks) {
+  function readPage(sessionId: string, page: HistoryQuery, marks: PageMarks) {
     const context: MergeContext = {
       ...itemContext(sessionId),
       room: deps.isRoom(sessionId),

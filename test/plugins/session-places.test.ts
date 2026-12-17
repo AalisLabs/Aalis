@@ -23,8 +23,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 私聊也一样；其余按根会话记下的工作区，没记的是默认工作区。
 // 场所记录存在记忆后端里，带显示名与插件的 metadata（会话设置的场所层就在那里），换会话照样生效；默认工作区没有名字，显示名由
 // 读者经 placeLabel 给。工作区由 owner 登记，以随机的固定编号标识；取消登记连同它下面的会话一起删，记录与它的设置随之删掉，
-// 文件不动；取消登记期间在它里面建根会话、再取消一次、再登记它的目录都被拒，记录要等删完会话树才删，途中被单独删掉、又按 id
-// 建回来的会话不删；落盘的一批里先删旧记录、再写新的。窗口的文件夹名由窗口键的三段各自按 UTF-16 码元转义而来。
+// 文件不动；取消登记期间照样列出（带 unregistering），在它里面建根会话、再取消一次、再登记它的目录都被拒，记录要等删完会话树
+// 才删，途中被单独删掉、又按 id 建回来的会话不删；落盘的一批里先删旧记录、再写新的。窗口的文件夹名由窗口键的三段各自按 UTF-16
+// 码元转义而来。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -490,14 +491,20 @@ describe('工作区', () => {
     expect(again.workspace.id, '再添加得到新编号').not.toBe(added.id);
   });
 
-  it('取消登记一开始，这个工作区就不接新的调用：途中在它里面建会话、再取消一次、再登记同一个目录都被拒；做完后这个目录能重新登记', async () => {
+  it('取消登记一开始，这个工作区就不接新的调用：途中照样列出、带 unregistering，在它里面建会话、再取消一次、再登记同一个目录都被拒；做完后这个目录能重新登记', async () => {
     const { host, sm } = await setup();
     const dir = folder('removing');
     const { workspace: old } = sm.addWorkspace(dir);
     await sm.createSession({}, { createdFrom: 'webui', workspace: old.id });
-    const during: { added?: unknown; created?: Promise<unknown>; removed?: Promise<void> } = {};
+    const during: {
+      listed?: unknown;
+      added?: unknown;
+      created?: Promise<unknown>;
+      removed?: Promise<void>;
+    } = {};
     host.events.use.on('session:deleted', () => {
       if (during.created) return;
+      during.listed = sm.listWorkspaces();
       try {
         during.added = sm.addWorkspace(dir);
       } catch (err) {
@@ -508,6 +515,7 @@ describe('工作区', () => {
     });
 
     await sm.removeWorkspace(old.id);
+    expect(during.listed).toEqual([{ id: 'default' }, { ...old, unregistering: true }]);
     await expect(during.created).rejects.toThrow(`工作区不存在：${old.id}`);
     await expect(during.removed).rejects.toThrow(`工作区不存在：${old.id}`);
     expect(during.added).toEqual(new Error(`这个目录的工作区正在取消登记：${dir}`));
