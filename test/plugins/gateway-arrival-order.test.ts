@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { gateway, INBOUND_PHASE_ORDER, type InboundPhase } from '../../packages/api-gateway/src/index.js';
+import {
+  gateway,
+  INBOUND_PHASE_ORDER,
+  type InboundPhase,
+  type InboundPhaseData,
+} from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -142,6 +147,14 @@ describe('网关按先后', () => {
     gate.release();
     await pending;
     expect(calls).toEqual([phase === 'inbound:command' ? '新服务记下' : 'arrive:甲', '新服务接收']);
+  });
+
+  it('相位数据的 agent 只读，类型上不许赋值', () => {
+    const assign = (data: InboundPhaseData) => {
+      // @ts-expect-error agent 只读
+      data.agent = undefined;
+    };
+    void assign;
   });
 
   it('记下的先后：前一条还没记下时，后一条等它', async () => {

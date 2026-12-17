@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/api-gateway（破坏性）：`InboundPhaseData.agent` 改为只读，读取时取当前的 agent 服务（相位之间与中间件等待期间可能换人）；中间件不能再给它赋值，类型检查报错，在默认网关上运行时抛 `TypeError`。
+- @aalis/plugin-session-manager：附件文件名的上限由 209 字节放宽到 250 字节，只给元信息文件名的 `.json` 留出 5 字节，本地存储的临时文件名不带原名、不再另留；原名是 100 个汉字的附件留下 76 个字，原先 62 个。
+- @aalis/plugin-webui-server：换前端的恢复页（`/__clients`）切换失败、回应正文不是 JSON 时（如网络服务入站核对回的 403），原因取正文，去掉首尾空白、只取前 200 个字符；「需要 owner 权限」的提示只在 401（没登录）时出，403 不再出。
 - @aalis/plugin-user-relation：联系评分（`user_relation_score`，以及 `user_relation_recommend_persons` 给候选打分）枚举路径有了扩展次数上限：先算完短的路径，路径太多时停在上限处，分数只算已找到的路径（比算全时低），结果里写明只看了一部分；推荐给全部候选打分合计用一份上限，均分给各个候选。原先深一点的一次评分要把全部路径枚举完，能占住进程十几秒。`RelationService.scoreBetween` 多了选项 `expansionLimit` 与结果 `partial`。
 - @aalis/plugin-user-relation（破坏性）：`RelationService.evictByQuota` 的配额去掉 `personSeed`、`entitySeed`、`eventSeed`、`reverseEdgeFactor` 与 `pagerankComponentScale`，PageRank 的种子权固定为人物 2、实体 1.5、事件 1，反向边系数 0.5、按连通分量缩放，与原先不传时相同。
 - @aalis/plugin-user-relation：整理模型只填了服务或模型其中一项时，`/relation consolidate`、`/relation maintain` 与 `/relation event-duplicates` 也按填了的那项挑模型，与淘汰前的自动整理一样；原先这三条指令当作没填，只统计候选、不改图。
@@ -641,7 +644,7 @@
 - @aalis/plugin-adapter-onebot 在提及等标记前遇到选中的分隔符时照常分条。实现端先通过事件确认账号后，适配器会忽略连上时发出、返回账号与事件不符的查询应答，其他在途动作继续执行。
 - @aalis/plugin-tool-onebot 按转发编号查询时能看到其他适配器实例已存下的收件会话。按消息号取回语音失败时，工具报告实现端的换取错误、格式不支持或转码失败等具体原因。
 
-- @aalis/plugin-session-manager 删除父会话时等各级子会话清理完成，并发删除的失败由各自的调用报告。会话管理重载后，同一存储上的在途附件仍保留到交接完成。附件主名按 UTF-8 字节截断，元信息与本地写入的临时文件名也不超过 255 字节。
+- @aalis/plugin-session-manager 删除父会话时等各级子会话清理完成，并发删除的失败由各自的调用报告。会话管理重载后，同一存储上的在途附件仍保留到交接完成。附件主名按 UTF-8 字节截断，附件与它的元信息的文件名都不超过 255 字节。
 - @aalis/plugin-gateway 在入站各相位取当前 agent，派发时服务下线会回复不可用，服务换人则交给当前提供者。
 - @aalis/plugin-session-server 上线时通过 agent 的空闲通知接手在跑的会话。范围回滚的空闲检查包括摘要里的全部后台工作。显示名变化时，列表同步更新各级子孙的路径。等待入口平台时会话被删除或替换，设置查询回 `not-found`。
 - @aalis/plugin-session-server 读取最近一页历史时，已知在跑的回合可由上一轮的结束记录定界。工具撤下后，历史仍按存档中的非零退出码显示失败。
@@ -1715,7 +1718,7 @@
 - @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
 - @aalis/runtime：找不到插件的配置段不再告警：冷启动时的「配置段 "<键>" 对应的插件未找到，已忽略；若已卸载可删除该段（其中可能含密钥）」，与冷启动、热扫描、配置热重载时的「多实例配置 "<键>" 对应的模块 "<模块>" 未找到，跳过」都不再有。插件可以晚到（如别的插件接上的目录里的），启动时找不到不等于没装，原先这类插件的配置段每次启动都被报成残留、引导去删。没有装载的插件留下的配置段在 WebUI「插件」区的「没有装载的插件留下的配置」里看与删。
-- @aalis/plugin-webui-server：开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。有插件的 `apply` 一直不返回时一直不开门（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
+- @aalis/plugin-webui-server：激活就开门（登记扫描到的前端、监听端口），不等别的插件，有插件的 `apply` 一直不返回时管理页照常打得开（见「终端界面、QQ 适配器、定时任务、编排与 WebUI 激活就开工，不等别的插件」一节）；原先等别的插件都激活完、或激活超过阈值（缺省 60 秒）转入后台之后才开门。
 - @aalis/plugin-persona：跟随 storage 扫完人设卡的第一遍才登记服务、贡献与钩子，storage 换人时等最新的那一遍。不声明 `lifecycle`。
 - @aalis/plugin-tool-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：原先放在就绪回调里的事改在激活时做：tool-onebot 激活时就按平台在不在登记工具（不再声明 `lifecycle`），平台比它晚发布时先记一条 info「未检测到 OneBot 平台，暂不注册 OneBot 工具（平台上线后自动补注册）」、平台上线后补登记，原先在就绪时判、适配器起得来时不记这一条；trigger-policy 的平台级空闲计时从激活起算；trigger-laya 从激活起跟随触发插件的选择，启动托管侧车不再要求「应用已就绪」。
 - @aalis/plugin-authority：等级表 users.json 第一次载入之后才发布权限服务；原先先发布，storage 还没有提供者时改等级的回执带「未写入 users.json（等级表尚未载入），载入后写入」，这句去掉。storage 换成另一家时前一次读取还没读完的，只有最后发起的那次读取算数；原先先发起的那次后读完时，会按换之前那一家的文件重建等级表。网络策略在激活开头注入。
@@ -1723,6 +1726,7 @@
 ### 内核不计时，宿主给停机设上限
 
 - @aalis/core（破坏性）：删「激活超过阈值转入后台」：删 `AppOptions.slowThresholdMs` 与 `PluginStatusEntry.slow`。`apply` 不返回的激活没有时限，等它的 `register` 一直等，直到它被停用、卸载、重载、停机或依赖丢失拿下；它在初始化里发布的服务照常算有人提供，内核里只挡住 required 它还没发布的服务的插件；等到没有 `activating` 的插件才做的事（宿主冷启动之后的报就绪，管理页开门、OneBot 连接、终端界面与定时执行，见各自的条目）在它被拿下之前一直不做。原先转入后台时记的 warn「插件 "X" 激活超过 Nms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放」不再有。
+- @aalis/core（破坏性）：删「激活超过阈值转入后台」：删 `AppOptions.slowThresholdMs` 与 `PluginStatusEntry.slow`。`apply` 不返回的激活没有时限，等它的 `register` 一直等，直到它被停用、卸载、重载、停机或依赖丢失拿下；它在初始化里发布的服务照常算有人提供，内核里只挡住 required 它还没发布的服务的插件；等到没有 `activating` 的插件才做的事（宿主冷启动之后的报就绪与接上配置文件的热重载，OneBot 连接、终端界面与定时执行，见各自的条目）在它被拿下之前一直不做。原先转入后台时记的 warn「插件 "X" 激活超过 Nms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放」不再有。
 - @aalis/core（破坏性）：删清理宽限：删 `AppOptions.disposeTimeoutMs` 与 `PluginStatusEntry.lingering`。关闭一直等到这次激活交给内核的工作（`apply`、`onDispose` 返回的 Promise，`follow`、`registrar` 的撤回）全部落定；关完之前同一个 id 不起新的激活，卸载中的 id 登记不上。原先单项默认至多等 5000 毫秒，超过的旧实例显示 `lingering`；超过时记的 warn（「插件 "X" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活」「DisposableChain: 异步清理… 超过 Nms，放弃等待，继续后续清理」「Resources "X": …超过 Nms，放弃等待」）不再有。
 - @aalis/schema-config、@aalis/runtime（破坏性）：核心配置键 `slowThresholdMs` 删除，配置文件里留着的不再起作用；新增 `stopTimeoutSeconds`（停机等待上限，秒，默认 30，0 表示一直等，最大 2147483），每次停机时现读，改了不用重启；写错的值在那次停机时记一条 warn「配置项 stopTimeoutSeconds 的值 … 不可用：…，按默认值处理」，按默认值等；这条 warn 记在 App 的日志器上，随 `logLevel` 过滤。`CORE_RESTART_KEYS` 只剩 `logLevel`。
 - @aalis/core、@aalis/runtime：终止信号、输出断开、`host-shutdown` 引起的停机与 `host-restart` 的重启都至多等 `stopTimeoutSeconds`：到时记一条 error，点出还在关的插件与各自在等谁（插件都已关完时写明没返回的是宿主自己的清理），然后照常写完日志、退出进程。重启的停与停机的停是同一次、只计一次时：`/restart` 的停机还在等、终止信号又到时，只等一遍、只记一条。

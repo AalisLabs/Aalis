@@ -54,7 +54,7 @@ export default definePlugin({
 
 一条入站在这里的处理到此为止（被相位挡下、放掉、交给 agent 的那一轮结束）时，还没标交接完的，网关在消息上标交接完的时刻（`handedOver`）；交给 agent 的在它进 agent 的通道时就已标上。会话附件据此判附件还在不在路上（见 api-media 会话附件服务的 `receive`）；没一到就记的输入以它为位置（schema-message 的 `placeOf`）。
 
-`InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; agent: AgentService | undefined; chat?: ChatScope; preceding(): Promise<boolean> }`
+`InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; readonly agent: AgentService | undefined; chat?: ChatScope; preceding(): Promise<boolean> }`
 
 各相位读取 `agent` 时取当前服务。等待期间服务换人，网关把消息交给派发时的提供者。
 

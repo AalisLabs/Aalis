@@ -62,14 +62,45 @@ describe('renderClientSwitchPage', () => {
     expect(CLIENT_SWITCH_SCRIPT).toContain("method: 'POST'");
   });
 
-  it('切换前校验 res.ok（避免非 owner 假成功后误刷新）', () => {
+  it('切换成功（res.ok）才跳回首页', () => {
     expect(CLIENT_SWITCH_SCRIPT).toContain('r.ok');
     expect(CLIENT_SWITCH_SCRIPT).toContain("location.href = '/'");
   });
 
-  it('401/403 时提示需要 owner 权限', () => {
-    expect(CLIENT_SWITCH_SCRIPT).toContain('T.ownerHint');
-    expect(html).toContain('需要 owner 权限');
+  // 原因：JSON 取 error（401 是没登录，认证回的），不是 JSON 的取正文的前 200 个字符（403 是网络服务入站时按来源拒的），
+  // 没有正文写状态码。回应同 fetch 的，两种读法都有
+  it.each([
+    [401, JSON.stringify({ error: '未登录' }), '未登录', true],
+    [403, '请求来源与本服务不同源。\n', '请求来源与本服务不同源。', false],
+    [502, `<html>${'x'.repeat(300)}</html>`, `<html>${'x'.repeat(194)}`, false],
+    [502, '', 'HTTP 502', false],
+  ])('切换失败回 %i：写出原因，只有 401 提示需要 owner 权限', async (status, body, detail, hinted) => {
+    const texts = toSource(clientSwitchTexts('Aalis')).script;
+    let click: (() => void) | undefined;
+    const msg: { textContent?: string; className?: string } = {};
+    const elements: Record<string, unknown> = {
+      texts: { textContent: JSON.stringify(texts) },
+      go: {
+        addEventListener: (_type: string, handler: () => void) => {
+          click = handler;
+        },
+      },
+      msg,
+      client: { value: 'second', appendChild() {} },
+    };
+    const services = { 'webui-client': { providers: [{ contextId: 'first' }, { contextId: 'second' }] } };
+    runInNewContext(CLIENT_SWITCH_SCRIPT, {
+      document: { getElementById: (id: string) => elements[id], createElement: () => ({}) },
+      location: { href: '' },
+      fetch: async (_url: string, init?: { method?: string }) =>
+        init?.method === 'POST'
+          ? { ok: false, status, text: async () => body, json: async () => JSON.parse(body) }
+          : { ok: true, json: async () => ({ services }) },
+    });
+    await macrotask();
+    click?.();
+    await macrotask();
+    expect(msg).toEqual({ className: 'err', textContent: `切换失败：${detail}${hinted ? texts.ownerHint : ''}` });
   });
 
   it('无可用前端时给出明确提示而非空白', () => {

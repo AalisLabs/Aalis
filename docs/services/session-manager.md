@@ -222,14 +222,14 @@ interface SessionInfo {
 | 消费方 | 用法 | file:line |
 | --- | --- | --- |
 | `plugin-session-settings` | 场所层与本会话层的值存在场所与会话记录的 `metadata` 里（`listPlaces`、`updatePlace`、`updateSession`），可设的层里各工作区的先后照 `listWorkspaces`，按 `placeOf` 与 `isUnfiled` 定一个会话取哪几层；在会话表里没有的会话上写本会话层时先 `ensureSession` 建档；听 `session:created`、`session:deleted` 推设置变化 | `plugin-session-settings/src/provider.ts` |
-| `plugin-gateway` | 入站相位之前等 `recordInbound`（交回 `false` 的放掉），之后记下 `generationOf`，每个前置相位之前与交给 agent 之前再比（§2.5）；按 `getSession` 与 `roomClass` 判目标会话的房间类别，`owner-only` 的跳过触发与流控两个相位（结构性放行；可选依赖，缺席时全部照常走） | `plugin-gateway/src/index.ts` |
+| `plugin-gateway` | 收到入站就记下 `generationOf`，再等 `recordInbound`（交回 `false` 的放掉），每个前置相位之前与交给 agent 之前再比（§2.5）；按 `getSession` 与 `roomClass` 判目标会话的房间类别，`owner-only` 的跳过触发与流控两个相位（结构性放行；可选依赖，缺席时全部照常走） | `plugin-gateway/src/index.ts` |
 | `plugin-adapter-onebot` | 收到消息与通知时按地址 `openRoom` 找或建会话（抛错的这一件放掉、记告警），等 `roomSettled` 落定再存附件、入档、把交回的 id 写进入站；出站、认领、平台动作与上传按 `getSession` 与 `roomAddressOf` 取会话记下的账号与窗口（必需依赖） | `plugin-adapter-onebot/src/index.ts` |
 | `plugin-tool-onebot` | 当前会话的账号与窗口按 `roomAddressOf` 取；按调用方给的群号或 QQ 号找会话用 `findRoom`，还没有会话时报错、不建；按 id 取到的消息所在的窗口没有会话时按判不出来历拒绝（可选依赖，缺席时照实报它不在） | `plugin-tool-onebot/src/index.ts` |
 | `plugin-chat-approval` | 审批发往它的根会话记下的聊天窗口（`rootSessionOf`、`roomAddressOf`），回复按消息所在会话记下的聊天窗口认；推审批与提示时按窗口的地址 `openRoom` 找或建、等 `roomSettled` 落定再发，那里的会话删掉之后照样推到另建的会话，抛错的按没送达算；各处按地址的 `roomKey` 记（可选依赖，缺席时不发、不认应答） | `plugin-chat-approval/src/index.ts` |
 | `plugin-agent` | 按 `getSession` 判会话与它的根会话；登记 `session:holdings`（在跑的回合），删除时停下这个会话的回合并等它收尾；被按住的输入在等放开之前记下 `generationOf`、放开之后再比（§2.5） | `plugin-agent/src/index.ts` |
 | `plugin-scheduler` | `scheduler_create_job` 收下之前对目标会话调 `accessOf` 交操作的判定（§2.8）；登记 `session:holdings`（定时任务），删除时删掉指着这个会话的动态任务；动态任务收下时记下目标会话的 `generationOf`，之后不相等即目标删过；配置文件里的任务按 `isRetired` 认（§2.5） | `plugin-scheduler/src/index.ts` |
 | `plugin-subagent` | `createChildSession(parentId, { name, title, inputContext: task, metadata })` 派子代理（metadata 里是会话设置的 `childMetadata` 与子代理类型）；`agent:turn:after` 里回复了的一轮 `completeSession()`；`getChildren` 数并发；列会话、传话与空闲通知经 `accessOf` 按读判目标（§2.8）；用完预算时 `updateSession` 标记；交回结果后闲置到期 `deleteSession()` | `plugin-subagent/src/subagents.ts` |
-| `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7）；签发文件句柄时经 api-media 的 `attachmentForOwner` 判会话附件（`getSession`、`listSessions` 与 `accessOf`） | `plugin-session-server/src/sessions.ts` |
+| `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7）；签发文件句柄时经 api-media 的 `attachmentForOwner` 判会话附件（`getSession`、`listSessions` 与 `accessOf`） | `plugin-session-server/src/sessions.ts`、`plugin-session-server/src/files.ts` |
 | `plugin-memory-summary` | 选摘要模板读会话记录与 `roomClass`（可选依赖，缺席时用工作模板） | `plugin-memory-summary/src/index.ts` |
 | `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；必需依赖 | `plugin-file-reader/src/index.ts` |
 | `plugin-trigger-policy`、`plugin-trigger-laya`、`plugin-flow-control` | 按 `fromElsewhere` 认出从别的平台往房间里插话，直接放行 | 各自的 `src/index.ts` |

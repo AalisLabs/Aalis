@@ -15,7 +15,10 @@ import type { Localized } from '@aalis/schema-i18n';
 import { escapeHtml, textsBlock } from './html.js';
 import { t } from './texts.js';
 
-/** 前端切换恢复页的脚本：文档级 CSP 只许同源脚本，由 `/__clients.js` 给出 */
+/**
+ * 前端切换恢复页的脚本：文档级 CSP 只许同源脚本，由 `/__clients.js` 给出。切换失败时写出原因：认证回的 JSON 取 error，网络服务
+ * 入站时拒的（403、421）是纯文本，去掉首尾空白取前 200 个字符，都没有时写状态码；只有 401（没登录）提示要登录
+ */
 export const CLIENT_SWITCH_SCRIPT = `(function () {
   var SVC = 'webui-client';
   var PREFER = '/api/services/' + SVC + '/prefer';
@@ -67,9 +70,11 @@ export const CLIENT_SWITCH_SCRIPT = `(function () {
     })
       .then(function (r) {
         if (r.ok) { setMsg(T.switched, false); location.href = '/'; return; }
-        return r.json().catch(function () { return {}; }).then(function (j) {
+        return r.text().then(function (text) {
+          var j;
+          try { j = JSON.parse(text); } catch (e) { j = { error: text.trim().slice(0, 200) }; }
           var detail = (j && j.error) || ('HTTP ' + r.status);
-          var hint = (r.status === 401 || r.status === 403) ? T.ownerHint : '';
+          var hint = r.status === 401 ? T.ownerHint : '';
           setMsg(fill(T.failed, { detail: detail, hint: hint }), true);
           btn.disabled = false;
         });

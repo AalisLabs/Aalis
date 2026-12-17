@@ -610,7 +610,7 @@ webui-server 的全部 HTTP 路由，第三方前端照它实现；路由表与�
 
 - **路由表**：`WebuiRestRoutes` 是回 JSON 的路由，每项写 `query`（查询参数）、`body`（请求体）与 2xx 时的 `response`；`WebuiFileRoutes` 是回文件或页面的路由，写请求与 2xx 时的响应头（小写，不含 `Date`、`ETag` 这类传输层的头）。键是「方法 路径」，路径照 webui-server 登记的写法：`:name` 是一段路径参数，要 `encodeURIComponent`（实例 id 可能带 `@`、`/` 与 `:`）；`{*path}` 是其后的任意多段。`WebuiRestResponse<K>` 取一条 JSON 路由的回应。
 - **登录**：不要登录的只有 `/api/auth/` 下的四条与 `/frames/` 下的文件。其余的带登录 cookie，没登录的 `/api/` 请求回 401，页面回登录页。
-- **来源**：改状态的请求（非 GET）带 `Origin` 时要与本服务同源，否则回 403（见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「改状态的请求校验来源」）。
+- **来源**：改状态的请求（非 GET）带 `Origin` 时要与本服务同源，否则回 403（见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「主机名与来源核对」）。
 - **失败**：一律回 4xx 或 5xx 与 `ErrorResponse`。路由表里没有的 `/api/` 路径回 404。请求体不是 JSON 或太大、路径参数解不开时回 4xx，处理时出错回 500，`error` 只写一句说明，不带堆栈，原因记在服务端日志里。
 - **对得上**：webui-server 的路由一律按这张表登记，回 JSON 的处理函数只能回表里的回应或 `ErrorResponse`；路由都经按表登记的入口（`test/architecture/webui-routes.test.ts`）；启动时实际登记的路由与表逐条对上，每条路由的实际回应与类型对得上（`test/plugins/webui-rest-contract.test.ts`）。
 

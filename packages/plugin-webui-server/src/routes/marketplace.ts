@@ -1052,8 +1052,7 @@ export function registerMarketplaceRoutes(
     return isRecord(versions[version]) ? true : undefined;
   };
 
-  // 安装：owner 级（安装第三方代码 = 高危）。
-  // 交给 npm 的包名规格在 package-manager 的 validatePackageSpec 里统一校验——那里是所有调用方（含直接拿服务的插件）
+  // 安装：交给 npm 的包名规格在 package-manager 的 validatePackageSpec 里统一校验——那里是所有调用方（含直接拿服务的插件）
   // 的必经之路；不带版本时这里只判「是不是字符串」。带版本时先校验包名（拼进安装源地址之前，见 PKG_NAME_RE）、版本与渠道，
   // 再向安装源核这个版本在不在、属不属于所选渠道、比不比已装的新；安装源查不了时回 502，不装。
   route(expressApp, 'POST /api/marketplace/install', async (req, res) => {
@@ -1109,7 +1108,7 @@ export function registerMarketplaceRoutes(
     }
   });
 
-  // 卸载：owner 级。闸全在服务层（见 package-manager 的 uninstallOne）：市场只卸插件与
+  // 卸载：闸全在服务层（见 package-manager 的 uninstallOne）：市场只卸插件与
   // 前端界面；承载撤销通道的提供者、非 registry 来源、会断别人服务依赖的包同样拒绝。
   // 配置段与密钥默认留着，removeConfig 为 true 才一并删掉。
   route(expressApp, 'POST /api/marketplace/uninstall', async (req, res) => {
@@ -1139,7 +1138,7 @@ export function registerMarketplaceRoutes(
     }
   });
 
-  // 批量更新需要 owner 权限。包管理器整批预检版本映射才能发现 peer 冲突，回执的 restarting 指明是否重启。
+  // 批量更新：包管理器整批预检版本映射才能发现 peer 冲突，回执的 restarting 指明是否重启。
   route(expressApp, 'POST /api/marketplace/update', async (req, res) => {
     const raw = req.body?.targets;
     const requestedChannel = req.body?.channel;

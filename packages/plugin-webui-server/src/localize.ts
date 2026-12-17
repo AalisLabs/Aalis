@@ -4,9 +4,9 @@
 // WebUI 的读者是 owner 自己：一律按全局层的语言（i18n 的 { host: true } 读者），日期与时间按服务进程的时区，不看浏览器的
 // 语言与时区（会话与场所的语言设置管的是聊天平台上的读者）。
 // 最早挂的中间件包住 res.json：值里的文字对象渲染后再发，i18n 缺席或渲染抛错时按原文（抛错只告警一次）。路由里外的 JSON 回应
-// （认证的 401 与 403、闸门、未知 API、错误处理）都经过它；不经 res.json 的文字（纯文本的错误、登录页与恢复页、access.txt）
-// 用 render。原样数据（插件配置值、schema 的默认值、插件前端的数据）要跳过、Markdown 正文要转义时，路由在 res.json 之前经
-// renderWith 交代。
+// （认证的 401、闸门、未知 API、错误处理）都经过它；主机名与来源不过的 421、403 由网络服务在入站时直接回纯文本，不经过这里。
+// 不经 res.json 的文字（纯文本的错误、登录页与恢复页、access.txt）用 render。原样数据（插件配置值、schema 的默认值、
+// 插件前端的数据）要跳过、Markdown 正文要转义时，路由在 res.json 之前经 renderWith 交代。
 // ============================================================
 
 import { type I18nService, localizeFor, type RenderOptions } from '@aalis/api-i18n';

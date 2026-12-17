@@ -278,23 +278,21 @@ describe('写入（write）', () => {
     expect(await write('C:\\Users\\a<b>:c|d?.bin')).toBe(file('a_b__c_d_'));
     expect(await write(' .hidden. ')).toBe(file('hidden'));
     expect(await write('...')).toBe(file('file'));
-    expect(await write(`${'长'.repeat(100)}.bin`)).toBe(file('长'.repeat(62)));
+    expect(await write(`${'长'.repeat(100)}.bin`)).toBe(file('长'.repeat(76)));
   });
 
-  it('长中文主名按完整码点截断，元信息连同临时写入后缀不超过 255 字节', async () => {
+  it('长中文主名按完整码点截断，元信息的文件名不超过 255 字节', async () => {
     const { attachments } = await boot();
-    const tmp = '.tmp.4294967295.8640000000000000.ffffffff';
-    for (const [ext, bytes] of [
-      ['pdf', Buffer.from('%PDF-1.7\n')],
-      ['abcdefghij', BLOB],
+    for (const [ext, bytes, kept] of [
+      ['pdf', Buffer.from('%PDF-1.7\n'), 14],
+      ['abcdefghij', BLOB, 11],
     ] as const) {
       const name = `${'文'.repeat(61)}𠮷${'件'.repeat(16)}.${ext}`;
       expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
       const uri = await attachments.write(GROUP, { name, kind: 'file', bytes }, { from: 'webui' });
       const file = uri.split('/').at(-1)!;
-      expect(Buffer.byteLength(`${file}.json${tmp}`)).toBeLessThanOrEqual(255);
-      const stem = ext === 'pdf' ? `${'文'.repeat(61)}𠮷` : '文'.repeat(60);
-      expect(file).toBe(`${stem}.${hash(bytes)}.${ext}`);
+      expect(Buffer.byteLength(`${file}.json`)).toBeLessThanOrEqual(255);
+      expect(file).toBe(`${'文'.repeat(61)}𠮷${'件'.repeat(kept)}.${hash(bytes)}.${ext}`);
     }
   });
 

@@ -389,18 +389,14 @@ export function createApprovals(deps: ApprovalDeps) {
     for (const attendee of audience) deliver(pending, attendee);
   }
 
-  /** 发起方不要这张了：回合已中止，或已撤卡 */
-  function withdrawnBy({ signal, req }: Pending): 'turn-ended' | 'settings-changed' | undefined {
-    if (signal?.aborted) return 'turn-ended';
-    if (req.stale?.aborted) return 'settings-changed';
-    return undefined;
-  }
-
-  /** 发起时与轮到它推出时，不出卡、当场就结算的：服务已停、发起方不要了、在子会话里、有「这一轮都批」罩着、没人在场 */
+  /**
+   * 发起时与轮到它推出时，不出卡、当场就结算的：服务已停、发起方不要了（回合已中止，或已撤卡）、在子会话里、有「这一轮都批」
+   * 罩着、没人在场
+   */
   function withoutCard(pending: Pending, now: number): [SettledState, ApprovalSource, Answered?] | undefined {
     if (closed) return ['cancelled', 'shutdown'];
-    const withdrawn = withdrawnBy(pending);
-    if (withdrawn) return ['cancelled', withdrawn];
+    if (pending.signal?.aborted) return ['cancelled', 'turn-ended'];
+    if (pending.req.stale?.aborted) return ['cancelled', 'settings-changed'];
     if (pending.kind === 'subtask') return ['denied', 'subtask'];
     const grant = grantFor(pending);
     if (grant) return ['approved', 'answer', { grant }];

@@ -21,7 +21,7 @@ Gateway 是 Aalis 的运行时编排中枢，负责：
 interface InboundPhaseData {
   message: IncomingMessage;
   metadata: Record<string, unknown>;
-  agent: AgentService | undefined;
+  readonly agent: AgentService | undefined;   // 每次读取时取当前的 agent 服务，不在时为 undefined
   chat?: ChatScope;   // 这条入站所在的聊天窗口；带 source 的内部注入没有
   preceding(): Promise<boolean>;
 }

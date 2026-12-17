@@ -899,7 +899,7 @@ describe('结算', () => {
     expect(pushed(c)).toHaveLength(1);
   });
 
-  it('已中止的回合发起：不排队、不推卡，直接 cancelled', async () => {
+  it('已中止的回合发起：不排队、不推卡，直接 cancelled；发起方同时已撤卡的也记回合结束', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     // 同一会话已有一张卡在等：中止了的请求也不排在它后面空等
@@ -907,8 +907,10 @@ describe('结算', () => {
     const abort = new AbortController();
     abort.abort();
     const r = request(mine, {}, abort.signal);
+    const withdrawn = request(mine, { stale: AbortSignal.abort() }, abort.signal);
     await flush();
-    expect(r.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
+    for (const settled of [r, withdrawn])
+      expect(settled.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
     expect(pushed(c)).toHaveLength(1);
   });
 

@@ -61,8 +61,8 @@ export type InboundPhase = (typeof INBOUND_PHASE_ORDER)[number];
 export interface InboundPhaseData {
   message: IncomingMessage;
   metadata: Record<string, unknown>;
-  /** 当前可用的 agent 服务；plugin-gateway 在调度前已注入（可能为 undefined）。 */
-  agent: AgentService | undefined;
+  /** 当前可用的 agent 服务（不在时为 undefined），每次读取时取当前的：相位之间与中间件等待期间可能换人 */
+  readonly agent: AgentService | undefined;
   /** 这条入站所在的聊天窗口；带 source 的内部注入没有 */
   chat?: ChatScope;
   /** 在这个会话的入站先后里等前面的都处理完，交回会话是不是还是这一条到时的那一代；只给指令相位里处理掉这一条的一方用 */
@@ -142,7 +142,6 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 ```ts
 import { agent } from '@aalis/api-agent';
-import type { AgentService } from '@aalis/api-agent';
 import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE, INBOUND_PHASE_ORDER } from '@aalis/api-gateway';
 import type { GatewayService, InboundPhaseData } from '@aalis/api-gateway';
@@ -200,11 +199,13 @@ export default definePlugin({
         const generation = generationOf(message.sessionId);
         // 会话管理说不往下交的（删除之前的一代、建档没能落盘）放掉
         if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) return;
-        const agentSvc: AgentService | undefined = agent.present ? agent.use : undefined;
         const data: InboundPhaseData = {
           message,
           metadata: {},
-          agent: agentSvc,
+          // 相位之间与中间件等待期间 agent 都可能换人，交接时取当前服务
+          get agent() {
+            return agent.present ? agent.use : undefined;
+          },
           // 指令相位里处理掉这一条的一方调它：定下位置，等前面的都判完、agent 那里这个会话空闲
           preceding: async () => {
             place();
@@ -303,7 +304,7 @@ export default definePlugin({
 - **出站的约定**：发出方经 `dispatchOutbound()` 发出站消息，走 `outbound:dispatch` 钩子链（脱敏、限速、审计等中间件挂在这里），默认动作 emit `outbound:message`；平台适配器监听 `outbound:message` 接收最终发送指令（它是链尾）。以网关为可选依赖的发出方在网关不在时直接 emit `outbound:message`（见 §6 的回退），这条路不经钩子链（`packages/api-gateway/src/index.ts`）。
 - **COMMAND 相位与在跑的一轮**：`inbound:command` 排在最前。指令意图确认的回复（发出者本人在同一会话的下一条消息）在这里命中即被吞掉、不进入后续相位，**不会**被当成输入插进这个会话在跑的一轮（`packages/plugin-commands/src/index.ts`）。若你新增相位插在 COMMAND 之前并 swallow 消息，会破坏这一语义。人在回路确认机制本身见 `concepts/security-model.md` 与 `plugins/plugin-authority.md`。
 - **代谁执行用 `people` 而非 `userId`**：系统侧触发器（scheduler / workflow 等）投递的 `IncomingMessage` 应填 `people: [{ platform, userId }, …]`，表示「AI 代谁执行」，没有人的写 `[]`；agent 拼工具调用上下文的这一轮的人时优先用 `people`，权限服务按名单里各人此刻的等级裁决，避免提权（`packages/schema-message/src/index.ts`）。`people` 不能由 LLM 在工具入参里自由指定。
-- **`source` 标识系统侧注入**：闲置触发、定时任务、workflow 等触发器投递的消息必须设置 `IncomingMessage.source`；平台适配器投递真人消息**不得**设置。带 `source` 的消息被视为内部注入：不经触发策略（不计数、不改写 `triggerType`），不过回复后冷却，不过指令解析（声明了 `ownerApproved` 的除外，见 [注入的文字不执行指令](../concepts/security-model.md#注入的文字不执行指令)），禁言与限速照常生效。带 `source` 的输入在 agent 里各自成一轮，不与别的输入叠加，注入方的来源应当标识发送方（`packages/schema-message/src/index.ts`）。
+- **`source` 标识系统侧注入**：闲置触发、定时任务、workflow 等触发器投递的消息必须设置 `IncomingMessage.source`；平台适配器投递真人消息**不得**设置。带 `source` 的消息被视为内部注入：不经触发策略（不计数、不改写 `triggerType`），不过回复后冷却，不过指令解析（声明了 `ownerApproved` 的除外，见 [注入的文字不执行指令](../concepts/security-model.md#注入的文字不执行指令)），禁言与限速照常生效；受众只有 owner 的会话除外，它们跳过整个流控相位（plugin-gateway 的[结构性放行](../plugins/plugin-gateway.md#结构性放行)）。带 `source` 的输入在 agent 里各自成一轮，不与别的输入叠加，注入方的来源应当标识发送方（`packages/schema-message/src/index.ts`）。
 - **到达序号**：每条入站在所有相位之前打一个这次运行内递增的到达序号（`IncomingMessage.arrival`，网关重载后从头计），被指令相位吞掉的也有。它只用于日志关联：触发插件的判定行、流控与网关的吞噬行、网关排进会话的队与判完了等前面的话两行、media 识图结束与识别失败的告警行、agent 每条输入的去向与回合结束行都带 `#序号`。网关的两行是 debug：等收录之前排进会话的队时一行（`排进会话的队 #序号: session=…`，不带相位）；判完之后前面还有没判完的、真的要等时一行（`[inbound:dispatch] 判完了，等前面的话 #序号: session=…`），不用等的不记。不落库、不进模型。
 - **`ingressMessage` 在这条输入落定时返回**：注入方（编排的 agent 节点、子任务的追问）据此知道它没开轮：返回时还没认到这一轮的结局，就是在相位里被挡下或被放掉。
 - gateway 自身不碰 storage / 网络出口；附件落盘、经 SSRF 守卫取网址（网络服务的 `fetchUntrusted`）等是适配器与 media 层的事，见 `concepts/storage-uri-grammar.md` / `concepts/security-model.md`。

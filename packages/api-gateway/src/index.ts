@@ -30,8 +30,8 @@ import { t } from './texts.js';
 export interface InboundPhaseData {
   message: IncomingMessage;
   metadata: Record<string, unknown>;
-  /** 当前可用的 agent 服务；gateway 的提供者在调度前已注入。 */
-  agent: AgentService | undefined;
+  /** 当前可用的 agent 服务（不在时为 undefined），每次读取时取当前的：相位之间与中间件等待期间可能换人 */
+  readonly agent: AgentService | undefined;
   /**
    * 这条入站所在的聊天窗口：网关对没有 source 的入站按这个平台适配器的类型声明算一次（{@link chatScopeOf}），平台服务缺席时
    * 按没声明类型算；带 source 的内部注入没有。回复策略据它的多方标记判生效范围

@@ -32,8 +32,11 @@ import { t } from './texts.js';
 export const ATTACHMENT_KINDS: readonly AttachmentKind[] = ['image', 'audio', 'video', 'file'];
 /** 每个会话目录里的说明：文件名不带内容哈希，与附件不会重名 */
 const README = 'README.txt';
-/** 单段上限扣除元信息与本地原子写后缀，给进程号、毫秒时间戳、随机段分别留 10、16、8 位，文件名不随进程变化 */
-const FILE_BYTES = 255 - Buffer.byteLength('.json.tmp.4294967295.8640000000000000.ffffffff');
+/**
+ * 附件文件名的字节上限：单段上限 255 扣掉元信息文件名多出的 `.json`。本地存储原子写的临时文件名是定长的随机名（21 字节），
+ * 不带原名，不另扣
+ */
+const FILE_BYTES = 255 - Buffer.byteLength('.json');
 /** 文件名里不能有的字符：控制字符、Unicode 行段分隔符、Windows 文件名的保留字符，与正文里附件引用的结束符 `]` */
 const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*\]]/gu;
 /**
