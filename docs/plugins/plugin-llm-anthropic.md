@@ -20,7 +20,7 @@ definePlugin({
 })
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 ``provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use, { finalUsageOnly: true }), { entryId: `${lifecycle.use.id}/${modelId}`, label })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、5xx 与流里报的过载或服务端内部错误报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），4xx（含 429）不重发。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 ``provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), { entryId: `${lifecycle.use.id}/${modelId}`, label })``：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、5xx 与流里报的过载或服务端内部错误报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），4xx（含 429）不重发。
 
 ## 配置
 

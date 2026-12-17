@@ -488,9 +488,28 @@ it.each([
   expect((await memory.getMetadata('summary', 's'))?.summary).toBeUndefined();
   expect((await memory.getHistory('s')).map(m => m.content)).toEqual([original.content]);
 });
-it('Ollama 只报了输出数，不能把输入记作零', async () => {
-  const { model } = await setup(ollama, () => Response.json({ message: { content: '答' }, done: true, eval_count: 2 }));
+// Ollama 的计数为 0 时原生应答不写这一项
+it('Ollama 没写输入计数时按 0 记，照样记这次的用量', async () => {
+  const { model, usages } = await setup(ollama, () =>
+    Response.json({ message: { content: '答' }, done: true, eval_count: 2 }),
+  );
+  expect((await model.chat(ask)).usage).toEqual({ promptTokens: 0, completionTokens: 2, totalTokens: 2 });
+  expect(usages).toMatchObject([{ inputTokens: 0, outputTokens: 2 }]);
+});
+it.each([-1, '3'])('Ollama 输入计数写成 %s 时与别的服务商一样不记这次的用量', async promptEvalCount => {
+  const { model, usages } = await setup(ollama, () =>
+    Response.json({ message: { content: '答' }, done: true, prompt_eval_count: promptEvalCount, eval_count: 2 }),
+  );
   expect((await model.chat(ask)).usage).toBeUndefined();
+  expect(usages).toEqual([]);
+});
+it('Ollama 流式终帧没写输出计数时按 0 记，照样记这次的用量', async () => {
+  const { model, usages } = await setup(
+    ollama,
+    () => new Response(nd({ message: { content: '答' } }) + nd({ done: true, prompt_eval_count: 3 })),
+  );
+  expect((await chunks(model)).at(-1)?.usage).toEqual({ promptTokens: 3, completionTokens: 0, totalTokens: 3 });
+  expect(usages).toMatchObject([{ inputTokens: 3, outputTokens: 0 }]);
 });
 it('Ollama 末行不带换行时结束原因和用量也要保留', async () => {
   const { model } = await setup(
@@ -1293,7 +1312,7 @@ it.each([
   );
   for await (const chunk of model.chatStream!(ask)) {
     expect(chunk.contentDelta ?? chunk.toolCallProgress).toBeDefined();
-    expect(chunk.usage).toBeUndefined();
+    expect(chunk.usage).toMatchObject({ promptTokens: 3, completionTokens: 5 });
     break;
   }
   expect(usages).toMatchObject([{ inputTokens: 3, outputTokens: 5 }]);
@@ -1586,8 +1605,10 @@ it('加密思考单独报告起止，文字思考只交出文字', async () => {
   expect((await chunks(model)).slice(0, -1)).toEqual([
     { hiddenReasoning: 'start' },
     { hiddenReasoning: 'end' },
+    { usage: expect.objectContaining({ completionTokens: 1 }) },
     { reasoningDelta: '思路' },
     { contentDelta: '回答' },
+    { usage: expect.objectContaining({ completionTokens: 4 }) },
   ]);
 });
 
@@ -1609,7 +1630,7 @@ it('Anthropic 流只报用量就过载时重试，只交出和记录成功的用
   try {
     const out = await chunks(model, { ...ask, sessionId: 's' });
     expect(out.map(c => c.contentDelta).join('')).toBe('甲');
-    expect(out.flatMap(c => c.usage ?? [])).toMatchObject([{ completionTokens: 4 }]);
+    expect(out.flatMap(c => (c.usage ? [c.usage.completionTokens] : []))).toEqual([1, 4, 4]);
     expect(sent).toHaveLength(2);
     expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 4 }]);
   } finally {

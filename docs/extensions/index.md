@@ -34,7 +34,6 @@
 
 | 插件包 | 注册的服务 |
 |---|---|
-| `@aalis/plugin-memory-vector` | `semantic-memory` |
 | `@aalis/plugin-scheduler` | `scheduler` |
 | `@aalis/plugin-websearch-serper` | `web-search` |
 

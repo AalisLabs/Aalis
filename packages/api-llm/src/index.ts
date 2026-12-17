@@ -60,7 +60,13 @@ export interface ChatResponse {
  * 提供者按调用分别交出进度。仅收到调用标识或空参数增量时，可能没有进度。
  */
 export interface ToolCallProgress {
-  /** 按首次出现顺序分配，调用交出时对应 toolCalls 数组下标 */
+  /**
+   * 调用的位次，按调用首次出现的先后从 0 起分配。服务端回退（见 {@link ChatResponse.usage} 的 attempts）丢掉回退之前的调用，
+   * 之后从 0 重新分配，回退之前报过的位次可能再分给回退之后的另一个调用。交出的 toolCalls 只含没丢掉的调用，每个调用的位次
+   * 就是它在 toolCalls 里的下标；丢掉的调用（回退之前的，拒答时的全部）报过的位次对不上交出的调用。按位次配工具卡、卡上的
+   * 工具名取第一次进度的、开始执行时按交出的调用换掉的调用方，回退之后由同一位次的调用接手回退之前那次的卡：生成参数期间卡上
+   * 可能仍是被丢弃的那个工具名，开始执行时改对
+   */
   index: number;
   /** 当前已确定的函数名，名称尚未到达时为空串 */
   name: string;
@@ -270,13 +276,9 @@ export function tokenUsage(
 
 /**
  * chat 返回或抛出 ChatFailureWithUsage 时、chatStream 结束时，按最后报告的用量发 llm:usage，不等监听器：用量列出了各次尝试时
- * 逐次各发一条、记在那次的模型下，没有时发一条。finalUsageOnly 只向流的调用方交出 done 块里的用量，记账仍取最后报告的用量。
+ * 逐次各发一条、记在那次的模型下，没有时发一条。
  */
-export function metered(
-  model: LLMModel,
-  events: Pick<Events, 'emit'>,
-  options?: { finalUsageOnly: boolean },
-): LLMModel {
+export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
   const report = (request: ChatModelRequest, usage: ChatResponse['usage']) => {
     if (!usage) return;
     for (const each of usage.attempts ?? [{ ...usage, model: model.id }]) {
@@ -318,10 +320,7 @@ export function metered(
         try {
           for await (const chunk of stream) {
             if (!stream.retryUsage && chunk.usage) current.usage = chunk.usage;
-            if (options?.finalUsageOnly && chunk.usage && !chunk.done) {
-              const { usage: _, ...delta } = chunk;
-              if (Object.keys(delta).length) yield delta;
-            } else yield chunk;
+            yield chunk;
           }
         } finally {
           report(request, current.usage);
@@ -484,16 +483,16 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?
 
 // ----- 生成请求的超时 -----
 
-/** 定时器能表示的最长时限（2^31−1 毫秒，约 24.8 天）：idleTimeout 的 ms 超过它时按它计，报错里写时限的照它截 */
+/** 定时器能表示的最长时限（2^31−1 毫秒，约 24.8 天）：调用方把时限截到它再交给 idleTimeout，报错里写的也是截后的值 */
 export const IDLE_TIMEOUT_MAX_MS = 2 ** 31 - 1;
 
 /**
  * 生成请求的超时按停顿计，给服务商用：signal 交给请求，从调用起计时，每次 touch 重新计时，停顿（不算 pause 到 resume 之间）满
- * ms 毫秒时 signal 以 TimeoutError 中止；调用方的 signal 中止时 signal 随之中止，原因照抄。ms 为 0 或负数时不限，超过
- * IDLE_TIMEOUT_MAX_MS 时按它计，不是数（含 NaN）时抛 RangeError。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的
- * 名字与参数）调一次 touch，保活注释、空行与没有生成内容的帧不调；例外是服务端声明正在推理（推理开始之后、它结束或别的内容到来
- * 之前）、其间仍在发保活帧时，保活帧也可以调 touch：推理可以不交出内容，想得久的请求不当成停住。交出一段之前调 pause、调用方
- * 回来取下一段时调 resume，其间不计时、之后接着计，调用方处理一段的时间不算停顿；已暂停时再调 pause、没暂停时调 resume 都不起
+ * ms 毫秒时 signal 以 TimeoutError 中止；调用方的 signal 中止时 signal 随之中止，原因照抄。ms 为 0 或负数时不限，调用方先把它
+ * 截到 IDLE_TIMEOUT_MAX_MS 以内再交来。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的名字与参数）调一次
+ * touch，保活注释、空行与没有生成内容的帧不调；例外是服务端声明正在推理（推理开始之后、它结束或别的内容到来之前）、其间仍在
+ * 发保活帧时，保活帧也可以调 touch：推理可以不交出内容，想得久的请求不当成停住。交出一段之前调 pause、调用方回来取下一段时调
+ * resume，其间不计时、之后接着计，调用方处理一段的时间不算停顿；已暂停时再调 pause、没暂停时调 resume 都不起
  * 作用。不流式的请求都不调，即 ms 内没读完整份回复就中止。计时器不阻塞进程退出，请求结束后不用收尾。生成请求经网络服务
  * （@aalis/api-network）的 fetchFixed 发，它的连接器不设等响应头与读响应体的时限，ms 才是唯一的时限
  */
@@ -501,24 +500,21 @@ export function idleTimeout(
   ms: number,
   signal?: AbortSignal,
 ): { readonly signal: AbortSignal; touch(): void; pause(): void; resume(): void } {
-  if (typeof ms !== 'number' || Number.isNaN(ms))
-    throw new RangeError(`idleTimeout: ms is not a number: ${String(ms)}`);
   const controller = new AbortController();
-  const limit = Math.min(ms, IDLE_TIMEOUT_MAX_MS);
-  const abort = () => controller.abort(new DOMException(`No new content within ${limit}ms`, 'TimeoutError'));
+  const abort = () => controller.abort(new DOMException(`No new content within ${ms}ms`, 'TimeoutError'));
   /** 到时限的时刻；暂停时 left 记着还剩多久 */
-  let deadline = performance.now() + limit;
+  let deadline = performance.now() + ms;
   let left: number | undefined;
-  let timer = limit > 0 ? setTimeout(abort, limit).unref() : undefined;
+  let timer = ms > 0 ? setTimeout(abort, ms).unref() : undefined;
   return {
     signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     touch: () => {
       if (left !== undefined) {
-        left = limit;
+        left = ms;
       } else if (timer) {
-        deadline = performance.now() + limit;
+        deadline = performance.now() + ms;
         clearTimeout(timer);
-        timer = setTimeout(abort, limit).unref();
+        timer = setTimeout(abort, ms).unref();
       }
     },
     pause: () => {

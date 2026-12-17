@@ -140,8 +140,7 @@ export class SQLiteMemoryService implements MemoryService {
         timestamp INTEGER NOT NULL,
         archived INTEGER NOT NULL DEFAULT 0,
         metadata TEXT,
-        segments TEXT,
-        createdAt TEXT NOT NULL DEFAULT (datetime('now','subsec'))
+        segments TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_messages_session
         ON messages(sessionId, timestamp);

@@ -645,6 +645,9 @@ const REMOVED: Array<[string, string]> = [
   // 联网的设置管命令、往文档里插网址图片与按网址下载，不只管命令
   ['commandNetwork', '触及插件的联网设置与触及契约的对应字段，改名 network'],
   ['CommandNetwork', '触及契约里联网设置的类型，改名 NetworkSetting'],
+  ['finalUsageOnly', '记账包装 metered 去掉流里 done 之前的用量的选项：流式调用方照收各块上的累计用量'],
+  ['semanticMemory', 'memory-vector 发布的 semantic-memory 标记服务：没有消费方'],
+  ['CompatUsage', '兼容端点 usage 类型的第二个名字，与 APIUsage 合成一个'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */

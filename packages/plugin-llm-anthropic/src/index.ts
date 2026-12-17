@@ -835,14 +835,10 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
       capabilities,
       capabilities.includes(Thinking) ? thinking : undefined,
     );
-    provide.use(
-      llm,
-      metered(retrying(handle, events.use, lifecycle.use.signal), events.use, { finalUsageOnly: true }),
-      {
-        label: `${baseLabel} / ${id}`,
-        entryId: `${lifecycle.use.id}/${id}`,
-      },
-    );
+    provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+      label: `${baseLabel} / ${id}`,
+      entryId: `${lifecycle.use.id}/${id}`,
+    });
   }
   logger.use.info(`${cfg.baseUrl}：注册 ${models.length} 个 model entry`);
 }

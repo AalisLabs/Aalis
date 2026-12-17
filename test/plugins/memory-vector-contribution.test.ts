@@ -550,8 +550,8 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(block).not.toContain('[Alice(u1)]:');
     // 角色标注（2026-08-27）：assistant 邻居必须标成「你自己的回复」，不得渲染成
     // 与真人发言同构的形态——那是「戳戳月卡」自我强化事故的入口。同时补角色说明句。
-    expect((block.match(/Assistant·你自己/g) ?? []).length).toBe(3); // PREV-A、NEXT-A 各一 + 角色说明句一
-    expect(block).toContain('标注 Assistant·你自己 的条目是你自己当时的回复');
+    expect((block.match(/Assistant：你自己/g) ?? []).length).toBe(3); // PREV-A、NEXT-A 各一 + 角色说明句一
+    expect(block).toContain('标注 Assistant：你自己 的条目是你自己当时的回复');
     // user 命中本身不受影响（只标注不过滤：邻居集合与命中集合都不变）
     expect(block).toContain('PIVOT-Q');
   });
@@ -600,8 +600,8 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block).toContain('纯用户记忆');
     expect(block).toContain('Alice(u1)');
-    expect(block).not.toContain('Assistant·你自己');
-    expect(block).not.toContain('标注 Assistant·你自己');
+    expect(block).not.toContain('Assistant：你自己');
+    expect(block).not.toContain('标注 Assistant：你自己');
   });
 
   it('contextExpand: tool/notice 邻居分别标注为 Tool/Notice，不冒充人形发言', async () => {
@@ -624,9 +624,9 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     const block = String(injectedBlock(messages)?.content ?? '');
     // 锚定完整标签形态（含 @ 前缀）：裸词 'Notice'/'Tool' 会被标题行说明句满足，
     // 对 renderMessage 是否真有该分支零敏感（变异实测）。
-    expect(block).toContain('[Tool·工具结果 @');
+    expect(block).toContain('[Tool：工具结果 @');
     expect(block).toContain('[Notice @');
-    expect(block).toContain('标注 Assistant·你自己');
+    expect(block).toContain('标注 Assistant：你自己');
   });
 
   it('索引侧：带 source 的内部注入（代发任务、定时任务、编排、子任务、平台事件合成的通知）不入向量库', async () => {
@@ -969,7 +969,7 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     expect(texts).not.toContain('我自己说过的话');
   });
 
-  it('memory_recall 工具：默认 all 下 assistant 命中带 Assistant·你自己 标注（role 还原）', async () => {
+  it('memory_recall 工具：默认 all 下 assistant 命中带 Assistant：你自己 标注（role 还原）', async () => {
     const { toolHandlers } = await setup({
       hits: [
         hit(0.95, {
@@ -983,7 +983,7 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     });
     const recall = toolHandlers.get('memory_recall')!;
     const out = JSON.parse(await recall({ query: '承诺' }, { sessionId: 's-cur', platform: 'onebot' }));
-    expect(out.results?.[0]?.text).toContain('[Assistant·你自己(Aalis) @');
+    expect(out.results?.[0]?.text).toContain('[Assistant：你自己(Aalis) @');
   });
 
   it('扩窗未命中兜底（消息表已老化）：assistant 命中仍按 metadata.role 标注，不落匿名人形', async () => {
@@ -1005,10 +1005,10 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block).toContain('老化后的自我发言');
-    expect(block).toContain('[Assistant·你自己(Aalis) @');
+    expect(block).toContain('[Assistant：你自己(Aalis) @');
   });
 
-  it('默认 all：assistant 命中注入且带 Assistant·你自己 标注与标题自指说明', async () => {
+  it('默认 all：assistant 命中注入且带 Assistant：你自己 标注与标题自指说明', async () => {
     const { assembly } = await setup({
       hits: [
         hit(0.95, {
@@ -1024,8 +1024,8 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block).toContain('我承诺过明天提醒');
-    expect(block).toContain('[Assistant·你自己(Aalis) @');
-    expect(block).toContain('标注 Assistant·你自己 的条目是你自己当时的回复');
+    expect(block).toContain('[Assistant：你自己(Aalis) @');
+    expect(block).toContain('标注 Assistant：你自己 的条目是你自己当时的回复');
   });
 });
 
@@ -1182,7 +1182,7 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
     const block = String(injectedBlock(messages)?.content ?? '');
-    expect(block).toContain('[Assistant·你自己(Aalis) @');
+    expect(block).toContain('[Assistant：你自己(Aalis) @');
     expect(block).toContain('信封里的回复');
     expect(block).not.toContain('"mood"');
   });

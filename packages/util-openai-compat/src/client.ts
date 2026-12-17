@@ -1,7 +1,6 @@
 // OpenAI 兼容的对话客户端：/chat/completions 的请求、流式解析与报错，/models 的模型发现。服务之间的差异由 Dialect 给
-import type { ChatModelRequest, ChatResponse, ChatStreamChunk, ToolCallProgress } from '@aalis/api-llm';
+import type { APIUsage, ChatModelRequest, ChatResponse, ChatStreamChunk, ToolCallProgress } from '@aalis/api-llm';
 import {
-  type CompatUsage as APIUsage,
   acceptToolId,
   compatUsage,
   copyToolCall,

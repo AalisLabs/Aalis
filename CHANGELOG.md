@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-llm-ollama：原生接口的应答没写输入或输出的计数时按 0 记，照样记这次的用量，不像别的模型插件那样缺一项就不记账：Ollama 计数为 0 时不写这一项。写了的计数照别的模型插件一样核，不是非负数时不记这次的用量。
+- @aalis/api-llm、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：流式调用方在 `done` 之前的块上也会收到用量，每次是到那时为止的累计值，以最后收到的为准：Anthropic 开始帧与消息增量报的用量各成一块，Ollama 终帧拆出的正文、思考与工具进度块带这一帧的用量。原先 Ollama 只在 `done` 块上带用量。
+- @aalis/plugin-memory-vector（破坏性）：不再发布 `semantic-memory` 服务，也不再导出 `semanticMemory`：没有插件用它。插件市场里这个插件不再写着提供 `semantic-memory`。
 - @aalis/plugin-agent：群里一到就记下的话开轮时没能归档（记忆写入出错），这一轮被停下或被打断时照样在历史里写停下标记或被打断标记，下一轮的模型看得到这一轮没答完；原先只看开轮时归档成没成，这时不写，下一轮可能把这条再答一遍。
 - @aalis/plugin-agent：`followUp` 交给 `compose` 的 `history` 只含出自会话存档的消息：开轮时没能归档的输入，一到就记下过的带记下的那一条的时间戳，没记下过的不在里面；原先这样的输入带着开轮时刻的时间戳进 `history`，存档里查不到这个时间戳。一到就记下过的这条输入，当轮交给模型时的时间标注随之取到的时刻，原先取开轮时刻。
 - @aalis/plugin-agent：服务端回退时（服务商报的用量列出了各次尝试），回复记的模型（`modelInfo`，界面上回复下面那一行）是交回回复的备用模型，输出 token 算上被拒的那次；原先写请求的模型，输出只算交回回复的那一次。

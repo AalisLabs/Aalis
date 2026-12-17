@@ -87,7 +87,7 @@ export function isResponseObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export interface CompatUsage {
+export interface APIUsage {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens?: number;
@@ -96,7 +96,7 @@ export interface CompatUsage {
 }
 
 /** 兼容端点的缓存命中量可由使用方指定读取字段。 */
-export function compatUsage(usage: CompatUsage, cachedTokens?: (usage: CompatUsage) => number | undefined) {
+export function compatUsage(usage: APIUsage, cachedTokens?: (usage: APIUsage) => number | undefined) {
   return tokenUsage(
     usage.prompt_tokens,
     usage.completion_tokens,

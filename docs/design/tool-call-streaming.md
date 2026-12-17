@@ -12,7 +12,7 @@ OpenAI、DeepSeek 等遵循 OpenAI Chat Completions 协议的 LLM 在生成 `too
 
 ```ts
 export interface ToolCallProgress {
-  /** 工具调用在本轮中的索引（OpenAI 协议里的 tool_calls[i].index） */
+  /** 调用的位次：按首次出现的先后从 0 起分配，是它在交出的 toolCalls 里的下标（服务端回退时另见源码注释） */
   index: number;
   /** 当前已确定的函数名（首个 delta 之后即可获得） */
   name: string;

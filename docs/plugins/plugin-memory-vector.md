@@ -40,7 +40,7 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `search` | object | — | 搜索设置 |
-| `search.topK` | number | `5` | 被动召回的命中上限，也是主动召回没写条数时的默认值（写了条数的照写的来）。负数按 0 处理，0 不返回命中。 |
+| `search.topK` | number | `5` | 被动召回的命中上限，也是主动召回没写条数时的默认值（写了条数的照写的来）。主动召回最多 15 条：写的条数与本项大于 15 时都按 15。负数按 0 处理，0 不返回命中。 |
 | `search.timeWeight` | number | `0.3` | 时间权重：0=纯语义，1=纯时间近因 |
 | `search.userPriorityBoost` | number | `2` | 这一轮发言者本人说的或 @ 到他的命中，正分乘以系数，负分除以系数，零分不变。系数不超过 1 时不加权。 |
 | `search.perItemMaxChars` | number | `0` | 单条截断字数：每条消息呈现给模型时的字符上限；0 = 不截断（推荐）。超出会以「…[已截断，还剩 N 个字符未展示]」明示。 |
@@ -91,7 +91,7 @@ export default definePlugin({
      这一轮先看到一句之后才轮到它回的话；截断点之前的与已补成最终样子的（判完了）照常带出。插件不收录带 `arrived` 的入站，因此它们不会成为命中点。指令类消息
      （`DIRECTIVE_KINDS`，见 [schema-message](../api/schema-message.md#kind-常量)）不是任何人的发言，不作为邻居带出
    - 注入为独立 system 消息；assistant/notice/tool 消息按角色标注
-     （`Assistant·你自己` 等），AI 自己的历史回复不会以他人发言形态回流；正文优先取 metadata 的
+     （`Assistant：你自己` 等），AI 自己的历史回复不会以他人发言形态回流；正文优先取 metadata 的
      `visibleContent`，缺省按 `content` 呈现（升级前落库的消息没有该键）
    - 每条片段带来源标签 `[平台/位置/说话人 @ 时间]`：平台取向量记下的平台；位置有群名写 `群「名」`，
      否则写说话所在类型的显示名（平台声明的 `label` 取原文，如 OneBot 的私聊、频道；平台不在或没声明显示名时写类型名），

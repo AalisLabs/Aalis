@@ -8,7 +8,7 @@ export default defineLocale<Source>()({
   searchLabel: 'Search settings',
   topKLabel: 'Recall count',
   topKDescription:
-    'Maximum hits for passive recall, and the default count for active recall when none is given. Negative values count as zero. Zero returns no hits.',
+    'Maximum hits for passive recall, and the default count for active recall when none is given. Active recall returns at most 15 hits; values above 15 count as 15 there. Negative values count as zero. Zero returns no hits.',
   timeWeightLabel: 'Time weight',
   timeWeightDescription: '0 = purely semantic, 1 = purely by recency',
   userPriorityBoostLabel: 'Same-user boost',

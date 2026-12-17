@@ -52,7 +52,7 @@ export interface VectorStoreService {
 
 消费方：
 
-- `@aalis/plugin-memory-vector`（向量记忆，提供 `semantic-memory`）：`packages/plugin-memory-vector/src/index.ts`
+- `@aalis/plugin-memory-vector`（向量记忆）：`packages/plugin-memory-vector/src/index.ts`
   - 声明依赖：`uses` 中 `vectorstore`、`embedding` 为必需。
   - 取服务：单次调用（`search`、`size`）经业务句柄 `vectorstore.use`（活句柄，每次访问成员重新解析）；一段操作（写入再落盘、清空再落盘、判方法再删除落盘）取 `list()` 里选中那一条的 `use` 固定在同一家，选不到时退回 `vectorstore.use`。
   - 典型调用：索引时 `add` + `save`；按会话删 `deleteByFilter`；清库 `clear` + `save`；检索 `search`，并对结果做 `score >= minScore` 过滤。
@@ -189,4 +189,4 @@ export default definePlugin({
 
 - 概念：[service-model](../concepts/service-model.md)（DI 按名、挑选规则）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[storage-uri-grammar](../concepts/storage-uri-grammar.md)、[security-model](../concepts/security-model.md)（storage 非沙箱）。
 - 内核：[core/service](../core/service.md)、[core/context](../core/context.md)、[core/plugin.md](../core/plugin.md)。
-- 相关契约/服务：`@aalis/api-storage`（落盘后端，[api/api-storage](../api/api-storage.md)）、`@aalis/api-embedding`（产生 `queryVector`，[api/api-embedding](../api/api-embedding.md)）、消费方 `@aalis/plugin-memory-vector`（semantic-memory）。
+- 相关契约/服务：`@aalis/api-storage`（落盘后端，[api/api-storage](../api/api-storage.md)）、`@aalis/api-embedding`（产生 `queryVector`，[api/api-embedding](../api/api-embedding.md)）、消费方 `@aalis/plugin-memory-vector`。

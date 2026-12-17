@@ -161,10 +161,10 @@ interface LLMUsageEvent {
   outputTokens: number;
 }
 
-export function metered(model: LLMModel, events: Pick<Events, 'emit'>, options?: { finalUsageOnly: boolean }): LLMModel;
+export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel;
 ```
 
-- 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时记账，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记账。用量带 `attempts` 时逐次各发一条、记在那次的模型下，外层的不另记；没有时发一条，记在登记的模型下。Anthropic 和 Ollama 传入 `{ finalUsageOnly: true }`，调用方只在 `done` 块上看得到用量，记账仍采用最后报告的值。没有用量时不记账。事件发出后不等监听器。
+- 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时记账，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记账。用量带 `attempts` 时逐次各发一条、记在那次的模型下，外层的不另记；没有时发一条，记在登记的模型下。没有用量时不记账。事件发出后不等监听器。
 - **调用方：** `caller` 由 `llm` 的绑定接口按调用方这次激活填上，调用方自己填的不算。
 - **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子任务」；压缩服务的摘要是「摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」。
 
@@ -198,7 +198,7 @@ export function idleTimeout(
 ): { readonly signal: AbortSignal; touch(): void; pause(): void; resume(): void };
 ```
 
-服务商给生成请求计超时用，按停顿计：从调用起计时，每次 `touch` 重新计时，停顿（不算 `pause` 到 `resume` 之间）满 `ms` 毫秒时 `signal` 以 `TimeoutError`（`DOMException`）中止；调用方的 `signal` 中止时随之中止，原因照抄。`ms` 为 0 或负数时不限，超过定时器上限 `IDLE_TIMEOUT_MAX_MS`（2^31−1 毫秒，约 24.8 天）时按上限计，不是数（含 `NaN`）时抛 `RangeError`。报错里要写时限的，按截到上限之后的值写。
+服务商给生成请求计超时用，按停顿计：从调用起计时，每次 `touch` 重新计时，停顿（不算 `pause` 到 `resume` 之间）满 `ms` 毫秒时 `signal` 以 `TimeoutError`（`DOMException`）中止；调用方的 `signal` 中止时随之中止，原因照抄。`ms` 为 0 或负数时不限；调用方先把它截到定时器上限 `IDLE_TIMEOUT_MAX_MS`（2^31−1 毫秒，约 24.8 天）以内再交来，报错里要写时限的，按截后的值写。
 
 - 把 `signal` 交给请求。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的名字与参数）调一次 `touch`；保活注释、空行与没有生成内容的帧（如只有角色的首帧）不调，停住时只发这些的连接照样超时。例外是服务端声明正在推理（推理开始之后、它结束或别的内容到来之前）、其间仍在发保活帧时，保活帧也可以调 `touch`：推理可以不交出内容，想得久的请求不当成停住。
 - 交出一段之前调 `pause`，调用方回来取下一段时调 `resume`：其间不计时，之后接着计、不从头计。调用方处理一段的时间不算停顿，没有生成内容的帧也不会因为交出过而重新计时。已暂停时再调 `pause`、没暂停时调 `resume` 都不起作用。

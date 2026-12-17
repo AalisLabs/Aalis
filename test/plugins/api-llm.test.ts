@@ -75,16 +75,6 @@ describe('estimateMsgTokens', () => {
 });
 
 describe('idleTimeout', () => {
-  it.each([2 ** 31, Number.POSITIVE_INFINITY])('ms 超过定时器上限（%s）时按上限计，不会立刻中止', async ms => {
-    const { signal } = idleTimeout(ms);
-    await sleep(50);
-    expect(signal.aborted).toBe(false);
-  });
-
-  it.each([Number.NaN, '5', undefined])('ms 不是数（%s）时抛 RangeError，不当作不限', ms => {
-    expect(() => idleTimeout(ms as number)).toThrow(RangeError);
-  });
-
   it('pause 到 resume 之间不计时，resume 之后接着计、不从头计', async () => {
     const timer = idleTimeout(500);
     await sleep(200);

@@ -419,12 +419,12 @@ describe('回复', () => {
 
     const chunks = await collect(handle, ASK);
 
-    expect(chunks.map(chunk => chunk.contentDelta)).toEqual(['你', '好', undefined]);
+    expect(chunks.flatMap(chunk => chunk.contentDelta ?? [])).toEqual(['你', '好']);
     expect(doneOf(chunks)).toMatchObject({ done: true, finishReason: 'stop' });
     expect(chunks.at(-1)?.done).toBe(true);
   });
 
-  it('用量含缓存读写：输入是三项之和，只随 done 交出一次，记一次账', async () => {
+  it('用量含缓存读写：输入是三项之和，开始帧与消息增量报的累计用量随到随交，done 带最后的，记一次账', async () => {
     const { state } = stubFetch();
     state.reply = () =>
       sseResponse(
@@ -434,9 +434,8 @@ describe('回复', () => {
 
     const chunks = await collect(handle, ASK);
 
-    const reported = chunks.filter(chunk => chunk.usage);
-    expect(reported).toHaveLength(1);
-    expect(reported[0]).toMatchObject({
+    expect(chunks.flatMap(chunk => (chunk.usage ? [chunk.usage.completionTokens] : []))).toEqual([1, 7, 7]);
+    expect(doneOf(chunks)).toMatchObject({
       done: true,
       usage: {
         promptTokens: 60,

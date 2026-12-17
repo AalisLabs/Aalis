@@ -26,6 +26,7 @@ async function setup(topK?: number) {
   const store = new FlatVectorStore(memoryStorage(new Map()), 'data:/vectors.json');
   const search = vi.spyOn(store, 'search');
   const { service, handlers } = recordToolCalls();
+  const register = vi.spyOn(service, 'register');
   host.provide.use(tools, service);
   host.provide.use(embedding, {
     modelId: 'sample',
@@ -42,6 +43,12 @@ async function setup(topK?: number) {
     search,
     add: (values: number[], userId: string, content: string) =>
       store.add(values, { sessionId, modelId: 'sample', role: 'user', timestamp: timestamp++, content, userId }),
+    /** memory_recall 的 topK 参数说明 */
+    topKParameter() {
+      const [recallTool] = register.mock.calls.find(([tool]) => tool.definition.function.name === 'memory_recall')!;
+      return (recallTool.definition.function.parameters.properties as Record<string, { description: string }>).topK
+        .description;
+    },
     async recall(userId: string, limit?: number) {
       return JSON.parse(await recall({ query: '历史', scope: 'session', topK: limit }, { sessionId, userId }));
     },
@@ -69,6 +76,14 @@ it('零阈值仍要剔除维度不符的向量', async () => {
   await w.add([1, 0, 0], 'b', '不可比较');
   const tool = await w.recall('a');
   expect({ results: tool.results, prompt: await w.passive() }).toEqual({ results: [], prompt: null });
+});
+
+it('search.topK 大于 15 时主动召回按 15 条：没写条数与写了更多都给 15 条，参数说明写的默认也是 15', async () => {
+  const w = await setup(20);
+  for (let i = 0; i < 30; i++) await w.add([1, 0], 'b', `历史第${i}条`);
+  expect((await w.recall('a')).results).toHaveLength(15);
+  expect((await w.recall('a', 20)).results).toHaveLength(15);
+  expect(w.topKParameter()).toBe('返回条数。默认 15，最多 15。');
 });
 
 it.each([-1, 0])('最大返回数为 %i 时被动召回与默认工具调用都不检索，工具可单独指定条数', async topK => {

@@ -8,7 +8,8 @@ const SOURCE = {
   groupSummary: '按关键词找以前的对话',
   searchLabel: '搜索设置',
   topKLabel: '召回条数',
-  topKDescription: '被动召回最多返回的命中条数，也是主动召回没写条数时的默认值。负数按 0 处理，0 不返回命中。',
+  topKDescription:
+    '被动召回最多返回的命中条数，也是主动召回没写条数时的默认值。主动召回最多 15 条，本项大于 15 时按 15。负数按 0 处理，0 不返回命中。',
   timeWeightLabel: '时间权重',
   timeWeightDescription: '0=纯语义，1=纯时间近因',
   userPriorityBoostLabel: '同用户加权系数',

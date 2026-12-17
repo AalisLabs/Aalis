@@ -12,18 +12,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { type VectorSearchResult, vectorstore } from '@aalis/api-vectorstore';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import {
-  type BoundOf,
-  config,
-  definePlugin,
-  defineService,
-  lifecycle,
-  logger,
-  optional,
-  ownHostConfig,
-  provide,
-  type ServiceSelection,
-} from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, type ServiceSelection } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
@@ -218,11 +207,10 @@ function hitMessage({ metadata }: RankedHit): Message {
 /** 渲染一条消息为可读文本（含来源标签）。
  *
  * 角色标注（只标注、不过滤——检索与扩窗集合不变，召回率不受影响）：
- * 邻居扩窗从 memory 拉的是**全角色**消息，assistant/tool/notice 此前一律渲染成与
- * 真人发言同构的形态（连昵称/ID 标签都带）——AI 自己的台词以「群成员发言实录」
- * 口吻按语义相关度回流，正是「戳戳月卡」自我强化事故的机制。角色词根取
- * memory-history 的 Assistant/Notice，assistant 额外缀「你自己」强化自指
- * （tool 在彼处不渲染，此处自定）。 */
+ * 邻居扩窗从 memory 拉的是**全角色**消息，assistant/tool/notice 标出角色，不渲染成与
+ * 真人发言同构的形态：否则 AI 自己的台词会以「群成员发言实录」的口吻按语义相关度回流，
+ * 模型照着它自我强化。角色词根取 memory-history 的 Assistant/Notice，assistant 额外缀
+ * 「你自己」强化自指（tool 在彼处不渲染，此处自定）。 */
 function renderMessage(m: Message, max: number, typeLabel: (platform: string, type: string) => string): string {
   const meta = m.metadata ?? {};
   const ts = m.timestamp ?? 0;
@@ -247,11 +235,11 @@ function renderMessage(m: Message, max: number, typeLabel: (platform: string, ty
   let who: string;
   let cleanContent = visibleText(m);
   if (m.role === 'assistant') {
-    who = `Assistant·你自己${nickname ? `(${nickname})` : ''}`;
+    who = `Assistant：你自己${nickname ? `(${nickname})` : ''}`;
   } else if (m.role === 'notice') {
     who = 'Notice';
   } else if (m.role === 'tool') {
-    who = 'Tool·工具结果';
+    who = 'Tool：工具结果';
   } else {
     who = nickname ? `${nickname}${userId ? `(${userId})` : ''}` : userId;
     // 去掉存档给入站 user 消息烘进的发送者前缀（tag 已表达身份，避免双重前缀）：按存档记下的标签去，
@@ -268,13 +256,12 @@ function indexedContent(m: Message) {
   return clipForEmbed((m.role === 'assistant' ? visibleText(m) : (m.content ?? '')).trim());
 }
 
-/** 仅标记语义记忆已就绪。检索用 vectorstore，历史扩窗用 memory。 */
-export const semanticMemory = defineService<{ name: string }>('semantic-memory');
-
 /** memory_recall 的权限声明：读的可含别的会话的日志与记忆，范围内 1 级起可用，范围外只限 owner；不弹确认 */
 const RECALL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
 /** memory_recall 所属的工具分组：登记工具与裁决范围外的命中都带它，权限组的 tool-group: 条目按它放行 */
 const RECALL_GROUPS = ['memory'];
+/** memory_recall 一次最多给的条数：写的条数与 search.topK 大于它时都按它 */
+const RECALL_MAX_TOP_K = 15;
 
 // ===== 插件入口 =====
 
@@ -296,7 +283,6 @@ const uses = {
   events,
   hooks,
   contributions,
-  provide,
   logger,
   config,
   /** 关闭时放掉排队的任务，等待在途的收录退出 */
@@ -324,7 +310,6 @@ async function run(caps: Caps): Promise<void> {
     events,
     hooks,
     contributions,
-    provide,
     logger,
     config,
     lifecycle,
@@ -355,8 +340,6 @@ async function run(caps: Caps): Promise<void> {
       `indexConcurrency=${cfg.indexing.concurrency <= 0 ? 'unlimited' : cfg.indexing.concurrency}, ` +
       `indexQueue=${cfg.indexing.maxQueueSize <= 0 ? 'unlimited' : cfg.indexing.maxQueueSize}`,
   );
-
-  provide.use(semanticMemory, { name: 'vector-memory' });
 
   // === 检索管线（被动注入与 memory_recall 共用）===
 
@@ -394,10 +377,10 @@ async function run(caps: Caps): Promise<void> {
     sid === curSessionId && afterCut(m, cut);
 
   // === embedding 模型（向量空间）===
-  // 只有同一模型算出的向量才能互相比较。索引时 metadata 记下提供者的 modelId；本版之前写入的
-  // 存量向量不带它，它们出自哪个模型记在记忆元数据的存量标记里：首次需要时读取，不存在就记下
-  // 当时的模型（即升级后第一次检索时的模型）。memory 是可选依赖且可能晚到，确定不了时本次把
-  // 存量向量视为与当前模型一致（与改前行为相同），成功读到或写入后才缓存。
+  // 只有同一模型算出的向量才能互相比较。索引时 metadata 记下提供者的 modelId；不带它的存量
+  // 向量出自哪个模型记在记忆元数据的存量标记里：首次需要时读取，不存在就记下当时的模型。memory
+  // 是可选依赖且可能晚到，确定不了时本次把存量向量视为与当前模型一致、照常参与召回，成功读到或
+  // 写入后才缓存。
 
   const LEGACY_MODEL_NAMESPACE = 'memory-vector';
   const LEGACY_MODEL_KEY = 'legacy-model';
@@ -830,7 +813,7 @@ async function run(caps: Caps): Promise<void> {
           });
           logger.use.info(`向量记忆已清空: session=${data.sessionId}, 删除 ${deleted} 条向量`);
         } else {
-          // 老实报告：不支持会话级删除时不能谎称成功（此前会 push success 且「已清空 0 条」误导用户）。
+          // 不支持按条件删除时报告跳过、不报成功：报成「已清空 0 条」会让用户以为这个会话的向量已经清掉。
           logger.use.warn('当前向量存储不支持按条件删除，会话级向量清空跳过');
           data.results.push({
             source: 'vector',
@@ -944,11 +927,11 @@ async function run(caps: Caps): Promise<void> {
         const lines = collected.map(msg => renderMessage(msg, cfg.search.perItemMaxChars, typeLabel));
 
         // 片段含非 user 角色（扩窗带出的 Assistant/Notice/Tool）时在标题行内附加自指说明，
-        // 防模型把自己的历史回复当他人发言引用（自我强化事故的入口形态）。
+        // 防模型把自己的历史回复当他人发言引用、照着它自我强化。
         // 刻意并入标题行而非另起一行：本块会被 memoryTokenBudget 按字符比例截掉末尾，
         // 多一行说明会在预算贴线时挤掉一条真实记忆（实测 8→7 条）。
         const hasNonUser = collected.some(msg => msg.role !== 'user');
-        const selfNote = hasNonUser ? '；标注 Assistant·你自己 的条目是你自己当时的回复' : '';
+        const selfNote = hasNonUser ? '；标注 Assistant：你自己 的条目是你自己当时的回复' : '';
 
         // 收口句与 memory-history 同构：本块落在历史转录之后（turn-context 槽），
         // 双向夹住可降低模型把检索片段当续写素材、串上别的会话腔调的风险。
@@ -994,7 +977,7 @@ async function run(caps: Caps): Promise<void> {
             },
             topK: {
               type: 'number',
-              description: `返回条数。默认 ${cfg.search.topK}，最多 15。`,
+              description: `返回条数。默认 ${Math.min(cfg.search.topK, RECALL_MAX_TOP_K)}，最多 ${RECALL_MAX_TOP_K}。`,
             },
             scope: {
               type: 'string',
@@ -1041,7 +1024,7 @@ async function run(caps: Caps): Promise<void> {
       const query = rawQuery.trim();
       if (!query) return JSON.stringify({ error: 'query 不能为空' });
 
-      const requestedTopK = Math.min(15, topK ? Math.max(1, topK) : cfg.search.topK);
+      const requestedTopK = Math.min(RECALL_MAX_TOP_K, topK ? Math.max(1, topK) : cfg.search.topK);
       if (contextWindow < 0) return JSON.stringify({ error: 'contextWindow 必须是非负整数（0 表示仅命中本身）' });
       const effectiveWindow = Math.min(cfg.contextExpand.window, contextWindow);
       const effectiveCrossSession = cfg.contextExpand.crossSession && crossSession;

@@ -1,8 +1,8 @@
 import { events } from '@aalis/api-events';
 import type { ChatModelRequest, ChatResponse, ChatStreamChunk, LLMCapability } from '@aalis/api-llm';
 import {
+  type APIUsage,
   acceptToolId,
-  type CompatUsage,
   compatUsage,
   copyToolCall,
   fetchImageAsDataUrl,
@@ -193,6 +193,11 @@ function finalizeToolCalls(calls: ReturnType<typeof nativeCall>[] | undefined): 
   });
 }
 
+/** 原生应答的用量：Ollama 的计数为 0 时不写这一项，缺的按 0 记；写了的照别的服务商一样由 tokenUsage 核 */
+function nativeUsage({ prompt_eval_count, eval_count }: OllamaChatResponse): ChatResponse['usage'] {
+  return tokenUsage(prompt_eval_count ?? 0, eval_count ?? 0);
+}
+
 // ===== Ollama 客户端（共享底层 fetch 封装，多个 ModelHandle 复用） =====
 
 const hasAudio = (request: ChatModelRequest) => request.messages.some(m => m.audios?.length);
@@ -360,7 +365,7 @@ class OllamaClient {
   }
 
   /**
-   * chat / chatStream 共用的 /api/chat 请求体（两侧只差 stream 标志；分开写曾让两侧漂移）。
+   * chat / chatStream 共用的 /api/chat 请求体（两侧只差 stream 标志，共用一份才不会两侧各写各的）。
    * 先走 prepareLLMMessages（归一 role + 拼 kind/自定义 role 内容前缀），否则丢
    * [系统通知]/[跨会话委派] 等前缀。level 是这次的思考档位，不能调的模型没有
    */
@@ -426,7 +431,7 @@ class OllamaClient {
     const toolCalls = finalizeToolCalls(data.message.tool_calls?.map(nativeCall));
     if (toolCalls) result.toolCalls = toolCalls;
 
-    result.usage = tokenUsage(data.prompt_eval_count, data.eval_count);
+    result.usage = nativeUsage(data);
     return result;
   }
 
@@ -516,7 +521,7 @@ class OllamaClient {
         const { message, done } = data;
         finishReason = readFinishReason(data.done_reason) ?? finishReason;
         if (hasText(message?.content) || hasText(message?.thinking) || message?.tool_calls?.length) timer.touch();
-        const usage = done ? tokenUsage(data.prompt_eval_count, data.eval_count) : undefined;
+        const usage = done ? nativeUsage(data) : undefined;
         for (const tc of message?.tool_calls ?? []) {
           const call = nativeCall(tc);
           const index = toolCallBuffers.push(call) - 1;
@@ -730,7 +735,7 @@ class OllamaClient {
         };
         finish_reason?: string;
       }>;
-      usage?: CompatUsage;
+      usage?: APIUsage;
     };
     if (hasResponseError(data?.error)) throw this.upstreamError(text, data, false);
     const choice = firstChoice(data?.choices);
@@ -903,14 +908,10 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       capabilities.includes(Thinking) ? thinking : undefined,
       refresh,
     );
-    const dispose = provide.use(
-      llm,
-      metered(retrying(handle, events.use, lifecycle.use.signal), events.use, { finalUsageOnly: true }),
-      {
-        label: `${baseLabel} / ${modelId}`,
-        entryId: `${lifecycle.use.id}/${modelId}`,
-      },
-    );
+    const dispose = provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+      label: `${baseLabel} / ${modelId}`,
+      entryId: `${lifecycle.use.id}/${modelId}`,
+    });
     registered.set(modelId, dispose);
     return true;
   }
