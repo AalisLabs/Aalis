@@ -26,17 +26,6 @@ import { type ConfigDocument, isConfigSaveRefused } from './host-config-contract
 import { definitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
-const bindRoot = (app: App) => app.bind({ services });
-const roots = new WeakMap<App, ReturnType<typeof bindRoot>>();
-/** 宿主根上的绑定，每个 App 只做一次：每绑一次都在根激活上留一份，到停机才撤 */
-function rootOf(app: App): ReturnType<typeof bindRoot> {
-  const held = roots.get(app);
-  if (held) return held;
-  const host = bindRoot(app);
-  roots.set(app, host);
-  return host;
-}
-
 /**
  * 后缀实例由配置段定义：在册而文档里没有它的段，就是等着卸载的（文件里删了它，卸载还没完成、或被停机拒绝），不是缺配置的。
  * 只有卸载碰它：同步会把默认值当成它的新配置段写回文件，重载会让它带着默认值重新激活。各轮热重载不排队，
@@ -177,7 +166,7 @@ export async function handleConfigChanged(
   opts?: ConfigSyncOptions,
 ): Promise<void> {
   app.logger.info('检测到配置变更，正在热重载...');
-  const host = rootOf(app);
+  const host = app.bind({ services });
   try {
     let settled: Promise<unknown>;
     try {

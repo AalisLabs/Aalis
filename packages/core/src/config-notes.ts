@@ -30,17 +30,6 @@ interface Draft extends Omit<KeyNote, 'lines' | 'children'> {
 
 type Values = Record<string, unknown> | undefined;
 
-const bindRenderer = (app: App) => app.bind({ hostConfigNotes }).hostConfigNotes;
-const bound = new WeakMap<App, ReturnType<typeof bindRenderer>>();
-/** 宿主根上对说明渲染的绑定，每个 App 只做一次：每绑一次都在根激活上留一份，到停机才撤 */
-function rendererOf(app: App): ReturnType<typeof bindRenderer> {
-  const held = bound.get(app);
-  if (held) return held;
-  const made = bindRenderer(app);
-  bound.set(app, made);
-  return made;
-}
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -137,7 +126,7 @@ export function describeConfig(app: App, store: ConfigStore, batch: readonly Plu
       if (!top.has(key)) top.set(key, hostKeyNote(key, note));
   }
   const draft = { header: store.header === undefined ? [] : [store.header], keys: [...top.values()] };
-  const renderer = rendererOf(app);
+  const renderer = app.bind({ hostConfigNotes }).hostConfigNotes;
   let rendered: Localized<typeof draft> | undefined;
   if (renderer.present) {
     try {

@@ -65,8 +65,7 @@ export interface ConsoleSinkHandle {
 /**
  * 安装 console sink：订阅 LogEntry，按需染色写到 stdout（或 stderr）。
  *
- * `minLevel` 缺省 debug（全量）。`consoleSink: false` 的宿主传 `warn`，让加载器拒载
- * 「另一份 @aalis/core」的插件与「装了没反应」仍打到 stderr，info/debug 保持安静。
+ * `minLevel` 缺省 debug（全量）。
  */
 export function installConsoleSink(
   opts: { target?: 'stdout' | 'stderr'; minLevel?: LogLevel } = {},

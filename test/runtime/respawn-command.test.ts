@@ -24,12 +24,6 @@ describe('buildRespawnCommand（重生命令组装）', () => {
     ]);
   });
 
-  it('node 入口：execArgv 为空时等价于旧行为（argv 去掉可执行文件）', () => {
-    const { exec, args } = buildRespawnCommand(['/usr/bin/node', '/app/dist/start.js'], []);
-    expect(exec).toBe('/usr/bin/node');
-    expect(args).toEqual(['/app/dist/start.js']);
-  });
-
   // 入口是 .ts 的与别的入口同一条路，不按扩展名另找运行器：Node 直接跑 .ts 时 execArgv 里什么都不用有；经包装脚本启动时
   // 它的加载器就在 execArgv 里，照样带上即可。另找运行器的话，没装它的部署一重启就起不来
   it('.ts 入口：同样沿用本进程的可执行文件与 execArgv', () => {

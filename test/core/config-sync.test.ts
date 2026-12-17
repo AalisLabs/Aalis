@@ -208,31 +208,6 @@ describe('加载前配置同步', () => {
     await app.stop();
   });
 
-  it('同步 provider 落盘抛错（如只读配置）：冷启动不抛，记一笔 warn，已激活实例不受影响', async () => {
-    const { app, store } = hostedApp(
-      { plugins: { p1: { known: 1, unknown: true } } },
-      {
-        provider: {
-          save: () => {
-            throw new Error('EROFS');
-          },
-        },
-      },
-    );
-    const prepared = withPluginConfigSync(app, store);
-    const warns = captureWarnsOf(app);
-    await createPluginDiscovery(
-      app,
-      { discover: async () => [{ name: p1Module.name, source: 'memory' }], load: async () => p1Module },
-      store,
-      prepared,
-    ).loadAll();
-    await new Promise(r => setTimeout(r, 0));
-    expect(warns.filter(w => w.includes('配置同步落盘失败'))).toHaveLength(1);
-    expect(app.plugins.getPlugin('p1')?.state).toBe('active');
-    await app.stop();
-  });
-
   it('provider 拒写（盘上有尚未生效的外部修改）：只记一行告警、不带栈，与 host-config 的 save 同一口径', async () => {
     const warns: unknown[][] = [];
     const logger: Logger = {

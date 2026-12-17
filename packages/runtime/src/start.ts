@@ -252,8 +252,7 @@ export async function start(opts: StartOptions): Promise<App> {
   const instanceLock = acquired.lock;
   process.on('exit', () => instanceLock.release());
 
-  // ── 最早期：任何日志之前先装 console sink ──
-  // consoleSink: false 仍装 stderr + minLevel warn：加载器拒载「另一份 @aalis/core」的插件记 error，这类错误要出声。
+  // ── 最早期：任何日志之前先装 console sink（consoleSink: false 时装成什么、为什么，见 StartOptions.consoleSink）──
   installConsoleSink(consoleSink ? {} : { target: 'stderr', minLevel: 'warn' });
 
   /** 本进程这一轮的日志文件。前台重启把数据目录交给新进程时清掉（见 beforeHandoff）：此后的崩溃记录只打到终端 */

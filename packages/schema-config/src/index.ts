@@ -781,7 +781,7 @@ function judgeField(field: SchemaField, value: unknown): FieldVerdict {
       if (field.format === undefined) return { value: text, dropped: [] };
       // 按去掉首尾空白后判定，交出去的也是这一份：带空白的原值交给插件，路径会被当成相对路径或找不到，地址拼出来是坏的
       const trimmed = text.trim();
-      if (trimmed !== '' && !matchesFormat(field.format, trimmed)) {
+      if (!matchesFormat(field.format, trimmed)) {
         return { invalid: { code: 'format', text: t(FORMAT_TEXT[field.format]) } };
       }
       return { value: trimmed, dropped: [] };

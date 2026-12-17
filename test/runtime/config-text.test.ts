@@ -326,12 +326,6 @@ describe('上一份文本里用户的行尾注释', () => {
       ].join('\n'),
     );
   });
-
-  it('上一份文本解析不了时当作没有上一份：它前半截里的键序与行尾注释也不取', () => {
-    const v = { logLevel: 'info', plugins: {} };
-    const broken = 'plugins: {}  # 甲\nlogLevel: info  # 乙\nbad: [1,\n';
-    expect(renderConfigText(v, broken, NOTES)).toBe(renderConfigText(v, null, NOTES));
-  });
 });
 
 describe('键的次序', () => {

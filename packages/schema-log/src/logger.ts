@@ -58,7 +58,7 @@ export class LogHub {
   /** 单调递增的 entry seq；首条 = 0。 */
   #nextSeq = 0;
 
-  /** 分配下一个 seq 给即将 push 的 entry（Logger 内部使用）。 */
+  /** 分配下一个 seq：日志器给要 push 的条目用；不经日志器自己写记录的一方（如崩溃记录）也从这里取，同一个中枢下不重号 */
   allocSeq(): number {
     return this.#nextSeq++;
   }

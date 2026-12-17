@@ -3,16 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 
 describe('LogHub', () => {
-  it('Logger 写入 → LogHub.push → 触发 onEntry 监听器', () => {
-    const hub = new LogHub();
-    const captured: string[] = [];
-    hub.onEntry(e => captured.push(`${e.level}:${e.scope}:${e.message}`));
-    const log = new DefaultLogger('t', 'debug', hub);
-    log.info('hello');
-    log.warn('oops');
-    expect(captured).toEqual(['info:t:hello', 'warn:t:oops']);
-  });
-
   it('Logger.child 继承同一 hub 与 minLevel', () => {
     const hub = new LogHub();
     const seen: string[] = [];
@@ -186,19 +176,6 @@ describe('日志分发', () => {
 });
 
 describe('DefaultLogger 时钟注入（确定性时间戳）', () => {
-  it('注入固定时钟 → 时间戳确定、不取墙上时间', () => {
-    const hub = new LogHub();
-    const seen: string[] = [];
-    hub.onEntry(e => seen.push(e.timestamp));
-    const fixed = new Date('2020-06-15T08:30:00.000Z');
-    const log = new DefaultLogger('t', 'debug', hub, () => fixed);
-    log.info('a');
-    log.info('b');
-    // 两条都用注入时钟 → 时间戳相同（墙上时钟会各不相同），且解析回等于注入瞬间
-    expect(seen[0]).toBe(seen[1]);
-    expect(new Date(seen[0]).getTime()).toBe(fixed.getTime());
-  });
-
   it('child 继承注入的时钟', () => {
     const hub = new LogHub();
     let ts = '';

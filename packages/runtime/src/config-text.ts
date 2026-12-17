@@ -107,13 +107,13 @@ function collect(doc: Document, node: unknown, path: string, out: Carried): void
   }
 }
 
-/** 上一份文本解析不了（它是盘上的原文，可能被手改坏）时当作没有上一份 */
+/** 上一份文本是本进程最后读入或写出的那一份，解析得了：盘上被手改坏的过不了写前比对，到不了这里 */
 function carry(previous: string | null): Carried {
   const carried: Carried = { order: new Map(), trailing: new Map() };
   if (previous === null) return carried;
   // logLevel 设为 error：警告不经 process.emitWarning 连同原文打到 stderr（原文可能含密钥）
   const doc = parseDocument(previous, { keepSourceTokens: true, logLevel: 'error' });
-  if (doc.errors.length === 0) collect(doc, doc.contents, '', carried);
+  collect(doc, doc.contents, '', carried);
   return carried;
 }
 

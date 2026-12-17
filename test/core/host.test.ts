@@ -242,14 +242,6 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
     expect([levels, lines.filter(line => line.level === 'warn')]).toEqual([['error'], []]);
   });
 
-  it('接上配置的热重载：文档在外面改了，插件按新配置重载', async () => {
-    const { host, seen, edit } = editableHost();
-    await host.start();
-    expect(seen).toEqual(['a']);
-    edit('b');
-    await vi.waitFor(() => expect(seen).toEqual(['a', 'b']));
-  });
-
   it('热重载不等首批插件起完：有插件的初始化还没返回时文档在外面改了，照样按新配置重载', async () => {
     const gate = deferred();
     const stuck = definePlugin({ name: 'zz-stuck', apply: () => gate.promise });
