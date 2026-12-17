@@ -6,7 +6,7 @@
 
 ## 概述
 
-写日志是本包发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务，订阅归本次激活。core 只把日志写给宿主注入的 logger，日志的去处与历史（Node 宿主是数据目录的 `logs/latest.log`）都在宿主那里，所以读日志的服务由宿主提供。
+写日志是本包发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务。core 只把日志写给宿主注入的 logger，日志的去处与历史都在宿主那里，所以读日志的服务由宿主提供。
 
 契约是 `hostLogs` 描述符（服务名 `host-logs`）与服务接口 `HostLogs`，都从 `@aalis/core` 引入。宿主把日志的来源（`HostPlatform.logs`：日志中枢的订阅口与读历史的函数）交给 `createHost`，它就在根上独占提供本服务；没交的宿主不提供。除了定义它的 `@aalis/schema-log` 与 runtime，`packages` 下的源码不引用日志中枢 `LogHub`（architecture 守卫 `test/architecture/log-hub-readers.test.ts` 会拦下）。
 
@@ -26,7 +26,7 @@ interface HostLogs {
 
 ## Node 宿主的做法
 
-`start` 交给 `createHost` 的日志来源：实时接 runtime 的日志中枢 `logHub`（`start` 给 App 造的 logger、终端与文件日志都接在它上面），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。历史与实时怎样衔接由 `createHost` 做，见 [宿主的装配](host.md)。
+`start` 交给 `createHost` 的日志来源：实时接 runtime 的日志中枢 `logHub`（`start` 给 App 造的 logger、终端与文件日志都接在它上面），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面；`fileLog: false` 关掉文件日志时不交读历史的函数，历史是空的）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。历史与实时怎样衔接由 `createHost` 做，见 [宿主的装配](host.md)。
 
 ## 使用
 

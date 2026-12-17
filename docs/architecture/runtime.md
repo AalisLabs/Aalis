@@ -34,7 +34,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 | `createProcessRespawnStrategy({ name, cwd })` | 进程级重启策略（子进程重生：新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时也一样；打到终端的提示以 `[<name>]` 打头，`name` 是应用名）。随每次重启交来的 `signal`（见 [宿主的装配](../core/host.md) 的「重启」）在宿主因终止信号、输出断开或插件请求的关机（`host-shutdown`）开始停机时断开：重启途中断开的，还没启动新进程就不再启动，已启动、还没报就绪的让它停下（给它的进程组发 SIGTERM；Windows 上是强制结束），进程由那次停机结束，不等新进程退出：它在后台停下，这期间还占着实例锁；回滚途中断开的，还原与重装照常做完（重装失败照旧以 1 退出），做完不再启动旧版，`start` 的那次停机等策略返回才退出。停机之后、启动新进程之前等可选的 `beforeExit` 落定（出错时记一条、照样往下走）：`start` 在这里把文件日志写完，新进程一起来就轮转日志，旧一轮的尾声要先写进去。停完了、就要带着 `env` 启动新进程时调一次可选的 `beforeHandoff`，等它落定才启动（出错时记一条、照样启动；等的途中宿主开始了停机的不再启动）：`start` 在这里放开日志文件（见下文文件日志一段）；停完时已被停机打断的与停机没停完的不调。新进程没启动起来有三种来路，同样处理（有回滚凭据就回滚）：就绪前退出、操作系统没建出进程、`spawn` 当场抛错。等新进程报就绪至多等可选的 `readyTimeoutMs`（缺省 30 秒），到时按接手成功处理、本进程退出：此后新进程没报过就绪就退出的，不再回滚。回滚时的依赖重装命令自成进程组、标准输入不接终端，在终端按 Ctrl+C 打断不了它。本进程自己也是重启出来的、启动途中又受理了重启时，把数据目录交给了一个已经建出来的后继进程（接手的进程起来了，或回滚之后建出了旧版进程）就在退出之前向上一代报就绪；没有后继进程的各种结局不报。交来的 `stop` 没停完（交回 false 或抛错）时，本进程里还有没关完的插件，不与新进程并存：启动新进程，等操作系统建出它就退出（建不出的写一句原因、以 1 退出），不等它报就绪，新进程起不来也不回滚；这时交给新进程的是可选的 `unstoppedEnv`、不是 `env`（实例锁不当场交出去，见下文「前台重启的交接」）。 |
 | `createServiceRestartStrategy(hooks)` / `SERVICE_RESTART_EXIT_CODE` | 服务形态的重启策略：停掉 App 后以 75 退出，由服务管理器重新启动进程（见「实例锁」的服务形态重启）。`hooks.name` 是应用名，打到终端的提示以 `[<name>]` 打头。`hooks.beforeExit` 在退出前等到落定（被拒时记一条、照样退出），`start` 在这里把文件日志写完；交来的 `signal` 同上，退出之前断开了就不以 75 退出。 |
 
-装配的先后、停机与重启的受理、读日志的交接不在本包：`start` 把上面的 Node 实现作为平台项交给 `@aalis/core` 的 `createHost`，见 [宿主的装配](../core/host.md)。插件发现的规则见 [插件来源契约](../core/plugin-source.md)，配置文档、配置同步与配置文件里的说明见 [运行态与配置文档](../core/config.md) 的「宿主的做法」。
+装配的先后、停机与重启的受理、读日志的交接不在本包：`start` 把上面的 Node 实现作为平台项交给 `@aalis/core` 的 `createHost`，见 [宿主的装配](../core/host.md)。插件发现的规则见 [插件来源契约](../core/plugin-source.md)。
 
 加载器契约 `PluginLoader`（`discover` / `load` / 可选的 `reload` 与 `stale`）由 `@aalis/core` 导出。`discover`、`load`、`reload` 各多收一个 `Logger`（App 日志器下的 `loader` 子日志器）；`stale(definition)` 回答一份导入出来的定义的来源是不是已经撤掉，登记或换上之前问一次，撤掉了的不登记。
 
@@ -217,7 +217,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   构建产物变了才算，改 `src/` 不算；入口就在包根的，整个包目录都算。
 - 重新导入时包目录里的模块整份重新求值、读盘上现在的文件（CommonJS 模块先从 `require` 的缓存里删掉），但包清单的
   `imports`（`#` 打头的包内别名）改了映射、包里的模块经包名引自己而 `exports` 里那个子路径改了映射、包里的符号链接改了
-  指向、包目录里嵌着的私有依赖的包清单改了入口（`exports`、`main`）时，Node 仍沿用本进程第一次的解析结果。主包的包清单改了 `type` 也不生效，Node 记着每个文件按哪种模块格式加载。
+  指向、包目录里嵌着的私有依赖的包清单改了入口（`exports`、`main`）、CommonJS 模块里省了扩展名的 `require('./part')` 该取的文件换了（如包里多了更优先的同名文件）时，Node 仍沿用本进程第一次的解析结果。主包的包清单改了 `type` 也不生效，Node 记着每个文件按哪种模块格式加载。入口所在的目录是指到包目录之外的符号链接时，入口文件本身重新求值，它引的那个目录里的别的模块按包目录之外的算，仍是上一次的那一份。
   CommonJS 模块里用动态 `import()` 引的包内模块（ES 模块与 CommonJS 模块都是）、用 `require()` 引的包内 ES 模块仍是上一次的那一份。发起导入的 CommonJS 模块的地址上
   不带这一代的代号，宿主认不出它属于哪一代。上述改动要在重启后才生效。
 - 装载、重新导入或卸下失败只记日志，`sync()` 不拒绝，之后照常对。开始停机之后、`remove()` 之后调的不对，当场兑现。
@@ -240,13 +240,13 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 - **配置文档的持久化**（`config.provider`，类型 `ConfigProvider`；要把密钥拆出文档时另给 `config.secrets`）：例：浏览器配置走 fetch / IndexedDB。
   不给 `provider` 时文档只在内存里。schema 里 `secret: true` 的字段存在哪由宿主定：Node 宿主存进 `secrets.yaml`、文档里只留引用，
   交给 `App` 之前解析回原值；不给密钥存储的宿主把值以明文留在文档里，插件读取的方式不变。
-- **读日志、重启、关机**（`logs`、`restart`、`exit`）：给了才提供对应的服务。
+- **读日志、重启、关机**（`logs`、`restart`、`exit`）：各对应下面的一项服务。
 
 `createHost` 总在根上独占提供 `hostConfig` 与 `pluginSource`；平台给了对应的项时另有下面三项，不给时以 `optional` 声明它们的插件自行降级：
 
-- `hostLogs`：WebUI 的日志页以 `optional` 声明，缺席时日志历史接口返回 503、没有实时推送。
-- `hostRestart`：宿主能重启时给（例：浏览器里「重启」改为重建实例）。缺席时 `/restart` 指令与 WebUI 的重启按钮回报失败，市场更新照常装好、回执写明不会自动重启。
-- `hostShutdown`：插件能请宿主关机时给。缺席时 `/shutdown` 指令回报失败。
+- `hostLogs`（`logs`）：WebUI 的日志页以 `optional` 声明，缺席时日志历史接口返回 503、没有实时推送。
+- `hostRestart`（`restart`）：宿主能重启时给（例：浏览器里「重启」改为重建实例）。缺席时 `/restart` 指令与 WebUI 的重启按钮回报失败，市场更新照常装好、回执写明不会自动重启。
+- `hostShutdown`（`exit`）：插件能请宿主关机时给。缺席时 `/shutdown` 指令回报失败。
 
 `hostPaths`（`@aalis/api-host-paths`：数据目录与安装集的绝对路径）不归 `createHost`：有文件系统的宿主在调 `Host.start()` 之前经
 `host.app.bind({ provide })` 提供。`@aalis/plugin-storage-local` 与 `@aalis/plugin-package-manager` 以 required 声明它，不提供时两者停在
