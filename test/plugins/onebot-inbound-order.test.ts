@@ -24,7 +24,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // onebot 入站的先后：同一个会话里先收到的先交出去。带附件的消息要等附件落盘才交、合并转发要等摘要写完才交，后收到的
 // 消息与通知不越过它（只入档、不交给网关的通知也一样）；各件交之前的准备同时做，不同会话互不等待；停用时排着的在清理里
-// 先交完（连接这时还开着），在途的向实现端查资料的请求与域名解析不等，本机的写入卡住时等它写完。
+// 先交完（连接这时还开着，停用开始之后再收到的不收），在途的向实现端查资料的请求与域名解析不等，本机的写入卡住时等它写完。
 // 本地起一个假的 OneBot 实现端，附件落进内存 storage，写入与摘要模型的回答由用例放行。
 // ════════════════════════════════════════════════════════════
 
@@ -561,13 +561,8 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     expect(t.inbound[0].forwards?.[0]?.content).toMatch(/1\. 乙\(30002\): \[图片 \| ref:attachments:\//);
   });
 
-  it('停用适配器时排着的入站在停用落定之前交完，关闭期间又收到的也一样', async () => {
-    // 收尾期间收到的那一件交得慢：收尾要等到它交完
-    const t = await boot({
-      before: async message => {
-        if (message.content === '收尾时说的话') await new Promise(r => setTimeout(r, 50));
-      },
-    });
+  it('停用适配器时排着的入站在停用落定之前交完，停用开始之后收到的不收', async () => {
+    const t = await boot();
     t.say(30001, [image], GROUP);
     t.say(30001, [text('后说的话')], GROUP);
     await until(() => t.writes() === 1);
@@ -578,7 +573,31 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     await new Promise(r => setTimeout(r, 50));
     t.release();
     await disabling;
-    expect(t.inbound.map(m => m.content.replace(/^\[图片 .*$/, '<图>'))).toEqual(['<图>', '后说的话', '收尾时说的话']);
+    expect(t.inbound.map(m => m.content.replace(/^\[图片 .*$/, '<图>'))).toEqual(['<图>', '后说的话']);
+  });
+
+  it('停用时连接上一直有新消息：停用开始之后收到的不收，排着的交完就落定', async () => {
+    // 每一件交得慢，新消息来得比交得快：要是连停用开始之后收到的也等，停用就一直落不定
+    const delivering: string[] = [];
+    const t = await boot({
+      before: async message => {
+        delivering.push(message.content);
+        await new Promise(r => setTimeout(r, 20));
+      },
+    });
+    t.release();
+    t.say(30001, [text('停用之前说的')], GROUP);
+    await until(() => delivering.length === 1);
+    const disabling = t.app.plugins.disable(onebotPlugin.name);
+    const chatter = setInterval(() => t.say(30001, [text('停用之后说的')], GROUP), 5);
+    cleanups.push(async () => clearInterval(chatter));
+    const disabled = await Promise.race([
+      accepted(disabling).then(() => '落定'),
+      new Promise(r => setTimeout(r, 1000, '还在等')),
+    ]);
+    clearInterval(chatter);
+    expect(disabled).toBe('落定');
+    expect(t.inbound.map(m => m.content)).toEqual(['停用之前说的']);
   });
 
   it.each([
@@ -621,23 +640,6 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     await until(() => t.actions.includes(action));
     await t.app.plugins.disable(onebotPlugin.name);
     expect(t.delivered).toHaveLength(1);
-  });
-
-  it('关闭时等转发原文落盘的期间收到的一件：等它交完才停用落定', async () => {
-    let saved: () => void = () => {};
-    const t = await boot({ saving: new Promise<void>(r => (saved = r)) });
-    // 内嵌内容的合并转发：展开后原文在后台写（卡在 saved 上），这一条自己照常交出
-    t.say(FRIEND, [{ type: 'forward', data: { id: 'zz-forward', content: [FORWARDED] } }]);
-    await until(() => t.saves() > 0 && t.inbound.length === 1);
-    const disabling = t.app.plugins.disable(onebotPlugin.name);
-    await new Promise(r => setTimeout(r, 50));
-    t.say(30001, [image], GROUP);
-    await until(() => t.writes() === 1);
-    saved();
-    await new Promise(r => setTimeout(r, 50));
-    t.release();
-    await disabling;
-    expect(t.delivered).toHaveLength(2);
   });
 
   it('附件的写入卡住时，停用一直等到写入放行才落定', async () => {
@@ -699,17 +701,16 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     await disabling;
   });
 
-  it('收尾期间收到的一件要向实现端查资料：停用之后的请求不发出去等，这一件照样在停用落定之前交出', async () => {
+  it('排着的一件落盘之后才要向实现端查资料、这时已在停用：请求不发出去等，这一件照样在停用落定之前交出', async () => {
     const t = await boot({ silent: ['get_group_info'] });
-    t.say(30001, [image], 20003);
+    t.say(30001, [image], GROUP);
     await until(() => t.writes() === 1);
     const disabling = t.app.plugins.disable(onebotPlugin.name);
     await new Promise(r => setTimeout(r, 50));
-    t.say(30001, [text('收尾时说的话')], GROUP);
-    await new Promise(r => setTimeout(r, 50));
     t.release();
     await disabling;
-    expect(t.delivered).toHaveLength(2);
+    expect(t.delivered).toHaveLength(1);
+    expect(t.actions).not.toContain('get_group_info');
   });
 
   it('一条消息带两段合并转发，一段的摘要写好、另一段还在写时停用：交出的这一件带着写好的那一段，没写完的留占位', async () => {

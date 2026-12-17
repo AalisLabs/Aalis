@@ -450,7 +450,6 @@ function extractImageRefsFromContent(content: unknown): ForwardImageRef[] {
   const refs: ForwardImageRef[] = [];
   if (!Array.isArray(content)) return refs;
   for (const seg of content) {
-    if (!seg || typeof seg !== 'object') continue;
     const segment = seg as { type?: string; data?: Record<string, unknown> };
     const data = segment.data ?? {};
     if (segment.type === 'forward') {
@@ -1307,7 +1306,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
       const verdicts = sessionIds.map(id => accessOf(sessionManager, callCtx.sessionId, id, 'read'));
       const own = verdicts[sessionIds.indexOf(callCtx.sessionId)];
-      const picked = own?.ok ? own : (verdicts.find(v => v.ok && v.inRange) ?? verdicts.find(v => v.ok));
+      const picked = own ?? verdicts.find(v => v.ok && v.inRange) ?? verdicts.find(v => v.ok);
       if (!picked) throw new Error(toSource(ACCESS_UNKNOWN));
       const verdict = await callCtx.approveFor([picked]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));

@@ -330,9 +330,8 @@ export class MediaServiceImpl implements MediaService {
     return this.cfg.recognitionTimeoutMs;
   }
 
-  listProcessors(cap?: MediaCapability): MediaProcessor[] {
-    const all = [...this.refreshLLMProcessors(), ...this.asrProcessors()];
-    return cap ? all.filter(p => p.capabilities.includes(cap)) : all;
+  listProcessors(cap: MediaCapability): MediaProcessor[] {
+    return [...this.refreshLLMProcessors(), ...this.asrProcessors()].filter(p => p.capabilities.includes(cap));
   }
 
   /**
@@ -348,16 +347,7 @@ export class MediaServiceImpl implements MediaService {
         capabilities: ['audio'],
         displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
         priority: e.priority,
-        // asr-api 的 meta.processor 可选、media-api 必填 → 显式映射并盖上桥接器名。
-        transcribe: async input => {
-          const r = await asr.transcribe(input);
-          return {
-            text: r.text,
-            segments: r.segments,
-            language: r.language,
-            meta: { processor: name, model: r.meta?.model },
-          };
-        },
+        transcribe: async input => ({ text: (await asr.transcribe(input)).text }),
       };
     });
   }
@@ -1078,12 +1068,11 @@ export class MediaServiceImpl implements MediaService {
     signal: AbortSignal,
     vision: ImageDescriber | undefined,
     { hint: contextText, sessionId }: DescribeVideoOptions,
-    source?: string,
   ): Promise<VideoResult> {
     const animated = typeof data !== 'string';
     const { value: local, cacheable } = animated
       ? { value: await materializeBytes(data), cacheable: true }
-      : await readMedia(materializeAttachment, data, source ?? descriptionSource(data).source, signal);
+      : await readMedia(materializeAttachment, data, descriptionSource(data).source, signal);
     if (!local) {
       this.logger.debug('视频无法物化为本地文件，跳过');
       // 显式占位，避免 LLM 看不到"视频曾到达但无法读取内容"这一事实
@@ -1257,7 +1246,7 @@ export class MediaServiceImpl implements MediaService {
     using generation = cacheModel ? descriptionGeneration('video', source) : undefined;
     const signal = this.callSignal(opts.signal);
     try {
-      const result = await this.processVideo(videoUrl, signal, vision?.describer, opts, source.source);
+      const result = await this.processVideo(videoUrl, signal, vision?.describer, opts);
       signal.throwIfAborted();
       if ('failure' in result) {
         this.logger.warn(result.failure);

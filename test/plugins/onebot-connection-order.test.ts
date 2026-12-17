@@ -988,9 +988,9 @@ it('登录期间已收到群消息，登录应答不能让同群重复恢复禁�
 
 it('登录期间实时消息填满最近 500 条，仍能找到断线前的停止点', async () => {
   const s = await boot();
-  for (let i = 3; i <= 502; i++) push(raw(i));
+  for (let i = 3; i <= 503; i++) push(raw(i));
   await tick();
-  expect(s.inbound).toHaveLength(500);
+  expect(s.inbound).toHaveLength(501);
   await s.login([raw(1), raw(2)]);
   expect(await s.ids()).toContain('2');
 });

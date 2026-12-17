@@ -84,8 +84,6 @@ export interface DescribeInput {
 export interface DescribeResult {
   /** 一次描述交回一段：单元素 */
   descriptions: string[];
-  /** 用于审计 / debug */
-  meta?: { processor: string; model?: string; tokens?: number };
 }
 
 export interface TranscribeInput {
@@ -107,11 +105,6 @@ export interface TranscribeInput {
 export interface TranscribeResult {
   /** 完整文本 */
   text: string;
-  /** 分段（如 backend 提供） */
-  segments?: Array<{ start: number; end: number; text: string }>;
-  /** 检测到的语种 */
-  language?: string;
-  meta?: { processor: string; model?: string };
 }
 
 // ----- 服务接口 -----

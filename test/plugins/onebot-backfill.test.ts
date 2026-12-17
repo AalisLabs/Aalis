@@ -106,8 +106,8 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
  * 取自己的账号信息）回返回码 100 与 loginFailureText，为 'history' 时只有取历史这样回（报出账号之后才下线）。account 是实现端那边登录着的账号（缺省 SELF），取账号信息与历史里的收件账号按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
  * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数，backfillIncoming 观察存档的补记入口
- * （装了存档时），history 读一个会话的全部记录，stored 是一个会话的附件目录里存着的文件，clearAttachments 是会话附件的清理
- * （像 /clear 那样，还在路上的不删）
+ * （装了存档时），archiveIncoming 把一条入站经存档记下（同 agent 归档收到的消息），history 读一个会话的全部记录，stored 是一个
+ * 会话的附件目录里存着的文件，clearAttachments 是会话附件的清理（像 /clear 那样，还在路上的不删）
  */
 async function boot(opts: {
   rooms: string[];
@@ -242,6 +242,7 @@ async function boot(opts: {
     self,
     selfInfos: () => selfInfos,
     backfillIncoming,
+    archiveIncoming: (m: IncomingMessage) => host.messageArchive.use.archiveIncoming(m),
     history,
     stored,
     clearAttachments: attachments.clear,
@@ -797,6 +798,85 @@ describe('onebot 连上之后补存档', () => {
     expect(ids).toHaveLength(29);
     expect(ids).not.toContain(1030);
   });
+
+  it.each([100, 5000])('没补完的群里实时收到、已入档的消息，之后别处又收到 %i 条：下一遍补存档不再补它', async n => {
+    const group = [raw(1000, 0, '30001', '已存', 20001)];
+    const other = [raw(2000, 0, '30001', '已存', 20002), raw(2001, 1, '30001', '漏了', 20002)];
+    const t = await boot({
+      rooms: [GROUP, OTHER_GROUP],
+      histories: { 'group:20001': group, 'group:20002': other },
+      anchors: { [GROUP]: [['1000', 0]], [OTHER_GROUP]: [['2000', 0]] },
+      // 第一遍群 20001 取历史临时失败：它没补完
+      onHistory: ({ nth }) => (nth === 1 ? 1200 : undefined),
+    });
+    // 群 20002 每遍补进一条：补到它就是这一遍走完了
+    const passes = () => t.changed.filter(id => id === OTHER_GROUP).length;
+    await until(() => passes() === 1);
+    for (let i = 1; i <= 3; i++) {
+      group.push(raw(1000 + i, i, '30002', `实时${i}`, 20001));
+      t.sendEvent(group[i]);
+    }
+    await until(() => t.inbound.length === 3);
+    for (const m of t.inbound) await t.archiveIncoming(m);
+    // 不在待补列表里的私聊
+    for (let i = 0; i < n; i++) t.sendEvent(raw(100_000 + i, 10, '39999', `别处${i}`));
+    await until(() => t.inbound.length === 3 + n);
+    const heartbeat = (online: boolean) =>
+      t.sendEvent({
+        post_type: 'meta_event',
+        meta_event_type: 'heartbeat',
+        self_id: Number(SELF),
+        status: { online, good: online },
+      });
+    heartbeat(false);
+    other.push(raw(2002, 2, '30001', '离线时发的', 20002));
+    heartbeat(true);
+    await until(() => passes() === 2);
+    const ids = (await t.history(GROUP)).map(m => m.metadata?.[WellKnownMetadataKeys.MessageId]);
+    expect(ids).toEqual(['1000', '1001', '1002', '1003']);
+  }, 30_000);
+
+  it.each([100, 5000])('没补完的群断线期间漏掉的消息：之后同样没补完的群又收到 %i 条，下一遍照样补上', async n => {
+    // 1000 是断线前入档的，1001、1002 是断线期间群里说的
+    const group = [0, 1, 2].map(i => raw(1000 + i, i, '30001', `历史${i}`, 20001));
+    const friend = [raw(301, 0, '30001', '已存'), raw(302, 1, '30001', '漏了')];
+    const t = await boot({
+      rooms: [GROUP, OTHER_GROUP, PRIVATE],
+      histories: {
+        'group:20001': group,
+        'group:20002': [raw(2000, 0, '30001', '已存', 20002)],
+        'friend:30001': friend,
+      },
+      anchors: { [GROUP]: [['1000', 0]], [OTHER_GROUP]: [['2000', 0]], [PRIVATE]: [['301', 0]] },
+      // 第一遍两个群取历史都临时失败：都没补完
+      onHistory: ({ nth }) => (nth <= 2 ? 1200 : undefined),
+    });
+    // 私聊每遍补进一条，排在两个群之后：补到它就是这一遍走完了
+    const passes = () => t.changed.filter(id => id === PRIVATE).length;
+    await until(() => passes() === 1);
+    for (let i = 3; i <= 5; i++) {
+      group.push(raw(1000 + i, i, '30002', `实时${i}`, 20001));
+      t.sendEvent(group[i]);
+    }
+    await until(() => t.inbound.length === 3);
+    for (const m of t.inbound) await t.archiveIncoming(m);
+    for (let i = 0; i < n; i++) t.sendEvent(raw(100_000 + i, 10, '39999', `别处${i}`, 20002));
+    await until(() => t.inbound.length === 3 + n);
+    const heartbeat = (online: boolean) =>
+      t.sendEvent({
+        post_type: 'meta_event',
+        meta_event_type: 'heartbeat',
+        self_id: Number(SELF),
+        status: { online, good: online },
+      });
+    heartbeat(false);
+    friend.push(raw(303, 2, '30001', '离线时发的'));
+    heartbeat(true);
+    await until(() => passes() === 2);
+    const ids = (await t.history(GROUP)).map(m => m.metadata?.[WellKnownMetadataKeys.MessageId]);
+    expect(ids).toEqual(['1000', '1001', '1002', '1003', '1004', '1005']);
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['1001', '1002']);
+  }, 30_000);
 
   it('实现端不认取群历史的动作：这条连接不再为别的群取，记一条 info；私聊照取', async () => {
     const t = await boot({

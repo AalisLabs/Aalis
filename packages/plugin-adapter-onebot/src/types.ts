@@ -23,7 +23,7 @@ export interface OneBotConnectionConfig {
   /** 机器人自身 ID (可选，连接后自动获取) */
   selfId?: string;
   /** 协议版本: 'v11' | 'v12' | 'auto' */
-  protocol?: 'v11' | 'v12' | 'auto';
+  protocol: 'v11' | 'v12' | 'auto';
 }
 
 /** OneBot 事件（兼容 v11 & v12 的原始格式） */

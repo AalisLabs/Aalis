@@ -77,9 +77,9 @@ export interface MediaProcessor {
 
 - **`DescribeInput`**：`attachments`（按字节判过类型的图片 data URL，视频与动图由服务先抽成帧），加上 `basePrompt`（完整替换默认 base）/ `hint`（在 base+context 之后追加一条约束）/ `context`（对话上下文，processor 可拼进 prompt）/ `sessionId`（附件所在的会话，LLM processor 把它带进模型请求供记账；不在会话里识别时不填）/ `signal`（中止信号，LLM processor 把它带进模型请求，中止时识别随之停下）。
   - `basePrompt` 与 `hint` 的语义严格分离：要换整段 prompt 用 `basePrompt`，只加一条要求用 `hint`。把整段 prompt 放入 `hint` 会与默认 base 冲突。
-- **`DescribeResult`**：`descriptions`（一次描述交回一段，单元素），加上 `meta?:{processor,model?,tokens?}`。
+- **`DescribeResult`**：`descriptions`（一次描述交回一段，单元素）。
 - **`TranscribeInput`**：单条 `attachment`，加上 `language?`（ISO 639-1）/ `context?`（仅对 LLM-as-audio 有意义，传统 Whisper 忽略）/ `sessionId?`（音频所在的会话，音频 LLM 把它带进模型请求供记账；不在会话里转写时不填）/ `signal`（中止信号，交给转写前的转码与转写，中止时转写随之停下）。
-- **`TranscribeResult`**：`text` / `segments?` / `language?` / `meta?:{processor,model?}`。
+- **`TranscribeResult`**：`text`。
 - **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` 提供语境，`sessionId` 指定识图和记账的会话。本地视频在 `videoUrl` 传 `file://` 地址）、`TranscribeOptions`（`language`；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
 - **`TurnImages`**：`turnImages` 的结果，`{ wait?, note? }`。交原图时都不给；`wait` 为真是交给主模型的是识图模型写的描述、还没写回这条消息；`note` 是看不了时写给主模型的一行原因。没有图的都不给。
 - **`MediaProcessReport`**：`{ total, successCount, items[] }`，`successCount` 是拿到识别文字的附件数（只留引用的、直通的、没识别出来的不算），`items` 与 `msg.attachments` 等长，每条含 `{kind,cap?,processor?,description?,error?}`。

@@ -267,7 +267,7 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}`,
         );
       }
-      return { descriptions: [text], meta: { processor: name, model: llm.id, tokens: usedTokens } };
+      return { descriptions: [text] };
     };
   } else {
     proc.transcribe = async (input: TranscribeInput): Promise<TranscribeResult> => {
@@ -305,11 +305,7 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}, 内容="${raw.replace(/\n/g, ' ')}"`,
         );
       }
-      return {
-        text,
-        language: input.language,
-        meta: { processor: name, model: llm.id },
-      };
+      return { text };
     };
   }
 

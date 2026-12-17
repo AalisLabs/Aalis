@@ -70,13 +70,12 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     expect(names).toContain(AUDIO_LLM);
   });
 
-  it('asr 桥 transcribe 转调 asr 服务，并盖上桥接器 processor 名（meta.processor）', async () => {
+  it('asr 桥 transcribe 转调 asr 服务', async () => {
     const bridge = audioSvc()
       .listProcessors('audio')
       .find(p => p.name.startsWith('asr:'));
     const r = await bridge?.transcribe?.({ attachment: audioAtt('X'), signal });
     expect(r?.text).toBe('[whisper] X');
-    expect(r?.meta?.processor).toBe('asr:@aalis/plugin-asr-whisper-cpp');
   });
 
   it('prefer 钉死 whisper → transcribe() 真用 whisper（不是 LLM）', async () => {
@@ -239,7 +238,7 @@ describe('LLM 识别在长度上限处停下', () => {
     const model = {
       id: 'zz-model',
       capabilities: [cap],
-      chat: async () => ({ content, finishReason, usage: { totalTokens: 27 } }),
+      chat: async () => ({ content, finishReason }),
     } as unknown as LLMModel;
     const found = scanLLMProcessors(
       {
@@ -274,7 +273,6 @@ describe('LLM 识别在长度上限处停下', () => {
       attachments: [{ kind: 'image', data: PNG_DATA_URL }],
     });
     expect(r?.descriptions[0]).toBe(expected);
-    expect(r?.meta?.tokens).toBe(27);
   });
 
   it.each([
@@ -384,12 +382,11 @@ describe('处理器的显示名', () => {
   });
 });
 
-it('识图一次请求交回一段描述与这次的用量：一张用单图提示词，多张合并、用多图提示词', async () => {
+it('识图一次请求交回一段描述：一张用单图提示词，多张合并、用多图提示词', async () => {
   const images = [1, 2].map(width => `data:image/png;base64,${Buffer.from(sizedPng(width, 1)).toString('base64')}`);
   const attachments = images.map(data => ({ kind: 'image' as const, data }));
   const chat = vi.fn(async ({ messages }: ChatModelRequest) => ({
     content: messages[0].images!.map(data => (data === images[0] ? '窄图' : '宽图')).join('和'),
-    usage: messages[0].content === '无用量' ? undefined : { totalTokens: 12 },
   }));
   const model = { id: 'eye', capabilities: ['vision'], chat } as unknown as LLMModel;
   const svc = new MediaServiceImpl(
@@ -399,7 +396,6 @@ it('识图一次请求交回一段描述与这次的用量：一张用单图提�
   const processor = svc.listProcessors('vision')[0];
   const single = await processor.describe!({ attachments: [attachments[0]] });
   expect(single.descriptions).toEqual(['窄图']);
-  expect(single.meta?.tokens).toBe(12);
   expect((await processor.describe!({ attachments })).descriptions).toEqual(['窄图和宽图']);
   expect(chat.mock.calls.map(([req]) => req.messages[0])).toEqual(
     [[images[0]], images].map(images => ({
@@ -408,6 +404,4 @@ it('识图一次请求交回一段描述与这次的用量：一张用单图提�
       content: images.length > 1 ? '多张' : '单张',
     })),
   );
-  const unknown = await processor.describe!({ attachments: [attachments[0]], basePrompt: '无用量' });
-  expect(unknown.meta?.tokens).toBeUndefined();
 });

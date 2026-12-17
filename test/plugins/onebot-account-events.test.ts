@@ -269,6 +269,81 @@ it.each(['', '（格式不支持）'])('截掉内层引用时保留本条图片�
   expect(inbox[0].replyTo?.content).toBe(`${content}\n${failure}`);
 });
 
+it.each([
+  ['只给说明', '\n说明：正文没有放进上下文，需要时用 read_uploaded_file 读取。'],
+  ['带正文', '\n--- 文件内容 ---\n第一行]\n第二行\n--- 文件内容结束 0a1b2c3d ---'],
+])('截掉内层引用时保留本条多行的文件描述（%s）', async (_, rest) => {
+  const { host, inbox } = await start();
+  const ref = 'attachments:/s/a.txt';
+  const doc = `[文件: a.txt (1 KB) | ref:${ref}]${rest}`;
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '看这个文件',
+    messageId: '1',
+    replyTo: { messageId: '0', content: '更早的引用' },
+    attachments: [{ kind: 'file', data: ref }],
+    _attachmentDescriptions: [doc],
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(`看这个文件\n${doc}`);
+});
+
+it('截掉内层引用时本条的文件没有描述：不把引用里或正文里的附件引用行当成它的描述', async () => {
+  const { host, inbox } = await start();
+  const content = '[图片 | ref:attachments:/s/p.png]\n[文件 | ref:attachments:/s/a.txt]';
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content,
+    messageId: '1',
+    replyTo: {
+      messageId: '0',
+      content: '[图片 | ref:attachments:/s/q1.png]\n[图片 | ref:attachments:/s/q2.png]\n后文',
+    },
+    attachments: [
+      { kind: 'image', data: 'attachments:/s/p.png' },
+      { kind: 'file', data: 'attachments:/s/a.txt' },
+    ],
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(content);
+});
+
+it('截掉内层引用时本条的文件没有地址也没有描述：引用里不带附件引用的一行不当成它的描述', async () => {
+  const { host, inbox } = await start();
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '正文',
+    messageId: '1',
+    replyTo: { messageId: '0', content: '第一行]\n第二行\n第三行' },
+    attachments: [{ kind: 'file', data: '' }],
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe('正文');
+});
+
+it('截掉内层引用时，被截的引用里也带着同一份文件的描述：保留的是本条自己的那份', async () => {
+  const { host, inbox } = await start();
+  const doc = '[文件: a.txt (1 KB) | ref:attachments:/s/a.txt]\n说明：正文没有放进上下文。';
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '再发一次',
+    messageId: '1',
+    replyTo: { messageId: '0', content: `先发的\n${doc}` },
+    attachments: [{ kind: 'file', data: 'attachments:/s/a.txt' }],
+    _attachmentDescriptions: [doc],
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(`再发一次\n${doc}`);
+});
+
 it('引用上限为一层时，已存档的被引消息不带出上上条的原文', async () => {
   const { inbox, host } = await start();
   for (const m of [frame(1, '第一层原文'), frame(2, '[CQ:reply,id=1]第二条')]) {

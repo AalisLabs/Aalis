@@ -19,7 +19,7 @@
 - @aalis/plugin-media：内联的图（看图工具按 `path` 读的本机图、`describeImage` 交的 data URL、消息里带来的图）在描述缓存里（含指向落盘地址的别名）按图的内容的 SHA-256 摘要记键，同一张图再看照样命中。原先整段 data URL 就是键，一张图在缓存里另占一份与它等大的键。识别写回不再给消息的附件补 `mimeType`。
 - @aalis/plugin-adapter-onebot：全员禁言的开与关（`user_id` 为 0 的群禁言通知）入档写成「X 开启了全员禁言」「X 关闭了全员禁言」，原先写成把 0 号成员禁言了、解除了禁言。
 - @aalis/plugin-adapter-onebot：出站正文里媒体标记的 `url` 值按配对的引号取，值里可以有另一种引号：网址带撇号的图片照样发成一条图片，分条时不在网址里切开；原先在撇号处认不出标记，整段当文字发出或在网址里的点处切开。v12 连接上，引用链往下查被引消息时与入站时一样先认引用段的 `message_id`。语音附件不再带 `mimeType`。
-- @aalis/api-media（破坏性）：删掉没有第一方调用方的选项：`DescribeImageOptions` 的 `localPath`、`noCache`、`maxTokens`，`DescribeVideoOptions.localPath`，`TranscribeInput.withTimestamps`，`DescribeInput.maxTokens`。`describeVideo` 读本地视频在 `videoUrl` 传 `file://` 地址。处理器的 `describe` 一次交回一段描述（交多张时合并成一段），`attachments` 是按字节判过类型的图片 data URL。
+- @aalis/api-media（破坏性）：删掉没有第一方调用方的选项：`DescribeImageOptions` 的 `localPath`、`noCache`、`maxTokens`，`DescribeVideoOptions.localPath`，`TranscribeInput.withTimestamps`，`DescribeInput.maxTokens`。`describeVideo` 读本地视频在 `videoUrl` 传 `file://` 地址。处理器的 `describe` 一次交回一段描述（交多张时合并成一段），`attachments` 是按字节判过类型的图片 data URL。处理器的结果只交文字：`DescribeResult` 去掉 `meta`，`TranscribeResult` 去掉 `segments`、`language` 与 `meta`。
 - @aalis/plugin-scheduler：不是 owner 经工具建的重复任务按到点时刻复核最短间隔，周期恰好等于最短间隔的任务不再因为上一次投递晚了几毫秒被跳过。固定间隔的到点时刻是上一轮到的时刻加间隔，cron 的是这一轮所在的整分钟，手动执行与积压后补的按执行的时刻算。
 - @aalis/plugin-package-manager：目录锁另记本次开机的标识（Linux 的 boot_id、macOS 的 kern.bootsessionuuid），重启电脑之后旧锁里的进程号被别的进程占着时也能回收。
 - @aalis/plugin-package-manager：macOS 上保存回滚快照时用系统自带的 `/usr/bin/stat` 取权限位，PATH 里排在前面的是 GNU 的 stat（Homebrew 的 coreutils、Nix）时装、卸与更新不再被拒。
@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot：补存档认停止点与跳过已入档的消息不再随记下的消息条数失效：还没补完的会话记下它收到第一条实时消息的时刻，存档里这一刻起记下的入站不算停止点，取历史取到它们时跳过、不再补。原先这两样按全实例最近 5000 条消息记，别处收到的消息多了，没补完的群里实时收到、已入档的消息会再补一份，或被当成停止点、断线期间漏掉的消息之后再也补不上。
+- @aalis/plugin-adapter-onebot：截掉被引消息里更深的引用时，保留它自己带的多行文件描述（文件读取写的文件引用加说明或正文），原先这段描述随截掉的引用一起丢了。
+- @aalis/plugin-adapter-onebot：停用开始之后连接上再收到的消息、通知与申请不收，停用只等之前收下的交完。原先这期间收到的也排进来、等它们交完，群里一直有新消息时停用落不定，直到宿主的停机上限。
 - @aalis/plugin-publish-review：浏览器上传页的作品名输入框按作品名规则即时校验。原先输入框的 `pattern` 按网页规范的编法（v 标志）编不出，浏览器不按它校验，不合规的作品名要等提交后才被拒。
 - create-aalis：npm install 失败、输出里另有带 ERESOLVE 的 peer 告警（如 `npm warn ERESOLVE overriding peer dependency`）时，按真正的原因（源上没有这个包或版本、连不上源等）给修法，原先一律报成 peer 依赖冲突；只有 npm 的失败码是 ERESOLVE 时才报 peer 冲突，与插件市场相同。
 - @aalis/cli：peerDependencies 去掉 `@aalis/core`。终端客户端本身不引 core，用到 core 的依赖（@aalis/runtime 与几个契约包）各自声明了 core peer。
