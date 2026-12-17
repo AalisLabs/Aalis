@@ -150,7 +150,7 @@ export interface HostConfig {
    * 配置源有尚未生效的外部修改而拒写时以 {@link ConfigSaveRefusedError} 拒绝（用 {@link isConfigSaveRefused} 判定），
    * 其它失败（如写入出错）原样传出。
    * 失败时提供方已记一笔日志（拒写记告警，其它记 error）并把拒绝标记为已处理：不 await 的调用不会变成未处理拒绝。
-   * 不保证并发保存的先后，也不负责与外部编辑合并。
+   * 几次保存按发起的先后一个接一个做，上一次落定（写成或失败）才开始下一次；不负责与外部编辑合并。
    */
   save(): Promise<void>;
 }

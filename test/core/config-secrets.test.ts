@@ -780,13 +780,14 @@ describe('孤儿键', () => {
     const gate = deferred();
     w.hold.config = gate.promise;
     const saving = w.store.persist(NO_NOTES);
-    // 落盘途中另一次提交新建键 k 并引用它，它的主配置随后没写成
+    // 落盘途中另一次提交新建键 k 并引用它，它的保存排在后面，轮到时主配置没写成
     w.store.commitSecrets(new Map([['k', 'k-PLACEHOLDER']]));
     w.store.setPluginConfig('q', { apiKey: { $secret: 'k' } });
     w.failConfigSave.on = true;
-    await expect(w.store.persist(NO_NOTES)).rejects.toThrow('写盘失败');
+    const next = w.store.persist(NO_NOTES);
     gate.resolve();
     await saving;
+    await expect(next).rejects.toThrow('写盘失败');
     // 修好之后按文件核对：文档回到没有 q 的那一份，k 没人引用了
     w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: { $secret: 'old' } } } });
     w.failConfigSave.on = false;
@@ -943,7 +944,7 @@ describe('写密钥文件途中的提交', () => {
     expect(w.savedSecrets.at(-1)).toEqual({ a: 'a-PLACEHOLDER', b: 'b-PLACEHOLDER' });
   });
 
-  it('途中另一次保存被拒：这次写成不清掉拒写标记，之后的密钥文件变更照样按文件核对，被拒的密钥作废', async () => {
+  it('途中发起的保存排在后面、轮到时被拒：之后的密钥文件变更照样按文件核对，被拒的密钥作废', async () => {
     const w = world({ plugins: {} });
     w.store.watch(() => {});
     const gate = deferred();
@@ -954,14 +955,155 @@ describe('写密钥文件途中的提交', () => {
     w.failSecretsSave.times = 1;
     w.store.commitSecrets(new Map([['b', 'b-PLACEHOLDER']]));
     w.store.setPluginConfig('q', { apiKey: { $secret: 'b' } });
-    await expect(w.store.persist(NO_NOTES)).rejects.toSatisfy(isConfigSaveRefused);
+    const next = w.store.persist(NO_NOTES);
     gate.resolve();
     await saving;
+    await expect(next).rejects.toSatisfy(isConfigSaveRefused);
     w.emit.secrets?.({ a: 'a-PLACEHOLDER', added: 'y' });
     expect(
       w.store.resolvePluginConfig('x', SCHEMA, { apiKey: { $secret: 'b' } }).dangling,
       'b 没写成，作废',
     ).toHaveLength(1);
+  });
+});
+
+describe('保存一个接一个做', () => {
+  // 上一次保存落定才开始下一次；每次开始时把密钥与文档各定格一份，写出去的是这两份。
+  // 交叠着写的话，前一次的主配置会带上后一次才提交的引用，那个键要等后一次保存才写出去
+  const REF = (key: string) => ({ apiKey: { $secret: key } });
+
+  it('写密钥途中又提交了新密钥：这次写出去的主配置不引用还没写出去的键，下一次保存一并写出', async () => {
+    const w = world({ plugins: {} });
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', REF('a'));
+    const first = w.store.persist(NO_NOTES);
+    w.store.commitSecrets(new Map([['b', 'b-PLACEHOLDER']]));
+    w.store.setPluginConfig('q', REF('b'));
+    gate.resolve();
+    await first;
+    expect(w.savedSecrets).toEqual([{ a: 'a-PLACEHOLDER' }]);
+    expect(w.savedConfigs.at(-1)?.plugins).toEqual({ p: REF('a') });
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1)).toEqual({ a: 'a-PLACEHOLDER', b: 'b-PLACEHOLDER' });
+    expect(w.savedConfigs.at(-1)?.plugins).toEqual({ p: REF('a'), q: REF('b') });
+  });
+
+  it('上一次还没落定时发起的保存排在它后面：先发起的先写成，盘上最后是后发起的那一份', async () => {
+    const w = world({ plugins: {} });
+    const gate = deferred();
+    w.hold.config = gate.promise;
+    w.store.setPluginConfig('p', { v: 1 });
+    const first = w.store.persist(NO_NOTES);
+    w.store.setPluginConfig('p', { v: 2 });
+    const second = w.store.persist(NO_NOTES);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(w.savedConfigs, '前一次还没写成，后一次不抢先写').toEqual([]);
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(w.savedConfigs.map(doc => doc.plugins.p)).toEqual([{ v: 1 }, { v: 2 }]);
+  });
+
+  it('前一次落定时后一次还在途：这时再发起的排在后一次后面', async () => {
+    const w = world({ plugins: {} });
+    const gate1 = deferred();
+    w.hold.config = gate1.promise;
+    w.store.setPluginConfig('p', { v: 1 });
+    const first = w.store.persist(NO_NOTES);
+    const gate2 = deferred();
+    w.hold.config = gate2.promise;
+    w.store.setPluginConfig('p', { v: 2 });
+    const second = w.store.persist(NO_NOTES);
+    gate1.resolve();
+    await first;
+    w.store.setPluginConfig('p', { v: 3 });
+    const third = w.store.persist(NO_NOTES);
+    await macrotask();
+    expect(
+      w.savedConfigs.map(doc => doc.plugins.p),
+      '第二次还没写成，第三次不抢先写',
+    ).toEqual([{ v: 1 }]);
+    gate2.resolve();
+    await Promise.all([second, third]);
+    expect(w.savedConfigs.map(doc => doc.plugins.p)).toEqual([{ v: 1 }, { v: 2 }, { v: 3 }]);
+  });
+
+  it('前一次保存失败不挡后一次：排在后面的照常写出', async () => {
+    const w = world({ plugins: {} });
+    w.failSecretsSave.times = 1;
+    w.failSecretsSave.refused = false;
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', REF('a'));
+    const first = w.store.persist(NO_NOTES);
+    const second = w.store.persist(NO_NOTES);
+    await expect(first).rejects.toThrow('写盘失败');
+    await expect(second).resolves.toEqual({ saved: true });
+    expect(w.savedSecrets).toEqual([{ a: 'a-PLACEHOLDER' }]);
+    expect(w.savedConfigs.map(doc => doc.plugins)).toEqual([{ p: REF('a') }]);
+  });
+
+  it('写密钥途中主配置按文件换下了文档：随后写出去的是换下之后的那一份，不把换下之前的写回去', async () => {
+    const w = world({ plugins: { p: { v: 1 } } });
+    w.store.watch(() => {});
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', REF('a'));
+    const saving = w.store.persist(NO_NOTES);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { v: 2 } } });
+    gate.resolve();
+    await saving;
+    expect(w.savedConfigs.at(-1)?.plugins).toEqual({ p: { v: 2 } });
+  });
+
+  it('写密钥途中密钥文件的变更按文件核对、文档退回配置文件上那一份：随后写出去的是退回之后的那一份', async () => {
+    const w = world({ plugins: { p: { v: 1 } } });
+    w.store.watch(() => {});
+    w.failSecretsSave.times = 1;
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', REF('a'));
+    await expect(w.store.persist(NO_NOTES)).rejects.toSatisfy(isConfigSaveRefused);
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    const saving = w.store.persist(NO_NOTES);
+    w.emit.secrets?.({ added: 'y' });
+    gate.resolve();
+    await saving;
+    expect(w.savedConfigs.at(-1)?.plugins).toEqual({ p: { v: 1 } });
+  });
+
+  it('上一次落定之后发起的保存当场开始：发起之后才做的改动不在这次写出去的文档里', async () => {
+    const w = world({ plugins: {} });
+    w.store.setPluginConfig('p', { v: 1 });
+    await w.store.persist(NO_NOTES);
+    w.store.setPluginConfig('p', { v: 2 });
+    const next = w.store.persist(NO_NOTES);
+    w.store.setPluginConfig('p', { v: 3 });
+    await next;
+    expect(w.savedConfigs.map(doc => doc.plugins.p)).toEqual([{ v: 1 }, { v: 2 }]);
+  });
+
+  it('排队不替调用方接住失败：没人接住的那几次照旧各算一次未处理的拒绝', async () => {
+    const w = world({ plugins: {} });
+    w.failConfigSave.on = true;
+    // 测试框架自己的监听会把未处理的拒绝记成这一轮的错误：这一段先摘下，量完装回
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      void w.store.persist(NO_NOTES);
+      void w.store.persist(NO_NOTES);
+      // unhandledRejection 在微任务排空后的下一轮才触发，等两轮宏任务
+      await macrotask();
+      await macrotask();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      for (const listener of others) process.on('unhandledRejection', listener);
+    }
+    expect(unhandled.map(String)).toEqual(['Error: 写盘失败', 'Error: 写盘失败']);
   });
 });
 

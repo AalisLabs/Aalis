@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/core：配置文档的保存一个接一个做（`ConfigStore.persist`，host-config 的 `save()` 走的也是它）。上一次还没落定时发起的保存，等它落定（写成或失败）才开始，前一次失败不挡后一次；每次保存开始时把密钥与文档各定格一份，写出去的是这两份。`ConfigProvider.save` 拿到的是定格的那一份，原先是文档本身；宿主不再在它的上一次调用落定之前调下一次。host-config 的 `save()` 原先写明不保证并发保存的先后，现在按发起的先后。异步写的 provider 上，原先几次保存交叠着写：前一次写出的主配置带上了后一次才提交的密钥引用，那个键要等后一次保存才写进密钥存储；后发起的也可以先于先发起的写成。
 - @aalis/core（破坏性）：配置文档里的 `servicePreferences`、`pluginServicePreferences` 写错形状时报错点名，与 `plugins`、`disabledPlugins` 同一处置：整段或某个插件的那一段不是映射（写成了列表或单独一个值），或哪一项的值不是字符串，启动时报错、不启动；运行中手改成这样的，这次改动搁置、文件不动。此前照常启动、把写错的部分当成没写，下一次保存就从文件里抹掉。留空的段照旧当作没有偏好。
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core（破坏性）：`ConfigStore.persist(notes)` 的兑现值由布尔值改为 `{ saved, orphansKept? }`（类型 `Persisted`）。`saved` 是原来的布尔值；文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，`orphansKept` 带上没删成的键与原因，宿主的保存与配置同步各记一条 warn 点名这些键（此前不记）。`ConfigStore` 另加只读的 `savesSecrets`（密钥存储落不落盘）：密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
