@@ -277,9 +277,6 @@ describe('工作流：once 记录读不出时不安排 once', () => {
     expect(await message('defineWorkflow', { input: { yaml: ONCE_YAML, persist: true } })).toBe(
       `已保存工作流 zz-once；${skipped}，修复运行历史文件后重启恢复`,
     );
-    expect(await message('defineWorkflow', { input: { yaml: ONCE_YAML, persist: false } })).toBe(
-      `已保存工作流 zz-once；${skipped}`,
-    );
     // zz-once 此刻启用：先停用（不涉及触发，无附注），再启用（带附注）
     expect(await message('disableWorkflow', { rowKey: 'zz-once' })).toBe('已停用 zz-once');
     expect(await message('enableWorkflow', { rowKey: 'zz-once' })).toBe(
@@ -289,6 +286,12 @@ describe('工作流：once 记录读不出时不安排 once', () => {
       'Enabled zz-once; reading the once ledger failed (see the logs), so it will not trigger in this run; ' +
         'use “Run now” to run it manually, and restart after fixing the run history file to restore it',
     );
+    // 只在内存里的覆盖：启停只改内存，重启后就没了
+    expect(await message('defineWorkflow', { input: { yaml: ONCE_YAML, persist: false } })).toBe(
+      `已保存工作流 zz-once；${skipped}`,
+    );
+    expect(await message('disableWorkflow', { rowKey: 'zz-once' })).toBe('已停用 zz-once');
+    expect(await message('enableWorkflow', { rowKey: 'zz-once' })).toBe(`已启用 zz-once；${skipped}`);
     expect(await calls()).toBe(0);
 
     await app.stop();

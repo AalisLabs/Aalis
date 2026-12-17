@@ -46,7 +46,7 @@ export function buildIncomingContent(
   // 把预处理时写入的 _attachmentDescriptions 按 attachments 顺序追加。
   // 这里是附件描述合入对话文本的**唯一**入口——预处理只负责写 descs，不改 content。
   const attDescs = incoming._attachmentDescriptions;
-  if (attDescs && attDescs.length > 0) {
+  if (attDescs) {
     const lines = attDescs.filter((d): d is string => Boolean(d?.trim()));
     if (lines.length > 0) {
       const attachText = lines.join('\n');

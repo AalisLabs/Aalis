@@ -378,7 +378,7 @@ export interface TokenUsagePart {
  * 一次模型调用的输入用量：agent 在每次调用模型之后发一次（首次调用、工具循环里的每次调用、格式重试），调用抛错的那次不发；
  * 回应 token:request 时按会话现组一份消息列表发快照，不调用模型。
  *
- * used 是这次调用的输入 token：取模型服务返回的 promptTokens，没有返回时（以及快照）按发出的消息与工具定义估算。
+ * used 是这次调用的输入 token：取模型服务返回的 promptTokens，没有返回或为 0 时（以及快照）按发出的消息与工具定义估算。
  * breakdown 与 parts 是同一份输入按来源估算的拆分，各项之和不必等于 used。breakdown 是按固定桶的数，供程序判断；
  * parts 是同一份数按显示的次序排好、带显示名的拆分表（不含为回复预留的 maxTokens），供界面照画。
  *

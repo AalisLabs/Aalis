@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { originTurnOf, type TurnPeople } from '../../packages/api-authority/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -11,6 +15,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -19,7 +24,8 @@ import { deferred } from '../helpers/deferred.js';
 // subagent-result 通知；发件会话有回合在飞的攒着，那一轮结束时把同一轮派出的合成一条，那一轮里经 subagent_wait 取走的不再通知。
 // 子代理里不是送达开的一轮，结果按同一条规则交给父会话，身份随那一轮；送达只认它在送达的会话里开的第一轮，落定之后它的异步上下文
 // 里开的也不认。发件会话已删的不通知。通知带发件那一轮（fromTurn），同一轮里先后派出的合成一条时带各次调用的人；交给父会话的另写
-// 还有几个子代理在跑。回复了的一轮以回复收口，别的不收口。被打断的一轮写明原因，并写明要不要接着做由 owner 在它的会话里点「继续」，不叫父会话自己叫它接着做。
+// 还有几个子代理在跑。回复了的一轮以回复收口，别的不收口；真的 agent 上，回复发出之后别的插件的 agent:turn:after 中间件出错，交回的
+// 仍是回复。被打断的一轮写明原因，并写明要不要接着做由 owner 在它的会话里点「继续」，不叫父会话自己叫它接着做。
 // subagent_wait 只认直接子代理，等到它们都不忙或等满；状态取最近一轮的结局（被停下的报 stopped，被打断的报 interrupted、出错的
 // 报 error，后两种带原因），不等会话管理那边的收口。
 // ════════════════════════════════════════════════════════════
@@ -294,6 +300,28 @@ describe('结果通知', () => {
       await hub.deliveryTurn(outcome, options);
       expect(hub.sm.getSession(id)?.result, outcome).toBeUndefined();
     }
+  });
+
+  it('真的 agent：子代理这一轮回复发出之后，别的插件的 agent:turn:after 中间件出错，交给父会话的仍是回复', async () => {
+    const { hub, wait } = await setup({ withoutAgent: true });
+    Object.assign(hub.host.services.use.get(tools)!, { getDefinitions: () => [] });
+    Object.assign(hub.mem, { saveMessage: async () => {} });
+    const model = new StepModel(() => ({ content: '<回复>' }));
+    for (const plugin of [stepModelPlugin(model), archivePlugin, agentPlugin]) await hub.app.plugins.register(plugin);
+    hub.app.bind({ hooks }).hooks.use.middleware('agent:turn:after', async (_data, next) => {
+      await next();
+      throw new Error('<收尾出错>');
+    });
+    const child = await hub.sm.createChildSession(ROOM, { name: '<子代理>' });
+    const runtime = hub.app.bind({ agent }).agent.use;
+    await runtime.handleMessage({ sessionId: child.id, platform: 'webui', userId: 'console', content: '<继续>' });
+
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+    expect(hub.notices[0].content).toContain(`（${child.id}）这一轮回复了：\n<回复>`);
+    expect((await wait({ ids: [child.id], timeout_seconds: 0 })).subagents[0]).toMatchObject({
+      status: 'completed',
+      result: '<回复>',
+    });
   });
 
   it('子代理在父会话收到结果之前已删，通知用会话 id 代替名字', async () => {

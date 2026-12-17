@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,8 @@ import { registerWorkflowDependencies } from '../fixtures/workflow.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 工作流页：新建或覆盖是带输入的动作（粘贴完整 YAML），「查看 YAML」是定义表格的详情，启用与停用按行状态显示。定义表列出
+// 工作流页：新建或覆盖是带输入的动作（粘贴完整 YAML），「查看 YAML」是定义表格的详情，启用与停用按行状态显示，只在内存里的
+// 定义（含覆盖了写过文件的那一份的）启停只改内存，不写文件、不记定义者。定义表列出
 // 定义者，没有定义者的（如手写进定义目录的）写「匿名」。运行表里在跑的运行能「取消运行」（要确认），取消之后照常收尾、留在表里；
 // 在跑的不在最近 50 次里也列出，运行历史按上限裁剪时也不裁，运行已经记下终态之后点取消回已经结束。进程没有正常退出时留下的
 // 「运行中」载入时收口成已取消。概况的 24 小时失败只数失败的。
@@ -44,6 +45,17 @@ nodes:
   - id: w
     type: wait
     seconds: 3600
+`;
+
+/** 每小时按触发器跑一次：写进了文件的话，重启后照样载入、到点就跑 */
+const MEMORY_YAML = `id: zz-memory
+trigger:
+  type: interval
+  seconds: 3600
+nodes:
+  - id: w
+    type: wait
+    seconds: 0
 `;
 
 let base: string;
@@ -165,7 +177,7 @@ describe('工作流页', () => {
     ]);
   });
 
-  it('停用与启用：按行状态切换，回一句并推 invalidate', async () => {
+  it('停用与启用：按行状态切换、改写定义文件，回一句并推 invalidate', async () => {
     const { listed } = await boot();
     const before = pages.invalidations.length;
     expect(toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-none' }))).toMatchObject({
@@ -177,6 +189,7 @@ describe('工作流页', () => {
       body: { message: expect.objectContaining({ source: '已停用 zz-manual' }) },
     });
     expect(await listed()).toMatchObject([{ id: 'zz-manual', enabled: false }]);
+    expect(readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8')).toContain('enabled: false');
     expect(toSource(await pages.data('workflows', 'workflows'))).toMatchObject([
       { status: { text: '停用', state: 'inactive' }, enabled: false, disabled: true },
     ]);
@@ -185,6 +198,60 @@ describe('工作流页', () => {
       body: { message: expect.objectContaining({ source: '已启用 zz-manual' }) },
     });
     expect(invalidated(before)).toContainEqual(WHOLE_PAGE);
+  });
+
+  it('只在内存里的编排停用、启用只改内存：定义目录里没有它的文件，定义者不写进运行历史文件', async () => {
+    const { listed } = await boot();
+    const define = await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: false } });
+    expect(define.status).toBe(200);
+    expect((await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-memory' })).status).toBe(200);
+    expect(await listed()).toContainEqual(expect.objectContaining({ id: 'zz-memory', enabled: false }));
+    expect((await pages.act('workflows', 'enableWorkflow', { rowKey: 'zz-memory' })).status).toBe(200);
+    expect(await listed()).toContainEqual(expect.objectContaining({ id: 'zz-memory', enabled: true }));
+    expect(toSource(await pages.data('workflows', 'workflows'))).toContainEqual(
+      expect.objectContaining({ id: 'zz-memory', definedBy: 'webui:console' }),
+    );
+    // 停下之后运行历史的写入都已落盘
+    await app.stop();
+    expect(readdirSync(defsDir())).toEqual(['zz-manual.yaml']);
+    const runs = join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json');
+    expect(existsSync(runs) ? readFileSync(runs, 'utf8') : '').not.toContain('zz-memory');
+  });
+
+  it('只在内存里的编排停用、启用之后重启：不再载入', async () => {
+    await boot();
+    await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: false } });
+    await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-memory' });
+    await pages.act('workflows', 'enableWorkflow', { rowKey: 'zz-memory' });
+    await app.stop();
+    pages.dispose();
+    const { listed } = await boot();
+    expect((await listed()).map(def => def.id)).toEqual(['zz-manual']);
+  });
+
+  it('只在内存里的编排再以写入磁盘的定义覆盖：之后的停用改写文件', async () => {
+    await boot();
+    await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: false } });
+    await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: true } });
+    expect((await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-memory' })).status).toBe(200);
+    expect(readFileSync(join(defsDir(), 'zz-memory.yaml'), 'utf8')).toContain('enabled: false');
+  });
+
+  it('写过文件的编排又以只在内存里的定义覆盖：停用、启用只改这份覆盖，原文件不变，重启后回到文件里的那一份与它的定义者', async () => {
+    const { listed } = await boot();
+    await pages.act('workflows', 'defineWorkflow', { input: { yaml: MANUAL_YAML, persist: true } });
+    const stored = readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8');
+    const yaml = MANUAL_YAML.replace('name: 手动计数', 'name: 内存里的覆盖');
+    await pages.act('workflows', 'defineWorkflow', { input: { yaml, persist: false } });
+    expect((await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-manual' })).status).toBe(200);
+    expect((await pages.act('workflows', 'enableWorkflow', { rowKey: 'zz-manual' })).status).toBe(200);
+    expect(await listed()).toMatchObject([{ id: 'zz-manual', name: '内存里的覆盖', enabled: true }]);
+    expect(readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8')).toBe(stored);
+    await app.stop();
+    pages.dispose();
+    const restarted = await boot();
+    expect(await restarted.listed()).toMatchObject([{ id: 'zz-manual', name: '手动计数', enabled: true }]);
+    expect(toSource(await pages.data('workflows', 'workflows'))).toMatchObject([{ definedBy: 'webui:console' }]);
   });
 
   it('同一毫秒从页面新建无 id、无名称的编排，列表用各自的 id 作名称', async () => {

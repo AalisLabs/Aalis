@@ -4,6 +4,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -17,7 +18,7 @@ import type { Message, OutgoingMessage, StreamChunkMessage } from '../../package
 import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { callTool } from '../fixtures/step-llm.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordingLogger, silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 错误路径与工具进度：
@@ -29,7 +30,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //      兄弟工具已发生的副作用照常落库，回合继续；
 //   4. 每次调用都有一对 tool:execute：没执行就失败的（参数不合法、执行前的钩子出错）同样发，结束带错误结果，
 //      否则会话里这张工具卡一直停在生成中或执行中；生成参数时的进度带上执行时用的同一个 callId；
-//   5. 结局为 error 的一轮，agent:turn:after 带一句原因（会话记下它，列表上出错的会话据此写原因）。
+//   5. 结局为 error 的一轮，agent:turn:after 带一句原因（会话记下它，列表上出错的会话据此写原因）；
+//   6. 结局在发 agent:turn:after 之前已定：它的中间件出错只记日志，不改结局、不往会话补「[错误]」、不再发一次。
 // ════════════════════════════════════════════════════════════
 
 const AGENT_CONFIG = {
@@ -472,6 +474,29 @@ describe('agent 错误路径：回合结束带出错原因', () => {
     expect(sent[0]).toBe('[错误] <模型炸了>');
     expect(turns.sent[0]).toBe(turns.ended[0]);
     expect(ends).toEqual([{ outcome: 'error', error: '<模型炸了>' }, { outcome: 'replied' }]);
+  });
+
+  it('回复发出之后 agent:turn:after 的中间件抛错：只记日志，这一轮照旧以回复了结束，通知只发一次，不补「[错误]」', async () => {
+    const logger = recordingLogger();
+    const app = new App({ logger });
+    await bootAgentStack(app, createMockLLMPlugin({ responses: [{ content: '你好呀' }] }), false);
+    const { ends, sent, send } = observe(app);
+    const failure = new Error('<收尾出错>');
+    app.bind({ hooks }).hooks.use.middleware('agent:turn:after', async (_data, next) => {
+      await next();
+      throw failure;
+    });
+    const sm = app.bind({ sessionManager }).sessionManager.use;
+    await sm.ensureSession('test:after-fails');
+    await send('test:after-fails');
+    const session = sm.getSession('test:after-fails');
+    await app.stop();
+
+    expect(ends).toEqual([{ outcome: 'replied' }]);
+    expect(sent).toEqual(['你好呀']);
+    expect(session?.lastTurn?.outcome).toBe('replied');
+    expect(session?.status).toBe('completed');
+    expect(logger.errors.filter(args => args.includes(failure))).toHaveLength(1);
   });
 
   it('解析不出模型：结局 error，原因是文字对象，外发时加 [系统] 前缀并带这一轮的 turnId', async () => {

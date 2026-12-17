@@ -62,7 +62,7 @@ async function buildWithTimeout(
       onAbort = () => reject(signal.reason);
       signal.addEventListener('abort', onAbort, { once: true });
     });
-    if (timeoutMs && timeoutMs > 0) {
+    if (timeoutMs) {
       timer = setTimeout(() => {
         controller.abort(new DOMException(`Prompt build timed out after ${timeoutMs}ms`, 'TimeoutError'));
       }, timeoutMs);
@@ -102,8 +102,8 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], hist
     case 'knowledge':
     case 'context': {
       // 头部 system 区末尾：第一条历史、非 system 或本轮块（易变块、指令块）之前，历史为空时
-      // 也落在本轮诸块之前。顺序靠 ANCHOR_ORDER 串行插入保证：knowledge 先落位，context 再
-      // 定位时自然排在其后。
+      // 也落在本轮诸块之前。两个锚位落在同一处，knowledge 排在 context 之前由 placeOf 保证：
+      // 这一锚位还没有块时排在已落位的后面锚位的块之前。
       const idx = messages.findIndex(
         m =>
           m.role !== 'system' ||
@@ -240,28 +240,25 @@ export async function assemblePromptContributions(
   caps.contributions.use.collect('agent:prompt').forEach(({ key, spec }, order) => {
     ranks.set(key, { anchor: ANCHOR_ORDER.indexOf(spec.anchor), order, spec });
   });
-  for (const anchor of ANCHOR_ORDER) {
-    // pending 继承 collect 的键序 → 槽内自然按全局键码元序
-    for (const { key, blocks, spec } of built) {
-      if (spec.anchor !== anchor) continue;
-      const rank = ranks.get(key);
-      if (rank?.spec !== spec) continue;
-      const insertAt = placeOf(rank, messages, ranks, data.history);
-      if (insertAt < 0) {
-        caps.logger.use.debug(`agent:prompt 锚位 "${anchor}" 本轮无落点，弃置贡献 "${key}"`);
-        continue;
-      }
-      messages.splice(
-        insertAt,
-        0,
-        ...blocks.map(
-          (content): Message => ({
-            role: 'system',
-            content,
-            metadata: { injector: key, ...(spec.rebuildEachCall && { refreshPrompt: true }) },
-          }),
-        ),
-      );
+  // 落点由 placeOf 按已落位的块的排位定，与放下的先后无关；锚位不在 ANCHOR_ORDER 里的不放
+  for (const { key, blocks, spec } of built) {
+    const rank = ranks.get(key);
+    if (rank?.spec !== spec || rank.anchor < 0) continue;
+    const insertAt = placeOf(rank, messages, ranks, data.history);
+    if (insertAt < 0) {
+      caps.logger.use.debug(`agent:prompt 锚位 "${spec.anchor}" 本轮无落点，弃置贡献 "${key}"`);
+      continue;
     }
+    messages.splice(
+      insertAt,
+      0,
+      ...blocks.map(
+        (content): Message => ({
+          role: 'system',
+          content,
+          metadata: { injector: key, ...(spec.rebuildEachCall && { refreshPrompt: true }) },
+        }),
+      ),
+    );
   }
 }

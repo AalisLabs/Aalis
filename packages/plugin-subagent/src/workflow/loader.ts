@@ -84,6 +84,8 @@ export class WorkflowLoader {
   private definers = new Map<string, TurnPeople>();
   /** 每个 id 对应的文件（相对内容目录）。无效定义也占用 id，只有载入成功的定义能改写或删除原文件。 */
   private files = new Map<string, string>();
+  /** 内存里的那份没写进文件的 id（`persist: false` 定义或覆盖的）：启停只改内存。覆盖了已有文件的，那个文件仍记在 files 里 */
+  private memoryOnly = new Set<string>();
 
   constructor(storage: PluginDirStorage, logger: Logger) {
     this.storage = storage;
@@ -101,6 +103,11 @@ export class WorkflowLoader {
   /** 定义者，空名单即匿名 */
   definedBy(id: string): TurnPeople {
     return this.definers.get(id) ?? [];
+  }
+
+  /** 内存里的这份定义是不是写进了文件的那一份（载入的、保存时写了文件的） */
+  persisted(id: string): boolean {
+    return !this.memoryOnly.has(id);
   }
 
   assertDefinable(id: string) {
@@ -156,7 +163,7 @@ export class WorkflowLoader {
           complete = false;
           continue;
         }
-        this.putMemory(def, definerOf(def.id, await sha256(text)));
+        this.putMemory(def, definerOf(def.id, await sha256(text)), true);
         this.logger.info(`已加载 workflow: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
       } catch (err) {
         complete = false;
@@ -232,11 +239,14 @@ export class WorkflowLoader {
     this.files.delete(id);
     this.definers.delete(id);
     this.loaded.delete(id);
+    this.memoryOnly.delete(id);
   }
 
-  /** 放入内存，定义者换成 definer（载入与定义都经它） */
-  putMemory(def: LoadedDef, definer: TurnPeople): void {
+  /** 放入内存，定义者换成 definer（载入与定义都经它）；persisted 是这一份写没写进文件 */
+  putMemory(def: LoadedDef, definer: TurnPeople, persisted: boolean): void {
     this.loaded.set(def.id, def);
     this.definers.set(def.id, definer);
+    if (persisted) this.memoryOnly.delete(def.id);
+    else this.memoryOnly.add(def.id);
   }
 }

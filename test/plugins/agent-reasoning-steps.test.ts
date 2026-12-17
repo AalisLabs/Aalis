@@ -18,7 +18,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // agent 记下每一步思考想了多久、用了多少 token：时间线里的思考段带它第一段与最后一段增量到的时刻；服务商不给思考文字、只报开始与
 // 结束的，记成一段空文字的思考，时刻取开始与结束。服务商报了这次调用里思考用的 token、这次调用只有一段思考的，记在这一段上，并在
-// 这次调用的增量都推完之后单独推一次；不止一段时分不出各段用了多少，不记也不推。没推过思考的调用、没报或报的不是非负有限数的，
+// 这次调用的增量都推完之后单独推一次；不止一段时分不出各段用了多少，不记也不推。没推过思考的调用、没报的，
 // 不记也不推；不推流式片段的调用不推它。模型替身按脚本流式作答，每一段到之前把时钟拨到脚本写的时刻。
 // ════════════════════════════════════════════════════════════
 
@@ -215,37 +215,19 @@ describe('思考这一步的用时与 token', () => {
     ]);
   });
 
-  it('没报思考 token、报的不是非负有限数（负数、NaN、无穷）、这次调用没推过思考的：不记也不推；思考段照样记时刻', async () => {
+  it('没报思考 token、这次调用没推过思考的：不记也不推；思考段照样记时刻', async () => {
     const turn = (reasoning: string | undefined, reasoningTokens: number | undefined): Script => [
       ...(reasoning === undefined ? [] : [{ at: 2000, chunk: { reasoningDelta: reasoning } }]),
       { at: 2100, chunk: { contentDelta: '好' } },
       { at: 2200, chunk: { done: true, usage: usage(reasoningTokens) } },
     ];
-    const { streams, archived, say } = await start([
-      turn('没报', undefined),
-      turn('负数', -1),
-      turn('不是数', Number.NaN),
-      turn('无穷', Number.POSITIVE_INFINITY),
-      turn(undefined, 5),
-    ]);
-    for (let i = 0; i < 5; i++) await say();
+    const { streams, archived, say } = await start([turn('没报', undefined), turn(undefined, 5)]);
+    for (let i = 0; i < 2; i++) await say();
 
-    expect(steps(streams).filter(step => step.startsWith('token'))).toEqual([]);
+    expect(streams.filter(chunk => 'reasoningTokens' in chunk)).toEqual([]);
     expect(archived.filter(m => m.role === 'assistant').map(m => m.segments)).toEqual([
       [
         { type: 'reasoning_text', content: '没报', startTime: 2000, endTime: 2000 },
-        { type: 'text', content: '好' },
-      ],
-      [
-        { type: 'reasoning_text', content: '负数', startTime: 2000, endTime: 2000 },
-        { type: 'text', content: '好' },
-      ],
-      [
-        { type: 'reasoning_text', content: '不是数', startTime: 2000, endTime: 2000 },
-        { type: 'text', content: '好' },
-      ],
-      [
-        { type: 'reasoning_text', content: '无穷', startTime: 2000, endTime: 2000 },
         { type: 'text', content: '好' },
       ],
       [{ type: 'text', content: '好' }],

@@ -616,9 +616,8 @@ class DefaultAgent implements AgentService {
         });
       }
     }
-    // 服务商回的数运行时没人核：不是非负有限数的当没报
     const reasoningTokens = usage?.reasoningTokens;
-    if (target && reasoningTokens !== undefined && reasoningTokens >= 0 && Number.isFinite(reasoningTokens)) {
+    if (target && reasoningTokens !== undefined) {
       const thoughts = segments.filter(segment => segment.type === 'reasoning_text');
       if (thoughts.length === 1) {
         thoughts[0].tokens = reasoningTokens;
@@ -643,7 +642,7 @@ class DefaultAgent implements AgentService {
       finishReason,
       segments: segments.flatMap((segment): ContentSegment[] => {
         if (segment.type !== 'text') return [segment];
-        const text = segment.content === content ? sanitized : stripLeakedSpecialTokens(segment.content).sanitized;
+        const text = stripLeakedSpecialTokens(segment.content).sanitized;
         return text ? [{ ...segment, content: text }] : [];
       }),
       generating,
@@ -943,7 +942,7 @@ class DefaultAgent implements AgentService {
       from: cut,
       ...(first.source && { source: first.source }),
     });
-    // 回合记录一轮只写一次：回复了的随回复落库时写下，之后外发或 agent:turn:after 的中间件出错不再另记一条
+    // 回合记录一轮只写一次：回复了的随回复落库时写下，之后外发出错不再另记一条
     let recorded = false;
     /** 这一轮落过工具调用组 */
     let savedGroups = false;
@@ -957,7 +956,7 @@ class DefaultAgent implements AgentService {
     /**
      * 收尾：还没写回合记录的（静默、被停下、被打断、出错）落一条带回合 id、记录与这一轮时间线的事件标记，不进模型、不进摘要，会话
      * 服务据此在历史里还原这一轮的结局与她没发出的话；被停下、被打断的先落一条给下一轮的模型看的停下标记或被打断标记。再发
-     * agent:turn:after。error 在出错与被打断时给
+     * agent:turn:after，它的中间件出错只记日志。error 在出错与被打断时给
      */
     const end = async (
       outcome: TurnOutcome,
@@ -990,14 +989,21 @@ class DefaultAgent implements AgentService {
           metadata: { [WellKnownMetadataKeys.TurnId]: turnId, [WellKnownMetadataKeys.TurnRecord]: recordOf(outcome) },
         });
       }
-      await this.caps.hooks.use.run('agent:turn:after', {
-        inputs,
-        reply,
-        outcome,
-        ...(error === undefined ? {} : { error }),
-        sessionId,
-        turnId,
-      });
+      // 结局到这里已定（回复已落库、已发出，或回合记录已落下）：中间件出错不改结局、不往会话补消息、不再发一次。照旧等中间件跑完
+      // 才返回：这一轮在 agent:turn:before 的默认动作里结束，外层中间件（如会话管理的收口）在 next() 返回时要读到这里记下的
+      // 结局，同一会话的下一轮也在这之后才开
+      try {
+        await this.caps.hooks.use.run('agent:turn:after', {
+          inputs,
+          reply,
+          outcome,
+          ...(error === undefined ? {} : { error }),
+          sessionId,
+          turnId,
+        });
+      } catch (err) {
+        this.logger.error(`agent:turn:after 的中间件出错，这一轮的结局照旧是 ${outcome} (turn=${turnId}):`, err);
+      }
       return outcome;
     };
 
@@ -1564,7 +1570,7 @@ class DefaultAgent implements AgentService {
       // 重试循环：hook（如 persona 的 outputFormat 解析）判这一版不合格时，把失败的 assistant 输出与系统反馈追加到消息列表，
       // 重新请求 LLM，最多 maxRetries 次（由 hook 写入，plugin-persona 取 outputFormat.retries，缺省 1）。
       // 上游吐空流同样会被判不合格：此时没有可回放的失败输出，只追加系统反馈再请求一次。
-      const maxRetries = Math.max(0, responseData.maxRetries ?? 0);
+      const maxRetries = responseData.maxRetries ?? 0;
       let attempt = 0;
       while (responseData.rejection !== undefined && attempt < maxRetries) {
         attempt++;
@@ -1670,7 +1676,7 @@ class DefaultAgent implements AgentService {
         turnId,
         modelInfo: turnModelInfo,
       });
-      // Hook: agent:turn:after — 插件可以在完整消息周期结束后做后处理；在 try 里等它，它的中间件出错同样按出错收尾
+      // Hook: agent:turn:after — 插件可以在完整消息周期结束后做后处理
       return await end('replied', { reply: replyContent });
     } catch (err) {
       // 中止错误 — 静默退出，前端通过 outbound:stream done 清理 buffer。
@@ -2037,9 +2043,9 @@ class DefaultAgent implements AgentService {
 
     const systemTokens =
       personaTokens + memorySummaryTokens + memoryVectorTokens + skillsTokens + platformTokens + systemOtherTokens;
-    // 服务商回的数没人核过：不是正的有限数（缺省、0、NaN）时按估算，一次调用的输入不会是 0 token
+    // 没报或为 0 时按估算：一次调用的输入不会是 0 token
     const used =
-      promptTokens !== undefined && promptTokens > 0 && Number.isFinite(promptTokens)
+      promptTokens !== undefined && promptTokens > 0
         ? promptTokens
         : systemTokens + historyTokens + toolResultTokens + toolDefsTokens;
     const usageRatio = contextWindow > 0 ? used / contextWindow : 0;

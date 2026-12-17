@@ -16,7 +16,7 @@ import { callTool } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // token:usage 在每次模型调用之后发一次（首次调用、工具循环里的每次、格式重试），调用抛错的那次不发。
-// used 与 usageRatio 取接口返回的输入 token，没有返回（或不是正的有限数）时取按发出的消息与工具定义的估算；
+// used 与 usageRatio 取接口返回的输入 token，没有返回（或为 0）时取按发出的消息与工具定义的估算；
 // trimmed 标出本回合到这次调用为止经过了硬裁剪，untrimmedHistory 是按没经过硬裁剪的列表估算的历史与工具结果。
 // token:request 的快照不带 turnId，照样带 trimmed、untrimmedHistory 与会话历史的条数。
 // 回复上记的模型信息（外发与落库同一份）：输入 token 与缓存命中取这一轮最后一次调用报的。
@@ -99,12 +99,9 @@ describe('token:usage 在每次模型调用之后发', () => {
     expect(usages[1].event.breakdown.toolResults, '第二次调用带着工具结果').toBeGreaterThan(0);
   });
 
-  it('接口返回的输入 token 不是正的有限数（0、NaN）时 used 为估算', async () => {
+  it('接口没报输入 token 或报的是 0 时 used 为估算', async () => {
     const { usages, ask } = await boot({
-      responses: [
-        { ...callProbe(), usage: usage(0) },
-        { content: '查好了', usage: usage(Number.NaN) },
-      ],
+      responses: [{ ...callProbe(), usage: usage(0) }, { content: '查好了' }],
     });
     await ask('zz-ctx-bad-count');
 

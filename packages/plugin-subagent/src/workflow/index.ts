@@ -101,7 +101,8 @@ interface Workflows {
   get(id: string): LoadedDef;
   /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，空名单即匿名） */
   define(def: LoadedDef, persist: boolean, definer: TurnPeople, callCtx?: ToolCallContext): Promise<void>;
-  setEnabled(id: string, enabled: boolean): Promise<LoadedDef>;
+  /** 启用或停用，定义者与持久化方式沿用原来的；交回改后的定义与这次写没写文件 */
+  setEnabled(id: string, enabled: boolean): Promise<{ def: LoadedDef; persist: boolean }>;
   /** 现在的定义者，空名单即匿名 */
   definedBy(id: string): TurnPeople;
   /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
@@ -428,7 +429,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       await track(loader.saveDef(def, signal).then(digest => runStore.recordDefiner(def.id, definer, digest)));
       if (lifecycle.use.signal.aborted) return;
     }
-    loader.putMemory(def, definer);
+    loader.putMemory(def, definer, persist);
     triggers.register(def, 'saved');
     page.invalidate();
     logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
@@ -454,8 +455,10 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     setEnabled: (id, enabled) =>
       edit(undefined, async signal => {
         const next = { ...workflows.get(id), enabled };
-        await save(next, true, loader.definedBy(id), signal);
-        return next;
+        // 只在内存里的（含覆盖了已有文件的那一份）只改内存：不写文件，定义者也不记进运行历史文件
+        const persist = loader.persisted(id);
+        await save(next, persist, loader.definedBy(id), signal);
+        return { def: next, persist };
       }),
     definedBy: id => loader.definedBy(id),
     triggerError,
@@ -529,10 +532,10 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
 /** 工作流页：返回页面的句柄，定义增删与运行起止时让它重取 */
 function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
-  /** 启用或停用：改的是写在磁盘上的定义，定义者沿用原来的 */
+  /** 启用或停用：写进了文件的改写文件，只在内存里的只改内存，定义者沿用原来的 */
   const setEnabled = async (id: string, enabled: boolean): Promise<TextRef> => {
-    const next = await workflows.setEnabled(id, enabled);
-    const note = onceSkippedNote(next, true, workflows.onceLedgerReadable(), t('runNow'));
+    const { def, persist } = await workflows.setEnabled(id, enabled);
+    const note = onceSkippedNote(def, persist, workflows.onceLedgerReadable(), t('runNow'));
     return withNote(t(enabled ? 'enabled' : 'disabled', { id }), note);
   };
 

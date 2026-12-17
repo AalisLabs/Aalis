@@ -451,15 +451,12 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     for (const group of groups.values()) notify(sessionId, group);
   }
 
-  /** 送达：一条消息经网关送进会话，不等；返回这次送达，落定时它的结果交给等的一方，或交回发件会话 */
-  function deliver(
-    target: string,
-    content: string,
-    source: string,
-    callCtx: Caller,
-    sender: SessionInfo | undefined,
-    waiting: boolean,
-  ): Delivery {
+  /**
+   * 送达：一条消息经网关送进会话，不等；返回这次送达，落定时它的结果交给等的一方，或交回发件会话。发件人取调用所在会话此刻的记录
+   * （调用方已确认会话管理在）
+   */
+  function deliver(target: string, content: string, source: string, callCtx: Caller, waiting: boolean): Delivery {
+    const sender = sessionManager.use.getSession(callCtx.sessionId);
     const label = sender ? `${nameOf(sender)}（${sender.id}）` : callCtx.sessionId;
     const report = callCtx.turnId && returnTo(target, callCtx.sessionId, turnFacts(callCtx), callCtx.turnId);
     const message: IncomingMessage = {
@@ -807,7 +804,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         return signal?.aborted ? CANCELLED : noGateway;
       }
       if (!sm.getSession(child.id)) return `${NOT_FOUND}: ${child.id}`;
-      const delivery = deliver(child.id, task, TASK_SOURCE, caller, sm.getSession(parentId), request.run !== undefined);
+      const delivery = deliver(child.id, task, TASK_SOURCE, caller, request.run !== undefined);
       return { delivery, name };
     } catch (err) {
       return `派子代理失败：${errorText(err)}`;
@@ -1183,8 +1180,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       if (refusal) return failed(refusal);
       const limit = hopLimit(callCtx, cfg.maxHops);
       if (limit) return failed(limit);
-      const sender = sm.getSession(callCtx.sessionId);
-      const delivery = deliver(target.id, text, MESSAGE_SOURCE, callCtx, sender, wait);
+      const delivery = deliver(target.id, text, MESSAGE_SOURCE, callCtx, wait);
       if (!wait) return json({ sent: true, to: target.id });
       const { signal } = callCtx;
       await waitUntil(() => delivery.done, cfg.maxWaitMs, signal);
@@ -1473,8 +1469,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const sm = sessionManager.use;
       const refusal = messageRefusal(sm, sm.getSession(to));
       if (refusal) return refusal;
-      const sender = sm.getSession(caller.sessionId);
-      return deliver(to, content, MESSAGE_SOURCE, caller, sender, waiting);
+      return deliver(to, content, MESSAGE_SOURCE, caller, waiting);
     },
     async settle(delivery, signal) {
       await waitUntil(() => delivery.done, undefined, signal);
