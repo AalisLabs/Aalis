@@ -1095,6 +1095,44 @@ describe('给已登记的包换代码', () => {
     }
   });
 
+  it.each([
+    ['宿主直接登记的定义', false],
+    ['经本驱动登记的另一个包的定义', true],
+  ])('重载前一个实例时，它的取消监听把后一个换成了%s：后一个不换，记一条 warn，交回 false', async (_label, viaDriver) => {
+    const { logger, warnings } = recording();
+    const w = world({ plugins: { 'zz-hot:2': {} } }, logger);
+    const other = definePlugin({ name: 'zz-other', reusable: true, apply() {} });
+    const swapped = viaDriver ? other : definePlugin({ name: 'zz-hot', reusable: true, apply() {} });
+    // 主实例一直在初始化：重载它时内核当场叫停，取消监听就在换代码的调用栈里跑
+    const first = definePlugin({
+      name: 'zz-hot',
+      reusable: true,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        if (lifecycle.use.id !== 'zz-hot') return;
+        return new Promise<void>(resolve => {
+          lifecycle.use.signal.addEventListener('abort', () => {
+            void w.app.plugins.reload('zz-hot:2', { definition: swapped });
+            resolve();
+          });
+        });
+      },
+    });
+    const next = definePlugin({ name: 'zz-hot', reusable: true, apply() {} });
+    const discovery = w.discovery({
+      ...memoryLoader([first, other]),
+      reload: async () => next,
+    });
+    const loading = discovery.loadAll();
+    await macrotask();
+    expect(w.app.plugins.getPlugin('zz-hot')?.state).toBe('activating');
+    expect(await discovery.reload('zz-hot')).toBe(false);
+    await loading;
+    expect(w.app.plugins.getPlugin('zz-hot')?.definition).toBe(next);
+    expect(w.app.plugins.getPlugin('zz-hot:2')?.definition).toBe(swapped);
+    expect(warnings).toEqual(['实例 "zz-hot:2" 在换代码途中已不是经插件来源登记的 "zz-hot"，不换上新导入的定义']);
+  });
+
   it('给的名字是某个后缀实例的 id、盘上又有一个包叫这个名字：它不是已加载的包，不导入、交回 false', async () => {
     const { logger, warnings } = recording();
     const { app, store } = world({ plugins: { 'zz-hot:2': {} } }, logger);

@@ -404,6 +404,12 @@ export function createPluginDiscovery(
       // 各实例一起发出、一起等：按文档取各自的配置（见 handOver），停用着的只换不起
       const accepted = await Promise.all(
         instances.map(instanceId => {
+          // 发出每一个之前再认一次：内核受理前面的重载时当场叫停在跑的那一次，它的取消监听可以把后面的换成别的定义
+          // （宿主直接登记的、别的包的），那样的已不是这个包经本驱动登记的实例，不换
+          if (ourDefinition(instanceId)?.name !== name) {
+            log.warn(`实例 "${instanceId}" 在换代码途中已不是经插件来源登记的 "${name}"，不换上新导入的定义`);
+            return false;
+          }
           // 后缀实例只跑声明了 reusable 的定义：新定义不再声明的，这个实例不换，在跑的那一次不动
           if (instanceId !== name && !definition.reusable) {
             log.warn(`插件 "${name}" 的新定义没有声明 reusable，实例 "${instanceId}" 不换上它`);
