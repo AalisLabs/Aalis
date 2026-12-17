@@ -18,11 +18,12 @@ import { parse as parseYaml } from 'yaml';
 
 // 写主配置时磁盘写满：写进一半就抛 ENOSPC。只在 disk.full 为真时生效，只拦有内容的写入（空的密钥文件照常建）。
 // disk.paused 为真时有内容的写入只建出空文件就抛 paused：一次初始化建出了自己的临时主配置、还没写内容，停在这里。
-// beforeWrite 在一次写入之前调用，afterWrite、afterMkdtemp 在一次写入、建临时目录照常做完之后调用，用来在两步文件操作之间
-// 安排另一个写入方
+// beforeWrite、beforeList 在一次写入、列目录之前调用，afterWrite、afterMkdtemp 在一次写入、建临时目录照常做完之后调用，
+// 用来在两步文件操作之间安排另一个写入方
 const disk = vi.hoisted(() => ({
   full: false,
   paused: false,
+  beforeList: undefined as (() => void) | undefined,
   beforeWrite: undefined as ((file: string) => void) | undefined,
   afterWrite: undefined as ((file: string) => void) | undefined,
   afterMkdtemp: undefined as ((dir: string) => void) | undefined,
@@ -49,6 +50,10 @@ vi.mock('node:fs', async importOriginal => {
       const dir = fs.mkdtempSync(...args);
       disk.afterMkdtemp?.(String(dir));
       return dir;
+    },
+    readdirSync(...args: Parameters<typeof fs.readdirSync>) {
+      disk.beforeList?.();
+      return fs.readdirSync(...args);
     },
   };
 });
@@ -514,6 +519,20 @@ describe('initDataDir', () => {
       disk.afterWrite = undefined;
     }
     expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
+    expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
+  });
+
+  it('两次初始化交叠：第一次看过主配置不在、列目录之前第二次已经做完：第一次报已初始化，不把刚发布的主配置报成别人的条目', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    disk.beforeList = () => {
+      disk.beforeList = undefined;
+      initDataDir(paths);
+    };
+    try {
+      expect(() => initDataDir(paths)).toThrow('already initialized');
+    } finally {
+      disk.beforeList = undefined;
+    }
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 

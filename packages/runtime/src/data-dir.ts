@@ -246,6 +246,8 @@ export function initDataDir(paths: HostPaths): void {
       .filter(entry => !isLayoutEntry(paths.data, entry))
       .map(entry => entry.name);
     if (foreign.length > 0) {
+      // 交叠的另一次初始化在上面看过主配置之后才发布：列出来的是它的主配置，照已初始化报，不说成别人的条目
+      if (isDataDirInitialized(paths)) throw alreadyInitialized();
       const shown = foreign.slice(0, 3).join(', ') + (foreign.length > 3 ? ' and more' : '');
       throw new HostArgsError(
         `The directory is not empty (it contains ${shown}); cannot initialize a data directory here: ${paths.data}`,
