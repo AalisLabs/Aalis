@@ -40,7 +40,8 @@ export default defineLocale<Source>()({
   contextLengthDescription:
     "Size of the model's context window. Only native requests include num_ctx. Audio requests use the compatibility endpoint. Larger windows require more memory. If loading fails for lack of memory, reduce the window. Adjust the reply limit separately with maxTokens",
   keepAliveLabel: 'Model keep-alive',
-  keepAliveDescription: 'How long the model stays in GPU memory, such as 5m, 1h, or 0 (unload immediately)',
+  keepAliveDescription:
+    'How long the model stays in GPU memory, with a unit, such as 5m, 1h or 1h30m; 0 unloads it immediately and a negative duration (such as -1m) keeps it loaded. Numbers without a unit (such as -1 or 3600) are not accepted, otherwise the instance goes into error',
   thinkingLevelsLabel: 'Thinking levels',
   thinkingLevelsDescription:
     'Comma-separated, from lightest to deepest; each is the value sent as Ollama’s think: off and on turn it off and on, any other value is sent as is (such as low, medium and high for gpt-oss). Only for models whose capabilities include thinking. The session setting “Thinking” picks from these. Leave it empty for no adjustable level; requests then carry no think.',

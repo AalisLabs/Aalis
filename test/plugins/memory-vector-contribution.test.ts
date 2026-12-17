@@ -1422,3 +1422,151 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
     expect(block).not.toContain('<排着>');
   });
 });
+
+describe('扩窗的读量：每个命中只读它附近的一段', () => {
+  const MINUTE = 60_000;
+  /** 被动召回一次，交回 readEntries 读回的条数、调用次数、各次读回的正文与条数上限，以及注入的片段 */
+  async function recallOnce(rows: Array<[content: string, timestamp: number]>, hitAt: number[]) {
+    const { host, assembly } = await setup({
+      withMemory: true,
+      contextExpand: { window: 2 },
+      hits: hitAt.map((timestamp, i) => hit(0.9 - i / 10, { sessionId: 's-old', timestamp, content: `命中${i}` })),
+    });
+    const mem = host.services.use.get(memory)!;
+    await mem.appendEntries(
+      's-old',
+      rows.map(([content, timestamp]) => ({ message: { role: 'user', content, timestamp }, archived: false })),
+    );
+    const read = mem.readEntries.bind(mem);
+    const pages: Array<{ limit: number; contents: string[] }> = [];
+    vi.spyOn(mem, 'readEntries').mockImplementation(async (...args) => {
+      const page = await read(...args);
+      pages.push({ limit: args[1].limit, contents: page.map(entry => String(entry.message.content)) });
+      return page;
+    });
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    const block = String(injectedBlock(messages)?.content);
+    const count = pages.reduce((sum, page) => sum + page.contents.length, 0);
+    return { rows: count, calls: pages.length, pages, shown: block.match(/[前中后早]#\d+|命中\d/g) };
+  }
+
+  /** 一分钟一条：lead 条、命中 0、between 条、命中 1、之后 tail 条 */
+  function twoHits(between: number, lead: number, tail = 3) {
+    const rows: Array<[string, number]> = [];
+    const at = (i: number) => BASE_TS + i * MINUTE;
+    for (let i = 0; i < lead; i++) rows.push([`前#${i}`, at(i)]);
+    rows.push(['命中0', at(lead)]);
+    for (let i = 1; i <= between; i++) rows.push([`中#${i}`, at(lead + i)]);
+    rows.push(['命中1', at(lead + between + 1)]);
+    for (let i = 1; i <= tail; i++) rows.push([`后#${i}`, at(lead + between + 1 + i)]);
+    return recallOnce(rows, [at(lead), at(lead + between + 1)]);
+  }
+
+  it('两个命中隔多少条都读一样多：各从命中前一小时读起，够前后各 2 条就停，两段之间的不读', async () => {
+    for (const between of [2_000, 20_000]) {
+      const { rows, calls, shown } = await twoHits(between, 10);
+      // 命中 0 那一页 500 条（前 10 条、命中与之后 489 条），命中 1 前一小时的 60 条、命中与之后 3 条
+      expect({ rows, calls }).toEqual({ rows: 564, calls: 2 });
+      expect(shown).toEqual([
+        '前#8',
+        '前#9',
+        '命中0',
+        '中#1',
+        '中#2',
+        `中#${between - 1}`,
+        `中#${between}`,
+        '命中1',
+        '后#1',
+        '后#2',
+      ]);
+    }
+  });
+
+  it('命中是会话第一条：向前扩读读到会话开头就停，命中之后的页不重读', async () => {
+    const { rows, calls, shown } = await twoHits(1_000, 0);
+    // 命中 0 那一页 500 条，会话第一条 1 条，命中 1 那一页 64 条
+    expect({ rows, calls }).toEqual({ rows: 565, calls: 3 });
+    expect(shown).toEqual(['命中0', '中#1', '中#2', '中#999', '中#1000', '命中1', '后#1', '后#2']);
+  });
+
+  it('命中之前隔了很多天才有消息：向前分段扩读，空着的几段只读回还差的条数，命中之后的页不重读', async () => {
+    const hitAt = BASE_TS + 20 * 24 * 60 * MINUTE;
+    const rows: Array<[string, number]> = [['早#1', BASE_TS]];
+    rows.push(['命中0', hitAt]);
+    for (let i = 1; i <= 600; i++) rows.push([`后#${i}`, hitAt + i * MINUTE]);
+    const read = await recallOnce(rows, [hitAt]);
+    // 命中那一页 500 条，会话第一条 1 条；往前 16 小时、256 小时两段是空的，各读回还差的 2 条（命中与它之后一条）；
+    // 读到会话开头的那段读回 2 条（会话第一条与命中）
+    expect({ rows: read.rows, calls: read.calls }).toEqual({ rows: 507, calls: 5 });
+    expect(read.shown).toEqual(['早#1', '命中0', '后#1', '后#2']);
+  });
+
+  it.each([
+    // 命中 1 在命中 0 那一页里、它之后只有 1 条：读完那一页再读一次（空的）确认没有了，命中 1 不另读
+    { between: 487, tail: 1, rows: 500, calls: 2, near: ['中#486', '中#487', '命中1', '后#1'] },
+    // 命中 1 是会话最后一条，读命中 0 那一段时已读到：不为它另读
+    { between: 487, tail: 0, rows: 499, calls: 2, near: ['中#486', '中#487', '命中1'] },
+    // 命中 1 的前一小时落在命中 0 读过的范围里：从读到的地方接着往后读，不回头重读
+    { between: 530, tail: 1, rows: 543, calls: 3, near: ['中#529', '中#530', '命中1', '后#1'] },
+  ])('两个命中离得近（中间 $between 条、后一个之后 $tail 条）：读过的不重读，后一个命中之后不够 2 条时读到会话末尾', async ({
+    between,
+    tail,
+    rows,
+    calls,
+    near,
+  }) => {
+    const read = await twoHits(between, 10, tail);
+    expect({ rows: read.rows, calls: read.calls }).toEqual({ rows, calls });
+    expect(read.shown).toEqual(['前#8', '前#9', '命中0', '中#1', '中#2', ...near]);
+  });
+
+  it('命中前一小时里不够、往前一段就够了：扩读停在那一段，不一直读到会话开头', async () => {
+    const hitAt = BASE_TS + 30 * 24 * 60 * MINUTE;
+    const rows: Array<[string, number]> = [['早#1', BASE_TS]];
+    for (let i = 1; i <= 3; i++) rows.push([`前#${i}`, hitAt - 2 * 60 * MINUTE + i * MINUTE]);
+    rows.push(['命中0', hitAt]);
+    for (let i = 1; i <= 3; i++) rows.push([`后#${i}`, hitAt + i * MINUTE]);
+    const read = await recallOnce(rows, [hitAt]);
+    // 命中那一页 4 条，会话第一条 1 条；往前 16 小时的一段读回 2 条、再 4 条（前 3 条与越过终点的 3 条）就够了
+    expect({ rows: read.rows, calls: read.calls }).toEqual({ rows: 11, calls: 4 });
+    expect(read.shown).toEqual(['前#2', '前#3', '命中0', '后#1', '后#2']);
+  });
+
+  it('命中所在的会话里已经没有消息：读一次空页、问一次会话开头就停', async () => {
+    const read = await recallOnce([], [BASE_TS]);
+    expect({ rows: read.rows, calls: read.calls }).toEqual({ rows: 0, calls: 2 });
+  });
+
+  it('后一个命中前一小时里没有消息：向前扩读到前一段读到的地方为止，不重读前一段，每页至多 500 条', async () => {
+    const at = (i: number) => BASE_TS + i * MINUTE;
+    const rows: Array<[string, number]> = [];
+    for (let i = 0; i < 10; i++) rows.push([`前#${i}`, at(i)]);
+    rows.push(['命中0', at(10)]);
+    for (let i = 1; i <= 1100; i++) rows.push([`中#${i}`, at(10 + i)]);
+    // 隔 5 小时：命中 1 前一小时是空的，往前 16 小时越过了命中 0 那一页的末尾（中#489）
+    const later = at(1110) + 5 * 60 * MINUTE;
+    rows.push(['命中1', later]);
+    for (let i = 1; i <= 600; i++) rows.push([`后#${i}`, later + i * MINUTE]);
+    const read = await recallOnce(rows, [at(10), later]);
+    expect(read.shown).toEqual([
+      '前#8',
+      '前#9',
+      '命中0',
+      '中#1',
+      '中#2',
+      '中#1099',
+      '中#1100',
+      '命中1',
+      '后#1',
+      '后#2',
+    ]);
+    const times = new Map<string, number>();
+    for (const content of read.pages.flatMap(page => page.contents)) times.set(content, (times.get(content) ?? 0) + 1);
+    // 命中 0 那一页（到中#489）与中间这一段都只读一次；读了两次的只有扩读最后一页越过终点、落在命中 1 那一页里的 399 条
+    expect(rows.filter(([content]) => (times.get(content) ?? 0) > 1).map(([content]) => content)).toEqual(
+      rows.slice(1111, 1111 + 399).map(([content]) => content),
+    );
+    expect(Math.max(...read.pages.map(page => page.limit))).toBe(500);
+  });
+});

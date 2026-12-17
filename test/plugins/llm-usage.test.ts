@@ -125,6 +125,29 @@ describe('模型调用的记账', () => {
     expect(silent.usages).toEqual([]);
   });
 
+  it('用量列出了各次尝试时逐次各记一条，记在那次的模型下，不另记外层的；chat 与 chatStream 一样', async () => {
+    const attempts = [
+      { model: 'm', promptTokens: 100, completionTokens: 50, totalTokens: 150 },
+      { model: 'm-backup', promptTokens: 120, completionTokens: 30, totalTokens: 150, cachedPromptTokens: 60 },
+    ];
+    const { bound, usages } = await setup({ ...USAGE, attempts });
+    await bound.use.chat({ messages: [], purpose: '对话' });
+    for await (const _ of bound.use.chatStream?.({ messages: [], purpose: '对话' }) ?? []);
+    const recorded = [
+      { provider: 'fake-llm', model: 'm', caller: 'consumer', purpose: '对话', inputTokens: 100, outputTokens: 50 },
+      {
+        provider: 'fake-llm',
+        model: 'm-backup',
+        caller: 'consumer',
+        purpose: '对话',
+        inputTokens: 120,
+        cachedTokens: 60,
+        outputTokens: 30,
+      },
+    ];
+    expect(usages).toEqual([...recorded, ...recorded]);
+  });
+
   it('经绑定接口拿到的模型字段与其余方法照原样；句柄每次取到的是同一个', async () => {
     const { bound, usages } = await setup();
     const model = bound.use;

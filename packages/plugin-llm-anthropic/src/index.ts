@@ -46,6 +46,7 @@ import type {
   BetaContentBlockParam,
   BetaFallbackBlockParam,
   BetaImageBlockParam,
+  BetaIterationsUsage,
   BetaMessageParam,
   BetaOutputConfig,
   BetaRawMessageStreamEvent,
@@ -64,6 +65,17 @@ import { t } from './texts.js';
 
 /** 本插件写进 replay 的 format：data 是这次回复按顺序的内容块，Messages API 的写法 */
 const REPLAY_FORMAT = 'anthropic-messages';
+
+/**
+ * Messages API 报的计数换成用量：promptTokens 是未缓存的输入、读缓存与写缓存三项之和，cachedPromptTokens 是读缓存的部分，
+ * cacheWritePromptTokens 是写缓存的部分。不是非负有限数的计数当没报
+ */
+function usageOf(input: unknown, output: unknown, read: unknown, write: unknown, thinking?: unknown) {
+  const count = (n: unknown) => (isCount(n) ? n : 0);
+  const usage = tokenUsage(isCount(input) ? input + count(read) + count(write) : undefined, output, read, thinking);
+  if (usage && isCount(write)) usage.cacheWritePromptTokens = write;
+  return usage;
+}
 
 /** 存进 replay、原样带回的块 */
 type ReplayBlock =
@@ -378,7 +390,7 @@ class AnthropicClient {
     const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     try {
       const stream = await this.client.beta.messages.create(params, { signal: timer.signal });
-      for await (const chunk of this.read(stream, timer, final)) {
+      for await (const chunk of this.read(stream, timer, model.id, final)) {
         timer.pause();
         yield chunk;
         timer.resume();
@@ -393,11 +405,12 @@ class AnthropicClient {
   /**
    * 一次回复的流式事件交成契约的增量：正文、思考、工具调用的名字与参数逐段交出并重新计时，done 那一段带工具调用、结束原因、
    * 用量与 replay。流式调用的累计用量收到就交给重试层，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
-   * 静默结束迭代，读完先按信号抛出中止原因
+   * 静默结束迭代，读完先按信号抛出中止原因。requested 是请求的模型：用量里没写模型的那次尝试记在它名下
    */
   private async *read(
     stream: AsyncIterable<BetaRawMessageStreamEvent>,
     timer: ReturnType<typeof idleTimeout>,
+    requested: string,
     final?: Pick<ChatStreamChunk, 'usage'>,
   ): AsyncIterable<ChatStreamChunk> {
     /** 这次回复留下的块，按顺序；open 按事件里的序号找正在写的块，tools 记录工具调用的位次与参数原文 */
@@ -407,6 +420,7 @@ class AnthropicClient {
     const tools = new Map<BetaToolUseBlockParam, { index: number; json: string; complete: boolean }>();
     const ids = new Set<string>();
     let snapshot: ChatResponse['usage'];
+    let attempts: NonNullable<ChatResponse['usage']>['attempts'];
     const usage: { input?: number; output?: number; read?: number; write?: number; thinking?: number } = {};
     let stopReason: BetaStopReason | null = null;
     let stopDetails: BetaRefusalStopDetails | null = null;
@@ -417,6 +431,7 @@ class AnthropicClient {
       cache_read_input_tokens?: number | null;
       cache_creation_input_tokens?: number | null;
       output_tokens_details?: { thinking_tokens?: number } | null;
+      iterations?: BetaIterationsUsage | null;
     }) => {
       // message_delta 里的是累计值，没报的字段为 null，照 message_start 的
       if (isCount(u.input_tokens)) usage.input = u.input_tokens;
@@ -425,9 +440,22 @@ class AnthropicClient {
       if (isCount(u.cache_creation_input_tokens)) usage.write = u.cache_creation_input_tokens;
       const thinking = u.output_tokens_details?.thinking_tokens;
       if (isCount(thinking)) usage.thinking = thinking;
-      const prompt = usage.input === undefined ? undefined : usage.input + (usage.read ?? 0) + (usage.write ?? 0);
-      snapshot = tokenUsage(prompt, usage.output, usage.read, usage.thinking);
-      if (snapshot && usage.write !== undefined) snapshot.cacheWritePromptTokens = usage.write;
+      // 服务端回退时 iterations 逐次列出各次尝试，各自计费：拒答的那次（出字之前就拒的也列着）与接着答的备用模型那次，顶层
+      // 只是交回的那一次；之后一段时间里服务端直接交给备用模型的一轮只列着备用模型那一次。列着备用模型那一次
+      // （fallback_message）才是回退，没有回退时照顶层记一条
+      if (u.iterations?.some(i => i.type === 'fallback_message')) {
+        attempts = u.iterations.flatMap(i => {
+          const each = usageOf(
+            i.input_tokens,
+            i.output_tokens,
+            i.cache_read_input_tokens,
+            i.cache_creation_input_tokens,
+          );
+          return each ? [{ model: ('model' in i && i.model) || requested, ...each }] : [];
+        });
+      }
+      snapshot = usageOf(usage.input, usage.output, usage.read, usage.write, usage.thinking);
+      if (snapshot && attempts) snapshot.attempts = attempts;
     };
     /** 工具调用的生成进度：序号是它在留下的工具调用里的位置 */
     const progress = (block: BetaToolUseBlockParam): ChatStreamChunk => {

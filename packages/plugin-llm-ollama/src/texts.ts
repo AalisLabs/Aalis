@@ -41,7 +41,8 @@ const SOURCE = {
   contextLengthDescription:
     '模型上下文窗口大小。插件仅在原生请求中发送 num_ctx，音频请求走兼容接口。窗口越大，模型载入时占的内存越多。内存不足时可调小窗口，回复上限需另调 maxTokens',
   keepAliveLabel: '模型保活时间',
-  keepAliveDescription: '模型在显存中保留的时间，如 5m、1h、0（立即卸载）',
+  keepAliveDescription:
+    '模型在显存中保留的时间，须带单位，如 5m、1h、1h30m；0 为立即卸载，负的时长（如 -1m）为一直留着。无单位的数（如 -1、3600）不收，写了实例转为出错',
   thinkingLevelsLabel: '思考档位',
   thinkingLevelsDescription:
     '逗号分隔，由浅到深，写的是发给 Ollama 的 think 的值：off、on 是关与开，其余值原样发（如 gpt-oss 的 low、medium、high）。只用于能力里有 thinking 的模型。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带 think。',

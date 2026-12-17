@@ -113,6 +113,9 @@ const configSchema = defineConfig({
     type: 'string',
     label: t('keepAliveLabel'),
     default: '5m',
+    // 原样作为字符串发出，Ollama 按 Go 的时长写法解析：带单位的一段或几段，或单独的 0；无单位的数解析不了
+    pattern: '^[-+]?(0|((\\d+(\\.\\d*)?|\\.\\d+)(ns|us|µs|μs|ms|s|m|h))+)$',
+    onInvalid: 'error',
     description: t('keepAliveDescription'),
   },
   thinkingLevels: {

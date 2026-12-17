@@ -795,6 +795,199 @@ describe('回复', () => {
     expect(logs.some(log => log.level === 'info' && log.message.includes('m2'))).toBe(true);
   });
 
+  describe('服务端回退的用量：usage.iterations 逐次列出的各次尝试各记一条，记在那次的模型下', () => {
+    const ZERO_CACHE = { cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    /** 一次回复的事件：message_start 报 started 模型，最后的 message_delta 报顶层用量与 iterations */
+    function fallbackReply(blocks: Block[], started: string, final: Record<string, unknown>) {
+      const events = replyEvents(blocks);
+      (events[0].message as Record<string, unknown>).model = started;
+      events.at(-2)!.usage = { ...ZERO_CACHE, ...final };
+      return events;
+    }
+    const iteration = (type: string, model: string | null, input: number, output: number) => ({
+      type,
+      model,
+      input_tokens: input,
+      output_tokens: output,
+      ...ZERO_CACHE,
+    });
+
+    it('写到一半拒答：被拒那次与备用模型那次各记一条；用量列出两次，顶层是交回的那次；chat 与 chatStream 一样', async () => {
+      const { state } = stubFetch();
+      state.reply = () =>
+        sseResponse(
+          fallbackReply(
+            [
+              { type: 'text', text: ['前半段'] },
+              { type: 'fallback', from: 'm', to: 'm2' },
+              { type: 'text', text: ['后半段'] },
+            ],
+            'm',
+            {
+              input_tokens: 120,
+              output_tokens: 30,
+              cache_read_input_tokens: 30,
+              cache_creation_input_tokens: 20,
+              iterations: [
+                iteration('message', 'm', 100, 50),
+                {
+                  ...iteration('fallback_message', 'm2', 120, 30),
+                  cache_read_input_tokens: 30,
+                  cache_creation_input_tokens: 20,
+                },
+              ],
+            },
+          ),
+        );
+      const { handle, usages } = await start();
+
+      const chunks = await collect(handle, ASK);
+      const response = await handle.chat(ASK);
+
+      // 各次的输入同顶层一样是未缓存的输入、读缓存与写缓存三项之和
+      const attempts = [
+        {
+          model: 'm',
+          promptTokens: 100,
+          completionTokens: 50,
+          totalTokens: 150,
+          cachedPromptTokens: 0,
+          cacheWritePromptTokens: 0,
+        },
+        {
+          model: 'm2',
+          promptTokens: 170,
+          completionTokens: 30,
+          totalTokens: 200,
+          cachedPromptTokens: 30,
+          cacheWritePromptTokens: 20,
+        },
+      ];
+      expect(doneOf(chunks)?.usage).toEqual({
+        promptTokens: 170,
+        completionTokens: 30,
+        totalTokens: 200,
+        cachedPromptTokens: 30,
+        cacheWritePromptTokens: 20,
+        attempts,
+      });
+      expect(response.usage).toEqual(doneOf(chunks)?.usage);
+      const recorded = [
+        { model: 'm', inputTokens: 100, cachedTokens: 0, outputTokens: 50 },
+        { model: 'm2', inputTokens: 170, cachedTokens: 30, outputTokens: 30 },
+      ];
+      expect(usages).toMatchObject([...recorded, ...recorded]);
+      expect(usages).toHaveLength(4);
+    });
+
+    it('出字之前就拒答：iterations 里列出的被拒那次（输出 0）同样记一条', async () => {
+      const { state } = stubFetch();
+      state.reply = () =>
+        sseResponse(
+          fallbackReply(
+            [
+              { type: 'fallback', from: 'm', to: 'm2' },
+              { type: 'text', text: ['好'] },
+            ],
+            'm2',
+            {
+              input_tokens: 412,
+              output_tokens: 264,
+              iterations: [iteration('message', 'm', 535, 0), iteration('fallback_message', 'm2', 412, 264)],
+            },
+          ),
+        );
+      const { handle, usages } = await start();
+
+      await collect(handle, ASK);
+
+      expect(usages).toMatchObject([
+        { model: 'm', inputTokens: 535, outputTokens: 0 },
+        { model: 'm2', inputTokens: 412, outputTokens: 264 },
+      ]);
+      expect(usages).toHaveLength(2);
+    });
+
+    it('iterations 里没写模型的那一次记在请求的模型下；输入或输出不是非负有限数的那一次不记，缓存的数不是的当没报', async () => {
+      const { state } = stubFetch();
+      state.reply = () =>
+        sseResponse(
+          fallbackReply(
+            [
+              { type: 'fallback', from: 'm', to: 'm2' },
+              { type: 'text', text: ['好'] },
+            ],
+            'm2',
+            {
+              input_tokens: 412,
+              output_tokens: 264,
+              iterations: [
+                iteration('message', null, 535, 0),
+                { ...iteration('message', 'm3', 5, 1), output_tokens: null },
+                { ...iteration('message', 'm4', 0, 1), input_tokens: null, cache_read_input_tokens: 40 },
+                {
+                  ...iteration('fallback_message', 'm2', 412, 264),
+                  cache_read_input_tokens: -10,
+                  cache_creation_input_tokens: null,
+                },
+              ],
+            },
+          ),
+        );
+      const { handle, usages } = await start();
+
+      const chunks = await collect(handle, ASK);
+
+      expect(doneOf(chunks)?.usage?.attempts).toEqual([
+        {
+          model: 'm',
+          promptTokens: 535,
+          completionTokens: 0,
+          totalTokens: 535,
+          cachedPromptTokens: 0,
+          cacheWritePromptTokens: 0,
+        },
+        { model: 'm2', promptTokens: 412, completionTokens: 264, totalTokens: 676 },
+      ]);
+      expect(usages.map(usage => usage.model)).toEqual(['m', 'm2']);
+    });
+
+    it('之后被服务端直接交给备用模型的一轮（没有回退块）：记在备用模型下', async () => {
+      const { state } = stubFetch();
+      state.reply = () =>
+        sseResponse(
+          fallbackReply([{ type: 'text', text: ['好'] }], 'm2', {
+            input_tokens: 80,
+            output_tokens: 9,
+            iterations: [iteration('fallback_message', 'm2', 80, 9)],
+          }),
+        );
+      const { handle, usages } = await start();
+
+      await collect(handle, ASK);
+
+      expect(usages).toEqual([expect.objectContaining({ model: 'm2', inputTokens: 80, outputTokens: 9 })]);
+    });
+
+    it('没有回退：与没有 iterations 时一样只记一条，记在请求的模型下，用量不列各次', async () => {
+      const { state } = stubFetch();
+      state.reply = () =>
+        sseResponse(
+          fallbackReply([{ type: 'text', text: ['好'] }], 'm', {
+            input_tokens: 7,
+            output_tokens: 3,
+            iterations: [iteration('message', 'm', 7, 3)],
+          }),
+        );
+      const { handle, usages } = await start();
+
+      const chunks = await collect(handle, ASK);
+
+      expect(doneOf(chunks)?.usage).not.toHaveProperty('attempts');
+      expect(usages).toEqual([expect.objectContaining({ model: 'm', inputTokens: 7, outputTokens: 3 })]);
+    });
+  });
+
   it.each([
     ['end_turn', 'stop'],
     ['stop_sequence', 'stop'],

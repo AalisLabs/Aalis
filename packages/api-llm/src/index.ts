@@ -39,6 +39,12 @@ export interface ChatResponse {
     reasoningTokens?: number;
     /** promptTokens 中这次写进 provider 前缀缓存的部分（≤ promptTokens）；不报时省略，与 `0`（明确没写）语义不同 */
     cacheWritePromptTokens?: number;
+    /**
+     * 服务商把这次调用分成几次尝试、各自计费时（如服务端回退：拒答的那次与接着答的备用模型那次分开计费），按先后列出各次：
+     * model 是那次实际跑的模型，其余各数同上面的同名字段，只算那一次。有它时以它为准：记账逐项记在各自的模型下，上面各数
+     * 只是交回这条回复的那一次。没有时上面各数就是这次调用的全部用量，记一条，模型是登记的模型
+     */
+    attempts?: Array<Omit<NonNullable<ChatResponse['usage']>, 'attempts'> & { model: string }>;
   };
   /**
    * 服务商按各自协议归一化的结束原因，未报告时省略，无法归类时为 other。
@@ -196,12 +202,13 @@ export interface LLMBalance {
 // ----- 记账 -----
 
 /**
- * 一次模型调用的用量，`llm:usage` 事件的内容。cachedTokens 是 inputTokens 里前缀缓存命中的部分，服务商不报时没有
- * （与 0 不同）；caller、sessionId、purpose 取请求里的同名字段
+ * 一次模型调用的用量，`llm:usage` 事件的内容；用量列出了各次尝试时（{@link ChatResponse.usage} 的 attempts）是其中一次的。
+ * cachedTokens 是 inputTokens 里前缀缓存命中的部分，服务商不报时没有（与 0 不同）；caller、sessionId、purpose 取请求里的同名字段
  */
 export interface LLMUsageEvent {
   /** 服务商：模型所属 provider 的实例 id（{@link LLMModel.providerId}） */
   provider: string;
+  /** 登记的模型 id（{@link LLMModel.id}）；是其中一次尝试的用量时，是那次实际跑的模型 */
   model: string;
   caller?: string;
   sessionId?: string;
@@ -262,8 +269,8 @@ export function tokenUsage(
 }
 
 /**
- * chat 返回或抛出 ChatFailureWithUsage 时、chatStream 结束时，按最后报告的用量发一次 llm:usage，不等监听器。
- * finalUsageOnly 只向流的调用方交出 done 块里的用量，记账仍取最后报告的用量。
+ * chat 返回或抛出 ChatFailureWithUsage 时、chatStream 结束时，按最后报告的用量发 llm:usage，不等监听器：用量列出了各次尝试时
+ * 逐次各发一条、记在那次的模型下，没有时发一条。finalUsageOnly 只向流的调用方交出 done 块里的用量，记账仍取最后报告的用量。
  */
 export function metered(
   model: LLMModel,
@@ -272,16 +279,18 @@ export function metered(
 ): LLMModel {
   const report = (request: ChatModelRequest, usage: ChatResponse['usage']) => {
     if (!usage) return;
-    void events.emit('llm:usage', {
-      provider: model.providerId,
-      model: model.id,
-      caller: request.caller,
-      sessionId: request.sessionId,
-      purpose: request.purpose,
-      inputTokens: usage.promptTokens,
-      ...(usage.cachedPromptTokens !== undefined ? { cachedTokens: usage.cachedPromptTokens } : {}),
-      outputTokens: usage.completionTokens,
-    });
+    for (const each of usage.attempts ?? [{ ...usage, model: model.id }]) {
+      void events.emit('llm:usage', {
+        provider: model.providerId,
+        model: each.model,
+        caller: request.caller,
+        sessionId: request.sessionId,
+        purpose: request.purpose,
+        inputTokens: each.promptTokens,
+        ...(each.cachedPromptTokens !== undefined ? { cachedTokens: each.cachedPromptTokens } : {}),
+        outputTokens: each.completionTokens,
+      });
+    }
   };
   const { chatStream } = model;
   return withCalls(model, {

@@ -151,7 +151,10 @@ type RankedHit = VectorSearchResult & { finalScore: number };
 
 /** 一个会话的扩窗取数结果 */
 interface PivotWindow {
-  /** 覆盖该会话全部命中点（前后各留缓冲）的消息，按时间升序 */
+  /**
+   * 各命中点附近读到的可见消息，按时间升序：每个命中点前后各 window 条都在其中且与它连着（不够时到会话的头或尾），
+   * 命中点之间没读的一段不在其中
+   */
   sorted: Message[];
   /** 同毫秒的其他消息可定位邻居，只有匹配收录内容的消息能提供命中正文。 */
   pivots: Map<RankedHit, { pivot: Message; match?: Message }>;
@@ -551,7 +554,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 按会话逐页读到命中点前后有足够的邻居。同毫秒按收录时的正文、角色和写入位置定位。
+   * 按会话逐页读各命中点前后的邻居，只读命中点附近的一段。同毫秒按收录时的正文、角色和写入位置定位。
    * 正文已变化时，优先取同毫秒的第一条 user 消息，其次取第一条可见消息。
    * `crossSession` 为 false 时只取当前会话的命中。
    * 单个会话查询失败只记告警、该会话缺席，中止则原样抛出。
@@ -579,29 +582,39 @@ async function run(caps: Caps): Promise<void> {
 
     for (const [sid, pivots] of sessionPivots) {
       signal?.throwIfAborted();
-      const minTs = Math.min(...pivots.keys());
-      const maxTs = Math.max(...pivots.keys());
       try {
         // 事件标记（CONTROL_KINDS）不是对话内容：不带出，也不占前后 N 条的名额。role system 的记录（投递回报、停下标记）只写给
         // 所在会话下一轮的模型，同样不带出、不占名额
         const count = cfg.contextExpand.window;
         const located: PivotWindow['pivots'] = new Map();
-        // 后端按升序分页。向前分段扩读，稀疏会话也能取到隔天的邻居；向后读够就停。
+        // 后端只能按升序分页。命中点从早到晚各读一段：从命中点前一小时读起，读完一页时命中点之后已有 count 条就停；命中点之前
+        // 不够 count 条时向前分段扩读（每段是前一段的 16 倍长），稀疏会话也能取到隔天的邻居。扩读读到上一段的末尾或会话第一条
+        // 为止，再往前的已经读过或者没有；扩读的页从还差的条数起翻倍到一整页，越过这一段、重读的至多是最后一页的一部分，这一段
+        // 空着时只是还差的那几条。两段之间的不读，读的量与命中点相隔多远无关；一段读过了的命中点不另读，它之后同样读够 count
+        // 条才停
+        let sorted: Message[] = [];
+        let target = 0;
         let before = 0;
-        async function range(start: number, end: number) {
+        let after = 0;
+        /**
+         * 读 last 之后、不晚于 until 的各组，读过命中点（target）且它之后够 count 条就停：每页的条数从 limit 起翻倍，到 PAGE_SIZE
+         * 为止；交回读到的可见消息与最后一组的时间戳
+         */
+        async function range(last: number, until: number, limit: number) {
           const messages: Message[] = [];
-          let after = 0;
-          for (let cursor = start - 1; cursor < end && after < count; ) {
-            const page = await mem.readEntries(sid, { after: cursor, limit: PAGE_SIZE });
+          let cursor = last;
+          for (; cursor < until && (cursor < target || after < count); limit = Math.min(PAGE_SIZE, limit * 2)) {
+            const page = await mem.readEntries(sid, { after: cursor, limit });
             signal?.throwIfAborted();
             if (!page.length) break;
             for (const { timestamp, messages: group } of historyGroups(page, cursor)) {
-              if (timestamp > end) return messages;
+              if (timestamp > until) return { messages, cursor };
               cursor = timestamp;
               const visible = group.filter(m => m.role !== 'system' && !CONTROL_KINDS.includes(m.kind ?? ''));
               for (const m of visible) messages.push(m);
-              if (timestamp < minTs) before += visible.length;
-              if (timestamp > maxTs) after += visible.length;
+              if (timestamp < target) before += visible.length;
+              else if (pivots.has(timestamp)) after = 0;
+              else after += visible.length;
               const hits = pivots.get(timestamp);
               if (!hits || !visible.length) continue;
               const stored = group.filter(m => !arrived(m));
@@ -620,15 +633,31 @@ async function run(caps: Caps): Promise<void> {
               }
             }
           }
-          return messages;
+          return { messages, cursor };
         }
-        let start = Math.max(Number.MIN_SAFE_INTEGER, minTs - 3600000);
-        let sorted = await range(start, Number.MAX_SAFE_INTEGER);
-        while (before < count && start > Number.MIN_SAFE_INTEGER) {
-          const earlier = Math.max(Number.MIN_SAFE_INTEGER, minTs - (minTs - start) * 16);
-          const previous = await range(earlier, start - 1);
-          sorted = previous.concat(sorted);
-          start = earlier;
+        let end = Number.NEGATIVE_INFINITY;
+        for (const pivot of [...pivots.keys()].sort((a, b) => a - b)) {
+          if (pivot <= end) continue;
+          target = pivot;
+          before = 0;
+          let start = Math.max(end + 1, Number.MIN_SAFE_INTEGER, pivot - 3600000);
+          const read = await range(start - 1, Number.MAX_SAFE_INTEGER, PAGE_SIZE);
+          let segment = read.messages;
+          if (before < count) {
+            let floor = end + 1;
+            if (end === Number.NEGATIVE_INFINITY) {
+              const [first] = historyGroups(await mem.readEntries(sid, { limit: 1 }), end);
+              signal?.throwIfAborted();
+              floor = first?.timestamp ?? start;
+            }
+            while (before < count && start > floor) {
+              const earlier = Math.max(floor, pivot - (pivot - start) * 16);
+              segment = (await range(earlier - 1, start - 1, count - before)).messages.concat(segment);
+              start = earlier;
+            }
+          }
+          sorted = sorted.concat(segment);
+          end = read.cursor;
         }
         windows.set(sid, { sorted, pivots: located });
       } catch (err) {
