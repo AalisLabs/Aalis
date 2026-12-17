@@ -58,8 +58,7 @@ async function setup(config: Record<string, unknown> = {}) {
 
 /**
  * 主发言者 u1 的默认对话消息（携带 userId / platform 元数据，供「其他参与者」扫描）。
- * 前置两条 system（persona + guard）用于钉死 identity 锚位：identity = 首条 system 之后，
- * 块应落在两条 system 之间；若锚位错成 knowledge/context（头部 system 区末尾）会落到 guard 之后。
+ * 前置两条 system（persona + guard）用于核对 turn-context 锚位：块落在头部 system 之后、这条用户消息之前。
  */
 function baseMessages(extra: Message[] = []): Message[] {
   return [

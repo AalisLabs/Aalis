@@ -44,7 +44,11 @@ afterEach(async () => {
  * 预置 history 与 u1 的档案（facts 给了才写），按 history 的第一条（u1 说的）发归档事件，跑一轮 u1 的提取；返回替身收到的请求、
  * warn 与读事实的方法
  */
-async function extract(history: Message[], reply: unknown, facts?: Array<{ id: string; text: string }>) {
+async function extract(
+  history: Message[],
+  reply: unknown,
+  facts?: Array<{ id: string; text: string; category?: string; temporality?: string }>,
+) {
   const warns: string[] = [];
   const app = new App({ logger: profileLogger('warn', warns) });
   apps.push(app);
@@ -62,7 +66,7 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
   for (const message of stamped) await host.memory.use.saveMessage(SESSION, message);
   if (facts) {
     await host.memory.use.saveMetadata(PROFILE_NS, 'onebot:u1', {
-      facts: facts.map(f => ({ ...f, temporality: 'permanent', observedAt: 1, updatedAt: 1 })),
+      facts: facts.map(f => ({ temporality: 'permanent', observedAt: 1, updatedAt: 1, ...f })),
       updatedAt: 1,
     });
   }
@@ -71,14 +75,16 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
     incoming: { userId: 'u1', platform: 'onebot' },
     archivedMessage: stamped[0],
   } as never);
+  const stored = async () => {
+    const profile = await host.memory.use.getMetadata(PROFILE_NS, 'onebot:u1');
+    return (profile?.facts as Array<{ text: string }> | undefined) ?? [];
+  };
   return {
     requests,
     chat,
     warns,
-    facts: async () => {
-      const profile = await host.memory.use.getMetadata(PROFILE_NS, 'onebot:u1');
-      return ((profile?.facts as Array<{ text: string }> | undefined) ?? []).map(f => f.text);
-    },
+    stored,
+    facts: async () => (await stored()).map(f => f.text),
   };
 }
 
@@ -150,6 +156,26 @@ describe('plugin-user-profile: 原话只认发言人自己写的话', () => {
       [{ id: 'f1', text: '喜欢猫' }],
     );
     await vi.waitFor(async () => expect(await run.facts()).toEqual(['喜欢狗']));
+  });
+
+  it('同一条事实又删又改：按改算，编号、分类与时效都照旧', async () => {
+    const said = '我这周改在乙地出差';
+    const run = await extract(
+      [asked(said)],
+      {
+        update: [{ id: 'f1', text: '在乙地出差', sourceQuote: said }],
+        remove: [
+          { id: 'f1', sourceQuote: said },
+          { id: 'f2', sourceQuote: said },
+        ],
+      },
+      [
+        { id: 'f1', text: '在甲地出差', category: '近期处境', temporality: 'temporary' },
+        { id: 'f2', text: '周末回家' },
+      ],
+    );
+    await vi.waitFor(async () => expect(await run.facts()).toEqual(['在乙地出差']));
+    expect(await run.stored()).toMatchObject([{ id: 'f1', category: '近期处境', temporality: 'temporary' }]);
   });
 
   it('改写事实的原话同样只认他自己写的：只在引用里的不改', async () => {

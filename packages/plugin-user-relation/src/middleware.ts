@@ -119,10 +119,9 @@ async function buildBlock(
   // ---- 全局热点（与当前用户子图无关）：取得到的事件与实体，按取得到的证据里最晚的提取时间排 ----
   if (seenAt) {
     const latestFirst = (a: { id: string }, b: { id: string }) => seenAt.get(b.id)! - seenAt.get(a.id)!;
-    const hotEvents =
-      cfg.maxGlobalHotEvents > 0 ? [...graph.events].sort(latestFirst).slice(0, cfg.maxGlobalHotEvents) : [];
+    const hotEvents = cfg.maxGlobalHotEvents > 0 ? graph.events.sort(latestFirst).slice(0, cfg.maxGlobalHotEvents) : [];
     const hotEntities =
-      cfg.maxGlobalHotEntities > 0 ? [...graph.entities].sort(latestFirst).slice(0, cfg.maxGlobalHotEntities) : [];
+      cfg.maxGlobalHotEntities > 0 ? graph.entities.sort(latestFirst).slice(0, cfg.maxGlobalHotEntities) : [];
     if (hotEvents.length > 0 || hotEntities.length > 0) {
       lines.push('');
       lines.push('## 最近热点（全局）');
@@ -151,11 +150,11 @@ async function personSection(
   cfg: MiddlewareConfig,
   labeled: boolean,
 ): Promise<string[] | undefined> {
-  const subgraph = await service.traverseSubgraph({
+  const subgraph = service.traverseSubgraph({
     startNodeIds: [personId],
     maxDepth: cfg.maxDepth,
     maxBreadth: cfg.maxBreadth,
-    _snapshot: graph,
+    graph,
   });
 
   const self = subgraph.persons.find(p => p.id === personId);
@@ -189,7 +188,7 @@ async function personSection(
   const selfEvents = subgraph.events.filter(e => roleByEventId.has(e.id));
 
   // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点）：只在取得到的那部分图的人物里找
-  const community = await service.getCommunityPeers(personId, 5, graph);
+  const community = service.getCommunityPeers(personId, graph);
 
   if (selfEvents.length === 0 && selfPpEdges.length === 0 && selfPentEdges.length === 0 && community.peers.length === 0)
     return undefined;

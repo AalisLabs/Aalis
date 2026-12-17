@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { BoundCommands, CommandBuilder, CommandHandler } from '../../packages/api-commands/src/index.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
-import type { EvidenceRef } from '../../packages/plugin-user-relation/src/index.js';
+import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import type { EvictionConfig } from '../../packages/plugin-user-relation/src/utils.js';
+import { validateConfig } from '../../packages/schema-config/src/index.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { ref } from '../fixtures/service-ref.js';
-import { makeService } from '../fixtures/user-relation.js';
+import { ev, makeService } from '../fixtures/user-relation.js';
 
 // ════════════════════════════════════════════════════════════
 // pruneOrphans 一趟收敛：删完悬空边后，"被引用"的统计必须只看存活边。
@@ -14,11 +15,11 @@ import { makeService } from '../fixtures/user-relation.js';
 // 孤儿判定，返回计数偏小，得再跑一次才收敛。
 // ════════════════════════════════════════════════════════════
 
-const ev = (): EvidenceRef => ({
-  sessionId: 'sess1',
-  messageIds: ['m1'],
-  quote: 'hello',
-  extractedAt: Date.now(),
+it('「淘汰回落目标」限 0.1 到 1，超出时这份配置不合法', () => {
+  const codes = (evictTargetPct: number) =>
+    validateConfig(userRelation.configSchema, { evictTargetPct }).map(issue => issue.code);
+  expect([0.1, 1].flatMap(codes)).toEqual([]);
+  expect([0.05, 1.5].map(codes)).toEqual([['min'], ['max']]);
 });
 
 describe('plugin-user-relation: pruneOrphans 收敛性', () => {

@@ -58,7 +58,7 @@ const SOURCE = {
   hysteresisLabel: '淘汰滞回 (0~1)',
   hysteresisDescription:
     '数量达到上限的 (1+该值) 倍才开始淘汰，如上限 500、该值 0.2 时到 600 才淘汰，避免每写一条就删一条。',
-  targetLabel: '淘汰回落目标 (0~1)',
+  targetLabel: '淘汰回落目标 (0.1~1)',
   targetDescription:
     '开始淘汰后删到上限的这个比例为止。如上限 500、滞回 0.2、该值 0.8 时，到 600 开始淘汰，一次删到 400。',
   halfLifeLabel: '权重时间衰减半衰期（天）',

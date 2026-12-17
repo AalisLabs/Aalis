@@ -162,8 +162,8 @@ interface NodeScore {
 type AliasCandidate = {
   aId: string;
   bId: string;
-  aKind: 'person' | 'entity';
-  bKind: 'person' | 'entity';
+  aKind: 'entity';
+  bKind: 'entity';
   reason: string;
 };
 
@@ -351,13 +351,18 @@ export class RelationService {
 
   @graphWrite
   private async writeBackEntityIfLive(
-    node: Pick<EntityNode, 'id' | 'firstSeenAt' | 'summary'>,
+    node: Pick<EntityNode, 'id' | 'firstSeenAt' | 'summary' | 'aliases'>,
     patch: Partial<EntityNode>,
   ): Promise<boolean> {
     const live = await this.store.getEntity(node.id);
     if (!this.isLive(node, live)) return false;
-    // 重写成功才会清除标记。等待模型期间摘要有变化时留给下一轮。
-    if ('summaryStale' in patch && !patch.summaryStale && live.summary !== node.summary) return false;
+    // 重写成功才会清除标记。等待模型期间摘要或别名有变化时留给下一轮：新摘要是照原来的别名写的。
+    if (
+      'summaryStale' in patch &&
+      !patch.summaryStale &&
+      (live.summary !== node.summary || !isDeepStrictEqual(live.aliases, node.aliases))
+    )
+      return false;
     await this.store.upsertEntity({ ...live, ...patch });
     return true;
   }
@@ -1296,8 +1301,7 @@ export class RelationService {
    * 自动老化：按配额淘汰过多节点。模仿 profile 的"写后随即扫描"风格，不开独立调度器。
    *
    * 优先级（每次仅在超额时执行）：
-   *   1. **孤儿节点**先删（无任何边引用的 person / event / entity；委托 `pruneOrphans()`）。
-   *      孤儿清理与配额无关，遗留噪声任何时候都清。
+   *   1. **孤儿节点**先删（无任何边引用的 person / event / entity）。孤儿清理与配额无关，遗留噪声任何时候都清。
    *   2. 事件和实体按年龄除以有效权重、PageRank 和证据加权因子，裸事件另加偏移。
    *   3. 人物按距上次提及的时间除以提及次数和 PageRank。节点均按分数降序删除。
    *   4. **滞回（hysteresis）**：仅当 count >= ceil(quota * (1+hysteresisPct)) 时才触发，
@@ -1305,8 +1309,8 @@ export class RelationService {
    *      quota=500 时会在 600 触发并裁到 400，相当于一次清理 ~200 条；不会每写一条就裁。
    *   5. 边也按配额删——保留 `有效权重 × 端点PR平均` 最高的，让"弱权但连接重要节点"的边受保护。
    *
-   * 副作用：每次调用都会把 PageRank 写回三类节点的 `lastPageRank` / `lastPageRankAt`，
-   * 用于 WebUI 展示"图重要性"。
+   * 删完把 PageRank 写回三类节点的 `lastPageRank` / `lastPageRankAt`，用于 WebUI 展示"图重要性"；
+   * 这一批没删完或图已清空时不写。
    *
    * PageRank 个性化向量按 kind 加权（默认 person=2 / entity=1.5 / event=1），从而"重要性 人>物>事"
    * 直接体现为分数偏置：人物附近的事件/实体更难被淘汰。
@@ -1372,7 +1376,7 @@ export class RelationService {
     const maxIter = quota.pagerankIterations ?? 20;
     const epsilon = quota.pagerankEpsilon ?? 1e-4;
     const triggerCount = quotaTrigger(quota.hysteresisPct);
-    const targetPct = Math.min(Math.max(quota.targetPct ?? 0.8, 0.1), 1);
+    const targetPct = quota.targetPct ?? 0.8;
     const personSeed = quota.personSeed ?? 2;
     const entitySeed = quota.entitySeed ?? 1.5;
     const eventSeed = quota.eventSeed ?? 1;
@@ -1514,17 +1518,16 @@ export class RelationService {
   }
 
   /** 查询某人涉及的所有事件 + 实体 + 直连人际关系（深度 1 快捷方法） */
-  async getNeighborhood(
+  getNeighborhood(
     personId: string,
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot,
-  ): Promise<{
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    snapshot: RelationGraphSnapshot,
+  ): {
     person: PersonNode | undefined;
     events: EventNode[];
     entities: EntityNode[];
     edges: RelationEdge[];
-  }> {
-    const snapshot = _snapshot ?? (await this.store.loadAll());
+  } {
     const person = snapshot.persons.find(p => p.id === personId);
     const relatedEdges = snapshot.edges.filter(e => edgeReferences(e, personId, 'person'));
     const eventIds = new Set(
@@ -1548,24 +1551,22 @@ export class RelationService {
    *
    * 返回子图包含访问过的节点之间的全部已存在边（不仅 BFS 树边），便于上层渲染完整局部结构。
    */
-  async traverseSubgraph(opts: {
+  traverseSubgraph(opts: {
     /** 起点节点 id 列表，按 snapshot 自动推断 kind（person / event / entity） */
     startNodeIds: string[];
     maxDepth: number;
     maxBreadth: number;
     /** 只在这个会话作用域的事件上展开（见 withinScope）；不传走全图 */
     sessionScope?: string;
-    /**
-     * 用调用方已加载的全图或这一轮能取用的部分展开，省略时读全图。
-     */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<{ persons: PersonNode[]; events: EventNode[]; entities: EntityNode[]; edges: RelationEdge[] }> {
+    /** 在这张图上展开：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): { persons: PersonNode[]; events: EventNode[]; entities: EntityNode[]; edges: RelationEdge[] } {
     const empty = { persons: [], events: [], entities: [], edges: [] };
     const starts = opts.startNodeIds;
     if (opts.maxDepth < 0 || opts.maxBreadth < 0 || starts.length === 0) return empty;
     const effectiveBreadth = opts.maxBreadth === 0 ? Number.MAX_SAFE_INTEGER : opts.maxBreadth;
 
-    const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
+    const snapshot = withinScope(opts.graph, opts.sessionScope);
     const {
       peByPerson,
       ppByPerson,
@@ -1662,15 +1663,14 @@ export class RelationService {
    * - maxDepth：路径最大边数；超过返回 null。
    * - 返回 { nodes, edges } 节点列表按路径顺序排列；找不到返回 null。
    */
-  async findPath(
+  findPath(
     fromNodeId: string,
     toNodeId: string,
     maxDepth: number,
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot,
-  ): Promise<{ nodes: Array<PersonNode | EventNode | EntityNode>; edges: RelationEdge[] } | null> {
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    snapshot: RelationGraphSnapshot,
+  ): { nodes: Array<PersonNode | EventNode | EntityNode>; edges: RelationEdge[] } | null {
     if (maxDepth < 1) return null;
-    const snapshot = _snapshot ?? (await this.store.loadAll());
     const nodeOf = nodeLookup(snapshot);
     if (fromNodeId === toNodeId) {
       const n = nodeOf(fromNodeId);
@@ -1773,7 +1773,7 @@ export class RelationService {
    * - common = Σ 1/log(deg(C)+1.7) — 惩罚高度共同节点（群聊噪声）
    * - raw = katz + 0.3 × common；score = tanh(raw) ∈ [0, 1]
    */
-  async scoreBetween(
+  scoreBetween(
     fromNodeId: string,
     toNodeId: string,
     opts: {
@@ -1784,12 +1784,10 @@ export class RelationService {
       mode?: ScoreMode;
       /** 只在这个会话作用域的事件上算（见 withinScope）；不传算全图 */
       sessionScope?: string;
-      /**
-       * 在这张图上算：consolidate 等批量场景复用已加载的全图（上层保证批处理期间不变），或这一轮取得到的那部分图；不给时读全图
-       */
-      _snapshot?: RelationGraphSnapshot;
-    } = {},
-  ): Promise<{
+      /** 在这张图上算：全图，或这一轮取得到的那部分 */
+      graph: RelationGraphSnapshot;
+    },
+  ): {
     fromId: string;
     toId: string;
     mode: ScoreMode;
@@ -1805,13 +1803,13 @@ export class RelationService {
     backwardKatzScore: number;
     topPaths: TopPath[];
     commonNeighbors: CommonNeighbor[];
-  }> {
+  } {
     const mode: ScoreMode = opts.mode ?? 'symmetric';
     const maxDepth = Math.max(1, Math.min(6, opts.maxDepth ?? 4));
     const beta = 0.5; // Katz 路径长度衰减 β
     const topK = Math.max(1, Math.min(20, opts.topPaths ?? 3));
 
-    const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
+    const snapshot = withinScope(opts.graph, opts.sessionScope);
     const pair = this.pairNeighbors(snapshot, fromNodeId, toNodeId);
     const empty = (score: number, shortest: number | null) => ({
       fromId: fromNodeId,
@@ -1853,6 +1851,7 @@ export class RelationService {
 
     // ---- DFS 限深简单路径枚举 ----
     const paths: Array<Omit<TopPath, 'nodes'> & { nodeIds: string[] }> = [];
+    let considered = 0;
     let shortest = Number.POSITIVE_INFINITY;
     const enumPaths = (start: string, end: string, direction: TopPath['direction']) => {
       let katz = 0;
@@ -1866,7 +1865,11 @@ export class RelationService {
           const contribution = beta ** depth * weightProduct * (depth === 1 ? 1.5 : 1);
           katz += contribution;
           shortest = Math.min(shortest, depth);
-          paths.push({
+          considered++;
+          // 按贡献降序只留前几条，同分的先到在前
+          const rank = paths.findLastIndex(p => p.contribution >= contribution) + 1;
+          if (rank >= topK) return;
+          paths.splice(rank, 0, {
             direction,
             edges: [...curEdges],
             nodeIds: [...curNodes],
@@ -1874,6 +1877,7 @@ export class RelationService {
             weightProduct,
             contribution,
           });
+          if (paths.length > topK) paths.pop();
           return;
         }
         if (depth >= maxDepth) return;
@@ -1901,17 +1905,10 @@ export class RelationService {
     const score = Math.tanh(rawScore);
     const shortestLength = shortest === Number.POSITIVE_INFINITY ? null : shortest;
 
-    const topPaths: TopPath[] = paths
-      .sort((a, b) => b.contribution - a.contribution)
-      .slice(0, topK)
-      .map(({ direction, nodeIds, edges, length, weightProduct, contribution }) => ({
-        direction,
-        nodes: nodeIds.map(nodeOf).filter(n => !!n),
-        edges,
-        length,
-        weightProduct,
-        contribution,
-      }));
+    const topPaths: TopPath[] = paths.map(({ nodeIds, ...path }) => ({
+      ...path,
+      nodes: nodeIds.map(nodeOf).filter(n => !!n),
+    }));
 
     return {
       fromId: fromNodeId,
@@ -1921,7 +1918,7 @@ export class RelationService {
       rawScore,
       katzScore,
       commonNeighborsScore,
-      pathsConsidered: paths.length,
+      pathsConsidered: considered,
       shortestLength,
       directlyConnected: shortestLength === 1,
       forwardKatzScore: forwardKatz,
@@ -1937,15 +1934,15 @@ export class RelationService {
    * - sessionScope：只在这个会话作用域的事件上搜（见 withinScope），在截断之前；未传 → 不限
    * - limit：返回上限（默认 20）
    */
-  async searchEvents(opts: {
+  searchEvents(opts: {
     keyword?: string;
     days?: number;
     sessionScope?: string;
     limit?: number;
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<EventNode[]> {
-    const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): EventNode[] {
+    const snapshot = withinScope(opts.graph, opts.sessionScope);
     const cutoff = cutoffForDays(opts.days);
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
     const res = snapshot.events.filter(e => {
@@ -1963,14 +1960,14 @@ export class RelationService {
    * - platform：可选，仅返回该平台下的人物
    * - limit：返回上限（默认 20）
    */
-  async searchPersons(opts: {
+  searchPersons(opts: {
     keyword?: string;
     platform?: string;
     limit?: number;
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<PersonNode[]> {
-    const snapshot = opts._snapshot ?? (await this.store.loadAll());
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): PersonNode[] {
+    const snapshot = opts.graph;
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
     const plat = opts.platform?.trim() || undefined;
     const res = snapshot.persons.filter(p => {
@@ -1985,22 +1982,25 @@ export class RelationService {
   }
 
   /**
-   * 按关键词搜索实体。匹配 name / aliases / summary / id（substring，不区分大小写）。
+   * 按关键词搜索实体。匹配 name / aliases / summary / id（substring，不区分大小写）；名字与别名另按规整后的写法匹配，
+   * 因为只差空格、标点的写法去重时只留一个。
    * - kind：可选，仅返回指定 entityKind
    * - limit：返回上限（默认 20）
    */
-  async searchEntities(opts: {
+  searchEntities(opts: {
     keyword?: string;
     kind?: EntityNode['entityKind'];
     limit?: number;
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<EntityNode[]> {
-    const snapshot = opts._snapshot ?? (await this.store.loadAll());
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): EntityNode[] {
+    const snapshot = opts.graph;
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
+    const name = normalizeName(kw);
     const res = snapshot.entities.filter(e => {
       if (opts.kind && e.entityKind !== opts.kind) return false;
       if (!kw) return true;
+      if (name && [e.name, ...(e.aliases ?? [])].some(n => normalizeName(n).includes(name))) return true;
       const hay = `${e.name} ${(e.aliases ?? []).join(' ')} ${e.summary ?? ''} ${e.id}`.toLowerCase();
       return hay.includes(kw);
     });
@@ -2019,7 +2019,7 @@ export class RelationService {
    * - limit：返回上限（默认 50）
    * 按 lastReinforcedAt 降序。
    */
-  async listEdges(opts: {
+  listEdges(opts: {
     kinds?: RelationEdge['kind'][];
     relationTypes?: string[];
     roles?: string[];
@@ -2028,10 +2028,10 @@ export class RelationService {
     toId?: string;
     days?: number;
     limit?: number;
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<RelationEdge[]> {
-    const snapshot = opts._snapshot ?? (await this.store.loadAll());
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): RelationEdge[] {
+    const snapshot = opts.graph;
     const cutoff = cutoffForDays(opts.days);
     const kindSet = opts.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : undefined;
     const relSet = opts.relationTypes && opts.relationTypes.length > 0 ? new Set(opts.relationTypes) : undefined;
@@ -2063,15 +2063,15 @@ export class RelationService {
    * 返回每个事件附带触达它的边信息（用于追溯"为什么相关"）。
    * sessionScope：只在这个会话作用域的事件上取（见 withinScope），在截断之前；未传 → 不限。
    */
-  async getTimeline(opts: {
+  getTimeline(opts: {
     nodeId: string;
     days?: number;
     sessionScope?: string;
     limit?: number;
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<Array<{ event: EventNode; viaEdge: RelationEdge }>> {
-    const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): Array<{ event: EventNode; viaEdge: RelationEdge }> {
+    const snapshot = withinScope(opts.graph, opts.sessionScope);
     const eventById = new Map(snapshot.events.map(e => [e.id, e]));
     const cutoff = cutoffForDays(opts.days);
     const collected: Array<{ event: EventNode; viaEdge: RelationEdge }> = [];
@@ -2153,16 +2153,16 @@ export class RelationService {
     }
   > {
     const snapshot = await this.store.loadAll();
-    // a、b 之间是否已有 evidence≥1 的 entity-entity part-of/contains 边（任一方向）：
-    // 严格等价段与宽召回段共用的 hierarchy 守门，只信任有证据的层级边。
-    const hasEvidencedHierarchy = (graph: RelationGraphSnapshot, aId: string, bId: string): boolean =>
-      graph.edges.some(
+    const hierarchyEdges = (graph: RelationGraphSnapshot, aId: string, bId: string) =>
+      graph.edges.filter(
         e =>
           e.kind === 'entity-entity' &&
           (e.relationType === 'part-of' || e.relationType === 'contains') &&
-          e.evidence.length >= 1 &&
           ((e.fromEntityId === aId && e.toEntityId === bId) || (e.fromEntityId === bId && e.toEntityId === aId)),
       );
+    // 严格等价段与宽召回段共用的 hierarchy 守门，只信任有证据的层级边（任一方向）。
+    const hasEvidencedHierarchy = (graph: RelationGraphSnapshot, aId: string, bId: string) =>
+      hierarchyEdges(graph, aId, bId).some(e => e.evidence.length >= 1);
     const aliasCandidates: AliasCandidate[] = [];
     let aliasEdgesCreated = 0;
     let eventEdgesNormalized = 0;
@@ -2173,6 +2173,7 @@ export class RelationService {
     /** consolidate 命中持久化 negativeCache 而省下的 LLM 调用次数。 */
     let llmRejectCacheHits = 0;
     const rejectAlias = async (
+      live: RelationGraphSnapshot,
       v: Awaited<ReturnType<typeof verifyAliasPair>>,
       pair: ReturnType<typeof rejectionEvidence>,
       decidedBy: MergeRejectRecord['decidedBy'],
@@ -2181,20 +2182,20 @@ export class RelationService {
       llmRejected++;
       if (v.hierarchy) {
         const { parentId, childId } = v.hierarchy;
-        const partOfOutcome = await this._ensureHierarchyEdge(
-          childId,
-          parentId,
-          `consolidate LLM 判定 hierarchy：${v.reason}`,
-        );
-        if (partOfOutcome === 'built') entityHierarchyEdgesCreated++;
-        const outcomeText =
-          partOfOutcome === 'built'
-            ? '（已新建 part-of 边）'
-            : partOfOutcome === 'exists'
-              ? '（part-of 边已存在）'
-              : '（端点已被合并，跳过落边）';
+        const exists = hierarchyEdges(live, childId, parentId).length > 0;
+        if (!exists) {
+          await this.insertEntityEdge({
+            fromEntityId: childId,
+            toEntityId: parentId,
+            relationType: 'part-of',
+            directed: true,
+            weight: 0.6,
+            description: `consolidate LLM 判定 hierarchy：${v.reason}`.slice(0, 80),
+          });
+          entityHierarchyEdgesCreated++;
+        }
         this.logger?.info(
-          `[user-relation] consolidate LLM 判定 hierarchy${label} ${childId} part-of ${parentId}: ${v.reason}${outcomeText}`,
+          `[user-relation] consolidate LLM 判定 hierarchy${label} ${childId} part-of ${parentId}: ${v.reason}${exists ? '（part-of 边已存在）' : '（已新建 part-of 边）'}`,
         );
       } else {
         this.logger?.info(`[user-relation] consolidate LLM 否决合并${label} ${pair.aId} ↔ ${pair.bId}: ${v.reason}`);
@@ -2310,7 +2311,7 @@ export class RelationService {
           }
           await this.withCurrentGraph(async live => {
             if (!aliasPair(live, a, b)?.every(e => entityNames(e).includes(norm))) return;
-            if (!v.isSame) return rejectAlias(v, pair, 'strict-equiv');
+            if (!v.isSame) return rejectAlias(live, v, pair, 'strict-equiv');
             llmVerified++;
             this.logger?.info(`[user-relation] consolidate LLM 同意合并 ${a.id} ↔ ${b.id}: ${v.reason}`);
             // 之前否决但本次同意 → 清掉缓存（节点已演化）
@@ -2421,7 +2422,7 @@ export class RelationService {
         };
       }
       const scoreOf = cacheById(id => this._computeSingleNodeScore(id, snapshot)?.compositeScore ?? 0);
-      const neighborsOf = cacheById(id => this._computeNeighborProfile(id, snapshot, undefined, snapshotNodes()));
+      const neighborsOf = cacheById(id => this._computeNeighborProfile(id, snapshot, snapshotNodes()));
 
       // 优先核验至少一端重要的候选，同分按 pairKey 字典序。
       candidates.sort((x, y) => {
@@ -2486,7 +2487,7 @@ export class RelationService {
           confirmed.push({ candidate: cand, cached: !!cached, reason: v.reason });
         } else {
           await this.withCurrentGraph(async live => {
-            if (stillCandidate(cand, live)) await rejectAlias(v, pair, 'wide-recall');
+            if (stillCandidate(cand, live)) await rejectAlias(live, v, pair, 'wide-recall');
           });
         }
       }
@@ -2941,8 +2942,8 @@ export class RelationService {
       const verdict = await verifyEventPair(llmModel, a, b, this.signal, {
         aEvidenceQuotes: evidenceQuotes(a),
         bEvidenceQuotes: evidenceQuotes(b),
-        aNeighbors: this._computeNeighborProfile(a.id, graph, undefined, nodes),
-        bNeighbors: this._computeNeighborProfile(b.id, graph, undefined, nodes),
+        aNeighbors: this._computeNeighborProfile(a.id, graph, nodes),
+        bNeighbors: this._computeNeighborProfile(b.id, graph, nodes),
         scores,
       });
       if (verdict.failed) {
@@ -3066,7 +3067,7 @@ export class RelationService {
             try {
               // 复用本函数顶部已加载的 snapshot，避免 scoreBetween 内部对每个 pair 重新
               // store.loadAll()——N=300 时这一步会从 ~10s 膨胀到 ~100s。
-              const sb = await this.scoreBetween(a.id, b.id, { maxDepth: 3, topPaths: 1, _snapshot: graph });
+              const sb = this.scoreBetween(a.id, b.id, { maxDepth: 3, topPaths: 1, graph });
               structuralScore = sb.score;
             } catch {
               // 结构分不可用时按零分参与召回。
@@ -3505,41 +3506,6 @@ export class RelationService {
     }
   }
 
-  /**
-   * hierarchy 判定落边的唯一入口。曾经的形态（查 pass 快照 + store 直写）出过双重事故：
-   * 旧快照查重看不见本 pass 刚建的边 → 同一对同 pass 重复铸边（实测同边 ×9）；
-   * 直写绕过 addEntityEntityEdge 门面 → 写入层实时查重完全失效。
-   * 现约束：一切以**库中实时状态**为准——先核两端节点仍存活（stale 工单里的已合并
-   * 节点不再落边），再实时查 part-of/contains 双向已存在，写入走门面复用其
-   * 实时查重 + 强化语义。
-   */
-  @graphWrite
-  private async _ensureHierarchyEdge(
-    childId: string,
-    parentId: string,
-    description: string,
-  ): Promise<'built' | 'exists' | 'skipped-dead'> {
-    const [child, parent] = await Promise.all([this.store.getEntity(childId), this.store.getEntity(parentId)]);
-    if (!child || !parent || this.cleared) return 'skipped-dead';
-    const snapshot = await this.store.loadAll();
-    const existing = snapshot.edges.some(
-      e =>
-        e.kind === 'entity-entity' &&
-        (e.relationType === 'part-of' || e.relationType === 'contains') &&
-        ((e.fromEntityId === childId && e.toEntityId === parentId) ||
-          (e.fromEntityId === parentId && e.toEntityId === childId)),
-    );
-    if (existing) return 'exists';
-    await this.addEntityEntityEdge({
-      fromEntityId: childId,
-      toEntityId: parentId,
-      relationType: 'part-of',
-      weight: 0.6,
-      description: description.slice(0, 80),
-    });
-    return 'built';
-  }
-
   private assertEdgeEvidence(edge: RelationEdge) {
     if (edge.evidence.length >= 5)
       throw new Error(`边 evidence ${edge.evidence.length} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
@@ -3724,11 +3690,11 @@ export class RelationService {
    *
    * 全图统计后按综合分排序一次，同类排名沿用该顺序。
    */
-  async computeNodeScore(
+  computeNodeScore(
     nodeId: string,
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot,
-  ): Promise<
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    snap: RelationGraphSnapshot,
+  ):
     | (NodeScore & {
         tier: 'core' | 'active' | 'normal' | 'edge';
         rankInKind: string;
@@ -3736,9 +3702,7 @@ export class RelationService {
         percentileInKind: number;
         percentileInGlobal: number;
       })
-    | null
-  > {
-    const snap = _snapshot ?? (await this.store.loadAll());
+    | null {
     const target = this._computeSingleNodeScore(nodeId, snap);
     if (!target) return null;
 
@@ -3864,7 +3828,7 @@ export class RelationService {
   }
 
   /**
-   * 计算节点的「邻居剖面」：返回每类邻居 (人/事件/实体) 的 **总数 + top-K {name, weight}**。
+   * 计算节点的「邻居剖面」：返回每类邻居 (人/事件/实体) 的 **总数 + 前 5 名 {name, weight}**。
    * 用于 consolidate verifyAliasPair / verifyEventPair 给 LLM 提供更丰富的邻居证据。
    *
    * - weight 取节点对之间所有边的 weight 之和（同一人可同时是事件的 initiator 和 reporter）
@@ -3872,7 +3836,7 @@ export class RelationService {
    * - 名字截断到 24 字以控制 prompt 体积
    * - 邻居列表中，人物缺少名字时显示编号，事件和实体缺少名字时跳过
    */
-  _computeNeighborProfile(nodeId: string, snap: RelationGraphSnapshot, topK = 5, nodes = indexNodes(snap)) {
+  _computeNeighborProfile(nodeId: string, snap: RelationGraphSnapshot, nodes: ReturnType<typeof indexNodes>) {
     const { person: personById, event: eventById, entity: entityById } = nodes;
 
     const peopleAgg = new Map<string, number>();
@@ -3901,7 +3865,7 @@ export class RelationService {
         arr.push({ name: trim(n), weight: Number(w.toFixed(2)) });
       }
       arr.sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.name.localeCompare(b.name)));
-      return arr.slice(0, topK);
+      return arr.slice(0, 5);
     };
 
     return {
@@ -3932,14 +3896,14 @@ export class RelationService {
    * `fanIdolHint` 专门拎出 admirer 关系：fansCount = 入度 admirer（多少人 admire 我），
    * idolsCount = 出度 admirer（我 admire 多少人）。verdict 给出粗判。
    */
-  async computeDirectionalDegree(
+  computeDirectionalDegree(
     nodeId: string,
     options: {
       topPerType?: number;
-      /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-      _snapshot?: RelationGraphSnapshot;
-    } = {},
-  ): Promise<{
+      /** 在这张图上算：全图，或这一轮取得到的那部分 */
+      graph: RelationGraphSnapshot;
+    },
+  ): {
     nodeId: string;
     kind: 'person' | 'event' | 'entity';
     name: string;
@@ -3949,9 +3913,9 @@ export class RelationService {
     inByType: DirectionStats;
     dominance: 'outgoing' | 'incoming' | 'balanced';
     fanIdolHint: { fansCount: number; idolsCount: number; verdict: 'idol-leaning' | 'fan-leaning' | 'mutual' | 'none' };
-  } | null> {
+  } | null {
     const topPerType = Math.max(1, Math.min(20, options.topPerType ?? 5));
-    const snap = options._snapshot ?? (await this.store.loadAll());
+    const snap = options.graph;
 
     let kind: 'person' | 'event' | 'entity' | null = null;
     let name = '';
@@ -4064,18 +4028,17 @@ export class RelationService {
    * - 自己不会出现在结果里；
    * - 如果 personId 没有 communityId（节点太新或从未跑过 evict）→ communitySize=0、peers=[]。
    */
-  async getCommunityPeers(
+  getCommunityPeers(
     personId: string,
+    /** 在这张图上找：全图，或这一轮取得到的那部分 */
+    snap: RelationGraphSnapshot,
     limit = 5,
-    /** 在这张图上找：调用方已加载的全图（省掉一次 `loadAll()`），或这一轮取得到的那部分图；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot,
-  ): Promise<{
+  ): {
     personId: string;
     communityId: string | null;
     communitySize: number;
     peers: Array<{ id: string; displayName: string; pagerank: number; communityId: string }>;
-  }> {
-    const snap = _snapshot ?? (await this.store.loadAll());
+  } {
     const me = snap.persons.find(p => p.id === personId);
     if (!me?.communityId) {
       return { personId, communityId: me?.communityId ?? null, communitySize: 0, peers: [] };
@@ -4098,17 +4061,16 @@ export class RelationService {
    *
    * 不算路径——find_path 已有同等能力，重复实现徒增维护。
    */
-  async getCommunityBridge(
+  getCommunityBridge(
     personAId: string,
     personBId: string,
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot,
-  ): Promise<{
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    snap: RelationGraphSnapshot,
+  ): {
     a: { id: string; displayName: string; communityId: string | null; communitySize: number };
     b: { id: string; displayName: string; communityId: string | null; communitySize: number };
     sameCommunity: boolean;
-  }> {
-    const snap = _snapshot ?? (await this.store.loadAll());
+  } {
     const pa = snap.persons.find(p => p.id === personAId);
     const pb = snap.persons.find(p => p.id === personBId);
     const sizeOf = (cid: string | null | undefined): number => {
@@ -4150,7 +4112,7 @@ export class RelationService {
    * Q（modularity）值粗判：Q > 0.3 = 圈子分明；0.1 ~ 0.3 = 一般；< 0.1 = 接近随机划分。
    * SLPA 下 Q 用"主社群"作为硬划分近似计算，仅作参考——重叠社区没有标准 modularity 定义。
    */
-  async getCommunityOverview(opts?: {
+  getCommunityOverview(opts: {
     sessionScope?: string;
     /** 0 = 不限 */
     topN?: number;
@@ -4167,9 +4129,9 @@ export class RelationService {
      * 详见 `computeAdaptiveResolution`。数值默认仍为 1.0，向后兼容。
      */
     resolution?: number | 'auto';
-    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
-    _snapshot?: RelationGraphSnapshot;
-  }): Promise<{
+    /** 在这张图上算：全图，或这一轮取得到的那部分 */
+    graph: RelationGraphSnapshot;
+  }): {
     algorithm: 'louvain' | 'leiden' | 'slpa';
     /**
      * 本次实际生效的 γ。SLPA 下为 `null`（不使用）。
@@ -4192,16 +4154,16 @@ export class RelationService {
       topEvents: Array<{ id: string; title: string; weight: number; sessionScope: string }>;
     }>;
     bridges: CommunityBridge[];
-  }> {
-    const snap = opts?._snapshot ?? (await this.store.loadAll());
-    const alg: 'louvain' | 'leiden' | 'slpa' = opts?.algorithm ?? 'louvain';
+  } {
+    const snap = opts.graph;
+    const alg: 'louvain' | 'leiden' | 'slpa' = opts.algorithm ?? 'louvain';
     const resolutionMode: 'auto' | 'explicit' | 'default' =
-      opts?.resolution === 'auto' ? 'auto' : opts?.resolution !== undefined ? 'explicit' : 'default';
-    const { memberships, primary, effectiveResolution } = discoverCommunities(snap, alg, opts?.resolution);
+      opts.resolution === 'auto' ? 'auto' : opts.resolution !== undefined ? 'explicit' : 'default';
+    const { memberships, primary, effectiveResolution } = discoverCommunities(snap, alg, opts.resolution);
     const modularity = computeModularity(snap, primary);
 
     // topN 解析（保持原逻辑）
-    const rawTopN = opts?.topN;
+    const rawTopN = opts.topN;
     const useAdaptive = rawTopN === undefined;
     const fixedCap =
       rawTopN === 0
@@ -4212,17 +4174,11 @@ export class RelationService {
     const adaptiveTopN = (size: number) => Math.max(3, Math.ceil(Math.log2(Math.max(size, 1) + 1)));
 
     // sessionScope 后过滤
-    const scope = opts?.sessionScope;
-    const inScopeEvent = (ev: (typeof snap.events)[number]): boolean => {
-      if (!scope) return true;
-      return ev.sessionScope === scope;
-    };
-    const inScopeEntity = (en: (typeof snap.entities)[number]): boolean => {
-      if (!scope) return true;
-      return en.evidence.some(e => e.sessionId === scope);
-    };
-    const eventsInScope = snap.events.filter(inScopeEvent);
-    const entitiesInScope = snap.entities.filter(inScopeEntity);
+    const scope = opts.sessionScope;
+    const eventsInScope = scope ? snap.events.filter(ev => ev.sessionScope === scope) : snap.events;
+    const entitiesInScope = scope
+      ? snap.entities.filter(en => en.evidence.some(e => e.sessionId === scope))
+      : snap.entities;
     let personsInScope: typeof snap.persons;
     if (!scope) {
       personsInScope = snap.persons;

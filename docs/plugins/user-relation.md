@@ -155,7 +155,7 @@ $$
 主要工作：
 1. **遗留边整理**（计入 `eventEdgesNormalized`，只计真有边被并掉的组）：同一人对同一事件、同一实体的角色边按建边规则折叠（见下）；同一 (event, entity) 只保留强度最高的关系（part-of > related > about），其余边的 evidence 并入保留边后删除
 2. **实体层级推断**（`entityHierarchyCandidates` / `entityHierarchyEdgesCreated`）：实体 A 的规范名是 B 的真子串（A 至少 3 个字符，且两者之间尚无 entity-entity 边）时，A 记为 B 的父实体候选。配置了 `consolidationModel` 时经 `inferEntityHierarchy` 核验后建 `part-of` 边（不受 `autoLink` 限制）；未配置时只统计候选
-3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败、输出被截断、缺少判定或判定不合法时，插件跳过这一对，不记否决，下次整理再判。事件核验也遵循这条规则；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；模型调用中止、失败或回空时，下次整理补写。模型等候期间摘要有更新时，插件保留现有摘要和待重写标记
+3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败、输出被截断、缺少判定或判定不合法时，插件跳过这一对，不记否决，下次整理再判。事件核验也遵循这条规则；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；模型调用中止、失败或回空时，下次整理补写。模型等候期间摘要或别名有变化时，插件丢弃这次写出的摘要，保留现有摘要和待重写标记
 
 角色边的建边规则（建边、整理与合并共用这一条）：同一人对同一事件、同一实体，同一角色只留一条。人与事件里 participant 与 initiator 并存时并入 initiator；witness 只在没有别的角色时保留，否则并入最强的那个（initiator > participant > target > reporter > witness）；initiator、target、reporter 各自保留，可以并存。人与实体只留最强的角色（enthusiast > creator > owner > critic > participant > visitor > mentioned）。被并掉的边的证据转到并入它的那条上，权重按强化累加，不同角色折叠时，保留的角色缺少态度（`sentiment`）才沿用被并角色的态度。同一角色有新的态度时，插件更新态度。建边时连同要写入的角色一起判，写入并到的那条；升到更强的角色时原来那条改成新角色，id 不变。
 
@@ -193,9 +193,9 @@ $$
 
 业务层风险（**与引用完整性无关**）：
 
-1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`）。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
+1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），比已同步的那条消息更早的不认。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
 2. `Event/Entity` 改名通过 `service.renameNode` / 工具 `user_relation_rename_node`：
-   - 原 `title` / `name` **自动**进 `aliases`（去重），旧名仍可被搜索命中；
+   - 原 `title` / `name` **自动**进 `aliases`（去重），旧名仍可被搜索命中：实体按名字检索时，只差空格、大小写与标点的写法当同一个；
    - 写入 `nameHistory: NodeNameAudit[]`（`{from, to, at, by, reason}`），无静默改名；
    - `key`/`id` 不变，引用边不受影响。
 3. 工具描述里强制要求 `reason`（≤80 字），LLM 必须给出改名理由 → 防止"风格化"反复改。
@@ -276,7 +276,7 @@ $$
 | `pagerankEpsilon` | number | `0.0001` | PageRank 收敛阈值：L1 误差小于该值即提前停止迭代。 |
 | `communityAlgorithm` | select | `'louvain'` | 社群发现默认算法：按配额清理关系图之后用来划分社群的算法，也是查看社群概况时的默认算法。louvain 最快；leiden 保证社群内部连通；slpa 允许一个人属于多个社群。 |
 | `evictHysteresisPct` | number | `0.2` | 淘汰滞回 (0~1)：数量达到上限的 (1+该值) 倍才开始淘汰，如上限 500、该值 0.2 时到 600 才淘汰，避免每写一条就删一条。 |
-| `evictTargetPct` | number | `0.8` | 淘汰回落目标 (0~1)：开始淘汰后删到上限的这个比例为止。如上限 500、滞回 0.2、该值 0.8 时，到 600 开始淘汰，一次删到 400。 |
+| `evictTargetPct` | number | `0.8` | 淘汰回落目标 (0.1~1)：开始淘汰后删到上限的这个比例为止。如上限 500、滞回 0.2、该值 0.8 时，到 600 开始淘汰，一次删到 400。 |
 | `weightDecayHalfLifeDays` | number | `180` | 权重时间衰减半衰期（天）：淘汰与排序时，权重随多久没被强化而衰减，每过这么多天减半。0 = 不衰减。 |
 | `weightDecayFloor` | number | `0.3` | 权重衰减下限因子 (0~1)：衰减后的权重不低于原权重的这个比例。默认 0.3。 |
 | `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 `/relation` 指令不归它管。按会话设（见上）。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」 |
@@ -312,10 +312,11 @@ $$
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。
 - `communityAlgorithm`：算出的社群写进节点的社群缓存，`user_relation_community_peers` 与 `user_relation_community_bridge` 读它。`user_relation_community_peers` 统计可见的全部同社群成员（不含本人）后再分页，每页最多 20 人。`user_relation_community_overview` 不传 `algorithm` 时用这里的算法，模型调用时可以临时传 `algorithm` 换一个。louvain 是经典的硬划分；leiden 是 Louvain 加上内部连通性修正（refinement）；slpa 即 Speaker-Listener Label Propagation，原生重叠社区，跨群人物能有多个社群隶属度。
-- `evictTargetPct`：触发后裁到 `floor(上限 × 该值)`，取值限在 0.1 到 1。
+- `evictTargetPct`：触发后裁到 `floor(上限 × 该值)`，取值在 0.1 到 1 之间，超出时拒绝保存。
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor` 控制半衰期和下限。插件取 `decayBase`，缺省时取 `weight` 作为基准，按 `基准权重 × max(0.5^(距 lastReinforcedAt 的天数 / 半衰期), 下限因子)` 计算。首次回写保留衰减前的权重，重复回写不改变同一时刻的结果。强化或调整重新计时，以当时的权重为基准。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
+- `/relation forget-me`、`/relation compress` 与 `/relation maintain` 从头到尾用开头选中的记忆服务，中途换了记忆服务也不会改到另一份图。
 - `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。
 - 无论是否开启 `strictSelfAssertion`，插件都先核对双方身份，在写入关系前补齐人物节点。
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { edgeEndpoints } from '../../packages/plugin-user-relation/src/utils.js';
 import { makeService } from '../fixtures/user-relation.js';
 
 async function setup() {
@@ -16,7 +17,12 @@ describe('plugin-user-relation: 多层遍历', () => {
         toPersonId: 'onebot:b',
         relationType: 'friend',
       });
-      const sub = await svc.traverseSubgraph({ startNodeIds: ['onebot:a'], maxDepth: 0, maxBreadth: 10 });
+      const sub = svc.traverseSubgraph({
+        startNodeIds: ['onebot:a'],
+        maxDepth: 0,
+        maxBreadth: 10,
+        graph: await svc.loadAll(),
+      });
       const ids = new Set(sub.persons.map(p => p.id));
       expect(ids.has('onebot:a')).toBe(true);
       expect(ids.has('onebot:b')).toBe(false);
@@ -34,7 +40,12 @@ describe('plugin-user-relation: 多层遍历', () => {
         relationType: 'friend',
       });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
-      const sub = await svc.traverseSubgraph({ startNodeIds: ['onebot:a'], maxDepth: 1, maxBreadth: 10 });
+      const sub = svc.traverseSubgraph({
+        startNodeIds: ['onebot:a'],
+        maxDepth: 1,
+        maxBreadth: 10,
+        graph: await svc.loadAll(),
+      });
       const ids = new Set(sub.persons.map(p => p.id));
       expect(ids.has('onebot:a')).toBe(true);
       expect(ids.has('onebot:b')).toBe(true);
@@ -50,7 +61,12 @@ describe('plugin-user-relation: 多层遍历', () => {
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:c', toEventId: ev.id, role: 'participant' });
-      const sub = await svc.traverseSubgraph({ startNodeIds: ['onebot:a'], maxDepth: 2, maxBreadth: 10 });
+      const sub = svc.traverseSubgraph({
+        startNodeIds: ['onebot:a'],
+        maxDepth: 2,
+        maxBreadth: 10,
+        graph: await svc.loadAll(),
+      });
       const ids = new Set(sub.persons.map(p => p.id));
       expect(ids.has('onebot:b')).toBe(true);
       expect(ids.has('onebot:c')).toBe(true);
@@ -81,7 +97,12 @@ describe('plugin-user-relation: 多层遍历', () => {
         relationType: 'friend',
         weight: 0.8,
       });
-      const sub = await svc.traverseSubgraph({ startNodeIds: ['onebot:a'], maxDepth: 1, maxBreadth: 2 });
+      const sub = svc.traverseSubgraph({
+        startNodeIds: ['onebot:a'],
+        maxDepth: 1,
+        maxBreadth: 2,
+        graph: await svc.loadAll(),
+      });
       const ids = new Set(sub.persons.map(p => p.id));
       // 最高 weight 的 b、d 应入选，c 不应
       expect(ids.has('onebot:b')).toBe(true);
@@ -98,7 +119,12 @@ describe('plugin-user-relation: 多层遍历', () => {
         toPersonId: 'onebot:b',
         relationType: 'friend',
       });
-      const sub = await svc.traverseSubgraph({ startNodeIds: ['onebot:a'], maxDepth: 10, maxBreadth: 10 });
+      const sub = svc.traverseSubgraph({
+        startNodeIds: ['onebot:a'],
+        maxDepth: 10,
+        maxBreadth: 10,
+        graph: await svc.loadAll(),
+      });
       expect(sub.persons.length).toBe(2);
     });
   });
@@ -107,7 +133,7 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('起点=终点 → 单节点路径', async () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a');
-      const r = await svc.findPath('onebot:a', 'onebot:a', 3);
+      const r = svc.findPath('onebot:a', 'onebot:a', 3, await svc.loadAll());
       expect(r).not.toBeNull();
       expect(r?.edges).toEqual([]);
       expect(r?.nodes.length).toBe(1);
@@ -122,7 +148,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         toPersonId: 'onebot:b',
         relationType: 'friend',
       });
-      const r = await svc.findPath('onebot:a', 'onebot:b', 3);
+      const r = svc.findPath('onebot:a', 'onebot:b', 3, await svc.loadAll());
       expect(r?.edges.length).toBe(1);
     });
 
@@ -133,7 +159,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         const p = await svc.observePerson('onebot', userId);
         await svc.addPersonEventEdge({ fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
       }
-      return svc.findPath('onebot:a', 'onebot:b', depth);
+      return svc.findPath('onebot:a', 'onebot:b', depth, await svc.loadAll());
     }
 
     it('通过事件桥连接 → 2 边路径', async () => {
@@ -151,7 +177,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
-      const r = await svc.findPath('onebot:a', 'onebot:b', 5);
+      const r = svc.findPath('onebot:a', 'onebot:b', 5, await svc.loadAll());
       expect(r).toBeNull();
     });
   });
@@ -160,7 +186,7 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('同节点 → score=1', async () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a');
-      const r = await svc.scoreBetween('onebot:a', 'onebot:a');
+      const r = svc.scoreBetween('onebot:a', 'onebot:a', { graph: await svc.loadAll() });
       expect(r.score).toBe(1);
       expect(r.shortestLength).toBe(0);
     });
@@ -175,11 +201,11 @@ describe('plugin-user-relation: 多层遍历', () => {
         [a.id, b.id],
         [b.id, a.id],
       ]) {
-        expect((await svc.findPath(from, to, 1))?.nodes.map(n => n.id)).toEqual([from, to]);
-        const score = await svc.scoreBetween(from, to, { mode: 'directed' });
+        expect(svc.findPath(from, to, 1, await svc.loadAll())?.nodes.map(n => n.id)).toEqual([from, to]);
+        const score = svc.scoreBetween(from, to, { mode: 'directed', graph: await svc.loadAll() });
         expect(score.directlyConnected).toBe(true);
         expect(score.topPaths[0].nodes.map(n => n.id)).toEqual([from, to]);
-        expect(await svc.scoreBetween(from, to, { _snapshot: { ...snapshot, entities: [] } })).toMatchObject({
+        expect(svc.scoreBetween(from, to, { graph: { ...snapshot, entities: [] } })).toMatchObject({
           score: 0,
           pathsConsidered: 0,
         });
@@ -203,7 +229,7 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it.each(['onebot:x', 'onebot:y'])('起点不存在时，与 %s 的联系得分为零', async to => {
       const svc = await setup();
-      const r = await svc.scoreBetween('onebot:x', to);
+      const r = svc.scoreBetween('onebot:x', to, { graph: await svc.loadAll() });
       expect(r.score).toBe(0);
       expect(r.shortestLength).toBeNull();
       expect(r.topPaths).toEqual([]);
@@ -218,7 +244,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         toPersonId: 'onebot:b',
         relationType: 'friend',
       });
-      const r = await svc.scoreBetween('onebot:a', 'onebot:b');
+      const r = svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       expect(r.directlyConnected).toBe(true);
       expect(r.shortestLength).toBe(1);
       expect(r.score).toBeGreaterThan(0);
@@ -238,7 +264,7 @@ describe('plugin-user-relation: 多层遍历', () => {
           await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev2.id, role: 'participant' });
           await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
         }
-        return svc.scoreBetween('onebot:a', 'onebot:b');
+        return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
       const r1 = await buildPair(false);
       const r2 = await buildPair(true);
@@ -246,11 +272,42 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(r2.rawScore).toBeGreaterThan(r1.rawScore);
     });
 
+    it('解释路径只给贡献最高的几条，从高到低，同分的先找到在前；条数照全部路径计', async () => {
+      const svc = await setup();
+      for (const id of ['a', 'b', '1', '2', '3', '4']) await svc.observePerson('onebot', id);
+      for (const [via, weight] of [
+        ['1', 0.4],
+        ['2', 0.9],
+        ['3', 0.6],
+        ['4', 0.6],
+      ] as const)
+        for (const end of ['a', 'b'])
+          await svc.addPersonPersonEdge({
+            fromPersonId: `onebot:${end}`,
+            toPersonId: `onebot:${via}`,
+            relationType: 'friend',
+            directed: false,
+            weight,
+          });
+      const graph = await svc.loadAll();
+      const top = (topPaths: number) => {
+        const r = svc.scoreBetween('onebot:a', 'onebot:b', { maxDepth: 2, topPaths, mode: 'directed', graph });
+        expect(r.pathsConsidered).toBe(4);
+        return r.topPaths.map(p => p.nodes[1].id);
+      };
+      const order = graph.edges
+        .map(e => edgeEndpoints(e))
+        .filter(([from, to]) => from === 'onebot:a' && /[34]$/.test(to));
+      const [first, second] = order.map(([, to]) => to);
+      expect(top(2)).toEqual(['onebot:2', first]);
+      expect(top(10)).toEqual(['onebot:2', first, second, 'onebot:1']);
+    });
+
     it('无连通 → score=0', async () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
-      const r = await svc.scoreBetween('onebot:a', 'onebot:b');
+      const r = svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       expect(r.score).toBe(0);
       expect(r.pathsConsidered).toBe(0);
     });
@@ -265,7 +322,7 @@ describe('plugin-user-relation: 多层遍历', () => {
           toPersonId: 'onebot:b',
           relationType: 'friend',
         });
-        return svc.scoreBetween('onebot:a', 'onebot:b');
+        return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
       const buildIndirect = async () => {
         const svc = await setup();
@@ -282,7 +339,7 @@ describe('plugin-user-relation: 多层遍历', () => {
           toPersonId: 'onebot:b',
           relationType: 'friend',
         });
-        return svc.scoreBetween('onebot:a', 'onebot:b');
+        return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
       const direct = await buildDirect();
       const indirect = await buildIndirect();
@@ -300,7 +357,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         await svc.observePerson('onebot', 'c');
         await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:c', relationType: 'friend' });
         await svc.addPersonPersonEdge({ fromPersonId: 'onebot:c', toPersonId: 'onebot:b', relationType: 'friend' });
-        return svc.scoreBetween('onebot:a', 'onebot:b');
+        return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
       // 场景2：a/b 通过 1 个共同事件 E 连接，E 还牵涉 5 个其它人 → E 度 = 7
       const bigDeg = async () => {
@@ -314,7 +371,7 @@ describe('plugin-user-relation: 多层遍历', () => {
           await svc.observePerson('onebot', `p${i}`);
           await svc.addPersonEventEdge({ fromPersonId: `onebot:p${i}`, toEventId: ev.id, role: 'participant' });
         }
-        return svc.scoreBetween('onebot:a', 'onebot:b');
+        return svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       };
       const r1 = await smallDeg();
       const r2 = await bigDeg();
@@ -329,7 +386,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
       await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
-      const r = await svc.scoreBetween('onebot:a', 'onebot:b');
+      const r = svc.scoreBetween('onebot:a', 'onebot:b', { graph: await svc.loadAll() });
       expect(r.mode).toBe('symmetric');
       expect(r.forwardKatzScore).toBeGreaterThan(0);
     });
@@ -344,8 +401,8 @@ describe('plugin-user-relation: 多层遍历', () => {
         toPersonId: 'onebot:idol',
         relationType: 'admirer',
       });
-      const ab = await svc.scoreBetween('onebot:fan', 'onebot:idol', { mode: 'directed' });
-      const ba = await svc.scoreBetween('onebot:idol', 'onebot:fan', { mode: 'directed' });
+      const ab = svc.scoreBetween('onebot:fan', 'onebot:idol', { mode: 'directed', graph: await svc.loadAll() });
+      const ba = svc.scoreBetween('onebot:idol', 'onebot:fan', { mode: 'directed', graph: await svc.loadAll() });
       expect(ab.katzScore).toBeGreaterThan(0);
       expect(ab.directlyConnected).toBe(true);
       expect(ba.katzScore).toBe(0);
@@ -363,8 +420,8 @@ describe('plugin-user-relation: 多层遍历', () => {
         toPersonId: 'onebot:idol',
         relationType: 'admirer',
       });
-      const ab = await svc.scoreBetween('onebot:fan', 'onebot:idol', { mode: 'symmetric' });
-      const ba = await svc.scoreBetween('onebot:idol', 'onebot:fan', { mode: 'symmetric' });
+      const ab = svc.scoreBetween('onebot:fan', 'onebot:idol', { mode: 'symmetric', graph: await svc.loadAll() });
+      const ba = svc.scoreBetween('onebot:idol', 'onebot:fan', { mode: 'symmetric', graph: await svc.loadAll() });
       expect(ab.score).toBeGreaterThan(0);
       // symmetric 取 max(forward,backward)；fan→idol 那条弧两端互换后角色互换
       expect(ba.score).toBeCloseTo(ab.score, 6);
@@ -379,7 +436,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
       await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
-      const ba = await svc.scoreBetween('onebot:b', 'onebot:a', { mode: 'directed' });
+      const ba = svc.scoreBetween('onebot:b', 'onebot:a', { mode: 'directed', graph: await svc.loadAll() });
       expect(ba.katzScore).toBe(0);
       expect(ba.shortestLength).toBeNull();
     });
@@ -391,8 +448,8 @@ describe('plugin-user-relation: 多层遍历', () => {
       const ev = await svc.createEvent({ title: 'meet', evidence: [] });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
-      const ab = await svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'directed' });
-      const ba = await svc.scoreBetween('onebot:b', 'onebot:a', { mode: 'directed' });
+      const ab = svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'directed', graph: await svc.loadAll() });
+      const ba = svc.scoreBetween('onebot:b', 'onebot:a', { mode: 'directed', graph: await svc.loadAll() });
       expect(ab.katzScore).toBeGreaterThan(0);
       expect(ba.katzScore).toBeGreaterThan(0);
       // 桥型对称：两方向 katz 相等
@@ -404,7 +461,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
       await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
-      const r = await svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'symmetric' });
+      const r = svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'symmetric', graph: await svc.loadAll() });
       expect(r.topPaths.length).toBeGreaterThan(0);
       for (const p of r.topPaths) {
         expect(['forward', 'backward']).toContain(p.direction);
@@ -417,7 +474,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       const svc = await setup();
       await svc.createEvent({ title: '直播讨论', evidence: [] });
       await svc.createEvent({ title: '其他事件', evidence: [] });
-      const r = await svc.searchEvents({ keyword: '直播' });
+      const r = svc.searchEvents({ keyword: '直播', graph: await svc.loadAll() });
       expect(r.length).toBe(1);
       expect(r[0]?.title).toBe('直播讨论');
     });
@@ -425,7 +482,7 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('匹配 summary', async () => {
       const svc = await setup();
       await svc.createEvent({ title: 'X', summary: '包含 keyword 的描述', evidence: [] });
-      const r = await svc.searchEvents({ keyword: 'KEYWORD' });
+      const r = svc.searchEvents({ keyword: 'KEYWORD', graph: await svc.loadAll() });
       expect(r.length).toBe(1);
     });
 
@@ -434,7 +491,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       const e1 = await svc.createEvent({ title: '老', evidence: [] });
       await new Promise(r => setTimeout(r, 2));
       const e2 = await svc.createEvent({ title: '新', evidence: [] });
-      const r = await svc.searchEvents({ keyword: '' });
+      const r = svc.searchEvents({ keyword: '', graph: await svc.loadAll() });
       expect(r[0]?.id).toBe(e2.id);
       expect(r[1]?.id).toBe(e1.id);
     });
@@ -444,8 +501,8 @@ describe('plugin-user-relation: 多层遍历', () => {
       for (let i = 0; i < 5; i++) {
         await svc.createEvent({ title: `E${i}`, evidence: [] });
       }
-      expect(await svc.searchEvents({ limit: 2 })).toHaveLength(2);
-      for (const limit of [0, -1]) expect(await svc.searchEvents({ limit })).toHaveLength(5);
+      expect(svc.searchEvents({ limit: 2, graph: await svc.loadAll() })).toHaveLength(2);
+      for (const limit of [0, -1]) expect(svc.searchEvents({ limit, graph: await svc.loadAll() })).toHaveLength(5);
     });
 
     it('sessionScope 在截断之前过滤：更新的别处事件再多也不挤掉本会话的', async () => {
@@ -453,13 +510,13 @@ describe('plugin-user-relation: 多层遍历', () => {
       const mine = await svc.createEvent({ title: '本群', sessionScope: 'S', evidence: [] });
       await new Promise(r => setTimeout(r, 2));
       for (let i = 0; i < 3; i++) await svc.createEvent({ title: `别处${i}`, sessionScope: 'T', evidence: [] });
-      const r = await svc.searchEvents({ sessionScope: 'S', limit: 1 });
+      const r = svc.searchEvents({ sessionScope: 'S', limit: 1, graph: await svc.loadAll() });
       expect(r.map(e => e.id)).toEqual([mine.id]);
     });
 
     it('空关键词 + 无事件 → []', async () => {
       const svc = await setup();
-      const r = await svc.searchEvents({});
+      const r = svc.searchEvents({ graph: await svc.loadAll() });
       expect(r).toEqual([]);
     });
   });
@@ -475,8 +532,12 @@ describe('plugin-user-relation: 多层遍历', () => {
         relationType: 'follows',
         directed: true,
       });
-      expect(await svc.getTimeline({ nodeId: first.id })).toEqual([{ event: next, viaEdge: edge }]);
-      expect(await svc.getTimeline({ nodeId: next.id })).toEqual([{ event: first, viaEdge: edge }]);
+      expect(svc.getTimeline({ nodeId: first.id, graph: await svc.loadAll() })).toEqual([
+        { event: next, viaEdge: edge },
+      ]);
+      expect(svc.getTimeline({ nodeId: next.id, graph: await svc.loadAll() })).toEqual([
+        { event: first, viaEdge: edge },
+      ]);
     });
 
     it('sessionScope 在截断之前过滤：更新的别处事件再多也不挤掉本会话的', async () => {
@@ -489,7 +550,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         const ev = await svc.createEvent({ title: `别处${i}`, sessionScope: 'T', evidence: [] });
         await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       }
-      const r = await svc.getTimeline({ nodeId: 'onebot:a', sessionScope: 'S', limit: 1 });
+      const r = svc.getTimeline({ nodeId: 'onebot:a', sessionScope: 'S', limit: 1, graph: await svc.loadAll() });
       expect(r.map(it => it.event.id)).toEqual([mine.id]);
     });
 
@@ -498,8 +559,8 @@ describe('plugin-user-relation: 多层遍历', () => {
       const mine = await svc.createEvent({ title: '本群', sessionScope: 'S', evidence: [] });
       const elsewhere = await svc.createEvent({ title: '别处', sessionScope: 'T', evidence: [] });
       await svc.addEventEventEdge({ fromEventId: elsewhere.id, toEventId: mine.id, relationType: 'related' });
-      expect(await svc.getTimeline({ nodeId: elsewhere.id, sessionScope: 'S' })).toEqual([]);
-      const all = await svc.getTimeline({ nodeId: elsewhere.id });
+      expect(svc.getTimeline({ nodeId: elsewhere.id, sessionScope: 'S', graph: await svc.loadAll() })).toEqual([]);
+      const all = svc.getTimeline({ nodeId: elsewhere.id, graph: await svc.loadAll() });
       expect(all.map(it => it.event.id)).toEqual([mine.id]);
     });
   });

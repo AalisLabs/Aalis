@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
-import type { EntityNode, EvidenceRef, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
+import type { EntityNode, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { ref } from '../fixtures/service-ref.js';
-import { makeStore } from '../fixtures/user-relation.js';
+import { ev, makeStore } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -19,8 +19,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 两条不变量（由本文件定格）：
 //   1. 「删了就是删了」：派生回写走 writeBack*IfLive 写口，落笔前核库中实况；
 //      且以**活文档**为基底套补丁，不用旧拷贝压掉并发更新。
-//   2. 「铸边走门面、以实况为准」：_ensureHierarchyEdge 不接受快照参数，
-//      端点死则跳过，写入经 addEntityEntityEdge 复用实时查重。
+//   2. 「铸边以实况为准」：判成层级后在写入队列里重读图，端点没了就不落边，
+//      两端之间任一方向已有层级边时不另建。
 // ════════════════════════════════════════════════════════════
 
 async function makeService(logger?: Logger) {
@@ -36,14 +36,6 @@ function expectLiveRelations(after: RelationGraphSnapshot) {
     expect(alive.has(e.toEntityId)).toBe(true);
   }
 }
-
-const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
-  sessionId: 'sess1',
-  messageIds: ['m1'],
-  quote: 'hello',
-  extractedAt: Date.now(),
-  ...overrides,
-});
 
 /** 整理的模型替身：别名核验一律判同一，严格等价段才会真合并 */
 const AGREEING_LLM = {
@@ -64,11 +56,6 @@ const AGREEING_LLM = {
 type ServicePrivates = {
   writeBackEntityIfLive(node: EntityNode, patch: Partial<EntityNode>): Promise<boolean>;
   writeBackEventIfLive(node: { id: string }, patch: Record<string, unknown>): Promise<boolean>;
-  _ensureHierarchyEdge(
-    childId: string,
-    parentId: string,
-    description: string,
-  ): Promise<'built' | 'exists' | 'skipped-dead'>;
 };
 
 describe('user-relation consolidate 落笔核实况（僵尸复活回归）', () => {
@@ -119,38 +106,7 @@ describe('user-relation consolidate 落笔核实况（僵尸复活回归）', ()
   });
 });
 
-describe('user-relation _ensureHierarchyEdge（重复铸边回归）', () => {
-  it('同一对重复判定只落一条 part-of 边（事故形态为同 pass 同边 ×9）', async () => {
-    const { store, service } = await makeService();
-    const c = await service.createEntity({ name: '猪猪表情包', entityKind: 'thing', evidence: [ev()] });
-    const p = await service.createEntity({ name: '表情包', entityKind: 'thing', evidence: [ev()] });
-    const priv = service as unknown as ServicePrivates;
-
-    expect(await priv._ensureHierarchyEdge(c.id, p.id, 'LLM 判定')).toBe('built');
-    expect(await priv._ensureHierarchyEdge(c.id, p.id, 'LLM 判定')).toBe('exists');
-    expect(await priv._ensureHierarchyEdge(c.id, p.id, '另一措辞的判定')).toBe('exists');
-
-    const snap = await store.loadAll();
-    const partOf = snap.edges.filter(
-      e =>
-        e.kind === 'entity-entity' && e.relationType === 'part-of' && e.fromEntityId === c.id && e.toEntityId === p.id,
-    );
-    expect(partOf).toHaveLength(1);
-  });
-
-  it('端点已被真合并删除 → skipped-dead，不落边（stale 工单不再产边）', async () => {
-    const { store, service } = await makeService();
-    const c = await service.createEntity({ name: '好女孩表情包', entityKind: 'thing', evidence: [ev()] });
-    const p = await service.createEntity({ name: '表情包', entityKind: 'thing', evidence: [ev()] });
-    const x = await service.createEntity({ name: '吸收者', entityKind: 'thing', evidence: [ev()] });
-    await service.mergeAlias({ aliasId: c.id, canonicalId: x.id, kind: 'entity' });
-
-    const priv = service as unknown as ServicePrivates;
-    expect(await priv._ensureHierarchyEdge(c.id, p.id, 'LLM 判定')).toBe('skipped-dead');
-    const snap = await store.loadAll();
-    expect(snap.edges.some(e => e.kind === 'entity-entity' && e.relationType === 'part-of')).toBe(false);
-  });
-
+describe('整理判成层级与遗留数据整理（重复铸边回归）', () => {
   it('(3c) 遗留数据整理在真合并后按实况运行：不删活边、不把死端点写回', async () => {
     const { store, service } = await makeService();
     // 存量形态：两个同名实体（绕过 createEntity 的建时合并，直写 store 模拟历史遗留数据）
@@ -220,21 +176,37 @@ describe('user-relation _ensureHierarchyEdge（重复铸边回归）', () => {
     expect(ee[0].kind === 'event-entity' && ee[0].relationType).toBe('part-of');
   });
 
-  it('已有 contains 反向边视为已存在层级，不再叠 part-of', async () => {
-    const { store, service } = await makeService();
-    const c = await service.createEntity({ name: '子实体', entityKind: 'thing', evidence: [ev()] });
-    const p = await service.createEntity({ name: '父实体', entityKind: 'thing', evidence: [ev()] });
-    await service.addEntityEntityEdge({
-      fromEntityId: p.id,
-      toEntityId: c.id,
-      relationType: 'contains',
-      evidence: [ev()],
+  it.each([
+    ['已有没带证据的 part-of 边', ['part-of']],
+    ['已有没带证据的反向 contains 边', ['contains']],
+    ['核验期间删掉了一端', []],
+  ])('%s：模型判成层级时不另建边', async (state, expected) => {
+    const { service } = await makeService();
+    const c = await service.createEntity({ name: '猪猪表情包', entityKind: 'thing', evidence: [ev()] });
+    const p = await service.createEntity({ name: '表情包', entityKind: 'thing', evidence: [ev()] });
+    const [relationType] = expected;
+    if (relationType) {
+      const [from, to] = relationType === 'part-of' ? [c, p] : [p, c];
+      await service.addEntityEntityEdge({ fromEntityId: from.id, toEntityId: to.id, relationType });
+    }
+    const chat = async () => {
+      if (state === '核验期间删掉了一端') await service.deleteEntity(c.id);
+      return { content: '{"verdict": "hierarchy", "parent": "A", "reason": "子部分"}' };
+    };
+    const r = await service.consolidate({
+      autoLink: true,
+      skipLowScorePairs: false,
+      llm: {
+        models: ref([
+          { instance: { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel, contextId: 'stub' },
+        ]),
+        modelRef: {},
+      },
     });
-
-    const priv = service as unknown as ServicePrivates;
-    expect(await priv._ensureHierarchyEdge(c.id, p.id, 'LLM 判定')).toBe('exists');
-    const snap = await store.loadAll();
-    expect(snap.edges.filter(e => e.kind === 'entity-entity').map(e => e.relationType)).toEqual(['contains']);
+    expect(r.aliasCandidates).toHaveLength(1);
+    expect(r.entityHierarchyEdgesCreated).toBe(0);
+    const { edges } = await service.loadAll();
+    expect(edges.map(e => e.kind === 'entity-entity' && e.relationType)).toEqual(expected);
   });
 });
 

@@ -188,6 +188,8 @@ const configSchema = defineConfig({
     label: t('targetLabel'),
     description: t('targetDescription'),
     default: EXTRACTOR_CONFIG_DEFAULTS.evictTargetPct,
+    min: 0.1,
+    max: 1,
   },
   weightDecayHalfLifeDays: {
     type: 'number',

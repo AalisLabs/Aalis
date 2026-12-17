@@ -954,9 +954,10 @@ function registerUserProfile({
     const byId = new Map(existing.map(f => [f.id, f]));
     const deletedIds = update.length ? new Set(snapshot.filter(f => !byId.has(f.id)).map(f => f.id)) : undefined;
 
-    // 1. remove
+    // 1. remove。同一条又删又改时按改算，编号、分类与时效都留着。
     let changed = false;
-    for (const { id } of remove) if (byId.delete(id)) changed = true;
+    const updated = new Set(update.map(u => u.id));
+    for (const { id } of remove) if (!updated.has(id) && byId.delete(id)) changed = true;
 
     // 2. update。编号不存在的按新增处理，等已知编号都更新后一起查重。
     const unknown: ExtractAddItem[] = [];

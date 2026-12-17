@@ -584,6 +584,27 @@ it('权重已到下限时不推进强化时间或计作衰减写入', async () =
   expect(await store.getEvent(event.id)).toEqual(event);
   await app.stop();
 });
+it('重写摘要期间拆掉别名：照旧别名写的摘要不写回，标记留给下次整理', async () => {
+  const { app, service, store } = await setup();
+  const { id } = await service.createEntity({
+    name: '社区书屋',
+    aliases: ['市图书馆'],
+    entityKind: 'place',
+    evidence: [],
+  });
+  await store.upsertEntity({ ...(await store.getEntity(id))!, summaryStale: true });
+  await service.consolidate(
+    consolidationOptions(async () => {
+      await service.splitAlias({ entityId: id, aliasName: '市图书馆', reason: '另一处场所' });
+      return { content: '社区书屋又称市图书馆。' };
+    }),
+  );
+  const after = await store.getEntity(id);
+  await app.stop();
+  expect(after).toMatchObject({ aliases: [], summaryStale: true });
+  expect(after?.summary).toBeUndefined();
+});
+
 it('没有可用模型时整理边不扫描待重写摘要', async () => {
   const { app, service, store } = await setup();
   await service.createEntity({ name: '地点', entityKind: 'place', evidence: [] });
@@ -640,7 +661,8 @@ it('实体已有二十个别名时，改名后一次普通强化仍应搜到旧�
     });
     await service.renameNode({ kind: 'entity', id: node.id, newName: '新名', reason: '改名' });
     expect((await store.getEntity(node.id))?.aliases).toHaveLength(20);
-    const search = async () => (await service.searchEntities({ keyword: '旧名' })).map(e => e.name);
+    const search = async () =>
+      service.searchEntities({ keyword: '旧名', graph: await service.loadAll() }).map(e => e.name);
     expect(await search()).toEqual(['新名']);
     await service.reinforceEntity(node.id, { name: '新名', evidence: evidence(1) });
     expect(await search()).toEqual(['新名']);
@@ -684,7 +706,7 @@ it('事件改名后仍能用原标题检索', async () => {
   const { app, service } = await setup();
   const e = await service.createEvent({ title: '原标题', evidence: evidence(1) });
   await service.renameNode({ kind: 'event', id: e.id, newName: '新标题' });
-  const hits = await service.searchEvents({ keyword: '原标题' });
+  const hits = service.searchEvents({ keyword: '原标题', graph: await service.loadAll() });
   await app.stop();
   expect(hits.map(h => h.id)).toEqual([e.id]);
 });
@@ -1121,9 +1143,11 @@ it.each(['louvain', 'leiden', 'slpa'] as const)('%s 未删时只查一次孤儿�
       expect(node.communityMemberships?.[0].id).toBe(node.communityId);
       expect(node.communityMemberships?.reduce((sum, m) => sum + m.weight, 0)).toBeCloseTo(1);
     } else expect(node.communityMemberships).toEqual([{ id: node.communityId, weight: 1 }]);
-    expect((await service.computeNodeScore(node.id))?.rankInKind).toBe('1/1');
+    expect(service.computeNodeScore(node.id, await service.loadAll())?.rankInKind).toBe('1/1');
   }
-  expect((await service.getCommunityOverview({ algorithm: 'slpa' })).effectiveResolution).toBeNull();
+  expect(
+    service.getCommunityOverview({ algorithm: 'slpa', graph: await service.loadAll() }).effectiveResolution,
+  ).toBeNull();
   await app.stop();
 });
 
@@ -1159,11 +1183,13 @@ it('跨社群桥梁累计共同事件和实体的较小边权，按会话筛选�
   );
   try {
     const opts = { algorithm: 'leiden', resolution: 'auto' } as const;
-    const report = await service.getCommunityOverview(opts);
+    const report = service.getCommunityOverview({ ...opts, graph: await service.loadAll() });
     expect(report.effectiveResolution).toBe(graphUtils.computeAdaptiveResolution(snap));
     expect(report.bridges).toHaveLength(2);
     expect(report.bridges.find(v => v.id === a.id)?.communityWeights).toEqual([{ communityId: 'B', weight: 0.9 }]);
-    expect((await service.getCommunityOverview({ ...opts, sessionScope: 'other' })).bridges).toEqual([]);
+    expect(
+      service.getCommunityOverview({ ...opts, sessionScope: 'other', graph: await service.loadAll() }).bridges,
+    ).toEqual([]);
   } finally {
     partition.mockRestore();
     await app.stop();
@@ -1233,7 +1259,7 @@ it('社群查询跳过排名损坏的成员并按键告警', async () => {
   const b = await service.observePerson('p', 'b');
   await store.upsertPerson({ ...a, communityId: 'c' });
   await mem.saveMetadata('user-relation', `person:${b.id}`, { ...b, communityId: 'c', lastPageRank: 'bad' });
-  expect(await service.getCommunityPeers(a.id)).toMatchObject({ communitySize: 1, peers: [] });
+  expect(service.getCommunityPeers(a.id, await service.loadAll())).toMatchObject({ communitySize: 1, peers: [] });
   expect(warn).toHaveBeenCalledTimes(1);
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('person:p:b'));
   await app.stop();
@@ -1596,10 +1622,10 @@ it('随机重叠社群的桥梁权重与每组人物两两展开一致', async (
           }
         }
       }
-      const { bridges } = await service.getCommunityOverview({
+      const { bridges } = service.getCommunityOverview({
         algorithm: 'slpa',
         topN: 0,
-        _snapshot: { persons, events, entities, edges },
+        graph: { persons, events, entities, edges },
       });
       expect(
         new Map(bridges.map(b => [b.id, new Map(b.communityWeights.map(c => [c.communityId, c.weight]))])),
@@ -1627,7 +1653,7 @@ it('同一话题人数从 160 增至 640 时，社群概览中位耗时不超过
   };
   const measure = async (_snapshot: ReturnType<typeof sample>) => {
     const start = performance.now();
-    const result = await service.getCommunityOverview({ algorithm: 'louvain', topN: 3, _snapshot });
+    const result = service.getCommunityOverview({ algorithm: 'louvain', topN: 3, graph: _snapshot });
     const ms = performance.now() - start;
     expect(result.totalPersonsInScope).toBe(_snapshot.persons.length);
     expect(result.bridges).toEqual([]);

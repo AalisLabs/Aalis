@@ -392,9 +392,7 @@ export function evidenceKey(e: EvidenceRef): string {
 
 /** quote 归一化去重键：仅当 quote 存在且非空时返回 `${sessionId}|q:${stripped}`；否则返回 undefined。 */
 function quoteKey(e: EvidenceRef): string | undefined {
-  const raw = e.quote?.trim();
-  if (!raw) return undefined;
-  const normalized = raw.replace(/\s+/g, '').toLowerCase();
+  const normalized = e.quote?.replace(/\s+/g, '').toLowerCase();
   if (!normalized) return undefined;
   return `${e.sessionId}|q:${normalized}`;
 }

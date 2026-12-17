@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { inferEntityHierarchy } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
@@ -12,6 +13,7 @@ import {
   RelationService,
   type RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
+import { startRenameWatcher } from '../../packages/plugin-user-relation/src/rename-watcher.js';
 import { edgeKey, eventKey, personKey, RELATION_NAMESPACE } from '../../packages/plugin-user-relation/src/store.js';
 import { registerRelationTools } from '../../packages/plugin-user-relation/src/tools.js';
 import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
@@ -25,6 +27,7 @@ import {
   computePageRank,
   cosineSimilarity,
   edgeEndpoints,
+  indexNodes,
   isEvidenceFullyCovered,
   jaccardChars,
   normalizeName,
@@ -34,18 +37,12 @@ import {
   takenGraph,
   trimEvidence,
 } from '../../packages/plugin-user-relation/src/utils.js';
+import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
-import { makeService, makeStore } from '../fixtures/user-relation.js';
+import { ev, makeService, makeStore } from '../fixtures/user-relation.js';
 import { mulberry32 } from '../helpers/interleave.js';
-
-const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
-  sessionId: 'sess1',
-  messageIds: ['m1'],
-  quote: 'hello',
-  extractedAt: overrides.extractedAt ?? Date.now(),
-  ...overrides,
-});
+import { silentLogger } from '../helpers/silent-logger.js';
 
 type StubChat = (request: { messages: Array<{ content: unknown }> }) => Promise<{ content: string }>;
 /** 整理用的模型替身：给文字时每次都回它，给函数时由它回 */
@@ -197,7 +194,7 @@ describe('关系方向和层级', () => {
       await service.addEntityEntityEdge({ fromEntityId: x.id, toEntityId: y.id, relationType: 'related', directed });
     }
     expect((await store.loadAll()).edges).toHaveLength(6);
-    const degree = await service.computeDirectionalDegree(x.id);
+    const degree = service.computeDirectionalDegree(x.id, { graph: await service.loadAll() });
     expect(degree?.outByType.related.top).toMatchObject([{ kind: 'entity', otherId: y.id, otherName: y.name }]);
     for (const directed of [true, false]) {
       const found = await Promise.all([
@@ -227,11 +224,26 @@ it('实体已有二十个别名时合并保留被并名称，强化后仍可按�
   expect(entity.aliases).toEqual(expected);
   const other = await service.createEntity({ name: '旧名', entityKind: 'thing', evidence: [ev()] });
   await service.mergeAlias({ aliasId: other.id, canonicalId: entity.id, kind: 'entity' });
-  const search = () => service.searchEntities({ keyword: '旧名' });
+  const search = async () => service.searchEntities({ keyword: '旧名', graph: await service.loadAll() });
   const [merged] = await search();
   expect(merged.aliases).toEqual([...entity.aliases!.slice(0, 19), other.name]);
   await service.reinforceEntity(entity.id, { evidence: [ev({ messageIds: ['m2'] })] });
   expect(await search()).toMatchObject([{ id: entity.id, aliases: merged.aliases }]);
+});
+
+it('实体改名只去掉空格、标点时，原名仍搜得到，强化之后也一样；只给标点不算命中', async () => {
+  const { service } = await makeService();
+  const { id } = await service.createEntity({ name: 'New York', entityKind: 'place', evidence: [ev()] });
+  const search = async (keyword: string) =>
+    service.searchEntities({ keyword, graph: await service.loadAll() }).map(e => e.id);
+  await service.renameNode({ kind: 'entity', id, newName: 'NewYork' });
+  expect(await search('New York')).toEqual([id]);
+  await service.reinforceEntity(id, { evidence: [ev({ messageIds: ['m2'] })] });
+  expect(await search('new-york')).toEqual([id]);
+  expect(await search('--')).toEqual([]);
+  await service.renameNode({ kind: 'entity', id, newName: '纽约' });
+  await service.renameNode({ kind: 'entity', id, newName: '大苹果' });
+  expect(await search('「纽 约」')).toEqual([id]);
 });
 
 describe('plugin-user-relation: key encoding', () => {
@@ -282,6 +294,29 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
     await service.observePerson('onebot', 'u1', 'Alice');
     const changed = await service.syncDisplayName('onebot', 'u1', 'Alice');
     expect(changed).toBe(false);
+  });
+
+  it('附件识别让旧消息晚于新消息归档：旧消息里的昵称不盖掉新昵称', async () => {
+    const { app, service } = await makeService();
+    await registerHubs(app);
+    const bus = app.bind({ events }).events.use;
+    startRenameWatcher({ events: bus, logger: silentLogger() }, service);
+    await service.observePerson('onebot', 'u1', '原名');
+    const name = async () => (await service.loadAll()).persons[0].displayName;
+    const archive = async (timestamp: number, nickname: string) => {
+      const metadata = { userId: 'u1', platform: 'onebot', nickname };
+      await bus.emit('inbound:message:archived', {
+        sessionId: 's',
+        incoming: metadata,
+        archivedMessage: { timestamp, role: 'user', content: '发言', metadata },
+      } as never);
+      await service.settled();
+    };
+    await archive(2, '新昵称');
+    await archive(1, '原名');
+    expect(await name()).toBe('新昵称');
+    await archive(3, '又改了');
+    expect(await name()).toBe('又改了');
   });
 
   it('does not create a new person if missing (avoid lurker ghosts)', async () => {
@@ -869,11 +904,25 @@ describe('plugin-user-relation: snapshot + neighborhood', () => {
     await service.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'participant' });
     await service.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
 
-    const nb = await service.getNeighborhood('onebot:a');
+    const nb = service.getNeighborhood('onebot:a', await service.loadAll());
     expect(nb.person?.id).toBe('onebot:a');
     expect(nb.events.map(e => e.id)).toEqual([ev1.id]);
     expect(nb.edges).toHaveLength(1);
   });
+});
+
+it('核验用的邻居只列权重最高的五个，总数照实', async () => {
+  const { service } = await makeService();
+  const { id } = await service.createEvent({ title: '聚会', evidence: [] });
+  for (let i = 0; i < 6; i++) {
+    const person = await service.observePerson('onebot', `u${i}`, `人${i}`);
+    const weight = (i + 1) / 10;
+    await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: id, role: 'participant', weight });
+  }
+  const graph = await service.loadAll();
+  const { peopleCount, topPeople } = service._computeNeighborProfile(id, graph, indexNodes(graph));
+  expect(peopleCount).toBe(6);
+  expect(topPeople.map(p => p.name)).toEqual(['人5', '人4', '人3', '人2', '人1']);
 });
 
 describe('plugin-user-relation: helpers', () => {
@@ -894,7 +943,7 @@ describe('plugin-user-relation: helpers', () => {
     const list = [
       ev({ messageIds: ['1'], extractedAt: 1 }),
       ev({ messageIds: ['2', '3'], extractedAt: 5 }),
-      ev({ messageIds: ['4'], extractedAt: 2 }),
+      ev({ messageIds: ['4'], extractedAt: 2, quote: ' HEL lo\n' }),
       ev({ messageIds: ['5'], extractedAt: 3 }),
       ev({ messageIds: ['1', '2', '4'], extractedAt: 4 }),
     ];
@@ -2306,7 +2355,7 @@ describe('plugin-user-relation: getCommunityOverview per-community 自适应 top
       });
     }
 
-    const adaptive = await service.getCommunityOverview({});
+    const adaptive = service.getCommunityOverview({ graph: await service.loadAll() });
     expect(adaptive.communities.length).toBeGreaterThanOrEqual(2);
     const big = adaptive.communities.find(c => c.size >= 10);
     const small = adaptive.communities.find(c => c.size === 3);
@@ -2320,13 +2369,13 @@ describe('plugin-user-relation: getCommunityOverview per-community 自适应 top
     expect(big!.topMembers.length).toBeGreaterThanOrEqual(4);
 
     // 一刀切：传 top_n=2 → 所有社群最多 2 条
-    const fixed = await service.getCommunityOverview({ topN: 2 });
+    const fixed = service.getCommunityOverview({ topN: 2, graph: await service.loadAll() });
     for (const c of fixed.communities) {
       expect(c.topMembers.length).toBeLessThanOrEqual(2);
     }
 
     // top_n=0 → 不限
-    const unlimited = await service.getCommunityOverview({ topN: 0 });
+    const unlimited = service.getCommunityOverview({ topN: 0, graph: await service.loadAll() });
     const bigUnlim = unlimited.communities.find(c => c.size >= 10);
     expect(bigUnlim!.topMembers.length).toBe(bigUnlim!.size);
   });
@@ -2369,14 +2418,14 @@ describe('plugin-user-relation: getCommunityOverview resolution (γ) 调节社�
       });
     }
 
-    const baseline = await service.getCommunityOverview({});
-    const baselineDefault = await service.getCommunityOverview({ resolution: 1.0 });
+    const baseline = service.getCommunityOverview({ graph: await service.loadAll() });
+    const baselineDefault = service.getCommunityOverview({ resolution: 1.0, graph: await service.loadAll() });
     // 默认与显式 1.0 完全一致
     expect(baselineDefault.numCommunities).toBe(baseline.numCommunities);
     expect(baselineDefault.modularity).toBeCloseTo(baseline.modularity, 8);
 
-    const coarse = await service.getCommunityOverview({ resolution: 0.2 });
-    const fine = await service.getCommunityOverview({ resolution: 5.0 });
+    const coarse = service.getCommunityOverview({ resolution: 0.2, graph: await service.loadAll() });
+    const fine = service.getCommunityOverview({ resolution: 5.0, graph: await service.loadAll() });
 
     // 单调性：γ↓ 社群数不增；γ↑ 社群数不减
     expect(coarse.numCommunities).toBeLessThanOrEqual(baseline.numCommunities);
@@ -2397,9 +2446,9 @@ describe('plugin-user-relation: getCommunityOverview resolution (γ) 调节社�
         evidence: [ev()],
       });
     }
-    const def = await service.getCommunityOverview({});
+    const def = service.getCommunityOverview({ graph: await service.loadAll() });
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      const r = await service.getCommunityOverview({ resolution: bad });
+      const r = service.getCommunityOverview({ resolution: bad, graph: await service.loadAll() });
       expect(r.effectiveResolution).toBe(1);
       expect(r.numCommunities).toBe(def.numCommunities);
     }
@@ -2427,7 +2476,7 @@ describe('plugin-user-relation: getCommunityOverview SLPA 原生重叠社区', (
       }
     }
 
-    const r = await service.getCommunityOverview({ algorithm: 'louvain' });
+    const r = service.getCommunityOverview({ algorithm: 'louvain', graph: await service.loadAll() });
     expect(r.algorithm).toBe('louvain');
     for (const b of r.bridges) {
       expect(b.communityMemberships.length).toBe(1);
@@ -2448,8 +2497,8 @@ describe('plugin-user-relation: getCommunityOverview SLPA 原生重叠社区', (
         evidence: [ev()],
       });
     }
-    const r1 = await service.getCommunityOverview({ algorithm: 'slpa' });
-    const r2 = await service.getCommunityOverview({ algorithm: 'slpa' });
+    const r1 = service.getCommunityOverview({ algorithm: 'slpa', graph: await service.loadAll() });
+    const r2 = service.getCommunityOverview({ algorithm: 'slpa', graph: await service.loadAll() });
     expect(r2.numCommunities).toBe(r1.numCommunities);
     expect(r2.modularity).toBeCloseTo(r1.modularity, 8);
     expect(r2.bridges.length).toBe(r1.bridges.length);
@@ -2950,7 +2999,7 @@ it.each(['leiden', 'louvain'] as const)('%s 按实际分辨率划分社群并报
     [0.001, 0.01, 1],
     [3, 3, 2],
   ]) {
-    const report = await service.getCommunityOverview({ algorithm, resolution });
+    const report = service.getCommunityOverview({ algorithm, resolution, graph: await service.loadAll() });
     expect(report).toMatchObject({ effectiveResolution, numCommunities });
   }
 });

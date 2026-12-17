@@ -520,6 +520,8 @@
 - @aalis/plugin-subagent：类型的 `groups` 写几组就只给几组，没写分组的工具不再另外带上。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：可选项接口去掉 `others`，工具分组的设置里不再有「不属于任何分组的工具」一行，没写分组的在「其他」里。
 - @aalis/plugin-user-profile：「允许跨会话补齐副档案」补来的人另成一段「别的会话里认识的人」，不再和这个会话里的参与者写在一起。
+- @aalis/plugin-user-relation：实体只改空格、标点的改名之后，按原名仍搜得到；重写摘要期间别名有变化时不写回旧摘要；因识别附件而晚归档的旧消息不再把昵称改回去；`/relation forget-me`、`compress` 与 `maintain` 中途换了记忆服务时仍改开头那一份图；「淘汰回落目标」在配置里限 0.1 到 1，超出时拒绝，原先低于 0.1 时悄悄按 0.1 算。联系评分只留贡献最高的几条路径，不再把全部路径存下来排序。
+- @aalis/plugin-user-profile：模型同一次对一条事实又删又改时按改算，编号、分类与时效都留着，原先临时近况会变成长期事实。
 - 给模型的工具说明与实际对齐：@aalis/plugin-memory-vector 的 `memory_recall`（自动带上的最多几条、可能没有，`session` 的范围含父会话），@aalis/plugin-scheduler 的 `scheduler_pause_job`（一次性任务用同名重建换掉），@aalis/plugin-user-relation 的方向说明（只讲怎么读），@aalis/plugin-office 的 `pdf_add_text`（能写的字符）。
 - @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
 - @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。

@@ -21,6 +21,8 @@ interface RenameWatcherCaps {
 }
 
 export function startRenameWatcher({ events, logger }: RenameWatcherCaps, service: RelationService): void {
+  // 等附件识别的旧消息会晚于新消息归档，它带的昵称已经过时
+  const newest = new Map<string, number>();
   events.on('inbound:message:archived', ({ archivedMessage }) => {
     const meta = archivedMessage.metadata;
     if (!meta) return;
@@ -30,6 +32,8 @@ export function startRenameWatcher({ events, logger }: RenameWatcherCaps, servic
     if (!platform || !userId || !nickname) return;
 
     const pid = identityKey(platform, userId);
+    if (archivedMessage.timestamp < (newest.get(pid) ?? 0)) return;
+    newest.set(pid, archivedMessage.timestamp);
     service.syncDisplayName(platform, userId, nickname).catch(err => {
       logger.debug(`[user-relation] rename-watcher 同步失败 pid=${pid}: ${err}`);
     });

@@ -276,13 +276,13 @@ describe('user-relation: splitAlias', () => {
 describe('user-relation: computeNodeScore', () => {
   it('不存在节点返回 null', async () => {
     const { service } = await makeService();
-    expect(await service.computeNodeScore('nope:nope')).toBeNull();
+    expect(service.computeNodeScore('nope:nope', await service.loadAll())).toBeNull();
   });
 
   it('event 节点返回完整结构', async () => {
     const { service } = await makeService();
     const e = await service.createEvent({ title: '打分事件', evidence: [ev()] });
-    const s = await service.computeNodeScore(e.id);
+    const s = service.computeNodeScore(e.id, await service.loadAll());
     expect(s).not.toBeNull();
     expect(s?.kind).toBe('event');
     expect(typeof s?.compositeScore).toBe('number');
@@ -294,7 +294,7 @@ describe('user-relation: computeNodeScore', () => {
     const e1 = await service.createEvent({ title: '事件A', evidence: [ev()] });
     await service.createEvent({ title: '事件B', evidence: [ev()] });
     await service.createEvent({ title: '事件C', evidence: [ev()] });
-    const s = await service.computeNodeScore(e1.id);
+    const s = service.computeNodeScore(e1.id, await service.loadAll());
     expect(s).not.toBeNull();
     // rank 字符串形如 "k/N"，同 kind 共 3 个 event
     expect(s?.rankInKind).toMatch(/^[1-3]\/3$/);
@@ -310,7 +310,7 @@ describe('user-relation: computeNodeScore', () => {
 describe('user-relation: computeDirectionalDegree', () => {
   it('不存在节点返回 null', async () => {
     const { service } = await makeService();
-    expect(await service.computeDirectionalDegree('nope:nope')).toBeNull();
+    expect(service.computeDirectionalDegree('nope:nope', { graph: await service.loadAll() })).toBeNull();
   });
 
   it('admirer 入度多 → fan-idol verdict = idol-leaning, dominance=incoming', async () => {
@@ -327,7 +327,7 @@ describe('user-relation: computeDirectionalDegree', () => {
         evidence: [ev()],
       });
     }
-    const r = await service.computeDirectionalDegree(idol.id);
+    const r = service.computeDirectionalDegree(idol.id, { graph: await service.loadAll() });
     expect(r).not.toBeNull();
     expect(r?.kind).toBe('person');
     expect(r?.inTotal).toBe(3);
@@ -353,7 +353,7 @@ describe('user-relation: computeDirectionalDegree', () => {
         evidence: [ev()],
       });
     }
-    const r = await service.computeDirectionalDegree(fan.id);
+    const r = service.computeDirectionalDegree(fan.id, { graph: await service.loadAll() });
     expect(r?.outTotal).toBe(3);
     expect(r?.inTotal).toBe(0);
     expect(r?.dominance).toBe('outgoing');
@@ -372,7 +372,7 @@ describe('user-relation: computeDirectionalDegree', () => {
       directed: false,
       evidence: [ev()],
     });
-    const r = await service.computeDirectionalDegree(a.id);
+    const r = service.computeDirectionalDegree(a.id, { graph: await service.loadAll() });
     expect(r?.outTotal).toBe(0);
     expect(r?.inTotal).toBe(0);
     expect(r?.dominance).toBe('balanced');
@@ -389,7 +389,7 @@ describe('user-relation: computeDirectionalDegree', () => {
       role: 'initiator',
       evidence: [ev()],
     });
-    const r = await service.computeDirectionalDegree(p.id);
+    const r = service.computeDirectionalDegree(p.id, { graph: await service.loadAll() });
     expect(r?.outTotal).toBe(0);
     expect(r?.inTotal).toBe(0);
   });
@@ -404,7 +404,7 @@ describe('user-relation: computeDirectionalDegree', () => {
       relationType: 'caused-by',
       evidence: [ev()],
     });
-    const r = await service.computeDirectionalDegree(sink.id);
+    const r = service.computeDirectionalDegree(sink.id, { graph: await service.loadAll() });
     expect(r?.kind).toBe('event');
     expect(r?.inByType['caused-by']?.count).toBe(1);
     expect(r?.inByType['caused-by']?.top[0]?.otherId).toBe(cause.id);
@@ -422,7 +422,7 @@ describe('user-relation: computeDirectionalDegree', () => {
         evidence: [ev()],
       });
     }
-    const r = await service.computeDirectionalDegree(idol.id, { topPerType: 2 });
+    const r = service.computeDirectionalDegree(idol.id, { topPerType: 2, graph: await service.loadAll() });
     expect(r?.inByType.admirer?.count).toBe(5);
     expect(r?.inByType.admirer?.top.length).toBe(2);
   });

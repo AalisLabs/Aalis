@@ -38,7 +38,7 @@ import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot, ScoreMode } from './types.js';
 import { type EntityKind, EntityKinds } from './types.js';
-import { edgeEndpoints, type NodeKind } from './utils.js';
+import { edgeEndpoints, type NodeKind, withinScope } from './utils.js';
 
 /** 读图的工具：取得到的照取（范围内门槛 0），范围外的只给够普通门槛的人，都不确认 */
 const READ_POLICY: OperationPolicy = { level: 'owner', inScope: 0, confirm: false };
@@ -211,15 +211,15 @@ export function registerRelationTools(
       const limit = clampNum(max, defaultLimit, 1, hardLimit);
       const out: Array<Record<string, unknown>> = [];
       if (wantAll || wanted.has('person')) {
-        const list = await service.searchPersons({ keyword, limit, _snapshot: graph });
+        const list = service.searchPersons({ keyword, limit, graph });
         for (const p of list) out.push({ kind: 'person', ...serializePerson(p) });
       }
       if (wantAll || wanted.has('entity')) {
-        const list = await service.searchEntities({ keyword, limit, _snapshot: graph });
+        const list = service.searchEntities({ keyword, limit, graph });
         for (const e of list) out.push({ kind: 'entity', ...serializeEntity(e) });
       }
       if (wantAll || wanted.has('event')) {
-        const list = await service.searchEvents({ keyword, limit, _snapshot: graph });
+        const list = service.searchEvents({ keyword, limit, graph });
         for (const e of list) out.push({ kind: 'event', ...serializeEventForSearch(e) });
       }
       return JSON.stringify({ keyword, count: out.length, candidates: out }, null, 2);
@@ -267,12 +267,12 @@ export function registerRelationTools(
       if (err) return err;
       const depth = clampNum(max_depth, cfg.defaultMaxDepth, 0, cfg.hardMaxDepth);
       const breadth = clampNum(max_breadth, cfg.defaultMaxBreadth, 1, cfg.hardMaxBreadth);
-      const sub = await service.traverseSubgraph({
+      const sub = service.traverseSubgraph({
         startNodeIds: [nodeId],
         maxDepth: depth,
         maxBreadth: breadth,
         sessionScope,
-        _snapshot: graph,
+        graph,
       });
       return JSON.stringify(serializeSubgraph(sub), null, 2);
     },
@@ -314,7 +314,7 @@ export function registerRelationTools(
       if (typeof endpoints === 'string') return endpoints;
       const { from, to } = endpoints;
       const depth = clampNum(max_depth, cfg.findPathDefaultMaxDepth, 1, cfg.findPathHardMaxDepth);
-      const path = await service.findPath(from, to, depth, graph);
+      const path = service.findPath(from, to, depth, graph);
       if (!path) return JSON.stringify({ found: false });
       return JSON.stringify(
         {
@@ -398,7 +398,7 @@ export function registerRelationTools(
       const { from, to } = endpoints;
       const maxDepth = clampNum(max_depth, 4, 1, 6);
       const topPaths = clampNum(top_paths, 3, 1, 20);
-      const r = await service.scoreBetween(from, to, { maxDepth, topPaths, mode, _snapshot: graph });
+      const r = service.scoreBetween(from, to, { maxDepth, topPaths, mode, graph });
       return JSON.stringify(
         {
           from_id: r.fromId,
@@ -451,11 +451,11 @@ export function registerRelationTools(
     handler: async (args, graph) => {
       const { keyword, platform, offset, limit } = args as PageArgs & { keyword?: string; platform?: string };
       // service 层拉满池子（硬上限），handler 再分页。这样 pagination.total 反映实际池子大小。
-      const pool = await service.searchPersons({
+      const pool = service.searchPersons({
         keyword,
         platform,
         limit: hardLimit,
-        _snapshot: graph,
+        graph,
       });
       const { items, pagination } = paginate(pool, offset, limit, defaultLimit, hardLimit, '人');
       return JSON.stringify({ pagination, persons: items.map(serializePerson) }, null, 2);
@@ -487,11 +487,11 @@ export function registerRelationTools(
     },
     handler: async (args, graph) => {
       const { keyword, kind, offset, limit } = args as PageArgs & { keyword?: string; kind?: EntityKind };
-      const pool = await service.searchEntities({
+      const pool = service.searchEntities({
         keyword,
         kind,
         limit: hardLimit,
-        _snapshot: graph,
+        graph,
       });
       const { items, pagination } = paginate(pool, offset, limit, defaultLimit, hardLimit, '实体');
       return JSON.stringify({ pagination, entities: items.map(serializeEntity) }, null, 2);
@@ -523,12 +523,12 @@ export function registerRelationTools(
     },
     handler: async (args, graph, sessionScope) => {
       const { keyword, days, offset, limit } = args as PageArgs & { keyword?: string; days?: number };
-      const pool = await service.searchEvents({
+      const pool = service.searchEvents({
         keyword,
         days,
         sessionScope,
         limit: hardLimit,
-        _snapshot: graph,
+        graph,
       });
       const { items, pagination } = paginate(pool, offset, limit, defaultLimit, hardLimit, '事件');
       return JSON.stringify({ pagination, events: items.map(serializeEventForSearch) }, null, 2);
@@ -595,7 +595,7 @@ export function registerRelationTools(
         to_id?: string;
         days?: number;
       };
-      const pool = await service.listEdges({
+      const pool = service.listEdges({
         kinds,
         relationTypes: relation_types,
         roles,
@@ -604,7 +604,7 @@ export function registerRelationTools(
         toId: optionalText(to_id),
         days,
         limit: hardLimit * 2,
-        _snapshot: graph,
+        graph,
       });
       const { items, pagination } = paginate(pool, offset, limit, defaultLimit * 2, hardLimit * 2, '边');
       return JSON.stringify({ pagination, edges: items.map(serializeEdge) }, null, 2);
@@ -644,12 +644,12 @@ export function registerRelationTools(
       const nodeId = node_id.trim();
       const err = validateNodeId(graph, nodeId, 'node_id');
       if (err) return err;
-      const pool = await service.getTimeline({
+      const pool = service.getTimeline({
         nodeId,
         days,
         sessionScope,
         limit: hardLimit * 2,
-        _snapshot: graph,
+        graph,
       });
       const { items, pagination } = paginate(pool, offset, limit, defaultLimit * 2, hardLimit * 2, '事件');
       return JSON.stringify(
@@ -712,12 +712,12 @@ export function registerRelationTools(
       const depth = clampNum(max_depth, 3, 1, 5);
 
       // 1) 拿 2 跳子图作为候选池
-      const sub = await service.traverseSubgraph({
+      const scoped = withinScope(graph, scope);
+      const sub = service.traverseSubgraph({
         startNodeIds: [nodeId],
         maxDepth: 2,
         maxBreadth: poolSize,
-        sessionScope: scope,
-        _snapshot: graph,
+        graph: scoped,
       });
 
       // 2) 排除自身 + 已 person-person 直连
@@ -744,12 +744,11 @@ export function registerRelationTools(
       }> = [];
       for (const cand of candidates) {
         try {
-          const r = await service.scoreBetween(nodeId, cand.id, {
+          const r = service.scoreBetween(nodeId, cand.id, {
             maxDepth: depth,
             topPaths: 1,
             mode: 'symmetric',
-            sessionScope: scope,
-            _snapshot: graph,
+            graph: scoped,
           });
           if (r.score <= 0) continue;
           const top = r.topPaths[0];
@@ -815,11 +814,11 @@ export function registerRelationTools(
     handler: async (args, graph, scope) => {
       const { days: requested, offset, limit } = args as PageArgs & { days?: number };
       const days = requested !== undefined && requested >= 0 ? requested : 7;
-      const pool = await service.searchEvents({
+      const pool = service.searchEvents({
         days,
         sessionScope: scope,
         limit: 200,
-        _snapshot: graph,
+        graph,
       });
       const now = Date.now();
       const scored = pool.map(e => {
@@ -933,7 +932,7 @@ export function registerRelationTools(
       const id = person_id.trim();
       const err = validateNodeId(graph, id, 'person_id');
       if (err) return err;
-      const r = await service.getCommunityPeers(id, graph.persons.length, graph);
+      const r = service.getCommunityPeers(id, graph, graph.persons.length);
       const { items: peers, pagination } = paginate(r.peers, offset, limit, 5, 20, '同社群成员');
       return JSON.stringify({ ...r, pagination, peers }, null, 2);
     },
@@ -970,7 +969,7 @@ export function registerRelationTools(
       if (ea) return ea;
       const eb = validateNodeId(graph, b, 'person_b_id');
       if (eb) return eb;
-      const r = await service.getCommunityBridge(a, b, graph);
+      const r = service.getCommunityBridge(a, b, graph);
       return JSON.stringify(r, null, 2);
     },
   });
@@ -1036,12 +1035,12 @@ export function registerRelationTools(
         top_n?: number;
         resolution?: number;
       };
-      const r = await service.getCommunityOverview({
+      const r = service.getCommunityOverview({
         algorithm: algorithm ?? cfg.communityAlgorithm,
         sessionScope,
         topN: top_n,
         resolution: resolution !== undefined && Number.isFinite(resolution) && resolution > 0 ? resolution : 'auto',
-        _snapshot: graph,
+        graph,
       });
       // service 已在返回里带 effectiveResolution / resolutionMode，原样转发即可。
       return JSON.stringify(r, null, 2);
@@ -1456,7 +1455,7 @@ export function registerRelationTools(
       const err = validateNodeId(graph, id, 'node_id');
       if (err) return err;
       try {
-        const score = await service.computeNodeScore(id, graph);
+        const score = service.computeNodeScore(id, graph);
         if (!score) return JSON.stringify({ error: `节点 ${id} 不存在` });
         return JSON.stringify(score, null, 2);
       } catch (err) {
@@ -1507,7 +1506,7 @@ export function registerRelationTools(
       if (err) return err;
       const topPerType = clampNum(top_per_type, 5, 1, 20);
       try {
-        const r = await service.computeDirectionalDegree(id, { topPerType, _snapshot: graph });
+        const r = service.computeDirectionalDegree(id, { topPerType, graph });
         if (!r) return JSON.stringify({ error: `节点 ${id} 不存在` });
         return JSON.stringify(r, null, 2);
       } catch (err) {

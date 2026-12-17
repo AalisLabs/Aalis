@@ -5,7 +5,16 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
 import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
+import type { EvidenceRef } from '../../packages/plugin-user-relation/src/types.js';
 import { silentLogger } from '../helpers/silent-logger.js';
+
+export const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
+  sessionId: 'sess1',
+  messageIds: ['m1'],
+  quote: 'hello',
+  extractedAt: Date.now(),
+  ...overrides,
+});
 
 /** 取本次图操作选中的记忆服务，直接提取会话的全部历史。 */
 export function extractNow(extractor: RelationExtractor, sessionId: string): Promise<boolean> {

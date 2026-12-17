@@ -693,7 +693,7 @@ it('同社群伙伴先按排名降序排列，再取指定人数', async () => {
     const p = await service.observePerson('p', String(rank));
     await store.upsertPerson({ ...p, communityId: 'c', lastPageRank: rank });
   }
-  expect((await service.getCommunityPeers(me.id, 1)).peers).toMatchObject([{ pagerank: 0.7 }]);
+  expect(service.getCommunityPeers(me.id, await service.loadAll(), 1).peers).toMatchObject([{ pagerank: 0.7 }]);
 });
 it('未满一项的滞回量向上取整，到第二个人才触发淘汰', async () => {
   const { service } = await setup();

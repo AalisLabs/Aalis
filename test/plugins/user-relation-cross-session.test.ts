@@ -669,7 +669,11 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     const persons = await call('20001', 'user_relation_search_persons');
     for (const name of ['Alice', 'Bob', 'Carol']) expect(persons).toContain(name);
     for (const name of ['Eve', 'Frank']) expect(persons).not.toContain(name);
-    expect(await call('20001', 'user_relation_recommend_persons', { node_id: 'onebot:u1' })).toContain('Carol');
+    const recommend = (session_scope?: string) =>
+      call('20001', 'user_relation_recommend_persons', { node_id: 'onebot:u1', session_scope });
+    expect(await recommend()).toContain('Carol');
+    expect(await recommend(G2)).toContain('Carol');
+    expect(await recommend(G1), '只经过别的群的事件认识的不算').not.toContain('Carol');
   });
 
   it('节点不在这一轮取得到的那部分图里的，与不存在的回得一样', async () => {

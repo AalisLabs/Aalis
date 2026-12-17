@@ -63,7 +63,7 @@ export default defineLocale<Source>()({
   hysteresisLabel: 'Eviction hysteresis (0~1)',
   hysteresisDescription:
     'Eviction starts only when the count reaches (1+this value) times the limit; with a limit of 500 and 0.2, eviction starts at 600. This avoids deleting one item for every item written.',
-  targetLabel: 'Eviction target (0~1)',
+  targetLabel: 'Eviction target (0.1~1)',
   targetDescription:
     'Once eviction starts, items are deleted until the count is down to this fraction of the limit. With a limit of 500, hysteresis 0.2 and 0.8, eviction starts at 600 and cuts down to 400 in one run.',
   halfLifeLabel: 'Weight decay half-life (days)',
