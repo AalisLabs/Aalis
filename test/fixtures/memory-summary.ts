@@ -9,7 +9,7 @@ import {
   type LLMModel,
   llm,
 } from '../../packages/api-llm/src/index.js';
-import { compression, memory } from '../../packages/api-memory/src/index.js';
+import { compression, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -64,6 +64,15 @@ export function fakeSummaryLLM(
   /** 第 index 次请求（负数从末尾数）的全部正文；没有这次请求时为空串 */
   const text = (index = -1) => (requests.at(index)?.messages ?? []).map(m => String(m.content ?? '')).join('\n');
   return { model, requests, text };
+}
+
+/** count 条对话，用户与助手轮流说 */
+export const summaryHistory = (count: number): Message[] =>
+  Array.from({ length: count }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `第 ${i} 条消息` }));
+
+/** 往会话 s 里存 count 条对话 */
+export async function seed(store: MemoryService, count: number): Promise<void> {
+  for (const message of summaryHistory(count)) await store.saveMessage('s', message);
 }
 
 /** 摘要请求的系统提示 */

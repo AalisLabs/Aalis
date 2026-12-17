@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { onTestFinished } from 'vitest';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
@@ -30,4 +31,11 @@ export async function openFilesMemory(
     throw new Error('memory 服务未就绪');
   }
   return { mem, dir, app, stop };
+}
+
+/** 为当前用例开一份文件记忆，用例结束时关掉 */
+export async function openForTest(config?: Record<string, unknown>) {
+  const opened = await openFilesMemory(config);
+  onTestFinished(opened.stop);
+  return opened;
 }

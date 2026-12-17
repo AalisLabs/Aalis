@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HookContextMap } from '../../packages/api-hooks/src/index.js';
 import { compression, type MemoryService } from '../../packages/api-memory/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
-import { endTurn, fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
-import { deferred } from '../helpers/deferred.js';
+import { endTurn, fakeSummaryLLM, seed, setupSummary } from '../fixtures/memory-summary.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话摘要停用时，开始关的那一刻在途的压缩不再落定：清空对话的钩子这时已撤回，之后的清空它看不见，压成的摘要可能是已清空
@@ -22,12 +22,6 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function seed(memory: MemoryService): Promise<void> {
-  for (let i = 0; i < 6; i++) {
-    await memory.saveMessage('s', { role: i % 2 === 0 ? 'user' : 'assistant', content: `第 ${i} 条消息` });
-  }
-}
-
 describe('会话摘要停用时在途的压缩不再落定', () => {
   it('后台压缩的摘要模型调用途中停用，模型在信号断开时照常回来：不写摘要、不归档，停用落定之后不再有写入', async () => {
     const llm = fakeSummaryLLM({
@@ -38,7 +32,7 @@ describe('会话摘要停用时在途的压缩不再落定', () => {
     });
     const { app, host, memory } = await setupSummary({}, llm.model);
     apps.push(app);
-    await seed(memory);
+    await seed(memory, 6);
     const statuses: string[] = [];
     host.events.use.on('session:step', info => void statuses.push(info.status));
     const writes: string[] = [];
@@ -73,19 +67,17 @@ describe('会话摘要停用时在途的压缩不再落定', () => {
     } as unknown as Logger;
     const { app, host, memory } = await setupSummary({}, fakeSummaryLLM().model, logger);
     apps.push(app);
-    await seed(memory);
+    await seed(memory, 6);
     // 摘要写下之后卡在闸上
-    const written = deferred<void>();
-    const gate = deferred<void>();
-    gates.push(() => gate.resolve());
+    const { entered: written, wait, release } = holdStep();
+    gates.push(release);
     const save = memory.saveMetadata.bind(memory);
     vi.spyOn(memory, 'saveMetadata').mockImplementation(async (...args) => {
       await save(...args);
-      written.resolve();
-      await gate.promise;
+      await wait();
     });
     await endTurn(host, 's', { used: 990, compressible: 900 });
-    await written.promise;
+    await written;
     expect(await memory.getMetadata('summary', 's')).toEqual(expect.objectContaining({ summary: 'SUMMARY-TEXT' }));
 
     const disabled = app.plugins.disable(ID);
@@ -96,7 +88,7 @@ describe('会话摘要停用时在途的压缩不再落定', () => {
     await new Promise(resolve => setImmediate(resolve));
     expect(infos).not.toContain('会话摘要插件已卸载');
 
-    gate.resolve();
+    release();
     await disabled;
     expect(await memory.getMetadata('summary', 's')).toBeUndefined();
     expect(await memory.getHistory('s', Infinity)).toEqual([]);

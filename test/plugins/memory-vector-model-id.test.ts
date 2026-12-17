@@ -25,7 +25,7 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 import { writeArchive } from '../fixtures/vector-archive.js';
-import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // 向量只能与同一 embedding 模型算出的向量比较。换成同维度的另一模型后，
@@ -246,13 +246,11 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
   });
 
   it('算向量途中同一个 id 换了新实例：记下的 modelId 出自算这条向量的那一家', async () => {
-    const { promise: gate, resolve: release } = deferred();
-    const { promise: started, resolve: entered } = deferred();
+    const { entered, wait, release } = holdStep();
     const slow: EmbeddingService = {
       modelId: 'test:A',
       async embed() {
-        entered();
-        await gate;
+        await wait();
         return FIXED_VEC;
       },
     };
@@ -262,7 +260,7 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
       incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },
     });
-    await started;
+    await entered;
     offEmbedding();
     host.provide.use(embedding, makeEmbedder('test:B'));
     release();
@@ -581,15 +579,13 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
  * entered 在阻塞时兑现，release 后继续
  */
 function holdFirst(service: MemoryService, method: 'getMetadata' | 'saveMetadata') {
-  const { promise: gate, resolve: release } = deferred();
-  const { promise: entered, resolve: enter } = deferred();
+  const { entered, wait, release } = holdStep();
   const target = service as unknown as Record<typeof method, (...args: unknown[]) => Promise<unknown>>;
   const original = target[method].bind(service);
   target[method] = async (...args: unknown[]) => {
     target[method] = original;
     const read = method === 'getMetadata' ? await original(...args) : undefined;
-    enter();
-    await gate;
+    await wait();
     return method === 'getMetadata' ? read : original(...args);
   };
   return { entered, release };

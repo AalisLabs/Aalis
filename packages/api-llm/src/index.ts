@@ -603,7 +603,7 @@ export interface ThinkingLevel {
 
 /**
  * 模型允许的思考档位：levels 由浅到深排、至少一档；default 是请求没带档位时用的那一档，background 是后台调用（摘要、标题、
- * 提取这类机械任务）带的那一档，两者都是 levels 里的一个。提供者把这次的档位一律写进请求，怎么写成线上字段归各提供者
+ * 提取这类机械任务）带的那一档，两者都是 levels 里的一个。提供者照这次的档位发请求，怎么写成线上字段归各提供者
  */
 export interface ThinkingLevels {
   readonly levels: readonly ThinkingLevel[];

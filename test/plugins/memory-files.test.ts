@@ -22,7 +22,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import { openFilesMemory } from '../fixtures/files-memory.js';
+import { openForTest as open, openFilesMemory } from '../fixtures/files-memory.js';
 import { fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -43,17 +43,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const tempFile = (file: string) => join(dirname(file), `${hash('sha256', basename(file))}.tmp`);
-
-let opened: Awaited<ReturnType<typeof openFilesMemory>> | undefined;
-afterEach(async () => {
-  await opened?.stop();
-  opened = undefined;
-});
-
-async function open(config?: Record<string, unknown>) {
-  opened = await openFilesMemory(config);
-  return opened;
-}
 
 /** 在已有的目录上另开一个实例（另一个应用）：内存里什么都没有，全从文件读 */
 async function reopen(dir: string, config: Record<string, unknown> = {}): Promise<{ mem: MemoryService; app: App }> {

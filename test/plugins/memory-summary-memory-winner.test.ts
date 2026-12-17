@@ -10,8 +10,8 @@ import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { endTurn } from '../fixtures/memory-summary.js';
-import { deferred } from '../helpers/deferred.js';
+import { endTurn, summaryHistory } from '../fixtures/memory-summary.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -27,20 +27,18 @@ const SESSION = 's-1';
 
 /** 挂起的 LLM：chat 被调用时通知测试，直到测试放行才返回摘要 */
 function gatedLLM() {
-  const { promise: gate, resolve: release } = deferred();
-  const { promise: calledOnce, resolve: called } = deferred();
+  const { entered, wait, release } = holdStep();
   const model: LLMModel = {
     id: 'gated',
     providerId: 'gated',
     contextLength: 8192,
     capabilities: [LLMCapabilities.Chat],
     async chat() {
-      called();
-      await gate;
+      await wait();
       return { content: 'SUMMARY-FROM-A' };
     },
   };
-  return { model, release, calledOnce };
+  return { model, release, entered };
 }
 
 class StubMemory {
@@ -78,13 +76,6 @@ class StubMemory {
   }
 }
 
-function seedHistory(count: number): Message[] {
-  return Array.from({ length: count }, (_, i) => ({
-    role: i % 2 === 0 ? ('user' as const) : ('assistant' as const),
-    content: `第 ${i} 条消息`,
-  }));
-}
-
 const apps: App[] = [];
 
 afterEach(async () => {
@@ -115,7 +106,7 @@ it('清理开始时后端已撤下，报告记忆服务不可用', async () => {
 
 /** LLM 挂起期间让更高优先级的 B 上线成为胜者，再放行 */
 async function switchWinnerMidway({ app, host }: Booted, gated: ReturnType<typeof gatedLLM>, second: StubMemory) {
-  await gated.calledOnce;
+  await gated.entered;
   host.provide.use(memory, second as unknown as MemoryService, { priority: 10, entryId: 'memory-b' });
   await pluginsSettled(app);
   gated.release();
@@ -137,7 +128,7 @@ const paths: Array<[string, (host: Booted['host']) => Promise<unknown>]> = [
 describe.each(paths)('plugin-memory-summary %s：一次操作只认开头取到的 memory 实例', (_name, trigger) => {
   it('LLM 挂起期间换胜者：摘要写在读历史、归档的同一个 A 上，B 无摘要', async () => {
     const gated = gatedLLM();
-    const first = new StubMemory(seedHistory(40));
+    const first = new StubMemory(summaryHistory(40));
     const second = new StubMemory();
     const booted = await setup(first, gated.model);
 
@@ -155,7 +146,7 @@ describe.each(paths)('plugin-memory-summary %s：一次操作只认开头取到�
 
   it('归档失败：摘要回滚在 A 上，B 原有摘要不被覆盖', async () => {
     const gated = gatedLLM();
-    const first = new StubMemory(seedHistory(40), new Error('SQLITE_BUSY'));
+    const first = new StubMemory(summaryHistory(40), new Error('SQLITE_BUSY'));
     first.metadata.set(`summary/${SESSION}`, { summary: 'A-OLD' });
     const second = new StubMemory();
     second.metadata.set(`summary/${SESSION}`, { summary: 'B-OLD' });

@@ -527,6 +527,7 @@
 - @aalis/plugin-tool-math（破坏性）：`math_financial` 去掉参数 `payment`，算现值要给 `finalValue`，原先没给时把每期付款当成期末金额。方程多于未知数的线性方程组把解代回原方程核对，原先常数项小而解大时把有解的判成无解。`math_symbolic` 求值的表达式有多行时，任一行不是有限数都返回错误。
 - @aalis/plugin-tool-browser：页面自己跳转后，「浏览器」页列出的标题随之更新，原先仍是跳转前的标题。
 - @aalis/plugin-file-reader：附件下载期间会话被删除的，附件不再存进之后同 ID 的会话。
+- @aalis/api-llm：新增 `serialRefresh`，提供者插件用它让重新取模型列表一次接一次地做。
 - @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
 - @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
 - @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。

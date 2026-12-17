@@ -20,6 +20,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -45,17 +46,9 @@ async function setup(rangeQueryLimit = 500) {
   const entries: Record<string, unknown>[] = [];
   const deletions: unknown[] = [];
   function hold() {
-    const gate = deferred(),
-      entered = deferred();
-    releases.push(gate.resolve);
-    return {
-      wait: async () => {
-        entered.resolve();
-        await gate.promise;
-      },
-      entered: entered.promise,
-      release: gate.resolve,
-    };
+    const step = holdStep();
+    releases.push(step.release);
+    return step;
   }
   async function start(
     opts: {

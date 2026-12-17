@@ -6,7 +6,7 @@
 
 ## 概述
 
-定义所有 LLM provider 必须满足的服务契约，以及 capability 框架（`chat / tool_calling / streaming / vision / thinking`）。每个 provider 用 `provide.use(llm, handle, { entryId: '${lifecycle.use.id}/${modelId}', label })` 为 **每个模型** 独立注册一个 entry。能力元数据在 handle 的 `capabilities` 字段上，不放进 `provide` 选项。Agent / Memory-summary 等消费方仅依赖本契约。
+定义所有 LLM provider 必须满足的服务契约，以及 capability 框架。每个 provider 用 `provide.use(llm, handle, { entryId: '${lifecycle.use.id}/${modelId}', label })` 为 **每个模型** 独立注册一个 entry。能力元数据在 handle 的 `capabilities` 字段上，不放进 `provide` 选项。Agent / Memory-summary 等消费方仅依赖本契约。
 
 ## 关键类型
 
@@ -79,7 +79,10 @@ chat            必须 —— 提供 .chat()
 tool_calling    支持 tools 字段；没有这一项的，调用方不带 tools
 streaming       提供 .chatStream()；没有这一项的，调用方调 .chat()
 vision          支持 image 内容段
-thinking        会思考（产出 reasoning_content）；能不能按请求调档看 thinking 档位
+thinking        会思考（产出思考内容）；能不能按请求调档看 thinking 档位
+audio           能接收音频输入，返回描述或问答
+audio_transcription  专门的语音转文字，与 audio 互不包含
+video           能接收整段视频
 ```
 
 ## 深度思考的档位
@@ -99,7 +102,7 @@ export function thinkingLevelsOf(spec: { levels: string; default: string; backgr
 ```
 
 - 档位的 id 是提供者实例配置里写的值。请求的 `think` 填其中一档的 id，没带时按模型的默认档；模型不能调时不带。
-- 提供者把档位写成线上字段之前先过 `requestedThinking`：请求带了按带的，没带时返回模型的默认档，模型不能调时为 `undefined`；请求带了模型没有的档位（含模型不能调时带了档位）时它抛给人看的错（`TextError`），请求不发出去。提供者把它返回的档位一律写进请求，怎么写成线上字段归各提供者。
+- 提供者把档位写成线上字段之前先过 `requestedThinking`：请求带了按带的，没带时返回模型的默认档，模型不能调时为 `undefined`；请求带了模型没有的档位（含模型不能调时带了档位）时它抛给人看的错（`TextError`），请求不发出去。提供者照它返回的档位发请求，怎么写成线上字段归各提供者；有的端点没有对应的字段（如 Ollama 的音频端点遇到 `on`），这时不写、用模型自己的默认做法。
 - `thinkingLevelsOf` 把提供者实例配置里的三项（档位列表、默认档位、后台调用档位）读成 `ThinkingLevels`：列表逗号分隔、由浅到深，去掉首尾空白，空项不算，一项都没有时为 `undefined`（这个实例的模型不能调档）；同一个值写两遍、默认档位或后台调用档位不在列表里时抛配置错误（`configError`），消息写明是哪个值。`off`、`none`、`on`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 取本包字典里的名字（关、关、开、最低、低、中、高、很高、最高），别的值照写。
 - 摘要、标题、结构化提取这类机械任务要压低思考时，带模型的后台调用档位 `model.thinking?.background`（模型不能调时为 `undefined`）。
 - 会话设置「深度思考」存的是档位 id，可选项按会话生效的模型现取（plugin-agent 的字段，见 [plugin-agent](../plugins/plugin-agent.md)）。
@@ -284,12 +287,12 @@ export function estimateMsgTokens(msg: Message): number;
 ```ts
 import { events } from '@aalis/api-events';
 import { llm, type LLMModel, metered, retrying } from '@aalis/api-llm';
-import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
+import { definePlugin, lifecycle, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@acme/plugin-example-llm',
   reusable: true,
-  uses: { provide, events, lifecycle, logger },
+  uses: { provide, events, lifecycle },
   apply({ provide, events, lifecycle }) {
     const handle: LLMModel = {
       id: 'demo',

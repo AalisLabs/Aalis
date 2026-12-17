@@ -29,6 +29,16 @@ interface ModelClient {
   chatStream(model: string, request: ChatModelRequest, level: string | undefined): AsyncIterable<ChatStreamChunk>;
 }
 
+/** 重新取模型列表排着队做：每次都在前一次落定后才取，失败只交给对应的调用方 */
+export function serialRefresh<T>(reload: () => Promise<T>): () => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return () => {
+    const next = tail.then(reload, reload);
+    tail = next;
+    return next;
+  };
+}
+
 /** 每个模型登记一个句柄，同一服务商的句柄共用客户端和刷新方法。 */
 export class ModelHandle implements LLMModel {
   constructor(
@@ -181,16 +191,16 @@ export function statusHint(status: number) {
 
 export function responseErrors(truncate: (body: string, max: number, suffix: string) => string) {
   const bodyExcerpt = (body: string) => truncate(body.replace(/\s+/g, ' ').trim(), 500, '…');
-  function upstreamMessage(body: string): string {
-    let data: { error?: string | { message?: unknown }; message?: unknown } | null;
+  /** 应答体里的错误说明：解析过的给解析出的值，没解析的给原文 */
+  function upstreamMessage(body: unknown): string {
+    let data = body;
     try {
-      data = JSON.parse(body);
+      if (typeof body === 'string') data = JSON.parse(body);
     } catch {
       return '';
     }
-    const error = data?.error;
-    const message =
-      typeof error === 'string' ? error : typeof error?.message === 'string' ? error.message : data?.message;
+    const { error, message: own } = (data ?? {}) as { error?: string | { message?: unknown }; message?: unknown };
+    const message = typeof error === 'string' ? error : typeof error?.message === 'string' ? error.message : own;
     return typeof message === 'string' ? bodyExcerpt(message) : '';
   }
 

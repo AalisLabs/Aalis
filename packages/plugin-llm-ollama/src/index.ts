@@ -30,6 +30,7 @@ import {
   responseLines,
   responseText,
   retrying,
+  serialRefresh,
   splitModels,
   splitReasoning,
   TransientError,
@@ -259,9 +260,9 @@ class OllamaClient {
   }
 
   /** 应答流里报的错：整行摘录记 warn，抛出带上游说明的一行，没有说明时写详情见日志 */
-  private streamError(line: string): Error {
+  private streamError(line: string, data: unknown): Error {
     this.logger.warn(`Ollama 应答流里报错: ${bodyExcerpt(line)}`);
-    const message = upstreamMessage(line);
+    const message = upstreamMessage(data);
     return new TextError(textClauses([t('streamError'), message ? t('upstreamMessage', { message }) : t('seeLogs')]));
   }
 
@@ -400,7 +401,7 @@ class OllamaClient {
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
 
-    if (hasResponseError(data?.error)) throw this.streamError(text);
+    if (hasResponseError(data?.error)) throw this.streamError(text, data);
     checkMessage(data, false);
     const parts = splitReasoning({ content: data.message.content, reasoning: data.message.thinking });
     const result: ChatResponse = {
@@ -497,7 +498,7 @@ class OllamaClient {
         timer.signal.throwIfAborted();
         if (!line.trim()) continue;
         const data = this.parseJsonBody(response.status, line) as OllamaChatResponse;
-        if (hasResponseError(data?.error)) throw this.streamError(line);
+        if (hasResponseError(data?.error)) throw this.streamError(line, data);
         checkMessage(data, true);
         const { message, done } = data;
         finishReason = readFinishReason(data.done_reason) ?? finishReason;
@@ -721,7 +722,7 @@ class OllamaClient {
       }>;
       usage?: CompatUsage;
     };
-    if (hasResponseError(data?.error)) throw this.streamError(text);
+    if (hasResponseError(data?.error)) throw this.streamError(text, data);
     const choice = firstChoice(data?.choices);
     const { message, finish_reason } = choice ?? {};
     const finishReason = readFinishReason(finish_reason);
@@ -875,14 +876,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   const registered = new Map<string, () => void>();
 
   // 关闭模型发现时没有可重新发现的列表，故不提供 refresh。
-  const refresh = cfg.discoverModels ? enqueueRefresh : undefined;
-  let refreshTail: Promise<unknown> = Promise.resolve();
-  function enqueueRefresh() {
-    // 每次刷新都在前一次落定后才取列表，失败只交给对应的调用方。
-    const next = refreshTail.then(refreshModels, refreshModels);
-    refreshTail = next;
-    return next;
-  }
+  const refresh = cfg.discoverModels ? serialRefresh(refreshModels) : undefined;
 
   /** 登记一个 model entry；已登记或被跳过时返回 false */
   function registerOne(modelId: string, detected: string[] | null): boolean {

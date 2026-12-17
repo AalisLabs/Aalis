@@ -196,10 +196,10 @@ export class CompatClient {
   }
 
   /** 上游在应答流里报的错：整帧摘录记 warn，抛出带上游说明的一行，没有说明时写详情见日志 */
-  private streamError(frame: string): Error {
+  private streamError(frame: string, data: unknown): Error {
     const { provider } = this.dialect;
     this.logger.warn(`${provider} 应答流里报错: ${bodyExcerpt(frame)}`);
-    const message = upstreamMessage(frame);
+    const message = upstreamMessage(data);
     return new TextError(
       textClauses([t('streamError', { provider }), message ? t('upstreamMessage', { message }) : t('seeLogs')]),
     );
@@ -329,7 +329,7 @@ export class CompatClient {
     if (!response.ok) throw this.apiError(response.status, text, model, level);
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
-    if (hasResponseError(data?.error)) throw this.streamError(text);
+    if (hasResponseError(data?.error)) throw this.streamError(text, data);
     const choice = firstChoice(data?.choices);
 
     if (!choice) {
@@ -463,7 +463,7 @@ export class CompatClient {
           }>;
           usage?: APIUsage;
         };
-        if (hasResponseError(data?.error)) throw this.streamError(payload);
+        if (hasResponseError(data?.error)) throw this.streamError(payload, data);
         if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
         const choice = firstChoice(data.choices);

@@ -135,7 +135,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function setup(opts: SetupOptions = {}) {
+async function setup(opts: SetupOptions) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -1310,9 +1310,9 @@ describe('plugin-memory-vector：召回片段写出说话的位置', () => {
 
 describe('扩窗不带出当前会话里截断点之后一到就记下的', () => {
   /** 带内存记忆与存档的向量记忆，命中表开着往里加；queue 在当前会话里一到就记下一句（还没补成最终的样子），交回它的那条消息 */
-  async function pendingSetup(contextExpand: Record<string, unknown>) {
+  async function pendingSetup() {
     const hits: VectorSearchResult[] = [];
-    const s = await setup({ withMemory: true, withArchive: true, contextExpand, hits });
+    const s = await setup({ withMemory: true, withArchive: true, contextExpand: { window: 1 }, hits });
     const archive = s.host.services.use.get(messageArchive);
     const inner = s.host.services.use.get(memory);
     if (!archive || !inner) throw new Error('存档与记忆应已提供');
@@ -1326,7 +1326,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
   }
 
   it('扩窗时消息表里定位不到命中点：这一次请求里已有的那一条按向量元数据补时也不收', async () => {
-    const s = await pendingSetup({ window: 1 });
+    const s = await pendingSetup();
     const at = BASE_TS + 3000;
     s.hits.push(
       hit(0.9, { sessionId: 's-cur', timestamp: at, content: '<这一轮>' }),
@@ -1347,7 +1347,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
   });
 
   it('memory_recall：命中点前后的邻居不给最后一条回合记录的截断点之后一到就记下的；之后一轮的截断点越过它时照常给', async () => {
-    const s = await pendingSetup({ window: 1 });
+    const s = await pendingSetup();
     const before = Date.now() - 60_000;
     await s.inner.saveMessage('s-cur', { role: 'user', content: '<旧话>', timestamp: before });
     const incoming = await s.queue('<排着>');
@@ -1375,7 +1375,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
   });
 
   it('memory_recall：一到就记下、已补成最终样子的（判完不回）不等截断点越过它，照常作为邻居给', async () => {
-    const s = await pendingSetup({ window: 1 });
+    const s = await pendingSetup();
     const before = Date.now() - 60_000;
     await s.inner.saveMessage('s-cur', { role: 'user', content: '<旧话>', timestamp: before });
     const incoming = await s.queue('<判完>');
@@ -1394,7 +1394,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
   });
 
   it('写进历史之后、它的 message-archive:written 还在派发时召回：作为命中点后面的邻居也不收', async () => {
-    const s = await pendingSetup({ window: 1 });
+    const s = await pendingSetup();
     const before = Date.now() - 60_000;
     await s.inner.saveMessage('s-cur', { role: 'user', content: '<旧话>', timestamp: before });
     s.hits.push(hit(0.9, { sessionId: 's-cur', timestamp: before, content: '<旧话>' }));

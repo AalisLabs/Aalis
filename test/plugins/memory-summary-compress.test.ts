@@ -9,6 +9,7 @@ import {
   endTurn,
   fakeSummaryLLM,
   requestTokens,
+  seed,
   setupSummary,
   startTurn,
   usageEvent,
@@ -33,12 +34,6 @@ async function setup(...args: Parameters<typeof setupSummary>) {
   const statuses: string[] = [];
   env.host.events.use.on('session:step', info => void statuses.push(`${info.sessionId}:${info.status}`));
   return { ...env, statuses };
-}
-
-async function seed(memory: MemoryService, sessionId: string, count: number): Promise<void> {
-  for (let i = 0; i < count; i++) {
-    await memory.saveMessage(sessionId, { role: i % 2 === 0 ? 'user' : 'assistant', content: `第 ${i} 条消息` });
-  }
 }
 
 const active = (memory: MemoryService, sessionId: string) => memory.getHistory(sessionId, Infinity);
@@ -79,7 +74,7 @@ describe('plugin-memory-summary: 压缩随停用中止', () => {
       child: () => logger,
     };
     const { app, memory, compression } = await setup({}, llm.model, logger);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
     const failure = compression.compress('s', { reason: 'manual' }).then(
       () => undefined,
       (err: unknown) => err,
@@ -105,7 +100,7 @@ describe('plugin-memory-summary: 思考档位', () => {
       background: 'low',
     };
     const { memory, compression } = await setup({}, { ...llm.model, thinking });
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
 
     await compression.compress('s', { reason: 'manual' });
 
@@ -117,7 +112,7 @@ describe('plugin-memory-summary: 手动压缩', () => {
   it('历史只有 3 条：照常报进度，三条全部进摘要，活跃历史只剩分隔标记', async () => {
     const llm = fakeSummaryLLM();
     const { memory, compression, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
 
     await compression.compress('s', { reason: 'manual' });
 
@@ -129,7 +124,7 @@ describe('plugin-memory-summary: 手动压缩', () => {
 
   it('排在前面的监听方处理开始很慢：后面的监听方照样先收到开始、再收到结束', async () => {
     const { host, memory, compression } = await setup({}, fakeSummaryLLM().model);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
     const { promise: slow, resolve: release } = deferred();
     host.events.use.on('session:step', async info => {
       if (info.status === 'start') await slow;
@@ -152,7 +147,7 @@ describe('plugin-memory-summary: 手动压缩', () => {
     expect(await active(memory, 't')).toMatchObject([{ toolCalls: [call('a')] }]);
     expect(statuses).toEqual([]);
 
-    await seed(memory, 's', 2);
+    await seed(memory, 2);
     await compression.compress('s', { reason: 'manual' });
     await compression.compress('s', { reason: 'manual' });
     expect(statuses).toEqual(['s:start', 's:done']);
@@ -163,7 +158,7 @@ describe('plugin-memory-summary: 手动压缩', () => {
   it('同一会话正在压缩时再压：拒绝并说明，不另行发起一次', async () => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 4);
+    await seed(memory, 4);
     const first = compression.compress('s', { reason: 'manual' });
     await expect.poll(() => llm.requests.length).toBe(1);
     await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('正在压缩');
@@ -182,7 +177,7 @@ describe('plugin-memory-summary: 手动压缩', () => {
   it('压缩期间到达的消息不受影响：落定后仍在活跃历史里，不进这次的摘要', async () => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 4);
+    await seed(memory, 4);
     const done = compression.compress('s', { reason: 'manual' });
     await expect.poll(() => llm.requests.length).toBe(1);
     await memory.saveMessage('s', { role: 'user', content: '压缩期间的提问' });
@@ -202,7 +197,7 @@ describe('plugin-memory-summary: 切分点', () => {
   ])('快照末尾的工具调用组没写全（%s）：切分点退到它之前，它与随后写入的结果都留在活跃历史里', async (_label, before) => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
     await memory.saveMessage('s', { role: 'assistant', content: '', toolCalls: [call('a'), call('b')] });
     const result = (id: string) => memory.saveMessage('s', { role: 'tool', toolCallId: id, content: `结果 ${id}` });
     for (const id of before) await result(id);
@@ -236,7 +231,7 @@ describe('plugin-memory-summary: 切分点', () => {
   it('没写全的组里夹着别的消息（按时间戳读历史的存储，组写入期间到的排在调用与结果之间）：切分点照样退到组首之前，夹进来的与随后写入的结果都留在活跃历史里', async () => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
     await memory.saveMessage('s', { role: 'assistant', content: '', toolCalls: [call('a'), call('b')] });
     await memory.saveMessage('s', { role: 'user', content: '<夹进来>' });
     await memory.saveMessage('s', { role: 'tool', toolCallId: 'a', content: '结果 a' });
@@ -262,7 +257,7 @@ describe('plugin-memory-summary: 切分点', () => {
   it('调用写下、结果还没写时又写进了别的消息（工具执行当中发出的文件、别人这时说的话）：切分点照样退到组首之前，它们与随后写入的结果都留在活跃历史里', async () => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
     await memory.saveMessage('s', { role: 'assistant', content: '', toolCalls: [call('a')] });
     await memory.saveMessage('s', { role: 'user', content: '<执行当中>' });
 
@@ -286,7 +281,7 @@ describe('plugin-memory-summary: 切分点', () => {
   it('执行当中进程退出留下的没写全的组，之后又有一轮写下了回合记录：不再等它的结果，照常压进摘要', async () => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 3);
+    await seed(memory, 3);
     await memory.saveMessage('s', {
       role: 'assistant',
       content: '<更早一轮的答>',
@@ -337,7 +332,7 @@ describe('plugin-memory-summary: 落笔前核对', () => {
 
   it('写摘要与归档之间又追加了一条：它在段外，照常压成，追加的那条留在活跃历史里', async () => {
     const { memory, compression, statuses } = await setup();
-    await seed(memory, 's', 4);
+    await seed(memory, 4);
     const save = memory.saveMetadata.bind(memory);
     memory.saveMetadata = async (namespace, key, data) => {
       await save(namespace, key, data);
@@ -408,7 +403,7 @@ describe('plugin-memory-summary: 没压成', () => {
     const model = { ...fakeSummaryLLM().model, ...behavior } as LLMModel;
     const { memory, compression, statuses } = await setup({}, model);
     await memory.saveMetadata('summary', 's', { summary: 'GOOD-OLD-SUMMARY' });
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
 
     await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('摘要模型');
 
@@ -431,7 +426,7 @@ describe('plugin-memory-summary: 没压成', () => {
       },
     } as LLMModel;
     const { memory, compression } = await setup({}, model);
-    await seed(memory, 's', 2);
+    await seed(memory, 2);
     await compression.compress('s', { reason: 'manual' });
     expect(await summaryOf(memory, 's')).toBe(expected);
   });
@@ -441,7 +436,7 @@ describe('plugin-memory-summary: 后台触发', () => {
   it('只认这一轮的用量：不带 turnId 的快照、上一轮留下的用量远超阈值也不触发', async () => {
     const llm = fakeSummaryLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     const far = { used: 990, compressible: 900 };
 
     await host.events.use.emit('token:usage', usageEvent('s', far));
@@ -458,7 +453,7 @@ describe('plugin-memory-summary: 后台触发', () => {
   it.each(['aborted', 'interrupted', 'error'] as const)('结局为 %s 的回合不判', async outcome => {
     const llm = fakeSummaryLLM();
     const { host, memory } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     await endTurn(host, 's', { used: 990, compressible: 900 }, { outcome });
     await settle();
     expect(llm.requests).toHaveLength(0);
@@ -467,11 +462,11 @@ describe('plugin-memory-summary: 后台触发', () => {
   it('回差：压完后用量仍到线、可压缩部分不到线的一半时不触发；涨到线的一半后再压', async () => {
     const llm = fakeSummaryLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     await endTurn(host, 's', { used: 900, compressible: 500 });
     await expect.poll(() => statuses).toEqual(['s:start', 's:done']);
 
-    await seed(memory, 's', 2);
+    await seed(memory, 2);
     await endTurn(host, 's', { used: 850, compressible: 399 });
     await settle();
     expect(llm.requests).toHaveLength(1);
@@ -483,7 +478,7 @@ describe('plugin-memory-summary: 后台触发', () => {
   it('有效阈值：压缩线 × 窗口高于裁剪预算时按裁剪预算判', async () => {
     const llm = fakeSummaryLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     await endTurn(host, 's', { used: 499, compressible: 400, tokenBudget: 500 });
     await settle();
     expect(statuses).toEqual([]);
@@ -505,7 +500,7 @@ describe('plugin-memory-summary: 后台触发', () => {
     });
     const { host, memory, statuses } = await setup({}, llm.model);
     await memory.saveMetadata('summary', 's', { summary: 'OLD-SUMMARY' });
-    await seed(memory, 's', 20);
+    await seed(memory, 20);
 
     await endTurn(host, 's', trimmed(750));
     await expect.poll(() => statuses).toEqual(['s:start', 's:error']);
@@ -530,7 +525,7 @@ describe('plugin-memory-summary: 后台触发', () => {
       },
     });
     const { host, memory } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     const retried: number[] = [];
     for (let turn = 1; turn <= 100; turn++) {
       const before = llm.requests.length;
@@ -544,7 +539,7 @@ describe('plugin-memory-summary: 后台触发', () => {
   it('压缩落定之前开始、落定之后才结束的一轮不判：它的用量是按压缩之前的历史算的', async () => {
     const llm = gatedLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     await endTurn(host, 's', { used: 900, compressible: 500 });
     await expect.poll(() => llm.requests.length).toBe(1);
 
@@ -565,7 +560,7 @@ describe('plugin-memory-summary: 后台触发', () => {
   it('这一轮最后一次用量之后、回合结束之前到了一条快照：仍按这一轮的用量判', async () => {
     const llm = fakeSummaryLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     const turn = startTurn(host, 's');
     await host.events.use.emit(
       'token:usage',
@@ -576,12 +571,15 @@ describe('plugin-memory-summary: 后台触发', () => {
     await expect.poll(() => statuses).toEqual(['s:start', 's:done']);
   });
 
-  it('清空之前开始、清空之后才结束的一轮不判：它的用量是按清空之前的历史算的', async () => {
+  it.each([
+    { scope: 'session', sessionId: 's' },
+    { scope: 'all' },
+  ] as const)('清空（$scope）之前开始、清空之后才结束的一轮不判：它的用量是按清空之前的历史算的', async target => {
     const llm = fakeSummaryLLM();
     const { host, memory, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     const turn = startTurn(host, 's');
-    await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's', results: [] });
+    await host.hooks.use.run('memory:clear', { ...target, results: [] });
     await turn.end({ used: 900, compressible: 500 });
     await settle();
     expect(llm.requests).toHaveLength(0);
@@ -603,14 +601,14 @@ describe('plugin-memory-summary: 后台触发', () => {
       },
     });
     const { host, memory, compression, statuses } = await setup({}, llm.model);
-    await seed(memory, 's', 6);
+    await seed(memory, 6);
     await endTurn(host, 's', { used: 900, compressible: 500 });
     await expect.poll(() => statuses).toEqual(['s:start', 's:error']);
 
     fail = false;
     if (reset === 'manual') await compression.compress('s', { reason: 'manual' });
     else await host.hooks.use.run('memory:clear', { scope: reset, sessionId: 's', results: [] });
-    await seed(memory, 's', 2);
+    await seed(memory, 2);
     const before = llm.requests.length;
     await endTurn(host, 's', { used: 900, compressible: 500 });
     await expect.poll(() => llm.requests.length).toBe(before + 1);
@@ -700,7 +698,7 @@ describe('plugin-memory-summary: 一次装不下', () => {
   it('摘要模型的窗口装不下输出上限：拒绝并说明（输出上限是物理上限 min(512, 512 / 4) = 128），不调模型', async () => {
     const llm = fakeSummaryLLM({ contextLength: 512, maxOutputTokens: 512 });
     const { memory, compression } = await setup({}, llm.model);
-    await seed(memory, 's', 2);
+    await seed(memory, 2);
     await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow(
       '摘要模型的上下文窗口（512）装不下提示词、已有摘要与摘要的输出上限（128）',
     );

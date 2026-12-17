@@ -61,8 +61,6 @@ async function setup() {
 async function seedSummary(store: MemoryService, sessionId: string, summary: string): Promise<void> {
   await store.saveMetadata(SUMMARY_NAMESPACE, sessionId, {
     summary,
-    coveredUpTo: 10,
-    messageCount: 30,
     updatedAt: FIXED_TS,
   });
 }

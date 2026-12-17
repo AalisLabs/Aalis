@@ -553,11 +553,8 @@ async function run(caps: Caps): Promise<void> {
    * 才重试。按轮数退避而不按用量又涨了多少：用量是硬裁剪之后量的，涨到裁剪预算就不再涨
    */
   const failures = new Map<string, { count: number; turns: number }>();
-  /**
-   * 每次压缩成功时计数加一。回合开始时记录计数，清空时标记在途回合。回合期间压缩或清空过，用量就不能用于判定下一次压缩。
-   */
-  const compressions = new Map<string, number>();
-  const turnStarts = new Map<string, { sessionId: string; compressions: number; cleared: boolean }>();
+  /** 每个会话最近开始的回合（turnId）。压成或清空时丢掉：那之后才结束的一轮，用量是按那之前的历史算的，不能用来判下一次压缩 */
+  const openTurns = new Map<string, string>();
 
   /** 这个会话此刻的自动压缩线：每次现读，改了下一轮即生效。platform 是入口平台：没有出生平台的会话按它选平台档 */
   const compressAtOf = (sessionId: string, platform?: string) => fields.get(sessionId, { platform }).compressAt;
@@ -1034,7 +1031,7 @@ async function run(caps: Caps): Promise<void> {
         });
       });
       await pending.storage;
-      compressions.set(sessionId, (compressions.get(sessionId) ?? 0) + 1);
+      openTurns.delete(sessionId);
       failures.delete(sessionId);
       await report('done');
     } catch (err) {
@@ -1089,15 +1086,9 @@ async function run(caps: Caps): Promise<void> {
     if (usage.turnId) turnUsages.set(usage.sessionId, usage);
   });
 
-  // 回合从开始（agent:turn:before）到它的 next 返回为止：记下开始时的压缩次数与清空标记，被下游拦下、出错的一轮同样在 finally 里丢掉
-  hooks.use.middleware('agent:turn:before', async (data, next) => {
-    const { sessionId } = data;
-    turnStarts.set(data.turnId, { compressions: compressions.get(sessionId) ?? 0, sessionId, cleared: false });
-    try {
-      await next();
-    } finally {
-      turnStarts.delete(data.turnId);
-    }
+  hooks.use.middleware('agent:turn:before', (data, next) => {
+    openTurns.set(data.sessionId, data.turnId);
+    return next();
   });
 
   // === 回合结束时判一次是否该压缩（只判回复了与没回复的回合：被停下、被打断与出错的不判）===
@@ -1110,9 +1101,7 @@ async function run(caps: Caps): Promise<void> {
     if (data.outcome !== 'replied' && data.outcome !== 'silent') return;
     const { sessionId } = data;
     const usage = turnUsages.get(sessionId);
-    const start = turnStarts.get(data.turnId);
-    if (usage?.turnId !== data.turnId || !start || start.cleared) return;
-    if (start.compressions !== (compressions.get(sessionId) ?? 0)) return;
+    if (usage?.turnId !== data.turnId || openTurns.get(sessionId) !== data.turnId) return;
     if (busy(sessionId) || isClearing(sessionId)) return;
     const failure = failures.get(sessionId);
     if (failure && ++failure.turns < Math.min(2 ** failure.count, MAX_RETRY_INTERVAL_TURNS)) return;
@@ -1149,17 +1138,16 @@ async function run(caps: Caps): Promise<void> {
     }
     const matches = (id: string) => data.scope === 'all' || id === data.sessionId;
     const resetTurns = () => {
-      for (const turn of turnStarts.values()) if (matches(turn.sessionId)) turn.cleared = true;
       if (data.scope === 'all') {
         turnUsages.clear();
         lastUsages.clear();
         failures.clear();
-        compressions.clear();
+        openTurns.clear();
       } else if (data.sessionId) {
         turnUsages.delete(data.sessionId);
         lastUsages.delete(data.sessionId);
         failures.delete(data.sessionId);
-        compressions.delete(data.sessionId);
+        openTurns.delete(data.sessionId);
       }
     };
     const provider = selectedMemory();

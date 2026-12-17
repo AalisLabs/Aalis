@@ -10,6 +10,7 @@ import {
   parseModels,
   parseProviderCapabilities,
   retrying,
+  serialRefresh,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { network } from '@aalis/api-network';
@@ -89,14 +90,7 @@ export async function provideModels(
   const registered = new Map<string, () => void>();
 
   // 没开或关闭了模型发现时不提供 refresh：没有可重新发现的列表
-  const refresh = dialect.refreshable && config.discoverModels ? enqueueRefresh : undefined;
-  let refreshTail: Promise<unknown> = Promise.resolve();
-  function enqueueRefresh() {
-    // 每次刷新都在前一次落定后才取列表，失败只交给对应的调用方。
-    const next = refreshTail.then(refreshModels, refreshModels);
-    refreshTail = next;
-    return next;
-  }
+  const refresh = dialect.refreshable && config.discoverModels ? serialRefresh(refreshModels) : undefined;
 
   function registerOne(modelId: string): void {
     const capabilities = new Set([

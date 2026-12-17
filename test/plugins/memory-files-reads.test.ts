@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import { openFilesMemory } from '../fixtures/files-memory.js';
+import { openForTest as open } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件记忆读文件的次数：两个文件都只在内存里留位置表，第一次用到与文件变了时整份读一遍建表；写入与重写的同时改好表，不为写而
@@ -51,18 +51,10 @@ vi.mock('node:fs/promises', async importOriginal => {
   };
 });
 
-let opened: Awaited<ReturnType<typeof openFilesMemory>> | undefined;
-afterEach(async () => {
-  await opened?.stop();
-  opened = undefined;
+beforeEach(() => {
   calls.length = 0;
   hooks.onOpen = undefined;
 });
-
-async function open(config?: Record<string, unknown>) {
-  opened = await openFilesMemory(config);
-  return opened;
-}
 
 /** 这个文件发生了几次指定操作 */
 const count = (kind: (typeof calls)[number]['kind'], file: string) =>
