@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import { VersionDialog } from '../../packages/plugin-webui-client/src/plugins/VersionDialog.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -231,8 +232,8 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   expect(screen.getByText('^0.34')).toBeTruthy();
   expect(screen.getByText(/2026/)).toBeTruthy();
   fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
-  expect(screen.getByRole('option', { name: '1.1.0，stable' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('option', { name: '1.0.0，stable，不可降级' }));
+  expect(screen.getByRole('option', { name: '1.1.0，正式版' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('option', { name: '1.0.0，正式版，不可降级' }));
   expect(await screen.findByText('暂无发布时间')).toBeTruthy();
   expect(screen.getByText('此版本未声明 npm 包依赖')).toBeTruthy();
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
@@ -270,7 +271,7 @@ it('详情按市场所选的档取版本表，从版本表装选中的版本时�
   );
   choose(screen.getByRole('combobox', { name: '发行渠道' }), '含 RC、Beta');
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
-  choose(await screen.findByRole('combobox', { name: '选择版本' }), `${rc}，rc`);
+  choose(await screen.findByRole('combobox', { name: '选择版本' }), `${rc}，RC 版`);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }));
   fireEvent.click(
     within(await screen.findByRole('dialog', { name: '安装「first」？' })).getByRole('button', { name: '安装' }),
@@ -308,7 +309,7 @@ it('默认档的卡片是 latest 指着的预发布号认不出的版本时，�
   );
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
   const dialog = within(await screen.findByRole('dialog'));
-  expect((await dialog.findByRole('combobox', { name: '选择版本' })).textContent).toBe(`${next}，other`);
+  expect((await dialog.findByRole('combobox', { name: '选择版本' })).textContent).toBe(`${next}，其他预发布版`);
   fireEvent.click(dialog.getByRole('button', { name: '安装' }));
   fireEvent.click(
     within(await screen.findByRole('dialog', { name: '安装「first」？' })).getByRole('button', { name: '安装' }),
@@ -319,6 +320,59 @@ it('默认档的卡片是 latest 指着的预发布号认不出的版本时，�
     version: next,
     channel: 'stable',
   });
+});
+
+it('详情版本下拉里每一版的成熟度按界面语言写，不写原样的标识', async () => {
+  const rows = [
+    ['1.0.0', 'stable'],
+    ['1.1.0-rc.1', 'rc'],
+    ['1.1.0-beta.1', 'beta'],
+    ['1.1.0-alpha.1', 'alpha'],
+    ['1.1.0-next.1', 'other'],
+  ];
+  vi.stubGlobal('fetch', async (path: string) => {
+    const version = new URLSearchParams(path.split('?')[1]).get('version');
+    return Response.json(
+      version
+        ? { version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} }
+        : { versions: rows.map(([version, channel]) => ({ version, channel, upgradable: true })) },
+    );
+  });
+  const labels = async () => {
+    const { unmount } = render(
+      <VersionDialog
+        pkg={pkg('first')}
+        channel="prerelease"
+        busy={false}
+        canChoose
+        onClose={() => {}}
+        onChoose={() => {}}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('combobox'));
+    const options = screen.getAllByRole('option').map(option => option.textContent);
+    unmount();
+    return options;
+  };
+  expect(await labels()).toEqual([
+    '1.0.0，正式版',
+    '1.1.0-rc.1，RC 版',
+    '1.1.0-beta.1，Beta 版',
+    '1.1.0-alpha.1，Alpha 版',
+    '1.1.0-next.1，其他预发布版',
+  ]);
+  setLanguage({ chain: ['en'], timeZone: 'UTC', packs: new Map() });
+  try {
+    expect(await labels()).toEqual([
+      '1.0.0, stable',
+      '1.1.0-rc.1, RC',
+      '1.1.0-beta.1, beta',
+      '1.1.0-alpha.1, alpha',
+      '1.1.0-next.1, other prerelease',
+    ]);
+  } finally {
+    setLanguage({ chain: [], timeZone: 'UTC', packs: new Map() });
+  }
 });
 
 it('版本对话框的档变了时，按新的档重取版本表', async () => {
@@ -365,11 +419,11 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
     within(screen.getByRole('dialog')).getByRole('button', { name: '更新到此版本' }).hasAttribute('disabled'),
   ).toBe(true);
   fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
-  expect(screen.getByRole('option', { name: '1.0.0，stable，已安装' })).toBeTruthy();
-  expect(screen.getByRole('option', { name: '0.9.0，stable，不可降级' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: '1.0.0，正式版，已安装' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: '0.9.0，正式版，不可降级' })).toBeTruthy();
 });
 
-it('第二页切换发布来源时，从第一页查第三方稳定插件；空结果仍可清除筛选', async () => {
+it('第二页切换发布来源时，从第一页查默认档的第三方插件；空结果仍可清除筛选', async () => {
   const third = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=available&publisher=third-party';
   const community = { ...pkg('@community/plugin-budget'), official: false };
   app = await renderApp(
@@ -410,7 +464,7 @@ it('第二页切换发布来源时，从第一页查第三方稳定插件；空�
   expect(screen.getByText('@aalis/plugin-first')).toBeTruthy();
 });
 
-it('稳定渠道不能安装只有预览版的包', async () => {
+it('默认档查不到最新版（卡片版本为空）时不能安装，详情仍可打开', async () => {
   app = await renderApp(
     '/market',
     {},
@@ -423,7 +477,8 @@ it('稳定渠道不能安装只有预览版的包', async () => {
   expect(screen.getByRole('button', { name: '详情' })).toBeTruthy();
 });
 
-it('市场每页十项，系统组件与市场包合并后仍分页，刷新后页数缩小就回到有内容的页', async () => {
+it('市场每页十项，系统组件与市场包合并后仍分页；刷新时系统组件与市场包一样带 fresh=1 重取，页数缩小就回到有内容的页', async () => {
+  const core = { name: '@aalis/core', version: '1.0.0', kind: 'core', origin: 'registry', updatable: false };
   app = await renderApp(
     '/market',
     {},
@@ -431,9 +486,8 @@ it('市场每页十项，系统组件与市场包合并后仍分页，刷新后�
       [first]: { packages: ten, total: 10 },
       [all]: { packages: ten, total: 10 },
       [`${all}&fresh=1`]: { packages: [pkg('zz-fresh')], total: 1 },
-      '/api/system-components?channel=stable': {
-        components: [{ name: '@aalis/core', version: '1.0.0', kind: 'core', origin: 'registry', updatable: false }],
-      },
+      '/api/system-components?channel=stable': { components: [core] },
+      '/api/system-components?channel=stable&fresh=1': { components: [core] },
     },
   );
   await screen.findByText('@aalis/zz-0');
@@ -447,6 +501,7 @@ it('市场每页十项，系统组件与市场包合并后仍分页，刷新后�
   fireEvent.click(screen.getByRole('button', { name: '刷新' }));
   await screen.findByText('zz-fresh');
   expect(screen.getByText('@aalis/core')).toBeTruthy();
+  expect(restCalls().map(call => call.path)).toContain('/api/system-components?channel=stable&fresh=1');
   expect(screen.queryByRole('button', { name: '上一页' })).toBeNull();
 });
 

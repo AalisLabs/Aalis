@@ -469,13 +469,14 @@ describe('create-aalis --yes', () => {
     });
     const registryUrl = `http://127.0.0.1:${registry}`;
     const args = ['my-bot', '--tier', 'bare', '--no-install', '--channel', 'beta', '--registry', registryUrl];
-    await run(process.execPath, ['--import', tsx, cli, ...args], {
+    const { stdout } = await run(process.execPath, ['--import', tsx, cli, ...args], {
       cwd: dir,
       timeout: 10_000,
       env: { ...ZH_ENV, OLLAMA_HOST: '127.0.0.1:9' },
     });
     const pkg = JSON.parse(await readFile(join(dir, 'my-bot', 'package.json'), 'utf-8'));
     expect(pkg.dependencies).toEqual({ '@aalis/core': '0.24.0-beta.2', '@aalis/runtime': '0.24.0-beta.2' });
+    expect(stdout, '各包都按渠道定下了版本，不提示').not.toContain('渠道定下版本');
   });
 
   it('探到的 Ollama 里只有嵌入模型：写明先下载一个对话模型，「下一步」里有 ollama pull', async () => {

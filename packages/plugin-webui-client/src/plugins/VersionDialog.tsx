@@ -1,17 +1,28 @@
 import type { MarketplacePackage, PackageRequest, WebuiRestResponse } from '@aalis/api-webui';
+import type { TextRef } from '@aalis/schema-i18n';
 import { LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Select } from '../components/Select';
 import { fullTime, partsText } from '../format';
-import { tr } from '../language';
+import { text, tr } from '../language';
 import { getJson, isRecord } from '../rest';
+import { t } from '../texts';
 
 type Versions = WebuiRestResponse<'GET /api/marketplace/versions'>;
 type VersionRow = Extract<Versions, { versions: unknown }>['versions'][number];
 type Details = Extract<Versions, { version: string }>;
 type VersionDetails = Omit<Details, 'version' | 'service'> & { service?: Partial<Details['service']> };
+
+/** 版本下拉里每一版后面写的成熟度 */
+const MATURITY: Record<VersionRow['channel'], TextRef> = {
+  stable: t('marketMaturityStable'),
+  rc: t('marketMaturityRc'),
+  beta: t('marketMaturityBeta'),
+  alpha: t('marketMaturityAlpha'),
+  other: t('marketMaturityOther'),
+};
 
 function stringMap(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every(item => typeof item === 'string');
@@ -177,7 +188,7 @@ export function VersionDialog({
             value: row.version,
             label: partsText([
               row.version,
-              row.channel,
+              text(MATURITY[row.channel]),
               row.version === installedVersion
                 ? tr('marketInstalledVersion')
                 : !row.upgradable && tr('marketNoDowngrade'),

@@ -470,6 +470,60 @@ it.each([
   expect((await get('/api/marketplace')).body).toMatchObject({ packages: [{ name: '@zz/api-b' }] });
 });
 
+it('系统组件的最新版与市场卡片共用按源、包名、档缓存的版本清单：卡片取过的与再次打开都不再向安装源取，fresh=1 时重取并写回缓存；同时最多取 8 个，取不到的只缺这一行', async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `@zz/api-many-${i}`);
+  const broken = names[11];
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({ dependencies: Object.fromEntries(names.map(name => [name, '^0.1.0'])) }),
+  );
+  for (const name of names) {
+    mkdirSync(join(project, 'node_modules', name), { recursive: true });
+    writeFileSync(
+      join(project, 'node_modules', name, 'package.json'),
+      JSON.stringify({ name, version: '0.1.0', keywords: ['aalis', 'aalis-api'] }),
+    );
+  }
+  let active = 0;
+  let peak = 0;
+  let beta = '0.3.0-beta.1';
+  vi.mocked(fetch).mockImplementation(async input => {
+    const url = String(input);
+    requested.push(url);
+    if (url.startsWith(`${SEARCH}/-/v1/search`)) {
+      const hit = { package: { name: names[0], keywords: ['aalis-api'] } };
+      return json({ objects: url.includes('aalis-api') ? [hit] : [] });
+    }
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+    if (url === `${INSTALL}/${broken}`) return new Response('busy', { status: 503 });
+    return json({ 'dist-tags': { latest: '0.2.0' }, versions: { '0.2.0': {}, [beta]: {} } });
+  });
+  const { get } = mount(installSource);
+  const fetched = () => requested.filter(url => url.startsWith(`${INSTALL}/`)).length;
+  const latest = async (query: Record<string, string> = {}) => {
+    const { components } = (await get('/api/system-components', { channel: 'beta', ...query })).body as {
+      components: Component[];
+    };
+    return Object.fromEntries(components.map(c => [c.name, c.latest]));
+  };
+  const expected = () => Object.fromEntries(names.map(name => [name, name === broken ? undefined : beta]));
+  await get('/api/marketplace', { kind: 'all', channel: 'beta' });
+  expect(fetched()).toBe(1);
+  expect(await latest()).toEqual(expected());
+  expect(fetched()).toBe(names.length);
+  expect(peak).toBe(8);
+  expect(await latest()).toEqual(expected());
+  expect(fetched()).toBe(names.length);
+  beta = '0.3.0-beta.2';
+  expect(await latest({ fresh: '1' })).toEqual(expected());
+  expect(fetched()).toBe(names.length * 2);
+  expect(await latest()).toEqual(expected());
+  expect(fetched()).toBe(names.length * 2);
+});
+
 describe('全量可更新清单', () => {
   it('按安装集枚举插件与系统组件，不依赖市场检索与分页', async () => {
     const { get } = mount(installSource, ['zz-plugin-a', '@zz/api-b']);

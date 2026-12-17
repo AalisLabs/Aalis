@@ -747,10 +747,10 @@ async function fetchTagVersion(registry: string, pkg: string, tag: string): Prom
 const CHANNELS = ['rc', 'beta', 'alpha'] as const;
 type Channel = (typeof CHANNELS)[number];
 
-/** `--channel` 的值：没给时为 undefined，认不出时抛出写明可选值的错误 */
+/** `--channel` 的值，与 `--tier` 一样不分大小写：没给时为 undefined，认不出时抛出写明可选值的错误 */
 export function parseChannel(value: string | undefined): Channel | undefined {
   if (value === undefined) return undefined;
-  const channel = CHANNELS.find(name => name === value);
+  const channel = CHANNELS.find(name => name === value.toLowerCase());
   if (!channel) throw new TextError(t('unknownChannel', { channel: value }));
   return channel;
 }
@@ -1120,10 +1120,12 @@ export async function npmInstall(dir: string): Promise<TextRef | undefined> {
 function argValue(flag: string): string | undefined {
   // 兼容两种写法：`--tier minimal` 与 `--tier=minimal`。后者若不认，TTY 下会静默掉回交互向导、
   // 非 TTY 下则撞上「检测到非交互式环境」退出——报错指向 TTY，把人往错误方向引。
-  const eq = argv.find(a => a.startsWith(`${flag}=`));
-  if (eq !== undefined) return eq.slice(flag.length + 1);
-  const i = argv.indexOf(flag);
-  return i >= 0 ? argv[i + 1] : undefined;
+  // 同一个参数写了多次时取命令行里最后一次，不论哪种写法：预置的参数后面追加的那次才是本次要的
+  for (let i = argv.length - 1; i >= 0; i--) {
+    if (argv[i] === flag) return argv[i + 1];
+    if (argv[i].startsWith(`${flag}=`)) return argv[i].slice(flag.length + 1);
+  }
+  return undefined;
 }
 
 /** 带取值的 flag：紧随其后的一个 token 是它的值，不得再当位置参数。 */
@@ -1287,12 +1289,12 @@ async function orderLanguages(p: Prompter, defaults: readonly string[]): Promise
 
 /**
  * 写出项目：package.json、入口（含 WebUI 服务时用 npm 脚本调用 aalis 命令）、数据目录（配置与空的密钥文件）、.gitignore 与 README。生成物的语言只取 answers.ui（第一问选的
- * 安装界面语言），不看识别到的系统语言
+ * 安装界面语言），不看识别到的系统语言。按依赖的次序交回版本写成 latest 的包（都取不到或查询失败的，见 resolveDepRanges）
  */
 export async function writeProject(
   answers: Answers,
   o: { dir: string; registry: string; host?: string; channel?: Channel },
-): Promise<void> {
+): Promise<string[]> {
   const { projectName, enabled, ui } = answers;
   const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), o.channel);
   checkTargetDir(o.dir, ui, answers.force);
@@ -1316,6 +1318,7 @@ export async function writeProject(
   // 配置和密钥都在数据目录里，只忽略项目根下的 data/ 和 data-<名>/。
   writeFileSync(resolve(o.dir, '.gitignore'), 'node_modules/\n/data/\n/data-*/\n*.log\ndist/\n', { flag });
   writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), { flag });
+  return [...versions].filter(([, range]) => range === 'latest').map(([name]) => name);
 }
 
 async function main(): Promise<void> {
@@ -1386,8 +1389,9 @@ async function main(): Promise<void> {
   const say = (text: Shown) => shown(text, answers.ui);
 
   const targetDir = resolve(cwd(), projectName);
-  await writeProject(answers, { dir: targetDir, registry, host, channel });
+  const latest = await writeProject(answers, { dir: targetDir, registry, host, channel });
   console.log(`\n${say(t('generated', { dir: targetDir, count: countPlugins(enabled) }))}`);
+  if (channel && latest.length > 0) console.log(say(t('channelFallback', { channel, names: latest })));
 
   const install = !args.includes('--no-install');
   if (install) {

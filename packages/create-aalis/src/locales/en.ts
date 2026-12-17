@@ -89,6 +89,8 @@ export default defineLocale<Source>()({
   catalogEmpty:
     '(The plugin search on {registry} returned no official plugins, so the full tier installs only the standard tier plugins and every option of each question; this registry may not support search, so you can retry with --registry https://registry.npmjs.org)',
   generated: 'Generated the project: {dir} ({count, plural, one {# plugin} other {# plugins}} enabled)',
+  channelFallback:
+    'These packages got no version from the {channel} channel (a tag lookup failed, or none of their tags points to a mature enough version), so package.json uses latest for them: {names, list}',
   installing: 'Running npm install (this may take a few minutes)…',
   nextSteps: 'Next steps:',
   indented: '  {line}',

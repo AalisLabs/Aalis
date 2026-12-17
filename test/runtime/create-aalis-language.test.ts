@@ -490,4 +490,46 @@ describe('真 CLI 的终端文字', () => {
     expect(result.stderr).toContain('Unknown channel “nightly”; enter rc / beta / alpha.');
     expect(await readdir(dir)).toEqual([]);
   });
+
+  it.each([
+    ['先等号后空格', ['--channel=nightly1', '--channel', 'nightly2']],
+    ['先空格后等号', ['--channel', 'nightly1', '--channel=nightly2']],
+    ['两次都用空格', ['--channel', 'nightly1', '--channel', 'nightly2']],
+  ])('同一个参数写了两次（%s）时取命令行里后写的那次', async (_name, flags) => {
+    // 两次都写认不出的值：取哪一次都在生成项目之前退出，看报错里是哪个值
+    const args = ['my-bot', '--yes', '--no-install', ...flags, '--registry', 'http://127.0.0.1:9'];
+    const result = await create('en_US.UTF-8', args);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Unknown channel “nightly2”');
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('给了 --channel 时，终端提示一行列出写成 latest 的包（这里是标签查询失败的）；没给 --channel 时不提示', async () => {
+    // 源指向本机不监听的端口：每个标签的查询都连不上
+    const registry = ['--registry', 'http://127.0.0.1:9'];
+    const withChannel = await create('en_US.UTF-8', [
+      'with-channel',
+      '--tier',
+      'bare',
+      '--no-install',
+      '--channel',
+      'beta',
+      ...registry,
+    ]);
+    const notice =
+      'These packages got no version from the beta channel (a tag lookup failed, or none of their tags points to a mature enough version), so package.json uses latest for them: @aalis/core, @aalis/runtime';
+    expect(withChannel.code).toBe(0);
+    expect(withChannel.stdout.split('\n')).toContain(notice);
+    const pkg = JSON.parse(await readFile(join(dir, 'with-channel', 'package.json'), 'utf-8'));
+    expect(pkg.dependencies).toEqual({ '@aalis/core': 'latest', '@aalis/runtime': 'latest' });
+    const without = await create('en_US.UTF-8', ['without', '--tier', 'bare', '--no-install', ...registry]);
+    expect(without.code).toBe(0);
+    // 两次的输出只差这一行（项目名换过）：没给渠道时多出任何一行都算错，提示文字渲染失败时也一样
+    expect(without.stdout.split('\n')).toEqual(
+      withChannel.stdout
+        .split('\n')
+        .filter(line => line !== notice)
+        .map(line => line.replaceAll('with-channel', 'without')),
+    );
+  });
 });

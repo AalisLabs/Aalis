@@ -127,7 +127,7 @@ function cardTags(provides: string[], keywords: string[] = []) {
 }
 
 /**
- * 补全「已安装」判定。getStatus() 只含**已加载的运行时插件**——api 契约 / 前端 / 核心包
+ * 补全「已安装」判定。getStatus() 只含**已加载的运行时插件**——api 契约 / 客户端 / 核心包
  * 不带 `aalis-plugin` 关键词，不作为插件加载、不进 getStatus，但可能已 npm 装在
  * node_modules。否则它们在市场永远显示「未安装」、给出重复安装按钮。这里对结果包名用
  * `canResolve`（项目根能否 resolve 到其 package.json）补判已装。纯函数，便于单测。
@@ -442,27 +442,19 @@ type MarketChannel = (typeof MARKET_CHANNELS)[number];
 const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value === 'prerelease' ? value : 'stable');
 /** 市场列表带 page 时每页的条数 */
 const PAGE_SIZE = 10;
-/** 版本号的成熟度（{@link versionMaturity}），别的预发布号与不是精确版本号的是 other */
-function versionChannel(version: string): 'stable' | 'rc' | 'beta' | 'alpha' | 'other' {
-  return versionMaturity(version) ?? 'other';
-}
 /** 包文档里 latest 标签指的版本；没有或不是精确版本号时为 undefined。包文档是远端给的，标签的值不一定是字符串 */
 function latestTag(packument: RegistryDoc): string | undefined {
   const latest: unknown = packument['dist-tags']?.latest;
   return typeof latest === 'string' && compareVersions(latest, latest) !== undefined ? latest : undefined;
 }
 /**
- * 版本属不属于渠道，市场按渠道判版本只用这一份：卡片选版本、版本表、可更新、更新全部与按版本装、更新时的核对都经它。三档都收正式版；
+ * 版本属不属于渠道。版本表与按版本装、更新时的核对经它判；卡片与更新全部选版本（selectMarketVersion）也经它，只是默认档有 latest
+ * 时直接取 latest（selectMarketVersion 与 fetchLatest 各一处），这里默认档收 latest 与之对应，改一处要连另两处一起改。三档都收正式版；
  * 默认档另收 latest 标签指的那一版（不论带不带预发布号、认不认得出，发布者挂在 latest 上的就是给不选渠道的人装的）；含 RC、Beta
- * 档另收 rc、beta，含全部预发布档再收 alpha，latest 指的那一版在这两档里只按它自己的成熟度判。kind 是这一版的 versionChannel：
- * 版本表每行另要写它，算过的传进来，不再解析一次
+ * 档另收 rc、beta，含全部预发布档再收 alpha，latest 指的那一版在这两档里只按它自己的成熟度判
  */
-function allowedInChannel(
-  version: string,
-  channel: MarketChannel,
-  latest: string | undefined,
-  kind = versionChannel(version),
-): boolean {
+function allowedInChannel(version: string, channel: MarketChannel, latest: string | undefined): boolean {
+  const kind = versionMaturity(version);
   if (kind === 'stable') return true;
   if (channel === 'stable') return version === latest;
   return kind === 'rc' || kind === 'beta' || (kind === 'alpha' && channel === 'prerelease');
@@ -646,7 +638,7 @@ export function registerMarketplaceRoutes(
     /** 带 page 时只给这一页 */
     const pageOf = <T>(items: T[]) => (paged ? items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : items);
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
-    // 已装判定独立于 getStatus（后者只含已加载运行时插件，漏掉不作为插件加载的 api/前端/核心）。
+    // 已装判定独立于 getStatus（后者只含已加载运行时插件，漏掉不作为插件加载的 api/客户端/核心）。
     // 同一次解析顺带取出本地版本：卡片上的 version 是当前渠道选出的版本，只有拿到本地 resolved
     // 才能判「可更新」（版本序由服务端算进 updatable 下发，前端不自算）。
     const appDir = appDirOr503(res);
@@ -930,11 +922,12 @@ export function registerMarketplaceRoutes(
       const channel = channelOf(req.query.channel);
       const latest = latestTag(packument);
       const versions = Object.keys(packument.versions ?? {})
-        .flatMap(version => {
-          const kind = versionChannel(version);
-          if (!allowedInChannel(version, channel, latest, kind)) return [];
-          return [{ version, channel: kind, upgradable: !local?.version || isUpgrade(local.version, version) }];
-        })
+        .filter(version => allowedInChannel(version, channel, latest))
+        .map(version => ({
+          version,
+          channel: versionMaturity(version) ?? ('other' as const),
+          upgradable: !local?.version || isUpgrade(local.version, version),
+        }))
         .sort((a, b) => compareVersions(b.version, a.version) ?? 0);
       res.json({ versions, installed: local?.version });
     } catch (err) {
@@ -947,7 +940,9 @@ export function registerMarketplaceRoutes(
   // 在市场里拿到一张「内核」卡片。版本查询按精确包名，故不存在冒名空间。
   // 这一页只提供更新，无安装无卸载：它们要么随脚手架就位，要么是插件的依赖被自动带入。
   route(expressApp, 'GET /api/system-components', async (req, res) => {
+    const order = ++sequence;
     const gone = clientGone(res);
+    const fresh = req.query.fresh === '1';
     const channel = channelOf(req.query.channel);
     const appDir = appDirOr503(res);
     if (!appDir) return;
@@ -975,15 +970,13 @@ export function registerMarketplaceRoutes(
       });
     }
 
-    // 按精确包名并发向安装源查所给档里的最新版，与市场卡片、更新全部同一判据；任何一条失败只让该行缺 latest（显示"—"），
-    // 不拖垮整页。
+    // 按精确包名向安装源查所给档里的最新版，与市场卡片同一条路：同一份版本清单缓存（fresh 时重取）、同一个并发上限，与更新全部
+    // 同一判据；任何一条失败只让该行缺 latest（显示"—"），不拖垮整页。
     const source = await versionSource();
     if ('base' in source) {
-      await Promise.all(
-        components.map(async c => {
-          c.latest = (await fetchLatest(caps.network, source.base, c.name, gone, channel))?.version;
-        }),
-      );
+      await mapMarketplace(components, gone, async c => {
+        c.latest = (await cachedLatest(source.base, c.name, gone, channel, fresh, order))?.version;
+      });
     }
     // 安装源的 latest 可能比已装版本低或查不到，只有来源合格且版本严格更新时才能更新。
     for (const c of components) c.updatable = c.updatable && isUpgrade(c.version, c.latest);

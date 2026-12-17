@@ -186,17 +186,23 @@ it('--channel alpha 查 latest、alpha、beta 与 rc 四个标签，取成熟度
   expect(askedTags(source.asked)).toEqual(['alpha', 'beta', 'latest', 'rc']);
 });
 
-it('生成的项目按所给渠道写版本', async () => {
-  const tags = { latest: '0.23.3', beta: '0.24.0-beta.2' };
-  const source = serve({ '@aalis/core': tags, '@aalis/runtime': tags });
-  const dir = await mkdtemp(join(tmpdir(), 'aalis-channel-'));
+it('写项目时按依赖的次序交回写成 latest 的包：查询失败的，与标签上没有够成熟版本的都算', async () => {
+  const plugin = '@aalis/plugin-demo';
+  // core 的查询失败；runtime 的 latest 指着 beta、没有 rc 标签；插件取到 rc
+  const source = serve({ '@aalis/runtime': { latest: '0.24.0-beta.3' }, [plugin]: { rc: '0.25.0-rc.1' } });
+  const served = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: string) =>
+    url.includes('/@aalis/core/') ? new Response('busy', { status: 503 }) : served(url),
+  );
+  const dir = await mkdtemp(join(tmpdir(), 'aalis-latest-'));
   try {
-    await writeProject(
-      { projectName: 'my-bot', plan: { tier: 'bare' }, enabled: new Set(), probe: null, ui: 'zh-CN' },
-      { dir, registry: source.url, channel: 'beta' },
+    const latest = await writeProject(
+      { projectName: 'my-bot', plan: { tier: 'bare' }, enabled: new Set([plugin]), probe: null, ui: 'zh-CN' },
+      { dir, registry: source.url, channel: 'rc' },
     );
+    expect(latest).toEqual(['@aalis/core', '@aalis/runtime']);
     const { dependencies } = JSON.parse(await readFile(join(dir, 'package.json'), 'utf-8'));
-    expect(dependencies).toEqual({ '@aalis/core': '0.24.0-beta.2', '@aalis/runtime': '0.24.0-beta.2' });
+    expect(dependencies).toEqual({ '@aalis/core': 'latest', '@aalis/runtime': 'latest', [plugin]: '0.25.0-rc.1' });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

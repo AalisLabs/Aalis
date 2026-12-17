@@ -14,7 +14,7 @@ describe('declaresPlugin（纯 aalis-plugin 关键词正向门）', () => {
   });
 
   it('排除：不带 aalis-plugin 关键词的一律不是插件，声明了 service / subsystem 也一样', () => {
-    // 契约 aalis-api / 前端 aalis-interface / 核心 / 工具链 / 工具库 aalis-util —— 均不带 aalis-plugin
+    // 契约 aalis-api / 客户端 aalis-interface / 核心 / 工具链 / 工具库 aalis-util —— 均不带 aalis-plugin
     expect(declaresPlugin({ keywords: ['aalis', 'aalis-api'], aalis: { types: true } })).toBe(false);
     expect(declaresPlugin({ keywords: ['aalis', 'aalis-interface'], aalis: { client: true } })).toBe(false);
     expect(declaresPlugin({ keywords: ['aalis'], aalis: { core: true } })).toBe(false);

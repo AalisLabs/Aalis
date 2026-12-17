@@ -271,7 +271,7 @@ describe('纯函数判据', () => {
     expect(hasWorkspaceProtocol({ dependencies: { a: null } as unknown as Record<string, unknown> })).toBe(false);
   });
 
-  it('nonMarketKind：只有插件与前端界面归市场装卸，其余给出种类码', () => {
+  it('nonMarketKind：只有插件与客户端（网页前端与终端客户端，关键词 aalis-interface）归市场装卸，其余给出种类码', () => {
     expect(nonMarketKind(['aalis', 'aalis-plugin'])).toBeUndefined();
     expect(nonMarketKind(['aalis', 'aalis-interface'])).toBeUndefined();
     expect(nonMarketKind(['aalis-core'])).toBe('core');
@@ -432,7 +432,7 @@ describe('install（只有一条路径：写根依赖）', () => {
     expect(h.execCalls.some(c => c.cmd === 'tar' || c.cmd === 'pnpm')).toBe(false);
   });
 
-  // ── 装前类型闸：与卸载同一判据，只装插件与前端界面 ──
+  // ── 装前类型闸：与卸载同一判据，只装插件与客户端 ──
   it.each([
     ['["aalis","aalis-core"]', '内核', '(core)', 'put in place by the scaffold'],
     ['["aalis","aalis-api"]', '服务契约', '(service contract)', 'put in place by the scaffold'],
@@ -450,7 +450,7 @@ describe('install（只有一条路径：写根依赖）', () => {
     expect(h.execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install')).toBe(false);
   });
 
-  it('装前类型闸：前端界面包放行', async () => {
+  it('装前类型闸：客户端包放行', async () => {
     const h = makeHarness({ viewOut: '["aalis","aalis-interface"]', json: { [rootPkg]: {} } });
     const r = await createPackageManager(h.deps).install('@scope/ui');
     expect(r.ok, toSource(r.message)).toBe(true);
@@ -1834,7 +1834,7 @@ describe('uninstall', () => {
     expect(toSource(r.message)).toContain('它的配置已从配置文件删除');
   });
 
-  it('前端界面包可卸——只要它不承载当前的撤销通道', async () => {
+  it('客户端包可卸——只要它不承载当前的撤销通道', async () => {
     const h = harness(['aalis', 'aalis-interface']);
     h.deps.recoveryChannelProviders = () => ['@scope/other-ui'];
     expect((await createPackageManager(h.deps).uninstall('@scope/foo')).ok).toBe(true);
@@ -1842,7 +1842,7 @@ describe('uninstall', () => {
 
   // 市场页、托管它的服务端与装卸能力都承载撤销通道，界面包和插件包都要检查。
   it.each([
-    ['前端界面', ['aalis', 'aalis-interface']],
+    ['客户端', ['aalis', 'aalis-interface']],
     ['插件', ['aalis', 'aalis-plugin']],
   ])('自锁闸拦住承载撤销通道的 %s', async (_label, kw) => {
     const h = harness(kw as string[]);

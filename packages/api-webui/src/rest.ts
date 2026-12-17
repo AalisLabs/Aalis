@@ -624,7 +624,7 @@ export interface WebuiRestRoutes {
           service?: { required: string[]; optional: string[]; provides: string[] };
         };
   };
-  'GET /api/system-components': { query: { channel?: string }; response: SystemComponentsResponse };
+  'GET /api/system-components': { query: { channel?: string; fresh?: string }; response: SystemComponentsResponse };
   'GET /api/marketplace/depgraph': { query: { name: string; version?: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */
   'POST /api/marketplace/install': { body: PackageRequest; response: InstallResult };

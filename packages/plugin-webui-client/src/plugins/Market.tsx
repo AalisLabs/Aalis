@@ -155,13 +155,20 @@ export function parseMarket(body: unknown): { packages: MarketplacePackage[]; wa
   };
 }
 
-/** 本地已装的系统组件，最新版与可更新按所选渠道取，并进检索结果（检索已有的不再加）；取不到时只少这一部分，写明原因 */
+/**
+ * 本地已装的系统组件，最新版与可更新按所选渠道取（fresh 时与市场检索一样不用服务端的缓存），并进检索结果（检索已有的不再加）；
+ * 取不到时只少这一部分，写明原因
+ */
 async function systemComponents(
   signal: AbortSignal,
   channel: string,
+  fresh: boolean,
 ): Promise<{ packages: MarketItem[]; warning?: string }> {
   try {
-    const body = await getJson(`/api/system-components?${new URLSearchParams({ channel })}`, signal);
+    const body = await getJson(
+      `/api/system-components?${new URLSearchParams({ channel, ...(fresh ? { fresh: '1' } : {}) })}`,
+      signal,
+    );
     if (
       !isRecord(body) ||
       !Array.isArray(body.components) ||
@@ -214,7 +221,7 @@ async function loadMarket(
       `/api/marketplace?${new URLSearchParams({ q: query, channel, ...(page !== undefined && { page: String(page) }), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
       signal,
     ).then(parseMarket),
-    page === undefined ? systemComponents(signal, channel) : undefined,
+    page === undefined ? systemComponents(signal, channel, fresh) : undefined,
   ]);
   const warnings = [market.warning, system?.warning].filter((text): text is string => text !== undefined);
   if (!system) return { packages: market.packages, warnings, total: market.total };

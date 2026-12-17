@@ -168,12 +168,13 @@ describe('positionalArgs（flag 取值不当位置参数）', () => {
 });
 
 describe('parseChannel（--channel 的值）', () => {
-  it('认 rc、beta、alpha；没给时为 undefined', () => {
+  it('认 rc、beta、alpha，与 --tier 一样不分大小写；没给时为 undefined', () => {
     expect(['rc', 'beta', 'alpha'].map(parseChannel)).toEqual(['rc', 'beta', 'alpha']);
+    expect(['RC', 'Beta', 'ALPHA'].map(parseChannel)).toEqual(['rc', 'beta', 'alpha']);
     expect(parseChannel(undefined)).toBeUndefined();
   });
 
-  it.each(['latest', 'Beta', 'stable', ''])('认不出 %j 时报错，写明可选的几个', value => {
+  it.each(['latest', 'Latest', 'stable', ''])('认不出 %j 时报错，写明可选的几个', value => {
     expect(() => parseChannel(value)).toThrow(`未知渠道「${value}」，请输入 rc / beta / alpha。`);
   });
 });

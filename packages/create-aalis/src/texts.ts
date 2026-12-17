@@ -80,6 +80,8 @@ const SOURCE = {
   catalogEmpty:
     '（{registry} 的插件检索没有返回官方插件，full 档只装了 standard 档的插件与各问的全部选项；这个源可能不支持检索，可以加 --registry https://registry.npmjs.org 重试）',
   generated: '已生成项目：{dir}（启用 {count, number} 个插件）',
+  channelFallback:
+    '这些包没按 {channel} 渠道定下版本（标签查询失败，或标签上没有够成熟的版本），package.json 里写的是 latest：{names, list}',
   installing: '正在 npm install（可能需要几分钟）…',
   nextSteps: '下一步：',
   indented: '  {line}',
