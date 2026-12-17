@@ -133,7 +133,8 @@ export interface CommandMeta {
 /**
  * 已注册命令（运行期完整态）。同名的几层按位次叠放，栈顶那层用原名；每一层另有一个只指它的写法 alias：api-authority 的
  * `hashedName(完整点路径名, 这一层的登记方实例 id)`，点路径的 hash 落在末段（`/session set_3fa2`）。被压住的层以 alias 露出：
- * 能敲、帮助里另列一行；按 alias 敲的就是那一层，不再往下找子指令
+ * 能敲、帮助里另列一行；按 alias 敲的就是那一层，不再往下找子指令。两层的 alias 相同（两个登记方的 hash 撞上）时，按这个写法
+ * 只找得到其中靠上的那层，清单与帮助里这个 alias 只出一行、是靠上的那层；登记时告警点名两方
  */
 export interface Command {
   /** 完整点路径名（原名） */
@@ -225,11 +226,11 @@ export interface CommandService {
   /** 摘掉 contextId（登记者的激活 id）在这个名字上的那一层声明，被它覆盖的声明自动复位；`commands` 门面的退订代传 */
   unregister(name: string, contextId: string): void;
 
-  /** 按名字排的每个节点，各自之后跟着它被压住的层（从紧挨栈顶的往下） */
+  /** 按名字排的每个节点，各自之后跟着它被压住的层（从紧挨栈顶的往下）；alias 与上面的层相同的层不另列（见 {@link Command}） */
   getAll(): Command[];
   /**
-   * 这个名字此刻声明着的各层的 alias，与 {@link CommandService.getAll} 里这个节点的各项同序（栈顶那层在前）；自动建的分组节点与
-   * 没有的名字为空。只查这个名字名下的，开销不随全部登记的条数增长（权限服务判不带 alias 的请求时用）
+   * 这个名字此刻声明着的各层的 alias（相同的只出一个），与 {@link CommandService.getAll} 里这个节点的各项同序（栈顶那层在前）；
+   * 自动建的分组节点与没有的名字为空。只查这个名字名下的，开销不随全部登记的条数增长（权限服务判不带 alias 的请求时用）
    */
   aliasesOf(name: string): string[];
 

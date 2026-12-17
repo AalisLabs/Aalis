@@ -100,6 +100,7 @@ interface CommandMeta {
 - 解析时每一段先认节点名，再认写成 alias 的那一层；认到 alias 就停，后面的都是参数（按 alias 敲的是那一层，不往下找子指令）。
 - 权限：按原名执行取同一节点各层与祖先各层里最严的（多压一层只能收紧，注册一个同名指令放不宽门槛）；按 alias 执行取那一层与祖先各层里最严的。`getAll` 的每项两份都带：`policy` 是按露出的写法执行时的，`aliasPolicy` 是按 alias 执行时的。守卫上下文的 `name` 是原名，`alias` 是跑的那一层的。
 - 栈顶那层撤回后下一层顶上，用回原名；它的 alias 照旧能敲。重名只记一条 warn，点名两方与露出的写法。
+- 两层的 alias 相同（两个登记方实例 id 的 hash 撞上）时，按这个写法只找得到其中靠上的那层：`getAll`、`aliasesOf`、帮助与 `listFor` 里这个 alias 只出一行，是靠上的那层。注册表登记时另记一条 warn，点名两方。
 
 帮助怎么按调用者过滤、怎么排版，见 [plugin-commands 的「帮助」](../plugins/plugin-commands.md#帮助)。
 
@@ -150,8 +151,8 @@ interface CommandService {
   prefix: string;
   command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
   unregister(name: string, contextId: string): void;
-  getAll(): Command[];                          // 按名字排的每个节点，各自之后跟着它被压住的层
-  aliasesOf(name: string): string[];            // 这个节点各层的 alias，次序同 getAll；分组节点与没有的名字为空
+  getAll(): Command[];                          // 按名字排的每个节点，各自之后跟着它被压住的层（alias 与上面的层相同的不另列）
+  aliasesOf(name: string): string[];            // 这个节点各层的 alias（相同的只出一个），次序同 getAll；分组节点与没有的名字为空
   listFor(caller: CommandCaller): CommandListing[];
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
 }

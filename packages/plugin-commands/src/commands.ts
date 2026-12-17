@@ -203,6 +203,14 @@ export class CommandRegistry implements CommandService {
           `${this.prefix}${shadowed.alias} 露出（生效的卸载后顶上；按原名执行时权限取各层里最严的）`,
       );
     }
+    // 两个登记方的 hash 撞上：两层的 alias 相同，按它只找得到靠上的那层（见 find）
+    const twin = stack.find(d => d.alias === decl.alias && d.pluginName !== decl.pluginName);
+    if (twin) {
+      this.logger.warn(
+        `指令 ${this.prefix}${name} 的两层写法相同（${this.prefix}${decl.alias}）：${twin.pluginName} 与 ${decl.pluginName}，` +
+          '按这个写法只找得到其中靠上的那层',
+      );
+    }
 
     this.logger.debug(`注册指令: ${this.prefix}${name} (来自 ${decl.pluginName})`);
 
@@ -299,14 +307,18 @@ export class CommandRegistry implements CommandService {
       .map(n => this.materialize(n));
   }
 
-  /** 与 getAll 里这个节点的各项同序：栈顶那层在前，再从紧挨栈顶的往下（同 layerNames）；分组节点是空栈 */
+  /**
+   * 与 getAll 里这个节点的各项同序：栈顶那层在前，再从紧挨栈顶的往下；alias 相同的几层只出一个（按它找到的是靠上的那层，见
+   * find）。分组节点是空栈
+   */
   aliasesOf(name: string): string[] {
-    return (this.nodes.get(name) ?? []).map(decl => decl.alias).reverse();
+    return [...new Set((this.nodes.get(name) ?? []).map(decl => decl.alias).reverse())];
   }
 
   /**
    * 名字对的节点，或 alias 对的那一层。alias 是「完整点路径名_hash」，指令名里没有下划线，末个下划线之前就是节点名（名字里
-   * 没有下划线时切出来的不是哪一层的 alias，比对不上）；同一声明者同名压了两层时 alias 相同，取靠上的那层
+   * 没有下划线时切出来的不是哪一层的 alias，比对不上）；alias 相同的几层（同一声明者同名压了两层，或两个声明者的 hash 撞上）
+   * 取靠上的那层
    */
   private find(name: string): { node: string; layer?: Decl } | undefined {
     if (this.nodes.has(name)) return { node: name };
@@ -318,16 +330,12 @@ export class CommandRegistry implements CommandService {
     return layer && { node, layer };
   }
 
-  /** 帮助与清单里一个节点占的几行：节点自己，再是它被压住的层的 alias（从紧挨栈顶的往下） */
+  /**
+   * 帮助与清单里一个节点占的几行：节点自己，再是它被压住的层的 alias（从紧挨栈顶的往下）；与上面的层 alias 相同的层按 alias
+   * 找不到，不另列（见 aliasesOf）
+   */
   private layerNames(node: string): string[] {
-    const stack = this.nodes.get(node) ?? [];
-    return [
-      node,
-      ...stack
-        .slice(0, -1)
-        .reverse()
-        .map(decl => decl.alias),
-    ];
+    return [node, ...this.aliasesOf(node).slice(1)];
   }
 
   // ---- 解析与执行 ----

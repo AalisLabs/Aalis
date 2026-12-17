@@ -424,7 +424,8 @@ function identityOf(key: string): UserIdentity {
 }
 
 /**
- * 指令与工具此刻的登记，每条登记（指令的每一层）一项：name 是只指它的带 hash 的写法，byName 是同时管着它的不带 hash 的写法。
+ * 指令与工具此刻的登记，每条登记（指令的每一层，alias 相同的几层只有靠上的那层）一项：name 是只指它的带 hash 的写法，byName
+ * 是同时管着它的不带 hash 的写法。
  * 权限页按它列操作。没有处理函数的指令节点（只有子指令的分组）不列：敲它只回帮助、不过守卫，守卫判的是各子指令自己的门槛。
  * 指令的 policy 是按露出的写法执行时的声明，aliasPolicy 是按 alias 执行时的：栈顶那一层的一行管原名与 alias 两条路，两份可能
  * 不同（原名还取压在下面的层，见 api-commands 的「同名」）；被压住的层只管 alias，两份相同。typed 是两条路的敲法

@@ -602,7 +602,7 @@
 - @aalis/plugin-gateway：收到入站时或之后比对代号时会话管理不在（如它重载的空档），不再把这条当成会话删除之前的一代放掉：两次取到的代号都有而且不同才放掉，其余照常往下走，agent 不在时照常回「Agent 服务不可用」，排队的指令经 `preceding` 照常执行。原先有一次取不到代号就算换了代，这条不交给 agent、也不回提示，指令也不执行。
 - @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-session-server：`WorkspaceInfo` 加 `unregistering`，`listWorkspaces()` 列出正在取消登记的工作区时带 `unregistering: true`。会话服务按它认正在取消登记的工作区，不再自己另记：取消登记途中会话服务重载过，在这个工作区里建会话、再取消登记它照样回 `not-found`，再登记它的目录照样回 `invalidParams`，原因用会话服务的字典；原先重载之后回 `internalError`，原因是会话管理里写死的中文。不经会话协议开始的取消登记同样认得。
 - @aalis/plugin-authority：权限页建组、改条目与删组时，别的组按校验之后的写回：`authorityGroups` 整项不是映射的按没有组，不再拆开写进去（原先写成一个字符串时逐字拆成一串单字符的组键），放行条目不是列表的组不写回（原先原样写回）。裁决同样不认整项不是映射的，原先写成列表时按下标当组名。
-- @aalis/api-commands（破坏性）、@aalis/plugin-commands、@aalis/plugin-authority：`Command` 加 `aliasPolicy`（按 alias 执行时的权限声明，这一层与祖先各层的里最严的），`getAll` 的每项都带，替换实现要给出它。权限页「操作门槛」里同名指令栈顶那一层的一行同时管原名与 alias 两条路，两条路的声明不同时，插件的声明、生效的声明与改门槛的回执都分开写两项、各带敲法；原先只写原名那一条（取各层里最严的），按 alias 敲时实际用的门槛可能比页上写的低。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands、@aalis/plugin-authority：`Command` 加 `aliasPolicy`（按 alias 执行时的权限声明，这一层与祖先各层的里最严的），`getAll` 的每项都带，替换实现要给出它。权限页「操作门槛」里同名指令栈顶那一层的一行同时管原名与 alias 两条路，插件的声明、生效的声明与改门槛的回执各按自己这一栏里两条路的值比，不同时分开写两项、各带敲法，相同时写一项；原先只写原名那一条（取各层里最严的），按 alias 敲时实际用的门槛可能比页上写的低。
 - @aalis/api-session-settings：新导出 `sessionFieldLevel(spec)`：一项的门槛，即声明的 `minLevel`，没写即只有 owner。
 - @aalis/plugin-adapter-onebot：私聊里一个聊天窗口同时只显示一份「正在输入」：一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮开始显示时旧一轮的那份就停下，新一轮的那份照常停在它发出回复或结束时。原先旧一轮先收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到新一轮结束；旧一轮还没收尾时，新一轮发出回复之后旧一轮的那份照样显示，直到旧一轮收尾。
 - @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
@@ -3055,7 +3055,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 被压住的同名指令以名字加短 hash 露出
 
 - @aalis/api-commands（破坏性）：`Command` 加必填的 `alias`（只指这一层的写法，`hashedName(完整点路径名, 登记方实例 id)`，自动分组与名字相同）与 `exposed`（露出的写法），自己构造 `Command` 的一方要填。`getAll` 每个节点之后跟着它被压住的层，`get` 认 alias。`listFor` 与 `/help` 列同一批：被压住的层另列一项，`CommandListing.name` 写它的 alias。
-- @aalis/plugin-commands：同名指令被压住的层以 alias 露出：`/status_3fa2` 能敲，点路径的落在末段（`/session set_3fa2`），帮助的概览与分组详情里另列一行，输入框的指令菜单（`listFor`）同样另列一项、`name` 写它的 alias；原先被压住的层敲不到、帮助只列栈顶。按 alias 执行跑那一层，权限取那一层与祖先各层里最严的；按原名执行照旧取各层里最严的。守卫上下文的 `alias` 是跑的那一层的，帮助按权限服务过滤时带上它。重名的 warn 另写被压住的那层露出的写法。
+- @aalis/plugin-commands：同名指令被压住的层以 alias 露出：`/status_3fa2` 能敲，点路径的落在末段（`/session set_3fa2`），帮助的概览与分组详情里另列一行，输入框的指令菜单（`listFor`）同样另列一项、`name` 写它的 alias；原先被压住的层敲不到、帮助只列栈顶。按 alias 执行跑那一层，权限取那一层与祖先各层里最严的；按原名执行照旧取各层里最严的。守卫上下文的 `alias` 是跑的那一层的，帮助按权限服务过滤时带上它。重名的 warn 另写被压住的那层露出的写法。两层的 alias 相同（两个登记方实例 id 的 hash 撞上）时按它只找得到靠上的那层，`getAll`、帮助、指令菜单与权限页里这个 alias 只出一行、是靠上的那层，登记时另记一条 warn 点名两方。
 - @aalis/plugin-authority：权限页「操作门槛」里指令每一层一行，行键与存下的覆盖键是 `command:<名字_hash>`，显示名写指令与所属插件，不带 hash 的覆盖也管着这一行时写明；原先一个名字一行、存 `command:<名字>`，已有的覆盖照旧生效、管所有同名的。指令的自动分组照旧一行、行键 `command:<名字>`。放行条目的可选项里指令写带 hash 的写法。
 
 ### 起命令可另加环境变量，跑命令收结果抽成共用

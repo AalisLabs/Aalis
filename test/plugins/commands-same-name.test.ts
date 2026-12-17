@@ -29,14 +29,25 @@ const input = (args: string[] = []) => ({ ...caller, args, raw: args.join(' ') }
 const meta = (plugin: string, policy: OperationPolicy) => ({ pluginName: plugin, seat: plugin, policy });
 
 /** 守卫按 0 级的调用者判：门槛不高于 0 才过；记下每次交来的名字、alias 与门槛 */
-function registry(authority = ref<AuthorityService>()) {
-  const r = new CommandRegistry(silent, authority, ref());
+function registry(authority = ref<AuthorityService>(), logger = silent) {
+  const r = new CommandRegistry(logger, authority, ref());
   const seen: Array<Pick<ExecutionGuardContext, 'name' | 'alias'> & { level: OperationPolicy['level'] }> = [];
   r.setExecutionGuard(async ({ name, alias, policy }) => {
     seen.push({ name, alias, level: policy.level });
     return thresholdRank(policy.level) <= 0 ? { ok: true } : { ok: false, reason: '门槛不够' };
   });
   return { r, seen };
+}
+
+/** 记下 warn 的日志器 */
+function recording() {
+  const warnings: string[] = [];
+  const logger = {
+    ...silent,
+    warn: (msg: string) => void warnings.push(msg),
+    child: () => logger,
+  } as unknown as Logger;
+  return { logger, warnings };
 }
 
 describe('同名的两层', () => {
@@ -181,11 +192,49 @@ describe('同名的两层', () => {
     expect(r.aliasesOf('none')).toEqual([]);
   });
 
-  it('同一登记方直接压了同名的两层：alias 相同，取靠上的那层', async () => {
-    const { r } = registry();
+  it('同一登记方直接压了同名的两层：alias 相同，取靠上的那层；清单只列一行，不当作写法相撞告警', async () => {
+    const { logger, warnings } = recording();
+    const { r } = registry(undefined, logger);
     r.command('status', '第一次', meta(A, OPEN)).action(() => 'first');
     r.command('status', '第二次', meta(A, OPEN)).action(() => 'second');
     expect(toSource(await r.run(hashedName('status', A), input()))).toBe('second');
+    expect(r.getAll().map(cmd => cmd.description)).toEqual(['第二次']);
+    expect(warnings.filter(w => w.includes('写法相同'))).toEqual([]);
+  });
+
+  it('两个登记方的 hash 撞上、alias 相同：按它只找得到靠上的那层，清单、帮助与 aliasesOf 里这个 alias 只出一行，登记时告警点名两方', async () => {
+    const { logger, warnings } = recording();
+    const { r } = registry(undefined, logger);
+    const TOP = 'zz-0';
+    const C = 'zz-c46309';
+    const [aliasA, aliasB] = [A, B].map(plugin => hashedName('status', plugin));
+    expect(hashedName('status', C)).toBe(aliasA);
+    for (const plugin of [TOP, A, B, C])
+      r.command('status', `${plugin} 的状态`, meta(plugin, OPEN)).action(() => plugin);
+    const collided = warnings.filter(w => w.includes('写法相同'));
+    expect(collided).toHaveLength(1);
+    for (const part of [A, C, aliasA]) expect(collided[0]).toContain(part);
+    // 栈从上往下是 TOP、A、B、C：A 与 C 撞上，按这个 alias 找到的是靠上的 A
+    const pick = ({ exposed, pluginName }: Command) => ({ exposed, pluginName });
+    expect(r.getAll().map(pick)).toEqual([
+      { exposed: 'status', pluginName: TOP },
+      { exposed: aliasA, pluginName: A },
+      { exposed: aliasB, pluginName: B },
+    ]);
+    expect(r.aliasesOf('status')).toEqual([hashedName('status', TOP), aliasA, aliasB]);
+    expect(r.listFor(caller).map(item => item.name)).toEqual(['status', aliasA, aliasB]);
+    expect(r.overview(caller)).toContain(`- /${aliasA} — ${A} 的状态`);
+    expect(r.overview(caller)).not.toContain(`${C} 的状态`);
+    expect(toSource(await r.run(aliasA, input()))).toBe(A);
+    // TOP 撤回后 A 在栈顶：C 与栈顶那层撞上，清单里这个 alias 只有原名那一行，按它敲的仍是 A
+    r.unregister('status', TOP);
+    expect(r.getAll().map(pick)).toEqual([
+      { exposed: 'status', pluginName: A },
+      { exposed: aliasB, pluginName: B },
+    ]);
+    expect(r.aliasesOf('status')).toEqual([aliasA, aliasB]);
+    expect(r.overview(caller)).not.toContain(`${C} 的状态`);
+    expect(toSource(await r.run(aliasA, input()))).toBe(A);
   });
 
   it('不排队按跑的那一层的声明：按 alias 敲被压住的那层，看它自己的', () => {
