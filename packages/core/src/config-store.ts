@@ -403,8 +403,8 @@ export function createConfigStore(
     },
     getServicePreferences: scope => preferencesIn(config, scope) ?? {},
     setServicePreference(name, contextId, scope) {
-      if (isUnsafeConfigKey(name)) return;
       let prefs = preferencesIn(config, scope);
+      if (isUnsafeConfigKey(name)) return;
       if (!prefs) {
         prefs = {};
         if (scope?.for === undefined) config.servicePreferences = prefs;

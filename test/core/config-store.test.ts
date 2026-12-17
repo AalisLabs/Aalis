@@ -180,6 +180,8 @@ describe('插件 id 走危险键闸', () => {
     for (const id of UNSAFE_IDS) {
       expectIllegalPluginId(() => store.getServicePreferences({ for: id }), id);
       expectIllegalPluginId(() => store.setServicePreference('llm', 'x', { for: id }), id);
+      // 服务名也是危险键时照样抛：不因为这个名字本来就不写而放过实例 id
+      expectIllegalPluginId(() => store.setServicePreference(id, 'x', { for: id }), id);
       expectIllegalPluginId(() => store.removeServicePreference('llm', { for: id }), id);
     }
     expect(Object.keys(store.getAll().pluginServicePreferences ?? {})).toEqual([]);
