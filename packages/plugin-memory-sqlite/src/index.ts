@@ -388,6 +388,17 @@ export class SQLiteMemoryService implements MemoryService {
     });
   }
 
+  async restoreArchived(sessionId: string, { after, at }: { after: number; at: readonly number[] }): Promise<number> {
+    return Number(
+      this.db
+        .prepare(
+          `UPDATE messages SET archived=0 WHERE sessionId=? AND archived=1
+           AND (timestamp>? OR timestamp IN (SELECT value FROM json_each(?)))`,
+        )
+        .run(sessionId, after, JSON.stringify(at)).changes,
+    );
+  }
+
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
     // 同 getHistory：id 次键保证同毫秒消息按插入序稳定返回
     const stmt = this.db.prepare(`

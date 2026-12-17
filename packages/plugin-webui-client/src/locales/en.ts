@@ -633,6 +633,8 @@ export default defineLocale<Source>()({
   rangeBoth: 'Rewind files and conversation from here',
   rangeBackgrounded: 'This range includes background calls. Files they write after their turns end won’t be undone.',
   rangeBoundary: 'The range starts with this turn and continues to the end of the conversation.',
+  rangeContext:
+    'The conversation returns to the start of this turn: compacted messages, the summary, the to-do list, loaded skills and the current directory are restored with it.',
   rangeSize: 'Preview covers {turns, number} turns, {messages, number} messages and {files, number} files.',
   rangeIncomplete: 'These checkpoints are insufficient to rewind this range safely.',
   rangeRecoveryAvailable: 'The state before this rewind was saved and can be restored.',

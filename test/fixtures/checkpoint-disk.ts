@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { expect } from 'vitest';
+import type { CheckpointState } from '../../packages/api-checkpoint/src/index.js';
+import type { ContributionHandle } from '../../packages/api-contributions/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import type { LocalStat } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
@@ -26,9 +28,12 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
 export function makeCheckpointService({
   keepTurns = 0,
   keepSessions = 0,
+  states = [],
 }: {
   keepTurns?: number;
   keepSessions?: number;
+  /** 登记着的会话状态（checkpoint:state 的贡献） */
+  states?: ContributionHandle<CheckpointState>[];
 } = {}) {
   const disk = new Map<string, string>();
   const unreadable = new Set<string>();
@@ -131,7 +136,7 @@ export function makeCheckpointService({
   const warns: string[] = [];
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
   const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions, keepTurns };
-  svc = new CheckpointServiceImpl(cfg, logger as never, storage as never);
+  svc = new CheckpointServiceImpl(cfg, logger as never, storage as never, () => states);
   svc.setDeps({
     memory: { use: { readEntries: readEntriesOf([]) } } as never,
     emitMessagesDeleted() {},

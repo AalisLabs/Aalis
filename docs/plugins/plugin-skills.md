@@ -96,7 +96,7 @@ frontmatter 里的 `disable-model-invocation`、`user-invocable` 不认：技能
 - `load_skill`：单个技能的激活块就超过上限的不加载，回错误、说明可以把细节拆进 `references/`；加上之后合计超了，从最久没用的起卸，卸到不超为止，返回的 `unloaded` 与说明里写明卸了哪几个。调用方没给窗口时（不在模型回合里）不按上限判，`/skills 名字` 同此。
 - 只算这个会话此刻能用的：停用了的不注入、不占上限，`load_skill` 也不卸它，再启用时照常。
 - 注入时：按那次调用的窗口，从最近用过的往前数，只放合计不超过上限的那几个；换了窗口更小的模型时由这一道限住。组装方没给窗口时都注入。
-- `/clear` 与删除会话（`memory:clear`，不带类型或类型含 `context`）清空这个会话的记录，清全部会话时清空全部。
+- `/clear` 与删除会话（`memory:clear`，不带类型或类型含 `context`）清空这个会话的记录，清全部会话时清空全部。加载着的技能也是会话状态（`checkpoint:state`，见 [plugin-checkpoint](./plugin-checkpoint.md#会话状态)），回滚对话时换成那一轮开始时加载着的几个。
 
 ## 技能的设置页
 

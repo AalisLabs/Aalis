@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type {} from '../../packages/api-agent/src/index.js';
+import type {} from '../../packages/api-checkpoint/src/index.js'; // checkpoint:state 的键类型
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
@@ -57,7 +59,7 @@ async function world() {
   }
   expect(await visible(withEvidence)).toEqual(['fetch_url']);
   expect(await visible([]), '证据消失后注册表仍记得').toEqual(['fetch_url']);
-  return { visible, clear };
+  return { app, visible, clear };
 }
 
 describe('plugin-tool-search: 已发现工具集随 context 重置', () => {
@@ -86,4 +88,18 @@ describe('plugin-tool-search: 已发现工具集随 context 重置', () => {
       expect(await visible([]), JSON.stringify(c)).toEqual([]);
     }
   });
+});
+
+it('已发现的工具作为会话状态交给检查点：写回后只认得那时发现的', async () => {
+  const { app, visible } = await world();
+  const [{ spec }] = app.bind({ contributions }).contributions.use.collect('checkpoint:state');
+  const before = await spec.read('s1');
+  expect(before).toEqual(['fetch_url']);
+
+  await spec.write('s1', ['read_file']);
+  expect(await visible([])).toEqual(['read_file']);
+  await spec.write('s1', undefined);
+  expect(await visible([])).toEqual([]);
+  await spec.write('s1', before);
+  expect(await visible([])).toEqual(['fetch_url']);
 });

@@ -437,7 +437,9 @@ it.each([false, true])('退避时清空历史，压缩作废且不重发原文�
   app.bind({ events }).events.use.on('session:step', step => {
     if (step.kind === 'llm-retry' && step.status === 'start') waiting.resolve();
   });
-  const work = expect(env.compression.compress('s', { reason: 'manual' })).rejects.toThrow(/^压缩期间会话被清空$/);
+  const work = expect(env.compression.compress('s', { reason: 'manual' })).rejects.toThrow(
+    /^压缩期间会话被清空或回滚$/,
+  );
   await waiting.promise;
   await env.host.hooks.use.run(
     'memory:clear',

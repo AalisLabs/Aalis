@@ -515,6 +515,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
+- @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
+- @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。
 - @aalis/plugin-skills：技能数量不再限制，去掉配置 `maxSkills`。提示词里的清单最多列 `maxListed` 个（默认 100），其余的在末尾写个数，由模型用 `list_skills` 查。附属文件名按 Unicode 规范等价的写法也认得出 `SKILL.md`。
 - @aalis/api-agent：提示贡献的视图加 `tools`，即这一轮给模型的工具名。@aalis/plugin-skills、@aalis/plugin-file-reader 在这一轮没给 `load_skill`、`read_uploaded_file` 时不写叫模型调用它们的清单。
 - @aalis/api-llm 的 `retrying` 加可选参数 `stopped`，传服务商这次激活的中止信号。第一方的模型插件都接上：等着重发时停用或重载模型插件，这次调用当场以上一次的错误结束，已经报过的用量照记。

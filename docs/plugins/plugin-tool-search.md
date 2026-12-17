@@ -14,6 +14,7 @@ export default definePlugin({
   name: '@aalis/plugin-tool-search',
   uses: {
     tools: optional(tools),
+    contributions: optional(contributions),
     hooks,
     logger,
     config,
@@ -44,7 +45,7 @@ export default definePlugin({
 4. **追踪已发现工具**: 从消息历史中提取已发现工具（`search_tools` 结果中返回过的工具，以及实际调用过且收到了结果的工具），并入会话级的已发现工具集（进程内存，按最近使用保留最多 `maxDiscoveredKeep` 个，上下文裁剪后仍保留；上限防止长会话里已发现工具无限增多，使搜索层失去精简工具列表的作用）
 5. **能力目录（`showToolNames`）**: 在 `search_tools` 描述中概括本轮已过滤的工具。目录优先使用工具分组的名称和说明，每组最多展示 3 个工具名示例及总数；没有可用分组元数据时用工具的短摘要。目录最多 3200 字符，超出时提示用空查询分页。目录不含参数定义，调用前仍须搜索。
 
-另注册 `memory:clear` 中间件：清理类型为空或包含 `context` 时，清空对应会话（scope 为 `all` 时清空全部）的已发现工具集，其它类型的清理不动它。
+另注册 `memory:clear` 中间件：清理类型为空或包含 `context` 时，清空对应会话（scope 为 `all` 时清空全部）的已发现工具集，其它类型的清理不动它。已发现的工具也是会话状态（`checkpoint:state`，见 [plugin-checkpoint](./plugin-checkpoint.md#会话状态)），回滚对话时换成那一轮开始时的。
 
 示例：
 

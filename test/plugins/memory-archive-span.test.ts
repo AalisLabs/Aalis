@@ -9,6 +9,8 @@ import { MEMORY_BACKENDS, type OpenMemory } from '../fixtures/memory-backends.js
 //   keep 列出的位置（这一段里从 0 数）不归档，返回归档条数。count 为 0 时什么都不归档，大于活跃条数时这一段就是全部活跃
 //   消息；段外的下标不起作用，重复的与一个相同。留下的照原顺序在活跃历史最前面，完整历史里留下的与归档的照原顺序交错；
 //   之后追加的消息在段外，别的会话不动。
+// - restoreArchived(s, { after, at }) 把归档的消息里时间戳晚于 after 的（-Infinity 时是全部）与时间戳在 at 里的恢复成活跃，回恢复的
+//   条数；排回原来的位置（时间，同毫秒按写入序），之后照样能再归档，别的会话不动。
 // - 带条数的读法：条数为 0 时返回空，为 Infinity 时返回全部（跨会话查询收窄到后端配置的上限）。
 // - countHistory 与按条数的 getHistory 只数对话消息：事件标记（CONTROL_KINDS）不占条数，getHistory(…, limit) 读出第
 //   limit+1 新的对话消息之后的全部活跃消息，夹在其间的标记一并带回；archiveSpan 按位置数，标记也占位置。
@@ -131,6 +133,54 @@ describe.each(MEMORY_BACKENDS)('%s：archiveSpan', (_name, open) => {
     expect(await mem.countHistory('s')).toBe(1);
     expect((await mem.getHistory('s', Infinity)).length).toBe(1);
     expect([await mem.countHistory('other'), await mem.countHistory('none')]).toEqual([1, 0]);
+  });
+});
+
+describe.each(MEMORY_BACKENDS)('%s：restoreArchived', (_name, open) => {
+  let stop: () => Promise<void> = async () => {};
+  afterEach(() => stop());
+
+  /** 会话 s 写下 messages，other 一条；两个会话各归档最早的几条 */
+  async function archived(messages: Message[], span: { count: number; keep: number[] }): Promise<MemoryService> {
+    const opened = await open();
+    stop = opened.stop;
+    for (const m of messages) await opened.mem.saveMessage('s', m);
+    await opened.mem.saveMessage('other', msg('别的会话', 1000));
+    await opened.mem.archiveSpan('s', span);
+    await opened.mem.archiveSpan('other', { count: 1, keep: [] });
+    return opened.mem;
+  }
+  const states = async (mem: MemoryService, id = 's') =>
+    (await mem.readEntries(id, { limit: 100 })).map(e => `${e.archived ? '归档' : '活跃'} ${e.message.content}`);
+
+  it('晚于 after 的与 at 里的恢复成活跃，别的照旧归档；回恢复的条数，别的会话不动', async () => {
+    const mem = await archived(numbered(6), { count: 5, keep: [3] });
+
+    expect(await mem.restoreArchived('s', { after: 4000, at: [1000, 4000, 9999] })).toBe(2);
+    expect(await states(mem)).toEqual(['活跃 m0', '归档 m1', '归档 m2', '活跃 m3', '活跃 m4', '活跃 m5']);
+    expect(contents(await mem.getHistory('s'))).toEqual(['m0', 'm3', 'm4', 'm5']);
+    expect(await states(mem, 'other')).toEqual(['归档 别的会话']);
+  });
+
+  it('after 为 -Infinity 时全部恢复；没有归档的回 0；恢复之后照样能再归档', async () => {
+    const mem = await archived(numbered(4), { count: 4, keep: [] });
+
+    expect(await mem.restoreArchived('s', { after: -Infinity, at: [] })).toBe(4);
+    expect(await mem.restoreArchived('s', { after: -Infinity, at: [] })).toBe(0);
+    expect(contents(await mem.getHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3']);
+    expect(await mem.archiveSpan('s', { count: 2, keep: [0] })).toBe(1);
+    expect(await states(mem)).toEqual(['活跃 m0', '归档 m1', '活跃 m2', '活跃 m3']);
+  });
+
+  it('同毫秒的几条恢复之后仍按写入序，不论留着的在前在后', async () => {
+    const same = ['a', 'b', 'c', 'd', 'e'].map(text => msg(text, 2000));
+    const mem = await archived([msg('m0', 1000), ...same, msg('m1', 3000)], { count: 5, keep: [3] });
+    expect(await states(mem)).toEqual(['归档 m0', '归档 a', '归档 b', '活跃 c', '归档 d', '活跃 e', '活跃 m1']);
+
+    expect(await mem.restoreArchived('s', { after: 1000, at: [] })).toBe(3);
+    const all = ['a', 'b', 'c', 'd', 'e', 'm1'];
+    expect(contents(await mem.getHistory('s'))).toEqual(all);
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', ...all]);
   });
 });
 

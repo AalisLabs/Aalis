@@ -856,6 +856,42 @@ class FilesMemoryService implements MemoryService {
       session.archive = afterAppend(session.archive ?? LineIndex.of(file, [], undefined), entries, lines, appended);
   }
 
+  async restoreArchived(sessionId: string, { after, at }: { after: number; at: readonly number[] }): Promise<number> {
+    const listed = new Set(at);
+    const hit = (row: Row) => row.ts > after || listed.has(row.ts);
+    return this.queued(sessionId, async session => {
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
+      const returning = archive.rows().filter(hit);
+      const marked = active.rows().filter(row => row.archived && hit(row));
+      // 归档文件里的排在同毫秒活跃文件里的之前，搬回来只能追加在末尾：同一毫秒里原本就在活跃文件的也接在它们后面重写一遍
+      const stamps = new Set(returning.map(row => row.ts));
+      const behind = active.rows().filter(row => stamps.has(row.ts));
+      const moved = merge(returning, behind, row => row.ts);
+      const unmarked = marked.filter(row => !stamps.has(row.ts));
+      const messages = await readRows([...moved, ...unmarked]);
+      const changes = new Map<Row, Entry | undefined>(behind.map(row => [row, undefined]));
+      for (const [i, row] of unmarked.entries())
+        changes.set(row, { message: messages[moved.length + i], archived: false });
+      let grown: LineIndex | undefined = active;
+      if (moved.length > 0) {
+        const entries = messages.slice(0, moved.length).map(message => ({ message, archived: false }));
+        const lines = entries.map(toLine);
+        const appended = await appendText(active.file, lines.join(''));
+        grown = afterAppend(active, entries, lines, appended);
+        try {
+          if (!grown) throw new TextError(t('fileChanged', { file: active.file }));
+          session.archive = await rewrite(archive, new Map(returning.map(row => [row, undefined])));
+        } catch (err) {
+          await truncate(active.file, appended.before?.size ?? 0);
+          throw err;
+        }
+      }
+      session.active = await rewrite(grown, changes);
+      return returning.length + marked.length;
+    });
+  }
+
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);

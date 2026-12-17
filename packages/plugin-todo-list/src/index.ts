@@ -1,3 +1,5 @@
+import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
+import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { clearMetadataNamespaces, memory } from '@aalis/api-memory';
@@ -30,6 +32,8 @@ const uses = {
   // 计划存在记忆后端里：必需，它不在时存不住，照样回成功、重载之后就没了
   memory,
   hooks: optional(hooks),
+  /** 待办作为会话状态交给检查点，回滚对话时跟着回去 */
+  contributions: optional(contributions),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -44,10 +48,20 @@ export default definePlugin({
     // 读与清空不随工具开关：工具关掉之后，之前留下的计划照样看得到、清得掉
     const api = createTodoList(caps);
     caps.provide.use(todoList, api, { label: t('displayName') });
+    caps.contributions.use.contribute('checkpoint:state', {
+      id: 'todo',
+      read: api.get,
+      write: (sessionId, value) => saveTodos(caps, sessionId, (value ?? []) as TodoItem[]),
+    });
     if (!cfg.enabled) return;
     registerTodoTool(caps, api);
   },
 });
+
+async function saveTodos({ events, memory }: Caps, sessionId: string, items: TodoItem[]): Promise<void> {
+  await memory.use.saveMetadata(TODO_NAMESPACE, sessionId, { items });
+  await events.use.emit('todo:updated', sessionId, items);
+}
 
 function createTodoList({ events, memory }: Caps): TodoListService {
   return {
@@ -63,7 +77,8 @@ function createTodoList({ events, memory }: Caps): TodoListService {
   };
 }
 
-function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, api: TodoListService): void {
+function registerTodoTool(caps: Caps, api: TodoListService): void {
+  const { tools, events, logger, memory, hooks } = caps;
   // 注册工具分组
   tools.use.registerGroup({
     name: 'todo',
@@ -158,8 +173,7 @@ function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, api: T
         };
       });
 
-      await memory.use.saveMetadata(TODO_NAMESPACE, callCtx.sessionId, { items });
-      await events.use.emit('todo:updated', callCtx.sessionId, items);
+      await saveTodos(caps, callCtx.sessionId, items);
 
       const total = items.length;
       const completed = items.filter(i => i.status === 'completed').length;

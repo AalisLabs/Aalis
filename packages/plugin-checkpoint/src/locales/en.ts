@@ -38,6 +38,7 @@ export default defineLocale<Source>()({
   noUndo: 'There is no rewind to undo',
   undoNotSaved: 'The files were rewound, but the undo record was not saved, so this rewind cannot be undone: {error}',
   undoNotCleared: 'The rewind was undone, but its undo record was not removed from the manifest: {error}',
+  stateNotRestored: "This conversation's state, such as its summary and to-do list, could not be written back: {error}",
   rangeTargetIncomplete: 'The target turn has no complete checkpoint',
   rangeTargetGone: 'The target input is no longer in history',
   rangeIncomplete: 'The range checkpoint is incomplete, or the preview has expired',

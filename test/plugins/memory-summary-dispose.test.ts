@@ -62,7 +62,7 @@ describe('会话摘要停用时在途的压缩不再落定', () => {
     );
   });
 
-  it('摘要已写、重读了历史、还没归档时停用，这时对话被清空：回滚已写的摘要，清理等压缩落定之后才记卸载', async () => {
+  it('摘要已写、还没归档时停用，这时对话被清空：回滚已写的摘要，清理等压缩落定之后才记卸载', async () => {
     const infos: string[] = [];
     const logger = {
       debug() {},
@@ -74,22 +74,18 @@ describe('会话摘要停用时在途的压缩不再落定', () => {
     const { app, host, memory } = await setupSummary({}, fakeSummaryLLM().model, logger);
     apps.push(app);
     await seed(memory);
-    // 第二次读历史是落定时的重读：读完卡在闸上，之后的清空它看不见
-    const reread = deferred<void>();
+    // 摘要写下之后卡在闸上
+    const written = deferred<void>();
     const gate = deferred<void>();
     gates.push(() => gate.resolve());
-    let reads = 0;
-    const read = memory.getHistory.bind(memory);
-    vi.spyOn(memory as MemoryService, 'getHistory').mockImplementation(async (sessionId, limit) => {
-      const history = await read(sessionId, limit);
-      if (++reads === 2) {
-        reread.resolve();
-        await gate.promise;
-      }
-      return history;
+    const save = memory.saveMetadata.bind(memory);
+    vi.spyOn(memory, 'saveMetadata').mockImplementation(async (...args) => {
+      await save(...args);
+      written.resolve();
+      await gate.promise;
     });
     await endTurn(host, 's', { used: 990, compressible: 900 });
-    await reread.promise;
+    await written.promise;
     expect(await memory.getMetadata('summary', 's')).toEqual(expect.objectContaining({ summary: 'SUMMARY-TEXT' }));
 
     const disabled = app.plugins.disable(ID);

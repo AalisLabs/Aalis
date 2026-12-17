@@ -153,6 +153,18 @@ class InMemoryFallbackService implements MemoryService {
     return archived;
   }
 
+  async restoreArchived(sessionId: string, { after, at }: { after: number; at: readonly number[] }): Promise<number> {
+    const listed = new Set(at);
+    let restored = 0;
+    for (const entry of this.sessions.get(sessionId) ?? []) {
+      const { timestamp } = entry.message;
+      if (!entry.archived || !(timestamp > after || listed.has(timestamp))) continue;
+      entry.archived = false;
+      restored++;
+    }
+    return restored;
+  }
+
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
     return structuredClone(last(this.sessions.get(sessionId) ?? [], limit).map(e => e.message));
   }

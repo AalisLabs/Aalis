@@ -1,6 +1,7 @@
 // 也是本包 declaration merging 的激活点（agent:* 钩子、agent:prompt 贡献点与 token:usage 事件）——删掉会丢键类型，不可删
 import { type AgentService, agent, type FollowUpAsk, type FollowUpReply, type TokenUsageEvent } from '@aalis/api-agent';
 import { authority } from '@aalis/api-authority';
+import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
@@ -400,8 +401,15 @@ function followUpRequest(
 //
 // 通过 MemoryService 的 metadata API 持久化摘要，让摘要与对话历史共享同一存储后端。
 // namespace 固定为 'summary'，key 为 sessionId。
-// 摘要带上较晚的回合记录，没装进这次请求的入站也能在下一次压缩时判定。
-type SummaryData = Record<string, unknown> & { summary: string; turnRecord?: Record<string, unknown> };
+// 摘要带上较晚的回合记录，没装进这次请求的入站也能在下一次压缩时判定；另记压到哪里（through，压过的消息里最晚的时间戳）与压完仍活
+// 跃的各条（kept，时间戳），回滚对话时据此把这份摘要之后归档的原文恢复成活跃。
+type SummaryData = Record<string, unknown> & {
+  summary: string;
+  updatedAt?: string;
+  turnRecord?: Record<string, unknown>;
+  through?: number;
+  kept?: number[];
+};
 
 const SUMMARY_NAMESPACE = 'summary';
 
@@ -421,13 +429,14 @@ class SummaryStore {
   async getSummary(sessionId: string) {
     const data = await this.provider.getMetadata(SUMMARY_NAMESPACE, sessionId);
     if (data === undefined) return;
-    const { summary, turnRecord } = data;
+    const { summary, turnRecord, through, kept } = data;
     if (
       typeof summary !== 'string' ||
-      (turnRecord !== undefined && (!isRecord(turnRecord) || !Number.isSafeInteger(turnRecord.from)))
+      (turnRecord !== undefined && (!isRecord(turnRecord) || !Number.isSafeInteger(turnRecord.from))) ||
+      (through !== undefined && !(Number.isSafeInteger(through) && Array.isArray(kept)))
     )
       throw new TextError(t('invalidSummary'));
-    return { ...data, summary, turnRecord: turnRecord as { from: number } | undefined };
+    return data as SummaryData & { turnRecord?: { from: number } };
   }
 
   async upsertSummary(sessionId: string, data: SummaryData) {
@@ -512,6 +521,26 @@ async function run(caps: Caps): Promise<void> {
     return false;
   }
   const summarizing = new Map<string, PendingCompression>();
+  /**
+   * 清空与回滚共用：run 期间 matches 范围内的压缩停着。在途的中止、等它们开始了的存储读写落定之后才跑 run，期间新的不许开始，正在
+   * 读的摘要不进提示。每次独立登记，同一范围的几次重叠时最后一个退出才放开
+   */
+  async function withoutCompression(matches: (sessionId: string) => boolean, run: () => Promise<void>): Promise<void> {
+    clearing.add(matches);
+    for (const read of reads) if (matches(read.sessionId)) read.cleared = true;
+    try {
+      const storage: Promise<unknown>[] = [];
+      for (const [id, task] of summarizing) {
+        if (!matches(id)) continue;
+        task.clear.abort(new TextError(t('clearedDuring')));
+        if (task.storage) storage.push(task.storage);
+      }
+      await Promise.allSettled(storage);
+      await run();
+    } finally {
+      clearing.delete(matches);
+    }
+  }
   // 清理结束后只有未作废的任务还占用会话。
   const busy = (id: string) => summarizing.get(id)?.signal.aborted === false;
 
@@ -861,11 +890,10 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 落定：写摘要 → 重读活跃历史 → 按活跃条数限制保留的原文 → 归档这一段（留下的保留单位与 stay 不归档）。
+   * 落定：重读活跃历史 → 按活跃条数限制保留的原文 → 写摘要 → 归档这一段（留下的保留单位与 stay 不归档）。
    * 核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
-   * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；重读之后
-   * 本插件已开始关的以中止原因失败（清空对话的钩子已撤回，重读之后的清空核对不出）。这两种与归档抛错都把摘要回滚到写入前，
-   * 原样抛出。
+   * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；写下摘要之后
+   * 已被中止的（清空或回滚了对话、本插件已开始关）以中止原因失败。这两种与归档抛错都把摘要回滚到写入前，原样抛出。
    */
   async function commitCompression(
     store: SummaryStore,
@@ -877,30 +905,33 @@ async function run(caps: Caps): Promise<void> {
     summary: string,
     pending: PendingCompression,
   ): Promise<void> {
+    const { provider } = store;
+    const current = await provider.getHistory(sessionId, Infinity);
+    // 只限 token 可能留下太多短消息，导致每轮都压。条数线的一半扣除仍活跃的对话（不计事件标记）后，
+    // 剩下的位置才留给原文。超出时从最早的保留单位起整个去掉，摘要已覆盖这些原文。
+    const historyLimit = lastUsages.get(sessionId)?.historyLimit;
+    if (historyLimit && kept.length) {
+      const after =
+        current.slice(span.length).filter(conversational).length + stay.filter(i => conversational(span[i])).length;
+      kept = fitting(kept, Math.floor(historyLimit / 2) - after, unit => unit.at.length);
+    }
+    const keep = [...kept.flatMap(unit => unit.at), ...stay];
+    const staying = new Set(keep);
+    const through = Math.max(span.at(-1)!.timestamp!, previous?.through ?? 0);
     const later = history.findLast(m => settledBefore([m]) > prior);
     const record = later?.metadata?.[WellKnownMetadataKeys.TurnRecord] ?? previous?.turnRecord;
     await store.upsertSummary(sessionId, {
       summary,
-      updatedAt: new Date().toISOString(),
+      // 总比上一份晚：回滚时按它判哪一份新，墙钟往回校过也不颠倒
+      updatedAt: new Date(Math.max(Date.now(), (Date.parse(previous?.updatedAt ?? '') || 0) + 1)).toISOString(),
+      through,
+      kept: current.filter((_, i) => i >= span.length || staying.has(i)).map(m => m.timestamp!),
       ...(isRecord(record) ? { turnRecord: record } : {}),
     });
-    let keep: number[];
     let archived: number;
     try {
-      const { provider } = store;
-      const current = await provider.getHistory(sessionId, Infinity);
       pending.signal.throwIfAborted();
-
-      // 只限 token 可能留下太多短消息，导致每轮都压。条数线的一半扣除仍活跃的对话（不计事件标记）后，
-      // 剩下的位置才留给原文。超出时从最早的保留单位起整个去掉，摘要已覆盖这些原文。
-      const historyLimit = lastUsages.get(sessionId)?.historyLimit;
-      if (historyLimit && kept.length) {
-        const after =
-          current.slice(span.length).filter(conversational).length + stay.filter(i => conversational(span[i])).length;
-        kept = fitting(kept, Math.floor(historyLimit / 2) - after, unit => unit.at.length);
-      }
-      keep = kept.flatMap(unit => unit.at);
-      archived = await provider.archiveSpan(sessionId, { count: span.length, keep: [...keep, ...stay] }, selected => {
+      archived = await provider.archiveSpan(sessionId, { count: span.length, keep }, selected => {
         if (!samePrefix(span, selected)) throw new TextError(t('historyChanged'));
       });
     } catch (err) {
@@ -913,7 +944,7 @@ async function run(caps: Caps): Promise<void> {
       }
       throw err;
     }
-    logger.use.info(`会话已压缩: session=${sessionId}, 归档 ${archived} 条，保留 ${keep.length} 条原文`);
+    logger.use.info(`会话已压缩: session=${sessionId}, 归档 ${archived} 条，保留 ${keep.length - stay.length} 条原文`);
   }
 
   // 在途的压缩（后台与手动）：清理等它们落定（见文末）
@@ -1116,7 +1147,6 @@ async function run(caps: Caps): Promise<void> {
       await next();
       return;
     }
-    // 每次清理独立登记，同一范围的清理重叠时最后一个退出才放开。
     const matches = (id: string) => data.scope === 'all' || id === data.sessionId;
     const resetTurns = () => {
       for (const turn of turnStarts.values()) if (matches(turn.sessionId)) turn.cleared = true;
@@ -1133,17 +1163,8 @@ async function run(caps: Caps): Promise<void> {
       }
     };
     const provider = selectedMemory();
-    clearing.add(matches);
-    for (const read of reads) if (matches(read.sessionId)) read.cleared = true;
-    try {
-      const storage: Promise<unknown>[] = [];
-      for (const [id, task] of summarizing) {
-        if (!matches(id)) continue;
-        task.clear.abort(new TextError(t('clearedDuring')));
-        if (task.storage) storage.push(task.storage);
-      }
-      resetTurns();
-      await Promise.allSettled(storage);
+    resetTurns();
+    await withoutCompression(matches, async () => {
       await next();
       resetTurns();
       if (!explicit && !historyCleared(data)) return;
@@ -1168,9 +1189,36 @@ async function run(caps: Caps): Promise<void> {
         });
         logger.use.warn('摘要清空失败:', err);
       }
-    } finally {
-      clearing.delete(matches);
-    }
+    });
+  });
+
+  // 回滚对话时摘要跟着退回（checkpoint:state）：换回较早的那一份，它之后归档的原文恢复成活跃，活跃历史与当时的一样。此刻的摘要不比
+  // 它新时（之后没压过，或之前已回滚到更早）不动：此刻这一份之后的原文都活跃着，上下文是全的。此刻没有摘要的（清掉过，或之前回滚
+  // 到了还没压过的时候）只恢复原文，不把摘要放回来
+  contributions.use.contribute('checkpoint:state', {
+    id: 'summary',
+    derived: true,
+    async read(sessionId) {
+      await Promise.allSettled([summarizing.get(sessionId)?.commit]);
+      return new SummaryStore(memory.use).getSummary(sessionId);
+    },
+    write(sessionId, value) {
+      const earlier = value as SummaryData | undefined;
+      return withoutCompression(
+        id => id === sessionId,
+        async () => {
+          const store = new SummaryStore(memory.use);
+          const now = await store.getSummary(sessionId);
+          if (now && earlier && String(now.updatedAt) <= String(earlier.updatedAt)) return;
+          const { through, kept }: Partial<SummaryData> = earlier ?? { through: Number.NEGATIVE_INFINITY, kept: [] };
+          if (through === undefined || kept === undefined) throw new TextError(t('notRewindable'));
+          await store.provider.restoreArchived(sessionId, { after: through, at: kept });
+          if (!now) return;
+          if (earlier) await store.upsertSummary(sessionId, earlier);
+          else await store.clearSession(sessionId);
+        },
+      );
+    },
   });
 
   // 清理：等在途的压缩落定（开始关时还没开始归档的不再落定，见 compressHistory），再记卸载

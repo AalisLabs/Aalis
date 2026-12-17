@@ -3,12 +3,14 @@ import { sep } from 'node:path';
 import type {
   CheckpointChange,
   CheckpointService,
+  CheckpointState,
   CheckpointTurn,
   RangePreview,
   RangeRollbackResult,
   RollbackResult,
   RollbackScope,
 } from '@aalis/api-checkpoint';
+import type { ContributionHandle } from '@aalis/api-contributions';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential } from '@aalis/api-reach';
 import {
@@ -51,6 +53,9 @@ interface CheckpointFileRecord {
 /** 回滚要动的各路径（{@link actedOn}）的样子，按路径记；记的时候读不出的没有这一项 */
 type PathStates = Record<string, PathState>;
 
+/** 各贡献方的会话状态（checkpoint:state），按全局键记；没有值的没有这一项 */
+type SessionStates = Record<string, unknown>;
+
 /** 一轮的清单，提交时落盘为回合目录下的 manifest.json */
 export interface TurnManifest {
   /** 回合 id，与 agent 的回合 id 相同 */
@@ -66,8 +71,16 @@ export interface TurnManifest {
   messageTimestamps?: number[];
   /** 这一轮结束时回滚要动的各路径的样子，回滚前据此判它们之后被改过没有；没有这一项的（升级前的清单）一律按改过处理 */
   after?: PathStates;
+  /** 这一轮开始与结束时的会话状态记下了，在回合目录的 states.json 里（{@link TurnStates}）：清单常整批读，状态另放 */
+  states?: true;
   /** 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销之后删掉 */
   undo?: { files: CheckpointFileRecord[]; after: PathStates };
+}
+
+/** 一轮开始与结束时的会话状态 */
+interface TurnStates {
+  before: SessionStates;
+  after: SessionStates;
 }
 
 /** 一份改动记录：一轮，或一次回滚的撤销记录。beforeMutate 把改动记进异步上下文里还开着的那一份，备份写到它的目录下 */
@@ -94,6 +107,8 @@ interface ActiveTurn extends Recording {
   manifest: TurnManifest;
   /** 这一轮收下的各条输入记在会话历史里的时间戳，提交时取：群里一到就记的输入不带回合 id，按回合 id 认不出 */
   received: () => number[];
+  /** 这一轮开始时的会话状态；还没读完、没读成的没有 */
+  before?: SessionStates;
 }
 
 interface ServiceConfig {
@@ -145,12 +160,14 @@ export class CheckpointServiceImpl implements CheckpointService {
     private readonly cfg: ServiceConfig,
     private readonly logger: Logger,
     private readonly storage: BoundStorage,
+    /** 此刻登记着的会话状态（checkpoint:state 的贡献） */
+    private readonly states: () => ReadonlyArray<ContributionHandle<CheckpointState>>,
   ) {}
 
   // ──────────── 生命周期 ────────────
 
   /**
-   * 在一轮里跑 fn：fn 的异步上下文里发生的存储改动记进这一轮，fn 结束（含抛错）即提交；received 在提交时交出这一轮收下的
+   * 在一轮里跑 fn：先读下此刻的会话状态，fn 的异步上下文里发生的存储改动记进这一轮，fn 结束（含抛错）即提交；received 在提交时交出这一轮收下的
    * 各条输入记在会话历史里的时间戳（不给时没有）。开始与结束在同一次调用里配对，同一会话并发的几轮互不结束对方。提交失败只
    * 告警：回复已经发出，这一轮只是不能回滚。
    */
@@ -165,6 +182,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     this.running.set(turnId, turn);
     this.logger.debug(`checkpoint 回合开始 ${sessionId} turn=${turnId}`);
     try {
+      turn.before = await this.captureStates(sessionId);
       return await this.scope.run(turn, fn);
     } finally {
       turn.open = false;
@@ -242,12 +260,60 @@ export class CheckpointServiceImpl implements CheckpointService {
       return;
     }
     m.after = await this.statesOf(turn);
+    const after = turn.before && (await this.captureStates(m.sessionId));
+    if (turn.before && after) {
+      const states: TurnStates = { before: turn.before, after };
+      await this.storage.writeFile(this.statesUri(m), JSON.stringify(states));
+      m.states = true;
+    }
     await this.writeManifest(m);
     this.logger.info(`checkpoint 回合提交 turn=${m.turnId} 文件数=${m.files.length}`);
     // 能回滚的回合变了：回收跑完再告知，删掉的回合不在里面
     this.gc(m.sessionId)
       .catch(err => this.logger.warn(`checkpoint GC 失败: ${(err as Error).message}`))
       .then(() => this._emitChanged(m.sessionId));
+  }
+
+  /** 各贡献方此刻的会话状态；有一项读不出就抛错 */
+  private async readStates(sessionId: string): Promise<SessionStates> {
+    return Object.fromEntries(
+      await Promise.all(this.states().map(async ({ key, spec }) => [key, await spec.read(sessionId)] as const)),
+    );
+  }
+
+  /** 回合开始与结束时读会话状态：读不出的只告警，这一轮之后不能范围回滚对话 */
+  private async captureStates(sessionId: string): Promise<SessionStates | undefined> {
+    try {
+      return await this.readStates(sessionId);
+    } catch (err) {
+      this.logger.warn(`checkpoint 读不出会话状态 ${sessionId}: ${toSource(textOf(err))}`);
+      return undefined;
+    }
+  }
+
+  /** 把 picked 选中的各项写回 values 里的值 */
+  private async writeStates(
+    sessionId: string,
+    values: SessionStates,
+    picked: (handle: ContributionHandle<CheckpointState>) => boolean = () => true,
+  ): Promise<void> {
+    for (const handle of this.states().filter(picked)) {
+      try {
+        await handle.spec.write(sessionId, values[handle.key]);
+      } catch (err) {
+        throw new TextError(t('stateNotRestored', { error: textOf(err) }), { cause: err });
+      }
+    }
+  }
+
+  private statesUri({ sessionId, turnId }: TurnManifest): string {
+    return joinUri(this.turnDir(sessionId, turnId), 'states.json');
+  }
+
+  /** 这一轮开始与结束时的会话状态；没记下的为 undefined，记下了读不出的抛错 */
+  private async statesOfTurn(manifest: TurnManifest): Promise<TurnStates | undefined> {
+    if (!manifest.states) return undefined;
+    return JSON.parse(String(await this.storage.readFile(this.statesUri(manifest), 'utf-8'))) as TurnStates;
   }
 
   // ──────────── beforeMutate ────────────
@@ -448,8 +514,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── 回滚 ────────────
 
   async previewRange(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview> {
-    const memory = this._memory.use;
-    const history = await memory.getFullHistory(sessionId, Infinity);
+    const history = await this._memory.use.getFullHistory(sessionId, Infinity);
     const manifests = await this.manifests(sessionId);
     const target = manifests.find(m => m.turnId === targetTurnId);
     if (!target?.messageTimestamps?.length) throw new TextError(t('rangeTargetIncomplete'));
@@ -476,24 +541,9 @@ export class CheckpointServiceImpl implements CheckpointService {
     for (const m of selected.sort((a, b) => a.startedAt - b.startedAt || a.turnId.localeCompare(b.turnId))) {
       if (!ordered.includes(m.turnId)) ordered.push(m.turnId);
     }
-    let archived = false;
-    if (scope !== 'code') {
-      let after: number | undefined;
-      for (;;) {
-        const page = await memory.readEntries(sessionId, { after, limit: 256 });
-        if (!page.length) break;
-        if (page.some(e => e.archived && stamps.has(e.message.timestamp))) {
-          archived = true;
-          break;
-        }
-        after = page[page.length - 1].message.timestamp;
-      }
-    }
-    const hasSummary = scope !== 'code' && !!(await memory.getMetadata('summary', sessionId));
     const complete =
       !ambiguousBoundary &&
-      !archived &&
-      !hasSummary &&
+      (scope === 'code' || target.states === true) &&
       ordered.every(id => byId.has(id)) &&
       selected.every(
         m =>
@@ -502,7 +552,7 @@ export class CheckpointServiceImpl implements CheckpointService {
           (scope === 'chat' || m.files.every(f => !f.skipped)),
       ) &&
       !this.live().some(m => m.sessionId === sessionId);
-    const revision = await this.historyHash({ targetTurnId, scope, history, manifests, hasSummary });
+    const revision = await this.historyHash({ targetTurnId, scope, history, manifests });
     return {
       revision,
       turnIds: ordered,
@@ -540,8 +590,8 @@ export class CheckpointServiceImpl implements CheckpointService {
       inProgress = result;
       const memory = this._memory.use;
       const history = scope === 'code' ? [] : await memory.getFullHistory(sessionId, Infinity);
-      const firstStamps = new Set(manifests[0]!.messageTimestamps!);
-      const start = this.rangeStart(history, targetTurnId, firstStamps);
+      const target = manifests.find(m => m!.turnId === targetTurnId)!;
+      const start = this.rangeStart(history, targetTurnId, new Set(target.messageTimestamps));
       const removed = start < 0 ? [] : history.slice(start);
       // New history invalidates the preview before any file or message mutation.
       if ((await this.previewRange(sessionId, targetTurnId, scope)).revision !== expectedRevision)
@@ -549,24 +599,29 @@ export class CheckpointServiceImpl implements CheckpointService {
           ...rollbackResult([{ path: '', reason: t('rangePreviewExpired') }]),
           turnIds: preview.turnIds,
         };
+      const states = scope === 'code' ? undefined : await this.statesOfTurn(target);
       const rangeId = crypto.randomUUID();
       const undo = {
         sessionId,
         turnIds: preview.turnIds,
         fileTurnIds: scope === 'chat' ? [] : manifests.filter(m => m!.files.length > 0).map(m => m!.turnId),
         messages: removed,
-        ...(scope === 'code' ? {} : { remainingHash: await this.historyHash(history.slice(0, start)) }),
+        ...(states && {
+          remainingHash: await this.historyHash(history.slice(0, start)),
+          states: await this.readStates(sessionId),
+        }),
       };
       // Durable recovery must precede every destructive operation.
       await this.storage.writeFile(this.rangeUndoUri(sessionId, rangeId), JSON.stringify(undo));
       result.rangeId = rangeId;
       if (scope !== 'chat') for (const m of [...manifests].reverse()) await this.rollbackFiles(m!, credential, result);
-      if (scope !== 'code' && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
+      if (states && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
         if (JSON.stringify(await memory.getFullHistory(sessionId, Infinity)) !== JSON.stringify(history)) {
           result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
         } else {
           const timestamps = removed.map(m => m.timestamp).filter((t): t is number => typeof t === 'number');
           try {
+            await this.writeStates(sessionId, states.before);
             result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
             result.removedMessages = removed;
             if (result.deletedMessages !== timestamps.length)
@@ -594,7 +649,14 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   async undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult> {
     let record:
-      | { sessionId: string; turnIds: string[]; fileTurnIds: string[]; messages: Message[]; remainingHash?: string }
+      | {
+          sessionId: string;
+          turnIds: string[];
+          fileTurnIds: string[];
+          messages: Message[];
+          remainingHash?: string;
+          states?: SessionStates;
+        }
       | undefined;
     try {
       record = JSON.parse(String(await this.storage.readFile(this.rangeUndoUri(sessionId, rangeId)))) as typeof record;
@@ -664,6 +726,7 @@ export class CheckpointServiceImpl implements CheckpointService {
           else await memory.saveMessage(sessionId, message);
         }
       }
+      if (record.states) await this.writeStates(sessionId, record.states);
       if (record.messages.length) this._emitHistoryChanged(sessionId);
       await this.storage.delete(this.rangeUndoUri(sessionId, rangeId));
       result.ok = result.errors.length === 0 && result.conflicts.length === 0;
@@ -939,6 +1002,19 @@ export class CheckpointServiceImpl implements CheckpointService {
       const removed: Message[] = [];
       for (const at of [...timestamps].sort((a, b) => a - b)) {
         removed.push(...(await memory.getMessagesBySessionRange(sessionId, at, at)));
+      }
+      const states = await this.statesOfTurn(manifest);
+      if (states) {
+        const { before, after } = states;
+        const now = await this.readStates(sessionId);
+        const same = (key: string, a: SessionStates, b: SessionStates) =>
+          JSON.stringify(a[key]) === JSON.stringify(b[key]);
+        // 与文件同一规则：这一轮改过、之后没再变的才写回；从消息算出来的可能算进了这一轮，总是退回
+        await this.writeStates(
+          sessionId,
+          before,
+          ({ key, spec }) => spec.derived === true || (!same(key, before, after) && same(key, now, after)),
+        );
       }
       result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
       result.removedMessages = removed;

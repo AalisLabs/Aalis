@@ -36,7 +36,7 @@ const uses = {
    * 拆卸时提交还在跑的回合取得到消息时间戳。
    */
   memory,
-  /** 登记 /clear 的 checkpoint 类型 */
+  /** 登记 /clear 的 checkpoint 类型，收各插件交来的会话状态（checkpoint:state） */
   contributions: optional(contributions),
   /** 判会话的受众（房间类别，子会话取根会话的）：coverage 为按受众时用；会话管理缺席时判不出，不记 */
   sessionManager: optional(sessionManager),
@@ -74,7 +74,9 @@ async function run(caps: Caps): Promise<void> {
     await gateway.resolveLocalPath('tmp:/'),
   );
 
-  const service = new CheckpointServiceImpl(cfg, logger, gateway);
+  const service = new CheckpointServiceImpl(cfg, logger, gateway, () =>
+    contributions.present ? contributions.use.collect('checkpoint:state') : [],
+  );
   provide.use(checkpoint, service);
 
   // 注入 memory 引用（每次调用解析当前提供者）与事件发出器

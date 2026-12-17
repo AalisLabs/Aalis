@@ -468,7 +468,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
       await s.clear();
       return messages;
     };
-    await expect(s.compress()).rejects.toThrow(/^压缩期间会话被清空$/);
+    await expect(s.compress()).rejects.toThrow(/^压缩期间会话被清空或回滚$/);
     expect(s.asks).toHaveLength(1);
     expect(s.composed).toHaveLength(0);
   });
@@ -480,7 +480,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
       await s.clear();
       return { content: '已截断', finishReason: 'length' };
     };
-    await expect(s.compress()).rejects.toThrow('压缩期间会话被清空');
+    await expect(s.compress()).rejects.toThrow('压缩期间会话被清空或回滚');
     expect(await s.summaryOf()).toBeUndefined();
     expect(s.statuses).toEqual(['start', 'error']);
   });

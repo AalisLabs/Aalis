@@ -197,6 +197,7 @@ export function RewindDialog({
       {target?.range ? (
         <div aria-live="polite">
           <p>{tr('rangeBoundary')}</p>
+          {target.scope !== 'code' && <p>{tr('rangeContext')}</p>}
           {preview && (
             <p>
               {tr('rangeSize', {

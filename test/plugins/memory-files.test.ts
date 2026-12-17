@@ -192,6 +192,26 @@ describe('消息文件', () => {
     expect(lines(active)).toEqual([msg('m3', 4000)]);
   });
 
+  it('取消归档把这几条追加到活跃文件，再从归档文件删掉；归档文件换不上时报错，活跃文件截回原样、两边都不动', async () => {
+    const { mem, dir } = await open();
+    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000)]) await mem.saveMessage('s', m);
+    await mem.archiveSpan('s', { count: 3, keep: [] });
+    const active = messagesFile(dir, 's');
+    const archive = archiveFile(dir, 's');
+    const texts = () => [readFileSync(active, 'utf8'), readFileSync(archive, 'utf8')];
+    const before = texts();
+
+    mkdirSync(tempFile(archive));
+    await expect(mem.restoreArchived('s', { after: Infinity, at: [2000] })).rejects.toThrow();
+    expect(texts()).toEqual(before);
+    expect(await mem.getHistory('s')).toEqual([]);
+
+    rmSync(tempFile(archive), { recursive: true });
+    expect(await mem.restoreArchived('s', { after: Infinity, at: [2000] })).toBe(1);
+    expect(lines(archive)).toEqual([msg('m0', 1000), msg('m2', 3000)]);
+    expect(lines(active)).toEqual([msg('m1', 2000)]);
+  });
+
   it('改正文、按时间戳换与删碰到哪个文件重写哪个：先写同目录的临时文件再换上，写不成时报错、原文件不动', async () => {
     const { mem, dir } = await open();
     for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]) await mem.saveMessage('s', m);
@@ -738,7 +758,7 @@ describe('消息文件', () => {
 describe('与内存后端逐项对照', () => {
   it.each([
     7, 99, 2024,
-  ])('随机的写入（时间戳有重的、有晚到的）、归档、改与删之后，各种读法与内存后端相同；另开一个实例只从文件读也相同（种子 %i）', async seed => {
+  ])('随机的写入（时间戳有重的、有晚到的）、归档与取消归档、改与删之后，各种读法与内存后端相同；另开一个实例只从文件读也相同（种子 %i）', async seed => {
     const { mem, dir } = await open({ rangeQueryLimit: 5 });
     const ref = new App({ logger: silentLogger() });
     await ref.plugins.register(memoryInMemory, { rangeQueryLimit: 5 });
@@ -793,7 +813,7 @@ describe('与内存后端逐项对照', () => {
 
     for (let step = 0; step < 200; step++) {
       const s = sessions[rand(3)];
-      const op = rand(20);
+      const op = rand(22);
       let call: (m: MemoryService) => Promise<unknown>;
       if (op < 11) {
         const message: Message = {
@@ -815,8 +835,11 @@ describe('与内存后端逐项对照', () => {
       } else if (op < 19) {
         const [oldText, newText, recentLimit] = [`x${rand(step + 1)}`, `u${step}`, rand(4)];
         call = m => m.updateMessageContent(s, oldText, newText, recentLimit);
-      } else {
+      } else if (op < 20) {
         call = m => m.clearSession(s);
+      } else {
+        const span = { after: rand(4) ? stamp(s) : -Infinity, at: [stamp(s), stamp(s)] };
+        call = m => m.restoreArchived(s, span);
       }
       const [got, want] = await Promise.all([call(mem), call(expected)]);
       expect(got).toEqual(want);

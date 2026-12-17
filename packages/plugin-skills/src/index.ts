@@ -3,6 +3,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PromptContributionView } from '@aalis/api-agent';
 import { hashedName } from '@aalis/api-authority';
+import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -816,6 +817,18 @@ async function run(caps: Caps): Promise<void> {
     });
     activations.set(alias, release);
   }
+
+  // 加载着的技能作为会话状态交给检查点，回滚对话时跟着回去（次序即用过的先后）
+  contributions.use.contribute('checkpoint:state', {
+    id: 'loaded',
+    read: sessionId => [...(sessionLoaded.get(sessionId) ?? [])],
+    write(sessionId, value) {
+      const loaded = new Set((value ?? []) as string[]);
+      sessionLoaded.set(sessionId, loaded);
+      for (const alias of loaded) contributeActivation(alias);
+      releaseUnused();
+    },
+  });
 
   // 收到之后就有的来源：等它们的目录第一遍读完才登记贡献、钩子、服务与工具，对外时技能表已读好。之后才出现的来源在下一次读时
   // 接上，读完才出现

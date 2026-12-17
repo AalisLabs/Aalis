@@ -618,6 +618,7 @@ const SOURCE = {
   rangeBoth: '回滚从这里起的文件与对话',
   rangeBackgrounded: '范围内有转到后台的调用，它们在各自回合结束之后写的文件不会撤回。',
   rangeBoundary: '范围从这轮提问开始，一直到会话末尾。',
+  rangeContext: '对话回到这轮开始时：压缩过的原文、摘要、待办、加载的技能与当前目录一起还原。',
   rangeSize: '预览范围含 {turns, number} 轮、{messages, number} 条消息、{files, number} 个文件。',
   rangeIncomplete: '检查点不足以安全回滚这段记录。',
   rangeRecoveryAvailable: '已保存回滚前的记录，可以恢复。',

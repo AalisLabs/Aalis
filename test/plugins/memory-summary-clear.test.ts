@@ -213,7 +213,7 @@ describe('plugin-memory-summary: 清理与在途摘要', () => {
     expect(summary).toBeUndefined();
     expect(remaining).toBe(35);
     expect(statuses).toEqual(['start', 'error']);
-    expect(outcome).toBe('压缩期间会话被清空');
+    expect(outcome).toBe('压缩期间会话被清空或回滚');
   });
 
   // 写入正在往返、尚未核对时开始清理：mongodb 上写入与清理的删除走不同连接，先发出的写入可能晚于删除落地。
@@ -292,7 +292,7 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     });
     await memory.saveMessage('s', { role: 'user', content: '正文' });
     const save = vi.spyOn(memory, 'saveMetadata');
-    const work = expect(compress()).rejects.toThrow('压缩期间会话被清空');
+    const work = expect(compress()).rejects.toThrow('压缩期间会话被清空或回滚');
     await entered.promise;
     reply.resolve({ content: '摘要' });
     await reply.promise;
@@ -390,7 +390,7 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     await new Promise(resolve => setImmediate(resolve));
     const beforeRelease = { downstream, finished };
     gate.release();
-    await Promise.all([clearing, expect(work).rejects.toThrow('压缩期间会话被清空')]);
+    await Promise.all([clearing, expect(work).rejects.toThrow('压缩期间会话被清空或回滚')]);
     expect(beforeRelease).toEqual({ downstream: false, finished: false });
     expect(statuses).toEqual(phase === '读快照' ? [] : ['start', 'error']);
     expect(fake.requests).toHaveLength(phase === '读快照' ? 0 : 1);

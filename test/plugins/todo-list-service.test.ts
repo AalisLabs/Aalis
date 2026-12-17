@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type {} from '../../packages/api-checkpoint/src/index.js'; // checkpoint:state 的键类型
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type TodoItem, todoList } from '../../packages/api-todo-list/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -51,6 +53,20 @@ describe('待办服务', () => {
     await service.clear('s-1');
     expect(await service.get('s-1')).toEqual([]);
     expect(updates.at(-1)).toEqual(['s-1', []]);
+  });
+
+  it('作为会话状态交给检查点：写回读出过的清单、写回没有（那一轮还没装本插件），都发 todo:updated', async () => {
+    const { app, service, handlers, updates } = await boot(true);
+    const [{ spec }] = app.bind({ contributions }).contributions.use.collect('checkpoint:state');
+    const items: TodoItem[] = [{ id: 1, title: '写用例', status: 'in-progress' }];
+    await handlers.get('manage_todo_list')?.({ todoList: items }, { sessionId: 's-1' });
+    const before = await spec.read('s-1');
+    await service.clear('s-1');
+
+    await spec.write('s-1', before);
+    expect([await service.get('s-1'), updates.at(-1)]).toEqual([items, ['s-1', items]]);
+    await spec.write('s-1', undefined);
+    expect([await service.get('s-1'), updates.at(-1)]).toEqual([[], ['s-1', []]]);
   });
 
   it('工具关掉时服务照常提供，工具不登记', async () => {

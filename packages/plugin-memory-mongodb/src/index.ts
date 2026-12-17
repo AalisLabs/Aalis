@@ -331,6 +331,14 @@ export class MongoMemoryService implements MemoryService {
     return result.modifiedCount;
   }
 
+  async restoreArchived(sessionId: string, { after, at }: { after: number; at: readonly number[] }): Promise<number> {
+    const result = await this.collection.updateMany(
+      { sessionId, archived: true, $or: [{ timestamp: { $gt: after } }, { timestamp: { $in: [...at] } }] },
+      { $set: { archived: false } },
+    );
+    return result.modifiedCount;
+  }
+
   /** 只清消息（含归档）；元数据由归属插件经 memory:clear 自行清理（见 api-memory 的 clearAll 契约） */
   async clearAll(): Promise<void> {
     await this.collection.deleteMany({});

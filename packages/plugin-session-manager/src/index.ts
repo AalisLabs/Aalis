@@ -1,6 +1,7 @@
 import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
 import { originTurnOf } from '@aalis/api-authority';
+import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -1265,10 +1266,14 @@ class SessionManager implements SessionManagerService {
 
   // ---- 当前目录与附加目录 ----
 
-  async setCurrentDir(sessionId: string, dir: string): Promise<void> {
-    requireDir(dir);
+  /** dir 为 undefined 时回到场所的主目录（回滚对话时用） */
+  async setCurrentDir(sessionId: string, dir: string | undefined): Promise<void> {
     const session = this.requireSession(sessionId);
-    session.currentDir = dir;
+    if (dir === undefined) delete session.currentDir;
+    else {
+      requireDir(dir);
+      session.currentDir = dir;
+    }
     this.markDirty();
     await this.caps.events.use.emit('session:updated', session);
   }
@@ -1843,7 +1848,7 @@ const uses = {
   storage: optional(storage),
   services,
   /**
-   * 删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除。登记会话附件的四种清理类型，
+   * 当前目录作为会话状态交给检查点；删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除。登记会话附件的四种清理类型，
    * /clear -t 才选得中，缺席时登记排队
    */
   contributions: optional(contributions),
@@ -1880,6 +1885,12 @@ async function run(caps: Caps): Promise<void> {
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });
+  // 当前目录进下一轮的上下文：作为会话状态交给检查点，回滚对话时跟着回去
+  caps.contributions.use.contribute('checkpoint:state', {
+    id: 'current-dir',
+    read: sessionId => manager.getSession(sessionId)?.currentDir,
+    write: (sessionId, value) => manager.setCurrentDir(sessionId, value as string | undefined),
+  });
   // 读别的会话的范围随「能读到的会话」变，操作别的会话的固定：说明交给权限的实现列出
   caps.contributions.use.contribute('authority:scope', {
     id: 'session:read',

@@ -2,21 +2,47 @@
  * @aalis/api-checkpoint — 回合检查点契约
  *
  * 一轮对话里经存储的本机文件视图（api-storage 的 LocalFiles）做的写入、删除与移动，在改动发生前备份原内容，事后可以按回合
- * 回滚。路径都是真实路径。本包只有服务描述符 `checkpoint` 与对外类型。
+ * 回滚。路径都是真实路径。本包只有服务描述符 `checkpoint`、贡献点 `checkpoint:state` 与对外类型。
  *
  * 两类使用方：
  * - 本机文件视图在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；
  * - 会话服务读这个会话能回滚的回合（turns，变了时有 checkpoint:changed），按回合回滚与撤销回滚（会话协议的 turn/rewind、
  *   turn/rewind/undo），从某一轮回滚到会话末尾与撤销这次回滚（会话协议的 turn/rewind/preview，turn/rewind 带 expectedRevision、
  *   turn/rewind/undo 带 rangeId），列出会话改过的文件与改动前的内容（会话协议的 changes/list、changes/file）。
+ *
+ * 存着会话状态的插件向 `checkpoint:state` 交一份读写（{@link CheckpointState}），回滚对话时那些状态跟着回去。
  */
 
+import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { ReachCredential } from '@aalis/api-reach';
 import type { LocalFiles } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
+
+/**
+ * `checkpoint:state` 贡献点的 spec：不在消息里、却进下一次请求的会话状态（压缩摘要、待办、加载着的技能……），经
+ * `contributions.contribute('checkpoint:state', spec)` 登记。检查点在每轮开始与结束时各读一遍，回滚对话时在删消息之前写回：
+ * - 范围回滚写回目标回合开始时的值，撤销时写回回滚之前的值；
+ * - 只回滚一轮时，这一轮改过、之后没再变的写回这一轮开始时的值，从消息算出来的（derived）总是写回。
+ */
+export interface CheckpointState {
+  /** 局部键，登记时冠以激活 id 成全局键，记下的值按全局键认 */
+  id: string;
+  /** 从消息算出来的（压缩摘要）：删掉一轮的消息，它就得退回到没算进那一轮的时候 */
+  derived?: boolean;
+  /** 这个会话此刻的值，是 JSON 值；没有时为 undefined。抛错时这一轮之后不能范围回滚对话 */
+  read(sessionId: string): unknown;
+  /** 换成 value：read 交回过的一个值，经 JSON 存取过；那一轮还没登记这一项的是 undefined。抛错时消息不删 */
+  write(sessionId: string, value: unknown): void | Promise<void>;
+}
+
+declare module '@aalis/api-contributions' {
+  interface ContributionPointMap {
+    'checkpoint:state': CheckpointState;
+  }
+}
 
 export interface CheckpointService {
   /**
@@ -25,10 +51,11 @@ export interface CheckpointService {
    */
   previewRange(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview>;
   /**
-   * 回滚预览的那一段：scope 同 {@link rollback}，文件按回合从新到旧回滚（比与写回同 {@link rollback}），对话删掉这一段的全部消息。
+   * 回滚预览的那一段：scope 同 {@link rollback}，文件按回合从新到旧回滚（比与写回同 {@link rollback}），对话先把各项会话状态
+   * （{@link CheckpointState}）写回目标回合开始时的值，再删掉这一段的全部消息：压缩过的那部分原文随摘要退回而重新活跃。
    * 此刻的预览不完整或 revision 不等于 expectedRevision、回滚文件而牵涉的回合有文件回滚过还没撤销时什么都不做，结果里只有一条
-   * 整轮的错误。动手之前先存下恢复记录（结果的 rangeId）；文件回滚有错误或冲突、期间历史变了时不删对话。同一会话的范围回滚与撤销
-   * 同一时刻只跑一个
+   * 整轮的错误。动手之前先存下恢复记录（结果的 rangeId）；文件回滚有错误或冲突、期间历史变了、有状态写不回时不删对话。同一会话的
+   * 范围回滚与撤销同一时刻只跑一个
    */
   rollbackRange(
     sessionId: string,
@@ -38,8 +65,8 @@ export interface CheckpointService {
     credential?: ReachCredential,
   ): Promise<RangeRollbackResult>;
   /**
-   * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：删掉的消息照原样（时间戳与内容）放回，回滚过的文件按
-   * {@link undoRollback} 撤销。撤销完删掉恢复记录，只能撤销一次。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复
+   * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：删掉的消息照原样（时间戳与内容）放回，会话状态写回回滚之前的值，
+   * 回滚过的文件按 {@link undoRollback} 撤销。撤销完删掉恢复记录，只能撤销一次。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复
    * 记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）时什么都不做，结果里只有一条整轮的错误
    */
   undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
@@ -101,7 +128,7 @@ export interface RangePreview {
   messageCount: number;
   /**
    * 能执行：牵涉的回合都有检查点，记下了这一轮的消息与结束时的样子（回滚文件的另要没有跳过备份的条目）；这个会话没有回合在跑；
-   * 这一段开头那一毫秒只有目标回合的消息。删对话的另要这一段的消息没有压缩归档、这个会话没有压缩摘要
+   * 这一段开头那一毫秒只有目标回合的消息。删对话的另要目标回合开始时的会话状态都记下了
    */
   complete: boolean;
 }

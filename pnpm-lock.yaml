@@ -221,6 +221,9 @@ importers:
 
   packages/api-checkpoint:
     dependencies:
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.1 <1.0.0
         version: link:../api-events
@@ -2681,6 +2684,9 @@ importers:
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
+      '@aalis/api-checkpoint':
+        specifier: workspace:*
+        version: link:../api-checkpoint
       '@aalis/api-webui':
         specifier: workspace:*
         version: link:../api-webui
@@ -3368,6 +3374,9 @@ importers:
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
+      '@aalis/api-checkpoint':
+        specifier: workspace:*
+        version: link:../api-checkpoint
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3572,6 +3581,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-checkpoint':
+        specifier: workspace:*
+        version: link:../api-checkpoint
       '@aalis/api-memory':
         specifier: workspace:*
         version: link:../api-memory
@@ -3700,6 +3712,9 @@ importers:
 
   packages/plugin-todo-list:
     dependencies:
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -3722,6 +3737,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-checkpoint':
+        specifier: workspace:*
+        version: link:../api-checkpoint
       '@aalis/api-webui':
         specifier: workspace:*
         version: link:../api-webui
@@ -3845,6 +3863,9 @@ importers:
 
   packages/plugin-tool-search:
     dependencies:
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
@@ -3861,6 +3882,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-checkpoint':
+        specifier: workspace:*
+        version: link:../api-checkpoint
       '@aalis/api-memory':
         specifier: workspace:*
         version: link:../api-memory

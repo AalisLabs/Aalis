@@ -388,6 +388,7 @@ describe('checkpoint × storage (真 fs)', () => {
       parseServiceConfig({ rootDir: 'data:/checkpoints', keepSessions: 0 }),
       logger as never,
       faulty,
+      () => [],
     );
 
     const result = await faultySvc.rollback('s9', turnId, 'code', credential);

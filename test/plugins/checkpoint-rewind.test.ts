@@ -57,7 +57,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => [...messages],
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
           deleteMessagesByTimestamps: async () => {
             messages.splice(0);
             return 1;
@@ -94,7 +93,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => [...messages],
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
           deleteMessagesByTimestamps: async () => {
             messages.splice(0);
             return 1;
@@ -167,7 +165,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => messages,
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
         },
       } as never,
       emitMessagesDeleted: () => {},
@@ -202,7 +199,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => messages,
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
         },
       } as never,
       emitMessagesDeleted: () => {},
@@ -229,7 +225,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => [...messages],
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
           deleteMessagesByTimestamps: async () => {
             const count = messages.length;
             messages.splice(0);
@@ -269,7 +264,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => messages,
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
         },
       } as never,
       emitMessagesDeleted: () => {},
@@ -309,7 +303,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => [...messages],
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
           deleteMessagesByTimestamps: async (_s: string, timestamps: number[]) => {
             const before = messages.length;
             for (let i = messages.length - 1; i >= 0; i--)
@@ -348,32 +341,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(disk.get('/w/a.txt')).toBe('second');
     expect(messages.map(m => m.timestamp)).toEqual([10, 20, 30]);
   });
-  it('这一段有压缩归档的消息：删对话的范围回滚不能执行，只回代码的照常', async () => {
-    const { svc } = makeCheckpointService();
-    const messages: Message[] = [{ role: 'user', content: 'first', timestamp: 10, metadata: { turnId: 't1' } }];
-    const entries = readEntriesOf(messages);
-    svc.setDeps({
-      memory: {
-        use: {
-          getFullHistory: async () => messages,
-          readEntries: async (sessionId: string, page: { after?: number; limit: number }) =>
-            (await entries(sessionId, page)).map(entry => ({ ...entry, archived: true })),
-          getMetadata: async () => undefined,
-        },
-      } as never,
-      emitMessagesDeleted: () => {},
-      emitHistoryChanged: () => {},
-      emitChanged: () => {},
-    });
-    await svc.runTurn(
-      't1',
-      's',
-      async () => {},
-      () => [10],
-    );
-    expect((await svc.previewRange('s', 't1', 'chat')).complete).toBe(false);
-    expect((await svc.previewRange('s', 't1', 'code')).complete).toBe(true);
-  });
   it('范围回滚删对话之前历史又变了：报错、不删消息，恢复记录照样交回', async () => {
     const { svc, storage } = makeCheckpointService();
     const messages: Message[] = [{ role: 'user', content: 'first', timestamp: 10, metadata: { turnId: 't1' } }];
@@ -383,7 +350,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => [...messages],
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
           deleteMessagesByTimestamps: async (_s: string, timestamps: number[]) => {
             deleted.push(timestamps);
             return timestamps.length;
@@ -413,32 +379,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(result.rangeId).toEqual(expect.any(String));
     expect(deleted).toEqual([]);
   });
-  it('已有压缩摘要时不允许范围回滚聊天', async () => {
-    const { svc } = makeCheckpointService();
-    const messages: Message[] = [{ role: 'user', content: 'first', timestamp: 10, metadata: { turnId: 't1' } }];
-    svc.setDeps({
-      memory: {
-        use: {
-          getFullHistory: async () => messages,
-          readEntries: readEntriesOf(messages),
-          getMetadata: async () => ({ summary: 'stale' }),
-        },
-      } as never,
-      emitMessagesDeleted: () => {},
-      emitHistoryChanged: () => {},
-      emitChanged: () => {},
-    });
-    await svc.runTurn(
-      't1',
-      's',
-      async () => {},
-      () => [10],
-    );
-    const preview = await svc.previewRange('s', 't1', 'chat');
-    expect(preview.complete).toBe(false);
-    expect((await svc.rollbackRange('s', 't1', 'chat', preview.revision)).ok).toBe(false);
-    expect(messages).toHaveLength(1);
-  });
   it('撤销记录写失败不删消息；撤销写回中断后重试不重复写入', async () => {
     const { svc, storage } = makeCheckpointService();
     const messages: Message[] = [
@@ -451,7 +391,6 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         use: {
           getFullHistory: async () => [...messages],
           readEntries: readEntriesOf(messages),
-          getMetadata: async () => undefined,
           deleteMessagesByTimestamps: async () => {
             messages.splice(0);
             return 2;

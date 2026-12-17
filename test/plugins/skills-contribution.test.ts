@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PromptAnchor } from '../../packages/api-agent/src/index.js';
 import { hashedName } from '../../packages/api-authority/src/index.js';
+import type {} from '../../packages/api-checkpoint/src/index.js'; // checkpoint:state 的键类型
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
@@ -626,4 +627,23 @@ it('最后一个会话清空时撤回正文贡献，来源撤下后也不留登�
   await s.app.plugins.unload('zz-pack');
   expect(s.skills.list()).toEqual([]);
   expect(entries()).toHaveLength(0);
+});
+
+it('加载着的技能作为会话状态交给检查点：写回后照那时的几个注入，没有会话用的正文贡献撤回', async () => {
+  const s = await setup({}, { skills: [ALPHA, BETA] });
+  const { use } = s.assembly.contributions;
+  const entries = () => use.collect('agent:prompt').filter(e => e.spec.id.startsWith('skills-activation:'));
+  const [{ spec }] = use.collect('checkpoint:state');
+  const none = await spec.read('s-1');
+  await s.load('beta', 's-1');
+  await s.load('alpha', 's-1');
+  const both = await spec.read('s-1');
+
+  await spec.write('s-1', none);
+  expect([await injected(s.assembly, 's-1'), entries().length]).toEqual([[], 0]);
+  await spec.write('s-1', both);
+  expect((await injected(s.assembly, 's-1')).toSorted()).toEqual(['alpha', 'beta']);
+  expect(await spec.read('s-1'), '次序即用过的先后').toEqual(both);
+  await spec.write('s-1', undefined);
+  expect([await injected(s.assembly, 's-1'), entries().length]).toEqual([[], 0]);
 });

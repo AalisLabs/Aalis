@@ -1,4 +1,6 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
+import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
 import type {} from '@aalis/api-memory'; // declaration merging：memory:clear 钩子类型
 import type { ToolCallContext, ToolDefinition, ToolGroupInfo, ToolSummary } from '@aalis/api-tools';
@@ -336,7 +338,7 @@ function normalizeToolNames(value: string[]): Set<string> {
 // ===== 插件入口 =====
 
 // tools 只作可选依赖：本插件没有它也能装载（搜索层此时什么都注册不上），激活条件与依赖到齐无关
-const uses = { tools: optional(tools), hooks, logger, config };
+const uses = { tools: optional(tools), contributions: optional(contributions), hooks, logger, config };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -348,7 +350,7 @@ export default definePlugin({
   apply: registerToolSearch,
 });
 
-function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
+function registerToolSearch({ tools, contributions, hooks, logger, config }: Caps): void {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const enabled = cfg.enabled;
   const showToolNames = cfg.showToolNames;
@@ -365,6 +367,15 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
       else if (data.sessionId) discoveredRegistry.clear(data.sessionId);
     }
     await next();
+  });
+  // 同属会话上下文：作为会话状态交给检查点，回滚对话时跟着回去
+  contributions.use.contribute('checkpoint:state', {
+    id: 'discovered',
+    read: sessionId => [...discoveredRegistry.peek(sessionId)],
+    write(sessionId, value) {
+      discoveredRegistry.clear(sessionId);
+      discoveredRegistry.absorb(sessionId, (value ?? []) as string[]);
+    },
   });
   const warnedMissingDirectTools = new Set<string>();
 

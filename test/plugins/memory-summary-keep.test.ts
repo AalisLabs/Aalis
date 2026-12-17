@@ -381,7 +381,7 @@ describe('plugin-memory-summary: 保留原文', () => {
         });
     };
     const writes = vi.spyOn(memory, 'saveMetadata');
-    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('压缩期间会话被清空');
+    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('压缩期间会话被清空或回滚');
     await clearing;
     expect(writes).not.toHaveBeenCalled();
     expect(await summaryOf(memory)).toBeUndefined();
@@ -393,7 +393,7 @@ describe('plugin-memory-summary: 保留原文', () => {
       return '摘要';
     });
     await seed(memory, conversation);
-    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('压缩期间会话被清空');
+    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('压缩期间会话被清空或回滚');
     expect(await summaryOf(memory)).toBeUndefined();
     expect(warns.filter(line => line.includes('保留原文'))).toEqual([]);
   });

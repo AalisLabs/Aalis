@@ -24,8 +24,10 @@ export default defineLocale<Source>()({
   emptySummary: 'The summary model returned empty content',
   windowTooSmall:
     "The summary model's context window ({contextLength}) cannot hold the prompt, the existing summary and the summary's output limit ({maxTokens})",
-  clearedDuring: 'The session was cleared during compaction',
+  clearedDuring: 'The session was cleared or rewound during compaction',
   invalidSummary: 'Invalid conversation summary or turn record',
+  notRewindable:
+    'The summary from that point was saved by an earlier version without recording how far it covers, so it cannot be restored',
   historyChanged: 'The history changed during compaction',
   busy: 'This session is being compacted; try again later',
   noMemory: 'The memory service is unavailable',

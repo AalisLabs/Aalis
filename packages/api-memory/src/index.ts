@@ -216,6 +216,13 @@ export interface MemoryService {
     span: { count: number; keep: readonly number[] },
     verify?: ArchiveVerifier,
   ): Promise<number>;
+  /**
+   * 取消归档：归档的消息里时间戳晚于 after 的（-Infinity 时是全部）与时间戳在 at 里的恢复成活跃，返回恢复的条数。恢复的照原来的次序
+   * （时间，同毫秒按写入序）排回活跃历史，完整历史不变。回滚对话时用它撤掉回滚到的那一刻之后的压缩归档。
+   * sqlite、inmemory 全成或全不成；mongodb 可能只恢复一部分；files 先追加到活跃文件再从归档文件删掉，两步之间崩溃时两份文件可能
+   * 都有同一条消息
+   */
+  restoreArchived(sessionId: string, span: { after: number; at: readonly number[] }): Promise<number>;
 
   /**
    * 清空所有会话的所有消息和归档。**不含元数据**：各命名空间由归属插件挂 `memory:clear`
