@@ -1,6 +1,6 @@
 import type { SpawnOptions } from 'node:child_process';
 import type { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { format, inspect } from 'node:util';
@@ -550,6 +550,23 @@ describe('createProcessRespawnStrategy', () => {
       spawns: 3,
       version: 'B',
     });
+  });
+
+  it('回滚凭据里更新前不存在的文件（deleteIfEmpty）：还原时删掉，不留一个空文件', async () => {
+    spawned.scripts.push(child => child.emit('exit', 1)); // 新进程在 ready 前夭折
+    const lock = join(dir, 'lock.yaml');
+    writeFileSync(lock, 'NEW');
+    await expect(
+      restart({
+        reason: 't',
+        restore: [
+          { path: file, content: 'OLD' },
+          { path: lock, content: '', deleteIfEmpty: true },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(readFileSync(file, 'utf-8')).toBe('OLD');
+    expect(existsSync(lock)).toBe(false);
   });
 
   it('回滚时有一个文件还原失败：不跑重装、报还原没做完（点明几个）并 exit(1)', async () => {

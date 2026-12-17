@@ -91,23 +91,6 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     });
   });
 
-  it('共享但无环的引用（同一对象出现两次）照常拷贝成两份', async () => {
-    const { app } = mk();
-    const shared = { k: 1 };
-    const row = [1, 2];
-    const ok = await app.plugins.register(definePlugin({ name: 'dag', apply() {} }), {
-      x: shared,
-      y: shared,
-      rows: [row, row],
-    });
-    const cfg = app.plugins.getPlugin('dag')?.config as { x: unknown; y: unknown; rows: unknown[] };
-    expect(ok).toBe(true);
-    expect(cfg.x).toEqual({ k: 1 });
-    expect(cfg.x).not.toBe(cfg.y);
-    expect(cfg.rows).toEqual([row, row]);
-    expect(cfg.rows[0]).not.toBe(cfg.rows[1]);
-  });
-
   it('数组里的环同样拒收；拒因写明是环状引用，不靠调用栈溢出', async () => {
     const { app, log } = mk();
     const loop: unknown[] = [];
@@ -275,6 +258,23 @@ describe('登记收下的是拷贝', () => {
     const registered = { a: 1, nested: { list: [[1]] } };
     expect(seen).toEqual([registered, registered]);
     expect(app.plugins.getPlugin('cfg-owner')?.config).toEqual(registered);
+  });
+
+  it('共享但无环的引用（同一对象出现两次）照常拷贝成两份', async () => {
+    const { app } = mk();
+    const shared = { k: 1 };
+    const row = [1, 2];
+    const ok = await app.plugins.register(definePlugin({ name: 'dag', apply() {} }), {
+      x: shared,
+      y: shared,
+      rows: [row, row],
+    });
+    const cfg = app.plugins.getPlugin('dag')?.config as { x: unknown; y: unknown; rows: unknown[] };
+    expect(ok).toBe(true);
+    expect(cfg.x).toEqual({ k: 1 });
+    expect(cfg.x).not.toBe(cfg.y);
+    expect(cfg.rows).toEqual([row, row]);
+    expect(cfg.rows[0]).not.toBe(cfg.rows[1]);
   });
 });
 

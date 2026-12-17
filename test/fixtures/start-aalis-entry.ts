@@ -10,8 +10,8 @@
 //                      当场记进 cwd/uncaught.txt，fatal handler 的崩溃日志是异步追加的，赶不上先落定的停机；start
 //                      返回后写 cwd/ready，不自发信号，由测试关掉它所在的伪终端）|
 //                      'tty-respawn'（守护进程，启动后经 host-restart 服务启动第二代进程：respawn 出来的后代自成会话，关掉终端时收不到
-//                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程与
-//                      父进程的 pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
+//                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程的
+//                      pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
 //   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 start（空格隔开，可以为空），如 --service；不设则不传，start 读进程的命令行
 //   AALIS_E2E_KEEP_UNKNOWN  设了就给 start 传 configSync: { trimUnknownFields: false }：验证这项政策交到了宿主手里
 //   AALIS_E2E_NAME     传给 start 的应用名，不设时是 Aalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。

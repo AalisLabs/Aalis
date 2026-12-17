@@ -971,8 +971,8 @@ describe('start 数据目录（真实子进程）', () => {
     );
     expect(r.code).toBe(0);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
-    // 第二代没有走到 start 返回之后（夹具在那里写 started.<代数>）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
-    // 收信号，内层没有及时回应时会被包装层强制结束
+    // 第二代没有走到 start 返回之后（夹具在那里写 started.<代数>）。它的停机走没走完不在这里断言：第一代给它的
+    // 进程组发完终止信号就接着走自己的停机、退出，不等它
     expect(existsSync(join(dir, 'started.1')), '前提：第一代启动完了').toBe(true);
     expect(existsSync(join(dir, 'started.2'))).toBe(false);
   }, 45_000);

@@ -448,13 +448,21 @@ describe('createHost：停机', () => {
     expect(messages('error')).toEqual([expect.stringContaining('停机等了 30 秒还没做完')]);
   });
 
-  it('stopTimeoutSeconds 写错：停的时候告警一次，按默认值等', async () => {
-    const { host, lines } = memoryHost([], {
+  it('stopTimeoutSeconds 写错：停的时候告警一次，按默认的 30 秒等', async () => {
+    vi.useFakeTimers();
+    const { host, lines } = memoryHost([hang], {
       config: { initial: { stopTimeoutSeconds: 'soon' } as Partial<ConfigDocument> },
     });
     await host.start();
     expect(lines.filter(line => line.level === 'warn')).toEqual([]);
-    expect(await host.shutdown()).toBe(true);
+    let stopped: boolean | undefined;
+    void host.shutdown().then(result => {
+      stopped = result;
+    });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(stopped).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stopped).toBe(false);
     expect(lines.filter(line => line.level === 'warn')).toEqual([
       {
         level: 'warn',
@@ -491,6 +499,17 @@ describe('createHost：插件请求关机（host-shutdown）', () => {
     await host.shutdown();
     await tick();
     expect(exit.mock.calls).toEqual([[true]]);
+  });
+
+  it('清理不返回、停机等到了上限：交给平台的 exit 的是 false', async () => {
+    vi.useFakeTimers();
+    const hand: { ask?: () => void } = {};
+    const exit = vi.fn();
+    const { host } = memoryHost([asker(hand), hang], { exit });
+    await host.start();
+    hand.ask?.();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(exit.mock.calls).toEqual([[false]]);
   });
 
   it.each([

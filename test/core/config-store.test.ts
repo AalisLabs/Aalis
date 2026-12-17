@@ -275,6 +275,18 @@ describe('字典读写不落原型链', () => {
     expect(store.getServicePreferences().llm).toBe('plugin-llm');
   });
 
+  it('本插件偏好按实例 id 取段只认文档里自有的键：实例名与对象原型上的方法同名时读到空，写进它自己的段', () => {
+    const store = createConfigStore({
+      logLevel: 'error',
+      plugins: {},
+      pluginServicePreferences: { other: { llm: 'a' } },
+    });
+    expect(store.getServicePreferences({ for: 'toString' })).toEqual({});
+    store.setServicePreference('llm', 'x', { for: 'toString' });
+    expect(store.getServicePreferences({ for: 'toString' })).toEqual({ llm: 'x' });
+    expect(Object.hasOwn(Object.prototype.toString, 'llm')).toBe(false);
+  });
+
   it('pluginServicePreferences 读入时危险键与空段都不收', () => {
     const poisoned = JSON.parse(
       '{"name":"T","logLevel":"error","plugins":{},"pluginServicePreferences":{"__proto__":{"llm":"x"},' +

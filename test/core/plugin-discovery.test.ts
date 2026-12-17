@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { withPluginConfigSync } from '../../packages/core/src/config-sync.js';
@@ -14,6 +15,7 @@ import {
 } from '../../packages/core/src/index.js';
 import {
   createPluginDiscovery,
+  moduleDefinitionOf,
   type PluginDescriptor,
   type PluginLoader,
 } from '../../packages/core/src/plugin-discovery.js';
@@ -59,6 +61,7 @@ function gated(name: string) {
   });
   return { definition, entered: entered.promise, release: gate.resolve };
 }
+const reusable = (name: string) => definePlugin({ name, reusable: true, apply() {} });
 function recording() {
   const warnings: string[] = [];
   const errors: string[] = [];
@@ -125,6 +128,31 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     await new Promise(r => setTimeout(r, 10));
     g.release();
     expect(await statesAtResolve).toEqual(['active', 'active']);
+    await occupying;
+  });
+
+  it('等完之后，挂在根激活的取消信号与插件状态通知上的监听都摘掉', async () => {
+    const { app, discovery } = world();
+    const { signal } = app.bind({ lifecycle }).lifecycle.use;
+    const watch = app.plugins.watch;
+    let watching = 0;
+    vi.spyOn(app.plugins, 'watch').mockImplementation(listener => {
+      const off = watch(listener);
+      watching++;
+      return () => {
+        watching--;
+        off();
+      };
+    });
+    const g = gated('occupier');
+    const occupying = app.plugins.register(g.definition);
+    await g.entered;
+    const loading = discovery(memoryLoader([])).loadAll();
+    await macrotask();
+    expect([getEventListeners(signal, 'abort').length, watching]).toEqual([1, 1]);
+    g.release();
+    await loading;
+    expect([getEventListeners(signal, 'abort').length, watching]).toEqual([0, 0]);
     await occupying;
   });
 
@@ -759,6 +787,15 @@ describe('插件名即包名', () => {
     expect(w.app.plugins.getPlugin('zz-fresh')?.definition).toBe(fresh);
     expect(w.app.plugins.getPlugin('zz-fresh:b')?.definition).toBe(fresh);
   });
+
+  it('loaded 与模块的定义只认主实例：以这个名字登记的是别的包的后缀实例时，loaded 为 false、取不到定义', async () => {
+    const { app, discovery } = world({ plugins: { 'p:x': {} } });
+    const d = discovery(memoryLoader([reusable('p'), reusable('p:x')]));
+    await d.loadAll();
+    expect(app.plugins.getPlugin('p:x')?.definition.name).toBe('p');
+    expect([d.loaded('p'), d.loaded('p:x')]).toEqual([true, false]);
+    expect(moduleDefinitionOf(app, 'p:x')).toBeUndefined();
+  });
 });
 
 // 导入到登记之间隔着同一批里别的包的导入：这期间来源撤掉了的定义（加载器的 stale 说了算）不再登记
@@ -1349,16 +1386,6 @@ describe('没加载上的原因', () => {
 });
 
 describe('导入途中注册表变了', () => {
-  const reusable = (name: string) => definePlugin({ name, reusable: true, apply() {} });
-
-  it('loaded 只认主实例：以这个名字登记的是别的包的后缀实例时为 false', async () => {
-    const { app, discovery } = world({ plugins: { 'p:x': {} } });
-    const d = discovery(memoryLoader([reusable('p'), reusable('p:x')]));
-    await d.loadAll();
-    expect(app.plugins.getPlugin('p:x')?.definition.name).toBe('p');
-    expect([d.loaded('p'), d.loaded('p:x')]).toEqual([true, false]);
-  });
-
   it.each([
     ['各实例都卸掉了', false],
     ['卸掉之后宿主直接登记了同名的另一份', true],
@@ -1425,33 +1452,6 @@ describe('导入途中注册表变了', () => {
     expect(store.getPluginConfig('p')).toEqual({ keep: 1 });
     expect(app.plugins.getPlugin('p:x')?.definition).toBe(host);
   });
-
-  it('两次热扫描并发导入同一个包，先开始的那次先落定、没成：不记它的原因，后开始的那次成了也没有原因', async () => {
-    const { discovery } = world();
-    const gates = [deferred(), deferred()];
-    const both = deferred();
-    let calls = 0;
-    const d = discovery({
-      ...memoryLoader([]),
-      discover: async () => [{ name: 'p', source: 'mem' }],
-      async load() {
-        const i = calls++;
-        if (calls === 2) both.resolve();
-        await gates[i].promise;
-        if (i === 0) throw new Error('第一次没成');
-        return reusable('p');
-      },
-    });
-    const first = d.rescan();
-    const second = d.rescan();
-    await both.promise;
-    gates[0].resolve();
-    expect(await first).toEqual([]);
-    expect(d.loadFailure('p')).toBeUndefined();
-    gates[1].resolve();
-    expect(await second).toEqual(['p']);
-    expect(d.loadFailure('p')).toBeUndefined();
-  });
 });
 
 describe('同一个包的导入交叠：以后开始的那一次为准', () => {
@@ -1511,35 +1511,6 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
     later.resolve(tagged('zz-both', 'second', ran));
     expect(await second).toEqual(['zz-both']);
     expect(ran).toEqual(['other', 'second']);
-  });
-
-  it('导入途中开始停机：落定的定义不交给配置同步，prepare 一次也不调', async () => {
-    const w = world();
-    const gate = deferred<PluginDefinition>();
-    const prepared: PluginDefinition[][] = [];
-    const discovery = createPluginDiscovery(
-      w.app,
-      {
-        async discover() {
-          return [{ name: 'zz-late', source: 'mem' }];
-        },
-        load: () => gate.promise,
-      },
-      w.store,
-      {
-        prepare(definitions) {
-          prepared.push(definitions);
-          return definitions;
-        },
-      },
-    );
-    const scanning = discovery.rescan();
-    await macrotask();
-    const stopping = w.app.stop();
-    gate.resolve(definePlugin({ name: 'zz-late', apply() {} }));
-    expect(await scanning).toEqual([]);
-    await stopping;
-    expect(prepared).toEqual([]);
   });
 
   // 加载器不带代号导入时交回的是模块缓存里的那一份：两遍拿到同一个定义对象
@@ -1662,6 +1633,64 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
     others[0].resolve(null);
     expect(await second).toEqual(['zz-two']);
     expect(ran).toEqual(['v2']);
+  });
+
+  it('两次热扫描并发导入同一个包，先开始的那次先落定、没成：不记它的原因，后开始的那次成了也没有原因', async () => {
+    const { discovery } = world();
+    const gates = [deferred(), deferred()];
+    const both = deferred();
+    let calls = 0;
+    const d = discovery({
+      ...memoryLoader([]),
+      discover: async () => [{ name: 'p', source: 'mem' }],
+      async load() {
+        const i = calls++;
+        if (calls === 2) both.resolve();
+        await gates[i].promise;
+        if (i === 0) throw new Error('第一次没成');
+        return reusable('p');
+      },
+    });
+    const first = d.rescan();
+    const second = d.rescan();
+    await both.promise;
+    gates[0].resolve();
+    expect(await first).toEqual([]);
+    expect(d.loadFailure('p')).toBeUndefined();
+    gates[1].resolve();
+    expect(await second).toEqual(['p']);
+    expect(d.loadFailure('p')).toBeUndefined();
+  });
+});
+
+describe('导入途中开始停机', () => {
+  it('导入途中开始停机：落定的定义不交给配置同步，prepare 一次也不调', async () => {
+    const w = world();
+    const gate = deferred<PluginDefinition>();
+    const prepared: PluginDefinition[][] = [];
+    const discovery = createPluginDiscovery(
+      w.app,
+      {
+        async discover() {
+          return [{ name: 'zz-late', source: 'mem' }];
+        },
+        load: () => gate.promise,
+      },
+      w.store,
+      {
+        prepare(definitions) {
+          prepared.push(definitions);
+          return definitions;
+        },
+      },
+    );
+    const scanning = discovery.rescan();
+    await macrotask();
+    const stopping = w.app.stop();
+    gate.resolve(definePlugin({ name: 'zz-late', apply() {} }));
+    expect(await scanning).toEqual([]);
+    await stopping;
+    expect(prepared).toEqual([]);
   });
 
   it('换代码的导入途中开始停机：交回 false，原因记进日志', async () => {
