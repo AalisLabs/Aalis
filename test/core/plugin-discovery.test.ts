@@ -239,6 +239,46 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     expect(app.plugins.getPlugin('late:x')?.config).toEqual({ k: 2 });
     expect(warnings).toEqual([]);
   });
+
+  it('发现途中开始了停机：加载器返回之后不再发起导入', async () => {
+    const { app, discovery } = world();
+    const found = deferred<PluginDescriptor[]>();
+    const imported: string[] = [];
+    const loading = discovery({
+      discover: () => found.promise,
+      async load(desc) {
+        imported.push(desc.name);
+        return definePlugin({ name: desc.name, apply() {} });
+      },
+    }).loadAll();
+    await app.stop();
+    found.resolve([{ name: 'a', source: 'mem' }]);
+    await loading;
+    expect(imported).toEqual([]);
+  });
+
+  it('导入途中开始了停机：在途的那一个照常等，余下的不再导入', async () => {
+    const { app, discovery } = world();
+    const held = deferred<PluginDefinition>();
+    const imported: string[] = [];
+    const loading = discovery({
+      async discover() {
+        return [
+          { name: 'a', source: 'mem' },
+          { name: 'b', source: 'mem' },
+        ];
+      },
+      load(desc) {
+        imported.push(desc.name);
+        return desc.name === 'a' ? held.promise : Promise.resolve(definePlugin({ name: 'b', apply() {} }));
+      },
+    }).loadAll();
+    await macrotask();
+    await app.stop();
+    held.resolve(definePlugin({ name: 'a', apply() {} }));
+    await loading;
+    expect(imported).toEqual(['a']);
+  });
 });
 
 describe('热扫描', () => {

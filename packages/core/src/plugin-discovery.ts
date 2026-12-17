@@ -61,7 +61,7 @@ export interface PluginDiscoveryOptions {
 export interface PluginDiscovery extends PluginSourceService {
   /**
    * 冷启动：发现、导入并登记全部插件，等到没有正在初始化的插件才返回（缺 required 服务的留在 pending，不算在内）。
-   * 等插件期间开始停机的不再等，至迟在停机关到宿主的根激活时返回；发现与导入还在途的要等加载器返回
+   * 等插件期间开始停机的不再等，至迟在停机关到宿主的根激活时返回；发现与导入还在途的要等加载器返回，之后不再发起新的导入
    */
   loadAll(): Promise<void>;
   /**
@@ -267,6 +267,8 @@ export function createPluginDiscovery(
   async function importAll(descriptors: PluginDescriptor[], fresh: boolean): Promise<Map<string, Attempt>> {
     const batch = new Map<string, Attempt>();
     for (const desc of descriptors) {
+      // 停机开始之后不再发起导入（在途的那一个照常等）：导入就是执行包的模块代码，导入出来的也一律不登记
+      if (app.stopping) break;
       if (
         desc.name.trim() === '' ||
         desc.name === 'root' ||
