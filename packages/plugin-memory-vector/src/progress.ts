@@ -180,14 +180,19 @@ export function createProgress(deps: ProgressDeps) {
     try {
       if (rewrite?.saved) await rewrite.saved;
       // 重读这一组期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
-      let group: HistoryEntry[];
+      let stored: HistoryEntry[];
       do {
         if (active.aborted) return;
         job.changed = false;
         const page = await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
-        group = page.filter(({ message }) => message.timestamp === timestamp && !arrived(message));
+        stored = page.filter(({ message }) => message.timestamp === timestamp);
       } while (job.changed);
-      if (!group.length) return;
+      const group = stored.filter(({ message }) => !arrived(message));
+      if (!group.length) {
+        // 还没定稿的位置等定稿通知再收
+        if (stored.length) s.arrived.add(timestamp);
+        return;
+      }
       detach(job, key);
       const entries = [];
       for (const [groupIndex, { message }] of group.entries()) {
@@ -529,6 +534,8 @@ export function createProgress(deps: ProgressDeps) {
         if (isTimestamp(last)) s.cursor = Math.max(last, s.cursor);
         reset(s);
         await advance(s);
+        // 停用后进度停在清空之前，重启会把清掉的收回来，照没清成报
+        if (s.progress < s.target()) signal.throwIfAborted();
       }
     },
     async stop() {

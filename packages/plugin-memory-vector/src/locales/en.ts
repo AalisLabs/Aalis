@@ -4,8 +4,9 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'Vector memory',
   searchLabel: 'Search settings',
-  topKLabel: 'Max results',
-  topKDescription: 'Maximum number of hits. Negative values count as zero. Zero returns no hits.',
+  topKLabel: 'Recall count',
+  topKDescription:
+    'Maximum hits for passive recall, and the default count for active recall when none is given. Negative values count as zero. Zero returns no hits.',
   timeWeightLabel: 'Time weight',
   timeWeightDescription: '0 = purely semantic, 1 = purely by recency',
   userPriorityBoostLabel: 'Same-user boost',

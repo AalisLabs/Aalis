@@ -401,4 +401,22 @@ describe('copyMemory：进度', () => {
     expect(lines.some(line => line.startsWith('拷贝记忆：拷消息'))).toBe(true);
     expect(lines.some(line => line.startsWith('拷贝记忆：比对'))).toBe(true);
   });
+
+  it('一个会话要读很多页时，从数源到交回前的核对都按时写进度', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    const source = await open('inmemory');
+    for (let i = 1; i <= 20; i++) await source.saveMessage('s', { role: 'user', timestamp: i, content: String(i) });
+    const times = [0];
+    const slow = wrapMemory(source, {
+      readEntries: async (...args: Parameters<MemoryService['readEntries']>) => {
+        vi.setSystemTime(Date.now() + 1_000);
+        return source.readEntries(...args);
+      },
+    });
+    const logger = { info: () => void times.push(Date.now()) };
+    await copyMemory(slow, await open('inmemory'), { logger, pageSize: 1 });
+    times.push(Date.now());
+    // 到点后在读完下一页时写，每页一秒，空的末页不写
+    expect(Math.max(...times.slice(1).map((at, i) => at - times[i]))).toBeLessThanOrEqual(12_000);
+  });
 });

@@ -72,7 +72,13 @@ const sameMetadata = (from: MetadataEntry, to: MetadataEntry | undefined) =>
   to !== undefined && from.updatedAt === to.updatedAt && same(storedValue(from.data), to.data);
 
 /** 比对时和交回结果前按同一口径数完整历史，同毫秒内追加也算新写入。 */
-async function fingerprint(source: MemoryService, sessionId: string, pageSize: number, target?: MemoryService) {
+async function fingerprint(
+  source: MemoryService,
+  sessionId: string,
+  pageSize: number,
+  onPage: () => void,
+  target?: MemoryService,
+) {
   let count = 0;
   let last: HistoryEntry | undefined;
   for (;;) {
@@ -86,6 +92,7 @@ async function fingerprint(source: MemoryService, sessionId: string, pageSize: n
     if (page.length === 0) return { count, last };
     count += page.length;
     last = page[page.length - 1];
+    onPage();
   }
 }
 
@@ -174,17 +181,19 @@ export async function copyMemory(
   const compared = union(await source.listSessions(), await target.listSessions());
   const snapshots = new Map<string, NonNullable<Awaited<ReturnType<typeof fingerprint>>>>();
   for (const [i, sessionId] of compared.entries()) {
-    const snapshot = await fingerprint(source, sessionId, pageSize, target);
+    const report = () => progress(`比对，第 ${i + 1}/${compared.length} 个会话`);
+    const snapshot = await fingerprint(source, sessionId, pageSize, report, target);
     if (!snapshot) return { copied: true, source: counts, unreadable, mismatch: { session: sessionId } };
     snapshots.set(sessionId, snapshot);
-    progress(`比对，第 ${i + 1}/${compared.length} 个会话`);
   }
   for (const namespace of union(await source.listMetadataNamespaces(), await target.listMetadataNamespaces())) {
     if (!(await sameNamespace(source, target, namespace)))
       return { copied: true, source: counts, unreadable, mismatch: { namespace } };
   }
   for (const sessionId of union(compared, await source.listSessions())) {
-    if (!same(snapshots.get(sessionId), await fingerprint(source, sessionId, pageSize)))
+    if (
+      !same(snapshots.get(sessionId), await fingerprint(source, sessionId, pageSize, () => progress('交回前再核对源')))
+    )
       return { copied: true, source: counts, unreadable, mismatch: { session: sessionId } };
   }
   return { copied: true, source: counts, unreadable };

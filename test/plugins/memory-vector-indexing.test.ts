@@ -1781,6 +1781,73 @@ it('读取进度出错时清空失败，已有向量不丢，下一次写入还�
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('读向量收录进度'), expect.any(Error));
 });
 
+it('取历史末尾期间停用插件，进度没推进的清空报失败，已有向量不丢', async () => {
+  const { start, mem, contents, hold } = await setup();
+  const w = await start();
+  await w.live(2, '先前');
+  await mem.saveMessage(sessionId, reply(3, '还没收录'));
+  const gate = hold();
+  const read = mem.getFullHistory.bind(mem);
+  vi.spyOn(mem, 'getFullHistory').mockImplementationOnce(async (...args) => {
+    await gate.wait();
+    return read(...args);
+  });
+  const results: HookContextMap['memory:clear']['results'] = [];
+  const clearing = w.host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['vector'], results });
+  await gate.entered;
+  await w.app.plugins.disable(vector.name);
+  gate.release();
+  await clearing;
+  expect(results).toMatchObject([{ source: 'vector', success: false }]);
+  expect(contents()).toEqual(['先前']);
+});
+
+it('写进度期间停用插件，进度写完的清空照常清掉已有向量', async () => {
+  const { start, mem, contents, hold } = await setup();
+  const w = await start();
+  await w.live(2, '先前');
+  await mem.saveMessage(sessionId, reply(3, '还没收录'));
+  const gate = hold();
+  const save = mem.saveMetadata.bind(mem);
+  vi.spyOn(mem, 'saveMetadata').mockImplementationOnce(async (...args) => {
+    await gate.wait();
+    return save(...args);
+  });
+  const clearing = w.clear();
+  await gate.entered;
+  const disabling = w.app.plugins.disable(vector.name);
+  gate.release();
+  await Promise.all([clearing, disabling]);
+  expect(contents()).toEqual([]);
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 3 });
+});
+
+it('进度之前的位置通知到时消息已不在，之后再写进同一位置照常收录', async () => {
+  const { start, mem, contents } = await setup();
+  await mem.saveMetadata('memory-vector-progress', sessionId, { upTo: 9 });
+  const w = await start();
+  await w.bus.emit('message-archive:written', { sessionId, message: reply(2, '已删') });
+  await flush();
+  await w.live(2, '补记');
+  expect(contents()).toEqual(['补记']);
+});
+
+it('时间早于收录进度的入站先记下、后定稿，定稿后收录一次', async () => {
+  const { start, mem, contents } = await setup();
+  await mem.saveMetadata('memory-vector-progress', sessionId, { upTo: 9 });
+  const embedded: string[] = [];
+  const w = await start({ embedded });
+  await w.write(arrived(2));
+  await flush();
+  expect(contents()).toEqual([]);
+  const final = { role: 'user' as const, content: '定稿', timestamp: 2 };
+  await mem.replaceMessageAt(sessionId, 2, final.content, {});
+  await w.inbound(final);
+  await flush();
+  expect(contents()).toEqual([final.content]);
+  expect(embedded).toEqual([final.content]);
+});
+
 it('会话还有一页没读完时，另一个会话的写入不必等它', async () => {
   const { mem, start, waitForTurn, contents } = await setup();
   const page = await waitForTurn();
