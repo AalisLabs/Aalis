@@ -2,7 +2,7 @@ import type { PluginDefinition } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
   type ConfigSchema,
-  isSessionField,
+  isPreferenceField,
   type SchemaArray,
   type SchemaField,
 } from '@aalis/schema-config';
@@ -55,14 +55,6 @@ function noteLines(label: Text | undefined, description: Text | undefined, hints
 }
 
 /**
- * 全局层不写在插件段里的字段：会话设置的声明里写了 preference 的，全局层由服务偏好承担，写在段里不生效，配置表单也不列它。
- * 这一项声明在会话设置的契约包里，这里按形状读，不为这一处依赖它
- */
-function outsideSection(field: SchemaField | SchemaArray): boolean {
-  return isSessionField(field) && (field.session as { preference?: unknown }).preference !== undefined;
-}
-
-/**
  * 一个字段或数组的说明（数组只在它的键上方写，元素里的字段不写）。括注三样：必填（required 且没有 default，与 validateConfig
  * 报缺失同一判据）；密钥，写明填了移进哪（`secrets` 是密钥存储的称呼）；默认值，只在文件里看不到它时写（没有这个键、
  * 空值，或是空串占位）
@@ -79,7 +71,8 @@ function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown
   return {
     key,
     lines: noteLines(field.label, field.description, hints),
-    ...(outsideSection(field) ? {} : { commentWhenAbsent: true }),
+    // 全局层由服务偏好承担的会话字段写在段里不生效，不写成注释掉的键
+    ...(isPreferenceField(field) ? {} : { commentWhenAbsent: true }),
   };
 }
 

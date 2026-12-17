@@ -25,7 +25,7 @@ const configSchema = defineConfig({
 });
 ```
 
-`session`（`SessionFieldSpec`，本包经 declaration merging 并进 `@aalis/schema-config`）的成员：
+`session`（`SessionFieldSpec`：`preference` 声明在 `@aalis/schema-config`，其余由本包经 declaration merging 并进去）的成员：
 
 | 成员 | 含义 |
 |---|---|

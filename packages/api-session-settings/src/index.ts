@@ -56,11 +56,6 @@ declare module '@aalis/schema-config' {
     unset?: string | TextRef;
     /** 改本会话这一层的门槛：1 级或 2 级；不写即只有 owner 能改。往上各层另有固定的门槛 */
     minLevel?: 1 | 2;
-    /**
-     * 全局层不在插件配置里，由声明它的插件实例对这个服务的本插件偏好承担：值经字段的 toText、fromText 与偏好的
-     * contextId 互换。不能有 default，不能写 narrowest；插件配置段里手写了这个键不生效，读取器告警一次
-     */
-    preference?: string;
   }
 }
 

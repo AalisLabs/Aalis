@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type ConfigSchema,
   defaultsFrom,
+  isPreferenceField,
   isSessionField,
   parseConfig,
   readFieldValue,
@@ -50,6 +51,18 @@ describe('isSessionField', () => {
     expect(isSessionField({ label: 'G', session: {}, fields: { x: field('string', { session: {} }) } })).toBe(false);
     expect(isSessionField({ type: 'array', label: 'A', session: {}, items: {} })).toBe(false);
     for (const odd of [undefined, null, 'session', [{ session: {} }]]) expect(isSessionField(odd)).toBe(false);
+  });
+});
+
+describe('isPreferenceField', () => {
+  it('只认声明了 preference 的会话字段：别的会话字段、不带 session 的字段、分组与数组都不算', () => {
+    expect(isPreferenceField(field('llm-ref', { session: { preference: 'llm' } }))).toBe(true);
+    expect(isPreferenceField(field('string', { session: {} }))).toBe(false);
+    expect(isPreferenceField(field('string', { session: { preference: undefined } }))).toBe(false);
+    expect(isPreferenceField(field('string', { preference: 'llm' }))).toBe(false);
+    expect(isPreferenceField({ label: 'G', session: { preference: 'llm' }, fields: {} })).toBe(false);
+    expect(isPreferenceField({ type: 'array', label: 'A', session: { preference: 'llm' }, items: {} })).toBe(false);
+    for (const odd of [undefined, null, 'preference']) expect(isPreferenceField(odd)).toBe(false);
   });
 });
 

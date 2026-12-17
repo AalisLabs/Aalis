@@ -60,8 +60,17 @@ export interface SchemaFieldTypes {
 
 export type SchemaFieldType = keyof SchemaFieldTypes & string;
 
-/** 可按会话覆盖的声明（{@link SchemaField.session}）：扩展点，成员由 @aalis/api-session-settings 经 declaration merging 并入 */
-export interface SessionFieldSpec {}
+/**
+ * 可按会话覆盖的声明（{@link SchemaField.session}）。写配置文档的一方都要按它处理的 `preference` 在这里声明，
+ * 其余成员由 @aalis/api-session-settings 经 declaration merging 并入
+ */
+export interface SessionFieldSpec {
+  /**
+   * 全局层不在插件配置里，由声明它的插件实例对这个服务的本插件偏好承担：值经字段的 toText、fromText 与偏好的
+   * contextId 互换。不能有 default，不能写 narrowest；插件配置段里手写了这个键不生效，读取器告警一次
+   */
+  preference?: string;
+}
 
 /**
  * 单个配置字段。
@@ -266,6 +275,11 @@ export type WireConfigSchema = Record<
  */
 export function isSessionField(entry: unknown): entry is SchemaField & { session: SessionFieldSpec } {
   return isRecord(entry) && !('fields' in entry) && entry.type !== 'array' && entry.session !== undefined;
+}
+
+/** 顶层条目是不是全局层由服务偏好承担的会话字段（{@link SessionFieldSpec.preference}）：它的值不写在插件的配置段里 */
+export function isPreferenceField(entry: unknown): boolean {
+  return isSessionField(entry) && entry.session.preference !== undefined;
 }
 
 /**
