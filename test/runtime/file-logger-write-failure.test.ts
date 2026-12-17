@@ -32,7 +32,7 @@ vi.mock('node:fs/promises', async original => {
 });
 
 describe('文件日志的冲洗', () => {
-  it('只等调用那一刻排着的：每写完一条又来一条时也返回', async () => {
+  it('不追着此后才记的等：每写完一条又来一条时也返回', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'aalis-filelog-'));
     const handle = await setupFileLogger(join(dir, 'latest.log'), 'aalis:runtime');
     const log = new DefaultLogger('file-log-probe', 'info', logHub);

@@ -53,12 +53,12 @@ describe('buildRespawnCommand（重生命令组装）', () => {
 });
 
 describe('isRestartRollback（插件交来的回滚凭据在宿主这一层校验）', () => {
-  it('结构合格才认', () => {
+  it('reason 是字符串、restore 是数组的才认', () => {
     expect(isRestartRollback({ reason: 'x', restore: [] })).toBe(true);
     expect(isRestartRollback({ reason: 'x', restore: [{ path: '/a', content: 'c' }] })).toBe(true);
   });
 
-  it('缺字段 / 类型不对 / 空值一律拒绝（拒绝即走「无凭据」分支，不做半吊子回滚）', () => {
+  it('空值、缺这两个字段之一或类型不对的一律拒绝', () => {
     expect(isRestartRollback(undefined)).toBe(false);
     expect(isRestartRollback(null)).toBe(false);
     expect(isRestartRollback({})).toBe(false);

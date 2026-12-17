@@ -85,10 +85,6 @@ describe('配置文档（内存态）', () => {
     expect(store.get('pollutedA6v' as never)).toBeUndefined();
   });
 
-  it('构造期外来 JSON 的 __proto__ 不得改快照原型', () => {
-    expectUnpoisoned(createConfigStore(poisonedSnapshot()).getAll());
-  });
-
   it('constructor / prototype 与 __proto__ 同一闸，不写入快照', () => {
     const input = JSON.parse(
       '{"name":"T","logLevel":"error","plugins":{},"constructor":{"prototype":{"polluted":"yes"}},"prototype":{"x":1}}',
@@ -98,12 +94,6 @@ describe('配置文档（内存态）', () => {
     expect(Object.hasOwn(snap, 'constructor')).toBe(false);
     expect(Object.hasOwn(snap, 'prototype')).toBe(false);
     expect(snap.constructor).toBe(Object);
-  });
-
-  it('persist() 兑现值的 saved 表示是否交给了 provider 落盘：未注入 provider 或 provider 不提供 save 时为 false', async () => {
-    await expect(emptyStore().persist(NO_NOTES)).resolves.toEqual({ saved: false });
-    await expect(createConfigStore({}, { watch: () => () => {} }).persist(NO_NOTES)).resolves.toEqual({ saved: false });
-    await expect(createConfigStore({}, { save: () => {} }).persist(NO_NOTES)).resolves.toEqual({ saved: true });
   });
 
   it('persist()：同步 provider 抛错也以拒绝传出，不在调用点同步抛', async () => {

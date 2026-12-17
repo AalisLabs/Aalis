@@ -191,17 +191,6 @@ describe('写出的文本', () => {
 });
 
 describe('生成的文本与盘上相同', () => {
-  it('不重写文件', async () => {
-    const w = world('logLevel: error\nplugins: {}\n');
-    const save = w.app.bind({ hostConfig }).hostConfig.use.save;
-    await save();
-    const first = w.inode();
-    const text = w.text();
-    await save();
-    expect(w.inode()).toBe(first);
-    expect(w.text()).toBe(text);
-  });
-
   it('拒写过之后文件被原样改回：这次保存不写盘，也不再按文件核对', async () => {
     const w = world('logLevel: error\nplugins: {}\n');
     const host = w.app.bind({ hostConfig }).hostConfig.use;

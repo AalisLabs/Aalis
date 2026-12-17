@@ -27,7 +27,7 @@ import { parseLogLine } from '../../packages/schema-log/src/index.js';
 //
 // start 的编排（文件日志装载时机、宿主服务的提供、信号与退出）在进程内
 // 无法单测：它挂全局 fatal handler、最终 process.exit。这里用 tsx 跑 test/fixtures/start-aalis-entry.ts
-// （只走 runtime 源码），每个用例一个临时目录，既是 cwd 也经 AALIS_DATA 当数据目录，断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
+// （只走 runtime 源码），每个用例一个临时目录，缺省既是 cwd 也经 AALIS_DATA 当数据目录（个别用例另给数据目录或应用名），断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
 // 计时相关的用例都留足余量。
 //
 // 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守加载完之后的告警把

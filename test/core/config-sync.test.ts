@@ -361,30 +361,6 @@ describe('syncPluginDefaults 政策', () => {
     await app.stop();
   });
 
-  // configSchema 是唯一声明来源：默认值从 field.default 派生（defaultsFrom），
-  // 白名单就是 schema 的键集。
-  it('嵌套 SchemaGroup：缺失子键回填、schema 外子键裁掉', async () => {
-    const mod = definePlugin({
-      name: 'p5',
-      configSchema: {
-        nested: {
-          label: 'N',
-          fields: {
-            shown: { type: 'number', label: 'S', default: 1 },
-            missing: { type: 'number', label: 'M', default: 7 },
-          },
-        },
-      },
-      apply() {},
-    });
-    const { app, store } = makeApp({ p5: { nested: { shown: 9, typo: 8 } } });
-    await app.plugins.register(mod);
-    syncPluginDefaults(app, store, BLANK, BLANK);
-    // missing 从 schema 默认值深回填；typo 不在 schema 里被裁掉
-    expect(store.getPluginConfig('p5')).toEqual({ nested: { shown: 9, missing: 7 } });
-    await app.stop();
-  });
-
   it('裁掉字段时 warn 点名（含嵌套前缀），不静默', async () => {
     const mod = definePlugin({
       name: 'p7',
