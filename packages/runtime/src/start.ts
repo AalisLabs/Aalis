@@ -322,10 +322,11 @@ export async function start(opts: StartOptions): Promise<App> {
             env: { [handoffEnv]: instanceLock.handoffToken },
             unstoppedEnv: { [waitEnv]: '1' },
             beforeExit: flushLogs,
-            // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端
+            // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端。
+            // 退订之后排着的要写完才启动新进程：它们按路径追加，新进程轮转之后才写到的会落进它那一轮的文件
             beforeHandoff() {
-              void fileLogger?.dispose();
               fileLogTarget = undefined;
+              return fileLogger?.dispose();
             },
           }),
       // 插件请宿主关机（如 /shutdown）与终止信号走同一次停机，受停机的等待上限管，停完或到上限都以 0 退出

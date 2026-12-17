@@ -56,11 +56,12 @@ export interface RespawnOptions {
    */
   beforeExit?: () => Promise<void>;
   /**
-   * 本进程停完了、就要带着 {@link env} 启动接手的新进程时同步调一次：新进程一起来就轮转日志，宿主在这里放开日志文件，
-   * 此后本进程记的不再写进去（按路径写的会落进新进程那一轮的文件）。另两支不调：被停机打断的不启动新进程，那次停机的尾声
-   * 照样进文件；停机没停完的，新进程等本进程退出时放了锁才取锁，取到锁之后才轮转
+   * 本进程停完了、就要带着 {@link env} 启动接手的新进程时调一次，等到落定才启动（出错时记一条、照样启动）：新进程一起来就
+   * 轮转日志，宿主在这里放开日志文件、等排着的写完，此后本进程记的不再写进去（按路径写的会落进新进程那一轮的文件）。等它
+   * 落定的途中宿主开始了停机的不再启动新进程，这时日志文件已经放开，那次停机的尾声只打到终端。另两支不调：停完时已经被
+   * 停机打断的不启动新进程，那次停机的尾声照样进文件；停机没停完的，新进程等本进程退出时放了锁才取锁，取到锁之后才轮转
    */
-  beforeHandoff?: () => void;
+  beforeHandoff?: () => Promise<void> | void;
 }
 
 /**
@@ -108,20 +109,21 @@ function once(tag: string, restart: RestartStrategy['restart']): RestartStrategy
   };
 }
 
+/** 记一条；原因打印不出来（外来对象的检查方法抛错）时只记前一句，记不下原因不拦住重启 */
+function report(message: string, err: unknown): void {
+  try {
+    console.error(message, err);
+  } catch {
+    console.error(message);
+  }
+}
+
 /** 停掉 App，再等宿主的收尾落定；哪一步出错都记一条、照样往下走。交回停完了没有 */
 async function stopAndSettle(
   tag: string,
   stop: () => Promise<boolean>,
   beforeExit: RespawnOptions['beforeExit'],
 ): Promise<boolean> {
-  /** 记一条；原因打印不出来（外来对象的检查方法抛错）时只记前一句，记不下原因不拦住重启 */
-  const report = (message: string, err: unknown): void => {
-    try {
-      console.error(message, err);
-    } catch {
-      console.error(message);
-    }
-  };
   let stopped = false;
   try {
     stopped = await stop();
@@ -173,7 +175,7 @@ export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' 
  *    「插件已半拆、HTTP 已关、但还活着」的僵尸态，而脚手架不生成 supervisor，无人可救。没停完时本进程里还有没关完的
  *    插件，不能与新进程并存（同一个数据目录上两个写入方）：spawn 新进程（交给它的是 `unstoppedEnv`，不带实例锁的
  *    交接令牌），等到操作系统建出它就 `exit(0)`（建不出的报错后 `exit(1)`），不走后两步，新进程起不来也不回滚
- * 3. 调 `beforeHandoff`，spawn 新进程（保留 execArgv，带 IPC 通道）
+ * 3. 调 `beforeHandoff`、等它落定（出错时记一条、照样往下走），spawn 新进程（保留 execArgv，带 IPC 通道）
  * 4. 等 ready / 夭折 / 超时三者之一：
  *    - ready 或超时 → 放手、`exit(0)`
  *    - **ready 前夭折** → 有回滚凭据则还原工程并重生旧版；否则报错后 `exit(1)`。夭折有三种来路，同样处理：
@@ -187,8 +189,8 @@ export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' 
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
- * **宿主发起停机**（交来的 `signal` 断开）打断这个时序。重启途中断开了，操作者要的是停下：第 2 步做完时已经断开的，不启动
- * 新进程；第 4 步等待期间断开的，让新进程停下（见 `terminate`）、不再等它，它在后台停下，这期间还占着实例锁；回滚途中断开的，
+ * **宿主发起停机**（交来的 `signal` 断开）打断这个时序。重启途中断开了，操作者要的是停下：第 2 步做完、第 3 步的
+ * `beforeHandoff` 落定时已经断开的，不启动新进程；第 4 步等待期间断开的，让新进程停下（见 `terminate`）、不再等它，它在后台停下，这期间还占着实例锁；回滚途中断开的，
  * 还原与重装照常做完（重装失败照旧以 1 退出），不再启动旧版。三种情形都就此返回、不自行退出，进程由那次停机按它的退出码
  * 结束：宿主的停机等策略返回再退出，重装途中退出的话工程停在「声明旧版、装着新版」的状态。带回滚凭据而被打断时记一条
  * 说明：更新留在盘上，没有新进程替它验证。
@@ -252,7 +254,12 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       process.exit(failure ? 1 : 0);
     }
 
-    opts.beforeHandoff?.();
+    try {
+      await opts.beforeHandoff?.();
+    } catch (err) {
+      report(`${tag} Error in the handoff step; restarting anyway:`, err);
+    }
+    if (signal.aborted) return interrupted();
     const child = spawnChild(true);
     /** 新进程没启动起来（可执行文件找不到等）时的出错原因：这时它没有任何输出，失败的那一句自己带上 */
     let spawnError = '';

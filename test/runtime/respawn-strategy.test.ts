@@ -231,7 +231,7 @@ describe('createProcessRespawnStrategy', () => {
       beforeExit: async () => {
         order.push('收尾');
       },
-      beforeHandoff: () => order.push(`交出时已启动 ${spawned.calls} 个进程`),
+      beforeHandoff: () => void order.push(`交出时已启动 ${spawned.calls} 个进程`),
     });
     await expect(
       strategy.restart({
@@ -243,6 +243,65 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.calls).toBe(2);
     expect(order).toEqual(['收尾', '交出时已启动 0 个进程']);
   }, 3000);
+
+  it('beforeHandoff 交回 Promise 的：等它落定才启动新进程', async () => {
+    const order: string[] = [];
+    spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 600_000,
+      beforeHandoff: async () => {
+        await new Promise<void>(r => setImmediate(r));
+        order.push(`交出落定时已启动 ${spawned.calls} 个进程`);
+      },
+    });
+    await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
+    expect(order).toEqual(['交出落定时已启动 0 个进程']);
+    expect(spawned.calls).toBe(1);
+  }, 3000);
+
+  it.each([
+    [
+      '当场抛错',
+      () => {
+        throw new Error('handoff failed');
+      },
+    ],
+    [
+      '交回被拒的 Promise',
+      async () => {
+        throw new Error('handoff failed');
+      },
+    ],
+  ])(
+    'beforeHandoff %s：记一条后照样启动新进程',
+    async (_label, beforeHandoff) => {
+      spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
+      const strategy = createProcessRespawnStrategy({
+        name: 'aalis',
+        cwd: '/launch-dir',
+        readyTimeoutMs: 600_000,
+        beforeHandoff,
+      });
+      await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
+      expect(spawned.calls).toBe(1);
+      expect(errors.join('\n')).toContain('handoff failed');
+    },
+    3000,
+  );
+
+  it('等 beforeHandoff 落定的途中宿主发起了停机：不启动新进程，也不自行退出', async () => {
+    const terminating = new AbortController();
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 10,
+      beforeHandoff: async () => terminating.abort(),
+    });
+    await strategy.restart({ signal: terminating.signal, stop: async () => true });
+    expect(spawned.calls).toBe(0);
+  });
 
   it('宿主的收尾当场抛错（不是交回被拒的 Promise）：记一条后照样启动新进程', async () => {
     const strategy = createProcessRespawnStrategy({
@@ -327,7 +386,7 @@ describe('createProcessRespawnStrategy', () => {
         order.push(`收尾时已启动 ${spawned.calls} 个进程`);
       },
       // 这一支的新进程等本进程退出时放了锁才取锁、才轮转日志：日志文件不在这里交出
-      beforeHandoff: () => order.push('交出'),
+      beforeHandoff: () => void order.push('交出'),
     });
     const restarting = strategy.restart({
       signal: running,

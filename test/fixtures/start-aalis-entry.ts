@@ -43,6 +43,8 @@
 //                      改成这个值，再接着等 AALIS_E2E_APPLY_MS。验证启动途中手改的配置文件不等启动完就生效
 //   AALIS_E2E_REJECT   设了就在 start 返回后留下一个未处理的拒绝，原因是打印不出的值（配 AALIS_E2E_SIGNAL 为空，不另发信号）：
 //                      验证崩溃记录照样写进日志文件。'twice' 是同一拍里留下两个，原因是普通的 Error：验证两个都打印、崩溃记录照样留下
+//   AALIS_E2E_BACKLOG  'restart' 模式的第一代在 e2e-probe 收尾时先记 3000 条日志（停机之后把日志写完的那一步要等一阵），30 毫秒
+//                      后再记这么多条「e2e 积压」：它们排在那一步等的那些之后，第一代放开日志文件时还没写完
 //   AALIS_E2E_PLUGINS_DIR  设了才多登记两个：真的 plugin-custom-plugins，与只够它用的存储替身（self:/custom-plugins 落在数据目录的
 //                      self/custom-plugins）。验证数据目录里的插件包经插件来源的 addDirectory 装载、换新与卸下
 //
@@ -93,6 +95,7 @@ if (gen === 2) {
   writeFileSync(resolve(process.cwd(), 'gen2-lock-env.json'), JSON.stringify(lockEnv.sort()));
 }
 const slowMs = Number(process.env.AALIS_E2E_SLOW_MS ?? '0');
+const backlog = Number(process.env.AALIS_E2E_BACKLOG ?? '0');
 const lingerMs = Number(process.env.AALIS_E2E_LINGER_MS ?? '0');
 // 先于 start 挂上：排在它放锁的那个退出钩子之前，空等期间锁还没放
 if (mode === 'restart' && gen === 1 && lingerMs > 0) {
@@ -146,6 +149,12 @@ const plugin = definePlugin({
       if (slowMs > 0) await new Promise<void>(r => setTimeout(r, slowMs));
       if (mode === 'tty') logger.use.warn('e2e-probe 收尾');
       if (startupSignal) writeFileSync(resolve(process.cwd(), 'disposed'), '');
+      if (backlog > 0 && gen === 1) {
+        for (let i = 0; i < 3000; i++) logger.use.info('e2e 垫底');
+        setTimeout(() => {
+          for (let i = 0; i < backlog; i++) app.logger.info('e2e 积压');
+        }, 30);
+      }
     });
     if (startupSignal) {
       // 插件经宿主请求关机或重启，与给自己发终止信号是不同的入口

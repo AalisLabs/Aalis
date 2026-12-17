@@ -794,6 +794,17 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   }, 45_000);
 
+  it('/restart 时第一代停完之后还排着一大批没写的日志：都写进它这一轮的文件才启动第二代，第二代那一轮的文件里没有', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    // 六万条要写两三秒，比第二代起来、轮转日志久得多：不等它们写完就启动第二代的话，后写的落进第二代那一轮的文件
+    const r = await run(dir, [], { AALIS_E2E_MODE: 'restart', AALIS_E2E_BACKLOG: '60000' }, 45_000);
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    const count = (file: string) => readFileSync(join(dir, 'logs', file), 'utf-8').split('e2e 积压').length - 1;
+    expect([count('latest.1.log'), count('latest.log')]).toEqual([60000, 0]);
+  }, 60_000);
+
   it.each([
     ['再记一条日志', 'log', 0, 'e2e 第一代迟到的日志'],
     ['出了未处理的拒绝', 'reject', 1, 'Unhandled promise rejection'],
