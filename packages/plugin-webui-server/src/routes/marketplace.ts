@@ -7,7 +7,7 @@ import { declaredProvidesOf, liveSeats, type Logger, type PluginManagerService, 
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
-import { dependencyNames, displayNameOf, keywordsOf, type LocalScanEntry } from '../client-discovery.js';
+import { dependencyNames, keywordsOf, type LocalScanEntry, manifestDisplay } from '../client-discovery.js';
 import { isRecord } from '../is-record.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
@@ -252,8 +252,7 @@ export function localPackageLookup(
         version: pkg.version,
         keywords: keywordsOf(pkg.keywords),
         description: pkg.description,
-        displayName: displayNameOf(pkg),
-        provides: declaredProvidesOf(pkg),
+        ...manifestDisplay(pkg),
         manifest: () => ({ dependencies: dependencyNames(pkg), service: manifestService(pkg) }),
       };
     } catch {
@@ -438,8 +437,10 @@ const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value 
 const PAGE_SIZE = 10;
 function versionChannel(version: string): 'stable' | 'beta' | 'alpha' | 'other' {
   if (compareVersions(version, version) === undefined) return 'other';
-  const pre = version.split('+', 1)[0].split('-', 2)[1];
-  if (pre === undefined) return 'stable';
+  const core = version.split('+', 1)[0];
+  const dash = core.indexOf('-');
+  if (dash === -1) return 'stable';
+  const pre = core.slice(dash + 1);
   const marker = pre.split('.', 1)[0].toLowerCase();
   return marker === 'alpha' || marker === 'beta' ? marker : 'other';
 }
@@ -503,16 +504,14 @@ async function fetchLatest(
     const body = await fetchPackageDoc(network, base, name, signal, channel === 'stable');
     if (!body) return undefined;
     if (channel === 'stable' && typeof body.version === 'string' && versionChannel(body.version) === 'stable') {
-      return { version: body.version, displayName: displayNameOf(body), provides: declaredProvidesOf(body) };
+      return { version: body.version, ...manifestDisplay(body) };
     }
     const packument = channel === 'stable' ? await fetchPackageDoc(network, base, name, signal) : body;
     if (!packument) return undefined;
     const version = selectMarketVersion(packument, channel);
     if (version === undefined) return undefined;
     const manifest = packument.versions?.[version];
-    return isRecord(manifest)
-      ? { version, displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) }
-      : undefined;
+    return isRecord(manifest) ? { version, ...manifestDisplay(manifest) } : undefined;
   } catch {
     return undefined;
   }
@@ -563,11 +562,11 @@ export function registerMarketplaceRoutes(
     signal: AbortSignal,
     channel: MarketChannel,
     fresh: boolean,
+    order: number,
   ) => {
     const key = `${base}|${name}|${channel}`;
     const cached = manifestCache.get(key);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
-    const order = ++sequence;
     const value = await fetchLatest(caps.network, base, name, signal, channel);
     if (!signal.aborted && order > (manifestCache.get(key)?.order ?? 0)) {
       const now = Date.now();
@@ -596,9 +595,8 @@ export function registerMarketplaceRoutes(
       return { error: t('noInstallSource', { error: reason }) };
     }
   };
-  /** 向查版本用的源取这个包的整份 packument：包名不合法、安装源查不到、非 2xx 时为 undefined，连不上等照 fetchPackageDoc 抛错 */
+  /** 调用方先校验包名。安装源查不到或返回非 2xx 时为 undefined，连接失败等由 fetchPackageDoc 抛错。 */
   const fetchPackument = async (name: string, signal: AbortSignal) => {
-    if (!PKG_NAME_RE.test(name)) return undefined;
     const source = await versionSource();
     if ('error' in source) return undefined;
     return fetchPackageDoc(caps.network, source.base, name, signal);
@@ -606,6 +604,8 @@ export function registerMarketplaceRoutes(
   // 市场列表：npm registry keyword 检索 + 标注已装。各类型目录都取不到、也没有上次成功的快照时降级为只列本地已装的包
   // + warning，不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
   route(expressApp, 'GET /api/marketplace', async (req, res) => {
+    const order = ++sequence;
+    const fresh = req.query.fresh === '1';
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const channel = channelOf(req.query.channel);
     const kind = typeof req.query.kind === 'string' ? req.query.kind : 'all';
@@ -640,8 +640,7 @@ export function registerMarketplaceRoutes(
         if (cached.value) return { ...cached.value, stale: true };
         throw new TextError(t('registryStatus', { status: 429 }));
       }
-      if (cached?.value && now < cached.until && req.query.fresh !== '1') return cached.value;
-      const order = ++sequence;
+      if (cached?.value && now < cached.until && !fresh) return cached.value;
       const objects: SearchHit[] = [];
       let fetched = 0;
       try {
@@ -652,12 +651,12 @@ export function registerMarketplaceRoutes(
           if (r.status === 429) {
             const header = r.headers.get('Retry-After');
             const seconds = Number(header);
-            const retryAt =
-              header && Number.isFinite(seconds)
-                ? Date.now() + Math.max(0, seconds) * 1000
-                : header && Number.isFinite(Date.parse(header))
-                  ? Date.parse(header)
-                  : Date.now() + 30_000;
+            let retryAt: number;
+            if (header && Number.isFinite(seconds)) retryAt = Date.now() + Math.max(0, seconds) * 1000;
+            else {
+              const date = header ? Date.parse(header) : Number.NaN;
+              retryAt = Number.isFinite(date) ? date : Date.now() + 30_000;
+            }
             const current = indexCache.get(kw);
             indexCache.set(kw, {
               order: current?.order ?? 0,
@@ -741,7 +740,7 @@ export function registerMarketplaceRoutes(
     let candidates = q ? eligible : pageOf(eligible);
     if ('base' in source) {
       await mapMarketplace(candidates, gone, async ({ package: { name } }) => {
-        const manifest = await cachedLatest(source.base, name, gone, channel, req.query.fresh === '1');
+        const manifest = await cachedLatest(source.base, name, gone, channel, fresh, order);
         if (manifest) latest.set(name, manifest);
       });
     }
@@ -986,7 +985,6 @@ export function registerMarketplaceRoutes(
       return;
     }
     const local = getLocalPackages();
-    const depMap = new Map([...local].map(([n, e]) => [n, e.deps] as const));
     const localOf = caps.appDir ? localPackageLookup(caps.appDir, local, {}) : undefined;
     // 未指定版本时先用扫描结果，扫描外的根包再查安装集。指定版本只用安装源上那一版。
     const root: LocalMeta | undefined = version ? undefined : (local.get(name) ?? localOf?.(name));
@@ -997,14 +995,19 @@ export function registerMarketplaceRoutes(
     }
     // 插件状态在上面的等待之后读：与下面读的服务登记是同一刻的
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
-    // 已加载的插件：提供的服务取本地这份包清单声明的（与未装时取安装源上的清单同一口径），要用的取它的 required
     const svcOf = new Map<string, NonNullable<DependencyNode['services']>>();
+    const setLocalServices = (pkg: string, provides: string[], requires: string[] = []) => {
+      if (!version || pkg !== name) svcOf.set(pkg, { provides, requires });
+    };
+    // 已登记的包从实例取必需服务，从本地清单取提供的服务。扫描结果再补上未登记的包声明提供的服务。
     for (const p of status) {
-      if (version && p.name === name) continue;
-      svcOf.set(p.name, {
-        provides: (p.name === name ? root : local.get(p.name))?.provides ?? [],
-        requires: p.uses.filter(use => use.kind === 'required').map(use => use.service),
-      });
+      const requires = p.uses.filter(use => use.kind === 'required').map(use => use.service);
+      setLocalServices(p.name, (p.name === name ? root : local.get(p.name))?.provides ?? [], requires);
+    }
+    const depMap = new Map<string, string[]>();
+    for (const [pkg, { deps, provides }] of local) {
+      depMap.set(pkg, deps);
+      if (provides.length && !svcOf.has(pkg)) setLocalServices(pkg, provides);
     }
     if (manifest?.service && !svcOf.has(name)) {
       svcOf.set(name, { provides: manifest.service.provides, requires: manifest.service.required });
@@ -1136,8 +1139,7 @@ export function registerMarketplaceRoutes(
     }
   });
 
-  // 批量更新：owner 级。**整批提交**，不是每张卡片各调一次——
-  // peer 冲突只有对整张版本映射一次预检才能发现，且重启次数恒为 1（与改了多少包无关）。
+  // 批量更新需要 owner 权限。包管理器整批预检版本映射才能发现 peer 冲突，回执的 restarting 指明是否重启。
   route(expressApp, 'POST /api/marketplace/update', async (req, res) => {
     const raw = req.body?.targets;
     const requestedChannel = req.body?.channel;
@@ -1149,9 +1151,8 @@ export function registerMarketplaceRoutes(
       res.status(400).json({ error: t('targetsRequired') });
       return;
     }
-    // 形状校验只做「是不是两个字符串」；包名/版本/总量的校验都在 package-manager 的
-    // buildUpdateSpecs 里统一做——那里是所有调用方（含直接拿服务的插件）的必经之路，
-    // 而总量的真实约束是 argv 字节数（见该处 SPEC_ARGV_BUDGET），不是包个数。
+    // 这里整理字段，带渠道时在查询安装源前校验包名。包管理器的 buildUpdateSpecs
+    // 统一校验提交的包名、版本与 argv 总字节数。
     const targets = raw.map((target: unknown) => ({
       name: typeof (target as { name?: unknown })?.name === 'string' ? (target as { name: string }).name : '',
       version:
@@ -1166,7 +1167,9 @@ export function registerMarketplaceRoutes(
       if (requestedChannel !== undefined) {
         // 包信息取不到（安装源查不到、包名不合法、非 2xx、连不上）回 502 说查不到，不说成版本不可用；并发由市场查询共用入口限制
         const gone = clientGone(res);
-        const chosen = await mapMarketplace(targets, gone, target => hasVersion(target.name, target.version, gone));
+        const chosen = await mapMarketplace(targets, gone, async ({ name, version }) =>
+          PKG_NAME_RE.test(name) ? hasVersion(name, version, gone) : undefined,
+        );
         if (!chosen) return;
         const unknown = targets.find((_, index) => chosen[index] === undefined);
         if (unknown) {

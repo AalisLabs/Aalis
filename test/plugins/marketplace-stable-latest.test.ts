@@ -3,7 +3,7 @@ import { selectMarketVersion } from '../../packages/plugin-webui-server/src/rout
 
 describe('stable marketplace selection', () => {
   it('市场只按首个预发布标记归渠道，后续的 alpha 和 beta 不改变归属', () => {
-    const versions = { '1.0.0': {}, '2.0.0-rc.1-beta.2': {}, '3.0.0-rc-alpha': {} };
+    const versions = { '1.0.0': {}, '2.0.0-rc.1-beta.2': {}, '3.0.0-rc-alpha': {}, '2.0.0-beta-canary.1': {} };
     expect(selectMarketVersion({ versions }, 'beta')).toBe('1.0.0');
     expect(selectMarketVersion({ versions }, 'prerelease')).toBe('1.0.0');
     const beta = '2.0.0-BETA.1-alpha';

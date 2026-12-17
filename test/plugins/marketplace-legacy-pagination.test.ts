@@ -51,7 +51,6 @@ function market(offline: boolean) {
     ).body as {
       packages: Array<{ name: string }>;
       total: number;
-      pageSize?: number;
     };
     return body;
   };

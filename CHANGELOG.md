@@ -1,5 +1,6 @@
 # Changelog
 
+- @aalis/plugin-webui-server 的市场依赖图列出扫描到但未登记实例的包所声明的服务。市场按点分隔预发布标识符，`beta-canary` 不属于 `beta` 渠道。
 - @aalis/plugin-agent 在清理记忆开始和结束时都丢弃清理范围内的请求缓存。代理每次请求最多附加一份延续提示。回复钩子提供 `visibleContent` 时，代理按可见正文判断是否静默，只转述宿主通知时也按它检查非空和链接。
 - @aalis/plugin-subagent 的 `workflow_run` 只在编排成功时返回 `ok: true`。编排失败或取消时，工具返回 `ok: false` 和 `error`，外层编排将调用节点记为失败，跳过依赖它的节点。
 - @aalis/plugin-subagent 读取运行历史时跳过整次运行标为 `pending` 的记录。`pending` 只表示节点还在等待执行。
@@ -650,7 +651,7 @@
 - @aalis/plugin-session-manager：会话附件的文件名第一个点之前是 Windows 的保留设备名（CON、PRN、AUX、NUL、COM1 至 COM9、LPT1 至 LPT9 与跟上标 ¹ ² ³ 的 COM、LPT，不分大小写）时在它后面加 `_`：原名 `con.png` 存成 `con_.<内容哈希>.png`，`con.backup.png` 存成 `con_.backup.<内容哈希>.png`。原先存成 `con.<内容哈希>.png`，在 Windows 上这是设备名，建不出这个文件。
 - @aalis/plugin-webui-server：带版本的安装和带渠道的批量更新在安装源不可用、版本表或所选版本的清单格式错误时回 502「无法查询 <包名> 的可用版本」，不执行安装或更新。版本不存在、不属于所选渠道或安装时不比已装版本新则回 409。
 - @aalis/plugin-webui-server：市场依赖图按指定版本列出根包的依赖与服务。市场搜索和卡片都按已装版本取显示名，渠道判定忽略构建元数据。检索结果中格式错误的条目逐条跳过并记告警。
-- @aalis/plugin-webui-server：市场的类型目录和版本清单按请求发起次序更新缓存，迟到的响应不会覆盖已写入的较新结果。写入清单时释放过期条目。
+- @aalis/plugin-webui-server 的市场按列表请求的发起顺序更新缓存。同一请求的类型目录和各包版本清单共用一个序号，迟到的响应不会覆盖后发请求已写入的结果。写入清单时释放过期条目。
 - @aalis/plugin-webui-server：后缀实例删除期间，启用和停用请求回 409。卸载参数 `removeConfig` 只收布尔值，设置全局和实例服务偏好的 `contextId` 只收非空字符串，传错类型回 400。
 - @aalis/plugin-webui-server：页面登记拒绝空动作名。动作和数据源的 `input` 省略时按空对象处理，显式给 `null` 回 400。
 - @aalis/plugin-session-manager 只给写入时仍没有标题的会话起标题。模型出错或返回空标题时，服务去掉整条输入的首尾空白，把连续空白压成一个空格，最多取前 20 个 UTF-16 码元，不切断代理对。

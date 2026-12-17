@@ -29,9 +29,13 @@ interface PkgLike {
  * 包清单（package.json）顶层的 `displayName`：给人看的包名，非空字符串才认。前端发现与市场的卡片（本地已装的、安装源上的
  * 清单）同一读法
  */
-export function displayNameOf(manifest: unknown): string | undefined {
+function displayNameOf(manifest: unknown): string | undefined {
   const displayName = (manifest as { displayName?: unknown } | null | undefined)?.displayName;
   return typeof displayName === 'string' && displayName !== '' ? displayName : undefined;
+}
+
+export function manifestDisplay(manifest: unknown) {
+  return { displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) };
 }
 
 /**
@@ -114,8 +118,7 @@ export function collectLocalPackageDeps(
         version: typeof pkg.version === 'string' ? pkg.version : undefined,
         keywords: keywordsOf(pkg.keywords),
         description: typeof pkg.description === 'string' ? pkg.description : undefined,
-        displayName: displayNameOf(pkg),
-        provides: declaredProvidesOf(pkg),
+        ...manifestDisplay(pkg),
         deps: dependencyNames(pkg),
       });
     }
