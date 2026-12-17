@@ -457,8 +457,8 @@ describe('热重载', () => {
     });
     const discovery = createPluginDiscovery(w.app, NO_PLUGINS, w.store, { prepare: d => d });
     let reloading: Promise<void> = Promise.resolve();
-    w.store.watch(previous => {
-      reloading = handleConfigChanged(w.app, w.store, discovery, previous);
+    w.store.watch((previous, secretBase) => {
+      reloading = handleConfigChanged(w.app, w.store, discovery, previous, secretBase);
     });
     const reload = async (next: Partial<ConfigDocument>) => {
       push({ logLevel: 'error', plugins: {}, ...next } as ConfigDocument);

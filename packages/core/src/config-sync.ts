@@ -52,7 +52,8 @@ export interface ConfigSyncOptions {
  * （模块已登记且 reusable 时，定义取法同热重载登记）：
  * 后者随后由热重载按文档登记，先在这里规范化，首次 apply 拿到的就是带默认值的这一份。
  *
- * `previous` 是热重载前的文档：密钥字段上的明文写进它在同一位置引用的键，与 WebUI 替换同一规则。
+ * `previous` 是热重载前内存里的文档，`secretBase` 是拆密钥的底（两样都由 ConfigStore 的 watch 交来，见那里）：
+ * 密钥字段上的明文写进 `secretBase` 在同一位置引用的键，也就是它在配置文件上改成明文之前引用的键，与 WebUI 替换同一规则。
  *
  * 同步完校验各实例的配置、有问题的记一条 warn。校验只看同步后的配置段与停用标记：这两样都与 `previous`
  * 相同的实例不再校验，结果就是上一次记过的那些，每次重载都重记会把别的日志淹掉。
@@ -66,6 +67,7 @@ export function syncPluginDefaults(
   app: App,
   store: ConfigStore,
   previous: Readonly<ConfigDocument>,
+  secretBase: Readonly<ConfigDocument>,
   opts?: ConfigSyncOptions,
 ): string[] {
   const changed: string[] = [];
@@ -73,10 +75,9 @@ export function syncPluginDefaults(
   const sectionIn = (doc: Readonly<ConfigDocument>, id: string) =>
     Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
   const sync = (definition: PluginDefinition, id: string): void => {
-    const base = sectionIn(previous, id);
-    if (syncPluginConfig(app, store, definition, id, round, opts, base)) changed.push(id);
+    if (syncPluginConfig(app, store, definition, id, round, opts, sectionIn(secretBase, id))) changed.push(id);
     const same =
-      sameConfigValue(base, sectionIn(store.getAll(), id)) &&
+      sameConfigValue(sectionIn(previous, id), sectionIn(store.getAll(), id)) &&
       (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
     if (!same) warnConfigProblems(app, store, definition, id);
   };
@@ -152,8 +153,8 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
 /**
  * 配置外部变更时的处理：先核对服务偏好（全局与本插件），按启动路径同一政策同步，再把各实例的动作一起发出、一起等：
  * 卸载文件里已没有配置段的 `name:suffix` 实例，热重载配置有差异的（reload 换配置），停用名单里这一轮进出的实例停用或启用，
- * 经发现驱动登记文件里新出现的后缀实例（判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好与停用名单的基线，
- * 也交给同步作拆密钥的基线（见 {@link syncPluginDefaults}）。
+ * 经发现驱动登记文件里新出现的后缀实例（判据同冷启动与热扫描）。`previous` 是变更前内存里的文档：核对偏好与停用名单的基线；
+ * `secretBase` 交给同步作拆密钥的底（见 {@link syncPluginDefaults}）。
  * 同步段做完（各实例的动作已发出、还没开始等它们；同步段抛错时一样）文档与 `previous` 不同就通知 host-config 的 watch：
  * 热重载换下整份文档，不经 host-config 的写方法；文档到这里已定形，之后的动作不再改它，订阅方不等它们做完。
  * 只换了密钥文件、文档没换时不通知。配置文件解析失败的变更到不了这里
@@ -163,6 +164,7 @@ export async function handleConfigChanged(
   store: ConfigStore,
   discovery: Pick<PluginDiscovery, 'registerConfiguredInstances'>,
   previous: Readonly<ConfigDocument>,
+  secretBase: Readonly<ConfigDocument>,
   opts?: ConfigSyncOptions,
 ): Promise<void> {
   app.logger.info('检测到配置变更，正在热重载...');
@@ -180,7 +182,7 @@ export async function handleConfigChanged(
 
       // 与启动路径同一政策先同步一遍（补 schema 派生默认值缺失字段 + 裁剪 schema 外字段）
       // ——否则热重载读入的原始快照会绕过政策，内存态与启动态在字段清理上不一致。
-      const synced = syncPluginDefaults(app, store, previous, opts);
+      const synced = syncPluginDefaults(app, store, previous, secretBase, opts);
       for (const id of synced) app.logger.debug(`热重载配置同步: ${id}`);
 
       // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
@@ -242,8 +244,8 @@ export function installConfigHotReload(
   discovery: Pick<PluginDiscovery, 'registerConfiguredInstances'>,
   opts?: ConfigSyncOptions,
 ): void {
-  const unwatch = store.watch(previous => {
-    if (!app.stopping) void handleConfigChanged(app, store, discovery, previous, opts);
+  const unwatch = store.watch((previous, secretBase) => {
+    if (!app.stopping) void handleConfigChanged(app, store, discovery, previous, secretBase, opts);
   });
   app.bind({ lifecycle }).lifecycle.use.onDispose(unwatch);
 }

@@ -84,6 +84,21 @@ export function splitSecrets(
   return { doc, writes, placed };
 }
 
+const isMapping = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * 配置文件上的内容变成 `file` 之后拆密钥的底（见 {@link splitSecrets} 的 `base`）：照 `file`，其中 `base`（变之前的底）是
+ * 引用、`file` 是非空明文的位置留着 `base` 的引用。那处明文移进密钥存储、文件上换回引用之前（同步的落盘没写成时一直留着），
+ * 文件再怎么变，它要写进的都是改成明文之前引用的键。换成别的引用、清空、删掉与新加的位置照 `file`；只进映射、不进数组：
+ * 数组元素里的密钥一律取新键，用不到底
+ */
+export function carrySecretRefs(base: unknown, file: unknown): unknown {
+  if (isSecretRef(base) && isSecretValue(file)) return base;
+  if (!isMapping(base) || !isMapping(file)) return file;
+  return Object.fromEntries(Object.entries(file).map(([key, value]) => [key, carrySecretRefs(base[key], value)]));
+}
+
 export interface ResolvedSecrets {
   config: Record<string, unknown>;
   /** 引用的键不在密钥存储里，或在、值是空的：引用原样留在 config 里，插件的 parseConfig 会拒绝激活 */
@@ -132,8 +147,8 @@ export function secretPlaces(places: ResolvedSecrets['dangling']): TextRef[] {
 function refAt(config: Record<string, unknown>, keys: readonly string[]): string | undefined {
   let value: unknown = config;
   for (const key of keys) {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    value = Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+    if (!isMapping(value)) return undefined;
+    value = Object.hasOwn(value, key) ? value[key] : undefined;
   }
   return isSecretRef(value) && !isUnsafeConfigKey(value.$secret) ? value.$secret : undefined;
 }

@@ -356,7 +356,7 @@ describe('syncPluginDefaults 政策', () => {
   it('trimUnknownFields=false：保留 schema 外字段', async () => {
     const { app, store } = makeApp({ p1: { known: 1, unknown: 'x' } });
     await app.plugins.register(p1Module);
-    syncPluginDefaults(app, store, BLANK, { trimUnknownFields: false });
+    syncPluginDefaults(app, store, BLANK, BLANK, { trimUnknownFields: false });
     expect(store.getPluginConfig('p1')).toEqual({ known: 1, unknown: 'x' });
     await app.stop();
   });
@@ -379,7 +379,7 @@ describe('syncPluginDefaults 政策', () => {
     });
     const { app, store } = makeApp({ p5: { nested: { shown: 9, typo: 8 } } });
     await app.plugins.register(mod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     // missing 从 schema 默认值深回填；typo 不在 schema 里被裁掉
     expect(store.getPluginConfig('p5')).toEqual({ nested: { shown: 9, missing: 7 } });
     await app.stop();
@@ -402,7 +402,7 @@ describe('syncPluginDefaults 政策', () => {
       origWarn(msg, ...rest);
     };
     await app.plugins.register(mod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     const hit = warned.find(w => w.includes('裁掉 schema 外字段'));
     // 静默裁剪会让「字段被丢弃」与「用户没配」不可分辨——必须点名
     expect(hit).toContain('junk');
@@ -414,7 +414,7 @@ describe('syncPluginDefaults 政策', () => {
     const mod = definePlugin({ name: 'p4', configSchema: {}, apply() {} });
     const { app, store } = makeApp({ p4: { free: 1, nested: { x: true } } });
     await app.plugins.register(mod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     expect(store.getPluginConfig('p4')).toEqual({ free: 1, nested: { x: true } });
     await app.stop();
   });
@@ -634,8 +634,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     };
     const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
     let reloading: Promise<void> = Promise.resolve();
-    store.watch(previous => {
-      reloading = handleConfigChanged(app, store, discovery, previous);
+    store.watch((previous, secretBase) => {
+      reloading = handleConfigChanged(app, store, discovery, previous, secretBase);
     });
     push?.({ logLevel: 'error', plugins: { p1: { known: 2 } }, disabledPlugins: ['p1'] });
     await reloading;
@@ -762,8 +762,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       };
       const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
       let round: Promise<void> = Promise.resolve();
-      store.watch(previous => {
-        round = handleConfigChanged(app, store, discovery, previous);
+      store.watch((previous, secretBase) => {
+        round = handleConfigChanged(app, store, discovery, previous, secretBase);
       });
       const push = async (plugins: Record<string, Record<string, unknown>>, disabled: string[]) => {
         emit?.({ logLevel: 'error', plugins, disabledPlugins: disabled });
@@ -860,8 +860,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       expect(app.plugins.getPlugin('multi:b')?.state).toBe('disabled');
       const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
       let round: Promise<void> = Promise.resolve();
-      store.watch(previous => {
-        round = handleConfigChanged(app, store, discovery, previous);
+      store.watch((previous, secretBase) => {
+        round = handleConfigChanged(app, store, discovery, previous, secretBase);
       });
 
       emit?.({ logLevel: 'error', plugins: { multi: {} }, disabledPlugins: [] });
@@ -963,7 +963,9 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       // 与 installConfigHotReload 同一接线（每次变更各起一轮，不排队），另外留住各轮重载的 Promise，等它们整段走完再断言
       const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
       const rounds: Promise<void>[] = [];
-      store.watch(previous => void rounds.push(handleConfigChanged(app, store, discovery, previous)));
+      store.watch(
+        (previous, secretBase) => void rounds.push(handleConfigChanged(app, store, discovery, previous, secretBase)),
+      );
       const edit = (next: Record<string, Record<string, unknown>>) => push?.({ logLevel: 'error', plugins: next });
       async function settled() {
         await Promise.all(rounds);
@@ -1230,11 +1232,11 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
     const { prepare } = withPluginConfigSync(app, store);
     const held = () => rootActivation(app).resources.withdrawals.labels().length;
-    await handleConfigChanged(app, store, discovery, BLANK);
+    await handleConfigChanged(app, store, discovery, BLANK, BLANK);
     prepare([]);
     const before = held();
     for (let i = 0; i < 5; i++) {
-      await handleConfigChanged(app, store, discovery, BLANK);
+      await handleConfigChanged(app, store, discovery, BLANK, BLANK);
       prepare([]);
     }
     expect(held()).toBe(before);
@@ -1266,7 +1268,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     const { app, store } = makeApp({ pv: { port: 'abc' } });
     const warned = captureWarnsOf(app);
     await app.plugins.register(badMod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     const hit = warned.find(w => w.includes('配置校验'));
     const [issue] = validateConfig(badMod.configSchema, { port: 'abc', mode: 'a' });
     expect(hit).toContain('pv');
@@ -1281,7 +1283,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     const { app, store } = makeApp({ pv: {} });
     const warned = captureWarnsOf(app);
     await app.plugins.register(badMod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     expect(warned.find(w => w.includes('配置校验'))).toBeUndefined();
     await app.stop();
   });
@@ -1295,7 +1297,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     const { app, store } = makeApp({ pd: {} }, ['pd']);
     const warned = captureWarnsOf(app);
     await registerFromDoc(app, store, mod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     expect(warned.find(w => w.includes('配置校验'))).toBeUndefined();
     await app.stop();
   });
@@ -1308,7 +1310,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     const { app, store } = makeApp({ pm: {} });
     const warned = captureWarnsOf(app);
     await app.plugins.register(mod);
-    syncPluginDefaults(app, store, BLANK);
+    syncPluginDefaults(app, store, BLANK, BLANK);
     const [issue] = validateConfig(mod.configSchema, {});
     expect(issue?.kind).toBe('missing');
     expect(warned.find(w => w.includes('配置校验'))).toContain(`apiKey: ${issue?.message}`);
@@ -1349,7 +1351,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
       // bare 的 schema 只有没有默认值的必填数字，同步不给它写配置段：前后两份文档里都没有它
       await app.plugins.register(needsKey('bare', false));
       for (const name of ['kept', 'edited', 'rewritten']) await app.plugins.register(needsKey(name));
-      syncPluginDefaults(app, store, BLANK);
+      syncPluginDefaults(app, store, BLANK, BLANK);
       // 另外三个的配置段是这一次同步补出来的，与改动前不同
       expect(checked(warned)).toHaveLength(3);
 
@@ -1358,13 +1360,26 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
       store.setPluginConfig('edited', { note: 'x' });
       // 文件里这一段被重写、少了带默认值的字段：同步补回之后与改动前相同
       store.setPluginConfig('rewritten', {});
-      syncPluginDefaults(app, store, previous);
+      syncPluginDefaults(app, store, previous, previous);
       expect(checked(warned)).toHaveLength(1);
       expect(checked(warned)[0]).toContain('edited');
 
       warned.length = 0;
-      syncPluginDefaults(app, store, structuredClone(store.getAll()));
+      syncPluginDefaults(app, store, structuredClone(store.getAll()), structuredClone(store.getAll()));
       expect(checked(warned)).toEqual([]);
+      await app.stop();
+    });
+
+    it('比的是内存里改动前的文档：拆密钥的底与同步后相同、内存里的不同时照记', async () => {
+      const { app, store } = makeApp({});
+      const warned = captureWarnsOf(app);
+      await app.plugins.register(needsKey('p'));
+      syncPluginDefaults(app, store, BLANK, BLANK);
+      warned.length = 0;
+      // 内存里改过、没写进文件，文件按原样读回来：运行态从内存里那一份回到文件上这一份
+      const onFile = structuredClone(store.getAll());
+      syncPluginDefaults(app, store, { ...onFile, plugins: { p: { note: 'x' } } }, onFile);
+      expect(checked(warned)).toHaveLength(1);
       await app.stop();
     });
 
@@ -1372,12 +1387,12 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
       const { app, store } = makeApp({}, ['pa']);
       const warned = captureWarnsOf(app);
       await registerFromDoc(app, store, needsKey('pa'));
-      syncPluginDefaults(app, store, BLANK);
+      syncPluginDefaults(app, store, BLANK, BLANK);
       expect(checked(warned)).toEqual([]);
 
       const previous = structuredClone(store.getAll());
       store.setPluginEnabled('pa', true);
-      syncPluginDefaults(app, store, previous);
+      syncPluginDefaults(app, store, previous, previous);
       expect(checked(warned)).toHaveLength(1);
       expect(checked(warned)[0]).toContain('pa');
       await app.stop();

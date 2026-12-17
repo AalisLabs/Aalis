@@ -22,7 +22,14 @@ import {
 } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
-import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
+import {
+  carrySecretRefs,
+  type ResolvedSecrets,
+  referencedKeys,
+  resolveSecrets,
+  type SplitSecrets,
+  splitSecrets,
+} from './secrets.js';
 import { t } from './texts.js';
 
 /** 一个键的说明 */
@@ -121,13 +128,16 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
    */
   notesChanged(notes: ConfigNotes): boolean;
   /**
-   * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调，参数是替换前的文档）；单订阅者，返回退订。
+   * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调）；单订阅者，返回退订。`previous` 是替换前内存里的
+   * 文档。`secretBase` 是拆密钥的底（见 splitPluginSecrets 的 `base`）：配置文件上的那一份，其中还留着明文的位置换成它
+   * 改成明文之前的引用（见 secrets.ts 的 carrySecretRefs）。手改是对着文件做的；内存里的文档可以领先于文件，带着这一刻
+   * 作废的改动。
    * 配置文件的变更换下文档时，还没写成的密钥一并作废（密钥存储不落盘的宿主照旧留着）。
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份。
    * 这两处文档都按文件换下，宿主还没落盘的写入不在了：它们换掉、删掉引用与 removeSecret 留下的待删记号一并作废。
    * 配置不落盘的宿主没有那一份可退：还没写成的密钥照写入失败时那样并进读入的内容，下次保存再写
    */
-  watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
+  watch(onChange: (previous: Readonly<ConfigDocument>, secretBase: Readonly<ConfigDocument>) => void): () => void;
   /** 宿主有没有密钥存储：没有时密钥照旧以明文留在文档里，不拆 */
   readonly hasSecretStore: boolean;
   /** 密钥存储落不落盘（它的 provider 给了 save）：不落盘时写进密钥存储的值只在内存里 */
@@ -205,6 +215,12 @@ export function createConfigStore(
   let config = normalize(initial);
   // 配置文件上的那一份（最后读入或写出的）：密钥文件拒写之后按文件核对时，文档退回这一份
   let fileDoc = intoDocument(config);
+  // 拆密钥的底（见 watch）：跟着 fileDoc 走，其中还留着明文的位置留着它改成明文之前的引用（见 carrySecretRefs）
+  let secretBase = fileDoc;
+  const setFileDoc = (doc: ConfigDocument): void => {
+    secretBase = { ...doc, plugins: carrySecretRefs(secretBase.plugins, doc.plugins) as ConfigDocument['plugins'] };
+    fileDoc = doc;
+  };
   // 密钥文件上的那一份（启动时读入、最后写出或读入的）：主配置按文件换下文档时，values 退回这一份
   const secretsLabel = secrets?.label ?? t('secretStore');
   let fileSecrets = secretMap(secrets?.values ?? {}, secretsLabel);
@@ -233,7 +249,7 @@ export function createConfigStore(
   };
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
-  let onChangeCallback: ((previous: Readonly<ConfigDocument>) => void) | null = null;
+  let onChangeCallback: Parameters<ConfigStore['watch']>[0] | null = null;
   // 文档改动的订阅方：每次登记一条，同一个函数登记两次各算各的
   const subscribers = new Set<{ fn: () => void }>();
   let notifying = false;
@@ -279,7 +295,7 @@ export function createConfigStore(
       }
       if (!provider?.save) break;
       await provider.save(written, notes);
-      fileDoc = written;
+      setFileDoc(written);
       if (replaced === epoch) break;
     }
     if (provider?.save) writtenNotes = JSON.stringify(notes);
@@ -454,7 +470,7 @@ export function createConfigStore(
         const normalized = normalize(next);
         const doc = intoDocument(normalized);
         config = normalized;
-        fileDoc = doc;
+        setFileDoc(doc);
         replaced++;
         dropped.clear();
         // 还没写进密钥文件的密钥都是随还没落盘的文档改动提交的（密钥先写、写成了才写主配置）：文档按文件换下，它们对应的
@@ -463,7 +479,7 @@ export function createConfigStore(
           voidPending(fileSecrets);
           values = new Map(fileSecrets);
         }
-        onChangeCallback?.(previous);
+        onChangeCallback?.(previous, secretBase);
       });
       const secretsWatch = secrets?.provider?.watch?.(next => {
         // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
@@ -484,7 +500,7 @@ export function createConfigStore(
         } else {
           for (const [key, value] of pending) values.set(key, value);
         }
-        onChangeCallback?.(previous);
+        onChangeCallback?.(previous, secretBase);
       });
       return () => {
         configWatch?.();
