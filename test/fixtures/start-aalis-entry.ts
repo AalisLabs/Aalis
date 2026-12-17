@@ -25,7 +25,8 @@
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数
 //   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启），
 //                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
-//                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
+//                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed。写成 `<信号>@gen2` 则只有第二代这样做
+//   AALIS_E2E_DISPOSE_REJECT  设了就让 e2e-probe 收尾时留下一个未处理的拒绝，收尾照常返回
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完；
@@ -108,7 +109,8 @@ if (mode === 'restart' && gen === 1 && lingerMs > 0) {
     writeFileSync(resolve(process.cwd(), 'gen1-exit-at.txt'), String(Date.now()));
   });
 }
-const startupSignal = process.env.AALIS_E2E_STARTUP_SIGNAL;
+const [startupName, startupGen] = (process.env.AALIS_E2E_STARTUP_SIGNAL ?? '').split('@');
+const startupSignal = startupGen === undefined || startupGen === `gen${gen}` ? startupName : '';
 const [restartSignal, restartAt] = (process.env.AALIS_E2E_RESTART_SIGNAL ?? '').split('@');
 const GEN2_APPLYING = resolve(process.cwd(), 'gen2-applying');
 /** 第一代等哪个文件出现才给自己发信号 */
@@ -156,6 +158,7 @@ const plugin = definePlugin({
       if (slowMs > 0) await new Promise<void>(r => setTimeout(r, slowMs));
       if (mode === 'tty') logger.use.warn('e2e-probe 收尾');
       if (startupSignal) writeFileSync(resolve(process.cwd(), 'disposed'), '');
+      if (process.env.AALIS_E2E_DISPOSE_REJECT) void Promise.reject(new Error('e2e 收尾时漏接'));
       if (backlog > 0 && gen === 1) {
         for (let i = 0; i < 3000; i++) logger.use.info('e2e 垫底');
         setTimeout(() => {

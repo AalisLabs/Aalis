@@ -417,6 +417,15 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toMatch(/Unhandled promise rejection: Error: e2e [头后]一个/);
   });
 
+  it('停机途中插件的收尾留下未处理的拒绝：停机的退出不抢在前面，崩溃记录是日志文件的最后一行，exit 1', async () => {
+    const dir = project();
+    const r = await run(dir, [], { AALIS_E2E_DISPOSE_REJECT: '1' });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('Unhandled promise rejection: Error: e2e 收尾时漏接');
+    const last = parseLogLine(readLog(dir).split('\n').filter(Boolean).at(-1) as string);
+    expect(last?.message).toContain('Unhandled promise rejection: Error: e2e 收尾时漏接');
+  });
+
   it('崩溃记录长过文件一次写入的长度、这期间还在记日志：崩溃记录没被别的日志插断，是日志文件的最后一行', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_REJECT: 'long', AALIS_E2E_SIGNAL: '' }, 30_000);
@@ -927,6 +936,24 @@ describe('start 数据目录（真实子进程）', () => {
     // 退出前文件日志已写完：停机尾声的日志在 latest.log 里
     expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
   });
+
+  it('前台 /restart 带着回滚凭据，第二代启动途中被关机：第一代不当成新版起不来，不回滚、不再启动进程，exit 0', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    // 第二代的插件在初始化里经宿主请求关机：它走完停机、以 0 退出，从头到尾没有启动完
+    const r = await run(
+      dir,
+      [],
+      { AALIS_E2E_MODE: 'restart', AALIS_E2E_ROLLBACK: 'e2e-update', AALIS_E2E_STARTUP_SIGNAL: 'host-shutdown@gen2' },
+      30_000,
+    );
+    expect(r.code).toBe(0);
+    expect(r.stderr).not.toContain('rolling back');
+    // 旧版进程会是第三代
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    expect(existsSync(join(dir, 'started.2'))).toBe(false);
+    expect(existsSync(join(dir, 'disposed')), '第二代走完了停机').toBe(true);
+  }, 45_000);
 
   it('前台 /restart 已启动第二代、它还在启动时第一代收到 SIGTERM：第二代也停下，不留在后台', async () => {
     const dir = tempDir();

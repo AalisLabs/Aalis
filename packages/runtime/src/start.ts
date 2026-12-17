@@ -261,8 +261,11 @@ export async function start(opts: StartOptions): Promise<App> {
 
   // ── fatal handler（此后没人接的异常与拒绝由它接住；`start()` 自己被拒的交给调用方）──
   let fileLogger: FileLoggerHandle | undefined;
+  /** 致命错误的收尾开始了：进程由它写完崩溃记录后以 1 结束，停机与重启的退出让给它（见 flushLogs） */
+  let fatal = false;
   // 崩溃记录还没写完又来一个的：各自打印、各自写崩溃记录，先写完的那一个结束进程
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
+    fatal = true;
     // 原因是外来的值，打印它也可能抛错（会抛错的访问器、自定义检查函数）：打印不出的写一句占位，崩溃记录照写
     try {
       console.error(`${label}:`, err);
@@ -292,17 +295,26 @@ export async function start(opts: StartOptions): Promise<App> {
   const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets, early.child('secrets')));
   /**
    * 停机之后、退出之前：给停机尾声的日志一个 tick 入队，再等文件日志写完，latest.log 才含完整的关闭日志。只写完、不退订：
-   * 重启被终止信号打断时进程还要接着走完那次停机，之后记的照样进文件
+   * 重启被终止信号打断时进程还要接着走完那次停机，之后记的照样进文件。
+   * 致命错误的收尾已经开始的不再返回：停机与两种重启的退出、交接都排在这一步之后，抢在它前面的话崩溃记录写不进文件、
+   * 退出码也成了正常结束的那一个（插件的清理里漏接一个拒绝就是这种先后）
    */
   const flushLogs = async (): Promise<void> => {
     await new Promise<void>(r => setImmediate(r));
     await fileLogger?.flush();
+    if (fatal) await new Promise<never>(() => {});
   };
   let exitCode: number | undefined;
-  /** 写完日志后退出，退出码按先来的那次 */
+  /**
+   * 停机走完后的退出：写完日志，退出码按先来的那次。退出之前向重启出本进程的父进程回报（见 restart.ts 的 reportReady）：
+   * 停机在启动途中就开始的，父进程还在等本进程报就绪，只看到它退出会当成新版没起来、把更新回滚再启动旧版，而这次退出是有意的。
+   * 已经回报过、或没有这样的父进程时，这一步什么都不做
+   */
   const exit = (code: number): void => {
     exitCode ??= code;
-    void flushLogs().then(() => process.exit(exitCode));
+    void flushLogs()
+      .then(reportReady)
+      .then(() => process.exit(exitCode));
   };
   // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
   const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);
