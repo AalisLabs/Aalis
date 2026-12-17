@@ -24,7 +24,7 @@ const PROCESS_TIMING_TESTS = [
   '**/test/plugins/process-local-maxbuffer.test.ts',
   '**/test/plugins/tool-system-exec-abort.test.ts',
   '**/test/plugins/sandbox-os-plugin.test.ts',
-  '**/test/plugins/file-reader-pdf-abort.test.ts',
+  '**/test/plugins/file-reader-parse-child.test.ts',
   '**/test/plugins/tool-math-symbolic.test.ts',
 ];
 

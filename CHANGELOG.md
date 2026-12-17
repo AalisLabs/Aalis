@@ -27,7 +27,7 @@
 - @aalis/create-aalis：`OLLAMA_HOST` 只写端口（如 `:11434`）时连本机，不带方括号的 IPv6（如 `::1`）照样认，原先这两种写法报地址无效退出；值两端的引号去掉，端口不是 0 至 65535 的整数时用默认端口，只写 `ollama.com` 的按 `https://ollama.com`，协议名写成大写的（如 `HTTP://`）端口默认 11434，与 Ollama 一致。
 - @aalis/cli：`aalis` 在已被删除的当前目录里启动时不再抛出调用栈：`--help` 照常，用 `--data` 或 `AALIS_DATA` 给了数据目录绝对路径的照常连，没给时写明要另给，退出码 2。
 - @aalis/plugin-trigger-laya：`historyRows` 不是正整数时由配置校验写一条告警，照旧用缺省的 80 行。
-- @aalis/plugin-file-reader：读 DOCX 时先按实际解压出的字节数（不看压缩包里声明的大小）合计各条目，超过 `maxFileSizeMB` 就不解析，写读不出「DOCX 解压后超过大小限制」。
+- @aalis/plugin-file-reader：DOCX 改在子进程里解析：每份 DOCX 经 process 服务单独起一个不继承环境变量的 node 子进程取正文与要识别的内嵌图片（识图仍在宿主里经 media 服务），老生代上限 `64 + 90 × maxFileSizeMB` MiB，时限 `10 + 5 × maxFileSizeMB` 秒，随中止信号与本插件关闭停下；交给 mammoth 之前先按实际解压出的字节数（不看压缩包里声明的大小）合计各条目，超过 `maxFileSizeMB` 就不解析。解压后超限、撑满子进程的堆、到时限都写读不出「DOCX 解压后超过大小限制」；process 服务不在时 DOCX 读不出，写明要启用它。原先在宿主进程里解析，mammoth 建元素树的堆用量是 XML 的几十到一百多倍，几十 KiB 的文件就能把宿主进程的堆撑满、整个进程中止。
 - @aalis/plugin-office：`doc_add_paragraph` 的 `highlight` 只收 Word 的高亮色名，给十六进制的调用被参数核对拒掉。
 - @aalis/plugin-office：`doc_set_header_footer` 只改给了的页眉、页脚与页码，没给的保持先前的设置。
 - @aalis/plugin-office：`excel_set_validation` 的下拉列表（候选值连同逗号）与输入提示超过 255 个字符、出错提示超过 225 个字符时拒绝，写明哪一项超了多少。

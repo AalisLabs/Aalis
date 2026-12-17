@@ -202,7 +202,7 @@ export function registerFinancialTools(tools: BoundTools): void {
           let npv = 0;
           for (let i = 0; i < cashflows.length; i++) {
             const discount = (1 + r) ** i;
-            if (!Number.isFinite(discount) || discount === 0) throw new Error(invalid);
+            if (!Number.isFinite(discount)) throw new Error(invalid);
             npv += cashflows[i] / discount;
           }
           if (!Number.isFinite(npv)) throw new Error(invalid);

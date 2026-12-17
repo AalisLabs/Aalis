@@ -569,7 +569,6 @@ function registerUserProfile({
       lastInteractionAt: profile.lastInteractionAt,
       scoreAt: profile.scoreAt,
       scoreRemainder: profile.scoreRemainder,
-      updatedAt: Date.now(),
     };
     await commitProfile(generation, () => mem.saveMetadata(PROFILE_NS, userKey, payload));
   }
@@ -869,7 +868,6 @@ function registerUserProfile({
         logger.use.warn('[user-profile] 提取操作集合必须是数组，这一批留到下一次');
         return undefined;
       }
-      if (noFactOps(ops)) return ops;
 
       // 增改删都要附原话：按行拆开（quote 可能跨多条消息，LLM 用 \n 拼接），每行规整后（normalizeForQuoteMatch）要落在目标用户
       // 自己写的某一条话里（见 buildTargetUserCorpus），任一片段找不到整条丢弃并 warn；规整后不含字母或数字的行不算片段，一个

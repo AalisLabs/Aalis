@@ -195,7 +195,6 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
               const [source, target] = edgeEndpoints(edge);
               const other = source === input.id ? target : source;
               return {
-                id: edge.id,
                 other,
                 otherLabel: labels.get(other) ?? other,
                 relation: edgeLabel(edge),

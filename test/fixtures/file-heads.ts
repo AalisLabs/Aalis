@@ -143,6 +143,49 @@ function zip(entries: Record<string, string | Uint8Array>, deflate: boolean, dec
   return Buffer.concat([...parts, directory, end]);
 }
 
+const DOCX_NS = [
+  'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',
+  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
+  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"',
+  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"',
+  'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"',
+].join(' ');
+
+/**
+ * 最小的 DOCX：段落（空串是空段落）之后按顺序内嵌 images 里的文件（word/media/ 下的文件名对内容）；
+ * [Content_Types].xml 按扩展名登记 png 与 emf，mammoth 报的类型取自这里。pack 把各条目打成 ZIP，缺省不压缩
+ */
+export function minimalDocx(
+  paragraphs: string[],
+  images: Record<string, Uint8Array> = {},
+  pack: (entries: Record<string, string | Uint8Array>) => Buffer = storedZip,
+): Buffer {
+  const names = Object.keys(images);
+  const body = paragraphs.map(text => (text ? `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>` : '<w:p/>')).join('');
+  const drawings = names
+    .map(
+      (_, i) =>
+        `<w:p><w:r><w:drawing><wp:inline><wp:docPr id="${i + 1}" name="p${i + 1}"/><a:graphic>` +
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill>' +
+        `<a:blip r:embed="rId${i + 1}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
+    )
+    .join('');
+  const rels = names
+    .map(
+      (name, i) =>
+        `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`,
+    )
+    .join('');
+  return pack({
+    '[Content_Types].xml':
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="png" ContentType="image/png"/><Default Extension="emf" ContentType="image/x-emf"/></Types>',
+    'word/document.xml': `<w:document ${DOCX_NS}><w:body>${body}${drawings}</w:body></w:document>`,
+    'word/_rels/document.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
+    ...Object.fromEntries(names.map(name => [`word/media/${name}`, images[name]])),
+  });
+}
+
 /**
  * 未压缩、纯 ASCII 的 PDF（xref 偏移按实际字节算）：pages 每一项一页，用 Helvetica 写成一行。给了 toUnicode 时字体带上这张
  * ToUnicode 映射：键是页里写的单个字符，值是取文字时它对应的文字（可以是几个字符，如带空格的）

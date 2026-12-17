@@ -177,7 +177,7 @@ interface AttachmentScopeDeps {
 | --- | --- | --- |
 | `plugin-media`（自身挂在输入阶段的中间件） | 开始这条的处理 | 经 `buildInputMiddleware` 挂到 `agent:input:before`；只等语音、视频，图不在这里等（要识图模型描述的由 agent 带着这一轮等）；agent 停下（钩子数据的 `signal` 断开）时不再等，这一次处理照样做完 |
 | `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前等识别落定，命中存档一到就开始的那一次（没一到就记的由它开始）；之后输入阶段的中间件与归档不再识别第二遍 |
-| `plugin-file-reader` | `mediaService.describeImage(uri, { detailLevel: 'detailed', signal: stop })` | 识别 DOCX 内嵌图时，先确认 `media.present`，再取 `media.use` |
+| `plugin-file-reader` | `media.use.describeImage(uri, { detailLevel: 'detailed', signal: stop })` | 识别 DOCX 内嵌图：先看 `media.present`，在场时才让解析的子进程交回图片 |
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |
 | `plugin-adapter-onebot` | `media.use.lookupDescription(url, sessionId)`、`describeImage(ref, { background: true, sessionId })`、`describeVideo(ref, { sessionId })`、`transcribe`、`recognitionTimeoutMs` | 引用消息里的图只复用缓存、不触发识别；合并转发里的媒体先存成这个会话的附件，再按后台识别，渲染时带引用；转发里的媒体识别一次展开共用 `recognitionTimeoutMs`，到时没识别完的按识别失败处理 |
 | `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；补记漏掉的入站写进历史之后，在后台对带附件的逐条调 `processMessage`（不论哪个会话，一条落定了才开始下一条），落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage`（带 `background` 与会话）/ `describeVideo`（带会话）补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |

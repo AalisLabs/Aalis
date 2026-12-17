@@ -16,7 +16,6 @@ import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { archivedItem } from '../../packages/plugin-session-server/src/history.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { textLines, toSource } from '../../packages/schema-i18n/src/index.js';
@@ -27,7 +26,7 @@ import {
   type MessageAttachment,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
-import { deflatedZip, png, storedZip, textPdf } from '../fixtures/file-heads.js';
+import { deflatedZip, minimalDocx, png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -37,6 +36,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { sourceProcessService } from '../fixtures/source-process.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { readZipBuffers } from '../fixtures/zip-entries.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -84,7 +84,7 @@ interface Fixture {
 /**
  * 会话表桩一律登记，sessions 是表里的记录（房间记录用 storedRoom，不给时是空表），take 给了时取别的会话一律按它判（不给时一律在
  * 范围内）；owners 给了时登记只实现 isOwner 的权限桩。不在表里的会话判不出受众，按 internal 照旧内联。网络服务一律登记，network
- * 是它的配置；本机的 process 服务一律登记（PDF 在它起的子进程里取文字）
+ * 是它的配置；本机的 process 服务一律登记（PDF 与 DOCX 在它起的子进程里解析，同仓包走源码，见 source-process）
  */
 async function setup(
   config: Record<string, unknown> = {},
@@ -113,7 +113,7 @@ async function setup(
   };
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
-  host.provide.use(processService, new LocalProcessService({} as never));
+  host.provide.use(processService, sourceProcessService());
   if (opts.media) host.provide.use(media, opts.media as MediaService);
   const { take } = opts;
   host.provide.use(sessionManager, {
@@ -641,67 +641,6 @@ describe('plugin-file-reader: PDF 抽文本（unpdf）', () => {
   });
 });
 
-const docx = vi.hoisted(() => ({ textReady: vi.fn(), images: vi.fn() }));
-vi.mock('../../packages/plugin-file-reader/node_modules/mammoth/lib/index.js', async importOriginal => {
-  const m =
-    await importOriginal<typeof import('../../packages/plugin-file-reader/node_modules/mammoth/lib/index.js')>();
-  return {
-    ...m,
-    async extractRawText(...args: Parameters<typeof m.extractRawText>) {
-      const result = await m.extractRawText(...args);
-      docx.textReady();
-      return result;
-    },
-    convertToHtml(...args: Parameters<typeof m.convertToHtml>) {
-      docx.images();
-      return m.convertToHtml(...args);
-    },
-  };
-});
-
-const DOCX_NS = [
-  'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',
-  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
-  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"',
-  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"',
-  'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"',
-].join(' ');
-
-/**
- * 最小的 DOCX：段落（空串是空段落）之后按顺序内嵌 images 里的文件（word/media/ 下的文件名对内容）；
- * [Content_Types].xml 按扩展名登记 png 与 emf，mammoth 报的类型取自这里。pack 把各条目打成 ZIP，缺省不压缩
- */
-function minimalDocx(
-  paragraphs: string[],
-  images: Record<string, Uint8Array> = {},
-  pack: (entries: Record<string, string | Uint8Array>) => Buffer = storedZip,
-): Buffer {
-  const names = Object.keys(images);
-  const body = paragraphs.map(text => (text ? `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>` : '<w:p/>')).join('');
-  const drawings = names
-    .map(
-      (_, i) =>
-        `<w:p><w:r><w:drawing><wp:inline><wp:docPr id="${i + 1}" name="p${i + 1}"/><a:graphic>` +
-        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill>' +
-        `<a:blip r:embed="rId${i + 1}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
-    )
-    .join('');
-  const rels = names
-    .map(
-      (name, i) =>
-        `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`,
-    )
-    .join('');
-  return pack({
-    '[Content_Types].xml':
-      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
-      '<Default Extension="png" ContentType="image/png"/><Default Extension="emf" ContentType="image/x-emf"/></Types>',
-    'word/document.xml': `<w:document ${DOCX_NS}><w:body>${body}${drawings}</w:body></w:document>`,
-    'word/_rels/document.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
-    ...Object.fromEntries(names.map(name => [`word/media/${name}`, images[name]])),
-  });
-}
-
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const PNG_HEAD = Buffer.from(png());
 const JPEG_HEAD = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
@@ -800,49 +739,14 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
     }
   });
 
-  it.each([
-    { recognizeDocImages: false },
-    { maxDocImages: 0 },
-    {},
-  ])('未启用识图、张数为零或没有识图服务时只解析正文 %o', async config => {
-    const fx = await setup(config, Object.keys(config).length ? { media: { describeImage: async () => '图' } } : {});
-    docx.images.mockClear();
-    try {
-      const { desc } = await fx.upload(
-        's-t',
-        'sample.docx',
-        minimalDocx(['文档正文'], { 'image1.png': JPEG_HEAD }),
-        DOCX_MIME,
-      );
-      expect(desc).toContain('文档正文');
-      expect(docx.images).not.toHaveBeenCalled();
-    } finally {
-      await fx.dispose();
-    }
-  });
-  it('提取 DOCX 正文时中止，不再开始图片解析', async () => {
-    const ac = new AbortController();
-    const fx = await setup({}, { signal: ac.signal, media: { describeImage: async () => '图' } });
-    docx.textReady.mockImplementationOnce(() => ac.abort());
-    docx.images.mockClear();
-    try {
-      await fx.upload('s-t', 'sample.docx', minimalDocx(['正文'], { 'image1.png': JPEG_HEAD }), DOCX_MIME);
-      expect(ac.signal.aborted).toBe(true);
-      expect(docx.images).not.toHaveBeenCalled();
-    } finally {
-      await fx.dispose();
-    }
-  });
-
   it('DOCX 解压后合计超过读取上限：读不出，写明解压后超限，不交给 mammoth 解析', async () => {
     const fx = await setup({ maxFileSizeMB: 1 });
-    docx.textReady.mockClear();
     try {
+      // 只有一段文字，交给 mammoth 读得出：读不出说明在解析之前就按解压后的大小挡下了
       const bomb = minimalDocx(['a'.repeat(2 * 1024 * 1024)], {}, deflatedZip);
       expect(bomb.length, '压缩后远小于上限').toBeLessThan(64 * 1024);
       const { desc } = await fx.upload('s-t', 'bomb.docx', bomb, DOCX_MIME);
       expect(desc).toMatch(/^\[文件: bomb\.docx — 读不出内容：DOCX 解压后超过大小限制 \(> 1 MiB\)/);
-      expect(docx.textReady).not.toHaveBeenCalled();
     } finally {
       await fx.dispose();
     }
@@ -934,6 +838,32 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
       const mp3 = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
       await fx.upload('s-t', 'audio.docx', minimalDocx(['正文'], { 'image1.png': mp3 }), DOCX_MIME);
       expect(seen).toEqual([]);
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('DOCX 里内嵌图片指向的条目不在：跳过它，后面的图片照常识别', async () => {
+    const seen: string[] = [];
+    const fx = await setup(
+      {},
+      {
+        media: {
+          async describeImage(uri: string) {
+            seen.push(uri);
+            return '一张照片';
+          },
+        },
+      },
+    );
+    try {
+      const docx = minimalDocx(['正文'], { 'image1.png': PNG_HEAD, 'image2.png': JPEG_HEAD }, entries => {
+        const { 'word/media/image1.png': _, ...rest } = entries;
+        return storedZip(rest);
+      });
+      const { desc } = await fx.upload('s-t', 'gone.docx', docx, DOCX_MIME);
+      expect(seen).toEqual([`data:image/jpeg;base64,${JPEG_HEAD.toString('base64')}`]);
+      expect(desc).toContain('[图片1: 一张照片]');
     } finally {
       await fx.dispose();
     }

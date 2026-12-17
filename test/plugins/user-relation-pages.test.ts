@@ -124,7 +124,6 @@ describe('关系图页', () => {
       ],
       relations: [
         {
-          id: edge.id,
           other: alice.id,
           otherLabel: 'Alice',
           relation: '发起者',
@@ -141,7 +140,7 @@ describe('关系图页', () => {
       ]),
     );
     expect(toSource(await pages.data('user-relation', 'nodeDetail', nodeQuery(alice.id)))).toMatchObject({
-      relations: [{ id: edge.id, other: event.id, otherLabel: '周末爬山', relation: '发起者' }],
+      relations: [{ other: event.id, otherLabel: '周末爬山', relation: '发起者' }],
     });
     await expect(pages.data('user-relation', 'nodeDetail', nodeQuery('zz-none'))).rejects.toThrow('关系图里没有节点');
   });

@@ -1,4 +1,4 @@
-import { addAbortSignal, Readable } from 'node:stream';
+import { addAbortSignal } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority } from '@aalis/api-authority';
@@ -34,6 +34,7 @@ import {
 } from '@aalis/util-file-signature';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { formatImageSection, recognizeImages } from './doc-images.js';
+import type { DocxContent } from './docx-child.js';
 import type { PdfText } from './pdf-child.js';
 import { t } from './texts.js';
 
@@ -94,19 +95,18 @@ const HISTORY_LIMIT = 200;
 /** 网址的文件：下载的总时限，与媒体、语音识别的下载一样 */
 const DOWNLOAD_TIMEOUT_MS = 15_000;
 
-/** 取 PDF 文字的子进程脚本与本模块同目录、同扩展名：构建产物里是 .js，从源码跑（tsx、vitest）时是 .ts */
-const PDF_CHILD = fileURLToPath(
-  import.meta.url.endsWith('.ts')
-    ? new URL('./pdf-child.ts', import.meta.url)
-    : new URL('./pdf-child.js', import.meta.url),
-);
+/** 解析文档的子进程脚本与本模块同目录、同扩展名：构建产物里是 .js，从源码跑（tsx、vitest）时是 .ts */
+const childScript = (name: string): string =>
+  fileURLToPath(new URL(`./${name}${import.meta.url.endsWith('.ts') ? '.ts' : '.js'}`, import.meta.url));
+const PDF_CHILD = childScript('pdf-child');
+const DOCX_CHILD = childScript('docx-child');
 
 /** 提取的结果：正文，或读不出的原因 */
 type Extraction = { text: string } | { unreadable: string };
 
 /**
  * 按内容判出的提取结果，PDF 与 DOCX 要解析才知道，给解析的做法。附件报的 MIME 与扩展名是别人写的标签，不看。parse 理会
- * signal：PDF 中止时停掉取文字的子进程，DOCX 交给内嵌图片的识图；中止时抛中止原因
+ * signal：中止时停掉解析的子进程，DOCX 另交给内嵌图片的识图；中止时抛中止原因
  */
 type Content = { extraction: Extraction } | { parse(signal: AbortSignal | undefined): Promise<Extraction> };
 
@@ -164,7 +164,7 @@ const uses = {
   // 判这个会话的受众里有没有别人（见 inlinesIn）：必需，它不在时判不出，别人上传的文件会整份内联
   sessionManager,
   authority: optional(authority),
-  /** PDF 在它起的子进程里取文字：缺席时 PDF 读不出，别的格式照常 */
+  /** PDF 与 DOCX 在它起的子进程里解析：缺席时这两种读不出，别的格式照常 */
   processService: optional(processService),
 };
 type Caps = BoundOf<typeof uses>;
@@ -195,6 +195,18 @@ async function run(caps: Caps): Promise<void> {
    * 留，另留 10 秒给起进程与开文档。不出文字的操作也能让 pdf.js 解很久，到时 process 服务杀掉子进程
    */
   const pdfTimeoutMs = (10 + 2 * cfg.maxFileSizeMB) * 1000;
+  /**
+   * 取 DOCX 正文与图片的子进程的老生代上限（MiB），按读取上限定：mammoth 把 XML 整份建成元素树，堆用量随元素个数涨。Word 写出
+   * 的每段都有文字的文档里一段一个字的最占堆，本机实测解压后 19.5 MiB 的这种文档取正文与取图片两遍至少要 1501 MiB（每 MiB 约
+   * 77），按每 MiB 90 留，另留 64 MiB 给 mammoth 本身。元素更密的（满是空段落的，每 MiB 115 以上）撑满的只是子进程
+   */
+  const docxHeapMb = Math.ceil(64 + 90 * cfg.maxFileSizeMB);
+  /**
+   * 取 DOCX 正文与图片的子进程从起到退出的时限（毫秒），按读取上限定：上面那份文档在这个堆上限下连同解压检查读完约 16 秒（每
+   * MiB 约 0.8 秒），按六倍多留，另留 10 秒给起进程与载入 mammoth。引用很多次的认不出的内嵌图片每次都整条解压，也能让它解很久，
+   * 到时 process 服务杀掉子进程
+   */
+  const docxTimeoutMs = (10 + 5 * cfg.maxFileSizeMB) * 1000;
   const autoInlineLimit = cfg.autoInlineLimit;
   const toolDefaultMaxLength = cfg.toolDefaultMaxLength;
   if (!Number.isInteger(toolDefaultMaxLength) || toolDefaultMaxLength < 0) {
@@ -397,42 +409,60 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 在子进程里取 PDF 的文字（见 pdf-child）。pdf.js 解出的内容与取出的文字项都在子进程有上限的堆里，宿主的堆不随之涨。取出的
-   * 文字超过读取上限时子进程停下，撑到堆上限时子进程中止，到时限时子进程被杀：三种都写读不出「PDF 解压后超过大小限制」，堆
-   * 上限与时限按读取上限定，撑到它们说明解出的内容超出读取上限容得下的。signal 断开或本插件关闭时 process 服务停掉子进程，以
-   * 中止原因失败，不按解析失败报
+   * 在子进程里解析外来的文档（child.script 是 pdf-child 或 docx-child，child.args 接在它后面）：解出的内容只在子进程有上限的堆
+   * 里，宿主的堆不随之涨。子进程交回 tooLarge（解出的超过读取上限）、撑到堆上限而中止、到时限被杀：三种都写读不出「<格式> 解压
+   * 后超过大小限制」，堆上限与时限按读取上限定，撑到它们说明解出的内容超出读取上限容得下的。子进程交回解析出错的原因时记告警，
+   * 写读不出「<格式> 解析失败」。signal 断开或本插件关闭时 process 服务停掉子进程，以中止原因失败，不按解析失败报
    */
-  async function extractPdf(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
+  async function parseInChild<T extends { text: string }>(
+    format: 'PDF' | 'DOCX',
+    child: { script: string; args: string[]; heapMb: number; timeoutMs: number; maxBuffer: number },
+    input: Buffer,
+    signal: AbortSignal | undefined,
+  ): Promise<T | { unreadable: string }> {
     const proc = caps.processService;
-    if (!proc.present) return { unreadable: 'PDF 解析需要 process 服务，请启用 @aalis/plugin-process-local' };
+    if (!proc.present) return { unreadable: `${format} 解析需要 process 服务，请启用 @aalis/plugin-process-local` };
     const stop = signal ? AbortSignal.any([signal, lifecycle.use.signal]) : lifecycle.use.signal;
+    const tooLarge = { unreadable: `${format} 解压后超过大小限制 (> ${readLimit})` };
     let stdout: string;
     try {
       ({ stdout } = await proc.use.execFile(
         process.execPath,
-        [`--max-old-space-size=${pdfHeapMb}`, PDF_CHILD, String(maxFileSize)],
-        {
-          input: buffer,
-          // 不继承宿主的环境（密钥在里面），node 跑这个脚本不用环境变量
-          env: {},
-          timeout: pdfTimeoutMs,
-          signal: stop,
-          // 标准输出是 JSON：取出的文字至多 maxFileSize 字节，转义后每字节至多 6 字节（控制字符写成 \uXXXX）；另留 1 MiB 给
-          // JSON 的外壳与标准错误
-          maxBuffer: 6 * maxFileSize + 2 ** 20,
-        },
+        [`--max-old-space-size=${child.heapMb}`, child.script, ...child.args],
+        // 不继承宿主的环境（密钥在里面），node 跑这些脚本不用环境变量
+        { input, env: {}, timeout: child.timeoutMs, signal: stop, maxBuffer: child.maxBuffer },
       ));
     } catch {
       stop.throwIfAborted();
       // 子进程被杀或非 0 退出：撑满堆时 V8 中止整个子进程，到时限时 process 服务杀掉它
-      return { unreadable: `PDF 解压后超过大小限制 (> ${readLimit})` };
+      return tooLarge;
     }
-    const out = JSON.parse(stdout) as PdfText;
-    if ('tooLarge' in out) return { unreadable: `PDF 解压后超过大小限制 (> ${readLimit})` };
+    const out = JSON.parse(stdout) as T | { tooLarge: true } | { error: string };
+    if ('tooLarge' in out) return tooLarge;
     if ('error' in out) {
-      logger.use.warn('PDF 解析失败:', out.error);
-      return { unreadable: `PDF 解析失败：${out.error}` };
+      logger.use.warn(`${format} 解析失败:`, out.error);
+      return { unreadable: `${format} 解析失败：${out.error}` };
     }
+    return out;
+  }
+
+  /** 在子进程里取 PDF 的文字（见 pdf-child）：取出的文字超过读取上限时子进程停下，交回 tooLarge */
+  async function extractPdf(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
+    const out = await parseInChild<Extract<PdfText, { text: string }>>(
+      'PDF',
+      {
+        script: PDF_CHILD,
+        args: [String(maxFileSize)],
+        heapMb: pdfHeapMb,
+        timeoutMs: pdfTimeoutMs,
+        // 标准输出是 JSON：取出的文字至多 maxFileSize 字节，转义后每字节至多 6 字节（控制字符写成 \uXXXX）；另留 1 MiB 给
+        // JSON 的外壳与标准错误
+        maxBuffer: 6 * maxFileSize + 2 ** 20,
+      },
+      buffer,
+      signal,
+    );
+    if ('unreadable' in out) return out;
     // 压掉行内多余的空白，留下换行，连续空行至多留一行
     const text = out.text
       .replace(/[^\S\n]+/g, ' ')
@@ -443,86 +473,41 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 正文与内嵌图片的描述；两样都没有的读不出，解压后超过读取上限的不交给 mammoth、读不出。识图随 signal 中止时抛中止原因，
-   * 不按解析失败报
+   * 在子进程里取 DOCX 的正文与要识别的内嵌图片（见 docx-child）：解压后超过读取上限的不交给 mammoth，交回 tooLarge。图片在
+   * 宿主里经 media 服务识别，描述接在正文后面；两样都没有的读不出。识图随 signal 中止时抛中止原因，不按解析失败报
    */
   async function extractDocx(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
-    try {
-      if (await unpacksBeyond(buffer, maxFileSize)) return { unreadable: `DOCX 解压后超过大小限制 (> ${readLimit})` };
-      const mammoth = await import('mammoth');
-      const result = await mammoth.extractRawText({ buffer });
-      signal?.throwIfAborted();
-      const images = await describeDocxImages(mammoth, buffer, signal);
-      if (!result.value.trim() && !images) return { unreadable: 'DOCX 里没有文字' };
-      return { text: result.value + images };
-    } catch (err) {
-      signal?.throwIfAborted();
-      logger.use.warn('DOCX 解析失败:', err);
-      return { unreadable: `DOCX 解析失败：${errorText(err)}` };
-    }
+    const maxImages = recognizeDocImages && media.present ? maxDocImages : 0;
+    const out = await parseInChild<Extract<DocxContent, { text: string }>>(
+      'DOCX',
+      {
+        script: DOCX_CHILD,
+        args: [String(maxFileSize), String(maxImages)],
+        heapMb: docxHeapMb,
+        timeoutMs: docxTimeoutMs,
+        // 标准输出是 JSON：正文是 XML 里的文字，至多 maxFileSize 字节，转义后每字节至多 6 字节；每张图片至多 maxFileSize 字节，
+        // 按 base64 写成 data URI；另留 1 MiB 给 JSON 的外壳、取图片出错的原因与标准错误
+        maxBuffer: 6 * maxFileSize + maxImages * (Math.ceil(maxFileSize / 3) * 4 + 64) + 2 ** 20,
+      },
+      buffer,
+      signal,
+    );
+    if ('unreadable' in out) return out;
+    if (out.imageError) logger.use.warn('DOCX 图片提取失败（仅影响图片识别，正文不受影响）:', out.imageError);
+    const images = await describeDocxImages(out.images, signal);
+    if (!out.text.trim() && !images) return { unreadable: 'DOCX 里没有文字' };
+    return { text: out.text + images };
   }
 
-  /**
-   * DOCX（ZIP）各条目实际解压出的字节数合计超过 limit 时为真：逐块数解出的字节，超过即停，不整份解压；条目头里写的解压大小
-   * 可以伪造，不看。mammoth 把 XML 整份解压、再整份建成元素树，堆用量是 XML 大小的几十倍，几百 KiB 的文件就能解出撑满堆的
-   * XML，所以解压后的大小同样按读取上限算。读条目用 mammoth 所用的同一个 ZIP 库，数到的就是它会解压的那些；这个库交出的是
-   * 旧式的流，包一层 Readable 才能逐块迭代
-   */
-  async function unpacksBeyond(buffer: Buffer, limit: number): Promise<boolean> {
-    const { default: JSZip } = await import('jszip');
-    let unpacked = 0;
-    for (const entry of Object.values((await JSZip.loadAsync(buffer)).files)) {
-      for await (const chunk of new Readable().wrap(entry.nodeStream())) {
-        unpacked += chunk.length;
-        if (unpacked > limit) return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * 提取 DOCX 内嵌图片并用 media 服务识别，返回追加到正文末尾的图片小节（无图/无 media 返回空串）。
-   * 第二遍 convertToHtml 仅用于触发图片回调收集 data URI，HTML 输出丢弃；正文仍由 extractRawText 提供。
-   */
-  async function describeDocxImages(
-    mammoth: typeof import('mammoth'),
-    buffer: Buffer,
-    signal: AbortSignal | undefined,
-  ): Promise<string> {
-    if (!recognizeDocImages || maxDocImages <= 0 || !media.present) return '';
-    const mediaService = media.use;
-
-    const uris: string[] = [];
-    try {
-      await mammoth.convertToHtml(
-        { buffer },
-        {
-          convertImage: mammoth.images.imgElement(async image => {
-            if (uris.length >= maxDocImages) return { src: '' };
-            try {
-              // 类型按文件头认（mammoth 报的是按扩展名登记的类型）；不是认得出的图片的（EMF、WMF、SVG 等）识别模型读不了，跳过
-              const bytes = await image.readAsBuffer();
-              const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-              if (format?.kind === 'image') uris.push(`data:${format.mime};base64,${bytes.toString('base64')}`);
-            } catch (err) {
-              logger.use.debug('DOCX 内嵌图片读取失败:', err);
-            }
-            return { src: '' };
-          }),
-        },
-      );
-    } catch (err) {
-      logger.use.warn('DOCX 图片提取失败（仅影响图片识别，正文不受影响）:', err);
-      return '';
-    }
+  /** 用 media 服务识别 DOCX 的内嵌图片（data URI），返回追加到正文末尾的图片小节；没有图片或没有识别出的返回空串 */
+  async function describeDocxImages(uris: string[], signal: AbortSignal | undefined): Promise<string> {
     if (uris.length === 0) return '';
-
     // 不传 hint，让媒体服务复用图片描述缓存。
     // 显式 detailLevel:'detailed'：文档内嵌图要的是 OCR 完整性，不适合让模型自判详略。
     // 并发 3 + 整体 30s 预算：避免多图 DOCX 在上传预处理阶段长时间阻塞首个回复；到时在飞的识图随之中止。
     const descriptions = await recognizeImages(
       uris,
-      (uri, stop) => mediaService.describeImage(uri, { detailLevel: 'detailed', signal: stop }),
+      (uri, stop) => media.use.describeImage(uri, { detailLevel: 'detailed', signal: stop }),
       { signal },
     );
     // 中止时 recognizeImages 回的是缺了描述的部分结果：抛中止原因

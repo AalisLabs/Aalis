@@ -687,6 +687,7 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
   it.each([
     ['累加溢出', 0, [1e308, 1e308]],
     ['折现因子为 0', -1, [-100, 110]],
+    ['折现因子为 0、那一项的现金流也为 0', -1, [1, 0]],
     ['rate 非有限', Number.POSITIVE_INFINITY, [-100, 110]],
   ])('npv %s：回错误，不交回 null', async (_, rate, cashflows) => {
     const out = await callWithin(1000, financial(), { operation: 'npv', rate, cashflows });

@@ -131,7 +131,6 @@ const detailOf = (id: string) => ({
       ? [
           // 对端不在图里（引用了缺失节点的边），没有证据
           {
-            id: 'e9',
             other: 'ghost',
             otherLabel: 'ghost',
             relation: 'rival',
@@ -143,7 +142,6 @@ const detailOf = (id: string) => ({
       : id === 'a'
         ? [
             {
-              id: 'e1',
               other: 'h',
               otherLabel: 'Hub',
               relation: { i18n: 'ns', key: 'relationFriend', source: '朋友' },
