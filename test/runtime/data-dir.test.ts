@@ -119,6 +119,14 @@ describe('parseHostArgs', () => {
   });
 
   it.each([
+    [['--init=yes'], '--init'],
+    [['--service=1'], '--service'],
+    [['--init='], '--init'],
+  ])('不带取值的开关写了取值：报的是它不带取值，不说成不认识的参数，取值不带进报错：%j', (argv, flag) => {
+    expect(() => parseHostArgs(argv)).toThrow(new HostArgsError(`${flag} takes no value`));
+  });
+
+  it.each([
     [['--root', '/x', '--init'], '--root'],
     [['--dat=/x'], '--dat'],
     [['--init', '--verbose'], '--verbose'],

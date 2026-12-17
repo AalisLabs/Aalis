@@ -99,6 +99,21 @@ describe('runtime console-sink', () => {
     }
   });
 
+  it('正文与来源里的控制字符写成看得见的转义，终端不照着执行；换行与制表符照原样', () => {
+    const handle = installConsoleSink();
+    try {
+      // 依次是：改窗口标题（ESC ] … BEL）、回到行首（CR）、清屏（单字节的 CSI，U+009B）、删除符
+      const hostile = 'a\x1b]0;zz-title\x07b\rc\x9b2Jd\x7fe';
+      new DefaultLogger('zz\x1b[2Jscope', 'info', logHub).info(`${hostile}\n\tnext`);
+      expect(captured).toHaveLength(1);
+      const line = captured[0] ?? '';
+      expect(line).toContain('zz\\x1b[2Jscope');
+      expect(line).toContain('a\\x1b]0;zz-title\\x07b\\x0dc\\x9b2Jd\\x7fe\n\tnext');
+    } finally {
+      handle.dispose();
+    }
+  });
+
   it('dispose 后不再转发新日志', () => {
     const handle = installConsoleSink();
     handle.dispose();

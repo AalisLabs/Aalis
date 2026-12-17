@@ -40,13 +40,21 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
 /** 只用基本的几种前景色，它们在各种色深下的转义相同：染不染色由 shouldColorize 定，调色板固定用这一份 */
 const palette = new Chalk({ level: 1 });
 
+/**
+ * 正文与来源里的控制字符写成 `\xNN`：它们可以带着外面来的文字（聊天内容、会话标题），原样写出去，终端会把其中的
+ * 转义序列照着执行（改窗口标题、移动光标改写前面的行、写剪贴板）。换行与制表符照原样，多行的堆栈照常显示
+ */
+const visible = (text: string): string =>
+  // 字符类取的是「控制字符里除了换行与制表符的」
+  text.replace(/[^\P{Cc}\n\t]/gu, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
 function formatEntry(entry: LogEntry, colorize: boolean): string {
   const paint = (name: ForegroundColorName, s: string) => (colorize ? palette[name](s) : s);
   // LogEntry.timestamp 是带时区偏移的本地时间（YYYY-MM-DDTHH:mm:ss.sss±HH:MM）；stdout 只看当前运行，
   // 取 HH:mm:ss.sss 部分即可，完整日期保留在 file/webui。
   const shortTs = entry.timestamp.slice(11, 23);
   const level = paint(LEVEL_COLORS[entry.level], entry.level.toUpperCase().padEnd(5));
-  return `${paint('gray', shortTs)} ${level} ${paint('magenta', entry.scope)} ${entry.message}`;
+  return `${paint('gray', shortTs)} ${level} ${paint('magenta', visible(entry.scope))} ${visible(entry.message)}`;
 }
 
 export interface ConsoleSinkHandle {

@@ -94,9 +94,10 @@ export function parseHostArgs(argv: readonly string[]): HostArgs {
     // 取值里可以有换行（目录名里合法），所以带 s 标志
     const m = /^--(data|profile)(?:=(.*))?$/s.exec(arg);
     if (!m) {
-      throw new HostArgsError(
-        `Unknown argument ${arg.split('=')[0]}: the start command takes --data, --profile, --init, --service`,
-      );
+      const name = arg.split('=')[0];
+      // 这两个开关单独写的上面已认下，到这里的是带了取值的
+      if (name === '--init' || name === '--service') throw new HostArgsError(`${name} takes no value`);
+      throw new HostArgsError(`Unknown argument ${name}: the start command takes --data, --profile, --init, --service`);
     }
     const key = m[1] as 'data' | 'profile';
     const value = m[2] ?? argv[++i];
