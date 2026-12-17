@@ -39,6 +39,8 @@
 //   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它）；e2e-orphan 依赖没人提供的
 //                      e2e-missing-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
 //                      （验证加载完之后的告警：点名没有提供者的服务）
+//   AALIS_E2E_EDIT_KNOWN  配 AALIS_E2E_APPLY_MS：e2e-slow 的初始化开始 600 毫秒后从外面把主配置整份改写，e2e-probe 的 known
+//                      改成这个值，再接着等 AALIS_E2E_APPLY_MS。验证启动途中手改的配置文件不等启动完就生效
 //   AALIS_E2E_REJECT   设了就在 start 返回后留下一个未处理的拒绝，原因是打印不出的值（配 AALIS_E2E_SIGNAL 为空，不另发信号）：
 //                      验证崩溃记录照样写进日志文件。'twice' 是同一拍里留下两个，原因是普通的 Error：验证两个都打印、崩溃记录照样留下
 //   AALIS_E2E_PLUGINS_DIR  设了才多登记两个：真的 plugin-custom-plugins，与只够它用的存储替身（self:/custom-plugins 落在数据目录的
@@ -47,6 +49,7 @@
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
 // 'restart' 模式的第二代一进来先记下第一代那时还在不在（cwd/gen1-alive.txt）：第一代停完了的，等第二代报就绪才退出，这时还在。
 // start 返回后当即写下 cwd/started.<代数>：启动途中开始了停机或受理了重启的那一代没有这个文件。
+// e2e-probe 每次初始化把读到的 known 与那时 start 返回了没有追加进 cwd/applies.jsonl。
 import {
   appendFileSync,
   existsSync,
@@ -131,6 +134,11 @@ const plugin = definePlugin({
   async apply({ provide, lifecycle, config, logger, shutdown, restart, logs }) {
     if (logs.present) logs.use.subscribe(() => liveLogs++);
     writeFileSync(resolve(process.cwd(), 'first-config.json'), JSON.stringify(config.use));
+    const started = existsSync(resolve(process.cwd(), `started.${gen}`));
+    appendFileSync(
+      resolve(process.cwd(), 'applies.jsonl'),
+      `${JSON.stringify({ known: config.use.known, started })}\n`,
+    );
     if (gen === 2 && restartAt === 'gen2') writeFileSync(GEN2_APPLYING, '');
     // 指令服务的替身：配置文档里的服务偏好指向它
     provide.use(commands, {} as never);
@@ -151,9 +159,17 @@ const plugin = definePlugin({
 export default plugin;
 
 const applyMs = process.env.AALIS_E2E_APPLY_MS;
+const editKnown = process.env.AALIS_E2E_EDIT_KNOWN;
 const slowPlugin = definePlugin({
   name: 'e2e-slow',
   async apply() {
+    if (editKnown !== undefined) {
+      await new Promise<void>(r => setTimeout(r, 600));
+      writeFileSync(
+        resolve(process.cwd(), 'aalis.config.yaml'),
+        `logLevel: info\nplugins:\n  e2e-probe:\n    known: ${Number(editKnown)}\n`,
+      );
+    }
     await new Promise<void>(r => setTimeout(r, Number(applyMs)));
   },
 });

@@ -328,6 +328,24 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(log).toContain('插件 \\"e2e-slow\\" 的初始化过了 30 秒还没返回，仍在等');
   }, 60_000);
 
+  it('启动途中（有插件还在初始化）手改配置文件：不等启动完，当场按新配置重载', async () => {
+    const dir = project();
+    // e2e-slow 的初始化要 4 秒多，开始 600 毫秒后配置文件里 e2e-probe 的 known 从外面改成 8
+    const r = await run(dir, [], { AALIS_E2E_APPLY_MS: '4000', AALIS_E2E_EDIT_KNOWN: '8' }, 30_000);
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(0);
+    const applies = readFileSync(join(dir, 'applies.jsonl'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line) as unknown);
+    // e2e-probe 第二次初始化读到改后的值，那时 start 还没返回
+    expect(applies).toEqual([
+      { known: 7, started: false },
+      { known: 8, started: false },
+    ]);
+    expect(existsSync(join(dir, 'started.1')), '前提：之后照常启动完').toBe(true);
+  }, 45_000);
+
   it('SIGHUP（关掉所在的终端时 shell 发给前台作业）与 SIGTERM 一样走完停机：关闭日志落盘、放掉实例锁，exit 0', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_SIGNAL: 'SIGHUP' });

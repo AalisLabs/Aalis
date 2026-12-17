@@ -91,6 +91,36 @@ function memoryHost(plugins: readonly PluginDefinition[], platform: Partial<Host
   return { host, lines, levels, loader, messages };
 }
 
+/**
+ * 文档能从外面改的宿主，带一个读配置的插件 zz-configured：`seen` 是它历次初始化读到的 tone，`edit` 从外面把文档里它的
+ * tone 改成给的值（宿主还没接上监听时抛错）
+ */
+function editableHost(others: readonly PluginDefinition[] = []) {
+  let changed: ((next: ConfigDocument) => void) | undefined;
+  const store: ConfigProvider = {
+    watch(onChange) {
+      changed = onChange;
+      return () => {};
+    },
+  };
+  const seen: unknown[] = [];
+  const configured = definePlugin({
+    name: 'zz-configured',
+    configSchema: { tone: { type: 'string', label: '语气', default: 'a' } },
+    uses: { config },
+    apply: ({ config }) => void seen.push(config.use.tone),
+  });
+  const made = memoryHost([configured, ...others], { config: { initial: {}, provider: store } });
+  const edit = (tone: string): void => {
+    if (!changed) throw new Error('宿主还没接上配置的监听');
+    changed({
+      ...made.host.app.bind({ hostConfig }).hostConfig.use.getAll(),
+      plugins: { 'zz-configured': { tone } },
+    });
+  };
+  return { ...made, seen, edit };
+}
+
 const states = (host: Host): string[] =>
   host.app.plugins
     .getStatus()
@@ -212,29 +242,44 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
     expect([levels, lines.filter(line => line.level === 'warn')]).toEqual([['error'], []]);
   });
 
-  it('起完之后接上配置的热重载：文档在外面改了，插件按新配置重载', async () => {
-    let changed: ((next: ConfigDocument) => void) | undefined;
-    const store: ConfigProvider = {
-      watch(onChange) {
-        changed = onChange;
-        return () => {};
-      },
-    };
-    const seen: unknown[] = [];
-    const configured = definePlugin({
-      name: 'zz-configured',
-      configSchema: { tone: { type: 'string', label: '语气', default: 'a' } },
-      uses: { config },
-      apply: ({ config }) => void seen.push(config.use.tone),
-    });
-    const { host } = memoryHost([configured], { config: { initial: {}, provider: store } });
+  it('接上配置的热重载：文档在外面改了，插件按新配置重载', async () => {
+    const { host, seen, edit } = editableHost();
     await host.start();
     expect(seen).toEqual(['a']);
-    changed?.({
-      ...host.app.bind({ hostConfig }).hostConfig.use.getAll(),
-      plugins: { 'zz-configured': { tone: 'b' } },
-    });
+    edit('b');
     await vi.waitFor(() => expect(seen).toEqual(['a', 'b']));
+  });
+
+  it('热重载不等首批插件起完：有插件的初始化还没返回时文档在外面改了，照样按新配置重载', async () => {
+    const gate = deferred();
+    const stuck = definePlugin({ name: 'zz-stuck', apply: () => gate.promise });
+    const { host, seen, edit } = editableHost([stuck]);
+    let settled = false;
+    const started = host.start().then(ok => {
+      settled = true;
+      return ok;
+    });
+    await vi.waitFor(() => expect(states(host)).toContain('zz-stuck:activating'));
+    edit('b');
+    await vi.waitFor(() => expect(seen).toEqual(['a', 'b']));
+    expect(settled).toBe(false);
+    gate.resolve();
+    expect(await started).toBe(true);
+  });
+
+  it('插件登记之前文档在外面改了：首批按改后的那一份登记，不另重载一遍', async () => {
+    const { host, seen, edit, loader } = editableHost();
+    const gate = deferred();
+    const discover = loader.discover;
+    loader.discover = async logger => {
+      await gate.promise;
+      return discover(logger);
+    };
+    const started = host.start();
+    edit('b');
+    gate.resolve();
+    expect(await started).toBe(true);
+    expect(seen).toEqual(['b']);
   });
 
   it('起完把配置文件对齐到这时的说明：落盘一次，交给存储的说明里有首批插件字段的那一句', async () => {
@@ -342,8 +387,12 @@ describe('createHost：停机', () => {
     expect(await down).toBe(true);
   });
 
-  it('冷启动途中开始停机：不点名、不接热重载，等停机落定才兑现 false', async () => {
-    const { host, messages } = memoryHost([provider, slow, waiting]);
+  it('冷启动途中开始停机：不对齐、不点名，热重载的监听随停机摘掉，等停机落定才兑现 false', async () => {
+    const saves: unknown[] = [];
+    const unwatch = vi.fn();
+    const { host, messages } = memoryHost([provider, slow, waiting], {
+      config: { initial: {}, provider: { save: async next => void saves.push(next), watch: () => unwatch } },
+    });
     const order: string[] = [];
     const started = host.start().then(ok => {
       order.push('start');
@@ -354,6 +403,7 @@ describe('createHost：停机', () => {
     expect(await started).toBe(false);
     expect(order).toEqual(['shutdown', 'start']);
     expect(messages('warn')).toEqual([]);
+    expect([saves, unwatch.mock.calls.length]).toEqual([[], 1]);
   });
 
   it('停机开始之后才调 start：不再发现插件，兑现 false', async () => {

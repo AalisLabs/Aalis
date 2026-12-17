@@ -92,9 +92,9 @@ export interface Host {
    */
   readonly app: App;
   /**
-   * 冷启动：发现并登记首批插件，等到没有正在初始化的插件，把配置文件对齐到现在的说明，点名依赖没满足的插件，接上配置的
-   * 热重载。起完兑现 true。途中开始了停机或受理了重启的不再往下做，等那一次结束落定后兑现 false；停机开始之后才调的不再
-   * 发现插件。只做一次，再调交回同一个 Promise
+   * 冷启动：接上配置的热重载，发现并登记首批插件，等到没有正在初始化的插件，发起一次保存把配置文件对齐到现在的说明
+   * （不等它写完），点名依赖没满足的插件。起完兑现 true。途中开始了停机或受理了重启的不再往下做，等那一次结束落定后
+   * 兑现 false；停机开始之后才调的不接热重载、不发现插件。只做一次，再调交回同一个 Promise
    */
   start(): Promise<boolean>;
   /**
@@ -248,6 +248,10 @@ export function createHost(platform: HostPlatform): Host {
     start: () =>
       (started ??= (async () => {
         if (shutting || restarting) return ended();
+        // 配置外部变更的热重载在发现插件之前就接上（provider 不支持 watch 时收不到变更；文件里新增的后缀实例经发现驱动
+        // 登记）：初始化迟迟不返回的插件不挡住外面改的配置生效。首批登记之前到的变更照常处理（换下文档、核对服务偏好、
+        // 重载这时已在册的实例）；首批的同步与登记在同一个同步段里现读文档，用的是换下之后的那一份
+        installConfigHotReload(app, store, discovery, platform.configSync);
         // 每个定义交给 App 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
         await discovery.loadAll();
         if (shutting || restarting) return ended();
@@ -257,8 +261,6 @@ export function createHost(platform: HostPlatform): Host {
         // 依赖 A 所提供服务的 B 静默挂起，用户只看到 A 的报错，不知道 B 也一并用不了。这里各报一句，只点名缺的服务
         for (const [instance, missing] of unprovidedServices(app.plugins.getStatus(), root.services.use))
           app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
-        // 配置外部变更热重载（provider 不支持 watch 时收不到变更）；文件里新增的后缀实例经发现驱动登记
-        installConfigHotReload(app, store, discovery, platform.configSync);
         return true;
       })()),
   };

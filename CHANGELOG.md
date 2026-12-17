@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/core、@aalis/runtime：配置的热重载在冷启动一开始、发现插件之前就接上，原先等首批插件都起完才接。启动途中手改 `aalis.config.yaml` 或 `secrets.yaml`：插件登记之前改的，首批按改后的那一份登记；登记之后改的当场按新内容重载，不等启动完。原先这份修改要等启动完才读进来，有插件的初始化一直不返回时就一直不生效。
 - @aalis/core（破坏性）、@aalis/runtime：宿主的装配进了 @aalis/core 的 `createHost(platform)`：配置文档与 `host-config`、插件发现与 `plugin-source`、登记前的配置同步与热重载、点出慢插件、停机与重启的受理、读日志的交接，先后固定。平台交来 `HostPlatform`（`config`、`logger`、`loader`，可选的 `configSync`、`logs`、`restart`、`exit`、`addDirectory`），交回 `Host`（`app`、`start()`、`shutdown()`）；给了 `logs`、`restart`、`exit` 才提供 `host-logs`、`host-restart`、`host-shutdown`。`start` 改为经它装配。包根不再导出 `createConfigStore`、`ConfigStore`、`Persisted`、`installHostConfig`、`withPluginConfigSync`、`syncPluginDefaults`、`handleConfigChanged`、`installConfigHotReload`、`alignConfigFile`、`describeConfig`、`createPluginDiscovery`、`PluginDiscovery`、`PluginDiscoveryOptions`、`reportSlowPlugins`、`stopWithin`；新导出 `createHost` 与类型 `Host`、`HostPlatform`、`HostLogSource`、`RestartStrategy`、`PluginSourceDriver`。自己装配的宿主改为给出平台项、调 `createHost`。
 - @aalis/runtime（破坏性）：不再导出 `createHostRestart`、`createHostLogs`（受理重启与日志的交接在 @aalis/core 的 `createHost` 里），类型 `RestartStrategy` 改从 `@aalis/core` 引。`RestartStrategy.restart` 收到的参数多一个 `signal`（宿主开始停机时断开），`RespawnOptions.signal` 与 `createServiceRestartStrategy` 的 `hooks.signal` 去掉：信号随每次 `restart` 交来。
 - @aalis/runtime：`start` 起来的实例有四处看得到的变化。重启的停与停机的停是同一次、只计一次时：`/restart` 的停机还在等、终止信号又到时，原先两边各等一遍 `stopTimeoutSeconds`、各记一条到时的 error，现在只等一遍、只记一条。`stopTimeoutSeconds` 写错的告警记在 App 的日志器上，随 `logLevel` 过滤（原先固定按 info 记）。Ctrl+C 的提示在头一个 SIGINT 到时写一次，停机已经由终止信号或插件请求的关机发起时也写（原先这时不写）。启动途中受理的重启失败（重启策略抛错）之后，`start` 不再接着做完启动，也不向父进程回报就绪。
@@ -78,7 +79,7 @@
   - 前台重启把数据目录交给新进程之后，旧进程不再写日志文件：它等新进程报就绪的那一段里记的日志与崩溃记录只打到终端。原先照样按路径追加，落进新进程轮转出来的 `latest.log`，那一轮的文件里混进上一代的 seq。`RespawnOptions` 加可选的 `beforeHandoff`（停完了、带着 `env` 启动新进程之前同步调一次）。
   - 停机没停完的重启与回滚之后重新启动旧版，都等到操作系统建出新进程才退出：建不出的写出原因；前一种以 1 退出（原先以 0），后一种写「Rolled back, but the old version could not be started again (…); start it by hand.」，原先照样写「Rolled back and started the old version again.」。
   - `spawn` 当场抛错（参数与环境超出容量等）与新进程没启动起来同样处理：带回滚凭据的回滚，回滚的重装命令这样失败的按依赖重装失败报。原先重启就此中断、不回滚。
-  - 启动途中插件请求了重启：`start()` 不再把这次启动当成完成（不接配置热重载），等重启结束进程。这个进程自己也是重启出来的时，在它的接手者起来之后、以 0 退出之前向上一代报就绪：上一代不把它当成没起来，不回滚安装集、不启动旧版。它的接手者没起来、它回滚并建出了旧版进程的，也在退出之前报（退出码仍是 1）：上一代不再回滚一遍、再启动一份。
+  - 启动途中插件请求了重启：`start()` 不再把这次启动当成完成，等重启结束进程。这个进程自己也是重启出来的时，在它的接手者起来之后、以 0 退出之前向上一代报就绪：上一代不把它当成没起来，不回滚安装集、不启动旧版。它的接手者没起来、它回滚并建出了旧版进程的，也在退出之前报（退出码仍是 1）：上一代不再回滚一遍、再启动一份。
   - 回滚时的依赖重装命令自成进程组、标准输入不接终端：回滚途中在终端按 Ctrl+C 不再打断重装。
   - 取实例锁之后只删这次核对过的更低代号的锁文件，不再删掉别的进程在核对之后才建出的锁。
   - 锁文件里的 `startId`、`bootId`、`pidNs` 不是字符串时按坏锁接手。原先其中的 `pidNs` 写成别的类型会被当成另一个命名空间，一直报占用。
@@ -236,7 +237,7 @@
 - @aalis/core（破坏性）：`register` 的第 4 参（登记选项）读不了时记 error、返回 false，原先把错抛给调用方。定义、登记选项无效时的那条 error 由「插件定义校验失败，拒绝注册」改为「插件的定义或登记选项无效，拒绝注册」。
 - @aalis/core：拿下依赖丢失的插件时的日志由「依赖 X 不可用，停用插件」改为「依赖 X 不可用，插件回到等待」。
 - @aalis/core：「插件已禁用: X」「插件已卸载: X」两条 info 改在停用、卸载被受理的那一刻记，不等它关完；原先关完之后才记，停用还没关完又启用的，「插件已启用」记在「插件已禁用」之前。
-- @aalis/core、@aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
+- @aalis/core、@aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这一件。
 - @aalis/core：找不到插件的配置段不再告警：冷启动时的「配置段 "<键>" 对应的插件未找到，已忽略；若已卸载可删除该段（其中可能含密钥）」，与冷启动、热扫描、配置热重载时的「多实例配置 "<键>" 对应的模块 "<模块>" 未找到，跳过」都不再有。插件可以晚到（如别的插件接上的目录里的），启动时找不到不等于没装，原先这类插件的配置段每次启动都被报成残留、引导去删。没有装载的插件留下的配置段在 WebUI「插件」区的「没有装载的插件留下的配置」里看与删。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
@@ -247,7 +248,7 @@
 
 ### 内核不计时，宿主给停机设上限
 
-- @aalis/core（破坏性）：删「激活超过阈值转入后台」：删 `AppOptions.slowThresholdMs` 与 `PluginStatusEntry.slow`。`apply` 不返回的激活没有时限，等它的 `register` 一直等，直到它被停用、卸载、重载、停机或依赖丢失拿下；它在初始化里发布的服务照常算有人提供，内核里只挡住 required 它还没发布的服务的插件；等到没有 `activating` 的插件才做的事（宿主冷启动之后的报就绪与接上配置文件的热重载，管理页开门、OneBot 连接、终端界面与定时执行，见各自的条目）在它被拿下之前一直不做。原先转入后台时记的 warn「插件 "X" 激活超过 Nms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放」不再有。
+- @aalis/core（破坏性）：删「激活超过阈值转入后台」：删 `AppOptions.slowThresholdMs` 与 `PluginStatusEntry.slow`。`apply` 不返回的激活没有时限，等它的 `register` 一直等，直到它被停用、卸载、重载、停机或依赖丢失拿下；它在初始化里发布的服务照常算有人提供，内核里只挡住 required 它还没发布的服务的插件；等到没有 `activating` 的插件才做的事（宿主冷启动之后的报就绪，管理页开门、OneBot 连接、终端界面与定时执行，见各自的条目）在它被拿下之前一直不做。原先转入后台时记的 warn「插件 "X" 激活超过 Nms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放」不再有。
 - @aalis/core（破坏性）：删清理宽限：删 `AppOptions.disposeTimeoutMs` 与 `PluginStatusEntry.lingering`。关闭一直等到这次激活交给内核的工作（`apply`、`onDispose` 返回的 Promise，`follow`、`registrar` 的撤回）全部落定；关完之前同一个 id 不起新的激活，卸载中的 id 登记不上。原先单项默认至多等 5000 毫秒，超过的旧实例显示 `lingering`；超过时记的 warn（「插件 "X" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活」「DisposableChain: 异步清理… 超过 Nms，放弃等待，继续后续清理」「Resources "X": …超过 Nms，放弃等待」）不再有。
 - @aalis/schema-config、@aalis/runtime（破坏性）：核心配置键 `slowThresholdMs` 删除，配置文件里留着的不再起作用；新增 `stopTimeoutSeconds`（停机等待上限，秒，默认 30，0 表示一直等，最大 2147483），每次停机时现读，改了不用重启；写错的值在那次停机时记一条 warn「配置项 stopTimeoutSeconds 的值 … 不可用：…，按默认值处理」，按默认值等。`CORE_RESTART_KEYS` 只剩 `logLevel`。
 - @aalis/core、@aalis/runtime：终止信号、输出断开、`host-shutdown` 引起的停机与 `host-restart` 的重启都至多等 `stopTimeoutSeconds`：到时记一条 error，点出还在关的插件与各自在等谁（插件都已关完时写明没返回的是宿主自己的清理），然后照常写完日志、退出进程。

@@ -247,7 +247,7 @@ export function alignConfigFile(app: App, store: ConfigStore): void {
 
 /**
  * 接管配置外部变更监听（配置与密钥存储的 provider 都不支持 watch 时收不到变更）。应用开始停机之后到来的变更不再重载；
- * 监听在宿主根清理时摘掉（那时插件都已关完）。Node 宿主的 start 默认调用；自己装配的宿主可自行选择是否接。
+ * 监听在宿主根清理时摘掉（那时插件都已关完）。`Host.start()` 在发现插件之前调
  */
 export function installConfigHotReload(
   app: App,
