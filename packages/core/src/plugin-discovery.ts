@@ -110,7 +110,7 @@ export function createPluginDiscovery(
   app: App,
   loader: PluginLoader,
   doc: Pick<ConfigStore, 'get' | 'isPluginDisabled' | 'resolvePluginConfig' | 'secretsLabel'>,
-  options?: PluginDiscoveryOptions,
+  options: PluginDiscoveryOptions,
 ): PluginDiscovery {
   const log = app.logger;
   const loaderLog = log.child('loader');
@@ -200,9 +200,8 @@ export function createPluginDiscovery(
       .filter(status => status.name === name && ourDefinition(status.instanceId))
       .map(status => status.instanceId);
 
-  /** 宿主的配置同步政策放行的定义；没接政策时原样放行。没放行的记进 `failures`：细节政策自己已记日志 */
+  /** 宿主的配置同步政策放行的定义。没放行的记进 `failures`：细节政策自己已记日志 */
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] => {
-    if (!options) return definitions;
     const ready = options.prepare(definitions);
     for (const definition of definitions)
       if (!ready.includes(definition)) failures.set(definition.name, t('notAdmitted'));

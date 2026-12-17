@@ -649,7 +649,9 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     const stuck = stuckOnDispose(true);
     await w.boot(stuck.definition);
     await registerFromDoc(w.app, w.store, stuck.definition, 'stuck:x');
-    const discovery = createPluginDiscovery(w.app, { discover: async () => [], load: async () => null }, w.store);
+    const discovery = createPluginDiscovery(w.app, { discover: async () => [], load: async () => null }, w.store, {
+      prepare: d => d,
+    });
     const reloaded = deferred();
     installConfigHotReload(w.app, w.store, {
       async registerConfiguredInstances() {

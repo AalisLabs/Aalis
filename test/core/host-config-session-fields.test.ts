@@ -455,7 +455,7 @@ describe('热重载', () => {
         return () => {};
       },
     });
-    const discovery = createPluginDiscovery(w.app, NO_PLUGINS, w.store);
+    const discovery = createPluginDiscovery(w.app, NO_PLUGINS, w.store, { prepare: d => d });
     let reloading: Promise<void> = Promise.resolve();
     w.store.watch(previous => {
       reloading = handleConfigChanged(w.app, w.store, discovery, previous);
@@ -546,7 +546,7 @@ describe('热重载', () => {
     );
     temps.push(temp);
     const w = world(temp.config, temp.provider);
-    installConfigHotReload(w.app, w.store, createPluginDiscovery(w.app, NO_PLUGINS, w.store));
+    installConfigHotReload(w.app, w.store, createPluginDiscovery(w.app, NO_PLUGINS, w.store, { prepare: d => d }));
     const warns: string[] = [];
     const off = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);

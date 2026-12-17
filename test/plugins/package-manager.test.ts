@@ -2052,7 +2052,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       const { app, store } = hostedApp();
       productionApps.push(app);
       const host = app.bind({ provide, services });
-      const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store);
+      const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, { prepare: d => d });
       host.provide.use(pluginSource, {
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
@@ -2121,7 +2121,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       productionApps.push(app);
       const host = app.bind({ provide, services });
       await app.plugins.register(definePlugin({ name: pkg, apply() {} }), { token: 'keep-me' });
-      const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store);
+      const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, { prepare: d => d });
       host.provide.use(pluginSource, {
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
@@ -2183,7 +2183,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       const { app, store } = hostedApp();
       productionApps.push(app);
       const host = app.bind({ provide, services });
-      const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store);
+      const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, { prepare: d => d });
       host.provide.use(pluginSource, {
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),

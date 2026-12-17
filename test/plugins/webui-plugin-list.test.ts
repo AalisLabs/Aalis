@@ -544,6 +544,7 @@ describe('列表行：包清单声明要提供的服务与此刻实际在提供�
         load: async () => pkg,
       },
       store,
+      { prepare: d => d },
     );
     await discovery.loadAll();
     await app.plugins.register(definePlugin({ name: 'zz-sfx-user', uses: { needed }, apply() {} }));

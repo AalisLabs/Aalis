@@ -37,7 +37,11 @@ function world(doc: Partial<ConfigDocument> = {}, logger: Logger = silentLogger(
   const store = createConfigStore(doc);
   const app = new App({ logger });
   apps.push(app);
-  return { app, store, discovery: (loader: PluginLoader) => createPluginDiscovery(app, loader, store) };
+  return {
+    app,
+    store,
+    discovery: (loader: PluginLoader) => createPluginDiscovery(app, loader, store, { prepare: d => d }),
+  };
 }
 function memoryLoader(definitions: PluginDefinition[]): PluginLoader {
   return {
@@ -1168,7 +1172,7 @@ describe('给已登记的包换代码', () => {
     const { app, store } = world({ plugins: { 'zz-hot:2': {} } }, logger);
     const first = version('v1', [], undefined);
     const { pkg, loader } = swappable(first);
-    const discovery = createPluginDiscovery(app, loader, store);
+    const discovery = createPluginDiscovery(app, loader, store, { prepare: d => d });
     await discovery.loadAll();
     const single = definePlugin({ name: 'zz-hot', apply() {} });
     pkg.now = single;
@@ -1199,7 +1203,7 @@ describe('给已登记的包换代码', () => {
       load,
       reload: load,
     };
-    const discovery = createPluginDiscovery(app, loader, store);
+    const discovery = createPluginDiscovery(app, loader, store, { prepare: d => d });
     await discovery.loadAll();
     expect(ran).toEqual(['v1:{}']);
 
