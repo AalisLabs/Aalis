@@ -73,14 +73,6 @@ export interface PluginDiscovery extends PluginSourceService {
   reload(name: string): Promise<boolean>;
 }
 
-/** 交给 App 的一条登记：各字段即 `app.plugins.register` 的参数 */
-interface Registration {
-  definition: PluginDefinition;
-  instanceId: string;
-  config: Record<string, unknown>;
-  disabled: boolean;
-}
-
 /**
  * 模块在注册表里的定义：主实例在册取主实例的，否则取同模块任一在册实例的（主实例已卸载、后缀实例还在时）。
  * 由配置段定义、还没登记的后缀实例按它登记或新建：热重载登记、配置同步与 host-config 新建实例同一判据。
@@ -122,24 +114,67 @@ export function createPluginDiscovery(
   const log = app.logger;
   const loaderLog = log.child('loader');
 
-  const registration = (definition: PluginDefinition, instanceId = definition.name): Registration => {
+  /**
+   * 按文档取一个实例的配置与停用标记，当场交给 `hand`（登记，或换上新定义），悬空引用的 error 排在交出之后：取到与交出
+   * 之间不执行外来代码。内核登记时读的定义字段、日志的订阅方都是外来代码，可以在回调里改文档与共用的密钥；先取好、隔着
+   * 它们才交出的，交出去的是改之前的那一份，运行态与文档对不上。排在交出之后，它们改的时候这个实例已在册，照已登记
+   * 实例的规矩跟着换
+   */
+  const handOver = <T>(
+    definition: PluginDefinition,
+    instanceId: string,
+    hand: (config: Record<string, unknown>, disabled: boolean) => T,
+  ): T => {
     const { config, dangling } = doc.resolvePluginConfig(instanceId, definition.configSchema);
+    const handed = hand(config, doc.isPluginDisabled(instanceId));
     if (dangling.length > 0) log.error(describeDangling(instanceId, dangling, doc.secretsLabel).source);
-    return { definition, instanceId, config, disabled: doc.isPluginDisabled(instanceId) };
+    return handed;
+  };
+
+  /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure`：宿主自己的话是文字对象，接住的报错经 textOf 取 */
+  const failures = new Map<string, string | TextRef>();
+
+  /**
+   * 把一个实例交给 App 登记，交回 App 的结果。出错（如定义的 configSchema 读不了）只记这一条、算没登记：主实例的记进
+   * `failures`，后缀实例的只报错（包本身加载上了）。后缀实例只跑声明了 reusable 的定义
+   */
+  const registerOne = (definition: PluginDefinition, instanceId: string): false | Promise<true> => {
+    const main = instanceId === definition.name;
+    try {
+      if (!main && !definition.reusable) {
+        log.error(`插件 "${definition.name}" 未声明 reusable，配置里的实例 "${instanceId}" 不登记`);
+        return false;
+      }
+      return handOver(definition, instanceId, (config, disabled) =>
+        app.plugins.register(definition, config, instanceId, { disabled }),
+      );
+    } catch (err) {
+      if (main) failures.set(instanceId, textOf(err));
+      log.error(main ? `加载插件 "${instanceId}" 失败:` : `登记实例 "${instanceId}" 失败:`, err);
+      return false;
+    }
   };
 
   /**
-   * 登记这一批导入出来的主实例（`loaded`），连同配置里还没登记的后缀实例（{@link configuredInstances}）：在同一个同步段里
-   * 逐个登记，它们各自起、同时初始化。返回值的前几项与 loaded 逐项对应，各等自己这一次初始化落定；
-   * 内核评估过之后还没起激活的不等（如它 required 的服务还没有提供者），之后条件成立时它自己起
+   * 登记这一批放行的定义（`loaded`）的主实例，连同配置键里还没登记的 `name:suffix` 实例：在同一个同步段里逐个登记，它们
+   * 各自起、同时初始化。每一项轮到它时才按文档判、取配置（见 {@link handOver}）：登记前面的实例时跑的外来代码改了文档的，
+   * 后面的照改过的来，配置段被删掉的不登记。返回值的前几项与 loaded 逐项对应，各等自己这一次初始化落定；
+   * 内核评估过之后还没起激活的不等（如它 required 的服务还没有提供者），之后条件成立时它自己起。
+   *
+   * 后缀实例：模块在注册表里查得到定义（{@link moduleDefinitionOf}；这一批的主实例已先登记，就在其中）、定义声明了 reusable
+   * 才登记，已在注册表的跳过。插件名已登记的包不再导入，它的后缀实例跟已登记的定义走（主实例优先；主实例换过定义之后，
+   * 两边可以不是同一份）。查不到定义的先不登记：模块可能晚到（如别的插件接上的目录里的），到时随热扫描登记。
+   * 冷启动、热扫描与热重载共用，任何一处都不得少收
    */
-  const register = (loaded: Registration[] = []): Promise<boolean[]> => {
-    const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
-    return Promise.all(
-      [...loaded, ...configuredInstances(known)].map(item =>
-        app.plugins.register(item.definition, item.config, item.instanceId, { disabled: item.disabled }),
-      ),
-    );
+  const register = (loaded: PluginDefinition[] = []): Promise<boolean[]> => {
+    const started = loaded.map(definition => registerOne(definition, definition.name));
+    for (const configKey of Object.keys(doc.get('plugins'))) {
+      const { moduleName, suffix } = parseInstanceId(configKey);
+      if (!suffix || !Object.hasOwn(doc.get('plugins'), configKey) || app.plugins.getPlugin(configKey)) continue;
+      const definition = moduleDefinitionOf(app, moduleName);
+      if (definition) started.push(registerOne(definition, configKey));
+    }
+    return Promise.all(started);
   };
 
   /**
@@ -167,9 +202,6 @@ export function createPluginDiscovery(
   /** 宿主的配置同步政策放行的定义；没接政策时原样放行 */
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
     options ? options.prepare(definitions) : definitions;
-
-  /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure`：宿主自己的话是文字对象，接住的报错经 textOf 取 */
-  const failures = new Map<string, string | TextRef>();
 
   /**
    * 各包名最后开始的那一次导入，每个包名一项。一次导入是一遍冷启动、一遍热扫描或一次换代码对这个包名的全部尝试：同名的几份里
@@ -266,58 +298,34 @@ export function createPluginDiscovery(
   }
 
   /**
-   * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间同名的又开始过
+   * 这一批导入出来的定义里放行去登记的，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间同名的又开始过
    * 一次导入的、来源撤掉了的、名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记不再让出。
    * 停机开始之后一份也不放行：登记这时一律被拒，不再按它们同步配置。
-   * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 App 去拒收为时已晚，
-   * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
+   * 放行的记下它所在包的包清单声明要提供的服务；包清单读不了的只记该条、不放行。跳过、拒载与丢掉都在 prepare 之前：
+   * 留给 App 去拒收为时已晚，它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
-  function registrations(batch: Map<string, Attempt>): Registration[] {
-    const loaded: Registration[] = [];
+  function admit(batch: Map<string, Attempt>): PluginDefinition[] {
     const fresh: PluginDefinition[] = [];
     for (const [name, { mark, definition }] of batch)
       if (definition && latest.get(name) === mark && !loader.stale?.(definition) && !app.plugins.getPlugin(name))
         fresh.push(definition);
-    for (const definition of app.stopping ? [] : prepare(fresh)) {
+    return (app.stopping ? [] : prepare(fresh)).filter(definition => {
       try {
-        loaded.push(registration(definition));
         ours.set(definition, declaredProvidesOf(batch.get(definition.name)?.desc?.manifest));
+        return true;
       } catch (err) {
         failures.set(definition.name, textOf(err));
         log.error(`加载插件 "${definition.name}" 失败:`, err);
+        return false;
       }
-    }
-    return loaded;
-  }
-
-  /**
-   * 配置键里的 `name:suffix` 实例：模块查得到定义、定义声明了 reusable 才登记，已在注册表的跳过。模块的定义取这一批新登记的（`batch`），
-   * 没有就取注册表里该模块在册实例的（{@link moduleDefinitionOf}）：插件名已登记的包不再导入，
-   * 它的后缀实例跟已登记的定义走（主实例优先；主实例换过定义之后，两边可以不是同一份）。查不到定义的先不登记：模块可能晚到（如别的插件接上的目录里的），
-   * 到时随热扫描登记。
-   * 冷启动、热扫描与热重载共用，任何一处都不得少收
-   */
-  function configuredInstances(batch: ReadonlyMap<string, PluginDefinition>): Registration[] {
-    const items: Registration[] = [];
-    for (const configKey of Object.keys(doc.get('plugins'))) {
-      const { moduleName, suffix } = parseInstanceId(configKey);
-      if (!suffix || app.plugins.getPlugin(configKey)) continue;
-      const definition = batch.get(moduleName) ?? moduleDefinitionOf(app, moduleName);
-      if (!definition) continue;
-      if (!definition.reusable) {
-        log.error(`插件 "${moduleName}" 未声明 reusable，配置里的实例 "${configKey}" 不登记`);
-        continue;
-      }
-      items.push(registration(definition, configKey));
-    }
-    return items;
+    });
   }
 
   return {
     async loadAll() {
       const discovered = await loader.discover(loaderLog);
       log.info(`发现 ${discovered.length} 个插件`);
-      await register(registrations(await importAll(discovered, false)));
+      await register(admit(await importAll(discovered, false)));
       // 调用方接着报没起来的插件，要等到没有正在初始化的插件。登记只等各自这一次初始化，靠别的插件在初始化里发布的服务
       // 才起的插件起在那之后，只有插件状态的通知看得到：通知到时条件成立的都已在初始化中，读到没有 activating 就是它们
       // 都起来过了。正在关的不等：关不完的插件不该挡住冷启动。停机开始之后通知不再来：开始了就不再等，正等着的那一次由
@@ -338,10 +346,10 @@ export function createPluginDiscovery(
     },
 
     async rescan() {
-      const loaded = registrations(await importAll(await loader.discover(loaderLog), true));
+      const loaded = admit(await importAll(await loader.discover(loaderLog), true));
       const results = await register(loaded);
       // App 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单
-      const names = loaded.filter((_, i) => results[i]).map(item => item.definition.name);
+      const names = loaded.filter((_, i) => results[i]).map(definition => definition.name);
       for (const name of names) log.info(`热加载插件: ${name}`);
       return names;
     },
@@ -393,7 +401,7 @@ export function createPluginDiscovery(
       const [definition] = prepare([imported]);
       if (!definition) return false;
       ours.set(definition, declaredProvidesOf(desc.manifest));
-      // 各实例一起发出、一起等：按文档取各自的配置，停用着的只换不起
+      // 各实例一起发出、一起等：按文档取各自的配置（见 handOver），停用着的只换不起
       const accepted = await Promise.all(
         instances.map(instanceId => {
           // 后缀实例只跑声明了 reusable 的定义：新定义不再声明的，这个实例不换，在跑的那一次不动
@@ -401,7 +409,7 @@ export function createPluginDiscovery(
             log.warn(`插件 "${name}" 的新定义没有声明 reusable，实例 "${instanceId}" 不换上它`);
             return false;
           }
-          return app.plugins.reload(instanceId, { definition, config: registration(definition, instanceId).config });
+          return handOver(definition, instanceId, config => app.plugins.reload(instanceId, { definition, config }));
         }),
       );
       return accepted.every(Boolean);

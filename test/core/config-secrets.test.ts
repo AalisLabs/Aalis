@@ -1329,6 +1329,62 @@ describe('登记、同步与热重载', () => {
     expect(w.app.plugins.getPlugin('p:x')?.config).toEqual({ model: 'm9' });
   });
 
+  /** 不经 parseConfig 读配置的插件：带着悬空引用也激活得成 */
+  const plain = (name: string) => definePlugin({ name, configSchema: SCHEMA, apply() {} });
+  const STALE = [{ url: 'u', token: { $secret: 'missing' } }];
+  /** 头一条说到 missing 的 error 上，日志的订阅方经 q 改掉共用的密钥；交回那次提交 */
+  function rekeyOnDangling(w: ReturnType<typeof world>): () => Promise<unknown> | undefined {
+    let inner: Promise<unknown> | undefined;
+    let fired = false;
+    const error = w.app.logger.error.bind(w.app.logger);
+    // 那次提交带着共用这个键的实例按文档重载，又会记它们的悬空引用：只在头一条上提交
+    w.app.logger.error = (msg: string, ...rest: unknown[]) => {
+      error(msg, ...rest);
+      if (fired || !msg.includes('missing')) return;
+      fired = true;
+      inner = w.host().applyPluginConfig('q', { apiKey: 'sk-test-001' });
+    };
+    return () => inner;
+  }
+
+  it('一批里记后一个实例的悬空引用时日志的订阅方改了前一个共用的密钥：error 排在交给 App 之后，前一个已在册、跟着换上新值', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world(
+      { plugins: { q: { apiKey: shared }, b: { apiKey: shared }, a: { conns: STALE } } },
+      { shared: 'sk-test-000' },
+    );
+    await registerFromDoc(w.app, w.store, plain('q'));
+    const inner = rekeyOnDangling(w);
+    const loader = loaderOf([plain('b'), plain('a')]);
+    await createPluginDiscovery(w.app, loader, w.store, withPluginConfigSync(w.app, w.store)).rescan();
+    expect(await inner()).toMatchObject({ status: 'applied' });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'sk-test-001' });
+  });
+
+  it('换代码时记这个实例的悬空引用、日志的订阅方改了它共用的密钥：error 排在发出重载之后，新定义带着密钥存储里的新值起', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world(
+      { plugins: { q: { apiKey: shared }, p: { apiKey: shared, conns: STALE } } },
+      { shared: 'sk-test-000' },
+    );
+    await registerFromDoc(w.app, w.store, plain('q'));
+    const next = plain('p');
+    const discovery = createPluginDiscovery(
+      w.app,
+      { ...loaderOf([plain('p')]), reload: async () => next },
+      w.store,
+      withPluginConfigSync(w.app, w.store),
+    );
+    await discovery.loadAll();
+    const inner = rekeyOnDangling(w);
+    expect(await discovery.reload('p')).toBe(true);
+    expect(await inner()).toMatchObject({ status: 'applied' });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')?.definition).toBe(next);
+    expect(w.app.plugins.getPlugin('p')?.config).toMatchObject({ apiKey: 'sk-test-001' });
+  });
+
   it('悬空引用：登记时记 error 点名键，插件激活失败、消息点名键名', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'missing-key' } } } });
     const p = probe('p');

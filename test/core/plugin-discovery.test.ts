@@ -543,6 +543,96 @@ describe('按配置文档登记', () => {
   });
 });
 
+describe('每一项轮到它时才按文档判、取配置', () => {
+  const plain = (name: string) => definePlugin({ name, apply() {} });
+
+  it('登记同一批里前一个时文档变了（内核登记时读定义的字段，取值可以发起动作）：后面的照变了之后的配置与停用标记登记', async () => {
+    const { app, store, discovery } = world({ plugins: { b: { k: 1 }, c: { k: 1 } } });
+    let once = true;
+    // 手写定义：apply 是取值函数，内核登记它时读
+    const a = {
+      name: 'a',
+      get apply() {
+        if (once) {
+          once = false;
+          store.setPluginConfig('b', { k: 2 });
+          store.setPluginEnabled('c', false);
+        }
+        return () => {};
+      },
+    } as PluginDefinition;
+    await discovery(memoryLoader([a, plain('b'), plain('c')])).loadAll();
+    expect(app.plugins.getPlugin('b')?.config).toEqual({ k: 2 });
+    expect(app.plugins.getPlugin('c')?.state).toBe('disabled');
+  });
+
+  it('登记前一个后缀实例时后一个的配置段被删掉：轮到它时段已不在，不登记', async () => {
+    const { app, store, discovery } = world({ plugins: { 'p:a': {}, 'p:b': {} } });
+    const p = {
+      name: 'p',
+      reusable: true,
+      get apply() {
+        // 主实例在册之后的头一次读，是登记 p:a 的时候
+        if (app.plugins.getPlugin('p')) store.removePluginConfig('p:b');
+        return () => {};
+      },
+    } as PluginDefinition;
+    await discovery(memoryLoader([p])).loadAll();
+    expect(app.plugins.getPlugin('p:a')?.state).toBe('active');
+    expect(app.plugins.getPlugin('p:b')).toBeUndefined();
+  });
+
+  it('后缀实例备登记项时出错（定义的 configSchema 这一次读不了）：只记该条，主实例与别的实例照常，包不算没加载上', async () => {
+    const { logger, errors } = recording();
+    const { app, discovery } = world({ plugins: { 'p:a': {}, 'p:b': {} } }, logger);
+    let reads = 0;
+    // 读它的只有发现驱动：主实例、p:a、p:b 各一次
+    const p = {
+      name: 'p',
+      reusable: true,
+      get configSchema(): undefined {
+        if (++reads === 2) throw new Error('schema 读不了');
+        return undefined;
+      },
+      apply() {},
+    } as PluginDefinition;
+    const source = discovery(memoryLoader([p]));
+    await source.loadAll();
+    expect(app.plugins.getPlugin('p')?.state).toBe('active');
+    expect(app.plugins.getPlugin('p:a')).toBeUndefined();
+    expect(app.plugins.getPlugin('p:b')?.state).toBe('active');
+    expect(errors).toEqual([expect.stringContaining('登记实例 "p:a" 失败')]);
+    expect(source.loadFailure('p')).toBeUndefined();
+  });
+
+  it('包清单读不了的那一份不登记、记下原因，其余照常', async () => {
+    const { logger, errors } = recording();
+    const { app, discovery } = world({}, logger);
+    const source = discovery({
+      async discover() {
+        return [
+          {
+            name: 'broken',
+            source: 'mem',
+            get manifest(): never {
+              throw new Error('清单读不了');
+            },
+          },
+          { name: 'fine', source: 'mem' },
+        ];
+      },
+      async load(desc) {
+        return plain(desc.name);
+      },
+    });
+    await source.loadAll();
+    expect(app.plugins.getPlugin('broken')).toBeUndefined();
+    expect(source.loadFailure('broken')).toBe('清单读不了');
+    expect(app.plugins.getPlugin('fine')?.state).toBe('active');
+    expect(errors).toEqual([expect.stringContaining('加载插件 "broken" 失败')]);
+  });
+});
+
 describe('插件名即包名', () => {
   /** 依次发现的条目：[描述符名（包名）, 来源, 它的入口导出的定义]；记下每个来源被导入的次数 */
   function entries(list: Array<[string, string, PluginDefinition]>) {
