@@ -37,10 +37,7 @@ async function setup(n = 0) {
   apps.push(app);
   type Tool = Omit<RegisteredTool, 'pluginName'>;
   const registered = new Map<string, Tool>();
-  const selection = vi.fn((_id: string, platform?: string) => ({
-    groups: platform === 'hidden' ? [] : ['skills'],
-    switches: {},
-  }));
+  const selection = vi.fn(() => ({ groups: ['skills'], switches: {} }));
   host.provide.use(tools, {
     register: (tool: Tool) => {
       registered.set(tool.definition.function.name, tool);
@@ -173,28 +170,6 @@ it('列出后本地文件头已损坏，改正文不能静默抹掉无法解析�
   writeFileSync(target, renamed);
   expect((await call('skill_update', { name: 'demo', body: '覆盖' })).error).toContain('技能名');
   expect(readFileSync(target, 'utf8')).toBe(renamed);
-});
-
-it('两份提示共用空消息数组时，激活的正文仍按会话和窗口分别取', async () => {
-  const { bound, call, sessionId } = await setup();
-  await call('load_skill', { name: 'demo' });
-  const view = {
-    sessionId,
-    platform: 'webui',
-    messages: [],
-    inputs: [],
-    dryRun: false,
-    tools: new Set(['load_skill']),
-  };
-  const entries = bound.contributions.use.collect('agent:prompt');
-  const build = async (opts: { sessionId?: string; contextWindow?: number; platform?: string }) =>
-    (await Promise.all(entries.map(e => e.spec.build({ ...view, ...opts })))).join('');
-  expect(await build({})).toContain('demo 的正文');
-  expect(await build({ sessionId: 'another' })).not.toContain('demo 的正文');
-  expect(await build({})).toContain('demo 的正文');
-  expect(await build({ platform: 'hidden' })).not.toContain('demo 的正文');
-  expect(await build({})).toContain('demo 的正文');
-  expect(await build({ contextWindow: 1 })).not.toContain('demo 的正文');
 });
 
 it('技能清单分页缺省和零都取三十条，其他数值向下取整且至少一条', async () => {

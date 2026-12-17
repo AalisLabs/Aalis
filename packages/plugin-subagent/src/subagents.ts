@@ -528,7 +528,14 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     }
     const early = stoppedEarly.delete(sessionId);
     const session = tracked?.getSession(sessionId);
-    if (session && tracked && (recordOf(session).workflow !== undefined || spent(branchOf(tracked, session).unit)))
+    // 预算用完的单位只给人直接说的话开轮：带来源的输入（送达、各种通知、接着做被打断的一轮）是单位自己的工作接着做，不开。
+    // 带来源的输入各自单独成一轮，不与人说的话同轮
+    const injected = data.inputs.some(({ message }) => message.source !== undefined);
+    if (
+      session &&
+      tracked &&
+      (recordOf(session).workflow !== undefined || (injected && spent(branchOf(tracked, session).unit)))
+    )
       return;
     const parentId = session?.parentId;
     const sameSession = parentId === undefined ? undefined : current(sessionId);

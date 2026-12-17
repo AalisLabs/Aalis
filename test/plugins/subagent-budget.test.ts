@@ -5,7 +5,7 @@ import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.
 // ════════════════════════════════════════════════════════════
 // 预算：一个 1 层子代理连同它下面各级是一个单位，单位里各会话的 token（子代理插件按 llm:usage 累计的输入加输出）合计达到 maxTokens
 // 时，停下单位里在跑的回合与排着的输入，在 1 层子代理的记录上标用完；之后发进这个单位的传话、在它下面派子代理回错误，结果通知
-// 写用完预算。别的单位不受影响；0 为不限。
+// 写用完预算；单位里带来源的输入（送达、各种通知、接着做被打断的一轮）不开轮，人直接说的话照常开轮。别的单位不受影响；0 为不限。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -79,6 +79,53 @@ describe('token 预算', () => {
     expect((await hub.call('session_send', { to: unit, message: '<话>' }, IN_TURN)).error).toContain(
       '用完了 token 预算',
     );
+  });
+});
+
+describe('用完之后谁能开轮', () => {
+  /** 派一个子代理、跑完它的任务，再用完它的预算 */
+  async function spent() {
+    const { hub, create } = await setup({ config: { maxTokens: 10 } });
+    const unit = await create();
+    await hub.deliveryTurn();
+    await hub.usage(unit, 10);
+    await vi.waitFor(() => expect(hub.sm.getSession(unit)?.metadata?.subagent).toMatchObject({ exhausted: true }));
+    return { hub, unit };
+  }
+
+  it('owner 在子代理会话里直接说的话照常开轮', async () => {
+    const { hub, unit } = await spent();
+    expect(await hub.turn(unit, 'replied', { message: { content: '<owner 直接说的话>', userId: 'owner' } })).toBe(true);
+  });
+
+  it('工具调用到上限后的「继续」（turn/continue，与打字同一条路、不带来源）照常开轮', async () => {
+    const { hub, unit } = await spent();
+    expect(await hub.turn(unit, 'replied', { message: { content: '<继续>', userId: 'owner' } })).toBe(true);
+  });
+
+  it('建子代理时的任务送达还没开轮就用完了：之后开不了轮', async () => {
+    const { hub, create } = await setup({ config: { maxTokens: 10 } });
+    const unit = await create();
+    await hub.usage(unit, 10);
+    await vi.waitFor(() => expect(hub.sm.getSession(unit)?.metadata?.subagent).toMatchObject({ exhausted: true }));
+    expect(await hub.deliveryTurn()).toBe(false);
+  });
+
+  it('孙代理被预算停下，交给空闲的 1 层子代理的结果通知不开轮', async () => {
+    const { hub, create } = await setup({ config: { maxTokens: 10 } });
+    const unit = await create();
+    let grandchild = '';
+    await hub.deliveryTurn('replied', {
+      during: async turnId => {
+        const ctx = { sessionId: unit, platform: 'onebot', userId: '30001', inbound: {}, turnId };
+        grandchild = (await hub.call('subagent_create', { task: '<孙任务>' }, ctx)).id;
+      },
+    });
+    await hub.deliveryTurn('aborted', { during: () => hub.usage(grandchild, 10) });
+    await vi.waitFor(() => expect(hub.notices.filter(notice => notice.sessionId === unit)).toHaveLength(1));
+    const [notice] = hub.notices.filter(each => each.sessionId === unit);
+    expect(notice.content.split('\n')[0]).toBe(`general-1（${grandchild}）用完预算，已停下。`);
+    expect(await hub.turn(unit, 'replied', { message: notice })).toBe(false);
   });
 });
 

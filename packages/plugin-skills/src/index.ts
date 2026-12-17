@@ -774,11 +774,8 @@ async function run(caps: Caps): Promise<void> {
       activations.delete(alias);
     }
   }
-  // 同一批 build 共享组装器的消息快照。每次组装只筛选、按窗口裁剪一次。
-  const perPrompt = new WeakMap<
-    PromptContributionView['messages'],
-    { view: PromptContributionView; kept: Map<string, Row> }
-  >();
+  // 组装器每次组装新建一份消息快照，同一次组装的各条 build 拿到同一个数组：按它取，每次组装只筛选、按窗口裁剪一次。
+  const perPrompt = new WeakMap<PromptContributionView['messages'], Map<string, Row>>();
   function contributeActivation(alias: string): void {
     if (!config.discoveryEnabled || activations.has(alias)) return;
     // 局部键不能带斜杠，先转义百分号以保持一一对应。
@@ -790,19 +787,13 @@ async function run(caps: Caps): Promise<void> {
       build(view) {
         // 只放这个会话能用的，按这次调用的窗口只放最近用过、放得下的几个
         if (!view.sessionId) return null;
-        let batch = perPrompt.get(view.messages);
-        if (
-          !batch ||
-          batch.view.sessionId !== view.sessionId ||
-          batch.view.platform !== view.platform ||
-          batch.view.contextWindow !== view.contextWindow
-        ) {
+        let kept = perPrompt.get(view.messages);
+        if (!kept) {
           const loaded = loadedUsable(view.sessionId, view.platform);
-          const kept = new Map(loaded.slice(firstKept(loaded, view.contextWindow)).map(row => [row.info.alias, row]));
-          batch = { view, kept };
-          perPrompt.set(view.messages, batch);
+          kept = new Map(loaded.slice(firstKept(loaded, view.contextWindow)).map(row => [row.info.alias, row]));
+          perPrompt.set(view.messages, kept);
         }
-        const row = batch.kept.get(alias);
+        const row = kept.get(alias);
         return row ? activationText(row) : null;
       },
     });

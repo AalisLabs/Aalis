@@ -1,6 +1,6 @@
 # message 服务（契约包速查）
 
-> **这不是一个 DI 服务。** `@aalis/schema-message` 是**纯契约包**——只导出消息载体类型、`WellKnownRole`/`WellKnownKinds`、`prepareLLMMessages`/`toLLMRole`、附件占位符文法、发送者标识工具，外加经 declaration merging 注入的几个事件。**没有任何插件用 `provide.use(message, …)` 注册运行时服务，也没有 `caps.message.use`**。
+> **这不是一个 DI 服务。** `@aalis/schema-message` 是**纯契约包**——只导出消息载体类型、`WellKnownRole`/`WellKnownKinds`、`prepareLLMMessages`、附件占位符文法、发送者标识工具，外加经 declaration merging 注入的几个事件。**没有任何插件用 `provide.use(message, …)` 注册运行时服务，也没有 `caps.message.use`**。
 >
 > 包元数据也证明这一点：`packages/schema-message/package.json` **没有** `aalis.service` 字段，keyword 是 `aalis-schema`（不是 `aalis-plugin`，不会被当作插件加载）。第三方作者**不是"实现/消费 message 服务"**，而是 **import 这些类型/函数**来写自己的 LLM provider / 适配器 / 读历史的插件。
 
@@ -48,7 +48,6 @@
 | `ArchivedForward` | type | `index.ts` | 存档记下的一段转发（`WellKnownMetadataKeys.Forwards` 的一项）：`ForwardedChat` 去掉 `content` |
 | `CONTROL_KINDS` | const 数组 | `index.ts` | 控制类 kind（当前仅 `EventMarker`）——**消费方拼装历史时须自行过滤**（并非 `prepareLLMMessages` 的职责） |
 | `DIRECTIVE_KINDS` | const 数组 | `index.ts` | 指令类 kind（`CrossSessionDelegation`、`HostNotice`、`IdlePrompt`）：宿主或系统撰写、不是任何人发言。归档消息属于它时抽取与记忆扩窗跳过；请求期 `metadata.injector` 属于它时是本轮指令块（见 [schema-message](../api/schema-message.md)） |
-| `toLLMRole(role)` | function | `index.ts` | 自定义 role → `WellKnownRole`；未知一律回落 `'system'`；`notice → system` |
 | `prepareLLMMessages(messages)` | function | `index.ts` | **LLM provider 出口必调**：归一 role + 加前缀；不改原对象，返回浅拷贝；幂等 |
 | `outboundMediaMessage(kind, ref, { desc, source }?)` | function | `index.ts` | 发出的图片、音频、视频与文件在会话历史里的记法：`kind` 为 `OutboundImage`/`OutboundAudio`/`OutboundVideo`/`OutboundFile`，正文是附件引用占位符（文件的描述位记文件名）；`source` 是 agent 的是她发的（role `assistant`），其余是插件发的（role `notice`，进模型时是系统通知）；时间戳与 `metadata` 由调用方补上。出站附件的归档一律用它，`memory_recall` 与会话服务回看历史才能按同一格式命中、还原 |
 | `outboundMarkerMessage(msg)` | function | `index.ts` | 不是她回复的出站文字（`source` 不是 agent）在会话历史里的记法：一条事件标记，元数据记 `Text`（有才记）；她的回复与空文字回 `undefined`，时间戳与出站的 `Source`、`TurnId`、`CallId` 由调用方补上。不是她回复的出站文字的归档一律用它，会话服务回看历史才能还原成同样的通知 |

@@ -177,7 +177,8 @@ describe('token:usage 在每次模型调用之后发', () => {
     ]);
     const [{ event: first }, { event: retry }] = usages;
     expect(first.breakdown.toolDefs).toBeGreaterThan(0);
-    expect(retry.breakdown.toolDefs).toBe(0);
+    // 格式重试带着上一次发出的同一份工具定义（这一次不许调用），工具定义的占用与上一次相同
+    expect(retry.breakdown.toolDefs).toBe(first.breakdown.toolDefs);
     expect(retry.tokenBudget).toBe(first.tokenBudget);
   });
 

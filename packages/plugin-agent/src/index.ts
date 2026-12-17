@@ -1193,8 +1193,11 @@ class DefaultAgent implements AgentService {
         completionTokens: 0,
       };
       let remembered: LastRequest | undefined;
-      const requestModel = async ({ tools, ...sent }: ReturnType<typeof trimForCall>) => {
+      /** 上一次请求发出的工具定义：格式重试带着同一份（请求开头不变），这一次不许调用 */
+      let sentTools: ToolDefinition[] = [];
+      const requestModel = async ({ tools, ...sent }: ReturnType<typeof trimForCall>, toolChoice?: 'none') => {
         signal.throwIfAborted();
+        sentTools = tools;
         const { messages } = sent;
         // 硬裁剪保留本轮输入和最后一组调用。连这部分也放不下时，停止请求并说明原因。
         const room = contextLength - inputTokens(sent);
@@ -1203,7 +1206,15 @@ class DefaultAgent implements AgentService {
         const requested = Math.min(room, maxTokens);
         const response = await this.consumeStream(
           llm,
-          { messages, sessionId, tools: tools.length ? tools : undefined, maxTokens: requested, signal, ...thinking },
+          {
+            messages,
+            sessionId,
+            tools: tools.length ? tools : undefined,
+            toolChoice,
+            maxTokens: requested,
+            signal,
+            ...thinking,
+          },
           platform,
           reportOnly ? undefined : turnId,
         );
@@ -1533,7 +1544,7 @@ class DefaultAgent implements AgentService {
         const replyLinks = reportOnly ? noticeUrls(visibleContent) : [];
         const missingLink = noticeLinks.some(link => !replyLinks.includes(link));
         if (called || (reportOnly && (!visibleContent.trim() || missingLink))) {
-          // 不只转述时，第一版带了调用的已进工具循环，到这里的只会是以 tool_calls 结束却没带调用；格式重试不给工具，带了就不合格
+          // 不只转述时，第一版带了调用的已进工具循环，到这里的只会是以 tool_calls 结束却没带调用；格式重试不许调用，带了就不合格
           const toolCallRejected = responseData.attempt ? 'retryToolCallRejected' : 'toolCallsWithoutCalls';
           responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : toolCallRejected);
           if (reportOnly) {
@@ -1567,7 +1578,7 @@ class DefaultAgent implements AgentService {
           metadata: { injector: 'system-other' },
         });
         await assemble();
-        const retryResult = await requestModel(trimForCall({ messages: base, tools: [] }));
+        const retryResult = await requestModel(trimForCall({ messages: base, tools: sentTools }), 'none');
         response = retryResult;
         rawLlmContent = retryResult.content;
 

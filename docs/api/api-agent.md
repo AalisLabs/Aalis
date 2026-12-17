@@ -109,7 +109,7 @@ interface TokenUsagePart {
 | `agent:reply:before` | 发出回复之前 | `{ content, archiveContent?, visibleContent?, sessionId, ... }` |
 | `agent:turn:after` | 一轮处理完成（这一轮在 `agent:turn:before` 被拦下时不触发） | `{ inputs, reply, outcome, error?, sessionId, turnId }`；`inputs` 与 `agent:turn:before` 的同一份，`error` 是 `string \| TextRef` |
 
-格式重试是代理内部的一次纠正。请求不带工具定义，代理直接把结果交给 `agent:reply:before` 校验。
+格式重试是代理内部的一次纠正。请求带着上一次请求的工具定义、这一次不许调用（api-llm 的 `toolChoice: 'none'`），代理直接把结果交给 `agent:reply:before` 校验。
 
 一轮的输入是 `TurnInput`：
 

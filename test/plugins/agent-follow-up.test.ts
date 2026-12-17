@@ -351,7 +351,7 @@ describe('followUp：接着最近一次请求', () => {
     expect(s.sent.at(-1)!.request.think).toBe('off');
   });
 
-  it('格式重试：重试在途时用重试之前那次发出的原样；重试那次（不带工具定义）回来之后记下它', async () => {
+  it('格式重试：重试在途时用重试之前那次发出的原样；重试那次（带着同一份工具定义）回来之后记下它', async () => {
     const entered = deferred();
     const release = deferred();
     const s = await boot(request => {
@@ -377,12 +377,12 @@ describe('followUp：接着最近一次请求', () => {
     release.resolve();
     await turn;
     const retry = s.turnCalls().at(-1)!;
-    expect(retry.request.tools).toBeUndefined();
+    expect(retry.request.tools).toEqual(rejected.request.tools);
     await s.follow();
     const followed = s.sent.at(-1)!;
     expect(followed.messages.slice(0, retry.messages.length)).toEqual(retry.messages);
     expect(followed.messages.at(-2)).toMatchObject({ role: 'assistant', content: (await s.stored()).at(-1)!.content });
-    expect(followed.request.tools).toBeUndefined();
+    expect(followed.request.tools).toEqual(retry.request.tools);
   });
 });
 

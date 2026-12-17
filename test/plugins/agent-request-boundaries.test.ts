@@ -305,6 +305,36 @@ it('格式重试只以工具调用结束时，前言不发出、不归档，追�
   expect(model.requests[2].messages.slice(0, -1)).toEqual(model.requests[0].messages);
 });
 
+it('格式重试带着上一次请求的工具定义、这一次不许调用，这一轮的工具调用与结果照在消息里', async () => {
+  const { host, ask, model } = await setup(false, (_, n) =>
+    n === 1 ? callTool('lookup') : { content: n === 2 ? '格式错' : '好' },
+  );
+  host.provide.use(
+    tools,
+    makeToolRegistry(silentLogger(), () => ({ groups: ['other'], switches: {} })),
+  );
+  host.tools.use.register({
+    definition: {
+      type: 'function',
+      function: { name: 'lookup', description: '查', parameters: { type: 'object', properties: {} } },
+    },
+    handler: async () => ({ content: '查到了' }),
+    policy: { level: 0, confirm: false },
+  });
+  const sent = collectSent(host);
+  rejectFirstReply(host);
+  await ask('查');
+  expect(sent).toEqual(['好']);
+  expect(model.requests).toHaveLength(3);
+  const [, last, retry] = model.requests;
+  expect(last.tools?.map(tool => tool.function.name)).toEqual(['lookup']);
+  expect(last.toolChoice).toBeUndefined();
+  expect(retry.tools).toEqual(last.tools);
+  expect(retry.toolChoice).toBe('none');
+  expect(retry.messages.some(m => m.toolCalls?.length)).toBe(true);
+  expect(retry.messages.some(m => m.role === 'tool' && m.content === '查到了')).toBe(true);
+});
+
 it('只转述通知时，模型误发工具调用后仍可纠正一次', async () => {
   const { host, model } = await setup(false, (_, n) => (n === 1 ? queryWithPreface() : { content: '已完成' }));
   const sent = collectSent(host);

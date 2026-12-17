@@ -1027,7 +1027,7 @@ const KIND_PREFIX = new Map<string, string>([
  * 把 Aalis 内部 role 转译为 LLM 协议接受的 WellKnownRole。
  * 未知 role 一律回落为 'system'，避免任何漏网造成 provider 报错。
  */
-export function toLLMRole(role: MessageRole): WellKnownRole {
+function toLLMRole(role: MessageRole): WellKnownRole {
   if (role === 'user' || role === 'assistant' || role === 'tool') {
     return role as WellKnownRole;
   }
