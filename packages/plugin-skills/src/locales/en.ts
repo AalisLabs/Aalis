@@ -6,8 +6,9 @@ export default defineLocale<Source>()({
   maxSkillBytesLabel: 'Max bytes per skill',
   maxSkillBytesDescription:
     'Maximum size of a single SKILL.md in bytes, so loading too much at once does not pollute the context.',
-  maxSkillsLabel: 'Max number of skills per skill directory',
-  maxSkillsDescription: 'Each skill directory has at most this many skills read.',
+  maxListedLabel: 'Max number of skills listed in the prompt',
+  maxListedDescription:
+    'There is no limit on the number of skills. Skills beyond this number are left out of the prompt, and the model finds them by keyword with list_skills.',
   loadedMaxRatioLabel: 'Total limit of loaded skills (share of the model window)',
   loadedMaxRatioDescription:
     'The largest share of the model window used this time that the bodies of the skills loaded in a session may take together, estimated in tokens; 0.01 to 0.5. Loading a skill beyond it unloads the least recently used ones; a skill that is over it on its own is not loaded.',

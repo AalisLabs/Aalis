@@ -201,11 +201,10 @@ function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
 const attemptedTools = (reply: ChatResponse) => !!reply.toolCalls?.length || reply.finishReason === 'tool_calls';
 const staleFollowUp = () => new DOMException('追问的会话上下文已失效', 'AbortError');
 
-const nonSystem = (m: Message) => m.role !== 'system';
+/** 会话自己的消息。组装提示时加的 system 消息没有 kind，历史里的（停下标记等）都有 */
+const ofSession = (m: Message) => m.role !== 'system' || m.kind !== undefined;
 
-// 裁剪可能追加延续提示，只有未裁剪的请求能直接复用遍历时的估算。
-const inputTokens = (sent: { messages: Message[]; trimmed: boolean; estimated: number; toolDefsTokens: number }) =>
-  sent.toolDefsTokens + (sent.trimmed ? estimateTokens(sent.messages) : sent.estimated);
+const inputTokens = (sent: { estimated: number; toolDefsTokens: number }) => sent.toolDefsTokens + sent.estimated;
 
 /** 整段回复按流式的片段交出：思考一段、正文一段，其余随 done 那一段 */
 async function* wholeReply(reply: Promise<ChatResponse>): AsyncIterable<ChatStreamChunk> {
@@ -1092,7 +1091,14 @@ class DefaultAgent implements AgentService {
       const assemble = () =>
         assemblePromptContributions(
           this.caps,
-          { messages: base, history: built.history, sessionId, platform, contextWindow: contextLength },
+          {
+            messages: base,
+            tools: originalTools,
+            history: built.history,
+            sessionId,
+            platform,
+            contextWindow: contextLength,
+          },
           inputs,
           buildOptions,
         );
@@ -1177,7 +1183,7 @@ class DefaultAgent implements AgentService {
       // 裁剪消息以确保不超过上下文窗口；裁剪结果写回，作为之后各次调用的底稿
       const firstSent = trimForCall(await nextCall());
       base = firstSent.messages;
-      if (turnTrimmed) trimmedFromBase = firstSent.untrimmedHistory - estimateTokens(base.filter(nonSystem));
+      if (turnTrimmed) trimmedFromBase = firstSent.untrimmedHistory - estimateTokens(base.filter(ofSession));
 
       this.logger.debug(`LLM 请求: ${base.length} 条消息, ${firstSent.tools.length} 个工具, maxTokens=${maxTokens}`);
 
@@ -1709,6 +1715,7 @@ class DefaultAgent implements AgentService {
     readThrough: number;
   }> {
     const messages = [this.buildSystemPrompt(personaOpts, model)];
+    const history = new Set<Message>();
     let historyMessages = 0;
     let readThrough = -Infinity;
     const { sessionId } = turn;
@@ -1721,11 +1728,13 @@ class DefaultAgent implements AgentService {
       if (past.dropped > 0) {
         this.logger.warn(`历史消息中发现不完整工具调用组，已跳过 ${past.dropped} 条 (session=${sessionId})`);
       }
-      for (const m of past.messages) messages.push(m);
+      for (const m of past.messages) {
+        messages.push(m);
+        history.add(m);
+      }
     } catch (err) {
       this.logger.warn('获取历史消息失败:', err);
     }
-    const history = new Set(messages.slice(1));
 
     // 这一轮的输入。带来源的注入各自成一轮，宿主通知与委派只有这一条
     const first = inputs[0].message;
@@ -1984,7 +1993,7 @@ class DefaultAgent implements AgentService {
 
     for (const msg of messages) {
       const t = estimateMsgTokens(msg);
-      if (msg.role === 'system') {
+      if (!ofSession(msg)) {
         // 归桶按标签末段匹配，明细保留原始标签。贡献块用全局键，内置块可直接用 persona-volatile 等标签。
         const rawSource = (msg.metadata?.injector as string | undefined) ?? '';
         const source = rawSource.slice(rawSource.lastIndexOf('/') + 1);
@@ -2156,7 +2165,7 @@ class DefaultAgent implements AgentService {
     for (const m of result) {
       const tokens = estimateMsgTokens(m);
       const isPast = history.has(m);
-      const counted = nonSystem(m);
+      const counted = ofSession(m);
       estimated += tokens;
       if (counted) untrimmedHistory += tokens;
       inHead &&= !counted && !isPast;
@@ -2285,7 +2294,8 @@ class DefaultAgent implements AgentService {
         metadata: { injector: 'system-other' },
       };
       if (result.some(m => m.role === 'system' && m.content === hint.content)) return finish();
-      if (estimated + estimateMsgTokens(hint) + toolDefsTokens >= contextWindow) return finish();
+      const hintTokens = estimateMsgTokens(hint);
+      if (estimated + hintTokens + toolDefsTokens >= contextWindow) return finish();
       let insertIdx = result.length;
       for (let j = result.length - 1; j >= 0; j--) {
         if (!history.has(result[j]) && (result[j].role === 'user' || directive(result[j]))) {
@@ -2294,6 +2304,7 @@ class DefaultAgent implements AgentService {
         }
       }
       result.splice(insertIdx, 0, hint);
+      estimated += hintTokens;
     }
 
     return finish();
@@ -2503,10 +2514,7 @@ function run(caps: Caps): void {
   caps.contributions.use.contribute('session:holdings', {
     id: 'turns',
     label: t('holdingsLabel'),
-    count: sessionIds => {
-      const running = new Set(agentImpl.queues.sessions());
-      return sessionIds.filter(id => running.has(id)).length;
-    },
+    count: sessionIds => sessionIds.filter(id => agentImpl.queues.settled(id)).length,
     stop: sessionIds => agentImpl.queues.stopAll(sessionIds, { archive: false, reason: '会话删除' }),
   });
   caps.events.use.on('session:deleted', sessionId => agentImpl.sessionDeleted(sessionId));

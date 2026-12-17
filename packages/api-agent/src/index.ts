@@ -162,8 +162,8 @@ declare module '@aalis/api-hooks' {
     'agent:turn:before': { turnId: string; sessionId: string; inputs: readonly TurnInput[] };
     /**
      * 一轮 agent 处理结束时触发，回复已发出或这一轮已静默、被停下、被打断、出错。这一轮在 agent:turn:before 被拦下时不触发。
-     * 结局为 replied 时最终回复已写进会话历史：它在最后一次模型调用之后落库，不在那次用量的 historyMessages 里；
-     * 其余结局不落库最终回复
+     * 结局为 replied 时最终回复已写进会话历史（存档写入失败时除外：记一条警告，回复照发）：它在最后一次模型调用之后落库，
+     * 不在那次用量的 historyMessages 里；其余结局不落库最终回复
      */
     'agent:turn:after': {
       /** 这一轮的输入，与 agent:turn:before 的同一份 */
@@ -274,10 +274,8 @@ declare module '@aalis/api-hooks' {
  *
  * ## context 与 turn-context 的分界：内容每轮变不变
  *
- * 这不是语义洁癖，是 provider 前缀缓存的算术：缓存从第 0 个 token 逐位比对，
- * 断在第一个不同处，之后全部按未命中计费。历史（append-only + 定期压缩）是
- * 请求里最大的稳定块；把「按当前消息检索」的材料放在历史**之前**，等于每轮
- * 亲手掐断缓存——实测 342 次调用命中率 12.7%，恰为历史前静态头部的占比。
+ * 相邻两次请求的开头逐字相同的一段越长，模型服务的前缀缓存能复用的越多。历史（只往后加、定期压缩）
+ * 是请求里最大的稳定块；把「按当前消息检索」的材料放在历史**之前**，历史就不在相同的一段里。
  * 故约定：**每轮必变/换发言人即变的材料放 turn-context（历史后），
  * 会话级稳定、偶发才变的放 identity/knowledge/context（历史前）**。
  *
@@ -314,6 +312,10 @@ export interface PromptContributionView {
    * token:request 的快照里都填
    */
   readonly contextWindow?: number;
+  /**
+   * 这一轮给模型的工具名。模型不会用工具、会话没选上任何工具、只转述通知的一轮为空。叫她调某个工具的贡献，这里没有它就不写
+   */
+  readonly tools: ReadonlySet<string>;
   readonly messages: readonly Message[];
 }
 

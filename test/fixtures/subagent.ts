@@ -184,7 +184,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
         },
         abort(sessionId: string, options?: Record<string, unknown>) {
           aborted.push({ sessionId, options });
-          return true;
+          return running.has(sessionId);
         },
         async idle(sessionId: string) {
           if (!running.has(sessionId)) return;
@@ -325,7 +325,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   /** 这个会话的类型提示词（agent:prompt 里本插件的那一份交的料） */
   const typePrompt = async (sessionId: string) => {
     const entry = host.contributions.use.collect('agent:prompt').find(each => each.key.startsWith(subagent.name));
-    return entry?.spec.build({ sessionId, inputs: [], dryRun: false, messages: [] });
+    return entry?.spec.build({ sessionId, inputs: [], dryRun: false, tools: new Set(), messages: [] });
   };
 
   /** 内容目录里的文件变了：写进存储并通知监听 */

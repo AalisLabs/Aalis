@@ -122,7 +122,7 @@ interface TurnInput {
 
 这些键经 declaration merging 注入 `@aalis/api-hooks` 的 `HookContextMap`。钩子用 `hooks.use.middleware` 注册，`hooks` 描述符来自 `@aalis/api-hooks`（见 [api-hooks](./api-hooks.md)）。要让 TS 看到这些键，需把 `@aalis/api-agent` 加进依赖（值导入或 side-effect import）。
 
-提示词注入不在这条链上：摘要、语义记忆、档案、技能等走 `agent:prompt` 贡献点（`contributions.use.contribute('agent:prompt', spec)`，契约见 [api-contributions](./api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。贡献的 `build(view)` 拿到的视图（`PromptContributionView`）有会话 id、平台、这一轮的输入 `inputs`（与 `agent:turn:before` 的同一份，已归档的带 `archived`；回应 `token:request` 的估算为空）、中止信号、干跑标记、这一次调用的模型的上下文窗口 `contextWindow`（token，模型服务登记的 `contextLength`，按窗口比例定量的贡献据它算；参考实现在真实回合与 `token:request` 的快照里都填）与消息列表的快照；按发言者取材的贡献（档案、关系图）看各条输入的发言者与 `triggerType`，按这一轮内容检索的（语义记忆）用各条的 `archived` 正文。
+提示词注入不在这条链上：摘要、语义记忆、档案、技能等走 `agent:prompt` 贡献点（`contributions.use.contribute('agent:prompt', spec)`，契约见 [api-contributions](./api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。贡献的 `build(view)` 拿到的视图（`PromptContributionView`）有会话 id、平台、这一轮的输入 `inputs`（与 `agent:turn:before` 的同一份，已归档的带 `archived`；回应 `token:request` 的估算为空）、中止信号、干跑标记、这一次调用的模型的上下文窗口 `contextWindow`（token，模型服务登记的 `contextLength`，按窗口比例定量的贡献据它算；参考实现在真实回合与 `token:request` 的快照里都填）、这一轮给模型的工具名 `tools`（模型不会用工具、会话没选上任何工具、只转述通知的一轮为空；叫她调某个工具的贡献，这里没有它就不写）与消息列表的快照；按发言者取材的贡献（档案、关系图）看各条输入的发言者与 `triggerType`，按这一轮内容检索的（语义记忆）用各条的 `archived` 正文。
 
 `PromptContribution.rebuildEachCall` 可设为 `true`。组装器每次先移除这些贡献上次放入的块，再构建仍在登记的贡献。并行构建全部结束时，组装器只放入仍以原键登记的同一份贡献交出的非空内容。未指定时，已放入的块在同一轮内复用。参考实现按全局键跳过本轮已超时的贡献，即使它声明了 `rebuildEachCall`。下一轮和独立的 `dryRun` 估算照常构建。
 
@@ -155,6 +155,6 @@ export default definePlugin({
 ## 相关
 
 - `IncomingMessage` / `Message` 定义在 [schema-message](./schema-message.md)
-- `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | interrupted | error`（五条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史，它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现只填原因，发到会话的消息另加 `[错误]`，解析不出模型时另加 `[系统]`），结局为 `interrupted` 时同样带一句原因（默认实现填模型请求的瞬时失败的原因，或「处理消息的插件停下了」），会话管理记进 `SessionInfo.lastTurn`，其余结局不带。`aborted` 是有人或规则让它停（停止键、`/stop`、打断、禁言、清历史、删会话等），`interrupted` 是这一轮本身没出错、外部条件让它没做完：默认实现在 agent 停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 api-llm 的 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮；`error` 是别的错误
+- `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | interrupted | error`（五条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史（存档写入失败时除外：实现者记一条警告，回复照发），它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现只填原因，发到会话的消息另加 `[错误]`，解析不出模型时另加 `[系统]`），结局为 `interrupted` 时同样带一句原因（默认实现填模型请求的瞬时失败的原因，或「处理消息的插件停下了」），会话管理记进 `SessionInfo.lastTurn`，其余结局不带。`aborted` 是有人或规则让它停（停止键、`/stop`、打断、禁言、清历史、删会话等），`interrupted` 是这一轮本身没出错、外部条件让它没做完：默认实现在 agent 停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 api-llm 的 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮；`error` 是别的错误
 - token 自检见 [plugin-prompt-budget](../plugins/plugin-prompt-budget.md)
 - 关闭时默认实现在 `lifecycle.use.onDispose` 里停下进行中的回合并等它落定，见 [services/agent](../services/agent.md)

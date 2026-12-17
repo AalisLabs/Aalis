@@ -93,7 +93,14 @@ async function start() {
       .collect('agent:prompt')
       .find(each => each.key.startsWith(REACH) && each.key.endsWith('/environment'));
     const spec = entry?.spec as PromptContribution | undefined;
-    return spec?.build({ sessionId: session, platform: 'webui', inputs: [], dryRun: false, messages: [] });
+    return spec?.build({
+      sessionId: session,
+      platform: 'webui',
+      inputs: [],
+      dryRun: false,
+      tools: new Set(),
+      messages: [],
+    });
   };
   const diagnose = async (): Promise<CheckResult> => {
     const spec = checks.get('reach.sandbox');

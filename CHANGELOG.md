@@ -38,7 +38,6 @@
 - @aalis/cli 首句新建会话、手动切换会话或自动重订阅时，如果实例拒绝订阅，客户端就放弃该会话。等待 `/resume` 的订阅回应时断线，客户端也会放弃目标并提示切换失败。两种情况下，客户端都逐条报告等待订阅的消息没有发出，包括新建会话的首句。之后新输入的消息才会新建会话。每次按 `Tab` 补全时，客户端按这次取回的指令更新候选，没有匹配项就撤下候选。系统提示和失败原因随窗口宽度折行，窄屏也能看全 `/continue`。客户端退出时也会关闭正在建立的 WebSocket。
 - @aalis/plugin-subagent 在工作流页和 `workflow_define` 为省略 `id` 的新编排生成独立的 `wf-` 标识。停用时，插件等已开始的定义写入和定义者登记完成后再等运行历史写完。
 - @aalis/plugin-subagent 拒绝从编排自己的会话或下游编排通过 `workflow_run` 直接或间接递归运行。传话正文插值后为空或只剩空白时，节点失败，插件不派发消息。
-- @aalis/plugin-skills 达到 `maxSkills` 上限且还有子目录未读时，注册表告警并写明目录与上限。连续超限只报一次。
 - @aalis/plugin-agent 在用量快照的订阅者处理期间删除会话时，代理不再写回该会话的日志节流记录。提示贡献超时后，代理在本轮后续组装中跳过它，下一轮和用量估算照常构建。格式重试的回复带工具调用时，代理判这一版不合格，不把调用前言作为最终回复发出或存档。
 - @aalis/plugin-webui-server 登记页面时拒绝以文件列或图片列作行键的表格，指出对应字段。会话面板只列出适用判定结束时仍在登记的页面。前端切换页在偏好的提供者下线时标出列表中的第一项。
 - @aalis/plugin-webui-server 向已不存在的 WebUI 会话投递消息时回报未送达，不写入历史。
@@ -516,6 +515,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-skills：技能数量不再限制，去掉配置 `maxSkills`。提示词里的清单最多列 `maxListed` 个（默认 100），其余的在末尾写个数，由模型用 `list_skills` 查。附属文件名按 Unicode 规范等价的写法也认得出 `SKILL.md`。
+- @aalis/api-agent：提示贡献的视图加 `tools`，即这一轮给模型的工具名。@aalis/plugin-skills、@aalis/plugin-file-reader 在这一轮没给 `load_skill`、`read_uploaded_file` 时不写叫模型调用它们的清单。
+- @aalis/plugin-agent：停用时等正在清理的会话清完。裁剪历史与用量统计把停下标记当作历史。
+- @aalis/plugin-custom-skills：`skill_update` 只加附属文件时不改 SKILL.md，没改的正文逐字保留。
+- @aalis/plugin-subagent：刚开轮、还卡在别的插件的开轮钩子里的子代理也停得下。手动运行启用的 `once` 编排算它触发过，触发时间写错的也算。这一轮被停下后，`workflow_define` 与 `workflow_remove` 不再动文件。`maxWaitMs` 写成负数时取默认值。
 - @aalis/plugin-adapter-onebot 按取历史期间入档的实时消息时间排列后续补记。适配器截断嵌套引用时保留发言人手写的引用示例和本条附件的识别失败说明，群名片和昵称里的手写附件标记不会生成附件引用。
 - @aalis/plugin-adapter-onebot 在提及等标记前遇到选中的分隔符时照常分条。实现端先通过事件确认账号后，适配器会忽略连上时发出、返回账号与事件不符的查询应答，其他在途动作继续执行。
 - @aalis/plugin-tool-onebot 按转发编号查询时能看到其他适配器实例已存下的收件会话。按消息号取回语音失败时，工具报告实现端的换取错误、格式不支持或转码失败等具体原因。

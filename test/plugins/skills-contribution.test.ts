@@ -91,7 +91,12 @@ async function setup(config: Record<string, unknown> = {}, opts: SetupOptions = 
     JSON.parse((await registry.execute(tool, args, toolRequest(request))).content);
   /** 经 load_skill 在这个会话里加载（不给窗口：不看上限） */
   const load = (name: string, sessionId: string) => call('load_skill', { name }, { sessionId });
-  return { app, dir, skills: service, assembly, hooks: host.hooks, call, load };
+  /** 这个会话这一轮给模型的工具名 */
+  const given = (sessionId: string, platform?: string) =>
+    registry
+      .getSummaries({ selection: { groups: groupsOf(sessionId, platform), switches: {} } })
+      .map(summary => summary.name);
+  return { app, dir, skills: service, assembly, hooks: host.hooks, call, load, given };
 }
 
 /**
@@ -231,6 +236,25 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(other.some(activationOf('alpha'))).toBe(false);
   });
 
+  it('超过 maxListed 的不写进清单，写明还有几个、用什么查；这一轮没有 load_skill 时不写清单', async () => {
+    const seeds = ['alpha', 'beta', 'gamma'].map(name => ({ ...ALPHA, name, description: `${name} 的说明` }));
+    const { assembly, load, call } = await setup({ maxListed: 2 }, { skills: seeds });
+    const catalog = async (tools?: string[]) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(assembly, { messages, sessionId: 's-1', tools }, []);
+      return messages.find(isDiscovery)?.content?.split('\n').slice(1);
+    };
+    expect(await catalog()).toEqual([
+      'alpha：alpha 的说明',
+      'beta：beta 的说明',
+      '另有 1 个没有列出，用 list_skills 按关键词查。',
+    ]);
+    const found = await call('list_skills', { keyword: 'gam' }, { sessionId: 's-1' });
+    expect(found.skills.map((skill: { name: string }) => skill.name)).toEqual(['gamma']);
+    expect((await load('gamma', 's-1')).ok, '没列出的照样能加载').toBe(true);
+    expect(await catalog(['zz_other'])).toBeUndefined();
+  });
+
   it('未知技能名 load_skill 报不存在，且不产生激活块', async () => {
     const { assembly, load } = await setup({}, { skills: [ALPHA] });
     expect((await load('nope', 's-1')).error).toBe('skill "nope" 不存在');
@@ -339,24 +363,25 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages.some(activationOf('alpha'))).toBe(false);
   });
 
-  it('清单只在会话看得见 load_skill 时注入：会话没开技能的分组、或没有工具服务时不注入；分组按组装时的平台取', async () => {
+  it('清单只在这一轮给了 load_skill 时注入：会话没开技能的分组、或这一轮没有工具时不注入', async () => {
     const groups: Record<string, string[]> = { 's-on': ['skills'], 's-all': ['*'], 's-off': [] };
-    const { assembly } = await setup(
+    const { assembly, given } = await setup(
       {},
       { skills: [ALPHA], groups: (id, platform) => (platform === 'qq' ? [] : (groups[id] ?? [])) },
     );
-    const catalog = async (sessionId: string, platform?: string) => {
+    const catalog = async (sessionId: string, names: string[]) => {
       const messages = baseMessages();
-      await assemblePromptContributions(assembly, { messages, sessionId, platform }, []);
+      await assemblePromptContributions(assembly, { messages, sessionId, tools: names }, []);
       return messages.some(isDiscovery);
     };
-    expect([await catalog('s-on'), await catalog('s-all'), await catalog('s-off')]).toEqual([true, true, false]);
-    expect(await catalog('s-on', 'qq')).toBe(false);
-
-    const absent = await setup({}, { skills: [ALPHA], noTools: true });
-    const messages = baseMessages();
-    await assemblePromptContributions(absent.assembly, { messages, sessionId: 's-1' }, []);
-    expect(messages.some(isDiscovery)).toBe(false);
+    for (const [sessionId, platform, shown] of [
+      ['s-on', undefined, true],
+      ['s-all', undefined, true],
+      ['s-off', undefined, false],
+      ['s-on', 'qq', false],
+    ] as const)
+      expect(await catalog(sessionId, given(sessionId, platform)), `${sessionId} ${platform}`).toBe(shown);
+    expect(await catalog('s-on', [])).toBe(false);
   });
 
   it('清单按会话启用的技能过滤', async () => {

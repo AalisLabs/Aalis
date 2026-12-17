@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import {
   type ChatModelRequest,
@@ -68,7 +69,7 @@ async function start(capabilities: LLMCapability[], replies: ChatResponse[]) {
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   await pluginsSettled(app);
-  const host = app.bind({ agent: agentService, events, tools });
+  const host = app.bind({ agent: agentService, contributions, events, tools });
   let executed = 0;
   host.tools.use.register({
     definition: {
@@ -95,7 +96,17 @@ async function start(capabilities: LLMCapability[], replies: ChatResponse[]) {
       userId: 'u1',
       sessionType: 'private',
     });
-  return { calls, streams, archived, usages, say, host, executed: () => executed };
+  /** 各次组装提示时贡献看到的工具里有没有探针工具 */
+  const seen: boolean[] = [];
+  host.contributions.use.contribute('agent:prompt', {
+    id: 'zz-seen',
+    anchor: 'context',
+    build: view => {
+      seen.push(view.tools.has(PROBE));
+      return null;
+    },
+  });
+  return { calls, streams, archived, usages, seen, say, host, executed: () => executed };
 }
 
 const ANSWER: ChatResponse = {
@@ -106,12 +117,13 @@ const ANSWER: ChatResponse = {
 };
 
 describe('agent 按模型的能力发请求', () => {
-  it('没有 tool_calling：请求不带工具定义，用量与现组的快照里工具都占 0', async () => {
-    const { calls, usages, say, host } = await start([Chat, Streaming], [ANSWER]);
+  it('没有 tool_calling：请求不带工具定义，用量与现组的快照里工具都占 0，提示的贡献看到的也是没有工具', async () => {
+    const { calls, usages, seen, say, host } = await start([Chat, Streaming], [ANSWER]);
     await say();
     expect(calls).toEqual([{ path: 'stream', tools: undefined }]);
     await host.events.use.emit('token:request', { sessionId: SESSION, platform: 'test' });
     expect(usages.map(usage => usage.tools)).toEqual([0, 0]);
+    expect(seen).toEqual([false, false]);
   });
 
   it('没有 streaming：走整段请求，工具照带照执行，思考、正文与用量照样进这一轮，各推一段', async () => {
@@ -129,10 +141,19 @@ describe('agent 按模型的能力发请求', () => {
     expect(usages.at(-1)?.used).toBe(321);
   });
 
-  it('两项都有：带工具、走流式', async () => {
-    const { calls, archived, say } = await start([Chat, ToolCalling, Streaming], [ANSWER]);
+  it('两项都有：带工具、走流式；只转述通知的一轮不带工具，提示的贡献看得到', async () => {
+    const { calls, archived, seen, say, host } = await start([Chat, ToolCalling, Streaming], [ANSWER]);
     await say();
     expect(calls).toEqual([{ path: 'stream', tools: expect.arrayContaining([PROBE]) }]);
     expect(archived.at(-1)).toMatchObject({ content: '查好了', reasoningContent: '先想想' });
+    await host.agent.use.handleMessage({
+      content: '后台任务做完了',
+      sessionId: SESSION,
+      platform: 'test',
+      source: 'zz-report',
+      hostNotice: { kind: 'zz-report', reportOnly: true },
+    });
+    expect(calls.at(-1)?.tools).toBeUndefined();
+    expect(seen).toEqual([true, false]);
   });
 });

@@ -522,6 +522,7 @@ it('重载后第一轮读不出之前的截断点时照常归档、回复，截�
   await ask('之前的话');
   await app.plugins.reload(agentPlugin.name);
   vi.spyOn(host.services.use.get(memory)!, 'getFullHistory').mockRejectedValueOnce(new Error('存储断开'));
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
   await ask('重载后的话');
   expect(model.requests.at(-1)?.messages.at(-1)?.content).toContain('重载后的话');
   const history = await host.memory.use.getHistory(sessionId);

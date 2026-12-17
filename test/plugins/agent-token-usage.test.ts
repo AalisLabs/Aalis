@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService, type TokenUsageEvent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, type ChatResponse, estimateMsgTokens } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -114,6 +114,29 @@ describe('token:usage 在每次模型调用之后发', () => {
       expect(event.used).toBe(estimated(event));
       expect(event.usageRatio).toBe(event.used / event.contextWindow);
     }
+  });
+
+  it('停下标记是会话历史：之后一轮的用量把它记在历史里，不记在人设里', async () => {
+    const sessionId = 'zz-ctx-stopped';
+    const recorder: ChatModelRequest[] = [];
+    const { host, usages, ask } = await boot({
+      responses: request => {
+        recorder.push(request);
+        if (recorder.length === 1) host.agent.use.abort(sessionId);
+        return { content: '收到' };
+      },
+    });
+    await ask(sessionId);
+    await ask(sessionId);
+    const { messages } = recorder[1];
+    expect(messages.map(m => m.kind)).toContain('turn-stopped');
+    const { breakdown, untrimmedHistory } = usages.at(-1)!.event;
+    const history = messages.slice(1).reduce((sum, m) => sum + estimateMsgTokens(m), 0);
+    expect({ persona: breakdown.persona, history: breakdown.history, untrimmedHistory }).toEqual({
+      persona: estimateMsgTokens(messages[0]),
+      history,
+      untrimmedHistory: history,
+    });
   });
 
   it('调用抛错的那次不发：首次调用抛错一条不发，工具循环里抛错只有之前那次的', async () => {

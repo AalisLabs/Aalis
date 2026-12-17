@@ -12,6 +12,7 @@
 
 import type { PromptAnchor, PromptContribution, PromptContributionView } from '@aalis/api-agent';
 import type { Contributions } from '@aalis/api-contributions';
+import type { ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { DIRECTIVE_KINDS, type Message } from '@aalis/schema-message';
 
@@ -176,6 +177,8 @@ export async function assemblePromptContributions(
   caps: PromptAssemblyCaps,
   data: {
     messages: Message[];
+    /** 这一轮给模型的工具（视图的 tools） */
+    tools: readonly ToolDefinition[];
     /** 历史可能以系统记录开头，稳定贡献仍放在历史之前。 */
     history: ReadonlySet<Message>;
     sessionId?: string;
@@ -208,6 +211,7 @@ export async function assemblePromptContributions(
     platform: data.platform,
     inputs,
     dryRun: data.dryRun === true,
+    tools: new Set(data.tools.map(tool => tool.function.name)),
     contextWindow: data.contextWindow,
     // 各贡献共享同一份只读快照。浅拷贝隔开组装器的原数组，消息对象仍共享。
     messages: [...messages],

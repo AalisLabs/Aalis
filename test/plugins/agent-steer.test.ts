@@ -108,7 +108,6 @@ afterEach(async () => {
 
 interface Turn {
   turnId: string;
-  sessionId: string;
   inputs: readonly TurnInput[];
   outcome?: string;
 }
@@ -171,7 +170,7 @@ async function boot(
   /** 各轮开始与结束的先后 */
   const order: string[] = [];
   host.hooks.use.middleware('agent:turn:before', async (data, next) => {
-    turns.push({ turnId: data.turnId, sessionId: data.sessionId, inputs: data.inputs });
+    turns.push({ turnId: data.turnId, inputs: data.inputs });
     order.push(`开 ${label(data.inputs)}`);
     await next();
   });
@@ -429,7 +428,7 @@ describe.each([
     const s = await boot({ sessions, decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
     const tool = heldTool();
     s.tool(tool.handler);
-    // 逐条输入的两个消费方：按正文记录的中间件（关系分、技能触发同一个钩子），与读文件的中间件（写进附件描述）
+    // 逐条输入的两个消费方：按正文记录的中间件（关系分用的就是这个钩子），与读文件的中间件（写进附件描述）
     const seen: string[] = [];
     s.host.hooks.use.middleware('agent:input:before', async (data, next) => {
       seen.push(token(data.message.content));
@@ -2095,19 +2094,10 @@ describe('逐条处理是这一轮的第一步', () => {
 
   it('排队的那一批（结束后追加）：处理先做着，轮到它们开轮时这一轮先等这一批处理完，两条按到的先后一起开', async () => {
     const s = await boot({ whileBusy: 'queue' });
-    const slow = slowInput(s, '<图>');
-    const held = s.model.hold(1);
-    const first = s.say(WEBUI, '<甲>');
-    await held.entered;
-    const image = s.say(WEBUI, '<图>');
-    await slow.reached;
-    const words = s.say(WEBUI, '<文>');
-    await s.untilWaiting(WEBUI.sessionId, 1);
-    held.release();
-    await vi.waitFor(() => expect(s.turns).toHaveLength(2));
+    const { release, handled } = await gathering(s);
     expect(s.model.requests, '下一轮先等图处理完').toHaveLength(1);
-    slow.release();
-    await Promise.all([first, image, words]);
+    release();
+    await handled;
 
     expect(s.outcomes()).toEqual([
       ['<甲>', 'replied'],

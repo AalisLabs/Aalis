@@ -20,6 +20,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -537,5 +538,24 @@ describe('删除会话时停掉它在跑的回合', () => {
     expect(host.sessionManager.use.getSession(child.id), '清空连带删掉了子会话').toBeUndefined();
     expect(outcomes).toEqual([]);
     expect(model.requests, '删掉的子会话里不开轮').toHaveLength(0);
+  });
+
+  it('清历史中途重载 agent：重载等清完，之后到的照常处理、不被清掉，也看不到清掉的历史', async () => {
+    const { app, model, host, doomed, say, historyOf } = await bootDirect();
+    await host.memory.use.saveMessage(doomed.id, { role: 'user', content: '<清掉的>', timestamp: Date.now() });
+    const gate = holdStep();
+    const clearing = host.agent.use.clearing([doomed.id], async () => {
+      await gate.wait();
+      await host.memory.use.clearSession(doomed.id);
+    });
+    await gate.entered;
+    const reload = app.plugins.reload(agentPlugin.name);
+    await settle();
+    expect(app.plugins.getPlugin(agentPlugin.name)?.state, '还在清，重载没完').toBe('deactivating');
+    gate.release();
+    await Promise.all([clearing, reload]);
+    await say('<新的>');
+    expect(model.requests.at(-1)?.messages.some(m => m.content?.includes('<清掉的>'))).toBe(false);
+    expect((await historyOf()).map(([role]) => role)).toEqual(['user', 'assistant']);
   });
 });

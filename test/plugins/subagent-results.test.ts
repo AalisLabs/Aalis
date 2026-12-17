@@ -392,6 +392,15 @@ describe('subagent_wait', () => {
     });
   });
 
+  it('配置的等待上限写成负数：按缺省的上限等，不把合法的调用报成参数错', async () => {
+    const { hub, create, wait } = await setup({ config: { maxWaitMs: -1 } });
+    const id = await create();
+    const waiting = wait({ ids: [id] });
+    expect(await within(waiting, 50)).toBe('pending');
+    await hub.deliveryTurn('replied', { reply: '<结果>' });
+    expect(await waiting).toMatchObject({ timedOut: false, subagents: [{ id, result: '<结果>' }] });
+  });
+
   it('调用已中止：回错误，不等；等着时中止的随即回', async () => {
     const { create, wait } = await setup();
     const id = await create();

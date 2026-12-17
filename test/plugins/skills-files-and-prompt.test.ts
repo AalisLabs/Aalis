@@ -52,7 +52,7 @@ async function setup(n = 0) {
       selection.groups.includes('skills') ? Array.from(registered.values(), t => t.definition) : [],
   } as never);
   const sessionId = (await host.sessionManager.use.createSession({}, { createdFrom: 'webui' })).id;
-  await app.plugins.register(registry, { maxSkills: 1000 });
+  await app.plugins.register(registry);
   await app.plugins.register(custom);
   const bound = app.bind({ skills, hooks, contributions });
   const refresh = () => turn(bound.hooks, sessionId);
@@ -122,7 +122,15 @@ it('技能数和激活数一起扩大四倍，单次构建提示耗时不应超�
     for (let i = 0; i < n; i++) expect((await call('load_skill', { name: `entry-${i}` })).ok).toBe(true);
     const entries = bound.contributions.use.collect('agent:prompt');
     return medianTime(async () => {
-      const view = { sessionId, platform: 'webui', messages: [], inputs: [], dryRun: false, contextWindow: 10000000 };
+      const view = {
+        sessionId,
+        platform: 'webui',
+        messages: [],
+        inputs: [],
+        dryRun: false,
+        tools: new Set(['load_skill']),
+        contextWindow: 10000000,
+      };
       let count = 0;
       const start = performance.now();
       for (const entry of entries) if (await entry.spec.build(view)) count++;
@@ -140,9 +148,16 @@ it('空白技能名不能激活技能', async () => {
   const { bound, call, sessionId } = await setup();
   expect((await call('load_skill', { name: '  ' })).error).toContain('不能为空');
   const blocks = await Promise.all(
-    bound.contributions.use
-      .collect('agent:prompt')
-      .map(e => e.spec.build({ sessionId, platform: 'webui', messages: [], inputs: [], dryRun: false })),
+    bound.contributions.use.collect('agent:prompt').map(e =>
+      e.spec.build({
+        sessionId,
+        platform: 'webui',
+        messages: [],
+        inputs: [],
+        dryRun: false,
+        tools: new Set(['load_skill']),
+      }),
+    ),
   );
   expect(blocks.join('')).not.toContain('demo 的正文');
 });
@@ -163,7 +178,14 @@ it('列出后本地文件头已损坏，改正文不能静默抹掉无法解析�
 it('两份提示共用空消息数组时，激活的正文仍按会话和窗口分别取', async () => {
   const { bound, call, sessionId } = await setup();
   await call('load_skill', { name: 'demo' });
-  const view = { sessionId, platform: 'webui', messages: [], inputs: [], dryRun: false };
+  const view = {
+    sessionId,
+    platform: 'webui',
+    messages: [],
+    inputs: [],
+    dryRun: false,
+    tools: new Set(['load_skill']),
+  };
   const entries = bound.contributions.use.collect('agent:prompt');
   const build = async (opts: { sessionId?: string; contextWindow?: number; platform?: string }) =>
     (await Promise.all(entries.map(e => e.spec.build({ ...view, ...opts })))).join('');
@@ -198,5 +220,7 @@ it('没有模型窗口时加载技能跳过淘汰所需的工具分组查询', a
   expect((await call('load_skill', { name: 'demo' })).ok).toBe(true);
   expect(selection.mock.calls.length).toBe(before);
   const entry = bound.contributions.use.collect('agent:prompt').find(e => e.spec.id.startsWith('skills-activation:'));
-  expect(await entry?.spec.build({ sessionId, messages: [], inputs: [], dryRun: false })).toContain('demo 的正文');
+  expect(
+    await entry?.spec.build({ sessionId, messages: [], inputs: [], dryRun: false, tools: new Set(['load_skill']) }),
+  ).toContain('demo 的正文');
 });

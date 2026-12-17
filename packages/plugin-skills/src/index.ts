@@ -98,11 +98,13 @@ const configSchema = defineConfig({
     default: 200_000,
     description: t('maxSkillBytesDescription'),
   },
-  maxSkills: {
+  maxListed: {
     type: 'number',
-    label: t('maxSkillsLabel'),
-    default: 200,
-    description: t('maxSkillsDescription'),
+    label: t('maxListedLabel'),
+    default: 100,
+    min: 1,
+    integer: true,
+    description: t('maxListedDescription'),
   },
   loadedMaxRatio: {
     type: 'number',
@@ -132,7 +134,8 @@ const configSchema = defineConfig({
 
 /** 报错写进日志与交给模型的原文 */
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const isAttachment = (path: string) => path.toUpperCase() !== 'SKILL.MD';
+/** 文件系统把规范等价的两种写法当成同一个文件名，先按 NFD 归一再比 */
+const isAttachment = (path: string) => path.normalize('NFD').toUpperCase() !== 'SKILL.MD';
 const notAttached = JSON.stringify({ error: '不是附属文件' });
 
 function fileCounts(skill: Skill) {
@@ -233,15 +236,14 @@ async function run(caps: Caps): Promise<void> {
     return skill;
   }
 
-  /** 读一遍目录：最多 maxSkills 个；不存在算零个 */
+  /** 读一遍目录；不存在算零个 */
   async function readDir(dir: string) {
     const found: Skill[] = [];
     for (const folder of await listFolders(dir)) {
-      if (found.length >= config.maxSkills) return { skills: found, limited: true };
       const skill = await loadSkill(folder);
       if (skill) found.push(skill);
     }
-    return { skills: found, limited: false };
+    return found;
   }
 
   /**
@@ -250,7 +252,6 @@ async function run(caps: Caps): Promise<void> {
    * 项目的 .aalis/skills 本来就在那个项目的会话的围栏里
    */
   function attachDir(dir: string, place: string | undefined): DirState {
-    let warned = false;
     const state: DirState = {
       ...(place === undefined ? { unshare: caps.reach.use.shareReadRoot(dir) } : { place }),
       skills: [],
@@ -258,10 +259,7 @@ async function run(caps: Caps): Promise<void> {
         file: 'SKILL.md',
         includeFiles: true,
         read: () => readDir(dir),
-        apply: ({ skills, limited }) => {
-          if (limited && !warned)
-            logger.warn(`技能目录 ${dir} 达到上限 maxSkills=${config.maxSkills}，未读取其余子目录`);
-          warned = limited;
+        apply: skills => {
           state.skills = skills;
           changed();
         },
@@ -334,11 +332,12 @@ async function run(caps: Caps): Promise<void> {
       for (const [dirKey, state] of source.dirs) {
         const scope = state.place === undefined ? source.key : `${source.key}\u0000${state.place}`;
         for (const skill of state.skills) {
-          if (taken.has(`${scope}\u0000${skill.name}`)) {
+          const key = `${scope}\u0000${skill.name}`;
+          if (taken.has(key)) {
             logger.warn(`同一来源里重名的技能 "${skill.name}"，跳过 ${skill.dir}`);
             continue;
           }
-          taken.add(`${scope}\u0000${skill.name}`);
+          taken.add(key);
           const info = {
             name: skill.name,
             alias: hashedName(skill.name, scope),
@@ -842,18 +841,22 @@ async function run(caps: Caps): Promise<void> {
     ],
   });
 
-  // ── Discovery: agent:prompt 贡献（knowledge 槽）列出这个会话能用的技能，每个一行「露出的名字：描述」，描述照技能写的原样 ──
+  // ── Discovery: agent:prompt 贡献（knowledge 槽）列出这个会话能用的技能，每个一行「露出的名字：描述」，描述照技能写的原样；
+  // 最多列 maxListed 个，其余由她用 list_skills 查 ──
   if (config.discoveryEnabled) {
     contributions.use.contribute('agent:prompt', {
       id: DISCOVERY_SOURCE,
       rebuildEachCall: true,
       anchor: 'knowledge',
       build(view) {
-        const usable = view.sessionId ? usableSkills(view.sessionId, view.platform) : [];
+        if (!view.sessionId || !view.tools.has('load_skill')) return null;
+        const usable = enabledSkills(view.sessionId, view.platform);
         if (usable.length === 0) return null;
+        const more = usable.length - config.maxListed;
         return [
           '可用的技能（名称：描述）。任务用得上某个技能时，先调用 load_skill(name) 加载它的完整指令：',
-          ...usable.map(({ info }) => `${info.exposed}：${info.description}`),
+          ...usable.slice(0, config.maxListed).map(({ info }) => `${info.exposed}：${info.description}`),
+          ...(more > 0 ? [`另有 ${more} 个没有列出，用 list_skills 按关键词查。`] : []),
         ].join('\n');
       },
     });

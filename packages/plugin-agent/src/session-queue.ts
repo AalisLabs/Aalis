@@ -129,8 +129,7 @@ export class SessionQueues {
 
   /** 交出一次放开的 Promise，调用方恢复执行时同步复查是否仍被按住。 */
   held(sessionId: string): Promise<void> | undefined {
-    const hold = [...this.#holds].find(({ sessions }) => !sessions || sessions.has(sessionId));
-    return hold?.released;
+    for (const { sessions, released } of this.#holds) if (!sessions || sessions.has(sessionId)) return released;
   }
 
   /**
@@ -316,7 +315,7 @@ export class SessionQueues {
       message: entry.message,
       prepared: () => entry.prepared.then(() => (entry.kept ? entry.message : undefined)),
       settle: () => {
-        channel.dropped.splice(channel.dropped.indexOf(entry), 1);
+        channel.dropped.shift();
         entry.wake!(undefined);
       },
     }));
@@ -374,10 +373,12 @@ export class SessionQueues {
     return Promise.all(sessionIds.map(sessionId => this.settled(sessionId))).then(() => undefined);
   }
 
-  /** 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（都归档），返回它们都落定的 Promise */
-  shutdown(): Promise<void> {
+  /** 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（都归档），等它们与还按着的清理都落定 */
+  async shutdown(): Promise<void> {
     this.#closed = true;
-    return this.stopAll(this.sessions(), { archive: true, reason: '停机', interrupted: true });
+    const stopping = this.stopAll(this.sessions(), { archive: true, reason: '停机', interrupted: true });
+    // 重载后接手的实例不知道这里还在清，先开的一轮会被一起清掉
+    await Promise.all([stopping, ...Array.from(this.#holds, ({ released }) => released)]);
   }
 
   /** 有在跑的一轮的会话（排着输入的会话一定有在跑的一轮：一轮落定时当场交出下一批） */

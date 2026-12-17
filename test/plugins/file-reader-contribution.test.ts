@@ -262,7 +262,7 @@ async function setup(
  */
 async function assemble(
   fx: Fixture,
-  opts: { sessionId?: string; lastUser: string; history?: Message[]; inputs?: IncomingMessage[] },
+  opts: { sessionId?: string; lastUser: string; history?: Message[]; inputs?: IncomingMessage[]; tools?: string[] },
 ): Promise<{ messages: Message[]; injected?: Message }> {
   const messages: Message[] = [
     { role: 'system', content: 'persona' },
@@ -271,7 +271,7 @@ async function assemble(
   ];
   await assemblePromptContributions(
     fx.promptCaps,
-    { messages, sessionId: opts.sessionId, platform: 'test' },
+    { messages, sessionId: opts.sessionId, platform: 'test', tools: opts.tools },
     (opts.inputs ?? []).map(message => ({ message })),
   );
   return {
@@ -552,6 +552,18 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       expect(text).toContain('bob.txt');
       expect(text).toContain(mine.ref);
       expect(text).not.toContain('alice.txt');
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('这一轮没给她 read_uploaded_file → 不注入', async () => {
+    const fx = await setup();
+    try {
+      await fx.upload('s-1', 'notes.txt', '正文');
+      const given = async (tools: string[]) =>
+        (await assemble(fx, { sessionId: 's-1', lastUser: '看看文件', tools })).injected !== undefined;
+      expect([await given(['read_uploaded_file']), await given(['load_skill'])]).toEqual([true, false]);
     } finally {
       await fx.dispose();
     }

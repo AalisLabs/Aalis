@@ -93,7 +93,7 @@ async function start(
     const spec = entry?.spec as PromptContribution | undefined;
     if (!spec) throw new Error(`没有登记 ${id}`);
     expect(spec.anchor).toBe(id === 'instructions' ? 'knowledge' : 'turn-context');
-    return spec.build({ sessionId, platform, inputs: [], dryRun: false, messages: [] });
+    return spec.build({ sessionId, platform, inputs: [], dryRun: false, tools: new Set(), messages: [] });
   };
   /** 放在历史之前的项目指令：全局的与项目根那一层 */
   const instructions = (sessionId = session, platform = 'webui') => built('instructions', sessionId, platform);

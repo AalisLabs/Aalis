@@ -167,7 +167,14 @@ describe('四项设置', () => {
         .contributions.use.collect('agent:prompt')
         .find(each => each.key.startsWith(REACH) && each.key.endsWith('/environment'));
       const spec = entry?.spec as PromptContribution;
-      const text = await spec.build({ sessionId, platform: 'onebot', inputs: [], dryRun: false, messages: [] });
+      const text = await spec.build({
+        sessionId,
+        platform: 'onebot',
+        inputs: [],
+        dryRun: false,
+        tools: new Set(),
+        messages: [],
+      });
       return String(text).split('\n')[0];
     };
     expect(await head(GROUP)).toMatch(/^档位：隔离——/);

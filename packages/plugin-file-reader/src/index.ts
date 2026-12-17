@@ -758,7 +758,7 @@ async function run(caps: Caps): Promise<void> {
       id: HISTORY_HINT_SOURCE,
       anchor: 'turn-context',
       async build(view) {
-        if (!view.sessionId) return null;
+        if (!view.sessionId || !view.tools.has(TOOL_READ)) return null;
         const files = await sessionFiles(view.sessionId);
         if (files.length === 0) return null;
         const turnRefs = new Set(view.inputs.flatMap(({ message }) => (message.attachments ?? []).map(a => a.data)));

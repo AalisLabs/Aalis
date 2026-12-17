@@ -1,17 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type BackgroundTask, backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { fieldsPlugin, SCHEMA, startSettings } from '../fixtures/session-settings.js';
+import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // 按 id 管子代理的四个工具（subagent_wait 见结果的用例）只认调用所在会话的直接子代理：孙代理、别的会话的子代理、根会话与不存在的
@@ -243,6 +249,65 @@ describe('subagent_stop', () => {
     });
     await hub.tick();
     expect(hub.notices).toHaveLength(0);
+  });
+
+  /** 装真的 agent，子代理的开轮卡在别的插件的钩子里：release 撤掉这个钩子，opening 放行卡着的那一轮，pass 说放行之后跑不跑 */
+  async function held(pass: boolean) {
+    const { hub, stop } = await setup({ withoutAgent: true });
+    const model = new StepModel(() => ({ content: '<回复>' }));
+    Object.assign(hub.host.services.use.get(tools)!, { getDefinitions: () => [] });
+    Object.assign(hub.mem, { saveMessage: async () => {} });
+    for (const plugin of [stepModelPlugin(model), archivePlugin, agentPlugin]) await hub.app.plugins.register(plugin);
+    const runtime = hub.host.services.use.get(agent)!;
+    const child = await hub.sm.createChildSession(ROOM, { name: '<子代理>' });
+    const say = () =>
+      runtime.handleMessage({ sessionId: child.id, platform: 'webui', userId: 'console', content: '<继续>' });
+    const opening = holdStep();
+    const release = hub.app.bind({ hooks }).hooks.use.middleware('agent:turn:before', async (_, next) => {
+      await opening.wait();
+      if (pass) await next();
+    });
+    return { hub, stop, model, runtime, child, say, opening, release };
+  }
+
+  it('子代理刚开的一轮还卡在别的插件的开轮钩子里：同样停得下，等它停下再回，停下的结果不通知；之后的一轮照常通知', async () => {
+    const { hub, stop, model, runtime, child, say, opening, release } = await held(true);
+    const turn = say();
+    await opening.entered;
+    let answered = false;
+    const stopping = stop(child.id).finally(() => {
+      answered = true;
+    });
+    await hub.tick();
+    expect(answered).toBe(false);
+    // 叫停之后又来的一条排着，另开一轮；那一轮被别人停下的照常通知
+    const calling = model.hold(1);
+    const next = say();
+    release();
+    opening.release();
+    await turn;
+    await calling.entered;
+    expect([model.requests.length, hub.notices.length]).toEqual([1, 0]);
+    runtime.abort(child.id);
+    await next;
+    expect(await stopping).toMatchObject({ message: '已停止' });
+    expect(hub.notices).toHaveLength(1);
+  });
+
+  it('叫停时卡在开轮钩子里的一轮被那个插件拦下了：下一轮被别人停下时照常通知', async () => {
+    const { hub, stop, model, runtime, child, say, opening, release } = await held(false);
+    const turn = say();
+    await opening.entered;
+    const stopping = stop(child.id);
+    opening.release();
+    await Promise.all([turn, stopping]);
+    release();
+    const calling = model.hold(1);
+    const next = say();
+    await calling.entered;
+    runtime.abort(child.id);
+    await next;
+    expect(hub.notices).toHaveLength(1);
   });
 
   it('agent 不在：有在跑的停不了，回错误', async () => {

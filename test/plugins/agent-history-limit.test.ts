@@ -105,16 +105,6 @@ async function boot(responses: ChatResponse[] = [{ content: '好' }]) {
 }
 
 describe('按会话字段 historyLimit', () => {
-  it('高级项：不小于 0 的整数，作者默认 0', () => {
-    expect((agentPlugin.configSchema as Record<string, unknown>).historyLimit).toMatchObject({
-      type: 'number',
-      integer: true,
-      min: 0,
-      default: 0,
-      session: { prominence: 'advanced' },
-    });
-  });
-
   it('写 0 与 300 写得进，写 -1 与 1.5 被拒', async () => {
     const { sm, limit } = await boot();
     const owner = await sm.createSession({ name: '本机会话' });

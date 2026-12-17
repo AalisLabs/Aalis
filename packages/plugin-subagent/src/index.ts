@@ -27,7 +27,7 @@ import { registerWorkflows } from './workflow/index.js';
 
 const configSchema = defineConfig({
   enabled: { type: 'boolean', label: t('enabledLabel'), default: true, onInvalid: 'error' },
-  maxWaitMs: { type: 'number', label: t('maxWaitMsLabel'), default: 300000 },
+  maxWaitMs: { type: 'number', label: t('maxWaitMsLabel'), default: 300000, min: 0 },
   // 按会话字段：按派子代理的会话解析，能按群设；1 级可改
   model: {
     type: 'llm-ref',

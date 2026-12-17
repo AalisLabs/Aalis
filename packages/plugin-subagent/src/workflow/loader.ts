@@ -212,10 +212,11 @@ export class WorkflowLoader {
    * 从存储与内存删除已载入的定义（别的 id 不该走到这里，见 removeWorkflow）。有文件的定义删的是它自己的文件，删不掉（不是
    * 「不存在」）时抛错、内存不动——否则重启后定义又被载入；只在内存里的定义没有文件，不碰存储
    */
-  async removeDef(id: string): Promise<void> {
+  async removeDef(id: string, signal: AbortSignal): Promise<void> {
     const path = this.files.get(id);
     if (path) {
       await this.checkFile(id, path);
+      signal.throwIfAborted();
       try {
         await this.storage.delete(path);
       } catch (err) {

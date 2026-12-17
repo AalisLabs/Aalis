@@ -943,7 +943,7 @@ it('四倍条数的输入裁到4000字符，拼接的字符总数应在八倍以
     }));
     const join = vi.spyOn(Array.prototype, 'join');
     try {
-      await spec.build({ sessionId, inputs, messages: [], platform: 'webui', dryRun: false });
+      await spec.build({ sessionId, inputs, messages: [], platform: 'webui', dryRun: false, tools: new Set() });
       return join.mock.results.reduce(
         (sum, r) =>
           sum +

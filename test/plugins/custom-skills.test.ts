@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashedName, type Judgment } from '../../packages/api-authority/src/index.js';
@@ -14,7 +14,6 @@ import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
 import { deferred } from '../helpers/deferred.js';
-import { recordingLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
@@ -169,28 +168,28 @@ describe('写技能的参数', () => {
   });
 });
 
-it('技能目录恰好读完时不告警，超限时保留新建文件，连续重读只告警一次', async () => {
-  const warnings: string[] = [];
-  const logger = recordingLogger();
-  logger.warn = message => {
-    if (message.includes('maxSkills')) warnings.push(message);
-  };
-  const config = { maxSkills: 1 };
-  const { call, sessions, roots, skills, turn } = await start(at => writeSkill(at.global, 'alpha'), config, logger);
-  expect(warnings).toEqual([]);
-  const create = (name: string) => call('skill_create', { name, description: '新技能' }, sessions.plain);
-  expect(await create('zzz')).toMatchObject({ ok: true, message: expect.stringContaining('下一回合生效') });
-  expect(existsSync(join(roots.global, 'zzz', 'SKILL.md'))).toBe(true);
-  expect(skills.find('alpha', sessions.plain)).toBeDefined();
-  expect((await call('load_skill', { name: 'zzz' }, sessions.plain)).error).toContain('不存在');
-  expect((await create('zzzz')).ok).toBe(true);
-  expect(warnings).toEqual([expect.stringContaining(roots.global)]);
-  expect(warnings[0]).toContain('maxSkills=1');
-  for (const name of ['zzz', 'zzzz']) renameSync(join(roots.global, name), join(dirs.base, name));
-  await turn(sessions.plain);
-  expect((await create('zzz-new')).ok).toBe(true);
-  expect((await create('zzz')).ok).toBe(true);
-  expect(warnings).toHaveLength(2);
+it('只加附属文件时 SKILL.md 一个字节都不动，换行与正文开头的空行照旧', async () => {
+  const original = '---\r\nname: alpha\r\ndescription: 说明\r\n---\r\n\r\n\r\n第一段\r\n\r\n第二段\r\n';
+  const { call, sessions, roots } = await start(at => {
+    writeFileSync(join(writeSkill(at.global, 'alpha'), 'SKILL.md'), original);
+  });
+  const update = (fields: object) => call('skill_update', { name: 'alpha', ...fields }, sessions.plain);
+  const text = () => readFileSync(join(roots.global, 'alpha', 'SKILL.md'), 'utf8');
+  const written = () => statSync(join(roots.global, 'alpha', 'SKILL.md'), { bigint: true }).mtimeNs;
+  const before = written();
+  expect(await update({ files: [{ relPath: 'notes.txt', content: '附注' }] })).toMatchObject({ ok: true });
+  expect(written()).toBe(before);
+  expect(readFileSync(join(roots.global, 'alpha', 'notes.txt'), 'utf8')).toBe('附注');
+  expect(text()).toBe(original);
+  expect(await update({ license: '示例许可' })).toMatchObject({ ok: true });
+  expect(text().endsWith('---\n\r\n\r\n第一段\r\n\r\n第二段\r\n')).toBe(true);
+});
+
+it('写成规范等价字符的 SKILL.md 也不能当附属文件删', async () => {
+  const { call, sessions, roots } = await start(at => writeSkill(at.global, 'alpha'));
+  const removed = await call('skill_remove_file', { skill: 'alpha', relPath: 'S\u212aILL.md' }, sessions.plain);
+  expect(removed).toEqual({ error: 'SKILL.md 不能当附属文件删' });
+  expect(existsSync(join(roots.global, 'alpha', 'SKILL.md'))).toBe(true);
 });
 
 it('只更新正文时逐字保留文件头、注释、分隔线和换行', async () => {

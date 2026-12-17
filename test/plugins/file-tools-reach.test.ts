@@ -572,7 +572,14 @@ describe('给模型的环境说明', () => {
     const spec = entry?.spec as PromptContribution | undefined;
     return {
       anchor: spec?.anchor,
-      text: await spec?.build({ sessionId, platform: 'webui', inputs: [], dryRun: false, messages: [] }),
+      text: await spec?.build({
+        sessionId,
+        platform: 'webui',
+        inputs: [],
+        dryRun: false,
+        tools: new Set(),
+        messages: [],
+      }),
     };
   }
   const environment = async (started: Awaited<ReturnType<typeof start>>, sessionId: string) =>

@@ -388,7 +388,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   // 文件名可以与编排 id 不同，所有定义共用一条队列，轮到时才核对文件归属。
   let edits = Promise.resolve();
-  function edit<T>(signal: AbortSignal | undefined, change: () => Promise<T>): Promise<T> {
+  function edit<T>(signal: AbortSignal | undefined, change: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const either = AbortSignal.any([lifecycle.use.signal, ...(signal ? [signal] : [])]);
     return new Promise((resolve, reject) => {
       // 删锚会话要等节点回合结束。节点排队期间被叫停须立即退出，否则两边互等。
       const cancel = () => reject(new TextError(t('cancelled')));
@@ -397,7 +398,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       edits = edits.then(async () => {
         signal?.removeEventListener('abort', cancel);
         try {
-          if (!signal?.aborted) resolve(await change());
+          if (!signal?.aborted) resolve(await change(either));
         } catch (err) {
           reject(err);
         }
@@ -413,15 +414,14 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   }
 
   // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。
-  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople) {
+  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople, signal: AbortSignal) {
     const err = def.enabled === false ? null : triggerError(def.trigger);
     if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
     if (persist) {
-      const { signal } = lifecycle.use;
       signal.throwIfAborted();
       // 写入一旦开始，拆卸等定义者入队后再等运行历史写完。
       await track(loader.saveDef(def, signal).then(digest => runStore.recordDefiner(def.id, definer, digest)));
-      if (signal.aborted) return;
+      if (lifecycle.use.signal.aborted) return;
     }
     loader.putMemory(def, definer);
     triggers.register(def, 'saved');
@@ -437,23 +437,23 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       return def;
     },
     define: (def, persist, definer, callCtx) =>
-      edit(callCtx?.signal, async () => {
+      edit(callCtx?.signal, async signal => {
         if (callCtx) await requireWrite(def.id, callCtx);
         loader.assertDefinable(def.id);
         const err = validateGraph(def);
         if (err) throw new TextError(err);
-        return save(def, persist, definer);
+        return save(def, persist, definer, signal);
       }),
     setEnabled: (id, enabled) =>
-      edit(undefined, async () => {
+      edit(undefined, async signal => {
         const next = { ...workflows.get(id), enabled };
-        await save(next, true, loader.definedBy(id));
+        await save(next, true, loader.definedBy(id), signal);
         return next;
       }),
     definedBy: id => loader.definedBy(id),
     triggerError,
     remove: (id, callCtx) =>
-      edit(callCtx?.signal, async () => {
+      edit(callCtx?.signal, async signal => {
         // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
         if (!loader.get(id)) return false;
         // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
@@ -461,8 +461,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
           await requireWrite(id, callCtx);
           if (nodes.workflowPath(callCtx.sessionId).at(-1) === id) throw new Error('不能在编排自己的会话里删除该编排');
         }
-        lifecycle.use.signal.throwIfAborted();
-        await track(loader.removeDef(id));
+        signal.throwIfAborted();
+        await track(loader.removeDef(id, signal));
         lifecycle.use.signal.throwIfAborted();
         triggers.unregister(id);
         for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
@@ -474,7 +474,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     async run(id, vars, source, caller) {
       const ancestors = caller.sessionId === undefined ? [] : nodes.workflowPath(caller.sessionId);
       if (ancestors.includes(id)) throw new Error(`不能递归运行编排 ${id}，当前调用链已包含该编排`);
-      triggers.ranManually(id);
+      const def = loader.get(id);
+      if (def) triggers.ranManually(def);
       return track(execute(id, vars, source, caller, ancestors));
     },
     cancel(runId) {

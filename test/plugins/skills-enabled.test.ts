@@ -63,13 +63,16 @@ async function setup(enabledSkills?: string[]) {
   const listed = async (sessionId: string, platform: string) =>
     (await call('list_skills', {}, sessionId, platform)).skills.map((s: { name: string }) => s.name);
   const caps = app.bind({ contributions, logger });
+  /** 按会话现在开着的分组与开关给模型的工具名 */
+  const given = () =>
+    registry.getSummaries({ selection: { groups: groups.enabled, switches: groups.switches } }).map(each => each.name);
   /** 这个会话这一轮组装出的技能清单 */
   const discovery = async (sessionId: string, platform: string) => {
     const messages: Message[] = [
       { role: 'system', content: '<人设>' },
       { role: 'user', content: '<提问>' },
     ];
-    await assemblePromptContributions(caps, { messages, sessionId, platform }, []);
+    await assemblePromptContributions(caps, { messages, sessionId, platform, tools: given() }, []);
     return messages.find(m => String(m.metadata?.injector ?? '').endsWith('/skills-discovery'));
   };
   /** 这个会话这一轮注入了正文的技能（局部 id 是 alias，去掉末尾的短 hash） */

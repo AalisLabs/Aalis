@@ -179,11 +179,11 @@ export class TriggerManager {
     }
   }
 
-  /** 手动执行了一次：这个工作流的 once 还排着（启用、没触发过）就算触发过，先记下再撤定时器，到点不再触发；没排着的不动 */
-  ranManually(workflowId: string): void {
-    if (!this.onceTimers.has(workflowId)) return;
-    this.once.markOnceFired(workflowId);
-    this.unregister(workflowId);
+  /** 手动执行了一次：启用的 once 就算触发过（触发时间写错、没排上的也算，改对之后不再跑一次），先记下再撤定时器；停用的不动 */
+  ranManually({ id, enabled, trigger }: WorkflowDef): void {
+    if (trigger.type !== 'once' || enabled === false) return;
+    this.once.markOnceFired(id);
+    this.unregister(id);
   }
 
   unregister(workflowId: string): void {

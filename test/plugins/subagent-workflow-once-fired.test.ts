@@ -287,19 +287,25 @@ describe('once 触发器的定时（假时钟）', () => {
     tm.dispose();
   });
 
-  it('没到点时手动执行：当场记录、撤掉定时器，到点不再触发；没排着 once 的手动执行不记录', () => {
+  it('没到点时手动执行：当场记录、撤掉定时器，到点不再触发；触发时间写错、没排上的也记；停用的与别的触发器不记', () => {
     const fired: string[] = [];
     const ledger = new Map<string, number>();
     const tm = onceManager(fired, ledger);
-    tm.register({
-      id: 'zz-once-manual',
-      trigger: { type: 'once', runAt: new Date(Date.now() + DAY).toISOString() },
-      nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }],
-    } as WorkflowDef);
+    const once = (id: string, runAt: string, enabled = true): WorkflowDef => ({
+      id,
+      enabled,
+      trigger: { type: 'once', runAt },
+      nodes: [{ id: 'a', type: 'wait', seconds: 0 }],
+    });
+    const later = new Date(Date.now() + DAY).toISOString();
+    const armed = once('zz-once-manual', later);
+    tm.register(armed);
 
-    tm.ranManually('zz-once-manual');
-    tm.ranManually('zz-not-registered');
-    expect([...ledger.keys()]).toEqual(['zz-once-manual']);
+    tm.ranManually(armed);
+    tm.ranManually(once('zz-once-misspelt', '明天上午九点'));
+    tm.ranManually(once('zz-once-disabled', later, false));
+    tm.ranManually({ ...armed, id: 'zz-manual', trigger: { type: 'manual' } });
+    expect([...ledger.keys()]).toEqual(['zz-once-manual', 'zz-once-misspelt']);
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(2 * DAY);
     expect(fired).toEqual([]);

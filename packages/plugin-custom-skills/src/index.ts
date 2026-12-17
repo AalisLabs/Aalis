@@ -249,6 +249,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       async view => {
         const current = 'alias' in target ? await currentSkill(target) : undefined;
         const entry = current ? undefined : await checkName(name, dir, place);
+        const was = current && splitFrontmatter(current.text)!.header;
         let header: string;
         if (description !== undefined || license !== undefined || frontmatter !== undefined) {
           const fm: Record<string, unknown> = { ...current?.fm, ...frontmatter, name: current?.fm.name ?? name };
@@ -256,9 +257,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           if (license !== undefined) fm.license = license;
           if (current && !validSkillFields(fm)) throw new Error('name 和 description 必须是非空文字');
           header = `---\n${stringifyYaml(fm, { lineWidth: 0 })}---`;
-        } else header = splitFrontmatter(current!.text)!.header;
-        const text = body ?? current?.body ?? '';
-        const md = `${header}\n\n${text.replace(/^\n+/, '')}`;
+        } else header = was!;
+        // 没给正文的照原文留着，换行与开头的空行都不动
+        const rest =
+          body === undefined && was !== undefined
+            ? current!.text.slice(was.length)
+            : `\n\n${(body ?? '').replace(/^\n+/, '')}`;
+        const md = header + rest;
         const big = tooLarge('SKILL.md', md);
         if (big) throw new Error(big);
         // 目标是目录或上级不是目录时，正文与所有附属文件都不写。
@@ -269,7 +274,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
             if (!isNotFound(err)) throw err;
           }
         }
-        await view.writeFile(skillMd, md, entry && { exclusive: true });
+        if (md !== current?.text) await view.writeFile(skillMd, md, entry && { exclusive: true });
         if (entry) additions.set(entry.alias, entry);
         for (const { path, content } of extra) await view.writeFile(path, content);
       },
@@ -464,7 +469,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const found = own(skill, callCtx.sessionId, missing);
       if ('stop' in found) return found.stop;
       const rel = checkExactRelPath(relPath);
-      if (rel.toUpperCase() === 'SKILL.MD') return json({ error: 'SKILL.md 不能当附属文件删' });
+      if (rel.normalize('NFD').toUpperCase() === 'SKILL.MD') return json({ error: 'SKILL.md 不能当附属文件删' });
       const path = join(found.info.dir, rel);
       let absent = false;
       await write(callCtx, [{ effect: 'write', path, whole: true }], async view => {

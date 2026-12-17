@@ -2,13 +2,15 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { App } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { registerWorkflow } from '../fixtures/workflow.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -66,10 +68,18 @@ async function boot(): Promise<void> {
 }
 
 /** 调一个工具，结果按 JSON 读 */
-async function tool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function tool(
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
   const result = await app
     .bind({ tools: toolsService })
-    .tools.use.execute(name, args, toolRequest({ sessionId: 'internal', platform: 'webui', userId: 'console' }));
+    .tools.use.execute(
+      name,
+      args,
+      toolRequest({ sessionId: 'internal', platform: 'webui', userId: 'console', signal }),
+    );
   return JSON.parse(result.content);
 }
 
@@ -265,6 +275,27 @@ describe('编排标识、文件占用与输出名', () => {
     expect(await listed()).toEqual([]);
     expect(readdirSync(defsDir())).toEqual([file]);
     expect(readFileSync(path, 'utf-8')).toBe(bad);
+  });
+
+  it.each(['workflow_define', 'workflow_remove'])('%s 核对文件归属期间这一轮被停下：文件不动', async name => {
+    const file = join(defsDir(), 'zz-job.yaml');
+    const creating = name === 'workflow_define';
+    if (!creating) writeFileSync(file, yamlOf('zz-job'));
+    await boot();
+    const backend = app.bind({ services }).services.use.get(storage)!;
+    const read = backend.readFile.bind(backend);
+    const checking = holdStep();
+    vi.spyOn(backend, 'readFile').mockImplementation(async (uri, encoding) => {
+      if (uri.endsWith('/zz-job.yaml')) await checking.wait();
+      return read(uri, encoding);
+    });
+    const controller = new AbortController();
+    const changing = tool(name, creating ? { yaml: yamlOf('zz-job') } : { id: 'zz-job' }, controller.signal);
+    await checking.entered;
+    controller.abort();
+    checking.release();
+    expect((await changing).ok).not.toBe(true);
+    expect(existsSync(file)).toBe(!creating);
   });
 
   it('文件未通过格式校验时也不能按它的 id 新建内存定义', async () => {

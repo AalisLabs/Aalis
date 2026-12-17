@@ -8,8 +8,8 @@ const SOURCE = {
   displayName: '技能系统 (Agent Skills)',
   maxSkillBytesLabel: '单 skill 最大字节数',
   maxSkillBytesDescription: 'SKILL.md 单文件最大字节数，避免一次加载过大内容污染上下文。',
-  maxSkillsLabel: '每个技能目录的技能数量上限',
-  maxSkillsDescription: '每个技能目录最多读这么多个技能。',
+  maxListedLabel: '提示里最多列出的技能数',
+  maxListedDescription: '技能数量不限。超出的不写进提示，模型用 list_skills 按关键词查。',
   loadedMaxRatioLabel: '已加载技能的总量上限（占模型窗口的比例）',
   loadedMaxRatioDescription:
     '每个会话已加载的技能正文合计（按 token 估）最多占这次所用模型窗口的多少，0.01 到 0.5。加载新技能超了就卸下最久没用的；单个技能本身就超了的不加载。',

@@ -1,4 +1,4 @@
-import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashedName } from '../../packages/api-authority/src/index.js';
@@ -232,7 +232,7 @@ describe('插件经 skills:source 交技能目录', () => {
 });
 
 describe('读目录', () => {
-  it('frontmatter 缺 name、SKILL.md 超过上限、点开头的文件夹不收；每个目录最多读 maxSkills 个', async () => {
+  it('frontmatter 缺 name、SKILL.md 超过上限、点开头的文件夹不收，别的不限个数', async () => {
     const one = temp();
     const two = temp();
     const three = temp();
@@ -245,9 +245,9 @@ describe('读目录', () => {
     writeSkill(three, 'zz-d');
     const s = await boot({
       sources: [['zz-pack', { dirs: () => [{ dir: one }, { dir: two }, { dir: three }] }]],
-      config: { maxSkills: 1, maxSkillBytes: 200 },
+      config: { maxSkillBytes: 200 },
     });
-    expect(s.names()).toEqual(['zz-a', 'zz-c', 'zz-d']);
+    expect(s.names()).toEqual(['zz-a', 'zz-b', 'zz-c', 'zz-d']);
   });
 
   it('同一来源同一场所里同名的只收先读到的', async () => {
@@ -465,6 +465,19 @@ describe('目录变动', () => {
     for (const relPath of ['SKILL.md', './SKILL.md', 'linked.md']) {
       expect((await s.call('skill_read_file', { skill: 'zz-one', relPath })).content).toBeUndefined();
     }
+  });
+
+  it('正文的文件名写成规范等价的别的字符时，仍不算附属文件：不列出、读不出', async () => {
+    const pack = temp();
+    const relPath = 'S\u212aILL.md';
+    mkdirSync(join(pack, 'zz-one'));
+    writeFileSync(join(pack, 'zz-one', relPath), '---\nname: zz-one\ndescription: 说明\n---\n正文');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    // 分得清这两个名字的卷上，文件夹里没有 SKILL.md，不是技能
+    if (!existsSync(join(pack, 'zz-one', 'SKILL.md'))) return;
+    expect((await s.call('skill_list_files', { skill: 'zz-one' })).files).toEqual([]);
+    expect((await s.call('skill_read_file', { skill: 'zz-one', relPath })).content).toBeUndefined();
+    expect((await s.call('load_skill', { name: 'zz-one' })).other).toEqual([]);
   });
 
   it('回合开始只比对这个会话看得见的目录', async () => {

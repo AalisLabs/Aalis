@@ -364,7 +364,6 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
 
   it.each(['zz-plain', 'zz-fmt'])('%s：交给模型的历史里她的回复照存的原文，快照里同样；存着的消息不动', async card => {
     const { host, recorder, say, snapshot } = await boot(card, [{ content: RAW_JSON }]);
-    // 每例存新对象：内存记忆交出的就是存着的对象，交给模型时改在原对象上会改坏存档
     await host.memory.use.saveMessage(SESSION, { role: 'user', content: '早', timestamp: 999 });
     await host.memory.use.saveMessage(SESSION, { ...ENVELOPE_REPLY });
 
