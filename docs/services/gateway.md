@@ -300,7 +300,7 @@ export default definePlugin({
 
 ## 7. 能力 / 风险 → 影响
 
-- **出站统一收口**：业务层**不应**再直接 `events.use.emit('outbound:message', msg)`，而应 `dispatchOutbound()`，以便所有出站消息都经过 `outbound:dispatch` 钩子链做脱敏 / 限速 / 审计（`packages/api-gateway/src/index.ts`）。直接 emit 会绕过这些守卫。适配器**监听** `outbound:message` 仍是合法的（它是链尾的最终发送指令）。
+- **出站的约定**：发出方经 `dispatchOutbound()` 发出站消息，走 `outbound:dispatch` 钩子链（脱敏、限速、审计等中间件挂在这里），默认动作 emit `outbound:message`；平台适配器监听 `outbound:message` 接收最终发送指令（它是链尾）。以网关为可选依赖的发出方在网关不在时直接 emit `outbound:message`（见 §6 的回退），这条路不经钩子链（`packages/api-gateway/src/index.ts`）。
 - **COMMAND 相位与在跑的一轮**：`inbound:command` 排在最前。指令意图确认的回复（发出者本人在同一会话的下一条消息）在这里命中即被吞掉、不进入后续相位，**不会**被当成输入插进这个会话在跑的一轮（`packages/plugin-commands/src/index.ts`）。若你新增相位插在 COMMAND 之前并 swallow 消息，会破坏这一语义。人在回路确认机制本身见 `concepts/security-model.md` 与 `plugins/plugin-authority.md`。
 - **代谁执行用 `people` 而非 `userId`**：系统侧触发器（scheduler / workflow 等）投递的 `IncomingMessage` 应填 `people: [{ platform, userId }, …]`，表示「AI 代谁执行」，没有人的写 `[]`；agent 拼工具调用上下文的这一轮的人时优先用 `people`，权限服务按名单里各人此刻的等级裁决，避免提权（`packages/schema-message/src/index.ts`）。`people` 不能由 LLM 在工具入参里自由指定。
 - **`source` 标识系统侧注入**：闲置触发、定时任务、workflow 等触发器投递的消息必须设置 `IncomingMessage.source`；平台适配器投递真人消息**不得**设置。带 `source` 的消息被视为内部注入：不经触发策略（不计数、不改写 `triggerType`），不过回复后冷却，不过指令解析（声明了 `ownerApproved` 的除外，见 [注入的文字不执行指令](../concepts/security-model.md#注入的文字不执行指令)），禁言与限速照常生效。带 `source` 的输入在 agent 里各自成一轮，不与别的输入叠加，注入方的来源应当标识发送方（`packages/schema-message/src/index.ts`）。
@@ -311,7 +311,6 @@ export default definePlugin({
 ## 8. 边界与注意事项
 
 - **没有 core 兜底路由**：core 不注册 `inbound:message` 监听，路由完全由 gateway 插件承担。不加载 gateway 时 `inbound:message` 无人消费，消息被静默丢弃，应把 gateway 视为必需件。
-- **`outbound:message` 直发仍被容忍但属旧路径**：契约注释说 emit 出站「将逐步迁移」（`packages/api-gateway/src/index.ts`）。现状是两条路并存，新代码一律走 `dispatchOutbound()`。
 - **相位顺序是单一真相，只在 `@aalis/api-gateway` 改**：默认实现用 `INBOUND_PHASE_ORDER.filter(p => p !== DISPATCH)` 推导前置相位（`packages/plugin-gateway/src/index.ts`）。新增相位**只**改 `@aalis/api-gateway` 的常量数组，调度方零改动；不要在自己插件里硬编码相位顺序。
 - **`ingressMessage` 走内部路径而非再 emit**：默认实现里 `ingressMessage` 直接调 `processInbound`，刻意避免「emit → 自己监听 → 再处理」的事件总线递归歧义（`packages/plugin-gateway/src/index.ts`）。你若重写 gateway 应保持这一点。
 

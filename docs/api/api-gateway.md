@@ -150,4 +150,4 @@ export default definePlugin({
 ## 相关
 
 - 入站消息类型见 [schema-message](./schema-message.md)
-- 业务层**不应**再直接 `events.use.emit('outbound:message')` —— 改用 `dispatchOutbound` 走钩子链
+- 出站的约定（发出方经 `dispatchOutbound`，适配器监听 `outbound:message`）见 [gateway 服务](../services/gateway.md) 第 7 节的「出站的约定」

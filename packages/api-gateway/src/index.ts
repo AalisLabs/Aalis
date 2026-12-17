@@ -94,9 +94,6 @@ declare module '@aalis/api-events' {
 
 /**
  * Gateway 服务 —— 消息流编排中枢
- *
- * 业务层不应再直接 `emit('outbound:message')`，而应调用 `dispatchOutbound()`，
- * 以便所有出站消息都经过 outbound:dispatch 钩子链（脱敏、限速、审计等）。
  */
 export interface GatewayService {
   /**
@@ -107,11 +104,9 @@ export interface GatewayService {
   ingressMessage(message: IncomingMessage): Promise<void>;
 
   /**
-   * 派发一条出站消息。
-   *
-   * 替代 `events.emit('outbound:message', msg)` —— 后者将逐步迁移：
-   *   - 平台适配器仍可监听 `outbound:message` 接收最终发送指令；
-   *   - 发出方应改用本接口，以经过 `outbound:dispatch` 钩子链。
+   * 派发一条出站消息：运行 `outbound:dispatch` 钩子链（脱敏、限速、审计等中间件挂在这里），默认动作 emit `outbound:message`。
+   * 约定：发出方经本接口发出站消息，平台适配器监听 `outbound:message` 接收最终发送指令。以网关为可选依赖的发出方在网关不在时
+   * 直接 emit `outbound:message`，这条路不经钩子链。
    *
    * 消息带文字对象（`text`）时，先按这条消息所在会话（`{ sessionId, platform }`）的语言把它渲染进 content，再走钩子链；
    * i18n 缺席或渲染抛错时按原文渲染。

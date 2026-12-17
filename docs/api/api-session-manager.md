@@ -200,7 +200,7 @@ function placeLabel(place: Pick<PlaceInfo, 'name'>): string | TextRef;
 interface SessionManagerService {
   createSession(opts?, creation?: SessionCreation): Promise<SessionInfo>;
   getSession(id: string): SessionInfo | undefined;
-  listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[];
+  listSessions(filter?: { parentId?: string | null }): SessionInfo[];
   updateSession(id, updates: SessionUpdates): Promise<SessionInfo>;   // metadata 合并式改
   ensureSession(id, patch?): Promise<SessionInfo>;
   deleteSession(id: string): Promise<void>;                            // 叫停名下的事、等停完，再发 session:deleted、清数据

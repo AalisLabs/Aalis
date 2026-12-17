@@ -5,9 +5,9 @@
 // ════════════════════════════════════════════════════════════
 
 import type { CheckpointChange, CheckpointService } from '@aalis/api-checkpoint';
-import type { ReachService } from '@aalis/api-reach';
+import type { ReachCredential } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
-import type { SessionMethodResult } from '@aalis/api-session-protocol';
+import type { SessionMethodResult, SessionPeer } from '@aalis/api-session-protocol';
 import { type BoundStorage, isStorageNotFound } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
@@ -17,7 +17,8 @@ import { t } from './texts.js';
 
 interface ChangesDeps {
   checkpoint: ServiceSelection<CheckpointService>;
-  reach: ServiceSelection<ReachService>;
+  /** 读现在的内容用的这条连接的凭据（同回滚的写回）；没有时读不了 */
+  localFilesCredential(sessionId: string, peer: SessionPeer): Promise<ReachCredential | undefined>;
   storage: Pick<BoundStorage, 'local'>;
   requireSession(id: string): SessionInfo;
 }
@@ -71,10 +72,7 @@ export function createChanges(deps: ChangesDeps): Pick<MethodHandlers, 'changes/
       try {
         const before = await change.original();
         if (before === undefined) return unavailable(t('changeNoBackup'));
-        const { identity } = conn.peer;
-        const credential = deps.reach.present
-          ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
-          : undefined;
+        const credential = await deps.localFilesCredential(sessionId, conn.peer);
         const files = credential && deps.storage.local(credential);
         if (!files) return unavailable(t('changeNoLocalFiles'));
         const size = await files.stat(path).then(

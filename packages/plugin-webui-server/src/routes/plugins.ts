@@ -96,13 +96,15 @@ export function reportSaveFailure(
 
 /**
  * 从配置文档删掉一个实例的段与停用标记（同名插件再登记时不以停用态登记）并落盘，交回写没写进文件。没写进时撤回文档里的改动，
- * 免得下一次任意保存把这次没删成的删除写进文件；宿主拒写回 409、别的写入失败回 500，原因按 notSaved 写
+ * 免得下一次任意保存把这次没删成的删除写进文件；restorable 在失败时说不撤回的两样都不撤回，等保存期间段又被写进来的只留着段
+ * （见下）。宿主拒写回 409、别的写入失败回 500，原因按 notSaved 写
  */
 async function removeSection(
   doc: HostConfig,
   res: express.Response<ErrorResponse>,
   instanceId: string,
   notSaved: (error: string | TextRef) => TextRef,
+  restorable: () => boolean = () => true,
 ): Promise<boolean> {
   const previous = doc.getPluginConfig(instanceId);
   const wasDisabled = doc.isPluginDisabled(instanceId);
@@ -112,8 +114,14 @@ async function removeSection(
     await doc.save();
     return true;
   } catch (err) {
-    doc.setPluginConfig(instanceId, previous);
-    doc.setPluginEnabled(instanceId, !wasDisabled);
+    if (restorable()) {
+      // 段又在了：等保存期间配置文档的别的持有者写进了这个实例（setPluginConfig 不挡等着卸载的实例），那是更新的改动，
+      // 不拿删之前的盖掉
+      if (!hasSection(doc, instanceId)) doc.setPluginConfig(instanceId, previous);
+      // 停用标记不跟段一起判：写段不碰它，段被写回时它仍是这次删除拿掉的那个值，实例也没卸载、还是删之前的启停，
+      // 照删之前的放回，下一次保存才不会把它的启停写错
+      doc.setPluginEnabled(instanceId, !wasDisabled);
+    }
     res.status(isConfigSaveRefused(err) ? 409 : 500).json({ error: notSaved(textOf(err)) });
     return false;
   }
@@ -756,11 +764,13 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('notLeftover', { instance: instanceId }) });
       return;
     }
-    if (
-      !(await removeSection(doc, res, instanceId, error => t('leftoverNotDeleted', { instance: instanceId, error })))
-    ) {
-      return;
-    }
+    const { moduleName } = parseInstanceId(instanceId);
+    // 等保存期间扫描装上了它的模块就不撤回：装上时是按没有这一段登记的（主实例取缺省配置，后缀实例没有段不登记），文档里没有
+    // 这一段正与运行状态一致，也是删段要的结果，磁盘上的旧段由下一次保存去掉；期间对它的启停、改配置也都留着。只看模块登记没有，
+    // 不看加载失败：装着却加载失败的包没登记，段照样撤回，等包修好还用得上
+    const restorable = () => !pm.getStatus().some(entry => entry.name === moduleName);
+    const notSaved = (error: string | TextRef) => t('leftoverNotDeleted', { instance: instanceId, error });
+    if (!(await removeSection(doc, res, instanceId, notSaved, restorable))) return;
     res.json({ ok: true, message: t('leftoverDeleted', { instance: instanceId }) });
   });
 

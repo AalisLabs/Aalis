@@ -15,7 +15,7 @@ import type { Events } from '@aalis/api-events';
 import { type GatewayService, inOrder, type Tails } from '@aalis/api-gateway';
 import type { AttachmentReceipt, SessionAttachmentsService } from '@aalis/api-media';
 import type { CompressionService } from '@aalis/api-memory';
-import type { ReachService } from '@aalis/api-reach';
+import type { ReachCredential } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import { RPC_ERROR_CODES, type SessionMethodParams, type SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
@@ -49,8 +49,8 @@ interface TurnControlDeps {
   signal: AbortSignal;
   agent: ServiceSelection<AgentService>;
   checkpoint: ServiceSelection<CheckpointService>;
-  /** 回滚与撤销写回本机文件时按发起的那条连接签发凭据；不在时检查点不写回、如实报错 */
-  reach: ServiceSelection<ReachService>;
+  /** 回滚与撤销写回本机文件用的这条连接的凭据；没有时检查点不写回、如实报错 */
+  localFilesCredential(sessionId: string, peer: SessionPeer): Promise<ReachCredential | undefined>;
   compression: ServiceSelection<CompressionService>;
   todoList: ServiceSelection<TodoListService>;
   commands: ServiceSelection<CommandService>;
@@ -202,11 +202,7 @@ export function createTurnControl(
   async function rewinder(sessionId: string, peer: SessionPeer) {
     if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
     const checkpoint = deps.checkpoint.use;
-    const { identity } = peer;
-    const credential = deps.reach.present
-      ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
-      : undefined;
-    return { checkpoint, credential };
+    return { checkpoint, credential: await deps.localFilesCredential(sessionId, peer) };
   }
 
   /** 范围操作要求会话空闲，单轮只检查互斥和会话是否存在。操作期间挡住发送、压缩与别的回滚。 */

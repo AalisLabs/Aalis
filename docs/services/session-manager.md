@@ -27,7 +27,7 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 // 自生成的 id 与平台无关（子会话一样，不带父会话的 id）：适配器按会话记下的地址认领与出站，不看 id
 createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo>;
 getSession(id: string): SessionInfo | undefined;
-listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[];
+listSessions(filter?: { parentId?: string | null }): SessionInfo[];
 updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo>;   // metadata 与原有的合并（顶层键整键替换）
 // 按精确 id 幂等 upsert：命中 → 合并式 update（发 session:updated）；未命中 → 以传入 id（不自生成）建记录（状态缺省：有回合在跑为 active，否则 waiting；发 session:created）。
 // 供在会话表里没有的会话上写设置时按原样 id 建档。按 id 建出的记录没有出生平台与创建来源，不会成为 IM 房间：房间只由 openRoom 建档（§6.6）。
@@ -348,8 +348,10 @@ class MySessionManager implements SessionManagerService {
   getSession(id: string) {
     return this.sessions.get(id);
   }
-  listSessions() {
-    return [...this.sessions.values()];
+  /** parentId 为 null 时只列根会话：会话服务的会话列表按它取根会话 */
+  listSessions({ parentId }: { parentId?: string | null } = {}) {
+    const all = [...this.sessions.values()];
+    return parentId === undefined ? all : all.filter(s => (s.parentId ?? null) === parentId);
   }
   async updateSession(id: string, { metadata, ...rest }: SessionUpdates) {
     const s = this.sessions.get(id);

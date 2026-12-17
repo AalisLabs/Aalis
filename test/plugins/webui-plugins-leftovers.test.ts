@@ -47,15 +47,21 @@ const SECRETS = {
 
 const keyed = { apiKey: { type: 'string', label: 'K', secret: true } } as const;
 
-/** 装着的 here、停用的 off，broken 装着却加载失败；gone 与 gone:2 没有装载。保存失败按 failSave 抛出，密钥文件按 failSecrets 写不成 */
+/**
+ * 装着的 here、停用的 off，broken 装着却加载失败；gone 与 gone:2 没有装载，扫描时装上 gone。保存失败按 failSave 抛出，给了
+ * failSave.held 时下一次保存等它落定（拒绝即这次保存失败），密钥文件按 failSecrets 写不成
+ */
 async function world() {
-  const failSave: { error?: Error } = {};
+  const failSave: { error?: Error; held?: Promise<void> } = {};
   const failSecrets = { on: false };
   const savedSecrets: Record<string, unknown>[] = [];
   // 宿主的文档沿用传入的 disabledPlugins 数组：每次给一份新的，前一条用例的启停改不到这里
   const { app, store } = hostedApp(structuredClone(DOC), {
     provider: {
       save: () => {
+        const held = failSave.held;
+        failSave.held = undefined;
+        if (held) return held;
         if (failSave.error) throw failSave.error;
       },
     },
@@ -77,6 +83,14 @@ async function world() {
   const source = {
     loadFailure: (name: string) => (name === 'broken' ? '入口没有默认导出插件定义' : undefined),
     declaredProvides: () => undefined,
+    rescan: async () => {
+      await registerFromDoc(
+        app,
+        store,
+        definePlugin({ name: 'gone', configSchema: { url: { type: 'string', label: 'U' } }, apply() {} }),
+      );
+      return ['gone'];
+    },
   } as unknown as PluginSourceService;
   const { expressApp, invoke } = captureRoutes();
   registerPluginRoutes(expressApp, {
@@ -92,12 +106,17 @@ async function world() {
   });
   return {
     doc,
+    pm: bound.plugins.use,
     failSave,
     failSecrets,
     savedSecrets,
     list: async () => (await invoke('GET /api/plugins', {})).body as Record<string, unknown>,
     removeLeftover: (instanceId: string) =>
       invoke('DELETE /api/plugins/:instanceId/leftover', { params: { instanceId } }),
+    scan: () => invoke('POST /api/plugins/scan', {}),
+    disable: (name: string) => invoke('POST /api/plugins/:name/disable', { params: { name } }),
+    configure: (name: string, config: Record<string, unknown>) =>
+      invoke('PUT /api/plugins/:name/config', { params: { name }, body: { config } }),
     removeSecret: (key: string) => invoke('DELETE /api/secrets/:key', { params: { key } }),
   };
 }
@@ -158,6 +177,57 @@ describe('DELETE /api/plugins/:instanceId/leftover', () => {
     w.failSave.error = undefined;
     await w.doc.save();
     expect(w.savedSecrets).toEqual([]);
+  });
+
+  it('等落盘期间扫描装上了这个插件、改配置写进了它的段，随后落盘失败：别人写进来的段与启停标记留着，不拿删之前的盖回去', async () => {
+    const w = await world();
+    let fail!: (error: Error) => void;
+    w.failSave.held = new Promise((_, reject) => {
+      fail = reject;
+    });
+    const removing = w.removeLeftover('gone');
+    expect((await w.scan()).status).toBe(200);
+    expect((await w.configure('gone', { url: 'ws://new' })).status).toBe(200);
+    fail(new Error('磁盘满了'));
+    expect((await removing).status).toBe(500);
+    expect(w.doc.getPluginConfig('gone')).toEqual({ url: 'ws://new' });
+    expect(w.doc.isPluginDisabled('gone')).toBe(false);
+  });
+
+  /** 删 gone 留下的段，落盘挂住；during 做完之后落盘失败，交回删段的回执 */
+  async function failedWhile(w: Awaited<ReturnType<typeof world>>, during: () => Promise<void>) {
+    let fail!: (error: Error) => void;
+    w.failSave.held = new Promise((_, reject) => {
+      fail = reject;
+    });
+    const removing = w.removeLeftover('gone');
+    await during();
+    fail(new Error('磁盘满了'));
+    return removing;
+  }
+
+  it('等落盘期间扫描装上了这个插件、没人写它的段，随后落盘失败：段与停用标记都不写回，文档与按缺省配置在跑的插件一致', async () => {
+    const w = await world();
+    const removed = await failedWhile(w, async () => {
+      expect((await w.scan()).status).toBe(200);
+    });
+    expect(removed.status).toBe(500);
+    expect(Object.hasOwn(w.doc.get('plugins'), 'gone')).toBe(false);
+    expect(w.doc.isPluginDisabled('gone')).toBe(false);
+    expect(w.pm.getPlugin('gone')?.state).toBe('active');
+  });
+
+  it('原来没停用、等落盘期间扫描装上并停用了它，随后落盘失败：保持停用，不被盖成启用', async () => {
+    const w = await world();
+    w.doc.setPluginEnabled('gone', true);
+    const removed = await failedWhile(w, async () => {
+      expect((await w.scan()).status).toBe(200);
+      expect((await w.disable('gone')).status).toBe(200);
+    });
+    expect(removed.status).toBe(500);
+    expect(w.doc.isPluginDisabled('gone')).toBe(true);
+    expect(Object.hasOwn(w.doc.get('plugins'), 'gone')).toBe(false);
+    expect(w.pm.getPlugin('gone')?.state).toBe('disabled');
   });
 });
 

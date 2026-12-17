@@ -125,9 +125,3 @@ export function collectLocalPackageDeps(
   }
   return out;
 }
-
-/** 从本轮发现结果里挑出**尚未登记**的候选（按 id）。纯函数，便于单测 */
-export function pickFreshClients<T extends { id: string }>(known: Iterable<string>, discovered: readonly T[]): T[] {
-  const seen = new Set(known);
-  return discovered.filter(c => !seen.has(c.id));
-}

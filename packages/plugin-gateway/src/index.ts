@@ -146,7 +146,8 @@ function runGateway({
   }
 
   /**
-   * 入站处理：按 INBOUND_PHASE_ORDER 顺序运行四个命名相位。
+   * 入站处理：按 INBOUND_PHASE_ORDER 顺序运行四个命名相位。服务的 ingressMessage 就是它：直接走内部处理路径，避免事件总线
+   * 递归带来的歧义；这条输入落定（所在的一轮结束、被放掉或在相位里被挡下）时返回。
    *
    * 相位规则（hooks.run 返回 false 即被某 handler swallow，整个管道立即停止）：
    *   1. inbound:command  — plugin-commands 在此拦截命令与意图确认的回复；命中则不进入后续相位
@@ -298,15 +299,7 @@ function runGateway({
     void processInbound(msg);
   });
 
-  const service: GatewayService = {
-    async ingressMessage(message) {
-      // 直接走内部处理路径，避免事件总线递归带来的歧义；这条输入落定（所在的一轮结束、被放掉或在相位里被挡下）时返回
-      await processInbound(message);
-    },
-    async dispatchOutbound(message) {
-      await dispatchOutbound(message);
-    },
-  };
+  const service: GatewayService = { ingressMessage: processInbound, dispatchOutbound };
 
   provide.use(gateway, service);
 }

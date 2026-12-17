@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import { type SessionItem, SessionItemSchema } from '../../packages/api-session-protocol/src/index.js';
 import {
+  BOUNDING_PAGES,
   type HistoryQuery,
   type MergeContext,
   mergeArchive,
@@ -76,19 +77,22 @@ function readPage(
   });
 }
 
-/** 每页都与一次交回全部存档的后端对照，连同条目编号、时间戳与游标一起比。 */
+/**
+ * 每页都与一次交回全部存档的后端对照，连同条目编号、时间戳与游标一起比；读到了定界上限（BOUNDING_PAGES 页）的不比，
+ * 那样的页按读到的切。widest 是向存档要的最多的一次
+ */
 async function checkedPage(stored: Message[], limit: number, before?: string, open: HistoryQuery['open'] = new Map()) {
   const query = { limit, before, open };
-  let readAll = false;
+  let widest = 0;
   const recent: MemoryService['getFullHistory'] = async (_, count = Infinity) => {
     expect(count).toBeLessThan(Infinity);
-    readAll ||= count >= stored.length;
+    widest = Math.max(widest, count);
     return stored.slice(-count);
   };
   const whole = await readPage(async () => stored, { ...query, open: new Map(open) });
   const actual = await readPage(recent, query);
-  expect(actual).toEqual(whole);
-  return { ...actual, readAll };
+  if (widest < BOUNDING_PAGES * (limit + 1)) expect(actual).toEqual(whole);
+  return { ...actual, readAll: widest >= stored.length, widest };
 }
 
 describe('历史分页', () => {
@@ -107,12 +111,15 @@ describe('历史分页', () => {
   const stamp = (messages: Message[]) => messages.map((m, timestamp) => ({ ...m, timestamp }));
   const previous = Array.from({ length: 200 }, (_, i) => reply(`t${i}`));
   const group = Array.from({ length: 40 }, () => ask());
+  // 隔着这 40 条群消息的几条用例一页取 11 条：上一轮的记录 t199 在页尾之前 48 条以内，读到 48 条就见到它，不碰定界的上限（96 条）
+  const spaced = 11;
 
-  it('中途退出或回合记录损坏，即使前面已有别轮的记录也读到头', async () => {
+  it('中途退出或回合记录损坏，即使前面已有别轮的记录也读到定界的上限，页首照样是这一轮的开头', async () => {
     for (const turnRecord of [undefined, null, { outcome: '未知' }]) {
       const last = { ...ask(), metadata: { turnId: 'a', turnRecord } };
       const page = await checkedPage(stamp([...previous, ask('a'), last]), 1);
-      expect(page.readAll).toBe(true);
+      expect(page.widest).toBe(BOUNDING_PAGES * 2);
+      expect(page.before).toBe('200');
     }
   });
 
@@ -142,13 +149,13 @@ describe('历史分页', () => {
 
   it('只看见补记要继续找自己的记录，向前扩进来的另一轮也要找全', async () => {
     const stored = stamp([...previous, ask('a'), ...group, reply('a'), reply('b'), late('a'), reply('c'), late('b')]);
-    const page = await checkedPage(stored, 1);
+    const page = await checkedPage(stored, spaced);
     expect(page.before).toBe('200');
     expect(page.readAll).toBe(false);
   });
 
   it('一轮中间隔着很多群消息，读到这轮记录之前的另一条记录才够', async () => {
-    const page = await checkedPage(stamp([...previous, ask('a'), ...group, reply('a')]), 1);
+    const page = await checkedPage(stamp([...previous, ask('a'), ...group, reply('a')]), spaced);
     expect(page.before).toBe('200');
     expect(page.readAll).toBe(false);
   });
@@ -156,17 +163,18 @@ describe('历史分页', () => {
   it('在途回合还没出现在页里也要向前找，只有自己的记录时也不能截断', async () => {
     const open = new Map([['a', {}]]);
     for (const tail of [ask(), reply('a')]) {
-      const page = await checkedPage(stamp([...previous, ask('a'), ...group, tail]), 1, undefined, open);
+      const page = await checkedPage(stamp([...previous, ask('a'), ...group, tail]), spaced, undefined, open);
       expect(page.before).toBe('200');
       expect(page.readAll).toBe(false);
     }
   });
 
-  it('带回合编号的落单工具结果随本轮定界，不带编号的要读到头确认', async () => {
+  it('带回合编号的落单工具结果随本轮定界，不带编号的读到定界的上限', async () => {
     for (const turnId of ['a', undefined]) {
       const loose: Message = { role: 'tool', content: '结果', toolCallId: 'm', metadata: { turnId } };
       const page = await checkedPage(stamp([...previous, ask('a'), loose, reply('a')]), 2);
-      expect(page.readAll).toBe(turnId === undefined);
+      expect(page.widest).toBe(turnId === undefined ? BOUNDING_PAGES * 3 : 6);
+      expect(page.before).toBe('200');
     }
   });
 
@@ -176,7 +184,7 @@ describe('历史分页', () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return Math.floor((seed / 2 ** 32) * n);
     };
-    for (let sample = 0; sample < 300; sample++) {
+    for (let sample = 0; sample < 1000; sample++) {
       const messages: Message[] = [];
       const completed: string[] = [];
       const turns = 1 + random(12);
@@ -203,6 +211,60 @@ describe('历史分页', () => {
         before = page.before;
       } while (before !== undefined);
     }
+  });
+
+  /** 按快照的一页（100 条）读，记下每次向存档要的条数 */
+  async function counted(stored: Message[], open: HistoryQuery['open'] = new Map()) {
+    const counts: number[] = [];
+    const recent: MemoryService['getFullHistory'] = async (_, count = Infinity) => {
+      counts.push(count);
+      return stored.slice(-count);
+    };
+    return { ...(await readPage(recent, { limit: 100, open })), counts };
+  }
+  const chatter = (n: number) => Array.from({ length: n }, () => ask());
+
+  it('页里这一轮之前读不到别轮的记录（群里的第一轮）：读到页尾之前 8 页为止，按读到的切页，不读到存档开头', async () => {
+    const page = await counted(stamp([...chatter(20_000), ask('a'), reply('a')]));
+    expect(page.counts).toEqual([101, 202, 404, 808]);
+    expect(page.before).toBe('19902');
+  });
+
+  it('上一轮在五千条之前（很少开口的群）：读的条数同样到上限为止，不随这段距离增长', async () => {
+    const page = await counted(
+      stamp([...chatter(5_000), ask('z'), reply('z'), ...chatter(5_000), ask('a'), reply('a')]),
+    );
+    expect(page.counts).toEqual([101, 202, 404, 808]);
+    expect(page.before).toBe('9904');
+  });
+
+  it('读到上限还没读过等回执的回合记下的时刻：不当作已回滚，留在快照里，页首照样扩到它读到的最早一条', async () => {
+    const stored = stamp([
+      ...chatter(2_000),
+      ask('b'),
+      reply('b'),
+      ...chatter(500),
+      late('b'),
+      ...chatter(500),
+      ask('a'),
+      reply('a'),
+    ]);
+    const open = new Map([['b', { recorded: 2_001 }]]);
+    const page = await counted(stored, open);
+    expect(page.counts).toEqual([101, 202, 404, 808]);
+    expect(open.has('b')).toBe(true);
+    expect(page.before).toBe('2502');
+  });
+
+  it('一轮从开头到页尾长过定界的上限：按读到的切，页首是读到的最早一条，照样交回 before，下一页从那里接着往前', async () => {
+    const stored = stamp([...previous, ...Array.from({ length: 30 }, () => ask('a'))]);
+    const first = await checkedPage(stored, 1);
+    expect(first.widest).toBe(BOUNDING_PAGES * 2);
+    expect(first.before).toBe('214');
+    expect(first.items).toHaveLength(16);
+    const second = await checkedPage(stored, 1, first.before);
+    expect(second.before).toBe('200');
+    expect(second.items).toHaveLength(14);
   });
 });
 

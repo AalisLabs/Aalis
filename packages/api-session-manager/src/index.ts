@@ -205,26 +205,12 @@ export function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'c
   return session.parentId ? t('subtaskName', { t: session.createdAt }) : t('sessionName', { t: session.createdAt });
 }
 
-/** 建会话时调用方能给的字段：标题与任务指令只认同名字段，metadata 原样存下、不当成这些字段读 */
+/**
+ * 建会话时调用方能给的字段，只有这几个：会话的其余字段由会话管理推出或写入。标题与任务指令只认同名字段，metadata 原样存下、
+ * 不当成这些字段读
+ */
 export type NewSessionFields = Partial<
-  Omit<
-    SessionInfo,
-    | 'id'
-    | 'children'
-    | 'createdAt'
-    | 'updatedAt'
-    | 'kind'
-    | 'idGenerated'
-    | 'createdFrom'
-    | 'originPlatform'
-    | 'originChat'
-    | 'workspace'
-    | 'currentDir'
-    | 'originInstance'
-    | 'lastReplyAt'
-    | 'lastTurn'
-    | 'tokens'
-  >
+  Pick<SessionInfo, 'name' | 'title' | 'parentId' | 'status' | 'inputContext' | 'metadata'>
 >;
 
 /**
@@ -372,8 +358,8 @@ export interface SessionManagerService {
   createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo>;
   /** 获取指定会话（不存在返回 undefined）。openRoom 建的房间从发 session:created 起才取得到 */
   getSession(id: string): SessionInfo | undefined;
-  /** 列出会话（可按 parentId 和 status 过滤）。openRoom 建的房间从发 session:created 起才列出 */
-  listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[];
+  /** 列出会话（可按 parentId 过滤）。openRoom 建的房间从发 session:created 起才列出 */
+  listSessions(filter?: { parentId?: string | null }): SessionInfo[];
   /** 更新会话属性：metadata 与原有的合并（顶层键整键替换），发 `session:updated` */
   updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo>;
   /**

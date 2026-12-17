@@ -685,6 +685,24 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect(w.saved).toHaveLength(0);
   });
 
+  it.each([
+    ['启用', false],
+    ['停用', true],
+  ])('删%s的实例落盘期间，配置文档的别的持有者写进了它的段，随后写入失败：留着写进来的段，停用标记照删之前的放回', async (_, disabled) => {
+    const w = world(
+      { logLevel: 'error', plugins: { 'multi:x': { v: 3 } }, disabledPlugins: disabled ? ['multi:x'] : [] },
+      { failSave: true },
+    );
+    await w.boot(multi);
+    await registerFromDoc(w.app, w.store, multi, 'multi:x');
+    const removing = w.deleteInstance('multi:x');
+    w.app.bind({ hostConfig }).hostConfig.use.setPluginConfig('multi:x', { v: 5 });
+    expect((await removing).status).toBe(500);
+    expect(w.store.getPluginConfig('multi:x')).toEqual({ v: 5 });
+    expect(w.store.isPluginDisabled('multi:x')).toBe(disabled);
+    expect(w.app.plugins.getPlugin('multi:x')?.state, '没写进文件就不卸载').toBe(disabled ? 'disabled' : 'active');
+  });
+
   it('删实例时实例已被别处卸掉（内核返回 false、条目已不在）：照常回已删除，不说停机中', async () => {
     const w = world({ logLevel: 'error', plugins: { 'multi:x': { v: 3 } } });
     await w.boot(multi);

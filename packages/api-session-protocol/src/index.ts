@@ -885,7 +885,8 @@ export const SessionSubscribeParamsSchema = z.object({
 
 /**
  * 历史一页：before 取上一页（或快照）的 before，缺省是最新一页。limit 是计划归并的存档消息条数（缺省 100）。
- * 同一轮即使隔着其他消息也不拆页，向前扩入的回合也要读全，实际条数可能超过 limit。在途条目由快照与推送给出
+ * 页首向前扩到页里各轮的开头，即使隔着其他消息，向前扩入的回合也要读全，实际条数可能超过 limit。往前找开头最多读到页尾之前
+ * 8 × (limit + 1) 条，开头在这之前的一轮拆在两页里。在途条目由快照与推送给出
  */
 export const SessionHistoryParamsSchema = z.object({
   sessionId: z.string(),

@@ -71,7 +71,7 @@ import { type WebSocket, WebSocketServer } from 'ws';
 import { ADMIN_PATH, createAdminChannel } from './admin-channel.js';
 import { blockedStatus, createAttention, runtimeConfigOf } from './attention.js';
 import { createAuthSystem, openBrowser, ownerIdentity } from './auth.js';
-import { collectLocalPackageDeps, type DiscoveryEnv, discoverClients, pickFreshClients } from './client-discovery.js';
+import { collectLocalPackageDeps, type DiscoveryEnv, discoverClients } from './client-discovery.js';
 import { CLIENT_SWITCH_SCRIPT, clientSwitchTexts, renderClientSwitchPage } from './client-switch-page.js';
 import { pageLanguageOf, withAppName, withPageLanguage } from './html.js';
 import { createLayoutStore } from './layout.js';
@@ -588,16 +588,11 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     if (refused > 0) logger.use.warn(`前端的字典 ${file} 里有 ${refused} 条不合格，没有登记`);
   }
 
-  // 已发现的前端候选（开门时填充，逐个注册为 webui-client 服务 provider）。
-  const clientCandidates: ReturnType<typeof discoverClients> = [];
   /**
-   * 候选 id → 它那条 webui-client provider 的注销句柄。
-   *
-   * 单独一张表而不是往 ClientCandidate 上加字段：那个类型是 client-discovery 的产出契约，
-   * 「怎么注销」是本文件的注册细节，不该反向污染它。核对时只从数组里删掉候选是不够的——
-   * 服务池里那条 provider 还在，仍可能被解析到一个已删除的目录。
+   * 已发现的前端候选（开门时填充，逐个注册为 webui-client 服务 provider）：id → 显示名、目录与它那条 provider 的注销句柄。
+   * 核对时只从表里删掉候选是不够的：服务池里那条 provider 还在，仍可能被解析到一个已删除的目录。
    */
-  const clientProviderDisposers = new Map<string, () => void>();
+  const clientCandidates = new Map<string, { label: string; dir: string; dispose: () => void }>();
   /** 当前活跃前端目录 = 解析后的 webui-client 服务（servicePreferences 偏好 > 优先级 > 位次）。 */
   function currentClientDir(): string | undefined {
     // 动态查而不写进 uses：条目多由本插件代前端包登记，声明它会让本插件的按插件偏好也改到选择，静态目录的重挂只跟全局偏好
@@ -1148,7 +1143,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /**
    * **幂等**，可重复调用：装完一个 `aalis-interface` 包后要立刻重跑，否则它不会出现在服务偏好
    * 的下拉里、必须重启才看得见。幂等是硬要求而非优化：同一个条目 id 再代登记一次（provide.use）
-   * 不会顶掉前一条，服务容器里会堆出重复的条目。已登记过的 id 直接跳过（pickFreshClients）。
+   * 不会顶掉前一条，服务容器里会堆出重复的条目。候选表里已有的 id 直接跳过。
    *
    * 新增候选不主动切换前端。摘除消失的候选后，重新解析并挂载活跃前端。
    */
@@ -1179,12 +1174,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     // 留着的候选指向一个已不存在的目录——它仍在服务池里，被解析到就是整站 404。
     const scannedIds = new Set(scanned.map(c => c.id));
     let removed = 0;
-    for (let i = clientCandidates.length - 1; i >= 0; i--) {
-      const stale = clientCandidates[i];
-      if (scannedIds.has(stale.id)) continue;
-      clientProviderDisposers.get(stale.id)?.();
-      clientProviderDisposers.delete(stale.id);
-      clientCandidates.splice(i, 1);
+    for (const [id, stale] of clientCandidates) {
+      if (scannedIds.has(id)) continue;
+      stale.dispose();
+      clientCandidates.delete(id);
       removed++;
       logger.use.info(`前端已消失，摘除候选: ${stale.label} (${stale.dir})`);
     }
@@ -1194,25 +1187,19 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     // → 整站 404，而服务池里明明还有别的可用前端。
     if (removed > 0) remountActiveClient();
 
-    const fresh = pickFreshClients(
-      clientCandidates.map(c => c.id),
-      scanned,
-    );
-    clientCandidates.push(...fresh);
     // 把每个新发现的前端注册为 webui-client 服务的一个 provider（带 label，供服务偏好里切换）。
     // 代登记的优先级是 -1：外部插件在 apply 里主动提供的 webui-client（缺省 0）默认胜出，不看谁先登记，仍可被偏好切换。
     //
     // 代前端包登记：条目身份是前端**包名本身**——它是服务偏好里展示的 contextId，也是
     // servicePreferences['webui-client'] 里持久化的键，还是装卸闸按包名比对的对象。
-    for (const candidate of fresh) {
-      clientProviderDisposers.set(
-        candidate.id,
-        provide.use(
-          webuiClient,
-          { getClientDir: () => candidate.dir },
-          { label: candidate.label, entryId: candidate.id, priority: DISCOVERED_CLIENT_PRIORITY },
-        ),
+    for (const candidate of scanned) {
+      if (clientCandidates.has(candidate.id)) continue;
+      const dispose = provide.use(
+        webuiClient,
+        { getClientDir: () => candidate.dir },
+        { label: candidate.label, entryId: candidate.id, priority: DISCOVERED_CLIENT_PRIORITY },
       );
+      clientCandidates.set(candidate.id, { label: candidate.label, dir: candidate.dir, dispose });
       logger.use.info(`发现前端: ${candidate.label} (${candidate.dir})`);
     }
   }
@@ -1318,7 +1305,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   if (runFile !== undefined) runFileWrite = writeRunFile(runFile, url);
   logger.use.info(`WebUI 已启动: ${url}`);
   // 多前端时提示恢复页 URL：万一切到无切换 UI 的前端被卡住，可在此切回（详见 client-switch-page.ts）。
-  if (clientCandidates.length > 1) {
+  if (clientCandidates.size > 1) {
     logger.use.info(`检测到多个前端；若卡在某前端无切换入口，可访问恢复页切回: ${url}__clients`);
   }
   const tokenHint =

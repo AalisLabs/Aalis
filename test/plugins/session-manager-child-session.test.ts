@@ -66,6 +66,24 @@ describe('createChildSession：父会话未建档时兜底建档', () => {
   });
 });
 
+describe('listSessions：按 parentId 过滤', () => {
+  it('不给 parentId（不带过滤或过滤是空的）列出全部会话，给 null 只列根会话，给 id 只列它的子会话', async () => {
+    const { app, sm } = await setup();
+    const root = await sm.createSession({ name: '<根>' });
+    const child = await sm.createChildSession(root.id, { name: '<子>' });
+    const ids = (filter?: { parentId?: string | null }) =>
+      sm
+        .listSessions(filter)
+        .map(s => s.id)
+        .sort();
+    expect(ids()).toEqual([root.id, child.id].sort());
+    expect(ids({})).toEqual([root.id, child.id].sort());
+    expect(ids({ parentId: null })).toEqual([root.id]);
+    expect(ids({ parentId: root.id })).toEqual([child.id]);
+    await app.stop();
+  });
+});
+
 describe('子会话增删：父会话的子会话列表变了，发 session:updated', () => {
   it('建子会话先发子会话的 session:created，再发父会话的 session:updated；删子会话先发 session:deleted，再发父会话的 session:updated', async () => {
     const { app, host, sm } = await setup();

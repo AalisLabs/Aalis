@@ -777,11 +777,7 @@ class SessionManager implements SessionManagerService {
       );
     }
     const originChat: OriginChat = { type, multiParty, ...(selfId === undefined ? {} : { selfId }), targetId };
-    const session = this.register(
-      id,
-      { status: 'waiting' },
-      { originPlatform: platform, originChat, idGenerated: true },
-    );
+    const session = this.register(id, {}, { originPlatform: platform, originChat, idGenerated: true });
     this.opening.set(
       id,
       this.settle(session).finally(() => this.opening.delete(id)),
@@ -1014,18 +1010,13 @@ class SessionManager implements SessionManagerService {
     return session && !this.unwritten.has(session) ? session : undefined;
   }
 
-  listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[] {
+  listSessions(filter?: { parentId?: string | null }): SessionInfo[] {
     let result = [...this.sessions.values()].filter(s => !this.unwritten.has(s));
-    if (filter) {
-      if (filter.parentId !== undefined) {
-        if (filter.parentId === null) {
-          result = result.filter(s => !s.parentId);
-        } else {
-          result = result.filter(s => s.parentId === filter.parentId);
-        }
-      }
-      if (filter.status) {
-        result = result.filter(s => s.status === filter.status);
+    if (filter?.parentId !== undefined) {
+      if (filter.parentId === null) {
+        result = result.filter(s => !s.parentId);
+      } else {
+        result = result.filter(s => s.parentId === filter.parentId);
       }
     }
     return result.sort((a, b) => b.updatedAt - a.updatedAt);

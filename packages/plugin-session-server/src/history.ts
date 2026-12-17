@@ -810,11 +810,21 @@ export type HistoryQuery = {
 };
 
 /**
+ * 定界最多读到页尾之前这么多页（每页按 limit + 1 条算），即从 limit + 1 条读起翻三倍：缺省一页 100 条时读到 808 条，取最新一页
+ * 几次读的总条数是一页的 15 倍。不设上限时，这一轮之前读不到别轮的记录（会话的第一轮，或很少开口的群里上一轮在几千条群聊之前）
+ * 就一直往前读，读的条数随到上一轮的距离增长，最多读完整份存档。代价：一轮从开头到页尾跨过七页以上（缺省一页时七百多条）时，
+ * 它的开头在读到的范围之前，这一轮拆在两页里。取 8 是两头的取舍：读取开销是一页的常数倍，一轮要比七页还长才拆开
+ */
+export const BOUNDING_PAGES = 8;
+
+/**
  * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
  * 订阅快照传入 stamps 收集各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
  * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录，读过记录时刻仍找不到的已被回滚，从快照 open 中去掉。
+ * 页尾之前读到 {@link BOUNDING_PAGES} 页仍不能定界的，不再往前读，按读到的切页：页里各轮以读到的最早一条为开头，等回执的回合
+ * 还没读过记录时刻的留在 open 里，没读完存档时页首就是读到的最早一条也照样交回 before。
  * skip 挑出不进历史的消息（在途回合落了库的那些），它们照样占位置。字段不对的消息（{@link wellFormed}）
  * 不进历史，也不占位置，读到了就记一条 warn。before 指向的消息已不在存档里（被回滚删掉）时回 not-found。
  */
@@ -838,6 +848,8 @@ export async function readHistory(
       if (exhausted) throw failure('not-found', t('historyCursorExpired', { before: String(before) }));
       continue;
     }
+    // 不再往前读：存档读完了，或页尾之前读到了定界的上限
+    const last = exhausted || end >= BOUNDING_PAGES * (limit + 1);
     let start = Math.max(0, end - limit);
     const first = new Map<string, number>();
     const records = new Set<string>();
@@ -850,12 +862,16 @@ export async function readHistory(
     // 最早的记录只能给后面的回合定界。快照里的在途回合可能还没出现在读回的这一段里。
     const [oldest] = records;
     const complete = (turn: string) =>
-      exhausted || (oldest !== undefined && turn !== oldest && (records.has(turn) || open.has(turn)));
+      last || (oldest !== undefined && turn !== oldest && (records.has(turn) || open.has(turn)));
     for (const [turn, { recorded }] of open) {
       if (recorded !== undefined && !records.has(turn)) {
-        if (!exhausted && (stored[0].timestamp ?? Infinity) >= recorded) continue read;
-        open.delete(turn);
-        continue;
+        if (!exhausted && (stored[0].timestamp ?? Infinity) >= recorded) {
+          // 记录还可能在读到的范围之前：往前读；到了上限不当作已回滚，留在快照里
+          if (!last) continue read;
+        } else {
+          open.delete(turn);
+          continue;
+        }
       }
       if (!complete(turn)) continue read;
       start = Math.min(start, first.get(turn) ?? start);
@@ -865,10 +881,10 @@ export async function readHistory(
       if (turn !== undefined) {
         if (!complete(turn)) continue read;
         start = Math.min(start, first.get(turn)!);
-      } else if (!exhausted && loose.has(raw[i])) continue read; // 无编号的落单结果，调用可能还在更早处
+      } else if (!last && loose.has(raw[i])) continue read; // 无编号的落单结果，调用可能还在更早处
       if (i === start && i > 0 && (loose.has(raw[i]) || sameGroup(raw[i - 1], raw[i]))) start--;
     }
-    if (start === 0 && !exhausted) continue;
+    if (start === 0 && !last) continue;
     const dropped = stored.length - raw.length;
     if (dropped > 0) logger.warn(`会话 ${sessionId} 的存档里读到 ${dropped} 条字段不对的消息，没进历史`);
     // 回复的投递失败记在回复之后，可能落在更新的一页：从这一页的开头往后全看
@@ -879,6 +895,6 @@ export async function readHistory(
       idOf,
       stamps,
     );
-    return start > 0 ? { items, before: idOf(raw[start]) } : { items };
+    return start > 0 || !exhausted ? { items, before: idOf(raw[start]) } : { items };
   }
 }

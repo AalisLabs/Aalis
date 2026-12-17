@@ -14,7 +14,7 @@ import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
 import { roomAddressOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
-import { type Features, sessionProtocol } from '@aalis/api-session-protocol';
+import { type Features, type SessionPeer, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { todoList } from '@aalis/api-todo-list';
@@ -167,6 +167,15 @@ async function run(caps: Caps): Promise<void> {
     void events.use.emit('token:request', pinned ? { sessionId } : { sessionId, platform: platformName });
   };
 
+  /**
+   * 这条连接在这个会话上动本机文件的凭据：按它的入口平台与身份此刻能改的范围签发，回滚的写回与看改动读现在的内容都用它；
+   * 触及服务不在时没有
+   */
+  const localFilesCredential = async (sessionId: string, { identity }: SessionPeer) =>
+    caps.reach.present
+      ? caps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
+      : undefined;
+
   const inherited = new Set<string>();
   const isRunning = (id: string) => inherited.has(id) || timeline.isRunning(id);
   const approvalsOf = (sessionId: string) => approval.service.list({ sessionId });
@@ -227,7 +236,7 @@ async function run(caps: Caps): Promise<void> {
     signal,
     agent: caps.agent,
     checkpoint: caps.checkpoint,
-    reach: caps.reach,
+    localFilesCredential,
     compression: caps.compression,
     todoList: caps.todoList,
     commands: caps.commands,
@@ -250,7 +259,7 @@ async function run(caps: Caps): Promise<void> {
   });
   const changes = createChanges({
     checkpoint: caps.checkpoint,
-    reach: caps.reach,
+    localFilesCredential,
     storage: store,
     requireSession: sessions.requireSession,
   });
