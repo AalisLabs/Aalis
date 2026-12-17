@@ -58,11 +58,22 @@ function provideLanguage(app: App, language: () => string, fail = false): { rend
 }
 
 describe('宿主的键', () => {
-  it('文件开头有一行规则说明，顶层依次是宿主设置、宿主自己记的四个键', () => {
+  it('文件开头的说明由落盘的一方交来：没交时没有；交了文字对象的按语言渲染', () => {
+    const bare = host();
+    expect(describeConfig(bare.app, bare.store).header).toEqual([]);
+    const plain = hostedApp({}, { provider: { header: '写在最前面的一句' } });
+    apps.push(plain.app);
+    expect(describeConfig(plain.app, plain.store).header).toEqual(['写在最前面的一句']);
+    const localized = hostedApp({}, { provider: { header: t('topLabel') } });
+    apps.push(localized.app);
+    expect(describeConfig(localized.app, localized.store).header).toEqual(['顶层键']);
+    provideLanguage(localized.app, () => 'en');
+    expect(describeConfig(localized.app, localized.store).header).toEqual(['Top-level key']);
+  });
+
+  it('顶层依次是宿主设置、宿主自己记的四个键', () => {
     const { app, store } = host();
     const notes = describeConfig(app, store);
-    expect(notes.header).toHaveLength(1);
-    expect(notes.header[0]).toContain('行尾');
     expect(notes.keys.map(note => note.key)).toEqual([
       'logLevel',
       'stopTimeoutSeconds',
@@ -165,17 +176,37 @@ describe('插件段', () => {
     ]);
   });
 
-  it('密钥括注「填写后移进 secrets.yaml」', async () => {
+  it('密钥括注「填写后移进 密钥存储」', async () => {
     const notes = await notesFor({});
-    expect(at(notes, 'plugins', 'zz-notes', 'key')?.lines).toEqual(['密钥（填写后移进 secrets.yaml）']);
+    expect(at(notes, 'plugins', 'zz-notes', 'key')?.lines).toEqual(['密钥（填写后移进 密钥存储）']);
+  });
+
+  it('密钥括注里的去处用宿主给密钥存储的称呼，组里的密钥字段也一样', async () => {
+    const grouped = definePlugin({
+      name: 'zz-grouped',
+      configSchema: {
+        key: { type: 'string', label: '密钥', secret: true },
+        conn: { label: '连接', fields: { token: { type: 'string', label: '令牌', secret: true } } },
+      },
+      apply() {},
+    });
+    const { app, store } = hostedApp(
+      { plugins: { 'zz-grouped': {} } },
+      { secrets: { values: {}, label: 'vault.yaml' } },
+    );
+    apps.push(app);
+    await registerFromDoc(app, store, grouped);
+    const notes = describeConfig(app, store);
+    expect(at(notes, 'plugins', 'zz-grouped', 'key')?.lines).toEqual(['密钥（填写后移进 vault.yaml）']);
+    expect(at(notes, 'plugins', 'zz-grouped', 'conn', 'token')?.lines).toEqual(['令牌（填写后移进 vault.yaml）']);
   });
 
   it('默认值在文件里看不到时括注：没有这个键、空值与空串占位都算，填了就不注', async () => {
-    const hinted = ['连接串：库的地址（填写后移进 secrets.yaml、留空用默认值 db://x）'];
+    const hinted = ['连接串：库的地址（填写后移进 密钥存储、留空用默认值 db://x）'];
     for (const section of [{}, { uri: '' }, { uri: null }])
       expect(at(await notesFor(section), 'plugins', 'zz-notes', 'uri')?.lines, JSON.stringify(section)).toEqual(hinted);
     const filled = await notesFor({ model: 'm1', uri: { $secret: 'zz-notes.uri' } });
-    expect(at(filled, 'plugins', 'zz-notes', 'uri')?.lines).toEqual(['连接串：库的地址（填写后移进 secrets.yaml）']);
+    expect(at(filled, 'plugins', 'zz-notes', 'uri')?.lines).toEqual(['连接串：库的地址（填写后移进 密钥存储）']);
     // 默认值本来就写在文件里的不注
     expect(at(filled, 'plugins', 'zz-notes', 'model')?.lines.join('')).not.toContain('默认值');
   });
@@ -330,7 +361,6 @@ describe('语言', () => {
     expect(seen.renders).toBe(1);
     expect(at(english, 'plugins', 'zz-lang', 'model')?.lines).toEqual(['Model: Which model to use (required)']);
     expect(at(english, 'logLevel')?.lines).toEqual(['Log level: Log output level']);
-    expect(english.header[0]).toMatch(/^Whole-line comments/);
     language = 'zh-CN';
     expect(at(describeConfig(app, store), 'plugins', 'zz-lang', 'model')?.lines).toEqual(['模型：用哪个模型（必填）']);
   });

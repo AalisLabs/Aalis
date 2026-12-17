@@ -19,6 +19,7 @@ import {
   sameConfigValue,
   validateConfig,
 } from '@aalis/schema-config';
+import { toSource } from '@aalis/schema-i18n';
 import type { App } from './app.js';
 import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigNotes, type ConfigStore, type Persisted } from './config-store.js';
@@ -280,7 +281,7 @@ export function reloadFromDocument(
   const { config, dangling } = store.resolvePluginConfig(instanceId, entry.definition.configSchema);
   const changed = !sameConfigValue(config, entry.config);
   const reloading = changed ? app.plugins.reload(instanceId, { config }) : undefined;
-  if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling).source);
+  if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
   if (changed)
     app.logger.info(
       entry.state === 'disabled'
@@ -346,7 +347,7 @@ function syncPluginConfig(
   // 裁掉的字段里的引用不记成待删：那是手改留下的（如字段名写错），键留在密钥存储里，由人经 unreferencedSecrets 处置
   store.setPluginConfig(id, doc, { keepSecrets: true });
   // 拆出了密钥时文档换成了引用、与原段必然不同，一定走到这里
-  for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 secrets.yaml（键 ${p.key}）`);
+  for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 ${toSource(store.secretsLabel)}（键 ${p.key}）`);
   return true;
 }
 

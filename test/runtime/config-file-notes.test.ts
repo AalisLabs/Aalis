@@ -18,7 +18,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
-import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
+import { localize, resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';
 import { atomicWrite, quiet, settle, waitFor } from '../helpers/fs-watch.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -84,12 +84,21 @@ function world(yaml: string) {
 const flushed = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 describe('写出的文本', () => {
+  it('文件开头那句讲整行注释与行尾留言的说明由写 YAML 的 provider 交出，带英文', () => {
+    const { provider } = createFsYamlConfigProvider(tempFile('aalis.config.yaml', 'plugins: {}\n'), silentLogger());
+    expect(resolveText(provider.header as TextRef, ['en'])).toMatch(
+      /^Whole-line comments .* \(key: value {2}# note\)$/,
+    );
+  });
+
   it('经 host-config 保存：键上方写说明，行尾注释与键的次序照文件里的', async () => {
     const w = world('plugins:\n  zz-p:\n    b: x   # 我的话\n    a: 5\n# 我写的整行注释\nlogLevel: error\n');
     await w.register();
     await w.app.bind({ hostConfig }).hostConfig.use.save();
     const text = w.text();
-    expect(text.split('\n')[0]).toMatch(/^# .*行尾/);
+    expect(text.split('\n')[0]).toBe(
+      '# 两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',
+    );
     expect(text).toContain(
       '\n# 插件配置：每个插件实例一段，段名是实例 id\nplugins:\n  zz-p:\n    # 乙\n    b: x # 我的话\n    # 甲\n    a: 5\n',
     );

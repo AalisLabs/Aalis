@@ -20,7 +20,7 @@ import {
   isUnsafeConfigKey,
   ownConfigObject,
 } from '@aalis/schema-config';
-import { TextError } from '@aalis/schema-i18n';
+import { TextError, type TextRef } from '@aalis/schema-i18n';
 import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
 import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
 import { t } from './texts.js';
@@ -67,9 +67,14 @@ export interface ConfigProvider {
   assertSavable?(): void;
   /** 订阅外部对配置源的变更；返回 dispose。只供一个订阅方：配置文档（createConfigStore）订阅一次，别处不再订阅 */
   watch?(onChange: (next: ConfigDocument) => void): () => void;
+  /**
+   * 写在整份说明最前面的一句（{@link ConfigNotes.header}）：讲这种存法自己的规矩，如写成文件的实现交代哪些注释会被改写。
+   * 不提供时没有
+   */
+  readonly header?: string | TextRef;
 }
 
-/** 密钥存储的持久化层（Node 宿主是数据目录的 secrets.yaml）。约定同 {@link ConfigProvider} */
+/** 密钥存储的持久化层。约定同 {@link ConfigProvider} */
 export interface SecretProvider {
   save?(values: Record<string, unknown>): void | Promise<void>;
   watch?(onChange: (next: Record<string, unknown>) => void): () => void;
@@ -124,6 +129,10 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   readonly hasSecretStore: boolean;
   /** 密钥存储落不落盘（它的 provider 给了 save）：不落盘时写进密钥存储的值只在内存里 */
   readonly savesSecrets: boolean;
+  /** 密钥存储的称呼（{@link SecretStoreInit.label}，没给时是本包字典里的「密钥存储」） */
+  readonly secretsLabel: string | TextRef;
+  /** provider 交来的那句写在说明最前面的话（{@link ConfigProvider.header}） */
+  readonly header: string | TextRef | undefined;
   /**
    * 文档形态解析成运行态：`doc` 缺省取该实例在文档里的配置；`staged` 是还没提交的写入，优先于存储。
    * 悬空的引用原样留着并列在 dangling 里。顶层带标记的字段（schema 里写了 `session`，判定见 isSessionField）不进运行态：
@@ -161,6 +170,8 @@ export function assertSafePluginId(id: string): void {
 export interface SecretStoreInit {
   values: Record<string, unknown>;
   provider?: SecretProvider;
+  /** 给人看的称呼（写成文件的宿主给文件名）：填进说到密钥存储的报错、日志与配置说明。不给时是「密钥存储」 */
+  label?: string | TextRef;
 }
 
 /**
@@ -207,7 +218,7 @@ export function createConfigStore(
   // created 是宿主新建的键（提交时密钥存储里还没有的）：那时它可能已经写进密钥文件，留着，之后的落盘照判。
   // dropped 是宿主的写入换掉或删掉的段里引用的键，与经 removeSecret 点名要删的键：记号随那次还没落盘的改动走，改动被文件
   // 换下就作废，之后引用是手改去掉的，手改不触发删除。配置同步写回时被它裁掉的字段里的引用不记（keepSecrets），那些键
-  // 留着、没人引用；写进原处已有的键、手加进 secrets.yaml 还没被引用的键，都不在其中
+  // 留着、没人引用；写进原处已有的键、手加进密钥存储还没被引用的键，都不在其中
   const created = new Set<string>();
   const dropped = new Set<string>();
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
@@ -293,6 +304,8 @@ export function createConfigStore(
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
     savesSecrets: secrets?.provider?.save !== undefined,
+    secretsLabel: secrets?.label ?? t('secretStore'),
+    header: provider?.header,
     subscribe(fn) {
       const entry = { fn };
       subscribers.add(entry);

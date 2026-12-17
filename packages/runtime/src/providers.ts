@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import type { ConfigDocument, ConfigProvider, Logger, SecretProvider } from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
@@ -59,6 +60,7 @@ export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsY
       save: (config, notes) => file.save(previous => renderConfigText(fileDocument(config), previous, notes)),
       assertSavable: file.assertSavable,
       watch: file.watch,
+      header: t('configHeader'),
     },
   };
 }
@@ -67,6 +69,8 @@ interface FsSecretsProviderResult {
   /** 当前的键值（交给 `createConfigStore` 的 `secrets.values`） */
   values: Record<string, unknown>;
   provider: SecretProvider;
+  /** 给人看的称呼：文件名（交给 `createConfigStore` 的 `secrets.label`） */
+  label: string;
 }
 
 /**
@@ -88,5 +92,6 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
   return {
     values: file.initial,
     provider: { save: values => file.save(() => stringifyYaml(values, { lineWidth: 0 })), watch: file.watch },
+    label: basename(absPath),
   };
 }

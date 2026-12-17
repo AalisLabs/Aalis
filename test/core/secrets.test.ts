@@ -159,8 +159,8 @@ describe('resolveSecrets', () => {
       name: { $secret: 'k1' },
     });
     expect(dangling).toEqual([{ path: 'conns.token', key: 'gone' }]);
-    expect(describeDangling('p', dangling).source).toBe(
-      'p 引用的密钥不在 secrets.yaml 里，或在里面但值是空的：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
+    expect(describeDangling('p', dangling, 'vault.yaml').source).toBe(
+      'p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里补上这些键',
     );
   });
 

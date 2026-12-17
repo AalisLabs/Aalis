@@ -8,7 +8,7 @@
 
 import { provide, services } from '@aalis/kernel';
 import { defaultsFrom, sameConfigValue } from '@aalis/schema-config';
-import { TextError } from '@aalis/schema-i18n';
+import { TextError, toSource } from '@aalis/schema-i18n';
 import type { App } from './app.js';
 import { describeConfig } from './config-notes.js';
 import {
@@ -114,9 +114,11 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       const known = new Set(store.resolvePluginConfig(instanceId, schema).dangling.map(d => d.key));
       const introduced = dangling.filter(d => !known.has(d.key));
       if (introduced.length > 0) {
-        throw new TextError(t('danglingRejected', { instance: instanceId, items: secretPlaces(introduced) }));
+        throw new TextError(
+          t('danglingRejected', { instance: instanceId, store: store.secretsLabel, items: secretPlaces(introduced) }),
+        );
       }
-      app.logger.error(describeDangling(instanceId, dangling).source);
+      app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
     }
     // 运行态到这里才读：上面记悬空引用时，日志的订阅方可以在回调里再提交同一个实例
     const entry = app.plugins.getPlugin(instanceId);
@@ -163,7 +165,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     // 写成之后才记：落盘失败时值只在内存里；密钥存储不落盘的宿主没有写盘，不记
     if (store.savesSecrets)
       for (const { path, key } of placed)
-        app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);
+        app.logger.info(`已把 ${instanceId} 的 ${path} 写进 ${toSource(store.secretsLabel)}（键 ${key}）`);
     return { status: 'applied', reloaded, changed, trimmed };
   };
 

@@ -16,6 +16,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
+import { defineTexts, resolveSource, resolveText, type TextRef, textOf } from '../../packages/schema-i18n/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
@@ -150,7 +151,7 @@ describe('applyPluginConfig', () => {
     expect(w.savedSecrets.at(-1)).toEqual({ 'p.apiKey': 'sk-PLACEHOLDER-1' });
     expect(JSON.stringify(w.savedConfigs)).not.toContain('sk-PLACEHOLDER-1');
     expect(w.lines.join('\n')).not.toContain('sk-PLACEHOLDER-1');
-    expect(w.lines).toContain('info 已把 p 的 apiKey 写进 secrets.yaml（键 p.apiKey）');
+    expect(w.lines).toContain('info 已把 p 的 apiKey 写进 密钥存储（键 p.apiKey）');
   });
 
   it('原样交回引用：解析结果与运行态相同，不重建插件，照常落盘', async () => {
@@ -478,13 +479,13 @@ describe('applyPluginConfig', () => {
     expect(w.app.plugins.getPlugin('p:b')?.state).toBe('active');
   });
 
-  it('落盘被拒：不记「已把……写进 secrets.yaml」，值这时只在内存里', async () => {
+  it('落盘被拒：不记「已把……写进 密钥存储」，值这时只在内存里', async () => {
     const w = world({ plugins: { p: {} } });
     await registerFromDoc(w.app, w.store, probe('p').definition);
     w.failSecretsSave.times = 1;
     const result = await w.host().applyPluginConfig('p', { apiKey: 'typed-PLACEHOLDER' });
     expect(isConfigSaveRefused((result as { saveError?: unknown }).saveError)).toBe(true);
-    expect(w.lines.filter(l => l.includes('写进 secrets.yaml'))).toEqual([]);
+    expect(w.lines.filter(l => l.includes('写进 密钥存储'))).toEqual([]);
   });
 
   it('只有后缀实例在册时，对没登记的主实例提交配置被拒：按同模块定义新建的只有后缀实例', async () => {
@@ -544,7 +545,7 @@ describe('applyPluginConfig', () => {
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
     await expect(w.host().applyPluginConfig('p', { apiKey: { $secret: 'n' } })).rejects.toThrow(
-      'p 引用的密钥不在 secrets.yaml 里，或在里面但值是空的：apiKey（键 n）',
+      'p 引用的密钥不在 密钥存储 里，或在里面但值是空的：apiKey（键 n）',
     );
     await expect(w.host().applyPluginConfig('p', { apiKey: { $secret: 'e' } })).rejects.toThrow('apiKey（键 e）');
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1' });
@@ -1331,10 +1332,10 @@ describe('登记、同步与热重载', () => {
       conns: [{ url: 'u', token: { $secret: 'p.conns.token' } }],
     });
     expect(w.order).toEqual(['secrets', 'config']);
-    const moved = w.lines.filter(l => l.includes('移进 secrets.yaml'));
+    const moved = w.lines.filter(l => l.includes('移进 密钥存储'));
     expect(moved).toEqual([
-      'info 配置同步：已把 p 的 apiKey 移进 secrets.yaml（键 p.apiKey）',
-      'info 配置同步：已把 p 的 conns.token 移进 secrets.yaml（键 p.conns.token）',
+      'info 配置同步：已把 p 的 apiKey 移进 密钥存储（键 p.apiKey）',
+      'info 配置同步：已把 p 的 conns.token 移进 密钥存储（键 p.conns.token）',
     ]);
     expect(w.lines.join('\n')).not.toContain('PLACEHOLDER');
   });
@@ -1388,7 +1389,7 @@ describe('登记、同步与热重载', () => {
     expect(w.host().unreferencedSecrets()).toEqual(['p.apiKey']);
   });
 
-  it('默认值不是纯数据的定义：同步时抛错、不加载，它各实例的配置段原样留着，不记「已移进 secrets.yaml」；别的定义照常', async () => {
+  it('默认值不是纯数据的定义：同步时抛错、不加载，它各实例的配置段原样留着，不记「已移进 密钥存储」；别的定义照常', async () => {
     const w = world({
       plugins: {
         p: { apiKey: 'sk-PLACEHOLDER-P' },
@@ -1414,15 +1415,15 @@ describe('登记、同步与热重载', () => {
     expect(w.store.getPluginConfig('bad')).toEqual({ apiKey: 'sk-PLACEHOLDER-BAD', f: 'set' });
     expect(w.store.getPluginConfig('bad:x')).toEqual({ apiKey: 'sk-PLACEHOLDER-X' });
     expect(w.savedSecrets.at(-1)).toEqual({ 'p.apiKey': 'sk-PLACEHOLDER-P' });
-    expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([
-      'info 配置同步：已把 p 的 apiKey 移进 secrets.yaml（键 p.apiKey）',
+    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([
+      'info 配置同步：已把 p 的 apiKey 移进 密钥存储（键 p.apiKey）',
     ]);
     expect(w.lines.filter(l => l.includes('不加载'))).toEqual([
       'error 同步插件 "bad" 的配置失败，不加载: Error: The config value at "" is not plain data: function',
     ]);
   });
 
-  it('配置同步落盘被拒或写失败：不记「已移进 secrets.yaml」，只记没落盘', async () => {
+  it('配置同步落盘被拒或写失败：不记「已移进 密钥存储」，只记没落盘', async () => {
     // 首次加载批次：密钥文件拒写
     const w = world({ plugins: { p: { apiKey: 'sk-PLACEHOLDER-HAND' } } });
     w.failSecretsSave.times = 1;
@@ -1434,7 +1435,7 @@ describe('登记、同步与热重载', () => {
     ).loadAll();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(w.savedConfigs).toEqual([]);
-    expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([]);
+    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([]);
     expect(w.lines.filter(l => l.startsWith('warn 配置同步未落盘'))).toHaveLength(1);
 
     // 热重载：密钥文件写失败
@@ -1448,11 +1449,11 @@ describe('登记、同步与热重载', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     await pluginsSettled(h.app);
     expect(h.savedConfigs).toEqual([]);
-    expect(h.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([]);
+    expect(h.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([]);
     expect(h.lines.filter(l => l.startsWith('warn 配置同步落盘失败'))).toHaveLength(1);
   });
 
-  it('首次加载之后热扫描新装的插件：同步把明文移进密钥存储，落盘写成之后记「已移进 secrets.yaml」', async () => {
+  it('首次加载之后热扫描新装的插件：同步把明文移进密钥存储，落盘写成之后记「已移进 密钥存储」', async () => {
     const w = world({ plugins: { p: {}, q: { apiKey: 'sk-PLACEHOLDER-LATE' } } });
     const definitions = [probe('p').definition];
     const discovery = createPluginDiscovery(
@@ -1463,7 +1464,7 @@ describe('登记、同步与热重载', () => {
     );
     await discovery.loadAll();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([]);
+    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([]);
 
     const q = probe('q');
     definitions.push(q.definition);
@@ -1471,8 +1472,8 @@ describe('登记、同步与热重载', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(q.seen).toEqual([{ apiKey: 'sk-PLACEHOLDER-LATE', model: 'm1' }]);
     expect(w.savedConfigs.at(-1)?.plugins.q).toEqual({ apiKey: { $secret: 'q.apiKey' }, model: 'm1' });
-    expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([
-      'info 配置同步：已把 q 的 apiKey 移进 secrets.yaml（键 q.apiKey）',
+    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([
+      'info 配置同步：已把 q 的 apiKey 移进 密钥存储（键 q.apiKey）',
     ]);
   });
 
@@ -1644,10 +1645,10 @@ describe('登记、同步与热重载', () => {
     expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER' });
     expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ apiKey: { $secret: 'k' }, model: 'm1' });
     expect(p.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
-    expect(w.lines).toContain('info 配置同步：已把 p 的 apiKey 移进 secrets.yaml（键 k）');
+    expect(w.lines).toContain('info 配置同步：已把 p 的 apiKey 移进 密钥存储（键 k）');
   });
 
-  it('主实例已卸载、后缀实例还在册：文件里新加的后缀实例在同一轮热重载里补默认值、明文移进 secrets.yaml', async () => {
+  it('主实例已卸载、后缀实例还在册：文件里新加的后缀实例在同一轮热重载里补默认值、明文移进密钥存储', async () => {
     const w = world({ plugins: { p: {}, 'p:b': {} } });
     const p = probe('p', { reusable: true });
     const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store);
@@ -1898,7 +1899,7 @@ describe('配置不落盘的宿主', () => {
     expect(host.unreferencedSecrets()).toEqual([]);
   });
 
-  it('密钥存储也只在内存里：提交的密钥明文、同步移进密钥存储的明文都不记「secrets.yaml」（没有写盘）', async () => {
+  it('密钥存储也只在内存里：提交的密钥明文、同步移进密钥存储的明文都不记「密钥存储」（没有写盘）', async () => {
     const { logger, lines } = recorder();
     const { app, store } = hostedApp(
       { plugins: { p: { model: 'm1' }, q: { apiKey: 'x-PLACEHOLDER' } } },
@@ -1913,10 +1914,10 @@ describe('配置不落盘的宿主', () => {
     await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
     await macrotask();
     expect(store.getPluginConfig('q').apiKey).toEqual({ $secret: 'q.apiKey' });
-    expect(lines.filter(line => line.includes('secrets.yaml'))).toEqual([]);
+    expect(lines.filter(line => line.includes('密钥存储'))).toEqual([]);
   });
 
-  it('密钥存储落盘：提交的密钥明文写成之后照记「写进 secrets.yaml」', async () => {
+  it('密钥存储落盘：提交的密钥明文写成之后照记「写进 密钥存储」', async () => {
     const { logger, lines } = recorder();
     const { app, store } = hostedApp(
       { plugins: { p: { model: 'm1' } } },
@@ -1926,8 +1927,112 @@ describe('配置不落盘的宿主', () => {
     await registerFromDoc(app, store, probe('p').definition);
     const host = app.bind({ hostConfig }).hostConfig.use;
     await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' });
-    expect(lines).toContain('info 已把 p 的 apiKey 写进 secrets.yaml（键 p.apiKey）');
+    expect(lines).toContain('info 已把 p 的 apiKey 写进 密钥存储（键 p.apiKey）');
     expect(lines).not.toContain('info 配置已保存');
+  });
+});
+
+describe('密钥存储的称呼', () => {
+  // 报错、日志与配置说明里说到密钥存储时用宿主交来的称呼（Node 宿主是文件名），没给时是「密钥存储」
+  it('宿主给了称呼：拒收悬空引用的报错、写进与移进的日志都用它', async () => {
+    const { logger, lines } = recorder();
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1' }, q: { apiKey: 'x-PLACEHOLDER' } } },
+      { logger, secrets: { values: {}, provider: { save: () => {} }, label: 'vault.yaml' } },
+    );
+    apps.push(app);
+    expect(store.secretsLabel).toBe('vault.yaml');
+    await registerFromDoc(app, store, probe('p').definition);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    await expect(host.applyPluginConfig('p', { apiKey: { $secret: 'gone' } })).rejects.toThrow(
+      'p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：apiKey（键 gone）；重新填写值，或先在 vault.yaml 里补上这些键',
+    );
+    await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' });
+    expect(lines).toContain('info 已把 p 的 apiKey 写进 vault.yaml（键 p.apiKey）');
+    const q = probe('q').definition;
+    const loader: PluginLoader = { discover: async () => [{ name: 'q', source: 'q' }], load: async () => q };
+    await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
+    await macrotask();
+    expect(lines).toContain('info 配置同步：已把 q 的 apiKey 移进 vault.yaml（键 q.apiKey）');
+  });
+
+  it('登记时引用悬空：点名的那条 error 用宿主给的称呼', async () => {
+    const { logger, lines } = recorder();
+    const { app, store } = hostedApp(
+      { plugins: { p: { apiKey: { $secret: 'gone' } } } },
+      { logger, secrets: { values: {}, provider: { save: () => {} }, label: 'vault.yaml' } },
+    );
+    apps.push(app);
+    const p = probe('p').definition;
+    const loader: PluginLoader = { discover: async () => [{ name: 'p', source: 'p' }], load: async () => p };
+    await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
+    expect(lines.filter(line => line.startsWith('error') && line.includes('vault.yaml'))).toEqual([
+      'error p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里补上这些键',
+    ]);
+  });
+
+  it('提交时原样带回的悬空引用、热重载读到的悬空引用：记的 error 同样用宿主给的称呼', async () => {
+    const { logger, lines } = recorder();
+    let emit: ((next: ConfigDocument) => void) | undefined;
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1', apiKey: { $secret: 'gone' } } } },
+      {
+        logger,
+        provider: {
+          save: () => {},
+          watch: cb => {
+            emit = cb;
+            return () => {};
+          },
+        },
+        secrets: { values: {}, provider: { save: () => {} }, label: 'vault.yaml' },
+      },
+    );
+    apps.push(app);
+    const p = probe('p').definition;
+    const loader: PluginLoader = { discover: async () => [{ name: 'p', source: 'p' }], load: async () => p };
+    const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    await discovery.loadAll();
+    installConfigHotReload(app, store, discovery);
+    const dangling = () => lines.splice(0).filter(line => line.startsWith('error p 引用的密钥'));
+    const DANGLING =
+      'error p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里补上这些键';
+    dangling();
+    await app.bind({ hostConfig }).hostConfig.use.applyPluginConfig('p', { model: 'm2', apiKey: { $secret: 'gone' } });
+    expect(dangling(), '提交时原样带回').toEqual([DANGLING]);
+    emit?.({ logLevel: 'error', plugins: { p: { model: 'm3', apiKey: { $secret: 'gone' } } } });
+    await macrotask();
+    expect(dangling(), '热重载').toEqual([DANGLING]);
+  });
+
+  it('称呼是文字对象：报错按读者的语言渲染它，日志取它的原文', async () => {
+    const named = defineTexts({
+      ns: 'zz-secret-store',
+      language: 'zh-CN',
+      source: { vault: '保险箱' },
+      locales: { en: { vault: 'the vault' } },
+    });
+    const { logger, lines } = recorder();
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1' } } },
+      { logger, secrets: { values: {}, provider: { save: () => {} }, label: named('vault') } },
+    );
+    apps.push(app);
+    await registerFromDoc(app, store, probe('p').definition);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    const refused = await host.applyPluginConfig('p', { apiKey: { $secret: 'gone' } }).catch((err: unknown) => err);
+    expect(resolveText(textOf(refused) as TextRef, ['en'])).toBe(
+      'p references secrets that are missing from the vault or empty there: apiKey (key gone); enter the values again, or add these keys to the vault first',
+    );
+    await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' });
+    expect(lines).toContain('info 已把 p 的 apiKey 写进 保险箱（键 p.apiKey）');
+  });
+
+  it('没给称呼：是「密钥存储」', () => {
+    const { app, store } = hostedApp({ plugins: {} }, { secrets: { values: {} } });
+    apps.push(app);
+    expect(resolveSource(store.secretsLabel as TextRef)).toBe('密钥存储');
+    expect(resolveText(store.secretsLabel as TextRef, ['en'])).toBe('the secret store');
   });
 });
 

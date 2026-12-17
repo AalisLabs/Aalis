@@ -116,7 +116,7 @@ export function definitionOf(
 export function createPluginDiscovery(
   app: App,
   loader: PluginLoader,
-  doc: Pick<ConfigStore, 'get' | 'isPluginDisabled' | 'resolvePluginConfig'>,
+  doc: Pick<ConfigStore, 'get' | 'isPluginDisabled' | 'resolvePluginConfig' | 'secretsLabel'>,
   options?: PluginDiscoveryOptions,
 ): PluginDiscovery {
   const log = app.logger;
@@ -124,7 +124,7 @@ export function createPluginDiscovery(
 
   const registration = (definition: PluginDefinition, instanceId = definition.name): Registration => {
     const { config, dangling } = doc.resolvePluginConfig(instanceId, definition.configSchema);
-    if (dangling.length > 0) log.error(describeDangling(instanceId, dangling).source);
+    if (dangling.length > 0) log.error(describeDangling(instanceId, dangling, doc.secretsLabel).source);
     return { definition, instanceId, config, disabled: doc.isPluginDisabled(instanceId) };
   };
 

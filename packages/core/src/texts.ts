@@ -14,9 +14,11 @@ const SOURCE = {
     'setPluginConfig 只收文档形态：{instance} 的 {paths, list} 是密钥字段，不能写原值；改配置请用 applyPluginConfig',
   secretAt: '{path}（键 {key}）',
   danglingRejected:
-    '{instance} 引用的密钥不在 secrets.yaml 里，或在里面但值是空的：{items, list}；重新填写值，或先在 secrets.yaml 里补上这些键',
+    '{instance} 引用的密钥不在 {store} 里，或在里面但值是空的：{items, list}；重新填写值，或先在 {store} 里补上这些键',
   dangling:
-    '{instance} 引用的密钥不在 secrets.yaml 里，或在里面但值是空的：{items, list}；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
+    '{instance} 引用的密钥不在 {store} 里，或在里面但值是空的：{items, list}；用 parseConfig 读配置的插件会激活失败，重新填写或在 {store} 里补上这些键',
+  // 宿主没给密钥存储起称呼时，上面两句与 hintSecret 里的 {store} 填它
+  secretStore: '密钥存储',
   secretNotRemovable: '密钥 {key} 不在密钥存储里，或还被配置引用着，不能删',
   // 插件包没加载上的原因（插件来源的 loadFailure）
   noPluginDefinition: '入口没有默认导出插件定义',
@@ -24,11 +26,10 @@ const SOURCE = {
   unusablePackageName:
     '包名不能作插件名：不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"',
   // 写进配置文件的说明（见 config-notes.ts）
-  configHeader: '两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',
   noteLabeled: '{label}：{description}',
   noteHinted: '{note}（{hints, list}）',
   hintRequired: '必填',
-  hintSecret: '填写后移进 secrets.yaml',
+  hintSecret: '填写后移进 {store}',
   hintDefault: '留空用默认值 {value}',
   pluginsLabel: '插件配置',
   pluginsDescription: '每个插件实例一段，段名是实例 id',

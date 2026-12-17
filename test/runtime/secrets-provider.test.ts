@@ -40,6 +40,11 @@ afterEach(() => {
 const settle = () => new Promise(resolve => setTimeout(resolve, 450));
 
 describe('createFsSecretsProvider', () => {
+  it('交回给人看的称呼：文件名', () => {
+    expect(createFsSecretsProvider(file, secretsLogger).label).toBe('secrets.yaml');
+    expect(createFsSecretsProvider(join(dir, 'vault.yaml'), secretsLogger).label).toBe('vault.yaml');
+  });
+
   it('运行中改成空文件或只剩注释：按空的密钥文件投递，之后照常写回，不拒写', async () => {
     writeFileSync(file, 'k: v\n');
     const { provider } = createFsSecretsProvider(file, secretsLogger);

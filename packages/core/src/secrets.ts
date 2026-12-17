@@ -1,7 +1,7 @@
 // ============================================================
 // secrets —— 配置文档与运行态之间的密钥换算（纯函数，不碰文件）
 //
-// schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的密钥存储（数据目录的 secrets.yaml）；
+// schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的密钥存储；
 // 交给 App（也就是插件）之前解析回原值。字段的位置只认 schema-config 的 mapSecretFields。
 // ============================================================
 
@@ -93,7 +93,7 @@ export interface ResolvedSecrets {
 /**
  * 文档形态解析成运行态：密钥字段上的引用换成密钥存储里的值。键不在存储里时不回落任何东西，引用原样留着，
  * 让插件激活失败、点名键名（回落默认值会悄悄连上别的东西，例如默认的本机数据库）。键在、值却是 isSecretValue 不认的
- * 空值（手改 secrets.yaml 清空或写成 `''`，宿主自己不这样写）同样处理：交出去插件的 parseConfig 会把它当没填、取默认值。
+ * 空值（手改密钥存储清空或写成 `''`，宿主自己不这样写）同样处理：交出去插件的 parseConfig 会把它当没填、取默认值。
  */
 export function resolveSecrets(
   schema: ConfigSchema | undefined,
@@ -111,9 +111,13 @@ export function resolveSecrets(
   return { config, dangling };
 }
 
-/** 悬空引用的说明：点名实例、字段与键，不涉及值。写进日志，取原文 */
-export function describeDangling(instanceId: string, dangling: ResolvedSecrets['dangling']): TextRef {
-  return t('dangling', { instance: instanceId, items: secretPlaces(dangling) });
+/** 悬空引用的说明：点名实例、字段与键，不涉及值；`store` 是密钥存储的称呼。写进日志，取原文 */
+export function describeDangling(
+  instanceId: string,
+  dangling: ResolvedSecrets['dangling'],
+  store: string | TextRef,
+): TextRef {
+  return t('dangling', { instance: instanceId, store, items: secretPlaces(dangling) });
 }
 
 /** 引用所在的字段与键，一处一项：悬空引用的说明与拒收提交的报错共用 */

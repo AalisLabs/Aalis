@@ -64,13 +64,14 @@ function outsideSection(field: SchemaField | SchemaArray): boolean {
 
 /**
  * 一个字段或数组的说明（数组只在它的键上方写，元素里的字段不写）。括注三样：必填（required 且没有 default，与 validateConfig
- * 报缺失同一判据）；密钥；默认值，只在文件里看不到它时写（没有这个键、空值，或是空串占位）
+ * 报缺失同一判据）；密钥，写明填了移进哪（`secrets` 是密钥存储的称呼）；默认值，只在文件里看不到它时写（没有这个键、
+ * 空值，或是空串占位）
  */
-function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown): Draft {
+function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown, secrets: Text): Draft {
   const hints: Text[] = [];
   const hasDefault = field.default !== undefined;
   if ('required' in field && field.required && !hasDefault) hints.push(t('hintRequired'));
-  if ('secret' in field && field.secret === true) hints.push(t('hintSecret'));
+  if ('secret' in field && field.secret === true) hints.push(t('hintSecret', { store: secrets }));
   if (hasDefault && (value === undefined || value === null || value === '')) {
     const shown = typeof field.default === 'string' ? field.default : JSON.stringify(field.default);
     hints.push(t('hintDefault', { value: shown }));
@@ -82,17 +83,17 @@ function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown
   };
 }
 
-/** 一份 schema 里各键的说明，先后同 schema。`values` 是文档里对应的那一段 */
-function schemaNotes(schema: ConfigSchema, values: Values): Draft[] {
+/** 一份 schema 里各键的说明，先后同 schema。`values` 是文档里对应的那一段，`secrets` 是密钥存储的称呼 */
+function schemaNotes(schema: ConfigSchema, values: Values, secrets: Text): Draft[] {
   return Object.entries(schema).map(([key, entry]): Draft => {
     const value = values?.[key];
     if ('fields' in entry) {
       const inner = Object.entries(entry.fields).map(([name, field]) =>
-        fieldNote(name, field, isRecord(value) ? value[name] : undefined),
+        fieldNote(name, field, isRecord(value) ? value[name] : undefined, secrets),
       );
       return { key, lines: noteLines(entry.label, entry.description), children: inner };
     }
-    return fieldNote(key, entry, value);
+    return fieldNote(key, entry, value, secrets);
   });
 }
 
@@ -124,10 +125,10 @@ export function describeConfig(app: App, store: ConfigStore, batch: readonly Plu
   const sections: Draft[] = [];
   for (const [id, section] of Object.entries(doc.plugins)) {
     const schema = definitionOf(app, id, batch)?.configSchema;
-    if (schema) sections.push({ key: id, lines: [], children: schemaNotes(schema, section) });
+    if (schema) sections.push({ key: id, lines: [], children: schemaNotes(schema, section, store.secretsLabel) });
   }
   const top = new Map<string, Draft>();
-  for (const note of schemaNotes(CORE_CONFIG_SCHEMA, doc)) top.set(note.key, note);
+  for (const note of schemaNotes(CORE_CONFIG_SCHEMA, doc, store.secretsLabel)) top.set(note.key, note);
   top.set('plugins', {
     key: 'plugins',
     lines: noteLines(t('pluginsLabel'), t('pluginsDescription')),
@@ -142,7 +143,7 @@ export function describeConfig(app: App, store: ConfigStore, batch: readonly Plu
     for (const [key, note] of Object.entries(definition?.hostConfigKeys ?? {}))
       if (!top.has(key)) top.set(key, hostKeyNote(key, note));
   }
-  const draft = { header: [t('configHeader')], keys: [...top.values()] };
+  const draft = { header: store.header === undefined ? [] : [store.header], keys: [...top.values()] };
   const renderer = rendererOf(app);
   let rendered: Localized<typeof draft> | undefined;
   if (renderer.present) {
