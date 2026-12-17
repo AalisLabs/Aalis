@@ -182,7 +182,7 @@ async function boot({
     sessionAttachments,
     commands,
   });
-  host.provide.use(storage, store ?? memoryStorage(files));
+  const withdraw = host.provide.use(storage, store ?? memoryStorage(files));
   if (withCommands) {
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
     await app.plugins.register(commandsPlugin, {});
@@ -198,7 +198,16 @@ async function boot({
     return data.results;
   }
   const command = (name: string) => host.commands.use.getAll().find(c => c.name === name);
-  return { app, host, files, sm: host.sessionManager.use, attachments: host.sessionAttachments.use, clear, command };
+  return {
+    app,
+    host,
+    files,
+    sm: host.sessionManager.use,
+    attachments: host.sessionAttachments.use,
+    clear,
+    command,
+    withdraw,
+  };
 }
 
 /** 直接调 /attachments clean 的处理函数（门槛与确认由指令服务的守卫管，声明另有用例核），回执的原文 */
@@ -269,7 +278,24 @@ describe('写入（write）', () => {
     expect(await write('C:\\Users\\a<b>:c|d?.bin')).toBe(file('a_b__c_d_'));
     expect(await write(' .hidden. ')).toBe(file('hidden'));
     expect(await write('...')).toBe(file('file'));
-    expect(await write(`${'长'.repeat(100)}.bin`)).toBe(file('长'.repeat(80)));
+    expect(await write(`${'长'.repeat(100)}.bin`)).toBe(file('长'.repeat(62)));
+  });
+
+  it('长中文主名按完整码点截断，元信息连同临时写入后缀不超过 255 字节', async () => {
+    const { attachments } = await boot();
+    const tmp = '.tmp.4294967295.8640000000000000.ffffffff';
+    for (const [ext, bytes] of [
+      ['pdf', Buffer.from('%PDF-1.7\n')],
+      ['abcdefghij', BLOB],
+    ] as const) {
+      const name = `${'文'.repeat(61)}𠮷${'件'.repeat(16)}.${ext}`;
+      expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+      const uri = await attachments.write(GROUP, { name, kind: 'file', bytes }, { from: 'webui' });
+      const file = uri.split('/').at(-1)!;
+      expect(Buffer.byteLength(`${file}.json${tmp}`)).toBeLessThanOrEqual(255);
+      const stem = ext === 'pdf' ? `${'文'.repeat(61)}𠮷` : '文'.repeat(60);
+      expect(file).toBe(`${stem}.${hash(bytes)}.${ext}`);
+    }
   });
 
   it('原文件名带右方括号的换掉：存储地址写进正文的附件引用后能原样认回来', async () => {
@@ -542,10 +568,37 @@ describe('说明', () => {
 });
 
 describe('收到的消息的附件（receive）', () => {
+  it('不同存储里的同地址附件各自交接，同一张收据跨存储写入的各份在撤回后都可清理', async () => {
+    const files: MemoryFiles = new Map();
+    const first = memoryStorage(files);
+    const { app, host, attachments, clear, withdraw } = await boot({ store: first });
+    const receipt = attachments.receive(GROUP, { from: 'onebot' });
+    const file = { kind: 'image', bytes: PNG } as const;
+    const uri = await receipt.store(file);
+    withdraw();
+    const other: MemoryFiles = new Map();
+    const leave = host.provide.use(storage, memoryStorage(other));
+    expect(await attachments.write(GROUP, file, { from: 'onebot' })).toBe(uri);
+    const next = await receipt.store({ kind: 'file', bytes: BLOB });
+    const request = { scope: 'session', sessionId: GROUP } as const;
+    await clear(request);
+    expect(other.has(uri)).toBe(false);
+    expect(other.has(next)).toBe(true);
+    await app.plugins.reload(sessionManagerPlugin.name);
+    receipt.dropped();
+    await clear(request);
+    expect(other.has(next)).toBe(false);
+    leave();
+    host.provide.use(storage, first);
+    await clear(request);
+    expect(files.has(uri)).toBe(false);
+  });
+
   it('存下之后、这条消息交接完之前清理不删；交接完的、不交了的照常删', async () => {
     const { attachments, files, clear } = await boot();
     const sent = attachments.receive(GROUP, { from: 'onebot', sender: '30001' });
     const kept = await sent.store({ kind: 'image', bytes: Buffer.from('<一>') });
+    const another = await sent.store({ kind: 'file', bytes: BLOB });
     const msg = message();
     expect(await sent.handOver(msg)).toBe(true);
     const given = attachments.receive(GROUP, { from: 'onebot' });
@@ -555,6 +608,7 @@ describe('收到的消息的附件（receive）', () => {
 
     await clear({ scope: 'session', sessionId: GROUP });
     expect(files.has(kept), '还在路上').toBe(true);
+    expect(files.has(another), '同一条消息的另一份附件').toBe(true);
     expect(files.has(givenUp), '不交了').toBe(false);
     msg.handedOver = Date.now();
     await clear({ scope: 'session', sessionId: GROUP });
@@ -609,8 +663,8 @@ describe('收到的消息的附件（receive）', () => {
     }
   });
 
-  it('上一代的保存排在下一代同地址写入之后，不覆盖下一代的元信息', async () => {
-    const { attachments, sm, files } = await boot();
+  it('上一代的保存排在下一代同地址写入之后，不覆盖元信息，放掉消息后也不挡清理', async () => {
+    const { attachments, sm, files, clear } = await boot();
     await sm.ensureSession(GROUP);
     const old = attachments.receive(GROUP, { from: 'before' });
     await sm.deleteSession(GROUP);
@@ -619,6 +673,8 @@ describe('收到的消息的附件（receive）', () => {
     await old.store(file);
     expect(await old.handOver(message())).toBe(false);
     expect(metaOf(files, uri).from).toBe('after');
+    await clear({ scope: 'session', sessionId: GROUP });
+    expect(files.has(uri)).toBe(false);
   });
 
   it('删除还在等子会话时，两条同地址消息都不交出，父会话清理时统一删附件', async () => {

@@ -763,7 +763,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
     const { items } = await readHistory(
       { getFullHistory: async () => archived } as unknown as MemoryService,
       GROUP,
-      { limit: 100, skip: () => false },
+      { limit: 100, open: new Map(), skip: () => false },
       room,
       { warn() {} },
     );

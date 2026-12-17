@@ -56,6 +56,8 @@ export default definePlugin({
 
 `InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; agent: AgentService | undefined; chat?: ChatScope; preceding(): Promise<boolean> }`
 
+各相位读取 `agent` 时取当前服务。等待期间服务换人，网关把消息交给派发时的提供者。
+
 同一相位内多个 handler 按 **登记方的位次**（插件按实例 id，同一插件按登记先后）执行 Koa 风格洋葱模型，无优先级数字。
 
 ## 结构性放行

@@ -217,6 +217,7 @@ async function setup({
       provide.use(agent, {
         abort: () => false,
         arrive: async () => undefined,
+        idle: async () => {},
         // 删会话交给它的清理：没有回合要停，直接跑
         clearing: (_ids: readonly string[], run: () => Promise<void>) => run(),
         handleMessage: async (message: IncomingMessage) => {

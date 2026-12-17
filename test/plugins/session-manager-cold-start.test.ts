@@ -51,7 +51,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     host.provide.use(memory, fallback as never, { priority: -100 });
     await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
-    // 在后备上建一个会话，赶在 1 秒防抖落盘之前换后端
+    // 在后备上建一个会话，在首次改动后的 1 秒内换后端
     await sm().ensureSession('draft', { name: '后备上的会话', status: 'waiting' });
     expect(fallback.meta.has('draft')).toBe(false);
 

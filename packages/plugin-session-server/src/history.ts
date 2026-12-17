@@ -446,13 +446,12 @@ type ToolSegment = Extract<ContentSegment, { type: 'tool_call' }>;
  */
 function groupTimeline(group: Message[], turnTimeline: readonly ContentSegment[] | undefined) {
   const segments: ContentSegment[] = [];
-  const reasoning: ContentSegment[] = [];
+  let reasoning: ContentSegment[] | undefined = [];
   const calls = new Map<string, ToolSegment>();
   const results = new Map<string, Record<string, unknown>>();
   /** 模型给的调用 id → 发出它的那条回复的位次 */
   const issuedBy = new Map<string, number>();
   const batches = new Map<string, number>();
-  let timeline = false;
   let finalContent = '';
   let lastAt = 0;
   let model: ReplyModel | undefined;
@@ -481,14 +480,13 @@ function groupTimeline(group: Message[], turnTimeline: readonly ContentSegment[]
     if (info) model = replyModel(info);
     lastAt = cur.timestamp ?? lastAt;
     if (cur.segments?.length) {
-      timeline = true;
       segments.length = 0;
-      reasoning.length = 0;
+      reasoning = undefined;
       calls.clear();
       segments.push(...cur.segments.map(s => ({ ...s })));
       continue;
     }
-    if (cur.reasoningContent) reasoning.push({ type: 'reasoning_text', content: cur.reasoningContent });
+    if (cur.reasoningContent) reasoning?.push({ type: 'reasoning_text', content: cur.reasoningContent });
     if (cur.toolCalls?.length) {
       if (cur.content) segments.push({ type: 'text', content: cur.content });
       for (const call of cur.toolCalls) {
@@ -508,12 +506,13 @@ function groupTimeline(group: Message[], turnTimeline: readonly ContentSegment[]
       segments.push({ type: 'text', content: cur.content });
     }
   }
-  let steps = timeline
-    ? segments
-    : [...reasoning, ...segments, ...(finalContent ? [{ type: 'text' as const, content: finalContent }] : [])];
-  if (!timeline && turnTimeline) {
-    const through = lastCallIn(turnTimeline, results);
-    if (through >= 0) steps = turnTimeline.slice(0, through + 1);
+  let steps = segments;
+  if (reasoning) {
+    const through = turnTimeline ? lastCallIn(turnTimeline, results) : -1;
+    steps =
+      turnTimeline && through >= 0
+        ? turnTimeline.slice(0, through + 1)
+        : [...reasoning, ...segments, ...(finalContent ? [{ type: 'text' as const, content: finalContent }] : [])];
   }
   const last = group.at(-1);
   const replied = last?.role === 'assistant' && !last.toolCalls?.length;
@@ -571,17 +570,16 @@ function mergeGroup(
       // 命令写在定义里的按落库时记下的命令还原：定义改了、撤了之后照样是当时跑的那条
       const command = text(metadata?.command);
       const tool = context.declared(segment.name);
-      const resolved = resolveDisplay(
+      const display = resolveDisplay(
         command === undefined ? tool?.display : { kind: 'command', command },
         args,
         result,
       );
       // 退出码以落库时记下的为准：结果过长时落库的是截断后的，从中取不到。没记下的（会话服务当时没在跑）从结果里取
-      const exitCode = metadata?.exitCode;
-      const display =
-        resolved?.kind === 'command' && Number.isInteger(exitCode)
-          ? { ...resolved, exitCode: exitCode as number }
-          : resolved;
+      const card = display?.kind === 'command' ? display : undefined;
+      const stored = metadata?.exitCode;
+      const storedCode = Number.isInteger(stored) ? (stored as number) : undefined;
+      if (card && storedCode !== undefined) card.exitCode = storedCode;
       items.push({
         kind: 'tool-call',
         itemId: callId ?? id(),
@@ -594,7 +592,7 @@ function mergeGroup(
             ? 'aborted'
             : approval && approval.settlement.state !== 'approved'
               ? 'denied'
-              : toolFailed(result, display?.kind === 'command' ? display.exitCode : undefined)
+              : toolFailed(result, storedCode ?? card?.exitCode)
                 ? 'failed'
                 : 'completed',
         result,
@@ -807,7 +805,7 @@ function wellFormed(message: Message): boolean {
 export type HistoryQuery = {
   before?: string;
   limit: number;
-  open?: Map<string, { recorded?: number }>;
+  open: Map<string, { recorded?: number }>;
   skip(m: Message): boolean;
 };
 
@@ -823,7 +821,7 @@ export type HistoryQuery = {
 export async function readHistory(
   memory: MemoryService,
   sessionId: string,
-  { before, limit, open = new Map(), skip }: HistoryQuery,
+  { before, limit, open, skip }: HistoryQuery,
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
   stamps?: number[],

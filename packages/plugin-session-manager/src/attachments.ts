@@ -32,8 +32,8 @@ import { t } from './texts.js';
 export const ATTACHMENT_KINDS: readonly AttachmentKind[] = ['image', 'audio', 'video', 'file'];
 /** 每个会话目录里的说明：文件名不带内容哈希，与附件不会重名 */
 const README = 'README.txt';
-/** 原文件名去掉扩展名后最多留的字数（按码点） */
-const STEM_MAX = 80;
+/** 单段上限扣除元信息与本地原子写后缀，给进程号、毫秒时间戳、随机段分别留 10、16、8 位，文件名不随进程变化 */
+const FILE_BYTES = 255 - Buffer.byteLength('.json.tmp.4294967295.8640000000000000.ffffffff');
 /** 文件名里不能有的字符：控制字符、Unicode 行段分隔符、Windows 文件名的保留字符，与正文里附件引用的结束符 `]` */
 const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*\]]/gu;
 /**
@@ -65,6 +65,9 @@ interface Carried {
   message?: IncomingMessage;
 }
 
+/** 同一存储上的在途附件跨会话管理的重载保留，交接状态仍由收到消息的收据更新 */
+const inTransit = new WeakMap<StorageService, Set<Carried>>();
+
 /** 保留期：天数与总字节数，0 为不按它清 */
 interface Retention {
   days: number;
@@ -92,7 +95,15 @@ const zero = (): Record<AttachmentKind, number> => ({ image: 0, audio: 0, video:
 
 export function createSessionAttachments({ storage, sessions, i18n, logger, retention }: Deps) {
   const dirs = new Map<string, Dir>();
-  const carrying = new Set<Carried>();
+  let carrying = new Set<Carried>();
+
+  function track(store: StorageService) {
+    carrying = inTransit.get(store) ?? new Set();
+    inTransit.set(store, carrying);
+    return () => {
+      carrying = new Set();
+    };
+  }
 
   /** 同一目录的操作依次执行，队尾落定时只保留已知存在的目录 */
   function inDir<T>(name: string, op: (dir: Dir) => Promise<T>): Promise<T> {
@@ -244,7 +255,8 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     const store = storage.use;
     const name = sessionDirName(sessionId);
     const { format, ext } = detect(file.bytes);
-    const fileName = `${stemOf(file)}.${await contentHash(file.bytes)}.${ext ?? extOf(file.name) ?? 'bin'}`;
+    const suffix = `.${await contentHash(file.bytes)}.${ext ?? extOf(file.name) ?? 'bin'}`;
+    const fileName = stemOf(file, FILE_BYTES - Buffer.byteLength(suffix)) + suffix;
     const uri = `${dirUri(name)}/${fileName}`;
     carried?.uris.add(uri);
     return inDir(name, async dir => {
@@ -289,21 +301,31 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     write: (sessionId, file, origin) => put(sessionId, file, origin),
     receive(sessionId, origin): AttachmentReceipt {
       prune();
-      const carried: Carried = { sessionId, uris: new Set(), generation: sessions.generationOf(sessionId) };
-      carrying.add(carried);
+      const generation = sessions.generationOf(sessionId);
+      // 同一条消息存各份附件之间也可能换存储。各自只保护写到那里的地址，交接时一起摘掉。
+      const records = new Map<Set<Carried>, Carried>();
+      const dropped = () => {
+        for (const [owner, record] of records) owner.delete(record);
+      };
       return {
-        store: file => put(sessionId, file, origin, carried),
+        store(file) {
+          let record = records.get(carrying);
+          if (!record) {
+            record = { sessionId, uris: new Set(), generation };
+            records.set(carrying, record);
+            carrying.add(record);
+          }
+          return put(sessionId, file, origin, record);
+        },
         async handOver(message) {
-          if (sessions.generationOf(sessionId) === carried.generation) {
-            carried.message = message;
+          if (sessions.generationOf(sessionId) === generation) {
+            for (const record of records.values()) record.message = message;
             return true;
           }
-          carrying.delete(carried);
+          dropped();
           return false;
         },
-        dropped() {
-          carrying.delete(carried);
-        },
+        dropped,
       };
     },
     list(sessionId) {
@@ -461,7 +483,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     return { count: removed.length, bytes: removed.reduce((sum, { meta }) => sum + meta.size, 0) };
   }
 
-  return { service, clear, forget, refresh, expire, cleanBetween };
+  return { service, track, clear, forget, refresh, expire, cleanBetween };
 }
 
 /** 元信息的字段合规时交回只带这些字段的一份，否则没有 */
@@ -506,14 +528,16 @@ function extOf(name: string | undefined): string | undefined {
  * 文件名的前一段：原文件名去掉路径与扩展名，换掉不能用的字符，去掉首尾的点与空白，第一个点之前是保留设备名的在它后面加 `_`，
  * 过长截断；剩不下什么时用种类名
  */
-function stemOf({ name, kind }: AttachmentInput): string {
+function stemOf({ name, kind }: AttachmentInput, maxBytes: number): string {
   const base = baseName(name);
   const dot = base.lastIndexOf('.');
   const stem = (dot > 0 ? base.slice(0, dot) : base)
     .replace(UNSAFE_NAME, '_')
     .replace(/^[\s.]+|[\s.]+$/g, '')
     .replace(RESERVED_STEM, '$&_');
-  return Array.from(stem).slice(0, STEM_MAX).join('') || kind;
+  // write 只写放得下的完整 UTF-8 码点。
+  const bytes = Buffer.alloc(maxBytes);
+  return bytes.toString('utf8', 0, bytes.write(stem)) || kind;
 }
 
 /** 去掉路径：`/` 与 `\` 之后的最后一段 */

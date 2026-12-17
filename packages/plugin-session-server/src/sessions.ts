@@ -185,7 +185,15 @@ export function createSessions(deps: SessionDeps) {
     return { ...place, name: record ? placeLabel(record) : place.key };
   }
 
-  /** 会话的摘要。tasks 是各会话在跑的后台任务数，一批摘要共用一份 */
+  const runningBackground = (info: SessionInfo, tasks = deps.runningTasks(), below = descendantsOf(info)) =>
+    (tasks.get(info.id) ?? 0) + below.filter(child => deps.isRunning(child.id) || tasks.has(child.id)).length;
+
+  function summarizeMany(rows: SessionInfo[]) {
+    if (!rows.length) return [];
+    const tasks = deps.runningTasks();
+    return rows.map(info => summarize(info, tasks));
+  }
+
   function summarize(info: SessionInfo, tasks: ReadonlyMap<string, number> = deps.runningTasks()): SessionSummary {
     const ancestors = ancestorsOf(info);
     const root = ancestors[0] ?? info;
@@ -219,8 +227,7 @@ export function createSessions(deps: SessionDeps) {
       interrupted,
       unread: !room && info.lastReplyAt !== undefined && (seenAt === undefined || info.lastReplyAt > seenAt),
       archived: info.status === 'archived',
-      background:
-        (tasks.get(info.id) ?? 0) + below.filter(child => deps.isRunning(child.id) || tasks.has(child.id)).length,
+      background: runningBackground(info, tasks, below),
       ...(tokens ? { tokens } : {}),
       ...(info.lastTurn ? { lastTurn: { outcome: info.lastTurn.outcome, endedAt: info.lastTurn.endedAt } } : {}),
       ...(reason === undefined ? {} : { reason }),
@@ -239,10 +246,10 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /** 没归档的房间按接管的适配器实例分组；还没记下实例的按平台成一组，排在同平台各实例之后 */
-  function groups(): RoomGroup[] {
+  function groups(roots: SessionInfo[]): RoomGroup[] {
     type Group = Omit<RoomGroup, 'accounts'> & { accounts: Set<string> };
     const byKey = new Map<string, Group>();
-    for (const info of sm.listSessions({ parentId: null })) {
+    for (const info of roots) {
       const platform = info.originPlatform;
       if (!platform || info.status === 'archived') continue;
       const key = JSON.stringify([platform, info.originInstance]);
@@ -293,9 +300,9 @@ export function createSessions(deps: SessionDeps) {
    * 各场所的会话数：根会话按 placeOf 归到场所上，连同它下面各级子会话一起数（含已归档的），与取消登记删的是同一批；空记录的
    * 根会话的场所是默认工作区，算在它那里。取消登记途中根会话已经摘掉、还没删到的子会话不在哪一棵树里，哪里都不算
    */
-  function placeCounts(): Map<string, number> {
+  function placeCounts(roots = sm.listSessions({ parentId: null })): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const root of sm.listSessions({ parentId: null })) {
+    for (const root of roots) {
       const { key } = sm.placeOf(root.id);
       counts.set(key, (counts.get(key) ?? 0) + 1 + descendantsOf(root).length);
     }
@@ -317,10 +324,11 @@ export function createSessions(deps: SessionDeps) {
     };
   }
 
-  /** 工作区的各组：默认工作区在前，其后按登记先后 */
-  function workspaces(): WorkspaceGroup[] {
-    const counts = placeCounts();
-    return sm.listWorkspaces().map(workspace => workspaceGroup(workspace, counts));
+  /** 房间分组与工作区计数共用根会话表。默认工作区在前，其余按登记先后排列。 */
+  function grouping(roots = sm.listSessions({ parentId: null })) {
+    const counts = placeCounts(roots);
+    const workspaces = sm.listWorkspaces().map(workspace => workspaceGroup(workspace, counts));
+    return { groups: groups(roots), workspaces };
   }
 
   /**
@@ -341,7 +349,7 @@ export function createSessions(deps: SessionDeps) {
    * 已归档的根会话的日期组：会话表过一遍、每条读最后一次对话的时刻，日子按服务进程的时区（Date 的本地时间）。近 30 天里分今天、
    * 昨天、近 7 天、近 30 天，更早的按月，今年的月各成一组，往年的月归在年下面；年与月截到近 30 天的起点。只列有会话的组，新的在前
    */
-  function dateGroups(): DateGroup[] {
+  function dateGroups(roots: SessionInfo[]): DateGroup[] {
     const now = new Date();
     const day = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back).getTime();
     /** 近 30 天的起点：更早的按月 */
@@ -355,7 +363,8 @@ export function createSessions(deps: SessionDeps) {
     const hit = new Set<DateGroup>();
     /** 近 30 天之前的会话落在的月：年乘 12 加月（0–11） */
     const months = new Set<number>();
-    for (const info of sm.listSessions({ parentId: null, status: 'archived' })) {
+    for (const info of roots) {
+      if (info.status !== 'archived') continue;
       const at = talkedAt(info);
       const group = recent.find(each => at >= each.from);
       if (group) {
@@ -395,11 +404,10 @@ export function createSessions(deps: SessionDeps) {
   function list(params: SessionMethodParams<'sessions/list'>): SessionMethodResult<'sessions/list'> {
     const after = params.cursor === undefined ? undefined : positionFrom(params.cursor);
     const parent = params.parentId === undefined ? undefined : requireSession(params.parentId);
-    const archived = params.archived ?? false;
-    let rows = (parent ? sm.getChildren(parent.id) : sm.listSessions({ parentId: null })).filter(
-      info => params.background || (info.status === 'archived') === archived,
-    );
-    const { instance, platform, from, to } = params;
+    const roots = sm.listSessions({ parentId: null });
+    const { instance, platform, from, to, background, archived = false } = params;
+    let rows = parent ? sm.getChildren(parent.id) : roots;
+    if (!background) rows = rows.filter(info => (info.status === 'archived') === archived);
     if (instance !== undefined) rows = rows.filter(info => info.originInstance === instance);
     if (platform !== undefined) {
       rows = rows.filter(info => info.originPlatform === platform && info.originInstance === undefined);
@@ -408,10 +416,9 @@ export function createSessions(deps: SessionDeps) {
     if (query) rows = rows.filter(info => matches(info, query));
     if (from !== undefined) rows = rows.filter(info => talkedAt(info) >= from);
     if (to !== undefined) rows = rows.filter(info => talkedAt(info) < to);
-    const tasks = deps.runningTasks();
-    let listed = rows.map(info => summarize(info, tasks));
+    let listed = summarizeMany(rows);
     if (!parent && params.section) listed = listed.filter(summary => summary.section === params.section);
-    if (params.background) listed = listed.filter(summary => summary.background > 0);
+    if (background) listed = listed.filter(summary => summary.background > 0);
     const rank = (s: SessionSummary) => {
       if (parent) return 0;
       if (s.section === 'rooms') return OWNER_RANK.length + 1;
@@ -428,9 +435,8 @@ export function createSessions(deps: SessionDeps) {
     return {
       sessions: page.map(row => row.summary),
       nextCursor: page.length < rest.length ? JSON.stringify(page.at(-1)?.at) : undefined,
-      groups: groups(),
-      workspaces: workspaces(),
-      ...(archived && !parent ? { dates: dateGroups() } : {}),
+      ...grouping(roots),
+      ...(archived && !parent ? { dates: dateGroups(roots) } : {}),
     };
   }
 
@@ -492,7 +498,7 @@ export function createSessions(deps: SessionDeps) {
     const settings = admin();
     const session = requireSession(sessionId);
     const at = { platform: await entryPlatform(session, peer) };
-    const platform = rootOf(session).originPlatform ?? at.platform;
+    const platform = rootOf(requireSession(sessionId, session)).originPlatform ?? at.platform;
     return { items: settings.rows({ sessionId, at }), ...(platform === undefined ? {} : { platform }) };
   }
 
@@ -695,5 +701,15 @@ export function createSessions(deps: SessionDeps) {
     },
   };
 
-  return { handlers, summarize, groups, workspaces, requireSession, sectionOf, ancestorsOf, descendantsOf };
+  return {
+    handlers,
+    summarize,
+    summarizeMany,
+    runningBackground,
+    grouping,
+    requireSession,
+    sectionOf,
+    ancestorsOf,
+    descendantsOf,
+  };
 }

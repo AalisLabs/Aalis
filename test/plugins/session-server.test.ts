@@ -764,6 +764,38 @@ describe('会话列表', () => {
 });
 
 describe('watch 增量', () => {
+  it('显示名变化时各级子孙的增量路径与快照相同，普通更新和标题遮住的改名不推子孙', async () => {
+    const { sm, server, app, host } = await setup();
+    const root = await sm.createSession({ name: '建档名' });
+    const child = await sm.createChildSession(root.id);
+    const leaf = await sm.createChildSession(child.id);
+    await app.plugins.reload(sessionServerPlugin.name);
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+    const changes = () => c.notifications('sessions/changed').at(-1)!.upserts;
+    await host.events.use.emit('llm:usage', {
+      provider: 'zz',
+      model: 'zz',
+      sessionId: root.id,
+      inputTokens: 1,
+      outputTokens: 2,
+    });
+    await macrotask();
+    expect(changes().map(s => s.id)).toEqual([root.id]);
+    await sm.updateSession(root.id, { name: '原名' });
+    expect(changes().find(s => s.id === leaf.id)?.ancestors?.[0].title).toBe('原名');
+    await c.call('session/rename', { sessionId: root.id, title: '新名' });
+    const renamed = changes();
+    for (const s of [child, leaf]) {
+      const fresh = (await c.subscribe(s.id)).snapshot.session;
+      expect(fresh.ancestors?.[0].title).toBe('新名');
+      expect(renamed.find(row => row.id === s.id)?.ancestors).toEqual(fresh.ancestors);
+    }
+    await sm.updateSession(root.id, { name: '别名' });
+    expect(changes().map(s => s.id)).toEqual([root.id]);
+  });
+
   it('建档、改名、子会话增删与删除各推一条增量，带最新的分组；没 watch 的连接收不到，连接关闭后不再推送', async () => {
     const { server, sm } = await setup();
     const watcher = client(server());
@@ -1400,6 +1432,28 @@ describe('sessions/holdings', () => {
 });
 
 describe('会话设置', () => {
+  it.each(['删除', '同 ID 补建'])('识别入口平台期间会话被%s，查询设置回 not-found', async mode => {
+    const { app, server, sm } = await setup();
+    const c = client(server());
+    await c.init();
+    const { id: sessionId } = await sm.ensureSession('fixed');
+    const gate = holdStep();
+    await app.plugins.register(
+      adapterPlugin('zz-entry', {
+        canHandle: async () => {
+          await gate.wait();
+          return false;
+        },
+      }),
+    );
+    const request = c.fail('session/config/get', { sessionId });
+    await gate.entered;
+    await sm.deleteSession(sessionId);
+    if (mode === '同 ID 补建') await sm.ensureSession(sessionId);
+    gate.release();
+    expect((await request).data?.code).toBe('not-found');
+  });
+
   const ROOM = 'onebot:10000:group:1';
   const WINDOW = { scope: 'place', key: 'onebot:group:1' } as const;
   const GROUP = { scope: 'platformType', platform: 'onebot', type: 'group' } as const;

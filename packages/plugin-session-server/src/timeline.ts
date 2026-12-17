@@ -430,15 +430,22 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   /**
-   * 这个会话不进历史的存档消息：属于 shown 里的回合（取快照时还没收尾，由在途条目给出），或这个会话里取快照（seq 为 at）
+   * 这个会话不进历史的存档消息：属于 open 里的回合（取快照时还没收尾，由在途条目给出），或这个会话里取快照（seq 为 at）
    * 之后才结束、才开始的回合（由推送给出）。别的会话的回合不算：带它的 id 的条目不并进它（见 written）
    */
-  const skipFor = (sessionId: string, at: number, shown: Pick<ReadonlySet<string>, 'has'>) => (stored: Message) => {
-    const turnId = turnOf(stored);
-    if (turnId === undefined) return false;
-    const turn = turns.get(turnId);
-    return shown.has(turnId) || (turn?.sessionId === sessionId && (turn.end === undefined || turn.end > at));
-  };
+  function inFlight(sessionId: string, at: number, open: HistoryQuery['open']) {
+    return {
+      open,
+      skip(stored: Message) {
+        const turnId = turnOf(stored);
+        if (turnId === undefined) return false;
+        const turn = turns.get(turnId);
+        return open.has(turnId) || (turn?.sessionId === sessionId && (turn.end === undefined || turn.end > at));
+      },
+    };
+  }
+
+  const recordedAt = (turn: Turn) => (turn.end === undefined ? undefined : turn.recorded);
 
   /** 这个会话还没收尾的回合：在跑，或已结束、还在等平台的送达结果 */
   const unsettledOf = (sessionId: string) =>
@@ -973,8 +980,7 @@ export function createTimeline(deps: TimelineDeps) {
     // 读历史期间这些回合可能收尾、被清掉，按此刻抄下的回合排除它们的存档
     const shown = new Map<string, { recorded?: number; items: SessionItem[] }>();
     for (const turn of open) {
-      const recorded = turn.end === undefined ? undefined : turn.recorded;
-      shown.set(turn.turnId, { recorded, items: structuredClone([...turn.items.values()]) });
+      shown.set(turn.turnId, { recorded: recordedAt(turn), items: structuredClone([...turn.items.values()]) });
     }
     const { release, cancel } = conn.subscribe(sessionId);
     pending.push(at);
@@ -983,7 +989,7 @@ export function createTimeline(deps: TimelineDeps) {
       // 接替在途的推送读取，快照与已经订阅的连接共用这一份。
       const [refreshed, history] = await Promise.all([
         rewindReads.has(sessionId) ? rewind(sessionId) : undefined,
-        readPage(sessionId, { limit: HISTORY_PAGE, open: shown, skip: skipFor(sessionId, at, shown) }, stamps),
+        readPage(sessionId, { limit: HISTORY_PAGE, ...inFlight(sessionId, at, shown) }, stamps),
       ]);
       for (const turn of open) if (!shown.has(turn.turnId)) discard(turn);
       const ongoing = [...shown.values()].flatMap(turn => turn.items);
@@ -1043,12 +1049,12 @@ export function createTimeline(deps: TimelineDeps) {
     },
     'session/history': async ({ sessionId, before, limit }) => {
       const info = deps.requireSession(sessionId);
-      const shown = new Set(unsettledOf(sessionId).map(turn => turn.turnId));
+      const shown = new Map(unsettledOf(sessionId).map(turn => [turn.turnId, { recorded: recordedAt(turn) }]));
       try {
         return await readPage(sessionId, {
           before,
           limit: limit ?? HISTORY_PAGE,
-          skip: skipFor(sessionId, seq, shown),
+          ...inFlight(sessionId, seq, shown),
         });
       } finally {
         deps.requireSession(sessionId, info);

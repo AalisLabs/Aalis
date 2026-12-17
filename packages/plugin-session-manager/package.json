@@ -68,7 +68,8 @@
         "lifecycle",
         "logger",
         "memory",
-        "provide"
+        "provide",
+        "services"
       ],
       "optional": [
         "agent",

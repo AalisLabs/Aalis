@@ -64,8 +64,8 @@ function holdLoad(store: ReturnType<typeof fakeMemory>) {
   return { asked: asked.promise, resume: () => reading.resolve() };
 }
 
-/** 过了落盘防抖的 1 秒 */
-const pastDebounce = () => new Promise(resolve => setTimeout(resolve, 1500));
+/** 等过落盘前的 1 秒合并窗口 */
+const pastMergeWindow = () => new Promise(resolve => setTimeout(resolve, 1500));
 
 describe('session-manager 落盘失败后的重试', () => {
   it('提交失败时墓碑保留，停机再落盘时显式删除的会话仍从后端删掉', async () => {
@@ -124,7 +124,7 @@ describe('session-manager 落盘失败后的重试', () => {
     await sm.deleteSession('a');
     await held.entered;
     held.release();
-    await pastDebounce();
+    await pastMergeWindow();
     expect(held.calls, '失败之后没有改动，不重试').toBe(1);
     expect(store.meta.has('a')).toBe(true);
 
@@ -149,12 +149,12 @@ describe('session-manager 落盘串行', () => {
     await held.entered;
     await sm.deleteSession('drop');
     await sm.removeWorkspace('w9');
-    await pastDebounce();
+    await pastMergeWindow();
     expect(held.calls, '第一批在途时不另发').toBe(1);
 
     held.release();
     await new Promise(resolve => setTimeout(resolve, 500));
-    expect(held.calls, '落定后不马上发：在途期间的改动重新防抖 1 秒').toBe(1);
+    expect(held.calls, '落定后不马上发：在途期间的改动等这批落定后再过 1 秒提交').toBe(1);
     await vi.waitFor(() => expect(held.calls).toBe(2), { timeout: 3000 });
     await app.stop();
     expect(store.meta.has('drop')).toBe(false);
@@ -236,7 +236,7 @@ describe('session-manager 落盘串行', () => {
 });
 
 describe('session-manager 落盘不积压', () => {
-  /** 一批提交要的时间：比防抖的 1 秒长 */
+  /** 一批提交要的时间：比 1 秒合并窗口长 */
   const COMMIT_MS = 1500;
   const STEP_MS = 500;
 

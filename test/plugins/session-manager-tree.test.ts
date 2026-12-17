@@ -198,7 +198,7 @@ describe('在途操作期间切换记忆后端', () => {
 });
 
 describe('会话记录被删除或替换', () => {
-  it.each(['创建', '删除'])('子会话%s通知期间父会话被同名记录替换，原父会话不再发更新', async action => {
+  it.each(['创建', '删除'])('子会话%s通知期间父会话被摘掉，原父会话不再发更新', async action => {
     const { host, sm } = await setup();
     const parent = await sm.ensureSession('parent');
     const hold = holdStep();
@@ -213,15 +213,19 @@ describe('会话记录被删除或替换', () => {
       operation = sm.deleteSession(child.id);
     }
     await hold.entered;
-    host.events.use.on('session:deleted', id => {
-      if (id === parent.id) updates.push('deleted');
-    });
-    host.events.use.on('session:updated', session => {
-      if (session.id === parent.id) updates.push('updated');
-    });
-    await sm.deleteSession(parent.id);
-    await sm.ensureSession(parent.id);
-    hold.release();
+    const record = (id: string, event: string) => {
+      if (id === parent.id) updates.push(event);
+    };
+    host.events.use.on('session:deleted', id => record(id, 'deleted'));
+    host.events.use.on('session:updated', session => record(session.id, 'updated'));
+    const deleting = sm.deleteSession(parent.id);
+    expect(sm.getSession(parent.id)).toBeUndefined();
+    if (action === '删除') hold.release(); // 父会话等在删的子会话清完
+    await deleting;
+    if (action === '创建') {
+      await sm.ensureSession(parent.id);
+      hold.release();
+    }
     await operation;
     expect(updates).toEqual(['deleted']);
   });
@@ -711,7 +715,7 @@ describe('读表时理顺父子关系', () => {
       },
     );
     expect(sm.getSession('p')?.children).toEqual(['b', 'a', 'c']);
-    const groups = createSessions({ sm, reach: { present: false } } as never).workspaces();
+    const groups = createSessions({ sm, reach: { present: false } } as never).grouping().workspaces;
     expect(groups[0].sessions).toBe(sm.listSessions().length);
     await sm.ensureSession('gone');
     await sm.deleteSession('p');

@@ -130,6 +130,7 @@ export default definePlugin({
 
 async function run(caps: Caps): Promise<void> {
   const { events, hooks, lifecycle, logger } = caps;
+  const signal = lifecycle.use.signal;
   // session-manager 是 required 依赖：它换提供者时本插件随之重新激活，这里存下的引用不会过期
   const sm = caps.sessionManager.use;
   const store = caps.storage.use;
@@ -166,7 +167,8 @@ async function run(caps: Caps): Promise<void> {
     void events.use.emit('token:request', pinned ? { sessionId } : { sessionId, platform: platformName });
   };
 
-  const isRunning = (id: string) => timeline.isRunning(id);
+  const inherited = new Set<string>();
+  const isRunning = (id: string) => inherited.has(id) || timeline.isRunning(id);
   const approvalsOf = (sessionId: string) => approval.service.list({ sessionId });
   const sessions = createSessions({
     sm,
@@ -201,7 +203,7 @@ async function run(caps: Caps): Promise<void> {
     compressAt: (sessionId, platform) =>
       caps.compression.present ? caps.compression.use.compressAt(sessionId, platform) : undefined,
     approvalsOf,
-    signal: lifecycle.use.signal,
+    signal,
     logger: logger.use,
   });
   const approval = createApprovals({
@@ -222,7 +224,7 @@ async function run(caps: Caps): Promise<void> {
     gateway: caps.gateway,
     attachments: caps.attachments.use,
     logger: logger.use,
-    signal: lifecycle.use.signal,
+    signal,
     agent: caps.agent,
     checkpoint: caps.checkpoint,
     reach: caps.reach,
@@ -232,7 +234,7 @@ async function run(caps: Caps): Promise<void> {
     requireSession: sessions.requireSession,
     isRunning,
     isOwner,
-    runningBackground: id => background.runningBySession().get(id) ?? 0,
+    runningBackground: sessions.runningBackground,
     ownerPrompt: timeline.ownerPrompt,
     approvalsOf,
   });
@@ -264,8 +266,8 @@ async function run(caps: Caps): Promise<void> {
     {
       ...sessions.handlers,
       ...timeline.handlers,
-      ...control.handlers,
-      ...changes.handlers,
+      ...control,
+      ...changes,
       ...background.handlers,
       ...approvalHandlers,
       'dirs/list': listDirs,
@@ -299,29 +301,47 @@ async function run(caps: Caps): Promise<void> {
    * 把这个会话连同各级父会话的最新摘要与删掉的 id 推给 watch 的连接，附最新的房间分组与工作区的各组：父会话的摘要里有按子树算的
    * 字段（在跑的后台工作数、token 合计），子会话的回合与任务进出、token 记账都会改它
    */
-  function sessionChanged(id?: string, removes: string[] = []): void {
+  function sessionChanged(id?: string, removes: string[] = [], renamed = false): void {
     server.notify(
       'sessions/changed',
       () => {
         const info = id === undefined ? undefined : sm.getSession(id);
-        const changed = info ? [info, ...sessions.ancestorsOf(info)] : [];
-        const tasks = background.runningBySession();
-        return {
-          upserts: changed.map(each => sessions.summarize(each, tasks)),
-          removes,
-          groups: sessions.groups(),
-          workspaces: sessions.workspaces(),
-        };
+        const changed = info
+          ? [info, ...sessions.ancestorsOf(info), ...(renamed ? sessions.descendantsOf(info) : [])]
+          : [];
+        return { upserts: sessions.summarizeMany(changed), removes, ...sessions.grouping() };
       },
       conn => conn.watching,
     );
   }
 
-  const upsert = (session: SessionInfo) => sessionChanged(session.id);
+  // 同一条记录的默认名由建档时间与父子关系决定。只比较标题和名字，避免每次记账都推送子孙。
+  const titles = new WeakMap<SessionInfo, string | undefined>();
+  const rememberTitle = (session: SessionInfo) => {
+    const title = session.title || session.name;
+    const renamed = titles.get(session) !== title;
+    titles.set(session, title);
+    return renamed;
+  };
+  const currentAgent = caps.agent.present ? caps.agent.use : undefined;
+  for (const session of sm.listSessions()) {
+    rememberTitle(session);
+    // 上线之前开始的回合没有本次激活的开轮登记。空闲的会话马上落定，在跑的等 agent 通知。
+    if (!currentAgent) continue;
+    const { id } = session;
+    inherited.add(id);
+    const finish = () => {
+      if (!signal.aborted && inherited.delete(id)) sessionChanged(id);
+    };
+    currentAgent.idle(id).then(finish, finish);
+  }
+
+  const upsert = (session: SessionInfo) => sessionChanged(session.id, [], rememberTitle(session));
   events.use.on('session:created', upsert);
   events.use.on('session:updated', upsert);
   events.use.on('session:completed', upsert);
   events.use.on('session:deleted', id => {
+    inherited.delete(id);
     sessionChanged(undefined, [id]);
     server.unsubscribeAll(id);
     timeline.forget(id);
@@ -443,7 +463,7 @@ async function run(caps: Caps): Promise<void> {
   caps.provide.use(approvals, approval.service, { label: t('approvalsLabel') });
   // 取消信号在开始关的那一刻断开，先于对外登记的撤回：这时结算没结的审批，还挂着的审批面上拿到过卡的客户端收得到结算
   // （必需审批服务的插件已先关完、它登记的审批面已摘掉；可选地用它的不排先后）；之后的请求直接拒绝
-  lifecycle.use.signal.addEventListener('abort', () => approval.close());
+  signal.addEventListener('abort', () => approval.close());
   // 对外登记撤回之后断开现有连接：客户端重连时接到新的提供者。停用完成之前把审计和已读记录写完
   lifecycle.use.onDispose(async () => {
     background.dispose();

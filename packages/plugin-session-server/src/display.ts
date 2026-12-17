@@ -5,7 +5,7 @@
 // ════════════════════════════════════════════════════════════
 
 import type { SessionItem } from '@aalis/api-session-protocol';
-import { integerIn, type ToolDisplay } from '@aalis/api-tools';
+import { exitCodeOf, integerIn, type ToolDisplay } from '@aalis/api-tools';
 import { diffHunks } from './diff.js';
 
 /** 工具卡上解析好的展示 */
@@ -40,7 +40,7 @@ export function resolveDisplay(
     const fields: { command?: string; cwd?: string } = 'fields' in spec ? spec.fields : {};
     const command = 'fields' in spec ? pick(spec.fields.command) : spec.command;
     const cwd = pick(fields.cwd);
-    const exitCode = spec.result && result !== undefined ? integerIn(result, spec.result.exitCode) : undefined;
+    const exitCode = result === undefined ? undefined : exitCodeOf(spec, result);
     if (command === undefined) return undefined;
     const params = includeParams ? otherArgs(fields, args) : undefined;
     return {

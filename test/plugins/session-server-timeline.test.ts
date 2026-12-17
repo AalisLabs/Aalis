@@ -417,6 +417,13 @@ async function setup({
     withdrawCheckpoint,
     releaseHistory: () => gate.resolve(),
     server: () => host.sessionProtocol.use,
+    async reloadAndWatch() {
+      await app.plugins.reload(sessionServerPlugin.name);
+      const c = client(host.sessionProtocol.use);
+      await c.init();
+      await c.call('sessions/watch', {});
+      return c;
+    },
   };
 }
 
@@ -4049,6 +4056,52 @@ describe('输入与回合', () => {
 });
 
 describe('历史', () => {
+  async function historyPages(c: ReturnType<typeof client>, sessionId: string, limit: number) {
+    const pages: SessionItem[][] = [];
+    let before: string | undefined;
+    do {
+      const page = await c.call('session/history', { sessionId, limit, before });
+      pages.unshift(page.items);
+      before = page.before;
+    } while (before !== undefined);
+    return pages;
+  }
+
+  it('最近一页只有在途回合的提问时，跳过已展示的提问，读到上一轮记录即可定界', async () => {
+    const { app, server, sm, openTurn, host } = await setup();
+    const { id: sessionId } = await sm.createSession();
+    const c = client(server());
+    await c.init();
+    const stored: Message[] = [];
+    for (const i of [9998, 9999]) {
+      const metadata = { turnId: `t${i}` };
+      stored.push(
+        { role: 'user', timestamp: i * 2 + 1, content: '问', metadata },
+        {
+          role: 'assistant',
+          timestamp: i * 2 + 2,
+          content: '答',
+          metadata: { ...metadata, turnRecord: { outcome: 'replied' } },
+        },
+      );
+    }
+    const reads: number[] = [];
+    app.bind({ services }).services.use.get(memory)!.getFullHistory = async (_, n = Infinity) => {
+      reads.push(n);
+      return stored.slice(-n);
+    };
+    const turn = openTurn(sessionId);
+    await turn.think('思考');
+    const message: Message = { role: 'user', timestamp: 20001, content: '新问题', metadata: { turnId: turn.turnId } };
+    stored.push(message);
+    await host.events.use.emit('message-archive:written', { sessionId, message });
+    const page = await c.call('session/history', { sessionId, limit: 1 });
+    await turn.finish();
+    expect(page.items).toEqual([]);
+    expect(page.before).toBeDefined();
+    expect(Math.max(...reads)).toBeLessThanOrEqual(4);
+  });
+
   it.each(['普通分页', '在途回合的快照'])('长会话的%s不读到头，内容和游标与交回全部存档时一致', async mode => {
     const { app, server, openTurn } = await setup();
     const c = client(server());
@@ -4255,13 +4308,7 @@ describe('历史', () => {
     const ids = whole.map(i => i.itemId);
     expect(new Set(ids).size).toBe(4);
     for (const limit of [1, 2, 3]) {
-      const pages: SessionItem[][] = [];
-      let before: string | undefined;
-      do {
-        const page = await c.call('session/history', { sessionId: s.id, limit, before });
-        pages.unshift(page.items);
-        before = page.before;
-      } while (before !== undefined);
+      const pages = await historyPages(c, s.id, limit);
       expect(
         pages.flat().map(i => i.itemId),
         `页长 ${limit}`,
@@ -4313,13 +4360,7 @@ describe('历史', () => {
       ],
     );
     for (const limit of [1, 2, 3]) {
-      const pages: SessionItem[][] = [];
-      let before: string | undefined;
-      do {
-        const page = await c.call('session/history', { sessionId: s.id, limit, before });
-        pages.unshift(page.items);
-        before = page.before;
-      } while (before !== undefined);
+      const pages = await historyPages(c, s.id, limit);
       expect(pages.flat(), `页长 ${limit}`).toEqual(whole);
     }
   });
@@ -4542,13 +4583,7 @@ describe('历史', () => {
     await c.init();
     const whole = await c.call('session/history', { sessionId: s.id });
     expect(whole.before).toBeUndefined();
-    const pages: SessionItem[][] = [];
-    let before: string | undefined;
-    do {
-      const page = await c.call('session/history', { sessionId: s.id, limit: 3, before });
-      pages.unshift(page.items);
-      before = page.before;
-    } while (before !== undefined);
+    const pages = await historyPages(c, s.id, 3);
     expect(pages.length).toBeGreaterThan(2);
     expect(pages.flat()).toEqual(whole.items);
     expect(whole.items.map(i => [i.kind, 'text' in i ? i.text : 'name' in i ? i.name : ''])).toEqual(
@@ -4820,6 +4855,134 @@ const uploaded = (sessionId: string, stem: string, bytes: Buffer, ext: string) =
   `${sessionAttachmentsUri(sessionId)}/${stem}.${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.${ext}`;
 
 describe('回合控制', () => {
+  const rangeRequests = (sessionId: string, turnId: string) =>
+    [
+      ['turn/rewind/preview', { sessionId, turnId, scope: 'chat' }],
+      ['turn/rewind', { sessionId, turnId, scope: 'chat', expectedRevision: 'r1' }],
+      ['turn/rewind/undo', { sessionId, turnId, rangeId: 'range-1' }],
+    ] as const;
+
+  it('子孙回合计入后台工作时，父会话的范围预览、执行与撤销都回 conflict', async () => {
+    const { sm, server, openTurn, rangeCalls } = await setup();
+    const { id: sessionId } = await sm.createSession({}, { createdFrom: 'webui' });
+    const child = await sm.createChildSession(sessionId);
+    const leaf = await sm.createChildSession(child.id);
+    const c = client(server());
+    await c.init();
+    const turn = openTurn(leaf.id);
+    await turn.think('思考');
+    try {
+      expect((await c.summary(sessionId)).background).toBe(1);
+      for (const [method, params] of rangeRequests(sessionId, 't'))
+        expect((await c.fail(method, params)).data?.code).toBe('conflict');
+      expect(rangeCalls).toEqual([]);
+    } finally {
+      await turn.finish();
+    }
+  });
+
+  it('重载时按 agent 的空闲通知接手在跑的会话，拒绝范围预览，空闲后推一次摘要', async () => {
+    const { sm, host, openTurn, reloadAndWatch } = await setup();
+    const { id: sessionId } = await sm.createSession({}, { createdFrom: 'webui' });
+    const gate = deferred();
+    const idle = vi.fn((id: string) => (id === sessionId ? gate.promise : Promise.resolve()));
+    host.provide.use(agentService, { idle } as never);
+    const turn = openTurn(sessionId);
+    await turn.think('思考');
+    const c = await reloadAndWatch();
+    try {
+      expect((await c.summary(sessionId)).running).toBe(true);
+      expect((await c.summary(ROOM)).running).toBe(false);
+      expect(idle.mock.calls.flat().sort()).toEqual([sessionId, ROOM].sort());
+      const params = { sessionId, turnId: 't', scope: 'code-and-chat' } as const;
+      expect((await c.fail('turn/rewind/preview', params)).data?.code).toBe('conflict');
+    } finally {
+      await turn.finish();
+    }
+    expect((await c.summary(sessionId)).running).toBe(true);
+    const from = c.notifications('sessions/changed').length;
+    gate.resolve();
+    await macrotask();
+    expect(c.notifications('sessions/changed').slice(from)).toMatchObject([
+      { upserts: [{ id: sessionId, running: false }] },
+    ]);
+    expect((await c.summary(sessionId)).running).toBe(false);
+  });
+
+  it('接手的会话删除后按同一 ID 补建，运行状态与空闲通知都不带到新会话', async () => {
+    const { host, sm, reloadAndWatch } = await setup();
+    const { id } = await sm.ensureSession('fixed');
+    const gate = deferred();
+    host.provide.use(agentService, {
+      idle: (key: string) => (key === id ? gate.promise : Promise.resolve()),
+      clearing: (_ids: string[], clear: () => Promise<void>) => clear(),
+    } as never);
+    const c = await reloadAndWatch();
+    expect((await c.summary(id)).running).toBe(true);
+    await sm.deleteSession(id);
+    await sm.ensureSession(id);
+    const running = (await c.summary(id)).running;
+    const from = c.notifications('sessions/changed').length;
+    gate.resolve();
+    await macrotask();
+    expect(running).toBe(false);
+    expect(c.notifications('sessions/changed').slice(from)).toEqual([]);
+  });
+
+  it('接手的会话在服务撤回时才空闲，不再向列表推送', async () => {
+    const { app, host, reloadAndWatch } = await setup();
+    const gate = deferred();
+    host.provide.use(agentService, { idle: () => gate.promise } as never);
+    const c = await reloadAndWatch();
+    expect((await c.summary(ROOM)).running).toBe(true);
+    host.sessionProtocol.follow(() => () => gate.resolve());
+    await app.plugins.disable(sessionServerPlugin.name);
+    await gate.promise;
+    expect(c.notifications('sessions/changed')).toEqual([]);
+  });
+
+  it('网关还在处理入站消息时重载会话管理，清理保留附件及元信息，交接后两者都删', async () => {
+    const { app, sm, server, host, stored, withdrawGateway } = await setup();
+    const { id: sessionId } = await sm.createSession({}, { createdFrom: 'webui' });
+    const waiting = deferred<string>();
+    const proceed = deferred();
+    const handed = deferred();
+    host.provide.use(agentService, {
+      idle: async () => {},
+      arrive: async () => {},
+      handleMessage: async () => handed.resolve(),
+    } as never);
+    withdrawGateway();
+    await app.plugins.register(gatewayPlugin);
+    host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      waiting.resolve(message.attachments![0].data!);
+      await proceed.promise;
+      await next();
+    });
+    const c = client(server());
+    await c.init();
+    await c.call('turn/send', {
+      sessionId,
+      content: '附件',
+      attachments: [{ name: 'notes.txt', data: 'data:text/plain;base64,bm90ZXM=' }],
+    });
+    const uri = await waiting.promise;
+    const clear = () =>
+      host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types: ['file'], results: [] });
+    const exists = () => [stored.has(uri), stored.has(`${uri}.json`)];
+    await app.plugins.reload(sessionManagerPlugin.name);
+    expect(host.sessionManager.use.getSession(sessionId)).toBeDefined();
+    expect(exists()).toEqual([true, true]);
+    await clear();
+    const during = exists();
+    proceed.resolve();
+    await handed.promise;
+    await macrotask();
+    await clear();
+    expect(during).toEqual([true, true]);
+    expect(exists()).toEqual([false, false]);
+  });
+
   it('turn/send 以连接的身份发入站消息；只有附件、没写文字的照常发出；会话不存在回 not-found', async () => {
     const { server, sm, host } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -4935,7 +5098,7 @@ describe('回合控制', () => {
       },
       dropped() {},
     };
-    const { handlers } = createTurnControl({
+    const handlers = createTurnControl({
       requireSession: () => ({ id: 'r' }),
       gateway: { present: true },
       signal: stop.signal,
@@ -5132,6 +5295,9 @@ describe('回合控制', () => {
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
     await c.init();
+    const missing = { sessionId: 'missing', turnId: 't' };
+    expect((await c.fail('turn/rewind', { ...missing, scope: 'code' })).data?.code).toBe('not-found');
+    expect((await c.fail('turn/rewind/undo', missing)).data?.code).toBe('not-found');
     const code = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code' });
     expect(code).toEqual({
       ok: true,
@@ -5209,11 +5375,7 @@ describe('回合控制', () => {
       [guest, s.id],
       [owner, child.id],
     ] as const) {
-      for (const [method, params] of [
-        ['turn/rewind/preview', { sessionId, turnId: 't-1', scope: 'chat' }],
-        ['turn/rewind', { sessionId, turnId: 't-1', scope: 'chat', expectedRevision: 'r1' }],
-        ['turn/rewind/undo', { sessionId, turnId: 't-1', rangeId: 'range-1' }],
-      ] as const) {
+      for (const [method, params] of rangeRequests(sessionId, 't-1')) {
         const refused = await c.fail(method, params);
         expect(refused.data?.code, method).toBe('forbidden');
         expect(refused.message, method).toBe('范围回滚只限 owner 自己的会话');

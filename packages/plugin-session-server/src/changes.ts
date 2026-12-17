@@ -49,7 +49,7 @@ function decode(data: Buffer): string | undefined {
 
 const unavailable = (reason: string | TextRef) => ({ kind: 'unavailable', reason }) as const;
 
-export function createChanges(deps: ChangesDeps) {
+export function createChanges(deps: ChangesDeps): Pick<MethodHandlers, 'changes/list' | 'changes/file'> {
   /** 这个会话的改动；没有检查点服务回 unsupported */
   async function changesOf(sessionId: string): Promise<CheckpointChange[]> {
     deps.requireSession(sessionId);
@@ -57,7 +57,7 @@ export function createChanges(deps: ChangesDeps) {
     return deps.checkpoint.use.changes(sessionId);
   }
 
-  const handlers: Pick<MethodHandlers, 'changes/list' | 'changes/file'> = {
+  return {
     'changes/list': async ({ sessionId }) => ({
       files: (await changesOf(sessionId)).map(change => ({
         path: pathOf(change),
@@ -97,5 +97,4 @@ export function createChanges(deps: ChangesDeps) {
       }
     },
   };
-  return { handlers };
 }

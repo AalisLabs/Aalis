@@ -223,9 +223,11 @@ describe('网关等收录', () => {
     const creating = sm.ensureSession(LOCAL, { name: '<新的一代>' });
     const emitting = inbound({ sessionId: LOCAL, platform: 'webui', userId: 'console' });
     await macrotask();
+    const during = sm.getSession(LOCAL);
     expect(sent, '删完之前不派发').toEqual([]);
     gate.resolve();
     await Promise.all([deleting, creating, emitting, dispatched]);
+    expect(during, '删完之前不补建').toBeUndefined();
     expect(sent, '没有 agent 时回兜底的那句').toEqual([LOCAL]);
     expect(sm.getSession(LOCAL)).toMatchObject({ name: '<新的一代>' });
   });

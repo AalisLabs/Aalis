@@ -69,7 +69,7 @@ const merged = (raw: Message[]): Entry[] => mergeArchive(raw, context()).map(fro
 
 function readPage(
   getFullHistory: MemoryService['getFullHistory'],
-  query: Omit<HistoryQuery, 'skip'> = { limit: Infinity },
+  query: Omit<HistoryQuery, 'skip'> = { limit: Infinity, open: new Map() },
 ) {
   return readHistory({ getFullHistory } as MemoryService, 'r', { ...query, skip: () => false }, context(true), {
     warn() {},
@@ -77,7 +77,7 @@ function readPage(
 }
 
 /** 每页都与一次交回全部存档的后端对照，连同条目编号、时间戳与游标一起比。 */
-async function checkedPage(stored: Message[], limit: number, before?: string, open?: HistoryQuery['open']) {
+async function checkedPage(stored: Message[], limit: number, before?: string, open: HistoryQuery['open'] = new Map()) {
   const query = { limit, before, open };
   let readAll = false;
   const recent: MemoryService['getFullHistory'] = async (_, count = Infinity) => {
@@ -85,7 +85,7 @@ async function checkedPage(stored: Message[], limit: number, before?: string, op
     readAll ||= count >= stored.length;
     return stored.slice(-count);
   };
-  const whole = await readPage(async () => stored, { ...query, open: open && new Map(open) });
+  const whole = await readPage(async () => stored, { ...query, open: new Map(open) });
   const actual = await readPage(recent, query);
   expect(actual).toEqual(whole);
   return { ...actual, readAll };
@@ -403,7 +403,7 @@ describe('历史归并', () => {
     const { items } = await readHistory(
       memory,
       'onebot:1:group:2',
-      { limit: 100, skip: () => false },
+      { limit: 100, open: new Map(), skip: () => false },
       { ...context(true), signFile: (uri, name) => `句柄 ${uri} ${name}` },
       { warn: () => {} },
     );
@@ -448,7 +448,7 @@ describe('历史归并', () => {
     const { items } = await readHistory(
       { getFullHistory: async () => stored } as unknown as MemoryService,
       'r',
-      { limit: 1, skip: () => false },
+      { limit: 1, open: new Map(), skip: () => false },
       context(),
       { warn() {} },
     );
@@ -485,9 +485,9 @@ describe('历史归并', () => {
       { role: 'tool', toolCallId: 'm', content: '结果', timestamp: 5 },
       ask(6),
     ];
-    const memory = { getFullHistory: async (_id: string, limit: number) => stored.slice(-limit) };
+    const memory = { getFullHistory: async (_: string, n: number) => stored.slice(-n) } as unknown as MemoryService;
     const page = (limit: number) =>
-      readHistory(memory as unknown as MemoryService, 'r', { limit, skip: () => false }, context(), { warn() {} });
+      readHistory(memory, 'r', { limit, open: new Map(), skip: () => false }, context(), { warn() {} });
     expect((await page(3)).items.map(item => item.itemId)).toEqual(['3', '4', '6']);
     stored.splice(1, 1);
     expect((await page(2)).before).toBe('4');
@@ -843,7 +843,7 @@ describe('历史归并', () => {
       const page = await readHistory(
         { getFullHistory } as unknown as MemoryService,
         'zz',
-        { before, limit: 2, skip: () => false },
+        { before, limit: 2, open: new Map(), skip: () => false },
         context(),
         { warn: () => {} },
       );
@@ -864,17 +864,17 @@ describe('历史归并', () => {
         timestamp: 2,
         toolCalls: [{ id: 'a', type: 'function', function: { name: 'search', arguments: '{}' } }],
       },
-      { role: 'tool', content: '结果', toolCallId: 'a', timestamp: 3 },
+      { role: 'tool', content: '结果', toolCallId: 'a', timestamp: 3, metadata: { callId: 'c' } },
       {
         role: 'assistant',
         content: '好了',
         timestamp: 4,
-        metadata: { modelInfo: { provider: 'p', model: 'm' } },
+        metadata: { turnId: 't', modelInfo: { provider: 'p', model: 'm' } },
         segments: [
           { type: 'reasoning_text', content: '想' },
           { type: 'reasoning_text', content: '想' },
           { type: 'text', content: '我先查' },
-          { type: 'tool_call', name: 'search', args: {}, result: '结果', startTime: 10, endTime: 15 },
+          { type: 'tool_call', name: 'search', callId: 'c', args: {}, result: '结果', startTime: 10, endTime: 15 },
           { type: 'text', content: '好了' },
         ],
       },
@@ -1021,6 +1021,34 @@ describe('历史归并', () => {
 });
 
 describe('服务端归并的条目', () => {
+  it.each([
+    [2, 'failed'],
+    [0, 'completed'],
+    ['2', 'completed'],
+  ] as const)('工具撤下后按存档退出码 %j 判定结果，不补命令展示', (exitCode, status) => {
+    const args = { command: 'example' };
+    const result = JSON.stringify({ stdout: '', stderr: '', exitCode });
+    const items = mergeArchive(
+      [
+        { role: 'assistant', timestamp: 1, ...callTool('exec', args, 'p') },
+        { role: 'tool', timestamp: 2, toolCallId: 'p', content: result, metadata: { callId: 'c', exitCode } },
+        {
+          role: 'assistant',
+          timestamp: 3,
+          content: '答',
+          segments: [
+            { type: 'tool_call', name: 'exec', args, callId: 'c', result },
+            { type: 'text', content: '答' },
+          ],
+        },
+      ],
+      context(),
+    );
+    const card = items.find(item => item.kind === 'tool-call');
+    expect(card?.status).toBe(status);
+    expect(card?.display).toBeUndefined();
+  });
+
   it('旧格式里并行的几次工具调用：结果按 toolCallId 对回各自的调用，不按位置填', () => {
     const raw: Message[] = [
       {

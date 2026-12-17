@@ -189,11 +189,13 @@ function runGateway({
         );
         return true;
       };
-      // 每条消息重新取当前胜者：agent 换人后下一条消息即跟上
+      // 相位之间与中间件等待期间 agent 都可能换人，交接时取当前服务。
       const data: InboundPhaseData = {
         message,
         metadata: {},
-        agent: agent.present ? agent.use : undefined,
+        get agent() {
+          return agent.present ? agent.use : undefined;
+        },
         chat: chatOf(message),
         preceding: async () => {
           place();

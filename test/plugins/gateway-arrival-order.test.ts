@@ -46,7 +46,7 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
   /** 卡住 agent 的 idle 的门：不给时当场落定 */
   let idleGate: Promise<void> | undefined;
   let generation = 0;
-  host.provide.use(agent, {
+  const withdraw = host.provide.use(agent, {
     async idle() {
       calls.push('idle');
       await idleGate;
@@ -95,6 +95,7 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
     host,
     calls,
     arriveGates,
+    withdraw,
     holdAt,
     send,
     consume,
@@ -109,6 +110,40 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
 }
 
 describe('网关按先后', () => {
+  it('派发期间 agent 下线，正在派发与随后收到的消息都回服务不可用', async () => {
+    const { calls, host, holdAt, send, withdraw } = await setup();
+    const replies: string[] = [];
+    host.events.use.on('outbound:message', msg => void replies.push(msg.content));
+    const gate = holdAt('inbound:dispatch', '甲');
+    const first = send('甲');
+    await gate.reached;
+    withdraw();
+    gate.release();
+    await first;
+    await send('乙');
+    expect(replies).toEqual([expect.stringContaining('Agent 服务不可用'), expect.stringContaining('Agent 服务不可用')]);
+    expect(calls).toEqual(['arrive:甲']);
+  });
+
+  it.each(['inbound:command', 'inbound:dispatch'] as const)('%s 等待期间 agent 换人，后续交给当前服务', async phase => {
+    const { calls, host, holdAt, send, withdraw } = await setup();
+    const gate = holdAt(phase, '甲');
+    const pending = send('甲');
+    await gate.reached;
+    withdraw();
+    host.provide.use(agent, {
+      async arrive() {
+        calls.push('新服务记下');
+      },
+      async handleMessage() {
+        calls.push('新服务接收');
+      },
+    } as never);
+    gate.release();
+    await pending;
+    expect(calls).toEqual([phase === 'inbound:command' ? '新服务记下' : 'arrive:甲', '新服务接收']);
+  });
+
   it('记下的先后：前一条还没记下时，后一条等它', async () => {
     const s = await setup();
     const gate = deferred();

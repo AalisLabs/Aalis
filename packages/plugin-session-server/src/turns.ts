@@ -58,14 +58,28 @@ interface TurnControlDeps {
   /** 这个会话有回合在跑 */
   isRunning(sessionId: string): boolean;
   isOwner(platform: string, userId: string): boolean;
-  runningBackground(sessionId: string): number;
+  runningBackground(session: SessionInfo): number;
   /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
   ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined;
   /** 这个会话里推出、还没结的审批 */
   approvalsOf(sessionId: string): Approval[];
 }
 
-export function createTurnControl(deps: TurnControlDeps) {
+export function createTurnControl(
+  deps: TurnControlDeps,
+): Pick<
+  MethodHandlers,
+  | 'turn/send'
+  | 'turn/continue'
+  | 'turn/resume'
+  | 'turn/abort'
+  | 'session/compress'
+  | 'turn/rewind'
+  | 'turn/rewind/preview'
+  | 'turn/rewind/undo'
+  | 'plan/clear'
+  | 'commands/list'
+> {
   const { events, requireSession } = deps;
 
   /**
@@ -110,6 +124,7 @@ export function createTurnControl(deps: TurnControlDeps) {
    * 没有卡在等的照常发出
    */
   function send(conn: ServerConnection, { sessionId, content, attachments = [] }: SessionMethodParams<'turn/send'>) {
+    requireSession(sessionId);
     ensureNotRangeBusy(sessionId);
     if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
     // 解码器会跳过非法字符。逐份回编码核对字符、长度和填充，整批通过后才开始存。
@@ -185,7 +200,6 @@ export function createTurnControl(deps: TurnControlDeps) {
 
   /** 检查点与写回本机文件的凭据：按发起的那条连接（入口平台与身份）此刻能改的范围；检查点不在回 unsupported */
   async function rewinder(sessionId: string, peer: SessionPeer) {
-    requireSession(sessionId);
     if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
     const checkpoint = deps.checkpoint.use;
     const { identity } = peer;
@@ -195,27 +209,25 @@ export function createTurnControl(deps: TurnControlDeps) {
     return { checkpoint, credential };
   }
 
-  function requireRangeIdle(sessionId: string, peer: SessionPeer) {
-    const { platform, userId } = peer.identity;
-    if (!deps.isOwner(platform, userId) || requireSession(sessionId).kind !== 'owner')
-      throw failure('forbidden', t('rangeOwnerOnly'));
-    if (
-      deps.isRunning(sessionId) ||
-      deps.runningBackground(sessionId) > 0 ||
-      sending.has(sessionId) ||
-      resuming.has(sessionId) ||
-      compressing.has(sessionId) ||
-      rangeBusy.has(sessionId)
-    )
-      throw failure('conflict', t('rangeWait'));
-  }
-
-  /**
-   * 回滚、撤销与范围预览期间挡住这个会话的发送、压缩与别的回滚；ready 先核能不能开始：范围的用 requireRangeIdle，单轮的只要没有
-   * 范围操作在跑
-   */
-  async function withRewindGuard<T>(sessionId: string, ready: () => void, run: () => Promise<T>): Promise<T> {
-    ready();
+  /** 范围操作要求会话空闲，单轮只检查互斥和会话是否存在。操作期间挡住发送、压缩与别的回滚。 */
+  async function withRewindGuard<T>(sessionId: string, peer: SessionPeer, range: boolean, run: () => Promise<T>) {
+    if (range) {
+      const { platform, userId } = peer.identity;
+      const session = deps.isOwner(platform, userId) && requireSession(sessionId);
+      if (!session || session.kind !== 'owner') throw failure('forbidden', t('rangeOwnerOnly'));
+      if (
+        deps.isRunning(sessionId) ||
+        deps.runningBackground(session) > 0 ||
+        sending.has(sessionId) ||
+        resuming.has(sessionId) ||
+        compressing.has(sessionId) ||
+        rangeBusy.has(sessionId)
+      )
+        throw failure('conflict', t('rangeWait'));
+    } else {
+      ensureNotRangeBusy(sessionId);
+      requireSession(sessionId);
+    }
     rangeBusy.add(sessionId);
     try {
       return await run();
@@ -224,26 +236,12 @@ export function createTurnControl(deps: TurnControlDeps) {
     }
   }
 
-  const handlers: Pick<
-    MethodHandlers,
-    | 'turn/send'
-    | 'turn/continue'
-    | 'turn/resume'
-    | 'turn/abort'
-    | 'session/compress'
-    | 'turn/rewind'
-    | 'turn/rewind/preview'
-    | 'turn/rewind/undo'
-    | 'plan/clear'
-    | 'commands/list'
-  > = {
+  return {
     'turn/send': async ({ sessionId, content, attachments }, conn) => {
-      requireSession(sessionId);
       await send(conn, { sessionId, content: content.trim(), attachments });
       return {};
     },
     'turn/continue': async ({ sessionId }, conn) => {
-      requireSession(sessionId);
       await send(conn, { sessionId, content: CONTINUE_PROMPT });
       return {};
     },
@@ -278,14 +276,10 @@ export function createTurnControl(deps: TurnControlDeps) {
       return {};
     },
     'turn/rewind/preview': ({ sessionId, turnId, scope }, conn) =>
-      withRewindGuard(
-        sessionId,
-        () => requireRangeIdle(sessionId, conn.peer),
-        async () => {
-          if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
-          return deps.checkpoint.use.previewRange(sessionId, turnId, scope);
-        },
-      ),
+      withRewindGuard(sessionId, conn.peer, true, async () => {
+        if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
+        return deps.checkpoint.use.previewRange(sessionId, turnId, scope);
+      }),
     'turn/rewind': async ({ sessionId, turnId, scope, expectedRevision }, conn) => {
       const run = async () => {
         const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
@@ -301,13 +295,7 @@ export function createTurnControl(deps: TurnControlDeps) {
         const prompt = deps.ownerPrompt(sessionId, draftMessages);
         return prompt === undefined ? result : { ...result, prompt };
       };
-      return withRewindGuard(
-        sessionId,
-        expectedRevision === undefined
-          ? () => ensureNotRangeBusy(sessionId)
-          : () => requireRangeIdle(sessionId, conn.peer),
-        run,
-      );
+      return withRewindGuard(sessionId, conn.peer, expectedRevision !== undefined, run);
     },
     'turn/rewind/undo': async ({ sessionId, turnId, rangeId }, conn) => {
       const run = async () => {
@@ -318,11 +306,7 @@ export function createTurnControl(deps: TurnControlDeps) {
             : await checkpoint.undoRange(sessionId, rangeId, credential);
         return result;
       };
-      return withRewindGuard(
-        sessionId,
-        rangeId === undefined ? () => ensureNotRangeBusy(sessionId) : () => requireRangeIdle(sessionId, conn.peer),
-        run,
-      );
+      return withRewindGuard(sessionId, conn.peer, rangeId !== undefined, run);
     },
     'plan/clear': async ({ sessionId }) => {
       requireSession(sessionId);
@@ -343,6 +327,4 @@ export function createTurnControl(deps: TurnControlDeps) {
       };
     },
   };
-
-  return { handlers };
 }

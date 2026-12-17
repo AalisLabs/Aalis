@@ -76,6 +76,66 @@ async function setup({
 }
 
 describe('删会话先叫停会话名下的事、等它们停完', () => {
+  it('删父会话途中另一处开始删第二个子会话，父会话等它清完再清自己的数据并返回', async () => {
+    const first = deferred();
+    const second = deferred();
+    const { sm, steps } = await setup({
+      holders: [
+        holder(
+          'zz-work',
+          stopping('work', async ([id]) => {
+            if (id === a.id) await first.promise;
+            if (id === b.id) await second.promise;
+          }),
+        ),
+      ],
+    });
+    const root = await sm().createSession();
+    const a = await sm().createChildSession(root.id);
+    const b = await sm().createChildSession(root.id);
+    const parent = sm()
+      .deleteSession(root.id)
+      .then(() => steps.push('返回'));
+    await macrotask();
+    const child = sm().deleteSession(b.id);
+    first.resolve();
+    await macrotask();
+    second.resolve();
+    await Promise.all([parent, child]);
+    expect(steps.filter(step => !step.startsWith('deleted:'))).toEqual([
+      `clear:${a.id}`,
+      `clear:${b.id}`,
+      `clear:${root.id}`,
+      '返回',
+    ]);
+  });
+
+  it('孙会话先开始删除，祖先等它清完，叫停失败只由发起删除的一方报告', async () => {
+    const gate = deferred();
+    const error = new Error('任务未停下');
+    const { sm, steps } = await setup({
+      holders: [
+        holder(
+          'zz-work',
+          stopping('work', async ([id]) => {
+            if (id !== leaf.id) return;
+            await gate.promise;
+            throw error;
+          }),
+        ),
+      ],
+    });
+    const root = await sm().createSession();
+    const child = await sm().createChildSession(root.id);
+    const leaf = await sm().createChildSession(child.id);
+    const deleting = expect(sm().deleteSession(leaf.id)).rejects.toBe(error);
+    const parent = sm().deleteSession(root.id);
+    await macrotask();
+    gate.resolve();
+    await Promise.all([parent, deleting]);
+    expect(steps.filter(step => step.startsWith('clear:'))).toEqual([leaf, child, root].map(s => `clear:${s.id}`));
+  });
+
   it('摘下会话、删完子会话之后叫停登记的各份（各级子会话各叫一次），等 stop 兑现了才发 session:deleted，清数据在其后', async () => {
     const gate = deferred();
     const calls: string[][] = [];
