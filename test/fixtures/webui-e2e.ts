@@ -14,13 +14,13 @@ import puppeteer, {
   type WaitForNetworkIdleOptions,
 } from 'puppeteer';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
-import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
 import {
   type App,
   type ConfigDocument,
   declaredProvidesOf,
+  hostLogs,
   type PluginDefinition,
   pluginSource,
   provide,

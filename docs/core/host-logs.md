@@ -1,14 +1,14 @@
-# api-host-logs — 宿主日志契约
+# 宿主日志契约
 
-**包名**: `@aalis/api-host-logs`  
-**源码**: `packages/api-host-logs/src/index.ts`  
+**包名**: `@aalis/core`  
+**源码**: `packages/core/src/host-logs-contract.ts`  
 **实现**: 宿主提供（Node 宿主为 `@aalis/runtime` 的 `createHostLogs`）
 
 ## 概述
 
-写日志是 core 发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务，订阅归本次激活。core 只把日志写给宿主注入的 logger，日志的去处与历史（Node 宿主是数据目录的 `logs/latest.log`）都在宿主那里，所以读日志的服务由宿主提供，不进 core。
+写日志是本包发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务，订阅归本次激活。core 只把日志写给宿主注入的 logger，日志的去处与历史（Node 宿主是数据目录的 `logs/latest.log`）都在宿主那里，所以读日志的服务由宿主提供。
 
-本包定义 `hostLogs` 描述符（服务名 `host-logs`）与服务接口 `HostLogs`，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它；其他宿主要给插件读日志，需自行 provide 本描述符。除了定义它的 `@aalis/schema-log` 与 runtime，`packages` 下的源码不引用日志中枢 `LogHub`（architecture 守卫 `test/architecture/log-hub-readers.test.ts` 会拦下）。
+契约是 `hostLogs` 描述符（服务名 `host-logs`）与服务接口 `HostLogs`，都从 `@aalis/core` 引入，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它；其他宿主要给插件读日志，需自行 provide 本描述符。除了定义它的 `@aalis/schema-log` 与 runtime，`packages` 下的源码不引用日志中枢 `LogHub`（architecture 守卫 `test/architecture/log-hub-readers.test.ts` 会拦下）。
 
 ## 服务接口
 
@@ -31,8 +31,7 @@ interface HostLogs {
 ## 使用
 
 ```ts
-import { hostLogs } from '@aalis/api-host-logs';
-import { definePlugin, optional } from '@aalis/core';
+import { definePlugin, hostLogs, optional } from '@aalis/core';
 
 export default definePlugin({
   name: 'my-log-viewer',

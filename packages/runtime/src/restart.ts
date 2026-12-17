@@ -1,7 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
-import type { HostRestart, RestartRollback } from '@aalis/api-host-restart';
-import type { App } from '@aalis/core';
+import type { App, HostRestart, RestartRollback } from '@aalis/core';
 
 // ============================================================
 // ProcessRespawnStrategy —— spawn 新 Node 进程然后退出当前

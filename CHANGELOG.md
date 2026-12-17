@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/core（破坏性）、@aalis/runtime、@aalis/plugin-webui-server、@aalis/plugin-commands、@aalis/plugin-package-manager：宿主日志、重启、关机三份契约并进 @aalis/core，`@aalis/api-host-logs`、`@aalis/api-host-restart`、`@aalis/api-host-shutdown` 三个包不再单独存在。`hostLogs`、`HostLogs`、`RecentLogsOptions`、`SubscribeLogsOptions`、`hostRestart`、`HostRestart`、`RestartRollback`、`hostShutdown`、`HostShutdown` 名字、服务名与行为不变，一律改从 `@aalis/core` 引。
 - @aalis/core、@aalis/api-doctor（破坏性）：`liveSeats(status)`（服务登记里条目算数的登记方：宿主的根与 `active`、`activating` 的插件实例）改由 @aalis/core 导出，@aalis/api-doctor 不再导出它。原先从 `@aalis/api-doctor` 引它的改从 `@aalis/core` 引，签名与结果不变。
 - @aalis/core（破坏性）、@aalis/runtime：core 的文字不再写死 Node 宿主的文件名与 YAML 文件的写法，改由宿主交来。密钥存储的称呼经 `createConfigStore` 第三个参数的 `label` 给（`createFsSecretsProvider` 交回文件名），说到密钥存储的报错、日志与配置说明用它，没给时是「密钥存储」；配置文件开头那句讲整行注释与行尾留言的说明经 `ConfigProvider.header` 给（`createFsYamlConfigProvider` 交出），没给时文件开头不写这一句。Node 宿主上看到的文字不变。自己实现 `ConfigProvider` 或密钥存储的宿主：原先开头那句与 `secrets.yaml` 这个名字由 core 写上，现在要各自交来。
 - @aalis/core：配置文档的保存一个接一个做（`ConfigStore.persist`，host-config 的 `save()` 走的也是它）。上一次还没落定时发起的保存，等它落定（写成或失败）才开始，前一次失败不挡后一次；每次保存开始时把密钥与文档各定格一份，写出去的是这两份。`ConfigProvider.save` 拿到的是定格的那一份，原先是文档本身；宿主不再在它的上一次调用落定之前调下一次。host-config 的 `save()` 原先写明不保证并发保存的先后，现在按发起的先后。异步写的 provider 上，原先几次保存交叠着写：前一次写出的主配置带上了后一次才提交的密钥引用，那个键要等后一次保存才写进密钥存储；后发起的也可以先于先发起的写成。

@@ -32,9 +32,6 @@
 | [api-events](./api-events.md) | `events` 描述符 + `Events`（`on` / `emit`）+ 扩展点 `EventMap` | plugin-events |
 | [api-gateway](./api-gateway.md) | `gateway` 描述符 | plugin-gateway |
 | [api-hooks](./api-hooks.md) | `hooks` 描述符 + `Hooks`（`middleware` / `run`）+ 扩展点 `HookContextMap` | plugin-hooks |
-| [api-host-logs](./api-host-logs.md) | `hostLogs` 描述符（服务名 `host-logs`）+ `HostLogs`：最近的日志与此后的实时日志 | 宿主提供（`@aalis/runtime`） |
-| [api-host-restart](./api-host-restart.md) | `hostRestart` 描述符（服务名 `host-restart`）+ `HostRestart`：请求宿主重启，可带回滚凭据 `RestartRollback` | 宿主提供（`@aalis/runtime`） |
-| [api-host-shutdown](./api-host-shutdown.md) | `hostShutdown` 描述符（服务名 `host-shutdown`）+ `HostShutdown`：请求宿主走完停机后退出 | 宿主提供（`@aalis/runtime`） |
 | [api-host-paths](./api-host-paths.md) | `hostPaths` 描述符（服务名 `host-paths`）+ `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径 | 宿主提供（`@aalis/runtime`） |
 | [api-i18n](./api-i18n.md) | `i18n` 描述符 + `I18nService`；出口共用的 `localizeFor`、贡献点 `i18n:pack` | plugin-i18n |
 | [api-media](../services/media.md) | `media` 描述符 | plugin-media |

@@ -1,6 +1,5 @@
 import { failureText, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { hostPaths } from '@aalis/api-host-paths';
-import { hostRestart, type RestartRollback } from '@aalis/api-host-restart';
 import { network } from '@aalis/api-network';
 import {
   type InstallResult,
@@ -17,6 +16,7 @@ import {
   declaresPlugin,
   definePlugin,
   hostConfig,
+  hostRestart,
   lifecycle,
   liveSeats,
   logger,
@@ -25,6 +25,7 @@ import {
   pluginSource,
   pluginsService,
   provide,
+  type RestartRollback,
   services,
 } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';

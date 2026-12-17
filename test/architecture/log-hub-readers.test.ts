@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 // 日志中枢只给宿主
 //
 // 写日志是 core 发给每个插件的 logger；读整个日志流是宿主的管理能力，插件在 uses 里声明 host-logs
-// （@aalis/api-host-logs）才拿得到，订阅归本次激活。除了 schema-log（定义它）与 runtime（宿主：控制台、文件日志与
+// （@aalis/core 的 hostLogs）才拿得到，订阅归本次激活。除了 schema-log（定义它）与 runtime（宿主：控制台、文件日志与
 // host-logs 的提供都接在中枢上），packages 下的源码不引用中枢的类 LogHub 与 runtime 导出的那一个 logHub：导入、命名空间访问
 // 与方括号都算。
 //

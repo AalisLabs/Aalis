@@ -5,13 +5,22 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE, type InboundPhaseData } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
-import { hostRestart } from '@aalis/api-host-restart';
-import { hostShutdown } from '@aalis/api-host-shutdown';
 import { i18n } from '@aalis/api-i18n';
 import { type ClearTypeContribution, copyMemory, memory } from '@aalis/api-memory';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  hostRestart,
+  hostShutdown,
+  lifecycle,
+  logger,
+  optional,
+  pluginsService,
+  provide,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { AT_SELF_PATTERN, awaitDelivery, type OutgoingMessage } from '@aalis/schema-message';

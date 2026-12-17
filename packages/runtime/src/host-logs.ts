@@ -1,6 +1,5 @@
 import { open } from 'node:fs/promises';
-import type { HostLogs } from '@aalis/api-host-logs';
-import type { Logger } from '@aalis/core';
+import type { HostLogs, Logger } from '@aalis/core';
 import { type LogEntry, type LogHub, parseLogLine } from '@aalis/schema-log';
 import type { FileLoggerHandle } from './file-logger.js';
 

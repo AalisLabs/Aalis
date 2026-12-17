@@ -2,7 +2,6 @@ import { once } from 'node:events';
 import { Agent, request } from 'node:http';
 import type { Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import {
   type App,
@@ -11,6 +10,7 @@ import {
   definePlugin,
   defineService,
   hostConfig,
+  hostRestart,
   optional,
   type PluginDefinition,
   pluginsService,

@@ -1,12 +1,12 @@
 /**
- * @aalis/api-host-shutdown — 宿主关机契约
+ * host-shutdown-contract.ts — 宿主关机契约
  *
  * 关机是宿主的事：停机最多等多久、停完怎样结束进程，只有宿主知道。Node 宿主 @aalis/runtime 把关机作为 host-shutdown
  * 服务独占登记在根上，与终止信号走同一条停机；不能由插件关掉的宿主（如嵌入式宿主）不提供它。插件在 uses 里以可选依赖声明，
  * 缺席即「这个宿主不能由插件关」。
  */
 
-import { defineService } from '@aalis/core';
+import { defineService } from '@aalis/kernel';
 
 export interface HostShutdown {
   /**

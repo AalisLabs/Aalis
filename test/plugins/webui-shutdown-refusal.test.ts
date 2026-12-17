@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import {
   type App,
   type ConfigDocument,
   definePlugin,
   hostConfig,
+  hostRestart,
   lifecycle,
   optional,
   type PluginDefinition,

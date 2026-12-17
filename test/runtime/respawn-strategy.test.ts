@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { format, inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RestartRollback } from '../../packages/api-host-restart/src/index.js';
+import type { RestartRollback } from '../../packages/core/src/index.js';
 import {
   createProcessRespawnStrategy,
   createServiceRestartStrategy,

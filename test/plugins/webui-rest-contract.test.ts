@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalService, approvals } from '../../packages/api-approval/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
@@ -27,6 +26,7 @@ import {
   config,
   definePlugin,
   defineService,
+  hostRestart,
   type Logger,
   lifecycle,
   pluginSource,

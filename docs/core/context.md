@@ -95,10 +95,10 @@ export default definePlugin({
 | 描述符 | 服务名 | 契约包 | 说明 |
 |---|---|---|---|
 | `hostPaths` | `host-paths` | `@aalis/api-host-paths` | 数据目录、安装集与宿主自己用的各处的绝对路径，见 [api-host-paths](../api/api-host-paths.md) |
-| `hostLogs` | `host-logs` | `@aalis/api-host-logs` | 读日志：最近的历史与此后的实时日志，订阅随激活撤回，见 [api-host-logs](../api/api-host-logs.md) |
+| `hostLogs` | `host-logs` | `@aalis/core` | 读日志：最近的历史与此后的实时日志，订阅随激活撤回，见 [宿主日志契约](host-logs.md) |
 | `hostConfig` | `host-config` | `@aalis/core` | 配置文档的读写与 `save()`，见 [运行态与配置文档](config.md) |
-| `hostRestart` | `host-restart` | `@aalis/api-host-restart` | 请求宿主重启，可带回滚凭据；不能重启的宿主不提供，见 [api-host-restart](../api/api-host-restart.md) |
-| `hostShutdown` | `host-shutdown` | `@aalis/api-host-shutdown` | 请求宿主走完停机后退出；不能由插件关掉的宿主不提供，见 [api-host-shutdown](../api/api-host-shutdown.md) |
+| `hostRestart` | `host-restart` | `@aalis/core` | 请求宿主重启，可带回滚凭据；不能重启的宿主不提供，见 [宿主重启契约](host-restart.md) |
+| `hostShutdown` | `host-shutdown` | `@aalis/core` | 请求宿主走完停机后退出；不能由插件关掉的宿主不提供，见 [宿主关机契约](host-shutdown.md) |
 | `pluginSource` | `plugin-source` | `@aalis/core` | 热扫描：`rescan()` 重新发现并登记新插件；`loaded(name)` 查以这个名字登记的插件是不是经插件来源加载的；`declaredProvides(name)` 读它的包清单声明要提供的服务 |
 
 ## provide

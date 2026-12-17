@@ -13,9 +13,12 @@
 | [运行态与配置文档](./config.md) | `App` 持有的运行态；配置文档由宿主件管（Node 的文件实现在 `@aalis/runtime`） |
 | [宿主配置文档契约](./host-config.md) | `hostConfig` 描述符、读写面 `HostConfig` 与配置文档类型 `ConfigDocument` |
 | [插件来源契约](./plugin-source.md) | `pluginSource` 描述符、插件入口判定 `pluginDefinitionOf` 与包清单的认法 |
+| [宿主日志契约](./host-logs.md) | `hostLogs` 描述符与 `HostLogs`：最近的日志与此后的实时日志 |
+| [宿主重启契约](./host-restart.md) | `hostRestart` 描述符与 `HostRestart`：请求宿主重启，可带回滚凭据 `RestartRollback` |
+| [宿主关机契约](./host-shutdown.md) | `hostShutdown` 描述符与 `HostShutdown`：请求宿主走完停机后退出 |
 | [Types — 类型](./types.md) | core 导出的类型；领域类型从 `@aalis/api-*` 取 |
 
-「插件定义与能力」「插件管理」「服务」「类型」讲的主要是内核的行为，承诺见 [内核语义契约](../design/kernel-contract.md)；「App」「运行态与配置文档」与两篇契约讲 `@aalis/core` 在内核之上加的。
+「插件定义与能力」「插件管理」「服务」「类型」讲的主要是内核的行为，承诺见 [内核语义契约](../design/kernel-contract.md)；「App」「运行态与配置文档」与五篇契约讲 `@aalis/core` 在内核之上加的。
 
 ## 相关
 

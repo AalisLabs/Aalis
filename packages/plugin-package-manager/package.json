@@ -33,7 +33,6 @@
     "@aalis/api-process": "workspace:>=0.10.0 <1.0.0",
     "@aalis/util-dep-spec": "workspace:>=0.1.1 <1.0.0",
     "@aalis/api-host-paths": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-host-restart": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-package-manager": "workspace:>=0.3.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"

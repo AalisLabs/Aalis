@@ -1,16 +1,16 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
-import { hostLogs } from '@aalis/api-host-logs';
 import { envPrefix, hostPaths } from '@aalis/api-host-paths';
-import { hostRestart } from '@aalis/api-host-restart';
-import { hostShutdown } from '@aalis/api-host-shutdown';
 import {
   App,
   alignConfigFile,
   type ConfigSyncOptions,
   createConfigStore,
   createPluginDiscovery,
+  hostLogs,
+  hostRestart,
+  hostShutdown,
   installConfigHotReload,
   installHostConfig,
   liveSeats,

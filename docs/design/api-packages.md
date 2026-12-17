@@ -112,9 +112,6 @@ await entry?.use.chat({ messages });
 | `api-events` | — | `events` | — | `Events`, `EventBus`, `EventHandler`；定义扩展点 `EventMap`；默认提供者 plugin-events |
 | `api-hooks` | （定义该扩展点） | `hooks` | — | `Hooks`, `HookRegistry`, `MiddlewareFn`, `MiddlewareNext`；默认提供者 plugin-hooks |
 | `api-contributions` | — | `contributions` | （定义该扩展点） | `Contributions`, `ContributionRegistry`, `ContributionSpec`, `ContributionHandle`；默认提供者 plugin-contributions |
-| `api-host-logs` | — | `host-logs` | — | `HostLogs`：最近的日志（`recent`）与订阅（`subscribe`，先补发历史再接实时，seq 连续）；业务层的订阅随激活撤回；由宿主提供 |
-| `api-host-restart` | — | `host-restart` | — | `HostRestart`：请求宿主重启（`restart`，只受理一次），可带回滚凭据 `RestartRollback`；由宿主提供，不能重启的宿主不提供 |
-| `api-host-shutdown` | — | `host-shutdown` | — | `HostShutdown`：请求宿主走完停机后退出（`shutdown`，已在停机时不另起一次）；由宿主提供，不能由插件关掉的宿主不提供 |
 | `api-host-paths` | — | `host-paths` | — | `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径；由宿主提供 |
 | `api-reach` | — | `reach` | — | `ReachService`（`forCall` 签发凭据）、`ReachCredential` 与品牌符号、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、`SandboxPolicy` / `sandboxPolicyOf`；默认提供者 plugin-reach |
 | `api-approval` | — | `approvals` | — | `ApprovalService`, `Approval`, `ApprovalRequest`, `ApprovalOutcome`, `ApprovalSettlement`, `ApprovalSurface`；业务层带 `registerSurface`；注入事件 `approval:created` / `approval:settled`；卡片清洗 `sanitizeForCard`；默认提供者 plugin-session-server |

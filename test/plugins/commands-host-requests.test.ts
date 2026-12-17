@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-gateway/src/index.js';
-import { hostRestart } from '../../packages/api-host-restart/src/index.js';
-import { hostShutdown } from '../../packages/api-host-shutdown/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, hostRestart, hostShutdown, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';

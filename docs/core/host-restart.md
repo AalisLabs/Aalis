@@ -1,14 +1,14 @@
-# api-host-restart — 宿主重启契约
+# 宿主重启契约
 
-**包名**: `@aalis/api-host-restart`  
-**源码**: `packages/api-host-restart/src/index.ts`  
+**包名**: `@aalis/core`  
+**源码**: `packages/core/src/host-restart-contract.ts`  
 **实现**: 宿主提供（Node 宿主为 `@aalis/runtime`）
 
 ## 概述
 
-重启是宿主的事：怎么换一个新进程、旧进程何时退出、新实例没起来怎么办，只有宿主知道。core 只管插件的装配与启停，没有重启的概念；要重启的插件在 `uses` 里声明本服务。
+重启是宿主的事：怎么换一个新进程、旧进程何时退出、新实例没起来怎么办，只有宿主知道。`App` 只管插件的装配与启停，没有重启的概念；要重启的插件在 `uses` 里声明本服务。
 
-本包定义 `hostRestart` 描述符（服务名 `host-restart`）、服务接口 `HostRestart` 与回滚凭据 `RestartRollback`，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它。不能重启的宿主不提供，如没有声明重启能力的嵌入式宿主。服务缺席即「这个宿主不能重启」。
+契约是 `hostRestart` 描述符（服务名 `host-restart`）、服务接口 `HostRestart` 与回滚凭据 `RestartRollback`，都从 `@aalis/core` 引入，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它。不能重启的宿主不提供，如没有声明重启能力的嵌入式宿主。服务缺席即「这个宿主不能重启」。
 
 ## 服务接口
 
@@ -34,8 +34,7 @@ interface RestartRollback {
 ## 使用
 
 ```ts
-import { hostRestart } from '@aalis/api-host-restart';
-import { definePlugin, optional } from '@aalis/core';
+import { definePlugin, hostRestart, optional } from '@aalis/core';
 
 export default definePlugin({
   name: 'my-admin',

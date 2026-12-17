@@ -3,17 +3,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hostRestart, type RestartRollback } from '../../packages/api-host-restart/src/index.js';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
 import {
   type App,
   definePlugin,
   defineService,
   hostConfig,
+  hostRestart,
   lifecycle,
   type PluginState,
   pluginSource,
   provide,
+  type RestartRollback,
   services,
 } from '../../packages/core/src/index.js';
 import { createPluginDiscovery } from '../../packages/core/src/plugin-discovery.js';

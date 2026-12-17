@@ -59,12 +59,9 @@ import { join, resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { config, definePlugin, defineService, lifecycle, logger, optional, provide, services } from '@aalis/core';
 import { commands } from '../../packages/api-commands/src/index.js';
-import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { envPrefix, hostPaths } from '../../packages/api-host-paths/src/index.js';
-import { hostRestart } from '../../packages/api-host-restart/src/index.js';
-import { hostShutdown } from '../../packages/api-host-shutdown/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { hostConfig, pluginSource } from '../../packages/core/src/index.js';
+import { hostConfig, hostLogs, hostRestart, hostShutdown, pluginSource } from '../../packages/core/src/index.js';
 import customPluginsPlugin from '../../packages/plugin-custom-plugins/src/index.js';
 import { type StartOptions, start } from '../../packages/runtime/src/start.js';
 

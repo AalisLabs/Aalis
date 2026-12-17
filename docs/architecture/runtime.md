@@ -31,7 +31,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 | `createFsYamlConfigProvider(configPath, logger)` | 文件系统 + YAML 配置 provider（`configPath` 为绝对路径，读写与监听中的告警记在 `logger` 上；返回 `{config, provider}`，交给 `createConfigStore`）。保存时重新生成文件：键上方的整行注释按交来的说明写，盘上那一份里各键的次序与写在行尾的注释留着（序列里写成一行的非空映射或列表改写成多行，后面的行尾注释不保留），别的整行注释不保留；生成的文本与盘上相同时不重写。有尚未生效的外部修改时拒写，provider 另带 `assertSavable` 供宿主写密钥文件之前先问会不会拒写。 |
 | `createFsSecretsProvider(secretsPath, logger)` | 文件系统 + YAML 密钥存储（`secretsPath` 为绝对路径，`start` 传数据目录里的 `secrets.yaml`，告警记在 `logger` 上；返回 `{values, provider, label}`，作为 `createConfigStore` 的第三个参数，`label` 是文件名，报错、日志与配置说明里说到密钥存储时用它）。读写、拒写与监听同配置文件，另有五处不同：文件不存在时按空映射处理、第一次保存时建出；运行中改成空文件或只剩注释时按空映射处理；临时文件一律以 0600 创建；每次保存按交来的键值整份重新生成，不沿用盘上那一份：手写的注释（行尾注释也算）不保留，键按交来的次序写；生成的文本与盘上相同时也照写，顺带把权限位收回 0600（配置文件这种情况不重写）。类型 `SecretProvider`、`SecretStoreInit` 由 `@aalis/core` 导出。 |
 | `parseHostArgs` / `resolveDataDir` / `derivePaths` / `isDataDirInitialized` / `initDataDir` | 数据目录的解析、路径派生与初始化（见「数据目录」）。启动参数有误时，`parseHostArgs` 或 `resolveDataDir` 抛 `HostArgsError`。`derivePaths` 不检查参数，`start` 已校验应用名，`resolveDataDir` 已校验部署目录并把数据目录解析成绝对路径。 |
-| `createHostRestart(app, stop, strategy)` | `host-restart` 服务的实现（`@aalis/api-host-restart`）：受理一次重启请求，下一个微任务里把控制交给重启策略 `strategy.restart({ stop, rollback })`，停机与换新实例的时序由策略决定。`stop` 是宿主交来的停机函数，交回停完了没有；`start` 交的是至多等 `stopTimeoutSeconds` 的那一个，到时还没停完的交回 false。只受理一次：已受理过的再调记 debug 后返回；未受理过而停机已开始时抛错；策略失败只记 error。 |
+| `createHostRestart(app, stop, strategy)` | `host-restart` 服务的实现（契约在 `@aalis/core`）：受理一次重启请求，下一个微任务里把控制交给重启策略 `strategy.restart({ stop, rollback })`，停机与换新实例的时序由策略决定。`stop` 是宿主交来的停机函数，交回停完了没有；`start` 交的是至多等 `stopTimeoutSeconds` 的那一个，到时还没停完的交回 false。只受理一次：已受理过的再调记 debug 后返回；未受理过而停机已开始时抛错；策略失败只记 error。 |
 | `createProcessRespawnStrategy({ name, cwd })` | 进程级重启策略（子进程重生：新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时也一样；打到终端的提示以 `[<name>]` 打头，`name` 是应用名）。可选的 `signal` 由宿主在因终止信号、输出断开或插件请求的关机（`host-shutdown`）发起停机时 abort：重启途中收到这些的，还没启动新进程就不再启动，已启动、还没报就绪的让它停下（给它的进程组发 SIGTERM；Windows 上是强制结束），进程由那次停机结束，不等新进程退出：它在后台停下，这期间还占着实例锁；回滚途中收到的，还原与重装照常做完（重装失败照旧以 1 退出），做完不再启动旧版，`start` 的那次停机等策略返回才退出。停机之后、启动新进程之前等可选的 `beforeExit` 落定（出错时记一条、照样往下走）：`start` 在这里把文件日志写完，新进程一起来就轮转日志，旧一轮的尾声要先写进去。停完了、就要带着 `env` 启动新进程时同步调一次可选的 `beforeHandoff`：`start` 在这里放开日志文件，此后本进程记的日志与崩溃记录只打到终端，不写进新进程那一轮的文件；被停机打断的与停机没停完的不调。新进程没启动起来有三种来路，同样处理（有回滚凭据就回滚）：就绪前退出、操作系统没建出进程、`spawn` 当场抛错。等新进程报就绪至多等可选的 `readyTimeoutMs`（缺省 30 秒），到时按接手成功处理、本进程退出：此后新进程没报过就绪就退出的，不再回滚。回滚时的依赖重装命令自成进程组、标准输入不接终端，在终端按 Ctrl+C 打断不了它。本进程自己也是重启出来的、启动途中又受理了重启时，把数据目录交给了一个已经建出来的后继进程（接手的进程起来了，或回滚之后建出了旧版进程）就在退出之前向上一代报就绪；没有后继进程的各种结局不报。交来的 `stop` 没停完（交回 false 或抛错）时，本进程里还有没关完的插件，不与新进程并存：启动新进程，等操作系统建出它就退出（建不出的写一句原因、以 1 退出），不等它报就绪，新进程起不来也不回滚；这时交给新进程的是可选的 `unstoppedEnv`、不是 `env`（实例锁不当场交出去，见下文「前台重启的交接」）。 |
 | `createServiceRestartStrategy(hooks)` / `SERVICE_RESTART_EXIT_CODE` | 服务形态的重启策略：停掉 App 后以 75 退出，由服务管理器重新启动进程（见「实例锁」的服务形态重启）。`hooks.name` 是应用名，打到终端的提示以 `[<name>]` 打头。`hooks.beforeExit` 在退出前等到落定（被拒时记一条、照样退出），`start` 在这里把文件日志写完；`hooks.signal` 同上，退出之前 abort 了就不以 75 退出。 |
 
@@ -247,11 +247,11 @@ core 的 `App` 构造只接收宿主的 `logger`（必给），插件发现、�
 - `hostPaths`（`@aalis/api-host-paths`）：数据目录与安装集的绝对路径。`@aalis/plugin-storage-local` 与
   `@aalis/plugin-package-manager` 以 required 声明它，不提供时两者停在 pending；WebUI 以 `optional` 声明，
   缺席时市场与系统组件接口返回 503，也发现不到前端。
-- `hostLogs`（`@aalis/api-host-logs`）：要让插件读日志流时提供（WebUI 的日志页以 `optional` 声明，缺席时日志历史接口返回 503、没有实时推送）。
+- `hostLogs`（`@aalis/core`）：要让插件读日志流时提供（WebUI 的日志页以 `optional` 声明，缺席时日志历史接口返回 503、没有实时推送）。
 - `hostConfig`（`@aalis/core`）：要让管理类插件读写配置文档时提供。
 - `pluginSource`（`@aalis/core`）：能在运行中重新发现插件时提供。
-- `hostRestart`（`@aalis/api-host-restart`）：宿主能重启时提供（例：浏览器里「重启」改为重建实例）。不提供时 `/restart` 指令与 WebUI 的重启按钮回报失败，市场更新照常装好、回执写明不会自动重启。
-- `hostShutdown`（`@aalis/api-host-shutdown`）：插件能请宿主关机时提供。不提供时 `/shutdown` 指令回报失败。
+- `hostRestart`（`@aalis/core`）：宿主能重启时提供（例：浏览器里「重启」改为重建实例）。不提供时 `/restart` 指令与 WebUI 的重启按钮回报失败，市场更新照常装好、回执写明不会自动重启。
+- `hostShutdown`（`@aalis/core`）：插件能请宿主关机时提供。不提供时 `/shutdown` 指令回报失败。
 
 `hostPaths` 与 `hostConfig` 都要在登记任何插件之前就位，顺序为先提供 `hostPaths`，再 `installHostConfig`。
 后五项不提供时，以 `optional` 声明它们的插件自行降级：市场视同没有新插件，WebUI 读写配置文档与扫描插件的接口返回 503。

@@ -2,8 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hostLogs } from '../../packages/api-host-logs/src/index.js';
-import { App, definePlugin, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, hostLogs, provide } from '../../packages/core/src/index.js';
 import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { DefaultLogger, formatLogLine, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
@@ -76,6 +75,45 @@ describe('host-logs：先补发最近的，再接实时', () => {
     await app.plugins.unload('zz-log-reader');
     log.info('关闭之后');
     expect(seen).toEqual(expected);
+  });
+
+  it('同一次激活订阅两次：两个订阅各收各的，关闭后都不再收到', async () => {
+    const { app, log } = world(true);
+    const first: number[] = [];
+    const second: number[] = [];
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-log-reader',
+        uses: { logs: hostLogs },
+        apply({ logs }) {
+          logs.use.subscribe(entry => void first.push(entry.seq));
+          logs.use.subscribe(entry => void second.push(entry.seq));
+        },
+      }),
+    );
+    log.info('实时');
+    expect([first, second]).toEqual([[0], [0]]);
+
+    await app.plugins.unload('zz-log-reader');
+    log.info('关闭之后');
+    expect([first, second]).toEqual([[0], [0]]);
+  });
+
+  it('插件经服务读最近的几条：调用转给提供者', async () => {
+    const { app, log, release } = world(true);
+    release();
+    for (let i = 0; i < 3; i++) log.info(`日志 ${i}`);
+    let recent: Promise<LogEntry[]> | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-log-reader',
+        uses: { logs: hostLogs },
+        apply({ logs }) {
+          recent = logs.use.recent(2);
+        },
+      }),
+    );
+    expect((await recent)?.map(entry => entry.seq)).toEqual([1, 2]);
   });
 });
 

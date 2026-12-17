@@ -398,47 +398,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/api-host-logs:
-    dependencies:
-      '@aalis/schema-log':
-        specifier: workspace:>=0.2.0 <1.0.0
-        version: link:../schema-log
-    devDependencies:
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
   packages/api-host-paths:
-    devDependencies:
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  packages/api-host-restart:
-    devDependencies:
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  packages/api-host-shutdown:
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -1456,12 +1416,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-restart':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-restart
-      '@aalis/api-host-shutdown':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-shutdown
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -2969,9 +2923,6 @@ importers:
       '@aalis/api-host-paths':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-paths
-      '@aalis/api-host-restart':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-restart
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
@@ -4553,15 +4504,9 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-logs':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-logs
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
-      '@aalis/api-host-restart':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-restart
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -4641,18 +4586,9 @@ importers:
 
   packages/runtime:
     dependencies:
-      '@aalis/api-host-logs':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-logs
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
-      '@aalis/api-host-restart':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-restart
-      '@aalis/api-host-shutdown':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-shutdown
       '@aalis/schema-config':
         specifier: workspace:>=0.17.0 <1.0.0
         version: link:../schema-config

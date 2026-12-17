@@ -14,7 +14,7 @@ const app = new App({ logger: new DefaultLogger('myapp', 'info', new LogHub()) }
 ```
 
 `App` 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
-宿主把插件定义连同各实例的配置与禁用标记经 `app.plugins.register` 交进来。重启与关机也是宿主的事：core 没有重启的概念，`stop()` 等插件关完、宿主在根上登记的清理做完，不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [api-host-restart](../api/api-host-restart.md)、[api-host-shutdown](../api/api-host-shutdown.md)）。
+宿主把插件定义连同各实例的配置与禁用标记经 `app.plugins.register` 交进来。重启与关机也是宿主的事：`App` 没有重启的概念，`stop()` 等插件关完、宿主在根上登记的清理做完，不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [宿主重启契约](host-restart.md)、[宿主关机契约](host-shutdown.md)）。
 Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](config.md)。
 
 `AppOptions` 只有一个字段，必给：
@@ -63,7 +63,7 @@ life.use.onDispose(() => log.use.info('宿主自己的清理在这里做'));
 
 「正在停止...」在第 1 步做完之后记：日志回调里发起的管理动作一样被拒。
 
-宿主登记在根激活上的清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。插件拿不到 App，要关机的插件用宿主提供的 [`host-shutdown`](../api/api-host-shutdown.md)。
+宿主登记在根激活上的清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。插件拿不到 App，要关机的插件用宿主提供的 [`host-shutdown`](host-shutdown.md)。
 
 `stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。Node 宿主给停机设的等待上限见 [Node 宿主](../architecture/runtime.md) 的 `stopTimeoutSeconds`。关闭的先后见 [插件定义与能力](context.md)。
 

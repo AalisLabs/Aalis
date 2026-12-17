@@ -1,5 +1,4 @@
-import { hostLogs } from '../../packages/api-host-logs/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, hostLogs, provide } from '../../packages/core/src/index.js';
 import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { LogHub } from '../../packages/schema-log/src/index.js';
 

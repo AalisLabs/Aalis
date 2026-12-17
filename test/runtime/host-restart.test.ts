@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { hostRestart, type RestartRollback } from '../../packages/api-host-restart/src/index.js';
-import { App, definePlugin, type Logger, optional, provide } from '../../packages/core/src/index.js';
+import {
+  App,
+  definePlugin,
+  hostRestart,
+  type Logger,
+  optional,
+  provide,
+  type RestartRollback,
+} from '../../packages/core/src/index.js';
 import { createHostRestart, type RestartStrategy } from '../../packages/runtime/src/restart.js';
 
 // ════════════════════════════════════════════════════════════

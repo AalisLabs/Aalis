@@ -12,9 +12,7 @@ import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { servicesBySeat } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
-import { hostLogs } from '@aalis/api-host-logs';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
-import { hostRestart } from '@aalis/api-host-restart';
 import { i18n } from '@aalis/api-i18n';
 import { llm, modelRefOf, resolveLLMModel } from '@aalis/api-llm';
 import { messageArchive } from '@aalis/api-message-archive';
@@ -43,6 +41,8 @@ import {
   config,
   definePlugin,
   hostConfig,
+  hostLogs,
+  hostRestart,
   lifecycle,
   logger,
   optional,

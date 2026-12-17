@@ -1,14 +1,14 @@
-# api-host-shutdown — 宿主关机契约
+# 宿主关机契约
 
-**包名**: `@aalis/api-host-shutdown`  
-**源码**: `packages/api-host-shutdown/src/index.ts`  
+**包名**: `@aalis/core`  
+**源码**: `packages/core/src/host-shutdown-contract.ts`  
 **实现**: 宿主提供（Node 宿主为 `@aalis/runtime`）
 
 ## 概述
 
-关机是宿主的事：停机最多等多久、停完怎样结束进程，只有宿主知道。core 的 `App.stop()` 只把插件关完，不计时，也不结束进程；要关机的插件在 `uses` 里声明本服务。
+关机是宿主的事：停机最多等多久、停完怎样结束进程，只有宿主知道。`App.stop()` 只等插件关完、宿主在根上登记的清理做完，不计时，也不结束进程；要关机的插件在 `uses` 里声明本服务。
 
-本包定义 `hostShutdown` 描述符（服务名 `host-shutdown`）与服务接口 `HostShutdown`，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它。不能由插件关掉的宿主不提供，如嵌入别的程序里的宿主。服务缺席即「这个宿主不能由插件关」。
+契约是 `hostShutdown` 描述符（服务名 `host-shutdown`）与服务接口 `HostShutdown`，都从 `@aalis/core` 引入，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它。不能由插件关掉的宿主不提供，如嵌入别的程序里的宿主。服务缺席即「这个宿主不能由插件关」。
 
 ## 服务接口
 
@@ -28,8 +28,7 @@ interface HostShutdown {
 ## 使用
 
 ```ts
-import { hostShutdown } from '@aalis/api-host-shutdown';
-import { definePlugin, optional } from '@aalis/core';
+import { definePlugin, hostShutdown, optional } from '@aalis/core';
 
 export default definePlugin({
   name: 'my-admin',
