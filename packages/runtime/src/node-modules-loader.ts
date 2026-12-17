@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   declaresPlugin,
@@ -130,8 +130,9 @@ const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false
  * 包入口的绝对路径；import() 对包名解析得出入口时，与它解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标，
  * exports 同一层既有以 `.` 打头的键又有不以 `.` 打头的、或解析走到的条件对象里有数字键的没有入口（Node 判为无效的包配置，
  * 见 {@link exportTarget}）；没有 exports 时与 Node 同一次序，
- * 依次试 main、main.js、main.json、main.node、main/index.js、main/index.json、main/index.node，再试包根的 index.js、
- * index.json、index.node（取到 .json、.node 的，导入时与 Node 一样失败）。文件不存在返回 undefined。
+ * 依次试 main、main.js、main.json、main.node、main/index.js、main/index.json、main/index.node（main 写成绝对路径的照
+ * 这个路径，不接在包目录后面），再试包根的 index.js、index.json、index.node（取到 .json、.node 的，导入时与 Node 一样
+ * 失败）。文件不存在返回 undefined。
  */
 export function packageEntry(dir: string, meta: Record<string, unknown>): string | undefined {
   const { exports, main } = meta;
@@ -152,7 +153,7 @@ export function packageEntry(dir: string, meta: Record<string, unknown>): string
     typeof main === 'string' && main
       ? ['', '.js', '.json', '.node', '/index.js', '/index.json', '/index.node'].map(suffix => main + suffix)
       : [];
-  return [...guesses, 'index.js', 'index.json', 'index.node'].map(file => join(dir, file)).find(isFile);
+  return [...guesses, 'index.js', 'index.json', 'index.node'].map(file => resolve(dir, file)).find(isFile);
 }
 
 /**

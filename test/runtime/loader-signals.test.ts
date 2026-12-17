@@ -449,6 +449,13 @@ describe('插件入口按 import 条件解析', () => {
     const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
     expect(found.map(d => pathToFileURL(d.source).href)).toEqual(resolvedByNode(names));
   });
+
+  it('没有 exports、main 写成绝对路径：与 Node 一样照这个路径取，不退到包根的 index.js', async () => {
+    const main = join(proj, 'node_modules', 'plugin-main-absolute', 'lib', 'actual.mjs');
+    const names = writePlugins([['plugin-main-absolute', { main }, ['lib/actual.mjs', 'index.js']]]);
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(found.map(d => pathToFileURL(d.source).href)).toEqual(resolvedByNode(names));
+  });
 });
 
 // 包名是插件的身份，包清单是从盘上读进来的：没写 name（或不是字符串）的包在扫目录时就拒掉，不交给发现驱动
