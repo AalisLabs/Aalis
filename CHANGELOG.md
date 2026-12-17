@@ -515,6 +515,10 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/api-tools、@aalis/plugin-tools：每个工具都归在一个分组里，没写分组的归进「其他」（`other`），会话能单独开关它。分组登记可声明 `byDefault`：会话哪一层都没设工具分组时，不在本机建的会话（聊天平台的群与私聊、内部会话）开的就是声明了它的几组。只为找工具的（`lookup`）与后台任务工具没有分组，随别的工具一起给，一个别的工具都没选上时不给。**破坏性**：`enabledToolGroups` 写了具体几组的会话不再另外得到没写分组的工具，要的话列上 `other` 等组；`getAll` 与 `getSummaries` 的 `groups` 总有。
+- @aalis/plugin-file-reader、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-memory-vector：原来没写分组的工具分进「上传的文件」（`received-files`）、「图片与语音」（`media`）、「发送文件」（`send-files`）、「长期记忆」（`memory`）四组，都默认开，没设过工具分组的会话能用的工具不变。
+- @aalis/plugin-subagent：类型的 `groups` 写几组就只给几组，没写分组的工具不再另外带上。
+- @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：可选项接口去掉 `others`，工具分组的设置里不再有「不属于任何分组的工具」一行，没写分组的在「其他」里。
 - @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
 - @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
 - @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。

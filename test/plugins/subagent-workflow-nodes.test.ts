@@ -230,6 +230,7 @@ describe('锚会话与节点子代理', () => {
           pluginName: 'test',
           description: '命令',
           policy: { level: 0, confirm: false },
+          groups: ['other'],
           display: { kind: 'command', command: 'exit', result: { exitCode: 'status.code' } },
         },
       ],

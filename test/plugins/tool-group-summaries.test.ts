@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { PluginDefinition } from '../../packages/core/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
+import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
 import customToolsPlugin from '../../packages/plugin-custom-tools/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
+import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import mcpClientPlugin from '../../packages/plugin-mcp-client/src/index.js';
+import mediaPlugin from '../../packages/plugin-media/src/index.js';
+import memoryVectorPlugin from '../../packages/plugin-memory-vector/src/index.js';
 import officePlugin from '../../packages/plugin-office/src/index.js';
 import okxPlugin from '../../packages/plugin-okx-trading/src/index.js';
+import promptBudgetPlugin from '../../packages/plugin-prompt-budget/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
@@ -26,6 +31,7 @@ import {
   memoryAndModel,
   onebotOnline,
   toolPlugins,
+  vectorBackends,
   withLocalContent,
   withSkills,
 } from '../fixtures/tool-plugins.js';
@@ -49,7 +55,10 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
   ['tool-math', mathPlugin, ['math']],
   ['tool-session', sessionToolPlugin, ['session-history']],
   ['todo-list', todoListPlugin, ['todo'], {}, memoryAndModel],
-  ['file-reader', fileReaderPlugin, ['file-reader']],
+  ['file-reader', fileReaderPlugin, ['received-files', 'file-reader']],
+  ['media', mediaPlugin, ['media']],
+  ['image-sender', imageSenderPlugin, ['send-files']],
+  ['memory-vector', memoryVectorPlugin, ['memory'], {}, vectorBackends],
   ['draw', drawPlugin, ['draw']],
   ['office', officePlugin, ['office']],
   ['websearch-serper', websearchPlugin, ['search'], { apiKey: 'zz-key' }],
@@ -84,6 +93,41 @@ describe('工具插件的分组带文字对象的概述', () => {
     for (const group of mine) {
       if (['skills', 'skill-authoring', 'workflow'].includes(group.name))
         expect(group.description).toBe(toSource(group.summary));
+    }
+  });
+
+  it('默认开的几组：收发与查看会话里的文件与媒体、查长期记忆、没写分组的；删文件的那一组与别的插件的都不默认开', async () => {
+    const withMedia: Around = {
+      async before(app) {
+        app.bind({ provide }).provide.use(media, {} as never);
+      },
+    };
+    const byDefault: Record<string, string[]> = {};
+    for (const [definition, around] of [
+      [fileReaderPlugin],
+      [mediaPlugin],
+      [imageSenderPlugin, withMedia],
+      [memoryVectorPlugin, vectorBackends],
+      [promptBudgetPlugin],
+    ] as [PluginDefinition, Around?][]) {
+      const registry = await plugins.boot(definition, {}, around);
+      for (const { name } of registry.defaultGroups()) {
+        const found = registry.getAll().filter(tool => tool.groups.includes(name));
+        if (found.length > 0) byDefault[name] = found.map(tool => tool.name);
+      }
+    }
+    expect(byDefault).toEqual({
+      'received-files': ['read_uploaded_file', 'list_uploaded_files'],
+      media: ['analyze_image', 'transcribe_audio', 'update_image_description'],
+      'send-files': ['preview_image', 'send_attachment'],
+      memory: ['memory_recall'],
+      other: ['prompt_budget_info'],
+    });
+    for (const [, definition, , config, around] of CASES) {
+      if ([fileReaderPlugin, mediaPlugin, imageSenderPlugin, memoryVectorPlugin].includes(definition as never))
+        continue;
+      const open = (await groupsOf(definition, config, around)).filter(group => group.byDefault);
+      expect(open, definition.name).toEqual([]);
     }
   });
 

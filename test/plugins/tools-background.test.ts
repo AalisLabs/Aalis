@@ -99,7 +99,7 @@ function world(opts: WorldOptions = {}) {
   const registry = new ToolRegistry(
     logger,
     tasks,
-    () => ({ groups: [], switches: {} }),
+    () => ({ groups: ['other'], switches: {} }),
     () => ({ clear() {} }),
     () => undefined,
     () => {},
@@ -154,7 +154,7 @@ function turn(over: Partial<ToolCallRequest> = {}) {
     sessionId: SESSION,
     platform: 'webui',
     userId: 'console',
-    selection: { groups: [], switches: {} },
+    selection: { groups: ['other'], switches: {} },
     acceptsImages: true,
     signal: controller.signal,
     inbound: {},
@@ -1519,7 +1519,7 @@ describe('四个后台任务工具', () => {
 
     w.slow('zz_grouped', { groups: ['zz-g'] });
     expect(names()).toEqual(['zz_plain']);
-    expect(names(['zz-g'])).toEqual(['zz_plain', 'zz_grouped', ...NAMES]);
+    expect(names(['zz-g'])).toEqual(['zz_grouped', ...NAMES]);
     expect(w.registry.getSummaries({ selection: { groups: ['*'], switches: {} } }).map(s => s.name)).toEqual([
       'zz_plain',
       'zz_grouped',

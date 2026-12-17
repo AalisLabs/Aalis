@@ -99,7 +99,7 @@ export default definePlugin({
      正文自己以 `[..]: ` 开头的照原样
    - `recallRoles` 配置控制 AI 自身回复是否参与召回（`all` 默认 / `others-only`）；
      角色标注不随该开关关闭。存量未打 role 的旧向量按对方对待
-3. **主动召回**: 注册 `memory_recall` 工具，按任意 query 检索，与被动注入共用同一检索排序
+3. **主动召回**: 注册 `memory_recall` 工具（分组 `memory`，显示名「长期记忆」，默认开），按任意 query 检索，与被动注入共用同一检索排序
    （候选放大、所在会话、模型过滤、角色过滤、minScore、时间衰减、同用户加权）与扩窗取数；同用户加权的
    用户是调用的物理发言者（`ToolCallContext.userId`），这一轮几个人说话时没有它、不加权。`scope` 传 `session` 时只在本会话树里找，
    与跨会话召回关着时一样，传 `all` 或不传按这个会话的跨会话召回；结果里的 `scope` 是实际用的那一个。`scope` 与 `contextWindow` / `crossSession`

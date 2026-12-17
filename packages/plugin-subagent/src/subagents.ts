@@ -745,8 +745,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       });
       try {
         // 类型写了工具分组：与本会话此刻选的取交集，写进子会话这一层（建立的一部分，只收窄，不判门槛）。分组取交集；单独关的照抄；
-        // 单独开的换成它此刻所指的、不属于任何分组或在类型分组里的各条登记的 alias，写原名的也换：同名的登记可能在别的分组，以后
-        // 登记的同名工具也不该跟着开。不属于任何分组的不受类型分组收窄，单独开的照样留下：原名那一项可能关着
+        // 单独开的换成它此刻所指的、在类型分组里的各条登记的 alias，写原名的也换：同名的登记可能在别的分组，以后登记的同名工具也
+        // 不该跟着开。没有分组的（随别的工具一起给）不受类型分组收窄，单独开的照样留下：原名那一项可能关着
         if (type.groups) {
           signal?.throwIfAborted();
           const { groups: own, switches } = tools.use.selectionOf(parentId, caller.platform);
@@ -761,7 +761,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
             }
             for (const entry of registered) {
               const meant = entry.alias === key || (entry.name === key && !Object.hasOwn(switches, entry.alias));
-              if (meant && (!entry.groups?.length || entry.groups.some(group => typed.includes(group)))) {
+              if (meant && (entry.groups.length === 0 || entry.groups.some(group => typed.includes(group)))) {
                 narrowed[entry.alias] = 'on';
               }
             }

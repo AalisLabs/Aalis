@@ -164,7 +164,7 @@ describe('按类型建子代理', () => {
   });
 
   it('单个工具的开关：类型写了分组时，单独关的照抄；单独开的只留在类型分组里的登记，写成各条的 alias；类型没写分组时与父会话相同', async () => {
-    const entry = (name: string, alias: string, groups?: string[]) =>
+    const entry = (name: string, alias: string, groups: string[]) =>
       ({
         name,
         alias,
@@ -203,7 +203,7 @@ describe('按类型建子代理', () => {
     expect(switchesOf(await create({}))).toEqual(switches);
   });
 
-  it('单个工具的开关：不属于任何分组的登记不受类型分组收窄，原名关、其中一条单独开时子会话照样看得见那一条', async () => {
+  it('单个工具的开关：没有分组的登记（随别的工具一起给）不受类型分组收窄，原名关、其中一条单独开时子会话照样看得见那一条', async () => {
     const entry = (alias: string) =>
       ({
         name: 'zz_solo',
@@ -212,6 +212,7 @@ describe('按类型建子代理', () => {
         description: '',
         pluginName: 'zz-p',
         policy: { level: 0, confirm: false },
+        groups: [],
       }) as const;
     const { hub, create } = await setup({
       files: { 'types/coder.md': CODER },

@@ -491,7 +491,14 @@ async function run(caps: Caps): Promise<void> {
   const uploadedAt = (file: SessionAttachment) => new Date(file.receivedAt).toLocaleString('zh-CN', { hour12: false });
   const kilobytes = (bytes: number) => (bytes / 1024).toFixed(1);
 
-  // 读与列只作用于会话里收到的文件，不分组、总是给；删除是写操作，留在分组里由会话设置开（分组名是会话配置里存的，不改）
+  // 读与列只作用于会话里收到的文件，默认开；删除是写操作，单独一组、由会话设置开
+  tools.use.registerGroup({
+    name: 'received-files',
+    label: t('filesGroupLabel'),
+    summary: t('filesGroupSummary'),
+    description: '读取与列出会话里收到的文件',
+    byDefault: true,
+  });
   tools.use.registerGroup({
     name: 'file-reader',
     label: t('groupLabel'),
@@ -531,6 +538,7 @@ async function run(caps: Caps): Promise<void> {
     // 先判后读：附件判据认不出的不读；别的会话的交取用判定，门槛与出卡由权限守卫判
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read'],
+    groups: ['received-files'],
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> => {
       const { ref, maxLength = toolDefaultMaxLength || Number.POSITIVE_INFINITY } = args as {
         ref: string;
@@ -589,6 +597,7 @@ async function run(caps: Caps): Promise<void> {
       return `已上传的文件 (${files.length} 个):\n${lines.join('\n')}`;
     },
     policy: { level: 0, confirm: false },
+    groups: ['received-files'],
   });
 
   tools.use.register({

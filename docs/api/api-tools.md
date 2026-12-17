@@ -27,7 +27,7 @@ interface ToolService {
   getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
   getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
   // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
-  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup?; touches?; background? }>;
+  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups; display?; lookup?; touches?; background? }>;
   aliasesOf(name: string): string[];           // 这个名字登记着的各条的 alias，次序同 getAll；只查这个名字的，不扫全部登记
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   selectionOf(sessionId: string, platform?: string): ToolSelection;
@@ -46,7 +46,7 @@ interface ToolService {
 - 处处可见的登记在全部处处可见的登记里算，限场所的（`place`）在处处可见的加同一场所的登记里算；同名第一条露出原名，其余露出 alias。
 - alias 是只指这一条的写法：`名字_hash`，由 api-authority 的 `hashedName(name, source)` 算，source 是登记方的实例 id，限场所的另接 `\0` 与场所键。重启、重新登记后不变；alias 永远指那一条，用着原名的那条也能按 alias 调用与配置。
 - 露出的名字与会话开了哪些分组无关；排前的那条撤回后，下一条在下一次取清单时回原名。
-- `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；给了 `selection` 只列选上的（见下文「会话选的工具」），不给只列不属于任何分组的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
+- `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；给了 `selection` 只列选上的（见下文「会话选的工具」），不给只列默认开的分组（`byDefault`）里的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
 - 两条同名登记的 alias 相同（两个 source 的 hash 撞上）时，按这个写法只找得到其中一条：执行先按露出的名字找，再按 alias 找，两条都以 alias 露出时找到排在前面的那条。执行器告警点名两方。
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）带这一轮的人，不换成批的人。
@@ -59,7 +59,7 @@ interface RegisteredTool {
   handler: (args, callCtx: ToolCallContext) => Promise<string | ToolExecutionResult>; // { content, images? }：images 交主模型亲眼看
   pluginName: string;
   policy?: OperationPolicy;               // 权限声明：门槛与要不要确认；没写的按 UNDECLARED_POLICY（只有 owner、要确认）
-  groups?: string[];                      // 工具分组，未设置时始终可用
+  groups?: string[];                      // 工具分组；没写的归进 `other`（其他），声明了 lookup 的除外
   display?: ToolDisplay;                  // 工具卡与审批卡上的展示种类
   background?: { yieldSeconds?: number }; // 可以转后台，见下文
   touches?: readonly [string, ...string[]]; // 碰哪些范围（「对象:动作」）：守卫在处理函数调 approveFor 时判，见下文
@@ -197,9 +197,9 @@ interface ToolService {
 }
 ```
 
-一条登记选上与否：开关里有它的 alias 按那一项，否则有它的原名按那一项（`on` 选上，`off` 不选）；都没有时按分组：不属于任何分组的总选上，带分组的命中 `groups` 里的一个（或 `groups` 有 `'*'`）时选上。开关越过分组：单独开的工具分组没开也选上，单独关的工具不属于分组也不选。四个后台任务工具在选上的工具里有可转后台的时才选上，它们自己也认开关。
+一条登记选上与否：开关里有它的 alias 按那一项，否则有它的原名按那一项（`on` 选上，`off` 不选）；都没有时按分组：命中 `groups` 里的一个（或 `groups` 有 `'*'`）时选上。开关越过分组：单独开的工具分组没开也选上，单独关的工具分组开着也不选。登记时没写分组的归进 `other`（其他），由工具服务自己登记，和别的分组一样开关。两种工具没有分组，随别的工具一起给，自己也认开关：声明了 `lookup` 的（没写分组时）在选上的里有别的工具时给，四个后台任务工具在选上的里有可转后台的时给。
 
-分组与开关是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups` 与 `toolSwitches`（分组没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开；开关默认是空表），提供者经 `selectionOf` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它取给模型的清单，并填进 `ToolCallContext.selection`：`execute` 在调用方给了 `selection` 时只执行选上的，没选上的与不存在的回同一句「未找到」；不给时不过这道闸（mcp-server、编排的 tool 节点）。两项放在一个对象里一起交：只传分组的调用方会漏掉开关，单独关掉的工具就又够得着了。
+分组与开关是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups` 与 `toolSwitches`（分组没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话开默认开的几组；开关默认是空表），提供者经 `selectionOf` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它取给模型的清单，并填进 `ToolCallContext.selection`：`execute` 在调用方给了 `selection` 时只执行选上的，没选上的与不存在的回同一句「未找到」；不给时不过这道闸（mcp-server、编排的 tool 节点）。两项放在一个对象里一起交：只传分组的调用方会漏掉开关，单独关掉的工具就又够得着了。
 
 分组经 `registerGroup` 登记：
 
@@ -209,6 +209,7 @@ interface ToolGroupInfo {
   label: string | TextRef;       // 显示名
   summary?: string | TextRef;    // 给人看的一句概述：WebUI 设置里分组选项下的说明，没有时不显示
   description?: string;          // 只给模型（能力目录与工具搜索），不进界面
+  byDefault?: true;              // 默认开：会话没设工具分组时，不在本机建的会话（聊天平台的、内部的）开的就是这些组
   pluginName: string;            // 登记它的插件，由门面填
 }
 ```

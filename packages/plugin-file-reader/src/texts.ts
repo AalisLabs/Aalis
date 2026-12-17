@@ -35,6 +35,8 @@ const SOURCE = {
   uploadedAt: '上传时间',
   formatText: '文本',
   formatUnknown: '未知',
+  filesGroupLabel: '上传的文件',
+  filesGroupSummary: '读取与列出会话里收到的文件',
   groupLabel: '删除上传的文件',
   groupSummary: '删除用户上传的文件',
 } as const;

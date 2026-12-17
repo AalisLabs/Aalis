@@ -36,12 +36,6 @@ export interface Option {
   group?: { id: string; label: string };
 }
 
-/** 可选项接口另给的、不属于任何可选项的成员与这一行的名字（如不属于任何分组的工具） */
-export interface Others {
-  label: string;
-  members: string[];
-}
-
 export const isModelField = (field: Field) => String(field.type) === 'llm-ref';
 
 /** 选项在列表里的写法：登记了看图能力的模型注明能看图，可选项接口标了默认的那一项注明是默认 */
@@ -126,14 +120,11 @@ export function qualifyOptions<T extends { label: string }>(items: T[], key: key
   return items;
 }
 
-/** 成员的名字：字符串的项，重名的只留一个（界面按名字列出） */
-const memberNames = (value: unknown): string[] => [...new Set(strings(value))];
-
 /**
  * 可选项接口（/api/models/:service）的回应：模型服务给 providers（每个模型带提供它的插件实例 id，即 contextId，与它的能力），分组等给 details
  * （标了 default 的是没设时生效的那一项，标了 all 的代表其余全部，带成员的另有 members），其余给 models 的名字列表
  */
-export function parseOptions(models: boolean, body: unknown): { options: Option[]; names: Option[]; others?: Others } {
+export function parseOptions(models: boolean, body: unknown): { options: Option[]; names: Option[] } {
   if (!isRecord(body)) throw new Error(tr('optionsMalformed'));
   const list = (key: string) => (Array.isArray(body[key]) ? (body[key] as unknown[]).filter(isRecord) : undefined);
   if (models) {
@@ -151,13 +142,14 @@ export function parseOptions(models: boolean, body: unknown): { options: Option[
       value: { provider, model },
       capabilities,
     }));
-    return { options: qualifyOptions(options, 'key', option => option.value.provider), names: [], others: undefined };
+    return { options: qualifyOptions(options, 'key', option => option.value.provider), names: [] };
   }
   const details = list('details');
   const options: Option[] = details
     ? details.flatMap(entry => {
         if (typeof entry.value !== 'string') return [];
-        const members = memberNames(entry.members);
+        // 成员的名字：字符串的项，重名的只留一个（界面按名字列出）
+        const members = [...new Set(strings(entry.members))];
         const { group } = entry;
         return [
           {
@@ -180,13 +172,7 @@ export function parseOptions(models: boolean, body: unknown): { options: Option[
   const names = Object.entries(labels).flatMap(([value, label]) =>
     typeof label === 'string' ? [{ key: value, label, value }] : [],
   );
-  const others = isRecord(body.others) ? body.others : undefined;
-  const members = memberNames(others?.members);
-  return {
-    options,
-    names,
-    others: typeof others?.label === 'string' && members.length > 0 ? { label: others.label, members } : undefined,
-  };
+  return { options, names };
 }
 
 /** 两个取值一样没有：值为 undefined 的键当作没有（JSON 丢掉它们） */

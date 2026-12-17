@@ -53,7 +53,7 @@ function setup(): Probe {
         type: 'function',
         function: {
           name: 'probe_plain',
-          description: '无分组通用工具',
+          description: '没写分组的工具',
           parameters: { type: 'object', properties: {} },
         },
       },
@@ -79,7 +79,7 @@ describe('工具分组闸在执行面同样生效', () => {
     expect(
       reg.getDefinitions({ selection: { groups: [], switches: {} } }).map(d => d.function.name),
       '列举面本就看不到',
-    ).toEqual(['probe_plain']);
+    ).toEqual([]);
 
     const res = await reg.execute('probe_grouped', {}, callCtx([]) as never);
     expect(res.content, '不向闸外调用者确认该工具存在').toContain('未找到');
@@ -105,10 +105,10 @@ describe('工具分组闸在执行面同样生效', () => {
     expect(ran(), '它们各自另有暴露面控制，不应被这道闸误伤').toBe(true);
   });
 
-  it('无分组的通用工具不受分组闸影响', async () => {
+  it('没写分组的工具归在其他里，同样过这道闸', async () => {
     const { reg } = setup();
-    const res = await reg.execute('probe_plain', {}, callCtx([]) as never);
-    expect(res.content).toContain('PLAIN-RAN');
+    expect((await reg.execute('probe_plain', {}, callCtx([]) as never)).content).toContain('未找到');
+    expect((await reg.execute('probe_plain', {}, callCtx(['other']) as never)).content).toContain('PLAIN-RAN');
   });
 
   it('近似名建议不把闸外的工具名念给模型', async () => {

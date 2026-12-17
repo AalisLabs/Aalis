@@ -9,6 +9,7 @@ import { backgroundTasks, type ToolSwitches, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
+import type { TextRef } from '@aalis/schema-i18n';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
 import { defineSessionToolsPage, defineToolsPage, type PanelScope, type PanelTarget } from './pages.js';
 import { t } from './texts.js';
@@ -38,7 +39,7 @@ const configSchema = defineConfig({
       },
     },
   },
-  // 按会话字段：空列表即只给不属于任何分组的工具，只有 owner 能改；哪一层都没设时见 unsetGroups
+  // 按会话字段：空列表即一组不开，只有 owner 能改；哪一层都没设时见 unsetGroups
   enabledToolGroups: {
     type: 'multiselect',
     label: t('groupsLabel'),
@@ -102,20 +103,19 @@ export default definePlugin({
 
     /**
      * 工具分组哪一层都没设时：根会话（子会话取根会话的）带创建来源，即在本机的 WebUI 或终端建的，开全部分组；聊天平台的
-     * 会话与内部会话不开。不按 owner 开：开了就看不出 owner 默认用什么工具
+     * 会话与内部会话只开默认开的几组（{@link ToolRegistry.defaultGroups}）。不按 owner 全开：开了就看不出 owner 默认用什么工具
      */
-    const unsetGroups = (sessionId: string): string[] => {
-      if (!caps.sessionManager.present) return [];
-      const sm = caps.sessionManager.use;
-      return rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id))?.createdFrom !== undefined ? ['*'] : [];
+    const unsetGroups = (sessionId: string): { value: string[]; label: TextRef } => {
+      const sm = caps.sessionManager.present ? caps.sessionManager.use : undefined;
+      if (sm && rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id))?.createdFrom !== undefined) {
+        return { value: ['*'], label: t('groupsAll') };
+      }
+      const groups = registry.defaultGroups();
+      return { value: groups.map(group => group.name), label: t('groupsList', { groups: groups.map(g => g.label) }) };
     };
     // 同一个值作为字段的 actual 交给会话设置：会话的行上写出来，编辑从它开始，建子会话时写下
     const fields = caps.sessionSettings.use.fields(configSchema, caps, {
-      enabledToolGroups: sessionId => {
-        if (sessionId === undefined) return undefined;
-        const value = unsetGroups(sessionId);
-        return { value, label: t(value.length > 0 ? 'groupsAll' : 'groupsNone') };
-      },
+      enabledToolGroups: sessionId => (sessionId === undefined ? undefined : unsetGroups(sessionId)),
     });
 
     const tasks = new BackgroundTasks({
@@ -149,7 +149,7 @@ export default definePlugin({
       const values = fields.get(sessionId, { platform });
       // 开关的取值经字段的 validate 判过：每一层不是 on、off 的整份按没设处理
       return {
-        groups: values.enabledToolGroups ?? unsetGroups(sessionId),
+        groups: values.enabledToolGroups ?? unsetGroups(sessionId).value,
         switches: values.toolSwitches as ToolSwitches,
       };
     };

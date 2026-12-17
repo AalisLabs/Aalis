@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import { type App, definePlugin } from '../../packages/core/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { resolveText } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
@@ -12,9 +12,10 @@ import { sessionValuesPlugin, startSettings } from '../fixtures/session-settings
 // 工具分组是工具注册表的按会话字段 enabledToolGroups，只有 owner 能改。ToolService.selectionOf(sessionId, platform) 的 groups
 // 是这个会话的生效值，platform 是入口平台，只对没有出生平台的会话起作用。
 // 哪一层都没设（生效值是 undefined）时按会话从哪里建的算：根会话（子会话取根会话的）带创建来源，即在本机的 WebUI 或终端
-// 建的，开全部分组；其余一律不开，包括聊天平台的群与私聊（对端是 owner 的私聊也不开）和内部会话。不判 owner：为了 owner
-// 开了，owner 默认用什么工具就看不出来。会话管理缺席时不开。显式写的 []（任何一层）是不开。这时的值作为字段的 actual 交给
-// 会话设置：会话的行上写「此刻：全部分组 / 不开」，编辑从它开始，建子会话时写下父会话此刻的这个值；按层取的行没有 actual。
+// 建的，开全部分组；其余只开登记时声明了 byDefault 的几组，包括聊天平台的群与私聊（对端是 owner 的私聊也一样）和内部会话。不判 owner：
+// 为了 owner 全开，owner 默认用什么工具就看不出来。会话管理缺席时也只开这几组。显式写的 []（任何一层）是一组不开。这时的值作为
+// 字段的 actual 交给会话设置：会话的行上写「此刻：全部分组」或这几组的名字，编辑从它开始，建子会话时写下父会话此刻的这个值；按层
+// 取的行没有 actual。
 // ════════════════════════════════════════════════════════════
 
 const TOOLS = '@aalis/plugin-tools';
@@ -23,6 +24,17 @@ const OWNER = { platform: 'onebot', userId: OWNER_QQ };
 const GROUP = 'onebot:10000:group:20001';
 const OWNER_DM = `onebot:10000:private:${OWNER_QQ}`;
 const OTHER_DM = 'onebot:10000:private:30001';
+/** 哪一层都没设、不在本机建的会话开的几组：登记时声明了 byDefault 的，工具注册表自己的「其他」与下面登记的 zz-media */
+const BY_DEFAULT = ['zz-media', 'other'];
+/** 登记一个声明了 byDefault 的分组与一个没声明的；instanceId 排在工具注册表自己的前面 */
+const GROUPS = definePlugin({
+  name: '@aalis/a-zz-groups',
+  uses: { tools },
+  apply({ tools }) {
+    tools.use.registerGroup({ name: 'zz-media', label: '媒体', byDefault: true });
+    tools.use.registerGroup({ name: 'zz-system', label: '系统' });
+  },
+});
 const ROOMS = Object.fromEntries([GROUP, OWNER_DM, OTHER_DM].map(id => [id, storedRoom(id)]));
 
 const apps: App[] = [];
@@ -43,7 +55,7 @@ describe('工具分组字段', () => {
     const session = field.session as { appliesTo?: unknown; minLevel?: number; unset?: unknown };
     expect([session.appliesTo, session.minLevel]).toEqual([undefined, undefined]);
     expect(resolveText(session.unset as never, ['zh-CN'])).toBe(
-      '在本机（WebUI、终端）建的会话：全部分组；别的会话：不开',
+      '在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组',
     );
   });
 });
@@ -67,7 +79,7 @@ describe('selectionOf 的分组', () => {
 describe('哪一层都没设：按会话从哪里建的算', () => {
   /** 权限服务在场、认得 owner：它在不在都不影响这条规则 */
   async function start() {
-    const started = await startSettings({ fields: [toolsPlugin], stored: ROOMS, owners: [OWNER] });
+    const started = await startSettings({ fields: [toolsPlugin, GROUPS], stored: ROOMS, owners: [OWNER] });
     apps.push(started.app);
     return { ...started, registry: started.app.bind({ tools }).tools.use };
   }
@@ -82,7 +94,7 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     expect(registry.selectionOf((await sm.createChildSession(other.id, {})).id, 'webui').groups).toEqual(['*']);
   });
 
-  it('会话的行上带此刻实际在用的值：本机建的是全部分组，聊天平台的不开；按层取的行没有', async () => {
+  it('会话的行上带此刻实际在用的值：本机建的是全部分组，聊天平台的写出默认开的几组；按层取的行没有', async () => {
     const { sm, admin } = await start();
     const webui = await sm.createSession({ name: 'w' }, { createdFrom: 'webui' });
     const actual = (target: Parameters<typeof admin.rows>[0]) => {
@@ -90,7 +102,10 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
       return found && { value: found.value, label: resolveText(found.label as never, ['zh-CN']) };
     };
     expect(actual({ sessionId: webui.id, at: { platform: 'webui' } })).toEqual({ value: ['*'], label: '全部分组' });
-    expect(actual({ sessionId: GROUP, at: { platform: 'onebot' } })).toEqual({ value: [], label: '不开' });
+    expect(actual({ sessionId: GROUP, at: { platform: 'onebot' } })).toEqual({
+      value: BY_DEFAULT,
+      label: '媒体、其他',
+    });
     expect(actual({ layer: { scope: 'platform', platform: 'webui' } })).toBeUndefined();
     await admin.update({ sessionId: webui.id }, { plugin: TOOLS, key: 'enabledToolGroups', value: ['web'] });
     expect(actual({ sessionId: webui.id, at: { platform: 'webui' } }), '设了就没有').toBeUndefined();
@@ -110,27 +125,27 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     expect(registry.selectionOf(child.id, 'webui').groups).toEqual(['*']);
   });
 
-  it('聊天平台的群不开，群的子会话也不开', async () => {
+  it('聊天平台的群只开默认的几组，群的子会话也一样', async () => {
     const { sm, registry } = await start();
-    expect(registry.selectionOf(GROUP, 'onebot').groups).toEqual([]);
-    expect(registry.selectionOf((await sm.createChildSession(GROUP, {})).id, 'onebot').groups).toEqual([]);
+    expect(registry.selectionOf(GROUP, 'onebot').groups).toEqual(BY_DEFAULT);
+    expect(registry.selectionOf((await sm.createChildSession(GROUP, {})).id, 'onebot').groups).toEqual(BY_DEFAULT);
   });
 
-  it('聊天平台的私聊不开：对端是 owner 的也不开', async () => {
+  it('聊天平台的私聊只开默认的几组：对端是 owner 的也一样', async () => {
     const { registry } = await start();
-    expect(registry.selectionOf(OWNER_DM, 'onebot').groups).toEqual([]);
-    expect(registry.selectionOf(OTHER_DM, 'onebot').groups).toEqual([]);
+    expect(registry.selectionOf(OWNER_DM, 'onebot').groups).toEqual(BY_DEFAULT);
+    expect(registry.selectionOf(OTHER_DM, 'onebot').groups).toEqual(BY_DEFAULT);
   });
 
-  it('内部会话（编排、定时任务、mcp-server、按 id 兜底建档的）不开', async () => {
+  it('内部会话（编排、定时任务、mcp-server、按 id 兜底建档的）只开默认的几组', async () => {
     const { sm, registry } = await start();
     for (const id of ['workflow::daily', 'scheduler:zz-job', 'mcp:zz-client', 'zz-unfiled']) {
       await sm.ensureSession(id);
-      expect(registry.selectionOf(id, 'webui').groups, id).toEqual([]);
+      expect(registry.selectionOf(id, 'webui').groups, id).toEqual(BY_DEFAULT);
     }
   });
 
-  it('显式写的 []（本会话层或平台档）是不开，与没设分开', async () => {
+  it('显式写的 []（本会话层或平台档）是一组不开，与没设分开', async () => {
     const { sm, admin, registry } = await start();
     const webui = await sm.createSession({ name: 'w' }, { createdFrom: 'webui' });
     await admin.update({ sessionId: webui.id }, { plugin: TOOLS, key: 'enabledToolGroups', value: [] });
@@ -144,13 +159,13 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     expect(registry.selectionOf(webui.id, 'webui').groups).toEqual([]);
   });
 
-  it('会话管理缺席时一律不开（会话设置由不需要会话管理的一方提供）', async () => {
+  it('会话管理缺席时只开默认的几组（会话设置由不需要会话管理的一方提供）', async () => {
     const { app, store } = hostedApp({});
     apps.push(app);
     await registerHubs(app);
     // 工具注册表必需会话设置；第一方的会话设置又必需会话管理，这里换成不需要它的替身
     await app.plugins.register(sessionValuesPlugin({}));
     await registerFromDoc(app, store, toolsPlugin);
-    expect(app.bind({ tools }).tools.use.selectionOf('<任意会话>', 'webui').groups).toEqual([]);
+    expect(app.bind({ tools }).tools.use.selectionOf('<任意会话>', 'webui').groups).toEqual(['other']);
   });
 });

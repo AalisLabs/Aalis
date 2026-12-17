@@ -3,6 +3,8 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Vector memory',
+  groupLabel: 'Long-term memory',
+  groupSummary: 'Find earlier conversations by keyword',
   searchLabel: 'Search settings',
   topKLabel: 'Recall count',
   topKDescription:

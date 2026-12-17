@@ -135,7 +135,7 @@ function searchTools(summaries: ToolSummary[], query: string, groups: readonly T
     .map((tool, index) => {
       const name = tool.name.toLowerCase();
       const description = tool.description.toLowerCase();
-      const groupText = (tool.groups ?? [])
+      const groupText = tool.groups
         .map(key => groupByName.get(key))
         .filter((group): group is ToolGroupInfo => !!group)
         .map(group => `${group.name} ${toSource(group.label)} ${group.description ?? ''}`.toLowerCase())
@@ -171,16 +171,16 @@ function capabilityCatalog(
     .filter(def => def.function.name !== SEARCH_TOOL_NAME && def.function.name !== DISPATCH_TOOL_NAME)
     .map(
       (def): ToolSummary =>
-        byName.get(def.function.name) ?? { name: def.function.name, description: def.function.description },
+        byName.get(def.function.name) ?? { name: def.function.name, description: def.function.description, groups: [] },
     );
   const provenGroups = new Set(
-    visible.filter(summary => summary.groups?.length === 1).map(summary => summary.groups![0]),
+    visible.filter(summary => summary.groups.length === 1).map(summary => summary.groups[0]),
   );
   const assigned = new Set<string>();
   const lines: string[] = [];
   for (const group of groups) {
     if (!provenGroups.has(group.name)) continue;
-    const members = visible.filter(summary => summary.groups?.includes(group.name));
+    const members = visible.filter(summary => summary.groups.includes(group.name));
     if (members.length === 0) continue;
     for (const member of members) assigned.add(member.name);
     const examples = members
@@ -475,10 +475,9 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       const resultNames = new Set(paged.map(r => r.name));
       const relatedNames = new Set<string>();
       for (const r of paged) {
-        if (!r.groups?.length) continue;
         for (const s of summaries) {
           if (resultNames.has(s.name) || s.name === SEARCH_TOOL_NAME) continue;
-          if (s.groups?.some(g => r.groups!.includes(g))) relatedNames.add(s.name);
+          if (s.groups.some(g => r.groups.includes(g))) relatedNames.add(s.name);
         }
       }
 

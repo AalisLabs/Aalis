@@ -2577,7 +2577,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
         tabs.map(tab => tab.textContent),
       ),
     ).toEqual(['本会话', '场所', '全局（插件配置）']);
-    expect(await status()).toBe('开，不属于分组');
+    expect(await status()).toBe('开，分组开着');
     await fitsPanel();
 
     expect(await rowMenu()).toEqual(['关']);
@@ -2589,7 +2589,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     await page.locator(`aside ${aria('全局（插件配置）', 'tab')}`).click();
     await page.waitForFunction(() => new URLSearchParams(location.search).get('tab') === 'global');
-    await expect.poll(status, { timeout: 5000 }).toBe('开，不属于分组');
+    await expect
+      .poll(status, { timeout: 5000 })
+      .toBe('在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组');
     await fitsPanel();
 
     if (phone) await page.locator(aria('返回', 'button')).click();
@@ -3961,7 +3963,7 @@ describe('控件与文字的比例', () => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、房间里的撤回通知（带「查看原消息」）、计划任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
+  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、房间里的撤回通知（带「查看原消息」）、计划任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
     const stack = await startStack(
       {},
       [cronEnginePlugin, schedulerPlugin, await scaffolded(), framesPlugin(), groupedTools],
@@ -3988,7 +3990,7 @@ describe('控件与文字的比例', () => {
     await page.waitForSelector('.setting-row');
     await audit('会话设置');
     await page.locator('.setting-row[aria-label="工具分组"] .setting-row-main').click();
-    await page.waitForSelector(aria('不属于任何分组的工具', 'button'));
+    await page.waitForSelector(aria('甲组', 'checkbox'));
     await audit('会话设置的多选');
     // 无序的一项只有字那一段能点：这一行右端的空白处点了不改勾选（本机建的会话没设工具分组，各项从「全部」开始都勾着）
     const grouped = aria('甲组', 'checkbox');
@@ -4003,10 +4005,6 @@ describe('控件与文字的比例', () => {
     });
     await page.mouse.click(x, y);
     expect([before, await checked()], '行右端的空白处').toEqual([true, true]);
-    // 末尾不属于任何一项的那一行不缩进：展开按钮的左边与复选框的左边对齐
-    const left = (selector: string) => page.$eval(selector, element => element.getBoundingClientRect().left);
-    const others = aria('不属于任何分组的工具', 'button');
-    expect(Math.abs((await left(others)) - (await left(grouped))), '末尾那一行与复选框左对齐').toBeLessThanOrEqual(1);
 
     // 手机上会话默认是两屏：第二屏是选中的一层，顶上「换一层」回到选层
     await page.goto(`${stack.origin}/settings/session-defaults?layer=global`);

@@ -147,7 +147,7 @@ async function boot(
   }
   await app.plugins.register(stepModelPlugin(model));
   await app.plugins.register(sessionValuesPlugin(opts.values ?? {}));
-  await app.plugins.register(toolsPlugin, { enabledToolGroups: opts.toolGroups ?? [] });
+  await app.plugins.register(toolsPlugin, { enabledToolGroups: opts.toolGroups ?? ['other'] });
   if (opts.levels) {
     host.provide.use(storage, memoryStorage(new Map()));
     await app.plugins.register(authorityPlugin);

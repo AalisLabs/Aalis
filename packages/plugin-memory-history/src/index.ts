@@ -88,8 +88,7 @@ const TOOL_NAME = 'recent_messages';
  */
 const TOOL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
 /**
- * 归入 plugin-tool-session 的 'session-history' 分组（同属读取、聚合会话历史），用不用由这个分组按会话开关；它没启用时本工具
- * 落入未分组
+ * 归入 plugin-tool-session 的 'session-history' 分组（同属读取、聚合会话历史），用不用由这个分组按会话开关
  */
 const TOOL_GROUPS = ['session-history'];
 

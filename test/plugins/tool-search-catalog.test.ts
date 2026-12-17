@@ -112,6 +112,14 @@ describe('search_tools 可用能力目录', () => {
     expect((await h.search('私密管理', ['canvas'])).tools).toEqual([]);
   });
 
+  it('相关工具只提示与搜到的同组的', async () => {
+    const h = await world();
+    expect((await h.search('结清账单', ['*'])).related).toBeUndefined();
+    expect((await h.search('提交制作任务', ['*'])).related).toBe(
+      '同组相关工具: read_note, canvas_status, bridge。如需使用，请先用 search_tools 激活。',
+    );
+  });
+
   it('按会话选的工具搜：单独关掉的搜不到，分组没开、单独开的搜得到并带参数表', async () => {
     const h = await world();
     const run = async (query: string, switches: Record<string, 'on' | 'off'>, groups: string[] = []) => {
@@ -137,7 +145,7 @@ describe('search_tools 可用能力目录', () => {
       },
       handler: async () => '{}',
     });
-    const catalog = (await h.visible(['translate']))[0].function.description;
+    const catalog = (await h.visible(['translate', 'other']))[0].function.description;
     expect(catalog).toContain('- 翻译工具（translate）：');
     expect((await h.search('翻译工具', ['translate'])).tools.map(tool => tool.name)).toEqual(['translate_text']);
   });
@@ -323,6 +331,13 @@ describe('限场所的工具', () => {
         handler: async () => '{}',
       });
     }
+    service.register({
+      definition: {
+        type: 'function',
+        function: { name: 'elsewhere', description: '处处可见', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async () => '{}',
+    });
     const search = async (sessionId: string) => {
       const response = await service.execute(
         'search_tools',

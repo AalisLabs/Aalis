@@ -87,7 +87,7 @@ export default definePlugin({
 - `list_uploaded_files`：列这个会话的会话附件里种类是文件的，收到得晚的在前，每份写附件地址、文件名、类型、大小与收到的时间。0 级、不确认。
 - `delete_uploaded_file(ref)`：只删这个会话自己的附件目录里种类是文件的，连同元信息；别的会话的、这个会话里不是文件的附件（图片等）一律写「文件不存在或已被删除」。在 `file-reader` 分组里（显示名「删除上传的文件」），2 级、不确认。
 
-`read_uploaded_file`、`list_uploaded_files` 不分组、总是给。会话附件按目录约定判归属、不是隔离（见附件判据的说明）；会话删除、`/clear` 与保留期到时文件随会话附件一起删（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）。
+`read_uploaded_file`、`list_uploaded_files` 在 `received-files` 分组里（显示名「上传的文件」），默认开：聊天平台的会话没设工具分组时也给。会话附件按目录约定判归属、不是隔离（见附件判据的说明）；会话删除、`/clear` 与保留期到时文件随会话附件一起删（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）。
 
 ## 会话面板
 

@@ -19,8 +19,7 @@ const parseOtherOptions = (body: unknown) => parseOptions(false, body);
 
 /**
  * 插件列表更新或模型服务重新探测之后重取，dependency（可选项依赖的那一项的取值写成的文字）变了也重取。loaded：没有动态来源，
- * 或动态可选项已经取到。known 合并了可选项与来源另给的取值名称，只用来显示；others 是来源另给的、不属于任何可选项的
- * 成员，写在可选项末尾
+ * 或动态可选项已经取到。known 合并了可选项与来源另给的取值名称，只用来显示
  */
 export function useFieldOptions(field: Field, dependency?: string) {
   const { optionsVersion, refreshOptions } = usePlugins();
@@ -34,7 +33,6 @@ export function useFieldOptions(field: Field, dependency?: string) {
     refetch: refreshOptions,
     options,
     known: names.length ? [...options, ...names] : options,
-    others: fetched.value?.others,
     loaded: source === undefined || fetched.value !== undefined,
     error: fetched.error,
   };

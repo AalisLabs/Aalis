@@ -384,7 +384,10 @@ it.each([1, 4])('工具交出的 %i 张图只发一次，格式纠正能在窗�
     {},
     VisionModel,
   );
-  host.provide.use(tools, makeToolRegistry(silentLogger()));
+  host.provide.use(
+    tools,
+    makeToolRegistry(silentLogger(), () => ({ groups: ['other'], switches: {} })),
+  );
   host.tools.use.register({
     definition: {
       type: 'function',

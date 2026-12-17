@@ -128,6 +128,7 @@ describe('工具的设置页', () => {
       { label: '说明', value: 'zz_shared 的说明' },
       { label: '来源', value: 'zz-files' },
       { label: '让位给', value: 'zz-pack' },
+      { label: '分组', value: ['other'] },
       { label: '位置', value: '/zz/global/zz_shared', kind: 'code' },
       { label: '命令', value: 'sh ./run.sh', kind: 'code' },
     ]);

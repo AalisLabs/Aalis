@@ -59,6 +59,8 @@ const OUT_OF_SCOPE =
 const HISTORY_LIMIT = 200;
 /** 插件名：也是本机文件的拷贝在会话附件元信息里记的来历 */
 const NAME = '@aalis/plugin-image-sender';
+/** 两个工具所在的分组 */
+const GROUP = 'send-files';
 /** 本机文件按大小预检，读取期间按实际字节数限量 */
 const LOCAL_MAX_BYTES = 100 * 1024 * 1024;
 /** 回复正文里的媒体标记：与 onebot 适配器解析的写法相同 */
@@ -173,6 +175,14 @@ function registerImageSender(caps: Caps): void {
     return headRejection(head, kind);
   }
 
+  tools.use.registerGroup({
+    name: GROUP,
+    label: t('groupLabel'),
+    summary: t('groupSummary'),
+    description: '在对话里发图片、语音、视频与文件，发送前先看候选图片',
+    byDefault: true,
+  });
+
   // ── preview_image ─────────────────────────────────────────────────────────
   // 识别全靠 media：media 在场才挂，离场即撤（follow 在 media 上线 / 换人时各调一次，
   // 返回的退订函数即清理），media 缺席的部署里 agent 看不到这个用不了的工具。
@@ -205,6 +215,7 @@ function registerImageSender(caps: Caps): void {
         },
       },
       policy: { level: 0, confirm: false },
+      groups: [GROUP],
       handler: async (args, callCtx) => {
         const { urls, hint } = args as { urls: string[]; hint?: string };
         if (urls.length === 0) return JSON.stringify({ error: 'urls 不能为空' });
@@ -288,6 +299,7 @@ function registerImageSender(caps: Caps): void {
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read', 'local:read'],
+    groups: [GROUP],
     handler: async (args, callCtx) => {
       type SendArgs = { kind: SendKind; url?: string; ref?: string; path?: string };
       const { kind, url: sourceUrl, ref: sourceRef, path } = args as SendArgs;

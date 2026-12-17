@@ -80,7 +80,6 @@ export default defineLocale<Source>()({
   dependencyInvalid: 'dependency must be an entry id <provider instance id>/<model id>',
   allGroups: '* (all groups)',
   allGroupsNote: 'Includes groups from plugins installed later',
-  ungroupedTools: 'Tools outside any group',
   pluginMissing: 'Plugin {instance} does not exist',
   refused:
     'Plugin {instance} {action, select, config {can’t take config updates} enable {can’t be enabled} disable {can’t be disabled} other {can’t be reloaded}} right now (shutting down or being unloaded); the config was not changed',

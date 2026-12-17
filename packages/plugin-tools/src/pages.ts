@@ -112,7 +112,7 @@ export function defineToolsPage(webui: Pick<BoundWebui, 'definePage'>, registry:
                 { label: t('source'), value: tool.pluginName },
                 ...(place === undefined ? [] : [{ label: t('place'), value: place, kind: 'code' as const }]),
                 ...(winner ? [{ label: t('yieldsTo'), value: winner.tool.pluginName }] : []),
-                ...(groups?.length ? [{ label: t('groups'), value: groups }] : []),
+                ...(groups.length > 0 ? [{ label: t('groups'), value: groups }] : []),
                 ...(folder ? [{ label: t('location'), value: folder.dir, kind: 'code' as const }] : []),
                 ...(command === undefined ? [] : [{ label: t('command'), value: command, kind: 'code' as const }]),
               ];
@@ -185,7 +185,7 @@ export function defineSessionToolsPage(
 
   /** 已知的分组：已登记的与工具上写着的，同设置里「工具分组」的可选项 */
   const knownGroups = () =>
-    [...new Set([...registry.getGroups().map(g => g.name), ...registry.getAll().flatMap(e => e.groups ?? [])])].sort();
+    [...new Set([...registry.getGroups().map(g => g.name), ...registry.getAll().flatMap(e => e.groups)])].sort();
 
   /** 行键是「标签:分组名或 alias」：取标签的目标，这个会话没有这一层的回错误 */
   function parse(rowKey: string, ctx: SessionPageContext) {
@@ -270,22 +270,22 @@ export function defineSessionToolsPage(
     return listedAt(scope, ctx.sessionId).map(({ entry, exposed }) => {
       const { tool, alias } = entry;
       const key = switchKey(entry, switches);
-      const grouped = (tool.groups?.length ?? 0) > 0;
+      const follows = tool.groups.length === 0;
       const on =
-        key !== undefined ? switches[key] === 'on' : groups || !grouped ? inGroups(tool, groups ?? []) : undefined;
+        key !== undefined ? switches[key] === 'on' : groups || follows ? inGroups(tool, groups ?? []) : undefined;
       const text =
         key !== undefined
           ? t('toolSwitched', { on: on ? 'on' : 'off', byName: key === alias ? 'no' : 'yes' })
-          : on === undefined
-            ? t('groupsUnset')
-            : grouped
-              ? t('toolGrouped', { on: on ? 'on' : 'off' })
-              : t('toolUngrouped');
+          : follows
+            ? t('toolFollows')
+            : on === undefined
+              ? t('groupsUnset')
+              : t('toolGrouped', { on: on ? 'on' : 'off' });
       return {
         key: `${scope}:${alias}`,
         name: exposed,
         status: on === false ? { text, state: 'inactive' } : { text },
-        groups: tool.groups ?? [],
+        groups: tool.groups,
         source: tool.pluginName,
         description: tool.definition.function.description,
         canOn: on !== true,

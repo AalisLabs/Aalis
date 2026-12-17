@@ -46,13 +46,13 @@ function makeLogger(): Logger {
 
 /** 极简 ToolService stub，覆盖 buildMcpServer 与 bridgeClientToTools 使用到的方法 */
 class FakeToolService implements ToolService {
-  private readonly tools = new Map<string, RegisteredTool>();
+  private readonly tools = new Map<string, RegisteredTool & { groups: string[] }>();
   private readonly groups = new Map<string, ToolGroupInfo>();
   /** 每次执行交来的调用上下文 */
   readonly requests: ToolCallRequest[] = [];
 
   register(spec: Omit<RegisteredTool, 'pluginName'>, pluginName = 'test'): () => void {
-    const entry: RegisteredTool = { ...spec, pluginName } as RegisteredTool;
+    const entry = { ...spec, pluginName, groups: spec.groups?.length ? spec.groups : ['other'] };
     this.tools.set(entry.definition.function.name, entry);
     return () => this.tools.delete(entry.definition.function.name);
   }
@@ -63,19 +63,19 @@ class FakeToolService implements ToolService {
     return () => this.groups.delete(info.name);
   }
 
-  // 镜像真实注册表的分组语义（plugin-tools/src/tools.ts）：无分组恒可见；带分组只在命中时返回，'*' = 全部；
-  // 不传即只给无分组工具。此前替身无视过滤返回全部，掩盖了 ListTools 取不到带分组工具定义的缺陷。
+  // 镜像真实注册表的分组语义（plugin-tools/src/tools.ts）：没写分组的归进 other，只在命中分组时返回，'*' = 全部；
+  // 不传即只给默认开的分组（替身里是 other）。此前替身无视过滤返回全部，掩盖了 ListTools 取不到带分组工具定义的缺陷。
   // 开关不认：MCP 服务端只交空的开关
   getDefinitions(filter?: { selection?: ToolSelection }): ToolDefinition[] {
-    const enabled = new Set(filter?.selection?.groups);
+    const enabled = new Set(filter?.selection?.groups ?? ['other']);
     return [...this.tools.values()]
-      .filter(t => enabled.has('*') || !t.groups?.length || t.groups.some(g => enabled.has(g)))
+      .filter(t => enabled.has('*') || t.groups.some(g => enabled.has(g)))
       .map(t => t.definition);
   }
   getSummaries(filter?: { selection?: ToolSelection }): ToolSummary[] {
-    const enabled = new Set(filter?.selection?.groups);
+    const enabled = new Set(filter?.selection?.groups ?? ['other']);
     return [...this.tools.values()]
-      .filter(t => enabled.has('*') || !t.groups?.length || t.groups.some(g => enabled.has(g)))
+      .filter(t => enabled.has('*') || t.groups.some(g => enabled.has(g)))
       .map(t => ({
         name: t.definition.function.name,
         description: t.definition.function.description,

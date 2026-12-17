@@ -936,6 +936,13 @@ async function run(caps: Caps): Promise<void> {
 
   // === 工具：主动语义召回 ===
   // LLM 可在判断"被动注入不够用"时主动调用，按任意 query 检索
+  tools.use.registerGroup({
+    name: 'memory',
+    label: t('groupLabel'),
+    summary: t('groupSummary'),
+    description: '按关键词或问题检索长期记忆里以前的对话片段',
+    byDefault: true,
+  });
   tools.use.register({
     definition: {
       type: 'function',
@@ -985,6 +992,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     policy: RECALL_POLICY,
+    groups: ['memory'],
     touches: ['session:read'],
     handler: async (args, callCtx): Promise<string> => {
       const {

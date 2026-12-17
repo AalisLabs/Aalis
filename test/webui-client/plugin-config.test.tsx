@@ -51,11 +51,10 @@ const MODELS = {
     { contextId: 'llm-a', model: 'model-v', provider: '服务甲', capabilities: ['chat', 'vision'] },
   ],
 };
-/** 工具分组字段的可选项：一个带成员的分组，另有不属于任何分组的工具 */
+/** 工具分组字段的可选项：一个带成员的分组 */
 const TOOL_GROUPS = {
   labels: { local: '本地' },
   details: [{ value: 'web', label: '网页', members: ['web_fetch'] }],
-  others: { label: '不属于任何分组的工具', members: ['file_read'] },
 };
 
 /**
@@ -542,15 +541,6 @@ describe('失败的插件', () => {
 });
 
 describe('动态可选项', () => {
-  it('多选的可选项来源另给了不属于任何可选项的成员：末尾一行写它的名字，点开列出', async () => {
-    const schema = {
-      groups: { type: 'multiselect', label: '工具分组', dynamicOptions: 'toolGroups', default: [] },
-    } satisfies ConfigSchema;
-    await boot('zz-groups', schema, {});
-    fireEvent.click(await form().findByRole('button', { name: '不属于任何分组的工具' }));
-    expect(form().getByText('file_read')).toBeTruthy();
-  });
-
   it('可选项是动态的字段：「默认：<值>」与控件按同一份可选项写称呼', async () => {
     const schema = {
       groups: { type: 'multiselect', label: '工具分组', dynamicOptions: 'toolGroups', default: ['web', 'local'] },

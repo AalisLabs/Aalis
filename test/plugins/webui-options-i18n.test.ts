@@ -15,7 +15,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
-// WebUI 的可选项接口按全局层的语言渲染产出方交来的文字对象：工具分组的名字与概述、不属于任何分组的工具那一行的名字
+// WebUI 的可选项接口按全局层的语言渲染产出方交来的文字对象：工具分组的名字与概述
 // （/api/models/toolGroups），深度思考档位的
 // 名字（/api/models/llm-thinking 的可选项与 labels）。分组的 description 只给模型，不进可选项：没有概述的分组不显示概述。i18n 是真的 plugin-i18n，缺席时一律原文；全局语言
 // 写在宿主配置文档里 plugin-i18n 的配置段。
@@ -37,7 +37,7 @@ afterEach(async () => {
 });
 
 /**
- * 登记两个工具分组（一个带概述、一个只有给模型的说明）、两个不属于任何分组的工具（按名字逆序登记，一个的分组是空数组）与
+ * 登记两个工具分组（一个带概述、一个只有给模型的说明）、两个没写分组的工具（按名字逆序登记，一个的分组是空数组）与
  * 一个能调思考的模型（档位名是文字对象）
  */
 const owner = definePlugin({
@@ -106,14 +106,13 @@ async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
     return res.json();
   };
-  /** 读者看到的：分组可选项（不含「全部分组」）与不属于任何分组的那一行、档位可选项与 labels */
+  /** 读者看到的：分组可选项（不含「全部分组」）、档位可选项与 labels */
   const shown = async () => {
     const groups = await get('/api/models/toolGroups');
     const dependency = encodeURIComponent(`${OWNER}/m1`);
     const thinking = await get(`/api/models/llm-thinking?dependency=${dependency}`);
     return {
       groups: groups.details.filter((detail: { value: string }) => detail.value !== '*'),
-      others: groups.others,
       levels: thinking.details,
       labels: thinking.labels,
     };
@@ -123,10 +122,10 @@ async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
 
 const CHINESE = {
   groups: [
+    { value: 'other', label: '其他', description: '插件没写分组的工具', members: ['zz_nogroup', 'zz_plain'] },
     { value: 'zz-bare', label: 'zz-bare' },
     { value: 'zz-translate', label: '翻译工具', description: '把文字译成别的语言' },
   ],
-  others: { label: '不属于任何分组的工具', members: ['zz_nogroup', 'zz_plain'] },
   levels: [
     { value: 'off', label: '关' },
     { value: 'on', label: '开', default: true },
@@ -136,10 +135,15 @@ const CHINESE = {
 
 const ENGLISH = {
   groups: [
+    {
+      value: 'other',
+      label: 'Other',
+      description: 'Tools whose plugin names no group',
+      members: ['zz_nogroup', 'zz_plain'],
+    },
     { value: 'zz-bare', label: 'zz-bare' },
     { value: 'zz-translate', label: 'Translation tools', description: 'Turns text into other languages' },
   ],
-  others: { label: 'Tools outside any group', members: ['zz_nogroup', 'zz_plain'] },
   levels: [
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On', default: true },
@@ -148,7 +152,7 @@ const ENGLISH = {
 };
 
 describe('可选项接口按全局层的语言渲染', () => {
-  it('分组的名字与概述、不属于任何分组的那一行、档位名：en 拿英文，zh-CN 拿原文；没有概述的分组不显示概述', async () => {
+  it('分组的名字与概述、档位名：en 拿英文，zh-CN 拿原文；没有概述的分组不显示概述', async () => {
     const { shown, setLanguage } = await setup();
     expect(await shown()).toEqual(ENGLISH);
     setLanguage(['zh-CN']);

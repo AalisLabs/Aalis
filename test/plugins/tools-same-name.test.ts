@@ -318,7 +318,7 @@ describe('同名的工具', () => {
     const registry = makeToolRegistry(silent);
     registry.register(tool('same', 'same', { groups: ['off'] }), 'a', 'a');
     registry.register(tool('same'), 'b', 'b');
-    expect(names(registry.getDefinitions({ selection: { groups: [], switches: {} } }))).toEqual([
+    expect(names(registry.getDefinitions({ selection: { groups: ['other'], switches: {} } }))).toEqual([
       hashedName('same', 'b'),
     ]);
   });

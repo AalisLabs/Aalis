@@ -1,3 +1,4 @@
+import { embedding } from '../../packages/api-embedding/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
@@ -6,6 +7,7 @@ import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -57,6 +59,22 @@ export const memoryAndModel: Around = {
       .bind({ provide })
       .provide.use(llm, { id: 'zz-model', capabilities: ['chat'], chat: async () => ({ content: '' }) } as never);
     await app.plugins.register(memoryInMemory);
+  },
+};
+
+/** 向量记忆要的嵌入与向量存储：只为让它激活的替身 */
+export const vectorBackends: Around = {
+  async before(app) {
+    await memoryAndModel.before?.(app);
+    const host = app.bind({ provide }).provide;
+    host.use(embedding, { embed: async () => [1, 0] });
+    host.use(vectorstore, {
+      add: async () => {},
+      search: async () => [],
+      size: async () => 0,
+      clear: async () => {},
+      save: async () => {},
+    });
   },
 };
 

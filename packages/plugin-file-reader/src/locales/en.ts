@@ -34,6 +34,8 @@ export default defineLocale<Source>()({
   uploadedAt: 'Uploaded at',
   formatText: 'Text',
   formatUnknown: 'Unknown',
+  filesGroupLabel: 'Uploaded files',
+  filesGroupSummary: 'Read and list the files received in the session',
   groupLabel: 'Delete uploaded files',
   groupSummary: 'Delete files uploaded by users',
 });

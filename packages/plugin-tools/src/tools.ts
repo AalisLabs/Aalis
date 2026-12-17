@@ -40,8 +40,8 @@ function policyOf(tool: Pick<RegisteredTool, 'policy'>): OperationPolicy {
   return tool.policy ?? UNDECLARED_POLICY;
 }
 
-/** 调用方没给 selection 时的选法：只有不属于任何分组的工具 */
-const UNGROUPED: ToolSelection = { groups: [], switches: {} };
+/** 登记时没写分组的工具归进的分组 */
+const OTHER_GROUP = 'other';
 
 /**
  * 开关里管这条登记的那一项：有它的 alias 取 alias，否则有原名取原名，都没有为 undefined（按分组）。开关只认自有键：工具名可能与
@@ -53,15 +53,13 @@ export function switchKey({ tool, alias }: Pick<Entry, 'tool' | 'alias'>, switch
   return Object.hasOwn(switches, name) ? name : undefined;
 }
 
-/** 按分组选上没有：不属于任何分组的总是选上 */
-export function inGroups(tool: RegisteredTool, groups: readonly string[]): boolean {
-  if (!tool.groups?.length) return true;
-  return groups.includes('*') || tool.groups.some(group => groups.includes(group));
+/** 按分组选上没有：没有分组的不按分组，算选上，给不给另看选上的里有没有别的工具（{@link ToolRegistry} 的 chosen） */
+export function inGroups(tool: GroupedTool, groups: readonly string[]): boolean {
+  return tool.groups.length === 0 || groups.includes('*') || tool.groups.some(group => groups.includes(group));
 }
 
 /**
- * 一条登记在这份选择里选上没有（见 ToolSelection）：开关里有管它的一项（{@link switchKey}）按那一项，都没有按分组。列举面、执行面
- * 与工具页共用这一个判据
+ * 一条登记在这份选择里选上没有（见 ToolSelection）：开关里有管它的一项（{@link switchKey}）按那一项，都没有按分组
  */
 function isSelected(entry: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: ToolSelection): boolean {
   const key = switchKey(entry, switches);
@@ -106,12 +104,15 @@ interface Approval {
   readonly request?: SandboxEscape;
 }
 
+/** 登记着的工具：分组已定（见 {@link RegisteredTool.groups}），空列表是随别的工具一起给的 */
+type GroupedTool = RegisteredTool & { groups: string[] };
+
 /**
  * 登记项：工具、发给模型的声明（原名；可转后台的补上两项参数）、让出时限（秒，可转后台的才有）与只指这一条的写法 alias（source 是
  * 登记方的实例 id，限场所的另接 `\0` 与场所键）
  */
 interface Entry {
-  tool: RegisteredTool;
+  tool: GroupedTool;
   definition: ToolDefinition;
   yieldSeconds?: number;
   alias: string;
@@ -249,7 +250,7 @@ export class ToolRegistry implements ToolService {
       backgroundTaskTools(this.tasks).map(tool => [
         tool.definition.function.name,
         {
-          tool: { ...tool, pluginName },
+          tool: { ...tool, pluginName, groups: [] },
           ...this.declare(tool),
           alias: hashedName(tool.definition.function.name, pluginName),
           withdrawn: new AbortController(),
@@ -257,6 +258,18 @@ export class ToolRegistry implements ToolService {
         },
       ]),
     );
+    this._groups.add({
+      name: OTHER_GROUP,
+      seat: pluginName,
+      value: {
+        name: OTHER_GROUP,
+        label: t('otherGroup'),
+        summary: t('otherGroupSummary'),
+        description: '没有归类的工具',
+        byDefault: true,
+        pluginName,
+      },
+    });
   }
 
   // ---- 注册 / 注销 ----
@@ -279,8 +292,9 @@ export class ToolRegistry implements ToolService {
       return () => notice.clear();
     }
     const { place, yields } = tool;
+    const groups = tool.groups?.length ? tool.groups : tool.lookup ? [] : [OTHER_GROUP];
     const entry: Entry = {
-      tool: { ...tool, pluginName: contextId },
+      tool: { ...tool, groups, pluginName: contextId },
       ...this.declare(tool),
       alias: hashedName(name, place === undefined ? contextId : `${contextId}\u0000${place}`),
       withdrawn: new AbortController(),
@@ -449,33 +463,28 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 这个会话看得见的登记里选上的（{@link isSelected}）。没给 selection 即只给不属于任何分组的工具——多人平台上门槛低的工具够不够得着
-   * 靠这道闸（docs/concepts/security-model.md）；分组哪一层都没设时给什么见插件入口的 unsetGroups。选上的工具里有可转后台的，
-   * 才连同四个后台任务工具里选上的
+   * 列举面：这个会话看得见的登记里选上的。没给 selection 即只给默认开的分组里的——多人平台上门槛低的工具够不够得着靠这道闸
+   * （docs/concepts/security-model.md）；分组哪一层都没设时给什么见插件入口的 unsetGroups
    */
   private filtered(filter?: { selection?: ToolSelection; sessionId?: string }): Exposure[] {
-    const selection = filter?.selection ?? UNGROUPED;
-    const chosen = this.visible(filter?.sessionId).filter(e => isSelected(e.entry, selection));
-    if (!chosen.some(e => e.entry.yieldSeconds !== undefined)) return chosen;
-    return [...chosen, ...this.taskExposures().filter(e => isSelected(e.entry, selection))];
+    const selection = filter?.selection ?? { groups: this.defaultGroups().map(group => group.name), switches: {} };
+    return this.chosen(this.visible(filter?.sessionId), selection);
+  }
+
+  /**
+   * 看得见的登记里选上的（{@link isSelected}），按工具表的次序；不给 selection 即全部。选上的里除了只为找工具的没有别的时一条都
+   * 不给；有可转后台的时末尾另有四个后台任务工具里选上的。列举面与执行面共用这一个判据
+   */
+  private chosen(visible: Exposure[], selection: ToolSelection | undefined): Exposure[] {
+    const picked = (list: Exposure[]) => (selection ? list.filter(e => isSelected(e.entry, selection)) : list);
+    const own = picked(visible);
+    if (own.every(e => e.entry.tool.lookup)) return [];
+    return own.some(e => e.entry.yieldSeconds !== undefined) ? [...own, ...picked(this.taskExposures())] : own;
   }
 
   /** 四个后台任务工具露出原名 */
   private taskExposures(): Exposure[] {
     return [...this.taskTools.values()].map(entry => ({ entry, exposed: entry.definition.function.name }));
-  }
-
-  /**
-   * 后台任务工具：看得见的登记里有选上的可转后台的才找得到，与列举面同一判据；它自己选上没有由执行闸判。调用方没给 selection 时
-   * 不过这道闸，看得见的登记里有可转后台的即可
-   */
-  private taskTool(name: string, selection: ToolSelection | undefined, visible: Exposure[]): Entry | undefined {
-    const entry = this.taskTools.get(name);
-    if (!entry) return undefined;
-    const available = visible.some(
-      ({ entry: e }) => e.yieldSeconds !== undefined && (!selection || isSelected(e, selection)),
-    );
-    return available ? entry : undefined;
   }
 
   /** 全部登记此刻露出的样子，按工具表的次序；有可转后台的登记时另带四个后台任务工具。getAll 与工具页按它列 */
@@ -523,20 +532,26 @@ export class ToolRegistry implements ToolService {
     return this._groups.values();
   }
 
+  /** 默认开的分组（{@link ToolGroupInfo.byDefault}） */
+  defaultGroups(): ToolGroupInfo[] {
+    return this.getGroups().filter(group => group.byDefault);
+  }
+
   // ---- 执行 ----
 
   setExecutionGuard(guard: ExecutionGuard | undefined): void {
     this._guard = guard;
   }
 
-  /** 工具名未命中时，按下划线分词的 token 交集 + 子串关系给出近似建议（最多 3 个），只在调用所在会话看得见的登记里找 */
-  private suggestToolNames(query: string, selection: ToolSelection | undefined, visible: Exposure[]): string[] {
+  /**
+   * 工具名未命中时，按下划线分词的 token 交集 + 子串关系给出近似建议（最多 3 个），只在这次调用够得着的里找：把没选上的名字建议
+   * 回去等于替模型把闸外的名字念一遍
+   */
+  private suggestToolNames(query: string, reachable: Exposure[]): string[] {
     const q = query.toLowerCase();
     const qTokens = new Set(q.split(/[_\s-]+/).filter(Boolean));
     const scored: Array<{ name: string; score: number }> = [];
-    for (const { entry, exposed: name } of visible) {
-      // 不把本会话没选上的工具名建议回模型：那等于替它把闸外的名字念一遍
-      if (selection && !isSelected(entry, selection)) continue;
+    for (const { exposed: name } of reachable) {
       const n = name.toLowerCase();
       let score = 0;
       if (n.includes(q) || q.includes(n)) score += 2;
@@ -554,27 +569,21 @@ export class ToolRegistry implements ToolService {
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
   ): Promise<ToolExecutionResult> {
+    // 执行闸：只认选上的，与列举面同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信）；
+    // 门槛低的工具在多人平台上不被够得着，靠的就是「没选上故不可达」，单独关掉的工具也靠它。没选上的与不存在的同一句「未找到」，
+    // 不向闸外的调用者确认该工具存在。调用方没给 selection 的不过这道闸：mcp-server 与编排的 tool 节点各自另有暴露面控制。
     // 按露出的名字找，再按 alias 找：alias 永远指那一条，用着原名的那条也认
-    const visible = this.visible(callCtx.sessionId);
-    const entry =
-      (visible.find(e => e.exposed === toolName) ?? visible.find(e => e.entry.alias === toolName))?.entry ??
-      this.taskTool(toolName, callCtx.selection, visible);
+    const reachable = this.chosen(this.visible(callCtx.sessionId), callCtx.selection);
+    const entry = (reachable.find(e => e.exposed === toolName) ?? reachable.find(e => e.entry.alias === toolName))
+      ?.entry;
     if (!entry) {
       // LLM 常臆造工具名（如把 send_attachment 叫成 send_image）。给出近似名建议，
       // 让模型本轮直接纠正调用，而不是再花一轮 search_tools 找正确名字。
-      const suggestions = this.suggestToolNames(toolName, callCtx.selection, visible);
+      const suggestions = this.suggestToolNames(toolName, reachable);
       const hint = suggestions.length > 0 ? `，你是否想用：${suggestions.join(' / ')}` : '';
       return failure(`工具 "${toolName}" 未找到${hint}`);
     }
     const { tool } = entry;
-
-    // 执行闸：与列举面（filtered）同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为
-    // 不可信）；门槛低的工具在多人平台上不被够得着，靠的就是「没选上故不可达」，单独关掉的工具也靠它。
-    // 只在调用方给出 selection 时生效：mcp-server 与编排的 tool 节点不给，各自另有暴露面控制。
-    if (callCtx.selection && !isSelected(entry, callCtx.selection)) {
-      // 与「未找到」同形：不向闸外的调用者确认该工具存在
-      return failure(`工具 "${toolName}" 未找到`);
-    }
 
     // 申请参数先取出：任何工具都取（owner 调高了门槛的工具，模型照拒绝里的写法写了也收得到）；原因交给守卫，不交给处理函数，
     // 不进审批卡的事实

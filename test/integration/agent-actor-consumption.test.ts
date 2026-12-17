@@ -26,7 +26,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //      全部路由到发起者平台；
 //   3. 不带 people 时这一轮的人就是物理发言者（匿名不发明身份）。
 // 同一条工具循环另钉分组闸执行面：会话没配工具分组、工具注册表配置里也没开时
-// callCtx.selection 的分组为 []，模型按名直调有分组的工具也不执行；单独关掉的工具同样不下发、不执行。
+// callCtx.selection 里只有默认开的几组，模型按名直调别的分组里的工具也不执行；单独关掉的工具同样不下发、不执行。
 // ════════════════════════════════════════════════════════════
 
 async function runTurn(
@@ -106,14 +106,14 @@ describe('名单的消费端：agent 把 incoming.people 折进 ToolCallContext'
   });
 });
 
-describe('分组闸：平台档没配分组时执行面仍按「只给无分组工具」拦', () => {
-  it('会话没设分组、工具注册表配置里也没开分组时，模型按名叫出有分组的工具也不执行', async () => {
+describe('分组闸：平台档没配分组时执行面仍按默认开的几组拦', () => {
+  it('会话没设分组、工具注册表配置里也没开分组时，模型按名叫出不在默认开的几组里的工具也不执行', async () => {
     const recorder: ChatModelRequest[] = [];
     const callCtx = await runTurn(
       { content: 'hi', sessionId: 'onebot:1:group:2', platform: 'onebot', userId: 'u1', sessionType: 'group' },
       { groups: ['system'], recorder },
     );
-    expect(callCtx, '有分组的工具不在下发列表里，按名直调必须被执行面分组闸挡下').toBeUndefined();
+    expect(callCtx, '这个工具不在下发列表里，按名直调必须被执行面分组闸挡下').toBeUndefined();
     const toolMsg = recorder[1]?.messages.find(m => m.role === 'tool');
     expect(toolMsg, '工具回合须真的走到执行面并回灌结果').toBeDefined();
     expect(String(toolMsg?.content)).toContain('未找到');

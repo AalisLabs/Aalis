@@ -194,6 +194,6 @@ describe('registrar 接真实 tools 枢纽', () => {
     expect(out).toBe('v1');
     await app.plugins.unload('runner');
     expect(registry.getAll()).toEqual([]);
-    expect(registry.getGroups()).toEqual([]);
+    expect(registry.getGroups().map(group => group.name)).toEqual(['other']);
   });
 });

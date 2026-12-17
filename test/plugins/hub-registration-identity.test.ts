@@ -29,7 +29,7 @@ describe('ToolRegistry 退订按条目身份', () => {
     reg.registerGroup({ name: 'g', label: 'g', description: 'new' }, 'p', 'p');
 
     oldOff();
-    expect(reg.getGroups().map(g => g.description)).toEqual(['new']);
+    expect(reg.getGroups().flatMap(g => (g.name === 'g' ? [g.description] : []))).toEqual(['new']);
   });
 });
 
@@ -156,15 +156,16 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     const { app, host, reg, offProvide, tools: bound } = await world();
     const oldOff = bound.registerGroup({ name: 'g', label: 'g', description: 'old' });
     const newOff = bound.registerGroup({ name: 'g', label: 'g', description: 'new' });
-    expect(reg.getGroups().map(g => g.description)).toEqual(['new']);
+    expect(reg.getGroups().flatMap(g => (g.name === 'g' ? [g.description] : []))).toEqual(['new']);
     newOff();
     offProvide();
     const reg2 = makeToolRegistry(silentLogger());
     host.provide.use(tools, reg2);
     await pluginsSettled(app);
-    expect(reg2.getGroups(), '被替换的旧分组不随换提供者复活').toEqual([]);
+    const names = () => reg2.getGroups().map(group => group.name);
+    expect(names(), '被替换的旧分组不随换提供者复活').toEqual(['other']);
     oldOff();
-    expect(reg2.getGroups()).toEqual([]);
+    expect(names()).toEqual(['other']);
   });
 
   /** 带 warn 收集的世界：关闭后政策要数 warn */

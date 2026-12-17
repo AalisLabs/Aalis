@@ -4,9 +4,7 @@ import {
   type OperationPolicy,
   UNDECLARED_POLICY,
 } from '../../packages/api-authority/src/index.js';
-import { embedding } from '../../packages/api-embedding/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
-import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import customSkills from '../../packages/plugin-custom-skills/src/index.js';
 import customTools from '../../packages/plugin-custom-tools/src/index.js';
@@ -33,6 +31,7 @@ import {
   memoryAndModel,
   onebotOnline,
   toolPlugins,
+  vectorBackends,
   withLocalContent,
   withSkills,
 } from '../fixtures/tool-plugins.js';
@@ -45,22 +44,6 @@ import {
 
 const plugins = toolPlugins();
 afterEach(() => plugins.dispose());
-
-/** 向量记忆要的嵌入与向量存储：只为让它激活的替身 */
-const vectorBackends: Around = {
-  async before(app) {
-    await memoryAndModel.before?.(app);
-    const host = app.bind({ provide }).provide;
-    host.use(embedding, { embed: async () => [1, 0] });
-    host.use(vectorstore, {
-      add: async () => {},
-      search: async () => [],
-      size: async () => 0,
-      clear: async () => {},
-      save: async () => {},
-    });
-  },
-};
 
 /** 发布审核要的作品站、审批与权限：只为让它激活的替身 */
 const worksHost: Around = {

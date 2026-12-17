@@ -120,7 +120,7 @@ async function boot({
   );
   await app.plugins.register(stepModelPlugin(model));
   await app.plugins.register(sessionValuesPlugin({}));
-  await app.plugins.register(toolsPlugin, { enabledToolGroups: [] });
+  await app.plugins.register(toolsPlugin, { enabledToolGroups: ['other'] });
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   await app.plugins.register(agentPlugin, {

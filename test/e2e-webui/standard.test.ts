@@ -368,7 +368,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForFunction(() =>
       document
         .querySelector('main .setting-row[aria-label="工具分组"]')
-        ?.textContent?.includes('在本机（WebUI、终端）建的会话：全部分组；别的会话：不开'),
+        ?.textContent?.includes('在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组'),
     );
 
     // 各页面：插件页与设置页打开后都有内容，没有取数失败；会话里的页面在会话面板里

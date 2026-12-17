@@ -9,16 +9,7 @@ import { groupBy } from '../group-by';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { isRecord, postJson } from '../rest';
-import {
-  type Field,
-  isModelField,
-  type Option,
-  type Others,
-  selectOption,
-  valueKey,
-  withChosen,
-  withCurrent,
-} from './field';
+import { type Field, isModelField, type Option, selectOption, valueKey, withChosen, withCurrent } from './field';
 import { useFieldOptions } from './options';
 import './FieldInput.css';
 
@@ -39,13 +30,10 @@ export interface FieldCommon {
   'data-autofocus'?: boolean;
 }
 
-/**
- * 字段的可选项、不在可选项里的取值的名字与不属于任何可选项的成员；refetch 让它重取（模型服务重新探测之后）
- */
+/** 字段的可选项与不在可选项里的取值的名字；refetch 让它重取（模型服务重新探测之后） */
 export interface FieldOptions {
   options: Option[];
   known: readonly Option[];
-  others?: Others;
   error?: Error;
   refetch(): void;
 }
@@ -340,11 +328,6 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
   return (
     <fieldset {...common} ref={group} className="field-choices" tabIndex={-1}>
       {entries}
-      {options.others && (
-        <div className="field-others">
-          <Members text={options.others.label} members={options.others.members} />
-        </div>
-      )}
       {field.allowCustom && !everything && (
         <input
           aria-label={tr('addField', { label: field.label })}
@@ -369,7 +352,7 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
  * 成员的展开：默认收起，点开列出成员的名字；在复选框的 label 之外，点它不改勾选。label 是读屏名（带上它属于哪一项，几个
  * 选项的展开读屏分得开）
  */
-function Members({ text, label, members }: { text: string; label?: string; members: readonly string[] }) {
+function Members({ text, label, members }: { text: string; label: string; members: readonly string[] }) {
   const [open, setOpen] = useState(false);
   return (
     <>

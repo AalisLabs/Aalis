@@ -19,10 +19,13 @@ export default defineLocale<Source>()({
   noticeFailed: 'Background task {id} ({tool}) failed after {ms, duration}',
   groupsLabel: 'Tool groups',
   groupsDescription:
-    'The tool groups this session can use; * means all. Tools that belong to no group are always given',
-  groupsUnset: 'Sessions created on this machine (WebUI, terminal): all groups; other sessions: none',
+    'The tool groups this session can use; * means all. Tool search and background task tools belong to no group and come along with the others',
+  groupsUnset:
+    'Sessions created on this machine (WebUI, terminal): all groups; other sessions: the groups on by default',
   groupsAll: 'all groups',
-  groupsNone: 'none',
+  groupsList: '{groups, list}',
+  otherGroup: 'Other',
+  otherGroupSummary: 'Tools whose plugin names no group',
   switchesLabel: 'Per-tool switches',
   switchesDescription:
     'Turn a tool on or off regardless of tool groups: the key is a tool name (all tools with that name) or the name with its hash (only that one), the value is on or off; when both are written, the one with the hash wins',
@@ -63,7 +66,7 @@ export default defineLocale<Source>()({
   toolSwitched:
     '{on, select, on {On, switched on} other {Off, switched off}}{byName, select, yes { (by name)} other {}}',
   toolGrouped: '{on, select, on {On, group on} other {Off, group off}}',
-  toolUngrouped: 'On, in no group',
+  toolFollows: 'Comes along with other tools',
   turnOn: 'On',
   turnOff: 'Off',
   clearSwitch: 'Clear switch',

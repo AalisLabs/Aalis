@@ -11,7 +11,7 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // 单个工具的开关：按会话字段 toolSwitches（键写原名管所有同名的登记，写 alias 只管那一条，两条都写了时 alias 的为准；值 on 或
 // off），与工具分组合成会话选的工具（ToolSelection）。一条登记选上与否：开关里有它的 alias 按 alias 那一项，否则有原名按原名
 // 那一项，都没有按分组。列举面（清单、摘要）、执行面与近似名建议同一判据；四个后台任务工具也认开关。调用方不给 selection 时
-// 只给不属于分组的工具，执行不过这道闸（MCP 服务端与编排的 tool 节点）。
+// 只列默认开的分组里的工具，执行不过这道闸（MCP 服务端与编排的 tool 节点）。
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
@@ -53,26 +53,21 @@ describe('一条登记选上与否', () => {
     return { registry, listed };
   }
 
-  it('分组开着、单独关掉的不列，执行回「未找到」，与分组闸同一句', async () => {
+  it('分组开着、单独关掉的不列，执行回「未找到」，与不存在的名字同一句', async () => {
     const { registry, listed } = world();
-    const selection = select(['zz-g'], { zz_grouped: 'off' });
+    const selection = select(['zz-g', 'other'], { zz_grouped: 'off' });
     expect(listed(selection)).toEqual({ definitions: ['zz_plain'], summaries: ['zz_plain'] });
     const closed = await registry.execute('zz_grouped', {}, call(selection));
-    const gated = await registry.execute('zz_grouped', {}, call(select([])));
-    expect(JSON.parse(closed.content).error).toBe('工具 "zz_grouped" 未找到');
-    expect(closed.content).toBe(gated.content);
+    const missing = await registry.execute('zz_missing', {}, call(selection));
+    expect(JSON.parse(closed.content).error).toContain('工具 "zz_grouped" 未找到');
+    expect(closed.content).toBe(missing.content.replace('zz_missing', 'zz_grouped'));
   });
 
   it('分组没开、单独开的列出来，能执行', async () => {
     const { registry, listed } = world();
     const selection = select([], { zz_grouped: 'on' });
-    expect(listed(selection).definitions).toEqual(['zz_grouped', 'zz_plain']);
+    expect(listed(selection).definitions).toEqual(['zz_grouped']);
     expect((await registry.execute('zz_grouped', {}, call(selection))).content).toBe('zz_grouped');
-  });
-
-  it('不属于任何分组的工具单独关掉后不列', () => {
-    const { listed } = world();
-    expect(listed(select(['*'], { zz_plain: 'off' })).definitions).toEqual(['zz_grouped']);
   });
 
   it('原名那一项管同名的每一条，含露出 alias 的；alias 那一项只管那一条；两项都写了时 alias 的为准', async () => {
@@ -107,7 +102,7 @@ describe('一条登记选上与否', () => {
     expect(res.content).not.toContain('zz_grouped');
   });
 
-  it('调用方不给 selection 时列举只给不属于分组的工具，执行不过这道闸', async () => {
+  it('调用方不给 selection 时列举只给默认开的分组里的工具，执行不过这道闸', async () => {
     const { registry } = world();
     expect(names(registry.getDefinitions())).toEqual(['zz_plain']);
     expect((await registry.execute('zz_grouped', {}, call())).content).toBe('zz_grouped');
@@ -124,7 +119,7 @@ describe('四个后台任务工具', () => {
 
   it('可转后台的工具都被单独关掉时不出现，也不能执行', async () => {
     const registry = world();
-    const selection = select(['zz-g'], { zz_slow: 'off' });
+    const selection = select(['*'], { zz_slow: 'off' });
     expect(names(registry.getDefinitions({ selection }))).toEqual(['zz_plain']);
     const res = await registry.execute('background_list', {}, call(selection));
     expect(JSON.parse(res.content).error).toContain('未找到');
@@ -132,7 +127,7 @@ describe('四个后台任务工具', () => {
 
   it('单独关掉其中一个只少它一个，执行它回「未找到」', async () => {
     const registry = world();
-    const selection = select(['zz-g'], { background_wait: 'off' });
+    const selection = select(['*'], { background_wait: 'off' });
     expect(names(registry.getDefinitions({ selection }))).toEqual([
       'zz_slow',
       'zz_plain',

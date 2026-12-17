@@ -24,6 +24,7 @@ import { detectMediaFormat, FILE_HEAD_BYTES, MEDIA_FORMATS } from '@aalis/util-f
 import { extractAudioTrack, materializeBytes, readSourceBytes } from './ffmpeg.js';
 import { DOWNLOAD_LIMIT } from './safe-fetch.js';
 import type { MediaServiceImpl } from './service.js';
+import { t } from './texts.js';
 
 const MEDIA_TOOL_OPTIONS = {
   background: {},
@@ -82,6 +83,13 @@ interface ToolsCaps {
 
 export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void {
   const { tools, sessionManager } = caps;
+  tools.use.registerGroup({
+    name: 'media',
+    label: t('groupLabel'),
+    summary: t('groupSummary'),
+    description: '查看图片与动图、转写语音与音视频、改写会话里图片的描述',
+    byDefault: true,
+  });
 
   /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf */
   const scopeServices = {
@@ -211,6 +219,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       },
     },
     ...MEDIA_TOOL_OPTIONS,
+    groups: ['media'],
     handler: async (args, callCtx) => {
       try {
         const { prompt: customPrompt, task, context: extraContext } = args;
@@ -291,6 +300,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       },
     },
     ...MEDIA_TOOL_OPTIONS,
+    groups: ['media'],
     handler: async (args, callCtx) => {
       const signal = svc.callSignal(callCtx.signal);
       try {
@@ -355,6 +365,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       },
     },
     policy: { level: 0, confirm: false },
+    groups: ['media'],
     handler: async (args, callCtx) => {
       const ref = normalizeImageRef(args.image_ref as string);
       const { sessionId } = callCtx;

@@ -125,7 +125,7 @@ describe('工具分组表：同一条规则', () => {
     registry.registerGroup({ name: 'shared', label: '来自 b' }, 'b', 'b');
     const offA = registry.registerGroup({ name: 'shared', label: '来自 a' }, 'a', 'a');
     registry.registerGroup({ name: 'g-root', label: 'R' }, 'root', '');
-    const shown = () => registry.getGroups().map(g => `${g.name}:${g.label}`);
+    const shown = () => registry.getGroups().flatMap(g => (g.name === 'other' ? [] : [`${g.name}:${g.label}`]));
     expect(shown()).toEqual(['g-root:R', 'shared:来自 a', 'g-b:B']);
     offA();
     expect(shown()).toEqual(['g-root:R', 'g-b:B', 'shared:来自 b']);
@@ -164,10 +164,10 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     const names = () => registry.getDefinitions().map(d => d.function.name);
     const groups = () => registry.getGroups().map(g => g.name);
     expect(names()).toEqual(['a-tool', 'b-tool']);
-    expect(groups()).toEqual(['a-group', 'b-group']);
+    expect(groups()).toEqual(['other', 'a-group', 'b-group']);
     await app.plugins.reload('a');
     expect(names()).toEqual(['a-tool', 'b-tool']);
-    expect(groups()).toEqual(['a-group', 'b-group']);
+    expect(groups()).toEqual(['other', 'a-group', 'b-group']);
   });
 
   it('运行中再登记同名的：旧的那条先撤回，新的一条排到这个插件那一段的末尾；重启后按登记先后', async () => {
@@ -219,6 +219,6 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     host.tools.use.registerGroup({ name: 'shared', label: '来自根' });
     host.tools.use.register(tool('same', '来自根'));
     expect((await registry.execute('same', {}, call)).content).toBe('来自根');
-    expect(registry.getGroups().map(group => group.label)).toEqual(['来自根']);
+    expect(registry.getGroups().find(group => group.name === 'shared')?.label).toBe('来自根');
   });
 });

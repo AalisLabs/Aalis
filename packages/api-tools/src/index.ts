@@ -47,7 +47,8 @@ export type ToolSwitches = Readonly<Record<string, 'on' | 'off'>>;
 
 /**
  * 一个会话选给模型的工具：启用的分组（`'*'` 为全部分组）与单个工具的开关。一条登记选上与否：开关里有它的 alias 按那一项，
- * 否则有它的原名按那一项，都没有时按分组：不属于任何分组的总选上，带分组的命中 groups 里的一个时选上
+ * 否则有它的原名按那一项，都没有时按分组：命中 groups 里的一个时选上。没有分组的（只为找工具的与执行器自己的后台任务工具）不按
+ * 分组：随别的工具一起给，选上的里没有别的工具（后台任务工具看可转后台的）时不给
  */
 export interface ToolSelection {
   readonly groups: readonly string[];
@@ -218,7 +219,7 @@ export interface RegisteredTool {
   pluginName: string;
   /** 权限声明（门槛与要不要确认）；没写的按 api-authority 的 UNDECLARED_POLICY（只有 owner、要确认） */
   policy?: OperationPolicy;
-  /** 工具所属分组（用于按平台筛选，未设置时始终可用） */
+  /** 工具所属的分组：会话按分组开关工具。没写（或是空列表）的归进工具服务自己的「其他」分组 `other`，声明了 {@link lookup} 的除外 */
   groups?: string[];
   /** 工具卡与审批卡上的展示种类 */
   display?: ToolDisplay;
@@ -247,7 +248,10 @@ export interface RegisteredTool {
    * 工具声明它
    */
   direct?: true;
-  /** 只为找到要用的工具、本身不做事（如按关键词搜工具）：会话界面不单独显示这次调用，失败的与等审批的照常显示 */
+  /**
+   * 只为找到要用的工具、本身不做事（如按关键词搜工具）：会话界面不单独显示这次调用，失败的与等审批的照常显示；没写分组的不归进
+   * 「其他」，随别的工具一起给（见 {@link ToolSelection}）
+   */
   lookup?: true;
   /** 只在场所键是它的会话里可见（子会话取根会话的场所，见 api-session-manager 的 placeOf）；不给即处处可见 */
   place?: string;
@@ -277,7 +281,8 @@ export interface ToolSummary {
   /** 露出的名字 */
   name: string;
   description: string;
-  groups?: string[];
+  /** 所属的分组，没写的已归进 `other`；空列表是随别的工具一起给的 */
+  groups: readonly string[];
   /** 登记时声明了 {@link RegisteredTool.direct} */
   direct?: true;
 }
@@ -295,6 +300,8 @@ export interface ToolGroupInfo {
   summary?: string | TextRef;
   /** 分组描述：只给模型（能力目录与工具搜索），不进界面 */
   description?: string;
+  /** 默认开：会话哪一层都没设工具分组时，不在本机建的会话（聊天平台的、内部的）开的就是声明了它的几组 */
+  byDefault?: true;
   /** 注册该分组的插件 */
   pluginName: string;
 }
@@ -319,7 +326,7 @@ export interface ToolService {
   /**
    * 获取工具定义列表，名字写露出的
    * @param filter 可选过滤条件
-   *   - selection: 只列选上的（见 {@link ToolSelection}）。不传时只列不属于任何分组的工具。
+   *   - selection: 只列选上的（见 {@link ToolSelection}）。不传时只列默认开的分组（{@link ToolGroupInfo.byDefault}）里的工具。
    *   - sessionId: 给了列处处可见的与这个会话的场所的，不给只列处处可见的
    */
   getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
@@ -339,7 +346,8 @@ export interface ToolService {
     pluginName: string;
     /** 权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 在权限配置里改的不在这里 */
     policy: OperationPolicy;
-    groups?: string[];
+    /** 同 {@link ToolSummary.groups} */
+    groups: readonly string[];
     display?: ToolDisplay;
     /** 登记时声明了 {@link RegisteredTool.lookup} */
     lookup?: true;

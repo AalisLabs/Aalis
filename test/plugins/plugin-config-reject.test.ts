@@ -111,7 +111,7 @@ describe('关键配置在副作用前拒绝', () => {
     expect(registerTool).not.toHaveBeenCalled();
     expect(registerGroup).not.toHaveBeenCalled();
     expect(registry.getAll()).toEqual([]);
-    expect(registry.getGroups()).toEqual([]);
+    expect(registry.getGroups().map(group => group.name)).toEqual(['other']);
   });
 
   it('OKX 合法实盘安全开关会登记工具，注册表对照可观察', async () => {
