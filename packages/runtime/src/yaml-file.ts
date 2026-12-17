@@ -14,7 +14,7 @@ import {
 import { basename, dirname } from 'node:path';
 import { ConfigSaveRefusedError, describeNonMapping, type Logger } from '@aalis/core';
 import { isTextError, resolveText, TextError, type TextRef, toSource, withText } from '@aalis/schema-i18n';
-import { isPair, isScalar, isSeq, LineCounter, parseDocument, visit } from 'yaml';
+import { isPair, isScalar, isSeq, LineCounter, parseDocument, type Scalar, visit } from 'yaml';
 import { t } from './texts.js';
 
 // ============================================================
@@ -87,10 +87,19 @@ function english(text: string | TextRef): string {
  * 之后整份落盘就把舍入后的数写回文件。整数交给 yaml 按它自己的规则读成 BigInt（各版本的进制、下划线分组这些写法都由它认），
  * 转成双精度数再转回来不相等的就是舍入了；相等的换回双精度数交出，写成 -0 的读成 0。大到转成 Infinity 的照旧交出
  * Infinity，由文档的纯数据检查拒收并点名位置。写成浮点的数（带小数点、指数）yaml 不读成 BigInt，不查
+ *
+ * 同一个映射里读成对象后同名的两个标量键（`1` 与 `"1"`、`true` 与 `"true"`、`~` 与 `""`）与重复键一样当写坏抛出：
+ * yaml 的重复键检查按键的值比，这几组算不同的键，读成对象时后一个盖掉前一个，之后整份落盘就把前一个从文件里写没了。
+ * 检查换成按属性名比（{@link propertyName}），值相同的键属性名也相同，原来拦的照旧拦
  */
 function parseYamlText(text: string, label: string, logger: Logger): unknown {
   const lineCounter = new LineCounter();
-  const doc = parseDocument(text, { logLevel: 'error', lineCounter, intAsBigInt: true });
+  const doc = parseDocument(text, {
+    logLevel: 'error',
+    lineCounter,
+    intAsBigInt: true,
+    uniqueKeys: (a, b) => isScalar(a) && isScalar(b) && propertyName(a) === propertyName(b),
+  });
   if (doc.errors.length > 0) throw doc.errors[0];
   for (const warning of doc.warnings) {
     if (warning.code === 'TAG_RESOLVE_FAILED') throw warning;
@@ -111,6 +120,9 @@ function parseYamlText(text: string, label: string, logger: Logger): unknown {
   });
   return doc.toJS();
 }
+
+/** 标量键读成对象后的属性名，与 yaml 的 toJS() 同一规则：null 是空串，别的取字符串形式 */
+const propertyName = (key: Scalar): string => (key.value === null ? '' : String(key.value));
 
 /**
  * 写出一个值之前过的一道，与 {@link parseYamlText} 的整数规则成对：超出安全整数范围的整数换成 BigInt，yaml 逐位写全。

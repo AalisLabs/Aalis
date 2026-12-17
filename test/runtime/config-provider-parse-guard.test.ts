@@ -159,6 +159,23 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect(readFileSync(file, 'utf-8')).toBe(edited);
   });
 
+  it.each([
+    ['1 与 "1"', '1', '"1"'],
+    ['1.0 与 1', '1.0', '1'],
+    ['true 与 "true"', 'true', '"true"'],
+    ['~ 与 ""', '~', '""'],
+  ])('同一个映射里读成对象后同名的两个键（%s）：与重复键一样拒启，报错只给错误码与后一个键的行列', (_label, first, second) => {
+    writeFileSync(file, `plugins:\n  p:\n    env:\n      ${first}: tok-LEAK-000\n      ${second}: other\n`, 'utf-8');
+    let thrown: Error | undefined;
+    try {
+      createFsYamlConfigProvider(file, configLogger);
+    } catch (e) {
+      thrown = e as Error;
+    }
+    expect(thrown?.message).toMatch(/: DUPLICATE_KEY \(line 5, column 7\)$/);
+    expect(thrown?.message).not.toContain('LEAK');
+  });
+
   it('启动时裸标量：响亮拒启，不进 core 摊字符', () => {
     writeFileSync(file, 'foo\n', 'utf-8');
     expect(() => createFsYamlConfigProvider(file, configLogger)).toThrowError(/is not a mapping \(got string\)/);
