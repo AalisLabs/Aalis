@@ -48,8 +48,8 @@ export interface PluginSourceService {
   declaredProvides(name: string): string[] | undefined;
   /**
    * 名为 name 的包上一次导入没成的原因，一句给人看的话：包名不能作插件名（带 `:`，是 `root`、空白，或 `__proto__` /
-   * `constructor` / `prototype`）、导入时抛出的错误信息、入口没有默认导出插件定义、定义的 name 与包名不同，或备它的登记项
-   * 时出的错。宿主自己的话是文字对象，按读者的语言渲染；接住的报错带文字对象的给它，否则给 message。上一次导入成了、或
+   * `constructor` / `prototype`）、导入时抛出的错误信息、入口没有默认导出插件定义、定义的 name 与包名不同、备它的登记项
+   * 时出的错，或宿主的配置同步没放行它（细节在日志里）。宿主自己的话是文字对象，按读者的语言渲染；接住的报错带文字对象的给它，否则给 message。上一次导入成了、或
    * 没有导入过它时为 undefined；同一个包的导入交叠时，「上一次」是后开始的那一次。包发现了却没加载上（`loaded(name)` 为 false）、`reload(name)` 交回 false 时问它
    */
   loadFailure(name: string): string | TextRef | undefined;
@@ -59,8 +59,8 @@ export interface PluginSourceService {
    * 加载的包。resolve 时各实例这一次重载已落定，全部实例都换上了新定义为 true。false 是没换成或没全换成，原因已记日志：
    * 包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义、重新导入途中这个包又开始了一次导入
    * （同一个包的导入交叠时以后开始的那一次为准）、重新导入成功后加载器判定来源已撤掉、
-   * 重新导入途中它的各实例已卸掉、重新导入途中宿主开始了停机、宿主的配置同步没放行新定义、新定义没有声明
-   * reusable（在册的 `name:suffix` 实例不换上它），或 core 拒收了新定义；调用方要一个确定的结果就重启。宿主不能重新导入
+   * 重新导入途中它的各实例已卸掉、重新导入途中宿主开始了停机、宿主的配置同步没放行新定义、发出某个实例的重载之前
+   * 它已被换成别的定义（那个实例不换）、新定义没有声明 reusable（在册的 `name:suffix` 实例不换上它），或 core 拒收了新定义；调用方要一个确定的结果就重启。宿主不能重新导入
    * 代码时不提供本方法。
    */
   reload?(name: string): Promise<boolean>;

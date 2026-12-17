@@ -629,33 +629,6 @@ describe('每一项轮到它时才按文档判、取配置', () => {
     expect(errors).toEqual([expect.stringContaining('登记实例 "p:a" 失败')]);
     expect(source.loadFailure('p')).toBeUndefined();
   });
-
-  it('包清单读不了的那一份不登记、记下原因，其余照常', async () => {
-    const { logger, errors } = recording();
-    const { app, discovery } = world({}, logger);
-    const source = discovery({
-      async discover() {
-        return [
-          {
-            name: 'broken',
-            source: 'mem',
-            get manifest(): never {
-              throw new Error('清单读不了');
-            },
-          },
-          { name: 'fine', source: 'mem' },
-        ];
-      },
-      async load(desc) {
-        return plain(desc.name);
-      },
-    });
-    await source.loadAll();
-    expect(app.plugins.getPlugin('broken')).toBeUndefined();
-    expect(source.loadFailure('broken')).toBe('清单读不了');
-    expect(app.plugins.getPlugin('fine')?.state).toBe('active');
-    expect(errors).toEqual([expect.stringContaining('加载插件 "broken" 失败')]);
-  });
 });
 
 describe('插件名即包名', () => {
@@ -1353,6 +1326,32 @@ describe('没加载上的原因', () => {
     expect(app.plugins.getPlugin('zz-fine')?.state).toBe('active');
     expect(source.loadFailure('zz-fine')).toBeUndefined();
     expect(source.loadFailure('zz-never-seen')).toBeUndefined();
+  });
+
+  it('宿主的配置同步没放行的（冷启动与换代码）：原因是没放行，之后的热扫描放行了清掉', async () => {
+    const { app, store } = world();
+    const held = new Set(['zz-held']);
+    const source = createPluginDiscovery(
+      app,
+      scripted({ 'zz-held': fine('zz-held'), 'zz-fine': fine('zz-fine') }),
+      store,
+      {
+        prepare: definitions => definitions.filter(definition => !held.has(definition.name)),
+      },
+    );
+    const notAdmitted = "the host's config sync did not admit it; see the log";
+    await source.loadAll();
+    expect(source.loaded('zz-held')).toBe(false);
+    expect(inEnglish(source.loadFailure('zz-held'))).toBe(notAdmitted);
+    expect(source.loadFailure('zz-fine')).toBeUndefined();
+
+    held.clear();
+    expect(await source.rescan()).toEqual(['zz-held']);
+    expect(source.loadFailure('zz-held')).toBeUndefined();
+
+    held.add('zz-held');
+    expect(await source.reload?.('zz-held')).toBe(false);
+    expect(inEnglish(source.loadFailure('zz-held'))).toBe(notAdmitted);
   });
 
   it('之后的热扫描导入成了：原因清掉；还是不成的换成这一次的原因', async () => {

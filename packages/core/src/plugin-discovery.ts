@@ -36,7 +36,8 @@ export interface PluginDescriptor {
  *
  * - `discover()` 列出当前可用的插件条目
  * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null，并由加载器自己记一条告警
- * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入；热扫描时用，不提供时退化为 `load()`
+ * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入。热扫描与给已登记的包换代码时用；
+ *   不提供时热扫描退化为 `load()`，宿主不提供换代码（plugin-source 的 `reload`）
  * - `stale(definition)` 可选：本加载器导入出来的这份定义，它的来源是不是已经撤掉。导入到登记之间隔着同一批里别的包的
  *   导入，发现驱动在登记（或给已登记的包换上）之前问一次，撤掉了的不登记；不提供时都登记
  *
@@ -199,9 +200,14 @@ export function createPluginDiscovery(
       .filter(status => status.name === name && ourDefinition(status.instanceId))
       .map(status => status.instanceId);
 
-  /** 宿主的配置同步政策放行的定义；没接政策时原样放行 */
-  const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
-    options ? options.prepare(definitions) : definitions;
+  /** 宿主的配置同步政策放行的定义；没接政策时原样放行。没放行的记进 `failures`：细节政策自己已记日志 */
+  const prepare = (definitions: PluginDefinition[]): PluginDefinition[] => {
+    if (!options) return definitions;
+    const ready = options.prepare(definitions);
+    for (const definition of definitions)
+      if (!ready.includes(definition)) failures.set(definition.name, t('notAdmitted'));
+    return ready;
+  };
 
   /**
    * 各包名最后开始的那一次导入，每个包名一项。一次导入是一遍冷启动、一遍热扫描或一次换代码对这个包名的全部尝试：同名的几份里
@@ -303,7 +309,7 @@ export function createPluginDiscovery(
    * 这一批导入出来的定义里放行去登记的，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间同名的又开始过
    * 一次导入的、来源撤掉了的、名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记不再让出。
    * 停机开始之后一份也不放行：登记这时一律被拒，不再按它们同步配置。
-   * 放行的记下它所在包的包清单声明要提供的服务；包清单读不了的只记该条、不放行。跳过、拒载与丢掉都在 prepare 之前：
+   * 放行的记下它所在包的包清单声明要提供的服务。跳过、拒载与丢掉都在 prepare 之前：
    * 留给 App 去拒收为时已晚，它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
   function admit(batch: Map<string, Attempt>): PluginDefinition[] {
@@ -311,16 +317,10 @@ export function createPluginDiscovery(
     for (const [name, { mark, definition }] of batch)
       if (definition && latest.get(name) === mark && !loader.stale?.(definition) && !app.plugins.getPlugin(name))
         fresh.push(definition);
-    return (app.stopping ? [] : prepare(fresh)).filter(definition => {
-      try {
-        ours.set(definition, declaredProvidesOf(batch.get(definition.name)?.desc?.manifest));
-        return true;
-      } catch (err) {
-        failures.set(definition.name, textOf(err));
-        log.error(`加载插件 "${definition.name}" 失败:`, err);
-        return false;
-      }
-    });
+    const admitted = app.stopping ? [] : prepare(fresh);
+    for (const definition of admitted)
+      ours.set(definition, declaredProvidesOf(batch.get(definition.name)?.desc?.manifest));
+    return admitted;
   }
 
   return {
