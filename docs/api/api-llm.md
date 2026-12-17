@@ -43,7 +43,7 @@ interface ChatResponse {
 
 OpenAI 和 DeepSeek 兼容端点的工具调用在一次回复内各有唯一标识。插件按调用首次出现的先后分配进度位次，最终的 `toolCalls` 按相同顺序交出。增量没给位次时，只有一个调用就接入该调用，多个调用则按已知标识配对。无法配对、同一位次的工具名或标识冲突、消息或增量类型错误时，插件报告应答不完整。图片地址去掉首尾空白，空图片不计入 `requireImages`。
 
-**用量**：输入与输出的合计溢出时不交出用量。兼容端点报告的 `total_tokens` 是有限数且不小于两项之和时，插件采用这个总数，否则取两项之和。`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。
+**用量**：各数都是非负有限数，服务商交出前自己规整，记账照用。输入与输出的合计溢出时不交出用量。兼容端点报告的 `total_tokens` 是有限数且不小于两项之和时，插件采用这个总数，否则取两项之和。`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。
 
 **要带回的数据**：`replay`（类型 `ProviderReplay`，在 `@aalis/schema-message`）是服务商在一次回复里交出、要原样带回同一个服务商的数据，如带签名的思考块。调用方把这次回复作为 assistant 消息再交给模型时写进消息的 `replay`；认得它的 `format` 的服务商按它还原这次回复，别的服务商忽略。调用方要让服务商看到改过的正文或工具调用时去掉它，存不存由调用方定。
 
@@ -164,7 +164,7 @@ interface LLMUsageEvent {
 export function metered(model: LLMModel, events: Pick<Events, 'emit'>, options?: { finalUsageOnly: boolean }): LLMModel;
 ```
 
-- 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时发一次事件，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记一次。Anthropic 和 Ollama 传入 `{ finalUsageOnly: true }`，调用方只在 `done` 块上看得到用量，记账仍采用最后报告的值。没有用量或输入、输出不是非负有限数时不记账。无效的缓存命中数省略，命中数至多等于输入数，思考数至多等于输出数。事件发出后不等监听器。
+- 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时发一次事件，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记一次。Anthropic 和 Ollama 传入 `{ finalUsageOnly: true }`，调用方只在 `done` 块上看得到用量，记账仍采用最后报告的值。没有用量时不记账。事件发出后不等监听器。
 - **调用方：** `caller` 由 `llm` 的绑定接口按调用方这次激活填上，调用方自己填的不算。
 - **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子任务」；压缩服务的摘要是「摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」。
 

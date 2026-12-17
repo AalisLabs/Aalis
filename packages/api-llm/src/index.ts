@@ -19,6 +19,10 @@ export interface ChatResponse {
   content: string | null;
   toolCalls?: ToolCall[];
   reasoningContent?: string | null;
+  /**
+   * 服务商报的用量：各数都是非负有限数，子项不超过所属项（如 cachedPromptTokens 不超过 promptTokens）。服务商交出前自己规整
+   * （可用 {@link tokenUsage}），{@link metered} 记账时照用
+   */
   usage?: {
     promptTokens: number;
     completionTokens: number;
@@ -260,15 +264,13 @@ export function tokenUsage(
 /**
  * chat 返回或抛出 ChatFailureWithUsage 时、chatStream 结束时，按最后报告的用量发一次 llm:usage，不等监听器。
  * finalUsageOnly 只向流的调用方交出 done 块里的用量，记账仍取最后报告的用量。
- * 记账时校验模型报告的用量。输入和输出都为非负有限数才记账，缓存命中无效时省略，超过输入时按输入计。
  */
 export function metered(
   model: LLMModel,
   events: Pick<Events, 'emit'>,
   options?: { finalUsageOnly: boolean },
 ): LLMModel {
-  const report = (request: ChatModelRequest, raw: ChatResponse['usage']) => {
-    const usage = raw && tokenUsage(raw.promptTokens, raw.completionTokens, raw.cachedPromptTokens);
+  const report = (request: ChatModelRequest, usage: ChatResponse['usage']) => {
     if (!usage) return;
     void events.emit('llm:usage', {
       provider: model.providerId,

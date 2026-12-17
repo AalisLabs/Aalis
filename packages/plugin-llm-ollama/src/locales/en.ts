@@ -62,6 +62,7 @@ export default defineLocale<Source>()({
   discoveryFailed: 'Model discovery failed for {url}: {error}',
   emptyBody: 'The Ollama API returned an empty response body, so the stream cannot be read',
   streamError: 'Ollama reported an error in the response stream',
+  responseError: 'Ollama reported an error in the response',
   imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   audioDataUrlOnly:
     "Ollama's compatible API only accepts audio as data:audio/<format>;base64, (the plugin does not read local paths or links)",
@@ -74,5 +75,5 @@ export default defineLocale<Source>()({
   noChatModels:
     'Ollama is connected at {baseUrl} but has no usable chat model: none of {models} reports the chat capability (embedding models, for example); download a chat model with ollama pull first',
   refreshNoModels:
-    'Ollama is connected at {baseUrl} but the model list is empty, so the registered model entries are kept; download a model with ollama pull, then refresh again',
+    'Ollama is connected at {baseUrl} but the model list has no chat model, so the registered model entries are kept; download a chat model with ollama pull, then refresh again',
 });

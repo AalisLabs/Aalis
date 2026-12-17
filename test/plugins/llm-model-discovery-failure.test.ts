@@ -295,10 +295,31 @@ it.each(refreshCases)('$name 刷新时远端回空列表：报错写明远端没
   if (!entry?.instance.refresh) throw new Error(`${plugin.name} 未登记可刷新的条目`);
 
   state.mode = 'empty';
-  await expect(entry.instance.refresh()).rejects.toThrow('模型列表是空的，已登记的模型条目保留');
+  await expect(entry.instance.refresh()).rejects.toThrow(
+    `${plugin === llmOllama ? '模型列表里没有对话模型' : '模型列表是空的'}，已登记的模型条目保留`,
+  );
   expect(modelIds()).toEqual(before);
   state.mode = 'ok';
   expect(await entry.instance.refresh()).toEqual({ added: [], removed: [], total: 1 });
+});
+
+it('llm-ollama 刷新时模型列表里只剩非对话模型：报错，已注册条目与刷新入口保留，装了对话模型之后能再刷出来', async () => {
+  let tags = ['qwen3:8b'];
+  vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
+    if (!String(url).endsWith('/api/show')) return Response.json({ models: tags.map(name => ({ name })) });
+    const { model } = JSON.parse(String(init?.body)) as { model: string };
+    return Response.json({ capabilities: model === 'nomic-embed-text' ? ['embedding'] : ['completion'] });
+  });
+  const { app, modelIds } = await world();
+  await app.plugins.register(llmOllama, OLLAMA);
+  const [entry] = app.bind({ services }).services.use.all(llm);
+  if (!entry?.instance.refresh) throw new Error('llm-ollama 未登记可刷新的条目');
+
+  tags = ['nomic-embed-text'];
+  await expect(entry.instance.refresh()).rejects.toThrow('模型列表里没有对话模型，已登记的模型条目保留');
+  expect(modelIds()).toEqual(['qwen3:8b']);
+  tags = ['nomic-embed-text', 'llama3:8b'];
+  expect(await entry.instance.refresh()).toEqual({ added: ['llama3:8b'], removed: ['qwen3:8b'], total: 1 });
 });
 
 it.each([...startupCases, ...withoutCustom])('$name 启动发现成功时只记一次已连接，配置 $config', async ({

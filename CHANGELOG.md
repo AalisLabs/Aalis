@@ -48,9 +48,9 @@
 - @aalis/plugin-checkpoint：路径在这一轮里被移走或删掉之后，再在它与它下面的路径上写照一次新的改动记，回滚时先去掉后来建的、再把原来的移回或写回：先改写再移走、再新建同名文件的，与先改写目录下的文件、再把目录移走、再在原处写同名文件的，回滚后不再留下移走的那份、也不报目标已存在；这一轮建的目录删掉后再把同名写成文件的，回滚后不再留下那个文件。清检查点删不掉时如实报失败：只清一个会话的报那个错误，清全部的删完能删的再报失败，此前都当成清掉了。
 - @aalis/api-storage（破坏性）：`StorageWatchEvent` 去掉 `type`，事件只有 `uri` 与 `path`。`isStorageNotFound` 只认 `code` 为 `ENOENT`，不再按错误文案判；自己实现存储的给「不存在」的错误带上这个 `code`。
 - @aalis/api-checkpoint（破坏性）：`beforeMutate` 的 `op` 为 `rename` 时必给 `toPath`。
-- @aalis/util-openai-compat、@aalis/api-llm：兼容端点把整段应答或流式帧的 `tool_calls`、续帧工具调用的 `id` 与函数名写成 `null`（`id` 也可能是空串）时按没给处理，正文与工具调用照常交出，不再把整次回复报成应答不完整。别的非字符串、非数组的值照旧拒绝。
+- @aalis/util-openai-compat、@aalis/api-llm：兼容端点把整段应答或流式帧的 `tool_calls`、续帧工具调用的 `id` 与函数名写成 `null`（这两项也可能是空串）时按没给处理，正文与工具调用照常交出，不再把整次回复报成应答不完整。别的非字符串、非数组的值照旧拒绝。
 - @aalis/plugin-memory-summary：摘要已写、原文已归档之后「对话已压缩」分隔线写不进时只记一条告警，压缩照常报完成并兑现，后台压缩不因此计一次失败。
-- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：刷新模型列表时并上 `customModels` 一个模型都没有，就报错写明模型列表是空的、已登记的条目全部保留，不再把条目撤光、连刷新入口一起没了；远端有了模型之后能再刷出来。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：刷新模型列表时并上 `customModels` 一个模型都没有（Ollama 是一个对话模型都没有，含只剩嵌入模型这类非对话模型），就报错写明模型列表是空的（Ollama 写明列表里没有对话模型）、已登记的条目全部保留，不再把条目撤光、连刷新入口一起没了；远端有了模型之后能再刷出来。
 - @aalis/api-memory：**破坏性**：`getMessagesBySessionRange` 去掉 `roles` 与 `excludeKinds` 两个参数；跨会话查询 `getRecentMessagesAcrossSessions` 去掉 `platform` 与 `kinds`，`roles` 改为必填，不再缺省取 user 与 assistant；去掉导出的 `recentQuery`。四家记忆后端照改，MongoDB 后端不再建只为平台过滤的 `metadata.platform` 索引。
 - @aalis/api-llm：**破坏性**：去掉 `finishReasonOf`，结束原因由 `readFinishReason` 翻译；能力值去掉没有服务商产出、也没有调用方读的 `audio_transcription` 与 `video`。
 - @aalis/plugin-skills：交技能的来源插件重载（含随上游重载连带重启）、技能文件夹暂时读不成时，各会话已加载的技能不再被卸下：这段时间里不注入，alias 不变地回来后照常注入。
@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-memory-vector：`memory_recall` 裁决范围外的命中时带上工具分组，所属权限组写了 `tool-group:memory` 的人与写了 `tool:memory_recall` 的一样拿得到范围外的记忆。
+- @aalis/plugin-llm-ollama：历史里工具调用的参数解析不了或不是 JSON 对象（`null`、数组、字符串、数）时，交给 Ollama 的参数是空对象。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：上游在整段应答里给出 `error` 时报「<服务商> 在应答里报错」，在流式帧里给出的报「<服务商> 在应答流里报错」；整段应答包括非流式请求、Ollama 带音频的请求，以及兼容端点对流式请求回的整段 JSON。
 - @aalis/plugin-adapter-onebot：OneBot 12 的私聊消息删除通知（`detail_type` 为 `private_message_delete`）与 v11 的好友撤回一样入档：在对端账号的私聊会话里记一条撤回通知，找到被撤回的原文时附上摘录、指回那一条，原先这件通知被丢掉。群友手打的转发结束标签 `</forward>` 与 `<forward` 一样换成全角开头，她看到的正文与 WebUI 里显示成 `＜/forward>`。
 - @aalis/api-media（破坏性）：`MediaService` 去掉 `listProcessors`，`DescribeInput` 去掉 `mode`（交几张由 `attachments` 定），`TranscribeInput.signal` 改为必填。
 - @aalis/api-message-archive（破坏性）：`ArchiveIncomingResult` 去掉 `content`，`archiveIncoming` 记下的正文读 `message.content`。
@@ -2374,7 +2377,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 声明 `touches`（读别的会话 `session:read`；`onebot_recall_self` 另有操作 `session:operate`），把判定交给 `approveFor`；`onebot_get_forward_msg` 在收到这条转发的几处里挑一处交，对这一轮的人在范围内的优先，其次判得出来历的第一处。@aalis/plugin-tool-onebot 新增依赖 @aalis/api-authority。
 - @aalis/api-media（破坏性）：`mediaInScope` 改回能取时还要过取用判定的会话（没有的是空列表）、不能取时没有；`MediaScopeDeps` 去掉 `take`，`local` 改成同步。`mediaScopeOf` 不再收 `approveFor`，回这次要过的取用判定，本机文件按这次调用的授权身份当场判。
 - @aalis/plugin-image-sender、@aalis/plugin-media：`send_attachment`、`analyze_image` 声明 `touches`（`session:read` 与 `local:read`），把判定交给 `approveFor`（网址与 data URI 交空列表），过了才读；`approveFor` 拒绝时回它给的原因。过不了媒体判据时回的那句去掉「别的会话的媒体按这个会话的取用范围」，写明会话媒体目录里认不出是哪个会话的也不能。她回复里的媒体标记只转在取用范围内的，行为不变。
-- @aalis/plugin-memory-history、@aalis/plugin-memory-vector：`recent_messages` 与 `memory_recall` 声明 `touches: ['session:read']`：交空列表，按范围内门槛过守卫（1 级起调得了，原先只有 owner）；查到的记录逐条按所在的会话取判定，判不出来历的不给，在范围内的照给，范围外的只在这个人够工具的普通门槛时给（经权限服务的 `authorize`，它不在时不给）。`memory_recall` 原先不经取用规则，现在先按 `crossSessionMode` 收窄、再逐条过它，会话管理不在时只给本会话的命中。跨会话历史的被动注入只取在取用范围内的，行为不变。两个插件新增依赖 @aalis/api-authority。
+- @aalis/plugin-memory-history、@aalis/plugin-memory-vector：`recent_messages` 与 `memory_recall` 声明 `touches: ['session:read']`：交空列表，按范围内门槛过守卫（1 级起调得了，原先只有 owner）；查到的记录逐条按所在的会话取判定，判不出来历的不给，在范围内的照给，范围外的只在这个人够工具的普通门槛时给（经权限服务的 `authorize`，它不在时不给）。`memory_recall` 原先不经取用规则，现在先按会话设置 `crossSessionRecall` 收窄、再逐条过它，会话管理不在时只给本会话的命中。跨会话历史的被动注入只取在取用范围内的，行为不变。两个插件新增依赖 @aalis/api-authority。
 
 ### 碰本机的判定交给权限守卫
 
@@ -2834,7 +2837,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 能从哪些会话取东西只看会话管理的「取别的会话的范围」一处；用不用某种取法由提供它的插件各自开关，开关一律按会话。
 
-- @aalis/plugin-memory-vector（破坏性）：按会话设置的 `crossSessionRecall` 默认开启。插件按会话管理的 `accessOf` 判定跨会话命中，被动召回看 `passive`（默认全部），`memory_recall` 看 `inRange` 与额外授权。关掉或值无效时只召回本会话树。会话管理不在时只召回本会话。`search.userPriorityBoost` 不再只在「同用户增强」档生效：这一轮说话的人自己说的或 @ 到他的命中，正分乘以这个系数，负分除以这个系数（默认 2，设 1 即不加权），只管排序，不放宽能取的会话。`memory_recall` 的 `scope` 去掉 `platform`，只剩 `session`（只在本会话树里找）与 `all`；结果里的 `scope` 是实际用的那一个。
+- @aalis/plugin-memory-vector（破坏性）：去掉跨会话检索范围的四档 `crossSessionMode`，改为按会话设置的 `crossSessionRecall`，默认开启。插件按会话管理的 `accessOf` 判定跨会话命中，被动召回看 `passive`（默认全部），`memory_recall` 看 `inRange` 与额外授权。关掉或值无效时只召回本会话树。会话管理不在时只召回本会话。`search.userPriorityBoost` 不再只在「同用户增强」档生效：这一轮说话的人自己说的或 @ 到他的命中，正分乘以这个系数，负分除以这个系数（默认 2，设 1 即不加权），只管排序，不放宽能取的会话。`memory_recall` 的 `scope` 去掉 `platform`，只剩 `session`（只在本会话树里找）与 `all`；结果里的 `scope` 是实际用的那一个。
 - @aalis/plugin-memory-history（破坏性）：去掉 `toolEnabled`（注册 recent_messages 工具）：`recent_messages` 总是登记，用不用由「会话历史读取」工具分组按会话开关。`injectEnabled`（被动注入）改成按会话设的字段，插件配置里的是全局层，某一层填错的值按关着；原先整个插件一份。新可选依赖 `session-settings`、`host-config`。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写明它管读历史、最近消息、向量召回、文件与媒体，被动注入只取范围内的。
 

@@ -3,14 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
-import {
-  type ChatResponse,
-  type LLMBalance,
-  type LLMModel,
-  type LLMUsageEvent,
-  llm,
-  metered,
-} from '../../packages/api-llm/src/index.js';
+import { type LLMBalance, type LLMModel, type LLMUsageEvent, llm } from '../../packages/api-llm/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type InfoItem, type PageTab, type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
@@ -235,42 +228,6 @@ describe('plugin-usage-stats', () => {
     expect(new Set(stack.pages.invalidations.map(call => call.componentId))).toEqual(
       new Set(['days', 'weeks', 'models']),
     );
-  });
-
-  it('服务商回的用量缺字段或带 null 时页面不出 NaN，重启前后合计一致', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(OCT_4);
-    const home = tempHome();
-    const first = await start(home);
-    const replies: unknown[] = [
-      { promptTokens: 100, completionTokens: 10, totalTokens: 110, cachedPromptTokens: null },
-      { completionTokens: 5, totalTokens: 5 },
-      { promptTokens: 50, completionTokens: 5, totalTokens: 55, cachedPromptTokens: 80 },
-    ];
-    const loose = definePlugin({
-      name: 'loose-llm',
-      uses: { provide, events },
-      apply({ provide, events }) {
-        const model: LLMModel = {
-          id: 'loose',
-          providerId: 'loose-llm',
-          contextLength: 1000,
-          capabilities: ['chat'],
-          chat: async () => ({ content: '', usage: replies.shift() as ChatResponse['usage'] }),
-        };
-        provide.use(llm, metered(model, events.use), { entryId: 'loose-llm/loose' });
-      },
-    });
-    await first.app.plugins.register(loose, {});
-    const model = first.app.bind({ llm }).llm.use;
-    for (let i = 0; i < 3; i++) await model.chat({ messages: [] });
-    const expected = [{ day: '2026-10-04', input: 150, cached: 50, output: 15 }];
-    await vi.waitFor(async () => expect(await first.pages.data(PAGE, 'days')).toEqual(expected));
-    await first.app.stop();
-
-    const second = await start(home);
-    expect(second.warnings).toEqual([]);
-    expect(await second.pages.data(PAGE, 'days')).toEqual(expected);
   });
 
   it('填了单价才有费用：按每百万 token 的输入、缓存命中、输出价估算，没填单价的模型那一格空着；单价写错时插件无法启动', async () => {

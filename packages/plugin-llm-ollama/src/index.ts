@@ -260,11 +260,19 @@ class OllamaClient {
     this.proc = proc;
   }
 
-  /** 应答流里报的错：整行摘录记 warn，抛出带上游说明的一行，没有说明时写详情见日志 */
-  private streamError(line: string, data: unknown): Error {
-    this.logger.warn(`Ollama 应答流里报错: ${bodyExcerpt(line)}`);
+  /**
+   * 上游在应答里报的错，stream 为真时报在应答流的一行里：整段应答或整行的摘录记 warn，抛出带上游说明的一行，没有说明时写
+   * 详情见日志
+   */
+  private upstreamError(body: string, data: unknown, stream: boolean): Error {
+    this.logger.warn(`Ollama 应答里报错: ${bodyExcerpt(body)}`);
     const message = upstreamMessage(data);
-    return new TextError(textClauses([t('streamError'), message ? t('upstreamMessage', { message }) : t('seeLogs')]));
+    return new TextError(
+      textClauses([
+        t(stream ? 'streamError' : 'responseError'),
+        message ? t('upstreamMessage', { message }) : t('seeLogs'),
+      ]),
+    );
   }
 
   /**
@@ -402,7 +410,7 @@ class OllamaClient {
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
 
-    if (hasResponseError(data?.error)) throw this.streamError(text, data);
+    if (hasResponseError(data?.error)) throw this.upstreamError(text, data, false);
     checkMessage(data, false);
     const parts = splitReasoning({ content: data.message.content, reasoning: data.message.thinking });
     const result: ChatResponse = {
@@ -499,7 +507,7 @@ class OllamaClient {
         timer.signal.throwIfAborted();
         if (!line.trim()) continue;
         const data = this.parseJsonBody(response.status, line) as OllamaChatResponse;
-        if (hasResponseError(data?.error)) throw this.streamError(line, data);
+        if (hasResponseError(data?.error)) throw this.upstreamError(line, data, true);
         checkMessage(data, true);
         const { message, done } = data;
         finishReason = readFinishReason(data.done_reason) ?? finishReason;
@@ -614,7 +622,7 @@ class OllamaClient {
         id: tc.id,
         function: {
           name: tc.function.name,
-          arguments: safeParseJSON(tc.function.arguments),
+          arguments: argumentsOf(tc.function.arguments),
         },
       }));
     }
@@ -720,7 +728,7 @@ class OllamaClient {
       }>;
       usage?: CompatUsage;
     };
-    if (hasResponseError(data?.error)) throw this.streamError(text, data);
+    if (hasResponseError(data?.error)) throw this.upstreamError(text, data, false);
     const choice = firstChoice(data?.choices);
     const { message, finish_reason } = choice ?? {};
     const finishReason = readFinishReason(finish_reason);
@@ -774,12 +782,13 @@ function decodeAudioForOpenAI(payload: string): { data: string; format: string }
   return { data: m[2], format };
 }
 
-function safeParseJSON(str: string): Record<string, unknown> {
+/** 工具参数解析成对象：解析不了或不是对象时 {}，与调用方把坏参数换成 {} 的做法一致 */
+function argumentsOf(str: string): Record<string, unknown> {
   try {
-    return JSON.parse(str);
-  } catch {
-    return {};
-  }
+    const args: unknown = JSON.parse(str);
+    if (isResponseObject(args)) return args as Record<string, unknown>;
+  } catch {}
+  return {};
 }
 
 // ===== 模型能力映射 =====
@@ -952,13 +961,12 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   /**
    * 重新发现并按差异增删条目（WebUI 触发，无需重启插件）。与初次注册一样随停用或停机中止：每次 await 之后自己查，
    * 中止即抛出，不再增删条目。模型发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的
-   * 条目全部注销。一个模型都没有时也抛出、不增删条目：与初次注册的规则一致，条目撤光了 refresh 也随之没了，装了模型也
-   * 刷不回来
+   * 条目全部注销。新列表里一个对话模型都没有（含列表为空）时也抛出、不增删条目：与初次注册的规则一致，条目撤光了 refresh
+   * 也随之没了，装了模型也刷不回来
    */
   async function refreshModels(): Promise<{ added: string[]; removed: string[]; total: number }> {
     const next = withCustomModels(await client.fetchRemoteModelIds(), customModels, logger.use);
     lifecycle.use.signal.throwIfAborted();
-    if (next.size === 0) throw new TextError(t('refreshNoModels', { baseUrl: cfg.baseUrl }));
     const fresh = [...next].filter(id => !registered.has(id));
     const added: string[] = [];
     const removed: string[] = [];
@@ -967,6 +975,10 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     lifecycle.use.signal.throwIfAborted();
     for (let i = 0; i < fresh.length; i++) {
       if (registerOne(fresh[i], detectedCaps[i])) added.push(fresh[i]);
+    }
+    // 条目没有一个在新列表里，就是新列表里没有对话模型。新登记的条目都在新列表里，所以在这里抛出时没有登记过新条目，条目不增不删
+    if (![...registered.keys()].some(id => next.has(id))) {
+      throw new TextError(t('refreshNoModels', { baseUrl: cfg.baseUrl }));
     }
     for (const [id, dispose] of registered) {
       if (!next.has(id)) {

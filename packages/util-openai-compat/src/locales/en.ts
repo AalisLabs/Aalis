@@ -25,6 +25,7 @@ export default defineLocale<Source>()({
   emptyChoices: '{provider} returned empty choices',
   emptyBody: 'The {provider} API returned an empty response body, so the stream cannot be read',
   streamError: '{provider} reported an error in the response stream',
+  responseError: '{provider} reported an error in the response',
   imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   apiKeyRequired: 'required when using the official OpenAI API',
   customModelsRequired: 'required when discoverModels is off',

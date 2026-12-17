@@ -579,6 +579,21 @@ it('原生 Ollama 请求应能区分两份顺序不变但归属交换的工具�
   expect(sent[0].messages).toMatchObject([{ role: 'user' }, { role: 'assistant' }, { role: 'tool' }, { role: 'tool' }]);
   expect(sent[0].messages).not.toEqual(sent[1].messages);
 });
+it('原生 Ollama 请求里历史工具调用的参数解析不了或不是 JSON 对象时给空对象，是对象的照原样', async () => {
+  const { model, sent } = await setup(ollama, () => Response.json({ message: { content: '好' }, done: true }));
+  const calls = ['{"q":"天气"}', 'not json', 'null', '[1]', '"x"', '3'].map((raw, i) =>
+    call(`c${i}`, i, 'lookup', raw),
+  );
+  await model.chat({
+    messages: [
+      ...ask.messages,
+      { role: 'assistant', content: null, toolCalls: calls },
+      ...calls.map(item => ({ role: 'tool' as const, toolCallId: item.id, name: item.function.name, content: '好' })),
+    ],
+  });
+  const [, assistant] = sent[0].messages as Array<{ tool_calls?: Array<{ function: { arguments: unknown } }> }>;
+  expect(assistant.tool_calls?.map(item => item.function.arguments)).toEqual([{ q: '天气' }, {}, {}, {}, {}, {}]);
+});
 it('Anthropic 收到畸形能力数组时应按未报告处理', async () => {
   const { model } = await setup(anthropic, () => sse(end), undefined, { id: 'm', capabilities: [] });
   expect(model.capabilities).toContain('thinking');
@@ -1093,6 +1108,7 @@ it('兼容端点的整段应答与流式帧把 tool_calls 写成 null 时按没�
 it.each([
   { id: '', function: { arguments: '1}' } },
   { id: null, function: { name: null, arguments: '1}' } },
+  { id: '', function: { name: '', arguments: '1}' } },
 ])('兼容流续帧的工具调用把 id 或名字写成空值 %j 时按没给处理，参数照常拼全', async tool => {
   const { model } = await setup(openai, () =>
     sse(prefix + frame({ tool_calls: [{ index: 0, type: 'function', ...tool }] }) + end),
@@ -1468,7 +1484,7 @@ for (const [plugin, request] of [
   [ollama, withAudio],
 ] as const) {
   const label = request === withAudio ? 'Ollama 音频' : plugin.name;
-  it.each(['', 0, false, null])(`${label} 整段和流式应答的 error 为 %j 时按字段值判错`, async error => {
+  it.each(['', 0, false, null])(`${label} 应答的 error 为 %j 时按字段值判错，整段应答里的不说成应答流`, async error => {
     const message = { content: '答' };
     const response =
       plugin === ollama && request === ask
@@ -1481,8 +1497,12 @@ for (const [plugin, request] of [
       expect((await full.model.chat(request)).content).toBe('答');
       expect((await chunks(stream.model, request))[0].contentDelta).toBe('答');
     } else {
-      await expect(full.model.chat(request)).rejects.toThrow('在应答流里报错');
-      await expect(chunks(stream.model, request)).rejects.toThrow('在应答流里报错');
+      await expect(full.model.chat(request)).rejects.toThrow('在应答里报错');
+      // Ollama 带音频的请求走不流式的兼容接口；兼容端点对流式请求回整段 JSON 时同样不是流
+      await expect(chunks(stream.model, request)).rejects.toThrow(
+        request === withAudio ? '在应答里报错' : '在应答流里报错',
+      );
+      if (plugin !== ollama) await expect(chunks(full.model, request)).rejects.toThrow('在应答里报错');
     }
   });
 }

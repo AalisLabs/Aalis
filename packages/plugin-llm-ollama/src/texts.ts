@@ -62,6 +62,7 @@ const SOURCE = {
   discoveryFailed: '模型发现失败 {url}: {error}',
   emptyBody: 'Ollama API 返回了空的响应体，无法进行流式读取',
   streamError: 'Ollama 在应答流里报错',
+  responseError: 'Ollama 在应答里报错',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
   audioDataUrlOnly: 'Ollama 兼容接口的音频只收 data:audio/<格式>;base64, 形式（插件不读本地路径与链接）',
   audioFormatUnsupported: 'Ollama 兼容接口不接受 {format} 音频',
@@ -72,7 +73,8 @@ const SOURCE = {
     'Ollama 已连接 {baseUrl}，但未发现任何可用模型；先用 ollama pull 下载模型，或在 customModels 里写明要用的模型',
   noChatModels:
     'Ollama 已连接 {baseUrl}，但没有可用的对话模型：{models} 都没有报告对话能力（如嵌入模型）；先用 ollama pull 下载对话模型',
-  refreshNoModels: 'Ollama 已连接 {baseUrl}，但模型列表是空的，已登记的模型条目保留；用 ollama pull 下载模型之后再刷新',
+  refreshNoModels:
+    'Ollama 已连接 {baseUrl}，但模型列表里没有对话模型，已登记的模型条目保留；用 ollama pull 下载对话模型之后再刷新',
 } as const;
 export type Source = typeof SOURCE;
 

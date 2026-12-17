@@ -646,7 +646,7 @@ describe('跨会话历史与召回过规则', () => {
         withAuthority
           ? [
               { capability: 'tool:recent_messages', level: 'owner', toolGroups: ['session-history'] },
-              { capability: 'tool:memory_recall', level: 'owner' },
+              { capability: 'tool:memory_recall', level: 'owner', toolGroups: ['memory'] },
             ]
           : [],
       );

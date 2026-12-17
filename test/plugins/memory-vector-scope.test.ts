@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { type AuthorityService, authority } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
@@ -6,9 +7,11 @@ import { ACCESS_UNKNOWN, type AccessVerdict, sessionManager } from '../../packag
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
+import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { mkConfig, noFileStorage } from '../fixtures/authority.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
@@ -21,7 +24,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 跨会话召回（crossSessionRecall，可按会话设）：开着时被动召回与 memory_recall 里别的会话的命中逐条按取别的会话的规则判
-// （被动召回只留被动的取法能取的，不看在不在范围内；memory_recall 只留在范围内的），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
+// （被动召回只留被动的取法能取的，不看在不在范围内；memory_recall 留在范围内的，范围外的只在权限服务按工具的普通门槛放行时留），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
 // 同用户加权只管排序：这一轮发言者说的或 @ 到他的命中按系数加权，不放宽能取的会话。
 // 会话管理的替身按下面的表给判定：本会话树里的在范围内、被动的取法能取，别的照 VERDICTS，没列的判不出。
 // ════════════════════════════════════════════════════════════
@@ -84,6 +87,8 @@ interface SetupOptions {
   search?: Record<string, unknown>;
   /** 装上记忆后端并按这个窗口扩展上下文 */
   window?: number;
+  /** 权限服务；不给时没有权限服务，范围外的命中谁都不给 */
+  authority?: AuthorityService;
 }
 
 async function setup(opts: SetupOptions = {}) {
@@ -119,6 +124,7 @@ async function setup(opts: SetupOptions = {}) {
   });
   const { handlers: toolHandlers, service } = recordTools();
   host.provide.use(tools, service);
+  if (opts.authority) host.provide.use(authority, opts.authority);
   await app.plugins.register(memoryVector, {
     search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0, ...opts.search },
     contextExpand: { window: opts.window ?? 0, crossSession: true },
@@ -177,6 +183,22 @@ describe('plugin-memory-vector：跨会话召回', () => {
       expect(member.texts).not.toContain(dropped);
     }
     expect((await recall({}, CUR, '30001')).texts).not.toContain('<私聊记忆>');
+  });
+
+  it('开着：所属权限组写 tool-group:memory 的成员与写 tool:memory_recall 的一样，memory_recall 范围外的也给', async () => {
+    for (const entry of ['tool:memory_recall', 'tool-group:memory']) {
+      const manager = new AuthorityManager(
+        mkConfig({ authorityGroups: { g: [entry] } }),
+        silentLogger(),
+        noFileStorage,
+        () => [],
+      );
+      manager.setUserGroups({ platform: 'onebot', userId: '30002' }, ['g']);
+      const { recall } = await setup({ authority: manager });
+      const texts = (await recall({}, CUR, '30002')).texts;
+      for (const kept of ['<别的群记忆>', '<私聊记忆>', '<owner 会话记忆>']) expect(texts, entry).toContain(kept);
+      expect(texts, entry).not.toContain('<判不出记忆>');
+    }
   });
 
   it('关掉只召回本会话树：本会话、父会话与子任务的留，取用规则放行的别的会话也不留；memory_recall 传 all 也放不宽', async () => {

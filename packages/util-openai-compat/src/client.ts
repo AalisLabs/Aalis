@@ -195,13 +195,19 @@ export class CompatClient {
     return new Failure(httpErrorMessage(provider, status, body, rejected));
   }
 
-  /** 上游在应答流里报的错：整帧摘录记 warn，抛出带上游说明的一行，没有说明时写详情见日志 */
-  private streamError(frame: string, data: unknown): Error {
+  /**
+   * 上游在应答里报的错，stream 为真时报在应答流的一帧里：整段应答或整帧的摘录记 warn，抛出带上游说明的一行，没有说明时写
+   * 详情见日志
+   */
+  private upstreamError(body: string, data: unknown, stream: boolean): Error {
     const { provider } = this.dialect;
-    this.logger.warn(`${provider} 应答流里报错: ${bodyExcerpt(frame)}`);
+    this.logger.warn(`${provider} 应答里报错: ${bodyExcerpt(body)}`);
     const message = upstreamMessage(data);
     return new TextError(
-      textClauses([t('streamError', { provider }), message ? t('upstreamMessage', { message }) : t('seeLogs')]),
+      textClauses([
+        t(stream ? 'streamError' : 'responseError', { provider }),
+        message ? t('upstreamMessage', { message }) : t('seeLogs'),
+      ]),
     );
   }
 
@@ -329,7 +335,7 @@ export class CompatClient {
     if (!response.ok) throw this.apiError(response.status, text, model, level);
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
-    if (hasResponseError(data?.error)) throw this.streamError(text, data);
+    if (hasResponseError(data?.error)) throw this.upstreamError(text, data, false);
     const choice = firstChoice(data?.choices);
 
     if (!choice) {
@@ -463,7 +469,7 @@ export class CompatClient {
           }>;
           usage?: APIUsage;
         };
-        if (hasResponseError(data?.error)) throw this.streamError(payload, data);
+        if (hasResponseError(data?.error)) throw this.upstreamError(payload, data, true);
         if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
         const choice = firstChoice(data.choices);
@@ -472,7 +478,7 @@ export class CompatClient {
         const progress: ToolCallProgress[] = [];
         const delta = choice?.delta;
         if (delta !== undefined) {
-          // 可空的字段写成 null 与缺省一样是没给：delta 的 tool_calls，续帧的 id（也可能是空串）与函数名
+          // 可空的字段写成 null 与缺省一样是没给：delta 的 tool_calls，续帧的 id 与函数名（这两项也可能是空串）
           if (!isResponseObject(delta) || (delta.tool_calls != null && !Array.isArray(delta.tool_calls)))
             throw incompleteStream();
           const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -508,7 +514,7 @@ export class CompatClient {
             const fn = tc.function;
             if (fn === undefined) continue;
             if (!isResponseObject(fn)) throw incompleteStream();
-            const named = fn.name != null && fn.name !== entry.name;
+            const named = fn.name != null && fn.name !== '' && fn.name !== entry.name;
             if (named) {
               if (entry.name || !isNonBlank(fn.name)) throw incompleteStream();
               entry.name = fn.name;

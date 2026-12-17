@@ -270,6 +270,8 @@ export const semanticMemory = defineService<{ name: string }>('semantic-memory')
 
 /** memory_recall 的权限声明：读的可含别的会话的日志与记忆，范围内 1 级起可用，范围外只限 owner；不弹确认 */
 const RECALL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
+/** memory_recall 所属的工具分组：登记工具与裁决范围外的命中都带它，权限组的 tool-group: 条目按它放行 */
+const RECALL_GROUPS = ['memory'];
 
 // ===== 插件入口 =====
 
@@ -991,7 +993,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     policy: RECALL_POLICY,
-    groups: ['memory'],
+    groups: RECALL_GROUPS,
     touches: ['session:read'],
     handler: async (args, callCtx): Promise<string> => {
       const {
@@ -1029,7 +1031,11 @@ async function run(caps: Caps): Promise<void> {
       const wide =
         crossRecall &&
         authority.present &&
-        authority.use.authorize(people, { capability: 'tool:memory_recall', level: RECALL_POLICY.level }) === null;
+        authority.use.authorize(people, {
+          capability: 'tool:memory_recall',
+          level: RECALL_POLICY.level,
+          toolGroups: RECALL_GROUPS,
+        }) === null;
 
       const empty = (message = '无命中') => JSON.stringify({ ok: true, query, scope, results: [], message });
       try {

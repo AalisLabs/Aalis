@@ -125,24 +125,6 @@ describe('模型调用的记账', () => {
     expect(silent.usages).toEqual([]);
   });
 
-  it('服务商回的用量运行时不可信：输入或输出不是非负有限数的当没报，缓存命中不是时不带、比输入多时截到输入', async () => {
-    const cases: Array<[unknown, Partial<LLMUsageEvent> | undefined]> = [
-      [{ promptTokens: 100, completionTokens: 20, totalTokens: 120, cachedPromptTokens: null }, {}],
-      [{ ...USAGE, cachedPromptTokens: 0 }, { cachedTokens: 0 }],
-      [{ promptTokens: 100, completionTokens: 20, totalTokens: 120, cachedPromptTokens: 150 }, { cachedTokens: 100 }],
-      [{ completionTokens: 20, totalTokens: 20 }, undefined],
-      [{ promptTokens: Number.NaN, completionTokens: 20, totalTokens: 20 }, undefined],
-      [{ promptTokens: 100, completionTokens: -1, totalTokens: 99 }, undefined],
-      [{ promptTokens: '100', completionTokens: 20, totalTokens: 120 }, undefined],
-    ];
-    for (const [reported, expected] of cases) {
-      const { bound, usages } = await setup(reported as ChatResponse['usage']);
-      await bound.use.chat({ messages: [] });
-      const event = { provider: 'fake-llm', model: 'm', caller: 'consumer', inputTokens: 100, outputTokens: 20 };
-      expect(usages, JSON.stringify(reported)).toEqual(expected ? [{ ...event, ...expected }] : []);
-    }
-  });
-
   it('经绑定接口拿到的模型字段与其余方法照原样；句柄每次取到的是同一个', async () => {
     const { bound, usages } = await setup();
     const model = bound.use;
