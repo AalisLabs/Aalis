@@ -303,12 +303,27 @@ describe('Ollama 的地址与探测', () => {
     ['http://ollama.lan', 'http://ollama.lan'],
     ['https://ollama.example.com/ollama', 'https://ollama.example.com/ollama'],
     ['[::1]:8080', 'http://[::1]:8080'],
-  ])('OLLAMA_HOST=%j → %j（与 Ollama 自己的解析一致：不写协议时默认端口 11434）', (raw, expected) => {
+    ['[::1]', 'http://[::1]:11434'],
+    ['::1', 'http://[::1]:11434'],
+    [':11434', 'http://127.0.0.1:11434'],
+    ['http://:8080', 'http://127.0.0.1:8080'],
+    ['127.0.0.1:', 'http://127.0.0.1:11434'],
+    ['ollama.lan:http', 'http://ollama.lan:11434'],
+    ['ollama.lan:0', 'http://ollama.lan:0'],
+    ['ollama.lan:65535', 'http://ollama.lan:65535'],
+    ['ollama.lan:65536', 'http://ollama.lan:11434'],
+    ['http://ollama.lan:70000', 'http://ollama.lan'],
+    ['HTTP://ollama.lan', 'http://ollama.lan:11434'],
+    ['https://ollama.lan:-1/x', 'https://ollama.lan/x'],
+    ['ollama.com', 'https://ollama.com'],
+    [' "127.0.0.1:11435" ', 'http://127.0.0.1:11435'],
+    ["'https://ollama.example.com/ollama/'", 'https://ollama.example.com/ollama'],
+  ])('OLLAMA_HOST=%j → %j（与 Ollama 自己的解析一致）', (raw, expected) => {
     expect(ollamaHost(raw)).toBe(expected);
   });
 
-  it('解析不了的 OLLAMA_HOST 写明怎么改', () => {
-    expect(() => ollamaHost('a b')).toThrow('OLLAMA_HOST');
+  it.each(['a b', 'a:b:c', '[ollama.lan]', 'ollama.lan:+8080'])('拼不成地址的 OLLAMA_HOST %j 写明怎么改', raw => {
+    expect(() => ollamaHost(raw)).toThrow('OLLAMA_HOST');
   });
 
   const servers: Server[] = [];

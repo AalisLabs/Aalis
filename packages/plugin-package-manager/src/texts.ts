@@ -9,7 +9,6 @@ const SOURCE = {
   badVersion: '非法版本号：{name}@{version}',
   noTargets: '未指定更新目标',
   duplicateTarget: '同一包被指定了多次：{name}',
-  tooManyTargets: '更新目标过多：参数总长已超 {budget} 字节，请分批提交',
   npmDisk: '磁盘空间不够（ENOSPC）：腾出空间后重试',
   npmPermission:
     '没有写入权限（EACCES）：把项目目录与 npm 的缓存目录（npm config get cache 查看）改回运行本应用的用户所有后重试，不要用 sudo',
@@ -54,8 +53,8 @@ const SOURCE = {
   installedNotWaited: '已安装 {target}，包管理正在停用，没等到它加载，结果以插件列表为准',
   installedLoaded: '已安装并加载：{target}',
   installedNotLoaded:
-    '已装到 {where}，但它声明为插件却未被加载——请检查其 keywords、入口导出，以及定义的 name 是否与包名相同',
-  installedLoadFailed: '已装到 {where}，但没加载上：{reason}',
+    '已装到 node_modules，但它声明为插件却未被加载——请检查其 keywords、入口导出，以及定义的 name 是否与包名相同',
+  installedLoadFailed: '已装到 node_modules，但没加载上：{reason}',
   installedNameTakenByHost: '已安装 {target}，但宿主已直接登记了同名的插件，这个包未加载',
   installedNonPlugin: '已安装 {target}（非插件包，不进入插件列表）',
   workspaceInstall: '根依赖含 workspace: 协议，拒绝在此运行 npm install（会写出 package-lock.json 并搅坏 pnpm 工作区）',

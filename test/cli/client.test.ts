@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -580,6 +580,28 @@ describe('找实例', () => {
       [
         `[aalis] Aalis is not running on ${data}: there is no ${runFile}. Start Aalis first; the terminal connects through its WebUI server.`,
       ],
+    ]);
+  });
+
+  it('相对的 --data 按当前目录解析；当前目录已被删除时写明数据目录要写绝对路径，退出码 2', async () => {
+    asTerminal();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const start = process.cwd();
+    const parent = dataDir();
+    const gone = dataDir();
+    cleanups.push(() => process.chdir(start));
+    process.chdir(parent);
+    expect(await runClient({ appDir: parent, argv: ['--data', 'rel'] })).toBe(1);
+    const data = join(realpathSync(parent), 'rel');
+    // 进程缓存当前目录，换目录时才重取：进了目录再删，模拟在已删除的目录里启动
+    process.chdir(gone);
+    rmSync(gone, { recursive: true });
+    expect(await runClient({ argv: ['--data', 'rel'] })).toBe(2);
+    expect(error.mock.calls).toEqual([
+      [
+        `[aalis] Aalis is not running on ${data}: there is no ${join(data, 'run', 'webui.json')}. Start Aalis first; the terminal connects through its WebUI server.`,
+      ],
+      ['[aalis] The current directory no longer exists; write the data directory as an absolute path: rel'],
     ]);
   });
 

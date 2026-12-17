@@ -155,7 +155,6 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   function schedule(): void {
     retry = setTimeout(
       () => {
-        retry = undefined;
         connect().then(tui.refresh, err => {
           if (err instanceof RequestFailed) {
             // 握手被拒：复原终端之后写明原因

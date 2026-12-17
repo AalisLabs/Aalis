@@ -287,13 +287,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       return;
     }
 
-    // 换行快捷：Ctrl+J / Shift+Enter / Alt+Enter / 原始 \n 输入
+    // 换行快捷：Shift+Enter（CSI u 写法的 \x1b[13;2u 解码器认不出，按原序列认；\x1b[27;2;13~ 已在上面还原成 \n）、Alt+Enter，
+    // 以及 Ctrl+J 与原始 \n 输入（解码器把 \n 认成 enter，chunk 就是 \n）
     const isNewline =
-      key.sequence === '\x1b[13;2u' ||
-      (key.ctrl && key.name === 'j') ||
-      (key.shift && key.name === 'return') ||
-      (key.meta && (key.name === 'return' || key.name === 'enter')) ||
-      (!key.ctrl && !key.meta && chunk === '\n' && key.name !== 'return');
+      key.sequence === '\x1b[13;2u' || (key.meta && (key.name === 'return' || key.name === 'enter')) || chunk === '\n';
     if (isNewline) {
       this.insert('\n');
       return;
@@ -338,7 +335,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       return;
     }
 
-    if (!key.ctrl && !key.meta && chunk >= ' ') this.insert(chunk);
+    // 带 Ctrl 的按键 chunk 是控制字符，带 Alt 的没有 chunk
+    if (chunk >= ' ') this.insert(chunk);
   };
 
   private insert(text: string): void {
@@ -1133,6 +1131,6 @@ const graphemes = new Intl.Segmenter();
 /** 按终端列宽右侧补空格 */
 function padAnsi(s: string, width: number): string {
   const w = stringWidth(s);
-  if (width <= 0 || w > width) return cliTruncate(s, width);
+  if (w > width) return cliTruncate(s, width);
   return s + ' '.repeat(width - w);
 }

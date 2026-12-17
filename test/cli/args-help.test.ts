@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientArgsError, parseClientArgs } from '../../packages/cli/src/args.js';
 import { helpText } from '../../packages/cli/src/help.js';
-import { runClient } from '../../packages/cli/src/index.js';
+import { currentDir, runClient } from '../../packages/cli/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端客户端自己的参数与帮助：参数只认选实例的两个（--data、--profile）与帮助，`--` 跳过，别的一律报错；
@@ -141,5 +142,45 @@ describe('入口', () => {
     });
     expect(importsOf('args.ts').statics).toEqual([]);
     expect(importsOf('help.ts').statics).toEqual(['@aalis/api-host-paths']);
+  });
+
+  it('当前目录：取得到时就是进程的当前目录，启动目录已被删除时取不到', () => {
+    const start = process.cwd();
+    const gone = mkdtempSync(join(tmpdir(), 'aalis-cli-gone-'));
+    expect(currentDir()).toBe(start);
+    try {
+      process.chdir(gone);
+      rmSync(gone, { recursive: true });
+      expect(currentDir()).toBeUndefined();
+    } finally {
+      process.chdir(start);
+    }
+  });
+
+  it('部署目录取不到（启动目录已被删除）时：--help 照常；没另给数据目录的写明要另给绝对路径，退出码 2；另给了的照常交给宿主的解析', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    expect(await runClient({ argv: ['--help'], name: 'demo' })).toBe(0);
+    expect(out).toHaveBeenCalledTimes(1);
+    const before = { in: process.stdin.isTTY, out: process.stdout.isTTY };
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+    try {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await runClient({ argv: ['--profile', 'dev'], name: 'demo' })).toBe(2);
+      expect(await runClient({ argv: ['--data', '/x', '--profile', 'dev'], name: 'demo' })).toBe(2);
+      vi.stubEnv('DEMO_DATA', '/x');
+      expect(await runClient({ argv: ['--profile', 'dev'], name: 'demo' })).toBe(2);
+      expect(error.mock.calls).toEqual([
+        [
+          '[demo] The current directory no longer exists; give the data directory as an absolute path with --data or DEMO_DATA',
+        ],
+        ['[demo] Both --data and --profile are set; use only one of them'],
+        ['[demo] Both DEMO_DATA and --profile are set; use only one of them'],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      Object.defineProperty(process.stdin, 'isTTY', { value: before.in, configurable: true });
+      Object.defineProperty(process.stdout, 'isTTY', { value: before.out, configurable: true });
+    }
   });
 });

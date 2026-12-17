@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClientArgsError } from '../../packages/cli/src/args.js';
-import { locateInstance, RunFileError, readRunFile } from '../../packages/cli/src/instance.js';
+import { locateInstance, readRunFile } from '../../packages/cli/src/instance.js';
 
 // ════════════════════════════════════════════════════════════
 // 找实例：数据目录按宿主的规则定（取 runtime 的 resolveDataDir 与 derivePaths），运行文件是它 run 目录下的 webui.json；
@@ -63,17 +63,15 @@ describe('读运行文件', () => {
   });
 
   it.each([
-    ['不是 JSON', 'not json'],
-    ['不是对象', '[]'],
-    ['缺 cookie', '{"url":"http://127.0.0.1:4321/"}'],
-    ['cookie 为空', '{"url":"http://127.0.0.1:4321/","cookie":""}'],
-    ['地址不是网址', '{"url":"nowhere","cookie":"c=1"}'],
-    ['地址是数组', '{"url":["http://127.0.0.1/"],"cookie":"c=1"}'],
-    ['地址不是 http', '{"url":"file:///etc/passwd","cookie":"c=1"}'],
-  ])('%s时抛 RunFileError，写明文件', async (_case, content) => {
+    ['不是 JSON', 'not json', 'The run file is not JSON'],
+    ['不是对象', '[]', 'The run file has no http url'],
+    ['缺 cookie', '{"url":"http://127.0.0.1:4321/"}', 'The run file has no cookie'],
+    ['cookie 为空', '{"url":"http://127.0.0.1:4321/","cookie":""}', 'The run file has no cookie'],
+    ['地址不是网址', '{"url":"nowhere","cookie":"c=1"}', 'The run file has no http url'],
+    ['地址是数组', '{"url":["http://127.0.0.1/"],"cookie":"c=1"}', 'The run file has no http url'],
+    ['地址不是 http', '{"url":"file:///etc/passwd","cookie":"c=1"}', 'The run file has no http url'],
+  ])('%s时抛错，写明哪里不对与文件', async (_case, content, message) => {
     const file = runFile(content);
-    const read = readRunFile(file);
-    await expect(read).rejects.toBeInstanceOf(RunFileError);
-    await expect(read).rejects.toThrow(file);
+    await expect(readRunFile(file)).rejects.toThrow(`${message}: ${file}`);
   });
 });

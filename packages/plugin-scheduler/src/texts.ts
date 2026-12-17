@@ -48,7 +48,6 @@ const SOURCE = {
   badPersistPath:
     'persistPath="{value}" 不是 storage URI，请写成 <根名>:/<路径>（如 data:/scheduler-jobs.json），或删掉该键使用默认值',
   fieldCronDescription: '5 段 cron 表达式或别名：@hourly、@daily、@weekly、@every 30s；四种调度方式只填一种',
-  fieldIntervalLabel: '固定间隔（秒）',
   fieldIntervalDescription: '不小于 5、不超过 {max, number}（约 24.8 天）；四种调度方式只填一种',
   fieldRunAtDescription: 'ISO 时间，如 2026-05-19T10:00:00；执行一次后自动删除',
   delaySecondsLabel: 'X 秒后执行一次',

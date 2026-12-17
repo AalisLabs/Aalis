@@ -50,7 +50,6 @@ export default defineLocale<Source>()({
     'persistPath="{value}" is not a storage URI: write it as <root>:/<path> (such as data:/scheduler-jobs.json), or delete the key to use the default',
   fieldCronDescription:
     'A 5-field cron expression or an alias: @hourly, @daily, @weekly, @every 30s; fill in only one of the four ways of scheduling',
-  fieldIntervalLabel: 'Fixed interval (seconds)',
   fieldIntervalDescription:
     'At least 5 and at most {max, number} (about 24.8 days); fill in only one of the four ways of scheduling',
   fieldRunAtDescription: 'An ISO time, such as 2026-05-19T10:00:00; deleted automatically after running once',

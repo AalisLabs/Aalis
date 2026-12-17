@@ -122,6 +122,7 @@ function makePm(projectRoot: string, restarts: unknown[] = [], proc: PackageMana
       }
     },
     rescanPlugins: async () => [],
+    definition: () => undefined,
     loaded: () => false,
     loadFailure: () => undefined,
     isPluginRegistered: () => false,

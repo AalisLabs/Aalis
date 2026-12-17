@@ -858,7 +858,7 @@ it('页面的非法时区不能撤掉原任务', async () => {
   expect(messages).toEqual(['first']);
 });
 
-it('工具任务以投递时刻起算，恰好满最短间隔时允许执行', async () => {
+it('工具任务以到点时刻起算，恰好满最短间隔时允许执行', async () => {
   const { createPeriodic, svc, messages } = await boot();
   await createPeriodic();
   await vi.advanceTimersByTimeAsync(1_199_999);
@@ -867,15 +867,66 @@ it('工具任务以投递时刻起算，恰好满最短间隔时允许执行', a
   expect(messages).toEqual(['first', 'first']);
 });
 
+/** 开始事件的监听者花 1 毫秒：到点之后过了 1 毫秒才交出消息 */
+function slowStart(host: Awaited<ReturnType<typeof boot>>['host']) {
+  host.events.use.on('scheduler:job:start', () => new Promise<void>(resolve => setTimeout(resolve, 1)));
+}
+
+it.each([
+  { interval: 600 },
+  { cron: '*/10 * * * *' },
+])('投递前多花的时间不算进限频：周期恰好等于最短间隔的工具任务 %j 每一轮按时投递', async schedule => {
+  const { createPeriodic, host, messages } = await boot();
+  slowStart(host);
+  expect(JSON.parse(String(await createPeriodic(schedule)))).toMatchObject({ ok: true });
+  await vi.advanceTimersByTimeAsync(3 * 600_000 + 100);
+  expect(messages).toEqual(['first', 'first', 'first']);
+});
+
+it('cron 引擎有一轮比平常晚到几毫秒，下一轮照常投递', async () => {
+  const { createPeriodic, messages } = await boot();
+  expect(JSON.parse(String(await createPeriodic({ cron: '*/10 * * * *' })))).toMatchObject({ ok: true });
+  await vi.advanceTimersByTimeAsync(599_000);
+  // 拨快 5 毫秒：已排的计时器跟着推后，第一轮比平常晚 5 毫秒到，之后引擎按整分钟重排
+  vi.setSystemTime(Date.now() + 5);
+  await vi.advanceTimersByTimeAsync(2 * 600_000 + 1_100);
+  expect(messages).toEqual(['first', 'first', 'first']);
+});
+
+it('固定间隔的计时器按整毫秒计时，比估的到点时刻早到 1 毫秒时这一轮与下一轮照常投递', async () => {
+  const { createPeriodic, host, messages } = await boot();
+  // 第一轮投递时把时钟拨回 1 毫秒：之后的计时器都比按这一轮到的时刻估出的到点时刻早到 1 毫秒
+  const off = host.events.use.on('scheduler:job:start', () => {
+    off();
+    vi.setSystemTime(Date.now() - 1);
+  });
+  await createPeriodic();
+  await vi.advanceTimersByTimeAsync(3 * 600_000 + 100);
+  expect(messages).toEqual(['first', 'first', 'first']);
+});
+
+it('比最短间隔密的触发照旧被拒：最短间隔调大到 20 分钟后，每 10 分钟的工具任务隔一轮投一次', async () => {
+  const { createPeriodic, app, host, messages } = await boot();
+  slowStart(host);
+  await createPeriodic();
+  await app.plugins.reload(schedulerPlugin.name, { config: { jobs: [], limits: { minIntervalMinutes: 20 } } });
+  await vi.advanceTimersByTimeAsync(6 * 600_000 + 100);
+  expect(messages).toEqual(['first', 'first', 'first']);
+});
+
 it('限频跳过的积压触发不会留到下一轮长任务结束后补发', async () => {
   const { createPeriodic, svc, host, messages } = await boot();
   await createPeriodic();
   const gate = deferred();
   host.events.use.on('scheduler:job:start', () => gate.promise);
   const first = svc.triggerJob(basic.name);
-  await vi.advanceTimersByTimeAsync(1200000);
+  // 这一轮的开始事件拖了三个周期，积下三次到点
+  await vi.advanceTimersByTimeAsync(1_800_000);
   gate.resolve();
   await first;
+  await vi.advanceTimersByTimeAsync(0);
+  // 结束时补发一次（距上一次到点已过了最短间隔），紧接着的一次不足最短间隔被跳过
+  expect(messages).toEqual(['first', 'first']);
   vi.setSystemTime(Date.now() + 600000);
   // 下一轮投递耗时也达到最短间隔，期间没有新的计时器到点。
   host.events.use.on('inbound:message', () => {
@@ -883,7 +934,7 @@ it('限频跳过的积压触发不会留到下一轮长任务结束后补发', a
   });
   await svc.triggerJob(basic.name);
   await vi.advanceTimersByTimeAsync(0);
-  expect(messages).toEqual(['first', 'first']);
+  expect(messages).toEqual(['first', 'first', 'first']);
 });
 
 it('非 owner 建的周期任务在首轮前重载仍能执行', async () => {

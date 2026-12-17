@@ -49,7 +49,7 @@ import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src
 import { hostedApp, NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { fileBytes, isMarketTempCommand, marketFileCommand } from '../fixtures/package-manager.js';
+import { fileBytes, isMarketTempCommand, isStat, marketFileCommand } from '../fixtures/package-manager.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -220,6 +220,7 @@ function makeHarness(
     projectRoot: () => ROOT,
     readText: async abs => files.get(abs),
     rescanPlugins: async () => opts.rescan ?? ['@scope/foo'],
+    definition: () => undefined,
     // 默认认为目标已就位（多数用例走成功路径）；需要测失败态的用例显式传 registered: []
     isPluginRegistered: loaded,
     loaded,
@@ -268,20 +269,6 @@ describe('纯函数判据', () => {
     expect(hasWorkspaceProtocol(undefined)).toBe(false);
     // 非字符串值不应崩
     expect(hasWorkspaceProtocol({ dependencies: { a: null } as unknown as Record<string, unknown> })).toBe(false);
-  });
-
-  it('buildUpdateSpecs 按 argv **字节数**设闸，不按包个数', () => {
-    const many = Array.from({ length: 2000 }, (_, i) => ({ name: `pkg-${i}`, version: '1.0.0' }));
-    const short = buildUpdateSpecs(many);
-    expect(short.error, '两千个短名仍在预算内').toBeUndefined();
-    expect(short.specs).toHaveLength(2000);
-
-    // 同样的包数、长得多的名字 → 超预算被拒。这正是按个数设闸看不见的那一维。
-    const longName = `@scope/${'a'.repeat(180)}`;
-    const heavy = Array.from({ length: 2000 }, (_, i) => ({ name: `${longName}${i}`, version: '1.0.0' }));
-    const r = buildUpdateSpecs(heavy);
-    expect(r.specs).toBeUndefined();
-    expect(toSource(r.error)).toContain('参数总长');
   });
 
   it('nonMarketKind：只有插件与前端界面归市场装卸，其余给出种类码', () => {
@@ -847,6 +834,31 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     expect(errors.join('\n')).toContain('npm error A complete log of this run');
   });
 
+  it.each([
+    [
+      'npm warn deprecated inflight@1.0.6: This module is not supported\n',
+      '退出码 null (signal SIGKILL)',
+      'npm warn deprecated inflight@1.0.6: This module is not supported\n退出码 null (signal SIGKILL)',
+    ],
+    ['', 'execFile npm 退出码 null (signal SIGKILL):', 'execFile npm 退出码 null (signal SIGKILL):'],
+  ])('install：npm 被信号终止（超时整组杀掉）、stderr 为 %j 时，回执与日志写出退出码与信号，不拿告警当原因', async (stderr, status, logged) => {
+    const errors: string[] = [];
+    const h = makeHarness({ errors, json: { [rootPkg]: {} } });
+    const execute = h.deps.proc.execFile;
+    h.deps.proc.execFile = async (cmd, args, o) => {
+      if (cmd !== 'npm' || args[0] !== 'install') return execute(cmd, args, o);
+      const err = new Error(`execFile npm 退出码 null (signal SIGKILL): ${stderr}`) as Error & { result?: ExecResult };
+      err.result = { stdout: '', stderr, code: null, signal: 'SIGKILL' };
+      throw err;
+    };
+    const r = await createPackageManager(h.deps).install('@scope/foo');
+    expect(toSource(r)).toEqual({
+      ok: false,
+      message: `npm 出错：${status}。完整输出在日志里，常见原因与修法见 https://aalis.acenyan.com/guide/troubleshooting`,
+    });
+    expect(errors.join('\n')).toContain(logged);
+  });
+
   it('uninstall：npm uninstall 失败 → 回执写原因，插件不卸下', async () => {
     const errors: string[] = [];
     const h = makeHarness({
@@ -880,6 +892,16 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     const h = makeHarness({ failOn: 'npm', failStderr, text: updateText });
     const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.0.1' }]);
     expect(toSource(r)).toEqual({ ok: false, message: expect.stringContaining(`依赖预检没跑成：${reason}`) });
+  });
+
+  it.each([
+    [undefined, `读不到根 package.json: ${ROOT}/package.json`],
+    ['{ 不是 JSON', '以下包不在根依赖中'],
+  ])('update：根 package.json 为 %j 时不跑 npm，写明原因', async (text, reason) => {
+    const h = makeHarness({ text: text === undefined ? {} : { [`${ROOT}/package.json`]: text } });
+    const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.0.1' }]);
+    expect(toSource(r)).toEqual({ ok: false, message: expect.stringContaining(reason) });
+    expect(h.execCalls.some(c => c.cmd === 'npm')).toBe(false);
   });
 
   it('update：预检遇到不是 peer 冲突的失败（连不上源）→ 写原因，不说「预检未通过」', async () => {
@@ -2487,11 +2509,26 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     expect(toSource(result)).toEqual({ ok: true, message: '插件 foo 已卸载。宿主未提供配置文档，未处理配置与密钥。' });
   });
 
+  it('PATH 里排前面的 stat 是 GNU 的（不认 BSD 的 -f）时，快照照常取到权限，装包照常进行', async () => {
+    const { deps, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const execute = deps.proc.execFile;
+    deps.proc.execFile = async (cmd, args, options) => {
+      if (cmd !== 'stat') return execute(cmd, args, options);
+      if (args.includes('-c') && args.includes('%a')) return { code: 0, stdout: '644\n', stderr: '', signal: null };
+      // GNU stat 把 -f 当成「显示文件系统」，把 %Lp 当成文件名
+      const stderr = "stat: cannot read file system information for '%Lp': No such file or directory";
+      throw Object.assign(new Error(stderr), { result: { code: 1, stdout: '', stderr, signal: null } });
+    };
+    const result = await createPackageManager(deps).install('demo');
+    expect(toSource(result.message)).not.toContain('回滚快照');
+    expect(execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install')).toBe(true);
+  });
+
   it.each(['', '888', '10000'])('快照读到无效的权限 %j 时停止安装并指出文件和 stat 输出', async mode => {
     const { deps, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
     const execute = deps.proc.execFile;
     deps.proc.execFile = async (cmd, args, options) =>
-      cmd === 'stat' ? { code: 0, stdout: mode, stderr: '', signal: null } : execute(cmd, args, options);
+      isStat(cmd) ? { code: 0, stdout: mode, stderr: '', signal: null } : execute(cmd, args, options);
     const result = await createPackageManager(deps).install('demo');
     expect(result.ok).toBe(false);
     expect(toSource(result.message)).toBe(`没有改动，无法保存 ${ROOT}/package.json 的回滚快照，原因是 stat: ${mode}`);
@@ -3171,7 +3208,7 @@ it('安装目录的锁拒绝另一个实例并在进程退出后回收', async (
     const busy = await Promise.race([other, new Promise<undefined>(resolve => setTimeout(resolve, 500))]);
     gate.resolve();
     await Promise.all([first, other]);
-    expect(owner).toBe(`${process.pid} ${performance.timeOrigin}`);
+    expect(owner).toBe(`${process.pid} ${performance.timeOrigin} ${bootId()}`);
     expect(toSource(busy)).toEqual({ ok: false, message: '另一个实例正在改这个安装目录，稍后再试' });
     expect(readdirSync(dir)).toEqual([]);
     writeFileSync(lock, `${process.pid} ${performance.timeOrigin - 1}`);
@@ -3204,6 +3241,59 @@ it('安装目录的锁拒绝另一个实例并在进程退出后回收', async (
   } finally {
     gate.resolve();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** 本次开机的标识，按系统自己的读法读：Linux 的 boot_id、macOS 的 kern.bootsessionuuid */
+function bootId(): string {
+  return process.platform === 'linux'
+    ? readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+    : execFileSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' }).trim();
+}
+
+it('锁里的开机标识与本次不同（重启过）时回收，进程号被别的活进程占着也一样；同一次开机里活着的进程持锁、读不到本次的开机标识时不回收，本进程持锁时也不回收', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-pm-boot-'));
+  const lock = join(dir, '.aalis-package-manager.lock');
+  // PATH 里排在前面的 sysctl 不是系统自带的那个：开机标识照样按系统的读
+  const bin = mkdtempSync(join(tmpdir(), 'aalis-pm-bin-'));
+  writeFileSync(join(bin, 'sysctl'), '#!/bin/sh\necho other\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  const queries: string[] = [];
+  const install = (bootReadable = true) => {
+    const { deps } = makeHarness();
+    deps.projectRoot = () => dir;
+    deps.readText = async path =>
+      existsSync(path) && (bootReadable || !path.endsWith('boot_id')) ? readFileSync(path, 'utf8') : undefined;
+    deps.proc.readExternalFile = async path => readFileSync(path);
+    const execute = deps.proc.execFile;
+    deps.proc.execFile = async (cmd, args, o) => {
+      if (cmd === 'npm') {
+        if (args[0] === 'view') queries.push(args[1]);
+        return execute(cmd, args, o);
+      }
+      if (cmd === '/usr/sbin/sysctl' && !bootReadable) throw new Error('sysctl');
+      const stdout = execFileSync(cmd, args, { cwd: dir, env, input: o?.input, encoding: 'utf8', stdio: 'pipe' });
+      return { stdout, stderr: '', code: 0, signal: null };
+    };
+    return createPackageManager(deps).install('foo');
+  };
+  try {
+    // 进程号是一个活着的别的进程（父进程），启动时间早于本进程
+    const held = (boot: string) => `${process.ppid} ${performance.timeOrigin - 1} ${boot}`;
+    writeFileSync(lock, held(bootId()));
+    expect(toSource((await install()).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    writeFileSync(lock, held(`${bootId()}-before`));
+    expect(toSource((await install(false)).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    writeFileSync(lock, `${process.pid} ${performance.timeOrigin} ${bootId()}`);
+    expect(toSource((await install(false)).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(queries).toEqual([]);
+    writeFileSync(lock, held(`${bootId()}-before`));
+    await install();
+    expect(queries).toEqual(['foo']);
+    expect(existsSync(lock)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
   }
 });
 

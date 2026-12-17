@@ -52,7 +52,10 @@ const PROJECT_FILES = [MANIFEST, 'package-lock.json', 'npm-shrinkwrap.json'];
  */
 const STRICT_PEERS_ENV = { npm_config_legacy_peer_deps: 'false' };
 
-/** npm 的诊断写在 stderr。未指定环境时继承宿主。 */
+/**
+ * npm 的诊断写在 stderr。未指定环境时继承宿主。失败时退出码与信号写在 stderr 之后的最后一行：超时被整组杀掉时 stderr 里常常只有
+ * 告警、没有 npm error 行，这时回执取的是最后一行（见 describeNpmFailure）
+ */
 async function execProc(
   proc: ProcessService,
   cmd: string,
@@ -70,9 +73,11 @@ async function execProc(
       ...(env ? { env } : {}),
     });
   } catch (err) {
-    const withResult = err as { result?: ExecResult } & Error;
-    const stderr = withResult.result?.stderr ?? '';
-    throw new Error(stderr || withResult.message);
+    const { result, message } = err as { result?: ExecResult } & Error;
+    if (!result?.stderr) throw new Error(message);
+    throw new Error(
+      `${result.stderr.trimEnd()}\n退出码 ${result.code}${result.signal ? ` (signal ${result.signal})` : ''}`,
+    );
   }
 }
 
@@ -94,7 +99,7 @@ export function hasWorkspaceProtocol(pkgJson: Record<string, unknown> | undefine
 /**
  * 包类型是否归市场装卸：插件（判据同 {@link declaresPlugin}）与前端界面（`aalis-interface`）
  * 归市场管，返回 `undefined`；其余按类型关键词返回种类码（没有类型关键词的是 other），拒绝时显示 KIND_NAMES 里的名字。
- * 装与卸共用这一份判据——同一件事维护两份同义判据，正是本仓已出事四次的形态（依赖来源判据、定级数学、包名正则、关键词分类）。
+ * 装与卸共用这一份判据，免得两处各写一份、改了一处漏了另一处。
  * 纯函数，便于单测。
  */
 export function nonMarketKind(keywords: unknown): 'core' | 'runtime' | 'api' | 'schema' | 'util' | 'other' | undefined {
@@ -193,12 +198,11 @@ const VERSION_RE = /^[a-z0-9][a-z0-9.\-+]*$/i;
  * 校验单个包 spec（包名，可带 `@版本`），合法返回 `undefined`、非法返回可读理由。
  *
  * 装卸与更新（buildUpdateSpecs）共用 argv 中包名和版本的校验规则。
- * URL 路径段另有一份不含版本段的（webui-server 的 depgraph 端点，见那里的注释）——
- * 两者挡的东西不同，不是同一份的拷贝，别再把它们合并成一条。
+ * URL 路径段另有一份不含版本段的（webui-server 的 depgraph 端点，见那里的注释），两者挡的东西不同。
  * 纯函数，便于单测。
  */
-export function validatePackageSpec(spec: unknown): TextRef | undefined {
-  if (typeof spec !== 'string' || spec.length === 0) return t('emptyName');
+export function validatePackageSpec(spec: string): TextRef | undefined {
+  if (spec.length === 0) return t('emptyName');
   // 包名里的 @ 只能是开头的 scope：开头之后还有 @，最后一个就是版本的分隔
   const at = spec.lastIndexOf('@');
   const valid =
@@ -332,7 +336,7 @@ export interface PackageManagerDeps {
    */
   loaded(name: string): boolean;
   /** 当前登记的定义对象。重载包管理服务不会替换其他插件的定义。 */
-  definition?(name: string): object | undefined;
+  definition(name: string): object | undefined;
   /** 名为 name 的包上一次导入没成的原因（插件来源的 `loadFailure`）；宿主不提供插件来源、或没记下原因时为 undefined */
   loadFailure(name: string): string | TextRef | undefined;
   /**
@@ -364,6 +368,16 @@ export interface PackageManagerDeps {
    * 重启进程，带回滚凭据时一并交付（新实例启动失败时由宿主消费）。宿主不提供重启（host-restart 缺席）或应用已开始停机时同步抛错。
    */
   restartApp(rollback?: RestartRollback): void;
+}
+
+/** 解析 JSON 文本；没有文本或解析失败为 undefined */
+function parseJson(text: string | undefined): Record<string, unknown> | undefined {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `@scope/foo@1.2.3` → `@scope/foo`（剥掉版本后缀，保留 scope）。 */
@@ -423,19 +437,6 @@ function resolvedVersion(tree: Map<string, string>, path: string) {
 }
 
 /**
- * 一批更新目标拼成 argv 后允许的总字节数。
- *
- * 约束的来源是 `execve(2)` 的 `ARG_MAX`：exec 要把 argv 与 envp 从旧地址空间复制到新地址
- * 空间，内核必须在拆掉旧映像前把这些字节暂存下来，故这块缓冲有界——否则任何非特权进程
- * 都能靠 execve 让内核任意分配内存。实测本机 `kern.argmax` = 1048576（macOS）；Linux 自
- * 2.6.23 起改为跟 `RLIMIT_STACK/4` 挂钩，默认 8MB 栈 → 约 2MiB，故 1MiB 是跨平台的下界。
- *
- * 128 KiB 只占 ARG_MAX 的 1/8，余下留给 envp（它与 argv 共享同一预算）与 npm 的固定参数；
- * 按最长的 @aalis 包名算仍容得下三千余个包，任何真实实例都够不到。
- */
-const SPEC_ARGV_BUDGET = 128 * 1024;
-
-/**
  * 校验一批更新目标，产出可直接交给 npm 的 `name@version` spec。
  *
  * 拒绝而非净化：这些值最终作为独立 argv 交给 npm，任何一条可疑就整批停下，
@@ -447,19 +448,13 @@ export function buildUpdateSpecs(
   if (targets.length === 0) return { error: t('noTargets') };
   const specs: string[] = [];
   const seen = new Set<string>();
-  let bytes = 0;
   for (const { name, version } of targets) {
     if (!PKG_NAME_RE.test(name)) return { error: t('badName', { name: JSON.stringify(name) }) };
     if (!VERSION_RE.test(version)) return { error: t('badVersion', { name, version: JSON.stringify(version) }) };
     // 同名多版本会让 npm 取最后一个，静默丢弃前面的选择——宁可让用户重选。
     if (seen.has(name)) return { error: t('duplicateTarget', { name }) };
     seen.add(name);
-    const spec = `${name}@${version}`;
-    bytes += Buffer.byteLength(spec) + 1; // +1 = argv 之间的 NUL 分隔
-    if (bytes > SPEC_ARGV_BUDGET) {
-      return { error: t('tooManyTargets', { budget: SPEC_ARGV_BUDGET }) };
-    }
-    specs.push(spec);
+    specs.push(`${name}@${version}`);
   }
   return { specs };
 }
@@ -629,18 +624,38 @@ export function createPackageManager(
 
   const removeFile = (path: string) => proc.execFile('rm', ['-f', path], { timeout: 10_000 });
 
+  /** 本次开机的标识：Linux 的 boot_id、macOS 的 kern.bootsessionuuid；别的平台与读不到时为空串，回收时只看进程号 */
+  async function readBootId(): Promise<string> {
+    try {
+      if (process.platform === 'linux') return (await deps.readText('/proc/sys/kernel/random/boot_id'))?.trim() ?? '';
+      if (process.platform === 'darwin') {
+        const { stdout } = await proc.execFile('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { timeout: 10_000 });
+        return stdout.trim();
+      }
+    } catch {
+      // 读不到同没有这一项的平台
+    }
+    return '';
+  }
+
   const lockOwner = `${process.pid} ${performance.timeOrigin}`;
-  /** ln 独占发布包含进程号与启动时间的锁。回收时先独占回收权再复核持锁者，避免两个回收者先后删掉对方刚拿到的锁。 */
-  async function acquire(path: string, candidate: string): Promise<boolean> {
+  /**
+   * ln 独占发布锁，锁的内容是进程号、启动时间与本次开机的标识（boot）。回收时先独占回收权再复核持锁者，避免两个回收者先后删掉对方
+   * 刚拿到的锁。本进程持锁只按进程号与启动时间认：开机标识可能这次读到、下次读不到。开机标识与本次不同的锁是重启之前留下的：持锁
+   * 进程已经不在，锁里的进程号可能被别的活进程占着，不看它
+   */
+  async function acquire(path: string, candidate: string, boot: string): Promise<boolean> {
     try {
       await proc.execFile('ln', [candidate, path], { timeout: 10_000 });
       return true;
     } catch (err) {
       const owner = await deps.readText(path);
-      if (owner === lockOwner) return false;
-      const pid = Number(owner?.split(' ', 1)[0]);
+      const [pidText, origin, ownerBoot = ''] = owner?.split(' ') ?? [];
+      if (`${pidText} ${origin}` === lockOwner) return false;
+      const pid = Number(pidText);
       if (!Number.isSafeInteger(pid) || pid <= 0) throw err;
-      if (pid !== process.pid) {
+      const rebooted = ownerBoot !== '' && boot !== '' && ownerBoot !== boot;
+      if (pid !== process.pid && !rebooted) {
         try {
           process.kill(pid, 0);
           return false;
@@ -649,7 +664,7 @@ export function createPackageManager(
         }
       }
       const reclaim = `${path}.reclaim`;
-      if (!(await acquire(reclaim, candidate))) return false;
+      if (!(await acquire(reclaim, candidate, boot))) return false;
       let moved = false;
       try {
         if ((await deps.readText(path)) !== owner) return false;
@@ -668,8 +683,9 @@ export function createPackageManager(
     try {
       const candidate = await temporary(path);
       try {
-        await proc.execFile('tee', [candidate], { input: lockOwner, timeout: 10_000 });
-        locked = await acquire(path, candidate);
+        const boot = await readBootId();
+        await proc.execFile('tee', [candidate], { input: `${lockOwner} ${boot}`, timeout: 10_000 });
+        locked = await acquire(path, candidate, boot);
       } finally {
         await removeFile(candidate);
       }
@@ -762,13 +778,7 @@ export function createPackageManager(
 
   /** 读 JSON；不存在或解析失败一律 undefined（调用方按「读不到」处理，不区分原因）。 */
   async function readJson(absPath: string): Promise<Record<string, unknown> | undefined> {
-    const text = await deps.readText(absPath);
-    if (text === undefined) return undefined;
-    try {
-      return JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      return undefined;
-    }
+    return parseJson(await deps.readText(absPath));
   }
 
   async function rootHas(root: string, target: string): Promise<boolean | undefined> {
@@ -799,7 +809,9 @@ export function createPackageManager(
    */
   async function snapshotProject(root: string): Promise<Snapshot | TextRef> {
     const files: Snapshot = [];
-    const format = process.platform === 'darwin' ? ['-f', '%Lp'] : ['-c', '%a'];
+    // macOS 用系统自带的 BSD stat：PATH 里排前面的可能是 GNU 的（Homebrew 的 coreutils、Nix），不认 -f。别的平台用 PATH 里的：
+    // GNU 与 busybox 的都认 -c，而 /usr/bin/stat 不一定有（NixOS 没有）
+    const [stat, ...format] = process.platform === 'darwin' ? ['/usr/bin/stat', '-f', '%Lp'] : ['stat', '-c', '%a'];
     for (const file of PROJECT_FILES) {
       const path = `${root}/${file}`;
       let content: Uint8Array;
@@ -812,7 +824,7 @@ export function createPackageManager(
       }
       try {
         // 跟随符号链接，权限和内容取自同一个文件。
-        const { stdout } = await proc.execFile('stat', ['-L', ...format, path], { timeout: 10_000 });
+        const { stdout } = await proc.execFile(stat, ['-L', ...format, path], { timeout: 10_000 });
         const mode = stdout.trim();
         if (!/^[0-7]{1,4}$/.test(mode)) return snapshotUnreadable(path, `stat: ${mode}`);
         const { stdout: target } = await proc.execFile('realpath', [path], { timeout: 10_000 });
@@ -935,7 +947,7 @@ export function createPackageManager(
   );
 
   async function readRunningVersion(name: string) {
-    const def = deps.definition?.(name);
+    const def = deps.definition(name);
     const known = def && runningVersions.get(def);
     if (known !== undefined) return known;
     return runningVersion(def, (await readInstalled(deps.projectRoot(), name))?.version);
@@ -965,9 +977,8 @@ export function createPackageManager(
   async function settleInstall(target: string, meta: Record<string, unknown>, before: unknown): Promise<InstallResult> {
     // rescan 只当副作用用（让加载器发现新包），**不看返回值**——判据是目标自身是否就位。
     const scanned = await untilClosing(deps.rescanPlugins());
-    const where = 'node_modules';
     if (deps.loaded(target)) {
-      if (meta.version !== runningVersion(deps.definition?.(target), before ?? meta.version))
+      if (meta.version !== runningVersion(deps.definition(target), before ?? meta.version))
         return { ok: false, message: t('installedNeedsRestart', { target }) };
       const main = deps.pluginStatus().find(p => p.instanceId === target);
       const settled = (message: TextRef): InstallResult => ({ ok: true, message, plugin: target });
@@ -995,7 +1006,7 @@ export function createPackageManager(
     const reason = deps.loadFailure(target);
     return {
       ok: false,
-      message: reason === undefined ? t('installedNotLoaded', { where }) : t('installedLoadFailed', { where, reason }),
+      message: reason === undefined ? t('installedNotLoaded') : t('installedLoadFailed', { reason }),
     };
   }
 
@@ -1065,8 +1076,7 @@ export function createPackageManager(
    *
    * 判据只能是解析告警文本：`--dry-run --json` 实测只给 `{added, removed, changed,
    * audited, funding}`，无任何冲突信息；退出码在本场景恒为 0（npm 把命令行显式 spec
-   * 视为用户意图，只 warn 就放行），`--strict-peer-deps` 在副本里同样不改变这一点，
-   * 故不再传它——留着只会让人误以为有额外保障。
+   * 视为用户意图，只 warn 就放行），`--strict-peer-deps` 在副本里同样不改变这一点，所以不传它。
    */
   async function preflightInSandbox(specs: string[], root: string): Promise<Array<string | TextRef> | undefined> {
     const tmp = await proc.makeTempDir('preflight');
@@ -1112,7 +1122,7 @@ export function createPackageManager(
     const rootPkgPath = `${root}/package.json`;
     const rootPkgText = await deps.readText(rootPkgPath);
     if (rootPkgText === undefined) return { ok: false, message: t('noRootPackage', { path: rootPkgPath }) };
-    const rootPkg = await readJson(rootPkgPath);
+    const rootPkg = parseJson(rootPkgText);
     if (hasWorkspaceProtocol(rootPkg)) return { ok: false, message: t('workspaceUpdate') };
     // 只允许更新根依赖里以 semver 范围声明的包，见 isRegistryDep。
     const rootDependencies = (rootPkg?.dependencies ?? {}) as Record<string, string>;
@@ -1128,7 +1138,7 @@ export function createPackageManager(
     for (const target of targets) {
       const version = (await readInstalled(root, target.name))?.version;
       if (typeof version === 'string') installedVersions.set(target.name, version);
-      if (deps.loaded(target.name)) runningVersion(deps.definition?.(target.name), version);
+      if (deps.loaded(target.name)) runningVersion(deps.definition(target.name), version);
     }
 
     // ── 降级守卫 ──
@@ -1256,7 +1266,7 @@ export function createPackageManager(
       let swapped = 0;
       for (const { name, version } of targets) {
         if (!(await deps.reloadPlugin(name))) break;
-        runningVersion(deps.definition?.(name), version);
+        runningVersion(deps.definition(name), version);
         swapped++;
       }
       if (swapped === targets.length) {
@@ -1375,13 +1385,7 @@ export function createPackageManager(
       exclusive(t('opInstall', { name: npmPkg }), async () => {
         const bad = validatePackageSpec(npmPkg);
         if (bad) return { ok: false, message: bad };
-        try {
-          return await installTo(npmPkg);
-        } catch (err) {
-          const message = textOf(err);
-          log.error(`安装 "${npmPkg}" 失败: ${toSource(message)}`);
-          return { ok: false, message };
-        }
+        return installTo(npmPkg);
       }),
 
     uninstall: (pluginName, options) =>

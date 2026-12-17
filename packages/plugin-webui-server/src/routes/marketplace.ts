@@ -1152,7 +1152,7 @@ export function registerMarketplaceRoutes(
       return;
     }
     // 这里整理字段，带渠道时在查询安装源前校验包名。包管理器的 buildUpdateSpecs
-    // 统一校验提交的包名、版本与 argv 总字节数。
+    // 统一校验提交的包名与版本。
     const targets = raw.map((target: unknown) => ({
       name: typeof (target as { name?: unknown })?.name === 'string' ? (target as { name: string }).name : '',
       version:

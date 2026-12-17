@@ -15,7 +15,7 @@ pnpm add @aalis/plugin-package-manager
 - 提供：`packageManager`（服务名 `package-manager`；描述符来自 `@aalis/api-package-manager`）
 - uses：`proc`（`process`）、`network`、`paths`（`host-paths`）、`lifecycle`、`logger`、`provide`、`services`、`plugins`；可选 `restart`（`host-restart`）、`hostConfig`（`host-config`）、`source`（`plugin-source`）
 
-共用宿主安装目录（`host-paths` 的 `app`）的实例通过目录锁互斥装卸与更新。锁记录进程号和启动时间，本进程复用已退出进程的编号时可以回收它留下的锁。另一个实例持锁时立即提示稍后再试，宿主受理重启后，市场保留锁直到持锁进程退出，其他实例才可回收。
+共用宿主安装目录（`host-paths` 的 `app`）的实例通过目录锁互斥装卸与更新。锁记录进程号、启动时间与本次开机的标识（Linux 的 boot_id、macOS 的 kern.bootsessionuuid，别的平台不记）。持锁进程已退出的锁可以回收，判法是：锁里与本次的开机标识都读得到且不同（重启过），或锁里的进程号已没有进程；进程号是本进程而启动时间不同的，是本进程复用了已退出进程的编号，同样回收。另一个实例持锁时立即提示稍后再试，宿主受理重启后，市场保留锁直到持锁进程退出，其他实例才可回收。
 
 市场安装与更新时显式传入 `--save`。安装前，市场检查包的类型关键词。指定完整版本号时，实装版本必须与请求一致。使用发布标签时，市场接受标签指向的版本。安装后，市场复核实装包的类型、根 `package.json` 的 `dependencies` 和目标包清单，再调用宿主的 `plugin-source.rescan()` 让加载器发现新插件。宿主不提供插件来源时视同本次没有新插件。卸载时，市场确认根依赖已移除目标包，再逐个发起实例卸载，不等它们关完。市场在同名实例关闭期间拒绝安装，提示稍后再装。市场经 `host-config` 清掉各实例的禁用标记。配置块与密钥默认留着（重装后照原配置启动），调用方传 `removeConfig: true` 时一并删掉配置块与只有它们用的密钥。配置文件没写成时包照样卸掉，回执写明原因；宿主未提供配置文档时，回执说明市场未处理配置与密钥。
 

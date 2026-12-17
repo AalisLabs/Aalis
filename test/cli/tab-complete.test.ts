@@ -317,7 +317,9 @@ describe('输入框的 Tab 补全指令名', () => {
       const term = await setup(undefined, { rows: 16 });
       await term.type('/ping');
       for (let i = 0; i < 7; i++) {
-        await term.ctrl('j');
+        // Ctrl+J：终端发来的是 \n
+        term.tty.input.write('\n');
+        await settle();
         await term.type('x');
       }
       await term.key('home');

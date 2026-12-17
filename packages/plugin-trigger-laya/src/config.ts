@@ -63,6 +63,8 @@ export const configSchema = defineConfig({
   },
   historyRows: {
     type: 'number',
+    integer: true,
+    min: 1,
     label: t('historyRowsLabel'),
     default: 80,
     description: t('historyRowsDescription'),
@@ -95,7 +97,5 @@ export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
       cfg.muteTimeSeconds > 0 ? Math.max(1, Math.floor(cfg.muteTimeSeconds)) : configSchema.muteTimeSeconds.default,
     timeoutMs:
       cfg.timeoutMs > 0 && cfg.timeoutMs <= 2 ** 31 - 1 ? Math.ceil(cfg.timeoutMs) : configSchema.timeoutMs.default,
-    historyRows:
-      Number.isInteger(cfg.historyRows) && cfg.historyRows > 0 ? cfg.historyRows : configSchema.historyRows.default,
   };
 }

@@ -71,7 +71,7 @@ interface SchedulerJobConfig {
   paused?: boolean;
   /**
    * cron 求值所用的 IANA 时区（如 `Asia/Shanghai`、`Europe/London`）。
-   * 空串或未设 = 使用进程本地时区（与历史行为兼容）。仅对 cron 类任务生效；
+   * 空串或未设时用进程本地时区。仅对 cron 类任务生效；
    * interval/runAt 与时区无关（runAt 直接解析 ISO 字符串里自带的偏移）。
    */
   timeZone?: string;
@@ -80,7 +80,7 @@ interface SchedulerJobConfig {
 /** 调度表里的任务：动态任务另记收下时目标会话删过的次数（见 targetDeleted），随任务落盘；配置文件里的任务没有这一项 */
 interface JobConfig extends SchedulerJobConfig {
   targetGeneration?: number;
-  /** 仅非 owner 经工具建立的周期任务记下实际投递时刻，null 表示还没有投递过。 */
+  /** 仅非 owner 经工具建立的周期任务记下上一次投递的那次触发的到点时刻（见 deliver），null 表示还没有投递过。 */
   lastTrigger?: number | null;
 }
 
@@ -263,7 +263,7 @@ const JOB_FIELDS = defineConfig({
   },
   interval: {
     type: 'number',
-    label: t('fieldIntervalLabel'),
+    label: t('intervalLabel'),
     description: t('fieldIntervalDescription', { max: MAX_INTERVAL_SECONDS }),
   },
   runAt: {
@@ -723,9 +723,10 @@ async function run(caps: Caps): Promise<void> {
 
   let disposed = false;
   const deliveries = new Set<Promise<boolean>>();
-  async function executeJob(rt: JobRuntime): Promise<boolean> {
+  /** due 是这次触发的到点时刻：计时器到点的那一轮由调度给出，手动执行与积压后补的就是此刻 */
+  async function executeJob(rt: JobRuntime, due = Date.now()): Promise<boolean> {
     if (disposed) return false;
-    const delivery = deliver(rt);
+    const delivery = deliver(rt, due);
     if (!rt.config.runAt) return delivery;
     deliveries.add(delivery);
     try {
@@ -735,12 +736,14 @@ async function run(caps: Caps): Promise<void> {
     }
   }
 
-  async function deliver(rt: JobRuntime): Promise<boolean> {
+  async function deliver(rt: JobRuntime, due: number): Promise<boolean> {
     if (rt.running) return true;
     if (!canDeliver(rt)) return false;
 
+    // 限频按到点时刻比：投递前写盘与开始事件花的时间、计时器晚到的毫秒数都不算进去，周期恰好等于最短间隔的任务每轮照常投递
+    const at = Date.now();
     const { name: jobName, lastTrigger } = rt.config;
-    if (lastTrigger != null && Date.now() - lastTrigger < cfg.limits.minIntervalMinutes * 60_000) {
+    if (lastTrigger != null && due - lastTrigger < cfg.limits.minIntervalMinutes * 60_000) {
       // 积压的触发也已到点，此刻都在限频期内，不能留到下一轮结束再投。
       rt.pendingTicks = 0;
       logger.use.warn(`任务 "${jobName}" 距上次投递不足 ${cfg.limits.minIntervalMinutes} 分钟，跳过本次投递`);
@@ -790,7 +793,8 @@ async function run(caps: Caps): Promise<void> {
       };
 
       if (rt.config.lastTrigger !== undefined) {
-        rt.config.lastTrigger = Date.now();
+        // 固定间隔的到点时刻是按上一轮到的时刻估的，计时器按整毫秒计时，偶尔比估的早到 1 毫秒：记两者中早的那个，下一轮才不差这 1 毫秒
+        rt.config.lastTrigger = Math.min(due, at);
         writes.request();
       }
       rt.running = 'delivering';
@@ -954,10 +958,11 @@ async function run(caps: Caps): Promise<void> {
       lastResult: '',
     };
 
-    const tick = () => {
+    /** due：这一轮的到点时刻 */
+    const tick = (due: number) => {
       if (jobCfg.paused) return;
       if (rt.running) rt.pendingTicks++;
-      else void executeJob(rt);
+      else void executeJob(rt, due);
     };
 
     // 固定间隔调度。间隔无效（见 intervalProblem）的不排、发提示：服务入口已当场拒收，这里只剩配置文件与存量文件里的任务
@@ -968,8 +973,10 @@ async function run(caps: Caps): Promise<void> {
       } else {
         const period = jobCfg.interval * 1000;
         rt.timer = setInterval(() => {
+          // 到点时刻是上一轮估的这一轮
+          const due = rt.nextRun;
           rt.nextRun = Date.now() + period;
-          tick();
+          tick(due);
         }, period);
       }
     }
@@ -980,8 +987,10 @@ async function run(caps: Caps): Promise<void> {
         rt.cronDispose = cronEngine.use.subscribe(
           jobCfg.cron,
           () => {
+            // 到点时刻是这一轮所在的整分钟：引擎在整分钟之后几十毫秒到；补跑错过的分钟时按此刻所在的分钟算
+            const now = Date.now();
             rt.nextRun = estimateNextRun(rt.config);
-            tick();
+            tick(now - (now % 60_000));
           },
           cronOptions(jobCfg),
         );
@@ -1506,7 +1515,7 @@ async function run(caps: Caps): Promise<void> {
   registerOperation(
     'scheduler_pause_job',
     'pause',
-    '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能用本工具暂停：要改时间就用 scheduler_create_job 建一个同名的换掉它，不要了就删除。',
+    '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能用本工具暂停：要改时间就先用 scheduler_remove_job 删掉，再用 scheduler_create_job 按新时间建；不要了就删除。',
     service.pauseJob,
   );
   registerOperation('scheduler_resume_job', 'resume', '恢复一个已暂停的计划任务。', service.resumeJob);

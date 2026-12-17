@@ -20,6 +20,7 @@
 
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { arch, argv, cwd, env, exit, platform, stderr, stdin, stdout, version } from 'node:process';
 import { createInterface } from 'node:readline/promises';
@@ -302,17 +303,43 @@ export function pluginSet(plan: Plan, lancedb: boolean): Set<string> {
 const OLLAMA_DEFAULT = 'http://127.0.0.1:11434';
 
 /**
- * OLLAMA_HOST（Ollama 自己的地址变量）→ 完整地址；没设返回 undefined，解析不了时抛错写明怎么改。
- * 与 Ollama 的解析一致：不写协议按 http、端口默认 11434；写了 http:// 或 https:// 的用协议的默认端口。
+ * OLLAMA_HOST（Ollama 自己的地址变量）→ 完整地址；没设返回 undefined，协议不是 http、https 或拼不成地址时抛错写明怎么改。
+ * 解析照 Ollama 的：两端的空白与引号去掉；不写协议按 http、默认端口 11434（只写 `ollama.com` 的是 https 的 ollama.com:443），
+ * 写了小写的 http:// 或 https:// 的默认端口是 80、443（大写的协议名照样认，默认端口仍是 11434）；第一个 `/` 之前是主机与
+ * 端口，之后是路径；主机与端口拆不开时整串是主机（去掉两端方括号后是 IP 的按 IP）、用默认端口；主机为空的连本机；端口不是
+ * 0 至 65535 的整数时用默认端口。
  */
 export function ollamaHost(raw: string | undefined): string | undefined {
-  const value = raw?.trim();
+  const value = raw
+    ?.trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
   if (!value) return undefined;
-  const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value);
-  const href = withScheme ? value : `http://${value}`;
-  const url = URL.parse(href);
-  if (!url || !/^https?:\/\//i.test(href)) throw new TextError(t('badOllamaHost', { value }));
-  if (!withScheme && !/:\d+$/.test(value.split('/')[0])) url.port = '11434';
+  const cut = value.indexOf('://');
+  let scheme = 'http';
+  let rest = value;
+  let defaultPort = '11434';
+  if (cut >= 0) {
+    scheme = value.slice(0, cut);
+    rest = value.slice(cut + 3);
+    if (scheme === 'http') defaultPort = '80';
+    if (scheme === 'https') defaultPort = '443';
+  } else if (value === 'ollama.com') {
+    scheme = 'https';
+    rest = 'ollama.com:443';
+  }
+  const slash = rest.indexOf('/');
+  const hostport = slash < 0 ? rest : rest.slice(0, slash);
+  // 拆主机与端口：最后一个冒号之后是端口；主机带方括号时括号里可以有冒号，不带时不能有；别处不能有方括号
+  const split = /^(?:\[([^[\]]*)\]|([^:[\]]*)):([^:[\]]*)$/.exec(hostport);
+  const bare = hostport.replace(/^[[\]]+|[[\]]+$/g, '');
+  const host = (split ? (split[1] ?? split[2]) : isIP(bare) ? bare : hostport) || '127.0.0.1';
+  const port = split?.[3] ?? '';
+  const valid = /^[+-]?\d+$/.test(port) && Number(port) >= 0 && Number(port) <= 65535;
+  const url = URL.parse(
+    `${scheme}://${host.includes(':') ? `[${host}]` : host}:${valid ? port : defaultPort}${slash < 0 ? '' : rest.slice(slash)}`,
+  );
+  if (!url || !/^https?$/i.test(scheme)) throw new TextError(t('badOllamaHost', { value }));
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
@@ -1353,7 +1380,7 @@ async function main(): Promise<void> {
 
 // 仅在作为 CLI 直接执行时运行 main；被 import（单测纯函数）时不自动跑。
 // 用 realpath 比较两侧：`npm create aalis` 经 .bin 软链调用时 argv[1] 是软链路径，
-// 直接比 import.meta.url 会不相等导致 main() 静默不跑（Bug：交互界面进不来）。
+// 直接比 import.meta.url 会不相等，main() 就静默不跑。
 let isCliEntry = false;
 try {
   isCliEntry = !!argv[1] && realpathSync(argv[1]) === realpathSync(fileURLToPath(import.meta.url));

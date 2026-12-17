@@ -17,11 +17,6 @@ export interface RunInfo {
   readonly cookie: string;
 }
 
-/** 运行文件的内容不对 */
-export class RunFileError extends Error {
-  override name = 'RunFileError';
-}
-
 /**
  * 数据目录与它的运行文件的路径。参数与环境变量有误时抛 {@link ClientArgsError}，说明取宿主的原文。
  * cwd 是解析相对路径的基准，取不到（启动目录已被删除）时不给
@@ -46,7 +41,7 @@ export async function locateInstance(input: {
   }
 }
 
-/** 读运行文件：没有这个文件时是实例没在运行，为 undefined；内容不对时抛 {@link RunFileError} */
+/** 读运行文件：没有这个文件时是实例没在运行，为 undefined；内容不对时抛错写明哪里不对与文件路径 */
 export async function readRunFile(file: string): Promise<RunInfo | undefined> {
   let text: string;
   try {
@@ -59,12 +54,12 @@ export async function readRunFile(file: string): Promise<RunInfo | undefined> {
   try {
     value = JSON.parse(text);
   } catch {
-    throw new RunFileError(`The run file is not JSON: ${file}`);
+    throw new Error(`The run file is not JSON: ${file}`);
   }
   const { url, cookie } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
   if (typeof url !== 'string' || URL.parse(url)?.protocol !== 'http:') {
-    throw new RunFileError(`The run file has no http url: ${file}`);
+    throw new Error(`The run file has no http url: ${file}`);
   }
-  if (typeof cookie !== 'string' || cookie === '') throw new RunFileError(`The run file has no cookie: ${file}`);
+  if (typeof cookie !== 'string' || cookie === '') throw new Error(`The run file has no cookie: ${file}`);
   return { url, cookie };
 }

@@ -8,7 +8,6 @@ export default defineLocale<Source>()({
   badVersion: 'Invalid version: {name}@{version}',
   noTargets: 'No update targets given',
   duplicateTarget: 'The same package was given more than once: {name}',
-  tooManyTargets: 'Too many update targets: the arguments exceed {budget} bytes in total; submit them in batches',
   npmDisk: 'Not enough disk space (ENOSPC): free some space and retry',
   npmPermission:
     'No write permission (EACCES): give the project directory and the npm cache directory (see npm config get cache) back to the user running this application, then retry; do not use sudo',
@@ -60,8 +59,8 @@ export default defineLocale<Source>()({
     'Installed {target}; the package manager is stopping and did not wait for it to load; see the plugin list for the result',
   installedLoaded: 'Installed and loaded: {target}',
   installedNotLoaded:
-    'Installed into {where}, but although it declares itself a plugin it was not loaded; check its keywords, its entry export, and that the name in its definition matches the package name',
-  installedLoadFailed: 'Installed into {where}, but it did not load: {reason}',
+    'Installed into node_modules, but although it declares itself a plugin it was not loaded; check its keywords, its entry export, and that the name in its definition matches the package name',
+  installedLoadFailed: 'Installed into node_modules, but it did not load: {reason}',
   installedNameTakenByHost:
     'Installed {target}, but the host has already registered a plugin of the same name directly, so this package was not loaded',
   installedNonPlugin: 'Installed {target} (not a plugin package, so it does not appear in the plugin list)',

@@ -96,7 +96,7 @@ npm start
 
 ### 探测本机的 Ollama
 
-`minimal` 与 `standard` 档在问对话模型之前探一次本机的 Ollama：设了 `OLLAMA_HOST`（Ollama 自己的地址变量）时探它，否则探 `http://127.0.0.1:11434`；请求 `/api/tags`，1 秒内没有像样的回应就当没有；项目脚手架在这 1 秒内对每个模型并发请求 `/api/show`，查询模型能力。`OLLAMA_HOST` 的写法与 Ollama 一致：不写协议按 `http`、端口默认 11434，写了 `http://` 或 `https://` 的用协议的默认端口；解析不了时脚手架退出，写明怎么改。
+`minimal` 与 `standard` 档在问对话模型之前探一次本机的 Ollama：设了 `OLLAMA_HOST`（Ollama 自己的地址变量）时探它，否则探 `http://127.0.0.1:11434`；请求 `/api/tags`，1 秒内没有像样的回应就当没有；项目脚手架在这 1 秒内对每个模型并发请求 `/api/show`，查询模型能力。`OLLAMA_HOST` 的写法与 Ollama 一致：两端的引号去掉；不写协议按 `http`、端口默认 11434（只写 `ollama.com` 的是 `https://ollama.com`），写了小写的 `http://` 或 `https://` 的用协议的默认端口（大写的协议名照样认，端口仍默认 11434）；只写端口（如 `:11434`）的连本机，不带方括号的 IPv6（如 `::1`）照样认，端口不是 0 至 65535 的整数时用默认端口；协议不是 `http`、`https` 或拼不成地址时脚手架退出，写明怎么改。
 
 - 探到了：打印「探到 Ollama（地址），零 key 可用」，对话模型默认 Ollama，语义记忆默认「要」并用 Ollama Embedding。
 - 用到 Ollama 时，结尾的「下一步」列出启动前要下载的模型：Ollama 里还没有对话模型时提示 `ollama pull <对话模型名>`（判据与 Ollama 对话模型插件相同：`/api/show` 报的能力里没有 `completion` 的嵌入模型不算，查不到能力的算）；语义记忆用 Ollama Embedding 而里面没有 `nomic-embed-text` 时提示 `ollama pull nomic-embed-text`。

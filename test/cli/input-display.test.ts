@@ -227,6 +227,16 @@ it.each([
   expect(s.instance.called('turn/send')[0].params.content).toBe('甲\n乙');
 });
 
+it.each([
+  ['Alt+Enter', '\x1b\r'],
+  ['Alt+Ctrl+J', '\x1b\n'],
+  ['Ctrl+J', '\n'],
+])('按 %s 时按换行处理', async (_, sequence) => {
+  const s = await open();
+  await s.write(`甲${sequence}乙\r`);
+  expect(s.instance.called('turn/send')[0].params.content).toBe('甲\n乙');
+});
+
 it('跨块的 Shift+Enter 只匹配完整编码，其他按键仍按原顺序输入', async () => {
   const s = await open();
   await s.write('甲\x1b[27;2;1');

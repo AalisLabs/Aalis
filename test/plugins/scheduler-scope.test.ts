@@ -142,6 +142,17 @@ describe('删、停、恢复', () => {
     expect(judged).toEqual([...Array(3).fill([byA]), ...Array(3).fill([byAB]), ...Array(3).fill([none])]);
   });
 
+  it('一次性任务不能暂停；照暂停工具说明里的做法先删再建，能改它的时间', async () => {
+    const { service, call } = await setup();
+    const once = (delaySeconds: number) => ({ name: 'zz-once', content: '<提醒>', delaySeconds });
+    expect(await call('scheduler_create_job', once(3600))).toMatchObject({ ok: true });
+    const before = Date.parse(service.getJobs()[0].runAt!);
+    expect(await call('scheduler_pause_job', { name: 'zz-once' })).toMatchObject({ ok: false });
+    expect(await call('scheduler_remove_job', { name: 'zz-once' })).toMatchObject({ ok: true });
+    expect(await call('scheduler_create_job', once(7200))).toMatchObject({ ok: true });
+    expect(Date.parse(service.getJobs()[0].runAt!) - before).toBeGreaterThanOrEqual(3_600_000);
+  });
+
   it('不放行时报原因、不动任务；没有这个任务的回不存在、不交判定', async () => {
     const { service, call, judged, names, refuse } = await setup();
     service.addJob({ ...hourly('zz-b'), sessionId: HERE, platform: 'onebot', enabled: true, people: ['onebot:30002'] });

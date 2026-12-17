@@ -43,6 +43,14 @@ describe('trigger-laya 配置解析', () => {
     });
   });
 
+  it.each([0, -3, 2.5])('历史行数 %j 不是正整数时用默认的 80 行，写一条告警', historyRows => {
+    const warnings: string[] = [];
+    expect(
+      normalizeConfig(parseConfig(configSchema, { historyRows }, { warn: w => warnings.push(w) })).historyRows,
+    ).toBe(80);
+    expect(warnings).toEqual([expect.stringContaining('historyRows')]);
+  });
+
   it('小于一秒的正禁言时长至少禁言一秒', () => {
     expect(readConfig({ muteTimeSeconds: 0.5 }).muteTimeSeconds).toBe(1);
   });
