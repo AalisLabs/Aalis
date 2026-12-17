@@ -218,7 +218,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(process.listeners('exit')).toHaveLength(exitHooks);
   }, 3000);
 
-  it('停完了的重启同样先等宿主的收尾落定（文件日志写完）再启动新进程', async () => {
+  it('停完了的重启同样先等宿主的收尾落定（文件日志写完）再启动新进程；等新进程就绪到了时限，放手退出之前再等一次', async () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -230,7 +230,7 @@ describe('createProcessRespawnStrategy', () => {
       },
     });
     await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
-    expect(order).toEqual(['收尾时已启动 0 个进程']);
+    expect(order).toEqual(['收尾时已启动 0 个进程', '收尾时已启动 1 个进程']);
     expect(spawned.calls).toBe(1);
   });
 
@@ -385,7 +385,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   });
 
-  it('停机没停完：先等宿主的收尾落定，启动新进程后当即 exit(0)，不等它报就绪，交给它的是没停完时的那份环境、不带交接令牌；带回滚凭据时说明不会自动回滚', async () => {
+  it('停机没停完：先等宿主的收尾落定，启动新进程后再等一次收尾就 exit(0)，不等它报就绪，交给它的是没停完时的那份环境、不带交接令牌；带回滚凭据时说明不会自动回滚', async () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -407,7 +407,7 @@ describe('createProcessRespawnStrategy', () => {
       rollback: { reason: 't', restore: [{ path: file, content: 'OLD' }] },
     });
     await expect(restarting).rejects.toMatchObject({ code: 0 });
-    expect(order).toEqual(['收尾时已启动 0 个进程']);
+    expect(order).toEqual(['收尾时已启动 0 个进程', '收尾时已启动 1 个进程']);
     expect(spawned.calls).toBe(1);
     expect(spawned.handoffs).toEqual([undefined]);
     expect(spawned.waits).toEqual(['1']);
@@ -460,6 +460,35 @@ describe('createProcessRespawnStrategy', () => {
     expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
+
+  // 以 0 退出之前的最后一步是宿主的收尾：致命错误的收尾开始之后它不再落定，建新进程、等它就绪、向父进程回报的这几段里
+  // 出的致命错误才不被这里的退出抢在前面（崩溃记录写不完、退出码成了 0）
+  it.each<[string, boolean]>([
+    ['停机没停完、建出了新进程', false],
+    ['停完了、新进程报了就绪', true],
+  ])(
+    '%s：向父进程报完就绪之后再等一次宿主的收尾，它不落定就不退出',
+    async (_, stopped) => {
+      connectToParent();
+      if (stopped) spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
+      const seen: string[] = [];
+      const strategy = createProcessRespawnStrategy({
+        name: 'aalis',
+        cwd: '/launch-dir',
+        readyTimeoutMs: 600_000,
+        beforeExit: () => {
+          seen.push(`已启动 ${spawned.calls} 个进程，${ipc.acked ? '报过就绪' : '没报就绪'}`);
+          return seen.length === 1 ? Promise.resolve() : new Promise<never>(() => {});
+        },
+      });
+      void Promise.resolve(strategy.restart({ stop: async () => stopped, signal: running })).catch(() => {});
+      await vi.waitFor(() => expect(seen).toHaveLength(2), 1500);
+      await new Promise(r => setTimeout(r, 20));
+      expect(seen).toEqual(['已启动 0 个进程，没报就绪', '已启动 1 个进程，报过就绪']);
+      expect(process.exit).not.toHaveBeenCalled();
+    },
+    3000,
+  );
 
   it('本进程连着父进程、新进程在就绪前夭折、回滚之后建出了旧版进程：向父进程报就绪，等发送的回调回来才 exit(1)', async () => {
     connectToParent();

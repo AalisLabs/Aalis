@@ -52,7 +52,9 @@ export interface RespawnOptions {
   readyTimeoutMs?: number;
   /**
    * 停机之后、启动新进程之前等到落定，出错时记一条、照样往下走：宿主在这里把文件日志写完。新进程一起来就轮转日志，
-   * 停机尾声的日志（停机没停完时「还在关的是谁」那一条）要先进 latest.log
+   * 停机尾声的日志（停机没停完时「还在关的是谁」那一条）要先进 latest.log。
+   * 策略自己以 0 退出的两处（停机没停完、建出新进程之后；新进程报了就绪或等到超时之后）在退出之前再等它一次，它落定之后
+   * 当即退出：宿主让它在致命错误的收尾开始之后不再落定，这次退出就不会抢在那次收尾前面
    */
   beforeExit?: () => Promise<void>;
   /**
@@ -118,6 +120,15 @@ function report(message: string, err: unknown): void {
   }
 }
 
+/** 等宿主的收尾落定；出错记一条、照样往下走 */
+async function settle(tag: string, beforeExit: RespawnOptions['beforeExit']): Promise<void> {
+  try {
+    await beforeExit?.();
+  } catch (err) {
+    report(`${tag} Error in the pre-exit step; restarting anyway:`, err);
+  }
+}
+
 /** 停掉 App，再等宿主的收尾落定；哪一步出错都记一条、照样往下走。交回停完了没有 */
 async function stopAndSettle(
   tag: string,
@@ -131,11 +142,7 @@ async function stopAndSettle(
     // 无法完全停止也要往下走：僵尸态比一次不完全的重启更糟
     report(`${tag} Error while stopping the app; restarting anyway:`, err);
   }
-  try {
-    await beforeExit?.();
-  } catch (err) {
-    report(`${tag} Error in the pre-exit step; restarting anyway:`, err);
-  }
+  await settle(tag, beforeExit);
   return stopped;
 }
 
@@ -186,6 +193,7 @@ export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' 
  * 重启时，还没向上一代报过就绪，上一代看到的只有它的退出，会把它当成没起来，去回滚安装集、再启动一份，而后继进程正跑在
  * 盘上那一版上。没有后继进程的各支（新进程夭折而没有回滚凭据、还原失败、重装失败、旧版进程建不出）不报。被停机打断的
  * 这里也不报：进程由那次停机结束，`start` 在停机的退出之前报，有意的停机不是新版起不来。
+ * 其中以 0 退出的两处（第 2 步、第 4 步等到 ready 或超时）报完之后、退出之前再等一次 `beforeExit`（见该选项的说明）。
  *
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
@@ -252,6 +260,8 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       const failure = await launch(opts.unstoppedEnv ?? {});
       if (failure) console.error(`${tag} Restart failed: the new process did not start (${failure.message}).`);
       else await reportReady();
+      // 本进程里还有没关完的插件，日志文件也还在本进程手里：建新进程、回报的这一段里记的日志与出的致命错误同样先等收尾
+      await settle(tag, opts.beforeExit);
       process.exit(failure ? 1 : 0);
     }
 
@@ -302,6 +312,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         // 通道已关时 Node 把 ERR_IPC_DISCONNECTED 交给上面的 'error' 监听，不在这里抛
         child.disconnect();
         await reportReady();
+        await settle(tag, opts.beforeExit);
         process.exit(0);
       }
     }
