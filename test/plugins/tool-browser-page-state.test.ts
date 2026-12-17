@@ -65,11 +65,14 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   });
   const main = {};
   let navigated: (frame: object) => void;
+  let loaded: () => void;
+  let title: string | undefined;
   let closed: () => void;
   const page = {
     mainFrame: () => main,
     on: (event: string, listener: (frame?: object) => void) => {
       if (event === 'framenavigated') navigated = listener;
+      if (event === 'domcontentloaded') loaded = listener;
       if (event === 'close') closed = listener;
     },
     setDefaultTimeout: () => {},
@@ -77,7 +80,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       url = u;
     },
     url: () => url,
-    title: async () => url,
+    title: async () => title ?? url,
     evaluate: async (fn: (arg: string | number) => unknown, arg?: string | number) =>
       arg === undefined ? `正文 ${url}` : fn(arg),
     $: async (selector: string) => {
@@ -155,12 +158,26 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       url = to;
       navigated(main);
     },
+    load: (text: string) => {
+      title = text;
+      loaded();
+    },
     capture,
     resume,
     close,
     count: () => open,
   };
 }
+it('网页自行跳转后，页面列表的标题跟着地址换，正文载入后再取一次', async () => {
+  const { navigate, load } = await setup();
+  expect(await panels.data('browser', 'pages')).toMatchObject([{ url: a, title: a }]);
+  navigate(b);
+  await vi.waitFor(async () => expect(await panels.data('browser', 'pages')).toMatchObject([{ url: b, title: b }]));
+  panels.invalidations.length = 0;
+  load('新标题');
+  await vi.waitFor(async () => expect(await panels.data('browser', 'pages')).toMatchObject([{ title: '新标题' }]));
+  expect(panels.invalidations.length).toBeGreaterThan(1);
+});
 it('网页自行跳转后，正文来源应是当前地址', async () => {
   const { navigate, call, pageId } = await setup();
   panels.invalidations.length = 0;

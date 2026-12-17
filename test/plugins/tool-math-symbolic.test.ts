@@ -101,6 +101,11 @@ describe('math_symbolic 交回的结果', () => {
     [{ operation: 'simplify', expression: '2x +* 3' }, { error: '符号计算失败: Value expected (char 5)' }],
     [{ operation: 'substitute', expression: 'x + 1' }, { error: 'substitute 需要 scope 提供变量赋值' }],
     [{ operation: 'evaluate', expression: 'x + 1', scope: { x: '1/0' } }, { error: 'scope.x 求值非有限数: Infinity' }],
+    [{ operation: 'evaluate', expression: '1/0\n2' }, { error: '符号计算失败: 求值结果不是有限数' }],
+    [
+      { operation: 'evaluate', expression: '1\n2' },
+      { expression: '1\n2', scope: {}, value: '[1, 2]' },
+    ],
   ])('%o', async (args, expected) => {
     expect(await callWithin(LIMIT, tool, args)).toEqual(expected);
   });

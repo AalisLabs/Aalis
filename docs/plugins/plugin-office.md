@@ -55,7 +55,7 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联
 
 ### Word (docx)
 
-创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到本机。标题级别须为 1 到 6 的整数。表头与数据行合计至少要有一个单元格。插图只给一边时按原图比例计算另一边，两边都省略时宽 400 像素，高按比例计算。读不出原图尺寸时，缺省宽、高分别取 400、300 像素。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
+创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到本机。标题级别与目录的最大标题级别须为 1 到 6 的整数，后者缺省 3。表头与数据行合计至少要有一个单元格。插图只给一边时按原图比例计算另一边，两边都省略时宽 400 像素，高按比例计算。读不出原图尺寸时，缺省宽、高分别取 400、300 像素。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
 
 ### Excel (xlsx)
 
@@ -69,13 +69,13 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联
 
 ### PowerPoint (pptx)
 
-创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度），定义自定义母版，保存到本机。`ppt_add_slide` 指定的母版须由当前文稿的模板或 `ppt_set_master` 定义，否则整批不添加。`ppt_add_chart` 至少需要一个数据系列，饼图和环形图只能有一个系列。散点图各系列共用一组数值横坐标，其他图表各系列的分类标签须逐项相同。每个系列须有 `name`、`labels` 与 `values`，其中 `values` 非空且与 `labels` 等长。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
+创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度，列数按最长的一行，较短的行补空格子），定义自定义母版（名称不能与已有的母版重复），保存到本机。`ppt_add_slide` 指定的母版须由当前文稿的模板或 `ppt_set_master` 定义，否则整批不添加。`ppt_add_chart` 至少需要一个数据系列，饼图和环形图只能有一个系列。散点图各系列共用一组数值横坐标，其他图表各系列的分类标签须逐项相同。每个系列须有 `name`、`labels` 与 `values`，其中 `values` 非空且与 `labels` 等长。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
 
 ### PDF
 
 两条路径：
 
-- `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 直接生成简单文本 PDF。左右页边距之和须小于页宽，上下页边距之和须小于页高。标准字体 Helvetica 和 Helvetica-Bold 使用 WinAnsi 编码，支持 `café`、`€` 等字符。含中文的文档可用 `pdf_convert` 转换。
+- `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 直接生成简单文本 PDF。页边距不能为负，左右之和须小于页宽，上下之和须小于页高；文字从上边距之下写起，写不进下边距之上时换页。标准字体 Helvetica 和 Helvetica-Bold 使用 WinAnsi 编码，支持 `café`、`€` 等字符。含中文的文档可用 `pdf_convert` 转换。
 - `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice。它与 `exec` 同一类：经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 按会话的档位在沙箱里或本机跑，声明 `sandboxed`，调用可以在 `_approval` 的 `request` 里申请出沙箱（见 [api-tools](../api/api-tools.md#申请参数)）；LibreOffice 的配置目录放在本会话临时区（`-env:UserInstallation`），沙箱里写得进，也不撞用户自己开着的 LibreOffice。交给 LibreOffice 的是本机文件视图给的真实路径，工作目录是输出目录，输出目录不在时先建出来。目标 PDF 取输入路径的文件名（输入是链接时取链接名），扩展名换为 `.pdf`。转换命令把 PDF 写入本次独用的会话临时目录。工具确认进程正常退出且产物带 PDF 文件头后，才通过本机文件视图写入目标，写入时沿用保存工具的检查点规则；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，自己不设超时（隔离档另有触及给的时长上限，见 [sandbox 服务](../services/sandbox.md)），中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
 
 ## 共享 docId

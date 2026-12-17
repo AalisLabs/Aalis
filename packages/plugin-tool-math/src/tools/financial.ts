@@ -38,10 +38,9 @@ export function registerFinancialTools(tools: BoundTools): void {
             rate: { type: 'number', description: '年利率（小数形式，如 0.05 表示 5%）' },
             periods: { type: 'number', description: '期数（年/月，视操作而定）' },
             periodsPerYear: { type: 'integer', description: '每年复利次数（默认 12）' },
-            payment: { type: 'number', description: '每期付款' },
             cashflows: { type: 'array', items: { type: 'number' }, description: '现金流序列（NPV/IRR）' },
             initialInvestment: { type: 'number', description: '初始投资' },
-            finalValue: { type: 'number', description: '最终价值' },
+            finalValue: { type: 'number', description: '最终价值；算现值时是期末一次收到的金额' },
             fixedCosts: { type: 'number', description: '固定成本' },
             pricePerUnit: { type: 'number', description: '单价' },
             costPerUnit: { type: 'number', description: '单位变动成本' },
@@ -65,7 +64,6 @@ export function registerFinancialTools(tools: BoundTools): void {
         rate,
         principal,
         finalValue,
-        payment,
         initialInvestment,
         fixedCosts,
         pricePerUnit,
@@ -169,7 +167,7 @@ export function registerFinancialTools(tools: BoundTools): void {
         }
 
         case 'present_value': {
-          const FV = finite(finalValue ?? payment);
+          const FV = finite(finalValue);
           const r = finite(rate);
           const t = finite(periods);
           const PV = FV / finite((1 + r) ** t);

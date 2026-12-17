@@ -475,7 +475,7 @@ async function run(caps: Caps): Promise<void> {
     const descriptions = await recognizeImages(
       uris,
       (uri, stop) => mediaService.describeImage(uri, { detailLevel: 'detailed', signal: stop }),
-      { timeoutMs: 30_000, signal },
+      { signal },
     );
     // 中止时 recognizeImages 回的是缺了描述的部分结果：抛中止原因
     signal?.throwIfAborted();
@@ -665,6 +665,7 @@ async function run(caps: Caps): Promise<void> {
     // 没有其间写好的图片描述，整表写回会把它冲掉
     const own = new Map<number, string>();
     let received = false;
+    const generation = sessionManager.use.generationOf(msg.sessionId);
     for (let i = 0; i < msg.attachments.length; i++) {
       if (signal.aborted) break;
       const att = msg.attachments[i];
@@ -688,6 +689,8 @@ async function run(caps: Caps): Promise<void> {
           continue;
         }
 
+        // 下载期间会话删过的，这条消息会被放掉，它的附件不存进新一代
+        if (sessionManager.use.generationOf(msg.sessionId) !== generation) break;
         let landed = att.data;
         if (!stored) {
           landed = await attachments.write(

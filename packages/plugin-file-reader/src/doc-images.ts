@@ -6,7 +6,7 @@
 // ============================================================
 
 interface RecognizeOptions {
-  /** 整体时间预算（毫秒，可选）；到时在飞的识别随之中止，返回已得到的描述 */
+  /** 整体时间预算（毫秒），不给时 30 秒；到时在飞的识别随之中止，返回已得到的描述 */
   timeoutMs?: number;
   /** 调用方的中止信号（可选）：断开时在飞的识别随之中止，返回已得到的描述 */
   signal?: AbortSignal;
@@ -21,17 +21,17 @@ interface RecognizeOptions {
  */
 export async function recognizeImages(
   targets: string[],
-  describe: (uri: string, signal: AbortSignal | undefined) => Promise<string>,
-  opts: RecognizeOptions = {},
+  describe: (uri: string, signal: AbortSignal) => Promise<string>,
+  { timeoutMs = 30_000, signal: caller }: RecognizeOptions = {},
 ): Promise<string[]> {
   // 按原始下标写入，最终 filter 掉空位以保序
   const slots: Array<string | undefined> = new Array(targets.length);
-  const deadline = opts.timeoutMs && opts.timeoutMs > 0 ? AbortSignal.timeout(opts.timeoutMs) : undefined;
-  const signal = deadline && opts.signal ? AbortSignal.any([deadline, opts.signal]) : (deadline ?? opts.signal);
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = caller ? AbortSignal.any([deadline, caller]) : deadline;
 
   let next = 0;
   const worker = async (): Promise<void> => {
-    while (!signal?.aborted) {
+    while (!signal.aborted) {
       const i = next++;
       if (i >= targets.length) return;
       try {

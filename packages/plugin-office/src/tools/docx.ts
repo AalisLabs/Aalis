@@ -604,7 +604,7 @@ export function registerDocxTools(
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             title: { type: 'string', description: '目录标题，默认"目录"' },
-            maxLevel: { type: 'number', description: '最大标题级别，默认 3' },
+            maxLevel: { type: 'integer', description: '最大标题级别 1-6，默认 3' },
           },
           required: ['docId'],
         },
@@ -612,8 +612,9 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { docId, title, maxLevel } = args as { docId: string; title?: string; maxLevel?: number };
+      const { docId, title, maxLevel = 3 } = args as { docId: string; title?: string; maxLevel?: number };
       const { state } = documentOf(docId);
+      if (maxLevel < 1 || maxLevel > 6) throw new Error('最大标题级别须为 1 到 6 的整数');
       state.sections.push(
         new Paragraph({
           heading: HeadingLevel.HEADING_1,
@@ -623,7 +624,7 @@ export function registerDocxTools(
       state.sections.push(
         new TableOfContents('TOC', {
           hyperlink: true,
-          headingStyleRange: `1-${maxLevel || 3}`,
+          headingStyleRange: `1-${maxLevel}`,
         }),
       );
       return JSON.stringify({ success: true, message: '目录已添加（在 Word 中打开后请更新域以显示页码）' });

@@ -158,6 +158,7 @@ function compute(args: {
           )
             throw new Error('求值结果不是有限数');
           if (math.isMatrix(value)) value.forEach(check);
+          if (math.isResultSet(value)) value.entries.forEach(check);
         };
         check(result);
         return JSON.stringify({

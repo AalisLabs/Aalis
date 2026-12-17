@@ -96,7 +96,6 @@ it('金融计算按操作选用本金与终值，月数取最近的整数', asyn
       principal: 10,
       initialInvestment: 4,
       finalValue: 20,
-      payment: 3,
       rate: 0,
       periods: 1.5,
     });
@@ -436,6 +435,82 @@ it('两行成比例的整数矩阵秩为 1', async () => {
       ],
     }),
   ).toEqual({ rank: 1 });
+});
+it.each([
+  [
+    '常数项小',
+    [
+      [8, -5, -4],
+      [-10, 6, 4],
+      [2, 0, 4],
+    ],
+    [2, 4],
+  ],
+  [
+    '解很大而常数项很小',
+    [
+      [3, -1, 0],
+      [7, -2, 1000],
+      [-9, 4, 3000],
+    ],
+    [1000, 3000],
+  ],
+  [
+    '解很大而系数与常数项都小',
+    [
+      [-5, 6, -4],
+      [6, -4, 2614696],
+      [4, -2, 2287858],
+    ],
+    [980510, 817091],
+  ],
+  [
+    '各行量级相差很大',
+    [
+      [1e6, 1e6, 3e6],
+      [1, -1, -1],
+      [1e-6, 2e-6, 5e-6],
+    ],
+    [1, 2],
+  ],
+])('方程多于未知数且相容时给出唯一解：%s', async (_label, coefficients, solution) => {
+  const result = await calculate('equation', { operation: 'system_linear', coefficients });
+  expect(result).toMatchObject({ type: '唯一解', solution: solution.map(x => expect.closeTo(x, 8)) });
+});
+it('方程与未知数一样多时不拿残差判无解，各行量级相差很大也给唯一解', async () => {
+  const coefficients = [
+    [-0.005, 0.008, -0.007, -0.008, 0.001],
+    [-400, 0, -900, 600, 500],
+    [-9000, 7000, 3000, -7000, 8000],
+    [-800, 300, -800, -600, -100],
+  ];
+  const result = await calculate('equation', { operation: 'system_linear', coefficients });
+  expect(result).toMatchObject({
+    type: '唯一解',
+    solution: [-0.6729264476, 1.1335419927, 0.4397496088, 1.0443401148].map(x => expect.closeTo(x, 9)),
+  });
+});
+it('方程多于未知数，其中一个差百万分之一也算无解', async () => {
+  const coefficients = [
+    [3, -1, 0],
+    [7, -2, 1000],
+    [-9, 4, 3000.003],
+  ];
+  expect(await calculate('equation', { operation: 'system_linear', coefficients })).toMatchObject({
+    type: expect.stringContaining('无解'),
+  });
+});
+it('主元不在对角线上时自由变量取零核对，仍判无穷多解', async () => {
+  const coefficients = [
+    [0, 1, 1, 2],
+    [0, 2, 3, 5],
+    [0, 3, 4, 7],
+  ];
+  expect((await calculate('equation', { operation: 'system_linear', coefficients })).type).toContain('秩=2');
+});
+it('算现值要给期末金额，每期付款不当成它', async () => {
+  const args = { operation: 'present_value', payment: 100, periods: 3, rate: 0 };
+  expect(await calculate('financial', args)).toHaveProperty('error');
 });
 it('重复的方程不能给出唯一解', async () => {
   const result = await calculate('equation', {

@@ -15,6 +15,7 @@ import { documentPath, type OfficeLocal, saveLocal, saveParameters } from '../ut
 interface PdfState {
   pdfDoc: PDFDocument;
   margin: number;
+  /** 下一行文字的上沿 */
   cursorY: number;
   pageWidth: number;
   pageHeight: number;
@@ -70,7 +71,8 @@ export function registerPdfTools(
       const { filename, title, author, pageSize = 'A4', margin = 50 } = args as Create;
       documentPath(filename);
       const [w, h] = PageSizes[pageSize];
-      if (margin * 2 >= Math.min(w, h)) throw new Error('两侧页边距之和必须小于页面的宽度和高度');
+      if (margin < 0 || margin * 2 >= Math.min(w, h))
+        throw new Error('页边距不能为负，两侧之和必须小于页面的宽度和高度');
       const pdfDoc = await PDFDocument.create();
       if (title) pdfDoc.setTitle(title);
       if (author) pdfDoc.setAuthor(author);
@@ -146,9 +148,10 @@ export function registerPdfTools(
       // 全部行都能编码后才允许翻页和绘制。
       for (const line of lines) font.encodeText(line);
       let page = state.pdfDoc.getPage(state.pdfDoc.getPageCount() - 1);
+      const ascent = font.heightAtSize(fontSize, { descender: false });
       for (const line of lines) {
-        if (state.cursorY < state.margin) page = addPage(state);
-        page.drawText(line, { x, y: state.cursorY, size: fontSize, font, color });
+        if (state.cursorY - ascent < state.margin) page = addPage(state);
+        page.drawText(line, { x, y: state.cursorY - ascent, size: fontSize, font, color });
         state.cursorY -= fontSize * 1.4;
       }
 

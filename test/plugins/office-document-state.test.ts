@@ -107,7 +107,8 @@ it('只设上界的整数验证允许负值', async () => {
   await run('set_validation', { range: 'A1', type: 'whole', max: 5 });
   expect(cell('A1').dataValidation.operator).toBe('lessThanOrEqual');
 });
-it('创建 PDF 时两侧页边距之和必须小于页面尺寸', async () => {
+it('创建 PDF 时页边距不能为负，两侧之和必须小于页面尺寸', async () => {
+  await expect(start('pdf', 'c.pdf', undefined, { margin: -1 })).rejects.toThrow(/页边距/);
   await expect(start('pdf', 'a.pdf', undefined, { margin: 900 })).rejects.toThrow(/页边距/);
   const letter = (margin: number) => start('pdf', 'b.pdf', undefined, { pageSize: 'Letter', margin });
   await expect(letter(306)).rejects.toThrow(/页边距/);
@@ -197,7 +198,8 @@ it.each([
   const state = doc as { pdfDoc: { getPage(i: number): { getContentStream(): { getContentsString(): string } } } };
   const stream = state.pdfDoc.getPage(0).getContentStream().getContentsString();
   expect(stream).toContain(command);
-  expect(stream).toContain('1 0 0 1 0 791.89 Tm');
+  const baseline = Number(/1 0 0 1 0 (\S+) Tm/.exec(stream)![1]);
+  expect(baseline, '首行的字形在上边距之下').toBeCloseTo(841.89 - 50 - 12 * 0.718, 2);
 });
 it('图表工具不声称已核实数据', async () => {
   const { run } = await start();
@@ -408,6 +410,67 @@ it('幻灯片短表保留指定位置，含表头的多行表按高度向上移'
   const savedY = Number(xml(/slides\/slide1\.xml$/).match(/<p:xfrm><a:off x="\d+" y="(\d+)"/)?.[1]) / 914400;
   expect(savedY).toBe(4);
 });
+it('PDF 一行写不进下边距之上时换页，新页的首行同样在上边距之下', async () => {
+  const { run, doc } = await start('pdf', 'a.pdf', undefined, { margin: 0 });
+  const state = doc as {
+    cursorY: number;
+    pdfDoc: { getPageCount(): number; getPage(i: number): { getContentStream(): { getContentsString(): string } } };
+  };
+  const height = 12 * 0.718;
+  state.cursorY = height + 0.01;
+  await run('add_text', { text: 'fits' });
+  expect(state.pdfDoc.getPageCount()).toBe(1);
+  state.cursorY = height - 0.01;
+  await run('add_text', { text: 'next' });
+  expect(state.pdfDoc.getPageCount()).toBe(2);
+  const stream = state.pdfDoc.getPage(1).getContentStream().getContentsString();
+  expect(Number(/1 0 0 1 0 (\S+) Tm/.exec(stream)![1])).toBeCloseTo(841.89 - height, 2);
+});
+
+it('幻灯片表格的表头或数据行较短时补空格子，列数按最长的一行', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  await run('add_table', { headers: ['商品'], rows: [['茶', 10, null], ['水']], headerColor: 'ABCDEF' });
+  await run('add_table', { headers: ['商品', '数量'], rows: [['茶']] });
+  await run('save', {});
+  const slide = xml(/slide1\.xml$/);
+  const rows = Array.from(slide.matchAll(/<a:tr .*?<\/a:tr>/gs), r => r[0]);
+  expect(rows.map(row => row.match(/<a:tc[ >]/g)?.length)).toEqual([3, 3, 3, 2, 2]);
+  expect(slide.match(/<a:gridCol /g), '两张表各自的列数').toHaveLength(3 + 2);
+  expect(rows[0].match(/ABCDEF/g), '补的表头格子同样有底色').toHaveLength(3);
+});
+
+it('幻灯片文字的颜色给空串、字号给零时按没给算', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  await run('add_text', { text: '甲', color: '', fontSize: 0 });
+  await run('add_text', { richText: [{ text: '乙', color: '', fontSize: 0 }] });
+  await run('save', {});
+  expect(xml(/slide1\.xml$/)).not.toMatch(/srgbClr val=""|sz="0"/);
+});
+
+it('幻灯片母版重名时拒绝，已定义的和模板自带的都算', async () => {
+  const { run, xml } = await start('ppt', 'sample.pptx', undefined, { template: 'clean' });
+  await run('set_master', { name: '模板', objects: [{ type: 'text', text: '旧版' }] });
+  for (const name of ['模板', 'title']) await expect(run('set_master', { name })).rejects.toThrow(/已定义/);
+  await run('add_slide', { masterName: '模板' });
+  await run('save', {});
+  expect(xml(/slideLayouts\/.*\.xml$/)).toContain('旧版');
+});
+
+it('Word 目录的最大标题级别限一到六，省略时取三', async () => {
+  const { run, xml, tools } = await start('doc');
+  for (const maxLevel of [0, 7]) await expect(run('add_toc', { maxLevel })).rejects.toThrow(/级别/);
+  await run('add_toc', { maxLevel: 6 });
+  await run('add_toc', {});
+  await run('save', {});
+  expect(Array.from(xml(/word\/document\.xml$/).matchAll(/&quot;1-(\d+)&quot;/g), m => m[1])).toEqual(['6', '3']);
+  expect(tools.get('doc_add_toc')!.definition.function.parameters).toHaveProperty(
+    'properties.maxLevel.type',
+    'integer',
+  );
+});
+
 it.each(['doc', 'excel', 'ppt', 'pdf'])('创建 %s 拒绝空白文件名', async kind => {
   for (const name of ['', '  ']) await expect(start(kind, name)).rejects.toThrow(/路径/);
 });

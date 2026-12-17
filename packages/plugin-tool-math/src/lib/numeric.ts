@@ -41,7 +41,7 @@ export function resultJson(result: object): string {
 }
 
 /** 消元的舍入误差随规模累积。按原矩阵各列的量级分别判零，常数列与其他列不抬高微小列的阈值。 */
-export function columnTolerance(matrix: number[][], col: number): number {
+function columnTolerance(matrix: number[][], col: number): number {
   let scale = 0;
   for (const row of matrix) scale = Math.max(scale, Math.abs(row[col]));
   return scale * Number.EPSILON * Math.max(matrix.length, matrix[0].length);

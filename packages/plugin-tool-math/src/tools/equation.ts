@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { assertMatrix, columnTolerance, finite, operationHandler, pivotIndex, resultJson } from '../lib/numeric.js';
+import { assertMatrix, finite, operationHandler, pivotIndex, resultJson } from '../lib/numeric.js';
 
 const operations = ['linear', 'quadratic', 'cubic', 'system_linear', 'proportion'] as const;
 export function registerEquationTools(tools: BoundTools): void {
@@ -196,6 +196,8 @@ function solveLinearSystem(augmented: number[][]): { solution?: number[]; type: 
 
   // 前向消元
   let pivotRow = 0;
+  /** 各主元行解出的变量 */
+  const solved: number[] = [];
   for (let col = 0; col < n && pivotRow < m; col++) {
     const maxRow = pivotIndex(a, augmented, pivotRow, col);
     if (maxRow < 0) continue;
@@ -209,29 +211,25 @@ function solveLinearSystem(augmented: number[][]): { solution?: number[]; type: 
         a[row][j] -= factor * a[pivotRow][j];
       }
     }
+    solved.push(col);
     pivotRow++;
   }
 
-  // 回代检查
   const rank = pivotRow;
-  // 检查是否有矛盾行（0 0 ... 0 | non-zero）
-  const tolerance = columnTolerance(augmented, n);
-  for (let row = rank; row < m; row++) {
-    if (Math.abs(finite(a[row][n])) > tolerance) {
-      return { type: '无解（矛盾方程）' };
-    }
+  const solution: number[] = Array(n).fill(0);
+  for (let row = 0; row < rank; row++) solution[solved[row]] = finite(a[row][n] / a[row][solved[row]]);
+
+  // 有多出来的方程时，把解代回原方程核对（自由变量取 0）。消元的误差随解的大小放大，不能只按矩阵的量级判消元剩下的常数。
+  const largest = Math.max(...solution.map(Math.abs));
+  for (const row of rank < m ? augmented : []) {
+    const residual = row.reduce((left, v, j) => (j < n ? left + v * solution[j] : left - v), 0);
+    const size = Math.max(...row.slice(0, n).map(Math.abs)) * largest + Math.abs(row[n]);
+    if (Math.abs(finite(residual)) > 1e-13 * size) return { type: '无解（矛盾方程）' };
   }
 
   if (rank < n) {
     return { type: `无穷多解（秩=${rank}，变量数=${n}，自由变量=${n - rank}个）` };
   }
 
-  // 唯一解
-  const solution: number[] = [];
-  const variables: string[] = [];
-  for (let i = 0; i < n; i++) {
-    solution.push(a[i][n] / a[i][i]);
-    variables.push(`x${i + 1}`);
-  }
-  return { type: '唯一解', solution, variables };
+  return { type: '唯一解', solution, variables: solution.map((_, i) => `x${i + 1}`) };
 }

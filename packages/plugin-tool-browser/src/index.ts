@@ -525,9 +525,18 @@ function runBrowserTools(caps: Caps): void {
         occupied.delete(slot);
         forgetPage(newId);
       });
+      // 页面自己跳转时标题跟着地址换：换地址的当下新页面的标题可能还没解析出来，载入正文之后再取一次
+      const navigated = () => {
+        browserPage.invalidate();
+        refreshTitle(slot, (_, run) => run()).then(
+          () => browserPage.invalidate(),
+          () => {}, // 页面这时关掉了，它也不在列表里了
+        );
+      };
       page.on('framenavigated', frame => {
-        if (frame === page.mainFrame()) browserPage.invalidate();
+        if (frame === page.mainFrame()) navigated();
       });
+      page.on('domcontentloaded', navigated);
       pages.set(newId, slot);
       browserPage.invalidate();
       // 不等 work 做完：finally 在登记的同一拍里把它从 opening 摘掉，这一页不会在页面表与 opening 里重复算

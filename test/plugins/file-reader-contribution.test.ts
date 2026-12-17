@@ -8,13 +8,7 @@ import { type MediaService, media, sessionAttachments } from '../../packages/api
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type AccessVerdict, sessionManager } from '../../packages/api-session-manager/src/index.js';
-import {
-  type StorageEntry,
-  type StorageListResult,
-  type StorageService,
-  type StorageStat,
-  storage,
-} from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, toolFailed, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
 import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
@@ -34,7 +28,7 @@ import {
 import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { memoryReadStream } from '../fixtures/memory-files.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -51,93 +45,19 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   - 会话有文件 + 本轮无新上传 → 「历史上传文件」清单
 //   - 本轮有新上传（这一轮输入的附件里有本会话收到的文件的附件地址）→ 「本轮新上传」清单
 //   - 会话无文件 / 无 sessionId → 不注入
-// 上传面走插件挂在输入阶段（agent:input:before）的处理；存储面用最小内存 storage，会话附件服务（会话管理里的那一份实现）
+// 上传面走插件挂在输入阶段（agent:input:before）的处理；存储面用内存 storage，会话附件服务（会话管理里的那一份实现）
 // 接在它上面，不碰真实文件系统。
 // ════════════════════════════════════════════════════════════
-
-const FIXED_TIME = '2026-01-01T00:00:00.000Z';
 
 /** 网络服务的配置：关掉只放行公网地址，只为连本机的上游桩 */
 const LOCAL_UPSTREAM = { policy: { blockPrivate: false } };
 
-/** 最小内存 storage：只实现 file-reader 与会话附件实际调用的 list/stat/readFile/createReadStream/writeFile/delete；reads 记下读过的地址。 */
-function createMemoryStorage(): StorageService & { reads: string[] } {
-  const files = new Map<string, Buffer>();
-  const reads: string[] = [];
-
-  const relPath = (uri: string): string => uri.slice(uri.indexOf(':/') + 1);
-  const extOf = (name: string): string => {
-    const i = name.lastIndexOf('.');
-    return i > 0 ? name.slice(i) : '';
-  };
-  const isDir = (uri: string): boolean => {
-    for (const key of files.keys()) if (key.startsWith(`${uri}/`)) return true;
-    return false;
-  };
-  const makeEntry = (uri: string, directory: boolean, size: number): StorageEntry => {
-    const name = uri.slice(uri.lastIndexOf('/') + 1);
-    return {
-      name,
-      path: relPath(uri),
-      uri,
-      isDirectory: directory,
-      size,
-      mtime: FIXED_TIME,
-      ext: directory ? '' : extOf(name),
-    };
-  };
-
-  return {
-    reads,
-    async list(uri: string): Promise<StorageListResult> {
-      const prefix = `${uri}/`;
-      const seen = new Map<string, StorageEntry>();
-      for (const [key, buf] of files) {
-        if (!key.startsWith(prefix)) continue;
-        const rest = key.slice(prefix.length);
-        const slash = rest.indexOf('/');
-        const childUri = slash === -1 ? key : `${prefix}${rest.slice(0, slash)}`;
-        if (!seen.has(childUri)) seen.set(childUri, makeEntry(childUri, slash !== -1, slash === -1 ? buf.length : 0));
-      }
-      if (seen.size === 0) throw new Error(`目录不存在: ${uri}`);
-      return { path: relPath(uri), entries: [...seen.values()] };
-    },
-    async stat(uri: string): Promise<StorageStat> {
-      const buf = files.get(uri);
-      if (!buf && !isDir(uri)) throw new Error(`不存在: ${uri}`);
-      const entry = makeEntry(uri, !buf, buf?.length ?? 0);
-      return { ...entry, birthtime: FIXED_TIME };
-    },
-    async readFile(uri: string, encoding?: BufferEncoding): Promise<string | Buffer> {
-      reads.push(uri);
-      const buf = files.get(uri);
-      if (!buf) throw new Error(`文件不存在: ${uri}`);
-      return encoding ? buf.toString(encoding) : buf;
-    },
-    async writeFile(uri: string, data: string | Buffer): Promise<void> {
-      files.set(uri, typeof data === 'string' ? Buffer.from(data, 'utf-8') : Buffer.from(data));
-    },
-    async delete(uri: string): Promise<void> {
-      files.delete(uri);
-      for (const key of [...files.keys()]) if (key.startsWith(`${uri}/`)) files.delete(key);
-    },
-    async rename(): Promise<string> {
-      throw new Error('测试桩不支持 rename');
-    },
-    async move(): Promise<string> {
-      throw new Error('测试桩不支持 move');
-    },
-    async mkdir(): Promise<string> {
-      throw new Error('测试桩不支持 mkdir');
-    },
-    createReadStream: memoryReadStream,
-  };
-}
-
 interface Fixture {
   app: App;
-  /** 宿主侧的内存 storage 桩（插件装卸期间不换） */
-  store: StorageService & { reads: string[] };
+  /** 宿主侧的内存 storage（插件装卸期间不换） */
+  store: StorageService;
+  /** 从它读过的地址 */
+  reads: string[];
   /** 组装器要的两样能力：收集贡献 + 记日志 */
   promptCaps: PromptAssemblyCaps;
   /** 当前有提供者的全部服务名 */
@@ -172,13 +92,22 @@ async function setup(
     network?: Record<string, unknown>;
     signal?: AbortSignal;
     take?: AccessVerdict;
+    generationOf?: () => number;
   } = {},
 ): Promise<Fixture> {
   const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   await registerNetwork(app, opts.network);
   const host = app.bind({ provide, services, contributions, hooks, logger });
-  const store = createMemoryStorage();
+  const reads: string[] = [];
+  const files = memoryStorage(new Map());
+  const store = {
+    ...files,
+    readFile: (async (uri: string, encoding?: BufferEncoding) => {
+      reads.push(uri);
+      return encoding ? files.readFile(uri, encoding) : files.readFile(uri);
+    }) as typeof files.readFile,
+  };
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   if (opts.media) host.provide.use(media, opts.media as MediaService);
@@ -186,6 +115,7 @@ async function setup(
   host.provide.use(sessionManager, {
     ...sessionTableManager(opts.sessions ?? []),
     ...(take ? { canAccess: () => take } : {}),
+    ...(opts.generationOf ? { generationOf: opts.generationOf } : {}),
   });
   const { owners } = opts;
   if (owners) {
@@ -210,6 +140,7 @@ async function setup(
   return {
     app,
     store,
+    reads,
     promptCaps: { contributions: host.contributions, logger: host.logger },
     serviceNames: () => host.services.use.names(),
     async upload(sessionId: string, name: string, content: string | Buffer, mimeType = 'text/plain') {
@@ -683,7 +614,7 @@ describe('plugin-file-reader: PDF 抽文本（unpdf）', () => {
       expect(desc).toContain('--- 文件内容 ---');
       expect(desc).toContain('Hello unpdf');
       expect(ref).toMatch(/^attachments:\/s-pdf\/hello\.[0-9a-f]{16}\.pdf$/);
-      expect(fx.store.reads).not.toContain(ref);
+      expect(fx.reads).not.toContain(ref);
     } finally {
       await fx.dispose();
     }
@@ -1280,6 +1211,26 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
     }
   });
 
+  it('下载期间会话删了又按同一编号建档：旧消息的文件不存进新的会话', async () => {
+    let generation = 0;
+    const server = createServer((_req, res) => {
+      generation++;
+      res.end('hi');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const fx = await setup({}, { network: LOCAL_UPSTREAM, generationOf: () => generation });
+    try {
+      const data = `http://127.0.0.1:${(server.address() as AddressInfo).port}/old.txt`;
+      const { message } = await fx.attach('s-q', { kind: 'file', data, name: 'old.txt' });
+      expect(generation).toBe(1);
+      expect(message.attachments?.[0]?.data).toBe(data);
+      await expect(fx.store.list('attachments:/s-q')).rejects.toThrow('ENOENT');
+    } finally {
+      await fx.dispose();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   it('网址的文件超过上限：声明的长度超限的不读响应体，没声明长度的读到超限就停', async () => {
     // 两条路由都只发一部分就一直不回：没按上限停下的话，要等满下载时限才报出处理失败
     const server = createServer((req, res) => {
@@ -1359,7 +1310,7 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       const { desc } = await fx.attach('s-q', { kind: 'file', data: uri, name: 'big.txt' });
       expect(desc).toContain('[文件: big.txt - 超过大小限制');
       expect(desc.endsWith(` | ref:${uri}]`)).toBe(true);
-      expect(fx.store.reads).not.toContain(uri);
+      expect(fx.reads).not.toContain(uri);
     } finally {
       await fx.dispose();
     }
@@ -1442,7 +1393,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
       const read = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: 's-r' }));
       expect(toolFailed(read.content)).toBe(true);
       expect(read.content).toContain('读不了 big.txt：超过大小限制 (> 0.5 MiB)');
-      expect(fx.store.reads).not.toContain(ref);
+      expect(fx.reads).not.toContain(ref);
     } finally {
       await fx.dispose();
     }

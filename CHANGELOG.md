@@ -523,6 +523,10 @@
 - @aalis/plugin-user-relation：实体只改空格、标点的改名之后，按原名仍搜得到；重写摘要期间别名有变化时不写回旧摘要；因识别附件而晚归档的旧消息不再把昵称改回去；`/relation forget-me`、`compress` 与 `maintain` 中途换了记忆服务时仍改开头那一份图；「淘汰回落目标」在配置里限 0.1 到 1，超出时拒绝，原先低于 0.1 时悄悄按 0.1 算。联系评分只留贡献最高的几条路径，不再把全部路径存下来排序。
 - @aalis/plugin-user-profile：模型同一次对一条事实又删又改时按改算，编号、分类与时效都留着，原先临时近况会变成长期事实。
 - 给模型的工具说明与实际对齐：@aalis/plugin-memory-vector 的 `memory_recall`（自动带上的最多几条、可能没有，`session` 的范围含父会话），@aalis/plugin-scheduler 的 `scheduler_pause_job`（一次性任务用同名重建换掉），@aalis/plugin-user-relation 的方向说明（只讲怎么读），@aalis/plugin-office 的 `pdf_add_text`（能写的字符）。
+- @aalis/plugin-office：幻灯片表格按最长的一行定列数，较短的表头与行补空格子，原先按第一行定列，别的行多出来的格子没有列宽。`ppt_set_master` 的名称与已有的母版相同时报错，原先后定义的一份不起作用却报成功。`doc_add_toc` 的 `maxLevel` 只接受 1 到 6 的整数。PDF 的文字从上边距之下写起，写不进下边距之上时换页，页边距不能为负。
+- @aalis/plugin-tool-math（破坏性）：`math_financial` 去掉参数 `payment`，算现值要给 `finalValue`，原先没给时把每期付款当成期末金额。方程多于未知数的线性方程组把解代回原方程核对，原先常数项小而解大时把有解的判成无解。`math_symbolic` 求值的表达式有多行时，任一行不是有限数都返回错误。
+- @aalis/plugin-tool-browser：页面自己跳转后，「浏览器」页列出的标题随之更新，原先仍是跳转前的标题。
+- @aalis/plugin-file-reader：附件下载期间会话被删除的，附件不再存进之后同 ID 的会话。
 - @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
 - @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
 - @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。

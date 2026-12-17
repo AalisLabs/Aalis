@@ -43,6 +43,8 @@ type Bounds = { x: number; y: number; w: number; h: number };
 type TextStyle = Pick<PptxGenJS.TextPropsOptions, 'color' | 'fontSize' | 'bold'>;
 type ElementArgs = { docId: string; slideNumber?: number } & Partial<Bounds>;
 
+const textStyle = ({ color, fontSize, bold }: TextStyle) => ({ color, fontSize, bold });
+
 // 库直接拼接母版名和字体名，正文、图表文字和文档属性由库转义。
 function xmlAttribute(name: string) {
   return xmlText(name)
@@ -512,20 +514,16 @@ export function registerPptTools(
         ...bounds,
         align: options.align,
         valign: options.valign,
-        fontSize: options.fontSize || undefined,
         fontFace: options.fontFace ? xmlAttribute(options.fontFace) : undefined,
-        color: options.color || undefined,
-        bold: options.bold,
+        ...textStyle(options),
       };
       if (richText?.length) {
         const parts: PptxGenJS.TextProps[] = richText.map(rt => ({
           text: xmlText(rt.text ?? ''),
           options: {
-            bold: rt.bold,
+            ...textStyle(rt),
             italic: rt.italic,
-            fontSize: rt.fontSize || undefined,
             fontFace: rt.fontFace ? xmlAttribute(rt.fontFace) : undefined,
-            color: rt.color || undefined,
             breakLine: rt.breakLine,
           },
         }));
@@ -794,11 +792,14 @@ export function registerPptTools(
       const state = requireState(docId);
       const slide = getSlide(state, slideNumber);
       const tableRows: PptxGenJS.TableRow[] = [];
+      // 库按第一行的格数定列，短的行补空格子
+      const columns = Math.max(headers?.length ?? 0, ...rows.map(row => row.length));
+      const padded = (row: CellValue[]) => Array.from({ length: columns }, (_, i) => xmlText(String(row[i] ?? '')));
 
       if (headers) {
         tableRows.push(
-          headers.map(h => ({
-            text: xmlText(h),
+          padded(headers).map(text => ({
+            text,
             options: {
               bold: true,
               fill: { color: headerColor || '4472C4' },
@@ -809,7 +810,7 @@ export function registerPptTools(
       }
 
       for (const row of rows) {
-        tableRows.push(row.map(cell => ({ text: xmlText(String(cell ?? '')) })));
+        tableRows.push(padded(row).map(text => ({ text })));
       }
 
       // 每行按一行文字加上下各 0.05 英寸的默认内边距估算，表头也占一行。
@@ -946,6 +947,8 @@ export function registerPptTools(
       };
       const { docId, name, background, objects } = args as MasterArgs;
       const state = requireState(docId);
+      // 库按名称取最先定义的那一个，重名的后一份用不上
+      if (state.masterNames.has(name)) throw new Error(`母版 "${name}" 已定义，请换一个名称`);
       const masterObjects: PptxGenJS.SlideMasterProps['objects'] = [];
       if (objects) {
         for (const obj of objects) {
@@ -959,12 +962,7 @@ export function registerPptTools(
             masterObjects.push({
               text: {
                 text: xmlText(obj.text ?? ''),
-                options: {
-                  ...b,
-                  color: obj.color || undefined,
-                  fontSize: obj.fontSize || undefined,
-                  bold: obj.bold,
-                },
+                options: { ...b, ...textStyle(obj) },
               },
             });
           } else if (obj.type === 'rect') {
