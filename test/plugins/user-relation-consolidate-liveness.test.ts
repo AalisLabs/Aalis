@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
-import type { EntityNode, EvidenceRef } from '../../packages/plugin-user-relation/src/types.js';
+import type { EntityNode, EvidenceRef, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { ref } from '../fixtures/service-ref.js';
 import { makeStore } from '../fixtures/user-relation.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // consolidate「落笔核实况」不变量——僵尸节点复活 + 重复铸边回归。
@@ -25,6 +26,15 @@ import { makeStore } from '../fixtures/user-relation.js';
 async function makeService(logger?: Logger) {
   const { store } = await makeStore();
   return { store, service: new RelationService(store, logger) };
+}
+
+function expectLiveRelations(after: RelationGraphSnapshot) {
+  const alive = new Set(after.entities.map(n => n.id));
+  for (const e of after.edges) {
+    if (e.kind !== 'entity-entity') continue;
+    expect(alive.has(e.fromEntityId)).toBe(true);
+    expect(alive.has(e.toEntityId)).toBe(true);
+  }
 }
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
@@ -264,12 +274,7 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
     expect(personEdges).toHaveLength(3);
     for (const e of personEdges) expect(e.kind === 'person-entity' && e.toEntityId).toBe(survivorId);
     // 全图零悬空：三成员组里必有「一端已在本 pass 被真合并删掉」的对，不得按快照旧拷贝给它铸 is-alias-of 边
-    const alive = new Set(after.entities.map(n => n.id));
-    for (const e of after.edges) {
-      if (e.kind !== 'entity-entity') continue;
-      expect(alive.has(e.fromEntityId)).toBe(true);
-      expect(alive.has(e.toEntityId)).toBe(true);
-    }
+    expectLiveRelations(after);
   });
 
   it('跨组吸收：成员已在另一同名组被并掉时，它在本组的对（b 端已死）不铸 is-alias-of 边', async () => {
@@ -296,12 +301,7 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
 
     const after = await service.loadAll();
     expect(after.entities.map(n => n.id).sort()).toEqual(['e-1', 'e-2']);
-    const alive = new Set(after.entities.map(n => n.id));
-    for (const e of after.edges) {
-      if (e.kind !== 'entity-entity') continue;
-      expect(alive.has(e.fromEntityId)).toBe(true);
-      expect(alive.has(e.toEntityId)).toBe(true);
-    }
+    expectLiveRelations(after);
   });
 
   it('mergeAlias 遇到已删除的节点是空操作：死节点在 alias 或 canonical 位置都不改写活节点的边', async () => {
@@ -332,13 +332,8 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
 
 function auditLogger() {
   const warns: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...a: unknown[]) => void warns.push(a.map(String).join(' ')),
-    error() {},
-    child: () => logger,
-  };
+  const logger = silentLogger();
+  logger.warn = (...a: unknown[]) => void warns.push(a.map(String).join(' '));
   return { warns, logger };
 }
 

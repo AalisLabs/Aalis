@@ -1,7 +1,7 @@
 /**
  * plugin-user-relation —— 人物关系与事件图
  *
- * 状态三段：
+ * 插件和各开关的作用：
  * - **卸载插件**：服务、提取、注入、工具全部无；不读不写。
  * - **extractionEnabled = false**：服务/查询/注入仍在，只是不再产生新关系（保留历史读取）。
  * - **agentInjection = false**（按会话设）：那个会话里仍抽取/仍可查询/Agent 工具仍可手动调用，只是不自动注入 system。
@@ -350,9 +350,13 @@ const configSchema = defineConfig({
 
 function start(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
+  const consolidation = {
+    consolidateAutoLink: cfg.consolidationAutoLink,
+    consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
+    consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
+  };
   const store = new RelationStore(caps.memory, caps.logger.use);
   const service = new RelationService(store, caps.logger.use, caps.embedding, caps.lifecycle.use.signal);
-  // 清理：等在途的整理与事件查重落定（/relation 指令、工具与抽取器调进来的都在内）
   caps.lifecycle.use.onDispose(() => service.settled(), '等在途的关系图整理');
 
   // 平台 displayName 同步：与 extractionEnabled 解耦，即便关掉写入提取，
@@ -368,7 +372,6 @@ function start(caps: Caps): void {
       {
         events: caps.events,
         logger: caps.logger,
-        memory: caps.memory,
         llm: caps.llm,
         persona: caps.persona,
         lifecycle: caps.lifecycle,
@@ -382,9 +385,7 @@ function start(caps: Caps): void {
             ? { provider: cfg.extractionModel.provider, model: cfg.extractionModel.model }
             : undefined,
         consolidateLLMModelRef: cfg.consolidationModel,
-        consolidateAutoLink: cfg.consolidationAutoLink,
-        consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
-        consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
+        ...consolidation,
       },
       // 受众只有 owner 的会话（WebUI 与终端建的、对端是 owner 的私聊）不提取，子会话取根会话的：会话管理缺席时判不出、
       // 照常提取，authority 缺席时没有人是 owner
@@ -418,7 +419,7 @@ function start(caps: Caps): void {
       : takenGraph(graph, sourceSessionId => {
           const take = accessOf(caps.sessionManager, sessionId, sourceSessionId, 'read');
           return take.ok && take.inRange;
-        }).graph;
+        });
   registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
     maxDepth: cfg.injectionMaxDepth,
     maxBreadth: cfg.injectionMaxBreadth,
@@ -464,17 +465,9 @@ function start(caps: Caps): void {
       },
       service,
       {
-        ...(consolidateModel
-          ? {
-              consolidateLLM: {
-                modelRef: consolidateModel,
-              },
-            }
-          : {}),
+        ...(consolidateModel ? { consolidateLLM: { modelRef: consolidateModel } } : {}),
         eviction: cfg,
-        consolidateAutoLink: cfg.consolidationAutoLink,
-        consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
-        consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
+        ...consolidation,
       },
     );
   }

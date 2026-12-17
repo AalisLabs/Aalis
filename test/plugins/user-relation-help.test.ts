@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { type AuthorityService, thresholdRank } from '../../packages/api-authority/src/index.js';
 import type { BoundCommands } from '../../packages/api-commands/src/index.js';
-import type { Logger } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import type { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /relation 与 /relation cleanup 两个分组登记了描述，帮助里不出现自动分组的占位文字；
 // 0 级用户只看到四条公开的子指令，全是受限指令的清理分组整个不列。
 // ════════════════════════════════════════════════════════════
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
 const ME = { platform: 'onebot', userId: '30001' };
 const caller = { sessionId: 'onebot:10000:group:1', platform: 'onebot', people: [ME] };
 
@@ -21,12 +20,12 @@ const authorityAt = (level: number) =>
   ({ authorize: (_who: unknown, req) => (thresholdRank(req.level) > level ? '权限不足' : null) }) as AuthorityService;
 
 function relationRegistry(level: number): CommandRegistry {
-  const registry = new CommandRegistry(silent, fixedRef(authorityAt(level)), ref());
+  const registry = new CommandRegistry(silentLogger(), fixedRef(authorityAt(level)), ref());
   const commands = {
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
-  registerRelationCommands({ commands, gateway: {}, llm: {}, logger: silent } as never, {} as RelationService, {
+  registerRelationCommands({ commands, gateway: {}, llm: {}, logger: silentLogger() } as never, {} as RelationService, {
     eviction: {} as import('../../packages/plugin-user-relation/src/utils.js').EvictionConfig,
     consolidateAutoLink: false,
     consolidateSkipLowScorePairs: false,

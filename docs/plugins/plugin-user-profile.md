@@ -46,14 +46,14 @@ export default definePlugin({
 | `maxFactsPerUser` | integer | `30` | 单用户事实上限：每人最多记多少条事实，超出时先淘汰已过期、不再注入的临时事实，再淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0 |
 | `maxFactCharsPerItem` | number | `80` | 单条事实按 Unicode 码点计数，截断时省略号占一个码点 |
 | `maxOtherParticipants` | number | `3` | 群聊其他参与者档案上限：群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示禁用群聊多用户注入 |
-| `maxFactsForOthers` | number | `5` | 其他参与者摘要条数上限：群聊背景参与者每人只显示最近更新的 N 条事实，避免 prompt 过长 |
+| `maxFactsForOthers` | number | `5` | 其他参与者摘要条数上限：每人最多显示最近更新的 N 条事实。设为 0 时，插件只显示关系强度与互动次数，没有关系行的人不列入摘要 |
 | `temporaryFactMaxAgeDays` | number | `90` | 临时事实保留天数：临时事实超过这么多天没更新，就不再注入提示词（仍留在档案里）。0 表示一直注入 |
 | `relationScoreDecayPerDay` | number | `0.5` | 关系强度每日衰减：用户长期未互动时，关系强度每天衰减的分数。0 表示不衰减 |
 | `relationIncrementDirect` | number | `1` | 私聊关系增量：direct 触发时每条消息增加的关系强度 |
 | `relationIncrementImmediate` | number | `1.5` | 主动呼叫关系增量：群聊 @/名字主动触发时每条消息增加的关系强度 |
 | `relationIncrementInterval` | number | `0.5` | 群聊被动参与关系增量：群聊频率/活跃度被动触发或普通入站消息增加的关系强度 |
 | `relationIncrementWitness` | number | `0.1` | 旁观关系增量：每条入站消息不论是否回复都加的最低一档增量；回复时再叠加私聊、主动呼叫或被动参与三档之一。0 表示旁观不加分，互动次数与时间照记 |
-| `allowGlobalBackfill` | boolean | `false` | 允许跨会话补齐副档案：当前会话里的候选不足时，从别的群与私聊里最近互动过的人补齐其他参与者的档案摘要。关闭时只用当前会话里出现过的人 |
+| `allowGlobalBackfill` | boolean | `false` | 允许跨会话补齐副档案：当前会话里的候选不足时，从别的群与私聊里最近互动过的人补齐其他参与者的档案摘要。关闭时只认当前会话里的真人发言，带来源的通知不算发言 |
 
 表中略去的细节：
 

@@ -165,9 +165,45 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(r.shortestLength).toBe(0);
     });
 
-    it('不存在的节点 → score=0', async () => {
+    it('实体与人物的连接可双向查找，任一端点缺失的边不参与评分', async () => {
       const svc = await setup();
-      const r = await svc.scoreBetween('onebot:x', 'onebot:y');
+      const a = await svc.observePerson('p', 'a');
+      const b = await svc.createEntity({ name: '茶馆', entityKind: 'place', evidence: [] });
+      await svc.addPersonEntityEdge({ fromPersonId: a.id, toEntityId: b.id, role: 'owner' });
+      const snapshot = await svc.loadAll();
+      for (const [from, to] of [
+        [a.id, b.id],
+        [b.id, a.id],
+      ]) {
+        expect((await svc.findPath(from, to, 1))?.nodes.map(n => n.id)).toEqual([from, to]);
+        const score = await svc.scoreBetween(from, to, { mode: 'directed' });
+        expect(score.directlyConnected).toBe(true);
+        expect(score.topPaths[0].nodes.map(n => n.id)).toEqual([from, to]);
+        expect(await svc.scoreBetween(from, to, { _snapshot: { ...snapshot, entities: [] } })).toMatchObject({
+          score: 0,
+          pathsConsidered: 0,
+        });
+      }
+    });
+
+    it('共同邻居排除单边邻居、缺失的第三方和自环中的端点', async () => {
+      const svc = await setup();
+      const [a, b, c] = await Promise.all(['a', 'b', 'c'].map(id => svc.observePerson('p', id)));
+      const direct = await svc.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
+      await svc.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: c.id, relationType: 'friend' });
+      const snapshot = await svc.loadAll();
+      snapshot.edges.push(
+        { ...direct, toPersonId: a.id },
+        { ...direct, fromPersonId: b.id },
+        { ...direct, toPersonId: 'p:missing' },
+        { ...direct, fromPersonId: b.id, toPersonId: 'p:missing' },
+      );
+      expect(svc.pairNeighbors(snapshot, a.id, b.id).commonNeighbors).toEqual([]);
+    });
+
+    it.each(['onebot:x', 'onebot:y'])('起点不存在时，与 %s 的联系得分为零', async to => {
+      const svc = await setup();
+      const r = await svc.scoreBetween('onebot:x', to);
       expect(r.score).toBe(0);
       expect(r.shortestLength).toBeNull();
       expect(r.topPaths).toEqual([]);
@@ -408,8 +444,8 @@ describe('plugin-user-relation: 多层遍历', () => {
       for (let i = 0; i < 5; i++) {
         await svc.createEvent({ title: `E${i}`, evidence: [] });
       }
-      const r = await svc.searchEvents({ limit: 2 });
-      expect(r.length).toBe(2);
+      expect(await svc.searchEvents({ limit: 2 })).toHaveLength(2);
+      for (const limit of [0, -1]) expect(await svc.searchEvents({ limit })).toHaveLength(5);
     });
 
     it('sessionScope 在截断之前过滤：更新的别处事件再多也不挤掉本会话的', async () => {

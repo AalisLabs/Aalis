@@ -1,9 +1,5 @@
 /**
- * consolidate 阶段的可选 LLM 集成：
- *  (A) 别名候选语义核验：对 autoLink 待合并的实体对，让 LLM 三态判定（same / hierarchy / different）
- *  (B) 合并后摘要重写：合并完成后用大上下文模型重写 canonical 实体的 summary
- *
- * 这两步都是「可选」：仅当 consolidationModel 已配置时启用，否则保持原算法行为。
+ * 配置 consolidationModel 时，整理可核验实体别名与重复事件、推断实体层级与共同父实体、重写合并后的摘要。
  * 各函数的 signal 交给模型调用：中止时抛中止原因，不按调用失败回保守结果。
  */
 
@@ -20,7 +16,7 @@ export function resolveConsolidateModel(llm: ServiceSelection<LLMModel>, modelRe
 }
 
 /** 邻居剖面：人/事件/实体三类，各含总数 + top-K (name, weight) */
-export interface PairNeighborProfile {
+interface PairNeighborProfile {
   peopleCount: number;
   eventCount: number;
   entityCount: number;

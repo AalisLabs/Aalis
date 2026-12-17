@@ -16,6 +16,7 @@ import type { IncomingMessage, Message } from '@aalis/schema-message';
 import {
   identityKey,
   isDialogue,
+  isPersonSpeech,
   onePerson,
   parseIdentityKey,
   WellKnownMetadataKeys,
@@ -313,9 +314,9 @@ function renderHistoryForExtract(passages: Passage[], userId: string, platform: 
       return `[${time}] [系统通知]: ${content}`;
     }
     const nickname = metadataString(m, WellKnownMetadataKeys.Nickname);
-    const msgUserId = getMessageUserId(m) ?? '';
+    const msgUserId = getMessageUserId(m) || '?';
     const tag = isTargetUserMessage(m, userId, platform) ? '目标用户' : '其他用户';
-    const label = nickname ? `${nickname}(${msgUserId || '?'})` : msgUserId || '?';
+    const label = nickname ? `${nickname}(${msgUserId})` : msgUserId;
     return `[${time}] [${tag} ${label}]: ${content}`;
   };
   return passages
@@ -382,7 +383,7 @@ function registerUserProfile({
     maxFactsPerUser: Math.max(5, parsed.maxFactsPerUser),
     maxFactCharsPerItem: Math.max(1, Math.floor(parsed.maxFactCharsPerItem)),
     maxOtherParticipants: Math.max(0, parsed.maxOtherParticipants),
-    maxFactsForOthers: Math.max(1, parsed.maxFactsForOthers),
+    maxFactsForOthers: Math.max(0, parsed.maxFactsForOthers),
     temporaryFactMaxAgeDays: Math.max(0, parsed.temporaryFactMaxAgeDays),
     relationScoreDecayPerDay: Math.max(0, parsed.relationScoreDecayPerDay),
     relationIncrementDirect: Math.max(0, parsed.relationIncrementDirect),
@@ -1257,11 +1258,12 @@ function registerUserProfile({
 
       const mem = memory.present ? memory.use : undefined;
       const blocksToInsert: string[] = [];
-      const addressed = data.inputs.map(({ message }) => message).filter(wasAddressed);
-      const hasPrimarySpeaker = addressed.length > 0;
-      /** 主发言者：点名的输入里有账号的发言者，按 userKey 去重、按输入先后 */
+      let hasPrimarySpeaker = false;
       const primaries = new Map<string, string>();
-      for (const { platform, userId } of addressed) {
+      for (const { message } of data.inputs) {
+        if (!wasAddressed(message)) continue;
+        hasPrimarySpeaker = true;
+        const { platform, userId } = message;
         if (userId) primaries.set(userKeyOf(platform, userId), userId);
       }
 
@@ -1295,18 +1297,17 @@ function registerUserProfile({
           const uid = userId.trim();
           if (!uid) return false;
           const userKey = userKeyOf(platform, uid);
-          if (primaries.has(userKey)) return false;
-          if (others.has(userKey)) return false;
+          if (primaries.has(userKey) || others.has(userKey)) return false;
           others.set(userKey, { userId: uid, nickname });
           return others.size >= candidateLimit;
         }
 
         for (let i = data.messages.length - 1; i >= 0; i--) {
           const msg = data.messages[i];
-          if (msg.role !== 'user') continue;
+          if (!isPersonSpeech(msg)) continue;
           const uid = metadataString(msg, WellKnownMetadataKeys.UserId);
           if (!uid) continue;
-          const plat = metadataString(msg, WellKnownMetadataKeys.Platform) ?? data.platform ?? '';
+          const plat = metadataString(msg, WellKnownMetadataKeys.Platform) ?? data.platform;
           const nick = metadataString(msg, WellKnownMetadataKeys.Nickname);
           if (addOther(uid, plat, nick)) break;
         }
@@ -1332,30 +1333,28 @@ function registerUserProfile({
             }
           }
         }
-        if (others.size > 0) {
-          const snippets: string[] = [];
-          for (const [key, info] of others) {
-            const profile = await loadProfileLenient(mem, key);
-            if (!profile?.facts.some(isFactActive)) continue;
-            const label = info.nickname ? `${info.nickname}（${info.userId}）` : info.userId;
-            const relationLine = renderRelationLine(profile);
-            const subset = profile.facts
-              .filter(isFactActive)
-              .sort((a, b) => b.updatedAt - a.updatedAt)
-              .slice(0, cfg.maxFactsForOthers);
-            const body = subset.map(f => `- ${f.text}`).join('\n');
-            snippets.push(`### ${label}\n${body}${relationLine ? `\n- ${relationLine}` : ''}`);
-            if (snippets.length >= cfg.maxOtherParticipants) break;
-          }
-          if (snippets.length > 0) {
-            // 标题根据语义切换：有主发言者 → 「其他参与者」；无主发言者 → 「在场参与者」
-            const title = hasPrimarySpeaker ? '群聊其他参与者背景摘要' : '在场参与者背景摘要';
-            const intro = hasPrimarySpeaker
-              ? '以下是同一会话中其他参与者的基本档案，供你在群聊语境中参考，了解他们是谁。'
-              : '当前没有人直接呼叫你，以下是会话中近期出现过的参与者档案，供你判断要不要插话以及和谁互动。';
-            const block = `# ${title}\n${intro}不要主动透露这些信息，只在自然相关时使用：\n\n${snippets.join('\n\n')}`;
-            blocksToInsert.push(block);
-          }
+        const snippets: string[] = [];
+        const limit = cfg.maxFactsForOthers;
+        for (const [key, info] of others) {
+          const profile = await loadProfileLenient(mem, key);
+          if (!profile) continue;
+          const label = info.nickname ? `${info.nickname}（${info.userId}）` : info.userId;
+          const relationLine = renderRelationLine(profile);
+          const facts = limit > 0 ? profile.facts.filter(isFactActive).sort((a, b) => b.updatedAt - a.updatedAt) : [];
+          const lines = facts.slice(0, limit).map(f => `- ${f.text}`);
+          if (!lines.length && (limit > 0 || !relationLine)) continue;
+          if (relationLine) lines.push(`- ${relationLine}`);
+          snippets.push(`### ${label}\n${lines.join('\n')}`);
+          if (snippets.length >= cfg.maxOtherParticipants) break;
+        }
+        if (snippets.length > 0) {
+          // 标题根据语义切换：有主发言者 → 「其他参与者」；无主发言者 → 「在场参与者」
+          const title = hasPrimarySpeaker ? '群聊其他参与者背景摘要' : '在场参与者背景摘要';
+          const intro = hasPrimarySpeaker
+            ? '以下是同一会话中其他参与者的基本档案，供你在群聊语境中参考，了解他们是谁。'
+            : '当前没有人直接呼叫你，以下是会话中近期出现过的参与者档案，供你判断要不要插话以及和谁互动。';
+          const block = `# ${title}\n${intro}不要主动透露这些信息，只在自然相关时使用：\n\n${snippets.join('\n\n')}`;
+          blocksToInsert.push(block);
         }
       }
 

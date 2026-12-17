@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type ChatResponse, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { type Message, WellKnownKinds, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { profileLogger } from '../fixtures/user-profile.js';
 import { accepted } from '../helpers/accepted.js';
 
 // ════════════════════════════════════════════════════════════
@@ -58,14 +59,7 @@ function chat(count: number, targets: number[]): Array<Message & { timestamp: nu
 /** model 为 false 时先只有一个不能对话的模型（服务在场、插件照常激活，提取时挑不到能对话的），用 provideModel 补上 */
 async function setup(config: Record<string, unknown> = {}, { model = true } = {}) {
   const warns: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
-    error() {},
-    child: () => logger,
-  };
-  const app = new App({ logger });
+  const app = new App({ logger: profileLogger('warn', warns) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });
@@ -198,7 +192,7 @@ describe('plugin-user-profile: 提取看这个人上次提取之后的全部发�
     });
     const his = { ...said('<他说的话>', BASE + 7, 'u1'), timestamp: BASE + 7 };
     await run.save([
-      said('<前文一>', BASE + 1),
+      said('<前文一>', BASE + 1, ''),
       said('<前文二>', BASE + 2),
       {
         role: 'assistant',
@@ -217,7 +211,8 @@ describe('plugin-user-profile: 提取看这个人上次提取之后的全部发�
     await run.announce(his);
     await run.calledTimes(1);
     const text = run.prompt(0);
-    for (const kept of ['<前文一>', '<前文二>', '<他说的话>']) expect(text).toContain(kept);
+    expect(text).toContain('[其他用户 ?]: <前文一>');
+    for (const kept of ['<前文二>', '<他说的话>']) expect(text).toContain(kept);
     for (const dropped of ['<边说边调工具>', '<工具结果>', '<指令的回复>', '<任务消息>'])
       expect(text).not.toContain(dropped);
   });

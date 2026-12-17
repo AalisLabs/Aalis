@@ -1,11 +1,4 @@
-/**
- * utils.ts —— RelationService 用到的纯函数 / 常量。
- *
- * 拆出动机：service.ts 原 3000+ 行，把不依赖 `this` 的模块级 helper（去重键、PageRank、
- * 边邻接、名称归一化、别名合并启发式等）抽出来，让 service.ts 更聚焦于"类暴露的应用层 API"。
- *
- * 行为零变化：本文件函数全部来自 service.ts 的原模块级声明，原样搬运。
- */
+/** 关系图的节点、边、证据处理与图算法。 */
 import type {
   CommunityMembership,
   EntityEntityEdge,
@@ -57,7 +50,7 @@ export function mergeAliases(
     out.push(trimmed);
   };
   for (const a of existing ?? []) tryPush(a);
-  // 被合并的节点随即删除。满额时为它的名称让出最后一个位置。
+  // 满额时为被合并实体的名称或改名前的名称让出最后一个位置。
   if (mergedName) {
     tryPush(mergedName);
     if (out.length > MAX_ALIASES_PER_ENTITY)
@@ -323,7 +316,7 @@ export function clamp01(x: number): number {
 }
 
 /**
- * 回写以当前权重为下一段衰减的起点，保留首次衰减前的基准来算下限。
+ * 衰减和下限都按最近一次强化或调整时的权重计算，回写不改变计时起点。
  * 强化从已衰减的权重累加，再以强化结果为基准。
  */
 export interface WeightDecayCfg {
@@ -340,7 +333,7 @@ export function effectiveWeight(
 ): number {
   if (cfg.halfLifeDays <= 0) return raw;
   const days = Math.max(0, (now - lastReinforcedAt) / 86400000);
-  return clamp01(Math.max(base * cfg.floor, raw * 0.5 ** (days / cfg.halfLifeDays)));
+  return clamp01(Math.max(base * cfg.floor, base * 0.5 ** (days / cfg.halfLifeDays)));
 }
 
 /** 单实体保留最近 N 条 evidence（按 extractedAt DESC 截断 + 同 key 去重）
@@ -520,28 +513,31 @@ export function withinScope<T extends { events: EventNode[]; edges: RelationEdge
 }
 
 /**
- * 取得到的那部分图：事件、实体与边各按证据里记的来源会话判，至少一条 takes 过得了的才留，没有证据的不留；连着去掉的事件、实体的
- * 边一并去掉；人物自己不带证据，只留有留下的边连着的。同一个来源会话只判一次（全图的证据记在少数几个会话上）。另交回留下的事件、
- * 实体各自过得了的证据里最晚的提取时间
+ * 事件、实体与边按证据来源筛选，同一会话只判一次。删除缺端点的边与没有可见边的人物。
+ * 需要排热点时，seenAt 收集各事件和实体最近一条可见证据的提取时间。
  */
 export function takenGraph(
   snapshot: RelationGraphSnapshot,
   takes: (sourceSessionId: string) => boolean,
-): { graph: RelationGraphSnapshot; seenAt: Map<string, number> } {
+  seenAt?: Map<string, number>,
+): RelationGraphSnapshot {
   const verdicts = new Map<string, boolean>();
-  const taken = (sourceSessionId: string) => {
-    let ok = verdicts.get(sourceSessionId);
-    if (ok === undefined) {
-      ok = takes(sourceSessionId);
-      verdicts.set(sourceSessionId, ok);
+  function latestTaken(evidence: readonly EvidenceRef[]): number | undefined {
+    let latest: number | undefined;
+    for (const { sessionId, extractedAt } of evidence) {
+      let allowed = verdicts.get(sessionId);
+      if (allowed === undefined) {
+        allowed = takes(sessionId);
+        verdicts.set(sessionId, allowed);
+      }
+      if (allowed && (latest === undefined || extractedAt > latest)) latest = extractedAt;
     }
-    return ok;
-  };
-  const seenAt = new Map<string, number>();
+    return latest;
+  }
   const keep = (node: EventNode | EntityNode) => {
-    const at = latestTaken(node.evidence, taken);
+    const at = latestTaken(node.evidence);
     if (at === undefined) return false;
-    seenAt.set(node.id, at);
+    seenAt?.set(node.id, at);
     return true;
   };
   const events = snapshot.events.filter(keep);
@@ -549,21 +545,9 @@ export function takenGraph(
   const nodes = indexNodes({ persons: snapshot.persons, events, entities });
   const linked = { person: new Set<string>() };
   const edges = snapshot.edges.filter(
-    e => latestTaken(e.evidence, taken) !== undefined && markLiveEndpoints(e, nodes, linked),
+    e => latestTaken(e.evidence) !== undefined && markLiveEndpoints(e, nodes, linked),
   );
-  return { graph: { persons: snapshot.persons.filter(p => linked.person.has(p.id)), events, entities, edges }, seenAt };
-}
-
-/** 过得了的证据里最晚的提取时间；一条都过不了（含没有证据）时为 undefined */
-function latestTaken(
-  evidence: readonly EvidenceRef[],
-  takes: (sourceSessionId: string) => boolean,
-): number | undefined {
-  let latest: number | undefined;
-  for (const { sessionId, extractedAt } of evidence) {
-    if (takes(sessionId) && (latest === undefined || extractedAt > latest)) latest = extractedAt;
-  }
-  return latest;
+  return { persons: snapshot.persons.filter(p => linked.person.has(p.id)), events, entities, edges };
 }
 
 export type NodeKind = 'person' | 'event' | 'entity';

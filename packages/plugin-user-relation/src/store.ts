@@ -235,18 +235,18 @@ export class RelationStore {
     return selected.use;
   }
 
-  operation<T>(run: () => Promise<T>, write = false, cancelled?: () => boolean): Promise<T> {
+  operation<T>(run: (memory: MemoryService) => Promise<T>, write = false, cancelled?: () => boolean): Promise<T> {
     const current = this.context.getStore();
-    if (current && (!write || current.writing)) return run();
+    if (current && (!write || current.writing)) return run(current.memory);
     const context = {
       memory: this.memory,
       writing: write,
       generation: current?.generation ?? this.clearGen,
       cancelled: current?.cancelled ?? cancelled,
     };
-    if (!write) return this.context.run(context, run);
+    if (!write) return this.context.run(context, run, context.memory);
     // 串行化读改写，模型推理不占写入队列。失败交还调用方，后续写仍可继续。
-    const result = this.tail.then(() => this.context.run(context, run));
+    const result = this.tail.then(() => this.context.run(context, run, context.memory));
     this.tail = result.then(
       () => {},
       () => {},

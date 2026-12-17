@@ -6,7 +6,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode, PersonNode } from '../../packages/plugin-user-relation/src/types.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -14,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图插件停用时，清理等本插件自己发起的提取与 /relation 指令落定：信号在开始关时已断，它们停在当前这一步，
@@ -118,8 +119,7 @@ async function boot(config: Record<string, unknown>) {
     },
   } as unknown as LLMModel;
   host.provide.use(llm, model, { entryId: 'zz/model' });
-  const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-  const registry = new CommandRegistry(silent as never, ref(), ref());
+  const registry = new CommandRegistry(silentLogger(), ref(), ref());
   registry.setExecutionGuard(async () => ({ ok: true }));
   host.provide.use(commands, registry);
   await app.plugins.register(memoryInMemory);
@@ -167,6 +167,44 @@ function maintain(registry: CommandRegistry) {
 }
 
 describe('关系图插件停用时等在途的提取与指令', () => {
+  it('手动回写开始后停用，停用等写完，重新启用并清空后实体不再出现', async () => {
+    const { app, store, registry } = await boot({
+      extractionEnabled: false,
+      commandsEnabled: true,
+      weightDecayHalfLifeDays: 180,
+    });
+    const node = entityNode('topic', '话题');
+    await store.upsertEntity({ ...node, lastReinforcedAt: Date.now() - 180 * 86400000 });
+    const order: string[] = [];
+    const { gate, reached } = gateWrites(order);
+    const run = (name: string, args: string[] = []) =>
+      registry.run(name, {
+        args,
+        raw: `/${[name, ...args].join(' ')}`,
+        sessionId: 's',
+        platform: 'p',
+        userId: 'u',
+        people: [{ platform: 'p', userId: 'u' }],
+        sessionType: 'private',
+      });
+    const writing = run('relation.rewrite-weights');
+    try {
+      await vi.waitFor(() => expect(reached()).toBe(true));
+      const disabled = disable(app, order);
+      await new Promise(resolve => setImmediate(resolve));
+      gate.resolve();
+      await disabled;
+      await writing;
+      expect(order).toEqual(['写入开始', '写完', '停用落定']);
+      expect((await store.getEntity(node.id))?.weight).toBeCloseTo(0.25);
+      await app.plugins.enable(userRelationPlugin.name);
+      await run('relation.cleanup.all', ['--yes']);
+      expect(await store.getEntity(node.id)).toBeUndefined();
+    } finally {
+      gate.resolve();
+    }
+  });
+
   it('提取的模型调用途中停用：模型这时回来、开始写图，停用等写完才落定，之后不再有写入', async () => {
     const order: string[] = [];
     const { gate, reached } = gateWrites(order);
@@ -254,7 +292,12 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     ['孤儿清理（不设配额）', { maxPersons: 0, maxEvents: 0, maxEntities: 0, maxEdges: 0 }],
   ])('/relation maintain 整理做完、%s删孤立实体途中停用：停用等写完才落定，之后不再有写入', async (_label, quotas) => {
     const order: string[] = [];
-    const { app, registry, store } = await boot({ extractionEnabled: false, ...quotas });
+    const consolidate = vi.spyOn(RelationService.prototype, 'consolidate');
+    const { app, registry, store } = await boot({
+      extractionEnabled: false,
+      ...quotas,
+      consolidationAutoLink: true,
+    });
     await store.upsertEntity(entityNode('zz-orphan', '孤立的实体'));
     const gate = deferred<void>();
     let reached = false;
@@ -274,6 +317,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     gate.resolve();
     await disabled;
     await reply;
+    expect(consolidate).toHaveBeenCalledWith(expect.objectContaining({ autoLink: true }));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(order).toContain('写完');
     expect(order.at(-1)).toBe('停用落定');

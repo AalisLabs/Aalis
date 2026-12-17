@@ -20,6 +20,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /relation 的长任务先往指令所在的会话推一句「正在跑」：与指令的回复同一条路，交给网关出站、标 command，发到这个会话与会话的
@@ -29,8 +30,6 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
 
 /** 一次整理的结果 */
 const CONSOLIDATED = {
@@ -104,7 +103,7 @@ function world({
     },
   };
   const owner = { authorize: () => null } as unknown as AuthorityService;
-  const registry = new CommandRegistry(silent, fixedRef(owner), i18n);
+  const registry = new CommandRegistry(silentLogger(), fixedRef(owner), i18n);
   registry.setExecutionGuard(async () => ({ ok: true }));
   const commands = {
     command: (name: string, description?: string, meta?: object) =>
@@ -116,8 +115,13 @@ function world({
     rewriteWeights: async () => ({ skipped: true }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
-    evictByQuota: vi.fn(async () => ({})),
-    pruneOrphans: vi.fn(async () => ({})),
+    evictByQuota: vi.fn(async () => ({ deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 2 })),
+    pruneOrphans: vi.fn(async () => ({
+      deletedPersons: 0,
+      deletedEvents: 0,
+      deletedEntities: 0,
+      deletedDanglingEdges: 3,
+    })),
     getLastConsolidateInfo: () => lastConsolidations.shift(),
   } as unknown as RelationService;
   registerRelationCommands(
@@ -132,7 +136,14 @@ function world({
     service,
     {
       consolidateLLM: { modelRef: { provider: 'zz', model: 'zz-model' } },
-      eviction: { maxPersons, weightDecayHalfLifeDays: 30, weightDecayFloor: 0.1 } as EvictionConfig,
+      eviction: {
+        maxPersons,
+        maxEvents: 0,
+        maxEntities: 0,
+        maxEdges: 0,
+        weightDecayHalfLifeDays: 30,
+        weightDecayFloor: 0.1,
+      } as EvictionConfig,
       consolidateAutoLink: false,
       consolidateSkipLowScorePairs: false,
       consolidateLowScoreThreshold: 0,
@@ -286,6 +297,14 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
         ].join('\n'),
       ],
     });
+  });
+
+  it.each([
+    [0, '边：  7 → 4（删 3，阈 0）'],
+    [5, '边：  7 → 5（删 2，阈 0）'],
+  ] as const)('人物上限为 %i 时，压缩回执计入清掉的悬空边或配额淘汰的边', async (maxPersons, expected) => {
+    const { run } = world({ maxPersons, snapshots: [graphOf(2, 3, 4, 7)] });
+    expect(await run(GROUP, 'onebot', 'compress')).toContain(expected);
   });
 
   it.each([

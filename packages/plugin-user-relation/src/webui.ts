@@ -212,9 +212,12 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
 
   /** 删除前先核节点在且种类对：删除本身对不存在的节点什么也不做，不核就会把找不到当成成功 */
   async function removeNode(id: string, kind: 'person' | 'event' | 'entity', remove: () => Promise<unknown>) {
-    const found = await service.findNodeById(id);
-    if (found?.kind !== kind) throw new TextError(NO_SUCH[kind]);
-    await remove();
+    const found = await service.withGraph(async () => {
+      const node = await service.findNodeById(id);
+      if (node?.kind !== kind) throw new TextError(NO_SUCH[kind]);
+      await remove();
+      return node;
+    }, true);
     rawPage.invalidate();
     graphPage.invalidate();
     return t('nodeRemoved', { name: found.name });

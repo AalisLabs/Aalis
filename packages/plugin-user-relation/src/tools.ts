@@ -880,13 +880,7 @@ export function registerRelationTools(
       const a = a_id.trim();
       const b = b_id.trim();
       if (!a || !b) return JSON.stringify({ error: 'a_id / b_id 不能为空' });
-      const r = await service.scoreBetween(a, b, {
-        maxDepth: 2,
-        topPaths: 1,
-        mode: 'symmetric',
-        _snapshot: graph,
-      });
-      const filtered = r.commonNeighbors.filter(c => {
+      const filtered = service.pairNeighbors(graph, a, b).commonNeighbors.filter(c => {
         if (kind === undefined || kind === 'any') return true;
         if (kind === 'person') return 'platform' in c.node;
         if (kind === 'entity') return 'entityKind' in c.node;

@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { profileLogger } from '../fixtures/user-profile.js';
 
 // ════════════════════════════════════════════════════════════
 // 画像事实超过上限时先淘汰已经过期、不再注入的近况，其余照旧按最久没改写的淘汰；淘汰时记一条日志，只写条数。
@@ -33,14 +34,7 @@ afterEach(async () => {
 /** 预置 u1 的档案与他的一句话，跑一轮提取（上限 5 条，近况 90 天不改写就不再注入）；返回写下的事实与 info 日志 */
 async function extract(facts: SeedFact[], reply: unknown) {
   const infos: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info: (...args: unknown[]) => void infos.push(args.map(String).join(' ')),
-    warn() {},
-    error() {},
-    child: () => logger,
-  };
-  const app = new App({ logger });
+  const app = new App({ logger: profileLogger('info', infos) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

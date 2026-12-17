@@ -22,6 +22,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { extractNow } from '../fixtures/user-relation.js';
 import { deferred } from '../helpers/deferred.js';
 
 /**
@@ -86,18 +87,9 @@ function makeFakeLLM(cannedResponse: string | ChatResponse[]): {
 /** 每个会话都提取：受众只有 owner 的会话由插件按房间类别挡下，见 user-relation-owner-only 用例 */
 const everySession = () => true;
 
-/** 宿主侧能力：provide 种桩服务，其余六样正是 RelationExtractor 声明要用的（lifecycle 是根激活的，停机时中止） */
+/** 测试用 provide 登记替身、用 memory 准备数据。提取器使用其余能力，根激活的 lifecycle 在停机时中止。 */
 function bindHost(app: App) {
   return app.bind({ provide, events, logger, memory, llm, persona, lifecycle });
-}
-
-/** 直驱一轮提取，窗口是会话的全部历史（私有方法；插件不提供手动触发入口，生产上只由消息计数触发） */
-function extractNow(extractor: RelationExtractor, sessionId: string): Promise<boolean> {
-  type Window = { since: number; end: number };
-  return (extractor as unknown as { extractWindow(sid: string, window: Window): Promise<boolean> }).extractWindow(
-    sessionId,
-    { since: 0, end: Number.POSITIVE_INFINITY },
-  );
 }
 
 async function setup(llmContent: string | ChatResponse[], cfg: Partial<ExtractorConfig> = {}) {
@@ -229,6 +221,7 @@ describe('plugin-user-relation: extractor', () => {
           eventRefKey: 'e1',
           role: 'initiator',
           sentiment: 'positive',
+          description: '负责安排',
           evidence: { messageIds: ['m1'], quote: '本周直播' },
         },
         {
@@ -265,7 +258,11 @@ describe('plugin-user-relation: extractor', () => {
 
     const peEdges = snap.edges.filter(e => e.kind === 'person-event');
     expect(peEdges).toHaveLength(2);
-    expect(peEdges.find(e => e.role === 'initiator')?.sentiment).toBe('positive');
+    expect(peEdges.find(e => e.role === 'initiator')).toMatchObject({
+      sentiment: 'positive',
+      description: '负责安排',
+      evidence: [{ quote: '本周直播', messageIds: ['m1'] }],
+    });
     expect(peEdges.map(e => e.kind === 'person-event' && e.role).sort()).toEqual(['initiator', 'participant']);
 
     const ppEdges = snap.edges.filter(e => e.kind === 'person-person');
@@ -500,7 +497,10 @@ describe('plugin-user-relation: extractor', () => {
     await extractNow(extractor, 'sN');
     const snapAfterSeed = await service.loadAll();
     expect(snapAfterSeed.entities.some(e => e.name === '三角洲')).toBe(true);
-    expect(snapAfterSeed.edges.find(e => e.kind === 'person-entity')?.sentiment).toBe('positive');
+    expect(snapAfterSeed.edges.find(e => e.kind === 'person-entity')).toMatchObject({
+      sentiment: 'positive',
+      evidence: [{ quote: '我喜欢三角洲', messageIds: ['s1'] }],
+    });
     const other = await service.observePerson('onebot', 'bob');
     await service.addPersonPersonEdge({
       fromPersonId: 'onebot:alice',

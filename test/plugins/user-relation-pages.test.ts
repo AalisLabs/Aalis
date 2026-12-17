@@ -1,13 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, definePlugin, logger, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import relationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { registerRelationPages } from '../../packages/plugin-user-relation/src/webui.js';
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -31,14 +32,14 @@ afterEach(async () => {
   }
 });
 
-async function boot() {
+async function boot(name = 'Alice') {
   const app = new App({ logger: silentLogger() });
   const pages = pageHost();
   running.push({ app, pages });
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   await app.plugins.register(memoryInMemory);
-  const mem = app.bind({ memory }).memory.use;
-  const service = new RelationService(new RelationStore(mem));
+  const host = app.bind({ memory, provide, services });
+  const service = new RelationService(new RelationStore(host.memory));
   await app.plugins.register(
     definePlugin({
       name: PLUGIN,
@@ -46,7 +47,7 @@ async function boot() {
       apply: ({ webui, logger }) => registerRelationPages(webui.use, service, logger.use, 90),
     }),
   );
-  const alice = await service.observePerson('onebot', 'u1', 'Alice');
+  const alice = await service.observePerson('onebot', 'u1', name);
   const event = await service.createEvent({
     title: '周末爬山',
     category: 'collaboration',
@@ -59,7 +60,7 @@ async function boot() {
     role: 'initiator',
     evidence: [{ sessionId: 's1', messageIds: ['m1'], quote: '我来组织', extractedAt: 2 }],
   });
-  return { pages, service, alice, event, edge };
+  return { host, pages, service, alice, event, edge };
 }
 
 /** 数据源 graph 的样子 */
@@ -237,4 +238,44 @@ it('图上实体和事件的标签按码点截断，末尾扩展汉字保持完�
   await service.createEvent({ title: `${title}野`, evidence: [] });
   const graph = await pages.data<GraphSource>('user-relation', 'graph');
   expect(graph.nodes.map(node => node.label)).toEqual(expect.arrayContaining([`${name}…`, `${title}…`]));
+});
+
+it('原始数据页核对人物后切换记忆库，只删核对过的人物和边', async () => {
+  const { host, pages, alice } = await boot();
+  const other = await boot('乙库姓名');
+  const mem = host.services.use.get(memory)!;
+  const original = new RelationStore(mem);
+  const get = mem.getMetadata.bind(mem);
+  vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async (...args) => {
+    const result = await get(...args);
+    host.provide.use(memory, other.host.services.use.get(memory)!, { priority: 100 });
+    return result;
+  });
+  const reply = await pages.act('user-relation-raw', 'deletePerson', { rowKey: alice.id });
+  expect(reply.status).toBe(200);
+  expect(await original.loadAll()).toMatchObject({ persons: [], edges: [] });
+  expect(await other.service.loadAll()).toMatchObject({
+    persons: [{ displayName: '乙库姓名' }],
+    edges: [expect.anything()],
+  });
+});
+
+it('原始数据页核对后到达的同账号写入排在删除之后', async () => {
+  const { pages, service, alice } = await boot();
+  const find = service.findNodeById.bind(service);
+  const read = deferred(),
+    release = deferred();
+  vi.spyOn(service, 'findNodeById').mockImplementationOnce(async id => {
+    const node = await find(id);
+    read.resolve();
+    await release.promise;
+    return node;
+  });
+  const removal = pages.act('user-relation-raw', 'deletePerson', { rowKey: alice.id });
+  await read.promise;
+  const added = service.observePerson('onebot', 'u1', '新称呼');
+  release.resolve();
+  expect((await removal).status).toBe(200);
+  await added;
+  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新称呼', mentionCount: 1 }], edges: [] });
 });

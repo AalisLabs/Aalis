@@ -126,7 +126,7 @@ it('衰减与单节点删除并发不能复活节点', async () => {
   expect(await service.getEvent(last.id)).toBeUndefined();
   const { events } = await service.loadAll();
   expect(events).toHaveLength(7);
-  expect(events.every(e => e.lastReinforcedAt > 1)).toBe(true);
+  for (const e of events) expect(e).toMatchObject({ weight: 0.15, lastReinforcedAt: 1 });
 });
 it('合并时主节点先被删，不能连别名节点一起丢掉', async () => {
   const { service } = await setup();
@@ -507,6 +507,36 @@ it('清空后同一提取任务的后续写入继承启动时的代数', async (
   });
   expect((await service.loadAll()).persons).toEqual([]);
 });
+it('扩大提取窗口时切换记忆库，补读与事件写入都留在原库', async () => {
+  const a = await setup(() => {
+    const title = messageWindow(a.calls[0]).includes('乙库郊游') ? '乙库郊游' : '甲库读书';
+    return {
+      events: [{ refKey: 'e', title, evidence: { messageIds: ['m1'], quote: title } }],
+      personEventEdges: [{ personPlatform: 'p', personUserId: 'u', role: 'initiator', eventRefKey: 'e' }],
+    };
+  });
+  const b = await setup();
+  const mem = a.host.services.use.get(memory)!;
+  const original = new RelationStore(mem);
+  const history = mem.getFullHistory.bind(mem);
+  const read = vi.spyOn(mem, 'getFullHistory').mockImplementationOnce(async (...args) => {
+    const result = await history(...args);
+    a.host.provide.use(memory, b.host.services.use.get(memory)!, { priority: 100 });
+    return result;
+  });
+  for (let i = 1; i <= 6; i++) {
+    await a.mem.saveMessage('s', { ...a.line(i), content: '甲库读书' });
+    await b.mem.saveMessage('s', { ...b.line(i), content: '乙库郊游' });
+  }
+  a.extractor.start();
+  await a.emit(1);
+  await a.emit(6);
+  await a.extractor.settled();
+  expect(messageWindow(a.calls[0])).toContain('甲库读书');
+  expect(read.mock.calls.length).toBeGreaterThan(1);
+  expect((await original.loadAll()).events.map(e => e.title)).toEqual(['甲库读书']);
+  expect((await b.store.loadAll()).events).toEqual([]);
+});
 it('关系图读改写中途换记忆提供者不能把原库的名字写入新库', async () => {
   const a = await setup(),
     b = await setup();
@@ -520,7 +550,8 @@ it('关系图读改写中途换记忆提供者不能把原库的名字写入新�
   expect((await b.service.loadAll()).persons[0].displayName).toBe('新库称呼');
 });
 it('达到证据条数上限后新证据仍应触发重新核验', async () => {
-  const { service, host, calls, mem, store } = await setup({ isSame: false, reason: '两件事' });
+  const verdict = { isSame: false, reason: '两件事' };
+  const { service, host, calls, mem, store } = await setup(verdict);
   const proof = (i: number) => ({ sessionId: 's', messageIds: [`m${i}`], extractedAt: i });
   const a = await service.createEvent({
     title: '夏天炎热',
@@ -547,6 +578,11 @@ it('达到证据条数上限后新证据仍应触发重新核验', async () => {
   await service.reinforceEvent(b.id, { evidence: [proof(12)] });
   expect((await check()).llmRejected).toBe(1);
   expect(calls).toHaveLength(3);
+  await service.reinforceEvent(b.id, { evidence: [proof(13)] });
+  verdict.isSame = true;
+  expect((await check()).llmVerified).toBe(1);
+  expect(await store.getMergeReject(a.id, b.id)).toBeUndefined();
+  expect(calls).toHaveLength(4);
 });
 it('合并后只读得到别名证据的会话仍能读到自己的关系', async () => {
   const { service } = await setup();
@@ -570,7 +606,7 @@ it('合并后只读得到别名证据的会话仍能读到自己的关系', asyn
     role: 'visitor',
     evidence: proof('s'),
   });
-  const visible = async () => takenGraph(await service.loadAll(), id => id === 's').graph;
+  const visible = async () => takenGraph(await service.loadAll(), id => id === 's');
   expect((await visible()).edges.length).toBe(1);
   await service.mergeAlias({ aliasId: alias.id, canonicalId: canonical.id, kind: 'entity' });
   expect((await service.getEntity(canonical.id))?.aliases).toEqual(['别称', '甲地']);

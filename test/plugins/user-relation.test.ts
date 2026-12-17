@@ -36,7 +36,7 @@ import {
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
-import { makeService } from '../fixtures/user-relation.js';
+import { makeService, makeStore } from '../fixtures/user-relation.js';
 import { mulberry32 } from '../helpers/interleave.js';
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
@@ -1412,7 +1412,7 @@ describe('plugin-user-relation: evictByQuota', () => {
   });
 
   it('有 person-person 边连接参与者时，event 不视为裸（不优先淘汰）', async () => {
-    const { service } = await makeService();
+    const { service, store } = await makeService();
     await service.observePerson('onebot', 'u1');
     await service.observePerson('onebot', 'u2');
 
@@ -1437,6 +1437,9 @@ describe('plugin-user-relation: evictByQuota', () => {
       directed: false,
       evidence: [ev()],
     });
+
+    // A 的年龄更大，只有正确识别两人的直连关系才能保住它。
+    await store.upsertEvent({ ...evA, lastReinforcedAt: Date.now() - 86400000 });
 
     // event B：完全裸 (单一参与者，无任何锚)
     const evB = await service.createEvent({ title: 'B', evidence: [] });
@@ -1668,7 +1671,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     'thing',
     'work',
   ] as const)('向量相似的实体只为未严格核验的配对登记宽召回候选（另一方为 %s）', async entityKind => {
-    const { store } = await makeService();
+    const { store } = await makeStore();
     const service = new RelationService(
       store,
       undefined,
@@ -2933,7 +2936,7 @@ it('未知种类的实体不进入节点表，按范围读图时同编号事件�
   const snap = await service.loadAll();
   expect(snap.entities).toEqual([]);
   const other = await service.createEvent({ title: '同编号事件', evidence: [ev()] });
-  const graph = takenGraph({ ...snap, events: [{ ...other, id: en.id }] }, () => true).graph;
+  const graph = takenGraph({ ...snap, events: [{ ...other, id: en.id }] }, () => true);
   expect(graph).toMatchObject({ persons: [], edges: [], events: [{ id: en.id }] });
 });
 
@@ -2961,7 +2964,7 @@ it('按范围读图时人际边缺发起人也不保留另一端', async () => {
     relationType: 'friend',
     evidence: [ev()],
   });
-  expect(takenGraph(await service.loadAll(), () => true).graph).toMatchObject({ persons: [], edges: [] });
+  expect(takenGraph(await service.loadAll(), () => true)).toMatchObject({ persons: [], edges: [] });
 });
 
 it('随机实体的层级候选与逐对匹配的结果和顺序一致，跳过双向已有关系', async () => {

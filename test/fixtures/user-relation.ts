@@ -2,9 +2,19 @@ import { onTestFinished } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import type { RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
 import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import { silentLogger } from '../helpers/silent-logger.js';
+
+/** 取本次图操作选中的记忆服务，直接提取会话的全部历史。 */
+export function extractNow(extractor: RelationExtractor, sessionId: string): Promise<boolean> {
+  const target = extractor as unknown as {
+    service: RelationService;
+    extractWindow: RelationExtractor['extractWindow'];
+  };
+  return target.service.withGraph(memory => target.extractWindow(memory, sessionId, 0, Number.POSITIVE_INFINITY));
+}
 
 export async function makeStore() {
   const app = new App({ logger: silentLogger() });

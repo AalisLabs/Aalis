@@ -5,7 +5,7 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, type Logger, logger, provide } from '../../packages/core/src/index.js';
+import { App, logger, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
@@ -30,6 +30,7 @@ import { ref } from '../fixtures/service-ref.js';
 import { SAME_PLATFORM, SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图的注入按会话管理的取用判定取料：事件、实体与边（参与、人际关系、关注、所属话题）各按证据里记的来源会话逐条判，至少
@@ -65,7 +66,7 @@ const ev = (sessionId: string, extractedAt = 1): EvidenceRef => ({
 });
 
 /**
- * 装上关系图插件（只开注入，全局层的注入开关是 injection，最近热点事件与实体各 hot 条）；withSessions 为真时另装会话管理，会话表
+ * 装上关系图插件（只开注入，全局层的注入开关是 injection，最近热点事件与实体默认关闭）；withSessions 为真时另装会话管理，会话表
  * 里有 G1、G2、PB、X1（P9 不在），sessionValues 是各会话本会话层的设置，platformValues 是各平台档的设置（缺省两项范围按同平台）。图里先有 u1。返回写图
  * 用的服务与存储，与跑一次某个会话（缺省 G1）里 u1 点名她的注入、交回注入块正文的函数
  */
@@ -74,9 +75,10 @@ async function boot({
   sessionValues = {} as Record<string, Record<string, unknown>>,
   platformValues = SAME_PLATFORM as Record<string, Record<string, unknown>>,
   injection = true,
-  hot = 0,
+  maxGlobalHotEvents = 0,
+  maxGlobalHotEntities = 0,
 } = {}) {
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugins.register(memoryInMemory);
@@ -97,8 +99,8 @@ async function boot({
     maxInjectedRelations: 10,
     maxParticipantsPerEvent: 5,
     maxCooccurrencePartners: 5,
-    maxGlobalHotEvents: hot,
-    maxGlobalHotEntities: hot,
+    maxGlobalHotEvents,
+    maxGlobalHotEntities,
     groupOnly: false,
   });
   for (const plugin of withSessions ? [sessionManagerPlugin, userRelationPlugin] : [userRelationPlugin]) {
@@ -299,8 +301,12 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     for (const hidden of ['<别处话题>', '<别的平台分支>', '<挂得不明的分支>']) expect(text).not.toContain(hidden);
   });
 
-  it('最近热点只从过得了的证据里取，按这些证据的提取时间排，不按任何会话里最近一次提及排', async () => {
-    const { service, store, inject } = await boot({ hot: 10 });
+  it.each([
+    [10, 0],
+    [0, 10],
+    [10, 10],
+  ])('热点按可见证据时间排序，事件与实体上限分别为 %i 和 %i', async (maxGlobalHotEvents, maxGlobalHotEntities) => {
+    const { service, store, inject } = await boot({ maxGlobalHotEvents, maxGlobalHotEntities });
     await service.observePerson('onebot', 'u2', 'Bob');
     await service.addPersonPersonEdge({
       fromPersonId: 'onebot:u1',
@@ -330,8 +336,10 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     const text = await inject();
     expect(text).toContain('## 最近热点');
     const hot = text.slice(text.indexOf('## 最近热点'));
-    expect(hot).toMatch(/<两群都提过>[\s\S]*<本群近事>[\s\S]*<群二旧事>/);
-    expect(hot).toMatch(/<本群新物>[\s\S]*<群二旧物>/);
+    if (maxGlobalHotEvents) expect(hot).toMatch(/<两群都提过>[\s\S]*<本群近事>[\s\S]*<群二旧事>/);
+    else expect(hot).not.toContain('<本群近事>');
+    if (maxGlobalHotEntities) expect(hot).toMatch(/<本群新物>[\s\S]*<群二旧物>/);
+    else expect(hot).not.toContain('<本群新物>');
     expect(hot).not.toContain('<别的平台热事>');
     expect(hot).not.toContain('<别的平台热物>');
   });
@@ -371,7 +379,8 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
 describe('plugin-user-relation：takenGraph', () => {
   it('留下的事件与实体各记过得了的证据里最晚的提取时间，过不了的证据不算', () => {
     const node = (id: string, evidence: EvidenceRef[]) => ({ id, evidence }) as unknown as EventNode & EntityNode;
-    const { graph, seenAt } = takenGraph(
+    const seenAt = new Map<string, number>();
+    const graph = takenGraph(
       {
         persons: [],
         events: [node('e1', [ev(G1, 100), ev(X1, 900), ev(G1, 300)]), node('e2', [ev(X1, 800)])],
@@ -379,6 +388,7 @@ describe('plugin-user-relation：takenGraph', () => {
         edges: [],
       },
       sessionId => sessionId !== X1,
+      seenAt,
     );
     expect(graph.events.map(event => event.id)).toEqual(['e1']);
     expect([...seenAt]).toEqual([
@@ -397,7 +407,7 @@ describe('plugin-user-relation：takenGraph', () => {
         toEventId,
         evidence,
       }) as unknown as RelationGraphSnapshot['edges'][number];
-    const { graph } = takenGraph(
+    const graph = takenGraph(
       {
         persons: [person('p1'), person('p2'), person('p3'), person('p4')],
         events: [node('e1', [ev(G1)]), node('e2', [ev(X1)])],
@@ -440,8 +450,6 @@ describe('plugin-user-relation：注入按会话开关', () => {
   });
 });
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
-
 /** owner 的账号 */
 const OWNER = '20003';
 
@@ -475,7 +483,7 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
     storage,
     memoryStorage({ 'data:/users.json': JSON.stringify({ version: 5, users }) }).service as never,
   );
-  const registry = new CommandRegistry(silent, host.authority, ref());
+  const registry = new CommandRegistry(silentLogger(), host.authority, ref());
   host.provide.use(commands, registry as never);
   await app.plugins.register(memoryInMemory);
   const mem = app.bind({ memory }).memory.use;

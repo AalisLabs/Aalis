@@ -128,29 +128,31 @@ describe('loadAll 永不携带向量', () => {
   });
 });
 
+function makeHarness(modelId?: string, vector = VEC) {
+  const calls: string[] = [];
+  const embedding = {
+    modelId,
+    embed: async (text: string) => {
+      calls.push(text);
+      return vector;
+    },
+  };
+  return { embedding, calls };
+}
+
+async function seedTwinEvents(mem: MemoryService, store: RelationStore, withVectors: boolean, modelId?: string) {
+  // 两个标题高度相似的事件（jaccard 兜底路径必命中），hash 预置为一致
+  for (const id of ['a1', 'b1'] as const) {
+    const title = `开黑打三角洲${id}`;
+    const hash = computeEventEmbeddingHash(title, '摘要');
+    const embeddingHash = embeddingHashFor(hash, modelId);
+    const node = rawEvent(id, { title, embeddingHash });
+    await mem.saveMetadata(RELATION_NAMESPACE, eventKey(id), node);
+    if (withVectors) await store.upsertVector('event', id, VEC, embeddingHash);
+  }
+}
+
 describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）', () => {
-  function makeHarness() {
-    const calls: string[] = [];
-    const embedding = {
-      embed: async (text: string) => {
-        calls.push(text);
-        return VEC;
-      },
-    };
-    return { embedding, calls };
-  }
-
-  async function seedTwinEvents(mem: MemoryService, store: RelationStore, withVectors: boolean) {
-    // 两个标题高度相似的事件（jaccard 兜底路径必命中），hash 预置为一致
-    for (const id of ['a1', 'b1'] as const) {
-      const title = `开黑打三角洲${id}`;
-      const embeddingHash = computeEventEmbeddingHash(title, '摘要');
-      const node = rawEvent(id, { title, embeddingHash });
-      await mem.saveMetadata(RELATION_NAMESPACE, eventKey(id), node);
-      if (withVectors) await store.upsertVector('event', id, VEC, embeddingHash);
-    }
-  }
-
   it('hash 命中 + 向量在库：零 embed 调用，候选 cos=1（与内嵌时代同结果）', async () => {
     const { mem, store } = await makeStore();
     const service = new RelationService(store);
@@ -246,18 +248,12 @@ describe('行为等价：consolidate 实体召回（autoLink + 假 llm 驱动真
     const { app, mem, store } = await makeStore();
     // 宿主侧绑定：桩服务经描述符发布，服务引用直接交给 RelationService
     const host = app.bind({ provide, embedding, llm });
-    const embedCalls: string[] = [];
-    host.provide.use(embedding, {
-      ...(modelId ? { modelId } : {}),
-      embed: async (text: string) => {
-        embedCalls.push(text);
-        return VEC;
-      },
-    });
+    const { embedding: provider, calls: embedCalls } = makeHarness(modelId);
+    host.provide.use(embedding, provider);
     // 最小 chat 模型：宽召回的 LLM 终判会拿到不可解析回复而跳过——本测试只关心召回前的向量路径
     host.provide.use(llm, { id: 'fake-chat', capabilities: ['chat'], chat: async () => ({ content: '{}' }) } as never);
     const service = new RelationService(store, app.logger, host.embedding);
-    return { app, mem, store, service, host, embedCalls };
+    return { mem, store, service, host, embedCalls };
   }
 
   function seedTwinEntities(mem: MemoryService, store: RelationStore, withVectors: boolean, modelId?: string) {
@@ -313,33 +309,11 @@ describe('行为等价：consolidate 实体召回（autoLink + 假 llm 驱动真
 describe('换模型即失效：事件向量（modelId 并入失效键）', () => {
   const VEC_B = Array.from({ length: 8 }, (_, i) => (8 - i) / 10);
 
-  /** 两个事件的节点 hash 与库里向量都属于 modelId（undefined = 升级前的纯文本 hash） */
-  async function seedEventsFor(mem: MemoryService, store: RelationStore, modelId: string | undefined) {
-    for (const id of ['a1', 'b1'] as const) {
-      const title = `开黑打三角洲${id}`;
-      const embeddingHash = embeddingHashFor(computeEventEmbeddingHash(title, '摘要'), modelId);
-      await mem.saveMetadata(RELATION_NAMESPACE, eventKey(id), rawEvent(id, { title, embeddingHash }));
-      await store.upsertVector('event', id, VEC, embeddingHash);
-    }
-  }
-
-  function stub(modelId: string, vec: number[]) {
-    const calls: string[] = [];
-    const embedding = {
-      modelId,
-      embed: async (text: string) => {
-        calls.push(text);
-        return vec;
-      },
-    };
-    return { embedding, calls };
-  }
-
   it('库里是模型 A 的向量，提供者换成模型 B → 全部重算并替换', async () => {
     const { mem, store } = await makeStore();
     const service = new RelationService(store);
-    await seedEventsFor(mem, store, 'A');
-    const { embedding, calls } = stub('B', VEC_B);
+    await seedTwinEvents(mem, store, true, 'A');
+    const { embedding, calls } = makeHarness('B', VEC_B);
 
     // biome-ignore lint/suspicious/noExplicitAny: 私有方法 dryRun 直驱
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
@@ -352,8 +326,8 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
   it('升级前的纯文本 hash 遇到声明了 modelId 的提供者 → 重算一次', async () => {
     const { mem, store } = await makeStore();
     const service = new RelationService(store);
-    await seedEventsFor(mem, store, undefined);
-    const { embedding, calls } = stub('A', VEC);
+    await seedTwinEvents(mem, store, true);
+    const { embedding, calls } = makeHarness('A');
 
     // biome-ignore lint/suspicious/noExplicitAny: 同上
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
@@ -363,8 +337,8 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
   it('同模型不重算：库里向量与提供者 modelId 一致 → 零 embed 调用', async () => {
     const { mem, store } = await makeStore();
     const service = new RelationService(store);
-    await seedEventsFor(mem, store, 'A');
-    const { embedding, calls } = stub('A', VEC);
+    await seedTwinEvents(mem, store, true, 'A');
+    const { embedding, calls } = makeHarness('A');
 
     // biome-ignore lint/suspicious/noExplicitAny: 同上
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });

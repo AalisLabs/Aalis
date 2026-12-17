@@ -44,6 +44,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { extractNow } from '../fixtures/user-relation.js';
 import { writeArchive } from '../fixtures/vector-archive.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -419,14 +420,8 @@ async function setupRelation() {
     metadata: { messageId: 'm1', userId: '30001', nickname: '群友', platform: 'onebot' },
   });
   await mem.saveMessage(ROOM, archivedNotice(BASE_TS + 1000));
-  type Window = { since: number; end: number };
-  const extractNow = () =>
-    (extractor as unknown as { extractWindow(sid: string, window: Window): Promise<boolean> }).extractWindow(ROOM, {
-      since: 0,
-      end: Number.POSITIVE_INFINITY,
-    });
   const prompt = () => calls.map(c => JSON.stringify(c.messages)).join('\n');
-  return { app, calls, extractor, extractNow, prompt };
+  return { app, calls, extractor, prompt };
 }
 
 describe('user-relation extractor：宿主通知不计数、不进抽取窗口', () => {
@@ -457,8 +452,8 @@ describe('user-relation extractor：宿主通知不计数、不进抽取窗口',
   });
 
   it('安全：提取的窗口不含通知正文', async () => {
-    const { calls, extractNow, prompt } = await setupRelation();
-    await extractNow();
+    const { calls, extractor, prompt } = await setupRelation();
+    await extractNow(extractor, ROOM);
     expect(calls).toHaveLength(1);
     expect(prompt()).toContain('帮我画只猫');
     expect(prompt()).not.toContain('HOST-NOTICE-BODY');

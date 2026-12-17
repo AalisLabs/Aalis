@@ -456,9 +456,11 @@ export function registerRelationCommands(
         const ev = options.eviction;
         ackBackground(argv.session, t('ackCompress'));
         const before = await service.loadAll();
-        const { deletedPersons, deletedEvents, deletedEntities, deletedEdges } = hasGraphQuota(ev)
+        const result = hasGraphQuota(ev)
           ? await service.evictByQuota(buildEvictQuota(ev))
-          : { ...(await service.pruneOrphans()), deletedEdges: 0 };
+          : await service.pruneOrphans();
+        const { deletedPersons, deletedEvents, deletedEntities } = result;
+        const deletedEdges = 'deletedEdges' in result ? result.deletedEdges : result.deletedDanglingEdges;
         return textLines([
           t('compressed'),
           t('compressedPersons', {

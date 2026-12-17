@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { provide, services } from '../../packages/core/src/index.js';
+import type { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { makeService } from '../fixtures/user-relation.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -15,56 +16,37 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 所以钩子只发起清空，由用例在回写返回后再 await。
 // ════════════════════════════════════════════════════════════
 
-const apps: App[] = [];
-
-afterEach(async () => {
-  for (const a of apps.splice(0)) await a.stop();
-});
-
 /**
  * 关系图服务 + memory 包装：可在「下一次命中的 saveMetadata 落盘之前 / 之后」插入动作，
  * 也可在 commitMetadata 执行前 / 执行后、返回前插入动作（让清空停在指定阶段）
  */
 async function makeWorld() {
-  const app = new App({ logger: silentLogger() });
-  apps.push(app);
-  const host = app.bind({ memory });
-  await app.plugins.register(memoryInMemory, {});
-  if (!host.memory.present) throw new Error('memory service missing');
-  const mem = host.memory.use;
+  const { app, service, store } = await makeService();
+  const mem = app.bind({ services }).services.use.get(memory)!;
   let afterSave: { match: (key: string) => boolean; run: () => Promise<unknown> } | undefined;
   let commitHooks: { before?: () => Promise<unknown>; after?: () => Promise<unknown> } = {};
   let beforeSave: { match: (key: string) => boolean; run: () => Promise<unknown> } | undefined;
-  const wrapped = new Proxy(mem, {
-    get(target, prop) {
-      if (prop === 'commitMetadata') {
-        return async (ops: Parameters<typeof target.commitMetadata>[0]) => {
-          await commitHooks.before?.();
-          await target.commitMetadata(ops);
-          await commitHooks.after?.();
-        };
+  const wrapped = wrapMemory(mem, {
+    async commitMetadata(ops: Parameters<typeof mem.commitMetadata>[0]) {
+      await commitHooks.before?.();
+      await mem.commitMetadata(ops);
+      await commitHooks.after?.();
+    },
+    async saveMetadata(ns: string, key: string, data: Record<string, unknown>) {
+      const lag = beforeSave;
+      if (lag?.match(key)) {
+        beforeSave = undefined;
+        await lag.run();
       }
-      if (prop === 'saveMetadata') {
-        return async (ns: string, key: string, data: Record<string, unknown>) => {
-          const lag = beforeSave;
-          if (lag?.match(key)) {
-            beforeSave = undefined;
-            await lag.run();
-          }
-          await target.saveMetadata(ns, key, data);
-          const hook = afterSave;
-          if (hook?.match(key)) {
-            afterSave = undefined;
-            await hook.run();
-          }
-        };
+      await mem.saveMetadata(ns, key, data);
+      const hook = afterSave;
+      if (hook?.match(key)) {
+        afterSave = undefined;
+        await hook.run();
       }
-      const value = Reflect.get(target, prop, target);
-      return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  const store = new RelationStore(wrapped);
-  const service = new RelationService(store);
+  app.bind({ provide }).provide.use(memory, wrapped, { priority: 100 });
   const onceAfterSave = (match: (key: string) => boolean, run: () => Promise<unknown>) => {
     afterSave = { match, run };
   };

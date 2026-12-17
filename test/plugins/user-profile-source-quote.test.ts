@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { settle } from '../fixtures/user-profile.js';
+import { profileLogger, settle } from '../fixtures/user-profile.js';
 
 // ════════════════════════════════════════════════════════════
 // 画像的增、改、删一律附本人原话，核对只认发言人自己写的话（存档另记的 SpokenContent，没记就是归档正文本身），片段要落在
@@ -46,14 +46,7 @@ afterEach(async () => {
  */
 async function extract(history: Message[], reply: unknown, facts?: Array<{ id: string; text: string }>) {
   const warns: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
-    error() {},
-    child: () => logger,
-  };
-  const app = new App({ logger });
+  const app = new App({ logger: profileLogger('warn', warns) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

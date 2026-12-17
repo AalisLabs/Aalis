@@ -18,6 +18,7 @@ import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图整理（consolidate）是本插件自己发起的：别名核验、事件核验、合并后的摘要重写、层级推断、侧向父实体推断五种模型调用
@@ -136,8 +137,7 @@ async function boot(opts: {
   } as unknown as LLMModel;
   const root = app.bind({ provide });
   root.provide.use(llm, model, { entryId: 'zz/consolidate' });
-  const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-  const registry = new CommandRegistry(silent as never, ref(), ref());
+  const registry = new CommandRegistry(silentLogger(), ref(), ref());
   registry.setExecutionGuard(async () => ({ ok: true }));
   root.provide.use(commands, registry);
   await app.plugins.register(memoryInMemory);

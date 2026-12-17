@@ -126,6 +126,14 @@ interface ExtractedEvidence {
   messageIds?: string[];
   quote?: string;
 }
+interface ExtractedRole {
+  personPlatform: string;
+  personUserId: string;
+  role: string;
+  sentiment?: string;
+  description?: string;
+  evidence?: ExtractedEvidence;
+}
 interface LLMExtraction {
   persons?: Array<{ platform: string; userId: string; displayName?: string }>;
   events?: Array<{
@@ -145,24 +153,8 @@ interface LLMExtraction {
     entityKind?: string;
     evidence?: ExtractedEvidence;
   }>;
-  personEventEdges?: Array<{
-    personPlatform: string;
-    personUserId: string;
-    eventRefKey: string;
-    role: string;
-    sentiment?: string;
-    description?: string;
-    evidence?: ExtractedEvidence;
-  }>;
-  personEntityEdges?: Array<{
-    personPlatform: string;
-    personUserId: string;
-    entityRefKey: string;
-    role: string;
-    sentiment?: string;
-    description?: string;
-    evidence?: ExtractedEvidence;
-  }>;
+  personEventEdges?: Array<ExtractedRole & { eventRefKey: string }>;
+  personEntityEdges?: Array<ExtractedRole & { entityRefKey: string }>;
   personPersonEdges?: Array<{
     fromPlatform: string;
     fromUserId: string;
@@ -231,7 +223,6 @@ interface SessionBatches {
 interface ExtractorCaps {
   events: ServiceSelection<Events>;
   logger: ServiceSelection<Logger>;
-  memory: ServiceSelection<MemoryService>;
   llm: ServiceSelection<LLMModel>;
   /** 提取提示里机器人的称呼取人设名；缺席时用中性称呼 */
   persona: ServiceSelection<PersonaService>;
@@ -339,9 +330,9 @@ export class RelationExtractor {
     // 原会话删掉再以同一编号新建时，批次对象也不同。队列里的每次实际写入都要核对。
     const work = this.service
       .withGraph(
-        async () => {
+        async memory => {
           try {
-            const done = await this.extractWindow(sessionId, { since: batches.since, end });
+            const done = await this.extractWindow(memory, sessionId, batches.since, end);
             return done || this.service.cleared;
           } catch (err) {
             if (this.service.cleared) return true;
@@ -373,12 +364,8 @@ export class RelationExtractor {
    * 提取一个窗口：时间戳从 since 到 end 的对话，开头带 since 之前的 {@link LEAD_MESSAGES} 条只作上文。交回 true 是这一批提取成了
    * （窗口里没有可提取的内容、没有可用模型或模型明确返回空结果也算）。重试后仍无法通过解析和校验时返回 false。模型调用出错时抛出异常。
    */
-  private async extractWindow(sessionId: string, { since, end }: { since: number; end: number }): Promise<boolean> {
-    if (!this.caps.memory.present) {
-      if (this.cfg.debug) this.caps.logger.use.debug('[user-relation] memory 不可用，跳过');
-      return true;
-    }
-    const read = await readSince(this.caps.memory.use, sessionId, { since, lead: LEAD_MESSAGES, keep: isDialogue });
+  private async extractWindow(memory: MemoryService, sessionId: string, since: number, end: number): Promise<boolean> {
+    const read = await readSince(memory, sessionId, { since, lead: LEAD_MESSAGES, keep: isDialogue });
     const history = read.window.filter(m => (m.timestamp ?? 0) <= end);
     const userMsgs = history.filter(m => isPersonSpeech(m) && hasMessageId(m));
     if (userMsgs.length === 0) {
@@ -607,33 +594,18 @@ export class RelationExtractor {
       bucket.count++;
       if (bucket.samples.length < 2) bucket.samples.push(pid);
     };
-    if (parsed.persons?.length) {
-      parsed.persons = parsed.persons.filter(p => {
-        if (isOutsider(p.platform, p.userId)) {
-          dropOutsider('person', identityKey(p.platform, p.userId));
-          return false;
-        }
-        return true;
-      });
-    }
-    if (parsed.personEventEdges?.length) {
-      parsed.personEventEdges = parsed.personEventEdges.filter(pe => {
-        if (isOutsider(pe.personPlatform, pe.personUserId)) {
-          dropOutsider('person-event', identityKey(pe.personPlatform, pe.personUserId));
-          return false;
-        }
-        return true;
-      });
-    }
-    if (parsed.personEntityEdges?.length) {
-      parsed.personEntityEdges = parsed.personEntityEdges.filter(pe => {
-        if (isOutsider(pe.personPlatform, pe.personUserId)) {
-          dropOutsider('person-entity', identityKey(pe.personPlatform, pe.personUserId));
-          return false;
-        }
-        return true;
-      });
-    }
+    const keepPerson = (label: string, platform: string, userId: string) => {
+      if (!isOutsider(platform, userId)) return true;
+      dropOutsider(label, identityKey(platform, userId));
+      return false;
+    };
+    parsed.persons = parsed.persons?.filter(p => keepPerson('person', p.platform, p.userId));
+    parsed.personEventEdges = parsed.personEventEdges?.filter(e =>
+      keepPerson('person-event', e.personPlatform, e.personUserId),
+    );
+    parsed.personEntityEdges = parsed.personEntityEdges?.filter(e =>
+      keepPerson('person-entity', e.personPlatform, e.personUserId),
+    );
     if (parsed.personPersonEdges?.length) {
       parsed.personPersonEdges = parsed.personPersonEdges.filter(pp => {
         if (isOutsider(pp.fromPlatform, pp.fromUserId) || isOutsider(pp.toPlatform, pp.toUserId)) {
@@ -842,6 +814,11 @@ export class RelationExtractor {
       }
       return id;
     };
+    const roleFields = (edge: ExtractedRole) => ({
+      sentiment: Sentiments.find(s => s === edge.sentiment),
+      description: edge.description,
+      evidence: evidenceOf(edge.evidence),
+    });
     for (const pe of personEventEdges) {
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
@@ -849,9 +826,7 @@ export class RelationExtractor {
         fromPersonId: await observe(pe.personPlatform, pe.personUserId),
         toEventId: eventId,
         role: pe.role,
-        sentiment: Sentiments.find(s => s === pe.sentiment),
-        description: pe.description,
-        evidence: evidenceOf(pe.evidence),
+        ...roleFields(pe),
       });
     }
     for (const pe of personEntityEdges) {
@@ -861,9 +836,7 @@ export class RelationExtractor {
         fromPersonId: await observe(pe.personPlatform, pe.personUserId),
         toEntityId: entityId,
         role: pe.role,
-        sentiment: Sentiments.find(s => s === pe.sentiment),
-        description: pe.description,
-        evidence: evidenceOf(pe.evidence),
+        ...roleFields(pe),
       });
     }
     for (const pp of personPersonEdges) {

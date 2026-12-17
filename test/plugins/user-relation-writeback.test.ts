@@ -94,6 +94,124 @@ it.each([
   });
 });
 
+it.each([0, 1])('共享别名的实体在核验期间改名，两端都保留（改名端索引 %i）', async index => {
+  const { app, service, reply, done } = await pair();
+  const { entities: before } = await service.loadAll();
+  await service.renameNode({ kind: 'entity', id: before[index].id, newName: '丙' });
+  reply.resolve({ content: '{"verdict":"same"}' });
+  const report = await done;
+  const { entities } = await service.loadAll();
+  await app.stop();
+  expect(report.aliasEdgesCreated).toBe(0);
+  expect(entities.map(e => e.name)).toEqual(before.map((e, i) => (i === index ? '丙' : e.name)));
+});
+
+it.each([
+  ['global', 0],
+  ['global', 1],
+  ['s', 0],
+  ['s', 1],
+] as const)('事件核验期间改名，保留两场独立活动（另一场范围 %s，改名端索引 %i）', async (sessionScope, index) => {
+  const { app, service } = await setup();
+  await service.createEvent({ title: sessionScope === 's' ? '周末读书会' : '读书会', sessionScope, evidence: [] });
+  await service.createEvent({ title: '读书会', sessionScope: 's', evidence: [] });
+  const { events: before } = await service.loadAll();
+  const judge = vi.fn(async () => {
+    await service.renameNode({ kind: 'event', id: before[index].id, newName: '游泳比赛' });
+    return { content: '{"isSame":true}' };
+  });
+  const report = await service.consolidate(consolidationOptions(judge));
+  const { events } = await service.loadAll();
+  await app.stop();
+  expect(judge).toHaveBeenCalledOnce();
+  expect(report).toMatchObject({ eventDuplicatesMerged: 0, llmVerified: 0 });
+  expect(events.map(e => e.title)).toEqual(before.map((e, i) => (i === index ? '游泳比赛' : e.title)));
+});
+
+it('成簇前丢弃标题变化的配对，不能通过改名的中间事件合并另两场', async () => {
+  const { app, service } = await setup();
+  const events: { id: string }[] = [];
+  for (const title of ['春季读书', '春季读书活动', '读书活动'])
+    events.push(await service.createEvent({ title, sessionScope: 's', evidence: [] }));
+  let calls = 0;
+  const report = await service.consolidate(
+    consolidationOptions(async () => {
+      if (++calls === 2) await service.renameNode({ kind: 'event', id: events[1].id, newName: '游泳比赛' });
+      return { content: '{"isSame":true}' };
+    }),
+  );
+  const graph = await service.loadAll();
+  await app.stop();
+  expect(calls).toBe(2);
+  expect(graph.events).toHaveLength(3);
+  expect(report.llmVerified).toBe(0);
+});
+
+it.each(['改名', '同键重建', '清空后恢复'])('核验期间%s的事件不记否决', async action => {
+  const { app, service, store } = await setup();
+  const a = await service.createEvent({ title: '读书会', sessionScope: 'global', evidence: [] });
+  const b = await service.createEvent({ title: '读书会', sessionScope: 's', evidence: [] });
+  const entered = deferred(),
+    reply = deferred<ChatResponse>();
+  const done = service.consolidate(
+    consolidationOptions(async () => {
+      entered.resolve();
+      return reply.promise;
+    }),
+  );
+  await entered.promise;
+  if (action === '改名') await service.renameNode({ kind: 'event', id: a.id, newName: '游泳比赛' });
+  else if (action === '同键重建') {
+    await service.deleteEvent(a.id);
+    await store.upsertEvent({ ...a, firstSeenAt: a.firstSeenAt + 1 });
+  } else {
+    await service.clearAll(silentLogger());
+    await store.upsertEvent(a);
+    await store.upsertEvent(b);
+  }
+  reply.resolve({ content: '{"isSame":false}' });
+  const report = await done;
+  expect(await store.getEvent(b.id)).toEqual(b);
+  expect(await store.getMergeReject(a.id, b.id)).toBeUndefined();
+  await app.stop();
+  expect(report.llmRejected).toBe(0);
+});
+
+it('查重期间标题变化时保留候选，丢弃失效的核验结论', async () => {
+  const { app, service } = await setup();
+  const a = await service.createEvent({ title: '读书会', sessionScope: 's', evidence: [] });
+  await service.createEvent({ title: '周末读书会', sessionScope: 's', evidence: [] });
+  const result = await service.findEventDuplicates(
+    consolidationOptions(async () => {
+      await service.renameNode({ kind: 'event', id: a.id, newName: '游泳比赛' });
+      return { content: '{"isSame":true}' };
+    }),
+  );
+  expect((await service.getEvent(a.id))?.title).toBe('游泳比赛');
+  await app.stop();
+  expect(result.candidates).toHaveLength(1);
+  expect(result.llmVerified).toBe(0);
+  expect(result.candidates[0].llmVerdict).toBeUndefined();
+});
+
+it('共同父实体核验期间一名成员改名，整簇不建父实体和从属边', async () => {
+  const { app, service } = await setup();
+  const child = await service.createEntity({ name: '向阳山南峰', entityKind: 'place', evidence: [] });
+  await service.createEntity({ name: '向阳山北峰', entityKind: 'place', evidence: [] });
+  const report = await service.consolidate(
+    consolidationOptions(async request => {
+      if (!String(request.messages[0].content).includes('兄弟实体')) return { content: '{"verdict":"different"}' };
+      await service.renameNode({ kind: 'entity', id: child.id, newName: '月河镇' });
+      return { content: '{"accept":true}' };
+    }),
+  );
+  const { entities, edges } = await service.loadAll();
+  await app.stop();
+  expect(entities.map(e => e.name).sort()).toEqual(['向阳山北峰', '月河镇']);
+  expect(edges).toEqual([]);
+  expect(report).toMatchObject({ lateralParentsCreated: 0, lateralEdgesCreated: 0 });
+});
+
 it('别名核验期间清空后同编号的实体重新入图，丢弃清空前的判定', async () => {
   const { app, service, store, a, b, reply, done } = await pair();
   await service.clearAll(silentLogger());
@@ -137,10 +255,9 @@ it.each([
   });
   const graph = await service.loadAll();
   await app.stop();
-  const merged = change === '改名后仍包含';
   expect(report.aliasCandidates).toHaveLength(1);
-  expect(report.llmVerified).toBe(merged ? 1 : 0);
-  expect(graph.entities).toHaveLength(merged || change === '删除端点' ? 1 : 2);
+  expect(report.llmVerified).toBe(0);
+  expect(graph.entities).toHaveLength(change === '删除端点' ? 1 : 2);
   if (change === '删除端点') expect(graph.edges).toEqual([]);
 });
 
@@ -215,7 +332,8 @@ it.each([
   '删除子实体',
   '子实体改名',
   '父实体改名',
-  '仍符合条件',
+  '改名后仍包含',
+  '名称不变',
 ])('层级核验期间%s，按当前名称与双向关系决定是否新建', async change => {
   const { app, service } = await setup();
   const parent = await service.createEntity({ name: '博物馆', entityKind: 'place', evidence: [] });
@@ -232,11 +350,11 @@ it.each([
       });
     } else if (change.startsWith('删除')) {
       await service.deleteEntity(change === '删除父实体' ? parent.id : child.id);
-    } else {
+    } else if (change !== '名称不变') {
       await service.renameNode({
         kind: 'entity',
         id: change === '父实体改名' ? parent.id : child.id,
-        newName: change === '仍符合条件' ? '博物馆北馆' : '植物园',
+        newName: change === '改名后仍包含' ? '博物馆北馆' : '植物园',
       });
     }
     return { content: '[{"index":0,"isPartOf":true}]' };
@@ -245,12 +363,12 @@ it.each([
   const { edges } = await service.loadAll();
   await app.stop();
   expect(report.entityHierarchyCandidates).toBe(1);
-  expect(report.entityHierarchyEdgesCreated).toBe(change === '仍符合条件' ? 1 : 0);
-  if (change === '仍符合条件')
+  expect(report.entityHierarchyEdgesCreated).toBe(change === '名称不变' ? 1 : 0);
+  if (change === '名称不变')
     expect(edges).toMatchObject([
       { relationType: 'part-of', weight: 0.7, fromEntityId: child.id, toEntityId: parent.id },
     ]);
-  else if (change.endsWith('改名') || change.startsWith('删除')) expect(edges).toEqual([]);
+  else if (change.includes('改名') || change.startsWith('删除')) expect(edges).toEqual([]);
   else expect(edges).toMatchObject([{ relationType: change === '同向层级' ? 'part-of' : 'related', weight: 0.2 }]);
 });
 
@@ -292,7 +410,7 @@ it('缺少证据字段的一条记忆不能使同范围的有效事件无法读�
   await app.stop();
   expect(warn).toHaveBeenCalledTimes(1);
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('event:bad'));
-  expect(graphUtils.takenGraph(snap, s => s === 's').graph.events.map(e => e.id)).toEqual([good.id]);
+  expect(graphUtils.takenGraph(snap, s => s === 's').events.map(e => e.id)).toEqual([good.id]);
 });
 
 it('证据够五条的弱边也不能从纠错入口直接删除', async () => {
@@ -329,6 +447,21 @@ it('淘汰一条边产生的孤儿也算入删除统计', async () => {
   expect(report).toMatchObject({ deletedPersons: 1, deletedEvents: 1, deletedEdges: 1 });
 });
 
+it('只给人物设上限时不为裸事件淘汰建立人物对索引', async () => {
+  const { app, service } = await setup();
+  const a = await service.observePerson('p', 'a');
+  const b = await service.observePerson('p', 'b');
+  await service.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
+  const key = vi.spyOn(graphUtils, 'pairKeyOf');
+  try {
+    await service.evictByQuota({ maxPersons: 3, maxEvents: 0, maxEntities: 0, maxEdges: 0 });
+    expect(key).not.toHaveBeenCalled();
+  } finally {
+    key.mockRestore();
+    await app.stop();
+  }
+});
+
 it('清理全是孤儿的人物图只遍历一遍记录', async () => {
   const { app, service, mem } = await setup();
   for (const n of [100, 200, 400]) {
@@ -351,6 +484,54 @@ it('明确给出已有编号强化与按名称复用，权重相同', async () =
   const named = await service.createEvent({ title: '乙', evidence: evidence(2).slice(1) });
   await app.stop();
   expect(updated?.weight).toBe(named.weight);
+});
+
+it('重复回写按强化时的基准和时间衰减，同一时刻不重复扣减', async () => {
+  const { app, service } = await setup();
+  const now = vi.spyOn(Date, 'now');
+  try {
+    now.mockReturnValue(86400000);
+    const initial = await service.createEvent({ title: '读书会', evidence: [] });
+    for (const days of [1, 1, 2]) {
+      now.mockReturnValue(initial.lastReinforcedAt + days * 86400000);
+      await service.rewriteWeights({ halfLifeDays: 1, floor: 0.1 });
+      expect(await service.getEvent(initial.id)).toMatchObject({
+        weight: initial.weight * 0.5 ** days,
+        lastReinforcedAt: initial.lastReinforcedAt,
+        decayBase: initial.weight,
+      });
+    }
+  } finally {
+    now.mockRestore();
+    await app.stop();
+  }
+});
+
+it.each([
+  '改名',
+  '变更类别',
+  '拆别名',
+  '重写摘要',
+])('衰减后%s，按调整时的权重计时，不恢复已经衰减的部分', async action => {
+  const { app, service, store } = await setup();
+  const node = await service.createEntity({
+    name: '书屋',
+    aliases: ['书房'],
+    entityKind: 'thing',
+    evidence: evidence(1),
+  });
+  await store.upsertEntity({ ...node, weight: 0.25, decayBase: 0.5, lastReinforcedAt: 1, summaryStale: true });
+  const edit = { entityId: node.id, reason: '核实信息' };
+  if (action === '改名') await service.renameNode({ kind: 'entity', id: node.id, newName: '书店' });
+  if (action === '变更类别') await service.changeEntityKind({ ...edit, newKind: 'place' });
+  if (action === '拆别名') await service.splitAlias({ ...edit, aliasName: '书房' });
+  if (action === '重写摘要') await service.consolidate(consolidationOptions(async () => ({ content: '社区书屋' })));
+  const adjusted = await store.getEntity(node.id);
+  await service.rewriteWeights({ halfLifeDays: 180, floor: 0.3 });
+  const current = await store.getEntity(node.id);
+  await app.stop();
+  expect(adjusted!.lastReinforcedAt).toBeGreaterThan(1);
+  expect(current!.weight).toBeCloseTo(0.25);
 });
 
 it('多次回写不能让同一未强化事件的权重低于原值的 30%', async () => {
@@ -448,6 +629,57 @@ it('整理同端点边期间删除事件，整理不能把边写回', async () =
   expect(snap.events).toHaveLength(0);
   expect(snap.edges).toHaveLength(0);
 });
+it('实体已有二十个别名时，改名后一次普通强化仍应搜到旧名', async () => {
+  const { app, service, store } = await setup();
+  try {
+    const node = await service.createEntity({
+      name: '旧名',
+      entityKind: 'topic',
+      aliases: Array.from({ length: 20 }, (_, i) => `别名${i}`),
+      evidence: evidence(1),
+    });
+    await service.renameNode({ kind: 'entity', id: node.id, newName: '新名', reason: '改名' });
+    expect((await store.getEntity(node.id))?.aliases).toHaveLength(20);
+    const search = async () => (await service.searchEntities({ keyword: '旧名' })).map(e => e.name);
+    expect(await search()).toEqual(['新名']);
+    await service.reinforceEntity(node.id, { name: '新名', evidence: evidence(1) });
+    expect(await search()).toEqual(['新名']);
+  } finally {
+    await app.stop();
+  }
+});
+
+it('相同拓扑、证据数与初始权重下，配额淘汰应留下刚强化的实体', async () => {
+  const { app, store, service } = await setup();
+  try {
+    const now = Date.now();
+    const p = await service.observePerson('p', 'u');
+    for (const [name, age] of [
+      ['半年前', 180 * 86400000],
+      ['十秒前', 10000],
+    ] as const) {
+      const n = await service.createEntity({ name, entityKind: 'topic', evidence: evidence(1) });
+      await store.upsertEntity({
+        ...n,
+        firstSeenAt: now - age,
+        lastMentionedAt: now - age,
+        lastReinforcedAt: now - age,
+      });
+      await service.addPersonEntityEdge({ fromPersonId: p.id, toEntityId: n.id, role: 'owner', evidence: evidence(1) });
+    }
+    await service.evictByQuota({
+      maxEvents: 0,
+      maxEntities: 1,
+      maxEdges: 0,
+      targetPct: 1,
+      decay: { halfLifeDays: 180, floor: 0.3 },
+    });
+    expect((await store.loadAll()).entities.map(e => e.name)).toEqual(['十秒前']);
+  } finally {
+    await app.stop();
+  }
+});
+
 it('事件改名后仍能用原标题检索', async () => {
   const { app, service } = await setup();
   const e = await service.createEvent({ title: '原标题', evidence: evidence(1) });

@@ -130,7 +130,7 @@ describe('plugin-user-relation: middleware', () => {
     expect(messages.some(m => String(m.metadata?.injector ?? '').endsWith('/user-relation'))).toBe(false);
   });
 
-  it('一轮里同一个来源会话只判一次取用', async () => {
+  it('一轮里允许和拒绝的来源会话都只判一次取用', async () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
     for (const [title, sessionId] of [
@@ -148,7 +148,7 @@ describe('plugin-user-relation: middleware', () => {
       inputs: [said('u1', 'direct')],
       takesFrom: (sessionId, source) => {
         asked.push([sessionId, source]);
-        return true;
+        return source === 'sess2';
       },
     });
     expect(asked.sort()).toEqual([

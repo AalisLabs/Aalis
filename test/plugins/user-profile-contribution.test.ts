@@ -86,6 +86,48 @@ async function seedPrimaryProfile(memory: MemoryService) {
 }
 
 describe('plugin-user-profile: agent:prompt 贡献', () => {
+  it('其他参与者事实上限为零时只列关系行，跳过没有关系行的人', async () => {
+    const { host, memory } = await setup({ maxFactsForOthers: 0, maxOtherParticipants: 1 });
+    for (const userId of ['u2', 'u3']) {
+      await memory.saveMetadata(PROFILE_NS, `onebot:${userId}`, {
+        facts: [makeFact('f1', '喜欢茶')],
+        interactionCount: userId === 'u2' ? 3 : 0,
+      });
+    }
+    const messages = baseMessages(
+      ['u2', 'u3'].map(userId => ({ role: 'user', content: '你好', metadata: { userId } })),
+    );
+    await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
+      turnInput({ userId: 'u1', platform: 'onebot' }),
+    ]);
+    const blocks = injectedBlocks(messages);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].content).toContain('### u2\n- 关系强度');
+    expect(blocks[0].content).toContain('累计互动：3 次');
+    expect(blocks[0].content).not.toContain('喜欢茶');
+    expect(blocks[0].content).not.toContain('u3');
+  });
+
+  it('入群申请不算发言，其他参与者只列同场发言的人', async () => {
+    const { host, memory } = await setup({ allowGlobalBackfill: false });
+    for (const userId of ['u2', 'u3'])
+      await memory.saveMetadata(PROFILE_NS, `onebot:${userId}`, { facts: [makeFact('f1', userId)] });
+    await memory.saveMetadata(PROFILE_NS, 'onebot:u4', { facts: [], interactionCount: 1 });
+    const messages = baseMessages([
+      { role: 'user', content: '早上好', metadata: { userId: 'u3', nickname: '早先称呼' } },
+      { role: 'user', content: '你好', metadata: { userId: 'u3' } },
+      { role: 'user', content: '到', metadata: { userId: 'u4' } },
+      { role: 'user', content: '在', metadata: { userId: 'u5' } },
+      { role: 'user', content: '申请入群', metadata: { userId: 'u2', source: 'onebot-request' } },
+    ]);
+    await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
+      turnInput({ userId: 'u1', platform: 'onebot' }),
+    ]);
+    const [block] = injectedBlocks(messages);
+    expect(block.content).toContain('### u3');
+    expect(block.content).not.toMatch(/u2|u4|早先称呼/);
+  });
+
   it('dryRun：不注入，且完全跳过档案 IO（零元数据读取）', async () => {
     const { host, memory, reads } = await setup();
     await seedPrimaryProfile(memory);

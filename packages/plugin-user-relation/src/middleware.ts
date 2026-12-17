@@ -100,7 +100,8 @@ async function buildBlock(
   if (personIds.length === 0) return null;
 
   // 一次读图，所有发言者的子图、社群和热点共用同一份可见快照。
-  const { graph, seenAt } = takenGraph(await service.loadAll(), takes);
+  const seenAt = cfg.maxGlobalHotEvents > 0 || cfg.maxGlobalHotEntities > 0 ? new Map<string, number>() : undefined;
+  const graph = takenGraph(await service.loadAll(), takes, seenAt);
   const sections: string[][] = [];
   for (const personId of personIds) {
     const section = await personSection(service, graph, personId, cfg, personIds.length > 1);
@@ -116,8 +117,8 @@ async function buildBlock(
   ];
 
   // ---- 全局热点（与当前用户子图无关）：取得到的事件与实体，按取得到的证据里最晚的提取时间排 ----
-  if (cfg.maxGlobalHotEvents > 0 || cfg.maxGlobalHotEntities > 0) {
-    const latestFirst = (a: { id: string }, b: { id: string }) => (seenAt.get(b.id) ?? 0) - (seenAt.get(a.id) ?? 0);
+  if (seenAt) {
+    const latestFirst = (a: { id: string }, b: { id: string }) => seenAt.get(b.id)! - seenAt.get(a.id)!;
     const hotEvents =
       cfg.maxGlobalHotEvents > 0 ? [...graph.events].sort(latestFirst).slice(0, cfg.maxGlobalHotEvents) : [];
     const hotEntities =
