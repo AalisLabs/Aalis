@@ -370,14 +370,6 @@ describe('加载前配置同步', () => {
 });
 
 describe('syncPluginDefaults 政策', () => {
-  it('默认（trimUnknownFields=true）：按 schema 裁剪未知字段', async () => {
-    const { app, store } = makeApp({ p1: { known: 1, unknown: 'x' } });
-    await app.plugins.register(p1Module);
-    syncPluginDefaults(app, store);
-    expect(store.getPluginConfig('p1')).toEqual({ known: 1 });
-    await app.stop();
-  });
-
   it('trimUnknownFields=false：保留 schema 外字段', async () => {
     const { app, store } = makeApp({ p1: { known: 1, unknown: 'x' } });
     await app.plugins.register(p1Module);

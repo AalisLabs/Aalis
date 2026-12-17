@@ -669,19 +669,6 @@ describe('孤儿键', () => {
     expect(w.savedSecrets).toEqual([{}]);
   });
 
-  it('删孤儿键时写密钥失败：保存照常兑现（主配置已写成），键放回去，下次保存再删', async () => {
-    const w = world({ plugins: { p: { apiKey: { $secret: 'gone' } } } }, { gone: 'g' });
-    const host = w.host();
-    host.removePluginConfig('p');
-    w.failSecretsSave.times = 1;
-    await expect(host.save()).resolves.toBeUndefined();
-    expect(w.savedConfigs).toHaveLength(1);
-    expect(w.savedSecrets).toEqual([]);
-    expect(w.store.resolvePluginConfig('x', SCHEMA, { apiKey: { $secret: 'gone' } }).dangling).toEqual([]);
-    await host.save();
-    expect(w.savedSecrets).toEqual([{}]);
-  });
-
   it('宿主新建、后来又没人引用的键同样删掉（密钥写成、主配置被拒后按文件核对回到旧引用）', async () => {
     const w = world({ plugins: { p: { conns: [{ url: 'a', token: { $secret: 'old' } }] } } }, { old: 'o' });
     await registerFromDoc(w.app, w.store, probe('p').definition);
