@@ -2,7 +2,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
-import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
+import type { DependencyNode, MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory, SystemComponent } from '@aalis/api-webui';
 import { declaredProvidesOf, liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
@@ -794,7 +794,7 @@ export function registerMarketplaceRoutes(
       res.status(502).json({ error: source.error });
       return;
     }
-    const candidates: Array<{ name: string; from: string }> = [];
+    const candidates: Array<Omit<MarketplaceUpdatesResponse['targets'][number], 'version'>> = [];
     for (const [name, request] of Object.entries(rootDeps)) {
       if (!isRegistryDep(request)) continue;
       const path = installedPackageJson(appDir, name);
@@ -807,12 +807,16 @@ export function registerMarketplaceRoutes(
         return;
       }
       const keywords = keywordsOf(meta.keywords) ?? [];
-      if (!keywords.some(k => AALIS_KEYWORDS.includes(k)) && !classifySystemComponent(keywords)) continue;
+      // 类别与市场列表上的一致：带市场收录的类型关键词的在检索结果里，按市场包分；其余按系统组件分。两样都不是的不归市场更新
+      const category = keywords.some(k => AALIS_KEYWORDS.includes(k))
+        ? classifyPackage(keywords)
+        : classifySystemComponent(keywords);
+      if (!category) continue;
       if (typeof meta.version !== 'string' || compareVersions(meta.version, meta.version) === undefined) {
         res.status(503).json({ error: t('marketInstalledVersionUnavailable', { name }) });
         return;
       }
-      candidates.push({ name, from: meta.version });
+      candidates.push({ name, from: meta.version, category });
     }
     // 单包 packument 能区分“该渠道没有版本”与源故障；并发由市场查询共用入口限制。
     const latest = await mapMarketplace(candidates, gone, async ({ name }) => {

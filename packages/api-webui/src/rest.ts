@@ -395,7 +395,16 @@ export interface MarketplacePackage {
 }
 
 export interface MarketplaceUpdatesResponse {
-  targets: Array<{ name: string; from: string; version: string }>;
+  targets: Array<{
+    name: string;
+    from: string;
+    version: string;
+    /**
+     * 类别，与市场列表上的一致：带市场收录的类型关键词的取市场包的 category，其余取系统组件的 kind。界面按它判断选没选内核
+     * 或工具链
+     */
+    category: PackageCategory | SystemComponent['kind'];
+  }>;
 }
 
 export interface MarketplaceResponse {

@@ -1521,8 +1521,8 @@ describe('市场', () => {
       marketRest({
         '/api/marketplace/updates?channel=stable': {
           targets: [
-            { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0' },
-            { name: '@aalis/core', from: '0.19.0', version: '0.20.0' },
+            { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0', category: 'interface' },
+            { name: '@aalis/core', from: '0.19.0', version: '0.20.0', category: 'core' },
           ],
         },
         '/api/marketplace/update': { ok: true, restarting: true, message: '正在重启' },
@@ -1556,6 +1556,25 @@ describe('市场', () => {
     );
   });
 
+  it.each([
+    ['内核包', '@aalis/kernel', 'core', true],
+    ['工具链', '@aalis/cli', 'runtime', true],
+    ['前端界面', 'zz-theme-ui', 'interface', false],
+  ])('只有%s有新版时，更新全部的确认框按类别写会不会整个应用重启', async (_kind, name, category, whole) => {
+    app = await renderApp(
+      '/market',
+      {},
+      marketRest({
+        '/api/marketplace/updates?channel=stable': { targets: [{ name, from: '0.24.0', version: '0.24.1', category }] },
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));
+    expect(await dialog.findByText(`${name}: 0.24.0 → 0.24.1`)).toBeTruthy();
+    expect(dialog.queryByText(/整个应用重启/) !== null).toBe(whole);
+    expect(dialog.queryByText(/原地换上新代码/) !== null).toBe(!whole);
+  });
+
   it('完整清单为空或结构错误时不给全量提交', async () => {
     app = await renderApp('/market', {}, marketRest({ '/api/marketplace/updates?channel=stable': { targets: [] } }));
     fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
@@ -1566,13 +1585,15 @@ describe('市场', () => {
     expect(posts('/api/marketplace/update')).toHaveLength(0);
   });
 
-  it('全量清单缺失条目版本时阻止提交并明确报错', async () => {
+  it.each([
+    ['缺版本', { name: 'zz-theme-ui', from: '0.9.0', category: 'interface' }],
+    ['类别不认得', { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0', category: 'theme' }],
+    ['类别不是字符串', { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0', category: ['core'] }],
+  ])('全量清单的条目%s时阻止提交并明确报错', async (_problem, target) => {
     app = await renderApp(
       '/market',
       {},
-      marketRest({
-        '/api/marketplace/updates?channel=stable': { targets: [{ name: 'zz-theme-ui', from: '0.9.0' }] },
-      }),
+      marketRest({ '/api/marketplace/updates?channel=stable': { targets: [target] } }),
     );
     fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
     const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));

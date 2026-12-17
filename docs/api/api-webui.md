@@ -819,7 +819,7 @@ interface PageActionRequest {
 | 路由 | 请求 | 返回 |
 |---|---|---|
 | `GET /api/marketplace` | 查询参数 `q?` 搜索词、`channel?` 渠道、`kind?` 类型、`status?` 安装状态、`publisher?` 发布者、`page?` 页码、`fresh?`（`1` 不用缓存） | `MarketplaceResponse`：`{ packages: MarketplacePackage[], total?, page?, pageSize?, warning? }` |
-| `GET /api/marketplace/updates` | 查询参数 `channel?` | `{ targets: [{ name, from, version }] }`：根项目直接装的、可由包管理独立升级的市场包与系统组件里这个渠道有新版的，按包名排 |
+| `GET /api/marketplace/updates` | 查询参数 `channel?` | `{ targets: [{ name, from, version, category }] }`：根项目直接装的、可由包管理独立升级的市场包与系统组件里这个渠道有新版的，按包名排；`category` 是类别，与市场列表上的一致：带市场收录的类型关键词的取 `MarketplacePackage` 的 `category`，其余取 `SystemComponent` 的 `kind` |
 | `GET /api/marketplace/versions` | 查询参数 `name` 包名、`version?` | 不给 `version`：`{ versions: [{ version, channel, upgradable }], installed? }`；给了：这一版的 `{ version, publishedAt?, dependencies, peerDependencies, optionalDependencies, service? }` |
 | `GET /api/system-components` | — | `{ components: SystemComponent[], warning? }` |
 | `GET /api/marketplace/depgraph` | 查询参数 `name` 包名、`version?` | `DependencyGraphResponse` |

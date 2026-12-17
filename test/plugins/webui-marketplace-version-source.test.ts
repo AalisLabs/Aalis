@@ -477,11 +477,29 @@ describe('全量可更新清单', () => {
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({
       targets: [
-        { name: '@zz/api-b', from: '0.1.0', version: '0.2.0' },
-        { name: 'zz-plugin-a', from: '1.0.0', version: '1.1.0' },
+        { name: '@zz/api-b', from: '0.1.0', version: '0.2.0', category: 'api' },
+        { name: 'zz-plugin-a', from: '1.0.0', version: '1.1.0', category: 'plugin' },
       ],
     });
     expect(requested.every(url => !url.includes('/-/v1/search'))).toBe(true);
+  });
+
+  it('内核包的类别是 core', async () => {
+    const name = '@aalis/kernel';
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { [name]: '^0.24.0' } }));
+    mkdirSync(join(project, 'node_modules', name), { recursive: true });
+    writeFileSync(
+      join(project, 'node_modules', name, 'package.json'),
+      JSON.stringify({ name, version: '0.24.0', keywords: ['aalis', 'aalis-core'] }),
+    );
+    vi.mocked(fetch).mockImplementation(async input =>
+      String(input) === `${INSTALL}/${name}`
+        ? json({ 'dist-tags': { latest: '0.24.1' }, versions: { '0.24.1': { version: '0.24.1' } } })
+        : new Response('not found', { status: 404 }),
+    );
+    expect((await mount(installSource).get('/api/marketplace/updates')).body).toEqual({
+      targets: [{ name, from: '0.24.0', version: '0.24.1', category: 'core' }],
+    });
   });
 
   it('十二个已装更新目标不受当前搜索与分页限制，并整批交给更新服务', async () => {
@@ -520,7 +538,7 @@ describe('全量可更新清单', () => {
       status: 'uninstalled',
     });
     expect(reply.status).toBe(200);
-    const expected = names.map(name => ({ name, from: '1.0.0', version: '1.1.0' }));
+    const expected = names.map(name => ({ name, from: '1.0.0', version: '1.1.0', category: 'plugin' }));
     expect(reply.body).toEqual({ targets: expected });
     expect(requested).toHaveLength(12);
     const targets = expected.map(({ name, version }) => ({ name, version }));
@@ -540,7 +558,7 @@ describe('全量可更新清单', () => {
       }),
     );
     const reply = await mount(installSource).get('/api/marketplace/updates');
-    expect(reply.body).toEqual({ targets: [{ name: '@zz/api-b', from: '0.1.0', version: '0.2.0' }] });
+    expect(reply.body).toEqual({ targets: [{ name: '@zz/api-b', from: '0.1.0', version: '0.2.0', category: 'api' }] });
     expect(requested).not.toContain(`${INSTALL}/zz-plugin-a`);
     writeFileSync(
       join(project, 'package.json'),
@@ -574,7 +592,7 @@ describe('全量可更新清单', () => {
     const { get } = mount(installSource);
     expect((await get('/api/marketplace/updates')).body).toEqual({ targets: [] });
     expect((await get('/api/marketplace/updates', { channel: 'beta' })).body).toEqual({
-      targets: [{ name: 'zz-plugin-beta-only', from: '1.0.0', version: '1.1.0-beta.1' }],
+      targets: [{ name: 'zz-plugin-beta-only', from: '1.0.0', version: '1.1.0-beta.1', category: 'plugin' }],
     });
   });
 

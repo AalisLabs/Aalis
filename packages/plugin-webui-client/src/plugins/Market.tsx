@@ -49,7 +49,8 @@ function parseAllUpdates(body: unknown): UpdateTarget[] {
         typeof item.from === 'string' &&
         item.from.length > 0 &&
         typeof item.version === 'string' &&
-        item.version.length > 0,
+        item.version.length > 0 &&
+        validCategory(item.category),
     ) ||
     new Set(body.targets.map(item => item.name)).size !== body.targets.length
   ) {
@@ -110,6 +111,18 @@ function validOrigin(origin: unknown): boolean {
   return origin === 'registry' || (typeof origin === 'string' && Object.hasOwn(ORIGINS, origin));
 }
 
+function validCategory(category: unknown): boolean {
+  return category === 'plugin' || (typeof category === 'string' && Object.hasOwn(CATEGORY_NAMES, category));
+}
+
+/** 「更新所选」与「更新全部」确认时的说明：选了内核或工具链时写明整个应用重启 */
+const updateNote = (targets: readonly { category: Category }[]) =>
+  tr(
+    targets.some(target => target.category === 'core' || target.category === 'runtime')
+      ? 'marketUpdateCoreNote'
+      : 'marketUpdateNote',
+  );
+
 /** GET /api/marketplace 的回应；「开始使用」也用它。缺少 provides 时，按没有声明提供服务处理 */
 export function parseMarket(body: unknown): { packages: MarketplacePackage[]; warning?: string; total: number } {
   if (
@@ -124,8 +137,7 @@ export function parseMarket(body: unknown): { packages: MarketplacePackage[]; wa
         typeof pkg.installed === 'boolean' &&
         typeof pkg.official === 'boolean' &&
         typeof pkg.updatable === 'boolean' &&
-        (pkg.category === 'plugin' ||
-          (typeof pkg.category === 'string' && Object.hasOwn(CATEGORY_NAMES, pkg.category))) &&
+        validCategory(pkg.category) &&
         (pkg.origin === undefined || validOrigin(pkg.origin)) &&
         optionalStrings(pkg, ['displayName', 'author', 'resolved', 'license', 'updated']) &&
         (pkg.downloads === undefined || typeof pkg.downloads === 'number') &&
@@ -457,13 +469,7 @@ export function Market() {
                 >
                   {tr('updateSelected', { count: chosen.length })}
                 </Button>
-                <p className="market-updates-note">
-                  {tr(
-                    chosen.some(pkg => pkg.category === 'core' || pkg.category === 'runtime')
-                      ? 'marketUpdateCoreNote'
-                      : 'marketUpdateNote',
-                  )}
-                </p>
+                <p className="market-updates-note">{updateNote(chosen)}</p>
               </>
             )}
             {update && (
@@ -619,16 +625,7 @@ export function Market() {
                   </li>
                 ))}
               </ul>
-              <p>
-                {tr(
-                  targets.some(
-                    target =>
-                      target.name === '@aalis/core' || target.name === '@aalis/runtime' || target.name === '@aalis/cli',
-                  )
-                    ? 'marketUpdateCoreNote'
-                    : 'marketUpdateNote',
-                )}
-              </p>
+              <p>{updateNote(targets)}</p>
             </>
           ))}
       </Dialog>
