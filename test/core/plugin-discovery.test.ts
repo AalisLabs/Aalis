@@ -786,7 +786,7 @@ describe('插件名即包名', () => {
     expect(w.app.plugins.getPlugin('zz-fresh:b')?.definition).toBe(fresh);
   });
 
-  it('loaded 与模块的定义只认主实例：以这个名字登记的是别的包的后缀实例时，loaded 为 false、取不到定义', async () => {
+  it('拿后缀实例的 id 当包名查：以这个名字登记的是别的包的后缀实例时，loaded 为 false、取不到定义', async () => {
     const { app, discovery } = world({ plugins: { 'p:x': {} } });
     const d = discovery(memoryLoader([reusable('p'), reusable('p:x')]));
     await d.loadAll();

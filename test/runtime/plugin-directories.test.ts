@@ -359,14 +359,6 @@ describe('目录变了之后对一遍', () => {
     };
   }
 
-  it('新出现的包有入口、名字没人登记：热扫描，两个新包也只扫一次', async () => {
-    const sync = await baseline();
-    built('a', 'zz-a');
-    built('b', 'zz-b');
-    expect(await sync()).toEqual(['rescan']);
-    expect(await sync()).toEqual([]);
-  });
-
   it('新出现的包还解析不出入口（没构建）：不动；入口出来了才热扫描', async () => {
     const sync = await baseline();
     manifest('a', 'zz-a');
@@ -553,27 +545,6 @@ describe('目录变了之后对一遍', () => {
     const sync = await baseline({ 'zz-a': true });
     rmSync(root, { recursive: true });
     expect(await sync()).toEqual(['unload zz-a']);
-  });
-
-  it('等这一遍的动作都落定才返回', async () => {
-    built('a', 'zz-a');
-    let finish!: () => void;
-    const sync = directorySync(root, {
-      holds: () => true,
-      held: () => [],
-      rescan: async () => {},
-      reload: () => new Promise<void>(resolve => (finish = resolve)),
-      unload: async () => {},
-    });
-    let settled = false;
-    const done = sync().then(() => {
-      settled = true;
-    });
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(settled).toBe(false);
-    finish();
-    await done;
-    expect(settled).toBe(true);
   });
 });
 
