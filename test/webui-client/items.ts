@@ -94,7 +94,6 @@ export const approval = (id: string, fields: Partial<Approval> = {}): Approval =
   sessionId: 's1',
   turnId: 't1',
   callId: 'c1',
-  origin: { actor: { platform: 'webui', userId: 'console' } },
   approver: 'owner',
   reason: '<原因>',
   tool: 'exec',

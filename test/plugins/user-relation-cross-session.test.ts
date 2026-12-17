@@ -20,6 +20,7 @@ import userRelationPlugin, {
 } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { takenGraph } from '../../packages/plugin-user-relation/src/utils.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -584,14 +585,16 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
   /** userId 在本群执行 /relation，交回回复 */
   const run = async (userId: string, ...args: string[]) =>
     String(
-      await registry.execute('relation', {
-        sessionId: G1,
-        platform: 'onebot',
-        userId,
-        people: [{ platform: 'onebot', userId }],
-        args,
-        raw: '',
-      }),
+      toSource(
+        await registry.run('relation', {
+          sessionId: G1,
+          platform: 'onebot',
+          userId,
+          people: [{ platform: 'onebot', userId }],
+          args,
+          raw: '',
+        }),
+      ),
     );
   return { call, run, ids, authority: host.authority.use as AuthorityManager };
 }

@@ -38,8 +38,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 聊天出站按会话的语言：处理函数交出的文字对象由 plugin-commands 原样交给网关（content 是原文），网关按这条消息所在会话
 // （{ sessionId, platform }，房间按会话设置 language，owner 会话按全局层即 plugin-i18n 的插件配置）的语言渲染进 content，再交给
 // 平台；WebUI 会话里由会话服务按全局层的语言渲染。指令系统自己的句子（解析报错、/help 的版式）与网关的兜底回复进各自的字典；/help 按会话的语言渲染说明之后再取
-// 摘要，回复是这种语言的字符串。CommandService.execute 按执行输入的 { sessionId, platform } 渲染。i18n 渲染抛错时各出口按原文
-// 发出，各自告警一次。
+// 摘要，回复是这种语言的字符串。i18n 渲染抛错时各出口按原文发出，各自告警一次。
 // 真的 plugin-i18n、plugin-commands、plugin-gateway、会话管理、会话设置与会话服务，记忆是内存实现，存储与 owner 判定是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -220,16 +219,8 @@ describe('指令回复按会话的语言', () => {
     const s = await setup({ defaults: ['zh-CN'] });
     const owner = await s.host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
     expect(owner.kind).toBe('owner');
-    const run = (sessionId: string, platform: string) =>
-      s.host.commands.use.execute('zz-hello', {
-        sessionId,
-        platform,
-        people: [],
-        args: [],
-        raw: '/zz-hello',
-      });
-    expect(await run(owner.id, OWNER.platform)).toBe('你好，zz');
-    expect(await run(await s.session(['en']), CHAT)).toBe('Hello, zz');
+    expect((await s.ask(owner.id, '/zz-hello')).content).toBe('你好，zz');
+    expect((await s.ask(await s.session(['en']), '/zz-hello')).content).toBe('Hello, zz');
   });
 
   it('i18n 缺席：原文', async () => {
@@ -294,20 +285,6 @@ describe('指令回复按会话的语言', () => {
     );
     const names = listed.map(entry => entry.name);
     expect(names).toEqual([...names].sort());
-  });
-
-  it('CommandService.execute 交出按 { sessionId, platform } 渲染好的字符串', async () => {
-    const s = await setup();
-    const run = async (sessionId: string) =>
-      s.host.commands.use.execute('zz-hello', {
-        sessionId,
-        platform: CHAT,
-        people: [],
-        args: [],
-        raw: '/zz-hello',
-      });
-    expect(await run(await s.session(['en']))).toBe('Hello, zz');
-    expect(await run(await s.session(['zh-CN']))).toBe('你好，zz');
   });
 
   it('网关自己的兜底回复（没有 agent）按会话的语言，指向 /doctor 查原因', async () => {
@@ -394,18 +371,9 @@ describe('i18n 渲染抛错：按原文发出，各出口告警一次', () => {
     expect(s.renderWarnings()).toHaveLength(1);
   });
 
-  it('execute 交出原文，/help 照常回复原文；指令系统告警一次', async () => {
+  it('/help 照常回复原文；指令系统告警一次', async () => {
     const s = await setup({ i18nService: broken });
     const sessionId = await s.session();
-    expect(
-      await s.host.commands.use.execute('zz-hello', {
-        sessionId,
-        platform: CHAT,
-        people: [],
-        args: [],
-        raw: '/zz-hello',
-      }),
-    ).toBe('你好，zz');
     const lines = (await s.ask(sessionId, '/help')).content.split('\n');
     expect(lines[0]).toMatch(/^可用指令（\d+ 条）：$/);
     expect(lines).toContain('- /zz-hello — 打个招呼');

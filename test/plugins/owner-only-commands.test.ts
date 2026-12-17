@@ -13,6 +13,7 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfilePlugin from '../../packages/plugin-user-profile/src/index.js';
 import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -98,15 +99,17 @@ async function boot() {
     const parsed = (service as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
-      await service.execute(parsed.name, {
-        sessionId: GROUP,
-        platform: who.platform,
-        userId: who.userId,
-        people: [who],
-        args: parsed.args,
-        raw: parsed.raw,
-        confirmIntent: async () => true,
-      }),
+      toSource(
+        await (service as CommandRegistry).run(parsed.name, {
+          sessionId: GROUP,
+          platform: who.platform,
+          userId: who.userId,
+          people: [who],
+          args: parsed.args,
+          raw: parsed.raw,
+          confirmIntent: async () => true,
+        }),
+      ),
     );
   };
   return { run, requested, service, mem: host.memory.use };

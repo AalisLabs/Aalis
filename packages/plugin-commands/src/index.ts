@@ -92,14 +92,23 @@ const uses = {
 type Caps = BoundOf<typeof uses>;
 
 /**
- * 去掉开头与末尾各一个对她的 @（AT_SELF_PATTERN）：在群里 @ 她或引用她的消息时，QQ 客户端会在开头插一个，人也会先打字再 @ 她。夹在
- * 中间的与 @ 别人的照旧是正文
+ * 去掉开头与末尾对她的 @（AT_SELF_PATTERN），连着的几个都算：在群里 @ 她或引用她的消息时，QQ 客户端会在开头插一个，人也会先打字再
+ * @ 她，还会多 @ 几次。它们与两端、彼此之间只隔着空白；夹在中间的与 @ 别人的照旧是正文。整条只有这些时两头相遇，交出空串
  */
 function withoutEdgeMentions(content: string): string {
   const ats = [...content.matchAll(new RegExp(AT_SELF_PATTERN.source, 'g'))];
-  const last = ats.at(-1);
-  const start = ats[0]?.index === 0 ? ats[0][0].length : 0;
-  return last && content.trimEnd().endsWith(last[0]) ? content.slice(start, last.index) : content.slice(start);
+  const blank = (from: number, to: number) => content.slice(from, to).trim() === '';
+  let start = 0;
+  for (const at of ats) {
+    if (!blank(start, at.index)) break;
+    start = at.index + at[0].length;
+  }
+  let end = content.length;
+  for (const at of ats.reverse()) {
+    if (!blank(at.index + at[0].length, end)) break;
+    end = at.index;
+  }
+  return content.slice(start, end);
 }
 
 export default definePlugin({
@@ -186,11 +195,15 @@ function registerCommands({
   const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void> }>();
   const intentKey = (m: IncomingMessage) => `${m.sessionId}\n${m.platform}\n${m.userId}`;
 
-  /** 向这条消息的发出者问 question，之后接上怎么回与时限；done 是问它的那次调用发完回复 */
+  /**
+   * 向这条消息的发出者问 question，之后接上怎么回与时限；done 是问它的那次调用发完回复。同一个人在同一会话里前一问还在等（几条
+   * 不排队的指令接连在问）时，前一问先按取消结算，与时限到了一样：他的下一条回复只算最后问的这一问，表里也只留它
+   */
   function askIntent(message: IncomingMessage, done: Promise<void>): (question: string | TextRef) => Promise<boolean> {
     return question =>
       new Promise<boolean>(resolve => {
         const key = intentKey(message);
+        intents.get(key)?.settle(false);
         const entry = {
           settle: (confirmed: boolean) => {
             clearTimeout(timer);

@@ -13,6 +13,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { projectInstructions } from '../../packages/plugin-reach/src/instructions.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import {
@@ -104,16 +105,18 @@ async function start(
     const parsed = (bound.commands.use as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
-      await bound.commands.use.execute(parsed.name, {
-        sessionId,
-        platform: who.platform,
-        ...(who.userId === undefined ? {} : { userId: who.userId }),
-        people: [{ platform: who.platform, userId: who.userId ?? 'console' }],
-        sessionType: 'private',
-        args: parsed.args,
-        raw: parsed.raw,
-        skipConfirm: who.userId === undefined,
-      }),
+      toSource(
+        await (bound.commands.use as CommandRegistry).run(parsed.name, {
+          sessionId,
+          platform: who.platform,
+          ...(who.userId === undefined ? {} : { userId: who.userId }),
+          people: [{ platform: who.platform, userId: who.userId ?? 'console' }],
+          sessionType: 'private',
+          args: parsed.args,
+          raw: parsed.raw,
+          skipConfirm: who.userId === undefined,
+        }),
+      ),
     );
   };
   /** 全局的 AALIS.md：存储的 self 根下触及的内容目录 */

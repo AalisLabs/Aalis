@@ -130,7 +130,7 @@ describe('一个人的一轮：执行守卫判这个人', () => {
     const s = await setup();
     const result = s.call(L0);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 1, origin: { actor: L0 }, reason: '<原因>' });
+    expect(card).toMatchObject({ approver: 1, reason: '<原因>' });
     expect(s.seen).toEqual([]);
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
@@ -141,7 +141,7 @@ describe('一个人的一轮：执行守卫判这个人', () => {
     const s = await setup();
     const result = s.call(L1, LEVEL_1_CONFIRM);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 1, origin: { actor: L1 } });
+    expect(card).toMatchObject({ approver: 1 });
     expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
@@ -172,8 +172,6 @@ describe('一个人的一轮：执行守卫判这个人', () => {
 });
 
 describe('几个人同在的一轮：名单里每个人各自过，人人都过才直接做，不够或要确认的出卡', () => {
-  /** 名单不是恰好一个人时，推给审批面的提请求的人 */
-  const SEVERAL = { actor: { platform: '', userId: '' } };
   /** 按 agent 工具循环的填法在 ROOM 里替这几个人的一轮调一次（没有共同的发言者），调用里写了原因 */
   const together = (
     s: Awaited<ReturnType<typeof setup>>,
@@ -182,11 +180,11 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     args: Record<string, unknown> = {},
   ) => s.execute(name, { _approval: { reason: '<原因>' }, ...args }, { sessionId: ROOM, platform: 'onebot', people });
 
-  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，提请求的人账号为空（这一轮有几个人）、够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人', async () => {
+  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人', async () => {
     const s = await setup();
     const result = together(s, [L0, L1]);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 1, origin: SEVERAL, reason: '<原因>' });
+    expect(card).toMatchObject({ approver: 1, reason: '<原因>' });
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
     expect(s.seen.map(ctx => ctx.people)).toEqual([[L0, L1]]);
@@ -196,7 +194,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     const s = await setup();
     const result = together(s, [OWNER_QQ, L1], LEVEL_1_CONFIRM);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 1, origin: SEVERAL });
+    expect(card).toMatchObject({ approver: 1 });
     expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
@@ -207,7 +205,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     s.setJudgments([{ ok: true, inRange: true, ask: '<读围栏外的一项>' }]);
     const result = together(s, [OWNER_QQ, L0], TAKE);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', origin: SEVERAL, asks: ['<读围栏外的一项>'] });
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', asks: ['<读围栏外的一项>'] });
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('taken');
   });
@@ -218,7 +216,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     expect(await s.call(L0, TAKE)).toBe('taken');
     const result = together(s, [L0, L1], TAKE);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 'owner', origin: SEVERAL });
+    expect(card).toMatchObject({ approver: 'owner' });
     expect(card).not.toHaveProperty('holders');
     expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     await s.answerOnWebui(card, 'approve');
@@ -246,7 +244,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     s.setJudgments([IN_RANGE]);
     const result = s.call(L0, TAKE_ONE);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 1, origin: { actor: L0 } });
+    expect(card).toMatchObject({ approver: 1 });
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
     // 审计的请求行写的是所用的门槛
@@ -269,7 +267,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     s.setJudgments([IN_RANGE, OUT_OF_RANGE]);
     const result = s.call(L2, TAKE_ROWS);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 2, origin: { actor: L2 } });
+    expect(card).toMatchObject({ approver: 2 });
     expect(s.window.answer(L1, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     expect(s.window.answer(L2, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
@@ -284,7 +282,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     s.setJudgments([OUT_OF_RANGE]);
     const result = s.call(OWNER_QQ, TAKE);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', origin: { actor: OWNER_QQ } });
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner' });
     expect(s.seen.map(ctx => ctx.people)).toEqual([[OWNER_QQ]]);
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('taken');
@@ -295,7 +293,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     s.setJudgments([IN_RANGE]);
     const result = s.call(L0, TAKE_IN_CONFIRM);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 0, origin: { actor: L0 } });
+    expect(card).toMatchObject({ approver: 0 });
     expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
     const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
@@ -382,7 +380,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     s.setJudgments([IN_RANGE]);
     const result = s.call(L0, TAKE_PLAIN);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect(s.webuiCards()[0]).toMatchObject({ approver: 1, origin: { actor: L0 } });
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 1 });
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('taken');
   });
@@ -396,7 +394,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
       s.seen.map(ctx => ctx.people),
       '处理函数已经开始',
     ).toEqual([[L0]]);
-    expect(card).toMatchObject({ approver: 'owner', origin: { actor: L0 } });
+    expect(card).toMatchObject({ approver: 'owner' });
     expect(card).not.toHaveProperty('holders');
     expect(s.window.answer(PEER, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     await s.answerOnWebui(card, 'approve');

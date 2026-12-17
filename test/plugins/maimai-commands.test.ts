@@ -8,7 +8,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { isTextRef, resolveText } from '../../packages/schema-i18n/src/index.js';
+import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -52,14 +52,16 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
   return async (line: string, who: 'speaker' | 'anonymous' | 'injected' = 'speaker'): Promise<string> => {
     const parsed = registry.parseCommand(line);
     if (!parsed) throw new Error(`不是指令: ${line}`);
-    const out = await registry.execute(parsed.name, {
-      sessionId,
-      platform: 'onebot',
-      userId: who === 'speaker' ? '30001' : undefined,
-      people: who === 'anonymous' ? [] : [{ platform: 'onebot', userId: '30001' }],
-      args: parsed.args,
-      raw: parsed.raw,
-    });
+    const out = toSource(
+      await registry.run(parsed.name, {
+        sessionId,
+        platform: 'onebot',
+        userId: who === 'speaker' ? '30001' : undefined,
+        people: who === 'anonymous' ? [] : [{ platform: 'onebot', userId: '30001' }],
+        args: parsed.args,
+        raw: parsed.raw,
+      }),
+    );
     return String(out);
   };
 }

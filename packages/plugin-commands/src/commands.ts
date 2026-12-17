@@ -3,6 +3,7 @@ import {
   type ExecutionGuard,
   hashedName,
   needsAuthority,
+  type TurnPeople,
   thresholdRank,
   UNDECLARED_POLICY,
 } from '@aalis/api-authority';
@@ -16,7 +17,6 @@ import type {
   CommandListing,
   CommandPolicy,
   CommandService,
-  ExecutionInput,
   InternalCommandMeta,
   OptionRegisterOptions,
   OptionSpec,
@@ -85,6 +85,34 @@ function strictestPolicy(decls: readonly Decl[]): CommandPolicy {
     level: thresholdRank(b.level) > thresholdRank(a.level) ? b.level : a.level,
     confirm: a.confirm || b.confirm,
   }));
+}
+
+/** 执行一条指令的输入：入站相位按指令所在的那条消息填 */
+export interface ExecutionInput {
+  sessionId: string;
+  /** 会话的平台（指令所在的那条消息的平台） */
+  platform: string;
+  /** 物理发言者（注入的没有） */
+  userId?: string;
+  /** 这一轮的人（api-authority 的 peopleOf）：守卫按它裁决，帮助按它过滤 */
+  people: TurnPeople;
+  /** 平台类型名（透传自 IncomingMessage.sessionType） */
+  sessionType?: string;
+  args: string[];
+  /** 这一行的原文（含前缀，args 由它拆出）：引号没闭合按它判，`raw` 类型的位置参数从它里面取 */
+  raw: string;
+  /**
+   * 跳过指令要的确认；硬禁、封禁与门槛照判（防提权）。
+   *
+   * 供没人可问的受信任来源使用：定时任务触发的指令（owner 建任务时已经授权，名单是建它那一轮的人）。
+   * 只对这一轮的人都是 owner 的账号的执行生效：建它的不是 owner 的定时任务里，需要确认的指令照旧无从确认、直接拒。
+   */
+  skipConfirm?: boolean;
+  /**
+   * 向发出者本人核对意图：调用方能在同一会话里当面问到发出者（人亲手输入的消息）时提供，resolve true 为确认。
+   * 原样交给执行守卫（ExecutionGuardContext.confirmIntent）；需要确认的指令没有它就按拒绝处理
+   */
+  confirmIntent?: () => Promise<boolean>;
 }
 
 export class CommandRegistry implements CommandService {
@@ -344,15 +372,9 @@ export class CommandRegistry implements CommandService {
     return (found?.layer ?? (found && this.nodes.get(found.node)?.at(-1)))?.immediate === true;
   }
 
-  async execute(name: string, input: ExecutionInput): Promise<string | undefined> {
-    const result = await this.run(name, input);
-    return continues(result) ? undefined : this.localize(result, input);
-  }
-
   /**
-   * 同 {@link execute}，回复不渲染：文字对象原样交出。聊天回复用它，把文字对象交给网关按会话的语言渲染；
-   * 帮助（裸敲分组、-h）照旧是按调用者所在会话的语言渲染好的字符串。confirm 交给处理函数（argv.session.confirm），
-   * 能当面问到发出者的调用方才给
+   * 执行一条指令，回复不渲染：文字对象原样交出，入站相位把它交给网关按会话的语言渲染；帮助（裸敲分组、-h）是按调用者所在
+   * 会话的语言渲染好的字符串。confirm 交给处理函数（argv.session.confirm），能当面问到发出者的调用方才给
    */
   async run(
     name: string,
@@ -912,8 +934,11 @@ function parseBoolean(value: string): boolean {
 
 function parseOptionValue(def: OptionSpec, rawValue: string, previous: unknown): unknown {
   if (def.type === 'number') {
+    // Number 把空串与只有空白的转成 0：它们与别的不是数字的一样报错
     const n = Number(rawValue);
-    if (Number.isNaN(n)) throw new TextError(t('optionNumber', { option: `--${def.name}`, value: rawValue }));
+    if (!rawValue.trim() || Number.isNaN(n)) {
+      throw new TextError(t('optionNumber', { option: `--${def.name}`, value: rawValue }));
+    }
     return n;
   }
   if (def.type === 'string[]') {
@@ -937,8 +962,9 @@ function parseOptionValue(def: OptionSpec, rawValue: string, previous: unknown):
 function parsePositionalValue(def: PositionalArgSpec, values: string[]): unknown {
   const raw = def.type === 'text' ? values.join(' ') : values[0];
   if (def.type === 'number') {
+    // 空的与只有空白的不是数字（同 parseOptionValue）
     const n = Number(raw);
-    if (Number.isNaN(n)) throw new TextError(t('argumentNumber', { name: def.name, value: raw }));
+    if (!raw.trim() || Number.isNaN(n)) throw new TextError(t('argumentNumber', { name: def.name, value: raw }));
     return n;
   }
   if (def.type === 'boolean') return parseBoolean(raw);

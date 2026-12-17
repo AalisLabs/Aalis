@@ -502,7 +502,6 @@ describe('审批', () => {
     const approval = {
       id: 'a1',
       sessionId: 's1',
-      origin: { actor: { platform: 'webui', userId: 'console' } },
       tool: 'exec',
       facts: { command: 'ls', params: {} },
       approver: 'owner',

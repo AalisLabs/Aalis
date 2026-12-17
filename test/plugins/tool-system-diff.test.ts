@@ -7,9 +7,11 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import {
   dir,
@@ -26,7 +28,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // /diff 看会话当前目录的 git 工作树：经判定，在凭据的当前目录依次跑 git status --short、git diff --cached、git diff，合成一份
 // 纯文本（头一行写目录，各段写成「$ 命令」加它的输出），git 的输出超过 400 行截断并写明其余几行没列出。git 失败时照它的输出
-// 回、后面的不再跑；起不了 git 时写明。判定拒的（关闭档）回它的原因；判定要问、又问不到人的（直接调 execute 没有 confirm）拒，git 不跑。
+// 回、后面的不再跑；起不了 git 时写明。判定拒的（关闭档）回它的原因；判定要问、又问不到人的（直接调 run、不给 confirm）拒，git 不跑。
 // 真的触及、会话管理、本地存储与本地进程，git 是真的；命令的环境经客户端报的环境定死（git 读不到别处的配置，报错是英文）。
 // ════════════════════════════════════════════════════════════
 
@@ -75,13 +77,15 @@ async function start() {
   const cd = (path: string) => host.sessionManager.use.setCurrentDir(session, path);
   const diff = async () =>
     String(
-      await bound.commands.use.execute('diff', {
-        sessionId: session,
-        ...OWNER_TURN,
-        people: [OWNER_TURN],
-        args: [],
-        raw: '/diff',
-      }),
+      toSource(
+        await (bound.commands.use as CommandRegistry).run('diff', {
+          sessionId: session,
+          ...OWNER_TURN,
+          people: [OWNER_TURN],
+          args: [],
+          raw: '/diff',
+        }),
+      ),
     );
   return { proj, env, tier, cd, diff };
 }

@@ -12,7 +12,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { t } from '../../packages/plugin-reach/src/texts.js';
-import { resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import {
   dir,
   OWNER_QQ,
@@ -66,7 +66,7 @@ async function start() {
   const { app, host } = started;
   apps.push(app);
   const bound = app.bind({ provide, commands, authority, sessionSettings });
-  // 指令插件把网关声明为必需；这里直接调 execute，给一份只满足「在场」的桩
+  // 指令插件把网关声明为必需；这里直接调 run，给一份只满足「在场」的桩
   bound.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
   await app.plugins.register(commandsPlugin, {});
   await pluginsSettled(app);
@@ -101,14 +101,16 @@ async function start() {
     const parsed = (bound.commands.use as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
-      await bound.commands.use.execute(parsed.name, {
-        sessionId,
-        platform: speaker?.platform ?? who.platform,
-        userId: speaker?.userId,
-        people: [who],
-        args: parsed.args,
-        raw: parsed.raw,
-      }),
+      toSource(
+        await (bound.commands.use as CommandRegistry).run(parsed.name, {
+          sessionId,
+          platform: speaker?.platform ?? who.platform,
+          userId: speaker?.userId,
+          people: [who],
+          args: parsed.args,
+          raw: parsed.raw,
+        }),
+      ),
     );
   };
   return { ...started, sm, svc: host.reach.use, admin, project, session, set, rowsOf, run };

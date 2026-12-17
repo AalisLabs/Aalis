@@ -11,6 +11,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -20,7 +21,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
-import { textOf } from '../../packages/schema-i18n/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -168,7 +169,7 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
       args: [],
       raw: '',
     };
-    const show = async () => textOf(await commands.execute('session', input));
+    const show = async () => toSource(await (commands as CommandRegistry).run('session', input));
 
     expect(await show()).toContain('人设（persona）：<群人设> — 来自 平台档「onebot」');
     expect(await show()).not.toContain('webui 人设');
@@ -187,7 +188,7 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
       args: [],
       raw: '',
     };
-    const show = async () => textOf(await commands.execute('session', input));
+    const show = async () => toSource(await (commands as CommandRegistry).run('session', input));
 
     expect(await show()).toContain('人设（persona）：<私聊人设> — 来自 平台类型档「onebot（private）」');
 

@@ -591,6 +591,12 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-authority：权限页「加用户」「加 owner」的平台或用户 ID 只有空白时当场拒收，与写错的一样写明是哪一项；原先照收。
+- @aalis/plugin-commands：`number` 类型的位置参数与选项收到空的或只有空白的（如 `""`、`" "`）报需要数字，与别的不是数字的同一句；原先当成 0 交给处理函数。
+- @aalis/plugin-commands：同一个人在同一会话里前一问意图确认还在等时又被问到（几条不排队的指令接连要确认），前一问当即按取消结算，回的与时限到了一样，他的下一条回复只算最后这一问；原先前一问等满时限才按取消结算，指令插件停用时也不结算它。
+- @aalis/plugin-commands：指令与意图确认的回复开头、末尾连着几个对她的 @ 都不算正文（`@她 @她 /stop`、`/stop @她 @她`），它们与两端、彼此之间只隔着空白；原先两端各只去掉一个，开头的那个前面有空白时不去掉，多出来的照旧算正文。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批对象去掉 `origin`，连同类型 `ApprovalOrigin`：审批面不读它，提请求的人由审批请求的 `people` 得出（恰好一个人时是他）。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `execute`：没有别的插件在调，指令只经入站消息执行。`ExecutionInput` 随之不再由 api-commands 导出。
 - @aalis/plugin-webui-server：请求头里登录 cookie 的名字有几项时逐项比，有一项是当前口令就算已登录，解不开的那项跳过。同一主机别的端口上的网页种下同名、路径更长的 cookie（浏览器把它排在前面）之后，带着登录 cookie 的接口请求与 WebSocket 升级照常放行；原先只认第一项，一律回 401，重新登录、注销都恢复不了。
 - @aalis/plugin-session-server：一轮在跑时会话服务重载了，这一轮结束时接手的实例同样删掉这一轮点的「这一轮都批」，这一轮还没结的审批按回合结束结算。原先接手的实例收不到这一轮的结束：记下的连同整份请求留到下次重载，还没结的审批要等有人应答或等满时限。
 - @aalis/plugin-adapter-onebot：实现端回「不支持」的可选动作（取历史、取文件下载地址、分块上传、正在输入、取频道成员 id），按账号连同实现端标识（协议版本、实现端名字与版本）记下：同一账号重连到标识相同的实现端时照记下的不再发，标识不同时重新试。协议设成自动的取版本检测时的回执；配置写明协议的连接连上时也按那一版问一次版本动作（v11 的 `get_version_info`，v12 的 `get_version`），只取标识、不改协议，取账号信息与补存档等它回执之后再做，原先这种连接不发版本动作；回失败、超时或没有名字或版本的没有标识，照常连上、每次重连重新试。原先每次重连都重新试，实现端不认取历史的群或私聊（实现端没有取私聊历史的动作，或 v12 的实现端），每次重连补存档都先读一遍存档才发现不认，读的条数是 500 加上这个会话这次激活以来收到的实时消息数，随运行时长一直涨。
@@ -809,7 +815,7 @@
 - @aalis/api-storage（破坏性）：去掉 `readTailLines` 与 `ReadTailOptions`（从文件末尾分块读最后几行），它们已没有调用方。
 - @aalis/plugin-tools（破坏性）、@aalis/api-tools：执行器在过守卫与出审批卡之前对着参数表核各层的 `type`、`enum`、`items`、`properties` 与 `required`，合不上的当场拒绝并说清是哪一处，不代为转换：要数字的给 `"5"`、可选的参数写成 `null`（参数表没写收 `null`）都拒绝。原先只查最外层缺的与多的，类型不对的值交到处理函数手里。第三方插件的工具与经 MCP 接来的工具同样核：远端自己会把 `"5"` 转成数字的，现在在这一侧就被拒绝，参数表写得比处理函数收的窄的要改参数表。
 - @aalis/plugin-agent（破坏性）、@aalis/plugin-memory-summary、@aalis/plugin-llm-ollama：模型能力里的 `tool_calling` 与 `streaming` 起作用：没有 `tool_calling` 的模型，对话代理不给它工具；没有 `streaming` 的，对话与摘要发整段请求，收齐了一次显示。原先这两项写不写都一样。在单模型能力覆盖里写过能力、没写这两项的模型，升级后没有工具、不走流式，要补上 `tool_calling,streaming`；自己登记模型的插件同样要在 `capabilities` 里如实写。没写覆盖的模型不变，Ollama 探测不到能力的模型改为 `chat`、`tool_calling`、`streaming` 加适配器默认能力（原先只标 `chat`，照样给工具、走流式）。
-- @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `parseCommand`、`hasMatch`、`has`、`get`、`getNode`，`unregister` 的 `contextId` 改为必填、只摘这一层：它们是指令服务自己拆行、认节点用的，没有别的插件在调。查一个名字有没有登记用 `aliasesOf` 或 `getAll`，按名字跑一条指令照旧用 `execute`。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `parseCommand`、`hasMatch`、`has`、`get`、`getNode`，`unregister` 的 `contextId` 改为必填、只摘这一层：它们是指令服务自己拆行、认节点用的，没有别的插件在调。查一个名字有没有登记用 `aliasesOf` 或 `getAll`。
 - @aalis/api-authority（破坏性）、@aalis/plugin-authority：`AuthorityService` 去掉 `setUserLevel`、`removeUser`、`save`、`listUsers`，连同 `AuthorityUserEntry`：等级、备注与权限组只由 owner 在权限页或经 `/level`、`/perm` 管，别的插件改不了。自己实现权限服务的不再提供它们，管理入口自己提供。
 - @aalis/api-authority（破坏性）、@aalis/plugin-tools、@aalis/plugin-commands：执行守卫上下文 `ExecutionGuardContext` 去掉 `userId`：没有守卫读它，等级、确认与审批都按 `people`，两个执行器也不再填。要物理发言者的读工具调用上下文的 `userId` 或指令的 `argv.session.userId`；`OriginTurn` 照旧带 `userId`，写法改成守卫上下文的四项另加 `userId`。
 - @aalis/plugin-authority：权限页「改门槛与确认」的回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖算，与「生效」那一列一致。原先留空的项一律按插件的声明写，不带 hash 的覆盖改了确认或门槛时，回执写的与守卫实际用的不同。
@@ -2410,7 +2416,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全权档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed` 之后与 host-config 的 `watch` 通知之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
 - @aalis/plugin-tools（破坏性）：按声明可能要人批的工具（门槛高于默认等级，或声明了确认，没写声明的也算）与声明了 `touches` 的工具（这次碰的有在范围外的就要人批）发给模型的参数表补 `_approval`（`{ reason }`，`reason` 必填）。任何调用里的这一项都先取出，写法不对回正确写法、不执行；原因交给守卫，不交给处理函数，也不进审批卡的参数。参数表里自己有 `_approval` 的工具登记不生效，记 warn 并在「需要处理」里列出，为此新增可选依赖 `webui`（`@aalis/plugin-webui-server`）。
 - @aalis/api-authority（破坏性）：`ExecutionGuardContext` 加 `reason`。`OriginKind` 从 @aalis/api-approval 挪到本包，本包不再依赖 @aalis/api-approval。
-- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批请求与审批对象加 `approver`（几级以上或 `'owner'`）与 `reason`；`origin` 只剩 `actor`，去掉 `kind`；请求去掉 `ownerOnly`，加可选的 `stale`（断开时按撤销结算）。结算来源去掉 `ineligible` 与 `rate-limit`，加 `settings-changed`；历史里存过前两种的工具卡不再显示那次结算。`AttendScope` 只剩 `{ window }`（必填），去掉 `selfId`。这一轮的那个人（`origin.actor`）应答拒绝算撤掉自己这张，不要求他能批。审计的请求行加 `approver` 与 `reason`。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批请求与审批对象加 `approver`（几级以上或 `'owner'`）与 `reason`；请求去掉 `ownerOnly`，加可选的 `stale`（断开时按撤销结算）。结算来源去掉 `ineligible` 与 `rate-limit`，加 `settings-changed`；历史里存过前两种的工具卡不再显示那次结算。`AttendScope` 只剩 `{ window }`（必填），去掉 `selfId`。这一轮恰好一个人时（请求的 `people`），他应答拒绝算撤掉自己这张，不要求他能批。审计的请求行加 `approver` 与 `reason`。
 - @aalis/plugin-session-server（破坏性）：审批服务不再判这一轮能不能产生审批，由发起方判；去掉频率上限。等待由 300 秒改为 60 秒。限定了窗口的接入覆盖根会话是这个窗口的审批，不论要什么人批。
 - @aalis/plugin-chat-approval（破坏性）：只剩聊天窗口一种接入，群与私聊同一条规则：这个窗口发起的审批发在这个窗口，能批的人引用回复即结；owner 私聊按机器人账号收卡、卡上的来源一行去掉，别的窗口发起的不再转到 owner 的私聊。卡上写工具、谁要的、要什么人批、原因。不再依赖 @aalis/api-authority 与 @aalis/api-platform。
 - @aalis/api-reach：加 `confirmsIn(tier)`（命令在宿主上跑的档位不问确认）与 `ReachService.boundaryOf(sessionId, platform)`（会话此刻的档位与越界策略）；@aalis/plugin-reach 实现后者。
@@ -2835,7 +2841,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/schema-message（破坏性）：`IncomingMessage.actor` 换成 `people`（名单，`[]` 即没有人），`FromTurn.participants` 换成 `people`；去掉 `selfInitiatedActor`，没有人的注入写 `people: []`；新增 `onePerson`：名单恰好一个人时是他，几个人与没有人都取不到。
 - @aalis/api-tools（破坏性）：`ToolCallContext` 和 `ToolCallRequest` 的 `participants` 由 `people` 取代，删 `actingIdentity`。
 - @aalis/api-commands（破坏性）：`CommandArgv.session.actor`、`ExecutionInput.actor` 换成 `people`。
-- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：`ApprovalRequest.origin` 由 `people` 取代。审批来源 `ApprovalOrigin.participants` 与审批对象的 `origin.participants` 由 `actor` 取代，名单恰好一个人时是他，几个人时平台与账号都是空串。`ApprovalOutcome` 的批准分支去掉 `by`。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：`ApprovalRequest.origin` 由 `people` 取代。`ApprovalOutcome` 的批准分支去掉 `by`。
 - @aalis/api-session-settings（破坏性）：`setAs` 的第一个参数改收这一轮的人，名单里人人都过门槛才写。
 - @aalis/plugin-authority：执行守卫按名单判。几个人的一轮里要 owner 确认的工具照样出卡，只有 owner 能批。受信来源（`skipConfirm`）只在这一轮的人都是 owner 的账号时免确认。
 - @aalis/plugin-agent：每批工具调用开始时，代理按已进入这一轮的输入计算名单。插话影响之后的调用。续做与子任务的一轮，名单里任何一个人与 owner 都能用 `/stop` 停下。
@@ -3042,9 +3048,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### `/skills` 能带技能名与后面的话
 
-- @aalis/api-commands（破坏性）：`CommandHandler` 的返回多了一种 `CommandContinuation`（`{ continueWith }`）：入站消息里的这条指令以那段话为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、来源与平台不变，指令服务不回话；真人敲的预设 `triggerType = 'immediate'`，按点名她算；只对声明了 `immediate` 的指令生效。直接调处理函数的一方要处理它；`execute` 对它回空。`PositionalArgType` 加 `raw`：收余下的原文，从它的第一个词起到行尾照 `ExecutionInput.raw` 里敲的原样，只能写在最后，带它的指令不收选项。
+- @aalis/api-commands（破坏性）：`CommandHandler` 的返回多了一种 `CommandContinuation`（`{ continueWith }`）：入站消息里的这条指令以那段话为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、来源与平台不变，指令服务不回话；真人敲的预设 `triggerType = 'immediate'`，按点名她算；只对声明了 `immediate` 的指令生效。直接调处理函数的一方要处理它。`PositionalArgType` 加 `raw`：收余下的原文，从它的第一个词起到行尾照 `ExecutionInput.raw` 里敲的原样，只能写在最后，带它的指令不收选项。
 - @aalis/schema-message、@aalis/api-gateway、@aalis/api-trigger：写明预设了 `triggerType = 'immediate'` 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设，平台适配器仍不设；触发插件对它不再判要不要开口，禁言期与禁言关键词照查。
-- @aalis/plugin-commands：处理函数交回接着走时，在 `inbound:command` 相位把消息的正文换成那段话、接着走后面的相位，真人敲的预设 `triggerType = 'immediate'`（群里不点名敲的照样开口，流控对它不查冷却与限速），聊天记录、时间线与交给她的都是这段话，指令那一截不记；排队的指令交回它不往下走，记一条错误。引号没闭合改在执行时按 `ExecutionInput.raw` 判，开在 `raw` 参数那一段里的照收；直接调 `execute` 的也按它给的 `raw` 判，原先只在入站相位判。
+- @aalis/plugin-commands：处理函数交回接着走时，在 `inbound:command` 相位把消息的正文换成那段话、接着走后面的相位，真人敲的预设 `triggerType = 'immediate'`（群里不点名敲的照样开口，流控对它不查冷却与限速），聊天记录、时间线与交给她的都是这段话，指令那一截不记；排队的指令交回它不往下走，记一条错误。引号没闭合改在执行时按 `ExecutionInput.raw` 判，开在 `raw` 参数那一段里的照收。
 - @aalis/plugin-skills：`/skills 名字` 给这个会话加载那个技能（露出的名字或 alias，只认 `/skills` 列出的那些；与 `load_skill` 同一份，指令没有模型窗口，加载时不按上限判），回一句已加载；`/skills 名字 后面的话` 加载之后让这条消息以后面的话接着走；认不出的名字回原因并提示用 `/skills` 看能用的。`/skills` 不排队，一轮正在执行时也当场处理。
 - @aalis/plugin-trigger-policy：预设了 `immediate` 的消息按点名放行，不再按正文识别点名。
 - @aalis/plugin-trigger-laya：预设了 `immediate` 的消息不问模型、直接放行；禁言关键词照查。

@@ -7,12 +7,14 @@ import { sessionManager as sessionManagerService } from '../../packages/api-sess
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { App, definePlugin, lifecycle, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -116,7 +118,15 @@ async function loadStack(sent: Sent[]) {
   /** 在会话里敲一条指令，回执的文字 */
   const run = async (sessionId: string, name: string, args: string[]) =>
     String(
-      await commands.execute(name, { sessionId, ...OWNER, people: [OWNER], args, raw: [name, ...args].join(' ') }),
+      toSource(
+        await (commands as CommandRegistry).run(name, {
+          sessionId,
+          ...OWNER,
+          people: [OWNER],
+          args,
+          raw: [name, ...args].join(' '),
+        }),
+      ),
     );
   return { app, agent: host.agent.use, sm: host.sessionManager.use, run };
 }

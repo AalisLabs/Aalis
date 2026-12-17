@@ -24,11 +24,13 @@ function input(args: string[]) {
   return { sessionId: 's', platform: 'test', people: [], args, raw: args.join(' ') };
 }
 
-/** 一行指令经 parseCommand 拆好再执行：raw 与 args 出自同一行 */
+/** 一行指令经 parseCommand 拆好再执行：raw 与 args 出自同一行；回复取原文 */
 async function runLine(r: CommandRegistry, line: string) {
   const parsed = r.parseCommand(line);
   if (!parsed) throw new Error(`不是指令: ${line}`);
-  return r.execute(parsed.name, { sessionId: 's', platform: 'test', people: [], args: parsed.args, raw: parsed.raw });
+  return toSource(
+    await r.run(parsed.name, { sessionId: 's', platform: 'test', people: [], args: parsed.args, raw: parsed.raw }),
+  );
 }
 
 /**
@@ -82,7 +84,7 @@ describe('commands v2 — 链式 builder', () => {
   it('注册顶层命令并执行', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('hello', '打招呼').action(async () => 'hi');
-    expect(await r.execute('hello', input([]))).toBe('hi');
+    expect(toSource(await r.run('hello', input([])))).toBe('hi');
   });
 
   it('内联 DSL 解析位置参数（required / optional / text）', async () => {
@@ -90,10 +92,10 @@ describe('commands v2 — 链式 builder', () => {
     r.command('echo <a:string> [b:text]', '回声').action(
       async (_argv, a, b) => `${a as string}|${(b as string) ?? ''}`,
     );
-    expect(await r.execute('echo', input(['foo']))).toBe('foo|');
-    expect(await r.execute('echo', input(['foo', 'bar', 'baz']))).toBe('foo|bar baz');
+    expect(toSource(await r.run('echo', input(['foo'])))).toBe('foo|');
+    expect(toSource(await r.run('echo', input(['foo', 'bar', 'baz'])))).toBe('foo|bar baz');
     // 缺少必填位置参数
-    expect(await r.execute('echo', input([]))).toMatch(/缺少必填参数/);
+    expect(toSource(await r.run('echo', input([])))).toMatch(/缺少必填参数/);
   });
 
   it('option 三种语法：boolean flag / 必带值 / 可选值', async () => {
@@ -103,11 +105,11 @@ describe('commands v2 — 链式 builder', () => {
       .option('page', '-p <page:number>', { description: '页码' })
       .option('greedy', '-g [name:string]', { description: '可选值' })
       .action(async argv => JSON.stringify(argv.options));
-    expect(await r.execute('demo', input(['-v']))).toBe(JSON.stringify({ verbose: true }));
-    expect(await r.execute('demo', input(['-p', '3']))).toBe(JSON.stringify({ page: 3 }));
-    expect(await r.execute('demo', input(['--page=5']))).toBe(JSON.stringify({ page: 5 }));
-    expect(await r.execute('demo', input(['-g']))).toBe(JSON.stringify({ greedy: true }));
-    expect(await r.execute('demo', input(['-g', 'alice']))).toBe(JSON.stringify({ greedy: 'alice' }));
+    expect(toSource(await r.run('demo', input(['-v'])))).toBe(JSON.stringify({ verbose: true }));
+    expect(toSource(await r.run('demo', input(['-p', '3'])))).toBe(JSON.stringify({ page: 3 }));
+    expect(toSource(await r.run('demo', input(['--page=5'])))).toBe(JSON.stringify({ page: 5 }));
+    expect(toSource(await r.run('demo', input(['-g'])))).toBe(JSON.stringify({ greedy: true }));
+    expect(toSource(await r.run('demo', input(['-g', 'alice'])))).toBe(JSON.stringify({ greedy: 'alice' }));
   });
 
   it('number 选项/参数收到非数字 → 清晰报错，不把 NaN 交给 handler', async () => {
@@ -115,15 +117,45 @@ describe('commands v2 — 链式 builder', () => {
     r.command('demo', '示例')
       .option('page', '-p <page:number>', { description: '页码' })
       .action(async argv => JSON.stringify(argv.options));
-    expect(await r.execute('demo', input(['-p', 'abc']))).toMatch(/需要数字/);
-    expect(await r.execute('demo', input(['--page=x1']))).toMatch(/需要数字/);
+    expect(toSource(await r.run('demo', input(['-p', 'abc'])))).toMatch(/需要数字/);
+    expect(toSource(await r.run('demo', input(['--page=x1'])))).toMatch(/需要数字/);
     // 合法数字仍正常
-    expect(await r.execute('demo', input(['-p', '7']))).toBe(JSON.stringify({ page: 7 }));
+    expect(toSource(await r.run('demo', input(['-p', '7'])))).toBe(JSON.stringify({ page: 7 }));
 
     const r2 = openRegistry(makeLogger(), ref(), ref());
     r2.command('seek <n:number>', '跳转').action(async (_argv, n) => `n=${n}`);
-    expect(await r2.execute('seek', input(['notnum']))).toMatch(/需要数字/);
-    expect(await r2.execute('seek', input(['42']))).toBe('n=42');
+    expect(toSource(await r2.run('seek', input(['notnum'])))).toMatch(/需要数字/);
+    expect(toSource(await r2.run('seek', input(['42'])))).toBe('n=42');
+  });
+
+  /** level <target:string> <level:number> 与带 -p <page:number> 的 demo：都回交来的值 */
+  const numberRegistry = () => {
+    const r = openRegistry(makeLogger(), ref(), ref());
+    r.command('level <target:string> <level:number>', '设等级').action(
+      async (_argv, target, level) => `${String(target)} ${JSON.stringify(level)}`,
+    );
+    r.command('demo', '示例')
+      .option('page', '-p <page:number>', { description: '页码' })
+      .action(async argv => JSON.stringify(argv.options));
+    return r;
+  };
+
+  it('number 参数与选项敲成空的引号或只有空白：与别的不是数字的同样报需要数字，不当成 0 交给处理函数', async () => {
+    const r = numberRegistry();
+    expect(await runLine(r, '/level onebot:x ""')).toBe('参数 level 需要数字，收到「」');
+    expect(await runLine(r, '/level onebot:x " "')).toBe('参数 level 需要数字，收到「 」');
+    expect(await runLine(r, '/demo -p ""')).toBe('选项 --page 需要数字，收到「」');
+    expect(await runLine(r, '/demo --page=" "')).toBe('选项 --page 需要数字，收到「 」');
+  });
+
+  it('number 参数与选项收 0、负数与小数', async () => {
+    const r = numberRegistry();
+    expect(await runLine(r, '/level onebot:x 0')).toBe('onebot:x 0');
+    expect(await runLine(r, '/level onebot:x -1')).toBe('onebot:x -1');
+    expect(await runLine(r, '/level onebot:x 2.5')).toBe('onebot:x 2.5');
+    expect(await runLine(r, '/demo -p 0')).toBe(JSON.stringify({ page: 0 }));
+    expect(await runLine(r, '/demo --page=-1')).toBe(JSON.stringify({ page: -1 }));
+    expect(await runLine(r, '/demo -p 0.5')).toBe(JSON.stringify({ page: 0.5 }));
   });
 
   it('string[] 选项可重复追加', async () => {
@@ -131,7 +163,7 @@ describe('commands v2 — 链式 builder', () => {
     r.command('tag', '标签')
       .option('type', '-t <type:string[]>')
       .action(async argv => JSON.stringify(argv.options.type));
-    expect(await r.execute('tag', input(['-t', 'a', '-t', 'b,c']))).toBe(JSON.stringify(['a', 'b', 'c']));
+    expect(toSource(await r.run('tag', input(['-t', 'a', '-t', 'b,c'])))).toBe(JSON.stringify(['a', 'b', 'c']));
   });
 
   it('dot-path 子命令最长前缀解析 + 自动分组', async () => {
@@ -145,8 +177,8 @@ describe('commands v2 — 链式 builder', () => {
     expect(profile.isGroup).toBe(true);
     expect(profile.handler).toBeUndefined();
 
-    expect(await r.execute('profile', input(['clear']))).toBe('cleared');
-    expect(await r.execute('profile', input(['clear', 'nuke']))).toBe('nuked');
+    expect(toSource(await r.run('profile', input(['clear'])))).toBe('cleared');
+    expect(toSource(await r.run('profile', input(['clear', 'nuke'])))).toBe('nuked');
   });
 
   it('位置参数收完还多出来的词：不执行，按当前前缀指向 /help 下该指令的完整路径；有没有子指令、收不收位置参数都一样', async () => {
@@ -162,19 +194,19 @@ describe('commands v2 — 链式 builder', () => {
     r.command('profile.clear.nuke', '清空所有', open).action(mark('nuke'));
     r.command('open <path> [mode]', '打开', open).action(mark('open'));
     r.command('halt', '停', open).action(mark('halt'));
-    expect(await r.execute('profile', input(['clear', 'nuk']))).toBe(
+    expect(toSource(await r.run('profile', input(['clear', 'nuk'])))).toBe(
       '未知子指令或多余参数：nuk。输入 /help profile clear 查看用法。',
     );
-    expect(await r.execute('open', input(['My', 'Files', 'x']))).toBe(
+    expect(toSource(await r.run('open', input(['My', 'Files', 'x'])))).toBe(
       '未知子指令或多余参数：x。输入 /help open 查看用法。',
     );
-    expect(await r.execute('halt', input(['now']))).toBe('未知子指令或多余参数：now。输入 /help halt 查看用法。');
+    expect(toSource(await r.run('halt', input(['now'])))).toBe('未知子指令或多余参数：now。输入 /help halt 查看用法。');
     // `--` 之后的都是位置参数，多出来的同样算
-    expect(await r.execute('open', input(['--', '-a', '-b', '-c']))).toBe(
+    expect(toSource(await r.run('open', input(['--', '-a', '-b', '-c'])))).toBe(
       '未知子指令或多余参数：-c。输入 /help open 查看用法。',
     );
     r.prefix = '#';
-    expect(await r.execute('profile', input(['clear', 'me']))).toBe(
+    expect(toSource(await r.run('profile', input(['clear', 'me'])))).toBe(
       '未知子指令或多余参数：me。输入 #help profile clear 查看用法。',
     );
     expect(ran).toEqual([]);
@@ -196,20 +228,20 @@ describe('commands v2 — 链式 builder', () => {
       seen = ctx.policy;
       return { ok: true };
     });
-    await r.execute('a', input(['b', 'c', 'd']));
+    await r.run('a', input(['b', 'c', 'd']));
     expect(seen).toEqual({ level: 1, confirm: true });
   });
 
-  it('guard 拒绝 → execute 返回拒绝原因', async () => {
+  it('guard 拒绝 → 回拒绝原因', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('shutdown', '关机', { policy: { level: 'owner', confirm: false } }).action(async () => 'bye');
     r.setExecutionGuard(async () => ({ ok: false, reason: '权限不足' }));
-    expect(await r.execute('shutdown', input([]))).toBe('权限不足');
+    expect(toSource(await r.run('shutdown', input([])))).toBe('权限不足');
   });
 
   it('未注册命令返回未知指令提示', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
-    expect(await r.execute('nope', input([]))).toMatch(/未知指令/);
+    expect(toSource(await r.run('nope', input([])))).toMatch(/未知指令/);
   });
 
   it('命令名段校验：非法段抛错', () => {
@@ -270,7 +302,7 @@ describe('commands v2 — 链式 builder', () => {
     expect(r.parseCommand(line)).toEqual({ name: 'hi', args, raw: line });
   });
 
-  it('引号开到行尾没闭合的一行不执行，回是哪一种引号没闭合；直接调 execute 的按它给的 raw 判', async () => {
+  it('引号开到行尾没闭合的一行不执行，回是哪一种引号没闭合', async () => {
     const posix = openRegistry(makeLogger(), ref(), ref(), false);
     const windows = openRegistry(makeLogger(), ref(), ref(), true);
     for (const r of [posix, windows]) r.command('hi [words:text]', '').action(async () => 'ran');
@@ -366,7 +398,7 @@ describe('同名指令（声明栈）', () => {
     for (const who of [first, second]) {
       r.command('ping', `${who} 的`, { pluginName: who }).action(async () => `from-${who}`);
     }
-    expect(await r.execute('ping', input([]))).toBe('from-A');
+    expect(toSource(await r.run('ping', input([])))).toBe('from-A');
     expect(find(r, 'ping')?.description).toBe('A 的');
     expect(warns).toEqual([
       `指令 /ping 重名：A 的声明生效，B 的声明被压住，以 /${hashedName('ping', 'B')} 露出（生效的卸载后顶上；按原名执行时权限取各层里最严的）`,
@@ -387,14 +419,14 @@ describe('同名指令（声明栈）', () => {
     const r = reg();
     r.command('ping', '第一次', { pluginName: 'A' }).action(async () => 'first');
     r.command('ping', '第二次', { pluginName: 'A' }).action(async () => 'second');
-    expect(await r.execute('ping', input([]))).toBe('second');
+    expect(toSource(await r.run('ping', input([])))).toBe('second');
   });
 
   it('没给位次的按 pluginName 排，给了的按位次：宿主的根（空串）最靠前', async () => {
     const r = reg();
     r.command('ping', 'A 的', { pluginName: 'A' }).action(async () => 'from-A');
     r.command('ping', '根的', { pluginName: 'root', seat: '' }).action(async () => 'from-root');
-    expect(await r.execute('ping', input([]))).toBe('from-root');
+    expect(toSource(await r.run('ping', input([])))).toBe('from-root');
   });
 
   it('生效的那层卸载后，被压住的声明**自动复位**', async () => {
@@ -403,7 +435,7 @@ describe('同名指令（声明栈）', () => {
       await load('B', bound => void bound.command('ping', 'B 的').action(async () => 'from-B'));
       await unload('A');
       expect(find(r, 'ping'), '节点不该整个消失').toBeDefined();
-      expect(await r.execute('ping', input([]))).toBe('from-B');
+      expect(toSource(await r.run('ping', input([])))).toBe('from-B');
       expect(find(r, 'ping')?.pluginName).toBe('B');
     });
   });
@@ -413,7 +445,7 @@ describe('同名指令（声明栈）', () => {
       await load('A', bound => void bound.command('ping', 'A 的').action(async () => 'from-A'));
       await load('B', bound => void bound.command('ping', 'B 的').action(async () => 'from-B'));
       await unload('B');
-      expect(await r.execute('ping', input([]))).toBe('from-A');
+      expect(toSource(await r.run('ping', input([])))).toBe('from-A');
       expect(find(r, 'ping')?.pluginName).toBe('A');
     });
   });
@@ -531,7 +563,7 @@ describe('同名指令（声明栈）', () => {
     r.command('ping', 'A', { pluginName: 'A' }).action(async () => 'a');
     r.command('ping', 'B', { pluginName: 'B' }).action(async () => 'b');
     r.unregister('ping', 'B');
-    expect(await r.execute('ping', input([]))).toBe('a');
+    expect(toSource(await r.run('ping', input([])))).toBe('a');
     r.unregister('ping', 'A');
     expect(find(r, 'ping')).toBeUndefined();
   });

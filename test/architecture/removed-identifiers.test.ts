@@ -737,8 +737,8 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-session-server', 'sessionDefaults', '写路径不带子会话默认值：新界面没有编辑它的地方'],
   ['plugin-user-profile', "'instruct", 'user-profile 查看与增删第三方行为指令的 /instruct 指令族'],
   ['plugin-user-profile', 'api-authority', 'user-profile 只为判第三方行为指令的发言人等级而用的权限服务'],
-  // 一轮只认一个授权身份的字段 actor：契约里换成这一轮的人 people。常见的词（审批对象的 origin.actor 在会话协议里照旧），
-  // 只在换掉它的五个契约包里查
+  ['api-commands', 'ExecutionInput', '执行一条指令的输入的类型：契约里没有方法收它，挪进指令插件'],
+  // 一轮只认一个授权身份的字段 actor：契约里换成这一轮的人 people。常见的词，只在换掉它的五个契约包里查
   ...['api-authority', 'api-tools', 'api-commands', 'schema-message', 'api-agent'].map(
     (pkg): [string, string, string] => [
       pkg,

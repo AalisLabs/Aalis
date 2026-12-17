@@ -11,7 +11,7 @@
  */
 import { App, definePlugin, defineService, optional, type PluginDefinition, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import type { BoundCommands, ExecutionInput } from '../../packages/api-commands/src/index.js';
+import type { BoundCommands } from '../../packages/api-commands/src/index.js';
 import {
   type CommandBuilder,
   type CommandHandler,
@@ -21,8 +21,8 @@ import {
   type InternalCommandMeta,
   type OptionRegisterOptions,
 } from '../../packages/api-commands/src/index.js';
-import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
-import type { TextRef } from '../../packages/schema-i18n/src/index.js';
+import { CommandRegistry, type ExecutionInput } from '../../packages/plugin-commands/src/commands.js';
+import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -317,7 +317,7 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
       }),
     );
 
-    expect(await registry.execute('ping', execInput()), '位次靠前的 probe-a 生效，不看登记的先后').toBe('a');
+    expect(toSource(await registry.run('ping', execInput())), '位次靠前的 probe-a 生效，不看登记的先后').toBe('a');
 
     await app.plugins.unload('probe-a');
     await settle(app);
@@ -325,7 +325,7 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
       registry.getAll().find(c => c.name === 'ping'),
       'A 卸载后 B 的声明必须还在（连根删除会让整个节点消失）',
     ).toBeDefined();
-    expect(await registry.execute('ping', execInput()), '被压住的 B 顶上').toBe('b');
+    expect(toSource(await registry.run('ping', execInput())), '被压住的 B 顶上').toBe('b');
     await app.stop();
   });
 
@@ -341,7 +341,7 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
       }),
     );
     host.commands.use.command('ping', '根的 ping', { policy: OPEN }).action(async () => 'root');
-    expect(await registry.execute('ping', execInput())).toBe('root');
+    expect(toSource(await registry.run('ping', execInput()))).toBe('root');
     await app.stop();
   });
 
@@ -440,7 +440,7 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
 
 function execInput(): ExecutionInput {
   // 显式标注返回类型：此前是推断，于是漏了必填的 `raw` 也没人发现——
-  // execute() 内部按 raw 解析原始输入，缺它等于测试跑在与生产不同的输入形状上。
+  // run() 内部按 raw 解析原始输入，缺它等于测试跑在与生产不同的输入形状上。
   return {
     args: [] as string[],
     raw: '/ping',

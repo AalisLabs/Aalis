@@ -260,7 +260,7 @@ describe('指令', () => {
     }
     booted.manager.setUserLevel(ALICE, 1);
     const run = (name: string) =>
-      registry.execute(name, { sessionId: 's1', ...ALICE, people: [ALICE], args: [], raw: '' });
+      registry.run(name, { sessionId: 's1', ...ALICE, people: [ALICE], args: [], raw: '' }).then(toSource);
     return { ...booted, run };
   }
   const STATUS_A = hashedName('status', A);

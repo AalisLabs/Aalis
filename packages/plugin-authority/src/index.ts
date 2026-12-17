@@ -84,7 +84,7 @@ async function run(caps: Caps): Promise<void> {
     const registry = type === 'tool' ? tools : type === 'command' ? commands : undefined;
     return registry?.present ? registry.use.aliasesOf(capability.slice(at + 1)).map(alias => `${type}:${alias}`) : [];
   });
-  const page = defineAuthorityPage({
+  const saveUser = defineAuthorityPage({
     webui,
     commands,
     tools,
@@ -367,13 +367,7 @@ async function run(caps: Caps): Promise<void> {
       if (!identity) return t('targetFormat');
       const lv = Number(level);
       if (!Number.isInteger(lv)) return t('levelNotInteger');
-      const message = await applyUserChange(
-        manager,
-        () => manager.setUserLevel(identity, lv),
-        t('levelSet', { target: spec, level: lv }),
-      );
-      page.invalidate();
-      return message;
+      return saveUser(() => manager.setUserLevel(identity, lv), t('levelSet', { target: spec, level: lv }));
     });
 
   // /perm <target> [组名…] — owner 覆盖式设外部身份所属的权限组，不给组名即清空。组的定义只在权限页与配置里改
@@ -388,13 +382,7 @@ async function run(caps: Caps): Promise<void> {
       if (!identity) return t('targetFormat');
       const names = [...new Set(String(groups ?? '').match(/\S+/g))];
       try {
-        const message = await applyUserChange(
-          manager,
-          () => manager.setUserGroups(identity, names),
-          groupsReceipt(spec, names),
-        );
-        page.invalidate();
-        return message;
+        return await saveUser(() => manager.setUserGroups(identity, names), groupsReceipt(spec, names));
       } catch (err) {
         // 这次新加的组没定义：setUserGroups 拒收并列出已有的组，原样回给 owner
         if (isTextError(err)) return err.text;
@@ -412,22 +400,6 @@ function memberGroups(manager: AuthorityManager, names: readonly string[]): Arra
 /** 设权限组的回执：给了组名就列出来，没给即清空 */
 function groupsReceipt(target: string, names: readonly string[]): TextRef {
   return names.length > 0 ? t('groupsSet', { target, groups: names }) : t('groupsCleared', { target });
-}
-
-/**
- * 等级与组成员的管理入口（/level、/perm、权限页的设等级、设权限组、加用户与删除记录）的共同流程。
- * 先等进行中的等级表读取落定再改：权限页在首次读取之前就已登记，读完之前内存里查不到文件里的记录。
- * 等落盘结束再生成回执，改动没写进 users.json 时如实注明，别让 owner 以为封禁或提权已经落盘：
- * 加载失败而拒写时只在本次运行生效、重启即失；写盘失败时改动留在内存，下次保存时重写。
- */
-async function applyUserChange(manager: AuthorityManager, change: () => void, message: TextRef): Promise<TextRef> {
-  await manager.whenLoaded();
-  change();
-  manager.save();
-  await manager.flushed();
-  if (manager.persistBlocked) return textClauses([message, t('persistBlocked')]);
-  if (manager.lastSaveFailed) return textClauses([message, t('saveFailedRetry')]);
-  return message;
 }
 
 // ===== 权限的设置页（用户等级、权限组、owner、操作门槛、禁用）=====
@@ -502,7 +474,8 @@ const thresholdInput = (text: string | undefined): Threshold | undefined =>
 
 /**
  * 权限页放在设置里。改宿主配置的动作先改运行态（即刻生效）再等落盘：save 拒绝时从处理函数抛出，写明改动已在本次运行
- * 生效、没写进配置文件及原因。等级改动走 applyUserChange，回执注明没落盘的情形。每次改动后页面重取，落盘失败也一样
+ * 生效、没写进配置文件及原因。等级改动走 saveUser，回执注明没落盘的情形。每次改动后页面重取，落盘失败也一样。交回 saveUser：
+ * /level、/perm 也走它
  */
 function defineAuthorityPage({ webui, commands, tools, sessionSettings, contributions, config, manager }: PageDeps) {
   /**
@@ -647,10 +620,21 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     }
     return message;
   }
+  /**
+   * 等级与组成员的管理入口（/level、/perm、权限页的设等级、设权限组、加用户与删除记录）的共同流程。
+   * 先等进行中的等级表读取落定再改：权限页在首次读取之前就已登记，读完之前内存里查不到文件里的记录。
+   * 等落盘结束再生成回执，改动没写进 users.json 时如实注明，别让 owner 以为封禁或提权已经落盘：
+   * 加载失败而拒写时只在本次运行生效、重启即失；写盘失败时改动留在内存，下次保存时重写。改动之后页面重取
+   */
   async function saveUser(change: () => void, message: TextRef): Promise<TextRef> {
-    const receipt = await applyUserChange(manager, change, message);
+    await manager.whenLoaded();
+    change();
+    manager.save();
+    await manager.flushed();
     page.invalidate();
-    return receipt;
+    if (manager.persistBlocked) return textClauses([message, t('persistBlocked')]);
+    if (manager.lastSaveFailed) return textClauses([message, t('saveFailedRetry')]);
+    return message;
   }
   async function addDenied(pattern: string): Promise<TextRef> {
     const rule = pattern.trim();
@@ -748,15 +732,16 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       );
     };
   const IDENTITY_INPUT = {
-    // 表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号就拆不回原样
+    // 表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号就拆不回原样。两项存的是去掉首尾空白之后的值
+    //（identityInput），只有空白的不收：平台为空的拆不回，那一行删不掉、改不了；用户 ID 为空的对不上任何人
     platform: {
       type: 'string',
       label: t('platform'),
       required: true,
-      pattern: '^[^:]+$',
+      pattern: '^\\s*[^:\\s][^:]*$',
       description: t('platformHint'),
     },
-    userId: { type: 'string', label: t('userId'), required: true },
+    userId: { type: 'string', label: t('userId'), required: true, pattern: '\\S' },
   } as const;
   const GRANTS = {
     entries: {
@@ -1185,5 +1170,5 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       ],
     },
   });
-  return page;
+  return saveUser;
 }

@@ -5,6 +5,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -17,21 +18,23 @@ export async function withCommands(app: App): Promise<void> {
   await app.plugins.register(commandsPlugin, {});
 }
 
-/** owner 在这个 WebUI 会话里敲一条指令（指令守卫放行），交回回执 */
-export async function command(app: App, sessionId: string, line: string): Promise<string | undefined> {
+/** owner 在这个 WebUI 会话里敲一条指令（指令守卫放行），交回回执的原文 */
+export async function command(app: App, sessionId: string, line: string) {
   const registry = app.bind({ commands }).commands.use as unknown as CommandRegistry;
   registry.setExecutionGuard(async () => ({ ok: true }));
   const parsed = registry.parseCommand(line);
   if (!parsed) throw new Error(`不是指令: ${line}`);
-  return registry.execute(parsed.name, {
-    sessionId,
-    platform: 'webui',
-    userId: 'console',
-    people: [{ platform: 'webui', userId: 'console' }],
-    sessionType: 'private',
-    args: parsed.args,
-    raw: parsed.raw,
-  });
+  return toSource(
+    await registry.run(parsed.name, {
+      sessionId,
+      platform: 'webui',
+      userId: 'console',
+      people: [{ platform: 'webui', userId: 'console' }],
+      sessionType: 'private',
+      args: parsed.args,
+      raw: parsed.raw,
+    }),
+  );
 }
 
 /**

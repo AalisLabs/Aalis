@@ -4,6 +4,7 @@ import { type MemoryService, type MetadataOp, memory } from '../../packages/api-
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -89,15 +90,17 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
 
     const cleanup = (userId: string) =>
-      registry.execute('relation.cleanup.person', {
-        args: [`onebot:${userId}`],
-        raw: `/relation cleanup person onebot:${userId}`,
-        sessionId: 'zz-session',
-        platform: 'test',
-        userId: 'zz-user',
-        people: [{ platform: 'test', userId: 'zz-user' }],
-        sessionType: 'private',
-      });
+      registry
+        .run('relation.cleanup.person', {
+          args: [`onebot:${userId}`],
+          raw: `/relation cleanup person onebot:${userId}`,
+          sessionId: 'zz-session',
+          platform: 'test',
+          userId: 'zz-user',
+          people: [{ platform: 'test', userId: 'zz-user' }],
+          sessionType: 'private',
+        })
+        .then(toSource);
     // 插件重启会重新登记指令，处理函数随之换新：同一个处理函数即没有重启
     const handler = () => registry.get('relation.cleanup.person')?.handler;
     const before = handler();

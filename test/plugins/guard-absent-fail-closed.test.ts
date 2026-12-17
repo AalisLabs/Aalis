@@ -11,6 +11,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -211,7 +212,7 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
   it('需要更高等级或需要确认的指令被拒，提示缺权限插件；handler 不执行', async () => {
     const { registry, ran } = commandRegistry();
     for (const name of Object.keys(DENIED)) {
-      expect(await registry.execute(name, cmdInput), name).toContain('@aalis/plugin-authority');
+      expect(toSource(await registry.run(name, cmdInput)), name).toContain('@aalis/plugin-authority');
     }
     expect(ran).toEqual([]);
   });
@@ -219,7 +220,7 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
   it('默认等级可用且无需确认的指令照常执行', async () => {
     const { registry, ran } = commandRegistry();
     for (const name of Object.keys(ALLOWED)) {
-      expect(await registry.execute(name, cmdInput), name).toBe('ok');
+      expect(toSource(await registry.run(name, cmdInput)), name).toBe('ok');
     }
     expect(ran).toEqual(Object.keys(ALLOWED));
   });
@@ -232,7 +233,7 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
       ran = true;
       return 'pong';
     });
-    expect(await registry.execute('admin', { ...cmdInput, args: ['ping'] })).toContain('@aalis/plugin-authority');
+    expect(toSource(await registry.run('admin', { ...cmdInput, args: ['ping'] }))).toContain('@aalis/plugin-authority');
     expect(ran).toBe(false);
   });
 
@@ -240,7 +241,7 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
     const { registry, ran } = commandRegistry();
     registry.setExecutionGuard(async () => ({ ok: true }));
     for (const name of Object.keys(DENIED)) {
-      expect(await registry.execute(name, cmdInput), name).toBe('ok');
+      expect(toSource(await registry.run(name, cmdInput)), name).toBe('ok');
     }
     expect(ran).toEqual(Object.keys(DENIED));
   });
@@ -249,7 +250,7 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
     const { registry, ran } = commandRegistry();
     registry.setExecutionGuard(async () => ({ ok: true }));
     registry.setExecutionGuard(undefined);
-    expect(await registry.execute('level-1', cmdInput)).toContain('@aalis/plugin-authority');
+    expect(toSource(await registry.run('level-1', cmdInput))).toContain('@aalis/plugin-authority');
     expect(ran).toEqual([]);
   });
 });
@@ -282,12 +283,14 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     const owner = { sessionId: 'webui:s1', platform: 'webui', userId: 'console' };
     const callTool = async () => (await host.tools.use.execute('restricted', {}, toolRequest(owner))).content;
     const runCommand = () =>
-      host.commands.use.execute('restricted', {
-        ...owner,
-        people: [{ platform: 'webui', userId: 'console' }],
-        args: [],
-        raw: '',
-      });
+      (host.commands.use as CommandRegistry)
+        .run('restricted', {
+          ...owner,
+          people: [{ platform: 'webui', userId: 'console' }],
+          args: [],
+          raw: '',
+        })
+        .then(toSource);
     expect(await callTool()).toBe('ok');
     expect(await runCommand()).toBe('ok');
 

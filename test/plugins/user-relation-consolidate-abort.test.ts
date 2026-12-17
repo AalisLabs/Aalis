@@ -15,6 +15,7 @@ import {
 } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
 import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/src/types.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
@@ -150,15 +151,17 @@ async function boot(opts: {
   for (const node of opts.entities ?? []) await store.upsertEntity(node);
   for (const node of opts.events ?? []) await store.upsertEvent(node);
   const consolidate = () =>
-    registry.execute('relation.consolidate', {
-      args: ['--auto-link'],
-      raw: '/relation consolidate --auto-link',
-      sessionId: 'zz-session',
-      platform: 'test',
-      userId: 'zz-user',
-      people: [{ platform: 'test', userId: 'zz-user' }],
-      sessionType: 'private',
-    });
+    registry
+      .run('relation.consolidate', {
+        args: ['--auto-link'],
+        raw: '/relation consolidate --auto-link',
+        sessionId: 'zz-session',
+        platform: 'test',
+        userId: 'zz-user',
+        people: [{ platform: 'test', userId: 'zz-user' }],
+        sessionType: 'private',
+      })
+      .then(toSource);
   const run = consolidate();
   const respond = (next: typeof answer) => {
     answer = next;

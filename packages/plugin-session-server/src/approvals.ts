@@ -370,8 +370,6 @@ export function createApprovals(deps: ApprovalDeps) {
       sessionId: req.sessionId,
       turnId: req.turnId,
       callId: req.callId,
-      // 提请求的人：这一轮恰好一个人时是他，几个人或没有人时平台与账号都是空串
-      origin: { actor: onePerson(req.people) ?? { platform: '', userId: '' } },
       tool: req.tool,
       facts: pending.facts,
       approver: req.approver,

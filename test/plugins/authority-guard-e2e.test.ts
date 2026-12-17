@@ -1,13 +1,10 @@
 import { provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import {
-  type CommandPolicy,
-  commands as commandsService,
-  type ExecutionInput,
-} from '../../packages/api-commands/src/index.js';
+import { type CommandPolicy, commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import type { CommandRegistry, ExecutionInput } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -32,7 +29,7 @@ async function makeApp(doc: Record<string, unknown> = {}) {
   await registerHubs(app);
   // 宿主侧按根激活取绑定接口：探针指令的登记与真实插件走同一条门面
   const host = app.bind({ provide, commands: commandsService });
-  // plugin-commands 把 gateway 声明为 required（指令结果经它出站）。本测直接调 execute，
+  // plugin-commands 把 gateway 声明为 required（指令结果经它出站）。本测直接调 run，
   // 不走出站管道，给一份只满足「在场」的桩即可让它过激活闸。
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   host.provide.use(storage, memoryStorage().service as never);
@@ -74,7 +71,7 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
   it('门槛 2 的指令：匿名用户执行不到（守卫 fail-open 时此断言会失败）', async () => {
     const { app, commands } = await makeApp();
     const state = probe(commands, { level: 2, confirm: false });
-    const out = await commands.use.execute('probe', input());
+    const out = toSource(await (commands.use as CommandRegistry).run('probe', input()));
     await app.stop();
 
     expect(state.ran, '门槛 2 的指令被匿名用户执行了 —— 守卫没生效').toBe(false);
@@ -84,7 +81,10 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
   it('门槛 2 的指令：owner（webui:console）可以执行', async () => {
     const { app, commands } = await makeApp();
     const state = probe(commands, { level: 2, confirm: false });
-    await commands.use.execute('probe', input({ platform: 'webui', userId: 'console', people: [OWNER] }));
+    await (commands.use as CommandRegistry).run(
+      'probe',
+      input({ platform: 'webui', userId: 'console', people: [OWNER] }),
+    );
     await app.stop();
 
     expect(state.ran, 'owner 被守卫误拦 —— 权限系统把自己锁死了').toBe(true);
@@ -93,7 +93,7 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
   it('门槛 0 的指令：匿名用户照常执行（守卫不得误伤）', async () => {
     const { app, commands } = await makeApp();
     const state = probe(commands, { level: 0, confirm: false });
-    const out = await commands.use.execute('probe', input());
+    const out = toSource(await (commands.use as CommandRegistry).run('probe', input()));
     await app.stop();
 
     expect(state.ran, '门槛 0 的指令被误拦').toBe(true);
@@ -103,11 +103,11 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
   it('要确认的指令：skipConfirm 只在这一轮的人都是 owner 的账号时免确认，别人或夹着别人的照样要问（注入的指令问不到即拒）', async () => {
     const { app, commands } = await makeApp();
     const state = probe(commands, { level: 0, confirm: true });
-    await commands.use.execute('probe', input({ skipConfirm: true }));
+    await (commands.use as CommandRegistry).run('probe', input({ skipConfirm: true }));
     expect(state.ran, '非 owner 借 skipConfirm 绕过了确认').toBe(false);
-    await commands.use.execute('probe', input({ skipConfirm: true, people: [OWNER, ANON] }));
+    await (commands.use as CommandRegistry).run('probe', input({ skipConfirm: true, people: [OWNER, ANON] }));
     expect(state.ran, '名单里夹着别人时借 skipConfirm 绕过了确认').toBe(false);
-    await commands.use.execute('probe', input({ skipConfirm: true, people: [OWNER] }));
+    await (commands.use as CommandRegistry).run('probe', input({ skipConfirm: true, people: [OWNER] }));
     await app.stop();
     expect(state.ran).toBe(true);
   });
@@ -115,7 +115,7 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
   it('配置里的 owners 写成单个对象：守卫照常判、不抛错，写坏的不算 owner', async () => {
     const { app, commands } = await makeApp({ owners: { platform: 'onebot', userId: 'boss' } });
     const open = probe(commands, { level: 0, confirm: false });
-    expect(await commands.use.execute('probe', input())).toBe('ran');
+    expect(toSource(await (commands.use as CommandRegistry).run('probe', input()))).toBe('ran');
     expect(open.ran).toBe(true);
     const owner = { ran: false };
     commands.use.command('own', '探针', { policy: { level: 'owner', confirm: false } }).action(async () => {
@@ -123,10 +123,16 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
       return 'ran';
     });
     const boss = { platform: 'onebot', userId: 'boss' };
-    const refused = await commands.use.execute('own', input({ raw: '/own', userId: 'boss', people: [boss] }));
+    const refused = await (commands.use as CommandRegistry).run(
+      'own',
+      input({ raw: '/own', userId: 'boss', people: [boss] }),
+    );
     expect(toSource(refused)).toContain('只限 owner');
     expect(owner.ran).toBe(false);
-    await commands.use.execute('own', input({ raw: '/own', platform: 'webui', userId: 'console', people: [OWNER] }));
+    await (commands.use as CommandRegistry).run(
+      'own',
+      input({ raw: '/own', platform: 'webui', userId: 'console', people: [OWNER] }),
+    );
     await app.stop();
     expect(owner.ran).toBe(true);
   });

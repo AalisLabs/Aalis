@@ -162,7 +162,7 @@ describe('几个人的话同在的一轮调要 owner 确认的工具：照样出
   const decide = (n: number): ChatResponse =>
     n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' };
 
-  it('owner 开的一轮叠进 0 级群友的话之后调它：出卡，WebUI 与群窗口都收到，卡上写有几个人、只有 owner 能批；她在群里批了就执行，执行时这一轮的人是这两人', async () => {
+  it('owner 开的一轮叠进 0 级群友的话之后调它：出卡，WebUI 与群窗口都收到，只有 owner 能批；她在群里批了就执行，执行时这一轮的人是这两人', async () => {
     const s = await setup(decide);
     const a = s.say(ROOM, OWNER_QQ, '<甲>', { triggerType: 'direct' });
     await s.toolEntered;
@@ -170,7 +170,7 @@ describe('几个人的话同在的一轮调要 owner 确认的工具：照样出
     await settle();
     s.releaseTool();
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 'owner', origin: { actor: { platform: '', userId: '' } } });
+    expect(card).toMatchObject({ approver: 'owner' });
     expect(s.webuiCards()).toHaveLength(1);
     expect(s.window.answer(OWNER_QQ, card, 'approve')).toEqual({ ok: true });
     await Promise.all([a, b]);
@@ -228,7 +228,7 @@ describe('owner 的两个账号同轮与私聊窗口推送', () => {
   it.each([
     ['WebUI 开轮、她从 QQ 私聊说的一句叠进来', OWNER_WEBUI, OWNER_QQ],
     ['QQ 私聊开轮、WebUI 的一句叠进来', OWNER_QQ, OWNER_WEBUI],
-  ] as const)('%s：两个账号都是 owner，要 owner 确认的审批推到 WebUI 与这个私聊窗口，卡上提请求的人账号为空', async (_name, first, second) => {
+  ] as const)('%s：两个账号都是 owner，要 owner 确认的审批推到 WebUI 与这个私聊窗口', async (_name, first, second) => {
     const s = await setup(n =>
       n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' },
     );
@@ -238,7 +238,7 @@ describe('owner 的两个账号同轮与私聊窗口推送', () => {
     await settle();
     s.releaseTool();
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect((await cardOf(s.window)).origin).toEqual({ actor: { platform: '', userId: '' } });
+    await cardOf(s.window);
     expect(s.window.requested).toHaveLength(1);
     await s.conn.call('approval/respond', answerOf(s.webuiCards()[0], 'approve'));
     await Promise.all([a, b]);

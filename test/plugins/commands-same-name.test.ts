@@ -46,9 +46,9 @@ describe('同名的两层', () => {
     r.command('status', 'B 的状态', meta(B, OPEN)).action(() => 'B');
     const aliasA = hashedName('status', A);
     const aliasB = hashedName('status', B);
-    expect(await r.execute('status', input())).toBe('门槛不够');
-    expect(await r.execute(aliasB, input())).toBe('B');
-    expect(await r.execute(aliasA, input())).toBe('门槛不够');
+    expect(toSource(await r.run('status', input()))).toBe('门槛不够');
+    expect(toSource(await r.run(aliasB, input()))).toBe('B');
+    expect(toSource(await r.run(aliasA, input()))).toBe('门槛不够');
     expect(r.hasMatch(aliasB)).toBe(true);
     // 没有权限服务时帮助按执行时的 fail-closed 列：B 那层够得着，原名（取最严）够不着
     const overview = r.overview(caller);
@@ -61,9 +61,9 @@ describe('同名的两层', () => {
     const { r } = registry();
     r.command('status', 'A 的状态', meta(A, OPEN)).action(() => 'A');
     r.command('status', 'B 的状态', meta(B, OWNER)).action(() => 'B');
-    expect(await r.execute('status', input())).toBe('门槛不够');
-    expect(await r.execute(hashedName('status', A), input())).toBe('A');
-    expect(await r.execute(hashedName('status', B), input())).toBe('门槛不够');
+    expect(toSource(await r.run('status', input()))).toBe('门槛不够');
+    expect(toSource(await r.run(hashedName('status', A), input()))).toBe('A');
+    expect(toSource(await r.run(hashedName('status', B), input()))).toBe('门槛不够');
   });
 
   it('点路径下被压住的那层落在末段：/a b_hash 能敲，后面的照旧是参数', async () => {
@@ -71,8 +71,8 @@ describe('同名的两层', () => {
     r.command('grp.sub [word:string]', 'A 的', meta(A, OPEN)).action((_argv, word) => `A ${word}`);
     r.command('grp.sub [word:string]', 'B 的', meta(B, OPEN)).action((_argv, word) => `B ${word}`);
     const last = hashedName('grp.sub', B).slice('grp.'.length);
-    expect(await r.execute('grp', input(['sub', 'x']))).toBe('A x');
-    expect(await r.execute('grp', input([last, 'y']))).toBe('B y');
+    expect(toSource(await r.run('grp', input(['sub', 'x'])))).toBe('A x');
+    expect(toSource(await r.run('grp', input([last, 'y'])))).toBe('B y');
     expect(r.detail(['grp'], caller)).toContain(`/grp ${last} — B 的`);
   });
 
@@ -95,8 +95,8 @@ describe('同名的两层', () => {
     r.command('status', 'A 的状态', meta(A, OPEN)).action(() => 'A');
     r.command('status', 'B 的状态', meta(B, OPEN)).action(() => 'B');
     r.unregister('status', A);
-    expect(await r.execute('status', input())).toBe('B');
-    expect(await r.execute(hashedName('status', B), input())).toBe('B');
+    expect(toSource(await r.run('status', input()))).toBe('B');
+    expect(toSource(await r.run(hashedName('status', B), input()))).toBe('B');
     expect(r.getAll().map(cmd => cmd.name)).toEqual(['status']);
   });
 
@@ -110,8 +110,8 @@ describe('同名的两层', () => {
       { name: 'status', alias: hashedName('status', B), exposed: hashedName('status', B), pluginName: B },
     ]);
     expect(pick(r.get(hashedName('status', B)) as Command)).toEqual(pick(r.getAll()[1]));
-    await r.execute('status', input());
-    await r.execute(hashedName('status', B), input());
+    await r.run('status', input());
+    await r.run(hashedName('status', B), input());
     expect(seen.map(({ name, alias }) => ({ name, alias }))).toEqual([
       { name: 'status', alias: hashedName('status', A) },
       { name: 'status', alias: hashedName('status', B) },
@@ -142,7 +142,7 @@ describe('同名的两层', () => {
     r.command('grp', '分组', meta(A, OWNER));
     r.command('grp.sub', 'A 的', meta(A, OPEN)).action(() => 'A');
     r.command('grp.sub', 'B 的', meta(B, OPEN)).action(() => 'B');
-    expect(await r.execute('grp', input([hashedName('grp.sub', B).slice('grp.'.length)]))).toBe('门槛不够');
+    expect(toSource(await r.run('grp', input([hashedName('grp.sub', B).slice('grp.'.length)])))).toBe('门槛不够');
   });
 
   it('三层时被压住的从紧挨栈顶的往下列', () => {
@@ -170,7 +170,7 @@ describe('同名的两层', () => {
     const { r } = registry();
     r.command('status', '第一次', meta(A, OPEN)).action(() => 'first');
     r.command('status', '第二次', meta(A, OPEN)).action(() => 'second');
-    expect(await r.execute(hashedName('status', A), input())).toBe('second');
+    expect(toSource(await r.run(hashedName('status', A), input()))).toBe('second');
   });
 
   it('不排队按跑的那一层的声明：按 alias 敲被压住的那层，看它自己的', () => {
@@ -194,7 +194,7 @@ describe('同名的两层', () => {
     const r = new CommandRegistry(silent, ref(), ref());
     r.command('status', 'A 的', meta(A, OPEN)).action(() => 'A');
     r.command('status', 'B 的', meta(B, OWNER)).action(() => 'B');
-    expect(await r.execute(hashedName('status', B), input())).toContain(`/${hashedName('status', B)}`);
+    expect(toSource(await r.run(hashedName('status', B), input()))).toContain(`/${hashedName('status', B)}`);
   });
 
   it('分组底下只有被压住的那层够得着时，分组照样列出，子指令数算上它', () => {
@@ -213,9 +213,9 @@ describe('同名的两层', () => {
     const { r } = registry();
     r.command('status', 'A 的', meta(A, OPEN)).action(() => 'A');
     r.command('status', 'B 的', { pluginName: B, seat: '', policy: OPEN }).action(() => 'B');
-    expect(await r.execute('status', input())).toBe('B');
-    expect(await r.execute(hashedName('status', B), input())).toBe('B');
-    expect(await r.execute(hashedName('status', A), input())).toBe('A');
+    expect(toSource(await r.run('status', input()))).toBe('B');
+    expect(toSource(await r.run(hashedName('status', B), input()))).toBe('B');
+    expect(toSource(await r.run(hashedName('status', A), input()))).toBe('A');
   });
 
   it('按 alias 敲的回话写露出的写法：中止、选项写错附的用法、多余参数', async () => {
@@ -226,14 +226,14 @@ describe('同名的两层', () => {
       throw Object.assign(new Error('停'), { name: 'AbortError' });
     });
     expect(toSource(await r.run(aliasB, input()))).toBe(`指令 /${aliasB} 已中止`);
-    expect(await r.execute(aliasB, input(['--bogus']))).toContain(`/${aliasB} — B 的`);
-    expect(await r.execute(aliasB, input(['extra']))).toContain(`/help ${aliasB}`);
+    expect(toSource(await r.run(aliasB, input(['--bogus'])))).toContain(`/${aliasB} — B 的`);
+    expect(toSource(await r.run(aliasB, input(['extra'])))).toContain(`/help ${aliasB}`);
   });
 
   it('被压住的那层没有处理函数：按 alias 敲当作没有这条指令', async () => {
     const { r } = registry();
     r.command('status', 'A 的', meta(A, OPEN)).action(() => 'A');
     r.command('status', 'B 的', meta(B, OPEN));
-    expect(await r.execute(hashedName('status', B), input(['extra']))).toContain('没有指令');
+    expect(toSource(await r.run(hashedName('status', B), input(['extra'])))).toContain('没有指令');
   });
 });

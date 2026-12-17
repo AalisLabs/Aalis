@@ -499,6 +499,23 @@ describe('Owner', () => {
     expect(config.get('owners') ?? []).toEqual([]);
     expect(manager.listUsers()).toEqual([]);
   });
+
+  it('平台或用户 ID 只有空白的不收：与带冒号的一样回输入没过校验，写明是哪一项；收下就是平台或用户 ID 为空的身份', async () => {
+    const { manager, act, config } = await boot();
+    for (const [action, extra] of [
+      ['addUser', { level: 5 }],
+      ['addOwner', {}],
+    ] as const) {
+      await expect(act(action, { input: { platform: '   ', userId: 'x', ...extra } })).rejects.toThrow(
+        /^400 输入没过校验：platform /,
+      );
+      await expect(act(action, { input: { platform: 'onebot', userId: '\t ', ...extra } })).rejects.toThrow(
+        /^400 输入没过校验：userId /,
+      );
+    }
+    expect(config.get('owners') ?? []).toEqual([]);
+    expect(manager.listUsers()).toEqual([]);
+  });
 });
 
 describe('操作门槛', () => {

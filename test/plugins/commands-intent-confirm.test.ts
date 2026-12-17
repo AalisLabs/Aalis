@@ -239,14 +239,56 @@ describe('处理函数当面问发出者（session.confirm）', () => {
     expect(s.passed).toEqual([]);
   });
 
-  it('问不到发出者的没有它：适配器没给发出者、带声明的注入、直接调 execute', async () => {
+  it('问不到发出者的没有它：适配器没给发出者、带声明的注入', async () => {
     const s = await setup();
     await s.say({ content: '/ask', userId: undefined });
     await s.say({ content: '/ask', source: 'scheduler', ownerApproved: true, people: [MEMBER] });
-    expect(
-      await s.host.commands.use.execute('ask', { sessionId: DM, ...MEMBER, people: [MEMBER], args: [], raw: '/ask' }),
-    ).toBe('问不到');
-    await vi.waitFor(() => expect(s.answers).toEqual(['问不到', '问不到', '问不到']));
+    await vi.waitFor(() => expect(s.answers).toEqual(['问不到', '问不到']));
+  });
+
+  /** 登记不排队的 twice：两次调用都进了处理函数之后才各自问，交回各自问到的结果（按问到的先后记下） */
+  function twice(s: Awaited<ReturnType<typeof setup>>): string[] {
+    const answers: string[] = [];
+    let entered = 0;
+    let open = () => {};
+    const bothIn = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    s.host.commands.use
+      .command('twice', '探针', { policy: { level: 0, confirm: false }, immediate: true })
+      .action(async ({ session }) => {
+        if (++entered === 2) open();
+        await bothIn;
+        const answer = `答 ${await session.confirm?.('<问题>？')}`;
+        answers.push(answer);
+        return answer;
+      });
+    return answers;
+  }
+
+  it('同一个人接连两条指令都在问：后问的先把前一条按取消结算（与时限到了一样），本人的回复只算后问的那一条', async () => {
+    const s = await setup();
+    const answers = twice(s);
+    await s.say({ content: '/twice' });
+    await s.say({ content: '/twice' });
+    await vi.waitFor(() => expect(answers).toEqual(['答 false']));
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(answers).toEqual(['答 false', '答 true']));
+    expect(s.to(DM).filter(content => content === '答 false' || content === '答 true')).toEqual([
+      '答 false',
+      '答 true',
+    ]);
+    expect(s.passed).toEqual([]);
+  });
+
+  it('同一个人的两条都问过之后指令插件重载：等待中的都当即按取消结算，不留到时限', async () => {
+    const s = await setup();
+    const answers = twice(s);
+    await s.say({ content: '/twice' });
+    await s.say({ content: '/twice' });
+    await vi.waitFor(() => expect(s.to(DM).filter(content => content.startsWith('<问题>？'))).toHaveLength(2));
+    await s.app.plugins.reload(commandsPlugin.name);
+    await vi.waitFor(() => expect(answers).toEqual(['答 false', '答 false']));
   });
 });
 
@@ -263,10 +305,10 @@ describe('群里开头与末尾对她的 @：回复与指令一样不算正文',
   const text = (body: string): Segment => ({ type: 'text', data: { text: body } });
   const IN_GROUP = { sessionId: GROUP, sessionType: 'group' as const };
 
-  /** owner 在群里 @ 她发 /clear，等到问确认的那句，再回 reply；交出回复之后的那句 */
-  async function clearThenReply(reply: string) {
+  /** owner 在群里发 command（缺省是 @ 她发 /clear），等到问确认的那句，再回 reply；交出回复之后的那句 */
+  async function clearThenReply(reply: string, command = parsed(at(SELF), text(' /clear'))) {
     const s = await setup({ appConfig: { owners: [MEMBER] } });
-    await s.say({ content: parsed(at(SELF), text(' /clear')), ...IN_GROUP });
+    await s.say({ content: command, ...IN_GROUP });
     await vi.waitFor(() => expect(s.to(GROUP)).toHaveLength(1));
     expect(s.to(GROUP)[0]).toContain('/clear');
     await s.say({ content: reply, ...IN_GROUP });
@@ -281,6 +323,22 @@ describe('群里开头与末尾对她的 @：回复与指令一样不算正文',
 
   it('回 y 再 @ 她：同样确认', async () => {
     expect(await clearThenReply(parsed(text('y '), at(SELF)))).toContain('当前会话消息历史已清空');
+  });
+
+  it.each([
+    [
+      '开头连着两个 @ 她发指令，回 y 再连着两个 @ 她',
+      [at(SELF), at(SELF), text(' /clear')],
+      [text('y '), at(SELF), at(SELF)],
+    ],
+    [
+      '发指令再隔着空白连着两个 @ 她，开头隔着空白连着两个 @ 她回 y',
+      [text('/clear '), at(SELF), text(' '), at(SELF)],
+      [at(SELF), text(' '), at(SELF), text(' y')],
+    ],
+    ['开头的 @ 前面还有空白', [text(' '), at(SELF), at(SELF), text(' /clear')], [text('\n '), at(SELF), text(' y ')]],
+  ])('%s：两端连着的都去掉，照样是指令与确认', async (_kind, command, reply) => {
+    expect(await clearThenReply(parsed(...reply), parsed(...command))).toContain('当前会话消息历史已清空');
   });
 
   it.each([

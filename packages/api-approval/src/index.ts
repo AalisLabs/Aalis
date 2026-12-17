@@ -23,12 +23,6 @@ import { t } from './texts.js';
 // 发起
 // ════════════════════════════════════════════════════════════
 
-/** 提请求的人，也是可以撤掉这张卡的人：审批服务由请求的 people 得出 */
-export interface ApprovalOrigin {
-  /** 这一轮的人恰好一个时是他；几个人（或没有人）时平台与账号都是空串 */
-  actor: { platform: string; userId: string };
-}
-
 /**
  * 发起一个审批：要执行的工具与它的参数（目前只有工具这一种目标）。canAnswer 与 stale 只在进程内交给提供者，不进推给审批面的
  * 审批对象
@@ -39,7 +33,9 @@ export interface ApprovalRequest {
   turnId?: string;
   /** 这次工具调用的 id，客户端据它把审批卡挂到工具卡上 */
   callId?: string;
-  /** 这一轮的人（平台与账号），记进审计；推给审批面的提请求的人由它得出（{@link ApprovalOrigin}） */
+  /**
+   * 这一轮的人（平台与账号），记进审计；恰好一个人时他是提请求的人，拒绝即撤掉自己这张（见 {@link ApprovalAttendance.respond}）
+   */
   people: readonly ApprovalIdentity[];
   /** 名字（原名），写在卡上 */
   tool: string;
@@ -93,7 +89,6 @@ export interface Approval {
   sessionId: string;
   turnId?: string;
   callId?: string;
-  origin: ApprovalOrigin;
   tool: string;
   facts: ApprovalFacts;
   /** 要什么人批：几级以上，或只有 owner */
@@ -196,7 +191,7 @@ export interface ApprovalAttendance {
    */
   presence(active: boolean): void;
   /**
-   * 应答：能批的人批准或拒绝；这一轮恰好一个人时，他（审批对象的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算，他不能批却回
+   * 应答：能批的人批准或拒绝；这一轮恰好一个人时（请求的 people），他拒绝即撤掉自己这张卡，按拒绝结算，他不能批却回
    * 批准的当场按拒绝结算（来源 unqualified）
    */
   respond(answer: ApprovalAnswer): ApprovalResponse;

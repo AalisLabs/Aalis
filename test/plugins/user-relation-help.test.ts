@@ -4,6 +4,7 @@ import type { BoundCommands } from '../../packages/api-commands/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import type { RelationService } from '../../packages/plugin-user-relation/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -62,14 +63,16 @@ describe('/help relation', () => {
 
 describe('/relation show', () => {
   it('id 是空串时回这一句，不回手写的用法', async () => {
-    const reply = await relationRegistry(0).execute('relation', {
-      sessionId: 's',
-      platform: 'onebot',
-      userId: '30001',
-      people: [ME],
-      args: ['show', 'person', ''],
-      raw: '',
-    });
+    const reply = toSource(
+      await relationRegistry(0).run('relation', {
+        sessionId: 's',
+        platform: 'onebot',
+        userId: '30001',
+        people: [ME],
+        args: ['show', 'person', ''],
+        raw: '',
+      }),
+    );
     expect(reply).toBe('id 不能为空');
   });
 });

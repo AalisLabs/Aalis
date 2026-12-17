@@ -8,6 +8,7 @@ import { type App, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import {
   dir,
   OWNER_QQ,
@@ -56,7 +57,7 @@ async function start() {
   const { app, host, paths } = started;
   apps.push(app);
   const bound = app.bind({ provide, commands, authority });
-  // 指令插件把网关声明为必需；这里直接调 execute，给一份只满足「在场」的桩
+  // 指令插件把网关声明为必需；这里直接调 run，给一份只满足「在场」的桩
   bound.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
   await app.plugins.register(commandsPlugin, {});
   await pluginsSettled(app);
@@ -66,14 +67,16 @@ async function start() {
     const parsed = (bound.commands.use as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
-      await bound.commands.use.execute(parsed.name, {
-        sessionId,
-        platform: who.platform,
-        userId: who.userId,
-        people: [who],
-        args: parsed.args,
-        raw: parsed.raw,
-      }),
+      toSource(
+        await (bound.commands.use as CommandRegistry).run(parsed.name, {
+          sessionId,
+          platform: who.platform,
+          userId: who.userId,
+          people: [who],
+          args: parsed.args,
+          raw: parsed.raw,
+        }),
+      ),
     );
   };
   /** 会话所在场所记着的附加目录 */

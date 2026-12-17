@@ -79,13 +79,15 @@ async function start() {
     const parsed = (bound.commands.use as CommandRegistry).parseCommand('/mode');
     if (!parsed) throw new Error('不是指令');
     return String(
-      await bound.commands.use.execute(parsed.name, {
-        sessionId: session,
-        ...OWNER_TURN,
-        people: [OWNER_TURN],
-        args: parsed.args,
-        raw: parsed.raw,
-      }),
+      toSource(
+        await (bound.commands.use as CommandRegistry).run(parsed.name, {
+          sessionId: session,
+          ...OWNER_TURN,
+          people: [OWNER_TURN],
+          args: parsed.args,
+          raw: parsed.raw,
+        }),
+      ),
     );
   };
   const environment = async () => {

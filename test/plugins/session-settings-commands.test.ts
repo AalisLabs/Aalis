@@ -9,6 +9,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import { defineConfig } from '../../packages/schema-config/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { ALL, fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
@@ -97,14 +98,16 @@ async function setup({
     const parsed = (host.commands.use as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
-      await host.commands.use.execute(parsed.name, {
-        sessionId,
-        platform: who.platform,
-        userId: who.userId,
-        people: [who],
-        args: parsed.args,
-        raw: parsed.raw,
-      }),
+      toSource(
+        await (host.commands.use as CommandRegistry).run(parsed.name, {
+          sessionId,
+          platform: who.platform,
+          userId: who.userId,
+          people: [who],
+          args: parsed.args,
+          raw: parsed.raw,
+        }),
+      ),
     );
   };
   const value = (key: string, sessionId = GROUP, reader = agent.reader()) =>

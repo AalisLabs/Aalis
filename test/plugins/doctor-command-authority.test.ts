@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
-import { commands as commandsService, type ExecutionInput } from '../../packages/api-commands/src/index.js';
+import { commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import type { CommandRegistry, ExecutionInput } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -31,7 +33,7 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService, authority });
-  // plugin-commands 把 gateway 声明为 required；本测直接调 execute，给一份只满足「在场」的桩
+  // plugin-commands 把 gateway 声明为 required；本测直接调 run，给一份只满足「在场」的桩
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   host.provide.use(storage, memoryStorage().service as never);
   await app.plugins.register(commandsPlugin, {});
@@ -65,7 +67,7 @@ describe('/doctor 需要等级 2', () => {
       ['anon', 0],
       ['lv1', 1],
     ] as const) {
-      const out = await commands.execute('doctor', input(userId));
+      const out = toSource(await (commands as CommandRegistry).run('doctor', input(userId)));
       expect(out, `等级 ${level} 跑到了 /doctor`).toContain(`权限不足："command:doctor" 需等级 2（当前 ${level}）`);
       expect(out).not.toContain('汇总');
     }
@@ -76,7 +78,7 @@ describe('/doctor 需要等级 2', () => {
     authority.setUserLevel({ platform: 'onebot', userId: 'lv2' }, 2);
 
     // 直接调注册表，没有发出者可问：指令若声明了 confirm，这里会被取消而不是出报告
-    const out = await commands.execute('doctor', input('lv2'));
+    const out = toSource(await (commands as CommandRegistry).run('doctor', input('lv2')));
     expect(out).toMatch(/汇总：通过 \d+/);
   });
 });

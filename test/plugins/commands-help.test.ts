@@ -11,6 +11,7 @@ import { brief } from '../../packages/plugin-commands/src/help.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -236,7 +237,7 @@ describe('help: 登记', () => {
       .command('unit')
       .option('to', '-t <to:string>', { choices: ['c', { value: 'f', description: '华氏' }] })
       .action(argv => String(argv.options.to));
-    const run = (args: string[]) => reg.execute('unit', { ...caller, args, raw: '' });
+    const run = (args: string[]) => reg.run('unit', { ...caller, args, raw: '' }).then(toSource);
     expect(await run(['-t', 'f'])).toBe('f');
     expect(await run(['-t', 'k'])).toBe('选项 --to 只能是：c, f');
   });
@@ -248,7 +249,7 @@ describe('help: 登记', () => {
       .command('unit')
       .option('to', '-t <to:string>', { choices: () => units })
       .action(argv => String(argv.options.to));
-    const run = (args: string[]) => reg.execute('unit', { ...caller, args, raw: '' });
+    const run = (args: string[]) => reg.run('unit', { ...caller, args, raw: '' }).then(toSource);
     expect(await run(['-t', 'f'])).toBe('选项 --to 只能是：c');
     units.push('f');
     expect(reg.detail(['unit'], caller).split('\n').slice(-2)).toEqual(['  - c', '  - f']);
@@ -262,7 +263,7 @@ describe('help: 登记', () => {
       .command('pick [n:number]')
       .option('one', '-1')
       .action((argv, n) => `${String(n)} ${String(argv.options.one)}`);
-    const run = (name: string, args: string[]) => reg.execute(name, { ...caller, args, raw: '' });
+    const run = (name: string, args: string[]) => reg.run(name, { ...caller, args, raw: '' }).then(toSource);
     expect(await run('level', ['x:1', '-1'])).toBe('x:1 -1');
     expect(await run('level', ['x:1', '-2.5'])).toBe('x:1 -2.5');
     expect(await run('pick', ['-1'])).toBe('undefined true');
@@ -276,7 +277,7 @@ describe('help: 登记', () => {
       .option('no-llm', '--no-llm', { description: '不用模型' })
       .option('cache', '--cache')
       .action(argv => JSON.stringify(argv.options));
-    const run = (args: string[]) => reg.execute('sync', { ...caller, args, raw: '' });
+    const run = (args: string[]) => reg.run('sync', { ...caller, args, raw: '' }).then(toSource);
     expect(await run(['--no-llm'])).toBe('{"no-llm":true}');
     expect(await run(['--no-cache'])).toBe('{"cache":false}');
   });

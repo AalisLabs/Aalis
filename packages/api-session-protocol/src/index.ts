@@ -833,8 +833,6 @@ export const ApprovalSchema = z.object({
   sessionId: z.string(),
   turnId: z.string().optional(),
   callId: z.string().optional(),
-  /** 提请求的人，也是可以撤掉这张卡的人：这一轮恰好一个人时是他；几个人（或没有人）时平台与账号都是空串 */
-  origin: z.object({ actor: z.object({ platform: z.string(), userId: z.string() }) }),
   tool: z.string(),
   facts: z.object({
     command: z.string().optional(),

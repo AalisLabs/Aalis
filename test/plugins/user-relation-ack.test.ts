@@ -153,7 +153,10 @@ function world({
   );
   const run = async (sessionId: string, platform: string, ...args: string[]) => {
     const people = [{ platform, userId: 'console' }];
-    const reply = await registry.execute('relation', { sessionId, platform, userId: 'console', people, args, raw: '' });
+    // 回复按会话的语言渲染（网关出站时做的那一步）
+    const reply = render(
+      await registry.run('relation', { sessionId, platform, userId: 'console', people, args, raw: '' }),
+    );
     await new Promise(resolve => setTimeout(resolve, 0));
     return reply;
   };
@@ -432,7 +435,7 @@ it.each([
     { eviction: { maxPersons: 0, maxEvents: 0, maxEntities: 0, maxEdges: 0 } } as never,
   );
   const people = [{ platform: 'onebot', userId: '30001' }];
-  await registry.execute('relation', { sessionId: GROUP, platform: 'onebot', people, args: [command], raw: '' });
+  await registry.run('relation', { sessionId: GROUP, platform: 'onebot', people, args: [command], raw: '' });
   const left = await Promise.all(graphs.map(async ({ service }) => (await service.loadAll()).persons.length));
   expect(left).toEqual([0, 1]);
 });
@@ -443,7 +446,7 @@ describe('/relation forget-me', () => {
     const { registry, deletePerson } = world({
       snapshots: [{ persons: [{ id: 'onebot:30001' }], events: [], entities: [], edges: [] }],
     });
-    await registry.execute('relation', {
+    await registry.run('relation', {
       sessionId: GROUP,
       platform: 'onebot',
       people: [who],

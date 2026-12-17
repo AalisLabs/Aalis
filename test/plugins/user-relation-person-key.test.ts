@@ -6,6 +6,7 @@ import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js'
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -37,15 +38,17 @@ async function setup() {
     consolidateLowScoreThreshold: 0,
   });
   const run = (name: string, args: string[]) =>
-    registry.execute(name, {
-      args,
-      raw: `/${name.replaceAll('.', ' ')} ${args.join(' ')}`,
-      sessionId: 'zz-session',
-      platform: 'test',
-      userId: 'zz-user',
-      people: [{ platform: 'test', userId: 'zz-user' }],
-      sessionType: 'private',
-    });
+    registry
+      .run(name, {
+        args,
+        raw: `/${name.replaceAll('.', ' ')} ${args.join(' ')}`,
+        sessionId: 'zz-session',
+        platform: 'test',
+        userId: 'zz-user',
+        people: [{ platform: 'test', userId: 'zz-user' }],
+        sessionType: 'private',
+      })
+      .then(toSource);
   return { service, run };
 }
 

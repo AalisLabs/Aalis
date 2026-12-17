@@ -23,10 +23,9 @@ import { registerNetwork } from '../fixtures/network.js';
 // ════════════════════════════════════════════════════════════
 // 指令的处理函数交回接着走（{ continueWith }）：入站消息里不排队的指令交回它时，这条消息以交回的那段话为正文接着往下走（触发
 // 判定、流量控制、交给 agent），人、发言者、来源与平台不变，一到就记进聊天记录的也是这段话；注入的指令接着走的那条保持注入的
-// 来源与这一轮的人；禁言期照样被流控挡下。没交回它的指令照旧到此为止；排队的指令交回它不往下走、记一条错误；直接调 execute 的
-// 回复为空。真人的那条预设为点名她（triggerType 为 immediate）：群里经触发插件时不再判要不要开口（规则的不看点名与计数，模型的
-// 不问侧车），禁言期与禁言关键词照查，流控对它不查冷却。经真实的网关、指令、流控与触发插件，agent 是记下收到什么的替身，模型
-// 触发的侧车是本地假服务
+// 来源与这一轮的人；禁言期照样被流控挡下。没交回它的指令照旧到此为止；排队的指令交回它不往下走、记一条错误。真人的那条预设为
+// 点名她（triggerType 为 immediate）：群里经触发插件时不再判要不要开口（规则的不看点名与计数，模型的不问侧车），禁言期与禁言
+// 关键词照查，流控对它不查冷却。经真实的网关、指令、流控与触发插件，agent 是记下收到什么的替身，模型触发的侧车是本地假服务
 // ════════════════════════════════════════════════════════════
 
 const GROUP = {
@@ -188,20 +187,6 @@ describe('处理函数交回接着走', () => {
     const s = await boot();
     s.host.flowControl.use.setMuted(GROUP.sessionId, 60, 'onebot');
     await s.send({ ...GROUP, content: '/go 你好' });
-    expect(s.handled).toEqual([]);
-  });
-
-  it('直接调 execute：没有可接着走的消息，回复为空', async () => {
-    const s = await boot();
-    const reply = await s.host.commands.use.execute('go', {
-      sessionId: GROUP.sessionId,
-      platform: 'onebot',
-      userId: '30001',
-      people: [{ platform: 'onebot', userId: '30001' }],
-      args: ['你好'],
-      raw: '/go 你好',
-    });
-    expect(reply).toBeUndefined();
     expect(s.handled).toEqual([]);
   });
 });

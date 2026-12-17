@@ -96,7 +96,6 @@ const approval: Approval = {
   sessionId: 'session-1',
   turnId: 't1',
   callId: 'c1',
-  origin: { actor: { platform: 'webui', userId: 'console' } },
   approver: 'owner',
   reason: '<原因>',
   tool: 'file_edit',

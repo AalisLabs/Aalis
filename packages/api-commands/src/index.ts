@@ -33,7 +33,7 @@ export interface CommandArgv {
     raw: string;
     /**
      * 向发出者本人当面问一句：question 之后由指令服务接上怎么回与时限，回 y 为确认（true），回别的、时限内不回为取消。
-     * 人亲手敲的指令才有，注入的与直接调 execute 的没有；处理函数执行到一半才知道要问的事（如判定要问的项）用它问
+     * 人亲手敲的指令才有，注入的没有；处理函数执行到一半才知道要问的事（如判定要问的项）用它问
      */
     confirm?(question: string | TextRef): Promise<boolean>;
   };
@@ -44,8 +44,7 @@ export interface CommandArgv {
  * 处理函数交回它：这条指令所在的入站消息以 continueWith 为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、
  * 来源与平台不变；指令那一截同别的指令一样不记进聊天记录，记下、交给她的是这段话。指令服务不回话。真人敲的（不带 source）预设
  * triggerType 为 immediate：这个人敲了指令、要她答，按点名她算（触发判定见 @aalis/api-trigger）；注入的保持注入方自带的触发类型。
- * 只对声明了 immediate 的指令生效：排队的指令执行前已在会话的先后里定了位置，交回它时不往下走，记一条错误。直接调 execute 的没有
- * 可接着走的消息，回复为空
+ * 只对声明了 immediate 的指令生效：排队的指令执行前已在会话的先后里定了位置，交回它时不往下走，记一条错误
  */
 export interface CommandContinuation {
   continueWith: string;
@@ -66,7 +65,7 @@ export type CommandHandler = (
 
 /**
  * 位置参数的类型。`text` 收余下的各个词，以空格连起；`raw` 收余下的原文：从它的第一个词起到行尾，照
- * {@link ExecutionInput.raw} 里敲的原样（引号、反斜杠、换行与 `-` 开头的词都不拆、不认，引号没闭合也照收）。`raw` 只能写在最后，
+ * 这一行的原文里敲的原样（引号、反斜杠、换行与 `-` 开头的词都不拆、不认，引号没闭合也照收）。`raw` 只能写在最后，
  * 带它的指令不收选项；它前面的位置参数各取一个词，`-h`、`--help` 只在这几个词里算要帮助
  */
 export type PositionalArgType = 'string' | 'number' | 'boolean' | 'text' | 'raw';
@@ -159,34 +158,6 @@ export interface Command {
   isGroup: boolean;
 }
 
-/** 执行一条指令的输入：入站消息里的指令由命令服务在指令相位按那条消息填，直接调 execute 的一方自己填 */
-export interface ExecutionInput {
-  sessionId: string;
-  /** 会话的平台（指令所在的那条消息的平台） */
-  platform: string;
-  /** 物理发言者（注入的没有） */
-  userId?: string;
-  /** 这一轮的人（api-authority 的 peopleOf）：守卫按它裁决，帮助按它过滤 */
-  people: TurnPeople;
-  /** 平台类型名（透传自 IncomingMessage.sessionType） */
-  sessionType?: string;
-  args: string[];
-  /** 这一行的原文（含前缀，args 由它拆出）：引号没闭合按它判，`raw` 类型的位置参数从它里面取 */
-  raw: string;
-  /**
-   * 跳过指令要的确认；硬禁、封禁与门槛照判（防提权）。
-   *
-   * 供没人可问的受信任来源使用：定时任务触发的指令（owner 建任务时已经授权，名单是建它那一轮的人）。
-   * 只对这一轮的人都是 owner 的账号的执行生效：建它的不是 owner 的定时任务里，需要确认的指令照旧无从确认、直接拒。
-   */
-  skipConfirm?: boolean;
-  /**
-   * 向发出者本人核对意图：调用方能在同一会话里当面问到发出者（人亲手输入的消息）时提供，resolve true 为确认。
-   * 原样交给执行守卫（ExecutionGuardContext.confirmIntent）；需要确认的指令没有它就按拒绝处理
-   */
-  confirmIntent?: () => Promise<boolean>;
-}
-
 /** 按谁的等级过滤、按哪里的语言渲染：执行时守卫裁决的同一份名单（这一轮的人），与这条指令所在的会话 */
 export interface CommandCaller {
   sessionId: string;
@@ -249,10 +220,6 @@ export interface CommandService {
   /** 摘掉 contextId（登记者的激活 id）在这个名字上的那一层声明，被它覆盖的声明自动复位；`commands` 门面的退订代传 */
   unregister(name: string, contextId: string): void;
 
-  /**
-   * 执行一条指令，回复按 ctx 的 { sessionId, platform }（会话设置 language）的语言渲染成字符串；处理函数交回接着走的回复为空
-   */
-  execute(name: string, ctx: ExecutionInput): Promise<string | undefined>;
   /** 按名字排的每个节点，各自之后跟着它被压住的层（从紧挨栈顶的往下） */
   getAll(): Command[];
   /**

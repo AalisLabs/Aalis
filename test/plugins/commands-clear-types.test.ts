@@ -9,6 +9,7 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -71,15 +72,17 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   const exec = async (line: string): Promise<string> => {
     const parsed = registry.parseCommand(line);
     if (!parsed) throw new Error(`不是指令: ${line}`);
-    const out = await registry.execute(parsed.name, {
-      sessionId: 's-cur',
-      platform: 'webui',
-      userId: 'u1',
-      people: [{ platform: 'webui', userId: 'u1' }],
-      sessionType: 'private',
-      args: parsed.args,
-      raw: parsed.raw,
-    });
+    const out = toSource(
+      await registry.run(parsed.name, {
+        sessionId: 's-cur',
+        platform: 'webui',
+        userId: 'u1',
+        people: [{ platform: 'webui', userId: 'u1' }],
+        sessionType: 'private',
+        args: parsed.args,
+        raw: parsed.raw,
+      }),
+    );
     return String(out);
   };
   /** /help clear 里 --type 下面列出的取值 */

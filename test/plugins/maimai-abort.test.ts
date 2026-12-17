@@ -7,6 +7,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -87,7 +88,7 @@ describe('maimai 查询随中止停下', () => {
     const registry = host.commands.use as unknown as CommandRegistry;
     const parsed = registry.parseCommand('/maimai info 123');
     if (!parsed) throw new Error('不是指令');
-    const pending = registry.execute(parsed.name, {
+    const pending = registry.run(parsed.name, {
       sessionId: 'onebot:10000:group:20001',
       platform: 'onebot',
       userId: '30001',
@@ -98,7 +99,7 @@ describe('maimai 查询随中止停下', () => {
     await expect.poll(() => sent.length).toBe(1);
     await app.plugins.disable(maimaiPlugin.name);
     expect(sent[0].aborted).toBe(true);
-    expect(String(await pending)).not.toContain('连不上');
+    expect(toSource(await pending)).not.toContain('连不上');
   });
 
   it('曲库的别名请求途中中止：不把缺了别名的曲库缓存下来，下次照常按别名搜到', async () => {

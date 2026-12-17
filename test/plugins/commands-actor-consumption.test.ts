@@ -1,12 +1,8 @@
 import { App, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import {
-  type CommandArgv,
-  commands as commandsDescriptor,
-  type ExecutionInput,
-} from '../../packages/api-commands/src/index.js';
+import { type CommandArgv, commands as commandsDescriptor } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
+import type { CommandRegistry, ExecutionInput } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -66,7 +62,7 @@ describe('commands 消费 message.people 与 ownerApproved', () => {
       userId: 'anonymous-inbound',
       people: [{ platform: 'onebot', userId: '10001' }],
     });
-    expect(input, '中间件没跑到 execute，本用例没测到东西').toBeDefined();
+    expect(input, '指令相位没调到 run，本用例没测到东西').toBeDefined();
     expect(input?.people, '名单没被消费——scheduler 固化的创建者被丢弃，权限按消息原始身份裁决').toEqual([
       { platform: 'onebot', userId: '10001' },
     ]);

@@ -47,8 +47,6 @@ const MEMBER_QQ = { platform: 'onebot', userId: '30001' };
 /** 2 级、1 级的群友（各用例里按需登记等级） */
 const L2_QQ = { platform: 'onebot', userId: '30002' };
 const L1_QQ = { platform: 'onebot', userId: '30003' };
-/** 名单不是恰好一个人时，推给审批面的提请求的人 */
-const SEVERAL_ORIGIN = { actor: { platform: '', userId: '' } };
 const MINE = 'session-mine';
 const ROOM = 'onebot:10000:group:20001';
 const OWNER_DM = `onebot:10000:private:${OWNER_QQ.userId}`;
@@ -260,25 +258,22 @@ const several = (sessionId: string, people: Ctx['people']): Ctx => ({
 });
 
 describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪个会话', () => {
-  const rows: Array<[string, Ctx, { platform: string; userId: string }]> = [
-    ['owner 在 WebUI 亲手发起', hand(MINE, OWNER), OWNER],
-    ['owner 在自己的 QQ 私聊亲手发起（推到 WebUI）', hand(OWNER_DM, OWNER_QQ), OWNER_QQ],
-    ['owner 在群里亲手发起', hand(ROOM, OWNER_QQ), OWNER_QQ],
-    ['owner 从 WebUI 往群里插话发起', hand(ROOM, OWNER), OWNER],
-    ['群成员在群里发起', hand(ROOM, MEMBER_QQ), MEMBER_QQ],
-    ['对端不是 owner 的私聊里对方发起的', hand(MEMBER_DM, MEMBER_QQ), MEMBER_QQ],
-    ['owner 会话里后台任务结束后的续做', resumed(MINE, handTurn(OWNER)), OWNER],
-    ['owner 在群里转到后台的调用，结束后的续做', resumed(ROOM, handTurn(OWNER_QQ)), OWNER_QQ],
+  const rows: Array<[string, Ctx]> = [
+    ['owner 在 WebUI 亲手发起', hand(MINE, OWNER)],
+    ['owner 在自己的 QQ 私聊亲手发起（推到 WebUI）', hand(OWNER_DM, OWNER_QQ)],
+    ['owner 在群里亲手发起', hand(ROOM, OWNER_QQ)],
+    ['owner 从 WebUI 往群里插话发起', hand(ROOM, OWNER)],
+    ['群成员在群里发起', hand(ROOM, MEMBER_QQ)],
+    ['对端不是 owner 的私聊里对方发起的', hand(MEMBER_DM, MEMBER_QQ)],
+    ['owner 会话里后台任务结束后的续做', resumed(MINE, handTurn(OWNER))],
+    ['owner 在群里转到后台的调用，结束后的续做', resumed(ROOM, handTurn(OWNER_QQ))],
   ];
 
-  it.each(
-    rows,
-  )('%s：卡上带提请求的人、要什么人批（这次的门槛 0 级）与原因，批准后执行，卡上带着回合与调用 id', async (_l, ctx, who) => {
+  it.each(rows)('%s：卡上带要什么人批（这次的门槛 0 级）与原因，批准后执行，卡上带着回合与调用 id', async (_l, ctx) => {
     const s = await setup();
     const { ctx: full, result } = s.call(ctx);
     const approval = await s.card();
     expect(approval).toMatchObject({ sessionId: ctx.sessionId, turnId: full.turnId, callId: full.callId, tool: PROBE });
-    expect(approval.origin).toEqual({ actor: who });
     expect(approval).toMatchObject({ approver: 0, reason: REASON });
     expect(approval.facts).toEqual({ command: 'rm -rf build', params: {} });
     expect(s.runs(), '批准之前不得执行').toBe(0);
@@ -325,11 +320,11 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     expect(s.runs()).toBe(0);
   });
 
-  it('几个人同在的一轮也出卡：够这次门槛的人能批，提请求的人账号为空；owner 批了就执行', async () => {
+  it('几个人同在的一轮也出卡：够这次门槛的人能批；owner 批了就执行', async () => {
     const s = await setup();
     const { result } = s.call(several(ROOM, [OWNER_QQ, MEMBER_QQ]));
     const approval = await s.card();
-    expect(approval).toMatchObject({ approver: 0, origin: SEVERAL_ORIGIN, reason: REASON });
+    expect(approval).toMatchObject({ approver: 0, reason: REASON });
     expect(s.runs(), '批准之前不得执行').toBe(0);
     await s.answer(approval, 'approve');
     expect((await result).content).toBe('ran');
@@ -396,7 +391,7 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
     const s = await setup({ level: 1, confirm: false });
     const { result } = s.call(hand(ROOM, MEMBER_QQ));
     const approval = await s.card();
-    expect(approval).toMatchObject({ approver: 1, reason: REASON, origin: { actor: MEMBER_QQ } });
+    expect(approval).toMatchObject({ approver: 1, reason: REASON });
     await s.answer(approval, 'approve');
     expect((await result).content).toBe('ran');
   });
@@ -416,12 +411,12 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
     expect((await result).content).toBe('ran');
   });
 
-  it('几个人同在的一轮取最低：2 级的甲与 0 级的乙同轮调门槛 1 的，出卡、卡上写够 1 级的人能批、提请求的人账号为空；2 级的甲与 1 级的乙同轮直接做', async () => {
+  it('几个人同在的一轮取最低：2 级的甲与 0 级的乙同轮调门槛 1 的，出卡、卡上写够 1 级的人能批；2 级的甲与 1 级的乙同轮直接做', async () => {
     const s = await setup({ level: 1, confirm: false });
     (s.host.authority.use as AuthorityManager).setUserLevel(L2_QQ, 2);
     (s.host.authority.use as AuthorityManager).setUserLevel(L1_QQ, 1);
     const { result } = s.call(several(ROOM, [L2_QQ, MEMBER_QQ]));
-    expect(await s.card()).toMatchObject({ approver: 1, origin: SEVERAL_ORIGIN });
+    expect(await s.card()).toMatchObject({ approver: 1 });
     await s.answer(s.pushed()[0], 'approve');
     expect((await result).content).toBe('ran');
     expect((await s.call(several(ROOM, [L2_QQ, L1_QQ]), undefined, { command: 'ls' }).result).content).toBe('ran');
@@ -441,10 +436,10 @@ describe('这一轮都批：只免批的那张卡上的人，后来的人按等�
     expect((await s.call(several(ROOM, [MEMBER_QQ, L1_QQ]), undefined, ARGS, 'turn-x').result).content).toBe('ran');
     expect(s.pushed()).toHaveLength(1);
     s.call(several(ROOM, [MEMBER_QQ, other]), undefined, ARGS, 'turn-x');
-    expect(await s.card(2)).toMatchObject({ approver: 1, origin: SEVERAL_ORIGIN });
+    expect(await s.card(2)).toMatchObject({ approver: 1 });
     await s.answer(s.pushed()[1], 'deny');
     s.call(hand(ROOM, MEMBER_QQ));
-    expect(await s.card(3)).toMatchObject({ approver: 1, origin: { actor: MEMBER_QQ } });
+    expect(await s.card(3)).toMatchObject({ approver: 1 });
   });
 });
 
@@ -770,11 +765,11 @@ describe('群里没点名、被频率触发挑中的话按说话的人算', () =
     return originTurnOf([message]);
   };
 
-  it('owner 的一句：出卡，这一轮的人是 owner，批准即执行', async () => {
+  it('owner 的一句：出卡，这一轮的人是 owner（审计的请求行记的名单），批准即执行', async () => {
     const s = await setup();
     const { result } = s.call(interjection(OWNER_QQ));
     const approval = await s.card();
-    expect(approval.origin).toEqual({ actor: OWNER_QQ });
+    expect((await s.audit(1))[0]).toMatchObject({ type: 'request', people: [OWNER_QQ] });
     await s.answer(approval, 'approve');
     expect((await result).content).toBe('ran');
   });
@@ -782,7 +777,7 @@ describe('群里没点名、被频率触发挑中的话按说话的人算', () =
   it('群友的一句：按他的等级裁决，门槛不够的出卡写明够几级能批', async () => {
     const s = await setup({ level: 1, confirm: false });
     const { result } = s.call(interjection(MEMBER_QQ));
-    expect(await s.card()).toMatchObject({ approver: 1, origin: { actor: MEMBER_QQ } });
+    expect(await s.card()).toMatchObject({ approver: 1 });
     await s.answer(s.pushed()[0], 'deny');
     expect((await result).content).toContain('被拒绝了');
   });
