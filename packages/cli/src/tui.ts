@@ -129,6 +129,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     input.once('end', this.deps.exit);
     input.resume();
     process.once('exit', this.restoreTerminal);
+    process.once('SIGTERM', exitOnSigterm);
     input.on('keypress', this.handleKeypress);
     output.on('resize', this.refresh);
     this.render();
@@ -142,6 +143,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     input.off('keypress', this.handleKeypress);
     output.off('resize', this.refresh);
     process.off('exit', this.restoreTerminal);
+    process.off('SIGTERM', exitOnSigterm);
     this.restoreTerminal();
     input.pause();
   }
@@ -919,7 +921,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     return cliTruncate(chalk.gray.dim(` ${items.join('  ')} `), width);
   }
 
-  /** 复原终端：退出原始模式与备用屏、显示光标。进程异常退出时同样调 */
+  /** 复原终端：退出原始模式与备用屏、显示光标。进程退出时（含未捕获的异常与收到 SIGTERM）同样调 */
   private readonly restoreTerminal = (): void => {
     const { input, output } = this.deps;
     try {
@@ -934,6 +936,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     }
   };
 }
+
+/**
+ * 收到 SIGTERM（如 kill）：没有处理时进程直接结束、不发 'exit'，终端停在备用屏。按惯例以 128 + 15 退出，process.exit 先发
+ * 'exit'，复原终端随之做
+ */
+const exitOnSigterm = (): void => process.exit(143);
 
 /** 说话人的署名：owner 写提示符，别人写昵称，没有昵称时写 id 或平台 */
 const speakerName = (speaker: Extract<Entry, { kind: 'user-message' }>['speaker']): string =>

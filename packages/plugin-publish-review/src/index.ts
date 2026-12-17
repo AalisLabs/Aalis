@@ -150,12 +150,11 @@ export default definePlugin({
     registerWorksPage(webui.use, entries, preferred, takeDown);
     lifecycle.use.onDispose(createUploadPage(webui.use, entries, preferred));
     // 更新与下线按作品的主人判：说明交给权限的实现列出
-    if (contributions.present)
-      contributions.use.contribute('authority:scope', {
-        id: 'work:operate',
-        label: t('workScopeLabel'),
-        rule: t('workScopeRule'),
-      });
+    contributions.use.contribute('authority:scope', {
+      id: 'work:operate',
+      label: t('workScopeLabel'),
+      rule: t('workScopeRule'),
+    });
 
     /** 这件作品现在的主人：记录的版本是 version 时才算 */
     async function holdersOf(path: string, version: string): Promise<Holders | undefined> {

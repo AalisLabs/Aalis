@@ -8,6 +8,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import publishReview from '../../packages/plugin-publish-review/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
@@ -23,7 +24,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 判范围的插件把范围的说明按「对象:动作」交给贡献点 authority:scope：触及交本机的读、写、跑命令与联网（前三项随档位变），会话管理交
 // 读别的会话（随「能读到的会话」变）与操作别的会话（固定），定时任务交操作定时任务、发布审核交操作作品（都固定）。随设置变的，field 是这个实例登记过的
-// 会话设置字段。OneBot 工具不另交：发群公告按操作别的会话判。
+// 会话设置字段。贡献点晚到时照样列出。OneBot 工具不另交：发群公告按操作别的会话判。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -164,6 +165,20 @@ describe('范围的说明', () => {
         rule: '新建作品的那一轮的人都是它的主人，这一轮的人都在其中才算范围内；夹着别人的、没有人新建的、新建之后在别处改过的算范围外',
       },
     });
+  });
+
+  it('贡献点晚于发布审核上线：操作作品的说明照样列出', async () => {
+    const app = new App({ logger: silentLogger() });
+    apps.push(app);
+    const host = app.bind({ provide });
+    host.provide.use(worksSite, { urlOf: async () => '', management: {} as never });
+    host.provide.use(reach, {} as never);
+    host.provide.use(storage, {} as never);
+    host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);
+    await app.plugins.register(publishReview, {});
+    expect(app.plugins.getPlugin(publishReview.name)?.state).toBe('active');
+    await app.plugins.register(contributionsPlugin);
+    expect(Object.keys(scopesOf(app))).toEqual(['@aalis/plugin-publish-review/work:operate']);
   });
 
   it('OneBot 工具不交范围说明：发群公告按操作别的会话判', async () => {

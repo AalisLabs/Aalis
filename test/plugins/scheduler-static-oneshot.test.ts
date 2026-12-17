@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -72,6 +72,14 @@ describe('scheduler 配置里的一次性任务', () => {
     const { started } = await start(mem, [oneShot(PAST)]);
     expect(started).toEqual(['once']);
     expect(JSON.parse(mem.files.get(JOBS) ?? 'null')).toEqual({ jobs: [], onceFired: { once: PAST } });
+  });
+
+  it('过点的按 0ms 排：不交给计时器负的时长（Node 对负值发进程告警）', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    onTestFinished(() => timers.mockRestore());
+    const { started } = await start(memoryStorage(), [oneShot(PAST)]);
+    expect(started).toEqual(['once']);
+    expect(timers.mock.calls.filter(([, ms]) => (ms ?? 0) < 0)).toEqual([]);
   });
 
   it('激活后紧接着重载本插件：过期的只执行一次，旧实例拆卸之后不再执行', async () => {

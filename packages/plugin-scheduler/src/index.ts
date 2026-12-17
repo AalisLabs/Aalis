@@ -94,8 +94,11 @@ interface SchedulerConfig {
 // 解析在 @aalis/util-cron（parseEverySeconds 等）；
 // scheduler 声明 cronEngine 后调用 subscribe()/nextFireTime()。
 
-/** setTimeout 的 delay 上限（32 位有符号毫秒，约 24.8 天）；超过即溢出成立即触发 */
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+/**
+ * runAt 任务的计时器每段最长一分钟，段末按墙上时间复核。计时器按单调时钟走：挂起（Linux 上不计挂起的时间）或往前校时之后，
+ * 墙上时间已过 runAt 而计时器还没到点；分段让这时最多晚一分钟左右，与 cron 每分钟按墙上时间对一次同一个粒度
+ */
+const RUN_AT_RECHECK_MS = 60_000;
 
 /** 固定间隔的下限（秒）：挡住 interval:0.5 这类会占满调度、耗尽资源的高频任务 */
 const MIN_INTERVAL_SECONDS = 5;
@@ -342,7 +345,7 @@ const MAX_JOBS_PER_SESSION = 20;
 // ──────────── 插件入口 ────────────
 
 const uses = {
-  // tools 必须先就绪，否则下方 register tool 全部静默丢失（optional 不参与激活闸）
+  // scheduler 工具组与它的工具的登记口：经 registrar 登记，tools 缺席时照收、上线后挂上
   tools,
   // 共享 cron tick 与表达式校验
   cronEngine,
@@ -1003,20 +1006,18 @@ async function run(caps: Caps): Promise<void> {
 
     if (!problem && jobCfg.runAt && jobCfg.enabled) {
       const targetMs = rt.nextRun;
-      // 远期 runAt 分段重排：delay 超过 2^31-1ms 会溢出成立即触发。每段最多排到上限，段末未到点就续排下一段，到点才执行。
-      // 已过期的（含停机时错过的）排 0ms，下一轮定时器就执行：与未到点的同记在 rt.timer，清理段一并撤掉，激活后紧接着
-      // 重载时不会在拆卸之后的旧实例上再执行一次
-      const arm = (wait: number): void => {
-        rt.timer = setTimeout(() => {
-          const remain = targetMs - Date.now();
-          if (remain > 0) {
-            arm(Math.min(remain, MAX_TIMEOUT_MS));
-            return;
-          }
-          void executeJob(rt);
-        }, wait);
+      // 每段最多排 RUN_AT_RECHECK_MS，段末墙上时间没到就续排下一段，到了才执行。已过期的（含停机时错过的）排 0ms，下一轮
+      // 定时器就执行：与未到点的同记在 rt.timer，清理段一并撤掉，激活后紧接着重载时不会在拆卸之后的旧实例上再执行一次
+      const arm = (): void => {
+        rt.timer = setTimeout(
+          () => {
+            if (targetMs > Date.now()) arm();
+            else void executeJob(rt);
+          },
+          Math.max(0, Math.min(targetMs - Date.now(), RUN_AT_RECHECK_MS)),
+        );
       };
-      arm(Math.max(0, Math.min(targetMs - Date.now(), MAX_TIMEOUT_MS)));
+      arm();
     }
 
     runtimes.set(jobCfg.name, rt);

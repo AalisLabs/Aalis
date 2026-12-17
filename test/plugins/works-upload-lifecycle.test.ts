@@ -137,7 +137,7 @@ async function installReview(local?: LocalFiles, beforeSave?: () => Promise<void
     site: { list: () => [...entries] },
     services: { use: { preferred: () => undefined } },
     lifecycle: { use: { id: publishReview.name, onDispose: (fn: () => unknown) => dispose.push(fn) } },
-    contributions: { present: false },
+    contributions: { use: { contribute() {} } },
     logger: { use: { warn: () => {} } },
     reach: { use: { forCall: async () => ({ at: (path: string) => path, require: async () => ({ allowed: true }) }) } },
     storage: {

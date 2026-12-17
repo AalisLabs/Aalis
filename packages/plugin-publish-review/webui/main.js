@@ -72,8 +72,7 @@ function inspectFiles() {
   const invalid = selected.filter(
     item =>
       !allowed.test(item.path) ||
-      !item.path.split('/').every(part => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..') ||
-      item.path === '_worker.js',
+      !item.path.split('/').every(part => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..'),
   );
   const names = selected.map(item => item.path);
   const problem = invalid.length
@@ -95,7 +94,7 @@ function inspectFiles() {
   $('files').replaceChildren(
     ...selected.map(item => {
       const li = document.createElement('li');
-      li.textContent = `${item.path} · ${item.file.size} B`;
+      li.textContent = `${item.path}, ${item.file.size} B`;
       return li;
     }),
   );
@@ -107,7 +106,7 @@ function base64(bytes) {
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
 }
-async function cancel() {
+function cancel() {
   if (!busy || cancelled) return;
   cancelled = true;
   $('cancel').disabled = true;
@@ -174,6 +173,6 @@ $('destination').addEventListener('change', () => inspect().catch(errorOf));
 $('name').addEventListener('change', () => inspect().catch(errorOf));
 $('folder').addEventListener('change', inspectFiles);
 $('publish').addEventListener('click', publish);
-$('cancel').addEventListener('click', () => cancel().catch(errorOf));
+$('cancel').addEventListener('click', cancel);
 frame.onInvalidate(() => refresh().catch(errorOf));
 refresh().catch(errorOf);

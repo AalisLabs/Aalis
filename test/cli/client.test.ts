@@ -16,8 +16,8 @@ import { fakeTerminal } from '../helpers/tty.js';
 // ════════════════════════════════════════════════════════════
 // 终端客户端的连接与会话：第一次没连上、握手被拒时写明原因、退出码 1，不接管终端；第一句话建会话、订上再发出，/ 开头的照原样
 // 发；连接断了按 1、2、5 秒……退避重连，每次重新找实例，接上之后重新握手、重新订阅（订不上时聊天区写一行）；Ctrl+C 只退出
-// 客户端（退出码 0），连接途中按的不再接上；有按键才报在场，同一条连接一分钟内不重报，重连之后最近十分钟按过键就重报；同一张
-// 审批再推来只出一张卡，断线时卡片撤走；界面的语言连上时取，设置变了重取。
+// 客户端（退出码 0），连接途中按的不再接上；收到 SIGTERM 时复原终端，退出码 143；有按键才报在场，同一条连接一分钟内不重报，
+// 重连之后最近十分钟按过键就重报；同一张审批再推来只出一张卡，断线时卡片撤走；界面的语言连上时取，设置变了重取。
 // 找实例时运行文件没有、地址连不上，说明写明两种可能与先启动实例。
 // 实例是照会话协议回应的替身，终端是假 TTY
 // ════════════════════════════════════════════════════════════
@@ -178,6 +178,29 @@ describe('连上与退出', () => {
     expect(await term.exit()).toBe(0);
     expect(instance.live()).toBe(0);
     expect(term.tty.writes.at(-1)).toContain('\x1b[?1049l');
+  });
+
+  it('接管终端之后收到 SIGTERM：复原终端，以退出码 143 退出', async () => {
+    const signals = new Set(process.listeners('SIGTERM'));
+    const exits = new Set(process.listeners('exit'));
+    const term = await open(scriptedInstance());
+    // process.exit 照它的做法先发 'exit'（只发给终端登记的），不真退出
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code: number) => {
+      for (const fn of process.listeners('exit')) if (!exits.has(fn)) fn(code);
+    }) as never);
+    const added = process.listeners('SIGTERM').filter(fn => !signals.has(fn));
+    expect(added).toHaveLength(1);
+    added[0]?.('SIGTERM');
+    expect(exit).toHaveBeenCalledWith(143);
+    expect(term.tty.writes.at(-1)).toContain('\x1b[?1049l');
+  });
+
+  it('退出之后不再接 SIGTERM', async () => {
+    const signals = process.listeners('SIGTERM');
+    const term = await open(scriptedInstance());
+    expect(process.listeners('SIGTERM')).toHaveLength(signals.length + 1);
+    await term.exit();
+    expect(process.listeners('SIGTERM')).toEqual(signals);
   });
 });
 

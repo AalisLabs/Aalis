@@ -70,7 +70,7 @@ npm start
 
 接着默认流程问四件事：
 
-1. **项目目录名**：默认 `my-aalis-bot`，必须是合法 npm 包名（全小写、无空格、不以 `.`/`_` 开头等）。目录已存在且非空时退出，加 `--force` 覆盖写入。
+1. **项目目录名**：默认 `my-aalis-bot`，必须是合法 npm 包名（全小写、无空格、不以 `.`/`_` 开头等）。目录已存在且非空时退出，加 `--force` 覆盖写入（对着已有项目会把配置与密钥文件写回初始，见下表）。
 2. **对话模型**（单选）：DeepSeek、OpenAI、Claude、Ollama（本机运行，零 key）。探到本机的 Ollama 时默认 Ollama，否则默认 DeepSeek。多装几个对话模型以后在插件市场装。
 3. **接入平台**（多选）：WebUI 管理界面、OneBot（QQ 等），默认 WebUI。选了 WebUI 自动带上前端与安装引擎（见下文「伴生依赖」），不选就不装。
 4. **要长期语义记忆吗**（是或否）：按意思找回很久以前聊过的内容，要一个 embedding 模型。探到 Ollama 时默认「要」，否则默认「不要」。答「要」会装向量记忆、一个 embedding 提供者与 Flat 向量库：有 Ollama 可用（探到了，或对话模型选了 Ollama）时用 Ollama Embedding，否则用 OpenAI Embedding。这一组由哪些插件组成见[记忆由哪些插件组成](./memory.md)。
@@ -110,7 +110,7 @@ npm start
 | `--advanced` | 另问模板档、记忆后端、embedding 与向量库 | 不问 |
 | `--tier <档>` | 按这一档的默认装，不提问；`bare` / `minimal` / `standard` / `full` | — |
 | `--no-install` | 跳过自动 `npm install` | 默认会装 |
-| `--force` | 目标目录非空时也覆盖写入 | 默认报错退出 |
+| `--force` | 目标目录非空时也覆盖写入：生成的文件全部写回初始内容，对着已有项目时 `data/aalis.config.yaml` 回到初始配置、`data/secrets.yaml` 清空，已填的密钥会丢 | 默认报错退出 |
 | `--registry <url>` | 查插件目录、语言包与版本用的 npm 源 | `https://registry.npmjs.org` |
 | `--lang <列表>` | Aalis 的语言列表，逗号分隔，每项是语言标签（如 `zh-CN`、`en`），不合法时退出并写明是哪一项。按给的顺序写进 plugin-i18n 的配置（`zh_CN` 这类写法收下，写成 `zh-CN`）；安装界面按列表的先后在中文、英文里选（列表之后再看系统语言），选法同 [schema-i18n 的「语言链与渲染」](../api/schema-i18n.md#语言链与渲染)：先找语言与文字都相同的，再找语言相同的，如 `zh-TW,en` 选英文；都对不上时用英文。给了它交互模式也不问两步语言；`bare` 档没有 plugin-i18n，只用来定安装界面的语言 | 按系统语言：安装界面识别，中文系统列表写 `zh-CN`、`en`，别的写 `en`、`zh-CN` |
 
