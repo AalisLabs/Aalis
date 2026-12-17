@@ -280,6 +280,17 @@ describe('实例树', () => {
     ).toBe('/health/logs?plugin=zz-ui');
   });
 
+  it('重新扫描在途时在实例树里点开另一个插件：扫完的回执照样写在 Toast 里', async () => {
+    const scan = deferred<unknown>();
+    app = await renderApp('/plugins/zz-mongo', {}, pluginRest(PLUGINS, { '/api/plugins/scan': () => scan.promise }));
+    await tree().findByRole('link', { name: /对话代理/ });
+    fireEvent.click(tree().getByRole('button', { name: '重新扫描插件目录' }));
+    fireEvent.click(tree().getByRole('link', { name: /对话代理/ }));
+    expect(app.where()).toBe('/plugins/zz-agent');
+    await act(async () => scan.resolve({ ok: true, loaded: ['zz-new'], message: '新加载 1 个插件' }));
+    expect(await screen.findByText('新加载 1 个插件')).toBeTruthy();
+  });
+
   it('插件列表没取到：左栏写明原因，可以重试', async () => {
     let fail = true;
     app = await renderApp(
@@ -371,6 +382,25 @@ describe('没有装载的插件留下的配置与没人引用的密钥', () => {
       within(screen.getByRole('dialog', { name: '删除密钥 zz-orphan？' })).getByRole('button', { name: '删除' }),
     );
     await vi.waitFor(() => expect(deletes()).toEqual(['/api/plugins/zz-gone/leftover', '/api/secrets/zz-orphan']));
+  });
+
+  it('删除在途时在插件区里换了地址：删成功后确认框照样关上', async () => {
+    const deletion = deferred<unknown>();
+    app = await renderApp(
+      ['/plugins', '/plugins/zz-mongo'],
+      {},
+      pluginRest(PLUGINS, { '/api/plugins': LEFTOVERS, '/api/plugins/zz-gone/leftover': () => deletion.promise }),
+    );
+    fireEvent.click(await tree().findByRole('button', { name: '删除 zz-gone 的配置' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: '删除 zz-gone 的配置？' })).getByRole('button', { name: '删除' }),
+    );
+    expect(restCalls().filter(call => call.method === 'DELETE')).toHaveLength(1);
+    app.back();
+    await act(async () => {});
+    expect(app.where()).toBe('/plugins');
+    await act(async () => deletion.resolve({ ok: true, message: '已删除 zz-gone 的配置' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('没有留下的段也没有没人引用的密钥时，这一块不出现', async () => {
@@ -726,7 +756,7 @@ describe('详情', () => {
     await vi.waitFor(() => expect(detail().queryByRole('heading', { name: '服务偏好' })).toBeNull());
   });
 
-  it('服务偏好：它声明的、有几个提供者的服务各一行，写本插件偏好或跟随全局与此刻用的那一家及依据；改选与「跟随全局」按实例发，所选的不在时写明', async () => {
+  it('服务偏好：它声明的、有几个提供者的服务各一行，写本插件偏好或跟随全局与此刻用的那一家及依据；改选与「跟随全局」按实例发，所选的不在时写明；依据认不出的选中项不认', async () => {
     const provider = (contextId: string, displayName: string) => ({
       contextId,
       displayName,
@@ -790,6 +820,15 @@ describe('详情', () => {
     });
     app = await renderApp('/plugins/zz-agent', {}, pluginRest([gone], { '/api/services': services }));
     expect(await detail().findByText('这一家现在不在，现在用：看图（全局偏好）')).toBeTruthy();
+    app.close();
+
+    const unknown = plugin('zz-agent', {
+      optionalServices: ['zz-vision'],
+      serviceSelections: { 'zz-vision': { contextId: 'zz-eye', basis: 'zz-later' } },
+    });
+    app = await renderApp('/plugins/zz-agent', {}, pluginRest([unknown], { '/api/services': services }));
+    await detail().findByRole('group', { name: 'zz-vision' });
+    expect(detail().queryByText(/现在用/), '依据不是约定的三种之一的那一条不认').toBeNull();
   });
 
   it('页面：只列页面名，插件页面与设置里的一节可以点开，会话面板只写名字；没有页面时整块不出现', async () => {
@@ -1800,6 +1839,55 @@ it('刷新配置声明后丢弃被撤掉或类型变化的编辑，不能提交�
   for (const name of ['开关', '组内开关'])
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name }).checked).toBe(false);
   expect(screen.queryByText(/项未保存/)).toBeNull();
+});
+
+it('新实例创建在途时回到了插件列表：成功的 Toast 照常写，不再跳到新实例', async () => {
+  const result = deferred<unknown>();
+  app = await renderApp(
+    ['/plugins', '/plugins/zz'],
+    {},
+    {
+      '/api/plugins': { plugins: [plugin('zz', { reusable: true })], secretRefCounts: {} },
+      '/api/plugins/zz/instances': () => result.promise,
+    },
+  );
+  fireEvent.change(await main().findByLabelText('新实例的名字'), { target: { value: 'vision' } });
+  fireEvent.click(main().getByRole('button', { name: '新建实例' }));
+  app.back();
+  await act(async () => {});
+  expect(app.where()).toBe('/plugins');
+  await act(async () => result.resolve({ ok: true, instanceId: 'zz:vision', message: '已创建实例 zz:vision' }));
+  expect(await screen.findByText('已创建实例 zz:vision')).toBeTruthy();
+  expect(app.where()).toBe('/plugins');
+});
+
+it('移除正在看的实例在途时换了地址：移除成功后不跳回主实例', async () => {
+  const deletion = deferred<unknown>();
+  app = await renderApp(
+    ['/plugins', '/plugins/zz-model%3Abackup'],
+    {},
+    pluginRest(undefined, { '/api/plugins/zz-model%3Abackup/instance': () => deletion.promise }),
+  );
+  const block = within((await detail().findByRole('heading', { name: '实例' })).closest('section') as HTMLElement);
+  fireEvent.click(
+    within(block.getByRole('link', { name: /backup/ }).closest('li') as HTMLElement).getByRole('button', {
+      name: '更多',
+    }),
+  );
+  fireEvent.click(screen.getByRole('menuitem', { name: '移除' }));
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: '移除实例「backup」？' })).getByRole('button', { name: '移除' }),
+  );
+  expect(restCalls().filter(call => call.method === 'DELETE')).toHaveLength(1);
+  app.back();
+  await act(async () => {});
+  expect(app.where()).toBe('/plugins');
+  const listed = () => restCalls().filter(call => call.path === '/api/plugins').length;
+  const before = listed();
+  await act(async () => deletion.resolve({ ok: true }));
+  await vi.waitFor(() => expect(listed()).toBeGreaterThan(before));
+  await act(async () => {});
+  expect(app.where()).toBe('/plugins');
 });
 
 it('新实例创建在返回列表后被拒绝，错误仍须可见', async () => {

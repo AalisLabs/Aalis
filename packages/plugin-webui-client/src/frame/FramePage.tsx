@@ -7,7 +7,7 @@ import {
 } from '@aalis/api-webui';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { LoaderCircle } from 'lucide-react';
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from '../components/Button';
 import { Dialog, useArmed } from '../components/Dialog';
@@ -18,7 +18,7 @@ import { useConnection } from '../connection';
 import { text, tr } from '../language';
 import { packedTexts } from '../language-provider';
 import { useHost, usePlugins } from '../plugins/list';
-import { isRecord, pageBase, useJson } from '../rest';
+import { getJson, isRecord, pageBase } from '../rest';
 import { paths } from '../routes';
 import { formatValue } from '../settings/field';
 import { t } from '../texts';
@@ -80,15 +80,25 @@ export function FramePage({ page, sessionId, reloads, reload }: FramePageProps) 
 }
 
 /**
- * 一次挂载：按框架地址与刷新次数挂上（外面的 key），每次从头取这一次的字典，取回之前是加载态（重试也是重新挂载，不留上一次的
- * 错误），取到后挂框架
+ * 一次挂载：按框架地址与刷新次数挂上（外面的 key），挂上时取一次这一次的字典（管理连接重连不重取：框架只在挂载时用字典），
+ * 取回之前是加载态（重试也是重新挂载，不留上一次的错误），取到后挂框架
  */
 function Mount({ page, sessionId, reload }: Omit<FramePageProps, 'reloads'>) {
-  const path = `${pageBase(page)}/texts`;
-  const fetched = useJson(path, parseTexts, 0);
-  if (fetched.error) return <FetchError what={tr('frameTexts')} error={fetched.error} retry={reload} />;
-  if (!fetched.value) return <FrameArea loading />;
-  return <Frame page={page} sessionId={sessionId} texts={fetched.value} reload={reload} />;
+  const [fetched, setFetched] = useState<{ texts: FrameTexts } | { error: Error }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    getJson(`${pageBase(page)}/texts`, controller.signal)
+      .then(parseTexts)
+      .then(
+        texts => setFetched({ texts }),
+        (error: Error) => setFetched({ error }),
+      );
+    // 只在卸下时作废：之后落定的写进已卸下的组件，React 不理
+    return () => controller.abort();
+  }, []);
+  if (!fetched) return <FrameArea loading />;
+  if ('error' in fetched) return <FetchError what={tr('frameTexts')} error={fetched.error} retry={reload} />;
+  return <Frame page={page} sessionId={sessionId} texts={fetched.texts} reload={reload} />;
 }
 
 /** 框架所在的区域：加载中时上面盖着宿主的加载态 */

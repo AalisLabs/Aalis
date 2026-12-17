@@ -94,7 +94,6 @@ export default defineLocale<Source>()({
   servicePreferencesNote:
     'Unless this plugin needs to switch to another provider or stay with one, leave these unset and follow the global preference.',
   serviceList: 'Service list',
-  usingProvider: 'Now using: {provider}',
   usingProviderBy: 'Now using: {provider} ({basis})',
   providerAbsent: 'This provider is not present now',
   notePair: '{first}; {second}',

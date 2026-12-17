@@ -1,12 +1,13 @@
 import { paramsForCard, sanitizeForCard } from '@aalis/api-approval';
 import type { DiffHunk } from '@aalis/api-session-protocol';
+import { textClauses } from '@aalis/schema-i18n';
 import { useState } from 'react';
 import { Button } from '../components/Button';
 import { DiffView } from '../components/DiffView';
 import { firstClick } from '../components/gesture';
 import { type Approval, useSessionClient } from '../connection';
 import { composing } from '../keys';
-import { tr } from '../language';
+import { text, tr } from '../language';
 import { RequestError } from '../protocol/session-client';
 import './ApprovalCard.css';
 
@@ -68,7 +69,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 审批内容独立滚动，键盘用户需要能把焦点移进来。 */}
       <section className="approval-content" aria-label={tr('approvalContent')} tabIndex={0}>
         <p>{tr('approvalReason', { reason: sanitizeForCard(approval.reason) })}</p>
-        {approval.asks && <p>{tr('approvalAsks', { asks: sanitizeForCard(approval.asks.join('；')) })}</p>}
+        {approval.asks && <p>{tr('approvalAsks', { asks: sanitizeForCard(text(textClauses(approval.asks))) })}</p>}
         {command !== undefined && <pre className="approval-command">{command}</pre>}
         {facts.cwd !== undefined && (
           <p className="approval-meta">

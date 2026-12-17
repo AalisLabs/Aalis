@@ -274,6 +274,27 @@ describe('审批卡', () => {
     expect(plain.queryByText(/申请的项/)).toBeNull();
   });
 
+  it('英文界面：申请的项以英文的分隔相接', async () => {
+    app = await renderApp(
+      '/s/s1',
+      {
+        'session/subscribe': () =>
+          snapshot([turn('t1'), exec], {
+            approvals: [
+              approval('ap1', { asks: ['Read /u/x: outside readable scope', 'Write /u/y: outside writable scope'] }),
+            ],
+          }),
+      },
+      language(['en']),
+    );
+    await main().findByRole('region', { name: 'Conversation' });
+    expect(
+      within(screen.getByRole('region', { name: 'Approval' })).getByText(
+        'Requested access: Read /u/x: outside readable scope; Write /u/y: outside writable scope',
+      ),
+    ).toBeTruthy();
+  });
+
   it('改文件的审批给出路径与差异（行首的空格、-、+ 是上下文、删、加，画成增删标记）；没声明展示的逐字列出全部参数（一项一行，字符串按原文换行），显示前经过清洗', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>

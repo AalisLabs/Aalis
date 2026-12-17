@@ -775,7 +775,6 @@ interface OptionsResponse {
   models: string[]; // 取值
   details?: OptionDetail[]; // 带名字的可选项，有它时按它画
   labels?: Record<string, string | TextRef>; // 不在可选项里的取值的名字（换了模型以后存着的档位）
-  others?: { label: string | TextRef; members: string[] }; // 不属于任何可选项的成员与这一行的名字，只有宿主回答的来源交
 }
 interface OptionDetail {
   value: string;

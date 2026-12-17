@@ -83,7 +83,7 @@ interface Loaded {
   more: boolean;
 }
 
-/** query 是筛选的查询串（logQuery）。取到之前与取数失败时没有 loaded */
+/** filter 是生效的筛选；instances 是此刻的插件实例，推来的一条按它们认出自哪个插件。取到之前与取数失败时没有 loaded */
 function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]) {
   const query = logQuery(filter);
   const match = useMemo(() => logMatcher(instances.map(plugin => plugin.instanceId)), [instances]);

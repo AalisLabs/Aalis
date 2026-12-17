@@ -13,9 +13,16 @@ interface MermaidApi {
   render(id: string, source: string): Promise<{ svg: string }>;
 }
 
+/** 加载中或已加载的那一块；取不到时清掉，下一次画图重新加载 */
 let loading: Promise<MermaidApi> | undefined;
 const load = () => {
-  loading ??= import('mermaid').then(module => module.default as unknown as MermaidApi);
+  loading ??= import('mermaid').then(
+    module => module.default as unknown as MermaidApi,
+    (error: unknown) => {
+      loading = undefined;
+      throw error;
+    },
+  );
   return loading;
 };
 

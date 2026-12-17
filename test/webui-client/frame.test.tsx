@@ -22,6 +22,7 @@ import {
   HOME_WORKSPACE,
   language,
   lists,
+  reconnectAdmin,
   renderApp,
   requests,
   restCalls,
@@ -557,6 +558,38 @@ describe('界面的语言与插件的字典', () => {
     const packs = { hi: [null, good, { ...good, text: 5 }, 'x'], other: 'x' };
     app = await renderApp(pagePath(BOARD), {}, boardRest({ [textsPath(BOARD)]: { texts: TEXTS.texts, packs } }));
     expect((await connect()).init.packs).toEqual({ hi: [good], other: [] });
+  });
+
+  it('字典还没取回就离开这一页：这次请求作废', async () => {
+    app = await renderApp(
+      ['/', pagePath(BOARD)],
+      {},
+      boardRest({ [textsPath(BOARD)]: () => new Promise<never>(() => {}) }),
+    );
+    await vi.waitFor(() => expect(gets(textsPath(BOARD))).toBe(1));
+    app.back();
+    await act(async () => {});
+    expect(app.where()).toBe('/');
+    const reading = vi.mocked(fetch).mock.calls.find(([input]) => input === textsPath(BOARD));
+    expect((reading?.[1] as RequestInit | undefined)?.signal?.aborted).toBe(true);
+  });
+
+  it('管理连接重连：不重取字典，挂着的框架照旧', async () => {
+    app = await renderApp(
+      pagePath(BOARD),
+      {},
+      boardRest({
+        [textsPath(BOARD)]: () =>
+          gets(textsPath(BOARD)) === 1 ? TEXTS : Response.json({ error: '网络不稳' }, { status: 502 }),
+      }),
+    );
+    const mounted = await findFrame();
+    const listed = gets('/api/plugins');
+    act(() => admin().drop());
+    await reconnectAdmin();
+    await vi.waitFor(() => expect(gets('/api/plugins')).toBeGreaterThan(listed));
+    expect(gets(textsPath(BOARD))).toBe(1);
+    expect(frame()).toBe(mounted);
   });
 
   it('重新加载与页面重新登记换了地址：重取字典，框架用这一次取回的挂上', async () => {

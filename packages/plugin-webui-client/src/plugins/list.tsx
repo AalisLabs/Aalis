@@ -34,11 +34,12 @@ const STATES: ReadonlySet<string> = new Set<PluginState>([
   'error',
 ]);
 
+type SelectionBasis = PluginListItem['serviceSelections'][string]['basis'];
+
+const BASES: ReadonlySet<unknown> = new Set<SelectionBasis>(['plugin', 'global', 'rank']);
+
 /** GET /api/plugins 的一项（一个插件实例）；未启动的原因（缺、在等、待配置）与配置里不合法的值照契约 */
-export type PluginRow = Omit<Localized<PluginListItem>, 'self' | 'serviceSelections'> & {
-  self?: boolean;
-  serviceSelections: Record<string, { contextId: string; basis?: string }>;
-};
+export type PluginRow = Omit<Localized<PluginListItem>, 'self'> & { self?: boolean };
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
@@ -124,8 +125,8 @@ function parseRow(row: unknown): PluginRow {
     serviceSelections: isRecord(row.serviceSelections)
       ? Object.fromEntries(
           Object.entries(row.serviceSelections).flatMap(([name, value]) =>
-            isRecord(value) && isString(value.contextId)
-              ? [[name, { contextId: value.contextId, basis: text(value.basis) }]]
+            isRecord(value) && isString(value.contextId) && BASES.has(value.basis)
+              ? [[name, { contextId: value.contextId, basis: value.basis as SelectionBasis }]]
               : [],
           ),
         )

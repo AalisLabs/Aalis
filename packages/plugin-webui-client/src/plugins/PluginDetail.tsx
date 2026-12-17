@@ -228,6 +228,7 @@ interface RemoveInstanceDialogProps {
 /** 移除一个后缀实例：先确认，它的配置一并从配置文件删除；移除的是正在看的实例时回到主实例 */
 function RemoveInstanceDialog({ target, current, action, onClose }: RemoveInstanceDialogProps) {
   const navigate = useNavigate();
+  const stillHere = useStillHere();
   const begin = useLatestRequest(target);
   const remove = (plugin: PluginRow) => {
     const active = begin();
@@ -237,7 +238,7 @@ function RemoveInstanceDialog({ target, current, action, onClose }: RemoveInstan
       () => deleteJson(`/api/plugins/${enc(plugin.instanceId)}/instance`),
       () => {
         if (active()) onClose();
-        if (plugin.instanceId === current.instanceId) navigate(paths.plugin(current.name));
+        if (plugin.instanceId === current.instanceId && stillHere()) navigate(paths.plugin(current.name));
       },
       plugin.instanceId,
     );
@@ -442,7 +443,7 @@ function providedLines(row: PluginRow): ReactElement[] {
 }
 
 /** 此刻选中那一家的依据 */
-const BASIS: Record<string, TextRef> = {
+const BASIS: Record<PluginRow['serviceSelections'][string]['basis'], TextRef> = {
   plugin: t('basisPlugin'),
   global: t('basisGlobal'),
   rank: t('basisRank'),
@@ -486,16 +487,12 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
           const preferred = own(service.name);
           const missing = preferred !== undefined && !service.providers.some(p => p.contextId === preferred);
           const effective = row.serviceSelections[service.name];
-          const provider =
-            effective &&
-            (service.providers.find(p => p.contextId === effective.contextId)?.label ?? effective.contextId);
-          const basis = effective?.basis && Object.hasOwn(BASIS, effective.basis) ? BASIS[effective.basis] : undefined;
           const using =
-            provider === undefined
-              ? undefined
-              : basis
-                ? tr('usingProviderBy', { provider, basis })
-                : tr('usingProvider', { provider });
+            effective &&
+            tr('usingProviderBy', {
+              provider: service.providers.find(p => p.contextId === effective.contextId)?.label ?? effective.contextId,
+              basis: BASIS[effective.basis],
+            });
           const missingText = missing ? tr('providerAbsent') : undefined;
           const backing = fields.get(service.name);
           return (
@@ -556,6 +553,7 @@ function Instances({ row }: { row: PluginRow }) {
   const { busy, run } = action;
   const toast = useToast();
   const navigate = useNavigate();
+  const stillHere = useStillHere();
   const inputId = useId();
   const [suffix, setSuffix] = useState('');
   const begin = useLatestRequest();
@@ -592,7 +590,7 @@ function Instances({ row }: { row: PluginRow }) {
           text: typeof reply.message === 'string' ? reply.message : tr('created', { name: reply.instanceId }),
         });
         setSuffix('');
-        navigate(paths.plugin(reply.instanceId));
+        if (stillHere()) navigate(paths.plugin(reply.instanceId));
       },
     );
   };

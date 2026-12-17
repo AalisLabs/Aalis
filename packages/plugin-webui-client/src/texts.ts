@@ -93,7 +93,6 @@ const SOURCE = {
   servicePreferences: '服务偏好',
   servicePreferencesNote: '不需要让这个插件改用别家、也不需要它固定用某一家时，别设，跟随全局偏好就好。',
   serviceList: '服务列表',
-  usingProvider: '现在用：{provider}',
   usingProviderBy: '现在用：{provider}（{basis}）',
   providerAbsent: '这一家现在不在',
   notePair: '{first}，{second}',
