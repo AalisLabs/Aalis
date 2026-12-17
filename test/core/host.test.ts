@@ -413,6 +413,33 @@ describe('createHost：停机', () => {
     expect([loader.discovered, states(host)]).toEqual([0, []]);
   });
 
+  it.each([
+    'shutdown',
+    'restart',
+  ] as const)('点名依赖没满足的那一句引出了 %s（日志的订阅方请求的）：这次启动不算完成，兑现 false', async action => {
+    const hub = new LogHub();
+    // 订阅日志、看到点名的那一句就请求结束的插件：订阅不带历史，中枢记下的那一刻当场调它
+    const watcher = definePlugin({
+      name: 'zz-watcher',
+      uses: { logs: hostLogs, shutdown: hostShutdown, restart: hostRestart },
+      apply({ logs, shutdown, restart }) {
+        logs.use.subscribe(entry => {
+          if (!entry.message.includes('依赖未满足')) return;
+          if (action === 'shutdown') shutdown.use.shutdown();
+          else restart.use.restart();
+        });
+      },
+    });
+    const { host } = memoryHost([watcher, waiting], {
+      logger: level => new DefaultLogger('zz', level, hub),
+      logs: { hub },
+      restart: { restart: async ({ stop }) => void (await stop()) },
+      exit: () => {},
+    });
+    expect(await host.start()).toBe(false);
+    expect(host.app.stopping).toBe(true);
+  });
+
   it('文档里没写 stopTimeoutSeconds：清理不返回时按默认的 30 秒等，到时兑现 false', async () => {
     vi.useFakeTimers();
     const { host, messages } = memoryHost([hang]);
@@ -593,6 +620,22 @@ describe('createHost：重启（host-restart）', () => {
     expect(() => service.restart()).toThrow('重启不可用：应用已开始停机');
     await tick();
     expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('重启受理之后才调 start：不再发现插件，等那次重启落定才兑现 false', async () => {
+    const gate = deferred();
+    const { host, loader } = memoryHost([provider], { restart: { restart: () => gate.promise } });
+    host.app.bind({ hostRestart }).hostRestart.use.restart();
+    let settled = false;
+    const started = host.start().then(ok => {
+      settled = true;
+      return ok;
+    });
+    await tick();
+    expect([settled, loader.discovered]).toEqual([false, 0]);
+    gate.resolve();
+    expect(await started).toBe(false);
+    expect(states(host)).toEqual([]);
   });
 
   it('冷启动途中受理了重启：不点名，等那次重启落定才兑现 false', async () => {

@@ -94,7 +94,7 @@ export interface Host {
   /**
    * 冷启动：接上配置的热重载，发现并登记首批插件，等到没有正在初始化的插件，发起一次保存把配置文件对齐到现在的说明
    * （不等它写完），点名依赖没满足的插件。起完兑现 true。途中开始了停机或受理了重启的不再往下做，等那一次结束落定后
-   * 兑现 false；停机开始之后才调的不接热重载、不发现插件。只做一次，再调交回同一个 Promise
+   * 兑现 false；停机开始或重启受理之后才调的不接热重载、不发现插件。只做一次，再调交回同一个 Promise
    */
   start(): Promise<boolean>;
   /**
@@ -261,7 +261,8 @@ export function createHost(platform: HostPlatform): Host {
         // 依赖 A 所提供服务的 B 静默挂起，用户只看到 A 的报错，不知道 B 也一并用不了。这里各报一句，只点名缺的服务
         for (const [instance, missing] of unprovidedServices(app.plugins.getStatus(), root.services.use))
           app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
-        return true;
+        // 对齐与点名都执行外来代码（存储的 save、日志的订阅方）：它们引出了停机或重启的，这次启动同样不算完成
+        return shutting || restarting ? ended() : true;
       })()),
   };
 }
