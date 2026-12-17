@@ -517,6 +517,7 @@
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
 - @aalis/plugin-skills：技能数量不再限制，去掉配置 `maxSkills`。提示词里的清单最多列 `maxListed` 个（默认 100），其余的在末尾写个数，由模型用 `list_skills` 查。附属文件名按 Unicode 规范等价的写法也认得出 `SKILL.md`。
 - @aalis/api-agent：提示贡献的视图加 `tools`，即这一轮给模型的工具名。@aalis/plugin-skills、@aalis/plugin-file-reader 在这一轮没给 `load_skill`、`read_uploaded_file` 时不写叫模型调用它们的清单。
+- @aalis/api-llm 的 `retrying` 加可选参数 `stopped`，传服务商这次激活的中止信号。第一方的模型插件都接上：等着重发时停用或重载模型插件，这次调用当场以上一次的错误结束，已经报过的用量照记。
 - @aalis/plugin-agent：停用时等正在清理的会话清完。裁剪历史与用量统计把停下标记当作历史。
 - @aalis/plugin-custom-skills：`skill_update` 只加附属文件时不改 SKILL.md，没改的正文逐字保留。
 - @aalis/plugin-subagent：刚开轮、还卡在别的插件的开轮钩子里的子代理也停得下。手动运行启用的 `once` 编排算它触发过，触发时间写错的也算。这一轮被停下后，`workflow_define` 与 `workflow_remove` 不再动文件。`maxWaitMs` 写成负数时取默认值。

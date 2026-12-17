@@ -348,31 +348,33 @@ export function isTransient(error: unknown): boolean {
 /** 瞬时失败之后重发之前等的毫秒数：第 n 次重发之前等第 n 项，用完不再重发 */
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
 
-/** 等 ms 毫秒或等到中止，重发前由调用处检查中止原因 */
-function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
+/** 等 ms 毫秒或等到任一信号中止，重发前由调用处检查是哪一个 */
+function backOff(ms: number, ...signals: Array<AbortSignal | undefined>): Promise<void> {
+  const signal = AbortSignal.any(signals.filter(each => each !== undefined));
   return new Promise(resolve => {
-    if (signal?.aborted) return resolve();
+    if (signal.aborted) return resolve();
     const abort = () => {
       clearTimeout(timer);
       resolve();
     };
     const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', abort);
+      signal.removeEventListener('abort', abort);
       resolve();
     }, ms);
-    signal?.addEventListener('abort', abort, { once: true });
+    signal.addEventListener('abort', abort, { once: true });
   });
 }
 
 /**
  * 模型抛出 {@link TransientError} 时，重试层依次等 2、4、8 秒各重发一次，耗尽后抛出最后一次的错误。其他错误原样抛出。
  * 等待重发时若 request.signal 中止，重试层把整段调用的 {@link ChatFailureWithUsage} 原样抛给 {@link metered}，由它记账后抛出中止原因。
- * 没有这类错误时，重试层直接抛出中止原因。chatStream 交出内容后不再重发，因为调用方可能已处理它。只报思考起止的 hiddenReasoning 和只报用量的块不算内容。
- * 服务商用 `provide(llm, metered(retrying(model, events), events), { entryId })` 登记模型，实际重发时才丢弃上一次的用量。
+ * 没有这类错误时，重试层直接抛出中止原因。stopped 是服务商这次激活的中止信号：等待重发时它中止（服务商停用或重载），重试层当场抛出
+ * 上一次的错误。chatStream 交出内容后不再重发，因为调用方可能已处理它。只报思考起止的 hiddenReasoning 和只报用量的块不算内容。
+ * 服务商用 `provide(llm, metered(retrying(model, events, lifecycle.use.signal), events), { entryId })` 登记模型，实际重发时才丢弃上一次的用量。
  * 请求带会话 id 时每次重发报一步 `session:step`（kind 为 llm-retry）：开始等时开始，这一次拿到应答或交出第一块时以 done 结束，
  * 又失败或等的时候中止时以 error 结束
  */
-export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
+export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?: AbortSignal): LLMModel {
   function retries({ sessionId, signal }: ChatModelRequest) {
     // 只串行派发同一请求的进度，模型与调用方都不等监听器。
     let dispatched = Promise.resolve();
@@ -394,14 +396,14 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
         if (delay === undefined || !isTransient(err)) throw err;
         stepId = crypto.randomUUID();
         report('start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
-        await backOff(delay, signal);
+        await backOff(delay, signal, stopped);
       },
       // 定时器到点与调用方恢复执行之间也可能中止。检查之后同步重发，才可丢弃上次用量。
       resume(err: unknown) {
-        if (!signal?.aborted) return;
+        if (!signal?.aborted && !stopped?.aborted) return;
         report('error', t('retryStopped'));
-        // 整段调用由外层记完这次用量，再抛调用方的中止原因。
-        throw err instanceof ChatFailureWithUsage ? err : signal.reason;
+        // 整段调用由外层记完这次用量，再抛调用方的中止原因。服务商停用的抛这次的错误
+        throw signal?.aborted && !(err instanceof ChatFailureWithUsage) ? signal.reason : err;
       },
     };
   }

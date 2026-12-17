@@ -908,10 +908,14 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       capabilities.includes(Thinking) ? thinking : undefined,
       refresh,
     );
-    const dispose = provide.use(llm, metered(retrying(handle, events.use), events.use, { finalUsageOnly: true }), {
-      label: `${baseLabel} / ${modelId}`,
-      entryId: `${lifecycle.use.id}/${modelId}`,
-    });
+    const dispose = provide.use(
+      llm,
+      metered(retrying(handle, events.use, lifecycle.use.signal), events.use, { finalUsageOnly: true }),
+      {
+        label: `${baseLabel} / ${modelId}`,
+        entryId: `${lifecycle.use.id}/${modelId}`,
+      },
+    );
     registered.set(modelId, dispose);
     return true;
   }

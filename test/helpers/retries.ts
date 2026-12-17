@@ -13,7 +13,7 @@ export function skipRetryWaits(app: App): () => void {
     if (kind !== 'llm-retry' || status !== 'start' || typeof text === 'string') return;
     const seconds = Number(text.params?.seconds);
     // 报这一步之后才定下等的定时器：下一拍再推
-    setImmediate(() => vi.advanceTimersByTime(seconds * 1000));
+    setImmediate(() => vi.isFakeTimers() && vi.advanceTimersByTime(seconds * 1000));
   });
   return () => {
     off();

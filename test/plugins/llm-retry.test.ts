@@ -16,6 +16,7 @@ import {
   TransientError,
 } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
@@ -193,6 +194,31 @@ describe('chat 的重试', () => {
     expect((await pending).error).toBe(ctrl.signal.reason);
     expect(calls()).toBe(1);
     expect(vi.mocked(bus.emit).mock.calls).toMatchObject([['llm:usage', { inputTokens: 2, outputTokens: 3 }]]);
+  });
+
+  it.each([
+    '整段',
+    '流式',
+  ])('%s：等的时候服务商停用：当场以上一次的错误结束，不再重发，上一次的用量照记', async mode => {
+    const usage = { promptTokens: 2, completionTokens: 3, totalTokens: 5 };
+    const failure = cut();
+    const { model, calls } = scripted([
+      { fail: mode === '整段' ? new ChatFailureWithUsage(failure, usage) : failure, chunks: [{ usage }] },
+      {},
+    ]);
+    const { events: bus, steps } = recorder();
+    const provider = new AbortController();
+    const wrapped = metered(retrying(model, bus, provider.signal), bus);
+    const request = { ...REQUEST, sessionId: 's1', signal: new AbortController().signal };
+    const pending = outcome<unknown>(mode === '整段' ? wrapped.chat(request) : drain(streamOf(wrapped, request)));
+    await vi.advanceTimersByTimeAsync(500);
+    provider.abort();
+    expect((await pending).error).toBe(failure);
+    expect([calls(), vi.getTimerCount()]).toEqual([1, 0]);
+    expect(steps.map(step => step.status)).toEqual(['start', 'error']);
+    expect(vi.mocked(bus.emit).mock.calls.filter(([name]) => name === 'llm:usage')).toMatchObject([
+      ['llm:usage', { inputTokens: 2, outputTokens: 3 }],
+    ]);
   });
 
   it('失败交回之前调用方已中止：不等，以中止原因结束', async () => {
@@ -548,7 +574,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   const handle = bound.services.use.all(llm)[0]?.instance;
   if (!handle) throw new Error(`${plugin.name} 未登记模型`);
   restore.push(skipRetryWaits(app));
-  return { handle, steps, usages };
+  return { app, handle, steps, usages };
 }
 
 async function drain(stream: AsyncIterable<unknown>): Promise<void> {
@@ -628,6 +654,28 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     expect(state.calls()).toBe(4);
     const waits = steps.filter(step => step.status === 'start').map(step => (step.text as TextRef).params?.seconds);
     expect(waits).toEqual([2, 4, 8]);
+  });
+
+  it.each([
+    ...PROVIDERS.filter(c => c.via === 'chat'),
+    {
+      name: 'llm-anthropic',
+      plugin: anthropic,
+      config: { apiKey: 'k', baseUrl: 'https://gw.invalid', models: 'm', timeout: 30 },
+      call: CALLS[0],
+    },
+  ])('$name：等着重发时插件停用，当场以上一次的 TransientError 结束，不再发', async ({ plugin, config, call }) => {
+    const state = stubFetch();
+    const { app, handle } = await start(plugin, config);
+    state.reply = () => {
+      throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') });
+    };
+    const before = state.calls();
+    app.bind({ events }).events.use.on('session:step', ({ status }) => {
+      if (status === 'start') void app.plugins.disable(plugin.name);
+    });
+    expect(isTransient((await outcome(call.run(handle))).error)).toBe(true);
+    expect(state.calls() - before).toBe(1);
   });
 
   it.each(

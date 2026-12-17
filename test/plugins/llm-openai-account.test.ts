@@ -1070,6 +1070,18 @@ describe('出错', () => {
     expect(responsesOf(sent)).toHaveLength(1);
   });
 
+  it('等着重发时插件停用：当场以上一次的错误结束，不再发', async () => {
+    const { app, handles, state, sent } = await start({ credentials: signedIn() });
+    restore.push(skipRetryWaits(app));
+    state.reply = () => new Response('oops', { status: 500 });
+    app.bind({ events }).events.use.on('session:step', ({ status }) => {
+      if (status === 'start') void app.plugins.disable(account.name);
+    });
+    const { error } = await outcome(collect(first(handles()), { ...ASK, sessionId: 's1' }));
+    expect(isTransient(error)).toBe(true);
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
   it('停顿超时：时限内没有新内容就中止，报可以重发的错并写明秒数', async () => {
     const { app, handles, state, sent } = await start({ credentials: signedIn(), config: { timeout: 1 } });
     restore.push(skipRetryWaits(app));
