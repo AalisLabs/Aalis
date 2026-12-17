@@ -43,9 +43,9 @@ afterEach(async () => {
 });
 
 describe('只指一条登记的写法', () => {
-  it('名字接下划线与 source 的 FNV-1a 32 位散列的前 4 位十六进制', () => {
-    expect(hashedName('same', 'b')).toBe('same_e70c');
-    expect(hashedName('x', 'a\u0000workspace:p1')).toMatch(/^x_[0-9a-f]{4}$/);
+  it('名字接下划线与 source 的 FNV-1a 32 位散列，散列写成 8 位小写十六进制', () => {
+    expect(hashedName('same', 'b')).toBe('same_e70c2de5');
+    expect(hashedName('x', 'a\u0000workspace:p1')).toMatch(/^x_[0-9a-f]{8}$/);
     expect(hashedName('x', 'a\u0000workspace:p1')).not.toBe(hashedName('x', 'a'));
   });
 });

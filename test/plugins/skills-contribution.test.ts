@@ -136,7 +136,7 @@ async function injected(assembly: PromptAssemblyCaps, sessionId: string, context
   await assemblePromptContributions(assembly, { messages, sessionId, contextWindow }, []);
   return messages.flatMap(m => {
     const at = String(m.metadata?.injector ?? '').indexOf('/skills-activation:');
-    return at < 0 ? [] : [String(m.metadata?.injector).slice(at + '/skills-activation:'.length, -5)];
+    return at < 0 ? [] : [String(m.metadata?.injector).slice(at + '/skills-activation:'.length, -9)];
   });
 }
 

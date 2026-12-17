@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -159,6 +160,46 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     await s.say({ content: 'y' });
     await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
     expect(s.runs()).toBe(0);
+  });
+
+  it.each([
+    ['停用', (app: App) => app.plugins.disable(authorityPlugin.name)],
+    ['重载', (app: App) => app.plugins.reload(authorityPlugin.name)],
+  ])('等确认时权限插件%s：在等的确认作废、按没确认拒绝；之后回的 y 是普通消息，不执行', async (_label, act) => {
+    const s = await setup();
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await act(s.app);
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    expect(s.to(DM)[1]).toContain('没有得到发出者确认');
+    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    expect(s.runs()).toBe(0);
+  });
+
+  it('守卫交来的信号已经断开：不问，当即按没确认交回', async () => {
+    const s = await setup();
+    s.host.commands.use.setExecutionGuard(async ({ confirmIntent }) =>
+      (await confirmIntent?.(AbortSignal.abort())) ? { ok: true } : { ok: false, reason: '<没确认>' },
+    );
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    expect(s.to(DM)).toEqual(['<没确认>']);
+    expect(s.runs()).toBe(0);
+  });
+
+  it('这一问结算之后不再挂在守卫交来的信号上：守卫的信号随它的激活长存，挂着的会越积越多', async () => {
+    const s = await setup();
+    const held = new AbortController();
+    s.host.commands.use.setExecutionGuard(async ({ confirmIntent }) =>
+      (await confirmIntent?.(held.signal)) ? { ok: true } : { ok: false, reason: '<没确认>' },
+    );
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    expect(getEventListeners(held.signal, 'abort')).toHaveLength(1);
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), 'ran']));
+    expect(getEventListeners(held.signal, 'abort')).toHaveLength(0);
   });
 
   it('停机（网关等指令插件关完才开始关）：等待中的确认按取消结算，取消的回复照样过网关的出站链发出', async () => {

@@ -132,7 +132,7 @@ export interface CommandMeta {
 
 /**
  * 已注册命令（运行期完整态）。同名的几层按位次叠放，栈顶那层用原名；每一层另有一个只指它的写法 alias：api-authority 的
- * `hashedName(完整点路径名, 这一层的登记方实例 id)`，点路径的 hash 落在末段（`/session set_3fa2`）。被压住的层以 alias 露出：
+ * `hashedName(完整点路径名, 这一层的登记方实例 id)`，点路径的 hash 落在末段（`/session set_3fa2c41d`）。被压住的层以 alias 露出：
  * 能敲、帮助里另列一行；按 alias 敲的就是那一层，不再往下找子指令。两层的 alias 相同（两个登记方的 hash 撞上）时，按这个写法
  * 只找得到其中靠上的那层，清单与帮助里这个 alias 只出一行、是靠上的那层；登记时告警点名两方
  */

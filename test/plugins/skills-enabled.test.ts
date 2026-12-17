@@ -85,7 +85,7 @@ async function setup(enabledSkills?: string[]) {
     return messages.flatMap(
       m =>
         String(m.metadata?.injector ?? '')
-          .match(/\/skills-activation:(.+)_[0-9a-f]{4}$/)
+          .match(/\/skills-activation:(.+)_[0-9a-f]{8}$/)
           ?.slice(1) ?? [],
     );
   };

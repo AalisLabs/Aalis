@@ -370,6 +370,44 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     await result;
   });
 
+  it('同一登记方处处可见的与限这个窗口的同名两条：调限场所的那条，卡上是它的命令', async () => {
+    const s = await setup();
+    const place = s.host.sessionManager.use.placeOf(ROOM).key;
+    // 这个实例 id 与它接上场所键，两个 source 的散列前 4 位十六进制相同
+    const owner = 'zz-twin-299603';
+    await s.app.plugins.register(
+      definePlugin({
+        name: owner,
+        uses: { tools },
+        apply: ({ tools }) => {
+          for (const [at, command] of [
+            [undefined, '<处处可见的那条的命令>'],
+            [place, '<这个窗口的那条的命令>'],
+          ] as const) {
+            tools.use.register({
+              policy: { level: 0, confirm: true },
+              display: { kind: 'command', command },
+              ...(at !== undefined && { place: at }),
+              definition: {
+                type: 'function',
+                function: { name: 'zz_build', description: '同名的', parameters: { type: 'object', properties: {} } },
+              },
+              handler: async () => 'ran',
+            });
+          }
+        },
+      }),
+    );
+    const local = s.host.tools.use.getAll().find(entry => entry.pluginName === owner && entry.place === place);
+    if (!local) throw new Error('限场所的那条没登记上');
+    const ctx: ToolCallRequest = { ...hand(ROOM, OWNER_QQ), turnId: 'turn-local', callId: 'call-local' };
+    const result = s.host.tools.use.execute(local.exposed, ARGS, ctx);
+    const approval = await s.card();
+    expect(approval.facts.command).toBe('<这个窗口的那条的命令>');
+    await s.answer(approval, 'deny');
+    await result;
+  });
+
   it('审计的请求行带卡上写的要什么人批与原因', async () => {
     const s = await setup();
     const { result } = s.call(hand(ROOM, MEMBER_QQ));
@@ -754,6 +792,40 @@ describe('卡没结时名单或门槛覆盖变了：按此刻重判，有人被�
     await Promise.resolve();
     expect(await s.approved()).toMatch(/approval-settled[\s\S]*这张卡已撤掉/);
     expect(s.runs()).toBe(0);
+  });
+});
+
+describe('卡在等时权限插件停用或重载：这次激活出的卡按依据变了撤掉，批了也不执行', () => {
+  /**
+   * 群友调要确认的探针，出一张卡；act 之后 owner 在 WebUI 上批它。交回应答的结果、回给模型的话、审计里这张卡结算的来源与探针
+   * 执行了几次
+   */
+  async function approveAfter(act: (s: Awaited<ReturnType<typeof setup>>) => unknown) {
+    const s = await setup();
+    const { result } = s.call(hand(ROOM, MEMBER_QQ));
+    const approval = await s.card();
+    await act(s);
+    const answered = await s.answer(approval, 'approve')?.then(
+      () => 'ok',
+      (err: Error) => err.message,
+    );
+    const { content } = await result;
+    const [, decision] = await s.audit(2);
+    return { answered, content, source: decision.source, runs: s.runs() };
+  }
+  const withdrawn = {
+    answered: expect.stringContaining('approval-settled'),
+    content: expect.stringContaining('这个会话的档位、审批设置或权限变了'),
+    source: 'settings-changed',
+    runs: 0,
+  };
+
+  it('停用', async () => {
+    expect(await approveAfter(s => s.app.plugins.disable(authorityPlugin.name))).toEqual(withdrawn);
+  });
+
+  it('重载：旧激活出的卡在重载之后批不下来', async () => {
+    expect(await approveAfter(s => s.app.plugins.reload(authorityPlugin.name))).toEqual(withdrawn);
   });
 });
 

@@ -197,23 +197,34 @@ function registerCommands({
 
   /**
    * 向这条消息的发出者问 question，之后接上怎么回与时限；done 是问它的那次调用发完回复。同一个人在同一会话里前一问还在等（几条
-   * 不排队的指令接连在问）时，前一问先按取消结算，与时限到了一样：他的下一条回复只算最后问的这一问，表里也只留它
+   * 不排队的指令接连在问）时，前一问先按取消结算，与时限到了一样：他的下一条回复只算最后问的这一问，表里也只留它。给了 signal
+   * 的（执行守卫交来的），它断开时同样按取消结算，交来时已断开的不问
    */
-  function askIntent(message: IncomingMessage, done: Promise<void>): (question: string | TextRef) => Promise<boolean> {
-    return question =>
+  function askIntent(
+    message: IncomingMessage,
+    done: Promise<void>,
+  ): (question: string | TextRef, signal?: AbortSignal) => Promise<boolean> {
+    return (question, signal) =>
       new Promise<boolean>(resolve => {
+        if (signal?.aborted) {
+          resolve(false);
+          return;
+        }
         const key = intentKey(message);
         intents.get(key)?.settle(false);
         const entry = {
           settle: (confirmed: boolean) => {
             clearTimeout(timer);
+            signal?.removeEventListener('abort', cancel);
             if (intents.get(key) === entry) intents.delete(key);
             resolve(confirmed);
           },
           done,
         };
-        const timer = setTimeout(() => entry.settle(false), INTENT_TIMEOUT_MS);
+        const cancel = () => entry.settle(false);
+        const timer = setTimeout(cancel, INTENT_TIMEOUT_MS);
         timer.unref?.();
+        signal?.addEventListener('abort', cancel, { once: true });
         intents.set(key, entry);
         void reply(message, t('confirmIntent', { question, seconds: INTENT_TIMEOUT_MS / 1000 }));
       });
@@ -274,7 +285,7 @@ function registerCommands({
           raw: parsed.raw,
           // 走到这里的注入都声明了 ownerApproved
           skipConfirm: injected,
-          confirmIntent: confirm && (() => confirm(t('confirmCommand', { command: parsed.raw }))),
+          confirmIntent: confirm && (signal => confirm(t('confirmCommand', { command: parsed.raw }), signal)),
         },
         confirm,
       );

@@ -56,7 +56,7 @@ interface ExecutionGuardContext {
   turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）；审批随回合结束撤销
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
-  confirmIntent?: () => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认
+  confirmIntent?: (signal?: AbortSignal) => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认；守卫交来的 signal 断开时在等的确认作废、resolve false，交来时已断开的不问
   signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具撤回登记等）：等审批期间断开，审批即撤销
   reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
   request?: Readonly<Record<string, unknown>>; // 调用里写的出沙箱申请（`_approval` 的 request，原样）：没写原因、出不了卡时，回的写法照它填
@@ -179,8 +179,8 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 
 没放行的，指令与工具分开：
 
-- **指令**：由人亲手输入，不出卡。门槛不够拒，用 `authorize` 的拒绝语；要确认的是发出者本人的意图：调用方给了 `confirmIntent` 就调它，发出者确认才执行，没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的这一轮的人是发出者。
-- **工具**：由模型调用，要人批。几个人的一轮也照样出卡。判定里有带 `ask` 的只有 owner 能批（卡上的 `approver` 为 `'owner'`），门槛不够的与要确认的由够这次门槛的人批（`approver` 是门槛，批的那一刻按等级算）。判定里有带 `ask` 的，请求带 `asks`（各项的 `ask`，卡上写成「申请的项」），审计的规则写「判定要问：」接各项。依次要：这一轮是人亲手发起的（发起类别为 `hand`，含它的续做与子任务，不论在哪个会话；判据见 [plugin-authority](../plugins/plugin-authority.md#发起回合的类别)）；这个会话的「要人批时」不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要确认」），再写出不了卡的原因，没写原因的附上照这次调用的参数（守卫上下文的 `args`，不含执行器在过守卫之前取走的 `runInBackground`、`waitSeconds`）填好的写法。都满足就调 `approvals.request`，请求的 `people` 是这一轮的人。批了回 `{ ok: true }`，这次调用照这一轮的人执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用；子任务里的请求由审批服务当场按拒绝结算（来源 `subtask`），同样回它给的话。卡在等时出这张卡的依据变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：这个会话的档位、「要人批时」或「免确认」与卡发出时的值不同，或按此刻的名单与门槛重判，有人被拒（封禁、硬禁）或 `approver` 变了（owner 改了这次用的门槛）。参考实现在 `session-settings:changed` 之后、配置文档变了（host-config 的 `watch`）之后与等级表变了之后重判。
+- **指令**：由人亲手输入，不出卡。门槛不够拒，用 `authorize` 的拒绝语；要确认的是发出者本人的意图：调用方给了 `confirmIntent` 就调它，发出者确认才执行，没给（例如适配器没给发出者的消息）就无从确认，直接拒。参考实现调它时交上这次激活的取消信号：权限插件停用、重载时在等的确认作废，按没确认拒绝。指令一路的这一轮的人是发出者。
+- **工具**：由模型调用，要人批。几个人的一轮也照样出卡。判定里有带 `ask` 的只有 owner 能批（卡上的 `approver` 为 `'owner'`），门槛不够的与要确认的由够这次门槛的人批（`approver` 是门槛，批的那一刻按等级算）。判定里有带 `ask` 的，请求带 `asks`（各项的 `ask`，卡上写成「申请的项」），审计的规则写「判定要问：」接各项。依次要：这一轮是人亲手发起的（发起类别为 `hand`，含它的续做与子任务，不论在哪个会话；判据见 [plugin-authority](../plugins/plugin-authority.md#发起回合的类别)）；这个会话的「要人批时」不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要确认」），再写出不了卡的原因，没写原因的附上照这次调用的参数（守卫上下文的 `args`，不含执行器在过守卫之前取走的 `runInBackground`、`waitSeconds`）填好的写法。都满足就调 `approvals.request`，请求的 `people` 是这一轮的人。批了回 `{ ok: true }`，这次调用照这一轮的人执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用；子任务里的请求由审批服务当场按拒绝结算（来源 `subtask`），同样回它给的话。卡在等时出这张卡的依据变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：这个会话的档位、「要人批时」或「免确认」与卡发出时的值不同，或按此刻的名单与门槛重判，有人被拒（封禁、硬禁）或 `approver` 变了（owner 改了这次用的门槛）；参考实现的这次激活关闭（停用、重载）时也撤。参考实现在 `session-settings:changed` 之后、配置文档变了（host-config 的 `watch`）之后与等级表变了之后重判。
 
 声明了 `touches` 的工具（碰别的会话、碰本机）在调处理函数之前不过守卫：处理函数在做之前经工具调用上下文的 `approveFor`（见 [api-tools](./api-tools.md#toolcallcontext)）交这次要碰的全部目标的判定，执行器把它作为 `judgments` 连同这次调用交给守卫，按上面的流程判一次，门槛、确认与出卡都在这时。范围外的不是拒：按普通门槛、一律要确认，照上面出卡，owner 取范围外的也要批。
 
@@ -204,7 +204,7 @@ interface AuthorizeRequest {
 
 ### 两种写法
 
-同名的工具与指令都留着（见 [api-tools](./api-tools.md#同名场所与让位)、[api-commands](./api-commands.md)），每条登记另有一个只指它的写法 alias：`hashedName(name, source)` 算出 `名字_hash`，hash 是 source 的 FNV-1a 32 位散列（按 UTF-16 码元）的前 4 位十六进制，不依赖运行环境。工具与指令的 source 是登记方的实例 id，限场所的工具另接 `\0` 与场所键；重启、重新登记后不变，换了场所后变。
+同名的工具与指令都留着（见 [api-tools](./api-tools.md#同名场所与让位)、[api-commands](./api-commands.md)），每条登记另有一个只指它的写法 alias：`hashedName(name, source)` 算出 `名字_hash`，hash 是 source 的 FNV-1a 32 位散列（按 UTF-16 码元），写成 8 位小写十六进制，不依赖运行环境。工具与指令的 source 是登记方的实例 id，限场所的工具另接 `\0` 与场所键；重启、重新登记后不变，换了场所后变。
 
 能力串因此有两种写法：`<type>:<名字>` 管所有叫这个名字的，`<type>:<alias>` 只管那一条。守卫上下文带 `alias`，`authorize` 的请求可以带 `alias`：
 

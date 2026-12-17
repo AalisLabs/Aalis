@@ -75,11 +75,12 @@ export interface InboundTurn {
 }
 
 /**
- * 只指一条登记的写法：名字接下划线与 source 的 FNV-1a 32 位散列（按 UTF-16 码元）的前 4 位十六进制，不依赖运行环境。工具与指令的
+ * 只指一条登记的写法：名字接下划线与 source 的 FNV-1a 32 位散列（按 UTF-16 码元），散列写成 8 位小写十六进制，不依赖运行环境。
+ * 用满 32 位、不截短：工具页的行键、审批卡取展示种类与「这一轮都批」、门槛覆盖与放行条目都把它当只指一条的键。工具与指令的
  * source 是登记方的实例 id，技能是贡献的全局键；限场所的另接 `\0` 与场所键。所以重启、重新登记后不变，换了场所（提升）后变
  */
 export function hashedName(name: string, source: string): string {
-  return `${name}_${fingerprint(source).slice(0, 4)}`;
+  return `${name}_${fingerprint(source)}`;
 }
 
 /** 执行守卫上下文 —— 操作执行前权限检查的最小信息 */
@@ -121,9 +122,10 @@ export interface ExecutionGuardContext {
   inbound?: InboundTurn;
   /**
    * 向发出者本人核对意图（指令用）：调用方能在同一会话里当面问到发出者时提供，resolve true 为发出者确认。
-   * 需要确认的指令没有它（定时任务、编排注入的指令）就无从确认，按拒绝处理
+   * 需要确认的指令没有它（定时任务、编排注入的指令）就无从确认，按拒绝处理。守卫交来的 signal 断开时，在等的确认作废、resolve
+   * false，之后发出者的回复不算这一问的；交来时已断开的不问，当即 resolve false
    */
-  confirmIntent?: () => Promise<boolean>;
+  confirmIntent?: (signal?: AbortSignal) => Promise<boolean>;
   /** 调用方的中止信号（回合中止、工具撤回登记等）：守卫等审批期间断开，审批即撤销 */
   signal?: AbortSignal;
   /** 调用里写的原因（工具参数 `_approval` 的 `reason`，执行器取出、不交给处理函数）：出审批卡要它，写在卡上 */

@@ -199,11 +199,14 @@ async function run(caps: Caps): Promise<void> {
       asks.length > 0 || out || (policy.confirm && !(g.skipConfirm && manager.meetsLevel(g.people, 'owner')));
     if (!access && !confirm) return { ok: true };
 
-    // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒
+    // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒。这次激活关闭
+    //（停用、重载）时在等的确认作废、按没确认拒：关闭时守卫已摘掉，确认之后不能再按这次激活的判定放行
     if (g.type === 'command') {
       if (access) return { ok: false, reason: access.below };
       if (!g.confirmIntent) return { ok: false, reason: t('intentUnreachable', { capability }) };
-      return (await g.confirmIntent()) ? { ok: true } : { ok: false, reason: t('intentDeclined', { capability }) };
+      return (await g.confirmIntent(lifecycle.use.signal))
+        ? { ok: true }
+        : { ok: false, reason: t('intentDeclined', { capability }) };
     }
 
     // 工具由模型调用：要人批，几个人的一轮也一样。判定要问的（越界、碰受保护的路径）只有 owner 能批；别的由够这次门槛的人批
@@ -226,7 +229,7 @@ async function run(caps: Caps): Promise<void> {
       return { ok: false, reason: t('noCardReason', { need, example }) };
     }
     // 卡在等时出这张卡的依据变了就撤：会话的档位与审批设置与出卡时的不同，或按此刻的名单与门槛重判，有人被拒（封禁、硬禁）或要
-    // 什么人批变了（owner 调了门槛）。批下来的卡一定还是此刻该出的那张
+    // 什么人批变了（owner 调了门槛），或这次激活关闭（停用、重载）。批下来的卡一定还是此刻该出的那张
     const stale = staleWatch(() => {
       const now = boundaryOf(g);
       if (
@@ -275,7 +278,8 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 卡没结时盯着出卡的依据：会话与场所层的设置（session-settings:changed）、宿主文档（host-config 的 watch：门槛覆盖、权限组、owner
-   * 与禁用都在里面）或等级表（watchUsers）变了之后重判，holds 不再成立就断开 signal，审批服务按撤销结算这张卡
+   * 与禁用都在里面）或等级表（watchUsers）变了之后重判，holds 不再成立就断开 signal，审批服务按撤销结算这张卡。这次激活关闭时
+   * signal 同样断开：关闭时守卫已摘掉，这几项订阅与 canAnswer 用的等级表都是这次激活的，卡留着的话批下来仍按这次激活的判定放行
    */
   const staleWatch = (holds: () => boolean) => {
     const controller = new AbortController();
@@ -288,7 +292,7 @@ async function run(caps: Caps): Promise<void> {
       manager.watchUsers(recheck),
     ];
     return {
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, lifecycle.use.signal]),
       off: () => {
         for (const off of offs) off();
       },

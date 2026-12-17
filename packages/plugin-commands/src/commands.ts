@@ -110,9 +110,9 @@ export interface ExecutionInput {
   skipConfirm?: boolean;
   /**
    * 向发出者本人核对意图：调用方能在同一会话里当面问到发出者（人亲手输入的消息）时提供，resolve true 为确认。
-   * 原样交给执行守卫（ExecutionGuardContext.confirmIntent）；需要确认的指令没有它就按拒绝处理
+   * 原样交给执行守卫（ExecutionGuardContext.confirmIntent，守卫交来的 signal 断开时在等的确认作废）；需要确认的指令没有它就按拒绝处理
    */
-  confirmIntent?: () => Promise<boolean>;
+  confirmIntent?: (signal?: AbortSignal) => Promise<boolean>;
 }
 
 export class CommandRegistry implements CommandService {

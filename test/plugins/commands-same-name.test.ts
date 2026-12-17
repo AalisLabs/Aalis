@@ -206,7 +206,7 @@ describe('同名的两层', () => {
     const { logger, warnings } = recording();
     const { r } = registry(undefined, logger);
     const TOP = 'zz-0';
-    const C = 'zz-c46309';
+    const C = 'zz-ca77l4fq';
     const [aliasA, aliasB] = [A, B].map(plugin => hashedName('status', plugin));
     expect(hashedName('status', C)).toBe(aliasA);
     for (const plugin of [TOP, A, B, C])

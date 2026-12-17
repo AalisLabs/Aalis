@@ -208,19 +208,21 @@ describe('权限页「操作门槛」', () => {
 
 describe('authorize 带 alias', () => {
   it('两种写法都认：放行条目与禁用写 alias 的也命中', async () => {
-    const { manager } = await boot({ authorityGroups: { one: ['command:x_abcd'] } });
+    const { manager } = await boot({ authorityGroups: { one: ['command:x_abcd1234'] } });
     manager.setUserGroups(ALICE, ['one']);
-    const request = { capability: 'command:x', alias: 'command:x_abcd', level: 2 };
+    const request = { capability: 'command:x', alias: 'command:x_abcd1234', level: 2 };
     expect(manager.authorize([ALICE], request)).toBeNull();
     expect(manager.authorize([ALICE], { capability: 'command:x', level: 2 })).not.toBeNull();
-    const denied = await boot({ deniedCapabilities: ['command:x_abcd'] });
+    const denied = await boot({ deniedCapabilities: ['command:x_abcd1234'] });
     expect(denied.manager.authorize([{ platform: 'webui', userId: 'console' }], request)).not.toBeNull();
   });
 
   it('门槛覆盖写 alias 的也作用于带 alias 的裁决', async () => {
-    const { manager } = await boot({ authorityOverrides: { 'command:x_abcd': { level: 3 } } });
+    const { manager } = await boot({ authorityOverrides: { 'command:x_abcd1234': { level: 3 } } });
     manager.setUserLevel(ALICE, 2);
-    expect(manager.authorize([ALICE], { capability: 'command:x', alias: 'command:x_abcd', level: 0 })).not.toBeNull();
+    expect(
+      manager.authorize([ALICE], { capability: 'command:x', alias: 'command:x_abcd1234', level: 0 }),
+    ).not.toBeNull();
     expect(manager.authorize([ALICE], { capability: 'command:x', level: 0 })).toBeNull();
   });
 });

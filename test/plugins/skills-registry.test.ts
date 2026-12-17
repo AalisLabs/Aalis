@@ -177,11 +177,11 @@ it('同场所的同名项只有第一项露出原名', async () => {
 it('同名技能的短哈希碰撞时仅登记一项', async () => {
   const dir = temp();
   writeSkill(dir, 'same');
-  expect(hashedName('same', 'zz-p31/skills')).toBe(hashedName('same', 'zz-p37/skills'));
+  expect(hashedName('same', 'zz-p31/skills')).toBe(hashedName('same', 'zz-pak5gz0r/skills'));
   const s = await boot({
     sources: [
       ['zz-p31', { dirs: () => [{ dir }] }],
-      ['zz-p37', { dirs: () => [{ dir }] }],
+      ['zz-pak5gz0r', { dirs: () => [{ dir }] }],
     ],
   });
   expect(s.service.list().map(r => r.source)).toEqual(['zz-p31/skills']);

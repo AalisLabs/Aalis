@@ -171,6 +171,35 @@ describe('工具的设置页', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('同一登记方同名、不同场所的两条各是一行：在第二条那一行上删除、提升，落在第二条上', async () => {
+    const { calls } = await boot();
+    // 这两个场所键接在登记方的实例 id 后面，散列的前 4 位十六进制相同
+    const [first, second] = ['workspace:zz-704', 'workspace:zz-804'];
+    const record = (what: string) => async () => void calls.push(what);
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-custom',
+        uses: { tools },
+        apply({ tools }) {
+          for (const place of [first, second]) {
+            const folder = {
+              dir: `/zz/${place}`,
+              remove: record(`remove ${place}`),
+              promote: record(`promote ${place}`),
+            };
+            tools.use.register(spec('zz_build', { place, folder }));
+          }
+        },
+      }),
+    );
+    const rows = await pages.data<Array<{ alias: string; place?: string }>>('tools', 'tools');
+    const row = rows.find(each => each.place === second);
+    if (!row) throw new Error('第二条不在表里');
+    await pages.act('tools', 'deleteTool', { rowKey: row.alias });
+    await pages.act('tools', 'promoteTool', { rowKey: row.alias });
+    expect(calls).toEqual([`remove ${second}`, `promote ${second}`]);
+  });
+
   it('登记方删不掉、挪不动（抛错）：回 500 带原因，登记留在表里', async () => {
     const { shared, proj } = await boot({ fail: true });
     const removed = await pages.act('tools', 'deleteTool', { rowKey: shared });

@@ -72,8 +72,8 @@ describe('只有一条登记：与带上它的 alias 判的相同，页上的改
 });
 
 describe('同名几条登记：每条各自判，全部过了才算过', () => {
-  const A = 'tool:same_aaaa';
-  const B = 'tool:same_bbbb';
+  const A = 'tool:same_aaaaaaaa';
+  const B = 'tool:same_bbbbbbbb';
   const both = { 'tool:same': [A, B] };
   const request = { capability: 'tool:same', level: 1 };
 
