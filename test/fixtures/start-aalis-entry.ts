@@ -22,7 +22,7 @@
 //                      cwd/reinstalling，过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
 //   AALIS_E2E_CLOCK_JUMP  设了就在调 start 之前把 Date.now 换掉：start 开始等实例锁之后（它在第一次 await 之前取锁）过 200ms
 //                      向前跳一分钟，跳的那一刻写下 cwd/clock-jumped
-//   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
+//   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数
 //   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启），
 //                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
@@ -73,6 +73,9 @@ import { hostConfig, hostLogs, hostRestart, hostShutdown, pluginSource } from '.
 import customPluginsPlugin from '../../packages/plugin-custom-plugins/src/index.js';
 import { type StartOptions, start } from '../../packages/runtime/src/start.js';
 
+// 寿命上限：用例超时只杀得到它启动的那一个进程组，重启出来的各代自成进程组。出了回归、没人收的那一代到点自己退出
+setTimeout(() => process.exit(97), 120_000).unref();
+
 const GEN_FILE = resolve(process.cwd(), 'gen.txt');
 const gen = (existsSync(GEN_FILE) ? Number(readFileSync(GEN_FILE, 'utf-8').trim() || '0') : 0) + 1;
 writeFileSync(GEN_FILE, String(gen));
@@ -118,6 +121,8 @@ if (mode === 'tty' || mode === 'tty-respawn') {
 
 /** e2e-probe 经 host-logs 订阅到的实时日志条数 */
 let liveLogs = 0;
+/** e2e-probe 在本进程里头一次初始化读到的配置记下了没有：只记头一次的 */
+let firstConfigKept = false;
 const plugin = definePlugin({
   name: 'e2e-probe',
   configSchema: {
@@ -137,7 +142,8 @@ const plugin = definePlugin({
   },
   async apply({ provide, lifecycle, config, logger, shutdown, restart, logs }) {
     if (logs.present) logs.use.subscribe(() => liveLogs++);
-    writeFileSync(resolve(process.cwd(), 'first-config.json'), JSON.stringify(config.use));
+    if (!firstConfigKept) writeFileSync(resolve(process.cwd(), 'first-config.json'), JSON.stringify(config.use));
+    firstConfigKept = true;
     const started = existsSync(resolve(process.cwd(), `started.${gen}`));
     appendFileSync(
       resolve(process.cwd(), 'applies.jsonl'),
@@ -230,7 +236,7 @@ const inline = [
   ...(process.env.AALIS_E2E_PLUGINS_DIR === undefined ? [] : [storagePlugin, customPluginsPlugin]),
 ];
 
-/** 内联插件的包清单：没在跑的 e2e-broken 与 e2e-middle 会提供什么由此认出，启动告警沿链追到根 */
+/** 内联插件的包清单：没在跑的 e2e-broken 与 e2e-middle 会提供什么由此认出 */
 const manifests: Record<string, Record<string, unknown>> = {
   [brokenPlugin.name]: { aalis: { service: { provides: [brokenService.name] } } },
   [middlePlugin.name]: { aalis: { service: { provides: [middleService.name] } } },
@@ -330,7 +336,7 @@ if (mode === 'tty-respawn' && gen === 2) {
   const beat = () => app.logger.warn('e2e 第二代在跑');
   beat();
   setInterval(beat, 100);
-  writeFileSync(resolve(process.cwd(), 'ready'), `${process.pid} ${process.ppid}`);
+  writeFileSync(resolve(process.cwd(), 'ready'), String(process.pid));
 }
 // start 已挂好信号处理器，自发一次走优雅退出（app.stop → flush → exit 0）。
 // 退出前经宿主提供的插件来源重扫一次，记下返回的新登记名单（插件都已注册，应为空）、e2e-probe 是不是经它加载的、

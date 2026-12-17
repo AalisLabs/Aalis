@@ -31,7 +31,7 @@ import { parseLogLine } from '../../packages/schema-log/src/index.js';
 // 计时相关的用例都留足余量。
 //
 // 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守加载完之后的告警把
-// 缺的依赖沿链追到根。命令行上出现宿主参数之外的参数时报错退出、不启动：带着它照常启动会落进不该进的实例。
+// 各插件直接缺的服务点出来。命令行上出现宿主参数之外的参数时报错退出、不启动：带着它照常启动会落进不该进的实例。
 // ════════════════════════════════════════════════════════════
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
@@ -176,7 +176,7 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(levels).toContain('debug');
   });
 
-  it('stopTimeoutSeconds 写成不是数字的值：停机时现读、告警并按默认值停完，exit 0', async () => {
+  it('stopTimeoutSeconds 写成不是数字的值：告警写明按默认值处理，停完 exit 0', async () => {
     const dir = project();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: soon\nplugins: {}\n');
     const r = await run(dir, []);
@@ -424,7 +424,7 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(entries.at(-1)?.message === `Unhandled promise rejection: ${'x'.repeat(8 * 1024 * 1024)}`).toBe(true);
   }, 45_000);
 
-  it('以 --service 运行、写出错引起的停机途中又收到 SIGTERM：停机只做一次，退出码按先来的那次（75）', async () => {
+  it('以 --service 运行、写出错引起的停机途中又收到 SIGTERM：走完停机，退出码按先来的那次（75）', async () => {
     const dir = project();
     // 插件的清理要 500 毫秒：SIGTERM 到的时候写出错引起的停机还没做完，两边的后续都接在同一次停机上
     const r = await run(dir, [], {
@@ -605,7 +605,7 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readFileSync(join(dataDir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
   }, 30_000);
 
-  it('--init 不识别系统语言：安装集里有 plugin-i18n 时插件段照样为空，语言按它的默认', async () => {
+  it('--init 不识别系统语言：安装集里有 plugin-i18n 时插件段照样为空', async () => {
     const dir = tempDir();
     const dataDir = join(dir, 'data');
     const app = join(dir, 'install');
@@ -841,7 +841,7 @@ describe('start 数据目录（真实子进程）', () => {
     45_000,
   );
 
-  it('/restart 时第一代等到上限还没停完：写完日志、启动第二代后当即退出；第二代等它退出时放了锁才取锁，照常持锁运行', async () => {
+  it('/restart 时第一代等到上限还没停完：启动第二代后退出；第二代等它退出时放了锁才取锁，照常持锁运行', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
     // 两代的插件清理都要一分钟：第一代的重启、第二代收到终止信号后的停机都只等 1 秒。第一代发起第二代之后退出得慢（多活 3 秒，
@@ -1173,7 +1173,7 @@ const python3 = process.platform !== 'win32' && spawnSync('python3', ['-c', 'pas
 
 describe.skipIf(!python3)('start 在终端里运行（真实子进程，伪终端）', () => {
   const dirs: string[] = [];
-  /** respawn 出来、不归伪终端管的后代：用例结束时还在就杀掉 */
+  /** respawn 出来、不归伪终端管的后代里还没看到退出的：用例结束时杀掉 */
   const respawned: number[] = [];
 
   afterEach(() => {
@@ -1241,9 +1241,10 @@ describe.skipIf(!python3)('start 在终端里运行（真实子进程，伪终�
     dirs.push(dir);
     // 伪终端里跑的是第一代：交出实例锁、第二代就绪后以 0 退出
     expect(await runInTerminal(dir, 'close', { AALIS_E2E_MODE: 'tty-respawn' })).toBe('exit 0');
-    const [gen2, wrapper] = readFileSync(join(dir, 'ready'), 'utf-8').split(' ').map(Number);
-    respawned.push(wrapper!, gen2!);
+    respawned.push(Number(readFileSync(join(dir, 'ready'), 'utf-8')));
     await expect.poll(() => existsSync(join(dir, 'gen2-exit.txt')), { timeout: 15_000 }).toBe(true);
+    // 它退出了：号不再留着收尾时杀，之后这个号可能归别的进程
+    respawned.length = 0;
     expect(existsSync(join(dir, 'uncaught.txt')) ? readFileSync(join(dir, 'uncaught.txt'), 'utf-8') : '').toBe('');
     expect(readFileSync(join(dir, 'gen2-exit.txt'), 'utf-8')).toBe('0');
     expect(readLog(dir)).toContain('已停止');
