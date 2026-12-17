@@ -139,7 +139,7 @@ describe('从接着的目录装载（真实子进程）', () => {
 // Node 接上目录、装载两个插件，交回规则被问到的说明符与装载的结果
 describe('目录里的模块引包（真实子进程）', () => {
   let base: string;
-  let observed: { asked: string[]; own: unknown; refused: unknown };
+  let observed: { asked: string[]; own: unknown; refused: unknown; nested: unknown[]; askedOuter: string[] };
 
   beforeAll(() => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-resolve-')));
@@ -165,6 +165,19 @@ describe('目录里的模块引包（真实子进程）', () => {
       "import 'out-lib';\nexport default { name: 'zz-out', apply() {} };\n",
     );
     pkg('data/node_modules/out-lib', { name: 'out-lib' }, 'export {};\n');
+    // 一个接着的目录套着另一个：里层的规则说不共用，外层的说共用。dual-lib 宿主有一份，里层的两个插件各自文件夹里也有一份
+    pkg('app/node_modules/dual-lib', { name: 'dual-lib' }, "export const dual = 'host';\n");
+    for (const [dir, name] of [
+      ['data/plugins/inner/first', 'zz-inner-first'],
+      ['data/more/inner/second', 'zz-inner-second'],
+    ]) {
+      pkg(
+        dir,
+        { name, keywords: ['aalis-plugin'] },
+        `import { dual } from 'dual-lib';\nexport default { name: '${name}', apply() {}, dual };\n`,
+      );
+      pkg(`${dir}/node_modules/dual-lib`, { name: 'dual-lib' }, "export const dual = 'her folder';\n");
+    }
     const source = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'plugin-directories.ts')).href;
     const script = [
       `const { withPluginDirectories } = await import(${JSON.stringify(source)});`,
@@ -176,11 +189,23 @@ describe('目录里的模块引包（真实子进程）', () => {
       '  asked.push(specifier);',
       '  return true;',
       '});',
+      // 里层后接与里层先接各一组
+      `loader.attach(${JSON.stringify(join(base, 'data', 'plugins', 'inner'))}, () => false);`,
+      `loader.attach(${JSON.stringify(join(base, 'data', 'more', 'inner'))}, () => false);`,
+      'const askedOuter = [];',
+      `loader.attach(${JSON.stringify(join(base, 'data', 'more'))}, specifier => {`,
+      '  askedOuter.push(specifier);',
+      '  return true;',
+      '});',
       'const found = await loader.discover(logger);',
       'const load = name => loader.load(found.find(d => d.name === name), logger);',
       "const own = await load('zz-own').then(definition => definition.own, err => err.message);",
       "const refused = await load('zz-out').then(() => null, err => err.message);",
-      'console.log(JSON.stringify({ asked: [...new Set(asked)].sort(), own, refused }));',
+      'const nested = [];',
+      "for (const name of ['zz-inner-first', 'zz-inner-second']) {",
+      '  nested.push(await load(name).then(definition => definition.dual, err => err.message));',
+      '}',
+      'console.log(JSON.stringify({ asked: [...new Set(asked)].sort(), own, refused, nested, askedOuter }));',
     ].join('\n');
     const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
       cwd: repoRoot,
@@ -204,6 +229,11 @@ describe('目录里的模块引包（真实子进程）', () => {
     expect(observed.refused).toMatch(
       /模块 .*data\/plugins\/out\/index\.js 引的 "out-lib" 不在这个目录里（.*data\/node_modules\/out-lib\/index\.js）/,
     );
+  });
+
+  it('一个接着的目录套着另一个：里层目录里的模块按里层的规则走，外层的规则不被问到，先接哪个都一样', () => {
+    expect(observed.nested).toEqual(['her folder', 'her folder']);
+    expect(observed.askedOuter).toEqual([]);
   });
 });
 

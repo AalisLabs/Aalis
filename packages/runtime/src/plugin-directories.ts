@@ -102,10 +102,10 @@ function foldersIn(root: string): Folder[] {
  *   或入口文件已不在盘上的，同样算来源已撤掉。别处在途的导入落定之前目录对过一遍的，那时它还没登记，无从卸下。
  *   同名的几份里谁占住名字不在这里看，由对一遍处理。
  * - 目录下的包引接目录时的规则（`shared`）说与宿主共用的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，
- *   发起导入的模块在这个目录里时，依次从安装集目录、`primary` 上一次发现的各插件包目录解析，第一个解析得出的算数（契约包
- *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才从发起导入的模块照常解析。于是宿主解析得到的包，包自己文件夹
- *   里即使另装了一份也用不到，进程里仍只有宿主那一份，导入前不必再核对；宿主各处都解析不到的，用的是包自己文件夹里的那一份。
- *   别的依赖照常取包自己文件夹里的。
+ *   发起导入的模块在这个目录里时（一个接着的目录套着另一个的，里层目录里的模块只归里层管），依次从安装集目录、`primary`
+ *   上一次发现的各插件包目录解析，第一个解析得出的算数（契约包往往只是各插件的依赖，从安装集根上解析不到），都解析不到才从
+ *   发起导入的模块照常解析。于是宿主解析得到的包，包自己文件夹里即使另装了一份也用不到，进程里仍只有宿主那一份，导入前不必
+ *   再核对；宿主各处都解析不到的，用的是包自己文件夹里的那一份。别的依赖照常取包自己文件夹里的。
  * - 只装真实路径落在这个目录里的模块：符号链接的子目录不收；入口、或这里的模块引的文件经符号链接落到外面的，导入失败
  *   （模块的地址是解开符号链接之后的）。接它的一方管得住往这个目录里写，管不住链接指向的地方：装了它，往那里写就绕过了
  *   这道管束，落到外面的模块引与宿主共用的包也不再经上面那条解析。Node 内置模块与解析到宿主那一份的包不在此限。
@@ -122,6 +122,14 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
   /** 定义是从哪一次接上的目录导入的，导入它的描述符（包的文件夹、名字与入口文件） */
   const origin = new WeakMap<PluginDefinition, { source: Source; desc: PluginDescriptor }>();
   const live = (source: Source): boolean => attached.get(source.dir) === source;
+  /** 发起导入的模块归不归 `rootUrl` 这个目录管：在它里面，并且不在它里面另一个接着的目录里（套着时归最里面的那个） */
+  const governs = (rootUrl: string, parentURL: string): boolean => {
+    if (!parentURL.startsWith(rootUrl)) return false;
+    for (const other of attached.values()) {
+      if (other.rootUrl.length > rootUrl.length && parentURL.startsWith(other.rootUrl)) return false;
+    }
+    return true;
+  };
 
   const importFrom = async (source: Source, desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
     const detached = () => new Error(`插件 "${desc.name}" 所在的目录 ${source.dir} 已不是插件来源，不装载`);
@@ -190,7 +198,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       const hooks = registerHooks({
         resolve(specifier, context, nextResolve) {
           const { parentURL } = context;
-          if (!parentURL?.startsWith(rootUrl)) return nextResolve(specifier, context);
+          if (parentURL === undefined || !governs(rootUrl, parentURL)) return nextResolve(specifier, context);
           if (isPackage(specifier) && shared(specifier)) {
             for (const anchor of anchors) {
               try {
