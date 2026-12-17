@@ -591,6 +591,13 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-user-relation：联系评分（`user_relation_score`，以及 `user_relation_recommend_persons` 给候选打分）枚举路径有了扩展次数上限：先算完短的路径，路径太多时停在上限处，分数只算已找到的路径（比算全时低），结果里写明只看了一部分；推荐给全部候选打分合计用一份上限，均分给各个候选。原先深一点的一次评分要把全部路径枚举完，能占住进程十几秒。`RelationService.scoreBetween` 多了选项 `expansionLimit` 与结果 `partial`。
+- @aalis/plugin-user-relation（破坏性）：`RelationService.evictByQuota` 的配额去掉 `personSeed`、`entitySeed`、`eventSeed`、`reverseEdgeFactor` 与 `pagerankComponentScale`，PageRank 的种子权固定为人物 2、实体 1.5、事件 1，反向边系数 0.5、按连通分量缩放，与原先不传时相同。
+- @aalis/plugin-user-relation：整理模型只填了服务或模型其中一项时，`/relation consolidate`、`/relation maintain` 与 `/relation event-duplicates` 也按填了的那项挑模型，与淘汰前的自动整理一样；原先这三条指令当作没填，只统计候选、不改图。
+- @aalis/plugin-user-relation（破坏性）：事件节点去掉 `occurrences`（每次强化追加一个时间戳，没有读取方）：新写的事件不再带它，旧记录里有的读时不看。
+- @aalis/plugin-user-relation（破坏性）：包根导出的 `RelationStore` 构造参数改为记忆服务的选择层（`ServiceSelection<MemoryService>`）与日志器，两项都必填；原先也收业务句柄 `MemoryService`，日志器不给时用 `console`。
+- @aalis/plugin-office：`doc_add_image`、`ppt_add_image` 读本机图片最多读 100 MiB，超了读到上限就停、工具返回失败；原先整份读进内存再认格式。
+
 - @aalis/plugin-scheduler：一次性任务（`runAt`）的计时器每段最长一分钟，段末按墙上时间复核：机器挂起或往前校时之后，过了 `runAt` 最多晚一分钟左右执行，原先晚到的时长等于挂起或校正跳过的时长。
 - @aalis/cli：终端客户端接管终端之后收到 SIGTERM（如 `kill`）时复原终端（退出原始模式与备用屏、显示光标、关掉括号粘贴），以退出码 143 退出，原先进程直接结束，终端停在备用屏、光标隐藏。
 - create-aalis：文档写明 `--force` 对着已有项目会把 `data/aalis.config.yaml` 写回初始配置、`data/secrets.yaml` 清空，已填的密钥会丢。
@@ -3177,7 +3184,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-user-relation（破坏性）：读图的 17 个工具（检索、分析与社群，改图的 7 个除外）与 `/relation show`、`/relation orphans` 按这一轮的人过会话管理的取用判定，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话在取用范围内才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分与分社群都在这部分图上做，节点 id 不在其中的回「节点不存在」。这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）时取全图，指令只给 owner；权限服务不在时只取范围内的，会话管理不在时只取本会话的。带 `session_scope` 的工具在取得到的部分上再按它收窄。`/relation orphans` 在这部分图上判孤立，只有取不到的边连着的事件、实体也算孤立，孤立的人只有 owner 看得到。原先工具与这两条指令取全图。
 - @aalis/plugin-user-relation（破坏性）：读图的工具的权限声明由 0 级、不确认改为普通门槛只有 owner、范围内门槛 0、不确认，并声明 `touches: ['session:read']`（取之前交空列表过守卫）：0 级起照常调得了，拿到范围内的；`authorityOverrides` 里对这些工具写的 `level` 改管范围外的门槛，要改谁调得了写 `inScope`。改图的工具与指令的声明不变。
-- @aalis/plugin-user-relation：`RelationService` 的 `searchPersons`、`searchEntities`、`searchEvents`、`listEdges`、`getTimeline`、`getCommunityOverview` 与 `computeDirectionalDegree` 的选项多收 `_snapshot`，`findPath`、`computeNodeScore`、`getCommunityBridge`、`getNeighborhood` 多收末一个参数 `_snapshot`：在给的图上算，不给时读全图，与 `traverseSubgraph`、`scoreBetween`、`getCommunityPeers` 已有的同名参数一样。
+- @aalis/plugin-user-relation（破坏性）：`RelationService` 读图的方法改为在调用方给的图上算（全图，或这一轮取得到的那部分），不再自己读全图：`searchPersons`、`searchEntities`、`searchEvents`、`listEdges`、`getTimeline`、`getCommunityOverview`、`computeDirectionalDegree`、`traverseSubgraph` 与 `scoreBetween` 的选项多一项必填的 `graph`，`findPath`、`computeNodeScore`、`getCommunityBridge` 与 `getNeighborhood` 的末一个参数、`getCommunityPeers` 的第二个参数是必填的图。原先 `traverseSubgraph`、`scoreBetween`、`getCommunityPeers` 收可选的 `_snapshot`，不给时读全图，其余的不收。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明里，取东西的几种由「关系图注入」改为「关系图」。
 
 ### 关系图长任务的立即回执走网关

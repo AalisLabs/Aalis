@@ -427,7 +427,7 @@ const relationPages = definePlugin({
   name: RELATION,
   uses: { webui: webuiServer, memory, logger },
   async apply({ webui, memory, logger }) {
-    const service = new RelationService(new RelationStore(memory.use), silentLogger());
+    const service = new RelationService(new RelationStore(memory, silentLogger()), silentLogger());
     const alice = await service.observePerson('onebot', 'u1', 'Alice');
     const bob = await service.observePerson('onebot', 'u2', 'Bob');
     const event = await service.createEvent({

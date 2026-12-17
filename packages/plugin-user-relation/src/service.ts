@@ -2,7 +2,7 @@
  * RelationService —— 关系图的应用层 API。
  *
  * 职责：
- * - 暴露给其他插件 / webui / agent middleware 的稳定查询接口
+ * - 本插件的工具、指令、提示词注入与关系图页共用的查询接口
  * - 处理"upsert 时合并 evidence + 衰减/强化 weight"的语义
  * - 生成稳定的 ID（事件 / 边）
  *
@@ -263,6 +263,13 @@ function pathAdjacency(edges: RelationEdge[]) {
   return adj;
 }
 
+/**
+ * 联系评分（scoreBetween）枚举路径时一次最多扩展几次。路径数随深度指数增长，评分又是同步算的，不设上限时深一点的一次评分
+ * 能占住进程十几秒。值按实测定：默认配额满载（人物 1500、事件 2500、实体 1500、边约一万）、活跃度偏斜的图上，一次扩展约
+ * 80 纳秒，深度 6 用满上限的一次评分约 90 毫秒
+ */
+export const SCORE_EXPANSION_LIMIT = 1_000_000;
+
 function discoverCommunities(
   snap: RelationGraphSnapshot,
   algorithm: 'louvain' | 'leiden' | 'slpa',
@@ -273,7 +280,7 @@ function discoverCommunities(
   if (algorithm === 'slpa') memberships = computeSlpa(snap);
   else {
     const raw = requested === 'auto' ? computeAdaptiveResolution(snap) : (requested ?? 1);
-    effectiveResolution = Number.isFinite(raw) && raw > 0 ? Math.max(0.01, Math.min(raw, 100)) : 1;
+    effectiveResolution = Math.max(0.01, Math.min(raw, 100));
     const partition = algorithm === 'leiden' ? computeLeiden : computeLouvain;
     memberships = new Map();
     for (const [id, cid] of partition(snap, effectiveResolution)) memberships.set(id, [{ id: cid, weight: 1 }]);
@@ -521,8 +528,7 @@ export class RelationService {
 
   /**
    * 新建事件。严格按 normalized title 去重：若已存在同名事件，**强制合并**到旧节点
-   * （追加 evidence、累加权重 += 0.3、occurrences 追加当前时间戳），返回旧节点。
-   * 这样保证「同一件事被反复提及」不会产生重复 event，但通过 occurrences[] 保留时间维度。
+   * （追加 evidence、累加权重 += 0.3），返回旧节点。这样保证「同一件事被反复提及」不会产生重复 event。
    */
   @graphWrite
   async createEvent(
@@ -532,7 +538,6 @@ export class RelationService {
       | 'firstSeenAt'
       | 'lastReinforcedAt'
       | 'sessionScope'
-      | 'occurrences'
       | 'weight'
       | 'decayBase'
       | 'lastMentionedAt'
@@ -556,7 +561,6 @@ export class RelationService {
         category: input.category ?? dup.category,
         ...reinforceNode(dup, now),
         evidence: trimEvidence([...input.evidence, ...dup.evidence]),
-        occurrences: [...dup.occurrences, now],
       };
       await this.store.upsertEvent(merged);
       return merged;
@@ -572,7 +576,6 @@ export class RelationService {
       lastMentionedAt: now,
       mentionCount: 1,
       evidence: trimEvidence(input.evidence),
-      occurrences: [now],
       weight: 0.5,
     };
     await this.store.upsertEvent(node);
@@ -623,7 +626,6 @@ export class RelationService {
     const merged: EventNode = {
       ...existing,
       ...reinforceNode(existing, now),
-      occurrences: [...existing.occurrences, now],
 
       title: finalTitle,
       summary: patch.summary ?? existing.summary,
@@ -940,19 +942,9 @@ export class RelationService {
     return fresh;
   }
 
-  async findEventEntityEdge(
-    fromEventId: string,
-    toEntityId: string,
-    relationType: string,
-  ): Promise<EventEntityEdge | undefined> {
+  async findEventEntityEdge(fromEventId: string, toEntityId: string, relationType: string) {
     const snapshot = await this.store.loadAll();
-    return snapshot.edges.find(
-      (e): e is EventEntityEdge =>
-        e.kind === 'event-entity' &&
-        e.relationType === relationType &&
-        e.fromEventId === fromEventId &&
-        e.toEntityId === toEntityId,
-    );
+    return findEdge(snapshot, { kind: 'event-entity', fromEventId, toEntityId, relationType, directed: true });
   }
 
   // ----- Edge: entity → entity -----
@@ -1315,7 +1307,7 @@ export class RelationService {
    * 删完把 PageRank 写回三类节点的 `lastPageRank` / `lastPageRankAt`（读取方见该字段）；
    * 这一批没删完或图已清空时不写。
    *
-   * PageRank 个性化向量按 kind 加权（默认 person=2 / entity=1.5 / event=1），从而"重要性 人>物>事"
+   * PageRank 个性化向量按 kind 加权（person=2 / entity=1.5 / event=1），从而"重要性 人>物>事"
    * 直接体现为分数偏置：人物附近的事件/实体更难被淘汰。
    * 另外 utils.computePageRank 在 person→event / person→entity 单向边上加了半权反向虚拟边（系数 0.5），
    * 让"参与重要事件 / 关注热门实体"的人 PR 能拉开差距，避免无 person-person 边的人退化到 seed 常数。
@@ -1345,21 +1337,6 @@ export class RelationService {
     hysteresisPct?: number;
     /** 触发后裁到 floor(quota·targetPct)。默认 0.8 */
     targetPct?: number;
-    /** PageRank 个性化向量种子权（人/物/事），默认 2/1.5/1 */
-    personSeed?: number;
-    entitySeed?: number;
-    eventSeed?: number;
-    /**
-     * person→event / person→entity 单向边反向虚拟边权重系数。
-     * 0 = 不加反向边；默认 0.5。
-     */
-    reverseEdgeFactor?: number;
-    /**
-     * 是否启用 component-size 缩放（Component-weighted Personalized PageRank）：
-     * 孤立小连通分量节点 PR 按 sqrt(componentSize/n) 压低，避免
-     * "1人1物1事" 这种三角小环被反向虚拟边 + dangling 重分布抬高。默认 true。
-     */
-    pagerankComponentScale?: boolean;
     /** 时间衰减配置：用于把 raw weight 折算成有效 weight。halfLifeDays<=0 时退化为原 raw 行为。 */
     decay?: WeightDecayCfg;
     /**
@@ -1380,9 +1357,6 @@ export class RelationService {
     const epsilon = quota.pagerankEpsilon ?? 1e-4;
     const triggerCount = quotaTrigger(quota.hysteresisPct);
     const targetPct = quota.targetPct ?? 0.8;
-    const personSeed = quota.personSeed ?? 2;
-    const entitySeed = quota.entitySeed ?? 1.5;
-    const eventSeed = quota.eventSeed ?? 1;
     const decayCfg: WeightDecayCfg = quota.decay ?? { halfLifeDays: 0, floor: 0.3 };
     // 从同一张图扣掉两轮孤儿、配额节点和它们的关联边，每条记录只进入一次删除清单。
     const rejects: MetadataEntry[] = [];
@@ -1408,16 +1382,7 @@ export class RelationService {
     //    PageRank 个性化向量给人/物/事不同的种子权重，让"重要性 人>物>事"直接体现在分数偏置上。
     //    无需 sqrt(degree+1) 之类启发式 —— 全图 PR 同时反映"度"和"被高重要节点引用"。
     const now = Date.now();
-    const pr = computePageRank(snap, {
-      damping,
-      maxIter,
-      epsilon,
-      personSeed,
-      entitySeed,
-      eventSeed,
-      reverseEdgeFactor: quota.reverseEdgeFactor,
-      componentScale: quota.pagerankComponentScale,
-    });
+    const pr = computePageRank(snap, { damping, maxIter, epsilon, personSeed: 2, entitySeed: 1.5, eventSeed: 1 });
     const ageScore = (n: EventNode | EntityNode): number => {
       // 权重从最近一次强化或调整起衰减，分母随之减小，老节点更早进入淘汰候选。
       // evidence count 作为软加权：证据越多越不易淘汰，但不是硬豁免。
@@ -1785,6 +1750,8 @@ export class RelationService {
       sessionScope?: string;
       /** 在这张图上算：全图，或这一轮取得到的那部分 */
       graph: RelationGraphSnapshot;
+      /** 枚举路径最多扩展几次（深搜每走进一个节点算一次），不传为 SCORE_EXPANSION_LIMIT */
+      expansionLimit?: number;
     },
   ): {
     fromId: string;
@@ -1802,6 +1769,8 @@ export class RelationService {
     backwardKatzScore: number;
     topPaths: TopPath[];
     commonNeighbors: CommonNeighbor[];
+    /** 扩展到上限停下了：没看全的是停下那一层及更长的路径，分数只算已找到的，比看全时低 */
+    partial: boolean;
   } {
     const mode: ScoreMode = opts.mode ?? 'symmetric';
     const maxDepth = Math.max(1, Math.min(6, opts.maxDepth ?? 4));
@@ -1825,6 +1794,7 @@ export class RelationService {
       backwardKatzScore: 0,
       topPaths: [] as TopPath[],
       commonNeighbors: pair.commonNeighbors,
+      partial: false,
     });
 
     if (!pair.adj) return pair.self ? empty(1, 0) : empty(0, null);
@@ -1848,17 +1818,25 @@ export class RelationService {
     };
     const effectiveWeight = (e: RelationEdge) => Math.max(1e-6, e.weight) * kindMultiplier(e.kind);
 
-    // ---- DFS 限深简单路径枚举 ----
+    // ---- 限深简单路径枚举：逐层加深 ----
+    // 先枚举全部长 1 的路径，再长 2 的……，每层深搜一遍（更短的前缀每层重走）。扩展次数到上限就停：停下时比停下那一层短的
+    // 路径都已算进，没算的只有更长、贡献按 β^长度 更小的
+    const expansionLimit = opts.expansionLimit ?? SCORE_EXPANSION_LIMIT;
+    let expansions = 0;
+    let partial = false;
     const paths: Array<Omit<TopPath, 'nodes'> & { nodeIds: string[] }> = [];
     let considered = 0;
     let shortest = Number.POSITIVE_INFINITY;
-    const enumPaths = (start: string, end: string, direction: TopPath['direction']) => {
+    /** 从 start 到 end、恰好 length 条边的简单路径的贡献和 */
+    const layer = (start: string, end: string, direction: TopPath['direction'], length: number) => {
       let katz = 0;
       const visited = new Set<string>([start]);
       const curEdges: RelationEdge[] = [];
       const curNodes: string[] = [start];
       const dfs = (cur: string, depth: number) => {
         if (cur === end) {
+          // 更短的在前面的层里算过
+          if (depth < length) return;
           let weightProduct = 1;
           for (const e of curEdges) weightProduct *= effectiveWeight(e);
           const contribution = beta ** depth * weightProduct * (depth === 1 ? 1.5 : 1);
@@ -1879,9 +1857,14 @@ export class RelationService {
           if (paths.length > topK) paths.pop();
           return;
         }
-        if (depth >= maxDepth) return;
+        if (depth === length) return;
         for (const { next, edge } of adj.get(cur) ?? []) {
           if (visited.has(next)) continue;
+          if (expansions >= expansionLimit) {
+            partial = true;
+            return;
+          }
+          expansions++;
           visited.add(next);
           curEdges.push(edge);
           curNodes.push(next);
@@ -1895,8 +1878,12 @@ export class RelationService {
       return katz;
     };
 
-    const forwardKatz = enumPaths(fromNodeId, toNodeId, 'forward');
-    const backwardKatz = mode === 'symmetric' ? enumPaths(toNodeId, fromNodeId, 'backward') : 0;
+    let forwardKatz = 0;
+    let backwardKatz = 0;
+    for (let length = 1; length <= maxDepth; length++) {
+      forwardKatz += layer(fromNodeId, toNodeId, 'forward', length);
+      if (mode === 'symmetric') backwardKatz += layer(toNodeId, fromNodeId, 'backward', length);
+    }
 
     // ---- 汇总 ----
     const katzScore = mode === 'directed' ? forwardKatz : Math.max(forwardKatz, backwardKatz);
@@ -1924,6 +1911,7 @@ export class RelationService {
       backwardKatzScore: backwardKatz,
       topPaths,
       commonNeighbors,
+      partial,
     };
   }
 
@@ -4123,7 +4111,7 @@ export class RelationService {
      * **SLPA 不使用该参数**（SLPA 的粒度由阈值 r 控制，本服务暂不暴露）。
      *
      * 传 `'auto'` 启用图规模自适应（推荐）：γ = clamp(0.6, 2.5, 0.5 + log10(n / 30))。
-     * 详见 `computeAdaptiveResolution`。数值默认仍为 1.0，向后兼容。
+     * 详见 `computeAdaptiveResolution`。不传时为 1.0。
      */
     resolution?: number | 'auto';
     /** 在这张图上算：全图，或这一轮取得到的那部分 */

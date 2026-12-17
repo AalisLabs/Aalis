@@ -68,7 +68,6 @@ const event = (title: string): EventNode => ({
   lastReinforcedAt: now,
   lastMentionedAt: now,
   mentionCount: 1,
-  occurrences: [now],
   weight: 0.5,
   evidence,
 });
@@ -147,7 +146,7 @@ async function boot(opts: {
     consolidationSkipLowScorePairs: false,
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active') throw new Error('关系图插件没有激活');
-  const store = new RelationStore(app.bind({ memory }).memory.use);
+  const store = new RelationStore(app.bind({ memory }).memory, silentLogger());
   for (const node of opts.entities ?? []) await store.upsertEntity(node);
   for (const node of opts.events ?? []) await store.upsertEvent(node);
   const consolidate = () =>

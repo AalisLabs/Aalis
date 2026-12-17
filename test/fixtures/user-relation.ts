@@ -7,6 +7,7 @@ import { RelationService } from '../../packages/plugin-user-relation/src/service
 import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/types.js';
 import { silentLogger } from '../helpers/silent-logger.js';
+import { fixedRef } from './service-ref.js';
 
 export const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
   sessionId: 'sess1',
@@ -31,7 +32,7 @@ export async function makeStore() {
   await app.plugins.register(memoryInMemory);
   if (app.plugins.getPlugin(memoryInMemory.name)?.state !== 'active') throw new Error('memory 插件未激活');
   const mem = app.bind({ memory }).memory.use;
-  return { app, mem, store: new RelationStore(mem) };
+  return { app, mem, store: new RelationStore(fixedRef(mem), silentLogger()) };
 }
 
 export async function makeService(logger: Logger = silentLogger()) {

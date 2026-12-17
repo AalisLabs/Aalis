@@ -1,12 +1,12 @@
 # 关系图 · 字段含义速查
 
-> 关系图（plugin-user-relation 的数据，WebUI 关系图页与原始数据页显示）所用字段与
+> 关系图（plugin-user-relation 的数据，插件详情里的「人物关系图」与「关系图原始数据」两页显示）所用字段与
 > 中文术语对照。命令 `/relation compress | maintain` 触发的压缩 / 体检
 > 也使用同一套语义。
 
 ## 三类节点
 
-| kind   | 中文 | 关系图页的分类色 | 来源 |
+| kind   | 中文 | 「人物关系图」页的分类色 | 来源 |
 |--------|------|------------------|------|
 | person | 人物 | 第 1 色 | observePerson（按 platform+userId upsert） |
 | event  | 事件 | 第 2 色 | LLM 提取的对话事件 |

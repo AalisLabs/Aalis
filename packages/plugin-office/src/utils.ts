@@ -1,6 +1,6 @@
 import type { Network } from '@aalis/api-network';
 import type { ReachService } from '@aalis/api-reach';
-import { type BoundStorage, isWebUrl, localCall } from '@aalis/api-storage';
+import { type BoundStorage, isWebUrl, localCall, readLocalFileWithin } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
 import type { DocSessionManager } from './session.js';
@@ -71,7 +71,7 @@ const DOWNLOAD_TIMEOUT_MS = 15_000;
 /**
  * 从网址或本机路径加载图片，格式按文件头认（不看扩展名与 Content-Type），内容不是图片的抛错。
  * - http/https 网址按联网条件交触及判定，再限时、限量下载。
- * - 其它是本机路径：接在当前目录后，按读交判定，经本机文件视图读
+ * - 其它是本机路径：接在当前目录后，按读交判定，经本机文件视图限量读
  */
 export async function loadImage(
   local: OfficeLocal,
@@ -131,8 +131,13 @@ async function downloadImage(
   return Buffer.concat(chunks);
 }
 
+/** 本机图片与 plugin-image-sender 发本机文件同口径：最多读 100 MiB，超了读到上限就停 */
+const LOCAL_MAX_BYTES = 100 * 1024 * 1024;
+
 async function readLocal(local: OfficeLocal, ctx: ToolCallContext, source: string): Promise<Buffer> {
   const call = await localCall(local, ctx);
   const path = call.credential.at(source);
-  return (await (await call.open([{ effect: 'read', path }])).readFile(path)) as Buffer;
+  const bytes = await readLocalFileWithin(await call.open([{ effect: 'read', path }]), path, LOCAL_MAX_BYTES);
+  if (typeof bytes === 'number') throw new Error(`图片过大 (至少 ${bytes} > ${LOCAL_MAX_BYTES}): ${source}`);
+  return bytes;
 }

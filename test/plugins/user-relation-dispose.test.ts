@@ -126,7 +126,7 @@ async function boot(config: Record<string, unknown>) {
   await app.plugins.register(userRelationPlugin, config);
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error(`关系图插件没有激活：${summarizeError(app.plugins.getPlugin(userRelationPlugin.name)?.failure)}`);
-  return { app, host, calls, registry, warns, store: new RelationStore(host.memory.use) };
+  return { app, host, calls, registry, warns, store: new RelationStore(host.memory, silentLogger()) };
 }
 
 /** 停用，落定时记下 */
@@ -268,7 +268,6 @@ describe('关系图插件停用时等在途的提取与指令', () => {
         lastReinforcedAt: now,
         lastMentionedAt: now,
         mentionCount: 1,
-        occurrences: [now],
         weight: 0.5,
         evidence: [],
       };

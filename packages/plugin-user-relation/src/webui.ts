@@ -164,7 +164,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
       return [
         { label: t('infoKind'), value: t('event') },
         { label: t('columnTitle'), value: node.title },
-        { label: t('columnCategory'), value: node.category ? nameIn(EVENT_CATEGORY_NAMES, node.category) : '' },
+        { label: t('columnCategory'), value: node.category ? EVENT_CATEGORY_NAMES[node.category] : '' },
         { label: t('columnSession'), value: node.sessionScope },
         ...common,
       ];
@@ -313,7 +313,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
                 (await service.loadAll()).events.sort(byRecent).map(e => ({
                   id: e.id,
                   title: e.title,
-                  category: e.category ? nameIn(EVENT_CATEGORY_NAMES, e.category) : '',
+                  category: e.category ? EVENT_CATEGORY_NAMES[e.category] : '',
                   sessionScope: e.sessionScope,
                   summary: e.summary ?? '',
                   evidence: previewEvidence(e),

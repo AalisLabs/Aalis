@@ -5,6 +5,10 @@ export default defineLocale<Source>()({
   displayName: 'Relation graph',
   groupSummary:
     'Query the user relation graph: node resolution across kinds / BFS subgraphs / shortest paths between any nodes / edges filtered by type / node timelines',
+  scorePartial:
+    'Too many paths, only some were examined: all shorter paths are counted, longer ones are incomplete, so the score is lower than with every path counted',
+  recommendPartial:
+    'Some candidates have too many paths, only some were examined: all shorter paths are counted, longer ones are incomplete, so those scores are lower than with every path counted',
   extractionEnabledLabel: 'Extract new relations from conversations',
   extractionEnabledDescription:
     'When off, no new people, events or relations are extracted from conversations; existing relations are still injected and can still be queried and deleted.',

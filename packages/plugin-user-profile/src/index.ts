@@ -199,14 +199,12 @@ function emptyProfile(): UserProfile {
 
 type UserProfileConfig = ConfigOf<typeof configSchema>;
 
-/** 生成事实的稳定短 ID（前缀 f 加 5 位 base36，对 30 条以内规模碰撞概率极低） */
+/** 生成事实的稳定短 ID（前缀 f 加 5 位 base36），随机到与已有的不重复为止 */
 function genShortId(existing: Pick<Set<string>, 'has'>): string {
-  for (let i = 0; i < 8; i++) {
+  for (;;) {
     const id = `f${Math.random().toString(36).slice(2, 7)}`;
     if (!existing.has(id)) return id;
   }
-  // 极端兜底：加时间戳后缀
-  return `f${Date.now().toString(36).slice(-5)}`;
 }
 
 function decimalPlaces(value: number): number {

@@ -410,7 +410,7 @@ it.each([
   for (const { service } of graphs) await service.observePerson('onebot', '30001');
   const [first, second] = graphs;
   let selected = first.mem;
-  const store = new RelationStore({ list: () => [{ selected: true, use: selected }] } as never);
+  const store = new RelationStore({ list: () => [{ selected: true, use: selected }] } as never, silentLogger());
   const load = store.loadAll.bind(store);
   vi.spyOn(store, 'loadAll').mockImplementationOnce(async () => {
     const graph = await load();

@@ -15,6 +15,7 @@ import {
   computeEventEmbeddingHash,
   embeddingHashFor,
 } from '../../packages/plugin-user-relation/src/utils.js';
+import { fixedRef } from '../fixtures/service-ref.js';
 import { makeStore } from '../fixtures/user-relation.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -63,7 +64,6 @@ function rawEvent(id: string, extra: Record<string, unknown> = {}): Record<strin
     ...nodeFields(id),
     title: `事件${id}`,
     sessionScope: 's',
-    occurrences: [1],
     ...extra,
   };
 }
@@ -350,7 +350,10 @@ it('向量哈希相同也要逐项核对有限数，空位和非数值都视作�
   const { mem } = await makeStore();
   // 内存后端保存时会把非有限数和空位序列化为 null，直接提供读回的数组。
   for (const v of [[1, '2'], [1, NaN], [Infinity], new Array(2), []]) {
-    const store = new RelationStore(wrapMemory(mem, { getMetadata: async () => ({ h: 'h', v }) }));
+    const store = new RelationStore(
+      fixedRef(wrapMemory(mem, { getMetadata: async () => ({ h: 'h', v }) })),
+      silentLogger(),
+    );
     expect(await store.getVector('entity', 'sample', 'h')).toBeUndefined();
   }
 });

@@ -7,7 +7,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { RelationEdge } from '../../packages/plugin-user-relation/src/types.js';
 import * as graphUtils from '../../packages/plugin-user-relation/src/utils.js';
-import { ref } from '../fixtures/service-ref.js';
+import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -16,7 +16,7 @@ async function setup(embedding?: ServiceSelection<EmbeddingService>) {
   await app.plugins.register(memoryInMemory);
   const mem = app.bind({ services }).services.use.get(memory)!;
   const warn = vi.fn();
-  const store = new RelationStore(mem, { warn });
+  const store = new RelationStore(fixedRef(mem), { warn });
   const service = new RelationService(store, silentLogger(), embedding);
   return { warn, mem, store, service, app };
 }
@@ -956,8 +956,6 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { firstSeenAt: null },
         { lastReinforcedAt: false },
         { sessionScope: 1 },
-        { occurrences: {} },
-        { occurrences: ['a'] },
         { weight: 'a' },
         { evidence: [null] },
         { evidence: [{ ...evidence(1)[0], messageIds: [0] }] },
@@ -1014,6 +1012,20 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
       }
       await mem.saveMetadata('user-relation', key, { ...base });
     }
+  } finally {
+    await app.stop();
+  }
+});
+
+it('旧的事件记录里多出的 occurrences 不看：什么值都照常读入，不告警', async () => {
+  const { app, service, store, mem, warn } = await setup();
+  const event = await service.createEvent({ title: '会议', evidence: evidence(1) });
+  try {
+    for (const occurrences of [[1, 2], {}, ['a']]) {
+      await mem.saveMetadata('user-relation', `event:${event.id}`, { ...event, occurrences });
+      expect(await store.getEvent(event.id)).toMatchObject({ id: event.id, title: '会议' });
+    }
+    expect(warn).not.toHaveBeenCalled();
   } finally {
     await app.stop();
   }
@@ -1440,7 +1452,7 @@ it.each(['清空', '重建'] as const)('读图后%s人物时淘汰不能删除�
   await service.addPersonPersonEdge({ ...base, toPersonId: c.id });
   await store.upsertPerson({ ...a, lastMentionedAt: 1 });
   const load = store.loadAll.bind(store);
-  const other = new RelationService(new RelationStore(mem), silentLogger());
+  const other = new RelationService(new RelationStore(fixedRef(mem), silentLogger()), silentLogger());
   vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
     const snapshot = await load(...args);
     if (action === '清空') await service.clearAll(silentLogger());

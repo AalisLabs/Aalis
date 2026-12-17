@@ -26,7 +26,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { seedRooms } from '../fixtures/rooms.js';
-import { ref } from '../fixtures/service-ref.js';
+import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { SAME_PLATFORM, SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
@@ -109,7 +109,7 @@ async function boot({
   }
   const host = app.bind({ contributions, logger });
   // 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到）
-  const store = new RelationStore(mem);
+  const store = new RelationStore(fixedRef(mem), silentLogger());
   const service = new RelationService(store, silentLogger());
   await service.observePerson('onebot', 'u1', 'Alice');
   const inject = async (sessionId = G1) => {
@@ -500,7 +500,7 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
   if (!host.tools.present || !host.authority.present) throw new Error('服务未就绪');
   const toolService = host.tools.use;
 
-  const relationStore = new RelationStore(mem);
+  const relationStore = new RelationStore(fixedRef(mem), silentLogger());
   const service = new RelationService(relationStore, silentLogger());
   for (const [userId, name] of [
     ['u1', 'Alice'],

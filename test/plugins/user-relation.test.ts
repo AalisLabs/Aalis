@@ -14,7 +14,9 @@ import {
   type RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
 import { startRenameWatcher } from '../../packages/plugin-user-relation/src/rename-watcher.js';
+import { SCORE_EXPANSION_LIMIT } from '../../packages/plugin-user-relation/src/service.js';
 import { edgeKey, eventKey, personKey, RELATION_NAMESPACE } from '../../packages/plugin-user-relation/src/store.js';
+import { t } from '../../packages/plugin-user-relation/src/texts.js';
 import { registerRelationTools } from '../../packages/plugin-user-relation/src/tools.js';
 import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import {
@@ -37,6 +39,7 @@ import {
   takenGraph,
   trimEvidence,
 } from '../../packages/plugin-user-relation/src/utils.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -1230,7 +1233,6 @@ describe('plugin-user-relation: node dedup on create', () => {
     });
     expect(e2.id).toBe(e1.id); // 同 id
     expect(e2.evidence.length).toBe(2);
-    expect((e2.occurrences ?? []).length).toBe(2);
     expect(e2.weight).toBeGreaterThan(0.5); // 权重已 +0.3
     expect(e2.lastReinforcedAt).toBeGreaterThanOrEqual(e1.lastReinforcedAt);
   });
@@ -1343,8 +1345,28 @@ describe('plugin-user-relation: evictByQuota', () => {
     expect(snap.events.find(e => e.id === orphan.id)).toBeUndefined();
     expect(snap.events.find(e => e.id === linked.id)).toBeDefined();
     expect(snap.entities.find(e => e.id === orphanEnt.id)).toBeUndefined();
-    await service.evictByQuota({ ...quota, reverseEdgeFactor: 0 });
-    expect((await service.loadAll()).persons[0].lastPageRank).toBeLessThan(snap.persons[0].lastPageRank!);
+  });
+
+  it('写回的 PageRank 以人物、实体、事件 2、1.5、1 为种子权', async () => {
+    const { service } = await makeService();
+    const [p1, p2] = await Promise.all(['u1', 'u2'].map(id => service.observePerson('onebot', id)));
+    const event = await service.createEvent({ title: '聚餐', evidence: [ev()] });
+    const entity = await service.createEntity({ name: '火锅', entityKind: 'thing', evidence: [ev()] });
+    for (const p of [p1, p2])
+      await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: event.id, role: 'participant' });
+    await service.addPersonEntityEdge({ fromPersonId: p1.id, toEntityId: entity.id, role: 'enthusiast' });
+    const expected = computePageRank(await service.loadAll(), {
+      damping: 0.85,
+      maxIter: 20,
+      epsilon: 1e-4,
+      personSeed: 2,
+      entitySeed: 1.5,
+      eventSeed: 1,
+    });
+    await service.evictByQuota({ maxPersons: 10, maxEvents: 10, maxEntities: 10, maxEdges: 10 });
+    const graph = await service.loadAll();
+    for (const node of [...graph.persons, ...graph.events, ...graph.entities])
+      expect(node.lastPageRank, node.id).toBeCloseTo(expected.get(node.id)!, 12);
   });
 
   it('orphan cleanup is unconditional by default; protection only applies to quota-stage', async () => {
@@ -2433,26 +2455,6 @@ describe('plugin-user-relation: getCommunityOverview resolution (γ) 调节社�
     // γ 必须真正能区分粗细：fine > coarse
     expect(fine.numCommunities).toBeGreaterThan(coarse.numCommunities);
   });
-
-  it('非法 resolution（<=0 / NaN / Infinity）退回默认 1.0', async () => {
-    const { service } = await makeService();
-    for (let i = 0; i < 4; i++) {
-      const p = await service.observePerson('onebot', `x-${i}`, `X${i}`);
-      const e = await service.createEvent({ title: `Ev${i}`, evidence: [ev()] });
-      await service.addPersonEventEdge({
-        fromPersonId: p.id,
-        toEventId: e.id,
-        role: 'participant',
-        evidence: [ev()],
-      });
-    }
-    const def = service.getCommunityOverview({ graph: await service.loadAll() });
-    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      const r = service.getCommunityOverview({ resolution: bad, graph: await service.loadAll() });
-      expect(r.effectiveResolution).toBe(1);
-      expect(r.numCommunities).toBe(def.numCommunities);
-    }
-  });
 });
 
 describe('plugin-user-relation: getCommunityOverview SLPA 原生重叠社区', () => {
@@ -2529,12 +2531,13 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     };
   }
 
-  async function graphTools() {
+  /** graph 给了时工具在它上面算（不读存储），否则在存储里的全图上算 */
+  async function graphTools(graph?: RelationGraphSnapshot) {
     const { app, service, store } = await makeService();
     const cap = captureTools();
     // 社群算法的取法与取用规则无关：取全图
     registerRelationTools(
-      { tools: cap.tools, logger: app.logger, authority: ref(), takenFor: graph => graph },
+      { tools: cap.tools, logger: app.logger, authority: ref(), takenFor: loaded => graph ?? loaded },
       service,
       {
         defaultMaxDepth: 2,
@@ -2552,6 +2555,72 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
 
     return { service, store, call: cap.call };
   }
+
+  /** persons 个人都参加了 events 件事：人与人之间只经事件相连，路径数随深度飞涨 */
+  function crowd(persons: number, events: number): RelationGraphSnapshot {
+    const now = Date.now();
+    const node = { firstSeenAt: now, lastReinforcedAt: now, lastMentionedAt: now, mentionCount: 1 };
+    return {
+      persons: Array.from({ length: persons }, (_, i) => ({
+        ...node,
+        id: `onebot:${i}`,
+        platform: 'onebot',
+        userId: String(i),
+        lastSeenAt: now,
+      })),
+      events: Array.from({ length: events }, (_, j) => ({
+        ...node,
+        id: `ev${j}`,
+        title: `事件${j}`,
+        sessionScope: 's',
+        weight: 0.5,
+        evidence: [],
+      })),
+      entities: [],
+      edges: Array.from({ length: persons }, (_, i) =>
+        Array.from({ length: events }, (_, j) => ({
+          id: `${i}-${j}`,
+          kind: 'person-event' as const,
+          fromPersonId: `onebot:${i}`,
+          toEventId: `ev${j}`,
+          role: 'participant' as const,
+          weight: 0.5,
+          firstSeenAt: now,
+          lastReinforcedAt: now,
+          evidence: [],
+        })),
+      ).flat(),
+    };
+  }
+
+  it('联系评分路径太多、扩展到上限时写明只看了部分路径，看全了不写', async () => {
+    const pair = { from_node_id: 'onebot:0', to_node_id: 'onebot:1', max_depth: 6 };
+    expect((await (await graphTools(crowd(3, 1))).call('score', pair)).note).toBeUndefined();
+    const crowded = await (await graphTools(crowd(20, 10))).call('score', pair);
+    expect(crowded.note).toBe(toSource(t('scorePartial')));
+    expect(crowded.score).toBeGreaterThan(0);
+  });
+
+  it('推荐给全部候选打分合计用一份扩展上限，均分给各个候选；有候选没看全时写明', async () => {
+    const { service, call } = await graphTools(crowd(30, 20));
+    const scored = vi.spyOn(service, 'scoreBetween');
+    const out = await call('recommend_persons', { node_id: 'onebot:0', max_depth: 5 });
+    const limits = scored.mock.calls.map(([, , opts]) => opts.expansionLimit ?? Number.NaN);
+    expect(limits).toHaveLength(out.candidates_considered);
+    expect(new Set(limits)).toEqual(new Set([Math.floor(SCORE_EXPANSION_LIMIT / out.candidates_considered)]));
+    expect(out.note).toBe(toSource(t('recommendPartial')));
+    expect(out.recommendations.length).toBeGreaterThan(0);
+  });
+
+  it('推荐里只要有一个候选没看全就写明，看全了的候选在它之后也一样', async () => {
+    const { service, call } = await graphTools(crowd(4, 1));
+    const score = service.scoreBetween.bind(service);
+    let calls = 0;
+    vi.spyOn(service, 'scoreBetween').mockImplementation((...args) => ({ ...score(...args), partial: calls++ === 0 }));
+    const out = await call('recommend_persons', { node_id: 'onebot:0' });
+    expect(out.candidates_considered).toBe(3);
+    expect(out.note).toBe(toSource(t('recommendPartial')));
+  });
 
   it('人物搜索按去掉首尾空白的平台名筛选，空白表示不限平台', async () => {
     const { service, call } = await graphTools();

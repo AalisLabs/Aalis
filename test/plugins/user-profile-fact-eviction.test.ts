@@ -10,7 +10,7 @@ import { profileLogger } from '../fixtures/user-profile.js';
 
 // ════════════════════════════════════════════════════════════
 // 画像事实超过上限时先淘汰已经过期、不再注入的近况，其余照旧按最久没改写的淘汰；淘汰时记一条日志，只写条数。
-// 模型改写一条事实时没写时效的，时效照旧。提取模型用替身，回一份给定的 JSON
+// 模型改写一条事实时没写时效的，时效照旧；新事实的编号随机到与已有的不重复为止。提取模型用替身，回一份给定的 JSON
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'onebot:g1';
@@ -96,6 +96,21 @@ function extractWithExpiredFact() {
     addsWork,
   );
 }
+
+describe('plugin-user-profile: 新事实的编号', () => {
+  it('随机到的编号与已有的重复时接着随机，直到不重复为止', async () => {
+    // 0.5 与 0.25 的三十六进制是 0.i 与 0.9：前十次都随机出已有的 fi，第十一次才是 f9
+    let draws = 0;
+    const random = vi.spyOn(Math, 'random').mockImplementation(() => (draws++ < 10 ? 0.5 : 0.25));
+    try {
+      const run = await extract([{ id: 'fi', text: '名叫阿一', temporality: 'permanent', daysAgo: 1 }], addsWork);
+      await vi.waitFor(async () => expect((await run.stored()).map(f => f.text)).toContain('在上海上班'));
+      expect((await run.stored()).map(f => f.id)).toEqual(['fi', 'f9']);
+    } finally {
+      random.mockRestore();
+    }
+  });
+});
 
 describe('plugin-user-profile: 事实超过上限时先淘汰已不注入的近况', () => {
   it('过期的近况先走：比它更久没改写的长期事实留下', async () => {

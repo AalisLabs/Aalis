@@ -184,9 +184,7 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
     return (
       isText(data.title) &&
       (data.category === undefined || EventCategories.some(category => category === data.category)) &&
-      isText(data.sessionScope) &&
-      Array.isArray(data.occurrences) &&
-      data.occurrences.every(Number.isFinite)
+      isText(data.sessionScope)
     );
   return (
     isText(data.name) &&
@@ -197,8 +195,8 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
 
 export class RelationStore {
   constructor(
-    private readonly source: MemoryService | ServiceSelection<MemoryService>,
-    private readonly logger: Pick<Logger, 'warn'> = console,
+    private readonly source: ServiceSelection<MemoryService>,
+    private readonly logger: Pick<Logger, 'warn'>,
   ) {}
 
   private validPrefix(key: string, data: Record<string, unknown>) {
@@ -225,7 +223,6 @@ export class RelationStore {
   private get memory(): MemoryService {
     const current = this.context.getStore();
     if (current) return current.memory;
-    if (!('list' in this.source)) return this.source;
     const selected = this.source.list().find(p => p.selected);
     if (!selected) throw new Error('没有可用的记忆服务');
     return selected.use;

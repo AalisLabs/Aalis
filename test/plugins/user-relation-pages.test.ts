@@ -8,6 +8,7 @@ import { registerRelationPages } from '../../packages/plugin-user-relation/src/w
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { fixedRef } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -39,7 +40,7 @@ async function boot(name = 'Alice') {
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   await app.plugins.register(memoryInMemory);
   const host = app.bind({ memory, provide, services });
-  const service = new RelationService(new RelationStore(host.memory), silentLogger());
+  const service = new RelationService(new RelationStore(host.memory, silentLogger()), silentLogger());
   await app.plugins.register(
     definePlugin({
       name: PLUGIN,
@@ -244,7 +245,7 @@ it('原始数据页核对人物后切换记忆库，只删核对过的人物和�
   const { host, pages, alice } = await boot();
   const other = await boot('乙库姓名');
   const mem = host.services.use.get(memory)!;
-  const original = new RelationStore(mem);
+  const original = new RelationStore(fixedRef(mem), silentLogger());
   const get = mem.getMetadata.bind(mem);
   vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async (...args) => {
     const result = await get(...args);

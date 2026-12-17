@@ -26,8 +26,7 @@ async function setup() {
   const host = app.bind({ contributions, logger, memory });
   await app.plugins.register(memoryInMemory, {});
   if (!host.memory.present) throw new Error('no memory');
-  const mem = host.memory.use;
-  const service = new RelationService(new RelationStore(mem), silentLogger());
+  const service = new RelationService(new RelationStore(host.memory, silentLogger()), silentLogger());
   return { host, service };
 }
 
@@ -192,7 +191,7 @@ describe('plugin-user-relation: middleware', () => {
 
   it('同一事件选本人最近强化的角色，列出其他参与者且按权重排序', async () => {
     const { host, service } = await setup();
-    const store = new RelationStore(host.memory.use);
+    const store = new RelationStore(host.memory, silentLogger());
     const event = await service.createEvent({ title: '讨论', evidence: SEEN });
     const preceding = await service.createEvent({ title: '筹备', evidence: SEEN });
     await service.addEventEventEdge({
@@ -267,7 +266,11 @@ describe('plugin-user-relation: middleware', () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
     const other = await service.observePerson('onebot', 'u2', 'Bob');
-    await new RelationStore(host.memory.use).upsertPerson({ ...other, lastPageRank: 0.1, lastPageRankAt: 1 });
+    await new RelationStore(host.memory, silentLogger()).upsertPerson({
+      ...other,
+      lastPageRank: 0.1,
+      lastPageRankAt: 1,
+    });
     await service.addPersonPersonEdge({
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u2',
@@ -288,7 +291,7 @@ describe('plugin-user-relation: middleware', () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
     if (present) await service.observePerson('zz-chat', '@<账号>:<服务器>');
-    await new RelationStore(host.memory.use).upsertEdge({
+    await new RelationStore(host.memory, silentLogger()).upsertEdge({
       id: 'zz-edge',
       kind: 'person-person',
       fromPersonId: 'onebot:u1',
@@ -420,7 +423,7 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
    */
   async function seedCommunity() {
     const { host, service } = await setup();
-    const store = new RelationStore(host.memory.use);
+    const store = new RelationStore(host.memory, silentLogger());
     for (let i = 1; i <= 8; i++) {
       await store.upsertPerson({
         id: `onebot:u${i}`,

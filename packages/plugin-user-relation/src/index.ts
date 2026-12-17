@@ -454,8 +454,6 @@ function start(caps: Caps): void {
   }
 
   if (cfg.commandsEnabled) {
-    const ref = cfg.consolidationModel;
-    const consolidateModel = ref?.provider && ref.model ? { provider: ref.provider, model: ref.model } : undefined;
     registerRelationCommands(
       {
         commands: caps.commands.use,
@@ -467,7 +465,8 @@ function start(caps: Caps): void {
       },
       service,
       {
-        ...(consolidateModel ? { consolidateLLM: { modelRef: consolidateModel } } : {}),
+        // 与淘汰前的自动整理同一判法：填了就交给 resolveLLMModel，只填一项时按填了的那项挑
+        ...(cfg.consolidationModel ? { consolidateLLM: { modelRef: cfg.consolidationModel } } : {}),
         eviction: cfg,
         ...consolidation,
       },

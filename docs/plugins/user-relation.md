@@ -85,7 +85,6 @@ export default definePlugin({
 |---|---|---|
 | `maxPersons` / `maxEvents` / `maxEntities` / `maxEdges` | — | 各类容量上限；为 `0` 跳过该类 |
 | `pagerankDamping` / `Iterations` / `Epsilon` | `0.85` / `20` / `1e-4` | PageRank 收敛参数 |
-| `personSeed` / `entitySeed` / `eventSeed` | `2` / `1.5` / `1` | 个性化向量种子权（重要性 人>物>事 内嵌） |
 | `hysteresisPct` | `0.2` | 滞回：`count ≥ quota·(1+hysteresisPct)` 才触发 |
 | `targetPct` | `0.8` | 触发后裁到 `floor(quota·targetPct)` |
 
@@ -118,7 +117,7 @@ $$
 \text{ageScore}(n) = \frac{\text{now} - n.\text{lastReinforcedAt}}{\max(\text{effW}(n),\,0.05)\ \cdot\ \max(\text{PR}(n),\,10^{-6})\ \cdot\ \big(1 + \ln(1 + |n.\text{evidence}|)\big)}
 $$
 
-`effW(n)` 是从最近一次强化或调整时的权重和 `lastReinforcedAt` 算出的有效权重。衰减回写不重置节点年龄。关闭衰减时，插件直接使用 `weight`。证据数量只参与加权，不构成豁免。`PR(n)` 为 `computePageRank` 在当前 snapshot 上的个性化 PageRank 值，种子向量按 `kind` 分配 `(personSeed, entitySeed, eventSeed)`。人物按 `(now − lastMentionedAt) / (max(mentionCount, 1) × max(PR, 0.000001))` 降序淘汰。
+`effW(n)` 是从最近一次强化或调整时的权重和 `lastReinforcedAt` 算出的有效权重。衰减回写不重置节点年龄。关闭衰减时，插件直接使用 `weight`。证据数量只参与加权，不构成豁免。`PR(n)` 为 `computePageRank` 在当前 snapshot 上的个性化 PageRank 值，种子向量按 `kind` 分配，人物、实体、事件依次为 `2`、`1.5`、`1`（重要性 人>物>事 内嵌）。人物按 `(now − lastMentionedAt) / (max(mentionCount, 1) × max(PR, 0.000001))` 降序淘汰。
 
 **事件特有 — naked tier**：
 
@@ -307,7 +306,7 @@ $$
 
 - `extractionEnabled` 是写入的总开关，只停提取；要彻底不用，停用整个插件。
 - 提取与整理的模型调用都是后台调用，带所选模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。提取是结构化输出任务，思考型模型开着思考时可能把输出上限全花在推理上、返回空内容，后台档位一般设成关闭思考。
-- `consolidationModel` 用于 `/relation consolidate`、`/relation maintain` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。推荐选上下文大的模型。
+- `consolidationModel` 用于 `/relation consolidate`、`/relation maintain`、`/relation event-duplicates` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。只填了服务或模型其中一项时，这几处同样按填了的那项挑：只填服务取它的第一个能对话的模型，只填模型取 id 相同的那个。推荐选上下文大的模型。
 - `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。开启时，插件跳过两端的 `compositeScore` 都低于阈值的候选，默认阈值为 0.2。分档还看同类百分位。
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。

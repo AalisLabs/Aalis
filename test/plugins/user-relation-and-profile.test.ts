@@ -18,6 +18,7 @@ import {
   takenGraph,
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { fixedRef } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -46,7 +47,7 @@ async function setup(reply: unknown = {}, profile?: Record<string, unknown>) {
   await app.plugins.register(memoryInMemory, {});
   if (profile) await app.plugins.register(userProfile, { extractEveryNMessages: 0, ...profile });
   const mem = host.memory.use;
-  const store = new RelationStore(host.memory);
+  const store = new RelationStore(host.memory, silentLogger());
   const service = new RelationService(store, silentLogger());
   const extractor = new RelationExtractor(
     host,
@@ -255,7 +256,6 @@ it('同名的多个引用共享一次提及，保留各自的证据和有效连�
   expect(graph.events).toMatchObject([
     { title: '周会', summary: '周二', category: 'discussion', mentionCount: 1, weight: 0.5 },
   ]);
-  expect(graph.events[0].occurrences).toHaveLength(1);
   expect(graph.entities).toMatchObject([{ name: '会场', aliases: ['别名0', '别名1'], mentionCount: 1, weight: 0.5 }]);
   for (const node of [...graph.events, ...graph.entities]) expect(node.evidence).toHaveLength(2);
   expect(graph.edges.map(e => e.kind).sort()).toEqual(['event-entity', 'person-entity', 'person-event']);
@@ -517,7 +517,7 @@ it('扩大提取窗口时切换记忆库，补读与事件写入都留在原库'
   });
   const b = await setup();
   const mem = a.host.services.use.get(memory)!;
-  const original = new RelationStore(mem);
+  const original = new RelationStore(fixedRef(mem), silentLogger());
   const history = mem.getFullHistory.bind(mem);
   const read = vi.spyOn(mem, 'getFullHistory').mockImplementationOnce(async (...args) => {
     const result = await history(...args);
@@ -542,7 +542,7 @@ it('关系图读改写中途换记忆提供者不能把原库的名字写入新�
     b = await setup();
   await a.service.observePerson('p', 'u', '原库称呼');
   await b.service.observePerson('p', 'u', '新库称呼');
-  const original = new RelationStore(a.host.memory.list()[0].use);
+  const original = new RelationStore(fixedRef(a.host.memory.list()[0].use), silentLogger());
   const updating = a.service.observePerson('p', 'u');
   a.host.provide.use(memory, b.host.memory.list()[0].use, { priority: 100 });
   await updating;

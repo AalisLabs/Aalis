@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { SCORE_EXPANSION_LIMIT } from '../../packages/plugin-user-relation/src/service.js';
+import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { edgeEndpoints } from '../../packages/plugin-user-relation/src/utils.js';
 import { makeService } from '../fixtures/user-relation.js';
 
@@ -301,6 +303,79 @@ describe('plugin-user-relation: 多层遍历', () => {
       const [first, second] = order.map(([, to]) => to);
       expect(top(2)).toEqual(['onebot:2', first]);
       expect(top(10)).toEqual(['onebot:2', first, second, 'onebot:1']);
+    });
+
+    it('路径扩展到上限就停：短的路径先算完，写明只看了部分路径，分数只算已找到的', async () => {
+      const svc = await setup();
+      const ring = ['1', '2', '3', '4', '5'];
+      for (const id of ['a', 'b', ...ring]) await svc.observePerson('onebot', id);
+      const link = (from: string, to: string) =>
+        svc.addPersonPersonEdge({
+          fromPersonId: `onebot:${from}`,
+          toPersonId: `onebot:${to}`,
+          relationType: 'friend',
+          directed: false,
+        });
+      for (const [i, x] of ring.entries()) for (const y of ['a', ...ring.slice(i + 1), 'b']) await link(x, y);
+      const direct = await link('a', 'b');
+      const graph = await svc.loadAll();
+      // a、b 直连的边排在最后：顺着邻接表一路深搜的话，上限在回到这条边之前就用完了
+      graph.edges.sort((x, y) => Number(x.id === direct.id) - Number(y.id === direct.id));
+      const score = (expansionLimit?: number) =>
+        svc.scoreBetween('onebot:a', 'onebot:b', { maxDepth: 6, mode: 'directed', graph, expansionLimit });
+      const full = score();
+      const cut = score(20);
+      expect(full).toMatchObject({ partial: false, pathsConsidered: 326 });
+      expect(cut).toMatchObject({ partial: true, directlyConnected: true });
+      expect(cut.pathsConsidered).toBeLessThan(full.pathsConsidered);
+      expect(cut.katzScore).toBeLessThan(full.katzScore);
+    });
+
+    it('扩展次数不超过上限：一条边、深度 2 要走两步，上限 1 时算没看全，上限 2 时看全', async () => {
+      const svc = await setup();
+      for (const id of ['a', 'b']) await svc.observePerson('onebot', id);
+      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:b', relationType: 'friend' });
+      const graph = await svc.loadAll();
+      const score = (expansionLimit: number) =>
+        svc.scoreBetween('onebot:a', 'onebot:b', { maxDepth: 2, mode: 'directed', graph, expansionLimit });
+      expect(score(1)).toMatchObject({ partial: true, pathsConsidered: 1 });
+      expect(score(2)).toMatchObject({ partial: false, pathsConsidered: 1 });
+    });
+
+    it('不给上限时用默认的：两两相识的二十人里按最大深度评分，停在上限处并写明只看了部分路径', async () => {
+      const svc = await setup();
+      const now = Date.now();
+      const ids = Array.from({ length: 20 }, (_, i) => String(i));
+      const graph: RelationGraphSnapshot = {
+        persons: ids.map(userId => ({
+          id: `onebot:${userId}`,
+          platform: 'onebot',
+          userId,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          lastMentionedAt: now,
+          mentionCount: 1,
+        })),
+        events: [],
+        entities: [],
+        edges: ids.flatMap((from, i) =>
+          ids.slice(i + 1).map(to => ({
+            id: `${from}-${to}`,
+            kind: 'person-person' as const,
+            fromPersonId: `onebot:${from}`,
+            toPersonId: `onebot:${to}`,
+            relationType: 'friend',
+            directed: false,
+            weight: 0.5,
+            firstSeenAt: now,
+            lastReinforcedAt: now,
+            evidence: [],
+          })),
+        ),
+      };
+      const r = svc.scoreBetween('onebot:0', 'onebot:1', { maxDepth: 6, graph });
+      expect(r).toMatchObject({ partial: true, directlyConnected: true });
+      expect(r.pathsConsidered).toBeLessThanOrEqual(SCORE_EXPANSION_LIMIT);
     });
 
     it('无连通 → score=0', async () => {

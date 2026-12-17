@@ -16,6 +16,7 @@ import userRelationPlugin, { RelationService, RelationStore } from '../../packag
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { fixedRef } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -146,7 +147,7 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
 
   it('/relation cleanup all：2 级成员敲的关系图不变，owner 敲的清空', async () => {
     const { run, mem } = await boot();
-    const store = new RelationStore(mem);
+    const store = new RelationStore(fixedRef(mem), silentLogger());
     await new RelationService(store, silentLogger()).observePerson('onebot', '30002', '<名字>');
     await run(MEMBER, 'relation cleanup all --yes');
     expect((await store.loadAll()).persons).toHaveLength(1);

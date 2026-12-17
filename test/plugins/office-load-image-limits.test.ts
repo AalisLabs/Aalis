@@ -20,7 +20,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   - 远程下载与 plugin-media、ASR 同口径：带 15 秒超时信号、20 MiB 流式限额（慢速对端不让整轮工具调用一直阻塞，超大响应
 //     不整块读进内存）；另接这次工具调用的中止信号，回合中止时下载随之断开
 //   - 格式按文件头认，不看扩展名与 Content-Type；不是图片的拒绝，Word 与 PPT 嵌不进的格式明确报错，不产出打不开的文档
-//   - 本机来源与文件工具同一做法：接在当前目录后，按读交判定，经本机文件视图读
+//   - 本机来源与文件工具同一做法：接在当前目录后，按读交判定，经本机文件视图读；与 plugin-image-sender 同口径最多读 100 MiB
 // ════════════════════════════════════════════════════════════
 
 const MIB = 1024 * 1024;
@@ -144,19 +144,48 @@ describe('office loadImage：远程图片下载', () => {
   });
 });
 
-/** 本机依赖替身（当前目录 /w）：本机文件视图只读，每个路径读出 files 里的字节，记下读过的路径 */
+/** 本机依赖替身（当前目录 /w）：本机文件视图只读，每个路径按读流读出 files 里的字节，记下读过的路径 */
 function localWith(files: Record<string, Buffer>) {
   const reads: string[] = [];
   const local = localDeps('/w', {
-    readFile: async (path: string) => {
+    createReadStream: async (path: string) => {
       reads.push(path);
       const data = files[path];
       if (!data) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
-      return data;
+      return Readable.from([data]);
     },
   });
   return { local, reads };
 }
+
+describe('office loadImage：本机来源限量读', () => {
+  it('超过 100 MiB 的本机文件读到上限就停、报图片过大，不整份读进内存', async () => {
+    // 1 GiB 的文件：整份读与按读流读各记下交出了多少字节
+    let served = 0;
+    const local = localDeps('/w', {
+      readFile: async () => {
+        served += 1024 * MIB;
+        return Buffer.from('<1 GiB 的内容>');
+      },
+      createReadStream: async () =>
+        Readable.from(
+          (function* () {
+            for (let i = 0; i < 1024; i++) {
+              served += MIB;
+              yield Buffer.alloc(MIB);
+            }
+          })(),
+        ),
+    });
+    const failure = await loadImage(local, network, 'huge.png', CTX).then(
+      () => '未拒绝',
+      (err: unknown) => (err instanceof Error ? err.message : String(err)),
+    );
+    expect(failure).toMatch(/图片过大/);
+    expect(failure).toContain(`> ${100 * MIB}`);
+    expect(served).toBeLessThanOrEqual(102 * MIB);
+  });
+});
 
 describe('office loadImage：格式按文件头认', () => {
   it('扩展名写成 .png 的 JPEG：本机与网址来源都按 JPEG 收下', async () => {

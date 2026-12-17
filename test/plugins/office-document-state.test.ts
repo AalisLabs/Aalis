@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
@@ -37,7 +38,7 @@ async function start(
     },
     storage: {
       local: () => ({
-        readFile: readImage,
+        createReadStream: async () => Readable.from([await readImage()]),
         writeFile: async (path: string, data: Buffer) => {
           saved = data;
           writes.push(path);

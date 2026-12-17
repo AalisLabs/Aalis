@@ -6,10 +6,7 @@ import type { SymbolicOperation } from './symbolic.js';
 // 只引 mathjs 与 node 内置模块：从源码跑时由 node 自带的剥类型直接执行本文件，它不把 './x.js' 映射到同名的 .ts，
 // 同包的相对引入会找不到。
 
-const math = create(all, {
-  // 数值精度保持默认；符号操作走 expression tree 不依赖该值
-  number: 'number',
-});
+const math = create(all);
 
 function compute(args: {
   operation: SymbolicOperation;

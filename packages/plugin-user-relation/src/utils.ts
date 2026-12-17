@@ -688,7 +688,7 @@ export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T
  * - 把所有节点（人/事件/实体）放进同一张图；边权重取 `edge.weight`（最低 0.05）。
  * - 无向边（is-alias-of 之外的 person-person/entity-entity directed=false）双向传播；
  *   directed=true 边只按 from→to 传播。
- * - 个性化向量按 kind 分配种子权重（种子权由调用方给定，evictByQuota 默认 2/1.5/1），从而"重要性 人>物>事"
+ * - 个性化向量按 kind 分配种子权重（种子权由调用方给定，evictByQuota 用 2/1.5/1），从而"重要性 人>物>事"
  *   不需要硬编码到打分，而是体现在 PR 的偏置上：人物附近的事件/实体 PR 更高。
  * - 迭代到 L1 误差 < epsilon 或达到 maxIter 终止。
  */

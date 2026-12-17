@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项与配置报错
+// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 

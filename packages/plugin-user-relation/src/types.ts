@@ -113,11 +113,6 @@ export interface EventNode extends DecayingWeight {
   /** 提取该事件的证据列表 */
   evidence: EvidenceRef[];
   /**
-   * 多次发生 / 重复提及时累计的发生时间戳列表（首次创建时为 [firstSeenAt]）。
-   * 严格按 title 去重后，每次合并会追加一个时间戳，保留时间维度。
-   */
-  occurrences: number[];
-  /**
    * 节点合并强度 0~1。按编号或标题强化时 += 0.3（clamp 到 1.0），用于淘汰排序。
    * **语义 = 被强化次数累计，不是"重要性"**；真正的结构性重要性看 `lastPageRank`。
    */

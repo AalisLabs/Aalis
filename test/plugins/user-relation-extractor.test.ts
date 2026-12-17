@@ -22,6 +22,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { fixedRef } from '../fixtures/service-ref.js';
 import { extractNow } from '../fixtures/user-relation.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -109,7 +110,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   await app.plugins.register(memoryInMemory, {});
   if (!host.memory.present) throw new Error('no memory');
   const mem = app.bind({ services }).services.use.get(memory)!;
-  const store = new RelationStore(mem);
+  const store = new RelationStore(fixedRef(mem), silentLogger());
   const service = new RelationService(store, silentLogger());
   const { model, calls, fail, hold } = makeFakeLLM(llmContent);
   host.provide.use(llm, model, {
@@ -1117,7 +1118,7 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
     const mem = app.bind({ services }).services.use.get(memory)!;
-    const service = new RelationService(new RelationStore(mem), silentLogger());
+    const service = new RelationService(new RelationStore(fixedRef(mem), silentLogger()), silentLogger());
     const calls: ChatModelRequest[] = [];
     const chat = (req: ChatModelRequest) =>
       new Promise<ChatResponse>((_, reject) => {
@@ -1159,7 +1160,7 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
     const mem = app.bind({ services }).services.use.get(memory)!;
-    const store = new RelationStore(mem);
+    const store = new RelationStore(fixedRef(mem), silentLogger());
     const service = new RelationService(store, silentLogger(), undefined, host.lifecycle.use.signal);
     // 两个同名实体：超出实体配额，整理的严格等价段拿它们去问模型
     for (let i = 0; i < 2; i++) {
@@ -1229,7 +1230,7 @@ describe('plugin-user-relation: 提取之后的整图维护不随提取会话的
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
     const mem = app.bind({ services }).services.use.get(memory)!;
-    const store = new RelationStore(mem);
+    const store = new RelationStore(fixedRef(mem), silentLogger());
     const service = new RelationService(store, new DefaultLogger('relation', 'warn', hub));
     // 两个同名实体：到了实体配额，整理的严格等价段拿它们去问模型
     for (let i = 0; i < 2; i++) {
@@ -1325,7 +1326,7 @@ describe('plugin-user-relation: 提取写别名边时触发的合并不随提取
     const node = (id: string, name: string, as = kind) =>
       as === 'entity'
         ? ctx.store.upsertEntity({ id, entityKind: 'work', name, aliases: [], ...base })
-        : ctx.store.upsertEvent({ id, title: name, sessionScope: 's', occurrences: [1], ...base });
+        : ctx.store.upsertEvent({ id, title: name, sessionScope: 's', ...base });
     await node('zz-alias', '三角洲');
     await node('zz-canonical', '三角洲行动');
     await node('zz-other', '红狼', 'entity');

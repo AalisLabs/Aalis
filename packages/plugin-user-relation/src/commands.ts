@@ -20,7 +20,7 @@
 import type { AuthorityService } from '@aalis/api-authority';
 import type { BoundCommands, CommandArgv } from '@aalis/api-commands';
 import type { GatewayService } from '@aalis/api-gateway';
-import type { LLMModel } from '@aalis/api-llm';
+import type { LLMModel, ModelRef } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { identityKey, onePerson, parseIdentityKey } from '@aalis/schema-message';
@@ -102,7 +102,7 @@ export function registerRelationCommands(
   { commands: cmds, gateway, llm, logger, authority, takenFor }: CommandsCaps,
   service: RelationService,
   options: {
-    consolidateLLM?: { modelRef: { provider: string; model: string } };
+    consolidateLLM?: { modelRef: ModelRef };
     eviction: EvictionConfig;
     /** consolidate 是否默认开 autoLink（/relation maintain 需要） */
     consolidateAutoLink: boolean;

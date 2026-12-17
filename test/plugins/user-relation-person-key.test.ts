@@ -23,7 +23,7 @@ async function setup() {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await app.plugins.register(memoryInMemory);
-  const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use), silentLogger());
+  const service = new RelationService(new RelationStore(app.bind({ memory }).memory, silentLogger()), silentLogger());
   const registry = new CommandRegistry(silentLogger(), ref(), ref());
   registry.setExecutionGuard(async () => ({ ok: true }));
   const commands = {
