@@ -4,9 +4,10 @@ import type { HostLogs } from './host-logs-contract.js';
 /** 宿主交来的日志来源：实时接它的日志中枢，历史由 `readRecent` 给 */
 export interface HostLogSource {
   /**
-   * 日志中枢的订阅口：每记一条按序调一次 listener，回调里再记的排在当前这一条之后；返回退订。listener 抛错（含交回
-   * 被拒的 Promise）由中枢接住、只丢掉这一次，不影响别的订阅者；分发一条的途中退订的，这一条不再调它。
-   * host-logs 对插件承诺的这两条，实时这一路靠中枢做到
+   * 日志中枢的订阅口：每记一条按序调一次 listener，记下的当场分发（记这一条的调用返回之前调完各 listener），回调里再记的
+   * 排在当前这一条之后、同一轮里分发完；返回退订。listener 抛错（含交回被拒的 Promise）由中枢接住、只丢掉这一次，不影响
+   * 别的订阅者；分发一条的途中退订的，这一条不再调它。host-logs 对插件承诺的这两条，实时这一路靠中枢做到。带历史的订阅靠
+   * 当场分发交接：`readRecent` 读得到的记录不是已经分发过、就是正在这一轮里分发，不会过一阵才到
    */
   hub: { onEntry(listener: (entry: LogEntry) => void): () => void };
   /**

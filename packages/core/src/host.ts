@@ -88,7 +88,7 @@ export interface HostPlatform {
 export interface Host {
   /**
    * 宿主的 App。停机一律经 {@link Host.shutdown}，不直接调它的 `stop()`：宿主管结束的那一套（断开交给重启策略的信号、
-   * 带上限的等、平台的 `exit`）都接在 `shutdown()` 上，直接停 App 的，`start()` 与重启的受理也不知道停机已经开始
+   * 带上限的等、平台的 `exit`）都接在 `shutdown()` 上，直接停 App 的，`start()` 也不知道停机已经开始
    */
   readonly app: App;
   /**
