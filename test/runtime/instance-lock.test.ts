@@ -139,11 +139,12 @@ describe('acquireInstanceLock', () => {
     expect(files()).toEqual(['instance.3.lock']);
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown>, Record<number, string | undefined>, Partial<ProcessProbe>]>([
     ['pidNs 是对象（持有者已不在）', { pid: 201, pidNs: {} }, {}, { pidNs: () => 'pid:[2]' }],
     ['startId 是数组（pid 在、查不了它的启动标识）', { startId: [] }, { 200: undefined }, {}],
     ['bootId 是数字（本机查不了开机标识、pid 在）', { bootId: 1 }, { 200: 'start-200' }, { bootId: () => undefined }],
-  ])('判活用的可选字段不是字符串，%s：按坏锁处理，不挡取锁', (_label, over, alive, probeOver) => {
+    ['pidNs 是空串（持有者已不在）', { pid: 201, pidNs: '' }, {}, { pidNs: () => 'pid:[2]' }],
+  ])('判活用的可选字段不是非空的字符串，%s：按坏锁处理，不挡取锁', (_label, over, alive, probeOver) => {
     writeLock(1, JSON.stringify({ ...holder(), ...over }));
     expect(acquireInstanceLock(run, { probe: probe(alive, probeOver) }).ok).toBe(true);
     expect(files()).toEqual(['instance.2.lock']);

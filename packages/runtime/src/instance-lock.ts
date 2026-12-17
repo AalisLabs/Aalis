@@ -144,7 +144,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
  * 读锁：文件已不在为 'gone'；内容坏了为 'corrupt'（按残留处理），目录项还在却读不到（悬空的符号链接）同样算坏；
  * 不是普通文件的（目录、管道、套接字、设备，跟随符号链接看目标）同样算坏、不读：没有写入方的命名管道，同步读会一直等。
  * 别的读错误不猜，抛给宿主。锁文件是盘上的外来数据，读入时查全：pid 须是正整数（0 与负数拿去探测问到的是进程组，
- * 会被当成一直活着）；判活用的 startId、bootId、pidNs 在的话须是字符串（别的类型的 pidNs 会被当成另一个命名空间、一直判活）
+ * 会被当成一直活着）；判活用的 startId、bootId、pidNs 在的话须是非空的字符串（别的类型或空串的 pidNs 会被当成另一个命名空间、
+ * 一直判活）
  */
 function readHolder(file: string): LockHolder | 'gone' | 'corrupt' {
   let text: string;
@@ -164,7 +165,7 @@ function readHolder(file: string): LockHolder | 'gone' | 'corrupt' {
       Number.isInteger(v.pid) &&
       v.pid > 0 &&
       typeof v.handoffHash === 'string' &&
-      [v.startId, v.bootId, v.pidNs].every(id => id === undefined || typeof id === 'string')
+      [v.startId, v.bootId, v.pidNs].every(id => id === undefined || (typeof id === 'string' && id !== ''))
     ) {
       return v as LockHolder;
     }
