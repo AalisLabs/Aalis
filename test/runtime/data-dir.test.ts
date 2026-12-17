@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -406,15 +407,48 @@ describe('initDataDir', () => {
     ['secrets.yaml', '目录'],
     ['logs', '文件'],
     ['run', '文件'],
-  ])('已有的 %s 类型不对（是%s）时拒绝：不改它的权限，不写主配置', (name, kind) => {
+  ])('已有的 %s 类型不对（是%s）时当成别人的条目拒绝：它与目录的权限都不改，不建别的条目，不写主配置', (name, kind) => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
     const entry = join(paths.data, name);
     if (kind === '目录') mkdirSync(entry);
     else writeFileSync(entry, '');
     chmodSync(entry, 0o750);
-    expect(() => initDataDir(paths)).toThrow();
+    chmodSync(paths.data, 0o755);
+    expect(() => initDataDir(paths)).toThrow(`it contains ${name}`);
     expect(statSync(entry).mode & 0o777).toBe(0o750);
+    expect(statSync(paths.data).mode & 0o777).toBe(0o755);
+    expect(readdirSync(paths.data)).toEqual([name]);
     expect(isDataDirInitialized(paths)).toBe(false);
+  });
+
+  // 密钥文件、日志目录可以链到别处：类型顺着符号链接看
+  it.skipIf(process.platform === 'win32')(
+    '已有的 secrets.yaml、logs 是指向文件、目录的符号链接：算宿主自己的条目，照常初始化',
+    () => {
+      const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+      const elsewhere = tmp();
+      writeFileSync(join(elsewhere, 'secrets.yaml'), 'k: v\n');
+      mkdirSync(join(elsewhere, 'logs'));
+      symlinkSync(join(elsewhere, 'secrets.yaml'), paths.secrets);
+      symlinkSync(join(elsewhere, 'logs'), paths.logs);
+      initDataDir(paths);
+      expect(isDataDirInitialized(paths)).toBe(true);
+      expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each([
+    ['指向目录', true],
+    ['悬空', false],
+  ])('已有的 secrets.yaml 是符号链接、%s：当成别人的条目拒绝，目录的权限不改，不建别的条目', (_label, exists) => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    const target = join(tmp(), 'target');
+    if (exists) mkdirSync(target);
+    symlinkSync(target, paths.secrets);
+    chmodSync(paths.data, 0o755);
+    expect(() => initDataDir(paths)).toThrow('it contains secrets.yaml');
+    expect(statSync(paths.data).mode & 0o777).toBe(0o755);
+    expect(readdirSync(paths.data)).toEqual(['secrets.yaml']);
   });
 
   it('写主配置时断了（磁盘写满）不算已初始化，再初始化一次就成', () => {

@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  type Dirent,
   existsSync,
   linkSync,
   mkdirSync,
@@ -45,16 +46,25 @@ export function nameForms(given: string): Pick<HostPaths, 'name' | 'displayName'
 const SECRETS_FILE = 'secrets.yaml';
 
 /**
- * `--init` 只在空目录、或只有宿主自己的条目（上次初始化中途失败留下的）的目录里做。插件的数据所在的目录不在其列：
- * 主配置不在而它们在，是一个用过的数据目录丢了主配置，不往上面铺默认配置
- */
-const LAYOUT_ENTRIES: ReadonlySet<string> = new Set(['logs', 'run', SECRETS_FILE, '.DS_Store']);
-
-/**
  * 每次初始化在数据目录里建一个只属于这一次的临时目录，名字以它打头，主配置先写在里面。上次初始化断在发布之前留下的
  * 也是宿主自己的条目：留着不删，也不沿用
  */
 const STAGING_PREFIX = '.init-';
+
+/**
+ * `--init` 只在空目录、或只有宿主自己的条目（上次初始化中途失败留下的）的目录里做。名字与类型都对的才是宿主的：`logs`、
+ * `run` 是目录，密钥文件是文件，这三样顺着符号链接看（日志目录、密钥文件可以链到别处）；初始化的临时目录是目录。名字相同、
+ * 类型不对的是别的目录里碰巧同名的东西。插件的数据所在的目录不在其列：主配置不在而它们在，是一个用过的数据目录丢了
+ * 主配置，不往上面铺默认配置
+ */
+function isLayoutEntry(dir: string, entry: Dirent): boolean {
+  const { name } = entry;
+  if (name === '.DS_Store') return true;
+  if (name.startsWith(STAGING_PREFIX)) return entry.isDirectory();
+  if (name !== SECRETS_FILE && name !== 'logs' && name !== 'run') return false;
+  const target = statSync(join(dir, name), { throwIfNoEntry: false });
+  return (name === SECRETS_FILE ? target?.isFile() : target?.isDirectory()) === true;
+}
 
 /**
  * 绝对路径。Windows 上还要带盘符或 UNC 前缀：`\aalis` 这类按当前盘解析，仍然依赖 cwd。
@@ -226,16 +236,14 @@ export function isDataDirInitialized(paths: HostPaths): boolean {
  * 已初始化时拒绝，不覆盖任何文件：主配置先写进这一次独有的临时目录，再以「不存在才建」的原子操作发布，两次初始化交叠时
  * 各写各的，后做完的一次报已初始化，不盖掉先做完的那一份。目录已存在时只接受空目录，或只有宿主自己条目的目录
  * （上次初始化中途失败），沿用并收紧为 0700：`--data ~ --init` 这类笔误不能把用户主目录改成 0700、再往里铺一层布局。
- * 已有的同名条目类型不对时拒绝：`logs`、`run` 是文件时建目录那一步就失败，`secrets.yaml` 不是文件时不改它的权限
+ * 已有的条目与宿主的同名、类型不对时同样拒绝，什么都不改
  */
 export function initDataDir(paths: HostPaths): void {
   const alreadyInitialized = () => new HostArgsError(`The data directory is already initialized: ${paths.data}`);
   if (isDataDirInitialized(paths)) throw alreadyInitialized();
   if (existsSync(paths.data)) {
     const foreign = readdirSync(paths.data, { withFileTypes: true })
-      .filter(
-        entry => !LAYOUT_ENTRIES.has(entry.name) && !(entry.name.startsWith(STAGING_PREFIX) && entry.isDirectory()),
-      )
+      .filter(entry => !isLayoutEntry(paths.data, entry))
       .map(entry => entry.name);
     if (foreign.length > 0) {
       const shown = foreign.slice(0, 3).join(', ') + (foreign.length > 3 ? ' and more' : '');
@@ -253,9 +261,6 @@ export function initDataDir(paths: HostPaths): void {
     writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    if (!statSync(paths.secrets, { throwIfNoEntry: false })?.isFile()) {
-      throw new HostArgsError(`${paths.secrets} is not a file; cannot initialize a data directory here`);
-    }
     chmodSync(paths.secrets, 0o600);
   }
   // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整。不论成败都删掉这一次的临时目录
