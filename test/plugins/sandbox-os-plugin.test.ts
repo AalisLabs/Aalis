@@ -440,6 +440,37 @@ describe('sandbox-os 的 spawn', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('用户主目录下的 .local 与主目录同样算宽：PATH 里的 ~/.local/bin 只放这一项本身，~/.local 本身不放（share、state 里是各应用的用户数据）', async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'zz-toolchain-local-')));
+    const savedHome = process.env.HOME;
+    try {
+      const local = join(home, '.local');
+      mkdirSync(join(local, 'bin'), { recursive: true });
+      mkdirSync(join(local, 'share'));
+      process.env.HOME = home;
+      const { service, calls } = fakeProcess();
+      const sandbox = await readySandbox(service);
+      await sandbox.spawn({
+        cmd: '/bin/sh',
+        args: [],
+        cwd: '/zz/w',
+        credential: credential({
+          policy: () => ({ ...POLICY, readWithin: ['/zz/w'] }),
+          env: async () => ({ PATH: `${join(local, 'bin')}:${local}` }),
+        }),
+      });
+      const readLine = String(calls[1].args[1])
+        .split('\n')
+        .find(line => line.startsWith('(allow file-read* '));
+      const allowed = [...(readLine ?? '').matchAll(/\(subpath "([^"]+)"\)/g)].map(m => m[1]);
+      expect(allowed).toContain(join(local, 'bin'));
+      expect(allowed).not.toContain(local);
+    } finally {
+      process.env.HOME = savedHome;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(process.platform !== 'darwin')('sandbox-os 的 spawn 随调用方中止停下（真实进程）', () => {

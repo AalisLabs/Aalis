@@ -9,7 +9,7 @@
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 读用户主目录的 .npmrc、在本会话临时区写去掉认证键的副本（不跟随链接）、按 PATH 找本机 Node 的头文件，这些路径不在存储根里
-import { access, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { access, lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 没有 SHELL 时取操作系统账户登记的 login shell
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -232,14 +232,30 @@ export async function sandboxEnv(
     throw err;
   });
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
-  // 再改名盖过去，两步都不跟随路径上的链接（noFollow）：npmrc 是链接时换掉的是链接本身。npm 按回车或换行分行
+  // 再改名盖过去，都不跟随路径上的链接（noFollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
+  // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
+  // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行
   const staging = join(sessionTmp, `.npmrc-${crypto.randomUUID()}`);
   const kept = owned
     .split(/[\r\n]+/)
     .filter(line => !NPMRC_SECRET.test(npmrcKey(line)))
     .map(line => line.replace(URL_USERINFO, '$1'));
-  await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });
-  await rename(noFollow(staging), noFollow(npmrc));
+  try {
+    await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });
+    const existing = await lstat(noFollow(npmrc)).catch(err => {
+      if (isMissing(err)) return undefined;
+      throw err;
+    });
+    // 同时起的几条命令里先到的已经挪开了的，不用再挪
+    if (existing && !existing.isFile())
+      await rename(noFollow(npmrc), noFollow(join(sessionTmp, `.npmrc-${crypto.randomUUID()}`))).catch(err => {
+        if (!isMissing(err)) throw err;
+      });
+    await rename(noFollow(staging), noFollow(npmrc));
+  } catch (err) {
+    await rm(noFollow(staging), { force: true }).catch(() => {});
+    throw err;
+  }
   const nodeDir = await nodeDirOf(env.PATH);
   const injected: Env = {
     TMPDIR: sessionTmp,

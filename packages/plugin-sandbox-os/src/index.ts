@@ -9,7 +9,7 @@
 import { realpath } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 推工具链目录时不把用户主目录整个放出来，要知道它在哪
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { type ExecResult, type ProcessService, processService } from '@aalis/api-process';
 import { isReachCredential } from '@aalis/api-reach';
 import { type SandboxCommand, type SandboxService, type SandboxStatus, sandbox } from '@aalis/api-sandbox';
@@ -54,13 +54,15 @@ async function probe(proc: ProcessService, signal: AbortSignal): Promise<Sandbox
 
 /**
  * 读限在根里时另放的工具链目录：PATH 里每一项取真实路径，是 bin、sbin 时取上一级（同一套工具的库与脚本在那里）。上一级是根目录、
- * 用户主目录或它的上级时只放这一项本身，这一项本身也是的跳过：不把整个主目录放出来。用户主目录按写法与真实路径都比：PATH 的各项
- * 取的是真实路径，主目录是链接时只比写法认不出它。相对路径与取不到真实路径的跳过
+ * 用户主目录、它的上级或它下面的 .local 时只放这一项本身，这一项本身也是的跳过：不把整个主目录放出来，~/.local 下的 share、state
+ * 是各应用放用户数据的地方（shell 历史、应用数据），不是工具链。用户主目录按写法与真实路径都比：PATH 的各项取的是真实路径，主目录
+ * 是链接时只比写法认不出它。相对路径与取不到真实路径的跳过
  */
 async function toolchainDirs(path: string | undefined): Promise<string[]> {
   const home = homedir();
   const homes = [home, await realpath(home).catch(() => home)];
-  const wide = (dir: string) => dir === '/' || homes.some(each => dir === each || each.startsWith(`${dir}/`));
+  const wide = (dir: string) =>
+    dir === '/' || homes.some(each => dir === each || dir === join(each, '.local') || each.startsWith(`${dir}/`));
   const dirs = new Set<string>();
   for (const entry of (path ?? '').split(delimiter)) {
     if (!isAbsolute(entry)) continue;

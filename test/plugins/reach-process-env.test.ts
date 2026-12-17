@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -691,6 +692,106 @@ describe('沙箱环境的 npm 配置副本', () => {
     expect(lstatSync(npmrc).isFile()).toBe(true);
     expect(readFileSync(npmrc, 'utf8')).toContain('registry=https://registry.npmmirror.com/');
   });
+
+  /** 临时区里挪开的原处：随机名，以 .npmrc- 开头的那一项（不是副本：副本已改名成 npmrc） */
+  const movedAside = (tmp: string) => {
+    const names = readdirSync(tmp).filter(name => name !== 'npmrc');
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/^\.npmrc-/);
+    return join(tmp, names[0]);
+  };
+  const npmrcIn = (tmp: string) => {
+    expect(lstatSync(join(tmp, 'npmrc')).isFile()).toBe(true);
+    expect(readFileSync(join(tmp, 'npmrc'), 'utf8')).toContain('registry=https://registry.npmmirror.com/');
+  };
+
+  it('原处是普通文件（上一条命令放的副本）：改名原地盖过去，临时区里不多出挪开的', async () => {
+    const tmp = dir(join(dirs.base, 'tmp-f'));
+    writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
+    for (let i = 0; i < 2; i++) await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    npmrcIn(tmp);
+    expect(readdirSync(tmp)).toEqual(['npmrc']);
+  });
+
+  it('临时区里的 npmrc 被换成目录：原样挪到临时区里的随机名下（随临时区清扫删掉），再放上副本；目录里的链接与它指到的都不动', async () => {
+    const tmp = dir(join(dirs.base, 'tmp-d'));
+    const victim = join(dirs.base, 'victim.txt');
+    writeFileSync(victim, 'keep');
+    dir(join(tmp, 'npmrc', 'a'));
+    symlinkSync(victim, join(tmp, 'npmrc', 'a', 'file-link'));
+    symlinkSync(dirs.base, join(tmp, 'npmrc', 'dir-link'));
+    writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
+    const env = await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    expect(env.npm_config_userconfig).toBe(join(tmp, 'npmrc'));
+    npmrcIn(tmp);
+    const aside = movedAside(tmp);
+    expect(lstatSync(join(aside, 'a', 'file-link')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(aside, 'dir-link')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+  });
+
+  it('换成目录之后同时起几条命令：先到的挪开，后到的看到它已不在照样放上副本，都不报错', async () => {
+    const tmp = dir(join(dirs.base, 'tmp-c'));
+    dir(join(tmp, 'npmrc'));
+    writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
+    const prepare = () => sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    await Promise.all([prepare(), prepare(), prepare(), prepare()]);
+    npmrcIn(tmp);
+    expect(readdirSync(tmp).filter(name => name !== 'npmrc').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('换成的目录按相对路径建得超过路径长度上限：照样挪开、放上副本', async () => {
+    const tmp = dir(join(dirs.base, 'tmp-deep'));
+    const segment = 'a'.repeat(20);
+    dir(join(tmp, 'npmrc'));
+    // 60 层每层 20 个字符，合计超过 macOS 的 1024 字节
+    execFileSync('/bin/sh', [
+      '-c',
+      `cd '${join(tmp, 'npmrc')}' && i=0; while [ $i -lt 60 ]; do mkdir ${segment} && cd ${segment} || exit 1; i=$((i+1)); done; echo x > leaf`,
+    ]);
+    writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
+    try {
+      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+      npmrcIn(tmp);
+      expect(readdirSync(movedAside(tmp))).toEqual([segment]);
+    } finally {
+      // 按整条路径递归删不掉这样的树：系统的 rm 逐层进去删
+      execFileSync('/bin/rm', ['-rf', tmp]);
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)('换成的目录里有权限为 0 的子目录：照样挪开、放上副本', async () => {
+    const tmp = dir(join(dirs.base, 'tmp-l'));
+    const locked = dir(join(tmp, 'npmrc', 'locked'));
+    writeFileSync(join(locked, 'x'), '');
+    chmodSync(locked, 0);
+    writeFileSync(join(dirs.user, '.npmrc'), 'registry=https://registry.npmmirror.com/\n');
+    try {
+      await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+      npmrcIn(tmp);
+      expect(readdirSync(movedAside(tmp))).toEqual(['locked']);
+    } finally {
+      execFileSync('/bin/chmod', ['-R', 'u+rwx', tmp]);
+    }
+  });
+
+  // 只在 macOS 上：用户能给自己的文件设锁定标志（chflags uchg），设了的目录改名不了
+  it.skipIf(process.platform !== 'darwin')(
+    '原处挪不开（被设了锁定标志）：报错，随机名的副本不留在临时区里',
+    async () => {
+      const tmp = dir(join(dirs.base, 'tmp-u'));
+      const npmrc = dir(join(tmp, 'npmrc'));
+      execFileSync('/usr/bin/chflags', ['uchg', npmrc]);
+      try {
+        await expect(
+          sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined),
+        ).rejects.toMatchObject({ code: 'EPERM' });
+        expect(readdirSync(tmp)).toEqual(['npmrc']);
+      } finally {
+        execFileSync('/usr/bin/chflags', ['nouchg', npmrc]);
+      }
+    },
+  );
 
   // 只在 macOS 上：别的系统上没有沙箱，没有往本会话临时区里换链接的命令
   it.skipIf(process.platform !== 'darwin')('本会话临时区本身被换成符号链接时拒绝，不往链接指向的目录里写', async () => {

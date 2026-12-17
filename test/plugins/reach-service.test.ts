@@ -222,6 +222,32 @@ describe('上限：不看这一轮是谁', () => {
     hold.release();
     await deleting;
   });
+
+  it('签发之后会话被删（群聊窗口的会话、它下面的子会话）：这张凭据之后的判定按没有本地效果，不落回更宽的一档', async () => {
+    const { sm, svc } = await start();
+    const notes = join(dirs.user, 'notes.md');
+    const child = (await sm.createChildSession(GROUP, {})).id;
+    const fromGroup = await svc.forCall(ownerTurn(GROUP));
+    const fromChild = await svc.forCall(ownerTurn(child));
+    for (const cred of [fromGroup, fromChild]) {
+      expect(cred.exec, '隔离档').toBe('sandbox');
+      expect(await cred.allows('read', notes)).toBe(false);
+    }
+    await sm.deleteSession(GROUP);
+    expect(sm.getSession(child), '子会话随着删掉').toBeUndefined();
+    for (const cred of [fromGroup, fromChild]) {
+      expect(cred.exec).toBe('none');
+      expect(await cred.allows('read', notes)).toBe(false);
+      expect(await verdict(cred, read(notes))).toContain('没有本地效果');
+    }
+  });
+
+  it('签发时就不在会话表里的会话（外部客户端经 MCP 调工具用的会话 id 这类）：之后的判定照旧按没设档位的缺省，不当成删掉了', async () => {
+    const { svc } = await start();
+    const cred = await svc.forCall(ownerTurn('zz-unlisted'));
+    expect(cred.exec, '工作区档').toBe('sandbox');
+    expect(await cred.allows('read', join(dirs.user, 'notes.md'))).toBe(true);
+  });
 });
 
 /**
@@ -446,7 +472,7 @@ describe('主目录、附加目录与档位', () => {
       dirs.data = join(dirs.base, 'data-link');
       symlinkSync(real, dirs.data);
       const { sm, svc } = await start();
-      const shared = join(real, 'workspace', 'shared');
+      const shared = join(real, 'shared');
       mkdirSync(shared, { recursive: true });
       await sm.setExtraRoots(sm.placeOf(GROUP), [shared]);
       expect(await outerWritable(await svc.forCall(ownerTurn(GROUP)))).toBe(false);
@@ -483,6 +509,60 @@ describe('主目录、附加目录与档位', () => {
       const cred = await svc.forCall(ownerTurn(GROUP));
       expect(await cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
       expect(await outerWritable(cred)).toBe(false);
+    });
+  });
+
+  describe('places、workspace 两个根链接到一个 git 仓库里时：从窗口的文件夹、默认工作区与它里面的项目往上找，走到所在的根就停', () => {
+    let repo: string;
+    /** 外层仓库的 git 目录 */
+    let outer: string;
+    /** 两个根链接到的目录 */
+    let placesReal: string;
+    let workspaceReal: string;
+    beforeEach(() => {
+      repo = join(dirs.base, 'notes-repo');
+      outer = gitRepo(repo);
+      placesReal = dir(join(repo, 'aalis-places'));
+      workspaceReal = dir(join(repo, 'aalis-workspace'));
+      symlinkSync(placesReal, join(dirs.data, 'places'));
+      symlinkSync(workspaceReal, join(dirs.data, 'workspace'));
+    });
+
+    it('群聊窗口（隔离档）读写不到那个仓库的 git 目录，沙箱的可写根里没有它；places 根自己是仓库时也不算；默认工作区与登记在它里面的项目同样不算', async () => {
+      const { sm, svc, webui } = await start();
+      // 第一次调用建出窗口的文件夹，之后的调用按磁盘找 git 目录
+      await svc.forCall(ownerTurn(GROUP));
+      const group = await svc.forCall(ownerTurn(GROUP));
+      expect(group.limits, '隔离档').toBeDefined();
+      expect(await group.allows('write', join(outer, 'objects', 'ab'))).toBe(false);
+      expect(await group.allows('write', join(outer, 'refs', 'heads', 'main'))).toBe(false);
+      expect(await group.allows('read', join(outer, 'HEAD'))).toBe(false);
+      expect(group.sandboxPolicy().write).not.toContain(outer);
+
+      const placesGit = gitRepo(placesReal);
+      const again = await svc.forCall(ownerTurn(GROUP));
+      expect(await again.allows('write', join(placesGit, 'objects', 'ab'))).toBe(false);
+      expect(again.sandboxPolicy().write).not.toContain(placesGit);
+
+      const proj = dir(join(workspaceReal, 'proj'));
+      for (const id of [webui, await projectSession(sm, proj)])
+        expect(await (await svc.forCall(ownerTurn(id))).allows('write', join(outer, 'objects', 'ab')), id).toBe(false);
+    });
+
+    it('默认工作区的根自己是仓库：它的 git 目录照旧可写，外层仓库的不可写', async () => {
+      const own = gitRepo(workspaceReal);
+      const { svc, webui } = await start();
+      const cred = await svc.forCall(ownerTurn(webui));
+      expect(await cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
+      expect(await cred.allows('write', join(outer, 'objects', 'ab'))).toBe(false);
+    });
+
+    it('附加目录在这个仓库的子目录里：照旧找到这个仓库，它的 git 目录可写', async () => {
+      const { sm, svc } = await start();
+      const docs = dir(join(repo, 'docs'));
+      expect(await svc.addDir(sm.placeOf(GROUP), docs)).toEqual({ path: docs });
+      const cred = await svc.forCall(ownerTurn(GROUP));
+      expect(await cred.allows('write', join(outer, 'objects', 'ab'))).toBe(true);
     });
   });
 
@@ -1255,9 +1335,9 @@ describe('命令的上限', () => {
 
   it('隔离档的凭据带配置里的上限：聊天窗口（档位没设，按受众是隔离档）量窗口的文件夹与本会话临时区，默认工作区的会话只量本会话临时区；工作区档不带', async () => {
     const { app, svc, webui } = await start({
-      reach: { limitSeconds: 60, limitCpuSeconds: 30, limitFolderMegabytes: 2 },
+      reach: { limitSeconds: 60, limitCpuSeconds: 30, limitFolderMegabytes: 2, limitFolderEntries: 300 },
     });
-    const limits = { seconds: 60, cpuSeconds: 30, bytes: 2 * 1024 * 1024 };
+    const limits = { seconds: 60, cpuSeconds: 30, bytes: 2 * 1024 * 1024, entries: 300 };
     expect((await svc.forCall(ownerTurn(webui))).limits, '工作区档').toBeUndefined();
     await isolate(app, webui);
     const group = await svc.forCall(ownerTurn(GROUP));
@@ -1266,7 +1346,7 @@ describe('命令的上限', () => {
     expect(own.limits).toEqual({ ...limits, folders: [own.sessionTmp] });
   });
 
-  it('配置不写时取缺省：30 分钟、每个进程 10 分钟 CPU、1024 MB', async () => {
+  it('配置不写时取缺省：30 分钟、每个进程 10 分钟 CPU、1024 MB、5 万项', async () => {
     const { app, svc, webui } = await start();
     await isolate(app, webui);
     const own = await svc.forCall(ownerTurn(webui));
@@ -1274,6 +1354,7 @@ describe('命令的上限', () => {
       seconds: 1800,
       cpuSeconds: 600,
       bytes: 1024 * 1024 * 1024,
+      entries: 50_000,
       folders: [own.sessionTmp],
     });
   });

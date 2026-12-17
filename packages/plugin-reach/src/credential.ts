@@ -6,8 +6,8 @@
 // 此刻的档位有命令的上限时，执行命令之前量上限里的目录。沙箱里的命令联网时环境里的代理变量指向沙箱策略放行的那个公网代理。
 // ============================================================
 
-// biome-ignore lint/style/noRestrictedImports: 量上限里的目录要不跟随链接地合计大小，存储服务没有这个能力
-import { lstat, readdir } from 'node:fs/promises';
+// biome-ignore lint/style/noRestrictedImports: 量上限里的目录要不跟随链接地合计大小与项数，存储服务没有这个能力
+import { lstat, opendir } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   type CommandLimits,
@@ -167,23 +167,29 @@ export function issueCredential(
 const MEASURE_WIDTH = 8;
 
 /**
- * 量上限里的目录：合计超过上限、或量不出来时回原因。量的是 folders 下普通文件实际占用的空间合计（分到的块与大小取大的：macOS
- * 上资源派生里的字节只在块数里，稀疏文件的块比大小少），不跟符号链接：folders 是激活时定下的
- * 真实路径，读盘经 noFollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是同一件事），量不到围栏外。合计
- * 超过上限就停下不再往下量。不存在的、量的期间被删掉的不计；别的读不了（没有权限、路径超过长度上限、量的期间被换成链接等）回
- * 量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，一批都落定才
- * 看下一批：回原因时没有还在走的量
+ * 量上限里的目录：合计的大小或项数超过上限、或量不出来时回原因。大小量的是 folders 下普通文件实际占用的空间合计（分到的块与
+ * 大小取大的：macOS 上资源派生里的字节只在块数里，稀疏文件的块比大小少），项数是 folders 下的文件、目录与别的项的个数，不跟
+ * 符号链接：folders 是激活时定下的真实路径，读盘经 noFollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是
+ * 同一件事），量不到围栏外。合计的任一项超过上限就停下不再往下量；目录按句柄逐批读，读出的名字一超过项数上限就不再读：几十万个
+ * 空文件不计大小，量的开销以项数上限为界。不存在的、量的期间被删掉的不计；别的读不了（没有权限、路径超过长度上限、量的期间被
+ * 换成链接等）回量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，
+ * 一批都落定才看下一批：回原因时没有还在走的量
  */
-async function overLimit({ bytes, folders }: CommandLimits): Promise<string | undefined> {
+async function overLimit({ bytes, entries, folders }: CommandLimits): Promise<string | undefined> {
   let used = 0;
+  let count = 0;
   const pending = [...folders];
-  while (pending.length > 0 && used <= bytes) {
+  while (pending.length > 0 && used <= bytes && count <= entries) {
     const batch = pending.splice(-MEASURE_WIDTH);
     const settled = await Promise.allSettled(
       batch.map(async path => {
         const entry = await lstat(noFollow(path));
         if (entry.isFile()) used += Math.max(entry.size, entry.blocks * 512);
-        else if (entry.isDirectory()) for (const name of await readdir(noFollow(path))) pending.push(join(path, name));
+        else if (entry.isDirectory())
+          for await (const child of await opendir(noFollow(path))) {
+            pending.push(join(path, child.name));
+            if (++count > entries) break;
+          }
       }),
     );
     const failed = settled.findIndex(
@@ -194,9 +200,11 @@ async function overLimit({ bytes, folders }: CommandLimits): Promise<string | un
       return `量不出 ${batch[failed]} 的大小（${code}）：用文件工具删掉 ${topEntry(folders, batch[failed])} 之后再执行，删不掉的请 owner 处理`;
     }
   }
+  const measured = `上限量的文件夹（${folders.join('、')}）合计超过`;
+  if (count > entries) return `${measured}个数上限 ${entries} 项；先删掉里面用不着的文件与目录再执行`;
   if (used <= bytes) return undefined;
   const size = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-  return `上限量的文件夹（${folders.join('、')}）合计超过上限 ${size(bytes)}；先删掉里面用不着的文件再执行`;
+  return `${measured}大小上限 ${size(bytes)}；先删掉里面用不着的文件再执行`;
 }
 
 /** path 所在的那个上限文件夹下的第一层（path 就是文件夹本身时是它）：量不出的路径常长得没法交给工具，删这一层就删掉了它 */

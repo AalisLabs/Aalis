@@ -389,7 +389,7 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
       stdout: expect.stringMatching(/^\s*1048576\n$/),
     });
     expect(await exec('head -c 900000 /dev/zero > "$TMPDIR/more"')).toMatchObject({ exitCode: 0 });
-    expect(await exec('true')).toMatchObject({ exitCode: -1, error: expect.stringContaining('超过上限 1.0 MB') });
+    expect(await exec('true')).toMatchObject({ exitCode: -1, error: expect.stringContaining('超过大小上限 1.0 MB') });
   });
 });
 

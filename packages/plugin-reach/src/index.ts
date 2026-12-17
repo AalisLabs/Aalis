@@ -1,6 +1,6 @@
 // biome-ignore lint/style/noRestrictedImports: 受保护的路径按操作系统用户的主目录生成
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型（declaration merging），删掉会丢
 import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
@@ -16,6 +16,7 @@ import {
   type AccessTier,
   type CommandProxy,
   judgeReach,
+  matchesRule,
   NO_LOCAL_EFFECT,
   type ProtectedLists,
   type Reach,
@@ -137,6 +138,14 @@ const configSchema = defineConfig({
     label: t('limitFolderLabel'),
     description: t('limitFolderDescription'),
     default: 1024,
+    min: 1,
+    integer: true,
+  },
+  limitFolderEntries: {
+    type: 'number',
+    label: t('limitFolderEntriesLabel'),
+    description: t('limitFolderEntriesDescription'),
+    default: 50_000,
     min: 1,
     integer: true,
   },
@@ -284,8 +293,6 @@ async function run(caps: Caps): Promise<void> {
   const lists = withRealRoots(declared, root => realRoots.get(root));
   /** 数据目录的真实路径，取不到时是它的写法：按布局取，不看清单里有没有它（配置里可以去掉它那一类） */
   const dataDir = await realOf(paths.data, process.platform).catch(() => paths.data);
-  /** 往上找 git 目录时停下的地方：数据目录的写法与真实路径 */
-  const dataDirs = [paths.data, dataDir];
   /**
    * 目录校验的上下文。认作在数据目录里的是数据目录与布局里各目录的真实路径：布局里的目录自己是链接、指到数据目录外时，那里
    * 同样算，是断掉的链接时（指向处还没建）按指向处算。每次判的时候现取（运行中把某个目录挪走、原处换成链接的也认），取不到
@@ -315,6 +322,18 @@ async function run(caps: Caps): Promise<void> {
   const [placesDir, workspaceDir, tmpDir] = await Promise.all(
     [paths.places, paths.workspace, paths.tmp].map(dir => realOf(dir, lists.platform)),
   );
+  /**
+   * 从 dir 往上找 git 目录时停下的地方（gitDirOf 不看它与它上面的 .git）：宿主建的目录（窗口的文件夹、默认工作区与它里面的项目）
+   * 走到所在的存储根就停，places 根本身不看，workspace 根自己是仓库时照算；别的（owner 登记的附加目录与工作区）走到数据目录。
+   * 交进来的目录都是激活时定下（或登记时记下）的真实路径，gitDirOf 逐级按字面比，停下的地方同样只认真实路径。这几个根链接到
+   * 某个仓库里时，往上不会找到那个仓库
+   */
+  const gitStopOf = (dir: string): string => {
+    const within = (root: string) => matchesRule({ path: root }, dir, lists.platform);
+    if (within(placesDir)) return placesDir;
+    if (within(workspaceDir)) return dirname(workspaceDir);
+    return dataDir;
+  };
   /**
    * 别的场所的文件夹归「Aalis 的数据与密钥」：那一类的数据目录规则放过了放窗口文件夹的目录，勾着它时按会话补上，本会话的
    * 主目录除外（见 reachOf）
@@ -371,12 +390,12 @@ async function run(caps: Caps): Promise<void> {
   /**
    * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、它们所在仓库的 git 目录（按磁盘找，异步）、
    * 命令联网经的公网代理与插件登记的只读根（取真实路径）在这里取好，档位、要人批时与联网每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录与每个附加目录都找，
-   * 往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署）再往上会找到那个
+   * 停在哪见 gitStopOf：数据目录在某个仓库里时（源码形态的部署）、places 或 workspace 根链接到某个仓库里时，再往上会找到那个
    * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
    */
   async function reachOf(sessionId: string, platform: string): Promise<() => Reach> {
     const { home, extraRoots } = dirsOf(sessionId);
-    const found = await Promise.all([home, ...extraRoots].map(dir => gitDirOf(dir, dataDirs)));
+    const found = await Promise.all([home, ...extraRoots].map(dir => gitDirOf(dir, gitStopOf(dir))));
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
     const proxy = await proxyOf();
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
@@ -390,20 +409,26 @@ async function run(caps: Caps): Promise<void> {
       seconds: cfg.limitSeconds,
       cpuSeconds: cfg.limitCpuSeconds,
       bytes: cfg.limitFolderMegabytes * 1024 * 1024,
+      entries: cfg.limitFolderEntries,
       folders: sm.placeOf(sessionId).kind === 'window' ? [home, sessionTmp] : [sessionTmp],
     };
+    // 签发时在会话表里的会话，之后它或它的根会话删掉了：按会话的设置跟着没了，档位会按查不到的会话落回工作区档。与签发时找不到
+    // 根会话的同样按没有本地效果
+    const listed = lookup(sessionId) !== undefined;
     return () =>
-      resolveReach({
-        ...valuesOf(sessionId, { platform }),
-        place: { home },
-        extraRoots,
-        gitDirs,
-        sessionTmp,
-        proxy,
-        sharedReadRoots,
-        limits,
-        lists: sessionLists,
-      });
+      listed && !rootSessionOf(lookup(sessionId), lookup)
+        ? NO_LOCAL_EFFECT
+        : resolveReach({
+            ...valuesOf(sessionId, { platform }),
+            home,
+            extraRoots,
+            gitDirs,
+            sessionTmp,
+            proxy,
+            sharedReadRoots,
+            limits,
+            lists: sessionLists,
+          });
   }
 
   const service: ReachService = {
@@ -592,10 +617,15 @@ async function run(caps: Caps): Promise<void> {
     // 当前目录是项目根或在项目外时没有要读的层，不去算触及（要往上找 .git、取真实路径，每轮都会白做）
     if (layers.length === 0) return [];
     const reachNow = await reachOf(sessionId, platform ?? 'unknown');
-    const found = await projectInstructions(layers, cfg.instructionFiles, async path => {
-      const real = await realOf(path, lists.platform);
-      return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
-    });
+    const found = await projectInstructions(
+      layers,
+      cfg.instructionFiles,
+      async path => {
+        const real = await realOf(path, lists.platform);
+        return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
+      },
+      logger.use,
+    );
     return found.map(({ path, text }) => `项目指令（${path}）：\n${text}`);
   }
 

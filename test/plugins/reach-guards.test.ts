@@ -13,6 +13,7 @@ import {
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { type GuardList, guardField, guardRules, sandboxUnsupported } from '../../packages/plugin-reach/src/guards.js';
+import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
@@ -76,7 +77,13 @@ describe('内置类别', () => {
       '@browsers',
       '@other-apps',
     ]);
-    expect(names('guardReadWrite', 'linux')).toEqual(['@aalis-data', '@credentials', '@env', '@browsers']);
+    expect(names('guardReadWrite', 'linux')).toEqual([
+      '@aalis-data',
+      '@credentials',
+      '@env',
+      '@process-env',
+      '@browsers',
+    ]);
     expect(names('guardReadWrite', 'win32')).toEqual(['@aalis-data', '@credentials', '@env']);
     const write = ['@aalis-config', '@aalis-program', '@self', '@git', '@shell', '@autostart', '@project-config'];
     expect(names('guardWrite', 'darwin')).toEqual([...write, '@instructions']);
@@ -137,6 +144,36 @@ describe('内置类别', () => {
       ['/u/.local/bin/uv', false],
     ]);
   });
+
+  it('进程的环境变量（Linux）：各进程与各线程的 environ 读写都要批，与读环境变量同一个判法；进程目录里别的不算', () => {
+    expect(LISTS.platform).toBe('linux');
+    for (const tier of ['readonly', 'workspace'] as const) {
+      const reach = reachOf({ tier });
+      expect(codeOf(judgeReach(reach, { effect: 'read', env: true })), tier).toBe('ask:guard-read-write');
+      for (const path of ['/proc/4242/environ', '/proc/4242/task/4243/environ']) {
+        expect(codeOf(judgeReach(reach, { effect: 'read', path })), `${tier} ${path}`).toBe('ask:guard-read-write');
+        expect(codeOf(judgeReach(reach, { effect: 'write', path })), `${tier} ${path}`).toBe('ask:guard-read-write');
+      }
+    }
+    expectHits('guardReadWrite', [
+      ['/proc/4242/environ', true],
+      ['/proc/4242/task/4243/environ', true],
+      ['/proc/4242/cmdline', false],
+      ['/proc/4242/task/4243/stat', false],
+      ['/proc/4242/environ.bak', false],
+      ['/u/proc/4242/environ', false],
+    ]);
+  });
+
+  it.runIf(process.platform === 'linux')(
+    '进程的环境变量（Linux）：/proc/self 与 /proc/thread-self 经真实路径落到带进程号、线程号的写法上',
+    async () => {
+      expect(await realOf('/proc/self/environ', 'linux')).toBe(`/proc/${process.pid}/environ`);
+      expect(await realOf('/proc/thread-self/environ', 'linux')).toMatch(
+        new RegExp(`^/proc/${process.pid}/task/[0-9]+/environ$`),
+      );
+    },
+  );
 
   it('git 的钩子、配置与能把目录变成 git 仓库的文件', () => {
     expectHits('guardWrite', [
@@ -256,6 +293,7 @@ describe('内置类别', () => {
       '@aalis-data': 'located',
       '@credentials': 'mixed',
       '@env': 'byName',
+      '@process-env': 'located',
       '@browsers': 'located',
     });
     expect(await kinds('guardWrite')).toEqual({
@@ -494,12 +532,12 @@ describe('写成具体位置的条目：上面各级目录整个换掉也要批'
 
   it('目录加余下一截的条目同样：源码形态下各包的目录与 packages 本身、不叫 .git 的 git 目录的上级，整个换掉要批；包里别的照常', () => {
     const code = (reach: Reach, request: ReachRequest) => codeOf(judgeReach(reach, request));
-    const running = reachOf({ place: { home: PATHS.app } });
+    const running = reachOf({ home: PATHS.app });
     for (const path of [`${PATHS.app}/packages/core`, `${PATHS.app}/packages`])
       expect(code(running, whole(path)), path).toBe('ask:guard-write');
     expect(code(running, whole(`${PATHS.app}/packages/core/src`))).toBe('allow');
     expect(code(running, write(`${PATHS.app}/packages/core`))).toBe('allow'); // 只写目录本身不算
-    const repo = reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] });
+    const repo = reachOf({ home: '/u/code/proj', gitDirs: ['/u/code/proj/meta/gitdir'] });
     for (const path of ['/u/code/proj/meta', '/u/code/proj/meta/gitdir'])
       expect(code(repo, whole(path)), path).toBe('ask:guard-write');
     expect(code(repo, whole('/u/code/proj/src'))).toBe('allow');
@@ -514,7 +552,7 @@ describe('写成具体位置的条目：上面各级目录整个换掉也要批'
         { under: '/u/code/proj', rest: '^/zz(a|b)/c$' },
       ],
     };
-    const reach = reachOf({ place: { home: '/u/code/proj' }, lists });
+    const reach = reachOf({ home: '/u/code/proj', lists });
     expect(codeOf(judgeReach(reach, whole('/u/code/proj/d')))).toBe('allow');
     expect(codeOf(judgeReach(reach, whole('/u/code/proj/zz')))).toBe('allow');
     expect(codeOf(judgeReach(reach, write('/u/code/proj/d/x')))).toBe('ask:guard-write');
@@ -618,12 +656,11 @@ describe('触及插件的配置', () => {
   );
 
   it.skipIf(process.platform !== 'darwin')(
-    'RubyGems 与 uv 的凭据：读要问；隔离档的沙箱里 ~/.gem、~/.local 作为工具链目录读得到，凭据读不到',
+    'RubyGems 与 uv 的凭据：读要问；隔离档的沙箱里 ~/.gem 作为工具链目录读得到，凭据读不到',
     async () => {
       const gem = dir(join(dirs.user, '.gem'));
-      const local = dir(join(dirs.user, '.local'));
-      const uvCredentials = dir(join(local, 'share', 'uv', 'credentials'));
-      const uvTool = dir(join(local, 'share', 'uv', 'tools'));
+      const uvCredentials = dir(join(dirs.user, '.local', 'share', 'uv', 'credentials'));
+      const uvTool = dir(join(dirs.user, '.local', 'share', 'uv', 'tools'));
       const files = {
         gemCredentials: join(gem, 'credentials'),
         gemOther: join(gem, 'specs.txt'),
@@ -642,13 +679,11 @@ describe('触及插件的配置', () => {
           { sessionId: session },
           { plugin: reachPlugin.name, key: 'tier', value: 'isolated' },
         );
-      const profile = seatbeltProfile(credential.sandboxPolicy(), [gem, local]);
+      const profile = seatbeltProfile(credential.sandboxPolicy(), [gem]);
       const read = (path: string) =>
         spawnSync('/usr/bin/sandbox-exec', ['-p', profile, '/bin/cat', path], { encoding: 'utf-8' });
       expect(read(files.gemOther)).toMatchObject({ status: 0, stdout: 'gemOther' });
-      expect(read(files.uvOther)).toMatchObject({ status: 0, stdout: 'uvOther' });
       expect(read(files.gemCredentials).status).not.toBe(0);
-      expect(read(files.uvCredentials).status).not.toBe(0);
     },
   );
 

@@ -12,7 +12,7 @@ import {
   TIER_TRAITS,
   type TierTraits,
 } from '../../packages/api-reach/src/index.js';
-import { codeOf, DEFAULT_PLACE, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { codeOf, DEFAULT_HOME, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全机档一律放行；其余各档读、写、执行、联网都按档位的
@@ -132,7 +132,7 @@ describe('读：按档位的属性', () => {
     '/u/.config/google-chrome/Default/Cookies',
     '/u/code/proj/.env',
     '/u/code/proj/.env.local',
-    `${DEFAULT_PLACE.home}/.env`, // 默认工作区在 Aalis 的数据里放行，.env 照样要问
+    `${DEFAULT_HOME}/.env`, // 默认工作区在 Aalis 的数据里放行，.env 照样要问
   ];
   const codes = (tier: AccessTier, paths: string[], input: Partial<ReachInput> = {}) =>
     paths.map(path => codeOf(judgeReach(reachOf({ tier, ...PROJECT, ...input }), read(path))));
@@ -169,7 +169,7 @@ describe('读：按档位的属性', () => {
   });
 
   it('隔离档：仓库的 git 目录在围栏外（worktree 共用的那一个）时照样不问就能读，沙箱里也读得到', () => {
-    const reach = reachOf({ tier: 'isolated', place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] });
+    const reach = reachOf({ tier: 'isolated', home: '/u/code/proj-wt', gitDirs: ['/u/code/proj.git'] });
     expect(codeOf(judgeReach(reach, read('/u/code/proj.git/objects/ab/cd')))).toBe(A);
     expect(sandboxPolicyOf(reach).readWithin).toContain('/u/code/proj.git');
   });
@@ -314,7 +314,7 @@ describe('写：按档位', () => {
         ['对象', write('/u/code/proj.git/objects/ab/cd'), NONE, W, A, A, A],
         ['git 目录以外的 HEAD', write('/u/code/elsewhere/HEAD'), NONE, G, G, G, A],
       ],
-      { place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] },
+      { home: '/u/code/proj-wt', gitDirs: ['/u/code/proj.git'] },
     );
   });
 
@@ -334,8 +334,8 @@ describe('写：按档位', () => {
       ['上层仓库的配置', write(`${main}/config`), NONE, G, G, G, A],
       ['上层仓库的 modules', write(`${main}/modules`), NONE, G, G, G, A],
     ];
-    expectRows(rows, { place: { home: '/u/code/main/libs/sub' }, gitDirs: [sub] });
-    expectRows(rows, { place: { home: '/u/code/main/libs/sub' }, extraRoots: ['/u/code/main'], gitDirs: [sub, main] });
+    expectRows(rows, { home: '/u/code/main/libs/sub', gitDirs: [sub] });
+    expectRows(rows, { home: '/u/code/main/libs/sub', extraRoots: ['/u/code/main'], gitDirs: [sub, main] });
   });
 
   it('清单里自己写的规则管到子模块的 git 目录时照样问', () => {
@@ -346,7 +346,7 @@ describe('写：按档位', () => {
         ['自己写的', write(`${sub}/refs/tags/v1`), NONE, G, G, G, A],
         ['别处', write(`${sub}/refs/heads/dev`), NONE, W, A, A, A],
       ],
-      { place: { home: '/u/code/main/sub' }, gitDirs: [sub], lists: { ...LISTS, guardWrite } },
+      { home: '/u/code/main/sub', gitDirs: [sub], lists: { ...LISTS, guardWrite } },
     );
   });
 
@@ -364,7 +364,7 @@ describe('写：按档位', () => {
   it('默认工作区：主目录是默认工作区目录，项目目录在范围外', () => {
     expectRows(
       [
-        ['默认工作区目录', write(`${DEFAULT_PLACE.home}/a.md`), NONE, W, A, A, A],
+        ['默认工作区目录', write(`${DEFAULT_HOME}/a.md`), NONE, W, A, A, A],
         ['项目目录', write('/u/code/proj/src/a.ts'), NONE, W, W, W, A],
         ['本会话临时区', write(`${SESSION_TMP}/x`), NONE, A, A, A, A],
         ['self 下的人设：只有写要批', write(`${PATHS.self}/persona/default.yaml`), NONE, G, G, G, A],

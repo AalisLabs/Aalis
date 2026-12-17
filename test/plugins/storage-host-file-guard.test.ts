@@ -79,22 +79,16 @@ describe('storage-local 宿主控制文件兜底', () => {
     await expect(storage.readFile('workspace:/link.txt', 'utf-8')).rejects.toThrow('密钥文件');
   });
 
-  it('改名、移动、删除控制文件都拒绝', async () => {
-    await expect(storage.rename('workspace:/home/secrets.yaml', 'x.yaml')).rejects.toThrow('密钥文件');
-    await expect(storage.move('workspace:/home/aalis.config.yaml', 'workspace:/home/old.yaml')).rejects.toThrow(
-      '主配置',
-    );
+  it('删除控制文件拒绝', async () => {
     await expect(storage.delete('workspace:/home/secrets.yaml')).rejects.toThrow('密钥文件');
+    await expect(storage.delete('workspace:/home/aalis.config.yaml')).rejects.toThrow('主配置');
   });
 
-  it('删除、移动、改名含控制文件的目录，或以写、删的方式交出它的本地路径，都按子树拒绝', async () => {
+  it('删除含控制文件的目录，或以写的方式交出它的本地路径，都按子树拒绝', async () => {
     await expect(storage.delete('workspace:/home')).rejects.toThrow('目录里有宿主的密钥文件或主配置');
-    await expect(storage.move('workspace:/home', 'workspace:/moved')).rejects.toThrow('目录里有宿主的密钥文件或主配置');
-    await expect(storage.rename('workspace:/home', 'renamed')).rejects.toThrow('目录里有宿主的密钥文件或主配置');
     await expect(storage.resolveLocalPath?.('workspace:/home', 'write')).rejects.toThrow(
       '目录里有宿主的密钥文件或主配置',
     );
-    await expect(storage.resolveLocalPath?.('workspace:/', 'delete')).rejects.toThrow('目录里有宿主的密钥文件或主配置');
   });
 
   it('以读的方式交出目录不查子树：数据目录的上级目录照样能当命令的工作目录（挡命令读文件是沙箱的事）', async () => {

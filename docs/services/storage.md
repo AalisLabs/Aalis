@@ -1,6 +1,6 @@
 # storage 服务
 
-**定位**：命名根（named root）+ storage URI（`<root>:/path`）的文件后端——为宿主机若干目录赋予稳定名称，对外提供 `read/write/delete/rename/list/stat` 等基于 URI 的文件操作，使上层无需硬编码绝对路径。
+**定位**：命名根（named root）+ storage URI（`<root>:/path`）的文件后端——为宿主机若干目录赋予稳定名称，对外提供 `read/write/delete/list/stat` 等基于 URI 的文件操作，使上层无需硬编码绝对路径。
 
 - **服务注册名**：描述符 `storage`（`name: 'storage'`），业务层是 `BoundStorage`：调用转发给选中的存储提供者，另带本插件私有目录的视图 `own` 与内容目录的视图 `content`。
 - **契约包**：`@aalis/api-storage`（`packages/api-storage/src/index.ts`）。
@@ -23,11 +23,9 @@ export interface StorageService {
   readFileRange?(uri: string, start: number, end: number): Promise<Buffer>;
   createReadStream(uri: string): Promise<StorageReadStreamResult>;
   writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void>;
-  rename(uri: string, newName: string): Promise<string>;
-  move(fromUri: string, toUri: string): Promise<string>;
   mkdir(uri: string): Promise<string>;
   delete(uri: string): Promise<void>;
-  resolveLocalPath?(uri: string, access?: 'read' | 'write' | 'delete'): Promise<string>;
+  resolveLocalPath?(uri: string, access?: 'read' | 'write'): Promise<string>;
   watch?(uri: string, listener: StorageWatchListener): StorageUnwatch;
   local?(credential: ReachCredential): LocalFiles; // 本机文件视图，收真实路径，见 api-storage
 }
@@ -123,7 +121,7 @@ export interface BoundStorage extends StorageMethods {
 
 | 必须 | 可选 |
 | --- | --- |
-| `list` `stat` `readFile` `createReadStream` `writeFile` `rename` `move` `mkdir` `delete`，覆盖 `STORAGE_ROOTS` 的每一个根 | `resolveLocalPath`、`watch`、`readFileRange`、`local` |
+| `list` `stat` `readFile` `createReadStream` `writeFile` `mkdir` `delete`，覆盖 `STORAGE_ROOTS` 的每一个根 | `resolveLocalPath`、`watch`、`readFileRange`、`local` |
 
 不实现可选方法时，消费方经业务层调用会抛「存储提供者不支持 X」，不会静默。
 
@@ -169,12 +167,6 @@ class MyStorage implements StorageService {
     throw new Error('todo');
   }
   async writeFile(_uri: string, _data: string | Buffer): Promise<void> {}
-  async rename(uri: string, _newName: string): Promise<string> {
-    return uri;
-  }
-  async move(_fromUri: string, _toUri: string): Promise<string> {
-    throw new Error('todo');
-  }
   async mkdir(_uri: string): Promise<string> {
     throw new Error('todo');
   }
@@ -248,15 +240,14 @@ root 名不认识时抛「未知存储根」并附存储根列表；在只读的
 
 ### 宿主控制文件
 
-参考实现在执行点兜底：不管经哪个根，数据目录的 `secrets.yaml` 读写都拒绝，`aalis.config.yaml` 拒绝写入（可以读）；按 (dev, ino) 比对，硬链接与符号链接都挡得住。删除、移动、改名目录，或经 `resolveLocalPath` 以写、删的方式交出目录的本地路径时，子树里含受保护的文件也拒绝（以读的方式交出目录不查子树）。细节见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)。
+参考实现在执行点兜底：不管经哪个根，数据目录的 `secrets.yaml` 读写都拒绝，`aalis.config.yaml` 拒绝写入（可以读）；按 (dev, ino) 比对，硬链接与符号链接都挡得住。删除、移动目录，或经 `resolveLocalPath` 以写的方式交出目录的本地路径时，子树里含受保护的文件也拒绝（以读的方式交出目录不查子树）。细节见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)。
 
 ---
 
 ## 7. 边界与注意事项
 
-1. **rename 仅同目录改名**。同根跨目录移动改用 `move`。
-2. **watch 去抖**：创建、修改与删除报同一种事件。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
-3. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出这个视图（写入不在回合里时它直接返回，不读原文件；原内容经视图的 `stat` 与 `createReadStream` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
+1. **watch 去抖**：创建、修改与删除报同一种事件。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
+2. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出这个视图（写入不在回合里时它直接返回，不读原文件；原内容经视图的 `stat` 与 `createReadStream` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
 
 ---
 

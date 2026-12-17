@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, closeSync, constants, mkdirSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PromptContribution } from '../../packages/api-agent/src/index.js';
@@ -27,6 +28,7 @@ import {
   startReach,
 } from '../fixtures/reach-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 项目指令文件：项目会话里从项目根往下到当前目录，每层目录取插件配置 instructionFiles 里第一个存在的文件，按层次拼进提示词，
@@ -309,12 +311,57 @@ it.skipIf(process.platform !== 'darwin')('判过之后那一层目录被换成�
   const layer = dir(join(dirs.base, 'proj', 'sub'));
   put(join(layer, 'AGENTS.md'), '项目里的');
   put(join(dirs.base, 'elsewhere', 'AGENTS.md'), '别处的');
-  const found = await projectInstructions([layer], ['AGENTS.md'], async path => {
-    rmSync(layer, { recursive: true });
-    symlinkSync(join(dirs.base, 'elsewhere'), layer);
-    return path;
-  }).catch(() => []);
+  const found = await projectInstructions(
+    [layer],
+    ['AGENTS.md'],
+    async path => {
+      rmSync(layer, { recursive: true });
+      symlinkSync(join(dirs.base, 'elsewhere'), layer);
+      return path;
+    },
+    { warn: () => {} },
+  ).catch(() => []);
   expect(found.map(each => each.text)).not.toContain('别处的');
+});
+
+it('判过之后指令文件被换成命名管道：不挂住，那一层不带', async () => {
+  const layer = dir(join(dirs.base, 'proj'));
+  const file = put(join(layer, 'AGENTS.md'), '项目里的');
+  try {
+    const found = await within(
+      projectInstructions(
+        [layer],
+        ['AGENTS.md'],
+        async path => {
+          rmSync(path);
+          execFileSync('mkfifo', [path]);
+          return path;
+        },
+        { warn: () => {} },
+      ),
+      2000,
+    );
+    expect(found).toEqual([]);
+  } finally {
+    // 挂住的读在等写入方：打开写端放它走
+    try {
+      closeSync(openSync(file, constants.O_WRONLY | constants.O_NONBLOCK));
+    } catch {}
+  }
+});
+
+it('超过 1 MiB 的指令文件不读，记一条 warn 写明是哪个文件；正好 1 MiB 的照读', async () => {
+  const big = put(join(dirs.base, 'big', 'AGENTS.md'), 'x'.repeat(1024 * 1024 + 1));
+  const exact = put(join(dirs.base, 'exact', 'AGENTS.md'), 'y'.repeat(1024 * 1024));
+  const warns: unknown[][] = [];
+  const found = await projectInstructions(
+    [join(dirs.base, 'big'), join(dirs.base, 'exact')],
+    ['AGENTS.md'],
+    async path => path,
+    { warn: (...args: unknown[]) => void warns.push(args) },
+  );
+  expect(found.map(each => [each.path, each.text.length])).toEqual([[exact, 1024 * 1024]]);
+  expect(warns).toEqual([[expect.stringContaining(big)]]);
 });
 
 describe('项目指令文件名的配置', () => {

@@ -159,14 +159,6 @@ export interface StorageService {
   readFileRange?(uri: string, start: number, end: number): Promise<Buffer>;
   createReadStream(uri: string): Promise<StorageReadStreamResult>;
   writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void>;
-  rename(uri: string, newName: string): Promise<string>;
-  /**
-   * 移动/重命名到任意目标 URI（可跨目录，须同存储根）。自动创建目标父目录，
-   * 目标已存在则拒绝（不覆盖）。底层 fs.rename——原子、零拷贝，大文件也瞬间完成。
-   * 与 `rename`（仅同目录改名、拒绝路径分隔符）的区别：`move` 接受完整目标路径。
-   * 不支持移动的根实现为抛错。
-   */
-  move(fromUri: string, toUri: string): Promise<string>;
   /**
    * 创建目录（递归，自动建所有缺失的父目录；已存在则幂等无操作）。约束在存储根内
    * （拒宿主绝对路径 / `..` 逃逸）。返回创建的目录 URI。
@@ -181,7 +173,7 @@ export interface StorageService {
    * 注意：解析过程会校验目标位于声明的根内，但**不会限制后续子进程的访问范围**。
    * 调用方必须自觉只把这条路径用作"工作目录/起点"，不要把它当成沙箱边界。
    */
-  resolveLocalPath?(uri: string, access?: 'read' | 'write' | 'delete'): Promise<string>;
+  resolveLocalPath?(uri: string, access?: 'read' | 'write'): Promise<string>;
   /**
    * 监听某个 URI（文件或目录）下的变化。返回取消监听的函数。
    *
@@ -379,8 +371,6 @@ function pluginDir(methods: StorageMethods, root: string, dir: string): PluginDi
     readFileRange: (path, start, end) => methods.readFileRange(uri(path), start, end),
     createReadStream: path => methods.createReadStream(uri(path)),
     writeFile: (path, data, options) => methods.writeFile(uri(path), data, options),
-    rename: (path, newName) => methods.rename(uri(path), newName),
-    move: (from, to) => methods.move(uri(from), uri(to)),
     mkdir: path => methods.mkdir(uri(path)),
     delete: path => methods.delete(uri(path)),
     resolveLocalPath: (path, access) => methods.resolveLocalPath(uri(path), access),

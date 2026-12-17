@@ -71,7 +71,7 @@ interface ReachInput {
   tier: AccessTier;                     // 这个会话生效的档位、要人批时与联网的设置
   onBoundary: BoundaryPolicy;
   network: NetworkSetting;
-  place: { home: string };              // 主目录：场所的文件夹
+  home: string;                         // 主目录：场所的文件夹
   extraRoots: readonly string[];        // 会话所在场所的附加可写目录
   gitDirs: readonly string[];           // 主目录与附加目录所在仓库的 git 目录（common dir）
   sessionTmp: string;                   // 本会话临时区
@@ -85,6 +85,7 @@ interface CommandLimits {
   seconds: number;                      // 一条命令从起到停最多多少秒，转到后台的接着算
   cpuSeconds: number;                   // 每个进程最多用多少秒 CPU
   bytes: number;                        // folders 合计最多多少字节，单个文件也不超过它
+  entries: number;                      // folders 下合计最多多少项（文件、目录与别的项各算一个）
   folders: readonly string[];           // 量大小的目录：宿主给这个会话建的可写处
 }
 
@@ -99,7 +100,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读只放的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`：读限在围栏内的档位必有，读只放这些根；别的档位没有）；不另申请时联不联网 `network`（命令与交联网判定的工具）（`traits` 里有 `network` 时按设置，设置取 `tier` 时照 `traits`；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
-**这份触及的受保护清单**：`LocalReach.lists` 是输入的两张清单，只有写要批的另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面写了就会被执行或读作配置的地方（`GIT_DIR_LANDING`，见下文「两张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 也算（按名字写的），`.git` 与这些 git 目录里的除外。
+**这份触及的受保护清单**：`LocalReach.lists` 由输入的两张清单得来。读写都要批的一张，输入的各条都添上本会话临时区作例外。只有写要批的一张，输入的各条按原来的次序在前，其中写着 `GIT_DIR_LANDING` 的添上 `gitDirs` 里的各个 git 目录作例外（这些目录由下面另补的各条管）；输入的各条之后按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面写了就会被执行或读作配置的地方（`GIT_DIR_LANDING`，见下文「两张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 也算（按名字写的），`.git` 与这些 git 目录里的除外。
 
 **要判的目标**：
 
@@ -239,7 +240,7 @@ function isReachCredential(value: unknown): value is ReachCredential;
 - `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`limits`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取；整个换掉的取上级的真实路径接上最后一段，最后一段是链接时不跟随，判的是链接本身，与存储移动、删除的是同一个路径），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为档位许可这一项（判定放行），要问的不在范围内、带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
-- `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件实际占用的空间合计（每个文件取分到的块与大小里大的：macOS 上资源派生里的字节只算在块数里，稀疏文件的块比大小少；不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计一超过 `bytes` 就停下不再往下量，判不行，回量了哪些、上限、先删掉用不着的文件；读不了的目录（没有权限、路径超过长度上限等）量不出，不当成空的放过：判不行，写明是哪一个，并写明用文件工具删掉它在文件夹下的第一层再执行。同时在量的项有上限，判定交回时没有还在走的量。
+- `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件实际占用的空间合计（每个文件取分到的块与大小里大的：macOS 上资源派生里的字节只算在块数里，稀疏文件的块比大小少）与其下的项数（文件、目录与别的项各算一个；不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计的大小超过 `bytes` 或项数超过 `entries` 就停下不再往下量，判不行，回量了哪些、超的是哪一项与它的上限、先删掉用不着的；目录按句柄逐批读，读出的名字一超过 `entries` 就不再读，量的开销以项数上限为界；读不了的目录（没有权限、路径超过长度上限等）量不出，不当成空的放过：判不行，写明是哪一个，并写明用文件工具删掉它在文件夹下的第一层再执行。同时在量的项有上限，判定交回时没有还在走的量。
 - `allows` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的认，要问的与拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径；终端设备写明命令在沙箱里跑的档位读写不了。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（在用户主目录下取；工作区的会话在沙箱里跑的命令，另按场所的目录取，认得到项目里按目录选的工具链），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。

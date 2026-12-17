@@ -268,7 +268,7 @@ export interface ReachInput {
   readonly onBoundary: BoundaryPolicy;
   readonly network: NetworkSetting;
   /** 场所的主目录，即场所的文件夹：窗口是它在场所目录下的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录 */
-  readonly place: { readonly home: string };
+  readonly home: string;
   /** 会话所在场所的附加可写目录 */
   readonly extraRoots: readonly string[];
   /** 主目录与附加目录所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，里面只有写要批的除外 */
@@ -295,6 +295,8 @@ export interface CommandLimits {
   readonly cpuSeconds: number;
   /** folders 合计最多多少字节，单个文件也不超过它 */
   readonly bytes: number;
+  /** folders 下合计最多多少项（文件、目录与别的项各算一个） */
+  readonly entries: number;
   /** 量大小的目录：宿主给这个会话建的可写处（聊天窗口的文件夹、本会话临时区）；owner 加的附加目录不量 */
   readonly folders: readonly string[];
 }
@@ -362,7 +364,7 @@ export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
   if (traits.exec === 'none') return NO_LOCAL_EFFECT;
   const byTier = traits.exec === 'sandbox' ? traits.network : undefined;
-  const { home } = input.place;
+  const { home } = input;
   const fence = [...new Set([home, ...input.extraRoots])];
   const fenced = [...new Set([...fence, ...input.gitDirs, input.sessionTmp])];
   const workRoots = traits.write === 'fence' ? fence : [];

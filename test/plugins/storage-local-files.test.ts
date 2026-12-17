@@ -72,22 +72,33 @@ let duringSnapshot: ((op: string) => void) | undefined;
 /** 凭据规整要判的路径时另做的一步（取过真实路径之后、判之前），收规整后的路径 */
 let duringJudge: ((path: string) => void) | undefined;
 /**
- * 系统调用的替身照真实实现做，另记下打开的文件，查属性、列目录之后另做 after（收调用名与交给它的路径）：在视图的两个系统调用
- * 之间插进一步
+ * 系统调用的替身照真实实现做，另记下打开的文件、取过真实路径的路径与同时在途的查属性个数，查属性、列目录之后另做 after（收调用名
+ * 与交给它的路径）：在视图的两个系统调用之间插进一步
  */
 const fsCalls = vi.hoisted(() => ({
   after: undefined as ((call: 'stat' | 'readdir', path: string) => void) | undefined,
   opened: [] as FileHandle[],
+  realpaths: [] as string[],
+  stats: { now: 0, max: 0 },
 }));
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...fs,
     stat: (async (...args: Parameters<typeof fs.stat>) => {
-      const result = await fs.stat(...args);
-      fsCalls.after?.('stat', String(args[0]));
-      return result;
+      fsCalls.stats.max = Math.max(fsCalls.stats.max, ++fsCalls.stats.now);
+      try {
+        const result = await fs.stat(...args);
+        fsCalls.after?.('stat', String(args[0]));
+        return result;
+      } finally {
+        fsCalls.stats.now--;
+      }
     }) as typeof fs.stat,
+    realpath: (async (...args: Parameters<typeof fs.realpath>) => {
+      fsCalls.realpaths.push(String(args[0]));
+      return fs.realpath(...args);
+    }) as typeof fs.realpath,
     readdir: (async (...args: Parameters<typeof fs.readdir>) => {
       const result = await fs.readdir(...args);
       fsCalls.after?.('readdir', String(args[0]));
@@ -149,15 +160,19 @@ async function text(stream: NodeJS.ReadableStream): Promise<string> {
   return out;
 }
 
-/** 项目工作区的一张凭据：附加目录 extraRoots */
-function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachCredential {
+/** 项目工作区的一张凭据：附加目录 extraRoots；要判的路径经 canonical 规整，缺省取真实路径 */
+function credentialOf(
+  tier: AccessTier,
+  input: Partial<ReachInput> = {},
+  canonical = (path: string) => realOf(path, process.platform),
+): ReachCredential {
   return issueCredential(
     () =>
       resolveReach({
         tier,
         onBoundary: 'ask',
         network: 'tier',
-        place: { home: project },
+        home: project,
         extraRoots: [],
         gitDirs: [],
         sessionTmp: join(paths.tmp, 'sessions', 'x'),
@@ -173,7 +188,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
       owner: true,
       baseEnv: async () => ({}),
       canonical: async path => {
-        const real = await realOf(path, process.platform);
+        const real = await canonical(path);
         duringJudge?.(real);
         return real;
       },
@@ -305,6 +320,20 @@ describe('本机文件视图', () => {
       ['é.md', join(project, 'é.md'), false],
       ['f.md', join(project, 'f.md'), false],
     ]);
+  });
+
+  it('列目录：不是链接的项直接拼出路径、不取真实路径，链接才取；一批里的项同时判、取属性，同时在途的至多 16 个', async () => {
+    for (let i = 0; i < 40; i++) writeFileSync(join(project, `f${i}`), '');
+    symlinkSync(join(project, 'f0'), join(project, 'link'));
+    // 凭据原样认路径：取真实路径的只有视图自己
+    const files = storage.local!(credentialOf('isolated', {}, async path => path));
+    fsCalls.realpaths = [];
+    fsCalls.stats.max = 0;
+    const entries = await files.list(project);
+    expect(entries).toHaveLength(41);
+    expect(fsCalls.realpaths.filter(path => path.startsWith(`${project}/`))).toEqual([join(project, 'link')]);
+    expect(fsCalls.stats.max).toBeGreaterThan(1);
+    expect(fsCalls.stats.max).toBeLessThanOrEqual(16);
   });
 
   it('移动两端与删除按整个换掉判：装着受保护路径里某个具体位置的目录删不得、移不得，里面别的照常', async () => {
@@ -533,51 +562,24 @@ describe('本机文件视图', () => {
     await expect(storage.delete('tmp:/sessions/..')).rejects.toThrow('不能删除根目录');
   });
 
-  it('存储地址的改名与移动不跟随源的最后一段链接：动的是链接本身，它指到的不动', async () => {
-    mkdirSync(join(paths.tmp, 'real'));
-    writeFileSync(join(paths.tmp, 'real', 'x'), 'x');
-    symlinkSync(join(paths.tmp, 'real'), join(paths.tmp, 'l1'));
-    symlinkSync(join(paths.tmp, 'real'), join(paths.tmp, 'l2'));
-    await storage.move('tmp:/l1', 'tmp:/m/l1');
-    await storage.rename('tmp:/l2', 'n');
-    expect(lstatSync(join(paths.tmp, 'm', 'l1')).isSymbolicLink()).toBe(true);
-    expect(lstatSync(join(paths.tmp, 'n')).isSymbolicLink()).toBe(true);
-    expect(readFileSync(join(paths.tmp, 'real', 'x'), 'utf8')).toBe('x');
-  });
-
-  it('存储地址的删除与移动：源的上级经链接落到根外的拒，`..` 越到根外再经链接绕回根里的也拒', async () => {
+  it('存储地址的删除：源的上级经链接落到根外的拒，`..` 越到根外再经链接绕回根里的也拒', async () => {
     writeFileSync(join(outside, 'o'), 'o');
     writeFileSync(join(paths.tmp, 'f'), 'f');
     symlinkSync(outside, join(paths.tmp, 'out'));
     symlinkSync(paths.tmp, join(data, 'back'));
     for (const from of ['out/o', '../back/f']) {
       await expect(storage.delete(`tmp:/${from}`)).rejects.toThrow('路径不合法');
-      await expect(storage.move(`tmp:/${from}`, 'tmp:/g')).rejects.toThrow('路径不合法');
     }
     expect(readFileSync(join(outside, 'o'), 'utf8')).toBe('o');
     expect(readFileSync(join(paths.tmp, 'f'), 'utf8')).toBe('f');
   });
 
-  it('存储地址的删除与移动：源的上级经根里的链接仍落在根里的照常', async () => {
+  it('存储地址的删除：源的上级经根里的链接仍落在根里的照常', async () => {
     mkdirSync(join(paths.tmp, 'real'));
-    for (const name of ['a', 'b', 'c']) writeFileSync(join(paths.tmp, 'real', name), name);
+    for (const name of ['a', 'b']) writeFileSync(join(paths.tmp, 'real', name), name);
     symlinkSync(join(paths.tmp, 'real'), join(paths.tmp, 'alias'));
     await storage.delete('tmp:/alias/a');
-    await storage.move('tmp:/alias/c', 'tmp:/c2');
     expect(readdirSync(join(paths.tmp, 'real'))).toEqual(['b']);
-    expect(readFileSync(join(paths.tmp, 'c2'), 'utf8')).toBe('c');
-  });
-
-  it('存储地址的移动：源不存在时报不存在，不建目标的上级', async () => {
-    await expect(storage.move('tmp:/none', 'tmp:/nd/x')).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(existsSync(join(paths.tmp, 'nd'))).toBe(false);
-  });
-
-  it('存储地址的改名：新名字已在时拒，那份不动', async () => {
-    writeFileSync(join(paths.tmp, 'a'), 'a');
-    writeFileSync(join(paths.tmp, 'b'), 'b');
-    await expect(storage.rename('tmp:/a', 'b')).rejects.toThrow('目标名称已存在');
-    expect(readFileSync(join(paths.tmp, 'b'), 'utf8')).toBe('b');
   });
 
   it('存储地址的写入与以写的方式交出本地路径：最后一段是链接的拒', async () => {
@@ -749,23 +751,6 @@ describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级�
       }
     }
     expect(readdirSync(outside)).toHaveLength(100);
-  });
-
-  it.each([
-    ['改名', () => storage.rename('tmp:/box/f', 'g')],
-    ['移动', () => storage.move('tmp:/box/f', 'tmp:/moved/f')],
-  ])('存储地址的%s：判过之后源的上级换成指到外面的链接，外面的文件不动', async (_op, act) => {
-    mkdirSync(join(paths.tmp, 'box'));
-    writeFileSync(join(paths.tmp, 'box', 'f'), 'in');
-    writeFileSync(join(outside, 'f'), 'K');
-    // 查宿主控制文件时取源的身份，取完把 box 换成指到外面的链接
-    fsCalls.after = (call, path) => {
-      if (call !== 'stat' || path !== join(paths.tmp, 'box', 'f')) return;
-      fsCalls.after = undefined;
-      swapForLink(join(paths.tmp, 'box'), outside);
-    };
-    await expect(act()).rejects.toMatchObject({ code: 'ELOOP' });
-    expect(readdirSync(outside)).toEqual(['f']);
   });
 
   it('只删空目录：不删链接指向的目录里的同名空目录', async () => {

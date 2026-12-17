@@ -51,11 +51,9 @@ interface StorageService {
   readFileRange?(uri: string, start: number, end: number): Promise<Buffer>;
   createReadStream(uri: string): Promise<StorageReadStreamResult>;
   writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void>;
-  rename(uri: string, newName: string): Promise<string>;
-  move(fromUri: string, toUri: string): Promise<string>;
   mkdir(uri: string): Promise<string>;
   delete(uri: string): Promise<void>;
-  resolveLocalPath?(uri: string, access?: 'read' | 'write' | 'delete'): Promise<string>;
+  resolveLocalPath?(uri: string, access?: 'read' | 'write'): Promise<string>;
   watch?(uri: string, listener: StorageWatchListener): StorageUnwatch;
   local?(credential: ReachCredential): LocalFiles; // 见下文「本机文件视图」
 }
@@ -163,7 +161,7 @@ function localCall(
 
 ## 权限
 
-`logs` 只读：写、删、改名、移动、建目录与 `resolveLocalPath(uri, 'write' | 'delete')` 都抛错（参考实现为「存储根 logs 只读」）。其余各根对所有调用方都可读、可写、可删，写什么、删什么由各工具自己的门槛把关。
+`logs` 只读：写、删、建目录与 `resolveLocalPath(uri, 'write')` 都抛错（参考实现为「存储根 logs 只读」）。其余各根对所有调用方都可读、可写、可删，写什么、删什么由各工具自己的门槛把关。
 
 ## 实现者
 

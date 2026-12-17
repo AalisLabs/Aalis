@@ -499,12 +499,12 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
     expect(credential.limits).toBeUndefined();
   });
 
-  it('合计超过上限：执行命令拒，回量了哪些、上限、怎么腾；没超放行；不存在的目录按 0；只判别的目标时不量', async () => {
+  it('合计的大小超过上限：执行命令拒，回量了哪些、超的是大小、上限、怎么腾；没超放行；不存在的目录按 0；只判别的目标时不量', async () => {
     fill();
     const gone = join(dir, 'gone');
     expect(await limited('isolated', 8192, [dir, gone]).require([EXEC])).toEqual({
       allowed: false,
-      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计超过上限 8.0 KB；先删掉里面用不着的文件再执行`,
+      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计超过大小上限 8.0 KB；先删掉里面用不着的文件再执行`,
     });
     expect(await limited('isolated', 8192).require([READ])).toEqual({ allowed: true });
     expect(await limited('isolated', 12288).require([EXEC])).toEqual({ allowed: true });

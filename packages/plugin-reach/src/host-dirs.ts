@@ -177,15 +177,15 @@ export async function ensureDir(path: string, mode?: number): Promise<void> {
 /**
  * 目录所在仓库的 git 目录（common dir）：从目录往上找 `.git`。目录形式的就是它；文件形式的只认 worktree 与子模块（见
  * {@link linkedGitDir}），分开放的 git 目录这类不认；是符号链接或别的东西的不认。找到的不像 git 目录（没有 HEAD 与 objects）的不算，免得一个
- * `.git` 把任意目录指成可写；不论算不算，找到 `.git` 就不再往上找外层仓库。走到 stops 里的目录就停，不看它与它上面的 `.git`。
+ * `.git` 把任意目录指成可写；不论算不算，找到 `.git` 就不再往上找外层仓库。走到 stop 就停，不看它与它上面的 `.git`。
  * 不在仓库里时为 undefined。
  * dir 是激活时定下（或登记时记下）的真实路径，沙箱里可写，运行中可能被挪走、换成指到别处的链接或改成进不去：读盘一律经
  * {@link noFollow}，dir 不再是原处的目录、或读不了（没有权限、路径上有链接）时不算在仓库里，不跟过去，也不改从上级找（上级里
  * 的仓库不是原来那一个）。交回的路径没有经过链接，与围栏的根是同一种写法
  */
-export async function gitDirOf(dir: string, stops: readonly string[]): Promise<string | undefined> {
+export async function gitDirOf(dir: string, stop: string): Promise<string | undefined> {
   if (!(await entryAt(dir))?.isDirectory()) return undefined;
-  for (let at = dir; !stops.includes(at); at = dirname(at)) {
+  for (let at = dir; at !== stop; at = dirname(at)) {
     const dotGit = join(at, '.git');
     const entry = await entryAt(dotGit);
     if (entry !== undefined) {

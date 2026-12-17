@@ -57,6 +57,9 @@ export default defineLocale<Source>()({
   limitFolderLabel: 'Isolated tier: folder size limit (MB)',
   limitFolderDescription:
     'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories are not counted',
+  limitFolderEntriesLabel: 'Isolated tier: folder entry limit',
+  limitFolderEntriesDescription:
+    'How many entries the chat window folder and the session temp area may hold together in the isolated tier, each file, folder or other entry counting as one: counted along with the size before each command starts, which is refused when over. Extra directories are not counted',
   instructionFilesLabel: 'Project instruction file names',
   instructionFilesDescription:
     "In project sessions, each folder from the project root down to the current folder contributes the first of these files that exists, and they go into her prompt layer by layer; the AALIS.md in this plugin's content folder (self/reach/) is global, comes first and is likewise read only in project sessions. One file name per line, earlier ones are tried first. Adding a file here does not protect it: for her to ask before changing it, add it to the paths needing approval to write as well",
@@ -78,6 +81,9 @@ export default defineLocale<Source>()({
   guardEnv: '.env files',
   guardEnvNote:
     'Files and folders anywhere whose names start with .env, except .env.example, .env.sample and .env.template',
+  guardProcessEnv: 'Process environment',
+  guardProcessEnvNote:
+    "environ of every process and thread under /proc (/proc/<pid>/environ, /proc/<pid>/task/<tid>/environ), Aalis's own environment variables and the secrets in them included; /proc/self and /proc/thread-self land here by their real paths",
   guardBrowsers: 'Browser data',
   guardBrowsersNote: 'Settings and data of common browsers: cookies, history, saved passwords',
   guardOtherApps: "Other apps' data",

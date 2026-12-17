@@ -164,7 +164,7 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
         { under: app, rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
       ],
     };
-    const p = sandboxPolicyOf(reachOf({ place: { home: W }, lists }));
+    const p = sandboxPolicyOf(reachOf({ home: W, lists }));
     expect(run(p, `mv '${app}' '${join(W, 'app2')}'`).status).not.toBe(0);
     expect(run(p, `mv '${join(app, 'packages')}' '${join(app, 'pk')}'`).status).not.toBe(0);
     const moved = join(W, 'moved');

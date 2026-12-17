@@ -81,19 +81,20 @@ export const SESSION_TMP = `${PATHS.tmp}/sessions/7331`;
 export const PROXY = { port: 49152 };
 
 /** 默认工作区：主目录是 owner 本机的默认工作区目录 */
-export const DEFAULT_PLACE = { home: PATHS.workspace };
+export const DEFAULT_HOME = PATHS.workspace;
 
 /** 命令的上限：属性 limited 的档位带上（量大小的目录在本会话临时区） */
 export const LIMITS: CommandLimits = {
   seconds: 1800,
   cpuSeconds: 600,
   bytes: 1024 * 1024 * 1024,
+  entries: 50_000,
   folders: [SESSION_TMP],
 };
 
 /** 项目工作区：主目录是登记的目录；附加可写目录与仓库的 git 目录 */
 export const PROJECT = {
-  place: { home: '/u/code/proj' },
+  home: '/u/code/proj',
   extraRoots: ['/u/extra'],
   gitDirs: ['/u/code/proj/.git'],
 } satisfies Partial<ReachInput>;
@@ -104,7 +105,7 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     tier: 'workspace',
     onBoundary: 'ask',
     network: 'tier',
-    place: DEFAULT_PLACE,
+    home: DEFAULT_HOME,
     extraRoots: [],
     gitDirs: [],
     sessionTmp: SESSION_TMP,

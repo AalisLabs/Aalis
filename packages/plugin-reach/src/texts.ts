@@ -52,6 +52,9 @@ const SOURCE = {
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
   limitFolderDescription:
     '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录不量',
+  limitFolderEntriesLabel: '隔离档：文件夹项数上限',
+  limitFolderEntriesDescription:
+    '隔离档里聊天窗口的文件夹与本会话临时区下合计最多多少项，文件、目录与别的项各算一个：每条命令起之前与大小一起量，超了不执行。附加目录不量',
   instructionFilesLabel: '项目指令文件名',
   instructionFilesDescription:
     '项目会话里，从项目根往下到当前目录，每层目录取这里第一个存在的文件，按层次放进她的提示词；本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前，也只在项目会话里读。一行一个文件名，写在前面的先取。加进这里的文件不会因此受保护：要她改它之前先申请，就把它也加进只有写要批的路径',
@@ -72,6 +75,9 @@ const SOURCE = {
   guardKeychainNote: '~/Library/Keychains',
   guardEnv: '.env 文件',
   guardEnvNote: '各处名字以 .env 开头的文件与目录，.env.example、.env.sample、.env.template 除外',
+  guardProcessEnv: '进程的环境变量',
+  guardProcessEnvNote:
+    '/proc 下各进程与各线程的 environ（/proc/<进程号>/environ、/proc/<进程号>/task/<线程号>/environ），含 Aalis 自己的环境变量与里面的密钥；/proc/self、/proc/thread-self 按真实路径落在这里',
   guardBrowsers: '浏览器资料',
   guardBrowsersNote: '常见浏览器的配置与数据：Cookie、历史、保存的密码',
   guardOtherApps: '别的应用的数据',

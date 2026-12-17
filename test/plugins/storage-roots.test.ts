@@ -87,7 +87,7 @@ describe('storage-local 的固定根表', () => {
     expect(app.bind({ services }).services.use.get(storageService)).toBeUndefined();
   });
 
-  it('logs 只读：写、建目录、改名、移动、删与按写解析都拒；其余各根可写可删', async () => {
+  it('logs 只读：写、建目录、删与按写解析都拒；其余各根可写可删', async () => {
     await start();
     mkdirSync(join(home, 'logs'), { recursive: true });
     writeFileSync(join(home, 'logs', 'a.log'), 'x');
@@ -95,8 +95,6 @@ describe('storage-local 的固定根表', () => {
     for (const attempt of [
       () => storage.writeFile('logs:/b.log', 'x'),
       () => storage.mkdir('logs:/d'),
-      () => storage.rename('logs:/a.log', 'c.log'),
-      () => storage.move('logs:/a.log', 'logs:/c.log'),
       () => storage.delete('logs:/a.log'),
       async () => storage.resolveLocalPath?.('logs:/a.log', 'write'),
     ]) {

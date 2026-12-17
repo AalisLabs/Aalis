@@ -351,46 +351,6 @@ class ScopedStorageService implements StorageService {
     this.logger.info(`storage.write ${toUri(this.root.name, relPath)} size=${Buffer.byteLength(data)}`);
   }
 
-  async rename(uri: string, newName: string): Promise<string> {
-    if (!newName || newName.includes('/') || newName.includes('\\') || newName === '.' || newName === '..') {
-      throw new TextError(t('badFileName'));
-    }
-    const relPath = this.parseSelfUri(uri);
-    this.requireWritable();
-    if (!relPath) throw new TextError(t('renameRoot'));
-    const abs = await this.resolveEntry(relPath);
-    const newRel = normalizeRelPath(`${dirname(relPath) === '.' ? '' : dirname(relPath)}/${newName}`);
-    const target = await this.resolveForWrite(newRel);
-    await this.guard.check(abs, 'write', true);
-    await this.guard.check(target, 'write');
-    if (await lstatOf(target)) throw new TextError(t('nameExists'));
-    await rename(noFollow(abs), target);
-    this.logger.info(`storage.rename ${toUri(this.root.name, relPath)} -> ${toUri(this.root.name, newRel)}`);
-    return toUri(this.root.name, newRel);
-  }
-
-  /**
-   * 移动/重命名到完整目标路径（可跨目录，须同根）。自动建目标父目录，目标已存在拒绝。
-   * parseSelfUri 对两端都校验根归属——跨根天然被拒；resolveEntry/resolveForWrite
-   * 各自 isInside 约束在根内——宿主绝对路径与 `..` 逃逸都被挡（与其它写操作同防护）。
-   */
-  async move(fromUri: string, targetUri: string): Promise<string> {
-    const fromRel = this.parseSelfUri(fromUri);
-    const toRel = this.parseSelfUri(targetUri); // 跨根 → root 不匹配抛错
-    this.requireWritable();
-    if (!fromRel) throw new TextError(t('moveRoot'));
-    if (!toRel) throw new TextError(t('targetRoot'));
-    const absFrom = await this.resolveEntry(fromRel);
-    const absTo = await this.resolveForWrite(toRel);
-    await this.guard.check(absFrom, 'write', true);
-    await this.guard.check(absTo, 'write');
-    if (await lstatOf(absTo)) throw new TextError(t('targetExists'));
-    await mkdir(dirname(absTo), { recursive: true }); // 自动建目标父目录（同 writeFile 语义）
-    await rename(noFollow(absFrom), absTo); // fs.rename：原子、跨目录、零拷贝
-    this.logger.info(`storage.move ${toUri(this.root.name, fromRel)} -> ${toUri(this.root.name, toRel)}`);
-    return toUri(this.root.name, toRel);
-  }
-
   /**
    * 递归创建目录（自动建缺失父目录；已存在则幂等）。resolveForWrite 约束在根内
    * （宿主绝对路径 / `..` 逃逸 / symlink 都被挡），与其它写操作同防护。
@@ -417,13 +377,14 @@ class ScopedStorageService implements StorageService {
     this.logger.info(`storage.delete ${toUri(this.root.name, relPath)}`);
   }
 
-  async resolveLocalPath(uri: string, access: 'read' | 'write' | 'delete' = 'read'): Promise<string> {
+  async resolveLocalPath(uri: string, access: 'read' | 'write' = 'read'): Promise<string> {
     const relPath = this.parseSelfUri(uri);
-    if (access !== 'read') this.requireWritable();
-    const abs = access === 'write' ? await this.resolveForWrite(relPath) : await this.resolveExisting(relPath);
-    // 以写、删的方式交出目录时连子树一起查。以读的方式交出目录（命令的工作目录等）不查子树：拿到目录的工具
+    const write = access === 'write';
+    if (write) this.requireWritable();
+    const abs = write ? await this.resolveForWrite(relPath) : await this.resolveExisting(relPath);
+    // 以写的方式交出目录时连子树一起查。以读的方式交出目录（命令的工作目录等）不查子树：拿到目录的工具
     // 本来就能按绝对路径读任何文件，挡它们靠沙箱对读写都要批的路径的拒读，在这里拒只会让数据目录的上级目录用不了
-    await this.guard.check(abs, access === 'read' ? 'read' : 'write', access !== 'read');
+    await this.guard.check(abs, access, write);
     this.logger.debug(`storage.resolveLocalPath ${toUri(this.root.name, relPath)} access=${access}`);
     return abs;
   }
@@ -530,7 +491,7 @@ class ScopedStorageService implements StorageService {
   }
 
   /**
-   * 删除、改名与移动的源：上级取真实路径、核在根内，接上最后一段，最后一段不跟随（是链接时动的是链接本身）；不存在时抛 ENOENT
+   * 删除的目标：上级取真实路径、核在根内，接上最后一段，最后一段不跟随（是链接时删的是链接本身）；不存在时抛 ENOENT
    */
   private async resolveEntry(relPath: string): Promise<string> {
     const lexical = resolve(this.root.realPath, relPath);
@@ -699,14 +660,21 @@ class LocalView implements LocalFiles {
   async list(path: string): Promise<LocalEntry[]> {
     const dir = await this.readable(path);
     if (!(await stat(noFollow(dir))).isDirectory()) throw new TextError(t('notDirectory'));
+    // dir 是判过的真实路径，它下面不是链接的项直接拼就是真实路径，只有链接取真实路径。断掉的链接、读不了的跳过；跟随链接后读
+    // 不得的（读写都要批的、指到范围外的）不列。一批 LIST_STATS 项同时判、取属性，按目录里的次序收
+    const items = await readdir(noFollow(dir), { withFileTypes: true });
     const entries: LocalEntry[] = [];
-    for (const name of await readdir(noFollow(dir))) {
-      const child = join(dir, name);
-      // 断掉的链接、读不了的跳过；跟随链接后读不得的（读写都要批的、指到范围外的）不列
-      const real = await realpath(child).catch(() => undefined);
-      if (real === undefined || !(await this.credential.allows('read', real))) continue;
-      const s = await stat(noFollow(real)).catch(() => undefined);
-      if (s) entries.push(localEntry(name, child, s));
+    for (let start = 0; start < items.length; start += LIST_STATS) {
+      const batch = await Promise.all(
+        items.slice(start, start + LIST_STATS).map(async item => {
+          const child = join(dir, item.name);
+          const real = item.isSymbolicLink() ? await realpath(child).catch(() => undefined) : child;
+          if (real === undefined || !(await this.credential.allows('read', real))) return undefined;
+          const s = await stat(noFollow(real)).catch(() => undefined);
+          return s && localEntry(item.name, child, s);
+        }),
+      );
+      for (const entry of batch) if (entry) entries.push(entry);
     }
     return entries.sort(dirsFirstByName);
   }
@@ -917,20 +885,13 @@ class LocalStorage implements StorageService {
   writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions) {
     return this.route(uri).writeFile(uri, data, options);
   }
-  rename(uri: string, newName: string) {
-    return this.route(uri).rename(uri, newName);
-  }
-  /** 只在同一个根里移动：目标的根由那个根自己核对 */
-  move(fromUri: string, toUri: string) {
-    return this.route(fromUri).move(fromUri, toUri);
-  }
   mkdir(uri: string) {
     return this.route(uri).mkdir(uri);
   }
   delete(uri: string) {
     return this.route(uri).delete(uri);
   }
-  resolveLocalPath(uri: string, access?: 'read' | 'write' | 'delete') {
+  resolveLocalPath(uri: string, access?: 'read' | 'write') {
     return this.route(uri).resolveLocalPath(uri, access);
   }
   watch(uri: string, listener: StorageWatchListener) {

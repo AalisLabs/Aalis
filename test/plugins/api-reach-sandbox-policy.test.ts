@@ -11,7 +11,7 @@ import {
   sandboxPolicyOf,
   withApproved,
 } from '../../packages/api-reach/src/index.js';
-import { DEFAULT_PLACE, LISTS, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { DEFAULT_HOME, LISTS, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
@@ -120,18 +120,18 @@ describe('工作区档', () => {
   });
 
   it('主目录就是运行中的安装集时，Aalis 的程序拒写，源码照写', () => {
-    const running = sandboxPolicyOf(reachOf({ place: { home: '/opt/aalis' } }));
+    const running = sandboxPolicyOf(reachOf({ home: '/opt/aalis' }));
     expect(canWrite(running, '/opt/aalis/packages/core/src/index.ts')).toBe(true);
     expect(canWrite(running, '/opt/aalis/node_modules/x/index.js')).toBe(false);
     expect(canWrite(running, '/opt/aalis/packages/core/dist/index.js')).toBe(false);
   });
 
   it('整个换掉就换掉了写成具体位置的条目的目录写不了（改名、删除、新建）：安装集、packages 与各包的目录、git 目录的上级；里面照写，可写的根外的不列', () => {
-    const running = sandboxPolicyOf(reachOf({ place: { home: '/opt/aalis' } }));
+    const running = sandboxPolicyOf(reachOf({ home: '/opt/aalis' }));
     for (const path of ['/opt/aalis', '/opt/aalis/packages', '/opt/aalis/packages/core'])
       expect(canWrite(running, path), path).toBe(false);
     expect(canWrite(running, '/opt/aalis/packages/core/src')).toBe(true);
-    const repo = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] }));
+    const repo = sandboxPolicyOf(reachOf({ home: '/u/code/proj', gitDirs: ['/u/code/proj/meta/gitdir'] }));
     expect(canWrite(repo, '/u/code/proj/meta')).toBe(false);
     expect(canWrite(repo, '/u/code/proj/src')).toBe(true);
     expect(repo.writeDeny.some(rule => 'under' in rule && rule.under === '/u/code')).toBe(false);
@@ -148,7 +148,7 @@ describe('工作区档', () => {
         { under: '/u/code/proj/lib', rest: '/x$', byName: true as const },
       ],
     };
-    const policy = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj' }, lists }));
+    const policy = sandboxPolicyOf(reachOf({ home: '/u/code/proj', lists }));
     expect(canWrite(policy, '/u/code/proj/app')).toBe(false);
     expect(canWrite(policy, '/u/code/proj/zz')).toBe(true);
     expect(canWrite(policy, '/u/code/proj/p/q')).toBe(false);
@@ -158,7 +158,7 @@ describe('工作区档', () => {
   });
 
   it('git 目录不叫 .git 时按这份触及的 git 目录拒写钩子与配置，它里面的 HEAD 照常可写', () => {
-    const bare = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] }));
+    const bare = sandboxPolicyOf(reachOf({ home: '/u/code/proj-wt', gitDirs: ['/u/code/proj.git'] }));
     expect(canWrite(bare, '/u/code/proj.git/hooks/pre-commit')).toBe(false);
     expect(canWrite(bare, '/u/code/proj.git/config')).toBe(false);
     expect(canWrite(bare, '/u/code/proj.git/worktrees/wt/HEAD')).toBe(true);
@@ -171,7 +171,7 @@ describe('工作区档', () => {
   it('子模块的 git 目录照常可写，钩子、配置与整个换掉它写不了；上层仓库的 modules 里别的照拒', () => {
     const main = '/u/code/main/.git';
     const sub = `${main}/modules/sub`;
-    const policy = sandboxPolicyOf(reachOf({ place: { home: '/u/code/main/sub' }, gitDirs: [sub] }));
+    const policy = sandboxPolicyOf(reachOf({ home: '/u/code/main/sub', gitDirs: [sub] }));
     for (const path of ['index.lock', 'HEAD', 'objects/ab/cd', 'refs/heads/dev'])
       expect(canWrite(policy, `${sub}/${path}`), path).toBe(true);
     for (const path of [
@@ -307,7 +307,7 @@ describe('这条命令批过的目标', () => {
   });
 
   it('批的是规则所在的那个目录本身（不叫 .git 的 git 目录）：它与里面都放开，它的上级照旧换不掉', () => {
-    const reach = reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] });
+    const reach = reachOf({ home: '/u/code/proj', gitDirs: ['/u/code/proj/meta/gitdir'] });
     const policy = sandboxPolicyOf(reach, [write('/u/code/proj/meta/gitdir')]);
     expect(canWrite(policy, '/u/code/proj/meta/gitdir')).toBe(true);
     expect(canWrite(policy, '/u/code/proj/meta/gitdir/hooks/pre-commit')).toBe(true);
@@ -315,7 +315,7 @@ describe('这条命令批过的目标', () => {
   });
 
   it('按整个换掉批的：换得掉它，里面写成具体位置的照样拒；同类的别处照旧换不掉', () => {
-    const reach = reachOf({ place: { home: '/opt/aalis' } });
+    const reach = reachOf({ home: '/opt/aalis' });
     const whole = (path: string): ReachRequest => ({ effect: 'write', path, whole: true });
     const policy = sandboxPolicyOf(reach, [whole('/opt/aalis/packages/core')]);
     expect(canWrite(policy, '/opt/aalis/packages/core')).toBe(true);
@@ -382,7 +382,7 @@ describe('与工具边界同源', () => {
   // 两张清单在工具边界上是问、在沙箱里是拒，比的是放不放行
   const paths = [
     '/u/code/proj/src/a.ts',
-    DEFAULT_PLACE.home,
+    DEFAULT_HOME,
     '/u/extra/x',
     '/u/code/proj/.git/objects/ab/cd',
     '/u/code/proj/.git/worktrees/wt/HEAD',

@@ -154,8 +154,8 @@ const CATEGORIES: readonly Category[] = [
         '.git-credentials',
         '.docker/config.json',
         '.kube/config',
-        // 放在工具链目录里的凭据：所在目录的 bin 在 PATH 里时整个目录是沙箱放读的工具链目录，这几份另拒。cargo 的发布令牌，
-        // RubyGems 的发布令牌（~/.gem/bin），uv 的凭据库（~/.local/bin 在 PATH 里时放读整个 ~/.local），LM Studio 的凭据
+        // 放在工具自己目录里的凭据：所在目录的 bin 在 PATH 里时整个目录是沙箱放读的工具链目录，这几份另拒。cargo 的发布令牌，
+        // RubyGems 的发布令牌（~/.gem/bin），uv 的凭据库（~/.local/share 下），LM Studio 的凭据
         '.cargo/credentials.toml',
         '.cargo/credentials',
         '.gem/credentials',
@@ -182,6 +182,15 @@ const CATEGORIES: readonly Category[] = [
     rules: () => [
       { pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.(example|sample|template)$' }], byName: true },
     ],
+  },
+  {
+    name: '@process-env',
+    list: 'guardReadWrite',
+    label: t('guardProcessEnv'),
+    description: t('guardProcessEnvNote'),
+    platforms: ['linux'],
+    // 各进程与各线程的环境变量，与读环境变量同一个判法；/proc/self 与 /proc/thread-self 是链接，按真实路径落在这两种写法上
+    rules: () => [{ under: '/proc', rest: '^/[0-9]+/(task/[0-9]+/)?environ$' }],
   },
   {
     name: '@browsers',

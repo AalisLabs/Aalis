@@ -196,7 +196,7 @@ describe('prepareCommand：先交判定，准了再起', () => {
 describe.skipIf(process.platform === 'win32')(
   '命令的上限：凭据带上限时，起命令加时长上限、每个进程的 CPU 秒数与单个文件的大小',
   () => {
-    const LIMITS: CommandLimits = { seconds: 60, cpuSeconds: 7, bytes: 1024 * 9 + 100, folders: [] };
+    const LIMITS: CommandLimits = { seconds: 60, cpuSeconds: 7, bytes: 1024 * 9 + 100, entries: 50_000, folders: [] };
 
     it.each([
       ['本机', { exec: 'host' as const }],
