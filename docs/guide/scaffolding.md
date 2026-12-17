@@ -157,7 +157,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 装了 WebUI 服务的项目另依赖终端客户端 `@aalis/cli`，脚本里加 `aalis`，调它带的 `aalis` 命令。实例跑着时另开一个终端运行 `npm run aalis`，在终端里聊天、应答审批；数据目录的规则同 `index.mjs`，参数同样放在 `--` 之后，如 `npm run aalis -- --profile <名>`。用法见[终端客户端](./terminal.md)。
 
-`package.json` 的依赖版本由脚手架逐包向源的标签查：查到了写 `^<版本>`，查不到的写 `"latest"`（`npm install` 时再取最新）。不给 `--channel` 时只查默认标签 `latest`，装发布者挂在上面的那一版，它带不带预发布号都照装。给了 `--channel` 时连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在查到的版本里取成熟度不低于所给档、按 semver 最高的那一版：成熟度看预发布号的第一段（不分大小写），alpha < beta < rc < 正式版，第一段是别的（如 `next`）的不取，`latest` 指着比所给档更不成熟的版本时也不取它。
+`package.json` 的依赖版本由脚手架逐包向源的标签查：查到了写 `^<版本>`，查不到的写 `"latest"`（`npm install` 时再取最新）。不给 `--channel` 时只查默认标签 `latest`，装发布者挂在上面的那一版，它带不带预发布号都照装。给了 `--channel` 时连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在查到的版本里取成熟度不低于所给档、按 semver 最高的那一版：成熟度看预发布号的第一段（不分大小写），alpha < beta < rc < 正式版，第一段是别的（如 `next`）的不取，`latest` 指着比所给档更不成熟的版本时也不取它。源上没有的标签算没查到，照常在别的标签里选；有一个标签的查询本身失败（连不上、超时、回别的错误码，或回的内容不合格式）时，这个包不按查到的部分选，写 `"latest"`。
 
 结尾打印「下一步」：进目录（跳过了安装的另加 `npm install`）、用到 Ollama 时要下载的模型、`npm start`；装了要密钥的插件时逐个点名哪个插件的哪个键要填，写明启动后在 WebUI 插件区填或填进配置文件（`full` 档另装了不少要手配的插件，点名的不是全部，另写一句其余的启动后在「需要处理」里列出）；最后是[第一次运行](./first-run.md)的地址与装更多插件的办法（`full` 档不写后者）。
 

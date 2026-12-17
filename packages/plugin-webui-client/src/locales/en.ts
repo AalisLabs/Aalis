@@ -158,7 +158,7 @@ export default defineLocale<Source>()({
   marketNoDowngrade: 'Downgrade unavailable',
   marketInstalledVersion: 'Installed',
   marketUpdateVersion: 'Update to this version',
-  marketNoVersions: 'No stable, beta or alpha versions are available from the install registry',
+  marketNoVersions: 'The install registry has no versions in this release channel',
   marketUpdatable: '{updatable, plural, one {# update} other {# updates}} available, {chosen, number} selected',
   selectAll: 'Select this page',
   updateSelected: 'Update selected ({count, number})',

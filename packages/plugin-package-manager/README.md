@@ -29,7 +29,7 @@ pnpm add @aalis/plugin-package-manager
 
 宿主不提供 `host-paths` 时本插件停在 pending。要装到别的目录，给 `start` 传 `appDir`。
 
-装卸只接受插件（`aalis-plugin`）与前端界面（`aalis-interface`）包；市场按开始卸载时已启用的插件判断依赖关系。卸载会让其中的插件失去必需服务的唯一提供者时，市场拒绝卸载。插件写入存储根的数据不随卸载删除。
+装卸只接受插件（`aalis-plugin`）与客户端（`aalis-interface`）包；市场按开始卸载时已启用的插件判断依赖关系。卸载会让其中的插件失去必需服务的唯一提供者时，市场拒绝卸载。插件写入存储根的数据不随卸载删除。
 
 ## 文档
 

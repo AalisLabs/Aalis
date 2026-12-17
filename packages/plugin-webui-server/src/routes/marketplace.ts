@@ -454,15 +454,20 @@ function latestTag(packument: RegistryDoc): string | undefined {
   return typeof latest === 'string' && compareVersions(latest, latest) !== undefined ? latest : undefined;
 }
 /**
- * 版本属不属于渠道，市场按渠道判版本只用这一份。高一档包含低一档：三档都收正式版与 latest 标签指的那一版（不论带不带预发布号，
- * 发布者挂在 latest 上的就是给不选渠道的人装的）；含 RC、Beta 档另收 rc、beta，含全部预发布档再收 alpha；预发布号的第一段认不出的
- * 只在它是 latest 指的那一版时收
+ * 版本属不属于渠道，市场按渠道判版本只用这一份：卡片选版本、版本表、可更新、更新全部与按版本装、更新时的核对都经它。三档都收正式版；
+ * 默认档另收 latest 标签指的那一版（不论带不带预发布号、认不认得出，发布者挂在 latest 上的就是给不选渠道的人装的）；含 RC、Beta
+ * 档另收 rc、beta，含全部预发布档再收 alpha，latest 指的那一版在这两档里只按它自己的成熟度判。kind 是这一版的 versionChannel：
+ * 版本表每行另要写它，算过的传进来，不再解析一次
  */
-function allowedInChannel(version: string, channel: MarketChannel, latest: string | undefined): boolean {
-  if (version === latest) return true;
-  const kind = versionChannel(version);
+function allowedInChannel(
+  version: string,
+  channel: MarketChannel,
+  latest: string | undefined,
+  kind = versionChannel(version),
+): boolean {
   if (kind === 'stable') return true;
-  return channel !== 'stable' && (kind === 'rc' || kind === 'beta' || (kind === 'alpha' && channel === 'prerelease'));
+  if (channel === 'stable') return version === latest;
+  return kind === 'rc' || kind === 'beta' || (kind === 'alpha' && channel === 'prerelease');
 }
 /** 渠道里选出的版本：默认档取 latest 标签指的那一版；没有 latest 时与另两档一样，取渠道收的版本里最高的 */
 export function selectMarketVersion(packument: RegistryDoc, channel: MarketChannel): string | undefined {
@@ -921,11 +926,13 @@ export function registerMarketplaceRoutes(
         return;
       }
       const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(name) : undefined;
+      const channel = channelOf(req.query.channel);
+      const latest = latestTag(packument);
       const versions = Object.keys(packument.versions ?? {})
         .flatMap(version => {
-          const channel = versionChannel(version);
-          if (channel === 'other') return [];
-          return [{ version, channel, upgradable: !local?.version || isUpgrade(local.version, version) }];
+          const kind = versionChannel(version);
+          if (!allowedInChannel(version, channel, latest, kind)) return [];
+          return [{ version, channel: kind, upgradable: !local?.version || isUpgrade(local.version, version) }];
         })
         .sort((a, b) => compareVersions(b.version, a.version) ?? 0);
       res.json({ versions, installed: local?.version });

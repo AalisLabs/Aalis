@@ -42,19 +42,6 @@ describe('stable marketplace selection', () => {
     expect(selectMarketVersion(stableHighest, 'prerelease')).toBe('1.5.0');
   });
 
-  it('latest 指的那一版各档都收：高一档包含低一档，latest 指着 alpha 或认不出的预发布号时三档都取它', () => {
-    const packument = { 'dist-tags': { latest: '1.2.0-alpha.1' }, versions: { '1.0.0': {}, '1.2.0-alpha.1': {} } };
-    expect(selectMarketVersion(packument, 'stable')).toBe('1.2.0-alpha.1');
-    expect(selectMarketVersion(packument, 'beta')).toBe('1.2.0-alpha.1');
-    const next = {
-      'dist-tags': { latest: '1.3.0-next.1' },
-      versions: { '1.0.0': {}, '1.1.0-rc.1': {}, '1.3.0-next.1': {} },
-    };
-    expect(selectMarketVersion(next, 'beta')).toBe('1.3.0-next.1');
-    expect(selectMarketVersion(next, 'prerelease')).toBe('1.3.0-next.1');
-    expect(selectMarketVersion(packument, 'prerelease')).toBe('1.2.0-alpha.1');
-  });
-
   it('latest 标签的值不是字符串时当作没有 latest', () => {
     const packument = { 'dist-tags': { latest: 5 as never }, versions: { '1.0.0': {}, '1.1.0-rc.1': {} } };
     expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
@@ -67,7 +54,7 @@ describe('stable marketplace selection', () => {
       '1.3.0-rc.1',
     );
     expect(selectMarketVersion({ 'dist-tags': { latest: '1.3.0-alpha.1' }, versions: { '1.2.0': {} } }, 'beta')).toBe(
-      '1.3.0-alpha.1',
+      '1.2.0',
     );
   });
 });
@@ -126,6 +113,13 @@ function mountMarket(packument: { 'dist-tags': { latest: string }; versions: Rec
         packages: Array<{ version: string }>;
       }
     ).packages[0].version;
+  /** 这一档的版本表：每行的版本号与成熟度 */
+  const list = async (channel: string) =>
+    (
+      (await invoke('GET /api/marketplace/versions', { query: { name: 'zz-demo', channel } })).body as {
+        versions: Array<{ version: string; channel: string }>;
+      }
+    ).versions.map(row => [row.version, row.channel]);
   const installStatus = async (version: string, channel: string) =>
     (await invoke('POST /api/marketplace/install', { body: { name: 'zz-demo', version, channel } })).status;
   const updateStatus = async (version: string, channel: string) =>
@@ -136,6 +130,7 @@ function mountMarket(packument: { 'dist-tags': { latest: string }; versions: Rec
     install,
     update,
     card,
+    list,
     installStatus,
     updateStatus,
     close: () => rmSync(appDir, { recursive: true }),
@@ -175,26 +170,77 @@ it('latest 标签的值不是字符串时，按版本装与更新照样核对，
   }
 });
 
-it('各档按渠道核对要装、要更新的版本：含 RC、Beta 档收 rc 不收 alpha，含全部预发布档再收 alpha，认不出的预发布号哪档都不收', async () => {
+const RELEASED = ['0.9.0', '1.0.0', '1.1.0-beta.1', '1.2.0-rc.1', '1.3.0-alpha.1', '1.4.0-next.1'];
+/** 含 RC、Beta 与含全部预发布两档的版本表：不随 latest 指着哪一版变 */
+const BETA_ROWS = [
+  ['1.2.0-rc.1', 'rc'],
+  ['1.1.0-beta.1', 'beta'],
+  ['1.0.0', 'stable'],
+  ['0.9.0', 'stable'],
+];
+const PRERELEASE_ROWS = [['1.3.0-alpha.1', 'alpha'], ...BETA_ROWS];
+
+it.each([
+  ['比最高的正式版旧的正式版', '0.9.0', []],
+  ['rc', '1.2.0-rc.1', [['1.2.0-rc.1', 'rc']]],
+  ['alpha', '1.3.0-alpha.1', [['1.3.0-alpha.1', 'alpha']]],
+  ['认不出的预发布号', '1.4.0-next.1', [['1.4.0-next.1', 'other']]],
+])('latest 指着%s：默认档取它、版本表只另收它，另两档按各自收的版本选与列，卡片选出的都在版本表里', async (_name, latest, extra) => {
   const market = mountMarket({
-    'dist-tags': { latest: '1.0.0' },
-    versions: Object.fromEntries(
-      ['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1', '1.3.0-next.1'].map(v => [v, { version: v }]),
-    ),
+    'dist-tags': { latest },
+    versions: Object.fromEntries(RELEASED.map(v => [v, { version: v }])),
   });
   try {
-    expect(await market.card('beta')).toBe('1.1.0-rc.1');
-    expect(await market.card('prerelease')).toBe('1.2.0-alpha.1');
+    expect(await market.card('stable')).toBe(latest);
+    expect(await market.list('stable')).toEqual([...extra, ['1.0.0', 'stable'], ['0.9.0', 'stable']]);
+    expect(await market.card('beta')).toBe('1.2.0-rc.1');
+    expect(await market.list('beta')).toEqual(BETA_ROWS);
+    expect(await market.card('prerelease')).toBe('1.3.0-alpha.1');
+    expect(await market.list('prerelease')).toEqual(PRERELEASE_ROWS);
+  } finally {
+    market.close();
+  }
+});
+
+it('版本表不给渠道时按默认档列', async () => {
+  const market = mountMarket({
+    'dist-tags': { latest: '1.3.0-alpha.1' },
+    versions: Object.fromEntries(RELEASED.map(v => [v, { version: v }])),
+  });
+  try {
+    const { body } = await market.invoke('GET /api/marketplace/versions', { query: { name: 'zz-demo' } });
+    expect((body as { versions: Array<{ version: string }> }).versions.map(row => row.version)).toEqual([
+      '1.3.0-alpha.1',
+      '1.0.0',
+      '0.9.0',
+    ]);
+  } finally {
+    market.close();
+  }
+});
+
+it.each([
+  ['正式版', '1.0.0'],
+  ['rc', '1.1.0-rc.1'],
+  ['alpha', '1.2.0-alpha.1'],
+  ['认不出的预发布号', '1.3.0-next.1'],
+])('latest 指着%s时各档按渠道核对要装、要更新的版本：默认档收正式版与 latest 指的那一版，含 RC、Beta 档收正式版与 rc、beta，含全部预发布档再收 alpha', async (_name, latest) => {
+  const all = ['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1', '1.3.0-next.1'];
+  const market = mountMarket({
+    'dist-tags': { latest },
+    versions: Object.fromEntries(all.map(v => [v, { version: v }])),
+  });
+  try {
     const allowed = async (channel: string) => {
       const out: string[] = [];
-      for (const version of ['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1', '1.3.0-next.1']) {
+      for (const version of all) {
         const status = await market.installStatus(version, channel);
         expect(await market.updateStatus(version, channel)).toBe(status);
         if (status === 200) out.push(version);
       }
       return out;
     };
-    expect(await allowed('stable')).toEqual(['1.0.0']);
+    expect(await allowed('stable')).toEqual(all.filter(version => version === '1.0.0' || version === latest));
     expect(await allowed('beta')).toEqual(['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1']);
     expect(await allowed('prerelease')).toEqual(['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1']);
   } finally {

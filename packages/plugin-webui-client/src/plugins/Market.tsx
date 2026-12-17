@@ -631,17 +631,18 @@ export function Market() {
       </Dialog>
       <VersionDialog
         pkg={detail}
+        channel={channel}
         canChoose={!!detail && (detail.installed ? detail.origin === 'registry' : INSTALLABLE.has(detail.category))}
         busy={busy}
         onClose={() => setDetail(undefined)}
-        onChoose={(version, selectedChannel) => {
+        onChoose={version => {
           if (!detail) return;
           if (!detail.installed) {
-            setInstalling({ pkg: { ...detail, version }, channel: selectedChannel });
+            setInstalling({ pkg: { ...detail, version }, channel });
             setDetail(undefined);
             return;
           }
-          void applyUpdates([{ name: detail.name, version }], selectedChannel).finally(() =>
+          void applyUpdates([{ name: detail.name, version }]).finally(() =>
             setDetail(current => (current === detail ? undefined : current)),
           );
         }}

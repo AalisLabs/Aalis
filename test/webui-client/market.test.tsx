@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VersionDialog } from '../../packages/plugin-webui-client/src/plugins/VersionDialog.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -67,7 +68,7 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
         peerDependencies: {},
         optionalDependencies: {},
       },
-      '/api/marketplace/versions?name=first': {
+      '/api/marketplace/versions?name=first&channel=stable': {
         versions: [
           { version: '1.1.0-beta.10', channel: 'beta', upgradable: true },
           { version: '1.0.0', channel: 'stable', upgradable: true },
@@ -153,7 +154,7 @@ it('版本列表与所选版本的详情在各自取数时显示加载环', asyn
     {},
     {
       [first]: { packages: [pkg('first')], total: 1 },
-      '/api/marketplace/versions?name=first': () => versions.promise,
+      '/api/marketplace/versions?name=first&channel=stable': () => versions.promise,
       '/api/marketplace/versions?name=first&version=1.0.0': () => details.promise,
     },
   );
@@ -176,7 +177,9 @@ it.each(['required', 'provides', 'optional'])('版本详情中的服务列表 %s
     {},
     {
       [first]: { packages: [pkg('first')], total: 1 },
-      '/api/marketplace/versions?name=first': { versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] },
+      '/api/marketplace/versions?name=first&channel=stable': {
+        versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }],
+      },
       '/api/marketplace/versions?name=first&version=1.0.0': {
         version: '1.0.0',
         dependencies: {},
@@ -196,7 +199,7 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
     {},
     {
       [first]: { packages: [{ ...pkg('first'), version: '1.1.0' }], total: 1, page: 1, pageSize: 10 },
-      '/api/marketplace/versions?name=first': {
+      '/api/marketplace/versions?name=first&channel=stable': {
         versions: [
           { version: '1.1.0', channel: 'stable', upgradable: true },
           { version: '1.0.0', channel: 'stable', upgradable: false },
@@ -235,14 +238,15 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
 });
 
-it('详情列出 rc 版本，从版本表里装它时按含全部预发布那一档提交', async () => {
+it('详情按市场所选的档取版本表，从版本表装选中的版本时按这一档提交', async () => {
   const rc = '1.1.0-rc.1';
   app = await renderApp(
     '/market',
     {},
     {
-      [first]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
-      '/api/marketplace/versions?name=first': {
+      [first]: { packages: [], total: 0 },
+      [first.replace('stable', 'beta')]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
+      '/api/marketplace/versions?name=first&channel=beta': {
         versions: [
           { version: rc, channel: 'rc', upgradable: true },
           { version: '1.0.0', channel: 'stable', upgradable: true },
@@ -264,6 +268,7 @@ it('详情列出 rc 版本，从版本表里装它时按含全部预发布那一
       '/api/marketplace/install': { ok: true },
     },
   );
+  choose(screen.getByRole('combobox', { name: '发行渠道' }), '含 RC、Beta');
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
   choose(await screen.findByRole('combobox', { name: '选择版本' }), `${rc}，rc`);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }));
@@ -274,8 +279,62 @@ it('详情列出 rc 版本，从版本表里装它时按含全部预发布那一
   expect(restCalls().find(call => call.path === '/api/marketplace/install')?.body).toEqual({
     name: 'first',
     version: rc,
-    channel: 'prerelease',
+    channel: 'beta',
   });
+});
+
+it('默认档的卡片是 latest 指着的预发布号认不出的版本时，详情默认选中它，装它时按默认档提交', async () => {
+  const next = '1.3.0-next.1';
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [{ ...pkg('first'), version: next }], total: 1, page: 1, pageSize: 10 },
+      '/api/marketplace/versions?name=first&channel=stable': {
+        versions: [
+          { version: next, channel: 'other', upgradable: true },
+          { version: '1.0.0', channel: 'stable', upgradable: true },
+        ],
+      },
+      [`/api/marketplace/versions?name=first&version=${next}`]: {
+        version: next,
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
+      [`/api/marketplace/depgraph?name=first&version=${next}`]: emptyGraph('first'),
+      '/api/marketplace/install': { ok: true },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect((await dialog.findByRole('combobox', { name: '选择版本' })).textContent).toBe(`${next}，other`);
+  fireEvent.click(dialog.getByRole('button', { name: '安装' }));
+  fireEvent.click(
+    within(await screen.findByRole('dialog', { name: '安装「first」？' })).getByRole('button', { name: '安装' }),
+  );
+  await act(async () => {});
+  expect(restCalls().find(call => call.path === '/api/marketplace/install')?.body).toEqual({
+    name: 'first',
+    version: next,
+    channel: 'stable',
+  });
+});
+
+it('版本对话框的档变了时，按新的档重取版本表', async () => {
+  const fetched: string[] = [];
+  vi.stubGlobal('fetch', async (path: string) => {
+    fetched.push(path);
+    return Response.json({ versions: [] });
+  });
+  const props = { pkg: pkg('first'), busy: false, canChoose: true, onClose() {}, onChoose() {} };
+  const { rerender, unmount } = render(<VersionDialog {...props} channel="stable" />);
+  try {
+    rerender(<VersionDialog {...props} channel="beta" />);
+    await vi.waitFor(() => expect(fetched).toContain('/api/marketplace/versions?name=first&channel=beta'));
+  } finally {
+    unmount();
+  }
 });
 
 it('已安装且无可升级版本时，首次打开详情显示已装版本', async () => {
@@ -284,7 +343,7 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
     {},
     {
       [first]: { packages: [{ ...pkg('first'), version: '2.0.0', installed: true }], total: 1, page: 1, pageSize: 10 },
-      '/api/marketplace/versions?name=first': {
+      '/api/marketplace/versions?name=first&channel=stable': {
         installed: '1.0.0',
         versions: [
           { version: '0.9.0', channel: 'stable', upgradable: false },
@@ -457,7 +516,7 @@ it('由依赖管理的契约包在版本详情里也不提供独立安装', asyn
       [first]: { packages: ten, total: 10 },
       [all]: { packages: [api], total: 1 },
       '/api/system-components': { components: [] },
-      [versions]: { versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] },
+      [`${versions}&channel=stable`]: { versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] },
       [`${versions}&version=1.0.0`]: {
         version: '1.0.0',
         dependencies: {},
@@ -532,7 +591,7 @@ const versions = {
 };
 const details = (version: string) => ({ version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
 const versionsOf = (name: string) => ({
-  [`/api/marketplace/versions?name=${name}`]: versions,
+  [`/api/marketplace/versions?name=${name}&channel=stable`]: versions,
   [`/api/marketplace/versions?name=${name}&version=1.0.0`]: details('1.0.0'),
   [`/api/marketplace/versions?name=${name}&version=2.0.0`]: details('2.0.0'),
 });
@@ -586,6 +645,29 @@ it.each(['pkg-a', 'pkg-b'])('更新甲时关掉详情再打开 %s，回执保留
   await screen.findByRole('dialog', { name: `「${name}」详情` });
   await act(async () => updating.resolve({ ok: false, message: '甲更新失败' }));
   expect(screen.queryByRole('dialog')?.textContent ?? '').toContain(name);
+});
+
+it('已装的包从详情更新时按市场所选的档提交', async () => {
+  const name = 'pkg-a';
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [], total: 0 },
+      [first.replace('stable', 'prerelease')]: { packages: [marketRow(name)], total: 1 },
+      [`/api/marketplace/versions?name=${name}&channel=prerelease`]: versions,
+      [`/api/marketplace/versions?name=${name}&version=1.0.0`]: details('1.0.0'),
+      [`/api/marketplace/versions?name=${name}&version=2.0.0`]: details('2.0.0'),
+      '/api/marketplace/update': { ok: true },
+    },
+  );
+  choose(screen.getByRole('combobox', { name: '发行渠道' }), '含全部预发布');
+  fireEvent.click(await openUpgrade());
+  await act(async () => {});
+  expect(restCalls().find(call => call.path === '/api/marketplace/update')?.body).toEqual({
+    channel: 'prerelease',
+    targets: [{ name, version: '2.0.0' }],
+  });
 });
 
 it('非 registry 来源即使源上有新版本，详情也不提供不可用的更新按钮', async () => {
@@ -932,7 +1014,7 @@ it('切换市场包时只取新包选中版本的详情', async () => {
     [first]: { packages },
   };
   for (const { name, version } of packages) {
-    rest[`${route}${name}`] = { versions: [{ version, channel: 'stable', upgradable: true }] };
+    rest[`${route}${name}&channel=stable`] = { versions: [{ version, channel: 'stable', upgradable: true }] };
     rest[`${route}${name}&version=${version}`] = {
       ...details(version),
       dependencies: { [`${name}-dep`]: '^1' },
@@ -946,7 +1028,7 @@ it('切换市场包时只取新包选中版本的详情', async () => {
   await screen.findByText('zz-b-dep');
   const pathB = `${route}zz-b`;
   const paths = restCalls().map(call => call.path);
-  expect(paths.filter(path => path.startsWith(pathB))).toEqual([pathB, `${pathB}&version=2.0.0`]);
+  expect(paths.filter(path => path.startsWith(pathB))).toEqual([`${pathB}&channel=stable`, `${pathB}&version=2.0.0`]);
 });
 
 it('在插件详情里发起卸载后回到市场，回执到达前不能再提交；回执只写通知，不带走当前页', async () => {

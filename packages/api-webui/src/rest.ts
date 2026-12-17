@@ -605,10 +605,14 @@ export interface WebuiRestRoutes {
   };
   'GET /api/marketplace/updates': { query: { channel?: string }; response: MarketplaceUpdatesResponse };
   'GET /api/marketplace/versions': {
-    query: { name: string; version?: string };
+    query: { name: string; channel?: string; version?: string };
     response:
       | {
-          versions: Array<{ version: string; channel: 'stable' | 'rc' | 'beta' | 'alpha'; upgradable: boolean }>;
+          versions: Array<{
+            version: string;
+            channel: 'stable' | 'rc' | 'beta' | 'alpha' | 'other';
+            upgradable: boolean;
+          }>;
           installed?: string;
         }
       | {

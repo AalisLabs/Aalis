@@ -721,26 +721,26 @@ export function packSearchMiss(registry: string, failed: boolean, language: { na
  */
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
-/** 查 {registry}/{pkg}/{tag}，即这个标签指向的版本；失败、没有这个标签或版本号认不出写法（见 VERSION）时返回 null */
+/**
+ * 查 {registry}/{pkg}/{tag}，即这个标签指向的版本；源上没有这个标签（回 404）时返回 null。查询本身失败时抛错：连不上、超时、
+ * 回别的非 2xx，或回的内容不合格式（不是 JSON、版本号认不出写法，见 VERSION）
+ */
 async function fetchTagVersion(registry: string, pkg: string, tag: string): Promise<string | null> {
-  try {
-    const base = registryBase(registry);
-    const r = await fetch(`${base}/${pkg}/${tag}`, { signal: AbortSignal.timeout(8000) });
-    if (!r.ok) return null;
-    const j = (await r.json()) as { version?: unknown };
-    if (typeof j.version !== 'string' || j.version.length > 256) return null;
-    const match = VERSION.exec(j.version);
-    if (
-      !match ||
-      [match[1], match[2], match[3], ...(match[4]?.split('.') ?? [])].some(
-        part => /^\d+$/.test(part) && (/^0\d/.test(part) || !Number.isSafeInteger(Number(part))),
-      )
+  const base = registryBase(registry);
+  const r = await fetch(`${base}/${pkg}/${tag}`, { signal: AbortSignal.timeout(8000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = (await r.json()) as { version?: unknown };
+  if (typeof j.version !== 'string' || j.version.length > 256) throw new Error('no version string');
+  const match = VERSION.exec(j.version);
+  if (
+    !match ||
+    [match[1], match[2], match[3], ...(match[4]?.split('.') ?? [])].some(
+      part => /^\d+$/.test(part) && (/^0\d/.test(part) || !Number.isSafeInteger(Number(part))),
     )
-      return null;
-    return j.version;
-  } catch {
-    return null;
-  }
+  )
+    throw new Error(`unrecognized version ${j.version}`);
+  return j.version;
 }
 
 /** `--channel` 的取值，从成熟的排起：预发布的成熟度是 alpha < beta < rc，都低于正式版 */
@@ -759,9 +759,11 @@ export function parseChannel(value: string | undefined): Channel | undefined {
  * 逐包解析写入生成项目 package.json 的版本范围：一律实时查源上的标签（{registry}/{pkg}/<标签>）。检索结果只用来列出有哪些插件，
  * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
  * 没给渠道时只查 latest 标签，取它指的那一版：发布者挂在 latest 上的，就是给不选渠道的人装的。给了渠道时另查成熟度不低于它的
- * 那几个标签，渠道只往上加：在 latest 指的那一版与这几个标签上成熟度不低于它的版本里，取按 semver 最高的那个；成熟度看预发布号
- * 的第一段（不分大小写），正式版最高，第一段不是 rc、beta、alpha 的认不出、不取。
- * 都取不到的包回退 `'latest'`（npm install 时再取最新）。取到的版本写成 `^<版本>`（0.x caret 锁次版本，每包各取自身最新）。
+ * 那几个标签，在 latest 与这几个标签指的版本里只取成熟度不低于它的（latest 指着更不成熟的版本时也不取），取按 semver 最高的那个；
+ * 成熟度看预发布号的第一段（不分大小写），正式版最高，第一段不是 rc、beta、alpha 的认不出、不取。
+ * 源上没有的标签算没取到。有一个标签查询本身失败（见 fetchTagVersion）的包不按查到的部分选：只查到旧的 rc 标签时写进
+ * `^<旧 rc>`，会把项目锁在旧次版本上。都取不到与查询失败的包回退 `'latest'`（npm install 时再取最新）。取到的版本写成
+ * `^<版本>`（0.x caret 锁次版本，每包各取自身最新）。
  */
 export async function resolveDepRanges(
   registry: string,
@@ -776,9 +778,10 @@ export async function resolveDepRanges(
   const tags = ['latest', ...accepted];
   const ranges = await Promise.all(
     [...new Set(names)].map(async name => {
-      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag)));
+      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag))).catch(() => undefined);
+      if (!found) return [name, 'latest'] as const;
       const highest = found
-        .filter((v, i): v is string => v !== null && (i === 0 || ripe(v))) // 第 0 个是 latest 的
+        .filter((v): v is string => v !== null && (!channel || ripe(v)))
         .sort((a, b) => compareVersions(a, b)!) // fetchTagVersion 只接受可比较的版本号
         .at(-1);
       return [name, highest ? `^${highest}` : 'latest'] as const;

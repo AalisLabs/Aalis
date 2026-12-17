@@ -54,16 +54,19 @@ function DetailList({ label, items }: { label: string; items: Record<string, str
 }
 export function VersionDialog({
   pkg,
+  channel,
   busy,
   canChoose,
   onClose,
   onChoose,
 }: {
   pkg?: Pick<MarketplacePackage, 'name' | 'version' | 'installed'>;
+  /** 市场所选的档：版本表只列这一档收的版本，选中的按这一档装或更新 */
+  channel: NonNullable<PackageRequest['channel']>;
   busy: boolean;
   canChoose: boolean;
   onClose(): void;
-  onChoose(version: string, channel: NonNullable<PackageRequest['channel']>): void;
+  onChoose(version: string): void;
 }) {
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [installedVersion, setInstalledVersion] = useState('');
@@ -81,7 +84,7 @@ export function VersionDialog({
     setInstalledVersion('');
     setError('');
     setLoading(true);
-    getJson(`/api/marketplace/versions?${new URLSearchParams({ name: pkg.name })}`, controller.signal)
+    getJson(`/api/marketplace/versions?${new URLSearchParams({ name: pkg.name, channel })}`, controller.signal)
       .then(body => {
         if (controller.signal.aborted) return;
         if (!isRecord(body) || !Array.isArray(body.versions)) throw new Error(tr('marketMalformed'));
@@ -89,7 +92,11 @@ export function VersionDialog({
           (row): row is VersionRow =>
             isRecord(row) &&
             typeof row.version === 'string' &&
-            (row.channel === 'stable' || row.channel === 'rc' || row.channel === 'beta' || row.channel === 'alpha') &&
+            (row.channel === 'stable' ||
+              row.channel === 'rc' ||
+              row.channel === 'beta' ||
+              row.channel === 'alpha' ||
+              row.channel === 'other') &&
             typeof row.upgradable === 'boolean',
         );
         setVersions(rows);
@@ -111,7 +118,7 @@ export function VersionDialog({
         }
       });
     return () => controller.abort();
-  }, [pkg]);
+  }, [pkg, channel]);
   useEffect(() => {
     if (!pkg || !chosen) return;
     const controller = new AbortController();
@@ -151,8 +158,7 @@ export function VersionDialog({
             <Button
               variant="primary"
               disabled={!canChoose || !selected?.upgradable || busy}
-              // 版本表列出各档的全部版本，选中的按收得最宽的那一档提交，由服务端核对
-              onClick={() => selected && onChoose(selected.version, 'prerelease')}
+              onClick={() => selected && onChoose(selected.version)}
             >
               {tr(pkg.installed ? 'marketUpdateVersion' : 'install')}
             </Button>
