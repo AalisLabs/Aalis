@@ -18,10 +18,11 @@ export default defineLocale<Source>()({
   signOut: 'Sign out',
   signOutConfirm: "After signing out this account's models can no longer be used, and the refresh token is revoked.",
   signInStarted:
-    'Sign-in link created: click Continue with ChatGPT on the page and sign in in a browser on this machine within 10 minutes',
+    'Sign-in link created: click Continue with ChatGPT on the page and sign in in a browser on this machine within {minutes} minutes',
   signInHint:
     'Click Sign in and a sign-in link appears here. Open it in a browser on this machine: after signing in, the browser returns to a temporary local port.',
-  usageLink: '[View and manage usage in ChatGPT settings](https://chatgpt.com/settings/usage)',
+  signInLink: '[Continue with ChatGPT]({url})',
+  usageLink: '[View and manage usage in ChatGPT settings]({url})',
   signedOut: 'Signed out',
   signedOutUnconfirmed:
     'Signed out locally, but the revocation was not confirmed remotely: you can disconnect this app in ChatGPT settings',
@@ -46,8 +47,7 @@ export default defineLocale<Source>()({
     'The OpenAI account sign-in expired: sign in again on the OpenAI account page under the plugin in the WebUI',
   modelsFailed: "Failed to fetch the account's model list ({status})",
   modelsMalformed: "The account's model list is not recognized",
-  usageLimit:
-    'The ChatGPT plan usage limit is reached: check https://chatgpt.com/settings/usage and use it again once usage is available',
+  usageLimit: 'The ChatGPT plan usage limit is reached: check {url} and use it again once usage is available',
   notEligible: 'This account or workspace cannot use plan usage for models',
   authRejected: 'The sign-in credentials were not accepted (401): sign in again on the OpenAI account page',
   forbidden:

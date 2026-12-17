@@ -27,7 +27,7 @@ const TERMINAL_REFRESH = new Set([
 
 const FILE = 'credentials.json';
 /** 点「登录」之后多久没完成就关掉回调口 */
-const LOGIN_WINDOW_MS = 10 * 60_000;
+export const LOGIN_WINDOW_MS = 10 * 60_000;
 /** access 离到期不到这么久就先续期 */
 const REFRESH_AHEAD_MS = 5 * 60_000;
 /** 登录服务每个请求的时限 */
@@ -198,8 +198,12 @@ export class Account {
   private signOuts = 0;
   /** 改登录状态的操作排成的队尾 */
   private queue: Promise<unknown> = Promise.resolve();
+  /** 排着或在途的那次续期：同时碰上快到期的请求共用它，落定时清掉 */
+  private refreshing: Promise<Session> | undefined;
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
+  /** 退出登录时远端没确认吊销、这个结果还没随回执交出（凭据写不进时那次报的是存不了凭据）；之后的退出登录写进去时交回没确认 */
+  private unconfirmed = false;
   /** 上一次点「登录」没成的原因，账号页显示；再点「登录」与登录成功时清掉 */
   lastError: string | TextRef | undefined;
 
@@ -266,14 +270,17 @@ export class Account {
   }
 
   /**
-   * 模型请求用的 access token：快到期时排队续期（几个请求同时碰上时，排在后面的轮到时已是新令牌，不再续期）；没登录、登录失效
-   * 时抛给人看的错。signal 先结束时不再等，按它的原因抛出，续期照旧做完、存好
+   * 模型请求用的 access token：快到期时排队续期，同时碰上的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前
+   * 不另排；没登录、登录失效时抛给人看的错。signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
    */
   async token(signal?: AbortSignal): Promise<string> {
     const session = this.creds?.session;
     if (!session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session.accessToken;
-    const refreshed = this.exclusive(() => this.refresh());
+    this.refreshing ??= this.exclusive(() => this.refresh()).finally(() => {
+      this.refreshing = undefined;
+    });
+    const refreshed = this.refreshing;
     return (await (signal ? abortable(refreshed, signal) : refreshed)).accessToken;
   }
 
@@ -282,10 +289,10 @@ export class Account {
    * 取列表本身可能正等着这次续期
    */
   private async refresh(): Promise<Session> {
-    // 轮到时重读：排队期间退出了、续期失效了的照实报，已经续过期或重新登录了的直接用现在的
+    // 轮到时重读：排队期间退出了的报还没登录，重新登录了的直接用现在的（续期同一时刻只排一次，前面不会有续期把登录判失效）
     const creds = this.creds;
     const session = creds?.session;
-    if (!creds?.clientId || !session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
+    if (!creds?.clientId || !session) throw new TextError(t('notSignedIn'));
     if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session;
     // 停下之后不再发起
     this.deps.signal.throwIfAborted();
@@ -400,7 +407,7 @@ export class Account {
       this.cancel();
       void this.deps.changed();
     }, LOGIN_WINDOW_MS);
-    pending.timer.unref?.();
+    pending.timer.unref();
     this.pending = pending;
   }
 
@@ -512,7 +519,8 @@ export class Account {
   /**
    * 退出登录：作废排在后面的登录回调，吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的
    * 请求随之中止）都清掉本地的令牌、留下登记信息，先清内存再写盘，写不进时报存不了凭据、本地照样已退出；之前没写进文件的这时
-   * 同样再写。停下时 close 等这次写盘落定。交回远端确认吊销了没有
+   * 同样再写。停下时 close 等这次写盘落定。交回远端确认吊销了没有：之前的退出登录远端没确认、又写不进凭据的，这次写进去时同样
+   * 交回没确认
    */
   async signOut(): Promise<boolean> {
     const signedOut = this.exclusive(async () => {
@@ -520,15 +528,16 @@ export class Account {
       this.signOuts++;
       this.expired = false;
       const creds = this.creds;
-      let revoked = true;
       if (creds?.session && creds.clientId) {
         await this.revoke(creds.clientId, creds.session.refreshToken).catch(err => {
-          revoked = false;
+          this.unconfirmed = true;
           this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
         });
         this.creds = { ...creds, session: undefined };
       }
       await this.sync();
+      const revoked = !this.unconfirmed;
+      this.unconfirmed = false;
       return revoked;
     });
     // 排队之外更新：更新要取模型列表，可能要续期，续期也排这一队。写不进凭据时本地已经退出，同样要撤下模型

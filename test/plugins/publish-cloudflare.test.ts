@@ -992,6 +992,34 @@ describe('Cloudflare Pages 发布', () => {
     }
   });
 
+  it('同名作品排着队时插件停用：排着的这一次与前一个都报中止，前一个之后的应答到了也不建部署', async () => {
+    let release: (() => void) | undefined;
+    const { app, management } = await startSite(async (url, init) => {
+      // 传文件的应答先压着；像真的连接那样，请求被中止时按中止原因失败
+      if (url.endsWith('/pages/assets/upload') && !release) {
+        await new Promise<void>((resolve, reject) => {
+          release = resolve;
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+        });
+      }
+      return fetch(url, init);
+    });
+    try {
+      const publishing = management.publish('same', FILES, null).catch((err: unknown) => err);
+      await vi.waitFor(() => expect(release).toBeDefined());
+      const queued = management.unpublish('same', 'v').catch((err: unknown) => err);
+
+      await app.plugins.disable(sitePlugin.name);
+      release?.();
+
+      expect(await queued).toMatchObject({ name: 'AbortError' });
+      expect(await publishing).toMatchObject({ name: 'AbortError' });
+      expect(creates()).toEqual([]);
+    } finally {
+      await app.stop();
+    }
+  });
+
   it('排队等前一个时挂在信号上的监听，轮到时摘掉：不带信号的操作做几次，哪个信号上都不越积越多', async () => {
     const added = vi.spyOn(EventTarget.prototype, 'addEventListener');
     const removed = vi.spyOn(EventTarget.prototype, 'removeEventListener');

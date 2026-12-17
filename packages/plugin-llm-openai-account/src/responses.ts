@@ -32,6 +32,8 @@ type Item = Record<string, unknown>;
 
 /** 额度用完：不是瞬时的，重发也一样 */
 const USAGE_LIMIT = 'subscription_sharing_usage_limit_exceeded';
+/** ChatGPT 设置里查看与管理订阅用量的一页：额度用完的报错与账号页的链接都指向它 */
+export const USAGE_PAGE = 'https://chatgpt.com/settings/usage';
 /** 这两种是服务端一时不可用，可以重发：应答是 503，按状态码就认得出；回复途中报在流里时按它认 */
 const TRANSIENT_CODES = new Set(['subscription_sharing_usage_unavailable', 'subscription_sharing_user_unavailable']);
 
@@ -45,7 +47,7 @@ const upstreamOf = (message: string, token: string) =>
 function failedError(raw: unknown, token: string): Error {
   const { code, message } = record(raw);
   const codeText = typeof code === 'string' ? code : '?';
-  if (code === USAGE_LIMIT) return new TextError(t('usageLimit'));
+  if (code === USAGE_LIMIT) return new TextError(t('usageLimit', { url: USAGE_PAGE }));
   const upstream = upstreamOf(typeof message === 'string' ? message : '', token);
   const Failure = TRANSIENT_CODES.has(codeText) || codeText === 'server_error' ? TransientError : TextError;
   return new Failure(textClauses([t('streamFailed', { code: codeText }), upstream]));
@@ -62,7 +64,7 @@ async function httpError(res: Response, token: string): Promise<Error> {
   const code = error.code ?? body.code;
   const message = error.message ?? body.message ?? body.detail;
   const upstream = upstreamOf(typeof message === 'string' && message ? message : raw, token);
-  if (code === USAGE_LIMIT) return new TextError(t('usageLimit'));
+  if (code === USAGE_LIMIT) return new TextError(t('usageLimit', { url: USAGE_PAGE }));
   if (code === 'subscription_sharing_user_not_eligible') return new TextError(t('notEligible'));
   if (res.status === 401) return new TextError(textClauses([t('authRejected'), upstream]));
   if (res.status === 403) return new TextError(textClauses([t('forbidden'), upstream]));
@@ -121,7 +123,7 @@ function doneOf({ status, response }: Outcome): ChatStreamChunk {
     record(usage.output_tokens_details).reasoning_tokens,
     usage.total_tokens,
   );
-  if (tokens && isCount(cacheWrite)) tokens.cacheWritePromptTokens = cacheWrite;
+  if (tokens && isCount(cacheWrite)) tokens.cacheWritePromptTokens = Math.min(cacheWrite, tokens.promptTokens);
   return {
     done: true,
     toolCalls: calls.length

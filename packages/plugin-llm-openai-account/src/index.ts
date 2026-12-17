@@ -19,9 +19,9 @@ import { storage } from '@aalis/api-storage';
 import { type PageHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError } from '@aalis/schema-i18n';
-import { Account, jsonOf, RESOURCE, record } from './account.js';
-import { ResponsesClient } from './responses.js';
+import { TextError, textLines } from '@aalis/schema-i18n';
+import { Account, jsonOf, LOGIN_WINDOW_MS, RESOURCE, record } from './account.js';
+import { ResponsesClient, USAGE_PAGE } from './responses.js';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -217,7 +217,7 @@ async function apply(caps: Caps): Promise<void> {
         async handler() {
           await account.signIn();
           page?.invalidate();
-          return t('signInStarted');
+          return t('signInStarted', { minutes: LOGIN_WINDOW_MS / 60_000 });
         },
       },
       openaiSignOut: {
@@ -262,10 +262,13 @@ async function apply(caps: Caps): Promise<void> {
       {
         type: 'markdown',
         id: 'openaiSignInLink',
-        data: () =>
-          account.link
-            ? `[Continue with ChatGPT](${account.link})`
-            : t(account.state === 'signedIn' ? 'usageLink' : 'signInHint'),
+        data() {
+          const links = [
+            ...(account.link ? [t('signInLink', { url: account.link })] : []),
+            ...(account.state === 'signedIn' ? [t('usageLink', { url: USAGE_PAGE })] : []),
+          ];
+          return links.length ? textLines(links) : t('signInHint');
+        },
       },
       { type: 'actions', actions: ['openaiSignIn', 'openaiSignOut'] },
     ],

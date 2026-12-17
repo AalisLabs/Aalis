@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import type { Account } from '../../packages/plugin-llm-openai-account/src/account.js';
 import account from '../../packages/plugin-llm-openai-account/src/index.js';
 import { ResponsesClient } from '../../packages/plugin-llm-openai-account/src/responses.js';
+import { resolveSource, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
@@ -63,7 +64,7 @@ it('取模型列表、用授权码换令牌、退出时取吊销地址、续期�
   const pages = await start(egress.url, 3600_000);
 
   await pages.act('openai-account', 'openaiSignIn');
-  const markdown = await pages.data<string>('openai-account', 'openaiSignInLink');
+  const markdown = resolveSource(await pages.data<TextRef>('openai-account', 'openaiSignInLink'));
   const authorize = new URL(/\((https:[^)]+)\)/.exec(markdown)?.[1] ?? '');
   const q = Object.fromEntries(authorize.searchParams);
   await fetch(`${q.redirect_uri}?${new URLSearchParams({ code: 'c', state: q.state, client_id: 'oaiapp_saved' })}`);
