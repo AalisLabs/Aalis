@@ -268,7 +268,8 @@ export function reloadFromDocument(
   const changed = !sameConfigValue(config, entry.config);
   const reloading = changed ? app.plugins.reload(instanceId, { config }) : undefined;
   if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
-  if (changed)
+  // 内核没受理的（实例正在卸载、新配置无效）不说正在重新加载
+  if (reloading)
     app.logger.info(
       entry.state === 'disabled'
         ? `插件 ${instanceId} ${change}；插件已禁用，启用时按新配置激活`

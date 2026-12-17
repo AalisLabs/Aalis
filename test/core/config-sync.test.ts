@@ -469,6 +469,36 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await app.stop();
   });
 
+  it('内核没受理这次重载（实例正在卸载、配置段还在）：reloadFromDocument 交回 false，不记「正在重新加载」', async () => {
+    const lines: string[] = [];
+    const logger: Logger = { ...silentLogger(), info: (...a: unknown[]) => void lines.push(a.map(String).join(' ')) };
+    const { app, store } = hostedApp({ plugins: { p: { known: 1 } } }, { logger });
+    const cleaning = deferred();
+    const release = deferred();
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        configSchema: { known: { type: 'number', label: 'K', default: 0 } },
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => {
+            cleaning.resolve();
+            return release.promise;
+          });
+        },
+      }),
+      { known: 1 },
+    );
+    const unloading = app.plugins.unload('p');
+    await cleaning.promise;
+    store.setPluginConfig('p', { known: 2 });
+    expect(reloadFromDocument(app, store, 'p', '配置已变更')).toBe(false);
+    expect(lines).toEqual([]);
+    release.resolve();
+    await unloading;
+    await app.stop();
+  });
+
   it('服务偏好只应用文件里改了的：没变的那一项不改回管理动作在运行态设的偏好，改了的照常应用', async () => {
     let push: ((next: Record<string, unknown>) => void) | undefined;
     const { app, store } = hostedApp(
