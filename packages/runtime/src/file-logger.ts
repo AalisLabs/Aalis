@@ -30,7 +30,11 @@ function formatUnknownError(err: unknown): string {
   }
 }
 
-/** 把一条崩溃记录直接追加进日志文件，不经日志中枢；`scope` 是这一条的作用域 */
+/**
+ * 把一条崩溃记录直接追加进日志文件，不经日志中枢，也不经文件日志的写入队列；`scope` 是这一条的作用域。这个文件上装着
+ * 文件日志的，调用方先放开它（{@link FileLoggerHandle.dispose}）：记录长过文件一次写入的长度时分段写，这期间队列里的
+ * 日志会插进中间
+ */
 export async function appendCrashLog(label: string, err: unknown, logFile: string, scope: string): Promise<void> {
   await mkdir(dirname(logFile), { recursive: true });
   const line = formatLogLine({

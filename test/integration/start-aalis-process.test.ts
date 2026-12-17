@@ -414,6 +414,16 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toMatch(/Unhandled promise rejection: Error: e2e [头后]一个/);
   });
 
+  it('崩溃记录长过文件一次写入的长度、这期间还在记日志：崩溃记录没被别的日志插断，是日志文件的最后一行', async () => {
+    const dir = project();
+    const r = await run(dir, [], { AALIS_E2E_REJECT: 'long', AALIS_E2E_SIGNAL: '' }, 30_000);
+    expect(r.code).toBe(1);
+    const entries = readLog(dir).split('\n').filter(Boolean).map(parseLogLine);
+    // 被插断的话，插进来的那条与崩溃记录的前后两半都读不成一条
+    expect(entries.filter(entry => entry === null)).toEqual([]);
+    expect(entries.at(-1)?.message === `Unhandled promise rejection: ${'x'.repeat(8 * 1024 * 1024)}`).toBe(true);
+  }, 45_000);
+
   it('以 --service 运行、写出错引起的停机途中又收到 SIGTERM：停机只做一次，退出码按先来的那次（75）', async () => {
     const dir = project();
     // 插件的清理要 500 毫秒：SIGTERM 到的时候写出错引起的停机还没做完，两边的后续都接在同一次停机上

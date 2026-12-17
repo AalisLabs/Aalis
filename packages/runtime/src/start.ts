@@ -270,7 +270,9 @@ export async function start(opts: StartOptions): Promise<App> {
       console.error(`${label}: (error value could not be printed)`);
     }
     try {
-      await fileLogger?.flush();
+      // 先放开文件日志（退订、等排着的写完）再写崩溃记录：它不经写入队列，长过文件一次写入的长度时分段写，这期间队列里的
+      // 普通日志会插进中间，两边的行都坏。放开之后本进程不再往这个文件里写别的
+      await fileLogger?.dispose();
       if (fileLogTarget) await appendCrashLog(label, err, fileLogTarget, runtimeScope);
     } catch {
       /* ignore */
