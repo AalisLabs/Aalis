@@ -870,6 +870,18 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     [`${ROOT}/node_modules/foo/package.json`]: '{"name":"foo","version":"1.0.0"}',
   };
 
+  it.each([
+    ['npm error code ENOSPC\nnpm error nospc ENOSPC: no space left on device, write', '磁盘空间不够'],
+    [NETWORK_DOWN, NETWORK_REASON],
+    ['npm error code EOTHER\nnpm error broken package', 'npm 出错：broken package'],
+    ['npm error no code', 'npm 出错：no code'],
+  ])('预检按失败码报告原因，peer 警告不算冲突，错误为 %s', async (error, reason) => {
+    const failStderr = `npm warn ERESOLVE overriding peer dependency\n${error}`;
+    const h = makeHarness({ failOn: 'npm', failStderr, text: updateText });
+    const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.0.1' }]);
+    expect(toSource(r)).toEqual({ ok: false, message: expect.stringContaining(`依赖预检没跑成：${reason}`) });
+  });
+
   it('update：预检遇到不是 peer 冲突的失败（连不上源）→ 写原因，不说「预检未通过」', async () => {
     const h = makeHarness({ failOn: 'npm', failStderr: NETWORK_DOWN, text: updateText });
     const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.0.1' }]);
@@ -1136,17 +1148,17 @@ describe('update — 流程', () => {
     }
   });
 
-  it('预检失败 → 不改任何文件、不重启，返回冲突要点', async () => {
+  it.each(['error', 'ERR!'])('预检遇到 npm %s code ERESOLVE 返回冲突要点，不改文件也不重启', async label => {
     const restarts: Array<never> = [];
     const h = okHarness({
       failOn: 'npm',
-      failStderr:
-        'npm error code ERESOLVE\nnpm error Could not resolve dependency:\nnpm error peer @aalis/core@"<0.9.0" from foo@1.0.0',
+      failStderr: `npm ${label} code ERESOLVE\nnpm ${label} Could not resolve dependency:\nnpm ${label} peer @aalis/core@"<0.9.0" from foo@1.0.0`,
       restarts,
     });
     const r = await createPackageManager(h.deps).update([{ name: '@aalis/core', version: '0.9.2' }]);
     expect(r.ok).toBe(false);
     expect(toSource(r.message)).toContain('预检未通过');
+    expect(r.conflicts).toContain('peer @aalis/core@"<0.9.0" from foo@1.0.0');
     expect(h.execCalls.filter(c => c.cmd === 'npm')).toHaveLength(1); // 止于预检，没跑真装
     expect(h.deps.restartApp).not.toHaveBeenCalled();
     expect(restarts).toHaveLength(0);
@@ -1326,46 +1338,69 @@ describe('update — 流程', () => {
       expect(r).toMatchObject({ ok: true, restarting: true });
     });
 
-    it('目标自身的依赖换版时可原地重载，其他包始终缺少的可选依赖不触发重启', async () => {
-      const before = {
-        [PLUGIN]: { version: '1.0.0', dependencies: { lib: '*' } },
+    it.each([
+      [undefined, '1.0.0', false],
+      [undefined, '2.0.0', true],
+      ['2.0.0', undefined, true],
+    ] as const)('目标保留的依赖在顶层和包内之间移动时按解析版本判断重启，包内版本从 %s 到 %s', async (from, to, restart) => {
+      const tree = (version: string, nested?: string) => ({
+        [PLUGIN]: { version, dependencies: { lib: '*' } },
         lib: '1.0.0',
+        ...(nested && { [`${PLUGIN}/node_modules/lib`]: nested }),
         other: { version: '1.0.0', optionalDependencies: { absent: '*' } },
-      };
-      const { r } = await run({
-        before,
-        after: {
-          [PLUGIN]: { version: '1.1.0', dependencies: { lib: '*' } },
-          lib: '1.0.0',
-          [`${PLUGIN}/node_modules/lib`]: '2.0.0',
-          other: before.other,
-        },
       });
+      const { r } = await run({ before: tree('1.0.0', from), after: tree('1.1.0', to) });
+      expect(r).toMatchObject({ ok: true, restarting: restart });
+    });
+
+    it.each([true, false])('目标新增或去掉依赖时不与顶层同名包比较，更新前有依赖 %s', async present => {
+      const tree = (version: string, usesLib: boolean) => ({
+        [PLUGIN]: { version, dependencies: usesLib ? { lib: '*' } : {} },
+        lib: '1.0.0',
+        ...(usesLib && { [`${PLUGIN}/node_modules/lib`]: '2.0.0' }),
+      });
+      const { r } = await run({ before: tree('1.0.0', present), after: tree('1.1.0', !present) });
       expect(r).toMatchObject({ ok: true, restarting: false });
     });
 
-    it('装完多出、少了别的包不算改了它们：照样原地重载', async () => {
-      const { r, restarted } = await run({ after: { [PLUGIN]: '1.1.0', fresh: '1.0.0' } });
-      expect(r.restarting).toBe(false);
-      expect(restarted).not.toHaveBeenCalled();
+    it.each([true, false])('目标的可选依赖只在一侧能解析时允许原地重载，更新前可用 %s', async present => {
+      const tree = (version: string, available: boolean) => ({
+        [PLUGIN]: { version, optionalDependencies: { lib: '*' } },
+        ...(available && { lib: '1.0.0' }),
+      });
+      const { r } = await run({ before: tree('1.0.0', present), after: tree('1.1.0', !present) });
+      expect(r).toMatchObject({ ok: true, restarting: false });
+    });
+
+    it('目标声明的包内依赖在同一路径升级时，顶层同名包版本不变也要重启，不原地重载', async () => {
+      const tree = (version: string, nested: string) => ({
+        [PLUGIN]: { version, dependencies: { lib: nested } },
+        [`${PLUGIN}/node_modules/lib`]: nested,
+        lib: '1.0.0',
+      });
+      const { r, restarted, reloaded } = await run({
+        before: tree('1.0.0', '2.0.0'),
+        after: tree('1.1.0', '2.1.0'),
+      });
+      expect(r).toMatchObject({ ok: true, restarting: true });
+      expect(restarted).toHaveBeenCalledOnce();
+      expect(reloaded).not.toHaveBeenCalled();
     });
 
     it.each([
-      [`${PLUGIN}/node_modules/lib`, false],
-      [`${PLUGIN}-other/node_modules/lib`, true],
-      ['other/node_modules/@zz/nested/node_modules/lib', true],
-    ] as const)('嵌套依赖 %s 变更时按所属包决定是否重启，回滚不把它装到顶层', async (path, restart) => {
+      `${PLUGIN}/node_modules/lib`,
+      `${PLUGIN}-other/node_modules/lib`,
+      'other/node_modules/@zz/nested/node_modules/lib',
+    ])('同路径嵌套依赖 %s 换版时重启，回滚不把它装到顶层', async path => {
       const { r, restarted, reloaded } = await run({
         before: { [PLUGIN]: '1.0.0', [path]: '2.0.0' },
         after: { [PLUGIN]: '1.1.0', [path]: '2.1.0' },
       });
-      expect(r).toMatchObject({ ok: true, restarting: restart });
-      expect(reloaded).toHaveBeenCalledTimes(restart ? 0 : 1);
-      if (restart) {
-        const args = vi.mocked(restarted).mock.calls[0][0]?.postRestore?.args;
-        expect(args?.slice(1).filter(arg => !arg.startsWith('-'))).toEqual([`${PLUGIN}@1.0.0`]);
-        expect(args).toContain('--no-save');
-      }
+      expect(r).toMatchObject({ ok: true, restarting: true });
+      expect(reloaded).not.toHaveBeenCalled();
+      const args = vi.mocked(restarted).mock.calls[0][0]?.postRestore?.args;
+      expect(args?.slice(1).filter(arg => !arg.startsWith('-'))).toEqual([`${PLUGIN}@1.0.0`]);
+      expect(args).toContain('--no-save');
     });
 
     it.each([
@@ -1783,13 +1818,10 @@ describe('uninstall', () => {
     expect((await createPackageManager(h.deps).uninstall('@scope/foo')).ok).toBe(true);
   });
 
-  // **自锁闸**：市场页要能用靠三样同时在——页面本身 / 托管它的服务端 / 装卸能力本身。
-  // 少任何一样用户就只能开 shell。上一版只拦了「活跃前端」，漏掉后两个：它们带的是
-  // aalis-plugin 关键词，类型闸照常放行，而卸掉它们同样销毁撤销通道。
+  // 市场页、托管它的服务端与装卸能力都承载撤销通道，界面包和插件包都要检查。
   it.each([
     ['前端界面', ['aalis', 'aalis-interface']],
-    ['WebUI 服务端', ['aalis', 'aalis-plugin']],
-    ['包管理器自身', ['aalis', 'aalis-plugin']],
+    ['插件', ['aalis', 'aalis-plugin']],
   ])('自锁闸拦住承载撤销通道的 %s', async (_label, kw) => {
     const h = harness(kw as string[]);
     h.deps.recoveryChannelProviders = () => ['@scope/foo'];

@@ -617,7 +617,7 @@ async function run(caps: Caps): Promise<void> {
               lastResult: j.lastResult,
               resumable: j.enabled && j.paused,
               pausable: ready && !!(j.cron || j.interval),
-              editable: !configJobNames.has(j.name) && !runningOneShot(runtimes.get(j.name)),
+              editable: !configJobNames.has(j.name) && !(j.running && j.runAt),
             };
           }),
       },
@@ -1418,7 +1418,7 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 只看不改：任务清单含 sessionId / prompt，2 级、不确认，低于 2 级的看不到
+    // 列表包含会话 ID，不含任务正文。
     policy: { level: 2, confirm: false },
     handler: async args => {
       type ListArgs = { keyword?: string; status?: string; limit?: number; offset?: number };
@@ -1556,7 +1556,7 @@ function shortestGapSeconds(job: Pick<SchedulerJobConfig, 'interval' | 'cron'>):
   const every = parseEverySeconds(job.cron);
   if (every > 0) return every;
   const [minuteField, hourField] = normalizeCronExpr(job.cron)?.split(/\s+/) ?? [];
-  if (minuteField === undefined || hourField === undefined) return undefined;
+  if (hourField === undefined) return undefined;
   const minutes = [...parseCronField(minuteField, 0, 59)].sort((a, b) => a - b);
   const hours = [...parseCronField(hourField, 0, 23)].sort((a, b) => a - b);
   if (minutes.length === 0 || hours.length === 0) return undefined;

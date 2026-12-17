@@ -48,7 +48,7 @@ interface FakeChild {
   signals: NodeJS.Signals[];
   exit(code: number | null, signal?: NodeJS.Signals): void;
   fail(err: Error): void;
-  ready(extra?: Record<string, unknown>): void;
+  ready(): void;
 }
 
 function fakeProcess() {
@@ -63,11 +63,11 @@ function fakeProcess() {
         stdout: new PassThrough(),
         stderr: new PassThrough(),
         signals: [],
-        exit: (code, signal = undefined) => done.resolve({ code, signal: signal ?? null, stdout: '', stderr: '' }),
+        exit: (code, signal) => done.resolve({ code, signal: signal ?? null, stdout: '', stderr: '' }),
         fail: err => done.reject(err),
-        ready: extra =>
+        ready: () =>
           child.stdout.write(
-            `${JSON.stringify({ ready: true, version: 'v-sc', port: 17878, pid: 4242, startup_s: 10.8, ...extra })}\n`,
+            `${JSON.stringify({ ready: true, version: 'v-sc', port: 17878, pid: 4242, startup_s: 10.8 })}\n`,
           ),
       };
       children.push(child);
@@ -101,7 +101,7 @@ interface Harness {
   /** 退出原因（文字对象） */
   reasons: TextRef[];
   /** signal 是最近一次探测收到的中止信号 */
-  probe: { taken: boolean; calls: number; signal?: AbortSignal };
+  probe: { calls: number; signal?: AbortSignal };
   /** 启动侧车进程时给出的 process 服务；置为 undefined 模拟缺席 */
   current: { process: ProcessService | undefined };
 }
@@ -113,7 +113,7 @@ function start(opts: { taken?: boolean; process?: ProcessService | null } = {}):
     logs: [] as Array<[string, string]>,
     exits: [] as Array<[string, boolean]>,
     reasons: [] as TextRef[],
-    probe: { taken: opts.taken ?? false, calls: 0 },
+    probe: { calls: 0 },
     current: { process: opts.process === null ? undefined : (opts.process ?? fake.service) },
   } as Harness;
   h.sc = superviseSidecar({
@@ -130,7 +130,7 @@ function start(opts: { taken?: boolean; process?: ProcessService | null } = {}):
     probe: async signal => {
       h.probe.calls++;
       h.probe.signal = signal;
-      return h.probe.taken;
+      return opts.taken ?? false;
     },
     log: {
       info: m => h.logs.push(['info', m]),

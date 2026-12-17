@@ -72,15 +72,24 @@ export class ChatLog {
     this.latest = undefined;
   }
 
-  /** 快照：表里的条目整份换成这些，本地行留在原处 */
+  /** 快照替换时间线。本地行跟在前方最近的保留项之后，没有保留项时放在开头。 */
   load(items: readonly TimelineItem[]): void {
-    this.entries.splice(0, this.entries.length, ...this.entries.filter(entry => 'lines' in entry));
+    const previous = this.entries.splice(0);
     this.byId.clear();
     this.open.clear();
     for (const item of items) {
       this.upsert(item);
       if (item.kind === 'turn') this.latest = item.turnId;
     }
+    let anchor: LogEntry | undefined;
+    for (const entry of previous) {
+      if ('lines' in entry) {
+        this.entries.splice(anchor ? this.entries.indexOf(anchor) + 1 : 0, 0, entry);
+        anchor = entry;
+      } else if ('item' in entry) anchor = this.byId.get(entry.item.itemId) ?? anchor;
+      else anchor = this.entries.find(e => 'interrupted' in e && e.interrupted === entry.interrupted) ?? anchor;
+    }
+    this.trim();
   }
 
   /**

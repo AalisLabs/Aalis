@@ -135,6 +135,47 @@ describe('终端聊天区放条目', () => {
     expect(order(log)).toEqual(['1700', '1701', '1702']);
   });
 
+  it.each([100, 300])('重放 %i 条历史时保留末尾的本地行，超限只裁掉最早的条目', count => {
+    const log = new ChatLog();
+    const items = Array.from({ length: count }, (_, i) => said(String(i)));
+    const lines = () => ['这一行没有发出'];
+    log.load(items);
+    log.append(lines);
+    log.load(items);
+    expect(log.layout(() => false).at(-1)).toEqual({ lines });
+    expect(order(log)).toEqual(items.slice(count === 300 ? 1 : 0).map(item => item.itemId));
+  });
+
+  it('本地行跟在仍在快照的最近前项之后，同一位置按原序排列，找不到前项就放在开头', () => {
+    const log = new ChatLog();
+    const first = () => ['开头'];
+    const one = () => ['一'];
+    const two = () => ['二'];
+    const last = () => ['结尾'];
+    log.upsert(said('gone'));
+    log.append(first);
+    log.upsert(said('a'));
+    log.append(one);
+    log.upsert(said('removed'));
+    log.append(two);
+    const turn = { kind: 'turn', turnId: 't', itemId: 't', at: 0, outcome: 'interrupted' } as const;
+    log.upsert(turn);
+    log.upsert({ ...turn, turnId: 'removed', itemId: 'removed-turn' });
+    log.append(last);
+    log.load([{ ...turn, turnId: 'other', itemId: 'other' }, said('new'), said('a'), turn, said('b')]);
+    expect(log.layout(() => false)).toMatchObject([
+      { lines: first },
+      { interrupted: false },
+      { row: { item: { itemId: 'new' } } },
+      { row: { item: { itemId: 'a' } } },
+      { lines: one },
+      { lines: two },
+      { interrupted: true },
+      { lines: last },
+      { row: { item: { itemId: 'b' } } },
+    ]);
+  });
+
   it('未读按有字的回复与画出来的通知计：空回复、会话里的一步与同一项的更新不计，增量让回复有了字时计一次', () => {
     const log = new ChatLog();
     const notice = (itemId: string, step?: 'running'): TimelineItem => ({

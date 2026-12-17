@@ -485,8 +485,8 @@ describe('行上的动作', () => {
       await create({ ...base, interval: 3600 });
       const first = pages.act('scheduler', 'triggerJob', { rowKey: 'j' });
       await vi.waitFor(() => expect(jobs().find(j => j.name === 'j')?.running).toBe(true));
-      const [row] = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
-      expect(toSource(row)).toMatchObject({ status: { text: '执行中', state: 'running' }, pausable: false });
+      const [row] = toSource(await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs'));
+      expect(row).toMatchObject({ status: { text: '执行中', state: 'running' }, pausable: false, editable: true });
       expect(row.nextRun).toBeUndefined();
       expect(toSource(await pages.act('scheduler', 'triggerJob', { rowKey: 'j' }))).toEqual(
         refused(500, '任务 j 正在执行，这次没有再触发'),

@@ -87,15 +87,13 @@ function str(v: unknown): string | undefined {
 
 const finite = (value: unknown): value is number => Number.isFinite(value);
 
-/**
- * 进侧车窗口的行：user / assistant 且正文是字符串。先过滤再取行，与侧车渲染回归 replay_data.py 的取法一致：只有工具调用的
- * assistant 行以空串落库，照常计入窗口，到侧车渲染时才丢弃；正文不是字符串的行只在这里滤掉
- */
-const isRow = (m: Message): m is Message & { role: 'user' | 'assistant'; content: string } =>
+// 与 replay_data.py 一样，先筛选再取窗口。只有工具调用的 assistant 消息以空串落库，计入窗口，侧车渲染时才丢弃。
+type HistoryRow = Message & { role: 'user' | 'assistant'; content: string };
+const isRow = (m: Message): m is HistoryRow =>
   (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';
 
 /** 窗口的行 → 侧车的行：nick 取 metadata.nickname，缺失回落 name（归档时为 userId） */
-const toRow = (m: Message & { role: 'user' | 'assistant'; content: string }): LayaRow => ({
+const toRow = (m: HistoryRow): LayaRow => ({
   role: m.role,
   content: m.content,
   userId: str(m.metadata?.[WellKnownMetadataKeys.UserId]),
@@ -311,8 +309,8 @@ function run(caps: Caps): void {
   );
 
   /**
-   * 问侧车；判定不了时兜底（speak = 是否被点名），不抛错之外的异常由调用处兜住。names 是点名识别用的
-   * 名字表，作为 selfNames 发给侧车：侧车渲染时把正文里的这些名字换成模型认识的 bot 代号
+   * 侧车无法判定时只回点名。
+   * 点名用的名字表 names 作为 selfNames 发给侧车，侧车渲染时把正文里的这些名字换成模型认识的 bot 代号。
    */
   async function judge(
     message: IncomingMessage,

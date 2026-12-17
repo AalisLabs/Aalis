@@ -192,9 +192,7 @@ const VERSION_RE = /^[a-z0-9][a-z0-9.\-+]*$/i;
 /**
  * 校验单个包 spec（包名，可带 `@版本`），合法返回 `undefined`、非法返回可读理由。
  *
- * 放在**服务层**：本服务对外公开，任何插件都能绕过 HTTP 路由直接调用。
- * 这与 `buildUpdateSpecs` 是同一条纪律——路由只做「是不是字符串」的形状检查，安全校验
- * 收在所有调用方的必经之路上。argv 面的包名与版本各只有一个正则，装、卸（本函数）与更新（buildUpdateSpecs）共用；
+ * 装卸与更新（buildUpdateSpecs）共用 argv 中包名和版本的校验规则。
  * URL 路径段另有一份不含版本段的（webui-server 的 depgraph 端点，见那里的注释）——
  * 两者挡的东西不同，不是同一份的拷贝，别再把它们合并成一条。
  * 纯函数，便于单测。
@@ -296,8 +294,7 @@ async function createService(caps: Caps): Promise<PackageManagerService> {
       await doc.save();
     },
   });
-  // 停用、重启与停机时，本插件开始关的那一刻中止信号已打断在途的 npm：清理等它退出、被打断的把 package.json 与锁文件还原
-  // 之后才算关完。关完之前 core 不启动同一个 id 的新实例，新实例的 npm 不会与旧实例的 npm 或还原同时改这两份文件
+  // core 等本实例关完才启动同一 id 的新实例，避免两个实例同时写入项目文件。
   caps.lifecycle.use.onDispose(settled, '等在途的 npm 退出，被打断的还原 package.json 与锁文件');
   await ready;
   return service;
@@ -381,7 +378,7 @@ export function stripVersion(spec: string): string {
  * 这是 npm 自己维护的、对**实际 node_modules 树**的记录，比 package.json 的范围声明精确，
  * 也比逐个读 `node_modules/<name>/package.json` 便宜（一次读盘拿全树）。
  *
- * 以相对安装路径区分同一包的不同副本。两次读取把依赖声明和实际嵌套路径汇入同一集合，包含拆分和合并的副本。
+ * 以相对安装路径区分同一包的不同副本。每棵树分别记录依赖声明和实际嵌套路径，以识别目标新增、去掉的依赖。
  *
  * 文件不存在（pnpm/yarn 装的工程，它们不写这个文件）或坏 JSON 时返回空 Map，调用方退化为
  * 「只钉被点名的包」——不如全树精确，但不会更糟。
@@ -483,6 +480,9 @@ export function extractPeerConflicts(output: string): string[] {
   return picked.map(cleanNpmLine);
 }
 
+// peer 警告也可能带 ERESOLVE，只有失败码能确认冲突。
+const NPM_PEER_FAILURE = /^npm (?:error|ERR!) code ERESOLVE$/m;
+
 /**
  * npm 失败的几类与给用户看的一句（原因与修法）。浏览器下载与原生编译先于网络认：它们的输出里也可能带网络错误码，但修法
  * 不同
@@ -501,7 +501,7 @@ const NPM_FAILURES: Array<{
     },
   },
   {
-    match: /\bERESOLVE\b/,
+    match: NPM_PEER_FAILURE,
     describe: output => t('npmPeer', { conflicts: textClauses(extractPeerConflicts(output)) }),
   },
   {
@@ -573,9 +573,8 @@ type Snapshot = Array<{ path: string; content: Uint8Array; mode: string } | { pa
 const runningVersions = new WeakMap<object, string | null>();
 
 /**
- * 包管理核心：install/uninstall 的纯依赖实现（不碰服务选择，可单测）。
- * 经 process 服务访问项目安装目录。
- * 能力组装层见 createService。
+ * 包管理服务经 process 服务访问项目安装目录，能力组装见 createService。
+ * 插件能绕过 HTTP 路由直接调用本服务，装卸与更新的校验和互斥锁都放在服务层。
  */
 export function createPackageManager(
   deps: PackageManagerDeps,
@@ -590,14 +589,11 @@ export function createPackageManager(
    * 后写者整份覆盖，先写者新增的那条依赖消失——包的文件却已经落进 node_modules。而
    * `createNodeModulesPluginLoader` **只遍历根依赖的键、从不扫 node_modules 目录**，
    * 于是那个包永远不会被加载：装成功了，重启后插件不见了，用户无从判断。
-   *
-   * 锁必须在**服务层**：本服务对外公开，任何插件都能绕过 HTTP 路由直接调，
-   * 加在路由或前端都不算数。
    */
   let inflight: TextRef | null = null;
   /** 宿主受理重启后持锁到进程退出，避免停机打断下一次写入。 */
   let terminal = false;
-  /** 在途操作落定（npm 退出，被打断的已还原两份文件）；本激活关闭时清理等它，见 settled */
+  /** 在途的安装、卸载或更新操作。 */
   let current: Promise<unknown> | undefined;
 
   /**
@@ -916,8 +912,7 @@ export function createPackageManager(
 
   /**
    * 装前类型闸：经 `npm view <spec> keywords --json` 读 registry 上的类型关键词（在项目根跑，
-   * 沿用项目与本机的 npm 源配置），判据与卸载同一份（{@link nonMarketKind}）。闸放服务层而非
-   * HTTP 路由——本服务对外公开，任何插件都能绕过路由直接调。返回拒绝理由，`undefined` = 放行。
+   * 沿用项目与本机的 npm 源配置），判据与卸载同一份（{@link nonMarketKind}）。返回拒绝理由，`undefined` = 放行。
    */
   async function installKindRefusal(npmPkg: string, root: string): Promise<TextRef | undefined> {
     const out = (await npm(['view', npmPkg, 'keywords', '--json'], root)).trim();
@@ -1092,10 +1087,8 @@ export function createPackageManager(
         );
       } catch (err) {
         if (signal.aborted) throw err;
-        // 非零退出：npm 判定 peer 无解（ERESOLVE 等）时报冲突要点；别的失败（连不上源等）不是冲突，抛出原因与修法
         const raw = err instanceof Error ? err.message : String(err);
-        const conflicts = extractPeerConflicts(raw);
-        if (conflicts.length > 0) return conflicts;
+        if (NPM_PEER_FAILURE.test(raw)) return extractPeerConflicts(raw);
         log.error(`更新预检失败: ${raw}`);
         throw new TextError(describeNpmFailure(raw));
       }
@@ -1121,8 +1114,7 @@ export function createPackageManager(
     if (rootPkgText === undefined) return { ok: false, message: t('noRootPackage', { path: rootPkgPath }) };
     const rootPkg = await readJson(rootPkgPath);
     if (hasWorkspaceProtocol(rootPkg)) return { ok: false, message: t('workspaceUpdate') };
-    // 只允许更新「根依赖里以 semver 范围声明」的包。闸放在服务层而非 HTTP 路由——
-    // 本服务对外公开，任何插件都能绕过路由直接调用（理由见 isRegistryDep）。
+    // 只允许更新根依赖里以 semver 范围声明的包，见 isRegistryDep。
     const rootDependencies = (rootPkg?.dependencies ?? {}) as Record<string, string>;
     const notUpdatable = targets.filter(target => !isRegistryDep(rootDependencies[target.name]));
     if (notUpdatable.length > 0) {
@@ -1140,7 +1132,6 @@ export function createPackageManager(
     }
 
     // ── 降级守卫 ──
-    // 闸放在服务层而非 HTTP 路由：本服务对外公开，任何插件都能绕过路由直接调用。
     // 拒绝而非放行的理由：registry 的 dist-tags.latest 可以**低于**本地已装版本（发布事故后
     // `npm dist-tag add pkg@旧版 latest` 回滚，或用户曾装过预发布版），此时「更新」会静默降级；
     // 读不到已装版本同样拒——无从判断方向就不动，用户可显式卸载重装。
@@ -1191,8 +1182,8 @@ export function createPackageManager(
     // minor，下一版插件的下界就抬一格 —— plugin@old 要 `>=0.9.0`、plugin@new 要 `>=0.10.0`，
     // 更新把 api 拉到 0.10.0，回滚把插件退回 old，而 0.10.0 仍满足 `>=0.9.0`。若崩溃本来
     // 就是这次 api 升级引起的，回滚等于没做，进程 crash loop 而用户被告知已回滚。
-    const dependencies = new Set<string>();
-    const treeBefore = await readInstalledTree(deps, root, dependencies);
+    const beforeDeps = new Set<string>();
+    const treeBefore = await readInstalledTree(deps, root, beforeDeps);
 
     // ── 提交 ──
     // 预检在副本里做，live tree 此刻**未被任何 dry-run 触碰**，可以直接装。
@@ -1209,18 +1200,24 @@ export function createPackageManager(
     }
 
     const named = new Set(targets.map(target => target.name));
-    const treeAfter = await readInstalledTree(deps, root, dependencies);
+    const afterDeps = new Set<string>();
+    const treeAfter = await readInstalledTree(deps, root, afterDeps);
+    const dependencies = [...new Set([...beforeDeps, ...afterDeps])];
     const alsoChanged = [...treeBefore].filter(([path, before]) => {
       if (named.has(path.split('/node_modules/')[0])) return false;
       const after = treeAfter.get(path);
       return after !== undefined && after !== before;
     });
 
-    // 只对更新前后都在的其他包比较解析结果。目标自己新增的依赖不影响原地重载。
+    // 目标保留的依赖换版也要重启，原地重载可能命中同路径的模块缓存。其他包还要比较依赖是否可用。
     function dependencyChanged(path: string) {
       const owner = path.slice(0, path.lastIndexOf('/node_modules/'));
-      if (named.has(owner) || !treeBefore.has(owner) || !treeAfter.has(owner)) return false;
-      return resolvedVersion(treeBefore, path) !== resolvedVersion(treeAfter, path);
+      if (!treeBefore.has(owner) || !treeAfter.has(owner)) return false;
+      const before = resolvedVersion(treeBefore, path);
+      const after = resolvedVersion(treeAfter, path);
+      if (before === after) return false;
+      if (!named.has(owner)) return true;
+      return beforeDeps.has(path) && afterDeps.has(path) && before !== undefined && after !== undefined;
     }
 
     // ── 回滚凭据 ──
@@ -1244,16 +1241,15 @@ export function createPackageManager(
     } satisfies RestartRollback;
 
     // ── 原地重载 ──
-    // 只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源换上新代码，全部换上就不重启。顺带改了别的包时，已加载
-    // 它的插件用的还是旧版，进程里新旧两版并存，要重启；装前或装后的树读不到时不知道改了什么，同样重启。承载撤销通道的（卸载闸
-    // 的同一份名单）也重启：重载要关掉它这次激活，而它正在处理这次更新（包管理关闭时等在途操作，服务端在等这次的回应）。
+    // 依赖检查通过且目标都是经插件来源加载的插件时，逐个换上新代码。其他包换版或装前装后有一棵树读不到时重启。
+    // 承载撤销通道的包及其必需服务也要重启。原地重载会关闭正在处理本次更新的激活，包管理与服务端都在等更新完成。
     // 有一个没换上就停下：插件来源记下了导入没成的原因（新代码导入失败、交不出同名的定义）时照回滚凭据就地装回；没有原因的
     // （内核拒收了新定义等）照旧重启，重启后按盘上的新版起
     if (
       treeBefore.size > 0 &&
       treeAfter.size > 0 &&
       alsoChanged.length === 0 &&
-      ![...dependencies].some(dependencyChanged) &&
+      !dependencies.some(dependencyChanged) &&
       targets.every(target => deps.loaded(target.name)) &&
       !requiresRestart(named)
     ) {
@@ -1400,12 +1396,6 @@ export function createPackageManager(
     },
   };
 
-  /**
-   * 卸载：服务层各道闸 + npm uninstall。
-   *
-   * 闸放服务层而非 HTTP 路由——本服务对外公开，任何插件都能绕过路由直接调
-   * （与 `buildUpdateSpecs`、`isRegistryDep` 同一理由）。
-   */
   async function uninstallOne(
     pluginName: string,
     { removeConfig = false }: UninstallOptions = {},
@@ -1422,12 +1412,8 @@ export function createPackageManager(
     }
 
     // ── 闸一：类型 ──
-    // 市场管的是**插件**。core / runtime / api / schema / util 不是插件，不在本工具职权内。
-    // 这不是「权限不够」——owner 权限很高，走 `npm uninstall` 随时能删。这道闸拦的是
-    // 「**这个操作会把你用来撤销它的那条通道一起销毁**」：卸掉插件，实例照常运行、市场里点
-    // 一下就能装回来（带内可恢复）；卸掉内核或宿主，实例无法启动、市场随之消失，只能开
-    // shell 修（带外）。更新不在此列——它保留实例且失败会自动回滚。
-    // 判据与安装同一份（nonMarketKind）。
+    // 装卸范围见 nonMarketKind。卸掉内核或宿主会让实例无法启动，市场也随之不可用，用户无法在界面里撤销。
+    // 更新的重启与回滚条件见 updateAll。
     const kind = nonMarketKind(meta.keywords);
     if (kind) {
       return {

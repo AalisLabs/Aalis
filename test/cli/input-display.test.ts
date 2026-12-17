@@ -1,6 +1,7 @@
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { runTerminal } from '../../packages/cli/src/client.js';
 import { SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
+import en from '../../packages/cli/src/locales/en.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { said, scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
@@ -18,6 +19,11 @@ async function open(instance = scriptedInstance(), rows = 24, columns = 80) {
     await settle();
   };
   return { ...term, instance, write };
+}
+
+function openEnglish(rows: number) {
+  const instance = scriptedInstance({}, () => ({ ...SOURCE_LANGUAGE, chain: ['en'] }));
+  return open(instance, rows, 40);
 }
 
 it('多行消息保留首尾空白，只有空白的输入不发，本地指令忽略首尾空白', async () => {
@@ -339,6 +345,31 @@ it('浏览历史时排队的会话切换完成，向下翻不带回原会话草�
   const s = await switchWhileEditing('草稿', 'up', '/resume other');
   await s.key('down');
   expect(s.frame()).not.toContain('草稿');
+});
+
+it('没有会话时，40 列的本地指令用法保留接回会话的参数和各条说明', async () => {
+  const s = await openEnglish(24);
+  await s.say('/continue');
+  const usage = s.frame().replace(/\s|│/g, '');
+  for (const line of [`/new ${en.helpNew}`, `/resume ${en.helpResume}`, `/continue ${en.helpContinue}`])
+    expect(usage).toContain(line.replace(/\s/g, ''));
+});
+
+it.each([100, 300])('重新收到相同的 %i 条历史时，最新的发送失败提示仍显示在末尾', async count => {
+  const items = Array.from({ length: count }, (_, i) => said(`id${i}`, `历史${i}`));
+  const instance = scriptedInstance({
+    'session/subscribe': () => ({ epoch: 'e1', seq: 0, items, approvals: [] }),
+    'turn/send': () => {
+      throw new RequestFailed('会话忙');
+    },
+  });
+  const term = await open(instance);
+  await term.say('请接着做');
+  expect(term.frame()).toContain('这一行没有发出');
+  instance.push('session/resync', { sessionId: 's1', epoch: 'e1', seq: 1 });
+  await settle();
+  expect(instance.called('session/subscribe')).toHaveLength(2);
+  expect(term.frame()).toContain('这一行没有发出');
 });
 
 it('40 列下最近一轮被打断时，恢复指令完整显示在续行', async () => {
@@ -720,17 +751,44 @@ const card = (id: string) => ({
   facts: { params: {} },
 });
 
-it.each([14, 24])('英文审批卡在 40 列 %i 行下始终显示选中的那一项，回车提交该项', async rows => {
-  const s = await open(
-    scriptedInstance({}, () => ({ ...SOURCE_LANGUAGE, chain: ['en'] })),
-    rows,
-    40,
-  );
+it.each(['pwd', '首行\n中间\n末行'])('40 列 14 行的英文审批卡保留三行事实和全部应答项，命令为 %s', async command => {
+  const s = await openEnglish(14);
+  s.instance.push('approval/requested', {
+    approval: { ...card('a'), tool: 'exec', sessionId: 's1', reason: 'build', facts: { command, params: {} } },
+  });
+  await settle();
+  expect(s.lines()).toHaveLength(14);
+  expect(s.frame()).toContain('only the owner');
+  expect(s.frame()).toMatch(command === 'pwd' ? /build.*pwd/s : /3 lines omitted.*末行/s);
+  expect(s.lines().filter(line => /^│.*│$/.test(line))).toHaveLength(6);
+  expect(s.frame()).toMatch(/Approve\s+Approve for this turn.*Deny/s);
+  expect(s.frame()).not.toContain('Enter confirm');
+});
+
+it('应答项译文各占一行时仍显示三项、审批人、原因和命令', async () => {
+  const turn = 'Approve all requests for this turn';
+  const instance = scriptedInstance({}, () => ({
+    chain: ['fr', 'en'],
+    packs: new Map([
+      ['@aalis/cli', new Map([['approveTurn', [{ language: 'fr', text: turn, from: fingerprint('这一轮都批') }]]])],
+    ]),
+  }));
+  const s = await open(instance, 14, 40);
+  instance.push('approval/requested', { approval: { ...card('a'), facts: { command: 'pwd', params: {} } } });
+  await settle();
+  expect(s.lines()).toHaveLength(14);
+  for (const t of ['only the owner', '说明', 'pwd', turn, /│ +Approve +│/, /│ +Deny +│/]) expect(s.frame()).toMatch(t);
+});
+
+it.each([14, 15, 24])('英文审批卡在 40 列 %i 行下始终显示选中的那一项，回车提交该项', async rows => {
+  const s = await openEnglish(rows);
   s.instance.push('approval/requested', { approval: card('a') });
   await settle();
   await s.key('right');
   expect(s.frame()).toContain('❯ Deny');
-  expect(s.frame()).toContain('Ctrl+N deny');
+  expect(s.frame()).toContain('only the owner');
+  expect(s.frame()).toContain('说明');
+  expect(s.frame().includes('Ctrl+N deny')).toBe(rows >= 15);
   await s.key('left');
   expect(s.frame()).toContain('❯ Approve for this turn');
   await s.key('left');

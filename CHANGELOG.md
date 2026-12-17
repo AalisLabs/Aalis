@@ -1,5 +1,7 @@
 # Changelog
 
+- @aalis/cli 在窄窗口中折行显示本地指令的用法和说明。审批卡保留全部应答项，高度不足时先省去按键说明，给审批事实和省略提示留出至少三行，不足三行则全部显示。重新同步会话时，发送失败等本地提示跟在前方最近一条仍在快照里的记录之后，没有这样的记录就排在开头。
+- @aalis/plugin-package-manager 在更新预检以非零状态退出时只把失败码 `ERESOLVE` 认作依赖冲突，其他失败按原因提示。更新目标保留的依赖解析到不同版本时，市场请求宿主重启。目标新增或去掉依赖本身不要求重启。
 - @aalis/plugin-session-server 的 `sessions/list` 用上一页最后一条在排序里的位置作翻页游标，两页之间别的会话增删或换位时，没变动过的会话不漏也不重复。@aalis/plugin-webui-client 取会话列表时每页只取一次，途中的变动按增量补上。
 - @aalis/plugin-webui-server 的市场依赖图列出扫描到但未登记实例的包所声明的服务。市场按点分隔预发布标识符，`beta-canary` 不属于 `beta` 渠道。
 - @aalis/plugin-agent 在清理记忆开始和结束时都丢弃清理范围内的请求缓存。代理每次请求最多附加一份延续提示。回复钩子提供 `visibleContent` 时，代理按可见正文判断是否静默，只转述宿主通知时也按它检查非空和链接。
@@ -1733,6 +1735,8 @@
 - @aalis/api-plugin-source：`PluginSourceService` 多一个可选方法 `reload(name)`：重新导入这个包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载，全部实例都换上了回 `true`；没换成或没全换成回 `false`（原因记日志），调用方要一个确定的结果就重启。宿主不能重新导入代码时不提供。
 - @aalis/core、@aalis/runtime：`plugin-source` 服务多一个 `reload(name)`，给已登记的包换代码；宿主的加载器没有 `reload` 时不带。配置先按新定义的 schema 同步，再对各实例发 `plugins.reload(id, { definition, config })`。同名的包发现了几份时与启动时同一口径：前面的没导入成就试后面的，换上头一份导入成的。
 - @aalis/plugin-package-manager：更新只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源的 `reload` 原地换上新代码，全部换上就不重启，回执「已更新 …，已换上新代码，不用重启」（`restarting` 为 false）；安装顺带改了别的包的版本、点名的有不是插件的或承载撤销通道的（市场页、它的服务端与包管理自己）、读不到装前或装后已装的树（`node_modules/.package-lock.json`），或有一个没换上时，照旧重启接管。原先更新一律重启。
+- @aalis/runtime：发现驱动 `createPluginDiscovery` 的返回值多一个 `reload(name)`，`start` 提供的 `plugin-source` 服务带上它。配置先按新定义的 schema 同步，再对各实例发 `plugins.reload(id, { definition, config })`。
+- @aalis/plugin-package-manager 在更新目标都由插件来源加载、依赖检查通过且不涉及撤销通道及其必需服务时，逐个调用 `reload` 换上新代码，全部成功后回执的 `restarting` 为 false。市场读不到安装前或安装后的依赖树时请求宿主重启。
 - @aalis/plugin-webui-client：市场页更新完不用重启时重取列表，更新过的不再列成可更新，回执留在原处；原先列表不变，再点更新会按「目标版本不高于本地已装版本」拒掉。
 
 ### 数据目录 `self/plugins` 下的插件包
@@ -2892,7 +2896,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-session-protocol（破坏性）：会话摘要加必填的 `interrupted`（最近一轮被打断、现在没在跑），`reason` 在它为真时同样带最近一轮的原因；新方法 `turn/resume`（`{ sessionId }`，回 `{}`）：接着做被打断的最近一轮，最近一轮没有被打断、在跑或上一次接着做还没落定时回 `conflict`，网关不在时回 `unsupported`。「我的」区的排序在出错之后、完成未读之前加被打断。
 - @aalis/plugin-session-server：实现 `interrupted` 与 `turn/resume`：经网关注入一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），`fromTurn` 取会话记下的 `lastTurn.origin`，与 `turn/send` 排在同一队里，交出就回。
 - @aalis/plugin-webui-client：时间线的结局加「被打断」，最近一轮被打断、没在跑时下面写原因与「继续」；会话列表与房间组的状态加被打断（写原因，需要处理的颜色，房间组里露出），「后台」标签里子会话的状态同样加上。
-- @aalis/cli：新的本地指令 `/continue`，对当前会话发 `turn/resume`；聊天区给被打断的一轮写一行，它是最近一轮、没在跑时写怎么接着做；`/resume` 列出的会话加「被打断」；参数不对时的用法与帮助页按三条指令各写一行。
+- @aalis/cli 的本地指令 `/continue` 对当前会话发 `turn/resume`。聊天区给被打断的一轮写一行。如果它是最近一轮且没有回合在运行，客户端会提示怎么接着做。`/resume` 列出的会话标明「被打断」。用法与帮助页逐条列出三条本地指令。
 
 ### 单个工具的开关
 
@@ -3578,7 +3582,7 @@ required 服务被撤，依赖它的插件下场、回到 `pending`，服务回�
 - @aalis/runtime：stdout、stderr 写出错 EIO 或 EPIPE（终端已挂断、管道的读端已走）时与 SIGHUP 一样走完停机，此后的写不再报错；以 `--service` 运行时以 75 退出、由服务管理器重新启动进程，否则以 0 退出。respawn 出来的后代自成会话，关掉终端时收不到 SIGHUP，原来之后写日志得到 EIO 就以 1 退出、不经停机。
 - @aalis/plugin-package-manager（破坏性）：插件 id 就是包名，不再为取定义名另外 import 插件入口，`declaresPlugin` 移到 `@aalis/api-plugin-source`、本包不再导出；`PackageManagerDeps` 去掉 `resolveDefinitionName` 与 `listPluginInstanceIds`（实例改按 `pluginStatus` 的 `name` 筛），新增必填的 `signal`（本插件这次激活的中止信号）与 `loaded(name)`（这个插件名的插件是不是经插件来源从同名的包加载的），`log.warn` 改为必填，其余成员一律必填（原来可选的 `pluginStatus`、`availableServices`、`idle`、`recoveryChannelProviders`、`cleanupConfig`、`restartApp` 各带一段缺省时的后备做法）。插件名被宿主直接登记的插件占着时，安装回执写明、未加载（`ok` 为 false），不再报已安装并加载；卸载这样的包只卸包，不卸那个插件、不动它的配置。新增 peerDependencies `@aalis/runtime >=0.20.0 <1.0.0`：runtime 低于 0.20.0 时无法安装、也无法更新到本版。
 - @aalis/plugin-package-manager：安装、卸载与更新认同一套包名与版本写法，带构建元数据的版本（如 `foo@1.0.0+build`）能装了，原来只能更新、安装时报非法包名。
-- @aalis/plugin-package-manager：本插件停用、重启或停机时打断在途的 npm（装、卸、更新与更新的预检）。已经动过文件的，等 npm 退出后把 package.json 与锁文件还原到操作前（原本没有锁文件的删掉），回执 `ok` 为 false，写明没有生效、node_modules 可能不一致时在安装目录执行 `npm install` 即可对齐；还没动文件就被打断的回「已中止，没有改动」，收尾期间新来的装卸回「包管理正在停用」。收尾等还原做完，新实例在此之前不启动，不再与旧实例的 npm 同时改这两份文件。原来停用、重启时 npm 照常执行完毕，新实例可以另行启动一个；停机时 npm 被结束，两份文件不还原。
+- @aalis/plugin-package-manager：本插件停用、重启或停机时打断在途的 npm（装、卸、更新与更新的预检）。已经动过文件的，等 npm 退出后把 package.json 与锁文件还原到操作前（原本没有锁文件的删掉），回执 `ok` 为 false，写明没有生效、node_modules 可能不一致时在安装目录执行 `npm install` 即可对齐；还没动文件就被打断的回「已中止，没有改动」，收尾期间新来的装卸回「包管理正在停用」。收尾等还原做完，新实例在此之前不启动，避免同时写入项目清单与锁文件。
 - @aalis/plugin-package-manager：更新装完而宿主不能重启（没有重启策略、或应用已开始停机）时，回执写明已更新、不能自动重启的原因，手动重启后生效（`restarting` 为 false），之后的装卸照常受理；原来更新以错误结束，包管理一直报「正在进行中」，直到重启。
 
 ### 计划任务与工作流

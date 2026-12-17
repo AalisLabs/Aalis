@@ -335,23 +335,26 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return pendingWrite;
   }
 
-  /**
-   * 管理页上 owner 点的删除与提升（项目的才能提升）：限在这一级的目录之下删、挪，提升之前查撞名，同模型的提升工具；不经判定，点下去
-   * 本身就是批准。做完当场重读涉及的各级，返回时登记已换好
-   */
+  function removeTool(level: Level, folder: string, name: string, remove: () => Promise<unknown>) {
+    return changeFolder([level], async () => {
+      await currentTool(folder, name);
+      await remove();
+    });
+  }
+
+  function promoteTool(level: Level, folder: string, name: string, move: () => Promise<unknown>) {
+    return changeFolder([level, global], async () => {
+      await checkClash(name, global, { level, folder });
+      await currentTool(folder, name);
+      await move();
+    });
+  }
+
+  /** 管理页由主人直接批准，删除与移动限在相应目录内。只有项目工具能提升。 */
   function folderOf(level: Level, folder: string, name: string): RegisteredTool['folder'] {
-    const remove = () =>
-      changeFolder([level], async () => {
-        await currentTool(folder, name);
-        await removeWithin(level.dir, folder);
-      });
+    const remove = () => removeTool(level, folder, name, () => removeWithin(level.dir, folder));
     if (level.place === undefined) return { dir: folder, remove };
-    const promote = () =>
-      changeFolder([level, global], async () => {
-        await checkClash(name, global, { level, folder });
-        await currentTool(folder, name);
-        await moveWithin(level.dir, folder, globalDir);
-      });
+    const promote = () => promoteTool(level, folder, name, () => moveWithin(level.dir, folder, globalDir));
     return { dir: folder, remove, promote };
   }
 
@@ -687,10 +690,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     },
     handler: onTool(async ({ entry, folder, level }, callCtx) => {
       const view = await openLocal(callCtx, [{ effect: 'write', path: folder, whole: true }]);
-      await changeFolder([level], async () => {
-        await currentTool(folder, entry.name);
-        await view.delete(folder);
-      });
+      await removeTool(level, folder, entry.name, () => view.delete(folder));
       return JSON.stringify({ ok: true, message: `已删除，${NEXT_TURN}` });
     }),
   });
@@ -719,11 +719,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       ];
       await checkClash(entry.name, global, target);
       const view = await openLocal(callCtx, ends);
-      await changeFolder([level, global], async () => {
-        await checkClash(entry.name, global, target);
-        await currentTool(folder, entry.name);
-        await view.move(folder, to);
-      });
+      await promoteTool(level, folder, entry.name, () => view.move(folder, to));
       return JSON.stringify({ ok: true, message: `工具 "${entry.name}" 已挪到 ${to}，${NEXT_TURN}` });
     }),
   });

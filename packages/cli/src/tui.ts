@@ -412,8 +412,9 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     const wrapped = body.flatMap(line => wrapWords(expandTabs(line, 2 + indent), available));
     const lines = this.block(chalk.yellow('◆ System'), wrapped);
     for (const row of rows) {
-      if (Array.isArray(row)) lines.push(`${head}${row[0]}  ${localize(row[1])}`);
-      else {
+      if (Array.isArray(row)) {
+        for (const line of wrapWords(`${row[0]}  ${localize(row[1])}`, available)) lines.push(head + line);
+      } else {
         const line = row(available, localize);
         // 仅编号和状态也放不下时用上左侧空栏，过长的译文折行。
         if (stringWidth(line) > available) lines.push(...wrapWords(line, width));
@@ -548,7 +549,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     return this.deps.view.open(sessionId);
   }
 
-  /** 用法：开头一行，之后终端自己处理的指令各一行 */
+  /** 用法：标题之后逐条列出本地指令和说明 */
   private usage(): void {
     this.systemLine(t('localUsage'), LOCAL_COMMANDS);
   }
@@ -641,11 +642,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     // 正文下面的框：有审批卡时是卡片；聊天页是输入框，可变高度（多行输入）：内容行数 + 上下边框，最多 8 行内容；
     // 帮助页是一行视图说明（框高 3 行），在正文之后算，滚动值取正文钳制过的
     const box =
-      this.cards.length > 0
-        ? this.renderCard(width, height)
-        : input
-          ? this.renderInputBox(width, input.lines)
-          : undefined;
+      this.cards.length > 0 ? this.renderCard(width, height) : input ? this.renderBox(width, input.lines) : undefined;
     // 布局：header(1) + sep(1) + body + box + footer(1)
     const bodyHeight = height - 3 - (box?.length ?? 3);
     const help = this.view === 'help' ? this.getHelpViewLines(width) : undefined;
@@ -655,7 +652,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     out.push(this.renderHeader(width));
     out.push(chalk.gray(LINE_H.repeat(width)));
     out.push(...body);
-    out.push(...(box ?? this.renderInputBox(width, [this.viewLine(help!.length)])));
+    out.push(...(box ?? this.renderBox(width, [this.viewLine(help!.length)])));
     out.push(this.renderFooter(width));
 
     output.write('\x1b[?25l\x1b[H');
@@ -839,16 +836,17 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     return shown.map(row => indent + chalk.gray(row));
   }
 
-  private renderInputBox(width: number, contentLines: string[]): string[] {
+  private renderBox(width: number, contentLines: string[], color = chalk.gray): string[] {
     const inner = width - 2;
-    const top = chalk.gray(`${BOX_TL}${LINE_H.repeat(inner)}${BOX_TR}`);
-    const mid = contentLines.map(line => `${chalk.gray(BOX_V)}${padAnsi(line, inner)}${chalk.gray(BOX_V)}`);
-    const bot = chalk.gray(`${BOX_BL}${LINE_H.repeat(inner)}${BOX_BR}`);
+    const edge = color(BOX_V);
+    const top = color(`${BOX_TL}${LINE_H.repeat(inner)}${BOX_TR}`);
+    const mid = contentLines.map(line => `${edge}${padAnsi(line, inner)}${edge}`);
+    const bot = color(`${BOX_BL}${LINE_H.repeat(inner)}${BOX_BR}`);
     return [top, ...mid, bot];
   }
 
   /**
-   * 审批卡：标题行、要什么人批、原因、事实、应答项，上下边框。卡片最多高到正文只剩 3 行：事实放不下时保留首尾几行，写明省略了
+   * 审批卡：标题行、要什么人批、原因、事实、应答项，上下边框。事实放不下时保留首尾几行，写明省略了
    * 多少行。事实显示前经 clipForCard 清洗，太长的保留首尾、写明省略了多少字
    */
   private renderCard(width: number, height: number): string[] {
@@ -888,11 +886,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     const choices = card.options.map(decision =>
       this.choice === decision ? chalk.inverse(`❯ ${text.options[decision]}`) : `  ${text.options[decision]}`,
     );
-    // 页眉、分隔线、页脚、三行正文、卡片边框和标题共占 9 行。选项整项换行，按键提示按词折行，给事实或省略提示至少留一行。
+    // 给正文留三行。按键提示放不下就整段省去，选项各占一行时可再借一行正文给事实（含省略提示）。
     const available = height - 9;
+    const minFacts = Math.min(3, facts.length);
     const keys = wrapWords(text.keys, inner - 1).map(line => chalk.gray(line));
-    const answer = packLines([...choices, ...keys], inner - 1, '   ').slice(0, available - 1);
-    const room = available - answer.length;
+    const choiceLines = packLines(choices, inner - 1, '   ');
+    const withKeys = packLines(keys, inner - 1, '   ', [...choiceLines]);
+    const answer = withKeys.length + minFacts <= available ? withKeys : choiceLines;
+    const room = Math.max(minFacts, available - answer.length);
     const shown =
       facts.length <= room
         ? facts
@@ -901,12 +902,11 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
             chalk.gray(this.deps.localize(t('linesOmitted', { count: facts.length - room + 1 }))),
             ...facts.slice(facts.length - Math.floor((room - 1) / 2)),
           ];
-    const edge = chalk.yellow(BOX_V);
-    return [
-      chalk.yellow(`${BOX_TL}${LINE_H.repeat(inner)}${BOX_TR}`),
-      ...[title, ...shown, ...answer].map(line => `${edge}${padAnsi(` ${line}`, inner)}${edge}`),
-      chalk.yellow(`${BOX_BL}${LINE_H.repeat(inner)}${BOX_BR}`),
-    ];
+    return this.renderBox(
+      width,
+      [title, ...shown, ...answer].map(line => ` ${line}`),
+      chalk.yellow,
+    );
   }
 
   /** 底栏：按键记号后面写它的作用；按显示宽度截到一行 */
@@ -918,7 +918,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       ['^C', t('footerExit')],
     ];
     const items = keys.map(([key, text]) => `${chalk.cyan(key)} ${this.deps.localize(text)}`);
-    return padAnsi(chalk.gray.dim(` ${items.join('  ')} `), width);
+    return cliTruncate(chalk.gray.dim(` ${items.join('  ')} `), width);
   }
 
   /** 复原终端：退出原始模式与备用屏、显示光标。进程异常退出时同样调 */
@@ -1075,9 +1075,8 @@ function expandTabs(line: string, offset: number): string {
   return parts.join('');
 }
 
-/** 按列宽排候选或审批选项，单项里的空格不作为断点。 */
-function packLines(items: string[], width: number, gap: string): string[] {
-  const lines: string[] = [];
+/** 把候选或审批选项逐项追加到 lines，按列宽折行，单项里的空格不作为断点。 */
+function packLines(items: string[], width: number, gap: string, lines: string[] = []): string[] {
   for (const item of items) {
     const last = lines.length - 1;
     if (last >= 0 && stringWidth(lines[last] + gap + item) <= width) lines[last] += gap + item;
