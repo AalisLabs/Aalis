@@ -962,6 +962,23 @@ describe('热重载途中记的日志：都排在写完文档、发出重载之�
 });
 
 describe('写密钥文件途中的提交', () => {
+  it('途中主配置按文件换下了文档：没写成的密钥作废，按换下之后的再写一遍，盘上与内存里是同一份', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world({ plugins: { p: { apiKey: shared } } }, { shared: 'sk-test-000' });
+    w.store.watch(() => {});
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    const applying = w.host().applyPluginConfig('p', { apiKey: 'sk-test-001' });
+    // 写密钥挂着的时候，配置文件在外面被改了（内容是盘上原来那一份）
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: shared } } });
+    gate.resolve();
+    await applying;
+    expect(w.savedSecrets.map(saved => saved.shared)).toEqual(['sk-test-001', 'sk-test-000']);
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config.apiKey).toBe('sk-test-000');
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ apiKey: shared });
+  });
+
   it('写成后只清掉这次写出去的：途中提交的密钥下一次保存照样写出，主配置的引用不会落空', async () => {
     const w = world({ plugins: {} });
     const gate = deferred();
@@ -998,6 +1015,17 @@ describe('写密钥文件途中的提交', () => {
       w.store.resolvePluginConfig('x', SCHEMA, { apiKey: { $secret: 'b' } }).dangling,
       'b 没写成，作废',
     ).toHaveLength(1);
+  });
+
+  it('写成的密钥不再算没写成的：密钥文件随后在外面改了同一个键，用的是文件里的值', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world({ plugins: { p: { apiKey: shared } } }, { shared: 'sk-test-000' });
+    w.store.watch(() => {});
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    await w.host().applyPluginConfig('p', { apiKey: 'sk-test-001' });
+    expect(w.savedSecrets.at(-1)).toEqual({ shared: 'sk-test-001' });
+    w.emit.secrets?.({ shared: 'sk-test-002' });
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config.apiKey).toBe('sk-test-002');
   });
 });
 
