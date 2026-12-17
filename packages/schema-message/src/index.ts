@@ -23,7 +23,7 @@
 //   - 'session:step'
 //
 // 依赖：@aalis/api-events（类型锚点）+ @aalis/util-text-normalize（prepareLLMMessages 的 UTF-16 规整）+ @aalis/schema-i18n
-// （给人看的文字对象，只用类型）。
+// （给人看的文字对象的类型，与函数名指纹用的 fingerprint）。
 // ============================================================
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
@@ -1112,6 +1112,8 @@ export {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from './attachment-ref.js';
+// ----- 发给模型服务的函数名（各家模型服务适配共用） -----
+export { originalFunctionNames, wireFunctionName } from './function-names.js';
 // ----- 身份标识工具 -----
 export {
   getMessageName,

@@ -67,4 +67,6 @@ export default defineLocale<Source>()({
   pluginStopped: 'The OpenAI account plugin was disabled or reloaded; this request stopped midway',
   unreachable: 'Cannot reach OpenAI: check the network and egress; see the logs',
   imagesUnavailable: 'All images failed to load ({count} in total); refusing to fall back to a text-only request',
+  toolNameClash:
+    'Function names sent to OpenAI are at most {limit} characters, and the tools {first} and {second} are both sent as {name}, so the model’s calls could not be told apart; this request was not sent. Rename one of the tools',
 });

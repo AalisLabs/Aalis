@@ -1,12 +1,15 @@
 import { getEventListeners } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
+import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -32,8 +35,10 @@ const GROUP = 'onebot:10000:group:20001';
 const TIMEOUT_MS = 30_000;
 
 const apps: App[] = [];
+type Setup = Awaited<ReturnType<typeof setup>>;
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
 });
 
@@ -50,7 +55,7 @@ async function setup({ appConfig = {} }: { appConfig?: object } = {}) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
-  const host = app.bind({ events, hooks, commands });
+  const host = app.bind({ events, hooks, commands, authority, hostConfig });
   let runs = 0;
   host.commands.use.command('probe', '探针', { policy: { level: 0, confirm: true } }).action(async () => {
     runs++;
@@ -80,7 +85,8 @@ async function setup({ appConfig = {} }: { appConfig?: object } = {}) {
       ...msg,
     } as IncomingMessage);
   const to = (sessionId: string) => sent.filter(m => m.sessionId === sessionId).map(m => m.content);
-  return { app, host, say, sent, to, passed, runs: () => runs, answers };
+  const manager = () => host.authority.use as AuthorityManager;
+  return { app, config: host.hostConfig.use, manager, host, say, sent, to, passed, runs: () => runs, answers };
 }
 
 describe('人亲手输入的指令：向发出者本人确认意图', () => {
@@ -175,6 +181,65 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     expect(s.to(DM)[1]).toContain('没有得到发出者确认');
     await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
     expect(s.runs()).toBe(0);
+  });
+
+  it.each([
+    [
+      '全局禁用了这条指令',
+      '已被系统禁用：command:probe',
+      (s: Setup) => s.config.set('deniedCapabilities', ['command:probe']),
+    ],
+    [
+      '只禁用了这一条（带 hash 的写法）',
+      '已被系统禁用：command:probe_',
+      (s: Setup) =>
+        s.config.set(
+          'deniedCapabilities',
+          s.host.commands.use.aliasesOf('probe').map(alias => `command:${alias}`),
+        ),
+    ],
+    [
+      '把发出者封禁',
+      '权限不足："command:probe" 需等级 0（当前 -1）',
+      (s: Setup) => s.manager().setUserLevel(MEMBER, -1),
+    ],
+    [
+      '把这条指令的门槛调到发出者够不着',
+      '权限不足："command:probe" 需等级 1（当前 0）',
+      (s: Setup) => s.config.set('authorityOverrides', { 'command:probe': { level: 1 } }),
+    ],
+  ])('等确认时 owner %s：这一问当即作废，回此刻重判的拒绝语；之后回的 y 是普通消息，不执行', async (_label, reason, act) => {
+    const s = await setup();
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    act(s);
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    expect(s.to(DM)[1]).toContain(reason);
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    expect(s.runs()).toBe(0);
+  });
+
+  it('等确认时名单与门槛变了、这条指令仍够门槛：接着等，回 y 执行；这一问结算之后不再盯着，之后的改动不再重判', async () => {
+    const access = vi.spyOn(AuthorityManager.prototype, 'access');
+    const s = await setup();
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    const asked = access.mock.calls.length;
+    s.manager().setUserLevel(MEMBER, 1);
+    s.config.set('authorityOverrides', { 'command:probe': { level: 1 } });
+    s.config.set('deniedCapabilities', ['command:other']);
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), 'ran']));
+    expect(s.runs()).toBe(1);
+    const settled = access.mock.calls.length;
+    expect(settled, '等的时候按此刻重判').toBeGreaterThan(asked);
+    s.manager().setUserLevel(MEMBER, -1);
+    s.config.set('deniedCapabilities', ['command:probe']);
+    await s.host.events.use.emit('session-settings:changed');
+    // watch 在改动之后的下一个微任务里调：等过这一拍再数
+    await Promise.resolve();
+    expect(access.mock.calls.length, '结算之后不再重判').toBe(settled);
   });
 
   it('守卫交来的信号已经断开：不问，当即按没确认交回', async () => {
@@ -288,7 +353,7 @@ describe('处理函数当面问发出者（session.confirm）', () => {
   });
 
   /** 登记不排队的 twice：两次调用都进了处理函数之后才各自问，交回各自问到的结果（按问到的先后记下） */
-  function twice(s: Awaited<ReturnType<typeof setup>>): string[] {
+  function twice(s: Setup): string[] {
     const answers: string[] = [];
     let entered = 0;
     let open = () => {};

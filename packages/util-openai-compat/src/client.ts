@@ -32,7 +32,7 @@ import type { ToolDefinition } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textClauses, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
-import { prepareLLMMessages } from '@aalis/schema-message';
+import { originalFunctionNames, prepareLLMMessages, wireFunctionName } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
@@ -139,6 +139,9 @@ interface APIChatResponse {
 
 /** 流式正文不做后处理时：照原样交出 */
 const PASS_THROUGH: StreamFilter = { push: delta => delta, end: rest => rest };
+
+/** 函数名的上限：OpenAI 的 Chat Completions 文档写明至多 64 个字符；经本包接的别的服务商按同一个上限发 */
+const NAME_LIMIT = 64;
 
 // ===== 客户端（不是 service，只是底层 fetch 封装，多个模型句柄共用） =====
 
@@ -264,15 +267,25 @@ export class CompatClient {
   }
 
   /**
-   * chat / chatStream 共用的请求体（流式差异字段由方言提供）。level 是这次的思考档位，不能调的模型
-   * 没有，不写思考字段
+   * chat / chatStream 共用的请求体（流式差异字段由方言提供），连同把应答里的函数名换回原名的 original。level 是这次的思考档位，
+   * 不能调的模型没有，不写思考字段
    */
   private async buildRequestBody(
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
     stream: boolean,
-  ): Promise<{ body: Record<string, unknown>; messages: APIMessage[]; tools: ToolDefinition[] }> {
+  ): Promise<{
+    body: Record<string, unknown>;
+    messages: APIMessage[];
+    tools: ToolDefinition[];
+    original: (wire: string) => string;
+  }> {
+    const original = originalFunctionNames(
+      (request.tools ?? []).map(tool => tool.function.name),
+      NAME_LIMIT,
+      clash => new TextError(t('toolNameClash', { provider: this.dialect.provider, limit: NAME_LIMIT, ...clash })),
+    );
     const prepared = prepareLLMMessages(request.messages);
     const messages = await Promise.all(prepared.map(m => this.toAPIMessage(m, request)));
     if (
@@ -296,7 +309,7 @@ export class CompatClient {
       body.tools = tools;
       if (request.toolChoice) body.tool_choice = request.toolChoice;
     }
-    return { body, messages, tools };
+    return { body, messages, tools, original };
   }
 
   private post(body: object, request: ChatModelRequest, timer?: ReturnType<typeof idleTimeout>) {
@@ -311,7 +324,7 @@ export class CompatClient {
   /** level 是这次的思考档位，不能调的模型没有，不写思考字段 */
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
-    const { body, messages, tools } = await this.buildRequestBody(model, request, level, false);
+    const { body, messages, tools, original } = await this.buildRequestBody(model, request, level, false);
 
     this.logger.debug(
       `请求 ${this.dialect.provider}${level ? ` (思考 ${level})` : ''}: ${model}, ${messages.length} 条消息, ${tools.length} 个工具`,
@@ -327,10 +340,17 @@ export class CompatClient {
       throw this.requestError(err, request, startedAt);
     }
 
-    return this.parseReply(response, text, model, level);
+    return this.parseReply(response, text, model, level, original);
   }
 
-  private parseReply(response: Response, text: string, model: string, level: string | undefined): ChatResponse {
+  /** original 把应答里的函数名换回原名 */
+  private parseReply(
+    response: Response,
+    text: string,
+    model: string,
+    level: string | undefined,
+    original: (wire: string) => string,
+  ): ChatResponse {
     if (!response.ok) throw this.apiError(response.status, text, model, level);
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
@@ -343,6 +363,7 @@ export class CompatClient {
 
     if (!isResponseObject(choice.message)) throw incompleteStream();
     const calls = readToolCalls(choice.message.tool_calls);
+    for (const call of calls ?? []) call.function.name = original(call.function.name);
     const hasCalls = Boolean(calls?.length);
     const parts = splitReasoning({
       content: choice.message.content,
@@ -369,7 +390,7 @@ export class CompatClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
-    const { body, messages } = await this.buildRequestBody(model, request, level, true);
+    const { body, messages, original } = await this.buildRequestBody(model, request, level, true);
 
     this.logger.debug(
       `流式请求 ${this.dialect.provider}${level ? ` (思考 ${level})` : ''}: ${model}, ${messages.length} 条消息`,
@@ -377,7 +398,7 @@ export class CompatClient {
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
     const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
-    for await (const chunk of this.readStream(model, body, request, timer, level)) {
+    for await (const chunk of this.readStream(model, body, request, timer, level, original)) {
       timer.pause();
       yield chunk;
       this.throwIfAborted(request);
@@ -385,13 +406,16 @@ export class CompatClient {
     }
   }
 
-  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时，level 是这次写进请求的思考档位 */
+  /**
+   * 发出流式请求并逐段解析，timer 管这次请求的停顿超时，level 是这次写进请求的思考档位，original 把应答里的函数名换回原名
+   */
   private async *readStream(
     model: string,
     body: Record<string, unknown>,
     request: ChatModelRequest,
     timer: ReturnType<typeof idleTimeout>,
     level: string | undefined,
+    original: (wire: string) => string,
   ): AsyncIterable<ChatStreamChunk> {
     const { provider } = this.dialect;
     const reqStart = Date.now();
@@ -415,7 +439,7 @@ export class CompatClient {
       const text = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
         throw this.requestError(err, request, reqStart);
       });
-      const { content, reasoningContent, ...result } = this.parseReply(response, text, model, level);
+      const { content, reasoningContent, ...result } = this.parseReply(response, text, model, level, original);
       yield { ...result, contentDelta: content ?? '', reasoningDelta: reasoningContent ?? '', done: true };
       return;
     }
@@ -445,7 +469,7 @@ export class CompatClient {
           const calls: ToolCall[] = [];
           for (const tc of toolCallBuffers.values()) {
             if (!tc.id || !tc.name) throw incompleteStream();
-            calls.push({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.args } });
+            calls.push({ id: tc.id, type: 'function', function: { name: original(tc.name), arguments: tc.args } });
           }
           yield { done: true, toolCalls: calls.length ? calls : undefined, finishReason };
           return;
@@ -522,7 +546,7 @@ export class CompatClient {
             if (fn.arguments) entry.args += fn.arguments;
             if (named || fn.arguments) {
               timer.touch();
-              progress.push({ index: entry.index, name: entry.name, charsAccumulated: entry.args.length });
+              progress.push({ index: entry.index, name: original(entry.name), charsAccumulated: entry.args.length });
             }
           }
         }
@@ -589,6 +613,7 @@ export class CompatClient {
 
     if (msg.toolCalls && msg.toolCalls.length > 0) {
       apiMsg.tool_calls = msg.toolCalls.map(copyToolCall);
+      for (const call of apiMsg.tool_calls) call.function.name = wireFunctionName(call.function.name, NAME_LIMIT);
     }
 
     if (msg.toolCallId) {
@@ -606,7 +631,7 @@ export class CompatClient {
     return {
       type: 'function',
       function: {
-        name: tool.function.name,
+        name: wireFunctionName(tool.function.name, NAME_LIMIT),
         strict: this.dialect.strictTools || tool.function.strict,
         description: tool.function.description,
         parameters: tool.function.parameters,

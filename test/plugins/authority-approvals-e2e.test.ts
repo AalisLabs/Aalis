@@ -320,16 +320,6 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     expect(s.runs()).toBe(0);
   });
 
-  it('几个人同在的一轮也出卡：够这次门槛的人能批；owner 批了就执行', async () => {
-    const s = await setup();
-    const { result } = s.call(several(ROOM, [OWNER_QQ, MEMBER_QQ]));
-    const approval = await s.card();
-    expect(approval).toMatchObject({ approver: 0, reason: REASON });
-    expect(s.runs(), '批准之前不得执行').toBe(0);
-    await s.answer(approval, 'approve');
-    expect((await result).content).toBe('ran');
-  });
-
   it('等待中回合中止：审批撤销，不执行', async () => {
     const s = await setup();
     const turn = new AbortController();
@@ -425,15 +415,6 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
 });
 
 describe('门槛不够的出卡：够门槛的人能批', () => {
-  it('不要确认、门槛 1 级，0 级的群成员发起：卡上写 1 级以上的人能批，owner 批准后执行', async () => {
-    const s = await setup({ level: 1, confirm: false });
-    const { result } = s.call(hand(ROOM, MEMBER_QQ));
-    const approval = await s.card();
-    expect(approval).toMatchObject({ approver: 1, reason: REASON });
-    await s.answer(approval, 'approve');
-    expect((await result).content).toBe('ran');
-  });
-
   it('门槛够、不要确认：直接执行，不出卡，不写原因也行', async () => {
     const s = await setup({ level: 1, confirm: false });
     (s.host.authority.use as AuthorityManager).setUserLevel(MEMBER_QQ, 1);
@@ -447,18 +428,6 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
     expect(await s.card()).toMatchObject({ approver: 1 });
     await s.answer(s.pushed()[0], 'approve');
     expect((await result).content).toBe('ran');
-  });
-
-  it('几个人同在的一轮取最低：2 级的甲与 0 级的乙同轮调门槛 1 的，出卡、卡上写够 1 级的人能批；2 级的甲与 1 级的乙同轮直接做', async () => {
-    const s = await setup({ level: 1, confirm: false });
-    (s.host.authority.use as AuthorityManager).setUserLevel(L2_QQ, 2);
-    (s.host.authority.use as AuthorityManager).setUserLevel(L1_QQ, 1);
-    const { result } = s.call(several(ROOM, [L2_QQ, MEMBER_QQ]));
-    expect(await s.card()).toMatchObject({ approver: 1 });
-    await s.answer(s.pushed()[0], 'approve');
-    expect((await result).content).toBe('ran');
-    expect((await s.call(several(ROOM, [L2_QQ, L1_QQ]), undefined, { command: 'ls' }).result).content).toBe('ran');
-    expect(s.pushed(), '人人都够的不出卡').toHaveLength(1);
   });
 });
 

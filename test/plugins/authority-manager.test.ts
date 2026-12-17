@@ -132,7 +132,7 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
     m.setUserLevel(onebot('1'), 2);
     expect(m.authorize([onebot('1')], { capability: 'tool:shutdown', level: 2 })).toBeNull();
     expect(m.authorize([onebot('boss')], { capability: 'tool:shutdown', level: 2 })).toBeNull();
-    // owner 永不被有限门槛锁出（即便门槛设到很高）
+    // 任意整数等级都能设：设成 5 级的普通用户（不是 owner）过门槛 0
     m.setUserLevel(onebot('2'), 5);
     expect(m.authorize([onebot('2')], { capability: 'tool:x', level: 0 })).toBeNull();
   });

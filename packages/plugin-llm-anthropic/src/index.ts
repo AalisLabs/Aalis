@@ -38,7 +38,13 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, textClauses } from '@aalis/schema-i18n';
-import { type Message, prepareLLMMessages, type ToolCall } from '@aalis/schema-message';
+import {
+  type Message,
+  originalFunctionNames,
+  prepareLLMMessages,
+  type ToolCall,
+  wireFunctionName,
+} from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import Anthropic, { APIConnectionError, APIError } from '@anthropic-ai/sdk';
 import type {
@@ -65,6 +71,9 @@ import { t } from './texts.js';
 
 /** 本插件写进 replay 的 format：data 是这次回复按顺序的内容块，Messages API 的写法 */
 const REPLAY_FORMAT = 'anthropic-messages';
+
+/** 工具名的上限：Anthropic 定义工具的文档写明工具名匹配 `^[a-zA-Z0-9_-]{1,128}$` */
+const NAME_LIMIT = 128;
 
 /**
  * Messages API 报的计数换成用量：promptTokens 是未缓存的输入、读缓存与写缓存三项之和，cachedPromptTokens 是读缓存的部分，
@@ -201,7 +210,7 @@ const textBlocks = (text: string | null | undefined, prefix = ''): BetaTextBlock
 const toolUseOf = (call: ToolCall): BetaToolUseBlockParam => ({
   type: 'tool_use',
   id: call.id,
-  name: call.function.name,
+  name: wireFunctionName(call.function.name, NAME_LIMIT),
   input: toolArgumentsObject(call.function.arguments),
 });
 
@@ -382,6 +391,11 @@ class AnthropicClient {
     const level = requestedThinking(model, request);
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
     const final: Pick<ChatStreamChunk, 'usage'> | undefined = whole ? {} : undefined;
+    const original = originalFunctionNames(
+      (request.tools ?? []).map(tool => tool.function.name),
+      NAME_LIMIT,
+      clash => new TextError(t('toolNameClash', { limit: NAME_LIMIT, ...clash })),
+    );
     const params = await this.params(model, request, level);
     this.logger.debug(
       `流式请求 Anthropic${level ? ` (思考 ${level})` : ''}: ${model.id}, ${params.messages.length} 条消息`,
@@ -390,7 +404,7 @@ class AnthropicClient {
     const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     try {
       const stream = await this.client.beta.messages.create(params, { signal: timer.signal });
-      for await (const chunk of this.read(stream, timer, model.id, final)) {
+      for await (const chunk of this.read(stream, timer, model.id, original, final)) {
         timer.pause();
         yield chunk;
         timer.resume();
@@ -405,12 +419,14 @@ class AnthropicClient {
   /**
    * 一次回复的流式事件交成契约的增量：正文、思考、工具调用的名字与参数逐段交出并重新计时，done 那一段带工具调用、结束原因、
    * 用量与 replay。流式调用的累计用量收到就交给重试层，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
-   * 静默结束迭代，读完先按信号抛出中止原因。requested 是请求的模型：用量里没写模型的那次尝试记在它名下
+   * 静默结束迭代，读完先按信号抛出中止原因。requested 是请求的模型：用量里没写模型的那次尝试记在它名下。original 把工具调用的
+   * 名字换回原名，replay 里留发出的写法
    */
   private async *read(
     stream: AsyncIterable<BetaRawMessageStreamEvent>,
     timer: ReturnType<typeof idleTimeout>,
     requested: string,
+    original: (wire: string) => string,
     final?: Pick<ChatStreamChunk, 'usage'>,
   ): AsyncIterable<ChatStreamChunk> {
     /** 这次回复留下的块，按顺序；open 按事件里的序号找正在写的块，tools 记录工具调用的位次与参数原文 */
@@ -460,7 +476,7 @@ class AnthropicClient {
     /** 工具调用的生成进度：序号是它在留下的工具调用里的位置 */
     const progress = (block: BetaToolUseBlockParam): ChatStreamChunk => {
       const { index, json } = tools.get(block)!;
-      return { toolCallProgress: { index, name: block.name, charsAccumulated: json.length } };
+      return { toolCallProgress: { index, name: original(block.name), charsAccumulated: json.length } };
     };
     /** 正文或思考的一段写进它的块，不是空的就重新计时并交出 */
     function* append(block: BetaTextBlockParam | BetaThinkingBlockParam, text: string): Generator<ChatStreamChunk> {
@@ -588,7 +604,7 @@ class AnthropicClient {
       if (open.size) throw incompleteStream();
       for (const [block, { json, complete }] of tools) {
         if (json && !complete) block.input = toolArgumentsObject(json);
-        calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: json } });
+        calls.push({ id: block.id, type: 'function', function: { name: original(block.name), arguments: json } });
       }
     }
     yield {
@@ -639,7 +655,7 @@ class AnthropicClient {
 
   private toolOf(tool: ToolDefinition): BetaTool {
     return {
-      name: tool.function.name,
+      name: wireFunctionName(tool.function.name, NAME_LIMIT),
       description: tool.function.description,
       input_schema: tool.function.parameters,
       strict: tool.function.strict,

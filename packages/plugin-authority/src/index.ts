@@ -199,14 +199,26 @@ async function run(caps: Caps): Promise<void> {
       asks.length > 0 || out || (policy.confirm && !(g.skipConfirm && manager.meetsLevel(g.people, 'owner')));
     if (!access && !confirm) return { ok: true };
 
-    // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒。这次激活关闭
-    //（停用、重载）时在等的确认作废、按没确认拒：关闭时守卫已摘掉，确认之后不能再按这次激活的判定放行
+    // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒。在等确认时
+    // 与在等的卡同一个机制：按此刻的声明、名单与门槛重判，不再只差确认（有人被拒、门槛不够）就作废这一问，回重判的拒绝语；这次
+    // 激活关闭（停用、重载）时同样作废、按没确认拒：关闭时守卫已摘掉，确认之后不能再按这次激活的判定放行
     if (g.type === 'command') {
       if (access) return { ok: false, reason: access.below };
       if (!g.confirmIntent) return { ok: false, reason: t('intentUnreachable', { capability }) };
-      return (await g.confirmIntent(lifecycle.use.signal))
-        ? { ok: true }
-        : { ok: false, reason: t('intentDeclined', { capability }) };
+      let refusal: TextRef | undefined;
+      const stale = staleWatch(() => {
+        const threshold = thresholdOf(manager.policyOf(capability, g.policy, alias));
+        const verdict = manager.access(g.people, capability, threshold, g.toolGroups, alias);
+        refusal = verdict && ('refused' in verdict ? verdict.refused : verdict.below);
+        return refusal === undefined;
+      });
+      try {
+        return (await g.confirmIntent(stale.signal))
+          ? { ok: true }
+          : { ok: false, reason: refusal ?? t('intentDeclined', { capability }) };
+      } finally {
+        stale.off();
+      }
     }
 
     // 工具由模型调用：要人批，几个人的一轮也一样。判定要问的（越界、碰受保护的路径）只有 owner 能批；别的由够这次门槛的人批
@@ -277,9 +289,10 @@ async function run(caps: Caps): Promise<void> {
   };
 
   /**
-   * 卡没结时盯着出卡的依据：会话与场所层的设置（session-settings:changed）、宿主文档（host-config 的 watch：门槛覆盖、权限组、owner
-   * 与禁用都在里面）或等级表（watchUsers）变了之后重判，holds 不再成立就断开 signal，审批服务按撤销结算这张卡。这次激活关闭时
-   * signal 同样断开：关闭时守卫已摘掉，这几项订阅与 canAnswer 用的等级表都是这次激活的，卡留着的话批下来仍按这次激活的判定放行
+   * 卡没结或指令在等确认时盯着放行的依据：会话与场所层的设置（session-settings:changed）、宿主文档（host-config 的 watch：门槛覆盖、
+   * 权限组、owner 与禁用都在里面）或等级表（watchUsers）变了之后重判，holds 不再成立就断开 signal，审批服务按撤销结算这张卡、
+   * 指令服务按没确认结算这一问。这次激活关闭时 signal 同样断开：关闭时守卫已摘掉，这几项订阅与 canAnswer 用的等级表都是这次
+   * 激活的，留着的话批下来、确认之后仍按这次激活的判定放行
    */
   const staleWatch = (holds: () => boolean) => {
     const controller = new AbortController();
@@ -446,8 +459,8 @@ function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
         byName: `command:${n.name}`,
         display: t('commandOperation', { command: typed(n.name), plugin: n.pluginName }),
         pluginName: n.pluginName,
-        policy: n.policy as OperationPolicy,
-        aliasPolicy: n.aliasPolicy as OperationPolicy,
+        policy: n.policy,
+        aliasPolicy: n.aliasPolicy,
         typed: [typed(n.name), typed(n.alias)] as const,
       })),
     ...(tools.present ? tools.use.getAll() : []).map(tool => ({
@@ -501,7 +514,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         byName: undefined,
         display: entry.label,
         pluginName: entry.plugin,
-        policy: { level: sessionFieldLevel(entry), confirm: false } as OperationPolicy,
+        policy: { level: sessionFieldLevel(entry), confirm: false },
       })),
     ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
   type Operation = ReturnType<typeof operations>[number];

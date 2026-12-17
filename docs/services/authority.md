@@ -25,7 +25,7 @@
 | 消费点 | 文件 | 用法 |
 |---|---|---|
 | commands / tools 服务 | `packages/plugin-authority/src/index.ts` | `commands.follow` / `tools.follow` 调 `setExecutionGuard(guard)` 注入闸（反向注入），返回的清理调 `setExecutionGuard(undefined)` 摘掉 |
-| plugin-tools 执行点 | `packages/plugin-tools/src/tools.ts` | 执行前把工具的权限声明（没写的按 `UNDECLARED_POLICY`）连同调用上下文交给 `this._guard({...})`（带上工具的分组 `toolGroups`），拒绝即拦截 |
+| plugin-tools 执行点 | `packages/plugin-tools/src/tools.ts` | 把工具的权限声明（没写的按 `UNDECLARED_POLICY`）连同调用上下文交给 `this._guard({...})`（带上工具的分组 `toolGroups`），拒绝即拦截：没声明 `touches` 的在调处理函数之前交，声明了的在处理函数调 `approveFor` 时连同判定（`judgments`）交 |
 | plugin-commands 执行点 | `packages/plugin-commands/src/index.ts` | 人亲手输入的指令带 `confirmIntent`，守卫需要确认时经它问发出者本人 |
 | plugin-gateway 入站 | `packages/plugin-gateway/src/index.ts` | 以 `isOwner` 作 `roomClass` 的 owner 谓词判会话的房间类别，`owner-only` 的跳过触发与流控（结构性放行）；缺席时没有人是 owner |
 | plugin-file-reader 附件描述 | `packages/plugin-file-reader/src/index.ts` | 以 `isOwner` 作 `roomClass` 的 owner 谓词判会话的房间类别，`room` 的不内联上传的文件；缺席时没有人是 owner |
@@ -191,7 +191,7 @@ if (denied) return toSource(denied);
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 
-confirm 与等级正交，对 owner 同样生效。守卫的次序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)，参考实现怎么确认、出卡与撤卡见 [plugin-authority](../plugins/plugin-authority.md) 的「确认（轴 B）与出卡」。
+confirm 与等级正交，对 owner 同样生效。守卫什么时候被调、交回什么见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)，参考实现的次序与怎么确认、出卡与撤卡见 [plugin-authority](../plugins/plugin-authority.md#确认-轴-b-与出卡) 的「确认（轴 B）与出卡」。
 
 ## 7. 边界与注意事项
 

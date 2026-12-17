@@ -180,7 +180,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     args: Record<string, unknown> = {},
   ) => s.execute(name, { _approval: { reason: '<原因>' }, ...args }, { sessionId: ROOM, platform: 'onebot', people });
 
-  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人', async () => {
+  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人；人人都够的同轮直接做、不出卡', async () => {
     const s = await setup();
     const result = together(s, [L0, L1]);
     const card = await cardOf(s.window);
@@ -188,13 +188,16 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
     expect(s.seen.map(ctx => ctx.people)).toEqual([[L0, L1]]);
+    expect(await together(s, [OWNER_QQ, L1])).toBe('ran');
+    expect(s.window.requested, '人人都够的不出卡').toHaveLength(1);
   });
 
-  it('同轮调声明了确认的 1 级工具：人人够门槛也出卡，够 1 级的人能批，名单里的 1 级群友在窗口里批了就执行', async () => {
+  it('同轮调声明了确认的 1 级工具：人人够门槛也出卡，卡上带原因，批之前不执行；够 1 级的人能批，名单里的 1 级群友在窗口里批了就执行', async () => {
     const s = await setup();
     const result = together(s, [OWNER_QQ, L1], LEVEL_1_CONFIRM);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 1 });
+    expect(card).toMatchObject({ approver: 1, reason: '<原因>' });
+    expect(s.seen, '批准之前不得执行').toEqual([]);
     expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');

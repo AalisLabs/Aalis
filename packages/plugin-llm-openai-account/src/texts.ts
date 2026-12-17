@@ -60,6 +60,8 @@ const SOURCE = {
   pluginStopped: 'OpenAI 账号插件已停用或重载，这次请求中途停下',
   unreachable: '连不上 OpenAI：检查网络与出口，详情见日志',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
+  toolNameClash:
+    '发给 OpenAI 的函数名至多 {limit} 个字符，工具 {first} 与 {second} 发出去都是 {name}，模型的调用分不出是哪一个，这次请求没有发出；改掉其中一个工具的名字',
 } as const;
 export type Source = typeof SOURCE;
 

@@ -10,7 +10,7 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import account from '../../packages/plugin-llm-openai-account/src/index.js';
-import { resolveSource, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import { fingerprint, resolveSource, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
@@ -928,6 +928,115 @@ describe('流式回复', () => {
 
     expect(reply.content).toBeNull();
     expect(reply.toolCalls?.[0].function.name).toBe('get_time');
+  });
+});
+
+describe('函数名至多 64 个字符', () => {
+  /** 名字 length 个字符、前 60 个字符相同的工具名 */
+  const named = (length: number) => `zz_${'x'.repeat(57)}${String(length).padStart(length - 60, '_')}`;
+  const NAMES = [64, 65, 100].map(named);
+  /** 发出去的写法：超过 64 个字符的取前 55 个字符接 `_` 与整个名字的指纹 */
+  const WIRE = [NAMES[0], ...NAMES.slice(1).map(name => `${name.slice(0, 55)}_${fingerprint(name)}`)];
+  const toolNamed = (name: string) => ({
+    type: 'function' as const,
+    function: { name, description: 'd', parameters: { type: 'object' as const, properties: {} } },
+  });
+  const TOOLS = NAMES.map(toolNamed);
+  type Input = Array<{ type?: string; name?: string }>;
+  /** 请求体里声明的与历史里调用的函数名 */
+  const namesIn = (sent: Sent) => ({
+    tools: (sent.json?.tools as Input).map(tool => tool.name),
+    called: (sent.json?.input as Input).filter(item => item.type === 'function_call').map(item => item.name),
+  });
+  /** 依次调这几个名字的回复 */
+  const callsReply = (names: string[]) => () => {
+    const calls = names.map((name, i) => ({
+      type: 'function_call',
+      id: `fc_${i}`,
+      call_id: `call_${i}`,
+      name,
+      arguments: '{}',
+      status: 'completed',
+    }));
+    return sse([
+      { type: 'response.created', response: { status: 'in_progress' } },
+      ...calls.flatMap((call, i) => [
+        { type: 'response.output_item.added', output_index: i, item: { ...call, arguments: '' } },
+        { type: 'response.function_call_arguments.delta', output_index: i, delta: '{}' },
+        { type: 'response.output_item.done', output_index: i, item: call },
+      ]),
+      { type: 'response.completed', response: { status: 'completed', output: calls, usage: USAGE } },
+    ]);
+  };
+
+  it('工具声明与历史里助手的工具调用：超过 64 个字符的发成前 55 个字符接 _ 与指纹，不超过的照旧', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+    const calls = NAMES.map((name, i) => ({
+      id: `c${i}`,
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }));
+
+    await collect(first(handles()), {
+      messages: [
+        { role: 'user', content: '查' },
+        { role: 'assistant', content: null, toolCalls: calls },
+        ...calls.map(call => ({ role: 'tool' as const, toolCallId: call.id, content: 'ok' })),
+      ],
+      tools: TOOLS,
+    });
+
+    expect(namesIn(responsesOf(sent)[0])).toEqual({ tools: WIRE, called: WIRE });
+  });
+
+  it('模型按发出的写法调用：进度与交出的调用换回原名，chat 也是；声明里没有的照旧', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = callsReply([...WIRE, 'zz_made_up']);
+    const originals = [...NAMES, 'zz_made_up'];
+
+    const chunks = await collect(first(handles()), { ...ASK, tools: TOOLS });
+    const reply = await first(handles()).chat({ ...ASK, tools: TOOLS });
+
+    expect(chunks.flatMap(c => (c.toolCallProgress ? [c.toolCallProgress.name] : []))).toEqual(
+      originals.flatMap(name => [name, name]),
+    );
+    expect(doneOf(chunks)?.toolCalls?.map(call => call.function.name)).toEqual(originals);
+    expect(reply.toolCalls?.map(call => call.function.name)).toEqual(originals);
+  });
+
+  it('replay 原样回放发出的写法：带着它的历史与同一份声明再发时，调用与声明的名字对得上', async () => {
+    const { handles, sent, state } = await start({ credentials: signedIn() });
+    state.reply = callsReply(WIRE);
+    const done = doneOf(await collect(first(handles()), { ...ASK, tools: TOOLS }));
+    const calls = done?.toolCalls ?? [];
+
+    await collect(first(handles()), {
+      messages: [
+        ...ASK.messages,
+        { role: 'assistant', content: null, toolCalls: calls, replay: done?.replay },
+        ...calls.map(call => ({ role: 'tool' as const, toolCallId: call.id, content: 'ok' })),
+      ],
+      tools: TOOLS,
+    });
+
+    expect(namesIn(responsesOf(sent)[1])).toEqual({ tools: WIRE, called: WIRE });
+  });
+
+  it('两个不同的名字发出去是同一个写法：不发请求，报错写明两个原名；同一个名字声明两次不算', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+    const clash = { ...ASK, tools: [toolNamed(NAMES[2]), toolNamed(WIRE[2])] };
+
+    for (const { error } of [
+      await outcome(collect(first(handles()), clash)),
+      await outcome(first(handles()).chat(clash)),
+    ]) {
+      expect(String(error)).toContain(NAMES[2]);
+      expect(String(error)).toContain(WIRE[2]);
+      expect(String(error)).toContain('至多 64 个字符');
+    }
+    expect(responsesOf(sent)).toEqual([]);
+    await collect(first(handles()), { ...ASK, tools: [toolNamed(NAMES[2]), toolNamed(NAMES[2])] });
+    expect(responsesOf(sent)).toHaveLength(1);
   });
 });
 

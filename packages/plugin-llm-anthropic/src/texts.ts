@@ -51,6 +51,8 @@ const SOURCE = {
   unreachable: 'Anthropic 连不上服务：检查 baseUrl 与网络，详情见日志',
   connectionLost: 'Anthropic 与模型服务的连接中途断开，详情见日志',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
+  toolNameClash:
+    '发给 Anthropic 的函数名至多 {limit} 个字符，工具 {first} 与 {second} 发出去都是 {name}，模型的调用分不出是哪一个，这次请求没有发出；改掉其中一个工具的名字',
   modelsRequired: '至少写一个模型',
 } as const;
 export type Source = typeof SOURCE;

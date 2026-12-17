@@ -17,7 +17,7 @@ import { isWebUrl } from '@aalis/api-storage';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import { TextError, textClauses } from '@aalis/schema-i18n';
-import { type Message, prepareLLMMessages } from '@aalis/schema-message';
+import { type Message, originalFunctionNames, prepareLLMMessages, wireFunctionName } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { type Account, jsonOf, logged, RESOURCE, record } from './account.js';
 import { t } from './texts.js';
@@ -29,6 +29,12 @@ const REPLAY_FORMAT = 'openai-responses';
 
 /** 一个输入或输出条目：形状归 OpenAI，本插件只认 type 与用到的几个字段 */
 type Item = Record<string, unknown>;
+
+/**
+ * 函数名的上限：Responses API 的文档没写，按同一家 Chat Completions 文档写明的 64 个字符发；Responses API 超过 64 个字符整份
+ * 请求被拒来自使用者的报告，不是服务商的原文
+ */
+const NAME_LIMIT = 64;
 
 /** 额度用完：不是瞬时的，重发也一样 */
 const USAGE_LIMIT = 'subscription_sharing_usage_limit_exceeded';
@@ -97,7 +103,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncIterable<Recor
 /** 工具写成顶层函数工具；没写严格模式的写 strict: false（服务端缺省按严格校验参数形状，一般的参数定义过不了） */
 const toolOf = (tool: ToolDefinition): Item => ({
   type: 'function',
-  name: tool.function.name,
+  name: wireFunctionName(tool.function.name, NAME_LIMIT),
   description: tool.function.description,
   parameters: tool.function.parameters,
   strict: tool.function.strict ?? false,
@@ -109,8 +115,11 @@ interface Outcome {
   response: Record<string, unknown>;
 }
 
-/** 结局写成 done 那一段：工具调用、结束原因、用量与 replay（输出条目为空时不带，调用方按正文带回） */
-function doneOf({ status, response }: Outcome): ChatStreamChunk {
+/**
+ * 结局写成 done 那一段：工具调用（original 把名字换回原名）、结束原因、用量与 replay（输出条目原样，为空时不带，调用方按正文
+ * 带回）
+ */
+function doneOf({ status, response }: Outcome, original: (wire: string) => string): ChatStreamChunk {
   const output = Array.isArray(response.output) ? (response.output as unknown[]).map(record) : [];
   const calls = output.filter(item => item.type === 'function_call');
   const reason = record(response.incomplete_details).reason;
@@ -130,7 +139,10 @@ function doneOf({ status, response }: Outcome): ChatStreamChunk {
       ? calls.map(call => ({
           id: String(call.call_id),
           type: 'function' as const,
-          function: { name: String(call.name), arguments: typeof call.arguments === 'string' ? call.arguments : '' },
+          function: {
+            name: original(String(call.name)),
+            arguments: typeof call.arguments === 'string' ? call.arguments : '',
+          },
         }))
       : undefined,
     finishReason:
@@ -180,6 +192,11 @@ export class ResponsesClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
+    const original = originalFunctionNames(
+      (request.tools ?? []).map(tool => tool.function.name),
+      NAME_LIMIT,
+      clash => new TextError(t('toolNameClash', { limit: NAME_LIMIT, ...clash })),
+    );
     const body = await this.body(model, request, level);
     this.logger.debug(
       `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model}, ${(body.input as unknown[]).length} 个输入条目`,
@@ -206,7 +223,7 @@ export class ResponsesClient {
       received = true;
       if (!res.ok) throw await httpError(res, token);
       if (!res.body) throw new TransientError(t('streamInterrupted'));
-      for await (const chunk of this.read(res.body, timer, token)) {
+      for await (const chunk of this.read(res.body, timer, token, original)) {
         timer.pause();
         yield chunk;
         timer.resume();
@@ -220,14 +237,16 @@ export class ResponsesClient {
    * 流式事件交成契约的增量：正文与函数调用的名字、参数逐段交出并重新计时；推理条目不给文字，开始与结束各交出一次 hiddenReasoning，
    * 不重新计时（没有生成的内容）。推理条目开着时（它开始之后、它结束或别的输出条目开始之前）保活事件也重新计时：服务端想的期间
    * 只发保活事件，想得久的请求不当成停住；别的时候保活事件不重新计时。结局（completed 或 incomplete）写成 done 那一段；流里报错
-   * 按错误抛，没有结局就断了报可以重发的错。别的事件（元数据等）不交出，推理条目的内容随结局的输出带回
+   * 按错误抛，没有结局就断了报可以重发的错。别的事件（元数据等）不交出，推理条目的内容随结局的输出带回。original 把函数调用的
+   * 名字换回原名
    */
   private async *read(
     body: ReadableStream<Uint8Array>,
     timer: ReturnType<typeof idleTimeout>,
     token: string,
+    original: (wire: string) => string,
   ): AsyncIterable<ChatStreamChunk> {
-    /** 正在生成的函数调用：按输出序号找，值是名字与已收到的参数；序号在交出的工具调用里的位置是加进来的先后 */
+    /** 正在生成的函数调用：按输出序号找，值是原名与已收到的参数；序号在交出的工具调用里的位置是加进来的先后 */
     const calls = new Map<unknown, { name: string; args: string }>();
     const progress = (index: unknown): ChatStreamChunk => {
       const call = calls.get(index) as { name: string; args: string };
@@ -257,7 +276,7 @@ export class ResponsesClient {
           reasoning = item.type === 'reasoning';
           if (reasoning) yield { hiddenReasoning: 'start' };
           if (item.type !== 'function_call') break;
-          calls.set(event.output_index, { name: String(item.name), args: '' });
+          calls.set(event.output_index, { name: original(String(item.name)), args: '' });
           timer.touch();
           yield progress(event.output_index);
           break;
@@ -290,7 +309,7 @@ export class ResponsesClient {
     }
     timer.signal.throwIfAborted();
     if (!outcome) throw new TransientError(t('streamInterrupted'));
-    yield doneOf(outcome);
+    yield doneOf(outcome, original);
   }
 
   /** 经同一条流式请求、收齐了交回（订阅额度下只收流式请求） */
@@ -361,7 +380,7 @@ export class ResponsesClient {
           ...(m.toolCalls ?? []).map(call => ({
             type: 'function_call',
             call_id: call.id,
-            name: call.function.name,
+            name: wireFunctionName(call.function.name, NAME_LIMIT),
             arguments: call.function.arguments,
           })),
         ];

@@ -3,7 +3,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type ChatStreamChunk, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { App, definePlugin, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
-import { textLines } from '../../packages/schema-i18n/src/index.js';
+import { fingerprint, textLines } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import {
   type APIUsage,
@@ -22,8 +22,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /** 截下的请求体：消息与工具定义按线上格式读，其余字段按名字取 */
 type Body = Record<string, unknown> & {
-  messages: Array<Record<string, unknown>>;
-  tools: Array<{ function: { strict?: boolean } }>;
+  messages: Array<Record<string, unknown> & { tool_calls?: Array<{ function: { name: string } }> }>;
+  tools: Array<{ function: { name: string; strict?: boolean } }>;
 };
 interface Sent {
   url: string;
@@ -499,6 +499,83 @@ describe('流式', () => {
     stubFetch({ chat: () => new Response(null, SSE) });
     const { model } = await start();
     await expect(chunksOf(model('zz-think'), ask())).rejects.toThrow('ZZ API 返回了空的响应体，无法进行流式读取');
+  });
+});
+
+describe('函数名至多 64 个字符', () => {
+  /** 名字 length 个字符的工具 */
+  const named = (length: number) => `zz_${length}_${'x'.repeat(length - 4 - String(length).length)}`;
+  const toolNamed = (name: string) => ({
+    type: 'function' as const,
+    function: { name, description: 'd', parameters: { type: 'object' as const, properties: {} } },
+  });
+  const NAMES = [56, 64, 65, 100].map(named);
+  /** 超过 64 个字符的名字发出去的写法：前 55 个字符接 `_` 与整个名字的散列 */
+  const shortened = (name: string) => `${name.slice(0, 55)}_${fingerprint(name)}`;
+
+  it('超过 64 个字符的发成前 55 个字符接 _ 与散列，不超过的原样：工具声明与历史里助手的工具调用都这样发', async () => {
+    expect(NAMES.map(name => name.length)).toEqual([56, 64, 65, 100]);
+    const sent = stubFetch();
+    const { model } = await start();
+    const calls = NAMES.map((name, i) => ({
+      id: `c${i}`,
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }));
+    const messages: ChatModelRequest['messages'] = [
+      { role: 'user', content: '查' },
+      { role: 'assistant', content: null, toolCalls: calls },
+      ...calls.map(call => ({ role: 'tool', content: 'ok', toolCallId: call.id })),
+    ];
+    const wire = [NAMES[0], NAMES[1], shortened(NAMES[2]), shortened(NAMES[3])];
+    expect(wire.map(name => name.length)).toEqual([56, 64, 64, 64]);
+    for (const body of await bodiesOf(model('zz-think'), sent, ask({ messages, tools: NAMES.map(toolNamed) }))) {
+      expect(body.tools.map(tool => tool.function.name)).toEqual(wire);
+      expect(body.messages[1].tool_calls?.map(call => call.function.name)).toEqual(wire);
+    }
+  });
+
+  it('模型按发出去的名字调用：交回原名，流式进度里的名字也是，流式请求收到整份 JSON 应答的也是；声明里没有的名字原样交回', async () => {
+    let json = false;
+    stubFetch({
+      chat: body => {
+        const wire = [NAMES[0], NAMES[1], shortened(NAMES[2]), shortened(NAMES[3]), 'zz_made_up'];
+        const calls = wire.map((name, index) => ({
+          index,
+          id: `c${index}`,
+          type: 'function',
+          function: { name, arguments: '{}' },
+        }));
+        return body.stream && !json
+          ? sse({ choices: [{ delta: { tool_calls: calls } }] })
+          : reply({ content: null, tool_calls: calls });
+      },
+    });
+    const { model } = await start();
+    const request = ask({ tools: NAMES.map(toolNamed) });
+    const originals = [...NAMES, 'zz_made_up'];
+    expect((await model('zz-think').chat(request)).toolCalls?.map(call => call.function.name)).toEqual(originals);
+    const chunks = await chunksOf(model('zz-think'), request);
+    expect(chunks.at(-1)?.toolCalls?.map(call => call.function.name)).toEqual(originals);
+    expect(chunks.flatMap(chunk => (chunk.toolCallProgress ? [chunk.toolCallProgress.name] : []))).toEqual(originals);
+    json = true;
+    const whole = await chunksOf(model('zz-think'), request);
+    expect(whole.at(-1)?.toolCalls?.map(call => call.function.name)).toEqual(originals);
+  });
+
+  it('两个不同的原名换出同一个名字：不发请求，报错写明两个原名；同一个名字声明两次不算', async () => {
+    const sent = stubFetch();
+    const { model } = await start();
+    const [long] = NAMES.slice(-1);
+    const clash = ask({ tools: [toolNamed(long), toolNamed(shortened(long))] });
+    const failure = await failureOf(model('zz-think').chat(clash));
+    expect(failure).toContain(long);
+    expect(failure).toContain(shortened(long));
+    expect(failure).toContain('至多 64 个字符');
+    expect(await failureOf(chunksOf(model('zz-think'), clash))).toBe(failure);
+    expect(sent.filter(s => s.url === CHAT_URL)).toEqual([]);
+    await model('zz-think').chat(ask({ tools: [toolNamed(long), toolNamed(long)] }));
+    expect(sent.filter(s => s.url === CHAT_URL)).toHaveLength(1);
   });
 });
 

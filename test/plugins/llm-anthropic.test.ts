@@ -4,6 +4,7 @@ import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from 
 import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
+import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -1027,6 +1028,114 @@ describe('回复', () => {
       usage: { promptTokens: 4, completionTokens: 9 },
       replay: { format: 'anthropic-messages' },
     });
+  });
+});
+
+describe('函数名至多 128 个字符', () => {
+  /** 名字 length 个字符、前 60 个字符相同的工具名 */
+  const named = (length: number) => `zz_${'x'.repeat(57)}${String(length).padStart(length - 60, '_')}`;
+  const NAMES = [128, 129, 200].map(named);
+  /** 发出去的写法：超过 128 个字符的取前 119 个字符接 `_` 与整个名字的指纹 */
+  const WIRE = [NAMES[0], ...NAMES.slice(1).map(name => `${name.slice(0, 119)}_${fingerprint(name)}`)];
+  const toolNamed = (name: string) => ({
+    type: 'function' as const,
+    function: { name, description: 'd', parameters: { type: 'object' as const, properties: {} } },
+  });
+  const TOOLS = NAMES.map(toolNamed);
+  type Body = { tools: Array<{ name: string }>; messages: Array<{ content: Array<{ type: string; name?: string }> }> };
+  /** 请求体里助手那一条的工具调用的名字 */
+  const calledIn = (body: Body) => body.messages[1].content.filter(b => b.type === 'tool_use').map(b => b.name);
+  /** 依次调这几个名字的回复 */
+  const callsReply = (names: string[]) => () =>
+    sseResponse(
+      replyEvents(
+        names.map((name, i) => ({ type: 'tool_use', id: `t${i}`, name, json: ['{}'] })),
+        { stop_reason: 'tool_use' },
+      ),
+    );
+
+  /** 声明这几个名字的工具、历史里各调一次，交回请求体里声明的与调用的名字 */
+  async function sentNames(names: string[]) {
+    const { sent } = stubFetch();
+    const { handle } = await start();
+    const calls = names.map((name, i) => ({
+      id: `t${i}`,
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }));
+
+    await collect(handle, {
+      messages: [
+        { role: 'user', content: '查' },
+        { role: 'assistant', content: null, toolCalls: calls },
+        ...calls.map(call => ({ role: 'tool' as const, toolCallId: call.id, content: 'ok' })),
+      ],
+      tools: names.map(toolNamed),
+    });
+
+    const body = sent[0].body as Body;
+    return { tools: body.tools.map(tool => tool.name), called: calledIn(body) };
+  }
+
+  it('工具声明与历史里助手的工具调用：超过 128 个字符的发成前 119 个字符接 _ 与指纹，不超过的照旧', async () => {
+    expect(await sentNames(NAMES)).toEqual({ tools: WIRE, called: WIRE });
+  });
+
+  it('65 至 128 个字符的名字原样发出', async () => {
+    const names = [65, 100, 128].map(named);
+    expect(await sentNames(names)).toEqual({ tools: names, called: names });
+  });
+
+  it('模型按发出的写法调用：进度与交出的调用换回原名，chat 也是；声明里没有的照旧', async () => {
+    const { state } = stubFetch();
+    state.reply = callsReply([...WIRE, 'zz_made_up']);
+    const { handle } = await start();
+    const originals = [...NAMES, 'zz_made_up'];
+
+    const chunks = await collect(handle, { ...ASK, tools: TOOLS });
+    const reply = await handle.chat({ ...ASK, tools: TOOLS });
+
+    expect(chunks.flatMap(c => (c.toolCallProgress ? [c.toolCallProgress.name] : []))).toEqual(
+      originals.flatMap(name => [name, name]),
+    );
+    expect(doneOf(chunks)?.toolCalls?.map(call => call.function.name)).toEqual(originals);
+    expect(reply.toolCalls?.map(call => call.function.name)).toEqual(originals);
+  });
+
+  it('replay 里留发出的写法：带着它的历史与同一份声明再发时，调用与声明的名字对得上', async () => {
+    const { sent, state } = stubFetch();
+    state.reply = callsReply(WIRE);
+    const { handle } = await start();
+    const done = doneOf(await collect(handle, { ...ASK, tools: TOOLS }));
+    const calls = done?.toolCalls ?? [];
+
+    await collect(handle, {
+      messages: [
+        ...ASK.messages,
+        { role: 'assistant', content: null, toolCalls: calls, replay: done?.replay },
+        ...calls.map(call => ({ role: 'tool' as const, toolCallId: call.id, content: 'ok' })),
+      ],
+      tools: TOOLS,
+    });
+
+    const body = sent[1].body as Body;
+    expect(calledIn(body)).toEqual(WIRE);
+    expect(body.tools.map(tool => tool.name)).toEqual(WIRE);
+  });
+
+  it('两个不同的名字发出去是同一个写法：不发请求，报错写明两个原名；同一个名字声明两次不算', async () => {
+    const { sent } = stubFetch();
+    const { handle } = await start();
+    const clash = { ...ASK, tools: [toolNamed(NAMES[2]), toolNamed(WIRE[2])] };
+
+    for (const { error } of [await outcome(collect(handle, clash)), await outcome(handle.chat(clash))]) {
+      expect(String(error)).toContain(NAMES[2]);
+      expect(String(error)).toContain(WIRE[2]);
+      expect(String(error)).toContain('至多 128 个字符');
+    }
+    expect(sent).toEqual([]);
+    await collect(handle, { ...ASK, tools: [toolNamed(NAMES[2]), toolNamed(NAMES[2])] });
+    expect(sent).toHaveLength(1);
   });
 });
 

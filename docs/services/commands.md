@@ -118,7 +118,7 @@ option syntax 速查：
 
 - **权限声明**：`policy: { level, confirm }`（`CommandPolicy`）。`level` 是门槛（整数，或 `'owner'` 即只有 owner），`confirm` 是要不要向发出者本人核对意图；指令没有范围内门槛
 - **点路径上取最严**：按原名执行时路径上各层（含同名的几层）写了的声明里门槛取高、要确认的取要；按 alias 执行时取祖先各层与那一层的；一路都没写的按 `UNDECLARED_POLICY`（只有 owner、要确认）
-- **`skipConfirm: true` 只免确认，授权仍评估**
+- **`skipConfirm` 只免确认，授权仍评估**：守卫上下文（api-authority 的 `ExecutionGuardContext`）的字段，plugin-commands 给带 `ownerApproved` 的注入（定时任务触发的指令，没人可问）填上；只在这一轮的人都是 owner 的账号时免确认，硬禁、封禁与门槛照判
 
 声明写在 `commands.use.command` 的第三参 `meta` 上：
 
