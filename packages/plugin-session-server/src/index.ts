@@ -245,7 +245,6 @@ async function run(caps: Caps): Promise<void> {
     isOwner,
     runningBackground: sessions.runningBackground,
     ownerPrompt: timeline.ownerPrompt,
-    approvalsOf,
   });
   const background = createBackground({
     tasks: caps.backgroundTasks,

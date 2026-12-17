@@ -999,7 +999,7 @@ describe('结算', () => {
   });
 });
 
-describe('WebUI、终端里打字回「同意」', () => {
+describe('打字回「同意」：turn/send 带着应答的那张卡', () => {
   /** 网关的替身在场，turn/send 才发出：发出的入站记在 inbound */
   async function sending() {
     const env = await setup();
@@ -1009,21 +1009,55 @@ describe('WebUI、终端里打字回「同意」', () => {
     return { ...env, inbound };
   }
 
-  it('这个会话里有卡在等：经这条连接批那一张，这条不发出；首尾的空白与标点不论；没有卡在等的「同意」照常发出', async () => {
+  /** 客户端正显示的那张卡 */
+  const showing = (approval: Approval) => ({ approvalId: approval.id, contentHash: approval.contentHash });
+
+  it('带着的卡还在等：经这条连接批那一张，这条不发出；首尾的空白与标点不论', async () => {
     const { mine, connect, request, flush, inbound } = await sending();
     const c = await connect();
     const r = request(mine);
     await flush();
-    await c.call('turn/send', { sessionId: mine, content: ' 同意。' });
+    await c.call('turn/send', { sessionId: mine, content: ' 同意。', answering: showing(pushed(c)[0]) });
     await flush();
     expect(r.outcome).toMatchObject({ approved: true });
     expect(c.notifications('approval/settled')).toEqual([
       { approvalId: pushed(c)[0].id, state: 'approved', source: 'answer', at: Date.now(), by: OWNER_SPEAKER },
     ]);
     expect(inbound).toEqual([]);
+  });
+
+  it('不带卡的「同意」照普通消息发出，在等的卡不批', async () => {
+    const { mine, connect, request, flush, inbound } = await sending();
+    const c = await connect();
+    const r = request(mine);
+    await flush();
     await c.call('turn/send', { sessionId: mine, content: '同意' });
     await flush();
     expect(inbound.map(message => message.content)).toEqual(['同意']);
+    expect(r.outcome).toBeUndefined();
+  });
+
+  it('带着的卡已在别处批掉：回已结算，排在它后面推出的那张不批，这条不发出', async () => {
+    const { mine, connect, request, flush, inbound } = await sending();
+    const tab = await connect();
+    const terminal = await connect();
+    const a = request(mine, { args: { command: 'ls' } });
+    const b = request(mine, { args: { command: 'rm -rf ./important' } });
+    await flush();
+    const seen = pushed(terminal)[0];
+    expect(seen.facts).toMatchObject({ command: 'ls' });
+    await approve(tab, seen);
+    await flush();
+    expect(a.outcome).toMatchObject({ approved: true });
+    expect(pushed(terminal).map(card => card.facts)).toMatchObject([
+      { command: 'ls' },
+      { command: 'rm -rf ./important' },
+    ]);
+    const refused = await terminal.fail('turn/send', { sessionId: mine, content: '同意', answering: showing(seen) });
+    expect(refused.data?.code).toBe('approval-settled');
+    await flush();
+    expect(b.outcome).toBeUndefined();
+    expect(inbound).toEqual([]);
   });
 
   it('应答了、不发出的那一条：给它开的附件收据当场放掉，不留在路上', async () => {
@@ -1048,7 +1082,7 @@ describe('WebUI、终端里打字回「同意」', () => {
     const c = await connect();
     request(mine);
     await flush();
-    await c.call('turn/send', { sessionId: mine, content: '同意' });
+    await c.call('turn/send', { sessionId: mine, content: '同意', answering: showing(pushed(c)[0]) });
     expect(ends).toEqual(['dropped']);
   });
 
@@ -1058,7 +1092,7 @@ describe('WebUI、终端里打字回「同意」', () => {
     const turn = openTurn(mine);
     const first = request(mine, { turnId: turn.turnId });
     await flush();
-    await c.call('turn/send', { sessionId: mine, content: '这一轮都同意' });
+    await c.call('turn/send', { sessionId: mine, content: '这一轮都同意', answering: showing(pushed(c)[0]) });
     await flush();
     expect(first.outcome).toMatchObject({ approved: true });
     expect(c.notifications('approval/settled')[0]).toMatchObject({ state: 'approved', forTurn: true });
@@ -1070,14 +1104,15 @@ describe('WebUI、终端里打字回「同意」', () => {
     await turn.end();
   });
 
-  it('带附件的「同意」与不是应答词的话照常发出，卡照旧等', async () => {
+  it('带着卡的、带附件的「同意」与不是应答词的话照常发出，卡照旧等', async () => {
     const { mine, connect, request, flush, inbound } = await sending();
     const c = await connect();
     const r = request(mine);
     await flush();
+    const answering = showing(pushed(c)[0]);
     const file = { data: `data:text/plain;base64,${Buffer.from('x').toString('base64')}`, name: 'a.txt' };
-    await c.call('turn/send', { sessionId: mine, content: '同意', attachments: [file] });
-    await c.call('turn/send', { sessionId: mine, content: '同意吗' });
+    await c.call('turn/send', { sessionId: mine, content: '同意', attachments: [file], answering });
+    await c.call('turn/send', { sessionId: mine, content: '同意吗', answering });
     await vi.waitFor(() => expect(inbound.map(message => message.content)).toEqual(['同意', '同意吗']));
     expect(r.outcome).toBeUndefined();
   });
@@ -1088,7 +1123,10 @@ describe('WebUI、终端里打字回「同意」', () => {
     const member = await connect({ identity: MEMBER });
     const r = request(mine);
     await flush();
-    expect((await member.fail('turn/send', { sessionId: mine, content: '同意' })).data?.code).toBe('forbidden');
+    const answering = showing(pushed(owner)[0]);
+    expect((await member.fail('turn/send', { sessionId: mine, content: '同意', answering })).data?.code).toBe(
+      'forbidden',
+    );
     expect(inbound).toEqual([]);
     expect(r.outcome).toBeUndefined();
     await approve(owner, pushed(owner)[0]);

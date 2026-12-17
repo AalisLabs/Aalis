@@ -8,11 +8,11 @@ import { processService } from '@aalis/api-process';
 import { sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
-import { App, provide } from '@aalis/core';
+import { App, provide, services } from '@aalis/core';
 import onebot from '@aalis/plugin-adapter-onebot';
 import memoryPlugin from '@aalis/plugin-memory-inmemory';
 import archivePlugin from '@aalis/plugin-message-archive';
-import type { IncomingMessage, OutgoingMessage } from '@aalis/schema-message';
+import { type IncomingMessage, type OutgoingMessage, WellKnownKinds } from '@aalis/schema-message';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
@@ -441,6 +441,46 @@ describe('发送与动作', () => {
     expect(answer).toMatchObject({ ok: false, sentPieces: 1 });
     expect(delivered.map(m => m.content)).toEqual(['这是第一条消息']);
     expect((await rows()).map(m => m.content)).toEqual(['这是第一条消息']);
+  });
+
+  it('她发的消息平台没收下：投递失败记录写进存档之后才交回送达结果；写不进时照样交回', async () => {
+    const { host, rows } = await start(undefined, a =>
+      a === 'send_group_msg' ? { status: 'failed', retcode: 100, message: '群已解散' } : undefined,
+    );
+    // 改提供者交出的实例本身：投递失败记录写进存档要等 gate 放行
+    const archive = app.bind({ services }).services.use.get(messageArchive)!;
+    const save = archive.saveMessage.bind(archive);
+    const gate = deferred();
+    let saving = 0;
+    archive.saveMessage = async (sessionId, message, options) => {
+      if (message.kind === WellKnownKinds.OutboundDeliveryFailed) {
+        saving++;
+        await gate.promise;
+      }
+      return save(sessionId, message, options);
+    };
+    const reply = async (turnId: string) => {
+      const m: OutgoingMessage = { platform: 'onebot', sessionId: room, content: '回复', source: 'agent', turnId };
+      await host.events.use.emit('outbound:message', m);
+      return m.delivery!;
+    };
+    let answered = false;
+    const first = reply('turn-1').then(result => {
+      answered = true;
+      return result;
+    });
+    await vi.waitFor(() => expect(saving).toBe(1));
+    await drain();
+    expect(answered).toBe(false);
+    gate.resolve();
+    expect(await first).toMatchObject({ ok: false });
+    const failures = (await rows()).filter(m => m.kind === WellKnownKinds.OutboundDeliveryFailed);
+    expect(failures.map(m => m.metadata?.turnId)).toEqual(['turn-1']);
+
+    archive.saveMessage = async () => {
+      throw new Error('写不进');
+    };
+    expect(await reply('turn-2')).toMatchObject({ ok: false });
   });
 
   it('分条都发出时送达快照记各条发出的原文', async () => {

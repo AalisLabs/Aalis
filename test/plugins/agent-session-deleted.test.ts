@@ -133,6 +133,10 @@ async function bootGateway({ after }: { after?: After } = {}) {
     outcomes.push([data.inputs.map(input => input.message.content).join('+'), data.outcome]);
     await next();
   });
+  // 像适配器一样认领出站、回平台收下了：没人认领时网关给她的回复记投递失败
+  host.events.use.on('outbound:message', message => {
+    message.delivery ??= Promise.resolve({ ok: true });
+  });
   const sm = host.sessionManager.use;
   /** 群里的一条：像适配器一样先按地址找或建会话，再经网关交出 */
   const ingress = (content: string) =>

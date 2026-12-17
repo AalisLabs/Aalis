@@ -476,6 +476,43 @@ describe('审批卡', () => {
     expect(card().getByRole('region', { name: '审批内容' }).contains(alert)).toBe(false);
   });
 
+  it('输入框里发消息时带上正显示的卡里最上面的一张（turn/send 的 answering），会话服务据此认打字回的「同意」应答哪一张；没有卡时不带', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), exec, toolCall('c2', 'exec', { status: 'running', approvalId: 'ap2' })], {
+          approvals: [execApproval, approval('ap2', { callId: 'c2' })],
+        }),
+      'turn/send': () => ({}),
+    });
+    await timeline();
+    const input = () => main().getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement;
+    const send = (text: string) => {
+      fireEvent.change(input(), { target: { value: text } });
+      fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+    };
+    send('同意');
+    await vi.waitFor(() =>
+      expect(requests('turn/send')).toEqual([
+        {
+          sessionId: 's1',
+          content: '同意',
+          attachments: [],
+          answering: { approvalId: 'ap1', contentHash: 'hash-ap1' },
+        },
+      ]),
+    );
+    await vi.waitFor(() => expect(input().value).toBe(''));
+    for (const approvalId of ['ap1', 'ap2'])
+      act(() =>
+        server().notify('approval/settled', { approvalId, state: 'approved', source: 'answer', at: Date.now() }),
+      );
+    expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
+    send('好的');
+    await vi.waitFor(() =>
+      expect(requests('turn/send')[1]).toEqual({ sessionId: 's1', content: '好的', attachments: [] }),
+    );
+  });
+
   it('推来时不抢输入框的焦点；结算后收成工具行上的一句，卡片消失', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([userMessage('u1', '检查一下'), turn('t1')]),

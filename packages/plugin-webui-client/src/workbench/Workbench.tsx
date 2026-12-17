@@ -372,9 +372,6 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
 
   if (live.removed) return <Navigate to={paths.home} replace />;
 
-  const send = async (content: string, attachments: OutgoingAttachment[]) => {
-    await client.request('turn/send', { sessionId, content, attachments });
-  };
   // 手机上用量从底部弹出；别的宽度上是面板的「用量」标签，关着时先打开
   const openUsage = () => {
     if (phone) navigate(paths.session(sessionId, 'usage'));
@@ -404,14 +401,20 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
       if (approval.sessionId !== sessionId || approval.callId === undefined || rows.has(approval.callId)) continue;
       const row = live.replacements.get(approval.callId);
       if (row && !(row.kind === 'tool-call' && awaitingApproval(row) && row.approvalId === approval.id)) continue;
-      cards.push(<ApprovalCard key={approval.id} approval={approval} />);
+      cards.push(approval);
     }
     for (const item of live.items) {
       if (item.kind !== 'tool-call' || !awaitingApproval(item)) continue;
       const approval = approvals.get(item.approvalId) ?? live.approvals.get(item.approvalId);
-      if (approval) cards.push(<ApprovalCard key={approval.id} approval={approval} />);
+      if (approval) cards.push(approval);
     }
   }
+  // 发出时带上正显示的卡里最上面的一张：打字回的「同意」应答的是它（会话服务只在只有文字、是应答词时认）
+  const [showing] = cards;
+  const send = async (content: string, attachments: OutgoingAttachment[]) => {
+    const answering = showing && { approvalId: showing.id, contentHash: showing.contentHash };
+    await client.request('turn/send', { sessionId, content, attachments, answering });
+  };
 
   const foldLabel = fold.all ? tr('collapseAll') : tr('expandAll');
   const toggleFold = () => fold.setAll(!fold.all);
@@ -468,7 +471,13 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
           }
           footer={
             <>
-              {cards.length > 0 && <SessionGate quiet>{cards}</SessionGate>}
+              {cards.length > 0 && (
+                <SessionGate quiet>
+                  {cards.map(approval => (
+                    <ApprovalCard key={approval.id} approval={approval} />
+                  ))}
+                </SessionGate>
+              )}
               <Queued queue={live.queue} />
               <Composer
                 sessionId={sessionId}

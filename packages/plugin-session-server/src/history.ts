@@ -679,9 +679,9 @@ function mergeGroup(
 }
 
 /**
- * 适配器记下的投递失败里，一轮回复没发出的：回合 id → 未发出的原因。适配器记的原因是字符串或文字对象（按形状认），逐条发出
- * 停在中途的另记已发出的条数，结果未知的另列名单；经工具发出的（带 callId）不算，那次调用的结果已写明；没记回合或原因的旧记录
- * 不认
+ * 投递失败记录里，一轮回复没发出的：回合 id → 未发出的原因。没有适配器接手的（网关记，带 Unclaimed）与实时标的同一句；适配器记的
+ * 原因是字符串或文字对象（按形状认），逐条发出停在中途的另记已发出的条数，结果未知的另列名单。经工具发出的（带 callId）不算，
+ * 那次调用的结果已写明；没记回合的、适配器记的没记原因的旧记录不认
  */
 function replyFailures(raw: readonly Message[]): Map<string, TextRef> {
   const failures = new Map<string, TextRef>();
@@ -689,11 +689,16 @@ function replyFailures(raw: readonly Message[]): Map<string, TextRef> {
     if (message.kind !== WellKnownKinds.OutboundDeliveryFailed) continue;
     if (message.metadata?.[WellKnownMetadataKeys.CallId] !== undefined) continue;
     const turnId = turnOf(message);
+    if (!turnId) continue;
+    if (message.metadata?.[WellKnownMetadataKeys.Unclaimed] === true) {
+      failures.set(turnId, t('noAdapter'));
+      continue;
+    }
     const recorded = message.metadata?.[WellKnownMetadataKeys.DeliveryError];
     const error = isTextRef(recorded) ? recorded : text(recorded);
     const sentPieces = finite(message.metadata?.[WellKnownMetadataKeys.SentPieces]);
     const unconfirmed = message.metadata?.[WellKnownMetadataKeys.Unconfirmed];
-    if (turnId && error) {
+    if (error) {
       failures.set(
         turnId,
         notAccepted(error, { sentPieces, unconfirmed: Array.isArray(unconfirmed) && unconfirmed.length > 0 }),

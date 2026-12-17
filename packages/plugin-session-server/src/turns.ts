@@ -1,14 +1,14 @@
 // ════════════════════════════════════════════════════════════
 // 回合控制：发消息、工具调用达到上限后继续、接着做被打断的一轮、停止、手动压缩、回滚与撤销回滚、清空待办，与输入框的指令菜单。
 // 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
-// 没人收，回 unsupported、不发。只有文字、是应答词（「同意」「这一轮都同意」）的，轮到它交出时这个会话里有卡在等，就经这条
+// 没人收，回 unsupported、不发。只有文字、是应答词（「同意」「这一轮都同意」）、带着发的人看着的那张卡的，轮到它交出时经这条
 // 连接应答那张卡、不发。接着做被打断的一轮不按连接的身份，按那一轮的事实注入。附件先存成会话附件（api-media 的
 // sessionAttachments），消息里带存储地址，与适配器落盘后交出的同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，
 // 服务不在回 unsupported。指令菜单按这条连接的身份向指令服务取（与这条连接发来的指令同一个身份），服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
-import { type Approval, answerWordOf } from '@aalis/api-approval';
+import { answerWordOf } from '@aalis/api-approval';
 import type { CheckpointService } from '@aalis/api-checkpoint';
 import type { CommandService } from '@aalis/api-commands';
 import type { Events } from '@aalis/api-events';
@@ -61,8 +61,6 @@ interface TurnControlDeps {
   runningBackground(session: SessionInfo): number;
   /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
   ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined;
-  /** 这个会话里推出、还没结的审批 */
-  approvalsOf(sessionId: string): Approval[];
 }
 
 export function createTurnControl(
@@ -120,10 +118,13 @@ export function createTurnControl(
    * 交出的那一拍再核会话与网关：存附件期间会话删了的回 not-found、存下的附件删掉（会话附件的 handOver，与平台适配器同一个
    * 做法）；网关停了的回 unsupported，附件留给这个会话之后的清理（同名同内容是同一份，这个会话里别的消息可能也指着同一个文件）。
    * 网关收下就回，回合的进展经条目推送。
-   * 只有文字、是应答词的，交出的那一拍这个会话里有推出的卡就经这条连接应答它、不发（应答被拒的由这一条的请求回给客户端）；
-   * 没有卡在等的照常发出
+   * 只有文字、是应答词、带着发的人看着的那张卡（answering）的，交出的那一拍经这条连接应答那张卡、不发，同 approval/respond：
+   * 那张已经结算的回已结算，不应答别的卡（应答被拒的由这一条的请求回给客户端）；不带卡的应答词照常发出
    */
-  function send(conn: ServerConnection, { sessionId, content, attachments = [] }: SessionMethodParams<'turn/send'>) {
+  function send(
+    conn: ServerConnection,
+    { sessionId, content, attachments = [], answering }: SessionMethodParams<'turn/send'>,
+  ) {
     requireSession(sessionId);
     ensureNotRangeBusy(sessionId);
     if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
@@ -142,9 +143,8 @@ export function createTurnControl(
       return async () => {
         deps.signal.throwIfAborted();
         ensureNotRangeBusy(sessionId);
-        const [card] = decision ? deps.approvalsOf(sessionId) : [];
-        if (decision && card) {
-          respondOn(conn.attendance, { approvalId: card.id, decision, contentHash: card.contentHash });
+        if (decision && answering) {
+          respondOn(conn.attendance, { ...answering, decision });
           upload.dropped();
           return;
         }
@@ -233,8 +233,8 @@ export function createTurnControl(
   }
 
   return {
-    'turn/send': async ({ sessionId, content, attachments }, conn) => {
-      await send(conn, { sessionId, content: content.trim(), attachments });
+    'turn/send': async ({ sessionId, content, attachments, answering }, conn) => {
+      await send(conn, { sessionId, content: content.trim(), attachments, answering });
       return {};
     },
     'turn/continue': async ({ sessionId }, conn) => {

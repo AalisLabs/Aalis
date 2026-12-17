@@ -22,6 +22,7 @@ export default definePlugin({
     authority: optional(authority),
     i18n: optional(i18n),
     platform: optional(platform),
+    messageArchive: optional(messageArchive),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -77,7 +78,9 @@ export default definePlugin({
 
 | 钩子键 | 数据 | 默认动作 |
 |---|---|---|
-| `outbound:dispatch` | `{ message, metadata }` | `events.use.emit('outbound:message', message)` |
+| `outbound:dispatch` | `{ message, metadata }` | `events.use.emit('outbound:message', message)`；见下文「没有适配器接手」 |
+
+**没有适配器接手**：默认动作发完 `outbound:message` 之后消息上没有 `delivery`（没有平台适配器认领），而它是她发的（`source: 'agent'`）、所在会话是房间（会话管理记的类别是 `room`，与会话服务实时标「没有发出」的同一个判法）时，网关经消息存档记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带 `Unclaimed` 标明是没有适配器接手，以及消息的 `turnId` 或 `callId`），记进存档才返回：会话服务刷新之后的历史与她下一轮的上下文都据此知道这条没发出。适配器重载或停用期间、连接的账号还没登记时会这样。存档或会话管理不在时不记，写不进时记一条 warn。
 
 ## 自定义扩展
 

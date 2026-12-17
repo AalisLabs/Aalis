@@ -313,7 +313,7 @@ interface ApprovalSettlement {
 **刷新之后**：历史与实时推送标出同样的结局。
 
 - **工具结果的元数据**：会话服务在工具结果落库之前（agent 的 `agent:tool:after` 钩子），把审批的结算、「平台已收下经它发出的消息」、「回合停止时这次调用还没结束」、命令的退出码、命令写在定义里的工具当时的命令与转到后台的任务 id 写进这次结果的元数据，历史里的工具卡据此带上 `approvalId`、`settlement`、`sentToRoom`、`taskId`，状态为 aborted，`display` 带上退出码（结果过长时 agent 落库的是截断后的结果，从中取不到）、按记下的命令显示（工具的定义之后改了或撤了也一样）。
-- **投递失败**：回复平台没收下时，适配器在存档里记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带这一轮的 `turnId`），历史据此给那一轮的回复标 `undelivered`。
+- **投递失败**：回复平台没收下时适配器、没有适配器接手时网关在存档里记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带这一轮的 `turnId`），记完才交回结果，历史据此给那一轮的回复标 `undelivered`。
 - **没过校验与工具调用之前**：没过定稿校验的几版（时间线里的 `rejected` 段）与工具调用之前说的话由存档的时间线推出，历史里同样标 `undelivered`。没回复就收尾的一轮，agent 把这一轮的时间线记在回合记录上，历史从它还原。
 - **不落库的**：中途断掉、没收完的那次模型调用说的话不落库，只在实时推送里。不是她发的外发消息（指令的回复、宿主提示、插件发的附件等）送达之后由 message-archive 记进存档、记下时才推出：送达之前与平台没收下的不出现，没装存档插件时也不出现。
 - **发起时就结算的审批**：发起时没人在场、所在会话是子会话，或回合已经结束、发起方已经撤卡，审批没推给审批面，工具卡照样带 `approvalId` 与 `settlement`、状态是 denied，结算同样写进工具结果的元数据；不推 `approval/requested`。
@@ -322,7 +322,7 @@ interface ApprovalSettlement {
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
-| `turn/send` | `{ sessionId, content, attachments? }` | `{}`；以连接的身份发一条入站消息，网关收下就回，回合的进展经条目推送。文字去掉首尾空白；只有附件、没写文字的照常发出，两者都空（含只有空白）的不合参数。只有文字、是应答词（「同意」「这一轮都同意」，见 api-approval 的 `answerWordOf`）的，轮到交出时这个会话里有推出的卡，就是这条连接对那张卡的应答、不发出，应答被拒时回的错误同 `approval/respond` |
+| `turn/send` | `{ sessionId, content, attachments?, answering? }` | `{}`；以连接的身份发一条入站消息，网关收下就回，回合的进展经条目推送。文字去掉首尾空白；只有附件、没写文字的照常发出，两者都空（含只有空白）的不合参数。`answering` 是发的人看着的那张卡（`{ approvalId, contentHash }`，同 `approval/respond`）：只有文字、是应答词（「同意」「这一轮都同意」，见 api-approval 的 `answerWordOf`）的，轮到交出时就是这条连接对那张卡的应答、不发出，那张已经结算的回 `approval-settled`、不应答别的卡，应答被拒时回的错误同 `approval/respond`；不带 `answering` 的应答词照普通消息发出 |
 | `turn/continue` | `{ sessionId }` | `{}`；工具调用达到上限后请她接着做 |
 | `turn/resume` | `{ sessionId }` | `{}`；接着做被打断的最近一轮（摘要的 `interrupted` 为真时可用），交出就回，进展经条目推送。注入的是一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），带被打断的那一轮的事实（api-session-manager 的 `lastTurn.origin`）：续的那一轮的人、平台与类别都随那一轮，不随发起请求的连接。与 `turn/send` 排在同一队里，轮到时才核：最近一轮没有被打断（含没有记下事实的）、这个会话有回合在跑、上一次接着做的那一条还没落定（续的那一轮还没结束，也没在入站相位被挡下）时回 `conflict` |
 | `turn/abort` | `{ sessionId, turnId? }` | `{}`；停下这个会话在跑的一轮（排着的随即开下一轮），带 `turnId` 时只在那一轮还在跑时停，对不上回 `expected-turn-mismatch` |

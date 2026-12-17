@@ -3368,16 +3368,17 @@ function runAdapter(caps: Caps): void {
   // ----- 监听消息回复事件 -----
 
   /**
-   * 每条出站至多记一份回报。按失败的正文条号、附件种类与上传文件名区分，没等到回执的单列，避免重复发送。
+   * 每条出站至多记一份回报。按失败的正文条号、附件种类与上传文件名区分，没等到回执的单列，避免重复发送。写进存档才返回：送达结果
+   * 在它之后交回（schema-message 的 OutboundDeliveryFailed）；存档不在时不记，写不进时记一条 debug
    */
-  function reportUndelivered(
+  async function reportUndelivered(
     msg: OutgoingMessage,
     result: { error: TextRef; sentPieces?: number },
     failed: Set<string>,
     files: { sent: string[]; failed: string[] },
     resendFrom: number | undefined,
     unconfirmed: readonly TextRef[],
-  ): void {
+  ): Promise<void> {
     if (msg.source !== 'agent') return;
     let content = '[投递回报] ';
     if (files.sent.length) content += `已送达的文件：${files.sent.join('、')}。`;
@@ -3407,9 +3408,11 @@ function runAdapter(caps: Caps): void {
         ...(msg.callId ? { [WellKnownMetadataKeys.CallId]: msg.callId } : {}),
       },
     };
-    void Promise.resolve()
-      .then(() => (messageArchive.present ? messageArchive.use.saveMessage(msg.sessionId, note) : undefined))
-      .catch(e => logger.use.debug(`投递失败提示入档失败: ${e}`));
+    try {
+      if (messageArchive.present) await messageArchive.use.saveMessage(msg.sessionId, note);
+    } catch (e) {
+      logger.use.debug(`投递失败提示入档失败: ${e}`);
+    }
   }
 
   events.use.on('outbound:message', msg => {
@@ -3627,7 +3630,7 @@ function runAdapter(caps: Caps): void {
         // 有结果未知的部分就带，不论另有没有确定没发出的：那几项可能已经送达，发起方不得整条重发
         ...(unconfirmed.length ? { unconfirmed: true as const } : {}),
       };
-      reportUndelivered(msg, result, failed, files, resendFrom, unconfirmed);
+      await reportUndelivered(msg, result, failed, files, resendFrom, unconfirmed);
       return result;
     }
     if (!said && !delivered.length) return { ok: false, error: t('nothingToSend') };

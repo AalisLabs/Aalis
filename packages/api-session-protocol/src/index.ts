@@ -927,12 +927,16 @@ export const SessionResyncParamsSchema = z.object(pushBase);
 // 回合控制
 // ════════════════════════════════════════════════════════════
 
-/** 发一条消息：会话空闲时开一轮，有一轮在跑时怎么进由 agent 按这个会话的设置定。只有附件、没写文字的照常发出 */
+/**
+ * 发一条消息：会话空闲时开一轮，有一轮在跑时怎么进由 agent 按这个会话的设置定。只有附件、没写文字的照常发出。answering 是发的人
+ * 看着的那张审批卡（同 approval/respond 的 approvalId 与 contentHash）：只有文字、是应答词的，这条就是对它的应答
+ */
 export const TurnSendParamsSchema = z
   .object({
     sessionId: z.string(),
     content: z.string(),
     attachments: z.array(OutgoingAttachmentSchema).optional(),
+    answering: z.object({ approvalId: z.string(), contentHash: z.string() }).optional(),
   })
   .refine(p => p.content.trim() !== '' || (p.attachments?.length ?? 0) > 0, { error: '文字与附件不能都为空' });
 

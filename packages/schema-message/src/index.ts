@@ -599,7 +599,7 @@ export interface OutgoingMessage {
    */
   approvalId?: string;
   /**
-   * 这一轮发出的消息（她的回复、[错误] 等提示与经工具发出的）：这一轮的 id。适配器记回复的投递失败时带上它，回看历史时据此标出
+   * 这一轮发出的消息（她的回复、[错误] 等提示与经工具发出的）：这一轮的 id。记回复的投递失败时带上它，回看历史时据此标出
    * 这一轮的回复没发出；出站记进会话历史的各条同样记下（api-message-archive 的 recordOutbound）
    */
   turnId?: string;
@@ -725,9 +725,11 @@ declare module '@aalis/api-events' {
  * - `HostNotice`：宿主撰写的事件通知——带 `hostNotice` 的入站消息归档时标的 kind（role 为 notice）。
  * - `IdlePrompt`：空闲开话题的提示——triggerType 为 idle 的入站交给模型时那条指令块的 injector。它不落档，没有这个 kind 的
  *   归档消息。
- * - `OutboundDeliveryFailed`：平台适配器记下的投递失败（role 为 system）：她发出的消息平台没收下或结果未知，进下一轮的上下文，
- *   让她知道刚才那条没送达。metadata 带 {@link WellKnownMetadataKeys} 的 `DeliveryError`（与投递结果同一句原因），以及那条
- *   消息的 `TurnId`（一轮的回复）或 `CallId`（经工具发出的）；逐条发出停在中途时另带 `SentPieces`。
+ * - `OutboundDeliveryFailed`：投递失败（role 为 system）：她发出的消息平台没收下或结果未知，平台适配器记下；没有适配器接手时
+ *   网关记下。进下一轮的上下文，让她知道刚才那条没送达。记录在交回结果之前写进存档：平台适配器在送达结果结算之前，网关在
+ *   dispatchOutbound 返回之前，送达结果出来之后读到的历史里已经有它。metadata 带 {@link WellKnownMetadataKeys} 的
+ *   `DeliveryError`（与投递结果同一句原因；网关记的不带它，带 `Unclaimed`），以及那条消息的 `TurnId`（一轮的回复）或 `CallId`
+ *   （经工具发出的）；逐条发出停在中途时另带 `SentPieces`。
  * - `TurnStopped`：agent 记下的停下标记（role 为 system）：一轮在回复之前被停下或被打断、会话历史里已有这一轮的输入或工具调用
  *   时写，进下一轮的上下文，让她知道那一轮停下了、没说完的话没有留下；被停下的有停下的人时写是谁，被打断的写原因。metadata 带
  *   这一轮的 `TurnId`；回合记录照旧另落事件标记，这一条不带 `TurnRecord`。
@@ -861,7 +863,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  * - `HostNoticeKind`、`HostNoticeId`、`HostNoticeFacts`：宿主通知的子类（`hostNotice.kind`）、id（`hostNotice.id`）与给界面的
  *   事实（`hostNotice.facts`），存档写；会话服务据此给出通知条目的种类、id 与事实。
  * - `TurnId`：所在回合的 id（字符串）。进了一轮的输入由存档按 agent 归档时交来的回合记下（群里一到就记下的不带），agent 写在这一轮落库的回复、工具
- *   结果与停下标记上，平台适配器写在一轮回复的投递失败记录上，出站记进历史的各条由写方按出站消息的 turnId 记下（有才记）；
+ *   结果与停下标记上，记投递失败的一方写在一轮回复的投递失败记录上，出站记进历史的各条由写方按出站消息的 turnId 记下（有才记）；
  *   会话服务据此把存档归回回合、标出哪一轮的回复没发出，连对话回滚据此认出这一轮落库的消息（这一轮收下的输入另按它们的时间戳认）。
  * - `TurnEntry`：输入怎么进的这一轮（字符串）：`opened` 是开轮的，`joined` 是插进在跑的一轮的。与 `TurnId` 一起由存档记下。
  * - `Arrived`：群里一到就记下、还没判完的入站（true），存档在一到就记下时写；补成最终的样子、在它到的位置另记时不写（交给存档的
@@ -875,7 +877,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  * - `TurnRecord`：一轮的结局、来源与截断点（{@link TurnRecord}）。agent 记在这一轮最后落库的那条回复上，没有落库回复的一轮另落一条只带
  *   `TurnId` 与它的事件标记（role system、kind EventMarker、正文为空，属于 {@link CONTROL_KINDS}）；会话服务据此在历史里还原
  *   这一轮的结局。
- * - `CallId`：工具调用的 id（字符串，即 `ToolCallContext.callId`）。agent 写在工具结果上，平台适配器写在经工具发出的
+ * - `CallId`：工具调用的 id（字符串，即 `ToolCallContext.callId`）。agent 写在工具结果上，记投递失败的一方写在经工具发出的
  *   消息的投递失败记录上，出站记进历史的各条由写方按出站消息的 callId 记下（有才记）；会话服务据此把历史里的工具卡对回实时推送。
  * - `ActualToolName`、`ActualToolArguments`：实际执行的工具名（字符串）与参数（对象），即 `agent:tool:before` 的中间件处理
  *   之后的那一份（如经转调入口执行别的工具时的真名与内层参数）。agent 写在工具结果上，只在实际执行的名字与模型调用的
@@ -892,6 +894,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   逐条发出停在中途时写；会话服务据此写出回复只发出了前几条。
  * - `Unconfirmed`：投递失败记录里已经发出、没等到平台确认的各项（字符串数组，如「消息（第 2 条）」「文件 a.html」），平台适配器写；
  *   会话服务据此写出回复可能已经发出。
+ * - `Unclaimed`：这条投递失败是没有适配器接手（true），网关写；会话服务据此写出回复没有发出的原因，与实时标的同一句。
  * - `ApprovalId`：出站记进历史的各条里 {@link OutgoingMessage}.approvalId 的原样（字符串），记出站的一方写（api-message-archive 的
  *   recordOutbound）；会话服务据此不在房间里另画这一条。
  * - `Text`：通知与事件标记给人看的文字（@aalis/schema-i18n 的文字对象），`content` 是写给模型的话或它按原文渲染的整句。
@@ -935,6 +938,7 @@ export const WellKnownMetadataKeys = {
   DeliveryError: 'error',
   SentPieces: 'sentPieces',
   Unconfirmed: 'unconfirmed',
+  Unclaimed: 'unclaimed',
   Text: 'text',
   RecallTarget: 'recallTarget',
 } as const;

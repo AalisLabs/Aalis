@@ -5,12 +5,19 @@ import type { GatewayService, InboundPhase, InboundPhaseData } from '@aalis/api-
 import { chatScopeOf, gateway, INBOUND_PHASE, INBOUND_PHASE_ORDER } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n, localizeFor } from '@aalis/api-i18n';
+import { messageArchive } from '@aalis/api-message-archive';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, logger, optional, pluginsService, provide, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
-import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
+import {
+  arrivalTag,
+  type IncomingMessage,
+  type OutgoingMessage,
+  WellKnownKinds,
+  WellKnownMetadataKeys,
+} from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ----- 入口 -----
@@ -19,7 +26,8 @@ import { t } from './texts.js';
 // 会话管理在场时入站相位之前先等它收录这条消息的会话（它说不往下交的放掉），每个前置相位之前与交给 agent 之前按它给的代号认出删除
 // 之前的一代；会话管理与 authority 还用来判房间类别（结构性放行），authority 缺席时没有人是 owner。没有 source 的入站按这个平台
 // 适配器的类型声明算聊天窗口（data.chat），平台服务缺席时按没声明类型算。
-// 出站消息带文字对象时按会话的语言渲染进 content；i18n 缺席或渲染抛错时按原文。services 取宿主实例：同一个会话入站的先后按宿主记
+// 出站消息带文字对象时按会话的语言渲染进 content；i18n 缺席或渲染抛错时按原文。她发进房间的消息没有适配器接手时经存档记一条投递
+// 失败，存档或会话管理缺席时不记。services 取宿主实例：同一个会话入站的先后按宿主记
 const uses = {
   events,
   hooks,
@@ -31,6 +39,7 @@ const uses = {
   authority: optional(authority),
   i18n: optional(i18n),
   platform: optional(platform),
+  messageArchive: optional(messageArchive),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -77,6 +86,7 @@ function runGateway({
   authority,
   i18n,
   platform,
+  messageArchive,
 }: Caps): void {
   logger.use.info(`消息网关已启动 (入站相位: ${INBOUND_PHASE_ORDER.join(' → ')}, 出站: outbound:dispatch)`);
 
@@ -275,9 +285,35 @@ function runGateway({
   };
 
   /**
+   * 她发进房间（会话管理记的类别是 room，与会话服务实时标「没有发出」的同一个判法）的消息没有适配器接手：经存档记一条投递失败，
+   * 与平台适配器记的同一种，带 Unclaimed 而不带原因；记进存档才返回（schema-message 的 OutboundDeliveryFailed）。存档或会话管理
+   * 缺席时不记，写不进时告警
+   */
+  async function recordUnclaimed(message: OutgoingMessage): Promise<void> {
+    if (message.source !== 'agent' || !messageArchive.present || !sessionManager.present) return;
+    if (sessionManager.use.getSession(message.sessionId)?.kind !== 'room') return;
+    try {
+      await messageArchive.use.saveMessage(message.sessionId, {
+        role: 'system',
+        kind: WellKnownKinds.OutboundDeliveryFailed,
+        content: toSource(t('noAdapterNote')),
+        timestamp: Date.now(),
+        metadata: {
+          [WellKnownMetadataKeys.Source]: '@aalis/plugin-gateway',
+          [WellKnownMetadataKeys.Unclaimed]: true,
+          ...(message.turnId ? { [WellKnownMetadataKeys.TurnId]: message.turnId } : {}),
+          ...(message.callId ? { [WellKnownMetadataKeys.CallId]: message.callId } : {}),
+        },
+      });
+    } catch (err) {
+      logger.use.warn(`没有适配器接手的投递失败没能记进存档 [${message.sessionId}]: ${err}`);
+    }
+  }
+
+  /**
    * 出站派发：带文字对象的消息先按所在会话（{ sessionId, platform }）的语言把它渲染进 content（就地改写，发起方之后等的
    * delivery 写在同一个对象上；i18n 缺席或渲染抛错时按原文），再运行 `outbound:dispatch` 钩子链，默认动作为 emit 到
-   * outbound:message。
+   * outbound:message，没有适配器接手的见 recordUnclaimed。
    */
   async function dispatchOutbound(message: OutgoingMessage): Promise<void> {
     const data = { message, metadata: {} as Record<string, unknown> };
@@ -288,6 +324,7 @@ function runGateway({
       }
       await hooks.use.run('outbound:dispatch', data, async () => {
         await events.use.emit('outbound:message', data.message);
+        if (!data.message.delivery) await recordUnclaimed(data.message);
       });
     } catch (err) {
       logger.use.warn(`outbound:dispatch 处理异常: ${err}`);

@@ -5105,6 +5105,160 @@ describe('历史', () => {
     ]);
   });
 
+  describe('没有适配器接手的出站：网关记投递失败', () => {
+    /** 撤下网关的替身、换上真的网关，交回它：出站经它派发 */
+    const realGateway = async ({ app, withdrawGateway }: { app: App; withdrawGateway: () => void }) => {
+      withdrawGateway();
+      await app.plugins.register(gatewayPlugin);
+      return app.bind({ gateway }).gateway.use;
+    };
+    const said = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.undelivered?.reason]] : []));
+    const reply = (turnId: string): OutgoingMessage => ({
+      content: '回复',
+      sessionId: ROOM,
+      platform: 'onebot',
+      source: 'agent',
+      turnId,
+    });
+    /** 记下告警的日志器 */
+    const capturing = () => {
+      const warns: unknown[][] = [];
+      const logger: Logger = {
+        ...silentLogger(),
+        warn: (...args: unknown[]) => void warns.push(args),
+        child: () => logger,
+      };
+      return { logger, warns };
+    };
+
+    it('群里的回复没有适配器接手：实时标出，刷新之后历史里标的与实时一字不差', async () => {
+      const env = await setup();
+      const dispatch = await realGateway(env);
+      const c = client(env.server());
+      await c.init();
+      const live = await c.subscribe(ROOM);
+      const turn = env.openTurn(ROOM);
+      await turn.ask();
+      await turn.text('回复');
+      await turn.replyCheck();
+      await turn.save({
+        role: 'assistant',
+        content: '回复',
+        metadata: { [WellKnownMetadataKeys.TurnRecord]: { outcome: 'replied' } },
+      });
+      await turn.inside(() => dispatch.dispatchOutbound(reply(turn.turnId)));
+      await turn.finish('replied');
+      await macrotask();
+      const unclaimed = said(c.timeline(ROOM, live));
+      expect(unclaimed).toEqual([['回复', '没有发出：没有平台适配器接手这条消息']]);
+      const fresh = client(env.server());
+      await fresh.init();
+      expect(said((await fresh.subscribe(ROOM)).snapshot.items)).toEqual(unclaimed);
+    });
+
+    it('没装消息存档：照旧只实时标，刷新之后不标，网关不告警', async () => {
+      const { logger, warns } = capturing();
+      const env = await setup({ logger });
+      await env.app.plugins.disable(messageArchivePlugin.name);
+      const dispatch = await realGateway(env);
+      const c = client(env.server());
+      await c.init();
+      const live = await c.subscribe(ROOM);
+      const turn = env.openTurn(ROOM);
+      await turn.text('回复');
+      await turn.replyCheck();
+      await turn.inside(() =>
+        env.host.memory.use.saveMessage(ROOM, {
+          role: 'assistant',
+          content: '回复',
+          timestamp: Date.now(),
+          metadata: { turnId: turn.turnId, [WellKnownMetadataKeys.TurnRecord]: { outcome: 'replied' } },
+        }),
+      );
+      await turn.inside(() => dispatch.dispatchOutbound(reply(turn.turnId)));
+      await turn.finish('replied');
+      await macrotask();
+      expect(said(c.timeline(ROOM, live))).toEqual([['回复', expect.stringContaining('没有平台适配器接手')]]);
+      const fresh = client(env.server());
+      await fresh.init();
+      expect(said((await fresh.subscribe(ROOM)).snapshot.items)).toEqual([['回复', undefined]]);
+      expect(warns).toEqual([]);
+    });
+
+    it('只记房间里她发出、没有适配器接手的，记进存档才返回；有适配器接手的、她以外发的与 owner 会话里的不记', async () => {
+      const env = await setup();
+      const dispatch = await realGateway(env);
+      const mine = (await env.sm.createSession({ name: 'S' })).id;
+      env.host.events.use.on('outbound:message', m => {
+        if (m.turnId === 't-claimed') m.delivery = Promise.resolve({ ok: true });
+      });
+      await dispatch.dispatchOutbound(reply('t-claimed'));
+      await dispatch.dispatchOutbound({ ...reply('t-system'), content: '[错误] <占位>', source: 'system' });
+      await dispatch.dispatchOutbound({ ...reply('t-owner'), sessionId: mine, platform: 'webui' });
+      await dispatch.dispatchOutbound({ ...reply('t-tool'), callId: 'c-1' });
+
+      // 改提供者交出的实例本身：投递失败记录写进存档要等 gate 放行
+      const archive = env.app.bind({ services }).services.use.get(messageArchive)!;
+      const save = archive.saveMessage.bind(archive);
+      const gate = deferred();
+      archive.saveMessage = async (sessionId, message, options) => {
+        await gate.promise;
+        return save(sessionId, message, options);
+      };
+      let returned = false;
+      const dispatched = dispatch.dispatchOutbound(reply('t-reply')).then(() => {
+        returned = true;
+      });
+      await macrotask();
+      expect(returned).toBe(false);
+      gate.resolve();
+      await dispatched;
+
+      const failures = async (sessionId: string) =>
+        (await env.host.memory.use.getFullHistory(sessionId, Infinity))
+          .filter(m => m.kind === WellKnownKinds.OutboundDeliveryFailed)
+          .map(m => [m.metadata?.[WellKnownMetadataKeys.TurnId], m.metadata?.[WellKnownMetadataKeys.CallId]]);
+      expect(await failures(ROOM)).toEqual([
+        ['t-tool', 'c-1'],
+        ['t-reply', undefined],
+      ]);
+      expect(await failures(mine)).toEqual([]);
+    });
+
+    it('会话管理不在：判不出是不是房间，不记、不告警', async () => {
+      const { logger, warns } = capturing();
+      const app = new App({ logger });
+      apps.push(app);
+      await registerHubs(app);
+      await app.plugins.register(memoryInMemoryPlugin);
+      await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+      await app.plugins.register(gatewayPlugin);
+      const host = app.bind({ gateway, memory });
+      await host.gateway.use.dispatchOutbound(reply('t-reply'));
+      expect(await host.memory.use.getFullHistory(ROOM, Infinity)).toEqual([]);
+      expect(warns).toEqual([]);
+    });
+
+    it('写不进存档：告警一次，出站钩子链照常走完', async () => {
+      const { logger, warns } = capturing();
+      const env = await setup({ logger });
+      const dispatch = await realGateway(env);
+      const archive = env.app.bind({ services }).services.use.get(messageArchive)!;
+      archive.saveMessage = async () => {
+        throw new Error('<写不进>');
+      };
+      const after: unknown[] = [];
+      env.host.hooks.use.middleware('outbound:dispatch', async (data, next) => {
+        await next();
+        after.push(data.message.turnId);
+      });
+      await dispatch.dispatchOutbound(reply('t-reply'));
+      expect(after).toEqual(['t-reply']);
+      expect(warns).toEqual([[expect.stringContaining('<写不进>')]]);
+    });
+  });
+
   it('历史里元数据记着停止时还没结束的调用落成 aborted；没有结果的调用（重启或中断）同样，不算失败', async () => {
     const { server, sm, archive } = await setup();
     const s = await sm.createSession({ name: 'S' });
