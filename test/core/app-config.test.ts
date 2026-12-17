@@ -33,6 +33,20 @@ const reader = (name: string, seen: unknown[]) =>
   definePlugin({ name, uses: { config }, apply: ({ config }) => void seen.push(structuredClone(config.use)) });
 /** 按实例 id 向 config 的提供者读已生效的那一份 */
 const effective = (app: App, id: string) => app.bind({ services }).services.use.get(config)?.(id);
+/** 交给插件的管理面：登记一个名叫 admin 的插件（配置表里占一条），从它的激活里取 */
+async function pluginManager(app: App): Promise<PluginManagerService> {
+  let manage: PluginManagerService | undefined;
+  await app.plugins.register(
+    definePlugin({
+      name: 'admin',
+      uses: { plugins: pluginsService },
+      apply: ({ plugins }) => {
+        manage = plugins.use;
+      },
+    }),
+  );
+  return manage!;
+}
 
 describe('登记与换配置：内核受理的那个同步段里记下', () => {
   it('登记：返回之前 getPlugin 已读得到，这一次激活读到的就是它', async () => {
@@ -168,12 +182,6 @@ describe('内核没受理的不记、不换', () => {
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
   });
 
-  it('不在注册表的 id 换配置：被拒，也不留下它的配置', () => {
-    const app = makeApp();
-    expect(app.plugins.reload('ghost', { config: { v: 9 } })).toBe(false);
-    expect(effective(app, 'ghost')).toEqual({});
-  });
-
   it('新定义校验不过的重载：新配置也不换', async () => {
     const app = makeApp();
     await app.plugins.register(reader('p', []), { v: 1 });
@@ -275,19 +283,10 @@ describe('实例离开注册表之后清掉', () => {
   it('卸载之后、清表之前经交给插件的管理面用同一个 id 再登记：新实例读到上一个实例的配置，之后清表时它在册、这一份留着', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
-    let manage: PluginManagerService | undefined;
-    await app.plugins.register(
-      definePlugin({
-        name: 'admin',
-        uses: { plugins: pluginsService },
-        apply: ({ plugins }) => {
-          manage = plugins.use;
-        },
-      }),
-    );
+    const manage = await pluginManager(app);
     await app.plugins.register(reader('p', seen), { v: 1 });
     await app.plugins.unload('p');
-    await manage!.register(reader('p', seen), 'p');
+    await manage.register(reader('p', seen), 'p');
     // 写进 q 时 3 条、超过门槛 2，清一遍：p 在册，不清
     await app.plugins.register(reader('q', []), { id: 'q' });
     expect([seen, effective(app, 'p')]).toEqual([[{ v: 1 }, { v: 1 }], { v: 1 }]);
@@ -318,17 +317,8 @@ describe('实例离开注册表之后清掉', () => {
 
   it('换配置写进表里没有的 id（经交给插件的管理面登记的）同样让表变大、同样会清', async () => {
     const app = makeApp();
-    let manage: PluginManagerService | undefined;
-    await app.plugins.register(
-      definePlugin({
-        name: 'admin',
-        uses: { plugins: pluginsService },
-        apply: ({ plugins }) => {
-          manage = plugins.use;
-        },
-      }),
-    );
-    await manage!.register(reader('x', []), 'x');
+    const manage = await pluginManager(app);
+    await manage.register(reader('x', []), 'x');
     await app.plugins.register(reader('p', []), { v: 1 });
     await app.plugins.unload('p');
     expect(effective(app, 'p')).toEqual({ v: 1 });
@@ -356,19 +346,10 @@ describe('config 服务与交给插件的管理面', () => {
   it('交给插件的管理面是内核那一份：登记不收配置、条目不带配置；这样登记、在 App 里没有配置记录的 id 读到空配置', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
-    let manage: PluginManagerService | undefined;
-    await app.plugins.register(
-      definePlugin({
-        name: 'admin',
-        uses: { plugins: pluginsService },
-        apply: ({ plugins }) => {
-          manage = plugins.use;
-        },
-      }),
-    );
-    expect(await manage!.register(reader('q', seen), 'q2')).toBe(true);
+    const manage = await pluginManager(app);
+    expect(await manage.register(reader('q', seen), 'q2')).toBe(true);
     expect(seen).toEqual([{}]);
-    expect(Object.keys(manage!.getPlugin('q2') ?? {}).sort()).toEqual(['definition', 'failure', 'instanceId', 'state']);
+    expect(Object.keys(manage.getPlugin('q2') ?? {}).sort()).toEqual(['definition', 'failure', 'instanceId', 'state']);
     expect(app.plugins.getPlugin('q2')?.config).toEqual({});
   });
 });

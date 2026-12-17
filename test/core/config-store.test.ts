@@ -184,6 +184,18 @@ describe('插件 id 走危险键闸', () => {
     }
     expect(Object.keys(store.getAll().pluginServicePreferences ?? {})).toEqual([]);
   });
+
+  it('删掉一个插件最后一条本插件偏好：它那一段一并去掉，别的插件的那一段不动', () => {
+    const store = createConfigStore({
+      logLevel: 'error',
+      plugins: {},
+      pluginServicePreferences: { a: { llm: 'x', tts: 'y' }, b: { llm: 'z' } },
+    });
+    store.removeServicePreference('llm', { for: 'a' });
+    expect(store.getAll().pluginServicePreferences).toEqual({ a: { tts: 'y' }, b: { llm: 'z' } });
+    store.removeServicePreference('tts', { for: 'a' });
+    expect(store.getAll().pluginServicePreferences).toEqual({ b: { llm: 'z' } });
+  });
 });
 
 describe('plugins 子树套闸并拷贝', () => {
@@ -343,6 +355,13 @@ describe('applyPluginConfig 按宿主的配置政策规范化提交（与配置�
     await registerFromDoc(app, store, definition);
     return { app, store, seen, warns, host: app.bind({ hostConfig }).hostConfig.use };
   }
+
+  it('三危险键作实例 id：返回被拒的 Promise，文案同按插件 id 取放的方法', async () => {
+    const w = await boot({});
+    for (const id of UNSAFE_IDS) {
+      await expect(w.host.applyPluginConfig(id, {})).rejects.toThrow(new Error(`插件 id 不合法：${id}`));
+    }
+  });
 
   it('补默认值、裁掉 schema 外字段（含分组里的）：文档与运行态都没有它们，结果带回被裁的路径并 warn', async () => {
     const w = await boot({ model: 'm1', timeoutMs: 30000, retry: { delayMs: 100 } });

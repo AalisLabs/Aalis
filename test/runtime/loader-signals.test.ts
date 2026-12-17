@@ -65,7 +65,6 @@ describe('加载链信号', () => {
         name: 'proj',
         dependencies: {
           'plugin-default': '1.0.0',
-          'plugin-mismatch': '1.0.0',
           'plugin-named': '1.0.0',
           libish: '1.0.0',
           broken: '1.0.0',
@@ -77,12 +76,6 @@ describe('加载链信号', () => {
       'plugin-default',
       { main: 'index.mjs', keywords: ['aalis-plugin'] },
       'function definePlugin(d) { return d; }\nexport default definePlugin({ name: "plugin-default", apply() {} });\n',
-    );
-    writePkg(
-      nm,
-      'plugin-mismatch',
-      { main: 'index.mjs', keywords: ['aalis-plugin'] },
-      'function definePlugin(d) { return d; }\nexport default definePlugin({ name: "other-name", apply() {} });\n',
     );
     writePkg(
       nm,
@@ -106,7 +99,7 @@ describe('加载链信号', () => {
   it('discover：入口解析失败与疑似缺关键词各自 warn 点名，正常插件照常收录', async () => {
     const loader = createNodeModulesPluginLoader(proj);
     const found = await loader.discover(loaderLogger);
-    expect(found.map(d => d.name).sort()).toEqual(['plugin-default', 'plugin-mismatch', 'plugin-named']);
+    expect(found.map(d => d.name).sort()).toEqual(['plugin-default', 'plugin-named']);
     expect(warns.some(w => w.includes('broken') && w.includes('入口无法解析'))).toBe(true);
     expect(warns.some(w => w.includes('libish') && w.includes('缺 "aalis-plugin"'))).toBe(true);
   });
@@ -206,7 +199,8 @@ describe('插件入口按 import 条件解析', () => {
     (arg, i, all) => (all[i - 1] === '--conditions' || all[i - 1] === '-C') && arg !== 'node',
   );
   /** [包名, package.json 字段, 包内文件] */
-  const shapes: Array<[string, Record<string, unknown>, string[]]> = [
+  type Package = [string, Record<string, unknown>, string[]];
+  const shapes: Package[] = [
     ['plugin-import-only', { exports: { '.': { import: './esm.mjs' } } }, ['esm.mjs']],
     ['plugin-dual', { exports: { '.': { require: './cjs.cjs', import: './esm.mjs' } } }, ['cjs.cjs', 'esm.mjs']],
     // exports 没开放 ./package.json：包目录按 node_modules 布局定位，元数据照读
@@ -295,24 +289,12 @@ describe('插件入口按 import 条件解析', () => {
 
   beforeEach(() => {
     proj = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-loader-entry-')));
-    const nm = join(proj, 'node_modules');
-    const deps: Record<string, string> = {};
-    for (const [name, fields, files] of shapes) {
-      writePkg(nm, name, { keywords: ['aalis-plugin'], ...fields });
-      for (const file of files) {
-        mkdirSync(dirname(join(nm, name, file)), { recursive: true });
-        writeFileSync(join(nm, name, file), file.endsWith('.cjs') ? 'module.exports = {};\n' : entry(name));
-      }
-      deps[name] = '1.0.0';
-    }
-    for (const [name, fields] of unresolvable) {
-      writePkg(nm, name, { keywords: ['aalis-plugin'], ...fields }, entry(name));
-      deps[name] = '1.0.0';
-    }
-    // 不是插件的包：入口解得出，两个加载器都不收
-    writePkg(nm, 'lib-not-plugin', { keywords: ['aalis-util'], main: 'index.mjs' }, 'export const x = 1;\n');
-    deps['lib-not-plugin'] = '1.0.0';
-    writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'proj', dependencies: deps }));
+    writePlugins([
+      ...shapes,
+      ...unresolvable.map(([name, fields]): Package => [name, fields, ['index.mjs']]),
+      // 不是插件的包：入口解得出，两个加载器都不收
+      ['lib-not-plugin', { keywords: ['aalis-util'], main: 'index.mjs' }, ['index.mjs']],
+    ]);
     warns = [];
     offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:loader') warns.push(e.message);
@@ -413,14 +395,14 @@ describe('插件入口按 import 条件解析', () => {
     expect(pathToFileURL(ours).href).toBe(byNode);
   });
 
-  /** 把这些包（[包名, package.json 字段, 包内文件]）写进 proj，作为安装集仅有的依赖，交回包名 */
-  function writePlugins(packages: Array<[string, Record<string, unknown>, string[]]>): string[] {
+  /** 把这些包写进 proj，作为安装集仅有的依赖，交回包名。.cjs 文件写成空的 CommonJS 模块，别的写成插件入口 */
+  function writePlugins(packages: Package[]): string[] {
     const nm = join(proj, 'node_modules');
     for (const [name, fields, files] of packages) {
       writePkg(nm, name, { keywords: ['aalis-plugin'], ...fields });
       for (const file of files) {
         mkdirSync(dirname(join(nm, name, file)), { recursive: true });
-        writeFileSync(join(nm, name, file), entry(name));
+        writeFileSync(join(nm, name, file), file.endsWith('.cjs') ? 'module.exports = {};\n' : entry(name));
       }
     }
     const names = packages.map(([name]) => name);

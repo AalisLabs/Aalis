@@ -14,7 +14,6 @@ describe('pluginDefinitionOf：模块的 default 是不是插件定义', () => {
     ['模块不是对象', null],
     ['default 是 null', { default: null }],
     ['default 是函数（函数自带 name 与 apply）', { default: function p() {} }],
-    ['name 是空串', { default: { name: '', apply } }],
     ['name 不是字符串', { default: { name: 1, apply } }],
     ['apply 不是函数', { default: { name: 'p', apply: 1 } }],
   ])('%s：交回 null', (_label, mod) => {

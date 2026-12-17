@@ -37,6 +37,15 @@ function rendered(err: unknown): { zh: string; en: string } {
   return { zh: resolveText(text, ['zh-CN']), en: resolveText(text, ['en']) };
 }
 
+/** 同步调用 action，交回它抛出的值；没抛时交回 undefined */
+function caught(action: () => unknown): unknown {
+  try {
+    action();
+  } catch (err) {
+    return err;
+  }
+}
+
 it('本包字典没有问题', () => {
   const runtime = catalogEntries().find(entry => entry.ns === '@aalis/runtime');
   expect(runtime, '已登记').toBeDefined();
@@ -55,12 +64,7 @@ describe('拒写说明', () => {
     writeFileSync(file, 'mark: a\n');
     const { provider } = open(file, silentLogger());
     writeFileSync(file, 'mark: b\n');
-    let thrown: unknown;
-    try {
-      provider.save?.({ logLevel: 'info', plugins: {} }, NO_NOTES);
-    } catch (err) {
-      thrown = err;
-    }
+    const thrown = caught(() => provider.save?.({ logLevel: 'info', plugins: {} }, NO_NOTES));
     expect(thrown).toBeInstanceOf(ConfigSaveRefusedError);
     expect(isConfigSaveRefused(thrown)).toBe(true);
     const { zh, en } = rendered(thrown);
@@ -91,12 +95,7 @@ describe('配置文档的报错（@aalis/core 的字典）', () => {
   it('写进文档的插件配置不是映射：英文读者看到英文，中文读者看到原文', () => {
     const { app } = hostedApp({ plugins: { a: {} } });
     apps.push(app);
-    let thrown: unknown;
-    try {
-      app.bind({ hostConfig }).hostConfig.use.setPluginConfig('a', [] as never);
-    } catch (err) {
-      thrown = err;
-    }
+    const thrown = caught(() => app.bind({ hostConfig }).hostConfig.use.setPluginConfig('a', [] as never));
     const { zh, en } = rendered(thrown);
     expect(zh).toBe((thrown as Error).message);
     expect(en).toBe('The config of plugin a must be a mapping, not null, an array or a scalar');
@@ -104,12 +103,7 @@ describe('配置文档的报错（@aalis/core 的字典）', () => {
 
   // 热重载时这条经文件层按原文记进日志，启动时宿主取英文打到终端
   it('读入的插件段不是映射：英文读者看到英文，中文读者看到原文', () => {
-    let thrown: unknown;
-    try {
-      createConfigStore({ logLevel: 'error', plugins: { a: [1] } } as never);
-    } catch (err) {
-      thrown = err;
-    }
+    const thrown = caught(() => createConfigStore({ logLevel: 'error', plugins: { a: [1] } } as never));
     const { zh, en } = rendered(thrown);
     expect(zh).toBe((thrown as Error).message);
     expect(en).toBe('plugins.a in the config document is not a mapping (got array)');
@@ -121,12 +115,7 @@ describe('配置文档的报错（@aalis/core 的字典）', () => {
       [['a', 2], 'disabledPlugins[1] in the config document is not a string (got number)'],
     ];
     for (const [disabledPlugins, expected] of english) {
-      let thrown: unknown;
-      try {
-        createConfigStore({ logLevel: 'error', plugins: {}, disabledPlugins } as never);
-      } catch (err) {
-        thrown = err;
-      }
+      const thrown = caught(() => createConfigStore({ logLevel: 'error', plugins: {}, disabledPlugins } as never));
       const { zh, en } = rendered(thrown);
       expect(zh).toBe((thrown as Error).message);
       expect(en).toBe(expected);

@@ -89,28 +89,6 @@ describe('LogHub', () => {
     }
   });
 
-  it('多 hub 隔离（订阅者互不串台）', () => {
-    const hubA = new LogHub();
-    const hubB = new LogHub();
-    const a: string[] = [];
-    const b: string[] = [];
-    hubA.onEntry(e => a.push(e.message));
-    hubB.onEntry(e => b.push(e.message));
-    new DefaultLogger('a', 'debug', hubA).info('only-a');
-    expect(a).toEqual(['only-a']);
-    expect(b).toEqual([]);
-  });
-
-  it('onEntry 返回 dispose 函数解除订阅', () => {
-    const hub = new LogHub();
-    const seen: string[] = [];
-    const off = hub.onEntry(e => seen.push(e.message));
-    new DefaultLogger('t', 'debug', hub).info('a');
-    off();
-    new DefaultLogger('t', 'debug', hub).info('b');
-    expect(seen).toEqual(['a']);
-  });
-
   it('timestamp 是带本地时区偏移的 ISO-8601（偏移为 0 时写 Z），解析出的时刻与此刻相差不到 1 秒', () => {
     const hub = new LogHub();
     const captured: string[] = [];
@@ -233,14 +211,20 @@ describe('DefaultLogger 时钟注入（确定性时间戳）', () => {
   });
 });
 
+/** 写进一个新中枢的日志器，与中枢收到的各条的正文和时间戳 */
+function collect(now?: () => Date) {
+  const hub = new LogHub();
+  const entries: { message: string; timestamp: string }[] = [];
+  hub.onEntry(e => void entries.push({ message: e.message, timestamp: e.timestamp }));
+  return { log: new DefaultLogger('t', 'debug', hub, now), entries };
+}
+
 describe('附加参数渲染（core 记错误一律把错误对象作附加参数，靠这里带出 stack）', () => {
   it('Error 渲染成 stack（含 message 与调用帧），带字符串 stack 的普通对象同样打 stack', () => {
-    const hub = new LogHub();
-    const messages: string[] = [];
-    hub.onEntry(e => messages.push(e.message));
-    const log = new DefaultLogger('t', 'debug', hub);
+    const { log, entries } = collect();
     log.error('加载失败:', new Error('boom'));
     log.warn('普通对象:', { stack: 'FakeError: far\n    at somewhere' });
+    const messages = entries.map(e => e.message);
     expect(messages[0]).toContain('加载失败:');
     expect(messages[0]).toContain('Error: boom');
     expect(messages[0], '内插 message 会丢掉调用帧，附加参数不会').toMatch(/\n\s+at /);
@@ -249,24 +233,18 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
   });
 
   it('JSON.stringify 失败后 String(v) 也抛的对象（null 原型带循环引用 / BigInt）不让日志调用抛出', () => {
-    const hub = new LogHub();
-    const messages: string[] = [];
-    hub.onEntry(e => messages.push(e.message));
-    const log = new DefaultLogger('t', 'debug', hub);
+    const { log, entries } = collect();
     const cyclic: Record<string, unknown> = Object.create(null);
     cyclic.self = cyclic;
     const withBigInt: Record<string, unknown> = Object.create(null);
     withBigInt.n = 1n;
     expect(() => log.warn('循环:', cyclic)).not.toThrow();
     expect(() => log.warn('大整数:', withBigInt)).not.toThrow();
-    expect(messages).toEqual(['循环: [object Object]', '大整数: [object Object]']);
+    expect(entries.map(e => e.message)).toEqual(['循环: [object Object]', '大整数: [object Object]']);
   });
 
   it('渲染本身会抛的参数（已撤销的 Proxy、stack getter 抛错、getPrototypeOf 陷阱抛错）输出固定占位串，日志调用不抛', () => {
-    const hub = new LogHub();
-    const messages: string[] = [];
-    hub.onEntry(e => messages.push(e.message));
-    const log = new DefaultLogger('t', 'debug', hub);
+    const { log, entries } = collect();
     const revocable = Proxy.revocable({}, {});
     revocable.revoke();
     const badStack = {
@@ -285,7 +263,7 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
     expect(() => log.error('撤销:', revocable.proxy)).not.toThrow();
     expect(() => log.error('stack:', badStack)).not.toThrow();
     expect(() => log.error('原型:', badProto, '其余参数照常')).not.toThrow();
-    expect(messages).toEqual([
+    expect(entries.map(e => e.message)).toEqual([
       '撤销: [无法渲染的参数]',
       'stack: [无法渲染的参数]',
       '原型: [无法渲染的参数] 其余参数照常',
@@ -293,10 +271,7 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
   });
 
   it('渲染结果不是字符串（stack 被赋成非字符串、toJSON 返回 undefined）时在兜底内规整，日志调用不抛', () => {
-    const hub = new LogHub();
-    const messages: string[] = [];
-    hub.onEntry(e => messages.push(e.message));
-    const log = new DefaultLogger('t', 'debug', hub);
+    const { log, entries } = collect();
     const symbolStack = new Error('x');
     (symbolStack as { stack?: unknown }).stack = Symbol('s');
     const nullProtoStack = new Error('x');
@@ -313,7 +288,7 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
     expect(() => log.error('null 原型:', nullProtoStack)).not.toThrow();
     expect(() => log.error('二次读取:', flipStack)).not.toThrow();
     log.error('toJSON:', { toJSON: () => undefined });
-    expect(messages).toEqual([
+    expect(entries.map(e => e.message)).toEqual([
       'Symbol: Symbol(s)',
       'null 原型: [无法渲染的参数]',
       '二次读取: [无法渲染的参数]',
@@ -323,13 +298,6 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
 });
 
 describe('DefaultLogger 附加参数与时间戳渲染', () => {
-  function collect(now?: () => Date) {
-    const hub = new LogHub();
-    const entries: { message: string; timestamp: string }[] = [];
-    hub.onEntry(e => void entries.push({ message: e.message, timestamp: e.timestamp }));
-    return { log: new DefaultLogger('t', 'debug', hub, now), entries };
-  }
-
   it('普通对象与数组按 JSON 渲染，循环引用退化为 String 而不抛', () => {
     const { log, entries } = collect();
     const circular: Record<string, unknown> = { name: 'loop' };

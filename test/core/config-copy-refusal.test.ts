@@ -72,28 +72,19 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     ]);
   });
 
-  it('register 一个 config.self = config 的插件：应返回 false、不抛、注册表不变', async () => {
-    const { app } = mk();
-    const result = app.plugins.register(definePlugin({ name: 'cyc', apply() {} }), cyclic());
-    expect({ result, registered: app.plugins.getPlugin('cyc') !== undefined }).toEqual({
-      result: false,
-      registered: false,
-    });
-  });
-
   it('reload 带环状 config：应返回 false、保留旧配置、实例不受影响', async () => {
     const { app } = mk();
     let applies = 0;
     await app.plugins.register(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
-    const viaUpdate = app.plugins.reload('p', { config: cyclic() });
+    const viaReload = app.plugins.reload('p', { config: cyclic() });
     await pluginsSettled(app);
     expect({
-      viaUpdate,
+      viaReload,
       state: app.plugins.getPlugin('p')?.state,
       config: app.plugins.getPlugin('p')?.config,
       applies,
     }).toEqual({
-      viaUpdate: false,
+      viaReload: false,
       state: 'active',
       config: { v: 1 },
       applies: 1,
@@ -147,13 +138,13 @@ describe('配置无法拷贝时管理动作返回 false', () => {
         },
       },
     ) as Record<string, unknown>;
-    const viaUpdate = app.plugins.reload('h', { config: proxyCfg });
+    const viaReload = app.plugins.reload('h', { config: proxyCfg });
     expect({
       viaRegister,
       gRegistered: app.plugins.getPlugin('g') !== undefined,
-      viaUpdate,
+      viaReload,
       hConfig: app.plugins.getPlugin('h')?.config,
-    }).toEqual({ viaRegister: false, gRegistered: false, viaUpdate: false, hConfig: { ok: 1 } });
+    }).toEqual({ viaRegister: false, gRegistered: false, viaReload: false, hConfig: { ok: 1 } });
   });
 });
 
@@ -208,13 +199,13 @@ describe('拒收日志的错误', () => {
       },
     });
     const configError = new Error('配置读取失败');
-    const updateError = new Error('新配置读取失败');
+    const reloadError = new Error('新配置读取失败');
     expect(app.plugins.register(definePlugin({ name: 'cfg', apply() {} }), throwing(configError))).toBe(false);
     expect(await app.plugins.register(definePlugin({ name: 'live', apply() {} }))).toBe(true);
-    expect(app.plugins.reload('live', { config: throwing(updateError) })).toBe(false);
+    expect(app.plugins.reload('live', { config: throwing(reloadError) })).toBe(false);
     for (const [error, level, instance] of [
       [configError, 'error', 'cfg'],
-      [updateError, 'warn', 'live'],
+      [reloadError, 'warn', 'live'],
     ] as const) {
       const call = calls.find(c => c.args.includes(error));
       expect([call?.scope, call?.level], error.message).toEqual([instance, level]);

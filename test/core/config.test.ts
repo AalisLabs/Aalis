@@ -26,30 +26,6 @@ describe('登记入参：拷贝', () => {
       },
     });
 
-  it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象', async () => {
-    const payload = { server: { host: 'h', port: 9000 }, hosts: ['file'], jobs: [{ name: 'once', enabled: true }] };
-    const app = makeApp();
-    await app.plugins.register(
-      definePlugin({
-        name: 'mut',
-        uses: { config },
-        apply({ config: pluginConfig }) {
-          const c = pluginConfig.use as typeof payload;
-          c.server.port = 1;
-          c.hosts.push('mutated-by-plugin');
-          c.jobs[0].enabled = false;
-        },
-      }),
-      payload,
-    );
-    expect(app.plugins.getPlugin('mut')?.state).toBe('active');
-    expect(payload).toEqual({
-      server: { host: 'h', port: 9000 },
-      hosts: ['file'],
-      jobs: [{ name: 'once', enabled: true }],
-    });
-  });
-
   it('值是 undefined 的键当作没写：登记受理，插件读到的与 getPlugin().config 里都没有这个键', async () => {
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();

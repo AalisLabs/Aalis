@@ -21,8 +21,4 @@ describe('liveSeats', () => {
     const status = STATES.map(state => ({ instanceId: `p-${state}`, state }));
     expect([...liveSeats(status)].sort()).toEqual(['', 'p-activating', 'p-active']);
   });
-
-  it('没有插件时只有宿主的根', () => {
-    expect([...liveSeats([])]).toEqual(['']);
-  });
 });

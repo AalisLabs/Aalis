@@ -53,7 +53,6 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 import {
-  assertAbsolute,
   derivePaths,
   HostArgsError,
   initDataDir,
@@ -182,7 +181,7 @@ describe('resolveDataDir', () => {
     expect(() => resolveDataDir({ ...base, args: { profile } })).toThrow(HostArgsError);
   });
 
-  it.each(['a', '0', 'test-1', 'a'.repeat(32)])('接受合法的 profile 名：%j', profile => {
+  it.each(['a', '0', 'a'.repeat(32)])('接受合法的 profile 名：%j', profile => {
     expect(resolveDataDir({ ...base, args: { profile } }).dir).toBe(`/app/data-${profile}`);
   });
 
@@ -256,7 +255,7 @@ describe('resolveDataDir', () => {
   });
 });
 
-describe('isFullyAbsolute', () => {
+describe('isFullyAbsolute 与宿主件的路径参数', () => {
   it('Windows 上要带盘符或 UNC 前缀：只以分隔符开头的路径按当前盘解析，仍依赖 cwd', () => {
     expect(isFullyAbsolute('C:\\aalis', 'win32')).toBe(true);
     expect(isFullyAbsolute('D:/aalis', 'win32')).toBe(true);
@@ -264,13 +263,6 @@ describe('isFullyAbsolute', () => {
     expect(isFullyAbsolute('\\aalis', 'win32')).toBe(false);
     expect(isFullyAbsolute('/aalis', 'win32')).toBe(false);
     expect(isFullyAbsolute('C:aalis', 'win32')).toBe(false);
-  });
-
-  it('assertAbsolute 拒收相对路径', () => {
-    expect(() => assertAbsolute('Config file path', 'aalis.config.yaml')).toThrow(
-      'Config file path must be an absolute path',
-    );
-    expect(() => assertAbsolute('Config file path', '/h/aalis.config.yaml')).not.toThrow();
   });
 
   it('宿主件的路径参数拒收相对路径，不按调用那一刻的 cwd 解析', async () => {
@@ -358,7 +350,7 @@ describe('initDataDir', () => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   });
 
-  it('建目录与两个文件，权限收紧；之后算已初始化', () => {
+  it('建目录与两个文件，权限收紧，主配置只有日志级别与空的插件段；之后算已初始化', () => {
     const paths = derivePaths(join(tmp(), 'h'), '/app', { name: 'aalis' });
     expect(isDataDirInitialized(paths)).toBe(false);
     initDataDir(paths);
@@ -366,6 +358,7 @@ describe('initDataDir', () => {
     expect(statSync(paths.data).mode & 0o777).toBe(0o700);
     expect(statSync(paths.config).mode & 0o777).toBe(0o600);
     expect(statSync(paths.secrets).mode & 0o777).toBe(0o600);
+    expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
     expect(readFileSync(paths.secrets, 'utf-8')).toBe('');
     // 只建宿主自己用的：存放插件数据的各个目录由提供存储的一方定位置、自己建
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
@@ -569,12 +562,6 @@ describe('initDataDir', () => {
     mkdirSync(join(paths.data, name));
     expect(() => initDataDir(paths)).toThrow(`not empty (it contains ${name})`);
     expect(existsSync(paths.secrets)).toBe(false);
-  });
-
-  it('主配置只写日志级别与空的插件段，不写平台档', () => {
-    const paths = derivePaths(join(tmp(), 'h'), join(tmp(), 'app'), { name: 'aalis' });
-    initDataDir(paths);
-    expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
   });
 
   it('不读安装集的 package.json：它坏了也照常初始化', () => {

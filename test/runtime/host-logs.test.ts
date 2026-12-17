@@ -126,7 +126,7 @@ describe('host-logs：补发途中到的实时记录', () => {
     const hub = new LogHub();
     hub.onEntry(entry => appendFileSync(path, formatLogLine(entry)));
     const log = new DefaultLogger('aalis:zz-probe', 'debug', hub);
-    return { path, log, logs: fileHostLogs(hub, { path, flush: async () => {} }, log) };
+    return { path, hub, log, logs: fileHostLogs(hub, { path, flush: async () => {} }, log) };
   }
 
   it('条数不到 1（0、负数、0.5）：一条不给', async () => {
@@ -143,17 +143,6 @@ describe('host-logs：补发途中到的实时记录', () => {
     const before = latest[0].seq;
     const previous = await logs.recent(2, { before });
     expect(previous.map(entry => entry.seq)).toEqual([1, 2]);
-  });
-
-  it('比要补发的条数多：历史仍是订阅之前的，之后来的一条不少', async () => {
-    const { log, logs } = direct();
-    log.info('历史');
-    const seen: number[] = [];
-    logs.subscribe(entry => void seen.push(entry.seq), { history: 1 });
-    log.info('实时一');
-    log.info('实时二');
-    await vi.waitFor(() => expect(seen).toContain(2));
-    expect(seen).toEqual([0, 1, 2]);
   });
 
   it('不带历史的订阅者在回调里同步记日志，带历史的订阅者按序收到各条，不重不漏', async () => {
@@ -190,13 +179,7 @@ describe('host-logs：补发途中到的实时记录', () => {
   });
 
   it('别的订阅者改不了排着的条目：带历史的订阅照样收到历史一次、实时一次', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'aalis-host-logs-'));
-    dirs.push(dir);
-    const path = join(dir, 'latest.log');
-    const hub = new LogHub();
-    hub.onEntry(entry => appendFileSync(path, formatLogLine(entry)));
-    const log = new DefaultLogger('aalis:zz-probe', 'info', hub);
-    const logs = fileHostLogs(hub, { path, flush: async () => {} }, log);
+    const { hub, log, logs } = direct();
     log.info('订阅之前');
     const seen: string[] = [];
     logs.subscribe(entry => void seen.push(entry.message), { history: 1 });

@@ -239,6 +239,16 @@ describe('host-config 的 watch', () => {
     }
   });
 
+  it('建出空的配置段、删掉空的配置段：文档多了一段、少了一段，各通知一次', async () => {
+    const w = world({});
+    w.host.setPluginConfig('p', {});
+    await notified();
+    expect(w.seen.calls, '建出空段').toBe(1);
+    w.host.removePluginConfig('p');
+    await notified();
+    expect(w.seen.calls, '删掉空段').toBe(2);
+  });
+
   it('登记时不调；同一个同步段里的几次改动合并成一次，在下一个微任务里调；退订之后不调', async () => {
     const w = world({ plugins: { p: { known: 1 } } });
     let mine = 0;

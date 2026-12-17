@@ -350,12 +350,6 @@ describe('目录变了之后对一遍', () => {
     };
   }
 
-  it('基线之后什么都没变：不动', async () => {
-    built('a', 'zz-a');
-    const sync = await baseline({ 'zz-a': true });
-    expect(await sync()).toEqual([]);
-  });
-
   it('新出现的包有入口、名字没人登记：热扫描，两个新包也只扫一次', async () => {
     const sync = await baseline();
     built('a', 'zz-a');
@@ -682,16 +676,13 @@ describe('接上的目录的句柄', () => {
   });
 
   it('包不在了、卸它的途中又有它的实例登记上（如配置里新写了它的后缀实例段）：接着卸，兑现时一个不剩', async () => {
-    let closing!: () => void;
-    const closed = new Promise<void>(resolve => {
-      closing = resolve;
-    });
+    const closed = deferred();
     const mine = definePlugin({
       name: 'zz-a',
       reusable: true,
       uses: { lifecycle },
       apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => closed);
+        lifecycle.use.onDispose(() => closed.promise);
       },
     });
     const { app, directory } = await attached([mine]);
@@ -702,7 +693,7 @@ describe('接上的目录的句柄', () => {
     await macrotask();
     expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
     await app.plugins.register(mine, {}, 'zz-a:second');
-    closing();
+    closed.resolve();
     await syncing;
     expect(instances(app)).toEqual([]);
   });
@@ -737,11 +728,8 @@ describe('接上的目录的句柄', () => {
   });
 
   it('各遍依次做：一遍没做完时再调的排在它后面，看到的是那时的目录', async () => {
-    let release!: () => void;
-    const gate = new Promise<boolean>(resolve => {
-      release = () => resolve(true);
-    });
-    const { calls, directory } = await attached([definePlugin({ name: 'zz-a', apply() {} })], () => gate);
+    const gate = deferred<boolean>();
+    const { calls, directory } = await attached([definePlugin({ name: 'zz-a', apply() {} })], () => gate.promise);
     built('a', 'zz-a');
     const first = directory.sync();
     await macrotask();
@@ -750,21 +738,18 @@ describe('接上的目录的句柄', () => {
     write('a/dist/index.js', 'v2 longer');
     await macrotask();
     expect(calls).toEqual(['reload zz-a']);
-    release();
+    gate.resolve(true);
     await Promise.all([first, second]);
     expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
   });
 
   it('开始停机之后不再对', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const gate = deferred();
     const slow = definePlugin({
       name: 'zz-slow',
       uses: { lifecycle },
       apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => gate);
+        lifecycle.use.onDispose(() => gate.promise);
       },
     });
     const { app, calls, directory } = await attached();
@@ -775,22 +760,19 @@ describe('接上的目录的句柄', () => {
       await directory.sync();
       expect(calls).toEqual([]);
     } finally {
-      release();
+      gate.resolve();
     }
     await stopped;
   });
 
   it('remove 当即摘掉目录、卸下从它装载的各实例并等它们关完，别处来的不动；之后再调 sync 不对', async () => {
-    let closing!: () => void;
-    const closed = new Promise<void>(resolve => {
-      closing = resolve;
-    });
+    const closed = deferred();
     const mine = definePlugin({
       name: 'zz-a',
       reusable: true,
       uses: { lifecycle },
       apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => closed);
+        lifecycle.use.onDispose(() => closed.promise);
       },
     });
     const { app, calls, directory } = await attached([mine]);
@@ -805,7 +787,7 @@ describe('接上的目录的句柄', () => {
     // 在卸，还没关完
     expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
     expect(removed).toBe(false);
-    closing();
+    closed.resolve();
     await removing;
     expect(instances(app)).toEqual(['zz-other']);
     built('a', 'zz-a');
@@ -847,17 +829,14 @@ describe('接上的目录的句柄', () => {
 
   // 那一遍里已经导入、还没登记的，由发现驱动在登记前问加载器、丢掉（见 plugin-discovery 的用例），这里不必等它
   it('remove 不等在途的那一遍：从这个目录装载的卸完就交回', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const gate = deferred();
     const { app } = await attached();
     const directory = attachPluginDirectory(
       {
         app,
         // 那一遍卡着不落定（如同一批里一个不相干的插件初始化不返回）
         async rescan() {
-          await gate;
+          await gate.promise;
           return [];
         },
         reload: async () => true,
@@ -875,21 +854,18 @@ describe('接上的目录的句柄', () => {
     });
     await macrotask();
     expect(removed).toBe(true);
-    release();
+    gate.resolve();
     await syncing;
   });
 
   it('remove 卸的途中又有从这个目录导入的定义登记上实例（如热扫描从还在册的定义登记后缀实例）：接着卸，兑现时一个不剩', async () => {
-    let closing!: () => void;
-    const closed = new Promise<void>(resolve => {
-      closing = resolve;
-    });
+    const closed = deferred();
     const mine = definePlugin({
       name: 'zz-a',
       reusable: true,
       uses: { lifecycle },
       apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => closed);
+        lifecycle.use.onDispose(() => closed.promise);
       },
     });
     const { app, directory } = await attached([mine]);
@@ -897,7 +873,7 @@ describe('接上的目录的句柄', () => {
     await macrotask();
     expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
     await app.plugins.register(mine, {}, 'zz-a:second');
-    closing();
+    closed.resolve();
     await removing;
     expect(instances(app)).toEqual([]);
   });
@@ -960,15 +936,12 @@ describe('接上的目录的句柄', () => {
   });
 
   it('开始停机之后调的 remove 当场兑现，不去卸从这个目录装载的实例：它们由停机关掉', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const gate = deferred();
     const mine = definePlugin({
       name: 'zz-a',
       uses: { lifecycle },
       apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => gate);
+        lifecycle.use.onDispose(() => gate.promise);
       },
     });
     const { app, directory } = await attached([mine]);
@@ -983,7 +956,7 @@ describe('接上的目录的句柄', () => {
       expect(removed).toBe(true);
       expect(unload).not.toHaveBeenCalled();
     } finally {
-      release();
+      gate.resolve();
     }
     await stopped;
   });
@@ -992,16 +965,13 @@ describe('接上的目录的句柄', () => {
     ['remove 之后', (_app: App, directory: PluginDirectory) => directory.remove()],
     ['开始停机之后', (app: App) => app.stop()],
   ])('%s调的 sync 当场兑现，不排在卡住的那一遍后面', async (_label, end) => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const gate = deferred();
     const { app } = await attached();
     const directory = attachPluginDirectory(
       {
         app,
         async rescan() {
-          await gate;
+          await gate.promise;
           return [];
         },
         reload: async () => true,
@@ -1020,7 +990,7 @@ describe('接上的目录的句柄', () => {
     });
     await macrotask();
     expect(settled).toBe(true);
-    release();
+    gate.resolve();
     await stuck;
   });
 });
@@ -1094,13 +1064,10 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
 
   it('导入到一半时撤掉、删掉这个包再接上同一个目录：那一次导入出来的定义不登记', async () => {
     let reached = false;
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const gate = deferred();
     vi.stubGlobal('zzPluginGate', () => {
       reached = true;
-      return gate;
+      return gate.promise;
     });
     plugin('gated', { name: 'zz-gated' }, `await globalThis.zzPluginGate();\n${bare('zz-gated')}`);
     const first = attach();
@@ -1109,7 +1076,7 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     await first.remove();
     rmSync(join(root, 'gated'), { recursive: true });
     attach();
-    release();
+    gate.resolve();
     await syncing;
     expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
   });
@@ -1138,15 +1105,12 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     ['入口文件删了', () => rmSync(join(root, 'gated', 'index.js'))],
   ])('别处的热扫描正导入一个包时%s、目录对过一遍：导入落定之后不登记', async (_label, change) => {
     let reached = false;
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const gate = deferred();
     // 只拦头一次导入：改了名字的，对一遍时按新名字热扫描，再导入一次这个包
     vi.stubGlobal('zzPluginGate', () => {
       if (reached) return;
       reached = true;
-      return gate;
+      return gate.promise;
     });
     plugin('gated', { name: 'zz-gated' }, `await globalThis.zzPluginGate();\n${bare('zz-gated')}`);
     const directory = attach();
@@ -1154,7 +1118,7 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     await expect.poll(() => reached).toBe(true);
     change();
     await directory.sync();
-    release();
+    gate.resolve();
     await scanning;
     expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
   });

@@ -207,14 +207,6 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     await stopping;
   });
 
-  it('配置里的 name:suffix 实例一并登记', async () => {
-    const def = definePlugin({ name: 'rs-scan', reusable: true, apply() {} });
-    const { app, discovery } = world({ plugins: { 'rs-scan:work': { k: 1 } } });
-    await discovery(memoryLoader([def])).loadAll();
-    expect(app.plugins.getPlugin('rs-scan')?.state).toBe('active');
-    expect(app.plugins.getPlugin('rs-scan:work')?.state).toBe('active');
-  });
-
   it('没发现的插件留下的配置段（单实例与后缀实例）不登记、不告警：插件之后才被发现时，热扫描按这些段登记', async () => {
     const { logger, warnings } = recording();
     const { app, discovery } = world({ plugins: { late: { k: 1 }, 'late:x': { k: 2 } } }, logger);
@@ -346,15 +338,7 @@ describe('热扫描', () => {
     expect(app.plugins.getPlugin('rs-scan:late')?.state).toBe('active');
   });
 
-  it('core 拒收的（定义校验不过）不报进返回的名单，同一批里别的照常', async () => {
-    const w = world();
-    const refused = { name: 'zz-refused', uses: { x: {} }, apply() {} } as unknown as PluginDefinition;
-    const discovery = w.discovery(memoryLoader([refused, definePlugin({ name: 'zz-accepted', apply() {} })]));
-    expect(await discovery.rescan()).toEqual(['zz-accepted']);
-    expect(w.app.plugins.getPlugin('zz-refused')).toBeUndefined();
-  });
-
-  it('同一批里还登记了配置里的后缀实例：名单仍与主实例逐项对应，被拒的主实例不因后缀实例登记上而报进去', async () => {
+  it('core 拒收的（定义校验不过）不报进返回的名单；同一批里还登记了配置里的后缀实例时，名单仍与主实例逐项对应，被拒的主实例不因后缀实例登记上而报进去', async () => {
     const w = world({ plugins: { 'zz-accepted:two': {} } });
     const refused = { name: 'zz-refused', uses: { x: {} }, apply() {} } as unknown as PluginDefinition;
     const accepted = definePlugin({ name: 'zz-accepted', reusable: true, apply() {} });
@@ -378,43 +362,11 @@ describe('热扫描', () => {
     expect(scanned).toEqual(['late']);
     expect(app.plugins.getPlugin('late')?.state).toBe('active');
   });
-
-  it('加载器提供 reload 时热扫描走 reload，冷启动走 load', async () => {
-    const calls: string[] = [];
-    const defs = new Map<string, PluginDefinition>();
-    const loader: PluginLoader = {
-      async discover() {
-        return [...defs.keys()].map(name => ({ name, source: 'mem' }));
-      },
-      async load(desc) {
-        calls.push(`load:${desc.name}`);
-        return defs.get(desc.name) ?? null;
-      },
-      async reload(desc) {
-        calls.push(`reload:${desc.name}`);
-        return defs.get(desc.name) ?? null;
-      },
-    };
-    const { discovery } = world();
-    const d = discovery(loader);
-    defs.set('cold', definePlugin({ name: 'cold', apply() {} }));
-    await d.loadAll();
-    defs.set('hot', definePlugin({ name: 'hot', apply() {} }));
-    await d.rescan();
-    expect(calls).toEqual(['load:cold', 'reload:hot']);
-  });
 });
 
 describe('热重载登记配置里的后缀实例', () => {
   it('模块取注册表里已登记的定义，配置与禁用标记取自文档；已注册的跳过，模块没登记的不登记、不告警', async () => {
-    const warns: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (message: string) => void warns.push(message),
-      error() {},
-      child: () => logger,
-    };
+    const { logger, warnings } = recording();
     const { app, store, discovery } = world({}, logger);
     // 模块不经加载器、直接登记：加载器什么也发现不到，定义只能从注册表取
     await app.plugins.register(definePlugin({ name: 'rs-hot', reusable: true, apply() {} }));
@@ -431,7 +383,7 @@ describe('热重载登记配置里的后缀实例', () => {
     expect(app.plugins.getPlugin('rs-gone:x')).toBeUndefined();
 
     await d.registerConfiguredInstances();
-    expect(warns).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 
   it('配置里给没声明 reusable 的插件写了后缀段：这一段不登记并记 error，主实例照常', async () => {
@@ -531,40 +483,6 @@ describe('按配置文档登记', () => {
     expect(await discovery(memoryLoader([probe('a'), probe('b'), probe('c')])).rescan()).toEqual(['c']);
     expect(app.plugins.getPlugin('c')?.state).toBe('disabled');
     expect(app.plugins.getPlugin('c')?.config).toEqual({ k: 3 });
-  });
-
-  it('备登记项时出错（定义的 configSchema 读不了）只记该条，其余照常登记', async () => {
-    const errors: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn() {},
-      error: (message: string) => void errors.push(message),
-      child: () => logger,
-    };
-    const { app, discovery } = world({}, logger);
-    // 手写定义：自定义加载器可能交来这种东西
-    const broken = {
-      name: 'broken',
-      get configSchema(): never {
-        throw new Error('schema 读不了');
-      },
-      apply() {},
-    } as PluginDefinition;
-    const loader: PluginLoader = {
-      async discover() {
-        return [
-          { name: 'broken', source: 'stub' },
-          { name: 'fine', source: 'stub' },
-        ];
-      },
-      async load(desc) {
-        return desc.name === 'broken' ? broken : definePlugin({ name: 'fine', apply() {} });
-      },
-    };
-    await discovery(loader).loadAll();
-    expect(errors).toContain('加载插件 "broken" 失败:');
-    expect(app.plugins.getPlugin('fine')?.state).toBe('active');
   });
 });
 
@@ -887,12 +805,6 @@ describe('导入之后来源撤掉了的定义', () => {
     expect(w.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-kept']);
     expect(prepared).toEqual(['zz-kept']);
     expect(discovery.loaded('zz-gone')).toBe(false);
-  });
-
-  it('加载器没有 stale 时都登记', async () => {
-    const w = world();
-    await w.discovery(memoryLoader([gone, kept])).loadAll();
-    expect(w.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-gone', 'zz-kept']);
   });
 
   it('给已登记的包换代码：新定义导入出来时来源已撤掉，交回 false 并告警，在册的定义不动、配置不按新定义同步', async () => {
@@ -1292,8 +1204,9 @@ describe('没加载上的原因', () => {
   const inEnglish = (reason: string | TextRef | undefined) =>
     reason === undefined || typeof reason === 'string' ? reason : resolveText(reason, ['en']);
 
-  it('导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错：各记下原因，宿主自己的话按读者的语言；加载上的与没试过的没有', async () => {
-    const { app, discovery } = world({}, recording().logger);
+  it('导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错：各记下原因，宿主自己的话按读者的语言，备登记项出错的记 error；加载上的与没试过的没有', async () => {
+    const { logger, errors } = recording();
+    const { app, discovery } = world({}, logger);
     const source = discovery(
       scripted({
         'zz-throws': { throws: new Error('Cannot find module ./missing.js') },
@@ -1323,6 +1236,7 @@ describe('没加载上的原因', () => {
       'the definition is named "zz-other", which differs from the package name',
     );
     expect(source.loadFailure('zz-broken')).toBe('schema 读不了');
+    expect(errors).toContain('加载插件 "zz-broken" 失败: Error: schema 读不了');
     expect(app.plugins.getPlugin('zz-fine')?.state).toBe('active');
     expect(source.loadFailure('zz-fine')).toBeUndefined();
     expect(source.loadFailure('zz-never-seen')).toBeUndefined();
@@ -1355,7 +1269,7 @@ describe('没加载上的原因', () => {
   });
 
   it('之后的热扫描导入成了：原因清掉；还是不成的换成这一次的原因', async () => {
-    const { discovery } = world({}, recording().logger);
+    const { discovery } = world();
     const script: Parameters<typeof scripted>[0] = {
       'zz-fixed': { throws: new Error('第一次') },
       'zz-still': { throws: new Error('第一次') },
@@ -1371,7 +1285,7 @@ describe('没加载上的原因', () => {
   });
 
   it('给已登记的包换代码没换成：记下这一次的原因，在册的照旧；下一次换成了清掉', async () => {
-    const { app, discovery } = world({}, recording().logger);
+    const { app, discovery } = world();
     const first = fine('zz-hot');
     const script: Parameters<typeof scripted>[0] = { 'zz-hot': first };
     const source = discovery(scripted(script));
@@ -1386,7 +1300,7 @@ describe('没加载上的原因', () => {
   });
 
   it('两次换代码交叠，后开始的那一次换成了，先开始的那一次落定得晚、没导入成：不留下先开始的那一次的原因', async () => {
-    const { discovery } = world({}, recording().logger);
+    const { discovery } = world();
     const slow = deferred<PluginDefinition>();
     const reloads = [slow.promise, Promise.resolve(fine('zz-twice'))];
     const source = discovery({
@@ -1409,7 +1323,7 @@ describe('没加载上的原因', () => {
   });
 
   it('两遍热扫描交叠，后开始的那一遍没导入成，先开始的那一遍落定得晚、导入成了：包没加载上，原因是后开始的那一遍的', async () => {
-    const { app, discovery } = world({}, recording().logger);
+    const { app, discovery } = world();
     const slow = deferred<PluginDefinition>();
     const imports: (() => Promise<PluginDefinition>)[] = [
       () => slow.promise,

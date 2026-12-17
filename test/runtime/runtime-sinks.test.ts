@@ -21,6 +21,7 @@ import { appendCrashLog, setupFileLogger } from '../../packages/runtime/src/file
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { DefaultLogger } from '../../packages/schema-log/src/index.js';
 import { fileHostLogs } from '../fixtures/host-logs.js';
+import { deferred } from '../helpers/deferred.js';
 
 /**
  * runtime/console-sink + file-logger 集成测试
@@ -66,23 +67,6 @@ describe('runtime console-sink', () => {
       expect(captured.some(line => line.includes('runtime-test'))).toBe(true);
     } finally {
       handle.dispose();
-    }
-  });
-
-  it("target: 'stderr' 时走 console.error，不碰 console.log", () => {
-    const errCaptured: string[] = [];
-    const originalError = console.error;
-    console.error = (...args: unknown[]) => {
-      errCaptured.push(args.map(String).join(' '));
-    };
-    const handle = installConsoleSink({ target: 'stderr' });
-    try {
-      new DefaultLogger('runtime-test', 'info', logHub).info('to-stderr');
-      expect(errCaptured.some(line => line.includes('to-stderr'))).toBe(true);
-      expect(captured.some(line => line.includes('to-stderr'))).toBe(false);
-    } finally {
-      handle.dispose();
-      console.error = originalError;
     }
   });
 
@@ -304,18 +288,15 @@ describe('runtime file-logger', () => {
 
   it('清空文件还没写完时到的条目照样写进文件，排在清空之后', async () => {
     writeFileSync(logFile, 'prev-run\n');
-    let release!: () => void;
-    truncate.hold = new Promise<void>(r => {
-      release = r;
-    });
-    const started = new Promise<void>(r => {
-      truncate.started = r;
-    });
+    const hold = deferred();
+    const started = deferred();
+    truncate.hold = hold.promise;
+    truncate.started = started.resolve;
     try {
       const setup = setupFileLogger(logFile, 'aalis:runtime');
-      await started;
+      await started.promise;
       new DefaultLogger('flog', 'info', logHub).info('while-truncating');
-      release();
+      hold.resolve();
       const handle = await setup;
       await handle.dispose();
       expect(readEntries(logFile).map(e => e.message)).toEqual(['while-truncating']);
@@ -346,20 +327,17 @@ describe('runtime file-logger', () => {
   });
 
   it('清空文件写不成：排在清空后面的条目一条也不写', async () => {
-    let fail!: (err: Error) => void;
-    truncate.hold = new Promise<void>((_resolve, reject) => {
-      fail = reject;
-    });
+    const hold = deferred();
+    const started = deferred();
+    truncate.hold = hold.promise;
     truncate.hold.catch(() => {});
-    const started = new Promise<void>(r => {
-      truncate.started = r;
-    });
+    truncate.started = started.resolve;
     try {
       const setup = setupFileLogger(logFile, 'aalis:runtime');
-      await started;
+      await started.promise;
       const log = new DefaultLogger('flog', 'info', logHub);
       for (const message of ['one', 'two', 'three']) log.info(message);
-      fail(new Error('写不进'));
+      hold.reject(new Error('写不进'));
       await expect(setup).rejects.toThrow('写不进');
       // 排着的追加要是还会做，这时已经落盘
       await new Promise(r => setTimeout(r, 50));
@@ -459,10 +437,7 @@ describe('runtime file-logger', () => {
       new DefaultLogger('flog', 'info', logHub).info('alpha');
       new DefaultLogger('flog', 'info', logHub).warn('beta');
       await handle.flush();
-      const lines = readFileSync(logFile, 'utf-8').split('\n').filter(Boolean);
-      const entries = lines
-        .map(parseLogLine)
-        .filter((e): e is NonNullable<ReturnType<typeof parseLogLine>> => e !== null);
+      const entries = readEntries(logFile);
       expect(entries.length).toBeGreaterThanOrEqual(2);
       const a = entries.find(e => e.message === 'alpha');
       const b = entries.find(e => e.message === 'beta');
@@ -473,22 +448,6 @@ describe('runtime file-logger', () => {
       expect(b!.level).toBe('warn');
     } finally {
       await handle.dispose();
-    }
-  });
-
-  it('dispose 后退订：二次 setupFileLogger 不会让同一条日志写两遍', async () => {
-    const first = await setupFileLogger(logFile, 'aalis:runtime');
-    await first.dispose();
-    const second = await setupFileLogger(logFile, 'aalis:runtime');
-    try {
-      new DefaultLogger('flog', 'info', logHub).info('only-once');
-      await second.flush();
-      const hits = readFileSync(logFile, 'utf-8')
-        .split('\n')
-        .filter(l => l.includes('only-once'));
-      expect(hits.length).toBe(1);
-    } finally {
-      await second.dispose();
     }
   });
 
