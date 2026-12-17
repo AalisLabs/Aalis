@@ -1,10 +1,14 @@
-import { parentPort, workerData } from 'node:worker_threads';
+import { runInNewContext } from 'node:vm';
 import { all, create, type MathNode } from 'mathjs';
 import type { SymbolicOperation } from './symbolic.js';
 
-// math_symbolic 的计算线程：每次调用起一个，算完即终止，实例各建各的，调用之间不串状态。
+// math_symbolic 的计算进程：每次调用起一个，宿主经 process 服务以 --max-old-space-size 起它，实例各建各的，调用之间不串
+// 状态，堆撑满时只有它中止。标准输入是这次调用的参数（JSON），算出的结果原文写到标准输出。
 // 只引 mathjs 与 node 内置模块：从源码跑时由 node 自带的剥类型直接执行本文件，它不把 './x.js' 映射到同名的 .ts，
 // 同包的相对引入会找不到。
+
+/** 一次计算的时限，从载完 mathjs、开始算时计（起进程与载入的耗时与输入无关，不算进去）；与 math_calculus 的时长预算相同 */
+const TIME_LIMIT_MS = 2000;
 
 const math = create(all);
 
@@ -171,6 +175,14 @@ function compute(args: {
   }
 }
 
-// 载完 mathjs 先报一声开始算，主线程从这时起计时（载入耗时与输入无关，不算进时限）；再交回这次调用的结果原文
-parentPort?.postMessage(true);
-parentPort?.postMessage(compute(workerData));
+const chunks: Buffer[] = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const args = JSON.parse(Buffer.concat(chunks).toString());
+// 算是同步的，到时限由 vm 的看门打断；compute 自己的错都已写成结果，这里抛出的只有超时
+let out: string;
+try {
+  out = runInNewContext('compute(args)', { compute, args }, { timeout: TIME_LIMIT_MS });
+} catch {
+  out = JSON.stringify({ error: `符号计算失败: 计算超时（超过 ${TIME_LIMIT_MS / 1000} 秒），请简化表达式` });
+}
+process.stdout.write(out);

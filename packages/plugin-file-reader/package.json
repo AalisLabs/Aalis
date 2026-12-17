@@ -47,7 +47,8 @@
     "unpdf": "^1.8.1",
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.4.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-process": "workspace:>=0.10.2 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -75,7 +76,8 @@
         "media",
         "memory",
         "webui-server",
-        "authority"
+        "authority",
+        "process"
       ]
     }
   }

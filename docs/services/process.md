@@ -96,9 +96,9 @@ interface TempDirHandle {
 
 ### 典型消费点（均经业务句柄 `use` 调用）
 
-`plugin-tool-system`、`plugin-sandbox-os`、`plugin-media`、`plugin-office`、`plugin-adapter-onebot`、`plugin-asr-*`、`plugin-llm-ollama`、`plugin-package-manager`、`plugin-tool-browser`、`plugin-webui-server`。
+`plugin-tool-system`、`plugin-sandbox-os`、`plugin-media`、`plugin-office`、`plugin-adapter-onebot`、`plugin-asr-*`、`plugin-llm-ollama`、`plugin-package-manager`、`plugin-tool-browser`、`plugin-webui-server`、`plugin-file-reader`、`plugin-tool-math`。
 
-传 `signal` 的消费点：`plugin-tool-system` 的 `exec`、`plugin-office` 的 `pdf_convert` 与 `plugin-draw` 的动图编码传工具执行器给这次调用的中止信号（这些工具都声明可转后台：在前台时随回合中止，停止键即停掉命令；转到后台之后随停止、工具撤回登记与执行器停用中止，见 [plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)），不另设超时（隔离档里的 `exec` 与 `pdf_convert` 另有触及给的时长上限，经 sandbox 服务的 `prepareCommand` 合进信号）；`plugin-sandbox-os` 的 `spawn` 交调用方的信号与本次激活的 `lifecycle.use.signal` 合成的那个（调用方不给时只交后者）、启动探测传本次激活的。
+传 `signal` 的消费点：`plugin-tool-system` 的 `exec`、`plugin-office` 的 `pdf_convert` 与 `plugin-draw` 的动图编码传工具执行器给这次调用的中止信号（这些工具都声明可转后台：在前台时随回合中止，停止键即停掉命令；转到后台之后随停止、工具撤回登记与执行器停用中止，见 [plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)），不另设超时（隔离档里的 `exec` 与 `pdf_convert` 另有触及给的时长上限，经 sandbox 服务的 `prepareCommand` 合进信号）；`plugin-sandbox-os` 的 `spawn` 交调用方的信号与本次激活的 `lifecycle.use.signal` 合成的那个（调用方不给时只交后者）、启动探测传本次激活的；`plugin-file-reader` 取 PDF 文字与 `plugin-tool-math` 的 `math_symbolic` 起的 node 子进程同样交这两个合成的（调用方不给时只交后者）。
 
 ---
 

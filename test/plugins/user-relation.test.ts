@@ -1347,7 +1347,7 @@ describe('plugin-user-relation: evictByQuota', () => {
     expect(snap.entities.find(e => e.id === orphanEnt.id)).toBeUndefined();
   });
 
-  it('写回的 PageRank 以人物、实体、事件 2、1.5、1 为种子权', async () => {
+  it('写回的 PageRank 按配额缺省的阻尼 0.85、20 轮、误差 1e-4 算', async () => {
     const { service } = await makeService();
     const [p1, p2] = await Promise.all(['u1', 'u2'].map(id => service.observePerson('onebot', id)));
     const event = await service.createEvent({ title: '聚餐', evidence: [ev()] });
@@ -1355,14 +1355,7 @@ describe('plugin-user-relation: evictByQuota', () => {
     for (const p of [p1, p2])
       await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: event.id, role: 'participant' });
     await service.addPersonEntityEdge({ fromPersonId: p1.id, toEntityId: entity.id, role: 'enthusiast' });
-    const expected = computePageRank(await service.loadAll(), {
-      damping: 0.85,
-      maxIter: 20,
-      epsilon: 1e-4,
-      personSeed: 2,
-      entitySeed: 1.5,
-      eventSeed: 1,
-    });
+    const expected = computePageRank(await service.loadAll(), { damping: 0.85, maxIter: 20, epsilon: 1e-4 });
     await service.evictByQuota({ maxPersons: 10, maxEvents: 10, maxEntities: 10, maxEdges: 10 });
     const graph = await service.loadAll();
     for (const node of [...graph.persons, ...graph.events, ...graph.entities])
@@ -2165,177 +2158,55 @@ describe('plugin-user-relation: renameNode', () => {
   });
 });
 
-describe('plugin-user-relation: computePageRank component-size scaling', () => {
-  // 构造图：主连通分量 (5 person + 5 event + 1 entity，相互 person-event/event-entity)
-  //         + 孤立三角 (1 person + 1 event + 1 entity 闭环)
-  // 期望：componentScale=true 时孤立节点 PR 显著低于 false 时。
-  function buildSnap(): RelationGraphSnapshot {
-    // biome-ignore lint/suspicious/noExplicitAny: 测试构造图节点，字段全部手填即可
-    const persons: any[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    const events: any[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    const entities: any[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: 同上
-    const edges: any[] = [];
-    for (let i = 0; i < 5; i++) {
-      persons.push({
-        id: `pM${i}`,
-        displayName: `MainP${i}`,
-        platformIds: [],
-        mentionCount: 1,
-        lastSeenAt: 0,
-        aliases: [],
-        nameHistory: [],
-      });
-      events.push({
-        id: `eM${i}`,
-        title: `MainE${i}`,
-        weight: 0.5,
-        evidence: [],
-        lastReinforcedAt: 0,
-        aliases: [],
-        nameHistory: [],
-      });
-    }
-    entities.push({
-      id: 'enM0',
-      name: 'MainEnt',
-      weight: 0.5,
-      evidence: [],
-      lastReinforcedAt: 0,
-      aliases: [],
-      nameHistory: [],
-    });
-    // 每个主 person 连每个主 event
-    for (const p of persons) {
-      for (const e of events) {
-        edges.push({
-          kind: 'person-event',
-          fromPersonId: p.id,
-          toEventId: e.id,
-          role: 'participant',
-          weight: 0.5,
-          evidence: [],
-          createdAt: 0,
-          lastReinforcedAt: 0,
-        });
-      }
-    }
-    // 主 event ↔ 主 entity
-    for (const e of events) {
-      edges.push({
-        kind: 'event-entity',
-        fromEventId: e.id,
-        toEntityId: 'enM0',
-        relationType: 'mentions',
-        directed: true,
-        weight: 0.5,
-        evidence: [],
-        createdAt: 0,
-        lastReinforcedAt: 0,
-      });
-    }
-    // 孤立三角
-    persons.push({
-      id: 'pIso',
-      displayName: 'IsoP',
-      platformIds: [],
-      mentionCount: 1,
-      lastSeenAt: 0,
-      aliases: [],
-      nameHistory: [],
-    });
-    events.push({
-      id: 'eIso',
-      title: 'IsoE',
-      weight: 0.5,
-      evidence: [],
-      lastReinforcedAt: 0,
-      aliases: [],
-      nameHistory: [],
-    });
-    entities.push({
-      id: 'enIso',
-      name: 'IsoEnt',
-      weight: 0.5,
-      evidence: [],
-      lastReinforcedAt: 0,
-      aliases: [],
-      nameHistory: [],
-    });
-    edges.push({
-      kind: 'person-event',
-      fromPersonId: 'pIso',
-      toEventId: 'eIso',
-      role: 'participant',
-      weight: 0.5,
-      evidence: [],
-      createdAt: 0,
-      lastReinforcedAt: 0,
-    });
-    edges.push({
-      kind: 'event-entity',
-      fromEventId: 'eIso',
-      toEntityId: 'enIso',
-      relationType: 'mentions',
-      directed: true,
-      weight: 0.5,
-      evidence: [],
-      createdAt: 0,
-      lastReinforcedAt: 0,
-    });
-    return { persons, events, entities, edges } as RelationGraphSnapshot;
-  }
+// 几张小图的 PageRank 可以手算：迭代到收敛（误差 1e-13），与解出的稳态比
+describe('plugin-user-relation: computePageRank 的种子权、反向边与分量缩放', () => {
+  const d = 0.85;
+  const converged = { damping: d, maxIter: 1000, epsilon: 1e-13 };
+  const nodes = (...ids: string[]) => ids.map(id => ({ id }));
+  const graph = (parts: Partial<Record<keyof RelationGraphSnapshot, unknown[]>>) =>
+    ({ persons: [], events: [], entities: [], edges: [], ...parts }) as unknown as RelationGraphSnapshot;
 
-  it('开启 componentScale 后孤立小子图节点 PR 显著降低', () => {
-    const snap = buildSnap();
-    const opts = {
-      damping: 0.85,
-      maxIter: 30,
-      epsilon: 1e-5,
-      personSeed: 2,
-      entitySeed: 1.5,
-      eventSeed: 1,
-      reverseEdgeFactor: 0.5,
-    };
-    const first = computePageRank(snap, { ...opts, componentScale: false, maxIter: 1 });
-    expect([...first.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(1);
-    const prRaw = computePageRank(snap, { ...opts, componentScale: false });
-    const prScaled = computePageRank(snap, { ...opts, componentScale: true });
-
-    const isoP_raw = prRaw.get('pIso') ?? 0;
-    const isoP_scaled = prScaled.get('pIso') ?? 0;
-    const mainP_raw = prRaw.get('pM0') ?? 0;
-    const mainP_scaled = prScaled.get('pM0') ?? 0;
-
-    // 缩放后孤立人节点 PR 至少跌一半，且主分量人节点 PR 反而抬升（占比变大）
-    expect(isoP_scaled).toBeLessThan(isoP_raw * 0.6);
-    expect(mainP_scaled).toBeGreaterThan(mainP_raw);
-
-    // 归一化恒等
-    const sum = Array.from(prScaled.values()).reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 4);
-
-    // 主分量 person PR 应当 > 孤立 person PR（缩放后语义直观）
-    expect(mainP_scaled).toBeGreaterThan(isoP_scaled);
+  it('互不相连的人物、实体、事件各得种子权所占的份额：2、1.5、1 归一成 4/9、1/3、2/9', () => {
+    const pr = computePageRank(graph({ persons: nodes('p'), entities: nodes('n'), events: nodes('e') }), converged);
+    expect(pr.get('p')).toBeCloseTo(4 / 9, 9);
+    expect(pr.get('n')).toBeCloseTo(1 / 3, 9);
+    expect(pr.get('e')).toBeCloseTo(2 / 9, 9);
   });
 
-  it('componentScale 默认为 true（不传等于 true）', () => {
-    const snap = buildSnap();
-    const opts = {
-      damping: 0.85,
-      maxIter: 30,
-      epsilon: 1e-5,
-      personSeed: 2,
-      entitySeed: 1.5,
-      eventSeed: 1,
-      reverseEdgeFactor: 0.5,
-    };
-    const prDefault = computePageRank(snap, opts);
-    const prExplicit = computePageRank(snap, { ...opts, componentScale: true });
-    expect(prDefault.get('pIso')).toBeCloseTo(prExplicit.get('pIso') ?? 0, 6);
-    expect(prDefault.get('pM0')).toBeCloseTo(prExplicit.get('pM0') ?? 0, 6);
+  // 人物 p 参与事件 e，e 与实体 n 无向相连：e 的出边是 n（权 1）与指回 p 的半权反向边，p 分到 e 的三分之一。稳态 e 的值
+  // 由 e = (1 - d) × se + d × (p + n)、p + n = (1 - d) × (sp + sn) + d × e 解出
+  it('人物指向事件的边另加半权的反向边：三个点的值与手算的稳态相同', () => {
+    const pr = computePageRank(
+      graph({
+        persons: nodes('p'),
+        events: nodes('e'),
+        entities: nodes('n'),
+        edges: [
+          { kind: 'person-event', fromPersonId: 'p', toEventId: 'e', weight: 1 },
+          { kind: 'event-entity', fromEventId: 'e', toEntityId: 'n', directed: false, weight: 1 },
+        ],
+      }),
+      converged,
+    );
+    const [sp, se, sn] = [2 / 4.5, 1 / 4.5, 1.5 / 4.5];
+    const e = (se + d * (sp + sn)) / (1 + d);
+    expect(pr.get('e')).toBeCloseTo(e, 9);
+    expect(pr.get('p')).toBeCloseTo((1 - d) * sp + d * (0.5 / 1.5) * e, 9);
+    expect(pr.get('n')).toBeCloseTo((1 - d) * sn + d * (1 / 1.5) * e, 9);
+  });
+
+  // 互连的 p1、p2 各得 1 / (3 - d)，孤立的 p3 得 (1 - d) / (3 - d)，之比 1 - d；分量缩放各乘 √(分量大小 / 3)，孤立的小分量
+  // 再降一截，之比变成 (1 - d) / √2，归一后合计仍是 1
+  it('按连通分量的大小缩放：孤立的人与一对互连的人之比从 1 - d 降到 (1 - d) / √2', () => {
+    const pr = computePageRank(
+      graph({
+        persons: nodes('p1', 'p2', 'p3'),
+        edges: [{ kind: 'person-person', fromPersonId: 'p1', toPersonId: 'p2', directed: false, weight: 1 }],
+      }),
+      converged,
+    );
+    expect(pr.get('p3')! / pr.get('p1')!).toBeCloseTo((1 - d) / Math.SQRT2, 9);
+    expect(pr.get('p1')! + pr.get('p2')! + pr.get('p3')!).toBeCloseTo(1, 12);
   });
 });
 

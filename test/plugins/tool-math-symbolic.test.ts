@@ -1,30 +1,48 @@
 import { describe, expect, it } from 'vitest';
+import type { ProcessService, SpawnOptions } from '../../packages/api-process/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { registerSymbolicTools } from '../../packages/plugin-tool-math/src/tools/symbolic.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { callWithin } from '../fixtures/tool-call.js';
 
 type Tool = Omit<RegisteredTool, 'pluginName'>;
 
-/** 登记 math_symbolic，交回工具与它登记的关闭回调 */
-function registered(): { tool: Tool; disposers: (() => unknown)[] } {
+/**
+ * 登记 math_symbolic，交回工具、关掉这次激活的函数（断开它的信号）与每次起子进程时给 process 服务的选项。process 服务是本机
+ * 真的那个；withProcess 为假时不在
+ */
+function registered(withProcess = true): { tool: Tool; close: (reason: unknown) => void; options: SpawnOptions[] } {
   let tool: Tool | undefined;
-  const disposers: (() => unknown)[] = [];
+  const activation = new AbortController();
+  const local = new LocalProcessService({} as never);
+  const options: SpawnOptions[] = [];
   registerSymbolicTools(
     stubBoundTools({
       onRegister: t => {
         tool = t;
       },
     }),
-    {
-      onDispose: fn => {
-        disposers.push(fn);
-        return () => {};
-      },
-    },
+    activation,
+    withProcess
+      ? {
+          present: true,
+          use: {
+            execFile: (cmd, args, opts = {}) => {
+              options.push(opts);
+              return local.execFile(cmd, args, opts);
+            },
+          } as ProcessService,
+        }
+      : {
+          present: false,
+          get use(): never {
+            throw new Error('process 服务不在');
+          },
+        },
   );
   if (!tool) throw new Error('math_symbolic 未登记');
-  return { tool, disposers };
+  return { tool, close: reason => activation.abort(reason), options };
 }
 
 // 调用都经 callWithin 限时：计算若在主线程上同步算，会占住事件循环，用例自己的时限打断不了，vm 的时限能。
@@ -112,11 +130,11 @@ describe('math_symbolic 交回的结果', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 每次调用在新的工作线程里算：超时、被停止、关闭时各自的结局，调用之间不串状态
+// 每次调用经 process 服务起一个子进程算：超时、撑满内存、被停止、关闭时各自的结局，调用之间不串状态
 // ════════════════════════════════════════════════════════════
 
-describe('math_symbolic 在有时限的线程里算', () => {
-  const { tool, disposers } = registered();
+describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
+  const { tool, options } = registered();
   // 有理化 (x+1)^5 要算 20 秒以上，远超时限
   const unfinishable = { operation: 'rationalize', expression: '(x+1)^5' };
 
@@ -142,10 +160,70 @@ describe('math_symbolic 在有时限的线程里算', () => {
     ).rejects.toBe(reason);
   });
 
-  it('关闭回调终止还在算的线程并等它退出，那次调用交回线程已终止', async () => {
-    const pending = callWithin(LIMIT, tool, unfinishable);
-    await Promise.all(disposers.map(dispose => dispose()));
-    expect(await pending).toEqual({ error: '符号计算失败: 计算线程已终止' });
+  // 子进程的老生代上限 256 MiB：这个矩阵开始算后零点几秒就撑满，远在 2 秒之前
+  it('算出的数据撑满子进程的内存上限：子进程中止，交回内存或时间超限，不是开始算后的超时', async () => {
+    expect(await callWithin(LIMIT, tool, { operation: 'evaluate', expression: 'ones(15000, 15000)' })).toEqual({
+      error: '符号计算失败: 计算占用的内存或时间超过上限，请简化表达式',
+    });
+  });
+
+  // 一次要几百 MiB 到几 GiB 的数组：子进程撑满上限中止，或先到时限，看机器当时的快慢。数据全在子进程里，宿主的常驻内存不跟着
+  // 涨；在宿主里算时一次调用就让它涨上千 MiB，zeros(5e8) 让整个宿主进程中止（V8 报 invalid table size）
+  it.each([
+    'zeros(5e7)',
+    'zeros(1e8)',
+    'ones(1e8)',
+    'range(1, 1e8)',
+    'zeros(5e8)',
+  ])('%s：宿主照常，交回超出内存或时限的原因，常驻内存涨不到 64 MiB', async expression => {
+    const base = process.memoryUsage().rss;
+    let peak = base;
+    const sampler = setInterval(() => {
+      peak = Math.max(peak, process.memoryUsage().rss);
+    }, 10);
+    try {
+      expect(await callWithin(LIMIT, tool, { operation: 'evaluate', expression })).toEqual({
+        error: expect.stringMatching(
+          /^符号计算失败: (计算占用的内存或时间超过上限|计算超时（超过 2 秒）)，请简化表达式$/,
+        ),
+      });
+    } finally {
+      clearInterval(sampler);
+    }
+    expect((peak - base) / 2 ** 20).toBeLessThan(64);
+  });
+
+  it('本插件关闭时 process 服务停掉还在算的子进程，那次调用以关闭的中止原因失败', async () => {
+    const closing = registered();
+    const pending = callWithin(LIMIT, closing.tool, unfinishable, {
+      sessionId: 's',
+      signal: new AbortController().signal,
+    });
+    const reason = new Error('本插件关闭');
+    setTimeout(() => closing.close(reason), 300);
+    await expect(pending).rejects.toBe(reason);
+  });
+
+  // 子进程的环境整份由 env 给（替换宿主的，不叠加）：给空的，宿主环境里的密钥带不过去。开始算后的 2 秒由子进程自己管，
+  // process 服务另按 10 秒管整个子进程
+  it('子进程拿不到宿主的环境变量，整个子进程有 10 秒的时限', async () => {
+    options.length = 0;
+    await callWithin(LIMIT, tool, { operation: 'evaluate', expression: '1+2' });
+    expect(options.map(({ env, timeout }) => ({ env, timeout }))).toEqual([{ env: {}, timeout: 10_000 }]);
+  });
+
+  // 结果经标准输出交回，超过上限的部分不收：40 万个变量的赋值表原样写进结果，有 11 MiB 多
+  it('结果超过 10 MiB 时交回错误，不交回截掉一截的结果', async () => {
+    const scope = Object.fromEntries(Array.from({ length: 4e5 }, (_, i) => [`v${i}`, 0.12345678901234568]));
+    expect(await callWithin(LIMIT, tool, { operation: 'evaluate', expression: '1', scope })).toEqual({
+      error: '符号计算失败: 结果超过 10 MiB，请缩小规模',
+    });
+  });
+
+  it('没有 process 服务时交回要启用它的原因', async () => {
+    expect(await callWithin(LIMIT, registered(false).tool, { operation: 'evaluate', expression: '1+2' })).toEqual({
+      error: '符号计算失败: 符号计算需要 process 服务，请启用 @aalis/plugin-process-local',
+    });
   });
 
   it('一次调用里定义的单位不带到下一次调用', async () => {

@@ -1799,6 +1799,9 @@ importers:
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
+      '@aalis/api-process':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-process
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
@@ -3804,6 +3807,9 @@ importers:
 
   packages/plugin-tool-math:
     dependencies:
+      '@aalis/api-process':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-process
       '@aalis/api-tools':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-tools

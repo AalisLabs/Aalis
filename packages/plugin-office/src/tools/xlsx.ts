@@ -29,12 +29,12 @@ const MAX_COL = 16_384;
  */
 const MAX_RANGE_CELLS = 100_000;
 /**
- * 整本工作簿的格数上限，挡单次上限挡不住的一次次累积。从 A1 起算：每张表从第 1 行数到最后一行，每行从 A 列数到这一行
- * 最后一格，空着的格也算，空行算一格。ExcelJS 保存时就是这样逐行逐格走过去的，空着的也要走：10 万行各在 XFD 列写一格，
- * 只有 10 万格，保存要走 16 亿步，本机实测近一分钟。取单次上限的十倍，分批处理有余地；100 万格全套样式本机实测：建好时
- * 堆约 620 MB，保存约 5 秒、写出时堆约 1 GB
+ * 打开的工作簿合计的格数上限，挡单次上限挡不住的一次次累积。文档会话是全局的，分在几本里写同样累积，所以按开着的各本合计，
+ * 一本的上限随之在内。每本从 A1 起算：每张表从第 1 行数到最后一行，每行从 A 列数到这一行最后一格，空着的格也算，空行算一格。
+ * ExcelJS 保存时就是这样逐行逐格走过去的，空着的也要走：10 万行各在 XFD 列写一格，只有 10 万格，保存要走 16 亿步，本机实测
+ * 近一分钟。取单次上限的十倍，分批处理有余地；100 万格全套样式本机实测：建好时堆约 620 MB，保存约 5 秒、写出时堆约 1 GB
  */
-const MAX_WORKBOOK_CELLS = 1_000_000;
+const MAX_OPEN_CELLS = 1_000_000;
 
 /** 解析单元格地址 "A1" → { row: 1, col: 1 }，认绝对引用的 $（"$A$1"），行列须在 Excel 的上限内 */
 function parseAddr(addr: string): { row: number; col: number } {
@@ -57,7 +57,12 @@ function rangeEnds(range: string) {
 }
 
 /** 逐格操作先取左上角和右下角，再限制格数。设置可以分批，合并必须整块执行。 */
-function parseRange(ws: ExcelJS.Worksheet, range: string, use: 'style' | 'validation' | 'merge') {
+function parseRange(
+  books: ExcelJS.Workbook[],
+  ws: ExcelJS.Worksheet,
+  range: string,
+  use: 'style' | 'validation' | 'merge',
+) {
   const { a, b } = rangeEnds(range);
   const start = { row: Math.min(a.row, b.row), col: Math.min(a.col, b.col) };
   const end = { row: Math.max(a.row, b.row), col: Math.max(a.col, b.col) };
@@ -72,17 +77,18 @@ function parseRange(ws: ExcelJS.Worksheet, range: string, use: 'style' | 'valida
   // 保存时向右合并数据验证需要读下一列，XFD 右边没有列。
   if (use === 'validation' && end.col === MAX_COL)
     throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）: ${range}`);
-  checkWorkbookSize(ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
+  checkOpenCells(books, ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
   return { start, end };
 }
 
 function forEachCell(
+  books: ExcelJS.Workbook[],
   ws: ExcelJS.Worksheet,
   range: string,
   use: 'style' | 'validation',
   apply: (cell: ExcelJS.Cell) => void,
 ) {
-  const bounds = parseRange(ws, range, use);
+  const bounds = parseRange(books, ws, range, use);
   for (let r = bounds.start.row; r <= bounds.end.row; r++) {
     for (let c = bounds.start.col; c <= bounds.end.col; c++) apply(ws.getCell(r, c));
   }
@@ -90,21 +96,21 @@ function forEachCell(
 }
 
 /**
- * 写入之前按整本的格数把关（算法见 MAX_WORKBOOK_CELLS），超过上限就抛错，什么都不写。这次写在 ws 上，从第 top 行起逐行
- * 写到 lastCols 里的那一列（0 是这一行不写格）；已有的格再写不另算。数到超过上限即停
+ * 写入之前按打开的工作簿 books（ws 所在的一本在内）合计的格数把关（算法见 MAX_OPEN_CELLS），超过上限就抛错，什么都不写。
+ * 这次写在 ws 上，从第 top 行起逐行写到 lastCols 里的那一列（0 是这一行不写格）；已有的格再写不另算。数到超过上限即停
  */
-function checkWorkbookSize(ws: ExcelJS.Worksheet, top: number, lastCols: number[]): void {
+function checkOpenCells(books: ExcelJS.Workbook[], ws: ExcelJS.Worksheet, top: number, lastCols: number[]): void {
   let cells = 0;
-  for (const sheet of ws.workbook.worksheets) {
+  for (const sheet of books.flatMap(book => book.worksheets)) {
     const target = sheet === ws;
     const rows = target ? Math.max(sheet.rowCount, top + lastCols.length - 1) : sheet.rowCount;
     for (let r = 1; r <= rows; r++) {
       // 只在 top 及以下取 lastCols：负的下标按字符串键查，写在第 100 万行时本机实测这一步要 0.3 秒，按下标取是几毫秒
       const written = target && r >= top ? (lastCols[r - top] ?? 0) : 0;
       cells += Math.max(1, sheet.findRow(r)?.cellCount ?? 0, written);
-      if (cells > MAX_WORKBOOK_CELLS) {
+      if (cells > MAX_OPEN_CELLS) {
         throw new Error(
-          `工作簿过大：写入后整本超过 ${MAX_WORKBOOK_CELLS} 格（从 A1 起算，空着的格也算），其余内容请另建工作簿写入`,
+          `打开的工作簿过大：写入后合计超过 ${MAX_OPEN_CELLS} 格（各本从 A1 起算，空着的格也算），没有写入；请先保存一些工作簿（保存后释放）再写`,
         );
       }
     }
@@ -150,6 +156,7 @@ function checkValidationLength(label: string, text: string, max: number) {
 }
 
 export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
+  const openBooks = () => sessions.docs('xlsx') as ExcelJS.Workbook[];
   function worksheet(args: Record<string, unknown>, showName = false) {
     const { docId, sheet } = args as { docId: string; sheet?: string };
     const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
@@ -260,7 +267,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const rows = headers ? [headers, ...data] : data;
       const lastCols = rows.map(cells => cells.length && startCol + cells.length - 1);
       if (lastCols.some(col => col > MAX_COL)) throw new Error('写入超出最后一列 XFD');
-      checkWorkbookSize(ws, startRow, lastCols);
+      checkOpenCells(openBooks(), ws, startRow, lastCols);
 
       const conflicts: string[] = [];
       const values = rows.map((row, r) => {
@@ -311,7 +318,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     async handler(args) {
       const ws = worksheet(args);
       const range = args.range as string;
-      const { start, end } = parseRange(ws, range, 'merge');
+      const { start, end } = parseRange(openBooks(), ws, range, 'merge');
       ws.mergeCells(start.row, start.col, end.row, end.col);
       return JSON.stringify({ success: true, message: `已合并: ${range}` });
     },
@@ -345,7 +352,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       if (!body.trim()) throw new Error('公式正文不能为空');
       const address = mergedChild(ws.findRow(row), col);
       if (address) throw new Error(`不能写入合并区域的非首格：${address}`);
-      checkWorkbookSize(ws, row, [col]);
+      checkOpenCells(openBooks(), ws, row, [col]);
       ws.getCell(row, col).value = { formula: body } as ExcelJS.CellFormulaValue;
       return JSON.stringify({ success: true, message: `公式已设置: ${cell} = ${formula}` });
     },
@@ -421,7 +428,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       // 颜色先核写法，写错的不改任何一格
       const fontColor = font?.color ? argb(font.color) : undefined;
       const fillColor = fill?.color ? argb(fill.color) : undefined;
-      const { start: s, end: e } = forEachCell(ws, range, 'style', cell => {
+      const { start: s, end: e } = forEachCell(openBooks(), ws, range, 'style', cell => {
         if (font) {
           cell.font = {
             name: font.name || undefined,
@@ -537,7 +544,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         rule.operator = min === undefined ? 'lessThanOrEqual' : max === undefined ? 'greaterThanOrEqual' : 'between';
       }
 
-      forEachCell(ws, range, 'validation', cell => {
+      forEachCell(openBooks(), ws, range, 'validation', cell => {
         cell.dataValidation = rule;
       });
 

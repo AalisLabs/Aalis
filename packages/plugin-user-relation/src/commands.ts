@@ -519,9 +519,9 @@ export function registerRelationCommands(
           );
 
           // 顺序：先 consolidate（在原图上合并别名/层级/事件去重）→ 再 evict（在去重后的图上
-          // 跑 PageRank 淘汰），这样 PageRank 看到的入出度更完整、淘汰决策更稳，且每个阶段的
-          // 节点/边减量都可以独立精确计数（s0 → s1 为整理，s1 → s2 为压缩），不会再像之前
-          // "实体 87→87 但下一轮变 85→85" 那样把 consolidate 删的 alias 节点漏算到压缩行。
+          // 跑 PageRank 淘汰），这样 PageRank 看到的入出度更完整、淘汰决策更稳。每个阶段前后各取
+          // 一次图（s0 → s1 为整理，s1 → s2 为压缩），两个阶段的节点/边减量分开计，整理删掉的
+          // 别名节点不算进压缩那一行。
           const s0 = await service.loadAll();
 
           // step 1: consolidate

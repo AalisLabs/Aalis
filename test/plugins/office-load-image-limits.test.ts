@@ -250,6 +250,82 @@ describe('doc_add_image / ppt_add_image：嵌不进的格式明确报错', () =>
   });
 });
 
+describe('doc_add_image / ppt_add_image：打开的文档里插的图片合计最多 100 MiB', () => {
+  /** PNG 文件头补到 mib MiB */
+  const sized = (mib: number) => Buffer.concat([PNG, Buffer.alloc(mib * MIB - PNG.length)]);
+  const files = { '/w/60.png': sized(60), '/w/40.png': sized(40), '/w/small.png': PNG };
+  const TOO_MUCH = '打开的文档里插的图片合计会超过 100 MiB，没有插入；请先保存一些文档（保存后释放）再插';
+
+  /** 同一份文档会话里开一份 Word、一份有一页幻灯片的 PPT */
+  async function opened() {
+    const sessions = new DocSessionManager();
+    const out: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
+    const onRegister = (t: Omit<RegisteredTool, 'pluginName'>) => {
+      out[t.definition.function.name] = t;
+    };
+    registerDocxTools(stubBoundTools({ onRegister }), sessions, localWith(files).local, network, 'Aalis');
+    registerPptTools(stubBoundTools({ onRegister }), sessions, localWith(files).local, network);
+    const ctx = toolContext({ sessionId: 's' });
+    const call = async (name: string, args: Record<string, unknown>) => String(await out[name].handler(args, ctx));
+    const doc: string = JSON.parse(await call('doc_create', { filename: 'a.docx' })).docId;
+    const ppt: string = JSON.parse(await call('ppt_create', { filename: 'a.pptx' })).docId;
+    await call('ppt_add_slide', { docId: ppt });
+    const slide = (sessions.require(ppt).doc as { slides: Array<{ addImage: (o: object) => unknown }> }).slides[0];
+    return { sessions, call, doc, ppt, added: vi.spyOn(slide, 'addImage') };
+  }
+  type Opened = Awaited<ReturnType<typeof opened>>;
+
+  it('Word 与 PPT 合计：正好 100 MiB 收下，再多一张报错、两边都不插入', async () => {
+    const { sessions, call, doc, ppt, added } = await opened();
+    expect(await call('doc_add_image', { docId: doc, source: '60.png', width: 10, height: 10 })).toContain(
+      '图片已添加',
+    );
+    expect(await call('ppt_add_image', { docId: ppt, source: '40.png' })).toContain('图片已添加');
+    await expect(call('doc_add_image', { docId: doc, source: 'small.png', width: 10, height: 10 })).rejects.toThrow(
+      TOO_MUCH,
+    );
+    await expect(call('ppt_add_image', { docId: ppt, source: 'small.png' })).rejects.toThrow(TOO_MUCH);
+    expect((sessions.require(doc).doc as { state: { sections: unknown[] } }).state.sections).toHaveLength(1);
+    expect(added).toHaveBeenCalledTimes(1);
+  });
+
+  // Word 里插了 60 MiB、PPT 里插了 40 MiB，合计已满；Word 那份关掉之后，PPT 正好再插得下 60 MiB，再多一张不行
+  it.each([
+    ['保存（释放会话）', async ({ sessions, doc }: Opened) => sessions.remove(doc)],
+    [
+      '30 分钟没动过期',
+      async ({ call, ppt }: Opened) => {
+        vi.advanceTimersByTime(29 * 60 * 1000);
+        await call('ppt_add_slide', { docId: ppt });
+        vi.advanceTimersByTime(60 * 1000);
+      },
+    ],
+    [
+      '超过 50 份时作为最久没动的被逐出',
+      async ({ call, ppt }: Opened) => {
+        await call('ppt_add_slide', { docId: ppt });
+        for (let i = 0; i < 49; i++) await call('doc_create', { filename: 'zz.docx' });
+      },
+    ],
+  ])('关掉的一份空出它插的图片，不多不少：%s', async (_, close) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const opened_ = await opened();
+      const { sessions, call, doc, ppt } = opened_;
+      await call('doc_add_image', { docId: doc, source: '60.png', width: 10, height: 10 });
+      await call('ppt_add_image', { docId: ppt, source: '40.png' });
+      await expect(call('ppt_add_image', { docId: ppt, source: 'small.png' })).rejects.toThrow(TOO_MUCH);
+
+      await close(opened_);
+      expect(() => sessions.require(doc)).toThrow('文档不存在或已过期');
+      expect(await call('ppt_add_image', { docId: ppt, source: '60.png' })).toContain('图片已添加');
+      await expect(call('ppt_add_image', { docId: ppt, source: 'small.png' })).rejects.toThrow(TOO_MUCH);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('doc_add_image / ppt_add_image：下载随这次调用中止', () => {
   it.each([
     ['doc_add_image', registerDocxTools, 'doc_create', 'a.docx'],

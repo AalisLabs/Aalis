@@ -1429,7 +1429,7 @@ export class RelationService {
     //    PageRank 个性化向量给人/物/事不同的种子权重，让"重要性 人>物>事"直接体现在分数偏置上。
     //    无需 sqrt(degree+1) 之类启发式 —— 全图 PR 同时反映"度"和"被高重要节点引用"。
     const now = Date.now();
-    const pr = computePageRank(snap, { damping, maxIter, epsilon, personSeed: 2, entitySeed: 1.5, eventSeed: 1 });
+    const pr = computePageRank(snap, { damping, maxIter, epsilon });
     const ageScore = (n: EventNode | EntityNode): number => {
       // 权重从最近一次强化或调整起衰减，分母随之减小，老节点更早进入淘汰候选。
       // evidence count 作为软加权：证据越多越不易淘汰，但不是硬豁免。

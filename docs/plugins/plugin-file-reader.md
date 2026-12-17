@@ -27,6 +27,7 @@ export default definePlugin({
     webui: optional(webuiServer),
     sessionManager,
     authority: optional(authority),
+    processService: optional(processService),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -36,7 +37,7 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `maxFileSizeMB` | number | `20` | 单个文件的读取上限（MiB）。超限的文件不解析；DOCX 解压后的合计大小也按这个上限算。 |
+| `maxFileSizeMB` | number | `20` | 单个文件的读取上限（MiB）。超限的文件不解析；DOCX 解压后的合计大小、PDF 取出的文字合计也按这个上限算。 |
 | `autoInlineLimit` | number | `100000` | 自动内联阈值（字符）：提取出的文本不超过这个长度时直接附进消息，模型不用调工具就能看到全文；更长的只给附件地址，由模型按需读取。有别人在场的会话一律不附全文。 |
 | `toolDefaultMaxLength` | number | `50000` | 工具未指定 `maxLength` 时返回的字符数上限。须为非负整数，0 表示不截断。 |
 | `historyHintEnabled` | boolean | `true` | 注入会话文件清单提示：开启后，会话里有上传过的文件时，在调用模型前提示可用的文件及附件地址，本轮新上传的单独标出。只列最近 20 个。 |
@@ -63,7 +64,7 @@ export default definePlugin({
 
 - 文本：合法的 UTF-8、不含 NUL 字节即是，源码、配置、没有扩展名的 README 都照文本读。只认 UTF-8：GBK 等编码的文本如实写读不出，不硬解出乱码；扩展名写成文本、内容其实是二进制的同样读不出。
 - DOCX（ZIP 里有 `word/document.xml`）：使用 mammoth；没有正文也没有内嵌图片描述的写读不出（内嵌图片见下）。交给 mammoth 之前先把各条目解压一遍，按实际解出的字节数（不看压缩包里声明的大小）合计，超过 `maxFileSizeMB` 就停下，写读不出，原因是「DOCX 解压后超过大小限制」。
-- PDF（文件头 `%PDF-`）：使用 unpdf，仅文本，逐页提取；没有可提取文字的写读不出。提取接中止信号（`read_uploaded_file` 读时接这次调用的，上传时内联解析接本插件与 agent 这次激活的）：每页之前让出一次事件循环、看一眼信号，中止时销毁文档，这次读或这个附件按中止收尾，不按解析失败报。pdf.js 自己的告警（读到不规整的文件、停下时销毁文档）不打到宿主的终端。
+- PDF（文件头 `%PDF-`）：使用 unpdf，仅文本，每份 PDF 经 [process 服务](../services/process.md)单独起一个 node 子进程逐页提取；没有可提取文字的写读不出。子进程不继承宿主的环境变量。几十 KiB 的 PDF 能解出几百 MiB 的内容，所以解出的内容同样按 `maxFileSizeMB` 算：按实际取出的文字（不看文件里写的长度）合计，超过就停下；子进程的老生代上限（`--max-old-space-size`）是 `64 + 12 × maxFileSizeMB` MiB（向上取整），解出的内容撑满它时子进程中止；子进程从起到退出的时限是 `10 + 2 × maxFileSizeMB` 秒，到时由 process 服务杀掉。三种都写读不出，原因是「PDF 解压后超过大小限制」，宿主的堆不随解出的内容涨；子进程别的非 0 退出也这样写。提取接中止信号（`read_uploaded_file` 读时接这次调用的，上传时内联解析接本插件与 agent 这次激活的）与本插件这次激活的信号：中止或本插件关闭时 process 服务停掉子进程，这次读或这个附件按中止收尾，不按解析失败报。process 服务不在时 PDF 读不出，原因写「PDF 解析需要 process 服务，请启用 @aalis/plugin-process-local」，别的格式照常。pdf.js 自己的告警（读到不规整的文件）不打出。
 - 旧版 Office 文档（doc、xls、ppt 共用的复合文档）不提取，原因写「请另存为新格式后重传」；认得出的图片、音频、视频写明是什么格式（如「这是 PNG 图片」），其余写「不是 UTF-8 文本，也不是 PDF 或 DOCX」。
 
 会话面板与工具输出里的「类型」是会话附件元信息里按内容判出的格式名：文本写 `文本`，其余是 `PDF`、`DOCX`、`OLE`、媒体格式名（如 `PNG`），都认不出的写 `未知`。

@@ -578,7 +578,7 @@ export function registerPptTools(
 
       const bounds = clampBounds(state, position, { x: 0.5, y: 0.5, w: 5, h: 3.75 });
 
-      sessions.require(docId);
+      sessions.addImage(docId, 'pptx', buffer.length);
       slide.addImage({
         data: `${format.mime};base64,${buffer.toString('base64')}`,
         ...bounds,

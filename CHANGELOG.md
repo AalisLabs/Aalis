@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-file-reader：PDF 每份经 process 服务单独起一个 node 子进程取文字（插件因此可选地用 `@aalis/api-process`），子进程不继承宿主的环境变量。取出的文字合计超过 `maxFileSizeMB` 时不交回正文，写读不出「PDF 解压后超过大小限制」；子进程的老生代上限是 `64 + 12 × maxFileSizeMB` MiB、时限是 `10 + 2 × maxFileSizeMB` 秒，解出的内容撑满堆或到时限时子进程中止，同样写读不出。原先只看文件本身的大小，几十 KiB 的 PDF 解出几百 MiB 的内容，在宿主进程里取文字时把堆撑爆、整个进程退出。本插件关闭时停掉还没取完的子进程，那次读以中止收尾；process 服务不在时 PDF 读不出，写明要启用它。每份 PDF 因此多花约 0.1 秒起进程。
+- @aalis/plugin-office：开着的文档会话合计设上限：工作簿的格数按开着的各本合计最多 1000000 格（原先每本各 1000000 格），Word 与 PowerPoint 插进去的图片合计最多 100 MiB；超了的那次调用报错、不写入，提示先保存一些文档，不逐出别的会话。会话保存、失效或被逐出后，它占的格与图片不再算进合计。原先会话最多 50 份、各自到上限，几次短调用就能占满宿主的堆。
+- @aalis/util-file-signature：`completeImageSize` 读到宽或高写 0 的图片（如 JPEG 帧头的高写 0、由 DNL 段补上）交回 null，按读不出尺寸算。随之 @aalis/plugin-office 的 `doc_add_image` 对这样的图按读不出原图尺寸取缺省的宽高，原先算出 `Infinity` 写进文档、存出的 docx 打不开；@aalis/plugin-media 直通给主模型的这样的静图按读不出宽高拒收。
 - @aalis/plugin-authority：权限页「加用户」「加 owner」的平台或用户 ID 只有空白时当场拒收，与写错的一样写明是哪一项；原先照收。
 - @aalis/plugin-commands：`number` 类型的位置参数与选项收到空的或只有空白的（如 `""`、`" "`）报需要数字，与别的不是数字的同一句；原先当成 0 交给处理函数。
 - @aalis/plugin-commands：同一个人在同一会话里前一问意图确认还在等时又被问到（几条不排队的指令接连要确认），前一问当即按取消结算，回的与时限到了一样，他的下一条回复只算最后这一问；原先前一问等满时限才按取消结算，指令插件停用时也不结算它。
@@ -2224,9 +2227,9 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 - @aalis/plugin-tool-math：`mod_pow` 的指数为负时先求底数在模 `m` 下的逆元再求幂，如 `mod_pow(2, −1, 5)` 交回 `"3"`；底数没有逆元时回错误「… 在模 … 下无逆元，指数不能为负」。原先指数为负时一律交回 `"1"`。
 - @aalis/plugin-tool-math：`mod_pow`、`mod_inverse` 的模数与 `nth_prime`、`fibonacci` 的 `n` 先取整再查范围，查的与拿去算的是同一个数。原先拿没取整的值查：模数为 0.4 时过了检查、取整成 0 再算，`mod_inverse` 交回 `inverse: null` 当成功，`mod_pow` 回英文的「Division by zero」，现在都回「模数 m 必须为正整数」；`nth_prime` 的 0.6、100000.4 与 `fibonacci` 的 −0.4、1000.4 取整后在范围内，原先报超出范围，现在照算。
 
-### 符号计算放进有时限的工作线程
+### 符号计算放进有时限与内存上限的子进程
 
-- @aalis/plugin-tool-math：`math_symbolic` 每次调用起一个新的工作线程，在线程里算，算完即终止线程。线程开始算后超过 2 秒交回「符号计算失败: 计算超时（超过 2 秒），请简化表达式」；调用被停止（停止键、插件停用或重启）时终止线程，以中止原因失败；插件关闭时终止还在算的线程并等它们退出。原先在主线程上算，很短的输入也可能一直算下去（如 `rationalize` 的 `(x+1)^5` 算了 20 秒还没算完），算的时候占住整个进程，别的会话都停着，停止也停不下。每次调用因此多花约 0.2 秒载入 mathjs。
+- @aalis/plugin-tool-math：`math_symbolic` 每次调用经 process 服务起一个 node 子进程算（插件因此可选地用 `@aalis/api-process`），子进程不继承宿主的环境变量，老生代上限 256 MiB。开始算后超过 2 秒交回「符号计算失败: 计算超时（超过 2 秒），请简化表达式」；撑满内存上限，或整个子进程超过 10 秒的时限时子进程中止，交回「符号计算失败: 计算占用的内存或时间超过上限，请简化表达式」，宿主不受影响；结果超过 10 MiB 的交回错误；调用被停止（停止键、插件停用或重启）时 process 服务停掉子进程，以中止原因失败；process 服务不在时交回要启用它的原因。原先在主线程上算，很短的输入也可能一直算下去（如 `rationalize` 的 `(x+1)^5` 算了 20 秒还没算完），算的时候占住整个进程，别的会话都停着，停止也停不下；`ones(15000, 15000)`、`zeros(1e8)` 这类十来个字符的表达式一次就让宿主的常驻内存涨上千 MiB。每次调用因此多花约 0.3 秒起进程、载入 mathjs。
 - @aalis/plugin-tool-math：`math_symbolic` 一次调用里用 `createUnit` 定义或改掉的单位不再带到别的调用。原先所有会话共用一个 mathjs 实例，一个会话算过 `createUnit("inch", "1 m", {override: true})` 之后，所有会话的 `1 inch to cm` 都交回 `100 cm`，直到进程重启。
 
 ### LanceDB 向量库关闭时等在途的压实

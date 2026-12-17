@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerExcelTools } from '../../packages/plugin-office/src/tools/xlsx.js';
@@ -7,8 +7,8 @@ import { callWithin } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 按区域逐格处理的 Excel 工具全程同步：区域不设上限时 "A1:XFD1048576" 要建 170 亿个单元格，占住整个进程直到内存耗尽。
-// 区域先按 Excel 自身的行列上限校验，再限单次处理的格数。单次的上限挡不住一次次累积，往工作簿里写格的工具另按整本的
-// 格数把关：从 A1 起算，空着的格也算（保存时库要逐格走过）。
+// 区域先按 Excel 自身的行列上限校验，再限单次处理的格数。单次的上限挡不住一次次累积，往工作簿里写格的工具另按打开的
+// 工作簿合计的格数把关：从 A1 起算，空着的格也算（保存时库要逐格走过）。文档会话是全局的，分在几本里写同样累积。
 // ════════════════════════════════════════════════════════════
 
 interface Sheet {
@@ -42,10 +42,12 @@ async function workbook() {
     if (!found) throw new Error(`${name} 未注册`);
     return found;
   };
-  const { docId } = await callWithin(1000, tool('excel_create'), { filename: 'a.xlsx' });
-  const book = () => sessions.require(String(docId)).doc as Book;
+  /** 在同一份文档会话里另建一本，交回它的 docId */
+  const create = async () => String((await callWithin(1000, tool('excel_create'), { filename: 'a.xlsx' })).docId);
+  const docId = await create();
+  const book = () => sessions.require(docId).doc as Book;
   const sheet = () => book().worksheets[0];
-  return { tool, docId, sheet, book };
+  return { tool, docId, sheet, book, sessions, create };
 }
 
 type Oversize = (range: string, cells: number) => string;
@@ -155,7 +157,8 @@ describe('Excel 区域工具限规模', () => {
   });
 });
 
-const TOO_BIG = '工作簿过大：写入后整本超过 1000000 格（从 A1 起算，空着的格也算），其余内容请另建工作簿写入';
+const TOO_BIG =
+  '打开的工作簿过大：写入后合计超过 1000000 格（各本从 A1 起算，空着的格也算），没有写入；请先保存一些工作簿（保存后释放）再写';
 
 /** 先铺到 999424 格：XFD1:XFD61 只有 61 格，每行从 A 列算到 XFD，按 61 × 16384 算 */
 async function nearlyFull() {
@@ -168,7 +171,7 @@ async function nearlyFull() {
   return book;
 }
 
-describe('Excel 整本工作簿限规模', () => {
+describe('Excel 打开的工作簿合计限规模', () => {
   it.each(RANGE_TOOLS)('%s：区域每行算到右边界，正好 1000000 格收下，多一列报错、不改工作簿', async (name, extra) => {
     const { tool, docId, sheet } = await nearlyFull();
     // 余 576：第 62、63 两行各写到 KC 列（第 289 列）是 578，超出；各写到 KB 列（第 288 列）是 576，正好
@@ -232,7 +235,7 @@ describe('Excel 整本工作簿限规模', () => {
     });
   });
 
-  it('整本按各张表合计，一次写入只算在它写的那张表上', async () => {
+  it('一本按各张表合计，一次写入只算在它写的那张表上', async () => {
     const { tool, docId } = await workbook();
     await callWithin(1000, tool('excel_set_style'), { docId, range: 'A1:A100000', font: { bold: true } });
     await callWithin(1000, tool('excel_add_sheet'), { docId, name: 'B' });
@@ -244,4 +247,57 @@ describe('Excel 整本工作簿限规模', () => {
       callWithin(1000, tool('excel_set_style'), { docId, sheet: 'B', range: 'XFD55', font: { bold: true } }),
     ).rejects.toThrow(TOO_BIG);
   });
+
+  it('各本合计（开着的别类文档不算）：一本铺到 999424 格，另一本最多再写 576 格，多一格报错、不改那本', async () => {
+    const { tool, create, sessions } = await nearlyFull();
+    const other = await create();
+    sessions.create('docx', 'zz.docx', {});
+    const style = (range: string) =>
+      callWithin(1000, tool('excel_set_style'), { docId: other, range, font: { bold: true } });
+    await expect(style('A1:VE1')).rejects.toThrow(TOO_BIG);
+    expect((sessions.require(other).doc as Book).worksheets[0].findRow(1)).toBeUndefined();
+    expect(await style('A1:VD1')).toMatchObject({ success: true });
+  });
+
+  // 合计按还开着的会话算：一本铺到 999424 格，第三本写 576 格把合计写满，这时第二本一格也写不进；第三本关掉之后，第二本
+  // 正好写得下它空出的 576 格，铺满的那本照旧占着，再多一格不行
+  it.each([
+    ['保存（释放会话）', async ({ sessions }: Opened, third: string) => sessions.remove(third)],
+    [
+      '30 分钟没动过期',
+      async ({ tool, docId }: Opened, _third: string, second: string) => {
+        vi.advanceTimersByTime(29 * 60 * 1000);
+        for (const id of [docId, second]) await callWithin(1000, tool('excel_add_sheet'), { docId: id, name: 'zz' });
+        vi.advanceTimersByTime(60 * 1000);
+      },
+    ],
+    [
+      '超过 50 份时作为最久没动的被逐出',
+      async ({ tool, docId, create }: Opened, _third: string, second: string) => {
+        for (const id of [docId, second]) await callWithin(1000, tool('excel_add_sheet'), { docId: id, name: 'zz' });
+        for (let i = 0; i < 48; i++) await create();
+      },
+    ],
+  ])('关掉的一本空出它占的格，不多不少：%s', async (_, close) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const opened = await nearlyFull();
+      const { tool, create, sessions } = opened;
+      const second = await create();
+      const third = await create();
+      const style = (docId: string, range: string) =>
+        callWithin(1000, tool('excel_set_style'), { docId, range, font: { bold: true } });
+      expect(await style(third, 'A1:VD1')).toMatchObject({ success: true });
+      await expect(style(second, 'A1')).rejects.toThrow(TOO_BIG);
+
+      await close(opened, third, second);
+      expect(() => sessions.require(third)).toThrow('文档不存在或已过期');
+      await expect(style(second, 'A1:VE1')).rejects.toThrow(TOO_BIG);
+      expect(await style(second, 'A1:VD1')).toMatchObject({ success: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+
+type Opened = Awaited<ReturnType<typeof workbook>>;

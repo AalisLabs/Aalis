@@ -297,6 +297,8 @@ describe('completeImageSize：完整的 PNG、JPEG、GIF、WebP 的宽高', () =
     ['VP8 起始码不对的 WebP', webp(riffChunk('VP8 ', [0x10, 0x02, 0x00, 0, 0, 0, ...le16(640), ...le16(360), 0, 0]))],
     ['VP8L 签名不对的 WebP', webp(riffChunk('VP8L', [0, ...le32(639 | (359 << 14)), 0, 0]))],
     ['VP8L 块不全的 WebP', webp(riffChunk('VP8L', [0x2f]))],
+    ['IHDR 里宽写 0 的 PNG', sizedPng(0, 360)],
+    ['帧头里高写 0（由 DNL 段补上）的 JPEG', jpeg(640, 0)],
     ['BMP', HEADS[5][4]],
     ['空文件', new Uint8Array(0)],
   ])('%s：null', (_label, data) => {

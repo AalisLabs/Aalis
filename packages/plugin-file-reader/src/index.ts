@@ -1,4 +1,5 @@
 import { addAbortSignal, Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
@@ -15,6 +16,7 @@ import {
 } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
+import { processService } from '@aalis/api-process';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl, readLocalFileWithin, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
@@ -31,8 +33,8 @@ import {
   MEDIA_KIND_LABEL,
 } from '@aalis/util-file-signature';
 import { truncateChars } from '@aalis/util-text-normalize';
-import type { getDocumentProxy } from 'unpdf';
 import { formatImageSection, recognizeImages } from './doc-images.js';
+import type { PdfText } from './pdf-child.js';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -92,12 +94,19 @@ const HISTORY_LIMIT = 200;
 /** 网址的文件：下载的总时限，与媒体、语音识别的下载一样 */
 const DOWNLOAD_TIMEOUT_MS = 15_000;
 
+/** 取 PDF 文字的子进程脚本与本模块同目录、同扩展名：构建产物里是 .js，从源码跑（tsx、vitest）时是 .ts */
+const PDF_CHILD = fileURLToPath(
+  import.meta.url.endsWith('.ts')
+    ? new URL('./pdf-child.ts', import.meta.url)
+    : new URL('./pdf-child.js', import.meta.url),
+);
+
 /** 提取的结果：正文，或读不出的原因 */
 type Extraction = { text: string } | { unreadable: string };
 
 /**
  * 按内容判出的提取结果，PDF 与 DOCX 要解析才知道，给解析的做法。附件报的 MIME 与扩展名是别人写的标签，不看。parse 理会
- * signal：PDF 逐页看它、中止时销毁文档，DOCX 交给内嵌图片的识图；中止时抛中止原因
+ * signal：PDF 中止时停掉取文字的子进程，DOCX 交给内嵌图片的识图；中止时抛中止原因
  */
 type Content = { extraction: Extraction } | { parse(signal: AbortSignal | undefined): Promise<Extraction> };
 
@@ -155,6 +164,8 @@ const uses = {
   // 判这个会话的受众里有没有别人（见 inlinesIn）：必需，它不在时判不出，别人上传的文件会整份内联
   sessionManager,
   authority: optional(authority),
+  /** PDF 在它起的子进程里取文字：缺席时 PDF 读不出，别的格式照常 */
+  processService: optional(processService),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -173,6 +184,17 @@ async function run(caps: Caps): Promise<void> {
 
   const maxFileSize = cfg.maxFileSizeMB * 1024 * 1024;
   const readLimit = `${cfg.maxFileSizeMB} MiB`;
+  /**
+   * 取 PDF 文字的子进程的老生代上限（MiB），按读取上限定：pdf.js 取一页文字时堆用约是这一页字数的 11 倍字节（本机实测一页
+   * 取出 1915 万字时堆的峰值 211 MiB），按一页就取出读取上限那么多的文字算，另留 64 MiB 给 pdf.js 本身与解析文档（字体等）。
+   * --max-old-space-size 只收整数
+   */
+  const pdfHeapMb = Math.ceil(64 + 12 * cfg.maxFileSizeMB);
+  /**
+   * 取 PDF 文字的子进程从起到退出的时限（毫秒），按读取上限定：本机取一页文字约每 MiB 0.2 秒（取满 20 MiB 约 4 秒），按十倍
+   * 留，另留 10 秒给起进程与开文档。不出文字的操作也能让 pdf.js 解很久，到时 process 服务杀掉子进程
+   */
+  const pdfTimeoutMs = (10 + 2 * cfg.maxFileSizeMB) * 1000;
   const autoInlineLimit = cfg.autoInlineLimit;
   const toolDefaultMaxLength = cfg.toolDefaultMaxLength;
   if (!Number.isInteger(toolDefaultMaxLength) || toolDefaultMaxLength < 0) {
@@ -375,45 +397,49 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 逐页取文字，每页之前让出一次事件循环、看 signal：pdf.js 在 Node 里经微任务传消息，一次取全部页时整份解析都不让出事件循环，
-   * 停下要等整份解析完才进得来。中止时销毁文档，抛中止原因，不按解析失败报；读完同样销毁。销毁时 pdf.js 把等着的取页文字
-   * 按已经取到的交回、不失败（取页文字等着读字体、CMap 时），所以取完最后一页还要再看一次 signal：截断的正文不交回。页内文字
-   * 与多页合并的写法同 unpdf 的 extractText（mergePages）
+   * 在子进程里取 PDF 的文字（见 pdf-child）。pdf.js 解出的内容与取出的文字项都在子进程有上限的堆里，宿主的堆不随之涨。取出的
+   * 文字超过读取上限时子进程停下，撑到堆上限时子进程中止，到时限时子进程被杀：三种都写读不出「PDF 解压后超过大小限制」，堆
+   * 上限与时限按读取上限定，撑到它们说明解出的内容超出读取上限容得下的。signal 断开或本插件关闭时 process 服务停掉子进程，以
+   * 中止原因失败，不按解析失败报
    */
   async function extractPdf(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
-    let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
-    const destroy = () => void pdf?.loadingTask.destroy().catch(() => {});
-    signal?.addEventListener('abort', destroy, { once: true });
+    const proc = caps.processService;
+    if (!proc.present) return { unreadable: 'PDF 解析需要 process 服务，请启用 @aalis/plugin-process-local' };
+    const stop = signal ? AbortSignal.any([signal, lifecycle.use.signal]) : lifecycle.use.signal;
+    let stdout: string;
     try {
-      // unpdf：维护中的 pdf.js 封装，自带 serverless 构建（可移植到 worker 环境）；这里只用它开文档，文字逐页取。告警级别调到
-      // 只报错（verbosity 0）：pdf.js 的告警（读到不规整的文件，停下时销毁文档、在途的取页文字被打断）经 console.warn 直接打到
-      // 宿主的终端
-      const unpdf = await import('unpdf');
-      pdf = await unpdf.getDocumentProxy(new Uint8Array(buffer), { verbosity: 0 });
-      const pages: string[] = [];
-      for (let i = 1; i <= pdf.numPages; i++) {
-        await new Promise(resolve => setImmediate(resolve));
-        signal?.throwIfAborted();
-        const { items } = await (await pdf.getPage(i)).getTextContent();
-        pages.push(items.map(item => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : '')).join(''));
-      }
-      signal?.throwIfAborted();
-      // 压掉行内多余的空白，留下换行，连续空行至多留一行
-      const text = pages
-        .join('\n')
-        .replace(/[^\S\n]+/g, ' ')
-        .replace(/ ?\n ?/g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-      return text ? { text } : { unreadable: 'PDF 里没有可提取的文字' };
-    } catch (err) {
-      signal?.throwIfAborted();
-      logger.use.warn('PDF 解析失败:', err);
-      return { unreadable: `PDF 解析失败：${errorText(err)}` };
-    } finally {
-      signal?.removeEventListener('abort', destroy);
-      await pdf?.loadingTask.destroy();
+      ({ stdout } = await proc.use.execFile(
+        process.execPath,
+        [`--max-old-space-size=${pdfHeapMb}`, PDF_CHILD, String(maxFileSize)],
+        {
+          input: buffer,
+          // 不继承宿主的环境（密钥在里面），node 跑这个脚本不用环境变量
+          env: {},
+          timeout: pdfTimeoutMs,
+          signal: stop,
+          // 标准输出是 JSON：取出的文字至多 maxFileSize 字节，转义后每字节至多 6 字节（控制字符写成 \uXXXX）；另留 1 MiB 给
+          // JSON 的外壳与标准错误
+          maxBuffer: 6 * maxFileSize + 2 ** 20,
+        },
+      ));
+    } catch {
+      stop.throwIfAborted();
+      // 子进程被杀或非 0 退出：撑满堆时 V8 中止整个子进程，到时限时 process 服务杀掉它
+      return { unreadable: `PDF 解压后超过大小限制 (> ${readLimit})` };
     }
+    const out = JSON.parse(stdout) as PdfText;
+    if ('tooLarge' in out) return { unreadable: `PDF 解压后超过大小限制 (> ${readLimit})` };
+    if ('error' in out) {
+      logger.use.warn('PDF 解析失败:', out.error);
+      return { unreadable: `PDF 解析失败：${out.error}` };
+    }
+    // 压掉行内多余的空白，留下换行，连续空行至多留一行
+    const text = out.text
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/ ?\n ?/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return text ? { text } : { unreadable: 'PDF 里没有可提取的文字' };
   }
 
   /**

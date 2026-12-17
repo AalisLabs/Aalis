@@ -7,6 +7,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type MediaService, media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { processService } from '../../packages/api-process/src/index.js';
 import { type AccessVerdict, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, toolFailed, tools } from '../../packages/api-tools/src/index.js';
@@ -15,6 +16,7 @@ import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { archivedItem } from '../../packages/plugin-session-server/src/history.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { textLines, toSource } from '../../packages/schema-i18n/src/index.js';
@@ -82,7 +84,7 @@ interface Fixture {
 /**
  * 会话表桩一律登记，sessions 是表里的记录（房间记录用 storedRoom，不给时是空表），take 给了时取别的会话一律按它判（不给时一律在
  * 范围内）；owners 给了时登记只实现 isOwner 的权限桩。不在表里的会话判不出受众，按 internal 照旧内联。网络服务一律登记，network
- * 是它的配置
+ * 是它的配置；本机的 process 服务一律登记（PDF 在它起的子进程里取文字）
  */
 async function setup(
   config: Record<string, unknown> = {},
@@ -111,6 +113,7 @@ async function setup(
   };
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  host.provide.use(processService, new LocalProcessService({} as never));
   if (opts.media) host.provide.use(media, opts.media as MediaService);
   const { take } = opts;
   host.provide.use(sessionManager, {

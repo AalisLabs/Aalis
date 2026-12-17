@@ -4,7 +4,7 @@ import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '数学工具',
-  groupSummary: '表达式计算、统计分析、矩阵运算、数论、几何、单位换算、金融数学、微积分、方程求解、进制转换',
+  groupSummary: '表达式计算、统计分析、矩阵运算、数论、几何、单位换算、金融数学、微积分、方程求解、进制转换、符号代数',
   evaluateLabel: '表达式计算',
   evaluateEnabledLabel: '启用表达式计算工具',
   statisticsLabel: '统计分析',

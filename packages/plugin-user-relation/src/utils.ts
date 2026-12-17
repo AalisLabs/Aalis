@@ -682,46 +682,29 @@ export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T
   } as T;
 }
 
+/** PageRank 个性化向量按类别给的种子权：人、物、事依次是 2、1.5、1 */
+const PAGERANK_SEEDS = { person: 2, entity: 1.5, event: 1 } as const;
+
+/**
+ * person→event / person→entity 单向边另加反向虚拟边的权重系数：不加时没有 person-person 边的人 PR 退化到种子常数；
+ * 取 0.5 让"参与重要事件 / 关注热门实体"的人 PR 拉开差距，同时避免事件 hub 过度反哺导致 PR 被少数几个红人垄断
+ */
+const REVERSE_EDGE_FACTOR = 0.5;
+
 /**
  * 标准 PageRank（带个性化向量），用于淘汰打分。
  *
  * - 把所有节点（人/事件/实体）放进同一张图；边权重取 `edge.weight`（最低 0.05）。
  * - 无向边（is-alias-of 之外的 person-person/entity-entity directed=false）双向传播；
- *   directed=true 边只按 from→to 传播。
- * - 个性化向量按 kind 分配种子权重（种子权由调用方给定，evictByQuota 用 2/1.5/1），从而"重要性 人>物>事"
+ *   directed=true 边只按 from→to 传播，person→event / person→entity 另加反向虚拟边（见 REVERSE_EDGE_FACTOR）。
+ * - 个性化向量按 kind 分配种子权重（见 PAGERANK_SEEDS），从而"重要性 人>物>事"
  *   不需要硬编码到打分，而是体现在 PR 的偏置上：人物附近的事件/实体 PR 更高。
  * - 迭代到 L1 误差 < epsilon 或达到 maxIter 终止。
+ * - 再按连通分量大小缩放（Component-weighted Personalized PageRank），见函数末尾。
  */
 export function computePageRank(
   snap: RelationGraphSnapshot,
-  opts: {
-    damping: number;
-    maxIter: number;
-    epsilon: number;
-    personSeed: number;
-    entitySeed: number;
-    eventSeed: number;
-    /**
-     * person→event / person→entity 单向边反向虚拟边的权重系数。
-     * 0 = 不加反向边（无 person-person 边的人 PR 退化到 seed 常数）。
-     * 默认 0.5：让“参与重要事件 / 关注热门实体”的人 PR 拉开差距，
-     * 同时避免事件 hub 过度反哺导致 PR 被少数几个红人垄断。
-     */
-    reverseEdgeFactor?: number;
-    /**
-     * 是否启用 component-size 缩放（Component-weighted Personalized PageRank）：
-     * PR_final[i] = PR_raw[i] * sqrt(componentSize[i] / n)，再重新归一化。
-     * 默认 true。
-     *
-     * 动机：反向虚拟边 + 闭环让"1 人 1 物 1 事"这类孤立小子图（如三角）
-     * 在 PR 上被相对高估——三个节点 mass 内循环、外面没有大节点稀释。
-     * 在淘汰打分 / profile 注入排序场景里，这种小圈子不应被高估为重要节点。
-     *
-     * 缩放只改变 component 之间的相对权重，component 内部的 PR 比例完全保留。
-     * 关闭则退化为标准 Personalized PageRank。
-     */
-    componentScale?: boolean;
-  },
+  opts: { damping: number; maxIter: number; epsilon: number },
 ): Map<string, number> {
   const allIds: string[] = [];
   const kindOf = new Map<string, 'person' | 'event' | 'entity'>();
@@ -758,9 +741,7 @@ export function computePageRank(
       addOut(to, from, w);
     } else if (e.kind === 'person-event' || e.kind === 'person-entity') {
       // 反向虚拟边：让事件/实体的 PR 反哺参与者，避免人节点 PR 退化为种子常数。
-      // reverseEdgeFactor=0 则不加反向边。
-      const ref = opts.reverseEdgeFactor ?? 0.5;
-      if (ref > 0) addOut(to, from, w * ref);
+      addOut(to, from, w * REVERSE_EDGE_FACTOR);
     }
   }
 
@@ -768,8 +749,7 @@ export function computePageRank(
   const seed = new Map<string, number>();
   let seedTotal = 0;
   for (const id of allIds) {
-    const k = kindOf.get(id);
-    const s = k === 'person' ? opts.personSeed : k === 'entity' ? opts.entitySeed : opts.eventSeed;
+    const s = PAGERANK_SEEDS[kindOf.get(id)!];
     seed.set(id, s);
     seedTotal += s;
   }
@@ -803,45 +783,44 @@ export function computePageRank(
     if (delta < opts.epsilon) break;
   }
 
-  // Component-weighted Personalized PageRank 后处理。
-  // 在无向连通分量内 BFS 求 size，每个节点 PR *= sqrt(componentSize / n)，再归一化 sum=1。
-  // 关闭则跳过（用于希望保留纯 PR 语义的场景或单元测试）。
-  if (opts.componentScale !== false) {
-    const undirAdj = buildUndirectedAdj(snap);
-    const compSize = new Map<string, number>();
-    const visited = new Set<string>();
-    for (const start of allIds) {
-      if (visited.has(start)) continue;
-      const queue: string[] = [start];
-      visited.add(start);
-      const members: string[] = [];
-      while (queue.length > 0) {
-        const u = queue.shift() as string;
-        members.push(u);
-        const nbrs = undirAdj.get(u);
-        if (!nbrs) continue;
-        for (const v of nbrs.keys()) {
-          if (!visited.has(v)) {
-            visited.add(v);
-            queue.push(v);
-          }
+  // Component-weighted Personalized PageRank 后处理：反向虚拟边 + 闭环让"1 人 1 物 1 事"这类孤立小子图（如三角）在 PR 上
+  // 被相对高估——几个节点的 mass 内循环、外面没有大节点稀释；淘汰打分 / profile 注入排序里这种小圈子不应被当成重要节点。
+  // 在无向连通分量内 BFS 求 size，每个节点 PR *= sqrt(componentSize / n)，再归一化 sum=1：只改变分量之间的相对权重，
+  // 分量内部的 PR 比例完全保留。
+  const undirAdj = buildUndirectedAdj(snap);
+  const compSize = new Map<string, number>();
+  const visited = new Set<string>();
+  for (const start of allIds) {
+    if (visited.has(start)) continue;
+    const queue: string[] = [start];
+    visited.add(start);
+    const members: string[] = [];
+    while (queue.length > 0) {
+      const u = queue.shift() as string;
+      members.push(u);
+      const nbrs = undirAdj.get(u);
+      if (!nbrs) continue;
+      for (const v of nbrs.keys()) {
+        if (!visited.has(v)) {
+          visited.add(v);
+          queue.push(v);
         }
       }
-      const size = members.length;
-      for (const m of members) compSize.set(m, size);
     }
-    let scaledSum = 0;
-    const scaled = new Map<string, number>();
-    for (const id of allIds) {
-      const s = compSize.get(id) ?? 1;
-      const v = (pr.get(id) ?? 0) * Math.sqrt(s / n);
-      scaled.set(id, v);
-      scaledSum += v;
-    }
-    if (scaledSum > 0) {
-      for (const id of allIds) scaled.set(id, (scaled.get(id) ?? 0) / scaledSum);
-      pr = scaled;
-    }
+    const size = members.length;
+    for (const m of members) compSize.set(m, size);
+  }
+  let scaledSum = 0;
+  const scaled = new Map<string, number>();
+  for (const id of allIds) {
+    const s = compSize.get(id) ?? 1;
+    const v = (pr.get(id) ?? 0) * Math.sqrt(s / n);
+    scaled.set(id, v);
+    scaledSum += v;
+  }
+  if (scaledSum > 0) {
+    for (const id of allIds) scaled.set(id, (scaled.get(id) ?? 0) / scaledSum);
+    pr = scaled;
   }
 
   return pr;

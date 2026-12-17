@@ -526,7 +526,7 @@ export function registerDocxTools(
         alignment: alignment ? alignMap[alignment] : AlignmentType.CENTER,
         children: [new ImageRun({ data: buffer, transformation: { width, height }, type: imgType })],
       });
-      documentOf(docId).state.sections.push(para);
+      (sessions.addImage(docId, 'docx', buffer.length) as WordDocument).state.sections.push(para);
       return JSON.stringify({ success: true, message: `图片已添加 (${width}×${height})` });
     },
   });

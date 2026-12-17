@@ -827,6 +827,9 @@ it.each([
   [sizedPng(2, 1), { width: 90, height: 100 }, 90, 100],
   [png().subarray(0, 24), { width: 123 }, 123, 300],
   [png().subarray(0, 24), { height: 120 }, 400, 120],
+  // 文件头里宽或高写 0 的图读不出比例，按读不出尺寸算
+  [sizedPng(0, 50), {}, 400, 300],
+  [sizedPng(50, 0), { height: 200 }, 400, 200],
 ] as const)('文档插图按指定尺寸或原图比例写入，第 %# 组', async (image, size, w, h) => {
   const { run, xml } = await start('doc', 'a.docx', undefined, {}, image);
   const readSize = vi.spyOn(signature, 'completeImageSize');

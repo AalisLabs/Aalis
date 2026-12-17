@@ -4,7 +4,7 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'Math tools',
   groupSummary:
-    'Expression evaluation, statistics, matrices, number theory, geometry, unit conversion, financial math, calculus, equation solving and base conversion',
+    'Expression evaluation, statistics, matrices, number theory, geometry, unit conversion, financial math, calculus, equation solving, base conversion and symbolic algebra',
   evaluateLabel: 'Expression evaluation',
   evaluateEnabledLabel: 'Enable expression evaluation tools',
   statisticsLabel: 'Statistics',

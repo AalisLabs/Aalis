@@ -222,24 +222,23 @@ export interface ImageSize {
   readonly height: number;
 }
 
+const SIZE_READERS: Partial<Record<MediaFormatName, (bytes: Uint8Array) => ImageSize | null>> = {
+  PNG: pngSize,
+  JPEG: jpegSize,
+  GIF: gifSize,
+  WebP: webpSize,
+};
+
 /**
  * 完整的 PNG、JPEG、GIF、WebP 的宽高，要整份字节：PNG 按块走到 IEND，宽高取 IHDR；JPEG 按段走到结束标记 EOI，宽高取帧头
  * SOF；GIF 按块走到结尾字节，宽高取逻辑屏幕；WebP 不短于 RIFF 头写的长度，宽高取第一块。缺了结尾（下载或保存时截断）、读不出
- * 宽高或不是这四种格式时为 null。结尾之后多出的字节不看，如接在 JPEG 后面的动态照片的视频。
+ * 宽高或不是这四种格式时为 null。宽或高写 0 的也算读不出：JPEG 帧头的高可以写 0、由扫描数据之后的 DNL 段补上，别的格式写 0
+ * 的是坏文件，拿它算比例会除以 0。结尾之后多出的字节不看，如接在 JPEG 后面的动态照片的视频。
  */
 export function completeImageSize(bytes: Uint8Array): ImageSize | null {
-  switch (detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.format) {
-    case 'PNG':
-      return pngSize(bytes);
-    case 'JPEG':
-      return jpegSize(bytes);
-    case 'GIF':
-      return gifSize(bytes);
-    case 'WebP':
-      return webpSize(bytes);
-    default:
-      return null;
-  }
+  const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.format;
+  const size = format && SIZE_READERS[format]?.(bytes);
+  return size && size.width > 0 && size.height > 0 ? size : null;
 }
 
 /**

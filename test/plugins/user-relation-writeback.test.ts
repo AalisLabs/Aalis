@@ -1204,14 +1204,7 @@ it('有向关系的图重要性只向目标传播', async () => {
   const a = await service.observePerson('test', 'a');
   const b = await service.observePerson('test', 'b');
   await service.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'follows', directed: true });
-  const ranks = graphUtils.computePageRank(await service.loadAll(), {
-    personSeed: 1,
-    eventSeed: 1,
-    entitySeed: 1,
-    damping: 0.85,
-    maxIter: 50,
-    epsilon: 1e-6,
-  });
+  const ranks = graphUtils.computePageRank(await service.loadAll(), { damping: 0.85, maxIter: 50, epsilon: 1e-6 });
   expect(ranks.get(b.id)).toBeGreaterThan(ranks.get(a.id)!);
   await app.stop();
 });

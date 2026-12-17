@@ -104,7 +104,7 @@ async function buildBlock(
   const graph = takenGraph(await service.loadAll(), takes, seenAt);
   const sections: string[][] = [];
   for (const personId of personIds) {
-    const section = await personSection(service, graph, personId, cfg, personIds.length > 1);
+    const section = personSection(service, graph, personId, cfg, personIds.length > 1);
     if (section) sections.push(section);
   }
   if (sections.length === 0) return null;
@@ -143,13 +143,13 @@ async function buildBlock(
  * 一位主发言者的几个小节（近期事件、人际关系、关注的事物、共现伙伴、同社群活跃成员）；他在关系图里什么都没有时为 undefined。labeled 为真时
  * 各小节标题注明是谁的（这一轮有几个主发言者）
  */
-async function personSection(
+function personSection(
   service: RelationService,
   graph: RelationGraphSnapshot,
   personId: string,
   cfg: MiddlewareConfig,
   labeled: boolean,
-): Promise<string[] | undefined> {
+): string[] | undefined {
   const subgraph = service.traverseSubgraph({
     startNodeIds: [personId],
     maxDepth: cfg.maxDepth,

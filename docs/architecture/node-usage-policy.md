@@ -83,7 +83,6 @@
 |  |  | `plugin-sandbox-os` | `homedir`：推工具链目录时不把用户主目录整个放出来 |
 |  |  | `plugin-session-server/src/dirs.ts` | `homedir`：列本机文件夹时不给路径就从用户主目录列起 |
 | `node:sqlite` | 消息与元数据走 `@aalis/api-memory`（`memory` 服务） | `plugin-memory-sqlite/src/index.ts` | `MemoryService` 的 SQLite 实现 |
-| `node:worker_threads` | 没有对应的服务（进程服务管的是子进程） | `plugin-tool-math/src/tools/symbolic.ts` 与 `symbolic-worker.ts` | 符号计算在工作线程里算：很短的输入也可能算不完，在线程里才能按时限、停止与关闭终止它 |
 | `node:crypto` | 推荐 Web Crypto（`crypto.subtle.digest` / `crypto.randomUUID` / `crypto.getRandomValues`） | `plugin-tool-browser` | `createHash` 取截图 PNG 内容的 sha256 作文件名 |
 |  |  | `plugin-storage-local` | `randomBytes` 生成原子写临时文件名里的随机段 |
 |  |  | `runtime/src/yaml-file.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
@@ -191,11 +190,6 @@
 
 - **`util-content-dirs`** — `node:fs`（`watch`）+ `node:fs/promises`（`lstat` / `readdir` / `readFile` / `realpath` / `rename` / `rm` / `stat`）
   读插件包里带的与项目里 `.aalis/` 下的内容目录（技能目录）：列真实子目录、按真实路径限在根内读、递归监听加快照、限在根内删与挪。这些目录不在任何存储根里，存储的监听只认存储地址；写本机文件仍经存储的本机文件视图交触及判定。两处 import 用行内的 `biome-ignore` 写明理由，不整包放开。
-
-### 数学工具
-
-- **`plugin-tool-math/src/tools/symbolic.ts` 与 `symbolic-worker.ts`** — `node:worker_threads`（`Worker` / `parentPort` / `workerData`）
-  `math_symbolic` 每次调用起一个工作线程，在线程里用 mathjs 算，算完即终止。mathjs 的符号运算对很短的输入也可能算不完（如有理化 `(x+1)^5`），在主线程上算会占住整个进程，停止也停不下。线程开始算后超过 2 秒、调用被停止、插件关闭时都终止线程。没有服务提供线程，进程服务管的是子进程。`node:worker_threads` 不在受限清单里，不需要 lint 例外，`biome.json` 不用改。
 
 ### 终端客户端
 

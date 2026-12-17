@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { registerBaseConvertTools } from '../../packages/plugin-tool-math/src/tools/base-convert.js';
 import { registerCalculusTools } from '../../packages/plugin-tool-math/src/tools/calculus.js';
 import { registerConversionTools } from '../../packages/plugin-tool-math/src/tools/conversion.js';
@@ -29,7 +30,8 @@ for (const register of [
   registerStatisticsTools,
 ])
   register(registry);
-registerSymbolicTools(registry, { onDispose: () => () => {} });
+// 符号计算经本机的 process 服务起子进程算
+registerSymbolicTools(registry, new AbortController(), { present: true, use: new LocalProcessService({} as never) });
 function calculate(tool: string, args: Record<string, unknown>) {
   const spec = tools.get(`math_${tool}`);
   if (!spec) throw new Error(tool);

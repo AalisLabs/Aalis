@@ -43,8 +43,8 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     why: '合成动图的 ffmpeg 是插件自己定的命令与参数，输入输出在它自己建的临时目录里，不收模型给的命令或本机路径',
   },
   'plugin-file-reader/src/index.ts': {
-    kinds: ['reach'],
-    why: 'read_uploaded_file 读别的会话收到的文件按读别的会话交判定，不碰本机',
+    kinds: ['reach', 'process'],
+    why: 'read_uploaded_file 读别的会话收到的文件按读别的会话交判定；取 PDF 文字的 node 子进程是插件自己定的命令与参数，PDF 的字节经标准输入交，不收模型给的命令或本机路径',
   },
   'plugin-image-sender/src/index.ts': {
     kinds: ['reach'],
@@ -105,6 +105,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   'plugin-tool-browser/src/index.ts': {
     kinds: ['process'],
     why: '下载浏览器的子进程是插件自己定的命令；截图写进会话附件，不收本机路径',
+  },
+  'plugin-tool-math/src/tools/symbolic.ts': {
+    kinds: ['process'],
+    why: 'math_symbolic 的 node 子进程是插件自己定的命令与参数，模型给的表达式经标准输入交给它算，不收命令或本机路径',
   },
   'plugin-tool-onebot/src/index.ts': {
     kinds: ['reach'],

@@ -77,7 +77,7 @@ function fmtScores(s?: PairScores): string {
   return parts.length ? `相似度信号：${parts.join(' / ')}` : '';
 }
 
-/** 渲染邻居剖面：保留"邻居：人物 N / 事件 M / 实体 K"计数行 + 新增 top-K 名字+权重 */
+/** 渲染邻居剖面："邻居：人物 N / 事件 M / 实体 K"计数行，再列各类权重最高的几个名字与权重 */
 function fmtNeighborProfile(n?: PairNeighborProfile): string {
   if (!n) return '';
   const lines: string[] = [];

@@ -1,3 +1,4 @@
+import { processService } from '@aalis/api-process';
 import { type BoundTools, tools, withToolGroups } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
@@ -94,8 +95,9 @@ const configSchema = defineConfig({
 // ===== 插件入口 =====
 
 // 工具服务声明为可选：本插件是纯工具集，tools 缺席时只是没有落脚处（登记排队等提供者），
-// 不构成激活前提。lifecycle 用来在关闭时终止符号计算还在算的线程。
-const uses = { tools: optional(tools), config, logger, lifecycle };
+// 不构成激活前提。符号计算经 process 服务起子进程算，它缺席时只有这个工具用不了，也声明为可选；lifecycle 的信号在关闭时
+// 停掉还在算的子进程。
+const uses = { tools: optional(tools), config, logger, lifecycle, processService: optional(processService) };
 
 export default definePlugin({
   name: '@aalis/plugin-tool-math',
@@ -103,14 +105,15 @@ export default definePlugin({
   subsystem: 'tools',
   configSchema,
   uses,
-  apply({ tools, config, logger, lifecycle }) {
+  apply({ tools, config, logger, lifecycle, processService }) {
     const cfg = parseConfig(configSchema, config.use, logger.use);
 
     tools.use.registerGroup({
       name: 'math',
       label: t('displayName'),
       summary: t('groupSummary'),
-      description: '表达式计算、统计分析、矩阵运算、数论、几何、单位换算、金融数学、微积分、方程求解、进制转换',
+      description:
+        '表达式计算、统计分析、矩阵运算、数论、几何、单位换算、金融数学、微积分、方程求解、进制转换、符号代数',
     });
 
     const grouped: BoundTools = withToolGroups(tools.use, ['math']);
@@ -166,7 +169,7 @@ export default definePlugin({
     }
 
     if (cfg.symbolic.enabled) {
-      registerSymbolicTools(grouped, lifecycle.use);
+      registerSymbolicTools(grouped, lifecycle.use, processService);
       logger.use.info('符号代数工具已启用 (mathjs)');
     }
 

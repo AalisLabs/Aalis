@@ -1,14 +1,30 @@
-import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
+import type { ProcessService } from '@aalis/api-process';
 import type { BoundTools } from '@aalis/api-tools';
-import type { LifecycleCap } from '@aalis/core';
+import type { LifecycleCap, ServiceSelection } from '@aalis/core';
 
-/** 一次计算的时限，从线程载完 mathjs、开始算时计；与 math_calculus 的时长预算相同 */
-const TIME_LIMIT_MS = 2000;
+/** 子进程脚本与本模块同目录、同扩展名：构建产物里是 .js，从源码跑（tsx、vitest）时是 .ts */
+const CHILD = fileURLToPath(
+  import.meta.url.endsWith('.ts')
+    ? new URL('./symbolic-child.ts', import.meta.url)
+    : new URL('./symbolic-child.js', import.meta.url),
+);
 
-/** 线程模块与本模块同目录、同扩展名：构建产物里是 .js，从源码跑（tsx、vitest）时是 .ts */
-const WORKER_URL = import.meta.url.endsWith('.ts')
-  ? new URL('./symbolic-worker.ts', import.meta.url)
-  : new URL('./symbolic-worker.js', import.meta.url);
+/**
+ * 子进程的老生代上限（MiB）。十来个字符的表达式（如 ones(15000, 15000)、zeros(1e8)）在时限之内就能造出几 GiB 的数据，撑到
+ * 上限时 V8 中止子进程，宿主不受影响。本机实测载完 mathjs 堆用约 35 MiB，百万格的矩阵连同把它写成结果文字另用约
+ * 110 MiB，取 256
+ */
+const HEAP_LIMIT_MB = 256;
+
+/** 结果原文的上限：经标准输出交回，超过的部分 process 服务不收 */
+const RESULT_LIMIT = 10 * 1024 * 1024;
+
+/**
+ * 子进程从起到退出的时限。开始算后的 2 秒由子进程自己管（见 symbolic-child）；这一项管整个子进程，起进程、载入 mathjs、读参数
+ * 与写结果都算在内（本机起进程载入 mathjs 中位 0.3 秒），到时 process 服务杀掉它
+ */
+const PROCESS_TIME_LIMIT_MS = 10_000;
 
 const operations = ['derivative', 'simplify', 'rationalize', 'expand', 'substitute', 'to_latex', 'evaluate'] as const;
 export type SymbolicOperation = (typeof operations)[number];
@@ -27,49 +43,34 @@ const failure = (message: string): string => JSON.stringify({ error: `符号计�
  * - 多元方程 solve（mathjs 只有数值 lusolve 和单变量根）
  * - 极限的 ε-δ 推理（仍需 LLM 自己分析路径）
  *
- * 很短的输入也可能算不完（如有理化 (x+1)^5），所以每次调用在新的工作线程里算，有时限、能被停下。
+ * 很短的输入也可能算不完（如有理化 (x+1)^5）、造出几 GiB 的数据，所以每次调用经 process 服务起一个子进程算，有时限与内存
+ * 上限、能被停下。
  */
-export function registerSymbolicTools(tools: BoundTools, lifecycle: Pick<LifecycleCap, 'onDispose'>): void {
-  // 还没退出的线程，每次激活一份：关闭时只终止本次激活起的，并等它们退出
-  const live = new Set<Worker>();
-  lifecycle.onDispose(async () => {
-    await Promise.all([...live].map(worker => worker.terminate()));
-  }, '符号计算的工作线程');
-
+export function registerSymbolicTools(
+  tools: BoundTools,
+  lifecycle: Pick<LifecycleCap, 'signal'>,
+  /** process 服务的选择层，调用时现查 */
+  proc: Pick<ServiceSelection<ProcessService>, 'present' | 'use'>,
+): void {
   /**
-   * 在新线程里算一次，交回线程算出的结果原文；开始算后超过时限交回超时；线程出错、没交回结果就退出时交回失败；
-   * signal 断开时以中止原因失败。都等线程退出后才落定
+   * 在子进程里算一次，交回子进程算出的结果原文（开始算后超过 2 秒的由子进程交回超时）；结果超过上限、子进程撑到堆上限中止、
+   * 到时限被杀时交回失败；signal 断开或本插件关闭时 process 服务停掉子进程，以中止原因失败
    */
   async function compute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
-    signal?.throwIfAborted();
-    const worker = new Worker(WORKER_URL, {
-      workerData: args,
-      // 不继承主线程的命令行选项：带 --input-type 等时线程起不来
-      execArgv: [],
-    });
-    live.add(worker);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
+    if (!proc.present) return failure('符号计算需要 process 服务，请启用 @aalis/plugin-process-local');
+    const stop = signal ? AbortSignal.any([signal, lifecycle.signal]) : lifecycle.signal;
     try {
-      return await new Promise<string>((resolve, reject) => {
-        onAbort = () => reject(signal?.reason);
-        signal?.addEventListener('abort', onAbort, { once: true });
-        worker.on('message', (out: true | string) => {
-          if (out !== true) resolve(out);
-          else {
-            const timeout = failure(`计算超时（超过 ${TIME_LIMIT_MS / 1000} 秒），请简化表达式`);
-            timer = setTimeout(() => resolve(timeout), TIME_LIMIT_MS);
-          }
-        });
-        worker.on('error', err => resolve(failure(err.message)));
-        worker.on('exit', () => resolve(failure('计算线程已终止')));
-      });
-    } finally {
-      // 先等线程退出：退出前已发出的「开始算」仍会送到，计时器要在那之后清
-      await worker.terminate();
-      clearTimeout(timer);
-      if (onAbort) signal?.removeEventListener('abort', onAbort);
-      live.delete(worker);
+      const { stdout, truncated } = await proc.use.execFile(
+        process.execPath,
+        [`--max-old-space-size=${HEAP_LIMIT_MB}`, CHILD],
+        // 不继承宿主的环境（密钥在里面），node 跑这个脚本不用环境变量
+        { input: JSON.stringify(args), env: {}, timeout: PROCESS_TIME_LIMIT_MS, signal: stop, maxBuffer: RESULT_LIMIT },
+      );
+      return truncated ? failure(`结果超过 ${RESULT_LIMIT / 1024 / 1024} MiB，请缩小规模`) : stdout;
+    } catch {
+      stop.throwIfAborted();
+      // 子进程被杀或非 0 退出：撑满堆时 V8 中止整个子进程，到时限时 process 服务杀掉它
+      return failure('计算占用的内存或时间超过上限，请简化表达式');
     }
   }
 
