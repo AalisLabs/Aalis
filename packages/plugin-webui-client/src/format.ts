@@ -67,9 +67,9 @@ export const numberText = (value: number, digits = 0): string =>
     value,
   );
 
-/** 耗时：一分钟以内写到 0.1 秒，再长写分与秒 */
+/** 耗时：按 0.1 秒取整后不到一分钟的写到 0.1 秒，再长写分与秒 */
 export function duration(ms: number): string {
-  if (ms < 60_000) {
+  if (ms < 59_950) {
     const tenths = cached(
       'tenths',
       () => new Intl.NumberFormat(pageLanguage(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),

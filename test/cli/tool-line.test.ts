@@ -111,6 +111,7 @@ describe('终端工具调用的一行：状态', () => {
     ['没批准', call({ status: 'denied', approvalId: 'ap-1', settlement: settled('denied') }), [], { text: '没批准' }],
     ['完成：一分钟以内写到十分之一秒', call({ durationMs: 1_234 }), [], { text: '1.2 秒' }],
     ['完成：一分钟起写分与秒', call({ durationMs: 65_400 }), [], { text: '1 分 5 秒' }],
+    ['完成：按十分之一秒舍入后到了一分钟的写分与秒', call({ durationMs: 59_950 }), [], { text: '1 分 0 秒' }],
     ['转到后台、任务还在跑', call({ taskId: 'task-1', durationMs: 5 }), ['task-1'], { text: '转到后台，运行中' }],
     ['转到后台、任务结束了：照完成的写', call({ taskId: 'task-1', durationMs: 1_500 }), [], { text: '1.5 秒' }],
   ] as const)('%s', (_name, item, running, status) => {

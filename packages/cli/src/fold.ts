@@ -96,9 +96,9 @@ const SUMMARY_LIMIT = 60;
 /** 写到十分之一秒的数字格式，按语言 */
 const tenths = new Map<string, Intl.NumberFormat>();
 
-/** 用时：一分钟以内写到十分之一秒，数字按聊天区实际用的语言写，同 WebUI */
+/** 用时：按十分之一秒舍入后不到一分钟的写到十分之一秒，再长写分与秒，数字按聊天区实际用的语言写，同 WebUI */
 function durationOf(ms: number, language: string): TextRef {
-  if (ms < 60_000) {
+  if (ms < 59_950) {
     let format = tenths.get(language);
     if (!format) {
       format = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 });

@@ -98,6 +98,16 @@ describe('数字、列表与时长', () => {
     expect([listText(['a', 'b', 'c']), duration(3_240), duration(65_400)]).toEqual(['a、b、c', '3.2 秒', '1 分 5 秒']);
   });
 
+  it('时长按 0.1 秒取整后到了一分钟的写分与秒，不写「60.0 秒」', () => {
+    use([]);
+    expect([duration(59_949), duration(59_950), duration(59_999), duration(60_000)]).toEqual([
+      '59.9 秒',
+      '1 分 0 秒',
+      '1 分 0 秒',
+      '1 分 0 秒',
+    ]);
+  });
+
   it('罗列与字典里的 {x, list} 同一个分隔符：语言包给了外壳与分隔符的日文时，两处都按包里的写', () => {
     const packs = indexPacks([
       {
