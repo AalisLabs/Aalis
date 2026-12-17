@@ -10,6 +10,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import type { ExtractorConfig } from '../../packages/plugin-user-relation/src/extractor.js';
 import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
+import { startRenameWatcher } from '../../packages/plugin-user-relation/src/rename-watcher.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
 import { RELATION_NAMESPACE, RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
@@ -1680,6 +1681,92 @@ it('在途提取保留平台已同步的昵称，只给无名人物补名', asyn
   expect(Object.fromEntries(graph.persons.map(p => [p.id, p.displayName]))).toEqual({
     'onebot:a': '新昵称',
     'onebot:b': '乙',
+  });
+});
+
+describe('plugin-user-relation: 提取写上名字时连同名字取自的那一句的时间（nicknameSeenAt）', () => {
+  /** 模型把 a 连到一件事上（有边才建人），给的名字是 displayName；改名同步与提取器接在同一条总线上 */
+  async function start(displayName?: string) {
+    const ctx = await setup(
+      JSON.stringify({
+        persons: [{ platform: 'onebot', userId: 'a', displayName }],
+        events: [{ refKey: 'e', title: '春游' }],
+        personEventEdges: [{ personPlatform: 'onebot', personUserId: 'a', eventRefKey: 'e', role: 'participant' }],
+      }),
+      { triggerEveryNMessages: 100 },
+    );
+    startRenameWatcher({ events: ctx.host.events.use, logger: silentLogger() }, ctx.service);
+    /** 第 i 句（时间戳 i×10）落库、发归档事件，等改名同步落定 */
+    const archive = async (i: number, userId: string, nickname: string, mentions: string[] = []) => {
+      const said = mkUserMsg(`m${i}`, userId, `<第${i}句>`, nickname);
+      await say(ctx, 's', { ...said, metadata: { ...said.metadata, mentions }, timestamp: i * 10 });
+      await ctx.service.settled();
+    };
+    const personA = async () => (await ctx.service.loadAll()).persons.find(p => p.id === 'onebot:a');
+    return { ...ctx, archive, personA };
+  }
+  type Started = Awaited<ReturnType<typeof start>>;
+
+  it.each<[string, (ctx: Started) => Promise<void>]>([
+    ['新一句归档时人还不在图里，之后由提取建出', ctx => ctx.archive(3, 'a', '新昵称')],
+    [
+      '删人之后新一句归档，由提取重建',
+      async ctx => {
+        await ctx.service.observePerson('onebot', 'a', '原名');
+        await ctx.archive(1, 'a', '原名');
+        await ctx.service.deletePerson('onebot', 'a');
+        await ctx.archive(3, 'a', '新昵称');
+      },
+    ],
+    [
+      '新一句归档之后人才建出、还没有名字，由提取补上名字',
+      async ctx => {
+        await ctx.archive(3, 'a', '新昵称');
+        await ctx.service.observePerson('onebot', 'a');
+      },
+    ],
+  ])('%s：时间记成这批里他自己说的最晚一句，之后晚归档的更早一句不盖新昵称', async (_, before) => {
+    const ctx = await start('新昵称');
+    await before(ctx);
+    await extractNow(ctx.extractor, 's');
+    expect(await ctx.personA()).toMatchObject({ displayName: '新昵称', nicknameSeenAt: 30 });
+    await ctx.archive(2, 'a', '旧昵称');
+    expect((await ctx.personA())?.displayName).toBe('新昵称');
+    await ctx.app.stop();
+  });
+
+  it('这批里他没说话、只被别人提到：名字照写，时间不记，之后他自己的一句照常同步昵称', async () => {
+    const ctx = await start('被提到时的叫法');
+    await ctx.archive(3, 'b', '乙', ['a']);
+    await extractNow(ctx.extractor, 's');
+    const mentioned = await ctx.personA();
+    expect(mentioned?.displayName).toBe('被提到时的叫法');
+    expect(mentioned?.nicknameSeenAt).toBeUndefined();
+    await ctx.archive(2, 'a', '自己的昵称');
+    expect((await ctx.personA())?.displayName).toBe('自己的昵称');
+    await ctx.app.stop();
+  });
+
+  it('模型没给名字：人照建，时间不记，之后他的一句照常补上昵称', async () => {
+    const ctx = await start();
+    await ctx.archive(3, 'a', '新昵称');
+    await extractNow(ctx.extractor, 's');
+    const unnamed = await ctx.personA();
+    expect(unnamed?.displayName).toBeUndefined();
+    expect(unnamed?.nicknameSeenAt).toBeUndefined();
+    await ctx.archive(2, 'a', '旧昵称');
+    expect((await ctx.personA())?.displayName).toBe('旧昵称');
+    await ctx.app.stop();
+  });
+
+  it('图里已有名字的人：提取不改名字，也不动时间', async () => {
+    const ctx = await start('模型给的名字');
+    await ctx.service.observePerson('onebot', 'a', '原名');
+    await ctx.archive(3, 'a', '原名');
+    await ctx.service.syncDisplayName('onebot', 'a', '原名', 50);
+    await extractNow(ctx.extractor, 's');
+    expect(await ctx.personA()).toMatchObject({ displayName: '原名', nicknameSeenAt: 50 });
+    await ctx.app.stop();
   });
 });
 

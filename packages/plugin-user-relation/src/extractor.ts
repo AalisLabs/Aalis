@@ -560,11 +560,17 @@ export class RelationExtractor {
     //    本轮快照里图中已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
     //    不看名字，也不看此刻登记了哪些平台
     const allowedPersons = new Set(ctxInfo.graphPersons.keys());
+    // 各人在这批里自己说的最晚一句的归档时间（窗口按时间升序，后一句盖前一句）：模型给的名字取自这批，写上名字时连同它记下
+    const spokeAt = new Map<string, number | undefined>();
     for (const m of ctxInfo.history) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const { platform, userId } = senderOf(m);
       const msgPlatform = platform ?? ctxInfo.platform;
-      if (userId) allowedPersons.add(identityKey(msgPlatform, userId));
+      if (userId) {
+        const id = identityKey(msgPlatform, userId);
+        allowedPersons.add(id);
+        spokeAt.set(id, m.timestamp);
+      }
       for (const mentioned of metaStrings(m, WellKnownMetadataKeys.Mentions)) {
         allowedPersons.add(identityKey(msgPlatform, mentioned));
       }
@@ -810,7 +816,7 @@ export class RelationExtractor {
     const observe = async (platform: string, userId: string) => {
       const id = identityKey(platform, userId);
       if (!observed.has(id)) {
-        await this.service.observePerson(platform, userId, names.get(id));
+        await this.service.observePerson(platform, userId, names.get(id), spokeAt.get(id));
         observed.add(id);
       }
       return id;

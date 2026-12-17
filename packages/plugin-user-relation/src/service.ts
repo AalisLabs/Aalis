@@ -497,14 +497,24 @@ export class RelationService {
 
   // ----- Person -----
 
+  /**
+   * 提取记下这个人被提到一次。还没有名字的人写上 displayName，连同它取自的那一句的归档时间 nicknameSeenAt（名字不是取自他自己的
+   * 话时不给）；已有名字的不改名字，也不动 nicknameSeenAt
+   */
   @graphWrite
-  async observePerson(platform: string, userId: string, displayName?: string): Promise<PersonNode> {
+  async observePerson(
+    platform: string,
+    userId: string,
+    displayName?: string,
+    nicknameSeenAt?: number,
+  ): Promise<PersonNode> {
     const now = Date.now();
     const existing = await this.store.getPerson(platform, userId);
+    const named = !existing?.displayName && displayName ? { displayName, nicknameSeenAt } : undefined;
     const node: PersonNode = existing
       ? {
           ...existing,
-          displayName: existing.displayName || displayName,
+          ...named,
           lastSeenAt: now,
           lastMentionedAt: now,
           mentionCount: existing.mentionCount + 1,
@@ -513,7 +523,7 @@ export class RelationService {
           id: identityKey(platform, userId),
           platform,
           userId,
-          displayName,
+          ...named,
           firstSeenAt: now,
           lastSeenAt: now,
           lastMentionedAt: now,
