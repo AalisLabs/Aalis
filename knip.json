@@ -10,10 +10,5 @@
       "entry": ["index.html"],
       "project": ["src/**/*.{ts,tsx}"]
     }
-  },
-  "ignoreIssues": {
-    "packages/plugin-adapter-onebot/src/types.ts": ["exports", "types"],
-    "packages/plugin-adapter-onebot/src/forward.ts": ["types"],
-    "packages/plugin-adapter-onebot/src/forward-expand.ts": ["types"]
   }
 }

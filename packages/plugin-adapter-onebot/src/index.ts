@@ -340,8 +340,16 @@ interface ConnectionState {
       epoch?: number;
     }
   >;
-  /** 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发；连上时清空，实现端换了或升级之后重新试 */
+  /**
+   * 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发。连上时清空，认出实现端标识之后放回这个账号在同一实现端上
+   * 记下的（见 unsupportedByAccount）；实现端换了或升级之后重新试
+   */
   unsupported: Set<string>;
+  /**
+   * 这次连上时认出的实现端标识（见 implementationOf）：协议设成自动的在版本检测时认，配置写明协议的按那一版问；断开时清掉，认出之前
+   * 与没认出的没有（配置写明协议的连接认出之前已在收发，这时回的不支持只记进这条连接）
+   */
+  implementation?: string;
   /** 这一遍还没补完的会话，列出会话之前未定。离线、断开或换号时作废整遍。 */
   backfill: { pending?: Map<string, RoomAddress> };
   /** 等待确认账号，或已知未登录而等待同账号的有效消息或在线心跳。 */
@@ -771,6 +779,12 @@ function runAdapter(caps: Caps): void {
   }
 
   const states: ConnectionState[] = [];
+  /**
+   * 账号（连接记下的，账号确认之前是上一次连上时的或配置里写明的）→ 它的连接上实现端回过不支持的可选动作，连同那时的实现端标识：
+   * 同一账号再连上标识相同的实现端时放回那条连接的 unsupported，不用每次重连都再试一遍（补存档要先读存档才发得出取历史，再试就白读
+   * 一遍）。标识不同或没有标识时丢掉。不支持是实现端的事，记在账号确认之前的账号下也不会错
+   */
+  const unsupportedByAccount = new Map<string, { implementation: string; actions: Set<string> }>();
 
   // ===== 用户昵称缓存（群号与 userId → nickname，从每条消息的 sender 信息累积） =====
   // 键按群区分发言者，需软上限 + onDispose 清理，否则长跑/大群下无界增长。
@@ -1369,7 +1383,7 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 发一个实现端不一定有的动作（分块上传、正在输入、取文件下载地址），同 sendAction（epoch 同它）；实现端回「不支持」时记进
-   * 这条连接的 unsupported，调用方据它不再发
+   * 这条连接的 unsupported，调用方据它不再发；认出了实现端的另按账号记进 unsupportedByAccount
    */
   async function sendOptional(
     state: ConnectionState,
@@ -1380,7 +1394,15 @@ function runAdapter(caps: Caps): void {
     try {
       return await sendAction(state, action, params, epoch);
     } catch (err) {
-      if (err instanceof OneBotActionError && err.unsupported) state.unsupported.add(action);
+      if (err instanceof OneBotActionError && err.unsupported) {
+        state.unsupported.add(action);
+        const { selfId, implementation } = state;
+        if (selfId !== undefined && implementation !== undefined) {
+          const known = unsupportedByAccount.get(selfId);
+          if (known?.implementation === implementation) known.actions.add(action);
+          else unsupportedByAccount.set(selfId, { implementation, actions: new Set([action]) });
+        }
+      }
       throw err;
     }
   }
@@ -1492,34 +1514,41 @@ function runAdapter(caps: Caps): void {
     return { messageIds, texts };
   }
 
-  // ----- 版本自动检测 -----
+  // ----- 版本检测与实现端标识 -----
 
-  async function detectProtocol(state: ConnectionState): Promise<OneBotProtocol | undefined> {
-    // 策略: 先尝试 v11 的 get_version_info，成功则为 v11
-    // 失败则尝试 v12 的 get_version，成功则为 v12
-    // 都失败则为 undefined，由调用方定
-    try {
-      const data = await sendAction(state, 'get_version_info', {});
-      const info = data as Record<string, unknown>;
-      const protoVer = String(info?.protocol_version ?? '');
-      logger.use.info(
-        `OneBot 版本检测: get_version_info 成功 (protocol_version=${protoVer}, app=${info?.app_name ?? 'unknown'})`,
-      );
-      // 有些实现可能报 v12 但走的 v11 接口，以接口可用性为准
-      return protocolV11;
-    } catch {
-      // get_version_info 不可用，尝试 v12
-    }
+  /**
+   * 按给定协议问实现端的版本（v11 的 get_version_info，v12 的 get_version），交回实现端标识：协议版本加实现端的名字与版本（v11 取
+   * app_name 与 app_version，v12 取 impl 与 version），名字或版本取不到的交回 undefined。实现端回失败、超时或连接断开时照抛
+   */
+  async function implementationOf(state: ConnectionState, protocol: OneBotProtocol): Promise<string | undefined> {
+    const [action, spec, nameKey, versionKey] =
+      protocol.version === 'v11'
+        ? ['get_version_info', 'protocol_version', 'app_name', 'app_version']
+        : ['get_version', 'onebot_version', 'impl', 'version'];
+    const info = (await sendAction(state, action, {})) as Record<string, unknown> | null;
+    const name = info?.[nameKey];
+    const version = info?.[versionKey];
+    logger.use.info(
+      `OneBot 版本: ${action} 成功 (${spec}=${info?.[spec] ?? '?'}, ${nameKey}=${name ?? 'unknown'}, ${versionKey}=${version ?? '?'})`,
+    );
+    return typeof name === 'string' && name && typeof version === 'string' && version
+      ? JSON.stringify([protocol.version, name, version])
+      : undefined;
+  }
 
-    try {
-      const data = await sendAction(state, 'get_version', {});
-      const info = data as Record<string, unknown>;
-      logger.use.info(
-        `OneBot 版本检测: get_version 成功 (impl=${info?.impl ?? 'unknown'}, onebot_version=${info?.onebot_version ?? '?'})`,
-      );
-      return protocolV12;
-    } catch {
-      // 也不可用
+  /**
+   * 先问 v11 的版本动作，回了就是 v11（有些实现报 v12 却走 v11 的接口，以接口可用性为准），不回再问 v12 的；交回协议与实现端标识
+   * （见 implementationOf）。都不回交回 undefined，由调用方定
+   */
+  async function detectProtocol(
+    state: ConnectionState,
+  ): Promise<{ protocol: OneBotProtocol; implementation?: string } | undefined> {
+    for (const protocol of [protocolV11, protocolV12]) {
+      try {
+        return { protocol, implementation: await implementationOf(state, protocol) };
+      } catch {
+        // 这一版的版本动作不可用，问下一版
+      }
     }
     return undefined;
   }
@@ -1973,6 +2002,7 @@ function runAdapter(caps: Caps): void {
       state.status = 'offline';
       state.ws = undefined;
       if (state.config.protocol === 'auto') state.protocol = undefined;
+      state.implementation = undefined;
       leaveAccount(state);
       stopHeartbeat(state);
       settlePendingActions(state.pendingActions, '连接已关闭');
@@ -1991,8 +2021,18 @@ function runAdapter(caps: Caps): void {
   }
 
   async function onConnected(state: ConnectionState): Promise<void> {
-    // 1. 如果协议未确定（auto），先检测
-    if (!state.protocol) {
+    if (state.protocol) {
+      const epoch = state.accountEpoch;
+      // 配置写明协议的：只按这一版问实现端标识，不改协议；问不到（回失败、超时、取不到名字或版本）就没有标识，连接照常提供服务
+      state.implementation = await implementationOf(state, state.protocol).catch(err => {
+        logger.use.debug(`取实现端标识失败: ${err}`);
+        return undefined;
+      });
+      // 这条连接连上就在收发：问的途中断开或报了新账号（两者都让 accountEpoch 变），后面的事由下一条连接或 takeAccount 起的新账号
+      // 初始化去做
+      if (state.accountEpoch !== epoch) return;
+    } else {
+      // 协议未确定（auto），先检测
       const ws = state.ws;
       const detected = await detectProtocol(state);
       // 检测途中这条连接断了（如实现端回完拒绝回执就断开）：检测失败只因连接已关，不据此定协议，下次连上重新检测。
@@ -2015,12 +2055,19 @@ function runAdapter(caps: Caps): void {
         });
         return;
       }
-      state.protocol = detected;
+      state.protocol = detected.protocol;
+      state.implementation = detected.implementation;
       state.status = 'online';
       state.protocolNotice?.clear();
       state.protocolNotice = undefined;
       logger.use.info(`OneBot 协议版本: ${state.protocol.version} (${state.config.url})`);
     }
+    // 同一账号重连到标识相同的实现端：记下的不支持的动作放进这条连接，取账号信息、补存档之前就生效；标识不同（含没有标识）的丢掉
+    const { selfId, implementation } = state;
+    const known = selfId === undefined ? undefined : unsupportedByAccount.get(selfId);
+    if (known !== undefined && known.implementation === implementation)
+      for (const action of known.actions) state.unsupported.add(action);
+    else if (selfId !== undefined) unsupportedByAccount.delete(selfId);
 
     await setUpAccount(state);
   }

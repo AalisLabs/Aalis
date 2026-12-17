@@ -452,12 +452,12 @@ describe('发送与动作', () => {
     const save = archive.saveMessage.bind(archive);
     const gate = deferred();
     let saving = 0;
-    archive.saveMessage = async (sessionId, message, options) => {
+    archive.saveMessage = async (sessionId, message) => {
       if (message.kind === WellKnownKinds.OutboundDeliveryFailed) {
         saving++;
         await gate.promise;
       }
-      return save(sessionId, message, options);
+      return save(sessionId, message);
     };
     const reply = async (turnId: string) => {
       const m: OutgoingMessage = { platform: 'onebot', sessionId: room, content: '回复', source: 'agent', turnId };

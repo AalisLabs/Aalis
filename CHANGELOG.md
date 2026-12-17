@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot：实现端回「不支持」的可选动作（取历史、取文件下载地址、分块上传、正在输入、取频道成员 id），按账号连同实现端标识（协议版本、实现端名字与版本）记下：同一账号重连到标识相同的实现端时照记下的不再发，标识不同时重新试。协议设成自动的取版本检测时的回执；配置写明协议的连接连上时也按那一版问一次版本动作（v11 的 `get_version_info`，v12 的 `get_version`），只取标识、不改协议，取账号信息与补存档等它回执之后再做，原先这种连接不发版本动作；回失败、超时或没有名字或版本的没有标识，照常连上、每次重连重新试。原先每次重连都重新试，实现端不认取历史的群或私聊（实现端没有取私聊历史的动作，或 v12 的实现端），每次重连补存档都先读一遍存档才发现不认，读的条数是 500 加上这个会话这次激活以来收到的实时消息数，随运行时长一直涨。
+- @aalis/plugin-adapter-onebot：超过 10 MiB 的存储媒体在实现端不认分块上传、退回宿主路径时取不到路径的，投递失败的原因写明大小、实现端不支持分块上传与取路径的报错（如存储提供者不支持 `resolveLocalPath`），原先只写一句固定的英文 `attachment too large and not resolvable to local path`。
+- @aalis/api-message-archive（破坏性）：`saveMessage` 去掉第三个参数 `options.debugLabel`（plugin-message-archive 在开着归档调试日志时把它记成一条 debug），要记日志的调用方自己记。
 - @aalis/api-agent、@aalis/plugin-agent：`turn-context` 与 `turn-hint` 锚位只以这一轮的 user 消息作落点，历史里的不算。`token:request` 的快照与 `followUp` 现组的请求没有这一轮的输入：`turn-context` 的块落在全部历史之后，`turn-hint` 的弃置，都不插进历史里最后一条 user 消息之前。
 - @aalis/api-skills：导出 `skillAlias(name, source, place?)`，按同名规则算技能的 alias（来源的全局键，限场所的另接 `\0` 与场所键，再取 `hashedName`）；写技能之前要查重的来源用它，与注册表算出的相同。包随之依赖 @aalis/api-authority。
 - @aalis/plugin-memory-vector：扩窗每个命中只读它附近的一段：从命中前一小时读起，前后各够 `contextExpand.window` 条就停，两个命中之间的历史不读；命中前不够条数时向前分段扩读，读到会话第一条或上一个命中读过的地方为止，空着的一段只多读回还差的几条。原先同一会话两个命中相隔很远时，两者之间的每一条都读出来，读量随会话历史增长；命中前不够条数时一直扩读到最早的时间戳，每扩一次都把命中之后的同一页再读一遍。召回的内容不变。
@@ -3371,7 +3374,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### QQ 超过 10 MiB 的附件分块上传
 
-- @aalis/plugin-adapter-onebot：超过内联上限（10 MiB）的存储文件先经实现端的 `upload_file_stream` 分块交出：按字节区间逐块读，不整份读进内存，每块 4 MiB，第一块带总块数、大小、SHA-256 与文件名，块都交完再发收尾请求；消息段与群文件、私聊文件上传用实现端交回的路径。原先媒体退回宿主的 `file://` 路径（实现端在容器里时读不到），文件与不能内联的媒体拒发。实现端在第一块就回「不支持」时退回原先的做法，这条连接记下、之后不再试，重连之后再试一次；中途出错（缺块、别的失败、连接断开）的这一个附件发不出，投递结果写「分块上传没有完成：<原因>」，不重试。投递失败的原因另有三句改了说法：读不出时写「按区间读不出文件内容」（原先「读不出文件头」），超过内联上限不能上传时写明实现端不支持分块上传，透传的宿主路径写「文件上传不收宿主路径」（原先「只收 base64://」）。
+- @aalis/plugin-adapter-onebot：超过内联上限（10 MiB）的存储文件先经实现端的 `upload_file_stream` 分块交出：按字节区间逐块读，不整份读进内存，每块 4 MiB，第一块带总块数、大小、SHA-256 与文件名，块都交完再发收尾请求；消息段与群文件、私聊文件上传用实现端交回的路径。原先媒体退回宿主的 `file://` 路径（实现端在容器里时读不到），文件与不能内联的媒体拒发。实现端在第一块就回「不支持」时退回原先的做法，这条连接记下、之后不再试，重连之后再试一次；中途出错（缺块、别的失败、连接断开）的这一个附件发不出，投递结果写「分块上传没有完成：<原因>」，不重试。投递失败的原因另有两句改了说法：超过内联上限不能上传时写明实现端不支持分块上传，透传的宿主路径写「文件上传不收宿主路径」（原先「只收 base64://」）。
 
 ### QQ 私聊里生成回复期间显示「正在输入」
 

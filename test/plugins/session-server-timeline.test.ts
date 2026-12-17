@@ -5202,9 +5202,9 @@ describe('历史', () => {
       const archive = env.app.bind({ services }).services.use.get(messageArchive)!;
       const save = archive.saveMessage.bind(archive);
       const gate = deferred();
-      archive.saveMessage = async (sessionId, message, options) => {
+      archive.saveMessage = async (sessionId, message) => {
         await gate.promise;
-        return save(sessionId, message, options);
+        return save(sessionId, message);
       };
       let returned = false;
       const dispatched = dispatch.dispatchOutbound(reply('t-reply')).then(() => {

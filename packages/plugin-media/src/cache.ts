@@ -120,14 +120,6 @@ export const VIDEO_VARIANT = 'video';
 export const VIDEO_ASR_VARIANT = 'videoasr';
 
 /**
- * 会话附件的地址 → 内容哈希键；其余来源（网址、data URI 的摘要、不是会话附件的存储地址）原样返回。不认网址：远端直链的文件名
- * 也可能带着十六位十六进制，按它认会把两张不同的图判成同一张。
- */
-export function descriptionKey(source: string): string {
-  return contentHashOf(source) ?? source;
-}
-
-/**
  * processVideo 取不到视频或抽不出关键帧时写进描述位的说明（给模型看）。它作为失败结果交出，调用方不写进缓存：写进 30 天
  * 缓存的话，同一个视频或动图此后每次命中都直接回这句、永不重试。
  */
@@ -189,16 +181,17 @@ export function lookupCachedDescription(
 }
 
 /**
- * 最终缓存键由模型条目 id、已解析的来源键和可选的变体后缀组成。没有语境的来源键是内容哈希（descriptionKey），跨会话共享；
+ * 最终缓存键由模型条目 id、已解析的来源键和可选的变体后缀组成。没有语境的来源键：会话附件取文件名里的内容哈希（contentHashOf），
+ * 跨会话共享；网址、data URI 的摘要与不是会话附件的存储地址原样做键（不认网址：远端直链的文件名也可能带着十六位十六进制）。
  * 带 contextSession 语境的来源键是落在这个会话附件目录下的存储地址本身，别的（落盘别名指到别的会话目录、不是会话附件的地址、
  * 还没落盘的网址与 data URI）没有键：别名表不分会话，A 群落盘登记的别名会把 B 群的同一个来源带到 A 群的条目上。
  * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
- * 默认档（auto）与不带前文的到达识别共用无后缀的那条。后缀加在哈希之后，别名与跨会话共享对各档同样生效。
+ * 默认档（auto）与不带前文的到达识别共用无后缀的那条。后缀加在来源键之后，别名与跨会话共享对各档同样生效。
  * describeVideo 启用音轨转写时用 {@link VIDEO_ASR_VARIANT} 后缀，只看画面时用 {@link VIDEO_VARIANT}。
  */
 function cacheKey(model: string, { source: src }: Source, contextSession: string | undefined, variant?: string) {
   let base: string;
-  if (contextSession === undefined) base = descriptionKey(src);
+  if (contextSession === undefined) base = contentHashOf(src) ?? src;
   else if (src.startsWith(sessionPrefix(contextSession))) base = src;
   else return undefined;
   const source = encodeSource(base);

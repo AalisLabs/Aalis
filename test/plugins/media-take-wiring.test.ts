@@ -6,7 +6,7 @@ import { sessionDirName } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { type AccessVerdict, sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type BoundStorage, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
@@ -65,7 +65,7 @@ const fileStorage = {
   readFile: async (uri: string) => read(uri),
   readFileRange: async (uri: string, start: number, end: number) => read(uri).subarray(start, end),
   list: async () => ({ entries: [] }),
-} as unknown as StorageService;
+} as unknown as BoundStorage;
 
 function read(uri: string): Uint8Array {
   const data = FILES.get(uri);

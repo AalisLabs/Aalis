@@ -128,9 +128,10 @@ export default defineLocale<Source>()({
   forwardCleared: 'Cleared the original text of merged forwards ({count, plural, one {# entry} other {# entries}})',
   forwardFailed: 'Failed to clear the original text of merged forwards: {error}',
   notMedia: 'The content is not a sendable {kind} format (the file header does not match), so it was not sent',
-  unreadable: 'Could not read the file content by byte range, so it was not sent',
   tooLargeToUpload:
     '{size} bytes exceed the inline limit and the OneBot implementation does not support chunked upload, so it cannot be uploaded as a file',
+  hostPathFailed:
+    '{size} bytes exceed the inline limit, the OneBot implementation does not support chunked upload, and the host path could not be resolved: {error}',
   uploadNoHostPath:
     'File uploads do not take host paths (the OneBot implementation cannot read them when it runs in a container)',
   streamFailed: 'The chunked upload did not complete: {error}',

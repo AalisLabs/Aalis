@@ -55,8 +55,8 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     why: 'mcp_set_server_enabled 改插件配置之前按写主配置文件交判定',
   },
   'plugin-media/src/ffmpeg.ts': {
-    kinds: ['process'],
-    why: '抽帧、转码的 ffmpeg 是插件自己定的命令与参数，输入是会话附件或它自己的临时文件',
+    kinds: ['fs', 'process'],
+    why: '抽帧、转码的 ffmpeg 是插件自己定的命令与参数，输入是会话附件或它自己的临时文件；存储地址经 resolveLocalPath 取本机路径只读给 ffmpeg，取用判定由交来地址的一方做（看图与转写工具过附件判据）',
   },
   'plugin-media/src/tools.ts': {
     kinds: ['reach'],

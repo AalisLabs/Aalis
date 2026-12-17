@@ -910,7 +910,7 @@ it('第二条正文回执未知，只列第三条和未发的附件为确定失�
   expect(report.content).not.toContain('正文第 2 条');
 });
 
-it.each(['v11', 'v12'])('指定 %s 的连接重连后沿用配置，不发探测请求', async protocol => {
+it.each(['v11', 'v12'])('指定 %s 的连接重连后沿用配置，不探测另一版协议', async protocol => {
   const { send } = await start(protocol);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   wire.emit('close');
@@ -918,7 +918,7 @@ it.each(['v11', 'v12'])('指定 %s 的连接重连后沿用配置，不发探测
   wire.emit('open');
   await drain();
   expect(await send('重连')).toMatchObject({ ok: true });
-  expect(sent('get_version_info')).toEqual([]);
+  expect(sent(protocol === 'v11' ? 'get_version' : 'get_version_info')).toEqual([]);
   expect(sent(protocol === 'v11' ? 'send_group_msg' : 'send_message')).toHaveLength(1);
 });
 

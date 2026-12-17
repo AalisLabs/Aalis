@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type BoundStorage, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
@@ -44,7 +44,7 @@ const SPIN_SVG =
 describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
   let base: string;
   let app: App;
-  let files: StorageService;
+  let files: BoundStorage;
   let attachments: SessionAttachmentsService;
   let handlers: Record<string, ToolHandler>;
 

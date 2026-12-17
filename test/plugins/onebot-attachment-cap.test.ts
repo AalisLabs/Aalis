@@ -322,6 +322,27 @@ it('大图退回宿主文件地址与本机绝对路径都能还原文件名，�
   expect(result.segments[2].data.url).toBe(`base64://${PNG_BYTES.toString('base64')}`);
 });
 
+it('大图退回宿主文件地址时取不到路径：拒发原因写明取路径的报错', async () => {
+  const size = 11 * 1024 * 1024;
+  const result = await materializeAttachments(
+    [{ kind: 'image', data: 'data:/pic/large.png' }],
+    {
+      stat: async () => ({ size }),
+      readFileRange: async (_: string, start: number, end: number) => Buffer.concat([PNG_BYTES], end - start),
+      resolveLocalPath: async () => {
+        throw new Error('存储提供者不支持 resolveLocalPath');
+      },
+    } as never,
+    { unsupported: () => true, send: async () => ({}) },
+    new AbortController().signal,
+    silentLogger(),
+  );
+  expect(result.segments).toEqual([]);
+  expect(result.errors.map(e => (e.error as Error).message)).toEqual([
+    `${size}B 超过内联上限，实现端不支持分块上传，取不到宿主路径：存储提供者不支持 resolveLocalPath`,
+  ]);
+});
+
 it('超过内联上限的 data URL 附件不发出：回报未发出，只记一条告警', async () => {
   const warns: string[] = [];
   const big = `data:image/png;base64,${Buffer.concat([PNG_BYTES], MAX_INLINE_BYTES + 1).toString('base64')}`;

@@ -198,8 +198,7 @@ export async function materializeAttachment(
     // storage URI（如 attachments:/...）→ 解析到本地路径。
     if (isStorageUri(data)) {
       try {
-        const local = await storage.resolveLocalPath?.(data, 'read');
-        if (local) return { path: local, uri: data, cleanup: async () => {} };
+        return { path: await storage.resolveLocalPath(data, 'read'), uri: data, cleanup: async () => {} };
       } catch {
         /* fall through */
       }

@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { inlineBase64 } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
-import { isStorageUri, type StorageService } from '@aalis/api-storage';
+import { type BoundStorage, isStorageUri } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import type { MessageAttachment } from '@aalis/schema-message';
@@ -65,15 +65,8 @@ function routeByHead(kind: MediaKind, head: Uint8Array): string | undefined {
   return media.format.toLowerCase();
 }
 
-/**
- * 按字节区间 [start, end) 读 storage 文件的一段，不整份读进内存。读不出就抛错拒发：按区间读的是超过内联上限的文件，能分块
- * 上传、能退回宿主路径的是本机存储，本机存储都支持区间读取
- */
-async function readRange(storage: StorageService, uri: string, start: number, end: number): Promise<Buffer> {
-  const range = await storage.readFileRange?.(uri, start, end);
-  if (!range) throw new TextError(t('unreadable'));
-  return range;
-}
+/** 出站附件读存储用到的业务层方法（index.ts 交来的是 storage 的业务层） */
+type AttachmentStorage = Pick<BoundStorage, 'stat' | 'readFile' | 'readFileRange' | 'resolveLocalPath'>;
 
 /**
  * 这条消息所在连接上的分块上传（upload_file_stream），由 index.ts 给：实现端回「不支持」时那条连接记下，unsupported 随之为真
@@ -94,7 +87,7 @@ export interface StreamUpload {
  * 没收齐的流实现端过一阵自己丢掉
  */
 async function streamToImplementation(
-  storage: StorageService,
+  storage: AttachmentStorage,
   uri: string,
   size: number,
   upload: StreamUpload,
@@ -105,7 +98,7 @@ async function streamToImplementation(
     const total = Math.ceil(size / STREAM_CHUNK_BYTES);
     const chunk = (i: number) => {
       signal.throwIfAborted();
-      return readRange(storage, uri, i * STREAM_CHUNK_BYTES, Math.min(size, (i + 1) * STREAM_CHUNK_BYTES));
+      return storage.readFileRange(uri, i * STREAM_CHUNK_BYTES, Math.min(size, (i + 1) * STREAM_CHUNK_BYTES));
     };
     const hash = createHash('sha256');
     for (let i = 0; i < total; i++) hash.update(await chunk(i));
@@ -171,7 +164,7 @@ function fromBytes(kind: MessageAttachment['kind'], buf: Buffer): OneBotFile {
 
 async function attachmentToOneBotFile(
   att: MessageAttachment,
-  storage: StorageService,
+  storage: AttachmentStorage,
   signal: AbortSignal,
   logger: Logger,
   upload: StreamUpload,
@@ -195,7 +188,7 @@ async function attachmentToOneBotFile(
     if (size > MAX_INLINE_BYTES) {
       // 交给实现端、交宿主路径之前同样按文件头分流：任意可读文件不能借「超过上限」冒充媒体发出
       const uploadExt =
-        att.kind === 'file' ? undefined : routeByHead(att.kind, await readRange(storage, data, 0, FILE_HEAD_BYTES));
+        att.kind === 'file' ? undefined : routeByHead(att.kind, await storage.readFileRange(data, 0, FILE_HEAD_BYTES));
       const streamed = await streamToImplementation(storage, data, size, upload, signal);
       if (streamed !== undefined) return { file: streamed, uploadExt };
       // 实现端不认分块上传：上传收不了宿主路径（实现端在容器里时读不到），能内联的媒体退回宿主路径
@@ -206,12 +199,10 @@ async function attachmentToOneBotFile(
         `OneBot storage 附件 ${size}B 超过内联上限、实现端不认分块上传，改交 file:// 宿主路径（实现端与 Aalis 不共享文件系统时读不到）`,
       );
       try {
-        const local = await storage.resolveLocalPath?.(data, 'read');
-        if (local) return { file: pathToFileURL(local).href };
-      } catch {
-        /* fall through */
+        return { file: pathToFileURL(await storage.resolveLocalPath(data, 'read')).href };
+      } catch (err) {
+        throw new TextError(t('hostPathFailed', { size, error: textOf(err) }));
       }
-      throw new Error('attachment too large and not resolvable to local path');
     }
     const raw = (await storage.readFile(data)) as Uint8Array;
     return fromBytes(att.kind, Buffer.from(raw));
@@ -257,7 +248,7 @@ interface OneBotOutgoingAttachments {
  */
 export async function materializeAttachments(
   attachments: MessageAttachment[],
-  storage: StorageService,
+  storage: AttachmentStorage,
   upload: StreamUpload,
   signal: AbortSignal,
   logger: Logger,

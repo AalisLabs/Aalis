@@ -8,6 +8,7 @@ import {
   sessionAttachmentsUri,
   type TranscribeInput,
 } from '../../packages/api-media/src/index.js';
+import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
@@ -180,6 +181,6 @@ export function frameProcess(inputs?: string[]) {
 export function videoFiles() {
   const files = new Map<string, Uint8Array>([['tmp:/virtual/audio.mp3', Buffer.alloc(256)]]);
   files.set('tmp:/virtual/frame_0001.png', PNG_BYTES);
-  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  setMediaRuntime({ storage: memoryStorage(files) as BoundStorage, proc: frameProcess(), network: {} as never });
   return files;
 }

@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, type LifecycleCap, provide } from '../../packages/core/src/index.js';
 import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
@@ -413,7 +414,7 @@ it('调用方中止转写后，处理器交回文字也以原中止原因拒绝'
 
 function loadImageCache(keys: string[], proc: ReturnType<typeof getMediaRuntime>['proc'] = {} as never) {
   setMediaRuntime({
-    storage: memoryStorage(new Map(keys.map(key => [key, PNG_BYTES]))),
+    storage: memoryStorage(new Map(keys.map(key => [key, PNG_BYTES]))) as BoundStorage,
     proc,
     network: {} as never,
   });
@@ -667,7 +668,7 @@ it('模型已经返回、识图结果尚未写回时停用，不计成功也不�
 
 it('带参数的内联图按原字节识别并保存，存储路径中的编码标记不算内联数据', async () => {
   const files = new Map<string, string | Uint8Array>();
-  setMediaRuntime({ storage: memoryStorage(files), network: {} as never, proc: {} as never });
+  setMediaRuntime({ storage: memoryStorage(files) as BoundStorage, network: {} as never, proc: {} as never });
   const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [visionLLM('p/params', () => '图像')]), cfg);
   const msg = pic(PNG_DATA_URL.replace(';base64', ';name=a.png;charset=utf-8;base64'));
   const read = vi.spyOn(getMediaRuntime().storage, 'readFile');
@@ -751,7 +752,7 @@ it('视频音轨转写只有空白时只交出画面描述', async () => {
 it('没有可用的识图模型时，主动描述与入站视频只转写音轨，不探测画面帧', async () => {
   const files = new Map([['tmp:/virtual/audio.mp3', Buffer.alloc(256)]]);
   const inputs: string[] = [];
-  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(inputs), network: {} as never });
+  setMediaRuntime({ storage: memoryStorage(files) as BoundStorage, proc: frameProcess(inputs), network: {} as never });
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { hear: () => '语音' }), {
     ...cfg,
     audio: { mode: 'enabled' },
@@ -812,7 +813,7 @@ it('能数帧但抽帧报错时，到达识别退回整图', async () => {
       throw new Error('解码错误');
     },
   };
-  setMediaRuntime({ storage: memoryStorage(files), proc: proc as never, network: {} as never });
+  setMediaRuntime({ storage: memoryStorage(files) as BoundStorage, proc: proc as never, network: {} as never });
   const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [visionLLM('p/animated', () => '整图描述')]), cfg);
   const result = await svc.processMessage(pic(`data:image/gif;base64,${Buffer.from(gif(2)).toString('base64')}`));
   expect(result.items[0].description).toContain('整图描述');
@@ -847,7 +848,11 @@ it.each(['到达', '按需'])('%s识图优先读网址已落盘的图，落盘�
   const remote = Buffer.from(sizedPng(2, 3));
   const files = new Map<string, Uint8Array>();
   const fetchUntrusted = vi.fn(async () => new Response(remote));
-  setMediaRuntime({ storage: memoryStorage(files), network: { fetchUntrusted } as never, proc: {} as never });
+  setMediaRuntime({
+    storage: memoryStorage(files) as BoundStorage,
+    network: { fetchUntrusted } as never,
+    proc: {} as never,
+  });
   const model = visionLLM(`p/alias-${path}`, req => {
     const image = req.messages[0].images?.[0];
     if (image === `data:image/png;base64,${local.toString('base64')}`) return '落盘图';
@@ -889,7 +894,7 @@ it.each(['到达', '按需'])('%s识图期间网址指向另一张图，描述�
   const caps = visionMediaCaps(silentLogger(), [model]);
   const svc = new MediaServiceImpl(caps, { ...cfg, recognitionTimeoutMs: 2000 });
   setMediaRuntime({
-    storage: memoryStorage(new Map()),
+    storage: memoryStorage(new Map()) as BoundStorage,
     network: { fetchUntrusted: async () => new Response(first) } as never,
     proc: {} as never,
   });

@@ -129,8 +129,8 @@ const SOURCE = {
   forwardFailed: '合并转发原文清空失败：{error}',
   // 投递失败的原因：附件拒发、发送路径的报错、实现端回的失败，与投递结果拼成的整句
   notMedia: '内容不是可发送的 {kind} 格式（文件头不符），已拒发',
-  unreadable: '按区间读不出文件内容，已拒发',
   tooLargeToUpload: '{size}B 超过内联上限，实现端不支持分块上传，不能以文件上传',
+  hostPathFailed: '{size}B 超过内联上限，实现端不支持分块上传，取不到宿主路径：{error}',
   uploadNoHostPath: '文件上传不收宿主路径（实现端在容器里时读不到）',
   streamFailed: '分块上传没有完成：{error}',
   noFilePath: '实现端的回执里没有 file_path',

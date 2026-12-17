@@ -345,17 +345,10 @@ function createArchiveService(
   // 会话删了：下限随会话忘掉，之后再写这个会话的重新读；时钟不归零（见 hosts）
   events.use.on('session:deleted', sessionId => void floors.delete(sessionId));
 
-  async function saveMessage(
-    sessionId: string,
-    message: Message,
-    options?: { debugLabel?: string },
-  ): Promise<Message | undefined> {
+  async function saveMessage(sessionId: string, message: Message): Promise<Message | undefined> {
     const stored = await write(sessionId, message, { wanted: message.timestamp });
     if (!stored) return;
     void announce(sessionId, stored);
-    if (debugLogs && options?.debugLabel) {
-      logger.use.debug(options.debugLabel);
-    }
     return stored;
   }
 

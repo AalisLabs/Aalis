@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  descriptionKey,
   descriptionSource,
   flushDescriptionCache,
   loadDescriptionCache,
@@ -74,35 +73,6 @@ function msgIn(session: string, data: string): IncomingMessage {
   } as IncomingMessage;
 }
 
-describe('descriptionKey：只认会话附件文件名里的内容哈希，不做宽泛猜测', () => {
-  it('会话附件 → 取文件名里的内容哈希', () => {
-    expect(descriptionKey('attachments:/onebot_g_1/image.0123456789abcdef.gif')).toBe('0123456789abcdef');
-  });
-
-  it('同一内容在不同会话目录下同键——表情包跨群只识别一次', () => {
-    const a = descriptionKey('attachments:/onebot_g_111/image.89abcdef01234567.jpg');
-    const b = descriptionKey('attachments:/onebot_g_222/a.89abcdef01234567.jpg');
-    expect(a).toBe(b);
-  });
-
-  it('别的存储根里同样写法的文件名不认：原样做键', () => {
-    expect(descriptionKey('attachments:/s/clip.aaaabbbbccccdddd.mp4')).toBe('aaaabbbbccccdddd');
-    expect(descriptionKey('workspace:/pics/x.aaaabbbbccccdddd.png')).toBe('workspace:/pics/x.aaaabbbbccccdddd.png');
-  });
-
-  it('非存储地址原样做键：远端 URL 结尾像哈希也不误判', () => {
-    const url = 'https://example.invalid/pic/0123456789abcdef.jpg';
-    expect(descriptionKey(url)).toBe(url);
-    const dataUri = 'data:image/png;base64,AAAA';
-    expect(descriptionKey(dataUri)).toBe(dataUri);
-  });
-
-  it('文件名不是附件的写法（没有内容哈希那一段）原样做键', () => {
-    for (const p of ['attachments:/onebot_g_1/cachetest1.jpg', 'attachments:/s/draw-0123456789abcdef.png'])
-      expect(descriptionKey(p)).toBe(p);
-  });
-});
-
 describe('带会话上下文的描述不跨会话共享（防语境串台）', () => {
   it('contextHistory 开启时：同一张图在另一个群重新识别，不复用前一个群的描述', async () => {
     // 描述里可能掺进 A 群的近期对话（vision prompt 带 context），
@@ -158,6 +128,14 @@ describe('跨会话去重（真实 processMessage 全流）', () => {
     // 命中分支按归档形态重新包装，与首次识别的描述位同构（命中≠丢格式），引用各是各的落盘地址
     expect(first.items[0].description).toBe(`[图片: 一只橘猫 | ref:${hashPath('onebot_t_group_A')}]`);
     expect(second.items[0].description).toBe(`[图片: 一只橘猫 | ref:${hashPath('onebot_t_group_B')}]`);
+  });
+
+  it('会话附件目录里文件名不是附件写法的（没有「.内容哈希.」那一段）按地址认：两个群各识别一次', async () => {
+    const { svc, describeCount } = makeSvc();
+    const drawn = (session: string) => `attachments:/${session}/draw-9999aaaabbbbcccc.png`;
+    await svc.processMessage(msgIn('onebot:t:group:A', drawn('onebot_t_group_A')));
+    await svc.processMessage(msgIn('onebot:t:group:B', drawn('onebot_t_group_B')));
+    expect(describeCount()).toBe(2);
   });
 });
 
