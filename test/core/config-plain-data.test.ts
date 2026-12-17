@@ -224,6 +224,20 @@ describe('写入：host-config 的三个写方法', () => {
       expect(w.app.plugins.getPlugin('p')?.config).toEqual(nested(62));
       expect(w.store.getPluginConfig('p')).toEqual(nested(62));
     });
+
+    it('applyPluginConfig：提交的不深，补进 schema 的默认值之后配置段有 63 层：同样返回被拒的 Promise，运行态与文档都不动', async () => {
+      // 外来类型的字段，取值是任意的纯数据
+      const schema = {
+        model: { type: 'string', label: 'M' },
+        ref: { type: 'llm-ref', label: 'R', default: nested(62) },
+      } as unknown as ConfigSchema;
+      const w = world({ plugins: { p: { model: 'x', ref: 'r' } } });
+      await registerFromDoc(w.app, w.store, definePlugin({ name: 'p', configSchema: schema, apply() {} }));
+      await expect(w.host().applyPluginConfig('p', { model: 'y' })).rejects.toThrow('nested deeper than 64 levels');
+      await pluginsSettled(w.app);
+      expect(w.app.plugins.getPlugin('p')?.config).toEqual({ model: 'x', ref: 'r' });
+      expect(w.store.getPluginConfig('p')).toEqual({ model: 'x', ref: 'r' });
+    });
   });
 
   it.each(['__proto__', 'constructor', 'prototype'])('set 不收名叫 %s 的顶层键：文档不动，之后照常落盘', async key => {

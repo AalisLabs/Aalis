@@ -107,6 +107,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     );
     const { config: normalized, trimmed } = normalizePluginConfig(schema, cleared, opts);
     const { doc, writes, placed } = store.splitPluginSecrets(instanceId, schema, normalized);
+    // 补进的默认值、换成引用的密钥可以比提交的深：要写进文档的这一份再量一遍层数，放不下的同样在动运行态之前抛给调用方
+    intoDocument(doc, 2);
     const { config: resolved, dangling } = store.resolvePluginConfig(instanceId, schema, doc, writes);
     if (dangling.length > 0) {
       // 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的）拒收，运行态与文档都不动；
