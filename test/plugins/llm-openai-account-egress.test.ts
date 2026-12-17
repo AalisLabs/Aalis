@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { ModelHandle } from '../../packages/api-llm/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import type { Account } from '../../packages/plugin-llm-openai-account/src/account.js';
 import account from '../../packages/plugin-llm-openai-account/src/index.js';
-import { AccountModel, ResponsesClient } from '../../packages/plugin-llm-openai-account/src/responses.js';
+import { ResponsesClient } from '../../packages/plugin-llm-openai-account/src/responses.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
@@ -94,11 +95,7 @@ it('生成请求与消息里网址形式的图片经它的出口', async () => {
   const network = await networkFor(app, account.name);
   const signedIn = { token: async () => 'at' } as unknown as Account;
   const client = new ResponsesClient(signedIn, network, silentLogger(), new AbortController().signal, 5000);
-  const model = new AccountModel(client, 'gpt-a', account.name, 1000, [], undefined, async () => ({
-    added: [],
-    removed: [],
-    total: 0,
-  }));
+  const model = new ModelHandle(client, 'gpt-a', account.name, 1000, undefined, [], undefined);
 
   await model
     .chat({ messages: [{ role: 'user', content: '看图', images: ['http://192.0.2.2/cat.png'] }] })

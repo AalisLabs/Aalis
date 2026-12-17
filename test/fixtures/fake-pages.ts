@@ -24,7 +24,6 @@ export interface FakeDeployment {
   /** 不设时按分支别名的规则给 */
   aliases?: string[];
   modifiedOn?: string;
-  createdOn?: string;
 }
 
 export interface FakePages {
@@ -49,6 +48,8 @@ export interface FakePages {
   onUpload?: () => void;
   onList?: () => void;
   onDelete?: () => void;
+  /** 设了时建部署的应答等它落定再发（部署在这之前已经建好） */
+  holdCreate?: Promise<void>;
   addDeployment(branch: string): FakeDeployment;
   /** 下一次路径含 fragment 的请求回这个错误 */
   fail(fragment: string, status: number, message: string): void;
@@ -92,7 +93,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       environment: d.branch === fake.project.production_branch ? 'production' : 'preview',
       aliases: d.aliases ?? (current === d ? [`https://${d.branch}.${fake.project.subdomain}`] : null),
       modified_on: d.modifiedOn ?? new Date().toISOString(),
-      created_on: d.createdOn ?? d.modifiedOn ?? new Date().toISOString(),
+      created_on: d.modifiedOn ?? new Date().toISOString(),
       deployment_trigger: { metadata: { branch: d.branch } },
       latest_stage: done(d) ? { name: 'deploy', status: d.outcome } : { name: 'queued', status: 'active' },
     };
@@ -174,7 +175,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       return send(res, 200, listed, {
         page,
         per_page: size,
-        count: all.slice((page - 1) * size, page * size).slice(0, fake.listLimit).length,
+        count: listed.length,
         ...(!fake.omitTotals && { total_count: all.length, total_pages: Math.ceil(all.length / size) }),
       });
     }
@@ -193,10 +194,10 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
         polls: 0,
         outcome: fake.nextOutcome,
         modifiedOn: new Date(Date.now() + fake.deployments.length).toISOString(),
-        createdOn: new Date(Date.now() + fake.deployments.length).toISOString(),
       };
       fake.nextOutcome = 'success';
       fake.deployments.push(d);
+      await fake.holdCreate;
       return send(res, 200, deploymentJson(d));
     }
     const polled = req.method === 'GET' && fake.deployments.find(d => rest === `/deployments/${d.id}`);
@@ -238,9 +239,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     nextOutcome: 'success',
     pageSize: 25,
     addDeployment(branch) {
-      // 创建时间在加的时候定下、按加的先后递增：列部署时现取时钟的话，负载高时两条的先后会颠倒
-      const createdOn = new Date(Date.now() + fake.deployments.length).toISOString();
-      const d: FakeDeployment = { id: randomUUID(), branch, manifest: {}, polls: 0, outcome: 'success', createdOn };
+      const d: FakeDeployment = { id: randomUUID(), branch, manifest: {}, polls: 0, outcome: 'success' };
       fake.deployments.push(d);
       return d;
     },

@@ -4,19 +4,22 @@ import {
   type ChatStreamChunk,
   fetchImageAsDataUrl,
   idleTimeout,
-  type LLMCapability,
-  type LLMModel,
-  requestedThinking,
-  type ThinkingLevels,
+  imageCount,
+  isCount,
+  requestSignal,
+  responseErrors,
+  responseLines,
   TransientError,
+  tokenUsage,
 } from '@aalis/api-llm';
 import type { Network } from '@aalis/api-network';
+import { isWebUrl } from '@aalis/api-storage';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
-import { TextError, type TextRef, textClauses } from '@aalis/schema-i18n';
+import { TextError, textClauses } from '@aalis/schema-i18n';
 import { type Message, prepareLLMMessages } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { type Account, RESOURCE } from './account.js';
+import { type Account, jsonOf, logged, RESOURCE, record } from './account.js';
 import { t } from './texts.js';
 
 // ===== 线上的约定（Responses API，订阅额度下的限制） =====
@@ -32,21 +35,18 @@ const USAGE_LIMIT = 'subscription_sharing_usage_limit_exceeded';
 /** 这两种是服务端一时不可用，可以重发：应答是 503，按状态码就认得出；回复途中报在流里时按它认 */
 const TRANSIENT_CODES = new Set(['subscription_sharing_usage_unavailable', 'subscription_sharing_user_unavailable']);
 
-/** 错误信息与日志里附带的摘录：先去掉这次请求的 access token，空白折叠成一个空格，截到 500 字符 */
-const excerpt = (raw: string, token: string) =>
-  truncateChars(raw.replaceAll(token, '<令牌>').replace(/\s+/g, ' ').trim(), 500, '…');
+const { bodyExcerpt } = responseErrors(truncateChars);
 
-const record = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+/** 上游的说明写成报错里的一句：先去掉这次请求的 access token 再摘录；空白的写详情见日志 */
+const upstreamOf = (message: string, token: string) =>
+  message.trim() ? t('upstreamMessage', { message: bodyExcerpt(message.replaceAll(token, '<令牌>')) }) : t('seeLogs');
 
 /** 流里报的错误（response.failed 的 error、error 事件）写成要抛的错；token 是这次请求的 access token */
 function failedError(raw: unknown, token: string): Error {
   const { code, message } = record(raw);
   const codeText = typeof code === 'string' ? code : '?';
   if (code === USAGE_LIMIT) return new TextError(t('usageLimit'));
-  const upstream =
-    typeof message === 'string' && message ? t('upstreamMessage', { message: excerpt(message, token) }) : t('seeLogs');
+  const upstream = upstreamOf(typeof message === 'string' ? message : '', token);
   const Failure = TRANSIENT_CODES.has(codeText) || codeText === 'server_error' ? TransientError : TextError;
   return new Failure(textClauses([t('streamFailed', { code: codeText }), upstream]));
 }
@@ -57,20 +57,11 @@ function failedError(raw: unknown, token: string): Error {
  */
 async function httpError(res: Response, token: string): Promise<Error> {
   const raw = await res.text().catch(() => '');
-  let code: unknown;
-  let message: unknown;
-  try {
-    const body = record(JSON.parse(raw));
-    const error = record(body.error);
-    code = error.code ?? body.code;
-    message = error.message ?? body.message ?? body.detail;
-  } catch {}
-  const upstream: TextRef =
-    typeof message === 'string' && message
-      ? t('upstreamMessage', { message: excerpt(message, token) })
-      : raw.trim()
-        ? t('upstreamMessage', { message: excerpt(raw, token) })
-        : t('seeLogs');
+  const body = jsonOf(raw);
+  const error = record(body.error);
+  const code = error.code ?? body.code;
+  const message = error.message ?? body.message ?? body.detail;
+  const upstream = upstreamOf(typeof message === 'string' && message ? message : raw, token);
   if (code === USAGE_LIMIT) return new TextError(t('usageLimit'));
   if (code === 'subscription_sharing_user_not_eligible') return new TextError(t('notEligible'));
   if (res.status === 401) return new TextError(textClauses([t('authRejected'), upstream]));
@@ -82,39 +73,20 @@ async function httpError(res: Response, token: string): Promise<Error> {
 
 /** 应答正文按 SSE 读成一个个事件：data 行拼起来按 JSON 解析，解析不了的报认不出；流在一段中间结束的，这段不算（SSE 的规定） */
 async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncIterable<Record<string, unknown>> {
-  const decoder = new TextDecoder();
-  let buffer = '';
-  const parse = function* (block: string): Generator<Record<string, unknown>> {
-    const data = block
-      .split('\n')
-      .filter(line => line.startsWith('data:'))
-      .map(line => line.slice(5).trimStart())
-      .join('\n');
-    if (!data) return;
+  let data: string[] = [];
+  for await (const line of responseLines(body, () => {})) {
+    if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+    if (line) continue;
+    const text = data.join('\n');
+    data = [];
+    if (!text) continue;
     let event: unknown;
     try {
-      event = JSON.parse(data);
+      event = JSON.parse(text);
     } catch {
       throw new TextError(t('badEvent'));
     }
     yield record(event);
-  };
-  const reader = body.getReader();
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
-      let end = buffer.indexOf('\n\n');
-      while (end >= 0) {
-        yield* parse(buffer.slice(0, end));
-        buffer = buffer.slice(end + 2);
-        end = buffer.indexOf('\n\n');
-      }
-    }
-  } finally {
-    // 读到一半停下（调用方不再取、流里报错）时放掉连接；读完了再取消不起作用
-    await reader.cancel().catch(() => {});
   }
 }
 
@@ -141,8 +113,15 @@ function doneOf({ status, response }: Outcome): ChatStreamChunk {
   const calls = output.filter(item => item.type === 'function_call');
   const reason = record(response.incomplete_details).reason;
   const usage = record(response.usage);
-  const input = count(usage.input_tokens);
-  const outputTokens = count(usage.output_tokens);
+  const { cached_tokens: cached, cache_write_tokens: cacheWrite } = record(usage.input_tokens_details);
+  const tokens = tokenUsage(
+    usage.input_tokens,
+    usage.output_tokens,
+    cached,
+    record(usage.output_tokens_details).reasoning_tokens,
+    usage.total_tokens,
+  );
+  if (tokens && isCount(cacheWrite)) tokens.cacheWritePromptTokens = cacheWrite;
   return {
     done: true,
     toolCalls: calls.length
@@ -162,17 +141,7 @@ function doneOf({ status, response }: Outcome): ChatStreamChunk {
           : reason === 'content_filter'
             ? 'content_filter'
             : 'other',
-    usage:
-      input === undefined || outputTokens === undefined
-        ? undefined
-        : {
-            promptTokens: input,
-            completionTokens: outputTokens,
-            totalTokens: count(usage.total_tokens) ?? input + outputTokens,
-            cachedPromptTokens: count(record(usage.input_tokens_details).cached_tokens),
-            cacheWritePromptTokens: count(record(usage.input_tokens_details).cache_write_tokens),
-            reasoningTokens: count(record(usage.output_tokens_details).reasoning_tokens),
-          },
+    usage: tokens,
     replay: output.length ? { format: REPLAY_FORMAT, data: output } : undefined,
   };
 }
@@ -189,36 +158,32 @@ export class ResponsesClient {
     private readonly timeout: number,
   ) {}
 
-  /** 这次请求的中止信号：调用方的与本插件这次激活的合起来 */
-  private signalOf(request: ChatModelRequest): AbortSignal {
-    return request.signal ? AbortSignal.any([request.signal, this.activation]) : this.activation;
-  }
-
   /**
    * 请求没拿到完整回复时抛出的错误：调用方中止的抛它的中止原因、本插件停用或重载的报中途停下；已经写成给人看的错（含可以
-   * 重发的）原样抛；停顿超时、连不上（没拿到应答）与拿到应答之后读到一半断开（回复没收完）报可以重发的错，记 warn
+   * 重发的）原样抛；停顿超时、连不上（没拿到应答）与拿到应答之后读到一半断开（回复没收完）报可以重发的错。原因记 warn，
+   * 抛出处已记过的不再记
    */
   private failure(err: unknown, request: ChatModelRequest, timer: AbortSignal, received: boolean): unknown {
     if (request.signal?.aborted) return request.signal.reason;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
-    this.logger.warn('OpenAI 账号的请求失败:', err);
+    if (!logged(err)) this.logger.warn('OpenAI 账号的请求失败:', err);
     if (err instanceof TextError) return err;
     if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
     return new TransientError(t(received ? 'streamInterrupted' : 'unreachable'), { cause: err });
   }
 
   async *chatStream(
-    model: AccountModel,
+    model: string,
     request: ChatModelRequest,
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
     const body = await this.body(model, request, level);
     this.logger.debug(
-      `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model.id}, ${(body.input as unknown[]).length} 个输入条目`,
+      `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model}, ${(body.input as unknown[]).length} 个输入条目`,
     );
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, this.signalOf(request));
+    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     let received = false;
     try {
       const token = await this.account.token(timer.signal);
@@ -309,12 +274,29 @@ export class ResponsesClient {
     yield doneOf(outcome);
   }
 
+  /** 经同一条流式请求、收齐了交回（订阅额度下只收流式请求） */
+  async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
+    let content = '';
+    let done: ChatStreamChunk = {};
+    for await (const chunk of this.chatStream(model, request, level)) {
+      content += chunk.contentDelta ?? '';
+      if (chunk.done) done = chunk;
+    }
+    return {
+      content: content || null,
+      toolCalls: done.toolCalls,
+      usage: done.usage,
+      finishReason: done.finishReason,
+      replay: done.replay,
+    };
+  }
+
   /**
-   * 请求体：开头连续的系统消息进 instructions，之后的写成输入条目（见 itemsOf）；不发采样参数与输出上限（订阅额度下不收），
-   * 能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）
+   * 请求体：开头连续的系统消息进 instructions，之后的写成输入条目（见 itemsOf）；requireImages 时整个请求一张图都没留下就抛。
+   * 不发采样参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）
    */
   private async body(
-    model: AccountModel,
+    model: string,
     request: ChatModelRequest,
     level: string | undefined,
   ): Promise<Record<string, unknown>> {
@@ -327,8 +309,13 @@ export class ResponsesClient {
       .filter(content => content.trim())
       .join('\n\n');
     const input = (await Promise.all(prepared.slice(head).map(m => this.itemsOf(m, request)))).flat();
+    if (
+      request.requireImages &&
+      !input.some(({ content }) => Array.isArray(content) && content.some(part => part.type === 'input_image'))
+    )
+      throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     return {
-      model: model.id,
+      model,
       ...(instructions ? { instructions } : {}),
       input,
       ...(request.tools?.length
@@ -373,15 +360,19 @@ export class ResponsesClient {
 
   /**
    * 交给模型的图写成 input_image：网址形式的经网络服务取回、内联成 data URL（见 fetchImageAsDataUrl），取不到的、不是 jpeg、
-   * png、gif、webp 的丢掉并告警；requireImages 时一张都没留下就抛
+   * png、gif、webp 的丢掉并告警
    */
   private async images(images: string[], request: ChatModelRequest): Promise<Item[]> {
     const items = await Promise.all(
       images.map(async (image): Promise<Item | undefined> => {
         let url = image;
-        if (/^https?:\/\//i.test(image)) {
+        if (isWebUrl(image)) {
           try {
-            url = await fetchImageAsDataUrl(this.network.fetchUntrusted, image, this.signalOf(request));
+            url = await fetchImageAsDataUrl(
+              this.network.fetchUntrusted,
+              image,
+              requestSignal(request, this.activation),
+            );
           } catch (err) {
             request.signal?.throwIfAborted();
             if (this.activation.aborted) throw new TextError(t('pluginStopped'));
@@ -396,51 +387,6 @@ export class ResponsesClient {
         return { type: 'input_image', image_url: url };
       }),
     );
-    const kept = items.filter(item => item !== undefined);
-    if (kept.length === 0 && request.requireImages === true) {
-      throw new TextError(t('imagesUnavailable', { count: images.length }));
-    }
-    return kept;
-  }
-}
-
-// ===== 每个模型一个条目 =====
-
-export class AccountModel implements LLMModel {
-  constructor(
-    private readonly client: ResponsesClient,
-    readonly id: string,
-    readonly providerId: string,
-    readonly contextLength: number,
-    readonly capabilities: readonly LLMCapability[],
-    /** 能推理的模型才有：档位取账号模型列表里的 */
-    readonly thinking: ThinkingLevels | undefined,
-    /** 重新取账号的模型列表、按差异增删条目（同一个账号的各条目共用） */
-    private readonly resync: NonNullable<LLMModel['refresh']>,
-  ) {}
-
-  refresh() {
-    return this.resync();
-  }
-
-  async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    yield* this.client.chatStream(this, request, requestedThinking(this, request));
-  }
-
-  /** 经同一条流式请求、收齐了交回（订阅额度下只收流式请求） */
-  async chat(request: ChatModelRequest): Promise<ChatResponse> {
-    let content = '';
-    let done: ChatStreamChunk = {};
-    for await (const chunk of this.chatStream(request)) {
-      content += chunk.contentDelta ?? '';
-      if (chunk.done) done = chunk;
-    }
-    return {
-      content: content || null,
-      toolCalls: done.toolCalls,
-      usage: done.usage,
-      finishReason: done.finishReason,
-      replay: done.replay,
-    };
+    return items.filter(item => item !== undefined);
   }
 }

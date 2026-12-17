@@ -2,7 +2,7 @@ import { TransientError } from '@aalis/api-llm';
 import type { Network, ServeHandlers } from '@aalis/api-network';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
-import { TextError, type TextRef } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 // ===== 线上的约定（Sign in with ChatGPT 开源程序的接法） =====
@@ -55,6 +55,22 @@ interface Credentials {
   session?: Session;
 }
 
+/** 外来的值按对象读：不是对象时当空对象 */
+export const record = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+
+/** 读全了的应答正文按 JSON 读成对象：不是 JSON、不是对象时当空对象 */
+export function jsonOf(raw: string): Record<string, unknown> {
+  try {
+    return record(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+/** 带 cause 的 TextError 是本插件在抛出处连原因记过日志的（写不进凭据文件、没收全登录服务的应答），接住的一处不再记 */
+export const logged = (err: unknown) => err instanceof TextError && err.cause !== undefined;
+
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
 /** Bearer 令牌的写法（RFC 6750 第 2.1 节的 b64token），整串匹配：夹了换行等字符的放进请求头时，fetch 的报错会带出原值 */
@@ -71,32 +87,25 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** 读回的凭据文件没人核：形状不对的字段当没有，hostId 都没有的整份不认 */
-function credentialsOf(raw: unknown): Credentials | undefined {
-  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+function credentialsOf(r: Record<string, unknown>): Credentials | undefined {
   const hostId = text(r.hostId);
   if (!hostId) return undefined;
   const clientId = text(r.clientId);
-  const s = (typeof r.session === 'object' && r.session !== null ? r.session : {}) as Record<string, unknown>;
+  const s = record(r.session);
   const accessToken = text(s.accessToken);
   const refreshToken = text(s.refreshToken);
   const session =
     clientId && accessToken && refreshToken && typeof s.expiresAt === 'number'
       ? { accessToken, refreshToken, expiresAt: s.expiresAt }
       : undefined;
-  return {
-    hostId,
-    ...(clientId ? { clientId } : {}),
-    ...(text(r.email) ? { email: text(r.email) } : {}),
-    ...(session ? { session } : {}),
-  };
+  return { hostId, clientId, email: text(r.email), session };
 }
 
 /**
  * 令牌端点的应答写成 session：refresh_token 没给时沿用上一份（续期可以不换），合 Bearer 令牌写法的 access_token 与正数的
  * expires_in 必须有
  */
-function sessionOf(body: unknown, previous?: Session): Session {
-  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+function sessionOf(b: Record<string, unknown>, previous?: Session): Session {
   const accessToken = text(b.access_token);
   const refreshToken = text(b.refresh_token) ?? previous?.refreshToken;
   if (
@@ -154,6 +163,8 @@ interface Pending {
   timer?: ReturnType<typeof setTimeout>;
   /** 回调已经来过（state 对得上的那一次），之后的不再处理 */
   answered: boolean;
+  /** 点登录时退出过几次：之后又退出了的，这次登录作废 */
+  signOuts: number;
 }
 
 /** 登录状态只看令牌：有一次登录在等浏览器另由 link 表示，已登录时再点登录照样算已登录 */
@@ -176,12 +187,15 @@ interface AccountDeps {
 /**
  * 一个 OpenAI 账号的登录状态与令牌。改登录状态的操作（点登录、回调换令牌、续期、退出）排成一队、一个接一个做，各自在轮到时
  * 读凭据：交错时后存的会盖掉先存的（退出后续期又把令牌存回来、续期盖掉新登录），两个续期同时用同一个长期令牌还会被判重用、
- * 整个登录失效。换来的令牌先存进凭据文件再交给这次请求；续期请求不接这次激活的中止信号，停下时等它存好（见 close），续期
- * 途中停机也不丢新令牌
+ * 整个登录失效。换来的令牌先存进凭据文件再交给这次请求
  */
 export class Account {
   private creds: Credentials | undefined;
+  /** 凭据文件里的那份：写进去了才换上。与 creds 不是同一份时，文件里的还不是现在的（上一次写不进） */
+  private stored: Credentials | undefined;
   private pending: Pending | undefined;
+  /** 退出过几次，见 Pending.signOuts */
+  private signOuts = 0;
   /** 改登录状态的操作排成的队尾 */
   private queue: Promise<unknown> = Promise.resolve();
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
@@ -218,9 +232,7 @@ export class Account {
       if (!isStorageNotFound(err)) throw err;
       return;
     }
-    try {
-      this.creds = credentialsOf(JSON.parse(raw));
-    } catch {}
+    this.creds = this.stored = credentialsOf(jsonOf(raw));
     if (!this.creds) this.deps.logger.warn(`凭据文件 ${this.deps.storage.uri(FILE)} 认不出，按没登录过处理`);
   }
 
@@ -231,14 +243,21 @@ export class Account {
     return run;
   }
 
-  /** 写进凭据文件再换上；写不进时报给人看的「存不了凭据」，原始错误作 cause */
+  /** 写进凭据文件再换上；写不进时把原因记 warn，报给人看的「存不了凭据」，原始错误作 cause */
   private async save(creds: Credentials): Promise<void> {
     try {
       await this.deps.storage.writeFile(FILE, JSON.stringify(creds), { secret: true });
     } catch (err) {
+      this.deps.logger.warn('OpenAI 账号的凭据写不进文件:', err);
       throw new TextError(t('credentialsUnsaved'), { cause: err });
     }
     this.creds = creds;
+    this.stored = creds;
+  }
+
+  /** 内存里换了、还没写进凭据文件的写进去 */
+  private async sync(): Promise<void> {
+    if (this.creds !== this.stored) await this.save(this.creds as Credentials);
   }
 
   /** 登录服务请求的中止信号：自己的时限与这次激活的合起来 */
@@ -268,11 +287,11 @@ export class Account {
     const session = creds?.session;
     if (!creds?.clientId || !session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session;
-    // 停下之后不再发起；停下之前发起的由 close 等它存好
+    // 停下之后不再发起
     this.deps.signal.throwIfAborted();
-    let body: unknown;
+    let body: Record<string, unknown>;
     try {
-      // 不接这次激活的中止信号：服务端收下请求就作废了原来的长期令牌，换来的不能半路丢掉
+      // 不接这次激活的中止信号：服务端收下请求就作废了原来的长期令牌，换来的不能半路丢掉，停下时由 close 等它存好
       body = await this.tokenRequest(
         { grant_type: 'refresh_token', client_id: creds.clientId, refresh_token: session.refreshToken },
         AbortSignal.timeout(AUTH_TIMEOUT_MS),
@@ -281,11 +300,10 @@ export class Account {
       if (!(err instanceof TokenRejected) || !TERMINAL_REFRESH.has(err.code ?? '')) throw err;
       this.deps.logger.warn(`OpenAI 账号的长期令牌用不了了（${err.code}），要重新登录`);
       // 先清掉内存里的再写盘：写不进时报存不了凭据，登录照样算失效，之后的请求不再拿用不了的长期令牌续期
-      const { session: _dropped, ...registration } = creds;
-      this.creds = registration;
+      this.creds = { ...creds, session: undefined };
       this.expired = true;
       void this.deps.changed();
-      await this.save(registration);
+      await this.save(this.creds);
       throw new TextError(t('loginExpired'));
     }
     // 先换上内存里的再写盘：写不进时报存不了凭据，换来的照样用，再续期用的也是它
@@ -295,9 +313,13 @@ export class Account {
     return next;
   }
 
-  /** 发到令牌端点：连不上、5xx 报可以重发的错，4xx 报 TokenRejected */
-  private async tokenRequest(fields: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+  /**
+   * 发到令牌端点：没收全应答（连不上、读到一半断开、超时）报可以重发的错并把原因记 warn，停下时按中止原因抛；5xx 报可以重发
+   * 的错，4xx 报 TokenRejected。应答不是 JSON 的当没有内容
+   */
+  private async tokenRequest(fields: Record<string, string>, signal: AbortSignal): Promise<Record<string, unknown>> {
     let res: Response;
+    let raw: string;
     try {
       res = await this.deps.network.fetchFixed(`${AUTH}/api/accounts/oauth/token`, {
         method: 'POST',
@@ -305,14 +327,17 @@ export class Account {
         body: new URLSearchParams({ ...fields, resource: RESOURCE }),
         signal,
       });
+      raw = await res.text();
     } catch (err) {
       this.deps.signal.throwIfAborted();
+      this.deps.logger.warn('没收全 OpenAI 登录服务的应答:', err);
       throw new TransientError(t('authUnreachable'), { cause: err });
     }
-    const body: unknown = await res.json().catch(() => undefined);
+    const body = jsonOf(raw);
     if (res.ok) return body;
     if (res.status >= 500) throw new TransientError(t('authUpstream', { status: res.status }));
-    throw new TokenRejected(text((body as { error?: unknown } | undefined)?.error), res.status);
+    // error 有字符串与带 code 的对象两种写法
+    throw new TokenRejected(text(body.error) ?? text(record(body.error).code), res.status);
   }
 
   /**
@@ -340,6 +365,7 @@ export class Account {
       redirect: '',
       clientId: creds.clientId,
       answered: false,
+      signOuts: this.signOuts,
     };
     const server = await this.deps.network.serve(
       { host: '127.0.0.1', port: 0 },
@@ -379,8 +405,8 @@ export class Account {
   }
 
   /**
-   * 插件停下时：关掉等着的回调口，等排着的操作落定（停下之前发起的续期要把换来的令牌存好），至多等 CLOSE_WAIT_MS，
-   * 等满还没落定记 warn。别的操作的请求接这次激活的中止信号，此时已经停下
+   * 插件停下时：关掉等着的回调口，等排着的操作落定，之后凭据文件还不是现在的就再写一次（写不进只记 warn），至多等
+   * CLOSE_WAIT_MS，等满还没落定记 warn。续期之外的请求接这次激活的中止信号，此时已经停下
    */
   async close(): Promise<void> {
     this.cancel();
@@ -392,7 +418,9 @@ export class Account {
       }),
     ]);
     clearTimeout(timer);
-    if (!settled) {
+    // 再写不进时 save 已记 warn
+    if (settled) await this.sync().catch(() => {});
+    else {
       this.deps.logger.warn(
         `停下时等登录与续期的操作落定等了 ${CLOSE_WAIT_MS / 1000} 秒还没完，不再等：续期换来的令牌可能没存进凭据文件，之后报登录失效就重新登录`,
       );
@@ -409,8 +437,8 @@ export class Account {
   }
 
   /**
-   * 浏览器回到回调口：只认 GET /auth/callback 且 state 对得上的那一次，之后的回「用过了」。处理完（换令牌、存凭据、更新模型
-   * 与账号页）再回一页给人看的话，回调口随即关掉
+   * 浏览器回到回调口：只认 GET /auth/callback 且 state 对得上的那一次，处理期间再来的回「用过了」。处理完（换令牌、存凭据、
+   * 更新模型与账号页）再回一页给人看的话，回调口随即关掉
    */
   private async answer(pending: Pending, ...[req, res]: CallbackArgs): Promise<void> {
     const reply = (status: number, message: TextRef) => {
@@ -432,8 +460,8 @@ export class Account {
       await this.exclusive(() => this.complete(pending, url.searchParams));
       this.lastError = undefined;
     } catch (err) {
-      this.deps.logger.warn('OpenAI 账号登录没成:', err);
-      this.lastError = err instanceof TextError ? err.text : String(err);
+      if (!logged(err)) this.deps.logger.warn('OpenAI 账号登录没成:', err);
+      this.lastError = textOf(err);
       status = 400;
       message = t('callbackFailed', { reason: this.lastError });
     }
@@ -442,8 +470,9 @@ export class Account {
     reply(status, message);
   }
 
-  /** 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存 */
+  /** 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存；点登录之后退出过的作废 */
   private async complete(pending: Pending, params: URLSearchParams): Promise<void> {
+    if (pending.signOuts !== this.signOuts) throw new TextError(t('callbackStale'));
     const error = params.get('error');
     if (error) throw new TextError(t('loginDenied', { error }));
     const code = params.get('code');
@@ -460,43 +489,41 @@ export class Account {
       },
       this.authSignal(),
     );
-    const claims = claimsOf((body as { id_token?: unknown } | undefined)?.id_token);
+    const claims = claimsOf(body.id_token);
     const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     if (claims.nonce !== pending.nonce || !audience.includes(clientId) || !text(claims.sub)) {
       throw new TextError(t('idTokenInvalid'));
     }
     const session = sessionOf(body);
     // 授予的范围与请求的相同时应答可以不写 scope（RFC 6749 第 5.1 节）
-    const scope = (body as { scope?: unknown }).scope;
+    const { scope } = body;
     if (!(typeof scope === 'string' ? scope : SCOPE).split(' ').includes(PLAN_SCOPE)) {
       throw new TextError(t('loginNoPlanScope'));
     }
-    const email = text(claims.email);
-    await this.save({ hostId: (this.creds as Credentials).hostId, clientId, ...(email ? { email } : {}), session });
+    await this.save({ hostId: (this.creds as Credentials).hostId, clientId, email: text(claims.email), session });
     this.deps.logger.info('OpenAI 账号已登录');
   }
 
   /**
-   * 退出登录：吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的请求随之中止）都清掉
-   * 本地的令牌、留下登记信息，先清内存再写盘，写不进时报存不了凭据、本地照样已退出；停下时 close 等这次写盘落定。交回远端
-   * 确认吊销了没有
+   * 退出登录：作废排在后面的登录回调，吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的
+   * 请求随之中止）都清掉本地的令牌、留下登记信息，先清内存再写盘，写不进时报存不了凭据、本地照样已退出；之前没写进文件的这时
+   * 同样再写。停下时 close 等这次写盘落定。交回远端确认吊销了没有
    */
   async signOut(): Promise<boolean> {
     const signedOut = this.exclusive(async () => {
       this.cancel();
+      this.signOuts++;
       this.expired = false;
       const creds = this.creds;
-      if (!creds?.session || !creds.clientId) return true;
-      let revoked = false;
-      try {
-        await this.revoke(creds.clientId, creds.session.refreshToken);
-        revoked = true;
-      } catch (err) {
-        this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
+      let revoked = true;
+      if (creds?.session && creds.clientId) {
+        await this.revoke(creds.clientId, creds.session.refreshToken).catch(err => {
+          revoked = false;
+          this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
+        });
+        this.creds = { ...creds, session: undefined };
       }
-      const { session: _dropped, ...registration } = creds;
-      this.creds = registration;
-      await this.save(registration);
+      await this.sync();
       return revoked;
     });
     // 排队之外更新：更新要取模型列表，可能要续期，续期也排这一队。写不进凭据时本地已经退出，同样要撤下模型
@@ -515,7 +542,7 @@ export class Account {
       await config.body?.cancel();
       throw new Error(`OpenID 配置 ${config.status}`);
     }
-    const endpoint = text(((await config.json()) as { revocation_endpoint?: unknown }).revocation_endpoint);
+    const endpoint = text(record(await config.json()).revocation_endpoint);
     if (!endpoint?.startsWith(`${AUTH}/`)) throw new Error(`OpenID 配置里的吊销地址不在登录服务上: ${endpoint}`);
     const res = await this.deps.network.fetchFixed(endpoint, {
       method: 'POST',

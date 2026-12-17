@@ -5,9 +5,12 @@ import {
   IDLE_TIMEOUT_MAX_MS,
   LLMCapabilities,
   type LLMCapability,
+  type LLMModel,
   llm,
+  ModelHandle,
   metered,
   retrying,
+  serialRefresh,
   type ThinkingLevels,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
@@ -17,8 +20,8 @@ import { type PageHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
-import { Account, RESOURCE } from './account.js';
-import { AccountModel, ResponsesClient } from './responses.js';
+import { Account, jsonOf, RESOURCE, record } from './account.js';
+import { ResponsesClient } from './responses.js';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -45,7 +48,7 @@ interface ModelInfo {
  * 的），后台调用取最浅的
  */
 function modelOf(raw: unknown): ModelInfo | 'hidden' | undefined {
-  const info = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const info = record(raw);
   if (info.visibility !== 'list' || typeof info.slug !== 'string' || !info.slug) return 'hidden';
   const contextLength = info.context_window;
   if (!Number.isSafeInteger(contextLength) || (contextLength as number) <= 0) return undefined;
@@ -132,7 +135,7 @@ async function apply(caps: Caps): Promise<void> {
   /** 登记着的条目：模型 id → 撤回 */
   const registered = new Map<string, () => void>();
 
-  /** 账号的模型列表：没登录时为空；取不到、认不出时抛错 */
+  /** 账号的模型列表：没登录时为空；取不到（含读到一半断开）、认不出时抛错 */
   async function fetchModels(): Promise<ModelInfo[]> {
     if (account.state !== 'signedIn') return [];
     const token = await account.token();
@@ -144,7 +147,7 @@ async function apply(caps: Caps): Promise<void> {
       await res.body?.cancel();
       throw new TextError(t('modelsFailed', { status: res.status }));
     }
-    const list = ((await res.json().catch(() => undefined)) as { models?: unknown } | undefined)?.models;
+    const list = jsonOf(await res.text()).models;
     if (!Array.isArray(list)) throw new TextError(t('modelsMalformed'));
     return list.flatMap(raw => {
       const model = modelOf(raw);
@@ -157,47 +160,44 @@ async function apply(caps: Caps): Promise<void> {
    * 按账号现在的模型列表增删条目，交回差异。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样
    * 留着（没登录时列表为空，条目全部撤下）
    */
-  let syncing: Promise<unknown> = Promise.resolve();
-  function syncModels(): ReturnType<AccountModel['refresh']> {
-    const run = syncing.then(async () => {
-      const next = await fetchModels();
-      signal.throwIfAborted();
-      const ids = new Set(next.map(model => model.id));
-      const removed = [...registered.keys()].filter(id => !ids.has(id));
-      for (const id of removed) {
-        registered.get(id)?.();
-        registered.delete(id);
-      }
-      const added: string[] = [];
-      for (const model of next) {
-        if (registered.has(model.id)) continue;
-        const handle = new AccountModel(
-          client,
-          model.id,
-          instance,
-          model.contextLength,
-          model.capabilities,
-          model.thinking,
-          syncModels,
-        );
-        const withdraw = caps.provide.use(llm, metered(retrying(handle, caps.events.use, signal), caps.events.use), {
-          label: `OpenAI (ChatGPT) / ${model.id}`,
-          entryId: `${instance}/${model.id}`,
-        });
-        registered.set(model.id, withdraw);
-        added.push(model.id);
-      }
-      if (added.length || removed.length) {
-        log.info(`OpenAI 账号的模型条目：+${added.length} / -${removed.length} / 现共 ${registered.size}`);
-      }
-      return { added, removed, total: registered.size };
-    });
-    syncing = run.catch(() => {});
-    return run;
-  }
+  const syncModels: NonNullable<LLMModel['refresh']> = serialRefresh(async () => {
+    const next = await fetchModels();
+    signal.throwIfAborted();
+    const ids = new Set(next.map(model => model.id));
+    const removed = [...registered.keys()].filter(id => !ids.has(id));
+    for (const id of removed) {
+      registered.get(id)?.();
+      registered.delete(id);
+    }
+    const added: string[] = [];
+    for (const model of next) {
+      if (registered.has(model.id)) continue;
+      // 订阅额度下不发输出上限，模型列表也不报
+      const handle = new ModelHandle(
+        client,
+        model.id,
+        instance,
+        model.contextLength,
+        undefined,
+        model.capabilities,
+        model.thinking,
+        syncModels,
+      );
+      const withdraw = caps.provide.use(llm, metered(retrying(handle, caps.events.use, signal), caps.events.use), {
+        label: `OpenAI (ChatGPT) / ${model.id}`,
+        entryId: `${instance}/${model.id}`,
+      });
+      registered.set(model.id, withdraw);
+      added.push(model.id);
+    }
+    if (added.length || removed.length) {
+      log.info(`OpenAI 账号的模型条目：+${added.length} / -${removed.length} / 现共 ${registered.size}`);
+    }
+    return { added, removed, total: registered.size };
+  });
 
   if (account.state === 'signedIn') {
-    // 取不到列表时先不登记，插件照常运行：账号页上能重新登录，模型条目的刷新也能再取
+    // 取不到列表时先不登记，插件照常运行：一个条目都没有就没有条目的刷新可用，要重载插件或在账号页重新登录才再取
     await syncModels().catch(err => {
       signal.throwIfAborted();
       log.warn('取不到 OpenAI 账号的模型列表，先不登记模型:', err);

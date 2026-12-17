@@ -46,7 +46,7 @@ export class ModelHandle implements LLMModel {
     readonly id: string,
     readonly providerId: string,
     readonly contextLength: number,
-    readonly maxOutputTokens: number,
+    readonly maxOutputTokens: number | undefined,
     readonly capabilities: readonly LLMCapability[],
     readonly thinking: LLMModel['thinking'],
     readonly refresh?: LLMModel['refresh'],

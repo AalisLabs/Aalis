@@ -177,6 +177,15 @@ function stalled(signal?: AbortSignal): Response {
   return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
 }
 
+/** 应答头与半截正文之后连接断开 */
+const broken = () =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      start: controller => controller.enqueue(encoder.encode('{"access_')),
+      pull: controller => controller.error(new TypeError('terminated')),
+    }),
+  );
+
 /** 一直不应答，请求被中止时按中止原因失败 */
 const held = (sent: Sent) =>
   new Promise<Response>((_, reject) => sent.signal?.addEventListener('abort', () => reject(sent.signal?.reason)));
@@ -483,10 +492,12 @@ describe('登记模型', () => {
     ]);
   });
 
-  it('取模型列表失败（非 2xx、认不出）：插件照常运行，不登记，告警写明原因', async () => {
+  it('取模型列表失败（非 2xx、认不出、读到一半断开）：插件照常运行，不登记，告警写明原因', async () => {
     const cases: Array<[() => Response, string]> = [
       [() => new Response('down', { status: 500 }), '取账号的模型列表失败（500）'],
       [() => Response.json({ data: [] }), '账号的模型列表认不出'],
+      [() => new Response('<html>'), '账号的模型列表认不出'],
+      [broken, 'terminated'],
     ];
     for (const [models, reason] of cases) {
       const { app, handles, logs } = await start({
@@ -673,6 +684,33 @@ describe('请求体', () => {
     expect(String(error)).toContain('图片全部获取失败（共 1 张）');
     expect(responsesOf(sent)).toHaveLength(1);
   });
+
+  it('要求必须带图时按整个请求判：一条消息的图都没留下、别的消息留下了，照样发；全部消息的都没留下才不发', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+    const look = (image: string) => ({ role: 'user' as const, content: '看图', images: [image] });
+    const bmp = look('data:image/bmp;base64,AAAA');
+    const png = look('data:image/png;base64,AAAA');
+
+    await collect(first(handles()), { messages: [bmp, png], requireImages: true });
+    await collect(first(handles()), { messages: [{ ...png, content: '' }], requireImages: true });
+    const { error } = await outcome(collect(first(handles()), { messages: [bmp, bmp], requireImages: true }));
+
+    expect(responsesOf(sent)).toHaveLength(2);
+    expect(responsesOf(sent)[1].json?.input).toEqual([
+      { role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA' }] },
+    ]);
+    expect(responsesOf(sent)[0].json?.input).toEqual([
+      { role: 'user', content: '看图' },
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '看图' },
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA' },
+        ],
+      },
+    ]);
+    expect(String(error)).toContain('图片全部获取失败（共 2 张）');
+  });
 });
 
 describe('流式回复', () => {
@@ -769,13 +807,13 @@ describe('流式回复', () => {
     expect(reply).toMatchObject({ content: '你好', finishReason: 'stop', replay: { format: 'openai-responses' } });
   });
 
-  it('SSE：CRLF 换行照样认；认不出的一段报错；流在一段中间结束的不算结局，报回复没收完', async () => {
+  it('SSE：CRLF 换行照样认，没有 data 行的一段跳过；认不出的一段报错；流在一段中间结束的不算结局，报回复没收完', async () => {
     const { app, handles, state } = await start({ credentials: signedIn() });
     restore.push(skipRetryWaits(app));
     const crlf = textReply(['好'])
       .map(e => `event: ${String(e.type)}\r\ndata: ${JSON.stringify(e)}\r\n\r\n`)
       .join('');
-    state.reply = () => new Response(crlf);
+    state.reply = () => new Response(`: keepalive\r\n\r\n${crlf}`);
     expect(textOf(await collect(first(handles()), ASK))).toBe('好');
 
     state.reply = () => new Response('data: {oops\n\n');
@@ -802,7 +840,7 @@ describe('流式回复', () => {
     expect(String(error)).toContain('上游说明：bad prompt');
   });
 
-  it('因内容过滤停下：结束原因为 content_filter；用量没给总数时按两项相加；没有输出条目时不带 replay', async () => {
+  it('因内容过滤停下：结束原因为 content_filter；用量没给总数时按两项相加，写缓存的数认不出时不带；没有输出条目时不带 replay', async () => {
     const { handles, state } = await start({ credentials: signedIn() });
     state.reply = () =>
       sse([
@@ -812,7 +850,7 @@ describe('流式回复', () => {
             status: 'incomplete',
             incomplete_details: { reason: 'content_filter' },
             output: [],
-            usage: { input_tokens: 3, output_tokens: 2 },
+            usage: { input_tokens: 3, output_tokens: 2, input_tokens_details: { cache_write_tokens: -1 } },
           },
         },
       ]);
@@ -820,7 +858,7 @@ describe('流式回复', () => {
     const done = doneOf(await collect(first(handles()), ASK));
 
     expect(done?.finishReason).toBe('content_filter');
-    expect(done?.usage).toMatchObject({ promptTokens: 3, completionTokens: 2, totalTokens: 5 });
+    expect(done?.usage).toStrictEqual({ promptTokens: 3, completionTokens: 2, totalTokens: 5 });
     expect(done?.replay).toBeUndefined();
   });
 
@@ -1006,8 +1044,8 @@ describe('出错', () => {
     }
   });
 
-  it('别的非 2xx：写状态码并附上游说明，不重发', async () => {
-    const { handles, state, sent } = await start({ credentials: signedIn() });
+  it('别的非 2xx：写状态码并附上游说明，不重发，记一条告警', async () => {
+    const { handles, state, sent, logs } = await start({ credentials: signedIn() });
     state.reply = () => Response.json({ error: { message: 'bad input' } }, { status: 400 });
 
     const { error } = await outcome(collect(first(handles()), ASK));
@@ -1016,6 +1054,10 @@ describe('出错', () => {
     expect(String(error)).toContain('上游说明：bad input');
     expect(isTransient(error)).toBe(false);
     expect(responsesOf(sent)).toHaveLength(1);
+    expect(logs.filter(log => log.level === 'warn' && log.message.includes('bad input'))).toHaveLength(1);
+
+    state.reply = () => new Response(' \n ', { status: 400 });
+    expect(String((await outcome(collect(first(handles()), ASK))).error)).toContain('详情见日志');
   });
 
   it('调用方中止：按调用方的原因抛出，不当成请求失败记', async () => {
@@ -1210,10 +1252,11 @@ describe('令牌', () => {
     'refresh_token_expired',
     'refresh_token_invalidated',
     'refresh_token_reused',
-  ])('续期被拒（%s）：登录失效，请求报要重新登录，模型随后撤下，凭据只留登记信息', async code => {
+    { code: 'refresh_token_reused', message: 'already used' },
+  ])('续期被拒（error 为 %j）：登录失效，请求报要重新登录，模型随后撤下，凭据只留登记信息', async refusal => {
     const { handles, state, stored, pages } = await start({ credentials: signedIn() });
     expireSoon();
-    state.token = () => Response.json({ error: code }, { status: 400 });
+    state.token = () => Response.json({ error: refusal }, { status: 400 });
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
@@ -1330,25 +1373,40 @@ describe('令牌', () => {
     expect((await statusOf(pages)).状态).toBe('已登录');
   });
 
-  it('连不上登录服务：续期报可以重发的错', async () => {
-    const { handles, state } = await start({ credentials: signedIn() });
+  it.each<[string, () => Response, string]>([
+    [
+      '连不上登录服务',
+      () => {
+        throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:7890') });
+      },
+      'ECONNREFUSED',
+    ],
+    ['登录服务的应答读到一半断开', broken, 'terminated'],
+  ])('%s：续期报可以重发的错，凭据不动，日志里有一条写明原因', async (_what, answer, reason) => {
+    const credentials = signedIn();
+    const { handles, state, stored, logs } = await start({ credentials });
     expireSoon();
-    state.token = () => {
-      throw new TypeError('fetch failed');
-    };
+    state.token = answer;
 
     const { error } = await outcome(refreshOf(first(handles())));
 
     expect(isTransient(error)).toBe(true);
+    expect(String(error)).toContain('连不上 OpenAI 的登录服务，详情见日志');
+    expect(stored()).toEqual(credentials);
+    expect(logs.filter(log => log.level === 'warn' && log.message.includes(reason))).toHaveLength(1);
   });
 
-  it('续期应答没给新的长期令牌：沿用原来的；有效期没给或不是正数：报错、凭据不动', async () => {
+  it('续期应答没给新的长期令牌：沿用原来的；有效期没给、不是正数或应答不是 JSON：报错、凭据不动', async () => {
     const credentials = signedIn();
     const { handles, state, stored } = await start({ credentials });
     expireSoon();
 
-    for (const expiry of [{}, { expires_in: 0 }]) {
-      state.token = () => Response.json({ access_token: 'at-2', refresh_token: 'rt-2', ...expiry });
+    for (const answer of [
+      () => Response.json({ access_token: 'at-2', refresh_token: 'rt-2' }),
+      () => Response.json({ access_token: 'at-2', refresh_token: 'rt-2', expires_in: 0 }),
+      () => new Response('<html>'),
+    ]) {
+      state.token = answer;
       const malformed = await outcome(refreshOf(first(handles())));
 
       expect(String(malformed.error)).toContain('有效期');
@@ -1378,9 +1436,9 @@ describe('令牌', () => {
     expect(responsesOf(sent).at(-1)?.headers.get('authorization')).toBe('Bearer aZ09-._~+/at==');
   });
 
-  it('续期换来的令牌写不进凭据文件：报存不了凭据，新令牌留在内存里照样用，再续期用换来的长期令牌', async () => {
+  it('续期换来的令牌写不进凭据文件：报存不了凭据，原因在日志里记一条，新令牌留在内存里照样用，再续期用换来的长期令牌', async () => {
     let failNext = false;
-    const { handles, sent, state, stored } = await start({
+    const { handles, sent, state, stored, logs } = await start({
       credentials: signedIn(),
       failWrite: () => {
         const fail = failNext;
@@ -1395,6 +1453,7 @@ describe('令牌', () => {
 
     expect(String(error)).toContain('存不了');
     expect(isTransient(error)).toBe(false);
+    expect(logs.filter(log => log.message.includes('ENOSPC'))).toHaveLength(1);
     expect(stored().session.refreshToken).toBe('rt-1');
     await collect(first(handles()), ASK);
     expect(responsesOf(sent).at(-1)?.headers.get('authorization')).toBe('Bearer at-2');
@@ -1425,6 +1484,56 @@ describe('令牌', () => {
     expect((await statusOf(pages)).状态).toBe('登录失效了，要重新登录');
     await vi.waitFor(() => expect(handles()).toEqual([]));
     expect(stored().session).toMatchObject({ refreshToken: 'rt-1' });
+  });
+
+  it('续期换来的令牌写不进凭据文件、之后插件重载：停下时再写一次，重载后照样已登录', async () => {
+    let full = false;
+    const { app, handles, state, stored, pages } = await start({ credentials: signedIn(), failWrite: () => full });
+    expireSoon();
+    full = true;
+    await outcome(refreshOf(first(handles())));
+    full = false;
+    // 服务端已作废换下来的长期令牌
+    state.token = request =>
+      request.form?.refresh_token === 'rt-1'
+        ? Response.json({ error: 'refresh_token_reused' }, { status: 400 })
+        : Response.json(tokenBody({ access_token: 'at-3', refresh_token: 'rt-3' }));
+
+    await app.plugins.reload(account.name, { config: { timeout: 60 } });
+
+    expect(stored().session).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
+    expect((await statusOf(pages)).状态).toBe('已登录');
+  });
+
+  it('停下时再写一次凭据仍写不进：记 warn，照常停下', async () => {
+    let full = false;
+    const { app, handles, writes, logs } = await start({ credentials: signedIn(), failWrite: () => full });
+    expireSoon();
+    full = true;
+    await outcome(refreshOf(first(handles())));
+    const before = writes.length;
+    const logged = logs.length;
+
+    await app.plugins.disable(account.name);
+
+    expect(writes).toHaveLength(before + 1);
+    expect(app.plugins.getPlugin(account.name)?.state).toBe('disabled');
+    const problems = logs.slice(logged).filter(log => log.level === 'warn' || log.level === 'error');
+    expect(problems.map(log => log.level)).toEqual(['warn']);
+    expect(problems[0].message).toContain('ENOSPC');
+  });
+
+  it('凭据都写进去了的，停下时不再写', async () => {
+    const { app, handles, writes } = await start({ credentials: signedIn() });
+    await app.plugins.reload(account.name, { config: { timeout: 60 } });
+    expect(writes).toEqual([]);
+    expireSoon();
+    await refreshOf(first(handles()));
+    expect(writes).toHaveLength(1);
+
+    await app.plugins.disable(account.name);
+
+    expect(writes).toHaveLength(1);
   });
 
   it('续期请求在途时插件重载：等应答到了、存好再关，重载后续期用换来的长期令牌', async () => {
@@ -1467,13 +1576,20 @@ describe('令牌', () => {
     expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(false);
   });
 
-  it('停下时续期迟迟不落定：等满上限就关，记一条告警', async () => {
-    const { app, handles, sent, state, logs } = await start({ credentials: signedIn() });
+  it('停下时续期迟迟不落定：等满上限就关，记一条告警，之前没写进文件的凭据这时不补写', async () => {
+    let full = true;
+    const { app, handles, sent, state, logs, writes } = await start({
+      credentials: signedIn(),
+      failWrite: () => full,
+    });
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    vi.setSystemTime(Date.now() + 56 * 60_000);
+    await outcome(refreshOf(first(handles())));
+    full = false;
     vi.setSystemTime(Date.now() + 56 * 60_000);
     state.token = () => new Promise<Response>(() => {});
     void outcome(collect(first(handles()), ASK));
-    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+    await vi.waitFor(() => expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(2));
 
     const disabled = app.plugins.disable(account.name);
     await vi.waitFor(() => expect(app.plugins.getPlugin(account.name)?.state).toBe('deactivating'));
@@ -1481,6 +1597,7 @@ describe('令牌', () => {
     await disabled;
 
     expect(logs.some(log => log.level === 'warn' && log.message.includes('不再等'))).toBe(true);
+    expect(writes).toHaveLength(1);
   });
 
   it('令牌、长期令牌与 code_verifier 不进日志、账号页与报错', async () => {
@@ -1727,6 +1844,123 @@ describe('账号页', () => {
     expect((await statusOf(pages)).上次登录).toBeUndefined();
   });
 
+  /** 续期挂着，先前那次登录的回调与 behind 依次排在它后面；release 放开续期 */
+  async function queued(behind: (pages: ReturnType<typeof pageHost>) => unknown, callbackFirst: boolean) {
+    const started = await start({ credentials: signedIn() });
+    const { handles, sent, state, pages } = started;
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    const servers = watchServers();
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    vi.setSystemTime(Date.now() + 56 * 60_000);
+    let release = () => {};
+    const gate = new Promise<void>(r => (release = r));
+    state.token = async request => {
+      if (request.form?.grant_type === 'refresh_token') {
+        await gate;
+        return Response.json(tokenBody());
+      }
+      return Response.json(
+        tokenBody({
+          access_token: 'at-login',
+          refresh_token: 'rt-login',
+          id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }),
+        }),
+      );
+    };
+    const request = outcome(collect(first(handles()), ASK));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+    let arrived = false;
+    servers[0].once('request', () => {
+      arrived = true;
+    });
+    const back = async () => {
+      const answered = callback(authorize, { code: 'code-1', state: q.state });
+      await vi.waitFor(() => expect(arrived).toBe(true));
+      return { answered };
+    };
+    const early = callbackFirst ? await back() : undefined;
+    const done = behind(pages);
+    const { answered } = early ?? (await back());
+    release();
+    const [reply] = await Promise.all([answered, request, done]);
+    return { ...started, reply };
+  }
+
+  it('点了退出登录、先前那次登录的回调才回来，两样都排在一次续期后面：不换令牌，回调页说链接过期，退出之后还没登录；再点登录照常', async () => {
+    const { reply, sent, state, stored, pages } = await queued(host => host.act(PAGE, 'openaiSignOut'), false);
+
+    expect(reply.status).toBe(400);
+    expect(await reply.text()).toContain('这个登录链接已经用过或过期了');
+    expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(false);
+    expect(stored().session).toBeUndefined();
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () =>
+      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }) }));
+    expect((await callback(authorize, { code: 'code-2', state: q.state })).status).toBe(200);
+    expect((await statusOf(pages)).状态).toBe('已登录');
+  });
+
+  it('登录的回调回来了、还在排队时 10 分钟到了：照常换令牌、登录成功', async () => {
+    const { reply, stored, pages } = await queued(() => vi.advanceTimersByTime(10 * 60_000), true);
+
+    expect(reply.status).toBe(200);
+    expect(stored().session).toMatchObject({ accessToken: 'at-login' });
+    expect(await statusOf(pages)).toMatchObject({ 状态: '已登录' });
+  });
+
+  it('登录换来的令牌写不进凭据文件：回调页报存不了凭据，原因在日志里记一条，登录不算成', async () => {
+    let full = false;
+    const { pages, state, logs, handles } = await start({ failWrite: () => full });
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () =>
+      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: q.nonce }) }));
+    full = true;
+
+    const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_new' });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('存不了 OpenAI 账号的凭据');
+    expect(logs.filter(log => log.message.includes('ENOSPC'))).toHaveLength(1);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+    expect(handles()).toEqual([]);
+  });
+
+  it('登录服务的应答读到一半断开：回调页与上次登录写连不上登录服务，原因在日志里记一条', async () => {
+    const { pages, state, logs } = await start();
+    const authorize = await signIn(pages);
+    state.token = broken;
+
+    const res = await callback(authorize, {
+      code: 'code-1',
+      state: authorize.searchParams.get('state') ?? '',
+      client_id: 'oaiapp_new',
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('连不上 OpenAI 的登录服务');
+    expect(String((await statusOf(pages)).上次登录)).toContain('连不上 OpenAI 的登录服务');
+    expect(logs.filter(log => log.message.includes('terminated'))).toHaveLength(1);
+  });
+
+  it('第一次点登录时本机标识写不进凭据文件：回执报存不了凭据，原因在日志里记一条；再点一次照样存下', async () => {
+    let full = true;
+    const { pages, logs, stored } = await start({ failWrite: () => full });
+
+    const reply = await pages.act(PAGE, 'openaiSignIn');
+    expect(reply.status).toBe(500);
+    expect(String(plain(replyOf(reply)))).toContain('存不了');
+    expect(logs.filter(log => log.message.includes('ENOSPC'))).toHaveLength(1);
+
+    full = false;
+    const authorize = await signIn(pages);
+    expect(stored()).toEqual({ hostId: authorize.searchParams.get('ext_agent_host_id') });
+  });
+
   it('回调口收到解析不了的请求目标（如 //%zz）：回 404，照样等着登录', async () => {
     const { pages } = await start();
     const port = Number(new URL((await signIn(pages)).searchParams.get('redirect_uri') ?? '').port);
@@ -1947,18 +2181,23 @@ describe('账号页', () => {
     await vi.waitFor(() => expect(pages.invalidations.length).toBeGreaterThan(before));
   });
 
-  it('回调换令牌途中插件停用：换令牌的请求随之停下，停用不等它', async () => {
+  it.each<[string, (sent: Sent) => Response | Promise<Response>]>([
+    ['还没应答', held],
+    ['应答读到一半', sent => stalled(sent.signal)],
+  ])('回调换令牌途中（%s）插件停用：换令牌的请求随之停下，停用不等它，不说连不上登录服务', async (_when, answer) => {
     const { app, pages, sent, state } = await start();
     const authorize = await signIn(pages);
     const q = Object.fromEntries(authorize.searchParams);
-    state.token = held;
+    state.token = answer;
     const answered = callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_new' });
     await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(true));
 
     await app.plugins.disable(account.name);
 
     expect(sent.find(s => s.form?.grant_type === 'authorization_code')?.signal?.aborted).toBe(true);
-    expect((await answered).status).toBe(400);
+    const res = await answered;
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain('连不上');
   });
 
   it('插件停下时等着的回调口一起关掉', async () => {
@@ -2025,9 +2264,9 @@ describe('账号页', () => {
     expect(String(plain(replyOf(reply)))).toContain('ChatGPT');
   });
 
-  it('退出登录时凭据文件写不进：回执报存不了凭据，本地照样已退出：模型撤下，之后调模型报还没登录、请求不发出', async () => {
+  it('退出登录时凭据文件写不进：回执报存不了凭据，原因在日志里记一条，本地照样已退出：模型撤下，之后调模型报还没登录、请求不发出', async () => {
     let full = false;
-    const { pages, sent, handles } = await start({ credentials: signedIn(), failWrite: () => full });
+    const { pages, sent, handles, logs } = await start({ credentials: signedIn(), failWrite: () => full });
     const handle = first(handles());
     full = true;
 
@@ -2035,11 +2274,46 @@ describe('账号页', () => {
 
     expect(reply.status).toBe(500);
     expect(String(plain(replyOf(reply)))).toContain('存不了');
+    expect(logs.filter(log => log.message.includes('ENOSPC'))).toHaveLength(1);
     expect(sent.some(s => s.url === 'https://auth.openai.com/oauth/revoke')).toBe(true);
     expect(handles()).toEqual([]);
     expect(String((await outcome(collect(handle, ASK))).error)).toContain('还没登录');
     expect(responsesOf(sent)).toEqual([]);
     expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('退出登录时凭据文件写不进，之后再点退出登录：文件里还留着令牌就再写，写不进照旧报存不了，写进去才报已退出；重载后还没登录', async () => {
+    let full = false;
+    const { app, pages, stored } = await start({ credentials: signedIn(), failWrite: () => full });
+    full = true;
+    await pages.act(PAGE, 'openaiSignOut');
+
+    const again = await pages.act(PAGE, 'openaiSignOut');
+    expect(again.status).toBe(500);
+    expect(String(plain(replyOf(again)))).toContain('存不了');
+    expect(stored().session).toBeDefined();
+
+    full = false;
+    const last = await pages.act(PAGE, 'openaiSignOut');
+    expect(last.status).toBe(200);
+    expect(plain(replyOf(last))).toBe('已退出登录');
+    expect(stored().session).toBeUndefined();
+    await app.plugins.reload(account.name, { config: { timeout: 60 } });
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('续期被判失效、凭据文件写不进，之后点退出登录：把作废的令牌从文件里清掉', async () => {
+    let full = false;
+    const { handles, state, stored, pages } = await start({ credentials: signedIn(), failWrite: () => full });
+    expireSoon();
+    full = true;
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    await outcome(refreshOf(first(handles())));
+    full = false;
+
+    expect((await pages.act(PAGE, 'openaiSignOut')).status).toBe(200);
+
+    expect(stored().session).toBeUndefined();
   });
 
   it('吊销地址不在登录服务上：不把长期令牌发过去，本地照样退出，回执写明远端没确认', async () => {

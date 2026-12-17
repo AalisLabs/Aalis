@@ -3,13 +3,11 @@
 //
 // 一个 Direct Upload 的 Pages 项目装全部作品：每件作品发到与作品同名的分支，网址是这个分支的别名
 // https://<作品名>.<项目的子域>，一件作品一个源（浏览器按源隔开脚本与本地存储）。同名的再发是在同一个分支上建新部署，别名
-// 随之指过去，新部署成功后删掉这件作品更早的部署（每个部署另有自己的网址，不删的话旧内容照样能打开）。下线删掉这个分支上的
-// 全部部署，网址随之打不开。生产分支不发作品：发到它上面会换掉项目的主站，网址也不是分支别名。
+// 随之指过去，新部署成功后删掉这件作品更早的部署。下线删掉这个分支上的全部部署，网址随之打不开。生产分支不发作品：发到它
+// 上面会换掉项目的主站，网址也不是分支别名。
 //
-// 发一次：读远端状态 → 取上传凭据 → 传文件 → 建部署 → 等部署落定。建部署是提交点：之前调用方中止、插件停用或重载都放弃、
-// 不建；之后等部署落定，落在失败、取消或跳过时报没成功，成功或等满时限、中止、读状态失败时按发布成功交回网址与新建的
-// 部署（作为版本）。文件在资产存储里的键每次都随机取：服务端不核对键与内容、同一个键以第一次写入为准，按内容算的键别人能
-// 预先算出、抢先传别的内容上去。键不复用，所以不登记已传的键，也不先问缺哪些。
+// 发一次：读远端状态 → 取上传凭据 → 传文件 → 建部署 → 等部署落定。文件在资产存储里的键每次都随机取：服务端不核对键与内容、
+// 同一个键以第一次写入为准，按内容算的键别人能预先算出、抢先传别的内容上去。键不复用，所以不登记已传的键，也不先问缺哪些。
 // 令牌只进发往 API 的请求头；Cloudflare 回的错误原文交出去之前去掉令牌与上传凭据。
 // ============================================================
 
@@ -24,7 +22,7 @@ import {
   worksSite,
 } from '@aalis/api-publish';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
+import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { t } from './texts.js';
 
@@ -70,6 +68,7 @@ const configSchema = defineConfig({
     label: t('apiBaseLabel'),
     format: 'base-url',
     pattern: '[^/]$',
+    onInvalid: 'error',
     default: 'https://api.cloudflare.com/client/v4',
     description: t('apiBaseDescription'),
   },
@@ -83,10 +82,8 @@ const DEPLOY_TIMEOUT_MS = 120_000;
 
 interface Deployment {
   id: string;
-  environment?: string;
   /** 只有分支上最新一次成功的部署带分支别名，更早的是 null */
   aliases?: string[] | null;
-  created_on?: string;
   modified_on?: string;
   deployment_trigger?: { metadata?: { branch?: string } };
   latest_stage?: { name?: string; status?: string };
@@ -102,6 +99,9 @@ interface PageInfo {
 }
 
 const filled = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/** Cloudflare 明确回了失败：应答是它的写法、success 为 false，不是网关回的（HTTP 502、504 这类） */
+class Refused extends Error {}
 
 /** 等 promise 落定；signal 先结束时随即按它的原因抛出，promise 照旧做完 */
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -120,7 +120,7 @@ const pending = (d: Deployment) =>
 function pagesSite(
   cfg: ConfigOf<typeof configSchema>,
   net: Pick<Network, 'fetchFixed'>,
-  activation: AbortSignal,
+  { signal: activation, onDispose }: Pick<LifecycleCap, 'signal' | 'onDispose'>,
   log: Logger,
 ): WorksSite {
   const project = `${cfg.apiBase}/accounts/${cfg.accountId}/pages/projects/${cfg.projectName}`;
@@ -129,7 +129,14 @@ function pagesSite(
   /** 一次操作的中止信号：调用方的与这次激活的合起来，插件停用或重载时在途的操作随之停下 */
   const signalOf = (signal?: AbortSignal) => (signal ? AbortSignal.any([signal, activation]) : activation);
 
-  /** 发一个请求，交回应答里的 result；不成时抛错，原因带上 Cloudflare 回的（去掉令牌与这次用的凭据） */
+  /** 在途的建部署都有结果时落定：停下时等它，网络服务等本插件关完才关，请求不会被掐断 */
+  let creating = Promise.resolve();
+  onDispose(() => creating);
+
+  /**
+   * 发一个请求，交回应答里的 result。没收全应答（中止、超时、断开）照实抛；收全了不成时抛错，原因带上 Cloudflare 回的（去掉
+   * 令牌与这次用的凭据），它明确回了失败的抛 Refused。正文不是 JSON 的当没有内容
+   */
   async function call<T>(
     step: string,
     url: string,
@@ -144,15 +151,20 @@ function pagesSite(
       headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${credential}` },
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    const body = (await response.json().catch(() => undefined)) as
+    const raw = await response.text();
+    let body:
       | { success?: boolean; result?: T; result_info?: PageInfo; errors?: Array<{ code?: number; message?: string }> }
       | undefined;
+    try {
+      body = JSON.parse(raw);
+    } catch {}
     if (response.ok && body?.success) {
       if (pageInfo) Object.assign(pageInfo, body.result_info);
       return body.result as T;
     }
     const reasons = body?.errors?.map(e => [e.code, e.message].filter(Boolean).join(' ')).join('；');
-    throw new Error(
+    const Failure = body?.success === false && response.status <= 500 ? Refused : Error;
+    throw new Failure(
       `Cloudflare ${step}失败（HTTP ${response.status}）：${reasons || response.statusText}`
         .replaceAll(cfg.apiToken, '<令牌>')
         .replaceAll(credential, '<令牌>'),
@@ -221,19 +233,15 @@ function pagesSite(
         const match = /^https:\/\/([a-z0-9-]+)\./.exec(alias);
         if (match && alias === workUrl(match[1]) && match[1] !== name) unsafe.add(match[1]);
       }
-      if (!name || !WORK_NAME.test(name) || name === production_branch || d.environment !== 'preview') continue;
+      if (!name || !WORK_NAME.test(name) || name === production_branch) continue;
       // 自定义域名或其他分支的别名也指向该部署，不能替它们删除。
-      if ((d.aliases ?? []).some(alias => alias !== workUrl(name))) {
-        unsafe.add(name);
-        continue;
-      }
+      if ((d.aliases ?? []).some(alias => alias !== workUrl(name))) unsafe.add(name);
       const group = byName.get(name) ?? [];
       group.push(d);
       byName.set(name, group);
     }
     // 被别的别名占着的名字整个不归到作品：作品表不列它，写操作见它在 unsafe 里就拒绝
     for (const name of unsafe) byName.delete(name);
-    for (const group of byName.values()) group.sort((a, b) => (b.created_on ?? '').localeCompare(a.created_on ?? ''));
     return { byName, unsafe, workUrl, production_branch };
   }
 
@@ -283,28 +291,17 @@ function pagesSite(
     return current;
   }
 
-  /** 隔 POLL_MS 查一次，直到部署落定（成功或别的终态）；等满 DEPLOY_TIMEOUT_MS、中止或读状态失败时抛错 */
+  /** 隔 POLL_MS 查一次，直到部署落定（成功或别的终态）；signal 结束（含到点）、读状态失败时抛错 */
   async function settled(deployment: Deployment, signal: AbortSignal): Promise<Deployment> {
-    const deadline = Date.now() + DEPLOY_TIMEOUT_MS;
     while (pending(deployment)) {
-      if (Date.now() > deadline) throw new Error(`等了 ${DEPLOY_TIMEOUT_MS / 1000} 秒还没落定`);
       await sleep(POLL_MS, undefined, { signal });
       deployment = await call<Deployment>('查部署', `${project}/deployments/${deployment.id}`, cfg.apiToken, signal);
     }
     return deployment;
   }
 
-  /**
-   * 传文件、建部署、等它落定，交回新建的部署的 id 与它成功了没有。建部署是提交点：之前 signal 中止就放弃、不建，建部署的请求
-   * 本身不接 signal（发出去了由服务端定）；之后等部署落定只为报告状态，落在别的终态报没成功，等满时限、中止或读状态失败时记
-   * 一条日志、交回没成功，不报失败
-   */
-  async function upload(
-    name: string,
-    files: readonly SiteFile[],
-    signal: AbortSignal,
-    beforeCreate: () => Promise<void>,
-  ): Promise<{ id: string; live: boolean }> {
+  /** 传文件，交回建部署用的清单：路径 → 资产键 */
+  async function upload(files: readonly SiteFile[], signal: AbortSignal): Promise<string> {
     const { jwt } =
       (await call<Record<string, unknown> | null>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal)) ?? {};
     if (typeof jwt !== 'string' || !BEARER_TOKEN.test(jwt)) throw new Error('Cloudflare 上传凭据认不出');
@@ -324,21 +321,41 @@ function pagesSite(
         })),
       ),
     });
-    const form = new FormData();
-    form.set('manifest', JSON.stringify(Object.fromEntries(keyed.map(({ file, key }) => [`/${file.path}`, key]))));
-    form.set('branch', name);
-    await beforeCreate();
+    return JSON.stringify(Object.fromEntries(keyed.map(({ file, key }) => [`/${file.path}`, key])));
+  }
+
+  /**
+   * 建部署、等它落定，交回新建的部署的 id 与它成功了没有。建部署是提交点：之前 signal 中止就放弃、不建；建部署的请求本身不接
+   * signal（发出去了由服务端定），本插件停下时等它有结果再关（见 creating），没收到明确结果的报作品可能已经上线。
+   * 之后等部署落定只为报告状态，落在别的终态报没成功，等满时限、中止或读状态失败时记一条日志、交回没成功，不报失败
+   */
+  async function deploy(name: string, manifest: string, signal: AbortSignal): Promise<{ id: string; live: boolean }> {
     signal.throwIfAborted();
-    const created = await call<Deployment | null>('建部署', `${project}/deployments`, cfg.apiToken, undefined, {
+    const form = new FormData();
+    form.set('manifest', manifest);
+    form.set('branch', name);
+    const request = call<Deployment | null>('建部署', `${project}/deployments`, cfg.apiToken, undefined, {
       method: 'POST',
       body: form,
     });
+    creating = Promise.allSettled([creating, request]).then(() => {});
+    const created = await request.catch(err => {
+      if (err instanceof Refused) throw err;
+      throw new Error(
+        `没收到 Cloudflare 的应答（${err instanceof Error ? err.message : String(err)}），这件作品可能已经上线：先看作品列表再决定要不要重发`,
+        { cause: err },
+      );
+    });
     if (!filled(created?.id)) throw new Error('Cloudflare 新建的部署认不出');
+    const limit = AbortSignal.timeout(DEPLOY_TIMEOUT_MS);
     let deployment: Deployment;
     try {
-      deployment = await settled(created, signal);
+      deployment = await settled(created, AbortSignal.any([signal, limit]));
     } catch (err) {
-      log.warn(`作品 ${name} 的部署 ${created.id} 已建好、还在部署，没等到结果，照样按发布成功交回网址:`, err);
+      log.warn(
+        `作品 ${name} 的部署 ${created.id} 已建好、还在部署，没等到结果，照样按发布成功交回网址:`,
+        limit.aborted ? `等了 ${DEPLOY_TIMEOUT_MS / 1000} 秒还没落定` : err,
+      );
       return { id: created.id, live: false };
     }
     if (successful(deployment)) return { id: created.id, live: true };
@@ -378,10 +395,9 @@ function pagesSite(
           const { group, latest, url } = await usable(name, op);
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能发布');
           if ((latest?.id ?? null) !== expectedVersion) throw new Error('作品版本已变化或已存在');
-          let older: readonly Deployment[] = [];
-          const { id, live } = await upload(name, files, op, async () => {
-            older = await unchanged(name, latest, '上传', op);
-          });
+          const manifest = await upload(files, op);
+          const older = await unchanged(name, latest, '上传', op);
+          const { id, live } = await deploy(name, manifest, op);
           // 新部署成功之后删掉更早的：旧部署各有自己的网址，不删旧内容照样能打开。删不完不算发布失败，下次更新或下线接着删
           if (live) {
             await remove(older, op).catch(err =>
@@ -398,7 +414,10 @@ function pagesSite(
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能下线');
           if (latest && latest.id !== expectedVersion) throw new Error('作品版本已变化');
           // 按这一遍列出的删，在线的那次最后删：删到一半失败时作品仍按原版本在线，再下线一次接着删
-          await remove(group.filter(d => d !== latest).reverse(), op);
+          await remove(
+            group.filter(d => d !== latest),
+            op,
+          );
           if (!latest) return;
           // 删在线的那次之前再核一次：期间别处发了新版本就停下，在线的不删
           await unchanged(name, latest, '下线', op);
@@ -417,9 +436,9 @@ export default definePlugin({
   configSchema,
   uses: { config, network, provide, lifecycle, logger },
   apply({ config, network, provide, lifecycle, logger }) {
-    const cfg = parseConfig(configSchema, config.use);
+    const cfg = parseConfig(configSchema, config.use, logger.use);
     // 令牌去掉首尾空白只在这里做一次：发请求与打码都用 pagesSite 拿到的这一份
-    const site = pagesSite({ ...cfg, apiToken: cfg.apiToken.trim() }, network.use, lifecycle.use.signal, logger.use);
+    const site = pagesSite({ ...cfg, apiToken: cfg.apiToken.trim() }, network.use, lifecycle.use, logger.use);
     provide.use(worksSite, site, { label: cfg.label || cfg.projectName });
   },
 });

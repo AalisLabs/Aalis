@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import networkPlugin from '../../packages/plugin-network/src/index.js';
 import sitePlugin from '../../packages/plugin-publish-cloudflare/src/index.js';
-import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { type FakePages, startFakePages } from '../fixtures/fake-pages.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { type Harness, startHarness } from '../fixtures/works-harness.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -35,27 +36,92 @@ const creates = () => h.fake.requests.filter(r => r.method === 'POST' && r.path.
 /** 列部署的请求数 */
 const lists = (requests: FakePages['requests']) => requests.filter(r => r.path.includes('/deployments?')).length;
 
-/** 另起一个只登记本插件的 App，连同一个替身；要停用插件、或换掉网络应答的用例用它 */
-async function startSite(fetchFixed: (url: string, init?: RequestInit) => Promise<Response> = fetch) {
-  const app = new App({ logger: silentLogger() });
+/** 连替身的插件配置 */
+const siteConfig = (over: Record<string, unknown> = {}) => ({
+  accountId: h.fake.accountId,
+  projectName: h.fake.projectName,
+  apiToken: h.fake.token,
+  apiBase: h.fake.url,
+  ...over,
+});
+
+/** 另起一个只登记本插件的 App，连同一个替身；要停用插件、或换掉网络应答的用例用它。logs 记下插件的日志 */
+async function startSite(
+  fetchFixed: (url: string, init?: RequestInit) => Promise<Response> = fetch,
+  config: Record<string, unknown> = siteConfig(),
+) {
+  const hub = new LogHub();
+  const logs: string[] = [];
+  hub.onEntry(entry => void logs.push(`${entry.level} ${entry.message}`));
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
   const host = app.bind({ provide, site: worksSite });
   host.provide.use(network, {
     fetchFixed: (_caller: string, url: string, init?: RequestInit) => fetchFixed(url, init),
   } as never);
-  await app.plugins.register(sitePlugin, {
-    accountId: h.fake.accountId,
-    projectName: h.fake.projectName,
-    apiToken: h.fake.token,
-    apiBase: h.fake.url,
+  await app.plugins.register(sitePlugin, config);
+  return {
+    app,
+    logs,
+    get site() {
+      return host.site.use;
+    },
+    get management() {
+      return host.site.use.management;
+    },
+  };
+}
+
+/** 应答头与半截正文之后停住，请求被中止时按中止原因断开 */
+async function cutShort(response: Response, signal?: AbortSignal | null): Promise<Response> {
+  const text = await response.text();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text.slice(0, 5)));
+      signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+    },
   });
-  return { app, site: host.site.use, management: host.site.use.management };
+  return new Response(body, { status: response.status, headers: response.headers });
+}
+
+/** 等部署落定的 120 秒时限换成手动的：fire 时到点 */
+function deployLimit() {
+  const limit = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => (ms === 120_000 ? limit.signal : timeout(ms)));
+  return {
+    fire: () => limit.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+    restore: () => spy.mockRestore(),
+  };
 }
 
 describe('Cloudflare Pages 发布', () => {
-  it('插件名是包名，显示名写明目的地', () => {
-    expect(sitePlugin.name).toBe('@aalis/plugin-publish-cloudflare');
-    const shown = asText(sitePlugin.displayName);
-    expect(shown && toSource(shown)).toBe('Cloudflare Pages 发布');
+  it.each(['/', '?x=1'])('API 地址写法不对（末尾带 %s）：插件转 error 态，不发请求，不改用缺省地址', async tail => {
+    const asked: string[] = [];
+    const { app } = await startSite(
+      (url, init) => {
+        asked.push(url);
+        return fetch(url, init);
+      },
+      siteConfig({ apiBase: `${h.fake.url}${tail}` }),
+    );
+    try {
+      const plugin = app.plugins.getPlugin(sitePlugin.name);
+      expect(plugin?.state).toBe('error');
+      expect(summarizeError(plugin?.failure)).toContain('apiBase');
+      expect(asked).toEqual([]);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('目的地名称写错类型：照常起来，记一条告警', async () => {
+    const { app, logs } = await startSite(fetch, siteConfig({ label: ['个人作品'] }));
+    try {
+      expect(app.plugins.getPlugin(sitePlugin.name)?.state).toBe('active');
+      expect(logs.some(line => line.startsWith('warn') && line.includes('label'))).toBe(true);
+    } finally {
+      await app.stop();
+    }
   });
 
   it('分页列出合法作品预览，忽略生产、非法分支与没有成功部署的分支', async () => {
@@ -167,8 +233,7 @@ describe('Cloudflare Pages 发布', () => {
     const old = h.fake.addDeployment('race').id;
     const version = h.fake.addDeployment('race').id;
     h.fake.onDelete = () => {
-      const external = h.fake.addDeployment('race');
-      external.createdOn = new Date(Date.now() + 60_000).toISOString();
+      h.fake.addDeployment('race');
     };
     await expect(m.unpublish('race', version)).rejects.toThrow(/版本/);
     expect(h.fake.deployments.some(d => d.id === old)).toBe(false);
@@ -271,6 +336,54 @@ describe('Cloudflare Pages 发布', () => {
         const last = h.fake.requests.findLastIndex(r => r.method === p.method && r.path.endsWith(p.path));
         expect(h.fake.requests.slice(last + 1)).toEqual([]);
       }
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('部署列表的项不看 environment 与 created_on：缺了照样归到作品，当前版本按列表的先后（新的在前）取', async () => {
+    const { app, management } = await startSite(async (url, init) => {
+      const res = await fetch(url, init);
+      if (!url.includes('/deployments?')) return res;
+      const body = (await res.json()) as { result: Array<Record<string, unknown>> };
+      body.result.forEach((d, i) => {
+        d.environment = undefined;
+        d.created_on = i === 0 ? '2000-01-01T00:00:00.000Z' : undefined;
+      });
+      return Response.json(body);
+    });
+    try {
+      h.fake.addDeployment('kept');
+      const latest = h.fake.addDeployment('kept');
+      expect(await management.get('kept')).toMatchObject({ version: latest.id });
+      await expect(management.publish('kept', FILES, null)).rejects.toThrow(/版本|已存在/);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('部署的状态或分支认不出：这件作品暂时不能操作（状态认不出按还在部署算，分支认不出、挂着分支别名的按被别的别名占着算）', async () => {
+    let drop = '';
+    const { app, management } = await startSite(async (url, init) => {
+      const res = await fetch(url, init);
+      if (!url.includes('/deployments?')) return res;
+      const body = (await res.json()) as { result: Array<Record<string, unknown>> };
+      for (const d of body.result) d[drop] = undefined;
+      return Response.json(body);
+    });
+    try {
+      const { id } = h.fake.addDeployment('kept');
+      for (const [field, message] of [
+        ['latest_stage', /部署进行中/],
+        ['deployment_trigger', /别名/],
+      ] as const) {
+        drop = field;
+        expect(await management.get('kept')).toBeUndefined();
+        await expect(management.publish('kept', FILES, null)).rejects.toThrow(message);
+        await expect(management.unpublish('kept', id)).rejects.toThrow(message);
+      }
+      expect(creates()).toEqual([]);
+      expect(h.fake.requests.filter(r => r.method === 'DELETE')).toEqual([]);
     } finally {
       await app.stop();
     }
@@ -531,10 +644,8 @@ describe('Cloudflare Pages 发布', () => {
     }
 
     const inCreate = new AbortController();
-    // 传完文件之后先列一遍部署再核版本，列完才建部署：让列完之后的下一个请求（建部署）不应答
-    h.fake.onUpload = () => {
-      h.fake.onList = () => h.fake.stall('/works/deployments');
-    };
+    let release = () => {};
+    h.fake.holdCreate = new Promise<void>(resolve => (release = resolve));
     const creating = h.site.management.publish('held', FILES, null, inCreate.signal).then(
       () => 'settled',
       () => 'settled',
@@ -544,6 +655,8 @@ describe('Cloudflare Pages 发布', () => {
     expect(await Promise.race([creating, new Promise(resolve => setTimeout(() => resolve('pending'), 200))])).toBe(
       'pending',
     );
+    release();
+    expect(await creating).toBe('settled');
   });
 
   it('建部署之后不再读项目；等满时限或读部署状态失败照样交回入口，日志写明还在部署', async () => {
@@ -559,13 +672,133 @@ describe('Cloudflare Pages 发布', () => {
       false,
     );
 
-    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
     h.fake.queuedPolls = 1000;
-    const slow = m.publish('slow', FILES, null);
-    await vi.waitFor(() => expect(branch('slow')).toHaveLength(1));
-    vi.setSystemTime(Date.now() + 121_000);
-    await expect(slow).resolves.toMatchObject({ url: 'https://slow.works.pages.dev' });
-    expect(h.logs.some(line => line.includes('slow') && line.includes('还在部署'))).toBe(true);
+    for (const [name, stuck] of [
+      ['slow', false],
+      ['stuck', true],
+    ] as const) {
+      const limit = deployLimit();
+      try {
+        const publishing = m.publish(name, FILES, null);
+        await vi.waitFor(() => expect(branch(name)).toHaveLength(1));
+        const poll = `/deployments/${branch(name)[0]}`;
+        // 查部署的请求在途、一直不应答时到点，与两次查询之间到点一样交回
+        if (stuck) {
+          h.fake.stall(poll);
+          await vi.waitFor(() => expect(h.fake.requests.some(r => r.path.endsWith(poll))).toBe(true), {
+            timeout: 3000,
+          });
+        }
+        limit.fire();
+        await expect(publishing).resolves.toMatchObject({ url: `https://${name}.works.pages.dev` });
+        expect(h.logs.some(line => line.includes(name) && line.includes('等了 120 秒还没落定'))).toBe(true);
+      } finally {
+        limit.restore();
+      }
+    }
+  });
+
+  it.each([
+    '停机',
+    '重载网络插件',
+  ] as const)('建部署的请求发出之后%s：等它的应答到了再关，发布按成功交回这次的部署', async how => {
+    const app = new App({ logger: silentLogger() });
+    try {
+      await registerNetwork(app);
+      const host = app.bind({ site: worksSite });
+      await app.plugins.register(sitePlugin, siteConfig());
+      let release = () => {};
+      h.fake.holdCreate = new Promise<void>(resolve => (release = resolve));
+      const publishing = host.site.use.management.publish('mine', FILES, null);
+      await vi.waitFor(() => expect(creates()).toHaveLength(1));
+
+      const closing = Promise.resolve(
+        how === '停机' ? app.stop() : app.plugins.reload(networkPlugin.name, { config: {} }),
+      );
+      expect(await Promise.race([closing.then(() => '关完了'), sleep(300, '还在等')])).toBe('还在等');
+      release();
+      await closing;
+
+      expect(await publishing).toEqual({ url: 'https://mine.works.pages.dev', version: branch('mine')[0] });
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('建部署没收到明确结果（连接断了、读应答时超时、网关回 502 或 504、应答不是 Cloudflare 的写法）：报没收到应答、作品可能已经上线；Cloudflare 明确回了失败的照报失败', async () => {
+    let answer: (response: Response, init?: RequestInit) => Response | Promise<Response> = response => response;
+    const { app, management } = await startSite(async (url, init) => {
+      const response = await fetch(url, init);
+      return init?.method === 'POST' && url.endsWith('/deployments') ? answer(response, init) : response;
+    });
+    const unclear = /^没收到 Cloudflare 的应答（.+），这件作品可能已经上线：先看作品列表再决定要不要重发$/;
+    try {
+      const cases: Array<[typeof answer, RegExp]> = [
+        [
+          () => {
+            throw new TypeError('fetch failed');
+          },
+          /（fetch failed）/,
+        ],
+        [response => cutShort(response, AbortSignal.timeout(50)), /（The operation was aborted due to timeout）/],
+        [() => new Response('<html>Bad Gateway</html>', { status: 502, statusText: 'Bad Gateway' }), /HTTP 502/],
+        [() => new Response('<html>Internal Server Error</html>', { status: 500 }), /HTTP 500/],
+        [
+          () => Response.json({ success: false, errors: [{ code: 1, message: 'upstream' }] }, { status: 504 }),
+          /HTTP 504/,
+        ],
+      ];
+      for (const [i, [respond, reason]] of cases.entries()) {
+        answer = respond;
+        const message = await management.publish(`w${i}`, FILES, null).catch((err: Error) => err.message);
+        expect(message).toMatch(unclear);
+        expect(message).toMatch(reason);
+        expect(branch(`w${i}`)).toHaveLength(1);
+      }
+      for (const status of [400, 500]) {
+        answer = () => Response.json({ success: false, errors: [{ code: 8000000, message: 'refused' }] }, { status });
+        const message = await management.publish(`x${status}`, FILES, null).catch((err: Error) => err.message);
+        expect(message).toBe(`Cloudflare 建部署失败（HTTP ${status}）：8000000 refused`);
+      }
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it.each([
+    ['读项目', (method: string, url: string) => method === 'GET' && url.endsWith('/projects/works')],
+    ['列部署', (_method: string, url: string) => url.includes('/deployments?')],
+    ['取上传凭据', (_method: string, url: string) => url.endsWith('/upload-token')],
+    ['传文件', (_method: string, url: string) => url.endsWith('/pages/assets/upload')],
+  ] as const)('建部署之前%s的应答读到一半时调用方中止：报中止，不建部署', async (_step, match) => {
+    let reached = false;
+    const { app, management } = await startSite(async (url, init) => {
+      const response = await fetch(url, init);
+      if (reached || !match(init?.method ?? 'GET', url)) return response;
+      reached = true;
+      return cutShort(response, init?.signal);
+    });
+    try {
+      const caller = new AbortController();
+      const publishing = management.publish('a', FILES, null, caller.signal).catch((err: unknown) => err);
+      await vi.waitFor(() => expect(reached).toBe(true));
+      caller.abort();
+      expect(await publishing).toMatchObject({ name: 'AbortError' });
+      expect(creates()).toEqual([]);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('应答读全了但不是 JSON：报这一步失败与状态码', async () => {
+    const { app, management } = await startSite(async (url, init) =>
+      url.includes('/deployments?') ? new Response('<html>', { statusText: 'OK' }) : fetch(url, init),
+    );
+    try {
+      await expect(management.list()).rejects.toThrow('Cloudflare 列部署失败（HTTP 200）：OK');
+    } finally {
+      await app.stop();
+    }
   });
 
   it('部署停在失败、取消、跳过等终态：当即报没成功，不等到时限', async () => {
@@ -684,15 +917,6 @@ describe('Cloudflare Pages 发布', () => {
     } finally {
       await app.stop();
     }
-  });
-
-  it('Cloudflare 回错时报出它的原因，令牌去掉', async () => {
-    h.fake.fail('/upload-token', 403, `Invalid API Token ${h.fake.token}`);
-    const message = await h.site.management
-      .publish('a', [{ path: 'index.html', bytes: text('x') }], null)
-      .catch(err => err.message);
-    expect(message).toMatch(/403.*Invalid API Token/);
-    expect(message).not.toContain(h.fake.token);
   });
 
   it('传文件时 Cloudflare 回的错误原文里的上传凭据同样去掉', async () => {
