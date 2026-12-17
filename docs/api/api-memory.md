@@ -16,6 +16,7 @@ interface MemoryService {
   getHistory(sessionId: string, limit?: number): Promise<Message[]>;
   clearSession(sessionId: string): Promise<void>;
   archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] }, verify?: (selected: readonly Message[]) => void): Promise<number>;
+  restoreArchived(sessionId: string, span: { after: number; at: readonly number[] }): Promise<number>;
   clearAll(): Promise<void>;
   getFullHistory(sessionId: string, limit?: number): Promise<Message[]>;
   countHistory(sessionId: string): Promise<number>;

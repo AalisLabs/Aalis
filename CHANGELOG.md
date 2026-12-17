@@ -591,6 +591,8 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-llm-anthropic：历史里的工具调用 id 不合 Messages API 的写法（只收英文字母、数字、下划线与连字符；别家模型留下的可能带别的字符，如 `functions.get_weather:0`）时，发请求时换成合法的 id，同一个 id 的调用、结果与工具图片的说明换成同一个，不与这次请求里别的 id 相撞；存下的消息与模型回来的调用 id 不变。原先原样发出，会话换到 Anthropic 的模型之后每次请求都被拒，直到这些工具调用移出历史。
+- @aalis/plugin-llm-anthropic：服务端报了思考用的输出 token（`output_tokens_details.thinking_tokens`）时用量带 `reasoningTokens`，没报时照旧没有这一项；原先一直没有。
 - @aalis/plugin-subagent：用完 token 预算的子代理（连同它下面各级）里，人直接说的话照常开轮，即打字与工具调用达到上限后的「继续」；原先也被拦下，不归档、没有回复。带 `source` 的输入（还在路上的送达、结果与空闲通知、后台任务的结束通知、接着做被打断的一轮）照旧不开轮，要接着做被打断的一轮，直接在它的会话里说一句。
 - @aalis/plugin-agent：格式重试带着上一次请求的工具定义、这一次不许调用（`toolChoice: 'none'`），回复带了工具调用照旧判不合格。原先格式重试不带工具定义，Anthropic 上调过工具的会话（这一轮或历史里有工具调用）的格式重试被服务端拒绝，这一轮以出错收尾。
 - @aalis/schema-message（破坏性）：去掉导出 `toLLMRole`。role 归一由 `prepareLLMMessages` 做，provider 照旧在序列化请求之前调它。
@@ -912,7 +914,7 @@
 - @aalis/plugin-memory-files：全部清空按调用顺序等候已排入的消息读写，后续读写等清空结束。插件只删除文件名可还原会话 id 的活跃与归档文件。
 - @aalis/plugin-memory-vector：收录和扩窗按整毫秒翻页，同一位置的向量一起更新。回合截断点越过等待定稿的位置时，插件重读历史再判断是否收录。已开始删除向量的改写在停用前写完。
 - @aalis/plugin-memory-vector：只清向量保留按插入处理的起点与已删位置，迟到的写入通知不会把本轮已读的消息写回来。全局清空立即取已知会话的历史末尾。默认召回零条时，`memory_recall` 也检查调用是否中止。
-- @aalis/api-memory、@aalis/plugin-memory-files：文件记忆停用等待枚举完成，范围查询按满批筛选，同一次查询复用打开的文件，跨块长行在行尾一次拼接。替换文件使用定长临时文件名。读取消息时忽略存储字段以外的内容，非有限的更新时间按 0 处理。
+- @aalis/api-memory、@aalis/plugin-memory-files：文件记忆停用等待枚举完成，范围查询一次读完范围内至多 `rangeQueryLimit` 条、不筛，跨块长行在行尾一次拼接。替换文件使用定长临时文件名。读取消息时忽略存储字段以外的内容，非有限的更新时间按 0 处理。
 - @aalis/schema-message、@aalis/plugin-memory-summary：回合截断点只取安全整数，摘要持续保存截断点较晚的回合记录。每次压缩至少归档一个单位。续问压缩按时间戳和正文核对上文，补写的正文也交给摘要模型。清理作废在途压缩，等快照和写入结束后再删摘要。清理期间拒绝范围内的新压缩，作废任务不再发起模型请求。摘要贡献等本会话归档或回滚结束后再读摘要。
 - @aalis/plugin-memory-vector：收录只使用所选记忆后端的历史。迟到的事件不能恢复已回滚的回复或推进另一后端的进度。清空向量后从历史末尾继续收录，回滚和清空会中止对应的向量化请求。在已读位置重新插入的消息可在重启后恢复收录。`indexing.maxQueueSize` 限制排队位置数，队满时暂停读历史，有空位再继续。队列和并发上限的正小数都向上取整。
 - @aalis/plugin-memory-vector：主动和被动召回都排除非有限分数，`search.topK` 为负时按 0 处理。

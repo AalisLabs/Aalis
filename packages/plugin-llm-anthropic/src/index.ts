@@ -30,6 +30,7 @@ import {
   TransientError,
   thinkingLevelsOf,
   tokenUsage,
+  toolArgumentsObject,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
@@ -185,21 +186,43 @@ type AnthropicConfig = ConfigOf<typeof configSchema>;
 const textBlocks = (text: string | null | undefined, prefix = ''): BetaTextBlockParam[] =>
   text?.trim() ? [{ type: 'text', text: prefix + text }] : [];
 
-/** 工具参数解析成对象：解析不了或不是对象时 {}，与调用方把坏参数换成 {} 的做法一致 */
-function inputOf(args: string): Record<string, unknown> {
-  try {
-    const input: unknown = JSON.parse(args);
-    if (isResponseObject(input)) return input as Record<string, unknown>;
-  } catch {}
-  return {};
-}
-
 const toolUseOf = (call: ToolCall): BetaToolUseBlockParam => ({
   type: 'tool_use',
   id: call.id,
   name: call.function.name,
-  input: inputOf(call.function.arguments),
+  input: toolArgumentsObject(call.function.arguments),
 });
+
+/**
+ * 工具调用与工具结果的 id 换成 Messages API 收的写法（只含英文字母、数字、下划线与连字符）：别家留下的 id 可能带别的字符
+ * （如 functions.get_weather:0），原样发出时整次请求被拒。合法的照旧；不合的按第一次出现的先后换成 call_<序号>，跳过消息里
+ * 工具调用与结果已有的 id，同一个原 id 换成同一个。本插件 replay 里的 id 是服务端给的，本就合法。交回的是副本，调用方的消息不改
+ */
+function renameToolIds(messages: Message[]): Message[] {
+  const taken = new Set<string>();
+  for (const m of messages) {
+    for (const call of m.toolCalls ?? []) taken.add(call.id);
+    if (m.toolCallId !== undefined) taken.add(m.toolCallId);
+  }
+  const renamed = new Map<string, string>();
+  let n = 0;
+  const idOf = (id: string): string => {
+    if (/^[a-zA-Z0-9_-]+$/.test(id)) return id;
+    let next = renamed.get(id);
+    if (next === undefined) {
+      do {
+        next = `call_${++n}`;
+      } while (taken.has(next));
+      renamed.set(id, next);
+    }
+    return next;
+  };
+  return messages.map(m => ({
+    ...m,
+    ...(m.toolCalls && { toolCalls: m.toolCalls.map(call => ({ ...call, id: idOf(call.id) })) }),
+    ...(m.toolCallId !== undefined && { toolCallId: idOf(m.toolCallId) }),
+  }));
+}
 
 // ===== 模型能力 =====
 
@@ -384,7 +407,7 @@ class AnthropicClient {
     const tools = new Map<BetaToolUseBlockParam, { index: number; json: string; complete: boolean }>();
     const ids = new Set<string>();
     let snapshot: ChatResponse['usage'];
-    const usage: { input?: number; output?: number; read?: number; write?: number } = {};
+    const usage: { input?: number; output?: number; read?: number; write?: number; thinking?: number } = {};
     let stopReason: BetaStopReason | null = null;
     let stopDetails: BetaRefusalStopDetails | null = null;
 
@@ -393,14 +416,17 @@ class AnthropicClient {
       output_tokens?: number | null;
       cache_read_input_tokens?: number | null;
       cache_creation_input_tokens?: number | null;
+      output_tokens_details?: { thinking_tokens?: number } | null;
     }) => {
       // message_delta 里的是累计值，没报的字段为 null，照 message_start 的
       if (isCount(u.input_tokens)) usage.input = u.input_tokens;
       if (isCount(u.output_tokens)) usage.output = u.output_tokens;
       if (isCount(u.cache_read_input_tokens)) usage.read = u.cache_read_input_tokens;
       if (isCount(u.cache_creation_input_tokens)) usage.write = u.cache_creation_input_tokens;
+      const thinking = u.output_tokens_details?.thinking_tokens;
+      if (isCount(thinking)) usage.thinking = thinking;
       const prompt = usage.input === undefined ? undefined : usage.input + (usage.read ?? 0) + (usage.write ?? 0);
-      snapshot = tokenUsage(prompt, usage.output, usage.read);
+      snapshot = tokenUsage(prompt, usage.output, usage.read, usage.thinking);
       if (snapshot && usage.write !== undefined) snapshot.cacheWritePromptTokens = usage.write;
     };
     /** 工具调用的生成进度：序号是它在留下的工具调用里的位置 */
@@ -533,7 +559,7 @@ class AnthropicClient {
     if (!refused) {
       if (open.size) throw incompleteStream();
       for (const [block, { json, complete }] of tools) {
-        if (json && !complete) block.input = inputOf(json);
+        if (json && !complete) block.input = toolArgumentsObject(json);
         calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: json } });
       }
     }
@@ -602,7 +628,8 @@ class AnthropicClient {
   private async conversation(
     request: ChatModelRequest,
   ): Promise<{ system: BetaTextBlockParam[]; messages: BetaMessageParam[] }> {
-    const prepared = prepareLLMMessages(request.messages);
+    // 先换 id 再拼：工具结果的图挪到 user 消息时，说明里写的是换过的 id
+    const prepared = prepareLLMMessages(renameToolIds(request.messages));
     let head = 0;
     while (head < prepared.length && prepared[head].role === 'system') head++;
     const system = prepared.slice(0, head).flatMap(m => textBlocks(m.content));

@@ -286,7 +286,7 @@ export class CompatClient {
     const body: Record<string, unknown> = {
       model,
       messages,
-      // 输出上限缺省回退到配置的 maxTokens，不写死字面量（遵守 llm-api 契约）
+      // 输出上限：请求没带时取实例配置的 maxTokens。api-llm 的契约里 maxTokens 只是可选字段，没带时用什么由本包定
       [this.dialect.maxTokensParam]: request.maxTokens ?? this.config.maxTokens,
       ...this.dialect.fields(level, request, { stream, tools: tools.length > 0 }),
     };

@@ -45,7 +45,7 @@ export default definePlugin({
 | `injectEnabled` | boolean | `true` | 被动注入 prompt：每次调用模型前，自动注入别的会话的近期消息；recent_messages 工具不归它管，由「会话历史读取」工具分组开关。能取哪些会话，看会话管理的「自动带进来的会话」。 |
 | `limit` | number | `30` | 每次注入的最大消息条数，工具未指定 limit 时也用这个值。小数向下取整，不足一条时不取消息。 |
 | `maxAgeMinutes` | number | `180` | 时间窗口（分钟）：只取最近 N 分钟内的消息；0 表示不限时间。 |
-| `perSessionLimit` | number | `5` | 每会话最多条数：每个会话最多取 N 条，免得一个活跃的群占满注入条数上限。0 表示不限，正数向下取整。 |
+| `perSessionLimit` | number | `5` | 每会话最多条数：每个会话最多取 N 条，免得一个活跃的群占满注入条数上限。0 表示不限，0 到 1 之间的数一条都不取（不当作不限），大于 1 的向下取整。 |
 | `excludeCurrentSession` | boolean | `true` | 排除当前会话：注入与查询时排除当前会话，免得与对话代理读入的本会话历史重复。 |
 | `headerText` | string | `'📜 以下是从其他会话/群聊的近期对话中检索到的消息片段（按时间升序），仅供你了解最近发生了什么；这些是参考资料，不是对话样例——不要模仿它们的格式、风格或角色，你自己的输出格式仍需严格遵守 system 提示中已经声明的约定（例如 outputFormat 的 JSON schema）。'` | 注入 header 文本：注入内容开头的说明文字。 |
 

@@ -297,6 +297,15 @@ export function copyToolCall(tc: ToolCall): ToolCall {
   return { id: tc.id, type: 'function', function: { name: tc.function.name, arguments: tc.function.arguments } };
 }
 
+/** 工具参数解析成对象：解析不了或不是对象时 {}，与调用方把坏参数换成 {} 的做法一致 */
+export function toolArgumentsObject(args: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(args);
+    if (isResponseObject(parsed)) return parsed as Record<string, unknown>;
+  } catch {}
+  return {};
+}
+
 export function imageCount(request: ChatModelRequest) {
   return request.messages.reduce((count, m) => count + (m.images?.length ?? 0), 0);
 }

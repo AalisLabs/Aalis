@@ -36,6 +36,7 @@ import {
   TransientError,
   thinkingLevelsOf,
   tokenUsage,
+  toolArgumentsObject,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
@@ -622,7 +623,7 @@ class OllamaClient {
         id: tc.id,
         function: {
           name: tc.function.name,
-          arguments: argumentsOf(tc.function.arguments),
+          arguments: toolArgumentsObject(tc.function.arguments),
         },
       }));
     }
@@ -780,15 +781,6 @@ function decodeAudioForOpenAI(payload: string): { data: string; format: string }
   const format = AUDIO_FORMATS.get(m[1].toLowerCase());
   if (!format) throw new TextError(t('audioFormatUnsupported', { format: m[1] }));
   return { data: m[2], format };
-}
-
-/** 工具参数解析成对象：解析不了或不是对象时 {}，与调用方把坏参数换成 {} 的做法一致 */
-function argumentsOf(str: string): Record<string, unknown> {
-  try {
-    const args: unknown = JSON.parse(str);
-    if (isResponseObject(args)) return args as Record<string, unknown>;
-  } catch {}
-  return {};
 }
 
 // ===== 模型能力映射 =====
