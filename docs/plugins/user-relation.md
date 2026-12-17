@@ -192,7 +192,7 @@ $$
 
 业务层风险（**与引用完整性无关**）：
 
-1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），比昵称取自的那一句更早归档的不认（那一句的归档时间戳记在人物节点的 `nicknameSeenAt` 上：改名同步记它看过的这个人最新一句；提取建人或给还没有名字的人写上名字时，记这批里他自己说的最晚一句，这批里他没说话、名字取自别人的话时不记）。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
+1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），比昵称取自的那一句更早归档的不认（那一句的归档时间戳记在人物节点的 `nicknameSeenAt` 上，名字与时间取自这个人自己说的同一句：改名同步记它看过的这个人最新一句；提取建人或给还没有名字的人写上名字时，名字等于他这批里某几句带的昵称，记其中最晚一句，名字取自别人的称呼、模型另起的叫法，或这批里他没说话时不记）。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
 2. `Event/Entity` 改名通过 `service.renameNode` / 工具 `user_relation_rename_node`：
    - 原 `title` / `name` **自动**进 `aliases`（去重），旧名仍可被搜索命中：实体按名字检索时，只差空格、大小写与标点的写法当同一个；
    - 写入 `nameHistory: NodeNameAudit[]`（`{from, to, at, by, reason}`），无静默改名；

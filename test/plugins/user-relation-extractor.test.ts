@@ -1725,7 +1725,7 @@ describe('plugin-user-relation: 提取写上名字时连同名字取自的那一
         await ctx.service.observePerson('onebot', 'a');
       },
     ],
-  ])('%s：时间记成这批里他自己说的最晚一句，之后晚归档的更早一句不盖新昵称', async (_, before) => {
+  ])('%s：时间记成他这批里带这个昵称的最晚一句，之后晚归档的更早一句不盖新昵称', async (_, before) => {
     const ctx = await start('新昵称');
     await before(ctx);
     await extractNow(ctx.extractor, 's');
@@ -1735,13 +1735,39 @@ describe('plugin-user-relation: 提取写上名字时连同名字取自的那一
     await ctx.app.stop();
   });
 
-  it('这批里他没说话、只被别人提到：名字照写，时间不记，之后他自己的一句照常同步昵称', async () => {
-    const ctx = await start('被提到时的叫法');
-    await ctx.archive(3, 'b', '乙', ['a']);
+  it('这批里改过昵称、模型给的名字是较早一句带的旧昵称：时间记旧昵称那一句，晚归档的中间一句带的新昵称照常同步上', async () => {
+    const ctx = await start('旧昵称');
+    await ctx.archive(1, 'a', '旧昵称');
+    await ctx.archive(3, 'a', '新昵称');
     await extractNow(ctx.extractor, 's');
-    const mentioned = await ctx.personA();
-    expect(mentioned?.displayName).toBe('被提到时的叫法');
-    expect(mentioned?.nicknameSeenAt).toBeUndefined();
+    expect(await ctx.personA()).toMatchObject({ displayName: '旧昵称', nicknameSeenAt: 10 });
+    await ctx.archive(2, 'a', '新昵称');
+    expect((await ctx.personA())?.displayName).toBe('新昵称');
+    await ctx.app.stop();
+  });
+
+  it('这批里改过昵称、模型给的名字是最晚一句带的新昵称：时间记带新昵称的最晚一句，晚归档的更早一句带的旧昵称不认', async () => {
+    const ctx = await start('新昵称');
+    await ctx.archive(1, 'a', '旧昵称');
+    await ctx.archive(3, 'a', '新昵称');
+    await ctx.archive(5, 'a', '新昵称');
+    await extractNow(ctx.extractor, 's');
+    expect(await ctx.personA()).toMatchObject({ displayName: '新昵称', nicknameSeenAt: 50 });
+    await ctx.archive(4, 'a', '旧昵称');
+    expect((await ctx.personA())?.displayName).toBe('新昵称');
+    await ctx.app.stop();
+  });
+
+  it.each<[string, string, (ctx: Started) => Promise<void>]>([
+    ['这批里他没说话、只被别人提到', '被提到时的叫法', ctx => ctx.archive(3, 'b', '乙', ['a'])],
+    ['他这批说过话、模型给的名字是别人对他的称呼', '小明', ctx => ctx.archive(3, 'a', '自己的昵称')],
+  ])('%s：名字照写，时间不记，之后晚归档的他自己的一句照常同步昵称', async (_, displayName, speak) => {
+    const ctx = await start(displayName);
+    await speak(ctx);
+    await extractNow(ctx.extractor, 's');
+    const named = await ctx.personA();
+    expect(named?.displayName).toBe(displayName);
+    expect(named?.nicknameSeenAt).toBeUndefined();
     await ctx.archive(2, 'a', '自己的昵称');
     expect((await ctx.personA())?.displayName).toBe('自己的昵称');
     await ctx.app.stop();
