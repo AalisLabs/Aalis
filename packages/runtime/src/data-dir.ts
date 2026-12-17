@@ -53,13 +53,13 @@ const STAGING_PREFIX = '.init-';
 
 /**
  * `--init` 只在空目录、或只有宿主自己的条目（上次初始化中途失败留下的）的目录里做。名字与类型都对的才是宿主的：`logs`、
- * `run` 是目录，密钥文件是文件，这三样顺着符号链接看（日志目录、密钥文件可以链到别处）；初始化的临时目录是目录。名字相同、
- * 类型不对的是别的目录里碰巧同名的东西。插件的数据所在的目录不在其列：主配置不在而它们在，是一个用过的数据目录丢了
- * 主配置，不往上面铺默认配置
+ * `run` 是目录，密钥文件是文件，这三样顺着符号链接看（日志目录、密钥文件可以链到别处）；初始化的临时目录是目录。macOS 留下的
+ * `.DS_Store` 是文件，同样不挡。名字相同、类型不对的是别的目录里碰巧同名的东西。插件的数据所在的目录不在其列：
+ * 主配置不在而它们在，是一个用过的数据目录丢了主配置，不往上面铺默认配置
  */
 function isLayoutEntry(dir: string, entry: Dirent): boolean {
   const { name } = entry;
-  if (name === '.DS_Store') return true;
+  if (name === '.DS_Store') return entry.isFile();
   if (name.startsWith(STAGING_PREFIX)) return entry.isDirectory();
   if (name !== SECRETS_FILE && name !== 'logs' && name !== 'run') return false;
   const target = statSync(join(dir, name), { throwIfNoEntry: false });

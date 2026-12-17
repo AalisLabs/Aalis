@@ -407,6 +407,7 @@ describe('initDataDir', () => {
     ['secrets.yaml', '目录'],
     ['logs', '文件'],
     ['run', '文件'],
+    ['.DS_Store', '目录'],
   ])('已有的 %s 类型不对（是%s）时当成别人的条目拒绝：它与目录的权限都不改，不建别的条目，不写主配置', (name, kind) => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
     const entry = join(paths.data, name);
