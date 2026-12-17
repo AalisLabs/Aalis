@@ -907,6 +907,47 @@ describe('孤儿键', () => {
     expect(w.savedSecrets.at(-1), '主配置引用着的键写进了密钥文件').toEqual({ k: 'k-PLACEHOLDER' });
     expect(w.savedConfigs.at(-1)?.plugins.q).toEqual({ apiKey: { $secret: 'k' } });
   });
+
+  it('删孤儿键的那次写密钥文件失败：等待期间同名的键又提交了新值的，留着新值，随下一次保存写出', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'old-PLACEHOLDER' });
+    w.store.removePluginConfig('p');
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    const saving = w.store.persist(NO_NOTES);
+    await macrotask();
+    // 主配置已写成，删 k 的那一次写密钥文件挂着：k 已不在存储里，这时又提交同名的键并引用它
+    w.store.commitSecrets(new Map([['k', 'new-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', { apiKey: { $secret: 'k' } });
+    gate.reject(new Error('写盘失败'));
+    await saving;
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config.apiKey).toBe('new-PLACEHOLDER');
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER' });
+  });
+
+  it('删孤儿键的那次写密钥文件失败：等待期间密钥文件的外部变更读进来了的，存储照读进来的那一份；还在的键下次保存照删', async () => {
+    const w = world(
+      { plugins: { p: { apiKey: { $secret: 'k1' } }, q: { apiKey: { $secret: 'k2' } } } },
+      { k1: 'old-PLACEHOLDER', k2: 'old-PLACEHOLDER' },
+    );
+    w.store.watch(() => {});
+    w.store.removePluginConfig('p');
+    w.store.removePluginConfig('q');
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    const saving = w.store.persist(NO_NOTES);
+    await macrotask();
+    // 外部把 k1 改了值、把 k2 删了
+    w.emit.secrets?.({ k1: 'file-PLACEHOLDER' });
+    gate.reject(new Error('写盘失败'));
+    await saving;
+    expect(w.store.unreferencedSecrets()).toEqual(['k1']);
+    expect(w.store.resolvePluginConfig('p', SCHEMA, { apiKey: { $secret: 'k1' } }).config.apiKey).toBe(
+      'file-PLACEHOLDER',
+    );
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1)).toEqual({});
+  });
 });
 
 describe('没人引用的密钥', () => {

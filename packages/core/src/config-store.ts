@@ -95,7 +95,7 @@ export interface Persisted {
   /** 文档是否交给了 provider 落盘（provider 不提供 save 时为 false） */
   readonly saved: boolean;
   /**
-   * 文档写成之后删没人引用的键、那一次写密钥失败：不算保存失败（文档已经写成），这些键放回密钥存储、下次保存再删，
+   * 文档写成之后删没人引用的键、那一次写密钥失败：不算保存失败（文档已经写成），这些键留到下次保存再删，
    * 原因交给调用方记。没失败时没有这一项
    */
   readonly orphansKept?: { readonly keys: readonly string[]; readonly error: unknown };
@@ -300,7 +300,7 @@ export function createConfigStore(
     }
     if (provider?.save) writtenNotes = JSON.stringify(notes);
     // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
-    // 不让保存报错，删掉的键放回去，下次保存再删；原因随兑现值交给调用方记
+    // 不让保存报错，没删成的留到下次保存再删；原因随兑现值交给调用方记
     let orphansKept: Persisted['orphansKept'];
     if (created.size + dropped.size > 0) {
       const onDisk = referencedKeys(written.plugins);
@@ -321,15 +321,19 @@ export function createConfigStore(
         }
       }
       if (removed.size > 0 && secretProvider?.save) {
+        const held = values;
         const writing = new Map(values);
         try {
           await secretProvider.save(Object.fromEntries(writing));
           fileSecrets = writing;
         } catch (error) {
+          // 放回去的只有等待期间没人动过的：密钥按文件重新读入过的（values 换了一份，见 watch）照读入的那一份，
+          // 同名的键又提交了新值的留着新值。记号都放回，下次落盘照判
           for (const [key, { value, marks }] of removed) {
+            marks.add(key);
+            if (values !== held || values.has(key)) continue;
             values.set(key, value);
             if (unwritten.has(key)) pending.set(key, value);
-            marks.add(key);
           }
           orphansKept = { keys: [...removed.keys()], error };
         }
