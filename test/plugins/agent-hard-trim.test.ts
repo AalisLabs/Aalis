@@ -23,6 +23,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { type Message, prepareLLMMessages, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
@@ -585,6 +586,20 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
 it('memoryTokenBudget 是占模型窗口的比例：默认 0.03，可设 0 到 1（写成 token 数的校验不过）', () => {
   const field = (agentPlugin.configSchema as unknown as Record<string, Record<string, unknown>>).memoryTokenBudget;
   expect(field).toMatchObject({ type: 'number', default: 0.03, min: 0, max: 1 });
+});
+
+it('promptBuildTimeoutMs 可设 0 到定时器上限 2147483647，toolResultMaxRatio 与 trimThresholdRatio 可设 0 到 1，超出的配置表判无效', () => {
+  const issues = (config: Record<string, unknown>) =>
+    validateConfig(agentPlugin.configSchema, config).map(({ path, code }) => `${path} ${code}`);
+  const keys = ['promptBuildTimeoutMs', 'toolResultMaxRatio', 'trimThresholdRatio'];
+  expect(issues({ promptBuildTimeoutMs: 0, toolResultMaxRatio: 0, trimThresholdRatio: 0 })).toEqual([]);
+  expect(issues({ promptBuildTimeoutMs: 2 ** 31 - 1, toolResultMaxRatio: 1, trimThresholdRatio: 1 })).toEqual([]);
+  expect(issues({ promptBuildTimeoutMs: -1, toolResultMaxRatio: -0.01, trimThresholdRatio: -0.01 })).toEqual(
+    keys.map(key => `${key} min`),
+  );
+  expect(issues({ promptBuildTimeoutMs: 2 ** 31, toolResultMaxRatio: 1.01, trimThresholdRatio: 1.01 })).toEqual(
+    keys.map(key => `${key} max`),
+  );
 });
 
 it('单条工具结果按估算的 token 截到窗口的 toolResultMaxRatio：中文每字按 1.5 token 算', async () => {

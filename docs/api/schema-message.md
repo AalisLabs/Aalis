@@ -271,11 +271,13 @@ interface MessageUnit {
 | `Arrived` | `arrived` | 存档：群里一到就记下、还没判完的入站（`recordArrival` 写；交给 `archiveIncoming` 补成最终的样子、在它到的位置另记时不写） | `true` | 它在历史里的位置是到的时候：读历史的一方据此与截断点比（`afterCut`），截断点之后带着它的可能还没交给她 |
 | `Backfilled` | `backfilled` | 存档：事后补记进历史的入站（`backfillIncoming` 写），如平台适配器从平台取回的、断开期间或收到了却没能记下的消息 | `true` | 这一条没交给过她，也没经触发判定。`modelContent` 在时间标注里写「漏收」 |
 | `CallId` | `callId` | agent 写在工具结果上；平台适配器写在经工具发出的消息的投递失败记录上；出站记进历史的各条由存档按出站消息的 `callId` 记下（有才记） | 字符串，即 `ToolCallContext.callId` | 会话服务把历史里的工具卡对回实时推送 |
+| `ActualToolName`、`ActualToolArguments` | `actualToolName`、`actualToolArguments` | agent 写在工具结果上：`agent:tool:before` 的中间件处理之后实际执行的工具名与参数（如经转调入口执行别的工具时的真名与内层参数），只在实际执行的名字与模型调用的函数名不同时写；带调用的那条 assistant 照模型发出的原样落库，回放给模型服务时不变 | 字符串；对象 | 会话服务回看历史时把工具卡的名字与参数换成实际执行的 |
 | `ModelInfo` | `modelInfo` | agent 写在这一轮最后的回复上 | 同 `OutgoingMessage.modelInfo` | 会话服务标在回复条目上 |
 | `SentRef`、`SentName` | `ref`、`name` | 存档记发出的附件时（`outboundMediaMessage` 记的那条，见 api-message-archive 的 `recordOutbound`）：原样的地址与文件名 | 字符串 | 会话服务还原发出的附件：占位符里的地址遇到「]」会截断、描述位的「]」「\|」换成了全角，优先取这两个键 |
 | `DeliveryError` | `error` | 平台适配器写在投递失败记录（`OutboundDeliveryFailed`）上：与投递结果同一句的原因 | 字符串或文字对象 | 会话服务按读者语言写出回复为什么没发出 |
 | `SentPieces` | `sentPieces` | 平台适配器写在投递失败记录上：逐条发出停在中途时与投递结果同一个已发出条数，一条都没发出时不写 | 数字 | 会话服务写出回复只发出了前几条 |
 | `Unconfirmed` | `unconfirmed` | 平台适配器写在投递失败记录上：已经发出、没等到平台确认的各项（如「消息（第 2 条）」「文件 a.html」） | 字符串数组 | 会话服务写出回复可能已经发出 |
+| `ApprovalId` | `approvalId` | 存档记出站时（api-message-archive 的 `recordOutbound`）：聊天窗口里的审批面发的审批卡与它的结局，记出站消息的 `approvalId`，有才记 | 字符串，即 `OutgoingMessage.approvalId` | 会话服务回看历史时不另画这一条：这张卡已画在工具卡上 |
 | `Text` | `text` | 写通知与事件标记的一方：宿主通知的 `hostNotice.text`、平台通知的文字、平台事件合成的入站的 `IncomingMessage.text`、不是她回复的出站按 `outboundMarkerMessage` 记成事件标记时的 `OutgoingMessage.text`，没有地址的出站附件记成的事件标记、压缩分隔线同样 | 文字对象（@aalis/schema-i18n），`content` 是写给模型的话或它按原文渲染的整句 | 会话服务按读者语言显示（合成的入站画成通知），没有时显示 `content` |
 | `RecallTarget` | `recallTarget` | 平台适配器写在撤回通知上：在存档里找到被撤回的原文时，那一条在这个会话历史里的时间戳。撤回只记在通知上 | 数字 | 会话服务给通知条目带上指回那一条的 `target` |
 

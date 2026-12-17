@@ -261,10 +261,30 @@ it.each([1, 2])('格式重试夹带工具调用时拒绝前言，只发出和归
   if (maxRetries === 2) expect(model.requests[2].messages.at(-1)?.content).toBe('请补上正文');
 });
 
+/** 整段回复（不流式）的模型：结束原因原样交给 agent */
+class Whole extends StepModel {
+  override readonly capabilities = [LLMCapabilities.Chat, LLMCapabilities.ToolCalling];
+}
+
+it('第一次回复以 tool_calls 结束却没带调用：这一版不发出，记的原因说没带调用、不说成格式重试', async () => {
+  const { host, ask, model } = await setup(
+    false,
+    () => ({ content: '我先查一下', finishReason: 'tool_calls' }),
+    {},
+    Whole,
+  );
+  const sent = collectSent(host);
+  const rejected: string[] = [];
+  host.events.use.on('outbound:stream', chunk => {
+    if (chunk.rejected) rejected.push(toSource(chunk.rejected));
+  });
+  await ask('查询');
+  expect(model.requests).toHaveLength(1);
+  expect(sent).toEqual([]);
+  expect(rejected).toEqual(['回复以工具调用结束，却没带调用']);
+});
+
 it('格式重试只以工具调用结束时，前言不发出、不归档，追问也不复用这次请求', async () => {
-  class Whole extends StepModel {
-    override readonly capabilities = [LLMCapabilities.Chat, LLMCapabilities.ToolCalling];
-  }
   const { host, ask, model } = await setup(
     false,
     (_, n) => (n === 1 ? { content: '格式错' } : { content: '我先查一下', finishReason: 'tool_calls' }),

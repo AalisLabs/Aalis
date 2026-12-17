@@ -1533,7 +1533,9 @@ class DefaultAgent implements AgentService {
         const replyLinks = reportOnly ? noticeUrls(visibleContent) : [];
         const missingLink = noticeLinks.some(link => !replyLinks.includes(link));
         if (called || (reportOnly && (!visibleContent.trim() || missingLink))) {
-          responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : 'retryToolCallRejected');
+          // 不只转述时，第一版带了调用的已进工具循环，到这里的只会是以 tool_calls 结束却没带调用；格式重试不给工具，带了就不合格
+          const toolCallRejected = responseData.attempt ? 'retryToolCallRejected' : 'toolCallsWithoutCalls';
+          responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : toolCallRejected);
           if (reportOnly) {
             responseData.maxRetries = Math.max(1, responseData.maxRetries ?? 0);
             responseData.retryFeedback =
@@ -2329,7 +2331,6 @@ class DefaultAgent implements AgentService {
     const identity = getPlatformSelfIdentity(this.caps.platform, incoming.platform, root?.id ?? incoming.sessionId);
     const metadata: Record<string, unknown> = {
       [WellKnownMetadataKeys.Platform]: incoming.platform,
-      senderType: 'assistant',
       [WellKnownMetadataKeys.TurnId]: turnId,
     };
     if (identity?.selfId) metadata[WellKnownMetadataKeys.UserId] = identity.selfId;
@@ -2429,18 +2430,25 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('promptBuildTimeoutMsLabel'),
     default: 10000,
+    min: 0,
+    // 定时器最长 2^31−1 毫秒，更长的会被它当成 1 毫秒，每一块都超时
+    max: 2147483647,
     description: t('promptBuildTimeoutMsDescription'),
   },
   toolResultMaxRatio: {
     type: 'number',
     label: t('toolResultMaxRatioLabel'),
     default: 0.15,
+    min: 0,
+    max: 1,
     description: t('toolResultMaxRatioDescription'),
   },
   trimThresholdRatio: {
     type: 'number',
     label: t('trimThresholdRatioLabel'),
     default: 1.0,
+    min: 0,
+    max: 1,
     description: t('trimThresholdRatioDescription'),
   },
   // ----- 按会话字段：各层可覆盖，每一轮按会话读 -----

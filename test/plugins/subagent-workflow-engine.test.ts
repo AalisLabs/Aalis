@@ -158,36 +158,6 @@ describe('workflow runDag', () => {
     expect(res.nodes[0].output).toBe('hello');
   });
 
-  it('同层首个节点开始时取消，进度回调报告其余节点已跳过', async () => {
-    const { runner } = stubRunner();
-    const controller = new AbortController();
-    const progress: string[][] = [];
-    const def: WorkflowDef = {
-      id: 'w',
-      trigger: { type: 'manual' },
-      nodes: ['a', 'b'].map(id => ({ id, type: 'tool', tool: 'sample' })),
-    };
-    const nodes = initialNodes(def);
-    await runDag({
-      def,
-      nodes,
-      runId: 'r',
-      vars: {},
-      runner,
-      logger: silentLogger(),
-      signal: controller.signal,
-      onProgress: () => {
-        progress.push(nodes.map(node => node.status));
-        controller.abort();
-      },
-    });
-    expect(progress).toEqual([
-      ['running', 'pending'],
-      ['running', 'skipped'],
-      ['success', 'skipped'],
-    ]);
-  });
-
   it('节点失败后下游被 skipped', async () => {
     const { runner } = stubRunner(async name => {
       if (name === 'fail') throw new Error('boom');

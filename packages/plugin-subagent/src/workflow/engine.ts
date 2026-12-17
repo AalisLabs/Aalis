@@ -245,7 +245,7 @@ interface RunOptions {
   logger: Logger;
   /** 取消信号：中止后不再调度新节点，阻塞中的 wait、agent 节点立即失败；tool 节点收到它，是否提前返回由工具决定 */
   signal: AbortSignal;
-  /** 节点开始、送达、完成及同批内取消跳过时回调，未调度的跳过只记在最终结果里 */
+  /** 节点开始、送达与完成时回调，跳过的只记在最终结果里 */
   onProgress: () => void;
 }
 
@@ -271,11 +271,6 @@ export async function runDag(opts: RunOptions): Promise<{
   async function runOne(node: NodeSpec): Promise<void> {
     const { id } = node;
     const info = nodeRuns.get(id)!;
-    if (signal.aborted) {
-      info.status = 'skipped';
-      onProgress();
-      return;
-    }
     info.status = 'running';
     info.startedAt = Date.now();
     onProgress();

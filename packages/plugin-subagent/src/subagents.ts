@@ -775,8 +775,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
               }
             }
           }
-          const toolsId = tools.list().find(entry => entry.selected)?.id;
-          if (!toolsId) throw new Error('工具服务不在');
+          const toolsId = tools.list()[0].id;
           await sessionSettings.use.update(
             { sessionId: child.id },
             { plugin: toolsId, key: 'enabledToolGroups', value: groups },

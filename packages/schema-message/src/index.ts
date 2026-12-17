@@ -877,6 +877,10 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   这一轮的结局。
  * - `CallId`：工具调用的 id（字符串，即 `ToolCallContext.callId`）。agent 写在工具结果上，平台适配器写在经工具发出的
  *   消息的投递失败记录上，出站记进历史的各条由写方按出站消息的 callId 记下（有才记）；会话服务据此把历史里的工具卡对回实时推送。
+ * - `ActualToolName`、`ActualToolArguments`：实际执行的工具名（字符串）与参数（对象），即 `agent:tool:before` 的中间件处理
+ *   之后的那一份（如经转调入口执行别的工具时的真名与内层参数）。agent 写在工具结果上，只在实际执行的名字与模型调用的
+ *   函数名不同时写：带调用的那条 assistant 照模型发出的原样落库，回放给模型服务时不变；会话服务回看历史时据此把工具卡的
+ *   名字与参数换成实际执行的。
  * - `ModelInfo`：一轮回复的模型与这一轮的 token，与 {@link OutgoingMessage}.modelInfo 同形；agent 写在这一轮最后的回复上，
  *   会话服务标在回复条目上。
  * - `SentRef`、`SentName`：发出的附件（`outboundMediaMessage` 记的那条）原样的地址与文件名（字符串）：占位符里的地址遇到

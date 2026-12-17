@@ -104,7 +104,7 @@ export function prepareLLMMessages<T extends Pick<Message, 'role' | 'content' | 
 三家官方 provider（OpenAI、DeepSeek、Ollama）都遵循同一模式：
 
 ```ts
-import { prepareLLMMessages, toLLMRole } from '@aalis/schema-message';
+import { prepareLLMMessages } from '@aalis/schema-message';
 
 // chat() / chatStream() 入口第一步：
 const messages = prepareLLMMessages(request.messages).map(m => this.toAPIMessage(m));
@@ -116,7 +116,7 @@ const messages = prepareLLMMessages(request.messages).map(m => this.toAPIMessage
 private toAPIMessage(msg: Message): APIMessage {
   // 调用方已 prepareLLMMessages：role 已是 WellKnownRole，[系统通知]/[跨会话委派] 已进 content。
   const apiMsg: APIMessage = {
-    role: toLLMRole(msg.role),   // 防御性幂等调用
+    role: msg.role,
     content: msg.content,
   };
   // 多模态：images[] 在 user 消息上展开为 content parts（OpenAI image_url 形态）
