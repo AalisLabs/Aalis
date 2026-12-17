@@ -124,6 +124,7 @@ function pagesSite(
   log: Logger,
 ): WorksSite {
   const project = `${cfg.apiBase}/accounts/${cfg.accountId}/pages/projects/${cfg.projectName}`;
+  // 站点身份取 API 地址规整后的源与路径：只改大小写、端口写法或 . 段不算换了目的地
   const apiIdentity = new URL(cfg.apiBase);
 
   /** 一次操作的中止信号：调用方的与这次激活的合起来，插件停用或重载时在途的操作随之停下 */
@@ -172,8 +173,9 @@ function pagesSite(
   }
 
   /**
-   * 全部预览部署，新的在前，每页 25 条。翻页期间新建的部署排到最前、把列过的挤到下一页，按 id 去重；有部署被删时后面的前移，
-   * 可能漏掉一项，所以去重后的条数要等于第一页报的总数，不等就报不完整
+   * 项目的全部部署（生产分支的也在内，由 state 跳过），新的在前，每页 25 条。不按环境筛：Cloudflare 报的总数是不带查询条件时的
+   * 条数。翻页期间新建的部署排到最前、把列过的挤到下一页，按 id 去重；有部署被删时后面的前移，可能漏掉一项，所以去重后的条数
+   * 要等于第一页报的总数，不等就报不完整
    */
   async function deployments(signal: AbortSignal): Promise<Deployment[]> {
     const listed = new Map<string, Deployment>();
@@ -183,7 +185,7 @@ function pagesSite(
       const batch = await call<Deployment[]>(
         '列部署',
         // 每页超过 25 条 Cloudflare 回 8000024
-        `${project}/deployments?env=preview&page=${page}&per_page=25`,
+        `${project}/deployments?page=${page}&per_page=25`,
         cfg.apiToken,
         signal,
         {},

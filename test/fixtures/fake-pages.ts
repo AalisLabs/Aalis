@@ -162,9 +162,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
           8000024,
         );
       const size = Math.min(perPage, fake.pageSize);
-      const all = [...fake.deployments]
-        .reverse()
-        .filter(d => query.get('env') !== 'preview' || d.branch !== project.production_branch);
+      const all = [...fake.deployments].reverse();
       const listed = all
         .slice((page - 1) * size, page * size)
         .slice(0, fake.listLimit)

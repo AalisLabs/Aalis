@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
-import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { IDLE_TIMEOUT_MAX_MS, isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -209,12 +209,13 @@ function stubFetch(timeline: string[]) {
   const sent: Sent[] = [];
   const state = {
     token: (_sent: Sent): Response | Promise<Response> => Response.json(tokenBody()),
-    models: (): Response | Promise<Response> => Response.json({ models: MODELS }),
+    models: (_sent: Sent): Response | Promise<Response> => Response.json({ models: MODELS }),
     reply: (_sent: Sent): Response | Promise<Response> => sse(textReply(['好'])),
     revoke: (): Response => new Response(null, { status: 200 }),
     openid: (_sent: Sent): Response | Promise<Response> =>
       Response.json({ revocation_endpoint: 'https://auth.openai.com/oauth/revoke' }),
-    image: (): Response => new Response(Buffer.from('png'), { headers: { 'content-type': 'image/png' } }),
+    image: (_sent: Sent): Response | Promise<Response> =>
+      new Response(Buffer.from('png'), { headers: { 'content-type': 'image/png' } }),
   };
   vi.stubGlobal(
     'fetch',
@@ -238,14 +239,14 @@ function stubFetch(timeline: string[]) {
         timeline.push(`token:${record.form?.grant_type}`);
         return state.token(record);
       }
-      if (url === 'https://api.openai.com/v1/models') return state.models();
+      if (url === 'https://api.openai.com/v1/models') return state.models(record);
       if (url === 'https://api.openai.com/v1/responses') {
         timeline.push(`responses:${headers.get('authorization')}`);
         return state.reply(record);
       }
       if (url === 'https://auth.openai.com/.well-known/openid-configuration') return state.openid(record);
       if (url === 'https://auth.openai.com/oauth/revoke') return state.revoke();
-      if (url === 'http://192.0.2.2/cat.png') return state.image();
+      if (url === 'http://192.0.2.2/cat.png') return state.image(record);
       throw new Error(`替身没有这个地址: ${url}`);
     }),
   );
@@ -513,6 +514,22 @@ describe('登记模型', () => {
       expect(handles()).toEqual([]);
       expect(logs.some(log => log.level === 'warn' && log.message.includes(reason))).toBe(true);
     }
+  });
+
+  it('起来途中取模型列表时插件停用：这次激活按中止结束，不记取不到列表的告警', async () => {
+    const { app, logs } = await start({
+      credentials: signedIn(),
+      answers: state => {
+        state.models = request => {
+          const response = held(request);
+          void apps.at(-1)?.plugins.disable(account.name);
+          return response;
+        };
+      },
+    });
+
+    await vi.waitFor(() => expect(app.plugins.getPlugin(account.name)?.state).toBe('disabled'));
+    expect(logs.filter(log => log.message.includes('取不到 OpenAI 账号的模型列表'))).toEqual([]);
   });
 
   it('WebUI 不在：插件照常起来、已登录的照常登记模型；WebUI 之后上线时「OpenAI 账号」页随之出现', async () => {
@@ -959,14 +976,16 @@ describe('出错', () => {
     expect(String(error)).toContain('instanceEgress');
   });
 
-  it('401：报给人看的错，说去账号页重新登录', async () => {
-    const { handles, state } = await start({ credentials: signedIn() });
+  it('401 之后续期、拿换来的令牌重发仍是 401：报给人看的错，说去账号页重新登录；只续一次、重发一次', async () => {
+    const { handles, state, sent } = await start({ credentials: signedIn() });
     state.reply = () => Response.json({ error: { code: 'subscription_sharing_invalid_user' } }, { status: 401 });
 
     const { error } = await outcome(collect(first(handles()), ASK));
 
     expect(isTransient(error)).toBe(false);
     expect(String(error)).toContain('重新登录');
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-1', 'Bearer at-2']);
   });
 
   it('拿到应答之后连接断了（读到一半流报错、没有结局就结束）报回复没收完，请求没拿到应答报连不上，都可以重发', async () => {
@@ -1094,6 +1113,29 @@ describe('出错', () => {
     expect(logs.slice(logged).filter(entry => entry.level === 'warn')).toEqual([]);
   });
 
+  it('取网址形式的图片途中调用方中止或插件停用：调用方中止的按它的原因抛出，停用的报中途停下，都不记取不到图片的告警，不发请求', async () => {
+    const { app, handles, state, sent, logs } = await start({ credentials: signedIn() });
+    state.image = held;
+    const look: ChatModelRequest = {
+      messages: [{ role: 'user', content: '看图', images: ['http://192.0.2.2/cat.png'] }],
+    };
+    const fetched = () => sent.filter(s => s.url === 'http://192.0.2.2/cat.png').length;
+    const controller = new AbortController();
+    const reason = new Error('不要了');
+
+    const aborted = outcome(collect(first(handles()), { ...look, signal: controller.signal }));
+    await vi.waitFor(() => expect(fetched()).toBe(1));
+    controller.abort(reason);
+    const stopped = outcome(collect(first(handles()), look));
+    await vi.waitFor(() => expect(fetched()).toBe(2));
+    await app.plugins.disable(account.name);
+
+    expect((await aborted).error).toBe(reason);
+    expect(String((await stopped).error)).toContain('中途停下');
+    expect(responsesOf(sent)).toEqual([]);
+    expect(logs.filter(log => log.level === 'warn' && log.message.includes('取不到图片'))).toEqual([]);
+  });
+
   it('调用方拿到最后一段正文时中止、再接着取：流已经读完也按调用方的原因抛出，不交回 done', async () => {
     const { handles, state } = await start({ credentials: signedIn() });
     state.reply = () => sse(textReply(['你', '好']));
@@ -1114,6 +1156,26 @@ describe('出错', () => {
 
     expect(error).toBe(reason);
     expect(textOf(chunks)).toBe('你好');
+    expect(doneOf(chunks)).toBeUndefined();
+  });
+
+  it('插件停用时回复已经收全、还没交出结局：照样报中途停下，不交回 done', async () => {
+    const { app, handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse(textReply(['你', '好']));
+    const stream = first(handles()).chatStream;
+    if (!stream) throw new Error('没有 chatStream');
+
+    const chunks: ChatStreamChunk[] = [];
+    const { error } = await outcome(
+      (async () => {
+        for await (const chunk of stream(ASK)) {
+          chunks.push(chunk);
+          if (chunk.contentDelta === '好') await app.plugins.disable(account.name);
+        }
+      })(),
+    );
+
+    expect(String(error)).toContain('中途停下');
     expect(doneOf(chunks)).toBeUndefined();
   });
 
@@ -1153,6 +1215,34 @@ describe('出错', () => {
     expect(String(error)).toContain('1 秒内没有收到新的生成内容');
     expect(isTransient(error)).toBe(true);
     expect(responsesOf(sent)).toHaveLength(4);
+  });
+
+  it('timeout 超过定时器能计的上限：按上限计时，超时的报错里写的秒数也是上限', async () => {
+    const { handles, state } = await start({ credentials: signedIn(), config: { timeout: 3_000_000 } });
+    state.reply = request => stalled(request.signal);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let settled = false;
+    const request = outcome(collect(first(handles()), ASK)).finally(() => {
+      settled = true;
+    });
+    // 每次重发要等新的一轮停顿计时到点，推到落定为止
+    for (let i = 0; i < 20 && !settled; i++) await vi.advanceTimersByTimeAsync(IDLE_TIMEOUT_MAX_MS);
+
+    expect(String((await request).error)).toContain(`OpenAI 请求超时：${IDLE_TIMEOUT_MAX_MS / 1000} 秒内`);
+  });
+
+  it('应答是 2xx 却没有正文（如 204）：报回复没收完、可以重发，日志里记的也是这个原因', async () => {
+    const { app, handles, state, logs } = await start({ credentials: signedIn() });
+    restore.push(skipRetryWaits(app));
+    state.reply = () => new Response(null, { status: 204 });
+
+    const { error } = await outcome(collect(first(handles()), { ...ASK, sessionId: 's1' }));
+
+    expect(String(error)).toContain('没收完');
+    expect(isTransient(error)).toBe(true);
+    const failures = logs.filter(log => log.level === 'warn' && log.message.includes('OpenAI 账号的请求失败'));
+    expect(failures).toHaveLength(4);
+    for (const log of failures) expect(log.message).toContain('没收完');
   });
 
   it('一直在输出正文或函数调用的参数：总时长超过时限也照常读完', async () => {
@@ -1248,6 +1338,138 @@ describe('令牌', () => {
 
     expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
     expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-2', 'Bearer at-2']);
+  });
+
+  /** 拿 at-1 发的对话请求等 gate 放开之后回 401，别的照常回复 */
+  function rejectFirstToken(state: ReturnType<typeof stubFetch>['state'], gate?: Promise<void>) {
+    state.reply = async request => {
+      if (request.headers.get('authorization') !== 'Bearer at-1') return sse(textReply(['好']));
+      await gate;
+      return Response.json({ error: { code: 'subscription_sharing_invalid_user' } }, { status: 401 });
+    };
+  }
+
+  it('对话请求回 401：放掉这个应答，不看到期时刻续一次期，换来的令牌存好之后拿它重发，重发成功就交回', async () => {
+    const { handles, sent, state, stored, timeline } = await start({ credentials: signedIn() });
+    let cancelled = false;
+    state.reply = request =>
+      request.headers.get('authorization') === 'Bearer at-1'
+        ? new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(encoder.encode('{"error":{"code":"subscription_sharing_invalid_user"}}'));
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            { status: 401 },
+          )
+        : sse(textReply(['好']));
+    timeline.length = 0;
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(textOf(chunks)).toBe('好');
+    expect(cancelled).toBe(true);
+    expect(timeline).toEqual([
+      'responses:Bearer at-1',
+      'token:refresh_token',
+      `write:${CRED}`,
+      'responses:Bearer at-2',
+    ]);
+    expect(sent.find(s => s.form?.grant_type === 'refresh_token')?.form?.refresh_token).toBe('rt-1');
+    expect(stored().session).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
+  });
+
+  it('两个请求同时回 401：只续一次期，都拿换来的令牌重发', async () => {
+    const { handles, sent, state } = await start({ credentials: signedIn() });
+    let release = () => {};
+    rejectFirstToken(state, new Promise<void>(r => (release = r)));
+    let answer = () => {};
+    const answered = new Promise<void>(r => (answer = r));
+    state.token = async () => {
+      await answered;
+      return Response.json(tokenBody());
+    };
+
+    const both = Promise.all([collect(first(handles()), ASK), collect(first(handles()), ASK)]);
+    await vi.waitFor(() => expect(responsesOf(sent)).toHaveLength(2));
+    release();
+    await vi.waitFor(() => expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1));
+    await letOtherSideRun(() => sent.filter(s => s.form?.grant_type === 'refresh_token').length > 1);
+    answer();
+
+    expect((await both).map(textOf)).toEqual(['好', '好']);
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual([
+      'Bearer at-1',
+      'Bearer at-1',
+      'Bearer at-2',
+      'Bearer at-2',
+    ]);
+  });
+
+  it('续期换来的令牌还在存时就回 401：按这一枚另续一次期，不跟着前一次续期拿回同一枚', async () => {
+    let release = () => {};
+    const { handles, sent, state, timeline } = await start({
+      credentials: signedIn(),
+      holdWrites: new Promise<void>(r => (release = r)),
+    });
+    expireSoon();
+    const refreshes = () => sent.filter(s => s.form?.grant_type === 'refresh_token');
+    state.token = () =>
+      Response.json(
+        refreshes().length === 1 ? tokenBody() : tokenBody({ access_token: 'at-3', refresh_token: 'rt-3' }),
+      );
+    // 服务端不认 at-2
+    state.reply = request =>
+      request.headers.get('authorization') === 'Bearer at-2'
+        ? Response.json({ error: { code: 'subscription_sharing_invalid_user' } }, { status: 401 })
+        : sse(textReply(['好']));
+    const renewing = collect(first(handles()), ASK);
+    await vi.waitFor(() => expect(timeline).toContain(`write:${CRED}`));
+
+    const rejected = collect(first(handles()), ASK);
+    await vi.waitFor(() => expect(responsesOf(sent)).toHaveLength(1));
+    await letOtherSideRun(() => refreshes().length > 1);
+    release();
+
+    expect((await Promise.all([renewing, rejected])).map(textOf)).toEqual(['好', '好']);
+    expect(refreshes().map(s => s.form?.refresh_token)).toEqual(['rt-1', 'rt-2']);
+  });
+
+  it('回 401 时这次用的令牌已经被别的请求续掉了：直接拿现在的重发，不另续期', async () => {
+    const { handles, sent, state } = await start({ credentials: signedIn() });
+    let release = () => {};
+    rejectFirstToken(state, new Promise<void>(r => (release = r)));
+    const early = collect(first(handles()), ASK);
+    await vi.waitFor(() => expect(responsesOf(sent)).toHaveLength(1));
+    expireSoon();
+    await collect(first(handles()), ASK);
+
+    release();
+
+    expect(textOf(await early)).toBe('好');
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual([
+      'Bearer at-1',
+      'Bearer at-2',
+      'Bearer at-2',
+    ]);
+  });
+
+  it('回 401 之后续期被拒、长期令牌用不了了：报登录失效，不重发，模型随后撤下', async () => {
+    const { handles, sent, state, pages } = await start({ credentials: signedIn() });
+    rejectFirstToken(state);
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(String(error)).toContain('登录失效');
+    expect(responsesOf(sent)).toHaveLength(1);
+    expect((await statusOf(pages)).状态).toBe('登录失效了，要重新登录');
+    await vi.waitFor(() => expect(handles()).toEqual([]));
   });
 
   it('几个请求同时碰上快到期、续期没成：共用这一次续期，还在等的报它的错，不等了的随即结束，不另发续期；之后点的退出登录紧接着做', async () => {
@@ -1911,43 +2133,12 @@ describe('账号页', () => {
   });
 
   it('前一次登录的回调排在后点的登录之后完成：存下它换来的令牌，只清掉它自己的等待，后一次的链接与回调口留着', async () => {
-    const { handles, sent, state, stored, pages } = await start({ credentials: signedIn() });
-    const servers = watchServers();
-    const authorize = await signIn(pages);
-    const q = Object.fromEntries(authorize.searchParams);
-    expireSoon();
-    let release = () => {};
-    const held = new Promise<void>(r => (release = r));
-    state.token = async request => {
-      if (request.form?.grant_type === 'refresh_token') {
-        await held;
-        return Response.json(tokenBody());
-      }
-      return Response.json(
-        tokenBody({
-          access_token: 'at-login',
-          refresh_token: 'rt-login',
-          id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }),
-        }),
-      );
-    };
-    // 续期挂着；排在它后面的依次是再点一次登录、前一次登录的回调换令牌
-    const request = outcome(collect(first(handles()), ASK));
-    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
-    const clicked = pages.act(PAGE, 'openaiSignIn');
-    let arrived = false;
-    servers[0].once('request', () => {
-      arrived = true;
-    });
-    const answered = callback(authorize, { code: 'code-1', state: q.state });
-    await vi.waitFor(() => expect(arrived).toBe(true));
-    release();
-    await Promise.all([request, clicked, answered]);
+    const { authorize, handles, stored, pages } = await queued(host => host.act(PAGE, 'openaiSignIn'), false);
 
     expect(stored().session).toMatchObject({ accessToken: 'at-login' });
     const link = /\((https:[^)]+)\)/.exec(String(plain(await pages.data(PAGE, 'openaiSignInLink'))))?.[1] ?? '';
     const redirect = new URL(new URL(link).searchParams.get('redirect_uri') ?? '');
-    expect(redirect.port).not.toBe(new URL(q.redirect_uri).port);
+    expect(redirect.port).not.toBe(new URL(authorize.searchParams.get('redirect_uri') ?? '').port);
     expect(await isListening(Number(redirect.port))).toBe(true);
     expect((await statusOf(pages)).状态).toBe('已登录');
     expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
@@ -1994,7 +2185,10 @@ describe('账号页', () => {
     expect((await statusOf(pages)).上次登录).toBeUndefined();
   });
 
-  /** 续期挂着，先前那次登录的回调与 behind 依次排在它后面；release 放开续期 */
+  /**
+   * 续期挂着，先前那次登录的回调与 behind 排在它后面（callbackFirst 时回调在前），再放开续期。交回 start 交回的、先前那次登录的
+   * 授权地址与回调页的应答
+   */
   async function queued(behind: (pages: ReturnType<typeof pageHost>) => unknown, callbackFirst: boolean) {
     const started = await start({ credentials: signedIn() });
     const { handles, sent, state, pages } = started;
@@ -2034,7 +2228,7 @@ describe('账号页', () => {
     const { answered } = early ?? (await back());
     release();
     const [reply] = await Promise.all([answered, request, done]);
-    return { ...started, reply };
+    return { ...started, authorize, reply };
   }
 
   it('点了退出登录、先前那次登录的回调才回来，两样都排在一次续期后面：不换令牌，回调页说链接过期，退出之后还没登录；再点登录照常', async () => {
@@ -2133,6 +2327,31 @@ describe('账号页', () => {
 
     expect(afterClick).toBeGreaterThan(0);
     expect(count()).toBeGreaterThan(afterClick);
+  });
+
+  it('续期换了令牌的有效期：账号页随之刷新，页上是新的到期时刻', async () => {
+    const { handles, pages } = await start({ credentials: signedIn() });
+    const count = () => pages.invalidations.filter(call => call.pageKey === PAGE).length;
+    const before = (await statusOf(pages)).令牌有效到;
+    const invalidated = count();
+    expireSoon();
+
+    await collect(first(handles()), ASK);
+
+    expect(count()).toBeGreaterThan(invalidated);
+    expect((await statusOf(pages)).令牌有效到).not.toBe(before);
+  });
+
+  it('模型条目的刷新增删了模型：账号页随之刷新，页上是现在的可用模型', async () => {
+    const { handles, state, pages } = await start({ credentials: signedIn() });
+    const count = () => pages.invalidations.filter(call => call.pageKey === PAGE).length;
+    const invalidated = count();
+    state.models = () => Response.json({ models: [MODEL, { ...MODEL, slug: 'gpt-new' }] });
+
+    await refreshOf(first(handles()));
+
+    expect(count()).toBeGreaterThan(invalidated);
+    expect((await statusOf(pages)).可用模型).toEqual(['gpt-a', 'gpt-new']);
   });
 
   it('回调口只认 GET /auth/callback：别的方法与路径回 404，不换令牌，还在等', async () => {
@@ -2451,8 +2670,8 @@ describe('账号页', () => {
     ]);
   });
 
-  it('退出登录途中插件重载：吊销的请求随之停下，本地照样清掉令牌并存好，回执写明远端没确认；重载后还没登录', async () => {
-    const { app, pages, sent, state, handles, stored } = await start({ credentials: signedIn() });
+  it('退出登录途中插件重载：吊销的请求随之停下，本地照样清掉令牌并存好，回执写明远端没确认，不记更新模型条目没成的告警；重载后还没登录', async () => {
+    const { app, pages, sent, state, handles, stored, logs } = await start({ credentials: signedIn() });
     state.openid = held;
     const reply = pages.act(PAGE, 'openaiSignOut');
     await vi.waitFor(() => expect(sent.some(s => s.url.endsWith('/.well-known/openid-configuration'))).toBe(true));
@@ -2466,6 +2685,7 @@ describe('账号页', () => {
     expect(stored().clientId).toBe('oaiapp_saved');
     expect(handles()).toEqual([]);
     expect((await statusOf(pages)).状态).toBe('还没登录');
+    expect(logs.filter(log => log.message.includes('更新模型条目没成'))).toEqual([]);
   });
 
   it('退出登录时吊销没成：本地照样清掉，回执写明远端没确认、可以去 ChatGPT 设置里断开', async () => {

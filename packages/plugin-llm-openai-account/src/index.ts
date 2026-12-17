@@ -120,6 +120,7 @@ async function apply(caps: Caps): Promise<void> {
       });
       page?.invalidate();
     },
+    renewed: () => page?.invalidate(),
   });
   caps.lifecycle.use.onDispose(() => account.close());
   await account.load();
@@ -157,8 +158,8 @@ async function apply(caps: Caps): Promise<void> {
   }
 
   /**
-   * 按账号现在的模型列表增删条目，交回差异。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样
-   * 留着（没登录时列表为空，条目全部撤下）
+   * 按账号现在的模型列表增删条目（有增删时账号页重取），交回差异。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表
+   * 失败时抛错、条目原样留着（没登录时列表为空，条目全部撤下）
    */
   const syncModels: NonNullable<LLMModel['refresh']> = serialRefresh(async () => {
     const next = await fetchModels();
@@ -192,6 +193,7 @@ async function apply(caps: Caps): Promise<void> {
     }
     if (added.length || removed.length) {
       log.info(`OpenAI 账号的模型条目：+${added.length} / -${removed.length} / 现共 ${registered.size}`);
+      page?.invalidate();
     }
     return { added, removed, total: registered.size };
   });

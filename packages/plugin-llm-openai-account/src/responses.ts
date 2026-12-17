@@ -187,14 +187,22 @@ export class ResponsesClient {
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
     const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     let received = false;
-    try {
-      const token = await this.account.token(timer.signal);
-      const res = await this.network.fetchFixed(`${RESOURCE}/responses`, {
+    const send = (token: string) =>
+      this.network.fetchFixed(`${RESOURCE}/responses`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         signal: timer.signal,
       });
+    try {
+      let token = await this.account.token(timer.signal);
+      let res = await send(token);
+      // 401：放掉这个应答，按这一枚被拒的令牌再要一枚（别的请求已经换掉的直接用现在的，还是它就续期），只重发这一次
+      if (res.status === 401) {
+        await res.body?.cancel();
+        token = await this.account.token(timer.signal, token);
+        res = await send(token);
+      }
       received = true;
       if (!res.ok) throw await httpError(res, token);
       if (!res.body) throw new TransientError(t('streamInterrupted'));

@@ -188,6 +188,8 @@ interface AccountDeps {
   render(text: TextRef): string;
   /** 登录状态变了（登录、退出、失效、等待结束）：更新模型条目与账号页 */
   changed(): Promise<void>;
+  /** 续期换了令牌，到期时刻随之变了：账号页重取 */
+  renewed(): void;
 }
 
 /**
@@ -204,8 +206,8 @@ export class Account {
   private signOuts = 0;
   /** 改登录状态的操作排成的队尾 */
   private queue: Promise<unknown> = Promise.resolve();
-  /** 排着或在途的那次续期：同时碰上快到期的请求共用它，落定时清掉 */
-  private refreshing: Promise<Session> | undefined;
+  /** 排着或在途的续期，按它要换掉的 access token 记：同时要换同一枚的请求共用一次，落定时删掉 */
+  private readonly refreshing = new Map<string, Promise<Session>>();
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
   /** 上一次点「登录」没成的原因，账号页显示；再点「登录」与登录成功时清掉 */
@@ -274,30 +276,34 @@ export class Account {
   }
 
   /**
-   * 模型请求用的 access token：快到期时排队续期，同时碰上的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前
-   * 不另排；没登录、登录失效时抛给人看的错。signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
+   * 模型请求用的 access token：现在的快到期了、或正是 rejected（服务端拒了的那一枚）时排队续期，rejected 已经换掉了的不看它。
+   * 同时要换同一枚的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前不另排；没登录、登录失效时抛给人看的错。
+   * signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
    */
-  async token(signal?: AbortSignal): Promise<string> {
+  async token(signal?: AbortSignal, rejected?: string): Promise<string> {
     const session = this.creds?.session;
     if (!session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
-    if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session.accessToken;
-    this.refreshing ??= this.exclusive(() => this.refresh()).finally(() => {
-      this.refreshing = undefined;
-    });
-    const refreshed = this.refreshing;
+    const stale = session.accessToken;
+    if (stale !== rejected && session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return stale;
+    let refreshed = this.refreshing.get(stale);
+    if (!refreshed) {
+      refreshed = this.exclusive(() => this.refresh(stale)).finally(() => this.refreshing.delete(stale));
+      this.refreshing.set(stale, refreshed);
+    }
     return (await (signal ? abortable(refreshed, signal) : refreshed)).accessToken;
   }
 
   /**
-   * 续期并存好；长期令牌用不了了（被拒、被判重用）就清掉登录、抛要重新登录，模型随后撤下。不等撤下：撤下要先取模型列表，
-   * 取列表本身可能正等着这次续期
+   * 续期换掉 stale 这一枚并存好；长期令牌用不了了（被拒、被判重用）就清掉登录、抛要重新登录，模型随后撤下。不等撤下：撤下要先
+   * 取模型列表，取列表本身可能正等着这次续期
    */
-  private async refresh(): Promise<Session> {
-    // 轮到时重读：排队期间退出了的报还没登录，重新登录了的直接用现在的（续期同一时刻只排一次，前面不会有续期把登录判失效）
+  private async refresh(stale: string): Promise<Session> {
+    // 轮到时重读：排队期间退出了的报还没登录，重新登录了的（现在的已经不是 stale）直接用现在的。排在前面的续期换的是更早的
+    // 那一枚，换成了或轮到时已被换掉，都不会把登录判失效
     const creds = this.creds;
     const session = creds?.session;
     if (!creds?.clientId || !session) throw new TextError(t('notSignedIn'));
-    if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session;
+    if (session.accessToken !== stale) return session;
     // 停下之后不再发起
     this.deps.signal.throwIfAborted();
     let body: Record<string, unknown>;
@@ -320,6 +326,7 @@ export class Account {
     // 先换上内存里的再写盘：写不进时报存不了凭据，换来的照样用，再续期用的也是它
     const next = sessionOf(body, session);
     this.creds = { ...creds, session: next };
+    this.deps.renewed();
     await this.save(this.creds);
     return next;
   }

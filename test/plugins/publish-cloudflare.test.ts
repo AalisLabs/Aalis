@@ -114,6 +114,19 @@ describe('Cloudflare Pages 发布', () => {
     }
   });
 
+  it('站点身份按规整后的 API 地址算：只改大小写、端口写法或 . 段不算换了目的地', async () => {
+    const identities: string[] = [];
+    for (const apiBase of ['https://api.cloudflare.com/client/v4', 'https://API.Cloudflare.com:443/client/./v4']) {
+      const { app, management } = await startSite(fetch, siteConfig({ apiBase }));
+      identities.push(management.identity);
+      await app.stop();
+    }
+
+    expect(identities).toEqual(
+      Array(2).fill(`cloudflare-pages:https://api.cloudflare.com/client/v4:${h.fake.accountId}:${h.fake.projectName}`),
+    );
+  });
+
   it('目的地名称写错类型：照常起来，记一条告警', async () => {
     const { app, logs } = await startSite(fetch, siteConfig({ label: ['个人作品'] }));
     try {
@@ -135,6 +148,19 @@ describe('Cloudflare Pages 发布', () => {
     expect((await m.list()).map(w => w.name)).toEqual(['second', 'first']);
     expect(h.fake.requests.some(r => r.path.includes('page=2'))).toBe(true);
     expect(await m.get('second')).toMatchObject({ name: 'second', version: h.fake.deployments[1].id });
+  });
+
+  it('项目里有生产分支的部署（挂着生产分支的别名）：作品表不列它，发布、更新与下线照常，下线不删它', async () => {
+    const m = h.site.management;
+    const production = h.fake.addDeployment('main');
+    await m.publish('first', FILES, null);
+    expect((await m.list()).map(w => w.name)).toEqual(['first']);
+
+    await m.publish('first', [{ path: 'index.html', bytes: text('two') }], branch('first')[0]);
+    await m.unpublish('first', branch('first')[0]);
+
+    expect(await m.list()).toEqual([]);
+    expect(h.fake.deployments.map(d => d.id)).toEqual([production.id]);
   });
 
   it('列部署每页最多要 25 条：再多 Cloudflare 回 8000024', async () => {
@@ -983,10 +1009,7 @@ describe('Cloudflare Pages 发布', () => {
       await publishing;
       await after;
       const project = `${h.fake.url}/accounts/${h.fake.accountId}/pages/projects/${h.fake.projectName}`;
-      expect(attempted.slice(before)).toEqual([
-        `GET ${project}`,
-        `GET ${project}/deployments?env=preview&page=1&per_page=25`,
-      ]);
+      expect(attempted.slice(before)).toEqual([`GET ${project}`, `GET ${project}/deployments?page=1&per_page=25`]);
     } finally {
       await app.stop();
     }
