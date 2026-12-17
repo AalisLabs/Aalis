@@ -4583,6 +4583,46 @@ describe('历史', () => {
     expect(fresh.labels(turn.turnId)).toEqual(expected);
   });
 
+  // 房间里一轮说了话、调用了一次，之后进了 810 条别的消息再订阅：页首落在这些消息里。这一轮结束、回复还在等送达结果时往前翻，
+  // 翻出的这一轮的条目与一直订阅着的客户端收到的一样
+  it('一轮长过定界的上限、已经结束、还在等房间的送达结果时往前翻：这一轮的条目与快照一样取自实时记录、itemId 相同', async () => {
+    const { server, archive, openTurn } = await setup();
+    const watcher = client(server());
+    await watcher.init();
+    const watched = await watcher.subscribe(ROOM);
+    const turn = openTurn(ROOM);
+    await turn.ask();
+    await turn.text('先看看');
+    await turn.generating('a', 'probe');
+    await turn.save({ role: 'assistant', content: '先看看', toolCalls: [probeCall('ma')] });
+    await turn.toolStart('a', 'probe');
+    await (await returned(turn, 'a', 'ma', 'ok-a'))();
+    for (let i = 0; i < 810; i++) await archive.saveMessage(ROOM, { role: 'user', content: `路过 ${i}` });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    expect(sub.snapshot.items.filter(item => item.turnId === turn.turnId).map(item => item.kind)).toEqual(['turn']);
+    const slow = deferred<OutboundDeliveryResult>();
+    await turn.text('做完了');
+    await turn.save({
+      role: 'assistant',
+      content: '做完了',
+      segments: [
+        { type: 'text', content: '先看看' },
+        { type: 'tool_call', callId: 'a', name: 'probe', args: {}, result: 'ok-a' },
+        { type: 'text', content: '做完了' },
+      ],
+      metadata: { turnRecord: { outcome: 'replied' } },
+    });
+    await turn.reply('做完了', { delivery: slow.promise });
+    await turn.finish();
+    await macrotask();
+    const mine = (items: SessionItem[]) => items.filter(item => item.turnId === turn.turnId);
+    const paged = await scroller(c, ROOM, sub).pageBack(10);
+    expect(mine(paged)).toEqual(mine(watcher.timeline(ROOM, watched)));
+    slow.resolve({ ok: true });
+  });
+
   it('存档消息的条目 id 只取时间戳：一到就记下的那一条补写之后，指向它的翻页游标照样有效、条目 id 不变', async () => {
     const { server, archive } = await setup();
     const c = client(server());

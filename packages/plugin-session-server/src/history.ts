@@ -854,7 +854,8 @@ export const BOUNDING_PAGES = 8;
  * 传入 marks 时收集各条目还原自的存档消息的时间戳，交回 before 时另记下页首的时间戳，带 before 读时记下 before 那一条的。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
- * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录，读过记录时刻仍找不到的已被回滚，从快照 open 中去掉。
+ * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录（在读回的整段里找：带 before 的一页里它可能在 before 之后），
+ * 读过记录时刻仍找不到的已被回滚，从快照 open 中去掉。
  * 页尾之前读到 {@link BOUNDING_PAGES} 页仍不能定界的，不再往前读，按读到的切页：页里各轮以读到的最早一条为开头，等回执的回合
  * 还没读过记录时刻的留在 open 里，没读完存档时页首就是读到的最早一条也照样交回 before。读到的最早几条是调用在更早处的工具结果
  * 时页首挪到它们之后：它们留给上一页，与调用归成一组，工具卡在那一页带着结果（读到页尾都是这样的结果时照旧）。
@@ -897,7 +898,7 @@ export async function readHistory(
     const complete = (turn: string) =>
       last || (oldest !== undefined && turn !== oldest && (records.has(turn) || open.has(turn)));
     for (const [turn, { recorded }] of open) {
-      if (recorded !== undefined && !records.has(turn)) {
+      if (recorded !== undefined && !raw.some(m => recordedTurn(m)?.turnId === turn)) {
         if (!exhausted && (stored[0].timestamp ?? Infinity) >= recorded) {
           // 记录还可能在读到的范围之前：往前读；到了上限不当作已回滚，留在快照里
           if (!last) continue read;

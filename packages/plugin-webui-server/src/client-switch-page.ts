@@ -128,7 +128,6 @@ export function renderClientSwitchPage(text: Localized<ReturnType<typeof clientS
   #msg { margin-top: 1rem; min-height: 1.4em; }
   #msg.err { color: #c0392b; }
   #msg.ok { color: #2e7d32; }
-  code { font-family: ui-monospace, monospace; }
 </style>
 </head>
 <body>

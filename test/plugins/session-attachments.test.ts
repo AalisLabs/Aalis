@@ -17,7 +17,7 @@ import type {} from '../../packages/api-memory/src/index.js'; // declaration mer
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -33,6 +33,7 @@ import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
+import { recordingLogger } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -134,6 +135,25 @@ function metaReads(files: MemoryFiles, before: (uri: string) => Promise<void>) {
   return { storage, stats };
 }
 
+/** 内存存储，列 list 里的目录、删 remove 里的地址时抛一个不是「不在」的错误（如权限不够） */
+function refusing(
+  files: MemoryFiles,
+  { list = [], remove = [] }: { list?: string[]; remove?: string[] },
+): StorageService {
+  const base = memoryStorage(files);
+  return {
+    ...base,
+    list: async (path: string) => {
+      if (list.includes(path)) throw new Error('<列不了>');
+      return base.list(path);
+    },
+    delete: async (path: string) => {
+      if (remove.includes(path)) throw new Error('<删不了>');
+      return base.delete(path);
+    },
+  } as StorageService;
+}
+
 /** 在存储里放一份附件与它的元信息（不经服务），交回地址 */
 function seed(files: MemoryFiles, sessionId: string, bytes: Uint8Array, meta: Partial<SessionAttachmentMeta>): string {
   const uri = `${dirOf(sessionId)}/file.${hash(bytes)}.bin`;
@@ -154,7 +174,7 @@ const NO_RETENTION = { attachments: { retentionDays: 0, maxTotalMB: 0 } };
 
 /**
  * 起会话管理。config 缺省关掉保留期：激活时那一遍清理要列目录、删旧附件，测别的的用例不受它干扰；测保留期的自己给，给 `{}` 即
- * 插件的缺省
+ * 插件的缺省。logger 缺省不记
  */
 async function boot({
   files = new Map(),
@@ -162,14 +182,16 @@ async function boot({
   config = NO_RETENTION,
   rooms,
   withCommands = false,
+  logger = silentLogger(),
 }: {
   files?: MemoryFiles;
   store?: StorageService;
   config?: Record<string, unknown>;
   rooms?: Record<string, string>;
   withCommands?: boolean;
+  logger?: Logger;
 } = {}) {
-  const app = new App({ logger: silentLogger() });
+  const app = new App({ logger });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({
@@ -844,6 +866,145 @@ describe('清理（memory:clear）', () => {
     expect([...files.keys()]).toEqual([]);
   });
 
+  it('全局清理时一份元信息读不了（不是不在）：这一份不删，记一条告警写明是哪一份；排在它后面的与别的会话照清，结果行照常', async () => {
+    const files: MemoryFiles = new Map();
+    const unreadable = seed(files, 'zz-a', Buffer.from('<读不了>'), {});
+    const sibling = seed(files, 'zz-a', Buffer.from('<同一会话>'), {});
+    const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), {});
+    const { storage: store } = metaReads(files, async uri => {
+      if (uri === `${unreadable}.json`) throw new Error('<读不了>');
+    });
+    const warns: string[] = [];
+    const { clear } = await boot({ files, store, logger: recordingLogger(warns) });
+    expect((await clear({ scope: 'all' })).map(r => [r.type, r.success, toSource(r.message)])).toEqual([
+      ['image', true, '会话附件里的图片已清空（0 个）'],
+      ['audio', true, '会话附件里的语音已清空（0 个）'],
+      ['video', true, '会话附件里的视频已清空（0 个）'],
+      ['file', true, '会话附件里的文件已清空（2 个）'],
+    ]);
+    expect(files.has(unreadable)).toBe(true);
+    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
+    expect(warns).toEqual([expect.stringContaining(`${unreadable}.json`)]);
+    expect(warns[0]).toContain('<读不了>');
+  });
+
+  it('全局清理时一个会话目录列不了、一份删不了（不是不在）：各记一条告警写明是哪个会话或哪一份，跳过它们，别的照清，结果行照常', async () => {
+    const files: MemoryFiles = new Map();
+    const unlisted = seed(files, 'zz-a', Buffer.from('<列不了>'), {});
+    const stuck = seed(files, 'zz-b', Buffer.from('<删不了>'), {});
+    const sibling = seed(files, 'zz-b', Buffer.from('<同一会话>'), {});
+    const other = seed(files, 'zz-c', Buffer.from('<别的会话>'), {});
+    const warns: string[] = [];
+    const { clear } = await boot({
+      files,
+      store: refusing(files, { list: [dirOf('zz-a')], remove: [stuck] }),
+      logger: recordingLogger(warns),
+    });
+    expect((await clear({ scope: 'all' })).map(r => [r.type, r.success, toSource(r.message)])).toEqual([
+      ['image', true, '会话附件里的图片已清空（0 个）'],
+      ['audio', true, '会话附件里的语音已清空（0 个）'],
+      ['video', true, '会话附件里的视频已清空（0 个）'],
+      ['file', true, '会话附件里的文件已清空（2 个）'],
+    ]);
+    for (const uri of [unlisted, stuck, `${stuck}.json`]) expect(files.has(uri), uri).toBe(true);
+    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
+    expect(warns).toHaveLength(2);
+    expect(warns[0]).toContain(dirOf('zz-a'));
+    expect(warns[0]).toContain('<列不了>');
+    expect(warns[1]).toContain(stuck);
+    expect(warns[1]).toContain('<删不了>');
+  });
+
+  it('全局清理收尾时删不掉空的会话目录（不是不在）：记一条告警写明是哪个会话，别的照清；目录删掉一半（说明没了）之后再写进来时照常补写说明', async () => {
+    const files: MemoryFiles = new Map();
+    const warns: string[] = [];
+    const { attachments, sm, clear } = await boot({
+      files,
+      store: refusing(files, { remove: [dirOf(GROUP)] }),
+      logger: recordingLogger(warns),
+    });
+    await sm.ensureSession(GROUP);
+    await attachments.write(GROUP, { kind: 'image', bytes: PNG }, { from: 'onebot' });
+    const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), {});
+    expect((await clear({ scope: 'all' })).map(r => [r.type, r.success, toSource(r.message)])).toEqual([
+      ['image', true, '会话附件里的图片已清空（1 个）'],
+      ['audio', true, '会话附件里的语音已清空（0 个）'],
+      ['video', true, '会话附件里的视频已清空（0 个）'],
+      ['file', true, '会话附件里的文件已清空（1 个）'],
+    ]);
+    expect(files.has(other)).toBe(false);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain(dirOf(GROUP));
+    expect(warns[0]).toContain('<删不了>');
+    // 删目录删到一半停下：说明删了，目录还在
+    files.delete(`${dirOf(GROUP)}/README.txt`);
+    await attachments.write(GROUP, { kind: 'file', bytes: BLOB }, { from: 'onebot' });
+    expect(readmeOf(files, GROUP)).toBeDefined();
+  });
+
+  it('全局清理收尾时删空目录删到一半出错：排在这次清理之后的改名照常改写这个会话的说明', async () => {
+    const files: MemoryFiles = new Map();
+    const base = memoryStorage(files);
+    let refused: string | undefined;
+    const reached = deferred();
+    const gate = deferred();
+    const store = {
+      ...base,
+      delete: async (path: string) => {
+        if (path !== refused) return base.delete(path);
+        refused = undefined;
+        reached.resolve();
+        await gate.promise;
+        // 删到一半：说明删了，留下的那份没有附件的元信息删不掉
+        files.delete(`${path}/README.txt`);
+        throw new Error('<删不了>');
+      },
+    } as StorageService;
+    const { attachments, sm, clear } = await boot({ files, store });
+    const { id } = await sm.createSession({ name: '<旧名>' }, { createdFrom: 'webui' });
+    await attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'webui' });
+    files.set(`${dirOf(id)}/zz.${hash('zz')}.bin.json`, '{}');
+    refused = dirOf(id);
+    const clearing = clear({ scope: 'all' });
+    await reached.promise;
+    await sm.updateSession(id, { name: '<新名>' });
+    // 改写说明排进这个目录的队里，等在删目录的那一步之后
+    await new Promise(r => setTimeout(r, 20));
+    gate.resolve();
+    await clearing;
+    await until(() => readmeOf(files, id)?.includes('「<新名>」') === true);
+  });
+
+  it('全局清理时一个会话目录列不了：排在这次清理之后的改名照常改写这个会话的说明', async () => {
+    const files: MemoryFiles = new Map();
+    const base = memoryStorage(files);
+    let refused: string | undefined;
+    const reached = deferred();
+    const gate = deferred();
+    const store = {
+      ...base,
+      list: async (path: string) => {
+        if (path !== refused) return base.list(path);
+        refused = undefined;
+        reached.resolve();
+        await gate.promise;
+        throw new Error('<列不了>');
+      },
+    } as StorageService;
+    const { attachments, sm, clear } = await boot({ files, store });
+    const { id } = await sm.createSession({ name: '<旧名>' }, { createdFrom: 'webui' });
+    await attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'webui' });
+    refused = dirOf(id);
+    const clearing = clear({ scope: 'all' });
+    await reached.promise;
+    await sm.updateSession(id, { name: '<新名>' });
+    // 改写说明排进这个目录的队里，等在列不了的那一步之后
+    await new Promise(r => setTimeout(r, 20));
+    gate.resolve();
+    await clearing;
+    await until(() => readmeOf(files, id)?.includes('「<新名>」') === true);
+  });
+
   it('删会话：它的附件目录整个删掉（连同没有元信息的文件与说明）', async () => {
     const { files, sm, attachments } = await boot();
     await sm.ensureSession(GROUP);
@@ -928,6 +1089,25 @@ describe('保留期', () => {
     await app.stop();
     expect(files.has(old)).toBe(false);
     for (const uri of [kept, large]) expect(files.has(uri), uri).toBe(true);
+  });
+
+  it('一份元信息读不了（不是不在）：这一份不删，记一条告警写明是哪一份；同一会话与别的会话里过期的照删', async () => {
+    const files: MemoryFiles = new Map();
+    const old = { receivedAt: Date.now() - 100 * DAY };
+    const unreadable = seed(files, 'zz-a', Buffer.from('<读不了>'), old);
+    const sibling = seed(files, 'zz-a', Buffer.from('<同一会话>'), old);
+    const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), old);
+    const { storage: store } = metaReads(files, async uri => {
+      if (uri === `${unreadable}.json`) throw new Error('<读不了>');
+    });
+    const warns: string[] = [];
+    const { app } = await boot({ files, store, config: {}, logger: recordingLogger(warns) });
+    // 关闭等激活时的那一遍清完
+    await app.stop();
+    expect(files.has(unreadable)).toBe(true);
+    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
+    expect(warns).toEqual([expect.stringContaining(`${unreadable}.json`)]);
+    expect(warns[0]).toContain('<读不了>');
   });
 
   it('两项都设成 0：不按它们清，很旧、很大的附件都留着', async () => {
@@ -1119,6 +1299,100 @@ describe('按收到时间段清（/attachments clean）', () => {
     listing.release();
     expect(await cleaning).toContain('1 份');
     expect(files.has(uri)).toBe(true);
+  });
+
+  it('列完目录到实际删除之间一份元信息读不了了（不是不在）：这一份不删，记一条告警写明是哪一份；别的会话照删，回执不算它', async () => {
+    const files: MemoryFiles = new Map();
+    const flaky = seed(files, 'zz-a', Buffer.from('<甲>'), { receivedAt: midnight('2026-11-02') });
+    const other = seed(files, 'zz-b', Buffer.from('<乙>'), { receivedAt: midnight('2026-11-02') });
+    // 列出时读得了，删之前核对时读不了
+    let reads = 0;
+    const { storage: store } = metaReads(files, async uri => {
+      if (uri === `${flaky}.json` && ++reads === 2) throw new Error('<读不了>');
+    });
+    const warns: string[] = [];
+    const { command } = await boot({ files, store, withCommands: true, logger: recordingLogger(warns) });
+    expect(await cleanBy(command, '2026-11-02', '2026-11-02')).toBe(
+      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 1 份，合计 5 B',
+    );
+    expect(files.has(flaky)).toBe(true);
+    expect(files.has(other)).toBe(false);
+    expect(warns).toEqual([expect.stringContaining(`${flaky}.json`)]);
+  });
+
+  it('一个会话目录列不了、一份删不了（不是不在）：各记一条告警写明是哪个会话或哪一份，跳过它们，别的照删，回执只算删掉的', async () => {
+    const files: MemoryFiles = new Map();
+    const day = { receivedAt: midnight('2026-11-02') };
+    const unlisted = seed(files, 'zz-a', Buffer.from('<列不了>'), day);
+    const stuck = seed(files, 'zz-b', Buffer.from('<删不了>'), day);
+    const sibling = seed(files, 'zz-b', Buffer.from('<同一会话>'), day);
+    const other = seed(files, 'zz-c', Buffer.from('<别的会话>'), day);
+    const warns: string[] = [];
+    const { command } = await boot({
+      files,
+      store: refusing(files, { list: [dirOf('zz-a')], remove: [stuck] }),
+      withCommands: true,
+      logger: recordingLogger(warns),
+    });
+    expect(await cleanBy(command, '2026-11-02', '2026-11-02')).toBe(
+      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 2 份，合计 28 B',
+    );
+    for (const uri of [unlisted, stuck, `${stuck}.json`]) expect(files.has(uri), uri).toBe(true);
+    for (const uri of [sibling, other]) expect(files.has(uri), uri).toBe(false);
+    expect(warns).toHaveLength(2);
+    expect(warns[0]).toContain(dirOf('zz-a'));
+    expect(warns[0]).toContain('<列不了>');
+    expect(warns[1]).toContain(stuck);
+    expect(warns[1]).toContain('<删不了>');
+  });
+
+  it('一份附件删掉之后它的元信息删不了（不是不在）：记一条告警写明是哪一份，元信息留着，别的照删，回执算上这一份', async () => {
+    const files: MemoryFiles = new Map();
+    const day = { receivedAt: midnight('2026-11-02') };
+    const stuck = seed(files, 'zz-a', Buffer.from('<元信息删不了>'), day);
+    const kept = seed(files, 'zz-a', Buffer.from('<不在这几天>'), { receivedAt: midnight('2026-11-01') });
+    const other = seed(files, 'zz-b', Buffer.from('<别的会话>'), day);
+    const warns: string[] = [];
+    const { command } = await boot({
+      files,
+      store: refusing(files, { remove: [`${stuck}.json`] }),
+      withCommands: true,
+      logger: recordingLogger(warns),
+    });
+    expect(await cleanBy(command, '2026-11-02', '2026-11-02')).toBe(
+      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 2 份，合计 34 B',
+    );
+    for (const uri of [stuck, other]) expect(files.has(uri), uri).toBe(false);
+    for (const uri of [`${stuck}.json`, kept]) expect(files.has(uri), uri).toBe(true);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain(`${stuck}.json`);
+    expect(warns[0]).toContain('<删不了>');
+  });
+
+  it('收尾时删不掉空的会话目录（不是不在）：记一条告警写明是哪个会话，别的照删，回执照常', async () => {
+    const files: MemoryFiles = new Map();
+    const day = { receivedAt: midnight('2026-11-02') };
+    // zz-a 列出时就只剩说明，zz-b 删完之后只剩说明
+    files.set(`${dirOf('zz-a')}/README.txt`, '<说明>');
+    files.set(`${dirOf('zz-b')}/README.txt`, '<说明>');
+    const mine = seed(files, 'zz-b', Buffer.from('<同一会话>'), day);
+    const other = seed(files, 'zz-c', Buffer.from('<别的会话>'), day);
+    const warns: string[] = [];
+    const { command } = await boot({
+      files,
+      store: refusing(files, { remove: [dirOf('zz-a'), dirOf('zz-b')] }),
+      withCommands: true,
+      logger: recordingLogger(warns),
+    });
+    expect(await cleanBy(command, '2026-11-02', '2026-11-02')).toBe(
+      '已清掉 2026-11-02 到 2026-11-02 收到的会话附件 2 份，合计 28 B',
+    );
+    for (const uri of [mine, other]) expect(files.has(uri), uri).toBe(false);
+    expect([...files.keys()].some(key => key.startsWith(`${dirOf('zz-c')}/`))).toBe(false);
+    expect(warns).toHaveLength(2);
+    expect(warns[0]).toContain(dirOf('zz-a'));
+    expect(warns[1]).toContain(dirOf('zz-b'));
+    for (const warn of warns) expect(warn).toContain('<删不了>');
   });
 
   it('列完之后、删之前同一份又写进来（收到时间换成这一次的）：这一份不删，不算进回执', async () => {

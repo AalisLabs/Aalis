@@ -1407,7 +1407,6 @@ class SessionManager implements SessionManagerService {
       const history = await this.caps.memory.use.getHistory(sessionId, 4);
       contextStr = history
         .filter((m: Message) => m.role === 'user' || m.role === 'assistant')
-        .slice(0, 4)
         .map((m: Message) => `${m.role}: ${(m.content || '').slice(0, 200)}`)
         .join('\n');
     }
