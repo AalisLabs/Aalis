@@ -69,7 +69,7 @@ const names = source.present ? await source.use.rescan() : [];
 function declaresPlugin(manifest: unknown): boolean;
 ```
 
-`package.json` 的 `keywords` 含 `aalis-plugin` 即是插件；读不到（`undefined`）或 `keywords` 不是数组都不是。加载器只收这样的包，包管理据它分开「本就不是插件」（如前端界面包）与「声明为插件却没加载上」。每类包各带自己的类型关键词（契约 `aalis-api`、前端 `aalis-interface`、工具库 `aalis-util`、核心 `aalis-core`、工具链 `aalis-runtime`），都不带 `aalis-plugin`。
+`package.json` 的 `keywords` 含 `aalis-plugin` 即是插件；读不到（`undefined`）或 `keywords` 不是数组都不是。加载器只收这样的包，包管理据它分开「本就不是插件」（如客户端包）与「声明为插件却没加载上」。每类包各带自己的类型关键词（契约 `aalis-api`、客户端 `aalis-interface`、工具库 `aalis-util`、核心 `aalis-core`、工具链 `aalis-runtime`），都不带 `aalis-plugin`。
 
 ## 入口判定
 

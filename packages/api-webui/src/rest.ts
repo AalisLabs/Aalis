@@ -349,7 +349,7 @@ export interface PageActionResponse {
 
 // ----- 市场 -----
 
-/** 组件类别：plugin 可装卸，api 与 schema 只读，interface 是前端界面，util 是工具库 */
+/** 组件类别：plugin 可装卸，api 与 schema 只读，interface 是客户端（网页前端与终端客户端），util 是工具库 */
 export type PackageCategory = 'plugin' | 'api' | 'schema' | 'interface' | 'util';
 
 export interface MarketplacePackage {
@@ -608,7 +608,7 @@ export interface WebuiRestRoutes {
     query: { name: string; version?: string };
     response:
       | {
-          versions: Array<{ version: string; channel: 'stable' | 'beta' | 'alpha'; upgradable: boolean }>;
+          versions: Array<{ version: string; channel: 'stable' | 'rc' | 'beta' | 'alpha'; upgradable: boolean }>;
           installed?: string;
         }
       | {

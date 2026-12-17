@@ -798,11 +798,16 @@ describe('市场的版本来源与安装源一致', () => {
     expect(peak).toBeLessThanOrEqual(8);
     expect(update).toHaveBeenCalledWith(targets);
   });
-  it('详情按需列出安装源所有正式与 beta 版本，并禁止已装包降级', async () => {
+  it('详情按需列出安装源上正式与 rc、beta、alpha 的全部版本，认不出的预发布号不列，并禁止已装包降级', async () => {
     const { get, post } = mount({ ...installSource, install: vi.fn(async () => ({ ok: true })) } as never);
-    vi.mocked(fetch).mockResolvedValueOnce(json({ versions: { '2.1.0-rc.1': {}, '2.0.0+build-beta': {} } }));
+    vi.mocked(fetch).mockResolvedValueOnce(
+      json({ versions: { '2.1.0-rc.1': {}, '2.2.0-next.1': {}, '2.0.0+build-beta': {} } }),
+    );
     expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body).toMatchObject({
-      versions: [{ version: '2.0.0+build-beta', channel: 'stable', upgradable: true }],
+      versions: [
+        { version: '2.1.0-rc.1', channel: 'rc', upgradable: true },
+        { version: '2.0.0+build-beta', channel: 'stable', upgradable: true },
+      ],
     });
     const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body as {
       versions: Array<{ version: string; channel: string; upgradable: boolean }>;

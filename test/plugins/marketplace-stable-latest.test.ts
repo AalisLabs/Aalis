@@ -3,7 +3,7 @@ import { selectMarketVersion } from '../../packages/plugin-webui-server/src/rout
 
 describe('stable marketplace selection', () => {
   it('市场只按首个预发布标记归渠道，后续的 alpha 和 beta 不改变归属', () => {
-    const versions = { '1.0.0': {}, '2.0.0-rc.1-beta.2': {}, '3.0.0-rc-alpha': {}, '2.0.0-beta-canary.1': {} };
+    const versions = { '1.0.0': {}, '2.0.0-next.1-beta.2': {}, '3.0.0-rc-alpha': {}, '2.0.0-beta-canary.1': {} };
     expect(selectMarketVersion({ versions }, 'beta')).toBe('1.0.0');
     expect(selectMarketVersion({ versions }, 'prerelease')).toBe('1.0.0');
     const beta = '2.0.0-BETA.1-alpha';
@@ -18,34 +18,57 @@ describe('stable marketplace selection', () => {
     expect(selectMarketVersion({ versions: { [beta]: {} } }, 'beta')).toBe(beta);
   });
 
-  it('正式渠道优先取 latest 标记的正式版，标签无效时取最高正式版，beta 渠道也纳入仅有标签的正式版', () => {
-    const versions = { '1.2.0': {}, '1.4.0': {}, '2.0.0-beta.2': {} };
-    expect(selectMarketVersion({ 'dist-tags': { latest: '1.2.0' } }, 'beta')).toBe('1.2.0');
-    expect(selectMarketVersion({ 'dist-tags': { latest: '1.2.0' }, versions }, 'stable')).toBe('1.2.0');
-    expect(selectMarketVersion({ 'dist-tags': { latest: '2.0.0-beta.2' }, versions }, 'stable')).toBe('1.4.0');
+  it('默认档取 latest 标签指的那一版，带不带预发布号都取；没有 latest 或它不是版本号时取最高的正式版', () => {
+    const versions = { '1.2.0': {}, '1.4.0': {}, '2.0.0-rc.1': {}, '2.1.0-alpha.1': {} };
+    const latest = (tag: string) => ({ 'dist-tags': { latest: tag }, versions });
+    for (const tag of ['1.2.0', '2.0.0-rc.1', '2.1.0-alpha.1', '2.2.0-next.1']) {
+      expect(selectMarketVersion(latest(tag), 'stable')).toBe(tag);
+    }
+    expect(selectMarketVersion({ versions }, 'stable')).toBe('1.4.0');
+    expect(selectMarketVersion(latest('v2.0.0'), 'stable')).toBe('1.4.0');
+    expect(selectMarketVersion({ versions: { '2.0.0-alpha.1': {}, '2.0.0-beta.2': {} } }, 'stable')).toBeUndefined();
   });
-  it('does not treat beta or alpha as stable when no stable exists', () => {
-    const onlyPreview = {
-      'dist-tags': { latest: '2.0.0-beta.2' },
-      versions: { '2.0.0-alpha.1': {}, '2.0.0-beta.2': {} },
-    };
-    expect(selectMarketVersion(onlyPreview, 'stable')).toBeUndefined();
-    expect(selectMarketVersion(onlyPreview, 'beta')).toBe('2.0.0-beta.2');
-    expect(selectMarketVersion(onlyPreview, 'prerelease')).toBe('2.0.0-beta.2');
-  });
-  it('keeps alpha behind explicit prerelease opt-in and ignores unrelated prerelease tags', () => {
+
+  it('含 RC、Beta 档收 rc、beta 与正式版，含全部预发布档再收 alpha，各取最高；认不出的预发布号哪档都不收', () => {
     const packument = {
-      'dist-tags': { latest: '2.2.0-rc.1' },
-      versions: {
-        '1.0.0': {},
-        '2.0.0-beta.2': {},
-        '2.1.0-alpha.1': {},
-        '2.2.0-rc.1': {},
-      },
+      'dist-tags': { latest: '1.0.0' },
+      versions: { '1.0.0': {}, '1.1.0-beta.3': {}, '1.1.0-rc.1': {}, '1.2.0-alpha.1': {}, '1.3.0-next.1': {} },
     };
     expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
-    expect(selectMarketVersion(packument, 'beta')).toBe('2.0.0-beta.2');
-    expect(selectMarketVersion(packument, 'prerelease')).toBe('2.1.0-alpha.1');
+    expect(selectMarketVersion(packument, 'beta')).toBe('1.1.0-rc.1');
+    expect(selectMarketVersion(packument, 'prerelease')).toBe('1.2.0-alpha.1');
+    const stableHighest = { ...packument, versions: { ...packument.versions, '1.5.0': {} } };
+    expect(selectMarketVersion(stableHighest, 'beta')).toBe('1.5.0');
+    expect(selectMarketVersion(stableHighest, 'prerelease')).toBe('1.5.0');
+  });
+
+  it('latest 指的那一版各档都收：高一档包含低一档，latest 指着 alpha 或认不出的预发布号时三档都取它', () => {
+    const packument = { 'dist-tags': { latest: '1.2.0-alpha.1' }, versions: { '1.0.0': {}, '1.2.0-alpha.1': {} } };
+    expect(selectMarketVersion(packument, 'stable')).toBe('1.2.0-alpha.1');
+    expect(selectMarketVersion(packument, 'beta')).toBe('1.2.0-alpha.1');
+    const next = {
+      'dist-tags': { latest: '1.3.0-next.1' },
+      versions: { '1.0.0': {}, '1.1.0-rc.1': {}, '1.3.0-next.1': {} },
+    };
+    expect(selectMarketVersion(next, 'beta')).toBe('1.3.0-next.1');
+    expect(selectMarketVersion(next, 'prerelease')).toBe('1.3.0-next.1');
+    expect(selectMarketVersion(packument, 'prerelease')).toBe('1.2.0-alpha.1');
+  });
+
+  it('latest 标签的值不是字符串时当作没有 latest', () => {
+    const packument = { 'dist-tags': { latest: 5 as never }, versions: { '1.0.0': {}, '1.1.0-rc.1': {} } };
+    expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
+    expect(selectMarketVersion(packument, 'beta')).toBe('1.1.0-rc.1');
+  });
+
+  it('版本表里没有 latest 指的版本时，收它的档照样把它算进去', () => {
+    expect(selectMarketVersion({ 'dist-tags': { latest: '1.2.0' } }, 'beta')).toBe('1.2.0');
+    expect(selectMarketVersion({ 'dist-tags': { latest: '1.3.0-rc.1' }, versions: { '1.2.0': {} } }, 'beta')).toBe(
+      '1.3.0-rc.1',
+    );
+    expect(selectMarketVersion({ 'dist-tags': { latest: '1.3.0-alpha.1' }, versions: { '1.2.0': {} } }, 'beta')).toBe(
+      '1.3.0-alpha.1',
+    );
   });
 });
 
@@ -58,29 +81,22 @@ import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-it('uses the same stable version for the card, preflight and exact install, and never offers preview-only latest as stable', async () => {
-  const appDir = mkdtempSync(join(tmpdir(), 'aalis-stable-market-'));
+/** 搜索与安装源都是替身：检索结果只有 zz-demo 一个插件，安装源按 packument 回整份文档与 latest 那一版的清单 */
+function mountMarket(packument: { 'dist-tags': { latest: string }; versions: Record<string, unknown> }) {
+  const appDir = mkdtempSync(join(tmpdir(), 'aalis-market-channel-'));
   writeFileSync(join(appDir, 'package.json'), JSON.stringify({ dependencies: {} }));
   const install = vi.fn(async () => ({ ok: true }));
-  let packument = {
-    'dist-tags': { latest: '2.0.0-beta.2' },
-    versions: {
-      '1.4.0': { version: '1.4.0', dependencies: { '@aalis/stable-dep': '^1.0.0' } },
-      '2.0.0-beta.2': { version: '2.0.0-beta.2', dependencies: { '@aalis/beta-dep': '^1.0.0' } },
-    },
-  };
-  const urls: string[] = [];
+  const update = vi.fn(async () => ({ ok: true }));
   const network = {
     fetchFixed: async (url: string) => {
-      urls.push(url);
       if (url.includes('/-/v1/search'))
         return Response.json({
           objects: new URL(url).searchParams.get('text')?.startsWith('keywords:aalis-plugin')
-            ? [{ package: { name: 'zz-stable', version: '2.0.0-beta.2', keywords: ['aalis-plugin'] } }]
+            ? [{ package: { name: 'zz-demo', keywords: ['aalis-plugin'] } }]
             : [],
         });
-      if (url.endsWith('/zz-stable/latest')) return Response.json({ version: '2.0.0-beta.2' });
-      if (url.endsWith('/zz-stable')) return Response.json(packument);
+      if (url.endsWith('/zz-demo/latest')) return Response.json(packument.versions[packument['dist-tags'].latest]);
+      if (url.endsWith('/zz-demo')) return Response.json(packument);
       return new Response('missing', { status: 404 });
     },
   };
@@ -94,6 +110,7 @@ it('uses the same stable version for the card, preflight and exact install, and 
       packageManager: fixedRef({
         registry: async () => 'https://install.invalid',
         install,
+        update,
         serviceDependents: () => [],
       } as never),
       appDir,
@@ -103,37 +120,84 @@ it('uses the same stable version for the card, preflight and exact install, and 
     () => new Map(),
     () => {},
   );
+  const card = async (channel: string) =>
+    (
+      (await invoke('GET /api/marketplace', { query: { q: '', channel } })).body as {
+        packages: Array<{ version: string }>;
+      }
+    ).packages[0].version;
+  const installStatus = async (version: string, channel: string) =>
+    (await invoke('POST /api/marketplace/install', { body: { name: 'zz-demo', version, channel } })).status;
+  const updateStatus = async (version: string, channel: string) =>
+    (await invoke('POST /api/marketplace/update', { body: { targets: [{ name: 'zz-demo', version }], channel } }))
+      .status;
+  return {
+    invoke,
+    install,
+    update,
+    card,
+    installStatus,
+    updateStatus,
+    close: () => rmSync(appDir, { recursive: true }),
+  };
+}
+
+it('latest 挂着 rc 时，默认档的卡片、依赖图与按版本装、更新都用它', async () => {
+  const market = mountMarket({
+    'dist-tags': { latest: '2.0.0-rc.1' },
+    versions: {
+      '1.4.0': { version: '1.4.0', dependencies: { '@aalis/stable-dep': '^1.0.0' } },
+      '2.0.0-rc.1': { version: '2.0.0-rc.1', dependencies: { '@aalis/rc-dep': '^1.0.0' } },
+    },
+  });
   try {
-    const card = (await invoke('GET /api/marketplace', { query: { q: '' } })).body as {
-      packages: Array<{ version: string }>;
-    };
-    expect(card.packages[0].version).toBe('1.4.0');
-    expect(urls).toContain('https://install.invalid/zz-stable/latest');
-    expect(urls).toContain('https://install.invalid/zz-stable');
-    const graph = (await invoke('GET /api/marketplace/depgraph', { query: { name: 'zz-stable', version: '1.4.0' } }))
-      .body as { upstream: { children: Array<{ name: string }> } };
-    expect(graph.upstream.children.map(node => node.name)).toContain('@aalis/stable-dep');
-    expect(
-      (
-        await invoke('POST /api/marketplace/install', {
-          body: { name: 'zz-stable', version: '1.4.0', channel: 'stable' },
-        })
-      ).status,
-    ).toBe(200);
-    expect(install).toHaveBeenCalledWith('zz-stable@1.4.0');
-    packument = { ...packument, versions: { '2.0.0-beta.2': packument.versions['2.0.0-beta.2'] } } as typeof packument;
-    const onlyPreview = (await invoke('GET /api/marketplace', { query: { q: '', fresh: '1' } })).body as {
-      packages: Array<{ version: string }>;
-    };
-    expect(onlyPreview.packages[0].version).toBe('');
-    expect(
-      (
-        await invoke('POST /api/marketplace/install', {
-          body: { name: 'zz-stable', version: '2.0.0-beta.2', channel: 'stable' },
-        })
-      ).status,
-    ).toBe(409);
+    expect(await market.card('stable')).toBe('2.0.0-rc.1');
+    const graph = (
+      await market.invoke('GET /api/marketplace/depgraph', { query: { name: 'zz-demo', version: '2.0.0-rc.1' } })
+    ).body as { upstream: { children: Array<{ name: string }> } };
+    expect(graph.upstream.children.map(node => node.name)).toContain('@aalis/rc-dep');
+    expect(await market.installStatus('2.0.0-rc.1', 'stable')).toBe(200);
+    expect(market.install).toHaveBeenCalledWith('zz-demo@2.0.0-rc.1');
+    expect(await market.updateStatus('2.0.0-rc.1', 'stable')).toBe(200);
+    expect(await market.installStatus('1.4.0', 'stable')).toBe(200);
   } finally {
-    rmSync(appDir, { recursive: true, force: true });
+    market.close();
+  }
+});
+
+it('latest 标签的值不是字符串时，按版本装与更新照样核对，不当成服务端出错', async () => {
+  const market = mountMarket({ 'dist-tags': { latest: 5 as never }, versions: { '1.0.0': { version: '1.0.0' } } });
+  try {
+    expect(await market.installStatus('1.0.0', 'stable')).toBe(200);
+    expect(await market.updateStatus('1.0.0', 'stable')).toBe(200);
+  } finally {
+    market.close();
+  }
+});
+
+it('各档按渠道核对要装、要更新的版本：含 RC、Beta 档收 rc 不收 alpha，含全部预发布档再收 alpha，认不出的预发布号哪档都不收', async () => {
+  const market = mountMarket({
+    'dist-tags': { latest: '1.0.0' },
+    versions: Object.fromEntries(
+      ['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1', '1.3.0-next.1'].map(v => [v, { version: v }]),
+    ),
+  });
+  try {
+    expect(await market.card('beta')).toBe('1.1.0-rc.1');
+    expect(await market.card('prerelease')).toBe('1.2.0-alpha.1');
+    const allowed = async (channel: string) => {
+      const out: string[] = [];
+      for (const version of ['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1', '1.3.0-next.1']) {
+        const status = await market.installStatus(version, channel);
+        expect(await market.updateStatus(version, channel)).toBe(status);
+        if (status === 200) out.push(version);
+      }
+      return out;
+    };
+    expect(await allowed('stable')).toEqual(['1.0.0']);
+    expect(await allowed('beta')).toEqual(['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1']);
+    expect(await allowed('prerelease')).toEqual(['1.0.0', '1.1.0-beta.3', '1.1.0-rc.1', '1.2.0-alpha.1']);
+  } finally {
+    market.close();
   }
 });

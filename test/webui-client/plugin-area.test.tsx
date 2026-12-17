@@ -1384,9 +1384,10 @@ describe('市场', () => {
       { name: 'zz-mongo', removeConfig: true },
     ]);
 
-    // 前端界面包没有配置段：不给这一项
-    choose(screen.getByRole('combobox', { name: '类型' }), '前端界面');
+    // 客户端包没有配置段：不给这一项
+    choose(screen.getByRole('combobox', { name: '类型' }), '客户端');
     await vi.waitFor(() => expect(entries()).toEqual(['zz-theme-ui']));
+    expect(within(screen.getByRole('list', { name: '包' })).getByText('客户端')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '卸载' }));
     const ui = within(screen.getByRole('dialog', { name: '卸载「zz-theme-ui」？' }));
     expect(ui.queryByRole('checkbox')).toBeNull();
@@ -1463,7 +1464,7 @@ describe('市场', () => {
     );
     expect(await toastOf('安装 @aalis/plugin-zz-notes失败：连不上 npm 的源')).toBe('/health/logs?plugin=zz-packages');
 
-    choose(screen.getByRole('combobox', { name: '类型' }), '前端界面');
+    choose(screen.getByRole('combobox', { name: '类型' }), '客户端');
     fireEvent.click(await screen.findByRole('button', { name: '卸载' }));
     fireEvent.click(
       within(screen.getByRole('dialog', { name: '卸载「zz-theme-ui」？' })).getByRole('button', { name: '卸载' }),
@@ -1533,7 +1534,7 @@ describe('市场', () => {
     const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));
     expect(await dialog.findByText(/zz-theme-ui.*0.9.0.*1.0.0/)).toBeTruthy();
     expect(dialog.getByText(/@aalis\/core.*0.19.0.*0.20.0/)).toBeTruthy();
-    expect(dialog.getByText(/稳定版/)).toBeTruthy();
+    expect(dialog.getByText(/当前渠道：默认/)).toBeTruthy();
     expect(dialog.getByText(/整个应用重启/)).toBeTruthy();
     fireEvent.click(dialog.getByRole('button', { name: '取消' }));
     expect(posts('/api/marketplace/update')).toHaveLength(0);
@@ -1558,8 +1559,8 @@ describe('市场', () => {
 
   it.each([
     ['内核包', '@aalis/kernel', 'core', true],
-    ['工具链', '@aalis/cli', 'runtime', true],
-    ['前端界面', 'zz-theme-ui', 'interface', false],
+    ['工具链', '@aalis/runtime', 'runtime', true],
+    ['客户端', 'zz-theme-ui', 'interface', false],
   ])('只有%s有新版时，更新全部的确认框按类别写会不会整个应用重启', async (_kind, name, category, whole) => {
     app = await renderApp(
       '/market',

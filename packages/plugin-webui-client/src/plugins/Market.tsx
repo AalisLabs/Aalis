@@ -59,7 +59,7 @@ function parseAllUpdates(body: unknown): UpdateTarget[] {
   return body.targets as UpdateTarget[];
 }
 
-/** 只有插件与前端界面是自己装的；其余随脚手架就位，或随依赖它的插件自动装卸 */
+/** 只有插件与客户端是自己装的；其余随脚手架就位，或随依赖它的插件自动装卸 */
 const INSTALLABLE: ReadonlySet<Category> = new Set(['plugin', 'interface']);
 
 const KINDS = {

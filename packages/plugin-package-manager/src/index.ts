@@ -97,7 +97,7 @@ export function hasWorkspaceProtocol(pkgJson: Record<string, unknown> | undefine
 }
 
 /**
- * 包类型是否归市场装卸：插件（判据同 {@link declaresPlugin}）与前端界面（`aalis-interface`）
+ * 包类型是否归市场装卸：插件（判据同 {@link declaresPlugin}）与客户端（`aalis-interface`）
  * 归市场管，返回 `undefined`；其余按类型关键词返回种类码（没有类型关键词的是 other），拒绝时显示 KIND_NAMES 里的名字。
  * 装与卸共用这一份判据，免得两处各写一份、改了一处漏了另一处。
  * 纯函数，便于单测。

@@ -9,11 +9,12 @@ npm create aalis@latest my-bot                 # 问对话模型、接入平台�
 npm create aalis@latest my-bot -- --advanced   # 另问模板档、记忆后端、embedding 与向量库
 npm create aalis@latest my-bot -- --yes        # 全取默认，不提问
 npm create aalis@latest my-bot -- --yes --lang zh-CN,en        # 指定 Aalis 的语言列表，安装界面也按它显示
+npm create aalis@latest my-bot -- --yes --channel beta         # 各包装 beta、rc 与正式版里最新的
 ```
 
 没给 `--lang` 时，安装界面按系统语言预选中文或英文，其他语言预选英文。交互模式下，脚手架先问安装界面的语言，只有所选插件包含 `@aalis/plugin-i18n` 时才在最后问 Aalis 的语言顺序。`bare` 档没有这个插件。给了 `--lang`、`--yes`、`-y` 或 `--tier` 时，脚手架跳过这两问。
 
-`npm create aalis@beta` 建出的项目装各包的 beta 版（没有 beta 版或 beta 版比正式版旧的包装正式版）；`@latest` 只取各包 `latest` 标签的版本。
+不给 `--channel` 时，各包装默认标签（`latest`）上的版本。`--channel` 取 `rc`、`beta` 或 `alpha`：各包另查成熟度不低于它的预发布版（alpha < beta < rc < 正式版），装其中最高的那一版。
 
 ## 提供 / 依赖
 

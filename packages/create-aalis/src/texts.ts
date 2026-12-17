@@ -63,6 +63,7 @@ const SOURCE = {
   nameChars: '名称只能含小写字母、数字、- . _，且以字母或数字开头（如 my-bot）。',
   badProjectName: '非法项目名「{name}」：{error}',
   unknownTier: '未知模板档「{tier}」，请输入 bare / minimal / standard / full。',
+  unknownChannel: '未知渠道「{channel}」，请输入 rc / beta / alpha。',
   nodeTooOld: 'Aalis 需要 Node.js {need} 起，当前是 {current}。',
   upgradeNode: '升级方法见 {url}',
   badOllamaHost:

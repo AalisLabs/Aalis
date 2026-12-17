@@ -69,6 +69,7 @@ export default defineLocale<Source>()({
     'The name may contain only lowercase letters, digits, - . and _, and must start with a letter or digit (such as my-bot).',
   badProjectName: 'Invalid project name “{name}”: {error}',
   unknownTier: 'Unknown template tier “{tier}”; enter bare / minimal / standard / full.',
+  unknownChannel: 'Unknown channel “{channel}”; enter rc / beta / alpha.',
   nodeTooOld: 'Aalis needs Node.js {need} or later; this is {current}.',
   upgradeNode: 'How to upgrade: {url}',
   badOllamaHost:

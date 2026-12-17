@@ -19,7 +19,7 @@ import { mapMarketplace } from './marketplace-concurrency.js';
 // （marketplaceRegistry），默认官方源；国内用户可配代理/支持 search 的镜像。
 // 检索源只管有哪些包。可用版本及相应清单取自安装源，避免两处版本不同步时列出装不到的版本。
 // 卡片和搜索优先用本地元数据里的显示名与服务声明。
-// 市场收录五类：功能插件 aalis-plugin / 工具库 aalis-util / 契约 aalis-api / 数据规范 aalis-schema / 前端 aalis-interface。
+// 市场收录五类：功能插件 aalis-plugin / 工具库 aalis-util / 契约 aalis-api / 数据规范 aalis-schema / 客户端 aalis-interface。
 // 每类单独检索；搜索源的全文/相似词结果仍须核对声明的关键词。
 const AALIS_KEYWORDS = ['aalis-plugin', 'aalis-util', 'aalis-api', 'aalis-schema', 'aalis-interface'];
 const SEARCH_TIMEOUT_MS = 8000;
@@ -109,7 +109,7 @@ function libraryKind(keywords: readonly string[]) {
   return keywords.includes('aalis-util') ? 'util' : undefined;
 }
 
-/** 市场只收录标了五类关键词之一的包，前端优先于契约、数据规范和工具库。 */
+/** 市场只收录标了五类关键词之一的包，客户端优先于契约、数据规范和工具库。 */
 export function classifyPackage(keywords: string[]): PackageCategory {
   if (keywords.includes('aalis-interface')) return 'interface';
   return libraryKind(keywords) ?? 'plugin';
@@ -435,29 +435,42 @@ type MarketChannel = (typeof MARKET_CHANNELS)[number];
 const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value === 'prerelease' ? value : 'stable');
 /** 市场列表带 page 时每页的条数 */
 const PAGE_SIZE = 10;
-function versionChannel(version: string): 'stable' | 'beta' | 'alpha' | 'other' {
+/**
+ * 版本号的成熟度：不带预发布号的是 stable，预发布号的第一段（不分大小写）是 rc、beta、alpha 时是它，别的预发布号与不是精确版本号
+ * 的是 other
+ */
+function versionChannel(version: string): 'stable' | 'rc' | 'beta' | 'alpha' | 'other' {
   if (compareVersions(version, version) === undefined) return 'other';
   const core = version.split('+', 1)[0];
   const dash = core.indexOf('-');
   if (dash === -1) return 'stable';
   const pre = core.slice(dash + 1);
   const marker = pre.split('.', 1)[0].toLowerCase();
-  return marker === 'alpha' || marker === 'beta' ? marker : 'other';
+  return marker === 'alpha' || marker === 'beta' || marker === 'rc' ? marker : 'other';
 }
-function allowedInChannel(version: string, channel: MarketChannel): boolean {
+/** 包文档里 latest 标签指的版本；没有或不是精确版本号时为 undefined。包文档是远端给的，标签的值不一定是字符串 */
+function latestTag(packument: RegistryDoc): string | undefined {
+  const latest: unknown = packument['dist-tags']?.latest;
+  return typeof latest === 'string' && compareVersions(latest, latest) !== undefined ? latest : undefined;
+}
+/**
+ * 版本属不属于渠道，市场按渠道判版本只用这一份。高一档包含低一档：三档都收正式版与 latest 标签指的那一版（不论带不带预发布号，
+ * 发布者挂在 latest 上的就是给不选渠道的人装的）；含 RC、Beta 档另收 rc、beta，含全部预发布档再收 alpha；预发布号的第一段认不出的
+ * 只在它是 latest 指的那一版时收
+ */
+function allowedInChannel(version: string, channel: MarketChannel, latest: string | undefined): boolean {
+  if (version === latest) return true;
   const kind = versionChannel(version);
-  return (
-    kind === 'stable' || (kind === 'beta' && channel !== 'stable') || (kind === 'alpha' && channel === 'prerelease')
-  );
+  if (kind === 'stable') return true;
+  return channel !== 'stable' && (kind === 'rc' || kind === 'beta' || (kind === 'alpha' && channel === 'prerelease'));
 }
+/** 渠道里选出的版本：默认档取 latest 标签指的那一版；没有 latest 时与另两档一样，取渠道收的版本里最高的 */
 export function selectMarketVersion(packument: RegistryDoc, channel: MarketChannel): string | undefined {
-  const latest = packument['dist-tags']?.latest;
-  const stable = latest && versionChannel(latest) === 'stable' ? latest : undefined;
-  if (channel === 'stable' && stable) return stable;
-  const versions = packument.versions ?? {};
-  const candidates = Object.keys(versions).filter(v => allowedInChannel(v, channel));
-  if (stable && !Object.hasOwn(versions, stable)) candidates.push(stable);
-  return candidates.sort((a, b) => compareVersions(b, a) ?? 0)[0];
+  const latest = latestTag(packument);
+  if (channel === 'stable' && latest) return latest;
+  return [...Object.keys(packument.versions ?? {}), ...(latest ? [latest] : [])]
+    .filter(v => allowedInChannel(v, channel, latest))
+    .sort((a, b) => compareVersions(b, a) ?? 0)[0];
 }
 
 /** 源上一个包的文档：整份 packument，或 latest 标签那一版的清单。远端给的，字段用之前都要核 */
@@ -488,7 +501,7 @@ async function fetchPackageDoc(
 }
 
 /**
- * 稳定版先取 `/{包}/latest`；它指向预发布时再读完整版本表，选最高正式版。显式预发布渠道直接读版本表。
+ * 默认档先取 `/{包}/latest`；它的版本号不是精确版本号时再读完整版本表，按 {@link selectMarketVersion} 选。另两档直接读版本表。
  * 查不到（离线、源上没有该包、非 2xx、超时、格式不对、包名不合法）返回 undefined，调用方当作「最新版未知」：不显示可更新。
  * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}
  */
@@ -503,7 +516,11 @@ async function fetchLatest(
   try {
     const body = await fetchPackageDoc(network, base, name, signal, channel === 'stable');
     if (!body) return undefined;
-    if (channel === 'stable' && typeof body.version === 'string' && versionChannel(body.version) === 'stable') {
+    if (
+      channel === 'stable' &&
+      typeof body.version === 'string' &&
+      compareVersions(body.version, body.version) !== undefined
+    ) {
       return { version: body.version, ...manifestDisplay(body) };
     }
     const packument = channel === 'stable' ? await fetchPackageDoc(network, base, name, signal) : body;
@@ -1039,13 +1056,13 @@ export function registerMarketplaceRoutes(
     });
   });
 
-  /** 源上没有这个版本回 false，版本表或该版本的清单损坏则无法核实。 */
-  const hasVersion = async (name: string, version: string, signal: AbortSignal) => {
+  /** 源上有这个版本且它属于所选渠道时回 true，源上没有或不属于时回 false，版本表或该版本的清单损坏则无法核实。 */
+  const channelHas = async (name: string, version: string, channel: MarketChannel, signal: AbortSignal) => {
     const packument = await fetchPackument(name, signal).catch(() => undefined);
-    const versions = packument?.versions;
-    if (!isRecord(versions)) return undefined;
-    if (!Object.hasOwn(versions, version)) return false;
-    return isRecord(versions[version]) ? true : undefined;
+    if (!packument || !isRecord(packument.versions)) return undefined;
+    if (!Object.hasOwn(packument.versions, version)) return false;
+    if (!isRecord(packument.versions[version])) return undefined;
+    return allowedInChannel(version, channel, latestTag(packument));
   };
 
   // 安装：交给 npm 的包名规格在 package-manager 的 validatePackageSpec 里统一校验——那里是所有调用方（含直接拿服务的插件）
@@ -1080,17 +1097,13 @@ export function registerMarketplaceRoutes(
     try {
       if (version !== undefined) {
         // 包信息取不到（安装源查不到、非 2xx、连不上）回 502 说查不到，与带渠道的批量更新同一条，不说成版本不可用
-        const available = await hasVersion(npmPkg, version, clientGone(res));
+        const available = await channelHas(npmPkg, version, requestedChannel, clientGone(res));
         if (available === undefined) {
           res.status(502).json({ error: t('marketAvailableVersionUnavailable', { name: npmPkg }) });
           return;
         }
         const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(npmPkg) : undefined;
-        if (
-          !available ||
-          !allowedInChannel(version, requestedChannel) ||
-          (local?.version && !isUpgrade(local.version, version))
-        ) {
+        if (!available || (local?.version && !isUpgrade(local.version, version))) {
           res.status(409).json({ error: t('marketInstallVersionUnavailable') });
           return;
         }
@@ -1105,7 +1118,7 @@ export function registerMarketplaceRoutes(
   });
 
   // 卸载：闸全在服务层（见 package-manager 的 uninstallOne）：市场只卸插件与
-  // 前端界面；承载撤销通道的提供者、非 registry 来源、会断别人服务依赖的包同样拒绝。
+  // 客户端；承载撤销通道的提供者、非 registry 来源、会断别人服务依赖的包同样拒绝。
   // 配置段与密钥默认留着，removeConfig 为 true 才一并删掉。
   route(expressApp, 'POST /api/marketplace/uninstall', async (req, res) => {
     const name = req.body?.name;
@@ -1163,7 +1176,7 @@ export function registerMarketplaceRoutes(
         // 包信息取不到（安装源查不到、包名不合法、非 2xx、连不上）回 502 说查不到，不说成版本不可用；并发由市场查询共用入口限制
         const gone = clientGone(res);
         const chosen = await mapMarketplace(targets, gone, async ({ name, version }) =>
-          PKG_NAME_RE.test(name) ? hasVersion(name, version, gone) : undefined,
+          PKG_NAME_RE.test(name) ? channelHas(name, version, requestedChannel, gone) : undefined,
         );
         if (!chosen) return;
         const unknown = targets.find((_, index) => chosen[index] === undefined);
@@ -1171,7 +1184,7 @@ export function registerMarketplaceRoutes(
           res.status(502).json({ error: t('marketAvailableVersionUnavailable', { name: unknown.name }) });
           return;
         }
-        if (targets.some((target, index) => !chosen[index] || !allowedInChannel(target.version, requestedChannel))) {
+        if (chosen.some(available => !available)) {
           res.status(409).json({ error: t('marketUpdateVersionUnavailable') });
           return;
         }

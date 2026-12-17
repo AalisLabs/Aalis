@@ -89,7 +89,7 @@ export function VersionDialog({
           (row): row is VersionRow =>
             isRecord(row) &&
             typeof row.version === 'string' &&
-            (row.channel === 'stable' || row.channel === 'beta' || row.channel === 'alpha') &&
+            (row.channel === 'stable' || row.channel === 'rc' || row.channel === 'beta' || row.channel === 'alpha') &&
             typeof row.upgradable === 'boolean',
         );
         setVersions(rows);
@@ -151,9 +151,8 @@ export function VersionDialog({
             <Button
               variant="primary"
               disabled={!canChoose || !selected?.upgradable || busy}
-              onClick={() =>
-                selected && onChoose(selected.version, selected.channel === 'alpha' ? 'prerelease' : selected.channel)
-              }
+              // 版本表列出各档的全部版本，选中的按收得最宽的那一档提交，由服务端核对
+              onClick={() => selected && onChoose(selected.version, 'prerelease')}
             >
               {tr(pkg.installed ? 'marketUpdateVersion' : 'install')}
             </Button>

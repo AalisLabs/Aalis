@@ -458,6 +458,26 @@ describe('create-aalis --yes', () => {
     expect(config.plugins[OLLAMA]).toEqual({ baseUrl: `http://127.0.0.1:${port}` });
     expect(config.plugins[OLLAMA_EMBEDDING]).toEqual({ baseUrl: `http://127.0.0.1:${port}` });
   });
+  it('--channel beta：依赖按这个渠道写，各包取 beta、rc 与正式版里最高的', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'aalis-yes-'));
+    const tags: Record<string, string | undefined> = { latest: '0.23.3', beta: '0.24.0-beta.2' };
+    const registry = await serve((request, response) => {
+      const version = tags[request.url?.split('/').at(-1) ?? ''];
+      response.statusCode = version ? 200 : 404;
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify(version ? { version } : { error: 'version not found' }));
+    });
+    const registryUrl = `http://127.0.0.1:${registry}`;
+    const args = ['my-bot', '--tier', 'bare', '--no-install', '--channel', 'beta', '--registry', registryUrl];
+    await run(process.execPath, ['--import', tsx, cli, ...args], {
+      cwd: dir,
+      timeout: 10_000,
+      env: { ...ZH_ENV, OLLAMA_HOST: '127.0.0.1:9' },
+    });
+    const pkg = JSON.parse(await readFile(join(dir, 'my-bot', 'package.json'), 'utf-8'));
+    expect(pkg.dependencies).toEqual({ '@aalis/core': '^0.24.0-beta.2', '@aalis/runtime': '^0.24.0-beta.2' });
+  });
+
   it('探到的 Ollama 里只有嵌入模型：写明先下载一个对话模型，「下一步」里有 ollama pull', async () => {
     const port = await serve((request, response) => {
       response.setHeader('content-type', 'application/json');

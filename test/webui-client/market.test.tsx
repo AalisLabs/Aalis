@@ -235,6 +235,49 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
 });
 
+it('详情列出 rc 版本，从版本表里装它时按含全部预发布那一档提交', async () => {
+  const rc = '1.1.0-rc.1';
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
+      '/api/marketplace/versions?name=first': {
+        versions: [
+          { version: rc, channel: 'rc', upgradable: true },
+          { version: '1.0.0', channel: 'stable', upgradable: true },
+        ],
+      },
+      [`/api/marketplace/versions?name=first&version=${rc}`]: {
+        version: rc,
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
+      '/api/marketplace/versions?name=first&version=1.0.0': {
+        version: '1.0.0',
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
+      [`/api/marketplace/depgraph?name=first&version=${rc}`]: emptyGraph('first'),
+      '/api/marketplace/install': { ok: true },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  choose(await screen.findByRole('combobox', { name: '选择版本' }), `${rc}，rc`);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }));
+  fireEvent.click(
+    within(await screen.findByRole('dialog', { name: '安装「first」？' })).getByRole('button', { name: '安装' }),
+  );
+  await act(async () => {});
+  expect(restCalls().find(call => call.path === '/api/marketplace/install')?.body).toEqual({
+    name: 'first',
+    version: rc,
+    channel: 'prerelease',
+  });
+});
+
 it('已安装且无可升级版本时，首次打开详情显示已装版本', async () => {
   app = await renderApp(
     '/market',
@@ -647,7 +690,7 @@ it('从详情指定版本更新，预检失败时应能逐条看到冲突', asyn
   expect(document.body.textContent).toContain('依赖乙版本不符');
 });
 
-it('从含 Beta 渠道发起安装，确认时提交该渠道与选中版本', async () => {
+it('从含 RC、Beta 渠道发起安装，确认时提交该渠道与选中版本', async () => {
   const item = { ...pkg('zz-package'), version: '1.1.0-beta.1' };
   app = await renderApp(
     '/market',
@@ -659,7 +702,7 @@ it('从含 Beta 渠道发起安装，确认时提交该渠道与选中版本', a
       '/api/marketplace/install': { ok: true, plugin: item.name },
     },
   );
-  choose(screen.getByRole('combobox', { name: '发行渠道' }), '含 Beta');
+  choose(screen.getByRole('combobox', { name: '发行渠道' }), '含 RC、Beta');
   fireEvent.click(await screen.findByRole('button', { name: '安装' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }));
   await act(async () => {});

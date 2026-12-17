@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -480,5 +480,14 @@ describe('真 CLI 的终端文字', () => {
     expect(result.stderr).toContain(
       `“${invalid}” in --lang is not a language tag: write tags such as zh-CN and en, separated by commas`,
     );
+  });
+
+  it('--channel 的值认不出时退出码为 1，写明可选的几个，不生成项目', async () => {
+    // 没有这道检查时会往下生成项目：源指向本机不监听的端口，立即失败、不出网
+    const args = ['my-bot', '--yes', '--no-install', '--channel', 'nightly', '--registry', 'http://127.0.0.1:9'];
+    const result = await create('en_US.UTF-8', args);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Unknown channel “nightly”; enter rc / beta / alpha.');
+    expect(await readdir(dir)).toEqual([]);
   });
 });

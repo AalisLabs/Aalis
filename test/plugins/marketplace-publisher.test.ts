@@ -78,12 +78,12 @@ it('按类型声明发现第三方插件，来源筛选后分页并报告不完�
       warning?: string;
     };
   expect((await get('official', '1', 'stable', 'official')).total).toBe(1);
-  expect(manifestUrls).toHaveLength(2); // 只取唯一官方候选的 stable 清单
+  expect(manifestUrls).toHaveLength(1); // 只取唯一官方候选 latest 标签的那一版清单
   const first = await get('third-party', '1');
   expect(first.total).toBe(12);
-  expect(manifestUrls).toHaveLength(22); // 第一页十个包各取两次，加上官方候选的两次
+  expect(manifestUrls).toHaveLength(11); // 第一页十个包各取一次，加上官方候选的一次
   expect(first.packages.map(p => p.name)).toEqual(third.slice(0, 10));
-  expect(first.packages.every(p => !p.official && p.version === '1.0.0')).toBe(true);
+  expect(first.packages.every(p => !p.official && p.version === '2.0.0-beta.1')).toBe(true);
   expect(first.warning).toBeTruthy();
   expect(first.warning).toContain('部分');
   const second = await get('third-party', '2');

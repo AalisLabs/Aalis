@@ -38,7 +38,7 @@ it.each([
   onTestFinished(() => {
     vi.unstubAllGlobals();
   });
-  const deps = await resolveDepRanges('https://example.invalid', ['@aalis/example'], '0.1.0');
+  const deps = await resolveDepRanges('https://example.invalid', ['@aalis/example']);
   expect(deps.get('@aalis/example')).toBe('latest');
 });
 

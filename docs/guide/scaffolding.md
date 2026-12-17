@@ -48,6 +48,9 @@ npm create aalis@latest my-bot -- --tier minimal --no-install
 
 # 指定 Aalis 的语言列表（安装界面也按它显示），不问两步语言
 npm create aalis@latest my-bot -- --yes --lang zh-CN,en
+
+# 各包装 beta、rc 与正式版里最新的
+npm create aalis@latest my-bot -- --yes --channel beta
 ```
 
 > 注意 `--` 分隔符：`npm create` 后给脚手架的 flag 必须放在 `--` 之后，否则会被 npm 自身解析、传不到脚手架。
@@ -112,6 +115,7 @@ npm start
 | `--no-install` | 跳过自动 `npm install` | 默认会装 |
 | `--force` | 目标目录非空时也覆盖写入：生成的文件全部写回初始内容，对着已有项目时 `data/aalis.config.yaml` 回到初始配置、`data/secrets.yaml` 清空，已填的密钥会丢 | 默认报错退出 |
 | `--registry <url>` | 查插件目录、语言包与版本用的 npm 源 | `https://registry.npmjs.org` |
+| `--channel <档>` | 各包另装成熟度不低于这一档的预发布版：`rc`、`beta` 或 `alpha`（alpha < beta < rc < 正式版），取法见下文「生成了什么（项目布局）」里的依赖版本；别的值退出并写明可选的几个。交互模式不问渠道 | 装各包默认标签（`latest`）上的版本 |
 | `--lang <列表>` | Aalis 的语言列表，逗号分隔，每项是语言标签（如 `zh-CN`、`en`），不合法时退出并写明是哪一项。按给的顺序写进 plugin-i18n 的配置（`zh_CN` 这类写法收下，写成 `zh-CN`）；安装界面按列表的先后在中文、英文里选（列表之后再看系统语言），选法同 [schema-i18n 的「语言链与渲染」](../api/schema-i18n.md#语言链与渲染)：先找语言与文字都相同的，再找语言相同的，如 `zh-TW,en` 选英文；都对不上时用英文。给了它交互模式也不问两步语言；`bare` 档没有 plugin-i18n，只用来定安装界面的语言 | 按系统语言：安装界面识别，中文系统列表写 `zh-CN`、`en`，别的写 `en`、`zh-CN` |
 
 > `--registry` 只影响脚手架查 `aalis-plugin` 目录、语言包与版本号；生成项目里 `npm install` 仍用你自己的 npm 配置（二者解耦）。
@@ -153,7 +157,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 装了 WebUI 服务的项目另依赖终端客户端 `@aalis/cli`，脚本里加 `aalis`，调它带的 `aalis` 命令。实例跑着时另开一个终端运行 `npm run aalis`，在终端里聊天、应答审批；数据目录的规则同 `index.mjs`，参数同样放在 `--` 之后，如 `npm run aalis -- --profile <名>`。用法见[终端客户端](./terminal.md)。
 
-`package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。正式版的脚手架只查 `latest` 标签；`npm create aalis@beta` 建出的项目装各包的 beta 版：预发布版的脚手架同时查 `beta` 与 `latest` 两个标签，取版本更高的那个，没有 beta 版或 beta 版比正式版旧的包装正式版。
+`package.json` 的依赖版本由脚手架逐包向源的标签查：查到了写 `^<版本>`，查不到的写 `"latest"`（`npm install` 时再取最新）。不给 `--channel` 时只查默认标签 `latest`，装发布者挂在上面的那一版，它带不带预发布号都照装。给了 `--channel` 时连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在查到的版本里取成熟度不低于所给档、按 semver 最高的那一版：成熟度看预发布号的第一段（不分大小写），alpha < beta < rc < 正式版，第一段是别的（如 `next`）的不取，`latest` 指着比所给档更不成熟的版本时也不取它。
 
 结尾打印「下一步」：进目录（跳过了安装的另加 `npm install`）、用到 Ollama 时要下载的模型、`npm start`；装了要密钥的插件时逐个点名哪个插件的哪个键要填，写明启动后在 WebUI 插件区填或填进配置文件（`full` 档另装了不少要手配的插件，点名的不是全部，另写一句其余的启动后在「需要处理」里列出）；最后是[第一次运行](./first-run.md)的地址与装更多插件的办法（`full` 档不写后者）。
 

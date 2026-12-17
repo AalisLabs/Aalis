@@ -121,7 +121,7 @@ export function declaredProvidesOf(manifest: unknown): string[] {
 
 /**
  * 包是否声明自己是插件：package.json 的 keywords 含 `aalis-plugin`。加载器只收这样的包，包管理据它分开「本就不是插件」与
- * 「声明为插件却没加载上」，两处共用这一份判定。每类包各带自己的类型关键词（契约 aalis-api、前端 aalis-interface、
+ * 「声明为插件却没加载上」，两处共用这一份判定。每类包各带自己的类型关键词（契约 aalis-api、客户端 aalis-interface、
  * 工具库 aalis-util、核心 aalis-core、工具链 aalis-runtime），都不带 aalis-plugin，自然不收。
  */
 export function declaresPlugin(manifest: unknown): boolean {

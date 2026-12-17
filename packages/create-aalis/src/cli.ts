@@ -19,7 +19,7 @@
 // ============================================================
 
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { arch, argv, cwd, env, exit, platform, stderr, stdin, stdout, version } from 'node:process';
@@ -743,24 +743,42 @@ async function fetchTagVersion(registry: string, pkg: string, tag: string): Prom
   }
 }
 
+/** `--channel` 的取值，从成熟的排起：预发布的成熟度是 alpha < beta < rc，都低于正式版 */
+const CHANNELS = ['rc', 'beta', 'alpha'] as const;
+type Channel = (typeof CHANNELS)[number];
+
+/** `--channel` 的值：没给时为 undefined，认不出时抛出写明可选值的错误 */
+export function parseChannel(value: string | undefined): Channel | undefined {
+  if (value === undefined) return undefined;
+  const channel = CHANNELS.find(name => name === value);
+  if (!channel) throw new TextError(t('unknownChannel', { channel: value }));
+  return channel;
+}
+
 /**
  * 逐包解析写入生成项目 package.json 的版本范围：一律实时查源上的标签（{registry}/{pkg}/<标签>）。检索结果只用来列出有哪些插件，
  * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
- * 装和 create-aalis 自己（版本号 self）同一渠道的包：self 是正式版时只查 latest；带预发布部分（如 0.12.0-beta.1）时 beta 与
- * latest 都查，取按 semver 更高的那个，没有 beta 标签的就是 latest 的。
+ * 没给渠道时只查 latest 标签，取它指的那一版：发布者挂在 latest 上的，就是给不选渠道的人装的。给了渠道时另查成熟度不低于它的
+ * 那几个标签，渠道只往上加：在 latest 指的那一版与这几个标签上成熟度不低于它的版本里，取按 semver 最高的那个；成熟度看预发布号
+ * 的第一段（不分大小写），正式版最高，第一段不是 rc、beta、alpha 的认不出、不取。
  * 都取不到的包回退 `'latest'`（npm install 时再取最新）。取到的版本写成 `^<版本>`（0.x caret 锁次版本，每包各取自身最新）。
  */
 export async function resolveDepRanges(
   registry: string,
   names: readonly string[],
-  self: string,
+  channel?: Channel,
 ): Promise<Map<string, string>> {
-  const tags = self.includes('-') ? ['latest', 'beta'] : ['latest'];
+  const accepted: readonly string[] = channel ? CHANNELS.slice(0, CHANNELS.indexOf(channel) + 1) : [];
+  const ripe = (version: string) => {
+    const pre = VERSION.exec(version)![4]; // fetchTagVersion 只交回合乎 VERSION 的版本号
+    return pre === undefined || accepted.includes(pre.split('.', 1)[0].toLowerCase());
+  };
+  const tags = ['latest', ...accepted];
   const ranges = await Promise.all(
     [...new Set(names)].map(async name => {
       const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag)));
       const highest = found
-        .filter(v => v !== null)
+        .filter((v, i): v is string => v !== null && (i === 0 || ripe(v))) // 第 0 个是 latest 的
         .sort((a, b) => compareVersions(a, b)!) // fetchTagVersion 只接受可比较的版本号
         .at(-1);
       return [name, highest ? `^${highest}` : 'latest'] as const;
@@ -1102,7 +1120,7 @@ function argValue(flag: string): string | undefined {
 }
 
 /** 带取值的 flag：紧随其后的一个 token 是它的值，不得再当位置参数。 */
-const VALUE_FLAGS = new Set(['--tier', '--registry', '--lang']);
+const VALUE_FLAGS = new Set(['--tier', '--registry', '--lang', '--channel']);
 const YES_FLAGS = ['--yes', '-y'];
 const SWITCHES = new Set([...YES_FLAGS, '--advanced', '--force', '--no-install']);
 
@@ -1266,13 +1284,10 @@ async function orderLanguages(p: Prompter, defaults: readonly string[]): Promise
  */
 export async function writeProject(
   answers: Answers,
-  o: { dir: string; registry: string; host?: string },
+  o: { dir: string; registry: string; host?: string; channel?: Channel },
 ): Promise<void> {
   const { projectName, enabled, ui } = answers;
-  // 逐包解析版本：渠道按 create-aalis 自己 package.json 里的版本号定（见 resolveDepRanges）
-  const self = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string })
-    .version;
-  const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), self);
+  const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), o.channel);
   checkTargetDir(o.dir, ui, answers.force);
   mkdirSync(o.dir, { recursive: true });
   const flag = answers.force ? 'w' : 'wx';
@@ -1327,8 +1342,10 @@ async function main(): Promise<void> {
     tierFlag === undefined ? undefined : TIER_OPTIONS.find(option => option.name === tierFlag.toLowerCase())?.name;
   if (tierFlag !== undefined && tier === undefined) fail(show(t('unknownTier', { tier: tierFlag })));
   let host: string | undefined;
+  let channel: Channel | undefined;
   try {
     host = ollamaHost(env.OLLAMA_HOST);
+    channel = parseChannel(argValue('--channel'));
   } catch (err) {
     fail(show(textOf(err)));
   }
@@ -1362,7 +1379,7 @@ async function main(): Promise<void> {
   const say = (text: Shown) => shown(text, answers.ui);
 
   const targetDir = resolve(cwd(), projectName);
-  await writeProject(answers, { dir: targetDir, registry, host });
+  await writeProject(answers, { dir: targetDir, registry, host, channel });
   console.log(`\n${say(t('generated', { dir: targetDir, count: countPlugins(enabled) }))}`);
 
   const install = !args.includes('--no-install');

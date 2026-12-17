@@ -143,7 +143,7 @@ export function declaresPlugin(manifest: unknown): boolean {
 | 功能插件 | `aalis-plugin` | 是 | `plugin` |
 | 契约/SDK（`*-api`） | `aalis-api` | 否 | `api` |
 | 纯数据 schema（`schema-*`） | `aalis-schema` | 否 | `schema` |
-| 前端界面 | `aalis-interface` | 否 | `interface` |
+| 客户端（网页前端与终端客户端） | `aalis-interface` | 否 | `interface` |
 | 工具库（`util-*`） | `aalis-util` | 否 | `util` |
 | 核心 / 工具链 | `aalis-core` / `aalis-runtime` | 否 | （不进市场检索五类） |
 
@@ -153,7 +153,7 @@ export function declaresPlugin(manifest: unknown): boolean {
 
 ### `aalis.client: true`：前端发现门（会被读取）
 
-前端包用 `aalis.client: true` 标记自己是一个 WebUI 前端候选。收录条件是 `aalis.client === true` **且** `dist/index.html` 存在。`@aalis/plugin-webui-client` 同时标了 `aalis.client: true` 和 `keywords: ["aalis-interface"]`。纯静态前端包不会被 runtime 当插件加载。
+前端包用 `aalis.client: true` 标记自己是一个 WebUI 前端候选。收录条件是 `aalis.client === true` **且** `dist/index.html` 存在。`@aalis/plugin-webui-client` 同时标了 `aalis.client: true` 和 `keywords: ["aalis-interface"]`。终端客户端 `@aalis/cli` 也带 `aalis-interface`、不标 `aalis.client`，市场照样装卸更新它，前端发现不收它。客户端包都不会被 runtime 当插件加载。
 
 插件也可以在 `apply` 里 `provide.use(webuiClient, impl)` 主动覆盖自动发现。
 

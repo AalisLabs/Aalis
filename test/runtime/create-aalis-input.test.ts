@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseIndexSelection, positionalArgs, validateNpmName } from '../../packages/create-aalis/src/cli.js';
+import {
+  parseChannel,
+  parseIndexSelection,
+  positionalArgs,
+  validateNpmName,
+} from '../../packages/create-aalis/src/cli.js';
 import {
   parseYesNo,
   positionalArgs as pluginPositionalArgs,
@@ -154,6 +159,22 @@ describe('positionalArgs（flag 取值不当位置参数）', () => {
   it('`--tier=full` 写法不影响位置参数；纯 flag 时无位置参数', () => {
     expect(positionalArgs(['--tier=full', 'my-bot'])).toEqual(['my-bot']);
     expect(positionalArgs(['--yes'])).toEqual([]);
+  });
+
+  it('`--channel beta` 与 `--channel=rc` 的值不当项目名', () => {
+    expect(positionalArgs(['--channel', 'beta', 'my-bot'])).toEqual(['my-bot']);
+    expect(positionalArgs(['--channel=rc', 'my-bot'])).toEqual(['my-bot']);
+  });
+});
+
+describe('parseChannel（--channel 的值）', () => {
+  it('认 rc、beta、alpha；没给时为 undefined', () => {
+    expect(['rc', 'beta', 'alpha'].map(parseChannel)).toEqual(['rc', 'beta', 'alpha']);
+    expect(parseChannel(undefined)).toBeUndefined();
+  });
+
+  it.each(['latest', 'Beta', 'stable', ''])('认不出 %j 时报错，写明可选的几个', value => {
+    expect(() => parseChannel(value)).toThrow(`未知渠道「${value}」，请输入 rc / beta / alpha。`);
   });
 });
 

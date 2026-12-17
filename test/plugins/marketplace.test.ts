@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { SystemComponent } from '../../packages/api-webui/src/index.js';
+import { nonMarketKind } from '../../packages/plugin-package-manager/src/index.js';
 import {
   augmentInstalled,
   buildDependencyChain,
@@ -39,8 +41,8 @@ describe('market release channels', () => {
   };
   it('defaults to latest and includes stable in opt-in channels', () => {
     expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
-    expect(selectMarketVersion(packument, 'beta')).toBe('1.1.0-beta.10');
-    expect(selectMarketVersion(packument, 'prerelease')).toBe('1.1.0-beta.10');
+    expect(selectMarketVersion(packument, 'beta')).toBe('2.0.0-rc.1');
+    expect(selectMarketVersion(packument, 'prerelease')).toBe('2.0.0-rc.1');
     expect(selectMarketVersion({ 'dist-tags': { latest: '2.0.0' }, versions: packument.versions }, 'beta')).toBe(
       '2.0.0',
     );
@@ -272,8 +274,14 @@ describe('toManifest（packument → 装前能力清单）', () => {
 });
 
 describe('classifyPackage（按类型关键词分类）', () => {
-  it('aalis-interface → 前端界面', () => {
+  it('aalis-interface → 客户端', () => {
     expect(classifyPackage(['aalis', 'aalis-interface'])).toBe('interface');
+  });
+  it('终端客户端 @aalis/cli 与网页前端同归客户端一类：市场可装可卸，系统组件页不列它', () => {
+    const { keywords } = JSON.parse(readFileSync(new URL('../../packages/cli/package.json', import.meta.url), 'utf-8'));
+    expect(classifyPackage(keywords)).toBe('interface');
+    expect(nonMarketKind(keywords)).toBeUndefined();
+    expect(classifySystemComponent(keywords)).toBeUndefined();
   });
   it('aalis-api → 契约', () => {
     expect(classifyPackage(['aalis', 'aalis-api'])).toBe('api');
@@ -570,7 +578,7 @@ describe('classifySystemComponent（本地已装包 → 系统组件分类）', 
     expect(classifySystemComponent(['aalis', 'aalis-util'])).toBe('util');
   });
 
-  it('功能插件与前端界面不属系统组件（它们在市场页可装可卸）', () => {
+  it('功能插件与客户端不属系统组件（它们在市场页可装可卸）', () => {
     expect(classifySystemComponent(['aalis', 'aalis-plugin'])).toBeUndefined();
     expect(classifySystemComponent(['aalis', 'aalis-interface'])).toBeUndefined();
   });
