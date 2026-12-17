@@ -138,13 +138,13 @@ interface AuthorityService {
 
   // 名单里每个人的等级都够这个门槛：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于门槛才过；空名单按 0 级；门槛为 'owner'
   // 即只有 owner，meetsLevel(people, 'owner') 就是这一轮的人都是 owner 的账号。不看能力、权限组与硬禁（那些归 authorize），给会话
-  // 设置按层固定的门槛用。提供者要实现它
+  // 设置按层固定的门槛用
   meetsLevel(people: TurnPeople, threshold: Threshold): boolean;
 
   // 读一次 owner 在 authorityOverrides 里写的覆盖，交回按这一份查生效声明的函数：一条登记的生效声明是 declared（插件的声明）
   // 叠上覆盖，capability 是不带 hash 的写法、alias 是只指这一条的写法，带 hash 的那条的各项压过不带的。执行守卫判门槛与确认按
   // 的是同一种叠法；工具执行器每次取声明取一个，据它定交给模型的声明里补不补申请参数。交回的函数是调用这一刻的快照，配置之后
-  // 改了要重新取。提供者要实现它
+  // 改了要重新取
   policies(): (capability: CapabilityId, declared: OperationPolicy, alias: CapabilityId) => OperationPolicy;
 }
 ```
@@ -212,7 +212,7 @@ interface AuthorizeRequest {
 - 权限组放行：任一个命中即放；
 - 门槛覆盖：先叠不带 hash 的，再叠带 hash 的，带 hash 的那条的各项压过不带的。
 
-`authorize` 的请求不带 `alias` 时问的是这个名字：参考实现按这个名字此刻登记着的每一条（权限页列的那些登记）各带上它的 alias 照上面判一遍，全部过了才放行，哪一条没过按那一条的原因拒。同名的几条里 owner 在页上收紧了任何一条都不过，失败时关闭；只有一条登记时与带上它的 alias 判的结果相同。这个名字此刻一条登记都没有的（会话设置项、已撤回的工具）只按不带 hash 的写法判。
+`authorize` 的请求不带 `alias` 时问的是这个名字：参考实现按这个名字此刻登记着的每一条（指令服务与工具服务的 `aliasesOf` 交的）各带上它的 alias 照上面判一遍，全部过了才放行，哪一条没过按那一条的原因拒。同名的几条里 owner 在页上收紧了任何一条都不过，失败时关闭；只有一条登记时与带上它的 alias 判的结果相同。这个名字此刻一条登记都没有的（会话设置项、已撤回的工具）只按不带 hash 的写法判。
 
 插件卸掉以后，存下的带 hash 的写法不会落到同名的另一条上：另一条的 alias 由它自己的实例 id 算。
 

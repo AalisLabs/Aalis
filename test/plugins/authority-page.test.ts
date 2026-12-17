@@ -26,10 +26,12 @@ import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, definePlugin, hostConfig, type Logger, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 权限的设置页：用户等级、权限组、owner、操作门槛（含整组设门槛）、禁用，都用「动作带输入」。
@@ -68,11 +70,13 @@ function fakeCommandService(
       return builder;
     },
     unregister: () => {},
+    // 每项都是有处理函数的指令：只有子指令的分组不上权限页
     getAll: () =>
       nodes.map(({ touches: _touches, ...node }) => ({
         ...node,
         alias: hashedName(node.name, node.pluginName),
         exposed: node.name,
+        handler: () => undefined,
         isGroup: false,
       })),
     aliasesOf: (name: string) => nodes.flatMap(node => (node.name === name ? [hashedName(name, node.pluginName)] : [])),
@@ -108,6 +112,8 @@ interface BootOptions {
   config?: Record<string, unknown>;
   /** 给出即提供 commands / tools 桩，getAll 返回这份清单 */
   operations?: OpNode[];
+  /** 给出即用这份真的指令注册表作指令服务，不用桩 */
+  registry?: CommandRegistry;
   /** 工具服务桩登记着的工具分组 */
   toolGroups?: string[];
   /** 给出即作为 users.json 原文；缺省按文件不存在处理 */
@@ -155,7 +161,7 @@ async function boot(opts: BootOptions = {}) {
       }),
     writeFile: opts.writeFile ?? (async () => undefined),
   } as never);
-  host.provide.use(commands, fakeCommandService(opts.operations ?? [], handlers, metas) as never);
+  host.provide.use(commands, opts.registry ?? (fakeCommandService(opts.operations ?? [], handlers, metas) as never));
   host.provide.use(tools, fakeToolService(opts.operations ?? [], opts.toolGroups ?? []) as never);
   const settings = opts.settings;
   if (settings) host.provide.use(sessionSettings, { getAll: () => settings, ...opts.layered } as never);
@@ -701,6 +707,44 @@ describe('操作门槛', () => {
     });
     expect(await act('setGroupLevel', { rowKey: 'zz-a', input: {} })).toBe('zz-a 的 4 项操作的门槛已恢复插件的声明');
     expect(config.get('authorityOverrides')).toEqual({ [SEN]: { level: 1 }, [PUB]: { confirm: false } });
+  });
+
+  it('只有子指令、自己没有处理函数的分组不列：操作门槛与放行条目的可选项里都没有它，不算进整组的操作数，改它原先那一行回没有这项操作', async () => {
+    const registry = new CommandRegistry(recording([]), ref(), ref());
+    const meta = { pluginName: 'zz-a', seat: 'zz-a' };
+    const policy = { level: 0, confirm: false };
+    // grp 只写说明，同第一方的 /dir、/memory；auto 是登记 auto.leaf 时自动建的分组
+    registry.command('grp', '一组指令', meta);
+    registry.command('grp.show', '看一眼', { ...meta, policy }).action(() => 'shown');
+    registry.command('auto.leaf', '叶子', { ...meta, policy }).action(() => 'leaf');
+    const GRP = commandKey('grp', 'zz-a');
+    const { pages, act, options } = await boot({
+      registry,
+      config: { authorityOverrides: { [GRP]: { level: 'owner' } } },
+    });
+    const listed = [commandKey('auto.leaf', 'zz-a'), commandKey('grp.show', 'zz-a')];
+    expect((await rowsOf(pages, 'zz-a')).map(row => row.capability)).toEqual(listed);
+    const groups = await pages.data<Array<{ plugin: string }>>('authority', 'groups');
+    expect(groups.find(group => group.plugin === 'zz-a')).toEqual({ plugin: 'zz-a', count: 2, overridden: 0 });
+    expect(groups.map(group => group.plugin)).not.toContain('unknown');
+    const values = (await options('authority-operations')).map(option => option.value);
+    expect(values).toEqual(expect.arrayContaining(listed));
+    expect(values).not.toContain(GRP);
+    expect(values).not.toContain('command:auto');
+    await expect(act('setCommandPolicy', { rowKey: GRP, input: { level: '1' } })).rejects.toThrow(
+      `500 没有操作 ${GRP}`,
+    );
+  });
+
+  it('有处理函数、也有子指令的节点照旧列出', async () => {
+    const registry = new CommandRegistry(recording([]), ref(), ref());
+    const meta = { pluginName: 'zz-a', seat: 'zz-a', policy: { level: 0, confirm: false } };
+    registry.command('top', '顶层', meta).action(() => 'top');
+    registry.command('top.sub', '下一层', meta).action(() => 'sub');
+    const { pages, options } = await boot({ registry });
+    const listed = [commandKey('top', 'zz-a'), commandKey('top.sub', 'zz-a')];
+    expect((await rowsOf(pages, 'zz-a')).map(row => row.capability)).toEqual(listed);
+    expect((await options('authority-operations')).map(option => option.value)).toEqual(expect.arrayContaining(listed));
   });
 
   it('守卫与帮助按覆盖裁决：写坏的覆盖项不算，按插件的声明', async () => {

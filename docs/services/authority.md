@@ -42,7 +42,7 @@
 
 - **必须**：`isOwner`、`ownerOn`、`authorize`（轴 A）、`meetsLevel`、`policies`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理入口自己提供**：等级、备注与权限组的管理（权限页、`/level`、`/perm`）在参考实现里，经它自己的类调，不在契约上；换掉参考实现时它们一并不在，替换实现要自己提供管理入口。
-- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**门槛不够的发起者批不了自己的这一次**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批，发起者本人不够门槛、不在能批的人里；只是要确认的（门槛够了），够门槛的发起者自己也能批；范围外一律要确认；要确认的操作只在 `skipConfirm` 且这一轮的人都是 owner 的账号时免，或会话开了「免确认」时不出卡、门槛不够即拒，判定要问的只在这一轮的人全是 owner 时直接做；只对这一轮的人裁决，名单里每个人各自过、人人都过才放行，等级与组每次判时现查，空名单按 0 级、不是 owner；工具的确认由够这次门槛的人批，判定要问的只经 owner 批；出不出卡按这一轮从哪里来判、不按这一轮是谁判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡，子任务里的由审批服务当场拒；批过的调用照这一轮的人执行，不换成批的人。
+- **裁决不变量（必须保留）**：照 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡) 与 `authorize` 的契约裁决，防提权的几条不能放宽：`deniedCapabilities` 硬禁压过 owner，门槛不够的发起者批不了自己的这一次，批过的调用照这一轮的人执行、不换成批的人。
 
 ### 4.2 注册（provide）
 
@@ -185,26 +185,13 @@ if (denied) return toSource(denied);
 
 ## 6. 能力 / 风险 → 影响
 
-### 6.1 裁决优先级（轴 A，`authority-model.ts` 的 `resolveAccess`）
+### 6.1 裁决优先级（轴 A）
 
-首个命中即决：
-
-1. `deniedCapabilities` glob 命中 → **拒**（压过 owner，保 `deny > owner` 不变量；这是配置总闸，非 per-user）。
-2. 封禁（`level < 0`）→ **拒**（门槛设成负数、所属组覆盖都不放行；owner 的等级是 ∞，落不进这一步）。
-3. `level >= 门槛` → 放行（owner 的 ∞ 在这一步放行，任何门槛都压不过它）。
-4. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
-
-门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides` 里这个能力的 `level` 写了且写对时取它（带 alias 的那条压过不带的），否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）时取范围内门槛（没写的取普通门槛）。名单里每个人各自按上面四步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。请求不带 alias 时按这个名字此刻登记着的每一条（权限页列的指令与工具的登记）各带上它的 alias 判一遍，全部过了才放行，同名的几条里收紧了任何一条都不过；一条登记都没有的只按不带 hash 的写法判（见 [api-authority 的两种写法](../api/api-authority.md#两种写法)）。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
+首个命中即定：全局硬禁、封禁、等级够门槛、所属权限组覆盖。每一步的细节与门槛的取法见 [plugin-authority](../plugins/plugin-authority.md) 的「等级模型（轴 A）」，`authorize` 与 `meetsLevel` 的契约见 [api-authority](../api/api-authority.md#服务接口)。
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 
-confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：取用判定里有拒的拒；硬禁与封禁拒；门槛（轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
-
-确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
-- 要不要确认：有在范围外的与判定里有要问的一律要；其余看生效声明的 `confirm`，owner 在 `authorityOverrides` 里写了的按写的（`policyOf`，`authority-manager.ts`）。覆盖不分人，对所有会话、所有人的一轮生效。审计写明要确认是因为范围外、声明的还是覆盖的。
-- 免确认有两处。`skipConfirm`（scheduler 触发的指令）只免声明的确认，且只在**这一轮的人都是 owner 的账号**时（守卫上下文的 `people`，不看物理发言者）；硬禁、封禁与门槛照判（防提权）。会话设置「免确认」（触及服务 `boundaryOf` 交的 `noConfirm`，「要人批时」是直接拒绝的不算）：一律不出卡，够门槛的直接做，不够的直接拒；判定要问的只有这一轮的人全是 owner（`meetsLevel(people, 'owner')`，与卡上只有 owner 能批同一个判据，权限组与门槛覆盖都不放宽它）时直接做，否则直接拒。
-- 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
-- 工具：出一张审批卡（几个人的一轮也一样），门槛不够的与要确认的由够这次门槛的人批，判定要问的只有 owner 能批。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁；子任务里的请求由审批服务当场按拒绝结算），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的人执行，不换成批的人。审批服务不在时立即拒。
+confirm 与等级正交，对 owner 同样生效。守卫的次序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)，参考实现怎么确认、出卡与撤卡见 [plugin-authority](../plugins/plugin-authority.md) 的「确认（轴 B）与出卡」。
 
 ## 7. 边界与注意事项
 

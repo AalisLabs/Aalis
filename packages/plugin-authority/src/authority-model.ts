@@ -10,6 +10,7 @@
 //   2. 封禁（等级小于 0）            → 拒（负数的门槛与权限组都不放行）
 //   3. 等级 level >= 操作门槛        → 放行（owner 的 ∞ 在这一步放行）
 //   4. 所属组里有条目覆盖这个操作    → 放行；否则门槛不够
+// 第 1 步与人无关，AuthorityManager.access 在逐人判之前判一次；第 2 至 4 步是每个人的，在 resolveAccess。
 // 拒的不出审批卡；门槛不够的工具调用可以出卡，由够门槛的人批。
 // 确认轴（confirm/HITL）正交，不在此函数（owner 也受它约束，防注入借权）。
 // 内含 glob 工具 matchAnyCap（硬禁与组条目的匹配）、门槛、组名与条目的写法，以及工具调用发起回合的类别 originKind。
@@ -93,11 +94,9 @@ interface AccessInput {
   level: number;
   /** 操作最低等级 */
   minLevel: number;
-  /** 全局硬禁 glob（config.deniedCapabilities，配置总闸，非 per-user） */
-  denied: readonly string[];
   /** 被裁决的能力串（command:x / tool:x） */
   capability: string;
-  /** 只指这一条登记的能力串（command:x_hash / tool:x_hash）：硬禁与组条目命中它与 capability 任一个即算 */
+  /** 只指这一条登记的能力串（command:x_hash / tool:x_hash）：组条目命中它与 capability 任一个即算 */
   alias?: string;
   /** 触发者所属各组的放行条目合集（没有组即空）；写法不对的条目不命中任何操作 */
   granted: readonly string[];
@@ -105,13 +104,12 @@ interface AccessInput {
   toolGroups?: readonly string[];
 }
 
-/** 等级与权限组裁决（见文件头优先级）：放行（allow）、拒（refuse：硬禁与封禁）或门槛不够（below） */
+/** 一个人的等级与权限组裁决（文件头第 2 至 4 步）：放行（allow）、拒（refuse：封禁）或门槛不够（below） */
 export function resolveAccess(input: AccessInput): 'allow' | 'refuse' | 'below' {
-  const capabilities = input.alias === undefined ? [input.capability] : [input.capability, input.alias];
-  if (capabilities.some(cap => matchAnyCap(input.denied, cap))) return 'refuse'; // 1. 全局硬禁，压过 owner
   if (input.level < 0) return 'refuse'; // 2. 封禁，负数的门槛也不放行
   if (input.level >= input.minLevel) return 'allow'; // 3. 等级门槛，owner（∞）在这里放行
   // 4. 所属组覆盖
+  const capabilities = input.alias === undefined ? [input.capability] : [input.capability, input.alias];
   return capabilities.some(cap => grantsCover(input.granted, cap, input.toolGroups)) ? 'allow' : 'below';
 }
 

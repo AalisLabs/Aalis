@@ -205,6 +205,18 @@ describe('权限组（成员存 users.json，组定义存宿主配置 authorityG
     expect(m.authorize([onebot('2')], shell), '不在组里的人照旧按等级').not.toBeNull();
   });
 
+  it('硬禁压过权限组：组里放行了也拒，拒绝语写已被系统禁用', () => {
+    const m = new AuthorityManager(
+      mkConfig({ ...GROUPS, deniedCapabilities: ['tool:web_search'] }),
+      silentLogger(),
+      noFileStorage,
+    );
+    m.setUserGroups(onebot('1'), ['search']);
+    expect(toSource((m.access([onebot('1')], 'tool:web_search', 2) as { refused: TextRef }).refused)).toBe(
+      '已被系统禁用：tool:web_search',
+    );
+  });
+
   it('setUserGroups 拒收未定义的组并列出已有的组；去重', () => {
     const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
     expect(() => m.setUserGroups(onebot('1'), ['search', 'nope'])).toThrow(

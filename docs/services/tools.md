@@ -88,7 +88,7 @@ const result = tools.present
 
 ## 7. 注意事项
 
-- **守卫缺失 = fail-closed（拒绝）**：若 `plugin-authority` 未加载，参考实现等同所有人都是默认等级、没人能确认——普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，默认等级可用且无需确认的工具照常执行；声明了 `touches` 的交来的判定里有拒的（判不出来历）照样拒，有对这一轮的人在范围外的或要问的（越界、碰受保护的路径）也拒，它们要人批。
+- **守卫缺失 = fail-closed（拒绝）**：没装或停用了 `plugin-authority` 时，要更高等级、要确认或要人批的调用一律拒，规则见 [plugin-tools](../plugins/plugin-tools.md) 的「执行守卫」。
 - **`http_download`** 只有 owner、不声明确认（`{ level: 'owner', confirm: false }`），声明碰本机的写与联网（`touches: ['local:write', 'local:network']`）：存到哪按写交触及的判定，与文件工具同一条规则。新写往本机存东西的下载类工具照此挂闸。
 - **重名的几条都留着，排在后面的露出名字加 hash、发一条「需要处理」**（见 [plugin-tools](../plugins/plugin-tools.md)）。应选用带前缀的工具名。
 - **参数类型由执行器核**：过守卫之前对着参数表核各层的 `type`、`enum`、`items`、`properties` 与 `required`，以及最外层的 `additionalProperties: false`，合不上的拒绝、不代为转换；别的关键字由处理函数自己管（见 [api-tools](../api/api-tools.md#registeredtool-结构)）。

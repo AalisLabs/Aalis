@@ -548,7 +548,7 @@ export class CommandRegistry implements CommandService {
   }
 
   /**
-   * 调用者能不能用这条指令：有权限服务时按它的 authorize（执行守卫的等级裁决就是它，确认不算），
+   * 调用者能不能用这条指令：有权限服务时按它的 authorize（与执行守卫的等级裁决同一份，确认不算），
    * 没有时按执行时同样的 fail-closed
    */
   private permits(cmd: Command, caller: Caller): boolean {

@@ -9,8 +9,9 @@ import {
 } from '../../packages/plugin-authority/src/authority-model.js';
 
 // ════════════════════════════════════════════════════════════
-// authority-model 裁决引擎（纯函数）：门槛的写法与高低、deny>owner>封禁>等级>权限组
-// 安全相关——deny>owner 不变量、封禁(负数)压过 0 级门槛与权限组必须钉死。
+// authority-model 裁决引擎（纯函数）：门槛的写法与高低、一个人的封禁>等级>权限组
+// 安全相关——封禁(负数)压过 0 级门槛与权限组必须钉死。硬禁压过 owner 与权限组在 AuthorityManager.access 里判，用例见
+// authority-manager.test.ts。
 // ════════════════════════════════════════════════════════════
 
 describe('门槛', () => {
@@ -33,11 +34,10 @@ describe('门槛', () => {
   });
 });
 
-describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行、拒（硬禁与封禁）或门槛不够', () => {
+describe('resolveAccess（封禁 > 等级 > 权限组）：放行、拒（封禁）或门槛不够', () => {
   const base = {
     level: DEFAULT_AUTHORITY,
     minLevel: DEFAULT_AUTHORITY,
-    denied: [],
     capability: 'tool:weather',
     granted: [],
   };
@@ -48,10 +48,6 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行
   });
   it('owner(∞) 放行（等级无关，永不被有限门槛锁出）', () => {
     expect(resolveAccess({ ...base, level: OWNER_RANK, minLevel: 999 })).toBe('allow');
-  });
-  it('全局硬禁 deniedCapabilities 压过 owner（deny>owner 不变量）', () => {
-    expect(resolveAccess({ ...base, level: OWNER_RANK, denied: ['tool:weather'] })).toBe('refuse');
-    expect(resolveAccess({ ...base, level: OWNER_RANK, denied: ['tool:*'] })).toBe('refuse');
   });
   it('封禁(负数) 压过 0 级门槛：连门槛 0 的操作也拒', () => {
     expect(resolveAccess({ ...base, level: -1, minLevel: DEFAULT_AUTHORITY })).toBe('refuse');
@@ -69,10 +65,6 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行
 
   it('封禁压过权限组', () => {
     expect(resolveAccess({ ...base, level: -1, minLevel: 2, granted: ['tool:*'] })).toBe('refuse');
-  });
-
-  it('硬禁压过权限组', () => {
-    expect(resolveAccess({ ...base, minLevel: 2, granted: ['tool:*'], denied: ['tool:weather'] })).toBe('refuse');
   });
 
   it('tool-group: 按工具的分组覆盖，对没有分组的指令不覆盖', () => {

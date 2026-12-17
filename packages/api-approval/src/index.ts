@@ -204,7 +204,7 @@ export interface ApprovalAttendance {
   leave(): void;
 }
 
-/** 审批面客户端经认证得出的身份：应答人就是它 */
+/** 一个人的身份（平台与账号）：接入审批面的人、应答人与这一轮的人（{@link ApprovalRequest.people}）都用它 */
 export interface ApprovalIdentity {
   platform: string;
   userId: string;

@@ -117,7 +117,7 @@ const overridesIn = (
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
 //
 // owner=∞；每个外部身份一个登记等级（缺省 0，封禁=负数），可属于任意几个权限组；操作一个门槛（声明的，owner 在
-// authorityOverrides 里改过的按改过的）；裁决的先后见 authority-model 的 resolveAccess。一轮带的是人：名单里每个人各自过，人人都过才放行，等级与组每次判时现查。
+// authorityOverrides 里改过的按改过的）；裁决的先后见 authority-model 的文件头（硬禁在 access 里先判一次，其余逐人按 resolveAccess）。一轮带的是人：名单里每个人各自过，人人都过才放行，等级与组每次判时现查。
 // 组定义在宿主配置 authorityGroups，成员关系记在用户记录里，读写只在本类上。
 // confirm 轴另在执行守卫里（plugin-authority 的 index.ts），要不要确认由这里叠上覆盖之后给出（policyOf）。
 // 数据层（users.json v5 的等级与组成员存储）委托给 UserStore。
@@ -238,9 +238,10 @@ export class AuthorityManager implements AuthorityService {
   }
 
   /**
-   * 执行守卫与 authorize 共用的裁决，门槛由调用方给（执行守卫给生效声明里的，已叠上覆盖）。名单里每个人各自按 resolveAccess 判，
-   * 空名单按一个查不到记录的人判：人人放行才放行（undefined）；有人被拒（硬禁、封禁）为 refused，不出审批卡；其余是门槛不够
-   * （below，工具调用可以出卡）。拒绝语的当前等级写没过的人里最低的。alias 是只指这一条登记的能力串，硬禁与组条目命中它也算
+   * 执行守卫与 authorize 共用的裁决，门槛由调用方给（执行守卫给生效声明里的，已叠上覆盖）。全局硬禁与人无关，先判一次：命中即
+   * refused，连 owner 都拒。没命中的，名单里每个人各自按 resolveAccess 判，空名单按一个查不到记录的人判：人人放行才放行
+   * （undefined）；有人被封禁为 refused，不出审批卡；其余是门槛不够（below，工具调用可以出卡）。拒绝语的当前等级写没过的人里
+   * 最低的。alias 是只指这一条登记的能力串，硬禁与组条目命中它也算
    */
   access(
     people: TurnPeople,
@@ -250,13 +251,20 @@ export class AuthorityManager implements AuthorityService {
     alias?: string,
   ): { refused: TextRef } | { below: TextRef } | undefined {
     const denied = this.checked('deniedCapabilities');
+    // 文案点名能力，因此会向无权用户暴露该能力的**存在性**。这是评估后刻意保留的：
+    // 改成「未知指令」式的模糊回应会牵动所有能力的拒绝语义（本函数同时服务 tools 与
+    // commands 两个注入点），而开源项目里能力存在性本就公开——防泄漏不是这里的目标，
+    // 说清「差多少等级」对用户更有用。指令的帮助（/help、-h、裸敲分组）另按本函数过滤，
+    // 用不了的在那里当作不存在；直接执行时仍是这条点名的拒绝。
+    // 被禁用的写哪一种写法命中的
+    const deniedAs = [capability, ...(alias === undefined ? [] : [alias])].find(cap => matchAnyCap(denied, cap));
+    if (deniedAs) return { refused: t('capabilityDenied', { capability: deniedAs }) };
     const minLevel = thresholdRank(threshold);
     const failed = everyone(people).flatMap(person => {
       const level = this.level(person);
       const verdict = resolveAccess({
         level,
         minLevel,
-        denied,
         capability,
         alias,
         granted: this.grantsOf(person),
@@ -266,16 +274,8 @@ export class AuthorityManager implements AuthorityService {
     });
     if (failed.length === 0) return undefined;
     const level = Math.min(...failed.map(each => each.level));
-    // 文案点名能力，因此会向无权用户暴露该能力的**存在性**。这是评估后刻意保留的：
-    // 改成「未知指令」式的模糊回应会牵动所有能力的拒绝语义（本函数同时服务 tools 与
-    // commands 两个注入点），而开源项目里能力存在性本就公开——防泄漏不是这里的目标，
-    // 说清「差多少等级」对用户更有用。指令的帮助（/help、-h、裸敲分组）另按本函数过滤，
-    // 用不了的在那里当作不存在；直接执行时仍是这条点名的拒绝。
-    // 被禁用的写哪一种写法命中的
-    const deniedAs = [capability, ...(alias === undefined ? [] : [alias])].find(cap => matchAnyCap(denied, cap));
-    const reason = deniedAs
-      ? t('capabilityDenied', { capability: deniedAs })
-      : minLevel === OWNER_RANK
+    const reason =
+      minLevel === OWNER_RANK
         ? t('ownerOnlyCapability', { capability })
         : t('levelTooLow', { capability, required: minLevel, level });
     return failed.some(each => each.verdict === 'refuse') ? { refused: reason } : { below: reason };

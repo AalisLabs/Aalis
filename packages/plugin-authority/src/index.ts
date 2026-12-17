@@ -452,23 +452,22 @@ function identityOf(key: string): UserIdentity {
 }
 
 /**
- * 指令与工具此刻的登记，每条登记（指令的每一层）一项：name 是只指它的带 hash 的写法，byName 是同时管着它的不带 hash 的写法；指令的
- * 自动分组没有层，name 就是它的名字、没有 byName。权限页按它列操作
+ * 指令与工具此刻的登记，每条登记（指令的每一层）一项：name 是只指它的带 hash 的写法，byName 是同时管着它的不带 hash 的写法。
+ * 权限页按它列操作。没有处理函数的指令节点（只有子指令的分组）不列：敲它只回帮助、不过守卫，守卫判的是各子指令自己的门槛
  */
 function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
   const prefix = commands.present ? commands.use.prefix : '/';
   return [
-    ...(commands.present ? commands.use.getAll() : []).map(n => {
-      const command = `${prefix}${n.name.split('.').join(' ')}`;
-      return {
+    ...(commands.present ? commands.use.getAll() : [])
+      .filter(n => n.handler !== undefined)
+      .map(n => ({
         type: 'command' as const,
         name: n.alias,
-        byName: n.isGroup ? undefined : `command:${n.name}`,
-        display: n.isGroup ? command : t('commandOperation', { command, plugin: n.pluginName }),
+        byName: `command:${n.name}`,
+        display: t('commandOperation', { command: `${prefix}${n.name.split('.').join(' ')}`, plugin: n.pluginName }),
         pluginName: n.pluginName,
         policy: n.policy as OperationPolicy,
-      };
-    }),
+      })),
     ...(tools.present ? tools.use.getAll() : []).map(tool => ({
       type: 'tool' as const,
       name: tool.alias,

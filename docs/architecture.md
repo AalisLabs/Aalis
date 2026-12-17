@@ -403,11 +403,11 @@ owner        → ∞（靠 owners 列表归属，不在等级轴上，永不能�
   1. authorityOverrides[capability].level  ← owner 逐条改成整数或 'owner'
   2. 插件声明的普通门槛                     ← 声明了 touches 的工具交来的判定全部在范围内、又有范围内门槛（inScope）时，两步都改取它
 
-裁决 resolveAccess（首个命中赢）:
+裁决（首个命中赢）:
   1. deniedCapabilities glob 全局硬禁 → 拒（压过一切，含 owner；配置总闸，非 per-user）
   2. 封禁（level < 0）                → 拒（负数门槛、权限组都不放行）
   3. level >= 门槛                    → 放行（owner 的等级是 ∞，在这一步放行）
-  4. 所属权限组的条目覆盖这个操作     → 放行；否则拒
+  4. 所属权限组的条目覆盖这个操作     → 放行；否则门槛不够（指令拒，工具出卡或拒）
 ```
 
 没有命名档位（受信/管理员等表面名仅是等级整数的别称）、没有能力委托图、
