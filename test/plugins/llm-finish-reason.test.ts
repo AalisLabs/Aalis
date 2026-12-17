@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type ChatModelRequest,
   type ChatResponse,
-  finishReasonOf,
   type LLMModel,
+  readFinishReason,
 } from '../../packages/api-llm/src/index.js';
 import type { PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
@@ -141,16 +141,15 @@ describe('回复的结束原因', () => {
     ).rejects.toThrow('结束标记');
   });
 
-  it('finishReasonOf：四种照原样，别的值记 other，没报（undefined 或 null）不带', () => {
-    expect(['stop', 'length', 'tool_calls', 'content_filter', 'load', 7].map(finishReasonOf)).toEqual([
+  it('readFinishReason：四种照原样，别的字符串记 other，没报（undefined 或 null）不带', () => {
+    expect(['stop', 'length', 'tool_calls', 'content_filter', 'load'].map(readFinishReason)).toEqual([
       'stop',
       'length',
       'tool_calls',
       'content_filter',
       'other',
-      'other',
     ]);
-    expect(finishReasonOf(undefined)).toBeUndefined();
-    expect(finishReasonOf(null)).toBeUndefined();
+    expect(readFinishReason(undefined)).toBeUndefined();
+    expect(readFinishReason(null)).toBeUndefined();
   });
 });

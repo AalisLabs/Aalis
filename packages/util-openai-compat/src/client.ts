@@ -245,7 +245,7 @@ export class CompatClient {
 
   /**
    * 发现远端模型 id 列表。不可达、超时、非 2xx、响应不是 JSON 或不是模型列表时抛出，消息带 URL 与原因
-   * （由调用方决定按空列表继续还是报错）；经 signal 中止时抛中止原因
+   * （由调用方决定按空列表继续还是报错）；插件这次激活中止（停用或停机）时抛中止原因
    */
   fetchRemoteModelIds(): Promise<string[]> {
     const url = `${this.baseUrl}/models`;
@@ -472,7 +472,8 @@ export class CompatClient {
         const progress: ToolCallProgress[] = [];
         const delta = choice?.delta;
         if (delta !== undefined) {
-          if (!isResponseObject(delta) || (delta.tool_calls !== undefined && !Array.isArray(delta.tool_calls)))
+          // 可空的字段写成 null 与缺省一样是没给：delta 的 tool_calls，续帧的 id（也可能是空串）与函数名
+          if (!isResponseObject(delta) || (delta.tool_calls != null && !Array.isArray(delta.tool_calls)))
             throw incompleteStream();
           const reasoning = delta.reasoning_content ?? delta.reasoning;
           if (hasText(delta.content) || hasText(reasoning)) timer.touch();
@@ -499,7 +500,7 @@ export class CompatClient {
               entry = { id: '', name: '', args: '', index: toolCallBuffers.size };
               toolCallBuffers.set(index, entry);
             }
-            if (tc.id !== undefined && tc.id !== entry.id) {
+            if (tc.id != null && tc.id !== '' && tc.id !== entry.id) {
               if (entry.id) throw incompleteStream();
               acceptToolId(ids, tc.id);
               entry.id = tc.id;
@@ -507,7 +508,7 @@ export class CompatClient {
             const fn = tc.function;
             if (fn === undefined) continue;
             if (!isResponseObject(fn)) throw incompleteStream();
-            const named = fn.name !== undefined && fn.name !== entry.name;
+            const named = fn.name != null && fn.name !== entry.name;
             if (named) {
               if (entry.name || !isNonBlank(fn.name)) throw incompleteStream();
               entry.name = fn.name;

@@ -32,7 +32,12 @@ export const MEMORY_BACKENDS: ReadonlyArray<readonly [string, OpenMemory]> = [
   [
     'sqlite',
     async limits => ({
-      mem: new SQLiteMemoryService(new DatabaseSync(':memory:'), { ...limits, logger: { warn() {} } }),
+      mem: new SQLiteMemoryService(new DatabaseSync(':memory:'), {
+        rangeQueryLimit: 500,
+        crossSessionMaxLimit: 1000,
+        ...limits,
+        logger: { warn() {} },
+      }),
       stop: async () => {},
     }),
   ],

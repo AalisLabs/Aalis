@@ -14,9 +14,9 @@ import {
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { network } from '@aalis/api-network';
-import type { BoundOf, lifecycle, logger, provide } from '@aalis/core';
+import type { BoundOf, Logger, lifecycle, logger, provide } from '@aalis/core';
 import { configError, missingConfigError } from '@aalis/schema-config';
-import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { CompatClient, type CompatConfig, type Dialect } from './client.js';
 import { t } from './texts.js';
 
@@ -46,6 +46,21 @@ const { Chat, ToolCalling, Streaming, Thinking } = LLMCapabilities;
 const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat, ToolCalling, Streaming, Thinking];
 
 // ===== 登记 =====
+
+/** 自动发现的模型（重复的 id 只留一个）并上 customModels（与自动发现重复的告警） */
+export function withCustomModels(
+  remoteIds: string[],
+  customModels: string[],
+  logger: Pick<Logger, 'warn'>,
+): Set<string> {
+  const remoteSet = new Set(remoteIds);
+  for (const cm of customModels) {
+    if (remoteSet.has(cm)) {
+      logger.warn(`自定义模型 "${cm}" 与自动发现的模型重复，请在配置中去重`);
+    } else remoteSet.add(cm);
+  }
+  return remoteSet;
+}
 
 type Caps = BoundOf<{
   logger: typeof logger;
@@ -116,17 +131,6 @@ export async function provideModels(
     if (refresh) registered.set(modelId, dispose);
   }
 
-  /** 自动发现的模型（重复的 id 只留一个）并上 customModels（与自动发现重复的告警） */
-  function withCustomModels(remoteIds: string[]): Set<string> {
-    const remoteSet = new Set(remoteIds);
-    for (const cm of customModels) {
-      if (remoteSet.has(cm)) {
-        logger.use.warn(`自定义模型 "${cm}" 与自动发现的模型重复，请在配置中去重`);
-      } else remoteSet.add(cm);
-    }
-    return remoteSet;
-  }
-
   // 初次登记。发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
   let discoveryError: string | TextRef | undefined;
   const remoteIds = config.discoverModels
@@ -136,7 +140,7 @@ export async function provideModels(
       })
     : [];
   lifecycle.use.signal.throwIfAborted();
-  const initialIds = withCustomModels(remoteIds);
+  const initialIds = withCustomModels(remoteIds, customModels, logger.use);
   // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
   if (initialIds.size === 0) {
@@ -158,11 +162,13 @@ export async function provideModels(
 
   /**
    * 重新发现并按差异增删条目（WebUI 触发）。与初次登记一样随停用或停机中止：中止即抛出，不再增删条目。
-   * 发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的条目全部注销
+   * 发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的条目全部注销。一个模型都没有时也抛出、
+   * 不增删条目：与初次登记的规则一致，条目撤光了 refresh 也随之没了，远端有了模型也刷不回来
    */
   async function refreshModels() {
-    const next = withCustomModels(await client.fetchRemoteModelIds());
+    const next = withCustomModels(await client.fetchRemoteModelIds(), customModels, logger.use);
     lifecycle.use.signal.throwIfAborted();
+    if (next.size === 0) throw new TextError(t('refreshNoModels', { baseUrl: config.baseUrl }));
     const added: string[] = [];
     const removed: string[] = [];
     for (const id of next) {

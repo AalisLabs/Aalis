@@ -346,19 +346,16 @@ describe('mongodb：以前写下的文档', () => {
   });
 });
 
-it.each(MEMORY_BACKENDS)('%s 按空串 kind 筛选与排除，缺省 kind 单独处理', async (_, open) => {
+it.each(MEMORY_BACKENDS)('%s 按空串 kind 排除，缺省 kind 的不排除', async (_, open) => {
   const { mem, stop } = await open();
   try {
     const message = { role: 'user' as const, timestamp: 1, content: '正文' };
     await mem.saveMessage('s', { ...message, kind: '' });
     await mem.saveMessage('s', { ...message, timestamp: 2 });
-    expect((await mem.getMessagesBySessionRange('s', 0, 3, undefined, [''])).map(m => m.timestamp)).toEqual([2]);
     expect((await mem.getMessagesBySessionRange('s', 0, 1)).map(m => m.timestamp)).toEqual([1]);
     expect(await mem.getRecentMessagesAcrossSessions({ limit: 2, roles: ['assistant'] })).toEqual([]);
-    for (const key of ['kinds', 'excludeKinds']) {
-      const records = await mem.getRecentMessagesAcrossSessions({ limit: 2, [key]: [''] });
-      expect(records.map(r => r.message.timestamp)).toEqual([key === 'kinds' ? 1 : 2]);
-    }
+    const records = await mem.getRecentMessagesAcrossSessions({ limit: 2, roles: ['user'], excludeKinds: [''] });
+    expect(records.map(r => r.message.timestamp)).toEqual([2]);
   } finally {
     await stop();
   }

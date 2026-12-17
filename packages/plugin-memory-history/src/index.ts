@@ -17,7 +17,7 @@
  *   - 两者可能内容重叠，header 文本中已说明"仅供参考"。
  */
 
-import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
 import { authority, type OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
@@ -176,10 +176,6 @@ export default definePlugin({
       opts: QueryOptions = {},
     ): Promise<RecentMessageRecord[]> {
       // 每次查询取当前提供者：换后端时下一次查询自然走新实例
-      if (!memory.present) {
-        logger.use.debug('memory-history: 记忆服务不在，跳过');
-        return [];
-      }
       const backend = memory.use;
 
       const limit = Math.floor(opts.limit ?? cfg.limit);

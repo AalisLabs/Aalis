@@ -508,7 +508,7 @@ describe('消息文件', () => {
     expect(await mem.countHistory('s')).toBe(1);
   });
 
-  it('范围查询（含归档，按时间，限条数，按角色与 kind 筛）、按时间戳删、清一个会话与清全部', async () => {
+  it('范围查询（含归档，按时间，限条数）、按时间戳删、清一个会话与清全部', async () => {
     const { mem, dir } = await open({ rangeQueryLimit: 2 });
     const messages: Message[] = [
       msg('m0', 1000),
@@ -520,11 +520,7 @@ describe('消息文件', () => {
     await mem.archiveSpan('s', { count: 1, keep: [] });
 
     expect(contents(await mem.getMessagesBySessionRange('s', 0, 9999))).toEqual(['m0', 'm1']);
-    expect(contents(await mem.getMessagesBySessionRange('s', 0, 3000, ['user']))).toEqual(['m0', 'm2']);
     expect(contents(await mem.getMessagesBySessionRange('s', 0, 1000))).toEqual(['m0']);
-    expect(
-      contents(await mem.getMessagesBySessionRange('s', 1500, 9999, ['user', 'system'], ['event-marker'])),
-    ).toEqual(['m2']);
 
     expect(await mem.deleteMessagesByTimestamps('s', [2000, 9999])).toBe(1);
     expect(contents(await mem.getFullHistory('s', Infinity))).toEqual(['m0', 'm2', 'k']);
@@ -563,7 +559,7 @@ describe('消息文件', () => {
     const { mem, dir } = await open();
     await mem.saveMessage('s', msg('清空前', 1));
     const clearing = mem.clearAll();
-    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 1, excludeSessionIds: ['s'] });
+    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 1, roles: ['user'], excludeSessionIds: ['s'] });
     const remained = existsSync(messagesFile(dir, 's'));
     await clearing;
     expect(recent).toEqual([]);
@@ -653,7 +649,7 @@ describe('消息文件', () => {
       writeFileSync(join(dir, 'messages', name), `${JSON.stringify(msg(name, 3000))}\n`);
     }
 
-    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 10 });
+    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 10, roles: ['user'] });
     expect(recent.map(r => [r.sessionId, r.message.content])).toEqual([
       ['a', 'a0'],
       ['x%Z', 'x0'],
@@ -713,7 +709,7 @@ describe('消息文件', () => {
       await mem.getHistory('s'),
       await mem.getFullHistory('s'),
       await mem.getMessagesBySessionRange('s', 0, 2000),
-      (await mem.getRecentMessagesAcrossSessions({ limit: 1 })).map(r => r.message),
+      (await mem.getRecentMessagesAcrossSessions({ limit: 1, roles: ['user'] })).map(r => r.message),
     ];
     for (const [read] of reads) {
       read.content = '改了';
@@ -768,7 +764,6 @@ describe('与内存后端逐项对照', () => {
         const limit = rand(8);
         const from = rand(600);
         const to = from + rand(300);
-        const filter: [Message['role'][]?, string[]?] = rand(2) ? [['user'], ['event-marker']] : [];
         const reads = await Promise.all(
           mems.map(m =>
             Promise.all([
@@ -777,7 +772,7 @@ describe('与内存后端逐项对照', () => {
               m.countHistory(s),
               m.getFullHistory(s, limit * 2),
               m.getFullHistory(s, Infinity),
-              m.getMessagesBySessionRange(s, from, to, ...filter),
+              m.getMessagesBySessionRange(s, from, to),
             ]),
           ),
         );
@@ -1091,7 +1086,7 @@ it('停用必须等已发起的 clearAll 实际删完消息文件', async () => 
 it.each([0.5, 1.5])('跨会话上限 %s 时应按整条读取最新一条', async crossSessionMaxLimit => {
   const { mem } = await open({ crossSessionMaxLimit });
   for (const ts of [1, 2, 3]) await mem.saveMessage('s', msg('正文', ts));
-  const recent = await mem.getRecentMessagesAcrossSessions({ limit: 10 });
+  const recent = await mem.getRecentMessagesAcrossSessions({ limit: 10, roles: ['user'] });
   expect(recent.map(r => r.message.timestamp)).toEqual([3]);
 });
 it('顺序追加 128 条不应反复拷贝整份旧索引', async () => {
@@ -1143,12 +1138,12 @@ it.each([
   await mem.saveMetadata('ns', 'k', { value: 1 });
   let finished = false;
   await mem.saveMessage('s', msg('正文', 1));
-  const read = (method === 'getRecentMessagesAcrossSessions' ? mem[method]({ limit: 1 }) : mem[method]('ns')).then(
-    x => {
-      finished = true;
-      return x;
-    },
-  );
+  const read = (
+    method === 'getRecentMessagesAcrossSessions' ? mem[method]({ limit: 1, roles: ['user'] }) : mem[method]('ns')
+  ).then(x => {
+    finished = true;
+    return x;
+  });
   await app.stop();
   const atClose = finished;
   expect(await read).toHaveLength(1);

@@ -27,7 +27,7 @@ import {
 } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { type Collection, type Db, type FindCursor, MongoClient } from 'mongodb';
 import { t } from './texts.js';
 
@@ -268,37 +268,25 @@ export class MongoMemoryService implements MemoryService {
     await this.collection.deleteMany({ sessionId });
   }
 
-  async getMessagesBySessionRange(
-    sessionId: string,
-    fromTs: number,
-    toTs: number,
-    roles?: Array<Message['role']>,
-    excludeKinds?: string[],
-  ): Promise<Message[]> {
-    const filter: Record<string, unknown> = { sessionId, timestamp: { $gte: fromTs, $lte: toTs } };
-    if (roles && roles.length > 0) filter.role = { $in: roles };
-    if (excludeKinds && excludeKinds.length > 0) filter.kind = { $nin: excludeKinds };
-    const docs = await this.collection.find(filter).sort({ timestamp: 1 }).limit(this.rangeQueryLimit).toArray();
+  async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
+    const docs = await this.collection
+      .find({ sessionId, timestamp: { $gte: fromTs, $lte: toTs } })
+      .sort({ timestamp: 1 })
+      .limit(this.rangeQueryLimit)
+      .toArray();
     return docs.map(doc => this.docToMessage(doc));
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
     const limit = Math.max(0, Math.min(query.limit, this.crossSessionMaxLimit));
-    const roles = query.roles && query.roles.length > 0 ? query.roles : (['user', 'assistant'] as Message['role'][]);
     const filter: Record<string, unknown> = {
       archived: { $ne: true },
-      role: { $in: roles },
+      role: { $in: query.roles },
     };
-    if (query.kinds && query.kinds.length > 0) filter.kind = { $in: query.kinds };
-    if (query.excludeKinds && query.excludeKinds.length > 0) {
-      // 与已有 kind 条件 AND：MongoDB 注意 $nin 不排除不存在 kind 的文档，恢复性友好。
-      filter.kind = { ...(filter.kind as Record<string, unknown> | undefined), $nin: query.excludeKinds };
-    }
+    // $nin 不排除没有 kind 的文档，与另几家后端一致
+    if (query.excludeKinds && query.excludeKinds.length > 0) filter.kind = { $nin: query.excludeKinds };
     if (typeof query.sinceTs === 'number') {
       filter.timestamp = { $gte: query.sinceTs };
-    }
-    if (typeof query.platform === 'string') {
-      filter[`metadata.${WellKnownMetadataKeys.Platform}`] = query.platform;
     }
     if (query.excludeSessionIds && query.excludeSessionIds.length > 0) {
       filter.sessionId = { $nin: query.excludeSessionIds };
@@ -565,7 +553,6 @@ export async function openAndProvide(
     // 创建索引
     await collection.createIndex({ sessionId: 1, timestamp: 1 });
     await collection.createIndex({ archived: 1, timestamp: -1 });
-    await collection.createIndex({ [`metadata.${WellKnownMetadataKeys.Platform}`]: 1, timestamp: -1 });
     lifecycle.use.signal.throwIfAborted();
 
     const service = new MongoMemoryService(collection, metaCollection, {

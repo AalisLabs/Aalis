@@ -4,7 +4,6 @@ import {
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
-  finishReasonOf,
   isTransient,
   type LLMCapability,
   type LLMModel,
@@ -107,9 +106,16 @@ export function compatUsage(usage: CompatUsage, cachedTokens?: (usage: CompatUsa
   );
 }
 
-export function readFinishReason(value: unknown) {
-  if (value != null && typeof value !== 'string') throw incompleteStream();
-  return finishReasonOf(value);
+const FINISH_REASONS = ['stop', 'length', 'tool_calls', 'content_filter'] as const;
+
+/**
+ * 服务商报的结束原因翻成 {@link ChatResponse.finishReason}：前四种照原样，别的字符串记 other，没报（undefined 或 null）时为
+ * undefined，不是字符串的报应答不完整
+ */
+export function readFinishReason(value: unknown): ChatResponse['finishReason'] {
+  if (value == null) return undefined;
+  if (typeof value !== 'string') throw incompleteStream();
+  return FINISH_REASONS.find(reason => reason === value) ?? 'other';
 }
 
 export function hasResponseError(error: unknown): boolean {
@@ -139,8 +145,9 @@ export function acceptToolId(ids: Set<string>, id: string) {
   ids.add(id);
 }
 
+/** 整段应答的工具调用列表：null 与缺省一样是没给 */
 export function readToolCalls(calls: ToolCall[] | undefined): ToolCall[] | undefined {
-  if (calls === undefined) return;
+  if (calls == null) return;
   if (!Array.isArray(calls)) throw incompleteStream();
   const ids = new Set<string>();
   return calls.map(call => {

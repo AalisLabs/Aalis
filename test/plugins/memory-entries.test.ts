@@ -115,7 +115,7 @@ describe.each(MEMORY_BACKENDS)('%s：拷贝用的读写', (_name, open) => {
     expect(await mem.getFullHistory('s', Infinity)).toEqual(messages);
     expect(await mem.getHistory('s', Infinity)).toEqual(active);
     expect(await mem.countHistory('s')).toBe(active.filter(m => m.kind === undefined).length);
-    expect(await mem.getRecentMessagesAcrossSessions({ limit: 100 })).toEqual(
+    expect(await mem.getRecentMessagesAcrossSessions({ limit: 100, roles: ['user'] })).toEqual(
       active.filter(m => m.role === 'user').map(message => ({ sessionId: 's', message })),
     );
 

@@ -67,7 +67,7 @@ describe('listMetadata 跳过读不出的条目', () => {
   it('sqlite：data 不是 JSON 对象的行跳过并点名，其余照常返回', async () => {
     const db = new DatabaseSync(':memory:');
     const { warns, logger } = recordingWarn();
-    const svc = new SQLiteMemoryService(db, { logger });
+    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger });
     await svc.saveMetadata('sessions', 'good', { id: 'good' });
     const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
     insert.run('broken', '{not json');
@@ -88,7 +88,7 @@ describe('listMetadata 跳过读不出的条目', () => {
   it('sqlite：写入时间读不出（别的文本、BLOB）的行照常返回，updatedAt 为 0', async () => {
     const db = new DatabaseSync(':memory:');
     const { warns, logger } = recordingWarn();
-    const svc = new SQLiteMemoryService(db, { logger });
+    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger });
     for (const key of ['good', 'text', 'blob']) await svc.saveMetadata('sessions', key, { id: key });
     db.prepare("UPDATE metadata SET updatedAt = 'bogus' WHERE key = 'text'").run();
     db.prepare("UPDATE metadata SET updatedAt = x'00' WHERE key = 'blob'").run();
@@ -144,7 +144,7 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
   it('sqlite：只列本命名空间的键，data 不是 JSON 对象的行也列出，不记 warn', async () => {
     const db = new DatabaseSync(':memory:');
     const { warns, logger } = recordingWarn();
-    const svc = new SQLiteMemoryService(db, { logger });
+    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger });
     await svc.saveMetadata('sessions', 'good', { id: 'good' });
     await svc.saveMetadata('other', 'elsewhere', { id: 'elsewhere' });
     const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
@@ -197,7 +197,7 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
 describe('getMetadata 读到读不出的条目时报错点名', () => {
   it('sqlite：data 不是 JSON 对象的行报错点名；读得出的照常返回，没有的为 undefined', async () => {
     const db = new DatabaseSync(':memory:');
-    const svc = new SQLiteMemoryService(db, recordingWarn());
+    const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, ...recordingWarn() });
     await svc.saveMetadata('sessions', 'good', { id: 'good' });
     const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
     insert.run('broken', '{not json');

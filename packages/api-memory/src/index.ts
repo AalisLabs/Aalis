@@ -28,19 +28,12 @@ export interface RecentMessagesAcrossSessionsQuery {
   limit: number;
   /** 仅返回 timestamp >= sinceTs 的消息（毫秒）；省略则不限 */
   sinceTs?: number;
-  /** 按 `metadata.platform` 过滤；省略则不限平台 */
-  platform?: string;
   /** 排除这些 sessionId（通常排除当前会话避免与会话内 history 重复） */
   excludeSessionIds?: string[];
-  /** 角色过滤；省略时默认为 ['user', 'assistant']（system / tool 不会出现在跨会话注入里） */
-  roles?: Array<Message['role']>;
+  /** 只返回这些角色的消息 */
+  roles: Array<Message['role']>;
   /**
-   * Kind 白名单：仅返回 `message.kind ∈ kinds` 的条目；省略=不限。
-   * 与 `roles` 配合用作"role + kind"双维度细筛（例如 `roles:['notice'], kinds:['cross-session-delegation']`）。
-   */
-  kinds?: string[];
-  /**
-   * Kind 黑名单：排除 `message.kind ∈ excludeKinds` 的条目（即使在 `kinds` 白名单内也排除）。
+   * Kind 黑名单：排除 `message.kind ∈ excludeKinds` 的条目。
    * 典型用法：`excludeKinds: ['event-marker', 'cross-session-delegation']` 屏蔽控制类与委派类。
    */
   excludeKinds?: string[];
@@ -88,11 +81,6 @@ export const last = <T>(items: readonly T[], n: number) => items.slice(Math.max(
 
 export function queryLimit(value: number) {
   return Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value)));
-}
-
-export function recentQuery(query: RecentMessagesAcrossSessionsQuery, max: number) {
-  const roles: Message['role'][] = query.roles?.length ? query.roles : ['user', 'assistant'];
-  return { roles, limit: Math.min(query.limit, max) };
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -236,18 +224,8 @@ export interface MemoryService {
 
   // ----- 范围查询（后端可限制单次返回条数，超出部分静默截断） -----
 
-  /**
-   * 范围查询：取指定会话内 [fromTs, toTs] 区间的消息（按时间升序）。
-   * - `roles`：role 白名单，省略=不限。
-   * - `excludeKinds`：kind 黑名单（典型："event-marker" 等控制类标记），省略=不排除。
-   */
-  getMessagesBySessionRange(
-    sessionId: string,
-    fromTs: number,
-    toTs: number,
-    roles?: Array<Message['role']>,
-    excludeKinds?: string[],
-  ): Promise<Message[]>;
+  /** 范围查询：取指定会话内 [fromTs, toTs] 区间的消息（按时间升序）。 */
+  getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>;
 
   /**
    * 跨会话取最近 N 条消息（按 timestamp 升序返回），供"跨会话历史注入"等场景使用。
@@ -255,7 +233,7 @@ export interface MemoryService {
    * 实现需保证：
    * - 仅返回未归档（archived=false）消息
    * - 按 `timestamp DESC` 取最近 `limit` 条后再升序输出
-   * - 按 `query.platform` / `query.excludeSessionIds` / `query.roles` / `query.sinceTs` 过滤
+   * - 按 `query.excludeSessionIds` / `query.roles` / `query.sinceTs` 过滤
    * - 返回结果中每条带 `sessionId`，调用方可据此区分来源
    */
   getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;

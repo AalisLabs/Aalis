@@ -31,4 +31,6 @@ export default defineLocale<Source>()({
   noModelsDiscoveryFailed:
     'Could not get the model list, so there are no models to register: check apiKey, baseUrl and the network, then reload this plugin, or list the models to use in customModels. Reason: {error}',
   noModels: 'Connected to {baseUrl} but found no available models; you can list the models to use in customModels',
+  refreshNoModels:
+    'Connected to {baseUrl} but the model list is empty, so the registered model entries are kept; refresh again once the endpoint has models',
 });

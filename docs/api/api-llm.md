@@ -35,8 +35,6 @@ interface ChatResponse {
   replay?: ProviderReplay;       // 服务商要随这条回复原样带回的数据，见下文「要带回的数据」
 }
 // ChatStreamChunk 在 done 那一段带同名的 finishReason 与 replay
-
-export function finishReasonOf(raw: unknown): ChatResponse['finishReason'];
 ```
 
 `Message` / `ToolCall` 来自 `@aalis/schema-message`；`ToolDefinition` 来自 `@aalis/api-tools`。
@@ -49,7 +47,7 @@ OpenAI 和 DeepSeek 兼容端点的工具调用在一次回复内各有唯一标
 
 **要带回的数据**：`replay`（类型 `ProviderReplay`，在 `@aalis/schema-message`）是服务商在一次回复里交出、要原样带回同一个服务商的数据，如带签名的思考块。调用方把这次回复作为 assistant 消息再交给模型时写进消息的 `replay`；认得它的 `format` 的服务商按它还原这次回复，别的服务商忽略。调用方要让服务商看到改过的正文或工具调用时去掉它，存不存由调用方定。
 
-**结束原因**由模型插件按协议转换，服务商没报时 `finishReason` 为 `undefined`，无法归类时为 `other`。只有 `length` 表示在输出上限处停下，正文可能不完整，消费方不按用量或内容猜测。兼容端点用 `finishReasonOf` 原样保留 `stop`、`length`、`tool_calls` 和 `content_filter`，`null` 与 `undefined` 视为没报。[Anthropic](../plugins/plugin-llm-anthropic.md) 把 `max_tokens` 和 `model_context_window_exceeded` 记为 `length`，`tool_use` 记为 `tool_calls`，`refusal` 记为 `content_filter`。
+**结束原因**由模型插件按协议转换，服务商没报时 `finishReason` 为 `undefined`，无法归类时为 `other`。只有 `length` 表示在输出上限处停下，正文可能不完整，消费方不按用量或内容猜测。兼容端点原样保留 `stop`、`length`、`tool_calls` 和 `content_filter`，`null` 与 `undefined` 视为没报。[Anthropic](../plugins/plugin-llm-anthropic.md) 把 `max_tokens` 和 `model_context_window_exceeded` 记为 `length`，`tool_use` 记为 `tool_calls`，`refusal` 记为 `content_filter`。
 
 ## 服务接口
 
@@ -81,8 +79,6 @@ streaming       提供 .chatStream()；没有这一项的，调用方调 .chat()
 vision          支持 image 内容段
 thinking        会思考（产出思考内容）；能不能按请求调档看 thinking 档位
 audio           能接收音频输入，返回描述或问答
-audio_transcription  专门的语音转文字，与 audio 互不包含
-video           能接收整段视频
 ```
 
 ## 深度思考的档位

@@ -57,7 +57,7 @@ describe('plugin-memory-inmemory', () => {
     await mem.saveMessage('b', msg('user', '中', 1));
     await mem.appendEntries('a', [{ archived: false, message: msg('assistant', '后', 1) }]);
     const recent = async (limit: number) =>
-      (await mem.getRecentMessagesAcrossSessions({ limit })).map(r => r.message.content);
+      (await mem.getRecentMessagesAcrossSessions({ limit, roles: ['user', 'assistant'] })).map(r => r.message.content);
     expect(await recent(1)).toEqual(['后']);
     expect(await recent(2)).toEqual(['中', '后']);
     expect(await recent(3)).toEqual(['先', '中', '后']);
@@ -102,14 +102,12 @@ describe('plugin-memory-inmemory', () => {
     expect(m.timestamp).toBeLessThanOrEqual(after);
   });
 
-  it('getMessagesBySessionRange 按时间过滤 + role', async () => {
+  it('getMessagesBySessionRange 按时间过滤', async () => {
     await mem.saveMessage('s', msg('user', 'a', 1000));
     await mem.saveMessage('s', msg('assistant', 'b', 2000));
     await mem.saveMessage('s', msg('user', 'c', 3000));
     const all = await mem.getMessagesBySessionRange('s', 1500, 3500);
     expect(all.map(m => m.content)).toEqual(['b', 'c']);
-    const onlyUser = await mem.getMessagesBySessionRange('s', 0, 4000, ['user']);
-    expect(onlyUser.map(m => m.content)).toEqual(['a', 'c']);
   });
 
   it('metadata 存取', async () => {

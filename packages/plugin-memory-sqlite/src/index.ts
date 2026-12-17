@@ -13,7 +13,6 @@ import {
   queryLimit,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
-  recentQuery,
   replaceLiteral,
   storedEntries,
   storedMessage,
@@ -24,7 +23,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 /** 配置的 path 归一为 storage URI；留空按实例派生：主实例 data:/aalis.db，`name:b` 实例 data:/aalis-b.db */
@@ -119,12 +118,12 @@ export class SQLiteMemoryService implements MemoryService {
 
   constructor(
     db: DatabaseSync,
-    opts: { rangeQueryLimit?: number; crossSessionMaxLimit?: number; logger: Pick<Logger, 'warn'> },
+    opts: { rangeQueryLimit: number; crossSessionMaxLimit: number; logger: Pick<Logger, 'warn'> },
   ) {
     this.db = db;
     this.logger = opts.logger;
-    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit ?? 500);
-    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit ?? 1000);
+    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit);
+    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit);
 
     // 创建表（如果不存在）
     this.db.exec(`
@@ -304,43 +303,24 @@ export class SQLiteMemoryService implements MemoryService {
     stmt.run(sessionId);
   }
 
-  async getMessagesBySessionRange(
-    sessionId: string,
-    fromTs: number,
-    toTs: number,
-    roles?: Array<Message['role']>,
-    excludeKinds?: string[],
-  ): Promise<Message[]> {
-    let sql = `SELECT ${MESSAGE_COLUMNS}
+  async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
+    const stmt = this.db.prepare(`SELECT ${MESSAGE_COLUMNS}
                FROM messages
-               WHERE sessionId = ? AND timestamp BETWEEN ? AND ?`;
-    const params: SQLInputValue[] = [sessionId, fromTs, toTs];
-    if (roles && roles.length > 0) {
-      sql += ` AND role IN (${roles.map(() => '?').join(',')})`;
-      params.push(...roles);
-    }
-    if (excludeKinds && excludeKinds.length > 0) {
-      sql += ` AND ${kindNotIn(excludeKinds)}`;
-      params.push(...excludeKinds);
-    }
-    sql += ' ORDER BY timestamp ASC LIMIT ?';
-    params.push(this.rangeQueryLimit);
-    const stmt = this.db.prepare(sql);
-    const rows = stmt.all(...params) as Array<Parameters<typeof SQLiteMemoryService.rowToMessage>[0]>;
+               WHERE sessionId = ? AND timestamp BETWEEN ? AND ?
+               ORDER BY timestamp ASC LIMIT ?`);
+    const rows = stmt.all(sessionId, fromTs, toTs, this.rangeQueryLimit) as Array<
+      Parameters<typeof SQLiteMemoryService.rowToMessage>[0]
+    >;
     return rows.map(SQLiteMemoryService.rowToMessage);
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
+    const { roles } = query;
     let sql = `SELECT sessionId, ${MESSAGE_COLUMNS}
                FROM messages
                WHERE archived = 0
                  AND role IN (${roles.map(() => '?').join(',')})`;
     const params: SQLInputValue[] = [...roles];
-    if (query.kinds && query.kinds.length > 0) {
-      sql += ` AND kind IN (${query.kinds.map(() => '?').join(',')})`;
-      params.push(...query.kinds);
-    }
     if (query.excludeKinds && query.excludeKinds.length > 0) {
       sql += ` AND ${kindNotIn(query.excludeKinds)}`;
       params.push(...query.excludeKinds);
@@ -353,12 +333,8 @@ export class SQLiteMemoryService implements MemoryService {
       sql += ' AND sessionId NOT IN (SELECT value FROM json_each(?))';
       params.push(JSON.stringify(query.excludeSessionIds));
     }
-    if (typeof query.platform === 'string') {
-      sql += ` AND json_extract(metadata, '$.${WellKnownMetadataKeys.Platform}') = ?`;
-      params.push(query.platform);
-    }
     sql += ' ORDER BY timestamp DESC LIMIT ?';
-    const rows = this.db.prepare(sql).all(...params, limit) as Array<
+    const rows = this.db.prepare(sql).all(...params, Math.min(query.limit, this.crossSessionMaxLimit)) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { sessionId: string }
     >;
     return rows.reverse().map(row => ({ sessionId: row.sessionId, message: SQLiteMemoryService.rowToMessage(row) }));
@@ -497,18 +473,15 @@ export class SQLiteMemoryService implements MemoryService {
     const [from, to] = storedValue([oldText, newText]);
     // 含 oldText 的消息（含归档）里最近 N 条；instr 按字面、区分大小写，不像 LIKE 把 _ 与 % 当通配、不分大小写
     const findStmt = this.db.prepare(`
-      SELECT id, content FROM (
-        SELECT id, content FROM messages
-        WHERE sessionId = ? AND instr(content, ?) > 0
-        ORDER BY timestamp DESC
-        LIMIT ?
-      )
+      SELECT id, content FROM messages
+      WHERE sessionId = ? AND instr(content, ?) > 0
+      ORDER BY timestamp DESC
+      LIMIT ?
     `);
     const rows = findStmt.all(sessionId, from, sqlLimit(recentLimit)) as Array<{
       id: number;
       content: string;
     }>;
-    if (rows.length === 0) return 0;
 
     const updateStmt = this.db.prepare('UPDATE messages SET content = ? WHERE id = ?');
     let count = 0;
@@ -534,19 +507,10 @@ export class SQLiteMemoryService implements MemoryService {
   }
 
   async deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number> {
-    if (timestamps.length === 0) return 0;
-    // 单条语句的绑定参数有上限（Node 自带的 SQLite 为 32766），分批处理
-    const chunkSize = 500;
-    return inTransaction(this.db, () => {
-      let total = 0;
-      for (let i = 0; i < timestamps.length; i += chunkSize) {
-        const chunk = timestamps.slice(i, i + chunkSize);
-        const placeholders = chunk.map(() => '?').join(',');
-        const stmt = this.db.prepare(`DELETE FROM messages WHERE sessionId = ? AND timestamp IN (${placeholders})`);
-        total += Number(stmt.run(sessionId, ...chunk).changes);
-      }
-      return total;
-    });
+    const stmt = this.db.prepare(
+      'DELETE FROM messages WHERE sessionId = ? AND timestamp IN (SELECT value FROM json_each(?))',
+    );
+    return Number(stmt.run(sessionId, JSON.stringify(timestamps)).changes);
   }
 
   close(): void {

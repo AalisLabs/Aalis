@@ -283,6 +283,24 @@ describe('刷新时模型发现失败：报错并带上原因，已注册条目�
   });
 });
 
+it.each(refreshCases)('$name 刷新时远端回空列表：报错写明远端没有模型，已注册条目与刷新入口保留', async ({
+  plugin,
+  config,
+}) => {
+  const state = stubFetch('ok');
+  const { app, modelIds } = await world();
+  await app.plugins.register(plugin, config);
+  const before = modelIds();
+  const [entry] = app.bind({ services }).services.use.all(llm);
+  if (!entry?.instance.refresh) throw new Error(`${plugin.name} 未登记可刷新的条目`);
+
+  state.mode = 'empty';
+  await expect(entry.instance.refresh()).rejects.toThrow('模型列表是空的，已登记的模型条目保留');
+  expect(modelIds()).toEqual(before);
+  state.mode = 'ok';
+  expect(await entry.instance.refresh()).toEqual({ added: [], removed: [], total: 1 });
+});
+
 it.each([...startupCases, ...withoutCustom])('$name 启动发现成功时只记一次已连接，配置 $config', async ({
   plugin,
   config,
@@ -325,17 +343,15 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
   });
 });
 
-describe('customModels 写了重复的 id：只留第一次出现的那个，登记与日志里的个数都按去重后的', () => {
-  it.each([
-    { name: 'llm-openai', plugin: llmOpenai },
-    { name: 'llm-deepseek', plugin: deepseek },
-  ])('$name', async ({ plugin }) => {
+describe('customModels 写了重复的 id：只留第一次出现的那个，登记与日志里的个数都按去重后的，不当作与发现的重复告警', () => {
+  it.each(startupCases)('$name', async ({ plugin, config }) => {
     stubFetch('ok');
-    const { app, logs, modelIds } = await world();
-    await app.plugins.register(plugin, { ...GATEWAY, discoverModels: false, customModels: 'mine, other\nmine' });
+    const { app, logs, warns, modelIds } = await world();
+    await app.plugins.register(plugin, { ...config, discoverModels: false, customModels: 'mine, other\nmine' });
 
     expect(modelIds()).toEqual(['mine', 'other']);
     expect(logs.filter(l => l.includes('注册 customModels 里的 2 个 model entry'))).toHaveLength(1);
+    expect(warns).toEqual([]);
   });
 });
 

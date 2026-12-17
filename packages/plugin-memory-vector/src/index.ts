@@ -1,4 +1,4 @@
-import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
 import { authority, type OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';

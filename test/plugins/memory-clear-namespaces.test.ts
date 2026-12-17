@@ -15,7 +15,7 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
 function world() {
   const db = new DatabaseSync(':memory:');
-  const svc = new SQLiteMemoryService(db, { logger: { warn() {} } });
+  const svc = new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger: { warn() {} } });
   const infos: string[] = [];
   const logger = { info: (message: string) => void infos.push(message) };
   const insertRaw = (namespace: string, key: string, data: string) =>

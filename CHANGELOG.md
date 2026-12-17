@@ -1,5 +1,10 @@
 # Changelog
 
+- @aalis/util-openai-compat、@aalis/api-llm：兼容端点把整段应答或流式帧的 `tool_calls`、续帧工具调用的 `id` 与函数名写成 `null`（`id` 也可能是空串）时按没给处理，正文与工具调用照常交出，不再把整次回复报成应答不完整。别的非字符串、非数组的值照旧拒绝。
+- @aalis/plugin-memory-summary：摘要已写、原文已归档之后「对话已压缩」分隔线写不进时只记一条告警，压缩照常报完成并兑现，后台压缩不因此计一次失败。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：刷新模型列表时并上 `customModels` 一个模型都没有，就报错写明模型列表是空的、已登记的条目全部保留，不再把条目撤光、连刷新入口一起没了；远端有了模型之后能再刷出来。
+- @aalis/api-memory：**破坏性**：`getMessagesBySessionRange` 去掉 `roles` 与 `excludeKinds` 两个参数；跨会话查询 `getRecentMessagesAcrossSessions` 去掉 `platform` 与 `kinds`，`roles` 改为必填，不再缺省取 user 与 assistant；去掉导出的 `recentQuery`。四家记忆后端照改，MongoDB 后端不再建只为平台过滤的 `metadata.platform` 索引。
+- @aalis/api-llm：**破坏性**：去掉 `finishReasonOf`，结束原因由 `readFinishReason` 翻译；能力值去掉没有服务商产出、也没有调用方读的 `audio_transcription` 与 `video`。
 - @aalis/plugin-skills：交技能的来源插件重载（含随上游重载连带重启）、技能文件夹暂时读不成时，各会话已加载的技能不再被卸下：这段时间里不注入，alias 不变地回来后照常注入。
 - @aalis/plugin-subagent：`workflow_define`、`workflow_remove` 等 owner 批的时候不再挡住别的编排：工作流页上的停用、启用、新建与删除，以及别的会话的定义与删除照常进行。批过之后这个编排的定义文件换了（等确认期间删了又建）时不写，回错误说明要重新调用。
 - @aalis/plugin-custom-skills：技能的文件夹名留下各种文字的字母（含组合符号）与数字，全是假名、韩文等名字的技能不再都落进 `skill` 文件夹、第二个建不出来。

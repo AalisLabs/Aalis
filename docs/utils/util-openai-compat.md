@@ -6,7 +6,7 @@
 
 `@aalis/util-openai-compat` 是走 OpenAI Chat Completions 写法的模型插件共用的那一份客户端：`/chat/completions` 的请求体、非流式应答与 SSE 流式解析（思考的拆分、工具调用按位次缓冲与进度、usage 与结束原因）、停顿超时、报错（状态码提示、上游说明、超时、连不上、读应答途中断开、插件已停用或重载）、消息里网址形式的图片取回内联，以及 `/models` 的模型发现、并上 `customModels`、每个模型登记一个 `llm` 条目（套上 `metered` 与 `retrying`）与 `refresh`。服务之间的写法差异由使用方经 `Dialect` 给出，同一类缺陷只修这一处。
 
-源码 `packages/util-openai-compat/src/`（`client.ts` 是请求、解析与报错，`index.ts` 是模型发现与登记）。给人看的报错在本包的字典里，服务的叫法（`Dialect.provider`）作参数。消费者：[plugin-llm-openai](../plugins/plugin-llm-openai.md)、[plugin-llm-deepseek](../plugins/plugin-llm-deepseek.md)。
+源码 `packages/util-openai-compat/src/`（`client.ts` 是请求、解析与报错，`index.ts` 是模型发现与登记）。给人看的报错在本包的字典里，服务的叫法（`Dialect.provider`）作参数。消费者：[plugin-llm-openai](../plugins/plugin-llm-openai.md)、[plugin-llm-deepseek](../plugins/plugin-llm-deepseek.md)；[plugin-llm-ollama](../plugins/plugin-llm-ollama.md) 只用 `withCustomModels`。
 
 流式请求收到 `Content-Type: application/json` 时，客户端读完整份应答后按非流式规则解析。错误体保留上游说明，完整回复用一个带 `done` 的块交出。
 
@@ -15,10 +15,11 @@
 | 导出 | 说明 |
 |---|---|
 | `provideModels(caps, config, dialect)` | 在插件的 `apply` 里调，`caps` 是插件绑定的 `logger`、`lifecycle`、`provide`、`events`、`network`（插件的 `uses` 要声明这几项）。先读档位（`thinkingLevelsOf`）、连 `api.openai.com` 而没填 `apiKey` 时报缺 `apiKey`、关了模型发现又没写 `customModels` 时报缺 `customModels`；再发现模型（停用或停机时中止；失败时记 warn、只登记 `customModels`），模型列表里重复的 id 只留一个，并上 `customModels`（与发现的重复时告警），一个都没有时抛配置错误；每个模型登记一个条目，条目 id 为 `<实例 id>/<模型 id>`，显示名为 `<label> (<baseUrl 去掉协议>) / <模型 id>` |
+| `withCustomModels(remoteIds, customModels, logger)` | 发现的模型（重复的 id 只留一个）并上 `customModels`，与发现的重复的记一条 warn；交回 `Set`，发现的在前。`provideModels` 初次登记与刷新都用它 |
 | `CompatConfig` | 两家共有的配置项：`apiKey?`（不填时不发 `Authorization`）、`baseUrl`、`customModels`、`discoverModels`、`modelCapabilities`、`providerCapabilities`、`timeout`（秒）、`maxTokens`、`contextLength`、`thinkingLevels`、`thinkingDefault`、`thinkingBackground` |
-| `Dialect` | 一家服务的写法：`provider`（日志与报错里的叫法）、`label`（条目显示名的开头）、`maxTokensParam`（输出上限写进的字段，值为请求带的 `maxTokens`，没带时为配置的）、`thinking(level)`（档位写成的字段，模型有档位时才写）、`fields(level, request, { stream, tools })`（其余由服务定的字段，如温度）、`messages?`（改写 `prepareLLMMessages` 之后要发的消息）、`sendsReasoning?`（消息里的思考写成 `reasoning_content` 交回）、`strictTools?`（工具定义一律 `strict`）、`cachedTokens(usage)`（usage 里前缀缓存的命中量）、`content?`（拆出思考之后的正文的后处理：非流式 `whole(content, toolCalls)`，流式每次请求 `stream(model)` 取一份 `StreamFilter`）、`thinkingRejected(sent)`（写了思考字段、端点回 400 或 422 时接在报错末尾的一句）、`refreshable?`（开着模型发现时条目带 `refresh`） |
+| `Dialect` | 一家服务的写法：`provider`（日志与报错里的叫法）、`label`（条目显示名的开头）、`maxTokensParam`（输出上限写进的字段，值为请求带的 `maxTokens`，没带时为配置的）、`thinking(level)`（档位写成的字段，模型有档位时才写）、`fields(level, request, { stream, tools })`（其余由服务定的字段，如温度）、`sendsReasoning?`（消息里的思考写成 `reasoning_content` 交回）、`strictTools?`（工具定义一律 `strict`）、`cachedTokens?(usage)`（usage 里前缀缓存的命中量；不给时读 `prompt_tokens_details.cached_tokens`）、`content?`（拆出思考之后的正文的后处理：非流式 `whole(content, toolCalls)`，流式每次请求 `stream(model)` 取一份 `StreamFilter`）、`thinkingRejected(sent)`（写了思考字段、端点回 400 或 422 时接在报错末尾的一句）、`refreshable?`（开着模型发现时条目带 `refresh`） |
 | `StreamFilter` | 流式正文的后处理：`push(delta)` 交回这一段要交出的，`end(rest)` 收尾时连同自己留着的一起交出 |
-| `APIUsage` | 应答里 usage 的共有字段（`prompt_tokens`、`completion_tokens`、`total_tokens`、`completion_tokens_details.reasoning_tokens`）；缓存命中量的字段由使用方在扩展的类型里写 |
+| `APIUsage` | 应答里 usage 的共有字段（`prompt_tokens`、`completion_tokens`、`total_tokens`、`prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`）；服务自有的字段由使用方在扩展的类型里写 |
 | `THINKING_PARAMS` | 思考档位的两种写法：`reasoning_effort` 原样发；`thinking`（DeepSeek 风格）`off` 发 `thinking: {type: disabled}`，`on` 发 `thinking: {type: enabled}`，其余值发 `thinking: {type: enabled}` 并把这个值写成 `reasoning_effort` |
 
 ## 用法
@@ -30,9 +31,9 @@ import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
 import { type APIUsage, provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 
-/** 这家把缓存命中量写在 prompt_tokens_details.cached_tokens */
+/** 这家把缓存命中量写在 prompt_cache_hit_tokens，不在缺省读的 prompt_tokens_details.cached_tokens */
 interface ZzUsage extends APIUsage {
-  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_cache_hit_tokens?: number;
 }
 
 export default definePlugin({
@@ -49,7 +50,7 @@ export default definePlugin({
       maxTokensParam: 'max_tokens',
       thinking: THINKING_PARAMS.reasoning_effort,
       fields: (_level, request) => ({ temperature: request.temperature ?? cfg.temperature }),
-      cachedTokens: (usage: ZzUsage) => usage.prompt_tokens_details?.cached_tokens,
+      cachedTokens: (usage: ZzUsage) => usage.prompt_cache_hit_tokens,
       thinkingRejected: sent => t('thinkingRejected', sent),
     });
   },

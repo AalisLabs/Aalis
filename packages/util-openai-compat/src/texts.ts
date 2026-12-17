@@ -31,6 +31,7 @@ const SOURCE = {
   noModelsDiscoveryFailed:
     '取不到模型列表，没有可注册的模型：检查 apiKey、baseUrl 与网络后重载本插件，或在 customModels 里写明要用的模型。原因：{error}',
   noModels: '已连接 {baseUrl}，但未发现任何可用模型；可在 customModels 里写明要用的模型',
+  refreshNoModels: '已连接 {baseUrl}，但模型列表是空的，已登记的模型条目保留；远端有了模型之后再刷新',
 } as const;
 export type Source = typeof SOURCE;
 

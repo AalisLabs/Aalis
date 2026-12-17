@@ -19,7 +19,7 @@ type Client = Parameters<typeof openAndProvide>[0];
 /**
  * 客户端替身：hangOn 那一步挂起。closeInterrupts 为真时 close 让挂起的操作以错误返回（真实驱动关拓扑时如此），
  * 为假时 close 不生效，挂起的操作要等 release 才照常完成（SRV 解析期间的 close，或操作恰在 close 前完成）。
- * 只挂起该步的第一次调用。元数据集合的索引最先建，其后是消息集合的三个索引。
+ * 只挂起该步的第一次调用。元数据集合的索引最先建，其后是消息集合的两个索引。
  */
 function fakeClient(hangOn: Stage | undefined, closeInterrupts: boolean) {
   const state = { closes: 0, indexes: 0, release: () => {} };
@@ -107,7 +107,7 @@ describe('plugin-memory-mongodb 连接段随 lifecycle.signal 中止', () => {
     const h = harness();
     await openAndProvide(client, CONFIG, h.caps);
     expect(h.provided).toHaveLength(1);
-    expect(state.indexes).toBe(4);
+    expect(state.indexes).toBe(3);
     expect(getEventListeners(h.abort.signal, 'abort')).toHaveLength(0);
   });
 
@@ -142,10 +142,10 @@ describe('plugin-memory-mongodb 连接段随 lifecycle.signal 中止', () => {
     const { error } = await settle(opening);
     expect(error).toBeInstanceOf(Error);
     expect(h.provided).toEqual([]);
-    // 元数据索引先建（库的归属检查靠它的唯一约束），它完成后就检查中止，消息集合的三个索引不再建；
+    // 元数据索引先建（库的归属检查靠它的唯一约束），它完成后就检查中止，消息集合的两个索引不再建；
     // 消息集合的索引一起建完再查一次
     expect(state.indexes, '在挂起那一步之后的第一个检查点停下').toBe(
-      { connect: 0, metaIndex: 1, messageIndex: 4 }[stage],
+      { connect: 0, metaIndex: 1, messageIndex: 3 }[stage],
     );
     expect(state.closes, 'abort 时关一次，抛出后 catch 再关一次').toBe(2);
     expect(h.lines).toEqual([]);

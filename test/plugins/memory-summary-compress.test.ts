@@ -15,6 +15,7 @@ import {
   usageEvent,
 } from '../fixtures/memory-summary.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 压缩：切分点之前的活跃历史压成一份摘要（一次请求装不下时只压最早的那些），切分点之后到达的消息原样留在活跃历史里。
@@ -351,6 +352,29 @@ describe('plugin-memory-summary: 落笔前核对', () => {
     expect(await summaryOf(memory, 's')).toBe('SUMMARY-TEXT');
     expect((await active(memory, 's')).filter(m => m.kind !== MARKER.kind).map(m => m.content)).toEqual(['追加']);
     expect(statuses).toEqual(['s:start', 's:done']);
+  });
+
+  it('摘要已写、段已归档之后分隔标记写不进：只记告警，压缩照常报 done 并兑现', async () => {
+    const logger = silentLogger();
+    logger.child = () => logger;
+    const warn = vi.spyOn(logger, 'warn');
+    const { memory, compression, statuses } = await setup({}, undefined, logger);
+    await seed(memory, 3);
+    const save = memory.saveMessage.bind(memory);
+    memory.saveMessage = async (sessionId, message) => {
+      if (message.kind === MARKER.kind) throw new Error('后端写失败');
+      return save(sessionId, message);
+    };
+
+    await compression.compress('s', { reason: 'manual' });
+
+    expect(await summaryOf(memory, 's')).toBe('SUMMARY-TEXT');
+    expect(await active(memory, 's')).toEqual([]);
+    expect(statuses).toEqual(['s:start', 's:done']);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('分隔标记'),
+      expect.objectContaining({ message: '后端写失败' }),
+    );
   });
 });
 

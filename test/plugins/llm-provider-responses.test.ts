@@ -1072,13 +1072,34 @@ it.each([
   { index: null },
   { id: 'b' },
   { id: 4 },
+  { id: false },
   { function: false },
   { function: { name: 3 } },
+  { function: { name: false } },
   { function: { arguments: 1 } },
   { type: 'other' },
 ])('工具增量不能借前一帧的身份拼入坏字段 %j', async tool => {
   const { model } = await setup(openai, () => sse(prefix + frame({ tool_calls: [tool] }) + end));
   await expect(chunks(model)).rejects.toThrow('不完整');
+});
+it('兼容端点的整段应答与流式帧把 tool_calls 写成 null 时按没给处理，照常交出正文', async () => {
+  const whole = await setup(openai, () =>
+    Response.json({ choices: [{ message: { content: '你好', tool_calls: null } }] }),
+  );
+  expect((await whole.model.chat(ask)).content).toBe('你好');
+  const stream = await setup(openai, () => sse(frame({ content: '你好', tool_calls: null }) + end));
+  expect((await chunks(stream.model)).map(c => c.contentDelta ?? '').join('')).toBe('你好');
+});
+it.each([
+  { id: '', function: { arguments: '1}' } },
+  { id: null, function: { name: null, arguments: '1}' } },
+])('兼容流续帧的工具调用把 id 或名字写成空值 %j 时按没给处理，参数照常拼全', async tool => {
+  const { model } = await setup(openai, () =>
+    sse(prefix + frame({ tool_calls: [{ index: 0, type: 'function', ...tool }] }) + end),
+  );
+  expect((await chunks(model)).at(-1)?.toolCalls).toEqual([
+    { id: 'a', type: 'function', function: { name: 'lookup', arguments: '{"key":1}' } },
+  ]);
 });
 it.each([
   block(0, { type: 'tool_use', id: 'a', name: '', input: {} }),
@@ -1131,7 +1152,7 @@ it.each([
   [ollama, ask],
   [ollama, withAudio],
 ] as const)('消息与工具列表的容器类型必须正确 %#', async (plugin, request) => {
-  for (const message of [[], { tool_calls: {} }]) {
+  for (const message of [[], { tool_calls: {} }, { tool_calls: false }]) {
     const { model } = await setup(plugin, () =>
       Response.json(plugin === ollama && request === ask ? { message, done: true } : { choices: [{ message }] }),
     );
@@ -1146,6 +1167,7 @@ it('原生工具参数必须是对象', async () => {
 });
 it.each([
   { tool_calls: {} },
+  { tool_calls: false },
   { tool_calls: [call('a', 0, '   ', '{}')] },
 ])('兼容流拒绝错误的工具列表或空白工具名 %j', async delta => {
   const { model } = await setup(openai, () => sse(frame(delta) + end));

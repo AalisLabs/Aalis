@@ -1022,13 +1022,18 @@ async function run(caps: Caps): Promise<void> {
         // 系统事件消息，供前端持久化显示压缩分隔线：正文是原文，文字对象另记，界面按读者语言显示
         if (!messageArchive.present || selectedMemory() !== provider) return;
         const compacted = t('compacted');
-        await messageArchive.use.saveMessage(sessionId, {
-          role: 'system',
-          kind: WellKnownKinds.EventMarker,
-          content: toSource(compacted),
-          timestamp: at,
-          metadata: { [WellKnownMetadataKeys.Text]: compacted },
-        });
+        // 摘要与归档已落定，压缩就是压成了：分隔标记只供界面显示，写不进只记告警
+        try {
+          await messageArchive.use.saveMessage(sessionId, {
+            role: 'system',
+            kind: WellKnownKinds.EventMarker,
+            content: toSource(compacted),
+            timestamp: at,
+            metadata: { [WellKnownMetadataKeys.Text]: compacted },
+          });
+        } catch (err) {
+          logger.use.warn(`压缩已落定，分隔标记没写进: session=${sessionId}`, err);
+        }
       });
       await pending.storage;
       openTurns.delete(sessionId);

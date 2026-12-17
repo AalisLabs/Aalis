@@ -41,10 +41,7 @@ getFullHistory(sessionId, limit?): Promise<Message[]>;             // 含已归�
 countHistory(sessionId): Promise<number>;                          // 活跃对话消息的条数（不含 CONTROL_KINDS），与 getHistory 按条数读同一口径
 
 // 范围查询（向量召回时扩展上下文窗口用）
-getMessagesBySessionRange(
-  sessionId: string, fromTs: number, toTs: number,
-  roles?: Array<Message['role']>, excludeKinds?: string[],
-): Promise<Message[]>;                                               // [fromTs,toTs] 升序
+getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>; // [fromTs,toTs] 升序
 
 // 跨会话最近 N 条（跨会话历史注入用）
 getRecentMessagesAcrossSessions(
@@ -77,11 +74,11 @@ listMetadataNamespaces(): Promise<string[]>;                         // 有元�
 `RecentMessagesAcrossSessionsQuery` 的字段如下：
 
 - `limit: number`（必填）— 按 `timestamp DESC` 取最近 N 条，最终升序返回。
-- `sinceTs?` / `platform?`（按 `metadata.platform` 过滤）/ `excludeSessionIds?`（通常排除当前会话，避免与会话内 history 重复）。
-- `roles?`：省略时实现应默认 `['user','assistant']`。
-- `kinds?` 白名单 / `excludeKinds?` 黑名单（黑名单优先）。
+- `sinceTs?` / `excludeSessionIds?`（通常排除当前会话，避免与会话内 history 重复）。
+- `roles`（必填）：只返回这些角色的消息。
+- `excludeKinds?` 黑名单。
 
-`RecentMessageRecord = { sessionId: string; message: Message }`——结果按条带上来源 `sessionId`。契约对实现的硬性约束是：仅返回未归档、`DESC` 取 limit 后升序、按 `platform` / `excludeSessionIds` / `roles` / `sinceTs` 过滤。
+`RecentMessageRecord = { sessionId: string; message: Message }`——结果按条带上来源 `sessionId`。契约对实现的硬性约束是：仅返回未归档、`DESC` 取 limit 后升序、按 `excludeSessionIds` / `roles` / `sinceTs` 过滤。
 
 ### 2.4 配套的钩子与事件契约（同包声明）
 
@@ -237,7 +234,7 @@ export default definePlugin({
 
 ## 6. 能力 / 风险 → 影响
 
-- **本服务不做 authority 鉴权**。memory 是内部基础设施服务，调用方拿到引用即可读写任意 `sessionId` 的全部消息；没有门槛分级，也没有逐调用确认。跨会话隔离完全依赖调用方传入正确的 `sessionId`，以及 `getRecentMessagesAcrossSessions` 的 `excludeSessionIds` / `platform` 过滤。**provider 不得自行添加额外鉴权门**，否则会破坏 agent 流水线。authority 模型见 `docs/plugins/plugin-authority.md` 与 `docs/concepts/security-model.md`。
+- **本服务不做 authority 鉴权**。memory 是内部基础设施服务，调用方拿到引用即可读写任意 `sessionId` 的全部消息；没有门槛分级，也没有逐调用确认。跨会话隔离完全依赖调用方传入正确的 `sessionId`，以及 `getRecentMessagesAcrossSessions` 的 `excludeSessionIds` 过滤。**provider 不得自行添加额外鉴权门**，否则会破坏 agent 流水线。authority 模型见 `docs/plugins/plugin-authority.md` 与 `docs/concepts/security-model.md`。
 - **持久化要走 storage 契约**。sqlite 后端不直接拼接文件系统路径，而是用 `caps.storage.use.resolveLocalPath(uri, 'write')` 解析 `'<root>:/path'`（默认 `data:/aalis.db`）。storage 不是沙箱（见 `docs/concepts/storage-uri-grammar.md`），但通过它可以拿到框架统一的根隔离与路径解析；自写 provider 落盘时应沿用这种方式，而不是裸用 `fs`。
 - **删除与改写要广播**。实现 `deleteMessagesByTimestamps` 的 provider，删除后下游（向量库、前端）靠 `memory:messages-deleted` / `history:changed` 事件同步；`updateMessageContent`、`replaceMessageAt` 改写之后靠 `memory:messages-rewritten`。emit 事件是**动手的消费方**（删除是 checkpoint，改写是 message-archive 与 media）的责任，不是 memory 服务自身。
 - **PII 注意**。消息原文（含用户昵称、平台 ID 等）会原样落库。示例代码一律用占位符，不要在 configSchema、默认值或日志里硬编码真实账号信息。
@@ -246,8 +243,8 @@ export default definePlugin({
 
 - **`getHistory` 只看未归档**，`getFullHistory` 才包含归档。`archiveSpan` 之后段里没留下的消息变为 `archived=1`，agent 上下文看不到它们；summary 正是利用这一点，把历史压成摘要再归档。新 provider 要维护 `archived` 字段，`archiveSpan` 与 `getHistory` 用同一个顺序，否则归档的不是摘要覆盖的那一段；`getFullHistory` 按原来的顺序返回，留下的与归档的照时间交错。
 - **`excludeKinds` 的 NULL 语义**：sqlite 与 mongodb 采用「`kind IS NULL` 不被排除」的保守语义，新后端应对齐，否则跨实现切换时控制类消息的过滤行为会漂移。
-- **跨会话查询的 limit 收窄与 overscan**：`getRecentMessagesAcrossSessions` 会把 `query.limit` 收窄到 `crossSessionMaxLimit`（默认 1000），且 `platform` / `excludeSessionIds` 在内存中后过滤——sqlite 用 8x overscan 拉候选再过滤。如果候选 overscan 不足，在极端过滤下可能返回不满 limit 条。
-- **`updateMessageContent` / `replaceMessageAt` / `deleteMessagesByTimestamps` 的作用域**：第一个在含 `oldText` 的消息（含归档）里取最近 `recentLimit`（默认 100）条做文本替换；第二个把这个会话里时间戳等于给定值的各条（含归档）的正文与元数据整个换成给的（元数据不合并），返回条数，按时间戳认一条靠 message-archive 给的时间戳各不相同；最后一个在 sqlite 中因单条语句的绑定参数有上限（Node 自带的 SQLite 为 32766）而分 500 条一批、以事务删除。新 provider 应注意同等的批量约束。
+- **跨会话查询的 limit 收窄**：`getRecentMessagesAcrossSessions` 会把 `query.limit` 收窄到 `crossSessionMaxLimit`（默认 1000）。
+- **`updateMessageContent` / `replaceMessageAt` / `deleteMessagesByTimestamps` 的作用域**：第一个在含 `oldText` 的消息（含归档）里取最近 `recentLimit`（默认 100）条做文本替换；第二个把这个会话里时间戳等于给定值的各条（含归档）的正文与元数据整个换成给的（元数据不合并），返回条数，按时间戳认一条靠 message-archive 给的时间戳各不相同；最后一个在 sqlite 中用一条语句删除，时间戳经 `json_each` 作一个参数传入：单条语句能绑的参数个数有上限（Node 自带的 SQLite 为 32766）。新 provider 应注意同等的批量约束。
 - **没有 schema 校验**：`saveMessage` 直接信任传入的 `Message`，不校验 `role` / `kind` 是否合法。脏数据由调用方（message-archive）负责清洗。
 
 ## 8. 交叉链接

@@ -9,7 +9,6 @@ import {
   queryLimit,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
-  recentQuery,
   replaceLiteral,
   storedEntries,
   storedMessage,
@@ -18,7 +17,7 @@ import {
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ===== InMemoryFallbackService 实现 =====
@@ -169,32 +168,22 @@ class InMemoryFallbackService implements MemoryService {
     return structuredClone(last(this.sessions.get(sessionId) ?? [], limit).map(e => e.message));
   }
 
-  async getMessagesBySessionRange(
-    sessionId: string,
-    fromTs: number,
-    toTs: number,
-    roles?: Array<Message['role']>,
-    excludeKinds?: string[],
-  ): Promise<Message[]> {
-    const excludeKindSet = excludeKinds && excludeKinds.length > 0 ? new Set(excludeKinds) : null;
+  async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
     const history = this.sessions.get(sessionId) ?? [];
     const result: Message[] = [];
     for (let i = lowerBound(history, fromTs); i < history.length && result.length < this.rangeQueryLimit; i++) {
       const m = history[i].message;
       if (m.timestamp > toTs) break;
-      if (roles?.length && !roles.includes(m.role)) continue;
-      if (m.kind !== undefined && excludeKindSet?.has(m.kind)) continue;
       result.push(m);
     }
     return structuredClone(result);
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
-    const roleSet = new Set(roles);
+    const limit = Math.min(query.limit, this.crossSessionMaxLimit);
+    const roleSet = new Set(query.roles);
     const excludeSet =
       query.excludeSessionIds && query.excludeSessionIds.length > 0 ? new Set(query.excludeSessionIds) : null;
-    const kindSet = query.kinds && query.kinds.length > 0 ? new Set(query.kinds) : null;
     const excludeKindSet = query.excludeKinds && query.excludeKinds.length > 0 ? new Set(query.excludeKinds) : null;
 
     const all: { sessionId: string; entry: StoredEntry }[] = [];
@@ -203,13 +192,8 @@ class InMemoryFallbackService implements MemoryService {
       for (const entry of history) {
         const m = entry.message;
         if (entry.archived || !roleSet.has(m.role)) continue;
-        if (kindSet && (m.kind === undefined || !kindSet.has(m.kind))) continue;
         if (excludeKindSet && m.kind !== undefined && excludeKindSet.has(m.kind)) continue;
         if (typeof query.sinceTs === 'number' && m.timestamp < query.sinceTs) continue;
-        if (typeof query.platform === 'string') {
-          const p = m.metadata?.[WellKnownMetadataKeys.Platform];
-          if (p !== query.platform) continue;
-        }
         all.push({ sessionId, entry });
       }
     }

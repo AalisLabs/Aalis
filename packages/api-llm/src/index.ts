@@ -79,18 +79,7 @@ export interface ChatStreamChunk {
   replay?: ProviderReplay;
 }
 
-const FINISH_REASONS = ['stop', 'length', 'tool_calls', 'content_filter'] as const;
-
-/**
- * 服务商报的结束原因翻成 {@link ChatResponse.finishReason}，给服务商用：前四种照原样，别的值记 other，没报（undefined 或 null）
- * 时为 undefined
- */
-export function finishReasonOf(raw: unknown): ChatResponse['finishReason'] {
-  if (raw === undefined || raw === null) return undefined;
-  return FINISH_REASONS.find(reason => reason === raw) ?? 'other';
-}
-
-// ----- per-model service entry（feat/service-granularity） -----
+// ----- per-model service entry -----
 //
 // 每个 LLM model 是 ServiceContainer 'llm' 服务名下独立的 entry。
 //   - 每个条目携带该模型声明的能力
@@ -765,10 +754,6 @@ export interface LLMCapabilityRegistry {
   Thinking: 'thinking';
   /** 原生音频理解（能接收音频输入，返回描述/问答，如 Gemini / GPT-4o-audio / Gemma 4 E系列） */
   Audio: 'audio';
-  /** 专门的语音转文本能力（如 Whisper API）。与 Audio 互独立。 */
-  AudioTranscription: 'audio_transcription';
-  /** 原生视频理解（能接收视频 bytes，如 Gemini）。OpenAI Vision 是逐帧，不在此列。 */
-  Video: 'video';
 }
 
 export type LLMCapability = LLMCapabilityRegistry[keyof LLMCapabilityRegistry];
@@ -780,8 +765,6 @@ export const LLMCapabilities = {
   Vision: 'vision',
   Thinking: 'thinking',
   Audio: 'audio',
-  AudioTranscription: 'audio_transcription',
-  Video: 'video',
 } as const satisfies LLMCapabilityRegistry;
 
 // SchemaFieldTypes 属配置表单词汇,扩展点随词汇一起住在 @aalis/schema-config

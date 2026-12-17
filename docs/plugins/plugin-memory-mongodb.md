@@ -39,7 +39,7 @@ export default definePlugin({
 
 ## 特性
 
-- `apply` 为异步函数，启动时连接数据库（停用或停机时关闭客户端，中止连接与建索引），在消息集合上创建 `{ sessionId: 1, timestamp: 1 }`、`{ archived: 1, timestamp: -1 }`、`{ 'metadata.platform': 1, timestamp: -1 }` 三个索引；结构化元数据存放在同库固定名为 `metadata` 的集合中（不受 `collection` 配置影响），并建有 `{ namespace: 1, key: 1 }` 唯一索引
+- `apply` 为异步函数，启动时连接数据库（停用或停机时关闭客户端，中止连接与建索引），在消息集合上创建 `{ sessionId: 1, timestamp: 1 }`、`{ archived: 1, timestamp: -1 }` 两个索引；结构化元数据存放在同库固定名为 `metadata` 的集合中（不受 `collection` 配置影响），并建有 `{ namespace: 1, key: 1 }` 唯一索引
 - 完整实现 `MemoryService`：消息读写（`saveMessage`、`getHistory`、`countHistory`、`getFullHistory`、`clearSession`、`clearAll`，其中 `clearAll` 只清空消息集合，`metadata` 集合由各命名空间的归属插件经 `memory:clear` 自行清理；`getHistory` 的条数与 `countHistory` 只数对话消息，按 `kind` 排除事件标记（`CONTROL_KINDS`），`getHistory` 先找到第 N+1 新的那条对话消息，再取它之后的全部）、区间与跨会话查询（`getMessagesBySessionRange` 受 `rangeQueryLimit` 限制，`getRecentMessagesAcrossSessions` 受 `crossSessionMaxLimit` 限制）、`archiveSpan`（将最早的若干条未归档消息标记为 `archived`，其中调用方列出的位置不归档，不删除；与 `getHistory` 同按 `timestamp`、`_id` 排序，同毫秒按写入序；一次 `updateMany`，不是事务）、`updateMessageContent`、`replaceMessageAt`、`deleteMessagesByTimestamps`，以及结构化元数据（`saveMetadata` / `getMetadata` / `listMetadata` / `listMetadataKeys` / `commitMetadata` / `deleteMetadata`）
 - `commitMetadata` 用有序 `bulkWrite` 批量写入，不是事务：遇错即停，失败点之前的写已生效。`put` 给了 `updatedAt` 时照它记
 - 消息存成 api-memory 规定的样子（`storedMessage`，见 [api-memory](../api/api-memory.md) 的「存的字段」）：没有的字段不写进文档。以前写下的文档里没给的字段是 `null`（驱动的缺省把 `undefined` 存成 `null`），读回时与没有一样；以前写下的嵌套 `Date`、`NaN` 照原样读回

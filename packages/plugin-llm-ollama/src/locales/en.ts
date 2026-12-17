@@ -73,4 +73,6 @@ export default defineLocale<Source>()({
     'Ollama is connected at {baseUrl} but found no available models; download one with ollama pull first, or list the models to use in customModels',
   noChatModels:
     'Ollama is connected at {baseUrl} but has no usable chat model: none of {models} reports the chat capability (embedding models, for example); download a chat model with ollama pull first',
+  refreshNoModels:
+    'Ollama is connected at {baseUrl} but the model list is empty, so the registered model entries are kept; download a model with ollama pull, then refresh again',
 });

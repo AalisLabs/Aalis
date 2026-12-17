@@ -19,13 +19,7 @@ interface MemoryService {
   clearAll(): Promise<void>;
   getFullHistory(sessionId: string, limit?: number): Promise<Message[]>;
   countHistory(sessionId: string): Promise<number>;
-  getMessagesBySessionRange(
-    sessionId: string,
-    fromTs: number,
-    toTs: number,
-    roles?: Array<Message['role']>,
-    excludeKinds?: string[],
-  ): Promise<Message[]>;
+  getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>;
   getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
 
   saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void>;

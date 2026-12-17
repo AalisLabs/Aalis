@@ -172,7 +172,7 @@ describe('文件记忆读文件的次数', () => {
     expect(await mem.countHistory('b')).toBe(1000);
 
     let from = calls.length;
-    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 2 });
+    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 2, roles: ['user'] });
     expect(recent.map(r => [r.sessionId, r.message.content])).toEqual([
       ['a', 'a999'],
       ['b', 'b999'],
@@ -181,7 +181,7 @@ describe('文件记忆读文件的次数', () => {
     expect(readsSince(from, b)).toEqual([span(linesB.slice(998))]);
 
     from = calls.length;
-    expect(await mem.getRecentMessagesAcrossSessions({ limit: 2, sinceTs: 5000 })).toEqual([]);
+    expect(await mem.getRecentMessagesAcrossSessions({ limit: 2, roles: ['user'], sinceTs: 5000 })).toEqual([]);
     expect(calls.length).toBe(from);
   });
 });
@@ -243,32 +243,8 @@ it.each([1000, 4000])('连续取完 %i 条记录，每页只打开和读取一�
   expect(count('close', file)).toBe(n / 100);
 });
 
-it.each([1000, 4000])('筛选稀疏时跨过 %i 行仍只打开一次，按满批读取，够数就停', async n => {
-  const { mem, dir } = await open({ rangeQueryLimit: 4 });
-  const file = join(dir, 'messages', 's.jsonl');
-  const rows = Array.from(
-    { length: n + 12 },
-    (_, i): Message => ({
-      ...msg('字', i + 1),
-      role: i < 3 || (i >= n && i < n + 3) ? 'assistant' : 'user',
-    }),
-  );
-  await mem.appendEntries(
-    's',
-    rows.map(message => ({ message, archived: false })),
-  );
-  calls.length = 0;
-  const result = await mem.getMessagesBySessionRange('s', 1, n + 12, ['assistant']);
-  expect(result.map(m => m.timestamp)).toEqual([1, 2, 3, n + 1]);
-  expect({ opens: count('open', file), reads: count('read', file), closes: count('close', file) }).toEqual({
-    opens: 1,
-    reads: n / 4 + 1,
-    closes: 1,
-  });
-});
-
 it('范围查询打开第二个文件失败时也关闭第一个文件', async () => {
-  const { mem, dir } = await open({ rangeQueryLimit: 1 });
+  const { mem, dir } = await open();
   await mem.appendEntries('s', [
     { message: msg('归档', 1), archived: true },
     { message: msg('活跃', 2), archived: false },
@@ -278,6 +254,6 @@ it('范围查询打开第二个文件失败时也关闭第一个文件', async (
   hooks.onOpen = file => {
     if (file === join(dir, 'messages', 's.jsonl')) throw new Error('无法打开活跃文件');
   };
-  await expect(mem.getMessagesBySessionRange('s', 1, 2, ['assistant'])).rejects.toThrow('无法打开活跃文件');
+  await expect(mem.getMessagesBySessionRange('s', 1, 2)).rejects.toThrow('无法打开活跃文件');
   expect(count('close', join(dir, 'archive', 's.jsonl'))).toBe(1);
 });

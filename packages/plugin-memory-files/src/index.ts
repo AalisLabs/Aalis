@@ -12,7 +12,6 @@ import {
   memory,
   queryLimit,
   type RecentMessagesAcrossSessionsQuery,
-  recentQuery,
   replaceLiteral,
   storedEntries,
   storedMessage,
@@ -23,7 +22,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -440,16 +439,12 @@ async function lineAt(file: string, offset: number): Promise<number> {
   return n;
 }
 
-type ReadHandles = Map<string, Awaited<ReturnType<typeof open>>>;
-
 /** 按位置读出这几行（可以出自两个文件），按给的次序交回 */
-async function readRows(rows: readonly Row[], files?: ReadHandles): Promise<Stored[]> {
+async function readRows(rows: readonly Row[]): Promise<Stored[]> {
   const read = new Map<Row, Stored>();
   for (const file of new Set(rows.map(row => row.file))) {
     const byStart = rows.filter(row => row.file === file).sort((a, b) => a.start - b.start);
-    const cached = files?.get(file);
-    const handle = cached ?? (await open(file, 'r'));
-    if (!cached) files?.set(file, handle);
+    const handle = await open(file, 'r');
     try {
       for (let i = 0; i < byStart.length; ) {
         let j = i + 1;
@@ -467,7 +462,7 @@ async function readRows(rows: readonly Row[], files?: ReadHandles): Promise<Stor
         }
       }
     } finally {
-      if (!files) await handle.close();
+      await handle.close();
     }
   }
   return rows.map(row => read.get(row) as Stored);
@@ -903,52 +898,28 @@ class FilesMemoryService implements MemoryService {
     });
   }
 
-  async getMessagesBySessionRange(
-    sessionId: string,
-    fromTs: number,
-    toTs: number,
-    roles?: Array<Message['role']>,
-    excludeKinds?: string[],
-  ): Promise<Message[]> {
+  async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]> {
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
       const next = readInOrder(archive, active, archive.search(fromTs), active.search(fromTs));
-      // 筛选稀疏时也按整批读取，同一次查询只打开用到的文件各一次。
-      const files: ReadHandles = new Map();
-      try {
-        const found: Stored[] = [];
-        while (found.length < this.rangeQueryLimit) {
-          const rows: Row[] = [];
-          while (rows.length < this.rangeQueryLimit) {
-            const row = next();
-            if (!row || row.ts > toTs) break;
-            rows.push(row);
-          }
-          if (!rows.length) break;
-          for (const m of await readRows(rows, files)) {
-            // kind 缺省的不被 excludeKinds 排除，与另几家后端一致
-            if ((!roles?.length || roles.includes(m.role)) && !(m.kind !== undefined && excludeKinds?.includes(m.kind)))
-              found.push(m);
-          }
-        }
-        return found.slice(0, this.rangeQueryLimit);
-      } finally {
-        await Promise.all(Array.from(files.values(), file => file.close()));
+      const rows: Row[] = [];
+      while (rows.length < this.rangeQueryLimit) {
+        const row = next();
+        if (!row || row.ts > toTs) break;
+        rows.push(row);
       }
+      return readRows(rows);
     });
   }
 
   getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery) {
     return this.track(async () => {
-      const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
-      const { kinds, excludeKinds, platform, sinceTs } = query;
-      // kinds 只留这些 kind 的，没有 kind 的不留；excludeKinds 排除这些 kind 的，没有 kind 的不排除：与另几家后端一致
+      const limit = Math.min(query.limit, this.crossSessionMaxLimit);
+      const { roles, excludeKinds, sinceTs } = query;
+      // excludeKinds 排除这些 kind 的，没有 kind 的不排除：与另几家后端一致
       const matches = (m: Stored) =>
-        roles.includes(m.role) &&
-        (!kinds?.length || (m.kind !== undefined && kinds.includes(m.kind))) &&
-        !(m.kind !== undefined && excludeKinds?.includes(m.kind)) &&
-        (typeof platform !== 'string' || m.metadata?.[WellKnownMetadataKeys.Platform] === platform);
+        roles.includes(m.role) && !(m.kind !== undefined && excludeKinds?.includes(m.kind));
       // 会话就是 messages/ 下的活跃文件
       const excluded = new Set(query.excludeSessionIds);
       const ids = (await this.activeIds()).filter(id => !excluded.has(id));

@@ -151,7 +151,11 @@ describe('plugin-memory-sqlite 旧库照常可用', () => {
 describe('SQLiteMemoryService 写入', () => {
   function service() {
     const db = new sqlite.DatabaseSync(':memory:');
-    const svc = new SQLiteMemoryService(db, { logger: { warn() {} } });
+    const svc = new SQLiteMemoryService(db, {
+      rangeQueryLimit: 500,
+      crossSessionMaxLimit: 1000,
+      logger: { warn() {} },
+    });
     const keys = () =>
       (db.prepare('SELECT key FROM metadata ORDER BY key').all() as Array<{ key: string }>).map(row => row.key);
     return { db, svc, keys };
@@ -193,25 +197,16 @@ describe('SQLiteMemoryService 写入', () => {
     expect(keys()).toEqual(['after', 'keep']);
   });
 
-  it('按时间戳删消息跨多批：一并删掉并返回总条数，别的会话不动', async () => {
+  it('按时间戳一次删很多条（多过单条语句能绑的参数个数）：一并删掉并返回删掉的条数，别的会话不动', async () => {
     const { svc } = service();
     const timestamps = Array.from({ length: 1200 }, (_, i) => i + 1);
     for (const timestamp of timestamps) await svc.saveMessage('s-a', { role: 'user', content: '占位', timestamp });
     for (const timestamp of [1, 2]) await svc.saveMessage('s-b', { role: 'user', content: '占位', timestamp });
+    const absent = Array.from({ length: 40_000 }, (_, i) => 10_000 + i);
 
-    expect(await svc.deleteMessagesByTimestamps('s-a', [...timestamps, 5000])).toBe(1200);
+    expect(await svc.deleteMessagesByTimestamps('s-a', [...timestamps, ...absent])).toBe(1200);
     expect(await svc.getFullHistory('s-a')).toEqual([]);
     expect(await svc.getFullHistory('s-b')).toHaveLength(2);
-  });
-
-  it('按时间戳删消息在第二批出错：第一批已删的整体回滚', async () => {
-    const { svc } = service();
-    const timestamps = Array.from({ length: 600 }, (_, i) => i + 1);
-    for (const timestamp of timestamps) await svc.saveMessage('s-a', { role: 'user', content: '占位', timestamp });
-    const broken = timestamps.with(549, undefined as unknown as number);
-
-    await expect(svc.deleteMessagesByTimestamps('s-a', broken)).rejects.toThrow('cannot be bound');
-    expect(await svc.getFullHistory('s-a', 1000)).toHaveLength(600);
   });
 
   it('content 缺失的消息按 null 存：上游没给 content 时照常落库', async () => {

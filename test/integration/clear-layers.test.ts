@@ -296,7 +296,10 @@ describe('/clear 按层清理', () => {
     logHub.onEntry(e => {
       if (e.level === 'info' && e.message.includes('读不出')) infos.push(e.message);
     });
-    const { run } = await world({ memory: new SQLiteMemoryService(db, { logger: { warn() {} } }), logHub });
+    const { run } = await world({
+      memory: new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger: { warn() {} } }),
+      logHub,
+    });
     const insertBad = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES (?, 'bad', '{not json')");
     for (const ns of Object.keys(SEED)) if (ns !== 'memory-vector') insertBad.run(ns);
 
@@ -342,7 +345,10 @@ describe('/clear 按层清理', () => {
     logHub.onEntry(e => {
       if (e.level === 'info' && e.message.includes('读不出')) infos.push(e.message);
     });
-    const { run, snapshot } = await world({ memory: new SQLiteMemoryService(db, { logger: { warn() {} } }), logHub });
+    const { run, snapshot } = await world({
+      memory: new SQLiteMemoryService(db, { rangeQueryLimit: 500, crossSessionMaxLimit: 1000, logger: { warn() {} } }),
+      logHub,
+    });
     db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('user:profile', 'bad', '{not json')").run();
 
     expect(await run('profile.clear.nuke')).toBe('已清空全部用户档案（2 条）');

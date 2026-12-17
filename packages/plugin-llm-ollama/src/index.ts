@@ -21,6 +21,7 @@ import {
   metered,
   networkFailure,
   parseModelCapabilities,
+  parseModels,
   parseProviderCapabilities,
   providerHttp,
   readFinishReason,
@@ -31,7 +32,6 @@ import {
   responseText,
   retrying,
   serialRefresh,
-  splitModels,
   splitReasoning,
   TransientError,
   thinkingLevelsOf,
@@ -46,6 +46,7 @@ import { type ConfigOf, configError, defineConfig, missingConfigError, parseConf
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { prepareLLMMessages } from '@aalis/schema-message';
+import { withCustomModels } from '@aalis/util-openai-compat';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
@@ -315,7 +316,7 @@ class OllamaClient {
 
   /**
    * 发现远端模型 id 列表。不可达、超时、非 2xx、响应不是 JSON 或不是模型列表时抛出，消息带 URL 与原因
-   * （由调用方决定按空列表继续还是报错）；经 signal 中止时抛中止原因
+   * （由调用方决定按空列表继续还是报错）；插件这次激活中止（停用或停机）时抛中止原因
    */
   fetchRemoteModelIds(): Promise<string[]> {
     const url = `${this.baseUrl}/api/tags`;
@@ -575,10 +576,7 @@ class OllamaClient {
     return `data:image/png;base64,${data}`;
   }
 
-  /**
-   * 解析一条消息里的全部图片，返回成功的那些。
-   *
-   */
+  /** 解析一条消息里的全部图片，返回成功的那些。 */
   private async resolveImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const resolved = await Promise.all(images.map(img => this.resolveImage(img, request)));
     const valid = resolved.filter((r): r is string => r !== null && !r.endsWith(','));
@@ -812,7 +810,7 @@ function mapOllamaCapabilities(caps: string[]): LLMCapability[] {
     }
   }
   // Ollama 对话模型一律支持流式
-  if (out.size > 0) out.add(Streaming);
+  out.add(Streaming);
   return [...out];
 }
 
@@ -857,7 +855,7 @@ export default definePlugin({
 
 async function start({ config, logger, lifecycle, provide, events, network, proc }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
-  const customModels = splitModels(cfg.customModels);
+  const customModels = parseModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
@@ -878,9 +876,8 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   // 关闭模型发现时没有可重新发现的列表，故不提供 refresh。
   const refresh = cfg.discoverModels ? serialRefresh(refreshModels) : undefined;
 
-  /** 登记一个 model entry；已登记或被跳过时返回 false */
+  /** 登记一个 model entry；被跳过时返回 false */
   function registerOne(modelId: string, detected: string[] | null): boolean {
-    if (registered.has(modelId)) return false;
     const mapped = detected?.length ? mapOllamaCapabilities(detected) : undefined;
     const capabilities = resolveCapabilities(modelCapabilities.get(modelId), providerCapabilities, mapped);
     if (capabilities.length === 0) {
@@ -914,18 +911,6 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     return true;
   }
 
-  /** 自动发现的模型并上 customModels（与自动发现重复的告警） */
-  function withCustomModels(remoteIds: string[]): string[] {
-    const ids = [...remoteIds];
-    const remoteSet = new Set(remoteIds);
-    for (const cm of customModels) {
-      if (remoteSet.has(cm)) {
-        logger.use.warn(`自定义模型 "${cm}" 与自动发现的模型重复，请在配置中去重`);
-      } else ids.push(cm);
-    }
-    return ids;
-  }
-
   // 初次注册。停用或停机时中止探测：模型发现中止即抛出，能力探测把中止吞成空结果，所以每次 await 之后自己查。
   // 模型发现失败按未发现远端模型继续，customModels 照常注册；关闭模型发现时只注册 customModels。
   // 发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
@@ -937,7 +922,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       })
     : [];
   lifecycle.use.signal.throwIfAborted();
-  const initialIds = withCustomModels(remoteIds);
+  const initialIds = [...withCustomModels(remoteIds, customModels, logger.use)];
   // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
   if (initialIds.length === 0) {
@@ -967,13 +952,14 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   /**
    * 重新发现并按差异增删条目（WebUI 触发，无需重启插件）。与初次注册一样随停用或停机中止：每次 await 之后自己查，
    * 中止即抛出，不再增删条目。模型发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的
-   * 条目全部注销
+   * 条目全部注销。一个模型都没有时也抛出、不增删条目：与初次注册的规则一致，条目撤光了 refresh 也随之没了，装了模型也
+   * 刷不回来
    */
   async function refreshModels(): Promise<{ added: string[]; removed: string[]; total: number }> {
-    const next = withCustomModels(await client.fetchRemoteModelIds());
+    const next = withCustomModels(await client.fetchRemoteModelIds(), customModels, logger.use);
     lifecycle.use.signal.throwIfAborted();
-    const nextSet = new Set(next);
-    const fresh = next.filter(id => !registered.has(id));
+    if (next.size === 0) throw new TextError(t('refreshNoModels', { baseUrl: cfg.baseUrl }));
+    const fresh = [...next].filter(id => !registered.has(id));
     const added: string[] = [];
     const removed: string[] = [];
     // 新模型的能力并行探测（与初次注册一致），再按发现顺序登记
@@ -983,12 +969,8 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       if (registerOne(fresh[i], detectedCaps[i])) added.push(fresh[i]);
     }
     for (const [id, dispose] of registered) {
-      if (!nextSet.has(id)) {
-        try {
-          dispose();
-        } catch (err) {
-          logger.use.warn(`卸载 model entry "${id}" 失败: ${err}`);
-        }
+      if (!next.has(id)) {
+        dispose();
         registered.delete(id);
         removed.push(id);
       }
