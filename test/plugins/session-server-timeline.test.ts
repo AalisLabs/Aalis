@@ -4236,6 +4236,31 @@ describe('历史', () => {
     expect(c.notifications('item/completed')).toHaveLength(count);
   });
 
+  it('只回滚等待回执的那一轮、之后的消息还在：往前翻的一页同样不带它的回复和结局', async () => {
+    const { server, host, archive, openTurn } = await setup();
+    await archive.saveMessage(ROOM, { role: 'user', content: '之前' });
+    const slow = deferred<OutboundDeliveryResult>();
+    const turn = openTurn(ROOM);
+    await turn.save({ role: 'assistant', content: '回复', metadata: { turnRecord: { outcome: 'replied' } } });
+    await turn.reply('回复', { delivery: slow.promise });
+    await turn.finish();
+    for (const content of ['之后 1', '之后 2']) await archive.saveMessage(ROOM, { role: 'user', content });
+    const stored = await host.memory.use.getFullHistory(ROOM, Infinity);
+    const own = stored.filter(m => m.metadata?.turnId === turn.turnId).map(m => m.timestamp as number);
+    expect(own).toHaveLength(1);
+    await host.memory.use.deleteMessagesByTimestamps(ROOM, own);
+    const c = client(server());
+    await c.init();
+    const latest = await c.call('session/history', { sessionId: ROOM, limit: 1 });
+    const earlier = await c.call('session/history', { sessionId: ROOM, limit: 5, before: latest.before });
+    expect([...earlier.items, ...latest.items].map(i => ('text' in i ? i.text : i.kind))).toEqual([
+      '之前',
+      '之后 1',
+      '之后 2',
+    ]);
+    slow.resolve({ ok: true });
+  });
+
   it('快照延伸到在途回合的开头，收尾后往前翻不会再读到这一轮的思考', async () => {
     const { server, archive, openTurn } = await setup();
     const say = (content: string) => archive.saveMessage(ROOM, { role: 'user', content });
@@ -4267,12 +4292,12 @@ describe('历史', () => {
     expect(snapshot.items.filter(i => i.kind === 'user-message')).toHaveLength(101);
   });
 
-  // 一轮存档 841 条：提问与 420 次调用（各是带调用的回复与结果），按读到的切页时读到的最早一条是第 16 次调用；末尾多一条
-  // 别人的话时是第 16 次的结果，页首挪到第 17 次调用
+  // 一轮存档 841 条：提问与 420 次调用（各是带调用的回复与结果），按读到的切页时读到的最早一条是第 16 次调用；第 200 次调用之前
+  // 多一条别人的话时是第 16 次的结果，页首挪到第 17 次调用，收尾之后重新订阅时这一轮在最新一页里被它隔成两组
   it.each([
     ['页首是她被思考分成两段的一句话落定的那次调用', false, 'c16'],
     ['读到的最早一条是调用在更早处的工具结果', true, 'c17'],
-  ])('订阅时在跑的一轮长过定界的上限（%s）：快照只给页首之后的部分，收尾前后往前翻到头，每个条目都只出现一次', async (_, extra, head) => {
+  ])('订阅时在跑的一轮长过定界的上限（%s）：快照只给页首之后的部分，收尾前后往前翻到头、收尾之后重新订阅再往前翻到头，每个条目都只出现一次', async (_, extra, head) => {
     const { server, sm, archive, openTurn } = await setup();
     const { id: sessionId } = await sm.createSession({ name: 'S' });
     const earlier = openTurn(sessionId);
@@ -4284,6 +4309,7 @@ describe('历史', () => {
     await turn.ask();
     const segments: ContentSegment[] = [];
     for (let i = 0; i < 420; i++) {
+      if (extra && i === 200) await archive.saveMessage(sessionId, { role: 'user', content: '路过' });
       const spoken: Array<['text' | 'reasoning_text', string]> =
         i === 0
           ? [
@@ -4314,17 +4340,16 @@ describe('历史', () => {
       await turn.save({ role: 'tool', content: 'ok', toolCallId: `m${i}`, metadata: { callId: `c${i}` } });
       segments.push({ type: 'tool_call', callId: `c${i}`, name: 'probe', args: {}, result: 'ok' });
     }
-    if (extra) await archive.saveMessage(sessionId, { role: 'user', content: '路过' });
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(sessionId);
     expect(sub.snapshot.items.find(item => item.kind === 'tool-call')?.itemId).toBe(head);
 
     /** 快照加上之后的推送，前面接上从快照的 before 往前翻到头的各页：条目 id 不重；这一轮的条目按种类收起来 */
-    const ofTurn = async () => {
-      const seen = c.timeline(sessionId, sub);
-      for (let before = sub.snapshot.before; before !== undefined; ) {
-        const page = await c.call('session/history', { sessionId, before });
+    const ofTurn = async (reader = c, from = sub) => {
+      const seen = reader.timeline(sessionId, from);
+      for (let before = from.snapshot.before; before !== undefined; ) {
+        const page = await reader.call('session/history', { sessionId, before });
         seen.unshift(...page.items);
         before = page.before;
       }
@@ -4350,6 +4375,212 @@ describe('历史', () => {
     await turn.finish();
     await macrotask();
     expect(await ofTurn()).toEqual({ asks: 1, turns: 1, said: '第一步前半后半做完了', thought: '想一想中间想', cards });
+
+    // 收尾之后重新订阅：最新一页同样按读到的切开，带整轮时间线的回复只画调用在这一页里的那部分
+    const again = client(server());
+    await again.init();
+    const fresh = await again.subscribe(sessionId);
+    expect(fresh.snapshot.before).toBeDefined();
+    expect(await ofTurn(again, fresh)).toEqual({
+      asks: 1,
+      turns: 1,
+      said: '第一步前半后半做完了',
+      thought: '想一想中间想',
+      cards,
+    });
+  });
+
+  /**
+   * 拿到切过的快照的客户端：手里是快照加之后的推送；往前翻到头时把各页（limit 条一页）接在前面，之后的推送叠在这一整份上（翻之前
+   * 推来的、手里没有的已经丢掉）
+   */
+  const scroller = (
+    c: ReturnType<typeof client>,
+    sessionId: string,
+    sub: Awaited<ReturnType<ReturnType<typeof client>['subscribe']>>,
+  ) => {
+    let view = sub;
+    return {
+      async pageBack(limit?: number) {
+        const items = c.timeline(sessionId, view);
+        for (let before = sub.snapshot.before; before !== undefined; ) {
+          const page = await c.call('session/history', { sessionId, before, limit });
+          items.unshift(...page.items);
+          before = page.before;
+        }
+        view = { snapshot: { ...sub.snapshot, items }, from: c.frames.length };
+        return items;
+      },
+      /** 手里的条目：条目 id 不重；这一轮的按种类写成一个标签，别的条目连成一段的记一个「别人」 */
+      labels(turnId: string) {
+        const items = c.timeline(sessionId, view);
+        expect(new Set(items.map(item => item.itemId)).size).toBe(items.length);
+        return items
+          .map(item =>
+            item.turnId !== turnId
+              ? '别人'
+              : item.kind === 'tool-call'
+                ? `${item.itemId}:${item.status}:${item.result}`
+                : item.kind === 'agent-message'
+                  ? item.text
+                  : item.kind,
+          )
+          .filter((label, i, all) => label !== '别人' || all[i - 1] !== '别人');
+      },
+    };
+  };
+  const probeCall = (id: string) => ({ id, type: 'function' as const, function: { name: 'probe', arguments: '{}' } });
+  type Turn = ReturnType<Awaited<ReturnType<typeof setup>>['openTurn']>;
+  /** 工具返回，结果连同 agent:tool:after 写下的元数据落库 */
+  const returned = async (turn: Turn, callId: string, toolCallId: string, result: string) => {
+    const metadata = await turn.toolReturns(callId, 'probe', result);
+    return () => turn.save({ role: 'tool', content: result, toolCallId, metadata: { ...metadata, callId } });
+  };
+
+  // 一批两次调用：a 先返回；b 等审批（没人在场，发起时就按没批准结算），返回之后才写下这一批的结果。它们开始执行后会话里进了 810 条
+  // 别的消息再订阅，页首落在这些消息里：这一轮的提问、她说的话与两张卡都在页首之前，快照里没有。往前翻一页 10 条
+  it.each([
+    ['这一轮结束之前往前翻，a 在往前翻之后才结束', ['page', 'a', 'b', 'end']],
+    ['这一轮结束之前往前翻，a 在往前翻之前结束、这一批的结果还没写下', ['a', 'page', 'b', 'end']],
+    ['这一轮结束之后往前翻', ['a', 'b', 'end', 'page']],
+  ] as const)('快照切掉的工具卡之后再推只换掉客户端已有的，不接到末尾；往前翻到头时它只出现一次、在原处、带着结果（%s）', async (_, steps) => {
+    const { app, server, sm, archive, openTurn } = await setup();
+    const { id: sessionId } = await sm.createSession({ name: 'S' });
+    const turn = openTurn(sessionId);
+    await turn.ask();
+    await turn.text('先看看');
+    await turn.generating('a', 'probe', 0);
+    await turn.generating('b', 'probe', 1);
+    await turn.save({ role: 'assistant', content: '先看看', toolCalls: [probeCall('ma'), probeCall('mb')] });
+    await turn.toolStart('a', 'probe');
+    await turn.toolStart('b', 'probe');
+    for (let i = 0; i < 810; i++) await archive.saveMessage(sessionId, { role: 'user', content: `路过 ${i}` });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(sessionId);
+    expect(sub.snapshot.items.filter(item => item.turnId === turn.turnId).map(item => item.kind)).toEqual(['turn']);
+    await turn.inside(() =>
+      app.bind({ approvals }).approvals.use.request({
+        sessionId,
+        turnId: turn.turnId,
+        callId: 'b',
+        people: [{ platform: 'webui', userId: 'console' }],
+        tool: 'probe',
+        alias: 'probe',
+        args: {},
+        rule: '<规则>',
+        canAnswer: () => true,
+        approver: 'owner',
+        reason: '<原因>',
+      }),
+    );
+    const view = scroller(c, sessionId, sub);
+    let saveA: (() => Promise<void>) | undefined;
+    for (const step of steps) {
+      if (step === 'page') {
+        const paged = await view.pageBack(10);
+        // 翻出的一页里还在跑的是在跑的样子，结束了的带着结果
+        expect(paged.find(item => item.itemId === 'a')).toMatchObject(
+          saveA ? { status: 'completed', result: 'ok-a' } : { status: 'running' },
+        );
+      } else if (step === 'a') {
+        saveA = await returned(turn, 'a', 'ma', 'ok-a');
+      } else if (step === 'b') {
+        const saveB = await returned(turn, 'b', 'mb', '没批准');
+        await saveA?.();
+        await saveB();
+      } else {
+        await turn.text('做完了');
+        await turn.save({
+          role: 'assistant',
+          content: '做完了',
+          segments: [
+            { type: 'text', content: '先看看' },
+            { type: 'tool_call', callId: 'a', name: 'probe', args: {}, result: 'ok-a' },
+            { type: 'tool_call', callId: 'b', name: 'probe', args: {}, result: '没批准' },
+            { type: 'text', content: '做完了' },
+          ],
+          metadata: { turnRecord: { outcome: 'replied' } },
+        });
+        await turn.reply('做完了');
+        await turn.finish();
+        await macrotask();
+      }
+    }
+    expect(view.labels(turn.turnId)).toEqual([
+      'user-message',
+      '先看看',
+      'a:completed:ok-a',
+      'b:denied:没批准',
+      '别人',
+      '做完了',
+      'turn',
+    ]);
+  });
+
+  // 写下这一步或这一轮的产出之后、下一件事之前（执行前的钩子、外发之前的钩子还没放行）进了 810 条别的消息再订阅：还在流式的那一条、
+  // 写下了回合记录的回合条目都在页首之前。这一轮结束之后重新订阅，最新一页里带时间线的回复只画最后一次调用之后的话
+  it.each([
+    [
+      '调用写下之后、开始执行之前',
+      async (turn: Turn) => {
+        await turn.text('第一步');
+        await turn.generating('a', 'probe');
+        await turn.save({ role: 'assistant', content: '第一步', toolCalls: [probeCall('ma')] });
+      },
+      async (turn: Turn) => {
+        await turn.toolStart('a', 'probe');
+        await (await returned(turn, 'a', 'ma', 'ok-a'))();
+        await turn.text('做完了');
+        await turn.save({
+          role: 'assistant',
+          content: '做完了',
+          segments: [
+            { type: 'text', content: '第一步' },
+            { type: 'tool_call', callId: 'a', name: 'probe', args: {}, result: 'ok-a' },
+            { type: 'text', content: '做完了' },
+          ],
+          metadata: { turnRecord: { outcome: 'replied' } },
+        });
+        await turn.reply('做完了');
+      },
+      ['user-message', '第一步', 'a:completed:ok-a', '别人', '做完了', 'turn'],
+    ],
+    [
+      '回复写下之后、发出之前',
+      async (turn: Turn) => {
+        await turn.text('回答');
+        await turn.save({ role: 'assistant', content: '回答', metadata: { turnRecord: { outcome: 'replied' } } });
+      },
+      async (turn: Turn) => {
+        await turn.reply('回答');
+      },
+      ['user-message', '回答', 'turn', '别人'],
+    ],
+  ])('%s进了长过定界上限的别的消息再订阅：快照与 streaming 不带页首之前的条目，它们之后再推不接到末尾，往前翻到头时各出现一次；结束之后重新订阅也一样', async (_, before, after, expected) => {
+    const { server, sm, archive, openTurn } = await setup();
+    const { id: sessionId } = await sm.createSession({ name: 'S' });
+    const turn = openTurn(sessionId);
+    await turn.ask();
+    await before(turn);
+    for (let i = 0; i < 810; i++) await archive.saveMessage(sessionId, { role: 'user', content: `路过 ${i}` });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(sessionId);
+    expect(sub.snapshot.items.some(item => item.turnId === turn.turnId && item.kind !== 'turn')).toBe(false);
+    expect(sub.snapshot.streaming).toEqual([]);
+    await after(turn);
+    await turn.finish();
+    await macrotask();
+    const view = scroller(c, sessionId, sub);
+    await view.pageBack();
+    expect(view.labels(turn.turnId)).toEqual(expected);
+
+    const again = client(server());
+    await again.init();
+    const fresh = scroller(again, sessionId, await again.subscribe(sessionId));
+    await fresh.pageBack();
+    expect(fresh.labels(turn.turnId)).toEqual(expected);
   });
 
   it('存档消息的条目 id 只取时间戳：一到就记下的那一条补写之后，指向它的翻页游标照样有效、条目 id 不变', async () => {

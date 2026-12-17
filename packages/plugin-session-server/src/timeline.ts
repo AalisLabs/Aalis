@@ -32,7 +32,7 @@
 //
 // 快照的历史要等读存档，读的同时回合照常推进。在途回合落了库的消息带 turnId：取快照那一刻还没收尾的回合、
 // 之后才结束或开始的回合，它们落库的消息都不进这份快照的历史，由在途条目与之后的推送给出，两边不重复。页首落在在途的一轮中间时，
-// 快照只给这一轮位置在页首及之后的条目，之前的由带 before 的历史页照存档给出。
+// 快照只给这一轮位置在页首及之后的条目，之前的由带 before 的历史页按位置同样从在途条目给出；落定了的条目再推时只换掉客户端已有的。
 // ════════════════════════════════════════════════════════════
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -262,9 +262,21 @@ export function createTimeline(deps: TimelineDeps) {
     after !== null ? [after, 1] : [writtenAt.get(sessionId)?.first ?? Infinity, -1];
   const emitDelta = (sessionId: string, itemId: string, text: string) =>
     deps.notify(sessionId, 'item/delta', { sessionId, epoch, seq: ++seq, itemId, text });
-  /** 推这一轮的条目：写下回合记录之前，新的排在回合条目之前（它在这一轮的最下面）；已有的原地覆盖 */
+  /**
+   * 推这一轮的条目：写下回合记录之前，新的排在回合条目之前（它在这一轮的最下面）；已有的原地覆盖。她落定了的输出与回合条目都已推出
+   * 过，再推时只换掉客户端已有的：快照从这一轮中间切开时，页首之前的不在那个客户端手里，由往前翻的一页给出（见 subscribe）
+   */
   const push = (turn: Turn, method: 'item/started' | 'item/completed', item: SessionItem) =>
-    emit(turn.sessionId, method, item, turn.recorded === undefined ? { insertBefore: turn.turnId } : {});
+    emit(
+      turn.sessionId,
+      method,
+      item,
+      turn.landed.has(item.itemId) || item.itemId === turn.turnId
+        ? { replace: true }
+        : turn.recorded === undefined
+          ? { insertBefore: turn.turnId }
+          : {},
+    );
   const complete = (turn: Turn, item: SessionItem) => push(turn, 'item/completed', item);
   const itemContext = (sessionId: string): Parameters<typeof archivedItem>[1] => ({
     isOwner: deps.isOwner,
@@ -453,6 +465,14 @@ export function createTimeline(deps: TimelineDeps) {
   const unsettledOf = (sessionId: string) =>
     [...turns.values()].filter(turn => turn.sessionId === sessionId && (turn.end === undefined || turn.receipts > 0));
 
+  /** 这几轮的回合条目与她的输出的位置（见 Place）；并进这几轮的别的条目（提问、通知等）不在这里，取条目的时刻 */
+  const turnPlaces = (open: readonly Turn[]) =>
+    open.flatMap(turn => [
+      [turn.turnId, [turn.recorded ?? Infinity, 1]] as const,
+      ...[...turn.landed].map(([itemId, stamp]) => [itemId, [stamp, 0]] as const),
+      ...turn.unlanded.map(itemId => [itemId, [Infinity, 0]] as const),
+    ]);
+
   /**
    * 压缩线：会话的自动压缩线与裁剪预算占窗口的比例中较小的那个，压缩实际在这里发生（见 api-memory 的 compressionLine）；
    * 不知道窗口（为 0）时这个比例算不出，给压缩线本身
@@ -628,9 +648,9 @@ export function createTimeline(deps: TimelineDeps) {
         ...(tool?.lookup ? { lookup: true } : {}),
         ...(tool?.background ? { canBackground: true } : {}),
       });
-      // 调用写下之后才出的卡（没报生成进度的调用）落在调用那一条处，执行当中写进存档的条目排在它之后
-      if (turn.issued !== undefined) land(turn, turn.issued);
       push(turn, 'item/started', item);
+      // 调用写下之后才出的卡（没报生成进度的调用）推出后落在调用那一条处，执行当中写进存档的条目排在它之后
+      if (turn.issued !== undefined) land(turn, turn.issued);
       return;
     }
     const item = turn.items.get(info.callId);
@@ -680,7 +700,7 @@ export function createTimeline(deps: TimelineDeps) {
       // 同一调用可能先请求读取文件，再请求对外发布。新卡只显示自己的处理结果。
       delete item.settlement;
     }
-    emit(turn.sessionId, 'item/started', item);
+    push(turn, 'item/started', item);
   }
 
   /**
@@ -1010,16 +1030,12 @@ export function createTimeline(deps: TimelineDeps) {
       // 她各步输出与回合条目落没落定取到读完历史为止：读的期间写下的在历史里，按这期间落没落定排。写进了聊天记录的取条目的时刻
       // （记下的时间戳），在做的步骤按出现时写下的最后一条（见 Place）
       const places = new Map<string, Place>([
-        ...open.flatMap(turn => [
-          [turn.turnId, [turn.recorded ?? Infinity, 1]] as const,
-          ...[...turn.landed].map(([itemId, stamp]) => [itemId, [stamp, 0]] as const),
-          ...turn.unlanded.map(itemId => [itemId, [Infinity, 0]] as const),
-        ]),
+        ...turnPlaces(open),
         ...running.map(({ item, after }) => [item.itemId, placeAfter(sessionId, after)] as const),
       ]);
       const placeOf = (item: SessionItem): Place => places.get(item.itemId) ?? [item.at, 0];
-      // 页首落在一轮中间（这一轮长过定界的上限）时这一轮拆在两页里：位置在页首之前的条目不给，留给往前翻的一页从存档给出（见
-      // session/history）。按位置切：她一步的几条落定在写下这一步的那一条，与存档里同在那一条
+      // 页首落在一轮中间（这一轮长过定界的上限）时这一轮拆在两页里：位置在页首之前的条目不给，留给往前翻的一页按同样的位置给出
+      // （见 session/history）。按位置切：她一步的几条落定在写下这一步的那一条，与存档里同在那一条
       const head: Place = [marks.head ?? -Infinity, 0];
       const ongoing = [...shown.values()].flatMap(turn => turn.items).filter(item => compare(placeOf(item), head) >= 0);
       return {
@@ -1033,7 +1049,7 @@ export function createTimeline(deps: TimelineDeps) {
           ...(rewindable.length > 0 ? [rewindItem(rewindable)] : []),
         ],
         approvals,
-        streaming,
+        streaming: streaming.filter(itemId => ongoing.some(item => item.itemId === itemId)),
         before: history.before,
       };
     } catch (err) {
@@ -1054,15 +1070,27 @@ export function createTimeline(deps: TimelineDeps) {
     },
     'session/history': async ({ sessionId, before, limit }) => {
       const info = deps.requireSession(sessionId);
-      const shown = new Map(unsettledOf(sessionId).map(turn => [turn.turnId, { recorded: recordedAt(turn) }]));
+      const open = unsettledOf(sessionId);
+      const shown = new Map(open.map(turn => [turn.turnId, { recorded: recordedAt(turn) }]));
       try {
-        return await readPage(sessionId, {
-          before,
-          limit: limit ?? HISTORY_PAGE,
-          ...inFlight(sessionId, seq, shown),
-          // 带 before 的一页在快照的页首之前：在途回合在页首之前的部分快照没给（见 subscribe），照存档给出
-          ...(before === undefined ? {} : { skip: () => false }),
-        });
+        const marks: PageMarks = { stamps: [] };
+        const page = await readPage(
+          sessionId,
+          { before, limit: limit ?? HISTORY_PAGE, ...inFlight(sessionId, seq, shown) },
+          marks,
+        );
+        if (marks.tail === undefined) return page;
+        // 带 before 的一页在快照的页首之前：在途回合位置在这一页的页首与 before 那一条之间的条目同快照取自实时记录（见 subscribe），
+        // 与之后再推的同一个 itemId。交回时才序列化，交回之前推来、客户端还没有它而丢掉的变化都在这一页里
+        const places = new Map<string, Place>(turnPlaces(open));
+        const placeOf = (item: SessionItem): Place => places.get(item.itemId) ?? [item.at, 0];
+        const head: Place = [marks.head ?? -Infinity, 0];
+        const tail: Place = [marks.tail, 0];
+        const ongoing = open
+          .filter(turn => shown.has(turn.turnId))
+          .flatMap(turn => [...turn.items.values()])
+          .filter(item => compare(placeOf(item), head) >= 0 && compare(placeOf(item), tail) < 0);
+        return { ...page, items: merge(page.items, marks.stamps, ongoing, placeOf) };
       } finally {
         deps.requireSession(sessionId, info);
       }

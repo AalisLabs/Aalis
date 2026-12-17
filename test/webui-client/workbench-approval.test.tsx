@@ -497,6 +497,46 @@ describe('审批卡', () => {
     );
   });
 
+  it('工具行在没翻出的更早历史里（快照从一轮中间切开）的审批照样画出、排在最前；只换已有的推送带来结算后收起，工具行到了时间线上按时间线画、不重画', async () => {
+    const cut = approval('ap0', { tool: 'write', callId: 'c0' });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval, cut] }),
+    });
+    await timeline();
+    const regions = () => main().getAllByRole('region', { name: '审批' });
+    expect(regions().map(region => region.textContent?.includes('write'))).toEqual([true, false]);
+    // 别的会话的、不对应工具调用的不画
+    act(() => {
+      server().notify('approval/requested', { approval: approval('ap7', { sessionId: 's2', callId: 'c7' }) });
+      server().notify('approval/requested', { approval: approval('ap8', { callId: undefined }) });
+    });
+    expect(regions()).toHaveLength(2);
+
+    // 之后推出的审批，工具行同样不在时间线上：行的推送只换已有的
+    const read = toolCall('c9', 'read', { status: 'running', approvalId: 'ap9' });
+    act(() => push('started', read, 's1', { replace: true }));
+    act(() => server().notify('approval/requested', { approval: approval('ap9', { tool: 'read', callId: 'c9' }) }));
+    expect(regions()).toHaveLength(3);
+    // 同一调用又发起一次：只画工具行指着的那一张
+    const again = { ...read, approvalId: 'ap10' };
+    act(() => push('started', again, 's1', { replace: true }));
+    act(() => server().notify('approval/requested', { approval: approval('ap10', { tool: 'read', callId: 'c9' }) }));
+    expect(regions()).toHaveLength(3);
+    const at = Date.now();
+    act(() =>
+      push('completed', { ...again, status: 'denied', settlement: { state: 'expired', source: 'timeout', at } }, 's1', {
+        replace: true,
+      }),
+    );
+    expect(regions()).toHaveLength(2);
+
+    // 工具行到了时间线上：按时间线画，不另画一张
+    act(() =>
+      push('started', toolCall('c0', 'write', { status: 'running', approvalId: 'ap0' }), 's1', { insertBefore: 'c1' }),
+    );
+    expect(regions().map(region => region.textContent?.includes('write'))).toEqual([true, false]);
+  });
+
   it('快照里的审批：工具卡带上结算后卡片收起，这条连接没收到 approval/settled 也一样', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval] }),

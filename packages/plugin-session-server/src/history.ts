@@ -704,9 +704,27 @@ function replyFailures(raw: readonly Message[]): Map<string, TextRef> {
 }
 
 /**
+ * 一轮的时间线里排在这一组的第一次调用之前的调用（调用由工具结果记的 callId 对上，见 groupTimeline）；这一组没有对得上的调用时是全部
+ */
+function callsBefore(timeline: readonly ContentSegment[], group: readonly Message[]): Set<string> {
+  const own = new Set(
+    group.flatMap(m => (m.role === 'tool' ? [text(m.metadata?.[WellKnownMetadataKeys.CallId])] : [])),
+  );
+  const before = new Set<string>();
+  for (const segment of timeline) {
+    if (segment.type !== 'tool_call' || segment.callId === undefined) continue;
+    if (own.has(segment.callId)) break;
+    before.add(segment.callId);
+  }
+  return before;
+}
+
+/**
  * 一段存档消息（按 groupToolCalls 挪过的次序）归并成条目，顺序同它；记着回合记录的那条之后接这一轮的回合条目。一张工具卡只出
  * 一次（见 mergeGroup）。failures 见 replyFailures；idOf 给各条消息的条目 id，缺省按 {@link archivedItemId}。给了 stamps 时按条目的
- * 先后填进各条目还原自的存档消息的时间戳：成组归并的取这一组第一条的（时间线在写下它时落定这一步），回合条目取记着回合记录的那条的
+ * 先后填进各条目还原自的存档消息的时间戳：成组归并的取这一组第一条的（时间线在写下它时落定这一步），回合条目取记着回合记录的那条的。
+ * cut 是按读到的切的页（见 readHistory）：一轮的开头可能在这一页之前，时间线里排在它在这一页的第一次调用之前的调用由更早的页从
+ * 它们的存档画出，这里当作已出过
  */
 export function mergeArchive(
   raw: readonly Message[],
@@ -714,6 +732,7 @@ export function mergeArchive(
   failures?: ReadonlyMap<string, TextRef>,
   idOf: (message: Message) => string = archivedItemId,
   stamps?: number[],
+  cut = false,
 ): SessionItem[] {
   const items: SessionItem[] = [];
   const push = (item: SessionItem, from: Message) => {
@@ -732,9 +751,11 @@ export function mergeArchive(
     if (message.role !== 'tool' && inGroup(message)) {
       let turnId = turnOf(message);
       for (; end < raw.length && sameGroup(raw[end - 1], raw[end]); end++) turnId ??= turnOf(raw[end]);
+      const group = raw.slice(i, end);
       const timeline = timelines.get(turnId ?? '');
+      if (cut && turnId && timeline && !shownCalls.has(turnId)) shownCalls.set(turnId, callsBefore(timeline, group));
       let shown = shownCalls.get(turnId ?? '');
-      for (const item of mergeGroup(raw.slice(i, end), context, failures, turnId, shown, idOf(message), timeline)) {
+      for (const item of mergeGroup(group, context, failures, turnId, shown, idOf(message), timeline)) {
         if (item.kind === 'tool-call' && turnId) {
           if (!shown) {
             shown = new Set();
@@ -809,8 +830,11 @@ export type HistoryQuery = {
   skip(m: Message): boolean;
 };
 
-/** 快照把在途条目按位置并进一页要的：各条目还原自的存档消息的时间戳（见 {@link mergeArchive}），页首那条存档消息的时间戳 */
-export type PageMarks = { stamps: number[]; head?: number };
+/**
+ * 把在途条目按位置并进一页要的：各条目还原自的存档消息的时间戳（见 {@link mergeArchive}），页首那条存档消息的时间戳，带 before 的一页
+ * 另有 before 那一条的时间戳
+ */
+export type PageMarks = { stamps: number[]; head?: number; tail?: number };
 
 /**
  * 定界最多读到页尾之前这么多页（每页按 limit + 1 条算），即从 limit + 1 条读起翻三倍：缺省一页 100 条时读到 808 条，取最新一页
@@ -822,7 +846,7 @@ export const BOUNDING_PAGES = 8;
 
 /**
  * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
- * 订阅快照传入 marks 收集各条目还原自的存档消息的时间戳，交回 before 时另记下页首的时间戳。
+ * 传入 marks 时收集各条目还原自的存档消息的时间戳，交回 before 时另记下页首的时间戳，带 before 读时记下 before 那一条的。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
  * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录，读过记录时刻仍找不到的已被回滚，从快照 open 中去掉。
@@ -903,7 +927,9 @@ export async function readHistory(
       context.room ? replyFailures(raw.slice(start)) : undefined,
       idOf,
       marks?.stamps,
+      last && !exhausted,
     );
+    if (marks && before !== undefined) marks.tail = raw[end].timestamp ?? 0;
     if (start === 0 && exhausted) return { items };
     if (marks) marks.head = raw[start].timestamp;
     return { items, before: idOf(raw[start]) };

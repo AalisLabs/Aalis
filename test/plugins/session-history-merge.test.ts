@@ -11,6 +11,7 @@ import {
 } from '../../packages/plugin-session-server/src/history.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import {
+  type ContentSegment,
   type Message,
   outboundMarkerMessage,
   outboundMediaMessage,
@@ -1438,6 +1439,61 @@ describe('服务端归并的条目', () => {
       ['user-message', '20'],
       ['agent-message', '22/0'],
     ]);
+  });
+
+  describe('一轮的时间线有三次调用，第一次的结果没写下', () => {
+    const turn = { [WellKnownMetadataKeys.TurnId]: 't' };
+    const call = (n: number, timestamp: number): Message => ({
+      role: 'assistant',
+      ...callTool('probe', {}, `x${n}`),
+      timestamp,
+      metadata: turn,
+    });
+    const result = (n: number, timestamp: number): Message => ({
+      role: 'tool',
+      content: `r${n}`,
+      toolCallId: `x${n}`,
+      timestamp,
+      metadata: { ...turn, [WellKnownMetadataKeys.CallId]: `c${n}` },
+    });
+    const segments = [1, 2, 3].flatMap((n): ContentSegment[] => [
+      { type: 'text', content: '一二三'[n - 1] },
+      { type: 'tool_call', callId: `c${n}`, name: 'probe', args: {}, result: `r${n}` },
+    ]);
+    const final = (timestamp: number): Message => ({
+      role: 'assistant',
+      content: '完',
+      timestamp,
+      segments: [...segments, { type: 'text', content: '完' }],
+      metadata: turn,
+    });
+    const said = (text: string): Entry => ({ kind: 'agent', text, attachments: [] });
+    const card = (n: number): Entry => ({ kind: 'tool', name: 'probe', args: {}, result: `r${n}` });
+
+    it('按读到的切的页里它从第二次调用开始：时间线从这一页的第一次调用前面画起，被别的消息隔开的后一组接着画，没写下结果的调用照样画出', () => {
+      const raw = [call(2, 2), result(2, 3), { role: 'user', content: '路过', timestamp: 4 }, call(3, 5), final(6)];
+      expect(mergeArchive(raw, context(), undefined, undefined, undefined, true).map(fromItem)).toEqual([
+        said('二'),
+        card(2),
+        { kind: 'user', text: '路过', files: [] },
+        said('三'),
+        card(3),
+        said('完'),
+      ]);
+    });
+
+    it('读到了存档开头的一页：从头画出整轮，第一次调用照样画出', async () => {
+      const raw = [call(1, 1), call(2, 2), result(2, 3), call(3, 4), result(3, 5), final(6)];
+      expect((await readPage(async () => raw)).items.map(fromItem)).toEqual([
+        said('一'),
+        card(1),
+        said('二'),
+        card(2),
+        said('三'),
+        card(3),
+        said('完'),
+      ]);
+    });
   });
 
   it('条目带回合 id、说话人与 notice 的种类；同一份存档每次归并出同样的 itemId', () => {
