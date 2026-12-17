@@ -2,9 +2,8 @@
  * plugin-source-contract.ts — 插件来源契约
  *
  * 插件从哪里来是宿主的事（内核只接收定义好的插件）。这里另有两份共用判定：包是不是插件（declaresPlugin）与插件包的入口
- * 约定（pluginDefinitionOf）。宿主若能在运行中重新发现插件
- * （Node 宿主扫 node_modules 或 packages/），就在根上提供本服务；打包进来的静态插件表没有
- * 可重扫的来源，不提供即可。没有它也能降级的消费方以 optional 声明，离不开它的以 required 声明、没有时停在 pending。
+ * 约定（pluginDefinitionOf）。经 createHost 装配的宿主总在根上提供本服务；不经它、自己编排的宿主没有可重扫的来源时
+ * 可以不提供。没有它也能降级的消费方以 optional 声明，离不开它的以 required 声明、没有时停在 pending。
  */
 
 import { defineService, type PluginDefinition } from '@aalis/kernel';
@@ -21,7 +20,8 @@ export interface PluginDirectory {
   sync(): Promise<void>;
   /**
    * 撤掉这个来源：之后的发现不再看这个目录，已经导入、还没登记的不再登记；卸下调用之后在册的、定义出自这次接上的目录的
-   * 各实例，resolve 时注册表里没有这样的实例。宿主开始停机之后调的不等，那些实例由停机关掉
+   * 各实例，resolve 时注册表里没有这样的实例。宿主开始停机之后调的不等，那些实例由停机关掉。
+   * 由接上它的一方调：插件接的目录，宿主不随插件的关闭替它撤，要撤的在自己的 onDispose 里调
    */
   remove(): Promise<void>;
 }

@@ -19,7 +19,7 @@ interface HostLogs {
 }
 ```
 
-- `recent(limit, options)`：本轮启动以来最后 `limit` 条，按 `seq` 升序。`before` 只看 `seq` 比它小的（往前翻页），`match` 只收符合的。宿主往前只扫有限的一段，筛得很窄、翻得很深时可能不满 `limit` 条；宿主不写文件日志时没有历史，回空数组。
+- `recent(limit, options)`：本轮启动以来最后 `limit` 条，按 `seq` 升序。`before` 只看 `seq` 比它小的（往前翻页），`match` 只收符合的。宿主往前只扫有限的一段，筛得很窄、翻得很深时可能不满 `limit` 条；宿主不给历史时回空数组。
 - `subscribe(listener, options)`：先补发最近的 `history` 条（缺省 0），再送此后的每一条，按 `seq` 递增、不重不漏。返回退订。`listener` 抛错（含返回被拒的 Promise）只丢掉这一次，不影响订阅，与日志中枢的订阅者同一规则。
 
 业务层的 `subscribe` 是登记：订阅归本次激活，激活关闭时与其它登记同一拍撤回，插件不必自己退订；`recent` 照常转发给提供者。

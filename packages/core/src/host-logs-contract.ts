@@ -24,7 +24,7 @@ export interface SubscribeLogsOptions {
 export interface HostLogs {
   /**
    * 本轮启动以来最后 limit 条（按 seq 升序）。宿主往前只扫有限的一段（Node 宿主是文件末尾 16 MiB），筛得很窄、翻得很深时
-   * 可能不满 limit 条；宿主不写文件日志时没有历史，回空数组
+   * 可能不满 limit 条；宿主不给历史时回空数组
    */
   recent(limit: number, options?: RecentLogsOptions): Promise<LogEntry[]>;
   /**
