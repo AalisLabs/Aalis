@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   statSync,
@@ -135,6 +136,55 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(result.ok).toBe(false); // 不假装成功
     expect(result.errors.map(e => e.path)).toEqual([join(ws, 'dir')]);
   });
+
+  it('删掉的符号链接：不备份它指到的内容，回滚不写回、在 errors 里写明是链接，原处不出现一份普通文件', async () => {
+    writeFileSync(join(ws, 'target.txt'), 'T');
+    symlinkSync('target.txt', join(ws, 'current'));
+
+    const turnId = await runTurn('s26', async () => {
+      await files.delete(join(ws, 'current'));
+    });
+    expect((await svc.getManifest('s26', turnId))?.files).toEqual([
+      { path: join(ws, 'current'), action: 'delete', skipped: t('notSnapshotSymlink') },
+    ]);
+
+    expect(await svc.rollback('s26', turnId, 'code', credential)).toMatchObject({
+      ok: false,
+      restored: [],
+      errors: [{ path: join(ws, 'current'), reason: t('notSnapshotSymlink') }],
+    });
+    expect(readdirSync(ws)).toEqual(['target.txt']);
+    expect(readFileSync(join(ws, 'target.txt'), 'utf-8')).toBe('T');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '移走的符号链接：回滚把链接本身原路移回；移不回的报原因，原处不写一份普通文件',
+    async () => {
+      const target = join(ws, 'target.txt');
+      writeFileSync(target, 'T');
+      symlinkSync(target, join(ws, 'a'));
+      symlinkSync(target, join(ws, 'b'));
+      mkdirSync(join(ws, 'locked'));
+
+      const turnId = await runTurn('s27', async () => {
+        await files.move(join(ws, 'a'), join(ws, 'a2'));
+        await files.move(join(ws, 'b'), join(ws, 'locked', 'b'));
+      });
+      // 链接移不出这个目录：回滚移不回 b
+      chmodSync(join(ws, 'locked'), 0o555);
+      try {
+        const result = await svc.rollback('s27', turnId, 'code', credential);
+        expect(result).toMatchObject({ ok: false, restored: [join(ws, 'a')], deleted: [] });
+        expect(result.errors.map(e => e.path)).toEqual([join(ws, 'b')]);
+        expect(result.errors[0]?.reason).toContain('EACCES');
+      } finally {
+        chmodSync(join(ws, 'locked'), 0o755);
+      }
+      expect(readlinkSync(join(ws, 'a'))).toBe(target);
+      expect(readdirSync(ws).sort()).toEqual(['a', 'locked', 'target.txt']);
+      expect(readlinkSync(join(ws, 'locked', 'b'))).toBe(target);
+    },
+  );
 
   it('move 回滚：源端复原且目标被清掉，不留重复文件', async () => {
     writeFileSync(join(ws, 'a.txt'), 'hello');

@@ -320,6 +320,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     op: 'write' | 'delete' | 'rename' | 'mkdir',
     files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
     toPath?: string,
+    symlink?: boolean,
   ): Promise<void> {
     // 只记进写入所在的那一份记录：异步上下文带着的一轮还没结束、撤销记录所属的回滚还没完才算。回合外的改动（别的插件在后台的
     // 写入）不属于任何一份；回合里发起的异步任务在回合提交之后才写入的仍带着这一轮的上下文，改动也已不属于任何一轮。存储每次
@@ -347,6 +348,11 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     if (op === 'mkdir') {
       rec.files.push({ path, action: 'mkdir' });
+      return;
+    }
+    // 删除、移动的是链接本身，经视图读到的是它指到的内容：不备份，回滚时删掉的如实报回不去（不写成一份普通文件），移走的照常原路移回
+    if (symlink) {
+      rec.files.push({ path, action: op, toPath, skipped: t('notSnapshotSymlink') });
       return;
     }
 

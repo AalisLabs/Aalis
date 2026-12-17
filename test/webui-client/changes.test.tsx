@@ -73,7 +73,7 @@ const RESULTS: Record<string, FileResult> = {
     ],
   },
   '/w/new.txt': { kind: 'binary' },
-  '/w/gone.txt': { kind: 'unavailable', reason: '没留改动前的备份（超过大小上限、读不出或是目录），看不了差异' },
+  '/w/gone.txt': { kind: 'unavailable', reason: '没留改动前的备份（超过大小上限、读不出、是目录或链接），看不了差异' },
   '/w/moved.txt': { kind: 'text', hunks: [] },
 };
 
@@ -125,7 +125,7 @@ describe('「改动」标签', () => {
     await open('/w/new.txt');
     expect(await panel().findByText('二进制文件，不显示差异')).toBeTruthy();
     await open('/w/gone.txt');
-    expect(await panel().findByText('没留改动前的备份（超过大小上限、读不出或是目录），看不了差异')).toBeTruthy();
+    expect(await panel().findByText('没留改动前的备份（超过大小上限、读不出、是目录或链接），看不了差异')).toBeTruthy();
     await open('/w/moved.txt');
     expect(await panel().findByText('与改动前相同')).toBeTruthy();
   });

@@ -28,6 +28,8 @@ export default defineLocale<Source>()({
   clearAllFailed: 'Checkpoints of {count, plural, one {# session} other {# sessions}} were not deleted',
   notSnapshotUnreadable: 'Not snapshotted (the original file could not be read; cannot be rewound)',
   notSnapshotDirectory: 'Not snapshotted (a directory, or reading failed)',
+  notSnapshotSymlink:
+    'Not snapshotted (this is a link; once deleted, rewinding does not bring it back, so recreate it by hand if needed)',
   tooLarge: 'File too large ({size} > {max})',
   noCheckpoint: 'The checkpoint does not exist',
   noCredential: 'Not written back: no reach credential from whoever is rewinding',

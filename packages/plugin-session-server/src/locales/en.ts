@@ -41,7 +41,7 @@ export default defineLocale<Source>()({
   rangeWait: 'Wait for messages and tasks to finish before rewinding',
   noChange: 'This session has no change to {path}',
   changeNoBackup:
-    'No backup of the content before the change (over the size limit, unreadable, or a directory), so no diff is shown',
+    'No backup of the content before the change (over the size limit, unreadable, a directory, or a link), so no diff is shown',
   changeNoLocalFiles: 'No reach service, so the current content of this file cannot be read',
   changeTooLarge: 'Too many lines were added or removed to list the diff',
   changeFileTooLarge: 'This file is now larger than {max} MB, so its content is not read and no diff is listed',

@@ -28,6 +28,7 @@ const SOURCE = {
   clearAllFailed: '{count, number} 个会话的检查点没删掉',
   notSnapshotUnreadable: '未快照（原文件读取失败，不可回滚）',
   notSnapshotDirectory: '未快照（目录或读取失败）',
+  notSnapshotSymlink: '未快照（这是链接：删掉的回滚不恢复，要的话手动建回）',
   tooLarge: '文件过大 ({size} > {max})',
   noCheckpoint: 'checkpoint 不存在',
   noCredential: '没有写回：没有回滚方的触及凭据',

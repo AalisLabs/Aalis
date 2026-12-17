@@ -230,7 +230,7 @@ describe('changes/file', () => {
     disk.set('/w/moved.txt', Buffer.from('o'));
     expect(await file('/w/big.txt')).toEqual({
       kind: 'unavailable',
-      reason: '没留改动前的备份（超过大小上限、读不出或是目录），看不了差异',
+      reason: '没留改动前的备份（超过大小上限、读不出、是目录或链接），看不了差异',
     });
     expect(await file('/w/locked.txt')).toEqual({
       kind: 'unavailable',

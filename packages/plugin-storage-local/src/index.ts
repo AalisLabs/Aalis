@@ -783,7 +783,7 @@ class LocalView implements LocalFiles {
       }
     }
     try {
-      await this.snapshot(source, 'rename', target);
+      await this.snapshot(source, 'rename', target, moving.isSymbolicLink());
       // Windows 上改名换不掉已有的目录：先删目录占位，从这里到改名之间别人在目标位置建出的东西让改名失败
       if (!recase && moving.isDirectory() && process.platform === 'win32') await rmdir(noFollow(target));
       // 空目录与文件的占位由改名原子地换掉
@@ -808,10 +808,10 @@ class LocalView implements LocalFiles {
 
   async delete(path: string): Promise<string> {
     const target = await landing(path);
-    await lstat(target);
+    const s = await lstat(target);
     await this.permit(target, true);
     await this.guard.check(target, 'write', true);
-    await this.snapshot(target, 'delete');
+    await this.snapshot(target, 'delete', undefined, s.isSymbolicLink());
     await removeTree(noFollow(target));
     this.logger.info(`storage.local.delete ${target}`);
     return target;
@@ -854,12 +854,17 @@ class LocalView implements LocalFiles {
 
   /**
    * 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断。交出这个视图，原内容经它读，
-   * 按这张凭据此刻的判定
+   * 按这张凭据此刻的判定；删除、移动的是链接本身时 symlink 为 true（视图读的是链接指到的内容）
    */
-  private async snapshot(path: string, op: 'write' | 'delete' | 'rename' | 'mkdir', toPath?: string): Promise<void> {
+  private async snapshot(
+    path: string,
+    op: 'write' | 'delete' | 'rename' | 'mkdir',
+    toPath?: string,
+    symlink?: boolean,
+  ): Promise<void> {
     // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
     // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
-    await this.services.get(checkpoint)?.beforeMutate(path, op, this, toPath);
+    await this.services.get(checkpoint)?.beforeMutate(path, op, this, toPath, symlink);
   }
 }
 

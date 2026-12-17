@@ -80,12 +80,15 @@ export interface CheckpointService {
    * files 是这次改动所经的视图，原内容经它读：先 stat（不存在时抛 code 为 ENOENT 的错）看大小与权限位，超过大小上限的不读内容；
    * 这一轮结束时也经它按流读改过的路径，记下回滚前要比的样子。
    * op='rename' 时必给 toPath：改动后的目标路径，回滚时据它把文件原路移回；别的 op 不给。
+   * symlink 为 true：path 此刻是符号链接，删除、移动的是链接本身（经 files 读到的是它指到的内容）。这时不备份内容：删掉的回滚
+   * 不恢复、计入 errors，移走的回滚时原路移回。没给时按经 files 读到的记。
    */
   beforeMutate(
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir',
     files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
     toPath?: string,
+    symlink?: boolean,
   ): Promise<void>;
   /**
    * 回滚某回合；回合 id 与 agent 的回合 id 相同。回滚文件（恢复、删除、移回）时，这一轮结束之后又被改过的路径（不分是谁改的）
@@ -162,7 +165,7 @@ export interface CheckpointChange {
   action: 'write' | 'write-new' | 'delete' | 'rename';
   /** rename 的目标路径；别的动作没有 */
   toPath?: string;
-  /** 改动前的内容：null 是改动前不存在，undefined 是没留备份（超过大小上限、读不出或是目录）；备份读不出时抛出 */
+  /** 改动前的内容：null 是改动前不存在，undefined 是没留备份（超过大小上限、读不出、是目录或链接）；备份读不出时抛出 */
   original(): Promise<Buffer | null | undefined>;
 }
 
