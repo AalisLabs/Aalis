@@ -37,7 +37,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { AVI, BMP, MP4, WAV } from '../fixtures/onebot-media.js';
-import { accountsReady, untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, startOneBotServer, untilDelivery as until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -219,15 +219,7 @@ async function boot(
   } = {},
 ) {
   const protocol = opts.protocol ?? 'v11';
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   const actions: Action[] = [];
   const heldReplies: Array<() => void> = [];
   /** 分块上传的各流：第一块带来的总块数与收下的块号 */

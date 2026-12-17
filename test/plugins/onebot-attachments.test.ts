@@ -27,7 +27,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { startOneBotServer, untilDelivery as until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -66,15 +66,7 @@ async function boot({
   const base = mkdtempSync(join(tmpdir(), 'aalis-onebot-attachments-'));
   cleanups.push(() => rmSync(base, { recursive: true, force: true }));
   const held = deferred();
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(resolve => server.once('listening', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>(resolve => {
-        for (const client of server.clients) client.terminate();
-        server.close(() => resolve());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   let socket: WsSocket | undefined;
   const actions: string[] = [];
   server.on('connection', ws => {

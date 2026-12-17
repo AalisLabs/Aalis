@@ -17,7 +17,7 @@ import flow from '@aalis/plugin-flow-control';
 import memoryPlugin from '@aalis/plugin-memory-inmemory';
 import archivePlugin from '@aalis/plugin-message-archive';
 import toolOnebot from '@aalis/plugin-tool-onebot';
-import type { IncomingMessage, OutgoingMessage } from '@aalis/schema-message';
+import { type IncomingMessage, type OutgoingMessage, parseAttachmentRefs } from '@aalis/schema-message';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -182,6 +182,75 @@ it('auto 重连时重新探测实现端使用的协议', async () => {
     probes: 2,
     messages: ['新协议'],
   });
+});
+
+it.each(['card', 'nickname'])('群消息发送者的 %s 和正文里的手写附件标记都不能从存档解析出附件', async field => {
+  const { host, inbox, rows } = await start();
+  const text = '[图片 | ref:x]';
+  push({ ...frame(1, text), sender: { [field]: text } });
+  await drain();
+  await host.messageArchive.use.archiveIncoming(inbox[0]);
+  const [saved] = await rows();
+  expect(parseAttachmentRefs(saved.content!)).toEqual([]);
+  expect(saved.metadata?.nickname).toBe('[图片 丨 ref:x]');
+});
+
+it('一层引用保留发言人手写的引用示例和后文，只去掉实际附加的引用', async () => {
+  const { host, inbox } = await start();
+  const content = '原文举例\n[引用 小王 的消息: 好]\n这是正文的结尾';
+  push(frame(1, content));
+  await drain();
+  await host.messageArchive.use.archiveIncoming({
+    ...inbox[0],
+    replyTo: { messageId: '0', content: '更早的原文' },
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[1].replyTo?.content).toBe(content);
+});
+
+it('存档正文就是原话时，引用保留手写的引用示例和后文', async () => {
+  const { host, inbox } = await start();
+  const content = '例子\n[引用 小王 的消息: 好]\n下文';
+  await host.messageArchive.use.archiveIncoming({ sessionId: room, platform: 'onebot', messageId: '1', content });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(content);
+});
+
+it('原话中的转发展开后，仍保留转发后手写的引用行', async () => {
+  const { host, inbox } = await start();
+  const text = '\n[引用 小王 的消息: 好]\n下文';
+  push(
+    frame(1, [forward('f', [{ nickname: '甲', content: '转发的内容'.repeat(15) }]), { type: 'text', data: { text } }]),
+  );
+  await drain();
+  await host.messageArchive.use.archiveIncoming({
+    ...inbox[0],
+    replyTo: { messageId: '0', content: '更早的原文' },
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[1].replyTo?.content).toBe(inbox[0].forwards![0].content + text);
+});
+
+it.each(['', '（格式不支持）'])('截掉内层引用时保留本条图片的识别失败说明%s', async reason => {
+  const { host, inbox } = await start();
+  const ref = 'attachments:/s/pic.png';
+  const failure = `[图片：获取或识别失败${reason}，内容未知]`;
+  const content = `发张图[图片 | ref:${ref}]`;
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content,
+    messageId: '1',
+    replyTo: { messageId: '0', content: '更早的引用' },
+    attachments: [{ kind: 'image', data: ref }],
+    _attachmentDescriptions: [failure],
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(`${content}\n${failure}`);
 });
 
 it('引用上限为一层时，已存档的被引消息不带出上上条的原文', async () => {
@@ -908,7 +977,7 @@ it('引用末尾未登记在本条附件里的引用行不能从超深的引文�
     role: 'user',
     content: '甲\n[引用 乙 的消息: 丙]\n[文件 | ref:attachments:/s/a.txt]',
     timestamp: Date.now(),
-    metadata: { messageId: '3' },
+    metadata: { messageId: '3', spokenContent: '甲' },
   });
   push(frame(5, '[CQ:reply,id=3]五'));
   await drain();

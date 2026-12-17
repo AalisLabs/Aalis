@@ -12,7 +12,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { startOneBotServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
@@ -80,15 +80,7 @@ it('onebot 的 WebSocket 经它的出口', async () => {
 });
 
 it('onebot 的附件下载经它的出口', async () => {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(resolve => server.once('listening', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>(resolve => {
-        for (const client of server.clients) client.terminate();
-        server.close(() => resolve());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   let socket: WsSocket | undefined;
   server.on('connection', ws => {
     socket = ws;

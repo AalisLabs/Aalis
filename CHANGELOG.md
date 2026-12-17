@@ -516,6 +516,10 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot 按取历史期间入档的实时消息时间排列后续补记。适配器截断嵌套引用时保留发言人手写的引用示例和本条附件的识别失败说明，群名片和昵称里的手写附件标记不会生成附件引用。
+- @aalis/plugin-adapter-onebot 在提及等标记前遇到选中的分隔符时照常分条。实现端先通过事件确认账号后，适配器会忽略连上时发出、返回账号与事件不符的查询应答，其他在途动作继续执行。
+- @aalis/plugin-tool-onebot 按转发编号查询时能看到其他适配器实例已存下的收件会话。按消息号取回语音失败时，工具报告实现端的换取错误、格式不支持或转码失败等具体原因。
+
 - @aalis/plugin-session-manager 删除父会话时等各级子会话清理完成，并发删除的失败由各自的调用报告。会话管理重载后，同一存储上的在途附件仍保留到交接完成。附件主名按 UTF-8 字节截断，元信息与本地写入的临时文件名也不超过 255 字节。
 - @aalis/plugin-gateway 在入站各相位取当前 agent，派发时服务下线会回复不可用，服务换人则交给当前提供者。
 - @aalis/plugin-session-server 上线时通过 agent 的空闲通知接手在跑的会话。范围回滚的空闲检查包括摘要里的全部后台工作。显示名变化时，列表同步更新各级子孙的路径。等待入口平台时会话被删除或替换，设置查询回 `not-found`。

@@ -281,7 +281,7 @@ describe('onebot：markup 的正文照旧解析', () => {
         { type: 'at', data: { qq: 1 } },
         { type: 'text', data: { text: '足够长' } },
       ],
-      [{ type: 'text', data: { text: '第二句也足够长的一段话。' } }],
+      [{ type: 'text', data: { text: '第二句也足够长的一段话' } }],
       [{ type: 'image', data: { file: `base64://${PNG.toString('base64')}` } }],
       [
         { type: 'reply', data: { id: 2 } },

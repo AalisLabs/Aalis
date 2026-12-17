@@ -86,7 +86,7 @@ export interface NormalizedNoticeEvent {
   targetId?: string;
   groupId?: string;
   /** 附加数据（如上传文件的信息等） */
-  data?: Record<string, unknown> & { fileId?: string };
+  data?: Record<string, unknown> & { fileId?: string; duration?: number };
 }
 
 interface NormalizedBaseRequestEvent {
@@ -183,6 +183,7 @@ export interface OneBotProtocol {
     fallbackSelfId: string,
     nicknameMap?: Pick<Map<string, string>, 'get'>,
     channelSelfId?: string,
+    detailType?: string,
   ): NormalizedMessageEvent | null;
 
   /** 解析元事件为标准化格式 */
@@ -565,9 +566,10 @@ export function messageEvent(
   }
   const sender = raw.sender as Record<string, unknown> | undefined;
   const { role, title } = memberInfo(parsed.detailType === 'group' ? sender : undefined);
+  const nickname = nameOf(sender?.card, sender?.nickname, v12 ? sender?.user_name : undefined);
   return {
     ...parsed,
-    nickname: nameOf(sender?.card, sender?.nickname, v12 ? sender?.user_name : undefined),
+    nickname: nickname && escapeMarkup(nickname),
     replyToMessageId,
     messageId: idOf(raw.message_id),
     userId: senderId(raw, parsed.detailType),

@@ -228,7 +228,7 @@ function extractNodeMeta(item: unknown): NodeMeta {
 /** 不展示的节点只登记随帧带来的各层转发，不拉取原文或附件。 */
 export function collectInlineIds(nodes: unknown[], ids: Set<string>): void {
   for (const node of nodes) {
-    for (const child of collectForwardSegments(extractNodeMeta(node).segments)) {
+    for (const child of collectForwardSegments(nodeParts(node).segments)) {
       ids.add(stripNul(child.id));
       for (const nested of child.inlineNodes ?? []) nodes.push(nested);
     }

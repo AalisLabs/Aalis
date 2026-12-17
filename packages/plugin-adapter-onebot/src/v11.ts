@@ -114,9 +114,9 @@ export class OneBotV11 implements OneBotProtocol {
     fallbackSelfId: string,
     nicknameMap?: Pick<Map<string, string>, 'get'>,
     channelSelfId?: string,
+    detailType = this.messageType(raw),
   ): NormalizedMessageEvent | null {
     const selfId = this.selfOf(raw) ?? fallbackSelfId;
-    const detailType = this.messageType(raw);
     if (detailType === undefined) return null;
     // 频道里的提及写的是频道成员 id，不是登录的 QQ 号
     const mentionSelfId = detailType === 'channel' ? channelSelfId : selfId;

@@ -96,8 +96,12 @@ async function start(
   } as never);
   host.provide.use(processService, {
     makeTempDir: async () => ({ uri: 'tmp:/audio', path: '/audio', cleanup: () => store.delete('tmp:/audio') }),
+    readExternalFile: async (path: string) => {
+      if (path !== 'file:///audio/file.mp3') throw new Error('未知音频路径');
+      return Buffer.from('abc');
+    },
     execFile: async () => {
-      expect(await store.readFile('tmp:/audio/in.bin', 'utf8')).toBe('abc');
+      if ((await store.readFile('tmp:/audio/in.bin', 'utf8')) !== 'abc') throw new Error('无法解码');
       await store.writeFile('tmp:/audio/out.wav', Buffer.alloc(300, 1));
     },
   } as never);
@@ -580,6 +584,45 @@ describe('按需取回 QQ 附件', () => {
     expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual([url]);
     expect(audio).toMatchObject({ kind: 'audio', name: 'v.amr' });
     expect(await store.readFile(audio.ref)).toEqual(Buffer.alloc(300, 1));
+  });
+
+  it.each([
+    [{ base64: 'YWJj' }, []],
+    [{ file: '/audio/file.mp3' }, []],
+    [{}, [url]],
+  ] as const)('按需取回语音按换取结果 %j 选来源，空结果使用段里的网址', async (data, downloads) => {
+    const { fetchUntrusted, store } = await start(undefined, action => {
+      if (action === 'get_msg') return ok(incoming(42, { message: `[CQ:record,file=a.amr,url=${url}]` }));
+      if (action === 'get_record') return ok(data);
+    });
+    const call = await recorder();
+    const audio = JSON.parse(await call(tool, args));
+    expect(await store.readFile(audio.ref)).toEqual(Buffer.alloc(300, 1));
+    expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual(downloads);
+  });
+
+  it.each([
+    ['voice.amr', /不支持换取语音/],
+    [undefined, /SILK/],
+  ] as const)('按需取回的原音为 SILK，报告换取或格式失败（文件名 %s）', async (file, reason) => {
+    const bytes = Buffer.concat([Buffer.from('#!SILK_V3'), Buffer.alloc(16)]);
+    const url = `data:audio/silk;base64,${bytes.toString('base64')}`;
+    const message = [{ type: 'record', data: { file, url } }];
+    await start(undefined, action => {
+      if (action === 'get_msg') return ok(incoming(42, { message }));
+      if (action === 'get_record') return { status: 'failed', retcode: 1404, wording: '不支持换取语音' };
+    });
+    const call = await recorder();
+    await expect(call(tool, args)).rejects.toThrow(reason);
+  });
+
+  it('按需取回语音时，原音转码失败与下载失败分开报告', async () => {
+    const { fetchUntrusted } = await start(undefined, action => {
+      if (action === 'get_msg') return ok(incoming(42, { message: `[CQ:record,url=${url}]` }));
+    });
+    fetchUntrusted.mockResolvedValueOnce(new Response('invalid'));
+    const call = await recorder();
+    await expect(call(tool, args)).rejects.toThrow('转码失败');
   });
 
   it('语音没有文件名时直接用段里的网址，换不出地址时也能用段里的网址', async () => {

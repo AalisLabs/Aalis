@@ -154,6 +154,8 @@ const SOURCE = {
   noMessageAttachments: '这条消息没有附件',
   attachmentOutOfRange: '附件序号超出范围，这条消息有 {count, number} 个附件',
   noAttachmentUrl: '实现端没有给出附件的下载地址，附件可能已经过期',
+  silkUnsupported: '不支持 SILK 语音转码',
+  audioTranscodeFailed: '语音转码失败',
   attachmentNotFetched: '附件下载失败，或超过按需取回上限 {max, number} 字节',
   notSentFrom: '从第 {from} 条起没发出',
   unconfirmedMessage: '消息（第 {n} 条）',

@@ -4,14 +4,14 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { type MessageArchiveService, messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import adapter from '../../packages/plugin-adapter-onebot/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
@@ -197,6 +197,29 @@ it('登录查询期间实时消息已入档，之前漏的消息仍要补回', a
   expect(await s.ids()).toEqual(['1', '2', '3']);
 });
 
+it.each([
+  0, 1,
+])('取历史期间入档的实时消息夹在同秒的补记之间，后一条晚一毫秒且交给存档的时间不超出当前时钟（经过 %i 毫秒）', async elapsed => {
+  const time = raw(2).time;
+  const at = time * 1000 + 800;
+  vi.useFakeTimers({ toFake: ['Date'], now: at });
+  const s = await boot();
+  const archive = s.app.bind({ services }).services.use.get(messageArchive) as Required<MessageArchiveService>;
+  const write = vi.spyOn(archive, 'backfillIncoming');
+  held.add(historyAction);
+  await s.login([]);
+  const sameSecond = [2, 3, 4].map(id => ({ ...raw(id), time }));
+  push(sameSecond[1]);
+  await tick();
+  expect((await s.history()).at(-1)?.timestamp).toBe(at);
+  vi.setSystemTime(at + elapsed);
+  answer(historyAction, { messages: [raw(1), ...sameSecond] });
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2', '3', '4']);
+  expect(write.mock.calls[0][1].map(entry => entry.at)).toEqual([time * 1000, at + elapsed]);
+  expect((await s.history()).slice(1).map(m => m.timestamp)).toEqual([time * 1000, at, at + 1]);
+});
+
 it('补完之后才收到同一条消息的实时帧，历史只留一条', async () => {
   const s = await boot();
   await s.login([raw(1), raw(2), raw(3)]);
@@ -333,6 +356,44 @@ it('只有 face 标记时去掉整个标记，不发字面标记', async () => {
   const s = await boot();
   await s.send('<face id="1"/>', { markup: true });
   expect(actions.filter(a => a.action === 'send_private_msg')).toHaveLength(0);
+});
+
+it.each(['', '30000'])('首条事件已确认账号，迟到的异号登录回执不改变路由或中断在途发送（配置账号 %s）', async id => {
+  const s = await boot('v11', [], id);
+  push({ ...raw(1), self_id: 30000 });
+  await tick();
+  expect(s.inbound[0].selfId).toBe('30000');
+  held.add('send_private_msg');
+  const pending = s.send('发给已确认账号的好友', { sessionId: 'onebot:30000:private:20000' });
+  await tick();
+  await s.login([]);
+  answer('send_private_msg', { message_id: 23 });
+  expect((await pending)?.ok).toBe(true);
+  held.delete('send_private_msg');
+  await s.send('仅发给查询回执所报账号的好友');
+  expect(actions.filter(a => a.action === 'send_private_msg')).toHaveLength(1);
+  expect(s.host.platform.list()[0].use.getSelfIdentity?.()?.selfId).toBe('30000');
+});
+
+it('事件确认账号后，同号的登录应答仍会补齐昵称', async () => {
+  const s = await boot('v11', [], '');
+  push(raw(1));
+  await s.login([]);
+  expect(s.host.platform.list()[0].use.getSelfIdentity?.()?.nickname).toBe('甲');
+});
+
+it('已确认账号后心跳发起的查询可以确认换号，换号前的查询不能覆盖昵称', async () => {
+  const s = await boot('v11', []);
+  heartbeat(true);
+  await tick();
+  const [first, second] = actions.filter(a => a.action === 'get_login_info');
+  push({ echo: second.echo, status: 'ok', retcode: 0, data: { user_id: 30000 } });
+  await tick();
+  const identity = () => s.host.platform.list()[0].use.getSelfIdentity?.();
+  expect(identity()?.selfId).toBe('30000');
+  push({ echo: first.echo, status: 'ok', retcode: 0, data: { user_id: 30000, nickname: '过期昵称' } });
+  await tick();
+  expect(identity()?.nickname).toBeUndefined();
 });
 
 it('重连后应向实现端重新取账号信息，以当前登录号发送', async () => {

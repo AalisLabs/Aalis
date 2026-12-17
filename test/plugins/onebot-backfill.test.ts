@@ -18,7 +18,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { startOneBotServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
 import { fixedRef, PNG_BYTES, ref } from '../fixtures/service-ref.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
@@ -123,15 +123,7 @@ async function boot(opts: {
   archive?: false;
   account?: string;
 }) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   const requests: Array<{ action: string; params: Raw }> = [];
   let selfInfos = 0;
   server.on('connection', ws => {

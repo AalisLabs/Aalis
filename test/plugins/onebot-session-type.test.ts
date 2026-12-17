@@ -11,7 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, startOneBotServer, until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
@@ -32,15 +32,7 @@ afterEach(async () => {
 
 /** 假实现端 + onebot 适配器 + 会话管理；push 推一个原始事件，等它进了 inbound:message */
 async function boot(protocol: 'v11' | 'v12') {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(resolve => server.once('listening', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>(resolve => {
-        for (const client of server.clients) client.terminate();
-        server.close(() => resolve());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   let socket: WsSocket | undefined;
   const actions: string[] = [];
   server.on('connection', ws => {

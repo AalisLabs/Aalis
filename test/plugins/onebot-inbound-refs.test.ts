@@ -27,7 +27,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryReadStream } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, startOneBotServer, untilDelivery as until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -105,15 +105,7 @@ async function boot(
     fetchMaxBytes?: number;
   } = {},
 ) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   const actions: string[] = [];
   const requests: Array<{ action: string; params: Record<string, unknown> }> = [];
   let socket: WsSocket | undefined;

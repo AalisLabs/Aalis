@@ -343,16 +343,15 @@ describe('forward-expand: 条目记下收到它的会话', () => {
 
   it('读取转发期间另一会话完成登记，等待读取的一方也能取得最新收件记录', async () => {
     const { mem } = await inMemory();
-    const gate = deferred();
-    vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async () => {
-      await gate.promise;
-      return undefined;
-    });
+    const saved = { sessionIds: [P], savedAt: Date.now() };
+    await mem.saveMetadata(NS, 'F-read', saved);
+    const gate = deferred<typeof saved>();
+    vi.spyOn(mem, 'getMetadata').mockReturnValueOnce(gate.promise);
     const expander = expanderOn(mem);
     const reading = expander.getOrLoadForward('F-read');
     await expander.expandForwards(null, [{ type: 'forward', data: { id: 'F-read' } }], G, noForwardMedia);
-    gate.resolve();
-    expect((await reading)?.sessionIds).toEqual([G]);
+    gate.resolve(saved);
+    expect((await reading)?.sessionIds).toEqual([P, G]);
     await expander.settled();
   });
 
@@ -389,18 +388,21 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     expect((await mem.getMetadata(NS, 'F-s'))?.sessionIds).to.have.members([P, G]);
   });
 
-  it('关掉展开的、顶层获取失败的：只记下收到它的会话，写进持久化层；别的会话再收到时补上', async () => {
+  it('关掉展开或顶层获取失败只记收件，按编号查询能看到另一实例的登记', async () => {
     const { mem } = await inMemory();
     const off = expanderOn(mem, { ...CFG, enabled: false });
-    await off.expandForwards(null, [{ type: 'forward', data: { id: 'F-off' } }], P, noForwardMedia);
-    await off.expandForwards(null, [{ type: 'forward', data: { id: 'F-off' } }], G, noForwardMedia);
+    const forward = [{ type: 'forward', data: { id: 'F-off' } }];
+    await off.expandForwards(null, forward, P, noForwardMedia);
+    await off.settled();
+    const other = expanderOn(mem, { ...CFG, enabled: false });
+    await other.expandForwards(null, forward, G, noForwardMedia);
+    await other.settled();
     onlyReceipts(await off.getOrLoadForward('F-off')).to.have.members([P, G]);
     const failing = expanderOn(mem, CFG, async () => {
       throw new Error('<占位原话>');
     });
     await failing.expandForwards(null, [{ type: 'forward', data: { id: 'F-fail' } }], P, noForwardMedia);
     expect(await failing.getOrLoadForward('F-fail')).toEqual({ sessionIds: [P] });
-    await new Promise(resolve => setImmediate(resolve));
     expect((await expanderOn(mem).getOrLoadForward('F-off'))?.sessionIds).to.have.members([P, G]);
     expect(await expanderOn(mem).getOrLoadForward('F-fail'), '新实例从持久化层读回').toEqual({ sessionIds: [P] });
   });

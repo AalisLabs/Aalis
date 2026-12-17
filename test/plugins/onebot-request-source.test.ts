@@ -10,7 +10,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { startOneBotServer, until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -30,15 +30,7 @@ afterEach(async () => {
 
 describe('plugin-adapter-onebot：请求事件的系统通知', () => {
   it('好友申请、入群邀请、加群申请都带 source=onebot-request 发出；content 照旧，text 是不带工具用法的那句', async () => {
-    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-    await new Promise<void>(r => server.once('listening', r));
-    cleanups.push(
-      () =>
-        new Promise<void>(r => {
-          for (const c of server.clients) c.terminate();
-          server.close(() => r());
-        }),
-    );
+    const server = await startOneBotServer(cleanups);
     let socket: WsSocket | undefined;
     server.on('connection', ws => {
       socket = ws;

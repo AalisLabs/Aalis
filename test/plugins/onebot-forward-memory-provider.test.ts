@@ -10,7 +10,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer } from '../fixtures/onebot-ws.js';
+import { startOneBotServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -91,15 +91,7 @@ function database() {
  * 内嵌一段合并转发（展开不用拉取）；inbound 是适配器交出的入站；getForward 与工具一样经平台调 get_forward_msg 按 id 取转发
  */
 async function boot(db: ReturnType<typeof database>) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   let loggedIn = false;
   server.on('connection', ws => {
     ws.on('message', raw => {

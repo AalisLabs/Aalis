@@ -336,7 +336,7 @@ export function inlineMarkupMedia(
     const address = String(segment.data.url);
     try {
       // 按网址解析得出 http、https 的才下载：不计首尾空白、不分大小写
-      const url = URL.canParse(address) ? new URL(address) : undefined;
+      const url = URL.parse(address);
       if (!url || !/^https?:$/.test(url.protocol)) throw new TextError(t('notUrl'));
       const { file, uploadExt } = fromBytes(type, await download(url.href));
       if (uploadExt !== undefined) throw new TextError(t('cannotInline', { format: uploadExt }));

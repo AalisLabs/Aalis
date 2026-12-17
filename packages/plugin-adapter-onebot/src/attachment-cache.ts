@@ -19,7 +19,9 @@ import { type AttachmentInput, inlineBase64 } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
+import type { TextRef } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
+import { t } from './texts.js';
 
 /** 存一份附件进会话附件、交回它的存储地址 */
 export type StoreAttachment = (file: AttachmentInput) => Promise<string>;
@@ -98,7 +100,7 @@ async function loadAttachmentBuffer(
 
 /**
  * 下载单个附件，必要时转码，经 store 落盘并返回存储地址。name 是可选的原文件名。取不到内容、格式不支持、超过 maxBytes 或转码
- * 失败时返回 null。中止、临时目录创建或清理失败、store 写入异常向调用方传播。
+ * 失败时返回 null。按需取回时通过 audioFailure 告知格式或转码错误。中止、临时目录创建或清理失败、store 写入异常向调用方传播。
  * - audio：先 ffmpeg → 16kHz mono WAV，再入库（用户期望转码后存储，方便后续 LLM 反复分析；同时避免下游每次重转码）。
  * - 其他 kind：原样落盘，扩展名由会话附件按内容判出。
  */
@@ -113,6 +115,7 @@ export async function cacheOneAttachment(
   maxBytes: number,
   logger: { warn: (msg: string) => void },
   signal: AbortSignal,
+  audioFailure?: (reason: TextRef) => void,
 ): Promise<string | null> {
   const buf =
     typeof source === 'string' ? await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal) : source;
@@ -123,11 +126,13 @@ export async function cacheOneAttachment(
     // 子进程+临时目录。入站路径正常经 get_record 先转 mp3 不会走到这；走到这的是
     // get_record 失败或转发内语音。转发节点的语音只取段里的网址，没有网址只写「[语音]」。
     if (format?.format === 'SILK') {
+      audioFailure?.(t('silkUnsupported'));
       logger.warn(`OneBot 音频为 SILK 格式（ffmpeg 不支持），跳过转码保留原 URL (size=${buf.byteLength}B)`);
       return null;
     }
     const wav = await transcodeAudioBufferToWav(proc, storage, buf, signal);
     if (!wav) {
+      audioFailure?.(t('audioTranscodeFailed'));
       logger.warn(`OneBot 音频转 WAV 失败 (in=${format?.ext ?? 'bin'}, size=${buf.byteLength}B)，保留原 URL`);
       return null;
     }

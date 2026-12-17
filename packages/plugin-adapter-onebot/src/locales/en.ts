@@ -157,6 +157,8 @@ export default defineLocale<Source>()({
   noMessageAttachments: 'This message has no attachments',
   attachmentOutOfRange: 'Attachment index out of range. The total number of attachments is {count, number}.',
   noAttachmentUrl: 'The OneBot implementation gave no download URL. The attachment may have expired.',
+  silkUnsupported: 'SILK audio transcoding is not supported',
+  audioTranscodeFailed: 'Audio transcoding failed',
   attachmentNotFetched: 'The download failed or the attachment exceeds the on-demand limit of {max, number} bytes',
   notSentFrom: 'Not sent from message {from} onward',
   unconfirmedMessage: 'message {n}',

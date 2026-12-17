@@ -112,10 +112,10 @@ function parseForwardConfig(fwdRaw: ConfigOf<typeof configSchema>['forward']): F
     maxDepth: Math.max(1, Math.floor(fwdRaw.maxDepth)),
     maxNodesPerLevel: Math.max(1, Math.floor(fwdRaw.maxNodesPerLevel)),
     imageRecognitionConcurrency: Math.max(1, Math.floor(fwdRaw.imageRecognitionConcurrency)),
-    recognitionMaxItems: Math.max(0, Math.floor(fwdRaw.recognitionMaxItems)),
+    recognitionMaxItems: Math.floor(fwdRaw.recognitionMaxItems),
     summarize: fwdRaw.summarize,
     summaryMaxChars: Math.max(80, Math.floor(fwdRaw.summaryMaxChars)),
-    summaryInputLimit: Math.max(0, Math.floor(fwdRaw.summaryInputLimit)),
+    summaryInputLimit: Math.floor(fwdRaw.summaryInputLimit),
     summaryPrompt: fwdRaw.summaryPrompt,
   };
 }
@@ -604,7 +604,7 @@ export function splitMessageByPunctuation(content: string, patterns: string[]): 
   if (lastIdx < content.length) tokens.push({ type: 'text', value: content.slice(lastIdx) });
 
   // 拆分正则：每个模式独立 lookbehind，用 | 合并
-  const splitRegex = new RegExp(patterns.map(p => `(?<=${escapeForRegex(p)})`).join('|'));
+  const splitRegex = new RegExp(patterns.map(p => `(?<=${escapeForRegex(p)})`).join('|'), 'g');
 
   const pieces: string[] = [];
   let current = '';
@@ -613,14 +613,17 @@ export function splitMessageByPunctuation(content: string, patterns: string[]): 
       current += token.value;
       continue;
     }
-    const parts = token.value.split(splitRegex);
-    for (let i = 0; i < parts.length; i++) {
-      current += parts[i];
-      if (i < parts.length - 1 && current.trim()) {
+    // 文字段末尾也可能是分条位置，紧随其后的标签归下一条。
+    let start = 0;
+    for (const { index } of token.value.matchAll(splitRegex)) {
+      current += token.value.slice(start, index);
+      start = index;
+      if (current.trim()) {
         pieces.push(current);
         current = '';
       }
     }
+    current += token.value.slice(start);
   }
   if (current.trim()) pieces.push(current);
 
@@ -737,9 +740,8 @@ function runAdapter(caps: Caps): void {
   const sessionFiles = caps.attachments.use;
   const connections: OneBotConnectionConfig[] = cfg.connections;
   for (const conn of connections) {
-    if (!URL.canParse(conn.url) || !['ws:', 'wss:'].includes(new URL(conn.url).protocol)) {
-      throw configError(t('badUrl'));
-    }
+    const url = URL.parse(conn.url);
+    if (!url || !['ws:', 'wss:'].includes(url.protocol)) throw configError(t('badUrl'));
   }
 
   // 消息分条配置
@@ -1183,6 +1185,8 @@ function runAdapter(caps: Caps): void {
             [WellKnownMetadataKeys.UserId]: rawUserId,
             [WellKnownMetadataKeys.Nickname]: rawNickname,
             [WellKnownMetadataKeys.SenderLabel]: label,
+            [WellKnownMetadataKeys.SpokenContent]: spoken,
+            [WellKnownMetadataKeys.Attachments]: attachments,
           } = archived.metadata ?? {};
           const userId = rawUserId != null ? String(rawUserId) : undefined;
           const nickname = rawNickname != null ? String(rawNickname) : undefined;
@@ -1190,10 +1194,18 @@ function runAdapter(caps: Caps): void {
           let body = stripSenderPrefix(archived.content ?? '', typeof label === 'string' ? label : undefined);
           // 存档已把更早的引用拼在正文后面。只保留剩余层数和本条自己的附件行。
           const remaining = maxReplyDepth - seen.size;
-          const replies = body.matchAll(/\n\[(?:引用|该引用消息又引用) [^\n]*? 的消息: /g);
-          const cut = Array.from(replies)[remaining];
+          const replies = /\n\[(?:引用|该引用消息又引用) [^\n]*? 的消息: /g;
+          // 原话中的转发占位在存档里已展开，用每段的结束标签和紧跟的原话对齐。
+          const [head, ...tails] = (typeof spoken === 'string' ? spoken : body).split(
+            /<forward id="[^"]+">\[合并转发消息\]/,
+          );
+          replies.lastIndex = head.length;
+          for (const tail of tails) {
+            const at = body.indexOf(tail, replies.lastIndex);
+            replies.lastIndex = at < 0 ? body.length : at + tail.length;
+          }
+          const cut = Array.from(body.matchAll(replies))[remaining];
           if (cut) {
-            const attachments = archived.metadata?.[WellKnownMetadataKeys.Attachments];
             let end = body.length;
             let own = end;
             // 描述位按附件顺序追加，可以跨行。语音转写有时只在正文里，附件只记了种类和地址。
@@ -1205,6 +1217,7 @@ function runAdapter(caps: Caps): void {
               const desc = att?.description;
               const text = desc && att.kind === 'image' ? `[图片描述] ${desc}` : desc;
               if (ref && ref.ref === att?.ref && formatAttachmentRef(ref) === line) end = start;
+              else if (/^\[(?:图片|音频|视频|文件)：获取或识别失败(?:（.*）)?，内容未知\]$/.test(line)) end = start;
               else if (typeof text === 'string' && text && body.endsWith(`\n${text}`, end)) end -= text.length + 1;
               else if (att?.kind === 'audio') {
                 const voice = body.lastIndexOf('\n[音频] ', start);
@@ -1535,7 +1548,6 @@ function runAdapter(caps: Caps): void {
       const check = accountGuard(state);
       const id = String(params.id ?? '');
       if (id) {
-        // 内存缓存，落空再读持久化层（重启后场景）
         const entry = await getOrLoadForward(id);
         // 没有媒体的展开结果各会话共用，工具核对收件会话后读取。
         if (entry?.fullText !== undefined) return { __aalisForwardEntry: true, ...entry };
@@ -1571,13 +1583,12 @@ function runAdapter(caps: Caps): void {
     sessionId: string,
     kind: MessageAttachment['kind'],
     name: string | undefined,
-    source: Promise<string>,
+    { url, error }: { url: string; error?: Error },
     signal?: AbortSignal,
   ): Promise<string> {
     const stop = signal ? AbortSignal.any([lifecycle.use.signal, signal]) : lifecycle.use.signal;
-    const url = await source;
     stop.throwIfAborted();
-    if (!url) throw new TextError(t('noAttachmentUrl'));
+    if (!url) throw error ?? new TextError(t('noAttachmentUrl'));
     const ref = await cacheOneAttachment(
       storage,
       proc,
@@ -1592,8 +1603,11 @@ function runAdapter(caps: Caps): void {
       fetchMaxBytes,
       logger.use,
       stop,
+      reason => {
+        error ??= new TextError(reason);
+      },
     );
-    if (!ref) throw new TextError(t('attachmentNotFetched', { max: fetchMaxBytes }));
+    if (!ref) throw error ?? new TextError(t('attachmentNotFetched', { max: fetchMaxBytes }));
     return ref;
   }
 
@@ -1694,7 +1708,8 @@ function runAdapter(caps: Caps): void {
       if (!event?.attachments) throw new TextError(t('noMessageAttachments'));
       const att = event.attachments[index];
       if (!att) throw new TextError(t('attachmentOutOfRange', { count: event.attachments.length }));
-      const ref = await storeFetched(sessionId, att.kind, att.name, attachmentSource({ state }, event, att), signal);
+      const source = await attachmentSource({ state }, event, att);
+      const ref = await storeFetched(sessionId, att.kind, att.name, source, signal);
       return { ref, kind: att.kind, name: att.name ?? att.kind };
     },
 
@@ -1705,7 +1720,8 @@ function runAdapter(caps: Caps): void {
       file: { groupId: string; fileId: string; busid?: number; name: string },
       signal?: AbortSignal,
     ): Promise<string> {
-      return storeFetched(sessionId, 'file', file.name, fileUrl(connectionAs(selfId), file), signal);
+      const url = await fileUrl(connectionAs(selfId), file);
+      return storeFetched(sessionId, 'file', file.name, { url }, signal);
     },
 
     /** 处理账号 selfId 收到的好友请求：approve=true 同意，remark 为备注（同意时有效）。没有这条申请、连接不可用时抛错 */
@@ -2076,8 +2092,10 @@ function runAdapter(caps: Caps): void {
     if (!current() || (state.selfId && state.selfNickname)) return;
     try {
       const action = state.protocol.getSelfInfoAction();
+      const confirmed = state.accountConfirmed;
       const selfInfo = state.protocol.parseSelfInfo(await sendAction(state, action, {}));
-      if (!current()) return;
+      // 查询期间事件已首次确认账号，异号应答不能推翻这次确认。
+      if (!current() || (!confirmed && state.accountConfirmed && selfInfo.userId !== state.selfId)) return;
       // 换号时由新账号的初始化查询昵称，未登录的应答不提供昵称。
       if (!selfInfo.userId || takeAccount(state, selfInfo.userId, 'login') || !selfInfo.nickname) return;
       state.selfNickname = selfInfo.nickname;
@@ -2179,20 +2197,19 @@ function runAdapter(caps: Caps): void {
     if (state.unsupported.has(action)) return false;
     const unseen = (id: string) => !received.has(messageKey(sessionId, id));
     const known = new Map<string, number | undefined>();
-    const liveAt = new Map<string, number | undefined>();
     let previousAt = -Infinity;
-    // 实时写入的各条不挤掉断线前的历史窗口
-    let liveCount = 0;
-    for (const owner of live.values()) if (owner === sessionId) liveCount++;
-    const recent = await caps.memory.use.getFullHistory(sessionId, BACKFILL_KNOWN_WINDOW + liveCount);
+    // 实时写入的各条不挤掉断线前的历史窗口。
+    function recentHistory() {
+      let liveCount = 0;
+      for (const owner of live.values()) if (owner === sessionId) liveCount++;
+      return caps.memory.use.getFullHistory(sessionId, BACKFILL_KNOWN_WINDOW + liveCount);
+    }
+    const recent = await recentHistory();
     let remaining = BACKFILL_KNOWN_WINDOW;
     for (let i = recent.length - 1; i >= 0; i--) {
       const m = recent[i];
       const id = m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined;
-      if (id != null && live.has(messageKey(sessionId, String(id)))) {
-        liveAt.set(String(id), m.timestamp);
-        continue;
-      }
+      if (id != null && live.has(messageKey(sessionId, String(id)))) continue;
       if (id != null) known.set(String(id), m.timestamp);
       if (--remaining === 0) break;
     }
@@ -2295,13 +2312,11 @@ function runAdapter(caps: Caps): void {
         for (let i = landed.length - 1; i >= 0; i--) if (!unseen(landed[i].message.messageId!)) landed.splice(i, 1);
       };
       let truncated = false;
+      const order: string[] = [];
       for await (const { event, id, at } of candidates()) {
+        order.push(id);
         dropReceived();
-        if (!unseen(id)) {
-          const floor = liveAt.get(id);
-          if (floor !== undefined) for (const item of landed) item.at = Math.max(item.at, floor + 1);
-          continue;
-        }
+        if (!unseen(id)) continue;
         // 补满了、更早的还有要补的
         if (landed.length === BACKFILL_LIMIT) {
           truncated = true;
@@ -2335,14 +2350,35 @@ function runAdapter(caps: Caps): void {
       if (stopped) return false;
       dropReceived();
       // 按从早到晚交出、交给存档：同一秒里的几条按交来的先后排
-      const entries: Array<{ message: IncomingMessage; at: number }> = [];
+      const entries = new Map<string, { message: IncomingMessage; at: number }>();
       for (const { message, at, upload } of landed.reverse()) {
         // 这个会话领了收据之后删过的不交出，存下的附件随之删掉
-        if (unseen(message.messageId as string) && (await upload.handOver(message))) entries.push({ message, at });
+        const id = message.messageId!;
+        if (unseen(id) && (await upload.handOver(message))) entries.set(id, { message, at });
       }
-      // 最后一页回来、落盘完之前停下的（多半是换了号：之后回的不一定是这个账号看到的）同样不写
+      // 取历史和落盘期间也可能有实时消息入档。交接完成后统一按它们的实存时间排后续补记。
+      const liveAt = new Map<string, number>();
+      if (entries.size && order.some(id => !unseen(id))) {
+        for (const m of await recentHistory()) {
+          const id = m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined;
+          if (id != null && m.timestamp !== undefined) liveAt.set(String(id), m.timestamp);
+        }
+      }
       if (!going()) return false;
-      const fresh = entries.filter(({ message }) => unseen(message.messageId!));
+      const fresh = [];
+      const now = Date.now();
+      for (const id of order.reverse()) {
+        if (!unseen(id)) {
+          previousAt = Math.max(previousAt, liveAt.get(id) ?? -Infinity);
+          continue;
+        }
+        const entry = entries.get(id);
+        if (!entry) continue;
+        // 入档时间不能晚于当前时钟。同一毫秒内的各条由存档按交接顺序错开。
+        entry.at = Math.min(now, Math.max(entry.at, previousAt + 1));
+        previousAt = entry.at;
+        fresh.push(entry);
+      }
       if (fresh.length === 0) return true;
       const text = truncated ? t('backfillTruncated', { limit: BACKFILL_LIMIT }) : undefined;
       const notice = text && {
@@ -2352,12 +2388,7 @@ function runAdapter(caps: Caps): void {
         text,
         platform: PLATFORM,
       };
-      // 实时存档用到达时间，可能晚于同一秒内下一条消息的发送时间。
-      for (const entry of fresh) {
-        entry.at = Math.max(entry.at, previousAt + 1);
-        previousAt = entry.at;
-        rememberId(backfilled, messageKey(sessionId, entry.message.messageId!));
-      }
+      for (const { message } of fresh) rememberId(backfilled, messageKey(sessionId, message.messageId!));
       try {
         await write(sessionId, fresh, notice);
       } catch (err) {
@@ -2399,13 +2430,13 @@ function runAdapter(caps: Caps): void {
     on: AttachmentConnection,
     event: NormalizedMessageEvent,
     att: NonNullable<NormalizedMessageEvent['attachments']>[number],
-  ): Promise<string> {
+  ): Promise<{ url: string; error?: OneBotActionError }> {
     if (att.kind === 'file' && !att.url) {
       att.url = await receivedFileUrl(on, event.detailType, event.groupId, idOf(att.segment.data.file_id));
     }
     const fileRef = att.name;
     // v12 的语音没有 name，也没有 get_record 动作。
-    if (att.kind !== 'audio' || !fileRef) return att.url;
+    if (att.kind !== 'audio' || !fileRef) return { url: att.url };
     try {
       const data = (await sendAction(on.state, 'get_record', { file: fileRef, out_format: 'mp3' }, on.epoch)) as
         | { file?: string; url?: string; base64?: string }
@@ -2414,14 +2445,15 @@ function runAdapter(caps: Caps): void {
         `OneBot get_record 完成 (file=${fileRef}, ` +
           `kind=${data?.base64 ? 'base64' : data?.url ? 'url' : data?.file ? 'file' : 'empty'})`,
       );
-      if (data?.base64) return `data:audio/mpeg;base64,${data.base64}`;
-      if (data?.url) return String(data.url);
-      if (data?.file) return `file://${data.file}`;
+      if (data?.base64) return { url: `data:audio/mpeg;base64,${data.base64}` };
+      if (data?.url) return { url: String(data.url) };
+      if (data?.file) return { url: `file://${data.file}` };
     } catch (err) {
-      if (on.epoch === undefined && !att.url && err instanceof OneBotActionError) throw err;
+      // 原网址仍可用时继续转码，取不回时把实现端的原话交给工具。
+      if (on.epoch === undefined && err instanceof OneBotActionError) return { url: att.url, error: err };
       logger.use.debug(`OneBot get_record 转换失败 (file=${fileRef}): ${err}`);
     }
-    return att.url;
+    return { url: att.url };
   }
 
   class UnsupportedActionError extends TextError {}
@@ -2490,7 +2522,7 @@ function runAdapter(caps: Caps): void {
     const localPaths: (string | null)[] = await Promise.all(
       atts.map(async att => {
         try {
-          const source = await attachmentSource(on, event, att);
+          const { url: source } = await attachmentSource(on, event, att);
           if (!source) return null;
           const landed = await cacheOneAttachment(
             storage,
@@ -2580,8 +2612,8 @@ function runAdapter(caps: Caps): void {
     reportedSelfId: string | undefined,
   ): void {
     // 认不出消息类型的不猜：缺省成私聊会把群里的话交进发言人的私聊
-    const type = protocol.messageType(raw);
-    if (type === undefined) {
+    const sessionType = protocol.messageType(raw);
+    if (sessionType === undefined) {
       logger.use.warn(
         `OneBot[${protocol.version}] 消息事件没有认得出的消息类型，丢弃: message_type=${String(raw.message_type ?? raw.detail_type)}`,
       );
@@ -2589,22 +2621,20 @@ function runAdapter(caps: Caps): void {
     }
     // 从 sender 信息累积昵称缓存（在解析消息前，以便 at 标签能查到昵称）
     const sender = (raw.sender ?? raw.user) as Record<string, unknown> | undefined;
-    const user = senderId(raw, type);
+    const user = senderId(raw, sessionType);
     const group = idOf(raw.group_id);
-    const rawUserId = user && nicknameKey(group, user);
-    if (rawUserId && sender) {
-      const nick = nameOf(sender.card, sender.nickname);
-      if (nick) {
-        // 软上限 FIFO：满了且是新键就淘汰最早一个（Map 按插入序），防无界增长
-        if (nicknameCache.size >= NICKNAME_CACHE_MAX && !nicknameCache.has(rawUserId)) {
-          nicknameCache.delete(nicknameCache.keys().next().value!);
-        }
-        nicknameCache.set(rawUserId, nick);
+    const nick = user && sender && nameOf(sender.card, sender.nickname);
+    if (nick) {
+      const key = nicknameKey(group, user);
+      // 软上限 FIFO：满了且是新键就淘汰最早一个（Map 按插入序），防无界增长
+      if (nicknameCache.size >= NICKNAME_CACHE_MAX && !nicknameCache.has(key)) {
+        nicknameCache.delete(nicknameCache.keys().next().value!);
       }
+      nicknameCache.set(key, nick);
     }
 
-    const fallbackSelfId = state.selfId ?? 'unknown';
-    const event = protocol.parseMessageEvent(raw, fallbackSelfId, namesIn(group), state.selfTinyId);
+    const { selfId = 'unknown', selfTinyId } = state;
+    const event = protocol.parseMessageEvent(raw, selfId, namesIn(group), selfTinyId, sessionType);
     if (!event) {
       // 解析器把消息丢弃（通常是文本为空），打日志暴露原始段类型以便诊断
       const segs = Array.isArray(raw.message)
@@ -2628,7 +2658,6 @@ function runAdapter(caps: Caps): void {
     }
 
     // 类型名原样带出实现端给的消息类型：声明里没有的（如 v11 的 guild 里 channel 之外的子类型）由会话管理按多方记下并告警
-    const sessionType = event.detailType;
     if (sessionType === 'channel' && (!event.guildId || !event.channelId)) return;
     const groupId = sessionType === 'channel' ? `${event.guildId}:${event.channelId}` : event.groupId;
     if ((sessionType === 'private' && !event.userId?.trim()) || (sessionType === 'group' && !groupId?.trim())) return;
@@ -2738,34 +2767,39 @@ function runAdapter(caps: Caps): void {
       `OneBot[${protocol.version}] 请求事件: ${requestLabel}, userId=${req.userId}, groupId=${requestGroupId}`,
     );
 
+    // 只有申请加入群的通知投到群里，好友申请与入群邀请都交到私聊。
+    const deliver = (content: string, text: () => TextRef, failure: string, groupId?: string) => {
+      const target = groupId === undefined ? { sessionType: 'private' } : { sessionType: 'group', groupId };
+      const sessionId = roomOf(req.selfId, { ...target, userId: req.userId });
+      deliverInOrder(
+        'inbound',
+        sessionId,
+        failure,
+        async () => () =>
+          events.use.emit('inbound:message', {
+            content,
+            text: text(),
+            sessionId,
+            platform: 'onebot',
+            selfId: req.selfId,
+            userId: req.userId,
+            ...target,
+            source: REQUEST_SOURCE,
+          }),
+      );
+    };
+
     if (req.requestType === 'friend') {
       // 存储待处理的好友请求 flag
       pendingFriendRequests.set(friendRequestKey(req.selfId, req.userId), req.flag);
 
-      // 将请求包装为合成消息，交由 agent 决策（以私聊会话形式发送）
-      const sessionId = roomOf(req.selfId, { sessionType: 'private', userId: req.userId });
       const commentPart = req.comment ? `，验证信息："${escapeMarkup(req.comment)}"` : '';
       const content = `[系统通知] 用户 ${req.userId} 向我发出了好友申请${commentPart}。请决定是否同意，调用 onebot_handle_friend_request 工具处理（user_id="${req.userId}"）。`;
       const text = req.comment
         ? t('friendRequestWithComment', { user: req.userId, comment: req.comment })
         : t('friendRequest', { user: req.userId });
 
-      deliverInOrder(
-        'inbound',
-        sessionId,
-        '请求事件处理失败',
-        async () => () =>
-          events.use.emit('inbound:message', {
-            content,
-            text,
-            sessionId,
-            platform: 'onebot',
-            selfId: req.selfId,
-            userId: req.userId,
-            sessionType: 'private',
-            source: REQUEST_SOURCE,
-          }),
-      );
+      deliver(content, () => text, '请求事件处理失败');
     } else {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
@@ -2773,53 +2807,22 @@ function runAdapter(caps: Caps): void {
       const commentPart = req.comment ? `，备注："${escapeMarkup(req.comment)}"` : '';
       const said = { user: req.userId, group: req.groupId };
 
-      let content: string;
       if (req.subType === 'invite') {
-        content = `[系统通知] 用户 ${req.userId} 邀请我加入${groupPart}${commentPart}。请决定是否接受邀请，调用 onebot_handle_group_invite 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
-      } else {
-        // sub_type === 'add': 有人申请加入 bot 管理的群（bot 是管理员）
-        const gsId = roomOf(req.selfId, { sessionType: 'group', groupId: req.groupId });
-        content = `[系统通知] 用户 ${req.userId} 申请加入${groupPart}${commentPart}。请决定是否同意，调用 onebot_approve_join_request 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
-        deliverInOrder(
-          'inbound',
-          gsId,
-          '群申请事件处理失败',
-          async () => () =>
-            events.use.emit('inbound:message', {
-              content,
-              text: req.comment
-                ? t('joinRequestWithComment', { ...said, comment: req.comment })
-                : t('joinRequest', said),
-              sessionId: gsId,
-              platform: 'onebot',
-              selfId: req.selfId,
-              userId: req.userId,
-              sessionType: 'group',
-              groupId: req.groupId,
-              source: REQUEST_SOURCE,
-            }),
+        const content = `[系统通知] 用户 ${req.userId} 邀请我加入${groupPart}${commentPart}。请决定是否接受邀请，调用 onebot_handle_group_invite 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
+        deliver(
+          content,
+          () => (req.comment ? t('groupInviteWithComment', { ...said, comment: req.comment }) : t('groupInvite', said)),
+          '邀请事件处理失败',
         );
-        return;
+      } else {
+        const content = `[系统通知] 用户 ${req.userId} 申请加入${groupPart}${commentPart}。请决定是否同意，调用 onebot_approve_join_request 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
+        deliver(
+          content,
+          () => (req.comment ? t('joinRequestWithComment', { ...said, comment: req.comment }) : t('joinRequest', said)),
+          '群申请事件处理失败',
+          req.groupId,
+        );
       }
-
-      // 被邀请入群：以私聊形式通知（bot 还没在群里，无法发群消息）
-      const sessionId = roomOf(req.selfId, { sessionType: 'private', userId: req.userId });
-      deliverInOrder(
-        'inbound',
-        sessionId,
-        '邀请事件处理失败',
-        async () => () =>
-          events.use.emit('inbound:message', {
-            content,
-            text: req.comment ? t('groupInviteWithComment', { ...said, comment: req.comment }) : t('groupInvite', said),
-            sessionId,
-            platform: 'onebot',
-            selfId: req.selfId,
-            userId: req.userId,
-            sessionType: 'private',
-            source: REQUEST_SOURCE,
-          }),
-      );
     }
   }
 
@@ -2881,7 +2884,7 @@ function runAdapter(caps: Caps): void {
       if (notice.groupId) {
         const isLift = notice.noticeType === 'group_member_unban' || notice.subType === 'lift_ban';
         const isSelf = notice.userId === notice.selfId;
-        const duration = Number(notice.data?.duration ?? 0);
+        const duration = notice.data?.duration ?? 0;
         const operatorId = notice.data?.operatorId as string | undefined;
         // 自己被禁言/解禁：先按群记下，再找会话（找或建抛错时记录照样改了）。时长未知时按 60s 兜底
         const untilTs = !isLift && duration > 0 ? Date.now() + duration * 1000 : 0;

@@ -20,6 +20,16 @@ export const { WebSocketServer } = createRequire(
   new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
 )('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
+export async function startOneBotServer(cleanups: Array<() => void | Promise<void>>): Promise<WsServer> {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  cleanups.push(async () => {
+    for (const client of server.clients) client.terminate();
+    await new Promise<void>(resolve => server.close(resolve));
+  });
+  return server;
+}
+
 /** 装着的 QQ 连接都已由实现端报出账号：在这之前发消息、做动作按连接不可用拒 */
 export function accountsReady(app: App): boolean {
   const connections = app

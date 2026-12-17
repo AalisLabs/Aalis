@@ -9,7 +9,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, untilDelivery as until, WebSocketServer } from '../fixtures/onebot-ws.js';
+import { accountsReady, startOneBotServer, untilDelivery as until } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -30,15 +30,7 @@ afterEach(async () => {
 
 /** 假实现端 + 开着分条（切点只有句号、不延迟）的 onebot 适配器；send 交出一条出站消息并等它投递完 */
 async function boot(protocol: 'v11' | 'v12') {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   const sendAction = protocol === 'v11' ? 'send_group_msg' : 'send_message';
   const actions: Array<{ action: string; params: Record<string, unknown> }> = [];
   let messageId = 100;

@@ -91,9 +91,10 @@ export class OneBotV12 implements OneBotProtocol {
     raw: OneBotRawEvent,
     fallbackSelfId: string,
     nicknameMap?: Pick<Map<string, string>, 'get'>,
+    _channelSelfId?: string,
+    detailType = this.messageType(raw),
   ): NormalizedMessageEvent | null {
     const selfId = this.selfOf(raw) ?? fallbackSelfId;
-    const detailType = this.messageType(raw);
     if (detailType === undefined) return null;
     const message = Array.isArray(raw.message) ? raw.message : [];
     // 优先使用消息段生成富文本，回退到 alt_message（它是用户的字，与文字段同样转义）

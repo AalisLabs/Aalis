@@ -101,7 +101,7 @@ interface ForwardExpanderDeps<TState> {
 }
 
 interface ForwardExpander<TState> {
-  /** 取收到过的转发条目（展开了的带展开结果）：先查内存缓存，落空再读持久化层并回填缓存；没收到过的没有 */
+  /** 取收到过的转发条目（展开了的带展开结果）：按持久化条目查各实例的收件会话；没收到过的没有 */
   getOrLoadForward(id: string): Promise<ForwardEntry | undefined>;
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
@@ -199,7 +199,7 @@ function pendingForward(id: string): ForwardedChat {
  *   3) 展开随 inbound:message 的 forwards 交出，存档拼回正文里占位的位置，随历史归档进入向量库，被语义召回。
  * 每个收到的转发 id（不论展开没展开）都在同一份缓存里记下收到它的会话，工具取原文时按它们过取用判定。
  *
- * 内存缓存 1h TTL；持久化由 memory metadata 兜底。
+ * 展开结果在内存缓存 1 小时，按编号查收件时读取 memory 元数据。
  */
 export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>): ForwardExpander<TState> {
   const {
@@ -216,7 +216,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     attachmentMaxBytes,
     signal,
   } = deps;
-  const forwardCache = new Map<string, { entry: ForwardEntry; expiresAt: number }>();
+  type Cached = { entry: ForwardEntry; expiresAt: number; writing?: Promise<void> };
+  const forwardCache = new Map<string, Cached>();
   /** 在后台写的转发原文（持久化与过期清理）：本插件关闭时等它们落定 */
   const persisting = new Set<Promise<void>>();
   let generation = 0;
@@ -237,7 +238,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
   function setCachedForward(id: string, entry: ForwardEntry, expiresAt = Infinity) {
     const now = Date.now();
-    const cached = { entry, expiresAt: Math.min(now + FORWARD_CACHE_TTL_MS, expiresAt) };
+    const cached: Cached = { entry, expiresAt: Math.min(now + FORWARD_CACHE_TTL_MS, expiresAt) };
     forwardCache.set(id, cached);
     for (const [k, v] of forwardCache) if (v.expiresAt < now) forwardCache.delete(k);
     return cached;
@@ -289,10 +290,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     return clearing;
   }
 
-  /**
-   * 缓存未命中或合并写入时从持久化层加载。展开过的条目没记会话或记坏了的，会话按空的算：取用判定判不出；没记嵌套的按没有。没展开
-   * 过的条目只有会话，会话为空的按没收到过
-   */
+  /** 只读有效期内的条目。缺少收件会话时，展开结果按空会话列表判定取用，纯收件记录按没收到过处理。 */
   async function loadPersistedForward(store: MemoryService, id: string) {
     const strings = (value: unknown) =>
       Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
@@ -307,26 +305,26 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       entry = { ...(data as unknown as ForwardExpansion), nested: strings(data.nested), sessionIds };
     } else {
       if (!sessionIds.length) return undefined;
-      entry = { sessionIds, views: data.views as ForwardEntry['views'] };
+      entry = data.views ? { sessionIds, views: data.views as ForwardEntry['views'] } : { sessionIds };
     }
     return { entry, expiresAt };
   }
 
   async function getOrLoadForward(id: string): Promise<ForwardEntry | undefined> {
     if (clearing) await clearing;
-    const cached = getCachedForward(id);
-    if (cached) return cached;
     const started = generation;
+    await forwardCache.get(id)?.writing;
+    const cached = getCachedForward(id);
+    if (obsolete(started) || !memory.present) return cached;
     const persisted = await loadPersistedForward(memory.use, id).catch((err: unknown) => {
       logger.debug(`forward metadata 读取失败 id=${id}: ${err}`);
       return undefined;
     });
     if (obsolete(started)) return undefined;
     const current = getCachedForward(id);
-    if (current) return current;
-    // 读取只回填内存，保留持久化条目的保存时刻。
-    if (persisted) setCachedForward(id, persisted.entry, persisted.expiresAt);
-    return persisted?.entry;
+    if (current !== cached) return current;
+    // 没存成的只在内存里有
+    return persisted ? setCachedForward(id, persisted.entry, persisted.expiresAt).entry : cached;
   }
 
   /** 只把本次收件与本会话的展开合入各自的最新记录，其他会话的视图以各自存储里的为准。 */
@@ -351,6 +349,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       local.entry = saved;
       await sweepPersisted(store);
     }).catch((err: unknown) => logger.debug(`forward metadata 持久化失败 id=${id}: ${err}`));
+    local.writing = work;
     persisting.add(work);
     void work.then(() => persisting.delete(work));
   }
@@ -425,8 +424,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * rkey 短时效，识别队列可能排几分钟到几小时，排到时地址可能已经失效。
    * 落盘失败回退原始 src（识别侧自行再试），渲染时不带引用。
    * 阶段二：模型识别（识别信号量 = imageRecognitionConcurrency，本机视觉产能有限，
-   * 转发批量识别是后台工作，靠低并发给实时入站识别让行）。图与视频的画面按 media 的后台识别（这个会话的后台识图模型，
-   * 关了生成描述、后台识图或看图方式不识别时不识别、只写引用）；识别失败的只写引用、记一条 warn。
+   * 转发批量识别是后台工作，靠低并发给实时入站识别让行）。图片按会话的后台识图设置处理，视频按视频识别模式和
+   * 可用模型处理。识别失败的只写引用、记一条 warn。
    * 识别共用 media 的一条消息的识别上限（recognitionTimeoutMs，从造这个解析器算，一次 expandForwards 一个）：这条消息交出之前
    * 同一会话后到的都等它，识别卡住不能一直挡着。到时还在识别的不再等（不理会中止信号的也不等）、交给它的信号随之断开，还没轮到的不再开始，都按
    * 识别失败处理，warn 写识别超时。
@@ -545,7 +544,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const stopped = () => obsolete(started);
     // 先登记收件。
     async function receive(id: string) {
-      const entry = await getOrLoadForward(id);
+      const entry = getCachedForward(id) ?? (await getOrLoadForward(id));
       if (!stopped()) remember(id, sessionId);
       return entry;
     }

@@ -8,7 +8,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, startOneBotServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
@@ -29,15 +29,7 @@ afterEach(async () => {
 
 /** 启动 onebot 适配器连上假的实现端，记忆后端用给定的替身，推一条带内嵌合并转发的私聊消息；交回 app */
 async function receiveForward(memoryDouble: Record<string, unknown>): Promise<App> {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   const actions: string[] = [];
   let socket: WsSocket | undefined;
   server.on('connection', ws => {

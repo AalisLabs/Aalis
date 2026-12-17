@@ -10,7 +10,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, startOneBotServer, until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -116,15 +116,7 @@ type Profile = Record<string, unknown> | 'unsupported' | 'loggedOut';
  */
 async function boot(opts: { profile: Profile; protocol?: 'v11' | 'v12' }) {
   const protocol = opts.protocol ?? 'v11';
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   let socket: WsSocket | undefined;
   const actions: Array<{ action: string; params: Record<string, unknown> }> = [];
   let seq = 100;

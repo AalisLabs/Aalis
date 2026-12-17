@@ -14,7 +14,7 @@ import { type Message, WellKnownMetadataKeys } from '../../packages/schema-messa
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer } from '../fixtures/onebot-ws.js';
+import { startOneBotServer } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -153,15 +153,7 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 8000): Promise
  * 那条通知；rewrites 是收到的 memory:messages-rewritten
  */
 async function boot(before: (store: MemoryService) => Promise<void>) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   server.on('connection', ws => {
     ws.on('message', buf => {
       const req = JSON.parse(buf.toString()) as { echo?: string };

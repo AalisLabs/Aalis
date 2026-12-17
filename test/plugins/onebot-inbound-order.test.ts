@@ -15,7 +15,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { startOneBotServer, untilDelivery as until, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -72,15 +72,7 @@ async function boot({
   /** 给了：登记成媒体服务（合并转发里的媒体由它识别） */
   mediaService?: Partial<MediaService>;
 } = {}) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
+  const server = await startOneBotServer(cleanups);
   const actions: string[] = [];
   /** 实现端收到的各次请求：动作名与它点名的账号 */
   const asked: string[] = [];

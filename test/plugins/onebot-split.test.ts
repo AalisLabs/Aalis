@@ -6,13 +6,12 @@ import { splitMessageByPunctuation } from '../../packages/plugin-adapter-onebot/
 // ════════════════════════════════════════════════════════════
 
 describe('splitMessageByPunctuation 保护 XML 标记', () => {
-  it('不切碎 <at id=..> 提及（昵称含逗号）', () => {
+  it('句号紧挨提及时分条，提及昵称里的逗号不拆', () => {
     const pieces = splitMessageByPunctuation(
       '这是一段足够长的开头文字。<at id="123">张三，李四</at>这是足够长的结尾文字',
       ['。', '，'],
     );
-    expect(pieces.some(p => p.includes('<at id="123">张三，李四</at>'))).toBe(true);
-    expect(pieces.some(p => /<at id="123">张三$/.test(p))).toBe(false); // 无半截标记
+    expect(pieces).toEqual(['这是一段足够长的开头文字', '<at id="123">张三，李四</at>这是足够长的结尾文字']);
   });
 
   it('不切碎 <at self id=..>', () => {
