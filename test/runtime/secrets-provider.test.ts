@@ -59,20 +59,39 @@ describe('createFsSecretsProvider', () => {
     expect(() => provider.save?.({ k: 'new' })).not.toThrow();
   });
 
-  it('YAML 警告（把 !xxx 当成标签）只记错误码与行列，不经 process.emitWarning 把原文打到 stderr', () => {
+  it('值是认不出的标签（`k: !xxx`，yaml 会丢掉标签、读成空串）：不收这份文件，报错只给错误码与行列，不经 process.emitWarning 把原文打到 stderr', () => {
     const emitted: unknown[] = [];
     const original = process.emitWarning;
     process.emitWarning = ((warning: unknown) => void emitted.push(warning)) as typeof process.emitWarning;
+    let thrown: Error | undefined;
     try {
       writeFileSync(file, 'k: !sk-LEAK-PLACEHOLDER\n');
-      const { values } = createFsSecretsProvider(file, secretsLogger);
-      expect(values).toEqual({ k: '' });
+      createFsSecretsProvider(file, secretsLogger);
+    } catch (e) {
+      thrown = e as Error;
     } finally {
       process.emitWarning = original;
     }
     expect(emitted).toEqual([]);
-    expect(warns).toHaveLength(1);
-    expect(warns[0]).toMatch(/^密钥文件有可疑写法：TAG_RESOLVE_FAILED（第 1 行第 \d+ 列）$/);
+    expect(thrown?.message).toMatch(/: TAG_RESOLVE_FAILED \(line 1, column \d+\)$/);
+    expect(thrown?.message).not.toContain('LEAK');
+    expect(warns).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe('k: !sk-LEAK-PLACEHOLDER\n');
+  });
+
+  it('不改变读到的值的 YAML 警告（不认识的指令）只记错误码与行列，照常读入，不经 process.emitWarning 把原文打到 stderr', () => {
+    const emitted: unknown[] = [];
+    const original = process.emitWarning;
+    process.emitWarning = ((warning: unknown) => void emitted.push(warning)) as typeof process.emitWarning;
+    try {
+      writeFileSync(file, '%sk-LEAK-PLACEHOLDER x\n---\nk: v\n');
+      const { values } = createFsSecretsProvider(file, secretsLogger);
+      expect(values).toEqual({ k: 'v' });
+    } finally {
+      process.emitWarning = original;
+    }
+    expect(emitted).toEqual([]);
+    expect(warns).toEqual(['密钥文件有可疑写法：BAD_DIRECTIVE（第 1 行第 1 列）']);
   });
 
   it('以集合作键（`[sk-…]: x`）：toJS 的告警同样不经 process.emitWarning 把键的原文打到 stderr', () => {

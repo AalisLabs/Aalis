@@ -77,9 +77,11 @@ function english(text: string | TextRef): string {
 }
 
 /**
- * 解析 YAML 文本：错误抛出，警告（例如把 `!xxx` 当成标签、值变成空）记一行错误码与行列。不用 yaml 的 parse()：
- * 它把警告连同原文经 process.emitWarning 打到 stderr。toJS() 遇到以集合作键时同样会这样打（不进 doc.warnings），
- * logLevel 设为 error 关掉。
+ * 解析 YAML 文本：错误抛出，警告记一行错误码与行列。不用 yaml 的 parse()：它把警告连同原文经 process.emitWarning 打到
+ * stderr。toJS() 遇到以集合作键时同样会这样打（不进 doc.warnings），logLevel 设为 error 关掉。
+ *
+ * 认不出的标签（没加引号、以 `!` 开头的值就是）yaml 只给警告：丢掉标签照读，后面没写值的读成空串。照收的话之后整份落盘
+ * 就把原文写没了，同文档收不下的别的标签一样当写坏抛出。
  *
  * 写成整数、超出能精确表示范围的数同样当写坏抛出（说法里点名键路径与行列，不带值）：照双精度数读会被舍入成最接近的那个，
  * 之后整份落盘就把舍入后的数写回文件。整数交给 yaml 按它自己的规则读成 BigInt（各版本的进制、下划线分组这些写法都由它认），
@@ -90,7 +92,10 @@ function parseYamlText(text: string, label: string, logger: Logger): unknown {
   const lineCounter = new LineCounter();
   const doc = parseDocument(text, { logLevel: 'error', lineCounter, intAsBigInt: true });
   if (doc.errors.length > 0) throw doc.errors[0];
-  for (const warning of doc.warnings) logger.warn(`${label}有可疑写法：${toSource(describeYamlError(warning))}`);
+  for (const warning of doc.warnings) {
+    if (warning.code === 'TAG_RESOLVE_FAILED') throw warning;
+    logger.warn(`${label}有可疑写法：${toSource(describeYamlError(warning))}`);
+  }
   visit(doc, {
     Scalar(_key, node, ancestors) {
       const exact = node.value;

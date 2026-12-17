@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { NO_NOTES } from '../fixtures/app.js';
 import { atomicWrite, quiet, settle, waitFor } from '../helpers/fs-watch.js';
 
 const hub = new LogHub();
@@ -129,6 +130,33 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     atomicWrite(file, 'logLevel: info\napiKey: >- sk-LEAK-abc123\n');
     expect(await waitFor(() => warns.some(w => w.includes('解析失败')))).toBe(true);
     expect(warns.find(w => w.includes('解析失败'))).not.toContain('sk-LEAK');
+  });
+
+  it('值是认不出的标签（没加引号、以 ! 开头，yaml 会丢掉标签、读成空串）：启动拒启，运行中不投递，之后的保存拒写、盘上原文还在；报错只给错误码与行列', async () => {
+    writeFileSync(file, 'token: !tok-LEAK-000\nplugins: {}\n', 'utf-8');
+    let thrown: Error | undefined;
+    try {
+      createFsYamlConfigProvider(file, configLogger);
+    } catch (e) {
+      thrown = e as Error;
+    }
+    expect(thrown?.message).toMatch(/: TAG_RESOLVE_FAILED \(line 1, column \d+\)$/);
+    expect(thrown?.message).not.toContain('LEAK');
+
+    writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
+    const received: unknown[] = [];
+    unwatch = provider.watch?.(cfg => received.push(cfg)) ?? null;
+    await settle();
+    const edited = 'logLevel: info\ntoken: !tok-LEAK-000\nplugins: {}\n';
+    atomicWrite(file, edited);
+    expect(await waitFor(() => warns.some(w => w.includes('解析失败')))).toBe(true);
+    expect(warns.find(w => w.includes('解析失败'))).toMatch(/TAG_RESOLVE_FAILED（第 2 行第 \d+ 列）$/);
+    expect(warns.join('\n')).not.toContain('LEAK');
+    await quiet();
+    expect(received).toHaveLength(0);
+    expect(() => provider.save?.({ logLevel: 'info', plugins: {} }, NO_NOTES)).toThrow();
+    expect(readFileSync(file, 'utf-8')).toBe(edited);
   });
 
   it('启动时裸标量：响亮拒启，不进 core 摊字符', () => {

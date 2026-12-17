@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/runtime（破坏性）：`aalis.config.yaml` 与 `secrets.yaml` 里 YAML 认不出的标签（`!xxx`；没加引号、以 `!` 开头的值就是）按文件格式有误处理：启动时拒绝启动，运行中这次变更不生效、之后的保存拒写，报错给错误码 `TAG_RESOLVE_FAILED` 与行列，不带原文。原先只记一条警告、照读（丢掉标签，后面没写值的读成空串），宿主下一次保存就把文件里的原文换成读到的值。要当字符串的值加上引号。
 - @aalis/core、@aalis/runtime：配置的热重载在冷启动一开始、发现插件之前就接上，原先等首批插件都起完才接。启动途中手改 `aalis.config.yaml` 或 `secrets.yaml`：插件登记之前改的，首批按改后的那一份登记；登记之后改的当场按新内容重载，不等启动完。原先这份修改要等启动完才读进来，有插件的初始化一直不返回时就一直不生效。
 - @aalis/core（破坏性）、@aalis/runtime：宿主的装配进了 @aalis/core 的 `createHost(platform)`：配置文档与 `host-config`、插件发现与 `plugin-source`、登记前的配置同步与热重载、点出慢插件、停机与重启的受理、读日志的交接，先后固定。平台交来 `HostPlatform`（`config`、`logger`、`loader`，可选的 `configSync`、`logs`、`restart`、`exit`、`addDirectory`），交回 `Host`（`app`、`start()`、`shutdown()`）；给了 `logs`、`restart`、`exit` 才提供 `host-logs`、`host-restart`、`host-shutdown`。`start` 改为经它装配。包根不再导出 `createConfigStore`、`ConfigStore`、`Persisted`、`installHostConfig`、`withPluginConfigSync`、`syncPluginDefaults`、`handleConfigChanged`、`installConfigHotReload`、`alignConfigFile`、`describeConfig`、`createPluginDiscovery`、`PluginDiscovery`、`PluginDiscoveryOptions`、`reportSlowPlugins`、`stopWithin`；新导出 `createHost` 与类型 `Host`、`HostPlatform`、`HostLogSource`、`RestartStrategy`、`PluginSourceDriver`。自己装配的宿主改为给出平台项、调 `createHost`。
 - @aalis/runtime（破坏性）：不再导出 `createHostRestart`、`createHostLogs`（受理重启与日志的交接在 @aalis/core 的 `createHost` 里），类型 `RestartStrategy` 改从 `@aalis/core` 引。`RestartStrategy.restart` 收到的参数多一个 `signal`（宿主开始停机时断开），`RespawnOptions.signal` 与 `createServiceRestartStrategy` 的 `hooks.signal` 去掉：信号随每次 `restart` 交来。
