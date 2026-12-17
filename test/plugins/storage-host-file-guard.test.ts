@@ -128,6 +128,14 @@ describe('storage-local 宿主控制文件兜底', () => {
     await expect(storage.mkdir('workspace:/home/secrets.yaml')).rejects.toThrow('密钥文件');
   });
 
+  it('控制文件不在时：按文件系统的规则折叠后同名的写法（ſ、ﬁ）也不许建', async () => {
+    rmSync(join(home, 'secrets.yaml'));
+    rmSync(join(home, 'aalis.config.yaml'));
+    await expect(storage.writeFile('workspace:/home/ſecrets.yaml', 'x')).rejects.toThrow('密钥文件');
+    await expect(storage.writeFile('workspace:/home/aalis.conﬁg.yaml', 'x')).rejects.toThrow('主配置');
+    await expect(storage.writeFile('workspace:/home/aaliſ.config.yaml', 'x')).rejects.toThrow('主配置');
+  });
+
   it('密钥文件不在时，往它的位置写也拒（按真实路径比）', async () => {
     rmSync(join(home, 'secrets.yaml'));
     await expect(storage.writeFile('workspace:/home/secrets.yaml', 'x')).rejects.toThrow('密钥文件');

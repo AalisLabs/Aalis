@@ -42,7 +42,7 @@ const SOURCE = {
   inboundDescription: '各个监听端口先按这里核对请求的主机名与来源，再做各自的认证。',
   allowedHostsLabel: '主机白名单',
   allowedHostsDescription:
-    '经反向代理或域名访问时，浏览器地址栏里的主机名，不带协议与端口。IP 地址、localhost 与监听地址不用加。',
+    '经反向代理或域名访问时，浏览器地址栏里的主机名，不带协议与通配符；带了端口的比对时不看端口。IP 地址、localhost 与监听地址不用加。',
   listenBeyondLoopbackLabel: '允许监听本机以外的地址',
   listenBeyondLoopbackDescription:
     '关着时各个监听端口只能绑本机回环地址（127.0.0.1、::1、localhost），把监听地址改成 0.0.0.0 或局域网地址的会被拒绝、不监听。打开之后主机名与来源的核对照旧。',
@@ -50,7 +50,7 @@ const SOURCE = {
   badCidr: '{entry} 不是网段：写成「地址/前缀长度」或单个地址，IPv4 或 IPv6，例如 100.64.0.0/10、fd00::/8',
   badPort: '{entry} 不是端口：写 1 到 65535 的整数，例如 443',
   badTrustedHost: '{entry} 不是主机名或 IP 地址：不带协议、端口、路径与通配符',
-  badAllowedHost: '{entry} 不是主机名：只写主机名，不带协议、用户名与路径',
+  badAllowedHost: '{entry} 不是主机名：只写主机名，不带协议、用户名、路径与通配符',
   invalidUrl: '{url} 不是网址。',
   protocolNotAllowed: '只能取 http 与 https 的网址，收到的是 {protocol}。',
   portNotAllowed: '拒绝访问端口 {port}：不在只允许的端口里。',

@@ -53,7 +53,6 @@ function proxyEgress(name: string, { address, username, password }: ProxySpec): 
     url,
     route: {
       kind: 'proxy',
-      protocol: 'http',
       host: bareHost(address.hostname),
       port,
       ...(username ? { username } : {}),

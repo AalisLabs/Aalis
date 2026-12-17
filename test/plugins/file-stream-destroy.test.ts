@@ -10,8 +10,8 @@ import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/f
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 
-// file_search 与按行范围的 file_read 读到末尾、提前停下或中途抛错时，读流都关掉：按行切分的生成器在自己的 finally 里关读流，
-// 每种停下方式都经过它。
+// file_search 与按行范围的 file_read 读到末尾、提前停下或中途抛错时，读流都关掉：按行切分的生成器用 for await 读，读完、
+// 提前退出与抛错时 for await 都关掉读流。file_search 按批匹配，一批到行数上限或够上扫描预算就交给匹配，停下之后不再往下读。
 
 let base: string;
 let opened: Readable[];
@@ -93,5 +93,23 @@ describe('读流在各种停下方式下都关掉', () => {
     expect(JSON.stringify(r)).toContain('hit 1');
     expect(opened.length).toBe(1);
     expect(opened.every(s => s.destroyed)).toBe(true);
+  });
+});
+
+describe('file_search 按批匹配：停下之后不再往下读', () => {
+  const bytesRead = () => (opened[0] as unknown as { bytesRead: number }).bytesRead;
+
+  it('命中数到上限：一批到 256 行就交给匹配，不读到扫描预算', async () => {
+    writeFileSync(join(base, 'e.txt'), Array.from({ length: 20_000 }, (_, i) => `hit ${i}`).join('\n'));
+    const r = await call('file_search', { path: 'e.txt', pattern: 'hit', maxResults: 1 });
+    expect(r).toMatchObject({ matchCount: 1, truncated: true, nextStartLine: 2 });
+    expect(bytesRead()).toBeLessThan(16 * 1024);
+  });
+
+  it('长行够上扫描预算：这一批不凑满 256 行就交给匹配', async () => {
+    writeFileSync(join(base, 'f.txt'), Array.from({ length: 300 }, () => 'x'.repeat(3000)).join('\n'));
+    const r = await call('file_search', { path: 'f.txt', pattern: 'nothing', maxSearchBytes: 4096 });
+    expect(r).toMatchObject({ matchCount: 0, truncated: true, nextStartLine: 3 });
+    expect(bytesRead()).toBeLessThan(64 * 1024);
   });
 });

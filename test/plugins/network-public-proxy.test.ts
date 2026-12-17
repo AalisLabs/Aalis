@@ -1,5 +1,5 @@
-import { createServer, request, type Server } from 'node:http';
-import { type AddressInfo, createServer as createNetServer, type Socket } from 'node:net';
+import { createServer, type IncomingHttpHeaders, request, type Server } from 'node:http';
+import { type AddressInfo, connect, createServer as createNetServer, type Socket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
@@ -259,5 +259,236 @@ describe('地址与关闭', () => {
     await closed;
     await expect(connectVia(first, '192.0.2.1:443')).rejects.toThrow(/ECONNREFUSED/);
     expect(proxy.hits).toEqual([]);
+  });
+});
+
+/**
+ * 127.0.0.1 上只说原始字节的目标：收到第一段数据后交给 on。open 是此刻开着的连接，用例结束时都断开；allowHalfOpen 为真时收到对方
+ * 的结束后仍可接着写
+ */
+async function rawTarget(
+  on: (socket: Socket) => void,
+  allowHalfOpen = false,
+): Promise<{ port: number; open: Set<Socket> }> {
+  const open = new Set<Socket>();
+  const server = createNetServer({ allowHalfOpen }, socket => {
+    open.add(socket);
+    socket.on('close', () => open.delete(socket));
+    socket.on('error', () => {});
+    socket.once('data', () => on(socket));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  closers.push(async () => {
+    for (const socket of open) socket.destroy();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  return { port: (server.address() as AddressInfo).port, open };
+}
+
+/** 本机回环直连的代理（「只放行公网地址」关着） */
+async function loopbackProxy(): Promise<{ app: App; host: string; port: number }> {
+  const app = await world({ policy: { blockPrivate: false } });
+  const { hostname, port } = new URL(await (await networkFor(app, 'browser')).publicProxy());
+  return { app, host: hostname, port: Number(port) };
+}
+
+const until = async (done: () => boolean, ms: number) => {
+  for (const start = Date.now(); !done() && Date.now() - start < ms; ) await new Promise(r => setTimeout(r, 20));
+  return done();
+};
+
+describe('连接的收尾', () => {
+  it('绝对地址形式的请求：目标发了一半正文就断开，客户端随之断开，不一直等', async () => {
+    const proxy = await loopbackProxy();
+    const target = await rawTarget(socket => {
+      socket.write('HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n0123456789');
+      setTimeout(() => socket.destroy(), 50);
+    });
+    const outcome = await new Promise<string>(resolve => {
+      const req = request(
+        { host: proxy.host, port: proxy.port, path: `http://127.0.0.1:${target.port}/`, agent: false },
+        res => {
+          res.on('data', () => {});
+          res.on('error', () => {});
+          res.on('close', () => resolve(`closed complete=${res.complete}`));
+        },
+      );
+      req.on('error', err => resolve(`error ${err.message}`));
+      req.end();
+      setTimeout(() => {
+        resolve('still waiting');
+        req.destroy();
+      }, 2000);
+    });
+    expect(outcome).toBe('closed complete=false');
+  });
+
+  it('隧道：目标发完就关时，客户端照样收齐；之后客户端再发的照读丢掉，等它结束才关，不留下连接', async () => {
+    const proxy = await loopbackProxy();
+    const size = 8 * 1024 * 1024;
+    const target = await rawTarget(socket => socket.end(Buffer.alloc(size, 'a')));
+    // 进程里开着的 TCP 连接数：前面用例留下的关完之后从 0 数起
+    const tcp = () => process.getActiveResourcesInfo().filter(kind => kind === 'TCPSocketWrap').length;
+    await until(() => tcp() === 0, 1500);
+    const before = tcp();
+    const head = 'HTTP/1.1 200 Connection Established\r\n\r\n'.length;
+    let got = -head;
+    const errors: string[] = [];
+    // 收到对方的结束后还能接着写：看代理这一侧是结束了（照读）还是拆掉了（再写就被重置）
+    const client = connect({ host: proxy.host, port: proxy.port, allowHalfOpen: true });
+    client.on('error', err => errors.push(err.message));
+    client.on('data', chunk => {
+      got += chunk.length;
+    });
+    const ended = new Promise<void>(resolve => client.once('end', () => resolve()));
+    const closed = new Promise<void>(resolve => client.once('close', () => resolve()));
+    // 先不读：写往客户端的数据积在代理那一侧
+    client.pause();
+    client.write(`CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: x\r\n\r\nGO`);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    client.resume();
+    await ended;
+    expect(got).toBe(size);
+    client.write('MORE');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    client.write('MORE');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(errors).toEqual([]);
+    client.end();
+    await closed;
+    expect(errors).toEqual([]);
+    expect(await until(() => tcp() === before, 1500), '代理两侧的连接都关了').toBe(true);
+  }, 30_000);
+
+  it('隧道：客户端先结束、随后断开，代理往它写出错时到目标的连接随之断开，目标还在发也不留着', async () => {
+    const proxy = await loopbackProxy();
+    // 目标收到对方的结束后照样一直往回发，从不结束
+    const target = await rawTarget(socket => {
+      const timer = setInterval(() => socket.write(Buffer.alloc(1024, 'x')), 10);
+      socket.once('close', () => clearInterval(timer));
+    }, true);
+    const client = connect({ host: proxy.host, port: proxy.port });
+    client.on('error', () => {});
+    client.on('data', () => {});
+    client.write(`CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: x\r\n\r\nGO`);
+    expect(await until(() => target.open.size === 1, 1500)).toBe(true);
+    client.end();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(target.open.size).toBe(1);
+    client.destroy();
+    expect(await until(() => target.open.size === 0, 1500)).toBe(true);
+  });
+
+  it('绝对地址形式的请求：目标回完不关连接、客户端也还连着时，到目标的连接照样关掉', async () => {
+    const proxy = await loopbackProxy();
+    const target = await rawTarget(socket =>
+      socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok'),
+    );
+    const client = connect({ host: proxy.host, port: proxy.port });
+    client.on('error', () => {});
+    let text = '';
+    client.setEncoding('utf8');
+    client.on('data', chunk => {
+      text += chunk;
+    });
+    client.write(
+      `GET http://127.0.0.1:${target.port}/ HTTP/1.1\r\nHost: 127.0.0.1:${target.port}\r\nConnection: keep-alive\r\n\r\n`,
+    );
+    expect(await until(() => text.endsWith('ok'), 1500)).toBe(true);
+    expect(await until(() => target.open.size === 0, 1500)).toBe(true);
+    client.destroy();
+  });
+
+  it('转给目标的请求去掉逐跳的头（Connection 与它列出的头、Keep-Alive、TE、Trailer、Upgrade、代理凭据），回完之后到目标的连接关掉', async () => {
+    const proxy = await loopbackProxy();
+    const seen: IncomingHttpHeaders[] = [];
+    const sockets = new Set<Socket>();
+    const server = createServer((req, res) => {
+      seen.push(req.headers);
+      res.end('ok');
+    });
+    // 目标自己从不关空闲的连接：关不关全看代理
+    server.keepAliveTimeout = 0;
+    server.on('connection', socket => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    closers.push(
+      () =>
+        new Promise<void>(resolve => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    );
+    const { port } = server.address() as AddressInfo;
+    const hops = [
+      'Connection: keep-alive, X-Hop',
+      'X-Hop: 1',
+      'Keep-Alive: timeout=5',
+      'TE: trailers',
+      'Trailer: X-Tail',
+      'Upgrade: h2c',
+      'Proxy-Authorization: Basic eDp5',
+      'Proxy-Connection: keep-alive',
+    ];
+    for (let i = 0; i < 5; i++) {
+      // 原样写出请求：Node 的 http 客户端不许不分块的请求带 Trailer
+      const reply = await new Promise<string>(resolve => {
+        let text = '';
+        const socket = connect({ host: proxy.host, port: proxy.port });
+        socket.setEncoding('utf8');
+        socket.on('data', chunk => {
+          text += chunk;
+          if (text.endsWith('ok')) {
+            socket.destroy();
+            resolve(text);
+          }
+        });
+        socket.write(
+          `GET http://127.0.0.1:${port}/ HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${hops.join('\r\n')}\r\nX-Kept: 1\r\n\r\n`,
+        );
+      });
+      expect(reply).toMatch(/^HTTP\/1\.1 200/);
+    }
+    expect(seen).toHaveLength(5);
+    for (const headers of seen) {
+      expect(headers['x-kept']).toBe('1');
+      for (const name of [
+        'x-hop',
+        'keep-alive',
+        'te',
+        'trailer',
+        'upgrade',
+        'proxy-authorization',
+        'proxy-connection',
+      ]) {
+        expect(headers[name], name).toBeUndefined();
+      }
+      // Node 的 http 客户端不经连接池时自己写上 Connection: close
+      expect(headers.connection).toBe('close');
+    }
+    expect(await until(() => sockets.size === 0, 1500)).toBe(true);
+  });
+
+  it('网络服务关闭时，到目标的连接一起断开：开着的隧道与正在转发的请求', async () => {
+    const proxy = await loopbackProxy();
+    // 目标收到请求后只回响应头，正文一直不发完
+    const target = await rawTarget(socket => socket.write('HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n'));
+    const tunnel = connect({ host: proxy.host, port: proxy.port });
+    tunnel.on('error', () => {});
+    tunnel.write(`CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: x\r\n\r\nGO`);
+    const forwarded = request({
+      host: proxy.host,
+      port: proxy.port,
+      path: `http://127.0.0.1:${target.port}/`,
+      agent: false,
+    });
+    forwarded.on('error', () => {});
+    forwarded.on('response', res => res.on('error', () => {}));
+    forwarded.end();
+    expect(await until(() => target.open.size === 2, 1500)).toBe(true);
+    await proxy.app.stop();
+    expect(await until(() => target.open.size === 0, 1500)).toBe(true);
   });
 });

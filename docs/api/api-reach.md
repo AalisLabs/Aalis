@@ -12,14 +12,14 @@
 
 - 档位与会话的审批设置；
 - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
-- 两张受保护清单（读写都要批的、只有写要批的）：由触及服务的提供者按部署算好交给 `resolveReach`，`matchesRule` 判一个路径落不落在某条规则里；
+- 两张受保护清单（读写都要批的、只有写要批的）：由触及服务的提供者按部署算好交给 `resolveReach`，`matchesRule` 判一个路径落不落在某条规则里，`foldPath` 是不分大小写的平台（`foldsCase` 判）上比较路径用的折叠，`ancestorsOf` 列出一个路径的各级上级；
 - `withApproved` 把一次调用批过的目标并进触及；`sandboxPolicyOf` 按触及生成沙箱策略；
 - 触及凭据 `ReachCredential` 的类型与品牌符号；
 - 触及服务 `reach`：按一次工具调用签发凭据；给出场所的主目录；判人给的一个目录能不能当项目工作区，给场所增删附加目录。
 
 文件工具、`cd`、`exec`、下载与 office 的读写经 `forCall` 取凭据（多经 [api-storage](./api-storage.md#碰本机的一次调用) 的 `localCall`），存储经本机文件视图认它（见 [api-storage](./api-storage.md#本机文件视图)），沙箱经 `sandboxPolicy` 与 `processEnv` 认它（见 [sandbox 服务](../services/sandbox.md)）。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
 
-路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的受保护文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写，Windows 上反斜杠按斜杠比较。
+路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的受保护文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写（路径按 `foldPath` 折叠后比，见「两张清单」），Windows 上反斜杠按斜杠比较。
 
 ## 档位与审批设置
 
@@ -97,7 +97,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **上限**：档位有本地效果（属性的 `exec` 不是 `none`）时有本地效果，`exec` 照属性为 `sandbox` 或 `host`。没有本地效果的一档解析成冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），读写执行联网一律拒（`no-local-effect`），不可申请。
 
-**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读只放的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`：只有读限在围栏内的档位有，读只放这些根）；不另申请时联不联网 `network`（命令与交联网判定的工具）（`traits` 里有 `network` 时按设置，设置取 `tier` 时照 `traits`；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
+**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读只放的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`：读限在围栏内的档位必有，读只放这些根；别的档位没有）；不另申请时联不联网 `network`（命令与交联网判定的工具）（`traits` 里有 `network` 时按设置，设置取 `tier` 时照 `traits`；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
 **这份触及的受保护清单**：`LocalReach.lists` 是输入的两张清单，只有写要批的另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面写了就会被执行或读作配置的地方（`GIT_DIR_LANDING`，见下文「两张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 也算（按名字写的），`.git` 与这些 git 目录里的除外。
 
@@ -130,7 +130,7 @@ type ReachDecision =
 - macOS 上按卷与文件编号够到文件的两种写法（`/.vol`、`/.resolve` 下的路径）取不到真实路径、判不出是哪个路径，读写一律拒（`by-id-path`）。
 - macOS 上的终端设备读写一律拒（`terminal-device`）：打开别的终端就读得走那里敲的字（关了回显的口令也一样）、写得进那个终端。按 `/dev` 下终端设备的全部写法列：新式伪终端的从端 `ttys` 加编号，旧式伪终端的从端 `tty` 与主端 `pty` 各接 `p` 到 `w` 与一位十六进制数，`ptmx`，控制终端 `tty`，控制台 `console`；串口（`tty.*`、`cu.*`）不在里面，命令要用的 `/dev/null`、`/dev/zero`、`/dev/random`、`/dev/urandom`、`/dev/fd`、`/dev/std*` 也不在。沙箱策略的 `alwaysDeny` 是同一份。
 - 写一个路径依次看：读写都要批的，本会话临时区除外（问，`guard-read-write`，与读同样）→ 只有写要批的（问，`guard-write`）→ 在不问就能写的根里放行 → 其余为范围外写（`write-path`）。整个换掉一个路径时，它装着哪张清单里某条写成具体位置的规则管的那一截，就按那张清单同样问：换掉它就换掉了里面受保护的那一截，不用写它本身。装着的位置：以具体路径为根的规则（`{ path }`），是根本身或上级；目录加余下一截的规则（`{ under, rest }`），是那个目录本身或上级，以及余下一截开头整段的几级（每级是固定的名字或任一个名字 `[^/]+`，遇到别的写法就停，如 `^/packages/[^/]+/(dist|node_modules)(/|$)` 是 `packages` 与 `packages/<包>`）。按名字匹配的、整条正则的规则不这样算。
-- 读：本会话临时区总读得到；读写都要批的要问（`guard-read-write`）；属性写着读限在围栏内（`read: 'fence'`）的，路径不在 `readRoots` 里要问（`read-path`；没有 `readRoots` 按一个根都没有算）；其余放行。
+- 读：本会话临时区总读得到；读写都要批的要问（`guard-read-write`）；属性写着读限在围栏内（`read: 'fence'`）的，路径不在 `readRoots` 里要问（`read-path`）；其余放行。
 - 执行：申请在宿主上执行的要问（`host-exec`）；其余放行。
 - 联网：触及的 `network` 为假时要问（`network`），其余放行。
 - 读环境变量（里面有密钥）：与读那些读写都要批的同样问（`guard-read-write`）。
@@ -153,11 +153,16 @@ interface ProtectedLists {
 const GIT_DIR_LANDING: string; // git 目录里写了就会被执行或读作配置的地方，接在 git 目录后面的正则
 function withRealRoots(lists: ProtectedLists, realOf: (path: string) => string | undefined): ProtectedLists;
 function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean;
+function foldsCase(platform: NodeJS.Platform): boolean; // macOS 与 Windows 为真：比路径不分大小写，先折叠
+function foldPath(path: string): string;   // 按不分大小写的文件系统认作同名的规则折叠
+function ancestorsOf(path: string): string[]; // 各级上级，由近到远；不含它自己与根目录
 ```
 
 两张清单由触及服务的提供者按部署算好交来（参考实现的内置类别与写法见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)）。`byName` 标按名字匹配写的规则（正则，不指具体位置，如任何目录下的 `.env*`）：只管匹配上的路径。没有这一项的是写成具体位置的：整个换掉装着它的那几级也要问（见上文「解析与判定」），沙箱里那几级不能改名、删除、新建（见「沙箱策略」的 `writeDeny`）。判定按 JS 正则比（macOS 与 Windows 上不分大小写，点号也中换行），沙箱的生成器把同一条原样交给系统，两边意思要相同：只用两边都认的写法（参考实现收的子集见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)；`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同）。要锚在某个目录上的正则用 `under` 加 `rest` 给（`rest` 以 `^` 开头；余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
 
 `withRealRoots` 按真实路径补上链接出去的根，路径上有符号链接、`realOf` 给出的真实路径与写法不同的才补：以具体路径为根的规则（`{ path }`）按真实路径再加一份同样的规则，根下的例外随根挪过去；按正则写的规则，例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上），只看某个目录下面的（`under`）另按那个目录的真实路径再加一份。真实路径要碰文件系统，由调用方在激活时取好（触及插件；还不存在的，取最近存在的上级的真实路径、接上余下各段，上级或它自己是断掉的链接时顺着指向处取；取不到的不给），之后链接改指向不跟踪。目录可能链接到别处的，提供者以它为根单列一条，才能按真实路径补上。
+
+`foldPath` 把路径按不分大小写的文件系统认作同名的规则折叠（先分解，转小写、转大写、再转小写，最后合成）：写法只差大小写、`ſ` 与 `s`、开尔文符号与 `k`、`ﬁ` 与 `fi`、`ß` 与 `ss`、组合与分解写法的，折叠后相同。依据是 macOS 的 APFS：对 0x21 至 0x1FFFF 的全部已分配字符核过，它认作同名的折叠后都相同，多认的只有 `ı` 与 `i` 一对，比受保护的名字时多认是往拒的一边；只转小写会漏掉上面这些。`matchesRule` 在 `foldsCase` 为真的平台（macOS 与 Windows）上用它折叠两边的路径；正则本身不折叠，照旧不分大小写去比折叠后的路径，所以正则要与它折叠后的写法逐字对得上（不分大小写地比），写法相同的路径才命中。Linux 上不折叠。
 
 **读写都要批的**（`guardReadWrite`）：命令在沙箱里跑的档位读写它都要问，本会话临时区除外（`resolveReach` 把它列为这些规则的例外）；沙箱里的命令读不到内容、列不出、写不了，只看得到属性（有没有、大小、时间）。项目里的 `.env` 在围栏里也一样。
 
@@ -234,7 +239,7 @@ function isReachCredential(value: unknown): value is ReachCredential;
 - `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`limits`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取；整个换掉的取上级的真实路径接上最后一段，最后一段是链接时不跟随，判的是链接本身，与存储移动、删除的是同一个路径），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为档位许可这一项（判定放行），要问的不在范围内、带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
-- `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件的大小合计（不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计一超过 `bytes` 就停下不再往下量，判不行，回量了哪些、上限、先删掉用不着的文件；读不了的目录（没有权限、路径超过长度上限等）量不出，不当成空的放过：判不行，写明是哪一个，并写明用文件工具删掉它在文件夹下的第一层再执行。同时在量的项有上限，判定交回时没有还在走的量。
+- `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件实际占用的空间合计（每个文件取分到的块与大小里大的：macOS 上资源派生里的字节只算在块数里，稀疏文件的块比大小少；不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计一超过 `bytes` 就停下不再往下量，判不行，回量了哪些、上限、先删掉用不着的文件；读不了的目录（没有权限、路径超过长度上限等）量不出，不当成空的放过：判不行，写明是哪一个，并写明用文件工具删掉它在文件夹下的第一层再执行。同时在量的项有上限，判定交回时没有还在走的量。
 - `allows` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的认，要问的与拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径；终端设备写明命令在沙箱里跑的档位读写不了。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（在用户主目录下取；工作区的会话在沙箱里跑的命令，另按场所的目录取，认得到项目里按目录选的工具链），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。

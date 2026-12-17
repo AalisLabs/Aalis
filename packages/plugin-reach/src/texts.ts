@@ -46,7 +46,7 @@ const SOURCE = {
   networkOff: '关',
   limitSecondsLabel: '隔离档：单条命令的时长上限（秒）',
   limitSecondsDescription:
-    '隔离档里一条命令从起到停最多多少秒，转到后台的接着算；到时停下命令的进程组，命令自己脱离进程组的后代不在组里，停不掉',
+    '隔离档里一条命令从起到停最多多少秒，转到后台的接着算，最大 2147483；到时停下命令的进程组，命令自己脱离进程组的后代不在组里，停不掉',
   limitCpuLabel: '隔离档：每个进程的 CPU 上限（秒）',
   limitCpuDescription: '隔离档里命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限',
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
@@ -101,6 +101,8 @@ const SOURCE = {
   guardNoRoot: '{label}：没有这个存储根：{entry}',
   guardBadPattern: '{label}：不是合法的正则：{entry}',
   guardSandboxPattern: '{label}：沙箱不认正则里的 {form}，只用说明里列的写法：{entry}',
+  guardFoldPattern:
+    '{label}：这个系统上按名字比时，路径先按文件系统的规则折叠（大小写、ß 与 ss、ſ 与 s、ﬁ 与 fi、组合与分解写法认作同名），这样写连写法相同的路径也对不上，改写成折叠后的写法 {folded}：{entry}',
   guardUnknownCategory: '{label}：没有这个内置类别：{entry}',
   // 给模型的环境说明：按两项受保护的路径的内置类别分两类写
   protectedPaths:

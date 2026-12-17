@@ -50,7 +50,7 @@ export default defineLocale<Source>()({
   networkOff: 'Off',
   limitSecondsLabel: 'Isolated tier: time limit per command (seconds)',
   limitSecondsDescription:
-    'How long one command may run in the isolated tier, counting on after it moves to the background; when the time is up its process group is stopped, and descendants that leave the process group on their own are not in it and cannot be stopped',
+    'How long one command may run in the isolated tier, counting on after it moves to the background, at most 2147483; when the time is up its process group is stopped, and descendants that leave the process group on their own are not in it and cannot be stopped',
   limitCpuLabel: 'Isolated tier: CPU limit per process (seconds)',
   limitCpuDescription:
     'How many CPU seconds each process started by a command may use in the isolated tier before the system ends it; not limited on Windows',
@@ -109,6 +109,8 @@ export default defineLocale<Source>()({
   guardBadPattern: '{label}: not a valid regular expression: {entry}',
   guardSandboxPattern:
     '{label}: the sandbox does not support {form} in a regular expression; use only the forms listed in the description: {entry}',
+  guardFoldPattern:
+    "{label}: on this system names are compared after folding paths by the file system's rules (case, ß and ss, ſ and s, ﬁ and fi, composed and decomposed forms count as the same), so this spelling would not match even a path written the same way; write it folded as {folded}: {entry}",
   guardUnknownCategory: '{label}: no such built-in kind: {entry}',
   protectedPaths:
     "Protected (inside the session's folders too): reading or writing needs a request for secrets and credentials (credential folders and files such as ~/.ssh and ~/.aws, environment files starting with .env, .envrc included), browser data, other apps' data and this application's internal data; writing needs a request for places where whatever is saved runs or takes effect automatically (shell and login files, git hooks and config, login items, project configs such as .vscode, AALIS.md and AGENTS.md, personas and skills) and this application's config, logs and code; the same goes for whatever the owner adds. File tools touching these say why in `_approval.reason`; commands reading or writing these list the paths under read and write in `_approval.request`",

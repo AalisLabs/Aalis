@@ -1277,4 +1277,16 @@ describe('命令的上限', () => {
       folders: [own.sessionTmp],
     });
   });
+
+  it('时长上限最大 2147483 秒（计时器能表示的最长时限），超出时回落缺省', async () => {
+    for (const [limitSeconds, seconds] of [
+      [2_147_483, 2_147_483],
+      [2_147_484, 1800],
+    ]) {
+      const { app, svc, webui } = await start({ reach: { limitSeconds } });
+      await isolate(app, webui);
+      expect((await svc.forCall(ownerTurn(webui))).limits?.seconds, String(limitSeconds)).toBe(seconds);
+      await app.stop();
+    }
+  });
 });

@@ -54,11 +54,13 @@ async function probe(proc: ProcessService, signal: AbortSignal): Promise<Sandbox
 
 /**
  * 读限在根里时另放的工具链目录：PATH 里每一项取真实路径，是 bin、sbin 时取上一级（同一套工具的库与脚本在那里）。上一级是根目录、
- * 用户主目录或它的上级时只放这一项本身，这一项本身也是的跳过：不把整个主目录放出来。相对路径与取不到真实路径的跳过
+ * 用户主目录或它的上级时只放这一项本身，这一项本身也是的跳过：不把整个主目录放出来。用户主目录按写法与真实路径都比：PATH 的各项
+ * 取的是真实路径，主目录是链接时只比写法认不出它。相对路径与取不到真实路径的跳过
  */
 async function toolchainDirs(path: string | undefined): Promise<string[]> {
   const home = homedir();
-  const wide = (dir: string) => dir === '/' || dir === home || home.startsWith(`${dir}/`);
+  const homes = [home, await realpath(home).catch(() => home)];
+  const wide = (dir: string) => dir === '/' || homes.some(each => dir === each || each.startsWith(`${dir}/`));
   const dirs = new Set<string>();
   for (const entry of (path ?? '').split(delimiter)) {
     if (!isAbsolute(entry)) continue;

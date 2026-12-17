@@ -5,7 +5,9 @@
  * 一起交判定，过了经存储的本机文件视图读写；交回与结果里的路径是真实路径。
  */
 
+import { isUtf8 } from 'node:buffer';
 import { basename, relative, sep } from 'node:path';
+import { createContext, Script } from 'node:vm';
 import type { TurnPeople } from '@aalis/api-authority';
 import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
@@ -32,13 +34,14 @@ interface TakeDeps extends LocalDeps {
 }
 
 /**
- * 编辑、追加要改的原文。写回的整份内容受 maxWriteSize 管，原文超过它时写回必然超过（追加）或只有删掉大段才不超（编辑）：超过的
- * 不读，交回 undefined；判过大小之后文件变大的，读到超过也停下
+ * 编辑、追加要改的原文，按字节交回（不解码：不是 UTF-8 的原文解码再编码会改坏没动的字节）。写回的整份内容受 maxWriteSize 管，
+ * 原文超过它时写回必然超过（追加）或只有删掉大段才不超（编辑）：超过的不读，交回 undefined；判过大小之后文件变大的，读到超过
+ * 也停下
  */
-async function readOriginal(files: LocalFiles, path: string, maxWriteSize: number): Promise<string | undefined> {
+async function readOriginal(files: LocalFiles, path: string, maxWriteSize: number): Promise<Buffer | undefined> {
   const { size } = await files.stat(path);
   const data = size > maxWriteSize ? size : await readLocalFileWithin(files, path, maxWriteSize);
-  return typeof data === 'number' ? undefined : data.toString('utf-8');
+  return typeof data === 'number' ? undefined : data;
 }
 
 function jsonError(err: unknown): string {
@@ -54,7 +57,7 @@ function escapeRegExp(input: string): string {
  *
  * agent 同一轮把所有 tool call 丢进 Promise.all 并行跑，而 file_edit / file_append 是
  * 「读—改—写」：两次改同一文件会各读到同一份原文、后写者盖掉前写者，两边都回「成功」。
- * 所有改动类工具（edit/append/write/move/delete）都经此闸，同一路径排队执行。键是接好当前目录的绝对路径：同一批调用改同一个
+ * 所有改动类工具（edit/append/write/take/move/delete）都经此闸，同一路径排队执行。键是接好当前目录的绝对路径：同一批调用改同一个
  * 文件时写法相同，经链接的另一种写法不归同一把锁。
  * 多键（move 的两端）按字典序依次获取，避免两个交叉 move 互等。
  */
@@ -81,190 +84,142 @@ function withFileLock<T>(paths: readonly string[], fn: () => Promise<T>): Promis
   return acquire(0);
 }
 
-/** 正则体检上限：正常搜索模式远够用，又挡住靠长度/量词堆叠爆开的写法 */
-const MAX_SEARCH_PATTERN_LENGTH = 500;
-const MAX_SEARCH_QUANTIFIERS = 20;
-/** 无界量词（`+` `*` `{n,}`）单独限得更紧：`a+a+a+a+a+a+b` 这类堆叠不必嵌套就能指数级回溯 */
-const MAX_SEARCH_UNBOUNDED_QUANTIFIERS = 5;
+/** 一次 file_search 里正则匹配的总时长上限（毫秒）：用完就停下，回说明 */
+const MATCH_TIME_MS = 1000;
+/** 一批交给匹配的行数：每批进出一次专用的上下文要几十微秒，按批摊开 */
+const MATCH_BATCH_LINES = 256;
 
-/**
- * 读 i 处的量词（含惰性后缀）。两个维度刻意分开：
- * - repeating：会把作用对象重复多次（`*` `+` `{n,}` `{n}` `{n,m}`），外层量词的嵌套判据看它，
- *   有上限的 `{n}` 一并按重复看待（`(a+){50}` 同样爆）；`?` 不重复。
- * - unbounded：重复次数没有上限（`*` `+` `{n,}`），堆叠计数与分组内部的危险标记都看它。
- */
-function readQuantifier(
-  pattern: string,
-  i: number,
-): { length: number; repeating: boolean; unbounded: boolean } | undefined {
-  const ch = pattern[i];
-  let length: number;
-  let repeating: boolean;
-  let unbounded: boolean;
-  if (ch === '*' || ch === '+') {
-    length = 1;
-    repeating = true;
-    unbounded = true;
-  } else if (ch === '?') {
-    length = 1;
-    repeating = false;
-    unbounded = false;
-  } else if (ch === '{') {
-    const m = /^\{\d+(,\d*)?\}/.exec(pattern.slice(i));
-    if (!m) return undefined; // 字面量 `{`
-    length = m[0].length;
-    repeating = true;
-    unbounded = m[1] === ','; // `{n,}` 无上限；`{n}` / `{n,m}` 有上限
-  } else {
-    return undefined;
-  }
-  if (pattern[i + length] === '?') length++; // 惰性量词照样会回溯
-  return { length, repeating, unbounded };
-}
-
-/** `(` 之后需跳过的分组前缀长度：`?:` / `?=` / `?!` / `?<=` / `?<!` / `?<name>` */
-function groupPrefixLength(pattern: string, i: number): number {
-  if (pattern[i + 1] !== '?') return 0;
-  const n = pattern[i + 2];
-  if (n === ':' || n === '=' || n === '!') return 2;
-  if (n === '<') {
-    if (pattern[i + 3] === '=' || pattern[i + 3] === '!') return 3;
-    const close = pattern.indexOf('>', i + 3);
-    return close < 0 ? 1 : close - i;
-  }
-  return 1;
+/** 交给匹配脚本的一批行：从 at 起逐行匹配，命中的下标记进 hits；到时限被打断时 at 停在正在匹配的那一行 */
+interface MatchJob {
+  readonly regex: RegExp;
+  readonly lines: readonly string[];
+  at: number;
+  readonly hits: number[];
 }
 
 /**
- * 正则模式体检：拦下已知的几类灾难性写法，**不是完备保证**。
- *
- * V8 正则同步执行、超时与 abort 都打不断，LLM 给的 `(a+)+$` 这类嵌套量词每多两个字符
- * 耗时翻数倍，n=30 已能把整进程冻死。故编译前拒掉这几类：
- * - 嵌套量词：重复量词（含 `{n}` / `{n,m}`）作用在「内部含无界量词或分支」的分组上（`(a+)+`、`((a+)a)+`）；
- *   内部全有界的嵌套（`(?:[0-9]{1,3}\.){3}`、`(\d{2}:){3}`）重复次数封顶为常数，照常放行
- * - 含量词的分支重复（`(a+|b)*`）
- * - 无界量词堆叠（多于 {@link MAX_SEARCH_UNBOUNDED_QUANTIFIERS} 个 `+` `*` `{n,}`）
- * - 模式过长、量词总数过多（`a?a?a?…x` 这类堆叠同样能爆）
- *
- * 判据是语法形状而非真实回溯代价，故两头都不精确：放行的模式里仍可能有慢写法，
- * 被拒的模式里也有无害的。取舍是被拒只需模型换个模式重试，冻死进程则不可恢复。
- * 字面量、字符类、单层量词、锚点、未加量词的分组/分支等常见写法照常放行；
- * 无内层量词的分支重复（如 `(?:foo|bar)+`）一并拒掉——分支是否重叠无法便宜判定。
- * 需要纯文本语义时传 `isRegex:false`，模式整体按字面量处理，不过体检。
+ * 正则匹配跑在这个专用的上下文里：V8 的正则同步执行，在主上下文里回溯时超时与中止信号都打不断；vm 的时限管 runInContext 跑的
+ * 脚本，到时连正在回溯的匹配一起打断（抛 ERR_SCRIPT_EXECUTION_TIMEOUT）
  */
-function assertSafeSearchPattern(pattern: string): void {
-  if (pattern.length > MAX_SEARCH_PATTERN_LENGTH) {
-    throw new Error(
-      `正则模式过长（${pattern.length} > ${MAX_SEARCH_PATTERN_LENGTH} 字符）。请缩短模式，或用 isRegex:false 做纯文本搜索。`,
-    );
-  }
-  // 每层分组记「内部是否含无界量词或分支」——只有这种内部配上外层重复量词才会指数级回溯；
-  // 闭合后紧跟重复量词即拒，内部全有界的嵌套（`(?:[0-9]{1,3}\.){3}`）重复次数封顶为常数，放行
-  const groups: boolean[] = [];
-  let quantifiers = 0;
-  let unbounded = 0;
-  let inClass = false;
-  let closedGroupInner = false;
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    let justClosed = false;
-    if (ch === '\\') {
-      i++;
-    } else if (inClass) {
-      if (ch === ']') inClass = false;
-    } else if (ch === '[') {
-      inClass = true;
-    } else if (ch === '(') {
-      groups.push(false);
-      i += groupPrefixLength(pattern, i);
-    } else if (ch === ')') {
-      justClosed = groups.pop() ?? false;
-      // 子分组带标记时并给父层：否则 `((a+)a)+` 这类隔了一层的嵌套量词会漏检
-      if (justClosed && groups.length) groups[groups.length - 1] = true;
-    } else if (ch === '|') {
-      if (groups.length) groups[groups.length - 1] = true;
-    } else {
-      const q = readQuantifier(pattern, i);
-      if (q) {
-        if (++quantifiers > MAX_SEARCH_QUANTIFIERS) {
-          throw new Error(
-            `正则模式量词过多（> ${MAX_SEARCH_QUANTIFIERS} 个），堆叠量词会触发指数级回溯。请简化模式，或用 isRegex:false 做纯文本搜索。`,
-          );
-        }
-        if (q.unbounded && ++unbounded > MAX_SEARCH_UNBOUNDED_QUANTIFIERS) {
-          throw new Error(
-            `正则模式的无界量词过多（> ${MAX_SEARCH_UNBOUNDED_QUANTIFIERS} 个 \`+\` \`*\` \`{n,}\`），` +
-              '堆叠无界量词会触发指数级回溯。请简化模式，或用 isRegex:false 做纯文本搜索。',
-          );
-        }
-        if (closedGroupInner && q.repeating) {
-          throw new Error(
-            '正则模式含嵌套量词或分支重复（如 `(a+)+`、`(?:a|b)*`），会触发灾难性回溯把整个进程同步冻死，已拒绝编译。' +
-              '请改用不含嵌套量词的模式，或用 isRegex:false 做纯文本搜索。',
-          );
-        }
-        // 只有无界量词才把所在分组标危险：有界量词（`{n}` / `{n,m}`）撑不出指数级回溯
-        if (q.unbounded && groups.length) groups[groups.length - 1] = true;
-        i += q.length - 1;
-      }
-    }
-    closedGroupInner = justClosed;
+const matchContext = createContext({ job: undefined as MatchJob | undefined });
+const MATCH_SCRIPT = new Script(
+  '{ const job = globalThis.job; for (; job.at < job.lines.length; job.at++) if (job.regex.test(job.lines[job.at])) job.hits.push(job.at); }',
+);
+
+/** 一次 file_search 的匹配方式：正则、单行只搜开头多少字节（这次调用的 maxSearchBytes），与各文件共用的匹配时长余量（毫秒） */
+interface Search {
+  readonly regex: RegExp;
+  readonly lineBytes: number;
+  timeLeft: number;
+}
+
+/** 匹配一批行，用掉的时长从余量里扣：交回命中的下标，到时限时另交回停在哪一行（批内下标） */
+function matchBatch(search: Search, lines: readonly string[]): { hits: readonly number[]; stuck?: number } {
+  if (search.timeLeft <= 0) return { hits: [], stuck: 0 };
+  const job: MatchJob = { regex: search.regex, lines, at: 0, hits: [] };
+  matchContext.job = job;
+  const start = performance.now();
+  try {
+    MATCH_SCRIPT.runInContext(matchContext, { timeout: Math.ceil(search.timeLeft) });
+    return { hits: job.hits };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err;
+    return { hits: job.hits, stuck: job.at };
+  } finally {
+    search.timeLeft -= performance.now() - start;
+    matchContext.job = undefined;
   }
 }
 
-async function searchTextStream(
-  files: LocalFiles,
-  path: string,
-  regex: RegExp,
-  startLine: number,
-  maxResults: number,
-  maxSearchBytes: number,
-  signal: AbortSignal | undefined,
-): Promise<{
+/** 匹配用完时限时的说明：at 是停在哪一行（「停在第 3 行」） */
+const slowAdvice = (at: string) =>
+  `正则匹配用完了 ${MATCH_TIME_MS / 1000} 秒的时限，${at}（这一行没有搜）：这个正则在这一行附近太慢，换简单的写法或用 isRegex:false 再搜；`;
+
+/** 只搜了开头的超长行的说明：line 是哪一行 */
+const cutAdvice = (line: string, lineBytes: number) =>
+  `${line}超过单行上限 ${lineBytes} 字节，只搜了开头的 ${lineBytes} 字节，后面没有搜，用 exec 或 file_read 查这一行。`;
+
+/** 一个文件搜到哪：没停下时扫完了；停下时 nextStartLine 是接着扫的那一行，slow 为停在匹配的时限上（那一行没有搜） */
+type FileSearch = {
   matches: Array<{ line: number; content: string }>;
   scannedBytes: number;
   scannedLines: number;
-  truncated: boolean;
-  nextStartLine?: number;
-}> {
+  /** 超过单行上限、只搜了开头的那一行：它的字节数够上预算，扫到它就停下，一次至多一行 */
+  cutLine?: number;
+} & ({ truncated: false } | { truncated: true; nextStartLine: number; slow?: true });
+
+/**
+ * 逐行搜一个文件，从 startLine 起。命中数到 maxResults、扫过的字节够上 budget（剩余的扫描预算，只决定扫完哪一行之后停下）就停在
+ * 那一行之后；正则匹配用完时限就停在正在匹配的那一行。行按批交给匹配，再按序照上面的规则记
+ */
+async function searchTextStream(
+  files: LocalFiles,
+  path: string,
+  search: Search,
+  startLine: number,
+  maxResults: number,
+  budget: number,
+  signal: AbortSignal | undefined,
+): Promise<FileSearch> {
   const stream = await files.createReadStream(path);
   const matches: Array<{ line: number; content: string }> = [];
   let lineNumber = 0;
   let scannedBytes = 0;
   let scannedLines = 0;
-  let truncated = false;
+  let cutLine: number | undefined;
+  let batch: Array<{ line: number; text: string; cut: boolean; bytes: number }> = [];
+  let batchBytes = 0;
+  /** 匹配这一批并按序记，停下时交回接着扫的那一行 */
+  const settle = (): { next: number; slow?: true } | undefined => {
+    const { hits, stuck } = matchBatch(
+      search,
+      batch.map(each => each.text),
+    );
+    const hit = new Set(hits);
+    for (const [i, { line, text, cut, bytes }] of batch.entries()) {
+      if (i === stuck) return { next: line, slow: true };
+      scannedLines++;
+      scannedBytes += bytes;
+      if (cut) cutLine = line;
+      if (hit.has(i)) matches.push({ line, content: text });
+      if (matches.length >= maxResults || scannedBytes >= budget) return { next: line + 1 };
+    }
+    batch = [];
+    batchBytes = 0;
+    return undefined;
+  };
 
-  for await (const { text: line } of iterLines(stream, maxSearchBytes)) {
+  let stop: { next: number; slow?: true } | undefined;
+  for await (const { text, cut } of iterLines(stream, search.lineBytes)) {
     // 一个文件要扫一阵：每一行之前看停下信号，停下即抛中止原因
     signal?.throwIfAborted();
     lineNumber++;
     if (lineNumber < startLine) continue;
-
-    scannedLines++;
-    scannedBytes += Buffer.byteLength(line, 'utf-8') + 1;
-    if (regex.test(line)) matches.push({ line: lineNumber, content: line });
-
-    if (matches.length >= maxResults || scannedBytes >= maxSearchBytes) {
-      truncated = true;
-      break;
-    }
+    const bytes = Buffer.byteLength(text, 'utf-8') + 1;
+    batch.push({ line: lineNumber, text, cut, bytes });
+    batchBytes += bytes;
+    // 这一批够上预算就不再往下读：停在哪一行之内由 settle 定
+    if (batch.length < MATCH_BATCH_LINES && scannedBytes + batchBytes < budget) continue;
+    stop = settle();
+    if (stop) break;
   }
+  if (!stop && batch.length > 0) stop = settle();
 
-  return {
-    matches,
-    scannedBytes,
-    scannedLines,
-    truncated,
-    ...(truncated ? { nextStartLine: lineNumber + 1 } : {}),
-  };
+  const scanned = { matches, scannedBytes, scannedLines, ...(cutLine !== undefined && { cutLine }) };
+  return stop
+    ? { ...scanned, truncated: true, nextStartLine: stop.next, ...(stop.slow && { slow: true }) }
+    : { ...scanned, truncated: false };
 }
 
 /** 把 startLine/endLine 参数解析成行区间；两者都没给（或都不是正数）返回 undefined。 */
-function resolveLineRange(startArg: unknown, endArg: unknown): { start: number; end: number } | undefined {
-  const startNum = Math.floor(Number(startArg));
-  const endNum = Math.floor(Number(endArg));
-  const hasStart = Number.isFinite(startNum) && startNum > 0;
-  const hasEnd = Number.isFinite(endNum) && endNum > 0;
+function resolveLineRange(
+  startArg: number | undefined,
+  endArg: number | undefined,
+): { start: number; end: number } | undefined {
+  const startNum = Math.floor(startArg ?? 0);
+  const endNum = Math.floor(endArg ?? 0);
+  const hasStart = startNum > 0;
+  const hasEnd = endNum > 0;
   if (!hasStart && !hasEnd) return undefined;
   const start = hasStart ? startNum : 1;
   return { start, end: hasEnd ? Math.max(start, endNum) : Number.MAX_SAFE_INTEGER };
@@ -298,48 +253,43 @@ async function* iterLines(
     return raw.subarray(0, end).toString('utf-8');
   };
 
-  try {
-    for await (const chunk of stream) {
-      let buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-      while (buf.length > 0) {
-        const nl = buf.indexOf(0x0a);
-        if (nl === -1) {
-          if (dropping) break;
-          pending.push(buf);
-          pendingLen += buf.length;
-          if (pendingLen > cap) {
-            yield { text: Buffer.concat(pending).subarray(0, cap).toString('utf-8'), cut: true };
-            pending = [];
-            pendingLen = 0;
-            dropping = true;
-          }
-          break;
+  for await (const chunk of stream) {
+    let buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    while (buf.length > 0) {
+      const nl = buf.indexOf(0x0a);
+      if (nl === -1) {
+        if (dropping) break;
+        pending.push(buf);
+        pendingLen += buf.length;
+        if (pendingLen > cap) {
+          yield { text: Buffer.concat(pending).subarray(0, cap).toString('utf-8'), cut: true };
+          pending = [];
+          pendingLen = 0;
+          dropping = true;
         }
-        const head = buf.subarray(0, nl);
-        buf = buf.subarray(nl + 1);
-        if (dropping) {
-          dropping = false;
-          continue;
-        }
-        pending.push(head);
-        pendingLen += head.length;
-        const whole = Buffer.concat(pending);
-        yield pendingLen > cap
-          ? { text: whole.subarray(0, cap).toString('utf-8'), cut: true }
-          : { text: decode(whole), cut: false };
-        pending = [];
-        pendingLen = 0;
+        break;
       }
-    }
-    if (!dropping && pendingLen > 0) {
+      const head = buf.subarray(0, nl);
+      buf = buf.subarray(nl + 1);
+      if (dropping) {
+        dropping = false;
+        continue;
+      }
+      pending.push(head);
+      pendingLen += head.length;
       const whole = Buffer.concat(pending);
       yield pendingLen > cap
         ? { text: whole.subarray(0, cap).toString('utf-8'), cut: true }
         : { text: decode(whole), cut: false };
+      pending = [];
+      pendingLen = 0;
     }
-  } finally {
-    // 读到末尾、调用方提前停下（break 或抛错）与读流出错都经过这里关读流，调用方不另关；不关的话底层 fd 悬着
-    (stream as { destroy?: () => void }).destroy?.();
+  }
+  if (!dropping && pendingLen > 0) {
+    const whole = Buffer.concat(pending);
+    yield pendingLen > cap
+      ? { text: whole.subarray(0, cap).toString('utf-8'), cut: true }
+      : { text: decode(whole), cut: false };
   }
 }
 
@@ -584,7 +534,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const info = await files.stat(path);
         if (info.isDirectory) return JSON.stringify({ error: '路径是一个目录，请使用 file_list' });
         const encoding = args.encoding as string | undefined;
-        const range = resolveLineRange(args.startLine, args.endLine);
+        const range = resolveLineRange(args.startLine as number | undefined, args.endLine as number | undefined);
 
         // 给了行范围就按行流式读：真正进内存的只有该区间，故不受整篇 maxReadSize 闸限制。
         // （闸若前置且不看行范围，模型照提示补上 startLine/endLine 后仍撞同一个错，无路可走。）
@@ -808,10 +758,15 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
 
         // 读—改—写全程持路径串行闸：并行的同文件编辑不再各读同一份原文、互相盖掉
         return await withFileLock([path], async () => {
-          const raw = await readOriginal(files, path, config.maxWriteSize);
-          if (raw === undefined) {
+          const original = await readOriginal(files, path, config.maxWriteSize);
+          if (original === undefined) {
             return JSON.stringify({ error: `原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑` });
           }
+          // 不是 UTF-8 的原文解码再编码会改坏没动的字节：不改
+          if (!isUtf8(original)) {
+            return JSON.stringify({ error: '文件不是 UTF-8 编码，不能按文本编辑；整份重写用 file_write' });
+          }
+          const raw = original.toString('utf-8');
           // 行尾感知定位：只替换命中的那一段，编辑处之外的字节（含混合行尾、孤 \r）原样保留
           const hit = locateEdit(raw, oldText);
           if (hit.count === 0) {
@@ -883,18 +838,19 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           // 读原文失败不能吞成空串——整篇写回等于把原文静默截断成只剩新增部分。
           // 只有 not-found 才走「创建」；读原文的其余错误（权限/瞬时 IO）一律原样上报，
           // 宁可这次追加失败，也不拿空串当原文。
-          let existing: string | undefined;
+          let existing: Buffer | undefined;
           try {
             existing = await readOriginal(files, path, config.maxWriteSize);
           } catch (err) {
             if (!isStorageNotFound(err)) return jsonError(err);
-            existing = '';
+            existing = Buffer.alloc(0);
           }
           if (existing === undefined) {
             return JSON.stringify({ error: `原文过大，超过限制 ${config.maxWriteSize} 字节，不能追加` });
           }
-          const content = existing + appendContent;
-          const size = Buffer.byteLength(content, 'utf-8');
+          // 按字节接在原文后面：原文是什么编码都原样保留
+          const content = Buffer.concat([existing, Buffer.from(appendContent, 'utf-8')]);
+          const size = content.length;
           if (size > config.maxWriteSize) {
             return JSON.stringify({ error: `追加后内容过大，超过限制 ${config.maxWriteSize} 字节` });
           }
@@ -984,8 +940,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           if (keyword && !entry.name.toLowerCase().includes(keyword)) return false;
           return true;
         });
-        const limit = Math.max(1, Math.floor(Number(args.limit) || 50));
-        const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+        const limit = Math.max(1, Math.floor((args.limit as number) || 50));
+        const offset = Math.max(0, Math.floor((args.offset as number) || 0));
         const pageItems = filtered.slice(offset, offset + limit).map(entry => ({
           name: entry.name,
           path: entry.path,
@@ -1069,8 +1025,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             pattern: { type: 'string', description: '搜索模式（纯文本或正则表达式）' },
             isRegex: {
               type: 'boolean',
-              description:
-                '模式是否为正则表达式（默认 false）。编译前过体检，拦下已知的几类灾难性写法（嵌套量词、含量词的分支重复、无界量词堆叠），不是完备保证；isRegex:false 走字面量。',
+              description: `模式是否为正则表达式（默认 false）；isRegex:false 走字面量。一次搜索里匹配总共最多 ${MATCH_TIME_MS / 1000} 秒，用完就停下并写明停在哪一行。`,
             },
             ignoreCase: { type: 'boolean', description: '是否忽略大小写（默认 true）' },
             startLine: {
@@ -1114,19 +1069,20 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const pattern = args.pattern as string;
         const ignoreCase = (args.ignoreCase as boolean) ?? true;
         const maxResults = Math.min((args.maxResults as number) || 50, 200);
-        const startLine = Math.max(1, Math.floor(Number(args.startLine) || 1));
+        const startLine = Math.max(1, Math.floor((args.startLine as number) || 1));
         const maxSearchBytes = Math.min(
-          Math.max(1024, Math.floor(Number(args.maxSearchBytes) || config.maxSearchBytes)),
+          Math.max(1024, Math.floor((args.maxSearchBytes as number) || config.maxSearchBytes)),
           config.maxSearchBytes,
         );
-        let regex: RegExp;
-        if ((args.isRegex as boolean) ?? false) {
-          // 模型给的正则先过体检：嵌套量词的回溯是同步的，超时与 abort 都打不断
-          assertSafeSearchPattern(pattern);
-          regex = new RegExp(pattern, ignoreCase ? 'i' : '');
-        } else {
-          regex = new RegExp(escapeRegExp(pattern), ignoreCase ? 'i' : '');
-        }
+        // 纯文本按转义后的字面量走同一条路：匹配都在时限里跑
+        const search: Search = {
+          regex: new RegExp(
+            ((args.isRegex as boolean) ?? false) ? pattern : escapeRegExp(pattern),
+            ignoreCase ? 'i' : '',
+          ),
+          lineBytes: maxSearchBytes,
+          timeLeft: MATCH_TIME_MS,
+        };
         const excludeProvided = args.exclude !== undefined;
         const excludePatterns = ((args.exclude ?? DEFAULT_EXCLUDE_PATTERNS) as readonly string[]).map(compileGlob);
         const includePatterns = ((args.include ?? []) as string[]).map(compileGlob);
@@ -1158,7 +1114,9 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           let scannedFiles = 0;
           /** 读不出来而被跳过的文件数（权限、枚举后被删…）：不计入命中也不该无声无息 */
           let skippedFiles = 0;
-          let next: { file: string; line: number } | undefined;
+          let next: { file: string; line: number; slow?: true } | undefined;
+          /** 只搜了开头的超长行：它总是停下的那一行，一次至多一行 */
+          let cut: { file: string; line: number } | undefined;
 
           for (let idx = 0; idx < pending.length; idx++) {
             callCtx.signal?.throwIfAborted();
@@ -1173,7 +1131,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             const r = await searchTextStream(
               files,
               file,
-              regex,
+              search,
               fileStartLine,
               remainingResults,
               remainingBytes,
@@ -1195,27 +1153,36 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             if (!r.truncated) continue;
             // 文件中途停下：断点落在同一文件。预算恰好在该文件最后一行用完时 nextStartLine
             // 会越过文件末尾，下次从这里续搜只多开一次空文件，不会重复也不会遗漏。
-            next = { file: relPathFromRoot(info.path, file), line: r.nextStartLine ?? fileStartLine };
+            const rel = relPathFromRoot(info.path, file);
+            next = { file: rel, line: r.nextStartLine, ...(r.slow && { slow: true }) };
+            if (r.cutLine !== undefined) cut = { file: rel, line: r.cutLine };
             break;
           }
 
-          const budgetAdvice = next
-            ? '搜索因预算（maxResults 或 maxSearchBytes）耗尽而中断。请采取以下任一行动再查：' +
-              `(1) 继续请传 path=${path}, startFile=${next.file}, startLine=${next.line}，` +
+          const resume =
+            next &&
+            `继续请传 path=${path}, startFile=${next.file}, startLine=${next.line}，` +
               '并把本次的 pattern / isRegex / ignoreCase / exclude / include 原样重传' +
-              '（任一不同则断点失效：文件集或匹配规则一变，断点指向的位置就不再是同一个）；' +
-              '(2) 用更精确的 path 缩小扫描范围；' +
-              '(3) 传 exclude 缩小文件集（传了就替换默认集，默认集含 node_modules/dist/.git/build/coverage 等，要留着须一并列上）；' +
-              '(4) 用 include 限定文件类型（如 ["**/*.ts","**/*.md"]）；' +
-              '(5) 提高 maxResults / maxSearchBytes。' +
-              '**不要根据本次结果断言"找不到"——它可能只是被预算截断了。**'
-            : undefined;
+              '（任一不同则断点失效：文件集或匹配规则一变，断点指向的位置就不再是同一个）';
+          const budgetAdvice = !next
+            ? undefined
+            : next.slow
+              ? `${slowAdvice(`停在 ${next.file} 的第 ${next.line} 行`)}同一个正则要接着搜，${resume}。` +
+                '**不要根据本次结果断言"找不到"。**'
+              : '搜索因预算（maxResults 或 maxSearchBytes）耗尽而中断。请采取以下任一行动再查：' +
+                `(1) ${resume}；` +
+                '(2) 用更精确的 path 缩小扫描范围；' +
+                '(3) 传 exclude 缩小文件集（传了就替换默认集，默认集含 node_modules/dist/.git/build/coverage 等，要留着须一并列上）；' +
+                '(4) 用 include 限定文件类型（如 ["**/*.ts","**/*.md"]）；' +
+                '(5) 提高 maxResults / maxSearchBytes。' +
+                '**不要根据本次结果断言"找不到"——它可能只是被预算截断了。**';
+          const cutNote = cut && cutAdvice(`${cut.file} 的第 ${cut.line} 行`, maxSearchBytes);
           const skipAdvice =
             skippedFiles > 0
               ? `有 ${skippedFiles} 个文件未能读取（权限或读取错误）被跳过，其内容未参与匹配。` +
                 '**不要根据本次结果断言"找不到"。**'
               : undefined;
-          const advice = [budgetAdvice, skipAdvice].filter(Boolean).join(' ') || undefined;
+          const advice = [budgetAdvice, cutNote, skipAdvice].filter(Boolean).join(' ') || undefined;
 
           return JSON.stringify({
             path: info.path,
@@ -1232,6 +1199,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             truncated: next !== undefined,
             excludeApplied: excludeProvided ? '(user)' : '(default)',
             ...(next ? { nextStartFile: next.file, nextStartLine: next.line } : {}),
+            ...(cut && { cutFile: cut.file, cutLine: cut.line }),
             ...(advice ? { advice } : {}),
           });
         }
@@ -1239,14 +1207,17 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const result = await searchTextStream(
           files,
           path,
-          regex,
+          search,
           startLine,
           maxResults,
           maxSearchBytes,
           callCtx.signal,
         );
         const advice = result.truncated
-          ? '文件搜索因预算耗尽而中断。可提高 maxSearchBytes / maxResults，或用 nextStartLine 继续。' +
+          ? (result.slow
+              ? `${slowAdvice(`停在第 ${result.nextStartLine} 行`)}同一个正则要接着搜，用 nextStartLine 继续。`
+              : '文件搜索因预算耗尽而中断。可提高 maxSearchBytes / maxResults，或用 nextStartLine 继续。') +
+            (result.cutLine !== undefined ? cutAdvice(`第 ${result.cutLine} 行`, maxSearchBytes) : '') +
             '**不要据此断言"没有更多匹配"。**'
           : undefined;
         return JSON.stringify({
@@ -1260,7 +1231,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           scannedBytes: result.scannedBytes,
           scannedLines: result.scannedLines,
           truncated: result.truncated,
-          ...(result.nextStartLine ? { nextStartLine: result.nextStartLine } : {}),
+          ...(result.truncated && { nextStartLine: result.nextStartLine }),
+          ...(result.cutLine !== undefined && { cutLine: result.cutLine }),
           ...(advice ? { advice } : {}),
         });
       } catch (err) {
@@ -1319,11 +1291,16 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         let totalFiles = 0;
         let totalDirs = 0;
         let excluded = 0;
+        const walked = new Set<string>();
 
-        // 每列一个目录之前看 signal，停下即抛中止原因（同 file_search 的目录遍历）
+        // 每列一个目录之前看 signal，停下即抛中止原因（同 file_search 的目录遍历）。同一个目录按真实路径只列一次：指回上层的
+        // 链接列出来，不往下展开，不然结果随链接数成指数涨
         async function walk(dir: string, prefix: string, depth: number): Promise<void> {
           if (depth > maxDepth) return;
           callCtx.signal?.throwIfAborted();
+          const real = (await files.stat(dir).catch(() => null))?.path;
+          if (real === undefined || walked.has(real)) return;
+          walked.add(real);
           const listed = await files.list(dir).catch(() => null);
           if (!listed) return;
           // 视图交回的已是先目录后文件、各按名字排

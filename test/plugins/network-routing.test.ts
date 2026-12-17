@@ -98,7 +98,6 @@ describe('出口的选择', () => {
     const net = await networkFor(app, 'plain');
     expect(net.routeFor('db.example')).toEqual({
       kind: 'proxy',
-      protocol: 'http',
       host: '10.0.0.8',
       port: 3128,
       username: 'u',

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { matchesRule, type PathRule, type ProtectedLists, withRealRoots } from '../../packages/api-reach/src/index.js';
+import {
+  ancestorsOf,
+  matchesRule,
+  type PathRule,
+  type ProtectedLists,
+  withRealRoots,
+} from '../../packages/api-reach/src/index.js';
 import { CODE_DIR, inList, LISTS, listsOf, PATHS, reachPaths, USER } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
@@ -417,8 +423,58 @@ describe('大小写与分隔符', () => {
     );
   });
 
-  it('Linux 上区分大小写：.GIT 不是 git 的目录', () => {
-    expectHits('guardWrite', [['/u/code/p/.GIT/hooks/pre-commit', false]]);
+  it('macOS 上文件系统认作同名的写法都算同一个：ſ、开尔文符号 K、ﬁ、ß 与 ss、组合与分解写法', async () => {
+    const mac = await listsOf({
+      paths: reachPaths('/Users/zoë/.aalis', '/opt/aalis'),
+      userHome: '/Users/zoë',
+      platform: 'darwin',
+      form: 'source',
+      codeDirs: [],
+    });
+    expectHits(
+      'guardWrite',
+      [
+        ['/Users/zoë/code/p/.huſky/pre-commit', true],
+        ['/Users/zoë/code/p/.husKy/pre-commit', true],
+        ['/Users/zoë/code/p/AGENTſ.md', true],
+        ['/Users/zoë/.aalis/aalis.conﬁg.yaml', true],
+      ],
+      mac,
+    );
+    expectHits(
+      'guardReadWrite',
+      [
+        ['/Users/zoë/.ßh/id_ed25519', true],
+        ['/Users/zoë/.ssh/id_ed25519', true],
+        ['/USERS/ZOË/.aalis/ſecrets.yaml', true],
+      ],
+      mac,
+    );
+  });
+
+  it('macOS 上带下标 iota 的希腊字母后接附加符号：与它的合成写法算同一个（先分解再转大小写）', async () => {
+    const mac = await listsOf({
+      paths: reachPaths('/Users/\u1f82/.aalis', '/opt/aalis'),
+      userHome: '/Users/\u1f82',
+      platform: 'darwin',
+      form: 'source',
+      codeDirs: [],
+    });
+    // ᾀ 加重音符与 ᾂ 规范等价；不先分解时 ᾀ 转大写成两个字母，重音符落到后一个上，折叠出来就不同
+    expectHits('guardReadWrite', [['/Users/\u1f80\u0300/.ssh/id_ed25519', true]], mac);
+  });
+
+  it('按名字写的规则里有合成的字符：路径是分解写法、大写写法的照样命中', () => {
+    for (const path of ['/Users/u/cafe\u0301/x', '/Users/u/CAF\u00c9/x']) {
+      expect(matchesRule({ pattern: '/caf\u00e9/' }, path, 'darwin'), path).toBe(true);
+    }
+  });
+
+  it('Linux 上区分大小写：.GIT 不是 git 的目录，ſ 也不当成 s', () => {
+    expectHits('guardWrite', [
+      ['/u/code/p/.GIT/hooks/pre-commit', false],
+      ['/u/code/p/.huſky/pre-commit', false],
+    ]);
     expectHits('guardReadWrite', [['/U/.ssh/id_ed25519', false]]);
   });
 
@@ -447,5 +503,12 @@ describe('大小写与分隔符', () => {
       ],
       win,
     );
+  });
+});
+
+describe('各级上级', () => {
+  it('ancestorsOf 由近到远列出，不含它自己与根目录', () => {
+    expect(ancestorsOf('/a/b/c')).toEqual(['/a/b', '/a']);
+    expect(ancestorsOf('/a')).toEqual([]);
   });
 });

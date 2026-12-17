@@ -35,7 +35,7 @@ interface ServeHandlers {
 
 type Route =
   | { kind: 'direct' }
-  | { kind: 'proxy'; protocol: 'http'; host: string; port: number; username?: string; password?: string };
+  | { kind: 'proxy'; host: string; port: number; username?: string; password?: string }; // 经一个 HTTP 代理
 
 /** 提供者：每个方法多收调用方的实例 id，由 bind 填上 */
 type NetworkProvider = {
@@ -88,6 +88,7 @@ type NetworkProvider = {
 
 - 每个出口一个本机代理，在 `127.0.0.1` 的随机端口上，第一次要时才开：同一个出口的调用方拿到同一个地址。网络服务关闭（含改配置引起的重载）时代理随之关闭，开着的连接断开；之后要重新取地址。
 - 只收 `CONNECT 主机:端口` 与绝对地址形式的 `http` 请求（`GET http://主机/路径`），别的回 400。目标按 2.3 的第 2 到 5 步判（端口、不判地址的主机、主机名、地址），判不过的回 403，正文写明原因；判过的按调用方实例的出口连：经代理出口的向它发 `CONNECT` 建隧道（绝对地址形式的请求也是），目标是本机回环或出口是直连的直连，连接时的解析再判一遍、只连判过的结果。接不上的回 502。没接通的每一次记一条 debug。
+- 绝对地址形式的请求转给目标时去掉逐跳的头（`Connection` 与它列出的头、`Keep-Alive`、`TE`、`Trailer`、`Upgrade`）与客户端的代理凭据（`Proxy-Authorization`、`Proxy-Connection`），到目标的连接回完即关；目标中途断开时客户端随之断开。隧道一端正常结束时，另一端把已收下的写完再结束，之后它再发来的照读丢掉，等它也结束才关；出错或被强行断开时立即拆掉两端。网络服务关闭时，客户端与目标两侧的连接一起断开。
 - 不认证：本机任何进程都能连它当代理用，目标限于判得过的，经代理出口时用的是那个出口（可能按流量计费）。
 
 ### 2.6 监听 `serve`

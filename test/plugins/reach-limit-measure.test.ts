@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +94,23 @@ describe('文件夹本身被换成符号链接', () => {
     symlinkSync(big, folder);
     expect(await limited(1 << 30, [folder]).require([EXEC])).toEqual({ allowed: true });
     expect(calls).toEqual([{ op: 'lstat', path: folder }]);
+  });
+});
+
+describe('文件按实际占用的空间算', () => {
+  it.skipIf(process.platform !== 'darwin')(
+    'macOS 上资源派生里的字节也算：空文件的资源派生写了 1.5 MB，上限 1 MB，不执行',
+    async () => {
+      writeFileSync(join(dir, 'f'), '');
+      writeFileSync(join(dir, 'f', '..namedfork', 'rsrc'), Buffer.alloc(1_500_000, 1));
+      expect(await limited(1024 * 1024, [dir]).require([EXEC])).toMatchObject({ allowed: false });
+    },
+  );
+
+  it('稀疏文件按大小算：3000 字节没有一个块，上限 2048，不执行', async () => {
+    writeFileSync(join(dir, 'sparse'), '');
+    truncateSync(join(dir, 'sparse'), 3000);
+    expect(await limited(2048, [dir]).require([EXEC])).toMatchObject({ allowed: false });
   });
 });
 

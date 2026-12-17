@@ -165,6 +165,21 @@ describe('相对路径、真实路径与声明', () => {
     expect(await call('cwd', {})).toMatchObject({ cwd: project });
   });
 
+  it('目录树按真实路径去重：指回上层的链接列出来，不往下展开，同一个目录只列一次', async () => {
+    const { project, call } = await start();
+    const d = dir(join(project, 'd'));
+    for (const n of [1, 2, 3, 4]) symlinkSync('..', join(d, `up${n}`));
+    const tree = await call('file_tree', { path: project, maxDepth: 9 });
+    expect(String(tree.tree).split('\n')).toEqual([
+      'proj',
+      '└── d/',
+      '    ├── up1/',
+      '    ├── up2/',
+      '    ├── up3/',
+      '    └── up4/',
+    ]);
+  });
+
   it('文件工具都声明碰的范围（touches），都不声明确认；参数说明里没有存储地址', async () => {
     const { registered } = await start();
     const names = [

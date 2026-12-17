@@ -188,6 +188,17 @@ function swapForLink(path: string, target: string): void {
   symlinkSync(target, path);
 }
 
+/** 临时目录所在的卷把 ſ 与 s 认作同名（macOS 的 APFS） */
+const longSFolds = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-case-'));
+  try {
+    writeFileSync(join(dir, 's'), '');
+    return existsSync(join(dir, 'ſ'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 /** 临时目录所在的卷不分大小写（macOS 与 Windows 的默认） */
 const caseInsensitive = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'aalis-case-'));
@@ -409,6 +420,14 @@ describe('本机文件视图', () => {
       expect(readdirSync(join(project, 'sub'))).toEqual(['README.md']);
     },
   );
+
+  it.skipIf(!longSFolds)('ſ 与 s 认作同名的卷上，名字只差这一处的移动照常改名', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    writeFileSync(join(project, 'ſx.md'), 'S');
+    await files.move(join(project, 'ſx.md'), join(project, 'sx.md'));
+    expect(readdirSync(project)).toEqual(['sx.md']);
+    expect(readFileSync(join(project, 'sx.md'), 'utf8')).toBe('S');
+  });
 
   it('写的目标是目录、移动的源不存在：拒，且不给检查点留记录（否则回滚会按新建删掉整个目录）', async () => {
     const files = storage.local!(credentialOf('isolated'));

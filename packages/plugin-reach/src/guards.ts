@@ -11,7 +11,7 @@
 
 import { join } from 'node:path';
 import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
-import { GIT_DIR_LANDING, type PathRule } from '@aalis/api-reach';
+import { foldPath, foldsCase, GIT_DIR_LANDING, type PathRule } from '@aalis/api-reach';
 import { isHostAbsolutePath, isStorageUri, type StorageRoot, storageRootOf } from '@aalis/api-storage';
 import type { TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
@@ -413,7 +413,13 @@ function entryProblem(list: GuardList, entry: string, platform: NodeJS.Platform)
     return t('guardBadPattern', { label, entry });
   }
   const form = sandboxUnsupported(entry);
-  return form === undefined ? undefined : t('guardSandboxPattern', { label, form, entry });
+  if (form !== undefined) return t('guardSandboxPattern', { label, form, entry });
+  // 判定先把路径折叠，再用不分大小写的正则（带 i、不带 u）比：项要与折叠后的写法按同一种比法逐字对得上，不然连写法相同的
+  // 路径也对不上（如 ß、ſ、ﬁ、开尔文符号、码位 0xFFFF 以上的大写字母）
+  if (!foldsCase(platform)) return undefined;
+  const folded = foldPath(entry);
+  const same = new RegExp(`^${folded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+  return same.test(entry) ? undefined : t('guardFoldPattern', { label, folded, entry });
 }
 
 /**

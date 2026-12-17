@@ -120,6 +120,8 @@ const configSchema = defineConfig({
     description: t('limitSecondsDescription'),
     default: 1800,
     min: 1,
+    // 计时器能表示的最长时限（2147483647 毫秒）：超过时 Node 按 1 毫秒算，命令一起就被当成超时停下
+    max: 2_147_483,
     integer: true,
   },
   limitCpuSeconds: {

@@ -19,11 +19,12 @@ function hostnameOf(host: string): string | undefined {
 }
 
 /**
- * 配置里的一项是不是主机名（主机白名单的写法）：可带端口，不带协议、用户名、路径、查询与片段，去掉首尾空白后解析得出。
- * 带协议的照 Host 头的写法拼出来会把协议名当主机名（https://x 成了 https），真正要认的主机名照旧被拒
+ * 配置里的一项是不是主机名（主机白名单的写法）：可带端口（比对时去掉端口），不带协议、用户名、路径、查询、片段与通配符，去掉首尾
+ * 空白后解析得出。带协议的照 Host 头的写法拼出来会把协议名当主机名（https://x 成了 https），真正要认的主机名照旧被拒；带 * 的
+ * 解析得出，却不匹配任何请求
  */
 export function isHostName(entry: string): boolean {
-  return !/[/\\?#@]/.test(entry) && hostnameOf(entry.trim()) !== undefined;
+  return !/[/\\?#@*]/.test(entry) && hostnameOf(entry.trim()) !== undefined;
 }
 
 /**

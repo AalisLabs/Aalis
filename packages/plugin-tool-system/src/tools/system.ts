@@ -105,17 +105,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       const names = args.names as string[] | undefined;
       const pattern = args.pattern as string | undefined;
 
-      const sensitivePatterns = [
-        /key/i,
-        /secret/i,
-        /password/i,
-        /token/i,
-        /credential/i,
-        /auth/i,
-        /private/i,
-        /apikey/i,
-        /api_key/i,
-      ];
+      const sensitivePatterns = [/key/i, /secret/i, /password/i, /token/i, /credential/i, /auth/i, /private/i];
 
       function isSensitive(name: string): boolean {
         return sensitivePatterns.some(p => p.test(name));

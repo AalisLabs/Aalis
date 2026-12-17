@@ -390,7 +390,7 @@ describe('执行、联网与环境变量', () => {
   it('读的范围照属性判，可读的根只是数据：属性写着读限在围栏内的，围栏外的读要问、沙箱里的读也限在给的根里', () => {
     const reach = reachOf({ ...PROJECT, tier: 'readonly' });
     if (reach.exec !== 'sandbox') throw new Error('只读档的命令在沙箱里跑');
-    const fenced = { ...reach, traits: { ...reach.traits, read: 'fence' as const } };
+    const fenced = { ...reach, traits: { ...reach.traits, read: 'fence' as const }, readRoots: [] };
     expect(codeOf(judgeReach(fenced, read('/u/elsewhere/x')))).toBe(RP);
     expect(sandboxPolicyOf(fenced).readWithin).toEqual([]);
     // 给了可读的根：根里的读放行，不看不问就能写的根（这里只有本会话临时区）
@@ -413,8 +413,12 @@ describe('执行、联网与环境变量', () => {
       { exec: 'none', read: 'all' } satisfies TierTraits,
       // @ts-expect-error 触及上命令在哪跑与它的属性对不上
       { ...sandboxed, exec: 'host' } satisfies Reach,
+      // @ts-expect-error 读限在围栏内的触及必带读只放的根
+      { ...sandboxed, traits: { ...sandboxed.traits, read: 'fence' } } satisfies Reach,
+      // @ts-expect-error 读不限在围栏内的触及没有读只放的根
+      { ...sandboxed, readRoots: [] } satisfies Reach,
     ];
-    expect(written).toHaveLength(5);
+    expect(written).toHaveLength(7);
   });
 
   it('联网的设置：开时只读档与隔离档不问，关时工作区档要问；命令不进沙箱的档位没有这一项', () => {

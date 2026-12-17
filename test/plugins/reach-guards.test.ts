@@ -348,6 +348,45 @@ describe('自己加的路径', () => {
       for (const list of ['guardReadWrite', 'guardWrite'] as const) expect(problem(list, entry), entry).toBeUndefined();
   });
 
+  // 不分大小写的系统上判定先把路径折叠（见 api-reach 的 foldPath），再用不分大小写的正则比：按名字写的项要与折叠后的写法逐字
+  // 对得上，不然连写法相同的路径也对不上。前一列是对不上的写法，后一列是折叠后的写法
+  const FOLDED: Array<[string, string]> = [
+    ['Straße', 'strasse'],
+    ['\u017fecret', 'secret'],
+    ['con\ufb01g', 'config'],
+    ['\u1f82', '\u1f02\u03b9'],
+    ['cafe\u0301', 'caf\u00e9'],
+    // 开尔文符号转小写是 k，正则不分大小写时却不把它与 k 当成同一个字
+    ['\u212aey', 'key'],
+  ];
+  // 正则不分大小写时不认码位 0xFFFF 以上的字母的大小写，只有写成小写的对得上
+  const ASTRAL: [string, string] = ['\u{10400}x', '\u{10428}x'];
+
+  it('按名字写的项在 macOS 与 Windows 上与折叠后的写法逐字对不上（ß、ſ、ﬁ、带下标 iota 的希腊字母、分解写法、开尔文符号、码位 0xFFFF 以上的大写字母）：报错，给出折叠后的写法；Linux 上照收', () => {
+    const problem = (platform: NodeJS.Platform, entry: string) => {
+      const issue = guardField('guardWrite', platform).validate([entry]);
+      return issue === undefined ? undefined : toSource(issue);
+    };
+    for (const [entry, folded] of [...FOLDED, ASTRAL]) {
+      for (const platform of ['darwin', 'win32'] as const)
+        expect(problem(platform, entry), `${platform} ${entry}`).toBe(
+          `只有写要批的路径：这个系统上按名字比时，路径先按文件系统的规则折叠（大小写、ß 与 ss、ſ 与 s、ﬁ 与 fi、组合与分解写法认作同名），这样写连写法相同的路径也对不上，改写成折叠后的写法 ${folded}：${entry}`,
+        );
+      expect(problem('linux', entry), entry).toBeUndefined();
+    }
+  });
+
+  it('与折叠后的写法逐字对得上的项在 macOS 上照收（ASCII 只差大小写的也算），原写法与折叠写法的路径都命中', async () => {
+    const entries = FOLDED.map(([, folded]) => folded.toUpperCase());
+    expect(
+      guardField('guardWrite', 'darwin').validate([...entries, 'SSH', 'Caf\u00e9', '[A-Z]y$', '秘密$']),
+    ).toBeUndefined();
+    const rules = await guardRules('guardWrite', entries, contextOf(MAC));
+    for (const [entry, folded] of FOLDED)
+      for (const path of [`/Users/u/code/${entry}`, `/Users/u/code/${folded}`])
+        expect(inList(rules, path, MAC), path).toBe(true);
+  });
+
   it('正则只收判定与沙箱意思相同的写法，别的报出是哪一条、哪种写法（各种写法两边中不中由 sandbox-exec 逐种核过）', () => {
     const problem = (entry: string) => {
       const issues = validateConfig(reachPlugin.configSchema, { guardReadWrite: [entry] });

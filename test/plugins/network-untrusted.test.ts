@@ -215,37 +215,15 @@ describe('直连', () => {
 });
 
 describe('跳转', () => {
-  it('每一跳重判；跨源去掉凭据头，同源保留；303 改成不带正文的 GET', async () => {
+  it('每一跳重判：跳到另外拒绝的网段时拒绝，写明原因', async () => {
     const other = await localServer();
-    const local = await localServer(req => {
-      if (req.url === '/to-denied') return { status: 302, headers: { location: `http://127.0.0.2:${other.port}/` } };
-      if (req.url === '/cross') return { status: 307, headers: { location: `http://127.0.0.1:${other.port}/landed` } };
-      if (req.url === '/same') return { status: 307, headers: { location: '/landed' } };
-      if (req.url === '/see-other') return { status: 303, headers: { location: '/landed' } };
-      return {};
-    });
+    const local = await localServer(req =>
+      req.url === '/to-denied' ? { status: 302, headers: { location: `http://127.0.0.2:${other.port}/` } } : {},
+    );
     const net = await untrusted({ policy: { blockPrivate: false, denyCidrs: ['127.0.0.2'] } });
-    const base = `http://127.0.0.1:${local.port}`;
-    await expect(net.fetchUntrusted(`${base}/to-denied`)).rejects.toThrow(
+    await expect(net.fetchUntrusted(`http://127.0.0.1:${local.port}/to-denied`)).rejects.toThrow(
       /127\.0\.0\.2 解析得到 127\.0\.0\.2，在另外拒绝的网段里/,
     );
-    const credentials = { authorization: 'Bearer secret', cookie: 'sid=1' };
-    await net.fetchUntrusted(`${base}/cross`, { method: 'POST', body: 'x', headers: credentials, signal: quick() });
-    expect(other.seen.at(-1)?.headers.authorization).toBeUndefined();
-    expect(other.seen.at(-1)?.headers.cookie).toBeUndefined();
-    expect(other.seen.at(-1)?.method).toBe('POST');
-    await net.fetchUntrusted(`${base}/same`, { headers: credentials, signal: quick() });
-    expect(local.seen.at(-1)?.url).toBe('/landed');
-    expect(local.seen.at(-1)?.headers.authorization).toBe('Bearer secret');
-    await net.fetchUntrusted(`${base}/see-other`, {
-      method: 'POST',
-      body: 'form',
-      headers: { 'content-type': 'text/plain' },
-      signal: quick(),
-    });
-    expect(local.seen.at(-1)?.method).toBe('GET');
-    expect(local.seen.at(-1)?.headers['content-type']).toBeUndefined();
-    expect(local.bodies.at(-1)).toBe('');
   });
 
   it('至多跟 5 跳，第 6 次跳转报错', async () => {

@@ -16,7 +16,7 @@ export function parseCidr(entry: string): Cidr | null {
   const max = family === 6 ? 128 : 32;
   const prefix = bits === undefined ? max : /^\d+$/.test(bits) ? Number(bits) : Number.NaN;
   if (family === 0 || rest.length > 0 || !(prefix <= max)) return null;
-  return family === 6 ? [v6Text(v6Groups(address)), prefix, 'ipv6'] : [address, prefix, 'ipv4'];
+  return family === 6 ? [v6Text(address), prefix, 'ipv6'] : [address, prefix, 'ipv4'];
 }
 
 export interface CidrLists {
@@ -34,8 +34,9 @@ export function cidrLists(cidrs: readonly Cidr[]): CidrLists {
 const table = (entries: readonly string[]) => cidrLists(entries.map(entry => parseCidr(entry)!));
 
 /**
- * 不是公网单播的地址。IPv4：IANA 特殊用途地址表里全网不可达的段，加组播与保留段（224.0.0.0/3）。
- * IPv6：2000::/3 之外全部，加它里面的 IETF 协议段（含 Teredo）、两个文档段与 6to4；IPv4 映射与 NAT64 写法不查 IPv6 这张
+ * 不是公网单播的地址。IPv4：IANA 特殊用途地址表里全网不可达的段，加组播与保留段（224.0.0.0/3）；基准测试保留段另在 BENCHMARK，
+ * 先于这张查。IPv6：2000::/3 之外全部，加它里面的 IETF 协议段（含 Teredo）、两个文档段与 6to4；IPv4 映射与 NAT64 写法不查 IPv6
+ * 这张
  */
 const NON_PUBLIC = table([
   '0.0.0.0/8',
@@ -47,7 +48,6 @@ const NON_PUBLIC = table([
   '192.0.0.0/24',
   '192.0.2.0/24',
   '192.168.0.0/16',
-  '198.18.0.0/15',
   '198.51.100.0/24',
   '203.0.113.0/24',
   '224.0.0.0/3',
@@ -65,37 +65,23 @@ const BENCHMARK = table(['198.18.0.0/15']);
 
 const LOOPBACK = table(['127.0.0.0/8', '::1/128']);
 
-/** isIP 认过的 IPv6 文字（可带 zone id、末尾可写点分 IPv4）拆成 8 个 16 位段 */
+/**
+ * isIP 认过的 IPv6 文字（可带 zone id、末尾可写点分 IPv4）的规范写法：去掉 zone id，经网址解析（小写、不补零、点分换成十六进制、
+ * 最长的一串零段压成 ::），不超过 39 个字符。交给 node:net 的 IPv6 地址都换成它：% 之前超过 39 个字符的写法会被截短，判的就不是
+ * 原来那个地址。写成函数声明：模块顶层建表时就要用
+ */
+function v6Text(addr: string): string {
+  return bareHost(new URL(`http://[${addr.split('%')[0]}]/`).hostname);
+}
+
+/** isIP 认过的 IPv6 文字拆成 8 个 16 位段 */
 function v6Groups(addr: string): number[] {
-  const groups = (part: string): number[] =>
-    part === ''
-      ? []
-      : part.split(':').flatMap(g => {
-          if (!g.includes('.')) return [Number.parseInt(g, 16)];
-          const [a, b, c, d] = g.split('.').map(Number);
-          return [(a << 8) | b, (c << 8) | d];
-        });
-  const [head, tail] = addr.split('%')[0].split('::');
+  const groups = (part: string): number[] => (part === '' ? [] : part.split(':').map(g => Number.parseInt(g, 16)));
+  const [head, tail] = v6Text(addr).split('::');
   if (tail === undefined) return groups(head);
   const front = groups(head);
   const back = groups(tail);
   return [...front, ...new Array<number>(8 - front.length - back.length).fill(0), ...back];
-}
-
-/**
- * 8 个 16 位段的规范写法（小写、不补零，最长的一串零段压成 ::），不带 zone id、不超过 39 个字符。交给 node:net 的
- * IPv6 地址都换成它：% 之前超过 39 个字符的写法会被截短，判的就不是原来那个地址
- */
-function v6Text(g: readonly number[]): string {
-  let start = -1;
-  let length = 1; // 只有一段零不压；一样长的取前面那串
-  let run = 0;
-  for (let i = 0; i < 8; i++) {
-    run = g[i] === 0 ? run + 1 : 0;
-    if (run > length) [start, length] = [i + 1 - run, run];
-  }
-  const hex = (part: readonly number[]) => part.map(n => n.toString(16)).join(':');
-  return start < 0 ? hex(g) : `${hex(g.slice(0, start))}::${hex(g.slice(start + length))}`;
 }
 
 /** IPv6 里内嵌的 IPv4：IPv4 映射 ::ffff:0:0/96 与 NAT64 64:ff9b::/96 取末 32 位；别的为 null */
@@ -115,7 +101,7 @@ export function nonPublicKind(addr: string): 'benchmark' | 'other' | undefined {
   if (family === 0) return 'other';
   const groups = family === 6 ? v6Groups(addr) : [];
   const v4 = family === 4 ? addr : embeddedV4(groups);
-  if (v4 === null) return NON_PUBLIC.ipv6.check(v6Text(groups), 'ipv6') ? 'other' : undefined;
+  if (v4 === null) return NON_PUBLIC.ipv6.check(v6Text(addr), 'ipv6') ? 'other' : undefined;
   if (BENCHMARK.ipv4.check(v4, 'ipv4')) return 'benchmark';
   return NON_PUBLIC.ipv4.check(v4, 'ipv4') ? 'other' : undefined;
 }
@@ -127,7 +113,7 @@ export function inCidrs(lists: CidrLists, addr: string): boolean {
   if (family !== 6) return false;
   const groups = v6Groups(addr);
   const v4 = embeddedV4(groups);
-  return lists.ipv6.check(v6Text(groups), 'ipv6') || (v4 !== null && lists.ipv4.check(v4, 'ipv4'));
+  return lists.ipv6.check(v6Text(addr), 'ipv6') || (v4 !== null && lists.ipv4.check(v4, 'ipv4'));
 }
 
 /** 网址里的主机名去掉 IPv6 的方括号、转小写 */
@@ -147,7 +133,7 @@ export function isLoopbackHost(hostname: string): boolean {
   if (family !== 6) return false;
   const groups = v6Groups(host);
   const mapped = groups[5] === 0xffff ? embeddedV4(groups) : null;
-  return mapped !== null ? LOOPBACK.ipv4.check(mapped, 'ipv4') : LOOPBACK.ipv6.check(v6Text(groups), 'ipv6');
+  return mapped !== null ? LOOPBACK.ipv4.check(mapped, 'ipv4') : LOOPBACK.ipv6.check(v6Text(host), 'ipv6');
 }
 
 /**

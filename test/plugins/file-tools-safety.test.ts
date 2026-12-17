@@ -2,7 +2,7 @@ import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmS
 import { readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalEntry, LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerFileTake, registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
@@ -15,10 +15,11 @@ import { localDeps } from '../fixtures/local-deps.js';
 // 1. 无锁读—改—写：agent 同一轮把 tool call 丢进 Promise.all，两次改同一文件各读到
 //    同一份原文、后写者盖掉前写者，两边都回「成功」——丢一次改动。
 // 2. file_append 把「读原文失败」吞成空串再整篇写回：原文被静默截断成只剩追加部分。
-// 3. file_search 的 isRegex 直接 new RegExp 模型给的模式：`(a+)+$` 这类嵌套量词同步
-//    回溯，超时与 abort 都打不断，整进程冻死。
+// 3. file_search 的正则匹配同步回溯，`(a+)+$`、`.*foo.*bar` 在长行上超时与 abort 都打不断，整进程冻死：
+//    匹配要有时限。
 // 4. file_search 目录模式的续搜：截断后要能从断点原地接着扫，不重复也不遗漏。
 // 5. file_search 目录模式的 exclude 由模型给，不是数组时用默认排除集，不报错。
+// 6. 原文不是 UTF-8 时按文本解码再写回，没动的字节被改坏：file_append 按字节接，file_edit 拒绝。
 // 场所的主目录是一个临时目录，用例给相对路径；判定一律放行，本机文件视图是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -212,6 +213,25 @@ describe('file_search 目录模式：排除与白名单的缺省', () => {
   });
 });
 
+describe('file_edit 与 file_append：原文不是 UTF-8', () => {
+  /** 「名称=测试」的 GBK 字节加一个换行 */
+  const GBK = Buffer.from([0xc3, 0xfb, 0xb3, 0xc6, 0x3d, 0xb2, 0xe2, 0xca, 0xd4, 0x0a]);
+
+  it('file_append 按字节接在原文后面，原文一个字节不变', async () => {
+    writeFileSync(join(base, 'gbk.log'), GBK);
+    const r = await call('file_append', { path: 'gbk.log', content: 'tail\n' });
+    expect(r).toMatchObject({ message: '内容追加成功', size: GBK.length + 5 });
+    expect(readFileSync(join(base, 'gbk.log'))).toEqual(Buffer.concat([GBK, Buffer.from('tail\n')]));
+  });
+
+  it('file_edit 拒绝，回说明，文件不动', async () => {
+    writeFileSync(join(base, 'gbk.ini'), Buffer.concat([GBK, Buffer.from('port=80\n')]));
+    const r = await call('file_edit', { path: 'gbk.ini', oldText: 'port=80', newText: 'port=81' });
+    expect(r.error).toBe('文件不是 UTF-8 编码，不能按文本编辑；整份重写用 file_write');
+    expect(readFileSync(join(base, 'gbk.ini'))).toEqual(Buffer.concat([GBK, Buffer.from('port=80\n')]));
+  });
+});
+
 describe('file_append：读原文失败不当空串', () => {
   it('读原文失败（存在但不可读）→ 报错，原文一字不动', async () => {
     writeFileSync(join(base, 'c.md'), 'l1\nl2\nl3\n');
@@ -247,58 +267,54 @@ describe('file_append：读原文失败不当空串', () => {
   });
 });
 
-describe('file_search：isRegex 的模式体检', () => {
-  it('嵌套量词（(a+)+$）被拒，不进入灾难性回溯', async () => {
-    // 样本刻意只 24 个 a：未体检时这一行的回溯已够让用例直接红（实测 ~2s），
-    // 而 n≈32 时整个 vitest worker 被同步回溯冻住，连 testTimeout 都打不断（跑过 120s 无输出）
-    writeFileSync(join(base, 'evil.txt'), `${'a'.repeat(24)}b\n`);
-    const r = await call('file_search', { path: 'evil.txt', pattern: '(a+)+$', isRegex: true });
-    expect(r.error).toMatch(/嵌套量词|回溯/);
-    expect(r.matches).toBeUndefined();
+describe('file_search：正则匹配的时限', () => {
+  /** 调用一次并量用了多久（毫秒） */
+  async function timed(args: Record<string, unknown>) {
+    const t0 = performance.now();
+    const r = await call('file_search', args);
+    return { r, ms: performance.now() - t0 };
+  }
+
+  it('.*foo.*bar 对一行 200 KB 的长文本（回溯按平方涨）：在 1 秒的时限附近停下，回说明是哪一行太慢', async () => {
+    writeFileSync(join(base, 'min.js'), `ok\n${'a'.repeat(200_000)}\nfoo bar\n`);
+    const { r, ms } = await timed({ path: 'min.js', pattern: '.*foo.*bar', isRegex: true });
+    expect(ms).toBeGreaterThan(800);
+    expect(ms).toBeLessThan(2500);
+    expect(r).toMatchObject({ matchCount: 0, truncated: true, nextStartLine: 2 });
+    expect(String(r.advice)).toMatch(/第 2 行.*太慢.*isRegex:false/);
   });
 
-  it('嵌套量词隔一层也被拒：((a+)a)+$', async () => {
-    // 子分组的危险标记若不向父层传播，这个模式会漏检；样本同样只 24 个 a（够让漏检直接红）
-    writeFileSync(join(base, 'evil3.txt'), `${'a'.repeat(24)}b\n`);
-    const r = await call('file_search', { path: 'evil3.txt', pattern: '((a+)a)+$', isRegex: true });
-    expect(r.error).toMatch(/嵌套量词|回溯/);
-    expect(r.matches).toBeUndefined();
+  it('嵌套量词 (a+)+$ 照样编译、照样在时限处停下，不卡住进程', async () => {
+    writeFileSync(join(base, 'evil.txt'), `${'a'.repeat(40)}b\n`);
+    const { r, ms } = await timed({ path: 'evil.txt', pattern: '(a+)+$', isRegex: true });
+    expect(ms).toBeLessThan(2500);
+    expect(r.error).toBeUndefined();
+    expect(String(r.advice)).toMatch(/第 1 行.*太慢/);
   });
 
-  it('无界量词堆叠过多被拒：a+a+a+a+a+a+b', async () => {
-    writeFileSync(join(base, 'stack.txt'), `${'a'.repeat(24)}b\n`);
-    const r = await call('file_search', { path: 'stack.txt', pattern: 'a+a+a+a+a+a+b', isRegex: true });
-    expect(r.error).toMatch(/无界量词过多/);
-    expect(r.matches).toBeUndefined();
+  it('时限是一次调用里匹配的总时长：目录里几个文件各有一行慢的，合计到时限就停，断点落在停下的那一行', async () => {
+    mkdirSync(join(base, 'slow'));
+    writeFileSync(join(base, 'slow', 'a.txt'), 'foo bar\n');
+    for (const name of ['b', 'c', 'd', 'e', 'f'])
+      writeFileSync(join(base, 'slow', `${name}.txt`), `${'a'.repeat(40_000)}\n`);
+    const { r, ms } = await timed({ path: 'slow', pattern: '.*foo.*bar', isRegex: true });
+    expect(ms).toBeLessThan(2000);
+    expect(r).toMatchObject({ matchCount: 1, truncated: true, nextStartLine: 1 });
+    expect(String(r.nextStartFile)).toMatch(/^[b-f]\.txt$/);
+    expect(String(r.advice)).toContain(`停在 ${r.nextStartFile} 的第 1 行`);
   });
 
-  it('{n,} 也算无界：堆六个同样被拒', async () => {
-    writeFileSync(join(base, 'stack2.txt'), 'abcdef\n');
-    const r = await call('file_search', {
-      path: 'stack2.txt',
-      pattern: 'a{1,}b{1,}c{1,}d{1,}e{1,}f{1,}',
-      isRegex: true,
-    });
-    expect(r.error).toMatch(/无界量词过多/);
-  });
-
-  it('含量词的分支重复（(a+|b)*）同样被拒', async () => {
-    writeFileSync(join(base, 'evil2.txt'), `${'a'.repeat(24)}c\n`);
-    const r = await call('file_search', { path: 'evil2.txt', pattern: '(a+|b)*$', isRegex: true });
-    expect(r.error).toMatch(/嵌套量词|回溯/);
-  });
-
-  it('重叠分支的重复（(a|a)+$）被拒：内部无量词，分支本身就是危险标记', async () => {
-    writeFileSync(join(base, 'evil4.txt'), `${'a'.repeat(24)}b\n`);
-    const r = await call('file_search', { path: 'evil4.txt', pattern: '(a|a)+$', isRegex: true });
-    expect(r.error).toMatch(/嵌套量词|回溯/);
-    expect(r.matches).toBeUndefined();
-  });
-
-  it('量词堆叠过多被拒', async () => {
-    writeFileSync(join(base, 'q.txt'), 'aaaa\n');
-    const r = await call('file_search', { path: 'q.txt', pattern: `${'x?'.repeat(25)}y`, isRegex: true });
-    expect(r.error).toMatch(/量词过多/);
+  it('一批跑完时余量正好用完（没被打断）：下一批不再跑，停在它的头一行', async () => {
+    writeFileSync(join(base, 'edge.txt'), Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n'));
+    // 头一批量出来正好用了 1 秒
+    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(1000);
+    try {
+      const r = await call('file_search', { path: 'edge.txt', pattern: 'nothing', isRegex: true });
+      expect(r).toMatchObject({ matchCount: 0, truncated: true, nextStartLine: 257 });
+      expect(String(r.advice)).toContain('停在第 257 行');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   const ok: Array<[string, string]> = [
@@ -308,19 +324,16 @@ describe('file_search：isRegex 的模式体检', () => {
     ['未加量词的分组与分支', '(TODO|FIXME):'],
     ['分组加量词、内部无量词', '(ab)+'],
     ['可选分组', '(\\w+)?end'],
-    // 无界量词上限 5：这几条 3 个、2 个、5 个（正好抵上限），都是日常搜索的常态写法，必须放行
     ['多个通配段', '.*foo.*bar.*'],
     ['行注释', '^\\s*//.*$'],
-    ['无界量词正好 5 个', '.*a.*b.*c.*d.*'],
-    // 有上限的 {n} / {n,m} 不进无界计数：时间戳这种六个 {n} 的常态模式不能被误拒
+    ['多个通配段（更多）', '.*a.*b.*c.*d.*'],
     ['多个有界量词', '\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}'],
-    // 嵌套但内部全有界：重复次数封顶为常数，回溯撑不到指数级，不能被误拒
     ['全有界嵌套（IPv4）', '(?:[0-9]{1,3}\\.){3}[0-9]{1,3}'],
     ['全有界嵌套（时分秒）', '(\\d{2}:){3}'],
     ['全有界嵌套（最小形）', '(a{2}){3}'],
   ];
   for (const [label, pattern] of ok) {
-    it(`常见模式照常放行：${label}`, async () => {
+    it(`常见写法照常命中：${label}`, async () => {
       writeFileSync(
         join(base, 'src.ts'),
         'import { x } from "y"\nfoo(bar)\n2026-09-12T10:20:30\nTODO: t\nababend\n  // note a b c d\n192.168.1.1 10:20:30:40 aaaaaa\n',
@@ -332,11 +345,11 @@ describe('file_search：isRegex 的模式体检', () => {
     });
   }
 
-  it('纯文本搜索不受体检影响：pattern 里的 (a+)+ 按字面找', async () => {
-    writeFileSync(join(base, 'lit.txt'), 'pattern (a+)+ here\n');
+  it('纯文本搜索：pattern 里的 (a+)+ 按字面找，只有 a 的行不算', async () => {
+    writeFileSync(join(base, 'lit.txt'), 'aaa\npattern (a+)+ here\n');
     const r = await call('file_search', { path: 'lit.txt', pattern: '(a+)+' });
     expect(r.error).toBeUndefined();
-    expect((r.matches as Array<{ line: number }>).length).toBe(1);
+    expect((r.matches as Array<{ line: number }>).map(m => m.line)).toEqual([2]);
   });
 });
 
@@ -409,6 +422,26 @@ describe('file_search 目录模式：截断后按 nextStartFile + nextStartLine 
     const { hits } = await drain('dir2', { maxSearchBytes: 1024 });
     expect(hits).toEqual([...Array.from({ length: 40 }, (_, i) => `big.txt:${i + 1}`), 'tail.txt:2']);
     expect(new Set(hits).size).toBe(hits.length);
+  });
+
+  it('预算在两个文件之间只剩几个字节：下一个文件的头一行照整行搜，续搜到底不漏', async () => {
+    mkdirSync(join(base, 'dir4'), { recursive: true });
+    writeFileSync(join(base, 'dir4', 'a.txt'), `${'x'.repeat(1000)}\n`);
+    writeFileSync(join(base, 'dir4', 'b.txt'), 'const description = "some text before"; const hit = 1;\nsecond\n');
+    const { hits } = await drain('dir4', { maxSearchBytes: 1024 });
+    expect(hits).toEqual(['b.txt:1']);
+  });
+
+  it('超过单行上限的行只搜开头：结果写明是哪一行，advice 提醒不要据此断言找不到', async () => {
+    mkdirSync(join(base, 'dir5'), { recursive: true });
+    writeFileSync(join(base, 'dir5', 'a.txt'), `short\n${'y'.repeat(2000)} hit\nhit after\n`);
+    const one = await call('file_search', { path: 'dir5', pattern: 'hit', maxSearchBytes: 1024 });
+    expect(one).toMatchObject({ matchCount: 0, truncated: true, cutFile: 'a.txt', cutLine: 2, nextStartLine: 3 });
+    expect(String(one.advice)).toMatch(/a\.txt 的第 2 行超过单行上限 1024 字节，只搜了开头/);
+    expect(String(one.advice)).toContain('不要根据本次结果断言');
+    const file = await call('file_search', { path: 'dir5/a.txt', pattern: 'hit', maxSearchBytes: 1024 });
+    expect(file).toMatchObject({ matchCount: 0, cutLine: 2, nextStartLine: 3 });
+    expect(String(file.advice)).toMatch(/第 2 行超过单行上限 1024 字节，只搜了开头/);
   });
 
   it('startFile 不在该目录下 → 直接报错，不静默从头重扫', async () => {

@@ -34,8 +34,8 @@ interface CredentialDeps {
   /** 子进程的基础环境：客户端报的环境快照，没有时在用户主目录下取的 login shell 环境 */
   baseEnv(): Promise<Readonly<Env>>;
   /**
-   * 工作区的会话才有：沙箱里跑的命令改用的基础环境，在沙箱里、场所的目录下取（见 workspaceEnvs）。客户端报过快照、此刻没有可用
-   * 的沙箱时不取，为 undefined
+   * 工作区的会话才有：沙箱里跑的命令改用的基础环境，在沙箱里、场所的目录下取（见 workspaceEnvs）。客户端报过快照时不取，为
+   * undefined
    */
   workspaceEnv?(login: Readonly<Env>, shellCredential: ShellCredential): Promise<Env> | undefined;
   /** 这一轮是 owner 自己的：子进程才带登录环境 */
@@ -167,7 +167,8 @@ export function issueCredential(
 const MEASURE_WIDTH = 8;
 
 /**
- * 量上限里的目录：合计超过上限、或量不出来时回原因。量的是 folders 下普通文件的大小合计，不跟符号链接：folders 是激活时定下的
+ * 量上限里的目录：合计超过上限、或量不出来时回原因。量的是 folders 下普通文件实际占用的空间合计（分到的块与大小取大的：macOS
+ * 上资源派生里的字节只在块数里，稀疏文件的块比大小少），不跟符号链接：folders 是激活时定下的
  * 真实路径，读盘经 noFollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是同一件事），量不到围栏外。合计
  * 超过上限就停下不再往下量。不存在的、量的期间被删掉的不计；别的读不了（没有权限、路径超过长度上限、量的期间被换成链接等）回
  * 量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，一批都落定才
@@ -181,7 +182,7 @@ async function overLimit({ bytes, folders }: CommandLimits): Promise<string | un
     const settled = await Promise.allSettled(
       batch.map(async path => {
         const entry = await lstat(noFollow(path));
-        if (entry.isFile()) used += entry.size;
+        if (entry.isFile()) used += Math.max(entry.size, entry.blocks * 512);
         else if (entry.isDirectory()) for (const name of await readdir(noFollow(path))) pending.push(join(path, name));
       }),
     );

@@ -479,11 +479,14 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
     chmodSync(dir, 0o700);
     rmSync(dir, { recursive: true, force: true });
   });
-  /** dir 下共 3000 字节：根上 1000、子目录里 2000；指到根目录的符号链接不跟进去 */
+  /**
+   * dir 下的文件共占 12 KiB：根上 4 KiB、子目录里 8 KiB（都是 4 KiB 块的整数倍，按块算与按大小算一样）；指到根目录的符号链接
+   * 不跟进去
+   */
   const fill = () => {
-    writeFileSync(join(dir, 'a'), Buffer.alloc(1000));
+    writeFileSync(join(dir, 'a'), Buffer.alloc(4096));
     mkdirSync(join(dir, 'sub'));
-    writeFileSync(join(dir, 'sub', 'b'), Buffer.alloc(2000));
+    writeFileSync(join(dir, 'sub', 'b'), Buffer.alloc(8192));
     symlinkSync('/', join(dir, 'sub', 'root-link'));
   };
   const limited = (tier: AccessTier, bytes: number, folders = [dir]) =>
@@ -499,12 +502,12 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
   it('合计超过上限：执行命令拒，回量了哪些、上限、怎么腾；没超放行；不存在的目录按 0；只判别的目标时不量', async () => {
     fill();
     const gone = join(dir, 'gone');
-    expect(await limited('isolated', 2048, [dir, gone]).require([EXEC])).toEqual({
+    expect(await limited('isolated', 8192, [dir, gone]).require([EXEC])).toEqual({
       allowed: false,
-      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计超过上限 2.0 KB；先删掉里面用不着的文件再执行`,
+      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计超过上限 8.0 KB；先删掉里面用不着的文件再执行`,
     });
-    expect(await limited('isolated', 2048).require([READ])).toEqual({ allowed: true });
-    expect(await limited('isolated', 3000).require([EXEC])).toEqual({ allowed: true });
+    expect(await limited('isolated', 8192).require([READ])).toEqual({ allowed: true });
+    expect(await limited('isolated', 12288).require([EXEC])).toEqual({ allowed: true });
     expect(await limited('workspace', 1).require([EXEC]), '没有上限的档位不量').toEqual({ allowed: true });
   });
 
@@ -512,9 +515,9 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
     fill();
     const other = realpathSync(mkdtempSync(join(tmpdir(), 'zz-reach-limits-other-')));
     try {
-      writeFileSync(join(other, 'c'), Buffer.alloc(1000));
-      expect(await limited('isolated', 3500, [dir, other]).require([EXEC])).toMatchObject({ allowed: false });
-      expect(await limited('isolated', 4000, [dir, other]).require([EXEC])).toEqual({ allowed: true });
+      writeFileSync(join(other, 'c'), Buffer.alloc(4096));
+      expect(await limited('isolated', 14000, [dir, other]).require([EXEC])).toMatchObject({ allowed: false });
+      expect(await limited('isolated', 16384, [dir, other]).require([EXEC])).toEqual({ allowed: true });
     } finally {
       rmSync(other, { recursive: true, force: true });
     }

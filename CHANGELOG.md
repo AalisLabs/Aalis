@@ -1,5 +1,19 @@
 # Changelog
 
+- @aalis/api-reach、@aalis/plugin-storage-local：macOS 与 Windows 上比路径按文件系统认作同名的规则折叠：`ſ` 与 `s`、开尔文符号与 `k`、`ﬁ` 与 `fi`、`ß` 与 `ss`、组合与分解写法都算同一个名字，受保护的路径与控制文件换这些写法也拦得住，原先只比大小写，这些写法绕得过去；同一目录里名字只差这些写法的移动照常改名，原先报目标已存在。折叠由 api-reach 导出为 `foldPath`。
+- @aalis/api-reach：导出 `ancestorsOf`（一个路径的各级上级，不含它自己与根目录）与 `foldsCase`（这个平台比路径时折不折叠）。`LocalReach` 的类型写明 `readRoots` 只有读限在围栏内的档位有，且必有。
+- @aalis/plugin-reach（破坏性）：macOS 与 Windows 上，受保护的路径里自己加的按名字匹配的项，与它折叠后的写法（不分大小写地比）逐字对不上时报错，写明折叠后的写法，如含 `ß`、`ſ`、`ﬁ`、开尔文符号或分解写法的，`Straße` 要写成 `strasse`；对得上的项，原写法与折叠写法的路径都命中。原先这样的项只命中写法相同的路径，文件系统认作同名的别的写法绕得过去。
+- @aalis/plugin-sandbox-os：用户主目录是链接时，按它的写法与真实路径都认得出主目录：PATH 里工具目录的上一级是主目录时只放这一项本身，原先主目录的真实路径不认，整个主目录都放开读。
+- @aalis/plugin-reach：`limitSeconds` 最大 2147483（计时器能表示的最长时限），超出时告警并回落默认，原先写得更大时命令一起就被当成超时停下。
+- @aalis/plugin-reach：文件夹的大小上限按文件实际占用的空间算（每个文件取分到的块与大小里大的），macOS 上资源派生里的字节也计入，原先只算文件大小，写进资源派生就能越过上限。
+- @aalis/plugin-network：公网代理转发 `http://` 请求时，目标中途断开，客户端随之断开，原先一直等着；转给目标的请求去掉逐跳的头（`Connection` 与它列出的头、`Keep-Alive`、`TE`、`Trailer`、`Upgrade`），回完之后到目标的连接关掉，原先请求带 `Connection: keep-alive` 时这条连接一直开着。隧道一端正常结束时，另一端把已收下的写完再结束，原先立即拆掉两端，读得慢的一端丢掉末尾。
+- @aalis/plugin-network：主机白名单里带 `*` 的写法校验时标出（它不匹配任何请求），带端口的照收、比对时不看端口；配置说明随之改。
+- @aalis/api-network（破坏性）：路由 `Route` 的代理一种去掉 `protocol` 字段，代理只有 HTTP 一种。
+- @aalis/plugin-tool-system：`file_append` 按字节把内容接在原文后面，GBK 等别的编码的原文原样保留，原先按 UTF-8 解码再编码，会改坏原文；`file_edit` 遇到不是 UTF-8 的原文拒绝，写明整份重写用 `file_write`。
+- @aalis/plugin-tool-system：`file_search` 的单行上限取这次调用的 `maxSearchBytes`，不再随扫描预算的余量变小，原先目录续搜时预算快用完，下一个文件的那一行只搜开头一小截，命中会漏掉；超过单行上限、只搜了开头的那一行在结果里写明（`cutFile`、`cutLine`），`advice` 说明后面没有搜。
+- @aalis/plugin-tool-system：`file_search` 的正则不再先按写法挑拣：匹配放在专用的上下文里带时限跑，一次搜索总共最多 1 秒，用完就停下，写明停在哪一行、这个正则在那附近太慢，同一个正则照断点能接着搜；原先拦下嵌套量词等写法，放行的写法对长行仍能把进程卡住。纯文本搜索走同一条路。
+- @aalis/plugin-tool-system：`file_tree` 按真实路径只展开一次同一个目录，指回上层的链接列出名字、不往下展开，原先结果随链接数成指数涨。
+- @aalis/plugin-tool-system：`http_request` 交回的状态说明与响应头由对方服务器写，和正文一样包成不可信内容，放在 `head` 一项里（按 JSON 写），原先的 `statusText`、`headers` 两项并进去。
 - @aalis/plugin-media：内联的图（看图工具按 `path` 读的本机图、`describeImage` 交的 data URL、消息里带来的图）在描述缓存里（含指向落盘地址的别名）按图的内容的 SHA-256 摘要记键，同一张图再看照样命中。原先整段 data URL 就是键，一张图在缓存里另占一份与它等大的键。识别写回不再给消息的附件补 `mimeType`。
 - @aalis/plugin-adapter-onebot：全员禁言的开与关（`user_id` 为 0 的群禁言通知）入档写成「X 开启了全员禁言」「X 关闭了全员禁言」，原先写成把 0 号成员禁言了、解除了禁言。
 - @aalis/plugin-adapter-onebot：出站正文里媒体标记的 `url` 值按配对的引号取，值里可以有另一种引号：网址带撇号的图片照样发成一条图片，分条时不在网址里切开；原先在撇号处认不出标记，整段当文字发出或在网址里的点处切开。v12 连接上，引用链往下查被引消息时与入站时一样先认引用段的 `message_id`。语音附件不再带 `mimeType`。

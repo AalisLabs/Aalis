@@ -43,13 +43,12 @@ export type AccessTier = (typeof ACCESS_TIERS)[number];
 export type TierTraits =
   | { readonly exec: 'none' }
   | { readonly exec: 'host'; readonly read: 'all'; readonly write: 'all' }
-  | {
+  | ({
       readonly exec: 'sandbox';
-      readonly read: 'fence' | 'all';
       readonly write: 'tmp' | 'fence';
       readonly network: 'on' | 'off';
       readonly limited: boolean;
-    };
+    } & ({ readonly read: 'fence' } | { readonly read: 'all' }));
 
 // 表没有原型：按一个不是档位名的字符串去取（没经类型检查的调用方给的）取不到东西、解析时抛错，不会取到对象原型上的成员
 // 而被当成某一档
@@ -91,7 +90,7 @@ export type NetworkSetting = 'tier' | 'on' | 'off';
  * - `under` 加 `rest`：只看 under 这个目录与它下面的，`rest` 是对去掉 under 之后余下那一截的正则（就是它时是空串，否则
  *   以斜杠开头）。要锚在某个目录上的正则用这一种给，不把路径拼进 `pattern`：目录才能按真实路径补（withRealRoots）。
  *
- * 判定按 JS 正则比，点号也中换行；macOS 与 Windows 上不分大小写，Windows 上反斜杠按斜杠比较。沙箱的生成器把同一条原样交给系统，
+ * 判定按 JS 正则比，点号也中换行；macOS 与 Windows 上不分大小写（路径按 {@link foldPath} 折叠后比），Windows 上反斜杠按斜杠比较。沙箱的生成器把同一条原样交给系统，
  * 只用两边意思相同的写法（`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同），`rest` 以 ^ 开头
  */
 export type PathMatcher =
@@ -130,10 +129,24 @@ function below(root: string, key: string): string | undefined {
   return key.startsWith(prefix) ? key.slice(prefix.length - 1) : undefined;
 }
 
-const foldsCase = (platform: NodeJS.Platform) => platform === 'darwin' || platform === 'win32';
+/** 这个平台上比路径不分大小写，先按 {@link foldPath} 折叠再比（macOS 与 Windows 的卷默认不分） */
+export function foldsCase(platform: NodeJS.Platform): boolean {
+  return platform === 'darwin' || platform === 'win32';
+}
+
 const slash = (path: string, platform: NodeJS.Platform) => (platform === 'win32' ? path.replaceAll('\\', '/') : path);
 const keyOf = (path: string, platform: NodeJS.Platform) =>
-  foldsCase(platform) ? slash(path, platform).toLowerCase() : slash(path, platform);
+  foldsCase(platform) ? foldPath(slash(path, platform)) : slash(path, platform);
+
+/**
+ * 路径按不分大小写的文件系统认作同名的规则折叠，折叠后相同的写法是同一个名字：比受保护的名字时，写法只差大小写、`ſ` 与 `s`、
+ * 开尔文符号与 `k`、`ﬁ` 与 `fi`、`ß` 与 `ss`、组合与分解写法的，都当作同一个。依据是 macOS 的 APFS：对 0x21 至 0x1FFFF 的全部
+ * 已分配字符核过，它认作同名的，折叠后都相同；多认的只有 `ı` 与 `i` 一对，判受保护的名字时多认是往拒的一边。只转小写会漏掉
+ * 上面这些。不看平台，要不要折叠由调用方按平台定（{@link foldsCase}）
+ */
+export function foldPath(path: string): string {
+  return path.normalize('NFD').toLowerCase().toUpperCase().toLowerCase().normalize('NFC');
+}
 
 export interface ProtectedLists {
   readonly platform: NodeJS.Platform;
@@ -217,8 +230,8 @@ function holds(rule: PathRule, path: string, platform: NodeJS.Platform): boolean
   return 'under' in rule && leadingRests(rule.rest).some(rest => hit({ under: rule.under, rest }, path, platform));
 }
 
-/** path 的各级上级，由近到远；不含它自己与根目录（根目录改不了名、删不掉） */
-function ancestorsOf(path: string): string[] {
+/** path 的各级上级，由近到远；不含它自己与根目录 */
+export function ancestorsOf(path: string): string[] {
   const out: string[] = [];
   for (let at = path.lastIndexOf('/'); at > 0; at = path.lastIndexOf('/', at - 1)) out.push(path.slice(0, at));
   return out;
@@ -226,7 +239,7 @@ function ancestorsOf(path: string): string[] {
 
 /**
  * rules 里写成具体位置的在 {@link holds} 里的那些位置各给一条只中那一处的规则：沙箱里拒写它们，就改不了名、删不掉、建不出，
- * 里面照写。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里、不在规则的例外里
+ * 里面照写（根目录改不了名、删不掉，不给）。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里、不在规则的例外里
  * 的，根外本来写不了；余下一截开头整段的几级照给，带着规则的例外
  */
 function holdersIn(rules: readonly PathRule[], write: readonly string[], platform: NodeJS.Platform): PathRule[] {
@@ -308,8 +321,6 @@ interface LocalReachBase {
    * 其余为空
    */
   readonly writable: readonly string[];
-  /** 读限在围栏内的档位读只放的根：围栏、仓库的 git 目录、本会话临时区与插件登记的只读根。其余档位没有这一项 */
-  readonly readRoots?: readonly string[];
   /** 不另申请时联不联网（命令与交联网判定的工具）：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
   readonly network: boolean;
   /** 沙箱里的命令联网经的公网代理 */
@@ -322,14 +333,18 @@ interface LocalReachBase {
 
 /**
  * 有本地效果的触及：档位有本地效果的会话才有。exec 是命令在哪执行，traits 是这一档的属性：exec 就是属性里的那一项，对不上的
- * 写不出来。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 resolveReach 解析好的数据
+ * 写不出来。读限在围栏内的档位（属性 read 为 fence）必带 readRoots：读只放的根，即围栏、仓库的 git 目录、本会话临时区与插件
+ * 登记的只读根；其余档位没有这一项。判定与沙箱策略的分支只看属性与随它而有的 readRoots，各根的列表与联网那一项是 resolveReach
+ * 解析好的数据
  */
-export type LocalReach = {
-  [E in LocalTraits['exec']]: LocalReachBase & {
-    readonly exec: E;
-    readonly traits: Extract<LocalTraits, { readonly exec: E }>;
-  };
-}[LocalTraits['exec']];
+export type LocalReach = ReachOf<LocalTraits>;
+
+/** 带着属性 T 的触及：按属性的各种分开 */
+type ReachOf<T extends LocalTraits> = T extends LocalTraits
+  ? LocalReachBase & { readonly exec: T['exec']; readonly traits: T } & (T extends { readonly read: 'fence' }
+        ? { readonly readRoots: readonly string[] }
+        : { readonly readRoots?: undefined })
+  : never;
 
 /** 一份触及：没有本地效果时读写执行联网一律拒 */
 export type Reach = { readonly exec: 'none' } | LocalReach;
@@ -374,13 +389,15 @@ export function resolveReach(input: ReachInput): Reach {
     sessionTmp: input.sessionTmp,
     workRoots,
     writable,
-    ...(traits.read === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
     network: byTier !== undefined && (input.network === 'tier' ? byTier : input.network) === 'on',
     proxy: input.proxy,
     ...(traits.exec === 'sandbox' && traits.limited && { limits: input.limits }),
     lists: { ...input.lists, guardReadWrite, guardWrite },
   };
-  return traits.exec === 'sandbox' ? { ...local, exec: 'sandbox', traits } : { ...local, exec: 'host', traits };
+  if (traits.exec === 'host') return { ...local, exec: 'host', traits };
+  return traits.read === 'fence'
+    ? { ...local, exec: 'sandbox', traits, readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }
+    : { ...local, exec: 'sandbox', traits };
 }
 
 /** 规则多几处例外 */
@@ -448,7 +465,7 @@ const alwaysDenied = (platform: NodeJS.Platform): readonly PathRule[] =>
 export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   if (reach.exec === 'none') return { verdict: 'deny', rule: 'no-local-effect' };
   if (reach.exec === 'host') return ALLOW;
-  const { traits, lists } = reach;
+  const { lists } = reach;
   // 要人批时直接拒绝的，要问的直接拒
   const ask = (reason: ReachAskReason): ReachDecision =>
     reach.onBoundary === 'deny' ? { verdict: 'deny', rule: 'boundary-policy', reason } : { verdict: 'ask', reason };
@@ -465,7 +482,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
       if ('env' in request) return ask(GUARD_READ_WRITE);
       const { path } = request;
       if (listed(lists.guardReadWrite, path)) return ask(GUARD_READ_WRITE);
-      return traits.read === 'fence' && !reach.readRoots?.some(root => within(root, path))
+      return reach.readRoots && !reach.readRoots.some(root => within(root, path))
         ? ask({ kind: 'boundary', target: 'read-path' })
         : ALLOW;
     }
@@ -583,7 +600,7 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
   const writing = withApproved(reach, approved, 'write');
   const writeGuards = [...writing.lists.guardReadWrite, ...writing.lists.guardWrite];
   return {
-    ...(reach.traits.read === 'fence' && { readWithin: reading.readRoots ?? [] }),
+    ...(reading.readRoots && { readWithin: reading.readRoots }),
     readDeny: reading.lists.guardReadWrite,
     write: writing.writable,
     writeDeny: [...writeGuards, ...holdersIn(writeGuards, writing.writable, reach.lists.platform)],

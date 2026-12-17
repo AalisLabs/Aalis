@@ -65,7 +65,7 @@ plugins:
 | `policy.denyCidrs` | list | `[]` | 另外拒绝的网段：「地址/前缀长度」或单个地址，IPv4 或 IPv6，如 `100.64.0.0/10`、`fd00::/8`。IPv4 网段同样管 IPv4 映射与 NAT64 写法。不受 `blockPrivate` 影响。 |
 | `policy.allowedPorts` | list | `[]` | 只允许的目标端口，1 到 65535 的整数；空表示不限。 |
 | `policy.trustedHosts` | list | `[]` | 不判地址的主机：主机名或 IP 地址，不带协议、端口、路径与通配符。 |
-| `inbound.allowedHosts` | multiselect（可手填） | `[]` | 主机白名单：经反向代理或域名访问各个监听端口时，浏览器地址栏里的主机名，不带协议与端口。IP 地址、`localhost` 与监听地址不用加。 |
+| `inbound.allowedHosts` | multiselect（可手填） | `[]` | 主机白名单：经反向代理或域名访问各个监听端口时，浏览器地址栏里的主机名，不带协议与通配符（带 `*` 的不匹配任何请求，校验时标出）；带了端口的比对时不看端口。IP 地址、`localhost` 与监听地址不用加。 |
 | `inbound.listenBeyondLoopback` | boolean | `false` | 允许监听本机以外的地址：关着时各个监听端口只能绑本机回环地址（`127.0.0.1` 这类回环 IP、`::1` 或 `localhost`），监听地址改成 `0.0.0.0` 或局域网地址的被拒绝、不监听。打开之后主机名与来源的核对照旧。 |
 
 ### 写错时

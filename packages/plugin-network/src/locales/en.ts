@@ -46,7 +46,7 @@ export default defineLocale<Source>()({
     'Every listening port first checks the host name and origin of a request against these settings, then does its own authentication.',
   allowedHostsLabel: 'Host allowlist',
   allowedHostsDescription:
-    'Host names in the browser address bar when a service is reached through a reverse proxy or a domain name, without scheme or port. IP addresses, localhost and the listen address need not be added.',
+    'Host names in the browser address bar when a service is reached through a reverse proxy or a domain name, without scheme or wildcards; a port, if given, is ignored when comparing. IP addresses, localhost and the listen address need not be added.',
   listenBeyondLoopbackLabel: 'Allow listening beyond loopback',
   listenBeyondLoopbackDescription:
     'When off, listening ports can bind only loopback addresses (127.0.0.1, ::1, localhost); a listen address such as 0.0.0.0 or a local network address is refused and nothing listens. When on, the host name and origin checks still apply.',
@@ -55,7 +55,7 @@ export default defineLocale<Source>()({
     '{entry} is not a range: write address/prefix length or a single address, IPv4 or IPv6, for example 100.64.0.0/10 or fd00::/8',
   badPort: '{entry} is not a port: write an integer from 1 to 65535, for example 443',
   badTrustedHost: '{entry} is not a host name or IP address: leave out scheme, port, path and wildcards',
-  badAllowedHost: '{entry} is not a host name: write only the host name, without a scheme, user name or path',
+  badAllowedHost: '{entry} is not a host name: write only the host name, without a scheme, user name, path or wildcard',
   invalidUrl: '{url} is not a web address.',
   protocolNotAllowed: 'Only http and https addresses can be fetched; got {protocol}.',
   portNotAllowed: 'Access to port {port} refused: it is not among the allowed ports.',

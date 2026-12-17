@@ -11,7 +11,7 @@
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
 // ============================================================
 
-import type { PathMatcher, PathRule, SandboxPolicy } from '@aalis/api-reach';
+import { ancestorsOf, type PathMatcher, type PathRule, type SandboxPolicy } from '@aalis/api-reach';
 
 /**
  * 读限在根里时也放的系统目录：shell、系统自带的命令与库、证书与时区，以及 /private/var/select（/bin/sh 选用哪个 shell、
@@ -71,14 +71,6 @@ function ruleFilter(rule: PathRule): string {
   const own = filter(rule);
   if (!rule.except?.length) return own;
   return `(require-all ${own} ${rule.except.map(each => `(require-not ${filter(each)})`).join(' ')})`;
-}
-
-/** path 的各级上级（不含 path 自己），由近到远 */
-function ancestorsOf(path: string): string[] {
-  const out: string[] = [];
-  for (let at = path.lastIndexOf('/'); at > 0; at = path.lastIndexOf('/', at - 1)) out.push(path.slice(0, at));
-  out.push('/');
-  return out;
 }
 
 /** 一条放行或拒绝，filters 为空时不写 */

@@ -20,7 +20,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
-import { isReachCredential, type ReachCredential } from '@aalis/api-reach';
+import { foldPath, isReachCredential, type ReachCredential } from '@aalis/api-reach';
 import {
   type LocalEntry,
   type LocalFiles,
@@ -124,8 +124,8 @@ function parseUri(uri: string): { root: string; relPath: string } {
 /**
  * 宿主控制文件的执行点兜底：密钥文件读写都拒，主配置拒写，只许 runtime 自己读写它们。
  * 不管目标经哪个根进来都查：
- * - 文件本身：按 (dev, ino) 比，硬链接与符号链接都挡得住；文件还不存在时按真实路径比（不分大小写，
- *   macOS 与 Windows 的卷默认不分），落在控制文件路径之下的也拒（不许把它建成目录）；
+ * - 文件本身：按 (dev, ino) 比，硬链接与符号链接都挡得住；文件还不存在时按真实路径比（按 api-reach 的 foldPath 折叠后比，
+ *   macOS 与 Windows 的卷默认不分大小写），落在控制文件路径之下的也拒（不许把它建成目录）；
  *   ino 按 bigint 取：Windows 的 64 位文件 ID 转成 number 会丢低位，不同文件可能撞号；
  * - 整个子树：删除、移动、改名一个目录，或以写、删的方式把目录的本地路径交给别的工具时，按目录身份 (dev, ino)
  *   看它是不是控制文件的祖先目录。按身份而不按路径比：macOS 的 firmlink 与 bind mount 给同一个目录不同的路径。指到目录的
@@ -152,7 +152,7 @@ class HostFileGuard {
         target.stat.dev === control.stat.dev &&
         target.stat.ino === control.stat.ino;
       // 含路径相同（isInside 对同一路径判内）
-      const underControl = isInside(foldCase(control.real), foldCase(target.real));
+      const underControl = isInside(foldPath(control.real), foldPath(target.real));
       const containsControl = directory !== undefined && (await ancestorIds(control.real)).has(idOf(directory));
       if (sameFile || underControl) {
         // 读时只查密钥文件：主配置只在写时拦
@@ -164,7 +164,6 @@ class HostFileGuard {
   }
 }
 
-const foldCase = (p: string) => p.toLowerCase();
 const idOf = (s: BigIntStats) => `${s.dev}:${s.ino}`;
 
 /** 路径的真实路径与 stat；不存在时从最近的已存在祖先算真实路径、不给 stat */
@@ -769,7 +768,7 @@ class LocalView implements LocalFiles {
       existing.dev === moving.dev &&
       existing.ino === moving.ino &&
       dirname(source) === dirname(target) &&
-      foldCase(basename(source)) === foldCase(basename(target)) &&
+      foldPath(basename(source)) === foldPath(basename(target)) &&
       !(await readdir(noFollow(dirname(target)))).includes(basename(target));
     await this.makeDir(dirname(target));
     // 先以独占方式占住目标（源是目录建空目录，否则建空文件）再交快照：快照读源文件期间别人在目标位置建出的东西不会被改名盖掉。

@@ -19,7 +19,6 @@ export type Route =
   | { readonly kind: 'direct' }
   | {
       readonly kind: 'proxy';
-      readonly protocol: 'http';
       readonly host: string;
       readonly port: number;
       readonly username?: string;

@@ -406,6 +406,40 @@ describe('sandbox-os 的 spawn', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('用户主目录是链接时按写法与真实路径都比：PATH 里工具目录的上一级是主目录或它的上级时，只放这一项本身', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'zz-toolchain-home-')));
+    const savedHome = process.env.HOME;
+    try {
+      // 真实的主目录在 r 下面，链接在 r 外面：r 只是真实路径的上级
+      const real = join(root, 'r', 'home');
+      mkdirSync(join(real, 'bin'), { recursive: true });
+      mkdirSync(join(root, 'r', 'bin'));
+      const link = join(root, 'home-link');
+      symlinkSync(real, link);
+      process.env.HOME = link;
+      const { service, calls } = fakeProcess();
+      const sandbox = await readySandbox(service);
+      await sandbox.spawn({
+        cmd: '/bin/sh',
+        args: [],
+        cwd: '/zz/w',
+        credential: credential({
+          policy: () => ({ ...POLICY, readWithin: ['/zz/w'] }),
+          env: async () => ({ PATH: `${join(link, 'bin')}:${join(root, 'r', 'bin')}` }),
+        }),
+      });
+      const readLine = String(calls[1].args[1])
+        .split('\n')
+        .find(line => line.startsWith('(allow file-read* '));
+      const allowed = [...(readLine ?? '').matchAll(/\(subpath "([^"]+)"\)/g)].map(m => m[1]);
+      expect(allowed).toEqual(expect.arrayContaining([join(real, 'bin'), join(root, 'r', 'bin')]));
+      for (const wide of [real, join(root, 'r'), root]) expect(allowed).not.toContain(wide);
+    } finally {
+      process.env.HOME = savedHome;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(process.platform !== 'darwin')('sandbox-os 的 spawn 随调用方中止停下（真实进程）', () => {

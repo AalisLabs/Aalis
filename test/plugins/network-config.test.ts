@@ -87,6 +87,18 @@ describe('配置校验', () => {
     ]);
   });
 
+  it('主机白名单：带端口的照收（比对时去掉端口），带通配符的标出（它不匹配任何请求）', () => {
+    const check = (entry: string) =>
+      validateConfig(networkPlugin.configSchema as never, { inbound: { allowedHosts: [entry] } }).map(issue => [
+        issue.path,
+        issue.message,
+      ]);
+    expect(check('app.example:8443')).toEqual([]);
+    expect(check('*.app.example')).toEqual([
+      ['inbound.allowedHosts', expect.stringContaining('*.app.example 不是主机名')],
+    ]);
+  });
+
   it('重名的出口与重复指定的实例记 error，只用第一条', async () => {
     const { app, logs } = recordingApp();
     await registerNetwork(app, {

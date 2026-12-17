@@ -142,25 +142,26 @@ export class Untrusted {
   }
 
   /** 判一跳并选出它的连接器：协议只收 http 与 https，其余按 judge；经代理出口的交给它的连接器 */
-  async #hop(target: URL, caller: string, signal: AbortSignal | undefined): Promise<Dispatcher> {
+  async #hop(target: URL, egress: Egress, signal: AbortSignal | undefined): Promise<Dispatcher> {
     if (target.protocol !== 'http:' && target.protocol !== 'https:') {
       throw new TextError(t('protocolNotAllowed', { protocol: target.protocol }));
     }
     const port = Number(target.port) || (target.protocol === 'https:' ? 443 : 80);
-    const { way, checked } = await this.judge(this.egresses.of(caller), bareHost(target.hostname), port, signal);
+    const { way, checked } = await this.judge(egress, bareHost(target.hostname), port, signal);
     if (way.kind === 'proxy') return way.untrusted;
     return checked ? this.#pinned : this.#plain;
   }
 
   async fetchUntrusted(caller: string, url: string, init: RequestInit = {}): Promise<Response> {
-    this.egresses.of(caller); // 实例的出口没有定义时一律拒绝，先于别的判定
+    // 实例的出口没有定义时一律拒绝，先于别的判定
+    const egress = this.egresses.of(caller);
 
     if (!URL.canParse(url)) throw new TextError(t('invalidUrl', { url }));
     const signal = init.signal ?? undefined;
     let current = new URL(url);
     let request = init;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const dispatcher = await this.#hop(current, caller, signal);
+      const dispatcher = await this.#hop(current, egress, signal);
       // dispatcher 是 Node 自带 fetch 认的扩展字段，DOM 的 RequestInit 里没有，带它的选项按 RequestInit 断言
       const res = await fetch(current.href, { ...request, redirect: 'manual', dispatcher } as RequestInit);
       const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;

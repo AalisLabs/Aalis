@@ -7,8 +7,9 @@
 import type { Buffer } from 'node:buffer';
 import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from 'node:http';
 import { type AddressInfo, connect, type LookupFunction, type Socket } from 'node:net';
+import { pipeline } from 'node:stream';
 import type { Logger } from '@aalis/core';
-import { type TextRef, textOf } from '@aalis/schema-i18n';
+import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { bareHost } from './addresses.js';
 import { type Egress, type Egresses, tunnel } from './egress.js';
 import { replyAndClose } from './reply.js';
@@ -21,8 +22,11 @@ interface Refusal {
   readonly reason: string;
 }
 
-/** 客户端的代理凭据与这一跳的连接头不转给目标 */
-const HOP_HEADERS = ['proxy-authorization', 'proxy-connection'];
+/**
+ * 只管这一跳的头，不转给目标：逐跳的头（Connection 另把它列出的头也算进来）与客户端的代理凭据。去掉 Connection 之后，Node 的
+ * http 客户端不经连接池时自己写上 Connection: close，回完就关掉连接
+ */
+const HOP_HEADERS = ['connection', 'keep-alive', 'te', 'trailer', 'upgrade', 'proxy-authorization', 'proxy-connection'];
 
 /**
  * 请求的目标：CONNECT 的「主机:端口」，或绝对地址形式的 http 网址。按网址的规则解析，主机名转小写、IP 写成规范形式；
@@ -52,12 +56,23 @@ function open({ way, checked }: Judged, host: string, port: number, lookup: Look
   });
 }
 
-/** 两端对接：任一端关了另一端随之关；接通之后的连接层错误随 close 拆掉两端 */
+/**
+ * 两端对接。一端正常结束（收到了对方的结束）时，另一端把已收下的写完再结束（pipe 的结束跟着传过去）；这一端关了之后另一端再发来
+ * 的已无处可转，照读丢掉，读到它的结束才关得上。出错或被强行断开（没收到结束就关了）时立即拆掉两端
+ */
 function splice(a: Socket, b: Socket): void {
-  for (const socket of [a, b]) socket.on('error', () => {});
-  a.once('close', () => b.destroy());
-  b.once('close', () => a.destroy());
   a.pipe(b).pipe(a);
+  for (const [from, to] of [
+    [a, b],
+    [b, a],
+  ]) {
+    from.on('error', () => to.destroy());
+    from.once('close', () => {
+      if (!from.readableEnded) return void to.destroy();
+      to.unpipe(from);
+      to.resume();
+    });
+  }
 }
 
 export class PublicProxies {
@@ -110,7 +125,7 @@ export class PublicProxies {
     const target = targetOf(req);
     const refuse = (status: Refusal['status'], reason: string | TextRef): Refusal => {
       this.logger.debug(t('publicProxyRefused', { target: req.url ?? '', reason }).source);
-      return { status, reason: typeof reason === 'string' ? reason : reason.source };
+      return { status, reason: toSource(reason) };
     };
     if (!target) return refuse(400, t('publicProxyBadTarget'));
     const host = bareHost(target.hostname);
@@ -153,7 +168,8 @@ export class PublicProxies {
     }
     const target = new URL(req.url!);
     const headers = { ...req.headers };
-    for (const name of HOP_HEADERS) delete headers[name];
+    const listed = (req.headers.connection ?? '').split(',').map(name => name.trim().toLowerCase());
+    for (const name of [...HOP_HEADERS, ...listed]) delete headers[name];
     const forwarded = request({
       method: req.method,
       path: `${target.pathname}${target.search}`,
@@ -169,7 +185,8 @@ export class PublicProxies {
         res.destroy();
         return;
       }
-      answer.pipe(res);
+      // 目标中途断开时客户端随之断开（出错时 pipeline 拆掉两端）。到目标的连接回完由 http 客户端自己关：请求写的是 Connection: close
+      pipeline(answer, res, () => {});
     });
     forwarded.on('error', () => res.destroy());
     res.once('close', () => forwarded.destroy());
