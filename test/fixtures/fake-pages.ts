@@ -31,8 +31,6 @@ export interface FakePages {
   readonly token: string;
   readonly accountId: string;
   readonly projectName: string;
-  readonly project: { production_branch: string; subdomain: string };
-  readonly assets: Map<string, { bytes: Buffer; contentType: string }>;
   readonly deployments: FakeDeployment[];
   /** 收到的请求：方法与路径 */
   readonly requests: Array<{ method: string; path: string }>;
@@ -67,6 +65,8 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
   const stalls: string[] = [];
   const base = `/client/v4`;
   const projectPath = `${base}/accounts/${accountId}/pages/projects/${projectName}`;
+  const project = { production_branch: 'main', subdomain: `${projectName}.pages.dev` };
+  const assets = new Map<string, { bytes: Buffer; contentType: string }>();
 
   const send = (res: ServerResponse, status: number, result: unknown, resultInfo?: object, code = 8000000 + status) => {
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -89,8 +89,8 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       .at(-1);
     return {
       id: d.id,
-      environment: d.branch === fake.project.production_branch ? 'production' : 'preview',
-      aliases: d.aliases ?? (current === d ? [`https://${d.branch}.${fake.project.subdomain}`] : null),
+      environment: d.branch === project.production_branch ? 'production' : 'preview',
+      aliases: d.aliases ?? (current === d ? [`https://${d.branch}.${project.subdomain}`] : null),
       modified_on: new Date().toISOString(),
       created_on: new Date().toISOString(),
       deployment_trigger: { metadata: { branch: d.branch } },
@@ -125,8 +125,8 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
           base64: boolean;
         }>) {
           if (!/^[0-9a-f]{32}$/.test(item.key) || !item.base64) return send(res, 400, 'bad asset');
-          if (!fake.assets.has(item.key)) {
-            fake.assets.set(item.key, {
+          if (!assets.has(item.key)) {
+            assets.set(item.key, {
               bytes: Buffer.from(item.value, 'base64'),
               contentType: item.metadata.contentType,
             });
@@ -142,7 +142,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     if (!viaToken()) return send(res, 403, 'Authentication error');
     const rest = path.slice(projectPath.length);
     if (req.method === 'GET' && rest === '') {
-      return send(res, 200, { name: projectName, ...fake.project });
+      return send(res, 200, { name: projectName, ...project });
     }
     if (req.method === 'GET' && rest === '/upload-token') {
       const jwt = `eyJ.${randomUUID()}.sig`;
@@ -164,7 +164,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       const size = Math.min(perPage, fake.pageSize);
       const all = [...fake.deployments]
         .reverse()
-        .filter(d => query.get('env') !== 'preview' || d.branch !== fake.project.production_branch);
+        .filter(d => query.get('env') !== 'preview' || d.branch !== project.production_branch);
       const listed = all
         .slice((page - 1) * size, page * size)
         .slice(0, fake.listLimit)
@@ -185,10 +185,10 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
         body: new Uint8Array(body),
       }).formData();
       const manifest = JSON.parse(String(form.get('manifest'))) as Record<string, string>;
-      if (Object.values(manifest).some(key => !fake.assets.has(key))) return send(res, 400, 'missing asset');
+      if (Object.values(manifest).some(key => !assets.has(key))) return send(res, 400, 'missing asset');
       const d: FakeDeployment = {
         id: randomUUID(),
-        branch: String(form.get('branch') ?? fake.project.production_branch),
+        branch: String(form.get('branch') ?? project.production_branch),
         manifest,
         polls: 0,
         outcome: fake.nextOutcome,
@@ -229,8 +229,6 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     token,
     accountId,
     projectName,
-    project: { production_branch: 'main', subdomain: `${projectName}.pages.dev` },
-    assets: new Map(),
     deployments: [],
     requests: [],
     queuedPolls: 0,
@@ -247,7 +245,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       new Map(
         Object.entries(d.manifest).map(([path, key]) => [
           path,
-          fake.assets.get(key) ?? { bytes: Buffer.alloc(0), contentType: '' },
+          assets.get(key) ?? { bytes: Buffer.alloc(0), contentType: '' },
         ]),
       ),
     close: () => {

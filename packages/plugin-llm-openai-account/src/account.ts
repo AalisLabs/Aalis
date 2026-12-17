@@ -46,13 +46,16 @@ interface Session {
 
 /**
  * 存在私有目录里的凭据，标成密钥。hostId 是这台机器的标识，第一次登录之前就定下、一直沿用；clientId、email 是这个账号的
- * 登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有
+ * 登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有。unconfirmed 是退出登录时远端没确认吊销、还没随回执报出去：
+ * 退出登录写的凭据不带它，写进去了就随回执报出去；写不进时留在内存里（那次报的是存不了凭据），停用、重载与停机时补写带上它，
+ * 读回它的实例由下一次退出登录报出去。之后又登录也留着
  */
 interface Credentials {
   hostId: string;
   clientId?: string;
   email?: string;
   session?: Session;
+  unconfirmed?: true;
 }
 
 /** 外来的值按对象读：不是对象时当空对象 */
@@ -86,7 +89,10 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** 读回的凭据文件没人核：形状不对的字段当没有，hostId 都没有的整份不认 */
+/**
+ * 读回的凭据文件没人核：形状不对的字段当没有（access token 与令牌端点交回的一样要合 Bearer 令牌的写法），hostId 都没有的整份
+ * 不认
+ */
 function credentialsOf(r: Record<string, unknown>): Credentials | undefined {
   const hostId = text(r.hostId);
   if (!hostId) return undefined;
@@ -95,10 +101,10 @@ function credentialsOf(r: Record<string, unknown>): Credentials | undefined {
   const accessToken = text(s.accessToken);
   const refreshToken = text(s.refreshToken);
   const session =
-    clientId && accessToken && refreshToken && typeof s.expiresAt === 'number'
+    clientId && accessToken && BEARER_TOKEN.test(accessToken) && refreshToken && typeof s.expiresAt === 'number'
       ? { accessToken, refreshToken, expiresAt: s.expiresAt }
       : undefined;
-  return { hostId, clientId, email: text(r.email), session };
+  return { hostId, clientId, email: text(r.email), session, ...(r.unconfirmed === true && { unconfirmed: true }) };
 }
 
 /**
@@ -202,8 +208,6 @@ export class Account {
   private refreshing: Promise<Session> | undefined;
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
-  /** 退出登录时远端没确认吊销、这个结果还没随回执交出（凭据写不进时那次报的是存不了凭据）；之后的退出登录写进去时交回没确认 */
-  private unconfirmed = false;
   /** 上一次点「登录」没成的原因，账号页显示；再点「登录」与登录成功时清掉 */
   lastError: string | TextRef | undefined;
 
@@ -512,15 +516,21 @@ export class Account {
     if (!(typeof scope === 'string' ? scope : SCOPE).split(' ').includes(PLAN_SCOPE)) {
       throw new TextError(t('loginNoPlanScope'));
     }
-    await this.save({ hostId: creds.hostId, clientId, email: text(claims.email), session });
+    await this.save({
+      hostId: creds.hostId,
+      clientId,
+      email: text(claims.email),
+      session,
+      unconfirmed: creds.unconfirmed,
+    });
     this.deps.logger.info('OpenAI 账号已登录');
   }
 
   /**
    * 退出登录：作废排在后面的登录回调，吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的
    * 请求随之中止）都清掉本地的令牌、留下登记信息，先清内存再写盘，写不进时报存不了凭据、本地照样已退出；之前没写进文件的这时
-   * 同样再写。停下时 close 等这次写盘落定。交回远端确认吊销了没有：之前的退出登录远端没确认、又写不进凭据的，这次写进去时同样
-   * 交回没确认
+   * 同样再写。停下时 close 等这次写盘落定。写进去了交回远端确认吊销了没有：之前记着没确认的、这次吊销没成的交回没确认（见
+   * Credentials.unconfirmed）
    */
   async signOut(): Promise<boolean> {
     const signedOut = this.exclusive(async () => {
@@ -529,16 +539,21 @@ export class Account {
       this.expired = false;
       const creds = this.creds;
       if (creds?.session && creds.clientId) {
+        let unconfirmed = creds.unconfirmed;
         await this.revoke(creds.clientId, creds.session.refreshToken).catch(err => {
-          this.unconfirmed = true;
+          unconfirmed = true;
           this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
         });
-        this.creds = { ...creds, session: undefined };
+        this.creds = { ...creds, session: undefined, unconfirmed };
       }
-      await this.sync();
-      const revoked = !this.unconfirmed;
-      this.unconfirmed = false;
-      return revoked;
+      const current = this.creds;
+      if (!current?.unconfirmed) {
+        await this.sync();
+        return true;
+      }
+      // 写不带标记的这一份：save 写进去了才换上，写不进时内存里的仍带着标记
+      await this.save({ ...current, unconfirmed: undefined });
+      return false;
     });
     // 排队之外更新：更新要取模型列表，可能要续期，续期也排这一队。写不进凭据时本地已经退出，同样要撤下模型
     try {

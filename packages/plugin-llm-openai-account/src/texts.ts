@@ -5,7 +5,7 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: 'OpenAI 账号',
   timeoutLabel: '超时（秒）',
-  timeoutDescription: '多少秒内没有收到新的生成内容就算超时；0 为不限',
+  timeoutDescription: '多少秒内没有收到新的生成内容就算超时，推理期间服务端发的保活也算收到；0 为不限',
   labelStatus: '状态',
   labelAccount: '账号',
   labelModels: '可用模型',

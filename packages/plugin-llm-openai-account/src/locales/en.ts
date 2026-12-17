@@ -4,7 +4,8 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'OpenAI account',
   timeoutLabel: 'Timeout (seconds)',
-  timeoutDescription: 'A request times out when no new content arrives within this many seconds; 0 means no limit',
+  timeoutDescription:
+    'A request times out when no new content arrives within this many seconds; keepalives the server sends while reasoning count as arriving; 0 means no limit',
   labelStatus: 'Status',
   labelAccount: 'Account',
   labelModels: 'Available models',

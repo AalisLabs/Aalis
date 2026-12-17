@@ -166,6 +166,9 @@ function paced(list: Array<Record<string, unknown>>, gap: number, signal?: Abort
   return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
 }
 
+/** 服务端停顿期间只发的保活事件：隔 100 毫秒写出时共 1.2 秒 */
+const KEEPALIVES = Array.from({ length: 12 }, (_, i) => ({ type: 'keepalive', sequence_number: i }));
+
 /** 写出开头一段就停住，直到请求被中止 */
 function stalled(signal?: AbortSignal): Response {
   const body = new ReadableStream<Uint8Array>({
@@ -1178,6 +1181,34 @@ describe('出错', () => {
 
     expect(text).toBe('你好');
   });
+
+  const [created, opened, closed, message, ...answer] = textReply(['慢']);
+
+  it('推理条目开着时服务端只发保活事件：保活事件也重新计时，想得比时限久也照常收齐', async () => {
+    const { handles, state, sent } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+    state.reply = request => paced([created, opened, ...KEEPALIVES, closed, message, ...answer], 100, request.signal);
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(textOf(chunks)).toBe('慢');
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
+  it.each<[string, Array<Record<string, unknown>>]>([
+    ['还没有推理条目', [created, ...KEEPALIVES, message, ...answer]],
+    ['推理条目已经结束', [created, opened, closed, ...KEEPALIVES, message, ...answer]],
+    ['推理条目之后别的输出条目开始了', [created, opened, message, ...KEEPALIVES, ...answer]],
+  ])('推理条目没开着时（%s）服务端只发保活事件：照旧按停顿超时，这次中止后重发', async (_when, list) => {
+    const { app, handles, state, sent } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+    restore.push(skipRetryWaits(app));
+    state.reply = request =>
+      responsesOf(sent).length === 1 ? paced(list, 100, request.signal) : sse(textReply(['好']));
+
+    const chunks = await collect(first(handles()), { ...ASK, sessionId: 's1' });
+
+    expect(textOf(chunks)).toBe('好');
+    expect(responsesOf(sent)).toHaveLength(2);
+  });
 });
 
 describe('令牌', () => {
@@ -1417,6 +1448,38 @@ describe('令牌', () => {
     release();
     await Promise.all([request, answered]);
 
+    expect(stored().session).toMatchObject({ accessToken: 'at-login', refreshToken: 'rt-login' });
+  });
+
+  it('回调换令牌途中请求碰上快到期：续期排在登录之后，轮到时直接用新登录的令牌，不发续期请求', async () => {
+    const { handles, sent, state, stored, pages } = await start({ credentials: signedIn() });
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    expireSoon();
+    let release = () => {};
+    const held = new Promise<void>(r => (release = r));
+    state.token = async request => {
+      if (request.form?.grant_type === 'refresh_token') return Response.json(tokenBody());
+      await held;
+      return Response.json(
+        tokenBody({
+          access_token: 'at-login',
+          refresh_token: 'rt-login',
+          id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }),
+        }),
+      );
+    };
+    const answered = callback(authorize, { code: 'code-1', state: q.state });
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(true));
+
+    const request = collect(first(handles()), ASK);
+    await letOtherSideRun(() => sent.some(s => s.form?.grant_type === 'refresh_token'));
+    release();
+    await answered;
+
+    expect(textOf(await request)).toBe('好');
+    expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(false);
+    expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-login']);
     expect(stored().session).toMatchObject({ accessToken: 'at-login', refreshToken: 'rt-login' });
   });
 
@@ -1733,6 +1796,18 @@ describe('令牌', () => {
       expect((await statusOf(pages)).状态).toBe('还没登录');
       expect(logs.some(log => log.level === 'warn' && log.message.includes('认不出'))).toBe(warned);
     }
+  });
+
+  it('凭据文件里的 access token 不合 Bearer 令牌的写法（如夹了换行）：不算登录着，不放进请求头，不进日志', async () => {
+    const credentials = signedIn();
+    credentials.session.accessToken = 'at-secret\nX';
+
+    const { handles, pages, logs, sent } = await start({ credentials });
+
+    expect(handles()).toEqual([]);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+    expect(sent).toEqual([]);
+    expect(JSON.stringify(logs)).not.toContain('at-secret');
   });
 
   it('凭据文件读不出（不是不存在）：插件起不来，不当成没登录过', async () => {
@@ -2337,6 +2412,17 @@ describe('账号页', () => {
     expect(await isListening(port)).toBe(false);
   });
 
+  it('点了登录、还没登录完时退出登录：回调口关掉，账号页不再显示等你登录与登录链接', async () => {
+    const { pages } = await start({ credentials: signedIn() });
+    const port = Number(new URL((await signIn(pages)).searchParams.get('redirect_uri') ?? '').port);
+
+    await pages.act(PAGE, 'openaiSignOut');
+
+    expect(await isListening(port)).toBe(false);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+    expect(String(plain(await pages.data(PAGE, 'openaiSignInLink')))).not.toContain('Continue with ChatGPT');
+  });
+
   it('退出登录：吊销长期令牌，模型撤下，凭据只留登记信息', async () => {
     const { pages, sent, handles, stored } = await start({ credentials: signedIn() });
 
@@ -2450,6 +2536,55 @@ describe('账号页', () => {
       Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }) }));
     expect((await callback(authorize, { code: 'code-2', state: q.state })).status).toBe(200);
     expect(plain(replyOf(await pages.act(PAGE, 'openaiSignOut')))).toBe('已退出登录');
+  });
+
+  it('退出登录时吊销没成、凭据文件也写不进，之后插件重载（停下时写进去了）：再点退出登录回执照样写明远端没确认，报过的不再报', async () => {
+    let full = false;
+    const { app, pages, state, stored } = await start({ credentials: signedIn(), failWrite: () => full });
+    state.revoke = () => new Response('down', { status: 503 });
+    full = true;
+    expect((await pages.act(PAGE, 'openaiSignOut')).status).toBe(500);
+    full = false;
+
+    await app.plugins.reload(account.name, { config: { timeout: 60 } });
+    expect(stored().session).toBeUndefined();
+
+    const again = await pages.act(PAGE, 'openaiSignOut');
+    expect(plain(replyOf(again))).toBe('本地已退出，但远端没确认吊销：可以到 ChatGPT 的设置里断开这个应用');
+    expect(plain(replyOf(await pages.act(PAGE, 'openaiSignOut')))).toBe('已退出登录');
+  });
+
+  it('退出登录时吊销没成、凭据写进去了、回执报过没确认，之后停下时补写凭据没成：重载后再点退出登录回已退出登录，报过的不再报', async () => {
+    let full = false;
+    const { app, pages, state } = await start({ credentials: signedIn(), failWrite: () => full });
+    state.revoke = () => new Response('down', { status: 503 });
+    const reply = await pages.act(PAGE, 'openaiSignOut');
+    expect(plain(replyOf(reply))).toBe('本地已退出，但远端没确认吊销：可以到 ChatGPT 的设置里断开这个应用');
+
+    full = true;
+    await app.plugins.reload(account.name, { config: { timeout: 60 } });
+    full = false;
+
+    expect(plain(replyOf(await pages.act(PAGE, 'openaiSignOut')))).toBe('已退出登录');
+  });
+
+  it('退出登录时吊销没成、凭据文件也写不进，之后又登录：下一次退出登录吊销成了，回执照样写明远端没确认', async () => {
+    let full = false;
+    const { pages, state } = await start({ credentials: signedIn(), failWrite: () => full });
+    state.revoke = () => new Response('down', { status: 503 });
+    full = true;
+    expect((await pages.act(PAGE, 'openaiSignOut')).status).toBe(500);
+    full = false;
+
+    state.revoke = () => new Response(null, { status: 200 });
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () =>
+      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }) }));
+    expect((await callback(authorize, { code: 'code-2', state: q.state })).status).toBe(200);
+
+    const reply = await pages.act(PAGE, 'openaiSignOut');
+    expect(plain(replyOf(reply))).toBe('本地已退出，但远端没确认吊销：可以到 ChatGPT 的设置里断开这个应用');
   });
 
   it('续期被判失效、凭据文件写不进，之后点退出登录：把作废的令牌从文件里清掉', async () => {
