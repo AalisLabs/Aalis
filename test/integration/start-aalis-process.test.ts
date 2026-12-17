@@ -408,12 +408,14 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toContain('Unhandled promise rejection: (error value could not be printed)');
   });
 
-  it('同一拍里两个未处理的拒绝：两个都打印，先写完的那条崩溃记录在日志文件里，exit 1', async () => {
+  it('同一拍里两个未处理的拒绝：两个都打印，原因里的控制字符写成 \\xNN，先写完的那条崩溃记录在日志文件里，exit 1', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_REJECT: 'twice', AALIS_E2E_SIGNAL: '' });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('Unhandled promise rejection: Error: e2e 头一个');
-    expect(r.stderr).toContain('Unhandled promise rejection: Error: e2e 后一个');
+    // 原因可以带着外面来的文字：其中的转义序列不交给终端执行
+    expect(r.stderr).toContain('Unhandled promise rejection: Error: e2e 后一个\\x1b]0;标题\\x07');
+    expect(r.stderr).not.toContain('\x1b');
     expect(readLog(dir)).toMatch(/Unhandled promise rejection: Error: e2e [头后]一个/);
   });
 

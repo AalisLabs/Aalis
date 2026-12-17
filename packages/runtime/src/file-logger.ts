@@ -1,4 +1,4 @@
-import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { inspect } from 'node:util';
 import { DefaultLogger, formatLocalIso, formatLogLine } from '@aalis/schema-log';
@@ -31,9 +31,9 @@ function formatUnknownError(err: unknown): string {
 }
 
 /**
- * 把一条崩溃记录直接追加进日志文件，不经日志中枢，也不经文件日志的写入队列；`scope` 是这一条的作用域。这个文件上装着
- * 文件日志的，调用方先放开它（{@link FileLoggerHandle.dispose}）：记录长过文件一次写入的长度时分段写，这期间队列里的
- * 日志会插进中间
+ * 把一条崩溃记录直接追加进日志文件，不经日志中枢，也不经文件日志的写入队列；`scope` 是这一条的作用域。整条以一次写入
+ * 追加：同时追加的另一条崩溃记录、队列里的日志都落在它的前面或后面，不插进中间。这个文件上装着文件日志、又要崩溃记录
+ * 排在最后的，调用方先放开它（{@link FileLoggerHandle.dispose}）
  */
 export async function appendCrashLog(label: string, err: unknown, logFile: string, scope: string): Promise<void> {
   await mkdir(dirname(logFile), { recursive: true });
@@ -44,8 +44,14 @@ export async function appendCrashLog(label: string, err: unknown, logFile: strin
     scope,
     message: `${label}: ${formatUnknownError(err)}`,
   });
-  // 不经写入队列，不知道文件末尾是不是只写了半行：一律先写一个换行，多出的空行读的时候跳过
-  await appendFile(logFile, `\n${line}`);
+  // 不经写入队列，不知道文件末尾是不是只写了半行：一律先写一个换行，多出的空行读的时候跳过。
+  // 不用 appendFile：它把长内容切成几段各写一次，段与段之间别的追加插得进来
+  const file = await open(logFile, 'a');
+  try {
+    await file.write(`\n${line}`);
+  } finally {
+    await file.close();
+  }
 }
 
 /** 第 n 份历史日志的路径，编号插在扩展名前：logs/latest.log → logs/latest.1.log。 */

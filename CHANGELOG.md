@@ -18,7 +18,7 @@
 - @aalis/core、@aalis/api-doctor（破坏性）：`liveSeats(status)`（服务登记里条目算数的登记方：宿主的根与 `active`、`activating` 的插件实例）改由 @aalis/core 导出，@aalis/api-doctor 不再导出它。原先从 `@aalis/api-doctor` 引它的改从 `@aalis/core` 引，签名与结果不变。
 - @aalis/core（破坏性）、@aalis/runtime：core 的文字不再写死 Node 宿主的文件名与 YAML 文件的写法，改由宿主交来。密钥存储的称呼经平台项 `config.secrets` 的 `label` 给（`createFsSecretsProvider` 交回文件名），说到密钥存储的报错、日志与配置说明用它，没给时是「密钥存储」；配置文件开头那句讲整行注释与行尾留言的说明经 `ConfigProvider.header` 给（`createFsYamlConfigProvider` 交出），没给时文件开头不写这一句。Node 宿主上看到的文字有三处变了，其余不变：删密钥被拒的报错与「没人引用的键没删成」那条告警里的「密钥存储」换成 `secrets.yaml`；密钥文件里有收不下的值（如 `.inf`、带标签的值）时，报错开头点名 `secrets.yaml`，原先只给键名，读起来像主配置里的路径。自己实现 `ConfigProvider` 或密钥存储的宿主：原先开头那句与 `secrets.yaml` 这个名字由 core 写上，现在要各自交来。
 - @aalis/core：宿主的配置同步没放行的插件包（如 schema 的默认值不是纯数据），`plugin-source` 的 `loadFailure(name)` 现在答「宿主的配置同步没放行，原因见日志」；原先答 undefined，界面上问不到它没加载上的原因。
-- @aalis/runtime：打到终端的日志里，正文与来源中的控制字符写成 `\xNN`（换行与制表符照原样）。原先原样写出：日志里带着聊天内容这类外面来的文字时，其中的转义序列会被终端照着执行（改窗口标题、移动光标改写前面的日志行）。文件日志不受影响，照旧逐条转义。
+- @aalis/runtime：打到终端的日志里，正文与来源中的控制字符写成 `\xNN`（换行与制表符照原样），没人接的异常与拒绝打到终端的原因同样。原先原样写出：日志里带着聊天内容这类外面来的文字时，其中的转义序列会被终端照着执行（改窗口标题、移动光标改写前面的日志行）。文件日志不受影响，照旧逐条转义。
 - @aalis/core（破坏性）、@aalis/runtime（破坏性）：`ConfigProvider.watch` 交给回调的文档，类型由 `ConfigDocument` 改为 `Partial<ConfigDocument>`，与平台项 `config.initial` 同一类型：交来的是读到的那一份，缺的键由配置文档补。`createFsYamlConfigProvider` 交回的 `config` 类型同样改了；配置文件不存在时它交回空的一份，原先自己补上 `logLevel` 与 `plugins`。经 `createHost` 启动的结果不变。
 - @aalis/core：配置文档的保存一个接一个做（`ConfigStore.persist`，host-config 的 `save()` 走的也是它）。上一次还没落定时发起的保存，等它落定（写成或失败）才开始，前一次失败不挡后一次；每次保存开始时把密钥与文档各定格一份，写出去的是这两份。`ConfigProvider.save` 拿到的是定格的那一份，原先是文档本身；宿主不再在它的上一次调用落定之前调下一次。host-config 的 `save()` 原先写明不保证并发保存的先后，现在按发起的先后。异步写的 provider 上，原先几次保存交叠着写：前一次写出的主配置带上了后一次才提交的密钥引用，那个键要等后一次保存才写进密钥存储；后发起的也可以先于先发起的写成。
 - @aalis/core（破坏性）：配置文档里的 `servicePreferences`、`pluginServicePreferences` 写错形状时报错点名，与 `plugins`、`disabledPlugins` 同一处置：整段或某个插件的那一段不是映射（写成了列表或单独一个值），或哪一项的值不是字符串，启动时报错、不启动；运行中手改成这样的，这次改动搁置、文件不动。此前照常启动、把写错的部分当成没写，下一次保存就从文件里抹掉。留空的段照旧当作没有偏好。
@@ -109,7 +109,7 @@
   - 未处理的拒绝原因连打印都会抛错时（访问器或自定义检查函数抛错），stderr 上与崩溃记录里各写一句 `(error value could not be printed)`，崩溃记录照样留下；原先宿主打印原因的那一步抛错，崩溃记录没写。
   - 崩溃记录的时间戳与别的日志同一种写法（带本地时区偏移的 ISO-8601），原先是 UTC。
   - 致命错误收尾时先放开文件日志（退订、等排着的写完）再写崩溃记录：崩溃记录是 `latest.log` 的最后一条，这之后记的日志只打到终端。原先只等排着的写完、不退订：崩溃记录长到要分几次写入时，这期间记的日志插进中间，两边的行都读不回。
-  - 致命错误收尾途中（等文件日志写完、写崩溃记录）又来一个未捕获的错误或未处理的拒绝时，两个各自打印、各自写崩溃记录，先写完的那一个结束进程。原先后一个当场以 1 退出：头一个的崩溃记录没写进 `latest.log`，后一个连 stderr 都没打印。
+  - 致命错误收尾途中（等文件日志写完、写崩溃记录）又来一个未捕获的错误或未处理的拒绝时，两个各自打印、各自写崩溃记录，先写完的那一个结束进程；每条崩溃记录以一次写入追加，两条都很长时也各是完整的一行。原先后一个当场以 1 退出：头一个的崩溃记录没写进 `latest.log`，后一个连 stderr 都没打印。
   - 停机或重启途中出了没人接的异常或拒绝（如插件的清理里漏接一个拒绝）时，那次停机、重启的退出让给致命错误的收尾：崩溃记录写进 `latest.log`，进程以 1 结束。原先停机的退出抢在前面：崩溃记录没写进文件，退出码是 0。
 - @aalis/schema-log：`DefaultLogger` 的附加参数拼出来超过引擎的字符串上限时不再抛错，这一条只记正文。
 - @aalis/schema-log：新增导出 `formatLocalIso(date)`：`LogEntry.timestamp` 的写法，不经 `DefaultLogger` 自己造记录的一方用它出时间戳。

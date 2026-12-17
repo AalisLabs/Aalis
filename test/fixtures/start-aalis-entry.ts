@@ -43,7 +43,7 @@
 //   AALIS_E2E_EDIT_KNOWN  配 AALIS_E2E_APPLY_MS：e2e-slow 的初始化开始 600 毫秒后从外面把主配置整份改写，e2e-probe 的 known
 //                      改成这个值，再接着等 AALIS_E2E_APPLY_MS。验证启动途中手改的配置文件不等启动完就生效
 //   AALIS_E2E_REJECT   设了就在 start 返回后留下一个未处理的拒绝，原因是打印不出的值（配 AALIS_E2E_SIGNAL 为空，不另发信号）：
-//                      验证崩溃记录照样写进日志文件。'twice' 是同一拍里留下两个，原因是普通的 Error：验证两个都打印、崩溃记录照样留下
+//                      验证崩溃记录照样写进日志文件。'twice' 是同一拍里留下两个，原因是普通的 Error，后一个的消息里带终端的转义序列：验证两个都打印、崩溃记录照样留下
 //                      'long' 的原因是 8 MiB 的字符串（崩溃记录长过文件一次写入的长度），留下它之后每一拍照常记一条日志
 //   AALIS_E2E_BACKLOG  'restart' 模式的第一代在 e2e-probe 收尾时先记 3000 条日志（停机之后把日志写完的那一步要等一阵），30 毫秒
 //                      后再记这么多条「e2e 积压」：它们排在那一步等的那些之后，第一代放开日志文件时还没写完
@@ -420,7 +420,7 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
   // 自定义检查函数抛错的值：console 与 util.inspect 都打印不出它
   if (process.env.AALIS_E2E_REJECT === 'twice') {
     void Promise.reject(new Error('e2e 头一个'));
-    void Promise.reject(new Error('e2e 后一个'));
+    void Promise.reject(new Error('e2e 后一个\x1b]0;标题\x07'));
   } else if (process.env.AALIS_E2E_REJECT === 'long') {
     void Promise.reject('x'.repeat(8 * 1024 * 1024));
     const beat = (): void => {

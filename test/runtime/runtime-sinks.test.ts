@@ -397,6 +397,13 @@ describe('runtime file-logger', () => {
     expect(await logs.recent(1)).toMatchObject([{ level: 'error', message: '崩溃: 原因' }]);
   });
 
+  it('两条都长过文件一次写入长度的崩溃记录同时追加：各是完整的一行，不互相插进中间', async () => {
+    const reasons = ['a', 'b'].map(char => char.repeat(4 * 1024 * 1024));
+    await Promise.all(reasons.map(reason => appendCrashLog('崩溃', reason, logFile, 'aalis:runtime')));
+    const read = new Set(readEntries(logFile).map(entry => entry.message));
+    expect(reasons.map(reason => read.has(`崩溃: ${reason}`))).toEqual([true, true]);
+  });
+
   const fail = (): never => {
     throw new Error('无法读取');
   };

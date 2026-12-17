@@ -1,11 +1,12 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
+import { format } from 'node:util';
 import { envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { type App, type ConfigSyncOptions, createHost, type PluginLoader, provide } from '@aalis/core';
 import { isTextError, resolveText } from '@aalis/schema-i18n';
 import { DefaultLogger } from '@aalis/schema-log';
-import { installConsoleSink } from './console-sink.js';
+import { installConsoleSink, visible } from './console-sink.js';
 import {
   derivePaths,
   HostArgsError,
@@ -266,15 +267,16 @@ export async function start(opts: StartOptions): Promise<App> {
   // 崩溃记录还没写完又来一个的：各自打印、各自写崩溃记录，先写完的那一个结束进程
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
     fatal = true;
-    // 原因是外来的值，打印它也可能抛错（会抛错的访问器、自定义检查函数）：打印不出的写一句占位，崩溃记录照写
+    // 原因是外来的值，打印它也可能抛错（会抛错的访问器、自定义检查函数）：打印不出的写一句占位，崩溃记录照写。
+    // 它可以带着外面来的文字，控制字符与打到终端的日志同样写成 `\xNN`
     try {
-      console.error(`${label}:`, err);
+      console.error(visible(format(`${label}:`, err)));
     } catch {
       console.error(`${label}: (error value could not be printed)`);
     }
     try {
-      // 先放开文件日志（退订、等排着的写完）再写崩溃记录：它不经写入队列，长过文件一次写入的长度时分段写，这期间队列里的
-      // 普通日志会插进中间，两边的行都坏。放开之后本进程不再往这个文件里写别的
+      // 先放开文件日志（退订、等排着的写完）再写崩溃记录：它不经写入队列，排在它们后面才是文件的最后一条。
+      // 放开之后本进程不再往这个文件里写别的
       await fileLogger?.dispose();
       if (fileLogTarget) await appendCrashLog(label, err, fileLogTarget, runtimeScope);
     } catch {

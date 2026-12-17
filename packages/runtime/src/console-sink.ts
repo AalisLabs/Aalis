@@ -41,10 +41,11 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
 const palette = new Chalk({ level: 1 });
 
 /**
- * 正文与来源里的控制字符写成 `\xNN`：它们可以带着外面来的文字（聊天内容、会话标题），原样写出去，终端会把其中的
- * 转义序列照着执行（改窗口标题、移动光标改写前面的行、写剪贴板）。换行与制表符照原样，多行的堆栈照常显示
+ * 打到终端的文字里的控制字符写成 `\xNN`：日志的正文与来源、致命错误的原因都可以带着外面来的文字（聊天内容、会话标题），
+ * 原样写出去，终端会把其中的转义序列照着执行（改窗口标题、移动光标改写前面的行、写剪贴板）。换行与制表符照原样，
+ * 多行的堆栈照常显示
  */
-const visible = (text: string): string =>
+export const visible = (text: string): string =>
   // 字符类取的是「控制字符里除了换行与制表符的」
   text.replace(/[^\P{Cc}\n\t]/gu, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
