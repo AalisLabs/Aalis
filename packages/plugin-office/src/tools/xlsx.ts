@@ -126,12 +126,35 @@ function worksheetName(name: string): string {
   return xmlText(name);
 }
 
+/** 颜色参数的写法，各个颜色参数的说明共用 */
+const COLOR_FORMAT = '十六进制 RRGGBB（如 "4472C4"）或带透明度的 AARRGGBB，可带 #';
+
+/**
+ * ExcelJS 把 argb 原样写进 rgb 属性，OOXML 要 8 位十六进制（透明度在前）。收 RRGGBB 与 AARRGGBB（可带 #），交回大写的
+ * AARRGGBB，六位的补上不透明的 FF；别的写法报错
+ */
+function argb(color: string): string {
+  const hex = /^#?([0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1].toUpperCase();
+  if (!hex) throw new Error(`颜色要写成${COLOR_FORMAT}: ${color}`);
+  return hex.length === 6 ? `FF${hex}` : hex;
+}
+
+/**
+ * Excel 数据验证的长度上限（字符数）：下拉列表的候选值连同分隔的逗号 255，输入提示 255，出错提示 225。超了 Excel 打开时报
+ * 内容无法读取、删掉这条验证，所以超了就报错，写明哪一项超了多少
+ */
+function checkValidationLength(label: string, text: string, max: number) {
+  if (text.length > max) {
+    throw new Error(`${label}有 ${text.length} 个字符，超过 Excel 的上限 ${max}，多了 ${text.length - max} 个`);
+  }
+}
+
 export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
   function worksheet(args: Record<string, unknown>, showName = false) {
     const { docId, sheet } = args as { docId: string; sheet?: string };
     const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
     const ws = sheet ? wb.getWorksheet(xmlText(sheet)) : wb.worksheets[0];
-    if (!ws) throw new Error(showName ? `工作表不存在: ${sheet || '(默认)'}` : '工作表不存在');
+    if (!ws) throw new Error(showName ? `工作表不存在: ${sheet}` : '工作表不存在');
     return ws;
   }
   // ---- excel_create ----
@@ -181,7 +204,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             name: { type: 'string', description: '工作表名称' },
-            tabColor: { type: 'string', description: '标签颜色（十六进制）' },
+            tabColor: { type: 'string', description: `标签颜色：${COLOR_FORMAT}` },
           },
           required: ['docId', 'name'],
         },
@@ -192,7 +215,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const { docId, name, tabColor } = args as { docId: string; name: string; tabColor?: string };
       const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
       const opts: Partial<ExcelJS.AddWorksheetOptions> = {};
-      if (tabColor) opts.properties = { tabColor: { argb: tabColor } };
+      if (tabColor) opts.properties = { tabColor: { argb: argb(tabColor) } };
       const sheet = wb.addWorksheet(worksheetName(name), opts);
       return JSON.stringify({ success: true, message: `工作表 "${sheet.name}" 已添加` });
     },
@@ -349,14 +372,14 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
                 size: { type: 'number' },
                 bold: { type: 'boolean' },
                 italic: { type: 'boolean' },
-                color: { type: 'string', description: 'ARGB 颜色' },
+                color: { type: 'string', description: `颜色：${COLOR_FORMAT}` },
               },
             },
             fill: {
               type: 'object',
               description: '填充设置',
               properties: {
-                color: { type: 'string', description: 'ARGB 颜色，如 "FF4472C4"' },
+                color: { type: 'string', description: `颜色：${COLOR_FORMAT}` },
               },
             },
             alignment: {
@@ -395,6 +418,9 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         rowHeight?: number;
       };
       const { range, font, fill, alignment, border, numberFormat, columnWidth, rowHeight } = args as StyleArgs;
+      // 颜色先核写法，写错的不改任何一格
+      const fontColor = font?.color ? argb(font.color) : undefined;
+      const fillColor = fill?.color ? argb(fill.color) : undefined;
       const { start: s, end: e } = forEachCell(ws, range, 'style', cell => {
         if (font) {
           cell.font = {
@@ -402,14 +428,14 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
             size: font.size || undefined,
             bold: font.bold,
             italic: font.italic,
-            color: font.color ? { argb: font.color } : undefined,
+            color: fontColor ? { argb: fontColor } : undefined,
           };
         }
-        if (fill?.color) {
+        if (fillColor) {
           cell.fill = {
             type: 'pattern',
             pattern: 'solid',
-            fgColor: { argb: fill.color },
+            fgColor: { argb: fillColor },
           };
         }
         if (alignment) {
@@ -440,43 +466,15 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
   });
 
-  // ---- excel_add_chart ----
-  tools.register({
-    definition: {
-      type: 'function',
-      function: {
-        name: 'excel_add_chart',
-        description:
-          '提示：ExcelJS 不原生支持图表嵌入。此工具不会创建图表，只返回手动插入图表的建议；可在 Excel 中手动创建图表或使用 PPT 图表功能。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            sheet: { type: 'string', description: '工作表名称' },
-            chartType: { type: 'string', enum: ['bar', 'line', 'pie', 'scatter', 'area'], description: '图表类型' },
-            dataRange: { type: 'string', description: '数据源范围，如 "A1:D10"' },
-            title: { type: 'string', description: '图表标题' },
-          },
-          required: ['docId', 'chartType', 'dataRange'],
-        },
-      },
-    },
-    policy: { level: 0, confirm: false },
-    async handler() {
-      return JSON.stringify({
-        success: false,
-        message: '暂不支持直接嵌入图表。请核对数据后手动插入图表，或使用 ppt_add_chart 生成带图表的幻灯片。',
-      });
-    },
-  });
-
   // ---- excel_set_validation ----
   tools.register({
     definition: {
       type: 'function',
       function: {
         name: 'excel_set_validation',
-        description: '为 Excel 单元格区域设置数据验证（下拉列表、数值范围等）。',
+        description:
+          '为 Excel 单元格区域设置数据验证（下拉列表、数值范围等）。Excel 的长度上限：下拉列表的候选值连同分隔的逗号最多 255 个字符，' +
+          '输入提示最多 255 个字符，出错提示最多 225 个字符；超了报错，不设置。',
         parameters: {
           type: 'object',
           properties: {
@@ -484,11 +482,15 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
             sheet: { type: 'string', description: '工作表名称' },
             range: { type: 'string', description: '目标区域，如 "B2:B100"' },
             type: { type: 'string', enum: ['list', 'whole', 'decimal', 'textLength'], description: '验证类型' },
-            values: { type: 'array', items: { type: 'string' }, description: '下拉列表值（type=list 时）' },
+            values: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '下拉列表值（type=list 时），候选值不含逗号，连同分隔的逗号最多 255 个字符',
+            },
             min: { type: 'number', description: '最小值（数值/长度验证）' },
             max: { type: 'number', description: '最大值（数值/长度验证）' },
-            prompt: { type: 'string', description: '输入提示信息' },
-            error: { type: 'string', description: '错误提示信息' },
+            prompt: { type: 'string', description: '输入提示信息，最多 255 个字符' },
+            error: { type: 'string', description: '出错提示信息，最多 225 个字符' },
           },
           required: ['docId', 'range', 'type'],
         },
@@ -507,6 +509,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         prompt?: string;
         error?: string;
       };
+      if (prompt) checkValidationLength('输入提示', prompt, 255);
+      if (error) checkValidationLength('出错提示', error, 225);
       const rule: ExcelJS.DataValidation = {
         type,
         allowBlank: true,
@@ -521,7 +525,9 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
 
       if (type === 'list') {
         if (!values?.length || values.some(v => v.includes(','))) throw new Error('请提供不含逗号的候选值列表');
-        rule.formulae.push(`"${formulaText(values.join(','))}"`);
+        const list = values.join(',');
+        checkValidationLength('下拉列表的候选值连同逗号', list, 255);
+        rule.formulae.push(`"${formulaText(list)}"`);
       } else {
         const bounds = rule.formulae;
         if (min !== undefined) bounds.push(min);
@@ -566,8 +572,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               type: 'object',
               description: '满足条件时的样式',
               properties: {
-                fontColor: { type: 'string', description: 'ARGB 颜色' },
-                bgColor: { type: 'string', description: 'ARGB 颜色' },
+                fontColor: { type: 'string', description: `文字颜色：${COLOR_FORMAT}` },
+                bgColor: { type: 'string', description: `底色：${COLOR_FORMAT}` },
                 bold: { type: 'boolean' },
               },
             },
@@ -589,6 +595,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       rangeEnds(range);
       const count = rule === 'between' ? 2 : 1;
       if (values.length !== count) throw new Error(`条件格式需要 ${count} 个参数`);
+      const fontColor = style?.fontColor ? argb(style.fontColor) : undefined;
+      const bgColor = style?.bgColor ? argb(style.bgColor) : undefined;
       ws.addConditionalFormatting({
         ref: range.replaceAll('$', '').toUpperCase(),
         rules: [
@@ -611,13 +619,13 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
             style: {
               font: {
                 bold: style?.bold,
-                color: style?.fontColor ? { argb: style.fontColor } : undefined,
+                color: fontColor ? { argb: fontColor } : undefined,
               },
-              fill: style?.bgColor
+              fill: bgColor
                 ? {
                     type: 'pattern',
                     pattern: 'solid',
-                    bgColor: { argb: style.bgColor },
+                    bgColor: { argb: bgColor },
                   }
                 : undefined,
             },

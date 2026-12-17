@@ -238,7 +238,7 @@ function isTemperature(unit: string): boolean {
 
 function findCategory(unit: string): UnitCategory | null {
   for (const cat of Object.values(CATEGORIES)) {
-    if (unit in cat.units) return cat;
+    if (Object.hasOwn(cat.units, unit)) return cat;
   }
   return null;
 }

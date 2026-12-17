@@ -11,26 +11,48 @@ import { recordToolCalls } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 页面自己开出的窗口（window.open、target=_blank）随即关掉：不进页面表、不占页数，记一条 debug 写明是哪个页面开的；
-// 开它的页面照常可用。puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器：替身页面记下 popup 的监听，
-// 用例照 puppeteer 的做法把新窗口交给开它的页面；网络服务默认直连，只用来给启动参数里的本机代理。
+// 页面自己弹出的东西：自己开出的窗口（window.open、target=_blank）随即关掉，不进页面表、不占页数，记一条 debug 写明是哪个
+// 页面开的，开它的页面照常可用；弹出的 JS 对话框 alert、confirm、prompt 关掉，beforeunload 放行，开着时载入等不到完成；
+// 页面触发的下载一律不许，建上下文时就禁掉。puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器：替身页面
+// 记下 popup 与 dialog 的监听，用例照 puppeteer 的做法把新窗口、对话框交给开它的页面；网络服务默认直连，只用来给启动参数里的
+// 本机代理。
 // ════════════════════════════════════════════════════════════
 
+type FakeDialog = { type(): string; message(): string; accept(): Promise<void>; dismiss(): Promise<void> };
+
 const fake = vi.hoisted(() => {
-  /** 替身页面登记的 popup 监听，按开页先后 */
+  /** 替身页面登记的 popup 与 dialog 监听，按开页先后 */
   const popupListeners: Array<(popup: { close(): Promise<void> } | null) => void> = [];
+  const dialogListeners: Array<(dialog: FakeDialog) => void> = [];
+  /** 给了时载入期间弹出这种对话框：对话框关掉之前载入不完成，300ms 后报超时（同真浏览器停在对话框上） */
+  const onGoto: { dialog?: string } = {};
+  /** 各次建浏览器上下文给的选项 */
+  const contextOptions: unknown[] = [];
   const pageClose = vi.fn(async () => {});
   const launch = vi.fn(async () => {
     const newPage = async () => ({
       setDefaultTimeout: () => {},
-      on: (event: string, listener: (popup: { close(): Promise<void> } | null) => void) => {
+      on: (event: string, listener: never) => {
         if (event === 'popup') popupListeners.push(listener);
+        if (event === 'dialog') dialogListeners.push(listener);
       },
-      goto: async () => {},
+      goto: () =>
+        new Promise<void>((resolve, reject) => {
+          if (!onGoto.dialog) return resolve();
+          const timer = setTimeout(() => reject(new Error('Navigation timeout of 300 ms exceeded')), 300);
+          const close = async () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          const type = onGoto.dialog;
+          for (const listener of dialogListeners)
+            listener({ type: () => type, message: () => `zz-${type}`, accept: close, dismiss: close });
+        }),
       url: () => 'http://example.zz-test/',
       title: async () => 'zz',
       evaluate: async () => 'zz-body',
       close: pageClose,
+      mainFrame: () => ({}),
     });
     return {
       connected: true,
@@ -41,10 +63,13 @@ const fake = vi.hoisted(() => {
       // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
       process: () => null,
       close: async () => {},
-      createBrowserContext: async () => ({ newPage }),
+      createBrowserContext: async (options?: unknown) => {
+        contextOptions.push(options);
+        return { newPage };
+      },
     };
   });
-  return { launch, popupListeners, pageClose };
+  return { launch, popupListeners, dialogListeners, onGoto, contextOptions, pageClose };
 });
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: { launch: fake.launch, defaultBrowser: 'chrome', configuration: {} },
@@ -59,6 +84,9 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
   for (const host of hosts.splice(0)) host.dispose();
   fake.popupListeners.length = 0;
+  fake.dialogListeners.length = 0;
+  fake.contextOptions.length = 0;
+  delete fake.onGoto.dialog;
   fake.launch.mockClear();
   fake.pageClose.mockClear();
 });
@@ -103,5 +131,42 @@ describe('页面开出的新窗口', () => {
     expect(fake.pageClose).not.toHaveBeenCalled();
     // 新窗口不占页数：上限是 2，再开一页不关掉最早的那一页
     expect((await call('browser_navigate', { url: URL })).closedPageId).toBeUndefined();
+  });
+});
+
+describe('页面弹出的 JS 对话框', () => {
+  it('载入时弹出 alert 的页面照常载入、交回正文；对话框的文字只记进 debug，不进工具结果', async () => {
+    const { call, debugs } = await start();
+    fake.onGoto.dialog = 'alert';
+    const out = await call('browser_navigate', { url: URL });
+    expect(out.error).toBeUndefined();
+    expect(out.text).toEqual(expect.stringContaining('zz-body'));
+    expect(JSON.stringify(out)).not.toContain('zz-alert');
+    expect(debugs).toContainEqual(expect.stringContaining('zz-alert'));
+  });
+
+  it('alert、confirm、prompt 一律关掉（dismiss），beforeunload 放行（accept）', async () => {
+    const { call } = await start();
+    await call('browser_navigate', { url: URL });
+    const handled: string[] = [];
+    for (const type of ['alert', 'confirm', 'prompt', 'beforeunload']) {
+      const dialog: FakeDialog = {
+        type: () => type,
+        message: () => '',
+        accept: async () => void handled.push(`${type}:accept`),
+        dismiss: async () => void handled.push(`${type}:dismiss`),
+      };
+      for (const listener of fake.dialogListeners) listener(dialog);
+    }
+    await vi.waitFor(() => expect(handled).toHaveLength(4));
+    expect(handled).toEqual(['alert:dismiss', 'confirm:dismiss', 'prompt:dismiss', 'beforeunload:accept']);
+  });
+});
+
+describe('页面触发的下载', () => {
+  it('建浏览器上下文时禁止下载', async () => {
+    const { call } = await start();
+    await call('browser_navigate', { url: URL });
+    expect(fake.contextOptions).toEqual([{ downloadBehavior: { policy: 'deny' } }]);
   });
 });

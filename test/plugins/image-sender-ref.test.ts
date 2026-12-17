@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
 import { ACCESS_UNKNOWN, type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -148,6 +149,34 @@ describe('send_attachment 的 ref', () => {
     const notMedia = await send('data:/secret/config.yaml');
     expect(missing.error).toBe(OUT_OF_SCOPE);
     expect(notMedia).toEqual(missing);
+  });
+
+  it('网关在场时附件经它的出站派发发出：outbound:dispatch 上的中间件没放行的，不出站、不报告已发送', async () => {
+    const dispatched: OutgoingMessage[] = [];
+    let pass = false;
+    app.bind({ provide }).provide.use(gateway, {
+      dispatchOutbound: async (message: OutgoingMessage) => {
+        dispatched.push(message);
+        if (pass) await app.bind({ events }).events.use.emit('outbound:message', message);
+      },
+    } as never);
+    const send = async () =>
+      JSON.parse(
+        await sendAttachment(
+          { kind: 'image', ref: 'attachments:/onebot_x_group_1/abcd1234.jpg' },
+          { sessionId: 'onebot:x:group:1' },
+        ),
+      );
+    const held = await send();
+    expect(held.error).toMatch(/没有目标适配器确认/);
+    expect(outbound).toHaveLength(0);
+    pass = true;
+    expect((await send()).ok).toBe(true);
+    expect(dispatched.map(m => m.attachments?.[0]?.ref)).toEqual([
+      'attachments:/onebot_x_group_1/abcd1234.jpg',
+      'attachments:/onebot_x_group_1/abcd1234.jpg',
+    ]);
+    expect(outbound).toEqual([dispatched[1]]);
   });
 
   it('没有适配器确认时，即使路径正确也不报告已发送', async () => {

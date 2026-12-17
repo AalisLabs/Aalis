@@ -135,8 +135,6 @@ export function registerBaseConvertTools(tools: BoundTools): void {
             exponentBits: exponent,
             exponentValue: expValue,
             mantissaBits: mantissa,
-            isNaN: false,
-            isFinite: true,
             isInteger: Number.isInteger(number),
             isSafeInteger: Number.isSafeInteger(number),
             epsilon: Number.EPSILON,

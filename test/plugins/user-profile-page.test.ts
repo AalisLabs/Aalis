@@ -80,7 +80,7 @@ async function setup(extract?: unknown) {
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   const facts = async (key: string) =>
     ((await mem.getMetadata(NS, key))?.facts as Array<{ id: string }> | undefined)?.map(f => f.id);
-  return { pages, mem, host, facts, command, commandIn };
+  return { app, pages, mem, host, facts, command, commandIn };
 }
 
 describe('用户档案页', () => {
@@ -217,6 +217,13 @@ describe('用户档案页', () => {
       '你当前没有档案数据 (onebot:alice)',
       '暂无档案数据 (onebot:alice)',
     ]);
+  });
+
+  it('记忆服务不在时 /profile.forget 回删除失败，不说没有档案', async () => {
+    const { app, command } = await setup();
+    await app.plugins.unload(memoryInMemory.name);
+    const reply = renderIn((await command('profile.forget', 'onebot:bob', 'f9')) as string | TextRef, 'zh-CN');
+    expect(reply).toMatch(/^删除失败：.*memory/);
   });
 
   it('清掉的条数按读者的语言：/profile.clear.nuke 与全局清理各清 1 条、2 条', async () => {

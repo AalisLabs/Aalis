@@ -16,15 +16,15 @@
 // 工具调用上下文的 approveFor（声明碰读别的会话与读本机，门槛与出卡由权限守卫判，网址交空列表），过了再读文件头：媒体按 kind 核对格式
 //（见 @aalis/util-file-signature），文件不核、任何格式照原样发。本机文件过了这些之后拷成调用所在会话的附件再发，发出的附件与
 // 记进历史的是拷贝的存储地址；拷贝随会话附件清理。
-// 此插件不直接调用平台 API，而是 emit `outbound:message`（含 attachments[]）；
-// 由各 platform adapter（OneBot / WebUI）按自身能力处理结构化附件。
+// 此插件不直接调用平台 API：附件（attachments[]）经网关的出站派发发出，过 `outbound:dispatch` 钩子链（网关缺席时直接 emit
+// `outbound:message`），由各 platform adapter（OneBot / WebUI）按自身能力处理结构化附件。
 // ============================================================
 
 import { basename } from 'node:path';
 import type { TurnInput } from '@aalis/api-agent';
 import { authority, type Judgment, originTurnOf, type TurnPeople, type Verdict } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
-import type {} from '@aalis/api-gateway'; // declaration merging 锚点（outbound:dispatch 钩子）
+import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { attachmentRef, attachmentScopeOf, media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
@@ -84,11 +84,12 @@ function headRejection(head: Uint8Array, kind: SendKind): string | null {
 // tools 与 hooks 不入激活闸：登记走归属表，提供者上线后自动补挂。
 // 会话管理必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的附件会被当成本会话的放行。记忆给附件判据读历史，
 // 缺席时历史为空。会话附件存本机文件的拷贝，缺席时本机文件发不出。触及与权限给本机文件：触及缺席时用不了 path、本机路径的标记不转；权限缺席时回复里的标记拼不出这一轮的授权
-// 身份等级、判不了门槛，本机路径的不转。
+// 身份等级、判不了门槛，本机路径的不转。网关给附件的出站派发，缺席时附件不过 outbound:dispatch 钩子链、直接发出。
 const uses = {
   tools: optional(tools),
   hooks: optional(hooks),
   events,
+  gateway: optional(gateway),
   logger,
   storage: optional(storage),
   media: optional(media),
@@ -367,7 +368,8 @@ function registerImageSender(caps: Caps): void {
           callId: callCtx.callId,
         };
         callCtx.signal?.throwIfAborted();
-        await events.use.emit('outbound:message', outgoing);
+        if (caps.gateway.present) await caps.gateway.use.dispatchOutbound(outgoing);
+        else await events.use.emit('outbound:message', outgoing);
         if (!outgoing.delivery) return JSON.stringify({ error: '没有目标适配器确认附件发送，请勿声称已发出' });
         const result = await awaitDelivery(outgoing.delivery, callCtx.signal);
         if (!result) return JSON.stringify({ error: '附件仍在发送，结果未确认，请勿重发' });
@@ -451,9 +453,7 @@ function registerImageSender(caps: Caps): void {
       const copied = await copyLocal({ ...turn, approveFor: markupApprove(turn.people) }, url, kind, sessionId);
       return copied.ok ? copied.uri : undefined;
     } catch (err) {
-      logger.use.warn(
-        `[image-sender] 回复里的媒体标记判不出或读不出，不转成附件: ${err instanceof Error ? err.message : err}`,
-      );
+      logger.use.warn(`[image-sender] 回复里的媒体标记判不出或读不出，不转成附件: ${errorText(err)}`);
       return undefined;
     }
   }

@@ -1,3 +1,5 @@
+import { deflateRawSync } from 'node:zlib';
+
 // ════════════════════════════════════════════════════════════
 // 按内容判文件类型的用例共用的最小文件字节：按各格式的规范手搓，内容为占位符。
 // ════════════════════════════════════════════════════════════
@@ -89,27 +91,42 @@ function crc32(data: Uint8Array): number {
 
 /** 不压缩的 ZIP：各条目依次是本地文件头与内容，末尾是中央目录（mammoth 按中央目录找条目） */
 export function storedZip(entries: Record<string, string | Uint8Array>): Buffer {
+  return zip(entries, false, size => size);
+}
+
+/** 按 DEFLATE 压缩的 ZIP，写法同 storedZip；declare 给出各条目头里写的解压大小（缺省照实写） */
+export function deflatedZip(
+  entries: Record<string, string | Uint8Array>,
+  declare: (size: number) => number = size => size,
+): Buffer {
+  return zip(entries, true, declare);
+}
+
+function zip(entries: Record<string, string | Uint8Array>, deflate: boolean, declare: (size: number) => number) {
   const parts: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
   for (const [name, content] of Object.entries(entries)) {
-    const data = Buffer.from(content);
+    const raw = Buffer.from(content);
+    const data = deflate ? deflateRawSync(raw) : raw;
     const fileName = Buffer.from(name);
-    const crc = crc32(data);
+    const crc = crc32(raw);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(deflate ? 8 : 0, 8);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
+    local.writeUInt32LE(declare(raw.length), 22);
     local.writeUInt16LE(fileName.length, 26);
     const record = Buffer.alloc(46);
     record.writeUInt32LE(0x02014b50, 0);
     record.writeUInt16LE(20, 4);
     record.writeUInt16LE(20, 6);
+    record.writeUInt16LE(deflate ? 8 : 0, 10);
     record.writeUInt32LE(crc, 16);
     record.writeUInt32LE(data.length, 20);
-    record.writeUInt32LE(data.length, 24);
+    record.writeUInt32LE(declare(raw.length), 24);
     record.writeUInt16LE(fileName.length, 28);
     record.writeUInt32LE(offset, 42);
     parts.push(local, fileName, data);

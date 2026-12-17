@@ -61,12 +61,27 @@ it.each([
 it('IEEE 754 的负一', async () => {
   expect(await calculate('base_convert', { operation: 'float_analyze', value: '-1' })).toMatchObject({
     sign: '-',
-    isFinite: true,
-    isNaN: false,
     exponentBits: '01111111111',
     exponentValue: 0,
     mantissaBits: '0'.repeat(52),
   });
+});
+it('原型上的名字（toString、constructor 等）不算表里的常量、函数、单位与代入的变量', async () => {
+  for (const name of ['toString', 'constructor', '__proto__']) {
+    expect((await calculate('eval', { expression: name })).error).toBe(`未知标识符: '${name}'`);
+    expect((await calculate('eval', { expression: `${name}(1)` })).error).toBe(`未知函数: '${name}'`);
+  }
+  for (const unit of ['toString', 'constructor']) {
+    expect((await calculate('unit_convert', { value: 1, from: unit, to: 'm' })).error).toBe(`未知单位: ${unit}`);
+    expect((await calculate('unit_convert', { value: 1, from: 'm', to: unit })).error).toBe(`未知单位: ${unit}`);
+  }
+  const substituted = await calculate('symbolic', {
+    operation: 'substitute',
+    expression: 'toString + x',
+    scope: { x: '2' },
+  });
+  expect(substituted.error).toBeUndefined();
+  expect(substituted.substituted).toContain('toString');
 });
 it.each([{ fromBase: 1 }, { toBase: 37 }])('进制超出范围时说明上下界 %o', async args => {
   expect((await calculate('base_convert', { operation: 'convert', value: '1', ...args })).error).toMatch(/2-36/);

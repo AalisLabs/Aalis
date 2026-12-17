@@ -5,6 +5,7 @@ import { provide, services } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { makeStore } from '../fixtures/user-relation.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 一轮整理里的向量出自同一家 embedding 提供者：开头选中的那一家，中途偏好切到另一家也不跟过去。
 // 两家的向量空间不同，混在一轮里算出的相似度没有意义。
@@ -41,7 +42,7 @@ describe('user-relation 整理中途换了 embedding 提供者', () => {
     const first = provider('first', [1, 0], () => host.services.use.prefer(embedding, 'second'));
     host.provide.use(embedding, first, { entryId: 'first', priority: 10 });
     host.provide.use(embedding, provider('second', [0, 1]), { entryId: 'second' });
-    const service = new RelationService(store, undefined, host.embedding);
+    const service = new RelationService(store, silentLogger(), host.embedding);
     const evidence = [{ sessionId: 'sess1', messageIds: ['m1'], quote: 'hello', extractedAt: Date.now() }];
     for (const name of ['红茶', '围棋', '登山']) await service.createEntity({ name, entityKind: 'thing', evidence });
 
@@ -56,7 +57,7 @@ describe('user-relation 整理中途换了 embedding 提供者', () => {
 it('同类和跨类的候选都命中子串时不请求向量', async () => {
   const { store } = await makeStore();
   const embed = vi.fn(async () => [1, 0]);
-  const service = new RelationService(store, undefined, ref([{ contextId: 'vector', instance: { embed } }]));
+  const service = new RelationService(store, silentLogger(), ref([{ contextId: 'vector', instance: { embed } }]));
   for (const name of ['红茶会', '红茶会场']) await service.createEntity({ name, entityKind: 'topic', evidence: [] });
   await service.createEntity({ name: '红茶会场地', entityKind: 'place', evidence: [] });
   const { aliasCandidates } = await service.consolidate({ autoLink: true, llm: DISAGREEING_LLM });
@@ -94,7 +95,7 @@ it('宽召回先按类别再跨类配对，两档余弦阈值均含边界，每�
     calls.push(text);
     return vectors.get(text)!;
   };
-  const service = new RelationService(store, undefined, ref([{ contextId: 'vector', instance: { embed } }]));
+  const service = new RelationService(store, silentLogger(), ref([{ contextId: 'vector', instance: { embed } }]));
   const { aliasCandidates, llmRejected } = await service.consolidate({
     autoLink: true,
     llm: DISAGREEING_LLM,

@@ -1829,6 +1829,9 @@ importers:
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
+      jszip:
+        specifier: ^3.10.1
+        version: 3.10.1
       mammoth:
         specifier: ^1.8.0
         version: 1.12.0

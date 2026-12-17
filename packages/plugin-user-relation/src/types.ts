@@ -18,7 +18,7 @@
  * - louvain / leiden（硬划分算法）：始终单元素 `[{id: communityId, weight: 1.0}]`
  * - slpa（原生重叠算法）：可多元素，weight = 该 label 在 SLPA memory 中的相对频率
  *
- * 不变式：weight 之和 = 1.0；按 weight 降序排列；`memberships[0].id === communityId`（向下兼容）。
+ * 不变式：weight 之和 = 1.0；按 weight 降序排列；`memberships[0].id === communityId`。
  */
 export interface CommunityMembership {
   /** 社群标签 id（c0, c1, ...）；与同批 `communityId` 同源，跨重算不稳定。 */
@@ -58,27 +58,19 @@ export interface PersonNode {
   /**
    * 最近一次 evictByQuota 计算出的全图 PageRank 分数。
    * 个性化向量按 kind 偏置（人>物>事），反映该节点在关系网中的结构性重要性。
-   * 由 `evictByQuota` 写入，供 WebUI 展示"图重要性"。**未跑过淘汰的实例可能为 undefined**。
+   * 由 `evictByQuota` 写入，注入的重要度标记、`user_relation_node_score` 与同社群成员、社群概览的排序读它。
+   * **未跑过淘汰的实例可能为 undefined**。
    */
   lastPageRank?: number;
   /** lastPageRank 的写入时间戳 */
   lastPageRankAt?: number;
   /**
    * 最近一次社群发现得到的**主社群**标签（字符串 id，跨重算不稳定，只在同一批节点间可比）。
-   * 由 `evictByQuota` 运行完 PageRank 后随即计算并写入；等同于 `communityMemberships[0].id`。
+   * 由 `evictByQuota` 运行完 PageRank 后随即计算并写入。
    * 主社群查询使用此字段，社群概览按查询快照重新计算隶属度。
    * 未跑过的实例为 undefined。
    */
   communityId?: string;
-  /** communityId 写入时间戳 */
-  communityIdAt?: number;
-  /**
-   * 完整的社群隶属度列表（支持重叠社区）。
-   * - louvain/leiden：单元素 `[{id: communityId, weight: 1}]`
-   * - slpa：可多元素，按 weight 降序
-   * 与 `communityId` 同时写入；老快照可能为 undefined。
-   */
-  communityMemberships?: CommunityMembership[];
 }
 
 /** 事件类别（粗分类，仅供 UI 上色与过滤） */
@@ -139,11 +131,8 @@ export interface EventNode extends DecayingWeight {
   /** 最近一次 evictByQuota 计算出的 PageRank 分数（结构性重要性）。 */
   lastPageRank?: number;
   lastPageRankAt?: number;
-  /** 最近一次社群发现的主社群标签（同批可比，跨重算不稳定）。等同于 `communityMemberships[0].id`。 */
+  /** 最近一次社群发现的主社群标签（同批可比，跨重算不稳定）。 */
   communityId?: string;
-  communityIdAt?: number;
-  /** 完整的社群隶属度列表（支持重叠）；louvain/leiden 永远单元素，slpa 可多元素。 */
-  communityMemberships?: CommunityMembership[];
   /**
    * fnv1a-64 + djb2-64(title + '\n' + summary)，32 位 hex；embedding 提供者声明了 modelId 时后缀 `@<modelId>`。
    * title/summary 变更或换模型后值变 → 触发重 embed。
@@ -185,11 +174,8 @@ export interface EntityNode extends DecayingWeight {
   /** 最近一次 evictByQuota 计算出的 PageRank 分数（结构性重要性）。 */
   lastPageRank?: number;
   lastPageRankAt?: number;
-  /** 最近一次社群发现的主社群标签。等同于 `communityMemberships[0].id`。 */
+  /** 最近一次社群发现的主社群标签（同批可比，跨重算不稳定）。 */
   communityId?: string;
-  communityIdAt?: number;
-  /** 完整的社群隶属度列表（支持重叠）；louvain/leiden 永远单元素，slpa 可多元素。 */
-  communityMemberships?: CommunityMembership[];
   /** 最近一次在对话窗口中被提及的时间 */
   lastMentionedAt: number;
   /** 总共被提及次数 */

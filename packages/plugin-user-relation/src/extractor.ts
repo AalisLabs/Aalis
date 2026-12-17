@@ -77,9 +77,9 @@ export interface ExtractorConfig extends EvictionConfig {
   consolidateLLMModelRef?: ModelRef;
   /** consolidation 是否自动建别名/层级边（对应 consolidate({ autoLink }) 参数） */
   consolidateAutoLink: boolean;
-  /** F3：宽召回阶段双方低权 entity 是否跳过 LLM 核验 */
+  /** 宽召回阶段双方低权 entity 是否跳过 LLM 核验 */
   consolidateSkipLowScorePairs: boolean;
-  /** F3：低权阈值（compositeScore < 该值视为低权） */
+  /** 低权阈值（compositeScore < 该值视为低权） */
   consolidateLowScoreThreshold: number;
   /** debug 日志 */
   debug: boolean;
@@ -446,7 +446,8 @@ export class RelationExtractor {
         graphPersons,
       });
     }, true);
-    if (!this.service.cleared && this.cfg.evictionEnabled) await this.maintain();
+    // 维护是整张图的事，不跑在这个会话的提取里：会话删掉不让它停在半路，只随清空关系图与本插件停用而停
+    if (!this.service.cleared && this.cfg.evictionEnabled) await this.service.detached(() => this.maintain());
     return true;
   }
 

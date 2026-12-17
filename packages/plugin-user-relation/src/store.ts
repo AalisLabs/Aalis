@@ -124,11 +124,7 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
       !Number.isFinite(data.lastMentionedAt) ||
       !optionalNumber(data.lastPageRank) ||
       !optionalNumber(data.lastPageRankAt) ||
-      !optionalText(data.communityId) ||
-      !optionalNumber(data.communityIdAt) ||
-      (data.communityMemberships !== undefined &&
-        (!Array.isArray(data.communityMemberships) ||
-          !data.communityMemberships.every(m => m && isText(m.id) && Number.isFinite(m.weight)))))
+      !optionalText(data.communityId))
   )
     return false;
   if (prefix === PERSON_PREFIX) {
@@ -252,6 +248,16 @@ export class RelationStore {
       () => {},
     );
     return result;
+  }
+
+  /**
+   * 跑 run，不看外层操作的取消判定（如某个会话的提取在会话删掉后不再写），其余沿用外层：同一家记忆服务、同一清空代次，外层占着
+   * 写入队列的照旧占着（脱离上下文的写要排到队尾，而队首正等着它，会卡死）。给不该随那次操作停在半路的整图的事用：提取之后
+   * 的维护，提取写别名边时触发的合并（两步写之间停下，下次再并会把边多强化一次）。清空图照样让它停下
+   */
+  detached<T>(run: () => Promise<T>): Promise<T> {
+    const current = this.context.getStore();
+    return current ? this.context.run({ ...current, cancelled: undefined }, run) : run();
   }
 
   get cleared(): boolean {

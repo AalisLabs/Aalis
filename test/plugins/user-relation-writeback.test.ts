@@ -917,11 +917,6 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { lastPageRank: 'bad' },
         { lastPageRankAt: null },
         { communityId: 1 },
-        { communityIdAt: 'bad' },
-        { communityMemberships: {} },
-        { communityMemberships: [null] },
-        { communityMemberships: [{ id: 1, weight: 1 }] },
-        { communityMemberships: [{ id: 'c', weight: '1' }] },
         { mentionCount: '1' },
         { lastMentionedAt: null },
       ],
@@ -1139,10 +1134,6 @@ it.each(['louvain', 'leiden', 'slpa'] as const)('%s 未删时只查一次孤儿�
   for (const node of [...snap.persons, ...snap.entities, ...snap.events]) {
     expect(node.lastPageRank).toBeGreaterThan(0);
     expect(node.communityId).toEqual(expect.any(String));
-    if (communityAlgorithm === 'slpa') {
-      expect(node.communityMemberships?.[0].id).toBe(node.communityId);
-      expect(node.communityMemberships?.reduce((sum, m) => sum + m.weight, 0)).toBeCloseTo(1);
-    } else expect(node.communityMemberships).toEqual([{ id: node.communityId, weight: 1 }]);
     expect(service.computeNodeScore(node.id, await service.loadAll())?.rankInKind).toBe('1/1');
   }
   expect(
@@ -1449,7 +1440,7 @@ it.each(['清空', '重建'] as const)('读图后%s人物时淘汰不能删除�
   await service.addPersonPersonEdge({ ...base, toPersonId: c.id });
   await store.upsertPerson({ ...a, lastMentionedAt: 1 });
   const load = store.loadAll.bind(store);
-  const other = new RelationService(new RelationStore(mem));
+  const other = new RelationService(new RelationStore(mem), silentLogger());
   vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
     const snapshot = await load(...args);
     if (action === '清空') await service.clearAll(silentLogger());

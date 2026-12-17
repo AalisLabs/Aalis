@@ -794,6 +794,7 @@ export function registerPptTools(
       const tableRows: PptxGenJS.TableRow[] = [];
       // 库按第一行的格数定列，短的行补空格子
       const columns = Math.max(headers?.length ?? 0, ...rows.map(row => row.length));
+      if (columns === 0) throw new Error('表格至少要有一列：表头与数据行都是空的');
       const padded = (row: CellValue[]) => Array.from({ length: columns }, (_, i) => xmlText(String(row[i] ?? '')));
 
       if (headers) {
@@ -838,63 +839,6 @@ export function registerPptTools(
         success: true,
         message: `表格已添加`,
         position: { x: bounds.x, y: bounds.y, w: bounds.w },
-      });
-    },
-  });
-
-  // ---- ppt_set_transition ----
-  tools.register({
-    definition: {
-      type: 'function',
-      function: {
-        name: 'ppt_set_transition',
-        description:
-          '提示：pptxgenjs 不支持幻灯片切换效果。如需切换效果，建议在 PPT 编辑器中手动设置。此工具仅作占位。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'integer', description: '幻灯片编号' },
-            type: { type: 'string', enum: ['fade', 'push', 'wipe', 'zoom', 'none'], description: '切换类型' },
-            speed: { type: 'number', description: '切换速度（秒），默认 1' },
-          },
-          required: ['docId', 'type'],
-        },
-      },
-    },
-    policy: { level: 0, confirm: false },
-    async handler(args) {
-      return JSON.stringify({
-        success: false,
-        message: `pptxgenjs 不支持设置幻灯片切换效果。建议在 PowerPoint 中手动设置 "${args.type}" 切换。`,
-      });
-    },
-  });
-
-  // ---- ppt_set_animation ----
-  tools.register({
-    definition: {
-      type: 'function',
-      function: {
-        name: 'ppt_set_animation',
-        description:
-          '提示：pptxgenjs 不完全支持单个元素动画。如需动画效果，建议在 PPT 编辑器中手动设置。此工具仅作占位。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'integer' },
-            effect: { type: 'string', enum: ['appear', 'fadeIn', 'flyIn', 'zoomIn'] },
-          },
-          required: ['docId', 'effect'],
-        },
-      },
-    },
-    policy: { level: 0, confirm: false },
-    async handler(args) {
-      return JSON.stringify({
-        success: false,
-        message: `pptxgenjs 暂不支持单元素动画。建议在 PowerPoint 编辑器中手动为元素添加 "${args.effect}" 动画效果。`,
       });
     },
   });

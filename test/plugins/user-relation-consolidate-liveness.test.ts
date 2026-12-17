@@ -23,7 +23,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //      两端之间任一方向已有层级边时不另建。
 // ════════════════════════════════════════════════════════════
 
-async function makeService(logger?: Logger) {
+async function makeService(logger: Logger = silentLogger()) {
   const { store } = await makeStore();
   return { store, service: new RelationService(store, logger) };
 }

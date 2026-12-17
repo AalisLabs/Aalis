@@ -50,7 +50,7 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
     throw new Error('plugin-user-relation 未激活');
   const host = app.bind({ contributions, logger });
   // 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到）
-  const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use));
+  const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use), silentLogger());
   await service.observePerson('onebot', 'u1', 'Alice');
   await service.observePerson('onebot', 'u2', 'Bob');
   await service.observePerson('webui', 'console', 'Owner');

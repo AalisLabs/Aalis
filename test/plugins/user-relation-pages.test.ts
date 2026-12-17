@@ -39,7 +39,7 @@ async function boot(name = 'Alice') {
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   await app.plugins.register(memoryInMemory);
   const host = app.bind({ memory, provide, services });
-  const service = new RelationService(new RelationStore(host.memory));
+  const service = new RelationService(new RelationStore(host.memory), silentLogger());
   await app.plugins.register(
     definePlugin({
       name: PLUGIN,

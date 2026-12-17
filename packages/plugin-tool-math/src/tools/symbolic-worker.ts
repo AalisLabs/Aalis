@@ -113,7 +113,7 @@ function compute(args: {
         }
         let node = math.parse(expr);
         node = node.transform(child => {
-          if (child.type === 'SymbolNode' && (child as unknown as { name: string }).name in subs) {
+          if (child.type === 'SymbolNode' && Object.hasOwn(subs, (child as unknown as { name: string }).name)) {
             return subs[(child as unknown as { name: string }).name];
           }
           return child;

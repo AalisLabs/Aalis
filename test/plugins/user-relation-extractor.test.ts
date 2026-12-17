@@ -24,6 +24,7 @@ import {
 import { provideEvents } from '../fixtures/hubs.js';
 import { extractNow } from '../fixtures/user-relation.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
  * ExtractorConfig 中测试用例普遍不关心的字段，统一从 extractor.ts 导出的单一真源
@@ -109,7 +110,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   if (!host.memory.present) throw new Error('no memory');
   const mem = app.bind({ services }).services.use.get(memory)!;
   const store = new RelationStore(mem);
-  const service = new RelationService(store);
+  const service = new RelationService(store, silentLogger());
   const { model, calls, fail, hold } = makeFakeLLM(llmContent);
   host.provide.use(llm, model, {
     label: 'fake-llm',
@@ -1116,7 +1117,7 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
     const mem = app.bind({ services }).services.use.get(memory)!;
-    const service = new RelationService(new RelationStore(mem));
+    const service = new RelationService(new RelationStore(mem), silentLogger());
     const calls: ChatModelRequest[] = [];
     const chat = (req: ChatModelRequest) =>
       new Promise<ChatResponse>((_, reject) => {
@@ -1159,7 +1160,7 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     await app.plugins.register(memoryInMemory, {});
     const mem = app.bind({ services }).services.use.get(memory)!;
     const store = new RelationStore(mem);
-    const service = new RelationService(store, undefined, undefined, host.lifecycle.use.signal);
+    const service = new RelationService(store, silentLogger(), undefined, host.lifecycle.use.signal);
     // 两个同名实体：超出实体配额，整理的严格等价段拿它们去问模型
     for (let i = 0; i < 2; i++) {
       await store.upsertEntity({
@@ -1213,6 +1214,162 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     expect(consolidateCalls[0].signal?.aborted).toBe(true);
     await new Promise(resolve => setImmediate(resolve));
     expect(warns).toEqual([]);
+  });
+});
+
+describe('plugin-user-relation: 提取之后的整图维护不随提取会话的删除停下', () => {
+  it('整理途中删掉触发它的会话：合并照样做完，不记整理失败', async () => {
+    const hub = new LogHub();
+    const warns: string[] = [];
+    hub.onEntry(entry => {
+      if (entry.level === 'warn') warns.push(entry.message);
+    });
+    const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
+    provideEvents(app);
+    const host = bindHost(app);
+    await app.plugins.register(memoryInMemory, {});
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    const store = new RelationStore(mem);
+    const service = new RelationService(store, new DefaultLogger('relation', 'warn', hub));
+    // 两个同名实体：到了实体配额，整理的严格等价段拿它们去问模型
+    for (let i = 0; i < 2; i++) {
+      await store.upsertEntity({
+        id: `zz-entity-${i}`,
+        entityKind: 'work',
+        name: '三角洲行动',
+        aliases: [],
+        firstSeenAt: 1,
+        lastReinforcedAt: 1,
+        lastMentionedAt: 1,
+        mentionCount: 1,
+        weight: 0.5,
+        evidence: [],
+      });
+    }
+    let asked = 0;
+    const chat = async (req: ChatModelRequest): Promise<ChatResponse> => {
+      if (!String(req.messages[0]?.content).includes('实体消歧')) {
+        return { content: JSON.stringify({ persons: [{ platform: 'onebot', userId: 'u1', displayName: '甲' }] }) };
+      }
+      asked++;
+      await host.events.use.emit('session:deleted', 'sess-gone');
+      return { content: JSON.stringify({ verdict: 'same', reason: '同名' }) };
+    };
+    host.provide.use(llm, { id: 'fake-extractor', contextLength: 8000, capabilities: ['chat'], chat } as never, {
+      entryId: 'fake/extractor',
+    });
+    const extractor = new RelationExtractor(
+      host,
+      service,
+      {
+        ...EXTRACTOR_DEFAULTS,
+        triggerEveryNMessages: 1,
+        senderNeighborhoodEdgeLimit: 0,
+        debug: false,
+        evictionEnabled: true,
+        maxEntities: 2,
+        evictHysteresisPct: 0,
+        consolidateAfterEviction: true,
+        consolidateAutoLink: true,
+        consolidateLLMModelRef: {},
+      },
+      everySession,
+    );
+    extractor.start();
+    await say({ host, mem }, 'sess-gone', { ...mkUserMsg('m1', 'u1', '今晚打三角洲行动', '甲'), timestamp: 10 });
+    await extractor.settled();
+    expect(asked).toBe(1);
+    expect(warns).toEqual([]);
+    expect(service.getLastConsolidateInfo()?.counts).toMatchObject({ aliasEdgesCreated: 1, llm: { verified: 1 } });
+    // 接着的淘汰也做完了：并成的实体与提取建的人物都没有边，按孤儿删掉
+    expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+    await app.stop();
+  });
+});
+
+describe('plugin-user-relation: 提取写别名边时触发的合并不随提取会话的删除停在半路', () => {
+  /**
+   * 图里已有「三角洲」「三角洲行动」两个实体（或两个事件），各连着实体「红狼」；提取写下「三角洲 is-alias-of 三角洲行动」，随即
+   * 把前者并进后者，两条连红狼的边并成一条（写下并好的边，再删别名一侧的旧边）。cut 为真时会话在这两步之间被删
+   */
+  async function world(kind: 'entity' | 'event', cut: boolean) {
+    const evidence = { messageIds: ['m1'], quote: '三角洲就是三角洲行动' };
+    const alias = { relationType: 'is-alias-of', directed: true, evidence };
+    const extraction =
+      kind === 'entity'
+        ? {
+            ...JSON.parse(EMPTY_EXTRACTION),
+            entities: [
+              { refKey: 'a', existingEntityId: 'zz-alias', name: '三角洲', entityKind: 'work', evidence },
+              { refKey: 'b', existingEntityId: 'zz-canonical', name: '三角洲行动', entityKind: 'work', evidence },
+            ],
+            entityEntityEdges: [{ fromEntityRefKey: 'a', toEntityRefKey: 'b', ...alias }],
+          }
+        : {
+            ...JSON.parse(EMPTY_EXTRACTION),
+            events: [
+              { refKey: 'a', existingEventId: 'zz-alias', title: '三角洲', evidence },
+              { refKey: 'b', existingEventId: 'zz-canonical', title: '三角洲行动', evidence },
+            ],
+            eventEventEdges: [{ fromEventRefKey: 'a', toEventRefKey: 'b', ...alias }],
+          };
+    const ctx = await setup(JSON.stringify(extraction), { triggerEveryNMessages: 1 });
+    const base = {
+      firstSeenAt: 1,
+      lastReinforcedAt: 1,
+      lastMentionedAt: 1,
+      mentionCount: 1,
+      weight: 0.5,
+      evidence: [],
+    };
+    const node = (id: string, name: string, as = kind) =>
+      as === 'entity'
+        ? ctx.store.upsertEntity({ id, entityKind: 'work', name, aliases: [], ...base })
+        : ctx.store.upsertEvent({ id, title: name, sessionScope: 's', occurrences: [1], ...base });
+    await node('zz-alias', '三角洲');
+    await node('zz-canonical', '三角洲行动');
+    await node('zz-other', '红狼', 'entity');
+    const link = (id: string) =>
+      kind === 'entity'
+        ? ctx.service.addEntityEntityEdge({
+            fromEntityId: id,
+            toEntityId: 'zz-other',
+            relationType: 'related',
+            directed: false,
+            weight: 0.4,
+          })
+        : ctx.service.addEventEntityEdge({
+            fromEventId: id,
+            toEntityId: 'zz-other',
+            relationType: 'related',
+            weight: 0.4,
+          });
+    await link('zz-alias');
+    const kept = await link('zz-canonical');
+    const save = ctx.mem.saveMetadata.bind(ctx.mem);
+    vi.spyOn(ctx.mem, 'saveMetadata').mockImplementation(async (namespace, key, data) => {
+      await save(namespace, key, data);
+      if (cut && key === `edge:${kept.id}`) await ctx.host.events.use.emit('session:deleted', 's');
+    });
+    await say(ctx, 's', { ...mkUserMsg('m1', 'a', '三角洲就是三角洲行动', 'Alice'), timestamp: 10 });
+    await ctx.extractor.settled();
+    const graph = await ctx.service.loadAll();
+    await ctx.app.stop();
+    return { graph, kept: graph.edges.find(e => e.id === kept.id) };
+  }
+
+  it.each([
+    'entity',
+    'event',
+  ] as const)('%s：会话在写下并好的边与删旧边之间被删，合并照样做完，与不被打断时一样，别名与旧边都不留，下次整理没有可再并的', async kind => {
+    const whole = await world(kind, false);
+    const cut = await world(kind, true);
+    for (const { graph } of [whole, cut]) {
+      expect([...graph.entities, ...graph.events].map(n => n.id).sort()).toEqual(['zz-canonical', 'zz-other']);
+      expect(graph.edges.filter(e => JSON.stringify(e).includes('zz-alias'))).toEqual([]);
+    }
+    expect(cut.kept?.weight).toBeGreaterThan(0.4);
+    expect(cut.kept?.weight).toBe(whole.kept?.weight);
   });
 });
 

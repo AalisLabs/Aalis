@@ -1,4 +1,4 @@
-import { addAbortSignal } from 'node:stream';
+import { addAbortSignal, Readable } from 'node:stream';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
@@ -416,9 +416,13 @@ async function run(caps: Caps): Promise<void> {
     }
   }
 
-  /** 正文与内嵌图片的描述；两样都没有的读不出。识图随 signal 中止时抛中止原因，不按解析失败报 */
+  /**
+   * 正文与内嵌图片的描述；两样都没有的读不出，解压后超过读取上限的不交给 mammoth、读不出。识图随 signal 中止时抛中止原因，
+   * 不按解析失败报
+   */
   async function extractDocx(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
     try {
+      if (await unpacksBeyond(buffer, maxFileSize)) return { unreadable: `DOCX 解压后超过大小限制 (> ${readLimit})` };
       const mammoth = await import('mammoth');
       const result = await mammoth.extractRawText({ buffer });
       signal?.throwIfAborted();
@@ -430,6 +434,24 @@ async function run(caps: Caps): Promise<void> {
       logger.use.warn('DOCX 解析失败:', err);
       return { unreadable: `DOCX 解析失败：${errorText(err)}` };
     }
+  }
+
+  /**
+   * DOCX（ZIP）各条目实际解压出的字节数合计超过 limit 时为真：逐块数解出的字节，超过即停，不整份解压；条目头里写的解压大小
+   * 可以伪造，不看。mammoth 把 XML 整份解压、再整份建成元素树，堆用量是 XML 大小的几十倍，几百 KiB 的文件就能解出撑满堆的
+   * XML，所以解压后的大小同样按读取上限算。读条目用 mammoth 所用的同一个 ZIP 库，数到的就是它会解压的那些；这个库交出的是
+   * 旧式的流，包一层 Readable 才能逐块迭代
+   */
+  async function unpacksBeyond(buffer: Buffer, limit: number): Promise<boolean> {
+    const { default: JSZip } = await import('jszip');
+    let unpacked = 0;
+    for (const entry of Object.values((await JSZip.loadAsync(buffer)).files)) {
+      for await (const chunk of new Readable().wrap(entry.nodeStream())) {
+        unpacked += chunk.length;
+        if (unpacked > limit) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -759,7 +781,7 @@ async function run(caps: Caps): Promise<void> {
   // ===== 历史 / 本轮新上传文件清单注入（agent:prompt 贡献） =====
   // 两种场景，互斥注入一条 system 提示，避免「上传完下一轮就忘」 或「本轮新文件
   // 与历史文件混淆」：
-  //   - 本轮**无**新上传 + 会话有历史文件 → 注入「历史文件清单」（原行为）
+  //   - 本轮**无**新上传 + 会话有历史文件 → 注入「历史文件清单」
   //   - 本轮**有**新上传                  → 注入「⭐ 本轮新上传 N 个文件 + 历史
   //                                          还有 M 个可用」清单，让 LLM 一眼区
   //                                          分本轮 vs 历史
@@ -796,7 +818,7 @@ async function run(caps: Caps): Promise<void> {
               : '';
           block = `⭐ 本轮用户新上传了 ${turnCount} 个文件（请优先关注，本轮提问大概率与之相关）：\n${lines(listed.filter(file => turnRefs.has(file.uri)))}${histPart}${more}\n\n如需引用内容请调用 ${TOOL_READ}(ref="...")，列出请用 ${TOOL_LIST}。`;
         } else {
-          // 本轮无新上传 → 历史清单（原行为）
+          // 本轮无新上传 → 历史清单
           block = `📎 本会话历史上传文件 (${files.length} 个，当前轮次未新上传)：\n${lines(listed)}${more}\n\n如需引用上述文件内容，请调用 ${TOOL_READ}(ref="...") 读取；列出请用 ${TOOL_LIST}。`;
         }
         logger.use.debug(

@@ -106,9 +106,9 @@ export function registerRelationCommands(
     eviction: EvictionConfig;
     /** consolidate 是否默认开 autoLink（/relation maintain 需要） */
     consolidateAutoLink: boolean;
-    /** F3：宽召回低权 pair 跳过 LLM 核验 */
+    /** 宽召回低权 pair 跳过 LLM 核验 */
     consolidateSkipLowScorePairs: boolean;
-    /** F3：低权阈值（0 = 不跳过） */
+    /** 低权阈值（0 = 不跳过） */
     consolidateLowScoreThreshold: number;
   },
 ): void {
@@ -285,7 +285,7 @@ export function registerRelationCommands(
    * 进程内 per-command mutex：避免用户连按两次 /relation maintain 等长任务命令时
    * 后台叠加两份相同写流程（PageRank / consolidate LLM 都很贵且会改图，并发跑会
    * 互相覆盖统计、白白浪费 token）。第二次调用立即返回 ack 文本，不阻塞 commands
-   * 路由。锁的粒度是**命令名**，跨命令仍可并发（与原有行为一致）。
+   * 路由。锁的粒度是**命令名**，跨命令仍可并发。
    */
   const runningCommands = new Map<string, number>(); // commandName → startedAt epoch ms
   function tryAcquireCommand(name: string): { ok: true } | { ok: false; elapsedSec: number } {
@@ -361,7 +361,7 @@ export function registerRelationCommands(
         if (r.aliasCandidates.length > 0) {
           lines.push('', t('aliasCandidatesHead'));
           for (const c of r.aliasCandidates.slice(0, 10)) {
-            lines.push(`  · [${c.aKind}] ${c.aId}  ↔  [${c.bKind}] ${c.bId}  —  ${c.reason}`);
+            lines.push(`  · ${c.aId}  ↔  ${c.bId}  —  ${c.reason}`);
           }
         }
         return textLines(lines);

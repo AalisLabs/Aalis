@@ -1,6 +1,6 @@
 import { onTestFinished } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App } from '../../packages/core/src/index.js';
+import { App, type Logger } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
@@ -34,7 +34,7 @@ export async function makeStore() {
   return { app, mem, store: new RelationStore(mem) };
 }
 
-export async function makeService() {
+export async function makeService(logger: Logger = silentLogger()) {
   const ctx = await makeStore();
-  return { ...ctx, service: new RelationService(ctx.store) };
+  return { ...ctx, service: new RelationService(ctx.store, logger) };
 }

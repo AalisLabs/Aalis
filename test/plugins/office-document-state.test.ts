@@ -107,6 +107,29 @@ it('只设上界的整数验证允许负值', async () => {
   await run('set_validation', { range: 'A1', type: 'whole', max: 5 });
   expect(cell('A1').dataValidation.operator).toBe('lessThanOrEqual');
 });
+it('数据验证超出 Excel 的长度上限时拒绝、写明哪一项超了多少，不设置；正好到上限的照设', async () => {
+  const { run, cell } = await start();
+  const list = (length: number) => ['甲'.repeat(length - 2), '乙'];
+  await run('set_validation', { range: 'A1', type: 'list', values: list(255) });
+  expect(cell('A1').dataValidation.formulae).toEqual([`"${list(255).join(',')}"`]);
+  await expect(run('set_validation', { range: 'A2', type: 'list', values: list(256) })).rejects.toThrow(
+    /下拉列表.*256.*255.*1/,
+  );
+  await run('set_validation', {
+    range: 'A3',
+    type: 'whole',
+    min: 1,
+    prompt: '请'.repeat(255),
+    error: '错'.repeat(225),
+  });
+  await expect(run('set_validation', { range: 'A4', type: 'whole', min: 1, prompt: '请'.repeat(256) })).rejects.toThrow(
+    /输入提示.*256.*255.*1/,
+  );
+  await expect(run('set_validation', { range: 'A5', type: 'whole', min: 1, error: '错'.repeat(226) })).rejects.toThrow(
+    /出错提示.*226.*225.*1/,
+  );
+  expect([cell('A2'), cell('A4'), cell('A5')].map(c => c.dataValidation)).toEqual([undefined, undefined, undefined]);
+});
 it('创建 PDF 时页边距不能为负，两侧之和必须小于页面尺寸', async () => {
   await expect(start('pdf', 'c.pdf', undefined, { margin: -1 })).rejects.toThrow(/页边距/);
   await expect(start('pdf', 'a.pdf', undefined, { margin: 900 })).rejects.toThrow(/页边距/);
@@ -200,10 +223,6 @@ it.each([
   expect(stream).toContain(command);
   const baseline = Number(/1 0 0 1 0 (\S+) Tm/.exec(stream)![1]);
   expect(baseline, '首行的字形在上边距之下').toBeCloseTo(841.89 - 50 - 12 * 0.718, 2);
-});
-it('图表工具不声称已核实数据', async () => {
-  const { run } = await start();
-  expect((await run('add_chart', { dataRange: 'A1', chartType: 'bar' })).message).not.toContain('准备就绪');
 });
 it('超过容量时逐出最久未用的文档并说明原因', () => {
   const sessions = new DocSessionManager();
@@ -427,6 +446,93 @@ it('PDF 一行写不进下边距之上时换页，新页的首行同样在上边
   expect(Number(/1 0 0 1 0 (\S+) Tm/.exec(stream)![1])).toBeCloseTo(841.89 - height, 2);
 });
 
+/** PDF 一页上画出的各行：pdf-lib 的 drawText 每行一段 Tm（横坐标在第 5 项）后跟 <hex> Tj */
+function drawnRows(page: { getContentStream(): { getContentsString(): string } }) {
+  const stream = page.getContentStream().getContentsString();
+  return [...stream.matchAll(/1 0 0 1 (\S+) \S+ Tm\s*<([0-9A-Fa-f]*)> Tj/g)].map(m => ({
+    x: Number(m[1]),
+    text: Buffer.from(m[2], 'hex').toString('latin1'),
+  }));
+}
+type PdfState = {
+  cursorY: number;
+  pageWidth: number;
+  margin: number;
+  pdfDoc: {
+    getPageCount(): number;
+    getPage(i: number): { getContentStream(): { getContentsString(): string } };
+    embedFont(name: string): Promise<{ widthOfTextAtSize(text: string, size: number): number }>;
+  };
+};
+
+it('PDF 文字按正文区宽度折行：在空格处断、断处的空格不画，每行尽量写满，比一行还长的词逐字断，右端都在右边距之内', async () => {
+  const { run, doc } = await start('pdf', 'a.pdf');
+  const state = doc as PdfState;
+  const paragraph = 'The quick brown fox jumps over the lazy dog. '.repeat(9).trim();
+  const long = 'x'.repeat(200);
+  const out = await run('add_text', { text: `${paragraph}\n${long}` });
+  const font = await state.pdfDoc.embedFont('Helvetica');
+  const right = state.pageWidth - state.margin;
+  const rows = drawnRows(state.pdfDoc.getPage(0));
+  expect(out.message).toBe(`已写入 ${rows.length} 行文本`);
+  for (const { x, text } of rows) {
+    expect(x).toBe(state.margin);
+    expect(x + font.widthOfTextAtSize(text, 12), text).toBeLessThanOrEqual(right);
+  }
+  const words = rows.filter(row => !/^x+$/.test(row.text)).map(row => row.text);
+  expect(words.length).toBeGreaterThan(1);
+  expect(words.join(' ')).toBe(paragraph);
+  for (const [i, row] of words.slice(0, -1).entries()) {
+    const next = words[i + 1].split(' ')[0];
+    expect(state.margin + font.widthOfTextAtSize(`${row} ${next}`, 12), '下一行的头一个词放不进这一行').toBeGreaterThan(
+      right,
+    );
+  }
+  const pieces = rows.filter(row => /^x+$/.test(row.text)).map(row => row.text);
+  expect(pieces.length).toBeGreaterThan(1);
+  expect(pieces.join('')).toBe(long);
+  for (const piece of pieces.slice(0, -1)) {
+    expect(state.margin + font.widthOfTextAtSize(`${piece}x`, 12), '逐字断时每行写满').toBeGreaterThan(right);
+  }
+});
+
+it('PDF 文字从给的 x 起写到右边距处折行；x 为负、一个字也放不下、一行高过正文区时报错，什么都不画', async () => {
+  const { run, doc } = await start('pdf', 'a.pdf');
+  const state = doc as PdfState;
+  const font = await state.pdfDoc.embedFont('Helvetica');
+  await run('add_text', { text: 'alpha beta gamma delta epsilon zeta eta theta', x: 400, fontSize: 20 });
+  const rows = drawnRows(state.pdfDoc.getPage(0));
+  expect(rows.length).toBeGreaterThan(1);
+  for (const { x, text } of rows) {
+    expect(x).toBe(400);
+    expect(x + font.widthOfTextAtSize(text, 20)).toBeLessThanOrEqual(state.pageWidth - state.margin);
+  }
+  const before = { cursorY: state.cursorY, pages: state.pdfDoc.getPageCount(), rows: rows.length };
+  const refused: Array<[Record<string, number>, RegExp]> = [
+    [{ x: -1 }, /x 不能为负/],
+    [{ x: state.pageWidth - state.margin }, /一行放不下一个字/],
+    [{ fontSize: 2000 }, /一行高过页面的正文区/],
+  ];
+  for (const [args, reason] of refused) {
+    await expect(run('add_text', { text: 'a', ...args })).rejects.toThrow(reason);
+  }
+  expect({
+    cursorY: state.cursorY,
+    pages: state.pdfDoc.getPageCount(),
+    rows: drawnRows(state.pdfDoc.getPage(0)).length,
+  }).toEqual(before);
+});
+
+it('PDF 一行的宽度正好写到右边距时不折', async () => {
+  const { run, doc } = await start('pdf', 'a.pdf');
+  const state = doc as PdfState;
+  const font = await state.pdfDoc.embedFont('Helvetica');
+  // 字号 125 时 'ab' 宽 139 磅，减出的 x 在浮点上能还原出这个宽度
+  const width = font.widthOfTextAtSize('ab', 125);
+  await run('add_text', { text: 'ab', fontSize: 125, x: state.pageWidth - state.margin - width });
+  expect(drawnRows(state.pdfDoc.getPage(0)).map(row => row.text)).toEqual(['ab']);
+});
+
 it('幻灯片表格的表头或数据行较短时补空格子，列数按最长的一行', async () => {
   const { run, xml } = await start('ppt');
   await run('add_slide', {});
@@ -438,6 +544,13 @@ it('幻灯片表格的表头或数据行较短时补空格子，列数按最长�
   expect(rows.map(row => row.match(/<a:tc[ >]/g)?.length)).toEqual([3, 3, 3, 2, 2]);
   expect(slide.match(/<a:gridCol /g), '两张表各自的列数').toHaveLength(3 + 2);
   expect(rows[0].match(/ABCDEF/g), '补的表头格子同样有底色').toHaveLength(3);
+});
+it('幻灯片表格一列也没有（没有表头，数据行都是空的）时拒绝，不写表格', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  for (const rows of [[[]], [], [[], []]]) await expect(run('add_table', { rows })).rejects.toThrow(/一列/);
+  await run('save', {});
+  expect(xml(/slide1\.xml$/)).not.toContain('<a:tbl>');
 });
 
 it('幻灯片文字的颜色给空串、字号给零时按没给算', async () => {
@@ -935,4 +1048,55 @@ it.each([
     }
   expect(readImage).not.toHaveBeenCalled();
   expect(await run('add_image', { source, [w]: 1, [h]: 2 })).toMatchObject({ success: true });
+});
+
+it('段落片段的高亮只收 Word 的高亮色名：照颜色写的十六进制被执行器拒掉，色名照写', async () => {
+  const { run, docId, tools, xml } = await start('doc');
+  const registry = makeToolRegistry(silentLogger());
+  registry.register(tools.get('doc_add_paragraph')!, 'office', 'office');
+  const add = (highlight: string) =>
+    registry.execute(
+      'doc_add_paragraph',
+      { docId, runs: [{ text: '重点', highlight }] },
+      toolRequest({ sessionId: 's' }),
+    );
+  for (const hex of ['FFFF00', '#FFFF00']) expect((await add(hex)).content).toContain('runs[0].highlight');
+  expect(JSON.parse((await add('darkYellow')).content)).toMatchObject({ success: true });
+  await run('save', {});
+  expect(xml(/word\/document\.xml$/).match(/<w:highlight w:val="[^"]*"/g)).toEqual(['<w:highlight w:val="darkYellow"']);
+});
+
+it('Excel 的颜色收 RRGGBB 与 AARRGGBB（可带 #），按 8 位 ARGB 写；别的写法报错、不改工作簿', async () => {
+  const { run, cell, doc } = await start();
+  const workbook = doc as {
+    getWorksheet(name: string): { properties: { tabColor?: { argb: string } } } | undefined;
+    worksheets: Array<{ conditionalFormattings: Array<{ rules: Array<{ style: unknown }> }> }>;
+  };
+  await run('set_style', { range: 'A1', font: { color: '#ff0000' }, fill: { color: '80AbCdEf' } });
+  await run('add_sheet', { name: 'B', tabColor: '123456' });
+  await run('set_conditional_format', {
+    range: 'A1',
+    rule: 'equal',
+    values: [1],
+    style: { fontColor: '#00FF00', bgColor: 'ABCDEF' },
+  });
+  const a1 = cell('A1') as unknown as { font: { color: { argb: string } }; fill: { fgColor: { argb: string } } };
+  expect([a1.font.color.argb, a1.fill.fgColor.argb]).toEqual(['FFFF0000', '80ABCDEF']);
+  expect(workbook.getWorksheet('B')?.properties.tabColor).toEqual({ argb: 'FF123456' });
+  expect(workbook.worksheets[0].conditionalFormattings[0].rules[0].style).toMatchObject({
+    font: { color: { argb: 'FF00FF00' } },
+    fill: { bgColor: { argb: 'FFABCDEF' } },
+  });
+  for (const color of ['red', '#12345', 'FF12345G']) {
+    await expect(run('set_style', { range: 'A2', fill: { color } })).rejects.toThrow(/颜色/);
+    await expect(run('set_style', { range: 'A2', font: { color } })).rejects.toThrow(/颜色/);
+    await expect(run('add_sheet', { name: `C${color}`, tabColor: color })).rejects.toThrow(/颜色/);
+    await expect(
+      run('set_conditional_format', { range: 'A2', rule: 'equal', values: [1], style: { bgColor: color } }),
+    ).rejects.toThrow(/颜色/);
+  }
+  const a2 = cell('A2') as unknown as { fill?: unknown; font?: unknown };
+  expect([a2.fill, a2.font]).toEqual([undefined, undefined]);
+  expect(workbook.worksheets[0].conditionalFormattings).toHaveLength(1);
+  expect(workbook.getWorksheet('Cred')).toBeUndefined();
 });

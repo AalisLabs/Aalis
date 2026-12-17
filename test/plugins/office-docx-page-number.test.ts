@@ -11,7 +11,8 @@ import { readZipEntries } from '../fixtures/zip-entries.js';
 // 与页脚文字同在时以分隔符隔开。
 // ════════════════════════════════════════════════════════════
 
-async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
+/** 依次按 settings 调 doc_set_header_footer 后保存，交回写出的页眉与页脚 */
+async function save(...settings: Record<string, unknown>[]): Promise<{ headers: string[]; footers: string[] }> {
   const { handlers, service } = recordTools();
   let written: Buffer | undefined;
   const files = {
@@ -24,10 +25,17 @@ async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
   const ctx = toolContext({ sessionId: 's', selection: undefined });
   const { docId } = JSON.parse(await handlers.get('doc_create')!({ filename: 'a.docx' }, ctx));
   await handlers.get('doc_add_paragraph')!({ docId, text: '正文' }, ctx);
-  await handlers.get('doc_set_header_footer')!({ docId, ...meta }, ctx);
+  for (const meta of settings) await handlers.get('doc_set_header_footer')!({ docId, ...meta }, ctx);
   await handlers.get('doc_save')!({ docId }, ctx);
   if (!written) throw new Error('doc_save 未写盘');
-  const footers = readZipEntries(written, /^word\/footer\d*\.xml$/);
+  return {
+    headers: readZipEntries(written, /^word\/header\d*\.xml$/),
+    footers: readZipEntries(written, /^word\/footer\d*\.xml$/),
+  };
+}
+
+async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
+  const { footers } = await save(meta);
   expect(footers).toHaveLength(1);
   return footers[0];
 }
@@ -53,5 +61,27 @@ describe('doc_set_header_footer 页码', () => {
     const xml = await saveWithFooter({ footer: '机密文件' });
     expect(xml).toContain('机密文件');
     expect(xml).not.toContain('PAGE');
+  });
+});
+
+describe('doc_set_header_footer 只改给了的项', () => {
+  it('先设页眉，再开页码，再设页脚文字：前面设的都留着', async () => {
+    const { headers, footers } = await save({ header: '机密' }, { showPageNumber: true }, { footer: '第一版' });
+    expect(headers.join('')).toContain('机密');
+    expect(footers).toHaveLength(1);
+    expect(footers[0]).toContain('第一版');
+    expect(footers[0]).toMatch(/<w:instrText[^>]*>PAGE<\/w:instrText>/);
+  });
+
+  it('只改页眉文字时对齐方式照旧；页脚文字给空串、showPageNumber 给 false 时页脚去掉，页眉留着', async () => {
+    const { headers, footers } = await save(
+      { header: '甲', headerAlignment: 'right', footer: '页脚', showPageNumber: true },
+      { header: '乙' },
+      { footer: '', showPageNumber: false },
+    );
+    expect(headers.join('')).toContain('乙');
+    expect(headers.join('')).not.toContain('甲');
+    expect(headers.join('')).toContain('<w:jc w:val="right"/>');
+    expect(footers).toEqual([]);
   });
 });

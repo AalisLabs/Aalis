@@ -6,7 +6,8 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: '文件读取',
   maxFileSizeMBLabel: '单个文件读取上限 (MiB)',
-  maxFileSizeMBDescription: '文件超过读取上限时，插件跳过解析，保留已存入会话的附件。',
+  maxFileSizeMBDescription:
+    '文件超过读取上限时，插件跳过解析，保留已存入会话的附件。DOCX 解压后的合计大小同样不能超过这个上限。',
   autoInlineLimitLabel: '自动内联阈值（字符）',
   autoInlineLimitDescription:
     '提取出的文本不超过这个长度时直接附进消息，模型不用调工具就能看到全文；更长的只给附件地址，由模型按需读取。有别人在场的会话一律不附全文。',

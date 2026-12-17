@@ -47,7 +47,7 @@ async function setup(reply: unknown = {}, profile?: Record<string, unknown>) {
   if (profile) await app.plugins.register(userProfile, { extractEveryNMessages: 0, ...profile });
   const mem = host.memory.use;
   const store = new RelationStore(host.memory);
-  const service = new RelationService(store);
+  const service = new RelationService(store, silentLogger());
   const extractor = new RelationExtractor(
     host,
     service,

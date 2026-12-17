@@ -155,7 +155,7 @@ async function seedTwinEvents(mem: MemoryService, store: RelationStore, withVect
 describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）', () => {
   it('hash 命中 + 向量在库：零 embed 调用，候选 cos=1（与内嵌时代同结果）', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     const { embedding, calls } = makeHarness();
     await seedTwinEvents(mem, store, true);
 
@@ -187,7 +187,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
 
   it('hash 错配自愈：向量文档带旧 hash 时视为缺失重算（非原子写留下的不一致窗口）', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     const { embedding, calls } = makeHarness();
     await seedTwinEvents(mem, store, false);
     // 向量在库但 hash 是旧文本的：并发 consolidate 交错可造成这种错配
@@ -201,7 +201,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
 
   it('embed 期间节点被并发删除：不写向量（死 uuid 的向量永不可回收）', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     await seedTwinEvents(mem, store, false);
     const embedding = {
       embed: async (text: string) => {
@@ -226,7 +226,7 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
 
   it('同轮内不重复打存储：每事件最多一次 getVector/embed（每轮向量缓存生效）', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     const { embedding, calls } = makeHarness();
     await seedTwinEvents(mem, store, false);
     let vectorReads = 0;
@@ -311,7 +311,7 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
 
   it('库里是模型 A 的向量，提供者换成模型 B → 全部重算并替换', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     await seedTwinEvents(mem, store, true, 'A');
     const { embedding, calls } = makeHarness('B', VEC_B);
 
@@ -325,7 +325,7 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
 
   it('升级前的纯文本 hash 遇到声明了 modelId 的提供者 → 重算一次', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     await seedTwinEvents(mem, store, true);
     const { embedding, calls } = makeHarness('A');
 
@@ -336,7 +336,7 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
 
   it('同模型不重算：库里向量与提供者 modelId 一致 → 零 embed 调用', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const service = new RelationService(store, silentLogger());
     await seedTwinEvents(mem, store, true, 'A');
     const { embedding, calls } = makeHarness('A');
 

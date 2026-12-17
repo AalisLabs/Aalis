@@ -8,6 +8,7 @@ import {
   Footer,
   Header,
   HeadingLevel,
+  HighlightColor,
   ImageRun,
   type IRunOptions,
   LevelFormat,
@@ -292,7 +293,11 @@ export function registerDocxTools(
                   color: { type: 'string', description: '十六进制颜色如 "FF0000"' },
                   size: { type: 'number', description: '字号（磅）' },
                   font: { type: 'string', description: '字体名' },
-                  highlight: { type: 'string', description: '高亮颜色' },
+                  highlight: {
+                    type: 'string',
+                    enum: Object.values(HighlightColor),
+                    description: `高亮色，只收 Word 的高亮色名：${Object.values(HighlightColor).join('、')}；不收十六进制`,
+                  },
                   strike: { type: 'boolean' },
                   superScript: { type: 'boolean' },
                   subScript: { type: 'boolean' },
@@ -354,7 +359,7 @@ export function registerDocxTools(
             strike: r.strike,
             superScript: r.superScript,
             subScript: r.subScript,
-            highlight: r.highlight || undefined,
+            highlight: r.highlight,
           } satisfies Omit<IRunOptions, 'text' | 'break'>;
           runs.push(...splitTextToRuns(r.text, runOpts));
         }
@@ -637,7 +642,8 @@ export function registerDocxTools(
       type: 'function',
       function: {
         name: 'doc_set_header_footer',
-        description: '设置 Word 文档的页眉和/或页脚。',
+        description:
+          '设置 Word 文档的页眉、页脚与页码，只改给了的项，没给的保持先前的设置。去掉页眉或页脚的文字传空串，去掉页码传 showPageNumber=false。',
         parameters: {
           type: 'object',
           properties: {
@@ -655,7 +661,8 @@ export function registerDocxTools(
     policy: { level: 0, confirm: false },
     async handler(args) {
       const { docId, ...headerFooter } = args as { docId: string } & WordDocument['headerFooter'];
-      documentOf(docId).headerFooter = headerFooter;
+      const doc = documentOf(docId);
+      doc.headerFooter = { ...doc.headerFooter, ...headerFooter };
       return JSON.stringify({ success: true, message: '页眉/页脚设置已保存' });
     },
   });

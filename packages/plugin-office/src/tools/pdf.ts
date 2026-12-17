@@ -21,6 +21,33 @@ interface PdfState {
   pageHeight: number;
 }
 
+/**
+ * 把一行折成几行，每行 fits：在空格处断，断处的空格不画；一个词比一整行还宽时逐字断，一个字也放不下时报错。标准字体只写得了
+ * 西文（中日韩文字编码时就报错），所以只在空格处断
+ */
+function wrap(line: string, fits: (row: string) => boolean): string[] {
+  const rows: string[] = [];
+  let row = '';
+  for (const word of line.match(/ *[^ ]+/g) ?? []) {
+    if (fits(row + word)) {
+      row += word;
+      continue;
+    }
+    const rest = row ? word.trimStart() : word;
+    if (row) rows.push(row);
+    row = '';
+    for (const char of rest) {
+      if (row && !fits(row + char)) {
+        rows.push(row);
+        row = '';
+      }
+      if (!row && !fits(char)) throw new Error('字号过大或 x 太靠右，一行放不下一个字');
+      row += char;
+    }
+  }
+  return [...rows, row];
+}
+
 export function registerPdfTools(
   tools: BoundTools,
   sessions: DocSessionManager,
@@ -101,7 +128,8 @@ export function registerPdfTools(
       function: {
         name: 'pdf_add_text',
         description:
-          '向 PDF 添加文本。注意：标准字体能写英文、带重音的西欧字母与常见符号（如 €），写不了中文，中文请使用 pdf_convert 方案。',
+          '向 PDF 添加文本。按正文区宽度自动折行：在空格处断，比一行还长的词逐字断；写到页底另起一页。' +
+          '注意：标准字体能写英文、带重音的西欧字母与常见符号（如 €），写不了中文，中文请使用 pdf_convert 方案。',
         parameters: {
           type: 'object',
           properties: {
@@ -109,7 +137,7 @@ export function registerPdfTools(
             text: { type: 'string', description: '文本内容' },
             fontSize: { type: 'number', description: '字号（磅），默认 12' },
             bold: { type: 'boolean', description: '加粗' },
-            x: { type: 'number', description: '自定义 X 坐标（覆盖默认边距）' },
+            x: { type: 'number', description: '左端的 X 坐标（磅，不小于 0，覆盖左边距）；文字从这里写到右边距处折行' },
             color: {
               type: 'string',
               description: '六位十六进制颜色（如 #FF0000），或 red、black、white、green、blue、yellow',
@@ -143,19 +171,23 @@ export function registerPdfTools(
       if (!/^[0-9a-f]{6}$/.test(hex)) throw new Error('无效的文字颜色');
       const value = Number.parseInt(hex, 16);
       const color = rgb((value >> 16) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255);
-      const lines = text.split(/\r\n?|\n/);
       const x = left ?? state.margin;
-      // 全部行都能编码后才允许翻页和绘制。
-      for (const line of lines) font.encodeText(line);
-      let page = state.pdfDoc.getPage(state.pdfDoc.getPageCount() - 1);
+      if (x < 0) throw new Error('x 不能为负');
       const ascent = font.heightAtSize(fontSize, { descender: false });
-      for (const line of lines) {
+      if (ascent > state.pageHeight - 2 * state.margin) throw new Error(`字号 ${fontSize} 过大，一行高过页面的正文区`);
+      // 全部行都折好（量宽时逐字编码，写不了的字在这里报错）之后才翻页和绘制
+      const width = state.pageWidth - state.margin - x;
+      const rows = text
+        .split(/\r\n?|\n/)
+        .flatMap(line => wrap(line, row => font.widthOfTextAtSize(row, fontSize) <= width));
+      let page = state.pdfDoc.getPage(state.pdfDoc.getPageCount() - 1);
+      for (const row of rows) {
         if (state.cursorY - ascent < state.margin) page = addPage(state);
-        page.drawText(line, { x, y: state.cursorY - ascent, size: fontSize, font, color });
+        page.drawText(row, { x, y: state.cursorY - ascent, size: fontSize, font, color });
         state.cursorY -= fontSize * 1.4;
       }
 
-      return JSON.stringify({ success: true, message: `已写入 ${lines.length} 行文本` });
+      return JSON.stringify({ success: true, message: `已写入 ${rows.length} 行文本` });
     },
   });
 

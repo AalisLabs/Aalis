@@ -1723,7 +1723,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const { store } = await makeStore();
     const service = new RelationService(
       store,
-      undefined,
+      silentLogger(),
       ref([{ contextId: 'vector', instance: { embed: async () => [1, 0] } }]),
     );
     const left = await service.createEntity({ name: '讲义', aliases: ['共名'], entityKind: 'thing', evidence: [ev()] });

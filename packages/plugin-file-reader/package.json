@@ -42,6 +42,7 @@
     "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
     "@aalis/util-file-signature": "workspace:>=0.1.0 <1.0.0",
     "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0",
+    "jszip": "^3.10.1",
     "mammoth": "^1.8.0",
     "unpdf": "^1.8.1",
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",

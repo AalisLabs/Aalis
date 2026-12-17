@@ -7,8 +7,8 @@
  * - 生成稳定的 ID（事件 / 边）
  *
  * 不处理：
- * - LLM 提取本身 → M2 的 extractor.ts
- * - WebUI 端点 → M4 的 actions
+ * - LLM 提取本身 → extractor.ts
+ * - WebUI 端点 → webui.ts
  */
 
 import { isDeepStrictEqual } from 'node:util';
@@ -162,8 +162,6 @@ interface NodeScore {
 type AliasCandidate = {
   aId: string;
   bId: string;
-  aKind: 'entity';
-  bKind: 'entity';
   reason: string;
 };
 
@@ -301,6 +299,11 @@ export class RelationService {
     return this.store.operation(work, write, cancelled);
   }
 
+  /** 不看外层操作的取消判定跑 work，见 {@link RelationStore.detached} */
+  detached<T>(work: () => Promise<T>): Promise<T> {
+    return this.store.detached(work);
+  }
+
   get cleared() {
     return this.store.cleared;
   }
@@ -315,8 +318,8 @@ export class RelationService {
 
   constructor(
     private readonly store: RelationStore,
-    /** 审计与 consolidate 过程日志；省略则 fallback 到 console（单测） */
-    private readonly logger?: Logger,
+    /** 审计与 consolidate 过程日志 */
+    private readonly logger: Logger,
     /** 相似度召回用；省略或提供者缺席时 consolidate 自动降级为纯文本路径 */
     private readonly embedding?: ServiceSelection<EmbeddingService>,
     /**
@@ -326,12 +329,6 @@ export class RelationService {
      */
     private readonly signal?: AbortSignal,
   ) {}
-
-  /** 写 audit 日志；有 logger 走 logger.warn，否则 fallback console.warn（主要照顾单元测试）。 */
-  private _audit(msg: string): void {
-    if (this.logger) this.logger.warn(msg);
-    else console.warn(msg);
-  }
 
   // 在写入队列内重读，清空或同键重建都使快照失效。
   private isLive<T extends { firstSeenAt: number }>(node: T, live: T | null | undefined): live is T {
@@ -397,7 +394,7 @@ export class RelationService {
       if (await this.saveEmbedding(kind, node, vector, hash)) return { vector, computed: true };
     } catch (err) {
       this.signal?.throwIfAborted();
-      this.logger?.warn(
+      this.logger.warn(
         `[user-relation] consolidate ${kind} embed 失败 ${node.id} (${name.slice(0, 20)}): ${stringifyErr(err)}`,
       );
     }
@@ -549,7 +546,7 @@ export class RelationService {
     let scope = input.sessionScope ?? input.evidence[0]?.sessionId;
     if (scope === undefined) {
       scope = 'global';
-      this._audit(`[user-relation] createEvent 缺失 sessionScope，回落 'global'；title="${input.title}"`);
+      this.logger.warn(`[user-relation] createEvent 缺失 sessionScope，回落 'global'；title="${input.title}"`);
     }
     const dup = await this.findEventByTitle(input.title, scope);
     if (dup) {
@@ -600,7 +597,7 @@ export class RelationService {
     if (key === normalizeName(primary)) return input;
     if (node.aliases?.some(alias => normalizeName(alias) === key)) return primary;
     const reason = 'title' in node ? '不是这件事' : '不是这个实体';
-    this._audit(`[user-relation] ${reason}，不强化：id=${node.id} 名称="${primary}" 收到名称="${input}"`);
+    this.logger.warn(`[user-relation] ${reason}，不强化：id=${node.id} 名称="${primary}" 收到名称="${input}"`);
     return undefined;
   }
 
@@ -720,9 +717,9 @@ export class RelationService {
     const existing = await this.store.getEntity(entityId);
     if (!existing) return undefined;
 
-    // P1: 锁 entityKind —— LLM 传不同 kind 时 audit 后忽略
+    // 锁 entityKind —— LLM 传不同 kind 时 audit 后忽略
     if (patch.entityKind && patch.entityKind !== existing.entityKind) {
-      this._audit(
+      this.logger.warn(
         `[user-relation] reinforceEntity 忽略 entityKind 改动：entity=${entityId} name="${existing.name}" ` +
           `existing.kind="${existing.entityKind}" 收到 patch.kind="${patch.entityKind}"；kind 静默翻转已被禁止，` +
           `改 kind 请走 changeEntityKind（工具 user_relation_change_entity_kind）`,
@@ -872,7 +869,7 @@ export class RelationService {
         toScope !== 'global' &&
         fromScope !== toScope;
       if (isCrossScope) {
-        this._audit(
+        this.logger.warn(
           `[user-relation] 拒绝跨 sessionScope 的 event is-alias-of 合并：` +
             `${input.fromEventId}(scope=${fromScope}) ↔ ${input.toEventId}(scope=${toScope})，已降级为 'related'`,
         );
@@ -898,7 +895,10 @@ export class RelationService {
     };
     await this.store.upsertEdge(fresh);
     if (normalizedType === 'is-alias-of') {
-      await this.mergeAlias({ aliasId: fresh.fromEventId, canonicalId: fresh.toEventId, kind: 'event' });
+      // 合并整步做完，不随提取会话的删除停在两步写之间
+      await this.detached(() =>
+        this.mergeAlias({ aliasId: fresh.fromEventId, canonicalId: fresh.toEventId, kind: 'event' }),
+      );
     }
     return fresh;
   }
@@ -997,7 +997,10 @@ export class RelationService {
     };
     await this.store.upsertEdge(fresh);
     if (input.relationType === 'is-alias-of') {
-      await this.mergeAlias({ aliasId: fresh.fromEntityId, canonicalId: fresh.toEntityId, kind: 'entity' });
+      // 合并整步做完，不随提取会话的删除停在两步写之间
+      await this.detached(() =>
+        this.mergeAlias({ aliasId: fresh.fromEntityId, canonicalId: fresh.toEntityId, kind: 'entity' }),
+      );
     }
     return fresh;
   }
@@ -1309,7 +1312,7 @@ export class RelationService {
    *      quota=500 时会在 600 触发并裁到 400，相当于一次清理 ~200 条；不会每写一条就裁。
    *   5. 边也按配额删——保留 `有效权重 × 端点PR平均` 最高的，让"弱权但连接重要节点"的边受保护。
    *
-   * 删完把 PageRank 写回三类节点的 `lastPageRank` / `lastPageRankAt`，用于 WebUI 展示"图重要性"；
+   * 删完把 PageRank 写回三类节点的 `lastPageRank` / `lastPageRankAt`（读取方见该字段）；
    * 这一批没删完或图已清空时不写。
    *
    * PageRank 个性化向量按 kind 加权（默认 person=2 / entity=1.5 / event=1），从而"重要性 人>物>事"
@@ -1489,25 +1492,21 @@ export class RelationService {
     const { counts, complete } = await this.removeBatch(removed, rejects);
     if (!complete || this.cleared) return counts;
 
-    // 4) 把 PageRank 写回三类节点，供 WebUI 展示"图重要性"；
-    //    同时运行社群发现（Louvain / Leiden / SLPA 可切换），把 communityId + communityMemberships 一并写回（同一批 snapshot 保证可比）。
-    //    存储 schema 统一：louvain/leiden 永远写单元素 memberships=[{id, weight:1}]，slpa 写全多元素；
-    //    communityId 始终等于 memberships[0].id（主社群，向下兼容旧消费方）。
+    // 4) 把 PageRank 写回三类节点；同时运行社群发现（Louvain / Leiden / SLPA 可切换），把主社群 communityId 一并写回
+    //    （同一批 snapshot 保证可比）。
     {
       const alg: 'louvain' | 'leiden' | 'slpa' = quota.communityAlgorithm ?? 'louvain';
       const { memberships, primary } = discoverCommunities(snap, alg);
       const allCommIds = new Set<string>();
       for (const list of memberships.values()) for (const m of list) allCommIds.add(m.id);
       const q = computeModularity(snap, primary);
-      this.logger?.info(
+      this.logger.info(
         `[user-relation] community algorithm=${alg} Q=${q.toFixed(4)} communities=${allCommIds.size} (nodes=${snap.persons.length + snap.events.length + snap.entities.length})`,
       );
       const fields = (id: string) => ({
         lastPageRank: pr.get(id)!,
         lastPageRankAt: now,
         communityId: primary.get(id),
-        communityIdAt: now,
-        communityMemberships: memberships.get(id),
       });
       for (const p of snap.persons) await this.writeBackPersonIfLive(p, fields(p.id));
       for (const ev of snap.events) await this.writeBackEventIfLive(ev, fields(ev.id));
@@ -2194,11 +2193,11 @@ export class RelationService {
           });
           entityHierarchyEdgesCreated++;
         }
-        this.logger?.info(
+        this.logger.info(
           `[user-relation] consolidate LLM 判定 hierarchy${label} ${childId} part-of ${parentId}: ${v.reason}${exists ? '（part-of 边已存在）' : '（已新建 part-of 边）'}`,
         );
       } else {
-        this.logger?.info(`[user-relation] consolidate LLM 否决合并${label} ${pair.aId} ↔ ${pair.bId}: ${v.reason}`);
+        this.logger.info(`[user-relation] consolidate LLM 否决合并${label} ${pair.aId} ↔ ${pair.bId}: ${v.reason}`);
       }
       // 落 negativeCache，避免下次 maintain 重复送 LLM（hierarchy 与 different 都阻断合并）
       await this.saveRejection({
@@ -2272,8 +2271,6 @@ export class RelationService {
           aliasCandidates.push({
             aId: a.id,
             bId: b.id,
-            aKind: 'entity',
-            bKind: 'entity',
             reason: `name/aliases 完全等价于 "${norm}"`,
           });
           // 没有整理模型时只记候选、不改图：名字相同不等于同一对象，要经模型核验才合并
@@ -2288,7 +2285,7 @@ export class RelationService {
           // 无视 evidence 数会让这道安全网被污染（如 APEX ↔ 《Apex英雄》被锁住无法合并）。
           // 只信任 evidence≥1 的层级边：幻觉边不阻塞合并，真实层级仍守门。
           if (hasEvidencedHierarchy(snapshot, a.id, b.id)) {
-            this.logger?.info(
+            this.logger.info(
               `[user-relation] consolidate 跳过严格等价合并 ${a.id} ↔ ${b.id}：已存在 part-of/contains 边（evidence≥1）`,
             );
             continue;
@@ -2298,7 +2295,7 @@ export class RelationService {
           const cached = await this.store.getMergeReject(a.id, b.id);
           if (cached && matchesEvidence(cached, pair)) {
             llmRejectCacheHits++;
-            this.logger?.debug(
+            this.logger.debug(
               `[user-relation] consolidate 命中 mergeReject 缓存 ${a.id} ↔ ${b.id}（${cached.decidedBy}）：${cached.reason}`,
             );
             continue;
@@ -2306,14 +2303,14 @@ export class RelationService {
           const v = await verifyAliasPair(llmModel, a, b, this.signal);
           // 模型调用失败（出错、限流、模型插件重载）不是否决：这一对这次不判，不记缓存，下次整理再判
           if (v.failed) {
-            this.logger?.info(`[user-relation] consolidate LLM 核验没有判成，这次跳过 ${a.id} ↔ ${b.id}: ${v.reason}`);
+            this.logger.info(`[user-relation] consolidate LLM 核验没有判成，这次跳过 ${a.id} ↔ ${b.id}: ${v.reason}`);
             continue;
           }
           await this.withCurrentGraph(async live => {
             if (!aliasPair(live, a, b)?.every(e => entityNames(e).includes(norm))) return;
             if (!v.isSame) return rejectAlias(live, v, pair, 'strict-equiv');
             llmVerified++;
-            this.logger?.info(`[user-relation] consolidate LLM 同意合并 ${a.id} ↔ ${b.id}: ${v.reason}`);
+            this.logger.info(`[user-relation] consolidate LLM 同意合并 ${a.id} ↔ ${b.id}: ${v.reason}`);
             // 之前否决但本次同意 → 清掉缓存（节点已演化）
             if (cached) await this.store.deleteMergeReject(a.id, b.id);
             // 名字相同给不出谁并进谁：与宽召回同一个合并分挑留下的一方
@@ -2406,7 +2403,7 @@ export class RelationService {
                 : `embedding 相似（cos=${cos}）`;
             }
             reason += `：${a.name} ↔ ${b.name}`;
-            aliasCandidates.push({ aId: a.id, bId: b.id, aKind: 'entity', bKind: 'entity', reason });
+            aliasCandidates.push({ aId: a.id, bId: b.id, reason });
             candidates.push({ a, b, reason, pairKey, cosineScore });
           }
         }
@@ -2445,14 +2442,14 @@ export class RelationService {
         const sB = scoreOf(b.id);
         if (skipLowScore && lowScoreThreshold > 0 && sA < lowScoreThreshold && sB < lowScoreThreshold) {
           lowScoreSkipped++;
-          this.logger?.debug(
+          this.logger.debug(
             `[user-relation] consolidate 跳过低权候选 ${a.id}(${sA.toFixed(2)}) ↔ ${b.id}(${sB.toFixed(2)})：双方都低于 ${lowScoreThreshold}`,
           );
           continue;
         }
         // hierarchy 守门（同严格等价段）：仅信任 evidence≥1 的真实层级边，幻觉边不再阻塞。
         if (hasEvidencedHierarchy(snapshot, a.id, b.id)) {
-          this.logger?.info(
+          this.logger.info(
             `[user-relation] consolidate 跳过宽召回候选 ${a.id} ↔ ${b.id}：已存在 part-of/contains 边（evidence≥1，层级关系优先）`,
           );
           continue;
@@ -2462,7 +2459,7 @@ export class RelationService {
         const cached = await this.store.getMergeReject(a.id, b.id);
         if (cached && matchesEvidence(cached, pair)) {
           llmRejectCacheHits++;
-          this.logger?.debug(
+          this.logger.debug(
             `[user-relation] consolidate 命中 mergeReject 缓存（宽召回）${a.id} ↔ ${b.id}：${cached.reason}`,
           );
           continue;
@@ -2478,7 +2475,7 @@ export class RelationService {
           },
         });
         if (v.failed) {
-          this.logger?.info(
+          this.logger.info(
             `[user-relation] consolidate LLM 核验没有判成（宽召回），这次跳过 ${a.id} ↔ ${b.id}: ${v.reason}`,
           );
           continue;
@@ -2493,8 +2490,8 @@ export class RelationService {
       }
 
       if (lowScoreSkipped > 0) {
-        this.logger?.info(
-          `[user-relation] consolidate F3 低权阈值跳过 ${lowScoreSkipped} 个 pair（阈值 ${lowScoreThreshold}）`,
+        this.logger.info(
+          `[user-relation] consolidate 低权阈值跳过 ${lowScoreSkipped} 个 pair（阈值 ${lowScoreThreshold}）`,
         );
       }
 
@@ -2509,7 +2506,7 @@ export class RelationService {
             if (!stillCandidate(candidate, live, entities)) continue;
             const { a, b } = candidate;
             llmVerified++;
-            this.logger?.info(`[user-relation] consolidate LLM 同意合并（宽召回）${a.id} ↔ ${b.id}: ${reason}`);
+            this.logger.info(`[user-relation] consolidate LLM 同意合并（宽召回）${a.id} ↔ ${b.id}: ${reason}`);
             if (cached) await this.store.deleteMergeReject(a.id, b.id);
             yesPairs.push({ aId: a.id, bId: b.id });
             reasonLookup.set(candidate.pairKey, candidate.reason);
@@ -2792,7 +2789,7 @@ export class RelationService {
             this.signal,
           );
           if (!verdict.accept) {
-            this.logger?.info(
+            this.logger.info(
               `[user-relation] consolidate LLM 否决侧向父实体「${cluster.lcp}」(${kind}): ${verdict.reason}`,
             );
             continue;
@@ -2932,7 +2929,7 @@ export class RelationService {
       const cached = await this.store.getMergeReject(a.id, b.id);
       if (cached && matchesEvidence(cached, pair)) {
         llmRejectCacheHits++;
-        logger?.debug(
+        logger.debug(
           `[user-relation] consolidate event 命中 mergeReject 缓存 ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)})：${cached.reason}`,
         );
         return { verdict: { isSame: false, reason: `mergeReject 缓存：${cached.reason}` }, cacheHit: true };
@@ -2947,7 +2944,7 @@ export class RelationService {
         scores,
       });
       if (verdict.failed) {
-        logger?.info(
+        logger.info(
           `[user-relation] consolidate event LLM 核验没有判成，这次跳过 ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)}): ${verdict.reason}`,
         );
         return;
@@ -2965,7 +2962,7 @@ export class RelationService {
         });
         if (!current) return;
       }
-      logger?.info(
+      logger.info(
         `[user-relation] consolidate event LLM ${verdict.isSame ? '同意合并' : '否决'} ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)}): ${verdict.reason}`,
       );
       return { verdict, cacheHit: false };
@@ -2994,13 +2991,13 @@ export class RelationService {
             const r = await this.mergeAlias({ aliasId: ev.id, canonicalId: hub.id, kind: 'event' });
             if (r.aliasDeleted) {
               crossScopeMerged++;
-              logger?.info(
+              logger.info(
                 `[user-relation] consolidate cross-scope 同名合并：${ev.id}(scope=${ev.sessionScope}) → ${hub.id}(global) "${hub.title}"`,
               );
             }
           });
         } catch (err) {
-          logger?.warn(`[user-relation] consolidate cross-scope 合并失败 ${ev.id} → ${hub.id}: ${stringifyErr(err)}`);
+          logger.warn(`[user-relation] consolidate cross-scope 合并失败 ${ev.id} → ${hub.id}: ${stringifyErr(err)}`);
         }
       }
     }
@@ -3038,7 +3035,7 @@ export class RelationService {
         const settled = await Promise.allSettled(workingEvents.slice(start, start + EMBED_CONCURRENCY).map(preload));
         for (const result of settled) if (result.status === 'rejected') throw result.reason;
       }
-      logger?.info(
+      logger.info(
         `[user-relation] consolidate event 预热 embedding：${workingEvents.length} 个事件（重算 ${embeddedCount}，其余读库/缓存命中）`,
       );
     }
@@ -3090,7 +3087,7 @@ export class RelationService {
       const sy = y.fusedScore ?? y.jaccardScore;
       return sy - sx;
     });
-    logger?.info(
+    logger.info(
       `[user-relation] consolidate event 候选生成完成：events=${snapshot.events.length}，candidates=${candidates.length}`,
     );
 
@@ -3135,10 +3132,10 @@ export class RelationService {
               const r = await this.mergeAlias({ aliasId: memberId, canonicalId, kind: 'event' });
               if (r.aliasDeleted) {
                 merged++;
-                logger?.info(`[user-relation] consolidate event 真合并：${memberId} → ${canonicalId}`);
+                logger.info(`[user-relation] consolidate event 真合并：${memberId} → ${canonicalId}`);
               }
             } catch (err) {
-              logger?.warn(
+              logger.warn(
                 `[user-relation] consolidate event 合并失败 ${memberId} → ${canonicalId}: ${stringifyErr(err)}`,
               );
             }
@@ -3478,7 +3475,7 @@ export class RelationService {
       if (!node) throw new Error(`deleteNode: event ${opts.id} 不存在`);
       this._assertNodeDeletable(node.weight, node.evidence.length, node.title);
       const { deletedEdges } = await this.store.deleteEventCascade(opts.id);
-      this._audit(
+      this.logger.warn(
         `[user-relation][AUDIT] deleteNode event id=${opts.id} title="${node.title}" by=${by} reason="${reason}" edges=${deletedEdges}`,
       );
       return { kind: 'event', id: opts.id, deletedEdges };
@@ -3487,7 +3484,7 @@ export class RelationService {
     if (!node) throw new Error(`deleteNode: entity ${opts.id} 不存在`);
     this._assertNodeDeletable(node.weight, node.evidence.length, node.name);
     const { deletedEdges } = await this.store.deleteEntityCascade(opts.id);
-    this._audit(
+    this.logger.warn(
       `[user-relation][AUDIT] deleteNode entity id=${opts.id} name="${node.name}" by=${by} reason="${reason}" edges=${deletedEdges}`,
     );
     return { kind: 'entity', id: opts.id, deletedEdges };
@@ -3535,7 +3532,7 @@ export class RelationService {
     }
     this.assertEdgeEvidence(edge);
     await this.store.deleteEdge(opts.edgeId);
-    this._audit(
+    this.logger.warn(
       `[user-relation][AUDIT] deleteEdge id=${opts.edgeId} kind=${edge.kind} relationType=${rt} weight=${edge.weight} by=${by} reason="${reason}"`,
     );
     return { edgeId: opts.edgeId, kind: edge.kind, relationType: rt, weight: edge.weight };
@@ -3582,7 +3579,7 @@ export class RelationService {
         const aliasNode =
           opts.kind === 'event' ? await this.store.getEvent(aliasId) : await this.store.getEntity(aliasId);
         if (!aliasNode) {
-          this._audit(`[user-relation] mergeNodes 跳过不存在的 alias ${aliasId}`);
+          this.logger.warn(`[user-relation] mergeNodes 跳过不存在的 alias ${aliasId}`);
           continue;
         }
         // 不做删除保护（合并是「保留语义」而非「丢失」），但仍记审计
@@ -3595,7 +3592,7 @@ export class RelationService {
         mergedAliasIds.push(aliasId);
       }
 
-      this._audit(
+      this.logger.warn(
         `[user-relation][AUDIT] mergeNodes kind=${opts.kind} canonical=${opts.canonicalId} aliases=[${mergedAliasIds.join(',')}] by=${by} reason="${reason}" edges(rewritten=${totalEdgesRewritten} merged=${totalEdgesMerged} deleted=${totalEdgesDeleted})`,
       );
       return {
@@ -3627,7 +3624,7 @@ export class RelationService {
     const from = node.entityKind;
     if (from === opts.newKind) return { entityId: opts.entityId, from, to: opts.newKind };
     await this.store.upsertEntity({ ...node, entityKind: opts.newKind, ...restartDecay() });
-    this._audit(
+    this.logger.warn(
       `[user-relation][AUDIT] changeEntityKind id=${opts.entityId} name="${node.name}" ${from}→${opts.newKind} by=${by} reason="${reason}"`,
     );
     return { entityId: opts.entityId, from, to: opts.newKind };
@@ -3671,7 +3668,7 @@ export class RelationService {
     }
     const remaining = current.filter(a => a !== target);
     await this.store.upsertEntity({ ...node, aliases: remaining, ...restartDecay() });
-    this._audit(
+    this.logger.warn(
       `[user-relation][AUDIT] splitAlias id=${opts.entityId} name="${node.name}" removed="${target}" by=${by} reason="${reason}" remaining=${remaining.length}`,
     );
     return { entityId: opts.entityId, removed: target, remainingAliases: remaining };

@@ -1,5 +1,21 @@
 # Changelog
 
+- @aalis/plugin-file-reader：读 DOCX 时先按实际解压出的字节数（不看压缩包里声明的大小）合计各条目，超过 `maxFileSizeMB` 就不解析，写读不出「DOCX 解压后超过大小限制」。
+- @aalis/plugin-office：`doc_add_paragraph` 的 `highlight` 只收 Word 的高亮色名，给十六进制的调用被参数核对拒掉。
+- @aalis/plugin-office：`doc_set_header_footer` 只改给了的页眉、页脚与页码，没给的保持先前的设置。
+- @aalis/plugin-office：`excel_set_validation` 的下拉列表（候选值连同逗号）与输入提示超过 255 个字符、出错提示超过 225 个字符时拒绝，写明哪一项超了多少。
+- @aalis/plugin-office：工作表的颜色（标签色、填充、文字与条件格式的颜色）收 `RRGGBB` 或 `AARRGGBB`，可带 `#`，六位的按不透明写入，别的写法拒绝。
+- @aalis/plugin-office：`pdf_add_text` 从 `x` 写到右边距处折行（按词断，一个词放不下一行时逐字断），写到页底另起一页；`x` 为负、一行放不下一个字或字号高过正文区时报错，什么都不画。
+- @aalis/plugin-office：幻灯片表格的表头与各行都是空的（一列也没有）时报错。
+- @aalis/plugin-office：去掉只回失败的 `ppt_set_transition`、`ppt_set_animation` 与 `excel_add_chart`。
+- @aalis/plugin-tool-browser：页面弹出的 `alert`、`confirm`、`prompt` 对话框自动关掉，`beforeunload` 自动接受，这一页的操作不再卡到超时；对话框的文字记调试日志。
+- @aalis/plugin-tool-browser：浏览器上下文禁止下载，页面触发的下载不写到本机。
+- @aalis/plugin-tool-math：表达式里的 `toString`、`constructor` 等对象原型上的名字按未知标识符或未知函数报错，单位换算按未知单位报错，符号代入不把它们当成给了值的变量。
+- @aalis/plugin-tool-math：`math_base_convert` 的 `float_analyze` 结果去掉恒为 `false`、`true` 的 `isNaN` 与 `isFinite`。
+- @aalis/plugin-image-sender：`send_attachment` 的附件经网关的出站派发发出，过 `outbound:dispatch` 钩子链；网关不在时直接发出。
+- @aalis/plugin-user-relation：提取之后的整图维护（淘汰前的整理与淘汰）不随触发它的会话被删而停下，只随清空关系图与本插件停用而停。提取写别名边时触发的合并同样整步做完，会话在合并途中被删时边不会在下次整理时被多强化一次。
+- @aalis/plugin-user-relation：`/relation consolidate` 回执的别名候选行去掉恒为 `[entity]` 的类别标签。
+- @aalis/plugin-user-profile：记忆服务不在时 `/profile.forget` 回删除失败并写明原因，不说没有档案。
 - @aalis/plugin-storage-local：存储地址上的删除、改名与移动不跟随链接：上级目录取真实路径核在根内，最后一段是链接时动的是链接本身，它指到的目录里有宿主控制文件也不拒；删的途中目录被换成链接，也删不到根外。根下以两个点开头的名字（如 `..notes.txt`）不再当成越界拒掉。名字接近 255 字节的已有文件也写得了，此前临时文件名超长报错。
 - @aalis/plugin-storage-local：本机文件视图的移动先占住目标（源是目录时建空目录，否则建空文件）再改名，查过目标之后才出现的文件或目录报目标已存在，不再被盖掉。大小写不敏感的卷上只改大小写的移动照常改名，此前报目标已存在；同一个文件的别的名字（硬链接）照旧拒。
 - @aalis/plugin-checkpoint：路径在这一轮里被移走或删掉之后，再在它与它下面的路径上写照一次新的改动记，回滚时先去掉后来建的、再把原来的移回或写回：先改写再移走、再新建同名文件的，与先改写目录下的文件、再把目录移走、再在原处写同名文件的，回滚后不再留下移走的那份、也不报目标已存在；这一轮建的目录删掉后再把同名写成文件的，回滚后不再留下那个文件。清检查点删不掉时如实报失败：只清一个会话的报那个错误，清全部的删完能删的再报失败，此前都当成清掉了。

@@ -3,6 +3,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { type App, services } from '../../packages/core/src/index.js';
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/index.js';
 import { makeService } from '../fixtures/user-relation.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
   sessionId: 'sessA',
@@ -65,15 +66,15 @@ describe('user-relation: event sessionScope 隔离', () => {
   });
 
   it("createEvent 未传 sessionScope 且无 evidence sessionId → 回落 'global' + audit", async () => {
-    const { service } = await makeService();
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logger = silentLogger();
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const { service } = await makeService(logger);
     const a = await service.createEvent({
       title: '裸事件',
       evidence: [],
     });
     expect(a.sessionScope).toBe('global');
     expect(warnSpy).toHaveBeenCalled();
-    warnSpy.mockRestore();
   });
 });
 
@@ -99,11 +100,12 @@ describe('user-relation: mergeAlias 照调用方给的方向', () => {
 
 describe('user-relation: event-event is-alias-of 跨 sessionScope 防护', () => {
   it('两个属于不同 session 的同名事件被 LLM 标 is-alias-of → 降级为 related，不合并', async () => {
-    const { service, store } = await makeService();
+    const logger = silentLogger();
+    const { service, store } = await makeService(logger);
     const a = await service.createEvent({ title: '聊三角洲', evidence: [ev({ sessionId: 'group:A' })] });
     const b = await service.createEvent({ title: '聊三角洲', evidence: [ev({ sessionId: 'group:B' })] });
     expect(a.id).not.toBe(b.id);
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(logger, 'warn');
     const edge = await service.addEventEventEdge({
       fromEventId: a.id,
       toEventId: b.id,
@@ -113,7 +115,6 @@ describe('user-relation: event-event is-alias-of 跨 sessionScope 防护', () =>
     // 边被降级
     expect(edge.relationType).toBe('related');
     expect(warnSpy).toHaveBeenCalled();
-    warnSpy.mockRestore();
     // 两个 event 仍独立存在（未被 mergeAlias 吞掉）
     expect(await store.getEvent(a.id)).toBeDefined();
     expect(await store.getEvent(b.id)).toBeDefined();

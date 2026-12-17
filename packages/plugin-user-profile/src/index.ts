@@ -1522,8 +1522,7 @@ function registerUserProfile({
       }
     });
 
-  // 定点除毒入口（2026-08 群主档案投毒事件的运维刚需）：此前删单条事实只能
-  // mongosh 手术或 nuke 全清。只有 owner + 确认，与同族 nuke 对齐
+  // 定点除毒入口（2026-08 群主档案投毒事件的运维刚需）：在指令里删他人档案的单条事实。只有 owner + 确认，与同族 nuke 对齐
   //（它改的是**他人**档案，且 target 含冒号时直传 key、可触及任意一份档案）。
   // id 未命中时列出前若干条供定位。
   commands.use
@@ -1534,7 +1533,7 @@ function registerUserProfile({
       const target = String(targetArg ?? '');
       const factId = String(factIdArg ?? '');
       const userKey = target.includes(':') ? target : userKeyOf(argv.session.platform, target);
-      const mem = selectedMemory();
+      const mem = pinnedMemory();
       try {
         return await editProfile(userKey, async generation => {
           const profile = await loadProfile(mem, userKey);

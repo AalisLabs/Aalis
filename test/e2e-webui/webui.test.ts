@@ -55,6 +55,7 @@ import {
 import { deferred } from '../helpers/deferred.js';
 import { waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 新建工作区的对话框从用户主目录列起：要它列一个准备好的目录的用例把主目录指过去，其余照旧 */
 const home = vi.hoisted(() => ({ dir: undefined as string | undefined }));
@@ -426,7 +427,7 @@ const relationPages = definePlugin({
   name: RELATION,
   uses: { webui: webuiServer, memory, logger },
   async apply({ webui, memory, logger }) {
-    const service = new RelationService(new RelationStore(memory.use));
+    const service = new RelationService(new RelationStore(memory.use), silentLogger());
     const alice = await service.observePerson('onebot', 'u1', 'Alice');
     const bob = await service.observePerson('onebot', 'u2', 'Bob');
     const event = await service.createEvent({

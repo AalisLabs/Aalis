@@ -34,7 +34,7 @@ const GROUP = 'onebot:10000:group:20001';
 
 /** 一次整理的结果 */
 const CONSOLIDATED = {
-  aliasCandidates: [{ aKind: 'entity', aId: 'zz-a', bKind: 'entity', bId: 'zz-b', reason: '<占位理由>' }],
+  aliasCandidates: [{ aId: 'zz-a', bId: 'zz-b', reason: '<占位理由>' }],
   aliasEdgesCreated: 2,
   eventEdgesNormalized: 3,
   entityHierarchyCandidates: 4,
@@ -262,7 +262,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
           '- Model verification: 9 passed, 10 rejected; summaries rewritten: 11',
           '',
           'Alias candidates (first 10):',
-          '  · [entity] zz-a  ↔  [entity] zz-b  —  <占位理由>',
+          '  · zz-a  ↔  zz-b  —  <占位理由>',
         ].join('\n'),
         [
           'Relation graph checkup done:',
@@ -290,7 +290,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
           '- 模型核验：通过 9，否决 10；摘要重写 11 条',
           '',
           '别名候选（前 10 条）：',
-          '  · [entity] zz-a  ↔  [entity] zz-b  —  <占位理由>',
+          '  · zz-a  ↔  zz-b  —  <占位理由>',
         ].join('\n'),
         [
           '关系图体检完成：',
@@ -428,7 +428,7 @@ it.each([
       authority: ref(),
       takenFor: (graph: unknown) => graph,
     } as never,
-    new RelationService(store),
+    new RelationService(store, silentLogger()),
     { eviction: { maxPersons: 0, maxEvents: 0, maxEntities: 0, maxEdges: 0 } } as never,
   );
   const people = [{ platform: 'onebot', userId: '30001' }];

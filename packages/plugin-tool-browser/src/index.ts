@@ -180,11 +180,14 @@ function runBrowserTools(caps: Caps): void {
     return slot?.owner === owner ? slot : undefined;
   }
 
-  /** 这个根会话的浏览器上下文，没有就建；建不成的不留，下次调用重建 */
+  /**
+   * 这个根会话的浏览器上下文，没有就建；建不成的不留，下次调用重建。页面触发的下载（附件响应、带 download 的链接）一律不许：
+   * 工具里没有要靠浏览器下载的，放行的话浏览器会把文件写进本机的下载目录
+   */
   function contextOf(b: Browser, owner: string): Promise<BrowserContext> {
     const held = contexts.get(owner);
     if (held) return held;
-    const created = b.createBrowserContext();
+    const created = b.createBrowserContext({ downloadBehavior: { policy: 'deny' } });
     contexts.set(owner, created);
     created.catch(() => {
       if (contexts.get(owner) === created) contexts.delete(owner);
@@ -511,6 +514,16 @@ function runBrowserTools(caps: Caps): void {
       page.on('popup', popup => {
         logger.debug(`关掉页面 ${newId} 开出的新窗口`);
         void popup?.close().catch(() => {});
+      });
+      // 页面弹出的对话框（alert、confirm、prompt）关掉，离开页面的确认（beforeunload）放行：对话框开着时页面停在它上面，
+      // 载入、取正文与截图都等到超时。对话框的文字是网页写的，不进工具结果，截断后记进调试日志
+      page.on('dialog', dialog => {
+        logger.debug(
+          `关掉页面 ${newId} 弹出的 ${dialog.type()} 对话框: ${JSON.stringify(dialog.message().slice(0, 200))}`,
+        );
+        void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()).catch(err =>
+          logger.debug(`关掉页面 ${newId} 的对话框失败`, err),
+        );
       });
       const slot: PageSlot = {
         page,

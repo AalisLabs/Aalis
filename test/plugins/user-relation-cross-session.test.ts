@@ -110,7 +110,7 @@ async function boot({
   const host = app.bind({ contributions, logger });
   // 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到）
   const store = new RelationStore(mem);
-  const service = new RelationService(store);
+  const service = new RelationService(store, silentLogger());
   await service.observePerson('onebot', 'u1', 'Alice');
   const inject = async (sessionId = G1) => {
     const messages: Message[] = [
@@ -501,7 +501,7 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
   const toolService = host.tools.use;
 
   const relationStore = new RelationStore(mem);
-  const service = new RelationService(relationStore);
+  const service = new RelationService(relationStore, silentLogger());
   for (const [userId, name] of [
     ['u1', 'Alice'],
     ['u2', 'Bob'],

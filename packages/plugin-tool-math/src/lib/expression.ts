@@ -347,7 +347,7 @@ class Parser {
       // 变量优先于常量
       const bound = this.vars.get(name);
       if (bound !== undefined) return bound;
-      if (name in CONSTANTS) return CONSTANTS[name];
+      if (Object.hasOwn(CONSTANTS, name)) return CONSTANTS[name];
       throw new Error(`未知标识符: '${name}'`);
     }
 
@@ -364,17 +364,17 @@ class Parser {
 
   private callFunction(name: string, args: number[]): number {
     // 可变参数函数
-    if (name in FUNCTIONS_VAR) {
+    if (Object.hasOwn(FUNCTIONS_VAR, name)) {
       if (args.length === 0) throw new Error(`函数 ${name} 至少需要 1 个参数`);
       return FUNCTIONS_VAR[name](args);
     }
     // 一元函数
-    if (name in FUNCTIONS_1) {
+    if (Object.hasOwn(FUNCTIONS_1, name)) {
       if (args.length !== 1) throw new Error(`函数 ${name} 需要 1 个参数，得到 ${args.length} 个`);
       return FUNCTIONS_1[name](args[0]);
     }
     // 二元函数
-    if (name in FUNCTIONS_2) {
+    if (Object.hasOwn(FUNCTIONS_2, name)) {
       if (args.length !== 2) throw new Error(`函数 ${name} 需要 2 个参数，得到 ${args.length} 个`);
       return FUNCTIONS_2[name](args[0], args[1]);
     }

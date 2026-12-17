@@ -25,7 +25,7 @@ import {
   type MessageAttachment,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
-import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
+import { deflatedZip, png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -36,6 +36,7 @@ import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { readZipBuffers } from '../fixtures/zip-entries.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -665,9 +666,13 @@ const DOCX_NS = [
 
 /**
  * 最小的 DOCX：段落（空串是空段落）之后按顺序内嵌 images 里的文件（word/media/ 下的文件名对内容）；
- * [Content_Types].xml 按扩展名登记 png 与 emf，mammoth 报的类型取自这里
+ * [Content_Types].xml 按扩展名登记 png 与 emf，mammoth 报的类型取自这里。pack 把各条目打成 ZIP，缺省不压缩
  */
-function minimalDocx(paragraphs: string[], images: Record<string, Uint8Array> = {}): Buffer {
+function minimalDocx(
+  paragraphs: string[],
+  images: Record<string, Uint8Array> = {},
+  pack: (entries: Record<string, string | Uint8Array>) => Buffer = storedZip,
+): Buffer {
   const names = Object.keys(images);
   const body = paragraphs.map(text => (text ? `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>` : '<w:p/>')).join('');
   const drawings = names
@@ -684,7 +689,7 @@ function minimalDocx(paragraphs: string[], images: Record<string, Uint8Array> = 
         `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`,
     )
     .join('');
-  return storedZip({
+  return pack({
     '[Content_Types].xml':
       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="png" ContentType="image/png"/><Default Extension="emf" ContentType="image/x-emf"/></Types>',
@@ -824,6 +829,39 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
     } finally {
       await fx.dispose();
     }
+  });
+
+  it('DOCX 解压后合计超过读取上限：读不出，写明解压后超限，不交给 mammoth 解析', async () => {
+    const fx = await setup({ maxFileSizeMB: 1 });
+    docx.textReady.mockClear();
+    try {
+      const bomb = minimalDocx(['a'.repeat(2 * 1024 * 1024)], {}, deflatedZip);
+      expect(bomb.length, '压缩后远小于上限').toBeLessThan(64 * 1024);
+      const { desc } = await fx.upload('s-t', 'bomb.docx', bomb, DOCX_MIME);
+      expect(desc).toMatch(/^\[文件: bomb\.docx — 读不出内容：DOCX 解压后超过大小限制 \(> 1 MiB\)/);
+      expect(docx.textReady).not.toHaveBeenCalled();
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('解压后合计正好是上限的照读，多一个字节的读不出；条目头里写小了的解压大小不算数，按实际解出的字节数算', async () => {
+    const doc = (declare?: (size: number) => number) =>
+      minimalDocx(['b'.repeat(64 * 1024)], {}, entries => deflatedZip(entries, declare));
+    const unpacked = readZipBuffers(doc(), /./).reduce((sum, entry) => sum + entry.length, 0);
+    const descAt = async (limit: number, file: Buffer) => {
+      const fx = await setup({ maxFileSizeMB: limit / 2 ** 20 });
+      try {
+        return (await fx.upload('s-t', 'x.docx', file, DOCX_MIME)).desc;
+      } finally {
+        await fx.dispose();
+      }
+    };
+    expect(await descAt(unpacked, doc())).toContain('b'.repeat(100));
+    expect(await descAt(unpacked - 1, doc())).toContain('读不出内容：DOCX 解压后超过大小限制');
+    // 正文那一条的头里把解压大小写成 1：按实际解出的数到一半就停，报超限，不是交给 mammoth 后报解析失败
+    const forged = doc(size => (size > 1024 ? 1 : size));
+    expect(await descAt(Math.floor(unpacked / 2), forged)).toContain('读不出内容：DOCX 解压后超过大小限制');
   });
 
   it('只有空段落的 DOCX：写读不出内容，不内联空白', async () => {

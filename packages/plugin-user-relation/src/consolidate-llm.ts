@@ -123,11 +123,11 @@ interface AliasPairResult {
 }
 
 /**
- * (A) 判断两个实体的关系。LLM 输出 JSON 三态 verdict：
+ * 判断两个实体的关系。LLM 输出 JSON 三态 verdict：
  *   {"verdict": "same" | "different", "reason": string} 或 {"verdict": "hierarchy", "parent": "A" | "B", "reason": string}。
  * 无法解析、verdict 非法或 hierarchy 缺少合法 parent 时返回 failed。
  *
- * F2 / 统一改造：给 LLM 喂"对称且丰富"的上下文，便于科学判断是否合并：
+ * 给 LLM 喂"对称且丰富"的上下文，便于科学判断是否合并：
  *   - 双方 ≤3 条 evidence 文本片段
  *   - 双方邻居 **总数 + top-K {name,weight}**（按 weight 倒序）
  *   - 可用的相似度分数（cosine / jaccard / structural / fused，任意子集）
@@ -206,7 +206,7 @@ export async function verifyAliasPair(
 }
 
 /**
- * (A2) 判断两个事件是否为同一事件。LLM 输出 JSON：{"isSame": boolean, "reason": string}
+ * 判断两个事件是否为同一事件。LLM 输出 JSON：{"isSame": boolean, "reason": string}
  * 类比 verifyAliasPair，针对 EventNode 字段（title/summary/category/aliases）。
  *
  * 调用方应已经过结构相似 + 文本相似双向过滤（避免对全图 N² 个 pair 调 LLM）。
