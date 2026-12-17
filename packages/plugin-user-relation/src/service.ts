@@ -524,25 +524,36 @@ export class RelationService {
   }
 
   /**
-   * 同步平台 displayName 到 Person 节点：仅当节点已存在且 displayName 与传入不同时才 upsert。
-   * 不创建新节点（避免水群幽灵）；不动 mentionCount / firstSeenAt / lastMentionedAt（与
-   * 「显式提及」语义区分）；仅刷新 lastSeenAt。返回是否真的发生了改名。
+   * 把这个人一句话（归档时间戳 at）带的平台昵称同步到 Person 节点。只同步已有的节点（不建新节点，避免水群幽灵）；at 早于
+   * nicknameSeenAt 的是晚归档的旧话，不同步。昵称不同时改名、刷新 lastSeenAt，并记下 at；相同时只把更新的 at 记进
+   * nicknameSeenAt。不动 mentionCount / firstSeenAt / lastMentionedAt（与「显式提及」语义区分）。返回是否真的发生了改名。
    *
    * 调用方：rename-watcher（订阅 inbound:message:archived，从 metadata.nickname 同步）。在途时记着，本插件关闭时清理等它落定
    */
-  syncDisplayName(platform: string, userId: string, displayName: string): Promise<boolean> {
-    return this.track(() => this.runSyncDisplayName(platform, userId, displayName));
+  syncDisplayName(platform: string, userId: string, displayName: string, at: number): Promise<boolean> {
+    return this.track(() => this.runSyncDisplayName(platform, userId, displayName, at));
   }
 
   @graphWrite
-  private async runSyncDisplayName(platform: string, userId: string, displayName: string): Promise<boolean> {
+  private async runSyncDisplayName(
+    platform: string,
+    userId: string,
+    displayName: string,
+    at: number,
+  ): Promise<boolean> {
     const existing = await this.store.getPerson(platform, userId);
     if (!existing || this.cleared) return false;
-    if (existing.displayName === displayName) return false;
+    const seen = existing.nicknameSeenAt ?? 0;
+    if (at < seen) return false;
+    if (existing.displayName === displayName) {
+      if (at > seen) await this.store.upsertPerson({ ...existing, nicknameSeenAt: at });
+      return false;
+    }
     await this.store.upsertPerson({
       ...existing,
       displayName,
       lastSeenAt: Date.now(),
+      nicknameSeenAt: at,
     });
     return true;
   }
@@ -1756,13 +1767,11 @@ export class RelationService {
     fromNodeId: string,
     toNodeId: string,
     opts: Parameters<ReturnType<RelationService['scorer']>>[2] & {
-      /** 只在这个会话作用域的事件上算（见 withinScope）；不传算全图 */
-      sessionScope?: string;
       /** 在这张图上算：全图，或这一轮取得到的那部分 */
       graph: RelationGraphSnapshot;
     },
   ) {
-    return this.scorer(withinScope(opts.graph, opts.sessionScope))(fromNodeId, toNodeId, opts);
+    return this.scorer(opts.graph)(fromNodeId, toNodeId, opts);
   }
 
   /**
@@ -2535,7 +2544,6 @@ export class RelationService {
           for (const [, members] of clusters) {
             // 簇内 mergeScore 最高者当 canonical
             const canonicalId = pickCanonicalByMergeScore(members, snapshotNodes().entity, entityStats);
-            if (!canonicalId) continue;
 
             // 把其他成员逐个合并到 canonical
             for (const memberId of members) {
@@ -3079,14 +3087,7 @@ export class RelationService {
           // 结构相似（Katz + AA）：可能较慢，仅在文本相似度已经达到门槛时才算
           // 预过滤：cosineScore >= 0.5 或 jaccard >= 0.3 才值得算 struct
           const preTextual = (cosineScore ?? 0) >= 0.5 || jaccardScore >= 0.3;
-          let structuralScore = 0;
-          if (preTextual) {
-            try {
-              structuralScore = structural(a.id, b.id, { maxDepth: 3, topPaths: 1 }).score;
-            } catch {
-              // 结构分不可用时按零分参与召回。
-            }
-          }
+          const structuralScore = preTextual ? structural(a.id, b.id, { maxDepth: 3, topPaths: 1 }).score : 0;
           const fusedScore = cosineScore === null ? null : 0.7 * cosineScore + 0.3 * structuralScore;
           const isCandidate =
             (fusedScore !== null && fusedScore >= fusedThreshold) ||
@@ -3142,7 +3143,6 @@ export class RelationService {
         const clusters = clusterEntitiesByPairs(yesPairs);
         for (const [, members] of clusters) {
           const canonicalId = pickCanonicalByMergeScore(members, eventById, eventEdgeStats);
-          if (!canonicalId) continue;
           for (const memberId of members) {
             if (memberId === canonicalId) continue;
             try {
@@ -3424,7 +3424,7 @@ export class RelationService {
 
       const newKey = edgeDedupKey(rewritten);
       const conflict = byKey.get(newKey);
-      if (conflict && conflict.id !== rewritten.id) {
+      if (conflict) {
         const merged = mergeTwoEdges(conflict, rewritten);
         await this.store.upsertEdge(merged);
         await this.store.deleteEdge(e.id);
@@ -4176,7 +4176,7 @@ export class RelationService {
     const { memberships, primary, effectiveResolution } = discoverCommunities(snap, alg, opts.resolution);
     const modularity = computeModularity(snap, primary);
 
-    // topN 解析（保持原逻辑）
+    // topN：传 0 不限，传别的数截到 1 至 2000，不传时按规模取 log2 自适应（至少 3）
     const rawTopN = opts.topN;
     const useAdaptive = rawTopN === undefined;
     const fixedCap =

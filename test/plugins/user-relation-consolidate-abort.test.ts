@@ -291,9 +291,9 @@ describe('整理的思考档位', () => {
     const [a, b] = [entity('<甲>', 'thing'), entity('<乙>', 'thing')];
     await verifyAliasPair(model, a, b);
     await verifyEventPair(model, event('<事件甲>'), event('<事件乙>'));
-    await rewriteEntitySummary(undefined, model, a, { aliases: [], recentEvents: [], relatedPersons: [] });
-    await inferEntityHierarchy(undefined, model, [{ parent: a, child: b }]);
-    await inferMissingParent(undefined, model, { parentName: '<父>', kind: 'thing', siblings: [a, b] });
+    await rewriteEntitySummary(silentLogger(), model, a, { aliases: [], recentEvents: [], relatedPersons: [] });
+    await inferEntityHierarchy(silentLogger(), model, [{ parent: a, child: b }]);
+    await inferMissingParent(silentLogger(), model, { parentName: '<父>', kind: 'thing', siblings: [a, b] });
     expect(thinks).toEqual(['low', 'low', 'low', 'low', 'low']);
   });
 });

@@ -376,6 +376,29 @@ it('区域样式修改范围内的每一行和每一列', async () => {
   expect(sheet.getColumn(5).width).toBeUndefined();
   expect(sheet.getRow(5).height).toBeUndefined();
 });
+type StyledSheet = { getColumn(n: number): { width?: number }; getRow(n: number): { height?: number } };
+it.each([
+  [{ columnWidth: -1 }, '列宽不能为负'],
+  [{ rowHeight: -1 }, '行高不能为负'],
+  [{ font: { size: -1 } }, '字号不能为负'],
+])('区域样式拒绝负的列宽、行高与字号 %o，不改任何一格', async (args, message) => {
+  const { run, doc, cell } = await start();
+  await expect(run('set_style', { range: 'A1:B2', fill: { color: 'FFEEDDCC' }, ...args })).rejects.toThrow(message);
+  const sheet = (doc as { worksheets: StyledSheet[] }).worksheets[0];
+  expect([cell('A1'), cell('B2')].map(c => (c as { fill?: unknown }).fill)).toEqual([undefined, undefined]);
+  expect([sheet.getColumn(1).width, sheet.getRow(1).height]).toEqual([undefined, undefined]);
+});
+it('区域样式的参数表写明列宽、行高与字号的下限 0；列宽、行高可以是 0，字号 0 按没给', async () => {
+  const { run, doc, cell, tools } = await start();
+  const { properties } = tools.get('excel_set_style')!.definition.function.parameters;
+  const font = properties.font as { properties: Record<string, unknown> };
+  for (const value of [properties.columnWidth, properties.rowHeight, font.properties.size])
+    expect(value).toMatchObject({ minimum: 0 });
+  await run('set_style', { range: 'A1', columnWidth: 0, rowHeight: 0, font: { size: 0, bold: true } });
+  const sheet = (doc as { worksheets: StyledSheet[] }).worksheets[0];
+  expect([sheet.getColumn(1).width, sheet.getRow(1).height]).toEqual([0, 0]);
+  expect((cell('A1') as { font?: object }).font).toEqual({ bold: true });
+});
 it('列表项含换行时仍只写一个段落', async () => {
   const { run, doc } = await start('doc');
   const { state } = doc as { state: { sections: unknown[] } };

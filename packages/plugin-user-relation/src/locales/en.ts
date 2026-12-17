@@ -286,7 +286,6 @@ export default defineLocale<Source>()({
   aliasCandidatesHead: 'Alias candidates (first 10):',
   decayOff: 'weight decay is off (halfLifeDays={halfLifeDays}); nothing to write back.',
   ackRewrite: 'Writing back weights with halfLifeDays={halfLifeDays}, floor={floor}, please wait…',
-  decaySkipped: 'weight decay is off; skipped.',
   rewritten: 'Weight decay written back:',
   rewrittenEvents: '- Events written back: {count, number}',
   rewrittenEntities: '- Entities written back: {count, number}',

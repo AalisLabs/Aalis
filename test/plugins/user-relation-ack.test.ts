@@ -114,7 +114,7 @@ function world({
   const service = {
     withGraph: (work: () => Promise<unknown>) => work(),
     deletePerson,
-    rewriteWeights: async () => ({ skipped: true }),
+    rewriteWeights: async () => ({ events: 1, entities: 2, edges: 3, skipped: false }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
     evictByQuota: vi.fn(async () => ({ deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 2 })),
@@ -164,6 +164,15 @@ function world({
   const acks = () => sent.map(({ text }) => render(text));
   return { logs, acks, run, registry, deletePerson, service };
 }
+
+/** 桩的 rewriteWeights 写回 1 个事件、2 个实体、3 条边时的回复 */
+const REWRITTEN = [
+  'weight 时间衰减回写完成：',
+  '- 事件：写回 1 条',
+  '- 实体：写回 2 条',
+  '- 边：  写回 3 条',
+  '（参数：halfLifeDays=30, floor=0.1）',
+].join('\n');
 
 describe('/relation 长任务的立即反馈', () => {
   const apps: App[] = [];
@@ -219,14 +228,14 @@ describe('/relation 长任务的立即反馈', () => {
 
   it('网关不在：不推，不留日志，结果照常回复', async () => {
     const { logs, acks, run } = world({ gatewayCase: 'absent' });
-    expect(await run(GROUP, 'onebot', 'rewrite-weights')).toBe('weight 衰减未启用，已跳过。');
+    expect(await run(GROUP, 'onebot', 'rewrite-weights')).toBe(REWRITTEN);
     expect(acks()).toEqual([]);
     expect(logs).toEqual([]);
   });
 
   it('网关出站失败：结果照常回复，只记一条 debug', async () => {
     const { logs, run } = world({ gatewayCase: 'failing' });
-    expect(await run(GROUP, 'onebot', 'rewrite-weights')).toBe('weight 衰减未启用，已跳过。');
+    expect(await run(GROUP, 'onebot', 'rewrite-weights')).toBe(REWRITTEN);
     expect(logs).toEqual(['debug [user-relation] 立即反馈推送失败（可忽略）：<占位出站错误>']);
   });
 });

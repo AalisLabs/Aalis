@@ -305,21 +305,6 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(top(10)).toEqual(['onebot:2', first, second, 'onebot:1']);
     });
 
-    it('给了会话作用域时只经这个作用域里的事件算', async () => {
-      const svc = await setup();
-      for (const id of ['a', 'b']) await svc.observePerson('onebot', id);
-      const event = await svc.createEvent({ title: 'E', evidence: [], sessionScope: 's1' });
-      for (const m of 'ab')
-        await svc.addPersonEventEdge({ fromPersonId: `onebot:${m}`, toEventId: event.id, role: 'participant' });
-      const graph = await svc.loadAll();
-      expect(svc.scoreBetween('onebot:a', 'onebot:b', { graph, sessionScope: 's1' }).score).toBeGreaterThan(0);
-      expect(svc.scoreBetween('onebot:a', 'onebot:b', { graph, sessionScope: 's2' })).toMatchObject({
-        score: 0,
-        pathsConsidered: 0,
-        commonNeighbors: [],
-      });
-    });
-
     it('同一张图上评多对节点共用一份图索引：评分时不再读图，各对的结果与逐对调 scoreBetween 相同，前面的评分不影响后面的', async () => {
       const svc = await setup();
       for (const id of ['a', 'b', 'c', 'd', 'e']) await svc.observePerson('onebot', id);

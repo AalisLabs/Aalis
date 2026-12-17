@@ -60,7 +60,7 @@ export default definePlugin({
 
 读图的工具（检索、分析与社群那 17 个，改图的 7 个除外）与 `/relation show`、`/relation orphans` 是有人要的取法，按这一轮的人过同一条规则，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话在范围内（判定的 `inRange`：同一棵会话树与同一个场所的在范围内，别的场所的群看「能读到的会话」，一对一窗口与 owner 的面在范围外；不看「自动带进来的会话」）才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分、分社群都在这部分图上做，节点 id 不在其中的与不存在的回得一样。这一轮的人人人都够工具的普通门槛（只有 owner，权限服务按 owner 的覆盖与权限组判）时取全图，判不出来历的、没有证据的与不挂边的人也在内；指令没有范围内门槛，全图只给 owner。权限服务不在时只取范围内的，会话管理不在时只取本会话的。带会话作用域参数 `session_scope` 的工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）在取得到的部分上再按模型传的作用域收窄，不传不收窄。`/relation orphans` 在这部分图上判孤立：只有取不到的边连着的事件、实体也算孤立；这部分图里的人都有边连着，孤立的人只有 owner 看得到。
 
-节点与边上的其余内容不按来处过滤：摘要是跨会话合成的，取得到的事件与实体的摘要里仍可能带着别的会话里得知的事；整理时按全图算出的社群标签与 PageRank（注入的「同社群活跃成员」一节与「核心」「活跃」标记，工具读的社群标签与 PageRank）同样照全图。与用户档案的事实不按来处过滤是同一类。
+节点与边上的其余内容不按来处过滤：摘要是跨会话合成的，取得到的事件与实体的摘要里仍可能带着别的会话里得知的事；交给提取模型的候选事件与窗口里发言人的一跳邻居取自全图，含别的会话（包括私聊与 owner 的网页会话）的事件标题，标题可能由此落到本会话新建的事件上，与摘要跨会话合成是同一类；整理时按全图算出的社群标签与 PageRank（注入的「同社群活跃成员」一节与「核心」「活跃」标记，工具读的社群标签与 PageRank）同样照全图。与用户档案的事实不按来处过滤是同一类。
 
 ## 存储结构
 
@@ -192,7 +192,7 @@ $$
 
 业务层风险（**与引用完整性无关**）：
 
-1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），比已同步的那条消息更早的不认。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
+1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），比改名同步看过的这个人最新一句更早归档的不认（那一句的归档时间戳记在人物节点的 `nicknameSeenAt` 上）。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
 2. `Event/Entity` 改名通过 `service.renameNode` / 工具 `user_relation_rename_node`：
    - 原 `title` / `name` **自动**进 `aliases`（去重），旧名仍可被搜索命中：实体按名字检索时，只差空格、大小写与标点的写法当同一个；
    - 写入 `nameHistory: NodeNameAudit[]`（`{from, to, at, by, reason}`），无静默改名；

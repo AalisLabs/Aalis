@@ -51,6 +51,11 @@ export interface PersonNode {
   firstSeenAt: number;
   /** 最近一次被强化（提到 / 参与事件）时间 */
   lastSeenAt: number;
+  /**
+   * 改名同步看过的这个人最新一句话的归档时间戳。等附件识别的旧消息会晚于新消息归档，它带的昵称已经过时：早于这个时间的不同步。
+   * 只由改名同步写，改名同步还没看过这个人的话时没有
+   */
+  nicknameSeenAt?: number;
   /** 最近一次在对话中被提及的时间（含本人发言）。用于「最近发烫」排序 */
   lastMentionedAt: number;
   /** 总共被提及次数（每次 extractor 命中该节点 +1） */

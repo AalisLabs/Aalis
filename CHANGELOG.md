@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-office：`excel_set_style` 的列宽、行高与字号给了负数时报错、不改工作簿，参数表写明下限 0；原先负值原样写进工作簿。字号为 0 照旧按没给处理。
+- @aalis/plugin-tool-math：`math_statistics` 的 `mean` 与 `summary`、`describe` 的均值用同一种算法（各项先减去首项求均值，再加回首项），同一组数据给出相同的值；原先 `mean` 直接求和再除，与另两个可能差末几位，如 `[0.1, 0.2, 0.3]` 给出 0.20000000000000004。
+- @aalis/plugin-user-relation（破坏性）：`RelationService.scoreBetween` 去掉 `sessionScope` 选项，在传入的 `graph` 上算；`RelationService.syncDisplayName` 多了必填的第四个参数，那句话的归档时间戳。
 - @aalis/plugin-gateway：收到入站时或之后比对代号时会话管理不在（如它重载的空档），不再把这条当成会话删除之前的一代放掉：两次取到的代号都有而且不同才放掉，其余照常往下走，agent 不在时照常回「Agent 服务不可用」，排队的指令经 `preceding` 照常执行。原先有一次取不到代号就算换了代，这条不交给 agent、也不回提示，指令也不执行。
 - @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-session-server：`WorkspaceInfo` 加 `unregistering`，`listWorkspaces()` 列出正在取消登记的工作区时带 `unregistering: true`。会话服务按它认正在取消登记的工作区，不再自己另记：取消登记途中会话服务重载过，在这个工作区里建会话、再取消登记它照样回 `not-found`，再登记它的目录照样回 `invalidParams`，原因用会话服务的字典；原先重载之后回 `internalError`，原因是会话管理里写死的中文。不经会话协议开始的取消登记同样认得。
 - @aalis/plugin-authority：权限页建组、改条目与删组时，别的组按校验之后的写回：`authorityGroups` 整项不是映射的按没有组，不再拆开写进去（原先写成一个字符串时逐字拆成一串单字符的组键），放行条目不是列表的组不写回（原先原样写回）。裁决同样不认整项不是映射的，原先写成列表时按下标当组名。
@@ -698,7 +701,7 @@
 - @aalis/plugin-subagent：类型的 `groups` 写几组就只给几组，没写分组的工具不再另外带上。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：可选项接口去掉 `others`，工具分组的设置里不再有「不属于任何分组的工具」一行，没写分组的在「其他」里。
 - @aalis/plugin-user-profile：「允许跨会话补齐副档案」补来的人另成一段「别的会话里认识的人」，不再和这个会话里的参与者写在一起。
-- @aalis/plugin-user-relation：实体只改空格、标点的改名之后，按原名仍搜得到；重写摘要期间别名有变化时不写回旧摘要；因识别附件而晚归档的旧消息不再把昵称改回去；`/relation forget-me`、`compress` 与 `maintain` 中途换了记忆服务时仍改开头那一份图；「淘汰回落目标」在配置里限 0.1 到 1，超出时拒绝，原先低于 0.1 时悄悄按 0.1 算。联系评分只留贡献最高的几条路径，不再把全部路径存下来排序。
+- @aalis/plugin-user-relation：实体只改空格、标点的改名之后，按原名仍搜得到；重写摘要期间别名有变化时不写回旧摘要；因识别附件而晚归档的旧消息不再把昵称改回去（看过的最新一句的归档时间戳记在人物节点的 `nicknameSeenAt` 上，随删人、清空关系图与 `/relation forget-me` 一起没了）；`/relation forget-me`、`compress` 与 `maintain` 中途换了记忆服务时仍改开头那一份图；「淘汰回落目标」在配置里限 0.1 到 1，超出时拒绝，原先低于 0.1 时悄悄按 0.1 算。联系评分只留贡献最高的几条路径，不再把全部路径存下来排序。
 - @aalis/plugin-user-profile：模型同一次对一条事实又删又改时按改算，编号、分类与时效都留着，原先临时近况会变成长期事实。
 - 给模型的工具说明与实际对齐：@aalis/plugin-memory-vector 的 `memory_recall`（自动带上的最多几条、可能没有，`session` 的范围含父会话），@aalis/plugin-scheduler 的 `scheduler_pause_job`（一次性任务要改时间就删掉再建），@aalis/plugin-user-relation 的方向说明（只讲怎么读），@aalis/plugin-office 的 `pdf_add_text`（能写的字符）。
 - @aalis/plugin-office：幻灯片表格按最长的一行定列数，较短的表头与行补空格子，原先按第一行定列，别的行多出来的格子没有列宽。`ppt_set_master` 的名称与已有的母版相同时报错，原先后定义的一份不起作用却报成功。`doc_add_toc` 的 `maxLevel` 只接受 1 到 6 的整数。PDF 的文字从上边距之下写起，写不进下边距之上时换页，页边距不能为负。

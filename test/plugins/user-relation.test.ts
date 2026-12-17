@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import { inferEntityHierarchy } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
 import {
   type EntityEntityEdge,
@@ -40,7 +41,7 @@ import {
   trimEvidence,
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { provideEvents } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { ev, makeService, makeStore } from '../fixtures/user-relation.js';
@@ -276,37 +277,14 @@ describe('plugin-user-relation: person CRUD', () => {
 });
 
 describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
-  it('renames existing person without touching mention counters', async () => {
-    const { service, store } = await makeService();
-    const a = await service.observePerson('onebot', 'u1', 'Alice');
-    expect(a.mentionCount).toBe(1);
-
-    await new Promise(r => setTimeout(r, 2));
-    const changed = await service.syncDisplayName('onebot', 'u1', 'Alicia');
-    expect(changed).toBe(true);
-
-    const after = await store.getPerson('onebot', 'u1');
-    expect(after?.displayName).toBe('Alicia');
-    expect(after?.mentionCount).toBe(1); // 未递增
-    expect(after?.firstSeenAt).toBe(a.firstSeenAt); // 保留
-    expect(after?.lastSeenAt).toBeGreaterThanOrEqual(a.lastSeenAt);
-  });
-
-  it('no-op when displayName unchanged', async () => {
-    const { service } = await makeService();
-    await service.observePerson('onebot', 'u1', 'Alice');
-    const changed = await service.syncDisplayName('onebot', 'u1', 'Alice');
-    expect(changed).toBe(false);
-  });
-
-  it('附件识别让旧消息晚于新消息归档：旧消息里的昵称不盖掉新昵称', async () => {
-    const { app, service } = await makeService();
-    await registerHubs(app);
+  /** 给这个服务接上改名同步（各自一条新总线，像插件一次新的激活），交回发一条 onebot:u1 的归档事件、等同步落定的函数 */
+  function watchRenames(service: RelationService) {
+    const app = new App({ logger: silentLogger() });
+    onTestFinished(() => app.stop());
+    provideEvents(app);
     const bus = app.bind({ events }).events.use;
     startRenameWatcher({ events: bus, logger: silentLogger() }, service);
-    await service.observePerson('onebot', 'u1', '原名');
-    const name = async () => (await service.loadAll()).persons[0].displayName;
-    const archive = async (timestamp: number, nickname: string) => {
+    return async (timestamp: number, nickname: string) => {
       const metadata = { userId: 'u1', platform: 'onebot', nickname };
       await bus.emit('inbound:message:archived', {
         sessionId: 's',
@@ -315,16 +293,80 @@ describe('plugin-user-relation: syncDisplayName (platform rename)', () => {
       } as never);
       await service.settled();
     };
+  }
+  const nameOf = async (service: RelationService) => (await service.loadAll()).persons[0].displayName;
+
+  it('昵称变了改名，记下这句的归档时间，刷新 lastSeenAt，不动提及计数；归档时间相同的照常改名', async () => {
+    const { service, store } = await makeService();
+    const a = await service.observePerson('onebot', 'u1', 'Alice');
+    expect(a.mentionCount).toBe(1);
+
+    await new Promise(r => setTimeout(r, 2));
+    const changed = await service.syncDisplayName('onebot', 'u1', 'Alicia', 5);
+    expect(changed).toBe(true);
+
+    const after = await store.getPerson('onebot', 'u1');
+    expect(after?.displayName).toBe('Alicia');
+    expect(after?.nicknameSeenAt).toBe(5);
+    expect(after?.mentionCount).toBe(1); // 未递增
+    expect(after?.firstSeenAt).toBe(a.firstSeenAt); // 保留
+    expect(after?.lastSeenAt).toBeGreaterThanOrEqual(a.lastSeenAt);
+    expect(await service.syncDisplayName('onebot', 'u1', 'Alicia2', 5)).toBe(true);
+  });
+
+  it('昵称没变：不算改名，只记下更新的归档时间，lastSeenAt 不动；相同与更早的时间不写', async () => {
+    const { service, store } = await makeService();
+    const a = await service.observePerson('onebot', 'u1', 'Alice');
+    expect(await service.syncDisplayName('onebot', 'u1', 'Alice', 5)).toBe(false);
+    expect(await store.getPerson('onebot', 'u1')).toEqual({ ...a, nicknameSeenAt: 5 });
+    const upsert = vi.spyOn(store, 'upsertPerson');
+    for (const at of [5, 4]) expect(await service.syncDisplayName('onebot', 'u1', 'Alice', at)).toBe(false);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('附件识别让旧消息晚于新消息归档：旧消息里的昵称不盖掉新昵称', async () => {
+    const { service } = await makeService();
+    const archive = watchRenames(service);
+    await service.observePerson('onebot', 'u1', '原名');
     await archive(2, '新昵称');
     await archive(1, '原名');
-    expect(await name()).toBe('新昵称');
+    expect(await nameOf(service)).toBe('新昵称');
     await archive(3, '又改了');
-    expect(await name()).toBe('又改了');
+    expect(await nameOf(service)).toBe('又改了');
+  });
+
+  it('提取在一句话到达与它晚归档之间跑过（刷新了 lastSeenAt）：这句带的新昵称照样同步', async () => {
+    const { service } = await makeService();
+    const archive = watchRenames(service);
+    await service.observePerson('onebot', 'u1', '原名');
+    const arrivedAt = Date.now() - 1000;
+    await service.observePerson('onebot', 'u1');
+    await archive(arrivedAt, '新名');
+    expect(await nameOf(service)).toBe('新名');
+  });
+
+  it('较新的一句昵称没变，之后晚归档的更早一句带别的昵称：不改', async () => {
+    const { service } = await makeService();
+    const archive = watchRenames(service);
+    await service.observePerson('onebot', 'u1', 'A');
+    const now = Date.now();
+    await archive(now + 2000, 'A');
+    await archive(now + 1000, 'B');
+    expect(await nameOf(service)).toBe('A');
+  });
+
+  it('看过的最新一句记在人物节点上：本插件重新激活之后，晚归档的更早一句照样不盖新昵称', async () => {
+    const { service, store } = await makeService();
+    await service.observePerson('onebot', 'u1', '原名');
+    await watchRenames(service)(2, '新昵称');
+    const again = new RelationService(store, silentLogger());
+    await watchRenames(again)(1, '原名');
+    expect(await nameOf(again)).toBe('新昵称');
   });
 
   it('does not create a new person if missing (avoid lurker ghosts)', async () => {
     const { service, store } = await makeService();
-    const changed = await service.syncDisplayName('onebot', 'u-never-seen', 'Ghost');
+    const changed = await service.syncDisplayName('onebot', 'u-never-seen', 'Ghost', 5);
     expect(changed).toBe(false);
     const got = await store.getPerson('onebot', 'u-never-seen');
     expect(got).toBeUndefined();
@@ -1762,7 +1804,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const pairs = await Promise.all(
       ['甲', '乙', '丙', '丁', '戊'].map(async name => ({ parent, child: await create(`项目${name}`) })),
     );
-    const infer = (reply: string | StubChat) => inferEntityHierarchy(undefined, stubLLM(reply).use, pairs);
+    const infer = (reply: string | StubChat) => inferEntityHierarchy(silentLogger(), stubLLM(reply).use, pairs);
     expect(
       await infer(
         '[{"index":3,"isPartOf":true},{"index":1,"isPartOf":false},{"index":0,"isPartOf":true},{"index":2,"isPartOf":"true"}]',
@@ -2777,11 +2819,30 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(report.candidates).toMatchObject([{ cacheHit: true, llmVerdict: { isSame: false } }]);
   });
 
-  it('同会话内文本无交集且无向量时，结构分按零算，不列为重复事件', async () => {
+  /** 同一会话里的两件事，三个人都参与了两件：结构分约 0.64，过了门槛 0.5 */
+  async function sharedEvents(titles: [string, string]) {
     const { service } = await makeService();
-    for (const title of ['春季远足', '夏日游泳'])
-      await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] });
+    const events = [];
+    for (const title of titles)
+      events.push(await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] }));
+    for (const id of ['p1', 'p2', 'p3']) {
+      await service.observePerson('onebot', id);
+      for (const e of events)
+        await service.addPersonEventEdge({ fromPersonId: `onebot:${id}`, toEventId: e.id, role: 'participant' });
+    }
+    return service;
+  }
+
+  it('同会话内文本无交集且无向量时，结构分按零算，共同参与的人再多也不列为重复事件', async () => {
+    const service = await sharedEvents(['春季远足', '夏日游泳']);
     expect((await service.findEventDuplicates()).candidates).toEqual([]);
+  });
+
+  it('文本有些相近（字符 Jaccard 不到 0.4）、没有向量时，结构分过了门槛的列为重复事件', async () => {
+    const service = await sharedEvents(['周末爬山', '周末聚餐']);
+    const { candidates } = await service.findEventDuplicates();
+    expect(candidates).toEqual([expect.objectContaining({ jaccardScore: 1 / 3, structuralScore: expect.any(Number) })]);
+    expect(candidates[0].structuralScore).toBeGreaterThanOrEqual(0.5);
   });
 
   it('查重给多对事件算结构分时只建一份图索引，各对共用', async () => {

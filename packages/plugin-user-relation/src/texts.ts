@@ -269,7 +269,6 @@ const SOURCE = {
   aliasCandidatesHead: '别名候选（前 10 条）：',
   decayOff: 'weight 衰减未启用（halfLifeDays={halfLifeDays}），无需回写。',
   ackRewrite: '正在按 halfLifeDays={halfLifeDays}、floor={floor} 回写 weight，请稍候…',
-  decaySkipped: 'weight 衰减未启用，已跳过。',
   rewritten: 'weight 时间衰减回写完成：',
   rewrittenEvents: '- 事件：写回 {count, number} 条',
   rewrittenEntities: '- 实体：写回 {count, number} 条',

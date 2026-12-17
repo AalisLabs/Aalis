@@ -133,7 +133,8 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
       isText(data.userId) &&
       data.id === identityKey(data.platform, data.userId) &&
       optionalText(data.displayName) &&
-      Number.isFinite(data.lastSeenAt)
+      Number.isFinite(data.lastSeenAt) &&
+      optionalNumber(data.nicknameSeenAt)
     );
   }
   if (

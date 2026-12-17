@@ -376,7 +376,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               description: '字体设置',
               properties: {
                 name: { type: 'string' },
-                size: { type: 'number' },
+                size: { type: 'number', minimum: 0 },
                 bold: { type: 'boolean' },
                 italic: { type: 'boolean' },
                 color: { type: 'string', description: `颜色：${COLOR_FORMAT}` },
@@ -402,8 +402,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               enum: ['thin', 'medium', 'thick', 'none'],
               description: '边框样式（四边统一）',
             },
-            columnWidth: { type: 'number', description: '设置目标列的列宽' },
-            rowHeight: { type: 'number', description: '设置目标行的行高' },
+            columnWidth: { type: 'number', minimum: 0, description: '设置目标列的列宽' },
+            rowHeight: { type: 'number', minimum: 0, description: '设置目标行的行高' },
             numberFormat: { type: 'string', description: '数字格式，如 "#,##0.00" 或 "0%"' },
           },
           required: ['docId', 'range'],
@@ -425,7 +425,10 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         rowHeight?: number;
       };
       const { range, font, fill, alignment, border, numberFormat, columnWidth, rowHeight } = args as StyleArgs;
-      // 颜色先核写法，写错的不改任何一格
+      // 尺寸与颜色先核，不对的不改任何一格
+      if ((columnWidth ?? 0) < 0) throw new Error('列宽不能为负');
+      if ((rowHeight ?? 0) < 0) throw new Error('行高不能为负');
+      if ((font?.size ?? 0) < 0) throw new Error('字号不能为负');
       const fontColor = font?.color ? argb(font.color) : undefined;
       const fillColor = fill?.color ? argb(fill.color) : undefined;
       const { start: s, end: e } = forEachCell(openBooks(), ws, range, 'style', cell => {

@@ -212,7 +212,7 @@ export async function verifyAliasPair(
  * 调用方应已经过结构相似 + 文本相似双向过滤（避免对全图 N² 个 pair 调 LLM）。
  * 调用失败或 isSame 不是布尔值时返回 failed。
  *
- * 统一改造：与 verifyAliasPair 对称，同时接收邻居剖面（计数 + top-K 名字+权重）+ 多维相似度分数。
+ * 与 verifyAliasPair 一样，context 另给两边的证据片段、邻居剖面（计数 + top-K 名字+权重）与多维相似度分数。
  */
 export async function verifyEventPair(
   model: LLMModel,
@@ -270,7 +270,7 @@ export async function verifyEventPair(
  * 失败返回 undefined（保留原 summary）。
  */
 export async function rewriteEntitySummary(
-  logger: Logger | undefined,
+  logger: Logger,
   model: LLMModel,
   entity: EntityNode,
   context: {
@@ -317,7 +317,7 @@ export async function rewriteEntitySummary(
     return cleaned || undefined;
   } catch (err) {
     signal?.throwIfAborted();
-    logger?.warn(`[user-relation] consolidate 摘要重写失败: ${stringifyErr(err)}`);
+    logger.warn(`[user-relation] consolidate 摘要重写失败: ${stringifyErr(err)}`);
     return undefined;
   }
 }
@@ -328,7 +328,7 @@ export async function rewriteEntitySummary(
  * 只返回模型明确确认的父子编号，顺序与候选一致。
  */
 export async function inferEntityHierarchy(
-  logger: Logger | undefined,
+  logger: Logger,
   model: LLMModel,
   candidates: Array<{ parent: EntityNode; child: EntityNode }>,
   signal?: AbortSignal,
@@ -355,7 +355,7 @@ export async function inferEntityHierarchy(
     const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown }> | undefined;
     if (!Array.isArray(parsed)) {
-      logger?.warn('[user-relation] inferEntityHierarchy: LLM 输出无法解析为数组');
+      logger.warn('[user-relation] inferEntityHierarchy: LLM 输出无法解析为数组');
       return [];
     }
     return candidates.flatMap((c, i) =>
@@ -363,7 +363,7 @@ export async function inferEntityHierarchy(
     );
   } catch (err) {
     signal?.throwIfAborted();
-    logger?.warn(`[user-relation] inferEntityHierarchy LLM 调用失败: ${stringifyErr(err)}`);
+    logger.warn(`[user-relation] inferEntityHierarchy LLM 调用失败: ${stringifyErr(err)}`);
     return [];
   }
 }
@@ -378,7 +378,7 @@ export async function inferEntityHierarchy(
  * 解析失败 / LLM 失败 → accept=false。
  */
 export async function inferMissingParent(
-  logger: Logger | undefined,
+  logger: Logger,
   model: LLMModel,
   candidate: { parentName: string; kind: string; siblings: EntityNode[] },
   signal?: AbortSignal,
@@ -422,7 +422,7 @@ export async function inferMissingParent(
   } catch (err) {
     signal?.throwIfAborted();
     const message = stringifyErr(err);
-    logger?.warn(`[user-relation] inferMissingParent LLM 调用失败: ${message}`);
+    logger.warn(`[user-relation] inferMissingParent LLM 调用失败: ${message}`);
     return { accept: false, reason: `LLM 失败: ${message}` };
   }
 }

@@ -749,28 +749,24 @@ export function registerRelationTools(
       // 图索引建一次，各个候选共用
       const score = service.scorer(scoped);
       for (const cand of candidates) {
-        try {
-          const r = score(nodeId, cand.id, { maxDepth: depth, topPaths: 1, mode: 'symmetric', expansionLimit });
-          if (r.partial) partial = true;
-          if (r.score <= 0) continue;
-          const top = r.topPaths[0];
-          scored.push({
-            person: serializePerson(cand),
-            score: Number(r.score.toFixed(4)),
-            common_neighbors_score: Number(r.commonNeighborsScore.toFixed(4)),
-            katz_score: Number(r.katzScore.toFixed(4)),
-            top_path: top
-              ? {
-                  length: top.length,
-                  nodes: top.nodes.map(serializeNode),
-                  edges: top.edges.map(serializeEdge),
-                }
-              : undefined,
-            common_neighbors: r.commonNeighbors.slice(0, 3).map(serializeNeighbor),
-          });
-        } catch {
-          // 单个候选打分失败不影响整体
-        }
+        const r = score(nodeId, cand.id, { maxDepth: depth, topPaths: 1, mode: 'symmetric', expansionLimit });
+        if (r.partial) partial = true;
+        if (r.score <= 0) continue;
+        const top = r.topPaths[0];
+        scored.push({
+          person: serializePerson(cand),
+          score: Number(r.score.toFixed(4)),
+          common_neighbors_score: Number(r.commonNeighborsScore.toFixed(4)),
+          katz_score: Number(r.katzScore.toFixed(4)),
+          top_path: top
+            ? {
+                length: top.length,
+                nodes: top.nodes.map(serializeNode),
+                edges: top.edges.map(serializeEdge),
+              }
+            : undefined,
+          common_neighbors: r.commonNeighbors.slice(0, 3).map(serializeNeighbor),
+        });
       }
       scored.sort((a, b) => b.score - a.score);
       const { items: top, pagination } = paginate(scored, offset, limit, 5, 15, '推荐');
@@ -1457,13 +1453,7 @@ export function registerRelationTools(
       const id = (args.node_id as string).trim();
       const err = validateNodeId(graph, id, 'node_id');
       if (err) return err;
-      try {
-        const score = service.computeNodeScore(id, graph);
-        if (!score) return JSON.stringify({ error: `节点 ${id} 不存在` });
-        return JSON.stringify(score, null, 2);
-      } catch (err) {
-        return JSON.stringify({ error: (err as Error).message });
-      }
+      return JSON.stringify(service.computeNodeScore(id, graph), null, 2);
     },
   });
 
@@ -1508,13 +1498,7 @@ export function registerRelationTools(
       const err = validateNodeId(graph, id, 'node_id');
       if (err) return err;
       const topPerType = clampNum(top_per_type, 5, 1, 20);
-      try {
-        const r = service.computeDirectionalDegree(id, { topPerType, graph });
-        if (!r) return JSON.stringify({ error: `节点 ${id} 不存在` });
-        return JSON.stringify(r, null, 2);
-      } catch (err) {
-        return JSON.stringify({ error: (err as Error).message });
-      }
+      return JSON.stringify(service.computeDirectionalDegree(id, { topPerType, graph }), null, 2);
     },
   });
 

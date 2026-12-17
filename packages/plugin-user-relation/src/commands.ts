@@ -142,7 +142,7 @@ export function registerRelationCommands(
       const snap = takenBy(argv.session, await service.loadAll());
       if (kind === 'person') {
         if (!id.includes(':')) return t('badPersonId');
-        const nb = await service.getNeighborhood(id, snap);
+        const nb = service.getNeighborhood(id, snap);
         if (!nb.person) return t('nodeNotFound', { kind, id });
         return formatPerson(nb.person, nb.events, nb.entities, nb.edges);
       }
@@ -383,9 +383,6 @@ export function registerRelationCommands(
         }
         ackBackground(argv.session, t('ackRewrite', { halfLifeDays, floor }));
         const r = await service.rewriteWeights({ halfLifeDays, floor });
-        if (r.skipped) {
-          return t('decaySkipped');
-        }
         return textLines([
           t('rewritten'),
           t('rewrittenEvents', { count: r.events }),

@@ -292,6 +292,16 @@ it('统计摘要使用原序求和并按大小插值', async () => {
     mode: [4],
   });
 });
+it.each([
+  [[0.1, 0.2, 0.3]],
+  [[1e16, 1, -1e16, 3]],
+  [[1e17, 0.5, 0.25]],
+  [[1700000000001, 1700000000002, 1700000000004]],
+])('mean 与 summary、describe 对同一组数据给出相同的均值 %j', async data => {
+  const { mean } = await calculate('statistics', { operation: 'summary', data });
+  expect(await calculate('statistics', { operation: 'describe', data })).toMatchObject({ mean });
+  expect(await calculate('statistics', { operation: 'mean', data })).toEqual({ mean });
+});
 
 it('词法分析直接拒绝溢出的常量，不能用倒数把它变成零', async () => {
   expect(await calculate('eval', { expression: '1/1e400' })).toHaveProperty('error');

@@ -729,7 +729,7 @@ it('全图清空提交期间开始的改名不能恢复被删的人', async () =
     await release.promise;
     return save(...args);
   });
-  const edit = service.syncDisplayName('test', 'u', '新名');
+  const edit = service.syncDisplayName('test', 'u', '新名', 1);
   await new Promise(resolve => setImmediate(resolve));
   finish.resolve();
   await new Promise(resolve => setImmediate(resolve));
@@ -914,6 +914,7 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { platform: 1 },
         { displayName: {} },
         { lastSeenAt: false },
+        { nicknameSeenAt: '1' },
         { lastPageRank: 'bad' },
         { lastPageRankAt: null },
         { communityId: 1 },

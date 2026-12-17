@@ -1670,7 +1670,7 @@ it('在途提取保留平台已同步的昵称，只给无名人物补名', asyn
   await say(ctx, 's', line(1));
   await say(ctx, 's', line(2));
   await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
-  await ctx.service.syncDisplayName('onebot', 'a', '新昵称');
+  await ctx.service.syncDisplayName('onebot', 'a', '新昵称', Date.now());
   gate.resolve();
   await ctx.extractor.settled();
   const graph = await ctx.service.loadAll();

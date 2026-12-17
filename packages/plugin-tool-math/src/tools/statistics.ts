@@ -58,7 +58,7 @@ export function registerStatisticsTools(tools: BoundTools): void {
         case 'describe':
           return resultJson(describeSummary(data));
         case 'mean':
-          return resultJson({ mean: mean(data) });
+          return resultJson({ mean: data[0] + mean(data, data[0]) });
         case 'median':
           return resultJson({ median: median(sortedData(data)) });
         case 'mode':
