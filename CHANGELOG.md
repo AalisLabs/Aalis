@@ -591,6 +591,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/api-reach：`resolveReach` 让开这份触及的 git 目录时按平台比路径的写法比（Windows 上反斜杠与斜杠都认、不分大小写），子模块的 git 目录在 Windows 上同样只按它自己的那一条拦；原先按斜杠写法比，Windows 上一个都让不开，往子模块的 git 目录里写对象、索引也要批。
+- @aalis/api-media：附件判据反查会话目录名改按 api-reach 的 `foldPath` 折叠比，只差组合与分解写法的会话目录名（macOS 的卷上是同一个目录）同样算撞名，本会话树以外撞上的要过取用判定；原先只折叠大小写，这样撞上的另一个会话的附件不经取用判定就能取。由此依赖 `@aalis/api-reach`。
+- @aalis/plugin-reach：清扫正删着某个会话的临时区时这个会话开始一轮，签发凭据等它删完再建，与删会话之后按 id 建回来时同样等；原先不等，这一轮在删到一半的临时区里用，写进去的文件（npm 配置副本、命令的临时文件）随即被删，或删除撞上新写的文件删不干净。
+- @aalis/plugin-tool-system：`file_search` 的目录搜索边走边扫，`maxResults` 或 `maxSearchBytes` 用完就停，后面的目录不再列；续搜按 `startFile` 的各段逐层直接找到断点接着走，断点之前的目录不再列（断点之前走过哪些目录续搜时不再记得，断点之后经链接指到它们的，那批文件这一次照样扫）。目录搜索的结果去掉 `totalFiles`：不再走完整棵树，数不出来。`file_tree` 至多列 500 项，列满了就停，结果带 `truncated: true` 与 `advice`。原先目录搜索先走完整棵树才开始扫、续搜每次从头重走，`file_tree` 没有条目上限，一次调用的代价随整棵树涨。
+- @aalis/plugin-reach：沙箱里 npm 读的用户配置副本不带注释行（开头空白之后是 `#` 或 `;` 的行，npm 不读）；原先注释掉的认证行（如 `#//registry.npmjs.org/:_authToken=…`）原样进副本，沙箱里的命令与文件工具读得到其中的令牌。
 - @aalis/plugin-office：`excel_set_style` 的列宽、行高与字号给了负数时报错、不改工作簿，参数表写明下限 0；原先负值原样写进工作簿。字号为 0 照旧按没给处理。
 - @aalis/plugin-tool-math：`math_statistics` 的 `mean` 与 `summary`、`describe` 的均值用同一种算法（各项先减去首项求均值，再加回首项），同一组数据给出相同的值；原先 `mean` 直接求和再除，与另两个可能差末几位，如 `[0.1, 0.2, 0.3]` 给出 0.20000000000000004。
 - @aalis/plugin-user-relation（破坏性）：`RelationService.scoreBetween` 去掉 `sessionScope` 选项，在传入的 `graph` 上算；`RelationService.syncDisplayName` 多了必填的第四个参数，那句话的归档时间戳。
@@ -1735,7 +1740,7 @@
 - @aalis/api-authority：新贡献点 `authority:scope`（`ScopeContribution`：范围管的是什么、怎么算在范围内、随它变的会话设置字段、去哪改），判范围的插件经它把范围的说明交给权限的实现。贡献的 id 按「对象:动作」写（如 `local:read`、`session:operate`），与工具登记的 `touches` 对应。
 - @aalis/plugin-authority：权限页「操作门槛」最前面加「范围」表，照 `authority:scope` 每种一行：规则、现在的设置（随设置变的写全局与各平台档、平台类型档的值，场所与会话另设过的写处数；值按可选项的称呼写，多选逐项写名字，勾着「全部」时只写它，一项不勾的写明，不在可选项里的原样写）与去哪改。会话设置改用管理面 `sessionSettings`。
 - @aalis/plugin-reach、@aalis/plugin-session-manager、@aalis/plugin-scheduler：把范围的说明交给 `authority:scope`：触及交读本机文件 `local:read`、写本机文件 `local:write`、跑本机命令 `local:exec`（随档位）与联网 `local:network`（档位许可联网的在范围内：命令、往文档里插网址图片与按网址下载都按它判）；会话管理交读别的会话 `session:read`（随「能读到的会话」）与操作别的会话 `session:operate`（固定）；定时任务交 `job:operate`（任务的主人）。
-- @aalis/api-authority（破坏性）、@aalis/plugin-authority（破坏性）、@aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-session-server、@aalis/plugin-webui-client：权限声明的 `confirm` 只管不在范围外的那一次：要碰的全部在范围内，或没碰有范围的东西（指令与不声明 `touches` 的工具一直是这种）；有在范围外的按普通门槛、一律要确认，不看 `confirm`。原先范围内外共用 `confirm`，要确认就两边都确认。审批的审计写明要确认是因为范围外、声明的还是覆盖的。全权档不再免确认，api-reach 去掉 `confirmsIn`；不问改由 plugin-reach 新加的按会话设置「免确认」（`noConfirm`，缺省关，只有 owner 能改，子会话照抄父会话）管：开了的会话不出卡，够门槛的直接做，不够的直接拒，判定要问的只有这一轮的人全是 owner 时直接做（与卡上只有 owner 能批同一个判据，权限组与门槛覆盖都不放宽它），名单里有一个不是 owner 就直接拒，指令的意图确认同样免。越界策略改叫「要人批时」，设成直接拒绝的会话免确认不生效。`boundaryOf` 改为返回 `SessionBoundary`（档位、要人批时与免确认），卡在等时三项任一变了就撤卡，原先只看档位与越界策略；卡在等时名单与门槛变了也按此刻重判，有人被拒（提请求的人被封禁、能力被全局禁用）或要什么人批变了（owner 改了这次用的门槛）同样撤卡，原先这两样变了卡照样能被批、批了照样执行；撤卡回给模型的话与 WebUI 的结算句写「档位或审批设置变了」。权限页：碰范围或有范围内门槛的工具的声明分范围内、范围外两行显示：范围内写范围内门槛与声明的确认，范围外写普通门槛、要确认；「确认」一项的说明写明只管范围内与不碰范围的那一次；操作表多一列「碰的范围」，按 `authority:scope` 登记的称呼列出工具的 `touches`，没登记的写 id。
+- @aalis/api-authority（破坏性）、@aalis/plugin-authority（破坏性）、@aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-session-server、@aalis/plugin-webui-client：权限声明的 `confirm` 只管不在范围外的那一次：要碰的全部在范围内，或没碰有范围的东西（指令与不声明 `touches` 的工具一直是这种）；有在范围外的按普通门槛、一律要确认，不看 `confirm`。原先范围内外共用 `confirm`，要确认就两边都确认。审批的审计写明要确认是因为范围外、声明的还是覆盖的。全机档不再免确认，api-reach 去掉 `confirmsIn`；不问改由 plugin-reach 新加的按会话设置「免确认」（`noConfirm`，缺省关，只有 owner 能改，子会话照抄父会话）管：开了的会话不出卡，够门槛的直接做，不够的直接拒，判定要问的只有这一轮的人全是 owner 时直接做（与卡上只有 owner 能批同一个判据，权限组与门槛覆盖都不放宽它），名单里有一个不是 owner 就直接拒，指令的意图确认同样免。越界策略改叫「要人批时」，设成直接拒绝的会话免确认不生效。`boundaryOf` 改为返回 `SessionBoundary`（档位、要人批时与免确认），卡在等时三项任一变了就撤卡，原先只看档位与越界策略；卡在等时名单与门槛变了也按此刻重判，有人被拒（提请求的人被封禁、能力被全局禁用）或要什么人批变了（owner 改了这次用的门槛）同样撤卡，原先这两样变了卡照样能被批、批了照样执行；撤卡回给模型的话与 WebUI 的结算句写「档位或审批设置变了」。权限页：碰范围或有范围内门槛的工具的声明分范围内、范围外两行显示：范围内写范围内门槛与声明的确认，范围外写普通门槛、要确认；「确认」一项的说明写明只管范围内与不碰范围的那一次；操作表多一列「碰的范围」，按 `authority:scope` 登记的称呼列出工具的 `touches`，没登记的写 id。
 - @aalis/api-session-manager（破坏性）：对别的会话做事分读与操作。`canTake(currentId, targetId)` 改名 `canAccess(currentId, target, action)`，`takeFrom` 改名 `accessOf(sessionManager, currentId, target, action)`，判定 `TakeVerdict` 改名 `AccessVerdict`，判不出的原因 `TAKE_UNKNOWN` 改名 `ACCESS_UNKNOWN`。动作 `AccessAction` 是 `'read'` 或 `'operate'`；目标 `AccessTarget` 是会话 id，或聊天窗口的地址 `ChatAddress`（会话表里没有这个窗口也判得出）。同一会话、同一棵会话树、目标地址就是当前会话的根会话所在的窗口在范围内；目标是会话 id 而判不出来历的照旧拒，目标是地址而当前会话判不出时按范围外；目标是会话 id、与当前会话在同一个场所（`placeOf`：同一个聊天窗口，或网页、终端里同一个工作区）的读与操作都在范围内。别的场所：读时多方的会话按当前会话的「能读到的会话」判 `inRange`，一对一窗口与 owner 的面在范围外；`passive` 按「自动带进来的会话」判，两项各管各的；操作一律在范围外，`passive` 恒为否。会话管理不在时 `accessOf` 对聊天地址回范围外。
 - @aalis/plugin-session-manager（破坏性）：删按会话字段 `takeScope`（取别的会话的范围：本会话、同平台、全部），原有的值不再生效；加「能读到的会话」`readScope` 与「自动带进来的会话」`passiveScope`，都在会话设置的常用区。两项各是一组「平台:类型」：IM 房间取出生平台与聊天窗口的类型，owner 的 WebUI、终端与项目会话取创建来源与 `private`（终端客户端经 WebUI 连进来，它建的会话也是 `webui:private`）；`*` 是全部，缺省都是全部，原先缺省同平台；值写坏了与会话设置不在时按一项不勾，原先会话设置不在时退回插件配置里的范围，某个会话收窄过的就放宽了。缺省下群里的一轮能读到别的平台的群，自动带进来的内容（跨会话历史的注入、向量记忆的被动召回、关系图的注入）含别人的私聊与 owner 在网页、终端上的会话：QQ 群里的一轮会带进 owner 在网页上聊的内容，要收窄在会话设置里改这两项。别的场所的一对一窗口与 owner 的面一律在范围外，勾不勾进读范围不改工具的结果。两项经 `webui:options` 交可选项（`session-types` 与只列多方类型的 `session-types-multi-party`）：「全部」在最前，平台按名字排，适配器声明了类型的按声明的先后列各类型、归在适配器名下，没声明的与会话表里只有创建来源的整个平台一项；同一平台几个适配器时按先登记的。
 - @aalis/api-webui：可选项 `OptionDetail` 加分组 `group`（`id` 与名字），同组的排在一起；插件经 `webui:options` 交的可选项 `OptionItem` 也能带 `all` 与 `group`。@aalis/plugin-webui-client：多选里带分组的项缩进列在组名下，组名一格三态（全勾、部分勾、全没勾），点它把组里现有的各项全勾，全勾着时全去掉；勾着代表全部的那一项时点组名，存其余各项。存的仍是各项，全去掉存空列表；行上写取值时带分组的写「组名（项名）」。
@@ -2388,9 +2393,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 档位改成五档、按属性判
 
-触及契约原先是四档（只读、修改确认、工作区、全权）：去掉修改确认，加关闭与隔离两档。
+触及契约原先是四档（只读、修改确认、工作区、全权）：去掉修改确认，加关闭与隔离两档；全权改叫全机。
 
-- @aalis/api-reach（破坏性）：`ACCESS_TIERS` 改成五档：关闭 `off`（没有本地效果）、只读、隔离 `isolated`（读与不问就能写都限在围栏、仓库的 git 目录与本会话临时区，命令在沙箱里跑、不认联网的设置，单条命令仍可申请）、工作区、全权。修改确认 `confirm`（命令在宿主上跑、每一次写与执行都问）去掉：只读档不问就能写的只有本会话临时区，别处的写与出沙箱的执行按越界策略问或拒。每一档的属性在 `TIER_TRAITS`（`TierTraits`：命令在哪跑、可读、不问就能写、命令联网）；五档的先后只是列出的次序；属性表与它的每一项都冻结，表没有原型。`ReachInput` 多一个必填的 `commandNetwork`（`CommandNetwork`：按档位、开、关）。`LocalReach` 的 `tier` 换成 `traits`，另加 `readRoots`（只有读限在围栏内的档位有）与 `commandNetwork`；它从接口改成按命令在哪跑分开的联合类型（`exec` 与 `traits` 对不上的写不出来），不能再用 `interface … extends LocalReach` 扩它。`ReachAskReason` 的 `{ kind: 'tier' }` 随修改确认档去掉，越界的目标加 `read-path`；越界策略为 `deny` 时要问的一律直接拒，不再有不受它管的一种。`SandboxPolicy` 加可选的 `readWithin`（有它时读默认拒、只放它列的根），`network` 按触及的 `commandNetwork` 与这条命令批准过没有。凭据的 `exec` 与 `processEnv` 改成按会话当时的设置现算（原先在签发时定，一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，取沙箱策略会抛错而 `exec` 还写着沙箱）；签发时没有本地效果的凭据在这次调用里一直没有。只读、工作区、全权三档各情形的判定不变。
+- @aalis/api-reach（破坏性）：`ACCESS_TIERS` 改成五档：关闭 `off`（没有本地效果）、只读、隔离 `isolated`（读与不问就能写都限在围栏、仓库的 git 目录与本会话临时区，命令在沙箱里跑、不认联网的设置，单条命令仍可申请）、工作区、全机。修改确认 `confirm`（命令在宿主上跑、每一次写与执行都问）去掉：只读档不问就能写的只有本会话临时区，别处的写与出沙箱的执行按越界策略问或拒。每一档的属性在 `TIER_TRAITS`（`TierTraits`：命令在哪跑、可读、不问就能写、命令联网）；五档的先后只是列出的次序；属性表与它的每一项都冻结，表没有原型。`ReachInput` 多一个必填的 `commandNetwork`（`CommandNetwork`：按档位、开、关）。`LocalReach` 的 `tier` 换成 `traits`，另加 `readRoots`（只有读限在围栏内的档位有）与 `commandNetwork`；它从接口改成按命令在哪跑分开的联合类型（`exec` 与 `traits` 对不上的写不出来），不能再用 `interface … extends LocalReach` 扩它。`ReachAskReason` 的 `{ kind: 'tier' }` 随修改确认档去掉，越界的目标加 `read-path`；越界策略为 `deny` 时要问的一律直接拒，不再有不受它管的一种。`SandboxPolicy` 加可选的 `readWithin`（有它时读默认拒、只放它列的根），`network` 按触及的 `commandNetwork` 与这条命令批准过没有。凭据的 `exec` 与 `processEnv` 改成按会话当时的设置现算（原先在签发时定，一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，取沙箱策略会抛错而 `exec` 还写着沙箱）；签发时没有本地效果的凭据在这次调用里一直没有。只读、工作区、全机三档各情形的判定不变。
 - @aalis/plugin-reach：回给模型的拒绝原因按原因写，不带档位名。
 
 ### 档位、越界策略与命令联网按会话设
@@ -2438,14 +2443,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 触及不再看这一轮是谁，只看会话的档位；谁能做交给门槛。
 
-- @aalis/api-reach（破坏性）：删 `ReachPrincipal` 与 `ReachInput.principal`：关闭档没有本地效果，其余四档有，原先这一轮的主体不是 owner 的一律没有。没有本地效果的触及是冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），联网也拒，原先联网放行。全权档判定一律放行，写宿主控制面、读拒读清单也放行，写落点不再带 `landing`（放行的判定去掉这一项）。只读、隔离、工作区三档里，写宿主控制面、读拒读清单里的东西（本会话临时区除外）、写落点都要问，`ReachAskReason` 加 `control-plane` 与 `deny-read`，原先前两样直接拒、不可申请；越界策略为拒时照样直接拒。写拒读清单里的路径与读它同样要问，排在落点与可写的根之前，原先按写判（围栏里的 `.env` 不问就能写）。`ReachDecision` 的拒只剩 `no-local-effect` 与 `boundary-policy`。`ReachRequest` 的联网去掉 `via`，只表示命令要联网。沙箱策略的 `writeDeny` 加上拒读清单（本会话临时区除外），沙箱里的命令写不了拒读清单里的路径。
+- @aalis/api-reach（破坏性）：删 `ReachPrincipal` 与 `ReachInput.principal`：关闭档没有本地效果，其余四档有，原先这一轮的主体不是 owner 的一律没有。没有本地效果的触及是冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），联网也拒，原先联网放行。全机档判定一律放行，写宿主控制面、读拒读清单也放行，写落点不再带 `landing`（放行的判定去掉这一项）。只读、隔离、工作区三档里，写宿主控制面、读拒读清单里的东西（本会话临时区除外）、写落点都要问，`ReachAskReason` 加 `control-plane` 与 `deny-read`，原先前两样直接拒、不可申请；越界策略为拒时照样直接拒。写拒读清单里的路径与读它同样要问，排在落点与可写的根之前，原先按写判（围栏里的 `.env` 不问就能写）。`ReachDecision` 的拒只剩 `no-local-effect` 与 `boundary-policy`。`ReachRequest` 的联网去掉 `via`，只表示命令要联网。沙箱策略的 `writeDeny` 加上拒读清单（本会话临时区除外），沙箱里的命令写不了拒读清单里的路径。
 - @aalis/plugin-reach：不再依赖权限服务（从可选依赖里去掉 `authority`）。别人发起的一轮与 owner 的一样按档位有本地效果。回给模型的话：三样保护写明要 owner 批准、这里没有可用的审批，不再写不可申请；不挂在会话树上的子会话写明找不到根会话。
 
 ### 门槛不够也能请人批，审批卡写明谁要、要谁批、为什么
 
 人亲手发起的一轮里，工具门槛不够或要确认时出一张审批卡：要确认的请 owner 批，只是门槛不够的请够门槛的人批。调用里要写原因，卡上写明谁要的、要什么人批与原因。
 
-- @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全权档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed` 之后与 host-config 的 `watch` 通知之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
+- @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全机档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed` 之后与 host-config 的 `watch` 通知之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
 - @aalis/plugin-tools（破坏性）：按声明可能要人批的工具（门槛高于默认等级，或声明了确认，没写声明的也算）与声明了 `touches` 的工具（这次碰的有在范围外的就要人批）发给模型的参数表补 `_approval`（`{ reason }`，`reason` 必填）。任何调用里的这一项都先取出，写法不对回正确写法、不执行；原因交给守卫，不交给处理函数，也不进审批卡的参数。参数表里自己有 `_approval` 的工具登记不生效，记 warn 并在「需要处理」里列出，为此新增可选依赖 `webui`（`@aalis/plugin-webui-server`）。
 - @aalis/api-authority（破坏性）：`ExecutionGuardContext` 加 `reason`。`OriginKind` 从 @aalis/api-approval 挪到本包，本包不再依赖 @aalis/api-approval。
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批请求与审批对象加 `approver`（几级以上或 `'owner'`）与 `reason`；请求去掉 `ownerOnly`，加可选的 `stale`（断开时按撤销结算）。结算来源去掉 `ineligible` 与 `rate-limit`，加 `settings-changed`；历史里存过前两种的工具卡不再显示那次结算。`AttendScope` 只剩 `{ window }`（必填），去掉 `selfId`。这一轮恰好一个人时（请求的 `people`），他应答拒绝算撤掉自己这张，不要求他能批。审计的请求行加 `approver` 与 `reason`。
@@ -2475,7 +2480,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 碰本机的目标与取别的会话的东西用同一种判定交给权限守卫：要问的一项（读围栏外的路径、写受保护的路径、在沙箱外执行等）要 owner 批，卡上写申请的项。文件工具还没有接上，行为在接上之后才变。
 
 - @aalis/api-authority：`Judgment` 的放行一支加可选的 `ask`（要 owner 确认的这一项与原因）。
-- @aalis/plugin-authority：守卫收到带 `ask` 的判定一律要 owner 确认、只有 owner 能批（全权档与受信来源也不免），审批请求带上各项（`asks`），审计的规则写「判定要问：」接各项。
+- @aalis/plugin-authority：守卫收到带 `ask` 的判定一律要 owner 确认、只有 owner 能批（全机档与受信来源也不免），审批请求带上各项（`asks`），审计的规则写「判定要问：」接各项。
 - @aalis/api-approval、@aalis/api-session-protocol：审批请求与审批对象加可选的 `asks`（申请的项）。@aalis/plugin-session-server 照带。
 - @aalis/plugin-webui-client、@aalis/cli、@aalis/plugin-chat-approval：审批卡在原因之后写申请的项，各项以「；」相接。
 - @aalis/api-reach（破坏性）：`ReachCredential.require` 改收这次调用要碰的全部目标与可选的 `approve`（工具传调用上下文的 `approveFor`）：有拒的回第一个拒的话；其余换成判定一起交给它，`inRange` 为在不在围栏内，要问的带 `ask`；准了的要问的路径记作这次调用批过的一次性目标。`allows` 改为异步，认批过的目标。两个都先把路径取规整后的真实路径。`ReachRequest` 的读写加 `whole`（整个换掉这个路径：改名、删除、移走的两端），它是宿主控制面某条以具体路径为根的规则的根或上级时按宿主控制面问。`ReachDecision` 的拒加 `by-id-path`：macOS 上 `/.vol`、`/.resolve` 下的路径判不出是哪个路径，读写一律拒。`protectedLists` 把布局里的 `state`、`logs`、`cache`、`run`（宿主控制面）与 `state`、`cache`、`run`、`tmp`（拒读清单）各单列一条，链接到别处时按真实路径补上。
@@ -2521,10 +2526,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-reach（破坏性）：`ReachRequest` 加 `{ effect: 'read'; env: true }`（读本进程的环境变量），`judgeReach` 判它与读拒读清单里的同样问（`deny-read`）。自己实现触及服务的照此实现。
 - @aalis/plugin-reach：照上一条实现；读环境变量不算在围栏内，审批卡上写「读环境变量」。
-- @aalis/plugin-tool-system：`env_get` 声明 `touches: ['local:read']`，读之前交判定：全权档放行，其余档要问，关闭档拒。
+- @aalis/plugin-tool-system：`env_get` 声明 `touches: ['local:read']`，读之前交判定：全机档放行，其余档要问，关闭档拒。
 - @aalis/plugin-custom-skills（破坏性）：编写工具声明 `touches: ['local:write']`，写入前按技能目录的真实路径交判定，删除整个技能按整个目录判。`skill_delete` 与 `skill_remove_file` 不另要确认。@aalis/plugin-skills 的设置页与附属资源清单用 `SkillInfo.dir` 显示真实路径，清单提示可用 `exec` 执行脚本。
-- @aalis/plugin-workflow：`workflow_define`、`workflow_remove` 声明 `touches: ['local:write']`，写、删之前按编排定义的 id 交判定（编排定义不在围栏里：全权档与工作区档放行，只读档与隔离档按范围外写判，关闭档拒），照旧只有 owner、要确认。可选依赖加触及服务。
-- @aalis/plugin-mcp-client：`mcp_set_server_enabled` 声明 `touches: ['local:write']`，改之前按写主配置文件交判定（宿主控制面：全权档放行，其余档要问，关闭档拒），没有变化的不交。可选依赖加触及服务。
+- @aalis/plugin-workflow：`workflow_define`、`workflow_remove` 声明 `touches: ['local:write']`，写、删之前按编排定义的 id 交判定（编排定义不在围栏里：全机档与工作区档放行，只读档与隔离档按范围外写判，关闭档拒），照旧只有 owner、要确认。可选依赖加触及服务。
+- @aalis/plugin-mcp-client：`mcp_set_server_enabled` 声明 `touches: ['local:write']`，改之前按写主配置文件交判定（宿主控制面：全机档放行，其余档要问，关闭档拒），没有变化的不交。可选依赖加触及服务。
 
 ### 取文件
 
@@ -2568,8 +2573,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 命令按档位进沙箱，环境按这一轮是谁给
 
-- @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全权档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
-- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、经判定，档位许可的按范围内门槛：在沙箱里跑的（只读、隔离、工作区档）与全权档里在本机跑的都是，要问的（申请在沙箱外执行、沙箱不在或不能用）按普通门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
+- @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全机档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
+- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全机档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、经判定，档位许可的按范围内门槛：在沙箱里跑的（只读、隔离、工作区档）与全机档里在本机跑的都是，要问的（申请在沙箱外执行、沙箱不在或不能用）按普通门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
 - @aalis/plugin-reach（破坏性）：凭据的 `processEnv` 按这一轮是谁与档位给：owner 自己的一轮带登录环境；别人的一轮，以及隔离档在沙箱里，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项，原先一律是 owner 的登录环境。沙箱里 `TMPDIR` 指向本会话临时区，隔离档的 `HOME` 同样指向它。判是不是 owner 经权限服务（新增可选依赖 `authority`），不在时按不是。
 - @aalis/api-reach：`ReachService` 新增 `reportEnv`，收客户端报的环境快照。@aalis/plugin-reach：快照按根会话存在内存，新的替换旧的，根会话删除时清掉；报过快照的会话树里子进程以它为基础环境，代替 owner 的 login shell 环境，其余规则不变。
 
@@ -2892,7 +2897,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 项目指令文件与 `/init`
 
 - @aalis/plugin-reach：插件配置加 `instructionFiles`（项目指令文件名，有序列表，默认 `AALIS.md`、`AGENTS.md`，只收单段的文件名，写错了插件不激活）。项目会话里经 `agent:prompt`（锚点 `knowledge`）把项目指令交给模型：本插件内容目录（`self/reach/`）里全局的 `AALIS.md` 在最前，只在项目会话里读；再从项目根往下到当前目录，每层取列表里第一个存在的文件，按层次排；这个会话读不到的那一层（关闭档、指向拒读清单）不带。加进列表的文件不自动受保护，落点仍只看 `landing`。
-- @aalis/plugin-reach：新增指令 `/init`（只有 owner）：以敲它的人的身份在这个会话里起一轮，请她读项目、在项目根写 `AALIS.md`，写它照判定（默认在落点里，非全权档要申请）；不是项目会话、注入的指令、判定写它直接拒的不起，回原因。可选依赖加 `gateway`。
+- @aalis/plugin-reach：新增指令 `/init`（只有 owner）：以敲它的人的身份在这个会话里起一轮，请她读项目、在项目根写 `AALIS.md`，写它照判定（默认在落点里，非全机档要申请）；不是项目会话、注入的指令、判定写它直接拒的不起，回原因。可选依赖加 `gateway`。
 
 ### 在设置里看、换登录口令
 
@@ -2900,9 +2905,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-server：实现这三条路由（要登录）。换新在 `ephemeral` 与 `persist` 模式当场换，`persist` 的先存进 token 文件，存不进去不换；`fixed` 模式回 409。改成固定口令至少 32 个字符，写进本插件的配置、按新配置重载。换了之后旧口令立即失效，开着的连接全部断开（换新以 1008「登录口令换了」关闭），`access.txt` 与运行文件写新口令。原先口令只能在配置或 `access.txt` 里看，要换得改配置或删 token 文件再重启。
 - @aalis/plugin-webui-client：设置「系统」加「登录口令」：默认遮着，可显示、复制，可展开带口令的登录链接的二维码；可换新、改成固定口令，成了之后这个页面用新口令接着登录。二维码由打进前端包的 `uqr` 生成（开发依赖）。
 
-### 全权档与命令联网的说明照实写
+### 全机档与命令联网的说明照实写
 
-- @aalis/plugin-reach：`/mode` 与设置里全权档的一句说明改成「读写整台机器，受保护的也不拦，不问」：全权档的判定一律放行，原先写的「受保护的除外」不对。命令联网的说明改成只管沙箱里的命令：访问网址的工具与模型等联网的服务不看它，原先写的「工具访问网址与联网的服务都按它」与代码不符。
+- @aalis/plugin-reach：`/mode` 与设置里全机档的一句说明改成「读写整台机器，受保护的也不拦，不问」：全机档的判定一律放行，原先写的「受保护的除外」不对。命令联网的说明改成只管沙箱里的命令：访问网址的工具与模型等联网的服务不看它，原先写的「工具访问网址与联网的服务都按它」与代码不符。
 
 ### 金融工具的等额本息期数与 NPV、IRR 的溢出
 
@@ -3033,7 +3038,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-subagent（破坏性）：配置 `defsDir`、`runsFile`、`enableTools` 去掉，`maxRuns`（运行历史保留的条数，默认 200）挪过来。定义的位置固定在内容目录 `self:/subagent/workflows/`（本机 `<数据目录>/self/subagent/workflows/`），运行历史、once 记录与定义者记录固定在 `pluginData:/subagent/workflow-runs.json`（本机 `<数据目录>/state/plugins/subagent/workflow-runs.json`）。plugin-subagent 改为必需 cron-engine。
 - @aalis/plugin-subagent（破坏性）：`agent` 与 `send-message` 节点的 `platform` 去掉；`agent` 节点新增 `subagent`（节点子代理的类型，不填为 `general`）。每个编排一个锚会话（根会话，`name` 为编排 id，记录上 `metadata.subagent.workflow` 记编排 id）：`tool` 节点在锚会话里调工具；`agent` 节点没写 `sessionId` 时在锚会话下建节点子代理，取代一次性的根会话 `workflow::<运行>::<节点>`，走子代理的同一流程与上限（层数、同一棵树的并发按先后排队、到期销毁），一次运行的节点子代理合用一份 token 预算，用完时运行按取消收尾。节点送出的指令与正文同子代理的任务与传话：来源是 `subagent:task`、`subagent:message`（原先是 `workflow:<编排>:<节点>`），正文前写明从哪个锚会话来。锚会话不跑回合：交给它的结果通知不注入，在里面订阅空闲通知回错误。删掉编排时连同它的锚会话与节点子代理删掉，激活时删掉指向已不存在的编排的锚会话。
 - @aalis/plugin-subagent（破坏性）：写了 `sessionId` 的 `agent` 节点与 `send-message` 节点送进已有会话之前，运行身份要够 `session_send` 的普通门槛，不够的节点失败；权限服务不在时这两种节点失败。运行被取消、`agent` 节点超时时，停下节点开的、还没结束的那一轮（原先照常跑完）。
-- @aalis/plugin-subagent（破坏性）：`workflow_define` 与 `workflow_remove` 改按定义文件的真实路径交触及的判定：定义在内容目录里，整个内容目录是落点，全权档放行，其余档要问（工作区档原先放行），关闭档拒；不存在的定义删不了，不交判定。
+- @aalis/plugin-subagent（破坏性）：`workflow_define` 与 `workflow_remove` 改按定义文件的真实路径交触及的判定：定义在内容目录里，整个内容目录是落点，全机档放行，其余档要问（工作区档原先放行），关闭档拒；不存在的定义删不了，不交判定。
 - 事件（破坏性）：`trigger:fired`、`workflow:run:start`、`workflow:run:done`、`workflow:run:error`、`workflow:node:done` 去掉，运行的起止看运行历史与工作流页。@aalis/plugin-scheduler 执行任务时不再广播 `trigger:fired`。
 - @aalis/api-reach（破坏性）：`ReachRequest` 去掉写编排定义的 `{ effect: 'write'; workflow }`。@aalis/plugin-reach 随之去掉这种判定。
 - @aalis/api-webui（破坏性）：子系统 `workflow` 去掉，工作流页随子代理插件在 `agent` 子系统下。
@@ -3517,7 +3522,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 受保护的路径并成两张清单，按类别勾选
 
 - @aalis/plugin-reach（破坏性）：插件配置 `landing`（受保护的落点）删除，改为两项勾选：`guardReadWrite`（读写都要批的路径）与 `guardWrite`（只有写要批的路径）。每项前面是内置的几类，配置里存 `@` 打头的类别名，包含哪些路径在激活时按这次的部署算，默认全勾；自己加的接在末尾，写法同原先的 `landing`（`~/` 开头、绝对路径、存储地址、正则），另认这一项在这个系统上的类别名，不认得的 `@` 名字整份配置不用。配置文件里留着的 `landing` 不再起作用。原先写死的宿主控制面与拒读清单并进这两项：数据目录的内部状态与密钥、凭据、钥匙串、`.env*`、浏览器资料在读写都要批的路径里，主配置与日志、守护进程加载的代码、`self/` 在只有写要批的路径里，都可以去掉勾。
-- @aalis/plugin-reach：macOS 上读写都要批的路径多一类「别的应用的数据」（`~/Library/Containers`、`~/Library/Group Containers`）：非全权档读写它们要批，沙箱里的命令读写不了。原先只读档与工作区档读它们不问。
+- @aalis/plugin-reach：macOS 上读写都要批的路径多一类「别的应用的数据」（`~/Library/Containers`、`~/Library/Group Containers`）：非全机档读写它们要批，沙箱里的命令读写不了。原先只读档与工作区档读它们不问。
 - @aalis/plugin-reach：写成具体位置的条目（`~/` 开头、绝对路径、存储地址，与内置类别里的具体路径），装着它的各级目录一直到根目录整个换掉（改名、删除、移走）都要批，两项一样。原先 `~/` 开头的落点另把装着它的各级目录本身（到用户主目录为止，不含）列进落点，建、改名、删这些目录都要批，绝对路径与存储地址的落点、拒读清单不算上级；现在只有整个换掉要批，在它们里面建文件、建它们本身按所在位置判。
 - @aalis/plugin-reach：沙箱里围栏下 `node_modules` 的放行只放开按名字写的条目（正则，与内置类别里按名字写的），写成具体位置的照样拦。原先落点与拒读清单里的都放开（只有宿主控制面放不开）：自己加的具体路径、会话所在仓库的 git 目录落在围栏下的 `node_modules` 里时，沙箱里的命令照写。
 - @aalis/plugin-reach：审批卡与回给模型的话里，受保护的原因由三种并成两种：「读写都要批的位置（密钥、凭据、私人数据，或你列进来的）」「改要批的位置（会被自动执行或生效的，或你列进来的）」。原先是「在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据）」「这是本应用自己的配置、数据或运行中的代码」「这里会被自动执行或用于持久化」。给模型的环境说明里受保护的那一行按两类改写。

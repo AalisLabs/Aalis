@@ -209,7 +209,6 @@ describe('checkpoint：清单里没有备份的原因', () => {
       turnId: 'turn-a',
       sessionId: 'sess-a',
       startedAt: 1,
-      endedAt: 2,
       files: [{ path: '/w/big.bin', action: 'write', skipped: reason }],
       after: {},
     };
@@ -227,7 +226,6 @@ describe('checkpoint：这一轮建的目录', () => {
       turnId: 'turn-a',
       sessionId: 'sess-a',
       startedAt: 1,
-      endedAt: 2,
       files: ['/w/gone', '/w/file', '/w/full', '/w/locked'].map(path => ({ path, action: 'mkdir' as const })),
       after: {},
     };

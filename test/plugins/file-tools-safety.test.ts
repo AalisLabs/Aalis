@@ -20,6 +20,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 // 4. file_search 目录模式的续搜：截断后要能从断点原地接着扫，不重复也不遗漏。
 // 5. file_search 目录模式的 exclude 由模型给，不是数组时用默认排除集，不报错。
 // 6. 原文不是 UTF-8 时按文本解码再写回，没动的字节被改坏：file_append 按字节接，file_edit 拒绝。
+// 7. 目录搜索与目录树的代价随整棵树涨：file_search 找够就停、续搜从断点接着走，file_tree 列到上限就截断。
 // 场所的主目录是一个临时目录，用例给相对路径；判定一律放行，本机文件视图是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -28,6 +29,7 @@ import { localDeps } from '../fixtures/local-deps.js';
  * unreadable / ioFailing 里的路径模拟读失败的两类非 ENOENT 错误（权限不够 / 瞬时 IO 错）；
  * deniedNotFound 里的路径抛带 EACCES code、文案却含 not found 的错误（提供者措辞撞上判据文案）。
  * 不带 exclusive 地写一个在 gates 里的路径时，第一次写等它落定再写；exclusive 的写目标已存在时抛错。
+ * 列过的目录按次序记进 listed。
  */
 function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound: Set<string>): Partial<LocalFiles> {
   const readable = (path: string) => {
@@ -64,6 +66,7 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
     },
     // 照本机文件视图的约定先目录后文件、各按名字排：目录搜索的遍历次序与续搜的断点按它
     list: async path => {
+      listed.push(path);
       const dirents = await readdir(path, { withFileTypes: true });
       return dirents
         .map(d => ({ name: d.name, path: join(path, d.name), isDirectory: d.isDirectory() }) as LocalEntry)
@@ -77,6 +80,7 @@ let unreadable: Set<string>;
 let ioFailing: Set<string>;
 let deniedNotFound: Set<string>;
 let gates: Map<string, Promise<void>>;
+let listed: string[];
 let call: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 beforeEach(() => {
@@ -85,6 +89,7 @@ beforeEach(() => {
   ioFailing = new Set<string>();
   deniedNotFound = new Set<string>();
   gates = new Map();
+  listed = [];
   const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
   const svc = stubBoundTools({
     onRegister: t => {
@@ -385,7 +390,7 @@ describe('file_search 目录模式：截断后按 nextStartFile + nextStartLine 
   }
 
   it('maxResults 耗尽：断点=同文件最后一条命中行 +1，续搜零重复零遗漏', async () => {
-    // 遍历序由 collectFiles 定：目录优先、字典序 → sub/d.txt, a.txt, b.txt, c.txt
+    // 遍历序由 walkFiles 定：目录优先、字典序 → sub/d.txt, a.txt, b.txt, c.txt
     mkdirSync(join(base, 'dir', 'sub'), { recursive: true });
     writeFileSync(join(base, 'dir', 'sub', 'd.txt'), 'hit 1\nx\nhit 2\n');
     writeFileSync(join(base, 'dir', 'a.txt'), 'hit a1\nhit a2\nx\nhit a3\n');
@@ -452,5 +457,85 @@ describe('file_search 目录模式：截断后按 nextStartFile + nextStartLine 
     // 最常见的成因是续搜漏传 exclude/include 把断点文件排除掉了，错误里要说出来
     expect(r.error).toMatch(/exclude/);
     expect(r.matches).toBeUndefined();
+  });
+
+  it.each([
+    ['所在目录在、文件不在', 'sub/nope.txt'],
+    ['是目录', 'sub'],
+    ['被默认排除', 'node_modules/x.txt'],
+  ])('startFile %s → 直接报错，不从后面别的文件接着扫', async (_label, startFile) => {
+    mkdirSync(join(base, 'dir6', 'sub'), { recursive: true });
+    mkdirSync(join(base, 'dir6', 'node_modules'));
+    writeFileSync(join(base, 'dir6', 'sub', 'a.txt'), 'hit\n');
+    writeFileSync(join(base, 'dir6', 'node_modules', 'x.txt'), 'hit\n');
+    writeFileSync(join(base, 'dir6', 'z.txt'), 'hit\n');
+    const r = await call('file_search', { path: 'dir6', pattern: 'hit', startFile });
+    expect(r.error).toMatch(/startFile/);
+    expect(r.matches).toBeUndefined();
+  });
+});
+
+describe('目录搜索与目录树只走要走的部分', () => {
+  /** dir 下 d0 至 d9 各有一个 f.txt，两行都命中 */
+  function tenDirs(dir: string) {
+    for (let i = 0; i < 10; i++) {
+      mkdirSync(join(base, dir, `d${i}`), { recursive: true });
+      writeFileSync(join(base, dir, `d${i}`, 'f.txt'), 'hit\nhit\n');
+    }
+  }
+
+  it('file_search 命中数够了就停：后面的目录不再列', async () => {
+    tenDirs('walk');
+    const r = await call('file_search', { path: 'walk', pattern: 'hit', maxResults: 2 });
+    expect(r).toMatchObject({ matchCount: 2, truncated: true, nextStartFile: 'd0/f.txt', nextStartLine: 3 });
+    expect(listed).toEqual([join(base, 'walk'), join(base, 'walk', 'd0')]);
+  });
+
+  it('file_search 扫描字节用完就停：后面的目录不再列', async () => {
+    tenDirs('walk');
+    writeFileSync(join(base, 'walk', 'd0', 'f.txt'), `${'x\n'.repeat(600)}hit\n`);
+    const r = await call('file_search', { path: 'walk', pattern: 'hit', maxSearchBytes: 1024 });
+    expect(r).toMatchObject({ matchCount: 0, truncated: true, nextStartFile: 'd0/f.txt' });
+    expect(listed).toEqual([join(base, 'walk'), join(base, 'walk', 'd0')]);
+  });
+
+  it('续搜从断点接着走：断点之前的目录不再列，命中从断点那一行起', async () => {
+    tenDirs('walk');
+    writeFileSync(join(base, 'walk', 'd6', 'a.txt'), 'hit\n');
+    const r = await call('file_search', {
+      path: 'walk',
+      pattern: 'hit',
+      maxResults: 3,
+      startFile: 'd5/f.txt',
+      startLine: 2,
+    });
+    expect(r.matches).toEqual([
+      { path: join(base, 'walk', 'd5', 'f.txt'), line: 2, content: 'hit' },
+      { path: join(base, 'walk', 'd6', 'a.txt'), line: 1, content: 'hit' },
+      { path: join(base, 'walk', 'd6', 'f.txt'), line: 1, content: 'hit' },
+    ]);
+    expect(listed).toEqual([join(base, 'walk'), join(base, 'walk', 'd5'), join(base, 'walk', 'd6')]);
+  });
+
+  it('file_tree 至多列 500 项：超过的截断并写明，后面的目录不再列', async () => {
+    mkdirSync(join(base, 'many', 'a'), { recursive: true });
+    mkdirSync(join(base, 'many', 'b'));
+    for (let i = 0; i < 600; i++) writeFileSync(join(base, 'many', 'a', `f${String(i).padStart(3, '0')}.txt`), '');
+    const r = await call('file_tree', { path: 'many' });
+    expect(r).toMatchObject({ truncated: true, summary: '1 个目录，499 个文件' });
+    const lines = String(r.tree).split('\n');
+    expect(lines).toHaveLength(501);
+    expect(lines.at(-1)).toBe('│   ├── f498.txt');
+    expect(String(r.advice)).toContain('只列了前 500 项');
+    expect(listed).toEqual([join(base, 'many'), join(base, 'many', 'a')]);
+  });
+
+  it('file_tree 正好 500 项：照常列全，不算截断', async () => {
+    mkdirSync(join(base, 'full', 'a'), { recursive: true });
+    for (let i = 0; i < 499; i++) writeFileSync(join(base, 'full', 'a', `f${String(i).padStart(3, '0')}.txt`), '');
+    const r = await call('file_tree', { path: 'full' });
+    expect(r).toMatchObject({ summary: '1 个目录，499 个文件' });
+    expect(r.truncated).toBeUndefined();
+    expect(r.advice).toBeUndefined();
   });
 });

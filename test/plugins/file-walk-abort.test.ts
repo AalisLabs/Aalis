@@ -106,6 +106,7 @@ describe('file_search 理会停下', () => {
 
 describe('file_tree 理会停下', () => {
   it('每层 10 个子目录、深度上限 10：停下即回，以中止原因失败，不再列目录', async () => {
+    const ac = new AbortController();
     let lists = 0;
     const tree = fileTool(
       'file_tree',
@@ -113,18 +114,14 @@ describe('file_tree 理会停下', () => {
       {
         stat: async path => ({ path, isDirectory: true }) as LocalStat,
         list: path => {
-          lists++;
+          // 列第 3 个目录时停下
+          if (++lists === 3) ac.abort(new Error('zz-停下'));
           return later(Array.from({ length: 10 }, (_, i) => entry(path, `d${i}`, true)));
         },
       },
     );
-    const ac = new AbortController();
-    const pending = tree(ac.signal);
-    setTimeout(() => ac.abort(new Error('zz-停下')), 50);
 
-    expect(await within(pending, 500)).toEqual({ error: 'zz-停下' });
-    const listed = lists;
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect(lists).toBe(listed);
+    expect(await within(tree(ac.signal), 500)).toEqual({ error: 'zz-停下' });
+    expect(lists).toBe(3);
   });
 });

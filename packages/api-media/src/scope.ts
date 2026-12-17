@@ -8,10 +8,11 @@
 // 是 owner 的，取文件另按普通门槛。界面下载句柄不读历史，读者是 owner，按 attachmentForOwner 判。
 //
 // 判据按目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的附件伪装成本会话的。会话
-// 目录名取自 session-attachments 的 sessionDirName，换法有损（见它的说明）：反查会话的目录名按大小写折叠比（大小写不敏感的卷上
-// 读到的是同一个目录），几个会话落进同一个目录时，本会话树以外的每个都要过取用判定，与本会话树撞名也一样。
+// 目录名取自 session-attachments 的 sessionDirName，换法有损（见它的说明）：反查会话的目录名按 api-reach 的 foldPath 折叠比
+//（大小写不敏感的卷上读到的是同一个目录），几个会话落进同一个目录时，本会话树以外的每个都要过取用判定，与本会话树撞名也一样。
 // ============================================================
 
+import { foldPath } from '@aalis/api-reach';
 import { type AccessVerdict, accessOf, rootSessionOf, type SessionManagerService } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageUri, isWebUrl, parseStorageUri } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
@@ -33,9 +34,6 @@ export interface AttachmentScopeDeps {
 
 /** 会话管理的选择：在场与取用 */
 type Sessions = Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>;
-
-/** 目录名的大小写折叠：只差大小写、或折叠后相同（如 `ſ` 与 `s`）的写法在大小写不敏感的卷上是同一个目录 */
-const fold = (name: string) => name.toUpperCase().toLowerCase();
 
 /**
  * 附件地址规整成可比的形态：网址（api-storage 的 isWebUrl：http、https，协议名不分大小写）原样；存储地址规整（消 `.`、
@@ -71,7 +69,7 @@ function historyAttachmentRefs(messages: readonly Message[]): string[] {
 }
 
 /**
- * 规整后的地址 uri 在哪个会话的附件目录里：按目录名在本会话树（根会话加它的全部子会话）与会话表里反查（按大小写折叠比，几个
+ * 规整后的地址 uri 在哪个会话的附件目录里：按目录名在本会话树（根会话加它的全部子会话）与会话表里反查（按 foldPath 折叠比，几个
  * 会话撞同一个目录时取并集）。mine 是本会话树里有没有，others 是本会话树以外的；不是会话附件目录（`attachments:/<目录>/…`）
  * 下的地址没有
  */
@@ -83,9 +81,9 @@ function ownersOf(
   if (!isStorageUri(uri)) return undefined;
   const { root, segments } = parseStorageUri(uri);
   if (root !== ATTACHMENTS_ROOT || segments.length < 2) return undefined;
-  const dir = fold(segments[0]);
+  const dir = foldPath(segments[0]);
   const tree = sessionTree(sessionId, sessions);
-  const named = (id: string) => fold(sessionDirName(id)) === dir;
+  const named = (id: string) => foldPath(sessionDirName(id)) === dir;
   return {
     mine: [...tree].some(named),
     others: (sessions?.listSessions() ?? []).map(({ id }) => id).filter(id => !tree.has(id) && named(id)),

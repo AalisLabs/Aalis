@@ -63,7 +63,6 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 function filter(matcher: PathMatcher): string {
   if ('path' in matcher) return `(subpath ${quote(matcher.path)})`;
   if ('pattern' in matcher) return `(regex ${quote(matcher.pattern)})`;
-  if (!matcher.rest.startsWith('^')) throw new Error(`路径规则的 rest 要锚在开头（以 ^ 开头）：${matcher.rest}`);
   return `(regex ${quote(`^${escapeRegex(matcher.under)}${matcher.rest.slice(1)}`)})`;
 }
 

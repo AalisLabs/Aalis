@@ -207,10 +207,10 @@ export function workspaceEnvs(deps: {
 /**
  * 沙箱里的命令拿到的环境：给的环境（登录环境或 basicEnv）去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的
  * envPrefix：数据目录这类本实例的配置）、ssh-agent 的 socket 与代理变量一族（沙箱里联网只连得上公网代理，登录环境里的代理连
- * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键与网址里账号密码的副本，写在本会话临时区）、本机 Node 的头
- * 文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS。
- * homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的代理
- * 变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）；不写 NO_PROXY：本机别的端口沙箱里本来就连不上
+ * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键、注释行与网址里账号密码的副本，写在本会话临时区）、本机
+ * Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走
+ * HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的
+ * 代理变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）；不写 NO_PROXY：本机别的端口沙箱里本来就连不上
  */
 export async function sandboxEnv(
   given: Readonly<Env>,
@@ -234,11 +234,12 @@ export async function sandboxEnv(
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
   // 再改名盖过去，都不跟随路径上的链接（noFollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
   // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
-  // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行
+  // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行，跳过注释行（开头空白之后是井号或分号）：副本不带注释行，注释掉
+  // 的认证行照样是凭据
   const staging = join(sessionTmp, `.npmrc-${crypto.randomUUID()}`);
   const kept = owned
     .split(/[\r\n]+/)
-    .filter(line => !NPMRC_SECRET.test(npmrcKey(line)))
+    .filter(line => !/^\s*[#;]/.test(line) && !NPMRC_SECRET.test(npmrcKey(line)))
     .map(line => line.replace(URL_USERINFO, '$1'));
   try {
     await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });

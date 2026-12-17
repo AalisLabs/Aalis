@@ -905,4 +905,30 @@ describe('沙箱环境的 npm 配置副本', () => {
       'description=see https://zz.invalid or mail zz@zz.invalid',
     ]);
   });
+
+  it('注释行（# 或 ; 开头，前面可有空白）不进副本：注释对 npm 不起作用，注释掉的认证行照样是凭据', async () => {
+    writeFileSync(
+      join(dirs.user, '.npmrc'),
+      [
+        'registry=https://registry.npmmirror.com/',
+        '#//registry.npmjs.org/:_authToken=zz-c1',
+        '; //npm.zz.invalid/:_password=zz-c2',
+        '  # proxy=http://zz-user:zz-c3@proxy.zz.invalid/',
+        '\t;note zz-c4',
+        '@zz:registry=https://npm.zz.invalid/',
+      ].join('\n'),
+    );
+    const env = await sandboxEnv(
+      { PATH: '/usr/bin:/bin' },
+      dir(join(dirs.base, 'tmp-c')),
+      dirs.user,
+      'AALIS_',
+      false,
+      undefined,
+    );
+    expect(readFileSync(env.npm_config_userconfig, 'utf8').split('\n')).toEqual([
+      'registry=https://registry.npmmirror.com/',
+      '@zz:registry=https://npm.zz.invalid/',
+    ]);
+  });
 });

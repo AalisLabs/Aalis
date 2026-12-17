@@ -37,8 +37,6 @@ interface CheckpointFileRecord {
   action: 'write' | 'write-new' | 'delete' | 'rename' | 'mkdir';
   /** rename 的目标路径（回滚时原路移回）；别的动作没有 */
   toPath?: string;
-  /** 原始大小（有快照时） */
-  originalSize?: number;
   /** 备份文件名（相对于回合目录） */
   blob?: string;
   /** 原文件的权限位（有快照时）：写回删掉或移走的文件时照它新建 */
@@ -59,7 +57,6 @@ export interface TurnManifest {
   turnId: string;
   sessionId: string;
   startedAt: number;
-  endedAt?: number;
   files: CheckpointFileRecord[];
   /**
    * 这一轮对话消息的时间戳（只记属于这一轮的，见 persistTurn），删对话的回滚据此删除消息与向量条目；提交时没取到（抓取被拒、
@@ -219,14 +216,13 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 落盘一个回合：补 endedAt + 抓消息时间戳 + 记下回滚要动的各路径此刻的样子 + 落盘 manifest + 触发 GC。无改动则跳过。
+   * 落盘一个回合：抓消息时间戳 + 记下回滚要动的各路径此刻的样子 + 落盘 manifest + 触发 GC。无改动则跳过。
    * 消息只记属于这一轮的：这一轮收下的各条输入（received 交出的，不看时间），与这一轮开始之后（不设上界）元数据的回合 id 是这一轮
    * 的（工具调用组、回复、带回合 id 的出站记录与投递失败记录，经工具发出的也带它；IM 房间以外的会话里的输入与带来源的注入进了这一轮才记，也带）。同一段时间里别的来源的输入
    * 与别的回合的产出不记，回滚时不连带删掉
    */
   private async persistTurn(turn: ActiveTurn): Promise<void> {
     const m = turn.manifest;
-    m.endedAt = Date.now();
     // 在持久化前抓取本轮对话的消息时间戳（供删对话的回滚使用）；即使无文件改动，只要有消息就持久化。
     // memory 的提供者自己撤回登记之后、本插件关完之前取不到它（访问句柄的成员就抛）：同样算抓取失败，改过文件的照写清单
     try {
@@ -395,7 +391,6 @@ export class CheckpointServiceImpl implements CheckpointService {
         path,
         action: op,
         toPath,
-        originalSize: data,
         skipped: t('tooLarge', { size: data, max: this.cfg.maxFileSize }),
       });
       return;
@@ -407,7 +402,6 @@ export class CheckpointServiceImpl implements CheckpointService {
       path,
       action: op,
       toPath,
-      originalSize: stat.size,
       blob: blobName,
       mode: stat.mode,
     });
@@ -450,7 +444,7 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /** 某会话目录下的各回合目录（按地址读，不把目录名当回合 id 再编一遍）；列不出来的当作没有 */
   private async turnDirs(sessionId: string): Promise<StorageEntry[]> {
-    const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
+    const sessionDir = this.sessionDir(sessionId);
     try {
       const listed = await this.storage.list(sessionDir);
       this.readFailures.delete(sessionDir);
@@ -738,7 +732,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   private rangeUndoUri(sessionId: string, rangeId: string): string {
-    return joinUri(joinUri(this.cfg.rootUri, encodeSegment(sessionId)), `range-undo-${encodeSegment(rangeId)}.json`);
+    return joinUri(this.sessionDir(sessionId), `range-undo-${encodeSegment(rangeId)}.json`);
   }
 
   private rangeStart(history: readonly Message[], turnId: string, stamps: ReadonlySet<number>): number {
@@ -1075,7 +1069,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     // any checkpoint they depend on, rather than retaining private history forever.
     if (removedTurn && !this.rangeRewinding.has(sessionId)) {
       const remaining = new Set((await this.turnDirs(sessionId)).map(d => d.name));
-      const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
+      const sessionDir = this.sessionDir(sessionId);
       const entries = await this.storage.list(sessionDir).then(
         x => x.entries,
         () => [] as StorageEntry[],
@@ -1113,8 +1107,13 @@ export class CheckpointServiceImpl implements CheckpointService {
     if (toDelete.length > 0) this._emitChanged();
   }
 
+  /** 会话的检查点目录 */
+  private sessionDir(sessionId: string): string {
+    return joinUri(this.cfg.rootUri, encodeSegment(sessionId));
+  }
+
   private turnDir(sessionId: string, turnId: string): string {
-    return joinUri(this.cfg.rootUri, `${encodeSegment(sessionId)}/${encodeSegment(turnId)}`);
+    return joinUri(this.sessionDir(sessionId), encodeSegment(turnId));
   }
 
   // ──────────── 会话级清理 ────────────
@@ -1122,7 +1121,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   // 避免 /clear 与 deleteSession 后 checkpoint 目录泄露。
   /** 清掉这个会话的检查点，交回清掉的回合数；目录不在是没有检查点，别的失败抛出 */
   async clearSession(sessionId: string): Promise<number> {
-    const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
+    const sessionDir = this.sessionDir(sessionId);
     try {
       const listed = await this.storage.list(sessionDir);
       const count = listed.entries.filter(e => e.isDirectory).length;

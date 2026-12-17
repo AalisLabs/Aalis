@@ -158,4 +158,63 @@ describe('本会话临时区的删除在后台跑', () => {
     await issuing;
     expect(existsSync(tmp)).toBe(true);
   });
+
+  it('清扫正删着一个会话的临时区时这个会话开始一轮：签发凭据等删完，在新建的临时区里用', async () => {
+    const id = 'cli-default';
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    const tmp = sessionTmpIn(dirs.data, id);
+    mkdirSync(tmp, { recursive: true });
+    utimesSync(tmp, old, old);
+    const gate = block(tmp);
+
+    const { app, sm, svc } = await start();
+    // 启动时的清扫删到它，挡在删除上
+    await vi.waitFor(() => expect(removing).toContain(tmp));
+    await sm.ensureSession(id);
+    const issuing = svc.forCall(ownerTurn(id));
+    // 不等清扫删完的话，这段时间里早就签发完了
+    const early = await Promise.race([
+      issuing.then(() => 'issued'),
+      new Promise<string>(resolve => setTimeout(() => resolve('waiting'), 300)),
+    ]);
+    expect(early, '清扫还没删完').toBe('waiting');
+
+    gate.open();
+    await issuing;
+    // 收尾时等清扫落定：删掉的是旧的，这一轮用的是删完之后新建的
+    await app.stop();
+    expect(existsSync(tmp)).toBe(true);
+  });
+
+  it('清扫删着时会话又被删掉，先开始的那次删完了：签发凭据照样等后开始的那次删完', async () => {
+    const id = 'cli-default';
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    const tmp = sessionTmpIn(dirs.data, id);
+    mkdirSync(tmp, { recursive: true });
+    utimesSync(tmp, old, old);
+    const sweepGate = block(tmp);
+
+    const { app, sm, svc } = await start();
+    await vi.waitFor(() => expect(removing).toContain(tmp));
+    // 之后对它的删除挡在另一道上
+    const deleteGate = block(tmp);
+    await sm.ensureSession(id);
+    await sm.deleteSession(id);
+    await vi.waitFor(() => expect(removing.filter(path => path === tmp)).toHaveLength(2));
+    sweepGate.open();
+    await vi.waitFor(() => expect(existsSync(tmp)).toBe(false));
+
+    await sm.ensureSession(id);
+    const issuing = svc.forCall(ownerTurn(id));
+    const early = await Promise.race([
+      issuing.then(() => 'issued'),
+      new Promise<string>(resolve => setTimeout(() => resolve('waiting'), 300)),
+    ]);
+    expect(early, '删会话时的那次还没删完').toBe('waiting');
+
+    deleteGate.open();
+    await issuing;
+    await app.stop();
+    expect(existsSync(tmp)).toBe(true);
+  });
 });

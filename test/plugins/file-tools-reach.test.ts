@@ -420,7 +420,7 @@ describe.skipIf(process.platform === 'win32')('指回上层的链接与命名管
     const turn = { ...ownerTurn(session), signal: ac.signal };
     try {
       const found = await within(call('file_search', { path: project, pattern: 'needle' }, turn), 5000);
-      expect(found).toMatchObject({ totalFiles: 1, matchCount: 1, matches: [{ path: join(src, 'a.txt') }] });
+      expect(found).toMatchObject({ scannedFiles: 1, matchCount: 1, matches: [{ path: join(src, 'a.txt') }] });
     } finally {
       // 走不完时停下它
       ac.abort();
@@ -434,7 +434,7 @@ describe.skipIf(process.platform === 'win32')('指回上层的链接与命名管
     execFileSync('mkfifo', [fifo]);
     try {
       expect(await within(call('file_search', { path: project, pattern: 'needle' }), 5000)).toMatchObject({
-        totalFiles: 2,
+        scannedFiles: 2,
         skippedFiles: 1,
         matchCount: 1,
       });

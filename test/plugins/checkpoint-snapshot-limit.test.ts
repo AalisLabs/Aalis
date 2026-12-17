@@ -17,7 +17,7 @@ it('原文件刚好等于 maxFileSize：照常备份', async () => {
   await svc.runTurn('t1', 's', () => files.writeFile('/w/edge.bin', 'b'));
 
   const [entry] = (await svc.getManifest('s', 't1'))?.files ?? [];
-  expect(entry).toMatchObject({ path: '/w/edge.bin', action: 'write', originalSize: MAX });
+  expect(entry).toMatchObject({ path: '/w/edge.bin', action: 'write' });
   expect(blobOf(disk, 's', 't1', '/w/edge.bin')).toBe('a'.repeat(MAX));
 });
 
@@ -60,7 +60,7 @@ it('判过大小之后原文件变大：读到超过 maxFileSize 就停下、关
   const [entry] = (await svc.getManifest('s', 't1'))?.files ?? [];
   expect(entry).toMatchObject({ path: '/w/big.log', action: 'write' });
   expect(entry?.blob).toBeUndefined();
-  const size = entry?.originalSize as number;
+  const size = entry?.skipped?.params?.size as number;
   expect(size).toBeGreaterThan(MAX);
   expect(entry?.skipped).toEqual(t('tooLarge', { size, max: MAX }));
   expect(pulledBySnapshot).toBeLessThanOrEqual(MAX + 3 * CHUNK);

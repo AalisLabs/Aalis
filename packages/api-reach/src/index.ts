@@ -370,11 +370,17 @@ export function resolveReach(input: ReachInput): Reach {
   const workRoots = traits.write === 'fence' ? fence : [];
   const writable = traits.write === 'fence' ? fenced : traits.write === 'tmp' ? [input.sessionTmp] : [];
   const guardReadWrite = input.lists.guardReadWrite.map(rule => exempt(rule, [{ path: input.sessionTmp }]));
-  /** 写着 GIT_DIR_LANDING 的规则让开另有一条的 git 目录：owner 是这条管的 git 目录，只让开它里面的；清单里的不指哪一个，都让开 */
-  const sparing = (rule: PathRule, owner = '') =>
+  const { platform } = input.lists;
+  /**
+   * 写着 GIT_DIR_LANDING 的规则让开另有一条的 git 目录：owner 是这条管的 git 目录，只让开它里面的（按这个平台比路径的写法比）；
+   * 清单里的不指哪一个，都让开
+   */
+  const sparing = (rule: PathRule, owner?: string) =>
     exempt(
       rule,
-      input.gitDirs.filter(dir => dir.startsWith(`${owner}/`)).map(path => ({ path })),
+      input.gitDirs
+        .filter(dir => owner === undefined || keyOf(dir, platform).startsWith(`${keyOf(owner, platform)}/`))
+        .map(path => ({ path })),
     );
   const guardWrite: PathRule[] = [
     ...input.lists.guardWrite.map(rule =>

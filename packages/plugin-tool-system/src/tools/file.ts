@@ -449,25 +449,29 @@ function relPathFromRoot(root: string, child: string): string {
 }
 
 /**
- * 递归收集目录下所有非隐藏的文件路径（深度优先、字典序稳定）。本机文件视图列目录时已不列读不得的。
+ * 按遍历序（深度优先、字典序稳定）逐个交出目录下非隐藏的文件路径，边走边交：调用方够了就停，后面的目录不再列。本机文件视图
+ * 列目录时已不列读不得的。
  *
  * 用于 file_search 在目录上的批量搜索。失败的子目录会被跳过而不抛出。每进一层目录前看 signal，停下即抛中止原因。同一个目录按
  * 真实路径只走一次：指回上层的链接让遍历成环，指到别处的链接让同一批文件扫两遍。
+ *
+ * from 是续搜的断点（相对 root 的文件路径按 `/` 切开的各段）：断点路径上的各层只从断点那一项起走，排在它之前的项不列、不走；
+ * 断点不在了（或被排除、是目录）时交出的第一个文件就不是它。断点之前走过的目录这一次没有记下，断点之后经链接指到它们的照样走。
  *
  * 关键：**目录级 exclude 在 walk 时早停**，命中的目录及其子树根本不进入，
  * 这才是避免 maxSearchBytes 预算被 node_modules 等噪声目录耗尽的根本手段。
  * 同时对文件维度也应用 exclude/include 做最终过滤。
  */
-async function collectFiles(
+async function* walkFiles(
   files: LocalFiles,
   root: string,
   exclude: readonly CompiledGlob[],
   include: readonly CompiledGlob[],
   signal: AbortSignal | undefined,
-): Promise<string[]> {
-  const out: string[] = [];
+  from: readonly string[],
+): AsyncGenerator<string> {
   const walked = new Set<string>();
-  async function walk(dir: string): Promise<void> {
+  async function* walk(dir: string, from: readonly string[]): AsyncGenerator<string> {
     signal?.throwIfAborted();
     const real = (await files.stat(dir).catch(() => null))?.path;
     if (real === undefined || walked.has(real)) return;
@@ -475,20 +479,25 @@ async function collectFiles(
     const entries = await files.list(dir).catch(() => null);
     if (!entries) return;
     // 视图交回的已是先目录后文件、各按名字排
-    for (const entry of entries) {
+    const at = from.length === 0 ? 0 : entries.findIndex(entry => entry.name === from[0]);
+    if (at < 0) return;
+    for (let i = at; i < entries.length; i++) {
+      const entry = entries[i];
       if (entry.name.startsWith('.')) continue;
       const rel = relPathFromRoot(root, entry.path);
       if (matchAnyGlob(rel, exclude)) continue;
       if (entry.isDirectory) {
-        await walk(entry.path);
+        yield* walk(entry.path, i === at ? from.slice(1) : []);
       } else if (include.length === 0 || matchAnyGlob(rel, include)) {
-        out.push(entry.path);
+        yield entry.path;
       }
     }
   }
-  await walk(root);
-  return out;
+  yield* walk(root, from);
 }
+
+/** file_tree 至多列这么多项（目录与文件合计）：列满了就停，后面的目录不再列 */
+const TREE_ENTRIES = 500;
 
 /** 读写本机：范围内 0 级起可用、不问，范围外只限 owner、一律要确认；在不在范围内由判定给，要问的由守卫出卡 */
 const LOCAL_POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
@@ -1087,27 +1096,16 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const excludePatterns = ((args.exclude ?? DEFAULT_EXCLUDE_PATTERNS) as readonly string[]).map(compileGlob);
         const includePatterns = ((args.include ?? []) as string[]).map(compileGlob);
 
-        // 目录：递归收集所有文件并逐个搜索，预算（maxResults / maxSearchBytes）跨文件累加。
+        // 目录：边走边逐个搜索，预算（maxResults / maxSearchBytes）跨文件累加，用完就停，后面的目录不再列。
         //
         // 续搜协议（定死）：截断时返回 nextStartFile（相对本目录的文件路径）+ nextStartLine，
-        // 下一次调用传同一个 path 加这两个值，就从断点原地接着扫——零重复、零遗漏。
+        // 下一次调用传同一个 path 加这两个值，就从断点原地接着走、接着扫，断点之前的目录不再列，不遗漏；
+        // 断点之后经链接指到断点之前走过的目录的，那批文件再扫一遍（见 walkFiles）。
         // 断点必落在停下的那个文件里（预算一旦耗尽，searchTextStream 即报 truncated 并带回
         // nextStartLine，循环当场停）：maxResults 耗尽=同文件最后一条命中行 +1；
         // maxSearchBytes 耗尽=同文件最后扫描行 +1。
         if (info.isDirectory) {
-          // 以真实目录为根：列出来的各项是真实路径，相对路径要按同一种写法算
-          const found = await collectFiles(files, info.path, excludePatterns, includePatterns, callCtx.signal);
           const startFile = ((args.startFile as string | undefined) ?? '').trim();
-          // 遍历顺序由 collectFiles 定（深度优先、字典序、稳定），故「跳过 startFile 之前的文件」可复现
-          const startIndex = startFile ? found.findIndex(f => relPathFromRoot(info.path, f) === startFile) : 0;
-          if (startIndex < 0) {
-            return JSON.stringify({
-              error:
-                `startFile 在该目录下未找到：${startFile}。它须是相对 path 的文件路径（取上次返回的 nextStartFile）；` +
-                '续搜须把 exclude / include 原样重传——文件集一变，断点文件可能已被排除在外。',
-            });
-          }
-          const pending = found.slice(startIndex);
           const allMatches: Array<{ path: string; line: number; content: string }> = [];
           let totalScannedBytes = 0;
           let totalScannedLines = 0;
@@ -1117,12 +1115,25 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           let next: { file: string; line: number; slow?: true } | undefined;
           /** 只搜了开头的超长行：它总是停下的那一行，一次至多一行 */
           let cut: { file: string; line: number } | undefined;
+          // 续搜时交出的第一个文件就该是断点：不是的（断点不在了、被排除了）报错，不从别处接着扫
+          let resumed = !startFile;
 
-          for (let idx = 0; idx < pending.length; idx++) {
+          // 以真实目录为根：列出来的各项是真实路径，相对路径要按同一种写法算。遍历序由 walkFiles 定（深度优先、字典序、
+          // 稳定），故「跳过 startFile 之前的文件」可复现
+          for await (const file of walkFiles(
+            files,
+            info.path,
+            excludePatterns,
+            includePatterns,
+            callCtx.signal,
+            startFile ? startFile.split('/') : [],
+          )) {
             callCtx.signal?.throwIfAborted();
-            const file = pending[idx];
+            const rel = relPathFromRoot(info.path, file);
+            if (!resumed && rel !== startFile) break;
             // 只有续搜的首个文件从 startLine 起；其余文件整篇扫
-            const fileStartLine = idx === 0 && startFile ? startLine : 1;
+            const fileStartLine = resumed ? 1 : startLine;
+            resumed = true;
             // 走到下一个文件必然是上个文件没耗尽预算（耗尽即 truncated 并 break），故跨文件时两者恒 > 0；
             // 首个文件的余量就是入参本身（maxResults 未钳下界，非法负数会让首文件扫一行即截断，与文件模式一致）
             const remainingResults = maxResults - allMatches.length;
@@ -1153,10 +1164,16 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             if (!r.truncated) continue;
             // 文件中途停下：断点落在同一文件。预算恰好在该文件最后一行用完时 nextStartLine
             // 会越过文件末尾，下次从这里续搜只多开一次空文件，不会重复也不会遗漏。
-            const rel = relPathFromRoot(info.path, file);
             next = { file: rel, line: r.nextStartLine, ...(r.slow && { slow: true }) };
             if (r.cutLine !== undefined) cut = { file: rel, line: r.cutLine };
             break;
+          }
+          if (!resumed) {
+            return JSON.stringify({
+              error:
+                `startFile 在该目录下未找到：${startFile}。它须是相对 path 的文件路径（取上次返回的 nextStartFile）；` +
+                '续搜须把 exclude / include 原样重传——文件集一变，断点文件可能已被排除在外。',
+            });
           }
 
           const resume =
@@ -1188,7 +1205,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             path: info.path,
             pattern,
             isDirectory: true,
-            totalFiles: found.length,
             scannedFiles,
             ...(skippedFiles > 0 ? { skippedFiles } : {}),
             ...(startFile ? { startFile, startLine } : {}),
@@ -1291,6 +1307,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         let totalFiles = 0;
         let totalDirs = 0;
         let excluded = 0;
+        let truncated = false;
         const walked = new Set<string>();
 
         // 每列一个目录之前看 signal，停下即抛中止原因（同 file_search 的目录遍历）。同一个目录按真实路径只列一次：指回上层的
@@ -1320,6 +1337,10 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             });
 
           for (let i = 0; i < entries.length; i++) {
+            if (totalDirs + totalFiles === TREE_ENTRIES) {
+              truncated = true;
+              return;
+            }
             const entry = entries[i];
             const isLast = i === entries.length - 1;
             const connector = isLast ? '└── ' : '├── ';
@@ -1341,6 +1362,14 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           tree: lines.join('\n'),
           summary: `${totalDirs} 个目录，${totalFiles} 个文件${excluded ? `（已排除 ${excluded} 个噪声目录）` : ''}`,
           excludedDirs: excluded,
+          ...(truncated
+            ? {
+                truncated: true,
+                advice:
+                  `目录树超过 ${TREE_ENTRIES} 项，只列了前 ${TREE_ENTRIES} 项，后面的没有列出：` +
+                  '用更深一层的 path、更小的 maxDepth，或用 pattern、exclude 缩小范围再看。',
+              }
+            : {}),
         });
       } catch (err) {
         return jsonError(err);

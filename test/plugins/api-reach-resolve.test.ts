@@ -12,7 +12,18 @@ import {
   TIER_TRAITS,
   type TierTraits,
 } from '../../packages/api-reach/src/index.js';
-import { codeOf, DEFAULT_HOME, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import {
+  codeOf,
+  DEFAULT_HOME,
+  LIMITS,
+  LISTS,
+  listsOf,
+  PATHS,
+  PROJECT,
+  reachOf,
+  reachPaths,
+  SESSION_TMP,
+} from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全机档一律放行；其余各档读、写、执行、联网都按档位的
@@ -336,6 +347,26 @@ describe('写：按档位', () => {
     ];
     expectRows(rows, { home: '/u/code/main/libs/sub', gitDirs: [sub] });
     expectRows(rows, { home: '/u/code/main/libs/sub', extraRoots: ['/u/code/main'], gitDirs: [sub, main] });
+  });
+
+  it('Windows 上的子模块（路径用反斜杠写）：同样按它自己的拦，别的子模块照旧整棵拦', async () => {
+    const lists = await listsOf({
+      paths: reachPaths('C:\\Users\\u\\.aalis', 'C:\\aalis'),
+      userHome: 'C:\\Users\\u',
+      platform: 'win32',
+      form: 'source',
+      codeDirs: [],
+    });
+    const main = 'C:\\u\\code\\main\\.git';
+    const sub = `${main}\\modules\\libs\\sub`;
+    const rows: Row[] = [
+      ['对象', write(`${sub}\\objects\\ab\\cd`), NONE, W, A, A, A],
+      ['配置', write(`${sub}\\config`), NONE, G, G, G, A],
+      ['别的子模块', write(`${main}\\modules\\other\\index`), NONE, G, G, G, A],
+    ];
+    const home = 'C:\\u\\code\\main\\libs\\sub';
+    expectRows(rows, { home, gitDirs: [sub], lists });
+    expectRows(rows, { home, extraRoots: ['C:\\u\\code\\main'], gitDirs: [sub, main], lists });
   });
 
   it('清单里自己写的规则管到子模块的 git 目录时照样问', () => {

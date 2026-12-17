@@ -48,9 +48,10 @@ const GRANDCHILD = `${CHILD}::sub2`;
 const OTHER_GROUP = 'onebot:10000:group:20002';
 const GROUP_DIR = 'onebot_10000_group_20001';
 const OTHER_DIR = 'onebot_10000_group_20002';
-/** 目录名撞车的两组会话：只在 `:` 与 `_` 上有区别的，与只差大小写的 */
+/** 目录名撞车的三组会话：只在 `:` 与 `_` 上有区别的，只差大小写的，与只差组合、分解写法的（é 与 e 加组合尖音符） */
 const SAME_DIR = ['zz:a_b', 'zz:a:b'];
 const CASE_ONLY = ['zz:s', 'ZZ:S'];
+const FORM_ONLY = ['zz:\u00e9', 'zz:e\u0301'];
 /** 一份附件的文件名 */
 const FILE = 'x.0123456789abcdef.png';
 
@@ -81,7 +82,7 @@ const SESSIONS = new Map<string, SessionInfo>([
   [OWNER_PRIVATE, storedRoom(OWNER_PRIVATE) as unknown as SessionInfo],
   [WEBUI, session(WEBUI, { createdFrom: 'webui' })],
   [OTHER_GROUP, storedRoom(OTHER_GROUP) as unknown as SessionInfo],
-  ...[...SAME_DIR, ...CASE_ONLY].map(id => [id, session(id, { createdFrom: 'webui' })] as const),
+  ...[...SAME_DIR, ...CASE_ONLY, ...FORM_ONLY].map(id => [id, session(id, { createdFrom: 'webui' })] as const),
 ]);
 
 const sessionTable = {
@@ -156,6 +157,7 @@ describe('目录名有损', () => {
     ['会话 id 只在 `:` 与 `_` 上有区别', SAME_DIR, sessionDirName(SAME_DIR[0])],
     ['只差大小写（大小写不敏感的卷上同一个目录）', CASE_ONLY, sessionDirName(CASE_ONLY[1])],
     ['目录名里的 s 写成 ſ（大小写不敏感的卷上同一个目录）', CASE_ONLY, 'zz_ſ'],
+    ['只差组合、分解写法（这样的卷上同一个目录）', FORM_ONLY, sessionDirName(FORM_ONLY[0])],
   ])('%s：两个会话都算候选，都交还', async (_label, ids, dir) => {
     const found = await attachmentInScope(`attachments:/${dir}/${FILE}`, { sessionId: GROUP }, deps());
     expect([...(found ?? [])].sort()).toEqual([...ids].sort());
@@ -165,6 +167,7 @@ describe('目录名有损', () => {
     ['只在 `:` 与 `_` 上有区别', SAME_DIR[0], sessionDirName(SAME_DIR[0]), [SAME_DIR[1]]],
     ['只差大小写', CASE_ONLY[0], sessionDirName(CASE_ONLY[0]), [CASE_ONLY[1]]],
     ['只差大小写，写成撞上的那个会话的目录名', CASE_ONLY[0], sessionDirName(CASE_ONLY[1]), [CASE_ONLY[1]]],
+    ['只差组合、分解写法', FORM_ONLY[1], sessionDirName(FORM_ONLY[1]), [FORM_ONLY[0]]],
   ])('本会话的目录名与别的会话撞车（%s）：撞上的别的会话也交还，本会话树的不交', async (_label, sessionId, dir, others) => {
     expect(await attachmentInScope(`attachments:/${dir}/${FILE}`, { sessionId }, deps())).toEqual(others);
   });
