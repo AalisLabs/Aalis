@@ -462,11 +462,12 @@ function extractImageRefsFromContent(content: unknown): ForwardImageRef[] {
   return refs;
 }
 
+/** 转发里的一个节点：正文只取节点数据上的 content，适配器交来之前已把各种写法归一成消息段数组 */
 function unpackForwardNode(item: unknown) {
   const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
   const nodeData =
     node.type === 'node' && node.data && typeof node.data === 'object' ? (node.data as Record<string, unknown>) : node;
-  return { node, nodeData, content: nodeData.content ?? node.content ?? nodeData.message ?? node.message };
+  return { node, nodeData, content: nodeData.content };
 }
 
 type ForwardNode = ReturnType<typeof unpackForwardNode>;

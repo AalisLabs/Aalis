@@ -418,7 +418,7 @@ export class MediaServiceImpl implements MediaService {
    */
   async transcribe(
     attachment: MessageAttachment,
-    opts: TranscribeOptions & Pick<TranscribeInput, 'context' | 'sessionId'> = {},
+    opts: TranscribeOptions & Pick<TranscribeInput, 'context'> = {},
   ): Promise<string | undefined> {
     const signal = this.callSignal(opts.signal);
     try {

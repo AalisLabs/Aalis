@@ -4,7 +4,7 @@
 // 职责：
 //   1. 注册 'media' 服务（MediaService），调度 vision/audio/video 处理
 //   2. 内置 LLM-as-Processor adapter：自动把所有 vision/audio LLM 包装为 MediaProcessor
-//   3. 挂 agent:input:before 中间件，归一化 IncomingMessage.attachments 并写描述
+//   3. 挂 agent:input:before 中间件，开始处理 IncomingMessage.attachments 并写描述
 //   4. 视频处理编排：ffmpeg 抽帧 + ASR 抽音轨 → 拼综合描述
 // ============================================================
 

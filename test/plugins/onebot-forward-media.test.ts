@@ -15,7 +15,7 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import type { StoreAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import type { ForwardMediaTask } from '../../packages/plugin-adapter-onebot/src/forward.js';
-import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.js';
+import { expandForward, normalizeForwardNodes } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import type { ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { createForwardExpander } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
@@ -588,6 +588,33 @@ describe('CQ 字符串节点与段数组同一渲染', () => {
     expect(r.fullText).toContain('[不是段] a&b <at id="42">42</at> 看[表情:5]');
     expect(r.fullText).not.toContain('&#91;');
     expect(r.fullText).not.toContain('CQ:');
+  });
+});
+
+// QQ 工具当场取回转发时只读节点数据上的 content（节点是 type 为 node、带 data 对象的读 data，否则读节点本身）
+describe('当场取回的转发节点交出前归一', () => {
+  it('各种写法的正文（CQ 串、纯文字、平铺的 message、认不出的值）在节点数据上都成了消息段数组，嵌套各层一样', () => {
+    const inner = { nickname: '辛', message: '内层[CQ:face,id=2]' };
+    const nested = { type: 'forward', data: { id: 'F-in', content: [inner] } };
+    const nodes = [
+      { type: 'node', data: { nickname: '甲', message: '[CQ:face,id=1]文字' } },
+      { type: 'node', data: { nickname: '乙', content: '纯文字' } },
+      { nickname: '丙', message: [txt('平铺的段'), null] },
+      { nickname: '丁', message: '平铺的串' },
+      { type: 'node', data: { nickname: '戊', content: 42 } },
+      { type: 'node', data: { nickname: '己', content: [nested] } },
+    ];
+    expect(normalizeForwardNodes({ messages: nodes })).toBe(nodes);
+    const dataOf = (n: Record<string, unknown>) => (n.type === 'node' ? n.data : n) as Record<string, unknown>;
+    expect([...nodes, inner].map(n => dataOf(n).content)).toEqual([
+      [{ type: 'face', data: { id: '1' } }, txt('文字')],
+      [txt('纯文字')],
+      [txt('平铺的段')],
+      [txt('平铺的串')],
+      [],
+      [nested],
+      [txt('内层'), { type: 'face', data: { id: '2' } }],
+    ]);
   });
 });
 

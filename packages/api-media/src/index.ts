@@ -246,6 +246,8 @@ export interface TurnImages {
 
 export interface TranscribeOptions {
   language?: string;
+  /** 音频所在的会话：转写的模型调用按它记账（同 {@link TranscribeInput.sessionId}）；不在会话里转写时不填 */
+  sessionId?: string;
   /** 中止信号：调用方不再要结果时下载、转码与转写随之停下 */
   signal?: AbortSignal;
 }
@@ -269,7 +271,7 @@ export interface MediaProcessReport {
 declare module '@aalis/api-events' {
   interface EventMap {
     /**
-     * processMessage 归一后有附件，且后台报告就绪时插件仍在运行，才发送一次该报告。附件识别失败也发，与是否交给 agent 无关。
+     * processMessage 处理的消息有附件，且后台报告就绪时插件仍在运行，才发送一次该报告。附件识别失败也发，与是否交给 agent 无关。
      * 同一个消息对象与它的展开拷贝算一条，前台另起的识图不另发事件。
      */
     'media:processed': [data: { sessionId: string; report: MediaProcessReport }];

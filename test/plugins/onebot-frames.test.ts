@@ -1,6 +1,6 @@
 import { events } from '@aalis/api-events';
 import { sessionAttachments } from '@aalis/api-media';
-import { memory } from '@aalis/api-memory';
+import { type MemoryService, memory } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
 import { type NetworkProvider, network } from '@aalis/api-network';
 import { platform } from '@aalis/api-platform';
@@ -23,6 +23,7 @@ import { drain, type Frame, ok, push, wire } from '../fixtures/onebot-wire.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -266,19 +267,137 @@ describe('补存档', () => {
     expect(await ids()).toEqual(['1', '2']);
   });
 
-  it('补存档没成功之后实时收到并存下的消息不挡住之前的缺口', async () => {
+  /** 等时钟走过存档里最后一条的下一毫秒：连着写时存档的时间戳逐条加一，会跑在时钟前面 */
+  const clockPast = async ({ rows }: Awaited<ReturnType<typeof start>>) => {
+    const last = (await rows()).at(-1)?.timestamp ?? 0;
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(last + 1), { timeout: 5000 });
+  };
+  /** 她在这个群里写下 count 条回复（认停止点每次读 500 条），与前后的消息在时间上分开 */
+  const replies = async (t: Awaited<ReturnType<typeof start>>, count: number) => {
+    await clockPast(t);
+    for (let i = 0; i < count; i++)
+      await t.host.messageArchive.use.saveMessage(room, {
+        role: 'assistant',
+        content: `回复${i}`,
+        timestamp: Date.now(),
+      });
+    await clockPast(t);
+  };
+  const inboundIds = async ({ ids }: Awaited<ReturnType<typeof start>>) => (await ids()).filter(id => id !== undefined);
+
+  it.each([0, 500])('补存档没成功之后实时收到并存下的消息与她之后写下的 %i 条记录都不挡住之前的缺口', async count => {
     let n = 0;
-    const { ids, host, inbox } = await start([incoming(1), incoming(2), incoming(3)], action => {
+    const t = await start([incoming(1), incoming(2), incoming(3), incoming(4)], action => {
       if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
     });
-    push(incoming(3));
-    await drain();
-    await host.messageArchive.use.recordArrival(inbox[0]);
+    // 缺口之后实时收到两条，后一条在前一条入档之后的下一毫秒起才收到：那一刻按第一条算，后一条不挪动它
+    for (const id of [3, 4]) {
+      push(incoming(id));
+      await drain();
+      await t.host.messageArchive.use.recordArrival(t.inbox.at(-1)!);
+      const recorded = Date.now();
+      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(recorded));
+    }
+    await replies(t, count);
     beat(false);
     beat(true);
-    await drain();
+    await vi.waitFor(async () => expect(await inboundIds(t)).toEqual(['1', '2', '3', '4']));
     expect(n).toBe(2);
-    expect(await ids()).toEqual(['1', '2', '3']);
+  });
+
+  it('读存档期间才收到第一条实时消息：她之后写下的记录同样不挡住之前的缺口', async () => {
+    let n = 0;
+    const t = await start([incoming(1), incoming(2), incoming(3)], action => {
+      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
+    });
+    // 下一遍补存档读存档时卡住，期间收到第一条实时消息、她写下 500 条回复
+    const gate = deferred();
+    let reads = 0;
+    const inner = app.bind({ services }).services.use.get(memory) as MemoryService;
+    const getFullHistory = async (...args: Parameters<MemoryService['getFullHistory']>) => {
+      if (++reads === 1) await gate.promise;
+      return inner.getFullHistory(...args);
+    };
+    app.bind({ provide }).provide.use(memory, wrapMemory(inner, { getFullHistory }), { priority: 100 });
+    beat(false);
+    beat(true);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    push(incoming(3));
+    await drain();
+    await t.host.messageArchive.use.recordArrival(t.inbox[0]);
+    await replies(t, 500);
+    gate.resolve();
+    await vi.waitFor(async () => expect(await inboundIds(t)).toEqual(['1', '2', '3']));
+    expect(n).toBe(2);
+  });
+
+  it('补存档没成功之后的缺口：她在那之前写下的记录超过一页，也照样往前找到停止点', async () => {
+    let n = 0;
+    const t = await start([incoming(1), incoming(2), incoming(3)], action => {
+      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
+    });
+    // 断线之前她写下 600 条，缺口之后实时收到 3、在收到的同一毫秒入档：最近 500 条里只有 3 这一条入站
+    await replies(t, 600);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now());
+    push(incoming(3));
+    await drain();
+    await t.host.messageArchive.use.recordArrival(t.inbox[0]);
+    vi.useRealTimers();
+    beat(false);
+    beat(true);
+    await vi.waitFor(async () => expect(await inboundIds(t)).toEqual(['1', '2', '3']));
+    expect(n).toBe(2);
+  });
+
+  it('存档里这个会话一条入站都没有、她的记录有好几页：往前读到头就停，读的条数逐次加倍，不向实现端取历史', async () => {
+    let n = 0;
+    const t = await start([incoming(1), incoming(2)], action => {
+      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
+    });
+    await t.host.memory.use.clearSession(room);
+    await replies(t, 1600);
+    const inner = app.bind({ services }).services.use.get(memory) as MemoryService;
+    const reads: number[] = [];
+    const getFullHistory = async (sessionId: string, limit?: number) => {
+      if (sessionId === room && Number.isFinite(limit)) reads.push(limit!);
+      return inner.getFullHistory(sessionId, limit);
+    };
+    app.bind({ provide }).provide.use(memory, wrapMemory(inner, { getFullHistory }), { priority: 100 });
+    beat(false);
+    beat(true);
+    await vi.waitFor(() => expect(reads).toHaveLength(3));
+    for (let i = 0; i < 10; i++) await drain();
+    expect(reads).toEqual([500, 1000, 2000]);
+    expect(n).toBe(1);
+  });
+
+  it('落盘期间实时收到的两条之间隔着她几百条记录：补进的消息照样按实现端的先后排在它们之间', async () => {
+    let n = 0;
+    const image = { type: 'image', data: { url: 'https://example.invalid/6.png' } };
+    const history = [1, 2, 3, 4, 5].map(id => incoming(id));
+    const t = await start([...history, incoming(6, { message: [image] })], action => {
+      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
+    });
+    // 下一遍补存档落 6 的图时卡住，期间实时收到 3、她写下 600 条回复、再实时收到 5；2 与 4 是要补的
+    const gate = deferred();
+    t.fetchUntrusted.mockImplementationOnce(async () => {
+      await gate.promise;
+      return new Response('abc');
+    });
+    beat(false);
+    beat(true);
+    await vi.waitFor(() => expect(t.fetchUntrusted).toHaveBeenCalled());
+    push(incoming(3));
+    await drain();
+    await t.host.messageArchive.use.recordArrival(t.inbox[0]);
+    await replies(t, 600);
+    push(incoming(5));
+    await drain();
+    await t.host.messageArchive.use.recordArrival(t.inbox[1]);
+    gate.resolve();
+    await vi.waitFor(async () => expect(await inboundIds(t)).toHaveLength(6));
+    expect(await inboundIds(t)).toEqual(['1', '2', '3', '4', '5', '6']);
   });
 
   it('补完了的会话下次断开之前实时收到的照常算停止点', async () => {

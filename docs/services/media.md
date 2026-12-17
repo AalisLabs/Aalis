@@ -80,13 +80,13 @@ export interface MediaProcessor {
 - **`DescribeResult`**：`descriptions`（一次描述交回一段，单元素）。
 - **`TranscribeInput`**：单条 `attachment`，加上 `language?`（ISO 639-1）/ `context?`（仅对 LLM-as-audio 有意义，传统 Whisper 忽略）/ `sessionId?`（音频所在的会话，音频 LLM 把它带进模型请求供记账；不在会话里转写时不填）/ `signal`（中止信号，交给转写前的转码与转写，中止时转写随之停下）。
 - **`TranscribeResult`**：`text`。
-- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` 提供语境，`sessionId` 指定识图和记账的会话。本地视频在 `videoUrl` 传 `file://` 地址）、`TranscribeOptions`（`language`；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
+- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` 提供语境，`sessionId` 指定识图和记账的会话。本地视频在 `videoUrl` 传 `file://` 地址）、`TranscribeOptions`（`language`；`sessionId` 是音频所在的会话，转写按它记账；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
 - **`TurnImages`**：`turnImages` 的结果，`{ wait?, note? }`。交原图时都不给；`wait` 为真是交给主模型的是识图模型写的描述、还没写回这条消息；`note` 是看不了时写给主模型的一行原因。没有图的都不给。
 - **`MediaProcessReport`**：`{ total, successCount, items[] }`，`successCount` 是拿到识别文字的附件数（只留引用的、直通的、没识别出来的不算），`items` 与 `msg.attachments` 等长，每条含 `{kind,cap?,processor?,description?,error?}`。
 
 ### 事件（declaration merging）
 
-`'media:processed': [{ sessionId, report }]`。仅当 `processMessage` 归一后有附件，且后台报告就绪时插件仍在运行，服务才发送一次后台报告。附件识别失败也发，与是否交给 agent 无关。同一个消息对象与它的展开拷贝算一条。前台另起的识图不另发事件。
+`'media:processed': [{ sessionId, report }]`。仅当 `processMessage` 处理的消息有附件，且后台报告就绪时插件仍在运行，服务才发送一次后台报告。附件识别失败也发，与是否交给 agent 无关。同一个消息对象与它的展开拷贝算一条。前台另起的识图不另发事件。
 
 ### 会话附件
 

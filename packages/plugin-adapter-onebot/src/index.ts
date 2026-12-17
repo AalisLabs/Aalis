@@ -14,7 +14,7 @@ import {
   sessionAttachments,
   sessionAttachmentsUri,
 } from '@aalis/api-media';
-import { memory } from '@aalis/api-memory';
+import { memory, readRecent } from '@aalis/api-memory';
 import {
   type ArchiveNoticeOptions,
   type MessageArchiveService,
@@ -510,8 +510,10 @@ const TYPING_INTERVAL = 1000;
 const BACKFILL_PAGE = 20;
 /** 每个房间最多补的条数：断开太久的只补最近这些 */
 const BACKFILL_LIMIT = 100;
-/** 认存档里已有的消息时读这个会话最近的条数 */
+/** 认存档里已有的消息时头一次读的条数：还没读到 liveSince 那一刻之前的入站时加倍再读（见 backfillRoom） */
 const BACKFILL_KNOWN_WINDOW = 500;
+/** 入站记录记下的消息 id，别的记录（她的话、工具调用与结果、通知）没有 */
+const inboundId = (m: Message) => (m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined);
 /** 每个适配器实例记下的消息号上限，实时与补记各自计数 */
 const RECEIVED_IDS_MAX = 5000;
 const messageKey = (sessionId: string, id: string) => `${sessionId}:${id}`;
@@ -2158,11 +2160,11 @@ function runAdapter(caps: Caps): void {
   const received = new Set<string>();
   const backfilled = new Set<string>();
   /**
-   * 还没补完的会话 → 补完之前第一条实时消息收到的时刻（at）与此后收到的条数。存档按写下的时刻记实时消息（api-message-archive：实时
-   * 那条路取此刻，一个会话里按写入先后递增），这些消息都记在 at 之后：at 起记下的入站不算停止点，已入档、不再补。补完时去掉；每个会话
-   * 一项，不随别处收到的消息淘汰
+   * 还没补完的会话 → 补完之前第一条实时消息收到的时刻。存档按写下的时刻记实时消息（api-message-archive：实时那条路取此刻，一个会话
+   * 里按写入先后递增），这些消息都记在这一刻之后：这一刻起记下的入站不算停止点，已入档、不再补（认停止点读到这一刻之前有入站为止，
+   * 见 backfillRoom）。补完时去掉；每个会话一项，不随别处收到的消息淘汰
    */
-  const liveSince = new Map<string, { at: number; count: number }>();
+  const liveSince = new Map<string, number>();
   /** 每个账号最后排入的补存档。停用时等各账号的队尾落定。 */
   const backfills = new Map<string, Promise<void>>();
 
@@ -2213,11 +2215,11 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 补一个房间（会话 sessionId，聊天窗口 room）：从最新往旧向实现端取历史（群 get_group_msg_history，私聊 get_friend_msg_history，
-   * 每页 BACKFILL_PAGE 条，第一页不给起点，之后的从上一页最旧的一条往前），取到已有的消息为止（按消息 id 认：最近
-   * BACKFILL_KNOWN_WINDOW 条里 liveSince 那一刻之前记下的入站），最多 BACKFILL_LIMIT 条，交给存档的 backfillIncoming 按发送时间
-   * 补进历史、标明补进来的，不交给网关。补满了还再往前看一条：有要补的才是更早的没补上（下次连上时补到这次补进的就停，也补不上了），
-   * 交给存档的同时给一条通知，记在补进的最早一条之前；正好补满、再往前就是已有的不给。存档里这个会话一条带消息 id 的入站都没有的
-   * （新建的、清过消息历史的）认不出从哪接，不补。
+   * 每页 BACKFILL_PAGE 条，第一页不给起点，之后的从上一页最旧的一条往前），取到已有的消息为止（按消息 id 认：从存档最近的记录往前
+   * 读到 liveSince 那一刻之前有入站为止，读到的那一刻之前的入站），最多 BACKFILL_LIMIT 条，交给存档的
+   * backfillIncoming 按发送时间补进历史、标明补进来的，不交给网关。补满了还再往前看一条：有要补的才是更早的没补上（下次连上时
+   * 补到这次补进的就停，也补不上了），交给存档的同时给一条通知，记在补进的最早一条之前；正好补满、再往前就是已有的不给。存档里
+   * 这个会话那一刻之前一条带消息 id 的入站都没有的（新建的、清过消息历史的）认不出从哪接，不补。
    * 只看这个账号在这个窗口里的记录：解析出的收件账号、会话类型或目标不符的不当停止点，也不补。跳过：经本实例收到过的
    * （received，经入站那条路交给网关，取历史、落盘期间才收到的也算，不占名额）、存档里那一刻之后记下的入站、她自己发的（她的话由
    * 出站那条路记）、解析不出的与私聊里的入群邀请卡片（同入站）、发送时间无效或晚于此刻的消息。附件经 landAttachments 照收到的消息
@@ -2254,23 +2256,32 @@ function runAdapter(caps: Caps): void {
     const unseen = (id: string) => !received.has(messageKey(sessionId, id)) && !archived.has(id);
     const known = new Map<string, number | undefined>();
     let previousAt = -Infinity;
-    // 实时写入的各条不挤掉断线前的历史窗口。
-    const recentHistory = () =>
-      caps.memory.use.getFullHistory(sessionId, BACKFILL_KNOWN_WINDOW + (liveSince.get(sessionId)?.count ?? 0));
-    const recent = await recentHistory();
-    // 读完再取：读的期间才收到第一条实时消息的，读到的那条（若已写下）也按它算在缺口之后。记忆读回的各条都带时间戳（api-memory 的
-    // storedMessage）
-    const since = liveSince.get(sessionId)?.at ?? Infinity;
-    let remaining = BACKFILL_KNOWN_WINDOW;
+    /** liveSince 那一刻，还没有时为 Infinity */
+    const sinceNow = () => liveSince.get(sessionId) ?? Infinity;
+    /**
+     * 会话最近的记录，按时间升序：头一次读 BACKFILL_KNOWN_WINDOW 条，读到的里面还没有 since 之前的入站、又没读完时，读的条数加倍再读。
+     * 读到的含 since 起写下的全部；她的回复、工具调用与结果、通知再多，也挡不住 since 之前最近的入站。记忆读回的各条都带时间戳
+     * （api-memory 的 storedMessage）
+     */
+    const recentHistory = async (since: number) => {
+      for (let n = BACKFILL_KNOWN_WINDOW; ; n *= 2) {
+        const { messages, exhausted } = await readRecent(caps.memory.use, sessionId, n);
+        if (exhausted || messages.some(m => inboundId(m) != null && m.timestamp! < since)) return messages;
+      }
+    };
+    let since = sinceNow();
+    let recent = await recentHistory(since);
+    // 读完再核：读的期间才收到第一条实时消息的按它的时刻重读，读到的那条（若已写下）算在缺口之后、读到它不停
+    if (since !== sinceNow()) {
+      since = sinceNow();
+      recent = await recentHistory(since);
+    }
     for (let i = recent.length - 1; i >= 0; i--) {
       const m = recent[i];
-      const id = m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined;
-      if (id != null && m.timestamp! >= since) {
-        archived.add(String(id));
-        continue;
-      }
-      if (id != null) known.set(String(id), m.timestamp);
-      if (--remaining === 0) break;
+      const id = inboundId(m);
+      if (id == null) continue;
+      if (m.timestamp! >= since) archived.add(String(id));
+      else known.set(String(id), m.timestamp);
     }
     if (known.size === 0) return true;
     const target = { [group ? 'group_id' : 'user_id']: Number(room.targetId) || room.targetId };
@@ -2414,11 +2425,11 @@ function runAdapter(caps: Caps): void {
         const id = message.messageId!;
         if (unseen(id) && (await upload.handOver(message))) entries.set(id, { message, at });
       }
-      // 取历史和落盘期间也可能有实时消息入档。交接完成后统一按它们的实存时间排后续补记。
+      // 取历史和落盘期间也可能有实时消息入档：交接完成后按这时的 liveSince 读，那一刻起写下的都读得到，后续补记统一按它们的实存时间排
       const liveAt = new Map<string, number>();
       if (entries.size && order.some(id => !unseen(id))) {
-        for (const m of await recentHistory()) {
-          const id = m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined;
+        for (const m of await recentHistory(sinceNow())) {
+          const id = inboundId(m);
           if (id != null && m.timestamp !== undefined) liveAt.set(String(id), m.timestamp);
         }
       }
@@ -2724,9 +2735,7 @@ function runAdapter(caps: Caps): void {
       if (backfilled.has(key) || !rememberId(received, key)) return;
       // 列出会话后才新建的群和私聊没有待补缺口，实时入站照常算停止点
       if ((sessionType === 'group' || sessionType === 'private') && state.backfill.pending?.has(sessionId) !== false) {
-        const entry = liveSince.get(sessionId);
-        if (entry) entry.count++;
-        else liveSince.set(sessionId, { at: Date.now(), count: 1 });
+        if (!liveSince.has(sessionId)) liveSince.set(sessionId, Date.now());
       }
     }
     // 交之前的查询按收件时的账号发（见 ask）
@@ -3408,7 +3417,8 @@ function runAdapter(caps: Caps): void {
       await next();
     } finally {
       typing.abort();
-      typingSessions.delete(key);
+      // 同一窗口后开始的一轮（会话删了、对方再发消息开的）换上的是它自己的，留给它
+      if (typingSessions.get(key) === typing) typingSessions.delete(key);
     }
   });
 

@@ -591,6 +591,8 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot：私聊里一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮发出回复时「正在输入」照常停下。原先旧一轮收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到这一轮结束。
+- @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
 - create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），取成熟度不低于所给档（alpha < beta < rc < 正式版）、按 semver 最高的那一版，预发布号的第一段认不出的不取；别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。原先按脚手架自己的版本号定：预发布版的脚手架（`npm create aalis@beta`）另查 `beta` 标签，rc 与 alpha 都不认。
 - @aalis/plugin-webui-server、@aalis/plugin-webui-client、@aalis/api-webui：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」取 `latest` 标签指的那一版，带不带预发布号都取，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版与按版本装、更新时的核对都照这一条；版本表列出 rc 版，`GET /api/marketplace/versions` 每一版的 `channel` 多了 `rc`。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到。
 - @aalis/cli、@aalis/plugin-webui-client：终端客户端的类型关键词改成 `aalis-interface`，与网页前端同归市场的一类，这一类的名字由「前端界面」改成「客户端」：市场里搜得到、装得上、卸得掉、更新得了它，系统组件里不再列它。原先关键词是 `aalis-runtime`，市场把它当工具链，只在系统组件里能更新。
@@ -645,7 +647,7 @@
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：`GET /api/marketplace/updates` 的每一项多一个 `category`（类别，与市场列表上的一致）。插件市场的「更新全部」按它判断，清单里有内核包 `@aalis/kernel` 时确认框也写明更新后整个应用重启、新版本启动失败会自动回滚，原先只认 `@aalis/core`、`@aalis/runtime`、`@aalis/cli` 三个包名。
 - @aalis/plugin-checkpoint、@aalis/plugin-storage-local、@aalis/api-checkpoint：这一轮经本机文件视图删掉的符号链接，回滚时不写回，在 `errors` 里写明这是链接、回滚不恢复、要的话手动建回，原先在原处写回一份内容与链接所指相同的普通文件并报已恢复；移走的链接回滚时照常原路移回，移不回时报原因，原先在原处写回一份普通文件。这两种改动与删掉、移走目录一样不留备份，牵涉它们时不能从某一轮连文件回滚到会话末尾。`beforeMutate` 加可选参数 `symlink`：删除、移动的是符号链接本身时为 `true`，本机文件视图照此交。
 - @aalis/plugin-session-server：订阅时在跑的一轮已长过往前找开头的上限（缺省一页时 808 条存档消息），快照只给这一轮在页首之后的条目，之前的部分由往前翻的一页给出；原先快照给出整轮，这一轮结束之后往前翻，它开头的提问、说的话、思考与工具卡又出现一遍。按读到的切页时页首不再落在调用在更早处的工具结果上，这些结果随它们的调用留在往前翻的一页，工具卡带着结果。
-- @aalis/plugin-adapter-onebot：补存档认停止点与跳过已入档的消息不再随记下的消息条数失效：还没补完的会话记下它收到第一条实时消息的时刻，存档里这一刻起记下的入站不算停止点，取历史取到它们时跳过、不再补。原先这两样按全实例最近 5000 条消息记，别处收到的消息多了，没补完的群里实时收到、已入档的消息会再补一份，或被当成停止点、断线期间漏掉的消息之后再也补不上。
+- @aalis/plugin-adapter-onebot：补存档认停止点与跳过已入档的消息不再随记下的消息条数失效：还没补完的会话记下它收到第一条实时消息的时刻，存档里这一刻起记下的入站不算停止点，取历史取到它们时跳过、不再补；认停止点从存档最近的记录往前读，读到这一刻之前有入站为止（头一次读 500 条，没读到就加倍再读），她的回复、工具调用与结果、通知再多也挡不住。原先这两样按全实例最近 5000 条消息记，别处收到的消息多了，没补完的群里实时收到、已入档的消息会再补一份，或被当成停止点、断线期间漏掉的消息之后再也补不上；认停止点也只看最近 500 条记录（另加这一刻起收到的实时消息条数），她在断线之前或这一刻之后写下的记录写满了就认不出从哪接、把会话记成补完，漏掉的同样再也补不上。
 - @aalis/plugin-adapter-onebot：截掉被引消息里更深的引用时，保留它自己带的多行文件描述（文件读取写的文件引用加说明或正文），原先这段描述随截掉的引用一起丢了。
 - @aalis/plugin-adapter-onebot：停用开始之后连接上再收到的消息、通知与申请不收，停用只等之前收下的交完。原先这期间收到的也排进来、等它们交完，群里一直有新消息时停用落不定，直到宿主的停机上限。
 - @aalis/plugin-publish-review：浏览器上传页的作品名输入框按作品名规则即时校验。原先输入框的 `pattern` 按网页规范的编法（v 标志）编不出，浏览器不按它校验，不合规的作品名要等提交后才被拒。
@@ -3158,8 +3160,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 识别途中附件列表变了，描述跟着附件写回
 
-- @aalis/plugin-media：`processMessage` 写回时，把这条消息此刻的附件逐个按 `data` 对上这次处理的附件（同一个 `data` 出现几次的按先后一一对上），描述位、识别出的描述、落盘的地址（`ref`）与补上的 `mimeType` 写到对上的那一个身上；识别途中被输入阶段的中间件删掉的、新加的与换了 `data` 的不写，描述位与写回时的附件一样长。原先按下标对齐：中间件增、删或换了附件的顺序时，描述写到别的附件上，存档补上的描述随之错位。
-- @aalis/api-media：`processMessage` 的说明写明写回按 `data` 对上。
+- @aalis/plugin-media：`processMessage` 写回时，把这条消息此刻的附件逐个按种类与 `data` 对上这次处理的附件（种类与 `data` 都相同的出现几次按先后一一对上），描述位、识别出的描述与落盘的地址（`ref`）写到对上的那一个身上；识别途中被输入阶段的中间件删掉的、新加的与换了种类或 `data` 的不写，描述位与写回时的附件一样长。原先按下标对齐：中间件增、删或换了附件的顺序时，描述写到别的附件上，存档补上的描述随之错位。
+- @aalis/api-media：`processMessage` 的说明写明写回按种类与 `data` 对上。
 
 ### 会话附件服务不再一直记着没有附件的会话目录
 
