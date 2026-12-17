@@ -80,15 +80,6 @@ export interface SecretProvider {
   watch?(onChange: (next: Record<string, unknown>) => void): () => void;
 }
 
-/**
- * 宿主持有的配置文档。读写方法与插件经 host-config 看到的同名，但读法交出文档里的活对象（插件拿到的是复制品），写方法
- * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不通知订阅方（要通知另调 `changed`）；落盘、外部变更监听与密钥的换算只给宿主：
- * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同各键的说明，见 config-notes.ts 的 describeConfig），兑现值
- * 见 {@link Persisted}，失败原样以拒绝传出；保存一个接一个做，上一次落定才开始下一次，前一次失败不挡后一次。插件拿到的 `save()` 由
- * host-config.ts 的 installHostConfig 包上说明、日志与「拒绝已处理」，
- * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
- * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
- */
 /** `persist` 的兑现值 */
 export interface Persisted {
   /** 文档是否交给了 provider 落盘（provider 不提供 save 时为 false） */
@@ -100,6 +91,15 @@ export interface Persisted {
   readonly orphansKept?: { readonly keys: readonly string[]; readonly error: unknown };
 }
 
+/**
+ * 宿主持有的配置文档。读写方法与插件经 host-config 看到的同名，但读法交出文档里的活对象（插件拿到的是复制品），写方法
+ * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不通知订阅方（要通知另调 `changed`）；落盘、外部变更监听与密钥的换算只给宿主：
+ * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同各键的说明，见 config-notes.ts 的 describeConfig），兑现值
+ * 见 {@link Persisted}，失败原样以拒绝传出；保存一个接一个做，上一次落定才开始下一次，前一次失败不挡后一次。插件拿到的 `save()` 由
+ * host-config.ts 的 installHostConfig 包上说明、日志与「拒绝已处理」，
+ * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
+ * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
+ */
 export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfig' | 'watch' | 'danglingSecrets'> {
   /**
    * 原段里的引用缺省记成待删：落盘之后没人引用的键从密钥存储里删掉。`keepSecrets` 为 true 时不记，被这次写入去掉的引用

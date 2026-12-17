@@ -15,7 +15,7 @@
 // - 宿主政策（@aalis/core 的 config-sync）：按 schema 裁剪未知字段、校验告警
 //
 // 给人看的文字（表单的 label 与说明、校验原因、配置错误）是 @aalis/schema-i18n 的文字对象，由出口按读者语言渲染。
-// 运行时只依赖同样零依赖的 @aalis/schema-i18n；对 @aalis/kernel 仅有 type-only 锚点 import（编译后擦除）。
+// 只依赖同样零依赖的 @aalis/schema-i18n。
 // ============================================================
 
 import { isTextRef, type TextRef, withText } from '@aalis/schema-i18n';
