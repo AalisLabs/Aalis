@@ -94,7 +94,7 @@ export function buildRespawnCommand(
   return { exec: exec ?? process.execPath, args: [...execArgv, ...rest] };
 }
 
-/** 只受理一次：重启期间再来的请求记一句、忽略 */
+/** 只受理一次：头一次调用之后再来的请求记一句、忽略 */
 function once(tag: string, restart: RestartStrategy['restart']): RestartStrategy {
   let restarting = false;
   return {
@@ -195,7 +195,7 @@ export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' 
  * 结束：宿主的停机等策略返回再退出，重装途中退出的话工程停在「声明旧版、装着新版」的状态。带回滚凭据而被打断时记一条
  * 说明：更新留在盘上，没有新进程替它验证。
  *
- * **只受理一次**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程。
+ * **只受理一次**：头一次调用起，之后的调用一律忽略；头一次被停机打断、已经返回的也一样，那时应用已经停了。
  * 经 host-restart 服务来的请求在 core 那里已经只受理一次；策略也可以
  * 不经它单独使用，所以这里自己再挡：不设防会 spawn 出两个 detached 子进程——非独占端口的部署
  * （如 onebot 反向 WS）两个都能活，每条消息回两遍，而它们自成进程组，Ctrl+C 打不到。
@@ -292,11 +292,8 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
 
       if (outcome === 'interrupted') return interrupted();
       if (outcome !== 'died') {
-        try {
-          child.disconnect();
-        } catch {
-          /* 通道可能已关，忽略 */
-        }
+        // 通道已关时 Node 把 ERR_IPC_DISCONNECTED 交给上面的 'error' 监听，不在这里抛
+        child.disconnect();
         await reportReady();
         process.exit(0);
       }

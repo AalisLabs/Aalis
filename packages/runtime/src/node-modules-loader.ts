@@ -227,10 +227,10 @@ export const HOST_CORE_DIR: string | undefined = (() => {
  * 的 importDefinition）逐插件接住并记 error，其余插件照常加载。两加载器共用。
  *
  * @param hostCoreDir 宿主那份 core 的包目录（realpath）；undefined 时跳过
- * @param pluginDir 插件包目录，即两加载器 discover 写进描述符的 `metadata.dir`；缺失时跳过
+ * @param pluginDir 插件包目录，即两加载器 discover 写进描述符的 `metadata.dir`
  */
-function assertSameCore(hostCoreDir: string | undefined, pluginDir: unknown, pluginName: string): void {
-  if (!hostCoreDir || typeof pluginDir !== 'string') return;
+function assertSameCore(hostCoreDir: string | undefined, pluginDir: string, pluginName: string): void {
+  if (!hostCoreDir) return;
   const theirs = packageDirFrom(pluginDir, '@aalis/core');
   if (!theirs || theirs === hostCoreDir) return;
   const version = (dir: string) => String(readManifest(dir)?.version ?? '版本未知');
@@ -313,9 +313,9 @@ export async function importPluginDefinition(
   logger: Logger,
   fresh: boolean,
 ): Promise<PluginDefinition | null> {
-  const dir = desc.metadata?.dir;
+  const dir = desc.metadata?.dir as string;
   assertSameCore(hostCoreDir, dir, desc.name);
-  const url = fresh ? freshEntry(desc.source, dir as string) : pathToFileURL(desc.source).href;
+  const url = fresh ? freshEntry(desc.source, dir) : pathToFileURL(desc.source).href;
   const def = pluginDefinitionOf(await import(url));
   if (!def) {
     logger.warn(

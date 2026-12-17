@@ -72,13 +72,14 @@ describe('acquireInstanceLock', () => {
     const r = acquireInstanceLock(run, { probe: probe({ [SELF]: 'start-self' }) });
     if (!r.ok) throw new Error('应取到锁');
     expect(files()).toEqual(['instance.1.lock']);
-    expect(JSON.parse(readFileSync(r.lock.file, 'utf-8'))).toEqual({
+    const file = join(run, 'instance.1.lock');
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toEqual({
       pid: SELF,
       startId: 'start-self',
       bootId: BOOT,
       handoffHash: sha256(r.lock.handoffToken),
     });
-    expect(statSync(r.lock.file).mode & 0o777).toBe(0o600);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
     r.lock.release();
     r.lock.release();
     expect(files()).toEqual([]);
@@ -303,7 +304,7 @@ describe('acquireInstanceLock', () => {
     if (!r.ok) throw new Error('应取到锁');
     // 交接后被清掉、run/ 清空，别的实例重新取到同一个代号
     const other = JSON.stringify(holder({ pid: 400 }));
-    writeFileSync(r.lock.file, other);
+    writeLock(1, other);
     r.lock.release();
     expect(readFileSync(join(run, 'instance.1.lock'), 'utf-8')).toBe(other);
   });

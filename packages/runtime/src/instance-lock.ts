@@ -130,8 +130,6 @@ export const nodeProcessProbe: ProcessProbe = {
 };
 
 interface InstanceLock {
-  /** 本进程持有的锁文件 */
-  readonly file: string;
   /** 交接令牌：respawn 时经环境变量交给新进程 */
   readonly handoffToken: string;
   /** 删掉本进程的锁文件：只在它仍是本进程那份时删（交接后可能已被清掉，同名的也可能是别的实例的）；靠内容比对，重复调用不会误删 */
@@ -261,7 +259,6 @@ export function acquireInstanceLock(
       return {
         ok: true,
         lock: {
-          file,
           handoffToken: token,
           release() {
             try {
