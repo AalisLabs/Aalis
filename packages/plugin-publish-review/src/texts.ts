@@ -68,9 +68,7 @@ const SOURCE = {
   cancelling: '正在取消…',
   cancelled: '已取消',
   targetChanged: '目的地或版本已变化，请重新核对',
-  beginFailed: '无法开始上传',
   sent: '已传送 {done, number}/{total, number} 个文件',
-  publishDone: '发布完成',
 } as const;
 export type Source = typeof SOURCE;
 

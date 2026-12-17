@@ -73,7 +73,7 @@ export default definePlugin({
 | 事件 | 说明 |
 |---|---|
 | `scheduler:job:start` | 定时任务开始执行 |
-| `scheduler:job:done` | 定时任务执行完成 |
+| `scheduler:job:done` | 定时任务的消息已交出：投递发出即走，不等回复，回复成没成从这里看不到 |
 
 ## 工作方式
 

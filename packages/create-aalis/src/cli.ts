@@ -532,11 +532,7 @@ const MIN_NODE = '24.15.0';
 
 /** 当前 Node（`process.version`，如 v24.15.0）够不够新；不够时写明需要的版本、当前版本与文档站升级一节的地址。 */
 export function checkNodeVersion(current: string): ValidationResult {
-  const have = current.slice(1).split('.').map(Number);
-  const need = MIN_NODE.split('.').map(Number);
-  // 逐段按数字比较，第一个不同的段定高低
-  const at = need.findIndex((n, i) => have[i] !== n);
-  if (at === -1 || have[at] > need[at]) return { ok: true };
+  if (compareVersions(current.slice(1), MIN_NODE)! >= 0) return { ok: true };
   return {
     ok: false,
     error: textLines([
@@ -1020,7 +1016,8 @@ const INSTALL_FAILURES: Array<{
     },
   },
   {
-    match: /\bERESOLVE\b/,
+    // peer 警告也可能带 ERESOLVE，只有失败码能确认冲突
+    match: /^npm (?:error|ERR!) code ERESOLVE$/m,
     explain: () => [t('peerReason'), t('peerFix')],
   },
   {

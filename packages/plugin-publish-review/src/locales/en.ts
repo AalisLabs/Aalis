@@ -64,7 +64,5 @@ export default defineLocale<Source>()({
   cancelling: 'Cancelling…',
   cancelled: 'Cancelled',
   targetChanged: 'The destination or version changed; check again',
-  beginFailed: 'Could not start the upload',
   sent: 'Sent {done, number}/{total, number} files',
-  publishDone: 'Published',
 });

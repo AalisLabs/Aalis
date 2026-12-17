@@ -131,7 +131,6 @@ async function publish() {
       name: workName,
       version: fresh.work?.version ?? '',
     });
-    if (!uploadId) throw new Error(frame.t('beginFailed'));
     const id = uploadId;
     let done = 0;
     for (const { file, path } of files) {
@@ -155,7 +154,7 @@ async function publish() {
       version: fresh.work?.version ?? '',
     });
     uploadId = null;
-    status(result || frame.t('publishDone'));
+    status(result);
     await inspect();
   } catch (error) {
     if (uploadId) {

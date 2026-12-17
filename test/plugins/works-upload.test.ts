@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { LIMITS, type WorksSite } from '../../packages/api-publish/src/index.js';
+import { LIMITS, WORK_NAME, type WorksSite } from '../../packages/api-publish/src/index.js';
 import type { BoundWebui } from '../../packages/api-webui/src/index.js';
 import type { ProviderEntry } from '../../packages/core/src/index.js';
 import { t } from '../../packages/plugin-publish-review/src/texts.js';
@@ -76,6 +76,18 @@ describe('浏览器上传页', () => {
     const keys = [...used(/frame\.t\('([^']+)'/g, script), ...used(/data-t="([^"]+)"/g, read('index.html'))];
     expect(keys.length).toBeGreaterThan(0);
     expect(keys.filter(key => !(key in t.source))).toEqual([]);
+  });
+
+  it('作品名输入框的 pattern 按网页规范的编法（整串匹配、v 标志）编得出，收与拒都与契约的作品名规则相同', () => {
+    const html = readFileSync(
+      new URL('../../packages/plugin-publish-review/webui/index.html', import.meta.url),
+      'utf8',
+    );
+    const pattern = html.match(/<input id="name" pattern="([^"]+)"/)?.[1];
+    expect(pattern).toBeDefined();
+    const input = new RegExp(`^(?:${pattern})$`, 'v');
+    for (const name of ['demo', 'a', 'a-b', '0', 'a'.repeat(28), '-a', 'a-', 'A', 'a_b', 'a'.repeat(29), ''])
+      expect(input.test(name), name).toBe(WORK_NAME.test(name));
   });
 
   it('上传页列出所有目的地，查询、开始与发布按相同规则校验目标字段', () => {

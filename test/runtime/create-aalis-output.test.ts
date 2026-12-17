@@ -274,10 +274,11 @@ describe('npm install 失败的修法', () => {
       'PUPPETEER_CHROME_DOWNLOAD_BASE_URL',
     ],
     ['peer', 'npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree', '/issues'],
+    ['peer', 'npm ERR! code ERESOLVE\nnpm ERR! ERESOLVE could not resolve', '/issues'],
   ];
 
-  it.each(cases)('%s：认出类别（与插件市场相同），给出这一类的修法、重试命令与日志位置', (kind, stderr, advice) => {
-    const output = `npm warn deprecated x@1.0.0\n${stderr}\n${logLine}\n`;
+  it.each(cases)('%s：认出类别，告警不算（同插件市场），给出修法、重试命令与日志位置', (kind, stderr, advice) => {
+    const output = `npm warn deprecated x@1.0.0\nnpm warn ERESOLVE overriding peer dependency\n${stderr}\n${logLine}\n`;
     const report = describeInstallFailure(output, 'my-bot');
     expect(linesOf(report)?.[0]).toMatchObject({ params: { reason: { key: `${kind}Reason` } } });
     expect(describeNpmFailure(output).key).toBe(`npm${kind[0].toUpperCase()}${kind.slice(1)}`);

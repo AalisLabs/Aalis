@@ -121,6 +121,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     const { input, output } = this.deps;
     this.running = true;
     // 1049h: 进入备用屏 / 25l: 隐藏光标 / 1007h: alternate scroll——支持它的终端会把滚轮翻译成方向键，落到键盘滚动路径上。
+    // 2004h: 括号粘贴——终端用起止标记包住粘贴的整段，按一段文字收，其中的回车不当成发送。
     // 不开启鼠标上报：终端保持原生的文本选择与复制
     output.write('\x1b[?1049h\x1b[?25l\x1b[?1007h\x1b[?2004h');
     output.write('\x1b[2J\x1b[H');
