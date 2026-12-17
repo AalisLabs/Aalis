@@ -1,5 +1,11 @@
 # Changelog
 
+- @aalis/plugin-webui-server：换了登录口令之后，换之前已放行、还在等请求体或排在换口令的队里的请求不再执行，回 401，带着旧口令拿不到新口令。排在别的口令变更之后的换新与改成固定，轮到时带的口令已被换掉的同样回 401，原先排在改成固定之后的换新回 409。
+- @aalis/plugin-webui-server：停用、重载或停机开始之后才轮到的换新与改成固定回 503、不做。运行文件等进行中的口令变更做完再删，停完之后不再留在盘上；原先停机时还在做或还在等请求体的那次换口令会把它写回来。
+- @aalis/plugin-webui-server：`access.txt` 里的一键登录链接与 `autoOpen` 打开的地址把口令按 URL 编码，含 `+`、`#`、`&`、`%` 的固定口令照样登录得了，原先回登录页并计一次登录失败。
+- @aalis/plugin-prompt-budget：`prompt_budget_info` 查别的会话时按会话管理的跨会话规则判，范围外的要确认，判不出来历的拒绝；原先任何会话都查得到。查当前会话不变。
+- @aalis/api-webui、@aalis/plugin-webui-server（破坏性）：`POST /api/auth/login` 的回执与 `GET /api/auth/status` 去掉 `identity`，`LoginResponse` 删掉，登录回执是 `OkResponse`。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批对象去掉恒为 `'tool'` 的 `target`。
 - @aalis/plugin-media 逐张处理交给主模型的图片。网址图片超限或取不到时，其余图片照常交付，当前回合继续。服务在开始识别时取下附件清单，后台写回保留展开拷贝继承的前台描述。
 - @aalis/plugin-media 识别有落盘别名的网址视频时优先读落盘文件，读不到时从网址取视频，本次描述不进缓存。只转写音轨时服务跳过抽帧。
 - @aalis/plugin-media 清理编号含 `#` 或 `%` 的会话时，服务删除该会话目录下的描述，并阻止清理前开始的识别写回这些条目。

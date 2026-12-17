@@ -15,6 +15,7 @@ import media from '../../packages/plugin-media/src/index.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import promptBudget from '../../packages/plugin-prompt-budget/src/index.js';
 import publishReview from '../../packages/plugin-publish-review/src/index.js';
 import scheduler from '../../packages/plugin-scheduler/src/index.js';
 import skills from '../../packages/plugin-skills/src/index.js';
@@ -444,6 +445,7 @@ describe('声明了 touches 的工具', () => {
       fileReader: await touchesOf(fileReader),
       publishReview: await touchesOf(publishReview, {}, worksHost),
       scheduler: await touchesOf(scheduler),
+      promptBudget: await touchesOf(promptBudget),
     }).toEqual({
       system: {
         cd: read,
@@ -546,6 +548,7 @@ describe('声明了 touches 的工具', () => {
         scheduler_remove_job: ['job:operate'],
         scheduler_resume_job: ['job:operate'],
       },
+      promptBudget: { prompt_budget_info: session },
     });
   });
 });

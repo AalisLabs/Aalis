@@ -154,13 +154,13 @@ async function run(
 }
 
 describe('单 token 登录', () => {
-  it('token 登录 → identify 解析为 webui:console，认证后请求放行', async () => {
+  it('token 登录：带上登录 cookie，带着它的请求放行', async () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
     expect(res.statusCode).toBe(200);
-    expect(res.jsonBody).toMatchObject({ ok: true, identity: { platform: 'webui', userId: 'console' } });
+    expect(res.jsonBody).toEqual({ ok: true });
     const cookie = extractCookie(res, COOKIE_NAME);
-    expect(auth.identify({ headers: { cookie } })).toEqual({ platform: 'webui', userId: 'console' });
+    expect(auth.authed({ headers: { cookie } })).toBe(true);
     expect((await run(auth, makeReq({ path: '/api/plugins', cookie }))).nexted).toBe(true);
   });
 
@@ -183,17 +183,15 @@ describe('单 token 登录', () => {
     expect(logs.res.redirectTo).toBe('/health/logs?level=error&plugin=%40x%2Fp%3A2&text=a+b');
   });
 
-  it('注销清除 token：identify 回到 undefined', async () => {
+  it('注销：清掉登录 cookie（带端口的那个名字）', async () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
     const logout = await run(
       auth,
       makeReq({ path: '/api/auth/logout', method: 'POST', cookie: extractCookie(res, COOKIE_NAME) }),
     );
-    // 注销返回清空 cookie 头（清的是带端口的那个名字）；之后无 cookie 的请求 identify 为 undefined
     expect(logout.res.jsonBody).toMatchObject({ ok: true });
-    expect(extractCookie(logout.res, COOKIE_NAME)).toBe(`${COOKIE_NAME}=`);
-    expect(auth.identify({ headers: {} })).toBeUndefined();
+    expect(logout.res.headers['Set-Cookie']).toBe(`${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
   });
 });
 
@@ -209,9 +207,7 @@ describe('跨站的请求', () => {
         const { res, nexted } = await run(auth, makeReq({ ...request, cookie, headers }));
         expect([nexted, res.statusCode], `${site} ${request.path}`).toEqual([accepted, accepted ? 200 : 401]);
       }
-      expect(auth.identify({ headers: { cookie, ...headers } }), `${site} 身份`).toEqual(
-        accepted ? { platform: 'webui', userId: 'console' } : undefined,
-      );
+      expect(auth.authed({ headers: { cookie, ...headers } }), `${site} 升级`).toBe(accepted);
     }
   });
 });
@@ -225,9 +221,9 @@ describe('cookie 名', () => {
     expect([a.cookie, b.cookie]).toEqual([`aalis_webui_token_3000=${TOKEN}`, 'aalis_webui_token_3001=other-token']);
     // cookie 不分端口：浏览器给两个实例带的是同一组
     const jar = `${a.cookie}; ${b.cookie}`;
-    expect(a.identify({ headers: { cookie: jar } })).toBeDefined();
-    expect(b.identify({ headers: { cookie: jar } })).toBeDefined();
-    expect(a.identify({ headers: { cookie: b.cookie } })).toBeUndefined();
+    expect(a.authed({ headers: { cookie: jar } })).toBe(true);
+    expect(b.authed({ headers: { cookie: jar } })).toBe(true);
+    expect(a.authed({ headers: { cookie: b.cookie } })).toBe(false);
   });
 
   it('端口在开始监听之后才问：建认证时不问，配成 0 时用系统挑的那个', () => {
@@ -250,7 +246,7 @@ describe('token 比较', () => {
     ] as const) {
       const auth = makeAuth();
       compare.mockClear();
-      expect(auth.identify({ headers: { cookie: `${COOKIE_NAME}=${given}` } }) !== undefined).toBe(ok);
+      expect(auth.authed({ headers: { cookie: `${COOKIE_NAME}=${given}` } })).toBe(ok);
       const viaQuery = await run(auth, makeReq({ path: '/', query: { token: given } }));
       expect(viaQuery.res.redirectTo === '/').toBe(ok);
       const viaLogin = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: given } }));
@@ -323,6 +319,23 @@ describe('登录失败限速', () => {
     // 从零数满 10 次才拒
     for (let i = 0; i < 10; i++) expect((await login(auth, 'wrong')).res.statusCode).toBe(401);
     expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
+  });
+
+  it('登录接口给的 token 不是字符串：回 401，照样计失败', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const auth = makeAuth();
+    for (let i = 0; i < 10; i++) expect((await login(auth, 123 as never)).res.statusCode).toBe(401);
+    expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
+  });
+
+  it('地址里的 token 为空：按没带 token 往下走，不比对、不计失败', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const auth = makeAuth();
+    for (let i = 0; i < 10; i++) {
+      const r = await viaQuery(auth, '');
+      expect([r.res.statusCode, r.res.htmlBody?.includes('<p class="note">')]).toEqual([401, false]);
+    }
+    expect((await login(auth, TOKEN)).res.statusCode).toBe(200);
   });
 
   it('别的站点打开的 ?token= 不比对、不计失败；之后正确的 token 照常登录', async () => {
@@ -469,14 +482,14 @@ describe('未认证拦截', () => {
     expect(new Set([...style.matchAll(/border-radius:([^;}]+)/g)].map(m => m[1]))).toEqual(new Set(['4px']));
   });
 
-  it('status 端点：匿名 authed=false；token 登录后含 console 身份', async () => {
+  it('status 端点：匿名 authed=false；token 登录后 authed=true', async () => {
     const auth = makeAuth();
     const anon = await run(auth, makeReq({ path: '/api/auth/status' }));
-    expect(anon.res.jsonBody).toMatchObject({ authed: false });
+    expect(anon.res.jsonBody).toEqual({ authed: false });
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
     const cookie = extractCookie(res, COOKIE_NAME);
     const authed = await run(auth, makeReq({ path: '/api/auth/status', cookie }));
-    expect(authed.res.jsonBody).toMatchObject({ authed: true, identity: { userId: 'console' } });
+    expect(authed.res.jsonBody).toEqual({ authed: true });
   });
 });
 

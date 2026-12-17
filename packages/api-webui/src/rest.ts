@@ -13,7 +13,6 @@
 // 写的是服务端交出的形状，文字可以是文字对象（schema-i18n 的 TextRef），发出前一律渲染成字符串：线上的形状是 Localized<…>，
 // 路由的见 WebuiRestResponse。
 
-import type { UserIdentity } from '@aalis/api-authority';
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type { InstallResult, UninstallOptions, UpdateResult, UpdateTarget } from '@aalis/api-package-manager';
 import type { PlatformConnection } from '@aalis/api-platform';
@@ -53,14 +52,8 @@ export interface LoginRequest {
   token: string;
 }
 
-export interface LoginResponse extends OkResponse {
-  identity: UserIdentity;
-}
-
 export interface AuthStatusResponse {
   authed: boolean;
-  /** 登录了才有 */
-  identity?: UserIdentity;
 }
 
 /**
@@ -517,7 +510,7 @@ export interface I18nMessagesResponse {
 
 /** 回 JSON 的路由 */
 export interface WebuiRestRoutes {
-  'POST /api/auth/login': { body: LoginRequest; response: LoginResponse };
+  'POST /api/auth/login': { body: LoginRequest; response: OkResponse };
   'GET /api/auth/status': { response: AuthStatusResponse };
   'POST /api/auth/logout': { response: OkResponse };
   /** 看口令（要登录） */

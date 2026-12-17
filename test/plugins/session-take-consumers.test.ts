@@ -42,19 +42,18 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取。工具把这次要取的目标的判定经工具调用上下文的
 // approveFor 交出、照它的结论（门槛与出卡由守卫判，见 actor-approvals.test.ts；这里的 approveFor 记下交来的判定，有拒的回第一个
-// 拒的）；只看范围的（被动注入、recent_messages）把范围外的当不许。范围按夹具设成同平台，另有几条只把取的一方或只把目标的
-// 本会话层设成本会话：范围按取的一方判。
+// 拒的）。范围按夹具设成同平台，另有几条只把取的一方或只把目标的本会话层的两项范围设成一项不勾：范围按取的一方判。
 // - 读历史的两个工具都经会话历史服务的 getHistory 交目标会话的判定；拒绝时服务回 { error: 原因 }，session_get_history 照交，
 //   onebot_get_session_history 报错；还没有会话的报错
 // - onebot_get_msg 取到的消息按它所在的窗口找会话交判定；判不出对端的（她自己发的私聊消息）、那个窗口还没有会话的按判不出拒绝
-// - onebot_recall_self 交指定的目标会话的读与操作两项判定（操作只有本会话在范围内），不放行时在读发出记录之前报错：报错里没有
+// - onebot_recall_self 交指定的目标会话的读与操作两项判定（别的场所的操作都在范围外），不放行时在读发出记录之前报错：报错里没有
 //   她在那里说的话，也不撤回；指定的群或人还没有会话时同样报错
 // - onebot_get_essence_msg_list 与 onebot_get_group_notice 交目标群的会话的判定（没写 group_id 时是当前群），过了才向实现端取；
 //   那个群还没有会话的报错，不取
 // - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
 //   id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
-// - 跨会话历史与向量召回：两种被动注入同一种判法，只取在范围内的；recent_messages 与 memory_recall 按条过滤。查询超取后逐条
-//   过规则，被拒的再多也不占名额
+// - 跨会话历史与向量召回：两种被动注入同一种判法，只取被动的取法能取的（passive，在范围外的私聊也可能能取）；recent_messages 与
+//   memory_recall 按条过滤，范围外的够普通门槛才交。查询超取后逐条过规则，被拒的再多也不占名额
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10000';
@@ -199,7 +198,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     expect(judged).toEqual([[IN], [PRIVATE_OUT]]);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时同平台别的群交范围外的判定；只把别的群设成本会话时在范围内', async () => {
+  it('范围按取的一方判：群的本会话层一项不勾时同平台别的群交范围外的判定；只把别的群设成这样时在范围内', async () => {
     const scoped = await setup([G1]);
     await scoped.call('session_get_history', { session_id: G2 });
     await scoped.call('onebot_get_msg', { message_id: '103' });
@@ -360,7 +359,7 @@ describe('onebot_recall_self 过规则', () => {
     ]);
   });
 
-  it('读的范围按取的一方判：群的本会话层设成本会话时同平台别的群的读在范围外；只把那个群设成本会话时在范围内；操作都在范围外', async () => {
+  it('读的范围按取的一方判：群的本会话层一项不勾时同平台别的群的读在范围外；只把那个群设成这样时在范围内；操作都在范围外', async () => {
     const scoped = await setup([G1]);
     await scoped.call({ group_id: '20002' });
     expect(scoped.judged).toEqual([[OUT, OUT]]);
@@ -473,7 +472,7 @@ describe('onebot_get_forward_msg 过规则', () => {
     expect(pulled).toEqual(['R-b', 'R-x']);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时别的群收到的交范围外的判定；只把那个群设成本会话时在范围内', async () => {
+  it('范围按取的一方判：群的本会话层一项不勾时别的群收到的交范围外的判定；只把那个群设成这样时在范围内', async () => {
     const scoped = await setup([G1]);
     await scoped.get('F-g2');
     expect(scoped.judged).toEqual([[OUT]]);
@@ -595,7 +594,7 @@ describe('跨会话历史与召回过规则', () => {
     return { save, passive, recent, search, asked };
   }
 
-  it('被动注入只看范围：带上同平台别的群与私聊的近期原文，别的平台的不带', async () => {
+  it('被动注入按「自动带进来的会话」取：带上同平台别的群与在范围外的私聊的近期原文，别的平台的不带', async () => {
     const { save, passive } = await setup();
     await save(G2, '<群二原文>');
     await save(PO, '<owner 私聊原文>');

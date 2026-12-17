@@ -97,7 +97,6 @@ export const approval = (id: string, fields: Partial<Approval> = {}): Approval =
   origin: { actor: { platform: 'webui', userId: 'console' } },
   approver: 'owner',
   reason: '<原因>',
-  target: 'tool',
   tool: 'exec',
   facts: { params: {} },
   options: ['approve', 'deny'],

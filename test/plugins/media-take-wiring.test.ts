@@ -177,8 +177,8 @@ const ROWS: Array<
   [label: string, who: typeof A, target: string, judgment: AccessVerdict[] | undefined, sessionScoped?: string[]]
 > = [
   ['群成员取同平台别的群的', A, imageOf(G2), [IN]],
-  ['群的本会话层设成本会话时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],
-  ['只把别的群设成本会话时，群成员取它的', A, imageOf(G2), [IN], [G2]],
+  ['群的本会话层一项不勾时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],
+  ['只把别的群设成一项不勾时，群成员取它的', A, imageOf(G2), [IN], [G2]],
   ['群成员取同平台别人与她的私聊里的：别的场所的一对一窗口在范围外', A, imageOf(PB), [{ ...OUT, passive: true }]],
   ['群成员取别的平台的会话里的', A, imageOf(X1), [OUT]],
   ['群成员取不在会话附件目录下的存储地址', A, LOCAL, undefined],

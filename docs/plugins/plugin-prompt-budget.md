@@ -22,11 +22,12 @@ export default definePlugin({
     events,
     lifecycle,
     logger,
+    sessionManager: optional(sessionManager),
   },
 });
 ```
 
-无 `uses` 服务依赖（订阅事件不强依赖 emit 方；若无 agent 则永远返回 noData）。
+不依赖 emit `token:usage` 的一方：没有 agent 时一直返回 noData。`sessionManager` 判能不能查别的会话，缺席时只能查当前会话。
 
 ## 行为
 
@@ -42,6 +43,8 @@ export default definePlugin({
 | 名 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `sessionId` | string | 否 | 默认用 `callCtx.sessionId`；传入可查其他会话 |
+
+0 级、不确认。查别的会话按会话管理的跨会话规则（[session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)）：声明 `touches: ['session:read']`，取之前把目标会话的判定经 `approveFor` 交给权限守卫。当前会话与在范围内的照给；范围外的要确认，判不出来历的拒绝。没过的返回 `{ "error": "<原因>" }`。
 
 **返回**（JSON 字符串）：
 
@@ -111,7 +114,7 @@ plugin-agent                             plugin-webui-server
 
 - 总代码 < 140 行
 - 0 业务逻辑、0 计算，仅缓存最近一次事件
-- 运行时依赖：`@aalis/api-tools`（`tools` 描述符）、`@aalis/util-bounded-map`；`@aalis/core` 为 peer
+- 运行时依赖：`@aalis/api-tools`（`tools` 描述符）、`@aalis/api-session-manager`（`sessionManager` 描述符与 `accessOf`）、`@aalis/util-bounded-map`；`@aalis/core` 为 peer
 
 ## 何时启用
 

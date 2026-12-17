@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Approval, type ApprovalService, approvals } from '../../packages/api-approval/src/index.js';
-import { events } from '../../packages/api-events/src/index.js';
 import {
   type AttentionItem,
   type AttentionResponse,
@@ -35,8 +33,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 「需要处理」：webui-server 把插件故障与插件的提示汇总成一个列表，经 GET /api/attention 给出，
 // 变化时经 /admin 推 attention.changed。插件故障是失败、缺服务与配置里有不合法的值：缺的服务沿依赖链追到根（api-doctor 的
 // 共享判据），只在等别的插件启动的不算；失败的另列必填却没填的配置项。审批不在这里，在各自的会话里处理。启动真的
-// webui-server，审批服务与插件来源用契约层面的替身：审批推出与结算由用例发 approval:created、approval:settled，列表照
-// list() 给出；插件来源按插件名给包清单声明的服务。要配置文档的用例用带 host-config 的 App，插件按文档登记
+// webui-server，插件来源用契约层面的替身：按插件名给包清单声明的服务。要配置文档的用例用带 host-config 的 App，插件按文档登记
 // ════════════════════════════════════════════════════════════
 
 /** Node 自带的 WebSocket（undici）接受 headers，DOM 类型里没有这个重载 */
@@ -48,31 +45,6 @@ const sockets: WebSocket[] = [];
 afterEach(async () => {
   for (const ws of sockets.splice(0)) ws.close();
   for (const app of apps.splice(0)) await app.stop();
-});
-
-/** 推出未结的审批：用例往里放、从里拿，再发对应的事件 */
-const shown: Approval[] = [];
-afterEach(() => void shown.splice(0));
-
-const approvalsDouble = definePlugin({
-  name: 'zz-attention-approvals',
-  uses: { provide },
-  apply({ provide }) {
-    const service: ApprovalService = {
-      request: () => Promise.reject(new Error('替身不发起审批')),
-      list: () => [...shown],
-      attachSurface: () => ({
-        attend: () => ({
-          presence() {},
-          respond: () => ({ ok: false, refusal: 'unavailable', message: '替身不应答' }),
-          leave() {},
-        }),
-        respond: () => ({ ok: false, refusal: 'unavailable', message: '替身不应答' }),
-        detach() {},
-      }),
-    };
-    provide.use(approvals, service);
-  },
 });
 
 /** 配置里 ok 不为 true 就无法启动 */
@@ -145,21 +117,6 @@ const clear = { lacking: [], waiting: [], unconfigured: [], invalid: [] };
 
 const bystander = definePlugin({ name: 'zz-attention-bystander', apply() {} });
 
-const approval = (id: string, sessionId: string): Approval => ({
-  id,
-  sessionId,
-  origin: { actor: { platform: 'webui', userId: 'console' } },
-  approver: 'owner',
-  reason: '<原因>',
-  target: 'tool',
-  tool: 'exec',
-  facts: { command: 'ls', params: {} },
-  options: ['approve', 'deny'],
-  contentHash: `hash-${id}`,
-  expiresAt: 300_000,
-  state: 'pending',
-});
-
 /** 给了 doc 时 App 带配置文档（host-config），extra 按文档登记；没给时没有配置文档，extra 以空配置登记 */
 async function start(extra: PluginDefinition[] = [], doc?: Partial<ConfigDocument>) {
   const hosted = doc && hostedApp(doc);
@@ -216,32 +173,10 @@ async function start(extra: PluginDefinition[] = [], doc?: Partial<ConfigDocumen
     await vi.waitFor(() => expect(pushes()).toBe(before + 1));
     return attention();
   };
-  return { app, received, pushes, attention, row, next, emit: app.bind({ events }).events.use.emit };
+  return { app, received, pushes, attention, row, next };
 }
 
 describe('「需要处理」的读口与 attention.changed', () => {
-  it('审批不进「需要处理」：推出与结算都不推 attention.changed，读口里没有它', async () => {
-    const { app, pushes, attention, next, emit } = await start([approvalsDouble]);
-    const pending = approval('ap-1', 's-1');
-    shown.push(pending);
-    await emit('approval:created', pending);
-    shown.shift();
-    await emit('approval:settled', { ...pending, state: 'approved' });
-    shown.push(approval('ap-2', 's-1'));
-    await emit('approval:created', approval('ap-2', 's-1'));
-    expect(await attention()).toEqual([]);
-
-    // 之后登记一条提示：推送只有它这一次，列表里只有它
-    app
-      .bind({ services })
-      .services.use.get(webuiServer)!
-      .addNotice({ id: 'n', level: 'action', title: '一条提示' }, 'zz-owner');
-    expect(await next(0)).toEqual([
-      { kind: 'notice', instance: 'zz-owner', id: 'n', level: 'action', title: '一条提示' },
-    ]);
-    expect(pushes()).toBe(1);
-  });
-
   it('插件失败与恢复、缺服务与补上都推；故障没变时（别的插件启停）只推 plugins.changed，不推 attention.changed', async () => {
     const { app, received, pushes, attention, next } = await start([failing, needy, bystander]);
     const needyItem = {
@@ -475,16 +410,5 @@ describe('配置里已有的不合法值', () => {
     expect(await attention()).toEqual([]);
     app.bind({ hostConfig }).hostConfig.use.setPluginConfig(lenient.name, { mode: 'zzz' });
     expect(await next(0)).toEqual([lenientItem]);
-  });
-});
-
-describe('契约', () => {
-  it('删掉了 missing：插件列表与「需要处理」的插件项改由 lacking 与 waiting 给出', () => {
-    const listed = {} as PluginListItem;
-    const item = {} as Extract<AttentionItem, { kind: 'plugin' }>;
-    // @ts-expect-error 插件列表不再有 missing
-    expect(listed.missing).toBeUndefined();
-    // @ts-expect-error 「需要处理」的插件项不再有 missing
-    expect(item.missing).toBeUndefined();
   });
 });

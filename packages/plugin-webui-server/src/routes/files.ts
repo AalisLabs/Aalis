@@ -9,14 +9,14 @@
 // ============================================================
 
 import type { SessionProtocolService } from '@aalis/api-session-protocol';
-import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
+import type { StorageService } from '@aalis/api-storage';
 import type { ErrorResponse } from '@aalis/api-webui';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import type express from 'express';
 import type { PageFiles } from '../page-files.js';
 import { route } from '../route.js';
 import { t } from '../texts.js';
-import { pipeToResponse } from './pipe-to-response.js';
+import { pipeToResponse, refuseUnreadable } from './pipe-to-response.js';
 
 export function registerFileRoutes(
   expressApp: express.Express,
@@ -43,12 +43,7 @@ export function registerFileRoutes(
       res.setHeader('X-Content-Type-Options', 'nosniff');
       pipeToResponse(stream, res, logger, `${what} ${file.uri}`);
     } catch (err) {
-      if (isStorageNotFound(err)) {
-        res.status(404).json({ error: t('fileGone') });
-        return;
-      }
-      logger.warn(`读取${what} ${file.uri} 失败:`, err);
-      res.status(500).json({ error: t('readFailed') });
+      refuseUnreadable(err, res, logger, `${what} ${file.uri}`);
     }
   }
 

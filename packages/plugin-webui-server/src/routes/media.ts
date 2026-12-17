@@ -8,13 +8,13 @@
 // 回 500 并记告警。
 // ============================================================
 
-import { isStorageNotFound, isStorageUri, type StorageService } from '@aalis/api-storage';
+import { isStorageUri, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat, type MediaFormatName } from '@aalis/util-file-signature';
 import type express from 'express';
 import { route } from '../route.js';
 import { t } from '../texts.js';
-import { pipeToResponse } from './pipe-to-response.js';
+import { pipeToResponse, refuseUnreadable } from './pipe-to-response.js';
 
 /** 浏览器能直接显示或播放的格式：这条路由与图片代理（只取其中的图片）都只提供这几种，响应类型取判定结果 */
 const BROWSER_MEDIA: ReadonlySet<MediaFormatName> = new Set([
@@ -63,12 +63,7 @@ export function registerMediaRoutes(
       res.setHeader('Cache-Control', 'private, max-age=3600');
       pipeToResponse(stream, res, logger, `媒体文件 ${uri}`);
     } catch (err) {
-      if (isStorageNotFound(err)) {
-        res.status(404).json({ error: t('fileMissing') });
-        return;
-      }
-      logger.warn(`读取媒体文件 ${uri} 失败:`, err);
-      res.status(500).json({ error: t('readFailed') });
+      refuseUnreadable(err, res, logger, `媒体文件 ${uri}`);
     }
   });
 }

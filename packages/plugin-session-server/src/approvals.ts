@@ -357,24 +357,15 @@ export function createApprovals(deps: ApprovalDeps) {
     if (index === 0 && queue.length > 0) show(queue[0]);
   }
 
-  /** 队首推给覆盖它的在场接入；排队期间发起方不要了的、已经没有这样的接入的，直接结算 */
+  /** 队首推给覆盖它的在场接入；排队期间变得不用出卡的，直接结算 */
   function show(pending: Pending): void {
-    const withdrawn = withdrawnBy(pending);
-    if (withdrawn) {
-      settle(pending, 'cancelled', withdrawn);
-      return;
-    }
-    const grant = grantFor(pending);
-    if (grant) {
-      settle(pending, 'approved', 'answer', { grant });
-      return;
-    }
     const now = Date.now();
-    const audience = present(now, pending);
-    if (audience.length === 0) {
-      settle(pending, 'expired', 'absent');
+    const settled = withoutCard(pending, now);
+    if (settled) {
+      settle(pending, ...settled);
       return;
     }
+    const audience = present(now, pending);
     const { req } = pending;
     const approval: Approval = {
       id: pending.id,
@@ -383,7 +374,6 @@ export function createApprovals(deps: ApprovalDeps) {
       callId: req.callId,
       // 提请求的人：这一轮恰好一个人时是他，几个人或没有人时平台与账号都是空串
       origin: { actor: onePerson(req.people) ?? { platform: '', userId: '' } },
-      target: 'tool',
       tool: req.tool,
       facts: pending.facts,
       approver: req.approver,
@@ -408,15 +398,15 @@ export function createApprovals(deps: ApprovalDeps) {
     return undefined;
   }
 
-  /** 发起时就结算的：服务已停、发起方不要了、在子会话里、有「这一轮都批」罩着、没人在场 */
-  function arrival(pending: Pending): [SettledState, ApprovalSource, Answered?] | undefined {
+  /** 发起时与轮到它推出时，不出卡、当场就结算的：服务已停、发起方不要了、在子会话里、有「这一轮都批」罩着、没人在场 */
+  function withoutCard(pending: Pending, now: number): [SettledState, ApprovalSource, Answered?] | undefined {
     if (closed) return ['cancelled', 'shutdown'];
     const withdrawn = withdrawnBy(pending);
     if (withdrawn) return ['cancelled', withdrawn];
     if (pending.kind === 'subtask') return ['denied', 'subtask'];
     const grant = grantFor(pending);
     if (grant) return ['approved', 'answer', { grant }];
-    if (present(pending.at, pending).length === 0) return ['expired', 'absent'];
+    if (present(now, pending).length === 0) return ['expired', 'absent'];
     return undefined;
   }
 
@@ -450,7 +440,7 @@ export function createApprovals(deps: ApprovalDeps) {
         approver,
         reason,
       });
-      const settled = arrival(pending);
+      const settled = withoutCard(pending, at);
       if (settled) {
         settle(pending, ...settled);
         return;

@@ -63,10 +63,6 @@ function buildSetCookie(name: string, value: string, maxAgeSec: number): string 
   return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}`;
 }
 
-function buildClearCookie(name: string): string {
-  return `${name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
-}
-
 /** 登录页的脚本：文档级 CSP 只许同源脚本，不内联，由这个地址给出（不需登录） */
 const LOGIN_SCRIPT_PATH = '/api/auth/login.js';
 
@@ -145,15 +141,14 @@ export function ownerIdentity(): UserIdentity {
 
 interface AuthSystem {
   /**
-   * 挂上认证，要在通用的请求体解析与其余路由之前：登录页的脚本、`?token=` 一键登录、登录、登录状态与注销，其余未登录的请求
-   * 一律拦下（API 回 401，GET 页面回登录页），不读请求体
+   * 挂上认证，要在通用的请求体解析与其余路由之前：登录页的脚本、`?token=` 一键登录、登录、登录状态与注销，其余的过 gate，
+   * 没登录的不读请求体
    */
   install(expressApp: express.Express): void;
-  /**
-   * 解析调用者身份，REST 请求与 WebSocket 的升级请求都用它：单 token 模式 → `webui:console`（owner 级，单人语义）；
-   * 未认证 → undefined。
-   */
-  identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined;
+  /** 访问闸：已登录的放行；没登录的 API 一律 401，GET 回内联登录页（覆盖 SPA shell，不暴露任何静态资源） */
+  gate: express.RequestHandler;
+  /** 这个请求（或 WebSocket 的升级请求）此刻登录着没有 */
+  authed(req: Pick<IncomingMessage, 'headers'>): boolean;
   /** 此刻认的 token：只经 setToken 换 */
   readonly token: string;
   /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端；换了 token 跟着换 */
@@ -176,7 +171,6 @@ interface AuthSystem {
  *   带着有效 cookie 打开的 `?token=` 也不比对、不计数、不受锁定：各种模式的 token 都够长（随机生成的 24 字节，固定的至少 32
  *   个字符），按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住。
  *   登录接口不看 cookie，带着有效 cookie 提交的照样计数、受锁定
- * - 身份恒为 `webui:console`（owner 级，单人模式语义）
  * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名
  * - cookie 名按应用名与端口（`<应用名>_webui_token_<端口>`）：cookie 不分端口，同一台机器上的实例只要应用名或端口不同，
  *   登录互不顶掉。port 交回实际监听的端口（配成 0 时由系统挑），开始监听之后才有请求、才写运行文件，取 cookie 名时才问它
@@ -218,11 +212,26 @@ export function createAuthSystem(
     failures.set(address, { count: 1, resetAt: performance.now() + LOGIN_FAILURE_WINDOW_MS });
   }
 
-  /** 给被限速的登录写好 429 与 Retry-After，返回给人看的说明 */
-  function rejectLocked(res: express.Response, waitMs: number): TextRef {
-    res.status(429);
-    res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
-    return t('tooManyFailures', { minutes: Math.ceil(waitMs / 60_000) });
+  /**
+   * 按这次给的 token 登录，`?token=` 与登录接口都经它：对的清零这个地址的计数、带上登录 cookie，返回 undefined；被限速的
+   * （429，带 Retry-After）与不对的（401，计一次失败）写好状态码，返回给人看的说明，wrong 是不对时的那一句
+   */
+  function signIn(req: express.Request, res: express.Response, given: unknown, wrong: TextRef): TextRef | undefined {
+    const address = req.socket.remoteAddress ?? '';
+    const waitMs = lockedFor(address);
+    if (waitMs > 0) {
+      res.status(429);
+      res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
+      return t('tooManyFailures', { minutes: Math.ceil(waitMs / 60_000) });
+    }
+    if (typeof given !== 'string' || !tokenEquals(given, token)) {
+      recordFailure(address);
+      res.status(401);
+      return wrong;
+    }
+    failures.delete(address);
+    grant(res);
+    return undefined;
   }
 
   /** 登录页，note 是要说明的一句 */
@@ -236,21 +245,15 @@ export function createAuthSystem(
    * 插件前端框架发往宿主的请求照样带着它（Sec-Fetch-Site 为 cross-site）：这里按这个头兑现 cookie 的属性。
    * HTTP 请求与 WebSocket 升级都经这里判
    */
-  function tokenAuthed(req: Pick<IncomingMessage, 'headers'>): boolean {
+  function authed(req: Pick<IncomingMessage, 'headers'>): boolean {
     if (req.headers['sec-fetch-site'] === 'cross-site') return false;
     const cookieToken = parseCookieValue(req.headers.cookie, tokenCookie());
     return !!cookieToken && tokenEquals(cookieToken, token);
   }
 
-  function identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined {
-    return tokenAuthed(req) ? ownerIdentity() : undefined;
-  }
-
   function grant(res: express.Response): void {
     res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), token, cookieMaxAge));
   }
-
-  const addressOf = (req: express.Request) => req.socket.remoteAddress ?? '';
 
   /**
    * 302 到同一路径，只去掉 token，其余查询串（如日志的筛选）照留。路径开头连着的斜杠与反斜杠并成一个斜杠，去处一律是本服务
@@ -266,87 +269,58 @@ export function createAuthSystem(
     res.redirect(302, search ? `${path}?${search}` : path);
   }
 
+  const gate: express.RequestHandler = (req, res, next) => {
+    if (authed(req)) return next();
+    if (req.path.startsWith('/api/')) {
+      res.status(401).json({ error: t('unauthenticated') } satisfies ErrorResponse);
+      return;
+    }
+    if (req.method === 'GET') {
+      res.status(401).type('html').send(loginPage());
+      return;
+    }
+    res.status(401).end();
+  };
+
   function install(expressApp: express.Express): void {
     // 登录页的脚本不需登录
     route(expressApp, 'GET /api/auth/login.js', (_req, res) => {
       res.type('application/javascript').send(LOGIN_SCRIPT);
     });
 
-    // ?token= 命中 → 设置 cookie → 去掉地址里的 token。别的站点打开的不认 token，按没带 token 往下走。带着有效 cookie 的
-    // （书签、地址栏历史里的一键登录链接）按已登录处理：URL 里的 token 不比对、不计失败、不看锁定，只从地址里去掉
+    // ?token= 命中 → 设置 cookie → 去掉地址里的 token。哪些不比对、不计数见 createAuthSystem：别的站点打开的按没带 token 往下走，
+    // 带着有效 cookie 的（书签、地址栏历史里的一键登录链接）只从地址里去掉 token
     expressApp.use((req, res, next) => {
-      const qToken = typeof req.query?.token === 'string' ? req.query.token : undefined;
-      if (req.method !== 'GET' || !qToken || navigatedFromOtherSite(req)) return next();
-      if (tokenAuthed(req)) return redirectWithoutToken(req, res);
-      const address = addressOf(req);
-      const waitMs = lockedFor(address);
-      if (waitMs > 0) {
-        const note = rejectLocked(res, waitMs);
-        res.type('html').send(loginPage(note));
-        return;
-      }
-      if (tokenEquals(qToken, token)) {
-        failures.delete(address);
-        grant(res);
-        redirectWithoutToken(req, res);
-        return;
-      }
-      recordFailure(address);
-      res
-        .status(401)
-        .type('html')
-        .send(loginPage(t('urlTokenWrong')));
+      const given = req.query.token;
+      if (req.method !== 'GET' || typeof given !== 'string' || !given || navigatedFromOtherSite(req)) return next();
+      const refusal = authed(req) ? undefined : signIn(req, res, given, t('urlTokenWrong'));
+      if (refusal) res.type('html').send(loginPage(refusal));
+      else redirectWithoutToken(req, res);
     });
 
     // 登录：{ token }。跨源的已由网络服务拒掉，不计数。不登录也要读请求体的只有这一条，它自带上限小的解析
     route(expressApp, 'POST /api/auth/login', express.json({ limit: LOGIN_BODY_LIMIT }), (req, res) => {
-      const address = addressOf(req);
-      const waitMs = lockedFor(address);
-      if (waitMs > 0) {
-        res.json({ error: rejectLocked(res, waitMs) });
-        return;
-      }
-      const body = (req.body as { token?: unknown } | undefined) ?? {};
-      if (typeof body.token === 'string' && tokenEquals(body.token, token)) {
-        failures.delete(address);
-        grant(res);
-        res.json({ ok: true, identity: ownerIdentity() });
-      } else {
-        recordFailure(address);
-        res.status(401).json({ error: t('tokenWrong') });
-      }
+      const error = signIn(req, res, (req.body as { token?: unknown } | undefined)?.token, t('tokenWrong'));
+      res.json(error ? { error } : { ok: true });
     });
 
-    // 登录状态（含当前身份，供前端顶栏展示）
     route(expressApp, 'GET /api/auth/status', (req, res) => {
-      const identity = identify(req);
-      res.json({ authed: !!identity, identity });
+      res.json({ authed: authed(req) });
     });
 
     // 注销：清 token cookie
     route(expressApp, 'POST /api/auth/logout', (_req, res) => {
-      res.setHeader('Set-Cookie', buildClearCookie(tokenCookie()));
+      res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), '', 0));
       res.json({ ok: true });
     });
 
-    // 已登录的放行；没登录的 API 一律 401，GET 回内联登录页（覆盖 SPA shell，不暴露任何静态资源）
-    expressApp.use((req, res, next) => {
-      if (tokenAuthed(req)) return next();
-      if (req.path.startsWith('/api/')) {
-        res.status(401).json({ error: t('unauthenticated') } satisfies ErrorResponse);
-        return;
-      }
-      if (req.method === 'GET') {
-        res.status(401).type('html').send(loginPage());
-        return;
-      }
-      res.status(401).end();
-    });
+    expressApp.use(gate);
   }
 
   return {
     install,
-    identify,
+    gate,
+    authed,
     get token() {
       return token;
     },
@@ -368,7 +342,7 @@ export function openBrowser(url: string, proc: ProcessService): void {
   try {
     const spawnDetached = (cmd: string, args: string[]) => {
       const handle = proc.spawn(cmd, args, { detached: true, stdio: 'ignore' });
-      // **必须 await wait()**：`child.on('error')` 只在 wait() 内注册，而 `stdio:'ignore'`
+      // **必须调 wait() 并接住它的拒绝**：`child.on('error')` 只在 wait() 内注册，而 `stdio:'ignore'`
       // 让 stdin 为 null、那条 handler 也挂不上——于是 handle 上零 error 监听。
       // spawn 失败（headless Linux/Docker 无 xdg-open 是常态）是**异步 emit**，
       // 外层 try/catch 接不住，直达 uncaughtException → runtime 的 process.exit(1)，

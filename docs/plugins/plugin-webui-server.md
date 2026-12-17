@@ -87,10 +87,8 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 
 - **URI**: `data:/webui/access.txt`
 - **物理路径**: `data` 存储根对应目录下的 `webui/access.txt`，即数据目录的 `state/webui/access.txt`；启动日志 `访问凭据已写入: ... （绝对路径: ...）` 直接给出
-- **内容**: 注释 + `URL:` + `Token:` + `一键登录:`（带 `?token=` 的完整 URL）
+- **内容**: 注释 + `URL:` + `Token:` + `一键登录:`（带 `?token=` 的完整 URL，口令按 URL 编码，含 `+`、`#`、`&`、`%` 的固定口令照样登录得了；`autoOpen` 打开的也是这个地址）
 - **写不进去时**：启动日志写「访问凭据未能写入」与两种修法：修好数据目录 `state/webui/` 的写权限后重启；或改用 `tokenMode: fixed`，在 `fixedToken` 里填一个至少 32 个字符的 token，用它登录。`ephemeral` 模式的 token 只写在这个文件里，文件写不成就没有别处可查
-
-> 历史路径 `data/webui-access.txt` 早已被 `data/webui/access.txt` 取代；数据目录布局调整后 `data` 根映射到 `state/`，现行文件是 `<数据目录>/state/webui/access.txt`（URI 仍是 `data:/webui/access.txt`），不要再读数据目录 `data/` 下的旧文件。
 
 访问凭据文件、启动日志与运行文件里的地址是同一个：端口取实际监听的（`port` 配 0 时由系统挑），监听地址是通配的 `0.0.0.0` 或 `::` 时写回环地址 `127.0.0.1`，IPv6 地址带方括号。
 
@@ -101,7 +99,7 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 - **路径**：数据目录的 `run/webui.json`（host-paths 的 `run`）。宿主不提供 host-paths 时不写
 - **内容**：一行 JSON，`{"url":"http://127.0.0.1:3000/","cookie":"aalis_webui_token_3000=<TOKEN>"}`。`url` 是上面那个地址；`cookie` 是 Cookie 请求头的值，带着它的 HTTP 请求与 `/session` 的 WebSocket 升级都算已登录，cookie 名按应用名与端口（见下文「Cookie」）
 - **写法**：开始监听时写，换新口令时重写；按凭据写（0600）：先写随机名的临时文件，再改名盖过去，读的一方读不到写了一半的文件；`run/` 不在时按 0700 建出
-- **删除**：停机、停用或重载时删掉；那时文件内容已不是这次写的（别的实例后来写了它）就留着。进程被强杀时文件会留下，客户端连不上它写的地址，按实例没在运行处理
+- **删除**：停机、停用或重载时，等在换的口令落定之后删掉（见下文「看口令、换新与改成固定」），之后这个实例不再写它；那时文件内容已不是这次写的（别的实例后来写了它）就留着。进程被强杀时文件会留下，客户端连不上它写的地址，按实例没在运行处理
 - **写不进去时**：启动日志写一条告警，WebUI 照常运行，只是本机的客户端找不到这个实例
 
 ### 登录方式
@@ -117,9 +115,9 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 - **看**：`GET /api/auth/token` 回此刻的口令与实际的口令模式，配置是 `fixed` 而 `fixedToken` 为空的报 `persist`。
 - **换新**：`ephemeral` 与 `persist` 模式当场换成新的随机口令（24 字节）；`persist` 的先存进 `data:/webui/token`，存不进去回 500，口令不变。`fixed` 模式的口令在配置里，回 409，要换就再改一个固定口令。
 - **改成固定**：请求体 `{ token }`，去掉两头的空白后至少 32 个字符，不够回 400。写进本实例的配置（`tokenMode` 为 `fixed`、`fixedToken` 为它，别的配置项照旧），经 `host-config` 的 `applyPluginConfig` 按新配置重载本插件；`fixedToken` 是密钥字段，值存进 `secrets.yaml`。宿主受理了就回执，不等重载做完；回执之前本实例换成新口令与 `fixed` 模式，它关掉之前新口令同样能用。宿主不提供 `host-config` 时回 503；被拒与落盘失败的回法与改插件配置相同（见下文「REST API」末段）。
-- **一次一个**：换新与改成固定排进同一条队，上一次做完、回执写好（成没成）才开始下一次。排在改成固定之后的换新，轮到时已是 `fixed` 模式，回 409。
-- **换了之后**：旧口令立即失效，cookie 与 `?token=` 都只认新的。开着的 WebSocket 连接全部断开（换新以 1008 `登录口令换了` 关闭，改成固定随重载以 1001 关闭），页面重连时握手回 401，查到没登录就回到登录页。换新时 `access.txt` 与运行文件改写成新口令，改成固定时由重载后的这一次激活重写。两种的回执都带上新口令的登录 cookie，发起的那个页面不用再登录。
-- 停用、重载或停机时，等在换的这一次落定再关，接手的实例写下的 token 文件、`access.txt` 与运行文件不会被它晚到的一次盖掉。
+- **一次一个**：换新与改成固定排进同一条队，上一次做完、回执写好（成没成）才开始下一次。轮到时先核发起的请求带的口令此刻还认不认：已被排在前面的换掉的回 401 `未登录`，不做；排在把此刻的口令改成固定之后的换新，口令照样认，模式已是 `fixed`，回 409。
+- **换了之后**：旧口令立即失效，cookie 与 `?token=` 都只认新的。换之前已过访问闸、还在等请求体的请求，请求体解析完再过一次访问闸，带的是旧口令就回 401，不执行。开着的 WebSocket 连接全部断开（换新以 1008 `登录口令换了` 关闭，改成固定随重载以 1001 关闭），页面重连时握手回 401，查到没登录就回到登录页。换新时 `access.txt` 与运行文件改写成新口令，改成固定时由重载后的这一次激活重写。两种的回执都带上新口令的登录 cookie，发起的那个页面不用再登录。
+- 停用、重载或停机时，等开始关之前已轮到的那一次落定再关，接手的实例写下的 token 文件、`access.txt` 与运行文件不会被它晚到的一次盖掉。开始关之后才轮到的（例如开始关之前已过访问闸、还在等请求体的）不做，回 503 `网页服务正在停下，这次没换`。
 
 ### 登录失败限速
 
@@ -211,7 +209,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/themes` | GET | 插件经贡献点 `webui:theme` 提供的主题（[api-webui](../api/api-webui.md) 的「主题」一节）：`{ themes: [{ id, instance, theme }] }`，`id` 是贡献点的全局键，`theme` 是过了 `parseTheme` 的主题（缺的令牌按同种类的偏中性补齐）。不合格式的不列出，每份记一条告警；插件停用时它的贡献随之撤回，界面收到 `plugins.changed` 后重取。贡献点服务不在时为空 |
 | `/api/system-components` | GET | 系统组件：本地已装的内核、工具链、契约、规范与工具库，带安装源上的最新版与能否更新 |
 | `/api/platforms` | GET | 平台连接状态。`webui` 平台的连接数是打开着的 `/session` 连接数 |
-| `/api/models/:service` | GET | 按服务取可选项：`llm` 回 `{ providers }`，每项是一个模型（`model`、显示名 `provider`、`contextId`、`capabilities`），`contextId` 是提供它的插件实例 id（`llm-ref` 的取值 `{ provider, model }` 认的就是它）；`llm-thinking` 是深度思考的档位，按查询参数 `dependency`（模型引用 `{ provider, model }` 的 JSON，没带时按服务偏好，与对话时同一种解析）取那个模型声明的档位，回 `{ models, details: [{ value, label, default? }], labels }`，默认档带 `default: true`（会话没设这一项时界面据它写生效的档位，名字后的「（默认）」由界面加），`labels` 是全部模型声明过的档位 id → 名字（同一个 id 取提供者列表里排在前面的那一家的，换了模型以后存着的档位不在可选项里，界面按它写名字），模型不能调时 `models` 与 `details` 为空，`dependency` 不是模型引用时回 400；工具分组（`toolGroups`）回 `{ models, details }`：已登记的分组与工具上出现过的分组的并集，`'*'` 在最前、标 `all`、说明写「包括以后新装插件的分组」，有工具的分组带组内工具的名字（`members`，按名字排）；其余服务合并各提供者的 `listModels()`，回 `{ models }`；某个提供者取不到时跳过它、记一条 warn 写明是哪个提供者与原因 |
+| `/api/models/:service` | GET | 按服务取可选项：`llm` 回 `{ providers }`，每项是一个模型（`model`、显示名 `provider`、`contextId`、`capabilities`），`contextId` 是提供它的插件实例 id（`llm-ref` 的取值 `{ provider, model }` 认的就是它）；`llm-thinking` 是深度思考的档位，按查询参数 `dependency`（条目 id `<提供者实例 id>/<模型 id>`，没带时没有可选项，不替调用方挑模型）取那个模型声明的档位，回 `{ models, details: [{ value, label, default? }], labels }`，默认档带 `default: true`（会话没设这一项时界面据它写生效的档位，名字后的「（默认）」由界面加），`labels` 是全部模型声明过的档位 id → 名字（同一个 id 取提供者列表里排在前面的那一家的，换了模型以后存着的档位不在可选项里，界面按它写名字），模型不能调时 `models` 与 `details` 为空，`dependency` 写法不对时回 400；工具分组（`toolGroups`）回 `{ models, details }`：已登记的分组与工具上出现过的分组的并集，`'*'` 在最前、标 `all`、说明写「包括以后新装插件的分组」，有工具的分组带组内工具的名字（`members`，按名字排）；其余服务合并各提供者的 `listModels()`，回 `{ models }`；某个提供者取不到时跳过它、记一条 warn 写明是哪个提供者与原因 |
 | `/api/llm-providers/:contextId/refresh` | POST | 触发该 provider 重新探测模型列表（仅对支持运行时刷新的 provider 有效）。`:contextId` 是提供者的插件实例 id，与 `/api/models/llm` 给的 `contextId` 相同。名下的模型都不提供运行时刷新（如关闭了 `discoverModels`）、或名下没有已注册的模型时返回 404，分别说明 |
 | `/api/marketplace/versions` | GET | 按 `name` 查询安装源上的版本及本地已装版本。加上精确的 `version` 时，只返回该版本的发布日期（源上有记录时）、npm 依赖与服务声明。 |
 | `/api/marketplace`、`/api/marketplace/depgraph` | GET | 市场搜索 / 依赖图。市场搜索的查询参数：`q` 搜索词；`channel` 渠道，`stable`（正式版，缺省）、`beta`（另含 beta 版）或 `prerelease`（再含 alpha 版），别的值按 `stable`，渠道只看版本号后的首个预发布标记。例如 `2.0.0-rc.1-beta.2` 的首个标记是 `rc`，不进任何渠道；`kind` 类型，`all`（缺省）、`plugin`、`interface`、`api`、`schema`、`util` 或 `system`（插件与前端界面以外的）；`status` 安装状态，`all`（缺省）、`installed` 或 `available`（没装的）；`publisher=all|official|third-party` 按 npm 作用域筛选，`@aalis/` 归为官方；`page` 页码，给了按每页 10 条分页，不给交回全部，回执都带 `total`、`page` 与 `pageSize`；`fresh=1` 不用缓存，重新检索类型目录、重取最新版的清单。来源、类型和安装状态在分页前生效。服务端逐条检查检索结果，跳过格式错误的条目，每条记一次告警。部分关键词索引读取失败时结果带警告。检索走 `marketplaceRegistry`，结果再按搜索词在包名、显示名、描述、发布者、关键词与提供的服务上过滤（不区分大小写，空格分隔的每个词都要命中）。类型目录与版本清单各缓存 60 秒。先发起的查询不会覆盖后发起的查询已写入的缓存。打开插件列表只查插件目录，翻页与搜索复用该目录。手动刷新会重新检索；收到 429 后遵守 `Retry-After`（未提供有效值时等 30 秒）。有上次成功的目录时返回快照并提示可能过期，本次运行尚无可用目录时显示本地已装的包，响应带 `warning`。卡片的最新版（`version`）、`updatable` 与没装的包提供的服务（`provides`）、`/api/system-components` 的 `latest`、依赖图里未安装包的依赖与服务，都按包名向安装实际使用的源（`package-manager` 报告的 npm registry）查：稳定渠道每包取 `/{包}/latest`，它指向预发布版时再取整份 packument、选其中最高的正式版；`beta` 与 `prerelease` 渠道取整份 packument、选渠道里最高的版本；系统组件按稳定渠道取；依赖图另收 `version`：给了按安装源上那一版的依赖与服务（已装的包也是），不给时未安装的包按 `latest` 标签的那一版。依赖图合并普通、同伴与可选依赖，节点的 `present` 只取决于本地是否已装。扫描目录里的包、从安装集逐级向上在 `node_modules` 中找到并读出清单的包都算已装，不限作用域。`package-manager` 缺席时退回检索源；安装源查不到时不给最新版与可更新，响应带 `warning` 说明原因。已装的包提供的服务取本地 package.json 的 `aalis.service.provides`，与卡片上的本地版本对得上。卡片的显示名（`displayName`）取 package.json 顶层的 `displayName`，同样是已装的取本地这份、没装的取安装源上的最新版。到检索源与安装源的请求经网络服务的 `fetchFixed`、按本实例的出口走，各有 8 秒时限，客户端断开（换页、刷新）时随之中止 |

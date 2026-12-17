@@ -110,8 +110,7 @@ export function roomKey({ platform, selfId, type, targetId }: RoomAddress): stri
 /**
  * 会话信息
  *
- * 代表一个独立的对话会话，可拥有独立配置和树形层级关系。
- * 树形结构为未来 agent 任务拆分和协作奠定基础。
+ * 代表一个独立的对话会话，可拥有独立配置和树形层级关系：派子代理时建它的子会话。
  *
  * 会话之间的差别一律按字段判（出生平台、聊天窗口、创建来源、所属工作区），不按会话 id 的写法，也不靠 id 里有没有
  * 冒号：这些字段在建档时记下，子会话不带，按根会话取（{@link rootSessionOf}）
@@ -357,7 +356,7 @@ export type SessionUpdates = Partial<Pick<SessionInfo, 'name' | 'status' | 'meta
  * 设计要点：
  * - 会话管理不认识设置：插件按会话、按场所存的数据放在两种记录的 metadata 里（如会话设置）
  * - 对别的会话做事（读历史、媒体，操作那个窗口）只有一条规则，就是 {@link canAccess}，提供者必须实现；消费方经 {@link accessOf} 调
- * - 树形结构通过 parentId/children 维护，支持未来的任务拆分场景
+ * - 树形结构通过 parentId/children 维护
  * - 会话生命周期事件通过 EventBus 广播
  */
 export interface SessionManagerService {

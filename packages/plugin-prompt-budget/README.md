@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-prompt-budget
 `definePlugin` 默认导出：
 
 - 提供：无
-- uses：`events`、`lifecycle`、`logger`；可选 `tools`
+- uses：`events`、`lifecycle`、`logger`；可选 `tools`、`sessionManager`（`session-manager`）
 
 ## 文档
 

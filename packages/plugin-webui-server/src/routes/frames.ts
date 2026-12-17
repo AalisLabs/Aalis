@@ -47,7 +47,7 @@ const HOST = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::\d{1,5})?$/;
  * 目录与公用目录，不许内联与 eval，外站的脚本不放；框架里不能再嵌别的网页（frame 与 object 都不给）。另放两样计算用的：
  * 编译 WebAssembly，与由 blob 起的 Worker。框架是不透明来源，起不了按地址给的 Worker，只有 blob 的起得来；它沿用这一页的
  * CSP，里面引的脚本同样只认这两个目录。这两样都要已在跑的脚本才用得上，注入的标记起不了
- * 宿主接口靠不同源挡：框架是不透明来源，发往宿主的请求是跨站的，认证不认跨站请求带的 cookie（auth.ts 的 tokenAuthed），
+ * 宿主接口靠不同源挡：框架是不透明来源，发往宿主的请求是跨站的，认证不认跨站请求带的 cookie（auth.ts 的 authed），
  * 改状态的请求与 WebSocket 握手另按来源被拒
  */
 function frameCsp(host: string, token: string): string {

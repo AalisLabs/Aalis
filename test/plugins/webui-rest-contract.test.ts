@@ -94,7 +94,6 @@ const APPROVAL: Approval = {
   origin: { actor: { platform: 'webui', userId: 'console' } },
   approver: 'owner',
   reason: '<原因>',
-  target: 'tool',
   tool: 'exec',
   facts: { command: 'ls', params: {} },
   options: ['approve', 'deny'],

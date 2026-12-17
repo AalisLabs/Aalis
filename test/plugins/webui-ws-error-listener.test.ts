@@ -43,9 +43,4 @@ describe('webui WS 连接的 error 兜底', () => {
 
     heartbeat.dispose();
   });
-
-  it('未 track 的连接 emit(error) 直接抛——反证免疫确实来自 track', () => {
-    const bare = new FakeWs();
-    expect(() => bare.emit('error', new Error('boom')), '无监听者的 error 就是抛出').toThrow('boom');
-  });
 });

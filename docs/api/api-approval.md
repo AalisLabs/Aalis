@@ -63,7 +63,6 @@ interface Approval {
   turnId?: string;
   callId?: string;
   origin: ApprovalOrigin;
-  target: 'tool';
   tool: string;
   facts: ApprovalFacts;
   approver: number | 'owner';

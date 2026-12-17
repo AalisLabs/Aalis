@@ -12,6 +12,7 @@ import type { LogFilter, WebuiAdminEvent } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import type { LogEntry } from '@aalis/schema-log';
 import { WebSocket } from 'ws';
+import { isRecord } from './is-record.js';
 import { parseLogFilter } from './logs.js';
 import { onFrame } from './ws-frames.js';
 
@@ -26,7 +27,7 @@ const PLUGINS_CHANGED = JSON.stringify({ type: 'plugins.changed' } satisfies Web
 function messageOf(text: string): Record<string, unknown> | undefined {
   try {
     const value: unknown = JSON.parse(text);
-    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+    return isRecord(value) ? value : undefined;
   } catch {
     return undefined;
   }

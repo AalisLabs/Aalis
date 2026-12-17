@@ -12,9 +12,11 @@
 
 import type { TokenUsageEvent } from '@aalis/api-agent';
 import { events } from '@aalis/api-events';
+import { accessOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
+import { toSource } from '@aalis/schema-i18n';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';
 
@@ -24,8 +26,15 @@ interface TokenUsage extends TokenUsageEvent {
   observedAt: number;
 }
 
-/** tools 声明为可选：没有工具服务时本插件照常激活，缓存先暂存，工具服务上线即补登记 */
-const uses = { tools: optional(tools), events, lifecycle, logger };
+const uses = {
+  /** 声明为可选：没有工具服务时本插件照常激活，缓存先暂存，工具服务上线即补登记 */
+  tools: optional(tools),
+  events,
+  lifecycle,
+  logger,
+  /** 能不能查别的会话按它的规则判（accessOf）；不在时只能查当前会话 */
+  sessionManager: optional(sessionManager),
+};
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -38,7 +47,7 @@ export default definePlugin({
   },
 });
 
-function registerBudgetTool({ tools, events, lifecycle, logger }: Caps): void {
+function registerBudgetTool({ tools, events, lifecycle, logger, sessionManager }: Caps): void {
   /** sessionId → 最新一次的 token:usage 快照（派生只读，逐出后 AI 重查即重算）；有界防长跑泄漏 */
   const cache = createBoundedMap<string, TokenUsage>({ max: 500, ttlMs: 6 * 60 * 60 * 1000 });
 
@@ -64,7 +73,8 @@ function registerBudgetTool({ tools, events, lifecycle, logger }: Caps): void {
           properties: {
             sessionId: {
               type: 'string',
-              description: '可选。默认使用当前调用 session（callCtx.sessionId）；传入可查询其他会话。',
+              description:
+                '可选。默认使用当前调用 session（callCtx.sessionId）；传入可查询其他会话，能查哪些按会话管理的跨会话规则。',
             },
           },
           required: [],
@@ -73,8 +83,11 @@ function registerBudgetTool({ tools, events, lifecycle, logger }: Caps): void {
       },
     },
     policy: { level: 0, confirm: false },
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const sessionId = (args.sessionId as string) || callCtx.sessionId;
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'read')]);
+      if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       const u = cache.get(sessionId);
       if (!u) {
         return JSON.stringify({

@@ -394,7 +394,7 @@ interface BackgroundTask {
 |---|---|---|
 | `presence/update` | `{ active }` | `{}` |
 | `approval/requested`（通知） | `{ approval: Approval }` | — |
-| `approval/settled`（通知） | `{ approvalId, state, source, at, by? }`：结局（`approved`、`denied`、`expired`、`cancelled`）、从哪里来、结算的时刻与应答人，同工具卡上的 `settlement` | — |
+| `approval/settled`（通知） | `{ approvalId, state, source, at, by?, forTurn? }`：结局（`approved`、`denied`、`expired`、`cancelled`）、从哪里来、结算的时刻、应答人与是不是按「这一轮都批」批准的，同工具卡上的 `settlement` | — |
 | `approval/respond` | `{ approvalId, decision: 'approve' \| 'approve-turn' \| 'deny', contentHash, note? }` | `{}` |
 
 - **在场**：`active` 为真表示页面可见且刚有键盘或指针活动，为假表示页面转到后台，即刻不在场。最近一次为真的上报在 10 分钟内即算在场，推给这条连接、还没结的审批也让它一直算在场，所以客户端在有活动时按需重报（例如节流到每分钟一次），页面转到后台、或最近一次活动满 10 分钟时报一次假。从没上报过的连接不算在场。
@@ -410,7 +410,6 @@ interface Approval {
   turnId?: string;
   callId?: string;            // 工具卡的 itemId
   origin: { actor: { platform: string; userId: string } };  // 提请求的人，也是可以撤掉这张卡的人：这一轮恰好一个人时是他；几个人（或没有人）时平台与账号都是空串
-  target: 'tool';
   tool: string;
   facts: { command?: string; cwd?: string; diff?: { path: string; patch: string }; params: Record<string, unknown> };
   approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner

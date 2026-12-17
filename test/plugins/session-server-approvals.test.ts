@@ -502,6 +502,19 @@ describe('推出之后等满 30 秒：在场只在发起与轮到它推出时看
     expect(waiting.outcome).toBeUndefined();
   });
 
+  it('排着的那张按轮到那一刻判在场：发起时在场、轮到时最近一次活动已满 10 分钟，当场按没人在场结算，不推出', async () => {
+    const { mine, connect, request, flush } = await setup();
+    const c = await connect();
+    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 10_000);
+    const first = request(mine, { callId: 'call-1' });
+    const second = request(mine, { callId: 'call-2' });
+    await flush();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(first.outcome).toMatchObject({ approved: false, source: 'timeout' });
+    expect(second.outcome).toMatchObject({ approved: false, source: 'absent' });
+    expect(pushed(c).map(a => a.callId)).toEqual(['call-1']);
+  });
+
   it('轮到的下一张卡：轮到时没有覆盖它的在场接入，当场按没人在场结算，不推出', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();

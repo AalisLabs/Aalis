@@ -3064,6 +3064,9 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
+      '@aalis/api-session-manager':
+        specifier: workspace:>=0.14.1 <1.0.0
+        version: link:../api-session-manager
       '@aalis/api-tools':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-tools

@@ -94,7 +94,6 @@ export interface Approval {
   turnId?: string;
   callId?: string;
   origin: ApprovalOrigin;
-  target: 'tool';
   tool: string;
   facts: ApprovalFacts;
   /** 要什么人批：几级以上，或只有 owner */

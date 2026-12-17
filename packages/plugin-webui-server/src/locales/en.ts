@@ -27,6 +27,7 @@ export default defineLocale<Source>()({
   tokenPinned:
     'The login token is a fixed token set in the config and cannot be replaced by a random one; set another fixed token instead',
   tokenNotSaved: 'The new token could not be saved, so the token was not changed: {error}',
+  tokenChangeStopping: 'The WebUI server is stopping, so the token was not changed',
   accessTitle: '# {app} WebUI access credentials (generated)',
   accessGenerated: '# Generated at: {time}',
   accessMode: '# Token mode: {mode}',
@@ -178,7 +179,6 @@ export default defineLocale<Source>()({
   readFailed: 'Failed to read the file',
   notStorageUri: 'Not a storage address',
   notMedia: 'Only images, video and audio are served',
-  fileMissing: 'The file does not exist',
   layoutReadFailed: 'Failed to read the layout records',
   layoutOpInvalid:
     "The operation must be '{ op, page }' or '{ op, tab }': pin, unpin, move-up and move-down take page ('{ instance, pageKey }'); open-tab, close-tab, tab-up and tab-down take tab ('{ host }' or '{ instance, pageKey }'); remove-tab takes only a plugin tab ('{ instance, pageKey }'); host tabs can only be closed, not removed",

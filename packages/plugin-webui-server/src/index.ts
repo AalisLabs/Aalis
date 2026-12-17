@@ -70,7 +70,7 @@ import express from 'express';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { ADMIN_PATH, createAdminChannel } from './admin-channel.js';
 import { blockedStatus, createAttention, runtimeConfigOf } from './attention.js';
-import { createAuthSystem, openBrowser } from './auth.js';
+import { createAuthSystem, openBrowser, ownerIdentity } from './auth.js';
 import { collectLocalPackageDeps, type DiscoveryEnv, discoverClients, pickFreshClients } from './client-discovery.js';
 import { CLIENT_SWITCH_SCRIPT, clientSwitchTexts, renderClientSwitchPage } from './client-switch-page.js';
 import { pageLanguageOf, withAppName, withPageLanguage } from './html.js';
@@ -302,22 +302,42 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   let accessWrite: Promise<void> | undefined;
   /**
    * 口令变更一次一个：换新与改成固定排进同一条队，上一次做完、回执写好（成没成）才开始下一次。存进 token 文件、改配置、认证换认、
-   * 改写 access.txt 与运行文件不交错，回执写的是这一次做完时的口令与模式
+   * 改写 access.txt 与运行文件不交错，回执写的是这一次做完时的口令与模式。轮到时本次激活已经开始关的回 503、不做：关监听不掐断
+   * 已在处理的请求（例如关之前已过访问闸、还在等请求体的），它们照样会排进来。再核发起的请求此刻还认不认：它带的口令可能
+   * 已被排在前面的换掉，不认的回 401、不做
    */
   let tokenChange: Promise<unknown> = Promise.resolve();
-  function queueTokenChange(change: () => Promise<void>): Promise<void> {
-    const queued = tokenChange.then(change);
+  function queueTokenChange(
+    req: Pick<IncomingMessage, 'headers'>,
+    res: express.Response<ErrorResponse>,
+    change: () => Promise<void>,
+  ): Promise<void> {
+    const queued = tokenChange.then(async () => {
+      if (lifecycle.use.signal.aborted) res.status(503).json({ error: t('tokenChangeStopping') });
+      else if (auth.authed(req)) await change();
+      else res.status(401).json({ error: t('unauthenticated') });
+    });
     tokenChange = queued.catch(() => {});
     return queued;
   }
-  lifecycle.use.onDispose(async () => {
-    await Promise.all([accessWrite, tokenChange]);
-  }, '等访问凭据落盘');
   // 运行文件：本机的客户端据它找到这个实例，内容是地址与带着就算已认证的 Cookie 串。开始监听时写，换口令时重写，关闭时删；
   // 内容已不是这次写的（别的 WebUI 服务实例后来写了它）就留着
   const runFile = caps.paths.present ? join(caps.paths.use.run, 'webui.json') : undefined;
   /** 写下的内容，没写成时为 undefined */
   let runFileWrite: Promise<string | undefined> | undefined;
+  // 最先登记、最后执行：开始关之前轮到的口令变更都做完，之后轮到的不做（见 queueTokenChange），这时再删运行文件，删掉之后
+  // 本实例不再写它
+  lifecycle.use.onDispose(async () => {
+    await Promise.all([accessWrite, tokenChange]);
+    const written = await runFileWrite;
+    if (runFile === undefined || written === undefined) return;
+    try {
+      if ((await readFile(runFile, 'utf-8')) === written) await rm(runFile);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+        logger.use.warn(`删运行文件失败: ${(err as Error).message}`);
+    }
+  }, '等访问凭据落盘，删运行文件');
 
   /**
    * 写运行文件，交回写下的内容，没写成时为 undefined。按凭据写（0600）：先写随机名的临时文件再改名盖过去，读的一方读不到写了
@@ -340,6 +360,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
   }
 
+  /** 一键登录的地址：access.txt 与自动打开浏览器都用它 */
+  const loginUrl = (url: string) => `${url}?token=${encodeURIComponent(auth.token)}`;
+
   /** 返回是否真的写成了：调用方据此决定能不能宣称「凭据已写入」。说明行按全局层的语言写 */
   async function writeAccessFile(url: string): Promise<boolean> {
     const lines = textLines([
@@ -349,7 +372,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       '',
       `URL: ${url}`,
       `Token: ${auth.token}`,
-      t('accessLogin', { url: `${url}?token=${auth.token}` }),
+      t('accessLogin', { url: loginUrl(url) }),
       '',
       t('accessHint'),
     ]);
@@ -420,8 +443,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 插件前端的文件：注册在认证之前，凭页面登记时的 token 取，不看 cookie
   registerFrameRoutes(expressApp, token => pages.frameDir(token));
   auth.install(expressApp);
-  // 请求体解析在认证之后：没登录的请求不读、不解析请求体。之后登记的路由都经过它
-  expressApp.use(express.json({ limit: '10mb' }));
+  // 请求体解析在认证之后：没登录的请求不读、不解析请求体。解析完再过一次访问闸：等请求体可能要几分钟，期间口令可能已换，放行时
+  // 带的旧口令不再算数。之后登记的路由都经过它们
+  expressApp.use(express.json({ limit: '10mb' }), auth.gate);
   /** 开始监听之后的服务端，关闭时关掉；监听失败时没有 */
   let listened: Server | undefined;
   // 一个 WebSocketServer 接全部端点，连接按路径分给各自的处理，认证对各端点一样。升级请求经网络服务的监听交来（见文末开始
@@ -432,7 +456,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const wss = new WebSocketServer({
     noServer: true,
     verifyClient: (info, cb) => {
-      if (!auth.identify(info.req)) cb(false, 401, 'unauthenticated');
+      if (!auth.authed(info.req)) cb(false, 401, 'unauthenticated');
       else if (!wsPaths.has(wsPath(info.req))) cb(false, 404);
       else cb(true);
     },
@@ -454,17 +478,17 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // ---- 看与换口令（要登录；持有口令就是 owner）----
   // 换新：ephemeral 与 persist 模式当场换成新的随机口令，persist 的先存进 token 文件（存不进去就不换）；fixed 模式的口令在配置里，
   // 不换，回 409。改成固定：写进本实例的配置，宿主按新配置重载本插件，新的一次激活用它；宿主受理了就回执、不等重载做完，本实例
-  // 关掉之前也换成新口令与固定模式。两种排进同一条队，一个做完再做下一个。换了之后旧口令立即失效：认证只认新的，开着的连接全部
+  // 关掉之前也换成新口令与固定模式。两种排进同一条队（见 queueTokenChange）。换了之后旧口令立即失效：认证只认新的，开着的连接全部
   // 断开，页面重连时查到没登录、回到登录页。回执带上新口令的登录 cookie：发起换口令的页面不用再登录
   /** access.txt 与运行文件里写的地址：开始监听之后才有 */
   let listenUrl: string | undefined;
   route(expressApp, 'GET /api/auth/token', (_req, res) => {
     res.json({ token: auth.token, mode: tokenMode });
   });
-  route(expressApp, 'POST /api/auth/token/regenerate', async (_req, res) => {
+  route(expressApp, 'POST /api/auth/token/regenerate', async (req, res) => {
     const next = randomToken();
-    await queueTokenChange(async () => {
-      // 排到了才看模式：排在前面的改成固定做完之后已是 fixed
+    await queueTokenChange(req, res, async () => {
+      // 排到了才看模式：排在前面的可能把此刻的口令改成了固定，带着它的照样认，模式已是 fixed
       if (tokenMode === 'fixed') {
         res.status(409).json({ error: t('tokenPinned') });
         return;
@@ -504,7 +528,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
     const doc = caps.hostConfig.use;
     const self = lifecycle.use.id;
-    await queueTokenChange(async () => {
+    await queueTokenChange(req, res, async () => {
       const result = await doc.applyPluginConfig(self, {
         ...doc.getPluginConfig(self),
         tokenMode: 'fixed',
@@ -1002,10 +1026,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     // 每条连接都过心跳，关掉的也一样：回收半开连接，track 同时挂上 'error' 兜底监听（见 ws-heartbeat.ts）
     heartbeat.track(ws);
     ws.on('close', () => heartbeat.untrack(ws));
-    // 调用者身份取自升级请求的 cookie：认不出的升级已被 verifyClient 拒掉；ws 认完在同一个同步段里建连接、交到这里，口令只在
-    // 路由的处理里换、插不进来，所以这里认得出
-    const wsIdentity = auth.identify(req)!;
-    logger.use.debug(`WebUI 客户端已连接: ${wsIdentity.platform}:${wsIdentity.userId}`);
+    // 没登录的升级已被 verifyClient 拒掉：连上来的都是 owner
+    const identity = ownerIdentity();
+    logger.use.debug(`WebUI 客户端已连接: ${identity.platform}:${identity.userId}`);
     if (wsPath(req) === ADMIN_PATH) {
       admin.accept(ws);
       return;
@@ -1014,7 +1037,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     ws.on('close', () => sessionSockets.delete(ws));
     acceptSessionSocket(
       ws,
-      { identity: wsIdentity, surface: approvalSurface },
+      { identity, surface: approvalSurface },
       caps.sessionProtocol.present ? caps.sessionProtocol.use : undefined,
     );
   });
@@ -1263,16 +1286,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     logger.use.error(
       `WebUI 监听 ${uiConfig.host}:${uiConfig.port} 失败: ${err.message}；WebUI 不可用，其余功能照常运行`,
     );
-  lifecycle.use.onDispose(async () => {
-    const written = await runFileWrite;
-    if (runFile === undefined || written === undefined) return;
-    try {
-      if ((await readFile(runFile, 'utf-8')) === written) await rm(runFile);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
-        logger.use.warn(`删运行文件失败: ${(err as Error).message}`);
-    }
-  }, '删运行文件');
   const server = await caps.network.use
     .serve(
       { host: uiConfig.host, port: uiConfig.port },
@@ -1301,7 +1314,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 端口取实际监听的：配成 0 时由系统挑。IPv6 地址在 URL 里要加方括号
   listenPort = (server.address() as AddressInfo).port;
   const url = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${listenPort}/`;
-  const accessUrl = `${url}?token=${auth.token}`;
   listenUrl = url;
   if (runFile !== undefined) runFileWrite = writeRunFile(runFile, url);
   logger.use.info(`WebUI 已启动: ${url}`);
@@ -1344,6 +1356,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const host = services.use.get(pluginsService);
   if (uiConfig.autoOpen && (tokenFresh || !host || !browserOpenedFor.has(host))) {
     if (host) browserOpenedFor.add(host);
-    openBrowser(accessUrl, caps.process.use);
+    openBrowser(loginUrl(url), caps.process.use);
   }
 }

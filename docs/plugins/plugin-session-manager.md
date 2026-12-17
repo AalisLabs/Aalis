@@ -21,6 +21,7 @@ export default definePlugin({
     sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
     storage: optional(storage),
+    services,
     contributions: optional(contributions),
     commands: optional(commands),
     config,
@@ -36,7 +37,7 @@ export default definePlugin({
 
 ## 配置
 
-这两项是按会话字段（会话设置的常用区，可按平台档、平台类型档、场所与本会话设，只有 owner 能改），管读别的会话与自动带进来的内容（[session-manager 服务](../services/session-manager.md) §2.8）。按发起的一方所在的会话取生效值，对所有人一样；全局层就是这里的插件配置。会话设置不在时读不出某个会话收窄过的值，两项都按一项不勾：别的场所的会话在范围外，同一个场所的照常在范围内；被动的只取同一会话与同一棵会话树里的。
+这两项是按会话字段（会话设置的常用区，可按平台档、平台类型档、场所与本会话设，只有 owner 能改），管读别的会话与自动带进来的内容（[session-manager 服务](../services/session-manager.md) §2.8）。按发起的一方所在的会话取生效值，对所有人一样；全局层就是这里的插件配置。会话设置不在时读不出某个会话收窄过的值，两项都按一项不勾。
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -45,7 +46,7 @@ export default definePlugin({
 
 取值是一组「平台:类型」：IM 房间是出生平台与聊天窗口的类型名（如 `onebot:group`、`onebot:private`），owner 的面是创建来源与 `private`（WebUI 与经它连进来的终端客户端建的会话都是 `webui:private`）；`*` 是全部，含以后才接上的平台与类型。缺省都是全部。「全部」含网页、终端上 owner 的会话与一对一私聊：在 QQ 群里，她会自动带进 owner 在网页上聊的内容（跨会话历史的最近消息、向量召回与关系图的注入），要收窄就在会话设置里改这个群（或它的平台档、平台类型档）的「自动带进来的会话」。设置项本身不带说明，后果写在这里。填错时不回落到更宽的层，按一项不勾。
 
-读东西指读会话历史的工具、按消息 id 取消息、跨会话历史的 `recent_messages`、向量召回的 `memory_recall`、关系图的工具与 `/relation` 查看指令（按事件、实体与关系的证据记的来源会话判）、取别的会话的文件与媒体与按群号查群资料；用不用某种取法由提供它的一方各自开关（工具分组，或提供它的插件里按会话的开关），能读哪些会话只看这两项。范围按场所生效：在哪个场所放宽，那里的每一轮都按放宽的范围算。同一棵会话树与同一个场所（同一个聊天窗口，或网页、终端里同一个工作区）的会话不看这两项，总在范围内。范围外的不是读不到：读的工具对范围外的按普通门槛判、要确认，出卡；别的场所的一对一窗口与 owner 的面在范围外，不看 `readScope`；被动注入只取「自动带进来的会话」里的，不看这一轮是谁。对别的会话的操作（往里送消息、按群号做群管、发公告）不看这两项：本会话所在的那棵会话树与同一个场所的会话在范围内，别处一律在范围外（见 [session-manager 服务](../services/session-manager.md) §2.8）。会话设置的层与存放见 [plugin-session-settings](./plugin-session-settings.md)。
+读东西指读会话历史的工具、按消息 id 取消息、跨会话历史的 `recent_messages`、向量召回的 `memory_recall`、关系图的工具与 `/relation` 查看指令（按事件、实体与关系的证据记的来源会话判）、取别的会话的文件与媒体与按群号查群资料；用不用某种取法由提供它的一方各自开关（工具分组，或提供它的插件里按会话的开关），能读哪些会话只看这两项。范围按场所生效：在哪个场所放宽，那里的每一轮都按放宽的范围算。哪些会话不看这两项、总在范围内，范围外的怎样判，操作怎样判，见 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)的规则。会话设置的层与存放见 [plugin-session-settings](./plugin-session-settings.md)。
 
 两项的可选项经贡献点 `webui:options`（[api-webui](../api/api-webui.md)）交出，来源分别是 `session-types-multi-party` 与 `session-types`：「全部」在最前；平台按名字排，适配器声明了类型的按声明的先后列各类型、归在适配器名下（设置里组名一格三态，点它把组里的各项全勾或全去掉），没声明类型的平台与会话表里带创建来源而没有适配器的整个平台一项（类型按 `private`）；同一平台有几个适配器时按先登记的。
 

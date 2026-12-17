@@ -454,18 +454,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 碰别的会话树一律拒，按地址给的目标在范围外。以空记录或旧房间记录为根的会话树里，子任务与根会话互相读与操作照样在范围内（同一棵
 会话树）。会话设置不在时读不出这两项：别的场所都按范围外，同一棵会话树与同一个场所里的照常在范围内；被动的只取同一会话与同一棵会话树里的。
 
-它管读：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg` 与 `onebot_download_attachment`（按消息所在的会话判，放行后才下载附件）、
-`onebot_get_forward_msg`（取的转发按收到它的会话：
-几处收到的是同一份，挑一处判，在范围内的优先；没展开过的过了才向实现端当场获取，从没收到过的判不出）、
-`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file`（目标群的会话）、
-按群号或 QQ 号查资料的 onebot 工具（含 `onebot_resolve_session_id`，按聊天地址）、`recent_messages`、`memory_recall`（命中按所在的
-会话判）、跨会话历史（`plugin-memory-history`）的被动注入、向量记忆（`plugin-memory-vector`）的被动召回，关系图（`plugin-user-relation`）
-的注入、读图的工具与 `/relation show`、`/relation orphans`（事件、实体与关系按证据记的来源会话判）、`session_list` 与
-`session_notify_idle`，以及发媒体、看图、转写、读收到的文件取别的会话的附件（`send_attachment`、
-`analyze_image`、`transcribe_audio`、`read_uploaded_file` 与她回复里存储地址的媒体标记，按附件所在的会话目录反查会话，见 §5「会话附件的判据」）与取文件
-（`file_take`）。它管操作：按群号或 QQ 号对窗口做事的 onebot 工具（群管九个、发与删群公告、群打卡、戳一戳、发合并转发，按聊天地址）、
-`onebot_recall_self`（目标会话的读与操作两项：结果与报错带回她在那里发过的话的预览）、`session_send`（目标会话的读与操作两项：往里送消息、
-在那边开一轮，对方那一轮的回复交回本会话）与 `scheduler_create_job`（目标会话）。
+经这条规则的第一方取法（读与操作各是哪些工具、注入与指令）列在 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)的消费方名单里。
 判定怎么用分四种：
 
 - **工具**：碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），做之前把判定经 `approveFor` 交给
@@ -473,7 +462,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
   确认。读的工具范围内门槛是：`session_get_history`、
   `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
-  `analyze_image`、`transcribe_audio`、`read_uploaded_file` 0 级；普通门槛都只有 owner。按地址查资料与操作窗口的 onebot
+  `analyze_image`、`transcribe_audio`、`read_uploaded_file` 0 级；普通门槛都只有 owner。`prompt_budget_info` 两行都是 0 级：给的只是 token 用量，没有正文。按地址查资料与操作窗口的 onebot
   工具见上文「官方插件里刻意设成 0 级的那些」，定时任务与传话见下文「替 owner 在后台继续做的工具」。门槛不够的与要确认的照轴 B 的
   条件出卡，由够这次门槛的人批。范围外的不是拒：够普通门槛的人批了就做，owner 自己的一轮也要确认。
 - **按条过滤的搜索**：`recent_messages` 与 `memory_recall` 声明 `touches`，没有单独一样要批的东西：处理函数交空列表，守卫按

@@ -487,13 +487,13 @@ interface PluginBlockers {
 type ConfigIssueView = Pick<SchemaIssue, 'path' | 'kind' | 'code'> & { message: string | TextRef };
 ```
 
-- 顺序：审批在前，其后是插件故障与提示，各按先后。审批服务不在时没有审批这一类；会话管理不在或不认识这个会话时审批没有 `session`。
+- 顺序：插件故障在前，其后是提示，各按先后。审批不在这里，在各自的会话里处理。
 - 插件故障：`error` 是失败（带原因 `error`），`pending` 是缺服务（`lacking` 不空），`invalid` 不空是配置里有不合法的值，插件可以照常在运行（`state` 是它此刻的状态）。几样都有时只算一项，都写在这一项里。只在等别的插件启动的（`lacking` 空、`waiting` 不空、`invalid` 空）不是故障，不在列表里、不计数；它们仍在插件列表里，带着 `waiting`。
 - `UnmetService` 与它的根 `UnmetRoot` 来自 api-doctor，形状与判据见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)；根插件待配置与否，看它自己那一项的 `unconfigured`。
 - `unconfigured` 是 schema-config 的 `validateConfig` 对这个实例的配置文档报的 `missing`（`''` 算没填，密钥引用 `{ $secret }` 算填了），只对失败的插件算。
 - `invalid` 是同一次校验报的 `invalid`（密钥引用算合法），对没停用的插件都算；宿主不提供配置文档时校验运行态配置。
 - `attention.changed` 在故障连同链与根变了时推：链上的提供者换了状态、被卸掉，依赖它的插件那一项也跟着变；配置文档改了（host-config 的 `watch`）也重算一次，只改文档、插件没有重载时，不合法的值同样跟着变。
-- 跳转由前端按项推出：审批进它的会话；插件故障去根插件（根待配置时去它的配置区），没有根插件可去（没有提供者、成环）时进这个插件的详情，自己待配置或配置里有不合法的值的去它的配置区；提示按 `open` 去配置或打开那个页面（按 `instance` 与页面 key 在 `GET /api/pages` 里找标题与位置），没有 `open` 的没有跳转。
+- 跳转由前端按项推出：插件故障去根插件（根待配置时去它的配置区），没有根插件可去（没有提供者、成环）时进这个插件的详情，自己待配置或配置里有不合法的值的去它的配置区；提示按 `open` 去配置或打开那个页面（按 `instance` 与页面 key 在 `GET /api/pages` 里找标题与位置），没有 `open` 的没有跳转。
 
 ## 页面的调用与布局
 
@@ -629,15 +629,15 @@ interface MessageResponse extends OkResponse { message: string }
 
 | 路由 | 请求 | 返回 |
 |---|---|---|
-| `POST /api/auth/login` | `{ token }` | `{ ok: true, identity }`，设登录 cookie；token 不对回 401，同一来源地址失败过多回 429 |
-| `GET /api/auth/status` | — | `{ authed, identity? }` |
+| `POST /api/auth/login` | `{ token }` | `{ ok: true }`，设登录 cookie；token 不对回 401，同一来源地址失败过多回 429 |
+| `GET /api/auth/status` | — | `{ authed }` |
 | `POST /api/auth/logout` | — | `OkResponse`，清掉登录 cookie |
 | `GET /api/auth/login.js` | — | 登录页的脚本 |
 | `GET /api/auth/token` | — | `TokenResponse`：此刻的口令与口令模式（要登录） |
 | `POST /api/auth/token/regenerate` | — | `TokenResponse`：换成的新口令，设新口令的登录 cookie。`ephemeral` 与 `persist` 模式当场换，`persist` 的先存起来，存不进去回 500、不换；`fixed` 模式回 409 |
 | `POST /api/auth/token/fixed` | `FixedTokenRequest` | `TokenResponse`：改成的固定口令，设新口令的登录 cookie；宿主受理了就回，不等本插件按新配置重载做完。去掉两头的空白后不到 32 个字符回 400，宿主没有配置文档回 503 |
 
-`identity` 是 `UserIdentity`（api-authority），单 owner 下恒为 `{ platform: 'webui', userId: 'console' }`。页面地址带 `?token=` 也能登录：对了设 cookie 并 302 到同一路径，只去掉 `token`，其余查询串照留；路径开头连着的斜杠与反斜杠并成一个，去处一律是本服务自己的路径。
+页面地址带 `?token=` 也能登录：对了设 cookie 并 302 到同一路径，只去掉 `token`，其余查询串照留；路径开头连着的斜杠与反斜杠并成一个，去处一律是本服务自己的路径。
 
 ```ts
 interface TokenResponse {
@@ -647,7 +647,7 @@ interface TokenResponse {
 interface FixedTokenRequest { token: string }
 ```
 
-换新与改成固定之后旧口令立即失效：cookie 与 `?token=` 都只认新的，开着的 WebSocket 连接全部断开，要用新口令重新登录。改成固定写进本实例的配置（`tokenMode` 为 `fixed`、`fixedToken` 为它），按新配置重载服务端插件；落盘失败的回法与改插件配置相同（`applied: true`）。
+换新与改成固定之后旧口令立即失效：cookie 与 `?token=` 都只认新的，开着的 WebSocket 连接全部断开，要用新口令重新登录；换之前已放行、还在等请求体或排着队的请求，带的是旧口令就回 401。两种排在同一条队里一次一个，`fixed` 模式回 409 的是带着此刻口令的换新。本插件开始停下之后才轮到的两种都回 503，不换。改成固定写进本实例的配置（`tokenMode` 为 `fixed`、`fixedToken` 为它），按新配置重载服务端插件；落盘失败的回法与改插件配置相同（`applied: true`）。
 
 ### 插件与宿主配置
 

@@ -4,7 +4,7 @@
 
 ## 定位
 
-Core 不再内置默认的消息路由逻辑。`plugin-gateway` 提供 `gateway` 服务，在 `inbound:message` 事件上按 `INBOUND_PHASE_ORDER` 顺序串行调度四个**命名生命周期相位**，并暴露 `dispatchOutbound()` 接口运行 `outbound:dispatch` 钩子链。所有"对消息流的横切关注"——命令拦截、流控、触发策略、脱敏、限速、审计——都应通过相位中间件参与。
+消息路由不在 core 里。`plugin-gateway` 提供 `gateway` 服务，在 `inbound:message` 事件上按 `INBOUND_PHASE_ORDER` 顺序串行调度四个**命名生命周期相位**，并暴露 `dispatchOutbound()` 接口运行 `outbound:dispatch` 钩子链。所有"对消息流的横切关注"——命令拦截、流控、触发策略、脱敏、限速、审计——都应通过相位中间件参与。
 
 ## 插件声明
 
@@ -71,7 +71,7 @@ export default definePlugin({
 
 房间类别在 `inbound:command` 之后判，那时这条入站已经收录（见上文）。owner 谓词取 authority 的 `isOwner`。会话管理不在时判不出房间类别，全部照常走；authority 不在时没有人是 owner：owner 的 IM 私聊按 `room` 照常走全部相位，WebUI 与终端的会话（带创建来源）照样跳过。
 
-放行按每条入站当时的房间类别判，不回头清理触发插件已建的状态。会话在 [trigger-policy](./plugin-trigger-policy.md) 建过状态之后才变成 `owner-only` 的（owner 先在 IM 私聊里说过话、之后才登记为 owner；会话管理就绪之前到达的 owner 私聊），这份状态与闲置定时器留到它停用或进程重启，其间闲置话题到点照常经网关注入，注入同样跳过两个相位直达 agent。
+放行按每条入站当时的房间类别判，不回头清理触发插件已建的状态。会话在 [trigger-policy](./plugin-trigger-policy.md) 建过状态之后才变成 `owner-only` 的（owner 先在 IM 私聊里说过话、之后才登记为 owner；会话管理就绪之前到达的 owner 私聊），闲置话题到点时触发插件先判房间类别，是 `owner-only` 的停掉定时器、删掉这份状态，不注入。
 
 ## 出站钩子
 

@@ -155,12 +155,6 @@ describe('按操作判', () => {
     expect(fromGroup.judged).toEqual([[OUT]]);
   });
 
-  it('撤回自己的消息：交目标会话的读与操作两项', async () => {
-    const { call, judged } = await setup();
-    await call('onebot_recall_self', {});
-    expect(judged).toEqual([[here('read'), here('operate')]]);
-  });
-
   it('不放行时报判定的原因，不查权限、不发出动作', async () => {
     const { call, actions } = await setup({ refuse: '<不许>' });
     for (const [name, args] of [...GROUP_ADMIN, ...GROUP_OPERATE, ['onebot_recall_self', {}] as const]) {

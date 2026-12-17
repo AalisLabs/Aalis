@@ -99,7 +99,6 @@ const approval: Approval = {
   origin: { actor: { platform: 'webui', userId: 'console' } },
   approver: 'owner',
   reason: '<原因>',
-  target: 'tool',
   tool: 'file_edit',
   facts: { diff: { path: 'workspace:/a.txt', patch: '-旧\n+新' }, params: {} },
   options: ['approve', 'deny'],
