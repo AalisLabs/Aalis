@@ -15,7 +15,7 @@ import type { Caps } from '../index.js';
 import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
 import { GENERAL } from '../types.js';
-import { errorReason, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
+import { initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
 import { type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
 import { isObject, type TriggerSpec, type WorkflowRun } from './spec.js';
@@ -339,12 +339,6 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       runStore.persist();
       if (result.status === 'success') logger.info(`run=${runId} 完成 (${run.finishedAt - run.startedAt}ms)`);
       else logger.warn(`run=${runId} ${result.status}: ${toSource(run.error) ?? ''}`);
-    } catch (err) {
-      run.status = 'failed';
-      run.error = errorReason(err);
-      run.finishedAt = Date.now();
-      runStore.persist();
-      logger.error(`run=${runId} 异常: ${toSource(run.error)}`);
     } finally {
       nodes.finishRun(runId);
       page.invalidate();
@@ -386,7 +380,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     }
   }
 
-  // 文件名可以与编排 id 不同，所有定义共用一条队列，轮到时才核对文件归属。
+  // 文件名可以与编排 id 不同，所有定义共用一条队列，轮到时才核对文件归属。要 owner 批的判定在进队之前做完，等卡时不挡别的
+  // 编排的改动；轮到时核对批过的仍是要写的文件
   let edits = Promise.resolve();
   function edit<T>(signal: AbortSignal | undefined, change: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const either = AbortSignal.any([lifecycle.use.signal, ...(signal ? [signal] : [])]);
@@ -406,11 +401,21 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     });
   }
 
+  /** 写或删这个编排的定义文件之前交判定，交回判过的文件（相对内容目录） */
   async function requireWrite(id: string, callCtx: ToolCallContext) {
-    const path = await storage.content.resolveLocalPath(loader.pathOf(id), 'write');
+    const file = loader.pathOf(id);
+    const path = await storage.content.resolveLocalPath(file, 'write');
     const credential = await caps.reach.use.forCall(callCtx);
     const verdict = await credential.require([{ effect: 'write', path }], callCtx.approveFor);
     if (!verdict.allowed) throw new Error(verdict.message);
+    return file;
+  }
+
+  /** 轮到时这个编排的定义文件已不是批过的那个（等确认期间删了又建）时不写 */
+  function assertApproved(id: string, approved: string | undefined) {
+    const file = loader.pathOf(id);
+    if (approved !== undefined && file !== approved)
+      throw new TextError(t('approvedFileChanged', { id, approved, file }));
   }
 
   // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。
@@ -436,14 +441,16 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       if (!def) throw new TextError(t('workflowMissing', { id }));
       return def;
     },
-    define: (def, persist, definer, callCtx) =>
-      edit(callCtx?.signal, async signal => {
-        if (callCtx) await requireWrite(def.id, callCtx);
+    async define(def, persist, definer, callCtx) {
+      const approved = callCtx && (await requireWrite(def.id, callCtx));
+      return edit(callCtx?.signal, async signal => {
+        assertApproved(def.id, approved);
         loader.assertDefinable(def.id);
         const err = validateGraph(def);
         if (err) throw new TextError(err);
         return save(def, persist, definer, signal);
-      }),
+      });
+    },
     setEnabled: (id, enabled) =>
       edit(undefined, async signal => {
         const next = { ...workflows.get(id), enabled };
@@ -452,15 +459,20 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       }),
     definedBy: id => loader.definedBy(id),
     triggerError,
-    remove: (id, callCtx) =>
-      edit(callCtx?.signal, async signal => {
+    async remove(id, callCtx) {
+      let approved: string | undefined;
+      if (callCtx) {
+        // 不存在的编排不交判定
+        if (!loader.get(id)) return false;
+        approved = await requireWrite(id, callCtx);
+      }
+      return edit(callCtx?.signal, async signal => {
         // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
         if (!loader.get(id)) return false;
+        assertApproved(id, approved);
         // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
-        if (callCtx) {
-          await requireWrite(id, callCtx);
-          if (nodes.workflowPath(callCtx.sessionId).at(-1) === id) throw new Error('不能在编排自己的会话里删除该编排');
-        }
+        if (callCtx && nodes.workflowPath(callCtx.sessionId).at(-1) === id)
+          throw new Error('不能在编排自己的会话里删除该编排');
         signal.throwIfAborted();
         await track(loader.removeDef(id, signal));
         lifecycle.use.signal.throwIfAborted();
@@ -470,7 +482,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         await nodes.dropAnchors(workflowId => workflowId !== id);
         page.invalidate();
         return true;
-      }),
+      });
+    },
     async run(id, vars, source, caller) {
       const ancestors = caller.sessionId === undefined ? [] : nodes.workflowPath(caller.sessionId);
       if (ancestors.includes(id)) throw new Error(`不能递归运行编排 ${id}，当前调用链已包含该编排`);

@@ -74,7 +74,6 @@ import {
   arrivalTag,
   buildIncomingContent,
   CONTROL_KINDS,
-  DIRECTIVE_KINDS,
   formatTimeLabel,
   getMessageName,
   getSenderLabel,
@@ -105,7 +104,7 @@ import {
   stoppedNote,
   tokenPrefixLength,
 } from './helpers.js';
-import { assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
+import { assemblePromptContributions, isDirective, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
 import { t } from './texts.js';
 
@@ -1563,6 +1562,7 @@ class DefaultAgent implements AgentService {
         base.push({
           role: 'system',
           content: responseData.retryFeedback ?? '上一次回复未能通过格式校验，请严格按照系统提示中规定的格式重新输出。',
+          metadata: { injector: 'system-other' },
         });
         await assemble();
         const retryResult = await requestModel(trimForCall({ messages: base, tools: [] }));
@@ -2094,7 +2094,7 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * media 缺席时的图片物化兜底（仅 buildMessages 的 images 拷贝点使用）。
+   * media 缺席时的图片物化兜底：inputMessage 挂图时用，开轮的输入与插进来的输入都经它。
    * 只翻译存储地址（适配器落盘的附件引用）：provider 当 base64 校验 → 400 整轮被拒，经 storage 读出转 data URI；
    * storage 缺席/读失败返回 null 由调用方丢弃该图。**其余形态原样交给 provider**（data URI、http(s)、file:// 等，各 provider
    * 自行解析）。
@@ -2150,7 +2150,6 @@ class DefaultAgent implements AgentService {
     // 工具定义之外至少要放得下一个输出 token，裁剪单位仍按有下限的预算算。
     const budget = Math.min(messageBudget, contextWindow - toolDefsTokens - 1);
     let result = [...messages];
-    const directive = (m: Message) => DIRECTIVE_KINDS.includes(String(m.metadata?.injector));
 
     // === 1. 历史按 token 成段丢 ===
     const unit = Math.ceil(messageBudget / 4);
@@ -2257,7 +2256,7 @@ class DefaultAgent implements AgentService {
 
     // === 4. 注入的 system 块：首条与末条之间、不是本轮指令块的 ===
     const injected = result.flatMap((m, i) =>
-      i > 0 && i < result.length - 1 && m.role === 'system' && !directive(m) ? [i] : [],
+      i > 0 && i < result.length - 1 && m.role === 'system' && !isDirective(m) ? [i] : [],
     );
     const total = injected.reduce((sum, i) => sum + estimateMsgTokens(result[i]), 0);
     const allowance = Math.floor(contextWindow * this.memoryTokenBudget);
@@ -2299,7 +2298,7 @@ class DefaultAgent implements AgentService {
       if (estimated + hintTokens + toolDefsTokens >= contextWindow) return finish();
       let insertIdx = result.length;
       for (let j = result.length - 1; j >= 0; j--) {
-        if (!history.has(result[j]) && (result[j].role === 'user' || directive(result[j]))) {
+        if (!history.has(result[j]) && (result[j].role === 'user' || isDirective(result[j]))) {
           insertIdx = j + 1;
           break;
         }
@@ -2393,16 +2392,8 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 派发出站消息：优先经过 gateway 中间件链；gateway 缺失时回退到事件总线。
-   *
-   * ⚠️ 仅用于"无 gateway"的最小应用 / 测试场景。完整应用应当加载 plugin-gateway，
-   * 此时该 fallback 永远不命中——出站消息总是经过 outbound:dispatch 钩子链
-   * （审计 / 脱敏 / 限速 / authority 等中间件）。
-   *
-   * gateway 只是本插件的 optional 依赖，它不在场时 agent 照常激活，因此保留该 fallback 以便：
-   *   - 集成测试不必启动 gateway
-   *   - 嵌入式 / 单 agent 部署场景
-   * 生产部署务必确保 plugin-gateway 已加载，否则中间件链会被跳过。
+   * 派发出站消息：经 gateway 的出站中间件链（outbound:dispatch）。gateway 是可选依赖，缺席时直接发 outbound:message，
+   * 中间件链被跳过。
    */
   private async dispatchOutbound(message: OutgoingMessage): Promise<void> {
     const gateway = this.caps.gateway.present ? this.caps.gateway.use : undefined;

@@ -66,6 +66,7 @@ const SOURCE = {
   toolSwitched: '{on, select, on {开，单独开} other {关，单独关}}{byName, select, yes {（按名字）} other {}}',
   toolGrouped: '{on, select, on {开，分组开着} other {关，分组没开}}',
   toolFollows: '随别的工具一起给',
+  groupUnsetAt: '{byDefault, select, yes {没设时：都开} other {没设时：只在本机（WebUI、终端）建的会话开}}',
   turnOn: '开',
   turnOff: '关',
   clearSwitch: '清除单独设置',

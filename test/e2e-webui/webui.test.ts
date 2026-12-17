@@ -2589,9 +2589,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     await page.locator(`aside ${aria('全局（插件配置）', 'tab')}`).click();
     await page.waitForFunction(() => new URLSearchParams(location.search).get('tab') === 'global');
-    await expect
-      .poll(status, { timeout: 5000 })
-      .toBe('在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组');
+    await expect.poll(status, { timeout: 5000 }).toBe('没设时：都开');
     await fitsPanel();
 
     if (phone) await page.locator(aria('返回', 'button')).click();

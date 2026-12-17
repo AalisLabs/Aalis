@@ -263,8 +263,15 @@ describe('会话右侧的工具页', () => {
     ]);
   });
 
-  it('分组：底里有 * 时关掉一组写入其余各组；场所、全局两层都没写时分组行没有开关，「全部分组」写 * 或空表', async () => {
-    const { rows, act, own, sessions, place } = await start();
+  it('分组：底里有 * 时关掉一组写入其余各组；场所、全局两层都没写时分组行没有开关、按有没有声明默认开写没设时在哪开，「全部分组」写 * 或空表', async () => {
+    const { app, rows, act, own, sessions, place } = await start();
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-mixed',
+        uses: { tools },
+        apply: ({ tools }) => void tools.use.register(spec('zz_mixed', { groups: ['zz-g', 'other'] })),
+      }),
+    );
     await act('groupOff', { rowKey: 'session:zz-g' });
     expect(own({ sessionId: sessions.local }, 'enabledToolGroups')).toEqual(['other', 'zz-h']);
     await act('groupOn', { rowKey: 'session:zz-g' });
@@ -272,24 +279,26 @@ describe('会话右侧的工具页', () => {
     const placeRows = await rows<{ name: string; status: { text: string }; canOn: boolean; canOff: boolean }>(
       'groups-place',
     );
-    expect(placeRows.map(r => [r.name, r.canOn, r.canOff])).toEqual([
-      ['全部分组', true, true],
-      ['其他', false, false],
-      ['zz 分组', false, false],
-      ['zz-h', false, false],
+    const everywhere = '没设时：都开';
+    const local = '没设时：只在本机（WebUI、终端）建的会话开';
+    expect(placeRows.map(r => [r.name, r.status.text, r.canOn, r.canOff])).toEqual([
+      ['全部分组', '在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组', true, true],
+      ['其他', everywhere, false, false],
+      ['zz 分组', local, false, false],
+      ['zz-h', local, false, false],
     ]);
-    expect(placeRows[1].status.text).toBe('在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组');
     const placeTools = await rows<{ name: string; status: { text: string }; canOn: boolean; canOff: boolean }>(
       'tools-place',
     );
     expect(
       placeTools.map(r => [r.name, r.status.text, r.canOn, r.canOff]),
-      '没有底时工具开不开说不准',
+      '没有底时按所在的分组里有没有默认开的写',
     ).toEqual([
-      ['zz_a', '在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组', true, true],
-      ['zz_b', '在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组', true, true],
-      ['zz_plain', '在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组', true, true],
-      ['zz_place', '在本机（WebUI、终端）建的会话：全部分组；别的会话：默认开的几组', true, true],
+      ['zz_mixed', everywhere, true, true],
+      ['zz_a', local, true, true],
+      ['zz_b', local, true, true],
+      ['zz_plain', everywhere, true, true],
+      ['zz_place', everywhere, true, true],
     ]);
     expect(toSource(await act('groupOff', { rowKey: 'place:zz-g' }))).toEqual({
       status: 500,

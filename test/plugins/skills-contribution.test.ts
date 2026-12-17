@@ -18,9 +18,10 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { removeTemp, skillCommand, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
+import { removeTemp, skillCommand, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -411,6 +412,17 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages.some(isDiscovery)).toBe(false);
     expect(messages.some(activationOf('alpha'))).toBe(false);
   });
+
+  it('交技能的来源重载、目录还没读完时有人读注册表：来源回来后已加载的技能照常注入', async () => {
+    const { app, assembly, load, skills, hooks } = await setup({}, { skills: [ALPHA] });
+    await load('alpha', 's-1');
+    await app.plugins.reload('zz-pack');
+    // 技能页随登记变动重取、别的会话组装提示词时列技能：这一刻新来源的目录还在读
+    expect(skills.list()).toEqual([]);
+    await pluginsSettled(app);
+    await turn(hooks, 's-1');
+    expect(await injected(assembly, 's-1')).toEqual(['alpha']);
+  });
 });
 
 describe('plugin-skills: 已加载技能的总量上限', () => {
@@ -611,7 +623,7 @@ describe('plugin-skills: /skills 指令', () => {
   });
 });
 
-it('最后一个会话清空时撤回正文贡献，来源撤下后也不留登记', async () => {
+it('最后一个会话清空时撤回正文贡献；来源撤下后加载的记录留着、不注入，清空时照样撤回', async () => {
   const s = await setup({}, { skills: [ALPHA] });
   const entries = () =>
     s.assembly.contributions.use.collect('agent:prompt').filter(e => e.spec.id.startsWith('skills-activation:'));
@@ -626,6 +638,8 @@ it('最后一个会话清空时撤回正文贡献，来源撤下后也不留登�
   await s.load('alpha', 's-2');
   await s.app.plugins.unload('zz-pack');
   expect(s.skills.list()).toEqual([]);
+  expect([await injected(s.assembly, 's-2'), entries().length]).toEqual([[], 1]);
+  await s.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's-2', results: [] }, async () => {});
   expect(entries()).toHaveLength(0);
 });
 

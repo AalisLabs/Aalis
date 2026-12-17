@@ -38,7 +38,7 @@ export default definePlugin({
 
 | 工具 | 说明 |
 |---|---|
-| `skill_create` | 新建技能：会话的场所是登记了目录的项目工作区时落这个项目的 `.aalis/skills`，别的落全局；文件夹名由名字清洗而来（只留字母、数字、`-`、`_` 与中文）。`name`、`description` 必填，可带 `body`、`license`、`frontmatter` 与附属文件 `files`；SKILL.md 已在时报错不覆盖 |
+| `skill_create` | 新建技能：会话的场所是登记了目录的项目工作区时落这个项目的 `.aalis/skills`，别的落全局；文件夹名由名字清洗而来（只留各种文字的字母（含组合符号）、数字、`-` 与 `_`）。`name`、`description` 必填，可带 `body`、`license`、`frontmatter` 与附属文件 `files`；SKILL.md 已在时报错不覆盖 |
 | `skill_update` | 改技能的 description、body、license、frontmatter（新值压过旧值），写入或覆盖附属文件；`frontmatter` 里的 `name` 不认：名字钉死，文件夹名由它而来，改名请重建 |
 | `skill_delete` | 删除技能，连同整个文件夹 |
 | `skill_add_file` | 写入一个附属文件，同名覆盖 |

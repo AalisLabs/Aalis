@@ -225,7 +225,7 @@ function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<st
 }
 
 /** 接住的报错作原因：文字对象的参数截短，字符串照旧 */
-export function errorReason(err: unknown): string | TextRef {
+function errorReason(err: unknown): string | TextRef {
   const error = textOf(err);
   return typeof error === 'string' ? error : truncateParams(error, ERROR_MAX);
 }

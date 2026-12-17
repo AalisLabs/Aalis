@@ -659,7 +659,7 @@ it('定义、节点或触发器字段类型不符时不登记编排', async () =
   expect((await call('workflow_list')).workflows).toEqual([]);
 });
 
-it('排到时判定拒绝的覆盖和删除不改文件或定义', async () => {
+it('判定拒绝的覆盖和删除不改文件或定义', async () => {
   const yaml = manual(wait);
   const { h, call } = await setup({
     files: { 'workflows/sample.yaml': yaml },
@@ -674,9 +674,21 @@ it('排到时判定拒绝的覆盖和删除不改文件或定义', async () => {
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample', name: 'sample' }]);
 });
 
+it('删除不存在的编排不交判定，回没有删', async () => {
+  let asked = 0;
+  const { call } = await setup({
+    reach: reachWith(async () => {
+      asked++;
+      return { allowed: false, message: '禁止写入' };
+    }),
+  });
+  expect(await call('workflow_remove', { id: 'missing' })).toMatchObject({ ok: false });
+  expect(asked).toBe(0);
+});
+
 it.each([true, false])('中止排队的保存和删除时立即退出，轮到时也不改文件，入队前中止为 %s', async before => {
   const release = deferred();
-  const { h, call, ctx } = await setup();
+  const { h, call, ctx } = await setup({ files: { 'workflows/sample.yaml': manual(wait) } });
   const backend = h.host.services.use.get(storage)!;
   const write = backend.writeFile.bind(backend);
   const writing = new AbortController();
@@ -710,24 +722,26 @@ it.each([true, false])('中止排队的保存和删除时立即退出，轮到�
 it('保存、页面停用和其他编排的删除依次执行，停用取最新定义', async () => {
   const entered = deferred(),
     release = deferred();
-  let checks = 0;
-  const { h, call } = await setup({
-    files: { 'workflows/other.yaml': manual(wait, 'other') },
-    reach: reachWith(async ([request]) => {
-      if (request.effect === 'write' && request.path.endsWith('sample.yaml') && ++checks === 2) {
-        entered.resolve();
-        await release.promise;
-      }
-      return { allowed: true };
-    }),
-  });
+  const { h, call } = await setup({ files: { 'workflows/other.yaml': manual(wait, 'other') } });
   const pages = pageHost();
   h.host.provide.use(webuiServer, pages.service);
+  const backend = h.host.services.use.get(storage)!;
+  const write = backend.writeFile.bind(backend);
+  let held = false;
+  // 第二次保存写定义文件时停住：它已在编辑队列里
+  const delayed = vi.spyOn(backend, 'writeFile').mockImplementation(async (uri, data, options) => {
+    if (held && uri.endsWith('/sample.yaml')) {
+      held = false;
+      entered.resolve();
+      await release.promise;
+    }
+    return write(uri, data, options);
+  });
   try {
     await h.tick();
-    const first = call('workflow_define', { yaml: manual(wait) });
+    expect((await call('workflow_define', { yaml: manual(wait) })).ok).toBe(true);
+    held = true;
     const save = call('workflow_define', { yaml: `${manual(wait)}\nname: 示例` });
-    expect((await first).ok).toBe(true);
     await entered.promise;
     const disable = pages.act('workflows', 'disableWorkflow', { rowKey: 'sample' });
     const remove = call('workflow_remove', { id: 'other' });
@@ -743,6 +757,93 @@ it('保存、页面停用和其他编排的删除依次执行，停用取最新�
     expect(file).toContain('enabled: false');
   } finally {
     release.resolve();
+    delayed.mockRestore();
+    pages.dispose();
+  }
+});
+
+it.each([
+  'workflow_define',
+  'workflow_remove',
+])('%s 的审批卡没答时，页面上别的编排照常停用、启用、新建与删除', async tool => {
+  const asked = deferred(),
+    answer = deferred();
+  const { h, call } = await setup({
+    files: { 'workflows/sample.yaml': manual(wait), 'workflows/other.yaml': manual(wait, 'other') },
+    reach: reachWith(async ([request]) => {
+      if (request.effect === 'write' && request.path.endsWith('sample.yaml')) {
+        asked.resolve();
+        await answer.promise;
+      }
+      return { allowed: true };
+    }),
+  });
+  const pages = pageHost();
+  h.host.provide.use(webuiServer, pages.service);
+  try {
+    await h.tick();
+    const pending = call(tool, tool === 'workflow_remove' ? { id: 'sample' } : { yaml: `${manual(wait)}\nname: 示例` });
+    await asked.promise;
+    const others = async () => [
+      (await pages.act('workflows', 'disableWorkflow', { rowKey: 'other' })).status,
+      (await pages.act('workflows', 'enableWorkflow', { rowKey: 'other' })).status,
+      (await pages.act('workflows', 'defineWorkflow', { input: { yaml: manual(wait, 'fresh') } })).status,
+      (await pages.act('workflows', 'removeWorkflow', { rowKey: 'other' })).status,
+    ];
+    const outcome = await Promise.race([
+      others(),
+      new Promise(resolve => setTimeout(() => resolve('排在没答的审批卡后面'), 2000)),
+    ]);
+    expect(outcome).toEqual([200, 200, 200, 200]);
+    expect(h.files.has('self:/subagent/workflows/fresh.yaml')).toBe(true);
+    expect(h.files.has('self:/subagent/workflows/other.yaml')).toBe(false);
+    answer.resolve();
+    expect((await pending).ok).toBe(true);
+  } finally {
+    answer.resolve();
+    pages.dispose();
+  }
+});
+
+it.each([
+  'workflow_define',
+  'workflow_remove',
+])('%s 等确认期间这个编排换了定义文件：批过之后不写批的文件以外的文件', async tool => {
+  const asked = deferred(),
+    answer = deferred();
+  const { h, call } = await setup({
+    files: { 'workflows/my-flow.yaml': manual(wait, 'flow') },
+    reach: reachWith(async ([request]) => {
+      if (request.effect === 'write' && request.path.endsWith('my-flow.yaml')) {
+        asked.resolve();
+        await answer.promise;
+      }
+      return { allowed: true };
+    }),
+  });
+  const pages = pageHost();
+  h.host.provide.use(webuiServer, pages.service);
+  try {
+    await h.tick();
+    const pending = call(
+      tool,
+      tool === 'workflow_remove' ? { id: 'flow' } : { yaml: `${manual(wait, 'flow')}\nname: 改过` },
+    );
+    await asked.promise;
+    // 等卡期间 owner 在页面上删掉它、再新建同 id 的一份：这个编排的定义文件换成了 flow.yaml
+    expect((await pages.act('workflows', 'removeWorkflow', { rowKey: 'flow' })).status).toBe(200);
+    expect((await pages.act('workflows', 'defineWorkflow', { input: { yaml: manual(wait, 'flow') } })).status).toBe(
+      200,
+    );
+    const created = h.files.get('self:/subagent/workflows/flow.yaml');
+    answer.resolve();
+    expect((await pending).error).toBe(
+      '等确认期间编排 flow 的定义文件由 workflows/my-flow.yaml 换成了 workflows/flow.yaml，没有改动；要改请重新调用',
+    );
+    expect(h.files.get('self:/subagent/workflows/flow.yaml')).toBe(created);
+    expect(h.files.has('self:/subagent/workflows/my-flow.yaml')).toBe(false);
+  } finally {
+    answer.resolve();
     pages.dispose();
   }
 });

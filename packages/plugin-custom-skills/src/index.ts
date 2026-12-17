@@ -34,13 +34,16 @@ import { t } from './texts.js';
 const GROUP = 'skill-authoring';
 const NEXT_TURN = '下一回合生效';
 
-/** 技能的文件夹名：只留 ASCII 字母数字、-、_ 与中文，别的换成 _ */
+/**
+ * 技能的文件夹名：取名字的前 100 个 UTF-16 码元，只留各种文字的字母（含组合符号）、数字、-、_，别的换成 _。先截再洗：截断拆开的
+ * 半个字符不是字母，随之换成 _
+ */
 function folderOf(name: string): string {
   const cleaned = name
-    .replace(/[^a-zA-Z0-9_\-一-鿿]/g, '_')
+    .slice(0, 100)
+    .replace(/[^\p{L}\p{M}\p{N}_-]/gu, '_')
     .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '')
-    .slice(0, 100);
+    .replace(/^_|_$/g, '');
   return cleaned || 'skill';
 }
 

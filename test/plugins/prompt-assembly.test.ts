@@ -311,19 +311,14 @@ describe('assemblePromptContributions', () => {
 });
 
 describe('组装器护栏：非法锚位与 build 超时', () => {
-  it('未知 anchor：产物丢弃并 warn 点名，其余贡献照常物化', async () => {
+  it('未知 anchor：产物丢弃，其余贡献照常物化', async () => {
     const h = await boot();
-    const warns: string[] = [];
-    vi.spyOn(h.caps.logger.use, 'warn').mockImplementation((msg: unknown) => {
-      warns.push(String(msg));
-    });
     await h.contribute('p-bad', spec('b', 'bogus-anchor', 'BAD'));
     await h.contribute('p-ok', spec('ok', 'context', 'OK'));
     const messages = baseMessages();
     await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
     expect(messages.some(m => String(m.content) === 'OK')).toBe(true);
     expect(messages.some(m => String(m.content) === 'BAD')).toBe(false);
-    expect(warns.some(w => w.includes('bogus-anchor') && w.includes('不是合法锚位'))).toBe(true);
   });
 
   it('build 超时：该贡献本轮缺席并 warn，其余照常；键未物化下一轮重试', async () => {

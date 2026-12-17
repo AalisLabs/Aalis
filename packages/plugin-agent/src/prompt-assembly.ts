@@ -20,7 +20,7 @@ import { DIRECTIVE_KINDS, type Message } from '@aalis/schema-message';
 const ANCHOR_ORDER: readonly PromptAnchor[] = ['identity', 'knowledge', 'context', 'turn-context', 'turn-hint'];
 
 /**
- * 组装器要的能力只有两样：枚举 agent:prompt 的交付、把缺席与非法锚位记成日志。
+ * 组装器要的能力只有两样：枚举 agent:prompt 的交付、把缺席与弃置记成日志。
  * 只收 collect 不收 contribute——组装器是收集方，不该有往贡献点塞东西的口子。
  */
 export interface PromptAssemblyCaps {
@@ -53,7 +53,6 @@ async function buildWithTimeout(
   run: (signal: AbortSignal) => ReturnType<PromptContribution['build']>,
   { signal: parentSignal, buildTimeoutMs: timeoutMs, timedOut }: BuildOptions,
 ): Promise<Awaited<ReturnType<PromptContribution['build']>>> {
-  parentSignal?.throwIfAborted();
   const controller = new AbortController();
   const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -74,7 +73,6 @@ async function buildWithTimeout(
     });
     return await Promise.race([pending, interrupted]);
   } catch (err) {
-    parentSignal?.throwIfAborted();
     if (controller.signal.aborted) {
       timedOut?.add(key);
       logger.warn(`agent:prompt 贡献 "${key}" 构建超过 ${timeoutMs}ms，已取消，本轮缺席（下一轮重试）`);
@@ -89,9 +87,9 @@ async function buildWithTimeout(
 
 /**
  * 是不是本轮指令块（proactive 任务块、宿主通知块、空闲开话题的提示）。
- * 这类回合没有当前 user 消息，历史里却有旧 user 消息。
+ * 这类回合没有当前 user 消息，历史里却有旧 user 消息。组装器定落点与硬裁剪共用
  */
-function isDirective(m: Message): boolean {
+export function isDirective(m: Message): boolean {
   const injector = m.metadata?.injector;
   return typeof injector === 'string' && DIRECTIVE_KINDS.includes(injector);
 }
@@ -240,8 +238,7 @@ export async function assemblePromptContributions(
   const ranks = new Map<string, Rank>();
   // 并行构建期间来源可以撤回或替换贡献。落位时只认此刻仍登记在原键上的那份 spec。
   caps.contributions.use.collect('agent:prompt').forEach(({ key, spec }, order) => {
-    const anchor = ANCHOR_ORDER.indexOf(spec.anchor);
-    if (anchor >= 0) ranks.set(key, { anchor, order, spec });
+    ranks.set(key, { anchor: ANCHOR_ORDER.indexOf(spec.anchor), order, spec });
   });
   for (const anchor of ANCHOR_ORDER) {
     // pending 继承 collect 的键序 → 槽内自然按全局键码元序
@@ -266,12 +263,5 @@ export async function assemblePromptContributions(
         ),
       );
     }
-  }
-
-  // 锚位拼错（PromptAnchor 是编译期联合，JS 侧第三方可传任意串）会让产物无声
-  // 蒸发：既不物化、键也不落，下一轮还会重跑 build。点名报出，别让它静默。
-  const stray = built.filter(r => !ANCHOR_ORDER.includes(r.spec.anchor));
-  for (const r of stray) {
-    caps.logger.use.warn(`agent:prompt 贡献 "${r.key}" 的 anchor "${r.spec.anchor}" 不是合法锚位，本轮产物已丢弃`);
   }
 }

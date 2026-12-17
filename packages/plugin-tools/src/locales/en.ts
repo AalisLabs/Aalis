@@ -67,6 +67,8 @@ export default defineLocale<Source>()({
     '{on, select, on {On, switched on} other {Off, switched off}}{byName, select, yes { (by name)} other {}}',
   toolGrouped: '{on, select, on {On, group on} other {Off, group off}}',
   toolFollows: 'Comes along with other tools',
+  groupUnsetAt:
+    '{byDefault, select, yes {When unset: on everywhere} other {When unset: on only in sessions created on this machine (WebUI, terminal)}}',
   turnOn: 'On',
   turnOff: 'Off',
   clearSwitch: 'Clear switch',

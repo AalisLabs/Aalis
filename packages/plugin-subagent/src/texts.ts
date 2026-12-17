@@ -99,6 +99,7 @@ const SOURCE = {
   agentNotCompleted: 'agent 节点未正常完成（outcome={outcome}，会话={session}）',
   invalidWorkflowFile: '工作流 id {id} 已被无效的定义文件 {file} 占用，请先修好或删除该文件',
   duplicateWorkflow: '多个定义文件声明了同一编排：{id}',
+  approvedFileChanged: '等确认期间编排 {id} 的定义文件由 {approved} 换成了 {file}，没有改动；要改请重新调用',
   queueTimeout: 'agent 节点 {id} 在等名额或建立会话时超时（{seconds}s）',
   agentTimeout: 'agent 节点超时（{seconds}s 内那一轮没有结束，已停下，会话={session}）',
   agentNoTurn: 'agent 节点的指令没开轮：在网关相位被挡下或被放掉（会话={session}）',

@@ -14,6 +14,7 @@ import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
@@ -125,6 +126,7 @@ async function start(seed?: (at: { global: string; p: string; q: string }) => vo
   const asksOf = (card: Judgment[] | undefined) =>
     (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
   return {
+    app,
     registered,
     sessions,
     roots: { p, q, global },
@@ -235,6 +237,21 @@ describe('新建落在哪', () => {
     expect(skills.find('zz-p', sessions.p)?.place).toMatch(/^workspace:/);
     expect(skills.find('zz-p', sessions.plain)).toBeUndefined();
     expect(skills.find('zz-g', sessions.q)?.place).toBeUndefined();
+  });
+
+  it('文件夹名留下各种文字的字母（含组合符号）与数字：全是假名、全是韩文的，只差元音符号或数字的，各建各的文件夹', async () => {
+    const { call, sessions, roots } = await start();
+    const names = ['すきる', '스킬', 'की', 'का', '技能１', '技能２'];
+    for (const name of names) {
+      expect(await call('skill_create', { name, description: name }, sessions.plain), name).toMatchObject({ ok: true });
+    }
+    expect(names.map(name => existsSync(join(roots.global, name, 'SKILL.md')))).toEqual(names.map(() => true));
+    // 名字截到前 100 个码元时拆开了一对代理：那半个字符去掉，文件夹名照常是完整的字
+    const long = `a${'𝐀'.repeat(60)}`;
+    expect(await call('skill_create', { name: long, description: '长名字' }, sessions.plain)).toMatchObject({
+      ok: true,
+    });
+    expect(existsSync(join(roots.global, `a${'𝐀'.repeat(49)}`, 'SKILL.md'))).toBe(true);
   });
 });
 
@@ -443,6 +460,37 @@ describe('交给注册表的来源', () => {
     expect(existsSync(join(roots.global, 'zz-g'))).toBe(false);
     await source()?.remove?.(join(realpathSync(roots.p), '.aalis', 'skills', 'zz-p'));
     expect(existsSync(join(roots.p, '.aalis', 'skills', 'zz-p'))).toBe(false);
+  });
+
+  it('改触及的配置（触及重载、用户技能随之重启）期间有人读注册表：会话经 load_skill 加载的用户技能照旧加载着', async () => {
+    const { app, call, sessions, skills, turn } = await start(at => writeSkill(at.global, 'demo'));
+    expect((await call('load_skill', { name: 'demo' }, sessions.plain)).ok).toBe(true);
+    const alias = skills.find('demo', sessions.plain)?.alias;
+    const loaded = () =>
+      app
+        .bind({ contributions })
+        .contributions.use.collect('checkpoint:state')
+        .find(each => each.spec.id === 'loaded')
+        ?.spec.read(sessions.plain);
+    expect(loaded()).toEqual([alias]);
+    const reloaded = app.plugins.reload(reachPlugin.name);
+    if (!reloaded) throw new Error('重载没被受理');
+    let reloading = true;
+    const reload = reloaded.finally(() => {
+      reloading = false;
+    });
+    // 重载期间别的会话照常组装提示词、技能页照常重取：每让出一轮就读一次注册表
+    let unlisted = 0;
+    while (reloading) {
+      if (!skills.list().some(info => info.alias === alias)) unlisted++;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await reload;
+    await pluginsSettled(app);
+    await turn(sessions.plain);
+    expect(unlisted).toBeGreaterThan(0);
+    expect(skills.find('demo', sessions.plain)?.alias).toBe(alias);
+    expect(loaded()).toEqual([alias]);
   });
 });
 

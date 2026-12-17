@@ -197,6 +197,22 @@ it('格式重试不再注入已经撤下的动态贡献', async () => {
   expect(model.requests.map(r => r.messages.some(m => m.content === '旧清单'))).toEqual([true, false]);
 });
 
+it('格式重试追加的反馈在用量里算进其他系统消息，不算进人设', async () => {
+  const { host, ask, usage } = await setup();
+  host.hooks.use.middleware('agent:reply:before', async (data, next) => {
+    if (!data.attempt) {
+      data.maxRetries = 1;
+      data.rejection = '格式错';
+      data.retryFeedback = '请严格按照规定的格式重新输出。'.repeat(10);
+    }
+    await next();
+  });
+  await ask('问');
+  const [first, retry] = usage.map(u => u.breakdown);
+  expect(retry.persona).toBe(first.persona);
+  expect(retry.systemOther).toBeGreaterThan(first.systemOther);
+});
+
 it('格式重试重新组装并裁剪动态知识块，两次请求各带一份延续提示', async () => {
   const { host, ask, model } = await setup();
   for (let n = 0; n < 14; n++) {

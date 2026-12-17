@@ -99,6 +99,8 @@ export default defineLocale<Source>()({
   invalidWorkflowFile:
     'Workflow id {id} is in use by the invalid definition file {file}. Fix or delete the file first.',
   duplicateWorkflow: 'Multiple files define workflow {id}',
+  approvedFileChanged:
+    'While waiting for approval, the definition file of workflow {id} changed from {approved} to {file}; nothing was changed. Call again to change it',
   queueTimeout: 'Agent node {id} timed out waiting for a slot or creating a session ({seconds}s)',
   agentTimeout: 'The agent node timed out (its turn did not end within {seconds}s and was stopped, session={session})',
   agentNoTurn:

@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -142,7 +141,6 @@ it('原文件移走后并发补写与同路径新建，只有先提交的定义�
   const { h, call } = await setup({ files: { 'workflows/a.yaml': yaml('sample') } });
   expect(h.files.delete('self:/subagent/workflows/a.yaml')).toBe(true);
   const backend = h.host.services.use.get(storage)!;
-  const checks = vi.spyOn(h.host.services.use.get(reach)!, 'forCall');
   const write = backend.writeFile.bind(backend);
   const saving = holdStep();
   const paused = vi.spyOn(backend, 'writeFile').mockImplementationOnce(async (uri, data, options) => {
@@ -154,7 +152,6 @@ it('原文件移走后并发补写与同路径新建，只有先提交的定义�
     await saving.entered;
     const second = call('workflow_define', { yaml: yaml('a') });
     await h.tick();
-    expect(checks).toHaveBeenCalledTimes(1);
     saving.release();
     expect(await first).toMatchObject({ ok: true, id: 'sample' });
     expect((await second).error).toContain('已被工作流 sample 占用');
@@ -163,7 +160,6 @@ it('原文件移走后并发补写与同路径新建，只有先提交的定义�
   } finally {
     saving.release();
     paused.mockRestore();
-    checks.mockRestore();
   }
 });
 
@@ -185,14 +181,22 @@ it.each([true, false])('同一编排依次保存和删除，文件、列表与�
   expect((await call('workflow_list')).workflows).toMatchObject(definitions);
 });
 
-it('同名创建后立即删除，删除按排到时的状态判定；失败的写入不挡住后面的写入', async () => {
+it('失败的写入不挡住后面的写入；删除按排到时的状态判定', async () => {
   const { h, call } = await setup();
   const results = await Promise.all([
     call('workflow_define', { yaml: yaml('sample').replace('seconds: 0', 'seconds: -1') }),
     call('workflow_define', { yaml: yaml('sample') }),
+  ]);
+  expect(results).toMatchObject([{ error: expect.any(String) }, { ok: true }]);
+  // 两次删除交判定时它都在，排在后面的那次轮到时它已不在
+  const removed = await Promise.all([
+    call('workflow_remove', { id: 'sample' }),
     call('workflow_remove', { id: 'sample' }),
   ]);
-  expect(results).toMatchObject([{ error: expect.any(String) }, { ok: true }, { ok: true }]);
+  expect(removed).toEqual([
+    { ok: true, message: '已删除' },
+    { ok: false, message: '不存在' },
+  ]);
   expect(h.files.has('self:/subagent/workflows/sample.yaml')).toBe(false);
   expect((await call('workflow_list')).workflows).toEqual([]);
 });

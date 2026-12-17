@@ -183,6 +183,9 @@ export function defineSessionToolsPage(
     return registry.listed().filter(({ entry }) => entry.tool.place === undefined || entry.tool.place === place);
   }
 
+  /** 哪一层都没设工具分组时一组开在哪：声明了默认开的处处开，没声明的只在本机建的会话开（见 ToolGroupInfo.byDefault） */
+  const unsetAt = (byDefault: boolean) => t('groupUnsetAt', { byDefault: byDefault ? 'yes' : 'no' });
+
   /** 已知的分组：已登记的与工具上写着的，同设置里「工具分组」的可选项 */
   const knownGroups = () =>
     [...new Set([...registry.getGroups().map(g => g.name), ...registry.getAll().flatMap(e => e.groups)])].sort();
@@ -254,7 +257,7 @@ export function defineSessionToolsPage(
         return {
           key: `${scope}:${name}`,
           name: info.get(name)?.label ?? name,
-          status: on === undefined ? unset : on ? ON : OFF,
+          status: on === undefined ? { text: unsetAt(info.get(name)?.byDefault === true) } : on ? ON : OFF,
           summary: info.get(name)?.summary,
           canOn: on === false,
           canOff: on === true,
@@ -267,6 +270,7 @@ export function defineSessionToolsPage(
     const target = deps.targetOf(scope, ctx.sessionId);
     if (!target) return [];
     const { groups, switches } = baseOf(target, ctx);
+    const defaults = new Set(registry.defaultGroups().map(group => group.name));
     return listedAt(scope, ctx.sessionId).map(({ entry, exposed }) => {
       const { tool, alias } = entry;
       const key = switchKey(entry, switches);
@@ -279,7 +283,7 @@ export function defineSessionToolsPage(
           : follows
             ? t('toolFollows')
             : on === undefined
-              ? t('groupsUnset')
+              ? unsetAt(tool.groups.some(group => defaults.has(group)))
               : t('toolGrouped', { on: on ? 'on' : 'off' });
       return {
         key: `${scope}:${alias}`,

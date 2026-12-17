@@ -90,12 +90,12 @@ export function prepareLLMMessages<T extends Pick<Message, 'role' | 'content' | 
 1. **role 归一**：所有自定义 role 经 `toLLMRole` 转译为 `WellKnownRole`。
 2. **内容前缀**：按 kind 优先、role 次之，给 `content` 前面拼一段可读前缀。
 
-`toLLMRole` 的回落规则是：四种标准 role 原样返回；`'notice'` 经 `CUSTOM_ROLE_MAP` 映射为 `'system'`；任何其它未知 role 一律回落为 `'system'`，确保没有漏网 role 导致 provider 报错。
+`toLLMRole` 的回落规则是：`user`、`assistant`、`tool` 原样返回，其余（`system`、`'notice'` 与任何其它未知 role）一律为 `'system'`，确保没有漏网 role 导致 provider 报错。
 
 前缀映射分两级：
 
 - kind 级（优先）：`CrossSessionDelegation` → `'[跨会话委派]'`，`HostNotice` → `'[宿主通知]'`（`KIND_PREFIX`）
-- role 级（次之）：`'notice'` → `'[系统通知]'`（`CUSTOM_ROLE_PREFIX`）
+- role 级（次之）：`'notice'` → `'[系统通知]'`
 
 前缀只在 `content` 是非空字符串时拼接。函数不修改原对象，返回浅拷贝数组，必要时浅拷贝单条消息。
 

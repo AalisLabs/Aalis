@@ -315,7 +315,6 @@ async function run(caps: Caps): Promise<void> {
       const source: SourceState = { key, spec, dirs: new Map() };
       sources.set(key, source);
       refreshDirs(source);
-      changed();
     }
   }
 
@@ -327,18 +326,10 @@ async function run(caps: Caps): Promise<void> {
     sync();
     if (rowsAt === version) return rowsCache;
     const listed: Array<{ info: Omit<SkillInfo, 'exposed'>; skill: Skill; dirKey: string; yields: boolean }> = [];
-    /** 同一来源同一场所里的名字：alias 由来源与场所算，同名的 alias 相同，只收先读到的 */
-    const taken = new Set<string>();
     for (const source of [...sources.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
       for (const [dirKey, state] of source.dirs) {
         const scope = state.place === undefined ? source.key : `${source.key}\u0000${state.place}`;
         for (const skill of state.skills) {
-          const key = `${scope}\u0000${skill.name}`;
-          if (taken.has(key)) {
-            logger.warn(`同一来源里重名的技能 "${skill.name}"，跳过 ${skill.dir}`);
-            continue;
-          }
-          taken.add(key);
           const info = {
             name: skill.name,
             alias: hashedName(skill.name, scope),
@@ -356,7 +347,8 @@ async function run(caps: Caps): Promise<void> {
       (a, b) =>
         Number(a.info.place !== undefined) - Number(b.info.place !== undefined) || Number(a.yields) - Number(b.yields),
     );
-    // alias 保留给对应登记，原名与它重合的技能不能占用同一写法。
+    // alias 保留给对应登记，原名与它重合的技能不能占用同一写法。alias 由来源与场所算：同一来源同一场所里同名的 alias 相同，
+    // 只收先读到的
     const aliases = new Set(listed.map(row => row.info.alias));
     const global = new Set<string>();
     const scoped = new Map<string, Set<string>>();
@@ -379,10 +371,6 @@ async function run(caps: Caps): Promise<void> {
       rowsCache.push(row);
       byAlias.set(info.alias, row);
     }
-    for (const loaded of sessionLoaded.values()) {
-      for (const alias of loaded) if (!byAlias.has(alias)) loaded.delete(alias);
-    }
-    releaseUnused();
     rowsAt = version;
     return rowsCache;
   }
@@ -716,7 +704,10 @@ async function run(caps: Caps): Promise<void> {
   /** 已加载技能的总量上限（token）：模型窗口的 loadedMaxRatio */
   const capOf = (contextWindow: number) => Math.floor(contextWindow * config.loadedMaxRatio);
 
-  /** 这个会话已加载、此刻能用（见 usableSkills）的技能，最久没用的在前：停用了的不注入、不占上限，再启用时照常 */
+  /**
+   * 这个会话已加载、此刻能用（见 usableSkills）的技能，最久没用的在前。停用了的与此刻不在登记里的（来源在重载、目录还没读完，
+   * 技能文件夹删了）记录留着，不注入、不占上限，再启用、alias 不变地回来时照常
+   */
   function loadedUsable(sessionId: string, platform: string | undefined): Row[] {
     const usable = new Map(usableSkills(sessionId, platform).map(row => [row.info.alias, row]));
     return [...(sessionLoaded.get(sessionId) ?? [])].flatMap(alias => usable.get(alias) ?? []);
@@ -830,8 +821,9 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
-  // 收到之后就有的来源：等它们的目录第一遍读完才登记贡献、钩子、服务与工具，对外时技能表已读好。之后才出现的来源在下一次读时
-  // 接上，读完才出现
+  // 收到之后就有的来源：等它们的目录第一遍读完，再登记下面的两项贡献（「启用的技能」的可选项、技能清单）、/skills 指令、服务、
+  // 钩子与工具，它们对外时技能表已读好。两个页面与会话状态（checkpoint:state）在上面已登记，读完之前就对外。之后才出现的来源
+  // 在下一次读时接上，读完才出现
   sync();
   await Promise.all(
     [...sources.values()].flatMap(source => [...source.dirs.values()].map(state => state.follower.ready)),
