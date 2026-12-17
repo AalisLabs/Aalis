@@ -29,7 +29,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 - 内核创建 `PluginManager`，由根激活经 `provide` 独占登记 `pluginsService`：它在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
 - `App` 经根激活的 `provide` 独占登记 `config`、`logger` 两项服务，并把内核往外报的出口（`KernelOptions.report`）接到上表的 `logger` 上
 
-配置文档与其中的服务偏好由宿主接入，不在构造时处理：`installHostConfig` 在登记任何插件之前应用偏好。
+配置文档与其中的服务偏好由宿主接入，不在构造时处理：`createHost` 在登记任何插件之前应用偏好。
 
 ## 关键属性
 
@@ -71,12 +71,8 @@ life.use.onDispose(() => log.use.info('宿主自己的清理在这里做'));
 
 App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-commands` 提供 `/help`、`/status`、`/clear`、`/shutdown`、`/restart`，`@aalis/plugin-authority` 提供 `/authority`、`/level`、`/perm`。各条的门槛与用法见 [plugin-commands](../plugins/plugin-commands.md#内置指令) 与 [plugin-authority](../plugins/plugin-authority.md#指令)。
 
-## 插件发现与配置文档（宿主件，不在 App 里）
+## 插件发现与配置文档（宿主的装配，不在 App 里）
 
-插件发现、配置文档与配置同步都属**宿主政策**，`App` 不做。本包另外导出这几样不依赖平台的宿主件，Node 宿主 `@aalis/runtime` 的 `start` 把它们与 Node 的实现（YAML 文件、node_modules 加载器）装在一起：
+插件发现、配置文档与配置同步都属**宿主政策**，`App` 不做。本包的 `createHost(platform)` 把它们按固定的先后接到一个 `App` 上：配置文档与 `host-config` 服务、插件发现与 `plugin-source` 服务、登记前的配置同步与配置外部变更的热重载，另有读日志、重启与关机的受理。平台交来它才知道的那几样；Node 宿主 `@aalis/runtime` 的 `start` 交的是 YAML 文件、node_modules 加载器这些 Node 的实现。见 [宿主的装配](host.md)，配置的规则见 [运行态与配置文档](config.md)，发现的规则见 [插件来源契约](plugin-source.md)。
 
-- `createPluginDiscovery(app, loader, store, options?)`：发现驱动。冷启动时发现并登记全部插件，运行中热扫描、给已登记的包换代码；`start` 把其中几项作为 `plugin-source` 服务独占提供在根上（契约见 [插件来源契约](plugin-source.md)）。各入口见 [Node 宿主](../architecture/runtime.md)。
-- `createConfigStore` / `installHostConfig`：配置文档与 `host-config` 服务，见 [运行态与配置文档](config.md)。
-- config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`start` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
-
-`App` 只持有机制：各实例的运行配置与禁用态、`plugins.register`、`plugins.reload`。不用这几样宿主件的嵌入式宿主需要时用这些公开 API 自行编排。
+`App` 只持有机制：各实例的运行配置与禁用态、`plugins.register`、`plugins.reload`。不经 `createHost`、自己编排的嵌入式宿主用这些公开 API。

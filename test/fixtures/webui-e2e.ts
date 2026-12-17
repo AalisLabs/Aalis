@@ -29,12 +29,12 @@ import { MINIMAL_BASE } from '../../packages/create-aalis/src/cli.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
-import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { DefaultLogger } from '../../packages/schema-log/src/index.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { hostedApp } from './app.js';
+import { fileHostLogs } from './host-logs.js';
 import { provideHostPaths } from './host-paths.js';
 import { seedRooms } from './rooms.js';
 
@@ -211,7 +211,7 @@ export async function webuiStack(options: {
   cleanups.push(() => fileLog.dispose());
   // 与 runtime 一样在根上提供读日志的 host-logs：历史读这份文件日志，实时接 runtime 的中枢
   const host = app.bind({ provide }).provide;
-  host.use(hostLogs, createHostLogs(logHub, fileLog, app.logger), { exclusive: true });
+  host.use(hostLogs, fileHostLogs(logHub, fileLog, app.logger), { exclusive: true });
   host.use(webuiClient, { getClientDir: () => clientDir });
   // 与 runtime 一样在根上提供插件来源（口径见上）：界面经它读包清单声明的服务，没在跑的提供者只有这样认得出
   host.use(

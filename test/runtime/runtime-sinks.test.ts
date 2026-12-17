@@ -18,9 +18,9 @@ import { parseLogLine } from '@aalis/schema-log';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
 import { appendCrashLog, setupFileLogger } from '../../packages/runtime/src/file-logger.js';
-import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { DefaultLogger } from '../../packages/schema-log/src/index.js';
+import { fileHostLogs } from '../fixtures/host-logs.js';
 
 /**
  * runtime/console-sink + file-logger 集成测试
@@ -256,7 +256,7 @@ describe('runtime file-logger', () => {
   it('同一种追加失败留下半行时，每次都能读回排在后面的完整记录，恢复后不多写空行', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     const log = new DefaultLogger('flog', 'info', logHub);
-    const logs = createHostLogs(logHub, handle, log);
+    const logs = fileHostLogs(logHub, handle, log);
     try {
       for (const message of ['首次恢复', '再次恢复']) {
         vi.mocked(appendFile).mockImplementationOnce(async () => {
@@ -400,7 +400,7 @@ describe('runtime file-logger', () => {
     writeFileSync(logFile, '残行');
     await appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
     const log = new DefaultLogger('flog', 'info', logHub);
-    const logs = createHostLogs(logHub, { path: logFile, flush: async () => {} }, log);
+    const logs = fileHostLogs(logHub, { path: logFile, flush: async () => {} }, log);
     expect(await logs.recent(1)).toMatchObject([{ level: 'error', message: '崩溃: 原因' }]);
   });
 

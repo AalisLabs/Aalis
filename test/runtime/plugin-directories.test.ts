@@ -587,8 +587,8 @@ describe('接上的目录的句柄', () => {
     const calls: string[] = [];
     const rules: unknown[] = [];
     const directory = attachPluginDirectory(
-      app,
       {
+        app,
         async rescan() {
           calls.push('rescan');
           return [];
@@ -794,8 +794,8 @@ describe('接上的目录的句柄', () => {
     const { app } = await attached();
     const held: PluginDefinition[] = [hung];
     const stuck = attachPluginDirectory(
-      app,
       {
+        app,
         async rescan() {
           await app.plugins.register(hung);
           return [];
@@ -823,8 +823,8 @@ describe('接上的目录的句柄', () => {
     });
     const { app } = await attached();
     const directory = attachPluginDirectory(
-      app,
       {
+        app,
         // 那一遍卡着不落定（如同一批里一个不相干的插件初始化不返回）
         async rescan() {
           await gate;
@@ -910,8 +910,8 @@ describe('接上的目录的句柄', () => {
     const { app } = await attached();
     let removing!: Promise<void>;
     const directory: PluginDirectory = attachPluginDirectory(
-      app,
       {
+        app,
         async rescan() {
           removing = directory.remove();
           await app.plugins.register(mine);
@@ -968,8 +968,8 @@ describe('接上的目录的句柄', () => {
     });
     const { app } = await attached();
     const directory = attachPluginDirectory(
-      app,
       {
+        app,
         async rescan() {
           await gate;
           return [];
@@ -1031,7 +1031,12 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
   const attached: PluginDirectory[] = [];
   /** 把 root 下的子目录 sub（缺省是 root 自己）接成一个来源，用例结束时摘掉 */
   const attach = (sub = ''): PluginDirectory => {
-    const directory = attachPluginDirectory(app, discovery, loader, join(root, sub), { shared: () => false });
+    const directory = attachPluginDirectory(
+      { app, rescan: discovery.rescan, reload: discovery.reload },
+      loader,
+      join(root, sub),
+      { shared: () => false },
+    );
     attached.push(directory);
     return directory;
   };

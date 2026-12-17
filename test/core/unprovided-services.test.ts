@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { unprovidedServices } from '../../packages/core/src/host.js';
 import type { PluginStatusEntry } from '../../packages/core/src/index.js';
-import { unprovidedServices } from '../../packages/runtime/src/start.js';
 
 // ════════════════════════════════════════════════════════════
-// @aalis/runtime — 启动告警的判据：加载完仍是 pending 的插件，它 required 的哪些服务此刻没有提供者。
+// @aalis/core — 冷启动告警的判据：加载完仍是 pending 的插件，它 required 的哪些服务此刻没有提供者。
 // 提供者只认宿主的根（登记方为空串）与在运行、在激活的插件登记的条目：被定下要关的插件条目可能还登记着，不算。
 // ════════════════════════════════════════════════════════════
 

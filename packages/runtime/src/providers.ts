@@ -24,9 +24,9 @@ function fileDocument(config: ConfigDocument): Record<string, unknown> {
 }
 
 interface FsYamlConfigProviderResult {
-  /** 当前快照（交给 `createConfigStore(config, provider)` 作初始文档） */
+  /** 当前快照（交给 `createHost` 的 `config.initial`） */
   config: ConfigDocument;
-  /** Provider 实例（交给 `createConfigStore(config, provider)`） */
+  /** Provider 实例（交给 `createHost` 的 `config.provider`） */
   provider: ConfigProvider;
 }
 
@@ -66,10 +66,10 @@ export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsY
 }
 
 interface FsSecretsProviderResult {
-  /** 当前的键值（交给 `createConfigStore` 的 `secrets.values`） */
+  /** 当前的键值（交给 `createHost` 的 `config.secrets.values`） */
   values: Record<string, unknown>;
   provider: SecretProvider;
-  /** 给人看的称呼：文件名（交给 `createConfigStore` 的 `secrets.label`） */
+  /** 给人看的称呼：文件名（交给 `createHost` 的 `config.secrets.label`） */
   label: string;
 }
 

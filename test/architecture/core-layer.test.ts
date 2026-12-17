@@ -74,6 +74,15 @@ declare function queueMicrotask(callback: () => void): void;
 declare function structuredClone<T>(value: T): T;
 declare function setTimeout(handler: () => void, timeout?: number): number;
 declare function clearTimeout(id: number | undefined): void;
+interface AbortSignal {
+  addEventListener(type: 'abort', listener: () => void): void;
+  removeEventListener(type: 'abort', listener: () => void): void;
+}
+interface AbortController {
+  readonly signal: AbortSignal;
+  abort(): void;
+}
+declare var AbortController: { prototype: AbortController; new (): AbortController };
 `;
 
 /** 探针自检：编译配置漏进 Node 或 DOM 类型时，这些名字会变得可见 */
@@ -164,7 +173,7 @@ describe('@aalis/core 的源码只用 ES 标准库与登记的宿主全局', () 
 
   it('去掉白名单时 core 缺的恰好是白名单登记的名字', () => {
     // 证明 core 的源码确实在编译范围内（否则上一条无论如何都通过），且白名单没有 core 用不到的多余项
-    const registered = [...HOST_GLOBALS.matchAll(/function (\w+)/g)].map(m => m[1]);
+    const registered = [...new Set([...HOST_GLOBALS.matchAll(/(?:function|interface|var) (\w+)/g)].map(m => m[1]))];
     expect([...new Set(missingNames(inCore(runTscProbe('', probeConfig))))]).toEqual(registered.sort());
   });
 });

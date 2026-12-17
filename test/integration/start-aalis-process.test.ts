@@ -258,11 +258,13 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(JSON.parse(readFileSync(join(dir, 'loaded.json'), 'utf8'))).toBe(true);
     // 换代码的入口也在：不是经它加载的包交回 false
     expect(JSON.parse(readFileSync(join(dir, 'reloaded.json'), 'utf8'))).toBe(false);
-    // 宿主在根上提供了 host-config（插件读到的是规范化后的文档），并应用了文档里的服务偏好
+    // 宿主在根上提供了 host-config（插件读到的是规范化后的文档），并应用了文档里的服务偏好；host-logs 的实时接着日志中枢，
+    // 历史读的是本轮的日志文件
     expect(JSON.parse(readFileSync(join(dir, 'host.json'), 'utf8'))).toEqual({
       probeConfig: { known: 3, nested: { filled: 9 } },
       preferred: 'e2e-probe',
       liveLogs: true,
+      recentLogs: true,
     });
     // 宿主在根上提供的服务都是独占登记：再登记一个同名的提供者被拒，插件抢不走
     expect(JSON.parse(readFileSync(join(dir, 'exclusive.json'), 'utf8'))).toEqual([
@@ -278,6 +280,20 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(saved).toContain('filled: 9');
     expect(saved).not.toContain('stale');
     expect(saved).toContain('servicePreferences:\n  commands: e2e-probe\n');
+  });
+
+  it('给 start 传 configSync.trimUnknownFields: false：配置文件里 schema 之外的字段留着，默认值照常回填', async () => {
+    const dir = project();
+    writeFileSync(
+      join(dir, 'aalis.config.yaml'),
+      'logLevel: info\nplugins:\n  e2e-probe:\n    known: 3\n    stale: 1\n',
+    );
+    const r = await run(dir, [], { AALIS_E2E_KEEP_UNKNOWN: '1' });
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(0);
+    const saved = readFileSync(join(dir, 'aalis.config.yaml'), 'utf8');
+    expect(saved).toContain('stale: 1');
+    expect(saved).toContain('filled: 9');
   });
 
   it.each([
@@ -345,7 +361,7 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toContain('已停止');
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
     // 停机已开始：start 不返回
-    expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
+    expect(existsSync(join(dir, 'started.1'))).toBe(false);
   });
 
   // EIO：终端已挂断；EPIPE：输出接在管道上而读端已走。以 --service 运行时停完以 75 退出，交给服务管理器重新启动进程
@@ -378,6 +394,20 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(r.stderr).toContain('Unhandled promise rejection: Error: e2e 头一个');
     expect(r.stderr).toContain('Unhandled promise rejection: Error: e2e 后一个');
     expect(readLog(dir)).toMatch(/Unhandled promise rejection: Error: e2e [头后]一个/);
+  });
+
+  it('以 --service 运行、写出错引起的停机途中又收到 SIGTERM：停机只做一次，退出码按先来的那次（75）', async () => {
+    const dir = project();
+    // 插件的清理要 500 毫秒：SIGTERM 到的时候写出错引起的停机还没做完，两边的后续都接在同一次停机上
+    const r = await run(dir, [], {
+      AALIS_E2E_ARGV: '--service',
+      AALIS_E2E_OUTPUT_ERROR: 'EPIPE',
+      AALIS_E2E_SIGNAL: 'SIGTERM',
+      AALIS_E2E_SLOW_MS: '500',
+    });
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(75);
+    expect(readLog(dir)).toContain('已停止');
   });
 
   // ENOSPC：输出重定向到写满的磁盘
@@ -840,8 +870,8 @@ describe('start 数据目录（真实子进程）', () => {
     const r = await run(dir, ['--service'], { AALIS_E2E_STARTUP_SIGNAL: 'host-restart' });
     expect(r.code).toBe(75);
     expect(existsSync(join(dir, 'disposed'))).toBe(true);
-    // start 没有返回：夹具在它返回之后才重扫、写 rescan.json
-    expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
+    // start 没有返回：夹具在它返回之后当即写 started.<代数>
+    expect(existsSync(join(dir, 'started.1'))).toBe(false);
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   });
 
@@ -868,9 +898,10 @@ describe('start 数据目录（真实子进程）', () => {
     );
     expect(r.code).toBe(0);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
-    // 第二代没有走到 start 返回之后（夹具在那里写 rescan.json）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
+    // 第二代没有走到 start 返回之后（夹具在那里写 started.<代数>）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
     // 收信号，内层没有及时回应时会被包装层强制结束
-    expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
+    expect(existsSync(join(dir, 'started.1')), '前提：第一代启动完了').toBe(true);
+    expect(existsSync(join(dir, 'started.2'))).toBe(false);
   }, 45_000);
 
   it('前台 /restart 的新版起不来、回滚的重装途中第一代收到 SIGTERM：等重装做完才退出，不再启动旧版，exit 0', async () => {
@@ -930,11 +961,11 @@ describe('start 数据目录（真实子进程）', () => {
     ['前台', []],
     ['以 --service 运行', ['--service']],
   ] as const)(
-    '%s时 /restart 的停机等到上限、途中已收到 SIGTERM：不启动第二代，随后那次停机到时的记录也写进日志文件，exit 0',
+    '%s时 /restart 的停机等到上限、途中已收到 SIGTERM：不启动第二代，两边共用同一次停、到时的记录只有一条且写进了日志文件，exit 0',
     async (_label, argv) => {
       const dir = tempDir();
       writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 2\nplugins: {}\n');
-      // 插件的清理要一分钟。重启的停机先开始等、先到时；SIGTERM 在它等的途中到，引起的那次停机后到时
+      // 插件的清理要一分钟。重启的停机先开始等；SIGTERM 在它等的途中到，引起的那次停机与它共用同一次带上限的停，不另计时
       const r = await run(
         dir,
         [...argv],
@@ -943,7 +974,7 @@ describe('start 数据目录（真实子进程）', () => {
       );
       expect(r.code).toBe(0);
       expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('1');
-      expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8').split('停机等了 2 秒还没做完')).toHaveLength(3);
+      expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8').split('停机等了 2 秒还没做完')).toHaveLength(2);
     },
     45_000,
   );

@@ -2,11 +2,11 @@
 
 **包名**: `@aalis/core`  
 **源码**: `packages/core/src/host-config-contract.ts`  
-**实现**: 宿主提供（本包的 `installHostConfig`，Node 宿主 `@aalis/runtime` 的 `start` 接上）
+**实现**: 本包的 `createHost` 在根上提供（见 [宿主的装配](host.md)）
 
 ## 概述
 
-配置文档记录「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。`App` 只持运行态（各实例的配置、禁用态、服务偏好），不读写配置文档；文档的读写由本包的宿主件（`createConfigStore`、`installHostConfig`）做，落盘交给宿主给的 provider。
+配置文档记录「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。`App` 只持运行态（各实例的配置、禁用态、服务偏好），不读写配置文档；文档的读写由本包的 `createHost` 做，落盘交给宿主给的 provider。
 
 契约是 `hostConfig` 描述符（服务名 `host-config`）、读写面 `HostConfig` 与配置文档类型 `ConfigDocument`，都从 `@aalis/core` 引入。Node 宿主 `@aalis/runtime` 把 `aalis.config.yaml` 以本服务独占登记在根上；其他宿主要让插件读写文档，需自行 provide 本描述符。该服务由宿主而非插件提供，需要读写文档的插件（WebUI、市场、authority 等）在 `uses` 里显式声明，通常写成 `optional(hostConfig)`，宿主未提供时自行降级。
 
@@ -211,5 +211,5 @@ async function disablePersistently(id: string): Promise<boolean> {
 
 ## 相关
 
-- Node 宿主的装配（`createConfigStore`、`installHostConfig`、`withPluginConfigSync`）：[architecture/runtime](../architecture/runtime.md)
+- 宿主的装配 `createHost`：[宿主的装配](host.md)；Node 宿主交来的实现：[architecture/runtime](../architecture/runtime.md)
 - core 持有的运行态：[core/config](../core/config.md)

@@ -45,7 +45,7 @@ export default definePlugin({
 });
 ```
 
-宿主不一定提供它（嵌入式宿主、测试夹具）。离开它就做不了事的插件声明为 required，宿主不提供时停在 pending；只有部分功能依赖它的插件写成 `optional(hostPaths)`，取不到时让对应功能降级（例如 WebUI 的市场与系统组件接口回 503）。自己组装 `App` 的宿主要在登记插件之前提供它，顺序为先 `hostPaths`、再 `installHostConfig`，见 [运行态与配置文档](../core/config.md)。
+宿主不一定提供它（嵌入式宿主、测试夹具）。离开它就做不了事的插件声明为 required，宿主不提供时停在 pending；只有部分功能依赖它的插件写成 `optional(hostPaths)`，取不到时让对应功能降级（例如 WebUI 的市场与系统组件接口回 503）。自己装配的宿主要在登记插件之前提供它：用 `createHost` 的在调 `Host.start()` 之前经 `host.app.bind({ provide })` 提供，见 [运行态与配置文档](../core/config.md)。
 
 ## 第一方使用方
 

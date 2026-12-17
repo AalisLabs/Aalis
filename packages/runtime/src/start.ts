@@ -2,31 +2,9 @@ import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
 import { envPrefix, hostPaths } from '@aalis/api-host-paths';
-import {
-  App,
-  alignConfigFile,
-  type ConfigSyncOptions,
-  createConfigStore,
-  createPluginDiscovery,
-  hostLogs,
-  hostRestart,
-  hostShutdown,
-  installConfigHotReload,
-  installHostConfig,
-  liveSeats,
-  type PluginLoader,
-  type PluginStatusEntry,
-  pluginSource,
-  provide,
-  reportSlowPlugins,
-  type ServiceInfo,
-  services,
-  stopWithin,
-  withPluginConfigSync,
-} from '@aalis/core';
-import { CORE_CONFIG_SCHEMA, defaultsFrom, readFieldValue, type SchemaField } from '@aalis/schema-config';
+import { type App, type ConfigSyncOptions, createHost, type PluginLoader, provide } from '@aalis/core';
 import { isTextError, resolveText } from '@aalis/schema-i18n';
-import { DefaultLogger, type LogLevel } from '@aalis/schema-log';
+import { DefaultLogger } from '@aalis/schema-log';
 import { installConsoleSink } from './console-sink.js';
 import {
   derivePaths,
@@ -39,14 +17,13 @@ import {
   resolveDataDir,
 } from './data-dir.js';
 import { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
-import { createHostLogs } from './host-logs.js';
+import { readRecentFrom } from './host-logs.js';
 import { acquireInstanceLock } from './instance-lock.js';
 import { logHub } from './log-hub.js';
 import { createNodeModulesPluginLoader } from './node-modules-loader.js';
 import { attachPluginDirectory, withPluginDirectories } from './plugin-directories.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from './providers.js';
 import {
-  createHostRestart,
   createProcessRespawnStrategy,
   createServiceRestartStrategy,
   reportReady,
@@ -127,26 +104,6 @@ export function versionLine(label: string, pkg: string, manifest: string, via?: 
   } catch {
     return label;
   }
-}
-
-/**
- * 仍是 pending 的插件各自 required、此刻却没有提供者的服务（插件实例 id → 服务名，按声明的先后）；都有提供者的不在结果里。
- * 提供者只认 core 的 `liveSeats` 给的登记方登记的条目。只给出内核的事实，为什么没有（提供它的插件失败、停用、没装）不追
- */
-export function unprovidedServices(
-  status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state' | 'uses'>[],
-  registry: { inspect(service: string): ReadonlyArray<Pick<ServiceInfo, 'seat'>> },
-): Map<string, string[]> {
-  const live = liveSeats(status);
-  const unprovided = new Map<string, string[]>();
-  for (const { instanceId, state, uses } of status) {
-    if (state !== 'pending') continue;
-    const missing = uses
-      .filter(u => u.kind === 'required' && !registry.inspect(u.service).some(entry => live.has(entry.seat)))
-      .map(u => u.service);
-    if (missing.length > 0) unprovided.set(instanceId, missing);
-  }
-  return unprovided;
 }
 
 /**
@@ -326,22 +283,11 @@ export async function start(opts: StartOptions): Promise<App> {
   // ── file logger（async）──
   if (fileLogTarget) fileLogger = await setupFileLogger(fileLogTarget, runtimeScope);
 
-  // ── 组装 App：YAML 配置文档与密钥文件、按 loader 发现插件、用 spawn 重启 ──
-  // 配置读进来之前就要记日志的几处（配置与密钥文件的读写、核心键的告警）用它：级别用 info，App 的日志器要读到 logLevel 才建
+  // ── 组装宿主：YAML 配置文档与密钥文件、按 loader 发现插件、用 spawn 重启 ──
+  // 配置与密钥文件的读写在 App 的日志器建出来之前就要记日志：级别用 info，App 的日志器要读到 logLevel 才建
   const early = new DefaultLogger(name, 'info', logHub);
-  const configLogger = early.child('config');
-  const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config, configLogger));
+  const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config, early.child('config')));
   const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets, early.child('secrets')));
-  const store = loadOrExit(() => createConfigStore(config, provider, secrets));
-  /** 读一个核心键，按 CORE_CONFIG_SCHEMA 判定，与 WebUI 设置页同一套规则；文档里没写的与不合法的（告警）交回 schema 的默认值 */
-  const coreValue = (key: string): unknown => {
-    const value = store.get(key);
-    const read = readFieldValue(CORE_CONFIG_SCHEMA[key] as SchemaField, value);
-    const fallback = defaultsFrom(CORE_CONFIG_SCHEMA)[key];
-    if ('value' in read) return read.value ?? fallback;
-    configLogger.warn(`配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`);
-    return fallback;
-  };
   /**
    * 停机之后、退出之前：给停机尾声的日志一个 tick 入队，再等文件日志写完，latest.log 才含完整的关闭日志。只写完、不退订：
    * 重启被终止信号打断时进程还要接着走完那次停机，之后记的照样进文件
@@ -350,97 +296,67 @@ export async function start(opts: StartOptions): Promise<App> {
     await new Promise<void>(r => setImmediate(r));
     await fileLogger?.flush();
   };
-  /** 终止信号、输出断开或插件请求的关机（host-shutdown）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
-  const terminating = new AbortController();
-  // logLevel 只在启动时读、改了要重启，它在 schema-config 的 CORE_RESTART_KEYS 里：改成热生效或新加启动时才读的键，同步改那一份
-  const app = new App({ logger: new DefaultLogger(name, coreValue('logLevel') as LogLevel, logHub) });
-  /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
-  const stop = (): Promise<boolean> => stopWithin(app, coreValue('stopTimeoutSeconds') as number);
+  let exitCode: number | undefined;
+  /** 写完日志后退出，退出码按先来的那次 */
+  const exit = (code: number): void => {
+    exitCode ??= code;
+    void flushLogs().then(() => process.exit(exitCode));
+  };
+  // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
+  const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);
+  // 装配的先后、停机与重启的受理在 core 的 createHost，这里交出 Node 才有的那几样。配置文档的形状不对（如插件配置段不是映射）
+  // 在这里报出
+  const host = loadOrExit(() =>
+    createHost({
+      config: { initial: config, provider, secrets },
+      logger: level => new DefaultLogger(name, level, logHub),
+      loader,
+      configSync: opts.configSync,
+      // 日志接 App 的日志器写的那个中枢（logHub），历史读本轮的文件日志
+      logs: { hub: logHub, readRecent: fileLogger && readRecentFrom(fileLogger) },
+      restart: hostArgs.service
+        ? createServiceRestartStrategy({ name, beforeExit: flushLogs })
+        : createProcessRespawnStrategy({
+            name,
+            cwd: startCwd ?? paths.data,
+            env: { [handoffEnv]: instanceLock.handoffToken },
+            unstoppedEnv: { [waitEnv]: '1' },
+            beforeExit: flushLogs,
+            // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端
+            beforeHandoff() {
+              void fileLogger?.dispose();
+              fileLogTarget = undefined;
+            },
+          }),
+      // 插件请宿主关机（如 /shutdown）与终止信号走同一次停机，受停机的等待上限管，停完或到上限都以 0 退出
+      exit: () => exit(0),
+      addDirectory: (dir, options, driver) => attachPluginDirectory(driver, loader, dir, options),
+    }),
+  );
+  const { app } = host;
   // 版本三行由宿主记，自上而下：本包、core、内核。core 与内核环境无关，不自读 package.json；本包不直接依赖内核，
   // 内核的版本从 core 的位置去找，报的是 core 带出的那一份
   const coreManifest = '@aalis/core/package.json';
   app.logger.info(versionLine('Aalis Runtime', '@aalis/runtime', '../package.json'));
   app.logger.info(versionLine('Aalis Core', '@aalis/core', coreManifest));
   app.logger.info(versionLine('Aalis Kernel', '@aalis/kernel', '@aalis/kernel/package.json', coreManifest));
+  // 宿主路径先于任何插件接上：插件激活时就要用到
+  app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true });
 
-  // 宿主的根绑定：服务查询与宿主服务登记都经它，随 App 停止撤回
-  const host = app.bind({ provide, services });
-  // 初始化或关闭迟迟不结束的插件由宿主点出来（内核不计时），先于任何插件登记接上
-  reportSlowPlugins(app);
-  // 宿主路径、日志与配置文档先于任何插件接上：插件激活时就要用到，文档里的服务偏好要在全部提供者上线前生效。
-  // 日志接 App 的日志器写的那个中枢（logHub），历史读本轮的文件日志
-  host.provide.use(hostPaths, paths, { exclusive: true });
-  host.provide.use(hostLogs, createHostLogs(logHub, fileLogger, app.logger), { exclusive: true });
-  const strategy = hostArgs.service
-    ? createServiceRestartStrategy({ name, signal: terminating.signal, beforeExit: flushLogs })
-    : createProcessRespawnStrategy({
-        name,
-        cwd: startCwd ?? paths.data,
-        env: { [handoffEnv]: instanceLock.handoffToken },
-        unstoppedEnv: { [waitEnv]: '1' },
-        signal: terminating.signal,
-        beforeExit: flushLogs,
-        // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端
-        beforeHandoff() {
-          void fileLogger?.dispose();
-          fileLogTarget = undefined;
-        },
-      });
-  /** 在途的重启：停机等它落定再退出（见 shutdown） */
-  let restarting: Promise<void> | undefined;
-  host.provide.use(
-    hostRestart,
-    createHostRestart(app, stop, {
-      restart(args) {
-        restarting = Promise.resolve(strategy.restart(args));
-        return restarting;
-      },
-    }),
-    { exclusive: true },
-  );
-  installHostConfig(app, store, opts.configSync);
-  // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
-  const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);
-  // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 App
-  const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync));
-  host.provide.use(
-    pluginSource,
-    {
-      rescan: discovery.rescan,
-      loaded: discovery.loaded,
-      declaredProvides: discovery.declaredProvides,
-      loadFailure: discovery.loadFailure,
-      reload: discovery.reload,
-      addDirectory: (dir, options) => attachPluginDirectory(app, discovery, loader, dir, options),
-    },
-    { exclusive: true },
-  );
-
-  // ── 优雅退出（防止重复调用）──
+  // ── 优雅退出 ──
   // 在加载插件之前就接上：加载与启动期间发起的停机同样走完，已激活的插件照常收尾
-  let exiting: Promise<never> | undefined;
-  /** 走完停机后以 exitCode 退出。停机途中再来的不另行执行一次，退出码按先来的那次 */
-  const shutdown = (exitCode: number): void => {
-    exiting ??= (async () => {
-      terminating.abort();
-      await stop();
-      // 在途的重启落定再退出：它看到 abort 就停下、就此返回，只有回滚要做完（重装途中退出，工程停在「声明旧版、装着新版」的
-      // 状态）。它被拒的已由 host-restart 记了 error
-      await restarting?.catch(() => {});
-      await flushLogs();
-      return process.exit(exitCode);
-    })();
-  };
-  // 插件请宿主关机（如 /shutdown）与终止信号走同一条停机，受停机的等待上限管，停完或到上限都以 0 退出。下一个微任务里才开始，不在调用方的栈上
-  host.provide.use(hostShutdown, { shutdown: () => queueMicrotask(() => shutdown(0)) }, { exclusive: true });
+  /** 走完停机后以 code 退出。停机只做一次（见 core 的 Host.shutdown），途中再来的不另做，退出码按先来的那次 */
+  const shutdown = (code: number): void => void host.shutdown().then(() => exit(code));
   // 停机要等插件收尾，停机途中再按 Ctrl+C 不打断它（npm start 一次 Ctrl+C 本就送来两个 SIGINT）。要立即退出改按 Ctrl+\：
   // 不接 SIGQUIT，按默认动作当场结束，卡住的事件循环也拦不住；Windows 上对应的是 Ctrl+Break（SIGBREAK）。
-  // 提示是给按着键的人看的，直接写 stderr，不经日志：日志级别与控制台输出的设置都可能把它滤掉
+  // 提示是给按着键的人看的，头一个 SIGINT 到时写一次，直接写 stderr，不经日志：日志级别与控制台输出的设置都可能把它滤掉
+  let hinted = false;
   process.on('SIGINT', () => {
-    if (!exiting)
+    if (!hinted)
       console.error(
         `${tag} Shutting down; press ${process.platform === 'win32' ? 'Ctrl+Break' : 'Ctrl+\\'} to quit now without waiting.`,
       );
+    hinted = true;
     shutdown(0);
   });
   process.on('SIGTERM', () => shutdown(0));
@@ -459,31 +375,13 @@ export async function start(opts: StartOptions): Promise<App> {
     });
   }
 
-  // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
-  await discovery.loadAll();
-
-  // 加载期间已受理重启或已开始停机：不再往下走（不在这里回报父进程、不接热重载）。重启由策略结束进程，接手的进程起来之后
-  // 由它向父进程回报；它被终止信号打断而返回时停机已经开始，停机走完后进程退出
-  await restarting?.catch(() => {});
-  if (exiting) await exiting;
-
-  // 各插件的 schema 与 i18n 这时都已在场：把配置文件对齐到现在的说明（文本与盘上相同时不重写）
-  alignConfigFile(app, store);
-
-  // 加载完仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。
-  // 典型链条：A 缺 apiKey 激活失败（有 ERROR）→ 依赖 A 所提供服务的 B 静默挂起，
-  // 用户只看到 A 的报错，会以为「只是 A 不可用」，不知道 B 也一并废了
-  // （实例：embedding-openai 缺 key → memory-vector 永远不激活，向量记忆整个不工作）。
-  // 这里各报一句，只点名缺的服务（见 unprovidedServices）
-  for (const [instance, missing] of unprovidedServices(app.plugins.getStatus(), host.services.use))
-    app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
+  // 冷启动。途中受理了重启或开始了停机的不再往下走（不在这里回报父进程）：重启由策略结束进程，接手的进程起来之后由它向
+  // 父进程回报；停机走完后进程退出
+  if (!(await host.start())) await new Promise<never>(() => {});
 
   // 向重启我们的父进程回报「已启动」（见 restart.ts 的 reportReady）；本进程照常运行，不等发送落定
   void reportReady();
   // 发出之后就解除 IPC 对事件循环的持有（不等发送落定）——否则父进程退出前本进程无法自然结束。
   process.channel?.unref();
-
-  // 配置外部变更热重载（provider 不支持 watch 时为 no-op）；文件里新增的后缀实例经发现驱动登记。
-  installConfigHotReload(app, store, discovery, opts.configSync);
   return app;
 }

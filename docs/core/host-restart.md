@@ -2,13 +2,13 @@
 
 **包名**: `@aalis/core`  
 **源码**: `packages/core/src/host-restart-contract.ts`  
-**实现**: 宿主提供（Node 宿主为 `@aalis/runtime`）
+**实现**: 宿主交来重启策略，本包的 `createHost` 受理请求（见 [宿主的装配](host.md)）
 
 ## 概述
 
 重启是宿主的事：怎么换一个新进程、旧进程何时退出、新实例没起来怎么办，只有宿主知道。`App` 只管插件的装配与启停，没有重启的概念；要重启的插件在 `uses` 里声明本服务。
 
-契约是 `hostRestart` 描述符（服务名 `host-restart`）、服务接口 `HostRestart` 与回滚凭据 `RestartRollback`，都从 `@aalis/core` 引入，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它。不能重启的宿主不提供，如没有声明重启能力的嵌入式宿主。服务缺席即「这个宿主不能重启」。
+契约是 `hostRestart` 描述符（服务名 `host-restart`）、服务接口 `HostRestart` 与回滚凭据 `RestartRollback`，都从 `@aalis/core` 引入。宿主把重启策略（`HostPlatform.restart`）交给 `createHost`，它就在根上独占提供本服务、受理请求；不能重启的宿主不交，如没有重启能力的嵌入式宿主。服务缺席即「这个宿主不能重启」。
 
 ## 服务接口
 
@@ -29,7 +29,7 @@ interface RestartRollback {
 
 ## Node 宿主的做法
 
-`start` 独占提供本服务，按启动方式选重启的做法：直接启动的进程自己拉起下一代、等它报就绪后退出；带 `--service` 由服务管理器托管的进程停机后以约定的退出码退出，由服务管理器拉起。直接启动时，新实例在就绪之前退出的，按 `rollback` 还原文件、执行 `postRestore`，再拉起原来的版本（这期间收到终止信号或关机请求的，还原与 `postRestore` 照常做完，不再拉起原来的版本，进程随后退出）；由服务管理器托管时不回滚，带回滚凭据的重启照常退出并记一条说明。细节见 [runtime](../architecture/runtime.md)。
+`start` 按启动方式选交给 `createHost` 的重启策略：直接启动的进程自己拉起下一代、等它报就绪后退出；带 `--service` 由服务管理器托管的进程停机后以约定的退出码退出，由服务管理器拉起。直接启动时，新实例在就绪之前退出的，按 `rollback` 还原文件、执行 `postRestore`，再拉起原来的版本（这期间收到终止信号或关机请求的，还原与 `postRestore` 照常做完，不再拉起原来的版本，进程随后退出）；由服务管理器托管时不回滚，带回滚凭据的重启照常退出并记一条说明。细节见 [runtime](../architecture/runtime.md)。
 
 ## 使用
 

@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
-import type { HostLogs, Logger } from '@aalis/core';
-import { type LogEntry, type LogHub, parseLogLine } from '@aalis/schema-log';
+import type { HostLogSource } from '@aalis/core';
+import { type LogEntry, parseLogLine } from '@aalis/schema-log';
 import type { FileLoggerHandle } from './file-logger.js';
 
 /** 从文件末尾往前最多扫这么多字节：筛得很窄、往前翻得很深时也有界，更早的去看 logs/latest.log 本体 */
@@ -54,59 +54,13 @@ async function readTail(path: string, limit: number, accept: (entry: LogEntry) =
 }
 
 /**
- * host-logs 服务的实现：历史读文件日志（先等它把已记下的写完），实时接中枢。`file` 不给时没有历史。
- * 订阅带历史时补发订阅之前的最近几条，这期间到的实时记录排着，补发完按序送（订阅者在回调里同步记的也排在后面），
- * 都送完才直通；补发途中 listener 抛错只丢掉那一条，与中枢同一规则
+ * 交给 core 的日志历史（{@link HostLogSource.readRecent}）：先等文件日志把已记下的写完，再从文件末尾往前读
  */
-export function createHostLogs(
-  hub: LogHub,
-  file: Pick<FileLoggerHandle, 'path' | 'flush'> | undefined,
-  logger: Logger,
-): HostLogs {
-  const recent: HostLogs['recent'] = async (limit, options = {}) => {
-    if (!file || limit < 1) return [];
+export function readRecentFrom(
+  file: Pick<FileLoggerHandle, 'path' | 'flush'>,
+): NonNullable<HostLogSource['readRecent']> {
+  return async (limit, accept) => {
     await file.flush();
-    const { before, match } = options;
-    return readTail(
-      file.path,
-      limit,
-      entry => (before === undefined || entry.seq < before) && (match?.(entry) ?? true),
-    );
-  };
-  return {
-    recent,
-    subscribe(listener, options = {}) {
-      const history = options.history ?? 0;
-      if (history <= 0) return hub.onEntry(listener);
-      const queued: LogEntry[] = [];
-      let live = false;
-      let closed = false;
-      const deliver = (entry: LogEntry) => {
-        if (closed) return;
-        // 补发历史和排队条目时由这里接住订阅者的同步抛错和被拒的 Promise，实时分发时由中枢接住
-        try {
-          Promise.resolve(listener(entry)).catch(() => {});
-        } catch {}
-      };
-      const off = hub.onEntry(entry => (live ? listener(entry) : queued.push(entry)));
-      // 中枢按序分发，回调里再记的也排在当前条目之后。历史只取排着的第一条之前的，两边不重不漏。
-      // 实时条目先在这里排队，文件日志才写入。队列还空着时，文件里只有订阅前的记录。
-      void recent(history, { match: entry => entry.seq < (queued[0]?.seq ?? Number.POSITIVE_INFINITY) })
-        .catch(err => {
-          logger.warn('日志订阅没能补发历史，只送此后的:', err);
-          return [];
-        })
-        .then(tail => {
-          for (const entry of tail) deliver(entry);
-          // 数组迭代每一步重读长度：送的途中新排上的（订阅者在回调里同步记的）也在这一轮送到，送完才直通
-          for (const entry of queued) deliver(entry);
-          live = true;
-          queued.length = 0;
-        });
-      return () => {
-        closed = true;
-        off();
-      };
-    },
+    return readTail(file.path, limit, accept);
   };
 }

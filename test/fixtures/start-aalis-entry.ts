@@ -13,6 +13,7 @@
 //                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程与
 //                      父进程的 pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
 //   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 start（空格隔开，可以为空），如 --service；不设则不传，start 读进程的命令行
+//   AALIS_E2E_KEEP_UNKNOWN  设了就给 start 传 configSync: { trimUnknownFields: false }：验证这项政策交到了宿主手里
 //   AALIS_E2E_NAME     传给 start 的应用名，不设时是 Aalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
 //                      第二代一进来（start 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
 //   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
@@ -45,6 +46,7 @@
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
 // 'restart' 模式的第二代一进来先记下第一代那时还在不在（cwd/gen1-alive.txt）：第一代停完了的，等第二代报就绪才退出，这时还在。
+// start 返回后当即写下 cwd/started.<代数>：启动途中开始了停机或受理了重启的那一代没有这个文件。
 import {
   appendFileSync,
   existsSync,
@@ -225,6 +227,7 @@ const opts = {
   consoleSink: false,
   ...(mode === 'no-name' ? {} : { name: process.env.AALIS_E2E_NAME ?? 'Aalis' }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
+  ...(process.env.AALIS_E2E_KEEP_UNKNOWN === undefined ? {} : { configSync: { trimUnknownFields: false } }),
 } as StartOptions;
 if (process.env.AALIS_E2E_CLOCK_JUMP !== undefined) {
   const wall = Date.now;
@@ -236,6 +239,7 @@ if (process.env.AALIS_E2E_CLOCK_JUMP !== undefined) {
   }, 200).unref();
 }
 const app = await start(opts);
+writeFileSync(resolve(process.cwd(), `started.${gen}`), '');
 if (mode === 'tty') writeFileSync(resolve(process.cwd(), 'ready'), String(process.pid));
 // 'restart' 模式的第一代：守护进程启动后请求重启。前台由重启策略启动第二代进程并交出实例锁，第二代就绪后
 // 第一代退出；以 --service 启动时第一代停掉后以服务重启的退出码结束，由服务管理器重新启动进程（这里没有服务管理器）。
@@ -305,8 +309,8 @@ if (mode === 'tty-respawn' && gen === 2) {
 // start 已挂好信号处理器，自发一次走优雅退出（app.stop → flush → exit 0）。
 // 退出前经宿主提供的插件来源重扫一次，记下返回的新登记名单（插件都已注册，应为空）、e2e-probe 是不是经它加载的、
 // 给一个没装的包换代码交回什么；
-// 再记下宿主交给插件的数据目录与 profile、宿主装配的配置文档：host-config 是否在根上、文档里的服务偏好是否已应用；以及宿主提供的服务里
-// 哪些拒绝再登记一个提供者。
+// 再记下宿主交给插件的数据目录与 profile、宿主装配的配置文档：host-config 是否在根上、文档里的服务偏好是否已应用；经 host-logs 订阅得到
+// 实时日志没有、读历史读得到启动时的日志没有；以及宿主提供的服务里哪些拒绝再登记一个提供者。
 if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen === 2)) {
   const host = app.bind({ services }).services.use;
   const rescanned = await host.get(pluginSource)?.rescan();
@@ -345,12 +349,15 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
       selfHolds: locks.length === 1 && holderOf(locks[0]!) === process.pid,
     }),
   );
+  // 日志的历史：读得到启动时宿主记的那一行版本（它在插件加载之前就写进了日志文件）
+  const recent = (await host.get(hostLogs)?.recent(1000)) ?? [];
   writeFileSync(
     resolve(process.cwd(), 'host.json'),
     JSON.stringify({
       probeConfig: host.get(hostConfig)?.getPluginConfig('e2e-probe') ?? null,
       preferred: host.preferred(commands) ?? null,
       liveLogs: liveLogs > 0,
+      recentLogs: recent.some(entry => entry.message.startsWith('Aalis Runtime')),
     }),
   );
   const root = app.bind({ provide });

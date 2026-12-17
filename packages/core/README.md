@@ -2,7 +2,7 @@
 
 Aalis 的通用运行层：插件与宿主从这里引入。它把内核 `@aalis/kernel` 的接口原样带出（`definePlugin`、`defineService`、三项内置服务等），`App` 在内核之上记各实例的配置、收着宿主的日志器，以服务 `config`、`logger` 发给插件，并把内核往外报的转到日志器上。环境无关，不包含业务服务或文件系统实现。
 
-给宿主用的另有几样不依赖平台的组装件：配置文档与 `host-config` 服务（`createConfigStore`、`installHostConfig`）、配置同步与热重载（`withPluginConfigSync`、`installConfigHotReload` 等）、插件发现驱动（`createPluginDiscovery`）、点出慢插件（`reportSlowPlugins`）与带上限的停机（`stopWithin`）。文件、进程这些 Node 专有的实现在 `@aalis/runtime`，它的 `start` 把两边装在一起。
+给宿主用的是 `createHost(platform)`：把配置文档与 `host-config` 服务、配置同步与热重载、插件发现、点出慢插件、停机与重启的受理、读日志的交接按固定的先后装到一个 `App` 上，平台只交来它才知道的那几样（文档存在哪、日志写到哪、插件从哪里来、怎样换一个新实例、停完之后怎样结束运行）。文件、进程这些 Node 专有的实现在 `@aalis/runtime`，它的 `start` 把两边装在一起。
 
 ## 安装
 

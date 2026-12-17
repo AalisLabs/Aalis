@@ -2,13 +2,13 @@
 
 **包名**: `@aalis/core`  
 **源码**: `packages/core/src/host-shutdown-contract.ts`  
-**实现**: 宿主提供（Node 宿主为 `@aalis/runtime`）
+**实现**: 宿主交来停完之后怎样结束运行，本包的 `createHost` 受理请求（见 [宿主的装配](host.md)）
 
 ## 概述
 
 关机是宿主的事：停机最多等多久、停完怎样结束进程，只有宿主知道。`App.stop()` 只等插件关完、宿主在根上登记的清理做完，不计时，也不结束进程；要关机的插件在 `uses` 里声明本服务。
 
-契约是 `hostShutdown` 描述符（服务名 `host-shutdown`）与服务接口 `HostShutdown`，都从 `@aalis/core` 引入，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它。不能由插件关掉的宿主不提供，如嵌入别的程序里的宿主。服务缺席即「这个宿主不能由插件关」。
+契约是 `hostShutdown` 描述符（服务名 `host-shutdown`）与服务接口 `HostShutdown`，都从 `@aalis/core` 引入。宿主把停完之后怎样结束运行（`HostPlatform.exit`）交给 `createHost`，它就在根上独占提供本服务、受理请求；不能由插件关掉的宿主不交，如嵌入别的程序里的宿主。服务缺席即「这个宿主不能由插件关」。
 
 ## 服务接口
 
@@ -23,7 +23,7 @@ interface HostShutdown {
 
 ## Node 宿主的做法
 
-`start` 独占提供本服务。受理之后在下一个微任务里开始停机，与终止信号（Ctrl+C、`SIGTERM`、关掉所在的终端）走同一条：至多等停机的等待上限 `stopTimeoutSeconds`，写完日志，以 0 退出。细节见 [runtime](../architecture/runtime.md)。
+受理之后在下一个微任务里开始停机，与终止信号（Ctrl+C、`SIGTERM`、关掉所在的终端）走同一次：至多等停机的等待上限 `stopTimeoutSeconds`，停完由 `start` 交的 `exit` 写完日志、以 0 退出。细节见 [runtime](../architecture/runtime.md)。
 
 ## 使用
 

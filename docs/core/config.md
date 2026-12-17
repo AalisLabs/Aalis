@@ -93,43 +93,53 @@ await doc.save()
 
 启停与服务偏好仍是管理动作只改运行态，文档写方法只改文档，要在重启后仍然生效须两边都写，写法与第一方的用法见 [宿主配置文档契约](host-config.md#启停与偏好-运行态与文档分开写)。
 
-## 宿主的做法（`@aalis/core` 的宿主件与 Node 宿主 `@aalis/runtime`）
+## 宿主的做法（`@aalis/core` 的 `createHost` 与 Node 宿主 `@aalis/runtime`）
 
-文档、配置同步与发现驱动不依赖平台，从 `@aalis/core` 引；读写 YAML 文件的两个 provider 与 `start` 是 Node 的，从 `@aalis/runtime` 引。
+文档、配置同步与插件发现不依赖平台，都在 `@aalis/core` 的 `createHost` 里（见 [宿主的装配](host.md)）：平台经 `config` 交来初始文档、`ConfigProvider` 与密钥存储，经 `configSync` 交来同步的政策。读写 YAML 文件的两个 provider 与 `start` 是 Node 的，从 `@aalis/runtime` 引。
 
-- `createConfigStore(initial, provider?, secrets?)`：文档的内存态、危险键检查与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`save` 会拒写的实现须另给 `assertSavable`（此刻保存会被拒时抛出同样的拒写错误、不写任何东西，宿主在写密钥文件之前先问它），`createFsYamlConfigProvider` 是读写 YAML 的实现。宿主的保存一个接一个做：上一次落定（写成或失败）才调下一次 `save`，交给它的是那次保存开始时定格的一份文档，之后不再改它。`ConfigProvider.header` 是写在整份说明最前面的一句，讲这种存法自己的规矩，不给时没有；`createFsYamlConfigProvider` 交的是下面「配置文件里的注释」里那句整行注释会被改写、留话写在行尾。第三个参数是密钥存储 `{ values, provider?, label? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；`label` 是给人看的称呼，填进说到密钥存储的报错、日志与配置说明，`createFsSecretsProvider` 交回的是文件名，不给时是「密钥存储」；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不转换形状、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。文档与密钥存储同样只收纯数据：配置文件或密钥文件里带 YAML 标签的值（`!!timestamp`、`!!binary`、`!!set`、`!!omap`）、`%YAML 1.1` 下不加引号的日期、`.inf`、`.nan` 读入报错并点名位置与种类（整份文件的根节点带标签时报的是 `A config must be a plain object`，不带种类），处置同上。嵌套超过 64 层（一个映射或列表算一层，从文件的根数起）的值同样读入报错并点名位置，处置同上。两个文件里写成整数、超出能精确表示范围的数（例如没加引号的 19 位 id）读入报错并点名键路径与行列，不舍入、也不转成字符串，要原样保留请加引号写成字符串，处置同上；能精确表示的大整数与写成浮点的数照常读入。
+- 配置文档（平台项 `config` 的 `initial`、`provider`、`secrets`）：文档的内存态、危险键检查与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`save` 会拒写的实现须另给 `assertSavable`（此刻保存会被拒时抛出同样的拒写错误、不写任何东西，宿主在写密钥文件之前先问它），`createFsYamlConfigProvider` 是读写 YAML 的实现。宿主的保存一个接一个做：上一次落定（写成或失败）才调下一次 `save`，交给它的是那次保存开始时定格的一份文档，之后不再改它。`ConfigProvider.header` 是写在整份说明最前面的一句，讲这种存法自己的规矩，不给时没有；`createFsYamlConfigProvider` 交的是下面「配置文件里的注释」里那句整行注释会被改写、留话写在行尾。`secrets` 是密钥存储 `{ values, provider?, label? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；`label` 是给人看的称呼，填进说到密钥存储的报错、日志与配置说明，`createFsSecretsProvider` 交回的是文件名，不给时是「密钥存储」；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不转换形状、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。文档与密钥存储同样只收纯数据：配置文件或密钥文件里带 YAML 标签的值（`!!timestamp`、`!!binary`、`!!set`、`!!omap`）、`%YAML 1.1` 下不加引号的日期、`.inf`、`.nan` 读入报错并点名位置与种类（整份文件的根节点带标签时报的是 `A config must be a plain object`，不带种类），处置同上。嵌套超过 64 层（一个映射或列表算一层，从文件的根数起）的值同样读入报错并点名位置，处置同上。两个文件里写成整数、超出能精确表示范围的数（例如没加引号的 19 位 id）读入报错并点名键路径与行列，不舍入、也不转成字符串，要原样保留请加引号写成字符串，处置同上；能精确表示的大整数与写成浮点的数照常读入。
 - `createFsYamlConfigProvider` 保存前比对盘上内容：文件里有尚未生效的外部修改（手改尚未热重载、改坏未能解析、另一个进程写过）时拒绝本次保存、不覆盖（拒绝原因为 `@aalis/core` 的 `ConfigSaveRefusedError`，用同包的 `isConfigSaveRefused` 判定；错误只带文件路径），宿主记一条告警。保存的文本里，键上方的整行注释按宿主交来的说明生成（见下面「配置文件里的注释」），盘上那一份里各键的次序与写在行尾的注释留着（例外见「配置文件里的注释」）；生成的文本与盘上相同时不重写文件。写入先写临时文件再改名替换，临时文件创建时即沿用原文件的权限位，没有原文件时为 0600；写临时文件或改名失败时删掉临时文件再传出原错误。配置文件或 `secrets.yaml` 是链接到别处的符号链接时，读写与监听落在它指向的那份上，链接保留，报错与拒写说明里的路径也是那份；指向在打开文件时定下，运行中换成链接或改了指向的不跟踪。拒绝之后调用方的文档已领先于文件，下一次文件变更即使内容与上次生效的那份相同也照常热重载，按文件重新核对；监听开始生效后立即核对一次，生效之前的手改随之生效；平台不支持文件监听时记一条告警，此后手改需重启才生效。
-- `installHostConfig(app, store, opts)`：把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好）。`opts` 与交给 `withPluginConfigSync` 的是同一份，`applyPluginConfig` 按它补默认值、裁剪 schema 外字段，与配置同步同一政策。须在登记任何插件之前调用，偏好才先于全部提供者生效。
-- 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugins.register`（见 [插件管理](plugin.md)）。`plugins` 下查不到插件的配置段（多为直接 `npm uninstall` 后的残留，也可能是之后才接上的插件的）不登记、不告警，文档本身不改；WebUI 把它们列在「没有装载的插件留下的配置」里。
-- `withPluginConfigSync(app, store, opts)`：经 `createPluginDiscovery` 的 `prepare`，在发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留；没有 `configSchema`、或它是空对象的插件不裁），并把密钥字段上的明文移进密钥存储；这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次（冷启动整批至多一次）。某个定义同步时抛错只记该条、不登记它。同步的实例有这一批定义的主实例与它们的后缀实例，还有发现驱动同一批里按注册表里同模块的定义登记的后缀实例（模块早已登记、不在这一批里，文档里有它的段而它还没登记，例如给已登记的可复用插件新写进一段之后的 `rescan()`）。首次 apply 拿到的就是规范化后的配置。
-- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们；卸完之前同步与重载都不碰它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，停用名单（`disabledPlugins`）里这一轮进出的实例停用或启用（新列进去的 `disable`，拿掉的 `enable`；同一次改动里它的配置段也改了的，停用的停下之后只换配置，启用的先换配置再起；名单没变的实例不碰，记着失败的不借此重试），文件里新出现的后缀实例经发现驱动的 `registerConfiguredInstances()` 登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，不挡住别的实例；对 host-config 的 `watch` 的通知在文档同步完、各实例的动作发出之后就发（同步出错中止这一轮时也发），不等它们做完。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
-- `alignConfigFile(app, store)`：按这时各键的说明落盘一次，生成的文本与盘上相同时不重写，拒写或写失败只记告警。`start` 在加载完插件之后调它：升级后说明变了、手改时删掉了说明，都在这时对齐。
+- `host-config` 服务：`createHost` 把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好），先于任何插件登记，偏好才先于全部提供者生效。`applyPluginConfig` 按平台给的 `configSync` 补默认值、裁剪 schema 外字段，与配置同步同一政策。
+- 插件发现登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugins.register`（见 [插件管理](plugin.md)）。`plugins` 下查不到插件的配置段（多为直接 `npm uninstall` 后的残留，也可能是之后才接上的插件的）不登记、不告警，文档本身不改；WebUI 把它们列在「没有装载的插件留下的配置」里。
+- 登记前的配置同步：发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留；没有 `configSchema`、或它是空对象的插件不裁），并把密钥字段上的明文移进密钥存储；这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次（冷启动整批至多一次）。某个定义同步时抛错只记该条、不登记它。同步的实例有这一批定义的主实例与它们的后缀实例，还有发现驱动同一批里按注册表里同模块的定义登记的后缀实例（模块早已登记、不在这一批里，文档里有它的段而它还没登记，例如给已登记的可复用插件新写进一段之后的 `rescan()`）。首次 apply 拿到的就是规范化后的配置。
+- 热重载（`Host.start()` 起完时接上）：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们；卸完之前同步与重载都不碰它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，停用名单（`disabledPlugins`）里这一轮进出的实例停用或启用（新列进去的 `disable`，拿掉的 `enable`；同一次改动里它的配置段也改了的，停用的停下之后只换配置，启用的先换配置再起；名单没变的实例不碰，记着失败的不借此重试），文件里新出现的后缀实例经发现驱动登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，不挡住别的实例；对 host-config 的 `watch` 的通知在文档同步完、各实例的动作发出之后就发（同步出错中止这一轮时也发），不等它们做完。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
+- 对齐配置文件：`Host.start()` 在首批插件加载完之后按这时各键的说明落盘一次，生成的文本与盘上相同时不重写，拒写或写失败只记告警：升级后说明变了、手改时删掉了说明，都在这时对齐。
 
 **配置文件里的注释**：两行配置之间的整行注释归宿主，写在行尾的注释归你。宿主写文件时在每个键上方按它的说明写一行「标签：说明」，括注必填、密钥（填写后移进 `secrets.yaml`）与文件里看不到的默认值；说明取自宿主设置、各插件的 `configSchema` 与插件定义上的 `hostConfigKeys`，语言跟随全局语言。schema 里有、文件里没有的字段写成注释掉的键，去掉 `#` 填上值即生效（全局层由服务偏好承担的会话设置项不这样写）。各键保持文件里的次序，顶层键之间、插件段之间各空一行。别的整行注释在下一次写盘时不保留，要留话请写在行尾（`键: 值  # 留言`）。例外是序列里写成一行的非空映射或列表（如 `- { platform: qq, userId: "10000" }  # 备注`）：保存时改写成多行，后面的行尾注释没处挂，不保留。已卸载插件留下的段没有说明来源，只留值与行尾注释，装回后按新版本写上说明。
 
-自组装宿主按 `start` 的装配顺序接线，见 [Node 宿主](../architecture/runtime.md) 的「start 的装配顺序」；`host-paths` 与 `host-config` 的先后见同一文档的「怎么为别的环境写宿主」。
+为别的环境写宿主时给出自己的平台项，见 [宿主的装配](host.md) 与 [Node 宿主](../architecture/runtime.md) 的「怎么为别的环境写宿主」。下面是在 Node 上不经 `start`、自己装配的写法：
 
 ```typescript
 import { hostPaths } from '@aalis/api-host-paths';
-import { App, createConfigStore, installHostConfig, provide } from '@aalis/core';
-import { createFsSecretsProvider, createFsYamlConfigProvider, derivePaths, logHub } from '@aalis/runtime';
-import { DefaultLogger, type LogLevel } from '@aalis/schema-log';
+import { createHost, provide } from '@aalis/core';
+import {
+  createFsSecretsProvider,
+  createFsYamlConfigProvider,
+  createNodeModulesPluginLoader,
+  derivePaths,
+  logHub,
+} from '@aalis/runtime';
+import { DefaultLogger } from '@aalis/schema-log';
 
 // 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名，displayName 是给人看的写法（不给时就是应用名）
 const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis', displayName: 'Aalis' });
-// 日志写进 runtime 的日志中枢 logHub：runtime 的终端与文件日志、host-logs 都只订阅这一个。
+// 日志写进 runtime 的日志中枢 logHub：runtime 的终端与文件日志只订阅这一个。
 // 两个文件读写与监听中的告警记在交给它们的日志器上；配置还没读进来，级别先用 info
 const early = new DefaultLogger('aalis', 'info', logHub);
 const { config, provider } = createFsYamlConfigProvider(paths.config, early.child('config'));
-// 不给第三个参数则没有密钥存储
-const store = createConfigStore(config, provider, createFsSecretsProvider(paths.secrets, early.child('secrets')));
-const app = new App({ logger: new DefaultLogger('aalis', store.get('logLevel') as LogLevel, logHub) });
-app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true }); // 先 host-paths
-installHostConfig(app, store); // 再 host-config
-// 登记插件时按 store.resolvePluginConfig 解析出的配置与 { disabled } 登记（createPluginDiscovery 即如此）
+const host = createHost({
+  // 不给 secrets 则没有密钥存储
+  config: { initial: config, provider, secrets: createFsSecretsProvider(paths.secrets, early.child('secrets')) },
+  // level 是文档里的 logLevel
+  logger: level => new DefaultLogger('aalis', level, logHub),
+  loader: createNodeModulesPluginLoader(paths.app),
+});
+// host-config 与 plugin-source 已在根上；另加的宿主服务在 start() 之前提供
+host.app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true });
+await host.start();
 ```
 
-默认值须深合并进配置（`withPluginConfigSync` 即此政策），不能顶层浅合并：只写了半块的嵌套组会把默认值整块顶掉。
+不经 `createHost`、自己登记插件的宿主，默认值须深合并进配置（`createHost` 的配置同步即此政策），不能顶层浅合并：只写了半块的嵌套组会把默认值整块顶掉。
 
 ## 服务偏好
 

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, definePlugin, hostLogs, provide } from '../../packages/core/src/index.js';
-import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { DefaultLogger, formatLogLine, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
+import { fileHostLogs } from '../fixtures/host-logs.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -40,7 +40,7 @@ function world(snapshot: boolean) {
   const log = new DefaultLogger('aalis:zz-probe', 'debug', hub);
   const app = new App({ logger: new DefaultLogger('app', 'error', hub) });
   apps.push(app);
-  app.bind({ provide }).provide.use(hostLogs, createHostLogs(hub, { path, flush }, app.logger), { exclusive: true });
+  app.bind({ provide }).provide.use(hostLogs, fileHostLogs(hub, { path, flush }, app.logger), { exclusive: true });
   return { app, log, release: gate.resolve };
 }
 
@@ -126,7 +126,7 @@ describe('host-logs：补发途中到的实时记录', () => {
     const hub = new LogHub();
     hub.onEntry(entry => appendFileSync(path, formatLogLine(entry)));
     const log = new DefaultLogger('aalis:zz-probe', 'debug', hub);
-    return { path, log, logs: createHostLogs(hub, { path, flush: async () => {} }, log) };
+    return { path, log, logs: fileHostLogs(hub, { path, flush: async () => {} }, log) };
   }
 
   it('条数不到 1（0、负数、0.5）：一条不给', async () => {
@@ -196,7 +196,7 @@ describe('host-logs：补发途中到的实时记录', () => {
     const hub = new LogHub();
     hub.onEntry(entry => appendFileSync(path, formatLogLine(entry)));
     const log = new DefaultLogger('aalis:zz-probe', 'info', hub);
-    const logs = createHostLogs(hub, { path, flush: async () => {} }, log);
+    const logs = fileHostLogs(hub, { path, flush: async () => {} }, log);
     log.info('订阅之前');
     const seen: string[] = [];
     logs.subscribe(entry => void seen.push(entry.message), { history: 1 });

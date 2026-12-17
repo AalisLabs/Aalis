@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
-import type { App, HostRestart, RestartRollback } from '@aalis/core';
+import type { RestartRollback, RestartStrategy } from '@aalis/core';
 
 // ============================================================
 // ProcessRespawnStrategy —— spawn 新 Node 进程然后退出当前
@@ -24,45 +24,6 @@ export function reportReady(): Promise<void> {
     if (process.send) process.send({ type: READY_MESSAGE }, () => resolve());
     else resolve();
   });
-}
-
-/**
- * 重启策略：怎么换一个新实例。host-restart 服务受理请求后把控制交给它，**时序由策略决定**——何时停掉当前实例、
- * 何时拉起下一代、新实例没接管怎么办。
- */
-export interface RestartStrategy {
-  /**
-   * @param opts.stop 优雅停掉当前 App，交回停完了没有：宿主给的等待上限到了还没停完的是 false，这时本进程里还有没关完的插件
-   * @param opts.rollback 发起方给的回滚凭据：仅当策略判定「新实例未能接管」时才使用
-   */
-  restart(opts: { stop: () => Promise<boolean>; rollback?: RestartRollback }): void | Promise<void>;
-}
-
-/**
- * host-restart 服务的实现：受理一次重启请求，下一个微任务里把控制交给策略（不在调用方的栈上），自己不停机；
- * 交给策略的 stop 是宿主给的那一个（带停机的等待上限）。
- * 只受理一次：已受理过的再调记 debug 后返回（策略交出的 stop 已开始也是）；未受理过而停机已开始时抛错。
- * 策略抛错或返回被拒的 Promise 只记 error
- */
-export function createHostRestart(
-  app: Pick<App, 'stopping' | 'logger'>,
-  stop: () => Promise<boolean>,
-  strategy: RestartStrategy,
-): HostRestart {
-  let accepted = false;
-  return {
-    restart(opts) {
-      if (accepted) {
-        app.logger.debug('restart: 已受理过一次，本次忽略');
-        return;
-      }
-      if (app.stopping) throw new Error('重启不可用：应用已开始停机');
-      accepted = true;
-      Promise.resolve()
-        .then(() => strategy.restart({ stop, rollback: opts?.rollback }))
-        .catch(err => app.logger.error('restart 失败:', err));
-    },
-  };
 }
 
 /** 发起方交来的 rollback 是否是可用的凭据：插件给的值在宿主这一层校验形状 */
@@ -89,14 +50,6 @@ export interface RespawnOptions {
    * **超时按成功处理**：真正的失败信号是「子进程在 ready 之前退出」，不是超时。
    */
   readyTimeoutMs?: number;
-  /**
-   * 宿主因终止信号、输出断开或插件请求的关机发起停机时 abort。重启途中 abort 了，操作者要的是停下：还没启动新进程的不再启动；
-   * 已启动、还没报就绪的让它停下（见 `terminate`）。随后策略就此返回、不自行退出，进程由那次停机按它的退出码结束，
-   * 不等新进程退出：它在后台停下，这期间还占着实例锁。带回滚凭据时记一条说明：更新留在盘上，没有新进程替它验证。
-   * 回滚途中 abort 的，还原与重装照常做完（重装失败照旧以 1 退出），做完不再启动旧版、就此返回。宿主那次停机要等策略返回
-   * 再退出：重装途中退出，工程停在「声明旧版、装着新版」的状态。
-   */
-  signal?: AbortSignal;
   /**
    * 停机之后、启动新进程之前等到落定，出错时记一条、照样往下走：宿主在这里把文件日志写完。新进程一起来就轮转日志，
    * 停机尾声的日志（停机没停完时「还在关的是谁」那一条）要先进 latest.log
@@ -194,13 +147,11 @@ export const SERVICE_RESTART_EXIT_CODE = 75;
  * 服务形态下没有「新版启动失败就回滚」：带回滚凭据的重启（市场更新）照常退出，并记一条说明。
  *
  * `beforeExit` 在退出前等到落定（被拒时记一条、照样退出）：宿主在这里把文件日志写完，停机尾声的日志（最后几个插件的
- * 清理、「已停止」）才进得了 latest.log。`signal` 同 {@link RespawnOptions.signal}：退出之前 abort 了就不以这个退出码抢先退出。
+ * 清理、「已停止」）才进得了 latest.log。交来的 `signal` 在退出之前断开了（宿主开始了停机）就不以这个退出码抢先退出。
  */
-export function createServiceRestartStrategy(
-  hooks: Pick<RespawnOptions, 'name' | 'signal' | 'beforeExit'>,
-): RestartStrategy {
+export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' | 'beforeExit'>): RestartStrategy {
   const tag = `[${hooks.name}]`;
-  return once(tag, async ({ stop, rollback }) => {
+  return once(tag, async ({ stop, signal, rollback }) => {
     if (isRestartRollback(rollback)) {
       console.error(
         `${tag} Running as a service, so the service manager handles the restart; if the new version fails to start, it is not rolled back automatically (${rollback.reason}).`,
@@ -208,7 +159,7 @@ export function createServiceRestartStrategy(
     }
     await stopAndSettle(tag, stop, hooks.beforeExit);
     // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
-    if (hooks.signal?.aborted) return;
+    if (signal.aborted) return;
     process.exit(SERVICE_RESTART_EXIT_CODE);
   });
 }
@@ -236,11 +187,14 @@ export function createServiceRestartStrategy(
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
- * **宿主发起停机**（`signal` abort）打断这个时序：第 2 步做完时已经收到的，不启动新进程；第 4 步等待期间收到的，让新进程
- * 停下、不再等它；回滚途中收到的，回滚照常做完，不再启动旧版。三种情形都就此返回，见 `RespawnOptions.signal`。
+ * **宿主发起停机**（交来的 `signal` 断开）打断这个时序。重启途中断开了，操作者要的是停下：第 2 步做完时已经断开的，不启动
+ * 新进程；第 4 步等待期间断开的，让新进程停下（见 `terminate`）、不再等它，它在后台停下，这期间还占着实例锁；回滚途中断开的，
+ * 还原与重装照常做完（重装失败照旧以 1 退出），不再启动旧版。三种情形都就此返回、不自行退出，进程由那次停机按它的退出码
+ * 结束：宿主的停机等策略返回再退出，重装途中退出的话工程停在「声明旧版、装着新版」的状态。带回滚凭据而被打断时记一条
+ * 说明：更新留在盘上，没有新进程替它验证。
  *
  * **只受理一次**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程。
- * 经 host-restart 服务来的请求在 {@link createHostRestart} 已经只受理一次；策略也可以
+ * 经 host-restart 服务来的请求在 core 那里已经只受理一次；策略也可以
  * 不经它单独使用，所以这里自己再挡：不设防会 spawn 出两个 detached 子进程——非独占端口的部署
  * （如 onebot 反向 WS）两个都能活，每条消息回两遍，而它们自成进程组，Ctrl+C 打不到。
  *
@@ -274,7 +228,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
     });
   }
 
-  return once(tag, async ({ stop, rollback }) => {
+  return once(tag, async ({ stop, signal, rollback }) => {
     await new Promise(r => setTimeout(r, 500));
     const stopped = await stopAndSettle(tag, stop, opts.beforeExit);
     const interrupted = (): void => {
@@ -285,7 +239,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       }
     };
     // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
-    if (opts.signal?.aborted) return interrupted();
+    if (signal.aborted) return interrupted();
     if (!stopped) {
       if (isRestartRollback(rollback)) {
         console.error(
@@ -315,10 +269,10 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         // 新进程已退出时也不该再给它的进程组号发信号，那个号可能已归别的进程
         const done = (o: 'ready' | 'timeout' | 'died' | 'interrupted') => {
           clearTimeout(timer);
-          opts.signal?.removeEventListener('abort', onAbort);
+          signal.removeEventListener('abort', onAbort);
           resolveOutcome(o);
         };
-        opts.signal?.addEventListener('abort', onAbort);
+        signal.addEventListener('abort', onAbort);
         child.on('message', (msg: unknown) => {
           if ((msg as { type?: unknown } | null)?.type === READY_MESSAGE) done('ready');
         });
@@ -382,7 +336,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       // 也不会自愈。然后拿旧版进程去加载新版代码，进 crash loop，用户却被告知回滚成功。
       // 命令起不来（'error' 事件，或 spawn 当场抛错）与它以非 0 退出同样算失败。
       // 它自成进程组、标准输入不接终端：与本进程同在终端的前台进程组时，操作者按 Ctrl+C 它也收到 SIGINT、被打断，
-      // 而回滚途中收到停机请求时回滚要照常做完（见 RespawnOptions.signal）。不 unref：照旧等它退出、看退出码
+      // 而回滚途中收到停机请求时回滚要照常做完（见上面「宿主发起停机」一段）。不 unref：照旧等它退出、看退出码
       const code = await new Promise<number | null>((resolveCode, reject) => {
         const p = spawn(cmd, args, { cwd, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
         p.on('exit', resolveCode);
@@ -402,7 +356,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       }
     }
     // 回滚途中宿主发起了停机：工程已回到旧版，旧版不再启动。没有重装命令时还原是同步做完的，这里看到的 abort 都是重装期间到的
-    if (opts.signal?.aborted) {
+    if (signal.aborted) {
       console.error(`${tag} Rolled back; the old version was not started again because a shutdown was requested.`);
       return;
     }

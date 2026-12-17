@@ -6,8 +6,7 @@
 //     停用名单里进出的实例随之停用或启用）
 //
 // 这些是**政策**（要不要裁剪、怎么合并、何时重载）。配置文档在 config-store，App 只持有
-// 运行态与 reload 机制。不接本模块的嵌入式宿主将没有自动配置同步与热重载——需要时用
-// 公开 API 自行编排。
+// 运行态与 reload 机制；把这些按先后接到 App 上的是 host.ts。
 // ============================================================
 
 import { lifecycle, type PluginDefinition, services } from '@aalis/kernel';

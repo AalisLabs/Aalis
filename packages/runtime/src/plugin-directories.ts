@@ -3,15 +3,14 @@ import { isBuiltin, registerHooks } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  type App,
   declaresPlugin,
   type Logger,
   moduleDefinitionOf,
   type PluginDefinition,
   type PluginDescriptor,
   type PluginDirectory,
-  type PluginDiscovery,
   type PluginLoader,
+  type PluginSourceDriver,
   type PluginStatusEntry,
 } from '@aalis/core';
 import { assertAbsolute } from './data-dir.js';
@@ -320,7 +319,7 @@ export function directorySync(root: string, actions: DirectorySyncActions): () =
 /**
  * plugin-source 的 `addDirectory`：把 `dir` 按规则 `shared` 接到 `loader` 上，交回句柄。
  *
- * - `sync()` 对一遍（{@link directorySync}）：新出现的经 `discovery.rescan` 装载，构建产物变了的经 `discovery.reload` 重新
+ * - `sync()` 对一遍（{@link directorySync}）：新出现的经驱动的 `rescan` 装载，构建产物变了的经驱动的 `reload` 重新
  *   导入，不在了的把这个名字在册、从这次接上的目录导入的各实例卸下（卸的途中又有这样的实例登记上的接着卸）。第一遍当作
  *   上一遍什么都没有，目录下现有的包都算新出现。各遍依次做，一遍没做完时再调的排在它后面；开始停机之后、`remove()` 之后
  *   调的不对，当场兑现。
@@ -332,12 +331,12 @@ export function directorySync(root: string, actions: DirectorySyncActions): () =
  * 一个动作失败只记下：同一遍里别的动作照常等，交回的 Promise 不拒绝
  */
 export function attachPluginDirectory(
-  app: App,
-  discovery: Pick<PluginDiscovery, 'rescan' | 'reload'>,
+  driver: PluginSourceDriver,
   loader: Pick<DirectoryPluginLoader, 'attach'>,
   dir: string,
   { shared }: { shared(specifier: string): boolean },
 ): PluginDirectory {
+  const { app } = driver;
   const log = app.logger;
   const directory = loader.attach(dir, shared);
   const settled = (what: string, action: Promise<unknown>): Promise<unknown> =>
@@ -369,10 +368,10 @@ export function attachPluginDirectory(
       return definition && directory.holds(definition);
     },
     held: () => new Set(instances().map(status => status.name)),
-    rescan: () => settled(`装载 ${directory.dir} 里新出现的插件`, discovery.rescan()),
+    rescan: () => settled(`装载 ${directory.dir} 里新出现的插件`, driver.rescan()),
     reload(name) {
       log.info(`${directory.dir} 里的插件 "${name}" 变了，重新导入`);
-      return settled(`重新导入插件 "${name}" `, discovery.reload(name));
+      return settled(`重新导入插件 "${name}" `, driver.reload(name));
     },
     unload(name) {
       log.info(`${directory.dir} 里已没有插件 "${name}"，卸下`);
