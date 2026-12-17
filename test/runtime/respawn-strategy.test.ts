@@ -185,6 +185,19 @@ describe('createProcessRespawnStrategy', () => {
     ]);
   });
 
+  // 被信号结束的新进程同样没有输出（如内存不够被系统杀掉）：失败的那一句带上它是怎么结束的
+  it.each([
+    ['以退出码结束', [3, null], 'exit code 3'],
+    ['被信号结束', [null, 'SIGKILL'], 'SIGKILL'],
+  ] as const)('新进程在报就绪前%s：重启失败的那一句写出它是怎么结束的', async (_label, [code, killedBy], shown) => {
+    spawned.scripts.push(child => child.emit('exit', code, killedBy));
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 10_000 });
+    await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 1 });
+    expect(errors.filter(line => line.includes('Restart failed'))).toEqual([
+      expect.stringContaining(`did not start (${shown})`),
+    ]);
+  });
+
   // 新进程报就绪之后终端上是它的输出：父进程放手退出时不再往终端写
   it('新进程报就绪：当即放手 exit(0)，不等到超时；退出前不往终端写东西，也不留退出时才跑的钩子', async () => {
     spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));

@@ -262,9 +262,12 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
     }
     if (signal.aborted) return interrupted();
     const child = spawnChild(true);
-    /** 新进程没启动起来（可执行文件找不到等）时的出错原因：这时它没有任何输出，失败的那一句自己带上 */
-    let spawnError = '';
-    if (child instanceof Error) spawnError = ` (${child.message})`;
+    /**
+     * 新进程是怎么没的：没启动起来的（可执行文件找不到等）是出错原因，报就绪前结束的是退出码或结束它的信号。没启动起来、
+     * 被信号结束时它没有任何输出，失败的那一句自己带上
+     */
+    let cause = '';
+    if (child instanceof Error) cause = ` (${child.message})`;
     else {
       const outcome = await new Promise<'ready' | 'timeout' | 'died' | 'interrupted'>(resolveOutcome => {
         const timer = setTimeout(() => done('timeout'), readyTimeoutMs);
@@ -284,9 +287,12 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         child.on('message', (msg: unknown) => {
           if ((msg as { type?: unknown } | null)?.type === READY_MESSAGE) done('ready');
         });
-        child.on('exit', () => done('died'));
+        child.on('exit', (code, killedBy) => {
+          cause = ` (${killedBy ?? `exit code ${code}`})`;
+          done('died');
+        });
         child.on('error', err => {
-          spawnError = ` (${err.message})`;
+          cause = ` (${err.message})`;
           done('died');
         });
       });
@@ -303,11 +309,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
     // ── 新进程在就绪前夭折 ──
     if (!isRestartRollback(rollback)) {
       console.error(
-        `${tag} Restart failed: the new process did not start${spawnError}, and this restart carries no rollback information. See the log above.`,
+        `${tag} Restart failed: the new process did not start${cause}, and this restart carries no rollback information. See the log above.`,
       );
       process.exit(1);
     }
-    console.error(`${tag} The new process did not start${spawnError}; rolling back (${rollback.reason})…`);
+    console.error(`${tag} The new process did not start${cause}; rolling back (${rollback.reason})…`);
     // 任一还原失败就不再往下走：部分还原后跑 postRestore 会在「package.json 已回退、
     // lockfile 未回退」的混合树上安装，比不回滚更糟。此时把原始内容打进日志——
     // 它是盘外仅存的一份，用户据此可手工恢复。
