@@ -465,15 +465,8 @@ export function deepMergeDefaults(
   for (const [key, defaultValue] of Object.entries(defaults)) {
     if (!Object.hasOwn(result, key)) {
       result[key] = defaultValue;
-    } else if (
-      defaultValue !== null &&
-      typeof defaultValue === 'object' &&
-      !Array.isArray(defaultValue) &&
-      result[key] !== null &&
-      typeof result[key] === 'object' &&
-      !Array.isArray(result[key])
-    ) {
-      result[key] = deepMergeDefaults(defaultValue as Record<string, unknown>, result[key] as Record<string, unknown>);
+    } else if (isRecord(defaultValue) && isRecord(result[key])) {
+      result[key] = deepMergeDefaults(defaultValue, result[key]);
     }
   }
   return result;

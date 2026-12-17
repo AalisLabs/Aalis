@@ -67,4 +67,13 @@ describe('deepMergeDefaults', () => {
     expect(Object.hasOwn(out, 'valueOf')).toBe(true);
     expect(out).toEqual({ valueOf: 1, a: null, g: { x: 9, y: 2 } });
   });
+
+  it('两边都是纯对象才往里并：现有的值或默认值有一边不是纯对象时，现有的值原样留着', () => {
+    expect(deepMergeDefaults({ g: { x: 1 } }, { g: 'text' })).toEqual({ g: 'text' });
+    expect(deepMergeDefaults({ g: { x: 1 } }, { g: [1] })).toEqual({ g: [1] });
+    expect(deepMergeDefaults({ tags: ['a'], name: 'ab' }, { tags: { x: 1 }, name: { y: 2 } })).toEqual({
+      tags: { x: 1 },
+      name: { y: 2 },
+    });
+  });
 });
