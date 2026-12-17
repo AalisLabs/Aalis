@@ -278,6 +278,8 @@ export function withGeneration(href: string, generation: string): string {
  * @param dir 包目录；解析结果与 `require` 缓存里的文件名都是解开符号链接之后的，所以取它的真实路径
  */
 function freshEntry(entry: string, dir: string): string {
+  // 先取真实路径：包目录已经不在时在这里抛，钩子还没登记。登记在前的话，这一代没开成、下次又登记一个，撤不掉的钩子越积越多
+  const home = realpathSync(dir);
   if (generations.size === 0) {
     registerHooks({
       resolve(specifier, context, nextResolve) {
@@ -290,7 +292,6 @@ function freshEntry(entry: string, dir: string): string {
       },
     });
   }
-  const home = realpathSync(dir);
   const generation = String(generations.size + 1);
   generations.set(generation, `${pathToFileURL(home).href}/`);
   const { cache } = createRequire(import.meta.url);

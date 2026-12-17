@@ -1,10 +1,32 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { withGeneration } from '../../packages/runtime/src/node-modules-loader.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { importPluginDefinition, withGeneration } from '../../packages/runtime/src/node-modules-loader.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+// 本文件里登记的解析钩子只多记一笔经过它的 `node:module` 解析，解析、登记与撤销都走 Node 的实现
+const { passes } = vi.hoisted(() => ({ passes: vi.fn() }));
+vi.mock('node:module', async importOriginal => {
+  const mod = await importOriginal<typeof import('node:module')>();
+  return {
+    ...mod,
+    registerHooks: vi.fn((options: Parameters<typeof mod.registerHooks>[0]) => {
+      const { resolve: inner } = options;
+      if (!inner) return mod.registerHooks(options);
+      return mod.registerHooks({
+        ...options,
+        resolve(specifier, context, next) {
+          if (specifier === 'node:module') passes();
+          return inner(specifier, context, next);
+        },
+      });
+    }),
+  };
+});
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
@@ -199,5 +221,26 @@ describe('重新导入：CommonJS 入口（真实子进程）', () => {
       ].join('\n'),
     );
     expect(observed).toEqual({ first: ['v1', 'v1'], second: ['v2', 'v2'], sharedIsOne: true });
+  });
+});
+
+describe('重新导入：包目录已经不在', () => {
+  it('导入失败，进程里不留下解析钩子：失败几次都一样', async () => {
+    const dir = join(tmpdir(), 'aalis-fresh-gone', 'pkg');
+    const desc = { name: 'zz-gone', source: join(dir, 'index.js'), metadata: { dir } };
+    const registered = vi.mocked(registerHooks);
+    registered.mockClear();
+    try {
+      for (let i = 0; i < 2; i++) {
+        await expect(importPluginDefinition(desc, undefined, silentLogger(), true)).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+      }
+      passes.mockClear();
+      createRequire(import.meta.url).resolve('node:module');
+      expect(passes).not.toHaveBeenCalled();
+    } finally {
+      for (const hooks of registered.mock.results) if (hooks.type === 'return') hooks.value.deregister();
+    }
   });
 });
