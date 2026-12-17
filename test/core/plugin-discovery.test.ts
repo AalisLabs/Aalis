@@ -48,22 +48,16 @@ function memoryLoader(definitions: PluginDefinition[]): PluginLoader {
   };
 }
 function gated(name: string) {
-  let enter!: () => void;
-  let release!: () => void;
-  const entered = new Promise<void>(r => {
-    enter = r;
-  });
-  const gate = new Promise<void>(r => {
-    release = r;
-  });
+  const entered = deferred();
+  const gate = deferred();
   const definition = definePlugin({
     name,
     async apply() {
-      enter();
-      await gate;
+      entered.resolve();
+      await gate.promise;
     },
   });
-  return { definition, entered, release };
+  return { definition, entered: entered.promise, release: gate.resolve };
 }
 function recording() {
   const warnings: string[] = [];
@@ -159,21 +153,18 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
 
   it('初始化失败的插件回滚时清理不返回、一直显示正在关：冷启动照常返回，不被它挡住', async () => {
     const { app, discovery } = world();
-    let release = (): void => {};
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const held = deferred();
     const failing = definePlugin({
       name: 'pd-failing',
       uses: { lifecycle },
       apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => held);
+        lifecycle.use.onDispose(() => held.promise);
         throw new Error('起不来');
       },
     });
     await discovery(memoryLoader([failing, definePlugin({ name: 'pd-fine', apply() {} })])).loadAll();
     expect(['pd-failing', 'pd-fine'].map(id => app.plugins.getPlugin(id)?.state)).toEqual(['deactivating', 'active']);
-    release();
+    held.resolve();
   });
 
   it('等着的时候开始停机：插件状态的通知不再来，停机关到根激活时返回', async () => {
@@ -453,14 +444,8 @@ describe('热重载登记配置里的后缀实例', () => {
   });
 
   it('新登记的后缀实例还在初始化时不返回，它落定之后才返回', async () => {
-    let enter!: () => void;
-    let release!: () => void;
-    const entered = new Promise<void>(resolve => {
-      enter = resolve;
-    });
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const entered = deferred();
+    const gate = deferred();
     const { app, store, discovery } = world();
     await app.plugins.register(
       definePlugin({
@@ -469,8 +454,8 @@ describe('热重载登记配置里的后缀实例', () => {
         uses: { lifecycle },
         async apply({ lifecycle }) {
           if (lifecycle.use.id !== 'rs-slow:a') return;
-          enter();
-          await gate;
+          entered.resolve();
+          await gate.promise;
         },
       }),
     );
@@ -481,10 +466,10 @@ describe('热重载登记配置里的后缀实例', () => {
       .finally(() => {
         done = true;
       });
-    await entered;
+    await entered.promise;
     await macrotask();
     expect(done).toBe(false);
-    release();
+    gate.resolve();
     await registering;
     expect(app.plugins.getPlugin('rs-slow:a')?.state).toBe('active');
   });
@@ -830,17 +815,14 @@ describe('插件名即包名', () => {
   it('两次热扫描并发导入同一个包：只登记后开始导入的那一次，先开始的那一次不交给 core，不告警', async () => {
     const { logger, warnings } = recording();
     const w = world({}, logger);
-    let release!: () => void;
-    const late = new Promise<void>(r => {
-      release = r;
-    });
+    const late = deferred();
     let imports = 0;
     const discovery = w.discovery({
       async discover() {
         return [{ name: 'zz-twice', source: 'mem' }];
       },
       async load() {
-        if (++imports === 2) await late;
+        if (++imports === 2) await late.promise;
         return definePlugin({ name: 'zz-twice', apply() {} });
       },
     });
@@ -848,7 +830,7 @@ describe('插件名即包名', () => {
     const second = discovery.rescan();
     expect(await first).toEqual([]);
     expect(w.app.plugins.getPlugin('zz-twice')).toBeUndefined();
-    release();
+    late.resolve();
     expect(await second).toEqual(['zz-twice']);
     expect(imports).toBe(2);
     expect(warnings).toEqual([]);
@@ -900,10 +882,7 @@ describe('导入之后来源撤掉了的定义', () => {
   it.each(['loadAll', 'rescan'] as const)('%s：登记前问加载器，撤掉了的不登记、不同步配置', async method => {
     const w = world();
     const stale = new Set<PluginDefinition>();
-    let release!: () => void;
-    const gate = new Promise<void>(r => {
-      release = r;
-    });
+    const gate = deferred();
     const prepared: string[] = [];
     const discovery = createPluginDiscovery(
       w.app,
@@ -914,7 +893,7 @@ describe('导入之后来源撤掉了的定义', () => {
         // 导入 zz-kept 时卡住：这时 zz-gone 已导入、还没登记
         async load(desc) {
           if (desc.name === 'zz-gone') return gone;
-          await gate;
+          await gate.promise;
           return kept;
         },
         stale: definition => stale.has(definition),
@@ -930,7 +909,7 @@ describe('导入之后来源撤掉了的定义', () => {
     const running = discovery[method]();
     await macrotask();
     stale.add(gone);
-    release();
+    gate.resolve();
     await running;
     expect(w.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-kept']);
     expect(prepared).toEqual(['zz-kept']);

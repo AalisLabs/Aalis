@@ -18,8 +18,8 @@ const plugin = (
   instanceId,
   state,
   uses: [
-    ...required.map(service => ({ key: service, service, kind: 'required' as const })),
-    ...optional.map(service => ({ key: service, service, kind: 'optional' as const })),
+    ...required.map(service => ({ service, kind: 'required' as const })),
+    ...optional.map(service => ({ service, kind: 'optional' as const })),
   ],
 });
 

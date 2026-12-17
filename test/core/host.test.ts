@@ -760,4 +760,25 @@ describe('createHost：日志（host-logs）', () => {
     expect(seen).toEqual([0, 1, 2]);
   });
 
+  it('插件的订阅归它这一次激活：停用之后不再收到，历史还没读回来就停用的、读回来也不补发', async () => {
+    const { hub, readRecent, release, log } = ring();
+    const seen: string[] = [];
+    const reader = definePlugin({
+      name: 'zz-reader',
+      uses: { logs: hostLogs },
+      apply({ logs }) {
+        logs.use.subscribe(entry => void seen.push(`实时:${entry.message}`));
+        logs.use.subscribe(entry => void seen.push(`带历史:${entry.message}`), { history: 5 });
+      },
+    });
+    const { host } = memoryHost([reader], { logs: { hub, readRecent } });
+    log.info('之前');
+    await host.start();
+    log.info('在跑');
+    await host.app.plugins.disable('zz-reader');
+    release();
+    await tick();
+    log.info('之后');
+    expect(seen).toEqual(['实时:在跑']);
+  });
 });

@@ -32,11 +32,11 @@ afterEach(async () => {
 
 function world(doc: Partial<ConfigDocument>, secrets: Record<string, unknown> = {}) {
   const emit: { config?: (next: ConfigDocument) => void; secrets?: (next: Record<string, unknown>) => void } = {};
-  // 每次落盘收到的文档：交来的是活对象，拷一份记下
+  // 每次落盘收到的文档
   const saved: ConfigDocument[] = [];
   const { app, store } = hostedApp(doc, {
     provider: {
-      save: config => void saved.push(structuredClone(config)),
+      save: config => void saved.push(config),
       watch: cb => {
         emit.config = cb;
         return () => {};
