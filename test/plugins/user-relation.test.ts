@@ -2601,22 +2601,46 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     expect(crowded.score).toBeGreaterThan(0);
   });
 
-  it('推荐给全部候选打分合计用一份扩展上限，均分给各个候选；有候选没看全时写明', async () => {
+  it('推荐只建一份图索引，各个候选共用；全部候选合计用一份扩展上限，均分给各个候选；有候选没看全时写明', async () => {
     const { service, call } = await graphTools(crowd(30, 20));
-    const scored = vi.spyOn(service, 'scoreBetween');
+    const scorer = service.scorer.bind(service);
+    const limits: number[] = [];
+    const built = vi.spyOn(service, 'scorer').mockImplementation(graph => {
+      const score = scorer(graph);
+      return (from, to, opts) => {
+        limits.push(opts.expansionLimit ?? Number.NaN);
+        return score(from, to, opts);
+      };
+    });
     const out = await call('recommend_persons', { node_id: 'onebot:0', max_depth: 5 });
-    const limits = scored.mock.calls.map(([, , opts]) => opts.expansionLimit ?? Number.NaN);
+    expect(built).toHaveBeenCalledTimes(1);
     expect(limits).toHaveLength(out.candidates_considered);
     expect(new Set(limits)).toEqual(new Set([Math.floor(SCORE_EXPANSION_LIMIT / out.candidates_considered)]));
     expect(out.note).toBe(toSource(t('recommendPartial')));
     expect(out.recommendations.length).toBeGreaterThan(0);
   });
 
+  it('推荐给了会话作用域时，分数与共同邻居只经这个作用域里的事件', async () => {
+    const graph = crowd(2, 2);
+    graph.events[1] = { ...graph.events[1], sessionScope: 'other' };
+    const { call } = await graphTools(graph);
+    const recommend = async (args: Record<string, unknown>) =>
+      (await call('recommend_persons', { node_id: 'onebot:0', ...args })).recommendations[0];
+    const scoped = await recommend({ session_scope: 's' });
+    const all = await recommend({});
+    expect(scoped.common_neighbors.map((c: { node: { id: string } }) => c.node.id)).toEqual(['ev0']);
+    expect(all.common_neighbors).toHaveLength(2);
+    expect(scoped.score).toBeLessThan(all.score);
+  });
+
   it('推荐里只要有一个候选没看全就写明，看全了的候选在它之后也一样', async () => {
     const { service, call } = await graphTools(crowd(4, 1));
-    const score = service.scoreBetween.bind(service);
+    const scorer = service.scorer.bind(service);
     let calls = 0;
-    vi.spyOn(service, 'scoreBetween').mockImplementation((...args) => ({ ...score(...args), partial: calls++ === 0 }));
+    vi.spyOn(service, 'scorer').mockImplementation(graph => {
+      const score = scorer(graph);
+      return (...args) => ({ ...score(...args), partial: calls++ === 0 });
+    });
     const out = await call('recommend_persons', { node_id: 'onebot:0' });
     expect(out.candidates_considered).toBe(3);
     expect(out.note).toBe(toSource(t('recommendPartial')));
@@ -2887,6 +2911,15 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     for (const title of ['春季远足', '夏日游泳'])
       await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] });
     expect((await service.findEventDuplicates()).candidates).toEqual([]);
+  });
+
+  it('查重给多对事件算结构分时只建一份图索引，各对共用', async () => {
+    const { service } = await makeService();
+    for (const title of ['夏天炎热', '夏季炎热', '夏日炎热'])
+      await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] });
+    const built = vi.spyOn(service, 'scorer');
+    expect((await service.findEventDuplicates()).candidates).toHaveLength(3);
+    expect(built).toHaveBeenCalledTimes(1);
   });
 
   it('sessionScope 隔离：相同 title 跨 scope 不进同一池 → 无候选', async () => {

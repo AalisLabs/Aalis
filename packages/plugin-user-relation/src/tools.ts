@@ -746,15 +746,11 @@ export function registerRelationTools(
       // 全部候选合计用一份扩展上限、均分给各个候选：总耗时不随候选数累加
       const expansionLimit = Math.floor(SCORE_EXPANSION_LIMIT / candidates.length);
       let partial = false;
+      // 图索引建一次，各个候选共用
+      const score = service.scorer(scoped);
       for (const cand of candidates) {
         try {
-          const r = service.scoreBetween(nodeId, cand.id, {
-            maxDepth: depth,
-            topPaths: 1,
-            mode: 'symmetric',
-            graph: scoped,
-            expansionLimit,
-          });
+          const r = score(nodeId, cand.id, { maxDepth: depth, topPaths: 1, mode: 'symmetric', expansionLimit });
           if (r.partial) partial = true;
           if (r.score <= 0) continue;
           const top = r.topPaths[0];

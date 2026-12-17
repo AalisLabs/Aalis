@@ -305,6 +305,66 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(top(10)).toEqual(['onebot:2', first, second, 'onebot:1']);
     });
 
+    it('给了会话作用域时只经这个作用域里的事件算', async () => {
+      const svc = await setup();
+      for (const id of ['a', 'b']) await svc.observePerson('onebot', id);
+      const event = await svc.createEvent({ title: 'E', evidence: [], sessionScope: 's1' });
+      for (const m of 'ab')
+        await svc.addPersonEventEdge({ fromPersonId: `onebot:${m}`, toEventId: event.id, role: 'participant' });
+      const graph = await svc.loadAll();
+      expect(svc.scoreBetween('onebot:a', 'onebot:b', { graph, sessionScope: 's1' }).score).toBeGreaterThan(0);
+      expect(svc.scoreBetween('onebot:a', 'onebot:b', { graph, sessionScope: 's2' })).toMatchObject({
+        score: 0,
+        pathsConsidered: 0,
+        commonNeighbors: [],
+      });
+    });
+
+    it('同一张图上评多对节点共用一份图索引：评分时不再读图，各对的结果与逐对调 scoreBetween 相同，前面的评分不影响后面的', async () => {
+      const svc = await setup();
+      for (const id of ['a', 'b', 'c', 'd', 'e']) await svc.observePerson('onebot', id);
+      for (const [title, members] of [
+        ['E1', 'abc'],
+        ['E2', 'bcd'],
+        ['E3', 'ae'],
+      ]) {
+        const event = await svc.createEvent({ title, evidence: [] });
+        for (const m of members)
+          await svc.addPersonEventEdge({ fromPersonId: `onebot:${m}`, toEventId: event.id, role: 'participant' });
+      }
+      const tea = await svc.createEntity({ name: '茶馆', entityKind: 'place', evidence: [] });
+      for (const m of 'de')
+        await svc.addPersonEntityEdge({ fromPersonId: `onebot:${m}`, toEntityId: tea.id, role: 'owner' });
+      await svc.addPersonPersonEdge({ fromPersonId: 'onebot:a', toPersonId: 'onebot:d', relationType: 'admirer' });
+      await svc.addPersonPersonEdge({
+        fromPersonId: 'onebot:b',
+        toPersonId: 'onebot:e',
+        relationType: 'friend',
+        directed: false,
+      });
+      const graph = await svc.loadAll();
+      const ids = [...graph.persons, ...graph.events, ...graph.entities].map(n => n.id).concat('onebot:missing');
+      const options = [
+        {},
+        { mode: 'directed', maxDepth: 3, topPaths: 5 },
+        { maxDepth: 6, expansionLimit: 40 },
+      ] as const;
+      let reads = 0;
+      const watched = new Proxy(graph, {
+        get(target, key) {
+          reads++;
+          return Reflect.get(target, key);
+        },
+      });
+      const score = svc.scorer(watched);
+      const built = reads;
+      for (const from of ids)
+        for (const to of ids)
+          for (const opts of options)
+            expect(score(from, to, opts)).toEqual(svc.scoreBetween(from, to, { ...opts, graph }));
+      expect(reads, '评分只用建好的索引').toBe(built);
+    });
+
     it('路径扩展到上限就停：短的路径先算完，写明只看了部分路径，分数只算已找到的', async () => {
       const svc = await setup();
       const ring = ['1', '2', '3', '4', '5'];

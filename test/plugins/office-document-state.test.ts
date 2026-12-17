@@ -497,7 +497,7 @@ it('PDF 文字按正文区宽度折行：在空格处断、断处的空格不画
   }
 });
 
-it('PDF 文字从给的 x 起写到右边距处折行；x 为负、一个字也放不下、一行高过正文区时报错，什么都不画', async () => {
+it('PDF 文字从给的 x 起写到右边距处折行；x 为负、字号不大于 0、一个字也放不下、一行高过正文区时报错，什么都不画', async () => {
   const { run, doc } = await start('pdf', 'a.pdf');
   const state = doc as PdfState;
   const font = await state.pdfDoc.embedFont('Helvetica');
@@ -511,6 +511,8 @@ it('PDF 文字从给的 x 起写到右边距处折行；x 为负、一个字也�
   const before = { cursorY: state.cursorY, pages: state.pdfDoc.getPageCount(), rows: rows.length };
   const refused: Array<[Record<string, number>, RegExp]> = [
     [{ x: -1 }, /x 不能为负/],
+    [{ fontSize: -12 }, /字号 -12 须大于 0/],
+    [{ fontSize: 0 }, /字号 0 须大于 0/],
     [{ x: state.pageWidth - state.margin }, /一行放不下一个字/],
     [{ fontSize: 2000 }, /一行高过页面的正文区/],
   ];

@@ -263,6 +263,53 @@ function pathAdjacency(edges: RelationEdge[]) {
   return adj;
 }
 
+/** 联系评分用的图索引：节点查找、路径邻接，与算共同邻居用的无向邻居集。只读，同一张图上评多对节点时建一次、共用 */
+function scoreIndex(snapshot: RelationGraphSnapshot) {
+  const adj = pathAdjacency(snapshot.edges);
+  // AA 衡量"两端共同接触的第三方"，是无方向概念（A 关注 C / D 关注 A 都让 A 与 C/D 相邻）。
+  // 用 出邻居 ∪ 入邻居 构造无向邻居集；度数也取无向度，避免与 Katz 方向语义混淆。
+  const undirectedAdj = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    if (!undirectedAdj.has(a)) undirectedAdj.set(a, new Set());
+    undirectedAdj.get(a)!.add(b);
+  };
+  for (const [a, arcs] of adj) {
+    for (const { next } of arcs) {
+      link(a, next);
+      link(next, a);
+    }
+  }
+  return { nodeOf: nodeLookup(snapshot), adj, undirectedAdj };
+}
+
+/**
+ * 两节点的 Adamic-Adar 共同邻居，按贡献降序。两端相同或有一端不在图里时只给空的共同邻居与 self（两端相同且在图里）；
+ * 否则另交回索引里的 adj 与 nodeOf，评分接着用
+ */
+function pairNeighborsIn(
+  { nodeOf, adj, undirectedAdj }: ReturnType<typeof scoreIndex>,
+  fromNodeId: string,
+  toNodeId: string,
+) {
+  const commonNeighbors: CommonNeighbor[] = [];
+  if (fromNodeId === toNodeId) return { self: !!nodeOf(fromNodeId), commonNeighbors };
+  if (!nodeOf(fromNodeId) || !nodeOf(toNodeId)) return { self: false, commonNeighbors };
+  const nFrom = undirectedAdj.get(fromNodeId) ?? new Set<string>();
+  const nTo = undirectedAdj.get(toNodeId) ?? new Set<string>();
+  let commonNeighborsScore = 0;
+  for (const c of nFrom) {
+    if (!nTo.has(c) || c === fromNodeId || c === toNodeId) continue;
+    const node = nodeOf(c);
+    if (!node) continue;
+    const deg = undirectedAdj.get(c)!.size;
+    const aa = 1 / Math.log(deg + 1.7);
+    commonNeighborsScore += aa;
+    commonNeighbors.push({ node, degree: deg, aaContribution: aa });
+  }
+  commonNeighbors.sort((a, b) => b.aaContribution - a.aaContribution);
+  return { adj, nodeOf, commonNeighbors, commonNeighborsScore };
+}
+
 /**
  * 联系评分（scoreBetween）枚举路径时一次最多扩展几次。路径数随深度指数增长，评分又是同步算的，不设上限时深一点的一次评分
  * 能占住进程十几秒。值按实测定：默认配额满载（人物 1500、事件 2500、实体 1500、边约一万）、活跃度偏斜的图上，一次扩展约
@@ -1673,39 +1720,7 @@ export class RelationService {
   }
 
   pairNeighbors(snapshot: RelationGraphSnapshot, fromNodeId: string, toNodeId: string) {
-    const nodeOf = nodeLookup(snapshot);
-    const commonNeighbors: CommonNeighbor[] = [];
-    if (fromNodeId === toNodeId) return { self: !!nodeOf(fromNodeId), commonNeighbors };
-    if (!nodeOf(fromNodeId) || !nodeOf(toNodeId)) return { self: false, commonNeighbors };
-    const adj = pathAdjacency(snapshot.edges);
-    // ---- Adamic-Adar 共同邻居 ----
-    // AA 衡量"两端共同接触的第三方"，是无方向概念（A 关注 C / D 关注 A 都让 A 与 C/D 相邻）。
-    // 用 出邻居 ∪ 入邻居 构造无向邻居集；度数也取无向度，避免与 Katz 方向语义混淆。
-    const undirectedAdj = new Map<string, Set<string>>();
-    const link = (a: string, b: string) => {
-      if (!undirectedAdj.has(a)) undirectedAdj.set(a, new Set());
-      undirectedAdj.get(a)!.add(b);
-    };
-    for (const [a, arcs] of adj) {
-      for (const { next } of arcs) {
-        link(a, next);
-        link(next, a);
-      }
-    }
-    const nFrom = undirectedAdj.get(fromNodeId) ?? new Set<string>();
-    const nTo = undirectedAdj.get(toNodeId) ?? new Set<string>();
-    let commonNeighborsScore = 0;
-    for (const c of nFrom) {
-      if (!nTo.has(c) || c === fromNodeId || c === toNodeId) continue;
-      const node = nodeOf(c);
-      if (!node) continue;
-      const deg = undirectedAdj.get(c)!.size;
-      const aa = 1 / Math.log(deg + 1.7);
-      commonNeighborsScore += aa;
-      commonNeighbors.push({ node, degree: deg, aaContribution: aa });
-    }
-    commonNeighbors.sort((a, b) => b.aaContribution - a.aaContribution);
-    return { adj, nodeOf, commonNeighbors, commonNeighborsScore };
+    return pairNeighborsIn(scoreIndex(snapshot), fromNodeId, toNodeId);
   }
 
   /**
@@ -1740,178 +1755,193 @@ export class RelationService {
   scoreBetween(
     fromNodeId: string,
     toNodeId: string,
-    opts: {
-      maxDepth?: number;
-      /** 返回贡献最高的几条路径；共同邻居不按它截，全部按 AA 贡献降序返回 */
-      topPaths?: number;
-      /** 'symmetric'（默认）= 联系紧密度；'directed' = 关注/影响传播度 */
-      mode?: ScoreMode;
+    opts: Parameters<ReturnType<RelationService['scorer']>>[2] & {
       /** 只在这个会话作用域的事件上算（见 withinScope）；不传算全图 */
       sessionScope?: string;
       /** 在这张图上算：全图，或这一轮取得到的那部分 */
       graph: RelationGraphSnapshot;
-      /** 枚举路径最多扩展几次（深搜每走进一个节点算一次），不传为 SCORE_EXPANSION_LIMIT */
-      expansionLimit?: number;
     },
-  ): {
-    fromId: string;
-    toId: string;
-    mode: ScoreMode;
-    score: number;
-    rawScore: number;
-    katzScore: number;
-    commonNeighborsScore: number;
-    pathsConsidered: number;
-    shortestLength: number | null;
-    directlyConnected: boolean;
-    /** 仅 symmetric 模式同时利用；directed 模式 backward* 固定 0 */
-    forwardKatzScore: number;
-    backwardKatzScore: number;
-    topPaths: TopPath[];
-    commonNeighbors: CommonNeighbor[];
-    /** 扩展到上限停下了：没看全的是停下那一层及更长的路径，分数只算已找到的，比看全时低 */
-    partial: boolean;
-  } {
-    const mode: ScoreMode = opts.mode ?? 'symmetric';
-    const maxDepth = Math.max(1, Math.min(6, opts.maxDepth ?? 4));
-    const beta = 0.5; // Katz 路径长度衰减 β
-    const topK = Math.max(1, Math.min(20, opts.topPaths ?? 3));
+  ) {
+    return this.scorer(withinScope(opts.graph, opts.sessionScope))(fromNodeId, toNodeId, opts);
+  }
 
-    const snapshot = withinScope(opts.graph, opts.sessionScope);
-    const pair = this.pairNeighbors(snapshot, fromNodeId, toNodeId);
-    const empty = (score: number, shortest: number | null) => ({
-      fromId: fromNodeId,
-      toId: toNodeId,
-      mode,
-      score,
-      rawScore: score,
-      katzScore: score,
-      commonNeighborsScore: 0,
-      pathsConsidered: 0,
-      shortestLength: shortest,
-      directlyConnected: false,
-      forwardKatzScore: score,
-      backwardKatzScore: 0,
-      topPaths: [] as TopPath[],
-      commonNeighbors: pair.commonNeighbors,
-      partial: false,
-    });
+  /**
+   * 在这张图上给多对节点评联系强度（算法见 scoreBetween）：图索引只在这里建一次，返回的函数各次调用共用，每次的结果与在同一张图上
+   * 调 scoreBetween 相同。一次要评多对时用它，免得每对都在整张图上重建一遍索引
+   */
+  scorer(graph: RelationGraphSnapshot) {
+    const index = scoreIndex(graph);
+    return (
+      fromNodeId: string,
+      toNodeId: string,
+      opts: {
+        maxDepth?: number;
+        /** 返回贡献最高的几条路径；共同邻居不按它截，全部按 AA 贡献降序返回 */
+        topPaths?: number;
+        /** 'symmetric'（默认）= 联系紧密度；'directed' = 关注/影响传播度 */
+        mode?: ScoreMode;
+        /** 枚举路径最多扩展几次（深搜每走进一个节点算一次），不传为 SCORE_EXPANSION_LIMIT */
+        expansionLimit?: number;
+      },
+    ): {
+      fromId: string;
+      toId: string;
+      mode: ScoreMode;
+      score: number;
+      rawScore: number;
+      katzScore: number;
+      commonNeighborsScore: number;
+      pathsConsidered: number;
+      shortestLength: number | null;
+      directlyConnected: boolean;
+      /** 仅 symmetric 模式同时利用；directed 模式 backward* 固定 0 */
+      forwardKatzScore: number;
+      backwardKatzScore: number;
+      topPaths: TopPath[];
+      commonNeighbors: CommonNeighbor[];
+      /** 扩展到上限停下了：没看全的是停下那一层及更长的路径，分数只算已找到的，比看全时低 */
+      partial: boolean;
+    } => {
+      const mode: ScoreMode = opts.mode ?? 'symmetric';
+      const maxDepth = Math.max(1, Math.min(6, opts.maxDepth ?? 4));
+      const beta = 0.5; // Katz 路径长度衰减 β
+      const topK = Math.max(1, Math.min(20, opts.topPaths ?? 3));
 
-    if (!pair.adj) return pair.self ? empty(1, 0) : empty(0, null);
-    const { nodeOf, adj, commonNeighbors, commonNeighborsScore } = pair;
+      const pair = pairNeighborsIn(index, fromNodeId, toNodeId);
+      const empty = (score: number, shortest: number | null) => ({
+        fromId: fromNodeId,
+        toId: toNodeId,
+        mode,
+        score,
+        rawScore: score,
+        katzScore: score,
+        commonNeighborsScore: 0,
+        pathsConsidered: 0,
+        shortestLength: shortest,
+        directlyConnected: false,
+        forwardKatzScore: score,
+        backwardKatzScore: 0,
+        topPaths: [] as TopPath[],
+        commonNeighbors: pair.commonNeighbors,
+        partial: false,
+      });
 
-    // ---- kind 缩放（待数据观察调整） ----
-    const kindMultiplier = (kind: RelationEdge['kind']): number => {
-      switch (kind) {
-        case 'person-person':
-          return 1.0;
-        case 'person-event':
-          return 0.8;
-        case 'person-entity':
-          return 0.5;
-        case 'event-event':
-        case 'event-entity':
-          return 0.4;
-        default:
-          return 0.3; // entity-entity
-      }
-    };
-    const effectiveWeight = (e: RelationEdge) => Math.max(1e-6, e.weight) * kindMultiplier(e.kind);
+      if (!pair.adj) return pair.self ? empty(1, 0) : empty(0, null);
+      const { nodeOf, adj, commonNeighbors, commonNeighborsScore } = pair;
 
-    // ---- 限深简单路径枚举：逐层加深 ----
-    // 先枚举全部长 1 的路径，再长 2 的……，每层深搜一遍（更短的前缀每层重走）。扩展次数到上限就停：停下时比停下那一层短的
-    // 路径都已算进，没算的只有更长、贡献按 β^长度 更小的
-    const expansionLimit = opts.expansionLimit ?? SCORE_EXPANSION_LIMIT;
-    let expansions = 0;
-    let partial = false;
-    const paths: Array<Omit<TopPath, 'nodes'> & { nodeIds: string[] }> = [];
-    let considered = 0;
-    let shortest = Number.POSITIVE_INFINITY;
-    /** 从 start 到 end、恰好 length 条边的简单路径的贡献和 */
-    const layer = (start: string, end: string, direction: TopPath['direction'], length: number) => {
-      let katz = 0;
-      const visited = new Set<string>([start]);
-      const curEdges: RelationEdge[] = [];
-      const curNodes: string[] = [start];
-      const dfs = (cur: string, depth: number) => {
-        if (cur === end) {
-          // 更短的在前面的层里算过
-          if (depth < length) return;
-          let weightProduct = 1;
-          for (const e of curEdges) weightProduct *= effectiveWeight(e);
-          const contribution = beta ** depth * weightProduct * (depth === 1 ? 1.5 : 1);
-          katz += contribution;
-          shortest = Math.min(shortest, depth);
-          considered++;
-          // 按贡献降序只留前几条，同分的先到在前
-          const rank = paths.findLastIndex(p => p.contribution >= contribution) + 1;
-          if (rank >= topK) return;
-          paths.splice(rank, 0, {
-            direction,
-            edges: [...curEdges],
-            nodeIds: [...curNodes],
-            length: depth,
-            weightProduct,
-            contribution,
-          });
-          if (paths.length > topK) paths.pop();
-          return;
-        }
-        if (depth === length) return;
-        for (const { next, edge } of adj.get(cur) ?? []) {
-          if (visited.has(next)) continue;
-          if (expansions >= expansionLimit) {
-            partial = true;
-            return;
-          }
-          expansions++;
-          visited.add(next);
-          curEdges.push(edge);
-          curNodes.push(next);
-          dfs(next, depth + 1);
-          curEdges.pop();
-          curNodes.pop();
-          visited.delete(next);
+      // ---- kind 缩放（待数据观察调整） ----
+      const kindMultiplier = (kind: RelationEdge['kind']): number => {
+        switch (kind) {
+          case 'person-person':
+            return 1.0;
+          case 'person-event':
+            return 0.8;
+          case 'person-entity':
+            return 0.5;
+          case 'event-event':
+          case 'event-entity':
+            return 0.4;
+          default:
+            return 0.3; // entity-entity
         }
       };
-      dfs(start, 0);
-      return katz;
-    };
+      const effectiveWeight = (e: RelationEdge) => Math.max(1e-6, e.weight) * kindMultiplier(e.kind);
 
-    let forwardKatz = 0;
-    let backwardKatz = 0;
-    for (let length = 1; length <= maxDepth; length++) {
-      forwardKatz += layer(fromNodeId, toNodeId, 'forward', length);
-      if (mode === 'symmetric') backwardKatz += layer(toNodeId, fromNodeId, 'backward', length);
-    }
+      // ---- 限深简单路径枚举：逐层加深 ----
+      // 先枚举全部长 1 的路径，再长 2 的……，每层深搜一遍（更短的前缀每层重走）。扩展次数到上限就停：停下时比停下那一层短的
+      // 路径都已算进，没算的只有更长、贡献按 β^长度 更小的
+      const expansionLimit = opts.expansionLimit ?? SCORE_EXPANSION_LIMIT;
+      let expansions = 0;
+      let partial = false;
+      const paths: Array<Omit<TopPath, 'nodes'> & { nodeIds: string[] }> = [];
+      let considered = 0;
+      let shortest = Number.POSITIVE_INFINITY;
+      /** 从 start 到 end、恰好 length 条边的简单路径的贡献和 */
+      const layer = (start: string, end: string, direction: TopPath['direction'], length: number) => {
+        let katz = 0;
+        const visited = new Set<string>([start]);
+        const curEdges: RelationEdge[] = [];
+        const curNodes: string[] = [start];
+        const dfs = (cur: string, depth: number) => {
+          if (cur === end) {
+            // 更短的在前面的层里算过
+            if (depth < length) return;
+            let weightProduct = 1;
+            for (const e of curEdges) weightProduct *= effectiveWeight(e);
+            const contribution = beta ** depth * weightProduct * (depth === 1 ? 1.5 : 1);
+            katz += contribution;
+            shortest = Math.min(shortest, depth);
+            considered++;
+            // 按贡献降序只留前几条，同分的先到在前
+            const rank = paths.findLastIndex(p => p.contribution >= contribution) + 1;
+            if (rank >= topK) return;
+            paths.splice(rank, 0, {
+              direction,
+              edges: [...curEdges],
+              nodeIds: [...curNodes],
+              length: depth,
+              weightProduct,
+              contribution,
+            });
+            if (paths.length > topK) paths.pop();
+            return;
+          }
+          if (depth === length) return;
+          for (const { next, edge } of adj.get(cur) ?? []) {
+            if (visited.has(next)) continue;
+            if (expansions >= expansionLimit) {
+              partial = true;
+              return;
+            }
+            expansions++;
+            visited.add(next);
+            curEdges.push(edge);
+            curNodes.push(next);
+            dfs(next, depth + 1);
+            curEdges.pop();
+            curNodes.pop();
+            visited.delete(next);
+          }
+        };
+        dfs(start, 0);
+        return katz;
+      };
 
-    // ---- 汇总 ----
-    const katzScore = mode === 'directed' ? forwardKatz : Math.max(forwardKatz, backwardKatz);
-    const rawScore = katzScore + 0.3 * commonNeighborsScore;
-    const score = Math.tanh(rawScore);
-    const shortestLength = shortest === Number.POSITIVE_INFINITY ? null : shortest;
+      let forwardKatz = 0;
+      let backwardKatz = 0;
+      for (let length = 1; length <= maxDepth; length++) {
+        forwardKatz += layer(fromNodeId, toNodeId, 'forward', length);
+        if (mode === 'symmetric') backwardKatz += layer(toNodeId, fromNodeId, 'backward', length);
+      }
 
-    const topPaths: TopPath[] = paths.map(({ nodeIds, ...path }) => ({
-      ...path,
-      nodes: nodeIds.map(nodeOf).filter(n => !!n),
-    }));
+      // ---- 汇总 ----
+      const katzScore = mode === 'directed' ? forwardKatz : Math.max(forwardKatz, backwardKatz);
+      const rawScore = katzScore + 0.3 * commonNeighborsScore;
+      const score = Math.tanh(rawScore);
+      const shortestLength = shortest === Number.POSITIVE_INFINITY ? null : shortest;
 
-    return {
-      fromId: fromNodeId,
-      toId: toNodeId,
-      mode,
-      score,
-      rawScore,
-      katzScore,
-      commonNeighborsScore,
-      pathsConsidered: considered,
-      shortestLength,
-      directlyConnected: shortestLength === 1,
-      forwardKatzScore: forwardKatz,
-      backwardKatzScore: backwardKatz,
-      topPaths,
-      commonNeighbors,
-      partial,
+      const topPaths: TopPath[] = paths.map(({ nodeIds, ...path }) => ({
+        ...path,
+        nodes: nodeIds.map(nodeOf).filter(n => !!n),
+      }));
+
+      return {
+        fromId: fromNodeId,
+        toId: toNodeId,
+        mode,
+        score,
+        rawScore,
+        katzScore,
+        commonNeighborsScore,
+        pathsConsidered: considered,
+        shortestLength,
+        directlyConnected: shortestLength === 1,
+        forwardKatzScore: forwardKatz,
+        backwardKatzScore: backwardKatz,
+        topPaths,
+        commonNeighbors,
+        partial,
+      };
     };
   }
 
@@ -3030,6 +3060,8 @@ export class RelationService {
 
     type Candidate = EventPairScores & { a: EventNode; b: EventNode };
     const candidates: Candidate[] = [];
+    // 结构分在同一张图上逐对算，图索引建一次、各对共用
+    const structural = this.scorer(graph);
 
     for (const [scope, list] of pools.entries()) {
       for (let i = 0; i + 1 < list.length; i++) {
@@ -3050,10 +3082,7 @@ export class RelationService {
           let structuralScore = 0;
           if (preTextual) {
             try {
-              // 复用本函数顶部已加载的 snapshot，避免 scoreBetween 内部对每个 pair 重新
-              // store.loadAll()——N=300 时这一步会从 ~10s 膨胀到 ~100s。
-              const sb = this.scoreBetween(a.id, b.id, { maxDepth: 3, topPaths: 1, graph });
-              structuralScore = sb.score;
+              structuralScore = structural(a.id, b.id, { maxDepth: 3, topPaths: 1 }).score;
             } catch {
               // 结构分不可用时按零分参与召回。
             }

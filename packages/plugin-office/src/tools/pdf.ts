@@ -135,7 +135,7 @@ export function registerPdfTools(
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             text: { type: 'string', description: '文本内容' },
-            fontSize: { type: 'number', description: '字号（磅），默认 12' },
+            fontSize: { type: 'number', exclusiveMinimum: 0, description: '字号（磅），默认 12' },
             bold: { type: 'boolean', description: '加粗' },
             x: { type: 'number', description: '左端的 X 坐标（磅，不小于 0，覆盖左边距）；文字从这里写到右边距处折行' },
             color: {
@@ -153,7 +153,8 @@ export function registerPdfTools(
       const { docId, text, fontSize: size, bold, color: ink = 'black', x: left } = args as TextArgs;
       const state = sessions.require(docId, 'pdf').doc as PdfState;
 
-      const fontSize = size || 12;
+      const fontSize = size ?? 12;
+      if (!(fontSize > 0)) throw new Error(`字号 ${fontSize} 须大于 0`);
       const fontKey = bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica;
       const font = await state.pdfDoc.embedFont(fontKey);
       sessions.require(docId);

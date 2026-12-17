@@ -22,7 +22,7 @@ import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { llm } from '@aalis/api-llm';
+import { llm, MODEL_REF_TEXT } from '@aalis/api-llm';
 import { memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { accessOf, originChatOf, roomClass, sessionManager } from '@aalis/api-session-manager';
@@ -81,6 +81,7 @@ const configSchema = defineConfig({
     type: 'llm-ref',
     label: t('extractionModelLabel'),
     description: t('extractionModelDescription'),
+    ...MODEL_REF_TEXT,
   },
 
   // ────── Consolidate（图整理 + 自动别名合并 + 可选 LLM 增强）──────
@@ -88,6 +89,7 @@ const configSchema = defineConfig({
     type: 'llm-ref',
     label: t('consolidationModelLabel'),
     description: t('consolidationModelDescription'),
+    ...MODEL_REF_TEXT,
   },
   consolidationAutoLink: {
     type: 'boolean',
@@ -381,11 +383,6 @@ function start(caps: Caps): void {
       service,
       {
         ...cfg,
-        // 两项不齐按没填处理，与其余模型字段一致
-        extractionModel:
-          cfg.extractionModel?.provider && cfg.extractionModel.model
-            ? { provider: cfg.extractionModel.provider, model: cfg.extractionModel.model }
-            : undefined,
         consolidateLLMModelRef: cfg.consolidationModel,
         ...consolidation,
       },
@@ -465,7 +462,6 @@ function start(caps: Caps): void {
       },
       service,
       {
-        // 与淘汰前的自动整理同一判法：填了就交给 resolveLLMModel，只填一项时按填了的那项挑
         ...(cfg.consolidationModel ? { consolidateLLM: { modelRef: cfg.consolidationModel } } : {}),
         eviction: cfg,
         ...consolidation,

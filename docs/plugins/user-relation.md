@@ -306,7 +306,8 @@ $$
 
 - `extractionEnabled` 是写入的总开关，只停提取；要彻底不用，停用整个插件。
 - 提取与整理的模型调用都是后台调用，带所选模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。提取是结构化输出任务，思考型模型开着思考时可能把输出上限全花在推理上、返回空内容，后台档位一般设成关闭思考。
-- `consolidationModel` 用于 `/relation consolidate`、`/relation maintain`、`/relation event-duplicates` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。只填了服务或模型其中一项时，这几处同样按填了的那项挑：只填服务取它的第一个能对话的模型，只填模型取 id 相同的那个。推荐选上下文大的模型。
+- `extractionModel` 与 `consolidationModel` 只收服务与模型都是非空字符串的 `{ provider, model }`：只填一项的配置校验不过，界面保存时拒绝，配置文件里这样写的告警后按没填处理。
+- `consolidationModel` 用于 `/relation consolidate`、`/relation maintain`、`/relation event-duplicates` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。推荐选上下文大的模型。
 - `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。开启时，插件跳过两端的 `compositeScore` 都低于阈值的候选，默认阈值为 0.2。分档还看同类百分位。
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。
