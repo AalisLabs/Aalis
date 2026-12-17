@@ -108,7 +108,7 @@ it('核对归属时存储拒绝读取，删除操作保留文件和已载入的�
   const { h, call } = await setup({ files: { [file]: definition } });
   const backend = h.host.services.use.get(storage)!;
   vi.spyOn(backend, 'readFile').mockRejectedValueOnce(Object.assign(new Error('读取被拒绝'), { code: 'EACCES' }));
-  expect(await call('workflow_remove', { id: 'sample' })).toEqual({ error: '读取被拒绝' });
+  await expect(call('workflow_remove', { id: 'sample' })).rejects.toThrow('读取被拒绝');
   expect(h.files.get(`self:/subagent/${file}`)).toBe(definition);
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample' }]);
 });
@@ -123,13 +123,13 @@ it('检查新定义文件归属时停用，插件不开始写入', async () => {
     return read(uri, encoding);
   });
   try {
-    const pending = call('workflow_define', { yaml: yaml('late') });
+    const refused = expect(call('workflow_define', { yaml: yaml('late') })).rejects.toThrow();
     await ownership.entered;
     const disable = app.plugins.disable(subagent.name);
     await h.tick();
     ownership.release();
     await disable;
-    expect((await pending).error).toBeDefined();
+    await refused;
     expect(h.files.has('self:/subagent/workflows/late.yaml')).toBe(false);
   } finally {
     ownership.release();
@@ -150,11 +150,11 @@ it('原文件移走后并发补写与同路径新建，只有先提交的定义�
   try {
     const first = call('workflow_define', { yaml: yaml('sample') });
     await saving.entered;
-    const second = call('workflow_define', { yaml: yaml('a') });
+    const second = expect(call('workflow_define', { yaml: yaml('a') })).rejects.toThrow('已被工作流 sample 占用');
     await h.tick();
     saving.release();
     expect(await first).toMatchObject({ ok: true, id: 'sample' });
-    expect((await second).error).toContain('已被工作流 sample 占用');
+    await second;
     await app.plugins.reload(subagent.name);
     expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample' }]);
   } finally {
@@ -183,11 +183,11 @@ it.each([true, false])('同一编排依次保存和删除，文件、列表与�
 
 it('失败的写入不挡住后面的写入；删除按排到时的状态判定', async () => {
   const { h, call } = await setup();
-  const results = await Promise.all([
+  const results = await Promise.allSettled([
     call('workflow_define', { yaml: yaml('sample').replace('seconds: 0', 'seconds: -1') }),
     call('workflow_define', { yaml: yaml('sample') }),
   ]);
-  expect(results).toMatchObject([{ error: expect.any(String) }, { ok: true }]);
+  expect(results).toMatchObject([{ status: 'rejected' }, { status: 'fulfilled', value: { ok: true } }]);
   // 两次删除交判定时它都在，排在后面的那次轮到时它已不在
   const removed = await Promise.all([
     call('workflow_remove', { id: 'sample' }),
@@ -210,7 +210,7 @@ it('含循环 YAML 引用的定义不能使之后无关的运行记录无法保�
   const control = await call('workflow_run', { id: 'b' });
   await h.tick();
   expect(h.storedRuns()).toContain(control.runId);
-  await call('workflow_run', { id: 'a' });
+  await expect(call('workflow_run', { id: 'a' })).rejects.toThrow();
   const b = await call('workflow_run', { id: 'b' });
   expect(b.status).toBe('success');
   await h.tick();
@@ -230,7 +230,7 @@ it('同目录有循环变量的定义，手动执行过的 once 在重载后仍�
     await vi.advanceTimersByTimeAsync(5);
     return pending;
   };
-  await run('a');
+  await expect(call('workflow_run', { id: 'a' })).rejects.toThrow();
   expect((await run('b')).status).toBe('success');
   await h.tick();
   await app.plugins.reload(subagent.name);
@@ -273,7 +273,7 @@ it('编排定义不能把负等待和负超时当成可以执行的时限', asyn
   const invalid = ['type: wait, seconds: -10', 'type: agent, instruction: 工作, timeoutSeconds: -1'];
   for (const item of invalid) {
     const text = yaml('timing').replace('type: wait, seconds: 0', item);
-    expect((await call('workflow_define', { yaml: text, persist: false })).ok).not.toBe(true);
+    await expect(call('workflow_define', { yaml: text, persist: false })).rejects.toThrow();
     expect((await call('workflow_define', { yaml: text.replace(/-\d+/, '0'), persist: false })).ok).toBe(true);
   }
 });

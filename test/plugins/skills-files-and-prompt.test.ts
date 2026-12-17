@@ -67,9 +67,9 @@ it('已占用的 alias 不能新建成下一轮无法使用的用户技能', asy
   const { bound, sessionId, refresh, call } = await setup();
   const name = bound.skills.use.find('demo', sessionId)?.alias;
   expect(name).toBeTruthy();
-  const result = await call('skill_create', { name, description: '新说明' });
+  await expect(call('skill_create', { name, description: '新说明' })).rejects.toThrow();
   await refresh();
-  expect([result.ok === true, bound.skills.use.find(String(name), sessionId)?.name]).toEqual([false, 'demo']);
+  expect(bound.skills.use.find(String(name), sessionId)?.name).toBe('demo');
 });
 
 it('并行更新时第一项完成后再加一项，三项都保存', async () => {
@@ -89,12 +89,12 @@ it('并行更新时第一项完成后再加一项，三项都保存', async () =
 it('附属文件与已有目录冲突，拒绝时正文应仍为原文', async () => {
   const { target, call } = await setup();
   const old = readFileSync(target, 'utf8');
-  const out = await call('skill_update', {
+  const out = call('skill_update', {
     name: 'demo',
     body: '改写',
     files: [{ relPath: 'scripts', content: '文件' }],
   });
-  expect(out.error).toBeTruthy();
+  await expect(out).rejects.toThrow();
   expect(readFileSync(target, 'utf8')).toBe(old);
 });
 
@@ -163,12 +163,11 @@ it('列出后本地文件头已损坏，改正文不能静默抹掉无法解析�
   const { target, call } = await setup();
   const broken = '---\nname: demo\ndescription: 说明\nlicense: [没写完\n---\n正文';
   writeFileSync(target, broken);
-  const result = await call('skill_update', { name: 'demo', body: '改正文', description: '新说明' });
-  expect(result.error).toContain('文件头');
+  await expect(call('skill_update', { name: 'demo', body: '改正文', description: '新说明' })).rejects.toThrow('文件头');
   expect(readFileSync(target, 'utf8')).toBe(broken);
   const renamed = '---\nname: another\ndescription: 说明\n---\n正文';
   writeFileSync(target, renamed);
-  expect((await call('skill_update', { name: 'demo', body: '覆盖' })).error).toContain('技能名');
+  await expect(call('skill_update', { name: 'demo', body: '覆盖' })).rejects.toThrow('技能名');
   expect(readFileSync(target, 'utf8')).toBe(renamed);
 });
 

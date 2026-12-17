@@ -19,7 +19,8 @@ import { callTool } from '../fixtures/step-llm.js';
 // used 与 usageRatio 取接口返回的输入 token，没有返回（或为 0）时取按发出的消息与工具定义的估算；
 // trimmed 标出本回合到这次调用为止经过了硬裁剪，untrimmedHistory 是按没经过硬裁剪的列表估算的历史与工具结果。
 // token:request 的快照不带 turnId，照样带 trimmed、untrimmedHistory 与会话历史的条数。
-// 回复上记的模型信息（外发与落库同一份）：输入 token 与缓存命中取这一轮最后一次调用报的。
+// 回复上记的模型信息（外发与落库同一份）：输入 token 与缓存命中取这一轮最后一次调用报的。服务端回退（用量列出各次尝试）时，
+// 模型记交回回复的那一次实际跑的，输出算上各次尝试。
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_usage_probe';
@@ -333,6 +334,43 @@ describe('回复的模型信息：缓存命中与输入 token 取同一次调用
     ).toStrictEqual({ sent: [info], stored: info });
     const zero = await replied([{ content: '好', usage: cached(300, 0) }], 'zz-cache-zero');
     expect(zero.sent).toStrictEqual([{ ...MODEL, promptTokens: 300, completionTokens: 1, cachedPromptTokens: 0 }]);
+  });
+
+  /** 服务端回退的一次调用的用量：被拒的那次在请求的模型上，接着答的在备用模型上；顶层各数是交回回复的那一次 */
+  const fellBack = (promptTokens: number, refused: number, answered: number): ChatResponse['usage'] => ({
+    promptTokens,
+    completionTokens: answered,
+    totalTokens: promptTokens + answered,
+    attempts: [
+      { model: MODEL.model, promptTokens, completionTokens: refused, totalTokens: promptTokens + refused },
+      { model: 'zz-fallback', promptTokens, completionTokens: answered, totalTokens: promptTokens + answered },
+    ],
+  });
+
+  it('定稿那次调用服务端回退：模型记备用模型，输出算上被拒的那次，输入取交回回复的那一次', async () => {
+    const info = { ...MODEL, model: 'zz-fallback', promptTokens: 2000, completionTokens: 1 + 3 + 5 };
+    expect(
+      await replied(
+        [
+          { ...callProbe(), usage: usage(1000) },
+          { content: '查好了', usage: fellBack(2000, 3, 5) },
+        ],
+        'zz-fallback-last',
+      ),
+    ).toStrictEqual({ sent: [info], stored: info });
+  });
+
+  it('之前的调用回退过、定稿那次没回退：模型记请求的模型，输出照样算上各次尝试', async () => {
+    const info = { ...MODEL, promptTokens: 2000, completionTokens: 2 + 4 + 1 };
+    expect(
+      await replied(
+        [
+          { ...callProbe(), usage: fellBack(1000, 2, 4) },
+          { content: '查好了', usage: usage(2000) },
+        ],
+        'zz-fallback-earlier',
+      ),
+    ).toStrictEqual({ sent: [info], stored: info });
   });
 
   it('最后一次调用没报缓存命中时没有这一项，不沿用前面几次报的', async () => {

@@ -765,11 +765,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       const { def, error } = parseDefinition(yaml);
       if (error !== undefined) return JSON.stringify({ error: `YAML 解析失败: ${toSource(error)}` });
       if (!def) return JSON.stringify({ error: toSource(t('badDefinition')) });
-      try {
-        await workflows.define(def, persist, callCtx.people, callCtx);
-      } catch (e) {
-        return JSON.stringify({ error: toSource(textOf(e)) });
-      }
+      await workflows.define(def, persist, callCtx.people, callCtx);
       const note = onceSkippedNote(def, persist, workflows.onceLedgerReadable(), ' workflow_run ');
       return JSON.stringify({
         ok: true,
@@ -828,33 +824,29 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       const { signal } = callCtx;
       const aborted = JSON.stringify({ error: '调用已中止，不再等' });
       if (signal?.aborted) return aborted;
-      try {
-        // 透传这次调用那一轮的人；运行身份按它与定义者定。发起这次运行的会话也带上：这一轮在等这次运行，指向它的 agent 节点立即
-        // 失败。调用被中止（这一轮被停止键、禁言、/clear 等停下，或本插件停用、重启）时不再等这次运行，这一轮才落定得了。回合停下
-        // 时运行照常进行；本插件停用、重启时运行随拆卸取消
-        const run = await new Promise<WorkflowRun | undefined>((resolve, reject) => {
-          const stop = () => resolve(undefined);
-          signal?.addEventListener('abort', stop, { once: true });
-          workflows
-            .run(id, vars, 'manual:tool', {
-              people: callCtx.people,
-              sessionId: callCtx.sessionId,
-            })
-            .then(resolve, reject)
-            .finally(() => signal?.removeEventListener('abort', stop));
-        });
-        if (!run) return aborted;
-        return JSON.stringify({
-          ok: run.status === 'success',
-          runId: run.runId,
-          status: run.status,
-          error: toSource(run.error) ?? (run.status === 'cancelled' ? CANCELLED : undefined),
-          durationMs: elapsed(run),
-          nodes: run.nodes.map(n => ({ id: n.id, status: n.status, error: toSource(n.error) })),
-        });
-      } catch (e) {
-        return JSON.stringify({ error: toSource(textOf(e)) });
-      }
+      // 透传这次调用那一轮的人；运行身份按它与定义者定。发起这次运行的会话也带上：这一轮在等这次运行，指向它的 agent 节点立即
+      // 失败。调用被中止（这一轮被停止键、禁言、/clear 等停下，或本插件停用、重启）时不再等这次运行，这一轮才落定得了。回合停下
+      // 时运行照常进行；本插件停用、重启时运行随拆卸取消
+      const run = await new Promise<WorkflowRun | undefined>((resolve, reject) => {
+        const stop = () => resolve(undefined);
+        signal?.addEventListener('abort', stop, { once: true });
+        workflows
+          .run(id, vars, 'manual:tool', {
+            people: callCtx.people,
+            sessionId: callCtx.sessionId,
+          })
+          .then(resolve, reject)
+          .finally(() => signal?.removeEventListener('abort', stop));
+      });
+      if (!run) return aborted;
+      return JSON.stringify({
+        ok: run.status === 'success',
+        runId: run.runId,
+        status: run.status,
+        error: toSource(run.error) ?? (run.status === 'cancelled' ? CANCELLED : undefined),
+        durationMs: elapsed(run),
+        nodes: run.nodes.map(n => ({ id: n.id, status: n.status, error: toSource(n.error) })),
+      });
     },
   });
 
@@ -915,12 +907,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     },
     handler: async (args, callCtx) => {
       const id = args.id as string;
-      try {
-        const ok = await workflows.remove(id, callCtx);
-        return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
-      } catch (e) {
-        return JSON.stringify({ error: toSource(textOf(e)) });
-      }
+      const ok = await workflows.remove(id, callCtx);
+      return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
     },
   });
 }

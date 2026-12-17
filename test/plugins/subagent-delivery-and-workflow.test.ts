@@ -370,8 +370,7 @@ it('工具默认列二十次运行，概况统计一天内的所有已保存运�
 
 it('触发器类型拼错时不能回定义成功并列为已启用', async () => {
   const { call } = await setup();
-  const result = await call('workflow_define', { yaml: manual(wait).replace('manual', 'mannual') });
-  expect(result.ok).not.toBe(true);
+  await expect(call('workflow_define', { yaml: manual(wait).replace('manual', 'mannual') })).rejects.toThrow();
 });
 
 it('按固定 id 删掉重建的会话不应收到上一代派出的结果', async () => {
@@ -407,7 +406,7 @@ it('工具明确报错后，依赖它的节点应跳过', async () => {
 it('节点超时写成越界的数字串时拒收定义', async () => {
   const { call } = await setup();
   const yaml = manual('id: step, type: agent, instruction: 查询, timeoutSeconds: "2147484"');
-  expect((await call('workflow_define', { yaml })).ok).not.toBe(true);
+  await expect(call('workflow_define', { yaml })).rejects.toThrow();
 });
 
 function shareFile(h: SubagentHub, path: string, alias: string) {
@@ -425,11 +424,14 @@ it.each([
   const { h, call } = await setup();
   const path = `self:/subagent/workflows/${first}.yaml`;
   shareFile(h, path, `self:/subagent/workflows/${second}.yaml`);
-  const [saved, rejected] = await Promise.all(
+  const [saved, rejected] = await Promise.allSettled(
     [first, second].map(id => call('workflow_define', { yaml: manual(wait, id) })),
   );
-  expect(saved.ok).toBe(true);
-  expect(rejected.error).toContain(`已被工作流 ${first} 占用`);
+  expect(saved).toMatchObject({ status: 'fulfilled', value: { ok: true } });
+  expect(rejected).toMatchObject({
+    status: 'rejected',
+    reason: { message: expect.stringContaining(`已被工作流 ${first} 占用`) },
+  });
   expect([...h.files.keys()].filter(uri => uri.endsWith('.yaml'))).toEqual([path]);
   expect(h.files.get(path)).toContain(`id: ${first}\n`);
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: first }]);
@@ -441,9 +443,8 @@ it('文件系统忽略大小写时，无显式 id 的文件也不能被另一条
   const { h, call } = await setup({ files: { 'workflows/daily.yaml': original } });
   shareFile(h, path, 'self:/subagent/workflows/Daily.yaml');
   expect((await call('workflow_list')).workflows[0].id).toBe('daily');
-  const out = await call('workflow_define', { yaml: manual(wait, 'Daily') });
-  expect(out.error).toContain('已被工作流 daily 占用');
-  expect([out.ok === true, h.files.get(path) === original]).toEqual([false, true]);
+  await expect(call('workflow_define', { yaml: manual(wait, 'Daily') })).rejects.toThrow('已被工作流 daily 占用');
+  expect(h.files.get(path)).toBe(original);
 });
 
 it('兄弟会话传话在重载之后开轮，不应把结果误发给父会话', async () => {
@@ -488,9 +489,9 @@ it('锚会话重入被拒绝不消耗定时机会，到点仍能执行一次', a
   const runAt = new Date(Date.now() + 1000).toISOString();
   const yaml = manual(wait).replace('type: manual', `type: once, runAt: "${runAt}"`);
   expect((await call('workflow_define', { yaml })).ok).toBe(true);
-  const pending = h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId });
+  const refused = expect(h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId })).rejects.toThrow('递归');
   await vi.advanceTimersByTimeAsync(5);
-  expect((await pending).error).toContain('递归');
+  await refused;
   expect((await call('workflow_get_runs')).runs).toEqual([]);
   await vi.advanceTimersByTimeAsync(1100);
   expect((await call('workflow_get_runs')).runs).toMatchObject([{ status: 'success', triggerSource: `once:${runAt}` }]);
@@ -504,7 +505,7 @@ it('编排的下级会话不能触发所属编排，也不能经另一编排的�
   const other = manual('id: n, type: tool, tool: workflow_run, args: {id: sample}', 'other');
   expect((await call('workflow_define', { yaml: manual(wait) })).ok).toBe(true);
   expect((await call('workflow_define', { yaml: other })).ok).toBe(true);
-  expect((await run('sample')).error).toContain('递归');
+  await expect(run('sample')).rejects.toThrow('递归');
   expect(await run('other')).toMatchObject({ status: 'failed', error: expect.stringContaining('递归') });
   expect((await call('workflow_get_runs', { workflowId: 'sample' })).runs).toEqual([]);
   expect((await call('workflow_run', { id: 'other' })).status).toBe('success');
@@ -524,7 +525,7 @@ it.each([
   expect((await call('workflow_define', { yaml: manual(wait) })).ok).toBe(true);
   const sessionId = h.delivered[0].message.sessionId;
   await app.plugins.reload(subagent.name);
-  expect((await h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId })).error).toContain('递归');
+  await expect(h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId })).rejects.toThrow('递归');
 });
 
 it.each([false, true])('节点子会话调用删除所属编排时不能等待自己结束，同时有外部删除为 %s', async external => {
@@ -632,20 +633,25 @@ it('定义、节点或触发器字段类型不符时不登记编排', async () =
     { trigger: null },
     { trigger: { type: 1 }, enabled: false },
     { trigger: { type: '' }, enabled: false },
-    { trigger: { type: 'event', event: ' ' } },
-    { trigger: { type: 'event', event: 'evt', filter: [] } },
-    { trigger: { type: 'once', runAt: 1 } },
     { nodes: [] },
   ]) {
     const result = await call('workflow_define', { yaml: JSON.stringify({ ...def, ...fields }), persist: false });
     expect(result.error, JSON.stringify(fields)).toBeTruthy();
   }
   for (const trigger of [
+    { type: 'event', event: ' ' },
+    { type: 'event', event: 'evt', filter: [] },
+    { type: 'once', runAt: 1 },
+  ]) {
+    const result = call('workflow_define', { yaml: JSON.stringify({ ...def, trigger }), persist: false });
+    await expect(result, JSON.stringify(trigger)).rejects.toThrow();
+  }
+  for (const trigger of [
     { type: 'cron', expr: ['* * * * *'] },
     { type: 'event', event: 1 },
   ]) {
-    const result = await call('workflow_define', { yaml: JSON.stringify({ ...def, trigger }), persist: false });
-    expect(result.error).toContain('触发器类型或字段无效');
+    const result = call('workflow_define', { yaml: JSON.stringify({ ...def, trigger }), persist: false });
+    await expect(result).rejects.toThrow('触发器类型或字段无效');
   }
   expect((await call('workflow_define', { yaml: JSON.stringify({ ...def, nodes: { length: 1 } }) })).error).toContain(
     '定义不合法',
@@ -655,7 +661,7 @@ it('定义、节点或触发器字段类型不符时不登记编排', async () =
     'type: agent, instruction: 任务, sessionId: []',
     'type: agent, instruction: 任务, subagent: {}',
   ])
-    expect((await call('workflow_define', { yaml: manual(`id: n, ${node}`), persist: false })).error).toBeTruthy();
+    await expect(call('workflow_define', { yaml: manual(`id: n, ${node}`), persist: false })).rejects.toThrow();
   expect((await call('workflow_list')).workflows).toEqual([]);
 });
 
@@ -665,11 +671,12 @@ it('判定拒绝的覆盖和删除不改文件或定义', async () => {
     files: { 'workflows/sample.yaml': yaml },
     reach: reachWith(async () => ({ allowed: false, message: '禁止写入' })),
   });
-  const results = await Promise.all([
+  const results = await Promise.allSettled([
     call('workflow_define', { yaml: `${yaml}\nname: 示例` }),
     call('workflow_remove', { id: 'sample' }),
   ]);
-  expect(results).toEqual([{ error: '禁止写入' }, { error: '禁止写入' }]);
+  const refused = { status: 'rejected', reason: { message: '禁止写入' } };
+  expect(results).toMatchObject([refused, refused]);
   expect(h.files.get('self:/subagent/workflows/sample.yaml')).toBe(yaml);
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample', name: 'sample' }]);
 });
@@ -701,13 +708,14 @@ it.each([true, false])('中止排队的保存和删除时立即退出，轮到�
   const controller = new AbortController();
   if (before) controller.abort();
   const queued = { ...ctx, signal: controller.signal };
-  const save = h.call('workflow_define', { yaml: `${manual(wait)}\nname: 后写` }, queued);
-  const remove = h.call('workflow_remove', { id: 'sample' }, queued);
+  // 两次请求在下面等 tick 时就被拒，先接住拒绝的原因
+  const save = h.call('workflow_define', { yaml: `${manual(wait)}\nname: 后写` }, queued).catch((err: unknown) => err);
+  const remove = h.call('workflow_remove', { id: 'sample' }, queued).catch((err: unknown) => err);
   controller.abort();
   await h.tick();
   try {
     for (const request of [save, remove])
-      expect(await Promise.race([request, undefined])).toMatchObject({ error: '运行已取消' });
+      expect(await Promise.race([request, undefined])).toMatchObject({ message: '运行已取消' });
   } finally {
     release.resolve();
     delayed.mockRestore();
@@ -837,7 +845,7 @@ it.each([
     );
     const created = h.files.get('self:/subagent/workflows/flow.yaml');
     answer.resolve();
-    expect((await pending).error).toBe(
+    await expect(pending).rejects.toThrow(
       '等确认期间编排 flow 的定义文件由 workflows/my-flow.yaml 换成了 workflows/flow.yaml，没有改动；要改请重新调用',
     );
     expect(h.files.get('self:/subagent/workflows/flow.yaml')).toBe(created);
@@ -859,12 +867,14 @@ it.each(['workflow_define', 'workflow_remove'])('在写入判定期间重载，%
     }),
     files: { 'workflows/a.yaml': manual(wait) },
   });
-  const pending = call(tool, tool === 'workflow_remove' ? { id: 'sample' } : { yaml: manual(wait, 'late') });
+  const refused = expect(
+    call(tool, tool === 'workflow_remove' ? { id: 'sample' } : { yaml: manual(wait, 'late') }),
+  ).rejects.toThrow();
   await entered.promise;
   await app.plugins.reload(subagent.name);
   const reads = tool === 'workflow_define' ? vi.spyOn(h.host.services.use.get(storage)!, 'readFile') : undefined;
   release.resolve();
-  expect((await pending).error).toBeTruthy();
+  await refused;
   if (reads) expect(reads.mock.calls.map(([uri]) => uri)).not.toContain('self:/subagent/workflows/late.yaml');
   reads?.mockRestore();
   expect(h.files.has('self:/subagent/workflows/late.yaml')).toBe(false);

@@ -19,8 +19,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
 // 「技能编写」组：会话在项目工作区里时新建落这个项目，别的落全局；写之前按要写的每个文件交判定（都在只有写要批的路径里）；新建与提升的撞名
-// 报错；改、删只认自己目录里的，插件带的只读。起真的触及、本地存储与会话管理；工具表是记下登记的替身，处理函数直接调。监听
-// 默认挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
+// 报错；改、删只认自己目录里的，插件带的只读。起真的触及、本地存储与会话管理；工具表是记下登记的替身，处理函数直接调：写不成的
+// 抛错（执行器把它转成交给模型的错误结果）。监听默认挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
 // ════════════════════════════════════════════════════════════
 
 vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
@@ -111,17 +111,20 @@ async function start(seed?: (at: { global: string; p: string; q: string }) => vo
   ) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`没有登记 ${name}`);
-    const out = await tool.handler(args, {
-      ...ownerTurn(sessionId),
-      approveFor: async judgments => {
-        cards.push([...judgments]);
-        await approve?.();
-        const asked = judgments.find(each => each.ok && each.ask !== undefined);
-        return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
-      },
-    });
-    await turn(bound.hooks, sessionId);
-    return JSON.parse(out as string);
+    try {
+      const out = await tool.handler(args, {
+        ...ownerTurn(sessionId),
+        approveFor: async judgments => {
+          cards.push([...judgments]);
+          await approve?.();
+          const asked = judgments.find(each => each.ok && each.ask !== undefined);
+          return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
+        },
+      });
+      return JSON.parse(out as string);
+    } finally {
+      await turn(bound.hooks, sessionId);
+    }
   };
   const asksOf = (card: Judgment[] | undefined) =>
     (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
@@ -261,7 +264,7 @@ describe('写之前交判定', () => {
     const at = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-new');
     deny();
     const args = { name: 'zz-new', description: '新的', files: [{ relPath: 'scripts/run.sh', content: 'echo hi' }] };
-    expect(await call('skill_create', args, sessions.p)).toEqual({ error: '没批' });
+    await expect(call('skill_create', args, sessions.p)).rejects.toThrow('没批');
     expect(asksOf(cards.at(-1))).toEqual([guarded(join(at, 'SKILL.md')), guarded(join(at, 'scripts', 'run.sh'))]);
     expect(existsSync(at)).toBe(false);
     await tier(sessions.p, 'full');
@@ -269,7 +272,7 @@ describe('写之前交判定', () => {
     expect(asksOf(cards.at(-1))).toEqual([]);
     expect(readFileSync(join(at, 'scripts', 'run.sh'), 'utf-8')).toBe('echo hi');
     await tier(sessions.p, 'off');
-    expect((await call('skill_delete', { name: 'zz-new' }, sessions.p)).error).toMatch(/没有本地效果/);
+    await expect(call('skill_delete', { name: 'zz-new' }, sessions.p)).rejects.toThrow(/没有本地效果/);
     expect(existsSync(at)).toBe(true);
   });
 });
@@ -308,13 +311,13 @@ describe('新建撞名', () => {
       writeSkill(at.q, 'zz-q');
     });
     for (const name of ['zz-pkg', 'zz-g', 'zz-p']) {
-      expect((await call('skill_create', { name, description: '撞' }, sessions.p)).error, name).toContain(name);
+      await expect(call('skill_create', { name, description: '撞' }, sessions.p), name).rejects.toThrow(name);
     }
     expect(await call('skill_create', { name: 'zz-q', description: '不撞' }, sessions.p)).toMatchObject({ ok: true });
     expect(existsSync(join(roots.p, '.aalis', 'skills', 'zz-q'))).toBe(true);
     for (const name of ['zz-p', 'zz-q']) {
       const { source, place } = skills.find(name, sessions.p)!;
-      expect((await call('skill_create', { name, description: '撞' }, sessions.plain)).error, name).toContain(
+      await expect(call('skill_create', { name, description: '撞' }, sessions.plain), name).rejects.toThrow(
         `${name}（来自 ${source}，${place}，`,
       );
       expect(existsSync(join(roots.global, name))).toBe(false);
@@ -376,9 +379,9 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('删�
     const locked = [join(roots.global, 'zz-g'), join(roots.global, 'zz-g', 'references')];
     for (const dir of locked) chmodSync(dir, 0o555);
     try {
-      expect((await call('skill_delete', { name: 'zz-g' }, sessions.plain)).error).toContain('删除技能目录失败');
-      const removed = await call('skill_remove_file', { skill: 'zz-g', relPath: 'references/a.md' }, sessions.plain);
-      expect(removed.error).toContain('删除附属文件失败');
+      await expect(call('skill_delete', { name: 'zz-g' }, sessions.plain)).rejects.toThrow('删除技能目录失败');
+      const removed = call('skill_remove_file', { skill: 'zz-g', relPath: 'references/a.md' }, sessions.plain);
+      await expect(removed).rejects.toThrow('删除附属文件失败');
       expect(existsSync(join(roots.global, 'zz-g', 'references', 'a.md'))).toBe(true);
     } finally {
       for (const dir of locked) chmodSync(dir, 0o755);
@@ -405,8 +408,8 @@ describe('提升', () => {
 
     const dup = skills.list().find(info => info.dir.endsWith('zz-dup'));
     expect(dup?.exposed).toBe(dup?.alias);
-    expect((await call('skill_promote', { name: dup?.alias }, sessions.p)).error).toContain('zz-g');
-    expect((await call('skill_promote', { name: 'zz-both' }, sessions.p)).error).toContain('zz-both');
+    await expect(call('skill_promote', { name: dup?.alias }, sessions.p)).rejects.toThrow('zz-g');
+    await expect(call('skill_promote', { name: 'zz-both' }, sessions.p)).rejects.toThrow('zz-both');
     expect((await call('skill_promote', { name: 'zz-g' }, sessions.plain)).error).toContain('已经在全局');
   });
 });
@@ -415,12 +418,12 @@ describe('参数与文件的校验', () => {
   it('超过大小上限、附属文件写成 SKILL.md 的报错不写；删不在的附属文件回 ok: false', async () => {
     const { call, sessions, roots } = await start(at => writeSkill(at.global, 'zz-g'));
     const big = { name: 'zz-big', description: '大', body: 'x'.repeat(200_001) };
-    expect((await call('skill_create', big, sessions.plain)).error).toContain('超出大小上限');
+    await expect(call('skill_create', big, sessions.plain)).rejects.toThrow('超出大小上限');
     expect(existsSync(join(roots.global, 'zz-big'))).toBe(false);
     const md = join(roots.global, 'zz-g', 'SKILL.md');
     const before = readFileSync(md, 'utf-8');
     const asFile = { skill: 'zz-g', relPath: 'SKILL.md', content: '盖掉' };
-    expect((await call('skill_add_file', asFile, sessions.plain)).error).toContain('SKILL.md');
+    await expect(call('skill_add_file', asFile, sessions.plain)).rejects.toThrow('SKILL.md');
     expect((await call('skill_remove_file', { skill: 'zz-g', relPath: 'SKILL.md' }, sessions.plain)).error).toContain(
       'SKILL.md',
     );
@@ -436,9 +439,7 @@ describe('参数与文件的校验', () => {
       writeSkill(at.global, 'zz-broken');
       writeFileSync(join(at.global, 'zz-broken', 'SKILL.md'), '没有 frontmatter\n');
     });
-    expect(
-      (await call('skill_create', { name: 'zz-broken', description: '新的' }, sessions.plain)).error,
-    ).toBeDefined();
+    await expect(call('skill_create', { name: 'zz-broken', description: '新的' }, sessions.plain)).rejects.toThrow();
     expect(readFileSync(join(roots.global, 'zz-broken', 'SKILL.md'), 'utf-8')).toBe('没有 frontmatter\n');
   });
 });
@@ -538,7 +539,7 @@ describe('用户技能的正文与附属文件', () => {
   }
   it('删除附属文件拒绝目录，目录中的文件都保留', async () => {
     const s = await existing();
-    expect((await s.call('skill_remove_file', { skill: 'alpha', relPath: 'references' })).error).toContain('目录');
+    await expect(s.call('skill_remove_file', { skill: 'alpha', relPath: 'references' })).rejects.toThrow('目录');
     expect(s.file('references/one')).toBe('原文');
     expect(s.file('references/two')).toBe('二');
   });
@@ -546,7 +547,7 @@ describe('用户技能的正文与附属文件', () => {
     const s = await existing();
     const md = s.file('SKILL.md');
     for (const description of [null, '   ', 7]) {
-      expect((await s.call('skill_update', { name: 'alpha', frontmatter: { description } })).error).toBeDefined();
+      await expect(s.call('skill_update', { name: 'alpha', frontmatter: { description } })).rejects.toThrow();
       expect(s.file('SKILL.md')).toBe(md);
     }
   });
@@ -569,9 +570,7 @@ describe('用户技能的正文与附属文件', () => {
       expect((await call('skill_create', args, sessions.plain)).error).toContain('必填');
     for (const paths of [['part', 'part/one'], ['part/one', 'part'], ['a', 'a'], ['SKILL.md/one']]) {
       const files = paths.map(relPath => ({ relPath, content: '内容' }));
-      expect(
-        (await call('skill_create', { name: 'bravo', description: '新', files }, sessions.plain)).error,
-      ).toBeDefined();
+      await expect(call('skill_create', { name: 'bravo', description: '新', files }, sessions.plain)).rejects.toThrow();
       expect(existsSync(join(roots.global, 'bravo'))).toBe(false);
     }
   });
@@ -581,7 +580,7 @@ describe('用户技能的正文与附属文件', () => {
       { relPath: 'café.txt', content: '第一份' },
       { relPath: 'cafe\u0301.txt', content: '第二份' },
     ];
-    expect((await call('skill_create', { name: 'demo', description: '说明', files }, sessions.plain)).error).toContain(
+    await expect(call('skill_create', { name: 'demo', description: '说明', files }, sessions.plain)).rejects.toThrow(
       '重复的附属文件路径',
     );
     expect(existsSync(join(roots.global, 'demo'))).toBe(false);
@@ -621,18 +620,20 @@ it('增删附属文件保留首尾空格，拒绝反斜杠和空字符，不改�
   expect(existsSync(file(' note '))).toBe(false);
   expect(readFileSync(file('note'), 'utf8')).toBe('甲');
   for (const path of ['dir\\one', 'dir//one', 'dir/../note']) {
-    expect((await add(path)).error).toBeDefined();
-    expect((await remove(path)).error).toBeDefined();
+    await expect(add(path)).rejects.toThrow();
+    await expect(remove(path)).rejects.toThrow();
   }
-  expect((await add('a\0b')).error).toContain('空字符');
+  await expect(add('a\0b')).rejects.toThrow('空字符');
   expect(readFileSync(file('dir/one'), 'utf8')).toBe('乙');
 });
 
 it('全局与项目同时新建同名技能，只有一份登记和一个成功回执', async () => {
   const { call, sessions, skills } = await start();
   const args = { name: 'shared', description: '同名' };
-  const result = await Promise.all([sessions.p, sessions.plain].map(id => call('skill_create', args, id)));
-  expect(result.filter(r => r.ok)).toHaveLength(1);
+  const result = await Promise.allSettled([sessions.p, sessions.plain].map(id => call('skill_create', args, id)));
+  expect(result.map(r => (r.status === 'fulfilled' ? r.value : r.status))).toEqual(
+    expect.arrayContaining([expect.objectContaining({ ok: true }), 'rejected']),
+  );
   expect(skills.list().filter(info => info.name === args.name)).toHaveLength(1);
 });
 
@@ -641,11 +642,11 @@ it('新建和提升都不得用别名占用另一份技能的原名', async () =
   const project = skills.find('demo', sessions.p)!;
   const name = hashedName('demo', project.source);
   expect((await call('skill_create', { name, description: '保留' }, sessions.plain)).ok).toBe(true);
-  expect((await call('skill_promote', { name: 'demo' }, sessions.p)).error).toContain(name);
+  await expect(call('skill_promote', { name: 'demo' }, sessions.p)).rejects.toThrow(name);
   await expect(source()?.promote?.(project.dir)).rejects.toThrow(name);
   const existing = hashedName('another', project.source);
   expect((await call('skill_create', { name: existing, description: '保留' }, sessions.plain)).ok).toBe(true);
-  expect((await call('skill_create', { name: 'another', description: '另一份' }, sessions.plain)).error).toContain(
+  await expect(call('skill_create', { name: 'another', description: '另一份' }, sessions.plain)).rejects.toThrow(
     existing,
   );
   expect(skills.find(existing, sessions.plain)?.description).toBe('保留');
@@ -665,7 +666,7 @@ it.each(['skill_update', 'skill_add_file'])('等待确认时删除技能，%s �
   const removal = await call('skill_delete', { name: 'demo' }, sessions.plain);
   release.resolve();
   expect(removal.ok).toBe(true);
-  expect((await pending).ok).not.toBe(true);
+  await expect(pending).rejects.toThrow();
   expect(existsSync(join(roots.global, 'demo'))).toBe(false);
 });
 
@@ -683,7 +684,7 @@ it('附属路径按规范等价和大小写查重，与正文或目录冲突时�
     ['PATH/item', 'path'],
   ]) {
     const files = pair.map(relPath => ({ relPath, content: '附属' }));
-    expect((await call('skill_update', { name: 'demo', body: '新', files }, sessions.plain)).error).toBeDefined();
+    await expect(call('skill_update', { name: 'demo', body: '新', files }, sessions.plain)).rejects.toThrow();
     expect(md()).toBe(before);
     expect(existsSync(join(dir, pair[0]))).toBe(false);
   }
@@ -715,7 +716,7 @@ it('项目技能的别名也不能覆盖全局原名', async () => {
   const { source, place } = skills.find('sample', sessions.p)!;
   const name = skillAlias('conflict', source, place);
   expect((await call('skill_create', { name, description: '保留' }, sessions.plain)).ok).toBe(true);
-  expect((await call('skill_create', { name: 'conflict', description: '项目' }, sessions.p)).error).toContain(name);
+  await expect(call('skill_create', { name: 'conflict', description: '项目' }, sessions.p)).rejects.toThrow(name);
   expect(skills.find(name, sessions.p)?.description).toBe('保留');
 });
 
@@ -724,7 +725,7 @@ it('等待确认时文件头换名，迟到的删除和附属文件操作不动�
   const at = join(roots.global, 'sample');
   const before = readFileSync(join(at, 'SKILL.md'), 'utf8');
   for (const tool of ['skill_remove_file', 'skill_add_file', 'skill_delete', 'skill_update']) {
-    const out = await call(
+    const out = call(
       tool,
       { name: 'sample', skill: 'sample', relPath: 'note', content: '写入' },
       sessions.plain,
@@ -732,7 +733,7 @@ it('等待确认时文件头换名，迟到的删除和附属文件操作不动�
         writeSkill(roots.global, 'sample', { name: 'another' });
       },
     );
-    expect(out.error).toContain('技能名');
+    await expect(out).rejects.toThrow('技能名');
     expect(readFileSync(join(at, 'note'), 'utf8')).toBe('原文');
     writeFileSync(join(at, 'SKILL.md'), before);
     await turn(sessions.plain);
@@ -767,7 +768,7 @@ it('项目之间可以同名，来源指纹相同导致别名也相同时拒绝�
   const name = 'other';
   const alias = skillAlias(name, sample.source, sample.place);
   vi.spyOn(skills, 'list').mockReturnValueOnce([{ ...sample, name, alias, place: 'workspace:other' }]);
-  expect((await call('skill_create', { name, description: '项目' }, sessions.p)).error).toContain(name);
+  await expect(call('skill_create', { name, description: '项目' }, sessions.p)).rejects.toThrow(name);
   expect(existsSync(join(roots.p, '.aalis', 'skills', name))).toBe(false);
 });
 
@@ -776,7 +777,7 @@ it('项目技能提升后注册表尚未刷新，全局别名也已占用', asyn
   const project = skills.find('sample', sessions.p)!;
   const name = hashedName(project.name, project.source);
   await source()?.promote?.(project.dir);
-  expect((await call('skill_create', { name, description: '项目' }, sessions.plain)).error).toContain('sample');
+  await expect(call('skill_create', { name, description: '项目' }, sessions.plain)).rejects.toThrow('sample');
   expect(existsSync(join(roots.global, name))).toBe(false);
   expect(skills.find(name, sessions.plain)?.name).toBe('sample');
 });

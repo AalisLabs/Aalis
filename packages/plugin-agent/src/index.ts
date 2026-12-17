@@ -345,7 +345,6 @@ class DefaultAgent implements AgentService {
    * 返回 llm 的提供者条目（id 与这一家的业务句柄 use），条目固定那一个模型。
    */
   resolveLLM(ref: ModelRef | undefined): ProviderEntry<LLMModel> | undefined {
-    // 解析为具体 LLMModel entry（要求至少 chat 能力；ref 为空时走 ServicePreference / 优先级）
     const entry = resolveLLMModel(this.caps.llm, ref, ['chat']);
     if (ref || !entry) return entry;
     const own = this.caps.services.use.preferred(llmService, { for: this.instanceId });
@@ -966,12 +965,9 @@ class DefaultAgent implements AgentService {
       if (outcome === 'aborted' && turn.interrupted) return end('interrupted', { error: t('agentStopped') });
       if (!recorded) {
         recorded = true;
-        // 只在这一轮在历史里留下了输入或工具调用组时写：什么也没留下时（空闲开话题还没调工具就被停下），下一轮模型看到的上文是
-        // 之前已经答完的一轮，写「上面这一轮被停下了」会被读成上一句回复没发出
-        if (
-          (outcome === 'aborted' || outcome === 'interrupted') &&
-          (savedGroups || inputs.some(input => input.archived))
-        ) {
+        // 只在这一轮在历史里留下了输入（归档了的，或一到就记下的）或工具调用组时写：什么也没留下时（空闲开话题还没调工具就被
+        // 停下），下一轮模型看到的上文是之前已经答完的一轮，写「上面这一轮被停下了」会被读成上一句回复没发出
+        if ((outcome === 'aborted' || outcome === 'interrupted') && (savedGroups || recordedStamps(inputs).size > 0)) {
           await this.saveToMemory(
             sessionId,
             outcome === 'aborted'
@@ -1198,6 +1194,8 @@ class DefaultAgent implements AgentService {
       const turnUsageAcc: { promptTokens?: number; completionTokens: number; cachedPromptTokens?: number } = {
         completionTokens: 0,
       };
+      /** 定稿那次调用列出了各次尝试时，交回回复的那一次实际跑的模型（服务端回退时是备用模型） */
+      let attemptedModel: string | undefined;
       let remembered: LastRequest | undefined;
       /** 上一次请求发出的工具定义：格式重试带着同一份（请求开头不变），这一次不许调用 */
       let sentTools: ToolDefinition[] = [];
@@ -1246,10 +1244,11 @@ class DefaultAgent implements AgentService {
           slot.last = remembered;
         }
         const u = response.usage;
-        // 输入与缓存命中只取定稿那次调用，输出包含工具调用与格式重试。
+        // 模型、输入与缓存命中只取定稿那次调用交回回复的那一次尝试，输出包含工具调用、格式重试与各次尝试
+        attemptedModel = u?.attempts?.at(-1)?.model;
         turnUsageAcc.promptTokens = u?.promptTokens;
         turnUsageAcc.cachedPromptTokens = u?.cachedPromptTokens;
-        turnUsageAcc.completionTokens += u?.completionTokens ?? 0;
+        for (const each of u?.attempts ?? (u ? [u] : [])) turnUsageAcc.completionTokens += each.completionTokens;
 
         turnSegments.push(...response.segments);
         return response;
@@ -1633,7 +1632,7 @@ class DefaultAgent implements AgentService {
       // 由哪个 model 生成、用了多少 token"，方便用户验证模型切换是否生效。
       const turnModelInfo = {
         provider: llm.providerId,
-        model: llm.id,
+        model: attemptedModel ?? llm.id,
         promptTokens: turnUsageAcc.promptTokens || undefined,
         ...(turnUsageAcc.cachedPromptTokens === undefined
           ? {}
@@ -1827,14 +1826,15 @@ class DefaultAgent implements AgentService {
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
    * （空闲开话题的提示不落档、归档失败）按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、
-   * api-message-archive 的 speakerOf）。时间取归档时间戳（群里一到就记下的是到的时刻，别的是进入这一轮的时刻），
-   * 跨年后标注带上年份。带图的挂上它自己的图。空闲开话题的提示以 system 交出
+   * api-message-archive 的 speakerOf）。时间戳取会话历史里记着这条的那一条的（群里一到就记下的是到的时刻，别的是进入这一轮的
+   * 时刻）：归档交回的那一条，归档出错时一到就记下的那一条；两样都没有的不带（followUp 的 history 只收出自存档的），时间标注取
+   * 此刻。跨年后标注带上年份。带图的挂上它自己的图。空闲开话题的提示以 system 交出
    */
   private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
     const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));
-    const at = archived?.timestamp ?? Date.now();
+    const at = archived?.timestamp ?? message.recordedAt;
     const content = modelContent(
-      { role: 'user', content: body, timestamp: at, metadata: archived?.metadata },
+      { role: 'user', content: body, timestamp: at ?? Date.now(), metadata: archived?.metadata },
       Date.now(),
     );
     // 空闲提示是宿主写给模型的指令，不是谁的发言：标成本轮的指令块，锚位与裁剪都按它认

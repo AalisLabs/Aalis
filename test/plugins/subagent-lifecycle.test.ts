@@ -169,16 +169,15 @@ it('传话和空闲通知去掉目标两端空白，拒绝空白目标', async (
 it('节点缺 id、依赖或输出名无效时不保存定义', async () => {
   const s = await setup();
   for (const node of [{ type: 'wait', seconds: 0 }, { ...wait, deps: '' }, { ...wait, out: ' ' }, null]) {
-    const out = await s.call('workflow_define', { yaml: yaml([node]) });
-    expect({ ok: !!out.ok, file: hub.files.has(file) }).toEqual({ ok: false, file: false });
+    await expect(s.call('workflow_define', { yaml: yaml([node]) })).rejects.toThrow();
+    expect(hub.files.has(file)).toBe(false);
   }
 });
 
 it('定义里同时有无效节点和重复编号时先报节点不合法', async () => {
   const s = await setup();
   for (const invalid of [null, '节点']) {
-    const out = await s.call('workflow_define', { yaml: yaml([wait, wait, invalid]) });
-    expect(out.error).toContain('定义不合法');
+    await expect(s.call('workflow_define', { yaml: yaml([wait, wait, invalid]) })).rejects.toThrow('定义不合法');
   }
 });
 
@@ -396,7 +395,7 @@ it('多个文件声明同一编排时不加载，删除返回 ok 为 false，重
   await hub.app.plugins.reload('@aalis/plugin-subagent');
   const after = await s.call('workflow_list', {});
   expect(out.ok).toBe(false);
-  expect((await s.call('workflow_define', { yaml: yaml() })).error).toBeDefined();
+  await expect(s.call('workflow_define', { yaml: yaml() })).rejects.toThrow();
   expect(after.workflows.map((w: { id: string }) => w.id)).not.toContain('f');
 });
 

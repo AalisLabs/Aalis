@@ -289,16 +289,6 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     );
   }
 
-  const handleErrors =
-    (act: RegisteredTool['handler']): RegisteredTool['handler'] =>
-    async (args, callCtx) => {
-      try {
-        return await act(args, callCtx);
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    };
-
   const fileItems = {
     type: 'array',
     items: {
@@ -348,7 +338,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: handleErrors(async (args, callCtx) => {
+    handler: async (args, callCtx) => {
       const { name: input, description, ...fields } = args as SkillFields & { name: string; description: string };
       const name = input.trim();
       const summary = description.trim();
@@ -357,7 +347,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const dir = join(target.dir, folderOf(name));
       await writeSkill(callCtx, { ...fields, description: summary }, { dir, name, place: target.place });
       return json({ ok: true, message: `技能 "${name}" 已创建在 ${dir}，${NEXT_TURN}` });
-    }),
+    },
   });
 
   caps.tools.use.register({
@@ -385,13 +375,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: handleErrors(async (args, callCtx) => {
+    handler: async (args, callCtx) => {
       const { name, ...fields } = args as SkillFields & { name: string };
       const found = own(name, callCtx.sessionId, 'skill 不存在');
       if ('stop' in found) return found.stop;
       await writeSkill(callCtx, fields, found.info);
       return json({ ok: true, message: `已更新，${NEXT_TURN}` });
-    }),
+    },
   });
 
   caps.tools.use.register({
@@ -408,7 +398,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: handleErrors(async (args, callCtx) => {
+    handler: async (args, callCtx) => {
       const found = own(args.name as string, callCtx.sessionId, 'skill 不存在');
       if ('stop' in found) return found.stop;
       const { dir } = found.info;
@@ -419,7 +409,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         });
       });
       return json({ ok: true, message: `已删除，${NEXT_TURN}` });
-    }),
+    },
   });
 
   caps.tools.use.register({
@@ -441,7 +431,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: handleErrors(async (args, callCtx) => {
+    handler: async (args, callCtx) => {
       const { skill, ...input } = args as Attachment & { skill: string };
       const found = own(skill, callCtx.sessionId, 'skill 不存在');
       if ('stop' in found) return found.stop;
@@ -451,7 +441,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         await view.writeFile(path, content);
       });
       return json({ ok: true, message: `已写入，${NEXT_TURN}` });
-    }),
+    },
   });
 
   caps.tools.use.register({
@@ -471,7 +461,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: handleErrors(async (args, callCtx) => {
+    handler: async (args, callCtx) => {
       const { skill, relPath } = args as { skill: string; relPath: string };
       const missing = 'skill 不存在或文件不存在';
       const found = own(skill, callCtx.sessionId, missing);
@@ -491,7 +481,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         }
       });
       return json(absent ? { ok: false, message: missing } : { ok: true, message: `已删除，${NEXT_TURN}` });
-    }),
+    },
   });
 
   caps.tools.use.register({
@@ -509,7 +499,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: handleErrors(async (args, callCtx) => {
+    handler: async (args, callCtx) => {
       const found = own(args.name as string, callCtx.sessionId, 'skill 不存在');
       if ('stop' in found) return found.stop;
       const { info } = found;
@@ -521,6 +511,6 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       ];
       await write(callCtx, ends, view => promote(info, to, () => view.move(info.dir, to)));
       return json({ ok: true, message: `技能 "${info.name}" 已挪到 ${to}，${NEXT_TURN}` });
-    }),
+    },
   });
 }

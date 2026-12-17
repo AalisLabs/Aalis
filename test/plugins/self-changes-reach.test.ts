@@ -132,7 +132,7 @@ describe('编排定义的写与删', () => {
     const file = join(realpathSync(paths.self), 'subagent', 'workflows', 'zz-wf.yaml');
     const guarded = `写 ${file}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
     const ids = async () => (await call('workflow_list', {})).workflows.map((w: { id: string }) => w.id);
-    expect(await call('workflow_define', { yaml: WORKFLOW })).toEqual({ error: '没批' });
+    await expect(call('workflow_define', { yaml: WORKFLOW })).rejects.toThrow('没批');
     expect(lastAsks()).toEqual([guarded]);
     expect(existsSync(file)).toBe(false);
     expect(await ids()).toEqual([]);
@@ -142,11 +142,11 @@ describe('编排定义的写与删', () => {
     expect(cards.slice(before).map(card => card.some(each => each.ok && each.ask))).toEqual([false]);
     expect(existsSync(file)).toBe(true);
     await tier('workspace');
-    expect(await call('workflow_remove', { id: 'zz-wf' })).toEqual({ error: '没批' });
+    await expect(call('workflow_remove', { id: 'zz-wf' })).rejects.toThrow('没批');
     expect(lastAsks()).toEqual([guarded]);
     expect(await ids()).toEqual(['zz-wf']);
     await tier('off');
-    expect((await call('workflow_remove', { id: 'zz-wf' })).error).toMatch(/没有本地效果/);
+    await expect(call('workflow_remove', { id: 'zz-wf' })).rejects.toThrow(/没有本地效果/);
     expect(existsSync(file)).toBe(true);
     grantAll();
     await tier('workspace');

@@ -4,11 +4,11 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, provide, services } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -100,7 +100,7 @@ async function boot(
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }
-  const host = app.bind({ events, hooks, tools, backgroundTasks, gateway, memory });
+  const host = app.bind({ events, hooks, tools, backgroundTasks, gateway, memory, services });
   host.tools.use.register({
     definition: {
       type: 'function',
@@ -136,6 +136,8 @@ async function boot(
     untilWaiting: (sessionId: string, count: number) => vi.waitFor(() => expect(waiting.get(sessionId)).toBe(count)),
     history: (sessionId: string) => host.memory.use.getHistory(sessionId, 100),
     turnIds: () => turns.map(t => t.turnId),
+    /** 记忆服务的提供者本身（存档写进的那一份）：替换它的方法模拟存储写入出错 */
+    backend: () => host.services.use.get(memory) as MemoryService,
   };
 }
 
@@ -534,6 +536,43 @@ describe('停下的一轮给下一轮的模型留一句', () => {
     expect(s.model.requests.at(-1)?.messages.filter(isStopped)).toEqual([
       expect.objectContaining({ content: expect.stringContaining(`被 ${OWNER_QQ.userId} 叫停`) }),
     ]);
+  });
+
+  it('群里一到就记下的话开轮时归档出错：这一轮的输入照样在历史里，被停下时照写停下标记', async () => {
+    const s = await boot(undefined, { rooms: [GROUP.sessionId] });
+    const replace = vi.spyOn(s.backend(), 'replaceMessageAt').mockRejectedValueOnce(new Error('<写入出错>'));
+    const held = s.model.hold(1);
+    const a = s.say({ ...GROUP, ...A }, '<甲>', { triggerType: 'interval' });
+    await held.entered;
+    await s.say({ ...GROUP, ...A }, '/stop');
+    await a;
+    expect(replace).toHaveBeenCalledOnce();
+    await s.say({ ...GROUP, ...A }, '<乙>', { triggerType: 'interval' });
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+    ]);
+    expect(following(s.model.requests[1].messages, '<甲>')).toMatchObject({ kind: TURN_STOPPED });
+    expect((await s.history(GROUP.sessionId)).filter(isStopped)).toHaveLength(1);
+  });
+
+  it('没有一到就记下的话开轮时归档出错：这一轮在历史里什么也没留下，被停下时不写停下标记', async () => {
+    const s = await boot();
+    vi.spyOn(s.backend(), 'saveMessage').mockRejectedValueOnce(new Error('<写入出错>'));
+    const held = s.model.hold(1);
+    const a = s.say(DM, '<甲>');
+    await held.entered;
+    await s.say(DM, '/stop');
+    await a;
+    await s.say(DM, '<乙>');
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+    ]);
+    const history = await s.history(DM.sessionId);
+    expect(history.map(m => m.content)).not.toContainEqual(expect.stringContaining('<甲>'));
+    expect(history.filter(isStopped)).toEqual([]);
+    expect(s.model.requests[1].messages.filter(isStopped)).toEqual([]);
   });
 
   it('静默收尾与出错收尾的一轮不写停下标记：输入都归了档，只有被停下的一轮才写', async () => {

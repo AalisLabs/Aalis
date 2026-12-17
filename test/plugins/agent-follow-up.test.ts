@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent, type FollowUpAsk, type TokenUsageEvent } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -12,18 +12,20 @@ import {
   llm,
   type ThinkingLevels,
 } from '../../packages/api-llm/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, lifecycle, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { CONTROL_KINDS, type Message } from '../../packages/schema-message/src/index.js';
+import { CONTROL_KINDS, type IncomingMessage, type Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { adapterPlugin, openRoom } from '../fixtures/rooms.js';
+import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { callTool } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -218,6 +220,61 @@ describe('followUp：接着最近一次请求', () => {
     const tools = s.sent.at(-1)!.request.tools ?? [];
     const estimate = sentBefore.reduce((sum, m) => sum + estimateMsgTokens(m), 0);
     expect(context.room).toBe(100_000 - estimate - estimateTextTokens(JSON.stringify(tools)) - 1024);
+  });
+
+  /** 记忆服务的提供者本身（存档写进的那一份）：替换它的方法模拟存储写入出错 */
+  const backendOf = (app: App) => app.bind({ services }).services.use.get(memory) as MemoryService;
+  /** 追问一句，交回 compose 收到的 history */
+  const historyOf = async (s: Awaited<ReturnType<typeof boot>>, sessionId = SESSION) => {
+    let history: readonly Message[] = [];
+    await s.follow(
+      {
+        compose: data => {
+          history = data.history;
+          return { prompt: ASK, maxTokens: 100 };
+        },
+      },
+      sessionId,
+    );
+    return history;
+  };
+
+  it('开轮时归档出错、没有一到就记下的输入：这一轮照样交给模型，history 里没有它', async () => {
+    const s = await boot();
+    vi.spyOn(backendOf(s.app), 'saveMessage').mockRejectedValueOnce(new Error('ZZ-写入出错'));
+    await s.say('ZZ-LOST 你好');
+    expect(s.turnCalls()[0].messages.some(m => String(m.content).includes('ZZ-LOST'))).toBe(true);
+
+    const history = await historyOf(s);
+    const stored = await s.stored();
+    expect(stored.map(m => m.role)).toEqual(['assistant']);
+    expect(history.map(m => [m.role, m.timestamp])).toEqual(stored.map(m => [m.role, m.timestamp]));
+  });
+
+  it('群里一到就记下、开轮时归档出错的输入：history 里有它，时间戳是一到就记下的那一条的', async () => {
+    const s = await boot();
+    await s.app.plugins.register(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    const room = await openRoom(s.host.sessionManager.use, 'onebot:10000:group:20001');
+    const replace = vi.spyOn(backendOf(s.app), 'replaceMessageAt').mockRejectedValueOnce(new Error('ZZ-写入出错'));
+    const message: IncomingMessage = {
+      content: 'ZZ-ARRIVED 你好',
+      sessionId: room,
+      platform: 'onebot',
+      userId: 'u1',
+      sessionType: 'group',
+      groupId: '20001',
+    };
+    await s.host.agent.use.arrive(message);
+    // 开轮晚于一到就记下的时刻：交给模型的这一条若取开轮时刻，与记下的时间戳对不上
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await s.host.agent.use.handleMessage(message);
+    expect(message.recordedAt).toEqual(expect.any(Number));
+    expect(replace).toHaveBeenCalledOnce();
+
+    const history = await historyOf(s, room);
+    const stored = (await s.host.memory.use.getHistory(room, Infinity)).filter(m => m.role === 'user');
+    expect(stored.map(m => m.timestamp)).toEqual([message.recordedAt]);
+    expect(history.filter(m => m.role === 'user').map(m => m.timestamp)).toEqual([message.recordedAt]);
   });
 
   it.each([
