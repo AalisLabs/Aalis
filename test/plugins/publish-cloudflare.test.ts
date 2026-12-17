@@ -880,33 +880,21 @@ describe('Cloudflare Pages 发布', () => {
   });
 
   it('API 令牌首尾的空白与换行去掉再用：插件照常起来，请求头里是去掉后的令牌，Cloudflare 回显的令牌在报错与日志里照样打码', async () => {
-    const hub = new LogHub();
-    const logs: string[] = [];
-    hub.onEntry(entry => void logs.push(entry.message));
-    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
     const auth: string[] = [];
+    const { app, logs, management } = await startSite(
+      (url, init) => {
+        auth.push(new Headers(init?.headers).get('authorization') ?? '');
+        return fetch(url, init);
+      },
+      siteConfig({ apiToken: ` ${h.fake.token}\n` }),
+    );
     try {
-      const host = app.bind({ provide, site: worksSite });
-      host.provide.use(network, {
-        fetchFixed: (_caller: string, url: string, init?: RequestInit) => {
-          auth.push(new Headers(init?.headers).get('authorization') ?? '');
-          return fetch(url, init);
-        },
-      } as never);
-      await app.plugins.register(sitePlugin, {
-        accountId: h.fake.accountId,
-        projectName: h.fake.projectName,
-        apiToken: ` ${h.fake.token}\n`,
-        apiBase: h.fake.url,
-      });
-      const m = host.site.use.management;
-
-      await m.publish('page', FILES, null);
+      await management.publish('page', FILES, null);
       const [first] = branch('page');
       h.fake.fail(`/deployments/${first}?force=true`, 500, `bad token ${h.fake.token}`);
-      await m.publish('page', FILES, first);
+      await management.publish('page', FILES, first);
       h.fake.fail('/upload-token', 403, `Invalid API Token ${h.fake.token}`);
-      const message = await m.publish('other', FILES, null).catch((err: Error) => err.message);
+      const message = await management.publish('other', FILES, null).catch((err: Error) => err.message);
 
       const viaToken = auth.filter(value => value.includes(h.fake.token));
       expect(viaToken.length).toBeGreaterThan(0);

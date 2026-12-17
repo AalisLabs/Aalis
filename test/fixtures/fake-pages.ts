@@ -23,7 +23,6 @@ export interface FakeDeployment {
   outcome: Outcome;
   /** 不设时按分支别名的规则给 */
   aliases?: string[];
-  modifiedOn?: string;
 }
 
 export interface FakePages {
@@ -92,8 +91,8 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       id: d.id,
       environment: d.branch === fake.project.production_branch ? 'production' : 'preview',
       aliases: d.aliases ?? (current === d ? [`https://${d.branch}.${fake.project.subdomain}`] : null),
-      modified_on: d.modifiedOn ?? new Date().toISOString(),
-      created_on: d.modifiedOn ?? new Date().toISOString(),
+      modified_on: new Date().toISOString(),
+      created_on: new Date().toISOString(),
       deployment_trigger: { metadata: { branch: d.branch } },
       latest_stage: done(d) ? { name: 'deploy', status: d.outcome } : { name: 'queued', status: 'active' },
     };
@@ -193,7 +192,6 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
         manifest,
         polls: 0,
         outcome: fake.nextOutcome,
-        modifiedOn: new Date(Date.now() + fake.deployments.length).toISOString(),
       };
       fake.nextOutcome = 'success';
       fake.deployments.push(d);

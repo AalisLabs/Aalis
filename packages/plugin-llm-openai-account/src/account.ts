@@ -10,9 +10,9 @@ import { t } from './texts.js';
 const AUTH = 'https://auth.openai.com';
 /** 令牌的资源，也是模型请求的地址前缀 */
 export const RESOURCE = 'https://api.openai.com/v1';
-const SCOPE = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
 /** 授予的范围里有它才能花订阅额度 */
 const PLAN_SCOPE = 'chatgpt.tokens.use.direct';
+const SCOPE = `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`;
 /** 第一次登录用它做动态注册，回调带回签发给本机的 client id */
 const DYNAMIC_CLIENT = 'dynamic_agent_client';
 /** 续期时报这几种错误，长期令牌就用不了了，只能重新登录 */
@@ -427,7 +427,7 @@ export class Account {
     }
   }
 
-  /** 关掉等着的回调口（再点登录、等待超时、插件停下时） */
+  /** 关掉等着的回调口（再点登录、等待超时、回调处理完、退出登录、插件停下时） */
   private cancel(): void {
     const pending = this.pending;
     if (!pending) return;
@@ -470,7 +470,10 @@ export class Account {
     reply(status, message);
   }
 
-  /** 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存；点登录之后退出过的作废 */
+  /**
+   * 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存；点登录之后退出过的作废。本机还没有 client id 时，动态注册签发的
+   * 那个在换令牌之前先存下：换令牌没成也留着，再点登录沿用它，不再登记一个应用
+   */
   private async complete(pending: Pending, params: URLSearchParams): Promise<void> {
     if (pending.signOuts !== this.signOuts) throw new TextError(t('callbackStale'));
     const error = params.get('error');
@@ -479,6 +482,8 @@ export class Account {
     const clientId = params.get('client_id') ?? pending.clientId;
     if (!code || !clientId || clientId === DYNAMIC_CLIENT) throw new TextError(t('loginIncomplete'));
     if (pending.clientId && clientId !== pending.clientId) throw new TextError(t('loginClientMismatch'));
+    const creds = this.creds as Credentials;
+    if (!creds.clientId) await this.save({ ...creds, clientId });
     const body = await this.tokenRequest(
       {
         grant_type: 'authorization_code',
@@ -500,7 +505,7 @@ export class Account {
     if (!(typeof scope === 'string' ? scope : SCOPE).split(' ').includes(PLAN_SCOPE)) {
       throw new TextError(t('loginNoPlanScope'));
     }
-    await this.save({ hostId: (this.creds as Credentials).hostId, clientId, email: text(claims.email), session });
+    await this.save({ hostId: creds.hostId, clientId, email: text(claims.email), session });
     this.deps.logger.info('OpenAI 账号已登录');
   }
 

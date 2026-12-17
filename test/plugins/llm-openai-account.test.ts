@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { connect, Server } from 'node:net';
+import { connect, Server, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
@@ -1917,9 +1917,10 @@ describe('账号页', () => {
     const { pages, state, logs, handles } = await start({ failWrite: () => full });
     const authorize = await signIn(pages);
     const q = Object.fromEntries(authorize.searchParams);
-    state.token = () =>
-      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: q.nonce }) }));
-    full = true;
+    state.token = () => {
+      full = true;
+      return Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: q.nonce }) }));
+    };
 
     const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_new' });
 
@@ -2083,7 +2084,7 @@ describe('账号页', () => {
     expect(String(status.上次登录)).toContain('access_denied');
   });
 
-  it('id_token 的 nonce、aud 对不上或缺 sub，或没授予订阅额度权限：不存凭据，不登记模型', async () => {
+  it('id_token 的 nonce、aud 对不上或缺 sub，或没授予订阅额度权限：不存令牌，不登记模型', async () => {
     const cases: Array<(nonce: string) => Record<string, unknown>> = [
       () => tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: 'other' }) }),
       nonce => tokenBody({ id_token: idToken({ aud: 'oaiapp_other', sub: 'user-1', nonce }) }),
@@ -2121,6 +2122,58 @@ describe('账号页', () => {
       login_hint: 'owner@example.com',
     });
     expect(q.agent_name_hint).toBeUndefined();
+  });
+
+  it('第一次登录换令牌没成：回调带回的签发 client id 照样存下，再点登录沿用它、不再做动态注册', async () => {
+    const { pages, sent, state, stored } = await start();
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+
+    const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_issued' });
+
+    expect(res.status).toBe(400);
+    expect(sent.find(s => s.form?.grant_type === 'authorization_code')?.form?.client_id).toBe('oaiapp_issued');
+    expect(stored()).toEqual({ hostId: q.ext_agent_host_id, clientId: 'oaiapp_issued' });
+    const again = Object.fromEntries((await signIn(pages)).searchParams);
+    expect(again.client_id).toBe('oaiapp_issued');
+    expect(again.agent_name_hint).toBeUndefined();
+  });
+
+  it('本机已存下 client id 之后才到的动态注册回调换令牌没成：不拿它带回的 client id 盖掉已存的，登录照旧', async () => {
+    const { pages, state, stored } = await start();
+    const servers = watchServers();
+    const before = Object.fromEntries((await signIn(pages)).searchParams);
+    const port = Number(new URL(before.redirect_uri).port);
+    let accepted: Socket | undefined;
+    servers[0].once('connection', socket => {
+      accepted = socket;
+    });
+    // 前一次的回调在再点登录关掉回调口时已经收进一半：它排在后一次点登录之后处理
+    const socket = connect(port, '127.0.0.1');
+    restore.push(() => socket.destroy());
+    const replied = new Promise<string>(resolve => {
+      let data = '';
+      socket.on('data', chunk => {
+        data += chunk.toString();
+      });
+      socket.on('close', () => resolve(data));
+    });
+    const query = new URLSearchParams({ code: 'code-1', state: before.state, client_id: 'oaiapp_first' });
+    socket.write(`GET /auth/callback?${query} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
+    await vi.waitFor(() => expect(accepted?.bytesRead).toBeGreaterThan(0));
+    const authorize = await signIn(pages);
+    const after = Object.fromEntries(authorize.searchParams);
+    expect(after.client_id).toBe('dynamic_agent_client');
+    state.token = () =>
+      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_first', sub: 'user-1', nonce: before.nonce }) }));
+    socket.write('Connection: close\r\n\r\n');
+    expect(await replied).toMatch(/^HTTP\/1\.1 200/);
+
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    await callback(authorize, { code: 'code-2', state: after.state, client_id: 'oaiapp_second' });
+
+    expect(stored()).toMatchObject({ clientId: 'oaiapp_first', session: { accessToken: 'at-2' } });
   });
 
   it('连点两次登录：只留后一次的回调口，这台机器的标识只定一个', async () => {
