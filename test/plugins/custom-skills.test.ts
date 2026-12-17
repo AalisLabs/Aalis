@@ -5,7 +5,7 @@ import { hashedName, type Judgment } from '../../packages/api-authority/src/inde
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { parseSkillMd, skills } from '../../packages/api-skills/src/index.js';
+import { parseSkillMd, skillAlias, skills } from '../../packages/api-skills/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type App, type Logger, services } from '../../packages/core/src/index.js';
 import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
@@ -713,7 +713,7 @@ it('刚建的技能删除后名字可以复用，项目里的同名登记不影�
 it('项目技能的别名也不能覆盖全局原名', async () => {
   const { call, sessions, skills } = await start(at => writeSkill(at.p, 'sample'));
   const { source, place } = skills.find('sample', sessions.p)!;
-  const name = hashedName('conflict', `${source}\u0000${place}`);
+  const name = skillAlias('conflict', source, place);
   expect((await call('skill_create', { name, description: '保留' }, sessions.plain)).ok).toBe(true);
   expect((await call('skill_create', { name: 'conflict', description: '项目' }, sessions.p)).error).toContain(name);
   expect(skills.find(name, sessions.p)?.description).toBe('保留');
@@ -765,7 +765,7 @@ it('项目之间可以同名，来源指纹相同导致别名也相同时拒绝�
   const { call, sessions, skills, roots } = await start(at => writeSkill(at.p, 'sample'));
   const sample = skills.find('sample', sessions.p)!;
   const name = 'other';
-  const alias = hashedName(name, `${sample.source}\u0000${sample.place}`);
+  const alias = skillAlias(name, sample.source, sample.place);
   vi.spyOn(skills, 'list').mockReturnValueOnce([{ ...sample, name, alias, place: 'workspace:other' }]);
   expect((await call('skill_create', { name, description: '项目' }, sessions.p)).error).toContain(name);
   expect(existsSync(join(roots.p, '.aalis', 'skills', name))).toBe(false);

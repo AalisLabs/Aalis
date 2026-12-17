@@ -277,7 +277,7 @@ class DefaultAgent implements AgentService {
   private systemPrompt: string;
   /** 注入的 system 块合计的额度占上下文窗口的比例（配置键 memoryTokenBudget），见 trimMessages 第 4 步 */
   private memoryTokenBudget: number;
-  /** 单个 agent:prompt 贡献 build 的等待上限（毫秒；0=不设限）——见 prompt-assembly 的护栏说明 */
+  /** 单个 agent:prompt 贡献 build 的等待上限（毫秒；0=不设限）——见 prompt-assembly 的 buildWithTimeout */
   private readonly promptBuildTimeoutMs: number;
   /** 单条工具结果（按 token 估）占上下文窗口的最大比例 (0~1)，超出则截断 */
   private toolResultMaxRatio: number;

@@ -498,3 +498,56 @@ describe('followUp：记下的用不上时现组', () => {
     expect(live(s.sent.at(-1)!)).toBe(false);
   });
 });
+
+describe('每轮材料的落点：正常一轮与现组', () => {
+  /** 给的每个锚位各挂一块材料（正文是「ZZ-<锚位>」），说两轮 */
+  const twoTurns = async (...anchors: Array<'turn-context' | 'turn-hint'>) => {
+    const s = await boot();
+    for (const anchor of anchors) {
+      s.host.contributions.use.contribute('agent:prompt', { id: anchor, anchor, build: () => `ZZ-${anchor}` });
+    }
+    await s.say('<一>');
+    await s.say('<二>');
+    return s;
+  };
+  /** 每条消息的样子：材料、LIVE 与 ASK 取正文，其余取角色 */
+  const layout = (messages: readonly Message[]) =>
+    messages.map(m => (typeof m.content === 'string' && m.content.startsWith('ZZ-') ? m.content : m.role));
+  /** 记下的请求作废之后续问：交回现组发出的消息 */
+  const rebuilt = async (s: Awaited<ReturnType<typeof boot>>) => {
+    await s.host.events.use.emit('history:changed', { sessionId: SESSION });
+    await s.follow();
+    return s.sent.at(-1)!.messages;
+  };
+
+  it('正常一轮：turn-context 与 turn-hint 的块落在这一轮的输入之前、全部历史之后', async () => {
+    const s = await twoTurns('turn-context', 'turn-hint');
+    expect(layout(s.turnCalls().at(-1)!.messages)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'ZZ-turn-context',
+      'ZZ-turn-hint',
+      'user',
+      LIVE,
+    ]);
+  });
+
+  it('现组：turn-context 的块落在全部历史之后，不插进历史中间', async () => {
+    const s = await twoTurns('turn-context');
+    expect(layout(await rebuilt(s))).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'ZZ-turn-context',
+      ASK,
+    ]);
+  });
+
+  it('现组：没有这一轮的输入，turn-hint 的块弃置，不插进历史中间', async () => {
+    const s = await twoTurns('turn-hint');
+    expect(layout(await rebuilt(s))).toEqual(['system', 'user', 'assistant', 'user', 'assistant', ASK]);
+  });
+});

@@ -3288,7 +3288,7 @@ function runAdapter(caps: Caps): void {
     return address.selfId === 'unknown' || states.every(s => s.selfId == null);
   }
 
-  // 群提示 + 事件提示同属 turn-hint 槽（落点 = 最后一条 user 消息之前）。
+  // 群提示 + 事件提示同属 turn-hint 槽（落点：本轮指令块之前，没有时本轮最后一条 user 消息之前）。
   // 合成**一个**贡献返回多块：同槽多贡献按全局键排序、槽内顺序无语义，而这两块
   // 有位置语义——事件提示的"这条消息"必须紧贴它描述的那条 user 消息（组装器把
   // 多块保序物化，故事件提示恒为末块）。幂等由组装器按全局键保障。

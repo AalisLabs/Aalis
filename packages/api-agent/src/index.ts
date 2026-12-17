@@ -264,11 +264,11 @@ declare module '@aalis/api-hooks' {
  * - `turn-context`：历史结束处——**按当前轮取材**的背景材料（向量检索记忆、
  *   跨会话片段、发言者档案/关系、文件清单）。落点三级取首个命中：易变块
  *   （persona-volatile）之前 > 本轮指令块（委派任务、宿主通知、空闲开话题的提示，
- *   即 injector 属于 schema-message 的 DIRECTIVE_KINDS 的块）之前（委派与宿主通知
- *   那一轮没有易变块，历史里有旧 user 消息，不能按 user 定位）> 最后一条 user
- *   之前；全列表无 user 时落尾（材料不依附于用户消息——这点与 turn-hint 的弃置
- *   不同）。
- * - `turn-hint`：本轮指令块之前，没有时最后一条 user 消息之前（居 turn-context
+ *   即 injector 属于 schema-message 的 DIRECTIVE_KINDS 的块）之前 > 本轮最后一条
+ *   user 消息之前；三者都没有时落尾（回合外的快照没有本轮输入；材料不依附于用户
+ *   消息——这点与 turn-hint 的弃置不同）。历史里的 user 消息不是本轮的，不作落点，
+ *   所以三级都在全部历史之后。
+ * - `turn-hint`：本轮指令块之前，没有时本轮最后一条 user 消息之前（居 turn-context
  *   之后，贴本轮的输入最近）。仅与当前这一轮相关的即时提示（群聊时间线提醒、
  *   特殊事件说明）。两者都没有时该槽弃置。
  *

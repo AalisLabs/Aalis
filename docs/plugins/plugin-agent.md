@@ -133,7 +133,7 @@ definePlugin({
 - **宿主通知**（带 `hostNotice`，见 [schema-message](../api/schema-message.md)）：内容为 `[宿主通知]`、宿主正文，再接注入方包好的不可信段（`hostNotice.untrusted`），`metadata.injector` 为 `host-notice`。归档只留宿主正文，之后的回合从历史里看不到不可信段。`followUp` 追问复用这轮请求时，模型会再次收到请求里的不可信段。
 - **空闲开话题**（`triggerType: 'idle'`）：以 system 交出宿主写的提示（`(时间) <提示>`），`metadata.injector` 为 `idle-prompt`；照常带易变上下文，开话题要看当前时间与会话环境。存档不落档，之后的回合从历史里看不到它。
 
-这类回合里历史中有旧的 user 消息，却没有当前 user 消息。`turn-hint` 锚位的材料落在指令块之前；`turn-context` 的落在易变上下文之前，没有易变上下文时（代发任务、宿主通知）落在指令块之前。两者都在全部历史之后，不会插进历史内部（按「最后一条 user 之前」定位会割裂转录，并在只增不改的历史区制造新的缓存断点）；没有指令块时，`turn-hint` 仍落在最后一条 user 之前。
+这类回合里历史中有旧的 user 消息，却没有当前 user 消息。`turn-hint` 锚位的材料落在指令块之前；`turn-context` 的落在易变上下文之前，没有易变上下文时（代发任务、宿主通知）落在指令块之前。两者都在全部历史之后，不会插进历史内部（按「最后一条 user 之前」定位会割裂转录，并在只增不改的历史区制造新的缓存断点）；没有指令块时，`turn-hint` 落在这一轮最后一条 user 之前。历史里的 user 不作两者的落点：`token:request` 的快照与 `followUp` 现组的请求没有这一轮的输入，`turn-context` 落在全部历史之后，`turn-hint` 弃置。
 
 ## 新消息怎么处理
 

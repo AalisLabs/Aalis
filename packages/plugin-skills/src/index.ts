@@ -2,7 +2,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PromptContributionView } from '@aalis/api-agent';
-import { hashedName } from '@aalis/api-authority';
 import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
@@ -18,6 +17,7 @@ import {
   type SkillInfo,
   type SkillSource,
   type SkillsService,
+  skillAlias,
   skills,
   validSkillFields,
 } from '@aalis/api-skills';
@@ -328,11 +328,10 @@ async function run(caps: Caps): Promise<void> {
     const listed: Array<{ info: Omit<SkillInfo, 'exposed'>; skill: Skill; dirKey: string; yields: boolean }> = [];
     for (const source of [...sources.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
       for (const [dirKey, state] of source.dirs) {
-        const scope = state.place === undefined ? source.key : `${source.key}\u0000${state.place}`;
         for (const skill of state.skills) {
           const info = {
             name: skill.name,
-            alias: hashedName(skill.name, scope),
+            alias: skillAlias(skill.name, source.key, state.place),
             description: skill.description,
             dir: skill.dir,
             ...(state.place !== undefined && { place: state.place }),

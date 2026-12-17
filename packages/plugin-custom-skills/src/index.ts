@@ -10,11 +10,17 @@
 
 import { Buffer } from 'node:buffer';
 import { basename, join } from 'node:path';
-import { hashedName } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { type ReachRequest, reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
-import { parseSkillMd, type SkillInfo, type SkillSource, skills, validSkillFields } from '@aalis/api-skills';
+import {
+  parseSkillMd,
+  type SkillInfo,
+  type SkillSource,
+  skillAlias,
+  skills,
+  validSkillFields,
+} from '@aalis/api-skills';
 import { type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
@@ -150,8 +156,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const additions = new Map<string, Pick<SkillInfo, 'name' | 'dir' | 'place' | 'alias' | 'source'>>();
   async function checkName(name: string, dir: string, place?: string, except?: SkillInfo) {
     const source = sourceKey();
-    const scope = place === undefined ? source : `${source}\u0000${place}`;
-    const alias = hashedName(name, scope);
+    const alias = skillAlias(name, source, place);
     const listed = caps.skills.use.list();
     for (const info of listed) additions.delete(info.alias);
     for (const info of [...listed, ...additions.values()]) {

@@ -9,6 +9,7 @@
 // 处处可见的里算，限场所的在「处处可见的加同一场所的」里算，同名第一个露出原名，其余露出 alias（名字加短 hash）。
 // ============================================================
 
+import { hashedName } from '@aalis/api-authority';
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import { defineService } from '@aalis/core';
 import { splitFrontmatter } from '@aalis/util-content-dirs';
@@ -64,7 +65,7 @@ export interface SkillSource {
 export interface SkillInfo {
   /** SKILL.md 里的名字 */
   name: string;
-  /** 只指这一个的写法：名字加短 hash，由来源的全局键（限场所的另接场所键）算出 */
+  /** 只指这一个的写法：名字加短 hash，由来源的全局键（限场所的另接场所键）算出，见 {@link skillAlias} */
   alias: string;
   /** 露出的名字：在它可见的范围里是同名第一个的为原名，否则为 alias */
   exposed: string;
@@ -74,6 +75,14 @@ export interface SkillInfo {
   place?: string;
   /** 交来它的来源：贡献的全局键 */
   source: string;
+}
+
+/**
+ * 技能的 alias：api-authority 的 hashedName，key 是来源的全局键，限场所的另接 `\0` 与场所键。注册表按它给每个技能算 alias，
+ * 写技能之前要先知道 alias 的一方（如查重的来源）也用它
+ */
+export function skillAlias(name: string, source: string, place?: string): string {
+  return hashedName(name, place === undefined ? source : `${source}\u0000${place}`);
 }
 
 export interface SkillsService {

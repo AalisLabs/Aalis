@@ -117,7 +117,8 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], hist
     }
     case 'turn-context':
     case 'turn-hint': {
-      // 本轮材料在易变块前，提示紧贴输入。没有当前 user 的指令轮要贴指令，不能插进历史。
+      // 本轮材料在易变块前，提示紧贴输入。没有当前 user 的指令轮要贴指令；历史里的 user 不是这一轮的输入
+      // （回合外的快照没有输入），不作落点，块不插进历史。
       if (anchor === 'turn-context') {
         const volatileIdx = messages.findIndex(m => m.metadata?.injector === VOLATILE_INJECTOR);
         if (volatileIdx >= 0) return volatileIdx;
@@ -125,7 +126,7 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], hist
       const directive = messages.findIndex(isDirective);
       if (directive >= 0) return directive;
       for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'user') return i;
+        if (messages[i].role === 'user' && !history.has(messages[i])) return i;
       }
       return anchor === 'turn-context' ? messages.length : -1;
     }
@@ -177,7 +178,7 @@ export async function assemblePromptContributions(
     messages: Message[];
     /** 这一轮给模型的工具（视图的 tools） */
     tools: readonly ToolDefinition[];
-    /** 历史可能以系统记录开头，稳定贡献仍放在历史之前。 */
+    /** 发出的历史那一段：稳定贡献放在它之前（历史可能以系统记录开头），每轮材料不以其中的 user 作落点。 */
     history: ReadonlySet<Message>;
     sessionId?: string;
     platform?: string;
@@ -240,10 +241,10 @@ export async function assemblePromptContributions(
   caps.contributions.use.collect('agent:prompt').forEach(({ key, spec }, order) => {
     ranks.set(key, { anchor: ANCHOR_ORDER.indexOf(spec.anchor), order, spec });
   });
-  // 落点由 placeOf 按已落位的块的排位定，与放下的先后无关；锚位不在 ANCHOR_ORDER 里的不放
+  // 落点由 placeOf 按已落位的块的排位定，与放下的先后无关
   for (const { key, blocks, spec } of built) {
     const rank = ranks.get(key);
-    if (rank?.spec !== spec || rank.anchor < 0) continue;
+    if (rank?.spec !== spec) continue;
     const insertAt = placeOf(rank, messages, ranks, data.history);
     if (insertAt < 0) {
       caps.logger.use.debug(`agent:prompt 锚位 "${spec.anchor}" 本轮无落点，弃置贡献 "${key}"`);
