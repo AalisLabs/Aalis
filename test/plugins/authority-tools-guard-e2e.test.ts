@@ -15,10 +15,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // authority 执行守卫 —— tools 侧端到端
 //
-// 与 authority-guard-e2e.test.ts（commands 侧）成对。补它是因为实测发现：
-// 把 plugin-authority 里 **tools 侧**的 `setExecutionGuard` 注入整块摘掉，
-// 1191 个用例零转红 —— 而 AI 调 shell.exec / 文件写删这类危险工具走的正是这半，
-// commands 那半只覆盖用户手敲的斜杠指令。
+// 与 authority-guard-e2e.test.ts（commands 侧）成对：模型调 shell.exec / 文件写删这类危险工具走的是 tools 侧的
+// `setExecutionGuard` 注入，commands 那半只覆盖用户手敲的斜杠指令。
 //
 // 这里同样不测 authorize 的数学（那有密集单测），只测接线事实：
 //   1. 门槛高于调用者等级的工具执行不到，够的执行到，只有 owner 的只有 owner 执行到

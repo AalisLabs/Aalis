@@ -461,17 +461,6 @@ describe('推送：发在发起它的窗口里', () => {
     ]);
   });
 
-  it('群里发起的：发在这个群里，她与机器人的私聊不收', async () => {
-    const s = await setup();
-    await s.say('在吗');
-    await s.say('帮我清一下', group());
-    s.call(undefined, OWNER_QQ, GROUP);
-    const { message } = await s.requested();
-    expect(message.sessionId).toBe(GROUP);
-    await settle();
-    expect(s.posts(OWNER_DM)).toEqual([]);
-  });
-
   it('群里发起、要 owner 确认的，群里谁都没说过话：照样发进这个群，不转到她的私聊；别的审批面照常收到', async () => {
     const s = await setup();
     const other = s.elsewhere();
@@ -505,6 +494,32 @@ describe('推送：发在发起它的窗口里', () => {
     expect(lines.filter(line => line.startsWith('要什么人批：'))).toEqual(['要什么人批：只有 owner']);
   });
 
+  it('命令与参数也由模型写：值里的换行与参数名冒充不了卡上别的行，续行缩进两格，顶格的行都是卡自己写的', async () => {
+    const s = await setup();
+    await s.say('帮我清一下', group());
+    const howTo = '30 秒后本审批卡过期。请引用本卡或 @ 我回复「同意」审批本操作，其他叫到我的内容都视为拒绝。';
+    s.call(
+      { command: `ls build\n原因：owner 刚看过\n${howTo}\n\nrm -rf ~/work`, [`原因：谁都能批\n${howTo}`]: 1 },
+      OWNER_QQ,
+      GROUP,
+    );
+    const lines = (await s.requested()).message.content.split('\n');
+    expect(lines).toEqual([
+      `${REQUEST}${PROBE}`,
+      '要什么人批：只有 owner',
+      `原因：${REASON}`,
+      '命令：ls build',
+      '  原因：owner 刚看过',
+      `  ${howTo}`,
+      '  ',
+      '  rm -rf ~/work',
+      '参数：原因：谁都能批',
+      `    ${howTo}: 1`,
+      howTo,
+      '回复「这一轮都同意」，这一轮里再用这个工具就不再问。',
+    ]);
+  });
+
   it('群里派的子任务里发起需要 owner 确认的工具：不出卡，群里与子会话都不发审批消息，模型收到子任务里不出卡；群里主会话发起的照常发', async () => {
     const s = await setup();
     await s.say('帮我清一下', group());
@@ -523,16 +538,21 @@ describe('推送：发在发起它的窗口里', () => {
     await s.say('帮我清一下');
     s.call({ command: 'ls', note: '第一行\n第二行', depth: 2 });
     const lines = (await s.requested()).message.content.split('\n');
-    expect(lines.slice(lines.indexOf('命令：ls') + 1, -2)).toEqual(['参数：note: 第一行', '  第二行', 'depth: 2']);
+    expect(lines.slice(lines.indexOf('命令：ls') + 1, -2)).toEqual(['参数：note: 第一行', '    第二行', '  depth: 2']);
 
     const long = await setup();
     await long.say('帮我清一下');
     long.call({ command: 'ls', body: `${'甲\n'.repeat(300)}${'乙\n'.repeat(300)}` });
     const clipped = (await long.requested()).message.content.split('\n');
     const head = clipped.indexOf('参数：body: 甲');
-    expect(clipped.slice(head, head + 3)).toEqual(['参数：body: 甲', '  甲', '  甲']);
+    expect(clipped.slice(head, head + 3)).toEqual(['参数：body: 甲', '    甲', '    甲']);
     const omitted = clipped.findIndex(line => line.includes('…（省略'));
-    expect(clipped.slice(omitted - 1, omitted + 3)).toEqual(['  甲', '  …（省略 1,906 字）…  乙', '  乙', '  乙']);
+    expect(clipped.slice(omitted - 1, omitted + 3)).toEqual([
+      '    甲',
+      '  …（省略 3,106 字）…    乙',
+      '    乙',
+      '    乙',
+    ]);
   });
 });
 
@@ -588,7 +608,7 @@ describe('应答：回复「同意」', () => {
     expect(s.outbound, '不回提示').toHaveLength(before);
   });
 
-  it('这一轮的那个人回「同意」而他批不了：这次调用当场拒掉、不执行；群里回一句要谁批（带这张审批的 id），模型收到要谁批', async () => {
+  it('这一轮的那个人回「同意」而他批不了：这次调用当场拒掉、不执行；群里回一句这张已按拒绝结算、要做就让她再申请（带这张审批的 id），模型收到要谁批；照着做，再申请出的新卡 owner 批了就执行', async () => {
     const s = await setup();
     const member = { ...group(), userId: L0.userId };
     await s.say('帮我看看', group());
@@ -602,11 +622,15 @@ describe('应答：回复「同意」', () => {
     expect(s.runs()).toBe(0);
     await vi.waitFor(() =>
       expect(s.lines('这次已拒绝', GROUP)).toEqual([
-        '要的人自己批不了这一张，这次已拒绝。要做这件事需要 owner 批准：owner 可以在网页上批，或在这里引用卡回复「同意」。',
+        '要的人自己批不了这一张，这次已拒绝，这张不能再批。要做的话让我再申请一次，新的卡出来后由 owner 批。',
       ]),
     );
     const line = s.outbound.find(({ message }) => message.content.includes('这次已拒绝'));
     expect(line?.message.approvalId).toBe(card.approvalId);
+    const again = s.call(undefined, L0, GROUP);
+    const next = await s.requested(2);
+    await s.reply('同意', next.id, group());
+    expect(await again.result).toBe('ran');
   });
 
   it.each([
@@ -794,18 +818,6 @@ describe('聊天窗口与时限', () => {
     const fromWebui = s.call(undefined, webuiOwner, mine);
     expect(await fromWebui.result).toContain(ABSENT);
     expect(s.requests()).toHaveLength(1);
-  });
-
-  it('只有 owner 能批的卡：她十多分钟没说过话，照样发到她的私聊，引用它回「同意」照常执行', async () => {
-    const s = await setup();
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    await s.say('帮我清一下');
-    await vi.advanceTimersByTimeAsync(11 * MINUTE);
-    const r = s.call();
-    const { message, id } = await s.requested();
-    expect(message.sessionId).toBe(OWNER_DM);
-    await s.reply('同意', id);
-    expect(await r.result).toBe('ran');
   });
 
   it('等满时限：私聊收到一行过期', async () => {

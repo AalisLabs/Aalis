@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { App } from '../../packages/core/src/index.js';
+import { originTurnOf, type TurnPeople } from '../../packages/api-authority/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import type { FromTurn } from '../../packages/schema-message/src/index.js';
+import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { hostedApp } from '../fixtures/app.js';
+import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -9,8 +18,8 @@ import { deferred } from '../helpers/deferred.js';
 // 子代理的结果交回派它的会话：送达开的一轮结束（或没开轮就落定）时，发件方在等的交给等的一方；没在等、发件会话空闲的立即注入一条
 // subagent-result 通知；发件会话有回合在飞的攒着，那一轮结束时把同一轮派出的合成一条，那一轮里经 subagent_wait 取走的不再通知。
 // 子代理里不是送达开的一轮，结果按同一条规则交给父会话，身份随那一轮；送达只认它在送达的会话里开的第一轮，落定之后它的异步上下文
-// 里开的也不认。发件会话已删的不通知。通知带发件那一轮（fromTurn），交给父会话的另写还有几个子代理在跑。回复了的一轮以回复收口，
-// 别的不收口。被打断的一轮写明原因，并写明要不要接着做由 owner 在它的会话里点「继续」，不叫父会话自己叫它接着做。
+// 里开的也不认。发件会话已删的不通知。通知带发件那一轮（fromTurn），同一轮里先后派出的合成一条时带各次调用的人；交给父会话的另写
+// 还有几个子代理在跑。回复了的一轮以回复收口，别的不收口。被打断的一轮写明原因，并写明要不要接着做由 owner 在它的会话里点「继续」，不叫父会话自己叫它接着做。
 // subagent_wait 只认直接子代理，等到它们都不忙或等满；状态取最近一轮的结局（被停下的报 stopped，被打断的报 interrupted、出错的
 // 报 error，后两种带原因），不等会话管理那边的收口。
 // ════════════════════════════════════════════════════════════
@@ -87,6 +96,58 @@ describe('结果通知', () => {
         '你还有 0 个子代理在跑。',
       ].join('\n\n'),
     );
+  });
+
+  describe('同一轮里两次派出之间名单变了（别人的话叠进了这一轮）', () => {
+    const MEMBER = { platform: 'onebot', userId: '30002' };
+    /** 一轮里按 calls 先后各派一个（各是那次调用的人与发言者），依次做完，交回合成的那条通知 */
+    const merged = async (calls: Array<{ people: TurnPeople; userId?: string }>) => {
+      const { hub, parentTurn } = await setup();
+      await parentTurn(async turnId => {
+        const turn = { sessionId: ROOM, platform: 'onebot', inbound: {}, turnId };
+        for (const call of calls) await hub.call('subagent_create', { task: '<任务>' }, { ...turn, ...call });
+        for (const _ of calls) await hub.deliveryTurn('replied');
+      });
+      await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+      return hub.notices[0];
+    };
+    /** 真的权限插件守着的工具注册表里，SPEAKER 是 owner，这条通知开的那一轮调一个只有 owner 能用的工具 */
+    const callOwnerOnly = async (notice: IncomingMessage) => {
+      const { app } = hostedApp({ owners: [SPEAKER] });
+      apps.push(app);
+      provideEvents(app);
+      app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
+      await app.plugins.register(sessionValuesPlugin({}), {});
+      await app.plugins.register(toolsPlugin, {});
+      await app.plugins.register(authorityPlugin, {});
+      const host = app.bind({ tools });
+      host.tools.use.register({
+        policy: { level: 'owner', confirm: false },
+        definition: {
+          type: 'function',
+          function: { name: 'zz_owner_only', description: '探针', parameters: { type: 'object', properties: {} } },
+        },
+        handler: async () => 'ran',
+      });
+      return (await host.tools.use.execute('zz_owner_only', {}, originTurnOf([notice]))).content;
+    };
+
+    it('owner 派一份、群友叠进来之后再派一份：通知带上两个人，不算其中任何一个人在说话；续做那一轮里只有 owner 能用的工具被拒', async () => {
+      const notice = await merged([{ people: [SPEAKER], userId: SPEAKER.userId }, { people: [SPEAKER, MEMBER] }]);
+      expect(notice.fromTurn?.people).toEqual([SPEAKER, MEMBER]);
+      expect(originTurnOf([notice]).userId).toBeUndefined();
+      expect(await callOwnerOnly(notice)).toContain('只限 owner');
+    });
+
+    it('有一次没有人：合成的通知没有人，只有 owner 能用的工具被拒；两次都是 owner 的照做', async () => {
+      const nobody = await merged([{ people: [SPEAKER], userId: SPEAKER.userId }, { people: [] }]);
+      expect(nobody.fromTurn?.people).toEqual([]);
+      expect(await callOwnerOnly(nobody)).toContain('只限 owner');
+      const owner = { people: [SPEAKER], userId: SPEAKER.userId };
+      const same = await merged([owner, owner]);
+      expect(same.fromTurn).toEqual(HAND);
+      expect(await callOwnerOnly(same)).toBe('ran');
+    });
   });
 
   it('不同的几轮派出的各自一条；还在跑的算进「还有几个」', async () => {

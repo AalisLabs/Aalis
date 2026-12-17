@@ -352,8 +352,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   const wasStopped = ({ outcome }: TurnResult) => outcome === 'aborted' || outcome === 'none';
 
   /**
-   * 注入一条结果通知：一组结果合成一条，身份是这组共同的那一轮；交给父会话的另写它还有几个子代理在跑。收的子会话自己刚被停下、
-   * 交来的也都是停下与没开轮的（整棵一起停）：不发，发了它又开一轮
+   * 注入一条结果通知：一组结果合成一条；交给父会话的另写它还有几个子代理在跑。收的子会话自己刚被停下、交来的也都是停下与
+   * 没开轮的（整棵一起停）：不发，发了它又开一轮
    */
   function notify(to: string, group: Handoff[]): void {
     const sm = tracked;
@@ -395,7 +395,16 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     };
     const lines = group.map(describe);
     if (hasChild) lines.push(`你还有 ${sm.getChildren(to).filter(child => busy(child.id)).length} 个子代理在跑。`);
-    const { fromTurn } = group[0];
+    // 派这几份之间可能有别人的话叠进那一轮，各次调用的人与发言者不同：把各份当成同一轮的几条输入来拼，别的几份都一样
+    const inputs = group.map(({ fromTurn }) => ({
+      content: '',
+      sessionId: to,
+      platform: fromTurn.platform,
+      userId: fromTurn.userId,
+      fromTurn,
+    }));
+    const { userId, people } = originTurnOf(inputs as [IncomingMessage, ...IncomingMessage[]]);
+    const fromTurn = { ...group[0].fromTurn, userId, people };
     const message: IncomingMessage = {
       content: lines.join('\n\n'),
       sessionId: to,

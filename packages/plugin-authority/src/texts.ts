@@ -81,7 +81,6 @@ const SOURCE = {
   pageTitle: '权限',
   setLevel: '设等级',
   level: '等级',
-  userLevelSet: '{who} 的等级已设为 {level}',
   addUser: '加用户',
   deleteUser: '删除记录',
   userDeleted: '{who} 的记录已删除',
@@ -95,6 +94,8 @@ const SOURCE = {
   setGroupLevel: '整组设门槛',
   noOperations: '{plugin} 没有登记指令或工具',
   groupLevelReset: '{plugin} 的 {count, number} 项操作的门槛已恢复插件的声明',
+  groupLevelHeld:
+    '已去掉 {plugin} 的 {count, number} 项操作各自设的门槛；其中 {held, number} 项仍按不带 hash 的覆盖，没有恢复插件的声明',
   groupLevelSet: '{plugin} 的 {count, number} 项操作门槛已设为：{level}',
   noOperation: '没有操作 {capability}',
   deny: '禁用',

@@ -147,23 +147,22 @@ function rank(a: Omit<Row<unknown>, 'value'>, b: Omit<Row<unknown>, 'value'>): n
   );
 }
 
-/** row 在按 rank 排好的 rows 里该插的位置：三项都相同、场所也相同的同名旧行在时排到它前面，否则排在 rank 不大于它的各行之后 */
+/** row 在按 rank 排好的 rows 里该插的位置：排在 rank 不大于它的各行之后 */
 function seatOf<T>(rows: readonly Row<T>[], row: Row<T>): number {
-  let at = rows.findIndex(other => other.name === row.name && other.place === row.place && rank(other, row) === 0);
-  if (at < 0) for (at = rows.length; at > 0 && rank(rows[at - 1], row) > 0; ) at--;
+  let at = rows.length;
+  while (at > 0 && rank(rows[at - 1], row) > 0) at--;
   return at;
 }
 
 /**
  * 按 {@link rank} 排的登记表，三项都相同的按登记先后。不看登记发生的时刻：插件重启、换提供者整批重挂之后各条落回原来的位置。
- * 同名的几条都留着；三项都相同、场所也相同的旧的那条还在时又登记同名的，新的一条排到它前面。经绑定接口再登记名字与场所都
- * 相同的走不到这里：旧的那条先撤回，新的一条按登记先后排在这个登记方那一段的末尾
+ * 同名的几条都留着
  */
 class SeatTable<T> {
   readonly #rows: Row<T>[] = [];
   /**
-   * 名字 → 这个名字的各行，按表里的次序。表按 rank 排好、插入的位置只看同名同场所的行与 rank，同一条规则插进这个名字的各行里，
-   * 落在同名的各行之间的位置与在表里的相同
+   * 名字 → 这个名字的各行，按表里的次序。表按 rank 排好、插入的位置只看 rank，同一条规则插进这个名字的各行里，落在同名的
+   * 各行之间的位置与在表里的相同
    */
   readonly #named = new Map<string, Row<T>[]>();
 
@@ -301,7 +300,7 @@ export class ToolRegistry implements ToolService {
       running: new Set(),
     };
     // 同名的两条 alias 相同（两个 source 的 hash 撞上）：按这个写法只找得到其中一条（执行先按露出的名字找，再按 alias）
-    const twin = this.tools.rows().find(row => row.value.alias === entry.alias && row.name === name);
+    const twin = this.tools.named(name).find(row => row.value.alias === entry.alias);
     if (twin && (twin.value.tool.pluginName !== contextId || twin.place !== place)) {
       this.logger.warn(
         `工具 "${name}" 的两条登记写法相同（${entry.alias}）：${twin.value.tool.pluginName} 与 ${contextId}，按这个写法只找得到其中一条`,

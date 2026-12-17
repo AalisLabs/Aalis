@@ -323,33 +323,72 @@ describe('等级表变了的通知', () => {
   });
 });
 
-describe('UserStore 的等级与备注', () => {
-  it('坏值丢弃：不是整数的等级、不是字符串的备注；什么都不剩的记录不载入', async () => {
-    const disk = memStorage({
-      'onebot:a': { level: 1.5, note: '老朋友' },
-      'onebot:b': { level: 2, note: 42 },
-      'onebot:c': { level: 1.5 },
-      'onebot:d': { note: { text: '老朋友' } },
-      'onebot:e': { level: -1, note: '' },
-    });
-    const m = new AuthorityManager(mkConfig(), silentLogger(), disk.storage);
-    await m.init();
-    expect(m.listUsers().map(({ userId, level, note }) => ({ userId, level, note }))).toEqual([
-      { userId: 'a', level: 0, note: '老朋友' },
-      { userId: 'b', level: 2, note: undefined },
-      { userId: 'e', level: -1, note: undefined },
-    ]);
-  });
-});
-
-describe('UserStore 的身份键', () => {
-  it('拆不出「平台:用户 ID」的键（没有冒号、平台为空）不载入，各记一条 warn；别的照常载入、按第一个冒号拆', async () => {
-    const disk = memStorage({ zz: { level: 3 }, ':123': { level: 2 }, 'onebot:a:b': { level: 1 } });
+describe('UserStore 载入手改坏了的记录', () => {
+  /** 按 users 载入一次，交回管理器、存储与记下的告警 */
+  async function load(users: Record<string, unknown>) {
     const warnings: string[] = [];
     const logger: Logger = { ...silentLogger(), warn: (...args: unknown[]) => void warnings.push(args.join(' ')) };
     logger.child = () => logger;
+    const disk = memStorage(users as DiskUsers);
     const m = new AuthorityManager(mkConfig(), logger, disk.storage);
     await m.init();
+    return { m, disk, warnings };
+  }
+  const dropped = (key: string, field: string) =>
+    `users.json 里 "${key}" 的 ${field} 写得不对，写坏的部分不载入，下次保存时不写回`;
+
+  it('写坏的项丢弃：不是整数的等级（含写成字符串的封禁）、不是非空字符串的备注与组名、不认的字段，每项记一条 warn；什么都不剩的记录不载入，下次保存时都不写回', async () => {
+    const { m, disk, warnings } = await load({
+      'onebot:a': { level: 1.5, note: '老朋友' },
+      'onebot:b': { level: 2, note: 42 },
+      'onebot:c': { level: '-1' },
+      'onebot:d': { note: { text: '老朋友' }, groups: 'ops' },
+      'onebot:e': { levle: -1, groups: ['ops', '', 7] },
+    });
+    expect(m.listUsers().map(({ userId, level, note, groups }) => ({ userId, level, note, groups }))).toEqual([
+      { userId: 'a', level: 0, note: '老朋友', groups: [] },
+      { userId: 'b', level: 2, note: undefined, groups: [] },
+      { userId: 'e', level: 0, note: undefined, groups: ['ops'] },
+    ]);
+    expect(warnings).toEqual([
+      dropped('onebot:a', 'level'),
+      dropped('onebot:b', 'note'),
+      dropped('onebot:c', 'level'),
+      dropped('onebot:d', 'note'),
+      dropped('onebot:d', 'groups'),
+      dropped('onebot:e', 'levle'),
+      dropped('onebot:e', 'groups'),
+    ]);
+    m.setUserLevel({ platform: 'onebot', userId: 'f' }, 1);
+    m.save();
+    await m.flushed();
+    expect(disk.users()).toEqual({
+      'onebot:a': { note: '老朋友' },
+      'onebot:b': { level: 2 },
+      'onebot:e': { groups: ['ops'] },
+      'onebot:f': { level: 1 },
+    });
+  });
+
+  it('整条不是对象的不载入，各记一条 warn；写对的（空的组列表、重复的组名也是）不告警', async () => {
+    const { m, warnings } = await load({
+      'onebot:a': null,
+      'onebot:b': -1,
+      'onebot:c': [-1],
+      'onebot:d': { level: -1, note: '封', groups: [] },
+      'onebot:e': { groups: ['ops', 'ops'] },
+    });
+    expect(m.listUsers().map(({ userId, level, groups }) => ({ userId, level, groups }))).toEqual([
+      { userId: 'd', level: -1, groups: [] },
+      { userId: 'e', level: 0, groups: ['ops'] },
+    ]);
+    expect(warnings).toEqual(
+      ['a', 'b', 'c'].map(id => `users.json 里 "onebot:${id}" 的记录不是对象，不载入，下次保存时不写回`),
+    );
+  });
+
+  it('拆不出「平台:用户 ID」的键（没有冒号、平台为空）不载入，各记一条 warn；别的照常载入、按第一个冒号拆', async () => {
+    const { m, warnings } = await load({ zz: { level: 3 }, ':123': { level: 2 }, 'onebot:a:b': { level: 1 } });
     expect(m.listUsers().map(u => [u.platform, u.userId, u.level])).toEqual([['onebot', 'a:b', 1]]);
     expect(warnings).toEqual([expect.stringContaining('"zz"'), expect.stringContaining('":123"')]);
   });

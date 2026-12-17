@@ -6,7 +6,8 @@
 // - 会话选的工具（ToolSelection：分组与单个工具的开关）
 // - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的人
 // - 工具执行通知（ToolExecuteMessage）与执行中的流式输出（ToolOutputMessage）
-// - 工具结果的结局（integerIn、exitCodeOf、toolFailed）
+// - 工具结果的结局（integerIn、exitCodeOf、toolFailed）与不可信内容的包法（wrapUntrustedContent）
+// - 申请参数名（APPROVAL_PARAM）
 // - 服务接口（ToolService）
 // - 服务描述符 `tools`（按激活绑定的登记门面）与 `withToolGroups`
 // - 后台任务登记（BackgroundTask、BackgroundTaskService、描述符 `backgroundTasks`）与结束通知（BACKGROUND_TASK_NOTICE）
@@ -535,9 +536,9 @@ declare module '@aalis/api-events' {
   }
 }
 
-// runtime 工具函数不在本契约包：取不可信网址时的目标判定（私网地址等）在网络服务（@aalis/api-network 的
-// fetchUntrusted）；碰本机的工具的路径接当前目录、交判定与读写在 @aalis/api-storage（localCall）。
-// 本包只保留契约：类型、描述符与契约里约定的判据（如工具结果的结局）。
+// 取不可信网址时的目标判定（私网地址等）在网络服务（@aalis/api-network 的 fetchUntrusted）；碰本机的工具的路径接当前目录、
+// 交判定与读写在 @aalis/api-storage（localCall）。本包的函数只有契约里约定的判据与写法：工具结果的结局、执行器参数名、
+// 不可信内容的包法。
 
 // ===== 服务描述符（按激活绑定）=====
 

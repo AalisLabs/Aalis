@@ -203,6 +203,7 @@ const outcome = await service.request(
     callId,
     people, // 这一轮的人
     tool: name,
+    alias, // 只指这一条登记的写法（守卫上下文的 alias）
     args,
     rule: `${capability} 声明需确认`,
     approver: 'owner', // 门槛是 owner 的，或判定要问的：只有 owner 能批

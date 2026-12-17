@@ -31,11 +31,11 @@ import { brief, type Entry, type Localize, renderDetail, renderOverview } from '
 import { t } from './texts.js';
 
 // ============================================================================
-// 命令注册表（v2 — 链式 builder）
+// 命令注册表（链式 builder）
 //
 // 契约见 @aalis/api-commands
 //
-// - Map<fullDotName, Command>，name 即注册键
+// - 点分全名 → 声明栈（Decl[]），全名即注册键
 // - 注册 'memory.clear.all' 时自动创建 'memory' / 'memory.clear' 分组节点（无 handler）
 // - 解析输入时按最长前缀匹配命中节点
 // - 权限声明在点路径上取最严（见 strictestPolicy）；owner 的覆盖在权限配置（authorityOverrides），不在本注册表。
@@ -44,16 +44,10 @@ import { t } from './texts.js';
 const NAME_SEGMENT_RE = /^[a-z][a-z0-9-]*$/;
 
 /**
- * 一条指令声明。**节点持有的是一个声明栈**，不是单个格子。
+ * 一条指令声明。**节点持有的是一个声明栈**，不是单个格子：同名的各自一层，卸载只摘自己那一层。
  *
- * 每个名字只留一层（同名再注册就把这层就地清空并改写 `pluginName`）有两个实测后果：
- * 1. **提权** —— 后注册者的声明顶掉先注册者的（不带声明、或写低门槛），任何插件重注册一个高门槛的
- *    指令名就能把权限闸降掉。
- * 2. **破坏** —— 所有权被改写后，覆盖者卸载时按 `pluginName` 匹配到整个节点并删除，
- *    先注册者的指令一并消失且不会回来。
- *
- * 栈的语义：栈顶用原名，卸载只摘自己那一层、下面的自动复位，而按原名执行时权限声明取全栈最严（见 `strictestPolicy`）——
- * 多压一层只能收紧、不能放宽。被压住的层以 alias 露出，按它执行只跑那一层、取那一层与祖先的声明。栈按登记方的位次叠放：
+ * 栈的语义：栈顶用原名，卸载只摘自己那一层、下面的自动复位，而按原名执行时权限声明取全栈最严（理由见 `strictestPolicy`）。
+ * 被压住的层以 alias 露出，按它执行只跑那一层、取那一层与祖先的声明。栈按登记方的位次叠放：
  * 位次靠前的在上（宿主的根是空串，最靠前；插件按实例 id 的码元序），同一位次后登记的在上。谁在栈顶不看登记发生的时刻，
  * 插件重启、装进应用的先后都不换人。
  */
@@ -78,8 +72,10 @@ interface Decl {
 
 /**
  * 写了的权限声明取最严：门槛取高、要确认的取要，两项各自取，多压一层只会收紧、不会放宽；一路都没写的按 UNDECLARED_POLICY。
- * 按原名执行时交来点路径上各节点同名的几层：栈顶决定「跑谁的实现」，不决定「谁能跑」——否则位次靠前的插件只要压一层就能
- * 放宽权限。按 alias 执行时交来祖先各层与那一层：只跑它，它自己的声明不受压在上面的层影响，祖先照旧。不按「最近写了的祖先」
+ * 按原名执行时交来点路径上各节点同名的几层：栈顶决定「跑谁的实现」，不决定「谁能跑」——否则注册一个同名、写低门槛的指令本身
+ * 就成了提权的办法，在加载那一刻静默发生。注册表只看得见声明、看不见实现，判断不了压上来的那一层是否同样危险，所以取保守的
+ * 一边：最多是过严（无害的实现压住了高危指令，仍卡在高门槛），owner 在权限页改这个能力的门槛（authorityOverrides）即可。
+ * 按 alias 执行时交来祖先各层与那一层：只跑它，它自己的声明不受压在上面的层影响，祖先照旧。不按「最近写了的祖先」
  * 逐级覆盖，否则在中间插一层就打穿。结果只取决于在场的声明，与登记发生的时刻无关
  */
 function strictestPolicy(decls: readonly Decl[]): CommandPolicy {
@@ -154,17 +150,7 @@ export class CommandRegistry implements CommandService {
     // 正常情况**，压栈让「谁的实现生效」有确定语义（位次靠前的生效）且可逆（卸载复位）；改成拒绝
     // 等于「先加载的永久赢」，赢家由加载顺序决定，反倒随意。
     //
-    // 安全性由「按原名执行时权限声明取全栈最严」保证——多压一层只能收紧不能放宽（见 strictestPolicy）。按 alias 执行跑的
-    // 是那一层自己的实现、按它自己的声明，压在它上面的层不改它。
-    //
-    // **为什么安全轴不跟着「当前生效的实现」（栈顶）走**——这是个合理的疑问，答案在于两个
-    // 方向的失败代价不对等：
-    //   跟栈顶走 → 「注册一个同名指令」本身就成了提权原语。任何插件注册一个写 0 级的
-    //     `shutdown`，闸从只有 owner 掉到 0 级，而这在加载那一刻**静默发生**、无人察觉。
-    //   取全栈最严 → 最多是过度限制（B 用无害实现覆盖了 A 的高危指令，却仍卡在高门槛），
-    //     而这条**有现成出口**：owner 在权限页改这个能力的门槛（authorityOverrides）即可。
-    // 一边是静默提权、另一边是可一键恢复的过严，所以保守。根本原因是注册表**无从判断**
-    // B 的实现是否与 A 同样危险——它只看得见声明，看不见代码。
+    // 安全性由「按原名执行时权限声明取全栈最严」保证（理由见 strictestPolicy）。
     const decl: Decl = {
       description: description ?? '',
       policy: meta?.policy,
@@ -240,38 +226,18 @@ export class CommandRegistry implements CommandService {
   /** 摘掉 contextId（登记者的激活 id）在这个名字上的那一层声明，下面被它覆盖的声明自动重新生效 */
   unregister(name: string, contextId: string): void {
     const stack = this.nodes.get(name);
-    if (!stack) return;
-    const dropped = removeWhere(stack, d => d.pluginName === contextId);
-    if (dropped.length === 0) return;
-    // 栈空但仍有子节点 → 退回自动分组节点（`/parent` 仍可列出子指令），不删。
-    if (stack.length === 0 && this.directChildren(name).length === 0) this.nodes.delete(name);
-    // 回收随之变空的祖先分组。放在早退之后，只有真摘到东西才扫。
-    this.pruneEmptyGroups();
-    this.logger.debug(`注销指令: ${this.prefix}${name} (来自 ${contextId})`);
-  }
-
-  /**
-   * 回收无主的空分组节点。
-   *
-   * 分组节点由 `ensureGroups` 自动创建（空栈、无 pluginName），因此**任何按插件名的摘除都
-   * 匹配不到它们**——空栈上 `dropped.length === 0` 直接返回。
-   *
-   * 后果是用户可见的：一个插件只登记了 `a.b.c`，卸载后自动建的 `a` / `a.b` 留着，
-   * `hasMatch('a')` 仍为真，于是指令相位**吞掉** `/a` 不放行给普通消息管道，回一段指向空节点的用法。
-   *
-   * 反复扫直到不动点：删掉 `a.b` 会让 `a` 也变成无子节点的空壳。
-   */
-  private pruneEmptyGroups(): void {
-    let removed = true;
-    while (removed) {
-      removed = false;
-      for (const [name, stack] of [...this.nodes]) {
-        if (stack.length === 0 && this.directChildren(name).length === 0) {
-          this.nodes.delete(name);
-          removed = true;
-        }
-      }
+    if (!stack?.some(d => d.pluginName === contextId)) return;
+    this.nodes.set(
+      name,
+      stack.filter(d => d.pluginName !== contextId),
+    );
+    // 摘空又没有子节点的删掉，沿点路径往上随之变空的分组一并删：自动建的分组没有登记者、摘不到它，留着的话 `/a` 仍算命中指令、
+    // 被指令相位吞掉。栈空但仍有子节点的留作分组（`/parent` 仍可列出子指令）。别处没有空的叶子：登记时先校验再建祖先与压栈
+    for (let node = name; this.nodes.get(node)?.length === 0 && this.directChildren(node).length === 0; ) {
+      this.nodes.delete(node);
+      node = node.slice(0, Math.max(node.lastIndexOf('.'), 0));
     }
+    this.logger.debug(`注销指令: ${this.prefix}${name} (来自 ${contextId})`);
   }
 
   // ---- 解析输入 ----
@@ -363,12 +329,12 @@ export class CommandRegistry implements CommandService {
   }
 
   /**
-   * 判断 head + tokens 是否能匹配到任何已注册的指令节点。
+   * 首段 head 是不是已登记的指令节点（原名或 alias）：后面的词只决定往下走几级，不影响命中。
    * 用于 inbound middleware 区分"未匹配指令"和"已命中"。
    * 未匹配时调用方可决定走普通消息管道，而不是回显"未知指令"。
    */
-  hasMatch(head: string, tokens: string[] = []): boolean {
-    return this.resolve(head, tokens) !== null;
+  hasMatch(head: string): boolean {
+    return this.find(head) !== undefined;
   }
 
   /** head + tokens 命中的指令不排队（跑的那一层的声明：原名是栈顶，alias 是它指的那层；只管先后，不管授权） */
@@ -451,8 +417,7 @@ export class CommandRegistry implements CommandService {
         },
         options: parsed.options,
       };
-      const result = await cmd.handler(argv, ...parsed.positionals);
-      return result ?? undefined;
+      return await cmd.handler(argv, ...parsed.positionals);
     } catch (err) {
       // 处理函数抛的是中止原因（如所属插件停用、停机时随它这次激活的信号停下）：不是执行失败，回已中止，不记 error
       if (err instanceof Error && err.name === 'AbortError') {
@@ -465,7 +430,7 @@ export class CommandRegistry implements CommandService {
     }
   }
 
-  // ---- 内部：把 patches 合成有效 Command（权限声明沿点路径取最严） ----
+  // ---- 内部：把节点的声明栈合成生效的 Command（权限声明沿点路径取最严） ----
 
   /** name 是节点名或 alias */
   private materialize(name: string): Command {
@@ -509,11 +474,7 @@ export class CommandRegistry implements CommandService {
 
   /** 输入框的指令菜单：与 /help 同一批（被压住的层按 alias 另列一项），name 写敲得出的写法 */
   listFor(caller: Caller): CommandListing[] {
-    const usable = [...this.nodes.keys()]
-      .sort()
-      .flatMap(name => this.layerNames(name))
-      .map(name => this.materialize(name))
-      .filter(cmd => cmd.handler !== undefined && this.permits(cmd, caller));
+    const usable = this.getAll().filter(cmd => cmd.handler !== undefined && this.permits(cmd, caller));
     const descriptions = this.localize(
       usable.map(cmd => cmd.description),
       caller,
@@ -881,7 +842,7 @@ function validateNameSegment(seg: string): void {
  */
 function parseOptionSyntax(name: string, syntax: string, opts?: OptionRegisterOptions): OptionSpec {
   validateNameSegment(name);
-  const trimmed = (syntax ?? '').trim();
+  const trimmed = syntax.trim();
   const aliases: string[] = [];
   let type: OptionValueType = 'boolean';
   let valueName: string | undefined;
@@ -895,7 +856,7 @@ function parseOptionSyntax(name: string, syntax: string, opts?: OptionRegisterOp
         aliases.push(p.slice(2));
         continue;
       }
-      if (p.startsWith('-') && p.length > 1 && !/^[<[]/.test(p)) {
+      if (p.startsWith('-') && p.length > 1) {
         aliases.push(p.slice(1));
         continue;
       }
@@ -955,7 +916,6 @@ function parseOptionValue(def: OptionSpec, rawValue: string, previous: unknown):
     if (Number.isNaN(n)) throw new TextError(t('optionNumber', { option: `--${def.name}`, value: rawValue }));
     return n;
   }
-  if (def.type === 'boolean') return parseBoolean(rawValue);
   if (def.type === 'string[]') {
     const current = Array.isArray(previous) ? (previous as string[]) : [];
     return [
@@ -983,13 +943,4 @@ function parsePositionalValue(def: PositionalArgSpec, values: string[]): unknown
   }
   if (def.type === 'boolean') return parseBoolean(raw);
   return raw;
-}
-
-/** 原地移除满足谓词的元素，返回被移除的那些。 */
-function removeWhere<T>(arr: T[], pred: (item: T) => boolean): T[] {
-  const removed: T[] = [];
-  for (let i = arr.length - 1; i >= 0; i--) {
-    if (pred(arr[i])) removed.unshift(...arr.splice(i, 1));
-  }
-  return removed;
 }

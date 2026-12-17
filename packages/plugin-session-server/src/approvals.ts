@@ -40,7 +40,7 @@ import type { Events } from '@aalis/api-events';
 import type { ToolDisplay } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import { onePerson } from '@aalis/schema-message';
+import { onePerson, sameIdentity } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { failure, type MethodHandlers } from './connection.js';
 import { otherArgs, resolveDisplay } from './display.js';
@@ -194,8 +194,6 @@ function reasonOf(source: ApprovalSource, by: Answered | undefined): string {
 /** 请求带回合、没有判定要问的项：卡上有「这一轮都批」 */
 const turnable = (req: ApprovalRequest): req is ApprovalRequest & { turnId: string } =>
   req.turnId !== undefined && !req.asks?.length;
-
-const sameIdentity = (a: ApprovalIdentity, b: ApprovalIdentity) => a.platform === b.platform && a.userId === b.userId;
 
 // ───────── 服务 ─────────
 

@@ -75,17 +75,6 @@ describe('工具表：按登记方的位次排', () => {
     expect((await registry.execute('same', {}, call)).content).toBe('来自 b');
   });
 
-  it('旧的那条还没撤、同一位次又登记同名的（直接调登记表）：新的一条用原名、排在旧的那条的位置上，旧的撤回后不动它', async () => {
-    const registry = makeToolRegistry(quiet().logger);
-    const offOld = registry.register(tool('same', '旧的'), 'a', 'a');
-    registry.register(tool('other'), 'a', 'a');
-    registry.register(tool('same', '新的'), 'a', 'a');
-    expect(registry.getDefinitions().map(d => d.function.name)).toEqual(['same', hashedName('same', 'a'), 'other']);
-    expect((await registry.execute('same', {}, call)).content).toBe('新的');
-    offOld();
-    expect((await registry.execute('same', {}, call)).content).toBe('新的');
-  });
-
   it('被压住的那条撤回，生效的不受影响', async () => {
     const registry = makeToolRegistry(quiet().logger);
     registry.register(tool('same', '来自 a'), 'a', 'a');

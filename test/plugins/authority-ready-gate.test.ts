@@ -237,7 +237,7 @@ describe('authority：首次读取进行中经权限页改等级', () => {
     expect(writes(), '首载还没读完就写了全量快照').toBe(0);
 
     release();
-    expect(await reply).toBe('onebot:newbie 的等级已设为 3');
+    expect(await reply).toBe('已把 onebot:newbie 的等级设为 3');
     // 先读盘再停机：停机时的拆卸落盘会把漏掉的补写掩盖掉
     const data = JSON.parse(await readFile(join(dir, 'users.json'), 'utf-8'));
     await app.stop();
@@ -291,7 +291,7 @@ describe('authority：首次读取进行中经权限页改等级', () => {
     await stopping;
     const data = JSON.parse(await readFile(join(dir, 'users.json'), 'utf-8'));
 
-    expect(await reply).toBe('onebot:newbie 的等级已设为 3');
+    expect(await reply).toBe('已把 onebot:newbie 的等级设为 3');
     expect(data.users['onebot:banned']?.level, '原有封禁记录被残缺快照冲掉').toBe(-5);
     expect(data.users['onebot:newbie']?.level, '首载进行中停机，首载期间的改动没有写入').toBe(3);
   });

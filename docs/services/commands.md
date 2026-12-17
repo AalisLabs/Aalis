@@ -11,41 +11,15 @@
 
 ---
 
-## 1. 契约：CommandService 接口
+## 1. 契约（`@aalis/api-commands`）
 
-```ts
-export interface CommandService {
-  prefix: string;
-  command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
-  unregister(name: string, contextId: string): void; // 只摘 contextId 在这个名字上的那一层
-  execute(name: string, ctx: ExecutionInput): Promise<string | undefined>;
-  getAll(): Command[];
-  aliasesOf(name: string): string[]; // 这个节点各层的 alias，次序同 getAll；分组节点与没有的名字为空
-  setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed
-}
-
-export interface BoundCommands extends CommandService {
-  command(name: string, description?: string | TextRef, meta?: CommandMeta): CommandBuilder;
-}
-```
-
-Builder 链式追加 `option / argument / action / usage / example`。`commands.use.command` 把 `pluginName` 填成本次激活 id；撤回时只摘自己那一层。
-
-重要类型：
-
-- **命令名 = 完整点路径**（`'memory.clear.all'`）。名字段必须匹配 `^[a-z][a-z0-9-]*$`。
-- **inline DSL**：`<name:type>` 或 `[name:type]`，`type ∈ string|number|boolean|text|raw`。`text` 会吞掉剩余 token、以空格连起；`raw` 收余下的原文，照敲的原样，只能写在最后、带它的指令不收选项（见 [api-commands](../api/api-commands.md) 的「描述、参数与取值」）。位置参数收完还多出来的 token 不被忽略，回「未知子指令或多余参数」、不执行（见 [api-commands](../api/api-commands.md) 的「子指令」一节）。
-- **CommandHandler**：`(argv: CommandArgv, ...positionals: unknown[]) => ...`。返回字符串或文字对象即回复，`undefined` 则静默；交回 `{ continueWith }` 时这条消息以那段话为正文接着往下走，只对 `immediate` 的指令生效（见 [api-commands](../api/api-commands.md) 的「接着走」）。
-- **ExecutionInput.people**：这条指令那一轮的人（api-authority 的 `peopleOf`：人亲手敲的是发言者，注入的是建立它那一轮的人），守卫按它裁决，帮助按它过滤；`platform` 与 `userId` 是会话的平台与物理发言者。处理函数里按人判的读 `argv.session.people`，要一个具体的人的经 schema-message 的 `onePerson` 取。
-- **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免确认，只对这一轮的人都是 owner 的账号的执行生效，不绕过授权。
-- **ExecutionInput.confirmIntent**：人亲手输入的指令由入站相位带上，执行守卫需要确认时调它向发出者本人核对意图；没有就按无从确认拒绝。
-- **CommandArgv.session.confirm**：同一个当面问的入口交给处理函数，问它自己执行到一半才知道要问的事（问句由处理函数给，怎么回与时限由指令服务接上）；只有人亲手输入的指令有。
+类型、服务接口 `CommandService`、绑定门面与 builder 见 [api-commands](../api/api-commands.md)，本篇不再重列。
 
 ---
 
 ## 2. 谁提供 / 谁消费
 
-**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。运行时依赖 `@aalis/api-authority` 的 `UNDECLARED_POLICY`、`thresholdRank` 与 `peopleOf`。
+**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。
 
 **典型消费点**：`plugin-authority`、`plugin-agent`、`plugin-doctor`、`plugin-tool-system`、`plugin-user-profile`、`plugin-user-relation`、`plugin-maimai` 等。`commands` 几乎总是 optional。`plugin-authority` 用 `commands.follow(svc => { svc.setExecutionGuard(guard); ... })` 注入守卫，follow 返回的清理调 `setExecutionGuard(undefined)` 摘掉。
 
@@ -53,7 +27,7 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 
 ## 3. 写一个 provider（替换指令引擎，高级）
 
-**最小必须实现**：`CommandService` 全部方法。
+**最小必须实现**：`CommandService` 全部方法（列在 [api-commands](../api/api-commands.md) 的「服务接口」，含给输入框指令菜单的 `listFor`）。
 
 - `command()` 返回可用的 builder，`unregister(name, contextId)` 只摘这一个 `contextId` 那一层。记下 builder 调用、提供者在场时同步转发、换人时重放到新提供者的是绑定门面（经资源口的 `registrar`），provider 不必自己记录；provider 拒收登记时抛错，提供者在场时这个错误原样交给调用方（规则见 [api-commands](../api/api-commands.md)）。
 - `execute()` 在调用 handler 之前必须先执行已注入的 `ExecutionGuard`；handler 交回接着走的回复为空。

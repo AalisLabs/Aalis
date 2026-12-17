@@ -13,7 +13,7 @@ import { defineService } from '@aalis/core';
 
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方贡献点 authority:scope）
 import { fingerprint, type TextRef } from '@aalis/schema-i18n';
-import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-message';
+import { type FromTurn, type IncomingMessage, oneSpeaker, sameIdentity } from '@aalis/schema-message';
 
 /** 细粒度能力标识，如 tool:file.write、command:shutdown */
 export type CapabilityId = string;
@@ -154,10 +154,7 @@ export type Judgment =
 export function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean {
   const { holders } = judgment;
   if (holders === undefined) return judgment.inRange;
-  return (
-    people.length > 0 &&
-    people.every(who => holders.some(holder => holder.platform === who.platform && holder.userId === who.userId))
-  );
+  return people.length > 0 && people.every(who => holders.some(holder => sameIdentity(holder, who)));
 }
 
 /**
@@ -234,7 +231,7 @@ export function originTurnOf(inputs: readonly [IncomingMessage, ...IncomingMessa
   const people: UserIdentity[] = [];
   if (lists.every(list => list.length > 0)) {
     for (const who of lists.flat()) {
-      if (!people.some(seen => seen.platform === who.platform && seen.userId === who.userId)) people.push(who);
+      if (!people.some(seen => sameIdentity(seen, who))) people.push(who);
     }
   }
   return {

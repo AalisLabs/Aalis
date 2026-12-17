@@ -28,6 +28,7 @@ function hasContent(record: UserRecord): boolean {
   return record.level !== undefined || !!record.note || !!record.groups?.length;
 }
 
+const USERS_FILE = 'data:/users.json';
 const USERS_VERSION = 5;
 
 export class UserStore {
@@ -62,7 +63,7 @@ export class UserStore {
       const payload = JSON.stringify({ version: USERS_VERSION, users }, null, 2);
       const upTo = this.rev;
       this.dirty = false;
-      await this.storage.writeFile(this.fileUri, payload);
+      await this.storage.writeFile(USERS_FILE, payload);
       for (const [key, rev] of this.dirtyKeys) if (rev <= upTo) this.dirtyKeys.delete(key);
       this.saveFailed = false;
       this.logger.debug('用户等级数据已保存');
@@ -84,7 +85,6 @@ export class UserStore {
   constructor(
     private readonly storage: StorageService,
     private readonly logger: Logger,
-    private readonly fileUri = 'data:/users.json',
   ) {}
 
   // ── 记录读写 ──────────────────────────────────────────────
@@ -187,7 +187,7 @@ export class UserStore {
     const dirtyAtStart = [...this.dirtyKeys.keys()];
     let raw: string;
     try {
-      raw = (await this.storage.readFile(this.fileUri, 'utf-8')) as string;
+      raw = (await this.storage.readFile(USERS_FILE, 'utf-8')) as string;
     } catch (err) {
       if (!latest()) return undefined;
       const msg = err instanceof Error ? err.message : String(err);
@@ -203,7 +203,7 @@ export class UserStore {
     }
     if (!latest()) return undefined;
     try {
-      const data = JSON.parse(raw) as { version?: number; users?: Record<string, UserRecord> };
+      const data = JSON.parse(raw) as { version?: number; users?: Record<string, unknown> };
       if (data.version === USERS_VERSION && data.users && typeof data.users === 'object') {
         // 重建而非并入：运行中从文件里删掉的记录随重读生效
         const next = new Map<string, UserRecord>();
@@ -213,14 +213,24 @@ export class UserStore {
             this.logger.warn(`users.json 里的键 "${key}" 不是「平台:用户 ID」，这条记录不载入，下次保存时不写回`);
             continue;
           }
-          if (!record || typeof record !== 'object') continue;
-          // 字段同样是外来数据：等级要整数，备注与组名要非空字符串，不合的那一项不载入
-          const r = record as Record<keyof UserRecord, unknown>;
+          if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+            this.logger.warn(`users.json 里 "${key}" 的记录不是对象，不载入，下次保存时不写回`);
+            continue;
+          }
+          // 字段同样是外来数据：等级要整数，备注与组名要非空字符串，不合的与不认的不载入
           const clean: UserRecord = {};
-          if (Number.isInteger(r.level)) clean.level = r.level as number;
-          if (typeof r.note === 'string' && r.note) clean.note = r.note;
-          const groups = Array.isArray(r.groups) ? r.groups.filter(g => typeof g === 'string' && g !== '') : [];
-          if (groups.length > 0) clean.groups = [...new Set(groups)];
+          const bad: string[] = [];
+          for (const [field, value] of Object.entries(record)) {
+            if (field === 'level' && Number.isInteger(value)) clean.level = value;
+            else if (field === 'note' && typeof value === 'string' && value) clean.note = value;
+            else if (field === 'groups' && Array.isArray(value)) {
+              const names = value.filter(name => typeof name === 'string' && name !== '');
+              if (names.length > 0) clean.groups = [...new Set(names)];
+              if (names.length < value.length) bad.push(field);
+            } else bad.push(field);
+          }
+          for (const field of bad)
+            this.logger.warn(`users.json 里 "${key}" 的 ${field} 写得不对，写坏的部分不载入，下次保存时不写回`);
           if (hasContent(clean)) next.set(key, clean);
         }
         for (const key of new Set([...dirtyAtStart, ...this.dirtyKeys.keys()])) {

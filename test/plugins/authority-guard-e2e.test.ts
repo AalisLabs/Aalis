@@ -17,13 +17,8 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 // ════════════════════════════════════════════════════════════
 // authority 执行守卫 —— 端到端（装上去之后真的拦不拦）
 //
-// 补的是一个实测确认的**假绿**：把 `plugin-authority/src/index.ts` 里整个守卫闭包
-// 改成 `return null`（即全部 fail-open），全量 1188 个测试照样全绿；把
-// `authority-manager.ts` 的 `userId === 'console'` owner 快速通道删掉，同样全绿。
-//
-// 原因是覆盖面的形状：`authorize()` 有密集单测，但**把它接到 commands/tools 上的那段闭包
-// 零断言**。单测证明的是「裁决函数算得对」，不是「裁决函数真的被挂上去了」——
-// 而历史上出事的恰恰是后者（挂错轴、挂漏路径、被 skipConfirm 整块绕过）。
+// `authorize()` 有密集单测，单测证明的是「裁决函数算得对」，不是「裁决函数真的被挂上去了」：
+// 守卫闭包整个放行、本机控制台的 owner 快速通道被删，单测都看不出来。
 //
 // 所以这里不测 authorize 的数学，只测接线事实：
 //   1. 门槛 2 的指令对匿名用户真的执行不到

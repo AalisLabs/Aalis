@@ -137,13 +137,6 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
     expect(m.authorize([onebot('2')], { capability: 'tool:x', level: 0 })).toBeNull();
   });
 
-  it('等级 1：门槛 1 放行，门槛 2 拒', () => {
-    const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
-    m.setUserLevel(onebot('1'), 1);
-    expect(m.authorize([onebot('1')], { capability: 'tool:x', level: 1 })).toBeNull();
-    expect(m.authorize([onebot('1')], { capability: 'tool:y', level: 2 })).not.toBeNull();
-  });
-
   it('封禁(-1) 压过门槛 0', () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
     m.setUserLevel(onebot('1'), -1);

@@ -83,7 +83,6 @@ export default defineLocale<Source>()({
   pageTitle: 'Permissions',
   setLevel: 'Set level',
   level: 'Level',
-  userLevelSet: 'Set the level of {who} to {level}',
   addUser: 'Add user',
   deleteUser: 'Delete record',
   userDeleted: 'Deleted the record of {who}',
@@ -98,6 +97,8 @@ export default defineLocale<Source>()({
   noOperations: '{plugin} has no registered commands or tools',
   groupLevelReset:
     "The thresholds of {count, plural, one {# operation} other {# operations}} of {plugin} follow the plugin's declaration again",
+  groupLevelHeld:
+    "Removed the thresholds set on the {count, plural, one {# operation} other {# operations}} of {plugin}; {held, plural, one {# of them still follows} other {# of them still follow}} an override without hash, not the plugin's declaration",
   groupLevelSet: 'Set the threshold of {count, plural, one {# operation} other {# operations}} of {plugin} to {level}',
   noOperation: 'No operation {capability}',
   deny: 'Deny',

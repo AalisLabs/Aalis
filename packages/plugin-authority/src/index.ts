@@ -21,7 +21,7 @@ import {
 } from '@aalis/core';
 import { isUnsafeConfigKey, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { onePerson } from '@aalis/schema-message';
+import { onePerson, sameIdentity } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
 import { identityOfKey, isGrantEntry, isGroupName, originKind } from './authority-model.js';
 import { t } from './texts.js';
@@ -438,10 +438,11 @@ type PageDeps = Pick<Caps, 'webui' | 'commands' | 'tools' | 'sessionSettings' | 
   manager: AuthorityManager;
 };
 
-/** 两个身份是同一个账号：平台与用户 ID 都相同 */
-function sameIdentity(a: UserIdentity, b: UserIdentity): boolean {
-  return a.platform === b.platform && a.userId === b.userId;
-}
+/** 表单里填的身份：两项都去掉首尾的空白（从聊天软件复制的账号常带着），带着空白的对不上任何人 */
+const identityInput = ({ platform, userId }: UserIdentity): UserIdentity => ({
+  platform: platform.trim(),
+  userId: userId.trim(),
+});
 
 /** 表格里的身份写成「平台:用户 ID」，按第一个冒号拆回 */
 function identityOf(key: string): UserIdentity {
@@ -729,9 +730,11 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         inScope: thresholdInput(input.inScope),
         confirm: input.confirm ? input.confirm === 'yes' : undefined,
       };
-      const reset = Object.values(values).every(value => value === undefined);
-      // 回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖，没有的按插件的声明
-      const base = op.byName === undefined ? op.policy : manager.policyOf(op.byName, op.policy);
+      // 回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖，没有这条覆盖的按插件的声明
+      const { byName } = op;
+      const shared = byName !== undefined && Object.hasOwn(overrides(), byName);
+      const base = shared ? manager.policyOf(byName, op.policy) : op.policy;
+      const reset = !shared && Object.values(values).every(value => value === undefined);
       const after: OperationPolicy = {
         level: values.level ?? base.level,
         inScope: values.inScope ?? base.inScope,
@@ -783,7 +786,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         handler: ({ rowKey, input }) =>
           saveUser(
             () => manager.setUserLevel(identityOf(rowKey), input.level),
-            t('userLevelSet', { who: rowKey, level: input.level }),
+            t('levelSet', { target: rowKey, level: input.level }),
           ),
       },
       addUser: {
@@ -793,11 +796,13 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
           ...IDENTITY_INPUT,
           level: { type: 'number', label: t('level'), integer: true, required: true, description: LEVEL_DESCRIPTION },
         },
-        handler: ({ input }) =>
-          saveUser(
-            () => manager.setUserLevel({ platform: input.platform, userId: input.userId }, input.level),
-            t('userLevelSet', { who: `${input.platform}:${input.userId}`, level: input.level }),
-          ),
+        handler({ input }) {
+          const user = identityInput(input);
+          return saveUser(
+            () => manager.setUserLevel(user, input.level),
+            t('levelSet', { target: `${user.platform}:${user.userId}`, level: input.level }),
+          );
+        },
       },
       setUserGroups: {
         label: t('setUserGroups'),
@@ -872,8 +877,8 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         effect: 'write',
         input: IDENTITY_INPUT,
         handler({ input }) {
-          const owner = { platform: input.platform, userId: input.userId };
-          const who = `${input.platform}:${input.userId}`;
+          const owner = identityInput(input);
+          const who = `${owner.platform}:${owner.userId}`;
           if (owners().some(o => sameIdentity(o, owner))) throw new TextError(t('alreadyOwner', { who }));
           return saveConfig(() => config.set('owners', [...owners(), owner]), t('ownerAdded', { who }));
         },
@@ -906,12 +911,17 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
           if (group.length === 0) throw new TextError(t('noOperations', { plugin: rowKey }));
           const counts = { plugin: rowKey, count: group.length };
           const level = thresholdInput(input.level);
+          // 门槛另有不带 hash 的覆盖管着的几项：留空之后按那条覆盖，不是插件的声明
+          const set = overrides();
+          const held = group.filter(({ byName }) => byName !== undefined && set[byName]?.level !== undefined).length;
           return setOverrides(
             group.map(op => op.capability),
             { level },
-            level === undefined
-              ? t('groupLevelReset', counts)
-              : t('groupLevelSet', { ...counts, level: thresholdText(level) }),
+            level !== undefined
+              ? t('groupLevelSet', { ...counts, level: thresholdText(level) })
+              : held > 0
+                ? t('groupLevelHeld', { ...counts, held })
+                : t('groupLevelReset', counts),
           );
         },
       },

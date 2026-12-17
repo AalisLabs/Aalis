@@ -2,9 +2,6 @@
  * 用户身份标识工具函数
  *
  * 统一 userId / nickname 的使用模式，避免各插件实现不一致。
- *
- * 由 schema-message 提供（cleanup-9 从 core 迁出——core 不应知晓
- * IM 平台层的「发送者」「昵称」「OpenAI Message.name 字段」等概念）。
  */
 
 /**
@@ -20,6 +17,14 @@ export function parseIdentityKey(key: string): { platform: string; userId: strin
   const sep = key.indexOf(':');
   if (sep < 0) return undefined;
   return { platform: key.slice(0, sep), userId: key.slice(sep + 1) };
+}
+
+/** 两个身份是不是同一个人：平台与账号都相同。一个人的几个账号按字面算几个人 */
+export function sameIdentity(
+  a: { platform: string; userId: string },
+  b: { platform: string; userId: string },
+): boolean {
+  return a.platform === b.platform && a.userId === b.userId;
 }
 
 /**

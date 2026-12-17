@@ -15,7 +15,6 @@
     "packages/plugin-adapter-onebot/src/types.ts": ["exports", "types"],
     "packages/plugin-adapter-onebot/src/forward.ts": ["types"],
     "packages/plugin-adapter-onebot/src/forward-expand.ts": ["types"],
-    "packages/plugin-authority/src/user-store.ts": ["types"],
     "packages/plugin-user-relation/src/extractor.ts": ["exports", "types"],
     "packages/plugin-user-relation/src/service.ts": ["types"]
   }

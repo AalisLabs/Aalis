@@ -338,10 +338,12 @@ function isDialogue(message: Message): boolean;
 ```ts
 function identityKey(platform: string, userId: string): string;
 function parseIdentityKey(key: string): { platform: string; userId: string } | undefined;
+function sameIdentity(a: { platform: string; userId: string }, b: { platform: string; userId: string }): boolean;
 ```
 
 - `identityKey`：一个人的身份键 `<平台>:<账号>`。按人存的数据以它为键：用户画像、关系图的人物（节点 id、边的端点与存储键）、第三方账号的绑定。平台名按约定不含冒号，账号可以含冒号。
 - `parseIdentityKey`：按第一个冒号拆回平台与账号，账号里的冒号留在账号里；不带冒号的不是身份键，返回 `undefined`。
+- `sameIdentity`：两个身份是不是同一个人，平台与账号都相同才是；一个人的几个账号按字面算几个人。判主人、名单去重、认撤卡与停一轮的人都用它。
 
 ## 实现者
 

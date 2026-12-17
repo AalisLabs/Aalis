@@ -55,9 +55,12 @@ const WORDS = { approve: 'wordApprove', 'approve-turn': 'wordApproveTurn' } as c
 /** 正文里对她的各个 @（AT_SELF_PATTERN）：在哪个位置都不算应答的正文 */
 const AT_SELF = new RegExp(AT_SELF_PATTERN.source, 'g');
 
-/** 一项事实：清洗并截断，截掉的写明省略了多少字 */
+/**
+ * 一项事实：续行缩进两格（同 paramsForCard），由模型写的值里的换行冒充不了卡上别的行，顶格的行都是卡自己写的；再清洗并截断，
+ * 截掉的写明省略了多少字
+ */
 function fact(value: string): string | TextRef {
-  const { head, omitted, tail } = clipForCard(value, FACT_LIMIT);
+  const { head, omitted, tail } = clipForCard(value.replaceAll('\n', '\n  '), FACT_LIMIT);
   return omitted === 0 ? head : t('clipped', { head, count: omitted, tail });
 }
 
@@ -73,7 +76,7 @@ function whoCanApprove(approver: Approval['approver']): TextRef {
 }
 
 /**
- * 审批消息：工具，要什么人批，原因，申请的项，命令、目录、文件、改动、参数各起一行（多行的按原文换行，参数一项一行），再写还剩
+ * 审批消息：工具，要什么人批，原因，申请的项，命令、目录、文件、改动、参数各起一行（多行的按原文换行、续行缩进，参数一项一行），再写还剩
  * 几秒与怎么回：群里引用本卡或 @ 她，私聊里直接回，别的话按拒绝；卡上有「这一轮都批」的另起一行写它的回法。原因与申请的项由模型
  * 写，压成一行再清洗截断。剩几秒按审批的到期时刻算，不足一秒按一秒，墙钟已过到期时刻、等待的计时器还没到时也写一秒
  */
@@ -215,13 +218,13 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
       if (!address) return;
       const entry: Shown = { approval, address };
       shown.set(approval.id, entry);
-      push(entry).catch(err => logger.use.warn('聊天审批推送审批出错:', err));
+      void push(entry);
     },
     settled: (approvalId, { state, source }) => {
       const entry = shown.get(approvalId);
       shown.delete(approvalId);
       // 只给送达过的、只在过期与撤销时说一句：在这里回的与在别处处理的，回合自己的回复会说明结果；撤销的（回合被停下、会话
-      // 被删、/clear）那一轮不一定有回复。要的人自己批不了却回了同意的，另说一句这次已拒绝、要谁批
+      // 被删、/clear）那一轮不一定有回复。要的人自己批不了却回了同意的，另说一句这张已按拒绝结算、要做就让她再申请、新卡要谁批
       if (!entry?.delivered) return;
       const { approval, address } = entry;
       if (source === 'unqualified')

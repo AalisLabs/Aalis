@@ -45,11 +45,7 @@ function normalizeClearTypes(
   known: readonly ClearTypeContribution[],
   prefix: string,
 ): string[] | undefined {
-  const values = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
-  const types = values
-    .flatMap(v => String(v).split(','))
-    .map(v => v.trim())
-    .filter(Boolean);
+  const types = (raw ?? []) as string[];
   if (types.length === 0 || types.includes('all')) return undefined;
   const unknown = types.find(type => !known.some(k => k.id === type));
   if (unknown) {
@@ -223,7 +219,7 @@ function registerCommands({
     const { message } = data;
     const injected = message.source !== undefined;
     // 意图确认的回复与指令同用去掉两端对她的 @ 的这一份
-    const content = message.content ?? '';
+    const { content } = message;
     const text = withoutEdgeMentions(content);
     const pending = injected ? undefined : intents.get(intentKey(message));
     if (pending) {
@@ -238,7 +234,7 @@ function registerCommands({
 
     // 解析到 "<prefix>foo" 但没有任何插件注册过该指令 → 当作普通消息处理
     // （归档、trigger、agent 等下游相位继续工作），避免对错字/打字噪音回显"未知指令"。
-    if (!registry.hasMatch(parsed.name, parsed.args)) return next();
+    if (!registry.hasMatch(parsed.name)) return next();
     // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
     const queued = !registry.immediate(parsed.name, parsed.args);
     if (queued && !(await data.preceding())) return;
@@ -394,23 +390,13 @@ function registerCommands({
           // 不复用预检取到的实例，免得清到已下线的旧后端
           if (!memory.present) throw new TextError(t('memoryGone'));
           const memoryService = memory.use;
-          if (isGlobal) {
-            await memoryService.clearAll();
-            clearData.results.push({
-              source: 'memory',
-              type: 'context',
-              success: true,
-              message: t('historyClearedAll'),
-            });
-          } else {
-            await memoryService.clearSession(cmdCtx.sessionId);
-            clearData.results.push({
-              source: 'memory',
-              type: 'context',
-              success: true,
-              message: t('historyClearedSession'),
-            });
-          }
+          await (isGlobal ? memoryService.clearAll() : memoryService.clearSession(cmdCtx.sessionId));
+          clearData.results.push({
+            source: 'memory',
+            type: 'context',
+            success: true,
+            message: t(isGlobal ? 'historyClearedAll' : 'historyClearedSession'),
+          });
         } catch (err) {
           clearData.results.push({
             source: 'memory',
@@ -459,7 +445,8 @@ function registerCommands({
 
   commands.use
     // 清空**当前会话**的记忆；确认挡住提示词注入触发的误清（需真人回一句）。例外：执行身份都是 owner 的账号的定时任务里的指令
-    // 免确认（skipConfirm），被注入的模型在 owner 的一轮里建这样一条任务，到点的 /clear 不问就执行（安全模型「注入的文字不执行指令」）
+    // 免确认（skipConfirm）。经指令解析的定时任务只有内容由人写下的（配置文件里的、计划任务页保存的）；模型经 scheduler_create_job
+    // 建的不声明 ownerApproved，到点的 /clear 当普通消息交给她、不执行（安全模型「注入的文字不执行指令」）
     .command('clear', t('clearDescription'), { policy: { level: 1, confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)
     .example('/clear')

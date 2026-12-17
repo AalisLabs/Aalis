@@ -83,6 +83,7 @@ import {
   onePerson,
   placeOf,
   recordedStamps,
+  sameIdentity,
   settledBefore,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -2580,9 +2581,7 @@ function run(caps: Caps): void {
   const commanderOf = (people: TurnPeople, inputs: readonly IncomingMessage[]) => {
     const by = onePerson(people);
     if (!by) return undefined;
-    const spoke = inputs.some(input =>
-      peopleOf(input).some(who => who.platform === by.platform && who.userId === by.userId),
-    );
+    const spoke = inputs.some(input => peopleOf(input).some(who => sameIdentity(who, by)));
     return spoke || (caps.authority.present && caps.authority.use.isOwner(by.platform, by.userId)) ? by : undefined;
   };
 

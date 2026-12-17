@@ -11,13 +11,13 @@
 - 工具数据结构（`RegisteredTool` / `ToolGroupInfo` / `ToolSummary`），可转后台的执行器参数名判据 `takenBackgroundParams`
 - 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的人
 - 工具执行通知（`ToolExecuteMessage`）与执行中的流式输出（`ToolOutputMessage`）
-- 工具结果的结局：`integerIn`、`exitCodeOf`、`toolFailed`
+- 工具结果的结局：`integerIn`、`exitCodeOf`、`toolFailed`；不可信内容的包法 `wrapUntrustedContent`
 - 服务接口 `ToolService`、描述符 `tools`、绑定接口 `BoundTools`、`withToolGroups`
 - 后台任务登记：`BackgroundTask`、`BackgroundTaskService`、描述符 `backgroundTasks`；结束通知的种类 `BACKGROUND_TASK_NOTICE` 与事实 `BackgroundTaskNoticeFacts`
 - 申请参数名 `APPROVAL_PARAM`（`'_approval'`，见下文「申请参数」）
 - 向 `EventMap` 注入 `'tool:execute'`、`'tool:output'` 与 `'background:changed'`
 
-**注**：runtime 工具函数不在本契约包（见 `packages/api-tools/src/index.ts` 里的注释）：取不可信网址时的目标判定在网络服务（`@aalis/api-network` 的 `fetchUntrusted`）；工具输入路径解析在 `@aalis/api-storage`。本包只保留契约：类型、描述符与登记门面，以及契约里约定的判据（工具结果的结局、执行器参数名）。
+**注**：取不可信网址时的目标判定在网络服务（`@aalis/api-network` 的 `fetchUntrusted`）；工具输入路径解析在 `@aalis/api-storage`。本包的函数只有契约里约定的判据与写法：工具结果的结局、执行器参数名、不可信内容的包法。
 
 ## 服务接口
 

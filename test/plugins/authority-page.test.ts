@@ -231,7 +231,9 @@ describe('用户', () => {
       { identity: 'onebot:123', level: 1, memberOf: '', groups: [], note: '' },
     ]);
     const before = pages.invalidations.length;
-    expect(await act('setUserLevel', { rowKey: 'onebot:123', input: { level: 2 } })).toBe('onebot:123 的等级已设为 2');
+    expect(await act('setUserLevel', { rowKey: 'onebot:123', input: { level: 2 } })).toBe(
+      '已把 onebot:123 的等级设为 2',
+    );
     expect(canRestricted(manager, 'onebot', '123', 'tool:shell.exec')).toBe(true);
     expect(pages.invalidations.slice(before)).toContainEqual({
       instance: '@aalis/plugin-authority',
@@ -242,11 +244,26 @@ describe('用户', () => {
   it('加用户：平台、用户 ID 与等级都要填，等级要是整数', async () => {
     const { manager, act } = await boot();
     expect(await act('addUser', { input: { platform: 'onebot', userId: 'a', level: -1 } })).toBe(
-      'onebot:a 的等级已设为 -1',
+      '已把 onebot:a 的等级设为 -1',
     );
     expect(manager.listUsers().find(u => u.userId === 'a')?.level).toBe(-1);
     await expect(act('addUser', { input: { platform: 'onebot', userId: 'b', level: 1.5 } })).rejects.toThrow(/^400/);
     await expect(act('addUser', { input: { platform: 'onebot', level: 1 } })).rejects.toThrow(/^400/);
+  });
+
+  it('加用户与加 owner 去掉平台与用户 ID 首尾的空白：记在这个人名下，封禁与 owner 都生效', async () => {
+    const { manager, act, config } = await boot();
+    expect(await act('addUser', { input: { platform: ' onebot', userId: '12345 ', level: -1 } })).toBe(
+      '已把 onebot:12345 的等级设为 -1',
+    );
+    expect(
+      manager.authorize([{ platform: 'onebot', userId: '12345' }], { capability: 'tool:x', level: 0 }),
+    ).not.toBeNull();
+    expect(await act('addOwner', { input: { platform: 'onebot ', userId: '\t678' } })).toBe(
+      '已把 onebot:678 加为 owner',
+    );
+    expect(config.get('owners')).toEqual([{ platform: 'onebot', userId: '678' }]);
+    expect(manager.isOwner('onebot', '678')).toBe(true);
   });
 
   it('删除记录：整条记录删掉', async () => {

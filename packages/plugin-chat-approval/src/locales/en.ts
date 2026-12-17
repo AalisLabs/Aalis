@@ -24,9 +24,9 @@ export default defineLocale<Source>()({
   wordApprove: 'approve',
   wordApproveTurn: 'approve turn',
   unqualifiedOwner:
-    'The requester cannot approve this, so it has been denied. It needs the owner: the owner can approve it in the web UI, or reply "approve" to the card here.',
+    'The requester cannot approve this, so it has been denied and this card can no longer be approved. To do it, ask me to request it again; the owner approves the new card.',
   unqualifiedLevel:
-    'The requester cannot approve this, so it has been denied. It needs someone at level {level, number} or above to reply "approve" to the card.',
+    'The requester cannot approve this, so it has been denied and this card can no longer be approved. To do it, ask me to request it again; someone at level {level, number} or above approves the new card.',
   expired: 'The approval card for {tool} has expired, so it was not run.',
   cancelled: 'The approval for {tool} has been cancelled.',
   closed: 'The approval for {tool} can no longer be answered here.',

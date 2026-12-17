@@ -291,9 +291,7 @@ describe('commands 门面 — hot-forward + 换人重挂', () => {
 
 // ─────────────────────────────────────────────────────────────
 // 「只摘自己那一层」这条语义在上面那个 Map<name, 一条> 的桩上是测不出来的 —— 它忽略
-// unregister 的第二个实参。实测把 makeBuilder 的 `svc.unregister(name, meta.pluginName)`
-// 改回单参，整仓用例无一变红、tsc 也不红（少传参数是类型兼容的）。而真改回去，
-// CommandRegistry 会 `stack.splice(0)` 把同名指令的全部声明连根删除。故这里换用真注册表。
+// unregister 的第二个实参。故这里换用真注册表。
 describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegistry）', () => {
   const mkLogger = () => {
     const l = { warn() {}, debug() {}, info() {}, error() {}, child: () => mkLogger() };

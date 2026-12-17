@@ -155,6 +155,47 @@ describe('权限页「操作门槛」', () => {
     expect(rowB.effective).toMatch(/^3；要确认；.*tool:same/);
   });
 
+  it('不带 hash 的覆盖管着这一行时，全留空的回执写此后的生效声明，不说已恢复插件的声明', async () => {
+    const { act, config, manager, run } = await boot(
+      { authorityOverrides: { 'tool:same': { level: 1 }, [`tool:${ALIAS_B}`]: { level: 3 } } },
+      { level: 'owner', confirm: false },
+    );
+    manager.setUserLevel(ALICE, 1);
+    expect(await act('setToolPolicy', { rowKey: `tool:${ALIAS_B}`, input: {} })).toBe(`tool:${ALIAS_B} 现在是：1`);
+    expect(config.get('authorityOverrides')).toEqual({ 'tool:same': { level: 1 } });
+    expect(await run(ALIAS_B)).toBe(`来自 ${B}`);
+  });
+
+  it('整组留空：有不带 hash 的门槛覆盖管着的写明几项仍按它；那条覆盖没改门槛的照写已恢复', async () => {
+    const held = await boot({ authorityOverrides: { 'tool:same': { level: 1 } } }, { level: 'owner', confirm: false });
+    await held.app.plugins.register(
+      definePlugin({
+        name: 'zz-c',
+        uses: { tools },
+        apply({ tools }) {
+          for (const name of ['same', 'other']) {
+            tools.use.register({
+              policy: { level: 'owner', confirm: false },
+              definition: {
+                type: 'function',
+                function: { name, description: name, parameters: { type: 'object', properties: {} } },
+              },
+              handler: async () => name,
+            });
+          }
+        },
+      }),
+      {},
+    );
+    expect(await held.act('setGroupLevel', { rowKey: 'zz-c', input: {} })).toBe(
+      '已去掉 zz-c 的 2 项操作各自设的门槛；其中 1 项仍按不带 hash 的覆盖，没有恢复插件的声明',
+    );
+    const confirmOnly = await boot({ authorityOverrides: { 'tool:same': { confirm: true } } });
+    expect(await confirmOnly.act('setGroupLevel', { rowKey: B, input: {} })).toBe(
+      `${B} 的 1 项操作的门槛已恢复插件的声明`,
+    );
+  });
+
   it('卸掉排前的一家后，页面存的 alias 键不落到另一家头上', async () => {
     const { app, act, manager, run } = await boot();
     manager.setUserLevel(ALICE, 1);

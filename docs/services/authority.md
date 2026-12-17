@@ -10,110 +10,7 @@
 
 ## 2. 契约（@aalis/api-authority）
 
-### 2.1 权限声明
-
-```ts
-// packages/api-authority/src/index.ts
-export type Threshold = number | 'owner';  // 门槛：等级（整数），或只有 owner
-export interface OperationPolicy {
-  level: Threshold;     // 普通门槛
-  inScope?: Threshold;  // 范围内门槛：只给动作可能落在某个范围（档位给的本机范围、别的会话的范围）里的工具，这次碰的全部在范围内时改用它
-  confirm: boolean;     // 要不要确认：不在范围外的那一次看它，范围外一律要确认
-}
-export const UNDECLARED_POLICY: OperationPolicy; // { level: 'owner', confirm: true }：没写声明的操作按它
-export function thresholdRank(threshold: Threshold): number; // 比高低用：只有 owner 为正无穷
-```
-
-- 轴 A（授权 / 等级）：门槛决定谁能用。范围内门槛在判定这次动作在范围内时改用，判定不在时按普通门槛。有范围内门槛的声明是两行：
-  范围内 `inScope` 加 `confirm`，范围外 `level` 加一律要确认。
-- 轴 B（确认 / HITL）：`confirm` 是否需要「人确认这一步」，与等级正交，**owner 也生效**（防会话内提示注入借权静默调用高危）；
-  确认是操作的属性，不分人。
-
-工具的声明写在 `RegisteredTool.policy`，指令的写在 `CommandMeta.policy`（`CommandPolicy`，没有范围内门槛）。各项 owner
-都能在 `authorityOverrides` 里逐个改。
-
-### 2.2 服务接口 `AuthorityService`
-
-`packages/api-authority/src/index.ts`：
-
-```ts
-export interface AuthorityService {
-  // 是否 owner（owners 配置命中 → 拥有 `*`）
-  isOwner(platform: string, userId?: string): boolean;
-
-  // owner 在这个平台登记的账号：配置 owners 里这个平台的第一个，没有时为 undefined；本机控制台身份不算
-  ownerOn(platform: string): UserIdentity | undefined;
-
-  // 统一权限闸（轴 A）。返回 null 放行；否则为拒绝原因，可以是文字对象：给人看的经出口渲染，给模型的取 toSource。
-  // 名单里每个人各自按 deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > level >= 门槛 > 所属权限组覆盖 判，
-  // 人人都过才放行；空名单按一个查不到记录的人（0 级、没有组、不是 owner）。等级与组每次判时现查
-  authorize(people: TurnPeople, request: AuthorizeRequest): string | TextRef | null;
-
-  // 名单里每个人的等级都够这个门槛：owner 恒过、封禁恒不过，空名单按 0 级，不看能力、权限组与硬禁；给按层固定的门槛用
-  //（会话设置的层）。meetsLevel(people, 'owner') 即这一轮的人都是 owner 的账号
-  meetsLevel(people: TurnPeople, threshold: Threshold): boolean;
-
-  // 读一次 owner 的覆盖，交回按这一份查生效声明的函数：插件的声明叠上覆盖（带 hash 的那条压过不带的），执行守卫判门槛与确认按
-  // 同一种叠法。工具执行器每次取声明取一个，据它定交给模型的声明里补不补申请参数。交回的是调用这一刻的快照，配置改了要重新取
-  policies(): (capability: CapabilityId, declared: OperationPolicy, alias: CapabilityId) => OperationPolicy;
-}
-```
-
-关键入参类型：
-
-```ts
-// packages/api-authority/src/index.ts
-interface AuthorizeRequest { capability: CapabilityId; alias?: CapabilityId; level: Threshold; toolGroups?: readonly string[]; } // level 是声明的普通门槛（会话设置项是字段声明的门槛）；alias 是只指一条登记的写法，不给时判这个名字登记着的每一条
-interface UserIdentity { platform: string; userId: string; } // 一个人
-type TurnPeople = readonly UserIdentity[]; // 这一轮的人：按先后排、去掉重复的，账号不为空串；空列表即没有人。不带等级
-```
-
-`CapabilityId` 是 `string`，按惯例为 `<type>:<name>`，如 `tool:exec`、`command:shutdown`（守卫处由 `${g.type}:${g.name}` 拼装，见 `packages/plugin-authority/src/index.ts`）。
-
-### 2.3 执行守卫契约（跨切面）
-
-`commands` / `tools` 服务不直接依赖 authority；它们暴露 `setExecutionGuard()`，由 authority 注入一个守卫函数：
-
-```ts
-// packages/api-authority/src/index.ts   守卫上下文（执行前最小信息）
-interface ExecutionGuardContext {
-  name; type: 'command'|'tool';
-  policy: OperationPolicy;           // 权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 的覆盖由守卫叠上
-  sessionId; platform; args?;
-  people: TurnPeople;                // 这一轮的人（入站回合里由 api-authority 的 originTurnOf 拼）：按它裁决，每次判时现查；指令一路是发出者
-  toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 tool-group: 条目按它覆盖
-  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：硬禁、封禁与门槛照判；门槛够了、这一轮的人都是 owner 的账号时跳过确认
-  turnId?; callId?;                  // 工具调用所在回合与这次调用的 id（agent 工具循环填写）
-  inbound?: InboundTurn;             // { source?, fromTurn?, messageId? }：调用所在的入站回合，判发起类别用
-  confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
-  signal?: AbortSignal;              // 回合中止信号：等审批期间中止即撤销
-  reason?: string;                   // 调用里写的原因（工具参数 _approval 的 reason，执行器取出）：出审批卡要它
-  request?: Readonly<Record<string, unknown>>; // 调用里写的出沙箱申请（_approval 的 request）：没写原因时回的写法照它填
-  judgments?: readonly Judgment[];    // 声明了 touches 的工具这次要碰的全部目标各自的判定（工具调用上下文的 approveFor 交来）：对别的会话做的事，或碰本机
-}
-// 放行 { ok: true }；拦截 { ok: false, reason }
-type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
-// 一个目标的判定（对别的会话做的一件事，或碰本机的一个目标）：放行的带在不在范围内，归人所有的东西（如定时任务）带主人（一个或几个人），
-// 要 owner 批的带 ask；判不出或不可申请的拒绝。withinScope(people, 判定) 答对这一轮的人在不在范围内（有主人的，要这一轮的人都在主人里）
-type Judgment =
-  | { ok: true; inRange: boolean; holders?: readonly [UserIdentity, ...UserIdentity[]]; ask?: string | TextRef }
-  | { ok: false; reason: string | TextRef };
-```
-
-`judgments` 只在声明了 `touches` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数做之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要碰的全部对这一轮的人在范围内（`withinScope`）时按范围内门槛（没写的按普通门槛）与 `confirm`，否则按普通门槛、一律要确认；有带 `ask` 的只有 owner 能批，卡上写申请的项。
-
-没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，声明了 `touches` 的工具交来的判定里有对这一轮的人在范围外的或要问的也拒（它们要人批），其余照常执行。
-
-### 2.4 配置字段（declaration merging 注入 `ConfigDocument`）
-
-`packages/api-authority/src/index.ts` 把 authority 域业务字段注入 `@aalis/core` 的 `ConfigDocument`（配置文档契约本身不知道任何权限语义）。这些字段位于配置文档顶层，参考实现经 `host-config` 服务读取，改动后以 `save()` 落盘：
-
-| 字段 | 含义 |
-|---|---|
-| `owners?: UserIdentity[]` | owner 列表，owner = `*`，拥有一切；写坏的项不算 |
-| `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过**；写坏的项不算 |
-| `authorityOverrides?: Record<string, Partial<OperationPolicy>>` | owner 逐条改操作的权限声明（键 `type:name`，含 `setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，没写的项照声明，写坏的项不算；不分人，对所有会话生效 |
-| `authorityGroups?: Record<string, string[]>` | 权限组：组名 → 放行条目（`tool:…`、`command:…` 可带通配，`tool-group:<分组名>`）；只加放行，硬禁与封禁照旧先拒。成员记在参考实现的 users.json 里 |
+权限声明、服务接口 `AuthorityService`、执行守卫的上下文与判定、注入配置文档的字段见 [api-authority](../api/api-authority.md)，本篇不再重列。
 
 ## 3. 谁提供 / 谁消费
 
@@ -224,7 +121,8 @@ export default definePlugin({
       const level = g.judgments !== undefined && !out ? (g.policy.inScope ?? g.policy.level) : g.policy.level;
       const confirm = out || g.policy.confirm;
       // 按等级裁决这一轮的人
-      const denied = impl.authorize(g.people, { capability, level, toolGroups: g.toolGroups });
+      // 带上只指这一条登记的写法：不带时按这个名字登记着的每一条判，同名的另一条被收紧时这一条也过不了
+      const denied = impl.authorize(g.people, { capability, alias: `${g.type}:${g.alias}`, level, toolGroups: g.toolGroups });
       if (denied) return { ok: false, reason: denied };
       // 判定里有要问的（带 ask）同样要确认
       const asked = judgments.some(judgment => judgment.ok && judgment.ask !== undefined);
@@ -254,7 +152,8 @@ export default definePlugin({
 ```ts
 // 工具：RegisteredTool.policy，packages/api-tools/src/index.ts
 tools.use.register({
-  name: 'exec', /* ... */,
+  definition: { type: 'function', function: { name: 'exec' /* description、parameters */ } },
+  /* handler 等 */
   policy: { level: 'owner', inScope: 0, confirm: false }, // 普通门槛只有 owner，范围内门槛 0；要不要问由触及的判定定
   touches: ['local:exec', 'local:read', 'local:write', 'local:network'], // 碰的范围：处理函数交判定时才过守卫，权限页照它列出
 });

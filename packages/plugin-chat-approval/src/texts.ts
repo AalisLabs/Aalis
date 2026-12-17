@@ -24,8 +24,9 @@ const SOURCE = {
   wordApprove: '同意',
   wordApproveTurn: '这一轮都同意',
   unqualifiedOwner:
-    '要的人自己批不了这一张，这次已拒绝。要做这件事需要 owner 批准：owner 可以在网页上批，或在这里引用卡回复「同意」。',
-  unqualifiedLevel: '要的人自己批不了这一张，这次已拒绝。要做这件事需要 {level, number} 级以上的人引用卡回复「同意」。',
+    '要的人自己批不了这一张，这次已拒绝，这张不能再批。要做的话让我再申请一次，新的卡出来后由 owner 批。',
+  unqualifiedLevel:
+    '要的人自己批不了这一张，这次已拒绝，这张不能再批。要做的话让我再申请一次，新的卡出来后由 {level, number} 级以上的人批。',
   expired: '{tool} 的审批卡已过期，这次没有执行。',
   cancelled: '{tool} 的审批已撤销。',
   closed: '{tool} 的审批在这里不再受理。',

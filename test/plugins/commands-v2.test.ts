@@ -110,7 +110,7 @@ describe('commands v2 — 链式 builder', () => {
     expect(await r.execute('demo', input(['-g', 'alice']))).toBe(JSON.stringify({ greedy: 'alice' }));
   });
 
-  it('number 选项/参数收到非数字 → 清晰报错（旧实现静默传 NaN 给 handler）', async () => {
+  it('number 选项/参数收到非数字 → 清晰报错，不把 NaN 交给 handler', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('demo', '示例')
       .option('page', '-p <page:number>', { description: '页码' })
@@ -349,12 +349,8 @@ describe('余下原文的位置参数（raw）', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 同名指令：节点是**声明栈**，不是单值格子
-//
-// 旧实现每个名字只有一层，同名再注册就地清空并改写 pluginName。两条后果都实测过：
-//   A 注册 shutdown(restricted) → restricted
-//   B 同名重注册（不带 meta）    → public        ← 任何插件都能把权限闸降掉
-//   B 卸载                       → 整个节点消失   ← A 的指令一并没了且不会回来
+// 同名指令：节点是**声明栈**，不是单值格子：同名再注册压一层，不改写别人那一层；按原名执行的权限取各层最严，
+// 卸载只摘自己那一层
 // ════════════════════════════════════════════════════════════
 
 describe('同名指令（声明栈）', () => {
@@ -566,7 +562,7 @@ describe('分组节点回收', () => {
         r.getAll().map(c => c.name),
         '两级分组都该被回收',
       ).toEqual([]);
-      expect(r.hasMatch('relation', []), '不再吞掉 /relation').toBe(false);
+      expect(r.hasMatch('relation'), '不再吞掉 /relation').toBe(false);
     });
   });
 

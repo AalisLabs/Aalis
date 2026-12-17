@@ -1104,13 +1104,14 @@ export {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from './attachment-ref.js';
-// ----- 身份标识工具（cleanup-9 从 core 迁入） -----
+// ----- 身份标识工具 -----
 export {
   getMessageName,
   getSenderLabel,
   identityKey,
   parseIdentityKey,
   prefixSender,
+  sameIdentity,
   stripSenderPrefix,
 } from './identity.js';
 // ----- 入站消息的归档文本（归档与触发判定共用） -----
