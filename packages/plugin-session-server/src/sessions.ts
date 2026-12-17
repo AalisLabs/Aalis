@@ -101,6 +101,21 @@ const unsaved = ({ saveError }: { saveError?: unknown }) =>
 const talkedAt = (info: { lastTurn?: { endedAt: number }; createdAt: number }) =>
   info.lastTurn?.endedAt ?? info.createdAt;
 
+/** 会话在列表里的位置：状态的先后、从新到旧的时刻、id。翻页的游标就是上一页最后一条的位置，中途增删、换位的会话不影响其余的 */
+type Position = [rank: number, at: number, id: string];
+
+const comparePositions = (a: Position, b: Position) => a[0] - b[0] || b[1] - a[1] || compare(a[2], b[2]);
+
+function positionFrom(cursor: string): Position {
+  try {
+    const [rank, at, id] = JSON.parse(cursor) as unknown[];
+    if (Number.isFinite(rank) && Number.isFinite(at) && typeof id === 'string') return [rank, at, id] as Position;
+  } catch {
+    // 不是 JSON 数组的照坏的游标回
+  }
+  throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('badCursor', { cursor }));
+}
+
 /**
  * 搜索：名称、标题、id 包含查询串（不分大小写），或查询串是「平台:目标」——出生平台与聊天窗口的目标
  * （群号或对端账号），如 onebot:20001 命中 QQ 群 20001
@@ -378,9 +393,7 @@ export function createSessions(deps: SessionDeps) {
    * background 只列有后台工作的，归档与否都列；instance、platform 只列一组房间；from、to 按最后一次对话的时刻筛。
    */
   function list(params: SessionMethodParams<'sessions/list'>): SessionMethodResult<'sessions/list'> {
-    if (params.cursor !== undefined && !/^\d+$/.test(params.cursor)) {
-      throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('badCursor', { cursor: params.cursor }));
-    }
+    const after = params.cursor === undefined ? undefined : positionFrom(params.cursor);
     const parent = params.parentId === undefined ? undefined : requireSession(params.parentId);
     const archived = params.archived ?? false;
     let rows = (parent ? sm.getChildren(parent.id) : sm.listSessions({ parentId: null })).filter(
@@ -405,14 +418,16 @@ export function createSessions(deps: SessionDeps) {
       const at = OWNER_RANK.findIndex(status => s[status]);
       return at < 0 ? OWNER_RANK.length : at;
     };
-    if (archived) listed.sort((a, b) => talkedAt(b) - talkedAt(a));
-    else listed.sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
-
-    const offset = Number(params.cursor ?? 0);
-    const end = offset + (params.limit ?? PAGE_SIZE);
+    const positionOf = (s: SessionSummary): Position =>
+      archived ? [0, talkedAt(s), s.id] : [rank(s), s.updatedAt, s.id];
+    const rest = listed
+      .map(summary => ({ summary, at: positionOf(summary) }))
+      .filter(({ at }) => !after || comparePositions(at, after) > 0)
+      .sort((a, b) => comparePositions(a.at, b.at));
+    const page = rest.slice(0, params.limit ?? PAGE_SIZE);
     return {
-      sessions: listed.slice(offset, end),
-      nextCursor: end < listed.length ? String(end) : undefined,
+      sessions: page.map(row => row.summary),
+      nextCursor: page.length < rest.length ? JSON.stringify(page.at(-1)?.at) : undefined,
       groups: groups(),
       workspaces: workspaces(),
       ...(archived && !parent ? { dates: dateGroups() } : {}),

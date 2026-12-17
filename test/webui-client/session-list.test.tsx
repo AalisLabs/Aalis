@@ -220,61 +220,31 @@ describe('会话列表', () => {
     await vi.waitFor(() => expect(titles(list)).toEqual(['乙', '甲']));
   });
 
-  it('翻页取全；翻页途中来了推送就重取一遍', async () => {
-    const page = (n: number) => Array.from({ length: n }, (_, i) => summary(`s${i}`, { title: `会话${i}` }));
-    let pushDuringFirstPage = true;
+  it('翻页取全，每页只取一次。途中增删、归档、换位的会话按收到的增量补上', async () => {
+    const rows = Array.from({ length: 204 }, (_, i) => summary(`s${i}`, { title: `会话${i}`, updatedAt: 300 - i }));
+    const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
+    const push = (upserts: ReturnType<typeof summary>[], removes: string[] = []) =>
+      server().notify('sessions/changed', { ...meta, upserts, removes });
     app = await renderApp('/', {
       'sessions/list': p => {
-        if (p.section !== 'owner') return { sessions: [], groups: [], workspaces: [HOME_WORKSPACE] };
+        if (p.section !== 'owner') return { ...meta, sessions: [] };
         if (p.cursor === undefined) {
-          if (pushDuringFirstPage) {
-            pushDuringFirstPage = false;
-            FakeWebSocket.at('/session').notify('sessions/changed', {
-              upserts: [],
-              removes: ['s0'],
-              groups: [],
-              workspaces: [HOME_WORKSPACE],
-            });
-          }
-          return { sessions: page(200), nextCursor: '200', groups: [], workspaces: [HOME_WORKSPACE] };
+          push([summary('new', { title: '刚加入', updatedAt: 400 })], ['s0']);
+          return { ...meta, sessions: rows.slice(0, 200), nextCursor: '接着取' };
         }
-        return { sessions: [summary('last', { title: '最后一个' })], groups: [], workspaces: [HOME_WORKSPACE] };
+        push([
+          { ...rows[1], archived: true },
+          { ...rows[2], title: '改过', updatedAt: 1 },
+        ]);
+        return { ...meta, sessions: rows.slice(200) };
       },
     });
     const list = await within(section('工作区')).findByRole('list', { name: '默认工作区' });
-    await vi.waitFor(() => expect(titles(list)).toHaveLength(201));
-    const owner = listRequests().filter(p => p.section === 'owner');
-    expect(owner).toEqual([
+    expect(titles(list)).toEqual(['刚加入', ...rows.slice(3).map(row => row.title), '改过']);
+    expect(listRequests().filter(p => p.section === 'owner')).toEqual([
       { section: 'owner', limit: 200 },
-      { section: 'owner', limit: 200, cursor: '200' },
-      { section: 'owner', limit: 200 },
-      { section: 'owner', limit: 200, cursor: '200' },
+      { section: 'owner', limit: 200, cursor: '接着取' },
     ]);
-  });
-
-  it('翻页途中一直有推送时最多取三遍，最后一遍途中收到的推送补上', async () => {
-    const page = (n: number) => Array.from({ length: n }, (_, i) => summary(`s${i}`, { title: `会话${i}` }));
-    let round = 0;
-    app = await renderApp('/', {
-      'sessions/list': p => {
-        if (p.section !== 'owner') return { sessions: [], groups: [], workspaces: [HOME_WORKSPACE] };
-        if (p.cursor !== undefined)
-          return { sessions: [summary('last', { title: '最后一个' })], groups: [], workspaces: [HOME_WORKSPACE] };
-        round++;
-        const pushed = summary(`pushed-${round}`, { title: `推送${round}`, updatedAt: NOW });
-        FakeWebSocket.at('/session').notify('sessions/changed', {
-          upserts: [pushed],
-          removes: [],
-          groups: [],
-          workspaces: [HOME_WORKSPACE],
-        });
-        return { sessions: page(200), nextCursor: '200', groups: [], workspaces: [HOME_WORKSPACE] };
-      },
-    });
-    const list = await within(section('工作区')).findByRole('list', { name: '默认工作区' });
-    await vi.waitFor(() => expect(titles(list)).toHaveLength(202));
-    expect(titles(list)[0]).toBe('推送3');
-    expect(listRequests().filter(p => p.section === 'owner')).toHaveLength(6);
   });
 
   it('取不到时「查看日志」链到负责会话协议的实例的日志：此刻在提供它的，没人在提供时是包清单声明要提供它的；插件列表里都没有时不出现，不改链到别的实例', async () => {
@@ -2099,78 +2069,6 @@ describe('工作区', () => {
   });
 });
 
-const pagingRows = () =>
-  Array.from({ length: 204 }, (_, i) => summary(`s${i}`, { title: `会话${i}`, updatedAt: 300 - i }));
-
-it.each(['删除', '归档', '后移'])('三轮翻页都%s第一页的一项时，也列出始终在列表中的会话', async change => {
-  const rows = pagingRows();
-  let changes = 0;
-  app = await renderApp('/', {
-    'sessions/list': p => {
-      const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
-      if (p.section !== 'owner') return { ...meta, sessions: [] };
-      if (!p.cursor) return { ...meta, sessions: rows.slice(0, 200), nextCursor: '200' };
-      if (changes < 3) {
-        changes++;
-        const removed = rows.shift()!;
-        const moved = { ...removed, updatedAt: 3 - changes };
-        if (change === '后移') rows.push(moved);
-        server().notify('sessions/changed', {
-          ...meta,
-          removes: change === '删除' ? [removed.id] : [],
-          upserts: change === '归档' ? [{ ...removed, archived: true }] : change === '后移' ? [moved] : [],
-        });
-      }
-      return { ...meta, sessions: rows.slice(Number(p.cursor)) };
-    },
-  });
-  await screen.findByText('会话203');
-  expect(screen.getByText('会话202')).toBeTruthy();
-  expect(Boolean(screen.queryByText('会话2'))).toBe(change === '后移');
-  expect(changes).toBe(3);
-});
-
-it.each([
-  '补读前插入',
-  '补读后删除',
-  '补读前插入再删除',
-])('连续三轮翻页时删行，%s，始终在列的会话仍应显示', async change => {
-  const rows = pagingRows();
-  let changes = 0;
-  app = await renderApp('/', {
-    'sessions/list': p => {
-      const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
-      if (p.section !== 'owner') return { ...meta, sessions: [] };
-      if (p.cursor && (changes < 3 || (changes === 4 && change !== '补读前插入'))) {
-        changes++;
-        const removed = rows.shift();
-        server().notify('sessions/changed', { ...meta, removes: [removed?.id], upserts: [] });
-      } else if (!p.cursor && changes === 3) {
-        changes++;
-        if (change !== '补读后删除') {
-          const added = summary('new', { title: '刚加入', updatedAt: 400 });
-          rows.unshift(added);
-          server().notify('sessions/changed', { ...meta, removes: [], upserts: [added] });
-        } else {
-          server().notify('sessions/changed', { ...meta, removes: ['other'], upserts: [] });
-        }
-      }
-      const offset = Number(p.cursor ?? 0);
-      const end = offset + 200;
-      return { ...meta, sessions: rows.slice(offset, end), nextCursor: end < rows.length ? String(end) : undefined };
-    },
-  });
-  await screen.findByText('会话203');
-  // 三轮翻页后还要补读一次第二页。
-  expect(listRequests().filter(p => p.section === 'owner' && p.cursor === '200')).toHaveLength(4);
-  if (change === '补读前插入') expect(screen.getByText('刚加入')).toBeTruthy();
-  else {
-    expect(changes).toBe(5);
-    expect(screen.queryByText(change === '补读后删除' ? '会话3' : '刚加入')).toBeNull();
-  }
-  expect(screen.queryByText('会话202')?.textContent).toBe('会话202');
-});
-
 it('重连重取失败，在途删除仍生效，之后的增量保留重试入口', async () => {
   const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
   app = await renderApp('/', {});
@@ -2203,25 +2101,6 @@ it('保存中的会话名不能接受会被成功回执丢弃的新编辑', asyn
   expect(field.disabled).toBe(true);
   await act(async () => server().reply('session/rename', {}));
   expect(field.isConnected).toBe(false);
-});
-
-it('翻页期间同一行持续更新标题，排序没变时不反复补读页界', async () => {
-  const rows = pagingRows();
-  let reads = 0;
-  app = await renderApp('/', {
-    'sessions/list': p => {
-      const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
-      if (p.section !== 'owner') return { ...meta, sessions: [] };
-      reads++;
-      if (reads > 8) throw new Error('重复读取未变化的页界');
-      server().notify('sessions/changed', { ...meta, removes: [], upserts: [{ ...rows[0], title: '最新进度' }] });
-      return p.cursor
-        ? { ...meta, sessions: rows.slice(200) }
-        : { ...meta, sessions: rows.slice(0, 200), nextCursor: '200' };
-    },
-  });
-  expect(screen.getByText('最新进度')).toBeTruthy();
-  expect(screen.getByText('会话203')).toBeTruthy();
 });
 
 it('两次归档的通知同时可见，连点顶部的撤销只应恢复该次归档', async () => {

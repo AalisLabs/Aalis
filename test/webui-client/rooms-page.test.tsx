@@ -125,29 +125,15 @@ describe('房间表', () => {
     expect(app.where()).toBe('/settings/session-defaults');
   });
 
-  it.each([
-    ['普通页', [], 1],
-    ['补页', [undefined, undefined, 'last'], 7],
-  ] as const)('取%s时离开房间表，迟到的结果不再带出下一页请求', async (_, nextCursors, count) => {
+  it('取数途中离开房间表，迟到的结果不再带出下一页请求', async () => {
     app = await renderApp(['/settings', '/rooms?instance=im-a'], {});
     const pages = () => server().frames.filter(f => f.method === 'sessions/list' && f.params?.instance === 'im-a');
-    const meta = { groups: GROUPS, workspaces: [HOME_WORKSPACE] };
-    const reply = async (sessions: typeof ROOMS, nextCursor?: string) => {
-      const id = pages().at(-1)?.id;
-      await act(async () => server().push({ jsonrpc: '2.0', id, result: { ...meta, sessions, nextCursor } }));
-    };
-    for (const [i, nextCursor] of nextCursors.entries()) {
-      const removed = room(`removed-${i}`, 'im-a');
-      await reply([removed], 'next');
-      act(() => server().notify('sessions/changed', { ...meta, upserts: [], removes: [removed.id] }));
-      await reply([ROOMS[0]], nextCursor);
-    }
-    expect(pages()).toHaveLength(count);
-    expect(pages().at(-1)?.params?.cursor).toBeUndefined();
+    expect(pages()).toHaveLength(1);
     app.back();
     await vi.waitFor(() => expect(app?.where()).toMatch(/^\/settings/));
-    await reply([ROOMS[1]], 'next');
-    expect(pages()).toHaveLength(count);
+    const result = { groups: GROUPS, workspaces: [HOME_WORKSPACE], sessions: [ROOMS[0]], nextCursor: 'next' };
+    await act(async () => server().push({ jsonrpc: '2.0', id: pages()[0].id, result }));
+    expect(pages()).toHaveLength(1);
   });
 
   it('还没记下实例的组按平台取', async () => {

@@ -535,7 +535,37 @@ describe('会话列表', () => {
     } while (cursor !== undefined);
     expect(pages).toBe(3);
     expect(titles).toEqual(['S4', 'S3', 'S2', 'S1', 'S0']);
-    expect((await c.fail('sessions/list', { cursor: 'abc' })).code).toBe(RPC_ERROR_CODES.invalidParams);
+    for (const bad of ['abc', '3', '[]', '[0,"1","a"]', '["0",1,"a"]', '[0,1,2]', '{}', 'null']) {
+      expect((await c.fail('sessions/list', { cursor: bad })).code, bad).toBe(RPC_ERROR_CODES.invalidParams);
+    }
+  });
+
+  it.each([false, true])('分页途中前面的会话删掉、挪走，后面没动过的一条不漏（archived：%s）', async archived => {
+    const { server, sm } = await setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      // 后四条在同一毫秒建档、归档
+      clock(1_000 + (i < 2 ? i : 2));
+      const { id } = await sm.createSession({ name: `S${i}` });
+      if (archived) await sm.updateSession(id, { status: 'archived' });
+      ids.push(id);
+    }
+    const c = client(server());
+    await c.init();
+    const first = await c.list({ archived, limit: 2 });
+    const seen = first.sessions.map(s => s.id);
+    await sm.deleteSession(seen[0]);
+    // 另一条离开原来的位置：没归档的改名后排到最前，归档的恢复出列
+    clock(9_000);
+    await sm.updateSession(seen[1], archived ? { status: 'active' } : { name: '改过' });
+    let cursor = first.nextCursor;
+    while (cursor !== undefined) {
+      const page = await c.list({ archived, limit: 1, cursor });
+      seen.push(...page.sessions.map(s => s.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen.toSorted()).toEqual(ids.toSorted());
+    expect(seen.slice(-2)).toEqual([ids[1], ids[0]]);
   });
 
   it('parentId 列出直接子会话，子会话归在根会话的区里、不进根列表；父会话不存在回 not-found', async () => {
@@ -689,7 +719,7 @@ describe('会话列表', () => {
       { section: 'rooms' as const },
       { query: '没有这个' },
       { from: day(1), to: day(0) },
-      { limit: 1, cursor: '3' },
+      { limit: 1, cursor: (await c.list({ archived: true, limit: 1 })).nextCursor },
     ]) {
       expect((await c.list({ archived: true, ...params })).dates, JSON.stringify(params)).toEqual(dates);
     }

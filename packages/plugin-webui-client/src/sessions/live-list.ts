@@ -29,8 +29,6 @@ type SessionListQuery =
 type Change = Localized<SessionNotificationParams<'sessions/changed'>>;
 
 const PAGE_LIMIT = 200;
-/** 翻页途中来了推送时，排在后面的行可能挪进已经取过的页而漏掉：重取，最多这么多遍 */
-const FETCH_ATTEMPTS = 3;
 
 function belongs(query: SessionListQuery, s: SessionSummary): boolean {
   if ('parentId' in query) return s.parentId === query.parentId && s.archived === query.archived;
@@ -109,68 +107,35 @@ export function useSessionList(query: SessionListQuery) {
     async function load(): Promise<void> {
       const mine = ++generation;
       const stale = () => disposed || mine !== generation;
-      for (let round = 1; ; round++) {
-        pending = [];
-        const fetched = new Map<string, SessionSummary>();
-        const merge = (sessions: readonly SessionSummary[]) => {
-          for (const s of sessions) fetched.set(s.id, s);
-        };
-        const cursors: Array<string | undefined> = [];
-        let page: Awaited<ReturnType<typeof fetchPage>>;
-        let processed = 0;
-        let cursor: string | undefined;
-        try {
-          do {
-            page = await fetchPage(cursor);
-            if (stale()) return;
-            // 最后一遍，已读行移出范围或向后挪时，后面的行可能跨页前移。按受影响的行数用已有游标
-            // 补读页界，补读途中收到的增量也要处理。只改标题等不影响排序的更新不需要补读。
-            while (round === FETCH_ATTEMPTS && pending.length > processed) {
-              let shifted = 0;
-              for (const change of pending.slice(processed)) {
-                for (const id of change.removes) if (fetched.has(id)) shifted++;
-                for (const s of change.upserts) {
-                  const prior = fetched.get(s.id);
-                  if (prior && (!belongs(scope, s) || compare(scope, prior, s) < 0)) shifted++;
-                }
-              }
-              processed = pending.length;
-              for (let i = cursors.length - 1; i >= 0 && shifted > 0; i--, shifted -= PAGE_LIMIT) {
-                const overlap = await fetchPage(cursors[i]);
-                if (stale()) return;
-                merge(overlap.sessions);
-              }
-              // 补读时新增或换位的行可能把漏项挤回当前页，页界两侧都要覆盖。
-              if (pending.length > processed) {
-                merge(page.sessions);
-                page = await fetchPage(cursor);
-                if (stale()) return;
-              }
-            }
-            merge(page.sessions);
-            cursors.push(cursor);
-            cursor = page.nextCursor;
-          } while (cursor !== undefined);
-        } catch (err) {
+      pending = [];
+      const fetched = new Map<string, SessionSummary>();
+      let page: Awaited<ReturnType<typeof fetchPage>>;
+      let cursor: string | undefined;
+      try {
+        do {
+          page = await fetchPage(cursor);
           if (stale()) return;
-          pending = undefined;
-          // 断线时等重连以后重取
-          if (!(err instanceof ConnectionLostError)) {
-            error = err as Error;
-            publish();
-          }
-          return;
-        }
-        if (cursors.length > 1 && pending.length > 0 && round < FETCH_ATTEMPTS) continue;
-        error = undefined;
-        groups = page.groups;
-        workspaces = page.workspaces;
-        rows = fetched;
-        for (const change of pending) apply(change, fetched);
+          for (const s of page.sessions) fetched.set(s.id, s);
+          cursor = page.nextCursor;
+        } while (cursor !== undefined);
+      } catch (err) {
+        if (stale()) return;
         pending = undefined;
-        publish();
+        // 断线时等重连以后重取
+        if (!(err instanceof ConnectionLostError)) {
+          error = err as Error;
+          publish();
+        }
         return;
       }
+      error = undefined;
+      groups = page.groups;
+      workspaces = page.workspaces;
+      rows = fetched;
+      // 游标是排序里的位置，翻页途中没动过的会话不会漏。变动过的由增量给出，按先后补上
+      for (const change of pending) apply(change, fetched);
+      pending = undefined;
+      publish();
     }
 
     const offChanged = client.on('sessions/changed', change => {
