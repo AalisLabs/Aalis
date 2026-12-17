@@ -243,7 +243,8 @@ export function createConfigStore(
   /**
    * 一次保存。开始时把密钥与文档各定格一份，先写密钥再写文档：文档里的引用落盘时，它指向的键已经在盘上。
    * 写密钥途中文档按文件换下的（见 watch），定格的两份里的改动都已作废：values 已退回写之前盘上的那一份，刚写成的密钥文件
-   * 却带着作废的值。照换下之后的再定格、再写一遍，直到有一遍途中没被换下：盘上的密钥与内存里是同一份，写出去的是换下之后的文档
+   * 却带着作废的值。照换下之后的再定格、再写一遍，直到有一遍途中没被换下：盘上的密钥与内存里是同一份，写出去的是换下之后的文档。
+   * 写文档途中被换下的同样再写一遍：盘上的文档、`fileDoc` 与内存里是同一份（写与读交错时分不出盘上最后是哪一份）
    */
   const persistOnce = async (notes: ConfigNotes): Promise<Persisted> => {
     const secretProvider = secrets?.provider;
@@ -273,8 +274,14 @@ export function createConfigStore(
       }
     }
     if (provider?.save) {
-      await provider.save(written, notes);
-      fileDoc = written;
+      // 写主配置途中文档按文件换下的同上：刚写出去的是换下之前的那一份，照换下之后的再写一遍，直到有一遍途中没被换下
+      for (;;) {
+        const epoch = replaced;
+        await provider.save(written, notes);
+        fileDoc = written;
+        if (replaced === epoch) break;
+        written = intoDocument(config);
+      }
       writtenNotes = JSON.stringify(notes);
     }
     // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败

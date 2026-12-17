@@ -1179,6 +1179,26 @@ describe('保存一个接一个做', () => {
     expect(w.savedConfigs.at(-1)?.plugins).toEqual({ p: { v: 1 } });
   });
 
+  it('写主配置途中文档按文件换下：照换下之后的再写一遍；之后密钥文件拒写、按文件核对时，文档退回的也是这一份', async () => {
+    const w = world({ plugins: { p: { v: 1 } } });
+    w.store.watch(() => {});
+    const gate = deferred();
+    w.hold.config = gate.promise;
+    w.store.setPluginConfig('p', { v: 2 });
+    const saving = w.store.persist(NO_NOTES);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { v: 3 } } });
+    gate.resolve();
+    await saving;
+    expect(w.savedConfigs.map(doc => doc.plugins.p)).toEqual([{ v: 2 }, { v: 3 }]);
+
+    w.failSecretsSave.times = 1;
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', REF('a'));
+    await expect(w.store.persist(NO_NOTES)).rejects.toSatisfy(isConfigSaveRefused);
+    w.emit.secrets?.({});
+    expect(w.store.getPluginConfig('p')).toEqual({ v: 3 });
+  });
+
   it('上一次落定之后发起的保存当场开始：发起之后才做的改动不在这次写出去的文档里', async () => {
     const w = world({ plugins: {} });
     w.store.setPluginConfig('p', { v: 1 });
