@@ -98,7 +98,7 @@ interface CommandMeta {
 
 - 被压住的层以 alias 露出：能敲，帮助的概览与分组详情里另列一行，说明照它这一层的；栈顶那层的 alias 也能敲。
 - 解析时每一段先认节点名，再认写成 alias 的那一层；认到 alias 就停，后面的都是参数（按 alias 敲的是那一层，不往下找子指令）。
-- 权限：按原名执行取同一节点各层与祖先各层里最严的（多压一层只能收紧，注册一个同名指令放不宽门槛）；按 alias 执行取那一层与祖先各层里最严的。守卫上下文的 `name` 是原名，`alias` 是跑的那一层的。
+- 权限：按原名执行取同一节点各层与祖先各层里最严的（多压一层只能收紧，注册一个同名指令放不宽门槛）；按 alias 执行取那一层与祖先各层里最严的。`getAll` 的每项两份都带：`policy` 是按露出的写法执行时的，`aliasPolicy` 是按 alias 执行时的。守卫上下文的 `name` 是原名，`alias` 是跑的那一层的。
 - 栈顶那层撤回后下一层顶上，用回原名；它的 alias 照旧能敲。重名只记一条 warn，点名两方与露出的写法。
 
 帮助怎么按调用者过滤、怎么排版，见 [plugin-commands 的「帮助」](../plugins/plugin-commands.md#帮助)。
@@ -137,6 +137,7 @@ interface Command {
   pluginName: string;
   description: string | TextRef;
   policy: CommandPolicy; // 按露出的写法执行时的
+  aliasPolicy: CommandPolicy; // 按 alias 执行时的（这一层与祖先的）；原名的节点上可能比 policy 宽，被压住的层与分组节点同 policy
   positionalArgs: PositionalArgSpec[];
   options: OptionSpec[];
   usage?: string;

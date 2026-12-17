@@ -461,7 +461,7 @@ export class CommandRegistry implements CommandService {
     const { node, layer } = found;
     const stack = this.nodes.get(node) ?? [];
     // 原名跑栈顶，权限取整条点路径（含本节点）上全部的层里最严的；alias 跑它指的那层，权限取祖先各层与那一层里最严的
-    // （见 strictestPolicy）
+    // （见 strictestPolicy）。aliasPolicy 是按 top 的 alias 执行时的
     const top = layer ?? stack[stack.length - 1];
     const parts = node.split('.');
     const ancestors = parts.slice(0, -1).flatMap((_, i) => this.nodes.get(parts.slice(0, i + 1).join('.')) ?? []);
@@ -474,6 +474,7 @@ export class CommandRegistry implements CommandService {
       // 空栈 = 自动创建的分组节点，描述在此派生而非落字段（少存一份、不会陈旧）。
       description: top?.description ?? t('group', { name: node }),
       policy: strictestPolicy([...ancestors, ...(layer ? [layer] : stack)]),
+      aliasPolicy: strictestPolicy([...ancestors, ...(top ? [top] : [])]),
       positionalArgs: [...(top?.positionalArgs ?? [])],
       options: [...(top?.options ?? [])],
       usage: top?.usage,

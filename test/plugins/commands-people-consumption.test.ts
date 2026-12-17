@@ -12,7 +12,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // commands 的 inbound 相位：名单的消费端 + 经 owner 审批的注入
 //
 // 补的是一条**链条断在消费端**的缺口。scheduler 侧已经有测试钉住「触发时发出的
-// message.people 是谁」（见 scheduler-actor-identity.test.ts），这里验证 commands 真的**读**它：
+// message.people 是谁」（见 scheduler-people-identity.test.ts），这里验证 commands 真的**读**它：
 // 上游把身份设对了，下游改成不看，整条权限链就断掉而无人知晓。
 //
 // 这一轮的人另放在 people 上：platform 与 userId 是会话的平台与物理发言者，处理函数据 platform 回话、据 people 认人。

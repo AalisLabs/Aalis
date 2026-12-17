@@ -158,6 +158,7 @@ interface SessionFieldReader<S> {
 ## 其余导出
 
 - `appliesIn(spec, kind)`：这一项适用于这种会话（`appliesTo` 不写即适用全部）。
+- `sessionFieldLevel(spec)`：这一项的门槛，即声明的 `minLevel`，没写即 `'owner'`（只有 owner）；写设置的裁决与权限页的显示都按它。
 - `layerLabel(name)`：层表里这一层的称呼（文字对象）。
 - `describeLayer(layer)`：日志里点名一层的写法，如「平台类型档 onebot · group」。
 - `SETTINGS_ABSENT`：会话设置不在时的说法（文字对象）；会话协议的设置方法回 unsupported 时用它。

@@ -66,6 +66,7 @@ const SOURCE = {
     '管范围内与不碰范围的那一次，范围外一律要确认。要确认时，工具的调用由够门槛的人批，指令要问发出者本人；不分人，对所有会话生效。留空即按插件的声明',
   policySummary: '{level}{confirm, select, yes {；要确认} other {}}',
   policyRows: '范围内 {inScope}{confirm, select, yes {，要确认} other {}}；范围外 {level}，要确认',
+  pathPolicy: '{command}：{level}{confirm, select, yes {，要确认} other {}}',
   declared: '插件的声明',
   effective: '生效',
   setOperationPolicy: '改门槛与确认',

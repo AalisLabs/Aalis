@@ -5,7 +5,7 @@ import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { reach } from '@aalis/api-reach';
-import { layerLabel, SETTINGS_ABSENT, sessionSettings } from '@aalis/api-session-settings';
+import { layerLabel, SETTINGS_ABSENT, sessionFieldLevel, sessionSettings } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { APPROVAL_PARAM, tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
@@ -425,10 +425,13 @@ function identityOf(key: string): UserIdentity {
 
 /**
  * 指令与工具此刻的登记，每条登记（指令的每一层）一项：name 是只指它的带 hash 的写法，byName 是同时管着它的不带 hash 的写法。
- * 权限页按它列操作。没有处理函数的指令节点（只有子指令的分组）不列：敲它只回帮助、不过守卫，守卫判的是各子指令自己的门槛
+ * 权限页按它列操作。没有处理函数的指令节点（只有子指令的分组）不列：敲它只回帮助、不过守卫，守卫判的是各子指令自己的门槛。
+ * 指令的 policy 是按露出的写法执行时的声明，aliasPolicy 是按 alias 执行时的：栈顶那一层的一行管原名与 alias 两条路，两份可能
+ * 不同（原名还取压在下面的层，见 api-commands 的「同名」）；被压住的层只管 alias，两份相同。typed 是两条路的敲法
  */
 function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
   const prefix = commands.present ? commands.use.prefix : '/';
+  const typed = (name: string) => `${prefix}${name.split('.').join(' ')}`;
   return [
     ...(commands.present ? commands.use.getAll() : [])
       .filter(n => n.handler !== undefined)
@@ -436,9 +439,11 @@ function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
         type: 'command' as const,
         name: n.alias,
         byName: `command:${n.name}`,
-        display: t('commandOperation', { command: `${prefix}${n.name.split('.').join(' ')}`, plugin: n.pluginName }),
+        display: t('commandOperation', { command: typed(n.name), plugin: n.pluginName }),
         pluginName: n.pluginName,
         policy: n.policy as OperationPolicy,
+        aliasPolicy: n.aliasPolicy as OperationPolicy,
+        typed: [typed(n.name), typed(n.alias)] as const,
       })),
     ...(tools.present ? tools.use.getAll() : []).map(tool => ({
       type: 'tool' as const,
@@ -491,7 +496,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         byName: undefined,
         display: entry.label,
         pluginName: entry.plugin,
-        policy: { level: entry.minLevel ?? 'owner', confirm: false } as OperationPolicy,
+        policy: { level: sessionFieldLevel(entry), confirm: false } as OperationPolicy,
       })),
     ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
   type Operation = ReturnType<typeof operations>[number];
@@ -500,6 +505,19 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
    * 普通门槛与确认，与别的操作一样按类型
    */
   const formOf = (op: Operation) => (op.type === 'tool' && op.touches !== undefined ? 'scopedTool' : op.type);
+  /**
+   * 一行的声明怎么写：shown 由插件的声明算出要写的那一份。指令按原名与 alias 两条路的声明各算一份（见 registrations），两份不同时
+   * 分开写、各带敲法，其余写一份
+   */
+  const policyCell = (op: Operation, shown: (declared: OperationPolicy) => OperationPolicy) => {
+    const byName = shown(op.policy);
+    if (op.type !== 'command') return policyText(byName, formOf(op) === 'scopedTool');
+    const byAlias = shown(op.aliasPolicy);
+    if (byName.level === byAlias.level && byName.confirm === byAlias.confirm) return policyText(byName, false);
+    const path = (command: string, policy: OperationPolicy) =>
+      t('pathPolicy', { command, level: thresholdText(policy.level), confirm: policy.confirm ? 'yes' : 'no' });
+    return textClauses([path(op.typed[0], byName), path(op.typed[1], byAlias)]);
+  };
   /**
    * 设置项的可选项：静态选项，加动态来源（贡献点 webui:options 里同名的、全局键最前的那家，与界面取的同一份）交的；带分组的
    * 写「组名（项名）」
@@ -657,12 +675,13 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     }
     return saveConfig(() => config.set('authorityOverrides', next), message);
   }
-  /** 写一个组的放行条目：写法不对的当场报错；别的组原样写回 */
+  /** 写一个组的放行条目：写法不对的当场报错；别的组按校验之后的写回（definedGroups），写坏的不写回 */
   async function setGroup(name: string, entries: readonly string[], message: TextRef): Promise<TextRef> {
     const next = [...new Set(entries.map(entry => entry.trim()))];
     const bad = next.filter(entry => !isGrantEntry(entry));
     if (bad.length > 0) throw new TextError(t('badEntries', { entries: bad }));
-    return saveConfig(() => config.set('authorityGroups', { ...config.get('authorityGroups'), [name]: next }), message);
+    const groups = manager.definedGroups().set(name, next);
+    return saveConfig(() => config.set('authorityGroups', Object.fromEntries(groups)), message);
   }
 
   const RULE_INPUT = {
@@ -693,14 +712,18 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     setting: THRESHOLD,
   } as const;
   /**
-   * 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示；两种写法都有覆盖时带 hash 的压过不带的。
-   * policyOf 是 manager.policies() 交回的查找函数，取一次数只读一次覆盖
+   * 插件的声明 declared 叠上覆盖之后生效的：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示；两种写法都有
+   * 覆盖时带 hash 的压过不带的。policyOf 是 manager.policies() 交回的查找函数，取一次数只读一次覆盖
    */
-  const effectiveOf = (op: Operation, policyOf: ReturnType<AuthorityManager['policies']>): OperationPolicy => {
+  const effectiveOf = (
+    op: Operation,
+    declared: OperationPolicy,
+    policyOf: ReturnType<AuthorityManager['policies']>,
+  ): OperationPolicy => {
     const merged =
-      op.byName === undefined ? policyOf(op.capability, op.policy) : policyOf(op.byName, op.policy, op.capability);
+      op.byName === undefined ? policyOf(op.capability, declared) : policyOf(op.byName, declared, op.capability);
     const keys = Object.keys(POLICY_INPUTS[formOf(op)]) as Array<keyof OperationPolicy>;
-    return { ...op.policy, ...Object.fromEntries(keys.map(key => [key, merged[key]])) };
+    return { ...declared, ...Object.fromEntries(keys.map(key => [key, merged[key]])) };
   };
   /** 改一项操作的声明：只认这一种操作的行；留空的项（含这一种没有的项）按插件的声明，全留空即删掉这一条 */
   const setPolicy =
@@ -713,22 +736,25 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         inScope: thresholdInput(input.inScope),
         confirm: input.confirm ? input.confirm === 'yes' : undefined,
       };
-      // 回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖，没有这条覆盖的按插件的声明
+      // 回执写守卫实际用的生效声明（写法同这一行，见 policyCell）：这一行留空的项按管着它的不带 hash 的覆盖，没有这条覆盖的按插件
+      // 的声明
       const { byName } = op;
       const shared = byName !== undefined && Object.hasOwn(overrides(), byName);
-      const base = shared ? manager.policyOf(byName, op.policy) : op.policy;
       const reset = !shared && Object.values(values).every(value => value === undefined);
-      const after: OperationPolicy = {
-        level: values.level ?? base.level,
-        inScope: values.inScope ?? base.inScope,
-        confirm: values.confirm ?? base.confirm,
+      const after = (declared: OperationPolicy): OperationPolicy => {
+        const base = shared ? manager.policyOf(byName, declared) : declared;
+        return {
+          level: values.level ?? base.level,
+          inScope: values.inScope ?? base.inScope,
+          confirm: values.confirm ?? base.confirm,
+        };
       };
       return setOverrides(
         [rowKey],
         values,
         reset
           ? t('operationReset', { capability: rowKey })
-          : t('operationPolicySet', { capability: rowKey, policy: policyText(after, form === 'scopedTool') }),
+          : t('operationPolicySet', { capability: rowKey, policy: policyCell(op, after) }),
       );
     };
   const IDENTITY_INPUT = {
@@ -848,12 +874,13 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         confirm: t('deleteGroupConfirm'),
         row: true,
         handler({ rowKey }) {
-          if (!manager.definedGroups().has(rowKey)) throw new TextError(t('noSuchGroup', { name: rowKey }));
-          // 不级联：成员记录里的组名保留，没定义的组不放行；之后建同名组即恢复
-          const next = Object.fromEntries(
-            Object.entries(config.get('authorityGroups') ?? {}).filter(([name]) => name !== rowKey),
+          const groups = manager.definedGroups();
+          if (!groups.delete(rowKey)) throw new TextError(t('noSuchGroup', { name: rowKey }));
+          // 不级联：成员记录里的组名保留，没定义的组不放行；之后建同名组即恢复。别的组同 setGroup 按校验之后的写回
+          return saveConfig(
+            () => config.set('authorityGroups', Object.fromEntries(groups)),
+            t('groupDeleted', { name: rowKey }),
           );
-          return saveConfig(() => config.set('authorityGroups', next), t('groupDeleted', { name: rowKey }));
         },
       },
       addOwner: {
@@ -1119,7 +1146,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                       .map(op => {
                         const entry = set[op.capability];
                         const form = formOf(op);
-                        const effective = policyText(effectiveOf(op, policyOf), form === 'scopedTool');
+                        const effective = policyCell(op, declared => effectiveOf(op, declared, policyOf));
                         return {
                           capability: op.capability,
                           display: op.display,
@@ -1128,7 +1155,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                             op.type === 'tool' && op.touches
                               ? t('list', { items: op.touches.map(id => labels.get(id) ?? id) })
                               : '',
-                          declared: policyText(op.policy, form === 'scopedTool'),
+                          declared: policyCell(op, declared => declared),
                           // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
                           effective:
                             op.byName !== undefined && Object.hasOwn(set, op.byName)

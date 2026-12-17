@@ -41,7 +41,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取。工具把这次要取的目标的判定经工具调用上下文的
-// approveFor 交出、照它的结论（门槛与出卡由守卫判，见 actor-approvals.test.ts；这里的 approveFor 记下交来的判定，有拒的回第一个
+// approveFor 交出、照它的结论（门槛与出卡由守卫判，见 people-approvals.test.ts；这里的 approveFor 记下交来的判定，有拒的回第一个
 // 拒的）。范围按夹具设成同平台，另有几条只把取的一方或只把目标的本会话层的两项范围设成一项不勾：范围按取的一方判。
 // - 读历史的两个工具都经会话历史服务的 getHistory 交目标会话的判定；拒绝时服务回 { error: 原因 }，session_get_history 照交，
 //   onebot_get_session_history 报错；还没有会话的报错

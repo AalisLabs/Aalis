@@ -20,6 +20,7 @@ import {
   type SessionLayerName,
   type SessionSettingsLayer,
   type SessionSource,
+  sessionFieldLevel,
 } from '@aalis/api-session-settings';
 import { saveFailureText } from '@aalis/core';
 import { readFieldValue } from '@aalis/schema-config';
@@ -131,7 +132,7 @@ export class SettingsEditor {
     const authority = this.caps.authority.use;
     const itemDenied = authority.authorize(people, {
       capability: `setting:${item.plugin}/${item.key}`,
-      level: item.field.session.minLevel ?? 'owner',
+      level: sessionFieldLevel(item.field.session),
     });
     if (itemDenied) return itemDenied;
     // 项的门槛已挡掉名单里有人被封禁的，层的门槛为 0 时这里恒过

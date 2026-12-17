@@ -68,6 +68,7 @@ export default defineLocale<Source>()({
   policySummary: '{level}{confirm, select, yes {; confirmation required} other {}}',
   policyRows:
     'In scope {inScope}{confirm, select, yes {, confirmation required} other {}}; out of scope {level}, confirmation required',
+  pathPolicy: '{command}: {level}{confirm, select, yes {, confirmation required} other {}}',
   declared: "Plugin's declaration",
   effective: 'Effective',
   setOperationPolicy: 'Change threshold and confirmation',

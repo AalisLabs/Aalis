@@ -148,6 +148,11 @@ export interface Command {
   description: string | TextRef;
   /** 生效的权限声明（按露出的写法执行时的，见 {@link CommandMeta.policy}）；owner 在权限配置里改的不在这里 */
   policy: CommandPolicy;
+  /**
+   * 按 alias 执行时的权限声明（这一层与祖先各层写了的里最严的）：原名的节点上可能比 policy 宽（原名还取压在下面的层），被压住的
+   * 层与分组节点与 policy 相同
+   */
+  aliasPolicy: CommandPolicy;
   positionalArgs: PositionalArgSpec[];
   options: OptionSpec[];
   usage?: string;

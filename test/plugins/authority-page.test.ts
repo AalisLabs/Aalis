@@ -70,10 +70,11 @@ function fakeCommandService(
       return builder;
     },
     unregister: () => {},
-    // 每项都是有处理函数的指令：只有子指令的分组不上权限页
+    // 每项都是有处理函数的指令：只有子指令的分组不上权限页。每个名字只有一层，按 alias 执行时的声明与 policy 相同
     getAll: () =>
       nodes.map(({ touches: _touches, ...node }) => ({
         ...node,
+        aliasPolicy: node.policy,
         alias: hashedName(node.name, node.pluginName),
         exposed: node.name,
         handler: () => undefined,
@@ -1110,6 +1111,21 @@ describe('配置文件里写坏的权限设置', () => {
     });
     await act('setToolPolicy', { rowKey: pub, input: { level: '2' } });
     expect(config.get('authorityOverrides')).toEqual({ [pub]: { level: 2 } });
+  });
+
+  it('建组、改条目与删组基于校验之后的组写回：authorityGroups 不是映射的不拆开写回，条目不是列表的组不写回', async () => {
+    for (const authorityGroups of ['helpers', [['tool:y']]]) {
+      const { act, config } = await boot({ config: { authorityGroups } });
+      await act('createGroup', { input: { name: 'ops', entries: ['tool:x'] } });
+      expect(config.get('authorityGroups')).toEqual({ ops: ['tool:x'] });
+    }
+    const groups = { search: ['tool:web_*'], ops: ['command:restart'], broken: 'tool:*' };
+    const edited = await boot({ config: { authorityGroups: groups } });
+    await edited.act('editGroup', { rowKey: 'search', input: { entries: ['tool:web_search'] } });
+    expect(edited.config.get('authorityGroups')).toEqual({ search: ['tool:web_search'], ops: ['command:restart'] });
+    const deleted = await boot({ config: { authorityGroups: groups } });
+    await deleted.act('deleteGroup', { rowKey: 'ops' });
+    expect(deleted.config.get('authorityGroups')).toEqual({ search: ['tool:web_*'] });
   });
 
   it('写坏时记一条告警、发一条提示，写明哪一项、怎么坏的；之后的裁决与取数不再报；改成另一种写坏的再报一次；改对之后撤回提示、不再报', async () => {

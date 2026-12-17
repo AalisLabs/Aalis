@@ -294,4 +294,46 @@ describe('指令', () => {
     expect(rowB.display).toContain(B);
     expect(rowB.effective).toMatch(/^3[；;].*command:status/);
   });
+
+  it('两层声明不同：栈顶那一行分开写原名与 alias 两条路，各自对得上按它执行时的；两条路相同时照旧一项', async () => {
+    const registry = new CommandRegistry(silent, ref(), ref());
+    const { pages, act } = await boot({}, undefined, registry);
+    const declared: Array<[string, OperationPolicy]> = [
+      [A, { level: 0, confirm: false }],
+      [B, { level: 'owner', confirm: true }],
+    ];
+    for (const [plugin, policy] of declared) {
+      registry
+        .command('status', `${plugin} 的状态`, { pluginName: plugin, seat: plugin, policy })
+        .action(() => `来自 ${plugin}`);
+    }
+    const run = (name: string) =>
+      registry.run(name, { sessionId: 's1', ...ALICE, people: [ALICE], args: [], raw: '' }).then(toSource);
+    const row = async (plugin: string) =>
+      toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'operations', { rowKey: plugin })).find(
+        each => String(each.capability).startsWith('command:'),
+      );
+    // 0 级的人：原名取两层里最严的，栈顶那层的 alias 只按它自己那层
+    expect(await run('status')).toBe('权限不足："command:status" 只限 owner');
+    expect(await run(STATUS_A)).toBe(`来自 ${A}`);
+    const paths = `/status：只有 owner，要确认；/${STATUS_A}：0`;
+    expect(await row(A)).toMatchObject({ declared: paths, effective: paths });
+    // 被压住的那层只管它的 alias
+    expect(await row(B)).toMatchObject({ declared: '只有 owner；要确认', effective: '只有 owner；要确认' });
+    // 只改门槛：两条路只差确认，回执与生效的都分开写
+    expect(await act('setCommandPolicy', { rowKey: `command:${STATUS_A}`, input: { level: '1' } })).toBe(
+      `command:${STATUS_A} 现在是：/status：1，要确认；/${STATUS_A}：1`,
+    );
+    expect((await row(A))?.effective).toBe(`/status：1，要确认；/${STATUS_A}：1`);
+    // 只改确认：两条路只差门槛，同样分开写
+    expect(await act('setCommandPolicy', { rowKey: `command:${STATUS_A}`, input: { confirm: 'no' } })).toBe(
+      `command:${STATUS_A} 现在是：/status：只有 owner；/${STATUS_A}：0`,
+    );
+    expect((await row(A))?.effective).toBe(`/status：只有 owner；/${STATUS_A}：0`);
+    // 门槛与确认都改了：两条路相同，照旧一项
+    expect(await act('setCommandPolicy', { rowKey: `command:${STATUS_A}`, input: { level: '1', confirm: 'no' } })).toBe(
+      `command:${STATUS_A} 现在是：1`,
+    );
+    expect(await row(A)).toMatchObject({ declared: paths, effective: '1' });
+  });
 });

@@ -66,6 +66,21 @@ describe('同名的两层', () => {
     expect(toSource(await r.run(hashedName('status', B), input()))).toBe('门槛不够');
   });
 
+  it('getAll 每项另带按 alias 执行时的声明：栈顶那层取它自己与祖先的，可能比原名的宽；被压住的层与 policy 相同', () => {
+    const { r } = registry();
+    const STRICT: OperationPolicy = { level: 1, confirm: true };
+    r.command('status', 'A 的状态', meta(A, OPEN)).action(() => 'A');
+    r.command('status', 'B 的状态', meta(B, OWNER)).action(() => 'B');
+    r.command('grp', '分组', meta(A, STRICT));
+    r.command('grp.sub', 'A 的', meta(A, OPEN)).action(() => 'A');
+    expect(r.getAll().map(({ exposed, policy, aliasPolicy }) => ({ exposed, policy, aliasPolicy }))).toEqual([
+      { exposed: 'grp', policy: STRICT, aliasPolicy: STRICT },
+      { exposed: 'grp.sub', policy: STRICT, aliasPolicy: STRICT },
+      { exposed: 'status', policy: OWNER, aliasPolicy: OPEN },
+      { exposed: hashedName('status', B), policy: OWNER, aliasPolicy: OWNER },
+    ]);
+  });
+
   it('点路径下被压住的那层落在末段：/a b_hash 能敲，后面的照旧是参数', async () => {
     const { r } = registry();
     r.command('grp.sub [word:string]', 'A 的', meta(A, OPEN)).action((_argv, word) => `A ${word}`);

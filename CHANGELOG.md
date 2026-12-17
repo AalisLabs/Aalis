@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-authority：权限页建组、改条目与删组时，别的组按校验之后的写回：`authorityGroups` 整项不是映射的按没有组，不再拆开写进去（原先写成一个字符串时逐字拆成一串单字符的组键），放行条目不是列表的组不写回（原先原样写回）。裁决同样不认整项不是映射的，原先写成列表时按下标当组名。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands、@aalis/plugin-authority：`Command` 加 `aliasPolicy`（按 alias 执行时的权限声明，这一层与祖先各层的里最严的），`getAll` 的每项都带，替换实现要给出它。权限页「操作门槛」里同名指令栈顶那一层的一行同时管原名与 alias 两条路，两条路的声明不同时，插件的声明、生效的声明与改门槛的回执都分开写两项、各带敲法；原先只写原名那一条（取各层里最严的），按 alias 敲时实际用的门槛可能比页上写的低。
+- @aalis/api-session-settings：新导出 `sessionFieldLevel(spec)`：一项的门槛，即声明的 `minLevel`，没写即只有 owner。
 - @aalis/plugin-adapter-onebot：私聊里一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮发出回复时「正在输入」照常停下。原先旧一轮收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到这一轮结束。
 - @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
 - create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），取成熟度不低于所给档（alpha < beta < rc < 正式版）、按 semver 最高的那一版，预发布号的第一段认不出的不取；别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。原先按脚手架自己的版本号定：预发布版的脚手架（`npm create aalis@beta`）另查 `beta` 标签，rc 与 alpha 都不认。
@@ -1688,7 +1691,6 @@
 - @aalis/plugin-publish-review（破坏性）：发布与下线改由权限守卫按门槛判，去掉写死的「只有 owner 能批」的卡与配置 `scopedGrants`。`site_publish` 只新建（去掉 `mode`、`expectedVersion`），更新拆成 `site_update`（`expectedVersion` 必填）；三个改动工具去掉自己的 `reason` 参数，要人批时原因照别的工具写在 `_approval` 里。缺省时 owner 自己发、改不再出卡，别人要发、要改出卡给 owner 批，权限页把范围内那一行调到 0 级即谁都能直接发；卡上列调用的参数，不再列每个文件与大小。新建作品的那一轮的人记为作品的主人（存在本机、带版本），主人更新与下线自己的作品在范围内：下线缺省不出卡，别人的作品在范围外、一律出卡。文件夹在范围内时，里面有要问的文件就整个不发，不另出卡。
 - @aalis/api-authority（破坏性）、@aalis/plugin-scheduler：判定用主人名单（`holders`）取代单个主人（`holder`）。指定主人时，`withinScope` 要求这一轮的名单非空且每个人都在主人名单里。创建定时任务的那一轮里的人都是主人。主人单独或共同删除、停止、恢复任务都在范围内，夹着其他人就超出范围。
 - @aalis/plugin-authority：声明了确认的工具改由够这次门槛的人批，卡上「要什么人批」写门槛（门槛 1 的工具要确认时，1 级的人自己调也能自己批），原先一律只有 owner 能批；判定要问的（越界、碰受保护的路径）照旧只有 owner 能批。拒绝语「X 要 owner 确认」改为「X 要确认」；MCP 客户端的工具档位说明跟着改。
-- @aalis/api-authority（破坏性）：`UNDECLARED_POLICY` 改成只有 owner、要确认，原先 2 级、要确认：没写权限声明的工具与指令只有 owner 能用。权限页的说明与 create-aalis-plugin 生成的注释跟着改。
 - @aalis/plugin-mcp-client（破坏性）：工具档位去掉 `auto`（按工具自报的注解定门槛），加 `owner` 档并作缺省：没配档位的服务器全部工具只有 owner、要确认；写了 `auto` 的条目按无效跳过。删掉导出的 `deriveMcpToolPolicy`。
 - @aalis/plugin-image-sender：`send_attachment` 的 `kind` 加 `file`：任何格式照原样按文件发出，不核文件头；网址、会话附件与本机文件三种来源都收，本机文件照旧最多 100 MiB，门槛不变。发出的附件带原文件名：本机文件取文件名，会话附件取元信息里记的原文件名，网址不带。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama：上游在 HTTP 200 的应答或流式帧里给出 `error` 时，只有 `null` 和 `false` 表示无错。空串、数字 0 和其他值都会使调用失败，插件报告上游错误并把应答摘录记入日志。
@@ -2152,7 +2154,7 @@
 
 WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被点名」「开了这一轮 · 插话」「并入这一轮」）去掉了，只为它给的 `addressed` 一并去掉。输入进了哪一轮、是开轮的还是插进来的照旧记、照旧给（群里的输入见「群里的话一到就记进聊天记录」一节）；存档照旧记触发类型（审计用）。
 
-- @aalis/api-session-protocol（破坏性）：提问与通知不再带 `addressed`（随这一批的协议号 `0.4.0`，见「一轮只认一个授权身份」一节）。
+- @aalis/api-session-protocol（破坏性）：提问与通知不再带 `addressed`（随这一批的协议号 `0.4.0`，见「一轮带的是人，权限每次判时现查」一节）。
 - @aalis/plugin-session-server：提问与通知不再带 `addressed`，不再为它判房间是不是多方。
 - @aalis/plugin-webui-client：提问、通知与后台任务的结束通知下面不再写那一行。
 
@@ -2409,13 +2411,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 权限声明：门槛与确认
 
-每个工具与指令声明门槛（等级数，或只有 owner）与要不要确认；工具另可声明范围内门槛（动作落在会话的围栏内时改用它，由判定得出；判定不在时按普通门槛，眼下还没有判定，一律按普通门槛）。没写声明的按 2 级、要确认，原先按 0 级、不确认。风险档、可见性、确认的两个取值与免确认清单都删掉。
+每个工具与指令声明门槛（等级数，或只有 owner）与要不要确认；工具另可声明范围内门槛（动作落在会话的围栏内时改用它，由判定得出；判定不在时按普通门槛，眼下还没有判定，一律按普通门槛）。没写声明的只有 owner、要确认，原先按 0 级、不确认。风险档、可见性、确认的两个取值与免确认清单都删掉。
 
-- @aalis/api-authority（破坏性）：删 `CapabilityVisibility`、`CapabilityConfirm`、`CapabilityRisk`、`CapabilityPolicyDecl`、`RISK_DEFAULTS`、`capabilityMinLevel`、`riskDefaults`、`resolveCapabilityPolicy`、`RESTRICTED_LEVEL`。加 `Threshold`（等级数或 `'owner'`）、`OperationPolicy`（`level`、可选的 `inScope`、`confirm`）、`UNDECLARED_POLICY`（2 级、要确认）与 `thresholdRank`（只有 owner 排在任何等级之上）。`ExecutionGuardContext` 的 `visibility`、`risk`、`confirm` 换成 `policy`（插件声明的值）；`AuthorizeRequest` 的 `visibility`、`risk`、`minLevel` 换成 `level: Threshold`；`meetsLevel` 收 `Threshold`。宿主配置 `authorityOverrides` 每项由一个数换成 `{ level?, inScope?, confirm? }`：写了的项代替插件的声明，没写的照声明，写坏的项不算；确认的覆盖不分人、对所有会话生效。删宿主配置 `confirmOverrides` 与 `restrictedPolicy`（免确认白名单、它的通配与时长）。
+- @aalis/api-authority（破坏性）：删 `CapabilityVisibility`、`CapabilityConfirm`、`CapabilityRisk`、`CapabilityPolicyDecl`、`RISK_DEFAULTS`、`capabilityMinLevel`、`riskDefaults`、`resolveCapabilityPolicy`、`RESTRICTED_LEVEL`。加 `Threshold`（等级数或 `'owner'`）、`OperationPolicy`（`level`、可选的 `inScope`、`confirm`）、`UNDECLARED_POLICY`（只有 owner、要确认）与 `thresholdRank`（只有 owner 排在任何等级之上）。`ExecutionGuardContext` 的 `visibility`、`risk`、`confirm` 换成 `policy`（插件声明的值）；`AuthorizeRequest` 的 `visibility`、`risk`、`minLevel` 换成 `level: Threshold`；`meetsLevel` 收 `Threshold`。宿主配置 `authorityOverrides` 每项由一个数换成 `{ level?, inScope?, confirm? }`：写了的项代替插件的声明，没写的照声明，写坏的项不算；确认的覆盖不分人、对所有会话生效。删宿主配置 `confirmOverrides` 与 `restrictedPolicy`（免确认白名单、它的通配与时长）。
 - @aalis/api-tools（破坏性）：`RegisteredTool` 的 `visibility`、`risk`、`confirm` 换成 `policy?: OperationPolicy`；`getAll()` 交出的每个工具带生效前的声明 `policy`（没写的按 `UNDECLARED_POLICY`），不再带那三个字段。
-- @aalis/api-commands（破坏性）：`CommandMeta` 的 `visibility`、`risk`、`confirm` 换成 `policy?: CommandPolicy`（`level`、`confirm`，指令没有范围内门槛）；点路径上各层写了的取最严（门槛取高、确认取或），一路都没写的按 `UNDECLARED_POLICY`，`Command.policy` 是取完的结果。`ExecutionInput` 加必填的 `actor`（授权身份），`platform`、`userId` 改为会话的平台与物理发言者，原先是授权身份的；`CommandArgv.session` 同加 `actor`。
-- @aalis/plugin-authority（破坏性）：守卫按插件的声明叠上 `authorityOverrides` 判：门槛不够的拒；要确认的工具出只有 owner 能批的审批卡，指令当面问发出者，注入的指令问不到就拒；`skipConfirm` 只在授权身份是 owner 时免确认。权限页「操作门槛」按插件分组，详情列插件的声明与生效的声明（普通门槛、范围内门槛、确认），每个操作只改得了它生效的项（工具改普通门槛、范围内门槛与确认，指令改门槛与确认，设置项只改门槛）、留空按插件的声明，整组设门槛只改普通门槛；「禁用与免确认」标签改名「禁用」，只管 `deniedCapabilities`。`/level`、`/perm` 声明只有 owner，别人敲的拒绝语随守卫，原先是「只有 owner 可管理权限」。
-- @aalis/plugin-tools、@aalis/plugin-commands（破坏性）：没写声明的工具与指令按 2 级、要确认，没有权限插件时按失败关闭拒绝。`/shutdown`、`/restart` 先说的那一句发到会话自己的平台，原先发到执行身份的平台（注入的指令两者不同时发不进会话）。
+- @aalis/api-commands（破坏性）：`CommandMeta` 的 `visibility`、`risk`、`confirm` 换成 `policy?: CommandPolicy`（`level`、`confirm`，指令没有范围内门槛）；点路径上各层写了的取最严（门槛取高、确认取或），一路都没写的按 `UNDECLARED_POLICY`，`Command.policy` 是取完的结果。`CommandArgv.session` 加必填的 `people`（这一轮的人），`platform`、`userId` 改为会话的平台与物理发言者，原先是授权身份的。
+- @aalis/plugin-authority（破坏性）：守卫按插件的声明叠上 `authorityOverrides` 判：门槛不够的拒；要确认的工具出只有 owner 能批的审批卡，指令当面问发出者，注入的指令问不到就拒；`skipConfirm` 只在这一轮的人都是 owner 的账号时免确认。权限页「操作门槛」按插件分组，详情列插件的声明与生效的声明（普通门槛、范围内门槛、确认），每个操作只改得了它生效的项（工具改普通门槛、范围内门槛与确认，指令改门槛与确认，设置项只改门槛）、留空按插件的声明，整组设门槛只改普通门槛；「禁用与免确认」标签改名「禁用」，只管 `deniedCapabilities`。`/level`、`/perm` 声明只有 owner，别人敲的拒绝语随守卫，原先是「只有 owner 可管理权限」。
+- @aalis/plugin-tools、@aalis/plugin-commands（破坏性）：没写声明的工具与指令只有 owner、要确认，没有权限插件时按失败关闭拒绝。`/shutdown`、`/restart` 先说的那一句发到会话自己的平台，原先发到执行身份的平台（注入的指令两者不同时发不进会话）。
 - 行为变化（破坏性）：第一方的工具与指令逐个写明声明，照原先的生效值，下面几组除外：
   - 碰本机的工具普通门槛只有 owner：读写文件（`file_*`、`cd`）、`exec`、office 的读写（各 `*_save`、`doc_add_image`、`ppt_add_image`、`pdf_convert`）、`send_attachment`、`analyze_image` 另有范围内门槛 0；`http_download`、`env_get`、`run_python`、`run_javascript`、技能的写入与删除（`skill_create`、`skill_update`、`skill_add_file`、`skill_delete`、`skill_remove_file`）、`workflow_define`、`mcp_set_server_enabled` 没有。原先 `cd`、office、`send_attachment`、`analyze_image` 0 级，文件的读与枚举、技能的写入 1 级，文件的写、`exec`、下载、读环境变量、跑代码、技能的删除、工作流定义、开关 MCP 服务器 2 级。确认照原先的。
   - 子任务的建、追问、删、改设置，工作流的定义、跑、删，定时任务的建、删、停、启：只有 owner、要确认，原先 2 级、要确认。
@@ -2424,7 +2426,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
   - `/dir add`、`/dir rm` 只有 owner，原先 2 级。
 - @aalis/plugin-mcp-client（破坏性）：桥接进来的工具按服务器配的档次换算成门槛（`public` 0、`sensitive` 1、`restricted` 2、`auto` 按注解：自称只读且没有破坏提示 1，否则 2），一律要确认，owner 可在权限页逐个关掉；原先只有门槛、不确认。配置的档次字段仍叫 `visibility`。
 - @aalis/plugin-mcp-server（破坏性）：配置 `allowRestricted` 换成 `maxLevel`（整数，不小于 0，缺省 0）：普通门槛是数且不高于它的工具才暴露，只有 owner 的一律不暴露。缺省时暴露的仍是 0 级的工具；原先 `allowRestricted` 为真时全部暴露，现在碰本机的工具不再暴露。
-- @aalis/plugin-agent、@aalis/plugin-reach、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-maimai：`/stop`、`/mode` 写设置的身份、`/profile` 与 `/profile clear` 的「自己」、`/relation forget-me`、`/maimai` 认绑定的「你」都按指令的授权身份。按平台取的设置层（`/session`、`/mode` 列出的值）与 `/profile forget` 里不带平台的目标按会话的平台，原先按授权身份的平台（注入的指令两者可能不同）。
+- @aalis/plugin-agent、@aalis/plugin-reach、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-maimai：`/stop` 认的发出者、`/profile` 与 `/profile clear` 的「自己」、`/relation forget-me`、`/maimai` 认绑定的「你」都是这一轮的人恰好一个人时的那个人，几个人与没有人都取不到；`/mode` 按这一轮的人写设置，人人都过门槛才写。按平台取的设置层（`/session`、`/mode` 列出的值）与 `/profile forget` 里不带平台的目标按会话的平台，原先按授权身份的平台（注入的指令两者可能不同）。
 - create-aalis-plugin：生成的工具与指令示例都写 `policy: { level: 0, confirm: false }`（谁都能用、不确认）。
 
 ### 触及只看档位，三样保护改成要问
@@ -2865,7 +2867,6 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-authority（破坏性）：`ExecutionGuardContext.participants` 与 `OriginTurn.participants` 由 `people` 取代。新增类型 `TurnPeople` 表示这一轮的人，不带等级，空列表即没有人。`authorize`、`meetsLevel` 的第一个参数改收 `TurnPeople`：名单里每个人各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行，有人被封禁即拒；空名单按 0 级、没有组、不是 owner；门槛不够时拒绝语里的当前等级是没过的人里最低的。`meetsLevel(people, 'owner')` 即这一轮的人都是 owner 的账号。删 `sameParticipant` 和 `Verdict.by`。`peopleOf` 取一条输入的人，`originTurnOf` 只收输入列表，这一轮的人是各条输入的人按先后接起来、去掉平台与账号都相同的，有一条输入没有人时整轮是空名单，owner 的几个账号同在时按字面算几个人。
 - @aalis/schema-message（破坏性）：`IncomingMessage.actor` 换成 `people`（名单，`[]` 即没有人），`FromTurn.participants` 换成 `people`；去掉 `selfInitiatedActor`，没有人的注入写 `people: []`；新增 `onePerson`：名单恰好一个人时是他，几个人与没有人都取不到。
 - @aalis/api-tools（破坏性）：`ToolCallContext` 和 `ToolCallRequest` 的 `participants` 由 `people` 取代，删 `actingIdentity`。
-- @aalis/api-commands（破坏性）：`CommandArgv.session.actor`、`ExecutionInput.actor` 换成 `people`。
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：`ApprovalRequest.origin` 由 `people` 取代。`ApprovalOutcome` 的批准分支去掉 `by`。
 - @aalis/api-session-settings（破坏性）：`setAs` 的第一个参数改收这一轮的人，名单里人人都过门槛才写。
 - @aalis/plugin-authority：执行守卫按名单判。几个人的一轮里要 owner 确认的工具照样出卡，只有 owner 能批。受信来源（`skipConfirm`）只在这一轮的人都是 owner 的账号时免确认。

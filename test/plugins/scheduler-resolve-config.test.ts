@@ -36,7 +36,7 @@ describe('resolveConfig 静态任务字段透传', () => {
   });
 
   // resolveConfig 只做透传，不填默认——静态 YAML 的 owner 缺省补在配置载入处（见 apply()），
-  // 触发路径不为空名单发明身份。守这条的是 scheduler-actor-identity.test.ts。
+  // 触发路径不为空名单发明身份。守这条的是 scheduler-people-identity.test.ts。
   it('缺省字段不报错、名单留空（默认由配置载入处补，非透传层）；写 [] 的原样是空名单', () => {
     const cfg = resolveParsedConfig({
       jobs: [

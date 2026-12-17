@@ -203,10 +203,14 @@ export class AuthorityManager implements AuthorityService {
     return this.store.get(identityKey(person.platform, person.userId))?.level ?? DEFAULT_AUTHORITY;
   }
 
-  /** 已定义的权限组（宿主配置 authorityGroups）：组名 → 放行条目；手改坏了的组（条目不是数组）不算定义 */
-  definedGroups(): Map<string, readonly string[]> {
-    const defs = Object.entries(this.config.get('authorityGroups') ?? {});
-    return new Map(defs.filter(([, entries]) => Array.isArray(entries)));
+  /**
+   * 已定义的权限组（宿主配置 authorityGroups 校验之后的值，每次读都是新的一份）：组名 → 放行条目；整项不是映射的按没有组，手改坏了
+   * 的组（条目不是数组）不算定义。裁决与权限页都读它，权限页写回也基于它
+   */
+  definedGroups(): Map<string, string[]> {
+    const raw = this.config.get('authorityGroups');
+    if (!isMap(raw)) return new Map();
+    return new Map(Object.entries(raw).filter(([, entries]) => Array.isArray(entries)));
   }
 
   /**

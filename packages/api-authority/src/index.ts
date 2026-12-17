@@ -68,7 +68,7 @@ export function needsAuthority(policy: OperationPolicy): boolean {
 export interface InboundTurn {
   /** 同 IncomingMessage.source：真人消息为 undefined，内部注入为注入方标识 */
   source?: string;
-  /** 同 IncomingMessage.fromTurn：续做与子任务都带着发起它的那一轮，这一轮与它同一类别，主体按同一条判 */
+  /** 同 IncomingMessage.fromTurn：续做与子任务都带着发起它的那一轮，这一轮与它同一类别 */
   fromTurn?: FromTurn;
   /** 这一轮最近一条输入的平台消息 id（IncomingMessage.messageId）。转到后台的工具调用结束时，结束通知的回复据它引用这条消息 */
   messageId?: string;

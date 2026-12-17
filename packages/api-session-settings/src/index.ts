@@ -169,6 +169,10 @@ const PROMINENCES: ReadonlySet<unknown> = new Set(['composer', 'common', 'advanc
 /** 这一项适用于这种会话：appliesTo 不写即适用全部会话种类 */
 export const appliesIn = (spec: SessionFieldSpec, kind: SessionKind): boolean => spec.appliesTo?.includes(kind) ?? true;
 
+/** 一项的门槛：声明的 minLevel，没写即只有 owner。写设置的裁决与权限页的显示都按它 */
+export const sessionFieldLevel = (spec: Pick<SessionFieldSpec, 'minLevel'>): 1 | 2 | 'owner' =>
+  spec.minLevel ?? 'owner';
+
 /** 层表里这一层的称呼 */
 export const layerLabel = (name: SessionLayerName): TextRef => SESSION_LAYERS.find(layer => layer.name === name)!.label;
 
