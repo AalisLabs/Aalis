@@ -1542,7 +1542,10 @@ it.each([
   ]);
 });
 
-it('同一私聊窗口前一轮在后一轮开始之后才收尾（会话删了、对方再发消息开了新一轮）：后一轮发出消息照样不再显示正在输入', async () => {
+it.each([
+  ['在后一轮发出消息之前收尾', true],
+  ['到后一轮结束还没收尾', false],
+])('同一私聊窗口前一轮在后一轮开始之后%s（会话删了、对方再发消息开了新一轮）：只显示后一轮的正在输入，到它发出消息为止', async (_, earlierEndsFirst) => {
   const { host } = await start();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const sessionId = 'onebot:10000:private:30001';
@@ -1552,12 +1555,19 @@ it('同一私聊窗口前一轮在后一轮开始之后才收尾（会话删了�
   const earlier = deferred();
   const first = turn('t1', () => earlier.promise);
   await turn('t2', async () => {
-    earlier.resolve();
-    await first;
+    if (earlierEndsFirst) {
+      earlier.resolve();
+      await first;
+    }
+    await vi.advanceTimersByTimeAsync(1100);
     await host.platform.list()[0].use.sendMessage(sessionId, '回复');
-    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(5000);
   });
+  earlier.resolve();
+  await first;
+  // 两轮开始时各显示一次，之后每秒只有后一轮的一次
   expect(requests.filter(r => ['set_input_status', 'send_private_msg'].includes(r.action)).map(r => r.action)).toEqual([
+    'set_input_status',
     'set_input_status',
     'set_input_status',
     'send_private_msg',

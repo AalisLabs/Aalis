@@ -604,7 +604,7 @@
 - @aalis/plugin-authority：权限页建组、改条目与删组时，别的组按校验之后的写回：`authorityGroups` 整项不是映射的按没有组，不再拆开写进去（原先写成一个字符串时逐字拆成一串单字符的组键），放行条目不是列表的组不写回（原先原样写回）。裁决同样不认整项不是映射的，原先写成列表时按下标当组名。
 - @aalis/api-commands（破坏性）、@aalis/plugin-commands、@aalis/plugin-authority：`Command` 加 `aliasPolicy`（按 alias 执行时的权限声明，这一层与祖先各层的里最严的），`getAll` 的每项都带，替换实现要给出它。权限页「操作门槛」里同名指令栈顶那一层的一行同时管原名与 alias 两条路，两条路的声明不同时，插件的声明、生效的声明与改门槛的回执都分开写两项、各带敲法；原先只写原名那一条（取各层里最严的），按 alias 敲时实际用的门槛可能比页上写的低。
 - @aalis/api-session-settings：新导出 `sessionFieldLevel(spec)`：一项的门槛，即声明的 `minLevel`，没写即只有 owner。
-- @aalis/plugin-adapter-onebot：私聊里一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮发出回复时「正在输入」照常停下。原先旧一轮收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到这一轮结束。
+- @aalis/plugin-adapter-onebot：私聊里一个聊天窗口同时只显示一份「正在输入」：一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮开始显示时旧一轮的那份就停下，新一轮的那份照常停在它发出回复或结束时。原先旧一轮先收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到新一轮结束；旧一轮还没收尾时，新一轮发出回复之后旧一轮的那份照样显示，直到旧一轮收尾。
 - @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
 - create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），取成熟度不低于所给档（alpha < beta < rc < 正式版）、按 semver 最高的那一版，预发布号的第一段认不出的不取；别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。原先按脚手架自己的版本号定：预发布版的脚手架（`npm create aalis@beta`）另查 `beta` 标签，rc 与 alpha 都不认。
 - @aalis/plugin-webui-server、@aalis/plugin-webui-client、@aalis/api-webui：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」取 `latest` 标签指的那一版，带不带预发布号都取，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版与按版本装、更新时的核对都照这一条；版本表列出 rc 版，`GET /api/marketplace/versions` 每一版的 `channel` 多了 `rc`。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到。

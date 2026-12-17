@@ -3380,8 +3380,9 @@ function runAdapter(caps: Caps): void {
 
   // 这一轮的会话是本实例账号的私聊时，这一轮里（agent:turn:before 的 next 就是这一轮的全部）对那位好友显示「正在输入」
   // （set_input_status，event_type 1 是正在输入）：实现端显示一次只亮约 2 秒，回执到了隔 TYPING_INTERVAL 再发一次。不等它，
-  // 这一轮照常往下走。停在三处：这一轮结束；给这个窗口发出消息（startSending）；实现端回失败或没回执（只记 debug，下一轮照样
-  // 发），回「不支持」的这条连接之后不再发。群聊不显示，这一轮开始时连接不能以这个账号做动作（见 connectionAs）的也不显示
+  // 这一轮照常往下走。停在四处：这一轮结束；同一窗口另一轮开始显示（一个窗口同时只亮一份：前一轮还没收尾时会话删了、对方再发
+  // 消息开了新一轮，前一轮的就此停下）；给这个窗口发出消息（startSending）；实现端回失败或没回执（只记 debug，下一轮照样发），
+  // 回「不支持」的这条连接之后不再发。群聊不显示，这一轮开始时连接不能以这个账号做动作（见 connectionAs）的也不显示
   caps.hooks.use.middleware('agent:turn:before', async (data, next) => {
     const address = addressOf(data.sessionId);
     if (address?.type !== 'private') return next();
@@ -3395,6 +3396,7 @@ function runAdapter(caps: Caps): void {
     const check = accountGuard(state);
     const typing = new AbortController();
     const key = roomKey(address);
+    typingSessions.get(key)?.abort();
     typingSessions.set(key, typing);
     const params = { user_id: Number(address.targetId) || address.targetId, event_type: 1 };
     let timer: ReturnType<typeof setTimeout> | undefined;
