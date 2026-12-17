@@ -498,8 +498,8 @@ export class RelationService {
   // ----- Person -----
 
   /**
-   * 提取记下这个人被提到一次。还没有名字的人写上 displayName，连同它取自的那一句的归档时间 nicknameSeenAt（名字不是他自己哪一句
-   * 带的昵称时不给）；已有名字的不改名字，也不动 nicknameSeenAt
+   * 提取记下这个人被提到一次。还没有名字的人写上 displayName，连同它取自的那一句的时间戳 nicknameSeenAt（名字取自他自己说的一句
+   * 时才给，见 PersonNode.nicknameSeenAt）；已有名字的不改名字，也不动 nicknameSeenAt
    */
   @graphWrite
   async observePerson(
@@ -534,9 +534,10 @@ export class RelationService {
   }
 
   /**
-   * 把这个人一句话（归档时间戳 at）带的平台昵称同步到 Person 节点。只同步已有的节点（不建新节点，避免水群幽灵）；at 早于
-   * nicknameSeenAt 的是晚归档的旧话，不同步。昵称不同时改名、刷新 lastSeenAt，并记下 at；相同时只把更新的 at 记进
-   * nicknameSeenAt。不动 mentionCount / firstSeenAt / lastMentionedAt（与「显式提及」语义区分）。返回是否真的发生了改名。
+   * 把这个人一句话（时间戳 at）带的平台昵称同步到 Person 节点。只同步已有的节点（不建新节点，避免水群幽灵）；at 早于
+   * nicknameSeenAt 的是比名字取自的那一句更早的话（等附件识别，归档事件晚到了），不同步。昵称不同时改名、刷新 lastSeenAt，并记下
+   * at；相同时只把更新的 at 记进 nicknameSeenAt。不动 mentionCount / firstSeenAt / lastMentionedAt（与「显式提及」语义区分）。
+   * 返回是否真的发生了改名。
    *
    * 调用方：rename-watcher（订阅 inbound:message:archived，从 metadata.nickname 同步）。在途时记着，本插件关闭时清理等它落定
    */

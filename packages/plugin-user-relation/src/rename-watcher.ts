@@ -6,7 +6,8 @@
  * 策略：
  * - 仅同步已存在的 Person（不创建新节点，避免给水群幽灵建图）；
  * - 不动 mentionCount / lastMentionedAt（与「显式提及」区分），改名时刷 lastSeenAt；
- * - 比昵称取自的那一句更早归档的不认（时间记在人物节点上，见 syncDisplayName）；
+ * - 时间戳早于名字取自的那一句的不认（那一句的时间戳记在人物节点上，见 syncDisplayName）：等附件识别的旧话，归档事件会在新话
+ *   之后才到；
  * - 与 extractionEnabled 解耦：即便关掉写入提取，改名同步仍生效。
  */
 

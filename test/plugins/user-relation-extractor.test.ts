@@ -1684,7 +1684,7 @@ it('在途提取保留平台已同步的昵称，只给无名人物补名', asyn
   });
 });
 
-describe('plugin-user-relation: 提取写上名字时连同名字取自的那一句的时间（nicknameSeenAt）', () => {
+describe('plugin-user-relation: 提取写上的名字与时间（nicknameSeenAt）取自他自己说的同一句', () => {
   /** 模型把 a 连到一件事上（有边才建人），给的名字是 displayName；改名同步与提取器接在同一条总线上 */
   async function start(displayName?: string) {
     const ctx = await setup(
@@ -1696,102 +1696,84 @@ describe('plugin-user-relation: 提取写上名字时连同名字取自的那一
       { triggerEveryNMessages: 100 },
     );
     startRenameWatcher({ events: ctx.host.events.use, logger: silentLogger() }, ctx.service);
-    /** 第 i 句（时间戳 i×10）落库、发归档事件，等改名同步落定 */
-    const archive = async (i: number, userId: string, nickname: string, mentions: string[] = []) => {
-      const said = mkUserMsg(`m${i}`, userId, `<第${i}句>`, nickname);
-      await say(ctx, 's', { ...said, metadata: { ...said.metadata, mentions }, timestamp: i * 10 });
+    /** 时间戳为 at 的一句落库、发归档事件，等改名同步落定 */
+    const archive = async (at: number, userId: string, nickname: string | undefined, mentions: string[] = []) => {
+      const said = mkUserMsg(`m${at}`, userId, `<${at}>`, nickname);
+      await say(ctx, 's', { ...said, metadata: { ...said.metadata, mentions }, timestamp: at });
       await ctx.service.settled();
     };
-    const personA = async () => (await ctx.service.loadAll()).persons.find(p => p.id === 'onebot:a');
-    return { ...ctx, archive, personA };
+    const nameOfA = async (): Promise<Named> => {
+      const a = (await ctx.service.loadAll()).persons.find(p => p.id === 'onebot:a');
+      return [a?.displayName, a?.nicknameSeenAt];
+    };
+    return { ...ctx, archive, nameOfA };
   }
   type Started = Awaited<ReturnType<typeof start>>;
+  /** 一句话：昵称（不带时为 undefined）、时间戳 */
+  type Said = [nickname: string | undefined, at: number];
+  /** a 的名字与 nicknameSeenAt（不在图里时两样都是 undefined） */
+  type Named = [displayName: string | undefined, nicknameSeenAt: number | undefined];
+  /** 提取之前图里的 a，在这批的话都归档之后摆好 */
+  const priors = {
+    不在图里: async () => {},
+    有名字: async (ctx: Started) => {
+      await ctx.service.observePerson('onebot', 'a', '原名');
+      await ctx.service.syncDisplayName('onebot', 'a', '原名', 40);
+    },
+    还没名字: (ctx: Started) => ctx.service.observePerson('onebot', 'a'),
+    删过: async (ctx: Started) => {
+      await ctx.service.observePerson('onebot', 'a', '原名');
+      await ctx.service.syncDisplayName('onebot', 'a', '原名', 40);
+      await ctx.service.deletePerson('onebot', 'a');
+    },
+  };
+  /** 这批里他改过昵称 */
+  const renamed: Said[] = [
+    ['旧名', 10],
+    ['新名🌟', 30],
+  ];
+  const lastBare: Said[] = [...renamed, [undefined, 40]];
+  const bare: Said[] = [
+    [undefined, 10],
+    [undefined, 30],
+  ];
 
-  it.each<[string, (ctx: Started) => Promise<void>]>([
-    ['新一句归档时人还不在图里，之后由提取建出', ctx => ctx.archive(3, 'a', '新昵称')],
-    [
-      '删人之后新一句归档，由提取重建',
-      async ctx => {
-        await ctx.service.observePerson('onebot', 'a', '原名');
-        await ctx.archive(1, 'a', '原名');
-        await ctx.service.deletePerson('onebot', 'a');
-        await ctx.archive(3, 'a', '新昵称');
-      },
-    ],
-    [
-      '新一句归档之后人才建出、还没有名字，由提取补上名字',
-      async ctx => {
-        await ctx.archive(3, 'a', '新昵称');
-        await ctx.service.observePerson('onebot', 'a');
-      },
-    ],
-  ])('%s：时间记成他这批里带这个昵称的最晚一句，之后晚归档的更早一句不盖新昵称', async (_, before) => {
-    const ctx = await start('新昵称');
-    await before(ctx);
-    await extractNow(ctx.extractor, 's');
-    expect(await ctx.personA()).toMatchObject({ displayName: '新昵称', nicknameSeenAt: 30 });
-    await ctx.archive(2, 'a', '旧昵称');
-    expect((await ctx.personA())?.displayName).toBe('新昵称');
-    await ctx.app.stop();
-  });
-
-  it('这批里改过昵称、模型给的名字是较早一句带的旧昵称：时间记旧昵称那一句，晚归档的中间一句带的新昵称照常同步上', async () => {
-    const ctx = await start('旧昵称');
-    await ctx.archive(1, 'a', '旧昵称');
-    await ctx.archive(3, 'a', '新昵称');
-    await extractNow(ctx.extractor, 's');
-    expect(await ctx.personA()).toMatchObject({ displayName: '旧昵称', nicknameSeenAt: 10 });
-    await ctx.archive(2, 'a', '新昵称');
-    expect((await ctx.personA())?.displayName).toBe('新昵称');
-    await ctx.app.stop();
-  });
-
-  it('这批里改过昵称、模型给的名字是最晚一句带的新昵称：时间记带新昵称的最晚一句，晚归档的更早一句带的旧昵称不认', async () => {
-    const ctx = await start('新昵称');
-    await ctx.archive(1, 'a', '旧昵称');
-    await ctx.archive(3, 'a', '新昵称');
-    await ctx.archive(5, 'a', '新昵称');
-    await extractNow(ctx.extractor, 's');
-    expect(await ctx.personA()).toMatchObject({ displayName: '新昵称', nicknameSeenAt: 50 });
-    await ctx.archive(4, 'a', '旧昵称');
-    expect((await ctx.personA())?.displayName).toBe('新昵称');
-    await ctx.app.stop();
-  });
-
-  it.each<[string, string, (ctx: Started) => Promise<void>]>([
-    ['这批里他没说话、只被别人提到', '被提到时的叫法', ctx => ctx.archive(3, 'b', '乙', ['a'])],
-    ['他这批说过话、模型给的名字是别人对他的称呼', '小明', ctx => ctx.archive(3, 'a', '自己的昵称')],
-  ])('%s：名字照写，时间不记，之后晚归档的他自己的一句照常同步昵称', async (_, displayName, speak) => {
+  // 每行：说明、晚到的一句的时间戳（它带的昵称是「晚到」）、这批里 a 说的话、模型给 a 的名字、提取之前图里的 a、提取之后 a 的
+  // 名字与时间、晚到的一句同步之后的。这批里另有 b 在 50 说的一句提到 a；晚到的一句在提取之后才落库、发归档事件
+  it.each<[string, number, Said[], string | undefined, keyof typeof priors, Named, Named]>([
+    ['说过话，模型名等于最晚一句的昵称', 20, renamed, '新名🌟', '不在图里', ['新名🌟', 30], ['新名🌟', 30]],
+    ['说过话，模型名等于最晚一句的昵称', 60, renamed, '新名🌟', '不在图里', ['新名🌟', 30], ['晚到', 60]],
+    ['说过话，模型名等于较早一句的昵称', 20, renamed, '旧名', '不在图里', ['新名🌟', 30], ['新名🌟', 30]],
+    ['说过话，模型名等于较早一句的昵称', 60, renamed, '旧名', '不在图里', ['新名🌟', 30], ['晚到', 60]],
+    ['说过话，模型名与各句昵称都不逐字相等', 20, renamed, '新名', '不在图里', ['新名🌟', 30], ['新名🌟', 30]],
+    ['说过话，模型名与各句昵称都不逐字相等', 60, renamed, '新名', '不在图里', ['新名🌟', 30], ['晚到', 60]],
+    ['说过话，模型名是别人对他的称呼', 20, renamed, '小明', '不在图里', ['新名🌟', 30], ['新名🌟', 30]],
+    ['说过话，模型名是别人对他的称呼', 60, renamed, '小明', '不在图里', ['新名🌟', 30], ['晚到', 60]],
+    ['说过话，模型没给名字', 20, renamed, undefined, '不在图里', ['新名🌟', 30], ['新名🌟', 30]],
+    ['说过话，模型没给名字', 60, renamed, undefined, '不在图里', ['新名🌟', 30], ['晚到', 60]],
+    ['说过话，最晚一句不带昵称', 20, lastBare, '小明', '不在图里', ['新名🌟', 30], ['新名🌟', 30]],
+    ['说过话，最晚一句不带昵称', 60, lastBare, '小明', '不在图里', ['新名🌟', 30], ['晚到', 60]],
+    ['只被提到，模型给了名字', 20, [], '小明', '不在图里', ['小明', undefined], ['晚到', 20]],
+    ['只被提到，模型给了名字', 60, [], '小明', '不在图里', ['小明', undefined], ['晚到', 60]],
+    ['只被提到，模型没给名字', 20, [], undefined, '不在图里', [undefined, undefined], ['晚到', 20]],
+    ['只被提到，模型没给名字', 60, [], undefined, '不在图里', [undefined, undefined], ['晚到', 60]],
+    ['他的话都不带昵称', 20, bare, '小明', '不在图里', ['小明', undefined], ['晚到', 20]],
+    ['他的话都不带昵称', 60, bare, '小明', '不在图里', ['小明', undefined], ['晚到', 60]],
+    ['图里已有名字的人', 20, renamed, '小明', '有名字', ['原名', 40], ['原名', 40]],
+    ['图里已有名字的人', 60, renamed, '小明', '有名字', ['原名', 40], ['晚到', 60]],
+    ['图里已有、还没名字的人', 20, renamed, '小明', '还没名字', ['新名🌟', 30], ['新名🌟', 30]],
+    ['图里已有、还没名字的人', 60, renamed, '小明', '还没名字', ['新名🌟', 30], ['晚到', 60]],
+    ['删人之后由提取重建', 20, renamed, '小明', '删过', ['新名🌟', 30], ['新名🌟', 30]],
+    ['删人之后由提取重建', 60, renamed, '小明', '删过', ['新名🌟', 30], ['晚到', 60]],
+  ])('%s，晚到的一句在 %i', async (_, late, said, displayName, prior, extracted, synced) => {
     const ctx = await start(displayName);
-    await speak(ctx);
+    for (const [nickname, at] of said) await ctx.archive(at, 'a', nickname);
+    await ctx.archive(50, 'b', '乙', ['a']);
+    await priors[prior](ctx);
     await extractNow(ctx.extractor, 's');
-    const named = await ctx.personA();
-    expect(named?.displayName).toBe(displayName);
-    expect(named?.nicknameSeenAt).toBeUndefined();
-    await ctx.archive(2, 'a', '自己的昵称');
-    expect((await ctx.personA())?.displayName).toBe('自己的昵称');
-    await ctx.app.stop();
-  });
-
-  it('模型没给名字：人照建，时间不记，之后他的一句照常补上昵称', async () => {
-    const ctx = await start();
-    await ctx.archive(3, 'a', '新昵称');
-    await extractNow(ctx.extractor, 's');
-    const unnamed = await ctx.personA();
-    expect(unnamed?.displayName).toBeUndefined();
-    expect(unnamed?.nicknameSeenAt).toBeUndefined();
-    await ctx.archive(2, 'a', '旧昵称');
-    expect((await ctx.personA())?.displayName).toBe('旧昵称');
-    await ctx.app.stop();
-  });
-
-  it('图里已有名字的人：提取不改名字，也不动时间', async () => {
-    const ctx = await start('模型给的名字');
-    await ctx.service.observePerson('onebot', 'a', '原名');
-    await ctx.archive(3, 'a', '原名');
-    await ctx.service.syncDisplayName('onebot', 'a', '原名', 50);
-    await extractNow(ctx.extractor, 's');
-    expect(await ctx.personA()).toMatchObject({ displayName: '原名', nicknameSeenAt: 50 });
+    expect(await ctx.nameOfA()).toEqual(extracted);
+    await ctx.archive(late, 'a', '晚到');
+    expect(await ctx.nameOfA()).toEqual(synced);
     await ctx.app.stop();
   });
 });

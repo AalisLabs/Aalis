@@ -192,7 +192,7 @@ $$
 
 业务层风险（**与引用完整性无关**）：
 
-1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），比昵称取自的那一句更早归档的不认（那一句的归档时间戳记在人物节点的 `nicknameSeenAt` 上，名字与时间取自这个人自己说的同一句：改名同步记它看过的这个人最新一句；提取建人或给还没有名字的人写上名字时，名字等于他这批里某几句带的昵称，记其中最晚一句，名字取自别人的称呼、模型另起的叫法，或这批里他没说话时不记）。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
+1. `PersonNode.displayName` 是平台昵称，由入站消息归档时携带的昵称同步（见 `rename-watcher.ts`），时间戳早于名字取自的那一句的不认。那一句的时间戳记在人物节点的 `nicknameSeenAt` 上，有值时名字就是这一句带的昵称：改名同步每认下一句就记下这一句的时间戳；提取建人或给还没有名字的人写上名字时，这批里他自己说过带昵称的话，名字与时间都取带昵称的最晚一句，没说过（只被提到，或他的话都不带昵称）时名字用模型给的、不记时间。时间戳是存档把这句记进会话历史时取的，一到就记的话取它到达的时刻；等附件识别的话，归档事件识别完才发，可能晚于之后的新话，带的仍是到达的时刻，早于 `nicknameSeenAt` 就不认。LLM 改它会与平台实际昵称脱节。**禁改**：类型层即 `renameNode({kind: 'event'|'entity', ...})` 不接受 `'person'`，工具层额外拦截 `id` 含 `:` 的 person key。
 2. `Event/Entity` 改名通过 `service.renameNode` / 工具 `user_relation_rename_node`：
    - 原 `title` / `name` **自动**进 `aliases`（去重），旧名仍可被搜索命中：实体按名字检索时，只差空格、大小写与标点的写法当同一个；
    - 写入 `nameHistory: NodeNameAudit[]`（`{from, to, at, by, reason}`），无静默改名；
