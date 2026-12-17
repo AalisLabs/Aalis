@@ -147,8 +147,13 @@ describe('插件段', () => {
     apply() {},
   });
 
-  async function notesFor(section: Record<string, unknown>): Promise<ConfigNotes> {
-    const { app, store } = host({ plugins: { 'zz-notes': section } });
+  /** `withSecrets` 为 false 时宿主没有密钥存储 */
+  async function notesFor(section: Record<string, unknown>, withSecrets = true): Promise<ConfigNotes> {
+    const { app, store } = hostedApp(
+      { plugins: { 'zz-notes': section } },
+      withSecrets ? { secrets: { values: { 'zz-notes.uri': 'db://y' } } } : {},
+    );
+    apps.push(app);
     await registerFromDoc(app, store, definition);
     return describeConfig(app, store);
   }
@@ -176,9 +181,9 @@ describe('插件段', () => {
     ]);
   });
 
-  it('密钥括注「填写后移进 密钥存储」', async () => {
-    const notes = await notesFor({});
-    expect(at(notes, 'plugins', 'zz-notes', 'key')?.lines).toEqual(['密钥（填写后移进 密钥存储）']);
+  it('密钥括注「填写后移进 密钥存储」；宿主没有密钥存储时不注（值照旧以明文留在文档里）', async () => {
+    expect(at(await notesFor({}), 'plugins', 'zz-notes', 'key')?.lines).toEqual(['密钥（填写后移进 密钥存储）']);
+    expect(at(await notesFor({}, false), 'plugins', 'zz-notes', 'key')?.lines).toEqual(['密钥']);
   });
 
   it('密钥括注里的去处用宿主给密钥存储的称呼，组里的密钥字段也一样', async () => {

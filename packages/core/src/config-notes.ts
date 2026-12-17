@@ -28,8 +28,6 @@ interface Draft extends Omit<KeyNote, 'lines' | 'children'> {
   children?: Draft[];
 }
 
-type Values = Record<string, unknown> | undefined;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -45,14 +43,15 @@ function noteLines(label: Text | undefined, description: Text | undefined, hints
 
 /**
  * 一个字段或数组的说明（数组只在它的键上方写，元素里的字段不写）。括注三样：必填（required 且没有 default，与 validateConfig
- * 报缺失同一判据）；密钥，写明填了移进哪（`secrets` 是密钥存储的称呼）；默认值，只在文件里看不到它时写（没有这个键、
- * 空值，或是空串占位）
+ * 报缺失同一判据）；密钥，写明填了移进哪（`secrets` 是密钥存储的称呼；宿主没有密钥存储时为 undefined，值照旧留在文档里，
+ * 不注）；默认值，只在文件里看不到它时写（没有这个键、空值，或是空串占位）
  */
-function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown, secrets: Text): Draft {
+function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown, secrets: Text | undefined): Draft {
   const hints: Text[] = [];
   const hasDefault = field.default !== undefined;
   if ('required' in field && field.required && !hasDefault) hints.push(t('hintRequired'));
-  if ('secret' in field && field.secret === true) hints.push(t('hintSecret', { store: secrets }));
+  if (secrets !== undefined && 'secret' in field && field.secret === true)
+    hints.push(t('hintSecret', { store: secrets }));
   if (hasDefault && (value === undefined || value === null || value === '')) {
     const shown = typeof field.default === 'string' ? field.default : JSON.stringify(field.default);
     hints.push(t('hintDefault', { value: shown }));
@@ -65,10 +64,10 @@ function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown
   };
 }
 
-/** 一份 schema 里各键的说明，先后同 schema。`values` 是文档里对应的那一段，`secrets` 是密钥存储的称呼 */
-function schemaNotes(schema: ConfigSchema, values: Values, secrets: Text): Draft[] {
+/** 一份 schema 里各键的说明，先后同 schema。`values` 是文档里对应的那一段，`secrets` 见 {@link fieldNote} */
+function schemaNotes(schema: ConfigSchema, values: Record<string, unknown>, secrets: Text | undefined): Draft[] {
   return Object.entries(schema).map(([key, entry]): Draft => {
-    const value = values?.[key];
+    const value = values[key];
     if ('fields' in entry) {
       const inner = Object.entries(entry.fields).map(([name, field]) =>
         fieldNote(name, field, isRecord(value) ? value[name] : undefined, secrets),
@@ -104,13 +103,14 @@ function settle(drafts: readonly Localized<Draft>[]): KeyNote[] {
  */
 export function describeConfig(app: App, store: ConfigStore, batch: readonly PluginDefinition[] = []): ConfigNotes {
   const doc = store.getAll();
+  const secrets = store.hasSecretStore ? store.secretsLabel : undefined;
   const sections: Draft[] = [];
   for (const [id, section] of Object.entries(doc.plugins)) {
     const schema = definitionOf(app, id, batch)?.configSchema;
-    if (schema) sections.push({ key: id, lines: [], children: schemaNotes(schema, section, store.secretsLabel) });
+    if (schema) sections.push({ key: id, lines: [], children: schemaNotes(schema, section, secrets) });
   }
   const top = new Map<string, Draft>();
-  for (const note of schemaNotes(CORE_CONFIG_SCHEMA, doc, store.secretsLabel)) top.set(note.key, note);
+  for (const note of schemaNotes(CORE_CONFIG_SCHEMA, doc, secrets)) top.set(note.key, note);
   top.set('plugins', {
     key: 'plugins',
     lines: noteLines(t('pluginsLabel'), t('pluginsDescription')),
