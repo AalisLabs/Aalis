@@ -868,8 +868,8 @@ describe('没人引用的密钥', () => {
   it('removeSecret：落盘之后才从密钥存储里删掉，别的键不动；还被引用的、不在存储里的抛错', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'used' } } } }, { used: 'u', left: 'l', other: 'o' });
     const host = w.host();
-    expect(() => host.removeSecret('used')).toThrow('密钥 used 不在密钥存储里，或还被配置引用着，不能删');
-    expect(() => host.removeSecret('nope')).toThrow('密钥 nope 不在密钥存储里，或还被配置引用着，不能删');
+    expect(() => host.removeSecret('used')).toThrow('密钥 used 不在 密钥存储 里，或还被配置引用着，不能删');
+    expect(() => host.removeSecret('nope')).toThrow('密钥 nope 不在 密钥存储 里，或还被配置引用着，不能删');
 
     host.removeSecret('left');
     expect(w.savedSecrets).toEqual([]);
@@ -2151,6 +2151,62 @@ describe('密钥存储的称呼', () => {
     expect(lines).toContain('info 已把 p 的 apiKey 写进 保险箱（键 p.apiKey）');
   });
 
+  it('删密钥被拒的报错、没人引用的键没删成的那条 warn 同样用宿主给的称呼', async () => {
+    const { logger, lines } = recorder();
+    let writes = 0;
+    const { app } = hostedApp(
+      { plugins: { p: { apiKey: { $secret: 'used' } }, gone: { apiKey: { $secret: 'k' } } } },
+      {
+        logger,
+        provider: { save: () => {} },
+        secrets: {
+          values: { used: 'x-PLACEHOLDER', k: 'x-PLACEHOLDER' },
+          provider: {
+            save: () => {
+              if (writes++ > 0) throw new Error('写盘失败');
+            },
+          },
+          label: 'vault.yaml',
+        },
+      },
+    );
+    apps.push(app);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    expect(() => host.removeSecret('used')).toThrow('密钥 used 不在 vault.yaml 里，或还被配置引用着，不能删');
+    host.removePluginConfig('gone');
+    writes = 1;
+    await host.save();
+    expect(lines).toContain('warn vault.yaml 里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败');
+  });
+
+  it('密钥存储交来的内容收不下：报错点名它，键名不会被当成主配置里的路径', () => {
+    const made = (values: Record<string, unknown>, label?: string) => () =>
+      createConfigStore({ plugins: {} }, undefined, { values, label });
+    expect(made({ 'p.apiKey': Number.POSITIVE_INFINITY }, 'vault.yaml')).toThrow(
+      'vault.yaml 里的内容收不下：The config value at "p.apiKey" is not plain data: Infinity',
+    );
+    expect(made([] as never, 'vault.yaml')).toThrow('vault.yaml 里的内容收不下：A config must be a plain object');
+    expect(made({ 'p.apiKey': Number.POSITIVE_INFINITY })).toThrow('密钥存储 里的内容收不下：');
+  });
+
+  it('运行中密钥存储换成收不下的内容：抛给密钥存储的监听方的报错同样点名它', () => {
+    let push: ((next: Record<string, unknown>) => void) | undefined;
+    const store = createConfigStore({ plugins: {} }, undefined, {
+      values: {},
+      provider: {
+        watch: onChange => {
+          push = onChange;
+          return () => {};
+        },
+      },
+      label: 'vault.yaml',
+    });
+    store.watch(() => {});
+    expect(() => push?.({ 'p.apiKey': Number.POSITIVE_INFINITY })).toThrow(
+      'vault.yaml 里的内容收不下：The config value at "p.apiKey" is not plain data: Infinity',
+    );
+  });
+
   it('没给称呼：是「密钥存储」', () => {
     const { app, store } = hostedApp({ plugins: {} }, { secrets: { values: {} } });
     apps.push(app);
@@ -2180,7 +2236,7 @@ describe('文档写成之后删没人引用的键，那一次写密钥文件失�
     expect(host.unreferencedSecrets()).toEqual(['k']);
     expect(lines).toEqual([
       'info 配置已保存',
-      'warn 密钥存储里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败',
+      'warn 密钥存储 里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败',
     ]);
     calls.n = 0;
     lines.length = 0;
@@ -2200,6 +2256,6 @@ describe('文档写成之后删没人引用的键，那一次写密钥文件失�
     app.bind({ hostConfig }).hostConfig.use.removePluginConfig('gone');
     alignConfigFile(app, store);
     await macrotask();
-    expect(lines).toEqual(['warn 密钥存储里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败']);
+    expect(lines).toEqual(['warn 密钥存储 里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败']);
   });
 });

@@ -190,23 +190,26 @@ describe('start 启动与停机（真实子进程）', () => {
       '核心键写成 .inf',
       'aalis.config.yaml',
       'logLevel: info\nstopTimeoutSeconds: .inf\nplugins: {}\n',
-      'stopTimeoutSeconds',
-      'Infinity',
+      'The config value at "stopTimeoutSeconds" is not plain data: Infinity',
     ],
     [
       '插件配置里带 !!timestamp 标签的值',
       'aalis.config.yaml',
       'logLevel: info\nplugins:\n  e2e-probe:\n    since: !!timestamp 2020-01-01\n',
-      'plugins.e2e-probe.since',
-      'Date',
+      'The config value at "plugins.e2e-probe.since" is not plain data: Date',
     ],
-    ['密钥文件里带 !!set 标签的值', 'secrets.yaml', 'e2e-probe.token: !!set { a, b }\n', 'e2e-probe.token', 'Set'],
-  ])('%s：一行报错点名位置与种类后 exit 1，不带调用栈，不起插件，文件不改', async (_label, file, text, at, kind) => {
+    [
+      '密钥文件里带 !!set 标签的值',
+      'secrets.yaml',
+      'e2e-probe.token: !!set { a, b }\n',
+      'Cannot accept the contents of secrets.yaml: The config value at "e2e-probe.token" is not plain data: Set',
+    ],
+  ])('%s：一行报错点名位置与种类后 exit 1，不带调用栈，不起插件，文件不改', async (_label, file, text, message) => {
     const dir = project();
     writeFileSync(join(dir, file), text);
     const r = await run(dir, []);
     expect(r.code, r.stderr).toBe(1);
-    expect(r.stderr).toContain(`[aalis] The config value at "${at}" is not plain data: ${kind}\n`);
+    expect(r.stderr).toContain(`[aalis] ${message}\n`);
     expect(r.stderr).not.toMatch(/^\s+at /m);
     expect(readFileSync(join(dir, file), 'utf8')).toBe(text);
     expect(existsSync(join(dir, 'first-config.json'))).toBe(false);

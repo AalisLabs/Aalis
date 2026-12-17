@@ -17,9 +17,10 @@ const SOURCE = {
     '{instance} 引用的密钥不在 {store} 里，或在里面但值是空的：{items, list}；重新填写值，或先在 {store} 里补上这些键',
   dangling:
     '{instance} 引用的密钥不在 {store} 里，或在里面但值是空的：{items, list}；用 parseConfig 读配置的插件会激活失败，重新填写或在 {store} 里补上这些键',
-  // 宿主没给密钥存储起称呼时，上面两句与 hintSecret 里的 {store} 填它
+  // 宿主没给密钥存储起称呼时，各句里的 {store} 填它
   secretStore: '密钥存储',
-  secretNotRemovable: '密钥 {key} 不在密钥存储里，或还被配置引用着，不能删',
+  secretNotRemovable: '密钥 {key} 不在 {store} 里，或还被配置引用着，不能删',
+  secretStoreRejected: '{store} 里的内容收不下：{reason}',
   // 插件包没加载上的原因（插件来源的 loadFailure）
   noPluginDefinition: '入口没有默认导出插件定义',
   definitionNameMismatch: '定义的 name 是 "{name}"，与包名不同',

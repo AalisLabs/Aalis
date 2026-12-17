@@ -195,7 +195,7 @@ describe('DELETE /api/secrets/:key', () => {
     for (const key of ['shared', 'gone.apiKey', 'nope']) {
       expect(await w.removeSecret(key), key).toEqual({
         status: 400,
-        body: { error: `密钥 ${key} 不在密钥存储里，或还被配置引用着，不能删` },
+        body: { error: `密钥 ${key} 不在 密钥存储 里，或还被配置引用着，不能删` },
       });
     }
     await w.doc.save();

@@ -20,7 +20,7 @@ import {
   isUnsafeConfigKey,
   ownConfigObject,
 } from '@aalis/schema-config';
-import { TextError, type TextRef } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
 import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
 import { t } from './texts.js';
@@ -203,7 +203,8 @@ export function createConfigStore(
   // 配置文件上的那一份（最后读入或写出的）：密钥文件拒写之后按文件核对时，文档退回这一份
   let fileDoc = intoDocument(config);
   // 密钥文件上的那一份（启动时读入、最后写出或读入的）：主配置按文件换下文档时，values 退回这一份
-  let fileSecrets = secretMap(secrets?.values ?? {});
+  const secretsLabel = secrets?.label ?? t('secretStore');
+  let fileSecrets = secretMap(secrets?.values ?? {}, secretsLabel);
   let values = new Map(fileSecrets);
   // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们；
   // 密钥存储能落盘时，主配置按文件换下文档就作废（见 watch）
@@ -308,7 +309,7 @@ export function createConfigStore(
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
     savesSecrets: secrets?.provider?.save !== undefined,
-    secretsLabel: secrets?.label ?? t('secretStore'),
+    secretsLabel,
     header: provider?.header,
     subscribe(fn) {
       const entry = { fn };
@@ -354,7 +355,8 @@ export function createConfigStore(
     },
     // 与换掉、删掉的键走同一条路：只记成候选，文档落盘之后仍没人引用的才从存储里删
     removeSecret(key) {
-      if (!store.unreferencedSecrets().includes(key)) throw new TextError(t('secretNotRemovable', { key }));
+      if (!store.unreferencedSecrets().includes(key))
+        throw new TextError(t('secretNotRemovable', { key, store: secretsLabel }));
       dropped.add(key);
     },
     isPluginDisabled(instanceId) {
@@ -452,7 +454,7 @@ export function createConfigStore(
         // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
         const previous = intoDocument(config);
         // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
-        fileSecrets = secretMap(next);
+        fileSecrets = secretMap(next, secretsLabel);
         values = new Map(fileSecrets);
         // 拒写之后的这次变更按文件核对，同主配置拒写：没写成的密钥作废，与它们一起改的文档退回配置文件上那一份。
         // 配置不落盘的宿主没有那一份可退，作废了密钥文档里的引用就悬空：照没被拒时的做法，没写成的并进读入的内容，下次保存再写
@@ -568,9 +570,16 @@ function preferencesIn(doc: Readonly<ConfigDocument>, scope?: PreferenceScope): 
   return byPlugin && Object.hasOwn(byPlugin, scope.for) ? byPlugin[scope.for] : undefined;
 }
 
-/** 密钥文件的键值，与读配置文档同一个口径：键名与值里各层的危险键都不收，成环的值与纯数据之外的值抛错 */
-function secretMap(input: Record<string, unknown>): Map<string, unknown> {
-  return new Map(Object.entries(ownConfigObject(input)));
+/**
+ * 密钥存储的键值，与读配置文档同一个口径：键名与值里各层的危险键都不收，成环的值与纯数据之外的值抛错。
+ * 报错带上密钥存储的称呼：它的键名带点，单看像主配置里的路径
+ */
+function secretMap(input: Record<string, unknown>, store: string | TextRef): Map<string, unknown> {
+  try {
+    return new Map(Object.entries(ownConfigObject(input)));
+  } catch (err) {
+    throw new TextError(t('secretStoreRejected', { store, reason: textOf(err) }), { cause: err });
+  }
 }
 
 /** 本插件偏好：插件实例 id → 服务偏好（{@link preferencesAt}），空段不留 */

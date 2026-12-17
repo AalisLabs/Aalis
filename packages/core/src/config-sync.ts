@@ -365,10 +365,10 @@ function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefi
 }
 
 /** 落盘之后删没人引用的键没删成（见 Persisted.orphansKept）：点名记一条 warn，配置同步与 host-config 的 save 同一句 */
-export function warnOrphansKept(app: App, { orphansKept }: Persisted): void {
+export function warnOrphansKept(app: App, store: ConfigStore, { orphansKept }: Persisted): void {
   if (orphansKept)
     app.logger.warn(
-      `密钥存储里没人引用的键没删成，留到下次保存再删：${orphansKept.keys.join('、')}`,
+      `${toSource(store.secretsLabel)} 里没人引用的键没删成，留到下次保存再删：${orphansKept.keys.join('、')}`,
       orphansKept.error,
     );
 }
@@ -381,7 +381,7 @@ function saveSyncedConfig(app: App, store: ConfigStore, moved: readonly string[]
   store.persist(notes).then(
     result => {
       if (store.savesSecrets) for (const line of moved) app.logger.info(`配置同步：已把 ${line}`);
-      warnOrphansKept(app, result);
+      warnOrphansKept(app, store, result);
     },
     err => {
       // 拒写是保护盘上外部修改的预期结果，与 host-config 的 save 同一口径：一行告警，不带栈
