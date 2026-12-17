@@ -26,7 +26,7 @@ interface HostLogs {
 
 ## Node 宿主的做法
 
-`start` 交给 `createHost` 的日志来源：实时接 runtime 的日志中枢 `logHub`（`start` 给 App 造的 logger、终端与文件日志都接在它上面），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。带历史的订阅补发的是订阅那一刻之前的最近 `history` 条；补发途中到的实时记录（包括订阅者在回调里同步记的）先排着，补发完按序送，都送完才直通。
+`start` 交给 `createHost` 的日志来源：实时接 runtime 的日志中枢 `logHub`（`start` 给 App 造的 logger、终端与文件日志都接在它上面），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。历史与实时怎样衔接由 `createHost` 做，见 [宿主的装配](host.md)。
 
 ## 使用
 

@@ -78,7 +78,9 @@ interface PluginSourceDriver {
 | [`host-restart`](host-restart.md) | 平台给了 `restart` |
 | [`host-shutdown`](host-shutdown.md) | 平台给了 `exit` |
 
-对初始化或关闭迟迟不结束的插件的点名也已接上（见 [Node 宿主](../architecture/runtime.md) 讲 `stopTimeoutSeconds` 之后的一段）。平台要在根上另加服务的（如 Node 宿主的 `host-paths`），在调 `start()` 之前经 `host.app.bind({ provide })` 加。
+对初始化或关闭迟迟不结束的插件的点名也已接上。插件的初始化与关闭没有时限：core 一直等，不因为慢而拿下它。一个条目停在 `activating` 满 30 秒时，宿主记一条 warn 点出它；停在 `deactivating` 满 30 秒时同样记一条，写明它在等谁（对方还没关完，或还没交还挂在它服务上的跟随），或是它自己的初始化、撤回或清理没返回。同一次只记一条。停机期间不记：那时还没关完的由停机的等待上限报（见下面「停机」）。时长从宿主经状态通知看到它进了这个状态算起，不随系统时间的调整变；状态通知是合并过的，两次通知之间离开又回到同一个状态的与前一次算同一次。
+
+平台要在根上另加服务的（如 Node 宿主的 `host-paths`），在调 `start()` 之前经 `host.app.bind({ provide })` 加。
 
 ## 冷启动：`Host.start()`
 
@@ -91,7 +93,7 @@ interface PluginSourceDriver {
 
 ## 停机：`Host.shutdown()`
 
-只做一次，再调交回同一个 Promise。受理当场记下：此后还没受理过的重启请求被拒。下一个微任务里断开交给重启策略的信号、开始停 `App`，至多等配置文档的 `stopTimeoutSeconds`（秒，停的时候现读，0 表示一直等；写错的按默认值并告警）。到时还没停完的记一条 error，点出还在关的插件与各自在等谁。停完或到时，再等在途的重启落定，兑现停完了没有。
+只做一次，再调交回同一个 Promise。受理当场记下：此后还没受理过的重启请求被拒。下一个微任务里断开交给重启策略的信号、开始停 `App`，至多等配置文档的 `stopTimeoutSeconds`（秒，默认 30，停的时候现读、改了不用重启，0 表示一直等；写错的按默认值并告警）。内核与 `App` 不计时，这个上限由 `createHost` 计。到时还没停完的记一条 error，点出还在关的插件与各自在等谁（`getStatus()` 的 `waitingFor`）。停完或到时，再等在途的重启落定，兑现停完了没有。
 
 停完之后做什么由调用方接在这个 Promise 上：Node 宿主的信号处理在这里写完日志、退出进程。
 

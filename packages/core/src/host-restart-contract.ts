@@ -2,8 +2,8 @@
  * host-restart-contract.ts — 宿主重启契约
  *
  * 重启是宿主的事：怎么换一个新进程、旧进程何时退出、新实例没起来怎么办，只有宿主知道。
- * Node 宿主 @aalis/runtime 把重启作为 host-restart 服务独占登记在根上；不能重启的宿主（如嵌入式宿主）
- * 不提供它。插件在 uses 里以可选依赖声明，缺席即「这个宿主不能重启」。
+ * 平台交来重启策略时，本包的 createHost 把重启作为 host-restart 服务独占登记在根上；不能重启的宿主（如嵌入式宿主）
+ * 不交策略，也就不提供它。插件在 uses 里以可选依赖声明，缺席即「这个宿主不能重启」。
  */
 
 import { defineService } from '@aalis/kernel';

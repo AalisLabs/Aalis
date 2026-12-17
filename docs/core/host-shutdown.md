@@ -23,7 +23,7 @@ interface HostShutdown {
 
 ## Node 宿主的做法
 
-受理之后在下一个微任务里开始停机，与终止信号（Ctrl+C、`SIGTERM`、关掉所在的终端）走同一次：至多等停机的等待上限 `stopTimeoutSeconds`，停完由 `start` 交的 `exit` 写完日志、以 0 退出。细节见 [runtime](../architecture/runtime.md)。
+与终止信号（Ctrl+C、`SIGTERM`、关掉所在的终端）走同一次停机，停完由 `start` 交的 `exit` 写完日志、以 0 退出，细节见 [runtime](../architecture/runtime.md)。何时开始停、至多等多久由 `createHost` 定，见 [宿主的装配](host.md)。
 
 ## 使用
 

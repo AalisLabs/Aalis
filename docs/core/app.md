@@ -65,7 +65,7 @@ life.use.onDispose(() => log.use.info('宿主自己的清理在这里做'));
 
 宿主登记在根激活上的清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。插件拿不到 App，要关机的插件用宿主提供的 [`host-shutdown`](host-shutdown.md)。
 
-`stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。Node 宿主给停机设的等待上限见 [Node 宿主](../architecture/runtime.md) 的 `stopTimeoutSeconds`。关闭的先后见 [插件定义与能力](context.md)。
+`stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。经 `createHost` 装配的宿主给停机设了等待上限 `stopTimeoutSeconds`，见 [宿主的装配](host.md) 的停机一节。关闭的先后见 [插件定义与能力](context.md)。
 
 ## 基础指令
 
