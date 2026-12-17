@@ -122,7 +122,7 @@ const DESCRIBE_TIMEOUT_MS = { image: 25_000, video: 30_000 } as const;
 /** 一条出站记录；pending 是记完之后要在后台补描述的（她发的、没带描述的网址图片与视频） */
 interface OutboundRecord {
   message: Message;
-  pending?: { kind: keyof typeof DESCRIBE_TIMEOUT_MS; url: string };
+  pending?: { kind: keyof typeof DESCRIBE_TIMEOUT_MS; url: string; ref: string };
 }
 
 /** 出站消息在会话历史里的各条，记法见 api-message-archive 的 recordOutbound */
@@ -140,17 +140,20 @@ function outboundRecords(msg: OutgoingMessage): OutboundRecord[] {
       });
       continue;
     }
-    const file = att.kind === 'file';
+    const { kind } = att;
+    const file = kind === 'file';
+    const web = isWebUrl(address);
+    // 正文引用以 ] 结束。存档元数据和后台识别仍用原网址。
+    const ref = kind === 'image' && web ? address.replaceAll(']', '%5D') : address;
     const message: Message = {
-      ...outboundMediaMessage(att.kind, address, { desc: file ? att.name : att.description, source: msg.source }),
+      ...outboundMediaMessage(kind, ref, { desc: file ? att.name : att.description, source: msg.source }),
       metadata: {
         [WellKnownMetadataKeys.SentRef]: address,
         ...(file && att.name ? { [WellKnownMetadataKeys.SentName]: att.name } : {}),
       },
     };
-    const { kind } = att;
-    const later = msg.source === 'agent' && (kind === 'image' || kind === 'video') && !att.description;
-    records.push(later && isWebUrl(address) ? { message, pending: { kind, url: address } } : { message });
+    const later = web && msg.source === 'agent' && (kind === 'image' || kind === 'video') && !att.description;
+    records.push(later ? { message, pending: { kind, url: address, ref } } : { message });
   }
   // 每条记录的元数据带出站的来源、回合 id、调用 id 与审批 id，都是有才记
   const facts = {
@@ -374,7 +377,7 @@ function createArchiveService(
   async function describeLater(
     sessionId: string,
     record: Stamped,
-    { kind, url }: NonNullable<OutboundRecord['pending']>,
+    { kind, url, ref }: NonNullable<OutboundRecord['pending']>,
   ) {
     if (!media.present) return;
     const service = media.use;
@@ -387,7 +390,7 @@ function createArchiveService(
       )
     ).trim();
     if (!desc || lifecycle.use.signal.aborted) return;
-    const { content } = outboundMediaMessage(kind, url, { desc, source: 'agent' });
+    const { content } = outboundMediaMessage(kind, ref, { desc, source: 'agent' });
     await supplement(sessionId, record.timestamp, current => {
       const pointer = record.content;
       if (lifecycle.use.signal.aborted || !pointer || !current.content?.includes(pointer)) return;
@@ -441,7 +444,7 @@ function createArchiveService(
     const attachments = attachmentList(incoming);
     const working: IncomingMessage = {
       ...incoming,
-      attachments: incoming.attachments ? incoming.attachments.map(a => ({ ...a })) : incoming.attachments,
+      attachments: arrived ? incoming.attachments : incoming.attachments?.map(a => ({ ...a })),
       _attachmentDescriptions: describedOrReferenced(incoming, attachments),
     };
 
@@ -525,9 +528,7 @@ function createArchiveService(
 
   /** 通知监听者：这条入站在会话历史里的记录定下来了（archivedMessage 是写下的那一条），与 agent 是否回复无关 */
   function announceIncoming(incoming: IncomingMessage, archivedMessage: Stamped): void {
-    events.use
-      .emit('inbound:message:archived', { sessionId: incoming.sessionId, incoming, archivedMessage })
-      .catch(err => logger.use.debug(`inbound:message:archived 事件分发失败: ${err}`));
+    void events.use.emit('inbound:message:archived', { sessionId: incoming.sessionId, incoming, archivedMessage });
   }
 
   /**

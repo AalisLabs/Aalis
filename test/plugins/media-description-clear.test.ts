@@ -8,6 +8,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import {
+  descriptionGeneration,
   descriptionSource,
   flushDescriptionCache,
   lookupCachedDescription,
@@ -156,6 +157,25 @@ describe('本次运行读快照失败（禁写）', () => {
 });
 
 describe('会话级清理（/clear 与删除会话）', () => {
+  it.each(['project#1', 'project%231'])('清理 %s 的语境描述和别名，清理前开始的识别不能写回', async sessionId => {
+    const { clear, files } = await boot({});
+    const ref = `attachments:/${sessionId}/pic.1111222233334444.png`;
+    const url = 'https://example.invalid/pic.png';
+    rememberDescriptionAlias(url, ref);
+    const source = descriptionSource(url);
+    using generation = descriptionGeneration('image', { sessionId });
+    rememberDescription(M, source, '本会话语境', sessionId);
+    expect(lookupCachedDescription(M, url, sessionId)).toBe('本会话语境');
+    await flushDescriptionCache();
+    expect(await clear({ scope: 'session', sessionId, types: ['image'] })).toEqual([
+      done('image', '当前会话图片描述缓存已清空（1 条）'),
+    ]);
+    expect(descriptionSource(url).source).toBe(url);
+    expect(files.get(SNAPSHOT)).not.toContain('本会话语境');
+    rememberDescription(M, source, '迟到的描述', sessionId, undefined, generation);
+    expect(lookupCachedDescription(M, ref, sessionId)).toBeNull();
+  });
+
   it('只删本会话目录下的存储地址键与别名并重写快照，图片、视频各回一行；内容哈希键与别的会话保留', async () => {
     const { files, clear } = await boot({});
     const aPath = 'attachments:/onebot_t_group_A/image.1111aaaa2222bbbb.jpg';
@@ -303,7 +323,7 @@ describe('按类型对称（视频描述归 video）', () => {
     const { files, clear, media: svc } = await boot({});
     let processed = 0;
     // 真抽帧要 ffmpeg；这里只关心描述进出缓存，处理本体换成计数桩
-    Object.assign(svc, { processVideo: async () => ({ text: `视频描述 ${++processed}` }) });
+    Object.assign(svc, { processVideo: async () => ({ text: `视频描述 ${++processed}`, cacheable: true }) });
     const video = 'attachments:/onebot_t_group_A/video.5555bbbb6666cccc.mp4';
     const image = 'attachments:/onebot_t_group_A/image.7777dddd8888eeee.jpg';
     const remoteVideo = 'https://example.invalid/v.mp4';

@@ -66,7 +66,6 @@ describe('describeImage 档位路由（分类推理已取消）', () => {
       DEFAULT_VISION_DETAILED_PROMPT,
       DEFAULT_VISION_PROFESSIONAL_PROMPT,
     ]);
-    expect(calls).toHaveLength(3);
   });
 
   it('cfg.vision.prompt 覆盖 auto 与 casual，不覆盖 detailed/professional', async () => {

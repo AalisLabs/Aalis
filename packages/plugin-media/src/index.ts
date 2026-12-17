@@ -242,7 +242,7 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
     },
     audio: {
       mode: cfg.audio.mode,
-      prefer: cfg.audio.prefer || undefined,
+      prefer: cfg.audio.prefer,
       language: cfg.audio.language || undefined,
       maxTokens: cfg.audio.maxTokens,
       prompt: cfg.audio.prompt || undefined,
@@ -251,7 +251,7 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
       mode: cfg.video.mode,
       maxFrames: Math.max(1, cfg.video.maxFrames),
       framesHint: cfg.video.framesHint || undefined,
-      animatedPrompt: cfg.video.animatedPrompt || undefined,
+      animatedPrompt: cfg.video.animatedPrompt,
       framePrefix: cfg.video.framePrefix,
       audioTrackPrefix: cfg.video.audioTrackPrefix,
     },
@@ -260,7 +260,7 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
     },
     contextHistory: {
       enabled: cfg.contextHistory.enabled,
-      maxMessages: Math.max(0, cfg.contextHistory.maxMessages),
+      maxMessages: cfg.contextHistory.maxMessages,
     },
   };
 }

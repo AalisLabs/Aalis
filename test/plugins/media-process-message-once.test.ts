@@ -290,6 +290,18 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     data: `data:/images/onebot_10000_group_20001/onebot/${name}.jpg`,
   });
 
+  it('提交后立即换图，识别结果只写给仍保留原图的展开拷贝', async () => {
+    const { svc } = makeSvc();
+    const msg = message([stored('original')]);
+    const first = svc.processMessage(msg);
+    const copy = { ...msg };
+    const second = svc.processMessage(copy);
+    msg.attachments = [stored('replacement')];
+    await Promise.all([first, second]);
+    expect(msg.attachments).toEqual([stored('replacement')]);
+    expect(copy.attachments?.[0].description).toBe('一只橘猫');
+  });
+
   it('换了顺序：描述、描述位、落盘的地址与 mimeType 跟着附件走', async () => {
     const vision = deferred();
     const { svc, calls } = makeSvc(vision.promise, ['图一', '图二']);

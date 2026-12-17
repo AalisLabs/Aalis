@@ -19,7 +19,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import { archivedItem, type MergeContext, mergeArchive } from '../../packages/plugin-session-server/src/history.js';
 import { isTextRef, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
-import type { Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
+import { type Message, type OutgoingMessage, parseAttachmentRefs } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -228,10 +228,27 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     ]);
   });
 
+  it('出站图片网址里的右方括号只在正文引用中编码，数组查询参数能完整读回', async () => {
+    const { host, history } = await setup();
+    const url = 'https://example.invalid/p.png?tag[]=large&tag[]=wide';
+    await host.messageArchive.use.recordOutbound({
+      sessionId: ROOM,
+      platform: 'onebot',
+      source: 'agent',
+      content: '',
+      attachments: [{ kind: 'image', data: url, description: '图片' }],
+    });
+    const [row] = await history(ROOM);
+    const [image] = parseAttachmentRefs(row.content!);
+    expect(new URL(image.ref).searchParams.getAll('tag[]')).toEqual(['large', 'wide']);
+    expect(row.metadata?.ref).toBe(url);
+  });
+
   it('她发的网址图片发出即记、不等识图；描述补上后改写同一条（时间戳不变），历史里只有这一条', async () => {
     const description = deferred<string>();
     const { host, history, described } = await setup({ describe: () => description.promise });
-    const url = 'https://example.invalid/cat.png';
+    const url = 'https://example.invalid/cat.png?tag[]=large';
+    const ref = 'https://example.invalid/cat.png?tag[%5D=large';
     await host.events.use.emit('outbound:message', {
       sessionId: ROOM,
       platform: 'onebot',
@@ -241,11 +258,11 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     });
     await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(1));
     const [first] = await history(ROOM);
-    expect(first.content).toBe(`[图片 | ref:${url}]`);
+    expect(first.content).toBe(`[图片 | ref:${ref}]`);
     await vi.waitFor(() => expect(described).toEqual([url]));
 
     description.resolve('一只橘猫');
-    await vi.waitFor(async () => expect((await history(ROOM))[0].content).toBe(`[图片: 一只橘猫 | ref:${url}]`));
+    await vi.waitFor(async () => expect((await history(ROOM))[0].content).toBe(`[图片: 一只橘猫 | ref:${ref}]`));
     const after = await history(ROOM);
     expect(after).toHaveLength(1);
     expect(after[0].timestamp).toBe(first.timestamp);
@@ -490,8 +507,8 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     ]);
   });
 
-  it('记录带出站的回合 id 与调用 id，出站没带的不记', async () => {
-    const { host, history } = await setup();
+  it('存储地址的图片不触发网址识别，记录只带出站提供的回合 id 与调用 id', async () => {
+    const { host, history, described } = await setup({ describe: async () => '图片' });
     const image = { kind: 'image' as const, data: 'data:/images/x/onebot/0123456789abcdef.png' };
     await host.events.use.emit('outbound:message', {
       sessionId: ROOM,
@@ -511,6 +528,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
       attachments: [image],
     });
     await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(3));
+    expect(described).toEqual([]);
     expect((await history(ROOM)).map(m => m.metadata)).toEqual([
       { source: 'agent', turnId: 'turn-1', callId: 'call-1', ref: image.data },
       { source: 'command', callId: 'call-2' },

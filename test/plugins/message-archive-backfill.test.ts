@@ -250,8 +250,8 @@ describe('补记漏掉的入站消息', () => {
       { message: pictured, at: 1000 },
       { message: incoming('没图', 'm3'), at: 2000 },
     ]);
-    // 要记的内容在调用时取走：之后改调用方的消息不算
     pictured.content = '改过的';
+    pictured.attachments![0].data = 'attachments:/room/other.png';
     await vi.waitFor(() => expect(recognize.calls).toHaveLength(1), WAIT);
     expect(recognize.calls[0].recordedAt).toBe(1000);
     // 描述位照交来的样子：不带上写进历史时给附件补的引用

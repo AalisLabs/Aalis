@@ -72,6 +72,11 @@ function sessionPrefix(sessionId: string): string {
   return `${sessionAttachmentsUri(sessionId)}/`;
 }
 
+/** 来源中的网址片段不能与档位或视频后缀混淆。按目录清理时也用同一种编码。 */
+function encodeSource(source: string): string {
+  return source.replaceAll('%', '%25').replaceAll('#', '%23');
+}
+
 // 在途识别一直登记到落定。会话清理只挡住该目录的写入，全局清理还要挡住共享哈希。
 type Generation = { directory: string; cleared?: string };
 const generations = { image: new Set<Generation>(), video: new Set<Generation>() };
@@ -183,8 +188,7 @@ function cacheKey(model: string, { source: src }: Source, contextSession: string
   if (contextSession === undefined) base = descriptionKey(src);
   else if (src.startsWith(sessionPrefix(contextSession))) base = src;
   else return undefined;
-  // 来源中的网址片段不能与档位或视频后缀混淆。
-  const source = base.replaceAll('%', '%25').replaceAll('#', '%23');
+  const source = encodeSource(base);
   const id = model.replaceAll('%', '%25').replaceAll('\n', '%0A');
   return `${id}\n${variant ? `${source}#${variant}` : source}`;
 }
@@ -276,22 +280,22 @@ export function clearDescriptionCache(
   return queueSnapshotIO(async () => {
     signal.throwIfAborted();
     const prefix = sessionId === undefined ? '' : sessionPrefix(sessionId);
-    const inScope = (landed: string) => landed.startsWith(prefix);
+    const keyPrefix = encodeSource(prefix);
     for (const kind of kinds) {
       for (const generation of generations[kind]) {
-        if (generation.cleared !== '' && inScope(generation.directory)) generation.cleared = prefix;
+        if (generation.cleared !== '' && generation.directory.startsWith(prefix)) generation.cleared = keyPrefix;
       }
     }
     const removed: Record<DescriptionKind, number> = { image: 0, video: 0 };
     for (const [key] of cache.entries()) {
       const kind = kindOfKey(key);
-      if (kinds.includes(kind) && inScope(sourceKeyOf(key))) {
+      if (kinds.includes(kind) && sourceKeyOf(key).startsWith(keyPrefix)) {
         cache.delete(key);
         removed[kind]++;
       }
     }
     for (const [source, ref] of aliases.entries()) {
-      if (kinds.includes(kindOfRef(ref)) && inScope(ref)) aliases.delete(source);
+      if (kinds.includes(kindOfRef(ref)) && ref.startsWith(prefix)) aliases.delete(source);
     }
     if (sessionId === undefined && (!writes || DESCRIPTION_KINDS.every(k => kinds.includes(k)))) {
       try {

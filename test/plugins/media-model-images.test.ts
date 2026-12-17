@@ -4,7 +4,7 @@ import { App, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
+import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { gif, jpeg, png, sizedPng } from '../fixtures/file-heads.js';
@@ -127,6 +127,29 @@ async function boot(visionMode: 'main' | 'model') {
 }
 
 describe('agent:llm:before 中间件：主模型读描述时也必须过形态闸', () => {
+  it('网址图片超限或取不到时逐张报告原因，同批完整的图片照常交给主模型', async () => {
+    const { app, host } = await boot('main');
+    try {
+      const large = 'https://example.invalid/large.png';
+      const missing = 'https://example.invalid/missing.png';
+      getMediaRuntime().network = {
+        fetchUntrusted: async (url: string) =>
+          url === large
+            ? new Response(null, { headers: { 'content-length': '20971521' } })
+            : new Response(null, { status: 404 }),
+      } as never;
+      const message = { role: 'user', content: '', images: [large, missing, DATA_URI] };
+      const data = { messages: [message], tools: [], sessionId: 's', acceptsImages: true, dryRun: false };
+      expect(await host.hooks.use.run('agent:llm:before', data as never)).toBe(true);
+      expect(message.images).toEqual([DATA_URI]);
+      expect(message.content).toContain('2 张图交不出');
+      expect(message.content).toContain('20 MiB');
+      expect(message.content).toContain(missing);
+    } finally {
+      await app.stop();
+    }
+  });
+
   it('看图方式是识图模型时末条 user 的附件引用不会原样送到 provider（现场 400 的那条路径）', async () => {
     const { app, host } = await boot('model');
 

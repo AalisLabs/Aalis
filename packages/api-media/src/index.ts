@@ -180,14 +180,14 @@ export interface MediaService {
    * 用不了时抛出原因；后台（background）用后台识图模型：关了生成描述或后台识图、看图方式不识别、模型用不了时返回空串（模型用不了
    * 的同一原因日志只告警一次）。
    * 识别结果为空时返回空串；识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
-   * 内部走描述缓存（30 天滑动 TTL；按模型分键，会话附件取文件名里的内容哈希做键，见 session-attachments 的 contentHashOf，网址与
-   * data URI 经落盘时登记的别名收敛到落盘地址的键上）。有别名的网址图优先读落盘文件，读不到时取网址但不缓存结果。带 hint 不读写缓存。
+   * 描述自最近一次写入或命中起保留 30 天，从快照恢复时重新计时。缓存按模型分键，会话附件用文件名里的内容哈希（见 contentHashOf），
+   * 网址与 data URI 经别名使用落盘地址的键。有别名的网址图优先读落盘文件，读不到时取网址但不缓存结果。带 hint 不读写缓存。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
   /**
-   * 主动描述单个视频（按 URL 或本地路径）。抽帧交给后台识图模型，可选音轨转写。禁用视频识别或识别失败时返回空串。
-   * 适合按 URL 直接调用的工具/适配器场景。
+   * 主动描述视频。本地视频可在 videoUrl 传 file:// 地址，或在 opts.localPath 传绝对路径。网址有落盘别名时优先读落盘文件，
+   * 读不到时取网址且不缓存结果。有后台识图模型时抽帧，可选音轨转写。禁用视频识别或识别失败时返回空串。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
 
@@ -218,7 +218,7 @@ export interface DescribeImageOptions {
   /** 最大输出 token */
   maxTokens?: number;
   /**
-   * 描述详略级别（默认 'auto'）：
+   * 静图及抽不出帧时按整图识别的动图按详略档选择提示词（默认 'auto'）。抽出帧时使用动图提示词。
    * - `'casual'`：简洁日常描述（200 字以内、识别梗/游戏标志、不列点），用于聊天截图/表情包/生活照
    * - `'detailed'`：详细图像识别（不限字数、聚焦图像整体详情/网络梗/代码/表格），用于一般信息密度高的图
    * - `'professional'`：专业学科题目识别（严格 LaTeX、几何坐标识别、几何形状反幻觉），用于数学/物理/化学题
@@ -241,7 +241,7 @@ export interface DescribeImageOptions {
 export interface DescribeVideoOptions {
   /** 用户意图 / 上下文（如 "提取视频中出现的所有人名"） */
   hint?: string;
-  /** 本地缓存路径（避免重新下载） */
+  /** 本地缓存文件的绝对路径。videoUrl 仍传视频来源。 */
   localPath?: string;
   /** 视频所在的会话：帧交给它的后台识图模型，识别按它记账；不填时取全局层 */
   sessionId?: string;

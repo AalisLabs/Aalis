@@ -70,7 +70,7 @@ function makeSvc(recognizeOnArrival = false, answer?: ReturnType<typeof visionAn
     recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival, background: true, maxTokens: 300 },
     animatedImage: { maxFrames: 5 },
-    video: { mode: 'disabled', maxFrames: 5, framePrefix: '[画面] ' },
+    video: { mode: 'disabled', maxFrames: 2, framePrefix: '[画面] ' },
     audio: { mode: 'disabled' },
     contextHistory: { enabled: false },
   } as unknown as MediaConfigResolved;
@@ -315,11 +315,12 @@ describe('到达识别（recognizeOnArrival）按字节判动图', () => {
     expect(mocks.getFrameCount).not.toHaveBeenCalled();
   });
 
-  it('动图抽出帧：合并识别，描述位与静图同一形态（带落盘的引用）', async () => {
+  it('到达的动图按动图帧数上限合并识别，描述位带落盘引用', async () => {
     const vision = visionAnswering(() => '一段动图');
     const svc = makeSvc(true, vision);
     const report = await svc.processMessage(imageMessage(dataUrl('image/gif', gif(3))));
     expect(vision.modes).toEqual(['combined']);
+    expect(vision.sent).toEqual(FRAMES);
     expect(report.items[0].description).toMatch(
       /^\[图片: \[画面］ 一段动图 \| ref:attachments:\/[^/]+\/image\.[0-9a-f]{16}\.gif\]$/,
     );

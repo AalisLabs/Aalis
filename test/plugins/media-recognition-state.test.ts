@@ -262,6 +262,23 @@ it.each([
   expect(stopped).toBe(true);
 });
 
+it('入站视频的描述位区分缺少来源和来源读不到', async () => {
+  videoFiles();
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '画面' }), cfg);
+  const msg: IncomingMessage = {
+    ...base,
+    attachments: [
+      { kind: 'video', data: '' },
+      { kind: 'video', data: 'attachments:/s/missing.mp4' },
+    ],
+  };
+  await svc.processMessage(msg);
+  expect(msg._attachmentDescriptions).toEqual([
+    expect.stringContaining('没有给出视频文件地址'),
+    expect.stringContaining('无法下载或读取视频文件内容'),
+  ]);
+});
+
 it('视频抽不出帧时 describeVideo 按服务契约返回空串', async () => {
   setMediaRuntime({
     storage: { resolveLocalPath: async () => '/virtual/v.mp4' } as never,
@@ -740,9 +757,10 @@ it('视频音轨转写只有空白时只交出画面描述', async () => {
   expect(hear).toHaveBeenCalledOnce();
 });
 
-it('没有可用的识图模型时，主动描述与入站视频都能单独转写音轨', async () => {
+it('没有可用的识图模型时，主动描述与入站视频只转写音轨，不探测画面帧', async () => {
   const files = new Map([['tmp:/virtual/audio.mp3', Buffer.alloc(256)]]);
-  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  const inputs: string[] = [];
+  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(inputs), network: {} as never });
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { hear: () => '语音' }), {
     ...cfg,
     audio: { mode: 'enabled' },
@@ -759,6 +777,7 @@ it('没有可用的识图模型时，主动描述与入站视频都能单独转�
   await svc.processMessage(msg);
   expect(msg._attachmentDescriptions).toEqual(['语音']);
   expect(msg.attachments?.[0].description).toBe('语音');
+  expect(inputs).toEqual([]);
 });
 
 it('视频源文件清理期间中止，抽出的帧也不再交给模型', async () => {
@@ -907,6 +926,36 @@ it('同图同时落到两个会话，各自的语境描述记在各自的地址�
   for (const msg of messages) {
     expect(lookupCachedDescription('p/eye', msg.attachments![0].ref!, msg.sessionId)).toBe('语境描述');
   }
+});
+
+it('网址视频优先读落盘的那份，取不到时读网址且不把结果缓存到落盘文件上', async () => {
+  videoFiles();
+  const inputs: string[] = [];
+  const runtime = getMediaRuntime();
+  runtime.proc = frameProcess(inputs);
+  const fetchUntrusted = vi.fn(async () => new Response('new'));
+  runtime.network = { fetchUntrusted } as never;
+  const url = 'https://example.invalid/clip.mp4';
+  const ref = 'attachments:/s/clip.0123456789abcdef.mp4';
+  const path = '/virtual/landed.mp4';
+  const svc = new MediaServiceImpl(
+    recognitionCaps(silentLogger(), { see: () => (inputs.at(-1) === path ? '落盘画面' : '网址画面') }),
+    cfg,
+  );
+  svc.rememberDescriptionAlias(url, ref);
+  expect(await svc.describeVideo(url, { localPath: '/virtual/other.mp4' })).toBe('网址画面');
+  expect(lookupCachedDescription('p/eye', ref, undefined, 'video')).toBeNull();
+  runtime.storage.resolveLocalPath = async uri => {
+    expect(uri).toBe(ref);
+    return path;
+  };
+  expect(await svc.describeVideo(url, { localPath: '/virtual/other.mp4' })).toBe('落盘画面');
+  expect(await svc.describeVideo(ref)).toBe('落盘画面');
+  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'video', data: url }] };
+  await svc.processMessage(msg);
+  expect(msg.attachments?.[0].description).toBe('落盘画面');
+  expect(fetchUntrusted).toHaveBeenCalledOnce();
+  expect(inputs).toEqual(['/virtual/source.bin', path, path]);
 });
 
 it('按需读视频时网址尚未登记，识别期间落盘的另一段视频不继承描述', async () => {

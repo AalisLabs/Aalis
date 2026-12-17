@@ -83,7 +83,7 @@ export interface MediaProcessor {
 - **`DescribeResult`**：`descriptions`（`mode=single` 时与 `attachments` 等长；`mode=combined` 时是单元素），加上 `meta?:{processor,model?,tokens?}`。
 - **`TranscribeInput`**：单条 `attachment`，加上 `language?`（ISO 639-1）/ `withTimestamps?`（后端可忽略：第一方只有经 asr 桥接的 plugin-asr-openai 返回 `segments`，音频 LLM 与 plugin-asr-whisper-cpp 只给整段 `text`）/ `context?`（仅对 LLM-as-audio 有意义，传统 Whisper 忽略）/ `sessionId?`（音频所在的会话，音频 LLM 把它带进模型请求供记账；不在会话里转写时不填）/ `signal?`（中止信号，交给转写前的转码与转写，中止时转写随之停下；没给时内置处理器接 media 这次激活的）。
 - **`TranscribeResult`**：`text` / `segments?` / `language?` / `meta?:{processor,model?}`。
-- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` / `localPath` / `sessionId`：帧交给这个会话的后台识图模型，识别按它记账）、`TranscribeOptions`（`language`；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
+- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` 提供语境，`sessionId` 指定识图和记账的会话。本地视频在 `videoUrl` 传 `file://` 地址，或在 `opts.localPath` 传绝对路径）、`TranscribeOptions`（`language`；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
 - **`TurnImages`**：`turnImages` 的结果，`{ wait?, note? }`。交原图时都不给；`wait` 为真是交给主模型的是识图模型写的描述、还没写回这条消息；`note` 是看不了时写给主模型的一行原因。没有图的都不给。
 - **`MediaProcessReport`**：`{ total, successCount, items[] }`，`successCount` 是拿到识别文字的附件数（只留引用的、直通的、没识别出来的不算），`items` 与 `msg.attachments` 等长，每条含 `{kind,cap?,processor?,description?,error?}`。
 
@@ -312,15 +312,15 @@ export default definePlugin({
 | `'professional'` | 专业题目（严格 LaTeX、几何坐标、反幻觉）——数理化题 | `DEFAULT_VISION_PROFESSIONAL_PROMPT` |
 | `'auto'`（默认） | 单次推理自路由：模型看图自判类型并按类型给相应详略（拿不准按文字密集图完整识别） | `cfg.vision.prompt \|\| DEFAULT_VISION_AUTO_PROMPT` |
 
-四档都是一次 vision 调用。只想要短描述（例如挑图预览）传 `'casual'` 用简洁模板，`plugin-image-sender` 即如此；`cfg.vision.prompt` 填写后覆盖 auto 与 casual 两档，detailed/professional 不受影响。
+服务按这四档为静图和抽不出帧时退回整图识别的动图选择提示词，每次识别只调用一次模型。`cfg.vision.prompt` 只覆盖 auto 与 casual 两档。动图抽出帧时，服务使用 `video.animatedPrompt`，留空时用内置多图模板。
 
 ### 描述缓存
 
-缓存基于 `@aalis/util-bounded-map`（有界，加滑动 TTL，加 LRU），配置为 `max=5000` 条、`ttlMs=30 天`（图片内容不变、描述也就不过期，长留才用得上跨天的表情包复用）。值只存裸描述，ref 标记等包装由各消费点重建。键先按识别它的模型（模型条目 id）分开，前台与后台的识图模型各存各的，换了模型不拿别的模型写的描述；再按来源取：
+服务用 `@aalis/util-bounded-map` 缓存最多 5000 条描述，满时淘汰最久未用的条目。每条描述从最近一次写入或命中起保留 30 天。快照只保存键和值，服务读回快照时为恢复的条目重新计时。值只存裸描述，ref 标记等包装由各消费点重建。键先按识别它的模型（模型条目 id）分开，前台与后台的识图模型各存各的，换了模型不拿别的模型写的描述；再按来源取：
 
 - **存储地址**：会话附件以文件名里的内容哈希（[`contentHashOf`](#会话附件)）为键，跨会话复用；文件名不带内容哈希的会话附件与别的存储地址，以存储地址为键。只认会话附件的文件名：别的存储根与网址不按文件名认（图床直链也有这种文件名）。
 - **带会话语境的描述**（开启 `contextHistory` 后识别出的）：只以识别时那个会话附件目录下的存储地址为键，只在本会话命中；来源（经下文的别名）落不到本会话附件目录下的不记、不查。按网址或 data URI 来的图在别的会话落过盘之后，别名指到那边，回到本会话时再识别一次。
-- **网址**按完整来源区分。到达识图和 `describeImage` 需要读图时，服务优先读别名指向的落盘文件。读不到时服务从网址取图，因网址可能已换图，本次描述不进缓存。
+- **网址**按完整来源区分。入站识别、`describeImage` 和 `describeVideo` 读取有别名的图片或视频时，服务优先读别名指向的落盘文件。文件读不到时服务从网址取，网址内容可能变化，本次描述不进缓存。
 - **data URI** 按完整来源区分。服务在落盘后登记别名。
 
 **快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时只用剩余容量补入内存里尚无的条目，优先保留启动期间写下的描述。清理会话描述后，清理前开始的识别不能再写入该会话所清类型的地址键。本插件这次激活关掉时落盘一次，停用后晚到的识别结果不回写消息和描述缓存，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收来源是落盘的两种键的：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不带内容哈希的会话附件与别的存储地址上的描述）；网址与 data-URI 做键的条目不落盘。灌回时只收带模型的键，别的查不到、不收。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（只看画面的键带 `#video` 后缀，启用音轨转写的带 `#videoasr` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，清理前开始的识别也不能再写回这些类型的缓存，包括先清过会话的共享哈希键，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的。只要快照还在，服务就重写它，即使要清的描述在内存里已过期。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
@@ -378,7 +378,7 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 - **识别时限**的计时规则见[看图方式与识图模型](#看图方式与识图模型)。到时服务停止等待内联图落盘，保留已有引用和缓存描述。即使没有识图模型也不再等落盘。服务中止还在识别的请求，不再启动后续识别，未完成的识别按失败处理。`analyze_image` 和 `transcribe_audio` 不受此限。平台适配器展开合并转发时，内部的图、语音和视频也按这个上限计时，到时停止等待并中止识别。
 - **交描述时不向主模型交图**：识别是识图模型的职责，结果已作为文字拼进消息正文，交描述（或看不了）时出口把这一轮各条 user 消息的 `images` 清空。再把原图递一份给主模型等于同一张图识别两遍——实测一张 57KB 的图额外多花约 1,090 token、4.7 秒预填充。`analyze_image` 这时返回文字描述（看不了时返回原因）。
 - **交原图时动图一律抽帧**：出口（`agent:llm:before` 中间件）把动图抽帧为多张静图（帧数上限 `animatedImage.maxFrames`）再交给主模型——主流视觉 API 对原始 GIF 只读首帧或拒收，抽帧是让"动"被看见的唯一通用形态。是不是动图按来源的字节判：视频容器，或多帧的 GIF、APNG、动态 WebP；单帧 GIF 按静图。网址来源的先下载下来判；静图按读到的字节转成 data URL 交出，类型取判定结果，读不到字节的图不交给模型；抽不出帧的动图整张不交。交不出的在这条消息的正文后面另起一行写明几张、为什么，记一条 error。变换作用于这一轮各条带图的 user 消息（agent 只给这一轮的输入挂图，历史消息不带图）与工具交回的图，同一份 `images` 数组只处理一次（成败皆不重来），dryRun 估算轮跳过。`analyze_image` 交原图时把图随工具结果交出（`ToolExecutionResult.images`，同一出口规范化与抽帧），不经识图模型。
-- **交原图必须过形态规范化**：适配器给 `attachment.data` 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http / `file://` / 绝对路径。存储地址原样交出会被当作 base64 送出去，触发 `illegal base64 data at input byte N`（整轮请求 400）。出口统一物化成 data URL，已是合法形态的逐字节原样；交不出合法形态的那一张不交，按上一条写明原因、记 error。规范化出的静图还要过一道关：按文件头只交 PNG、JPEG、WebP 与 GIF（data URL 写的类型不看），每张解码后至多 20 MiB，文件要完整、任一边至多 8000 像素（截断的与边太长的图服务商照样拒收），过不了的同样不交；抽帧产物不过这道关。工具结果里的图（主模型能看图时 agent 挂在 tool 消息上）也经这个出口变换一次，固定按交原图，不看看图方式。
+- **交原图必须过形态规范化**：适配器给 `attachment.data` 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http / `file://` / 绝对路径。存储地址原样交出会被当作 base64 送出去，触发 `illegal base64 data at input byte N`（整轮请求 400）。服务按文件头确定静图类型，用读到的字节生成规范的 base64 data URL。只有已经符合输出格式的 data URL 才会原样交出。服务跳过无法交付的单张图片，按上一条写明原因、记 error。规范化出的静图还要过一道关：按文件头只交 PNG、JPEG、WebP 与 GIF（data URL 写的类型不看），每张解码后至多 20 MiB，文件要完整、任一边至多 8000 像素（截断的与边太长的图服务商照样拒收），过不了的同样不交；抽帧产物不过这道关。工具结果里的图（主模型能看图时 agent 挂在 tool 消息上）也经这个出口变换一次，固定按交原图，不看看图方式。
 - **描述缓存跨会话共享是有条件的**：缓存键取落盘文件名里的内容哈希，同一张表情包跨群只识别一次；但当 `contextHistory` 开启、描述里掺进了本会话的对话语境时，键只取本会话附件目录下的存储地址，只在本会话内复用——否则 A 群的语境会随描述串到 B 群。缓存有快照落盘（`data:/media/descriptions.json`），进程重启不必重认。
 - **视频识别**使用后台识图模型描述关键帧，输出上限取 `vision.maxTokens`。服务取完帧和所需的音轨就释放临时源文件，再交给模型识别。
 - **视频识别失败**：`processMessage` 在入站消息的描述位保留失败说明。`describeVideo` 记录 warn 并返回空串，调用方不把失败原因当作视频描述。
