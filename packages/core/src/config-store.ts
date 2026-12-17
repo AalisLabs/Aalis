@@ -541,26 +541,28 @@ function secretMap(input: Record<string, unknown>): Map<string, unknown> {
   return new Map(Object.entries(ownConfigObject(input)));
 }
 
-/** 本插件偏好：插件实例 id → 服务偏好，空段不留 */
-function copyPluginPreferences(input: unknown): Record<string, Record<string, string>> {
+/** 本插件偏好：插件实例 id → 服务偏好（{@link preferencesAt}），空段不留 */
+function pluginPreferences(input: unknown): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
-  for (const id of Object.keys(input)) {
-    const prefs = stringDict((input as Record<string, unknown>)[id]);
+  for (const [id, section] of Object.entries(mappingAt(input, 'pluginServicePreferences'))) {
+    const prefs = preferencesAt(section, `pluginServicePreferences.${id}`);
     if (Object.keys(prefs).length > 0) out[id] = prefs;
   }
   return out;
 }
 
-/** 服务偏好：服务名 → 条目 id，只留值是字符串的 */
-function stringDict(input: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
-  for (const key of Object.keys(input)) {
-    const val = (input as Record<string, unknown>)[key];
-    if (typeof val === 'string') out[key] = val;
+/**
+ * 文档里 `at` 处的服务偏好：服务名 → 条目 id。留空读入即没有偏好；不是映射、或有哪一项不是字符串，与插件段不是映射
+ * 同一处置，报错点名。照收的话这一段当成没写，下一次保存就从文件里抹掉
+ */
+function preferencesAt(input: unknown, at: string): Record<string, string> {
+  const prefs = mappingAt(input, at);
+  for (const [name, id] of Object.entries(prefs)) {
+    if (typeof id !== 'string') {
+      throw new TextError(t('entryNotString', { at: `${at}.${name}`, kind: describeNonMapping(id) ?? 'mapping' }));
+    }
   }
-  return out;
+  return prefs as Record<string, string>;
 }
 
 function normalize(input: Partial<ConfigDocument>): ConfigDocument {
@@ -575,8 +577,8 @@ function normalize(input: Partial<ConfigDocument>): ConfigDocument {
     disabledPlugins: disabledIds(doc.disabledPlugins),
   };
   for (const [key, value] of Object.entries(doc)) {
-    if (key === 'servicePreferences') merged.servicePreferences = stringDict(value);
-    else if (key === 'pluginServicePreferences') merged.pluginServicePreferences = copyPluginPreferences(value);
+    if (key === 'servicePreferences') merged.servicePreferences = preferencesAt(value, key);
+    else if (key === 'pluginServicePreferences') merged.pluginServicePreferences = pluginPreferences(value);
     else if (!Object.hasOwn(merged, key)) merged[key] = value;
   }
   return merged;

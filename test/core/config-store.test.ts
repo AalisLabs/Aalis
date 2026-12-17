@@ -263,10 +263,10 @@ describe('字典读写不落原型链', () => {
     expect(store.getServicePreferences().llm).toBe('plugin-llm');
   });
 
-  it('pluginServicePreferences 读入时危险键、不是字符串的偏好与空段都不收', () => {
+  it('pluginServicePreferences 读入时危险键与空段都不收', () => {
     const poisoned = JSON.parse(
       '{"name":"T","logLevel":"error","plugins":{},"pluginServicePreferences":{"__proto__":{"llm":"x"},' +
-        '"a":{"llm":"b","constructor":"x","n":1},"empty":{}}}',
+        '"a":{"llm":"b","constructor":"x"},"empty":{}}}',
     );
     const byPlugin = createConfigStore(poisoned).getAll().pluginServicePreferences ?? {};
     expect(byPlugin).toEqual({ a: { llm: 'b' } });
@@ -774,6 +774,52 @@ describe('disabledPlugins 须为字符串列表', () => {
     expect(() => push(doc('a'))).toThrow('disabledPlugins');
     expect(store.getAll().disabledPlugins).toEqual(['a']);
     expect(store.isPluginDisabled('a')).toBe(true);
+  });
+});
+
+describe('服务偏好须为「服务名: 提供者」的映射', () => {
+  // 全局偏好（servicePreferences）与各插件自己的偏好（pluginServicePreferences）写错形状，与插件段不是映射同一处置：
+  // 读入时报错点名（启动失败，热重载搁置这次变更）。照收的话这一段当成没写，下一次保存就从文件里抹掉
+  const doc = (extra: Record<string, unknown>) => ({ logLevel: 'error', plugins: {}, ...extra }) as never;
+
+  it('留空读入即没有偏好；本插件偏好里留空的一段不留', () => {
+    expect(createConfigStore(doc({ servicePreferences: null })).getServicePreferences()).toEqual({});
+    expect(createConfigStore(doc({ pluginServicePreferences: null })).getAll().pluginServicePreferences).toEqual({});
+    const store = createConfigStore(doc({ pluginServicePreferences: { a: null, b: { llm: 'x' } } }));
+    expect(store.getAll().pluginServicePreferences).toEqual({ b: { llm: 'x' } });
+  });
+
+  it.each([
+    ['全局偏好写成列表', { servicePreferences: ['llm'] }, 'servicePreferences 不是映射（得到 array）'],
+    ['全局偏好写成一个值', { servicePreferences: 'llm' }, 'servicePreferences 不是映射（得到 string）'],
+    ['全局偏好里有一项是数字', { servicePreferences: { llm: 3 } }, 'servicePreferences.llm 不是字符串（得到 number）'],
+    ['全局偏好里有一项留空', { servicePreferences: { llm: null } }, 'servicePreferences.llm 不是字符串（得到 empty）'],
+    [
+      '全局偏好里有一项是映射',
+      { servicePreferences: { llm: { id: 'x' } } },
+      'servicePreferences.llm 不是字符串（得到 mapping）',
+    ],
+    ['本插件偏好写成列表', { pluginServicePreferences: ['a'] }, 'pluginServicePreferences 不是映射（得到 array）'],
+    [
+      '某个插件的偏好写成一个值',
+      { pluginServicePreferences: { a: 'llm' } },
+      'pluginServicePreferences.a 不是映射（得到 string）',
+    ],
+    [
+      '某个插件的偏好里有一项是数字',
+      { pluginServicePreferences: { a: { llm: 3 } } },
+      'pluginServicePreferences.a.llm 不是字符串（得到 number）',
+    ],
+  ])('%s：读入时报错点名', (_, extra, message) => {
+    expect(() => createConfigStore(doc(extra))).toThrow(new Error(`配置文档里的 ${message}`));
+  });
+
+  it('热重载推来的全局偏好是列表：处理器拒收，文档不动', () => {
+    const { store, push } = watched({ logLevel: 'error', plugins: {}, servicePreferences: { llm: 'a' } });
+    expect(() => push({ logLevel: 'error', plugins: {}, servicePreferences: ['llm'] } as never)).toThrow(
+      'servicePreferences 不是映射',
+    );
+    expect(store.getServicePreferences()).toEqual({ llm: 'a' });
   });
 });
 
