@@ -5,7 +5,7 @@ import { stringify as stringifyYaml } from 'yaml';
 import { renderConfigText } from './config-text.js';
 import { assertAbsolute } from './data-dir.js';
 import { t } from './texts.js';
-import { openYamlFile } from './yaml-file.js';
+import { exactInteger, openYamlFile } from './yaml-file.js';
 
 // ============================================================
 // FsYamlConfigProvider —— 从 YAML 文件加载+持久化配置
@@ -91,7 +91,10 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
   });
   return {
     values: file.initial,
-    provider: { save: values => file.save(() => stringifyYaml(values, { lineWidth: 0 })), watch: file.watch },
+    provider: {
+      save: values => file.save(() => stringifyYaml(values, (_key, value) => exactInteger(value), { lineWidth: 0 })),
+      watch: file.watch,
+    },
     label: basename(absPath),
   };
 }

@@ -13,6 +13,7 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
+import { exactInteger } from './yaml-file.js';
 
 // ============================================================
 // config-text —— 主配置文件的文本
@@ -20,9 +21,10 @@ import {
 // 值以交来的文档为准；键上方的整行注释按说明生成；上一份文本里只留用户的两样：各映射里键的次序、写在值后面的行尾注释。
 // 上一份文本里别的整行注释（文件开头、键上方、段末）都不留：那个位置归说明。
 //
-// 值不变的论证：映射与序列逐层照文档建节点，叶子交给 yaml 的 createNode，与整份 stringify 走的是同一个建法；不同的只有
-// 映射里键的先后（读回来的值与先后无关）与 nullStr（空值写成空，读回来仍是空值）。分段里空的一段写成空值是例外：读回来是
-// 空值而不是空映射，只给读入时两者同义的映射用（见 KeyNote.sections）。
+// 值不变的论证：映射与序列逐层照文档建节点，叶子交给 yaml 的 createNode，与整份 stringify 走的是同一个建法（超出安全整数
+// 范围的整数先换成 BigInt、逐位写全，读回来是同一个数，见 exactInteger）；不同的只有映射里键的先后（读回来的值与先后
+// 无关）与 nullStr（空值写成空，读回来仍是空值）。分段里空的一段写成空值是例外：读回来是空值而不是空映射，只给读入时
+// 两者同义的映射用（见 KeyNote.sections）。
 //
 // 写两遍不变的论证：输出只取决于文档、说明、键序与行尾注释。第二遍从第一遍的文本里取回的键序就是第一遍排定的次序
 // （这时每个键都在文件里，不再有要插的键），取回的行尾注释就是第一遍写上去的那些（整行注释不取回），所以两遍相同。
@@ -192,7 +194,7 @@ export function renderConfigText(value: Plain, previous: string | null, notes: C
       }
       return seq;
     }
-    return doc.createNode(item) as Node;
+    return doc.createNode(exactInteger(item)) as Node;
   }
 
   /** `spaced`：键与键之间空一行；`sections`：子键各是一段（见 KeyNote.sections） */

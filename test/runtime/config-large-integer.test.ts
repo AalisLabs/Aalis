@@ -120,6 +120,43 @@ it('能精确表示的大整数、写成浮点的大数照常读入；YAML 1.1 �
   expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual({ mode: 0o755 });
 });
 
+it('整数按 YAML 的规则读了再判：1.1 里带下划线分组的超出范围照样拒启，0 开头的八进制大数能精确表示的照常读入', () => {
+  const head = '%YAML 1.1\n---\nlogLevel: info\nplugins:\n  p:\n';
+  writeFileSync(file, `${head}    channelId: 1_234_567_890_123_456_789\n`);
+  const message = openError(() => createFsYamlConfigProvider(file, configLogger));
+  expect(message).toContain('The integer at plugins.p.channelId cannot be represented exactly; quote it');
+  expect(message).toContain('(line 6, column 16)');
+  expect(message).not.toMatch(/1_234|1234567890123456/);
+  // 2 的 63 次方写成八进制
+  writeFileSync(file, `${head}    big: 01000000000000000000000\n`);
+  expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual({ big: 2 ** 63 });
+});
+
+describe('宿主写出超出安全整数范围的数：逐位写全，写出的文件照常读回', () => {
+  // 外来的 JSON 里写成数字的 19 位以上的 id：解析出来已是最接近的双精度数
+  const BIG = JSON.parse('12345678901234567890') as number;
+
+  it('主配置：映射里的值、列表里的项、负数都写成精确的十进制，读回是同一个数', async () => {
+    writeFileSync(file, 'logLevel: info\nplugins: {}\n');
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
+    const p = { groupId: BIG, ids: [1, BIG], low: -BIG, safe: 9007199254740991, ratio: 1.5 };
+    await provider.save?.({ logLevel: 'info', plugins: { p }, disabledPlugins: [] }, NO_NOTES);
+    const text = readFileSync(file, 'utf-8');
+    expect(text).toContain('groupId: 12345678901234567168\n');
+    expect(text).toContain('low: -12345678901234567168\n');
+    expect(text).toContain('safe: 9007199254740991\n');
+    expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual(p);
+  });
+
+  it('密钥文件：同样写全，读回是同一个数', async () => {
+    const secrets = join(dir, 'secrets.yaml');
+    writeFileSync(secrets, '');
+    await createFsSecretsProvider(secrets, configLogger).provider.save?.({ 'p.pin': BIG, 'p.list': [BIG] });
+    expect(readFileSync(secrets, 'utf-8')).toContain('p.pin: 12345678901234567168\n');
+    expect(createFsSecretsProvider(secrets, configLogger).values).toEqual({ 'p.pin': BIG, 'p.list': [BIG] });
+  });
+});
+
 it('大到读成 Infinity 的整数不是整数，不在这里点名：由文档的纯数据检查拒收并点名位置', () => {
   writeFileSync(file, `logLevel: info\nplugins:\n  p:\n    huge: ${'9'.repeat(400)}\n`);
   const { config, provider } = createFsYamlConfigProvider(file, configLogger);

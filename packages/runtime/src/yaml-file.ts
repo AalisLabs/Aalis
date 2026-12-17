@@ -81,27 +81,23 @@ function english(text: string | TextRef): string {
  * 它把警告连同原文经 process.emitWarning 打到 stderr。toJS() 遇到以集合作键时同样会这样打（不进 doc.warnings），
  * logLevel 设为 error 关掉。
  *
- * 写成整数、超出能精确表示范围的数同样当写坏抛出（说法里点名键路径与行列，不带值）：toJS() 把它舍入成最接近的双精度数，
- * 之后整份落盘就把舍入后的数写回文件。判据是解析成整数的标量，原文按整数读（BigInt）与解析出的值不相等；原文不是 BigInt
- * 认的整数写法（带小数点、指数、下划线）的不查。安全整数不查：BigInt 与 YAML 读法相同的写法（十进制、0x、0o）读出安全整数时
- * 不可能是舍入出来的，而 YAML 1.1 里 0 开头的八进制（`0755` 是 493）BigInt 按十进制读，查了会误报
+ * 写成整数、超出能精确表示范围的数同样当写坏抛出（说法里点名键路径与行列，不带值）：照双精度数读会被舍入成最接近的那个，
+ * 之后整份落盘就把舍入后的数写回文件。整数交给 yaml 按它自己的规则读成 BigInt（各版本的进制、下划线分组这些写法都由它认），
+ * 转成双精度数再转回来不相等的就是舍入了；相等的换回双精度数交出，写成 -0 的读成 0。大到转成 Infinity 的照旧交出
+ * Infinity，由文档的纯数据检查拒收并点名位置。写成浮点的数（带小数点、指数）yaml 不读成 BigInt，不查
  */
 function parseYamlText(text: string, label: string, logger: Logger): unknown {
   const lineCounter = new LineCounter();
-  const doc = parseDocument(text, { logLevel: 'error', lineCounter });
+  const doc = parseDocument(text, { logLevel: 'error', lineCounter, intAsBigInt: true });
   if (doc.errors.length > 0) throw doc.errors[0];
   for (const warning of doc.warnings) logger.warn(`${label}有可疑写法：${toSource(describeYamlError(warning))}`);
   visit(doc, {
     Scalar(_key, node, ancestors) {
-      const { value } = node;
-      if (typeof value !== 'number' || !Number.isInteger(value) || Number.isSafeInteger(value)) return;
-      let exact: bigint;
-      try {
-        exact = BigInt(node.source as string);
-      } catch {
-        return;
-      }
-      if (exact === BigInt(value)) return;
+      const exact = node.value;
+      if (typeof exact !== 'bigint') return;
+      const read = Number(exact);
+      node.value = read;
+      if (!Number.isFinite(read) || BigInt(read) === exact) return;
       const { line, col } = lineCounter.linePos(node.range![0]);
       throw new TextError(
         t('yamlPosition', { code: t('yamlInexactInteger', { path: keyPath(ancestors, node) }), line, col }),
@@ -110,6 +106,13 @@ function parseYamlText(text: string, label: string, logger: Logger): unknown {
   });
   return doc.toJS();
 }
+
+/**
+ * 写出一个值之前过的一道，与 {@link parseYamlText} 的整数规则成对：超出安全整数范围的整数换成 BigInt，yaml 逐位写全。
+ * 照数写的话是最短的十进制写法（12345678901234567168 写成 12345678901234567000），读入时与它的值不相等、被当成舍入拒收
+ */
+export const exactInteger = (value: unknown): unknown =>
+  typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(value) : value;
 
 /**
  * 节点在文档里的键路径，写法同配置的拷贝报错：键用点接，下标写成 [i]。节点是映射的键时点名它所在的映射，不带键本身
