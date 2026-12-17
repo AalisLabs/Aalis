@@ -435,9 +435,9 @@ export class SessionQueues {
     const { sessionId } = entry.message;
     const channel = this.#channels.get(sessionId);
     entry.kept = processed !== undefined;
-    if (processed) entry.message = processed;
     entry.conclude();
     if (processed) {
+      entry.message = processed;
       if (channel && (channel.queue.includes(entry) || channel.joining.includes(entry)))
         this.#report(sessionId, channel);
       return;

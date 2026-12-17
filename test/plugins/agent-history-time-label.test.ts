@@ -3,12 +3,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { App } from '../../packages/core/src/index.js';
-import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -31,13 +26,7 @@ describe('历史消息的时间标注', () => {
     await registerHubs(app);
     const recorder: ChatModelRequest[] = [];
     await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '好的' }], recorder }));
-    await app.plugins.register(toolsPlugin, {});
-    await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(sessionSettingsPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
-    expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
+    await registerAgentStack(app);
     const host = app.bind({ agent, memory });
     const say = (content: string) =>
       host.agent.use.handleMessage({ content, sessionId: SESSION, platform: 'webui', userId: 'console' });

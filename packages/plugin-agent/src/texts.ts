@@ -10,7 +10,7 @@ const SOURCE = {
   systemPromptDescription: '定义 Agent 的行为准则。当人设插件存在时，身份描述由人设提供，此处仅作为行为指令追加。',
   memoryTokenBudgetLabel: '长期记忆预留（占模型窗口的比例）',
   memoryTokenBudgetDescription:
-    '注入的系统消息（技能、摘要、记忆等）合计（按 token 估）最多占这次所用模型窗口的多少 (0~1)。只在裁掉历史后仍超预算时起作用：超出时按比例缩减，仍超就删除',
+    '裁掉历史后仍超预算时，如果注入的系统消息（技能、摘要、记忆等）的估算 token 总量超过模型窗口的这一比例（0 到 1），代理会按比例截短各块。每块至少保留 200 字符，不足的保留全文，合计可能超过该比例。整份请求仍超预算时，代理才开始删块。',
   promptBuildTimeoutMsLabel: '提示词贡献构建超时 (ms)',
   promptBuildTimeoutMsDescription: '组装提示词时等每一块内容的上限，超时的那块本轮不加入，其余照常。0 表示不设限。',
   toolResultMaxRatioLabel: '工具结果最大比例',

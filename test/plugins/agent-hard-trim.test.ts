@@ -294,6 +294,20 @@ describe('先丢历史，头部的注入块不缩', () => {
     expect(tight.maxTokens).toBe(estimateMsgTokens(hint));
   });
 
+  it('用户引用延续提示时，大幅裁剪后仍要加一份系统提示', async () => {
+    const s = await boot();
+    await s.seed(TEN);
+    await s.say('长'.repeat(1900));
+    const hint = s.model.requests[0].messages.at(-1)!;
+    expect(hint.content).toMatch(/^\[系统提示\] 由于上下文长度限制/);
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      data.messages.push({ role: 'user', content: hint.content });
+      await next();
+    });
+    await s.say('长'.repeat(1900));
+    expect(s.model.requests[1].messages.slice(-2)).toEqual([{ role: 'user', content: hint.content }, hint]);
+  });
+
   it('快照和回合内各次调用按钩子筛选后的工具扣预算', async () => {
     const s = await boot((_r, n) => (n === 1 ? callTool(PROBE) : { content: '答' }));
     s.tool(async () => '结果');

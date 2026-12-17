@@ -1,5 +1,6 @@
 # Changelog
 
+- @aalis/plugin-agent 在清理记忆开始和结束时都丢弃清理范围内的请求缓存。代理每次请求最多附加一份延续提示。回复钩子提供 `visibleContent` 时，代理按可见正文判断是否静默，只转述宿主通知时也按它检查非空和链接。
 - @aalis/plugin-subagent 的 `workflow_run` 只在编排成功时返回 `ok: true`。编排失败或取消时，工具返回 `ok: false` 和 `error`，外层编排将调用节点记为失败，跳过依赖它的节点。
 - @aalis/plugin-subagent 读取运行历史时跳过整次运行标为 `pending` 的记录。`pending` 只表示节点还在等待执行。
 - @aalis/plugin-media 把视频画面描述和音轨转写写进视频附件，存档的附件清单保留这段文字，截去深层引用后仍能读到。识别有落盘别名的网址图时，服务优先读落盘文件，读不到时从网址取图且不缓存这次描述。内联图命中缓存或没有识图模型时，服务也会在识别时限到达时停止等待落盘，已命中的描述照常使用。
@@ -1474,7 +1475,7 @@
 - @aalis/plugin-mcp-client（破坏性）：工具档位去掉 `auto`（按工具自报的注解定门槛），加 `owner` 档并作缺省：没配档位的服务器全部工具只有 owner、要确认；写了 `auto` 的条目按无效跳过。删掉导出的 `deriveMcpToolPolicy`。
 - @aalis/plugin-image-sender：`send_attachment` 的 `kind` 加 `file`：任何格式照原样按文件发出，不核文件头；网址、会话附件与本机文件三种来源都收，本机文件照旧最多 100 MiB，门槛不变。发出的附件带原文件名：本机文件取文件名，会话附件取元信息里记的原文件名，网址不带。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama：上游在 HTTP 200 的应答或流式帧里给出 `error` 时，只有 `null` 和 `false` 表示无错。空串、数字 0 和其他值都会使调用失败，插件报告上游错误并把应答摘录记入日志。
-- @aalis/api-agent（破坏性）：`agent:reply:before` 的 `retryRequested` 换成 `rejection`（这一版不合格，给人看的一句原因，可以是文字对象）。写了它，agent 在时间线里这一版之后记一段 `rejected` 并推一片带 `rejected` 的流式消息，重试次数不到 `maxRetries` 时带上 `retryFeedback` 重新请求，到了就丢掉正文、这一轮不回复；中间件不必再在用尽时自己清空正文。@aalis/schema-message：`ContentSegment` 加 `rejected`（`reason`），`StreamChunkMessage` 加 `rejected`。
+- @aalis/api-agent（破坏性）在 `agent:reply:before` 中用 `rejection` 取代 `retryRequested` 表示这一版不合格，值是给人看的一句原因，可以是文字对象。代理在时间线里记一段 `rejected` 并推送带 `rejected` 的流式消息。只转述宿主通知时，代理不为不合格的那一版记 `rejected`，也不推流。重试次数不到 `maxRetries` 时，代理带上 `retryFeedback` 重新请求，用尽次数后丢掉正文。@aalis/schema-message 的 `ContentSegment` 和 `StreamChunkMessage` 支持 `rejected`。
 - @aalis/plugin-persona：结构化输出解不开时写 `rejection`「没按规定的格式回复：<原因>」，重试用尽时不再自己清空正文，由 agent 丢掉。
 - @aalis/plugin-agent：没落库回复的一轮（静默、被停下、被打断、出错），记回合记录的事件标记带上这一轮的时间线。
 - @aalis/plugin-session-server：房间里没过定稿校验的那一版标「没有发出：<原因>」，原先一律标「没有发出：格式校验没通过，已重试」；那一版什么也没说的另出一条通知（`topic` 为 `rejected`）「有一版回复是空的，没有发出：<原因>」。没落库回复的一轮刷新后从回合记录带的时间线还原她说过的话与工具卡，标法同实时推送，原先刷新后这些话就没了。不再按一轮说了几版推断重试：旧存档里没有 `rejected` 段的几版不再标「已重试」。
@@ -1849,7 +1850,7 @@
 - @aalis/api-agent：提示词视图 `PromptContributionView` 加 `contextWindow`（这一次调用的模型的上下文窗口，token）。
 - @aalis/api-tools：工具调用上下文 `ToolCallContext` 加 `contextWindow`（这次调用的主模型的上下文窗口，token），agent 工具循环填，不在模型回合里的调用方没有。
 - @aalis/plugin-agent：组装提示词贡献（真实回合与 `token:request` 的快照）与构造工具调用上下文时填 `contextWindow`，取这一轮的模型的 `contextLength`。
-- @aalis/plugin-agent（破坏性）：配置项 `memoryTokenBudget` 改成比例：注入的系统消息合计的额度是这次所用模型窗口乘它，默认 `0.03`（128K 窗口下约 3900 token），可设 0 到 1；原先是固定的 token 数，默认 4096。写着原先那种 token 数（大于 1）的配置校验不过，按默认值处理并记一条告警。标签改为「长期记忆预留（占模型窗口的比例）」。
+- @aalis/plugin-agent（破坏性）的「长期记忆预留」配置项 `memoryTokenBudget` 取模型窗口的比例，范围为 0 到 1，默认 `0.03`（128K 窗口下约 3900 token）。大于 1 的配置值校验不通过，代理使用默认值并记告警。代理按比例截短注入的系统消息时，每块至少保留 200 字符，不足的保留全文，合计可能超过该比例。
 - @aalis/plugin-agent：单条工具结果的 `estimateTextTokens` 不超过窗口乘 `toolResultMaxRatio`，包括参数错误与执行异常。截断时先给原始长度说明留出额度，说明本身放不下时只留正文前缀。
 - @aalis/plugin-skills：新增配置项 `loadedMaxRatio`（已加载技能的总量上限，占模型窗口的比例，默认 0.1，可设 0.01 到 0.5）：每个会话已加载的技能激活块合计（按 token 估）不超过这次调用的模型窗口乘它。`load_skill` 加上之后超了就从最久没用的起卸（加载与读它的附属文件都算用过），结果的 `unloaded` 与说明里写明卸了哪几个；单个技能就超了的不加载、回错误；注入时按那次调用的窗口只放最近用过、放得下的几个，指令加载的技能也按这次调用的窗口裁剪。`/clear` 与删除会话时清空这个会话已加载的技能。
 

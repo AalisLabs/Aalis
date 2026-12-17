@@ -98,7 +98,6 @@ import {
   hasAttachmentDescriptions,
   INPUT_CONVENTIONS,
   interruptedNote,
-  outputRoom,
   parseToolArguments,
   queuedNote,
   readHistory,
@@ -204,8 +203,9 @@ const staleFollowUp = () => new DOMException('追问的会话上下文已失效'
 
 const nonSystem = (m: Message) => m.role !== 'system';
 
-/** 这条输入带图 */
-const hasImage = (message: IncomingMessage): boolean => message.attachments?.some(a => a.kind === 'image') === true;
+// 裁剪可能追加延续提示，只有未裁剪的请求能直接复用遍历时的估算。
+const inputTokens = (sent: { messages: Message[]; trimmed: boolean; estimated: number; toolDefsTokens: number }) =>
+  sent.toolDefsTokens + (sent.trimmed ? estimateTokens(sent.messages) : sent.estimated);
 
 /** 整段回复按流式的片段交出：思考一段、正文一段，其余随 done 那一段 */
 async function* wholeReply(reply: Promise<ChatResponse>): AsyncIterable<ChatStreamChunk> {
@@ -445,7 +445,7 @@ class DefaultAgent implements AgentService {
     await this.emitTokenUsage(report, slot);
   }
 
-  /** 清理一开始就让组装中的追问失效，直到清完都不接受新的追问。 */
+  /** 清理开始时让组装中的追问失效，恢复追问前也丢掉清理期间开轮记下的请求。 */
   pauseFollowUps(ids?: readonly string[]) {
     let release!: () => void;
     const done = new Promise<void>(resolve => {
@@ -453,10 +453,16 @@ class DefaultAgent implements AgentService {
     });
     const scope = { ids, done };
     this.clears.add(scope);
-    if (ids) {
+    const forget = () => {
+      if (!ids) return this.forgetRequests();
       for (const id of ids) this.forgetRequests(id);
-    } else this.forgetRequests();
-    return () => this.clears.delete(scope);
+    };
+    forget();
+    return () => {
+      forget();
+      this.clears.delete(scope);
+      release();
+    };
   }
 
   /** 丢掉记下的最近一次请求（见 followUp）：给了会话只丢它的，没给丢全部 */
@@ -492,7 +498,8 @@ class DefaultAgent implements AgentService {
     const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
     const { tools } = request;
     const outputCap = Math.min(getModelMaxOutput(llm), Math.floor(llm.contextLength / 4));
-    const room = outputRoom(llm.contextLength, messages, estimateToolTokens(tools)) - outputCap;
+    const used = 'trimmed' in request ? inputTokens(request) : estimateTokens(messages) + estimateToolTokens(tools);
+    const room = llm.contextLength - used - outputCap;
     const history = messages.flatMap(m => {
       if (last?.notice && m.metadata?.injector === WellKnownKinds.HostNotice) return last.notice;
       return m.timestamp === undefined ? [] : m;
@@ -637,7 +644,7 @@ class DefaultAgent implements AgentService {
       finishReason,
       segments: segments.flatMap((segment): ContentSegment[] => {
         if (segment.type !== 'text') return [segment];
-        const text = stripLeakedSpecialTokens(segment.content).sanitized;
+        const text = segment.content === content ? sanitized : stripLeakedSpecialTokens(segment.content).sanitized;
         return text ? [{ ...segment, content: text }] : [];
       }),
       generating,
@@ -839,9 +846,9 @@ class DefaultAgent implements AgentService {
    * 带附件的输入交给媒体服务处理（同一条消息只处理一次，已开始的命中那一次）。给了 turn 的是这一轮在等它：这一轮要等的识别还在等
    * 模型时，由媒体服务在这里的异步上下文（这一轮的）报一步。处理出错由媒体服务记告警
    */
-  private awaiting(message: IncomingMessage, turn?: { id: string; acceptsImages?: boolean }): void {
+  private awaiting(message: IncomingMessage, turn?: { id: string; acceptsImages?: boolean }) {
     if (!message.attachments?.length || !this.caps.media.present) return;
-    void this.caps.media.use.processMessage(message, turn && { turn }).catch(() => {});
+    return this.caps.media.use.processMessage(message, turn && { turn }).catch(() => {});
   }
 
   /** 每条输入一行 debug：去向、到达序号、会话与回合，不记正文与昵称 */
@@ -1003,14 +1010,18 @@ class DefaultAgent implements AgentService {
     const resolved = settings && this.resolveLLM(settings.llm);
     // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），工具上下文与 agent:llm:before 同一个值
     const acceptsImages = resolved?.use.capabilities.includes(LLMCapabilities.Vision) === true;
-    // 按这个会话的看图方式要识图模型描述的：输入带的图等描述写回、再归档（交给模型的正文取归档交回的），这一轮被停下时不再等。
-    // 交原图的不等，描述落定后由存档补进聊天记录
-    if (resolved)
-      await this.describedImages(
-        inputs.map(({ message }) => message),
-        turn,
-        acceptsImages,
-      );
+    // 开轮等图片描述写回再归档，被停下时不再等。插话只取不必等的前缀。交原图或媒体服务缺席时不等。
+    const media = this.caps.media;
+    const ready = (message: IncomingMessage) =>
+      !message.attachments?.some(a => a.kind === 'image') ||
+      !media.present ||
+      !media.use.turnImages(message, acceptsImages).wait;
+    if (resolved) {
+      const described = inputs
+        .filter(({ message }) => !ready(message))
+        .map(({ message }) => this.awaiting(message, { id: turnId, acceptsImages }));
+      await untilStopped(Promise.all(described), signal);
+    }
     // 被不归档的停止（清消息历史、删会话）作废了的：输入不归档，同逐条处理期间被它停下的
     if (!turn.discarded) {
       for (const input of inputs) {
@@ -1100,9 +1111,6 @@ class DefaultAgent implements AgentService {
         await this.caps.hooks.use.run('agent:llm:before', data, undefined, { warnOnStall: true });
         return data;
       };
-      const media = this.caps.media;
-      const ready = (message: IncomingMessage) =>
-        !hasImage(message) || !media.present || !media.use.turnImages(message, acceptsImages).wait;
       const nextCall = async () => {
         let data = await prepareCall();
         if (reportOnly) {
@@ -1183,7 +1191,7 @@ class DefaultAgent implements AgentService {
         signal.throwIfAborted();
         const { messages } = sent;
         // 硬裁剪保留本轮输入和最后一组调用。连这部分也放不下时，停止请求并说明原因。
-        const room = outputRoom(contextLength, messages, sent.toolDefsTokens);
+        const room = contextLength - inputTokens(sent);
         if (room < 1) throw new TextError(t('contextFull', { limit: contextLength }));
 
         const requested = Math.min(room, maxTokens);
@@ -1223,18 +1231,16 @@ class DefaultAgent implements AgentService {
         turnSegments.push(...response.segments);
         return response;
       };
-      const firstResult = await requestModel(firstSent);
-      /** 这一次模型回复里各工具调用在生成进度里配好的 callId 与工具名，按调用的位置 */
-      let generating = firstResult.generating;
-
-      let response: ChatResponse = firstResult;
-
-      this.debugLogResponse(response, Date.now() - t0);
-
-      // Hook: agent:llm:after — 插件可以处理 LLM 返回结果
-      const llmAfterData = { response, messages: base };
-      await this.caps.hooks.use.run('agent:llm:after', llmAfterData);
-      response = llmAfterData.response;
+      type ModelResult = Awaited<ReturnType<typeof requestModel>>;
+      const afterModel = async (result: ModelResult, messages: Message[], start: number, iteration?: number) => {
+        // 钩子可以替换回复，生成进度里的 callId 和工具名仍按这一版的调用位置取。
+        const { generating } = result;
+        this.debugLogResponse(result, Date.now() - start, iteration);
+        const data: HookContextMap['agent:llm:after'] = { response: result, messages };
+        await this.caps.hooks.use.run('agent:llm:after', data);
+        return { generating, response: data.response };
+      };
+      let { generating, response } = await afterModel(await requestModel(firstSent), base, t0);
 
       const assistantMetadata = this.buildAssistantMetadata(first, turnId);
 
@@ -1487,16 +1493,7 @@ class DefaultAgent implements AgentService {
 
         const nextSent = trimForCall(await nextCall());
         const tN = Date.now();
-        const nextResult = await requestModel(nextSent);
-
-        response = nextResult;
-        generating = nextResult.generating;
-
-        this.debugLogResponse(response, Date.now() - tN, iterations);
-
-        const nextLlmAfterData = { response, messages: nextSent.messages };
-        await this.caps.hooks.use.run('agent:llm:after', nextLlmAfterData);
-        response = nextLlmAfterData.response;
+        ({ generating, response } = await afterModel(await requestModel(nextSent), nextSent.messages, tN, iterations));
       }
 
       // 最后一次模型调用返回了最后的回复：这一轮不再收输入，还没插进去的转为排队
@@ -1519,16 +1516,17 @@ class DefaultAgent implements AgentService {
         platform,
         attempt: 0,
       };
+      let visibleContent = '';
       const validateReply = async (): Promise<void> => {
         // 只转述通知和格式重试都不执行工具，调用前言不能交给钩子当作回复。
         const called = attemptedTools(response);
         if (called) responseData.content = '';
         await this.caps.hooks.use.run('agent:reply:before', responseData);
+        visibleContent = responseData.visibleContent ?? responseData.content;
         // 误调用工具或静默先给模型一次纠正机会，复用格式重试预算，不能无限尝试或执行工具。
-        const replyLinks = reportOnly ? noticeUrls(responseData.content) : [];
+        const replyLinks = reportOnly ? noticeUrls(visibleContent) : [];
         const missingLink = noticeLinks.some(link => !replyLinks.includes(link));
-        if (called || (reportOnly && (!responseData.content.trim() || missingLink))) {
-          responseData.content = '';
+        if (called || (reportOnly && (!visibleContent.trim() || missingLink))) {
           responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : 'retryToolCallRejected');
           if (reportOnly) {
             responseData.maxRetries = Math.max(1, responseData.maxRetries ?? 0);
@@ -1579,13 +1577,11 @@ class DefaultAgent implements AgentService {
         this.logger.warn(
           `回复不合格、重试用尽 (${maxRetries} 次)，丢弃 (session=${sessionId})：${toSource(responseData.rejection)}; 原文=${rawLlmContent.slice(0, 300)}`,
         );
-        responseData.content = '';
+        visibleContent = '';
       }
 
       const replyContent = responseData.content;
-      const silent = replyContent.trim().length === 0;
       const archiveContent = responseData.archiveContent ?? rawLlmContent;
-      const visibleContent = responseData.visibleContent ?? replyContent;
 
       // 提交点：此后的流结束标记、落库与外发成组执行。流结束后到这里之间（llm:after / 工具循环退出 /
       // reply:before / 重试）被停下的回合（停止键、禁言、停机等），走下方 AbortError 收尾，不落库、不外发。
@@ -1602,60 +1598,60 @@ class DefaultAgent implements AgentService {
       });
 
       // 空回复（outputFormat 中 reply 字段为空字符串或仅空白）时静默，不发送消息
-      if (silent) {
+      if (!visibleContent.trim()) {
         this.logger.debug(`空回复，跳过发送 (session=${sessionId})`);
-      } else {
-        // 在 assistant 最终持久化时记录 modelInfo：前端从消息历史可还原 "这条回复
-        // 由哪个 model 生成、用了多少 token"，方便用户验证模型切换是否生效。
-        const turnModelInfo = {
-          provider: llm.providerId,
-          model: llm.id,
-          promptTokens: turnUsageAcc.promptTokens || undefined,
-          ...(turnUsageAcc.cachedPromptTokens === undefined
-            ? {}
-            : { cachedPromptTokens: turnUsageAcc.cachedPromptTokens }),
-          completionTokens: turnUsageAcc.completionTokens || undefined,
-        };
-        const finalAssistantMetadata: Record<string, unknown> = {
-          ...assistantMetadata,
-          [WellKnownMetadataKeys.ModelInfo]: turnModelInfo,
-          [WellKnownMetadataKeys.TurnRecord]: recordOf('replied'),
-        };
-        // 落库的是信封（如 outputFormat 的整串 JSON）时，另带解码后的可见正文，供检索和摘要目录用
-        if (visibleContent !== archiveContent) {
-          finalAssistantMetadata[WellKnownMetadataKeys.VisibleContent] = visibleContent;
-        }
-
-        // 保存最终 assistant 回复：落库存信封原文，之后的回合交给模型的也是这一份
-        const saved = await this.saveToMemory(sessionId, {
-          role: 'assistant',
-          content: archiveContent,
-          reasoningContent: reportOnly ? undefined : response.reasoningContent,
-          timestamp: Date.now(),
-          metadata: finalAssistantMetadata,
-          segments: shownSegments(),
-        });
-        recorded = true;
-        // followUp 接上的回复：落库的这一条（带记下的时间戳），补在这一轮最后那次请求记下的那份上（那份之后被丢掉了也无妨，不会再被读到）
-        if (saved && remembered) remembered.reply = saved;
-
-        // 外发给平台：只带正文与这条回复的模型和 token，思考与时间线只在上面落库的消息上；
-        // 正文是她写的，其中的 @、媒体与引用标记交适配器解析
-        await this.dispatchOutbound({
-          content: replyContent,
-          sessionId,
-          platform,
-          ...(first.hostNotice ? { hostNotice: { kind: first.hostNotice.kind, id: first.hostNotice.id } } : {}),
-          ...(first.hostNotice?.replyTo ? { replyTo: first.hostNotice.replyTo } : {}),
-          markup: true,
-          source: 'agent',
-          turnId,
-          modelInfo: turnModelInfo,
-        });
+        return await end('silent');
       }
 
+      // 在 assistant 最终持久化时记录 modelInfo：前端从消息历史可还原 "这条回复
+      // 由哪个 model 生成、用了多少 token"，方便用户验证模型切换是否生效。
+      const turnModelInfo = {
+        provider: llm.providerId,
+        model: llm.id,
+        promptTokens: turnUsageAcc.promptTokens || undefined,
+        ...(turnUsageAcc.cachedPromptTokens === undefined
+          ? {}
+          : { cachedPromptTokens: turnUsageAcc.cachedPromptTokens }),
+        completionTokens: turnUsageAcc.completionTokens || undefined,
+      };
+      const finalAssistantMetadata: Record<string, unknown> = {
+        ...assistantMetadata,
+        [WellKnownMetadataKeys.ModelInfo]: turnModelInfo,
+        [WellKnownMetadataKeys.TurnRecord]: recordOf('replied'),
+      };
+      // 落库的是信封（如 outputFormat 的整串 JSON）时，另带解码后的可见正文，供检索和摘要目录用
+      if (visibleContent !== archiveContent) {
+        finalAssistantMetadata[WellKnownMetadataKeys.VisibleContent] = visibleContent;
+      }
+
+      // 保存最终 assistant 回复：落库存信封原文，之后的回合交给模型的也是这一份
+      const saved = await this.saveToMemory(sessionId, {
+        role: 'assistant',
+        content: archiveContent,
+        reasoningContent: reportOnly ? undefined : response.reasoningContent,
+        timestamp: Date.now(),
+        metadata: finalAssistantMetadata,
+        segments: shownSegments(),
+      });
+      recorded = true;
+      // followUp 接上的回复：落库的这一条（带记下的时间戳），补在这一轮最后那次请求记下的那份上（那份之后被丢掉了也无妨，不会再被读到）
+      if (saved && remembered) remembered.reply = saved;
+
+      // 外发给平台：只带正文与这条回复的模型和 token，思考与时间线只在上面落库的消息上；
+      // 正文是她写的，其中的 @、媒体与引用标记交适配器解析
+      await this.dispatchOutbound({
+        content: replyContent,
+        sessionId,
+        platform,
+        ...(first.hostNotice ? { hostNotice: { kind: first.hostNotice.kind, id: first.hostNotice.id } } : {}),
+        ...(first.hostNotice?.replyTo ? { replyTo: first.hostNotice.replyTo } : {}),
+        markup: true,
+        source: 'agent',
+        turnId,
+        modelInfo: turnModelInfo,
+      });
       // Hook: agent:turn:after — 插件可以在完整消息周期结束后做后处理；在 try 里等它，它的中间件出错同样按出错收尾
-      return await end(silent ? 'silent' : 'replied', { reply: replyContent });
+      return await end('replied', { reply: replyContent });
     } catch (err) {
       // 中止错误 — 静默退出，前端通过 outbound:stream done 清理 buffer。
       //
@@ -2153,7 +2149,7 @@ class DefaultAgent implements AgentService {
     const past: Message[] = [];
     let estimated = 0;
     let untrimmedHistory = 0;
-    const finish = (trimmed = true) => ({ messages: result, tools, trimmed, untrimmedHistory, ...usage });
+    const finish = (trimmed = true) => ({ messages: result, tools, trimmed, untrimmedHistory, estimated, ...usage });
     let pastTokens = 0;
     let head = 0;
     let inHead = true;
@@ -2288,6 +2284,7 @@ class DefaultAgent implements AgentService {
           '[系统提示] 由于上下文长度限制，部分历史消息已被压缩或移除。请基于当前可见的上下文和最新用户请求继续完成任务，不要因为看不到之前的细节而停止工作。如果你之前有正在执行的多步骤任务或计划，请查看对话摘要和 todo-list 工具确认当前进度，然后继续未完成的步骤。',
         metadata: { injector: 'system-other' },
       };
+      if (result.some(m => m.role === 'system' && m.content === hint.content)) return finish();
       if (estimated + estimateMsgTokens(hint) + toolDefsTokens >= contextWindow) return finish();
       let insertIdx = result.length;
       for (let j = result.length - 1; j >= 0; j--) {
@@ -2365,27 +2362,6 @@ class DefaultAgent implements AgentService {
     }
     // 存档按会话递增分配时间戳。按条数读尾部时，起点之前的插话也在总条数里。
     return { messages, count: stored.count, dropped, readThrough: stored.messages.at(-1)?.timestamp ?? -Infinity };
-  }
-
-  /**
-   * 等这几条输入里要识图模型描述的图（见 media 的 turnImages）描述写回消息，这一轮被停下时不再等：交给主模型的正文要带描述。media
-   * 对同一条消息只识别一次，在途的命中那一次，还在等模型时由它报成这一轮里的一步；media 不在时没有描述可等。识别出错照这时的样子
-   * 交出（告警由 media 记）
-   */
-  private async describedImages(
-    messages: readonly IncomingMessage[],
-    turn: Turn,
-    acceptsImages: boolean,
-  ): Promise<void> {
-    if (!this.caps.media.present) return;
-    const media = this.caps.media.use;
-    const { turnId, controller } = turn;
-    const described = Promise.all(
-      messages
-        .filter(message => hasImage(message) && media.turnImages(message, acceptsImages).wait)
-        .map(message => media.processMessage(message, { turn: { id: turnId, acceptsImages } }).catch(() => {})),
-    );
-    await untilStopped(described, controller.signal);
   }
 
   /**

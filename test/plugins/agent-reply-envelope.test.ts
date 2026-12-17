@@ -266,6 +266,50 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     expect(archived[0].metadata?.[WellKnownMetadataKeys.VisibleContent]).toBe('你好呀');
   });
 
+  it('客户端渲染时回复字段为空，即使信封里有状态也静默，不外发、不保存回复', async () => {
+    const { host, sent, streams, say } = await boot('zz-client', [{ content: '{"mood":"平静","message":""}' }]);
+    const outcomes: { outcome: string; reply: string; done?: boolean }[] = [];
+    host.hooks.use.middleware('agent:turn:after', async ({ outcome, reply }, next) => {
+      outcomes.push({ outcome, reply, done: streams.at(-1)?.done });
+      await next();
+    });
+    await say();
+    expect(sent).toEqual([]);
+    expect((await host.memory.use.getHistory(SESSION)).filter(m => m.role === 'assistant')).toEqual([]);
+    expect(outcomes).toEqual([{ outcome: 'silent', reply: '', done: true }]);
+  });
+
+  const link = 'https://example.org/report';
+  const report = (content: string) => ({
+    content,
+    source: 'report',
+    userId: undefined,
+    people: [],
+    hostNotice: { kind: 'report', reportOnly: true },
+  });
+  it.each([
+    ['回复字段只有空白', '报告已生成', '  '],
+    ['链接只在状态字段里', link, '报告已生成'],
+  ])('客户端渲染只转述通知时，%s要重试，只外发和保存合格的信封', async (_, content, message) => {
+    const valid = JSON.stringify({ mood: '平静', message: content });
+    const { sent, archived, say } = await boot('zz-client', [
+      { content: JSON.stringify({ mood: content, message }) },
+      { content: valid },
+    ]);
+    await say(report(content));
+    expect(sent.map(m => m.content)).toEqual([valid]);
+    expect(archived.map(m => m.content)).toEqual([valid]);
+    expect(archived[0].metadata?.[WellKnownMetadataKeys.TurnRecord]).toMatchObject({ outcome: 'replied' });
+  });
+
+  it('客户端渲染只转述通知时，重试用尽仍缺链接，即使回复字段非空也静默', async () => {
+    const invalid = { content: JSON.stringify({ mood: link, message: '报告已生成' }) };
+    const { sent, archived, say } = await boot('zz-client', [invalid, invalid]);
+    await say(report(link));
+    expect(sent).toEqual([]);
+    expect(archived).toEqual([]);
+  });
+
   it('没有信封（纯文本人设）：不写可见正文键', async () => {
     const { archived, say } = await boot('zz-plain', [{ content: '普通回复' }]);
     await say();
@@ -383,11 +427,8 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
         name: 'zz-anchors',
         uses: { contributions },
         apply(caps) {
-          for (const anchor of ['knowledge', 'context', 'turn-context', 'turn-hint']) {
-            caps.contributions.use.contribute(
-              'agent:prompt' as never,
-              { id: anchor, anchor, build: () => `ZZ-${anchor}` } as never,
-            );
+          for (const anchor of ['knowledge', 'context', 'turn-context', 'turn-hint'] as const) {
+            caps.contributions.use.contribute('agent:prompt', { id: anchor, anchor, build: () => `ZZ-${anchor}` });
           }
         },
       }),

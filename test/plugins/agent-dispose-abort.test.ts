@@ -10,7 +10,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
@@ -31,17 +31,20 @@ const AGENT_CONFIG = {
   trimThresholdRatio: 1.0,
 };
 
+async function registerAgent(app: App) {
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await use(app, agentPlugin, AGENT_CONFIG);
+}
+
 describe('plugin-agent 拆卸时中止在飞回合', () => {
   it('拆卸后在飞回合以 interrupted 收尾，而不是在已拆卸的激活上执行完投递', async () => {
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     // 每个 chunk 前等 300ms：给拆卸留出「回合在飞」的窗口
     await app.plugins.register(createMockLLMPlugin({ latencyMs: 300, responses: [{ content: '回复内容' }] }));
-    await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.register(agentPlugin, AGENT_CONFIG);
-    expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
+    await registerAgent(app);
 
     // agent:turn:after 是钩子而非事件，根激活用 on 收不到；鉴别信号取根激活能看到的
     // 出站序列：中止路径只发 stream done，未中止则 delta → done → message（回复照常投递）。
@@ -107,14 +110,8 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     });
 
     await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '不应调用' }], recorder }));
-    await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.register(agentPlugin, AGENT_CONFIG);
-    await app.plugins.register(probePlugin);
-    for (const id of [agentPlugin.name, probePlugin.name]) {
-      expect(app.plugins.getPlugin(id)?.state, id).toBe('active');
-    }
+    await registerAgent(app);
+    await use(app, probePlugin);
 
     const host = app.bind({ events, agent: agentService });
     const outbound: string[] = [];
@@ -237,24 +234,16 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
   });
 });
 
-// ════════════════════════════════════════════════════════════
-// 提交点：流已结束、尚未落库 / 外发时被停下的回合（停止键、禁言、停机等）
-// 同样走 AbortError 收尾——只发 stream done、不落库、不外发、outcome=aborted。
-// 用 agent:reply:before 上的闸把回合卡在这段窗口里。
-// ════════════════════════════════════════════════════════════
-
-describe('plugin-agent 提交点前被中止的回合不落库、不外发', () => {
+describe('plugin-agent 在提交点前收到手动停止时不保存或外发助手回复', () => {
   async function bootWithReplyGate(responses: { content: string }[]) {
     const gate = holdStep();
-    let gated = 0;
     const outcomes: string[] = [];
     const gatePlugin = definePlugin({
       name: 'zz-reply-gate-probe',
       uses: { hooks },
       apply({ hooks }) {
-        // 只卡第一次进入（第一个回合）；之后的回合直接放行
         hooks.use.middleware('agent:reply:before', async (_data, next) => {
-          if (gated++ === 0) await gate.wait();
+          await gate.wait();
           await next();
         });
         hooks.use.middleware('agent:turn:after', async (data, next) => {
@@ -267,14 +256,8 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugins.register(createMockLLMPlugin({ responses }));
-    await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.register(agentPlugin, AGENT_CONFIG);
-    await app.plugins.register(gatePlugin);
-    for (const id of [agentPlugin.name, gatePlugin.name]) {
-      expect(app.plugins.getPlugin(id)?.state, `${id} 未激活则断言恒真`).toBe('active');
-    }
+    await registerAgent(app);
+    await use(app, gatePlugin);
 
     const host = app.bind({ events, agent: agentService, memory });
     const seen: string[] = [];
@@ -346,14 +329,8 @@ describe('plugin-agent 输入阶段的信号', () => {
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '回复内容' }] }));
-    await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.register(agentPlugin, AGENT_CONFIG);
-    await app.plugins.register(gatePlugin);
-    for (const id of [agentPlugin.name, gatePlugin.name]) {
-      expect(app.plugins.getPlugin(id)?.state, `${id} 未激活则断言恒真`).toBe('active');
-    }
+    await registerAgent(app);
+    await use(app, gatePlugin);
     const agent = app.bind({ agent: agentService }).agent.use;
     const send = (sessionId: string) =>
       agent.handleMessage({ content: '你好', sessionId, platform: 'test', userId: 'u1', sessionType: 'private' });

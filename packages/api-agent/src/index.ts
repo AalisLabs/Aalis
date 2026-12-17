@@ -24,8 +24,7 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  * 依据它们：
  * - 落库的回复与工具结果在元数据里按 schema-message 登记的键（WellKnownMetadataKeys）记下回合与调用的 id、
  *   这一轮的模型与 token、她在这个平台上的身份；
- * - 房间里一轮只把最后一条回复交给平台，工具调用之前说的话与没过定稿校验的几版不发出；没过校验的那一版之后在时间线里记一段
- *   rejected（schema-message 的 ContentSegment）；
+ * - 房间里一轮只把最后一条回复交给平台，工具调用前的话和没过定稿校验的版本不发出。后者的时间线和推流规则见 `agent:reply:before` 的 `rejection`。
  * - 输入在进入一轮时经 message-archive 归档（archiveIncoming 带这一轮的回合 id 与进入方式，记成登记的键 TurnId、TurnEntry；
  *   经 arrive 一到就记下的只补那一条，不带回合）。下文的「归档」都指经 archiveIncoming 记下或补完；一到就记下的那一条之后被放掉、
  *   丢掉或拦下时照样留在历史里。每一轮在 agent:turn:after 之前写一条回合记录（登记的键 TurnRecord：结局、来源与截断点，截断点是
@@ -205,8 +204,8 @@ declare module '@aalis/api-hooks' {
       platform?: string;
       /**
        * 这一版回复不合格（如结构化输出解不开）：中间件写一句给人看的原因（可以是文字对象）。agent 把它记进时间线（schema-message
-       * 的 ContentSegment rejected）并推一条流式消息；重试过的次数（attempt）不到 `maxRetries` 时带上 retryFeedback 请模型重写，
-       * 到了就丢掉正文，这一轮不回复
+       * 的 ContentSegment rejected）并推一条流式消息。只转述宿主通知时，agent 不为不合格的那一版记 rejected，也不推流。
+       * 重试过的次数（attempt）不到 `maxRetries` 时，agent 带上 retryFeedback 请模型重写，到了就丢掉正文，这一轮不回复
        */
       rejection?: string | TextRef;
       /** 重试时附给模型的反馈（系统消息）：失败原因与修复要求。只在写了 rejection、还要重试时用 */

@@ -127,10 +127,6 @@ export function estimateToolTokens(tools: readonly ToolDefinition[]): number {
   return tools.length > 0 ? estimateTextTokens(JSON.stringify(tools)) : 0;
 }
 
-/** 主请求和追问扣掉消息与工具定义后可用的窗口 */
-export const outputRoom = (contextWindow: number, messages: Message[], toolTokens: number) =>
-  contextWindow - estimateTokens(messages) - toolTokens;
-
 /** text 的前缀里估算（estimateTextTokens）不超过 maxTokens 的最长那一段的长度：估算随前缀变长不减，按它二分 */
 export function tokenPrefixLength(text: string, maxTokens: number): number {
   let low = 0;

@@ -299,7 +299,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     expect(ctxIds[0]).not.toBe(generated);
   });
 
-  it('agent:llm:after 钩子删掉了一个调用：生成卡不借给别的工具', async () => {
+  it('首次请求和工具返回后，agent:llm:after 都能删掉调用，生成卡不借给别的工具', async () => {
     const app = new App({ logger: silentLogger() });
     const calls: ChatResponse = {
       content: null,
@@ -308,7 +308,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         { id: 'm-2', type: 'function', function: { name: 'probe_b', arguments: '{}' } },
       ],
     };
-    await bootAgentStack(app, createMockLLMPlugin({ responses: [calls, { content: '好' }] }), true);
+    await bootAgentStack(app, createMockLLMPlugin({ responses: [calls, calls, { content: '好' }] }), true);
     const host = app.bind({ agent, tools, events, hooks });
     host.hooks.use.middleware('agent:llm:after', async (data, next) => {
       data.response = {
@@ -346,9 +346,8 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     });
     await app.stop();
 
-    expect(executed.map(([name]) => name)).toEqual(['probe_b']);
-    const [[, callId]] = executed;
-    expect(cards.get(callId) ?? 'probe_b', '执行的调用接管了画着另一个工具名的生成卡').toBe('probe_b');
+    expect(executed.map(([name]) => name)).toEqual(['probe_b', 'probe_b']);
+    for (const [, callId] of executed) expect(cards.get(callId)).toBe('probe_b');
   });
 
   it('arguments 为空串的无参工具照常执行（空串不是坏 JSON）', async () => {

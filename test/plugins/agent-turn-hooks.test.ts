@@ -15,9 +15,8 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, Message, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
+import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -310,12 +309,7 @@ describe('这次调用的模型窗口', () => {
         contextLength: 12_345,
       }),
     );
-    await app.plugins.register(toolsPlugin, {});
-    await app.plugins.register(memoryInMemoryPlugin);
-    await app.plugins.register(sessionManagerPlugin);
-    await app.plugins.register(sessionSettingsPlugin);
-    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+    await registerAgentStack(app);
     const host = app.bind({ agent: agentService, events, contributions, tools });
     const views: PromptContributionView[] = [];
     host.contributions.use.contribute('agent:prompt', {

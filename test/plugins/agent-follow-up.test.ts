@@ -198,19 +198,18 @@ describe('followUp：接着最近一次请求', () => {
     expect(reply).toEqual({ content: 'ZZ-SUMMARY', finishReason: 'length' });
   });
 
-  it('compose 收到这次请求里带时间戳的存档消息（含工具调用、结果与回复，时间戳是落库的），这次用的模型，与末尾这条至多能占的 token', async () => {
+  it.each(['复用', '现组'])('%s请求时 compose 收到存档消息、当前模型和扣除消息、工具与输出后的余量', async mode => {
     const s = await boot();
     await s.say('ZZ-TOOL 查一下');
-    const contexts: Parameters<FollowUpAsk['compose']>[0][] = [];
-
+    if (mode === '现组') await s.host.events.use.emit('history:changed', { sessionId: SESSION });
+    let context!: Parameters<FollowUpAsk['compose']>[0];
     await s.follow({
-      compose: context => {
-        contexts.push(context);
+      compose: data => {
+        context = data;
         return { prompt: ASK, maxTokens: 100 };
       },
     });
 
-    const [context] = contexts;
     const history = await s.stored();
     expect(history.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
     expect(context.history.map(m => [m.role, m.timestamp])).toEqual(history.map(m => [m.role, m.timestamp]));
@@ -245,7 +244,7 @@ describe('followUp：接着最近一次请求', () => {
     expect(s.sent[1].messages.slice(0, -2)).toEqual(s.sent[0].messages);
   });
 
-  it.each(['清空会话', '停用代理'])('追问组装期间%s，丢弃失效的请求，不再交给模型', async action => {
+  it.each(['清空会话', '开始清理记忆', '停用代理'])('追问组装期间%s，丢弃失效的请求，不再交给模型', async action => {
     const s = await boot();
     await s.host.memory.use.saveMessage(SESSION, { role: 'user', content: '已清内容', timestamp: Date.now() });
     const entered = deferred();
@@ -261,14 +260,21 @@ describe('followUp：接着最近一次请求', () => {
     });
     const pending = s.follow();
     await entered.promise;
+    const finish = async () => {
+      release.resolve();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      expect(s.sent).toEqual([]);
+    };
+    if (action === '开始清理记忆') {
+      await s.clearMemory(finish);
+      return;
+    }
     if (action === '停用代理') await s.app.plugins.disable(agentPlugin.name);
     else {
       await s.host.agent.use.clearing([SESSION], () => s.clearMemory(() => s.host.memory.use.clearSession(SESSION)));
       expect(await s.stored()).toEqual([]);
     }
-    release.resolve();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-    expect(s.sent).toEqual([]);
+    await finish();
   });
 
   it('清空期间拒绝本会话的追问，其他会话照常，清完立即能用空历史追问', async () => {

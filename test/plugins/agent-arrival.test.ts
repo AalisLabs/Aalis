@@ -112,7 +112,7 @@ async function boot({
     ...sessionTableManager([storedRoom(ROOM), local]),
     recordInbound: async () => true,
     generationOf: () => generation,
-  } as never);
+  });
   const model = new StepModel((request, n) =>
     request.purpose === '摘要'
       ? { content: String(request.messages.at(-1)?.content) }
@@ -479,6 +479,14 @@ describe('群里的话一到就记', () => {
     const users = s.model.requests[0].messages.filter(m => m.role === 'user').map(m => String(m.content));
     expect(users.filter(text => text.includes('<甲>'))).toHaveLength(1);
   });
+  it('纯文字群话开轮时不请求图片识别', async () => {
+    const recognize = vi.fn(() => []);
+    const s = await boot({ recognize });
+    await s.ingress('只有文字');
+    expect(mentions(s, 0, '只有文字')).toBe(1);
+    expect(recognize).not.toHaveBeenCalled();
+  });
+
   it('带图的群话：向量记忆按补完的样子收录一次，到的时候的样子不向量化', async () => {
     const s = await boot({ recognize: () => ['一只猫'], vector: { window: 0, topK: 5 } });
     // 记下每次向量化的文本：改提供者交出的实例本身，经句柄的调用打到它

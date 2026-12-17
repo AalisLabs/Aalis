@@ -111,11 +111,7 @@ async function boot({
   const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });
   host.provide.use(storage, memoryStorage(new Map()));
   const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
-  host.provide.use(sessionManager, {
-    ...sessionTableManager([local, storedRoom(ROOM)]),
-    recordInbound: async () => true,
-    generationOf: () => 0,
-  } as never);
+  host.provide.use(sessionManager, sessionTableManager([local, storedRoom(ROOM)]));
 
   // 识图与听语音的替身：各一个闸门，放行前不返回
   const recognition = { images: 0, voices: 0, vision: deferred(), hearing: deferred() };

@@ -197,6 +197,22 @@ it('格式重试不再注入已经撤下的动态贡献', async () => {
   expect(model.requests.map(r => r.messages.some(m => m.content === '旧清单'))).toEqual([true, false]);
 });
 
+it('格式重试重新组装并裁剪动态知识块，两次请求各带一份延续提示', async () => {
+  const { host, ask, model } = await setup();
+  for (let n = 0; n < 14; n++) {
+    host.contributions.use.contribute('agent:prompt', {
+      id: `skills-activation-${n}`,
+      anchor: 'knowledge',
+      rebuildEachCall: true,
+      build: () => `技能${n}${'知'.repeat(74)}`,
+    });
+  }
+  rejectFirstReply(host);
+  await ask('文'.repeat(1050));
+  const prefix = '[系统提示] 由于上下文长度限制';
+  expect(model.requests.map(r => r.messages.filter(m => m.content?.startsWith(prefix)).length)).toEqual([1, 1]);
+});
+
 it.each([1, 2])('格式重试夹带工具调用时拒绝前言，只发出和归档合格回复（重试上限 %i）', async maxRetries => {
   const { host, ask, model } = await setup(false, (_, n) =>
     n === 2 ? queryWithPreface() : { content: n === 1 ? '格式错' : '合格' },
@@ -291,6 +307,30 @@ it('放开清理后新到的消息不能越过清理期间先交来的消息', a
   await clear;
   await Promise.all([early, ask('后到')]);
   expect(model.requests[0].messages.find(m => m.role === 'user')?.content?.slice(-2)).toBe('先到');
+});
+
+it('清理向量记忆期间开轮，清完才返回的回复不能让追问带上已清内容', async () => {
+  const { host, model, ask } = await setup();
+  const withdraw = host.contributions.use.contribute('agent:prompt', {
+    id: 'recall',
+    anchor: 'turn-context',
+    build: () => '待清的记忆',
+  });
+  const held = model.hold(1);
+  let turn!: Promise<void>;
+  await host.hooks.use.run(
+    'memory:clear',
+    { scope: 'session', sessionId, types: ['vector'], results: [] },
+    async () => {
+      turn = ask('你好');
+      await held.entered;
+      withdraw();
+    },
+  );
+  held.release();
+  await turn;
+  await host.agent.use.followUp(sessionId, { purpose: '摘要', compose: () => ({ prompt: '总结', maxTokens: 50 }) });
+  expect(model.requests.map(r => r.messages.some(m => m.content === '待清的记忆'))).toEqual([true, false]);
 });
 
 it('会话删除后不再用迟到的旧快照发布用量', async () => {

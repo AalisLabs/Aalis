@@ -8,7 +8,7 @@ export default defineLocale<Source>()({
     "Defines the agent's behavior guidelines. When a persona plugin is present, the persona provides the identity description and this is only appended as behavioral instructions.",
   memoryTokenBudgetLabel: 'Reserved for long-term memory (share of the model window)',
   memoryTokenBudgetDescription:
-    'The largest share (0~1) of the model window used this time that injected system messages (skills, summaries, memory, etc.) may take together, estimated in tokens. It only takes effect when trimming the history still leaves the prompt over budget: beyond the allowance they are shortened proportionally, and deleted if still over',
+    'If trimming history leaves the request over budget, the agent shortens injected system messages (skills, summaries, memories, etc.) proportionally when their estimated token count exceeds this share of the model window (0 to 1). It keeps at least 200 characters per block or the entire block if shorter, so the total may exceed this share. It removes blocks only if the request still exceeds the budget.',
   promptBuildTimeoutMsLabel: 'Prompt contribution build timeout (ms)',
   promptBuildTimeoutMsDescription:
     'How long to wait for each block while assembling the prompt; a block that times out is left out of this turn while the rest proceed. 0 means no limit.',

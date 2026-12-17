@@ -1,16 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
-import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, definePlugin } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage, Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { anchorProbe, registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -53,17 +52,6 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 以插件身份登记一条 agent:prompt 贡献（贡献点键约束经源码路径导入不生效，同 prompt-assembly.test.ts） */
-function promptProbe(name: string, id: string, anchor: string, out: string) {
-  return definePlugin({
-    name,
-    uses: { contributions },
-    apply(caps) {
-      caps.contributions.use.contribute('agent:prompt' as never, { id, anchor, build: () => out } as never);
-    },
-  });
-}
-
 async function boot(opts: { probes?: boolean; replies?: string[] } = {}) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
@@ -76,8 +64,8 @@ async function boot(opts: { probes?: boolean; replies?: string[] } = {}) {
   await app.plugins.register(sessionManagerPlugin);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   if (opts.probes) {
-    await app.plugins.register(promptProbe('p-tctx', 'tc', 'turn-context', 'TURN-CONTEXT-BLOCK'));
-    await app.plugins.register(promptProbe('p-hint', 'th', 'turn-hint', 'TURN-HINT-BLOCK'));
+    await app.plugins.register(anchorProbe('p-tctx', 'tc', 'turn-context', 'TURN-CONTEXT-BLOCK'));
+    await app.plugins.register(anchorProbe('p-hint', 'th', 'turn-hint', 'TURN-HINT-BLOCK'));
   }
   await app.plugins.register(agentPlugin, { systemPrompt: 'persona' });
   for (const name of [agentPlugin.name, messageArchivePlugin.name, ...(opts.probes ? ['p-tctx', 'p-hint'] : [])]) {
