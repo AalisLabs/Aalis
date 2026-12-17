@@ -23,7 +23,7 @@ export function GetStarted() {
   const [version, reload] = useReducer((n: number) => n + 1, 0);
   useAdminRefresh('plugins.changed', reload);
   useAdminRefresh('attention.changed', reload);
-  const { value, error } = useJson('/api/models/llm', parseModelOptions, version);
+  const { value, error } = useJson(`/api/models/${LLM}`, parseModelOptions, version);
   const models = value?.options;
   const choose = models && !models.some(model => model.capabilities?.includes(CHAT));
   if (!choose && !error) return null;

@@ -105,7 +105,6 @@ export function RewindDialog({
 
   const [previewState, setPreview] = useState<{
     target: RewindTarget;
-    sessionId: string;
     preview?: SessionMethodResult<'turn/rewind/preview'>;
     error?: string;
   }>();
@@ -114,21 +113,20 @@ export function RewindDialog({
     let active = true;
     client.request('turn/rewind/preview', { sessionId, turnId: target.turnId, scope: target.scope }).then(
       preview => {
-        if (active) setPreview({ target, sessionId, preview });
+        if (active) setPreview({ target, preview });
       },
       (err: Error) => {
-        if (active) setPreview({ target, sessionId, error: err.message });
+        if (active) setPreview({ target, error: err.message });
       },
     );
     return () => {
       active = false;
     };
   }, [client, sessionId, target]);
-  const current = previewState?.target === target && previewState?.sessionId === sessionId ? previewState : undefined;
+  const current = previewState?.target === target ? previewState : undefined;
   const preview = current?.preview;
   const scopeLabels = { chat: 'rangeChat', code: 'rangeCode', 'code-and-chat': 'rangeBoth' } as const;
   const rewind = async ({ turnId, scope, range }: RewindTarget) => {
-    if (range && !preview?.complete) return;
     const finish = begin();
     try {
       const result = await client.request('turn/rewind', {

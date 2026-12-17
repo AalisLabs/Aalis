@@ -84,16 +84,16 @@ export const JOB_ROWS = [
 ];
 
 /** 带标签的页面：两个标签，第二个是键值 */
-export const GRAPH: DeclarativePageView = {
-  instance: 'zz-graph',
-  key: 'graph',
+export const RELATIONS: DeclarativePageView = {
+  instance: 'zz-relations',
+  key: 'relations',
   title: '关系',
   icon: 'not-a-lucide-icon',
   placement: 'plugin',
   content: {
     tabs: [
       { key: 'notes', title: '说明', content: [{ type: 'markdown', id: 'about' }] },
-      { key: 'map', title: '图', content: [{ type: 'info', id: 'map' }] },
+      { key: 'members', title: '成员', content: [{ type: 'info', id: 'members' }] },
     ],
   },
 };

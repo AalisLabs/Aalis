@@ -751,6 +751,35 @@ describe('时间线', () => {
     );
   });
 
+  it('重新打开范围回滚：这一次的预览取回之前不沿用上一次的，回滚不可点', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1', { outcome: 'replied' }), agentMessage('a1', '第一轮'), rewind([{ turnId: 't1' }])]),
+    });
+    const log = within(await timeline());
+    const open = () => {
+      fireEvent.click(log.getByRole('button', { name: '回到这一轮之前' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '回滚从这里起的对话' }));
+      return within(screen.getByRole('dialog'));
+    };
+    const first = open();
+    await act(async () =>
+      server().reply('turn/rewind/preview', {
+        revision: 'r1',
+        turnIds: ['t1', 't2'],
+        fileCount: 0,
+        messageCount: 4,
+        complete: true,
+      }),
+    );
+    await first.findByText(/2 轮、4 条消息、0 个文件/);
+    fireEvent.click(first.getByRole('button', { name: '取消' }));
+    const again = open();
+    await vi.waitFor(() => expect(requests('turn/rewind/preview')).toHaveLength(2));
+    expect(again.queryByText(/2 轮、4 条消息、0 个文件/)).toBeNull();
+    expect((again.getByRole('button', { name: '回滚' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('回滚请求完成时不关闭重新打开的回滚确认框', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>

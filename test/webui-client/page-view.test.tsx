@@ -25,11 +25,11 @@ import {
   actionPath,
   data,
   dataPath,
-  GRAPH,
   JOB_ROWS,
   JOBS,
   layoutStore,
   pagePath,
+  RELATIONS,
   refOf,
   SETTINGS_PAGE,
 } from './pages.js';
@@ -64,7 +64,7 @@ const SUMMARY = [
 /** 计划任务页的 REST：页面表、布局记录、各组件的数据；extra 覆盖或补充 */
 function jobsRest(extra: FakeRest = {}): FakeRest {
   return {
-    '/api/pages': { pages: [JOBS, GRAPH, SETTINGS_PAGE] },
+    '/api/pages': { pages: [JOBS, RELATIONS, SETTINGS_PAGE] },
     '/api/layout': layoutStore().route,
     [dataPath(JOBS, 'summary')]: data(SUMMARY),
     [dataPath(JOBS, 'list')]: data(JOB_ROWS),
@@ -100,7 +100,7 @@ describe('标题栏与取数', () => {
   });
 
   it('地址里的页面不在页面表里（插件停用）时显示占位，链到插件详情；页面重新登记后自动回到原页', async () => {
-    let pages = [GRAPH];
+    let pages = [RELATIONS];
     app = await renderApp(pagePath(JOBS), {}, jobsRest({ '/api/pages': () => ({ pages }) }));
     expect(await screen.findByText('这个页面所属的插件已停用')).toBeTruthy();
     expect(screen.getByRole('link', { name: '去插件详情' }).getAttribute('href')).toBe('/plugins/zz-jobs%3Anight');
@@ -988,20 +988,20 @@ describe('单元格', () => {
 });
 
 describe('标签页', () => {
-  const graphRest = () =>
+  const relationsRest = () =>
     jobsRest({
-      [dataPath(GRAPH, 'about')]: data('关系的说明'),
-      [dataPath(GRAPH, 'map')]: data([{ label: '名字', value: '小明' }]),
+      [dataPath(RELATIONS, 'about')]: data('关系的说明'),
+      [dataPath(RELATIONS, 'members')]: data([{ label: '名字', value: '小明' }]),
     });
-  const graphPage = () => within(screen.getByRole('region', { name: '关系' }));
+  const relationsPage = () => within(screen.getByRole('region', { name: '关系' }));
 
   it('标签写进地址：切换用替换，不认识的标签落第一个', async () => {
-    app = await renderApp(['/', `${pagePath(GRAPH)}?tab=nope`], {}, graphRest());
-    expect(await graphPage().findByText('关系的说明')).toBeTruthy();
-    expect(graphPage().getByRole('tab', { name: '说明' }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(graphPage().getByRole('tab', { name: '图' }));
-    expect(app.where()).toBe(`${pagePath(GRAPH)}?tab=map`);
-    expect(await graphPage().findByText('小明')).toBeTruthy();
+    app = await renderApp(['/', `${pagePath(RELATIONS)}?tab=nope`], {}, relationsRest());
+    expect(await relationsPage().findByText('关系的说明')).toBeTruthy();
+    expect(relationsPage().getByRole('tab', { name: '说明' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(relationsPage().getByRole('tab', { name: '成员' }));
+    expect(app.where()).toBe(`${pagePath(RELATIONS)}?tab=members`);
+    expect(await relationsPage().findByText('小明')).toBeTruthy();
     app.back();
     expect(app.where()).toBe('/');
   });
@@ -1096,7 +1096,7 @@ it('行字段与数字控件类型不符，空白的可选项不能暗中提交�
 it('重载时保留声明相同的动作表单和输入，声明变化时关闭并提示重新打开', async () => {
   let version = 1;
   const page = () => ({
-    ...GRAPH,
+    ...RELATIONS,
     title: `关系版本${version}`,
     actions: {
       interval: {
@@ -1110,13 +1110,13 @@ it('重载时保留声明相同的动作表单和输入，声明变化时关闭�
       { type: 'actions', actions: ['interval'] },
     ],
   });
-  const path = actionPath(GRAPH, 'interval');
+  const path = actionPath(RELATIONS, 'interval');
   app = await renderApp(
-    pagePath(GRAPH),
+    pagePath(RELATIONS),
     {},
     {
       '/api/pages': () => ({ pages: [page()] }),
-      [dataPath(GRAPH, 'about')]: () => data(`说明版本${version}`),
+      [dataPath(RELATIONS, 'about')]: () => data(`说明版本${version}`),
     },
   );
   await main().findByText('说明版本1');
@@ -1127,7 +1127,9 @@ it('重载时保留声明相同的动作表单和输入，声明变化时关闭�
   await reload();
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '间隔（秒）' }).value).toBe('60');
   version++;
-  await act(async () => admin().push({ type: 'page.invalidate', instance: GRAPH.instance, pageKey: GRAPH.key }));
+  await act(async () =>
+    admin().push({ type: 'page.invalidate', instance: RELATIONS.instance, pageKey: RELATIONS.key }),
+  );
   await reload();
   expect(main().getByText('关系版本2')).toBeTruthy();
   expect(main().queryByText('说明版本2')?.textContent).toBe('说明版本2');

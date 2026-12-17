@@ -26,7 +26,6 @@ import {
   data,
   dataPath,
   FILES,
-  GRAPH,
   hostTab,
   hostTabs,
   JOBS,
@@ -34,6 +33,7 @@ import {
   NOTES,
   pagePath,
   pageTab,
+  RELATIONS,
   ROSTER,
   refOf,
   SETTINGS_PAGE,
@@ -74,11 +74,11 @@ const header = (title: string) => within(screen.getByRole('heading', { name: tit
 
 function pageRest(layout: ReturnType<typeof layoutStore>, extra: FakeRest = {}): FakeRest {
   return {
-    '/api/pages': { pages: [JOBS, GRAPH, SETTINGS_PAGE, NOTES, FILES] },
+    '/api/pages': { pages: [JOBS, RELATIONS, SETTINGS_PAGE, NOTES, FILES] },
     '/api/layout': layout.route,
     [dataPath(JOBS, 'summary')]: data([]),
     [dataPath(JOBS, 'list')]: data([]),
-    [dataPath(GRAPH, 'about')]: data('说明'),
+    [dataPath(RELATIONS, 'about')]: data('说明'),
     ...extra,
   };
 }
@@ -95,7 +95,7 @@ function failingLayout(pinned = [refOf(JOBS)], error = '存储服务不在，布
 
 describe('页面入口', () => {
   it('三种位置依次分段，段内照登记顺序，列出图标、实例名、所属插件与插件前端的宿主数据能力', async () => {
-    const pages = [ROSTER, SETTINGS_PAGE, JOBS, NOTES, BOARD, GRAPH];
+    const pages = [ROSTER, SETTINGS_PAGE, JOBS, NOTES, BOARD, RELATIONS];
     app = await renderApp(
       '/pages',
       {},
@@ -113,12 +113,12 @@ describe('页面入口', () => {
     expect(rows.map(row => row.querySelector('a')?.getAttribute('href'))).toEqual([
       pagePath(JOBS),
       pagePath(BOARD),
-      pagePath(GRAPH),
+      pagePath(RELATIONS),
       '/settings/p/zz-auth/auth',
       undefined,
       undefined,
     ]);
-    const ordered = [JOBS, BOARD, GRAPH, SETTINGS_PAGE, ROSTER, NOTES];
+    const ordered = [JOBS, BOARD, RELATIONS, SETTINGS_PAGE, ROSTER, NOTES];
     rows.forEach((row, i) => {
       expect(row.querySelector('svg')).toBeTruthy();
       expect(row.textContent).toContain(`插件${ordered[i].title}`);
@@ -206,12 +206,12 @@ describe('页面入口', () => {
 
   it('页面表和布局记录没取到各自写原因，可以原地重试，重取失败保留已显示的页面与固定记录', async () => {
     let fail = true;
-    const layout = layoutStore({ pinned: [refOf(GRAPH)] });
+    const layout = layoutStore({ pinned: [refOf(RELATIONS)] });
     app = await renderApp(
       '/pages',
       {},
       {
-        '/api/pages': () => (fail ? Response.json({ error: '页面不可用' }, { status: 503 }) : { pages: [GRAPH] }),
+        '/api/pages': () => (fail ? Response.json({ error: '页面不可用' }, { status: 503 }) : { pages: [RELATIONS] }),
         '/api/layout': () => (fail ? Response.json({ error: '布局不可用' }, { status: 503 }) : layout.records),
       },
     );
@@ -272,22 +272,22 @@ describe('固定到图标栏', () => {
   });
 
   it('图标栏按记录的顺序列出登记着、位置为插件详情的页面；页面不在时图标不出现、记录保留，回来后出现', async () => {
-    const layout = layoutStore({ pinned: [refOf(GRAPH), refOf(SETTINGS_PAGE), refOf(JOBS)] });
-    let pages = [JOBS, GRAPH, SETTINGS_PAGE];
+    const layout = layoutStore({ pinned: [refOf(RELATIONS), refOf(SETTINGS_PAGE), refOf(JOBS)] });
+    let pages = [JOBS, RELATIONS, SETTINGS_PAGE];
     app = await renderApp('/', {}, pageRest(layout, { '/api/pages': () => ({ pages }) }));
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划（night）', ...HOST_ENTRIES]));
-    expect(rail().getByRole('link', { name: '关系' }).getAttribute('href')).toBe(pagePath(GRAPH));
+    expect(rail().getByRole('link', { name: '关系' }).getAttribute('href')).toBe(pagePath(RELATIONS));
 
     pages = [JOBS];
     act(() => admin().push({ type: 'plugins.changed' }));
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '计划（night）', ...HOST_ENTRIES]));
-    pages = [JOBS, GRAPH];
+    pages = [JOBS, RELATIONS];
     act(() => admin().push({ type: 'plugins.changed' }));
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划（night）', ...HOST_ENTRIES]));
   });
 
   it('不认识的图标名用通用图标', async () => {
-    const layout = layoutStore({ pinned: [refOf(GRAPH), refOf(JOBS)] });
+    const layout = layoutStore({ pinned: [refOf(RELATIONS), refOf(JOBS)] });
     app = await renderApp('/', {}, pageRest(layout));
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划（night）', ...HOST_ENTRIES]));
     await vi.waitFor(() =>
@@ -302,7 +302,7 @@ describe('固定到图标栏', () => {
     const layout = layoutStore();
     app = await renderApp('/', {}, pageRest(layout));
     await vi.waitFor(() => expect(gets('/api/layout')).toBe(1));
-    layout.records.pinned.push(refOf(GRAPH));
+    layout.records.pinned.push(refOf(RELATIONS));
     act(() => admin().push({ type: 'layout.changed' }));
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', ...HOST_ENTRIES]));
   });
@@ -323,7 +323,7 @@ describe('固定到图标栏', () => {
       }),
     );
     const pin = await header('计划').findByRole('button', { name: '固定到图标栏' });
-    layout.records.pinned.push(refOf(GRAPH));
+    layout.records.pinned.push(refOf(RELATIONS));
     act(() => admin().push({ type: 'layout.changed' }));
     await vi.waitFor(() => expect(reads).toBe(2));
     fireEvent.click(pin);
@@ -333,14 +333,14 @@ describe('固定到图标栏', () => {
   });
 
   it('点「会话」回到刚才的会话地址；只有位置为插件详情的页面有「固定」', async () => {
-    const layout = layoutStore({ pinned: [refOf(GRAPH)] });
+    const layout = layoutStore({ pinned: [refOf(RELATIONS)] });
     app = await renderApp(
       '/s/a',
       { 'sessions/list': lists(() => [summary('a')]), 'session/subscribe': () => snapshot([]) },
       pageRest(layout),
     );
     fireEvent.click(await rail().findByRole('link', { name: '关系' }));
-    expect(app.where()).toBe(pagePath(GRAPH));
+    expect(app.where()).toBe(pagePath(RELATIONS));
     expect(screen.queryByRole('navigation', { name: '会话' })).toBeNull();
     fireEvent.click(rail().getByRole('link', { name: '会话' }));
     expect(app.where()).toBe('/s/a');
@@ -395,7 +395,7 @@ describe('固定到图标栏', () => {
       {},
       pageRest(layout, {
         '/api/pages': () =>
-          fail ? Response.json({ error: '页面表读不了' }, { status: 500 }) : { pages: [JOBS, GRAPH] },
+          fail ? Response.json({ error: '页面表读不了' }, { status: 500 }) : { pages: [JOBS, RELATIONS] },
       }),
     );
     fireEvent.click(await screen.findByRole('button', { name: '新建' }));
@@ -652,7 +652,7 @@ describe('会话面板', () => {
   });
 
   it('面板所属的插件停用：标签栏末尾留着「已停用」，内容是占位并链到插件详情，关掉回会话；插件回来后回到原位', async () => {
-    let pages = [JOBS, GRAPH, SETTINGS_PAGE, NOTES, FILES];
+    let pages = [JOBS, RELATIONS, SETTINGS_PAGE, NOTES, FILES];
     const layout = layoutStore({ panelTabs: [...hostTabs(), pageTab(NOTES)] });
     app = await renderApp(
       notesPath,
@@ -783,7 +783,7 @@ describe('会话面板', () => {
       '/s/a',
       handlers,
       panelRest(layout, applicable, {
-        '/api/pages': { pages: [JOBS, GRAPH, SETTINGS_PAGE, NOTES, FILES, everywhere] },
+        '/api/pages': { pages: [JOBS, RELATIONS, SETTINGS_PAGE, NOTES, FILES, everywhere] },
       }),
     );
     const count = () => gets('/api/session-pages?sessionId=a');

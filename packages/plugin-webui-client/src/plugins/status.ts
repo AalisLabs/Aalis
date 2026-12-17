@@ -12,7 +12,7 @@ import { labelOf, type PluginRow } from './list';
 
 interface PluginStatus {
   state?: 'attention' | 'error' | 'running' | 'inactive';
-  /** 运行中、启动中、正在关、缺服务、等待启动、待配置、失败、已停用 */
+  /** 运行中、启动中、正在关、缺服务、等待启动、待配置、失败、已停用、已卸载 */
   short: string;
 }
 

@@ -1,4 +1,4 @@
-import { usePlugins } from '../plugins/list';
+import { LLM, usePlugins } from '../plugins/list';
 import { useJson } from '../rest';
 import { type Field, isModelField, parseOptions, staticOptions } from './field';
 
@@ -15,7 +15,7 @@ const parseOtherOptions = (body: unknown) => parseOptions(false, body);
 export function useFieldOptions(field: Field, dependency?: string) {
   const { optionsVersion, refreshOptions } = usePlugins();
   const model = isModelField(field);
-  const service = model ? 'llm' : field.dynamicOptions;
+  const service = model ? LLM : field.dynamicOptions;
   const query = dependency === undefined ? '' : `?dependency=${encodeURIComponent(dependency)}`;
   const source = service === undefined ? undefined : `/api/models/${encodeURIComponent(service)}${query}`;
   const fetched = useJson(source, model ? parseModelOptions : parseOtherOptions, optionsVersion);
