@@ -150,7 +150,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 3. **装出实例**：把 Node 的实现作为平台项交给 `@aalis/core` 的 `createHost`，装配的先后见 [宿主的装配](../core/host.md)：
    - `config`：上一步读到的文档、provider 与密钥存储。文档的形状不对（如插件配置段不是映射）时同样一行报错退出。
    - `logger`：接在 runtime 的日志中枢 `logHub` 上的 `DefaultLogger`（`@aalis/schema-log`），根 scope 是应用名，级别是交来的 `logLevel`。
-   - `loader`：缺省 `createNodeModulesPluginLoader(<安装集>)`，外面包一层 `withPluginDirectories`，安装集之外的目录经它接上（见「安装集之外的插件目录」一节）；`addDirectory` 接的就是这一层。
+   - `loader`：缺省 `createNodeModulesPluginLoader(<安装集>)`，外面包一层 `withPluginDirectories`，安装集之外的目录经它接上（见「安装集之外的插件目录」一节）；`addDirectory` 接的就是这一层。传入的加载器没有 `reload` 时这一层也没有，`plugin-source` 不带换代码的 `reload`。
    - `configSync`：`opts.configSync`。
    - `logs`：实时接 `logHub`，历史读本轮的 `logs/latest.log`。
    - `restart`：带 `--service` 时用服务形态的策略，否则用进程重生的策略。

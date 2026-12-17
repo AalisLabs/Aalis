@@ -17,11 +17,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
   App,
+  createHost,
   definePlugin,
   type Logger,
   lifecycle,
   type PluginDefinition,
   type PluginDirectory,
+  pluginSource,
+  services,
 } from '../../packages/core/src/index.js';
 import {
   createPluginDiscovery,
@@ -269,11 +272,17 @@ describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
     attached.detach();
   });
 
-  it('它没有 reload 时，reload 退化为它的 load', async () => {
-    const calls: string[] = [];
-    const { loader } = wrap({ load: recording(calls, 'load') });
-    await loader.reload?.(desc, logger);
-    expect(calls).toEqual(['load zz-hosted']);
+  // 宿主按加载器有没有 reload 决定提不提供换代码：它重新导入不了时这一层照实不带，不拿它的 load 冒充
+  it('它没有 reload 时这一层也没有 reload：包着它的宿主不提供换代码，它有时才提供', async () => {
+    expect(wrap({ load: recording([], 'load') }).loader.reload).toBeUndefined();
+    const offered: boolean[] = [];
+    for (const reload of [undefined, recording([], 'reload')]) {
+      const { loader } = wrap({ load: recording([], 'load'), ...(reload && { reload }) });
+      const host = createHost({ config: { initial: {} }, logger: () => logger, loader });
+      offered.push(host.app.bind({ services }).services.use.get(pluginSource)?.reload !== undefined);
+      await host.shutdown();
+    }
+    expect(offered).toEqual([false, true]);
   });
 
   it('不是从接着的目录导入的定义，来源撤掉了没有照它的 stale 回答；它没有 stale 时算没撤掉', () => {

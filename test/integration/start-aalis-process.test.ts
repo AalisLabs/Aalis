@@ -259,8 +259,8 @@ describe('start 启动与停机（真实子进程）', () => {
     // 宿主在根上提供了 plugin-source：重扫可调，插件都已注册，新登记名单为空；经它登记的插件答得出是经它加载的
     expect(JSON.parse(readFileSync(join(dir, 'rescan.json'), 'utf8'))).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, 'loaded.json'), 'utf8'))).toBe(true);
-    // 换代码的入口也在：不是经它加载的包交回 false
-    expect(JSON.parse(readFileSync(join(dir, 'reloaded.json'), 'utf8'))).toBe(false);
+    // 这里传入的加载器没有 reload：宿主不提供换代码的入口
+    expect(JSON.parse(readFileSync(join(dir, 'reloaded.json'), 'utf8'))).toBeNull();
     // 宿主在根上提供了 host-config（插件读到的是规范化后的文档），并应用了文档里的服务偏好；host-logs 的实时接着日志中枢，
     // 历史读的是本轮的日志文件
     expect(JSON.parse(readFileSync(join(dir, 'host.json'), 'utf8'))).toEqual({
@@ -736,6 +736,8 @@ describe('start 数据目录（真实子进程）', () => {
     const ok = await run(dir, [], { AALIS_E2E_MODE: 'default-loader', AALIS_E2E_APP_DIR: app });
     expect(ok.code).toBe(0);
     expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
+    // 默认加载器能重新导入：换代码的入口在，不是经它加载的包交回 false
+    expect(JSON.parse(readFileSync(join(dir, 'reloaded.json'), 'utf8'))).toBe(false);
   }, 30_000);
 
   /** 以本测试进程为持有者写一份活着的锁：pid 在、开机与进程启动标识都是真的 */

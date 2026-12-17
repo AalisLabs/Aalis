@@ -131,24 +131,27 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
     return true;
   };
 
-  const importFrom = async (source: Source, desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
+  // 目录里的包每次都按盘上现在的文件导入，不分 load 与 reload：它在本进程可能导入过（文件变了、撤掉之后又接上）
+  const importFrom = async (source: Source, desc: PluginDescriptor, logger: Logger) => {
     const detached = () => new Error(`插件 "${desc.name}" 所在的目录 ${source.dir} 已不是插件来源，不装载`);
     if (!live(source)) throw detached();
     const entry = realpathSync(desc.source);
     if (!pathToFileURL(entry).href.startsWith(source.rootUrl)) {
       throw new Error(`插件 "${desc.name}" 的入口不在 ${source.dir} 里（${entry}），不装载`);
     }
-    const definition = await importPluginDefinition(desc, undefined, logger, fresh);
+    const definition = await importPluginDefinition(desc, undefined, logger, true);
     if (!live(source)) throw detached();
     // 名字与包名不符的由发现驱动拒载，不记来源：两个包可以交出同一个定义对象，它可能就是别处登记着的那一份
     if (definition?.name === desc.name) origin.set(definition, { source, desc });
     return definition;
   };
-  const load = (desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
-    const source = found.get(desc);
-    if (source !== undefined) return importFrom(source, desc, logger, fresh);
-    return fresh && primary.reload ? primary.reload(desc, logger) : primary.load(desc, logger);
-  };
+  /** 不在接着的目录里的包交给 `primary` 的同名方法 */
+  const via =
+    (method: 'load' | 'reload'): PluginLoader['load'] =>
+    (desc, logger) => {
+      const source = found.get(desc);
+      return source === undefined ? primary[method]!(desc, logger) : importFrom(source, desc, logger);
+    };
 
   return {
     async discover(logger) {
@@ -173,8 +176,9 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       }
       return [...hosted, ...mine];
     },
-    load: (desc, logger) => load(desc, logger, false),
-    reload: (desc, logger) => load(desc, logger, true),
+    load: via('load'),
+    // `primary` 重新导入不了的，这一层也不带 reload：宿主据它决定提不提供换代码，拿 `primary` 的 load 顶替的话换上的是缓存里的旧代码
+    ...(primary.reload && { reload: via('reload') }),
     stale(definition) {
       const from = origin.get(definition);
       if (from === undefined) return primary.stale?.(definition) ?? false;
