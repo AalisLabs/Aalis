@@ -312,7 +312,7 @@ function makeHarness(
       describeOptions.push({ sessionId });
       return '视频述';
     },
-    transcribe: async (_, { sessionId }: Pick<TranscribeInput, 'sessionId' | 'signal'> = {}) => {
+    transcribe: async (_, { sessionId }: Partial<Pick<TranscribeInput, 'sessionId' | 'signal'>> = {}) => {
       describeOptions.push({ sessionId });
       return '转写';
     },

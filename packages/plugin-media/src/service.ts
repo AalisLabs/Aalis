@@ -337,8 +337,7 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 把核心 `asr` 服务的每个 provider（whisper-cpp / 云 ASR…）包成 cap='audio' 的 MediaProcessor，
-   * 与「audio 能力的 LLM」同池，供 pickAudioProcessor 按配置选择。transcribe 直接转调 asr 服务，交它收到的中止信号；
-   * 没给的交本插件这次激活的，停用、停机时随之停下。
+   * 与「audio 能力的 LLM」同池，供 pickAudioProcessor 按配置选择。transcribe 直接转调 asr 服务，交它收到的中止信号。
    */
   private asrProcessors(): MediaProcessor[] {
     return this.caps.asr.list().map(e => {
@@ -351,7 +350,7 @@ export class MediaServiceImpl implements MediaService {
         priority: e.priority,
         // asr-api 的 meta.processor 可选、media-api 必填 → 显式映射并盖上桥接器名。
         transcribe: async input => {
-          const r = await asr.transcribe({ ...input, signal: input.signal ?? this.caps.lifecycle.use.signal });
+          const r = await asr.transcribe(input);
           return {
             text: r.text,
             segments: r.segments,
@@ -442,7 +441,7 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /** 包内的转写入口。调用方用 callSignal 把整次操作（含下载、抽音轨）接到同一个信号上。 */
-  async transcribeOrThrow(input: TranscribeInput & { signal: AbortSignal }): Promise<string> {
+  async transcribeOrThrow(input: TranscribeInput): Promise<string> {
     const { signal } = input;
     signal.throwIfAborted();
     if (this.cfg.audio.mode === 'disabled') {
@@ -934,7 +933,6 @@ export class MediaServiceImpl implements MediaService {
     const r = await settleBy(
       describer.describe({
         attachments: [{ kind: 'image', data: staticImageSource(att.data, bytes) }],
-        mode: 'single',
         basePrompt,
         context: ctxText,
         sessionId,
@@ -1114,7 +1112,6 @@ export class MediaServiceImpl implements MediaService {
       if (frames.length > 0) {
         const r = await vision.describe({
           attachments: frameAttachments(frames),
-          mode: 'combined',
           basePrompt: animated ? this.animatedPrompt : undefined,
           hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
           context: contextText,
@@ -1153,10 +1150,7 @@ export class MediaServiceImpl implements MediaService {
 
   /** 同名模型重新登记时会换句柄，每次按当前登记顺序取处理器。 */
   private refreshLLMProcessors(): MediaProcessor[] {
-    return scanLLMProcessors(
-      { llm: this.caps.llm, logger: this.logger, signal: this.caps.lifecycle.use.signal },
-      this.cfg,
-    );
+    return scanLLMProcessors({ llm: this.caps.llm, logger: this.logger }, this.cfg);
   }
 
   // ===== 单图、单视频识别与描述缓存 =====
@@ -1235,7 +1229,6 @@ export class MediaServiceImpl implements MediaService {
     }
     const r = await model.describer.describe({
       attachments: animated ? frameAttachments(frames) : [{ kind: 'image', data: staticImageSource(imageUrl, bytes) }],
-      mode: animated ? 'combined' : 'single',
       basePrompt,
       hint: opts.hint,
       sessionId: opts.sessionId,

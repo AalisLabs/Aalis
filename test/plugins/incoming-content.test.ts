@@ -121,9 +121,9 @@ describe('归档', () => {
     });
     const archived = await (await archiveService()).archiveIncoming(msg);
     if (!archived) throw new Error('没落档');
-    const { content, message } = archived;
+    const { message } = archived;
     // 会话管理不在：说话人是这条消息自己的
-    expect(content).toBe(buildIncomingContent(msg, SPEAKER));
+    expect(message.content).toBe(buildIncomingContent(msg, SPEAKER));
     expect(message.content).toBe('[甲(30001)]: 看这个\n[引用 乙(30002) 的消息: 原话]\n[图片: 一只猫 | ref:data/a.png]');
   });
 

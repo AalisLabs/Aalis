@@ -211,11 +211,11 @@ export function nameOf(...candidates: unknown[]): string | undefined {
 }
 
 /**
- * 能拼成标记的起始字符与它的全角替身：at 与转发标记开头的 `<`，附件引用里 `| ref:` 的 `|`（与 formatAttachmentRef
- * 净化描述同一个换法）
+ * 能拼成标记的起始字符与它的全角替身：at 与转发标记开头的 `<`，转发结束标签 `</forward>` 的 `<`（引用回查按它对齐展开的
+ * 结束处），附件引用里 `| ref:` 的 `|`（与 formatAttachmentRef 净化描述同一个换法）
  */
 const MARKUP_STARTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/<(?=(?:at|forward)[\s>])/g, '＜'],
+  [/<(?=(?:at|forward)[\s>]|\/forward>)/g, '＜'],
   [/\|(?= ref:)/g, '丨'],
 ];
 

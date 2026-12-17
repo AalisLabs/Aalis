@@ -30,6 +30,9 @@ const LIMITS = { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } };
 /** ID3v2 标签头：文件头判定为 MP3（主流格式直接透传，不进 ffmpeg） */
 const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(16)]);
 
+/** 直接调处理器的转写时交的中止信号（处理器的转写必收调用方的信号） */
+const signal = new AbortController().signal;
+
 let base: string;
 let server: Server;
 let port: number;
@@ -76,7 +79,7 @@ function audioLLMCaps(): { caps: AdapterCaps; audios: () => string[]; request: (
   } as unknown as LLMModel;
   const logger = silentLogger();
   const llm = ref([{ contextId: 'p/fake-audio', instance }]);
-  const caps = { llm, logger, signal: new AbortController().signal };
+  const caps = { llm, logger };
   return { caps, audios: () => seen?.messages[0]?.audios ?? [], request: () => seen };
 }
 
@@ -122,7 +125,10 @@ describe('audio 附件 → LLM 转写', () => {
     const { caps, audios } = audioLLMCaps();
     const proc = scanLLMProcessors(caps, LIMITS).find(p => p.transcribe);
     if (!proc?.transcribe) throw new Error('未包出 audio processor');
-    const r = await proc.transcribe({ attachment: { kind: 'audio', data: `http://127.0.0.1:${port}/download` } });
+    const r = await proc.transcribe({
+      attachment: { kind: 'audio', data: `http://127.0.0.1:${port}/download` },
+      signal,
+    });
     expect(r.text).toBe('转写文本');
     expect(audios()[0]).toBe(`data:audio/mpeg;base64,${MP3.toString('base64')}`);
   });
@@ -133,7 +139,7 @@ describe('audio 附件 → LLM 转写', () => {
     const { caps, request } = audioLLMCaps();
     const proc = scanLLMProcessors(caps, LIMITS).find(p => p.transcribe);
     if (!proc?.transcribe) throw new Error('未包出 audio processor');
-    await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` }, sessionId: 's1' });
+    await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` }, sessionId: 's1', signal });
     expect(request()).toMatchObject({ purpose: '转写', sessionId: 's1' });
   });
 
@@ -143,7 +149,7 @@ describe('audio 附件 → LLM 转写', () => {
     const { caps, audios } = audioLLMCaps();
     const proc = scanLLMProcessors(caps, LIMITS).find(p => p.transcribe);
     if (!proc?.transcribe) throw new Error('未包出 audio processor');
-    const r = await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` } });
+    const r = await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` }, signal });
     expect(r.text).toBe('转写文本');
     expect(audios()[0]).toBe(`data:audio/mpeg;base64,${MP3.toString('base64')}`);
   });
@@ -154,7 +160,7 @@ describe('audio 附件 → LLM 转写', () => {
     const proc = scanLLMProcessors(caps, LIMITS).find(p => p.transcribe);
     if (!proc?.transcribe) throw new Error('未包出 audio processor');
     // 替身进程服务没有 ffmpeg：转码失败
-    const failure = await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` } }).then(
+    const failure = await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` }, signal }).then(
       () => '未报错',
       (err: Error) => err.message,
     );

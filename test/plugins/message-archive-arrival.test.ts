@@ -269,9 +269,9 @@ describe('记成最终的样子（archiveIncoming）', () => {
     const result = await s.archive.archiveIncoming({ ...msg, content: '定稿正文' });
     gate.resolve(['图片文字']);
     await s.settled();
-    expect(result?.content).toContain('定稿正文');
+    expect(result?.message.content).toContain('定稿正文');
     expect((await s.history()).map(row => row.content)).toEqual([
-      result!.content.replace('[图片 | ref:attachments:/s/again.png]', '图片文字'),
+      result!.message.content!.replace('[图片 | ref:attachments:/s/again.png]', '图片文字'),
     ]);
   });
 
@@ -323,7 +323,7 @@ describe('附件识别没落定时归档不等它', () => {
     const judged = await s.archive.archiveIncoming({ ...message, triggerType: 'interval' });
 
     expect(judged?.message.timestamp).toBe(message.recordedAt);
-    expect(judged?.content).not.toContain('一只猫');
+    expect(judged?.message.content).not.toContain('一只猫');
     expect(judged?.message.metadata?.[WellKnownMetadataKeys.Arrived]).toBeUndefined();
     expect(await s.history()).toEqual([judged?.message]);
     await s.settled();
@@ -383,7 +383,7 @@ describe('附件识别没落定时归档不等它', () => {
     gate.resolve([filled ? '[图片描述] 自动描述' : auto]);
     await s.settled();
     const expected = filled ? manual : `补注 ${auto}`;
-    expect((await s.history())[0].content).toBe(record!.content.replace(pointer, () => expected));
+    expect((await s.history())[0].content).toBe(record!.message.content!.replace(pointer, () => expected));
     expect(s.archived).toEqual(await s.history());
   });
 
@@ -511,7 +511,7 @@ describe('附件识别没落定时归档不等它', () => {
     await s.settled();
     expect(message._attachmentDescriptions).toEqual(['一只猫']);
     const judged = await s.archive.archiveIncoming(message);
-    expect(judged?.content).toContain('一只猫');
+    expect(judged?.message.content).toContain('一只猫');
     await s.settled();
     expect(replaced).toBe(1);
     expect(await s.history()).toEqual([judged?.message]);
@@ -525,7 +525,7 @@ describe('附件识别没落定时归档不等它', () => {
       turnId: 't1',
       entry: 'opened',
     });
-    expect(first?.content).not.toContain('一只猫');
+    expect(first?.message.content).not.toContain('一只猫');
     expect(await s.history()).toEqual([first?.message]);
 
     description.resolve('一只猫');

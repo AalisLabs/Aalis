@@ -729,7 +729,7 @@ function createArchiveService(
             ),
         );
       } else announceIncoming(working, message);
-      return { message, content: message.content };
+      return { message };
     },
 
     async archiveNotice(opts: ArchiveNoticeOptions): Promise<Message | null> {

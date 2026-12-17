@@ -21,6 +21,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const logger = silentLogger();
+/** 直接调处理器的转写时交的中止信号（处理器的转写必收调用方的信号） */
+const signal = new AbortController().signal;
 
 function caps(over: Partial<MediaServiceCaps> = {}): MediaServiceCaps {
   return { ...emptyMediaCaps(logger), ...over };
@@ -72,7 +74,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     const bridge = audioSvc()
       .listProcessors('audio')
       .find(p => p.name.startsWith('asr:'));
-    const r = await bridge?.transcribe?.({ attachment: audioAtt('X') });
+    const r = await bridge?.transcribe?.({ attachment: audioAtt('X'), signal });
     expect(r?.text).toBe('[whisper] X');
     expect(r?.meta?.processor).toBe('asr:@aalis/plugin-asr-whisper-cpp');
   });
@@ -113,7 +115,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
   it('消息里的语音转写时带上消息所在的会话，供记账', async () => {
     const seen: TranscribeInput[] = [];
     const ear: ASRService = {
-      transcribe: async input => {
+      transcribe: async (input: TranscribeInput) => {
         seen.push(input);
         return { text: '你好' };
       },
@@ -135,7 +137,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
   it('开着识别上下文：转写带上这条消息的语境，没有可写的语境时不带 context', async () => {
     const seen: TranscribeInput[] = [];
     const ear: ASRService = {
-      transcribe: async input => {
+      transcribe: async (input: TranscribeInput) => {
         seen.push(input);
         return { text: '你好' };
       },
@@ -243,7 +245,6 @@ describe('LLM 识别在长度上限处停下', () => {
       {
         llm: ref([{ instance: model, contextId: 'zz-provider/zz-model', priority: 0 }]),
         logger,
-        signal: new AbortController().signal,
       },
       OPTS,
     )[0];
@@ -257,12 +258,11 @@ describe('LLM 识别在长度上限处停下', () => {
     const image = PNG_DATA_URL.replace(';base64', ';name=a.png;base64');
     const audio = WAV_DATA_URL.replace(';base64', ';name=a.wav;base64');
     expect(
-      (await processor('vision', 'stop').describe?.({ attachments: [{ kind: 'image', data: image }], mode: 'single' }))
-        ?.descriptions,
+      (await processor('vision', 'stop').describe?.({ attachments: [{ kind: 'image', data: image }] }))?.descriptions,
     ).toEqual(['半截描述']);
-    expect((await processor('audio', 'stop').transcribe?.({ attachment: { kind: 'audio', data: audio } }))?.text).toBe(
-      '半截描述',
-    );
+    expect(
+      (await processor('audio', 'stop').transcribe?.({ attachment: { kind: 'audio', data: audio }, signal }))?.text,
+    ).toBe('半截描述');
   });
 
   it.each([
@@ -272,7 +272,6 @@ describe('LLM 识别在长度上限处停下', () => {
   ] as const)('识图：结束原因 %s → %s', async (finishReason, expected) => {
     const r = await processor('vision', finishReason).describe?.({
       attachments: [{ kind: 'image', data: PNG_DATA_URL }],
-      mode: 'single',
     });
     expect(r?.descriptions[0]).toBe(expected);
     expect(r?.meta?.tokens).toBe(27);
@@ -284,6 +283,7 @@ describe('LLM 识别在长度上限处停下', () => {
   ] as const)('转写：结束原因 %s → %s', async (finishReason, expected) => {
     const r = await processor('audio', finishReason).transcribe?.({
       attachment: { kind: 'audio', data: WAV_DATA_URL },
+      signal,
     });
     expect(r?.text).toBe(expected);
   });
@@ -293,10 +293,10 @@ describe('LLM 识别在长度上限处停下', () => {
     const info = vi.spyOn(logger, 'info');
     const described = await processor('vision', 'length', '  ').describe?.({
       attachments: [{ kind: 'image', data: PNG_DATA_URL }],
-      mode: 'single',
     });
     const transcribed = await processor('audio', 'length', null).transcribe?.({
       attachment: { kind: 'audio', data: WAV_DATA_URL },
+      signal,
     });
     expect(described?.descriptions[0]).toBe('');
     expect(transcribed?.text).toBe('');
@@ -335,14 +335,13 @@ describe('LLM 识别的思考档位', () => {
       {
         llm: ref([{ instance: model, contextId: 'zz-provider/zz-model', priority: 0 }]),
         logger,
-        signal: new AbortController().signal,
       },
       { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
     );
     if (cap === 'vision') {
-      await found?.describe?.({ attachments: [{ kind: 'image', data: PNG_DATA_URL }], mode: 'single' });
+      await found?.describe?.({ attachments: [{ kind: 'image', data: PNG_DATA_URL }] });
     } else {
-      await found?.transcribe?.({ attachment: { kind: 'audio', data: WAV_DATA_URL } });
+      await found?.transcribe?.({ attachment: { kind: 'audio', data: WAV_DATA_URL }, signal });
     }
     return thinks;
   }
@@ -368,7 +367,6 @@ describe('处理器的显示名', () => {
       {
         llm: ref([{ instance: model as unknown as LLMModel, contextId: 'zz-third/eyes', label: third('label') }]),
         logger,
-        signal: new AbortController().signal,
       },
       { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
     );
@@ -399,19 +397,17 @@ it('识图一次请求交回一段描述与这次的用量：一张用单图提�
     visionConfig({ prompt: '单张', batchPrompt: '多张' }),
   );
   const processor = svc.listProcessors('vision')[0];
-  const single = await processor.describe!({ mode: 'single', attachments: [attachments[0]] });
+  const single = await processor.describe!({ attachments: [attachments[0]] });
   expect(single.descriptions).toEqual(['窄图']);
   expect(single.meta?.tokens).toBe(12);
-  for (const mode of ['combined', undefined] as const) {
-    expect((await processor.describe!({ mode, attachments })).descriptions).toEqual(['窄图和宽图']);
-  }
+  expect((await processor.describe!({ attachments })).descriptions).toEqual(['窄图和宽图']);
   expect(chat.mock.calls.map(([req]) => req.messages[0])).toEqual(
-    [[images[0]], images, images].map(images => ({
+    [[images[0]], images].map(images => ({
       role: 'user',
       images,
       content: images.length > 1 ? '多张' : '单张',
     })),
   );
-  const unknown = await processor.describe!({ mode: 'single', attachments: [attachments[0]], basePrompt: '无用量' });
+  const unknown = await processor.describe!({ attachments: [attachments[0]], basePrompt: '无用量' });
   expect(unknown.meta?.tokens).toBeUndefined();
 });

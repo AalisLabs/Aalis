@@ -8,7 +8,6 @@ import { t } from './texts.js';
 
 export interface ArchiveIncomingResult {
   message: Message;
-  content: string;
 }
 
 /** 平台通知/事件归档参数（参考 OneBot v11/v12 notice 规范） */

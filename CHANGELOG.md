@@ -19,7 +19,7 @@
 - @aalis/plugin-media：内联的图（看图工具按 `path` 读的本机图、`describeImage` 交的 data URL、消息里带来的图）在描述缓存里（含指向落盘地址的别名）按图的内容的 SHA-256 摘要记键，同一张图再看照样命中。原先整段 data URL 就是键，一张图在缓存里另占一份与它等大的键。识别写回不再给消息的附件补 `mimeType`。
 - @aalis/plugin-adapter-onebot：全员禁言的开与关（`user_id` 为 0 的群禁言通知）入档写成「X 开启了全员禁言」「X 关闭了全员禁言」，原先写成把 0 号成员禁言了、解除了禁言。
 - @aalis/plugin-adapter-onebot：出站正文里媒体标记的 `url` 值按配对的引号取，值里可以有另一种引号：网址带撇号的图片照样发成一条图片，分条时不在网址里切开；原先在撇号处认不出标记，整段当文字发出或在网址里的点处切开。v12 连接上，引用链往下查被引消息时与入站时一样先认引用段的 `message_id`。语音附件不再带 `mimeType`。
-- @aalis/api-media（破坏性）：删掉没有第一方调用方的选项：`DescribeImageOptions` 的 `localPath`、`noCache`、`maxTokens`，`DescribeVideoOptions.localPath`，`TranscribeInput.withTimestamps`，`DescribeInput.maxTokens`。`describeVideo` 读本地视频在 `videoUrl` 传 `file://` 地址。处理器的 `describe` 一次交回一段描述：`mode` 为 `single` 时交一张，`combined` 时交多张合并描述，`attachments` 是按字节判过类型的图片 data URL。
+- @aalis/api-media（破坏性）：删掉没有第一方调用方的选项：`DescribeImageOptions` 的 `localPath`、`noCache`、`maxTokens`，`DescribeVideoOptions.localPath`，`TranscribeInput.withTimestamps`，`DescribeInput.maxTokens`。`describeVideo` 读本地视频在 `videoUrl` 传 `file://` 地址。处理器的 `describe` 一次交回一段描述（交多张时合并成一段），`attachments` 是按字节判过类型的图片 data URL。
 - @aalis/plugin-scheduler：不是 owner 经工具建的重复任务按到点时刻复核最短间隔，周期恰好等于最短间隔的任务不再因为上一次投递晚了几毫秒被跳过。固定间隔的到点时刻是上一轮到的时刻加间隔，cron 的是这一轮所在的整分钟，手动执行与积压后补的按执行的时刻算。
 - @aalis/plugin-package-manager：目录锁另记本次开机的标识（Linux 的 boot_id、macOS 的 kern.bootsessionuuid），重启电脑之后旧锁里的进程号被别的进程占着时也能回收。
 - @aalis/plugin-package-manager：macOS 上保存回滚快照时用系统自带的 `/usr/bin/stat` 取权限位，PATH 里排在前面的是 GNU 的 stat（Homebrew 的 coreutils、Nix）时装、卸与更新不再被拒。
@@ -591,6 +591,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot：OneBot 12 的私聊消息删除通知（`detail_type` 为 `private_message_delete`）与 v11 的好友撤回一样入档：在对端账号的私聊会话里记一条撤回通知，找到被撤回的原文时附上摘录、指回那一条，原先这件通知被丢掉。群友手打的转发结束标签 `</forward>` 与 `<forward` 一样换成全角开头，她看到的正文与 WebUI 里显示成 `＜/forward>`。
+- @aalis/api-media（破坏性）：`MediaService` 去掉 `listProcessors`，`DescribeInput` 去掉 `mode`（交几张由 `attachments` 定），`TranscribeInput.signal` 改为必填。
+- @aalis/api-message-archive（破坏性）：`ArchiveIncomingResult` 去掉 `content`，`archiveIncoming` 记下的正文读 `message.content`。
 - @aalis/plugin-agent：回复以工具调用结束却没带调用时，时间线与流式消息里记的没发出的原因写「回复以工具调用结束，却没带调用」，原先写成「格式重试的回复带有工具调用」。
 - @aalis/plugin-agent：配置项 `promptBuildTimeoutMs` 限在 0 到 2147483647，`toolResultMaxRatio` 与 `trimThresholdRatio` 限在 0 到 1。超出范围的值在设置页保存时被拒；已写在配置文件里的按默认值用，并记一条告警。
 - @aalis/plugin-llm-openai-account：第一次登录在换令牌时没成（如授权码过期、账号不能用订阅额度），回调带回的 client id 照样存下，再点登录沿用它；原先再点登录又做一次动态注册，在 OpenAI 那边多登记一个应用。
@@ -682,7 +685,7 @@
 - @aalis/plugin-adapter-onebot 截去超深引用时保留消息自己的附件、描述和转写。适配器按码点截取撤回预览和转发摘要输入。@aalis/plugin-tool-onebot 即时获取转发时识别 `content` 节点列表、v12 提及和语音，按需取附件失败时显示实现端给出的原因。
 
 - @aalis/plugin-message-archive 定稿时保留到达后改写的正文与附件清单。补描述时保留人工说明和其他图片的引用，追加同条语音的转写。
-- @aalis/plugin-media 把描述缓存绑定到识别开始时的图片。看图工具按存储引用复用同模型、无上下文的默认描述。到达识别抽出动图帧时使用 `video.animatedPrompt`。`single` 模式逐张识图并按输入顺序返回。更新图片描述未命中时，回执提示图片可能在更早的历史里。
+- @aalis/plugin-media 把描述缓存绑定到识别开始时的图片。看图工具按存储引用复用同模型、无上下文的默认描述。到达识别抽出动图帧时使用 `video.animatedPrompt`。更新图片描述未命中时，回执提示图片可能在更早的历史里。
 - @aalis/plugin-media 的 `transcribe` 在转写内容为空或只有空白时返回 `undefined`，语音不计成功，视频描述不追加空音轨。转写工具报告网址下载超限时写明 20 MiB 上限。
 
 - @aalis/plugin-package-manager 在同名实例还没关完时拒绝重装并提示稍后再试。市场用进程号和启动时间识别本进程持有的目录锁，进程号复用时可回收遗留锁。市场回滚清单或锁文件时保留符号链接，向链接目标写回内容和权限。
@@ -2568,7 +2571,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求（向量化、启动时的连通性检查、列模型）经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它起作用。
 - @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的音频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判，去掉对它的依赖。目标被拒时转写报网络服务的文字（如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」），原先是「拒绝访问私网/回环地址: <地址>」。@aalis/plugin-asr-openai 的转写请求经 `fetchFixed`，原先经 Node 自带的 fetch。
 - @aalis/plugin-media（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的图片、音频与视频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`，去掉对它的依赖。
-- @aalis/plugin-media：网址形式的图片不交给识别模型或主模型的提供方去取。没读到图片的字节（下载失败、被出口策略拒绝或内容不是图片）时，到达时识别记成识别失败，原因写「网址没取到图片的字节，这张不交给模型: <网址>」；`describeImage`（看图工具与转发、读文件等按网址识图的调用方）以同一句报错；直通主模型时丢掉这张并记一条 warn。识别处理器（`describe`）收到网址形式的图片时先经网络服务取回、内联成 data URL，取不到的同样报这一句。原先没读到字节的网址原样交给识别模型或主模型，由提供方去取。
+- @aalis/plugin-media：网址形式的图片不交给识别模型或主模型的提供方去取。没读到图片的字节（下载失败、被出口策略拒绝或内容不是图片）时，到达时识别记成识别失败，原因写「网址没取到图片的字节，这张不交给模型: <网址>」；`describeImage`（看图工具与转发、读文件等按网址识图的调用方）以同一句报错；直通主模型时丢掉这张并记一条 warn。原先没读到字节的网址原样交给识别模型或主模型，由提供方去取。
 - @aalis/plugin-package-manager：新增必需的 `network`，没有网络服务时停在等待。起 npm（查安装源、看包类型、安装、卸载、更新的预检与安装）的环境由网络服务按本实例的出口给：宿主环境去掉代理变量一族，经代理出口时写上出口的代理地址与 `NO_PROXY`，直连时不写。原先安装与更新预检的 npm 拿到宿主环境叠上 `npm_config_legacy_peer_deps=false`，其余的继承宿主进程的整份环境，宿主环境里的代理变量都照样传给 npm。
 - @aalis/plugin-mcp-client：新增必需的 `network`，没有网络服务时停在等待。MCP 服务器子进程的环境多了网络服务按本实例的出口写的代理变量（经代理出口时有，直连时没有），条目 `env` 里写了同名变量的以写的为准。原先只有 SDK 取的几项宿主变量（`HOME`、`PATH` 等，不含代理变量）与条目的 `env`。
 - @aalis/plugin-tool-browser（破坏性）：新增必需的 `network`，没有网络服务时停在等待。浏览器每次启动都经网络服务给本实例的本机代理联网（`--proxy-server`，回环地址不绕过，WebRTC 不发不经代理的 UDP），目标按网络服务的出口策略判、按本实例的出口转出；取不到本机代理（本实例的出口没有定义、出口策略写错）时不启动浏览器，报启动失败与网络服务的原话。去掉配置项 `blockPrivate` 与 `allowedHosts`：能不能打开本机与内网地址改在网络服务的出口策略里配（`policy.blockPrivate`、`policy.trustedHosts`，IPv6 字面量不带方括号写），对所有经网络服务取不可信网址的插件一起生效。`browser_navigate` 不再先按主机名的字面拒绝内网与本机地址；判定不过的 http 请求收到本机代理回的 403，导航停在这一页，页面文本是拒绝的原因；https 与 WebSocket 的连接以 `net::ERR_TUNNEL_CONNECTION_FAILED` 失败，原样报出。下载自带 Chrome 的子进程拿到的代理变量由网络服务按本实例的出口给。不再依赖 @aalis/util-network-guard。原先 `blockPrivate` 开着（默认）时插件在本进程开一道 SOCKS5 网络闸，按宿主配置的 `network` 段判目标、由插件进程直连；`browser_navigate` 对写成内网或本机地址的主机先报「拒绝访问内网/本地地址 "…"（blockPrivate=true）」，闸拒绝时报 `net::ERR_SOCKS_CONNECTION_FAILED` 并附一句拦截说明；关掉时浏览器不经闸、按系统的代理设置联网，WebRTC 不受限；下载 Chrome 的子进程继承宿主环境里的代理变量。

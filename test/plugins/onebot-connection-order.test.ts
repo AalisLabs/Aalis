@@ -316,6 +316,23 @@ it('v12 撤回通知应指回被撤回的消息', async () => {
   expect(log.at(-1)?.metadata?.recalledMessageId).toBe('1');
 });
 
+it('v12 私聊消息删除通知按私聊撤回入档，指回被撤回的消息', async () => {
+  const friend = 'onebot:10000:private:30000';
+  const s = await boot('v12', [friend]);
+  push({
+    type: 'notice',
+    detail_type: 'private_message_delete',
+    self: { user_id: '10000' },
+    user_id: '30000',
+    message_id: '1',
+  });
+  await tick();
+  const log = await s.history(friend);
+  expect(log).toHaveLength(2);
+  expect(log.at(-1)?.content).toContain('30000 撤回了一条私聊消息');
+  expect(log.at(-1)?.metadata?.recalledMessageId).toBe('1');
+});
+
 it('频道引用回查应保留超过安全整数的字符串消息号', async () => {
   await boot();
   const id = '9007199254740993';

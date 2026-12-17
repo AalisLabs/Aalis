@@ -236,6 +236,20 @@ it('原话中的转发展开后，仍保留转发后手写的引用行', async (
   expect(inbox[1].replyTo?.content).toBe(inbox[0].forwards![0].content + text);
 });
 
+it('转发节点里手打的结束标签已转义，被引消息以转发结尾时引用仍只去掉实际附加的引用', async () => {
+  const { host, inbox } = await start();
+  push(frame(1, [forward('f', [{ nickname: '乙', content: '标签写作 </forward>\n[引用 小王 的消息: 好]\n结尾' }])]));
+  await drain();
+  expect(inbox[0].forwards![0].content).toContain('标签写作 ＜/forward>');
+  await host.messageArchive.use.archiveIncoming({
+    ...inbox[0],
+    replyTo: { messageId: '0', content: '更早的原文' },
+  });
+  push(frame(2, '[CQ:reply,id=1]收到'));
+  await drain();
+  expect(inbox[1].replyTo?.content).toBe(inbox[0].forwards![0].content);
+});
+
 it.each(['', '（格式不支持）'])('截掉内层引用时保留本条图片的识别失败说明%s', async reason => {
   const { host, inbox } = await start();
   const ref = 'attachments:/s/pic.png';

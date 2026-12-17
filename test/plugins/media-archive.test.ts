@@ -176,7 +176,7 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   expect((await history())[0].content).toBe(manual);
   if (when === '定稿前') {
     const result = await archive.archiveIncoming({ ...msg, triggerType: 'direct' });
-    expect(result?.content).toBe(manual);
+    expect(result?.message.content).toBe(manual);
     expect(result?.message.metadata?.arrived).toBeUndefined();
     expect(result?.message.metadata?.triggerType).toBe('direct');
   }
@@ -252,7 +252,7 @@ it('定稿前已移除的清单和图片占位不随识别结果恢复', async (
   await host.messageArchive.use.recordArrival(msg);
   await host.memory.use.replaceMessageAt('s', msg.recordedAt!, '只留原话', {});
   const result = await host.messageArchive.use.archiveIncoming(msg);
-  expect(result?.content).toBe('只留原话');
+  expect(result?.message.content).toBe('只留原话');
   expect(result?.message.metadata).not.toHaveProperty('attachments');
   await tick();
   const [row] = await history();

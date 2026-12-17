@@ -440,7 +440,6 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     // 全身 try：任何单点异常（含服务解析）都只降级本项为原始 src，绝不让整批 Promise.all 崩掉
     const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string | null> => {
       try {
-        if (!processService.present) return null;
         const src = task.src || (await deps.fileUrl?.(state, sessionId, task.fileId!));
         if (!src) return null;
         const proc = processService.use;

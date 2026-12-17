@@ -1,22 +1,20 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { App, type Logger, type PluginDefinition, provide } from '@aalis/core';
+import { App, type PluginDefinition, provide } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ASRService, asr, type TranscribeInput } from '../../packages/api-asr/src/index.js';
+import { type ASRService, asr } from '../../packages/api-asr/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
-import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 转写接调用方的中止信号（TranscribeInput.signal）：远程音频的下载、云端转写请求、ffmpeg 转码与 whisper-cli 随之停下，
 // 抛出中止原因，不按转码或识别失败报；超时照旧。调用方没中止、提供转写的插件停用或重启时同样停下（实现另接自己这次激活的
-// 信号）。plugin-media 的 asr 桥接在调用方没给信号时交本插件这次激活的信号。下载打到本机一个
-// 只收不回的上游桩；转写请求的 fetch 与 process 服务是替身，卡住的那一步只在中止时拒绝（与 process 服务停掉进程组后一样）。
+// 信号）。下载打到本机一个只收不回的上游桩；转写请求的 fetch 与 process 服务是替身，卡住的那一步只在中止时拒绝（与 process
+// 服务停掉进程组后一样）。
 // ════════════════════════════════════════════════════════════
 
 const WAV = `data:audio/wav;base64,${Buffer.from('RIFF\0\0\0\0WAVEfmt ').toString('base64')}`;
@@ -174,35 +172,5 @@ describe('plugin-asr-whisper-cpp：子进程随中止停下', () => {
     await disable();
     expect(execs.at(-1)?.signal?.aborted).toBe(true);
     expect(await failure).toMatchObject({ name: 'AbortError' });
-  });
-});
-
-describe('plugin-media 经 asr 桥接转写', () => {
-  it('调用方没给信号：桥接交给 asr 服务的是本插件这次激活的中止信号，停用时随之断开', async () => {
-    const received: TranscribeInput[] = [];
-    const ears: ASRService = {
-      transcribe: async input => {
-        received.push(input);
-        return { text: '听到了' };
-      },
-    };
-    const activation = new AbortController();
-    const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
-    const service = new MediaServiceImpl(
-      {
-        ...emptyMediaCaps(logger),
-        asr: ref([{ instance: ears, contextId: 'zz-ears' }]),
-        lifecycle: fixedRef({ signal: activation.signal } as never),
-      },
-      {
-        vision: { maxTokens: 300 },
-        audio: { mode: 'enabled', maxTokens: 1024 },
-        video: { maxTokens: 300 },
-      } as unknown as MediaConfigResolved,
-    );
-    const [bridge] = service.listProcessors('audio');
-    expect((await bridge?.transcribe?.({ attachment: { kind: 'audio', data: WAV } }))?.text).toBe('听到了');
-    activation.abort();
-    expect(received[0]?.signal?.aborted).toBe(true);
   });
 });

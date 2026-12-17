@@ -1723,7 +1723,7 @@ describe('onebot 入站：引用与撤回反查归档原文', () => {
       userId: 'console',
       messageId: 'zz-quoted',
     });
-    expect(archived?.content).toBe('[30001]: 周五停课');
+    expect(archived?.message.content).toBe('[30001]: 周五停课');
 
     t.post({
       post_type: 'message',

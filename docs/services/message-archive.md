@@ -56,7 +56,7 @@ export interface MessageArchiveService {
 
 重要类型（同文件）：
 
-- `ArchiveIncomingResult { message: Message; content: string }`——`message` 是落库实体，`content` 是烘焙后的纯文本。
+- `ArchiveIncomingResult { message: Message }`——`message` 是落库实体。
 - `ArchiveNoticeOptions`：`sessionId` / `noticeType` / `content` 必填（`content` 为人类可读描述，作为 `notice` 消息正文写入）；`text?` 是给人看的那句（文字对象，`content` 写它按原文渲染的整句），记成元数据 `Text`，界面按读者语言显示；`subType` / `platform` / `userId` / `targetId` / `groupId` / `operatorId` / `timestamp` / `data` 可选，`data` 整体透传进 `metadata`。字段语义对齐 OneBot v11/v12 notice 规范。
 - `Message`（来自 `@aalis/schema-message`，`packages/schema-message/src/index.ts`）：`role` + `content: string | null` + 可选 `name` / `kind` / `timestamp` / `metadata`。
 - `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
@@ -226,7 +226,7 @@ export default definePlugin({
         }
         if (!message) return undefined; // 删过的会话不记
         announce(incoming, message);
-        return { message, content: message.content! };
+        return { message };
       },
       recordOutbound: msg => recordOutbound(msg, false),
     };

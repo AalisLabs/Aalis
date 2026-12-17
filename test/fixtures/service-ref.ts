@@ -158,7 +158,9 @@ export function recognitionCaps(
   logger: Logger,
   { see, hear }: { see?: () => string | Promise<string>; hear?: (input: TranscribeInput) => string | Promise<string> },
 ): MediaServiceCaps {
-  const ear: ASRService | undefined = hear && { transcribe: async input => ({ text: await hear(input) }) };
+  const ear: ASRService | undefined = hear && {
+    transcribe: async (input: TranscribeInput) => ({ text: await hear(input) }),
+  };
   return {
     ...visionMediaCaps(logger, see ? [visionLLM('p/eye', see)] : []),
     ...(ear ? { asr: ref([{ instance: ear, contextId: 'fake-audio' }]) } : {}),

@@ -25,8 +25,6 @@ import { t } from './texts.js';
 export interface AdapterCaps {
   llm: ServiceSelection<LLMModel>;
   logger: Logger;
-  /** 本插件这次激活的中止信号：调用方没给信号（TranscribeInput.signal）时，转写前的转码与转写的模型调用接它，停用时随之停下 */
-  signal: AbortSignal;
 }
 
 export const DEFAULT_VISION_PROMPT =
@@ -202,7 +200,6 @@ function wrapLLMAsProcessor(
   cap: MediaCapability,
   logger: Logger,
   opts: LlmProcessorOptions,
-  signal: AbortSignal,
 ): MediaProcessor {
   const llm: LLMModel = entry.use;
   const name = `llm:${entry.id}#${cap}`;
@@ -277,8 +274,7 @@ function wrapLLMAsProcessor(
       const langHint = input.language ? `\n* 输出语言：${input.language}` : '';
       const ctxBlock = input.context ? `\n\n上下文/最近对话:\n${input.context}` : '';
       const prompt = `${opts.prompt ?? DEFAULT_AUDIO_PROMPT}${langHint}${ctxBlock}`;
-      const stop = input.signal ?? signal;
-      const b64 = await audioToBase64(input.attachment.data, stop);
+      const b64 = await audioToBase64(input.attachment.data, input.signal);
       const sizeKB = Math.round((b64.length * 3) / 4 / 1024);
       const audios = [b64];
       const messages: Message[] = [{ role: 'user', content: prompt, audios }];
@@ -294,7 +290,7 @@ function wrapLLMAsProcessor(
         think: llm.thinking?.background,
         sessionId: input.sessionId,
         purpose: '转写',
-        signal: stop,
+        signal: input.signal,
       });
       const { raw, trimmed, text, usedTokens } = recognitionResult(resp);
       if (!raw) {
@@ -333,11 +329,11 @@ export function scanLLMProcessors(
   for (const entry of caps.llm.list()) {
     const modelCaps = entry.use.capabilities;
     if (modelCaps.includes(LLMCapabilities.Vision)) {
-      processors.push(wrapLLMAsProcessor(entry, 'vision', caps.logger, opts.vision, caps.signal));
+      processors.push(wrapLLMAsProcessor(entry, 'vision', caps.logger, opts.vision));
     }
     if (modelCaps.includes(LLMCapabilities.Audio)) {
       // Gemma 3n / Gemini / GPT-4o-audio 等原生音频 LLM 单一 cap 覆盖转写 + 描述，由全能 prompt 驱动
-      processors.push(wrapLLMAsProcessor(entry, 'audio', caps.logger, opts.audio, caps.signal));
+      processors.push(wrapLLMAsProcessor(entry, 'audio', caps.logger, opts.audio));
     }
   }
   return processors;

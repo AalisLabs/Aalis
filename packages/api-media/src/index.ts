@@ -3,7 +3,7 @@
 //
 // Aalis 把"媒体 → 文本"的处理路径抽象为 MediaProcessor。
 // media 服务的提供者既是该契约的调度器，也是 LLM 服务的内置 adapter
-// （任意声明了 vision / audio 能力的 LLM 都自动暴露为对应 processor）。
+// （任意声明了 vision / audio 能力的 LLM 都自动包成对应 processor）。
 // 音频后端（如 whisper.cpp / 云 ASR）走 asr 服务（@aalis/api-asr），由提供者包成音频 processor。
 // 识图只用配置里选的模型（前台的识图模型、后台的后台识图模型），能不能看图只看模型服务登记的能力标记。
 // 另导出会话附件的约定与服务契约（session-attachments.ts：会话收发与产生的附件存在哪、什么格式，经手它们的服务）与附件判据
@@ -60,7 +60,7 @@ export interface DescribeInput {
    * 主提示词覆盖（可选）：调用方决定本次 describe 用哪段 prompt 时，
    * 应该传 basePrompt 而非 hint —— adapter 会用 basePrompt 完全替换默认 base，
    * 不会让默认 prompt 和调用方 prompt 同时存在产生指令冲突。
-   * 未指定时，逐张描述或只传一张图用 vision.prompt 或内置单图模板。
+   * 未指定时，只交一张图用 vision.prompt 或内置单图模板。
    * 合并多张图依次取 vision.batchPrompt、vision.prompt、内置多图模板。
    */
   basePrompt?: string;
@@ -75,8 +75,6 @@ export interface DescribeInput {
    * processor 可拼接到 prompt 里让 LLM 能联系上下文理解附件。
    */
   context?: string;
-  /** 调用语义：'single' 只交一张、描述这一张；'combined' 交多张（如视频的关键帧）、合并成一段描述 */
-  mode?: 'single' | 'combined';
   /** 附件所在的会话：识别的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里识别时不填 */
   sessionId?: string;
   /** 中止信号：交给识别的模型调用（ChatModelRequest.signal），中止时识别随之停下 */
@@ -103,7 +101,7 @@ export interface TranscribeInput {
   /** 音频所在的会话：转写的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里转写时不填 */
   sessionId?: string;
   /** 中止信号：交给转写前的转码与转写（模型调用或 asr 的转写），中止时转写随之停下 */
-  signal?: AbortSignal;
+  signal: AbortSignal;
 }
 
 export interface TranscribeResult {
@@ -132,9 +130,6 @@ export interface MediaService {
    * 到时不再等内联图落盘，保留缓存描述和已有引用。未完成的识别按失败处理。调用方展开转发等媒体时也按此上限中止识别并停止等待。
    */
   readonly recognitionTimeoutMs: number;
-
-  /** 列出当前可用 processor */
-  listProcessors(cap?: MediaCapability): MediaProcessor[];
 
   /** 转写单条音频。转不出文字（包括只返回空白）时为 undefined。调用方中止、提供方停用或停机时抛中止原因 */
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;

@@ -375,7 +375,6 @@ class ActionUnconfirmedError extends Error {
  */
 class OneBotActionError extends Error {
   readonly text: TextRef;
-  readonly action: string;
   readonly retcode: number;
   readonly unsupported: boolean;
   readonly detail: string | undefined;
@@ -383,7 +382,6 @@ class OneBotActionError extends Error {
     const text = detail ? t('actionFailedDetail', { action, retcode, detail }) : t('actionFailed', { action, retcode });
     super(text.source);
     this.text = text;
-    this.action = action;
     this.retcode = retcode;
     this.unsupported = unsupported;
     this.detail = detail;
@@ -2949,13 +2947,10 @@ function runAdapter(caps: Caps): void {
 
     // 消息撤回
     // v11: group_recall / friend_recall
-    // v12: group_message_delete (sub_type: recall|delete)
-    if (
-      notice.noticeType === 'group_recall' ||
-      notice.noticeType === 'friend_recall' ||
-      notice.noticeType === 'group_message_delete'
-    ) {
-      const isGroup = notice.noticeType !== 'friend_recall';
+    // v12: group_message_delete / private_message_delete (sub_type: recall|delete)
+    const privateRecall = notice.noticeType === 'friend_recall' || notice.noticeType === 'private_message_delete';
+    if (privateRecall || notice.noticeType === 'group_recall' || notice.noticeType === 'group_message_delete') {
+      const isGroup = !privateRecall;
       if (isGroup ? !notice.groupId : !notice.userId) return;
       const sessionId = isGroup
         ? roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId })
