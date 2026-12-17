@@ -87,7 +87,7 @@ describe('启动时拒收', () => {
 
 it('热重载时写进这样的数：告警点名键路径与行列、不带值，不换文档，文件原样留着，保存被拒', async () => {
   writeFileSync(file, 'logLevel: info\nplugins: {}\n');
-  const { config, provider } = createFsYamlConfigProvider(file, configLogger);
+  const { provider } = createFsYamlConfigProvider(file, configLogger);
   const seen: unknown[] = [];
   unwatch = provider.watch?.(next => void seen.push(next)) ?? null;
   await settle();
@@ -101,7 +101,7 @@ it('热重载时写进这样的数：告警点名键路径与行列、不带值�
   expect(warn).not.toMatch(NO_VALUE);
   await quiet();
   expect(seen).toEqual([]);
-  expect(() => provider.save?.(config, NO_NOTES)).toThrow(ConfigSaveRefusedError);
+  expect(() => provider.save?.({ logLevel: 'info', plugins: {} }, NO_NOTES)).toThrow(ConfigSaveRefusedError);
   expect(readFileSync(file, 'utf-8')).toBe(edited);
 });
 
@@ -110,14 +110,14 @@ it('能精确表示的大整数、写成浮点的大数照常读入；YAML 1.1 �
     file,
     'logLevel: info\nplugins:\n  p:\n    exact: 10000000000000000000\n    min: -9007199254740991\n    float: 1.5e20\n    hex: 0x1F\n',
   );
-  expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual({
+  expect(createFsYamlConfigProvider(file, configLogger).config.plugins?.p).toEqual({
     exact: 1e19,
     min: -9007199254740991,
     float: 1.5e20,
     hex: 31,
   });
   writeFileSync(file, '%YAML 1.1\n---\nlogLevel: info\nplugins:\n  p:\n    mode: 0755\n');
-  expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual({ mode: 0o755 });
+  expect(createFsYamlConfigProvider(file, configLogger).config.plugins?.p).toEqual({ mode: 0o755 });
 });
 
 it('整数按 YAML 的规则读了再判：1.1 里带下划线分组的超出范围照样拒启，0 开头的八进制大数能精确表示的照常读入', () => {
@@ -129,7 +129,7 @@ it('整数按 YAML 的规则读了再判：1.1 里带下划线分组的超出范
   expect(message).not.toMatch(/1_234|1234567890123456/);
   // 2 的 63 次方写成八进制
   writeFileSync(file, `${head}    big: 01000000000000000000000\n`);
-  expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual({ big: 2 ** 63 });
+  expect(createFsYamlConfigProvider(file, configLogger).config.plugins?.p).toEqual({ big: 2 ** 63 });
 });
 
 describe('宿主写出超出安全整数范围的数：逐位写全，写出的文件照常读回', () => {
@@ -145,7 +145,7 @@ describe('宿主写出超出安全整数范围的数：逐位写全，写出的�
     expect(text).toContain('groupId: 12345678901234567168\n');
     expect(text).toContain('low: -12345678901234567168\n');
     expect(text).toContain('safe: 9007199254740991\n');
-    expect(createFsYamlConfigProvider(file, configLogger).config.plugins.p).toEqual(p);
+    expect(createFsYamlConfigProvider(file, configLogger).config.plugins?.p).toEqual(p);
   });
 
   it('密钥文件：同样写全，读回是同一个数', async () => {

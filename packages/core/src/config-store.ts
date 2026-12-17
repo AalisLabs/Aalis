@@ -65,8 +65,11 @@ export interface ConfigProvider {
    * 会拒写时密钥文件也不写。save 会拒写的实现须同时提供它，否则被拒的那次保存已经把密钥写出去了
    */
   assertSavable?(): void;
-  /** 订阅外部对配置源的变更；返回 dispose。只供一个订阅方：配置文档（createConfigStore）订阅一次，别处不再订阅 */
-  watch?(onChange: (next: ConfigDocument) => void): () => void;
+  /**
+   * 订阅外部对配置源的变更；返回 dispose。`next` 是读到的那一份，缺的键由配置文档补（同初始内容）。
+   * 只供一个订阅方：配置文档（createConfigStore）订阅一次，别处不再订阅
+   */
+  watch?(onChange: (next: Partial<ConfigDocument>) => void): () => void;
   /**
    * 写在整份说明最前面的一句（{@link ConfigNotes.header}）：讲这种存法自己的规矩，如写成文件的实现交代哪些注释会被改写。
    * 不提供时没有

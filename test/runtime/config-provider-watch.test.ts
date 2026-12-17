@@ -147,7 +147,7 @@ describe('FsYamlConfigProvider.watch', () => {
   it('配置文件初始不存在时也武装监听，文件建出来即接上', async () => {
     expect(existsSync(path)).toBe(false);
     const { provider, config } = createFsYamlConfigProvider(path, configLogger);
-    expect(config.plugins).toEqual({});
+    expect(config).toEqual({});
 
     const seen: Array<Record<string, unknown>> = [];
     unwatch = provider.watch?.(cfg => seen.push(cfg as unknown as Record<string, unknown>)) ?? null;
@@ -177,7 +177,7 @@ describe('FsYamlConfigProvider.watch', () => {
     await quiet();
     expect(hits).toBe(1);
 
-    // 重新武装：`if (watcher) return` 的守卫在 unwatch 后必须已经放开
+    // 退订之后能重新武装
     unwatch = provider.watch?.(() => hits++) ?? null;
     await settle();
     writeFileSync(path, 'mark: B\nlogLevel: info\nplugins: {}\n', 'utf-8');

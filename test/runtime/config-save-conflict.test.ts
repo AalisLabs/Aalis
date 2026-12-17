@@ -139,7 +139,7 @@ describe('save 写前比对磁盘实况', () => {
   it('拒写之后把文件原样改回：这次变更照样投递，宿主据此按文件核对；核对后恢复去重', async () => {
     writeFileSync(path, A);
     const { provider } = createFsYamlConfigProvider(path, configLogger);
-    const seen: ConfigDocument[] = [];
+    const seen: Partial<ConfigDocument>[] = [];
     stop = provider.watch?.(c => seen.push(c));
     await settle();
 
@@ -162,11 +162,11 @@ describe('save 写前比对磁盘实况', () => {
     writeFileSync(path, B);
     // macOS 的 FSEvents 会补报武装前一瞬的写入；隔开一段再武装，测到的才是核对本身。
     await sleep(200);
-    const seen: ConfigDocument[] = [];
+    const seen: Partial<ConfigDocument>[] = [];
     stop = provider.watch?.(c => seen.push(c));
     expect(await waitFor(() => seen.length >= 1, 2000)).toBe(true);
-    expect(seen[0].plugins['llm-openai']?.apiKey).toBe('sk-PLACEHOLDER');
-    expect(() => saveOf(provider)(seen[0])).not.toThrow();
+    expect(seen[0]?.plugins?.['llm-openai']?.apiKey).toBe('sk-PLACEHOLDER');
+    expect(() => saveOf(provider)(seen[0] as ConfigDocument)).not.toThrow();
   });
 
   it('守卫：连续自写回不误拒；外部修改生效后恢复保存；文件不存在照写', async () => {
@@ -176,17 +176,17 @@ describe('save 写前比对磁盘实况', () => {
     save({ logLevel: 'debug', plugins: {} });
     save({ logLevel: 'warn', plugins: {} });
 
-    const seen: ConfigDocument[] = [];
+    const seen: Partial<ConfigDocument>[] = [];
     stop = provider.watch?.(c => seen.push(c));
     await settle();
     writeFileSync(path, B);
     expect(await waitFor(() => seen.length >= 1)).toBe(true);
-    save({ ...seen[0], logLevel: 'error' });
+    save({ ...seen[0], logLevel: 'error' } as ConfigDocument);
     expect(readFileSync(path, 'utf-8')).toContain('apiKey');
 
     const fresh = join(dir, 'new.yaml');
     const created = createFsYamlConfigProvider(fresh, configLogger);
-    saveOf(created.provider)(created.config);
+    saveOf(created.provider)({ logLevel: 'info', plugins: {} });
     expect(existsSync(fresh)).toBe(true);
   });
 });

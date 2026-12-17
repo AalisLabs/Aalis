@@ -82,8 +82,8 @@ describe.each(KINDS)('%s配置文件与密钥文件', (_label, linked) => {
 
   it('保存主配置：写进实际那份，给的路径保持原样', () => {
     const file = place('aalis.config.yaml', 'logLevel: info\nplugins: {}\n', linked);
-    const { config, provider } = createFsYamlConfigProvider(file.given, silentLogger());
-    provider.save?.({ ...config, logLevel: 'debug' }, NO_NOTES);
+    const { provider } = createFsYamlConfigProvider(file.given, silentLogger());
+    provider.save?.({ logLevel: 'debug', plugins: {} }, NO_NOTES);
     expect(lstatSync(file.given).isSymbolicLink()).toBe(linked);
     expect(readFileSync(file.real, 'utf-8')).toContain('logLevel: debug');
   });
@@ -91,7 +91,7 @@ describe.each(KINDS)('%s配置文件与密钥文件', (_label, linked) => {
   it('实际那份被外部改了：热重载照常投递，之后的保存不被拒、写进实际那份', async () => {
     const file = place('aalis.config.yaml', 'logLevel: info\nplugins: {}\n', linked);
     const { provider } = createFsYamlConfigProvider(file.given, silentLogger());
-    const seen: ConfigDocument[] = [];
+    const seen: Partial<ConfigDocument>[] = [];
     stop = provider.watch?.(next => void seen.push(next));
     await settle();
     writeFileSync(file.real, 'logLevel: debug\nplugins: {}\n');
@@ -104,8 +104,8 @@ describe.each(KINDS)('%s配置文件与密钥文件', (_label, linked) => {
 
   it('拒写说明里的路径是实际读写的那份', () => {
     const file = place('aalis.config.yaml', 'logLevel: info\nplugins: {}\n', linked);
-    const { config, provider } = createFsYamlConfigProvider(file.given, silentLogger());
+    const { provider } = createFsYamlConfigProvider(file.given, silentLogger());
     writeFileSync(file.real, 'logLevel: debug\nplugins: {}\n');
-    expect(() => provider.save?.(config, NO_NOTES)).toThrow(`（${file.real}）`);
+    expect(() => provider.save?.({ logLevel: 'info', plugins: {} }, NO_NOTES)).toThrow(`（${file.real}）`);
   });
 });

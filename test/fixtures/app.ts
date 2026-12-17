@@ -24,7 +24,7 @@ export const NO_NOTES: ConfigNotes = { header: [], keys: [] };
 
 export interface TempConfigHandle {
   path: string;
-  config: ConfigDocument;
+  config: Partial<ConfigDocument>;
   provider: ReturnType<typeof createFsYamlConfigProvider>['provider'];
   cleanup: () => void;
 }

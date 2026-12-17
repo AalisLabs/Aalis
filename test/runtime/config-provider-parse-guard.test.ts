@@ -136,9 +136,9 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect(() => createFsYamlConfigProvider(file, configLogger)).toThrowError(/is not a mapping \(got string\)/);
   });
 
-  it('启动时缺文件：warn 点名绝对路径并回落内存默认（不再无声）', () => {
+  it('启动时缺文件：warn 点名绝对路径，交回空的一份（不再无声）', () => {
     const { config } = createFsYamlConfigProvider(join(dir, 'nope.yaml'), configLogger);
-    expect(config.logLevel).toBe('info');
+    expect(config).toEqual({});
     expect(warns.some(w => w.includes('配置文件不存在') && w.includes('nope.yaml'))).toBe(true);
   });
 });

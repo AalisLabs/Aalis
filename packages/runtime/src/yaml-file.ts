@@ -236,7 +236,6 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
     },
 
     watch(onChange) {
-      if (watcher) return () => {};
       // 守目录而非文件：文件可能尚未落盘，建出来时也要能接上
       if (!existsSync(fileDir)) return () => {};
       const fileName = basename(absPath);

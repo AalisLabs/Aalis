@@ -1,6 +1,5 @@
 import { basename } from 'node:path';
 import type { ConfigDocument, ConfigProvider, Logger, SecretProvider } from '@aalis/core';
-import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 import { renderConfigText } from './config-text.js';
 import { assertAbsolute } from './data-dir.js';
@@ -24,8 +23,8 @@ function fileDocument(config: ConfigDocument): Record<string, unknown> {
 }
 
 interface FsYamlConfigProviderResult {
-  /** 当前快照（交给 `createHost` 的 `config.initial`） */
-  config: ConfigDocument;
+  /** 文件里读到的那一份（交给 `createHost` 的 `config.initial`，缺的键由配置文档补）；文件不存在时是空的 */
+  config: Partial<ConfigDocument>;
   /** Provider 实例（交给 `createHost` 的 `config.provider`） */
   provider: ConfigProvider;
 }
@@ -34,7 +33,7 @@ interface FsYamlConfigProviderResult {
  * 创建一个基于 YAML 文件的 ConfigProvider。`absPath` 是配置文件的绝对路径（start 传数据目录里的主配置文件）；读写与监听中的
  * 告警记在 `logger` 上，走日志中枢而不是 console：文件日志只订阅日志中枢，脱终端部署下 stderr 进不了 logs/latest.log。
  *
- * - 同步读取 + 解析（值原样加载，不做任何替换）；文件不存在时告警并以内存默认配置启动
+ * - 同步读取 + 解析（值原样加载，不做任何替换）；文件不存在时告警、交回空的一份
  * - `save()` 原子写回：键上方的整行注释按交来的说明生成，盘上那一份里各键的次序与行尾注释留着（见 config-text.ts）；
  *   写前比对盘上内容，有尚未生效的外部修改时拒写（抛 `ConfigSaveRefusedError`，只带路径）；生成的文本与盘上相同时不重写
  * - `assertSavable()` 走同一道比对、不写：宿主写密钥文件之前先问，主配置会拒写时密钥文件也不写
@@ -44,14 +43,12 @@ interface FsYamlConfigProviderResult {
  */
 export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsYamlConfigProviderResult {
   assertAbsolute('Config file path', absPath);
-  const file = openYamlFile<ConfigDocument>(absPath, {
+  const file = openYamlFile<Partial<ConfigDocument>>(absPath, {
     label: t('configFile'),
     logger,
     missing: () => {
       logger.warn(`配置文件不存在（${absPath}），使用内存默认配置启动`);
-      // 日志等级取 CORE_CONFIG_SCHEMA 的默认值，与配置文档补缺省同一来源
-      const { logLevel } = defaultsFrom(CORE_CONFIG_SCHEMA);
-      return { logLevel: logLevel as string, plugins: {} };
+      return {};
     },
   });
   return {
