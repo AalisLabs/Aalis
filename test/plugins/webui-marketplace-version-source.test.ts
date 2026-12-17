@@ -20,6 +20,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场的检索源（marketplaceRegistry）只管「有哪些包」：多数镜像不支持 search，检索源常与安装源不同。
@@ -1144,6 +1145,30 @@ describe('市场的版本来源与安装源一致', () => {
     const system = (await get('/api/system-components')).body as { components: Array<{ name: string }> };
     expect(system.components.map(c => c.name)).toEqual(['@zz/api-b', '@zz/api-sealed']);
     expect(system.components[0]).toMatchObject({ origin: 'workspace', latest: '0.2.0', updatable: false });
+  });
+
+  it('系统组件页不列安装集里找不到的包：只在本地扫描里的（工作区源码目录里的包）与根依赖声明了却没装的', async () => {
+    writeFileSync(
+      join(project, 'package.json'),
+      JSON.stringify({ dependencies: { '@zz/api-b': '^0.1.0', '@zz/api-missing': '^1.0.0' } }),
+    );
+    const { expressApp, invoke } = captureRoutes();
+    registerMarketplaceRoutes(
+      expressApp,
+      {
+        logger: silentLogger(),
+        plugins: ref(),
+        services: { inspect: () => [] },
+        packageManager: ref<PackageManagerService>(),
+        appDir: project,
+        network,
+      },
+      SEARCH,
+      () => new Map([['@zz/api-src', { version: '0.1.0', keywords: ['aalis', 'aalis-api'], provides: [], deps: [] }]]),
+      () => {},
+    );
+    const system = (await invoke('GET /api/system-components')).body as { components: Array<{ name: string }> };
+    expect(system.components.map(c => c.name)).toEqual(['@zz/api-b']);
   });
 
   it('依赖图里已加载的插件：提供的服务取本地包清单声明的，要用的服务取它的 required', async () => {

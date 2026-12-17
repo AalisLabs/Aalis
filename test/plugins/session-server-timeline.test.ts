@@ -4267,6 +4267,91 @@ describe('历史', () => {
     expect(snapshot.items.filter(i => i.kind === 'user-message')).toHaveLength(101);
   });
 
+  // 一轮存档 841 条：提问与 420 次调用（各是带调用的回复与结果），按读到的切页时读到的最早一条是第 16 次调用；末尾多一条
+  // 别人的话时是第 16 次的结果，页首挪到第 17 次调用
+  it.each([
+    ['页首是她被思考分成两段的一句话落定的那次调用', false, 'c16'],
+    ['读到的最早一条是调用在更早处的工具结果', true, 'c17'],
+  ])('订阅时在跑的一轮长过定界的上限（%s）：快照只给页首之后的部分，收尾前后往前翻到头，每个条目都只出现一次', async (_, extra, head) => {
+    const { server, sm, archive, openTurn } = await setup();
+    const { id: sessionId } = await sm.createSession({ name: 'S' });
+    const earlier = openTurn(sessionId);
+    await earlier.ask();
+    await earlier.save({ role: 'assistant', content: '上一轮', metadata: { turnRecord: { outcome: 'replied' } } });
+    await earlier.finish();
+
+    const turn = openTurn(sessionId);
+    await turn.ask();
+    const segments: ContentSegment[] = [];
+    for (let i = 0; i < 420; i++) {
+      const spoken: Array<['text' | 'reasoning_text', string]> =
+        i === 0
+          ? [
+              ['reasoning_text', '想一想'],
+              ['text', '第一步'],
+            ]
+          : i === 16
+            ? [
+                ['text', '前半'],
+                ['reasoning_text', '中间想'],
+                ['text', '后半'],
+              ]
+            : [];
+      for (const [type, content] of spoken) {
+        await (type === 'text' ? turn.text(content) : turn.think(content));
+        segments.push({ type, content });
+      }
+      const of = (type: string) => spoken.flatMap(([kind, content]) => (kind === type ? [content] : []));
+      await turn.generating(`c${i}`, 'probe');
+      await turn.save({
+        role: 'assistant',
+        ...callTool('probe', {}, `m${i}`),
+        content: of('text').join('') || null,
+        reasoningContent: of('reasoning_text').join('') || undefined,
+      });
+      await turn.toolStart(`c${i}`, 'probe');
+      await turn.toolEnd(`c${i}`, 'probe', 'ok');
+      await turn.save({ role: 'tool', content: 'ok', toolCallId: `m${i}`, metadata: { callId: `c${i}` } });
+      segments.push({ type: 'tool_call', callId: `c${i}`, name: 'probe', args: {}, result: 'ok' });
+    }
+    if (extra) await archive.saveMessage(sessionId, { role: 'user', content: '路过' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(sessionId);
+    expect(sub.snapshot.items.find(item => item.kind === 'tool-call')?.itemId).toBe(head);
+
+    /** 快照加上之后的推送，前面接上从快照的 before 往前翻到头的各页：条目 id 不重；这一轮的条目按种类收起来 */
+    const ofTurn = async () => {
+      const seen = c.timeline(sessionId, sub);
+      for (let before = sub.snapshot.before; before !== undefined; ) {
+        const page = await c.call('session/history', { sessionId, before });
+        seen.unshift(...page.items);
+        before = page.before;
+      }
+      expect(new Set(seen.map(item => item.itemId)).size).toBe(seen.length);
+      const mine = seen.filter(item => item.turnId === turn.turnId);
+      return {
+        asks: mine.filter(item => item.kind === 'user-message').length,
+        turns: mine.filter(item => item.kind === 'turn').length,
+        said: mine.flatMap(item => (item.kind === 'agent-message' ? [item.text] : [])).join(''),
+        thought: mine.flatMap(item => (item.kind === 'reasoning' ? [item.text] : [])).join(''),
+        cards: mine.flatMap(item => (item.kind === 'tool-call' ? [`${item.itemId}:${item.result}`] : [])),
+      };
+    };
+    const cards = Array.from({ length: 420 }, (_, i) => `c${i}:ok`);
+    expect(await ofTurn()).toEqual({ asks: 1, turns: 1, said: '第一步前半后半', thought: '想一想中间想', cards });
+
+    await turn.save({
+      role: 'assistant',
+      content: '做完了',
+      segments: [...segments, { type: 'text', content: '做完了' }],
+      metadata: { turnRecord: { outcome: 'replied' } },
+    });
+    await turn.finish();
+    await macrotask();
+    expect(await ofTurn()).toEqual({ asks: 1, turns: 1, said: '第一步前半后半做完了', thought: '想一想中间想', cards });
+  });
+
   it('存档消息的条目 id 只取时间戳：一到就记下的那一条补写之后，指向它的翻页游标照样有效、条目 id 不变', async () => {
     const { server, archive } = await setup();
     const c = client(server());

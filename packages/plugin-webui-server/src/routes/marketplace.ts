@@ -927,29 +927,21 @@ export function registerMarketplaceRoutes(
     const candidates = new Set([...localPkgs.keys(), ...Object.keys(rootDeps)]);
 
     const components: SystemComponent[] = [];
+    // 扫描表传空：安装集里找不到的（工作区源码目录里的包）无版本可比，不进本页
+    const lookup = localPackageLookup(appDir, new Map(), rootDeps);
     for (const name of candidates) {
-      // 安装集里找不到（工作区源码目录里的包）：无版本可比，不进本页
-      const path = installedPackageJson(appDir, name);
-      if (!path) continue;
-      let meta: { version?: string; keywords?: unknown; description?: string } | undefined;
-      try {
-        // readFileSync 而非 require()：require 有模块缓存，更新后会返回旧版本号。
-        meta = JSON.parse(readFileSync(path, 'utf-8'));
-      } catch {
-        continue;
-      }
-      const kind = classifySystemComponent(keywordsOf(meta?.keywords));
+      const local = lookup(name);
+      if (!local) continue;
+      const kind = classifySystemComponent(local.keywords);
       if (!kind) continue;
-      const request = rootDeps[name];
-      const origin = classifyDepSpec(request);
       components.push({
         name,
-        version: meta?.version,
-        request,
-        origin,
-        description: meta?.description,
+        version: local.version,
+        request: local.request,
+        origin: local.origin,
+        description: local.description,
         kind,
-        updatable: origin === 'registry',
+        updatable: local.origin === 'registry',
       });
     }
 

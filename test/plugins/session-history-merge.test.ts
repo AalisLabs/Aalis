@@ -266,6 +266,45 @@ describe('历史分页', () => {
     expect(second.before).toBe('200');
     expect(second.items).toHaveLength(14);
   });
+
+  it('按读到的切页时读到的最早几条是调用在更早处的工具结果：页首挪到它们之后，结果留给上一页，工具卡在那一页带着结果；读到页尾都是这样的结果、或读到了存档开头时不挪', async () => {
+    const result = (id: string): Message => ({
+      role: 'tool',
+      content: 'ok',
+      toolCallId: id,
+      metadata: { turnId: 'a', callId: `c-${id}` },
+    });
+    const call = (ids: string[]): Message => ({
+      role: 'assistant',
+      content: null,
+      toolCalls: ids.map(id => ({ id, type: 'function', function: { name: 'test', arguments: '{}' } })),
+      metadata: { turnId: 'a' },
+    });
+    const stored = stamp([
+      ...previous,
+      ask('a'),
+      call(['m']),
+      result('m'),
+      ...Array.from({ length: 15 }, () => ask('a')),
+    ]);
+    const first = await checkedPage(stored, 1);
+    expect(first.widest).toBe(BOUNDING_PAGES * 2);
+    expect(first.before).toBe('203');
+    const second = await checkedPage(stored, 1, first.before);
+    expect(second.items.filter(item => item.kind === 'tool-call')).toMatchObject([
+      { itemId: 'c-m', result: 'ok', status: 'completed' },
+    ]);
+
+    // 一次发出 40 个调用：往前翻的那一页读到页尾都是结果，页首照旧是读到的最早一条
+    const ids = Array.from({ length: 40 }, (_, i) => `m${i}`);
+    const parallel = stamp([...previous, ask('a'), call(ids), ...ids.map(result), ask('a')]);
+    const newest = await checkedPage(parallel, 1);
+    expect(newest.before).toBe('242');
+    expect((await checkedPage(parallel, 1, newest.before)).before).toBe('211');
+
+    const orphan: Message = { role: 'tool', content: 'ok', toolCallId: 'gone' };
+    expect((await checkedPage(stamp([orphan, ask('a')]), 5)).before).toBeUndefined();
+  });
 });
 
 describe('历史归并', () => {

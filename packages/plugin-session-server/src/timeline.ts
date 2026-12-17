@@ -31,7 +31,8 @@
 // 历史据此标出同样的结局。
 //
 // 快照的历史要等读存档，读的同时回合照常推进。在途回合落了库的消息带 turnId：取快照那一刻还没收尾的回合、
-// 之后才结束或开始的回合，它们落库的消息都不进这份快照的历史，由在途条目与之后的推送给出，两边不重复。
+// 之后才结束或开始的回合，它们落库的消息都不进这份快照的历史，由在途条目与之后的推送给出，两边不重复。页首落在在途的一轮中间时，
+// 快照只给这一轮位置在页首及之后的条目，之前的由带 before 的历史页照存档给出。
 // ════════════════════════════════════════════════════════════
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -77,6 +78,7 @@ import {
   isOutput,
   type MergeContext,
   notAccepted,
+  type PageMarks,
   REJECTED_TOPIC,
   readHistory,
   recordedTurn,
@@ -268,13 +270,13 @@ export function createTimeline(deps: TimelineDeps) {
     isOwner: deps.isOwner,
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
   });
-  function readPage(sessionId: string, page: HistoryQuery, stamps?: number[]) {
+  function readPage(sessionId: string, page: HistoryQuery, marks?: PageMarks) {
     const context: MergeContext = {
       ...itemContext(sessionId),
       room: deps.isRoom(sessionId),
       declared: tool => deps.declared(sessionId, tool),
     };
-    return readHistory(deps.memory.use, sessionId, page, context, deps.logger, stamps);
+    return readHistory(deps.memory.use, sessionId, page, context, deps.logger, marks);
   }
 
   const live = (turnId: string) => {
@@ -985,14 +987,13 @@ export function createTimeline(deps: TimelineDeps) {
     const { release, cancel } = conn.subscribe(sessionId);
     pending.push(at);
     try {
-      const stamps: number[] = [];
+      const marks: PageMarks = { stamps: [] };
       // 接替在途的推送读取，快照与已经订阅的连接共用这一份。
       const [refreshed, history] = await Promise.all([
         rewindReads.has(sessionId) ? rewind(sessionId) : undefined,
-        readPage(sessionId, { limit: HISTORY_PAGE, ...inFlight(sessionId, at, shown) }, stamps),
+        readPage(sessionId, { limit: HISTORY_PAGE, ...inFlight(sessionId, at, shown) }, marks),
       ]);
       for (const turn of open) if (!shown.has(turn.turnId)) discard(turn);
-      const ongoing = [...shown.values()].flatMap(turn => turn.items);
       const entries = (await (deps.todoList.present ? deps.todoList.use.get(sessionId) : undefined)) ?? [];
       const rewindable = refreshed ?? (deps.checkpoint.present ? await deps.checkpoint.use.turns(sessionId) : []);
       // 同一 id 删后建回的记录也不接收这次快照。
@@ -1000,7 +1001,7 @@ export function createTimeline(deps: TimelineDeps) {
       // 读快照期间也可能收到更新的写入，不能把已交出的位置往前移。
       const seen = writtenAt.get(sessionId);
       let last = -Infinity;
-      for (const stamp of stamps) last = Math.max(last, stamp);
+      for (const stamp of marks.stamps) last = Math.max(last, stamp);
       if (last > (seen?.last ?? -Infinity)) writtenAt.set(sessionId, { first: seen?.first, last });
       afterReply(() => {
         release();
@@ -1017,12 +1018,16 @@ export function createTimeline(deps: TimelineDeps) {
         ...running.map(({ item, after }) => [item.itemId, placeAfter(sessionId, after)] as const),
       ]);
       const placeOf = (item: SessionItem): Place => places.get(item.itemId) ?? [item.at, 0];
+      // 页首落在一轮中间（这一轮长过定界的上限）时这一轮拆在两页里：位置在页首之前的条目不给，留给往前翻的一页从存档给出（见
+      // session/history）。按位置切：她一步的几条落定在写下这一步的那一条，与存档里同在那一条
+      const head: Place = [marks.head ?? -Infinity, 0];
+      const ongoing = [...shown.values()].flatMap(turn => turn.items).filter(item => compare(placeOf(item), head) >= 0);
       return {
         epoch,
         seq: at,
         session: deps.summarize(info),
         items: [
-          ...merge(history.items, stamps, [...ongoing, ...inProgress], placeOf),
+          ...merge(history.items, marks.stamps, [...ongoing, ...inProgress], placeOf),
           ...extras,
           ...(entries.length > 0 ? [planItem(entries)] : []),
           ...(rewindable.length > 0 ? [rewindItem(rewindable)] : []),
@@ -1055,6 +1060,8 @@ export function createTimeline(deps: TimelineDeps) {
           before,
           limit: limit ?? HISTORY_PAGE,
           ...inFlight(sessionId, seq, shown),
+          // 带 before 的一页在快照的页首之前：在途回合在页首之前的部分快照没给（见 subscribe），照存档给出
+          ...(before === undefined ? {} : { skip: () => false }),
         });
       } finally {
         deps.requireSession(sessionId, info);

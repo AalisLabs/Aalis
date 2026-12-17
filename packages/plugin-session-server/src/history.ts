@@ -809,6 +809,9 @@ export type HistoryQuery = {
   skip(m: Message): boolean;
 };
 
+/** 快照把在途条目按位置并进一页要的：各条目还原自的存档消息的时间戳（见 {@link mergeArchive}），页首那条存档消息的时间戳 */
+export type PageMarks = { stamps: number[]; head?: number };
+
 /**
  * 定界最多读到页尾之前这么多页（每页按 limit + 1 条算），即从 limit + 1 条读起翻三倍：缺省一页 100 条时读到 808 条，取最新一页
  * 几次读的总条数是一页的 15 倍。不设上限时，这一轮之前读不到别轮的记录（会话的第一轮，或很少开口的群里上一轮在几千条群聊之前）
@@ -819,12 +822,13 @@ export const BOUNDING_PAGES = 8;
 
 /**
  * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
- * 订阅快照传入 stamps 收集各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
+ * 订阅快照传入 marks 收集各条目还原自的存档消息的时间戳，交回 before 时另记下页首的时间戳。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
  * 还在跑的回合看到别轮的记录就够。等回执的回合要找到自己的记录，读过记录时刻仍找不到的已被回滚，从快照 open 中去掉。
  * 页尾之前读到 {@link BOUNDING_PAGES} 页仍不能定界的，不再往前读，按读到的切页：页里各轮以读到的最早一条为开头，等回执的回合
- * 还没读过记录时刻的留在 open 里，没读完存档时页首就是读到的最早一条也照样交回 before。
+ * 还没读过记录时刻的留在 open 里，没读完存档时页首就是读到的最早一条也照样交回 before。读到的最早几条是调用在更早处的工具结果
+ * 时页首挪到它们之后：它们留给上一页，与调用归成一组，工具卡在那一页带着结果（读到页尾都是这样的结果时照旧）。
  * skip 挑出不进历史的消息（在途回合落了库的那些），它们照样占位置。字段不对的消息（{@link wellFormed}）
  * 不进历史，也不占位置，读到了就记一条 warn。before 指向的消息已不在存档里（被回滚删掉）时回 not-found。
  */
@@ -834,7 +838,7 @@ export async function readHistory(
   { before, limit, open, skip }: HistoryQuery,
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
-  stamps?: number[],
+  marks?: PageMarks,
 ): Promise<{ items: SessionItem[]; before?: string }> {
   read: for (let want = limit + 1; ; want *= 2) {
     const { messages: stored, exhausted } = await readRecent(memory, sessionId, want);
@@ -885,6 +889,11 @@ export async function readHistory(
       if (i === start && i > 0 && (loose.has(raw[i]) || sameGroup(raw[i - 1], raw[i]))) start--;
     }
     if (start === 0 && !last) continue;
+    // 按读到的切页：页首不落在调用在更早处的工具结果上
+    if (start === 0 && !exhausted) {
+      const head = raw.slice(0, end).findIndex(m => !loose.has(m));
+      if (head > 0) start = head;
+    }
     const dropped = stored.length - raw.length;
     if (dropped > 0) logger.warn(`会话 ${sessionId} 的存档里读到 ${dropped} 条字段不对的消息，没进历史`);
     // 回复的投递失败记在回复之后，可能落在更新的一页：从这一页的开头往后全看
@@ -893,8 +902,10 @@ export async function readHistory(
       context,
       context.room ? replyFailures(raw.slice(start)) : undefined,
       idOf,
-      stamps,
+      marks?.stamps,
     );
-    return start > 0 || !exhausted ? { items, before: idOf(raw[start]) } : { items };
+    if (start === 0 && exhausted) return { items };
+    if (marks) marks.head = raw[start].timestamp;
+    return { items, before: idOf(raw[start]) };
   }
 }
