@@ -45,14 +45,41 @@ const NPMRC_SECRET = /(^|:)(_authToken|_auth|_password|username|password|(cert|k
  * 它，网址其余照留
  */
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/gi;
+/** npm 读用户配置的 ini 解析怎样分一行：`[…]` 后面只有空白的是节名，别的按第一个等号分成键与值（没有等号的值为真） */
+const INI_LINE = /^\[([^\]]*)\]\s*$|^([^=]+)(=(.*))?$/;
+
+/** ini 的一段（节名、键或值）去掉首尾空白后两头是同一种引号：整段按 JSON 解开，不找注释 */
+function quoted(part: string): boolean {
+  const text = part.trim();
+  return (text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"));
+}
+
+/** ini 的一段里注释从哪起：引号括起的没有注释；不是的从第一个没被反斜杠转义的分号或井号起，交回它的位置；没有注释时为 -1 */
+function commentAt(part: string): number {
+  if (quoted(part)) return -1;
+  for (let i = 0; i < part.length; i++) {
+    if (part[i] === '\\') i++;
+    else if (part[i] === ';' || part[i] === '#') return i;
+  }
+  return -1;
+}
+
+/** 一段去掉注释：注释的那个符号留着，之后的不要 */
+function uncommented(part: string): string {
+  const at = commentAt(part);
+  return at < 0 ? part : part.slice(0, at + 1);
+}
+
 /**
- * 一行里 npm 读出的键，照它读用户配置的 ini 解析：第一个等号之前的那一截去掉首尾空白；两头是同一种引号的按 JSON 解开（单引号
- * 先去掉），不是的到第一个没转义的分号或井号为止，转义的分号、井号与反斜杠换成它本身；末尾的 [] 是数组的写法，不算在键里
+ * 一行的键，认证键的判定用，照 npm 读用户配置的 ini 解析：第一个等号之前的那一截去掉首尾空白；引号括起的按 JSON 解开（单引号先
+ * 去掉），不是的到注释为止（转义不展开：认证键的名字是字母与下划线、前面是冒号或开头，展不展开判定一样）；末尾的 [] 是数组的
+ * 写法，不算在键里
  */
 function npmrcKey(line: string): string {
   const at = line.indexOf('=');
-  let key = (at < 0 ? line : line.slice(0, at)).trim();
-  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+  const part = at < 0 ? line : line.slice(0, at);
+  let key = part.trim();
+  if (quoted(part)) {
     if (key.startsWith("'")) key = key.slice(1, -1);
     try {
       key = String(JSON.parse(key));
@@ -60,14 +87,25 @@ function npmrcKey(line: string): string {
       // 解不开的照原样，同 npm
     }
   } else {
-    let plain = '';
-    for (let i = 0; i < key.length && !';#'.includes(key[i]); i++) {
-      if (key[i] === '\\' && i + 1 < key.length) plain += '\\;#'.includes(key[++i]) ? key[i] : `\\${key[i]}`;
-      else plain += key[i];
-    }
-    key = plain.trim();
+    const comment = commentAt(part);
+    key = (comment < 0 ? part : part.slice(0, comment)).trim();
   }
   return key.endsWith('[]') ? key.slice(0, -2) : key;
+}
+
+/**
+ * 这一行在副本里写成什么，只留 npm 读得到的，照 ini 的解析：空行、整行注释（开头空白之后是井号或分号）与认不出的行（开头就是等号
+ * 这类）不写，交回 undefined；节名去掉括号里的注释；键里有注释的，从注释起到行尾都不写（等号之后 npm 会读成这个键的值，但它写在
+ * 注释后面，注释掉的认证行就会这样接在键后面）；别的去掉值里的注释。注释的那个符号留着：连它一起去掉，剩下的可能两头是引号、或
+ * 成了节名的写法，npm 就读成别的
+ */
+function npmReads(line: string): string | undefined {
+  if (/^\s*([#;]|$)/.test(line)) return undefined;
+  const [, section, key, assigned, value] = INI_LINE.exec(line) ?? [];
+  if (section !== undefined) return `[${uncommented(section)}]`;
+  if (key === undefined) return undefined;
+  if (commentAt(key) >= 0) return uncommented(key);
+  return assigned === undefined ? key : `${key}=${uncommented(value)}`;
 }
 
 /** SSH 地址的拉取改走 HTTPS（沙箱里没有 SSH 凭据），推送仍是 SSH（沙箱里推不了，要宿主执行） */
@@ -207,7 +245,7 @@ export function workspaceEnvs(deps: {
 /**
  * 沙箱里的命令拿到的环境：给的环境（登录环境或 basicEnv）去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的
  * envPrefix：数据目录这类本实例的配置）、ssh-agent 的 socket 与代理变量一族（沙箱里联网只连得上公网代理，登录环境里的代理连
- * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键、注释行与网址里账号密码的副本，写在本会话临时区）、本机
+ * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键、注释与网址里账号密码的副本，写在本会话临时区）、本机
  * Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走
  * HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的
  * 代理变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）；不写 NO_PROXY：本机别的端口沙箱里本来就连不上
@@ -234,13 +272,13 @@ export async function sandboxEnv(
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
   // 再改名盖过去，都不跟随路径上的链接（noFollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
   // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
-  // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行，跳过注释行（开头空白之后是井号或分号）：副本不带注释行，注释掉
-  // 的认证行照样是凭据
+  // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行；副本只写 npm 读得到的（见 npmReads），注释对 npm 不起作用，注释
+  // 掉的认证行照样是凭据
   const staging = join(sessionTmp, `.npmrc-${crypto.randomUUID()}`);
-  const kept = owned
-    .split(/[\r\n]+/)
-    .filter(line => !/^\s*[#;]/.test(line) && !NPMRC_SECRET.test(npmrcKey(line)))
-    .map(line => line.replace(URL_USERINFO, '$1'));
+  const kept = owned.split(/[\r\n]+/).flatMap(line => {
+    const read = npmReads(line);
+    return read === undefined || NPMRC_SECRET.test(npmrcKey(read)) ? [] : [read.replace(URL_USERINFO, '$1')];
+  });
   try {
     await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });
     const existing = await lstat(noFollow(npmrc)).catch(err => {

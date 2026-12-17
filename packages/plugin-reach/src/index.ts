@@ -344,7 +344,7 @@ async function run(caps: Caps): Promise<void> {
   const loginEnv = loginEnvs({ process: caps.process, ...capturing });
   const workspaceEnv = workspaceEnvs({ sandbox: caps.sandbox, ...capturing });
 
-  /** 在后台删着的临时区（删会话时与清扫时删的） */
+  /** 在后台删着的临时区（删会话时与清扫时删的），按会话：同一个会话的至多一次在删 */
   const deleting = new Map<string, Promise<void>>();
   /** 客户端报的环境快照，按根会话 */
   const snapshots = new Map<string, Readonly<Record<string, string>>>();
@@ -462,8 +462,8 @@ async function run(caps: Caps): Promise<void> {
       // 有本地效果的凭据带主目录与本会话临时区，建的就是凭据里的这两处（激活时定下的真实路径，不跟随换进来的链接）
       const { home, sessionTmp } = credential;
       if (home !== undefined && sessionTmp !== undefined) {
-        // 临时区还在删（会话删了又按 id 建回来、清扫正删着它）：先等它删完再建，免得删掉新建的
-        await deleting.get(call.sessionId);
+        // 临时区还在删（会话删了又按 id 建回来、清扫正删着它）：先等它删完再建，免得删掉新建的；删不掉的由要删的一方记 warn
+        await deleting.get(call.sessionId)?.catch(() => {});
         await ensureDir(sessionTmp, 0o700);
         // 聊天窗口的文件夹第一次要用时才建（默认工作区的目录是存储建的，项目的是登记时就在的）；一段超过文件名的上限时建不出，在这里抛错
         if (place.kind === 'window') await ensureDir(home);
@@ -759,18 +759,19 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 删本会话临时区，删会话与清扫都经它：经存储的 tmp 根删，与文件工具的删除同一份实现；不在的不算错，删不掉的拒绝，由调用方
-   * 记 warn。删着的登记进 deleting，落定（删完或删不掉）时去掉
+   * 记 warn。删着的登记进 deleting，落定（删完或删不掉）时去掉。这个会话的临时区已在删时不另删一次，交回在删的那一次：两次叠着删，
+   * 登记只记得住一次，签发凭据与停下等不到另一次，它删完时连这一轮新建的临时区一起删掉
    */
   const removeTmp = (sessionId: string): Promise<void> => {
-    const done = caps.storage.use.delete(sessionTmpUri(sessionId)).catch(err => {
-      if (!isStorageNotFound(err)) throw err;
-    });
-    const settled: Promise<void> = done
-      .catch(() => {})
-      .finally(() => {
-        if (deleting.get(sessionId) === settled) deleting.delete(sessionId);
-      });
-    deleting.set(sessionId, settled);
+    const pending = deleting.get(sessionId);
+    if (pending) return pending;
+    const done = caps.storage.use
+      .delete(sessionTmpUri(sessionId))
+      .catch(err => {
+        if (!isStorageNotFound(err)) throw err;
+      })
+      .finally(() => deleting.delete(sessionId));
+    deleting.set(sessionId, done);
     return done;
   };
 
@@ -799,7 +800,7 @@ async function run(caps: Caps): Promise<void> {
 
   lifecycle.use.onDispose(async () => {
     clearInterval(sweepTimer);
-    await Promise.all([sweeping, ...deleting.values()]);
+    await Promise.allSettled([sweeping, ...deleting.values()]);
   });
 
   caps.provide.use(reach, service);

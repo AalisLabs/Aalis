@@ -593,9 +593,9 @@
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
 - @aalis/api-reach：`resolveReach` 让开这份触及的 git 目录时按平台比路径的写法比（Windows 上反斜杠与斜杠都认、不分大小写），子模块的 git 目录在 Windows 上同样只按它自己的那一条拦；原先按斜杠写法比，Windows 上一个都让不开，往子模块的 git 目录里写对象、索引也要批。
 - @aalis/api-media：附件判据反查会话目录名改按 api-reach 的 `foldPath` 折叠比，只差组合与分解写法的会话目录名（macOS 的卷上是同一个目录）同样算撞名，本会话树以外撞上的要过取用判定；原先只折叠大小写，这样撞上的另一个会话的附件不经取用判定就能取。由此依赖 `@aalis/api-reach`。
-- @aalis/plugin-reach：清扫正删着某个会话的临时区时这个会话开始一轮，签发凭据等它删完再建，与删会话之后按 id 建回来时同样等；原先不等，这一轮在删到一半的临时区里用，写进去的文件（npm 配置副本、命令的临时文件）随即被删，或删除撞上新写的文件删不干净。
+- @aalis/plugin-reach：同一个会话的临时区清扫与删会话都要删时只删一次，后到的一方等在删的那一次；清扫正删着时这个会话开始一轮，签发凭据等它删完再建，与删会话之后按 id 建回来时同样等。原先清扫删着时签发凭据不等，同一个会话的临时区还可能叠着删两次、签发凭据与停下只等其中一次：这一轮在删到一半的临时区里用，写进去的文件（npm 配置副本、命令的临时文件）随即被删，或删除撞上新写的文件删不干净。
 - @aalis/plugin-tool-system：`file_search` 的目录搜索边走边扫，`maxResults` 或 `maxSearchBytes` 用完就停，后面的目录不再列；续搜按 `startFile` 的各段逐层直接找到断点接着走，断点之前的目录不再列（断点之前走过哪些目录续搜时不再记得，断点之后经链接指到它们的，那批文件这一次照样扫）。目录搜索的结果去掉 `totalFiles`：不再走完整棵树，数不出来。`file_tree` 至多列 500 项，列满了就停，结果带 `truncated: true` 与 `advice`。原先目录搜索先走完整棵树才开始扫、续搜每次从头重走，`file_tree` 没有条目上限，一次调用的代价随整棵树涨。
-- @aalis/plugin-reach：沙箱里 npm 读的用户配置副本不带注释行（开头空白之后是 `#` 或 `;` 的行，npm 不读）；原先注释掉的认证行（如 `#//registry.npmjs.org/:_authToken=…`）原样进副本，沙箱里的命令与文件工具读得到其中的令牌。
+- @aalis/plugin-reach：沙箱里 npm 读的用户配置副本不带注释（npm 不读）：整行注释（开头空白之后是 `#` 或 `;`）不写；节名、键或值里第一个没转义的 `#` 或 `;` 起是行内注释（整段用引号括起的不算），这个符号之后的不写，键里有注释的连等号之后的值一起不写。原先注释原样进副本，注释掉的认证行（如 `#//registry.npmjs.org/:_authToken=…`，或接在值后面的 `; //registry.npmjs.org/:_authToken=…`）里的令牌，沙箱里的命令与文件工具读得到。
 - @aalis/plugin-office：`excel_set_style` 的列宽、行高与字号给了负数时报错、不改工作簿，参数表写明下限 0；原先负值原样写进工作簿。字号为 0 照旧按没给处理。
 - @aalis/plugin-tool-math：`math_statistics` 的 `mean` 与 `summary`、`describe` 的均值用同一种算法（各项先减去首项求均值，再加回首项），同一组数据给出相同的值；原先 `mean` 直接求和再除，与另两个可能差末几位，如 `[0.1, 0.2, 0.3]` 给出 0.20000000000000004。
 - @aalis/plugin-user-relation（破坏性）：`RelationService.scoreBetween` 去掉 `sessionScope` 选项，在传入的 `graph` 上算；`RelationService.syncDisplayName` 多了必填的第四个参数，那句话的归档时间戳。

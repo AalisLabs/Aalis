@@ -931,4 +931,51 @@ describe('沙箱环境的 npm 配置副本', () => {
       '@zz:registry=https://npm.zz.invalid/',
     ]);
   });
+
+  it('行内注释不进副本：节名、键或值里第一个没转义的 ; 或 # 起是注释，整段引号括起的不算；注释的符号留着，读出来与原行一样；键里有注释的连等号之后都不要', async () => {
+    writeFileSync(
+      join(dirs.user, '.npmrc'),
+      [
+        'registry=https://registry.npmmirror.com/ ; //registry.npmjs.org/:_authToken=zz-i1',
+        '@zz:registry=https://npm.zz.invalid/# //npm.zz.invalid/:_authToken=zz-i2',
+        'init-author-name=a\\;b\\#c ; zz-i3',
+        'init-license="MIT; zz-quoted # zz-quoted"',
+        // 去掉 ; 与它前面的空白，剩下的两头是引号，npm 就按 JSON 解开、读成 1.0.0（原行读出的带着引号）
+        'init-version = "1.0.0" ; zz-i4',
+        // 去掉 # 与它前面的空白，剩下的成了节名的写法（原行是键 [zz]）
+        '[zz] # zz-i5',
+        '[zz-section ; zz-i6]',
+        '[zz-tail]  ',
+        'save-exact',
+        // 等号之后 npm 读成 always-auth 的值，但它写在注释之后
+        'always-auth ; //npm.zz.invalid/:_authToken=zz-i7',
+        '=zz-i8',
+        '   ',
+        '@zz:keyword=zz',
+      ].join('\n'),
+    );
+    const env = await sandboxEnv(
+      { PATH: '/usr/bin:/bin' },
+      dir(join(dirs.base, 'tmp-i')),
+      dirs.user,
+      'AALIS_',
+      false,
+      undefined,
+    );
+    const copy = readFileSync(env.npm_config_userconfig, 'utf8');
+    expect(copy.split('\n')).toEqual([
+      'registry=https://registry.npmmirror.com/ ;',
+      '@zz:registry=https://npm.zz.invalid/#',
+      'init-author-name=a\\;b\\#c ;',
+      'init-license="MIT; zz-quoted # zz-quoted"',
+      'init-version = "1.0.0" ;',
+      '[zz] #',
+      '[zz-section ;]',
+      '[zz-tail]',
+      'save-exact',
+      'always-auth ;',
+      '@zz:keyword=zz',
+    ]);
+    expect(copy).not.toMatch(/zz-i\d/);
+  });
 });
