@@ -160,7 +160,7 @@ async function boot({
   const history = (sessionId = LOCAL) => host.memory.use.getFullHistory(sessionId, Infinity);
   /** 交给 agent：它在这一条处理完时才兑现，用例不等它，看主模型收到了什么 */
   const send = (message: IncomingMessage) => host.agent.use.handleMessage(message);
-  return { host, model, recognition, archived, history, send };
+  return { host, svc, model, recognition, archived, history, send };
 }
 
 /** 群里一句话：正文按适配器的写法带上图片引用 */
@@ -383,24 +383,32 @@ describe('等描述期间这一轮被停下：不再等', () => {
   });
 });
 
-describe('识别出错只记一条告警', () => {
-  it('这条消息的识别被拒（附件的 data 不是字符串）：输入阶段、开轮与归档都接住，只有媒体服务记一条', async () => {
+describe('媒体服务拒绝这条消息的识别：调用方都接住，不另记告警', () => {
+  /** 媒体服务每次调用都交回一个新的拒绝（契约允许实现拒绝）：哪个调用方没接住，就是一个未处理的拒绝，用例随之失败 */
+  function refuse(svc: MediaServiceImpl) {
+    svc.processMessage = () => Promise.reject(new Error('识别被拒'));
+    svc.othersOf = () => Promise.reject(new Error('识别被拒'));
+  }
+
+  it('带图、主模型不能看图：输入阶段、开轮与归档都接住，这条照常交给模型并归档', async () => {
     const warns: string[] = [];
     const s = await boot({ sees: false, warns });
-    void s.send(input('看看这个', [{ kind: 'image', data: 42 as never }]));
+    refuse(s.svc);
+    void s.send(input('看看这个', [image('refused')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
-    await new Promise(r => setTimeout(r, 50));
-    expect(warns.filter(w => w.includes('startsWith is not a function'))).toHaveLength(1);
+    expect(userTurn(s.model.requests[0], '看看这个')).toBeDefined();
+    expect(await eventually(() => s.archived.length === 1)).toBe(true);
+    expect(warns.filter(w => w.includes('识别被拒'))).toEqual([]);
   });
 
-  it('带语音的输入阶段要等识别：被拒时中间件接住，这条照常交给模型，同样只记一条', async () => {
+  it('带语音的输入阶段要等识别：中间件接住，这条照常交给模型', async () => {
     const warns: string[] = [];
     const s = await boot({ sees: false, warns });
-    void s.send(input('听听这个', [{ kind: 'audio', data: 42 as never }]));
+    refuse(s.svc);
+    void s.send(input('听听这个', [voice('refused')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
     expect(userTurn(s.model.requests[0], '听听这个')).toBeDefined();
-    await new Promise(r => setTimeout(r, 50));
-    expect(warns.filter(w => w.includes('startsWith is not a function'))).toHaveLength(1);
+    expect(warns.filter(w => w.includes('识别被拒'))).toEqual([]);
   });
 });
 

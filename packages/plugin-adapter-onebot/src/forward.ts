@@ -90,8 +90,8 @@ interface ForwardExpandOptions {
   fetchForward: (id: string) => Promise<unknown | null>;
   /**
    * 两阶段媒体解析：结构遍历（含嵌套抓取）完成后，把收集到的全部任务一次性交给
-   * resolveMedia，由注入方决定下载与识别的并发、上限与降级。返回 token→解析结果：落了盘的渲染成带引用的
-   * 附件占位，没落盘的写描述或占位符。没有对应结果的媒体只写占位符。
+   * resolveMedia，由注入方决定下载与识别的并发、上限与降级（取不到、识别失败的由它降级，不拒绝）。返回 token→解析结果：
+   * 落了盘的渲染成带引用的附件占位，没落盘的写描述或占位符。没有对应结果的媒体只写占位符。
    *
    * 之所以不做「遍历中内联识别」：节点串行渲染会把「取媒体源」排到前面所有识别
    * 之后——QQ 媒体 URL 的 rkey 短时效，排到即已过期（实测 61 图连环 400 的风暴）。
@@ -328,14 +328,7 @@ export async function expandForward(
 
   await walk(topId, topNodes, 1);
 
-  let resolved: Map<string, ResolvedForwardMedia> | undefined;
-  if (tasks.length) {
-    try {
-      resolved = await opts.resolveMedia(tasks);
-    } catch {
-      // 识别失败时各媒体只留占位。
-    }
-  }
+  const resolved = tasks.length ? await opts.resolveMedia(tasks) : undefined;
   const listed: string[] = [];
   for (const [uid, nick] of participants) {
     listed.push(uid === nick ? nick : `${nick}(${uid})`);

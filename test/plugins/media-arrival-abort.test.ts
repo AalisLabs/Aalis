@@ -238,7 +238,7 @@ describe('来消息即识别随停用中止', () => {
 
   it('describeImage 的模型调用途中停用：交给它的中止信号随之断开，抛出、不告警', async () => {
     const t = await boot({ chat: true });
-    const pending = t.service.describeImage(dataUri('image/png', PNG), { noCache: true });
+    const pending = t.service.describeImage(dataUri('image/png', PNG));
     await expect.poll(() => t.chats.length).toBe(1);
     await t.disable();
     expect(t.chats[0].signal?.aborted).toBe(true);
@@ -310,7 +310,7 @@ describe('describeImage、transcribe 与 describeVideo 随调用方的信号中�
   it('describeImage 的模型调用途中调用方中止：交给它的中止信号随之断开，抛出、不告警', async () => {
     const t = await boot({ chat: true });
     const caller = new AbortController();
-    const pending = t.service.describeImage(dataUri('image/png', PNG), { noCache: true, signal: caller.signal });
+    const pending = t.service.describeImage(dataUri('image/png', PNG), { signal: caller.signal });
     await expect.poll(() => t.chats.length).toBe(1);
     caller.abort();
     expect(t.chats[0].signal?.aborted).toBe(true);

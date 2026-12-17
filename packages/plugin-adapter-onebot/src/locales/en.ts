@@ -101,6 +101,8 @@ export default defineLocale<Source>()({
   banned: '{op} muted {target} for {ms, duration} (until {until, datetime, short})',
   bannedUnknown: '{op} muted {target} for an unspecified time',
   banLifted: '{op} unmuted {target}',
+  wholeBanOn: '{op} muted the whole group',
+  wholeBanOff: '{op} unmuted the whole group',
   recalled: '{user} recalled a message',
   recalledOther: "{user}'s message was recalled by {op}",
   recalledPrivate: '{user} recalled a private message',

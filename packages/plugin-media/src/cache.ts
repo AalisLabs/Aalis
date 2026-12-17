@@ -10,8 +10,9 @@
 // 会话附件约定），同一张图在不同群会落成两个地址。**无上下文**的描述取文件名里的内容哈希（api-media 的 contentHashOf）
 // 做键，让表情包这类高频重复内容跨会话只识别一次；其他存储地址按完整来源区分。**带会话上下文**的描述（contextHistory
 // 开启、识别时带上了会话语境）只用这个会话附件目录下的存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
-// 网址与 data URI 按完整来源区分；但这类来源**落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名
-// （见 rememberDescriptionAlias），此后按原始来源串查也落到落盘地址的键上。
+// 网址按完整来源区分；data URI 按图的内容取摘要（`sha256:<十六进制>`，见 sourceKey），不把图的内容存进键里。这两类来源
+// **落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名（见 rememberDescriptionAlias），此后按原始来源查也落到
+// 落盘地址的键上。
 //
 // 落盘：一次识别少则十几秒、动图要一分钟，而纯内存缓存进程一重启就全丢。
 // 快照写在 `data:/media/descriptions.json`，启动灌回、写入后防抖落盘。
@@ -19,7 +20,9 @@
 // /clear 与删除会话经 clearDescriptionCache 清理内存条目与快照（memory:clear 中间件在 index.ts）。
 // ============================================================
 
-import { contentHashOf, sessionAttachmentsUri } from '@aalis/api-media';
+// biome-ignore lint/style/noRestrictedImports: 来源键要当场算出：描述缓存的查与别名登记有同步的入口（媒体服务的 lookupDescription、rememberDescriptionAlias），Web Crypto 的摘要只有异步接口
+import { createHash } from 'node:crypto';
+import { contentHashOf, inlineBase64, sessionAttachmentsUri } from '@aalis/api-media';
 import { isStorageNotFound, isStorageUri } from '@aalis/api-storage';
 import { TextError } from '@aalis/schema-i18n';
 import { createBoundedMap } from '@aalis/util-bounded-map';
@@ -38,7 +41,7 @@ const PERSIST_DEBOUNCE_MS = 30_000;
 const cache = createBoundedMap<string, string>({ max: MAX_ENTRIES, ttlMs: TTL_MS });
 
 /**
- * 「来源 → 落盘 ref」别名表。网址与 data URI（内联的 base64）本身不是存储地址，
+ * 「来源键 → 落盘 ref」别名表（来源键见 sourceKey）。网址与 data URI（内联的 base64）本身不是存储地址，
  * 落盘后才有存储地址可用。
  *
  * 键空间不变：别名只把来源映到落盘的存储地址，键照它的规则取（内容哈希或存储地址），
@@ -81,9 +84,19 @@ function encodeSource(source: string): string {
 type Generation = { directory: string; cleared?: string };
 const generations = { image: new Set<Generation>(), video: new Set<Generation>() };
 
+/**
+ * 来源键：data URI 换成图的内容的摘要 `sha256:<十六进制>`，别的来源原样。整段 data URI 可达数 MB，做键会按看过的图的大小
+ * 长期占住内存
+ */
+function sourceKey(source: string): string {
+  const payload = inlineBase64(source);
+  return payload === undefined ? source : `sha256:${createHash('sha256').update(payload, 'base64').digest('hex')}`;
+}
+
 /** 开始识别时固定落盘地址，识别期间同一网址可能指向另一张图。 */
 export function descriptionSource(key: string) {
-  return { source: aliases.get(key) ?? key };
+  const source = sourceKey(key);
+  return { source: aliases.get(source) ?? source };
 }
 
 type Source = ReturnType<typeof descriptionSource>;
@@ -107,7 +120,7 @@ export const VIDEO_VARIANT = 'video';
 export const VIDEO_ASR_VARIANT = 'videoasr';
 
 /**
- * 会话附件的地址 → 内容哈希键；其余来源（网址、data URI、不是会话附件的存储地址）原样返回。不认网址：远端直链的文件名
+ * 会话附件的地址 → 内容哈希键；其余来源（网址、data URI 的摘要、不是会话附件的存储地址）原样返回。不认网址：远端直链的文件名
  * 也可能带着十六位十六进制，按它认会把两张不同的图判成同一张。
  */
 export function descriptionKey(source: string): string {
@@ -125,11 +138,11 @@ export const VIDEO_FAILURE_TEXTS = {
 } as const;
 
 /**
- * 登记「来源 → 落盘 ref」别名。**落盘时调一次**（本插件 cacheImageRef 落盘成功处；
+ * 登记「来源 → 落盘 ref」别名，按来源键（见 sourceKey）记。**落盘时调一次**（本插件 cacheImageRef 落盘成功处；
  * 适配器落远端 URL 时经 MediaService.rememberDescriptionAlias 调进来），
  * 查询和识别开始时按别名取得落盘 ref，写入时沿用识别开始时的来源。同一张图经不同来源
  * （内联的 base64 / 已落盘的存储地址）进来只识别一次，且描述能进快照续命
- * （快照只收落盘的键，原始 base64 串做键的条目重启即丢）。
+ * （快照只收落盘的键，data URI 的摘要做键的条目重启即丢）。
  *
  * 来源与 ref 相同（http URL 与存储地址原样返回）时不登记——恒等别名无意义。
  *
@@ -138,7 +151,7 @@ export const VIDEO_FAILURE_TEXTS = {
  */
 export function rememberDescriptionAlias(source: string, landedRef: string): void {
   if (!source || !landedRef || source === landedRef) return;
-  aliases.set(source, landedRef);
+  aliases.set(sourceKey(source), landedRef);
 }
 
 /**
@@ -372,8 +385,7 @@ function snapshotWrites(logger: CacheLogger): WriteChain {
 async function writeSnapshot(): Promise<void> {
   // 只落落盘的键：内容哈希键，以及带会话上下文的描述、文件名不是内容哈希的描述所用的存储地址键
   // （体积可控，重启后同会话重发的图照样命中）。
-  // 网址与 data URI 做键的条目（整条 base64 data URI 可达数 MB）写进快照
-  // 会让这份纯派生缓存产生数量级的写放大，且重启后也无从复用。
+  // 网址与 data URI 的摘要做键的条目只在内存里：网址指向的内容会变，data URI 落了盘的经别名用落盘的键。
   const durable = cache.entries().filter(([k]) => isDurableKey(k));
   await getMediaRuntime().storage.writeFile(SNAPSHOT_URI, JSON.stringify(durable));
   snapshotDeleted = false;

@@ -93,10 +93,12 @@ import {
   hasContent,
   idOf,
   isGroupInviteCard,
+  MARKER_URL,
   memberInfo,
   nameOf,
   normalizeOneBotMessage,
   parseContentToSegments,
+  replyIdOf,
   segmentsToText,
   senderId,
   sentText,
@@ -585,8 +587,10 @@ export function splitMessageByPunctuation(content: string, patterns: string[]): 
 
   // 识别 XML 标记位置，拆分时不切割它们。at 用 [^>]* 容纳属性（含 <at id=..>/<at self id=..>/<at>all</at>），
   // 并覆盖自闭合的 video/record，与下游 parseContentToSegments 接受的格式一致，避免昵称含逗号/url 含点时被切碎。
-  const xmlTagRegex =
-    /<at\b[^>]*>[^<]*<\/at>|<(?:face|reply)\s+id=["'][^"']*["']\s*\/>|<(?:image|video|record)\s+url=["'][^"']*["']\s*\/>/g;
+  const xmlTagRegex = new RegExp(
+    String.raw`<at\b[^>]*>[^<]*<\/at>|<(?:face|reply)\s+id=["'][^"']*["']\s*\/>|<(?:image|video|record)\s+${MARKER_URL}\s*\/>`,
+    'g',
+  );
 
   interface Token {
     type: 'text' | 'tag';
@@ -664,7 +668,7 @@ export function splitMessageByPunctuation(content: string, patterns: string[]): 
  * 文本两侧留白会被 trim，只有空白的不成条。
  */
 function splitImageOut(content: string): string[] {
-  const re = /<image\s+url=["'][^"']*["']\s*\/>/g;
+  const re = new RegExp(String.raw`<image\s+${MARKER_URL}\s*\/>`, 'g');
   const out: string[] = [];
   let last = 0;
   let m: RegExpExecArray | null = re.exec(content);
@@ -831,9 +835,8 @@ function runAdapter(caps: Caps): void {
 
   // ===== 桥接：平台 notice 入档 + 自禁言桥接 =====
   //
-  // 流控/触发判定均已迁移；适配器只保留以下两类辅助：
-  //  1. archivePlatformNotice —— 平台事件入档
-  //  2. recoverSelfMute / 群禁言 notice → flow-control.setMuted（由 flow-control 插件实际暂停触发）
+  // 平台事件经 archivePlatformNotice 入档。自己在群里的禁言按群记下（setSelfMute），经 carryMute 告诉流控
+  // （flow-control.setMuted，由它暂停触发）；启动、重连与换号之后经 recoverSelfMuteIfNeeded 向实现端核实。
 
   /**
    * 自禁言记录，按群（{@link accountGroupKey}）记、不按会话：账号、群号、解禁时间（毫秒）与流控里按它禁着的会话 id（还没告诉过流控时没有），
@@ -1116,17 +1119,6 @@ function runAdapter(caps: Caps): void {
     }
   }
 
-  /** 消息段里第一个引用段的消息 id */
-  function findReplySegmentId(segments: OneBotMessageSegment[]): string | undefined {
-    for (const seg of segments) {
-      if (seg.type !== 'reply') continue;
-      const data = seg.data as Record<string, unknown> | undefined;
-      const id = data?.id ?? data?.message_id;
-      if (id != null) return String(id);
-    }
-    return undefined;
-  }
-
   /**
    * get_msg 交回的消息明确属于别的聊天窗口：写明的类型、群号或频道与收到的这一条对不上，或私聊里发件人、自己发出的消息的收件人对不上。
    * 没写的不算对不上
@@ -1157,10 +1149,12 @@ function runAdapter(caps: Caps): void {
    * - 嵌套 forward：调用 expandForwards 展开为信封+摘要，换回占位的位置；里面的媒体经 store（收到这条消息的那个存法）落盘
    * - 图片：按段查描述缓存，命中时写成 `[图片: 描述]`，未命中保留 `[图片]` 占位符
    *   （主消息流的图片识别会自动写缓存，因此先发图、后被引用的常见路径能复用）
-   * get_msg 交回的明确属于别的聊天窗口（见 {@link elsewhere}）时不用它，同取不到。嵌套的引用逐层往下查，seen 是查过的各层
+   * get_msg 交回的明确属于别的聊天窗口（见 {@link elsewhere}）时不用它，同取不到。嵌套的引用逐层往下查（引用段按收件连接的
+   * 协议版本 version 取消息 id，见 replyIdOf），seen 是查过的各层
    */
   async function fetchReplyMessage(
     on: ReceivedOn,
+    version: OneBotProtocol['version'],
     event: NormalizedMessageEvent,
     messageId: string,
     sessionId: string,
@@ -1266,9 +1260,9 @@ function runAdapter(caps: Caps): void {
         logger.use.debug(`引用消息中的合并转发展开失败: ${err}`);
       }
 
-      const nestedReplyId = findReplySegmentId(segments);
+      const nestedReplyId = replyIdOf(segments, version);
       if (nestedReplyId) {
-        const nested = await fetchReplyMessage(on, event, nestedReplyId, sessionId, store, seen);
+        const nested = await fetchReplyMessage(on, version, event, nestedReplyId, sessionId, store, seen);
         if (nested?.content) {
           const nestedLabel = nested.nickname || nested.userId || '?';
           content += `\n[该引用消息又引用 ${nestedLabel} 的消息: ${nested.content}]`;
@@ -2348,7 +2342,6 @@ function runAdapter(caps: Caps): void {
         });
       }
       if (stopped) return false;
-      dropReceived();
       // 按从早到晚交出、交给存档：同一秒里的几条按交来的先后排
       const entries = new Map<string, { message: IncomingMessage; at: number }>();
       for (const { message, at, upload } of landed.reverse()) {
@@ -2555,8 +2548,6 @@ function runAdapter(caps: Caps): void {
       return {
         kind: a.kind,
         data: local ?? a.url,
-        // 落盘的音频转成了 WAV（见 cacheOneAttachment）
-        mimeType: local && a.kind === 'audio' ? 'audio/wav' : undefined,
         name: a.name,
       };
     });
@@ -2703,7 +2694,14 @@ function runAdapter(caps: Caps): void {
 
         // 获取引用消息内容
         if (event.replyToMessageId) {
-          const reply = await fetchReplyMessage(on, event, event.replyToMessageId, sessionId, upload.store);
+          const reply = await fetchReplyMessage(
+            on,
+            protocol.version,
+            event,
+            event.replyToMessageId,
+            sessionId,
+            upload.store,
+          );
           replyTo = {
             messageId: event.replyToMessageId,
             content: reply?.content,
@@ -2768,7 +2766,7 @@ function runAdapter(caps: Caps): void {
     );
 
     // 只有申请加入群的通知投到群里，好友申请与入群邀请都交到私聊。
-    const deliver = (content: string, text: () => TextRef, failure: string, groupId?: string) => {
+    const deliver = (content: string, text: TextRef, failure: string, groupId?: string) => {
       const target = groupId === undefined ? { sessionType: 'private' } : { sessionType: 'group', groupId };
       const sessionId = roomOf(req.selfId, { ...target, userId: req.userId });
       deliverInOrder(
@@ -2778,7 +2776,7 @@ function runAdapter(caps: Caps): void {
         async () => () =>
           events.use.emit('inbound:message', {
             content,
-            text: text(),
+            text,
             sessionId,
             platform: 'onebot',
             selfId: req.selfId,
@@ -2799,7 +2797,7 @@ function runAdapter(caps: Caps): void {
         ? t('friendRequestWithComment', { user: req.userId, comment: req.comment })
         : t('friendRequest', { user: req.userId });
 
-      deliver(content, () => text, '请求事件处理失败');
+      deliver(content, text, '请求事件处理失败');
     } else {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
@@ -2811,14 +2809,14 @@ function runAdapter(caps: Caps): void {
         const content = `[系统通知] 用户 ${req.userId} 邀请我加入${groupPart}${commentPart}。请决定是否接受邀请，调用 onebot_handle_group_invite 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
         deliver(
           content,
-          () => (req.comment ? t('groupInviteWithComment', { ...said, comment: req.comment }) : t('groupInvite', said)),
+          req.comment ? t('groupInviteWithComment', { ...said, comment: req.comment }) : t('groupInvite', said),
           '邀请事件处理失败',
         );
       } else {
         const content = `[系统通知] 用户 ${req.userId} 申请加入${groupPart}${commentPart}。请决定是否同意，调用 onebot_approve_join_request 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
         deliver(
           content,
-          () => (req.comment ? t('joinRequestWithComment', { ...said, comment: req.comment }) : t('joinRequest', said)),
+          req.comment ? t('joinRequestWithComment', { ...said, comment: req.comment }) : t('joinRequest', said),
           '群申请事件处理失败',
           req.groupId,
         );
@@ -2883,6 +2881,8 @@ function runAdapter(caps: Caps): void {
     ) {
       if (notice.groupId) {
         const isLift = notice.noticeType === 'group_member_unban' || notice.subType === 'lift_ban';
+        // 成员是 0 的是全员禁言的开与关（实现端的约定），不是哪个成员被禁言
+        const wholeGroup = notice.userId === '0';
         const isSelf = notice.userId === notice.selfId;
         const duration = notice.data?.duration ?? 0;
         const operatorId = notice.data?.operatorId as string | undefined;
@@ -2909,25 +2909,35 @@ function runAdapter(caps: Caps): void {
         // notice 入档（自己 / 他人都记录，便于 agent 感知群内动态）
         deliverInOrder('archive', sessionId, 'group_ban 入档异常', async () => {
           const opNick = await resolveNickname(on, operatorId, notice.groupId);
-          const targetNick = isSelf ? undefined : await resolveNickname(on, notice.userId, notice.groupId);
           const op = who(opNick, operatorId, t('adminSubject'));
-          const target = isSelf ? t('self') : who(targetNick, notice.userId, t('someone'));
-          const verb = isLift ? '解除了禁言' : `禁言了 ${duration > 0 ? `${duration} 秒` : '若干时间'}`;
-          const untilLabel = untilTs > 0 ? `（解禁于 ${new Date(untilTs).toISOString()}）` : '';
-          const content = `[notice/group_ban${isLift ? '/lift' : ''}] ${toSource(op)} 把 ${toSource(target)} ${verb}${untilLabel}`;
+          const tag = `[notice/group_ban${isLift ? '/lift' : ''}]`;
+          let content: string;
+          let text: TextRef;
+          if (wholeGroup) {
+            text = t(isLift ? 'wholeBanOff' : 'wholeBanOn', { op });
+            content = `${tag} ${toSource(text)}`;
+          } else {
+            const targetNick = isSelf ? undefined : await resolveNickname(on, notice.userId, notice.groupId);
+            const target = isSelf ? t('self') : who(targetNick, notice.userId, t('someone'));
+            const verb = isLift ? '解除了禁言' : `禁言了 ${duration > 0 ? `${duration} 秒` : '若干时间'}`;
+            const untilLabel = untilTs > 0 ? `（解禁于 ${new Date(untilTs).toISOString()}）` : '';
+            content = `${tag} ${toSource(op)} 把 ${toSource(target)} ${verb}${untilLabel}`;
+            text = isLift
+              ? t('banLifted', { op, target })
+              : untilTs > 0
+                ? t('banned', { op, target, ms: duration * 1000, until: untilTs })
+                : t('bannedUnknown', { op, target });
+          }
+          const member = wholeGroup ? undefined : notice.userId;
           return () =>
             archivePlatformNotice({
               sessionId,
               noticeType: notice.noticeType,
               subType: notice.subType,
               content,
-              text: isLift
-                ? t('banLifted', { op, target })
-                : untilTs > 0
-                  ? t('banned', { op, target, ms: duration * 1000, until: untilTs })
-                  : t('bannedUnknown', { op, target }),
-              userId: notice.userId,
-              targetId: notice.userId,
+              text,
+              userId: member,
+              targetId: member,
               groupId: notice.groupId,
               operatorId,
               data: { duration, isSelf, isLift, untilTs },
@@ -3054,7 +3064,6 @@ function runAdapter(caps: Caps): void {
       if (!notice.groupId) return;
       const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
       if (isSelf) selfMemberInfoCache.delete(accountGroupKey(notice.selfId, notice.groupId));
-      const isSet = notice.subType === 'set' || notice.subType === 'unban' /* spurious */;
       deliverInOrder('archive', sessionId, 'group_admin 入档异常', async () => {
         const user = isSelf ? t('selfSubject') : await memberLabel(notice.userId);
         const text =
@@ -3073,7 +3082,7 @@ function runAdapter(caps: Caps): void {
             text,
             userId: notice.userId,
             groupId: notice.groupId,
-            data: { isSelf, isSet },
+            data: { isSelf },
           });
       });
       return;
@@ -3462,7 +3471,6 @@ function runAdapter(caps: Caps): void {
               const address = outboundAddress(att);
               if (address) att.ref = address;
               att.data = local;
-              if (att.kind === 'audio') att.mimeType = 'audio/wav';
               return att;
             }
           } catch (err) {

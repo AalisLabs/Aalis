@@ -214,17 +214,6 @@ export class OneBotV11 implements OneBotProtocol {
       };
     }
 
-    // 群管理员变动: notice_type='group_admin'
-    if (noticeType === 'group_admin') {
-      return {
-        selfId,
-        noticeType: 'group_admin',
-        subType,
-        userId,
-        groupId,
-      };
-    }
-
     // 群禁言: notice_type='group_ban', sub_type='ban' | 'lift_ban'
     if (noticeType === 'group_ban') {
       return {

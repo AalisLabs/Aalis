@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
 import { App, type Logger, provide } from '@aalis/core';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -353,35 +353,15 @@ describe('describeImage 按字节判动图', () => {
     mocks.getFrameCount.mockResolvedValue(0);
     const vision = visionAnswering(() => '一张图');
     const svc = makeSvc(false, vision);
-    expect(await svc.describeImage(dataUrl('image/gif', gif(6)), { noCache: true })).toBe('一张图');
+    expect(await svc.describeImage(dataUrl('image/gif', gif(6)))).toBe('一张图');
     expect(vision.modes).toEqual(['single']);
   });
 
   it('存储地址的静图：按读到的字节转成 data URL 交给识别，类型取判定结果，不按扩展名猜', async () => {
     const vision = visionAnswering(() => '一张图');
     const svc = makeSvc(false, vision);
-    await svc.describeImage(JPEG_REF, { noCache: true });
+    await svc.describeImage(JPEG_REF);
     expect(vision.sent).toEqual([dataUrl('image/jpeg', JPEG)]);
-  });
-
-  it('给了本地缓存路径：从它读字节判动图，不下载网址', async () => {
-    const guarded = await boundNetwork();
-    onTestFinished(() => guarded.stop());
-    setMediaRuntime({
-      proc: {
-        readExternalFile: async (uri: string) => {
-          if (uri === 'file:///zz-cache/local.gif') return gif(2);
-          throw new Error(`没有这个文件：${uri}`);
-        },
-      } as never,
-      storage: {} as never,
-      network: guarded.network,
-    });
-    const vision = visionAnswering(() => '一段动图');
-    const svc = makeSvc(false, vision);
-    // 网址指向本机：网络服务的出口策略拒内网地址，读它的话拿不到字节
-    await svc.describeImage('http://127.0.0.1:9/remote.gif', { localPath: '/zz-cache/local.gif', noCache: true });
-    expect(vision.modes).toEqual(['combined']);
   });
 });
 

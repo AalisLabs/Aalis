@@ -167,14 +167,13 @@ it('最大帧数为 1 时多帧视频只取一帧', () => {
   expect(selectFrameIndices(10, 1)).toHaveLength(1);
 });
 
-it('单图普通描述可复用，指定意图或禁用缓存的识别不覆盖它', async () => {
+it('单图普通描述可复用，指定意图的识别不覆盖它', async () => {
   pngMediaRuntime();
   let calls = 0;
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => String(++calls) }), cfg);
   const key = 'attachments:/single/image.png';
   expect(await svc.describeImage(key)).toBe('1');
   expect(await svc.describeImage(key, { hint: '描述背景' })).toBe('2');
-  expect(await svc.describeImage(key, { noCache: true })).toBe('3');
   expect(await svc.describeImage(key)).toBe('1');
 });
 
@@ -355,7 +354,7 @@ it('启动灌回 5000 条描述时跳过已有键，容量淘汰优先保留启�
   expect(lookupCachedDescription('p/cache', key)).toBe('新描述');
 });
 
-it('图片转内联数据按存储地址或文件路径选择读取方', async () => {
+it('图片转内联数据按存储地址或文件网址选择读取方', async () => {
   const stored = sizedPng(1, 2);
   const external = sizedPng(2, 1);
   setMediaRuntime({
@@ -369,15 +368,10 @@ it('图片转内联数据按存储地址或文件路径选择读取方', async (
     return '描述';
   });
   const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [model]), cfg);
-  await svc.listProcessors('vision')[0].describe!({
-    attachments: [
-      { kind: 'image', data: 'data:/p.png' },
-      { kind: 'image', data: 'file:///virtual/q.png' },
-    ],
-  });
-  await svc.describeImage('data:/p.png', { localPath: '/virtual/q.png' });
+  await svc.describeImage('data:/p.png');
+  await svc.describeImage('file:///virtual/q.png');
   expect(seen).toEqual(
-    [stored, external, external].map(bytes => `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`),
+    [stored, external].map(bytes => `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`),
   );
 });
 
@@ -461,15 +455,14 @@ it.each([
   }
 });
 
-it('描述视频时本地绝对路径与文件网址都能直接取帧', async () => {
+it('描述视频时文件网址能直接取帧', async () => {
   const inputs: string[] = [];
   pngMediaRuntime();
   getMediaRuntime().proc = frameProcess(inputs);
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '画面' }), cfg);
   const path = '/virtual/sample.mp4';
   expect(await svc.describeVideo(`file://${path}`)).toBe('画面');
-  expect(await svc.describeVideo('data:/sample.mp4', { localPath: path })).toBe('画面');
-  expect(inputs).toEqual([path, path]);
+  expect(inputs).toEqual([path]);
 });
 
 it('内联数据与存储地址中的文本即使标成图片也不交给识图模型', async () => {
@@ -482,9 +475,6 @@ it('内联数据与存储地址中的文本即使标成图片也不交给识图�
   const audio = Buffer.from('RIFF0000WAVE').toString('base64');
   await expect(svc.describeImage(`data:image/png;base64,${audio}`)).rejects.toThrow('认不出格式');
   expect((await svc.processMessage(pic('data:/text.png'))).successCount).toBe(0);
-  await expect(
-    svc.listProcessors('vision')[0].describe!({ attachments: [{ kind: 'image', data }], mode: 'single' }),
-  ).rejects.toThrow();
   expect(see).not.toHaveBeenCalled();
 });
 
@@ -520,11 +510,12 @@ it('清理会话后，无语境识别也不能重新写入会话地址键，内�
   const see = vi.fn(() => gate.promise);
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), { ...cfg, recognitionTimeoutMs: 2000 });
   await loadImageCache([arrival, tool, shared, 'tmp:/virtual/frame_0001.png'], frameProcess());
+  getMediaRuntime().storage.resolveLocalPath = async () => '/virtual/clip.mp4';
   try {
     const work = Promise.all([
       svc.processMessage(pic(arrival)),
       svc.describeImage(tool),
-      svc.describeVideo(video, { localPath: '/virtual/clip.mp4' }),
+      svc.describeVideo(video),
       svc.processMessage(pic(shared)),
     ]);
     await tick();
@@ -943,13 +934,13 @@ it('网址视频优先读落盘的那份，取不到时读网址且不把结果�
     cfg,
   );
   svc.rememberDescriptionAlias(url, ref);
-  expect(await svc.describeVideo(url, { localPath: '/virtual/other.mp4' })).toBe('网址画面');
+  expect(await svc.describeVideo(url)).toBe('网址画面');
   expect(lookupCachedDescription('p/eye', ref, undefined, 'video')).toBeNull();
   runtime.storage.resolveLocalPath = async uri => {
     expect(uri).toBe(ref);
     return path;
   };
-  expect(await svc.describeVideo(url, { localPath: '/virtual/other.mp4' })).toBe('落盘画面');
+  expect(await svc.describeVideo(url)).toBe('落盘画面');
   expect(await svc.describeVideo(ref)).toBe('落盘画面');
   const msg: IncomingMessage = { ...base, attachments: [{ kind: 'video', data: url }] };
   await svc.processMessage(msg);
@@ -960,6 +951,7 @@ it('网址视频优先读落盘的那份，取不到时读网址且不把结果�
 
 it('按需读视频时网址尚未登记，识别期间落盘的另一段视频不继承描述', async () => {
   videoFiles();
+  getMediaRuntime().network = { fetchUntrusted: async () => new Response('clip') } as never;
   const url = 'https://example.invalid/first.mp4';
   const other = 'attachments:/s/other.mp4';
   const svc = new MediaServiceImpl(
@@ -971,7 +963,7 @@ it('按需读视频时网址尚未登记，识别期间落盘的另一段视频�
     }),
     cfg,
   );
-  expect(await svc.describeVideo(url, { localPath: '/virtual/clip.mp4' })).toBe('原画面');
+  expect(await svc.describeVideo(url)).toBe('原画面');
   expect(lookupCachedDescription('p/eye', other, undefined, 'video')).toBeNull();
 });
 

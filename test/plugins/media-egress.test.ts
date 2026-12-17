@@ -62,7 +62,7 @@ it('plugin-media 的连接经它的出口', async () => {
     attachments: [{ kind: 'image', data: 'http://192.0.2.1/a.png' }],
   };
   await svc.processMessage(msg as unknown as IncomingMessage);
-  await svc.describeImage('http://192.0.2.1/b.png', { noCache: true }).catch(() => undefined);
+  await svc.describeImage('http://192.0.2.1/b.png').catch(() => undefined);
 
   expect(egress.hits.map(hit => hit.target)).toEqual([
     '192.0.2.1:80', // 到达时识图前取图

@@ -24,6 +24,11 @@ describe('splitMessageByPunctuation 保护 XML 标记', () => {
     expect(splitMessageByPunctuation(`开头，正文${tag}结尾`, ['，'])).toEqual(['开头', `正文${tag}结尾`]);
   });
 
+  it('网址里带撇号的媒体标记照样认出，不在网址里的点处切开', () => {
+    const tag = `<image url="https://upload.wikimedia.org/wikipedia/commons/a/ab/Hell's_Kitchen.jpg"/>`;
+    expect(splitMessageByPunctuation(`看这张图.${tag}`, ['.'])).toEqual(['看这张图', tag]);
+  });
+
   it('普通文本仍正常分条', () => {
     const pieces = splitMessageByPunctuation('第一句足够长的一段话。第二句也足够长的一段话。', ['。']);
     expect(pieces.length).toBeGreaterThan(1);

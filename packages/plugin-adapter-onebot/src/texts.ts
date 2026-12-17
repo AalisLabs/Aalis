@@ -102,6 +102,8 @@ const SOURCE = {
   banned: '{op} 把 {target} 禁言了 {ms, duration}（解禁于 {until, datetime, short}）',
   bannedUnknown: '{op} 把 {target} 禁言了一段时间',
   banLifted: '{op} 把 {target} 解除了禁言',
+  wholeBanOn: '{op} 开启了全员禁言',
+  wholeBanOff: '{op} 关闭了全员禁言',
   recalled: '{user} 撤回了一条消息',
   recalledOther: '{op} 撤回了 {user} 的消息',
   recalledPrivate: '{user} 撤回了一条私聊消息',

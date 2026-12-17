@@ -14,7 +14,7 @@ import type { IncomingMessage, Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 
 /** 构造上下文用到的能力：读历史的 memory（可缺席），以及记降级原因的 logger */
-export interface ContextCaps {
+interface ContextCaps {
   memory: ServiceSelection<MemoryService>;
   logger: Logger;
 }

@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
-import { materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
+import { MAX_INLINE_BYTES, materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { PNG_BYTES, PNG_DATA_URL } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -320,4 +320,19 @@ it('大图退回宿主文件地址与本机绝对路径都能还原文件名，�
   );
   expect(result.segments.slice(0, 2).map(seg => fileURLToPath(String(seg.data.url)))).toEqual([path, path]);
   expect(result.segments[2].data.url).toBe(`base64://${PNG_BYTES.toString('base64')}`);
+});
+
+it('超过内联上限的 data URL 附件不发出：回报未发出，只记一条告警', async () => {
+  const warns: string[] = [];
+  const big = `data:image/png;base64,${Buffer.concat([PNG_BYTES], MAX_INLINE_BYTES + 1).toString('base64')}`;
+  const result = await materializeAttachments(
+    [{ kind: 'image', data: big }],
+    {} as never,
+    { unsupported: () => true, send: async () => ({}) },
+    new AbortController().signal,
+    { ...silentLogger(), warn: (...args: unknown[]) => void warns.push(args.join(' ')) },
+  );
+  expect(result.segments).toEqual([]);
+  expect(result.errors.map(e => e.kind)).toEqual(['image']);
+  expect(warns).toEqual(['OneBot 图片附件未发出: attachment too large for base64 inline']);
 });

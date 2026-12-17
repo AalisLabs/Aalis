@@ -236,7 +236,6 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
     vision.resolve();
     await recognition;
     expect(msg.attachments?.[0].data, '附件地址应保留').toMatch(/^attachments:\//);
-    expect(msg.attachments?.[1].mimeType, '图片照常补上 mimeType').toBe('image/jpeg');
     expect(msg._attachmentDescriptions?.[0]).toContain('[文件: a.txt');
     expect(msg._attachmentDescriptions?.[1]).toContain('一只橘猫');
   });
@@ -264,24 +263,6 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
     expect(msg._attachmentDescriptions?.[0]).toContain('[文件: a.txt');
     expect(msg._attachmentDescriptions?.[1], '图片描述应保留').toContain('一只橘猫');
   });
-
-  it('识别在 file-reader 存盘途中补上文件的 mimeType：换地址时保留它', async () => {
-    const { svc } = makeSvc();
-    const fileReader = await bootFileReader();
-    const { mimeType: _, ...noMime } = textFile(); // 缺 mimeType：识别按 data URL 头补成 text/plain
-    const msg = message([noMime]);
-
-    const writeGate = deferred();
-    fileReader.writes.gate = writeGate.promise;
-    const reading = fileReader.run(msg); // 开头取过附件，卡在存盘
-    await svc.processMessage(msg);
-    expect(msg.attachments?.[0].mimeType).toBe('text/plain');
-
-    writeGate.resolve();
-    await reading;
-    expect(msg.attachments?.[0].data).toMatch(/^attachments:\//);
-    expect(msg.attachments?.[0].mimeType, '识别补上的 mimeType 应保留').toBe('text/plain');
-  });
 });
 
 describe('识别途中附件列表变了：写回按附件种类与来源对上', () => {
@@ -302,7 +283,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     expect(copy.attachments?.[0].description).toBe('一只橘猫');
   });
 
-  it('换了顺序：描述、描述位、落盘的地址与 mimeType 跟着附件走', async () => {
+  it('换了顺序：描述、描述位与落盘的地址跟着附件走', async () => {
     const vision = deferred();
     const { svc, calls } = makeSvc(vision.promise, ['图一', '图二']);
     // 内联交来的图：识别时落盘，写回时补上 ref
@@ -321,14 +302,9 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     await recognition;
 
     const [first, second, third] = msg.attachments;
-    expect(first).toEqual({ ...later, mimeType: 'image/jpeg', description: '图二' });
-    expect(second).toEqual({
-      ...inline,
-      mimeType: 'image/png',
-      ref: expect.stringMatching(/^attachments:\//),
-      description: '图一',
-    });
-    expect(third).toEqual({ ...voice, mimeType: 'audio/amr' });
+    expect(first).toEqual({ ...later, description: '图二' });
+    expect(second).toEqual({ ...inline, ref: expect.stringMatching(/^attachments:\//), description: '图一' });
+    expect(third).toEqual(voice);
     expect(msg._attachmentDescriptions).toEqual([
       expect.stringContaining('图二'),
       expect.stringContaining(`图一 | ref:${second.ref}`),
@@ -348,7 +324,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     vision.resolve();
     await recognition;
 
-    expect(msg.attachments).toEqual([{ ...kept, mimeType: 'image/jpeg', description: '图二' }]);
+    expect(msg.attachments).toEqual([{ ...kept, description: '图二' }]);
     expect(msg._attachmentDescriptions).toEqual([expect.stringContaining('图二')]);
   });
 
@@ -364,7 +340,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
     vision.resolve();
     await recognition;
 
-    expect(msg.attachments).toEqual([added, { ...own, mimeType: 'image/jpeg', description: '图一' }]);
+    expect(msg.attachments).toEqual([added, { ...own, description: '图一' }]);
     expect(msg._attachmentDescriptions).toEqual([undefined, expect.stringContaining('图一')]);
   });
 
@@ -392,10 +368,7 @@ describe('识别途中附件列表变了：写回按附件种类与来源对上'
 
     await svc.processMessage(msg);
 
-    expect(msg.attachments).toEqual([
-      { ...twice, mimeType: 'image/jpeg' },
-      { ...twice, mimeType: 'image/jpeg', description: '图二' },
-    ]);
+    expect(msg.attachments).toEqual([twice, { ...twice, description: '图二' }]);
     expect(msg._attachmentDescriptions).toEqual([
       expect.stringContaining('获取或识别失败'),
       expect.stringContaining('图二'),

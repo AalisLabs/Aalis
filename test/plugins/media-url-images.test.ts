@@ -83,24 +83,10 @@ it('media 读不到字节的网址图不交给模型', async () => {
     failures: [{ reason: expect.stringContaining(URL_IMAGE), source: URL_IMAGE }],
   });
   // 按网址识图：报失败
-  await expect(svc.describeImage(URL_IMAGE, { noCache: true })).rejects.toThrow();
+  await expect(svc.describeImage(URL_IMAGE)).rejects.toThrow();
 
   expect(requests).toEqual([]);
   expect(fetched).not.toHaveBeenCalled();
   // 到达识图告警一次；直通交回原因（由调用方写进正文、记 error）；按网址识图的失败抛给调用方
   expect(warns.filter(message => message.includes(URL_IMAGE))).toHaveLength(1);
-});
-
-it('识别处理器取网址图时随调用方的中止信号停下，抛中止原因', async () => {
-  const { svc, requests } = await mediaWithVision();
-  const vision = svc.listProcessors('vision')[0];
-  const reason = new Error('调用方不等了');
-  await expect(
-    vision?.describe?.({
-      attachments: [{ kind: 'image', data: URL_IMAGE }],
-      mode: 'single',
-      signal: AbortSignal.abort(reason),
-    }),
-  ).rejects.toBe(reason);
-  expect(requests).toEqual([]);
 });

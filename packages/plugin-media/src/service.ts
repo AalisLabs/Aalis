@@ -43,7 +43,7 @@ import {
   VIDEO_FAILURE_TEXTS,
   VIDEO_VARIANT,
 } from './cache.js';
-import { buildIncomingImageContext, type ContextCaps } from './context.js';
+import { buildIncomingImageContext } from './context.js';
 import {
   extractAudioTrack,
   extractFrames,
@@ -63,7 +63,6 @@ import {
   DEFAULT_VISION_PROMPT,
   scanLLMProcessors,
 } from './llm-adapter.js';
-import { normalizeAttachments } from './normalize.js';
 import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import { t } from './texts.js';
 
@@ -159,7 +158,7 @@ interface Settled {
 /** 一条消息的那一次处理 */
 interface Recognition {
   msg: IncomingMessage;
-  /** 各部分共用调用时的附件清单。附件不合法（如 data 不是字符串）时拒绝，各部分随之拒绝 */
+  /** 各部分共用调用时的附件清单 */
   shared: Promise<Shared>;
   others: Unit;
   images: Unit;
@@ -298,10 +297,9 @@ async function readMedia<T>(
   data: string,
   source: string,
   signal: AbortSignal,
-  localPath?: string,
 ) {
   const aliased = isWebUrl(data) && source !== data;
-  const value = await read(aliased ? source : localPath ? `file://${localPath}` : data, signal);
+  const value = await read(aliased ? source : data, signal);
   if (aliased && !value) return { value: await read(data, signal), cacheable: false };
   return { value, cacheable: true };
 }
@@ -566,12 +564,16 @@ export class MediaServiceImpl implements MediaService {
     return recognition;
   }
 
-  /** 同一条消息的各部分共用的：附件（补齐 mimeType）、识别上下文（在任何模型调用之前构造一次）与落盘 */
+  /** 同一条消息的各部分共用的：调用时的附件清单、识别上下文（在任何模型调用之前构造一次）与落盘 */
   private async shared(msg: IncomingMessage): Promise<Shared> {
-    const attachments = normalizeAttachments(msg);
+    const attachments = [...(msg.attachments ?? [])];
     const context =
       attachments.length > 0 && this.cfg.contextHistory.enabled
-        ? safeBuildContext({ memory: this.caps.memory, logger: this.logger }, msg, this.cfg.contextHistory.maxMessages)
+        ? buildIncomingImageContext(
+            { memory: this.caps.memory, logger: this.logger },
+            msg,
+            this.cfg.contextHistory.maxMessages,
+          ).then(text => text || undefined)
         : Promise.resolve(undefined);
     // 落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写
     const contentRefs = new Set(parseAttachmentRefs(msg.content).map(r => r.ref));
@@ -950,7 +952,7 @@ export class MediaServiceImpl implements MediaService {
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
    * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按种类和 data 对上这次处理的
    * 附件（种类与 data 都相同的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
-   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补 mimeType、落盘的地址（ref）与图片或视频的识别文字
+   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补落盘的地址（ref）与图片或视频的识别文字
    * （description），描述位只填本插件写了的位（文件、直通音频等保留已有值）。后台写回不覆盖前台已经写好的图位和描述。
    */
   private writeBack(
@@ -989,7 +991,6 @@ export class MediaServiceImpl implements MediaService {
       if (i === undefined) return a;
       return {
         ...a,
-        ...(!a.mimeType && attachments[i].mimeType ? { mimeType: attachments[i].mimeType } : {}),
         ...(landed[i] ? { ref: landed[i] } : {}),
         ...(described.has(j) ? { description: described.get(j) } : {}),
       };
@@ -1078,13 +1079,13 @@ export class MediaServiceImpl implements MediaService {
     data: string | Uint8Array,
     signal: AbortSignal,
     vision: ImageDescriber | undefined,
-    { hint: contextText, sessionId, localPath }: DescribeVideoOptions,
+    { hint: contextText, sessionId }: DescribeVideoOptions,
     source?: string,
   ): Promise<VideoResult> {
     const animated = typeof data !== 'string';
     const { value: local, cacheable } = animated
       ? { value: await materializeBytes(data), cacheable: true }
-      : await readMedia(materializeAttachment, data, source ?? descriptionSource(data).source, signal, localPath);
+      : await readMedia(materializeAttachment, data, source ?? descriptionSource(data).source, signal);
     if (!local) {
       this.logger.debug('视频无法物化为本地文件，跳过');
       // 显式占位，避免 LLM 看不到"视频曾到达但无法读取内容"这一事实
@@ -1204,7 +1205,7 @@ export class MediaServiceImpl implements MediaService {
     // 否则「详细分析」会直接命中到达时写下的简述。带 hint 仍不进缓存（不同意图结果不同）。
     const detailLevel = opts.detailLevel ?? 'auto';
     const cacheVariant = detailLevel === 'auto' ? undefined : detailLevel;
-    const useCache = opts.noCache !== true && !opts.hint;
+    const useCache = !opts.hint;
     const source = descriptionSource(cacheSource);
     if (useCache) {
       const cached = lookupCachedDescription(model.id, source, undefined, cacheVariant);
@@ -1213,13 +1214,7 @@ export class MediaServiceImpl implements MediaService {
 
     const signal = this.callSignal(opts.signal);
     using generation = useCache ? descriptionGeneration('image', source) : undefined;
-    const { value: bytes, cacheable } = await readMedia(
-      readSourceBytes,
-      imageUrl,
-      source.source,
-      signal,
-      opts.localPath,
-    );
+    const { value: bytes, cacheable } = await readMedia(readSourceBytes, imageUrl, source.source, signal);
     const frames =
       bytes && needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
     const animated = frames.length > 0;
@@ -1241,7 +1236,6 @@ export class MediaServiceImpl implements MediaService {
     const r = await model.describer.describe({
       attachments: animated ? frameAttachments(frames) : [{ kind: 'image', data: staticImageSource(imageUrl, bytes) }],
       mode: animated ? 'combined' : 'single',
-      maxTokens: opts.maxTokens,
       basePrompt,
       hint: opts.hint,
       sessionId: opts.sessionId,
@@ -1254,7 +1248,7 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 本地视频用 file:// 地址或由 opts.localPath 传绝对路径。帧交给这个会话的后台识图模型（用不了时只转写音轨），
+   * 本地视频用 file:// 地址。帧交给这个会话的后台识图模型（用不了时只转写音轨），
    * 只有选中后台识图模型且 hint 为空时才读写描述缓存。缓存按模型与是否转写音轨分键，/clear 里归 video 类型。
    */
   async describeVideo(videoUrl: string, opts: DescribeVideoOptions = {}): Promise<string> {
@@ -1286,20 +1280,5 @@ export class MediaServiceImpl implements MediaService {
       }
       return '';
     }
-  }
-}
-
-/** 安全构造对话上下文：失败/异常返回 undefined，不让 processor 调用受阻。 */
-async function safeBuildContext(
-  caps: ContextCaps,
-  msg: IncomingMessage,
-  beforeLimit: number,
-): Promise<string | undefined> {
-  try {
-    const text = await buildIncomingImageContext(caps, msg, beforeLimit);
-    return text || undefined;
-  } catch (err) {
-    caps.logger.debug(`识别上下文构造失败，跳过: ${err instanceof Error ? err.message : err}`);
-    return undefined;
   }
 }

@@ -184,10 +184,7 @@ async function attachmentToOneBotFile(
     const payload = inlineBase64(data);
     if (!payload) throw new Error('invalid data URI');
     const buf = Buffer.from(payload, 'base64');
-    if (buf.byteLength > MAX_INLINE_BYTES) {
-      logger.warn(`OneBot 附件超过 ${MAX_INLINE_BYTES} bytes，无法 base64 内联，已跳过`);
-      throw new Error('attachment too large for base64 inline');
-    }
+    if (buf.byteLength > MAX_INLINE_BYTES) throw new Error('attachment too large for base64 inline');
     return fromBytes(att.kind, buf);
   }
 

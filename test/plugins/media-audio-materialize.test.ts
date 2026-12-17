@@ -18,8 +18,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 音频附件物化：http 下载件与 file:// 件都必须能交给 LLM 转写。
 //
 // 两件事都要成立：网址下载件写成临时文件时交回它的 tmp uri（下游按 uri 判「是否落入
-// storage 根」，丢了就必抛），audioToBase64 对没有 uri 的物化结果退回 proc.readExternalFile
-// （与 imageToBase64DataUrl 一样）。缺一样，http 或 file:// 音频这条路就会抛错，被上层吞成「[音频] 识别失败」。
+// storage 根」，丢了就必抛），audioToBase64 对没有 uri 的物化结果退回 proc.readExternalFile。
+// 缺一样，http 或 file:// 音频这条路就会抛错，被上层吞成「[音频] 识别失败」。
 //
 // 真 http 服务 + 真 fs：blockPrivate 临时关掉，才能连本机测试服务。
 // ════════════════════════════════════════════════════════════

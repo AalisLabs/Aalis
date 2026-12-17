@@ -425,6 +425,12 @@ export function collectForwardSegments(segments: OneBotMessageSegment[]): Array<
   return out;
 }
 
+/**
+ * 媒体标记里的 url 属性：值按配对的引号取，双引号起的到双引号止、单引号起的到单引号止，值里可以有另一种引号（如网址里的
+ * 撇号）。两个捕获组依次是双引号里与单引号里的值。解析、分条时保护标记、图片单独成条三处共用
+ */
+export const MARKER_URL = `url=(?:"([^"]*)"|'([^']*)')`;
+
 /** 媒体标记的标签对应的消息段类型 */
 const MARKER_KINDS: Record<string, 'image' | 'audio' | 'video'> = {
   image: 'image',
@@ -447,8 +453,10 @@ const MARKER_KINDS: Record<string, 'image' | 'audio' | 'video'> = {
 export function parseContentToSegments(content: string): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
   // 匹配新旧两种 at 格式 + face/reply + 媒体标记
-  const regex =
-    /<at(?:\s+self)?(?:\s+id=["']([^"']*)["'])?\s*>([^<]*)<\/at>|<face\s+id=["'][^"']*["']\s*\/>|<reply\s+id=["']([^"']*)["']\s*\/>|<(image|record|video)\s+url=["']([^"']*)["']\s*\/>/g;
+  const regex = new RegExp(
+    String.raw`<at(?:\s+self)?(?:\s+id=["']([^"']*)["'])?\s*>([^<]*)<\/at>|<face\s+id=["'][^"']*["']\s*\/>|<reply\s+id=["']([^"']*)["']\s*\/>|<(image|record|video)\s+${MARKER_URL}\s*\/>`,
+    'g',
+  );
 
   let lastIndex = 0;
   let match: RegExpExecArray | null = regex.exec(content);
@@ -466,7 +474,7 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
     } else if (match[3] !== undefined) {
       segments.push({ type: 'reply', data: { id: match[3] }, source });
     } else if (match[4] !== undefined) {
-      segments.push({ type: MARKER_KINDS[match[4]], data: { url: match[5] }, source });
+      segments.push({ type: MARKER_KINDS[match[4]], data: { url: match[5] ?? match[6] }, source });
     }
     lastIndex = match.index + match[0].length;
     match = regex.exec(content);
@@ -552,25 +560,32 @@ export function senderId(raw: OneBotRawEvent, detailType: string): string | unde
   return (detailType === 'channel' ? idOf(sender?.tiny_id) : undefined) ?? idOf(raw.user_id);
 }
 
+/**
+ * 消息段里第一个带消息 id 的引用段引用的消息：v12 的引用段写在 message_id（没写时也认 id），v11 的写在 id。收到的消息与经
+ * get_msg 取回的被引消息都按它取，同一条消息取到同一个 id
+ */
+export function replyIdOf(segments: OneBotMessageSegment[], version: OneBotProtocol['version']): string | undefined {
+  for (const seg of segments) {
+    if (seg.type !== 'reply') continue;
+    const id = (version === 'v12' ? idOf(seg.data.message_id) : undefined) ?? idOf(seg.data.id);
+    if (id !== undefined) return id;
+  }
+  return undefined;
+}
+
 export function messageEvent(
   raw: OneBotRawEvent,
   version: OneBotProtocol['version'],
   parsed: NormalizedMessageEvent,
 ): NormalizedMessageEvent {
   const v12 = version === 'v12';
-  let replyToMessageId: string | undefined;
-  for (const seg of parsed.message) {
-    if (seg.type !== 'reply') continue;
-    replyToMessageId = (v12 ? idOf(seg.data.message_id) : undefined) ?? idOf(seg.data.id);
-    if (replyToMessageId !== undefined) break;
-  }
   const sender = raw.sender as Record<string, unknown> | undefined;
   const { role, title } = memberInfo(parsed.detailType === 'group' ? sender : undefined);
   const nickname = nameOf(sender?.card, sender?.nickname, v12 ? sender?.user_name : undefined);
   return {
     ...parsed,
     nickname: nickname && escapeMarkup(nickname),
-    replyToMessageId,
+    replyToMessageId: replyIdOf(parsed.message, version),
     messageId: idOf(raw.message_id),
     userId: senderId(raw, parsed.detailType),
     groupId: idOf(raw.group_id),

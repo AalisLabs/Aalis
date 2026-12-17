@@ -141,7 +141,7 @@ describe('analyze_image 可转后台', () => {
     const { requests, svc } = setup();
     vi.spyOn(svc as unknown as { framesOf(): Promise<string[]> }, 'framesOf').mockResolvedValue([PNG]);
     const ac = new AbortController();
-    const pending = svc.describeImage(ANIMATED_GIF, { noCache: true, signal: ac.signal });
+    const pending = svc.describeImage(ANIMATED_GIF, { signal: ac.signal });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     ac.abort();
     expect(requests[0].signal?.aborted).toBe(true);
@@ -155,7 +155,7 @@ describe('analyze_image 可转后台', () => {
     const { requests, svc } = setup();
     const calls = frameTools(hang);
     const ac = new AbortController();
-    const pending = svc.describeImage(ANIMATED_GIF, { noCache: true, signal: ac.signal });
+    const pending = svc.describeImage(ANIMATED_GIF, { signal: ac.signal });
     await vi.waitFor(() => expect(calls.map(c => c.cmd)).toEqual(called));
     ac.abort();
     for (const { cmd, signal } of calls) expect(signal?.aborted, cmd).toBe(true);
@@ -167,7 +167,7 @@ describe('analyze_image 可转后台', () => {
     const activation = new AbortController();
     const { requests, svc } = setup('model', activation);
     const calls = frameTools('ffprobe');
-    const pending = svc.describeImage(ANIMATED_GIF, { noCache: true });
+    const pending = svc.describeImage(ANIMATED_GIF);
     await vi.waitFor(() => expect(calls.map(c => c.cmd)).toEqual(['ffprobe']));
     activation.abort();
     expect(calls[0].signal?.aborted).toBe(true);
@@ -202,7 +202,7 @@ describe('analyze_image 可转后台', () => {
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/slow.png`;
       const ac = new AbortController();
-      const rejected = expect(svc.describeImage(url, { noCache: true, signal: ac.signal })).rejects.toBeDefined();
+      const rejected = expect(svc.describeImage(url, { signal: ac.signal })).rejects.toBeDefined();
       await vi.waitFor(() => expect(held).toHaveLength(1));
       ac.abort();
       await vi.waitFor(() => expect(closed).toEqual(['/slow.png']), { timeout: 2000 });

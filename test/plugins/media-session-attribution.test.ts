@@ -121,7 +121,6 @@ describe('识别与转写按消息所在的会话记账', () => {
     const { service, usages, calls } = await boot();
     const text = await service.describeImage(`data:image/gif;base64,${ANIMATED_GIF.toString('base64')}`, {
       sessionId: 'onebot:t:group:1',
-      noCache: true,
     });
     expect(text).toBe('看到了');
     expect(calls).toEqual(['ffprobe', 'ffmpeg']);

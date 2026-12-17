@@ -99,7 +99,9 @@ async function start(protocol = 'v11', login: Frame = { user_id: '10000', nickna
   host.provide.use(storage, store);
   host.provide.use(network, {
     fetchUntrusted: async (_id: string, url: string) =>
-      url === 'https://example.invalid/photo.png' ? new Response(PNG_BYTES) : new Response(null, { status: 404 }),
+      url === 'https://example.invalid/photo.png' || url === "https://example.invalid/Hell's_Kitchen.png"
+        ? new Response(PNG_BYTES)
+        : new Response(null, { status: 404 }),
     agentFor: () => ({
       addRequest() {
         throw new Error('禁止联网');
@@ -472,6 +474,35 @@ it('v12 忽略其他账号的消息、通知与申请，仍接收本账号的同
   expect((await rows())[0].content).toContain('group_member_increase');
 });
 
+it('v12 同一条消息的引用段，入站时与作为被引消息往下查时取同一个消息 id（先认 message_id）', async () => {
+  const { inbox } = await start('v12', undefined, 1, 2);
+  const quoting = [
+    { type: 'reply', data: { id: '8', message_id: '9' } },
+    { type: 'text', data: { text: '中间那条' } },
+  ];
+  const normal = answer;
+  answer = req => (req.action === 'get_msg' ? ok({ message: quoting, user_id: '30002' }) : normal(req));
+  const v12 = (message_id: string, message: unknown[]) =>
+    push({
+      type: 'message',
+      detail_type: 'group',
+      group_id: '20001',
+      self: { user_id: '10000', platform: 'qq' },
+      user_id: '30001',
+      message_id,
+      message,
+    });
+  v12('7', quoting);
+  await drain();
+  v12('10', [
+    { type: 'reply', data: { message_id: '7' } },
+    { type: 'text', data: { text: '最后一条' } },
+  ]);
+  await drain();
+  expect(inbox[0].replyTo?.messageId).toBe('9');
+  expect(sent('get_msg').map(r => r.params.message_id)).toEqual([9, 7, 9]);
+});
+
 it('v12 转发里的提及应保留目标，语音应按语音渲染', async () => {
   const { inbox } = await start('v12');
   const content = [
@@ -703,6 +734,35 @@ it('群成员与管理员通知只查入档用到的成员和操作者昵称', a
   expect(recorded.filter(m => m.content?.includes('管理(30002)'))).toHaveLength(3);
   expect(recorded[0].content).toContain('我 加入了群');
   expect(recorded[1].content).toContain('我 退出了群聊');
+});
+
+it('全员禁言的开与关入档写成开启、关闭了全员禁言，不当成把成员 0 禁言了', async () => {
+  const { rows } = await start();
+  const normal = answer;
+  answer = req => (req.action === 'get_group_member_info' ? ok({ nickname: '管理' }) : normal(req));
+  for (const [sub_type, duration] of [
+    ['ban', -1],
+    ['lift_ban', 0],
+  ] as const) {
+    push({
+      post_type: 'notice',
+      notice_type: 'group_ban',
+      sub_type,
+      self_id: 10000,
+      group_id: 20001,
+      operator_id: 30002,
+      user_id: 0,
+      duration,
+    });
+  }
+  await drain();
+  const recorded = await rows();
+  expect(recorded.map(m => m.content)).toEqual([
+    '[notice/group_ban] 管理(30002) 开启了全员禁言',
+    '[notice/group_ban/lift] 管理(30002) 关闭了全员禁言',
+  ]);
+  expect(recorded.map(m => m.metadata?.targetId)).toEqual([undefined, undefined]);
+  expect(sent('get_group_member_info').map(r => r.params.user_id)).not.toContain(0);
 });
 
 it('正文成功、内联图片被拒、文件也没传上时分列失败项', async () => {
@@ -1256,6 +1316,22 @@ it.each([
   const messages = sent(action).map(r => r.params.message as Frame[]);
   expect(messages.map(message => message.map(seg => seg.type))).toEqual([types, ['text']]);
   expect(messages[0].at(-1)?.data).toEqual({ file: `base64://${PNG_BYTES.toString('base64')}` });
+});
+
+it('图片标记的网址按配对的引号取：双引号里带撇号的、单引号括起的都发成单独一条图片，文字另成一条', async () => {
+  const { send } = await start();
+  const url = "https://example.invalid/Hell's_Kitchen.png";
+  expect(await send(`看这个<image url="${url}"/>`, { markup: true })).toMatchObject({ ok: true });
+  expect(await send("再看<image url='https://example.invalid/photo.png'/>", { markup: true })).toMatchObject({
+    ok: true,
+  });
+  const image = [{ type: 'image', data: { file: `base64://${PNG_BYTES.toString('base64')}` } }];
+  expect(sent('send_group_msg').map(r => r.params.message)).toEqual([
+    [{ type: 'text', data: { text: '看这个' } }],
+    image,
+    [{ type: 'text', data: { text: '再看' } }],
+    image,
+  ]);
 });
 
 it('平台禁言尚未到期，重连后核实提前解禁时同步解除流控', async () => {

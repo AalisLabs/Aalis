@@ -1,8 +1,19 @@
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { createHash, randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import type { SessionAttachmentsService } from '../../packages/api-media/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import {
   descriptionSource,
   lookupCachedDescription,
@@ -13,17 +24,37 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import {
   fixedRef,
   PNG_BYTES,
   pngMediaRuntime,
   recognitionCaps,
   ref,
+  visionConfig,
+  visionLLM,
   visionMediaCaps,
 } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
+
+/** 有界表（描述缓存与别名表都是）收到的每个键：核对键里有没有图的内容 */
+const boundedKeys = vi.hoisted(() => [] as unknown[]);
+vi.mock('@aalis/util-bounded-map', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../packages/util-bounded-map/src/index.js')>();
+  const createBoundedMap: typeof actual.createBoundedMap = opts => {
+    const map = actual.createBoundedMap(opts);
+    const set = map.set;
+    map.set = (key, value) => {
+      boundedKeys.push(key);
+      set(key, value);
+    };
+    return map;
+  };
+  return { ...actual, createBoundedMap };
+});
 
 // ════════════════════════════════════════════════════════════
 // 描述缓存的键空间一致性——「缓存只存裸描述，包装在消费点重建」。
@@ -205,6 +236,122 @@ describe('来源 → 落盘 ref 别名', () => {
     svc.rememberDescriptionAlias(remote, landed);
     expect(lookupCachedDescription('p/eye', source), '登记别名不影响已确定的来源').toBeNull();
     expect(svc.lookupDescription(remote), '登记后原始 URL 落到落盘 ref 的内容哈希键').toBe('猫在沙发上');
+  });
+});
+
+// 内联交来的图（data URL）与看图工具按 path 读的本机图，描述缓存与别名表的键按图的内容取摘要，不把图的内容存进键里：整段
+// data URL 可达数 MB，做键会按看过的图的大小长期占住内存
+describe('内联图的缓存键是内容的摘要', () => {
+  /** PNG 文件头加 64 KiB 随机内容：每次一张不同的图 */
+  const bigPng = () => Buffer.concat([PNG_BYTES, randomBytes(64 * 1024)]);
+  const dataUrlOf = (bytes: Buffer) => `data:image/png;base64,${bytes.toString('base64')}`;
+  /** 有界表收到的键里带着这张图的内容的 */
+  const keysWith = (bytes: Buffer) => {
+    const head = bytes.toString('base64').slice(0, 64);
+    return boundedKeys.filter(key => typeof key === 'string' && key.includes(head));
+  };
+  /** 识图模型 p/eye 的描述缓存键的长度 */
+  const describedKeyLengths = () =>
+    boundedKeys.filter((key): key is string => typeof key === 'string' && key.startsWith('p/eye\n')).map(k => k.length);
+
+  beforeEach(() => {
+    boundedKeys.length = 0;
+  });
+
+  it('describeImage 交 data URL：键不带图的内容、长度有上限，同一张图第二次命中', async () => {
+    const { svc, describeCount } = makeSvc();
+    const bytes = bigPng();
+    expect(await svc.describeImage(dataUrlOf(bytes))).toBe('猫在沙发上');
+    expect(await svc.describeImage(dataUrlOf(bytes))).toBe('猫在沙发上');
+    expect(describeCount()).toBe(1);
+    expect(keysWith(bytes)).toEqual([]);
+    expect(Math.max(...describedKeyLengths())).toBeLessThan(100);
+  });
+
+  it('消息里内联的图：落盘时登记的别名与没落成盘时记下的描述都不带图的内容，同一张图再来命中', async () => {
+    const landed = bigPng();
+    const { svc: landing } = makeSvc();
+    await landing.processMessage(msgWith(dataUrlOf(landed)));
+    expect(written.length, '落进了会话附件').toBe(1);
+    expect(keysWith(landed)).toEqual([]);
+
+    let seen = 0;
+    const unlanded = bigPng();
+    const caps = {
+      ...recognitionCaps(logger, {
+        see: () => {
+          seen++;
+          return '猫在沙发上';
+        },
+      }),
+      attachments: ref<SessionAttachmentsService>(),
+    };
+    const svc = new MediaServiceImpl(caps, cfg());
+    await svc.processMessage(msgWith(dataUrlOf(unlanded)));
+    const again = await svc.processMessage(msgWith(dataUrlOf(unlanded)));
+    expect(again.items[0].description).toContain('猫在沙发上');
+    expect(seen, '没落成盘的同一张图第二次命中').toBe(1);
+    expect(keysWith(unlanded)).toEqual([]);
+    expect(Math.max(...describedKeyLengths())).toBeLessThan(100);
+  });
+
+  describe('看图工具的 path', () => {
+    let dirs: ReachDirs;
+    let savedHome: string | undefined;
+    const apps: App[] = [];
+    beforeEach(() => {
+      dirs = reachDirs();
+      savedHome = process.env.HOME;
+      process.env.HOME = dirs.user;
+    });
+    afterEach(async () => {
+      for (const app of apps.splice(0)) await app.stop();
+      process.env.HOME = savedHome;
+      removeDirs(dirs);
+    });
+
+    it('交描述时键不带图的内容、长度有上限，同一张图第二次命中', async () => {
+      const { app, host, paths } = await startReach(dirs, {});
+      apps.push(app);
+      const handlers = new Map<string, RegisteredTool['handler']>();
+      host.provide.use(tools, {
+        register: (tool: Omit<RegisteredTool, 'pluginName'>) => {
+          handlers.set(tool.definition.function.name, tool.handler);
+          return () => void handlers.delete(tool.definition.function.name);
+        },
+        registerGroup: () => () => {},
+      } as never);
+      const bound = app.bind({ tools, memory, events, sessionManager, reach, storage, hooks });
+      setMediaRuntime({ proc: {} as never, storage: bound.storage.use, network: {} as never });
+      let seen = 0;
+      const eye = visionLLM('p/eye', () => {
+        seen++;
+        return '一张图';
+      });
+      registerMediaTools(bound, new MediaServiceImpl(visionMediaCaps(logger, [eye]), visionConfig()));
+      const webui = (await host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+      await app
+        .bind({ sessionSettings })
+        .sessionSettings.use.update(
+          { sessionId: webui },
+          { plugin: reachPlugin.name, key: 'tier', value: 'workspace' },
+        );
+      const bytes = bigPng();
+      writeFileSync(join(dir(join(paths.workspace, 'img')), 'big.png'), bytes);
+      const look = async () =>
+        JSON.parse(
+          (await handlers.get('analyze_image')!({ path: 'img/big.png' }, {
+            ...ownerTurn(webui),
+            acceptsImages: false,
+            approveFor: async () => ({ ok: true }),
+          } as never)) as string,
+        );
+      expect(await look()).toMatchObject({ description: expect.stringContaining('一张图') });
+      expect(await look()).toMatchObject({ description: expect.stringContaining('一张图') });
+      expect(seen).toBe(1);
+      expect(keysWith(bytes)).toEqual([]);
+      expect(Math.max(...describedKeyLengths())).toBeLessThan(100);
+    });
   });
 });
 

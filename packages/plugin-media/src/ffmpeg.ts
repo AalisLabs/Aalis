@@ -17,21 +17,16 @@ export function needsFrames(bytes: Uint8Array): boolean {
   return detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video' || isAnimatedImage(bytes);
 }
 
-/** 静图只按文件头确定类型。处理器收到内联的 base64 时只解码文件头，避免把整张图反复解码再编码。 */
-export function staticImageSource<T extends Uint8Array | string>(
+/** 静图只按文件头确定类型，按读到的字节转成 data URL。 */
+export function staticImageSource(
   data: string,
-  bytes: T | null,
-  validate?: (bytes: T, format: MediaFormatName) => void,
+  bytes: Uint8Array | null,
+  validate?: (bytes: Uint8Array, format: MediaFormatName) => void,
 ): string {
-  const head =
-    typeof bytes === 'string'
-      ? Buffer.from(bytes.slice(0, Math.ceil(FILE_HEAD_BYTES / 3) * 4), 'base64')
-      : bytes?.subarray(0, FILE_HEAD_BYTES);
-  const format = head && detectMediaFormat(head);
+  const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
   if (bytes && format?.kind === 'image') {
     validate?.(bytes, format.format);
-    const base64 = typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('base64');
-    return `data:${format.mime};base64,${base64}`;
+    return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
   }
   if (isWebUrl(data)) throw new Error(`网址没取到图片的字节，这张不交给模型: ${data}`);
   throw new Error('认不出格式或未读到图片，这张不交给模型');

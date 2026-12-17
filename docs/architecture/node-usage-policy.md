@@ -172,6 +172,11 @@
 - **`plugin-adapter-onebot/src/attachments.ts`** — `node:crypto`（`createHash`）
   超过内联上限的附件分块交给实现端，第一块要带整份的 SHA-256。文件经存储服务按区间逐块读，Web Crypto 的 `digest` 只收整块数据，大文件不能整份读进内存。用行内的 `biome-ignore` 写明理由。
 
+### 媒体
+
+- **`plugin-media/src/cache.ts`** — `node:crypto`（`createHash`）
+  图片描述缓存与别名表的键里，data URI 换成图的内容的 SHA-256，不把整段内容存进键里。媒体服务的 `lookupDescription` 与 `rememberDescriptionAlias` 是同步的，键要当场算出，Web Crypto 的摘要只有异步接口。用行内的 `biome-ignore` 写明理由。
+
 ### 触及
 
 - **`plugin-reach`** — `node:fs/promises`（`realpath` / `readlink` / `lstat` / `stat` / `readdir` / `readFile` / `writeFile` / `rename` / `mkdir` / `rm` / `access`）+ `node:os`（`homedir` / `userInfo`）

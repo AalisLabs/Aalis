@@ -725,6 +725,7 @@ export default definePlugin({
       logger.use.info('检测到 OneBot 平台，开始注册 OneBot 工具');
 
       const daily = t('dailyGroupSummary');
+      const groupAffairs = t('groupGroupSummary');
       const personal = t('personalGroupSummary');
       tools.use.registerGroup({
         name: 'onebot-daily',
@@ -735,9 +736,8 @@ export default definePlugin({
       tools.use.registerGroup({
         name: 'onebot-group',
         label: t('groupGroup'),
-        summary: t('groupGroupSummary'),
-        description:
-          '群务管理：禁言/全员禁言/踢人/撤回消息/设置群名片/改群名/设管理员/设精华/发删群公告/群打卡/审批加群申请 等',
+        summary: groupAffairs,
+        description: toSource(groupAffairs),
       });
       tools.use.registerGroup({
         name: 'onebot-personal',
@@ -2487,7 +2487,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         args.user_id as string,
         args.group_id as string,
         args.approve as boolean,
-        (args.reason as string | undefined) || undefined,
+        args.reason as string | undefined,
         callCtx.signal,
       );
     };
@@ -2517,7 +2517,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         selfId,
         args.user_id as string,
         args.approve as boolean,
-        (args.remark as string | undefined) || undefined,
+        args.remark as string | undefined,
       );
     },
   });

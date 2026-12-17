@@ -54,7 +54,7 @@ export interface MediaProcessor {
 }
 
 export interface DescribeInput {
-  /** 待描述的附件（同一 batch 内 mime/kind 由调用方保证一致） */
+  /** 待描述的图片：按字节判过类型的 data URL（视频与动图由调用方先抽成帧） */
   attachments: MessageAttachment[];
   /**
    * 主提示词覆盖（可选）：调用方决定本次 describe 用哪段 prompt 时，
@@ -75,9 +75,7 @@ export interface DescribeInput {
    * processor 可拼接到 prompt 里让 LLM 能联系上下文理解附件。
    */
   context?: string;
-  /** 期望最大输出 token */
-  maxTokens?: number;
-  /** 调用语义：'single' 每个 attachment 单独描述；'combined' 合并描述 */
+  /** 调用语义：'single' 只交一张、描述这一张；'combined' 交多张（如视频的关键帧）、合并成一段描述 */
   mode?: 'single' | 'combined';
   /** 附件所在的会话：识别的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里识别时不填 */
   sessionId?: string;
@@ -86,7 +84,7 @@ export interface DescribeInput {
 }
 
 export interface DescribeResult {
-  /** 与 attachments 等长（mode=single）或单元素（mode=combined） */
+  /** 一次描述交回一段：单元素 */
   descriptions: string[];
   /** 用于审计 / debug */
   meta?: { processor: string; model?: string; tokens?: number };
@@ -97,10 +95,6 @@ export interface TranscribeInput {
   attachment: MessageAttachment;
   /** 期望语种（ISO 639-1，如 'zh' / 'en'）；不填由 backend 自检 */
   language?: string;
-  /**
-   * 是否需要时间戳分段。后端可忽略：给不出分段的（如音频 LLM）只给整段 text。
-   */
-  withTimestamps?: boolean;
   /**
    * 对话上下文文本（可选）：仅当 backend 为 LLM-as-audio（如 gemma4:e4b）时有意义；
    * 传统 Whisper 类 ASR 端点会忽略。
@@ -181,12 +175,13 @@ export interface MediaService {
    * 的同一原因日志只告警一次）。
    * 识别结果为空时返回空串；识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
    * 描述自最近一次写入或命中起保留 30 天，从快照恢复时重新计时。缓存按模型分键，会话附件用文件名里的内容哈希（见 contentHashOf），
-   * 网址与 data URI 经别名使用落盘地址的键。有别名的网址图优先读落盘文件，读不到时取网址但不缓存结果。带 hint 不读写缓存。
+   * 网址与 data URI 经别名使用落盘地址的键，没有别名的 data URI 按图的内容的摘要做键。有别名的网址图优先读落盘文件，读不到时
+   * 取网址但不缓存结果。带 hint 不读写缓存。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
   /**
-   * 主动描述视频。本地视频可在 videoUrl 传 file:// 地址，或在 opts.localPath 传绝对路径。网址有落盘别名时优先读落盘文件，
+   * 主动描述视频。本地视频在 videoUrl 传 file:// 地址。网址有落盘别名时优先读落盘文件，
    * 读不到时取网址且不缓存结果。有后台识图模型时抽帧，可选音轨转写。禁用视频识别或识别失败时返回空串。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
@@ -211,12 +206,6 @@ export interface MediaService {
 export interface DescribeImageOptions {
   /** 用户意图 / 上下文（如 "找出图中的猫"） */
   hint?: string;
-  /** 本地缓存路径。网址有落盘别名时优先用别名指向的文件。 */
-  localPath?: string;
-  /** 跳过缓存读写（true 时即使有缓存也会重新识别） */
-  noCache?: boolean;
-  /** 最大输出 token */
-  maxTokens?: number;
   /**
    * 静图及抽不出帧时按整图识别的动图按详略档选择提示词（默认 'auto'）。抽出帧时使用动图提示词。
    * - `'casual'`：简洁日常描述（200 字以内、识别梗/游戏标志、不列点），用于聊天截图/表情包/生活照
@@ -241,8 +230,6 @@ export interface DescribeImageOptions {
 export interface DescribeVideoOptions {
   /** 用户意图 / 上下文（如 "提取视频中出现的所有人名"） */
   hint?: string;
-  /** 本地缓存文件的绝对路径。videoUrl 仍传视频来源。 */
-  localPath?: string;
   /** 视频所在的会话：帧交给它的后台识图模型，识别按它记账；不填时取全局层 */
   sessionId?: string;
   /** 中止信号：调用方不再要结果时（停用、回合中止等）下载、抽帧、转写与识别随之停下 */

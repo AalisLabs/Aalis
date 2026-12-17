@@ -8,16 +8,16 @@ import { LLMCapabilities } from '@aalis/api-llm';
 import type {
   DescribeInput,
   DescribeResult,
+  MediaCapability,
   MediaProcessor,
   TranscribeInput,
   TranscribeResult,
 } from '@aalis/api-media';
-import { inlineBase64, type MediaCapability } from '@aalis/api-media';
 import type { Logger, ProviderEntry, ServiceSelection } from '@aalis/core';
 import { asText, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
-import { materializeAttachment, readSourceBytes, staticImageSource, transcodeAudioToWav } from './ffmpeg.js';
+import { materializeAttachment, transcodeAudioToWav } from './ffmpeg.js';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
@@ -161,11 +161,6 @@ function readMaterialized({ uri, path }: { uri?: string; path: string }): Promis
   return uri ? (storage.readFile(uri) as Promise<Uint8Array>) : proc.readExternalFile(path);
 }
 
-/** 识图处理器直接收到的附件也按实际字节判定图片类型。 */
-async function imageToBase64DataUrl(data: string, signal: AbortSignal): Promise<string> {
-  return staticImageSource(data, inlineBase64(data) ?? (await readSourceBytes(data, signal)));
-}
-
 /**
  * 把 audio attachment.data 解析为 **带 mime 前缀的 data URL**，供 LLM provider 直接使用：Ollama 兼容接口按写明的类型给
  * input_audio.format，没写明的拒收。Message.audios 是 string[]，data URL 照样合法
@@ -220,7 +215,7 @@ function wrapLLMAsProcessor(
 
   // 按能力挂方法：vision 只有 describe，audio 只有 transcribe（与 asr 桥接出的音频处理器同形）
   if (cap === 'vision') {
-    const describe = async (input: DescribeInput) => {
+    proc.describe = async (input: DescribeInput): Promise<DescribeResult> => {
       // 显式 basePrompt 优先。合并多张图先用 batchPrompt，再与单图一样查 prompt，最后用相应内置模板。
       // 调用方需要切换 prompt（如详细/专业模板或自路由）时必须传 input.basePrompt，
       // 不要放入 hint —— 否则会和默认 base 同时存在产生指令冲突。
@@ -240,12 +235,10 @@ function wrapLLMAsProcessor(
         : '';
       const hintBlock = input.hint ? `\n\n额外要求：${input.hint}` : '';
       const prompt = `${base}${ctxBlock}${hintBlock}`;
-      const maxTokens = input.maxTokens ?? opts.maxTokens;
+      const maxTokens = opts.maxTokens;
 
-      // 图片走 images[] 字段；视频帧已被预处理拆为图片再调用本方法。
-      const images = await Promise.all(
-        input.attachments.map(a => imageToBase64DataUrl(a.data, input.signal ?? signal)),
-      );
+      // 图片走 images[] 字段：服务交来的都是按字节判过类型的 data URL，视频帧与动图帧已抽成图片
+      const images = input.attachments.map(a => a.data);
       const sizes = images.map(s => `${Math.round((s.length * 3) / 4 / 1024)}KB`);
       const messages: Message[] = [{ role: 'user', content: prompt, images }];
       const t0 = Date.now();
@@ -277,18 +270,7 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}`,
         );
       }
-      return { text, usedTokens };
-    };
-    proc.describe = async (input): Promise<DescribeResult> => {
-      const groups = input.mode === 'single' ? input.attachments.map(a => [a]) : [input.attachments];
-      const descriptions: string[] = [];
-      let tokens: number | undefined = 0;
-      for (const attachments of groups) {
-        const { text, usedTokens } = await describe({ ...input, attachments });
-        descriptions.push(text);
-        tokens = tokens === undefined || usedTokens === undefined ? undefined : tokens + usedTokens;
-      }
-      return { descriptions, meta: { processor: name, model: llm.id, tokens } };
+      return { descriptions: [text], meta: { processor: name, model: llm.id, tokens: usedTokens } };
     };
   } else {
     proc.transcribe = async (input: TranscribeInput): Promise<TranscribeResult> => {

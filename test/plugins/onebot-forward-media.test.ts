@@ -132,19 +132,11 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(r.fullText).not.toContain('\u0000');
   });
 
-  it('媒体解析结果缺席或解析器抛错时保留占位符，其他内容照常展开', async () => {
+  it('媒体解析结果缺席时保留占位符，其他内容照常展开', async () => {
     const nodes = [node('甲', '1', [img('http://a/1.jpg')])];
     const missing = await expandForward('F1', nodes, baseOpts);
     expect(missing.fullText).toContain('[图片]');
-
-    const throwing = await expandForward('F1', nodes, {
-      ...baseOpts,
-      resolveMedia: async () => {
-        throw new Error('boom');
-      },
-    });
-    expect(throwing.fullText).toContain('[图片]');
-    expect(throwing.fullText).not.toContain('\u0000');
+    expect(missing.fullText).not.toContain('\u0000');
   });
 
   it('落了盘的媒体写成带引用的：有描述的 [图片: 描述 | ref:…]，没描述的 [图片 | ref:…]，语音、视频按引用的种类写；描述照样转义；没落盘的照旧', async () => {

@@ -131,6 +131,31 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     } as IncomingMessage);
     expect(seen.map(input => input.sessionId)).toEqual(['s1']);
   });
+
+  it('开着识别上下文：转写带上这条消息的语境，没有可写的语境时不带 context', async () => {
+    const seen: TranscribeInput[] = [];
+    const ear: ASRService = {
+      transcribe: async input => {
+        seen.push(input);
+        return { text: '你好' };
+      },
+    };
+    const s = new MediaServiceImpl(caps({ asr: ref([{ instance: ear, contextId: 'fake-audio' }]) }), {
+      ...cfg,
+      audio: { mode: 'enabled', maxTokens: 1024 },
+      contextHistory: { enabled: true, maxMessages: 0 },
+    } as unknown as MediaConfigResolved);
+    const voice = (content: string) =>
+      ({
+        content,
+        sessionId: 's1',
+        platform: 'test',
+        attachments: [audioAtt('https://example.invalid/voice.amr')],
+      }) as IncomingMessage;
+    await s.processMessage(voice('听这个'));
+    await s.processMessage(voice(''));
+    expect(seen.map(input => input.context)).toEqual(['当前消息: 听这个', undefined]);
+  });
 });
 
 // ════════════════════════════════════════════════════════════
@@ -361,12 +386,12 @@ describe('处理器的显示名', () => {
   });
 });
 
-it('逐张识图按输入顺序分别请求并累计用量，合并和缺省模式只请求一次', async () => {
+it('识图一次请求交回一段描述与这次的用量：一张用单图提示词，多张合并、用多图提示词', async () => {
   const images = [1, 2].map(width => `data:image/png;base64,${Buffer.from(sizedPng(width, 1)).toString('base64')}`);
   const attachments = images.map(data => ({ kind: 'image' as const, data }));
   const chat = vi.fn(async ({ messages }: ChatModelRequest) => ({
     content: messages[0].images!.map(data => (data === images[0] ? '窄图' : '宽图')).join('和'),
-    usage: messages[0].content === '无用量' && messages[0].images![0] === images[0] ? undefined : { totalTokens: 12 },
+    usage: messages[0].content === '无用量' ? undefined : { totalTokens: 12 },
   }));
   const model = { id: 'eye', capabilities: ['vision'], chat } as unknown as LLMModel;
   const svc = new MediaServiceImpl(
@@ -374,19 +399,19 @@ it('逐张识图按输入顺序分别请求并累计用量，合并和缺省模�
     visionConfig({ prompt: '单张', batchPrompt: '多张' }),
   );
   const processor = svc.listProcessors('vision')[0];
-  const result = await processor.describe!({ mode: 'single', attachments });
-  expect(result.descriptions).toEqual(['窄图', '宽图']);
-  expect(result.meta?.tokens).toBe(24);
+  const single = await processor.describe!({ mode: 'single', attachments: [attachments[0]] });
+  expect(single.descriptions).toEqual(['窄图']);
+  expect(single.meta?.tokens).toBe(12);
   for (const mode of ['combined', undefined] as const) {
     expect((await processor.describe!({ mode, attachments })).descriptions).toEqual(['窄图和宽图']);
   }
   expect(chat.mock.calls.map(([req]) => req.messages[0])).toEqual(
-    [[images[0]], [images[1]], images, images].map(images => ({
+    [[images[0]], images, images].map(images => ({
       role: 'user',
       images,
       content: images.length > 1 ? '多张' : '单张',
     })),
   );
-  const unknown = await processor.describe!({ mode: 'single', attachments, basePrompt: '无用量' });
+  const unknown = await processor.describe!({ mode: 'single', attachments: [attachments[0]], basePrompt: '无用量' });
   expect(unknown.meta?.tokens).toBeUndefined();
 });
