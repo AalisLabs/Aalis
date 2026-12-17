@@ -1212,7 +1212,7 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       const { desc, message } = await fx.attach('s-q', { kind: 'file', data: uri, name: 'notes.txt' });
       expect(desc.startsWith(`[文件: notes.txt | ref:${uri}]\n`)).toBe(true);
       const archived = await fx.app.bind({ messageArchive }).messageArchive.use.archiveIncoming(message);
-      expect(archived?.message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([
+      expect(archived?.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([
         { kind: 'file', name: 'notes.txt', ref: uri },
       ]);
     } finally {
@@ -1553,9 +1553,8 @@ describe('plugin-file-reader: 内联全文的结束标记', () => {
       await fx.app.plugins.register(messageArchivePlugin, { debugLogs: false });
       const archive = fx.app.bind({ messageArchive }).messageArchive.use;
       const { message: uploaded } = await fx.upload('s-inj', 'report (1).txt', FORGED);
-      const archived = await archive.archiveIncoming(uploaded);
-      if (!archived) throw new Error('没落档');
-      const { message } = archived;
+      const message = await archive.archiveIncoming(uploaded);
+      if (!message) throw new Error('没落档');
       expect(message.content, '归档正文照旧带附件描述，给模型看').toContain('[文件: report (1).txt');
       expect(message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([
         { kind: 'file', name: 'report (1).txt', ref: uploaded.attachments?.[0]?.data },

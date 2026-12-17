@@ -121,7 +121,7 @@ await entry?.use.chat({ messages });
 | `api-cron-engine` | — | `cron-engine` | — | `CronEngine`, `CronSubscribeOptions`；转出 `@aalis/util-cron` 的 `CronExprKind` / `ValidateResult` 类型 |
 | `api-doctor` | — | `doctor` | — | `DoctorService`, `CheckSpec`, `CheckResult`, `DoctorReport`；业务层带 `registerCheck` |
 | `api-flow-control` | — | `flow-control` | — | `FlowControlService`, `FlowSessionStateSnapshot` |
-| `api-media` | — | `media` | — | `MediaService`, `MediaProcessor`, `MediaProcessReport` 等 |
+| `api-media` | — | `media` | — | `MediaService`, `MediaProcessReport` 等 |
 | `api-message-archive` | — | `message-archive` | — | `MessageArchiveService` |
 | `api-package-manager` | — | `package-manager` | — | `PackageManagerService`, `UpdateTarget`, `UpdateResult`；默认提供者 plugin-package-manager |
 | `api-persona` | — | `persona` | — | `PersonaService`, `PersonaSessionOptions` |

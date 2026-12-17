@@ -26,8 +26,8 @@ export function stripRkey(url: string): string {
  * 附件落盘成功后登记「原始来源 → 落盘 ref」别名：原始 URL 一条，剥 rkey 后的键若不同再一条。
  * media 未装即跳过。
  *
- * 只登记 http(s) 来源：base64 data URI 做键会把整段（可达数 MB）钉进别名表，而那条路径由
- * plugin-media 自己在落盘处登记。音频走转写、不进描述缓存，登记只会白占别名表一格。
+ * 只登记 http(s) 来源：适配器按原始来源查描述的只有引用消息里图片段的网址（见 lookupDescriptionByUrl），data URI 的别名
+ * 适配器用不上；交给 media 落盘的 data URI 由 plugin-media 在落盘处登记。音频走转写、不进描述缓存，登记只会白占别名表一格。
  */
 export function rememberLandedAlias(
   media: MediaService | undefined,

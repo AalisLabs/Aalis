@@ -88,7 +88,7 @@ async function archivedBy(opts: { sessions?: boolean } = {}) {
   const { app, bound } = await host(opts);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   active(app, memoryInMemory, authorityPlugin, messageArchivePlugin);
-  return async (message: IncomingMessage) => (await bound.messageArchive.use.archiveIncoming(message))?.message;
+  return async (message: IncomingMessage) => await bound.messageArchive.use.archiveIncoming(message);
 }
 
 /** 真存档：回落库的正文 */

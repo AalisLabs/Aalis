@@ -90,6 +90,7 @@ describe('forward-expand: clearAll', () => {
       forwardCfg: CFG,
       attachmentMaxBytes: 1024,
       signal: new AbortController().signal,
+      fileUrl: async () => '',
       sendAction: async () => null,
     });
     // 读回持久化条目会回填内存缓存
@@ -126,6 +127,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
       forwardCfg,
       attachmentMaxBytes: 1024,
       signal: new AbortController().signal,
+      fileUrl: async () => '',
       sendAction,
     });
 

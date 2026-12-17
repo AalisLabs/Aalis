@@ -2740,7 +2740,7 @@ describe('条目', () => {
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(s.id);
-    const archived = await archive.archiveIncoming({
+    const message = await archive.archiveIncoming({
       content: '看看这两个',
       sessionId: s.id,
       platform: 'webui',
@@ -2755,8 +2755,7 @@ describe('条目', () => {
         '[图片: 一只橘猫 | ref:data:/images/s/media/cat.png]',
       ],
     });
-    if (!archived) throw new Error('没落档');
-    const { message } = archived;
+    if (!message) throw new Error('没落档');
     expect(message.content, '归档正文照旧带附件描述，给模型看').toContain('〔附件 报告.txt');
     const asked = c.timeline(s.id, sub).map(shape);
     expect(asked).toEqual([
@@ -5559,7 +5558,7 @@ describe('回合控制', () => {
 
     // 存档的附件清单记下各附件的存储地址；刷新之后的历史按它还原，图片与音频按地址显示
     const archived = await archive.archiveIncoming(inbound[0] as IncomingMessage);
-    expect(archived?.message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([
+    expect(archived?.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([
       { kind: 'file', name: 'a.ts', ref: file },
       { kind: 'image', name: 'shot', ref: image },
       { kind: 'audio', name: 'voice', ref: audio },

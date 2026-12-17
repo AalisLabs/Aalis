@@ -474,9 +474,6 @@ importers:
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage
-      '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../schema-i18n
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message

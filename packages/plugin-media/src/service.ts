@@ -9,12 +9,10 @@ import type {
   DescribeImageOptions,
   DescribeVideoOptions,
   MediaCapability,
-  MediaProcessor,
   MediaProcessReport,
   MediaService,
   ProcessMessageOptions,
   SessionAttachmentsService,
-  TranscribeInput,
   TranscribeOptions,
   TurnImages,
 } from '@aalis/api-media';
@@ -61,7 +59,9 @@ import {
   DEFAULT_VISION_DETAILED_PROMPT,
   DEFAULT_VISION_PROFESSIONAL_PROMPT,
   DEFAULT_VISION_PROMPT,
+  type MediaProcessor,
   scanLLMProcessors,
+  type TranscribeInput,
 } from './llm-adapter.js';
 import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import { t } from './texts.js';
@@ -930,7 +930,7 @@ export class MediaServiceImpl implements MediaService {
       }),
       within,
     );
-    const raw = r.descriptions[0];
+    const raw = r.description;
     if (!raw) throw new Error('识别模型没有返回内容');
     return raw;
   }
@@ -1107,7 +1107,7 @@ export class MediaServiceImpl implements MediaService {
           sessionId,
           signal,
         });
-        const text = r.descriptions[0];
+        const text = r.description;
         if (text) {
           frameTexts.push(`${this.cfg.video.framePrefix}${text}`);
         } else {
@@ -1223,7 +1223,7 @@ export class MediaServiceImpl implements MediaService {
       sessionId: opts.sessionId,
       signal,
     });
-    const result = r.descriptions[0];
+    const result = r.description;
     signal.throwIfAborted();
     if (generation && cacheable) rememberDescription(model.id, source, result, undefined, cacheVariant, generation);
     return result;

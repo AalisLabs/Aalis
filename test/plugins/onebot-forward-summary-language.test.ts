@@ -47,6 +47,7 @@ async function expandWith(model: unknown): Promise<string> {
     forwardCfg: summaryConfig,
     attachmentMaxBytes: 1024,
     signal: new AbortController().signal,
+    fileUrl: async () => '',
     sendAction: async () => ({ messages: [textNode('甲', 'hello'), textNode('乙', 'hi')] }),
   });
   return withForwards(

@@ -95,6 +95,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
       forwardCfg: CFG,
       attachmentMaxBytes: 1024 * 1024,
       signal: new AbortController().signal,
+      fileUrl: async () => '',
       sendAction: async () => ({
         messages: [
           {

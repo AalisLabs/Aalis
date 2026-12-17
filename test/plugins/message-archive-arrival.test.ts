@@ -175,10 +175,10 @@ describe('记成最终的样子（archiveIncoming）', () => {
     const message = { ...arrived, triggerType: 'direct' as const };
     const final = await s.archive.archiveIncoming(message, { turnId: 't1', entry: 'opened' });
 
-    expect(final?.message.timestamp).toBe(arrived.recordedAt);
-    expect(final?.message.metadata?.[WellKnownMetadataKeys.TurnId]).toBeUndefined();
-    expect(final?.message.metadata?.[WellKnownMetadataKeys.Arrived]).toBeUndefined();
-    expect(final?.message.metadata?.[WellKnownMetadataKeys.SpokenContent]).toBe('看图');
+    expect(final?.timestamp).toBe(arrived.recordedAt);
+    expect(final?.metadata?.[WellKnownMetadataKeys.TurnId]).toBeUndefined();
+    expect(final?.metadata?.[WellKnownMetadataKeys.Arrived]).toBeUndefined();
+    expect(final?.metadata?.[WellKnownMetadataKeys.SpokenContent]).toBe('看图');
     await s.settled();
     const [recorded] = await s.history();
     expect(await s.history()).toHaveLength(1);
@@ -223,10 +223,10 @@ describe('记成最终的样子（archiveIncoming）', () => {
     const final = await s.archive.archiveIncoming(message);
     const { [WellKnownMetadataKeys.Arrived]: arrived, ...rest } = recorded.metadata ?? {};
     expect(arrived).toBe(true);
-    expect(final?.message).toEqual({ ...recorded, metadata: rest });
-    expect(await s.history()).toEqual([final?.message]);
+    expect(final).toEqual({ ...recorded, metadata: rest });
+    expect(await s.history()).toEqual([final]);
     await s.settled();
-    expect(s.archived).toEqual([final?.message]);
+    expect(s.archived).toEqual([final]);
   });
 
   it('补完时多了触发类型（判定放行之后才有）：历史里那一条记下触发类型', async () => {
@@ -234,9 +234,9 @@ describe('记成最终的样子（archiveIncoming）', () => {
     const message = say('你好');
     await s.archive.recordArrival(message);
     const final = await s.archive.archiveIncoming({ ...message, triggerType: 'direct' });
-    expect(final?.message.metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
-    expect(await s.history()).toEqual([final?.message]);
-    expect(final?.message.timestamp).toBe(message.recordedAt);
+    expect(final?.metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
+    expect(await s.history()).toEqual([final]);
+    expect(final?.timestamp).toBe(message.recordedAt);
   });
 
   it('到的时候记的那一条之后被删掉了（不经清理链直接清了记忆）：补的时候在它到的位置另记一条，不带回合；入站已归档发一次', async () => {
@@ -245,12 +245,12 @@ describe('记成最终的样子（archiveIncoming）', () => {
     await s.archive.recordArrival(message);
     await s.host.memory.use.clearSession(ROOM);
     const final = await s.archive.archiveIncoming(message, { turnId: 't1', entry: 'opened' });
-    expect(final?.message.timestamp).toBe(message.recordedAt);
-    expect(final?.message.metadata?.[WellKnownMetadataKeys.TurnId]).toBeUndefined();
-    expect(await s.history()).toEqual([final?.message]);
-    await vi.waitFor(() => expect(s.archived).toEqual([final?.message]));
+    expect(final?.timestamp).toBe(message.recordedAt);
+    expect(final?.metadata?.[WellKnownMetadataKeys.TurnId]).toBeUndefined();
+    expect(await s.history()).toEqual([final]);
+    await vi.waitFor(() => expect(s.archived).toEqual([final]));
     await s.settled();
-    expect(s.archived, '每条记录一次').toEqual([final?.message]);
+    expect(s.archived, '每条记录一次').toEqual([final]);
     expect(s.rewritten).toEqual([]);
   });
 
@@ -269,9 +269,9 @@ describe('记成最终的样子（archiveIncoming）', () => {
     const result = await s.archive.archiveIncoming({ ...msg, content: '定稿正文' });
     gate.resolve(['图片文字']);
     await s.settled();
-    expect(result?.message.content).toContain('定稿正文');
+    expect(result?.content).toContain('定稿正文');
     expect((await s.history()).map(row => row.content)).toEqual([
-      result!.message.content!.replace('[图片 | ref:attachments:/s/again.png]', '图片文字'),
+      result!.content!.replace('[图片 | ref:attachments:/s/again.png]', '图片文字'),
     ]);
   });
 
@@ -283,7 +283,7 @@ describe('记成最终的样子（archiveIncoming）', () => {
     await s.archive.recordArrival(later);
     const final = await s.archive.archiveIncoming(first);
     await s.archive.archiveIncoming(later);
-    expect(final?.message.timestamp).toBe(first.recordedAt);
+    expect(final?.timestamp).toBe(first.recordedAt);
     expect((await s.history()).map(m => m.content)).toEqual([
       expect.stringContaining('<甲>'),
       expect.stringContaining('<乙>'),
@@ -295,9 +295,9 @@ describe('记成最终的样子（archiveIncoming）', () => {
   it('没到了就记过的：照常记，带回合', async () => {
     const s = await setup();
     const final = await s.archive.archiveIncoming(say('你好'), { turnId: 't1', entry: 'opened' });
-    expect(final?.message.metadata?.[WellKnownMetadataKeys.TurnId]).toBe('t1');
+    expect(final?.metadata?.[WellKnownMetadataKeys.TurnId]).toBe('t1');
     await s.settled();
-    expect(s.archived).toEqual([final?.message]);
+    expect(s.archived).toEqual([final]);
   });
 });
 
@@ -322,10 +322,10 @@ describe('附件识别没落定时归档不等它', () => {
     await s.archive.recordArrival(message);
     const judged = await s.archive.archiveIncoming({ ...message, triggerType: 'interval' });
 
-    expect(judged?.message.timestamp).toBe(message.recordedAt);
-    expect(judged?.message.content).not.toContain('一只猫');
-    expect(judged?.message.metadata?.[WellKnownMetadataKeys.Arrived]).toBeUndefined();
-    expect(await s.history()).toEqual([judged?.message]);
+    expect(judged?.timestamp).toBe(message.recordedAt);
+    expect(judged?.content).not.toContain('一只猫');
+    expect(judged?.metadata?.[WellKnownMetadataKeys.Arrived]).toBeUndefined();
+    expect(await s.history()).toEqual([judged]);
     await s.settled();
     expect(s.archived, '识别没落定不发').toEqual([]);
 
@@ -383,7 +383,7 @@ describe('附件识别没落定时归档不等它', () => {
     gate.resolve([filled ? '[图片描述] 自动描述' : auto]);
     await s.settled();
     const expected = filled ? manual : `补注 ${auto}`;
-    expect((await s.history())[0].content).toBe(record!.message.content!.replace(pointer, () => expected));
+    expect((await s.history())[0].content).toBe(record!.content!.replace(pointer, () => expected));
     expect(s.archived).toEqual(await s.history());
   });
 
@@ -415,15 +415,15 @@ describe('附件识别没落定时归档不等它', () => {
     msg.attachments = [];
     gate.resolve(['失去来源的描述']);
     await s.settled();
-    expect(await s.history()).toEqual([row!.message]);
-    expect(s.archived).toEqual([row!.message]);
+    expect(await s.history()).toEqual([row!]);
+    expect(s.archived).toEqual([row!]);
   });
 
   it('清掉附件清单后不补描述，定稿以清单移除后的记录为准', async () => {
     const gate = deferred<string[]>();
     const s = await setup({ recognize: () => gate.promise });
     const row = await s.archive.archiveIncoming(picture('看图', 'attachments:/s/x.png'));
-    await s.host.memory.use.replaceMessageAt(ROOM, row!.message.timestamp!, '仅文字', {});
+    await s.host.memory.use.replaceMessageAt(ROOM, row!.timestamp!, '仅文字', {});
     gate.resolve(['识别结果']);
     await s.settled();
     const [after] = await s.history();
@@ -440,8 +440,8 @@ describe('附件识别没落定时归档不等它', () => {
     const row = await s.archive.archiveIncoming(msg);
     await s.settled();
     expect(replace).not.toHaveBeenCalled();
-    expect(await s.history()).toEqual([row!.message]);
-    expect(s.archived).toEqual([row!.message]);
+    expect(await s.history()).toEqual([row!]);
+    expect(s.archived).toEqual([row!]);
   });
 
   it('没有发言人前缀的语音消息补上转写时，单独保留原话', async () => {
@@ -511,11 +511,11 @@ describe('附件识别没落定时归档不等它', () => {
     await s.settled();
     expect(message._attachmentDescriptions).toEqual(['一只猫']);
     const judged = await s.archive.archiveIncoming(message);
-    expect(judged?.message.content).toContain('一只猫');
+    expect(judged?.content).toContain('一只猫');
     await s.settled();
     expect(replaced).toBe(1);
-    expect(await s.history()).toEqual([judged?.message]);
-    expect(s.archived).toEqual([judged?.message]);
+    expect(await s.history()).toEqual([judged]);
+    expect(s.archived).toEqual([judged]);
   });
 
   it('没一到就记过的：先记一条新的（带回合），识别落定后按它的时间戳补上描述，入站已归档发一次', async () => {
@@ -525,14 +525,14 @@ describe('附件识别没落定时归档不等它', () => {
       turnId: 't1',
       entry: 'opened',
     });
-    expect(first?.message.content).not.toContain('一只猫');
-    expect(await s.history()).toEqual([first?.message]);
+    expect(first?.content).not.toContain('一只猫');
+    expect(await s.history()).toEqual([first]);
 
     description.resolve('一只猫');
     await s.settled();
     const [recorded] = await s.history();
     expect(await s.history()).toHaveLength(1);
-    expect(recorded.timestamp).toBe(first?.message.timestamp);
+    expect(recorded.timestamp).toBe(first?.timestamp);
     expect(recorded.content).toContain('一只猫');
     expect(recorded.metadata?.[WellKnownMetadataKeys.TurnId]).toBe('t1');
     expect(s.archived).toEqual([recorded]);
@@ -547,8 +547,8 @@ describe('附件识别没落定时归档不等它', () => {
     const judged = await s.archive.archiveIncoming(message);
     failure.reject(new Error('识别服务出错'));
     await s.settled();
-    expect(await s.history()).toEqual([judged?.message]);
-    expect(s.archived).toEqual([judged?.message]);
+    expect(await s.history()).toEqual([judged]);
+    expect(s.archived).toEqual([judged]);
     expect(warns.filter(w => w.includes('识别服务出错'))).toEqual([]);
   });
 
@@ -636,7 +636,7 @@ describe('一到就记的边角', () => {
     await s.archive.recordArrival(b);
     await s.app.plugins.reload(messageArchivePlugin.name);
     const final = await s.archive.archiveIncoming({ ...a, triggerType: 'direct' });
-    expect(final?.message.timestamp).toBe(a.recordedAt);
+    expect(final?.timestamp).toBe(a.recordedAt);
     expect((await s.history()).map(m => m.timestamp)).toEqual([a.recordedAt, b.recordedAt]);
     expect((await s.history())[0].metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
   });

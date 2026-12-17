@@ -21,7 +21,7 @@ export interface MessageArchiveService {
   /** 话一到就记：记调用时的样子（不等附件识别）、不带回合、带 Arrived，时间戳写在消息的 recordedAt 上，带附件的记下之后交给媒体服务开始识别（不等它）；之后交来带这个 recordedAt 的消息时补这一条（不再带 Arrived） */
   recordArrival(message: IncomingMessage): Promise<void>;
   /** 把入站消息记成最终的样子；空闲开话题的提示（triggerType 为 idle）不落档，回 undefined */
-  archiveIncoming(message: IncomingMessage, turn?: { turnId: string; entry: 'opened' | 'joined' }): Promise<ArchiveIncomingResult | undefined>;
+  archiveIncoming(message: IncomingMessage, turn?: { turnId: string; entry: 'opened' | 'joined' }): Promise<Message | undefined>;
   /** 按送达的快照把出站消息记进会话历史，所有平台一条规则；全部记录写完才兑现，写失败时以原因拒绝 */
   recordOutbound(message: OutgoingMessage): Promise<void>;
   /** 平台 notice/事件入档（系统级条目，不会触发 agent 响应） */
@@ -44,7 +44,7 @@ export interface MessageArchiveService {
 - **`saveMessage`**（必需）：直写一条已成形的 `Message` 到指定会话。最薄的一层——时间戳按上一条的规则取，再转发给 `memory.saveMessage`。role 为 `assistant`、有正文且不带工具调用的落库后发 `assistant:message:archived`。用于写已成形的条目（如 agent 的回复、投递失败提示）。
 - **`recordArrival`**（必需）：话一到就记。agent 的 `arrive` 对群里（有聊天窗口的会话）不带来源的话调它，网关过了指令相位、按到的先后交来，聊天记录因此按到的先后排。记的是调用时这条消息的样子：拼法与元数据同 `archiveIncoming`，但不等附件识别、不带回合，元数据另带 `Arrived`（schema-message）；落库后把这一条的时间戳写在消息的 `recordedAt` 上（schema-message，不落库、不进模型），这时不发 `inbound:message:archived`。之后交给 `archiveIncoming` 的带着这个 `recordedAt`（同一个对象，或中间件换成的拷贝）时补这一条、不另记；兑现之前交来的另记一条。有附件的消息只有记下之后才交给媒体服务的 `processMessage` 开始识别、不等它：图一到就开始识别，不管判定由哪个触发插件做；之后判定、输入阶段与 `archiveIncoming` 对同一条消息（同一个对象或它的展开拷贝）要识别结果时命中这一次。空闲开话题的提示不落档、不识别。
 - **一到就记下的话与读历史的一方**：网关同一个会话交给 agent 的先后照到的先后（[gateway](./gateway.md)），读历史的一方只按存下来的记录截：交给模型的一轮上文跳过这一轮第一条输入之后带 `Arrived` 的各条（schema-message 的 `afterCut`：还在判定、排着或插进这一轮的话，它们作为输入交给模型）；改动已记下的历史的一方（会话摘要的压缩）停在最后一条回合记录的截断点之后第一条带 `Arrived` 的之前（`settledBefore`），免得把之后还要作为一轮的输入交给模型的话压进摘要。`Arrived` 只在还没判完的那一条上：交给 `archiveIncoming` 的都已判完（交给了她，或定了不交、只当上下文），补成最终的样子时不再带，读历史的一方照常读它；没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、存档不在或补的那一笔写失败等）一直带着，截断点越过它之后照常读。存档重载、暂时不在、清了消息历史、删了会话都不留要补救的状态。
-- **`archiveIncoming`**（必需，核心）：存档写入定稿后交回实际写入的消息与正文，不等附件识别。消息带附件且 `media` 可用时，存档调用 `processMessage`，复用到达时已开始的识别。识别结果写回入参。识别结束后，存档在后台按原时间戳补描述，再发 `inbound:message:archived`。存档停用时等待补写完成。补写前记录已删除的，不补写、不发事件。存档用 `@aalis/schema-message` 的 `buildIncomingContent` 拼接发送者前缀、原文、转发内容、引用回复和附件描述，说话人由本包的 `speakerOf` 给出。存档用 `extractMentions` 从发言人写的原文里抽取 @提及，记成 `Mentions`，并将会话身份写入 `metadata`。平台事件合成的入站带 `IncomingMessage.text` 时，存档把它记进元数据 `Text`（参数截到 200 字）。带 `noticeType` 时，存档把它记为 `kind`，保留 `role: 'user'`，供读历史的一方显示为通知。
+- **`archiveIncoming`**（必需，核心）：存档写入定稿后交回实际写入的那一条，不等附件识别。消息带附件且 `media` 可用时，存档调用 `processMessage`，复用到达时已开始的识别。识别结果写回入参。识别结束后，存档在后台按原时间戳补描述，再发 `inbound:message:archived`。存档停用时等待补写完成。补写前记录已删除的，不补写、不发事件。存档用 `@aalis/schema-message` 的 `buildIncomingContent` 拼接发送者前缀、原文、转发内容、引用回复和附件描述，说话人由本包的 `speakerOf` 给出。存档用 `extractMentions` 从发言人写的原文里抽取 @提及，记成 `Mentions`，并将会话身份写入 `metadata`。平台事件合成的入站带 `IncomingMessage.text` 时，存档把它记进元数据 `Text`（参数截到 200 字）。带 `noticeType` 时，存档把它记为 `kind`，保留 `role: 'user'`，供读历史的一方显示为通知。
   - 没经 `recordArrival` 记过的（含记失败的）记一条新的。给了 `turn`（agent 开轮或插入时给）时另记它进的这一轮：回合 id 与进入方式（`opened` 开轮、`joined` 插进在跑的一轮）记成登记的键 `TurnId`、`TurnEntry`；没进一轮的（被触发判定或流控吞掉的影子归档、被放掉的）不给。
   - 带 `recordedAt` 的（经 `recordArrival` 记过）按时间戳读回到达记录。存档对未改写的记录更新正文与元数据，对改写过的记录保留正文和附件清单，只更新其余元数据。读回与写入之间别处又改了这一条的，以这次写入为准。两种情况都通过记忆的 `replaceMessageAt` 写入，都不带 `Arrived`、不记回合（`turn` 不起作用），时间戳仍是到的时刻，不发 `memory:messages-rewritten`。那一条已被删掉时（清了消息历史、删了会话，按时间戳改不到）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 `Arrived`、不记回合。删了会话时钟不归零，之后的一代各条的时间戳都在删除之前的一代之后，另记的一条不会撞上新一代的哪一条。
 
@@ -56,7 +56,6 @@ export interface MessageArchiveService {
 
 重要类型（同文件）：
 
-- `ArchiveIncomingResult { message: Message }`——`message` 是落库实体。
 - `ArchiveNoticeOptions`：`sessionId` / `noticeType` / `content` 必填（`content` 为人类可读描述，作为 `notice` 消息正文写入）；`text?` 是给人看的那句（文字对象，`content` 写它按原文渲染的整句），记成元数据 `Text`，界面按读者语言显示；`subType` / `platform` / `userId` / `targetId` / `groupId` / `operatorId` / `timestamp` / `data` 可选，`data` 整体透传进 `metadata`。字段语义对齐 OneBot v11/v12 notice 规范。
 - `Message`（来自 `@aalis/schema-message`，`packages/schema-message/src/index.ts`）：`role` + `content: string | null` + 可选 `name` / `kind` / `timestamp` / `metadata`。
 - `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。

@@ -127,6 +127,7 @@ async function expand(
     forwardCfg: { ...summaryConfig, ...cfg },
     attachmentMaxBytes: 1024,
     signal: new AbortController().signal,
+    fileUrl: async () => '',
     sendAction: async () => reply,
   });
   const id = `F-${typeof finishReason === 'function' ? 'computed' : finishReason}`;

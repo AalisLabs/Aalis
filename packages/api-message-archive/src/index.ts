@@ -6,10 +6,6 @@ import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message, MessageAttachment, OutgoingMessage } from '@aalis/schema-message';
 import { t } from './texts.js';
 
-export interface ArchiveIncomingResult {
-  message: Message;
-}
-
 /** 平台通知/事件归档参数（参考 OneBot v11/v12 notice 规范） */
 export interface ArchiveNoticeOptions {
   /** 归档目标会话 ID（与正常消息共用同一会话） */
@@ -70,7 +66,7 @@ export interface MessageArchiveService {
   recordArrival(message: IncomingMessage): Promise<void>;
   /**
    * 把一条入站消息记成最终的样子，发一次 inbound:message:archived。同一条消息只交给它一次：被相位吞掉的由吞掉它的一方交，交给 agent 的
-   * 由 agent 在它进了一轮或被放掉时交。存档写入定稿后交回实际写入的消息与正文，不等附件识别。
+   * 由 agent 在它进了一轮或被放掉时交。存档写入定稿后交回实际写入的那一条，不等附件识别。
    * 有附件识别时，api-media 的 processMessage 将结果写回入参。识别结束后，存档在后台按原时间戳补描述，再发 inbound:message:archived。
    * 存档停用时等待补写完成。补写前记录已删除的，不补写、不发事件。
    * - 不带 recordedAt 的（没经 recordArrival 记过）记一条新的。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式
@@ -86,7 +82,7 @@ export interface MessageArchiveService {
   archiveIncoming(
     message: IncomingMessage,
     turn?: { turnId: string; entry: 'opened' | 'joined' },
-  ): Promise<ArchiveIncomingResult | undefined>;
+  ): Promise<Message | undefined>;
   /**
    * 按送达的快照把出站消息记进会话历史，所有平台一条规则（送达之后发 outbound:delivered 的适配器由存档据此调，送达本身就是写进
    * 会话历史的适配器直接调、等它兑现，没有窗口的子会话由存档认领后调）。要记的内容在调用时同步取走：调用之后对消息的改写不算，

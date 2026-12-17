@@ -1,8 +1,8 @@
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import type { TranscribeInput } from '../../packages/api-media/src/index.js';
 import { type RegisteredTool, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { extractAudioTrack, transcodeAudioToWav } from '../../packages/plugin-media/src/ffmpeg.js';
+import type { TranscribeInput } from '../../packages/plugin-media/src/llm-adapter.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';

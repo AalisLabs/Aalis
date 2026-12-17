@@ -98,6 +98,7 @@ function harness(
     },
     attachmentMaxBytes: 1024,
     signal: controller.signal,
+    fileUrl: async () => '',
     sendAction: async () => (replies.fetch ? replies.fetch(controller.signal) : { messages: nodes }),
   });
   const run = expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 's', noForwardMedia);

@@ -3,11 +3,9 @@
 `media` 把「媒体 → 文本」的多模态识别（图片描述、音频转写描述、视频抽帧加音轨）抽象成一个统一调度器。上层——输入阶段的中间件、工具、适配器——只需要向 `media` 提问，由它选模型执行：图（含视频与动图的帧）交给配置里选的识图模型，音频在「能识别音频的 LLM」与「独立的 ASR/Whisper backend」组成的处理器池里选。
 
 - **服务注册名**：`'media'`（描述符 `media`，消费方经 `media.use` 调用）。
-- **契约包**：`@aalis/api-media`。契约除了服务本身，还导出服务内部处理器池的 `MediaProcessor` 等类型。音频 backend 写成 `asr` provider，看图交给模型服务里登记了看图能力的模型（见 [§4](#_4-写一个-provider)）；写「服务消费」时只用 `MediaService`。
+- **契约包**：`@aalis/api-media`。音频 backend 写成 `asr` provider，看图交给模型服务里登记了看图能力的模型（见 [§4](#_4-写一个-provider)）；写「服务消费」时只用 `MediaService`。
 - **参考实现**：`@aalis/plugin-media`，通过 `provide.use(media, svc)` 提供，实现类是 `MediaServiceImpl`。
 - **它不是沙箱**：媒体的下载走网络服务的 `fetchUntrusted`（SSRF 守卫），落盘走 `storage`，但 storage 本身不是隔离边界，详见 [§6](#_6-能力-风险-→-影响)。
-
-这里有两层概念需要分清。`MediaService` 是一个真实可调用的服务实例，是有运行时的服务契约。`MediaProcessor` 则是 `media` 服务内部池子里的处理器对象（由能看图、能听的 LLM 与 `asr` 服务的提供者包成）——它不是独立的 DI 服务，也不由别的插件登记。
 
 ---
 
@@ -49,21 +47,6 @@ export interface MediaService {
 - **关了生成描述**（`vision.recognizeOnArrival`）：不生成也不存描述，图只落盘写引用。交原图的照样交原图；要识图模型描述的那一轮不等（`turnImages` 不给 `wait`），她看到的是引用，要看用看图工具。
 - **后台识图、语音和视频**共用 `recognitionTimeoutMs`（默认 60 秒），从 `processMessage` 开始处理消息时算起。当前回合需要识图时，前台复用同一模型的后台识图。若模型不同或后台未识图，前台从开始识图时单独计时。前台把描述写回当前回合的消息，后台随后写回时不会覆盖它。服务按模型分别缓存描述。
 
-### `MediaProcessor`（backend 子契约）
-
-一个 backend 声明它能处理哪些动作，并实现对应方法。按 cap 二选一或两者都实现：
-
-```ts
-export interface MediaProcessor {
-  name: string;                 // 唯一标识，建议 `<provider>:<modelOrKind>`
-  capabilities: MediaCapability[];
-  displayName?: string | TextRef; // UI 用
-  priority?: number;            // 音频未命中 audio.prefer 时数值大者优先，默认 0。识图按配置选模型
-  describe?(input: DescribeInput): Promise<DescribeResult>;    // vision
-  transcribe?(input: TranscribeInput): Promise<TranscribeResult>; // audio
-}
-```
-
 ### `MediaCapability`
 
 处理器按两种能力分工。
@@ -75,12 +58,7 @@ export interface MediaProcessor {
 
 ### 输入/输出类型
 
-- **`DescribeInput`**：`attachments`（按字节判过类型的图片 data URL，视频与动图由服务先抽成帧），加上 `basePrompt`（完整替换默认 base）/ `hint`（在 base+context 之后追加一条约束）/ `context`（对话上下文，processor 可拼进 prompt）/ `sessionId`（附件所在的会话，LLM processor 把它带进模型请求供记账；不在会话里识别时不填）/ `signal`（中止信号，LLM processor 把它带进模型请求，中止时识别随之停下）。
-  - `basePrompt` 与 `hint` 的语义严格分离：要换整段 prompt 用 `basePrompt`，只加一条要求用 `hint`。把整段 prompt 放入 `hint` 会与默认 base 冲突。
-- **`DescribeResult`**：`descriptions`（一次描述交回一段，单元素）。
-- **`TranscribeInput`**：单条 `attachment`，加上 `language?`（ISO 639-1）/ `context?`（仅对 LLM-as-audio 有意义，传统 Whisper 忽略）/ `sessionId?`（音频所在的会话，音频 LLM 把它带进模型请求供记账；不在会话里转写时不填）/ `signal`（中止信号，交给转写前的转码与转写，中止时转写随之停下）。
-- **`TranscribeResult`**：`text`。
-- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` 提供语境，`sessionId` 指定识图和记账的会话。本地视频在 `videoUrl` 传 `file://` 地址）、`TranscribeOptions`（`language`；`sessionId` 是音频所在的会话，转写按它记账；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
+- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` 提供语境，`sessionId` 指定识图和记账的会话。本地视频在 `videoUrl` 传 `file://` 地址）、`TranscribeOptions`（`language`；`sessionId` 是音频所在的会话，转写按它记账；音频处理器按 `audio.prefer` 选择，`transcribe_audio` 把调用所在的会话和中止信号交给处理器）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
 - **`TurnImages`**：`turnImages` 的结果，`{ wait?, note? }`。交原图时都不给；`wait` 为真是交给主模型的是识图模型写的描述、还没写回这条消息；`note` 是看不了时写给主模型的一行原因。没有图的都不给。
 - **`MediaProcessReport`**：`{ total, successCount, items[] }`，`successCount` 是拿到识别文字的附件数（只留引用的、直通的、没识别出来的不算），`items` 与 `msg.attachments` 等长，每条含 `{kind,cap?,processor?,description?,error?}`。
 
@@ -191,7 +169,7 @@ interface AttachmentScopeDeps {
 | 包 | 角色 |
 | --- | --- |
 | `@aalis/plugin-media` | 唯一的 `media` 服务提供者兼调度器。内置 LLM-as-Processor adapter，自动把所有在 `capabilities` 里声明了 vision/audio 的 LLM 包成 `MediaProcessor`（name 格式 `llm:${contextId}#${cap}`，cap 为 vision 或 audio），识图只用看图设置里选的那个模型的；同时把核心 `asr` 服务的每个 provider 桥接成 cap=`audio` 的 processor（name 格式 `asr:${contextId}`）。 |
-| `@aalis/plugin-asr-whisper-cpp` / `@aalis/plugin-asr-openai` | 不直接 provide `media`，而是 provide 核心 `asr` 服务（`subsystem='media'`）。media 会自动把它们纳入 audio 池。写一个音频 backend 时应优先写成 `asr` provider，而非 `MediaProcessor`，见 [§4](#_4-写一个-provider)。 |
+| `@aalis/plugin-asr-whisper-cpp` / `@aalis/plugin-asr-openai` | 不直接 provide `media`，而是 provide 核心 `asr` 服务（`subsystem='media'`）。media 会自动把它们纳入 audio 池。写一个音频 backend 就写成 `asr` provider，见 [§4](#_4-写一个-provider)。 |
 
 ### 典型消费点
 

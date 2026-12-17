@@ -2,9 +2,13 @@ import { Buffer } from 'node:buffer';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 import { type ChatModelRequest, type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import type { MediaCapability, MediaProcessor, TranscribeInput } from '../../packages/api-media/src/index.js';
+import type { MediaCapability } from '../../packages/api-media/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
-import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
+import {
+  type MediaProcessor,
+  scanLLMProcessors,
+  type TranscribeInput,
+} from '../../packages/plugin-media/src/llm-adapter.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -257,8 +261,8 @@ describe('LLM 识别在长度上限处停下', () => {
     const image = PNG_DATA_URL.replace(';base64', ';name=a.png;base64');
     const audio = WAV_DATA_URL.replace(';base64', ';name=a.wav;base64');
     expect(
-      (await processor('vision', 'stop').describe?.({ attachments: [{ kind: 'image', data: image }] }))?.descriptions,
-    ).toEqual(['半截描述']);
+      (await processor('vision', 'stop').describe?.({ attachments: [{ kind: 'image', data: image }] }))?.description,
+    ).toBe('半截描述');
     expect(
       (await processor('audio', 'stop').transcribe?.({ attachment: { kind: 'audio', data: audio }, signal }))?.text,
     ).toBe('半截描述');
@@ -272,7 +276,7 @@ describe('LLM 识别在长度上限处停下', () => {
     const r = await processor('vision', finishReason).describe?.({
       attachments: [{ kind: 'image', data: PNG_DATA_URL }],
     });
-    expect(r?.descriptions[0]).toBe(expected);
+    expect(r?.description).toBe(expected);
   });
 
   it.each([
@@ -296,7 +300,7 @@ describe('LLM 识别在长度上限处停下', () => {
       attachment: { kind: 'audio', data: WAV_DATA_URL },
       signal,
     });
-    expect(described?.descriptions[0]).toBe('');
+    expect(described?.description).toBe('');
     expect(transcribed?.text).toBe('');
     expect(info).toHaveBeenCalledWith(expect.stringContaining('raw=2字 trim=0字'));
     expect(warn).toHaveBeenCalledOnce();
@@ -395,8 +399,8 @@ it('识图一次请求交回一段描述：一张用单图提示词，多张合�
   );
   const processor = svc.listProcessors('vision')[0];
   const single = await processor.describe!({ attachments: [attachments[0]] });
-  expect(single.descriptions).toEqual(['窄图']);
-  expect((await processor.describe!({ attachments })).descriptions).toEqual(['窄图和宽图']);
+  expect(single.description).toBe('窄图');
+  expect((await processor.describe!({ attachments })).description).toBe('窄图和宽图');
   expect(chat.mock.calls.map(([req]) => req.messages[0])).toEqual(
     [[images[0]], images].map(images => ({
       role: 'user',

@@ -126,9 +126,8 @@ describe('message-archive：宿主通知归档', () => {
       seen.push(d as { archivedMessage: Message });
     });
 
-    const archived = await host.messageArchive.use.archiveIncoming(hostNoticeIncoming());
-    if (!archived) throw new Error('没落档');
-    const { message } = archived;
+    const message = await host.messageArchive.use.archiveIncoming(hostNoticeIncoming());
+    if (!message) throw new Error('没落档');
     expect(message).toMatchObject({ role: 'notice', kind: 'host-notice', content: HOST_BODY });
     expect(message.name).toBeUndefined();
     expect(message.metadata).toMatchObject({ hostNoticeKind: 'zz-report', source: 'zz-reporter' });
@@ -174,7 +173,7 @@ describe('message-archive：宿主通知归档', () => {
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ messageArchive });
     const facts = { tool: 'zz_tool', status: 'failed', exitCode: 2, durationMs: 1500 };
-    const archived = await host.messageArchive.use.archiveIncoming(
+    const message = await host.messageArchive.use.archiveIncoming(
       hostNoticeIncoming({
         source: 'bg:bg_1',
         people: undefined,
@@ -182,8 +181,7 @@ describe('message-archive：宿主通知归档', () => {
         hostNotice: { kind: 'background-task', id: 'bg_1', replyTo: 'zz-msg-1', facts },
       }),
     );
-    if (!archived) throw new Error('没落档');
-    const { message } = archived;
+    if (!message) throw new Error('没落档');
     const K = WellKnownMetadataKeys;
     expect(message.metadata).toEqual({
       [K.Platform]: 'onebot',
@@ -208,7 +206,7 @@ describe('message-archive：宿主通知归档', () => {
       source: 'onebot-request',
       text: onebotText('friendRequestWithComment', { user: '30001', comment: '长'.repeat(300) }),
     });
-    const text = request?.message.metadata?.[WellKnownMetadataKeys.Text] as TextRef | undefined;
+    const text = request?.metadata?.[WellKnownMetadataKeys.Text] as TextRef | undefined;
     expect(text?.params?.comment).toBe('长'.repeat(200));
     const platformNotice = await host.messageArchive.use.archiveNotice?.({
       sessionId: 'onebot:10000:group:20001',
@@ -222,8 +220,8 @@ describe('message-archive：宿主通知归档', () => {
     const notice = await host.messageArchive.use.archiveIncoming(
       hostNoticeIncoming({ hostNotice: { kind: 'zz-report', id: 'n-2', text: long } }),
     );
-    expect(notice?.message.metadata?.[WellKnownMetadataKeys.HostNoticeKind]).toBe('zz-report');
-    expect(notice?.message.metadata?.[WellKnownMetadataKeys.Text]).toBeUndefined();
+    expect(notice?.metadata?.[WellKnownMetadataKeys.HostNoticeKind]).toBe('zz-report');
+    expect(notice?.metadata?.[WellKnownMetadataKeys.Text]).toBeUndefined();
   });
 
   it('flow-control 禁言期吞掉宿主通知：影子归档写成 notice，不含不可信段', async () => {

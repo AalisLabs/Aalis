@@ -519,10 +519,10 @@ describe('群里一到就记的话补成最终的样子', () => {
     await archive.recordArrival(message);
     await clearHistory();
     const final = await archive.archiveIncoming({ ...message, triggerType: 'direct' });
-    expect(final?.message.timestamp).toBe(message.recordedAt);
+    expect(final?.timestamp).toBe(message.recordedAt);
     await vi.waitFor(() => expect(entries.map(entry => entry.timestamp)).toEqual([message.recordedAt]));
     await idle();
-    expect(archived).toEqual([final?.message]);
+    expect(archived).toEqual([final]);
     expect(embedded).toHaveLength(1);
   });
 });

@@ -7,7 +7,7 @@ import {
   type DescribeVideoOptions,
   type MediaService,
   sessionAttachmentsUri,
-  type TranscribeInput,
+  type TranscribeOptions,
 } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
@@ -312,7 +312,7 @@ function makeHarness(
       describeOptions.push({ sessionId });
       return '视频述';
     },
-    transcribe: async (_, { sessionId }: Partial<Pick<TranscribeInput, 'sessionId' | 'signal'>> = {}) => {
+    transcribe: async (_, { sessionId }: TranscribeOptions = {}) => {
       describeOptions.push({ sessionId });
       return '转写';
     },
@@ -374,6 +374,7 @@ function makeHarness(
     forwardCfg,
     attachmentMaxBytes: 20 * 1024 * 1024,
     signal: new AbortController().signal,
+    fileUrl: async () => '',
     sendAction: async (_state, action) => {
       if (action !== 'get_forward_msg') throw new Error(`意外 action: ${action}`);
       return { messages: opts.nodes ?? HARNESS_NODES };

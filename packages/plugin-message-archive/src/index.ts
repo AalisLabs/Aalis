@@ -3,7 +3,7 @@ import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { media, settleBy } from '@aalis/api-media';
 import { type MemoryService, memory, readRecent, storedMessage } from '@aalis/api-memory';
-import type { ArchiveIncomingResult, ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
+import type { ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
 import { messageArchive, outboundAddress, speakerOf, unaddressedText } from '@aalis/api-message-archive';
 import { sessionManager } from '@aalis/api-session-manager';
 import { isWebUrl, storageRootOf } from '@aalis/api-storage';
@@ -696,7 +696,7 @@ function createArchiveService(
       if (incoming.attachments?.length && media.present) void media.use.processMessage(incoming).catch(() => {});
     },
 
-    async archiveIncoming(incoming: IncomingMessage, turn?: ArchiveTurn): Promise<ArchiveIncomingResult | undefined> {
+    async archiveIncoming(incoming: IncomingMessage, turn?: ArchiveTurn): Promise<Message | undefined> {
       // 空闲开话题的提示是写给模型的话，不是谁的发言，也不是要留档的事件：不落档、不发 inbound:message:archived
       if (incoming.triggerType === 'idle') return undefined;
       const recognized = recognition(incoming);
@@ -722,7 +722,7 @@ function createArchiveService(
             ),
         );
       } else announceIncoming(working, message);
-      return { message };
+      return message;
     },
 
     async archiveNotice(opts: ArchiveNoticeOptions): Promise<Message | null> {

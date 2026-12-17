@@ -68,7 +68,7 @@ export interface ForwardConfig {
 }
 
 /**
- * 展开器要用到的能力。逐项传入而非整包转交：这里只碰日志、四个服务的选择层与 storage、网络服务的业务句柄，
+ * 展开器要用到的能力。逐项传入而非整包转交：这里只碰日志、五个服务的选择层与 storage、网络服务的业务句柄，
  * 每次调用都打到当时选中的那一家（展开发生在消息到达时，提供者可能已换人）。
  */
 interface ForwardExpanderDeps<TState> {
@@ -94,8 +94,8 @@ interface ForwardExpanderDeps<TState> {
   attachmentMaxBytes: number;
   /** 本插件这次激活的中止信号：停用、停机时转发内媒体的下载、转码、识别与摘要的模型调用随之停下 */
   signal: AbortSignal;
-  /** 实现端支持按文件号下载时，用收件会话换取地址。 */
-  fileUrl?: (state: TState, sessionId: string, fileId: string) => Promise<string>;
+  /** 没有网址的文件节点按文件号换下载地址，用收件会话换。 */
+  fileUrl: (state: TState, sessionId: string, fileId: string) => Promise<string>;
   /** 调用 OneBot action 的回调（已绑定到具体的连接状态） */
   sendAction: (state: TState, action: string, params: Record<string, unknown>) => Promise<unknown>;
 }
@@ -440,7 +440,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     // 全身 try：任何单点异常（含服务解析）都只降级本项为原始 src，绝不让整批 Promise.all 崩掉
     const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string | null> => {
       try {
-        const src = task.src || (await deps.fileUrl?.(state, sessionId, task.fileId!));
+        const src = task.src || (await deps.fileUrl(state, sessionId, task.fileId!));
         if (!src) return null;
         const proc = processService.use;
         const local = await cacheOneAttachment(

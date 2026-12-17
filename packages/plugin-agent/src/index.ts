@@ -2402,7 +2402,7 @@ class DefaultAgent implements AgentService {
     turn?: { turnId: string; entry: 'opened' | 'joined' },
   ): Promise<Message | undefined> {
     try {
-      return (await this.caps.messageArchive.use.archiveIncoming(message, turn))?.message;
+      return await this.caps.messageArchive.use.archiveIncoming(message, turn);
     } catch (err) {
       this.logger.warn('归档用户消息失败:', err);
       return undefined;

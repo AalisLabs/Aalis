@@ -1,25 +1,91 @@
 // ============================================================
-// llm-adapter.ts — 把声明了 vision/audio 能力的 LLM 自动包装为 MediaProcessor
+// llm-adapter.ts — 处理器（MediaProcessor 与它的输入输出），与把声明了 vision/audio 能力的 LLM 自动包装为 MediaProcessor
 // ============================================================
 
 import { Buffer } from 'node:buffer';
 import type { ChatResponse, LLMModel } from '@aalis/api-llm';
 import { LLMCapabilities } from '@aalis/api-llm';
-import type {
-  DescribeInput,
-  DescribeResult,
-  MediaCapability,
-  MediaProcessor,
-  TranscribeInput,
-  TranscribeResult,
-} from '@aalis/api-media';
+import type { MediaCapability } from '@aalis/api-media';
 import type { Logger, ProviderEntry, ServiceSelection } from '@aalis/core';
-import { asText, toSource } from '@aalis/schema-i18n';
-import type { Message } from '@aalis/schema-message';
+import { asText, type TextRef, toSource } from '@aalis/schema-i18n';
+import type { Message, MessageAttachment } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
 import { materializeAttachment, transcodeAudioToWav } from './ffmpeg.js';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
+
+/** Processor 的处理动作语义。一个 backend 可同时声明多种 cap。 */
+export interface MediaProcessor {
+  /** 唯一标识，建议 `<provider>:<modelOrKind>` 形式 */
+  name: string;
+  /** 可处理的能力集 */
+  capabilities: MediaCapability[];
+  /** 显示名（UI 用）：可以是文字对象（@aalis/schema-i18n），出口按读者语言渲染 */
+  displayName?: string | TextRef;
+  /** 音频未命中 prefer 时数值大者优先，默认 0。识图按配置的模型条目选择 */
+  priority?: number;
+  /** 图片描述（含视频帧，用于 vision） */
+  describe?(input: DescribeInput): Promise<DescribeResult>;
+  /**
+   * 音频→文本（用于 audio cap）。返回的 text 应能让下游 LLM
+   * “听懂”该音频：语音输原文转写；音乐/环境音输描述；听不清也要说出听到什么。
+   */
+  transcribe?(input: TranscribeInput): Promise<TranscribeResult>;
+}
+
+export interface DescribeInput {
+  /** 待描述的图片：按字节判过类型的 data URL（视频与动图由调用方先抽成帧） */
+  attachments: MessageAttachment[];
+  /**
+   * 主提示词覆盖（可选）：调用方决定本次 describe 用哪段 prompt 时，
+   * 应该传 basePrompt 而非 hint —— adapter 会用 basePrompt 完全替换默认 base，
+   * 不会让默认 prompt 和调用方 prompt 同时存在产生指令冲突。
+   * 未指定时，只交一张图用 vision.prompt 或内置单图模板。
+   * 合并多张图依次取 vision.batchPrompt、vision.prompt、内置多图模板。
+   */
+  basePrompt?: string;
+  /**
+   * 追加约束提示（可选）：在 base prompt 与 context 之后追加，
+   * 语义是"再加一条要求"，例如 "请重点描述左上角"。
+   * ⚠️ 不要把另一段完整 prompt 放入 hint，会与 base 冲突；那种场景请用 basePrompt。
+   */
+  hint?: string;
+  /**
+   * 对话上下文文本（可选）：提供者从近期聊天历史构建，
+   * processor 可拼接到 prompt 里让 LLM 能联系上下文理解附件。
+   */
+  context?: string;
+  /** 附件所在的会话：识别的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里识别时不填 */
+  sessionId?: string;
+  /** 中止信号：交给识别的模型调用（ChatModelRequest.signal），中止时识别随之停下 */
+  signal?: AbortSignal;
+}
+
+export interface DescribeResult {
+  /** 一次描述交回一段 */
+  description: string;
+}
+
+export interface TranscribeInput {
+  /** 单条音频 attachment */
+  attachment: MessageAttachment;
+  /** 期望语种（ISO 639-1，如 'zh' / 'en'）；不填由 backend 自检 */
+  language?: string;
+  /**
+   * 对话上下文文本（可选）：仅当 backend 为 LLM-as-audio（如 gemma4:e4b）时有意义；
+   * 传统 Whisper 类 ASR 端点会忽略。
+   */
+  context?: string;
+  /** 音频所在的会话：转写的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里转写时不填 */
+  sessionId?: string;
+  /** 中止信号：交给转写前的转码与转写（模型调用或 asr 的转写），中止时转写随之停下 */
+  signal: AbortSignal;
+}
+
+export interface TranscribeResult {
+  /** 完整文本 */
+  text: string;
+}
 
 /** 包装 LLM 为 processor 用到的能力：枚举 LLM entry 的 llm，以及识别过程的 logger */
 export interface AdapterCaps {
@@ -267,7 +333,7 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}`,
         );
       }
-      return { descriptions: [text] };
+      return { description: text };
     };
   } else {
     proc.transcribe = async (input: TranscribeInput): Promise<TranscribeResult> => {

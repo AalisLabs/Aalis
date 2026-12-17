@@ -66,7 +66,7 @@ describe('存档的时钟', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now);
     await archive.saveMessage(ROOM, { role: 'assistant', content: '晚', timestamp: now + 100 });
     const incoming = await archive.archiveIncoming({ sessionId: ROOM, platform: 'onebot', userId: '1', content: '甲' });
-    expect(incoming?.message.timestamp).toBe(now + 101);
+    expect(incoming?.timestamp).toBe(now + 101);
     expect((await history()).map(m => [m.content, m.timestamp])).toEqual([
       ['晚', now + 100],
       [expect.stringContaining('甲'), now + 101],

@@ -188,6 +188,7 @@ describe('QQ 转发摘要', () => {
       forwardCfg: CFG,
       attachmentMaxBytes: 1024,
       signal: new AbortController().signal,
+      fileUrl: async () => '',
       sendAction: async () => ({ messages: [node('hello')] }),
     });
     const expand = async (id: string) =>

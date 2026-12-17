@@ -1,20 +1,19 @@
 // ============================================================
 // @aalis/api-media — 多模态媒体识别契约
 //
-// Aalis 把"媒体 → 文本"的处理路径抽象为 MediaProcessor。
-// media 服务的提供者既是该契约的调度器，也是 LLM 服务的内置 adapter
+// media 服务把"媒体 → 文本"的识别交给提供者内部的处理器：提供者既是调度器，也是 LLM 服务的内置 adapter
 // （任意声明了 vision / audio 能力的 LLM 都自动包成对应 processor）。
 // 音频后端（如 whisper.cpp / 云 ASR）走 asr 服务（@aalis/api-asr），由提供者包成音频 processor。
 // 识图只用配置里选的模型（前台的识图模型、后台的后台识图模型），能不能看图只看模型服务登记的能力标记。
 // 另导出会话附件的约定与服务契约（session-attachments.ts：会话收发与产生的附件存在哪、什么格式，经手它们的服务）与附件判据
 // （scope.ts：一次调用能取哪些会话附件，发附件、看图、取文件的工具、回复里的媒体标记与界面下载句柄共用）。
 //
-// 依赖：@aalis/core、@aalis/schema-message、@aalis/api-session-manager 与 @aalis/api-storage（判据用的纯函数）。
+// 依赖：@aalis/core、@aalis/schema-message、@aalis/api-events（事件表的增强）、@aalis/api-session-manager、@aalis/api-storage 与
+// @aalis/api-reach（后三个是判据用的纯函数）。
 // ============================================================
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService } from '@aalis/core';
-import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, MessageAttachment } from '@aalis/schema-message';
 
 /** 取出内联 data URL 的 base64 正文。允许 MIME 参数，data:/ 开头的存储地址不算。 */
@@ -30,82 +29,9 @@ export type MediaCapability =
    * 音频→文本。同一个能力同时覆盖：
    * - 语音转写（whisper / LLM-as-ASR）
    * - 音乐/环境音/旋律描述（需 audio-LLM）
-   * processor 在其 transcribe() 中返回适合该音频的文本表示。
+   * 转写时交回适合该音频的文本表示。
    */
   | 'audio';
-
-/** Processor 的处理动作语义。一个 backend 可同时声明多种 cap。 */
-export interface MediaProcessor {
-  /** 唯一标识，建议 `<provider>:<modelOrKind>` 形式 */
-  name: string;
-  /** 可处理的能力集 */
-  capabilities: MediaCapability[];
-  /** 显示名（UI 用）：可以是文字对象（@aalis/schema-i18n），出口按读者语言渲染 */
-  displayName?: string | TextRef;
-  /** 音频未命中 prefer 时数值大者优先，默认 0。识图按配置的模型条目选择 */
-  priority?: number;
-  /** 图片描述（含视频帧，用于 vision） */
-  describe?(input: DescribeInput): Promise<DescribeResult>;
-  /**
-   * 音频→文本（用于 audio cap）。返回的 text 应能让下游 LLM
-   * “听懂”该音频：语音输原文转写；音乐/环境音输描述；听不清也要说出听到什么。
-   */
-  transcribe?(input: TranscribeInput): Promise<TranscribeResult>;
-}
-
-export interface DescribeInput {
-  /** 待描述的图片：按字节判过类型的 data URL（视频与动图由调用方先抽成帧） */
-  attachments: MessageAttachment[];
-  /**
-   * 主提示词覆盖（可选）：调用方决定本次 describe 用哪段 prompt 时，
-   * 应该传 basePrompt 而非 hint —— adapter 会用 basePrompt 完全替换默认 base，
-   * 不会让默认 prompt 和调用方 prompt 同时存在产生指令冲突。
-   * 未指定时，只交一张图用 vision.prompt 或内置单图模板。
-   * 合并多张图依次取 vision.batchPrompt、vision.prompt、内置多图模板。
-   */
-  basePrompt?: string;
-  /**
-   * 追加约束提示（可选）：在 base prompt 与 context 之后追加，
-   * 语义是"再加一条要求"，例如 "请重点描述左上角"。
-   * ⚠️ 不要把另一段完整 prompt 放入 hint，会与 base 冲突；那种场景请用 basePrompt。
-   */
-  hint?: string;
-  /**
-   * 对话上下文文本（可选）：提供者从近期聊天历史构建，
-   * processor 可拼接到 prompt 里让 LLM 能联系上下文理解附件。
-   */
-  context?: string;
-  /** 附件所在的会话：识别的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里识别时不填 */
-  sessionId?: string;
-  /** 中止信号：交给识别的模型调用（ChatModelRequest.signal），中止时识别随之停下 */
-  signal?: AbortSignal;
-}
-
-export interface DescribeResult {
-  /** 一次描述交回一段：单元素 */
-  descriptions: string[];
-}
-
-export interface TranscribeInput {
-  /** 单条音频 attachment */
-  attachment: MessageAttachment;
-  /** 期望语种（ISO 639-1，如 'zh' / 'en'）；不填由 backend 自检 */
-  language?: string;
-  /**
-   * 对话上下文文本（可选）：仅当 backend 为 LLM-as-audio（如 gemma4:e4b）时有意义；
-   * 传统 Whisper 类 ASR 端点会忽略。
-   */
-  context?: string;
-  /** 音频所在的会话：转写的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里转写时不填 */
-  sessionId?: string;
-  /** 中止信号：交给转写前的转码与转写（模型调用或 asr 的转写），中止时转写随之停下 */
-  signal: AbortSignal;
-}
-
-export interface TranscribeResult {
-  /** 完整文本 */
-  text: string;
-}
 
 // ----- 服务接口 -----
 
@@ -205,13 +131,13 @@ export interface DescribeImageOptions {
    */
   detailLevel?: 'auto' | 'casual' | 'detailed' | 'professional';
   /**
-   * 图片所在的会话：识别的模型调用按它记账（同 {@link DescribeInput.sessionId}），看图方式与识图模型按它的设置取；不在会话里识别
+   * 图片所在的会话：识别的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId），看图方式与识图模型按它的设置取；不在会话里识别
    * 时不填（取全局层）
    */
   sessionId?: string;
   /** 后台识别（不是她要回的这一轮要看的，如转发里的图、她发出的图补描述）：用后台识图模型，见 {@link MediaService.describeImage} */
   background?: boolean;
-  /** 中止信号：网址来源的下载随之停下，并经 {@link DescribeInput.signal} 交给识别的模型调用（如 analyze_image 传执行器给这次调用的信号） */
+  /** 中止信号：网址来源的下载随之停下，并交给识别的模型调用（如 analyze_image 传执行器给这次调用的信号） */
   signal?: AbortSignal;
 }
 
@@ -246,7 +172,7 @@ export interface TurnImages {
 
 export interface TranscribeOptions {
   language?: string;
-  /** 音频所在的会话：转写的模型调用按它记账（同 {@link TranscribeInput.sessionId}）；不在会话里转写时不填 */
+  /** 音频所在的会话：转写的模型调用按它记账（api-llm 的 ChatModelRequest.sessionId）；不在会话里转写时不填 */
   sessionId?: string;
   /** 中止信号：调用方不再要结果时下载、转码与转写随之停下 */
   signal?: AbortSignal;

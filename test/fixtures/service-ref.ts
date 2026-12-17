@@ -3,13 +3,10 @@ import type { ASRService } from '../../packages/api-asr/src/index.js';
 
 import type { Events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, LLMModel, ModelRef } from '../../packages/api-llm/src/index.js';
-import {
-  type SessionAttachmentsService,
-  sessionAttachmentsUri,
-  type TranscribeInput,
-} from '../../packages/api-media/src/index.js';
+import { type SessionAttachmentsService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
+import type { TranscribeInput } from '../../packages/plugin-media/src/llm-adapter.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { detectMediaFormat } from '../../packages/util-file-signature/src/index.js';

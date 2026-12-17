@@ -176,9 +176,9 @@ it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说�
   expect((await history())[0].content).toBe(manual);
   if (when === '定稿前') {
     const result = await archive.archiveIncoming({ ...msg, triggerType: 'direct' });
-    expect(result?.message.content).toBe(manual);
-    expect(result?.message.metadata?.arrived).toBeUndefined();
-    expect(result?.message.metadata?.triggerType).toBe('direct');
+    expect(result?.content).toBe(manual);
+    expect(result?.metadata?.arrived).toBeUndefined();
+    expect(result?.metadata?.triggerType).toBe('direct');
   }
   gate.resolve('自动$&');
   await tick();
@@ -235,7 +235,7 @@ it('定稿前已识别且清单被改写，存档保留人工描述并补上其�
   ];
   await host.memory.use.replaceMessageAt('s', row.timestamp!, row.content!, { ...row.metadata, attachments });
   const result = await host.messageArchive.use.archiveIncoming(msg);
-  expect(result?.message.metadata?.attachments).toEqual(attachments);
+  expect(result?.metadata?.attachments).toEqual(attachments);
   await tick();
   const [after] = await history();
   expect(after.metadata?.attachments).toEqual([
@@ -252,8 +252,8 @@ it('定稿前已移除的清单和图片占位不随识别结果恢复', async (
   await host.messageArchive.use.recordArrival(msg);
   await host.memory.use.replaceMessageAt('s', msg.recordedAt!, '只留原话', {});
   const result = await host.messageArchive.use.archiveIncoming(msg);
-  expect(result?.message.content).toBe('只留原话');
-  expect(result?.message.metadata).not.toHaveProperty('attachments');
+  expect(result?.content).toBe('只留原话');
+  expect(result?.metadata).not.toHaveProperty('attachments');
   await tick();
   const [row] = await history();
   expect(row.content).toBe('只留原话');
