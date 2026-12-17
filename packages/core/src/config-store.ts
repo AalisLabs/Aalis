@@ -244,46 +244,45 @@ export function createConfigStore(
    * 一次保存。开始时把密钥与文档各定格一份，先写密钥再写文档：文档里的引用落盘时，它指向的键已经在盘上。
    * 写密钥途中文档按文件换下的（见 watch），定格的两份里的改动都已作废：values 已退回写之前盘上的那一份，刚写成的密钥文件
    * 却带着作废的值。照换下之后的再定格、再写一遍，直到有一遍途中没被换下：盘上的密钥与内存里是同一份，写出去的是换下之后的文档。
-   * 写文档途中被换下的同样再写一遍：盘上的文档、`fileDoc` 与内存里是同一份（写与读交错时分不出盘上最后是哪一份）
+   * 写文档途中被换下的从定格重来：盘上的文档、`fileDoc` 与内存里是同一份（写与读交错时分不出盘上最后是哪一份）；换下之后
+   * 又提交的密钥（同步把手写的明文移进密钥存储）照样先于引用它的文档写出去
    */
   const persistOnce = async (notes: ConfigNotes): Promise<Persisted> => {
     const secretProvider = secrets?.provider;
     // 配置不落盘的宿主没有盘上的那一份，孤儿键按这一份判
-    let written = intoDocument(config);
-    if (pending.size > 0 && secretProvider?.save) {
-      // 主配置这次会拒写时先抛，密钥文件也不写：否则这次提交只落盘一半，原处引用的键已换成新值、主配置还是旧的。
-      // 问过之后、写完密钥文件之前主配置文件又被别的进程改了的窗口消除不了，那时照旧只写成密钥文件
-      provider?.assertSavable?.();
-      for (;;) {
-        const epoch = replaced;
-        // 写盘途中可能有新的提交：写成后只清掉这次写出去、之后没再改过的
-        const flushing = new Map(pending);
-        const writing = new Map(values);
-        try {
-          await secretProvider.save(Object.fromEntries(writing));
-        } catch (err) {
-          if (isConfigSaveRefused(err)) secretsRefused = true;
-          throw err;
+    let written: ConfigDocument;
+    for (;;) {
+      let epoch = replaced;
+      written = intoDocument(config);
+      if (pending.size > 0 && secretProvider?.save) {
+        // 主配置这次会拒写时先抛，密钥文件也不写：否则这次提交只落盘一半，原处引用的键已换成新值、主配置还是旧的。
+        // 问过之后、写完密钥文件之前主配置文件又被别的进程改了的窗口消除不了，那时照旧只写成密钥文件
+        provider?.assertSavable?.();
+        for (;;) {
+          // 写盘途中可能有新的提交：写成后只清掉这次写出去、之后没再改过的
+          const flushing = new Map(pending);
+          const writing = new Map(values);
+          try {
+            await secretProvider.save(Object.fromEntries(writing));
+          } catch (err) {
+            if (isConfigSaveRefused(err)) secretsRefused = true;
+            throw err;
+          }
+          fileSecrets = writing;
+          // 写成了：盘上已是内存里的内容，不必再按文件核对（文件被原样改回后保存就会走到这里）
+          secretsRefused = false;
+          for (const [key, value] of flushing) if (pending.get(key) === value) pending.delete(key);
+          if (replaced === epoch) break;
+          epoch = replaced;
+          written = intoDocument(config);
         }
-        fileSecrets = writing;
-        // 写成了：盘上已是内存里的内容，不必再按文件核对（文件被原样改回后保存就会走到这里）
-        secretsRefused = false;
-        for (const [key, value] of flushing) if (pending.get(key) === value) pending.delete(key);
-        if (replaced === epoch) break;
-        written = intoDocument(config);
       }
+      if (!provider?.save) break;
+      await provider.save(written, notes);
+      fileDoc = written;
+      if (replaced === epoch) break;
     }
-    if (provider?.save) {
-      // 写主配置途中文档按文件换下的同上：刚写出去的是换下之前的那一份，照换下之后的再写一遍，直到有一遍途中没被换下
-      for (;;) {
-        const epoch = replaced;
-        await provider.save(written, notes);
-        fileDoc = written;
-        if (replaced === epoch) break;
-        written = intoDocument(config);
-      }
-      writtenNotes = JSON.stringify(notes);
-    }
+    if (provider?.save) writtenNotes = JSON.stringify(notes);
     // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
     // 不让保存报错，删掉的键放回去，下次保存再删；原因随兑现值交给调用方记
     let orphansKept: Persisted['orphansKept'];

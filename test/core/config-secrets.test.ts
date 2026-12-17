@@ -1199,6 +1199,39 @@ describe('保存一个接一个做', () => {
     expect(w.store.getPluginConfig('p')).toEqual({ v: 3 });
   });
 
+  /** 写主配置挂着时文件换下文档，回调里（热重载的同步）把手写的明文移进密钥存储、文档里换成引用；交回那次保存与放行 */
+  function replacedWhileSavingConfig() {
+    const w = world({ plugins: { p: { v: 1 } } });
+    w.store.watch(() => {
+      w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+      w.store.setPluginConfig('p', REF('a'));
+    });
+    const gate = deferred();
+    w.hold.config = gate.promise;
+    w.store.setPluginConfig('p', { v: 2 });
+    const saving = w.store.persist(NO_NOTES);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { key: 'a-PLACEHOLDER' } } });
+    return { w, saving, release: gate.resolve };
+  }
+
+  it('写主配置途中文档按文件换下、换下之后又提交了密钥：再写的那一遍先写密钥、后写主配置，引用落盘时键已在盘上', async () => {
+    const { w, saving, release } = replacedWhileSavingConfig();
+    release();
+    await saving;
+    expect(w.order).toEqual(['config', 'secrets', 'config']);
+    expect(w.savedSecrets).toEqual([{ a: 'a-PLACEHOLDER' }]);
+    expect(w.savedConfigs.map(doc => doc.plugins.p)).toEqual([{ v: 2 }, REF('a')]);
+  });
+
+  it('同上，再写的那一遍写密钥失败：保存失败，主配置不再写，盘上的主配置不引用没写成的键', async () => {
+    const { w, saving, release } = replacedWhileSavingConfig();
+    w.failSecretsSave.times = 1;
+    w.failSecretsSave.refused = false;
+    release();
+    await expect(saving).rejects.toThrow('写盘失败');
+    expect(w.savedConfigs.map(doc => doc.plugins.p)).toEqual([{ v: 2 }]);
+  });
+
   it('上一次落定之后发起的保存当场开始：发起之后才做的改动不在这次写出去的文档里', async () => {
     const w = world({ plugins: {} });
     w.store.setPluginConfig('p', { v: 1 });
