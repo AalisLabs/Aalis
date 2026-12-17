@@ -378,12 +378,14 @@ async function run(caps: Caps): Promise<void> {
     try {
       await turn.run(next);
     } finally {
-      approval.turnEnded(data.turnId);
       turn.end();
       sessionChanged(sessionId);
     }
   });
   hooks.use.middleware('agent:turn:after', async (data, next) => {
+    // 审批的回合结束放在这里：服务重载前开始的一轮，开轮时的链里没有本实例的中间件，结束时的这条链里有。调过模型的每一轮都发它
+    // （被停下、出错的也发）；不发它的一轮（开轮时被拦下，或调模型之前就出错）没有调工具，也就没有审批
+    approval.turnEnded(data.turnId);
     // 这一轮在服务重载前开始，当前实例没有它的实时条目。
     if (!timeline.outcome(data.turnId, data.outcome)) timeline.resync(data.sessionId);
     await next();

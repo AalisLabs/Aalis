@@ -69,7 +69,7 @@ HTTP 与 WebSocket 同一个监听，经网络服务的 `serve` 开（见 [netwo
 
 ## 认证 / 访问 token
 
-WebUI 使用单个访问 token + HttpOnly cookie 认证。HTTP 请求与 WebSocket 升级请求的登录判定相同：将 cookie 中的 token 与本进程的 token 做定时安全比较（两边先取 SHA-256 摘要再逐字节比，耗时与 token 的内容和长度都无关），没有"一次性"语义——**同一进程内任意多个用户/浏览器都可以反复用同一个 token 登录**。`?token=` 与登录接口的比较方式相同。
+WebUI 使用单个访问 token + HttpOnly cookie 认证。HTTP 请求与 WebSocket 升级请求的登录判定相同：Cookie 头里登录 cookie（见下文「Cookie」）的每一项都与本进程的 token 做定时安全比较（两边先取 SHA-256 摘要再逐字节比，耗时与 token 的内容和长度都无关），有一项相等就算已登录，没有"一次性"语义——**同一进程内任意多个用户/浏览器都可以反复用同一个 token 登录**。`?token=` 与登录接口的比较方式相同。
 
 ### tokenMode 三种模式
 
@@ -164,6 +164,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 - 名称：`<应用名>_webui_token_<端口>`，应用名取 host-paths 的 `name`（宿主不提供时是 `aalis`），端口是实际监听的（配成 0 时是系统挑的那个）。cookie 不分端口，名字里并进端口，同一台机器上的实例只要应用名或端口有一样不同，登录就互不顶掉。改了端口（含配成 0 时重载挑到另一个）之后，原先的 cookie 不再认，要重新登录一次
 - 属性：`HttpOnly; SameSite=Strict; Path=/; Max-Age=30d`
+- 同名的几项都比：同一主机别的端口上的网页能用脚本种下同名而路径更长的 cookie（cookie 不分端口，`HttpOnly` 只挡同名同路径的覆盖），浏览器把路径长的排在前面。请求头里这个名字有几项时逐项比，有一项是当前 token 就算已登录，解不开的那项跳过：种下的那一项挡不住带着登录 cookie 的请求。
 - 跨站的请求不认：`Sec-Fetch-Site` 为 `cross-site` 的请求与 WebSocket 升级带着它也按没登录处理（回 401）。`SameSite=Strict` 本就不让它随跨站请求发出，WebKit 上插件前端的框架（不透明来源）发往宿主的请求却照样带着；`same-site`、`same-origin`、`none` 与不带这个头的照常认。
 - tokenMode=ephemeral 时每次激活换新口令（进程重启、插件重载都算），原先的 cookie 随之失效。
 

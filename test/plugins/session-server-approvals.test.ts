@@ -223,7 +223,7 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
     return read();
   };
   let turnSeq = 0;
-  /** 开一轮一直不结束，end 收尾；tool 发这一轮的工具调用事件 */
+  /** 开一轮一直不结束，end 收尾（与 agent 一样，在开轮的默认动作里发 agent:turn:after）；tool 发这一轮的工具调用事件 */
   const openTurn = (sessionId: string) => {
     const turnId = `turn-${++turnSeq}`;
     const message = { content: '<提问>', sessionId, ...OWNER };
@@ -231,7 +231,16 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
     const ended = host.hooks.use.run(
       'agent:turn:before',
       { turnId, sessionId: message.sessionId, inputs: [{ message }] },
-      () => release.promise,
+      async () => {
+        await release.promise;
+        await host.hooks.use.run('agent:turn:after', {
+          inputs: [{ message }],
+          reply: '',
+          outcome: 'replied',
+          sessionId,
+          turnId,
+        });
+      },
     );
     const tool = (phase: 'start' | 'end', callId: string, args: Record<string, unknown>, result?: string) =>
       host.events.use.emit('tool:execute', {
@@ -943,6 +952,21 @@ describe('结算', () => {
     await flush();
     expect(r.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
     expect(other.outcome).toBeUndefined();
+  });
+
+  it('会话服务重载之前开始的一轮：结束时它在接手的实例上还没结的审批同样按 cancelled 结算', async () => {
+    const { app, mine, connect, request, flush, openTurn, toggle } = await setup();
+    const turn = openTurn(mine);
+    await toggle(sessionServerPlugin.name, false);
+    await toggle(sessionServerPlugin.name, true);
+    await pluginsSettled(app);
+    await connect();
+    const r = request(mine, { turnId: turn.turnId });
+    await flush();
+    expect(r.outcome).toBeUndefined();
+    await turn.end();
+    await flush();
+    expect(r.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
   });
 
   it('审批面的推送回调抛错：只影响它自己；本条照常结算、审计成对，同会话下一张照常推出、等满时限照常结算', async () => {
@@ -1717,6 +1741,24 @@ describe('这一轮都批：同一回合里同一条登记之后的调用不再�
     const { mine, connect, request, flush, openTurn } = await setup();
     const c = await connect();
     const turn = openTurn(mine);
+    request(mine, { turnId: turn.turnId });
+    await flush();
+    await approveTurn(c, pushed(c)[0]);
+    await flush();
+    await turn.end();
+    const late = request(mine, { turnId: turn.turnId });
+    await flush();
+    expect(late.outcome).toBeUndefined();
+    expect(pushed(c)).toHaveLength(2);
+  });
+
+  it('会话服务重载之前开始的一轮：在接手的实例上点的，这一轮结束之后同样不再算', async () => {
+    const { app, mine, connect, request, flush, openTurn, toggle } = await setup();
+    const turn = openTurn(mine);
+    await toggle(sessionServerPlugin.name, false);
+    await toggle(sessionServerPlugin.name, true);
+    await pluginsSettled(app);
+    const c = await connect();
     request(mine, { turnId: turn.turnId });
     await flush();
     await approveTurn(c, pushed(c)[0]);

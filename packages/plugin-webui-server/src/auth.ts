@@ -42,21 +42,22 @@ function navigatedFromOtherSite(req: Pick<IncomingMessage, 'headers'>): boolean 
   return site === 'cross-site' || site === 'same-site';
 }
 
-function parseCookieValue(header: string | undefined, name: string): string | undefined {
-  if (!header) return undefined;
-  for (const pair of header.split(';')) {
+/**
+ * Cookie 头里叫这个名字的每一项的值，解不开的跳过。同名的可以有几项：同一主机别的端口上的网页能种下同名、路径更长的，浏览器
+ * 把它排在前面（RFC 6265 §5.4），不能只认第一项
+ */
+function cookieValues(header: string | undefined, name: string): string[] {
+  const values: string[] = [];
+  for (const pair of header?.split(';') ?? []) {
     const eq = pair.indexOf('=');
-    if (eq < 0) continue;
-    const k = pair.slice(0, eq).trim();
-    if (k === name) {
-      try {
-        return decodeURIComponent(pair.slice(eq + 1).trim());
-      } catch {
-        return undefined;
-      }
+    if (eq < 0 || pair.slice(0, eq).trim() !== name) continue;
+    try {
+      values.push(decodeURIComponent(pair.slice(eq + 1).trim()));
+    } catch {
+      // 解不开的不是本服务设的
     }
   }
-  return undefined;
+  return values;
 }
 
 function buildSetCookie(name: string, value: string, maxAgeSec: number): string {
@@ -241,14 +242,13 @@ export function createAuthSystem(
   }
 
   /**
-   * 带着认当前 token 的 cookie，且请求不是跨站的。cookie 是 SameSite=Strict，本不随跨站请求发出，但 WebKit 上不透明来源的
-   * 插件前端框架发往宿主的请求照样带着它（Sec-Fetch-Site 为 cross-site）：这里按这个头兑现 cookie 的属性。
+   * 带着认当前 token 的 cookie（同名的几项里有一项就算），且请求不是跨站的。cookie 是 SameSite=Strict，本不随跨站请求发出，
+   * 但 WebKit 上不透明来源的插件前端框架发往宿主的请求照样带着它（Sec-Fetch-Site 为 cross-site）：这里按这个头兑现 cookie 的属性。
    * HTTP 请求与 WebSocket 升级都经这里判
    */
   function authed(req: Pick<IncomingMessage, 'headers'>): boolean {
     if (req.headers['sec-fetch-site'] === 'cross-site') return false;
-    const cookieToken = parseCookieValue(req.headers.cookie, tokenCookie());
-    return !!cookieToken && tokenEquals(cookieToken, token);
+    return cookieValues(req.headers.cookie, tokenCookie()).some(value => tokenEquals(value, token));
   }
 
   function grant(res: express.Response): void {

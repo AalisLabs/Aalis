@@ -56,6 +56,8 @@ import { t } from './texts.js';
 
 /** 读范围与自动带进来的会话里代表全部「平台:类型」的那一项（含以后才接上的平台与类型） */
 const ALL_SCOPES = '*';
+/** owner 的面（没有聊天窗口、带创建来源的会话）在「平台:类型」里的类型：判范围的键与范围的可选项用同一个 */
+const SURFACE_TYPE = 'private';
 /** 两项的可选项来源：读范围只列多方的类型（一对一窗口与 owner 的面只有同一个场所的在范围内，勾不勾不改结果），自动带进来的列全部类型 */
 const MULTI_PARTY_TYPES_SOURCE = 'session-types-multi-party';
 const SESSION_TYPES_SOURCE = 'session-types';
@@ -912,9 +914,9 @@ class SessionManager implements SessionManagerService {
     if (current && current === root) return here;
     const to = platformOf(root);
     if (!current || !root || from === undefined || to === undefined) return { ok: false, reason: ACCESS_UNKNOWN };
-    // 没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）类型按 private
+    // 没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）类型按 SURFACE_TYPE
     const chat = root.originChat;
-    return this.judge(currentId, from, `${to}:${chat?.type ?? 'private'}`, action, {
+    return this.judge(currentId, from, `${to}:${chat?.type ?? SURFACE_TYPE}`, action, {
       samePlace: this.placeOf(current.id).key === this.placeOf(root.id).key,
       multiParty: chat?.multiParty === true,
     });
@@ -1579,8 +1581,8 @@ function ticked(scopes: unknown, key: string): boolean {
 
 /**
  * 两项范围的可选项：「全部」在最前；平台按名字排，适配器声明了类型的按声明的先后列各类型、归在适配器名下，没声明的与会话表里带
- * 创建来源而没有适配器的（别的接入面建的 owner 的会话）整个平台一项，类型按 private（与 canAccess 给 owner 的面的键一致）。同一平台有几个
- * 适配器时按先登记的。multiPartyOnly 只列多方的类型
+ * 创建来源而没有适配器的（别的接入面建的 owner 的会话）整个平台一项，类型按 SURFACE_TYPE。同一平台有几个适配器时按先登记的。
+ * multiPartyOnly 只列多方的类型
  */
 function scopeOptions(
   adapters: readonly PlatformAdapter[],
@@ -1595,7 +1597,8 @@ function scopeOptions(
     ...platforms.flatMap((platform): OptionItem[] => {
       const adapter = adapterOf.get(platform);
       const label = adapter?.adapterName ?? platform;
-      if (!adapter?.sessionTypes?.length) return multiPartyOnly ? [] : [{ value: `${platform}:private`, label }];
+      if (!adapter?.sessionTypes?.length)
+        return multiPartyOnly ? [] : [{ value: `${platform}:${SURFACE_TYPE}`, label }];
       const group = { id: platform, label };
       return adapter.sessionTypes
         .filter(type => type.multiParty || !multiPartyOnly)

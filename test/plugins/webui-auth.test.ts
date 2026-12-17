@@ -164,6 +164,15 @@ describe('单 token 登录', () => {
     expect((await run(auth, makeReq({ path: '/api/plugins', cookie }))).nexted).toBe(true);
   });
 
+  it('口令里有要编码的字符：登录 cookie 的值按 URL 编码，带着它的请求照常算已登录', async () => {
+    const token = 'k+e#y&a%b;c d';
+    const auth = createAuthSystem(token, LOCALIZER, DEFAULT_APP_NAMES, () => PORT);
+    const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token } }));
+    const cookie = extractCookie(res, COOKIE_NAME);
+    expect(cookie).toBe(`${COOKIE_NAME}=${encodeURIComponent(token)}`);
+    expect(auth.authed({ headers: { cookie } })).toBe(true);
+  });
+
   it('错误 token → 401', async () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: 'nope' } }));
@@ -226,11 +235,43 @@ describe('cookie 名', () => {
     expect(a.authed({ headers: { cookie: b.cookie } })).toBe(false);
   });
 
+  it('改了端口：口令没变，原先端口名下的 cookie 也不认', () => {
+    const before = createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, () => 3000);
+    const after = createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, () => 3001);
+    expect(after.authed({ headers: { cookie: before.cookie } })).toBe(false);
+    expect(after.authed({ headers: { cookie: after.cookie } })).toBe(true);
+  });
+
   it('端口在开始监听之后才问：建认证时不问，配成 0 时用系统挑的那个', () => {
     const port = vi.fn(() => 4567);
     const auth = createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, port);
     expect(port).not.toHaveBeenCalled();
     expect(auth.cookie).toBe(`aalis_webui_token_4567=${TOKEN}`);
+  });
+});
+
+describe('同名的几个 cookie', () => {
+  // 同一主机别的端口上的网页能种下同名、路径更长的 cookie（cookie 不分端口，HttpOnly 只挡同名同路径的覆盖），浏览器把路径长的
+  // 排在前面，请求头里同名的几项是「种下的; 登录的」
+  it('其中一项是当前口令就算已登录：排在前面的别的值（含解不开的）挡不住接口请求与 WebSocket 升级', async () => {
+    const auth = makeAuth();
+    for (const planted of ['x', '%E0']) {
+      const cookie = `${COOKIE_NAME}=${planted}; ${COOKIE_NAME}=${TOKEN}`;
+      expect(auth.authed({ headers: { cookie, 'sec-fetch-site': 'same-origin' } }), planted).toBe(true);
+      expect((await run(auth, makeReq({ path: '/api/plugins', cookie }))).nexted, planted).toBe(true);
+    }
+  });
+
+  it('没有一项是当前口令：照旧 401；每一项都以等长的摘要做定时安全比较', async () => {
+    const compare = vi.mocked(timingSafeEqual);
+    const auth = makeAuth();
+    const cookie = `${COOKIE_NAME}=x; ${COOKIE_NAME}=short; ${COOKIE_NAME}=${TOKEN}-and-more`;
+    compare.mockClear();
+    expect(auth.authed({ headers: { cookie } })).toBe(false);
+    expect(compare).toHaveBeenCalledTimes(3);
+    for (const [a, b] of compare.mock.calls) expect([a.byteLength, b.byteLength]).toEqual([32, 32]);
+    const { res, nexted } = await run(auth, makeReq({ path: '/api/plugins', cookie }));
+    expect([nexted, res.statusCode]).toEqual([false, 401]);
   });
 });
 
