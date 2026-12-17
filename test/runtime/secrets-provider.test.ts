@@ -59,6 +59,19 @@ describe('createFsSecretsProvider', () => {
     expect(() => provider.save?.({ k: 'new' })).not.toThrow();
   });
 
+  it('运行中删掉文件：不投递，之后的写入照常建出文件、不拒写', async () => {
+    writeFileSync(file, 'k: v\n');
+    const { provider } = createFsSecretsProvider(file, secretsLogger);
+    const seen: unknown[] = [];
+    unwatch = provider.watch?.(next => seen.push(next)) ?? null;
+    await settle();
+    rmSync(file);
+    await settle();
+    expect(seen).toEqual([]);
+    provider.save?.({ k: 'v', k2: 'new' });
+    expect(readFileSync(file, 'utf-8')).toBe('k: v\nk2: new\n');
+  });
+
   it('值是认不出的标签（`k: !xxx`，yaml 会丢掉标签、读成空串）：不收这份文件，报错只给错误码与行列，不经 process.emitWarning 把原文打到 stderr', () => {
     const emitted: unknown[] = [];
     const original = process.emitWarning;

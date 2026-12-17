@@ -289,7 +289,7 @@ export async function start(opts: StartOptions): Promise<App> {
   // ── file logger（async）──
   if (fileLogTarget) fileLogger = await setupFileLogger(fileLogTarget, runtimeScope);
 
-  // ── 组装宿主：YAML 配置文档与密钥文件、按 loader 发现插件、用 spawn 重启 ──
+  // ── 组装宿主：YAML 配置文档与密钥文件、按 loader 发现插件、按部署形态选重启策略 ──
   // 配置与密钥文件的读写在 App 的日志器建出来之前就要记日志：级别用 info，App 的日志器要读到 logLevel 才建
   const early = new DefaultLogger(name, 'info', logHub);
   const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config, early.child('config')));
