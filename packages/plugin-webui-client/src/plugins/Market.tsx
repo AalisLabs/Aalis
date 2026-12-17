@@ -26,8 +26,8 @@ import { labelOf, type UpdateResult, useHost, usePackageManager, usePlugins } fr
 import { VersionDialog } from './VersionDialog';
 import './Market.css';
 
-// 市场按类型关键词检索插件、前端、契约、规范和工具库。服务端筛选市场包；需要合并本地系统组件时，客户端按包名去重后分页。
-// 只有插件和前端可以装卸。「可更新」由服务端判定，装卸更新同一时刻只做一个。
+// 市场按类型关键词检索插件、客户端、契约、规范和工具库。服务端筛选市场包；需要合并本地系统组件时，客户端按包名去重后分页。
+// 只有插件和客户端可以装卸。「可更新」由服务端判定，装卸更新同一时刻只做一个。
 
 /** 一行：检索出的包，或并进来的系统组件（类别另有内核与工具链） */
 type MarketItem = Omit<MarketplacePackage, 'category'> & {
@@ -155,10 +155,13 @@ export function parseMarket(body: unknown): { packages: MarketplacePackage[]; wa
   };
 }
 
-/** 本地已装的系统组件，并进检索结果（检索已有的不再加）；取不到时只少这一部分，写明原因 */
-async function systemComponents(signal: AbortSignal): Promise<{ packages: MarketItem[]; warning?: string }> {
+/** 本地已装的系统组件，最新版与可更新按所选渠道取，并进检索结果（检索已有的不再加）；取不到时只少这一部分，写明原因 */
+async function systemComponents(
+  signal: AbortSignal,
+  channel: string,
+): Promise<{ packages: MarketItem[]; warning?: string }> {
   try {
-    const body = await getJson('/api/system-components', signal);
+    const body = await getJson(`/api/system-components?${new URLSearchParams({ channel })}`, signal);
     if (
       !isRecord(body) ||
       !Array.isArray(body.components) ||
@@ -211,7 +214,7 @@ async function loadMarket(
       `/api/marketplace?${new URLSearchParams({ q: query, channel, ...(page !== undefined && { page: String(page) }), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
       signal,
     ).then(parseMarket),
-    page === undefined ? systemComponents(signal) : undefined,
+    page === undefined ? systemComponents(signal, channel) : undefined,
   ]);
   const warnings = [market.warning, system?.warning].filter((text): text is string => text !== undefined);
   if (!system) return { packages: market.packages, warnings, total: market.total };
@@ -255,12 +258,12 @@ export function Market() {
   const { serverClosed, waitForRestart } = useConnection();
   const acting = action.busy !== undefined;
   const busy = acting || updating || serverClosed;
-  const [installing, setInstalling] = useState<{ pkg: MarketItem; channel: string }>();
+  const [installing, setInstalling] = useState<MarketItem>();
   const [detail, setDetail] = useState<MarketItem>();
   const [uninstalling, setUninstalling] = useState<string>();
   const [update, setUpdate] = useState<UpdateResult>();
   useImperativeHandle(receiver, () => setUpdate, []);
-  const [allPreview, setAllPreview] = useState<{ channel: Channel; targets?: UpdateTarget[]; error?: string }>();
+  const [allPreview, setAllPreview] = useState<{ targets?: UpdateTarget[]; error?: string }>();
   const targets = allPreview?.targets;
   const previewRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
@@ -335,7 +338,7 @@ export function Market() {
 
   // 更新的结果写在更新条上：没过预检时逐条列出冲突。要重启时页面随管理连接重连重新加载；不用重启（原地换上了新代码，或宿主
   // 不能自己重启）时重取列表，更新过的不再列成可更新，回执留着
-  const applyUpdates = async (targets: { name: string; version: string }[], selectedChannel = channel) => {
+  const applyUpdates = async (targets: { name: string; version: string }[]) => {
     if (submitting.current) return;
     const report = (result: UpdateResult) => {
       if (receiver.current) receiver.current(result);
@@ -347,7 +350,7 @@ export function Market() {
     setUpdate(undefined);
     try {
       const reply = await postJson('/api/marketplace/update', {
-        channel: selectedChannel,
+        channel,
         targets: targets.map(({ name, version }) => ({ name, version })),
       });
       const body = isRecord(reply) ? reply : {};
@@ -375,15 +378,15 @@ export function Market() {
     previewRequest.current?.abort();
     const controller = new AbortController();
     previewRequest.current = controller;
-    setAllPreview({ channel });
+    setAllPreview({});
     void (async () => {
       try {
         const targets = parseAllUpdates(
           await getJson(`/api/marketplace/updates?${new URLSearchParams({ channel })}`, controller.signal),
         );
-        if (!controller.signal.aborted) setAllPreview({ channel, targets });
+        if (!controller.signal.aborted) setAllPreview({ targets });
       } catch (error) {
-        if (!controller.signal.aborted) setAllPreview({ channel, error: (error as Error).message });
+        if (!controller.signal.aborted) setAllPreview({ error: (error as Error).message });
       }
     })();
   };
@@ -539,7 +542,7 @@ export function Market() {
                           })
                         }
                         onAsk={install => {
-                          if (install) setInstalling({ pkg, channel });
+                          if (install) setInstalling(pkg);
                           else setUninstalling(pkg.name);
                         }}
                         onDetail={() => setDetail({ ...pkg })}
@@ -566,8 +569,8 @@ export function Market() {
         </div>
       </Panel>
       <InstallDialog
-        pkg={installing?.pkg}
-        channel={installing?.channel}
+        pkg={installing}
+        channel={channel}
         action={action}
         onClose={() => setInstalling(undefined)}
         onSettled={reload}
@@ -590,7 +593,7 @@ export function Market() {
                   disabled={busy}
                   onClick={() => {
                     closeAllPreview();
-                    void applyUpdates(targets, allPreview.channel);
+                    void applyUpdates(targets);
                   }}
                 >
                   {tr('marketConfirmUpdateAll')}
@@ -615,7 +618,7 @@ export function Market() {
               <p>
                 {tr('marketUpdateAllSummary', {
                   count: targets.length,
-                  channel: text(CHANNELS[allPreview.channel]),
+                  channel: text(CHANNELS[channel]),
                 })}
               </p>
               <ul className="market-update-all-list">
@@ -638,7 +641,7 @@ export function Market() {
         onChoose={version => {
           if (!detail) return;
           if (!detail.installed) {
-            setInstalling({ pkg: { ...detail, version }, channel });
+            setInstalling({ ...detail, version });
             setDetail(undefined);
             return;
           }

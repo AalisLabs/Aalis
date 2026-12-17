@@ -16,7 +16,7 @@ import type { TextRef } from '@aalis/schema-i18n';
  * 底层子进程统一走 api-process。
  */
 export interface PackageManagerService {
-  /** 装进根 `dependencies` + node_modules，随后 rescan 让加载器发现它；只接受插件与前端界面包 */
+  /** 装进根 `dependencies` + node_modules，随后 rescan 让加载器发现它；只接受插件与客户端包 */
   install(npmPkg: string): Promise<InstallResult>;
   /**
    * 从根 `dependencies` 摘掉并 npm uninstall，卸掉它的全部实例并清掉它们的停用标记。卸实例只发起、不等它们关完，返回时
@@ -63,7 +63,7 @@ export interface InstallResult {
   message: string | TextRef;
   /**
    * 装上的插件已登记时是它的主实例 id（插件名即包名），界面据它打开这个插件；
-   * 前端界面这类不进插件列表的包、以及没装成的不给
+   * 客户端这类不进插件列表的包、以及没装成的不给
    */
   plugin?: string;
 }

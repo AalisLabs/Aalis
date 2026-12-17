@@ -7,7 +7,8 @@ import { resolveDepRanges, writeProject } from '../../packages/create-aalis/src/
 // create-aalis 写进生成项目的版本：没给 --channel 时只取 latest 标签指的那一版。给了时另查成熟度不低于所给档的标签，在 latest
 // 与这些标签指的版本里只取成熟度不低于所给档（alpha < beta < rc < 正式版，预发布号的第一段认不出的不收）的，取 semver 最高的。
 // 源上没有的标签算没取到；有一个标签查询本身失败（连不上、别的错误码、回的内容不合格式）时这个包不按查到的部分选。都取不到或查询
-// 失败时回退 latest，由 npm install 时再定。
+// 失败时回退 latest，由 npm install 时再定。取到的是正式版时写 ^<版本>，是预发布版时写确切的版本号：caret 在同一主次修订号上还收
+// 预发布号按 ASCII 序不低于它的别的预发布版，npm install 会装上没选中的那一版。
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,9 +42,9 @@ describe('没给渠道', () => {
   it.each([
     ['latest 指着 rc 版', '0.24.0-rc.1'],
     ['latest 指着 alpha 版', '0.25.0-alpha.1'],
-  ])('%s时取它', async (_name, latest) => {
+  ])('%s时取它，写确切的版本号', async (_name, latest) => {
     const source = serve({ [PKG]: { latest, rc: '0.26.0-rc.1' } });
-    expect((await resolveDepRanges(source.url, [PKG])).get(PKG)).toBe(`^${latest}`);
+    expect((await resolveDepRanges(source.url, [PKG])).get(PKG)).toBe(latest);
   });
 
   it.each([
@@ -63,24 +64,24 @@ describe('--channel beta', () => {
   });
 
   it.each([
-    ['rc 比 beta 新：取 rc', { latest: '0.23.3', beta: '0.24.0-beta.3', rc: '0.24.0-rc.1' }, '^0.24.0-rc.1'],
-    ['beta 比 latest 新：取 beta', { latest: '0.23.3', beta: '0.24.0-beta.2' }, '^0.24.0-beta.2'],
+    ['rc 比 beta 新：取 rc', { latest: '0.23.3', beta: '0.24.0-beta.3', rc: '0.24.0-rc.1' }, '0.24.0-rc.1'],
+    ['beta 比 latest 新：取 beta', { latest: '0.23.3', beta: '0.24.0-beta.2' }, '0.24.0-beta.2'],
     ['beta 比 latest 旧：取 latest', { latest: '0.24.1', beta: '0.24.0-beta.5' }, '^0.24.1'],
     ['没有 beta 标签：取 latest', { latest: '0.5.0' }, '^0.5.0'],
-    ['只取得到 beta：取 beta', { beta: '0.1.0-beta.1' }, '^0.1.0-beta.1'],
+    ['只取得到 beta：取 beta', { beta: '0.1.0-beta.1' }, '0.1.0-beta.1'],
     [
       'latest 指着更新的 alpha 版：不取它，取 beta',
       { latest: '0.25.0-alpha.1', beta: '0.24.0-beta.2' },
-      '^0.24.0-beta.2',
+      '0.24.0-beta.2',
     ],
     [
       'latest 指着预发布号认不出的版本：不取它，取 beta',
       { latest: '0.25.0-next.1', beta: '0.24.0-beta.2' },
-      '^0.24.0-beta.2',
+      '0.24.0-beta.2',
     ],
     ['预发布号的第一段认不出：不取它', { latest: '0.24.0', beta: '0.25.0-next.1' }, '^0.24.0'],
     ['预发布号的第一段只是以 beta 开头：不取它', { latest: '0.24.0', beta: '0.25.0-beta-canary.1' }, '^0.24.0'],
-    ['预发布号的第一段不分大小写', { latest: '0.24.0', beta: '0.25.0-BETA.1' }, '^0.25.0-BETA.1'],
+    ['预发布号的第一段不分大小写', { latest: '0.24.0', beta: '0.25.0-BETA.1' }, '0.25.0-BETA.1'],
     [
       '标签上的版本号带前缀 v：回的内容不合格式，查询算失败，回退 latest',
       { latest: '0.24.0', beta: 'v0.25.0' },
@@ -99,19 +100,19 @@ describe('--channel beta', () => {
   });
 
   it.each([
-    ['同一版本的正式版比它的预发布版新', '0.24.0-beta.2', '0.24.0'],
-    ['次版本按数字比', '0.9.0', '0.10.0-beta.1'],
-    ['修订号按数字比', '0.24.9', '0.24.10-beta.1'],
-    ['预发布号的数字段按数字比', '0.24.0-beta.9', '0.24.0-beta.10'],
-    ['预发布号的字母段按字符比', '0.24.0-beta.3', '0.24.0-rc.1'],
-    ['预发布号前面的段都相同时段多的在后', '0.24.0-beta', '0.24.0-beta.1'],
-  ])('按 semver 比：%s（%s 低于 %s），不论哪个在哪个标签上', async (_name, lower, higher) => {
+    ['同一版本的正式版比它的预发布版新', '0.24.0-beta.2', '0.24.0', '^0.24.0'],
+    ['次版本按数字比', '0.9.0', '0.10.0-beta.1', '0.10.0-beta.1'],
+    ['修订号按数字比', '0.24.9', '0.24.10-beta.1', '0.24.10-beta.1'],
+    ['预发布号的数字段按数字比', '0.24.0-beta.9', '0.24.0-beta.10', '0.24.0-beta.10'],
+    ['预发布号的字母段按字符比', '0.24.0-beta.3', '0.24.0-rc.1', '0.24.0-rc.1'],
+    ['预发布号前面的段都相同时段多的在后', '0.24.0-beta', '0.24.0-beta.1', '0.24.0-beta.1'],
+  ])('按 semver 比：%s（%s 低于 %s），不论哪个在哪个标签上', async (_name, lower, higher, range) => {
     for (const tags of [
       { latest: lower, beta: higher },
       { latest: higher, beta: lower },
     ]) {
       const source = serve({ [PKG]: tags });
-      expect((await resolveDepRanges(source.url, [PKG], 'beta')).get(PKG), JSON.stringify(tags)).toBe(`^${higher}`);
+      expect((await resolveDepRanges(source.url, [PKG], 'beta')).get(PKG), JSON.stringify(tags)).toBe(range);
     }
   });
 });
@@ -124,9 +125,10 @@ describe('--channel rc', () => {
   });
 
   it.each([
-    ['rc 比 latest 新：取 rc', { latest: '0.23.3', rc: '0.24.0-rc.1' }, '^0.24.0-rc.1'],
+    ['rc 比 latest 新：取 rc', { latest: '0.23.3', rc: '0.24.0-rc.1' }, '0.24.0-rc.1'],
+    ['rc 标签上是大写的 RC：取它', { latest: '0.23.3', rc: '0.24.0-RC.1' }, '0.24.0-RC.1'],
     ['只有 beta 标签：回退 latest', { beta: '0.24.0-beta.2' }, 'latest'],
-    ['latest 指着更新的 beta 版：不取它，取 rc', { latest: '0.24.0-beta.3', rc: '0.23.0-rc.2' }, '^0.23.0-rc.2'],
+    ['latest 指着更新的 beta 版：不取它，取 rc', { latest: '0.24.0-beta.3', rc: '0.23.0-rc.2' }, '0.23.0-rc.2'],
     ['latest 指着 beta 版、没有 rc 标签：都取不到，回退 latest', { latest: '0.24.0-beta.3' }, 'latest'],
   ])('%s', async (_name, tags, range) => {
     const source = serve({ [PKG]: tags });
@@ -173,14 +175,14 @@ describe('查询失败', () => {
       url.includes(other) ? Response.json({ version: '0.25.0-rc.1' }) : new Response('busy', { status: 503 }),
     );
     const ranges = await resolveDepRanges('https://registry.example', [PKG, other], 'rc');
-    expect(Object.fromEntries(ranges)).toEqual({ [PKG]: 'latest', [other]: '^0.25.0-rc.1' });
+    expect(Object.fromEntries(ranges)).toEqual({ [PKG]: 'latest', [other]: '0.25.0-rc.1' });
   });
 });
 
 it('--channel alpha 查 latest、alpha、beta 与 rc 四个标签，取成熟度不低于 alpha 的里最高的', async () => {
   const tags = { latest: '0.23.3', alpha: '0.25.0-alpha.1', beta: '0.24.0-beta.2', rc: '0.24.0-rc.1' };
   const source = serve({ [PKG]: tags });
-  expect((await resolveDepRanges(source.url, [PKG], 'alpha')).get(PKG)).toBe('^0.25.0-alpha.1');
+  expect((await resolveDepRanges(source.url, [PKG], 'alpha')).get(PKG)).toBe('0.25.0-alpha.1');
   expect(askedTags(source.asked)).toEqual(['alpha', 'beta', 'latest', 'rc']);
 });
 
@@ -194,7 +196,7 @@ it('生成的项目按所给渠道写版本', async () => {
       { dir, registry: source.url, channel: 'beta' },
     );
     const { dependencies } = JSON.parse(await readFile(join(dir, 'package.json'), 'utf-8'));
-    expect(dependencies).toEqual({ '@aalis/core': '^0.24.0-beta.2', '@aalis/runtime': '^0.24.0-beta.2' });
+    expect(dependencies).toEqual({ '@aalis/core': '0.24.0-beta.2', '@aalis/runtime': '0.24.0-beta.2' });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

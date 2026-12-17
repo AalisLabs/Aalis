@@ -35,7 +35,7 @@ import {
   textLines,
   textOf,
 } from '@aalis/schema-i18n';
-import { compareVersions } from '@aalis/util-dep-spec';
+import { compareVersions, versionMaturity } from '@aalis/util-dep-spec';
 import { t } from './texts.js';
 
 /** 模板档：bare 只有 core 与 runtime，full 为全部官方插件 */
@@ -760,10 +760,11 @@ export function parseChannel(value: string | undefined): Channel | undefined {
  * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
  * 没给渠道时只查 latest 标签，取它指的那一版：发布者挂在 latest 上的，就是给不选渠道的人装的。给了渠道时另查成熟度不低于它的
  * 那几个标签，在 latest 与这几个标签指的版本里只取成熟度不低于它的（latest 指着更不成熟的版本时也不取），取按 semver 最高的那个；
- * 成熟度看预发布号的第一段（不分大小写），正式版最高，第一段不是 rc、beta、alpha 的认不出、不取。
- * 源上没有的标签算没取到。有一个标签查询本身失败（见 fetchTagVersion）的包不按查到的部分选：只查到旧的 rc 标签时写进
- * `^<旧 rc>`，会把项目锁在旧次版本上。都取不到与查询失败的包回退 `'latest'`（npm install 时再取最新）。取到的版本写成
- * `^<版本>`（0.x caret 锁次版本，每包各取自身最新）。
+ * 成熟度按 versionMaturity 判：看预发布号的第一段（不分大小写），正式版最高，第一段不是 rc、beta、alpha 的认不出、不取。
+ * 源上没有的标签算没取到。有一个标签查询本身失败（见 fetchTagVersion）的包不按查到的部分选：只查到旧的 rc 标签时写进它，
+ * 会把项目锁在旧版本上。都取不到与查询失败的包回退 `'latest'`（npm install 时再取最新）。取到的是正式版时写成 `^<版本>`（0.x
+ * caret 锁次版本，每包各取自身最新）；是预发布版时写确切的版本号，npm install 装的就是选中的这一版：caret 在同一主次修订号上
+ * 还收预发布号按 ASCII 序不低于它的别的预发布版（`^0.24.0-RC.1` 收 `0.24.0-beta.3`，`^0.24.0-beta.2` 收 `0.24.0-next.5`）。
  */
 export async function resolveDepRanges(
   registry: string,
@@ -772,19 +773,22 @@ export async function resolveDepRanges(
 ): Promise<Map<string, string>> {
   const accepted: readonly string[] = channel ? CHANNELS.slice(0, CHANNELS.indexOf(channel) + 1) : [];
   const ripe = (version: string) => {
-    const pre = VERSION.exec(version)![4]; // fetchTagVersion 只交回合乎 VERSION 的版本号
-    return pre === undefined || accepted.includes(pre.split('.', 1)[0].toLowerCase());
+    const maturity = versionMaturity(version);
+    return maturity === 'stable' || accepted.some(tag => tag === maturity);
   };
   const tags = ['latest', ...accepted];
   const ranges = await Promise.all(
     [...new Set(names)].map(async name => {
-      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag))).catch(() => undefined);
-      if (!found) return [name, 'latest'] as const;
+      // 有一个标签查询失败时当作都没取到，同样回退 latest
+      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag))).catch(
+        (): (string | null)[] => [],
+      );
       const highest = found
         .filter((v): v is string => v !== null && (!channel || ripe(v)))
         .sort((a, b) => compareVersions(a, b)!) // fetchTagVersion 只接受可比较的版本号
         .at(-1);
-      return [name, highest ? `^${highest}` : 'latest'] as const;
+      if (!highest) return [name, 'latest'] as const;
+      return [name, versionMaturity(highest) === 'stable' ? `^${highest}` : highest] as const;
     }),
   );
   return new Map(ranges);

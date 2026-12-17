@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { classifyDepSpec, compareVersions, isRegistryDep, isUpgrade } from '../../packages/util-dep-spec/src/index.js';
+import {
+  classifyDepSpec,
+  compareVersions,
+  isRegistryDep,
+  isUpgrade,
+  versionMaturity,
+} from '../../packages/util-dep-spec/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 这两组判据此前有三份实现（package-manager 的更新闸 / webui-server 的来源徽章 /
@@ -126,5 +132,26 @@ describe('compareVersions / isUpgrade（版本序，堵降级）', () => {
     expect(isUpgrade(undefined, '1.0.0')).toBe(false);
     expect(isUpgrade('1.0.0', undefined)).toBe(false);
     expect(isUpgrade('workspace:*', '1.0.0')).toBe(false);
+  });
+});
+
+describe('versionMaturity（版本号的成熟度）', () => {
+  it('正式版是 stable；预发布号的第一段不分大小写，是 rc、beta、alpha 时是它；别的预发布号与不是精确版本号的没有', () => {
+    expect(versionMaturity('1.0.0')).toBe('stable');
+    expect(versionMaturity('1.0.0+build-beta.1')).toBe('stable');
+    expect(versionMaturity('1.0.0-RC.1')).toBe('rc');
+    expect(versionMaturity('1.0.0-beta')).toBe('beta');
+    expect(versionMaturity('1.0.0-Alpha.2+build')).toBe('alpha');
+    for (const version of [
+      '1.0.0-next.1',
+      '1.0.0-beta-canary.1',
+      '2.0.0-next.1-beta.2',
+      '1.0.0-1',
+      '^1.0.0',
+      'v1.0.0',
+      '',
+    ]) {
+      expect(versionMaturity(version), version).toBeUndefined();
+    }
   });
 });

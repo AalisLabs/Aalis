@@ -625,6 +625,81 @@ describe('全量可更新清单', () => {
     expect(reply.body).toHaveProperty('error');
     expect(reply.body).not.toHaveProperty('targets');
   });
+
+  /** 安装源上只有 docs 里的这几份（值是 Response 时原样回），别的地址回 404；检索源照常给 SEARCH_HITS */
+  const serveDocs = (docs: Record<string, unknown>) =>
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = String(input);
+      requested.push(url);
+      if (url.startsWith(`${SEARCH}/-/v1/search`)) return json({ objects: SEARCH_HITS });
+      if (!(url in docs)) return new Response('not found', { status: 404 });
+      const doc = docs[url];
+      return doc instanceof Response ? doc : json(doc);
+    });
+
+  it('安装源上没有 latest 标签（/{包}/latest 回 404）：默认档的卡片、系统组件与版本表照同一判据从整份包文档选，与更新全部给同一版', async () => {
+    serveDocs({
+      [`${INSTALL}/zz-plugin-a`]: {
+        'dist-tags': { beta: '1.3.0-beta.1' },
+        versions: { '1.0.0': {}, '1.2.0': {}, '1.3.0-beta.1': {} },
+      },
+      [`${INSTALL}/@zz/api-b`]: { 'dist-tags': {}, versions: { '0.1.0': {}, '0.3.0': {} } },
+    });
+    const { get } = mount(installSource);
+    const { packages } = (await get('/api/marketplace', { channel: 'stable' })).body as { packages: Card[] };
+    expect(packages.find(card => card.name === 'zz-plugin-a')).toMatchObject({ version: '1.2.0', updatable: true });
+    const { components } = (await get('/api/system-components', { channel: 'stable' })).body as {
+      components: Component[];
+    };
+    expect(components).toMatchObject([{ name: '@zz/api-b', latest: '0.3.0', updatable: true }]);
+    const { versions } = (await get('/api/marketplace/versions', { name: 'zz-plugin-a', channel: 'stable' })).body as {
+      versions: Array<{ version: string }>;
+    };
+    expect(versions[0].version).toBe('1.2.0');
+    expect((await get('/api/marketplace/updates', { channel: 'stable' })).body).toEqual({
+      targets: [
+        { name: '@zz/api-b', from: '0.1.0', version: '0.3.0', category: 'api' },
+        { name: 'zz-plugin-a', from: '1.0.0', version: '1.2.0', category: 'plugin' },
+      ],
+    });
+  });
+
+  it('/{包}/latest 回 404 以外的错误码时照旧算查不到：不读整份包文档，卡片不给最新版', async () => {
+    serveDocs({
+      [`${INSTALL}/zz-plugin-a/latest`]: new Response('unavailable', { status: 503 }),
+      [`${INSTALL}/zz-plugin-a`]: { 'dist-tags': { latest: '1.2.0' }, versions: { '1.2.0': {} } },
+    });
+    const { get } = mount(installSource);
+    const { packages } = (await get('/api/marketplace', { channel: 'stable' })).body as { packages: Card[] };
+    expect(packages.find(card => card.name === 'zz-plugin-a')).toMatchObject({ version: '', updatable: false });
+    expect(requested).toContain(`${INSTALL}/zz-plugin-a/latest`);
+    expect(requested).not.toContain(`${INSTALL}/zz-plugin-a`);
+  });
+
+  it.each([
+    ['stable', '0.4.0-alpha.1'],
+    ['beta', '0.3.0-rc.1'],
+    ['prerelease', '0.5.0-alpha.1'],
+  ])('系统组件的最新版与可更新照所给的档（%s）选，与这一档的更新全部给同一版，按这一档提交的更新通过核对', async (channel, expected) => {
+    serveDocs({
+      [`${INSTALL}/@zz/api-b/latest`]: { version: '0.4.0-alpha.1' },
+      [`${INSTALL}/@zz/api-b`]: {
+        'dist-tags': { latest: '0.4.0-alpha.1', rc: '0.3.0-rc.1' },
+        versions: { '0.1.0': {}, '0.2.0': {}, '0.3.0-rc.1': {}, '0.4.0-alpha.1': {}, '0.5.0-alpha.1': {} },
+      },
+    });
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { '@zz/api-b': '^0.1.0' } }));
+    const update = vi.fn(async () => ({ ok: true }));
+    const { get, post } = mount({ ...installSource, update } as never);
+    const { components } = (await get('/api/system-components', { channel })).body as { components: Component[] };
+    expect(components).toMatchObject([{ name: '@zz/api-b', latest: expected, updatable: true }]);
+    expect((await get('/api/marketplace/updates', { channel })).body).toEqual({
+      targets: [{ name: '@zz/api-b', from: '0.1.0', version: expected, category: 'api' }],
+    });
+    const targets = [{ name: '@zz/api-b', version: expected }];
+    expect((await post('/api/marketplace/update', { targets, channel })).status).toBe(200);
+    expect(update).toHaveBeenCalledWith(targets);
+  });
 });
 
 describe('市场的版本来源与安装源一致', () => {
@@ -1192,7 +1267,9 @@ describe('市场的版本来源与安装源一致', () => {
       () => new Map([['@zz/api-src', { version: '0.1.0', keywords: ['aalis', 'aalis-api'], provides: [], deps: [] }]]),
       () => {},
     );
-    const system = (await invoke('GET /api/system-components')).body as { components: Array<{ name: string }> };
+    const system = (await invoke('GET /api/system-components', { query: {} })).body as {
+      components: Array<{ name: string }>;
+    };
     expect(system.components.map(c => c.name)).toEqual(['@zz/api-b']);
   });
 

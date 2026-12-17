@@ -591,6 +591,7 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/util-dep-spec：新导出 `versionMaturity(version)`：版本号的成熟度，不带预发布号的是 `stable`，预发布号的第一段（不分大小写）是 `rc`、`beta`、`alpha` 时是它，别的预发布号与不是精确版本号的为 `undefined`。
 - @aalis/api-authority、@aalis/plugin-commands、@aalis/plugin-authority：`ExecutionGuardContext.confirmIntent` 加可选参数 `signal`：断开时在等的意图确认作废、交回 false，交来时已断开的不问，plugin-commands 照此实现。权限插件调它时交上这次激活的取消信号：等发出者确认时权限插件停用或重载，这一问当即取消、按没确认拒绝，之后他回 y 不执行；原先旧激活的守卫在他回 y 之后照样放行，指令照样执行。
 - @aalis/api-reach：`resolveReach` 让开这份触及的 git 目录时按平台比路径的写法比（Windows 上反斜杠与斜杠都认、不分大小写），子模块的 git 目录在 Windows 上同样只按它自己的那一条拦；原先按斜杠写法比，Windows 上一个都让不开，往子模块的 git 目录里写对象、索引也要批。
 - @aalis/api-media：附件判据反查会话目录名改按 api-reach 的 `foldPath` 折叠比，只差组合与分解写法的会话目录名（macOS 的卷上是同一个目录）同样算撞名，本会话树以外撞上的要过取用判定；原先只折叠大小写，这样撞上的另一个会话的附件不经取用判定就能取。由此依赖 `@aalis/api-reach`。
@@ -607,8 +608,8 @@
 - @aalis/api-session-settings：新导出 `sessionFieldLevel(spec)`：一项的门槛，即声明的 `minLevel`，没写即只有 owner。
 - @aalis/plugin-adapter-onebot：私聊里一个聊天窗口同时只显示一份「正在输入」：一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮开始显示时旧一轮的那份就停下，新一轮的那份照常停在它发出回复或结束时。原先旧一轮先收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到新一轮结束；旧一轮还没收尾时，新一轮发出回复之后旧一轮的那份照样显示，直到旧一轮收尾。
 - @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
-- create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在这些标签与 `latest` 指的版本里只取成熟度不低于所给档（alpha < beta < rc < 正式版）的、按 semver 最高的那一版，`latest` 指着更不成熟的版本或预发布号的第一段认不出的版本时也不取；都取不到，或有一个标签的查询本身失败（连不上、超时、回别的错误码或不合格式的内容；源上没有这个标签不算）时，这个包写 `latest`。别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。原先按脚手架自己的版本号定：预发布版的脚手架（`npm create aalis@beta`）另查 `beta` 标签，rc 与 alpha 都不认。
-- @aalis/plugin-webui-server、@aalis/plugin-webui-client、@aalis/api-webui：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」收正式版与 `latest` 标签指的那一版（带不带预发布号、认不认得出都收），取 `latest` 指的那一版，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，`latest` 指的那一版在这两档里只按它自己的预发布号判，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版、详情里的版本表与按版本装、更新时的核对都照这一条：`GET /api/marketplace/versions` 加查询参数 `channel`，只列这一档收的版本，每一版的 `channel` 多了 `rc` 与 `other`（认不出的预发布号）；从详情装或更新按当前渠道提交。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到；详情的版本表不分渠道列出正式版与 beta、alpha 版。
+- create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在这些标签与 `latest` 指的版本里只取成熟度不低于所给档（alpha < beta < rc < 正式版）的、按 semver 最高的那一版，`latest` 指着更不成熟的版本或预发布号的第一段认不出的版本时也不取；都取不到，或有一个标签的查询本身失败（连不上、超时、回别的错误码或不合格式的内容；源上没有这个标签不算）时，这个包写 `latest`。别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。不论给没给，取到的是预发布版时写确切的版本号（预发布版的 caret 在同一主次修订号上还收预发布号按 ASCII 序不低于它的别的预发布版，如 `^0.24.0-beta.2` 收 `0.24.0-next.5`，`npm install` 可能装上没选中的那一版），正式版写 `^<版本>`。原先一律只查 `latest`，取到的写成 `^<版本>`，回的版本号不合写法时照原样写成 `^<回的值>`。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」收正式版与 `latest` 标签指的那一版（带不带预发布号、认不认得出都收），取 `latest` 指的那一版，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，`latest` 指的那一版在这两档里只按它自己的预发布号判，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版、详情里的版本表与按版本装、更新时的核对都照这一条：`GET /api/marketplace/versions` 加查询参数 `channel`，只列这一档收的版本，不给时按「默认」档列，每一版的 `channel` 多了 `rc` 与 `other`（认不出的预发布号）；`GET /api/system-components` 加查询参数 `channel`（取值与缺省同市场检索），最新版与可更新照这一档选，市场按当前档取、换档时重取；从详情装或更新按当前渠道提交。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到；系统组件不论选哪一档都只取正式版；详情的版本表不分渠道列出正式版与 beta、alpha 版。
 - @aalis/cli、@aalis/plugin-webui-client：终端客户端的类型关键词改成 `aalis-interface`，与网页前端同归市场的一类，这一类的名字由「前端界面」改成「客户端」：市场里搜得到、装得上、卸得掉、更新得了它，系统组件里不再列它。原先关键词是 `aalis-runtime`，市场把它当工具链，只在系统组件里能更新。
 - @aalis/plugin-llm-ollama：原生接口的应答没写输入或输出的计数时按 0 记，照样记这次的用量，不像别的模型插件那样缺一项就不记账：Ollama 计数为 0 时不写这一项。写了的计数照别的模型插件一样核，不是非负数时不记这次的用量。
 - @aalis/api-llm、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：流式调用方在 `done` 之前的块上也会收到用量，每次是到那时为止的累计值，以最后收到的为准：Anthropic 开始帧与消息增量报的用量各成一块，Ollama 终帧拆出的正文、思考与工具进度块带这一帧的用量。原先 Ollama 只在 `done` 块上带用量。
@@ -3574,10 +3575,6 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 提示条各种宽度都出在顶栏下面
 
 - @aalis/plugin-webui-client：提示条（Toast）各种宽度都出在顶栏下面、水平居中，新的一条靠近顶栏。原先桌面与平板竖屏出在右下角，会话页里回滚之后的几秒盖住输入框的档位与发送键；只有手机上出在顶栏下面。
-
-### `npm create aalis@beta` 建出的项目装各包的 beta 版
-
-- create-aalis：装和它自己同一渠道的包。它自己是预发布版（版本号带预发布部分）时，每个包查 `beta` 与 `latest` 两个标签，取按 semver 更高的版本写成 `^<版本>`，没有 `beta` 标签的取 `latest`；正式版照旧只查 `latest`。原先一律取 `latest`，用预发布版的脚手架建出的项目装的是各包的正式版。源回的版本号不是 `主.次.修订`（可带预发布号）的写法时当作没查到、写 `"latest"`，原先照原样写成 `^<回的值>`。
 
 ### 插件市场里带 `aalis-runtime` 的一类改叫「工具链」
 

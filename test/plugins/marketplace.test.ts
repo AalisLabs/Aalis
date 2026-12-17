@@ -12,7 +12,6 @@ import {
   type LocalPkgInfo,
   queryMatcher,
   resolveLocalInfo,
-  selectMarketVersion,
   sortSystemComponents,
   toLocalPackages,
   toManifest,
@@ -35,18 +34,6 @@ describe('buildSearchUrl（单类型关键词；逐类检索，合并所选类�
 });
 
 describe('market release channels', () => {
-  const packument = {
-    'dist-tags': { latest: '1.0.0' },
-    versions: { '1.0.0': {}, '1.1.0-alpha.3': {}, '1.1.0-beta.2': {}, '1.1.0-beta.10': {}, '2.0.0-rc.1': {} },
-  };
-  it('defaults to latest and includes stable in opt-in channels', () => {
-    expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
-    expect(selectMarketVersion(packument, 'beta')).toBe('2.0.0-rc.1');
-    expect(selectMarketVersion(packument, 'prerelease')).toBe('2.0.0-rc.1');
-    expect(selectMarketVersion({ 'dist-tags': { latest: '2.0.0' }, versions: packument.versions }, 'beta')).toBe(
-      '2.0.0',
-    );
-  });
   it('preflight reads the exact chosen version', () => {
     expect(
       toManifest(

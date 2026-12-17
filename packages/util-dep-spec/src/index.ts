@@ -147,3 +147,15 @@ export function compareVersions(a: string | undefined, b: string | undefined): n
 export function isUpgrade(installed: string | undefined, candidate: string | undefined): boolean {
   return compareVersions(candidate, installed) === 1;
 }
+
+/**
+ * 版本号的成熟度：不带预发布号的是 `stable`；预发布号的第一段（不分大小写）是 rc、beta、alpha 时是它。别的预发布号（如
+ * `next`、`beta-canary`）与不是精确版本号的为 `undefined`。build 元数据不参与判定。脚手架选渠道与市场分档都按它判
+ */
+export function versionMaturity(v: string): 'stable' | 'rc' | 'beta' | 'alpha' | undefined {
+  const parsed = parse(v);
+  if (!parsed) return undefined;
+  if (parsed.pre.length === 0) return 'stable';
+  const marker = parsed.pre[0].toLowerCase();
+  return marker === 'rc' || marker === 'beta' || marker === 'alpha' ? marker : undefined;
+}

@@ -1141,7 +1141,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   /**
-   * **幂等**，可重复调用：装完一个 `aalis-interface` 包后要立刻重跑，否则它不会出现在服务偏好
+   * **幂等**，可重复调用：装完一个网页前端（带 `aalis.client` 标记的包）后要立刻重跑，否则它不会出现在服务偏好
    * 的下拉里、必须重启才看得见。幂等是硬要求而非优化：同一个条目 id 再代登记一次（provide.use）
    * 不会顶掉前一条，服务容器里会堆出重复的条目。候选表里已有的 id 直接跳过。
    *

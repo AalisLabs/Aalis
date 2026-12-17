@@ -421,7 +421,7 @@ export interface SystemComponent {
   name: string;
   /** 本地已装的版本 */
   version?: string;
-  /** 安装源上的最新版，查不到时没有 */
+  /** 安装源上所选渠道里的最新版，查不到时没有 */
   latest?: string;
   request?: string;
   /** 来源分档：已是最新版与查不到最新版都不能更新，从 updatable 推不出来源，所以另给 */
@@ -624,7 +624,7 @@ export interface WebuiRestRoutes {
           service?: { required: string[]; optional: string[]; provides: string[] };
         };
   };
-  'GET /api/system-components': { response: SystemComponentsResponse };
+  'GET /api/system-components': { query: { channel?: string }; response: SystemComponentsResponse };
   'GET /api/marketplace/depgraph': { query: { name: string; version?: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */
   'POST /api/marketplace/install': { body: PackageRequest; response: InstallResult };

@@ -1253,7 +1253,7 @@ describe('市场', () => {
     const { '/api/marketplace?q=': _legacy, ...other } = extra;
     return pluginRest(undefined, {
       ...routes,
-      '/api/system-components': { components: SYSTEM },
+      '/api/system-components?channel=stable': { components: SYSTEM },
       '/api/marketplace/depgraph?name=%40aalis%2Fplugin-zz-notes&version=0.3.0': GRAPH,
       ...other,
     });
@@ -1609,7 +1609,9 @@ describe('市场', () => {
       '/market',
       {},
       marketRest({
-        '/api/system-components': { components: SYSTEM.map(component => ({ ...component, updatable: false })) },
+        '/api/system-components?channel=stable': {
+          components: SYSTEM.map(component => ({ ...component, updatable: false })),
+        },
         '/api/marketplace?q=': () => ({
           packages: updated ? PACKAGES.map(pkg => ({ ...pkg, updatable: false })) : PACKAGES,
         }),

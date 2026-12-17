@@ -5,7 +5,14 @@ import type { PackageManagerService } from '@aalis/api-package-manager';
 import type { DependencyNode, MarketplacePackage, MarketplaceUpdatesResponse, PackageCategory, SystemComponent } from '@aalis/api-webui';
 import { declaredProvidesOf, liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
-import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
+import {
+  classifyDepSpec,
+  compareVersions,
+  type DepOrigin,
+  isRegistryDep,
+  isUpgrade,
+  versionMaturity,
+} from '@aalis/util-dep-spec';
 import type express from 'express';
 import { dependencyNames, keywordsOf, type LocalScanEntry, manifestDisplay } from '../client-discovery.js';
 import { isRecord } from '../is-record.js';
@@ -435,18 +442,9 @@ type MarketChannel = (typeof MARKET_CHANNELS)[number];
 const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value === 'prerelease' ? value : 'stable');
 /** 市场列表带 page 时每页的条数 */
 const PAGE_SIZE = 10;
-/**
- * 版本号的成熟度：不带预发布号的是 stable，预发布号的第一段（不分大小写）是 rc、beta、alpha 时是它，别的预发布号与不是精确版本号
- * 的是 other
- */
+/** 版本号的成熟度（{@link versionMaturity}），别的预发布号与不是精确版本号的是 other */
 function versionChannel(version: string): 'stable' | 'rc' | 'beta' | 'alpha' | 'other' {
-  if (compareVersions(version, version) === undefined) return 'other';
-  const core = version.split('+', 1)[0];
-  const dash = core.indexOf('-');
-  if (dash === -1) return 'stable';
-  const pre = core.slice(dash + 1);
-  const marker = pre.split('.', 1)[0].toLowerCase();
-  return marker === 'alpha' || marker === 'beta' || marker === 'rc' ? marker : 'other';
+  return versionMaturity(version) ?? 'other';
 }
 /** 包文档里 latest 标签指的版本；没有或不是精确版本号时为 undefined。包文档是远端给的，标签的值不一定是字符串 */
 function latestTag(packument: RegistryDoc): string | undefined {
@@ -490,7 +488,8 @@ interface RegistryDoc {
  * 一律经这里，包名拼进地址只有一种写法：带作用域的包名原样带着斜杠（`@scope/name`），两种请求一致，一个源要么都认、要么都不认。
  * 不用转义的写法（npm 客户端取整份 packument 时把斜杠写成 `%2f`）：`/latest` 这一条 npm 客户端不用，转义写法在它上面没有客户端
  * 的用法可依，原样斜杠是它在官方源上的写法。包名由调用方先过 {@link PKG_NAME_RE}。带时限，客户端断开时随 signal 停下（见
- * route.ts 的 clientGone）。非 2xx 时为 undefined；连不上、超时、被中止、回的不是 JSON 时抛错
+ * route.ts 的 clientGone）。回 404 时为 null（源上没有这个包；取 latest 时也可能只是没有这个标签），回别的非 2xx 时为 undefined；
+ * 连不上、超时、被中止、回的不是 JSON 时抛错
  */
 async function fetchPackageDoc(
   network: Pick<Network, 'fetchFixed'>,
@@ -498,32 +497,34 @@ async function fetchPackageDoc(
   name: string,
   signal: AbortSignal,
   latest = false,
-): Promise<RegistryDoc | undefined> {
+): Promise<RegistryDoc | null | undefined> {
   const r = await network.fetchFixed(`${base}/${name}${latest ? '/latest' : ''}`, {
     signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
   });
+  if (r.status === 404) return null;
   return r.ok ? ((await r.json()) as RegistryDoc) : undefined;
 }
 
 /**
- * 默认档先取 `/{包}/latest`；它的版本号不是精确版本号时再读完整版本表，按 {@link selectMarketVersion} 选。另两档直接读版本表。
- * 查不到（离线、源上没有该包、非 2xx、超时、格式不对、包名不合法）返回 undefined，调用方当作「最新版未知」：不显示可更新。
- * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}
+ * 默认档先取 `/{包}/latest`；源上没有 latest 标签（回 404）或它的版本号不是精确版本号时再读完整版本表，按
+ * {@link selectMarketVersion} 选，与更新全部、版本表同一判据。另两档直接读版本表。查不到（离线、源上没有该包、别的非 2xx、超时、
+ * 格式不对、包名不合法）返回 undefined，调用方当作「最新版未知」：不显示可更新。包名来自检索结果，进 URL 路径前过
+ * {@link PKG_NAME_RE}
  */
 async function fetchLatest(
   network: Pick<Network, 'fetchFixed'>,
   base: string,
   name: string,
   signal: AbortSignal,
-  channel: MarketChannel = 'stable',
+  channel: MarketChannel,
 ): Promise<LatestManifest | undefined> {
   if (!PKG_NAME_RE.test(name)) return undefined;
   try {
     const body = await fetchPackageDoc(network, base, name, signal, channel === 'stable');
-    if (!body) return undefined;
+    if (body === undefined) return undefined;
     if (
       channel === 'stable' &&
-      typeof body.version === 'string' &&
+      typeof body?.version === 'string' &&
       compareVersions(body.version, body.version) !== undefined
     ) {
       return { version: body.version, ...manifestDisplay(body) };
@@ -563,7 +564,7 @@ export function registerMarketplaceRoutes(
   /**
    * 装完一个包后重跑前端发现（幂等）。
    *
-   * 必需而非锦上添花：`aalis-interface` 包**不是插件**，装完不会触发 rescanPlugins 那条
+   * 必需而非锦上添花：网页前端（带 `aalis.client` 标记的包）**不是插件**，装完不会触发 rescanPlugins 那条
    * 通路，于是它不会出现在服务偏好的可选项里、必须重启才看得见——而重启恰恰是市场承诺不需要
    * 用户手动做的事。
    */
@@ -617,7 +618,7 @@ export function registerMarketplaceRoutes(
       return { error: t('noInstallSource', { error: reason }) };
     }
   };
-  /** 调用方先校验包名。安装源查不到或返回非 2xx 时为 undefined，连接失败等由 fetchPackageDoc 抛错。 */
+  /** 调用方先校验包名。安装源查不到时为 undefined；源回非 2xx 时的值与连接失败等抛错同 fetchPackageDoc。 */
   const fetchPackument = async (name: string, signal: AbortSignal) => {
     const source = await versionSource();
     if ('error' in source) return undefined;
@@ -945,8 +946,9 @@ export function registerMarketplaceRoutes(
   // 不走 npm 关键词检索——关键词是开放命名空间，任何人都能发一个带 aalis-core 关键词的包，
   // 在市场里拿到一张「内核」卡片。版本查询按精确包名，故不存在冒名空间。
   // 这一页只提供更新，无安装无卸载：它们要么随脚手架就位，要么是插件的依赖被自动带入。
-  route(expressApp, 'GET /api/system-components', async (_req, res) => {
+  route(expressApp, 'GET /api/system-components', async (req, res) => {
     const gone = clientGone(res);
+    const channel = channelOf(req.query.channel);
     const appDir = appDirOr503(res);
     if (!appDir) return;
     const localPkgs = getLocalPackages();
@@ -973,12 +975,13 @@ export function registerMarketplaceRoutes(
       });
     }
 
-    // 按精确包名并发向安装源查 latest；任何一条失败只让该行缺 latest（显示"—"），不拖垮整页。
+    // 按精确包名并发向安装源查所给档里的最新版，与市场卡片、更新全部同一判据；任何一条失败只让该行缺 latest（显示"—"），
+    // 不拖垮整页。
     const source = await versionSource();
     if ('base' in source) {
       await Promise.all(
         components.map(async c => {
-          c.latest = (await fetchLatest(caps.network, source.base, c.name, gone))?.version;
+          c.latest = (await fetchLatest(caps.network, source.base, c.name, gone, channel))?.version;
         }),
       );
     }
@@ -1116,7 +1119,7 @@ export function registerMarketplaceRoutes(
         }
       }
       const result = await pkgMgr.install(version ? `${npmPkg}@${version}` : npmPkg);
-      // 装成功就重跑前端发现：新装的 aalis-interface 包要立刻可选，不能等重启。
+      // 装成功就重跑前端发现：新装的网页前端（带 aalis.client 标记的包）要立刻可选，不能等重启。
       if (result.ok) rediscoverClients();
       res.json(result);
     } catch (err) {
