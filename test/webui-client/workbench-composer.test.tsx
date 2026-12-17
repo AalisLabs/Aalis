@@ -21,6 +21,7 @@ import {
   server,
   setupDialogs,
   summary,
+  workspace,
 } from './harness.js';
 import { agentMessage, rewind, row, snapshot, turn, userMessage } from './items.js';
 
@@ -1508,4 +1509,47 @@ it('连点快捷设置弹层中的开关，在途期间不应提交两次相同�
   expect(requests('session/config/update')).toEqual([
     { sessionId: 's1', plugin: detail.plugin, key: detail.key, value: true },
   ]);
+});
+
+it('首发途中接着打的字带进新会话时，另一标签页已在那里存下的草稿接在后面', async () => {
+  stubViewport(1440);
+  const created = summary('new');
+  app = await renderApp('/', {
+    'sessions/list': lists(() => []),
+    'session/create': () => ({ session: created }),
+    'session/subscribe': () => snapshot([], { session: created }),
+  });
+  type('开场');
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  await act(async () => {});
+  type('开场，还有一句');
+  const saved = () => JSON.parse(localStorage.getItem('aalis.drafts') ?? '{}');
+  localStorage.setItem('aalis.drafts', JSON.stringify({ ...saved(), new: { text: '另一页写的', at: Date.now() } }));
+  await act(async () => server().reply('turn/send', {}));
+  expect(app.where()).toBe('/s/new');
+  expect(input().value).toBe('，还有一句\n\n另一页写的');
+  expect(saved().new.text).toBe(input().value);
+});
+
+it('首发没发出去时切到别的工作区新建，后退回来重发仍用已经建好的会话', async () => {
+  stubViewport(1440);
+  let count = 0;
+  app = await renderApp('/', {
+    'sessions/list': lists(() => [], [], [HOME_WORKSPACE, workspace('proj')]),
+    'session/create': () => ({ session: summary(`new${++count}`) }),
+  });
+  type('开场');
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  await act(async () => {});
+  await act(async () => server().fail('turn/send', '暂时无法发送', 'unsupported'));
+  fireEvent.click(screen.getByRole('button', { name: '在「proj」里新建会话' }));
+  await act(async () => {});
+  expect(app.where()).toBe('/?workspace=workspace%3Aproj');
+  app.back();
+  await act(async () => {});
+  expect(input().value).toBe('开场');
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  await act(async () => {});
+  expect(requests('turn/send')).toMatchObject([{ sessionId: 'new1' }, { sessionId: 'new1' }]);
+  expect(count).toBe(1);
 });

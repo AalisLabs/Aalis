@@ -121,12 +121,12 @@ interface Pending {
   target?: ActionTarget;
 }
 
-const keyOf = (name: string, target?: ActionTarget) => JSON.stringify([name, target?.rowKey ?? null]);
+const keyOf = (name: string, target?: ActionTarget) => JSON.stringify([name, target?.rowKey]);
 
 export function PageScope({ page, sessionId, version, children }: Scope & { children: ReactNode }) {
   const toast = useToast();
   const host = useHost();
-  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [pending, setPending] = useState<Pending>();
   const begin = useLatestRequest(pending);
   const actions: Readonly<Record<string, Localized<ActionView>>> = page.actions ?? {};
@@ -144,11 +144,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
       const key = keyOf(name, target);
       setBusy(current => new Set(current).add(key));
       try {
-        const body = {
-          ...(sessionId === undefined ? {} : { sessionId }),
-          ...(target === undefined ? {} : { rowKey: target.rowKey }),
-          ...(input === undefined ? {} : { input }),
-        };
+        const body = { sessionId, rowKey: target?.rowKey, input };
         const message = messageOf(await postJson(`${pageBase(page)}/actions/${enc(name)}`, body));
         if (message !== undefined) toast({ kind: 'success', text: message });
       } finally {
@@ -222,7 +218,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
 
 /**
  * 带输入的动作弹表单，destructive 先确认：确认框的标题是按钮上的字加问号，正文是插件给的确认文案（没写时是默认的警示，
- * 带输入的写在表单里），焦点落在「取消」上。对话框一直挂着，关上时焦点回到打开它的按钮
+ * 带输入的写在表单里），焦点落在「返回」上。对话框一直挂着，关上时焦点回到打开它的按钮
  */
 function ActionDialog({
   pending,

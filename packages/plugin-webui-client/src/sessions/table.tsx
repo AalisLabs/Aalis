@@ -20,7 +20,7 @@ export const nameColumn = (): TableColumn<SessionSummary> => ({
 
 export function useSessionSelection(action: 'archive' | 'unarchive') {
   const actions = useSessionActions();
-  const [selected, onChange] = useState<ReadonlySet<string>>(new Set());
+  const [selected, onChange] = useState<ReadonlySet<string>>(() => new Set());
   return {
     selected,
     onChange,

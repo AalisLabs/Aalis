@@ -63,10 +63,6 @@ function stateStatus(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured'>)
 /** 列表行首的标记：失败是出错，缺服务、待配置与配置里有不合法的值是需要处理，其余没有 */
 export const markerOf = ({ state }: PluginStatus) => (state === 'error' || state === 'attention' ? state : undefined);
 
-/** 「只看有问题的」留下的：有标记的，即失败、缺服务、待配置与配置里有不合法的值 */
-export const hasProblem = (row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured' | 'invalid'>) =>
-  markerOf(statusOf(row)) !== undefined;
-
 /**
  * 缺的服务按根合并：同一个根只留最短的那条链。插件常同时要一个服务与依赖它的另一个服务（会话服务要记忆，也要要记忆的会话管理），
  * 根是同一个，写一次就说清了

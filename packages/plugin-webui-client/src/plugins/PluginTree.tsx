@@ -20,7 +20,7 @@ import { Left } from '../shell/Shell';
 import { usePluginAction } from './action';
 import { ownedSecrets } from './disclosure';
 import { labelOf, PluginListError, type PluginRow, pluginMatches, usePlugins } from './list';
-import { hasProblem, markerOf, statusOf } from './status';
+import { markerOf, statusOf } from './status';
 import './PluginTree.css';
 
 // 插件区的左栏：头部可以重新扫描插件目录（手动放进来的插件包靠它加载），顶上是市场、筛选框（与全局搜索同一规则）与
@@ -76,7 +76,8 @@ function groupsOf(rows: readonly PluginRow[]): PluginGroup[] {
 /** 筛选：留下自己或其余实例符合筛选条件的插件，其余实例只留满足的 */
 function narrow(groups: PluginGroup[], needle: string, problemsOnly: boolean): PluginGroup[] {
   if (!needle && !problemsOnly) return groups;
-  const keep = (row: PluginRow) => (!problemsOnly || hasProblem(row)) && (!needle || pluginMatches(row, needle));
+  const keep = (row: PluginRow) =>
+    (!problemsOnly || markerOf(statusOf(row))) && (!needle || pluginMatches(row, needle));
   return groups.flatMap(group => {
     const items = group.items.flatMap(({ main, others }) => {
       const kept = others.filter(keep);

@@ -173,9 +173,8 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [rejected, setRejected] = useState<{ issues: readonly Issue[]; draft: typeof draft }>();
-  const issues = rejected?.issues ?? [];
-  /** 一项的问题：保存被拒时服务端报的在前；配置里已有的不合法值只写在没改过的项上，改过的值由保存时的校验另报 */
-  const issuesFor = (changed: boolean): readonly Issue[] => (changed ? issues : [...issues, ...row.invalid]);
+  /** 一项的问题：改过的写上次保存被拒时服务端报的（服务端只拒这次改出来的问题），没改过的写配置里已有的 */
+  const issuesFor = (changed: boolean): readonly Issue[] => (changed ? (rejected?.issues ?? []) : row.invalid);
   /** 别处改了这个实例的配置，而草稿有改动 */
   const [conflict, setConflict] = useState(false);
   /** 上一次看到的配置：只在这个实例的配置变了时处理，别的插件的状态变化推来的同一份不算 */
@@ -331,11 +330,13 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
         const array = isArrayEntry(entry);
         if (!array && entry.session?.preference !== undefined) return null;
         const changed = changedKeys.has(key);
+        const restore = (value: unknown) => revert(key, current => ({ ...current, [key]: value }));
         const common = {
           name: key,
           changed,
           onChange: (value: unknown) => setDraft(current => ({ ...current, [key]: value })),
-          onRevert: () => revert(key, current => ({ ...current, [key]: base[key] })),
+          onRevert: () => restore(base[key]),
+          onDefault: () => restore(structuredClone(entry.default ?? (array ? [] : undefined))),
         };
         if (array) {
           return (
@@ -344,7 +345,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
               {...common}
               entry={entry}
               items={draft[key] as unknown[]}
-              issues={changed ? issues : row.invalid}
+              issues={issuesFor(changed)}
               submitted={changed ? (rejected?.draft[key] as unknown[] | undefined) : undefined}
             />
           );
@@ -359,7 +360,6 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
             refCount={secretCount(secretRefCounts, draft[key], base[key])}
             dependency={dependencyOf(entry)}
             places={places}
-            onDefault={() => revert(key, current => ({ ...current, [key]: structuredClone(entry.default) }))}
           />
         );
       })}
@@ -447,16 +447,28 @@ interface ArrayBlockProps {
   submitted?: unknown[];
   onChange(items: unknown[]): void;
   onRevert(): void;
+  onDefault(): void;
 }
 
 /**
  * 对象数组：整块算一项，与作者默认不同时写「默认：N 项」；新条目只预填有默认值的字段，密钥字段不预填（默认值会被当成新密钥
  * 存起来）
  */
-function ArrayBlock({ name, entry, items, changed, issues, submitted, onChange, onRevert }: ArrayBlockProps) {
+function ArrayBlock({
+  name,
+  entry,
+  items,
+  changed,
+  issues,
+  submitted,
+  onChange,
+  onRevert,
+  onDefault,
+}: ArrayBlockProps) {
   // 校验路径里的下标属于提交时的数组。按条目身份找回它，新增的条目没有对应的问题。
   const positions = useMemo(() => submitted && new Map(submitted.map((item, i) => [itemKey(item, i), i])), [submitted]);
   const defaults = entry.default ?? [];
+  const isDefault = sameValue(items, defaults);
   const add = () => {
     const item: Record<string, unknown> = {};
     for (const [field, spec] of Object.entries(entry.items)) {
@@ -473,12 +485,21 @@ function ArrayBlock({ name, entry, items, changed, issues, submitted, onChange, 
             {tr('undo')}
           </Button>
         )}
+        {!isDefault && (
+          <Button
+            variant="text"
+            aria-label={tr('resetFieldDefault', { label: entry.label ?? name })}
+            onClick={onDefault}
+          >
+            {tr('resetDefault')}
+          </Button>
+        )}
         <Button variant="text" icon={Plus} onClick={add}>
           {tr('addEntry')}
         </Button>
       </div>
       {entry.description && <p className="field-note">{entry.description}</p>}
-      {!sameValue(items, defaults) && (
+      {!isDefault && (
         <p className="field-note">{tr('defaultIs', { value: tr('defaultItems', { count: defaults.length }) })}</p>
       )}
       {items.length === 0 && <p className="field-note">{tr('configNoEntries')}</p>}

@@ -9,7 +9,6 @@ import { pageAddress, pageName, usePages, withInstance } from '../pages/registry
 import { labelOf, pluginMatches, usePlugins } from '../plugins/list';
 import { statusOf } from '../plugins/status';
 import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
-import { useLatestRequest } from '../requests';
 import { addressOf, inGroup, paths } from '../routes';
 import { placeText } from '../sessions/workspaces';
 import './QuickSwitch.css';
@@ -26,9 +25,8 @@ interface Found {
   workspaces: WorkspaceGroup[];
 }
 
-/** 一项结果：名字、后面那句出处与去处 */
+/** 一项结果：名字、后面那句出处与去处，各项的去处不重 */
 interface Option {
-  key: string;
   title: string;
   where?: string;
   to: string;
@@ -60,16 +58,16 @@ function Search({ onClose }: { onClose(): void }) {
   const navigate = useNavigate();
   const listId = useId();
   const [query, setQuery] = useState('');
-  const begin = useLatestRequest();
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState<Error>();
-  const [active, setActive] = useState(0);
+  /** 选中那一项的去处：结果重排时跟着那一项走；它不在了或还没选过时是第一项 */
+  const [active, setActive] = useState<string>();
 
   useEffect(() => {
     if (!open) {
       setFound(undefined);
       setError(undefined);
-      setActive(0);
+      setActive(undefined);
       return;
     }
     const removed = new Set<string>();
@@ -77,38 +75,44 @@ function Search({ onClose }: { onClose(): void }) {
     const typed = query.trim();
     const search = (archived?: true) =>
       client.request('sessions/list', { query: typed || undefined, archived, limit: RESULT_LIMIT });
-    const load = () => {
-      const current = begin();
-      Promise.all([search(), typed ? search(true) : undefined]).then(
-        ([next, archived]) => {
-          if (!current()) return;
+    let disposed = false;
+    /** 这一次取数途中又有了变化 */
+    let changed: boolean | undefined;
+    // 推送接连到来时，在途的这一次照常用，落定之后再取一次
+    const load = async () => {
+      do {
+        changed = false;
+        try {
+          const [next, archived] = await Promise.all([search(), typed ? search(true) : undefined]);
+          if (disposed) return;
           setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining) });
           setError(undefined);
-        },
-        (err: Error) => {
-          if (current()) setError(err);
-        },
-      );
+        } catch (err) {
+          if (disposed) return;
+          setError(err as Error);
+        }
+      } while (changed);
+      changed = undefined;
     };
-    load();
+    void load();
     const off = client.on('sessions/changed', ({ removes, upserts }) => {
       // 删除立即生效，匹配、排序和截取由会话服务按当前搜索词重算。
       for (const id of removes) removed.add(id);
       for (const session of upserts) removed.delete(session.id);
       if (removes.length) setFound(list => list && { ...list, sessions: list.sessions.filter(remaining) });
-      load();
+      if (changed === undefined) void load();
+      else changed = true;
     });
     return () => {
-      begin();
+      disposed = true;
       off();
     };
-  }, [client, query, open, begin]);
+  }, [client, query, open]);
 
   const needle = lower(query.trim());
   const sessions = found?.sessions.map((session): Option => {
     const place = where(session, found.groups, found.workspaces);
     return {
-      key: session.id,
       title: session.title,
       where: session.archived ? partsText([tr('archived'), place]) : place,
       to: paths.session(session.id),
@@ -124,7 +128,7 @@ function Search({ onClose }: { onClose(): void }) {
               const to = pageAddress(page);
               const title = pageName(page);
               return to && lower(title).includes(needle)
-                ? [{ key: to, title, where: instances.get(page.instance)?.label, to }]
+                ? [{ title, where: instances.get(page.instance)?.label, to }]
                 : [];
             })
             .slice(0, RESULT_LIMIT)
@@ -139,7 +143,6 @@ function Search({ onClose }: { onClose(): void }) {
             .map((row): Option => {
               const status = statusOf(row);
               return {
-                key: row.instanceId,
                 title: withInstance(labelOf(row), row.instanceId),
                 where: status.state && status.short,
                 to: paths.plugin(row.instanceId),
@@ -150,7 +153,10 @@ function Search({ onClose }: { onClose(): void }) {
   ].filter(section => section.options.length > 0);
   const options = sections.flatMap(section => section.options);
   let nextIndex = 0;
-  const current = Math.min(active, options.length - 1);
+  const current = Math.max(
+    0,
+    options.findIndex(option => option.to === active),
+  );
   const optionId = (index: number) => `${listId}-${index}`;
 
   const notes = [
@@ -171,7 +177,8 @@ function Search({ onClose }: { onClose(): void }) {
     if (event.key === 'Enter') {
       event.preventDefault();
       choose(options[current]);
-    } else if (moveOption(event.key, current, options.length, optionId, setActive)) event.preventDefault();
+    } else if (moveOption(event.key, current, options.length, optionId, i => setActive(options[i].to)))
+      event.preventDefault();
   };
 
   return (
@@ -190,7 +197,7 @@ function Search({ onClose }: { onClose(): void }) {
           setQuery(event.target.value);
           setFound(undefined);
           setError(undefined);
-          setActive(0);
+          setActive(undefined);
         }}
         onKeyDown={onKeyDown}
       />
@@ -213,7 +220,7 @@ function Search({ onClose }: { onClose(): void }) {
               const index = nextIndex++;
               return (
                 <button
-                  key={option.key}
+                  key={option.to}
                   type="button"
                   id={optionId(index)}
                   role="option"
@@ -221,7 +228,7 @@ function Search({ onClose }: { onClose(): void }) {
                   tabIndex={-1}
                   className="quick-switch-option"
                   onClick={() => choose(option)}
-                  onMouseMove={() => setActive(index)}
+                  onMouseMove={() => setActive(option.to)}
                 >
                   <span className="quick-switch-title">{option.title}</span>
                   {option.where && <span className="quick-switch-where">{option.where}</span>}

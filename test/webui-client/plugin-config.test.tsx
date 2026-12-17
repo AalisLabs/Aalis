@@ -979,3 +979,91 @@ it.each([
   );
   expect(main().getByRole<HTMLInputElement>('textbox', { name: '上限' }).value).toBe(expected);
 });
+
+it('保存被服务端拒绝后逐项撤销，这一项不再写拒绝的原因', async () => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [
+          pluginRow('zz', {
+            config: { limit: 5 },
+            configSchema: { limit: { type: 'number', label: '上限', min: 1 } },
+          }),
+        ],
+      },
+      '/api/plugins/zz/config': () =>
+        Response.json(
+          { error: '配置错误', issues: [{ path: 'limit', kind: 'invalid', code: 'min', message: '小于下限 1' }] },
+          { status: 400 },
+        ),
+    },
+  );
+  const field = () => main().getByRole<HTMLInputElement>('textbox', { name: '上限' });
+  fireEvent.change(field(), { target: { value: '0' } });
+  fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  await main().findByText('小于下限 1');
+  fireEvent.click(main().getByRole('button', { name: '撤销上限' }));
+  expect(field().value).toBe('5');
+  expect(field().getAttribute('aria-invalid')).toBeNull();
+  expect(main().queryByText('小于下限 1')).toBeNull();
+});
+
+it('对象数组与作者默认不同时可以只把它恢复默认，别的改动留着', async () => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [
+          pluginRow('zz', {
+            config: { group: [{ title: '甲' }], note: '乙' },
+            configSchema: {
+              group: {
+                type: 'array',
+                label: '分组',
+                default: [{ title: '丙' }],
+                items: { title: { type: 'string', label: '名称' } },
+              },
+              note: { type: 'string', label: '备注' },
+            },
+          }),
+        ],
+      },
+      '/api/plugins/zz/config': () => ({ ok: true }),
+    },
+  );
+  fireEvent.change(main().getByRole('textbox', { name: '备注' }), { target: { value: '改过' } });
+  const block = () => within(main().getByRole('region', { name: '分组' }));
+  fireEvent.click(block().getByRole('button', { name: '分组恢复默认' }));
+  expect(block().getByRole<HTMLInputElement>('textbox').value).toBe('丙');
+  expect(block().queryByRole('button', { name: '分组恢复默认' })).toBeNull();
+  fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  await act(async () => {});
+  expect(restCalls().find(call => call.method === 'PUT')?.body).toEqual({
+    config: { group: [{ title: '丙' }], note: '改过' },
+  });
+});
+
+it('没写默认值的对象数组恢复成空的', async () => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [
+          pluginRow('zz', {
+            config: { group: [{ title: '甲' }] },
+            configSchema: {
+              group: { type: 'array', label: '分组', items: { title: { type: 'string', label: '名称' } } },
+            },
+          }),
+        ],
+      },
+    },
+  );
+  const block = () => within(main().getByRole('region', { name: '分组' }));
+  fireEvent.click(block().getByRole('button', { name: '分组恢复默认' }));
+  expect(block().queryAllByRole('textbox')).toEqual([]);
+});

@@ -159,7 +159,7 @@ function RemoveWorkspaceDialog({
   const toast = useToast();
   const source = useProvider(SESSION_PROTOCOL);
   /** 正在取消登记的那几个工作区的场所键 */
-  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
+  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(() => new Set());
   const busy = target !== undefined && inFlight.has(target.key);
 
   const remove = async ({ key, name }: ProjectWorkspace) => {

@@ -75,9 +75,7 @@ export function SessionDefaults() {
       labelOf(order, info.layer.scope),
       'type' in info.layer ? info.layer.type : '',
       'key' in info.layer ? info.layer.key : '',
-    ]
-      .map(lower)
-      .some(text => text.includes(needle));
+    ].some(text => lower(text).includes(needle));
 
   const list = (
     <nav className="session-defaults-layers" aria-label={tr('settingLayers')}>

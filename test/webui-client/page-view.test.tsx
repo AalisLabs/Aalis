@@ -1265,3 +1265,34 @@ it('同一行到期一小时后改设为十秒后，首次显示的剩余时间�
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect([first, time?.textContent]).toEqual(['10 秒后', '9 秒后']);
 });
+
+it('链接所在的列在这一行没有值时，链接写这一行的标识', async () => {
+  const page: DeclarativePageView = {
+    ...JOBS,
+    content: [
+      {
+        type: 'table',
+        id: 'list',
+        rowKey: 'id',
+        columns: [
+          { key: 'note', label: '备注', primary: true },
+          { key: 'name', label: '名称' },
+        ],
+        detail: [{ type: 'markdown', id: 'log' }],
+      },
+    ],
+  };
+  app = await renderApp(
+    pagePath(page),
+    {},
+    {
+      '/api/pages': { pages: [page] },
+      [dataPath(page, 'list')]: data([
+        { id: 'weekly', note: null, name: '周报' },
+        { id: 'daily', note: '每天', name: '日报' },
+      ]),
+    },
+  );
+  const table = within(await main().findByRole('table'));
+  expect(table.getAllByRole('link').map(link => link.textContent)).toEqual(['weekly', '每天']);
+});

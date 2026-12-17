@@ -3,6 +3,7 @@ import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { FetchError } from '../components/FetchError';
 import { useToast } from '../components/Toast';
+import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { isRecord, postJson, putJson, useJson } from '../rest';
@@ -70,13 +71,13 @@ export function SystemSection() {
 function HostConfig({ view, saved }: { view: HostConfigView; saved(): void }) {
   const toast = useToast();
   const host = useHost();
-  const [restartNeeded, setRestartNeeded] = useState(false);
+  const { restartNeeded, noteRestartNeeded } = useConnection();
   const [restarting, setRestarting] = useState(false);
   const written = (key: string) => Object.hasOwn(view.config, key);
   const save = (key: string) => async (value: unknown) => {
     const reply = await putJson('/api/config', { [key]: value });
     saved();
-    if (isRecord(reply) && reply.restartNeeded === true) setRestartNeeded(true);
+    if (isRecord(reply) && reply.restartNeeded === true) noteRestartNeeded();
   };
   const restart = () => {
     setRestarting(true);

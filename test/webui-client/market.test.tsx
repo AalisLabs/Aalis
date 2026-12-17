@@ -905,3 +905,34 @@ it('切换市场包时只取新包选中版本的详情', async () => {
   const paths = restCalls().map(call => call.path);
   expect(paths.filter(path => path.startsWith(pathB))).toEqual([pathB, `${pathB}&version=2.0.0`]);
 });
+
+it('在插件详情里发起卸载后回到市场，回执到达前不能再提交；回执只写通知，不带走当前页', async () => {
+  const name = 'zz-demo';
+  const pending = deferred<unknown>();
+  const path = '/api/marketplace/uninstall';
+  const page = () => ({ packages: [marketRow(name)] });
+  app = await renderApp(
+    ['/market', `/plugins/${name}`],
+    {},
+    {
+      '/api/plugins': { plugins: [pluginRow(name)] },
+      [first]: page,
+      [`${first}&fresh=1`]: page,
+      [`/api/marketplace/depgraph?name=${name}`]: emptyGraph(name),
+      [path]: () => pending.promise,
+    },
+  );
+  fireEvent.click(await main().findByRole('button', { name: '卸载' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '卸载' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }));
+  expect(main().getByRole<HTMLButtonElement>('button', { name: '卸载' }).disabled).toBe(true);
+  app.back();
+  expect((await main().findByRole<HTMLButtonElement>('button', { name: '卸载' })).disabled).toBe(true);
+  const listed = () => restCalls().filter(call => call.path.startsWith(first)).length;
+  const before = listed();
+  await act(async () => pending.resolve({ ok: true, message: '已卸载' }));
+  expect(screen.getByText('已卸载')).toBeTruthy();
+  expect(app.where()).toBe('/market');
+  expect(listed()).toBe(before + 1);
+  expect(restCalls().filter(call => call.path === path)).toHaveLength(1);
+});

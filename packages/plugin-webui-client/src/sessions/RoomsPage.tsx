@@ -17,7 +17,7 @@ import { typeText, useLayers } from '../settings/layers';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
 import { Main } from '../shell/Shell';
 import { useSessionList } from './live-list';
-import { SessionStatus, STATUS_ORDER, statusOf } from './status';
+import { SessionStatus, statusOf, statusRank } from './status';
 import { nameColumn, sessionTime, useSessionSelection } from './table';
 import './RoomsPage.css';
 
@@ -92,10 +92,7 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
         const status = statusOf(s);
         return status && status !== 'unread' && <SessionStatus session={s} status={status} />;
       },
-      sortValue: s => {
-        const status = statusOf(s);
-        return status && status !== 'unread' ? STATUS_ORDER.indexOf(status) : STATUS_ORDER.length;
-      },
+      sortValue: s => statusRank(statusOf(s)),
     },
     { key: 'active', label: tr('lastActive'), render: s => sessionTime(s.updatedAt), sortValue: s => s.updatedAt },
     {

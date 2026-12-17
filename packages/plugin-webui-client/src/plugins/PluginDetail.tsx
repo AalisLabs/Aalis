@@ -2,6 +2,7 @@ import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
 import { type ReactElement, useId, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { useStillHere } from '../back';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
@@ -59,8 +60,8 @@ export function PluginsHome() {
 
 export function PluginDetail() {
   const { instance } = useParams() as { instance: string };
-  const { plugins, error } = usePlugins();
-  const row = plugins?.find(plugin => plugin.instanceId === instance);
+  const { plugins, instances, error } = usePlugins();
+  const row = instances.get(instance)?.row;
   if (row) {
     return (
       <Main>
@@ -110,6 +111,10 @@ function Detail({ row }: { row: PluginRow }) {
 function Summary({ row }: { row: PluginRow }) {
   const action = usePluginAction(row.instanceId);
   const { busy, run } = action;
+  // 装卸与市场共用一份进行状态，离开这一页之后在市场里也不会重复提交
+  const packages = usePluginAction(row.instanceId, true);
+  const { market } = usePlugins();
+  const stillHere = useStillHere();
   const toast = useToast();
   const navigate = useNavigate();
   const packageManager = usePackageManager();
@@ -120,14 +125,15 @@ function Summary({ row }: { row: PluginRow }) {
   const base = `/api/plugins/${enc(row.instanceId)}`;
   const locked = row.self || busy !== undefined;
   const uninstall = (removeConfig: boolean) =>
-    run(
+    packages.run(
       'uninstall',
       tr('uninstall'),
       () => changePackage('uninstall', { name: row.name, removeConfig }),
       reply => {
         setUninstalling(false);
+        market.reload();
         toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name: labelOf(row) }) });
-        navigate(paths.plugins);
+        if (stillHere()) navigate(paths.plugins);
       },
       packageManager,
     );
@@ -171,7 +177,12 @@ function Summary({ row }: { row: PluginRow }) {
         )}
         <LogsLink source={row.instanceId} />
         {row.instanceId === row.name ? (
-          <Button variant="text" danger disabled={locked} onClick={() => setUninstalling(true)}>
+          <Button
+            variant="text"
+            danger
+            disabled={locked || packages.busy !== undefined}
+            onClick={() => setUninstalling(true)}
+          >
             {tr('uninstall')}
           </Button>
         ) : (
@@ -184,7 +195,7 @@ function Summary({ row }: { row: PluginRow }) {
         <UninstallDialog
           label={labelOf(row)}
           name={row.name}
-          busy={busy === 'uninstall'}
+          busy={packages.busy === 'uninstall'}
           onClose={() => setUninstalling(false)}
           onConfirm={uninstall}
         />

@@ -67,7 +67,7 @@ export function FieldInput(props: FieldInputProps) {
   if (Choice) return options ? <Choice {...props} options={options} /> : <OwnOptions {...props} />;
   if (field.type === 'number') return <NumberInput {...props} />;
   if (field.type === 'list' || field.type === 'map') return <LinesInput {...props} />;
-  const text = value === undefined || value === null || typeof value === 'object' ? '' : String(value);
+  const text = value === undefined || typeof value === 'object' ? '' : String(value);
   if (field.type === 'textarea') {
     return (
       <textarea
@@ -178,7 +178,7 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
   const keys = new Set(chosen.map(item => valueKey(field, item)));
   const whole = options.options.find(option => option.all);
   const everything = whole !== undefined && keys.has(whole.key);
-  const all = everything ? options.options : withChosen(field, options.options, chosen);
+  const all = everything ? options.options : withChosen(field, options.options, chosen, options.known);
   const ordered = field.ordered && !everything;
   const picked: Option[] = [];
   if (ordered) {

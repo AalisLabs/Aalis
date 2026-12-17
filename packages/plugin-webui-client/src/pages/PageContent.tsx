@@ -32,7 +32,7 @@ export function PageContent() {
   return (
     <Tabs
       label={page.title}
-      items={tabs.map(tab => ({ key: tab.key, title: tab.title }))}
+      items={tabs}
       value={current.key}
       onChange={key => setParams({ tab: key }, { replace: true })}
     >
@@ -146,7 +146,7 @@ function MasterDetail({
 
 // ----- 表格 -----
 
-/** 选中链接放在哪一列：先找写字的列，再找图片，最后用长文本的一行摘要 */
+/** 选中链接放在哪一列：先找写字的列，再找图片，最后用长文本的一行摘要；这一行在这一列没有值时写行的标识 */
 const TEXTUAL = new Set([undefined, 'text', 'code', 'time', 'countdown', 'status']);
 
 function TableBlock({ component, target }: { component: Of<'table'>; target?: ActionTarget }) {
@@ -189,7 +189,9 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
         column === linkColumn
           ? row => (
               <Link {...selection.linkOf(keyOf(row))} className="page-select">
-                {column.kind === 'long-text' ? (
+                {!cellText(row[column.key]) ? (
+                  keyOf(row)
+                ) : column.kind === 'long-text' ? (
                   <span className="page-summary">{cellText(row[column.key])}</span>
                 ) : (
                   cell(row)

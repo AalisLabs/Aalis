@@ -1,3 +1,4 @@
+import type { TokenResponse } from '@aalis/api-webui';
 import { Eye, EyeOff, QrCode } from 'lucide-react';
 import { type FormEvent, useId, useReducer, useState } from 'react';
 import { encode } from 'uqr';
@@ -17,15 +18,13 @@ import './LoginToken.css';
 // 断开了各处的连接，回执给这个页面换上了新口令的 cookie，这个页面接着用，别处的页面要重新登录
 
 /** 口令模式与它的说明 */
-const MODES = { ephemeral: 'tokenModeEphemeral', persist: 'tokenModePersist', fixed: 'tokenModeFixed' } as const;
-type Mode = keyof typeof MODES;
+const MODES = {
+  ephemeral: 'tokenModeEphemeral',
+  persist: 'tokenModePersist',
+  fixed: 'tokenModeFixed',
+} as const satisfies Record<TokenResponse['mode'], unknown>;
 
-interface TokenView {
-  token: string;
-  mode: Mode;
-}
-
-function parseToken(body: unknown): TokenView {
+function parseToken(body: unknown): TokenResponse {
   if (
     !isRecord(body) ||
     typeof body.token !== 'string' ||
@@ -34,7 +33,7 @@ function parseToken(body: unknown): TokenView {
   ) {
     throw new Error(tr('tokenMalformed'));
   }
-  return { token: body.token, mode: body.mode as Mode };
+  return { token: body.token, mode: body.mode as TokenResponse['mode'] };
 }
 
 export function LoginToken() {

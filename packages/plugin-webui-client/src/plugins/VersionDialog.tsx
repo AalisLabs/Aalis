@@ -1,4 +1,4 @@
-import type { WebuiRestResponse } from '@aalis/api-webui';
+import type { MarketplacePackage, PackageRequest, WebuiRestResponse } from '@aalis/api-webui';
 import { LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
@@ -59,11 +59,11 @@ export function VersionDialog({
   onClose,
   onChoose,
 }: {
-  pkg?: { name: string; version: string; installed: boolean };
+  pkg?: Pick<MarketplacePackage, 'name' | 'version' | 'installed'>;
   busy: boolean;
   canChoose: boolean;
   onClose(): void;
-  onChoose(version: string, channel: 'stable' | 'beta' | 'prerelease'): void;
+  onChoose(version: string, channel: NonNullable<PackageRequest['channel']>): void;
 }) {
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [installedVersion, setInstalledVersion] = useState('');

@@ -252,11 +252,16 @@ export function withCurrent(field: Field, options: Option[], current: unknown, k
   return [unlisted(field, known, current), ...options];
 }
 
-/** 多选：已选的值不在选项里时接在后面列出来 */
-export function withChosen(field: Field, options: Option[], chosen: readonly unknown[]): Option[] {
-  const known = new Set(options.map(option => option.key));
+/** 多选：已选的值不在选项里时接在后面列出来，known 同上 */
+export function withChosen(
+  field: Field,
+  options: Option[],
+  chosen: readonly unknown[],
+  known: readonly Option[],
+): Option[] {
+  const listed = new Set(options.map(option => option.key));
   return [
     ...options,
-    ...chosen.filter(item => !known.has(valueKey(field, item))).map(item => unlisted(field, options, item)),
+    ...chosen.filter(item => !listed.has(valueKey(field, item))).map(item => unlisted(field, known, item)),
   ];
 }

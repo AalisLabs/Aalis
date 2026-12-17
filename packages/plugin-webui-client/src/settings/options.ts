@@ -5,15 +5,6 @@ import { type Field, isModelField, parseOptions, staticOptions } from './field';
 // 字段的可选项：静态选项在前，动态来源（dynamicOptions 指向的服务，模型字段是模型服务）的接在后面，重复的不再列。
 // 可选项依赖另一项的（设置项的 dependsOn），取的时候带上那一项的取值写成的 dependency（field.ts 的 dependencyText）
 
-function sourceOf(field: Field, dependency: string | undefined): string | undefined {
-  const path = isModelField(field)
-    ? '/api/models/llm'
-    : field.dynamicOptions === undefined
-      ? undefined
-      : `/api/models/${encodeURIComponent(field.dynamicOptions)}`;
-  return path === undefined || dependency === undefined ? path : `${path}?dependency=${encodeURIComponent(dependency)}`;
-}
-
 export const parseModelOptions = (body: unknown) => parseOptions(true, body);
 const parseOtherOptions = (body: unknown) => parseOptions(false, body);
 
@@ -23,8 +14,11 @@ const parseOtherOptions = (body: unknown) => parseOptions(false, body);
  */
 export function useFieldOptions(field: Field, dependency?: string) {
   const { optionsVersion, refreshOptions } = usePlugins();
-  const source = sourceOf(field, dependency);
-  const fetched = useJson(source, isModelField(field) ? parseModelOptions : parseOtherOptions, optionsVersion);
+  const model = isModelField(field);
+  const service = model ? 'llm' : field.dynamicOptions;
+  const query = dependency === undefined ? '' : `?dependency=${encodeURIComponent(dependency)}`;
+  const source = service === undefined ? undefined : `/api/models/${encodeURIComponent(service)}${query}`;
+  const fetched = useJson(source, model ? parseModelOptions : parseOtherOptions, optionsVersion);
   const own = staticOptions(field);
   const dynamic = fetched.value?.options ?? [];
   const options = [...own, ...dynamic.filter(option => !own.some(existing => existing.key === option.key))];

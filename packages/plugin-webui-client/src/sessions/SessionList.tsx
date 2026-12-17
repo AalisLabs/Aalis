@@ -19,7 +19,7 @@ import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/sess
 import { addressOf, groupFromParams, inGroup, paths, type RoomGroupAddress, routes } from '../routes';
 import { entryName, HOST_ENTRIES, useEntryCounts } from '../shell/entries';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
-import { Left, usePhone, useShell } from '../shell/Shell';
+import { Left, useNewSessionPath, usePhone, useShell } from '../shell/Shell';
 import { useSessionActions } from './actions';
 import { type DateRange, dateLabel, talkedAt, useArchiveDates, yearMonthLabel } from './archive';
 import { useSessionList } from './live-list';
@@ -44,7 +44,8 @@ export function SessionList() {
   const { openSearch } = useShell();
   const navigate = useNavigate();
   const phone = usePhone();
-  const newSession = () => navigate(paths.newSession);
+  const newSessionPath = useNewSessionPath();
+  const newSession = () => navigate(newSessionPath());
   return (
     <Left label={tr('sessions')}>
       {phone ? (
@@ -201,6 +202,7 @@ function WorkspaceItem({
 }) {
   const [open, setOpen] = useState(true);
   const navigate = useNavigate();
+  const newSessionPath = useNewSessionPath();
   const { name, root, dirs } = workspace;
   // 「目录」那一项的文字随附加目录数变：给它一个不变的标识，菜单开着时有焦点的它不算没了
   const more = [
@@ -223,7 +225,7 @@ function WorkspaceItem({
         <IconButton
           icon={Plus}
           label={tr('newSessionIn', { name: label })}
-          onClick={() => navigate(paths.newSessionIn(workspace.key))}
+          onClick={() => navigate(newSessionPath(workspace.key))}
         />
         {more.length > 0 && <Menu label={tr('workspaceMore', { name: label })} items={more} />}
       </div>
@@ -386,7 +388,7 @@ function ArchiveDate({ label, name = label, range }: { label: string; name?: str
 
 /** 一组里最后一次对话从新到旧，先显示 ARCHIVE_SHOWN 个，「再显示」接着显示 */
 function ArchivedSessions({ label, range: { from, to } }: { label: string; range: DateRange }) {
-  const list = useSessionList({ archived: true, from, ...(to === undefined ? {} : { to }) });
+  const list = useSessionList({ archived: true, from, to });
   const [shown, setShown] = useState(ARCHIVE_SHOWN);
   if (list.error) return <SessionsFetchError what={tr('sessionList')} error={list.error} retry={list.retry} />;
   if (!list.sessions) return null;

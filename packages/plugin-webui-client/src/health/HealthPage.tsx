@@ -148,7 +148,7 @@ function parsePlatforms(body: unknown): PlatformStatus[] {
         c => isRecord(c) && typeof c.id === 'string' && Object.hasOwn(STATUS_TEXT, String(c.status)),
       ),
   );
-  if (!rows || !valid) throw new Error(tr('platformsMalformed'));
+  if (!valid) throw new Error(tr('platformsMalformed'));
   return rows as PlatformStatus[];
 }
 

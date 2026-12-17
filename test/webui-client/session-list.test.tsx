@@ -764,6 +764,12 @@ describe('工作区', () => {
   const region = () => section('工作区');
   /** 组头的折叠开关：名字开头 */
   const toggle = (name: string) => within(region()).getByRole('button', { name: new RegExp(`^${name}`) });
+  /** 打开项目甲的取消登记确认框 */
+  async function openConfirm() {
+    fireEvent.click(await within(region()).findByRole('button', { name: '「项目甲」的更多操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '取消登记' }));
+    return screen.getByRole('dialog', { name: '取消登记工作区「项目甲」？' });
+  }
 
   it('一组一个工作区：默认工作区在最上，其后按服务端给的先后，组头写名字与没归档的根会话数；组里列场所是它的会话，没有场所的在默认工作区；空组写「还没有会话」', async () => {
     const mine = [
@@ -1020,7 +1026,7 @@ describe('工作区', () => {
     let accept = false;
     let created = 0;
     app = await renderApp([`/?${new URLSearchParams({ workspace: HOME_WORKSPACE.key })}`, '/'], {
-      'sessions/list': lists(() => [], [], [HOME_WORKSPACE]),
+      'sessions/list': lists(() => []),
       'session/create': () => ({ session: summary(`fresh-${++created}`) }),
       'turn/send': () => {
         if (!accept) throw new Error('<网关没收下>');
@@ -1113,7 +1119,7 @@ describe('工作区', () => {
     let accept = false;
     let created = 0;
     app = await renderApp(['/', `/?${new URLSearchParams({ workspace: HOME_WORKSPACE.key })}`], {
-      'sessions/list': lists(() => [], [], [HOME_WORKSPACE]),
+      'sessions/list': lists(() => []),
       'session/create': () => ({ session: summary(`fresh-${++created}`) }),
       'turn/send': () => {
         if (!accept) throw new Error('<网关没收下>');
@@ -1895,12 +1901,6 @@ describe('工作区', () => {
   });
 
   describe('取消登记的确认框', () => {
-    /** 打开项目甲的取消登记确认框 */
-    async function openConfirm() {
-      fireEvent.click(await within(region()).findByRole('button', { name: '「项目甲」的更多操作' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: '取消登记' }));
-      return screen.getByRole('dialog', { name: '取消登记工作区「项目甲」？' });
-    }
     const pushWorkspaces = (workspaces: (typeof proj)[]) =>
       act(() => server().notify('sessions/changed', { upserts: [], removes: [], groups: [], workspaces }));
 
@@ -2025,11 +2025,6 @@ describe('工作区', () => {
     const shell = () => document.querySelector('.shell') as HTMLElement;
     const openDrawer = () =>
       fireEvent.click(within(screen.getByRole('navigation', { name: '图标栏' })).getByRole('link', { name: '会话' }));
-    const openConfirm = async () => {
-      fireEvent.click(await within(region()).findByRole('button', { name: '「项目甲」的更多操作' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: '取消登记' }));
-      return screen.getByRole('dialog', { name: '取消登记工作区「项目甲」？' });
-    };
 
     it('平板宽度下左栏是抽屉：在两个对话框里按 Esc，按键不被抽屉取消、抽屉不收起', async () => {
       stubViewport(900);
@@ -2129,4 +2124,26 @@ it('两次归档的通知同时可见，连点顶部的撤销只应恢复该次�
   fireEvent.click(latest(), { detail: 2 });
   await act(async () => {});
   expect(requests('session/unarchive')).toEqual([{ sessionId: 'b' }]);
+});
+
+it.each([
+  ['删除', /删除会话「旧记录」/],
+  ['改名', /改名|重命名/],
+])('会话在别处删掉后，问着它的「%s」框随之关上；别的会话删掉时不关', async (action, name) => {
+  const old = summary('fixed', { title: '旧记录' });
+  app = await renderApp('/', {
+    'sessions/list': lists(p => (p.section === 'owner' ? [old] : [])),
+    'sessions/holdings': () => ({ children: 0, items: [] }),
+  });
+  const item = (await screen.findByText('旧记录')).closest('li') as HTMLElement;
+  fireEvent.click(within(item).getByRole('button', { name: '更多' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: action }));
+  const removed = (id: string) =>
+    act(async () =>
+      server().notify('sessions/changed', { upserts: [], removes: [id], groups: [], workspaces: [HOME_WORKSPACE] }),
+    );
+  await removed('other');
+  expect(screen.getByRole('dialog', { name })).toBeTruthy();
+  await removed('fixed');
+  expect(screen.queryByRole('dialog')).toBeNull();
 });

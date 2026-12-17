@@ -10,7 +10,7 @@ import {
 } from '../protocol/session-client';
 import { inGroup, type RoomGroupAddress } from '../routes';
 import { talkedAt } from './archive';
-import { STATUS_ORDER, statusOf } from './status';
+import { statusOf, statusRank } from './status';
 
 // 一份会话列表：翻页取全，之后按 sessions/changed 的增量即时更新，断线重连后重取。
 // 增量里的会话按同一份筛选条件判断进不进这份列表，排序也照服务端的规则在本地重排
@@ -43,16 +43,10 @@ function belongs(query: SessionListQuery, s: SessionSummary): boolean {
   return inGroup(s, query);
 }
 
-/** 「我的」区按状态的先后靠前，没有状态的在后 */
-const rank = (s: SessionSummary) => {
-  const status = statusOf(s);
-  return status === undefined ? STATUS_ORDER.length : STATUS_ORDER.indexOf(status);
-};
-
 /** 已归档的按最后一次对话从新到旧；「我的」区按状态的先后，其余按最后活动从新到旧 */
 function compare(query: SessionListQuery, a: SessionSummary, b: SessionSummary): number {
   if ('archived' in query && !('parentId' in query)) return talkedAt(b) - talkedAt(a);
-  return ('section' in query ? rank(a) - rank(b) : 0) || b.updatedAt - a.updatedAt;
+  return ('section' in query ? statusRank(statusOf(a)) - statusRank(statusOf(b)) : 0) || b.updatedAt - a.updatedAt;
 }
 
 interface ListState {

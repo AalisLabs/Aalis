@@ -406,7 +406,7 @@ describe('审批卡', () => {
     );
   });
 
-  it('在拒绝的理由里按 Esc 收起理由框，不停掉这一轮', async () => {
+  it.each(['理由框', '旁边的按钮'])('附理由时焦点在%s按 Esc 收起理由框，不停掉这一轮', async where => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([turn('t1'), exec], { approvals: [execApproval], session: { running: true } }),
@@ -415,8 +415,10 @@ describe('审批卡', () => {
     await timeline();
     fireEvent.click(card().getByRole('button', { name: '拒绝并附理由' }));
     const reason = card().getByRole('textbox', { name: '拒绝的理由' });
+    expect(document.activeElement).toBe(reason);
     fireEvent.change(reason, { target: { value: '写错了' } });
-    fireEvent.keyDown(reason, { key: 'Escape' });
+    if (where === '旁边的按钮') card().getByRole('button', { name: '拒绝' }).focus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(card().queryByRole('textbox', { name: '拒绝的理由' })).toBeNull();
     expect(card().getByRole('button', { name: '拒绝并附理由' })).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(0));

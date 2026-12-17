@@ -28,6 +28,9 @@ interface Connection {
   /** 服务端通知关闭或更新回执要求重启时，等管理连接重连后重新加载 */
   serverClosed: boolean;
   waitForRestart(): void;
+  /** 改过要重启才生效的宿主配置：离开设置页也记着，重启之后页面重新加载 */
+  restartNeeded: boolean;
+  noteRestartNeeded(): void;
   /** 握手之前全是 false */
   features: Features;
   /** 握手完成过（之后断线重连也算） */
@@ -97,8 +100,9 @@ export function ConnectionProvider({
 }) {
   const [adminVersion, setAdminVersion] = useState(0);
   const [serverClosed, setServerClosed] = useState(false);
+  const [restartNeeded, setRestartNeeded] = useState(false);
   const [features, setFeatures] = useState<Features>();
-  const [approvals, setApprovals] = useState<ReadonlyMap<string, Approval>>(new Map());
+  const [approvals, setApprovals] = useState<ReadonlyMap<string, Approval>>(() => new Map());
 
   useEffect(() => trackPresence(session), [session]);
 
@@ -147,6 +151,8 @@ export function ConnectionProvider({
         adminVersion,
         serverClosed,
         waitForRestart: () => setServerClosed(true),
+        restartNeeded,
+        noteRestartNeeded: () => setRestartNeeded(true),
         features: features ?? NO_FEATURES,
         ready: features !== undefined,
         approvals,

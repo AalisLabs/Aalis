@@ -30,7 +30,7 @@ export function PluginPage() {
   return (
     <Main>
       {page ? (
-        <OpenPage key={paths.page(refOf(page))} page={page} />
+        <OpenPage key={paths.page(ref)} page={page} />
       ) : (
         <Panel title={tr('pageHeading')} back={paths.pages}>
           <PageMissing instance={instance} />

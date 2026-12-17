@@ -236,12 +236,8 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
     const declared = actions[name];
     const confirmed = declared.effect === 'destructive';
     if (confirmed) await throughDialog({ kind: 'action', action: declared, input });
-    const body = {
-      ...(sessionId === undefined ? {} : { sessionId }),
-      ...(input === undefined ? {} : { input }),
-    };
     try {
-      const reply = await rest(() => postJson(`${base}/actions/${enc(name)}`, body));
+      const reply = await rest(() => postJson(`${base}/actions/${enc(name)}`, { sessionId, input }));
       const message = messageOf(reply) ?? null;
       if (confirmed && message !== null) host.report('success', message);
       return message;

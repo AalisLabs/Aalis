@@ -53,7 +53,7 @@ export function useDirsOps(key: string, open: boolean, kept: boolean) {
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
   const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
   const [failed, setFailed] = useState<readonly Failure[]>([]);
   const latest = useRef<readonly Failure[]>([]);
   /** 在开着的框里写出来过的原因：框关上时不再弹提示条 */

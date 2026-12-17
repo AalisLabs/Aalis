@@ -160,7 +160,7 @@ function outcomeLine(block: Block, silent: number | undefined): string | undefin
 /** 工具卡、思考、提问随附的转发与附件描述的折叠：默认收起，「全部展开」「全部折叠」改默认并清掉逐张的设置 */
 export function useFold() {
   const [all, setAll] = useState(false);
-  const [single, setSingle] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [single, setSingle] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   return {
     all,
     isOpen: (itemId: string) => single.get(itemId) ?? all,

@@ -321,7 +321,7 @@ describe('会话默认', () => {
   it('同名的项目工作区：层列表、选中那一层的标题与搜索写与左栏同一个叫法（名字后面带区分段）；不重名的照层的列表给的', async () => {
     const same = [
       workspace('w1', { name: 'app', root: '/zz/work/app' }),
-      workspace('w2', { name: 'app', root: '/zz/personal/app' }),
+      workspace('w2', { name: 'app', root: '/zz/Personal/app' }),
       workspace('w3', { name: '论文', root: '/zz/论文' }),
     ];
     const layers: SessionMethodResult<'session/config/layers'>['layers'] = [
@@ -337,12 +337,12 @@ describe('会话默认', () => {
     await layerList().findByRole('link', { name: '工作区「app（work）」' });
     expect(groups().at(-1)).toEqual([
       '场所',
-      ['默认工作区', '工作区「app（work）」', '工作区「app（personal）」', '工作区「论文」'],
+      ['默认工作区', '工作区「app（work）」', '工作区「app（Personal）」', '工作区「论文」'],
     ]);
-    fireEvent.click(layerList().getByRole('link', { name: '工作区「app（personal）」' }));
-    expect(section().getByRole('heading', { name: '工作区「app（personal）」（场所）' })).toBeTruthy();
+    fireEvent.click(layerList().getByRole('link', { name: '工作区「app（Personal）」' }));
+    expect(section().getByRole('heading', { name: '工作区「app（Personal）」（场所）' })).toBeTruthy();
     fireEvent.change(section().getByRole('searchbox', { name: '搜索层' }), { target: { value: 'personal' } });
-    expect(groups()).toEqual([['场所', ['工作区「app（personal）」']]]);
+    expect(groups()).toEqual([['场所', ['工作区「app（Personal）」']]]);
   });
 
   it('同名的项目工作区：会话列表比层的列表晚到时先照层的列表给的写，列表到了换上带区分段的叫法', async () => {
@@ -1605,4 +1605,48 @@ it('管理连接重建后，系统配置应与当前服务端一致', async () =
   await reconnectAdmin();
   expect(section().getByText('名称乙')).toBeTruthy();
   expect(calls('/api/config')).toHaveLength(2);
+});
+
+it('导入的主题文件还在读时移除了同名主题，读完不再加回来', async () => {
+  const theme = { format: THEME_FILE_FORMAT, version: THEME_FILE_VERSION, kind: 'dark', name: '夜读', colors: {} };
+  localStorage.setItem('aalis.themes', JSON.stringify([theme]));
+  app = await renderApp('/settings/appearance', {});
+  const pending = deferred<string>();
+  const file = Object.assign(new File(['{}'], 'theme.json'), { text: () => pending.promise });
+  fireEvent.change(await screen.findByLabelText('导入主题文件'), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole('button', { name: '移除' }));
+  await act(async () => pending.resolve(JSON.stringify({ ...theme, colors: { '--color-bg': '#101012' } })));
+  expect(JSON.parse(localStorage.getItem('aalis.themes')!)).toEqual([]);
+});
+
+it('改了要重启才生效的一项就离开，回来后仍有「重启」', async () => {
+  let logLevel = 'info';
+  app = await renderApp(
+    ['/pages', '/settings/system'],
+    {},
+    {
+      '/api/config': (request: FakeRequest) => {
+        if (request.method === 'PUT') {
+          logLevel = 'debug';
+          return { ok: true, message: '已保存', restartNeeded: true };
+        }
+        const options = ['info', 'debug'].map(value => ({ value, label: value }));
+        return {
+          config: { logLevel },
+          schema: { logLevel: { type: 'select', label: '日志等级', default: 'info', options } },
+          restartKeys: ['logLevel'],
+        };
+      },
+    },
+  );
+  const field = () => within(section().getByRole('group', { name: '日志等级' }));
+  fireEvent.click(field().getByRole('button', { name: /日志等级/ }));
+  choose(field().getByRole('combobox', { name: '日志等级' }), 'debug');
+  app.back();
+  expect(app.where()).toBe('/pages');
+  await act(async () => {});
+  app.forward();
+  await act(async () => {});
+  expect(field().getByText('debug')).toBeTruthy();
+  expect(section().getByRole('button', { name: '重启' })).toBeTruthy();
 });

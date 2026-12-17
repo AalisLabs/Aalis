@@ -799,7 +799,7 @@ describe('右侧面板与会话头', () => {
 
   it('会话头的副信息：没有场所的根会话（空记录）写默认工作区，与左栏把它放在哪一组、搜索结果的出处一致', async () => {
     app = await renderApp('/s/s1', {
-      'sessions/list': lists(() => [], [], [HOME_WORKSPACE]),
+      'sessions/list': lists(() => []),
       'session/subscribe': () => snapshot([], { session: { place: undefined } }),
     });
     await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('默认工作区'));
@@ -2558,4 +2558,45 @@ it('会话覆盖为开、全局为关时，改到全局应能把全局开关打�
   expect(screen.getByText('这里还被本会话覆盖')).toBeTruthy();
   fireEvent.click(toggle());
   expect(requests('session/config/layer/update')).toMatchObject([{ layer: { scope: 'global' }, value: true }]);
+});
+
+it('正在编辑一项时焦点移到「恢复继承」上按 Esc：放弃修改、不停掉这一轮，之后失焦也不存', async () => {
+  app = await renderApp('/s/s1/settings', {
+    'session/subscribe': () => snapshot([turn('t1')], { session: { running: true } }),
+    'session/config/get': () => ({ items: [row('风格', { value: '简洁', effective: '简洁', source: 'session' })] }),
+    'turn/abort': () => ({}),
+  });
+  fireEvent.click(await screen.findByText('简洁'));
+  fireEvent.change(screen.getByRole('textbox', { name: '风格' }), { target: { value: '详细' } });
+  const reset = screen.getByRole('button', { name: '恢复继承' });
+  act(() => reset.focus());
+  fireEvent.keyDown(reset, { key: 'Escape' });
+  act(() => reset.blur());
+  await act(async () => {});
+  expect(screen.queryByRole('textbox', { name: '风格' })).toBeNull();
+  expect(screen.getByText('简洁')).toBeTruthy();
+  expect(requests('session/config/update')).toEqual([]);
+  expect(requests('turn/abort')).toEqual([]);
+  reset.focus();
+  fireEvent.keyDown(reset, { key: 'Escape' });
+  expect(requests('turn/abort'), '没在编辑时 Esc 照常停下这一轮').toHaveLength(1);
+});
+
+it('多选里已选的一项不再列为可选项时，编辑时照样写来源给的名字', async () => {
+  const item = row('level', {
+    field: { type: 'multiselect', label: '档位', dynamicOptions: 'levels' },
+    value: ['old'],
+    effective: ['old'],
+    source: 'session',
+  });
+  app = await renderApp(
+    '/s/s1/settings',
+    { 'session/subscribe': () => snapshot([]), 'session/config/get': () => ({ items: [item] }) },
+    {
+      '/api/models/levels': { models: ['new'], details: [{ value: 'new', label: '高' }], labels: { old: '中' } },
+    },
+  );
+  const field = within(await screen.findByRole('group', { name: '档位' }));
+  fireEvent.click(await field.findByText('中'));
+  expect(field.getByRole('checkbox', { checked: true }).parentElement?.textContent).toBe('中');
 });

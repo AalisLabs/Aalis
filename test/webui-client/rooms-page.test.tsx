@@ -162,6 +162,9 @@ describe('房间表', () => {
     fireEvent.click(within(screen.getByRole('columnheader', { name: /名称/ })).getByRole('button'));
     // 按页面语言排：中文页面是拼音序，跟跑测试的机器是什么语言无关
     expect(names()).toEqual(['读书会', '技术交流', '摄影分享']);
+    choose(screen.getByRole('combobox', { name: '类型' }), '全部');
+    fireEvent.click(within(screen.getByRole('columnheader', { name: /状态/ })).getByRole('button'));
+    expect(names().slice(0, 2)).toEqual(['技术交流', '小林']);
   });
 
   it('手机上改了筛选（替换当前地址）再「返回」：退回列表，前进回到筛选过的房间表', async () => {

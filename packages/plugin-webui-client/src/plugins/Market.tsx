@@ -239,7 +239,7 @@ export function Market() {
   const [kind, setKind] = useState<Kind>('plugin');
   const [status, setStatus] = useState<State>('all');
   const [publisher, setPublisher] = useState<Publisher>('all');
-  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
+  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(() => new Map());
   const { serverClosed, waitForRestart } = useConnection();
   const acting = action.busy !== undefined;
   const busy = acting || updating || serverClosed;

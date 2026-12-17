@@ -53,22 +53,30 @@ const mounted = new Map<
   }
 >();
 
+/** 接在已有的草稿前面 */
+const before = (first: string, text: string) => (text.trim() ? `${first}\n\n${text}` : first);
+
 /** 回滚的提问归发起回滚的会话，即使这个输入框已经卸载。 */
 export function restoreDraft(sessionId: string, prompt: string) {
   const sent = pending.get(sessionId);
   if (sent) sent.prefix = '';
-  const prepend = (text: string) => (text.trim() ? `${prompt}\n\n${text}` : prompt);
+  const prepend = (text: string) => before(prompt, text);
   mounted.get(sessionId)?.setText(prepend);
   writeDraft(sessionId, prepend);
 }
 
 export function useDraft(sessionId: string, initial?: string) {
-  const [text, setText] = useState(() => initial ?? readDrafts()[sessionId]?.text ?? '');
+  // 首发时接着打的字带进新会话；别的标签页已经在这个会话里存了草稿的，两份都留
+  const [opening] = useState(() => {
+    const stored = readDrafts()[sessionId]?.text ?? '';
+    return initial === undefined ? stored : before(initial, stored);
+  });
+  const [text, setText] = useState(opening);
   const [busy, setBusy] = useState(() => pending.has(sessionId));
   const [error, setError] = useState(() => failures.get(sessionId));
   useEffect(() => {
-    if (initial !== undefined) writeDraft(sessionId, initial);
-  }, [sessionId, initial]);
+    if (initial !== undefined) writeDraft(sessionId, opening);
+  }, [sessionId, initial, opening]);
   useLayoutEffect(() => {
     failures.delete(sessionId);
     return () => void mounted.delete(sessionId);

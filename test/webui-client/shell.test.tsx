@@ -19,7 +19,7 @@ import {
   summary,
   workspace,
 } from './harness.js';
-import { plan, push, snapshot, turn } from './items.js';
+import { plan, push, snapshot, turn, usage } from './items.js';
 import { JOBS, NOTES, SETTINGS_PAGE } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
@@ -967,7 +967,6 @@ it('抽屉里获得焦点的标签被推送移除后 Esc 先关抽屉', async ()
   app = await renderApp('/s/s1/plan', {
     'session/subscribe': () => snapshot([turn('t1'), task], { session: { running: true } }),
   });
-  fireEvent.click(main().getByRole('button', { name: '会话面板' }));
   screen.getByRole('tab', { name: '计划' }).focus();
   act(() => push('completed', plan([])));
   expect(shell().dataset.drawer).toBe('right');
@@ -1024,21 +1023,117 @@ it('对话框打开时，焦点落在正文也不会用 Esc 关掉下面的抽�
   expect(shell().dataset.drawer).toBe('left');
 });
 
-it.each(['成功', '失败'])('快速搜索忽略会话变化前才发出、变化后才返回的%s回执', async result => {
+it.each(['成功', '失败'])('快速搜索取数途中会话变了，这一次%s返回之后再取一次，以后一次为准', async result => {
   stubViewport(1440);
   app = await renderApp('/', {});
   fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  const id = server().request('sessions/list').id;
+  const asked = () => requests('sessions/list').filter(params => (params as { limit?: number }).limit === 20);
+  expect(asked()).toHaveLength(1);
   const hit = summary('target', { title: '新名称' });
-  act(() =>
-    server().notify('sessions/changed', { upserts: [hit], removes: [], groups: [], workspaces: [HOME_WORKSPACE] }),
-  );
+  const changed = () =>
+    act(() =>
+      server().notify('sessions/changed', { upserts: [hit], removes: [], groups: [], workspaces: [HOME_WORKSPACE] }),
+    );
+  changed();
+  changed();
+  expect(asked()).toHaveLength(1);
+  await act(async () => {
+    if (result === '成功') server().reply('sessions/list', lists(() => [summary('old', { title: '旧的一项' })])({}));
+    else server().fail('sessions/list', '查询失败');
+  });
+  expect(asked()).toHaveLength(2);
+  expect(screen.getByText(result === '成功' ? '旧的一项' : /查询失败/)).toBeTruthy();
   await act(async () => server().reply('sessions/list', lists(() => [hit])({})));
-  const response =
-    result === '成功' ? { result: lists(() => [])({}) } : { error: { code: -32603, message: '查询过期' } };
-  await act(async () => server().push({ jsonrpc: '2.0', id, ...response }));
   expect(screen.getByRole('option').textContent).toContain('新名称');
+  expect(screen.queryByText(/查询失败/)).toBeNull();
+  expect(asked()).toHaveLength(2);
+});
+
+it.each(['成功', '失败'])('换了搜索词之后，上一个词的查询%s才返回，不算数；选中回到第一项', async result => {
+  stubViewport(1440);
+  app = await renderApp('/', {});
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  const rows = lists(() => [summary('a', { title: '周报甲' }), summary('b', { title: '周报乙' })])({});
+  const reply = (id: number, body: object) => act(async () => server().push({ jsonrpc: '2.0', id, ...body }));
+  const first = server().request('sessions/list').id!;
+  await reply(first, { result: rows });
+  const input = screen.getByRole('combobox');
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(screen.getByRole('option', { selected: true }).textContent).toContain('周报乙');
+  const asked = (query: string) =>
+    server().frames.filter(frame => frame.method === 'sessions/list' && frame.params?.query === query);
+  fireEvent.change(input, { target: { value: '周' } });
+  fireEvent.change(input, { target: { value: '周报' } });
+  for (const { id, params } of asked('周报'))
+    await reply(id!, { result: params?.archived ? lists(() => [])({}) : rows });
+  expect(screen.getByRole('option', { selected: true }).textContent).toContain('周报甲');
+  const stale = lists(() => [summary('old', { title: '周历' })])({});
+  for (const { id } of asked('周'))
+    await reply(id!, result === '成功' ? { result: stale } : { error: { code: -32603, message: '查询过期' } });
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
+    expect.stringContaining('周报甲'),
+    expect.stringContaining('周报乙'),
+  ]);
   expect(screen.queryByText(/查询过期/)).toBeNull();
+});
+
+it('快速搜索里选中的一项被推送挪了位置，回车仍打开它；它不在了就回到第一项', async () => {
+  stubViewport(1440);
+  let rows = [summary('a', { title: '甲' }), summary('b', { title: '乙' })];
+  app = await renderApp('/', { 'sessions/list': lists(() => rows) });
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  const input = await screen.findByRole('combobox');
+  await act(async () => {});
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  const selected = () => screen.getByRole('option', { selected: true }).textContent;
+  expect(selected()).toContain('乙');
+  const changed = (removes: string[]) =>
+    act(async () =>
+      server().notify('sessions/changed', { upserts: rows, removes, groups: [], workspaces: [HOME_WORKSPACE] }),
+    );
+  rows = [...rows].reverse();
+  await changed([]);
+  expect(screen.getAllByRole('option')[0].textContent).toContain('乙');
+  expect(selected()).toContain('乙');
+  rows = [rows[1]];
+  await changed(['b']);
+  expect(selected()).toContain('甲');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(app.where()).toBe('/s/a');
+});
+
+it.each([
+  [1100, '/s/s1/settings', 'right'],
+  [1100, '/s/s1', undefined],
+  [1440, '/s/s1/settings', undefined],
+  [390, '/s/s1/settings', undefined],
+])('宽度 %i 直接打开 %s，右侧抽屉是 %s', async (width, path, drawer) => {
+  stubViewport(width);
+  app = await renderApp(path, {
+    'session/subscribe': () => snapshot([]),
+    'session/config/get': () => ({ items: [] }),
+  });
+  expect(shell().dataset.drawer).toBe(drawer);
+});
+
+it('手机上后退再前进回到用量，关上后再退一次回到会话列表', async () => {
+  stubViewport(390);
+  app = await renderApp('/', {
+    'sessions/list': lists(() => [summary('s1', { title: '整理周报' })]),
+    'session/subscribe': () => snapshot([usage({ parts: [{ label: '历史消息', tokens: 10 }] })]),
+    'session/config/get': () => ({ items: [] }),
+  });
+  fireEvent.click(await screen.findByRole('link', { name: /整理周报/ }));
+  fireEvent.click(await main().findByRole('button', { name: '上下文已用 42%' }));
+  expect(app.where()).toBe('/s/s1/usage');
+  app.back();
+  app.forward();
+  expect(app.where()).toBe('/s/s1/usage');
+  const sheet = within(screen.getByRole('dialog', { name: '上下文用量' }));
+  fireEvent.click(sheet.getByRole('button', { name: '关闭' }));
+  expect(app.where()).toBe('/s/s1');
+  app.back();
+  expect(app.where()).toBe('/');
 });
 
 it('从打开右抽屉的会话后退到没有右栏的页面，遮罩随抽屉消失', async () => {

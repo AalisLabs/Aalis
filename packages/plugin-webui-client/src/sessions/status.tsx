@@ -4,10 +4,14 @@ import type { SessionSummary } from '../protocol/session-client';
 import { t } from '../texts';
 
 /** 会话的状态，要紧的在前：出错、被打断、完成未读、运行中。列表与房间表都按这个先后排 */
-export const STATUS_ORDER = ['error', 'interrupted', 'unread', 'running'] as const;
+const STATUS_ORDER = ['error', 'interrupted', 'unread', 'running'] as const;
 
 /** 会话此刻最要紧的一种状态，一种状态一种表达 */
 export const statusOf = (s: SessionSummary) => STATUS_ORDER.find(status => s[status]);
+
+/** 按状态排时的先后，没有状态的在后 */
+export const statusRank = (status: ReturnType<typeof statusOf>) =>
+  status === undefined ? STATUS_ORDER.length : STATUS_ORDER.indexOf(status);
 
 const TEXT = {
   error: t('error'),

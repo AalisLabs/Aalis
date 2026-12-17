@@ -376,8 +376,12 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     });
   });
 
-  // 宿主配置：文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录
-  route(expressApp, 'GET /api/config', (_req, res) => {
+  // 宿主配置的保存排着队做：从读取当前文档到保存或回滚都在队列里，后一次修改只以落定的文档为准
+  let configQueue = Promise.resolve();
+
+  // 宿主配置：文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录。等在途的保存落定，不交还没存下的值
+  route(expressApp, 'GET /api/config', async (_req, res) => {
+    await configQueue;
     const doc = docOr503(res);
     if (!doc) return;
     const all = doc.getAll() as Record<string, unknown>;
@@ -391,9 +395,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 改宿主配置的核心键：只保存，要重启才生效的键改了时回执写明，由界面出「重启以生效」，重启走 POST /api/restart
-  let configQueue = Promise.resolve();
   route(expressApp, 'PUT /api/config', (req, res) => {
-    // 从读取当前文档到保存或回滚都在队列里，后一次修改只以落定的文档为准
     const run = configQueue.then(async () => {
       const updates = req.body;
       if (!isRecord(updates)) {

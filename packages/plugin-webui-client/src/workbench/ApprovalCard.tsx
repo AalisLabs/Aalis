@@ -89,19 +89,24 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
         )}
       </section>
       {noting ? (
-        <div className="approval-note">
+        // Esc 放弃附理由，不再交给外面（外面的 Esc 是停止这一轮）
+        <div
+          className="approval-note"
+          role="none"
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || composing(event.nativeEvent)) return;
+            event.preventDefault();
+            closeNote();
+          }}
+        >
           <textarea
+            // biome-ignore lint/a11y/noAutofocus: 点了「拒绝并附理由」，接着就写理由。
+            autoFocus
             aria-label={tr('denyReason')}
             rows={2}
             value={note}
             disabled={busy}
             onChange={event => setNote(event.target.value)}
-            onKeyDown={event => {
-              // Esc 放弃附理由，不再交给外面（外面的 Esc 是停止这一轮）
-              if (event.key !== 'Escape' || composing(event.nativeEvent)) return;
-              event.preventDefault();
-              closeNote();
-            }}
           />
           <div className="approval-actions">
             <Button busy={busy} onClick={firstClick(() => respond('deny'))}>

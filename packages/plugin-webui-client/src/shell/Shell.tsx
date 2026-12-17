@@ -106,12 +106,28 @@ export function usePhone(): boolean {
   return useMediaQuery(PHONE);
 }
 
+/**
+ * 新会话页的地址，可指明建在哪个工作区。桌面上直接到首页，不经 /new 转过去：转一道会重挂这一页，首发没发出去时就认不出已经建好的会话
+ */
+export function useNewSessionPath() {
+  const home = usePhone() ? paths.newSession : paths.home;
+  return (workspace?: string) => (workspace === undefined ? home : `${home}?${new URLSearchParams({ workspace })}`);
+}
+
 export function Shell() {
   const [layout, setLayout] = useState(storedLayout);
-  const [drawer, setDrawer] = useState<Side>();
-  const [searching, setSearching] = useState(false);
   const location = useLocation();
+  // 直接打开（或刷新）带标签的会话地址时，右侧面板是抽屉的就开着它
+  const [drawer, setDrawer] = useState<Side | undefined>(() =>
+    [routes.sessionTab, routes.sessionPanel].some(route => matchPath(route, location.pathname)) &&
+    !matchMedia(PHONE).matches &&
+    !matchMedia(DOCKED.right).matches
+      ? 'right'
+      : undefined,
+  );
+  const [searching, setSearching] = useState(false);
   const navigate = useNavigate();
+  const newSession = useNewSessionPath()();
 
   const countOf = useEntryCounts();
   const unread = useMine().sessions?.filter(session => session.unread).length ?? 0;
@@ -189,7 +205,7 @@ export function Shell() {
       const shortcut = shortcutOf(event);
       if (!shortcut) return;
       if (shortcut === 'search') setSearching(true);
-      else if (shortcut === 'newSession') navigate(paths.newSession);
+      else if (shortcut === 'newSession') navigate(newSession);
       else {
         const side = shortcut === 'toggleLeft' ? 'left' : 'right';
         if (!document.querySelector(`.shell-${side}`)) return;
@@ -199,7 +215,7 @@ export function Shell() {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [drawer, navigate, toggle]);
+  }, [drawer, navigate, newSession, toggle]);
 
   const area = areaOf(location.pathname);
   // 每一区最近一次的地址：从别处点回这一区时回到它。只当记录用，改它不重画

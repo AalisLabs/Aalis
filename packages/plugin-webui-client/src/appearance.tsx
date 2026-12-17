@@ -207,7 +207,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [size, chooseSize] = useState(initial.size);
   const [imported, setImported] = useState(storedImports);
   const latest = useRef(imported);
-  // 文件读完才知道主题标识。只在并发读取期间记住每个标识最后一次成功导入的选择顺序。
+  // 文件读完才知道主题标识。只在并发读取期间记住每个标识最后一次成功导入或移除的先后。
   const imports = useRef({ next: 0, reading: 0, applied: new Map<string, number>() });
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const plugin = useJson('/api/themes', parsePluginThemes, version);
@@ -288,7 +288,11 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   );
 
   const removeImported = useCallback(
-    (id: string) => saveImports(latest.current.filter(entry => entry.id !== id)),
+    (id: string) => {
+      const batch = imports.current;
+      batch.applied.set(id, ++batch.next);
+      saveImports(latest.current.filter(entry => entry.id !== id));
+    },
     [saveImports],
   );
 

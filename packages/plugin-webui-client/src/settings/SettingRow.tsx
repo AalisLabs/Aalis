@@ -165,6 +165,12 @@ export function SettingRow({
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) leave.current?.();
       }}
+      onKeyDown={event => {
+        // Esc 放弃编辑，焦点在同一行的恢复按钮上也算；不再交给外面，外面的 Esc 是停止生成。选择器的弹层已经处理过的不算（先关弹层）
+        if (!leave.current || event.key !== 'Escape' || event.defaultPrevented || composing(event.nativeEvent)) return;
+        event.preventDefault();
+        setEditing(false);
+      }}
     >
       <div className="setting-row-grid">
         {field.type === 'boolean' ? (
@@ -253,8 +259,6 @@ function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, on
   const id = useId();
   const initial = useRef(value);
   const [draft, setDraft] = useState(value);
-  /** 按了 Esc：之后的失焦不再存 */
-  const cancelled = useRef(false);
   /** 选择弹层失焦之后等一拍：焦点落回这一组（含选择器挂在 body 上的弹层，它的焦点事件经 React 的组件树传到这里）就不算离开 */
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const instant = field.type === 'select' || field.type === 'multiselect' || isModelField(field);
@@ -266,7 +270,7 @@ function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, on
 
   /** 打字的控件：写法读不出的不存（原因写在控件下面），没改的直接收起，数字清空（undefined）写 null */
   const submit = () => {
-    if (busy || cancelled.current || draft === UNREADABLE) return;
+    if (busy || draft === UNREADABLE) return;
     if (sameValue(draft, initial.current) || sameValue(draft, value)) onClose();
     else onCommit(draft ?? null);
   };
@@ -279,13 +283,6 @@ function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, on
   const onKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
     // 选择器的弹层已经处理过的键（Esc 先关弹层）
     if (event.defaultPrevented || composing(event.nativeEvent)) return;
-    if (event.key === 'Escape') {
-      // 不再交给外面：外面的 Esc 是停止生成
-      event.preventDefault();
-      cancelled.current = true;
-      onClose();
-      return;
-    }
     if (instant || event.key !== 'Enter') return;
     const multiline = event.target instanceof HTMLTextAreaElement;
     if (multiline ? !(event.metaKey || event.ctrlKey) : !(event.target instanceof HTMLInputElement)) return;

@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useMemo,
   useState,
@@ -51,6 +52,16 @@ export function SessionActionsProvider({ children }: { children: ReactNode }) {
   const source = useProvider(SESSION_PROTOCOL);
   const [renaming, setRenaming] = useState<SessionRef>();
   const [removing, setRemoving] = useState<readonly SessionRef[]>();
+
+  // 会话在别处删掉了，问着它的框随之关上：同一个固定 id 之后重新建出来的是另一个会话
+  useEffect(
+    () =>
+      client.on('sessions/changed', ({ removes }) => {
+        setRenaming(target => (target && removes.includes(target.id) ? undefined : target));
+        setRemoving(targets => (targets?.some(target => removes.includes(target.id)) ? undefined : targets));
+      }),
+    [client],
+  );
 
   const failed = useCallback(
     (action: TextRef, err: unknown) =>

@@ -2,8 +2,8 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useL
 import { useLocation, useNavigate, useNavigationType } from 'react-router';
 
 // 回上一层：上一条历史就是上一层时退回去，系统返回与浏览器后退就不会再回到刚离开的这一层；否则换掉当前这条。
-// 为此记下本页里走过的地址：前进追加，替换换掉最后一条，后退截到退回的那一条；退到本页没记过的地方（刷新之前的
-// 历史，或后退之后再前进）不知道前后，从这一条重新记
+// 为此记下本页里走过的地址：换地址时丢掉当前这条之后的再追加，替换换掉当前这条，后退与前进挪到那一条；到了本页没记过的
+// 地方（刷新之前的历史）不知道前后，从这一条重新记
 
 interface Entry {
   key: string;
@@ -32,24 +32,23 @@ export function HistoryTrail({ children }: { children: ReactNode }) {
     };
   }, [location]);
   const current = useCallback(() => active.current, []);
-  const trail = useRef<Entry[]>([]);
+  const trail = useRef<{ entries: Entry[]; at: number }>({ entries: [], at: -1 });
 
   useEffect(() => {
-    const entries = trail.current;
+    const { entries, at } = trail.current;
     const entry = { key: location.key, path: location.pathname + location.search };
-    if (entries.at(-1)?.key === entry.key) return;
+    if (entries[at]?.key === entry.key) return;
     if (type === 'POP') {
-      const at = entries.findIndex(known => known.key === entry.key);
-      if (at < 0) entries.splice(0, entries.length, entry);
-      else entries.length = at + 1;
-    } else if (type === 'REPLACE' && entries.length > 0) {
-      entries[entries.length - 1] = entry;
+      const known = entries.findIndex(each => each.key === entry.key);
+      trail.current = known < 0 ? { entries: [entry], at: 0 } : { entries, at: known };
+    } else if (type === 'REPLACE' && at >= 0) {
+      entries[at] = entry;
     } else {
-      entries.push(entry);
+      trail.current = { entries: [...entries.slice(0, at + 1), entry], at: at + 1 };
     }
   }, [location, type]);
 
-  const previous = useCallback(() => trail.current.at(-2)?.path, []);
+  const previous = useCallback(() => trail.current.entries[trail.current.at - 1]?.path, []);
   return (
     <CurrentLocation.Provider value={current}>
       <PreviousPath.Provider value={previous}>{children}</PreviousPath.Provider>
