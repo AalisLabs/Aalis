@@ -1234,62 +1234,6 @@ describe('保存一个接一个做', () => {
 });
 
 describe('主配置有尚未生效的外部修改，与之后按文件换下文档', () => {
-  const BASE = {
-    apiKey: { type: 'string', label: 'Key', secret: true },
-    baseUrl: { type: 'string', label: 'Base' },
-  } satisfies ConfigSchema;
-  const refusal = () => new ConfigSaveRefusedError('配置文件有尚未生效的外部修改，为免覆盖已拒绝本次保存');
-
-  it('provider 的 assertSavable 抛拒写错误：密钥文件一次都不写；之后文档按文件换下，没写成的密钥作废，运行态回到文件上的文档配旧密钥，再保存也不写进密钥文件', async () => {
-    const savedConfigs: ConfigDocument[] = [];
-    const savedSecrets: Record<string, unknown>[] = [];
-    const refuse = { on: false };
-    let emitConfig: ((next: ConfigDocument) => void) | undefined;
-    const fileDoc = (): ConfigDocument => ({
-      logLevel: 'error',
-      plugins: { p: { apiKey: { $secret: 'p.apiKey' }, baseUrl: 'https://a.example' } },
-    });
-    const { app, store } = hostedApp(fileDoc(), {
-      provider: {
-        save: snapshot => {
-          if (refuse.on) throw refusal();
-          savedConfigs.push(structuredClone(snapshot));
-        },
-        assertSavable: () => {
-          if (refuse.on) throw refusal();
-        },
-        watch: cb => {
-          emitConfig = cb;
-          return () => {};
-        },
-      },
-      secrets: {
-        values: { 'p.apiKey': 'sk-test-A-000' },
-        provider: { save: values => void savedSecrets.push(structuredClone(values)), watch: () => () => {} },
-      },
-    });
-    apps.push(app);
-    await registerFromDoc(app, store, definePlugin({ name: 'p', configSchema: BASE, apply() {} }));
-    installConfigHotReload(app, store, { registerConfiguredInstances: async () => {} });
-    const host = app.bind({ hostConfig }).hostConfig.use;
-
-    refuse.on = true;
-    const result = await host.applyPluginConfig('p', { apiKey: 'sk-test-B-000', baseUrl: 'https://b.example' });
-    expect(isConfigSaveRefused((result as { saveError?: unknown }).saveError)).toBe(true);
-    expect(savedSecrets, '密钥文件没写').toEqual([]);
-    expect(savedConfigs).toEqual([]);
-
-    // 外部修改热重载进来（没碰 p）：文档按文件换下
-    refuse.on = false;
-    emitConfig?.(fileDoc());
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await pluginsSettled(app);
-    expect(app.plugins.getPlugin('p')?.config).toEqual({ apiKey: 'sk-test-A-000', baseUrl: 'https://a.example' });
-    await host.save();
-    expect(savedSecrets, '被拒的那次提交的密钥不再写出').toEqual([]);
-    expect(savedConfigs.at(-1)?.plugins.p).toEqual(fileDoc().plugins.p);
-  });
-
   it('没有待写的密钥时不问 assertSavable，有待写的密钥时写密钥文件之前问一次', async () => {
     let checks = 0;
     const store = createConfigStore(

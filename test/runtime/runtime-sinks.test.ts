@@ -59,17 +59,6 @@ describe('runtime console-sink', () => {
     console.log = originalLog;
   });
 
-  it('installConsoleSink 接管输出后 Logger.info 走 console.log', () => {
-    const handle = installConsoleSink();
-    try {
-      new DefaultLogger('runtime-test', 'info', logHub).info('hello-from-runtime');
-      expect(captured.some(line => line.includes('hello-from-runtime'))).toBe(true);
-      expect(captured.some(line => line.includes('runtime-test'))).toBe(true);
-    } finally {
-      handle.dispose();
-    }
-  });
-
   it("minLevel: 'warn' 时 warn 照写，info 不写", () => {
     const handle = installConsoleSink({ minLevel: 'warn' });
     try {

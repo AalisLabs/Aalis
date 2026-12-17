@@ -599,7 +599,7 @@ describe('initDataDir', () => {
     expect(existsSync(paths.secrets)).toBe(false);
   });
 
-  it('不读安装集的 package.json：它坏了也照常初始化', () => {
+  it('安装集的 package.json 坏了也照常初始化', () => {
     const app = tmp();
     writeFileSync(join(app, 'package.json'), '{ not json');
     const paths = derivePaths(join(tmp(), 'h'), app, { name: 'aalis' });

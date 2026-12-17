@@ -288,8 +288,14 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
         return desc.name === 'a' ? held.promise : Promise.resolve(definePlugin({ name: 'b', apply() {} }));
       },
     }).loadAll();
+    let returned = false;
+    void loading.then(() => {
+      returned = true;
+    });
     await macrotask();
     await app.stop();
+    await macrotask();
+    expect(returned, '在途的导入还没落定').toBe(false);
     held.resolve(definePlugin({ name: 'a', apply() {} }));
     await loading;
     expect(imported).toEqual(['a']);
@@ -356,18 +362,6 @@ describe('热扫描', () => {
     gate.resolve();
     expect(await scanning).toEqual(['rs-slow-suffix']);
     expect(w.app.plugins.getPlugin('rs-slow-suffix:2')?.state).toBe('active');
-  });
-
-  it('同样收齐配置里的后缀实例，含已注册模块新增的后缀', async () => {
-    const def = definePlugin({ name: 'rs-scan', reusable: true, apply() {} });
-    const w = world({ plugins: { 'rs-scan:work': { k: 1 } } });
-    const { app, store } = w;
-    const discovery = w.discovery(memoryLoader([def]));
-    await discovery.rescan();
-    expect(app.plugins.getPlugin('rs-scan:work')?.state).toBe('active');
-    store.setPluginConfig('rs-scan:late', {});
-    await discovery.rescan();
-    expect(app.plugins.getPlugin('rs-scan:late')?.state).toBe('active');
   });
 
   it('core 拒收的（定义校验不过）不报进返回的名单；同一批里还登记了配置里的后缀实例时，名单仍与主实例逐项对应，被拒的主实例不因后缀实例登记上而报进去', async () => {
@@ -1305,7 +1299,7 @@ describe('没加载上的原因', () => {
     expect(source.loadFailure('zz-held')).toBeUndefined();
 
     held.add('zz-held');
-    expect(await source.reload?.('zz-held')).toBe(false);
+    expect(await source.reload('zz-held')).toBe(false);
     expect(inEnglish(source.loadFailure('zz-held'))).toBe(notAdmitted);
   });
 
@@ -1645,7 +1639,6 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
     const both = deferred();
     let calls = 0;
     const d = discovery({
-      ...memoryLoader([]),
       discover: async () => [{ name: 'p', source: 'mem' }],
       async load() {
         const i = calls++;

@@ -603,7 +603,7 @@ describe('start 数据目录（真实子进程）', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('数据目录没初始化：一行说明怎样初始化后 exit 1，不创建空的家、不写任何文件', async () => {
+  it('数据目录没初始化：说明怎样初始化后 exit 1，不创建空的家、不写任何文件', async () => {
     const dir = tempDir();
     const r = await run(dir, []);
     expect(r.code).toBe(1);
@@ -791,7 +791,7 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run'))).toEqual(['instance.4.lock']);
   });
 
-  it('以 --service 启动而锁被占：写一行说明后 exit 0，服务管理器不会反复重新启动进程', async () => {
+  it('以 --service 启动而锁被占：说明锁被占着、这算正常退出后 exit 0，服务管理器不会反复重新启动进程', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
     liveLock(dir);

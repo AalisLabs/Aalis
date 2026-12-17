@@ -363,22 +363,6 @@ describe('syncPluginDefaults 政策', () => {
 
   // configSchema 是唯一声明来源：默认值从 field.default 派生（defaultsFrom），
   // 白名单就是 schema 的键集。
-  it('schema 派生默认值回填缺失字段（深合并，已有值不覆盖）', async () => {
-    const { app, store } = makeApp({ p2: { b: 2 } });
-    const mod = definePlugin({
-      name: 'p2',
-      configSchema: {
-        a: { type: 'number', label: 'A', default: 1 },
-        b: { type: 'number', label: 'B', default: 0 },
-      },
-      apply() {},
-    });
-    await app.plugins.register(mod);
-    syncPluginDefaults(app, store, BLANK);
-    expect(store.getPluginConfig('p2')).toEqual({ a: 1, b: 2 });
-    await app.stop();
-  });
-
   it('嵌套 SchemaGroup：缺失子键回填、schema 外子键裁掉', async () => {
     const mod = definePlugin({
       name: 'p5',

@@ -7,8 +7,8 @@
 //                      失败，再经 console.log 写一行，这时只在给了 AALIS_E2E_SIGNAL 时才发信号）|
 //                      'default-loader'（同 'daemon'，但不传插件加载器）| 'no-app-dir'（不传 appDir）| 'no-name'（不传 name）|
 //                      'tty'（守护进程，e2e-probe 收尾时记一条 warn、经控制台日志写到 stderr；未捕获的异常
-//                      当场记进 cwd/uncaught.txt，fatal handler 的崩溃日志是异步追加的，赶不上先落定的停机；start
-//                      返回后写 cwd/ready，不自发信号，由测试关掉它所在的伪终端）|
+//                      当场记进 cwd/uncaught.txt，用例据此断言没出过；start 返回后写 cwd/ready，不自发信号，由测试关掉
+//                      它所在的伪终端）|
 //                      'tty-respawn'（守护进程，启动后经 host-restart 服务启动第二代进程：respawn 出来的后代自成会话，关掉终端时收不到
 //                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程的
 //                      pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
@@ -384,8 +384,9 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
   const holderOf = (name: string) =>
     (JSON.parse(readFileSync(resolve(run ?? '', name), 'utf-8')) as { pid: number }).pid;
   const mine = locks.find(name => holderOf(name) === process.pid);
+  // 建出的时刻取 ctime：锁是把先写好的临时文件硬链接上去的，mtime 是写临时文件的那一刻
   if (lingerMs > 0 && mine) {
-    writeFileSync(resolve(process.cwd(), 'gen2-lock-at.txt'), String(statSync(resolve(run ?? '', mine)).mtimeMs));
+    writeFileSync(resolve(process.cwd(), 'gen2-lock-at.txt'), String(statSync(resolve(run ?? '', mine)).ctimeMs));
   }
   writeFileSync(
     resolve(process.cwd(), 'lock.json'),
