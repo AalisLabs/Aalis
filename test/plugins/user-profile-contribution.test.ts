@@ -364,16 +364,47 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     expect((await backfill(false, 14))[0]?.content).toContain('常在深夜发言');
   });
 
-  it('allowGlobalBackfill 跨会话补齐：上下文里没有发言者时，从全部档案里补进最近互动过的人', async () => {
+  it('allowGlobalBackfill 跨会话补齐：上下文里没有发言者时，从全部档案里补进最近互动过的人，写明是别的会话里认识的', async () => {
     const blocks = await backfill();
     expect(blocks).toHaveLength(1);
     const content = String(blocks[0].content);
-    expect(content).toContain('在场参与者背景摘要');
+    expect(content).toContain('# 别的会话里认识的人');
+    expect(content).toContain('不一定在这个会话里');
+    expect(content).not.toContain('参与者');
     expect(content).toContain('### u2');
     expect(content).toContain('常在深夜发言');
   });
 
-  it('allowGlobalBackfill 跨会话补齐：平台段以 __ 开头的保留键不当作在场参与者', async () => {
+  it('allowGlobalBackfill 跨会话补齐：这个会话里发过言的与别处补来的各成一块，人数合起来算', async () => {
+    const { host, memory } = await setup({ allowGlobalBackfill: true, maxOtherParticipants: 2 });
+    for (const [id, text, at] of [
+      ['u2', '常在深夜发言', TS],
+      ['u3', '养了两只猫', TS + 2],
+      ['u4', '刚搬了家', TS + 1],
+    ] as const) {
+      await memory.saveMetadata(PROFILE_NS, `onebot:${id}`, {
+        facts: [makeFact(`f-${id}`, text)],
+        lastInteractionAt: at,
+        updatedAt: TS,
+      });
+    }
+    const messages = baseMessages([
+      { role: 'user', content: '我也在', metadata: { userId: 'u2', platform: 'onebot' } },
+    ]);
+    await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
+      turnInput({ userId: 'u1', platform: 'onebot', triggerType: 'direct' }),
+    ]);
+    const [here, elsewhere, ...rest] = injectedBlocks(messages).map(block => String(block.content));
+    expect(here).toContain('群聊其他参与者背景摘要');
+    expect(here).toContain('常在深夜发言');
+    expect(here).not.toContain('养了两只猫');
+    expect(elsewhere).toContain('# 别的会话里认识的人');
+    expect(elsewhere).toContain('养了两只猫');
+    expect(elsewhere).not.toContain('刚搬了家');
+    expect(rest).toEqual([]);
+  });
+
+  it('allowGlobalBackfill 跨会话补齐：平台段以 __ 开头的保留键不当作用户', async () => {
     const content = String((await backfill(true))[0]?.content);
     expect(content).toContain('常在深夜发言');
     expect(content).not.toContain('保留键里的私密内容');

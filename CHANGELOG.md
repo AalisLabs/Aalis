@@ -519,6 +519,8 @@
 - @aalis/plugin-file-reader、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-memory-vector：原来没写分组的工具分进「上传的文件」（`received-files`）、「图片与语音」（`media`）、「发送文件」（`send-files`）、「长期记忆」（`memory`）四组，都默认开，没设过工具分组的会话能用的工具不变。
 - @aalis/plugin-subagent：类型的 `groups` 写几组就只给几组，没写分组的工具不再另外带上。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：可选项接口去掉 `others`，工具分组的设置里不再有「不属于任何分组的工具」一行，没写分组的在「其他」里。
+- @aalis/plugin-user-profile：「允许跨会话补齐副档案」补来的人另成一段「别的会话里认识的人」，不再和这个会话里的参与者写在一起。
+- 给模型的工具说明与实际对齐：@aalis/plugin-memory-vector 的 `memory_recall`（自动带上的最多几条、可能没有，`session` 的范围含父会话），@aalis/plugin-scheduler 的 `scheduler_pause_job`（一次性任务用同名重建换掉），@aalis/plugin-user-relation 的方向说明（只讲怎么读），@aalis/plugin-office 的 `pdf_add_text`（能写的字符）。
 - @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
 - @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
 - @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。

@@ -1506,7 +1506,7 @@ async function run(caps: Caps): Promise<void> {
   registerOperation(
     'scheduler_pause_job',
     'pause',
-    '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能暂停，只能删除重建。',
+    '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能用本工具暂停：要改时间就用 scheduler_create_job 建一个同名的换掉它，不要了就删除。',
     service.pauseJob,
   );
   registerOperation('scheduler_resume_job', 'resume', '恢复一个已暂停的计划任务。', service.resumeJob);

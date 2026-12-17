@@ -98,7 +98,8 @@ export function registerPdfTools(
       type: 'function',
       function: {
         name: 'pdf_add_text',
-        description: '向 PDF 添加文本。注意：标准字体仅支持 ASCII/Latin 字符，中文请使用 pdf_convert 方案。',
+        description:
+          '向 PDF 添加文本。注意：标准字体能写英文、带重音的西欧字母与常见符号（如 €），写不了中文，中文请使用 pdf_convert 方案。',
         parameters: {
           type: 'object',
           properties: {

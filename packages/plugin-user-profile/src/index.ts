@@ -1287,18 +1287,18 @@ function registerUserProfile({
 
       // 2. 群聊其他参与者：按最近互动优先加载档案
       //    - 先从当前 LLM 上下文的 messages 中倒序收集最近发言者
-      //    - 再从跨会话 user:profile metadata 中按 lastInteractionAt 倒序补齐
+      //    - 再从跨会话 user:profile metadata 中按 lastInteractionAt 倒序补齐，补来的不一定在这个会话里，另成一块
       //    - 排除主发言者；没有主发言者时（interval/idle）所有人平等显示
       if (cfg.maxOtherParticipants > 0) {
-        const others = new Map<string, { userId: string; nickname?: string }>();
+        const others = new Map<string, { userId: string; nickname?: string; elsewhere?: true }>();
         const candidateLimit = Math.max(cfg.maxOtherParticipants * 5, cfg.maxOtherParticipants + 10);
 
-        function addOther(userId: string, platform?: string, nickname?: string): boolean {
+        function addOther(userId: string, platform?: string, known?: { nickname?: string; elsewhere?: true }): boolean {
           const uid = userId.trim();
           if (!uid) return false;
           const userKey = userKeyOf(platform, uid);
           if (primaries.has(userKey) || others.has(userKey)) return false;
-          others.set(userKey, { userId: uid, nickname });
+          others.set(userKey, { userId: uid, ...known });
           return others.size >= candidateLimit;
         }
 
@@ -1309,7 +1309,7 @@ function registerUserProfile({
           if (!uid) continue;
           const plat = metadataString(msg, WellKnownMetadataKeys.Platform) ?? data.platform;
           const nick = metadataString(msg, WellKnownMetadataKeys.Nickname);
-          if (addOther(uid, plat, nick)) break;
+          if (addOther(uid, plat, { nickname: nick })) break;
         }
 
         if (cfg.allowGlobalBackfill && others.size < candidateLimit) {
@@ -1326,14 +1326,15 @@ function registerUserProfile({
                 if (!id) continue;
                 // 平台段以 __ 开头的是保留键（如旧版本留下的人格档案），不是真实用户
                 if (id.platform.startsWith('__')) continue;
-                if (addOther(id.userId, id.platform)) break;
+                if (addOther(id.userId, id.platform, { elsewhere: true })) break;
               }
             } catch (err) {
               logger.use.debug(`加载最近互动用户失败: ${errorMessage(err)}`);
             }
           }
         }
-        const snippets: string[] = [];
+        const here: string[] = [];
+        const elsewhere: string[] = [];
         const limit = cfg.maxFactsForOthers;
         for (const [key, info] of others) {
           const profile = await loadProfileLenient(mem, key);
@@ -1344,17 +1345,21 @@ function registerUserProfile({
           const lines = facts.slice(0, limit).map(f => `- ${f.text}`);
           if (!lines.length && (limit > 0 || !relationLine)) continue;
           if (relationLine) lines.push(`- ${relationLine}`);
-          snippets.push(`### ${label}\n${lines.join('\n')}`);
-          if (snippets.length >= cfg.maxOtherParticipants) break;
+          (info.elsewhere ? elsewhere : here).push(`### ${label}\n${lines.join('\n')}`);
+          if (here.length + elsewhere.length >= cfg.maxOtherParticipants) break;
         }
-        if (snippets.length > 0) {
+        const caution = '不要主动透露这些信息，只在自然相关时使用：';
+        if (here.length > 0) {
           // 标题根据语义切换：有主发言者 → 「其他参与者」；无主发言者 → 「在场参与者」
           const title = hasPrimarySpeaker ? '群聊其他参与者背景摘要' : '在场参与者背景摘要';
           const intro = hasPrimarySpeaker
             ? '以下是同一会话中其他参与者的基本档案，供你在群聊语境中参考，了解他们是谁。'
             : '当前没有人直接呼叫你，以下是会话中近期出现过的参与者档案，供你判断要不要插话以及和谁互动。';
-          const block = `# ${title}\n${intro}不要主动透露这些信息，只在自然相关时使用：\n\n${snippets.join('\n\n')}`;
-          blocksToInsert.push(block);
+          blocksToInsert.push(`# ${title}\n${intro}${caution}\n\n${here.join('\n\n')}`);
+        }
+        if (elsewhere.length > 0) {
+          const intro = '以下是在别的会话里打过交道的人的基本档案，他们不一定在这个会话里，提到他们时供你参考。';
+          blocksToInsert.push(`# 别的会话里认识的人\n${intro}${caution}\n\n${elsewhere.join('\n\n')}`);
         }
       }
 

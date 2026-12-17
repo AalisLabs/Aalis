@@ -953,8 +953,7 @@ async function run(caps: Caps): Promise<void> {
           '适用场景：用户提到「上次」「以前」「之前」等指代；' +
           '你需要核实自己或某个用户过往说过/承诺过什么；' +
           '当前对话上下文不足以回答而你怀疑历史里有线索时。' +
-          '注意：每轮对话开始前已自动注入了 topK 条相关命中，请勿重复调用。' +
-          '只在默认注入信息不足或需要换关键词重查时才使用本工具。',
+          `每轮开始前会自动带上相关的几条（最多 ${cfg.search.topK} 条，也可能一条都没有）：够用时不必再查，不够或要换关键词时用本工具。`,
         parameters: {
           type: 'object',
           properties: {
@@ -970,7 +969,7 @@ async function run(caps: Caps): Promise<void> {
               type: 'string',
               enum: ['session', 'all'],
               description:
-                'session=只在当前会话（含它派出的子任务）里找；all=也找别的会话里取得到的（默认）。' +
+                'session=只在当前会话、它的父会话和它们派出的子任务里找；all=也找别的会话里取得到的（默认）。' +
                 '这个会话关了跨会话召回时只能是 session。',
             },
             contextWindow: {

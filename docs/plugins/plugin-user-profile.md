@@ -53,7 +53,7 @@ export default definePlugin({
 | `relationIncrementImmediate` | number | `1.5` | 主动呼叫关系增量：群聊 @/名字主动触发时每条消息增加的关系强度 |
 | `relationIncrementInterval` | number | `0.5` | 群聊被动参与关系增量：群聊频率/活跃度被动触发或普通入站消息增加的关系强度 |
 | `relationIncrementWitness` | number | `0.1` | 旁观关系增量：每条入站消息不论是否回复都加的最低一档增量；回复时再叠加私聊、主动呼叫或被动参与三档之一。0 表示旁观不加分，互动次数与时间照记 |
-| `allowGlobalBackfill` | boolean | `false` | 允许跨会话补齐副档案：当前会话里的候选不足时，从别的群与私聊里最近互动过的人补齐其他参与者的档案摘要。关闭时只认当前会话里的真人发言，带来源的通知不算发言 |
+| `allowGlobalBackfill` | boolean | `false` | 允许跨会话补齐副档案：当前会话里的候选不足时，从别的群与私聊里最近互动过的人补齐其他参与者的档案摘要，补来的另成一段「别的会话里认识的人」，写明不一定在这个会话里。关闭时只认当前会话里的真人发言，带来源的通知不算发言 |
 
 表中略去的细节：
 
