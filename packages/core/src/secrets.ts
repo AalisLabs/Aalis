@@ -93,7 +93,7 @@ export interface ResolvedSecrets {
 /**
  * 文档形态解析成运行态：密钥字段上的引用换成密钥存储里的值。键不在存储里时不回落任何东西，引用原样留着，
  * 让插件激活失败、点名键名（回落默认值会悄悄连上别的东西，例如默认的本机数据库）。键在、值却是 isSecretValue 不认的
- * 空值（手改密钥存储清空或写成 `''`，宿主自己不这样写）同样处理：交出去插件的 parseConfig 会把它当没填、取默认值。
+ * 空值（手改密钥存储清空或写成 `''`，宿主自己不这样写）同样处理：把空值交出去的话，插件的 parseConfig 会当成没填、取默认值。
  */
 export function resolveSecrets(
   schema: ConfigSchema | undefined,

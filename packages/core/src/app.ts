@@ -45,9 +45,9 @@ declare module '@aalis/kernel' {
     /** 配置表单 Schema：插件配置的唯一声明来源（默认值经 defaultsFrom 派生）。 */
     configSchema?: ConfigSchema;
     /**
-     * 允许同一份定义按配置文档里的多个段（`name:suffix`，见 {@link parseInstanceId}）登记多个实例，每个实例有独立的
-     * 激活、配置与 id。默认 false：只按主实例那一段登记一次。内核不读它，按它放行的是本包的插件发现与配置同步。适合多实例的有
-     * LLM / embedding / 平台适配器、存储后端等。
+     * 允许同一份定义按配置文档里的多个段（`name:suffix`，见 `@aalis/schema-config` 的 `parseInstanceId`）登记多个实例，
+     * 每个实例有独立的激活、配置与 id。默认 false：只按主实例那一段登记一次。内核不读它，按它放行的是本包的插件发现与
+     * 配置同步。适合多实例的有 LLM / embedding / 平台适配器、存储后端等。
      */
     reusable?: boolean;
   }

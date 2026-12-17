@@ -35,7 +35,7 @@ import { stopWithin } from './stop.js';
  */
 export interface RestartStrategy {
   /**
-   * @param opts.stop 停掉当前 App，至多等配置的 stopTimeoutSeconds，交回停完了没有：到时还没停完的是 false，这时里面还有
+   * @param opts.stop 停掉当前 App，至多等配置的 stopTimeoutSeconds，交回停完了没有：到时还没停完的是 false，这时里面可能还有
    * 没关完的插件。与停机共用同一次：哪边先调都只停一次、只计一次时。策略要停就调它，不要等 {@link Host.shutdown}：
    * 那一个要等在途的重启（就是这一次）落定才兑现，两边互等
    * @param opts.signal 宿主开始停机（{@link Host.shutdown}）时断开：重启途中断开了，要的是停下，还没起新实例的不再起
