@@ -376,8 +376,15 @@ export function createPluginDiscovery(
       let desc = found[0];
       let imported: PluginDefinition | undefined;
       for (desc of found) {
+        // 停机开始之后不再发起导入，在途的那一个照常等（同 importAll）
+        if (app.stopping) break;
         imported = await importDefinition(desc, true, mark);
         if (imported) break;
+      }
+      // 停机开始之后不换：重载这时一律被拒，不再按新定义同步配置
+      if (app.stopping) {
+        log.warn(`已开始停机，插件 "${name}" 不换代码`);
+        return false;
       }
       if (!imported) return false;
       // 从这里到发出各实例的重载不再让出
@@ -393,11 +400,6 @@ export function createPluginDiscovery(
       const instances = ourInstances(name);
       if (instances.length === 0) {
         log.warn(`插件 "${name}" 在重新导入途中已卸载，不换上新导入的定义`);
-        return false;
-      }
-      // 停机开始之后不换：重载这时一律被拒，不再按新定义同步配置
-      if (app.stopping) {
-        log.warn(`已开始停机，不换上插件 "${name}" 新导入的定义`);
         return false;
       }
       const [definition] = prepare([imported]);

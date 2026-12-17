@@ -1686,4 +1686,30 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
     await stopping;
     expect(warnings.filter(line => line.includes('zz-late'))).toEqual([expect.stringContaining('已开始停机')]);
   });
+
+  it('换代码的发现途中开始停机：发现返回之后不再发起导入，交回 false，原因记进日志', async () => {
+    const { logger, warnings } = recording();
+    const w = world({}, logger);
+    let found: Promise<PluginDescriptor[]> | PluginDescriptor[] = [{ name: 'zz-late', source: 'mem' }];
+    let reimported = 0;
+    const discovery = w.discovery({
+      discover: async () => found,
+      async load() {
+        return definePlugin({ name: 'zz-late', apply() {} });
+      },
+      async reload() {
+        reimported++;
+        return definePlugin({ name: 'zz-late', apply() {} });
+      },
+    });
+    await discovery.loadAll();
+    const gate = deferred<PluginDescriptor[]>();
+    found = gate.promise;
+    const reloading = discovery.reload('zz-late');
+    await w.app.stop();
+    gate.resolve([{ name: 'zz-late', source: 'mem' }]);
+    expect(await reloading).toBe(false);
+    expect(reimported).toBe(0);
+    expect(warnings.filter(line => line.includes('zz-late'))).toEqual([expect.stringContaining('已开始停机')]);
+  });
 });
