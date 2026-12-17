@@ -413,26 +413,52 @@ describe('applyPluginConfig', () => {
     expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm3' });
   });
 
-  it('记悬空引用时日志的订阅方又提交了同一个实例：外层照那之后的运行态判要不要重载，运行态与文档一致', async () => {
-    const dangling = { $secret: 'missing' };
-    const w = world({ plugins: { p: { model: 'm1', apiKey: dangling } }, disabledPlugins: ['p'] });
-    await registerFromDoc(w.app, w.store, probe('p').definition);
+  /** 不经 parseConfig 读配置的插件：带着悬空引用也激活得成 */
+  const plain = (name: string) => definePlugin({ name, configSchema: SCHEMA, apply() {} });
+  const STALE_TOKEN = [{ url: 'u', token: { $secret: 'missing' } }];
+
+  it('记悬空引用时日志的订阅方改了这个实例共用的密钥：这条 error 排在写完文档之后，运行态是密钥存储里的新值', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world(
+      { plugins: { p: { model: 'm1', apiKey: shared, conns: STALE_TOKEN }, q: { apiKey: shared } } },
+      { shared: 'sk-test-000' },
+    );
+    await registerFromDoc(w.app, w.store, plain('q'));
+    await registerFromDoc(w.app, w.store, plain('p'));
     let inner: Promise<unknown> | undefined;
     let fired = false;
     const error = w.app.logger.error.bind(w.app.logger);
-    // 里层那一次自己也记悬空引用：只在头一条上提交
+    // 里层那一次带着 p 按文档重载时也记它的悬空引用：只在头一条上提交
     w.app.logger.error = (msg: string, ...rest: unknown[]) => {
       error(msg, ...rest);
       if (fired || !msg.includes('missing')) return;
       fired = true;
-      inner = w.host().applyPluginConfig('p', { model: 'm9', apiKey: dangling });
+      inner = w.host().applyPluginConfig('q', { apiKey: 'sk-test-001' });
     };
 
-    const outer = await w.host().applyPluginConfig('p', { model: 'm1', apiKey: dangling });
-    expect(await inner).toMatchObject({ status: 'applied', changed: true });
-    expect(outer).toMatchObject({ status: 'applied', reloaded: true });
-    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1', apiKey: dangling });
-    expect(w.app.plugins.getPlugin('p')?.config).toMatchObject({ model: 'm1' });
+    const outer = await w.host().applyPluginConfig('p', { model: 'm2', apiKey: shared, conns: STALE_TOKEN });
+    expect(outer).toMatchObject({ status: 'applied' });
+    expect(await inner).toMatchObject({ status: 'applied' });
+    await pluginsSettled(w.app);
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toMatchObject({ model: 'm2', apiKey: 'sk-test-001' });
+    expect(w.app.plugins.getPlugin('p')?.config).toMatchObject({ model: 'm2', apiKey: 'sk-test-001' });
+  });
+
+  it('带着提交前就有的悬空引用、这次又往共用的键里写了值：悬空引用的 error 只记一条（提交的这个实例不再按文档重载一遍）', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world(
+      { plugins: { p: { apiKey: shared, conns: STALE_TOKEN }, q: { apiKey: shared } } },
+      { shared: 'sk-test-000' },
+    );
+    await registerFromDoc(w.app, w.store, plain('q'));
+    await registerFromDoc(w.app, w.store, plain('p'));
+    w.lines.length = 0;
+    expect(await w.host().applyPluginConfig('p', { apiKey: 'sk-test-001', conns: STALE_TOKEN })).toMatchObject({
+      status: 'applied',
+    });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('q')?.config).toMatchObject({ apiKey: 'sk-test-001' });
+    expect(w.lines.filter(l => l.startsWith('error') && l.includes('missing'))).toHaveLength(1);
   });
 
   it.each([
@@ -890,12 +916,12 @@ describe('没人引用的密钥', () => {
   });
 });
 
-describe('热重载按文档重载一个实例：两条日志都排在重载发出之后', () => {
+describe('热重载途中记的日志：都排在写完文档、发出重载之后', () => {
   /**
    * p 按 doc 在跑并接上热重载；日志里头一条含 needle 的 level 级日志上，订阅方提交 { model: 'm9' }；
    * 推一份外部改过的文档，等两边都落定
    */
-  async function reentered(level: 'info' | 'error', needle: string, pushed: Record<string, unknown>) {
+  async function reentered(level: 'info' | 'warn' | 'error', needle: string, pushed: Record<string, unknown>) {
     const w = world({ plugins: { p: { model: 'm1' } } });
     await registerFromDoc(w.app, w.store, probe('p').definition);
     installConfigHotReload(w.app, w.store, { registerConfiguredInstances: async () => {} });
@@ -925,6 +951,13 @@ describe('热重载按文档重载一个实例：两条日志都排在重载发�
     const w = await reentered('error', 'missing', { model: 'm2', apiKey: { $secret: 'missing' } });
     expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
+  });
+
+  it('同步记裁剪告警时日志的订阅方又提交了同一个实例：告警排在写完文档之后，运行态与文档都是后受理的那一份', async () => {
+    const w = await reentered('warn', '裁掉', { model: 'm2', extra: 1 });
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm9' });
   });
 });
 
@@ -1261,6 +1294,25 @@ describe('登记、同步与热重载', () => {
       load: async d => definitions.find(def => def.name === d.name) ?? null,
     };
   }
+
+  it('热扫描登记前同步新写进的后缀实例段、记裁剪告警时日志的订阅方提交了这个实例：文档与运行态都是它提交的那一份', async () => {
+    const w = world({ plugins: { p: { model: 'main' } } });
+    const p = probe('p', { reusable: true });
+    await registerFromDoc(w.app, w.store, p.definition);
+    const discovery = createPluginDiscovery(w.app, loaderOf([]), w.store, withPluginConfigSync(w.app, w.store));
+    w.host().setPluginConfig('p:x', { model: 'file', extra: 1 });
+    let inner: Promise<unknown> | undefined;
+    const warn = w.app.logger.warn.bind(w.app.logger);
+    w.app.logger.warn = (msg: string, ...rest: unknown[]) => {
+      warn(msg, ...rest);
+      if (msg.includes('裁掉')) inner ??= w.host().applyPluginConfig('p:x', { model: 'm9' });
+    };
+    await discovery.rescan();
+    expect(await inner).toMatchObject({ status: 'applied' });
+    await pluginsSettled(w.app);
+    expect(w.store.getPluginConfig('p:x')).toEqual({ model: 'm9' });
+    expect(w.app.plugins.getPlugin('p:x')?.config).toEqual({ model: 'm9' });
+  });
 
   it('悬空引用：登记时记 error 点名键，插件激活失败、消息点名键名', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'missing-key' } } } });

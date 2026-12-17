@@ -336,7 +336,6 @@ function syncPluginConfig(
   const schema = definition.configSchema;
   const fileConfig = store.getPluginConfig(id);
   const normalized = normalizePluginConfig(schema, fileConfig, opts);
-  warnTrimmed(app, id, normalized.trimmed);
   // 密钥字段上的明文（手写进配置文件的、旧配置里的）移进密钥存储，文档里换成引用。这会改写用户刚编辑过的文件，
   // 日志只写路径与键，不写值
   const { doc, writes, placed } = store.splitPluginSecrets(id, schema, normalized.config, base, round.written);
@@ -347,6 +346,9 @@ function syncPluginConfig(
   store.setPluginConfig(id, doc, { keepSecrets: true });
   // 拆出了密钥时文档换成了引用、与原段必然不同，一定走到这里
   for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 ${toSource(store.secretsLabel)}（键 ${p.key}）`);
+  // 裁剪的告警排在写完文档之后（裁掉了字段的文档同样与原段不同，一定走到这里）：日志的订阅方可以在回调里提交这个实例，
+  // 排在前面的话，上面写下的是它提交之前算好的那一份，把它的提交盖掉
+  warnTrimmed(app, id, normalized.trimmed);
   return true;
 }
 

@@ -110,7 +110,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     const { config: resolved, dangling } = store.resolvePluginConfig(instanceId, schema, doc, writes);
     if (dangling.length > 0) {
       // 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的）拒收，运行态与文档都不动；
-      // 提交前就悬空、原样带回的照常放行（插件仍会激活失败，并记 error）
+      // 提交前就悬空、原样带回的照常放行（插件仍会激活失败，写完文档之后记 error）
       const known = new Set(store.resolvePluginConfig(instanceId, schema).dangling.map(d => d.key));
       const introduced = dangling.filter(d => !known.has(d.key));
       if (introduced.length > 0) {
@@ -118,9 +118,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
           t('danglingRejected', { instance: instanceId, store: store.secretsLabel, items: secretPlaces(introduced) }),
         );
       }
-      app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
     }
-    // 运行态到这里才读：上面记悬空引用时，日志的订阅方可以在回调里再提交同一个实例
     const entry = app.plugins.getPlugin(instanceId);
     const earlier = accepted.get(instanceId);
     let reloaded = true;
@@ -147,7 +145,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       return { status: 'refused' };
     // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写（也不记裁剪）。
     // 登记与写文档在同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉。
-    // 判完没被取代到写完文档之间不执行外来代码：裁剪的告警排在写完之后，日志的订阅方在回调里再提交时看到的文档已是这一份
+    // 判完没被取代到写完文档之间不执行外来代码：裁剪的告警与悬空引用的 error 排在写完之后。日志的订阅方在回调里再提交时
+    // 看到的文档已是这一份；它改了这个实例引用的密钥的，这个实例已在册、文档里已是这一段，照共用密钥的规矩跟着换上新值
     accepted.set(instanceId, (accepted.get(instanceId) ?? 0) + 1);
     store.commitSecrets(writes);
     const changed = notifyIfChanged(
@@ -155,6 +154,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       () => store.setPluginConfig(instanceId, doc),
     );
     warnTrimmed(app, instanceId, trimmed);
+    if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
     // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）
     reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
     const failed = await save().then(
