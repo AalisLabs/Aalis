@@ -734,4 +734,30 @@ describe('createHost：日志（host-logs）', () => {
     log.info('此后');
     expect(seen).toEqual([1, 2, 3]);
   });
+
+  it('平台先记进历史、再交中枢分发，回调里再记的那条分发之前就读得到：订阅落在两者之间，这一条只送一遍', async () => {
+    const hub = new LogHub();
+    const kept: LogEntry[] = [];
+    const record = (): void => {
+      const entry: LogEntry = { seq: hub.allocSeq(), timestamp: '', level: 'info', scope: 'zz', message: '' };
+      kept.push(entry);
+      hub.push(entry);
+    };
+    const { host } = memoryHost([], {
+      logs: { hub, readRecent: async (limit, accept) => kept.filter(accept).slice(-limit) },
+    });
+    const logs = host.app.bind({ hostLogs }).hostLogs.use;
+    const seen: number[] = [];
+    logs.subscribe(entry => {
+      if (entry.seq !== 0) return;
+      // 这一条已进历史，排在 0 之后才分发：下面的订阅读历史读得到它，随后实时又收到它
+      record();
+      logs.subscribe(late => void seen.push(late.seq), { history: 2 });
+    });
+    record();
+    await tick();
+    record();
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
 });

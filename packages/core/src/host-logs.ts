@@ -47,8 +47,8 @@ export function createHostLogs(source: HostLogSource, logger: Logger): HostLogs 
         } catch {}
       };
       const off = hub.onEntry(entry => (live ? listener(entry) : queued.push(entry)));
-      // 中枢按序分发，回调里再记的也排在当前条目之后。历史只取排着的第一条之前的，两边不重不漏。
-      // 实时条目先在这里排队，宿主才把它记进历史。队列还空着时，历史里只有订阅前的记录。
+      // 中枢按序分发，回调里再记的也排在当前条目之后。历史只取排着的第一条之前的：要的是订阅之前的最近几条，
+      // 订阅之后的由实时这一路送。队列还空着时不设这道线，读到什么算什么，重的在补发时按 seq 去掉
       void recent(history, { match: entry => entry.seq < (queued[0]?.seq ?? Number.POSITIVE_INFINITY) })
         .catch(err => {
           logger.warn('日志订阅没能补发历史，只送此后的:', err);
@@ -56,8 +56,11 @@ export function createHostLogs(source: HostLogSource, logger: Logger): HostLogs 
         })
         .then(tail => {
           for (const entry of tail) deliver(entry);
+          // 排着的只送历史里没送过的：宿主的历史里可以有比排着的第一条更晚的（中枢分发一条的途中订阅者再记的那条已经
+          // 读得到、还没分发，订阅落在两者之间时它两边都有）。历史按 seq 升序，比它最后一条大的才是没送过的。
           // 数组迭代每一步重读长度：送的途中新排上的（订阅者在回调里同步记的）也在这一轮送到，送完才直通
-          for (const entry of queued) deliver(entry);
+          const sent = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
+          for (const entry of queued) if (entry.seq > sent) deliver(entry);
           live = true;
           queued.length = 0;
         });

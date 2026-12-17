@@ -71,6 +71,7 @@
   - 落盘时删掉的没人引用的键，删的时候还没写进密钥文件的不再留在待写的那一份里：密钥存储不落盘的宿主上，原先密钥文件下一次外部变更会把它并回存储。
   - 已登记的可复用插件，配置文档里新写进它的一个后缀实例的段（不经热重载）时，热扫描与冷启动登记这个实例之前先补默认值、裁掉 schema 外字段，首次激活拿到的与写回文件的都是规范化之后的；宿主直接登记的可复用插件同样。原先这样的实例拿到的是文档里的原样配置。
   - host-config 的 `get` 只读文档自有的键：`get('constructor')`、`get('toString')` 回 `undefined`。原先读到原型链上的函数，复制时抛错。
+- @aalis/core：带历史的日志订阅（`host-logs` 的 `subscribe`）补发完历史之后，排着的实时记录里历史已经送过的不再送。原先宿主的历史里读得到一条还没分发的记录（中枢分发一条的途中订阅者再记的）、订阅又落在两者之间时，这一条送两遍；Node 宿主的历史由分发写入，不受影响。`recent` 的筛选 `match` 按选项对象的方法调。
 - @aalis/schema-config、@aalis/core：schema 字段写成 `required: true` 且 `default: undefined` 的按没有默认值处理：`validateConfig` 报缺失，`defaultsFrom` 给必填的字符串字段写空串占位，配置文件里的说明写「必填」，与 `parseConfig` 拒绝激活一致。原先这三处当它有默认值，校验不报，说明里还会出现「留空用默认值 {value}」。
 - @aalis/schema-config、@aalis/core：配置文档里的嵌套从文档的根数起不超过 64 层（一个纯对象或普通数组算一层，根是第 1 层），超过的拒收并点名位置。`cloneConfigValue` 多一个可选参数 `depth`（这个值在文档里上面已有的层数）；host-config 的 `set` 写的值从第 2 层起数，`setPluginConfig` 与 `applyPluginConfig` 的配置段从第 3 层起数，过深的当场拒收，文档与运行态都不动；读配置文件与密钥文件、`app.plugins.register` 与 `reload` 从各自收的那一份的根数起。原先不限层数，几百层以上的值收下之后每次保存都失败。成环的值拒收时报错也点名环被发现的位置（`The config value at "<位置>" is a circular reference`），原先只说有环状引用。
 - @aalis/runtime：外接的插件目录在包导入途中被撤掉时，这次导入算失败，宿主记一条加载失败的错误日志。原先导入照常落定，宿主按来源已撤掉丢弃交出的定义。
