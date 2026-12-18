@@ -126,7 +126,10 @@ export interface ExecutionGuardContext {
    * false，之后发出者的回复不算这一问的；交来时已断开的不问，当即 resolve false
    */
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>;
-  /** 调用方的中止信号（回合中止、工具撤回登记等）：守卫等审批期间断开，审批即撤销 */
+  /**
+   * 调用方的中止信号（回合中止、工具与指令撤回登记等）：守卫等审批期间断开，审批即撤销；等发出者确认期间断开，在等的确认作废
+   *（交给 confirmIntent 的 signal 随它断开）
+   */
   signal?: AbortSignal;
   /** 调用里写的原因（工具参数 `_approval` 的 `reason`，执行器取出、不交给处理函数）：出审批卡要它，写在卡上 */
   reason?: string;
@@ -181,8 +184,8 @@ declare module '@aalis/api-contributions' {
 }
 
 /**
- * 一次判定：放行，或带一句原因拒绝（原因可以是文字对象，指令一路作为回复交给发出者、由出口按读者语言渲染，工具一路交给模型、
- * 取 toSource）
+ * 一次判定：放行，或带一句原因拒绝（原因可以是文字对象：指令一路人亲手输入的作为回复交给发出者、由出口按读者语言渲染，注入的写
+ * 日志、不回发；工具一路交给模型、取 toSource）
  */
 export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
 

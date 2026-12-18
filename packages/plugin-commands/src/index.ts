@@ -193,6 +193,11 @@ function registerCommands({
   const YES = /^\s*(?:y|yes)\s*$/i;
   /** 等回复的意图确认：键是会话与发出者；settle 结算，done 在问它的那次调用把回复发出之后兑现 */
   const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void> }>();
+  /**
+   * 问过的一问按取消结算了、还没把回复发完的调用（兑现 done 时移出）：关闭时等它们。取消可以先于本插件关闭，这时它已不在
+   * intents 里：停机时先关的权限插件、撤回登记的那一层交来的信号断开，在等的这一问先一步作废
+   */
+  const cancelled = new Set<Promise<void>>();
   const intentKey = (m: IncomingMessage) => `${m.sessionId}\n${m.platform}\n${m.userId}`;
 
   /**
@@ -217,6 +222,10 @@ function registerCommands({
             clearTimeout(timer);
             signal?.removeEventListener('abort', cancel);
             if (intents.get(key) === entry) intents.delete(key);
+            if (!confirmed) {
+              cancelled.add(done);
+              void done.then(() => cancelled.delete(done));
+            }
             resolve(confirmed);
           },
           done,
@@ -231,13 +240,12 @@ function registerCommands({
   }
 
   // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」。结算时本插件登记的
-  // 中间件已撤，正在等确认的那几次调用照常往下走；等它们把回复发完才算关完，网关（必需，等本插件关完才关）这时还在，回复照样
-  // 过出站链。只等这几次：别的在跑的指令（如触发这次停机的 /shutdown）不等
+  // 中间件已撤，正在等确认的那几次调用照常往下走；等它们与先前已按取消结算、还没发完回复的调用把回复发完才算关完，网关（必需，
+  // 等本插件关完才关）这时还在，回复照样过出站链。只等这几次：别的在跑的指令（如触发这次停机的 /shutdown、确认过的）不等
   lifecycle.use.onDispose(async () => {
-    const waiting = [...intents.values()];
-    for (const { settle } of waiting) settle(false);
-    await Promise.all(waiting.map(({ done }) => done));
-  }, '取消等待中的意图确认，等这几次调用发完回复');
+    for (const { settle } of [...intents.values()]) settle(false);
+    await Promise.all(cancelled);
+  }, '取消等待中的意图确认，等按取消结算的调用发完回复');
 
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;

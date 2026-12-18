@@ -7,7 +7,7 @@ import type {} from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -88,6 +88,29 @@ async function setup({ appConfig = {} }: { appConfig?: object } = {}) {
   const manager = () => host.authority.use as AuthorityManager;
   return { app, config: host.hostConfig.use, manager, host, say, sent, to, passed, runs: () => runs, answers };
 }
+
+/** 插件 name 登记指令 command（0 级、要确认，回 ran）；交出它的处理函数跑过几次，重载前后的登记共用一个计数 */
+async function pluginCommand(s: Setup, name: string, command: string): Promise<() => number> {
+  let runs = 0;
+  await s.app.plugins.register(
+    definePlugin({
+      name,
+      uses: { commands },
+      apply({ commands }) {
+        commands.use.command(command, '探针', { policy: { level: 0, confirm: true } }).action(async () => {
+          runs++;
+          return 'ran';
+        });
+      },
+    }),
+  );
+  return () => runs;
+}
+
+const withdrawals: Array<[string, (app: App, name: string) => unknown]> = [
+  ['停用', (app, name) => app.plugins.disable(name)],
+  ['重载', (app, name) => app.plugins.reload(name)],
+];
 
 describe('人亲手输入的指令：向发出者本人确认意图', () => {
   it('本人在同一会话回 y：执行；提示发进这个会话，回复被吞掉不往下走', async () => {
@@ -181,6 +204,50 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     expect(s.to(DM)[1]).toContain('没有得到发出者确认');
     await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
     expect(s.runs()).toBe(0);
+  });
+
+  it.each(
+    withdrawals,
+  )('等确认时登记这条指令的插件%s（指令撤回登记）：这一问当即作废、按没确认拒绝；之后回的 y 是普通消息，撤回的与重载后同名的新登记都不执行', async (_label, act) => {
+    const s = await setup();
+    const runs = await pluginCommand(s, 'zz-owner', 'xone');
+    await s.say({ content: '/xone' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await act(s.app, 'zz-owner');
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    expect(s.to(DM)[1]).toContain('没有得到发出者确认');
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    expect(runs()).toBe(0);
+  });
+
+  it.each(
+    withdrawals,
+  )('守卫放行之后、调处理函数之前登记这条指令的插件%s：不调处理函数，回已中止', async (_label, act) => {
+    const s = await setup();
+    const runs = await pluginCommand(s, 'zz-owner', 'xone');
+    s.host.commands.use.setExecutionGuard(async () => {
+      await act(s.app, 'zz-owner');
+      return { ok: true };
+    });
+    await s.say({ content: '/xone' });
+    await vi.waitFor(() => expect(s.to(DM)).toEqual(['指令 /xone 已中止']));
+    expect(runs()).toBe(0);
+  });
+
+  it.each([
+    ['别的插件登记的别的指令', 'xtwo'],
+    ['同名指令压在下面的那一层', 'xone'],
+  ])('等确认时停用的插件登记的是%s：这一问照常等，回 y 执行', async (_label, other) => {
+    const s = await setup();
+    const runs = await pluginCommand(s, 'zz-a', 'xone');
+    await pluginCommand(s, 'zz-b', other);
+    await s.say({ content: '/xone' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await s.app.plugins.disable('zz-b');
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), 'ran']));
+    expect(runs()).toBe(1);
   });
 
   it.each([
@@ -306,6 +373,35 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     expect(dispatched.at(-1)).toBe('答 false');
   });
 
+  it('停机：登记这条指令的插件先关、在等的确认随之作废，拒绝语在出站链上走得慢也照样发出，停机等它发完', async () => {
+    const s = await setup();
+    const runs = await pluginCommand(s, 'zz-owner', 'xone');
+    s.host.hooks.use.middleware('outbound:dispatch', async (_data, next) => {
+      await new Promise(r => setTimeout(r, 30));
+      await next();
+    });
+    await s.say({ content: '/xone' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    apps.splice(apps.indexOf(s.app), 1);
+    await s.app.stop();
+    expect(s.to(DM)[1]).toContain('没有得到发出者确认');
+    expect(runs()).toBe(0);
+  });
+
+  it('确认过的调用不在关闭时等：确认之后处理函数重载指令插件、等它关完，照常走完', async () => {
+    const s = await setup();
+    let finished = false;
+    s.host.commands.use.command('renew', '探针', { policy: { level: 0, confirm: true } }).action(async () => {
+      await s.app.plugins.reload(commandsPlugin.name);
+      finished = true;
+      return 'ok';
+    });
+    await s.say({ content: '/renew' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(finished).toBe(true));
+  });
+
   it('不知道发出者是谁（适配器没给 userId）：问不到本人，直接拒，不发提示', async () => {
     const s = await setup();
     await s.say({ content: '/probe', userId: undefined });
@@ -395,6 +491,85 @@ describe('处理函数当面问发出者（session.confirm）', () => {
     await vi.waitFor(() => expect(s.to(DM).filter(content => content.startsWith('<问题>？'))).toHaveLength(2));
     await s.app.plugins.reload(commandsPlugin.name);
     await vi.waitFor(() => expect(answers).toEqual(['答 false', '答 false']));
+  });
+
+  /** 插件 name 登记不要确认的 command：处理函数（给了 before 的先等它）问发出者，交回问到的结果；交出它确认之后做过几次 */
+  async function pluginAsk(
+    s: Setup,
+    name: string,
+    command: string,
+    before?: () => Promise<void>,
+  ): Promise<() => number> {
+    let confirmed = 0;
+    await s.app.plugins.register(
+      definePlugin({
+        name,
+        uses: { commands },
+        apply({ commands }) {
+          commands.use
+            .command(command, '探针', { policy: { level: 0, confirm: false } })
+            .action(async ({ session }) => {
+              await before?.();
+              const answer = await session.confirm?.('<问题>？');
+              if (answer) confirmed++;
+              return `答 ${answer}`;
+            });
+        },
+      }),
+    );
+    return () => confirmed;
+  }
+
+  it.each(
+    withdrawals,
+  )('处理函数在问时登记这条指令的插件%s（指令撤回登记）：这一问当即作废、按取消交给它；之后回的 y 是普通消息，确认之后的事不做', async (_label, act) => {
+    const s = await setup();
+    const confirmed = await pluginAsk(s, 'zz-owner', 'xask');
+    await s.say({ content: '/xask' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await act(s.app, 'zz-owner');
+    await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), '答 false']));
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    expect(confirmed()).toBe(0);
+  });
+
+  it('登记这条指令的插件停用之后处理函数才问：不问，当即按取消交给它', async () => {
+    const s = await setup();
+    let entered = () => {};
+    const inHandler = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let open = () => {};
+    const gate = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    const confirmed = await pluginAsk(s, 'zz-owner', 'xask', () => {
+      entered();
+      return gate;
+    });
+    await s.say({ content: '/xask' });
+    await inHandler;
+    await s.app.plugins.disable('zz-owner');
+    open();
+    await vi.waitFor(() => expect(s.to(DM)).toEqual(['答 false']));
+    expect(confirmed()).toBe(0);
+  });
+
+  it.each([
+    ['别的插件登记的别的指令', 'xtwo'],
+    ['同名指令压在下面的那一层', 'xask'],
+  ])('处理函数在问时停用的插件登记的是%s：这一问照常等，回 y 为确认', async (_label, other) => {
+    const s = await setup();
+    const confirmed = await pluginAsk(s, 'zz-a', 'xask');
+    await pluginAsk(s, 'zz-b', other);
+    await s.say({ content: '/xask' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await s.app.plugins.disable('zz-b');
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), '答 true']));
+    expect(confirmed()).toBe(1);
+    expect(s.passed).toEqual([]);
   });
 });
 

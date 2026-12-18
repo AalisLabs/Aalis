@@ -14,7 +14,8 @@
 // - 通过 declaration merging 向 EventMap 注入 'tool:execute'、'tool:output' 与 'background:changed'
 //
 // 注：`ToolCall`（assistant 消息携带的调用载荷）位于 @aalis/schema-message，
-// 与 Message 同源同生命周期。本包不直接依赖 schema-message。
+// 与 Message 同源同生命周期。本包不直接依赖 schema-message。取不可信网址时的目标判定（私网地址等）在网络服务
+//（@aalis/api-network 的 fetchUntrusted）；碰本机的工具的路径接当前目录、交判定与读写在 @aalis/api-storage（localCall）。
 
 import type { ExecutionGuard, InboundTurn, Judgment, OperationPolicy, TurnPeople, Verdict } from '@aalis/api-authority';
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
@@ -359,8 +360,9 @@ export interface ToolService {
   }>;
 
   /**
-   * 这个名字此刻登记着的各条的 alias，与 {@link ToolService.getAll} 里 name 是它的各条同序；没有登记时为空。只查这个名字名下的，
-   * 开销不随全部登记的条数增长（权限服务判不带 alias 的请求时用）
+   * 这个名字此刻登记着的各条的 alias，与 {@link ToolService.getAll} 里 name 是它的各条同序；没有登记时为空（权限服务判不带 alias 的
+   * 请求时用）。只查这个名字名下的，开销不随全部登记的条数增长；执行器自己的后台任务工具的名字除外，它们要看全部登记里有没有
+   * 可转后台的，最多看一遍全部登记
    */
   aliasesOf(name: string): string[];
 
@@ -535,10 +537,6 @@ declare module '@aalis/api-events' {
     'background:changed': [change: BackgroundTaskChange];
   }
 }
-
-// 取不可信网址时的目标判定（私网地址等）在网络服务（@aalis/api-network 的 fetchUntrusted）；碰本机的工具的路径接当前目录、
-// 交判定与读写在 @aalis/api-storage（localCall）。本包的函数只有契约里约定的判据与写法：工具结果的结局、执行器参数名、
-// 不可信内容的包法。
 
 // ===== 服务描述符（按激活绑定）=====
 

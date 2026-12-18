@@ -127,7 +127,7 @@ export default definePlugin({
       // 判定里有要问的（带 ask）同样要确认
       const asked = judgments.some(judgment => judgment.ok && judgment.ask !== undefined);
       if (!confirm && !asked) return { ok: true };
-      // 要确认：指令调 g.confirmIntent，工具出审批卡请人批（approvals.request）；做不到就拒，不能当作放行
+      // 要确认：指令调 g.confirmIntent，工具出审批卡请人批（approvals.request），等的期间 g.signal 断开即作废；做不到就拒，不能当作放行
       return { ok: false, reason: `操作已取消：${capability} 需要确认` };
     };
     // 停用时摘掉：守卫闭包里是这次激活的状态，摘掉后 commands / tools 退回 fail-closed

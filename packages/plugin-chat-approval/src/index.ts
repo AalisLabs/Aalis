@@ -276,10 +276,10 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     const response = surface.respond(who, { approvalId, contentHash: entry.approval.contentHash, decision });
     if (response.ok) return;
     // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张、这张没有这一项等）写明谁回的什么没有生效，
-    // 原因照审批服务给的
+    // 原因照审批服务给的。说话人的昵称由他自己起，与卡上的原因一样压成一行再清洗截断，在群里冒充不了卡上的行
     const settled = response.refusal === 'approval-settled' || response.refusal === 'not-found';
     const word = t(WORDS[decision]);
-    const speaker = getSenderLabel(message.nickname, who.userId) ?? who.userId;
+    const speaker = oneLine(getSenderLabel(message.nickname, who.userId) ?? who.userId);
     await send(
       address,
       settled ? t('alreadySettled') : t('answerRefused', { who: speaker, word, reason: response.message }),

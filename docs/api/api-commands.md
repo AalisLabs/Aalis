@@ -65,7 +65,7 @@ interface CommandMeta {
 }
 ```
 
-`session.confirm` 向发出者本人当面问一句：`question` 之后由指令服务接上怎么回与时限，回 `y` 为确认（`true`），回别的、时限内不回为取消。只有人亲手敲的指令有它（plugin-commands 的入站相位给），注入的没有。声明了 `confirm` 的指令执行前的意图确认由执行守卫问；`session.confirm` 管的是处理函数执行到一半才知道要问的事，如碰本机的指令经判定要问的项。
+`session.confirm` 向发出者本人当面问一句：`question` 之后由指令服务接上怎么回与时限，回 `y` 为确认（`true`），回别的、时限内不回为取消。只有人亲手敲的指令有它（plugin-commands 的入站相位给），注入的没有。声明了 `confirm` 的指令执行前的意图确认由执行守卫问；`session.confirm` 管的是处理函数执行到一半才知道要问的事，如碰本机的指令经判定要问的项。登记这条指令的插件停用、重载（这一层撤回登记）时，在等的这一问当即按取消交回 `false`，之后他的回复不算这一问的；撤回之后才问的不问，直接交回 `false`。
 
 `session.sessionType` 是平台给的类型名，从入站消息原样透传。类型名由平台自定，不能据它判会话是不是多人：要判，按会话 id 找到认领它的适配器（`resolvePlatformBySession`），用 api-platform 的 `sessionTypesOf` 与 `resolveSessionType` 按它声明的 `multiParty` 判，不看类型名是不是 `'private'`，见 [platform 服务](../services/platform.md)。
 
@@ -199,3 +199,4 @@ export default definePlugin({
 - `ExecutionGuard` 见 [api-authority](./api-authority.md)
 - 守卫上下文的 `skipConfirm` 用于没人可问的受信来源（scheduler 触发的指令）免确认，只对这一轮的人都是 owner 的账号的执行生效；硬禁、封禁与门槛照判
 - 守卫上下文的 `confirmIntent` 由 plugin-commands 的入站相位在能当面问到发出者时提供，执行守卫用它做意图确认
+- 守卫上下文的 `signal` 是跑的那一层撤回登记的信号（登记它的插件停用、重载时断开）：守卫等发出者确认期间断开的，在等的确认作废；守卫放行了、处理函数还没调到时撤回的不再调

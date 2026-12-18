@@ -57,7 +57,7 @@ interface ExecutionGuardContext {
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认；守卫交来的 signal 断开时在等的确认作废、resolve false，交来时已断开的不问
-  signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具撤回登记等）：等审批期间断开，审批即撤销
+  signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具与指令撤回登记等）：等审批期间断开，审批即撤销；等发出者确认期间断开，在等的确认作废
   reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
   request?: Readonly<Record<string, unknown>>; // 调用里写的出沙箱申请（`_approval` 的 request，原样）：没写原因、出不了卡时，回的写法照它填
   judgments?: readonly Judgment[];    // 声明了 touches 的工具这次要碰的全部目标各自的判定（经 approveFor 交来）：对别的会话做的事，或碰本机；没给的不是这种调用
@@ -172,9 +172,9 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 执行方在执行之前调 `ExecutionGuard`，交这次执行的上下文（`ExecutionGuardContext`），守卫交回 `Verdict`。参考实现的次序与门槛、确认、出卡、撤卡的规则见 [plugin-authority](../plugins/plugin-authority.md#确认-轴-b-与出卡)。
 
 - **什么时候调**：plugin-commands 在跑指令的处理函数之前，plugin-tools 在调工具的处理函数之前。声明了 `touches` 的工具（碰别的会话、碰本机）在调处理函数之前不调：处理函数在做之前经工具调用上下文的 `approveFor`（见 [api-tools](./api-tools.md#toolcallcontext)）交这次要碰的全部目标的判定，执行器把它作为 `judgments` 连同这次调用交给守卫，守卫这时判一次。
-- **交回什么**：`{ ok: true }` 即执行，照上下文里这一轮的人（`people`）执行，不换成批的人；`{ ok: false, reason }` 即不执行，指令一路把 `reason` 回给发出者，工具一路交给模型（经 `approveFor` 交来的回给处理函数）。
+- **交回什么**：`{ ok: true }` 即执行，照上下文里这一轮的人（`people`）执行，不换成批的人；`{ ok: false, reason }` 即不执行：指令一路人亲手输入的把 `reason` 回给发出者，注入的（带 `ownerApproved` 的）写日志、不回发；工具一路交给模型（经 `approveFor` 交来的回给处理函数）。
 - **`confirmIntent`**：执行方给能当面问到发出者的指令（人亲手输入的）带上，向他核对意图，resolve `true` 为确认；守卫要发出者确认时调它。守卫可以交一个 `signal`：断开时在等的确认作废、resolve `false`，交来时已断开的不问。没带的（例如适配器没给发出者的消息）问不到发出者。
-- **`signal`**：执行方的中止信号（回合中止、工具撤回登记等）。守卫等人批期间它断开，这次审批即撤销。
+- **`signal`**：执行方的中止信号（回合中止、工具与指令撤回登记等）。守卫等人批期间它断开，这次审批即撤销；等发出者确认期间它断开，在等的确认作废（交给 `confirmIntent` 的信号随它断开）。
 
 ## 关键类型（请求）
 

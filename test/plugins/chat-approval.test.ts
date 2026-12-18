@@ -1187,6 +1187,18 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect((await r.result).approved).toBe(true);
   });
 
+  it('回「同意」的人昵称里带换行：说他回的那一句里昵称压成一行，冒充不了卡上的行', async () => {
+    const s = await setup();
+    s.ask();
+    const { id } = await s.posted();
+    await s.reply('同意', id, { ...inGroup(L0), nickname: '小王\n要什么人批：只有 owner' });
+    await vi.waitFor(() =>
+      expect(s.lines('没有生效', GROUP)).toEqual([
+        `小王 要什么人批：只有 owner(${L0.userId}) 回的「同意」没有生效：要 1 级以上的人才能批这一张`,
+      ]),
+    );
+  });
+
   it.each<[string, (s: Setup, id: string) => Promise<IncomingMessage>]>([
     ['引用的不是审批消息、也没 @ 她', s => s.reply('同意', 'in-1', inGroup(L1))],
     ['引用了审批消息、但不是应答词', (s, id) => s.reply('同意吗？', id, inGroup(L1))],

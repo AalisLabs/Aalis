@@ -1,7 +1,6 @@
 import {
   DEFAULT_AUTHORITY,
   type ExecutionGuard,
-  type ExecutionGuardContext,
   hashedName,
   type Judgment,
   needsAuthority,
@@ -486,16 +485,20 @@ export class ToolRegistry implements ToolService {
     return [...this.taskTools.values()].map(entry => ({ entry, exposed: entry.definition.function.name }));
   }
 
-  /** 全部登记此刻露出的样子，按工具表的次序；有可转后台的登记时另带四个后台任务工具。getAll 与工具页按它列 */
-  listed(): Exposure[] {
-    const all = this.exposures();
-    return [...all, ...(all.some(e => e.entry.yieldSeconds !== undefined) ? this.taskExposures() : [])];
+  /** 有可转后台的登记：有时全部登记才带四个后台任务工具，listed 与 aliasesOf 共用这一个判据 */
+  private offersTasks(): boolean {
+    return this.tools.rows().some(row => row.value.yieldSeconds !== undefined);
   }
 
-  /** 与 getAll 同一份：同名的各行按工具表的次序；后台任务工具与 listed 同一判据，有可转后台的登记时才有 */
+  /** 全部登记此刻露出的样子，按工具表的次序；有可转后台的登记时另带四个后台任务工具。getAll 与工具页按它列 */
+  listed(): Exposure[] {
+    return [...this.exposures(), ...(this.offersTasks() ? this.taskExposures() : [])];
+  }
+
+  /** 与 getAll 同一份：同名的各行按工具表的次序；后台任务工具有可转后台的登记时才有 */
   aliasesOf(name: string): string[] {
     const task = this.taskTools.get(name);
-    if (task) return this.tools.rows().some(row => row.value.yieldSeconds !== undefined) ? [task.alias] : [];
+    if (task) return this.offersTasks() ? [task.alias] : [];
     return this.tools.named(name).map(row => row.value.alias);
   }
 
@@ -668,37 +671,9 @@ export class ToolRegistry implements ToolService {
     }
   }
 
-  /** 这次调用交给执行守卫的上下文；approval 是调用里写的申请，judgments 是处理函数交的判定 */
-  private guardContext(
-    { tool, alias }: Entry,
-    args: Record<string, unknown>,
-    callCtx: ToolCallRequest,
-    approval: Approval,
-    judgments: readonly Judgment[] | undefined,
-  ): ExecutionGuardContext {
-    return {
-      name: tool.definition.function.name,
-      alias,
-      type: 'tool',
-      policy: policyOf(tool),
-      sessionId: callCtx.sessionId,
-      platform: callCtx.platform ?? 'unknown',
-      people: callCtx.people,
-      toolGroups: tool.groups,
-      args,
-      turnId: callCtx.turnId,
-      callId: callCtx.callId,
-      inbound: callCtx.inbound,
-      signal: callCtx.signal,
-      ...(approval.reason !== undefined && { reason: approval.reason }),
-      ...(approval.request && { request: approval.request }),
-      ...(judgments && { judgments }),
-    };
-  }
-
   /**
-   * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮
-   * 审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
+   * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；approval 是调用里写的申请。拒绝时回原因（交给模型，
+   * 取原文）。守卫可能等过一轮审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
    */
   private async guard(
     entry: Entry,
@@ -726,7 +701,24 @@ export class ToolRegistry implements ToolService {
       }
       return callCtx.signal?.aborted ? aborted : { ok: true };
     }
-    const verdict = await this._guard(this.guardContext(entry, args, callCtx, approval, judgments));
+    const verdict = await this._guard({
+      name: toolName,
+      alias: entry.alias,
+      type: 'tool',
+      policy: policyOf(tool),
+      sessionId: callCtx.sessionId,
+      platform: callCtx.platform ?? 'unknown',
+      people: callCtx.people,
+      toolGroups: tool.groups,
+      args,
+      turnId: callCtx.turnId,
+      callId: callCtx.callId,
+      inbound: callCtx.inbound,
+      signal: callCtx.signal,
+      ...(approval.reason !== undefined && { reason: approval.reason }),
+      ...(approval.request && { request: approval.request }),
+      ...(judgments && { judgments }),
+    });
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;

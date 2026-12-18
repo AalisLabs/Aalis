@@ -28,7 +28,7 @@ interface ToolService {
   getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
   // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
   getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups; display?; lookup?; touches?; background? }>;
-  aliasesOf(name: string): string[];           // 这个名字登记着的各条的 alias，次序同 getAll；只查这个名字的，不扫全部登记
+  aliasesOf(name: string): string[];           // 这个名字登记着的各条的 alias，次序同 getAll；只查这个名字的，不扫全部登记（后台任务工具的名字除外）
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   selectionOf(sessionId: string, platform?: string): ToolSelection;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;

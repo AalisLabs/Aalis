@@ -175,15 +175,17 @@ async function run(caps: Caps): Promise<void> {
     // 两种写法：不带 hash 的管所有叫这个名字的，带 hash 的只管这一条
     const capability = `${g.type}:${g.name}`;
     const alias = `${g.type}:${g.alias}`;
-    // 生效声明：插件的声明叠上 owner 的覆盖（带 hash 的压过不带的）。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。
-    // 交了判定、全部在范围内的按范围内门槛（没写的按普通门槛），有在范围外的按普通门槛
-    const thresholdOf = (effective: OperationPolicy): Threshold =>
-      g.judgments !== undefined && !out ? (effective.inScope ?? effective.level) : effective.level;
-    const policy = manager.policyOf(capability, g.policy, alias);
+    // 按此刻的生效声明取门槛，再按名单裁决：首判与在等时的重判是同一个判法。生效声明是插件的声明叠上 owner 的覆盖（带 hash 的压过
+    // 不带的），门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。交了判定、全部在范围内的按范围内门槛（没写的按普通门槛），
+    // 有在范围外的按普通门槛
+    const judge = () => {
+      const policy = manager.policyOf(capability, g.policy, alias);
+      const threshold = g.judgments !== undefined && !out ? (policy.inScope ?? policy.level) : policy.level;
+      return { policy, threshold, access: manager.access(g.people, capability, threshold, g.toolGroups, alias) };
+    };
+    const { policy, threshold: level, access } = judge();
     const boundary = boundaryOf(g);
     const noConfirm = boundary?.noConfirm === true && boundary.onBoundary !== 'deny';
-    const level = thresholdOf(policy);
-    const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
     // 会话开了免确认（要人批时不是直接拒绝）的不出卡。判定要问的只有这一轮的人全是 owner 时直接做：与卡上「只有 owner 能批」
     // 同一个判据，权限组与门槛覆盖都不放宽它；其余够门槛的直接做，不够的直接拒
@@ -201,17 +203,17 @@ async function run(caps: Caps): Promise<void> {
 
     // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒。在等确认时
     // 与在等的卡同一个机制：按此刻的声明、名单与门槛重判，不再只差确认（有人被拒、门槛不够）就作废这一问，回重判的拒绝语；这次
-    // 激活关闭（停用、重载）时同样作废、按没确认拒：关闭时守卫已摘掉，确认之后不能再按这次激活的判定放行
+    // 激活关闭（停用、重载）时同样作废、按没确认拒：关闭时守卫已摘掉，确认之后不能再按这次激活的判定放行。调用方的 signal 断开
+    //（这条指令撤回登记）时同样作废、按没确认拒，与卡随它撤回一样
     if (g.type === 'command') {
       if (access) return { ok: false, reason: access.below };
       if (!g.confirmIntent) return { ok: false, reason: t('intentUnreachable', { capability }) };
       let refusal: TextRef | undefined;
       const stale = staleWatch(() => {
-        const threshold = thresholdOf(manager.policyOf(capability, g.policy, alias));
-        const verdict = manager.access(g.people, capability, threshold, g.toolGroups, alias);
+        const { access: verdict } = judge();
         refusal = verdict && ('refused' in verdict ? verdict.refused : verdict.below);
         return refusal === undefined;
-      });
+      }, g.signal);
       try {
         return (await g.confirmIntent(stale.signal))
           ? { ok: true }
@@ -250,8 +252,7 @@ async function run(caps: Caps): Promise<void> {
         now?.noConfirm !== boundary?.noConfirm
       )
         return false;
-      const threshold = thresholdOf(manager.policyOf(capability, g.policy, alias));
-      const verdict = manager.access(g.people, capability, threshold, g.toolGroups, alias);
+      const { threshold, access: verdict } = judge();
       return !(verdict && 'refused' in verdict) && approverOf(threshold) === approver;
     });
     try {
@@ -292,9 +293,9 @@ async function run(caps: Caps): Promise<void> {
    * 卡没结或指令在等确认时盯着放行的依据：会话与场所层的设置（session-settings:changed）、宿主文档（host-config 的 watch：门槛覆盖、
    * 权限组、owner 与禁用都在里面）或等级表（watchUsers）变了之后重判，holds 不再成立就断开 signal，审批服务按撤销结算这张卡、
    * 指令服务按没确认结算这一问。这次激活关闭时 signal 同样断开：关闭时守卫已摘掉，这几项订阅与 canAnswer 用的等级表都是这次
-   * 激活的，留着的话批下来、确认之后仍按这次激活的判定放行
+   * 激活的，留着的话批下来、确认之后仍按这次激活的判定放行。给了 caller（调用方的中止信号）的，它断开时 signal 同样断开
    */
-  const staleWatch = (holds: () => boolean) => {
+  const staleWatch = (holds: () => boolean, caller?: AbortSignal) => {
     const controller = new AbortController();
     const recheck = () => {
       if (!holds()) controller.abort();
@@ -305,7 +306,7 @@ async function run(caps: Caps): Promise<void> {
       manager.watchUsers(recheck),
     ];
     return {
-      signal: AbortSignal.any([controller.signal, lifecycle.use.signal]),
+      signal: AbortSignal.any([controller.signal, lifecycle.use.signal, ...(caller ? [caller] : [])]),
       off: () => {
         for (const off of offs) off();
       },

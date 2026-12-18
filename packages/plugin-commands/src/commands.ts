@@ -68,6 +68,8 @@ interface Decl {
   seat: string;
   /** 只指这一层的写法：名字加按声明者算的 hash（见 Command.alias） */
   alias: string;
+  /** 撤回登记时 abort：交给执行守卫的 signal，在等的确认随之作废，守卫放行了的也不再调这一层的处理函数 */
+  withdrawn: AbortController;
 }
 
 /**
@@ -190,6 +192,7 @@ export class CommandRegistry implements CommandService {
       pluginName: meta?.pluginName ?? 'unknown',
       seat: meta?.seat ?? meta?.pluginName ?? 'unknown',
       alias: hashedName(name, meta?.pluginName ?? 'unknown'),
+      withdrawn: new AbortController(),
     };
     const rival = stack[stack.length - 1];
     let at = stack.length;
@@ -263,6 +266,7 @@ export class CommandRegistry implements CommandService {
   unregister(name: string, contextId: string): void {
     const stack = this.nodes.get(name);
     if (!stack?.some(d => d.pluginName === contextId)) return;
+    for (const decl of stack) if (decl.pluginName === contextId) decl.withdrawn.abort();
     this.nodes.set(
       name,
       stack.filter(d => d.pluginName !== contextId),
@@ -373,26 +377,33 @@ export class CommandRegistry implements CommandService {
     return this.find(head) !== undefined;
   }
 
-  /** head + tokens 命中的指令不排队（跑的那一层的声明：原名是栈顶，alias 是它指的那层；只管先后，不管授权） */
+  /** head + tokens 命中的指令不排队（跑的那一层的声明；只管先后，不管授权） */
   immediate(head: string, tokens: string[]): boolean {
     const resolved = this.resolve(head, tokens);
-    const found = resolved && this.find(resolved.name);
-    return (found?.layer ?? (found && this.nodes.get(found.node)?.at(-1)))?.immediate === true;
+    return (resolved && this.layerOf(resolved.name))?.immediate === true;
+  }
+
+  /** 按这个写法跑的那一层：原名是栈顶那层，alias 是它指的那层；分组节点与没有的写法没有 */
+  private layerOf(name: string): Decl | undefined {
+    const found = this.find(name);
+    return found?.layer ?? (found && this.nodes.get(found.node)?.at(-1));
   }
 
   /**
    * 执行一条指令，回复不渲染：文字对象原样交出，入站相位把它交给网关按会话的语言渲染；帮助（裸敲分组、-h）是按调用者所在
-   * 会话的语言渲染好的字符串。confirm 交给处理函数（argv.session.confirm），能当面问到发出者的调用方才给
+   * 会话的语言渲染好的字符串。confirm 交给处理函数（argv.session.confirm），能当面问到发出者的调用方才给；处理函数问时，注册表把跑的
+   * 这一层的撤回登记作为 signal 一并交给它，约定同 confirmIntent 的 signal：断开时在等的那一问作废、按取消，交来时已断开的不问
    */
   async run(
     name: string,
     input: ExecutionInput,
-    confirm?: CommandArgv['session']['confirm'],
+    confirm?: (question: string | TextRef, signal: AbortSignal) => Promise<boolean>,
   ): Promise<string | TextRef | CommandContinuation | undefined> {
     const resolved = this.resolve(name, input.args);
     if (!resolved) return t('unknownCommand', { command: `${this.prefix}${name}`, prefix: this.prefix });
 
     const cmd = this.materialize(resolved.name);
+    const layer = this.layerOf(resolved.name);
     // raw 参数（只能在最后）前面的位置参数各取一个词；余下的原文从 input.raw 里 raw 参数的第一个词起取：input.raw 去掉前缀后拆出的
     // 第一个词是指令名，之后与 args 一一对应
     const rawAt = cmd.positionalArgs.findIndex(arg => arg.type === 'raw');
@@ -409,14 +420,17 @@ export class CommandRegistry implements CommandService {
     // 分组后面还有词（写错或不存在的子指令名）：照多出来的词报，打头的 `--` 是「之后都是位置参数」的记号、不算词。
     // 调用者看不见的分组照旧当作不存在
     const [stray] = resolved.remaining[0] === '--' ? resolved.remaining.slice(1) : resolved.remaining;
-    if (!cmd.handler && stray !== undefined && !asksHelp(resolved.remaining) && this.visible(cmd.exposed, input)) {
+    if (!layer?.handler && stray !== undefined && !asksHelp(resolved.remaining) && this.visible(cmd.exposed, input)) {
       return this.extraArgument(cmd, stray, input);
     }
-    if (!cmd.handler || asksHelp(words)) return this.detail(resolved.name.split('.'), input);
+    if (!layer?.handler || asksHelp(words)) return this.detail(resolved.name.split('.'), input);
 
     const parsed = this.parseArgs(cmd, words, from === undefined ? undefined : line.slice(from), input);
     if (typeof parsed === 'string' || isTextRef(parsed)) return parsed;
 
+    // signal 是跑的这一层的撤回登记（登记它的插件停用、重载）：守卫收到它，等发出者确认期间撤回的，在等的确认随之作废；守卫放行之后
+    // 才撤回的同样不调处理函数，它是已关闭那次激活的闭包，同名的新登记也不接手。处理函数执行到一半问发出者的那一问同样随它作废
+    const { signal } = layer.withdrawn;
     if (this._guard) {
       const verdict = await this._guard({
         name: cmd.name,
@@ -428,8 +442,10 @@ export class CommandRegistry implements CommandService {
         people: input.people,
         skipConfirm: input.skipConfirm,
         confirmIntent: input.confirmIntent,
+        signal,
       });
       if (!verdict.ok) return verdict.reason;
+      if (signal.aborted) return t('aborted', { command: `${this.prefix}${cmd.exposed}` });
     } else if (needsAuthority(cmd.policy)) {
       return t('needsAuthority', { command: `${this.prefix}${cmd.exposed}` });
     }
@@ -443,11 +459,11 @@ export class CommandRegistry implements CommandService {
           people: input.people,
           sessionType: input.sessionType,
           raw: input.raw,
-          ...(confirm && { confirm }),
+          ...(confirm && { confirm: question => confirm(question, signal) }),
         },
         options: parsed.options,
       };
-      return await cmd.handler(argv, ...parsed.positionals);
+      return await layer.handler(argv, ...parsed.positionals);
     } catch (err) {
       // 处理函数抛的是中止原因（如所属插件停用、停机时随它这次激活的信号停下）：不是执行失败，回已中止，不记 error
       if (err instanceof Error && err.name === 'AbortError') {
