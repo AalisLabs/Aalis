@@ -13,7 +13,7 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
-import { exactInteger } from './yaml-file.js';
+import { exactInteger, YAML_KEYS } from './yaml-file.js';
 
 // ============================================================
 // config-text —— 主配置文件的文本
@@ -83,19 +83,18 @@ function ownTrailing(node: unknown): string | undefined {
 
 function collect(doc: Document, node: unknown, path: string, out: Carried): void {
   if (isMap(node)) {
-    // 读成值时标量键一律成了字符串：写成数字、布尔的也照此认；`1` 与 `"1"` 读成同一个键，只记一次。集合作键的不认
-    const keys = new Set<string>();
+    // 键都是字符串、互不同名：读入时按同一份读法查过，见 yaml-file.ts 的 parseYamlText
+    const keys: string[] = [];
     for (const pair of node.items) {
-      if (!isScalar(pair.key)) continue;
-      const key = String(pair.key.value);
+      const key = (pair.key as Scalar<string>).value;
       const child = `${path}/${JSON.stringify(key)}`;
-      keys.add(key);
+      keys.push(key);
       // 键那一行的行尾（值在下面几行，或是空值）先认，没有再认值自己那一行的
       const own = trailingIn((pair as { srcToken?: CST.CollectionItem }).srcToken?.sep) ?? ownTrailing(pair.value);
       if (own !== undefined) out.trailing.set(child, own);
       collect(doc, pair.value, child, out);
     }
-    out.order.set(path, [...keys]);
+    out.order.set(path, keys);
   } else if (isSeq(node)) {
     const paths = elementPaths(path, node.toJS(doc) as unknown[]);
     for (const [index, item] of node.items.entries()) {
@@ -111,8 +110,7 @@ function collect(doc: Document, node: unknown, path: string, out: Carried): void
 function carry(previous: string | null): Carried {
   const carried: Carried = { order: new Map(), trailing: new Map() };
   if (previous === null) return carried;
-  // logLevel 设为 error：警告不经 process.emitWarning 连同原文打到 stderr（原文可能含密钥）
-  const doc = parseDocument(previous, { keepSourceTokens: true, logLevel: 'error' });
+  const doc = parseDocument(previous, { ...YAML_KEYS, keepSourceTokens: true });
   collect(doc, doc.contents, '', carried);
   return carried;
 }

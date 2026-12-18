@@ -57,12 +57,6 @@ describe('启动时拒收', () => {
   it.each([
     ['映射里的值', '    channelId: 1234567890123456789\n', 'plugins.p.channelId', 'line 4, column 16'],
     ['列表里的项', '    ids: [1, 9007199254740993]\n', 'plugins.p.ids[1]', 'line 4, column 14'],
-    [
-      '映射的键：点名它所在的映射',
-      '    channels:\n      1234567890123456789: true\n',
-      'plugins.p.channels',
-      'line 5, column 7',
-    ],
   ])('主配置里%s：拒启，消息点名键路径与行列、写明加引号，不带值，文件不动', (_label, tail, path, at) => {
     const text = `logLevel: info\nplugins:\n  p:\n${tail}`;
     writeFileSync(file, text);

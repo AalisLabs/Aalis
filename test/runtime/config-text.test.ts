@@ -286,6 +286,13 @@ describe('上一份文本里用户的行尾注释', () => {
     expect(renderConfigText({ plugins: { '@x/s': {} } }, out, notes)).toBe(out);
   });
 
+  it('看着像数字的键照字面认：不加引号写的键，次序与行尾注释都留着', () => {
+    const prev = 'prices:\n  4.10: 1 # 甲\n  007: 2 # 乙\n  ~: 3 # 丙\n';
+    expect(renderConfigText({ prices: { '~': 3, '007': 2, '4.10': 1 } }, prev, NO_NOTES)).toBe(
+      'prices:\n  "4.10": 1 # 甲\n  "007": 2 # 乙\n  "~": 3 # 丙\n',
+    );
+  });
+
   it('引号里的 # 不当注释', () => {
     expect(text).toContain('    quoted: "a # b"\n');
   });
@@ -350,9 +357,9 @@ describe('键的次序', () => {
     expect(Object.keys(parse(out))).toEqual(['a', 'd', 'y', 'x']);
   });
 
-  it('文件里 1 与 "1" 两个键读成同一个，只写一次', () => {
-    const prev = 'm:\n  1: a\n  z: 0\n  "1": b\n';
-    expect(renderConfigText({ m: { '1': 'b', z: 0 } }, prev, NO_NOTES)).toBe('m:\n  "1": b\n  z: 0\n');
+  it('键是空串：照样留在原位，行尾注释留着', () => {
+    const prev = 'm:\n  "": a  # 甲\n  z: 0\n';
+    expect(renderConfigText({ m: { '': 'a', z: 0 } }, prev, NO_NOTES)).toBe('m:\n  "": a # 甲\n  z: 0\n');
   });
 
   it('文件里写成数字的键认得出，照样留在原位', () => {

@@ -161,10 +161,8 @@ describe('FsYamlConfigProvider 解析守卫', () => {
 
   it.each([
     ['1 与 "1"', '1', '"1"'],
-    ['1.0 与 1', '1.0', '1'],
     ['true 与 "true"', 'true', '"true"'],
-    ['~ 与 ""', '~', '""'],
-  ])('同一个映射里读成对象后同名的两个键（%s）：与重复键一样拒启，报错只给错误码与后一个键的行列', (_label, first, second) => {
+  ])('同一个映射里同名的两个键，加不加引号都算（%s）：拒启，报错只给错误码与后一个键的行列', (_label, first, second) => {
     writeFileSync(file, `plugins:\n  p:\n    env:\n      ${first}: tok-LEAK-000\n      ${second}: other\n`, 'utf-8');
     let thrown: Error | undefined;
     try {
@@ -174,6 +172,37 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     }
     expect(thrown?.message).toMatch(/: DUPLICATE_KEY \(line 5, column 7\)$/);
     expect(thrown?.message).not.toContain('LEAK');
+  });
+
+  it.each([
+    ['列表', '[tok-LEAK-000, b]'],
+    ['映射', '{ tok-LEAK-000: b }'],
+    ['别名', '*anchor '],
+    ['带标签的标量', '!!int 1'],
+  ])('以%s作键：拒启，报错只给错误码与键的行列', (_label, key) => {
+    writeFileSync(file, `anchor: &anchor tok-LEAK-000\nplugins:\n  p:\n    env:\n      ${key}: first\n`, 'utf-8');
+    let thrown: Error | undefined;
+    try {
+      createFsYamlConfigProvider(file, configLogger);
+    } catch (e) {
+      thrown = e as Error;
+    }
+    expect(thrown?.message).toMatch(/: NON_STRING_KEY \(line 5, column 7\)$/);
+    expect(thrown?.message).not.toContain('LEAK');
+  });
+
+  it('看着像数字、布尔、空值的键照字面读，写回之后还是那个键：写法不同的不算同名', () => {
+    const keys = ['4.10', '4.1', '007', '7', '0x10', '1e3', '12345678901234567890', 'true', '~', 'null'];
+    writeFileSync(
+      file,
+      `plugins:\n  p:\n    prices:\n${keys.map((key, i) => `      ${key}: ${i}\n`).join('')}`,
+      'utf-8',
+    );
+    const prices = Object.fromEntries(keys.map((key, i) => [key, i]));
+    const { config, provider } = createFsYamlConfigProvider(file, configLogger);
+    expect(config.plugins).toEqual({ p: { prices } });
+    provider.save?.({ logLevel: 'info', plugins: { p: { prices } } }, NO_NOTES);
+    expect(createFsYamlConfigProvider(file, configLogger).config.plugins).toEqual({ p: { prices } });
   });
 
   it('启动时裸标量：响亮拒启，不进 core 摊字符', () => {

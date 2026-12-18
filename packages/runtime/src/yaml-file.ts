@@ -14,7 +14,7 @@ import {
 import { basename, dirname } from 'node:path';
 import { ConfigSaveRefusedError, describeNonMapping, type Logger } from '@aalis/core';
 import { isTextError, resolveText, TextError, type TextRef, toSource, withText } from '@aalis/schema-i18n';
-import { isPair, isScalar, isSeq, LineCounter, parseDocument, type Scalar, visit } from 'yaml';
+import { isPair, isSeq, LineCounter, parseDocument, type Scalar, visit } from 'yaml';
 import { t } from './texts.js';
 
 // ============================================================
@@ -78,7 +78,11 @@ function english(text: string | TextRef): string {
 
 /**
  * 解析 YAML 文本：错误抛出，警告记一行错误码与行列。不用 yaml 的 parse()：它把警告连同原文经 process.emitWarning 打到
- * stderr。toJS() 遇到以集合作键时同样会这样打（不进 doc.warnings），logLevel 设为 error 关掉。
+ * stderr。
+ *
+ * 映射的键照字面读成字符串（{@link YAML_KEYS}），以列表、映射、别名或带标签的标量作键的，yaml 按写坏报错：文档的键只能是
+ * 字符串，按值读的话 `4.10` 成了 4.1、`007` 成了 7，之后整份落盘就把原来的写法换掉，换出来的名字还可以与旁边的键相同、
+ * 互相盖掉。
  *
  * 认不出的标签（没加引号、以 `!` 开头的值就是）yaml 只给警告：丢掉标签照读，后面没写值的读成空串。照收的话之后整份落盘
  * 就把原文写没了，同文档收不下的别的标签一样当写坏抛出。
@@ -87,19 +91,10 @@ function english(text: string | TextRef): string {
  * 之后整份落盘就把舍入后的数写回文件。整数交给 yaml 按它自己的规则读成 BigInt（各版本的进制、下划线分组这些写法都由它认），
  * 转成双精度数再转回来不相等的就是舍入了；相等的换回双精度数交出，写成 -0 的读成 0。大到转成 Infinity 的照旧交出
  * Infinity，由文档的纯数据检查拒收并点名位置。写成浮点的数（带小数点、指数）yaml 不读成 BigInt，不查
- *
- * 同一个映射里读成对象后同名的两个标量键（`1` 与 `"1"`、`true` 与 `"true"`、`~` 与 `""`）与重复键一样当写坏抛出：
- * yaml 的重复键检查按键的值比，这几组算不同的键，读成对象时后一个盖掉前一个，之后整份落盘就把前一个从文件里写没了。
- * 检查换成按属性名比（{@link propertyName}），值相同的键属性名也相同，原来拦的照旧拦
  */
 function parseYamlText(text: string, label: string, logger: Logger): unknown {
   const lineCounter = new LineCounter();
-  const doc = parseDocument(text, {
-    logLevel: 'error',
-    lineCounter,
-    intAsBigInt: true,
-    uniqueKeys: (a, b) => isScalar(a) && isScalar(b) && propertyName(a) === propertyName(b),
-  });
+  const doc = parseDocument(text, { ...YAML_KEYS, lineCounter, intAsBigInt: true });
   if (doc.errors.length > 0) throw doc.errors[0];
   for (const warning of doc.warnings) {
     if (warning.code === 'TAG_RESOLVE_FAILED') throw warning;
@@ -121,8 +116,8 @@ function parseYamlText(text: string, label: string, logger: Logger): unknown {
   return doc.toJS();
 }
 
-/** 标量键读成对象后的属性名，与 yaml 的 toJS() 同一规则：null 是空串，别的取字符串形式 */
-const propertyName = (key: Scalar): string => (key.value === null ? '' : String(key.value));
+/** 映射的键怎么读，读文件的值与认上一份文本里的键序、注释（config-text.ts）同一份：照字面读成字符串 */
+export const YAML_KEYS = { stringKeys: true } as const;
 
 /**
  * 写出一个值之前过的一道，与 {@link parseYamlText} 的整数规则成对：超出安全整数范围的整数换成 BigInt，yaml 逐位写全。
@@ -131,16 +126,13 @@ const propertyName = (key: Scalar): string => (key.value === null ? '' : String(
 export const exactInteger = (value: unknown): unknown =>
   typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(value) : value;
 
-/**
- * 节点在文档里的键路径，写法同配置的拷贝报错：键用点接，下标写成 [i]。节点是映射的键时点名它所在的映射，不带键本身
- */
+/** 一个值在文档里的键路径，写法同配置的拷贝报错：键用点接，下标写成 [i] */
 function keyPath(ancestors: readonly unknown[], node: unknown): string {
   let path = '';
   ancestors.forEach((parent, i) => {
     const child = ancestors[i + 1] ?? node;
     if (isSeq(parent)) path += `[${parent.items.indexOf(child)}]`;
-    else if (isPair(parent) && child === parent.value)
-      path += `${path ? '.' : ''}${String(isScalar(parent.key) ? parent.key.value : parent.key)}`;
+    else if (isPair(parent)) path += `${path ? '.' : ''}${(parent.key as Scalar<string>).value}`;
   });
   return path;
 }

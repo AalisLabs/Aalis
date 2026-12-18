@@ -107,17 +107,22 @@ describe('createFsSecretsProvider', () => {
     expect(warns).toEqual(['密钥文件有可疑写法：BAD_DIRECTIVE（第 1 行第 1 列）']);
   });
 
-  it('以集合作键（`[sk-…]: x`）：toJS 的告警同样不经 process.emitWarning 把键的原文打到 stderr', () => {
+  it('以集合作键（`[sk-…]: x`）：不收这份文件，报错只给错误码与行列，键的原文不进报错、也不经 process.emitWarning 打到 stderr', () => {
     const emitted: unknown[] = [];
     const original = process.emitWarning;
     process.emitWarning = ((warning: unknown) => void emitted.push(warning)) as typeof process.emitWarning;
+    let thrown: Error | undefined;
     try {
       writeFileSync(file, '[sk-LEAK-PLACEHOLDER]: x\n');
       createFsSecretsProvider(file, secretsLogger);
+    } catch (e) {
+      thrown = e as Error;
     } finally {
       process.emitWarning = original;
     }
     expect(emitted).toEqual([]);
+    expect(thrown?.message).toMatch(/: NON_STRING_KEY \(line 1, column 1\)$/);
+    expect(thrown?.message).not.toContain('LEAK');
   });
 
   it('文件不存在：按空映射，不告警；第一次保存时建出，权限 0600', () => {
