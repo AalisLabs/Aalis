@@ -29,7 +29,8 @@ import { describeDangling } from './secrets.js';
 /**
  * 后缀实例由配置段定义：在册而文档里没有它的段，就是等着卸载的（文件里删了它，卸载还没完成、或被停机拒绝），不是缺配置的。
  * 只有卸载碰它：同步会把默认值当成它的新配置段写回文件，重载会让它带着默认值重新激活。各轮热重载不排队，
- * 判断一律按当前文档现取
+ * 判断一律按当前文档现取。还没登记的后缀实例同此：同步按开头取的键逐个做，前一个实例同步时记的日志，订阅方可以在回调里
+ * 经 host-config 删掉后面某一段，轮到它时段已不在，不同步
  */
 export function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
   return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(store.get('plugins'), instanceId);
@@ -75,6 +76,7 @@ export function syncPluginDefaults(
   const sectionIn = (doc: Readonly<ConfigDocument>, id: string) =>
     Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
   const sync = (definition: PluginDefinition, id: string): void => {
+    if (awaitsUnload(store, id)) return;
     if (syncPluginConfig(app, store, definition, id, round, opts, sectionIn(secretBase, id))) changed.push(id);
     const same =
       sameConfigValue(sectionIn(previous, id), sectionIn(store.getAll(), id)) &&
@@ -83,8 +85,7 @@ export function syncPluginDefaults(
   };
   for (const status of app.plugins.getStatus()) {
     const entry = app.plugins.getPlugin(status.instanceId);
-    if (!entry || awaitsUnload(store, status.instanceId)) continue;
-    sync(entry.definition, status.instanceId);
+    if (entry) sync(entry.definition, status.instanceId);
   }
   for (const id of Object.keys(store.get('plugins'))) {
     if (app.plugins.getPlugin(id)) continue;
@@ -112,6 +113,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
       let changed = false;
       const round: SyncRound = { moved: [], written: new Map() };
       const sync = (definition: PluginDefinition, id: string): void => {
+        if (awaitsUnload(store, id)) return;
         const synced = syncPluginConfig(app, store, definition, id, round, opts);
         warnConfigProblems(app, store, definition, id);
         if (!synced) return;

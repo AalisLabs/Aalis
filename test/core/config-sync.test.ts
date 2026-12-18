@@ -396,6 +396,45 @@ describe('syncPluginDefaults 政策', () => {
   });
 });
 
+describe('同步途中配置段被删掉的后缀实例：轮到它时不补回', () => {
+  const m = definePlugin({
+    name: 'm',
+    reusable: true,
+    configSchema: { k: { type: 'number', label: 'K', default: 0 } },
+    apply() {},
+  });
+
+  /** 文档里有 m:a（带一个 schema 外的字段）与 m:b 两段。日志的订阅方收到 m:a 裁掉字段的告警时经 host-config 删掉 m:b 的段 */
+  function setup() {
+    const box: { host?: HostConfig } = {};
+    const logger: Logger = {
+      ...silentLogger(),
+      warn: message => {
+        if (message.includes('m:a 裁掉')) box.host?.removePluginConfig('m:b');
+      },
+      child: () => logger,
+    };
+    const { app, store } = hostedApp({ plugins: { m: { k: 1 }, 'm:a': { k: 1, junk: true }, 'm:b': {} } }, { logger });
+    box.host = app.bind({ hostConfig }).hostConfig.use;
+    return { app, store };
+  }
+
+  it('热重载的同步', async () => {
+    const { app, store } = setup();
+    await registerFromDoc(app, store, m);
+    syncPluginDefaults(app, store, BLANK, BLANK);
+    expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 1 } });
+    await app.stop();
+  });
+
+  it('登记前的同步', async () => {
+    const { app, store } = setup();
+    withPluginConfigSync(app, store).prepare([m]);
+    expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 1 } });
+    await app.stop();
+  });
+});
+
 describe('配置热重载编排（watch → 同政策裁剪 → reload）', () => {
   it('等着卸载的后缀实例（配置段已删、卸载还没关完）：reloadFromDocument 不重载，也不记「正在重新加载」', async () => {
     const lines: string[] = [];
