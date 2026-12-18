@@ -405,7 +405,7 @@ export const CORE_CONFIG_SCHEMA: ConfigSchema = {
 
 /**
  * 宿主配置里只在启动时读、改了要重启才生效的核心键：WebUI 设置页据此标「重启后生效」。
- * runtime 改了哪些键只在启动时读，同步改这一份
+ * 宿主的装配（`@aalis/core` 的 createHost）改了哪些键只在启动时读，同步改这一份
  */
 export const CORE_RESTART_KEYS: readonly string[] = ['logLevel'];
 
