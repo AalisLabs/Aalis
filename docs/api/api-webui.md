@@ -832,8 +832,8 @@ interface PageActionRequest {
 ```ts
 interface MarketplacePackage {
   name: string;
-  displayName?: string; // package.json 顶层的 displayName（非空字符串才认）：已装的取本地这份，没装的取安装源上的最新版；界面有它时写它，没有时写包名
-  version: string; // 安装源上的最新版，查不到为空串；不是本地已装的版本
+  displayName?: string; // package.json 顶层的 displayName（非空字符串才认）：已装的取本地这份，没装的取 version 那一版；界面有它时写它，没有时写包名
+  version: string; // 安装源上按所选渠道选出的那一版（默认档是 latest 标签指的那一版，可能带预发布号），查不到为空串；不是本地已装的版本
   description: string;
   author?: string;
   installed: boolean;
@@ -843,7 +843,7 @@ interface MarketplacePackage {
   updatable: boolean; // 能否经市场更新，界面直接用它，不自己比版本
   official: boolean; // @aalis/ 下的包
   category: 'plugin' | 'api' | 'schema' | 'interface' | 'util';
-  provides: string[]; // 声明提供的服务（aalis.service.provides）：已装的取本地这份，没装的取安装源上的最新版
+  provides: string[]; // 声明提供的服务（aalis.service.provides）：已装的取本地这份，没装的取 version 那一版
   keywords?: string[];
   downloads?: number; // 月下载量
   updated?: string; // ISO 时间
@@ -860,7 +860,7 @@ interface SystemComponent {
   origin: DepOrigin; // 从 updatable 推不出来源，所以另给
   description?: string;
   kind: 'core' | 'runtime' | 'api' | 'schema' | 'util';
-  updatable: boolean; // 根 dependencies 里以 semver 范围声明、且最新版严格新于本地
+  updatable: boolean; // 根 dependencies 里以 semver 范围声明、且 latest 严格新于本地
 }
 interface DependencyGraphResponse {
   upstream: DependencyNode; // 它依赖谁

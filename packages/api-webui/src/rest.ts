@@ -355,11 +355,11 @@ export type PackageCategory = 'plugin' | 'api' | 'schema' | 'interface' | 'util'
 export interface MarketplacePackage {
   name: string;
   /**
-   * 显示名（package.json 顶层的 `displayName`），界面有它时写它、没有时写包名：已装的取本地这份，没装的取安装源上的最新版；
+   * 显示名（package.json 顶层的 `displayName`），界面有它时写它、没有时写包名：已装的取本地这份，没装的取 version 那一版；
    * 都没写或不是非空字符串时没有。只是一个字符串，不随读者的语言换
    */
   displayName?: string;
-  /** 安装源上的最新版，查不到为空串；不是本地已装的版本 */
+  /** 安装源上按所选渠道选出的那一版（默认档是 latest 标签指的那一版，可能带预发布号），查不到为空串；不是本地已装的版本 */
   version: string;
   description: string;
   author?: string;
@@ -370,14 +370,14 @@ export interface MarketplacePackage {
   request?: string;
   /** 本地这份从哪来，未装时没有 */
   origin?: DepOrigin;
-  /** 此刻能否经市场更新：来源是 registry，且安装源上的最新版严格新于本地。界面直接用它，不自己比版本 */
+  /** 此刻能否经市场更新：来源是 registry，且 version 严格新于本地。界面直接用它，不自己比版本 */
   updatable: boolean;
   /** `@aalis/` 下的包 */
   official: boolean;
   category: PackageCategory;
   /**
    * 声明提供的服务（package.json 的 `aalis.service.provides`），市场按服务搜靠它：已装的取本地这份（与本地版本对得上），
-   * 没装的取安装源上的最新版；都查不到或没声明时为空
+   * 没装的取 version 那一版；都查不到或没声明时为空
    */
   provides: string[];
   /** 关键词，去掉了类型词 */
@@ -428,7 +428,7 @@ export interface SystemComponent {
   origin: DepOrigin;
   description?: string;
   kind: 'core' | 'runtime' | 'api' | 'schema' | 'util';
-  /** 根 dependencies 里以 semver 范围声明、且最新版严格新于本地 */
+  /** 根 dependencies 里以 semver 范围声明、且 latest 严格新于本地 */
   updatable: boolean;
 }
 

@@ -103,11 +103,8 @@ export function VersionDialog({
           (row): row is VersionRow =>
             isRecord(row) &&
             typeof row.version === 'string' &&
-            (row.channel === 'stable' ||
-              row.channel === 'rc' ||
-              row.channel === 'beta' ||
-              row.channel === 'alpha' ||
-              row.channel === 'other') &&
+            typeof row.channel === 'string' &&
+            Object.hasOwn(MATURITY, row.channel) &&
             typeof row.upgradable === 'boolean',
         );
         setVersions(rows);

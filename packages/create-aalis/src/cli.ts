@@ -7,6 +7,7 @@
 //   npm create aalis@latest my-bot -- --yes       → 非交互：上面几问全取默认
 //   npm create aalis@latest my-bot -- --tier minimal --no-install
 //   npm create aalis@latest my-bot -- --yes --lang zh-CN,en → 指定 Aalis 的语言列表（安装界面也按它显示）
+//   npm create aalis@latest my-bot -- --yes --channel beta → 各包装 beta、rc 与正式版里最新的（不给时装各包 latest 标签上的）
 //
 // 产出一个独立项目目录：package.json（依赖 @aalis/core + @aalis/runtime + 所选插件）、
 // index.mjs（一行 start 启动）、数据目录 data/（aalis.config.yaml 与 secrets.yaml）、README、.gitignore，装了 WebUI 服务的

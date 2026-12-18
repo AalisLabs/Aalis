@@ -333,12 +333,12 @@ interface LatestManifest {
 
 /**
  * npm search 响应 → 市场卡片列表（标注已装 + 官方 + 富信息）；按搜索词过滤由调用方在这之前做。
- * 显示名与提供的服务：已装的取本地这份（与卡片上的本地版本对得上），没装的取安装源上的最新版。纯函数，便于单测。
+ * 显示名与提供的服务：已装的取本地这份（与卡片上的本地版本对得上），没装的取安装源上按渠道选出的那一版。纯函数，便于单测。
  */
 export function toMarketplacePackages(
   data: NpmSearchResponse,
   installed: Set<string>,
-  /** 安装源上的最新版清单；查不到返回 undefined，卡片的 version 为空串、不可更新。 */
+  /** 安装源上按渠道选出的那一版的清单；查不到返回 undefined，卡片的 version 为空串、不可更新。 */
   latestOf: (name: string) => LatestManifest | undefined,
   /** 本地实况查询；没装的返回 undefined，卡片没有 resolved。 */
   localOf: (name: string) => LocalPkgInfo | undefined,

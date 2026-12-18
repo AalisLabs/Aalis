@@ -795,7 +795,7 @@
 - @aalis/plugin-custom-tools 从管理页或工具提升时先等新登记的项目读完，再查重。同级有因重名未登记的定义时，插件拒绝提升，保留原文件夹。
 - @aalis/plugin-trigger-laya 熔断期间收到迟到的 422 或 413 时继续使用后备判定，收到成功的判定时立即解除熔断。
 
-- @aalis/plugin-webui-server 的市场只按首个预发布标记归渠道。依赖图的已装标记也认上层 `node_modules` 里的包，包括社区包。
+- @aalis/plugin-webui-server：依赖图的已装标记也认上层 `node_modules` 里的包，包括社区包。
 - @aalis/plugin-webui-server 对等待卸载的后缀实例再次收到删除请求时回 409。删除被拒写时，服务端保留实例配置和停用标记。
 - @aalis/plugin-webui-server 在 `/` 和 `/index.html` 都写入页面语言、界面语言块与应用显示名。服务停用时等待已排队的布局写入结束，重载后保留已保存的布局操作。
 

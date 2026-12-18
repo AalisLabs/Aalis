@@ -375,6 +375,38 @@ it('详情版本下拉里每一版的成熟度按界面语言写，不写原样�
   }
 });
 
+it('版本表里成熟度不是那五种的行不列出', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    const version = new URLSearchParams(path.split('?')[1]).get('version');
+    return Response.json(
+      version
+        ? { version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} }
+        : {
+            versions: [
+              { version: '1.0.0', channel: 'stable', upgradable: true },
+              { version: '1.1.0-nightly.1', channel: 'nightly', upgradable: true },
+              { version: '1.1.0-x.1', channel: 'toString', upgradable: true },
+              { version: '1.1.0-y.1', channel: 1, upgradable: true },
+            ],
+          },
+    );
+  });
+  const { unmount } = render(
+    <VersionDialog
+      pkg={pkg('first')}
+      channel="prerelease"
+      busy={false}
+      canChoose
+      onClose={() => {}}
+      onChoose={() => {}}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('combobox'));
+  const options = screen.getAllByRole('option').map(option => option.textContent);
+  unmount();
+  expect(options).toEqual(['1.0.0，正式版']);
+});
+
 it('版本对话框的档变了时，按新的档重取版本表', async () => {
   const fetched: string[] = [];
   vi.stubGlobal('fetch', async (path: string) => {

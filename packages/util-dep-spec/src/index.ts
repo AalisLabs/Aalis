@@ -1,10 +1,10 @@
 // ════════════════════════════════════════════════════════════
-// npm 依赖声明的来源分档 + semver 版本序比较
+// npm 依赖声明的来源分档 + semver 版本序比较 + 版本号的成熟度
 //
-// 抽到 util 是因为**同一语义有三个消费方**，各写各的必然互不一致：
+// 抽到 util 是因为**同一语义有几个消费方**，各写各的必然互不一致：
 //   - plugin-package-manager —— 更新闸，判 `user/repo` 不可更新
-//   - plugin-webui-server —— 卡片来源，判 `user/repo` 是 registry
-//   - plugin-webui-client —— 勾选框，跟着服务端的来源分档走
+//   - plugin-webui-server —— 卡片来源，判 `user/repo` 是 registry；市场按渠道选版本（网页端只用它下发的结果）
+//   - create-aalis —— 按渠道选写进新项目的版本
 // 分岔的实测后果：fork 后钉分支的依赖（`"@aalis/plugin-foo": "acme/aalis-plugin-foo"`）在前端
 // 出「可更新」勾选框，提交后被服务端闸整批否决，且理由「不在根依赖中」是错的——它就在根依赖里。
 //
