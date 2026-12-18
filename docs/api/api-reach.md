@@ -73,7 +73,8 @@ interface ReachInput {
   network: NetworkSetting;
   home: string;                         // 主目录：场所的文件夹
   extraRoots: readonly string[];        // 会话所在场所的附加可写目录
-  gitDirs: readonly string[];           // 主目录与附加目录所在仓库的 git 目录（common dir）
+  gitDirs: readonly string[];           // 主目录与附加目录所在仓库的 git 目录（common dir），认得出的
+  guardOnlyGitDirs: readonly string[];  // 只按它补上拦、不因它算可写的 git 目录：往上找到的，不论认不认得出；往上找到的 .git 文件与途经的链接也放这里
   sessionTmp: string;                   // 本会话临时区
   proxy: CommandProxy;                  // 沙箱里的命令联网经的公网代理
   sharedReadRoots: readonly string[];   // 插件登记的只读根：读限在围栏内的档位可读，不可写
@@ -100,7 +101,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读只放的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`：读限在围栏内的档位必有，读只放这些根；别的档位没有）；不另申请时联不联网 `network`（命令与交联网判定的工具）（`traits` 里有 `network` 时按设置，设置取 `tier` 时照 `traits`；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
-**这份触及的受保护清单**：`LocalReach.lists` 由输入的两张清单得来。读写都要批的一张，输入的各条都添上本会话临时区作例外。只有写要批的一张，输入的各条按原来的次序在前，其中写着 `GIT_DIR_LANDING` 的添上 `gitDirs` 里的各个 git 目录作例外（这些目录由下面另补的各条管）；输入的各条之后按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面写了就会被执行或读作配置的地方（`GIT_DIR_LANDING`，见下文「两张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 也算（按名字写的），`.git` 与这些 git 目录里的除外。
+**这份触及的受保护清单**：`LocalReach.lists` 由输入的两张清单得来。读写都要批的一张，输入的各条都添上本会话临时区作例外。只有写要批的一张，输入的各条按原来的次序在前，其中写着 `GIT_DIR_LANDING` 的添上 `gitDirs` 里的各个 git 目录作例外（这些目录由下面另补的各条管）；输入的各条之后按 `gitDirs` 与 `guardOnlyGitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面写了就会被执行或读作配置的地方（`GIT_DIR_LANDING`，见下文「两张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 也算（按名字写的），`.git` 与 `gitDirs` 里的除外。`guardOnlyGitDirs` 里的只补这些、不因它算可写（两边都有的照 `gitDirs` 可写）：沙箱里的命令改得动 git 目录里的东西，认不认得出随它变，拦不跟着变；放在这里的 `.git` 文件与链接，补上的那条管的是它本身。
 
 **要判的目标**：
 
@@ -167,7 +168,7 @@ function ancestorsOf(path: string): string[]; // 各级上级，由近到远；�
 
 **读写都要批的**（`guardReadWrite`）：命令在沙箱里跑的档位读写它都要问，本会话临时区除外（`resolveReach` 把它列为这些规则的例外）；沙箱里的命令读不到内容、列不出、写不了，只看得到属性（有没有、大小、时间）。项目里的 `.env` 在围栏里也一样。
 
-**只有写要批的**（`guardWrite`）：存下就会被自动执行或生效的地方。命令在沙箱里跑的档位写它要问，沙箱里的命令写不了。`GIT_DIR_LANDING` 是 git 目录里的这类地方：钩子、配置、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身；`resolveReach` 按会话的 git 目录补规则时用它，提供者给 `.git` 的条目时也可以用。会话的 git 目录各由自己的那一条管，写着 `GIT_DIR_LANDING` 的别的规则让开它：子模块的 git 目录在上层仓库的 `modules/**` 里，照上层的规则是整棵拦，命令在子模块里提交不了。
+**只有写要批的**（`guardWrite`）：存下就会被自动执行或生效的地方。命令在沙箱里跑的档位写它要问，沙箱里的命令写不了。`GIT_DIR_LANDING` 是 git 目录里的这类地方：钩子、配置、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身；`resolveReach` 按会话的 git 目录补规则时用它，提供者给 `.git` 的条目时也可以用。`gitDirs` 里的 git 目录各由自己的那一条管，写着 `GIT_DIR_LANDING` 的别的规则让开它：子模块的 git 目录在上层仓库的 `modules/**` 里，照上层的规则是整棵拦，命令在子模块里提交不了。
 
 ## 沙箱策略
 

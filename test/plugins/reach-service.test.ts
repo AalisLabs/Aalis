@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
+  lchmodSync,
   mkdirSync,
+  openSync,
   renameSync,
   rmSync,
   statSync,
@@ -24,7 +28,8 @@ import {
 import type { SessionInfo } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
-import { realRootsOf } from '../../packages/plugin-reach/src/host-dirs.js';
+import { guardField } from '../../packages/plugin-reach/src/guards.js';
+import { DATA_VOLUME, linksOn, realRootsOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/session-tmp.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
@@ -42,6 +47,7 @@ import {
   startReach,
 } from '../fixtures/reach-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及服务：按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛）。主目录是场所的文件夹（按会话管理里的场所现算，不建），
@@ -89,6 +95,8 @@ const GUARD_WRITE = '改要批的位置';
 const GUARD_READ_WRITE = '读写都要批的位置';
 const write = (path: string): ReachRequest => ({ effect: 'write', path });
 const read = (path: string): ReachRequest => ({ effect: 'read', path });
+/** 整个换掉 path（改名、删除、移走） */
+const replace = (path: string): ReachRequest => ({ effect: 'write', path, whole: true });
 
 /** require 的结果写成短码：allow，或拒绝时回给模型的话 */
 async function verdict(cred: ReachCredential, request: ReachRequest): Promise<string> {
@@ -588,7 +596,7 @@ describe('主目录、附加目录与档位', () => {
     expect(await beside.allows('write', join(docs, 'a.md')), '另一个会话：场所的附加目录').toBe(true);
   });
 
-  it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、钩子与配置要问，仓库的其他 worktree 不可写', async () => {
+  it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、钩子与配置要问，它的子模块的 git 目录（管理目录的 modules/ 下）与主工作树的一样要问，仓库的其他 worktree 不可写', async () => {
     const { sm, svc } = await start();
     const main = join(dirs.base, 'code', 'main');
     const wt = join(dirs.base, 'code', 'main-wt-a');
@@ -598,6 +606,9 @@ describe('主目录、附加目录与档位', () => {
     expect(await cred.allows('write', join(common, 'objects', 'ab', 'cd'))).toBe(true);
     expect(await cred.allows('write', join(common, 'worktrees', 'a', 'index'))).toBe(true);
     expect(await verdict(cred, write(join(common, 'hooks', 'pre-commit')))).toContain(GUARD_WRITE);
+    expect(await verdict(cred, write(join(common, 'worktrees', 'a', 'modules', 's', 'objects', 'ab')))).toContain(
+      GUARD_WRITE,
+    );
     expect(await cred.allows('write', join(main, 'src', 'a.ts')), '仓库的其他 worktree').toBe(false);
     expect(await verdict(cred, write(join(main, 'src', 'a.ts')))).toContain('可写范围');
   });
@@ -710,28 +721,346 @@ describe('主目录、附加目录与档位', () => {
     expect(await cred.allows('write', join(common, 'objects', 'ab'))).toBe(true);
   });
 
-  it('上级里的 .git 是没有 HEAD 与 objects 的目录：不算，也不再往上找外层仓库', async () => {
-    const { sm, svc } = await start();
+  /** 触及的配置：只有写要批的路径去掉「git 仓库的钩子与配置」，管 .git 的只剩按仓库补上的拦 */
+  const withoutGitCategory = () => ({
+    reach: {
+      guardWrite: (guardField('guardWrite', process.platform).default as string[]).filter(name => name !== '@git'),
+    },
+  });
+
+  /** git 目录本身与它里面的钩子、配置：判定要问，沙箱里写不了 */
+  async function expectGitGuarded(cred: ReachCredential, git: string) {
+    const { writeDeny } = cred.sandboxPolicy();
+    for (const at of [git, join(git, 'hooks', 'pre-commit'), join(git, 'config')]) {
+      expect(await verdict(cred, write(at)), at).toContain(GUARD_WRITE);
+      expect(
+        writeDeny.some(rule => matchesRule(rule, at, process.platform)),
+        `沙箱：${at}`,
+      ).toBe(true);
+    }
+  }
+
+  /** .git 文件：改写它、整个换掉它或装着它的工作树都要问，沙箱里写不了，也不是沙箱的可写根 */
+  async function expectDotGitFileGuarded(cred: ReachCredential, dotGit: string) {
+    const { write: writable, writeDeny } = cred.sandboxPolicy();
+    expect(writable, '沙箱的可写根').not.toContain(dotGit);
+    for (const request of [write(dotGit), replace(dotGit), replace(dirname(dotGit))])
+      expect(await verdict(cred, request), JSON.stringify(request)).toContain(GUARD_WRITE);
+    for (const at of [dotGit, dirname(dotGit)])
+      expect(
+        writeDeny.some(rule => matchesRule(rule, at, process.platform)),
+        `沙箱：${at}`,
+      ).toBe(true);
+  }
+
+  /** 这些链接（或文件）整个换掉都要问，沙箱里换不掉 */
+  async function expectLinksHeld(cred: ReachCredential, links: readonly string[], label = '') {
+    const { writeDeny } = cred.sandboxPolicy();
+    for (const at of links) {
+      expect(await verdict(cred, replace(at)), `${label} 换掉 ${at}`).toContain(GUARD_WRITE);
+      expect(
+        writeDeny.some(rule => matchesRule(rule, at, process.platform)),
+        `${label} 沙箱：${at}`,
+      ).toBe(true);
+    }
+  }
+
+  /** git 目录里的一项挪开、原处换成指过去的链接（git 照常用，触及认不出） */
+  const relink = (git: string, entry: string) => {
+    renameSync(join(git, entry), join(git, `${entry}.moved`));
+    symlinkSync(`${entry}.moved`, join(git, entry));
+  };
+
+  it('上级里的 .git 是没有 HEAD 与 objects 的目录：不算可写，也不再往上找外层仓库；它本身、钩子与配置照样按它拦（去掉「git 仓库的钩子与配置」也一样）', async () => {
+    const { sm, svc } = await start(withoutGitCategory());
     const outer = gitRepo(join(dirs.base, 'code'));
     const plain = dir(join(dirs.base, 'code', 'q', '.git'));
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, dir(join(dirs.base, 'code', 'q', 'p')))));
     expect(await cred.allows('write', join(plain, 'x')), '不像 git 目录的 .git').toBe(false);
+    expect(cred.sandboxPolicy().write, '沙箱的可写根').not.toContain(plain);
     expect(await cred.allows('write', join(outer, 'objects', 'ab')), '外层仓库').toBe(false);
+    await expectGitGuarded(cred, plain);
   });
 
-  it('.git 指向的地方不像 git 目录时不算仓库的 git 目录', async () => {
+  it('去掉「git 仓库的钩子与配置」：.git 目录里的 objects 或 HEAD 被换成链接、认不出是 git 目录之后，它本身、钩子与配置照样要问，沙箱里写不了', async () => {
+    const { sm, svc } = await start(withoutGitCategory());
+    for (const entry of ['objects', 'HEAD']) {
+      const proj = join(dirs.base, 'code', entry);
+      const git = gitRepo(proj);
+      relink(git, entry);
+      await expectGitGuarded(await svc.forCall(ownerTurn(await projectSession(sm, proj))), git);
+    }
+  });
+
+  /**
+   * 裸仓库 repos-<name>/proj.git 加照 git worktree add 的写法放的 worktree wt-<name>；项目登记在 worktree，装着裸仓库的
+   * repos-<name> 经 addDir 加成附加目录：裸仓库经 worktree 的 .git 文件认出，又因附加目录可写
+   */
+  async function bareWithWorktree({ sm, svc }: Awaited<ReturnType<typeof start>>, name: string) {
+    const repos = dir(join(dirs.base, 'code', `repos-${name}`));
+    const common = join(repos, 'proj.git');
+    const wt = dir(join(dirs.base, 'code', `wt-${name}`));
+    const admin = dir(join(common, 'worktrees', 'w'));
+    mkdirSync(join(common, 'objects'));
+    writeFileSync(join(common, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(join(admin, 'commondir'), '../..\n');
+    writeFileSync(join(admin, 'gitdir'), `${join(wt, '.git')}\n`);
+    writeFileSync(join(wt, '.git'), `gitdir: ${admin}\n`);
+    const id = await projectSession(sm, wt);
+    expect(await svc.addDir(sm.placeOf(id), repos)).toEqual({ path: repos });
+    return { common, admin, dotGit: join(wt, '.git'), forCall: () => svc.forCall(ownerTurn(id)) };
+  }
+
+  for (const [label, opts] of [
+    ['默认配置', {}],
+    ['去掉「git 仓库的钩子与配置」', withoutGitCategory()],
+  ] as const) {
+    it(`附加目录里的裸仓库经 worktree 的 .git 文件认出（${label}）：objects 或 HEAD 换成链接、改了回指之后，裸仓库本身、钩子与配置照样要问，沙箱里写不了；worktree 的 .git 文件改不了`, async () => {
+      const started = await start(opts);
+      const changes: Record<string, (layout: Awaited<ReturnType<typeof bareWithWorktree>>) => void> = {
+        objects: ({ common }) => relink(common, 'objects'),
+        HEAD: ({ common }) => relink(common, 'HEAD'),
+        gitdir: ({ admin }) => writeFileSync(join(admin, 'gitdir'), `${join(dirs.base, 'elsewhere', '.git')}\n`),
+      };
+      for (const [name, change] of Object.entries(changes)) {
+        const layout = await bareWithWorktree(started, name);
+        const before = await layout.forCall();
+        expect(await before.allows('write', join(layout.common, 'objects', 'ab')), `${name}：认得出时可写`).toBe(true);
+        change(layout);
+        const after = await layout.forCall();
+        await expectGitGuarded(after, layout.common);
+        await expectDotGitFileGuarded(after, layout.dotGit);
+      }
+    });
+
+    it(`项目根里放裸仓库 .bare 与写着 gitdir: ./.bare 的 .git 文件（${label}）：.bare 本身、钩子与配置要问，沙箱里写不了；.git 文件改不了`, async () => {
+      const { sm, svc } = await start(opts);
+      const root = dir(join(dirs.base, 'code', 'proj'));
+      const bare = join(root, '.bare');
+      mkdirSync(join(bare, 'objects'), { recursive: true });
+      writeFileSync(join(bare, 'HEAD'), 'ref: refs/heads/main\n');
+      writeFileSync(join(bare, 'config'), '[core]\n\tbare = true\n');
+      writeFileSync(join(root, '.git'), 'gitdir: ./.bare\n');
+      const cred = await svc.forCall(ownerTurn(await projectSession(sm, root)));
+      await expectGitGuarded(cred, bare);
+      await expectDotGitFileGuarded(cred, join(root, '.git'));
+    });
+
+    it(`管理目录手摆在共用目录的 worktrees/ 以外（${label}）：它本身与它里面的 commondir 改不了，共用目录本身、钩子与配置照样要问；gitdir 经过链接写的也一样`, async () => {
+      const { sm, svc } = await start(opts);
+      for (const viaLink of [false, true]) {
+        const repos = dir(join(dirs.base, 'code', `repos-${viaLink}`));
+        const common = join(repos, 'proj.git');
+        const admin = dir(join(repos, 'admins', 'w'));
+        const wt = dir(join(dirs.base, 'code', `wt-${viaLink}`));
+        mkdirSync(join(common, 'objects'), { recursive: true });
+        writeFileSync(join(common, 'HEAD'), 'ref: refs/heads/main\n');
+        writeFileSync(join(admin, 'commondir'), `${common}\n`);
+        writeFileSync(join(admin, 'gitdir'), `${join(wt, '.git')}\n`);
+        const link = join(repos, 'alias');
+        if (viaLink) symlinkSync(admin, link);
+        writeFileSync(join(wt, '.git'), `gitdir: ${viaLink ? link : admin}\n`);
+        const id = await projectSession(sm, wt);
+        expect(await svc.addDir(sm.placeOf(id), repos)).toEqual({ path: repos });
+        const cred = await svc.forCall(ownerTurn(id));
+        await expectGitGuarded(cred, common);
+        const commondir = join(admin, 'commondir');
+        for (const request of [write(commondir), replace(commondir), replace(admin)])
+          expect(await verdict(cred, request), `${viaLink}：${JSON.stringify(request)}`).toContain(GUARD_WRITE);
+        expect(
+          cred.sandboxPolicy().writeDeny.some(rule => matchesRule(rule, commondir, process.platform)),
+          `${viaLink}：沙箱`,
+        ).toBe(true);
+      }
+    });
+
+    it(`gitdir 或 commondir 手写成经过两跳符号链接的绝对路径（${label}）：按真实路径补上拦，共用目录本身、钩子与配置要问，沙箱里写不了；途经的每个链接都改不了指向；相对的 commondir 接在管理目录的真实路径后面`, async () => {
+      const started = await start(opts);
+      /** 经附加目录里的链接 link（link -> hop -> 交回的地方）改写一处 */
+      const rewrites: Record<string, (layout: Awaited<ReturnType<typeof bareWithWorktree>>, link: string) => string> = {
+        gitdir: ({ common, dotGit }, link) => {
+          writeFileSync(dotGit, `gitdir: ${join(link, 'worktrees', 'w')}\n`);
+          return common;
+        },
+        'gitdir-admin': ({ admin, dotGit }, link) => {
+          writeFileSync(dotGit, `gitdir: ${link}\n`);
+          return admin;
+        },
+        commondir: ({ common, admin }, link) => {
+          writeFileSync(join(admin, 'commondir'), `${link}\n`);
+          return common;
+        },
+      };
+      for (const [name, rewrite] of Object.entries(rewrites)) {
+        const layout = await bareWithWorktree(started, name);
+        const link = join(dirname(layout.common), 'alias');
+        const hop = join(dirname(layout.common), 'hop');
+        symlinkSync(rewrite(layout, link), hop);
+        symlinkSync('hop', link);
+        const cred = await layout.forCall();
+        await expectGitGuarded(cred, layout.common);
+        await expectLinksHeld(cred, [link, hop], name);
+      }
+    });
+
+    it(`gitdir 或 commondir 写成经过链接再 .. 的相对路径（${label}）：.. 按磁盘走（先跟链接再退一级，同 git），拦的是 git 用的那一处；途经的链接改不了指向`, async () => {
+      const started = await start(opts);
+      /** 改写成经过链接 lnk 再 .. 的写法，交回 lnk */
+      const rewrites: Record<string, (layout: Awaited<ReturnType<typeof bareWithWorktree>>) => string> = {
+        gitdir: ({ common, dotGit }) => {
+          const lnk = join(dirname(dotGit), 'lnk');
+          symlinkSync(dir(join(common, 'worktrees', 'zz')), lnk);
+          writeFileSync(dotGit, 'gitdir: lnk/../w\n');
+          return lnk;
+        },
+        commondir: ({ common, admin }) => {
+          const lnk = join(admin, 'lnk');
+          symlinkSync(join(common, 'objects'), lnk);
+          writeFileSync(join(admin, 'commondir'), 'lnk/..\n');
+          return lnk;
+        },
+      };
+      for (const [name, rewrite] of Object.entries(rewrites)) {
+        const layout = await bareWithWorktree(started, `dotdot-${name}`);
+        const lnk = rewrite(layout);
+        const cred = await layout.forCall();
+        await expectGitGuarded(cred, layout.common);
+        await expectLinksHeld(cred, [lnk], name);
+      }
+    });
+
+    it(`管理目录里的 commondir 本身是链接（${label}）：它、途经的链接与它指到的文件都改不了，共用目录本身、钩子与配置照样要问`, async () => {
+      const layout = await bareWithWorktree(await start(opts), 'pointer');
+      const repos = dirname(layout.common);
+      const file = join(repos, 'commondir-file');
+      writeFileSync(file, '../..\n');
+      symlinkSync('commondir-file', join(repos, 'commondir-hop'));
+      rmSync(join(layout.admin, 'commondir'));
+      symlinkSync(join(repos, 'commondir-hop'), join(layout.admin, 'commondir'));
+      const cred = await layout.forCall();
+      await expectGitGuarded(cred, layout.common);
+      await expectLinksHeld(cred, [join(layout.admin, 'commondir'), join(repos, 'commondir-hop')]);
+      for (const request of [write(file), replace(file)])
+        expect(await verdict(cred, request), JSON.stringify(request)).toContain(GUARD_WRITE);
+      expect(cred.sandboxPolicy().writeDeny.some(rule => matchesRule(rule, file, process.platform))).toBe(true);
+    });
+
+    it(`项目根里的 .git 是符号链接（${label}）：经两跳指到附加目录里的裸仓库时，裸仓库本身、钩子与配置要问，沙箱里写不了；指到一个 .git 文件时照它往下拦，那个文件也改不了；.git 与途经的链接换不掉，都不是可写的根`, async () => {
+      const { sm, svc } = await start(opts);
+      const repos = dir(join(dirs.base, 'code', 'repos'));
+      const bare = join(repos, 'bare.git');
+      mkdirSync(join(bare, 'objects'), { recursive: true });
+      writeFileSync(join(bare, 'HEAD'), 'ref: refs/heads/main\n');
+      symlinkSync('bare.git', join(repos, 'bare-alias'));
+      const gitfile = join(repos, 'gitfile');
+      writeFileSync(gitfile, `gitdir: ${bare}\n`);
+      for (const [name, target] of [
+        ['dir', join(repos, 'bare-alias')],
+        ['file', gitfile],
+      ]) {
+        const proj = dir(join(dirs.base, 'code', `proj-${name}`));
+        symlinkSync(target, join(proj, '.git'));
+        const id = await projectSession(sm, proj);
+        expect(await svc.addDir(sm.placeOf(id), repos)).toEqual({ path: repos });
+        const cred = await svc.forCall(ownerTurn(id));
+        await expectGitGuarded(cred, bare);
+        await expectDotGitFileGuarded(cred, join(proj, '.git'));
+        expect(await verdict(cred, replace(target)), `${name}：换掉指到的那一项`).toContain(GUARD_WRITE);
+        expect(cred.sandboxPolicy().write, `${name}：沙箱的可写根`).not.toContain(bare);
+      }
+    });
+  }
+
+  it('worktree 共用的 git 目录在围栏外、objects 被换成链接（不像 git 目录）：回指核得上也不算可写，它本身、钩子与配置照样要问（去掉「git 仓库的钩子与配置」也一样）', async () => {
+    const { sm, svc } = await start(withoutGitCategory());
+    const wt = join(dirs.base, 'code', 'main-wt-a');
+    const common = gitRepo(join(dirs.base, 'code', 'main'), wt);
+    relink(common, 'objects');
+    const cred = await svc.forCall(ownerTurn(await projectSession(sm, wt)));
+    expect(await cred.allows('write', join(common, 'worktrees', 'a', 'index'))).toBe(false);
+    await expectGitGuarded(cred, common);
+  });
+
+  it('签发时读的 git 文件是命名管道（管理目录里的回指 gitdir 被换成命名管道）：签发按时返回，按读不到走：不算可写，拦照补', async () => {
     const { sm, svc } = await start();
-    const fake = join(dirs.user, '.aws');
-    const proj = join(dirs.base, 'code', 'proj');
-    mkdirSync(fake, { recursive: true });
-    mkdirSync(proj, { recursive: true });
-    writeFileSync(join(proj, '.git'), `gitdir: ${fake}\n`);
-    expect(
-      await (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).allows('write', join(fake, 'credentials')),
-    ).toBe(false);
+    const wt = join(dirs.base, 'code', 'main-wt-a');
+    const common = gitRepo(join(dirs.base, 'code', 'main'), wt);
+    const back = join(common, 'worktrees', 'a', 'gitdir');
+    rmSync(back);
+    execFileSync('/usr/bin/mkfifo', [back]);
+    try {
+      const cred = await within(svc.forCall(ownerTurn(await projectSession(sm, wt))), 2000);
+      expect(await cred.allows('write', join(common, 'objects', 'ab')), '回指读不到，认不出').toBe(false);
+      await expectGitGuarded(cred, common);
+    } finally {
+      // 挂住的读在等写入方：开一次写端放它走（没人等时打开报错，不管）
+      try {
+        closeSync(openSync(back, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {}
+    }
   });
 
-  it('.git 是符号链接时不算，也不往上找外层仓库；.git 文件读不到时按不在仓库里', async () => {
+  it('签发时读的 git 文件超过上限的按读不到：worktree 的 .git 文件过大时不算可写，.git 文件本身照样要问', async () => {
+    const { sm, svc } = await start();
+    const wt = join(dirs.base, 'code', 'main-wt-a');
+    const common = gitRepo(join(dirs.base, 'code', 'main'), wt);
+    const id = await projectSession(sm, wt);
+    expect(await (await svc.forCall(ownerTurn(id))).allows('write', join(common, 'objects', 'ab'))).toBe(true);
+    writeFileSync(join(wt, '.git'), `gitdir: ${join(common, 'worktrees', 'a')}\n${'\n'.repeat(64 * 1024)}`);
+    const cred = await svc.forCall(ownerTurn(id));
+    expect(await cred.allows('write', join(common, 'objects', 'ab'))).toBe(false);
+    await expectDotGitFileGuarded(cred, join(wt, '.git'));
+  });
+
+  it('gitdir 经过成环的链接：签发按时返回，环上的链接换不掉，.git 文件本身照样要问', async () => {
+    const { sm, svc } = await start();
+    const proj = dir(join(dirs.base, 'code', 'loop'));
+    symlinkSync('loop-b', join(proj, 'loop-a'));
+    symlinkSync('loop-a', join(proj, 'loop-b'));
+    writeFileSync(join(proj, '.git'), `gitdir: ${join(proj, 'loop-a', 'x')}\n`);
+    const cred = await within(svc.forCall(ownerTurn(await projectSession(sm, proj))), 2000);
+    await expectDotGitFileGuarded(cred, join(proj, '.git'));
+    await expectLinksHeld(cred, [join(proj, 'loop-a'), join(proj, 'loop-b')]);
+  });
+
+  it('.git 文件指向的地方不像 git 目录、写法不对或读不到时都不算可写；.git 文件本身照样要问，指得到的地方按它补上拦，取不到真实路径的按写法拦（去掉「git 仓库的钩子与配置」也一样）', async () => {
+    const { sm, svc } = await start(withoutGitCategory());
+    const fake = dir(join(dirs.user, '.aws'));
+    const loose = dir(join(dirs.base, 'loose'));
+    const project = async (name: string, content: string, unreadable = false) => {
+      const proj = dir(join(dirs.base, 'code', name));
+      writeFileSync(join(proj, '.git'), content);
+      if (unreadable) chmodSync(join(proj, '.git'), 0);
+      return { dotGit: join(proj, '.git'), cred: await svc.forCall(ownerTurn(await projectSession(sm, proj))) };
+    };
+    const aws = await project('aws', `gitdir: ${fake}\n`);
+    expect(await aws.cred.allows('write', join(fake, 'credentials'))).toBe(false);
+    const pointing = await project('pointing', `gitdir: ${loose}\n`);
+    expect(await pointing.cred.allows('write', join(loose, 'objects', 'ab')), '不像 git 目录的不算可写').toBe(false);
+    await expectGitGuarded(pointing.cred, loose);
+    for (const { dotGit, cred } of [
+      aws,
+      pointing,
+      await project('garbled', 'not a gitdir line\n'),
+      await project('locked', `gitdir: ${loose}\n`, true),
+    ])
+      await expectDotGitFileGuarded(cred, dotGit);
+    const shut = dir(join(dirs.base, 'shut'));
+    chmodSync(shut, 0);
+    try {
+      const behind = await project('behind', `gitdir: ${join(shut, 'admin')}\n`);
+      const hook = join(shut, 'admin', 'hooks', 'pre-commit');
+      expect(
+        behind.cred.sandboxPolicy().writeDeny.some(rule => matchesRule(rule, hook, process.platform)),
+        '取不到真实路径的按写法拦',
+      ).toBe(true);
+      await expectDotGitFileGuarded(behind.cred, behind.dotGit);
+    } finally {
+      chmodSync(shut, 0o700);
+    }
+  });
+
+  it('.git 是符号链接时不算，也不往上找外层仓库；.git 文件读不到时照常签发', async () => {
     const { sm, svc } = await start();
     const outer = join(dirs.base, 'code');
     const real = join(dirs.base, 'gitdirs', 'proj');
@@ -1369,5 +1698,49 @@ describe('命令的上限', () => {
       expect((await svc.forCall(ownerTurn(webui))).limits?.seconds, String(limitSeconds)).toBe(seconds);
       await app.stop();
     }
+  });
+});
+
+describe('逐级解析（linksOn）', () => {
+  it('途经的链接按先后记下，相对的指向接在链接所在的目录后面，.. 按磁盘走；不存在的那一段之后按字面接上', async () => {
+    const root = dir(join(dirs.base, 'walk'));
+    const deep = dir(join(root, 'real', 'deep'));
+    symlinkSync('real/deep', join(root, 'a'));
+    symlinkSync(join(root, 'a'), join(root, 'b'));
+    expect(await linksOn(`${root}/b/../deep/gone/../x`, process.platform)).toEqual({
+      real: join(deep, 'x'),
+      links: [join(root, 'b'), join(root, 'a')],
+    });
+    expect(await linksOn(join(root, 'real', 'deep'), process.platform)).toEqual({ real: deep, links: [] });
+  });
+
+  it('跟过的链接至多 32 个：正好 32 个的解析到底，再多一个按读不到，真实路径交回写法（.. 按字面消掉）', async () => {
+    const root = dir(join(dirs.base, 'chain'));
+    const target = dir(join(root, 'target'));
+    for (let i = 0; i < 33; i++) symlinkSync(i === 0 ? 'target' : `l${i - 1}`, join(root, `l${i}`));
+    expect((await linksOn(join(root, 'l31'), process.platform)).real).toBe(target);
+    const over = await linksOn(join(root, 'l32'), process.platform);
+    expect(over.real).toBe(join(root, 'l32'));
+    expect(over.links).toContain(join(root, 'l32'));
+    expect((await linksOn(`${root}/l32/../x`, process.platform)).real, '按写法时 .. 按字面消掉').toBe(join(root, 'x'));
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    '读不出指向的链接（macOS 上权限为 0 的链接，内核照样跟过去）：记下它，剩下的按字面接上，不抛错',
+    async () => {
+      const root = dir(join(dirs.base, 'shut-link'));
+      dir(join(root, 'target'));
+      symlinkSync('target', join(root, 'l'));
+      lchmodSync(join(root, 'l'), 0);
+      expect(await linksOn(join(root, 'l', 'x'), 'darwin')).toEqual({
+        real: join(root, 'l', 'x'),
+        links: [join(root, 'l')],
+      });
+    },
+  );
+
+  it.skipIf(process.platform !== 'darwin')('macOS 上数据卷里的写法按短的交回（同 canonicalPath）', async () => {
+    const real = dir(join(dirs.base, 'volume'));
+    expect((await linksOn(`${DATA_VOLUME}${real}`, 'darwin')).real).toBe(real);
   });
 });

@@ -329,7 +329,24 @@ describe('写：按档位', () => {
     );
   });
 
-  it('子模块：它的 git 目录在上层仓库 git 目录的 modules/ 里，按它自己的拦，别的子模块照旧整棵拦；上层仓库同时在场也一样', () => {
+  it('只按它补上拦的 git 目录（guardOnlyGitDirs）：它本身、钩子与配置照样拦，里面别的不算可写，隔离档不放读，沙箱的可写根里没有它', () => {
+    const input = { home: '/u/code/proj-wt', guardOnlyGitDirs: ['/u/code/proj.git'] };
+    expectRows(
+      [
+        ['钩子', write('/u/code/proj.git/hooks/pre-commit'), NONE, G, G, G, A],
+        ['配置', write('/u/code/proj.git/config'), NONE, G, G, G, A],
+        ['git 目录本身', write('/u/code/proj.git'), NONE, G, G, G, A],
+        ['对象', write('/u/code/proj.git/objects/ab/cd'), NONE, W, W, W, A],
+      ],
+      input,
+    );
+    expect(codeOf(judgeReach(reachOf({ ...input, tier: 'isolated' }), read('/u/code/proj.git/objects/ab/cd')))).toBe(
+      RP,
+    );
+    expect(sandboxPolicyOf(reachOf(input)).write).not.toContain('/u/code/proj.git');
+  });
+
+  it('子模块：它的 git 目录在上层仓库 git 目录的 modules/ 里，按它自己的拦，别的子模块照旧整棵拦；上层仓库同时在场（含只按它补上拦的）也一样', () => {
     const main = '/u/code/main/.git';
     const sub = `${main}/modules/libs/sub`;
     const rows: Row[] = [
@@ -347,6 +364,12 @@ describe('写：按档位', () => {
     ];
     expectRows(rows, { home: '/u/code/main/libs/sub', gitDirs: [sub] });
     expectRows(rows, { home: '/u/code/main/libs/sub', extraRoots: ['/u/code/main'], gitDirs: [sub, main] });
+    expectRows(rows, {
+      home: '/u/code/main/libs/sub',
+      extraRoots: ['/u/code/main'],
+      gitDirs: [sub],
+      guardOnlyGitDirs: [main],
+    });
   });
 
   it('Windows 上的子模块（路径用反斜杠写）：同样按它自己的拦，别的子模块照旧整棵拦', async () => {

@@ -395,8 +395,11 @@ async function run(caps: Caps): Promise<void> {
    */
   async function reachOf(sessionId: string, platform: string): Promise<() => Reach> {
     const { home, extraRoots } = dirsOf(sessionId);
-    const found = await Promise.all([home, ...extraRoots].map(dir => gitDirOf(dir, gitStopOf(dir))));
-    const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
+    const found = (
+      await Promise.all([home, ...extraRoots].map(dir => gitDirOf(dir, gitStopOf(dir), lists.platform)))
+    ).flat();
+    const gitDirs = [...new Set(found.filter(each => each.recognized).map(each => each.path))];
+    const guardOnlyGitDirs = [...new Set(found.filter(each => !each.recognized).map(each => each.path))];
     const proxy = await proxyOf();
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
     const sessionTmp = sessionTmpOf(tmpDir, sessionId);
@@ -423,6 +426,7 @@ async function run(caps: Caps): Promise<void> {
             home,
             extraRoots,
             gitDirs,
+            guardOnlyGitDirs,
             sessionTmp,
             proxy,
             sharedReadRoots,

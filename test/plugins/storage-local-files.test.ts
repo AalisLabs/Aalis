@@ -175,6 +175,7 @@ function credentialOf(
         home: project,
         extraRoots: [],
         gitDirs: [],
+        guardOnlyGitDirs: [],
         sessionTmp: join(paths.tmp, 'sessions', 'x'),
         proxy: { unavailable: '<不联网>' },
         sharedReadRoots: [],

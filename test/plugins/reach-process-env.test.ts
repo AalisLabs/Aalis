@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -33,6 +36,7 @@ import {
   startReach,
 } from '../fixtures/reach-host.js';
 import { alive } from '../helpers/processes.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 子进程环境只从凭据来：在用户主目录下用 owner 的 login shell 取完整环境（取到一次就一直用），取不到时用守护
@@ -704,6 +708,60 @@ describe('沙箱环境的 npm 配置副本', () => {
     expect(lstatSync(join(tmp, 'npmrc')).isFile()).toBe(true);
     expect(readFileSync(join(tmp, 'npmrc'), 'utf8')).toContain('registry=https://registry.npmmirror.com/');
   };
+
+  it('用户主目录的 .npmrc 是指到普通文件的链接：照常读', async () => {
+    const tmp = dir(join(dirs.base, 'tmp-link'));
+    const kept = join(dir(join(dirs.base, 'dotfiles')), 'npmrc');
+    writeFileSync(kept, 'registry=https://registry.npmmirror.com/\n');
+    rmSync(join(dirs.user, '.npmrc'), { force: true });
+    symlinkSync(kept, join(dirs.user, '.npmrc'));
+    await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    npmrcIn(tmp);
+  });
+
+  it('用户主目录没有 .npmrc、或它是断掉的链接：副本是空文件，照常起命令', async () => {
+    const npmrc = join(dirs.user, '.npmrc');
+    rmSync(npmrc, { force: true });
+    const none = dir(join(dirs.base, 'tmp-none'));
+    await sandboxEnv({ PATH: '/usr/bin:/bin' }, none, dirs.user, 'AALIS_', false, undefined);
+    expect(readFileSync(join(none, 'npmrc'), 'utf8')).toBe('');
+    symlinkSync(join(dirs.base, 'gone'), npmrc);
+    const dangling = dir(join(dirs.base, 'tmp-dangling'));
+    await sandboxEnv({ PATH: '/usr/bin:/bin' }, dangling, dirs.user, 'AALIS_', false, undefined);
+    expect(readFileSync(join(dangling, 'npmrc'), 'utf8')).toBe('');
+  });
+
+  it('用户主目录的 .npmrc 是命名管道：打开不挂住、不读，起命令报错写明原因', async () => {
+    const npmrc = join(dirs.user, '.npmrc');
+    rmSync(npmrc, { force: true });
+    execFileSync('/usr/bin/mkfifo', [npmrc]);
+    try {
+      await expect(
+        within(
+          sandboxEnv({ PATH: '/usr/bin:/bin' }, dir(join(dirs.base, 'tmp-p')), dirs.user, 'AALIS_', false, undefined),
+          2000,
+        ),
+      ).rejects.toThrow(`${npmrc} 不是普通文件`);
+    } finally {
+      // 挂住的读在等写入方：开一次写端放它走（没人等时打开报错，不管）
+      try {
+        closeSync(openSync(npmrc, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {}
+    }
+  });
+
+  it('用户主目录的 .npmrc 超过 1 MiB：不读，起命令报错写明原因；正好 1 MiB 的照读', async () => {
+    const npmrc = join(dirs.user, '.npmrc');
+    const line = 'registry=https://registry.npmmirror.com/\n';
+    writeFileSync(npmrc, line.padEnd(1024 * 1024 + 1, '#'));
+    await expect(
+      sandboxEnv({ PATH: '/usr/bin:/bin' }, dir(join(dirs.base, 'tmp-big')), dirs.user, 'AALIS_', false, undefined),
+    ).rejects.toThrow(`${npmrc} 超过上限`);
+    writeFileSync(npmrc, line.padEnd(1024 * 1024, '#'));
+    const tmp = dir(join(dirs.base, 'tmp-exact'));
+    await sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined);
+    npmrcIn(tmp);
+  });
 
   it('原处是普通文件（上一条命令放的副本）：改名原地盖过去，临时区里不多出挪开的', async () => {
     const tmp = dir(join(dirs.base, 'tmp-f'));

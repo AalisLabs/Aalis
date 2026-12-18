@@ -271,8 +271,14 @@ export interface ReachInput {
   readonly home: string;
   /** 会话所在场所的附加可写目录 */
   readonly extraRoots: readonly string[];
-  /** 主目录与附加目录所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，里面只有写要批的除外 */
+  /** 主目录与附加目录所在仓库的 git 目录（common dir），认得出是 git 目录的：写限在围栏内的档位可写，里面只有写要批的除外 */
   readonly gitDirs: readonly string[];
+  /**
+   * 只按它补上拦的 git 目录：主目录与附加目录往上找到的，不论认不认得出是 git 目录（认得出的另放进 gitDirs，两边都有的照 gitDirs
+   * 可写）。不因它算可写；它本身与里面只有写要批的与 gitDirs 里的一样补上：沙箱里的命令改得动 git 目录里的东西，认不认得出随它变，
+   * 拦不跟着变。往上找到的 `.git` 文件与解析时途经的链接也放在这里，拦的是它们本身
+   */
+  readonly guardOnlyGitDirs: readonly string[];
   /** 本会话临时区 */
   readonly sessionTmp: string;
   /** 沙箱里的命令联网经的公网代理 */
@@ -355,10 +361,10 @@ export type Reach = { readonly exec: 'none' } | LocalReach;
 export const NO_LOCAL_EFFECT: Reach = Object.freeze({ exec: 'none' });
 
 /**
- * 解析触及：档位有本地效果的有本地效果。读写都要批的不管本会话临时区。只有写要批的按这份触及的 git 目录补上：git 目录不一定叫
- * .git（裸仓库、分开放的 git 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装裸仓库要的 HEAD 也算，.git 与这些 git 目录里
- * 的除外。每个 git 目录只由自己的那一条管：子模块的在上层仓库 git 目录的 modules/ 里，按上层的那一条是整棵拦，命令在子模块里提交
- * 不了
+ * 解析触及：档位有本地效果的有本地效果。读写都要批的不管本会话临时区。只有写要批的按这份触及的 git 目录（gitDirs 与
+ * guardOnlyGitDirs）补上：git 目录不一定叫 .git（裸仓库、分开放的 git 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装
+ * 裸仓库要的 HEAD 也算，.git 与 gitDirs 里的除外。gitDirs 里的每个只由自己的那一条管：子模块的在上层仓库 git 目录的 modules/
+ * 里，按上层的那一条是整棵拦，命令在子模块里提交不了
  */
 export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
@@ -372,8 +378,8 @@ export function resolveReach(input: ReachInput): Reach {
   const guardReadWrite = input.lists.guardReadWrite.map(rule => exempt(rule, [{ path: input.sessionTmp }]));
   const { platform } = input.lists;
   /**
-   * 写着 GIT_DIR_LANDING 的规则让开另有一条的 git 目录：owner 是这条管的 git 目录，只让开它里面的（按这个平台比路径的写法比）；
-   * 清单里的不指哪一个，都让开
+   * 写着 GIT_DIR_LANDING 的规则让开 gitDirs 里另有一条的 git 目录：owner 是这条管的 git 目录，只让开它里面的（按这个平台比路径的
+   * 写法比）；清单里的不指哪一个，都让开
    */
   const sparing = (rule: PathRule, owner?: string) =>
     exempt(
@@ -389,7 +395,9 @@ export function resolveReach(input: ReachInput): Reach {
         : rule,
     ),
     { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))], byName: true },
-    ...input.gitDirs.map(dir => sparing({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` }, dir)),
+    ...[...input.gitDirs, ...input.guardOnlyGitDirs].map(dir =>
+      sparing({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` }, dir),
+    ),
   ];
   const local: LocalReachBase = {
     onBoundary: input.onBoundary,

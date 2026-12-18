@@ -108,6 +108,7 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     home: DEFAULT_HOME,
     extraRoots: [],
     gitDirs: [],
+    guardOnlyGitDirs: [],
     sessionTmp: SESSION_TMP,
     proxy: PROXY,
     sharedReadRoots: [],

@@ -4,9 +4,10 @@
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录与附加目录往上读 .git、建窗口的文件夹与本会话临时区，这些路径不在存储根里
-import { lstat, mkdir, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { constants, lstat, mkdir, open, readdir, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { matchesRule, type ProtectedLists } from '@aalis/api-reach';
+import { readLocalFileWithin } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 
 /** 文件或目录不存在 */
@@ -66,7 +67,15 @@ export async function canonicalPath(written: string, platform: NodeJS.Platform):
   // 去掉之后取到的可能还带着它（/.nofollow 里面还有一个 /.nofollow）：去到不带为止
   while (real === NOFOLLOW || real.startsWith(`${NOFOLLOW}/`))
     real = await realpath(real.slice(NOFOLLOW.length) || '/');
-  if (!real.startsWith(`${DATA_VOLUME}/`)) return real;
+  return shortForm(real, platform);
+}
+
+/**
+ * macOS 上落在数据卷的写法里的真实路径：去掉那段前缀之后还是同一个目录、短的写法自己也是真实路径（根目录下指到数据卷里的链接
+ * 不算，如 /home）时取短的；别的原样
+ */
+async function shortForm(real: string, platform: NodeJS.Platform): Promise<string> {
+  if (platform !== 'darwin' || !real.startsWith(`${DATA_VOLUME}/`)) return real;
   const short = real.slice(DATA_VOLUME.length);
   const same = await Promise.all([realpath(short), stat(short, { bigint: true }), stat(real, { bigint: true })]).then(
     ([plain, a, b]) => plain === short && a.dev === b.dev && a.ino === b.ino,
@@ -91,6 +100,52 @@ export async function realOf(path: string, platform: NodeJS.Platform): Promise<s
     const target = await readlink(path).catch(() => undefined);
     if (target === undefined) return join(realParent, basename(path));
     return realOf(isAbsolute(target) ? target : `${realParent}/${target}`, platform);
+  }
+}
+
+/** 逐级解析至多跟这么多个链接：macOS 的 MAXSYMLINKS（Linux 跟 40 个，取小的；超过时只是按读不到，多问） */
+const MAX_LINKS = 32;
+
+/**
+ * 逐级解析 path（绝对路径，里面的 . 与 .. 不必先消掉）：从根一段一段往下走，遇到符号链接记下它的位置，再接着解析它指向的路径
+ * （相对的接在链接所在的目录后面）；.. 按磁盘走，退到走到这里的真实目录的上一级。交回最终的真实路径（落在数据卷的写法里的同
+ * canonicalPath 取短的）与途经的各个链接，按先后。走到不存在或读不了的一段时剩下的按字面接上；跟过的链接超过 MAX_LINKS 时按
+ * 读不到，真实路径交回 path 按字面消掉 .. 的写法。读盘经 {@link noFollow}：走过的几级在解析中途被换成链接时，那一段读不了，
+ * 同样按字面接上
+ */
+export async function linksOn(path: string, platform: NodeJS.Platform): Promise<{ real: string; links: string[] }> {
+  const links: string[] = [];
+  const rest = path.split('/').filter(Boolean).reverse();
+  let at = '/';
+  while (rest.length > 0) {
+    const next = join(at, rest.pop() as string);
+    const entry = await lstat(noFollow(next)).catch(() => undefined);
+    if (!entry?.isSymbolicLink()) {
+      if (!entry) return { real: join(next, ...rest.reverse()), links };
+      at = await shortForm(next, platform);
+      continue;
+    }
+    if (links.push(next) > MAX_LINKS) return { real: resolve(path), links };
+    const target = await readlink(noFollow(next)).catch(() => undefined);
+    if (target === undefined) return { real: join(next, ...rest.reverse()), links };
+    if (isAbsolute(target)) at = '/';
+    rest.push(...target.split('/').filter(Boolean).reverse());
+  }
+  return { real: at, links };
+}
+
+/**
+ * 按判过的真实路径读一个文件：不跟随链接（{@link noFollow} 与 O_NOFOLLOW）、以不阻塞的方式打开，按打开的句柄核是普通文件（判过
+ * 之后换进来的命名管道打开不挂住，不读，为 undefined），至多读 limit 字节，超过时交回读到的字节数（判过之后文件变大的同样）
+ */
+export async function readRegular(real: string, limit: number): Promise<Buffer | number | undefined> {
+  const file = await open(noFollow(real), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    if (!(await file.stat()).isFile()) return undefined;
+    const files = { createReadStream: async () => file.createReadStream({ autoClose: false }) };
+    return await readLocalFileWithin(files, real, limit);
+  } finally {
+    await file.close();
   }
 }
 
@@ -175,62 +230,103 @@ export async function ensureDir(path: string, mode?: number): Promise<void> {
 }
 
 /**
- * 目录所在仓库的 git 目录（common dir）：从目录往上找 `.git`。目录形式的就是它；文件形式的只认 worktree 与子模块（见
- * {@link linkedGitDir}），分开放的 git 目录这类不认；是符号链接或别的东西的不认。找到的不像 git 目录（没有 HEAD 与 objects）的不算，免得一个
- * `.git` 把任意目录指成可写；不论算不算，找到 `.git` 就不再往上找外层仓库。走到 stop 就停，不看它与它上面的 `.git`。
- * 不在仓库里时为 undefined。
- * dir 是激活时定下（或登记时记下）的真实路径，沙箱里可写，运行中可能被挪走、换成指到别处的链接或改成进不去：读盘一律经
+ * 目录所在仓库要按它补上拦的各处与认不认得出（recognized）：从目录往上找 `.git`。认得出的可写，认不出的不算可写，免得一个
+ * `.git` 把任意目录指成可写；拦不论认不认得出都补：git 目录里的 HEAD、objects 与回指沙箱里的命令改得动，认不认得出随它变。
+ * - 目录形式的就是 git 目录，像 git 目录（见 {@link isGitDir}）的认得出；
+ * - 文件形式的是这个 `.git` 文件本身（从工作树找 git 目录由它起头，它变了，按它找到的都跟着变）与它指到的各处（见
+ *   {@link linkedGitDir}），只有核得上回指的 worktree 与子模块的 git 目录认得出；
+ * - 符号链接形式的 git 跟过去用：它本身与逐级解析途经的链接（见 {@link linksOn}）、它最终指到的地方，指到的是文件的照文件形式
+ *   往下找到的各处，都只拦、认不出。
+ * 别的东西（命名管道等）的没有。不论认不认得出，找到 `.git` 就不再往上找外层仓库。走到 stop 就停，不看它与它上面的 `.git`。
+ * 不在仓库里时为空。
+ * dir 是激活时定下（或登记时记下）的真实路径，沙箱里可写，运行中可能被挪走、换成指到别处的链接或改成进不去：往上找读盘一律经
  * {@link noFollow}，dir 不再是原处的目录、或读不了（没有权限、路径上有链接）时不算在仓库里，不跟过去，也不改从上级找（上级里
- * 的仓库不是原来那一个）。交回的路径没有经过链接，与围栏的根是同一种写法
+ * 的仓库不是原来那一个）。交回的 `.git` 没有经过链接，与围栏的根是同一种写法，就是真实路径
  */
-export async function gitDirOf(dir: string, stop: string): Promise<string | undefined> {
-  if (!(await entryAt(dir))?.isDirectory()) return undefined;
+export async function gitDirOf(
+  dir: string,
+  stop: string,
+  platform: NodeJS.Platform,
+): Promise<{ path: string; recognized: boolean }[]> {
+  if (!(await entryAt(dir))?.isDirectory()) return [];
   for (let at = dir; at !== stop; at = dirname(at)) {
     const dotGit = join(at, '.git');
     const entry = await entryAt(dotGit);
     if (entry !== undefined) {
-      if (entry?.isDirectory()) return asGitDir(dotGit);
-      return entry?.isFile() ? linkedGitDir(dotGit) : undefined;
+      if (entry?.isDirectory()) return [{ path: dotGit, recognized: await isGitDir(dotGit) }];
+      if (entry?.isFile())
+        return [{ path: dotGit, recognized: false }, ...(await linkedGitDir(dotGit, dotGit, platform))];
+      if (!entry?.isSymbolicLink()) return [];
+      const { real, links } = await linksOn(dotGit, platform);
+      const chain = (await entryAt(real))?.isFile() ? await linkedGitDir(dotGit, real, platform) : [];
+      return [...links, real, ...chain.map(each => each.path)].map(path => ({ path, recognized: false }));
     }
     if (dirname(at) === at) break;
   }
-  return undefined;
+  return [];
 }
 
 /**
- * 文件形式的 `.git` 指到的仓库的 git 目录，只认记着这个工作树的：`.git` 里的 gitdir 指到一处，那里记下的回指就是这个 `.git`。
- * - worktree：指到的是管理目录，在它的 commondir 指到的共用 git 目录的 worktrees/ 下，回指是它的 gitdir 文件；
- * - 子模块：指到的是它自己的 git 目录，在上层仓库 git 目录的 modules/ 下（名字可以带斜杠，可以嵌套），回指是它配置里的
- *   core.worktree。
- * 相对的写法照 git 接在各自所在的目录后面。核不上的不认：写一个指到别的仓库的 `.git`、借别的工作树的或在别处摆一个带回指的，都
- * 拿不到那个仓库的 git 目录。读盘经 {@link noFollow}，路径上有链接的同样不认
+ * 文件形式的 `.git`（dotGit；内容从 file 读，`.git` 是指到文件的链接时是那个文件）指到的各处：里面的 gitdir 指到一处（下称
+ * admin）；gitdir 读不到、写法不对时为空。签发时读的 git 文件一律经 {@link readGitFile}：命名管道等挂不住，过大的不读。
+ * - 只拦的：admin、它里面的 commondir 文件、commondir 指到的那一处，各按逐级解析（{@link linksOn}）的真实路径，连同途经的每个
+ *   链接：git 跟着链接走，途经的哪一个改了指向，git 用的就换了地方；跟过的链接太多时按写法。gitdir、commondir 手写成经过链接的
+ *   路径、commondir 本身是链接时，拦得住实际的 git 目录与 commondir 文件，链接改不了指向。从 `.git` 起整条链都拦着：admin 里的
+ *   commondir 在 GIT_DIR_LANDING 里，改不了。
+ * - 可写的：git 用的 git 目录（有 commondir 的是它指到的那一处，没有的是 admin 本身），只有记着这个工作树的认得出，即那里记下的
+ *   回指就是这个 `.git`：
+ *   - worktree：admin 是管理目录，在它的 commondir 指到的共用 git 目录的 worktrees/ 下，回指是它的 gitdir 文件；
+ *   - 子模块：admin 是它自己的 git 目录，在上层仓库 git 目录的 modules/ 下（名字可以带斜杠，可以嵌套），回指是它配置里的
+ *     core.worktree。
+ *   认的时候按写法，读盘经 {@link noFollow}，路径上有链接的认不出。核不上的认不出：分开放的 git 目录、项目根里
+ *   `gitdir: ./.bare` 这类裸仓库，写一个指到别的仓库的 `.git`、借别的工作树的或在别处摆一个带回指的，都拿不到可写的 git 目录。
+ * 相对的写法照 git 接在各自所在的目录后面
  */
-async function linkedGitDir(dotGit: string): Promise<string | undefined> {
-  const read = (path: string) =>
-    readFile(noFollow(path), 'utf8').then(
-      text => text.trim(),
-      () => undefined,
-    );
-  const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec((await read(dotGit)) ?? '')?.[1];
-  if (!gitdir) return undefined;
+async function linkedGitDir(
+  dotGit: string,
+  file: string,
+  platform: NodeJS.Platform,
+): Promise<{ path: string; recognized: boolean }[]> {
+  const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec((await readGitFile(file)) ?? '')?.[1];
+  if (!gitdir) return [];
+  // 交给逐级解析的：相对的接在所在目录后面，不按字面消 ..，由 linksOn 按磁盘走（git 也是接上之后取真实路径）。认的时候照旧按写法
+  const joined = (dir: string, written: string) => (isAbsolute(written) ? written : `${dir}/${written}`);
   const admin = resolve(dirname(dotGit), gitdir);
-  const [common, back] = await Promise.all([read(join(admin, 'commondir')), read(join(admin, 'gitdir'))]);
+  const adminAt = await linksOn(joined(dirname(dotGit), gitdir), platform);
+  const pointer = await linksOn(join(adminAt.real, 'commondir'), platform);
+  const pointed = await readGitFile(pointer.real);
+  const shared = pointed ? [await linksOn(joined(adminAt.real, pointed), platform)] : [];
+  const guarded = [adminAt, pointer, ...shared]
+    .flatMap(({ real, links }) => [...links, real])
+    .map(path => ({ path, recognized: false }));
+  const [common, back] = await Promise.all([readGitFile(join(admin, 'commondir')), readGitFile(join(admin, 'gitdir'))]);
   if (!common) {
     // 照 git 写 core.worktree 的样子读（不加引号）；别的写法读出的对不上，不认
-    const worktree = /^\s*worktree = (.+)$/m.exec((await read(join(admin, 'config'))) ?? '')?.[1];
-    if (!worktree || resolve(admin, worktree) !== dirname(dotGit)) return undefined;
-    for (let at = dirname(admin); dirname(at) !== at; at = dirname(at))
-      if (basename(at) === 'modules' && (await asGitDir(dirname(at)))) return asGitDir(admin);
-    return undefined;
+    const worktree = /^\s*worktree = (.+)$/m.exec((await readGitFile(join(admin, 'config'))) ?? '')?.[1];
+    let inModules = false;
+    if (worktree && resolve(admin, worktree) === dirname(dotGit))
+      for (let at = dirname(admin); !inModules && dirname(at) !== at; at = dirname(at))
+        inModules = basename(at) === 'modules' && (await isGitDir(dirname(at)));
+    return inModules && (await isGitDir(admin)) ? [...guarded, { path: admin, recognized: true }] : guarded;
   }
-  if (!back) return undefined;
   const commonDir = resolve(admin, common);
-  if (admin !== join(commonDir, 'worktrees', basename(admin)) || resolve(admin, back) !== dotGit) return undefined;
-  return asGitDir(commonDir);
+  const pointsBack =
+    back !== undefined && admin === join(commonDir, 'worktrees', basename(admin)) && resolve(admin, back) === dotGit;
+  return pointsBack && (await isGitDir(commonDir)) ? [...guarded, { path: commonDir, recognized: true }] : guarded;
 }
 
+/** git 的几个小文件（.git、commondir、回指 gitdir、config）至多读这么多字节，超过的按读不到 */
+const GIT_FILE_BYTES = 64 * 1024;
+
+/** 读 git 的一个小文件、去掉首尾空白（见 {@link readRegular}）；不是普通文件、读不到、超过 GIT_FILE_BYTES 时为 undefined */
+const readGitFile = (path: string) =>
+  readRegular(path, GIT_FILE_BYTES).then(
+    bytes => (Buffer.isBuffer(bytes) ? bytes.toString('utf8').trim() : undefined),
+    () => undefined,
+  );
+
 /** dir 像 git 目录：HEAD 是普通文件、objects 是目录（不跟随链接） */
-async function asGitDir(dir: string): Promise<string | undefined> {
+async function isGitDir(dir: string): Promise<boolean> {
   const [head, objects] = await Promise.all([entryAt(join(dir, 'HEAD')), entryAt(join(dir, 'objects'))]);
-  return head?.isFile() && objects?.isDirectory() ? dir : undefined;
+  return !!head?.isFile() && !!objects?.isDirectory();
 }

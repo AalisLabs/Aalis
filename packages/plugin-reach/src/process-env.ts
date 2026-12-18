@@ -9,7 +9,7 @@
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 读用户主目录的 .npmrc、在本会话临时区写去掉认证键的副本（不跟随链接）、按 PATH 找本机 Node 的头文件，这些路径不在存储根里
-import { access, lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, lstat, realpath, rename, rm, writeFile } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 没有 SHELL 时取操作系统账户登记的 login shell
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -17,7 +17,7 @@ import { type ProcessService, proxyVariables, withoutProxyVariables } from '@aal
 import type { ReachCredential } from '@aalis/api-reach';
 import type { SandboxService } from '@aalis/api-sandbox';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { isMissing, noFollow } from './host-dirs.js';
+import { isMissing, noFollow, readRegular } from './host-dirs.js';
 
 export type Env = Record<string, string>;
 
@@ -40,6 +40,8 @@ const SSH_AGENT_SOCK = 'SSH_AUTH_SOCK';
  * 沙箱里的 npm 读的是去掉这些键（与网址里的账号密码）的副本
  */
 const NPMRC_SECRET = /(^|:)(_authToken|_auth|_password|username|password|(cert|key)(file)?)$/i;
+/** 用户主目录的 .npmrc 至多读这么多字节：常见的只有几行到几十行，与项目指令文件取同一个上限，超过的报错不读 */
+const NPMRC_BYTES = 1024 * 1024;
 /**
  * 网址里的账号密码（userinfo）：协议的 `//` 之后到主机之前最后一个 `@` 为止的一截，proxy、registry 这类值里可能写着。副本里去掉
  * 它，网址其余照留
@@ -265,10 +267,18 @@ export async function sandboxEnv(
     ),
   ) as Env;
   const npmrc = join(sessionTmp, 'npmrc');
-  const owned = await readFile(join(userHome, '.npmrc'), 'utf8').catch(err => {
-    if (isMissing(err)) return '';
-    throw err;
-  });
+  // 用户常用链接管理自己的配置文件：先取真实路径（跟随链接），再按它不跟随、不阻塞地读。不是普通文件的（命名管道等：主目录在
+  // 可写范围里、又不拦它时，沙箱里的命令换得动）与过大的报错，不当作空的放过
+  const own = join(userHome, '.npmrc');
+  const bytes = await realpath(own)
+    .then(real => readRegular(real, NPMRC_BYTES))
+    .catch(err => {
+      if (isMissing(err)) return Buffer.alloc(0);
+      throw err;
+    });
+  if (bytes === undefined) throw new Error(`${own} 不是普通文件（命名管道、设备等），不读`);
+  if (typeof bytes === 'number') throw new Error(`${own} 超过上限 ${NPMRC_BYTES} 字节，不读`);
+  const owned = bytes.toString('utf8');
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
   // 再改名盖过去，都不跟随路径上的链接（noFollow）。原处不是普通文件的（链接、目录等，目录改名盖不掉）先把它本身原样改名挪到
   // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
