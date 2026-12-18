@@ -117,7 +117,8 @@ export interface HostConfig {
    * 受理后返回 `applied`：`reloaded` 为 false 表示解析出的配置与运行态相同、实例不在 error 态，没有重启（带标记的字段不进
    * 运行态，只改它们时不重启）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径
    * （分组里的写成 `组.键`），宿主另记一条告警；
-   * `saveError` 是落盘失败（拒写用 {@link isConfigSaveRefused} 判定），此时改动已在运行态与文档里生效，只是没写进文件。
+   * `saveError` 是落盘失败（拒写用 {@link isConfigSaveRefused} 判定），此时改动已在运行态与文档里生效，只是没写进配置文件
+   * （密钥先写，新填的值可能已经写进密钥存储）。
    * 重载受理之后、返回之前运行态已被后受理的另一次提交取代（如重载叫停的那次激活在取消时又提交了同一个实例）时，以后受理的
    * 那一份为准：这一次返回 `applied`、`changed` 为 false，不写文档与密钥、不落盘，也不记裁剪的告警。
    * 参数不合法时抛错：id 不合法，submitted 不是纯对象（null、数组、标量），或实例没登记、也没有可用来新建它的同模块定义（模块须已登记且声明 reusable）。

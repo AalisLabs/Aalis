@@ -322,7 +322,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     const w = world({ logLevel: 'error', plugins: { keyed: { apiKey: 'sk-PLACEHOLDER' } } }, { failSave: true });
     await w.boot(keyed);
     const kept =
-      '改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入';
+      '改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入（已经写进密钥存储的密钥值除外）';
 
     const put = await w.put('keyed', { apiKey: '' });
     await pluginsSettled(w.app);
@@ -438,7 +438,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     const failed = (lead: string) => ({
       status: 500,
       body: {
-        error: `${lead}；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入`,
+        error: `${lead}；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入（已经写进密钥存储的密钥值除外）`,
         applied: true,
       },
     });
@@ -549,7 +549,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     const expectKept = (reply: { status: number; body?: unknown }) => {
       expect(reply.status).toBe(500);
       expect(reply.body).toEqual({
-        error: `已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入`,
+        error: `已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入（已经写进密钥存储的密钥值除外）`,
         applied: true,
       });
     };

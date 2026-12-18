@@ -100,7 +100,7 @@ describe('saveFailureText', () => {
 
   it('其余失败说写入失败、改动保留在文档里，在那之前文件被外部修改的以文件内容为准', () => {
     expect(toSource(saveFailureText(new Error('zz-disk-full'), 'reload'))).toBe(
-      '已在运行态生效，但写入配置文件失败（zz-disk-full）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入',
+      '已在运行态生效，但写入配置文件失败（zz-disk-full）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入（已经写进密钥存储的密钥值除外）',
     );
   });
 
@@ -109,7 +109,7 @@ describe('saveFailureText', () => {
       'Applied at runtime, but not written to the config file (配置文件有尚未生效的外部修改); once the file is fixed, its contents take effect at the next restart',
     );
     expect(resolveText(saveFailureText(new Error('zz-disk-full'), 'reload'), ['en'])).toBe(
-      'Applied at runtime, but writing the config file failed (zz-disk-full); the change stays in the document and is written with the next successful save; if the file is changed externally before then, its contents take effect and this change is not written',
+      'Applied at runtime, but writing the config file failed (zz-disk-full); the change stays in the document and is written with the next successful save; if the file is changed externally before then, its contents take effect and this change is not written (secret values already written to the secret store stay)',
     );
   });
 });
