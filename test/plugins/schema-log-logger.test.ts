@@ -173,6 +173,40 @@ describe('日志分发', () => {
     logger.info('b');
     expect(got).toEqual(['a', 'a', 'b']);
   });
+
+  it('记日志的调用离栈上限很近、分发到一半爆栈：这一条不留在排队里，之后记的照常分发', () => {
+    // 每一层都接住错误、记一条的递归：最深处爆栈后逐层退回，记不成的接着往上抛，直到有一层记成。
+    // 分发到一半爆在哪一步随引擎当时的编译状态变，订阅者的个数与轮数各试几种
+    const stuck: string[] = [];
+    for (const subscribers of [1, 100, 1000]) {
+      for (let round = 0; round < 5; round++) {
+        const hub = new LogHub();
+        let delivered = 0;
+        for (let i = 0; i < subscribers; i++) hub.onEntry(() => void delivered++);
+        const logger = new DefaultLogger('t', 'info', hub);
+        const descend = (): void => {
+          try {
+            descend();
+          } catch (err) {
+            try {
+              logger.info('deep');
+            } catch {
+              throw err;
+            }
+          }
+        };
+        try {
+          descend();
+        } catch {
+          // 一层也没记成
+        }
+        const before = delivered;
+        logger.info('after');
+        if (delivered - before !== subscribers) stuck.push(`${subscribers} 个订阅者，第 ${round} 轮`);
+      }
+    }
+    expect(stuck).toEqual([]);
+  });
 });
 
 describe('DefaultLogger 时钟注入（确定性时间戳）', () => {

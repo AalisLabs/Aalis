@@ -75,6 +75,17 @@ export class LogHub {
   push(entry: LogEntry): void {
     // 冻结之后才交出去：订阅者与排着它的各处（文件日志、补发历史的分界）看到的都是记下时的那一份
     if (this.#pending.push(Object.freeze(entry)) > 1) return;
+    // 分发自己也会抛出（调用离栈上限很近时爆栈）：排队照样清空，留着的话此后每条都当成分发途中记的、只排队不送。
+    // 带循环的分发另成一个方法：引擎把跑热的循环中途换成优化过的代码时也会爆栈，那时错误从整个方法抛出，方法自己的 finally 不执行
+    try {
+      this.#dispatch();
+    } finally {
+      this.#pending.length = 0;
+    }
+  }
+
+  /** 把排着的逐条交给各订阅者，途中新记的接在后面 */
+  #dispatch(): void {
     for (const current of this.#pending) {
       for (const sub of [...this.#listeners]) {
         if (!this.#listeners.has(sub)) continue;
@@ -85,7 +96,6 @@ export class LogHub {
         }
       }
     }
-    this.#pending.length = 0;
   }
 }
 
