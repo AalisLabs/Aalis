@@ -366,4 +366,10 @@ describe('配置文档的落盘', () => {
     expect(store.notesChanged(other)).toBe(false);
     expect(store.notesChanged(notes)).toBe(true);
   });
+
+  it('notesChanged：配置不落盘的宿主（只有密钥存储落盘）没有写成过的那一份，一直为 false', async () => {
+    const store = createConfigStore({}, undefined, { values: {}, provider: { save() {} } });
+    await store.persist({ header: ['头'], keys: [] });
+    expect(store.notesChanged({ header: ['另一份'], keys: [] })).toBe(false);
+  });
 });

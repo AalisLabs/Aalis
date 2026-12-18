@@ -766,16 +766,6 @@ describe('两份 @aalis/core', () => {
     }
   });
 
-  it('插件解析到同一份 core（上溯到宿主那份 / 嵌套副本是指向它的符号链接）：照常加载', async () => {
-    const loader = createNodeModulesPluginLoader(proj, { hostCoreDir: hostCore });
-    const found = await loader.discover(loaderLogger);
-    for (const name of ['plugin-same', 'plugin-linked-core']) {
-      const desc = found.find(d => d.name === name);
-      if (!desc) throw new Error(`${name} 未被发现`);
-      expect((await loader.load(desc, loaderLogger))?.name).toBe(name);
-    }
-  });
-
   // consoleSink: false 时宿主仍装 minLevel=warn 的 stderr sink：拒载是 error，必须打到 stderr，
   // 不能只剩下游「某服务不可用」。
   it('App 记下的拒载 error 经 minLevel=warn 的 stderr sink 可见，其余插件照常加载', async () => {

@@ -316,7 +316,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.calls).toBe(0);
   });
 
-  it('宿主的收尾当场抛错（不是交回被拒的 Promise）：记一条后照样启动新进程', async () => {
+  it('停机没停完，宿主的收尾两次都当场抛错（不是交回被拒的 Promise）：各记一条，照样启动新进程', async () => {
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
       cwd: '/launch-dir',
@@ -327,7 +327,7 @@ describe('createProcessRespawnStrategy', () => {
     });
     await expect(strategy.restart({ stop: async () => false, signal: running })).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
-    expect(errors.join('\n')).toContain('flush failed');
+    expect(errors.filter(line => line.includes('flush failed'))).toHaveLength(2);
   }, 3000);
 
   it.each([

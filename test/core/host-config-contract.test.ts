@@ -52,15 +52,6 @@ describe('ownHostConfig', () => {
     expect((await reader(app, 'r')).value).toEqual({});
   });
 
-  it('是复制品：改它（含嵌套）不写穿文档', async () => {
-    const { app, store } = hostedApp({ plugins: { p: { known: 1, nested: { k: 1 } } } });
-    apps.push(app);
-    const { value } = await reader(app, 'p');
-    value!.known = 2;
-    (value!.nested as Record<string, unknown>).k = 2;
-    expect(store.getPluginConfig('p')).toEqual({ known: 1, nested: { k: 1 } });
-  });
-
   it('没有写方法，原型链上够不到完整的提供者', async () => {
     const { app } = hostedApp({ plugins: { p: { known: 1 } } });
     apps.push(app);

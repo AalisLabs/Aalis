@@ -145,6 +145,14 @@ describe('host-logs：补发途中到的实时记录', () => {
     expect(previous.map(entry => entry.seq)).toEqual([1, 2]);
   });
 
+  it('历史长过读文件的一块（64 KiB）：跨块边界的行、长过一块的行都读回原样，多字节字符不劈开', async () => {
+    const { log, logs } = direct();
+    // 每条约 7 KiB 的汉字，各条长度不同：块边界落在行中间，也落在字符中间；第 20 条约 90 KiB，自己就跨了块
+    const messages = Array.from({ length: 40 }, (_, i) => `${i}${'汉'.repeat(i === 20 ? 30_000 : 2_300 + i)}`);
+    for (const message of messages) log.info(message);
+    expect((await logs.recent(100)).map(entry => entry.message)).toEqual(messages);
+  });
+
   it('不带历史的订阅者在回调里同步记日志，带历史的订阅者按序收到各条，不重不漏', async () => {
     const { log, logs } = direct();
     log.info('历史');
