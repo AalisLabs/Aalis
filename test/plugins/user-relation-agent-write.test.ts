@@ -16,8 +16,16 @@ const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
 describe('user-relation: event sessionScope 隔离', () => {
   it('同 title 不同 session 视为不同事件', async () => {
     const { service } = await makeService();
-    const a = await service.createEvent({ title: '约定下周聚餐', evidence: [ev({ sessionId: 'group:1' })] });
-    const b = await service.createEvent({ title: '约定下周聚餐', evidence: [ev({ sessionId: 'group:2' })] });
+    const a = await service.createEvent({
+      title: '约定下周聚餐',
+      sessionScope: 'group:1',
+      evidence: [ev({ sessionId: 'group:1' })],
+    });
+    const b = await service.createEvent({
+      title: '约定下周聚餐',
+      sessionScope: 'group:2',
+      evidence: [ev({ sessionId: 'group:2' })],
+    });
     expect(a.id).not.toBe(b.id);
     expect(a.sessionScope).toBe('group:1');
     expect(b.sessionScope).toBe('group:2');
@@ -25,9 +33,14 @@ describe('user-relation: event sessionScope 隔离', () => {
 
   it('同 title 同 session 合并', async () => {
     const { service } = await makeService();
-    const a = await service.createEvent({ title: '约定下周聚餐', evidence: [ev({ sessionId: 'group:1' })] });
+    const a = await service.createEvent({
+      title: '约定下周聚餐',
+      sessionScope: 'group:1',
+      evidence: [ev({ sessionId: 'group:1' })],
+    });
     const b = await service.createEvent({
       title: '约定下周聚餐',
+      sessionScope: 'group:1',
       evidence: [ev({ sessionId: 'group:1', messageIds: ['m2'] })],
     });
     expect(a.id).toBe(b.id);
@@ -58,23 +71,12 @@ describe('user-relation: event sessionScope 隔离', () => {
     });
     const b = await service.createEvent({
       title: '热点',
+      sessionScope: 'group:1',
       evidence: [ev({ sessionId: 'group:1' })],
     });
     expect(a.id).not.toBe(b.id);
     expect(a.sessionScope).toBe('global');
     expect(b.sessionScope).toBe('group:1');
-  });
-
-  it("createEvent 未传 sessionScope 且无 evidence sessionId → 回落 'global' + audit", async () => {
-    const logger = silentLogger();
-    const warnSpy = vi.spyOn(logger, 'warn');
-    const { service } = await makeService(logger);
-    const a = await service.createEvent({
-      title: '裸事件',
-      evidence: [],
-    });
-    expect(a.sessionScope).toBe('global');
-    expect(warnSpy).toHaveBeenCalled();
   });
 });
 
@@ -102,8 +104,16 @@ describe('user-relation: event-event is-alias-of 跨 sessionScope 防护', () =>
   it('两个属于不同 session 的同名事件被 LLM 标 is-alias-of → 降级为 related，不合并', async () => {
     const logger = silentLogger();
     const { service, store } = await makeService(logger);
-    const a = await service.createEvent({ title: '聊三角洲', evidence: [ev({ sessionId: 'group:A' })] });
-    const b = await service.createEvent({ title: '聊三角洲', evidence: [ev({ sessionId: 'group:B' })] });
+    const a = await service.createEvent({
+      title: '聊三角洲',
+      sessionScope: 'group:A',
+      evidence: [ev({ sessionId: 'group:A' })],
+    });
+    const b = await service.createEvent({
+      title: '聊三角洲',
+      sessionScope: 'group:B',
+      evidence: [ev({ sessionId: 'group:B' })],
+    });
     expect(a.id).not.toBe(b.id);
     const warnSpy = vi.spyOn(logger, 'warn');
     const edge = await service.addEventEventEdge({
@@ -122,8 +132,16 @@ describe('user-relation: event-event is-alias-of 跨 sessionScope 防护', () =>
 
   it('同 session 的两事件 is-alias-of 仍可正常合并', async () => {
     const { service, store } = await makeService();
-    const a = await service.createEvent({ title: '约定聚餐', evidence: [ev({ sessionId: 'group:A' })] });
-    const b = await service.createEvent({ title: '约定吃饭', evidence: [ev({ sessionId: 'group:A' })] });
+    const a = await service.createEvent({
+      title: '约定聚餐',
+      sessionScope: 'group:A',
+      evidence: [ev({ sessionId: 'group:A' })],
+    });
+    const b = await service.createEvent({
+      title: '约定吃饭',
+      sessionScope: 'group:A',
+      evidence: [ev({ sessionId: 'group:A' })],
+    });
     expect(a.id).not.toBe(b.id);
     const edge = await service.addEventEventEdge({
       fromEventId: a.id,
@@ -143,7 +161,11 @@ describe('user-relation: event-event is-alias-of 跨 sessionScope 防护', () =>
       sessionScope: 'global',
       evidence: [ev({ sessionId: 'group:A' })],
     });
-    const child = await service.createEvent({ title: '三角洲赛季', evidence: [ev({ sessionId: 'group:B' })] });
+    const child = await service.createEvent({
+      title: '三角洲赛季',
+      sessionScope: 'group:B',
+      evidence: [ev({ sessionId: 'group:B' })],
+    });
     const edge = await service.addEventEventEdge({
       fromEventId: child.id,
       toEventId: hub.id,
@@ -163,7 +185,7 @@ describe('user-relation: deleteNode 守门', () => {
 
   it('weight ≥ 0.8 的节点禁止删除', async () => {
     const { service, store } = await makeService();
-    const e = await service.createEvent({ title: '重要事件', evidence: [ev()] });
+    const e = await service.createEvent({ title: '重要事件', sessionScope: 'sessA', evidence: [ev()] });
     e.weight = 0.85;
     await store.upsertEvent(e);
     await expect(service.deleteNode({ kind: 'event', id: e.id, reason: 'test', by: 'agent' })).rejects.toThrow();
@@ -171,7 +193,7 @@ describe('user-relation: deleteNode 守门', () => {
 
   it('evidence ≥ 5 的节点禁止删除', async () => {
     const { service, store } = await makeService();
-    const e = await service.createEvent({ title: '富证据事件', evidence: [ev()] });
+    const e = await service.createEvent({ title: '富证据事件', sessionScope: 'sessA', evidence: [ev()] });
     e.evidence = Array.from({ length: 6 }, (_, i) => ev({ messageIds: [`m${i}`] }));
     await store.upsertEvent(e);
     await expect(service.deleteNode({ kind: 'event', id: e.id, reason: 'test', by: 'agent' })).rejects.toThrow();
@@ -180,7 +202,7 @@ describe('user-relation: deleteNode 守门', () => {
   it('普通节点可删 + 级联清理边', async () => {
     const { service, store } = await makeService();
     const p = await service.observePerson('pf', 'u1');
-    const e = await service.createEvent({ title: '可清理事件', evidence: [ev()] });
+    const e = await service.createEvent({ title: '可清理事件', sessionScope: 'sessA', evidence: [ev()] });
     await service.addPersonEventEdge({
       fromPersonId: p.id,
       toEventId: e.id,
@@ -282,7 +304,7 @@ describe('user-relation: computeNodeScore', () => {
 
   it('event 节点返回完整结构', async () => {
     const { service } = await makeService();
-    const e = await service.createEvent({ title: '打分事件', evidence: [ev()] });
+    const e = await service.createEvent({ title: '打分事件', sessionScope: 'sessA', evidence: [ev()] });
     const s = service.computeNodeScore(e.id, await service.loadAll());
     expect(s).not.toBeNull();
     expect(s?.kind).toBe('event');
@@ -292,9 +314,9 @@ describe('user-relation: computeNodeScore', () => {
 
   it('返回 rank / percentile / tier / pagerankFresh', async () => {
     const { service } = await makeService();
-    const e1 = await service.createEvent({ title: '事件A', evidence: [ev()] });
-    await service.createEvent({ title: '事件B', evidence: [ev()] });
-    await service.createEvent({ title: '事件C', evidence: [ev()] });
+    const e1 = await service.createEvent({ title: '事件A', sessionScope: 'sessA', evidence: [ev()] });
+    await service.createEvent({ title: '事件B', sessionScope: 'sessA', evidence: [ev()] });
+    await service.createEvent({ title: '事件C', sessionScope: 'sessA', evidence: [ev()] });
     const s = service.computeNodeScore(e1.id, await service.loadAll());
     expect(s).not.toBeNull();
     // rank 字符串形如 "k/N"，同 kind 共 3 个 event
@@ -383,7 +405,7 @@ describe('user-relation: computeDirectionalDegree', () => {
   it('桥型边（person-event）不计入有向剖面', async () => {
     const { service } = await makeService();
     const p = await service.observePerson('pf', 'p');
-    const e1 = await service.createEvent({ title: '事件1', evidence: [ev()] });
+    const e1 = await service.createEvent({ title: '事件1', sessionScope: 'sessA', evidence: [ev()] });
     await service.addPersonEventEdge({
       fromPersonId: p.id,
       toEventId: e1.id,
@@ -397,8 +419,8 @@ describe('user-relation: computeDirectionalDegree', () => {
 
   it('event 节点：caused-by 入度反映 sink 性质', async () => {
     const { service } = await makeService();
-    const cause = await service.createEvent({ title: '起因事件', evidence: [ev()] });
-    const sink = await service.createEvent({ title: '结果事件', evidence: [ev()] });
+    const cause = await service.createEvent({ title: '起因事件', sessionScope: 'sessA', evidence: [ev()] });
+    const sink = await service.createEvent({ title: '结果事件', sessionScope: 'sessA', evidence: [ev()] });
     await service.addEventEventEdge({
       fromEventId: cause.id,
       toEventId: sink.id,
@@ -452,8 +474,8 @@ describe('user-relation: 首次建边默认权按 role/relationType 区分', () 
 
   it('person-event: initiator 起始 0.5，witness 起始 0.15', async () => {
     const { service } = await makeService();
-    const ev1 = await service.createEvent({ title: '开会', evidence: [ev()] });
-    const ev2 = await service.createEvent({ title: '路过', evidence: [ev()] });
+    const ev1 = await service.createEvent({ title: '开会', sessionScope: 'sessA', evidence: [ev()] });
+    const ev2 = await service.createEvent({ title: '路过', sessionScope: 'sessA', evidence: [ev()] });
     const e1 = await service.addPersonEventEdge({
       fromPersonId: 'onebot:p2',
       toEventId: ev1.id,
@@ -523,7 +545,7 @@ describe('user-relation: findNodeById（节点存在性统一查找）', () => {
 
   it('event UUID 命中', async () => {
     const { service } = await makeService();
-    const e = await service.createEvent({ title: '会议', evidence: [ev()] });
+    const e = await service.createEvent({ title: '会议', sessionScope: 'sessA', evidence: [ev()] });
     const r = await service.findNodeById(e.id);
     expect(r).toEqual({ kind: 'event', name: '会议' });
   });

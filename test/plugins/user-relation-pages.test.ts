@@ -53,6 +53,7 @@ async function boot(name = 'Alice') {
     title: '周末爬山',
     category: 'collaboration',
     summary: '一起去爬山',
+    sessionScope: 's1',
     evidence: [{ sessionId: 's1', messageIds: ['m1'], quote: '周末去爬山吗', extractedAt: 1 }],
   });
   const edge = await service.addPersonEventEdge({
@@ -235,7 +236,7 @@ it('图上实体和事件的标签按码点截断，末尾扩展汉字保持完�
   const name = `${'甲'.repeat(15)}𠮷`,
     title = `${'乙'.repeat(17)}𠮷`;
   await service.createEntity({ name: `${name}野`, entityKind: 'place', evidence: [] });
-  await service.createEvent({ title: `${title}野`, evidence: [] });
+  await service.createEvent({ title: `${title}野`, sessionScope: 'global', evidence: [] });
   const graph = await pages.data<GraphSource>('user-relation', 'graph');
   expect(graph.nodes.map(node => node.label)).toEqual(expect.arrayContaining([`${name}…`, `${title}…`]));
 });

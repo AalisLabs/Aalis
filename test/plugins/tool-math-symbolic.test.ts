@@ -1,22 +1,30 @@
-import { describe, expect, it } from 'vitest';
+import { getEventListeners } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
 import type { ProcessService, SpawnOptions } from '../../packages/api-process/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { registerSymbolicTools } from '../../packages/plugin-tool-math/src/tools/symbolic.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { callWithin } from '../fixtures/tool-call.js';
+import { within } from '../helpers/settling.js';
 
 type Tool = Omit<RegisteredTool, 'pluginName'>;
 
 /**
- * 登记 math_symbolic，交回工具、关掉这次激活的函数（断开它的信号）与每次起子进程时给 process 服务的选项。process 服务是本机
- * 真的那个；withProcess 为假时不在
+ * 登记 math_symbolic，交回工具、关掉这次激活的函数（断开它的信号）、每次起子进程时给 process 服务的选项，与子进程还有几个没退出、
+ * 同时在跑的最多几个。process 服务是本机真的那个；withProcess 为假时不在
  */
-function registered(withProcess = true): { tool: Tool; close: (reason: unknown) => void; options: SpawnOptions[] } {
+function registered(withProcess = true): {
+  tool: Tool;
+  close: (reason: unknown) => void;
+  options: SpawnOptions[];
+  children: { running: number; peak: number };
+} {
   let tool: Tool | undefined;
   const activation = new AbortController();
   const local = new LocalProcessService({} as never);
   const options: SpawnOptions[] = [];
+  const children = { running: 0, peak: 0 };
   registerSymbolicTools(
     stubBoundTools({
       onRegister: t => {
@@ -28,9 +36,14 @@ function registered(withProcess = true): { tool: Tool; close: (reason: unknown) 
       ? {
           present: true,
           use: {
-            execFile: (cmd, args, opts = {}) => {
+            execFile: async (cmd, args, opts = {}) => {
               options.push(opts);
-              return local.execFile(cmd, args, opts);
+              children.peak = Math.max(children.peak, ++children.running);
+              try {
+                return await local.execFile(cmd, args, opts);
+              } finally {
+                children.running--;
+              }
             },
           } as ProcessService,
         }
@@ -42,7 +55,7 @@ function registered(withProcess = true): { tool: Tool; close: (reason: unknown) 
         },
   );
   if (!tool) throw new Error('math_symbolic 未登记');
-  return { tool, close: reason => activation.abort(reason), options };
+  return { tool, close: reason => activation.abort(reason), options, children };
 }
 
 // 调用都经 callWithin 限时：计算若在主线程上同步算，会占住事件循环，用例自己的时限打断不了，vm 的时限能。
@@ -236,6 +249,67 @@ describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
       expression: '1 inch to cm',
       scope: {},
       value: '2.54 cm',
+    });
+  });
+
+  // 每个子进程的堆上限 256 MiB、时限 10 秒，模型一轮并行调几次时同时起几个就占几倍：同一时刻至多起一个，后来的按先后排队。
+  // 排队的那次在调用里同步排上，不用等
+  describe('同一时刻至多一个子进程，后来的按先后排队', () => {
+    const timedOut = { error: '符号计算失败: 计算超时（超过 2 秒），请简化表达式' };
+    const evaluate = (expression: string) => ({ operation: 'evaluate', expression });
+
+    it('并行的几次调用：子进程一个接一个起，各次照常算出', async () => {
+      const { tool, options, children } = registered();
+      const results = await Promise.all(['1+2', '2*3', '10-3'].map(e => callWithin(LIMIT, tool, evaluate(e))));
+      expect(results.map(({ value }) => value)).toEqual([3, 6, 7]);
+      expect(options).toHaveLength(3);
+      expect(children.peak).toBe(1);
+      // 排队等过的那几次轮到时摘掉自己的监听：不带信号的调用排队时挂在本插件这次激活的信号上
+      for (const { signal } of options) expect(getEventListeners(signal!, 'abort')).toEqual([]);
+    });
+
+    it('排队中的那次被停止：不起子进程，以中止原因失败；排在后面的照常算出', async () => {
+      const { tool, options, children } = registered();
+      const first = callWithin(LIMIT, tool, unfinishable);
+      const controller = new AbortController();
+      const queued = callWithin(LIMIT, tool, evaluate('1+2'), { sessionId: 's', signal: controller.signal });
+      const last = callWithin(LIMIT, tool, evaluate('2*3'));
+      const reason = new Error('这一轮被停下');
+      controller.abort(reason);
+
+      await expect(within(queued, 500)).rejects.toBe(reason);
+      expect(await first).toEqual(timedOut);
+      expect(await last).toMatchObject({ value: 6 });
+      expect(options, '停下的那次没起子进程').toHaveLength(2);
+      expect(children.peak).toBe(1);
+    });
+
+    it('本插件关闭时排队中的调用都以关闭的中止原因失败，不起子进程', async () => {
+      const closing = registered();
+      const first = callWithin(LIMIT, closing.tool, unfinishable);
+      const queued = [
+        callWithin(LIMIT, closing.tool, evaluate('1+2')),
+        callWithin(LIMIT, closing.tool, evaluate('2*3'), { sessionId: 's', signal: new AbortController().signal }),
+      ];
+      await vi.waitFor(() => expect(closing.options).toHaveLength(1));
+      const reason = new Error('本插件关闭');
+      closing.close(reason);
+
+      await Promise.all([first, ...queued].map(call => expect(within(call, 5_000)).rejects.toBe(reason)));
+      expect(closing.options).toHaveLength(1);
+      expect(closing.children.running).toBe(0);
+    });
+
+    // 已断开的信号不再发出断开的事件：排上了就要等前面的都了结（前面那次最长到 10 秒的时限）才失败
+    it('前面一次在算时，调用时已被停止的那次立刻以中止原因失败，不起子进程', async () => {
+      const { tool, options } = registered();
+      const first = callWithin(LIMIT, tool, unfinishable);
+      const reason = new Error('这一轮被停下');
+      const stopped = callWithin(LIMIT, tool, evaluate('1+2'), { sessionId: 's', signal: AbortSignal.abort(reason) });
+
+      await expect(within(stopped, 500)).rejects.toBe(reason);
+      expect(await first).toEqual(timedOut);
+      expect(options).toHaveLength(1);
     });
   });
 });

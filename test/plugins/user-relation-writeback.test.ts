@@ -404,7 +404,7 @@ it.each(['{"verdict":"same"}', '{"verdict":'])('核验输出被截断 %s 不能�
 
 it('缺少证据字段的一条记忆不能使同范围的有效事件无法读取', async () => {
   const { app, mem, service, warn } = await setup();
-  const good = await service.createEvent({ title: '可读', evidence: evidence(1) });
+  const good = await service.createEvent({ title: '可读', sessionScope: 's', evidence: evidence(1) });
   await mem.saveMetadata('user-relation', 'event:bad', { ...good, id: 'bad', evidence: null });
   const snap = await service.loadAll();
   await app.stop();
@@ -416,7 +416,7 @@ it('缺少证据字段的一条记忆不能使同范围的有效事件无法读�
 it('证据够五条的弱边也不能从纠错入口直接删除', async () => {
   const { app, service } = await setup();
   const p = await service.observePerson('test', 'u');
-  const event = await service.createEvent({ title: '事件', evidence: evidence(1) });
+  const event = await service.createEvent({ title: '事件', sessionScope: 's', evidence: evidence(1) });
   const e = await service.addPersonEventEdge({
     fromPersonId: p.id,
     toEventId: event.id,
@@ -432,7 +432,7 @@ it('证据够五条的弱边也不能从纠错入口直接删除', async () => {
 it('淘汰一条边产生的孤儿也算入删除统计', async () => {
   const { app, service } = await setup();
   const p = await service.observePerson('test', 'u');
-  const event = await service.createEvent({ title: '事件', evidence: evidence(1) });
+  const event = await service.createEvent({ title: '事件', sessionScope: 's', evidence: evidence(1) });
   await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: event.id, role: 'witness', evidence: evidence(1) });
   const report = await service.evictByQuota({
     maxEdges: 1,
@@ -478,10 +478,10 @@ it('清理全是孤儿的人物图只遍历一遍记录', async () => {
 
 it('明确给出已有编号强化与按名称复用，权重相同', async () => {
   const { app, service } = await setup();
-  const a = await service.createEvent({ title: '甲', evidence: evidence(1) });
-  await service.createEvent({ title: '乙', evidence: evidence(1) });
+  const a = await service.createEvent({ title: '甲', sessionScope: 's', evidence: evidence(1) });
+  await service.createEvent({ title: '乙', sessionScope: 's', evidence: evidence(1) });
   const updated = await service.reinforceEvent(a.id, { title: '甲', evidence: evidence(2).slice(1) });
-  const named = await service.createEvent({ title: '乙', evidence: evidence(2).slice(1) });
+  const named = await service.createEvent({ title: '乙', sessionScope: 's', evidence: evidence(2).slice(1) });
   await app.stop();
   expect(updated?.weight).toBe(named.weight);
 });
@@ -491,7 +491,7 @@ it('重复回写按强化时的基准和时间衰减，同一时刻不重复扣�
   const now = vi.spyOn(Date, 'now');
   try {
     now.mockReturnValue(86400000);
-    const initial = await service.createEvent({ title: '读书会', evidence: [] });
+    const initial = await service.createEvent({ title: '读书会', sessionScope: 'global', evidence: [] });
     for (const days of [1, 1, 2]) {
       now.mockReturnValue(initial.lastReinforcedAt + days * 86400000);
       await service.rewriteWeights({ halfLifeDays: 1, floor: 0.1 });
@@ -539,7 +539,7 @@ it('多次回写不能让同一未强化事件的权重低于原值的 30%', asy
   const now = vi.spyOn(Date, 'now');
   try {
     now.mockReturnValue(86400000);
-    const initial = await service.createEvent({ title: '事件', evidence: evidence(1) });
+    const initial = await service.createEvent({ title: '事件', sessionScope: 's', evidence: evidence(1) });
     for (const day of [2, 3, 5]) {
       now.mockReturnValue(day * 86400000);
       await service.rewriteWeights({ halfLifeDays: 1, floor: 0.3 });
@@ -558,7 +558,10 @@ it('多次回写不能让同一未强化事件的权重低于原值的 30%', asy
 
 it.each([{ weight: 0.8 }, { lastReinforcedAt: 2 }])('衰减计算前已有另一笔权重更新 %j，跳过这一条', async patch => {
   const { service, app, store } = await setup();
-  const event = { ...(await service.createEvent({ title: '聚会', evidence: [] })), lastReinforcedAt: 1 };
+  const event = {
+    ...(await service.createEvent({ title: '聚会', sessionScope: 'global', evidence: [] })),
+    lastReinforcedAt: 1,
+  };
   await store.upsertEvent(event);
   const load = store.loadAll.bind(store);
   vi.spyOn(store, 'loadAll').mockImplementationOnce(async () => {
@@ -574,7 +577,7 @@ it.each([{ weight: 0.8 }, { lastReinforcedAt: 2 }])('衰减计算前已有另一
 it('权重已到下限时不推进强化时间或计作衰减写入', async () => {
   const { service, app, store } = await setup();
   const event = {
-    ...(await service.createEvent({ title: '聚会', evidence: [] })),
+    ...(await service.createEvent({ title: '聚会', sessionScope: 'global', evidence: [] })),
     lastReinforcedAt: 1,
     weight: 0.3,
     decayBase: 1,
@@ -621,7 +624,7 @@ it('没有可用模型时整理边不扫描待重写摘要', async () => {
 });
 it('整理同端点边期间删除事件，整理不能把边写回', async () => {
   const { app, service, store } = await setup();
-  const e = await service.createEvent({ title: '事件', evidence: evidence(1) });
+  const e = await service.createEvent({ title: '事件', sessionScope: 's', evidence: evidence(1) });
   const o = await service.createEntity({ name: '对象', entityKind: 'thing', evidence: evidence(1) });
   const ends = { fromEventId: e.id, toEntityId: o.id };
   await service.addEventEntityEdge({ ...ends, relationType: 'part-of', evidence: evidence(1) });
@@ -704,7 +707,7 @@ it('相同拓扑、证据数与初始权重下，配额淘汰应留下刚强化�
 
 it('事件改名后仍能用原标题检索', async () => {
   const { app, service } = await setup();
-  const e = await service.createEvent({ title: '原标题', evidence: evidence(1) });
+  const e = await service.createEvent({ title: '原标题', sessionScope: 's', evidence: evidence(1) });
   await service.renameNode({ kind: 'event', id: e.id, newName: '新标题' });
   const hits = service.searchEvents({ keyword: '原标题', graph: await service.loadAll() });
   await app.stop();
@@ -734,8 +737,7 @@ it('全图清空提交期间开始的改名不能恢复被删的人', async () =
   finish.resolve();
   await new Promise(resolve => setImmediate(resolve));
   release.resolve();
-  const [deleted, changed] = await Promise.all([clearing, edit]);
-  expect(changed).toBe(false);
+  const [deleted] = await Promise.all([clearing, edit]);
   const snap = await service.loadAll();
   await app.stop();
   expect(deleted).toBe(1);
@@ -743,7 +745,7 @@ it('全图清空提交期间开始的改名不能恢复被删的人', async () =
 });
 it('自定义关系词 constructor 也应使用未命中时的默认权重', async () => {
   const { app, service } = await setup();
-  const e = await service.createEvent({ title: '事件', evidence: evidence(1) });
+  const e = await service.createEvent({ title: '事件', sessionScope: 's', evidence: evidence(1) });
   const o = await service.createEntity({ name: '对象', entityKind: 'thing', evidence: evidence(1) });
   const edge = await service.addEventEntityEdge({
     fromEventId: e.id,
@@ -763,7 +765,7 @@ it.each([
   ['part-of', 'about', 'part-of'],
 ])('同端点的 %s 和 %s 按关系强度再按权重保留 %s，证据相同也要写回最大权重', async (first, second, kept) => {
   const { app, service } = await setup();
-  const event = await service.createEvent({ title: '参观', evidence: [] });
+  const event = await service.createEvent({ title: '参观', sessionScope: 'global', evidence: [] });
   const entity = await service.createEntity({ name: '展馆', entityKind: 'place', evidence: [] });
   const ends = { fromEventId: event.id, toEntityId: entity.id, evidence: evidence(1) };
   await service.addEventEntityEdge({ ...ends, relationType: first, weight: 0.3 });
@@ -776,7 +778,7 @@ it.each([
 
 it('同消息的事件实体边折叠后保留强关系与最新的证据时间', async () => {
   const { app, service } = await setup();
-  const event = await service.createEvent({ title: '参观', evidence: [] });
+  const event = await service.createEvent({ title: '参观', sessionScope: 'global', evidence: [] });
   const entity = await service.createEntity({ name: '博物馆', entityKind: 'place', evidence: [] });
   for (const [relationType, extractedAt] of [
     ['part-of', 1],
@@ -844,7 +846,7 @@ it('按实体编号强化也会增加权重', async () => {
 it.each(['maxPersons', 'maxEvents', 'maxEntities'])('按 %s 淘汰后只对剩余边算配额，回执计入孤儿', async limit => {
   const { app, service } = await setup();
   const person = await service.observePerson('test', 'a');
-  const event = await service.createEvent({ title: '事件', evidence: [] });
+  const event = await service.createEvent({ title: '事件', sessionScope: 'global', evidence: [] });
   const entity = await service.createEntity({ name: '实体', entityKind: 'thing', evidence: [] });
   await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: event.id, role: 'participant' });
   await service.addEventEntityEdge({ fromEventId: event.id, toEntityId: entity.id, relationType: 'about' });
@@ -895,7 +897,7 @@ it('清理孤儿时一并删除相关的否决缓存和向量，保留相连节�
 it('单读和读全图都跳过键值不符、字段损坏的节点和边，每次按键告警', async () => {
   const { app, service, store, mem, warn } = await setup();
   const person = await service.observePerson('1', '2');
-  const event = await service.createEvent({ title: '会议', evidence: evidence(1) });
+  const event = await service.createEvent({ title: '会议', sessionScope: 's', evidence: evidence(1) });
   const entity = await service.createEntity({ name: '展厅', entityKind: 'place', evidence: evidence(1) });
   const edge = await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: event.id, role: 'participant' });
   const other = await service.addEventEntityEdge({
@@ -1020,7 +1022,7 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
 
 it('旧的事件记录里多出的 occurrences 不看：什么值都照常读入，不告警', async () => {
   const { app, service, store, mem, warn } = await setup();
-  const event = await service.createEvent({ title: '会议', evidence: evidence(1) });
+  const event = await service.createEvent({ title: '会议', sessionScope: 's', evidence: evidence(1) });
   try {
     for (const occurrences of [[1, 2], {}, ['a']]) {
       await mem.saveMetadata('user-relation', `event:${event.id}`, { ...event, occurrences });
@@ -1107,7 +1109,7 @@ const unlimited = { maxEvents: 0, maxEdges: 0, maxEntities: 0 };
 
 it('首次清理的悬空边和由此孤立的事件都计入淘汰回执', async () => {
   const { service, app } = await setup();
-  const event = await service.createEvent({ title: '事件', evidence: [] });
+  const event = await service.createEvent({ title: '事件', sessionScope: 'global', evidence: [] });
   await service.addPersonEventEdge({ fromPersonId: 'test:missing', toEventId: event.id, role: 'participant' });
   expect(await service.evictByQuota(unlimited)).toMatchObject({ deletedEdges: 1, deletedEvents: 1 });
   expect((await service.loadAll()).edges).toEqual([]);
@@ -1118,11 +1120,11 @@ it('裸事件优先淘汰，即使有归属的事件更久未强化', async () =
   const { service, app } = await setup();
   const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
   try {
-    const anchored = await service.createEvent({ title: '第一场', evidence: [] });
+    const anchored = await service.createEvent({ title: '第一场', sessionScope: 'global', evidence: [] });
     const entity = await service.createEntity({ name: '展览', entityKind: 'thing', evidence: [] });
     await service.addEventEntityEdge({ fromEventId: anchored.id, toEntityId: entity.id, relationType: 'part-of' });
     now.mockReturnValue(86400000);
-    const bare = await service.createEvent({ title: '第二场', evidence: [] });
+    const bare = await service.createEvent({ title: '第二场', sessionScope: 'global', evidence: [] });
     await service.addEventEntityEdge({ fromEventId: bare.id, toEntityId: entity.id, relationType: 'about' });
     await service.evictByQuota({ ...unlimited, maxEvents: 2, targetPct: 0.5, hysteresisPct: 0 });
     expect((await service.loadAll()).events.map(e => e.id)).toEqual([anchored.id]);
@@ -1135,7 +1137,7 @@ it('裸事件优先淘汰，即使有归属的事件更久未强化', async () =
 it.each(['louvain', 'leiden', 'slpa'] as const)('%s 未删时只查一次孤儿并写回排名与社群', async communityAlgorithm => {
   const { service, app } = await setup();
   const p = await service.observePerson('test', 'a');
-  const ev = await service.createEvent({ title: '事件', evidence: [] });
+  const ev = await service.createEvent({ title: '事件', sessionScope: 'global', evidence: [] });
   const en = await service.createEntity({ name: '地点', entityKind: 'place', evidence: [] });
   await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
   await service.addEventEntityEdge({ fromEventId: ev.id, toEntityId: en.id, relationType: 'part-of' });
@@ -1307,7 +1309,7 @@ it('摘要核验时实体被同编号的另一条记录取代，即使摘要相�
 async function sharedEvent(count: number) {
   const ctx = await setup();
   const { service, store } = ctx;
-  const event = await service.createEvent({ title: '讨论', evidence: evidence(1) });
+  const event = await service.createEvent({ title: '讨论', sessionScope: 's', evidence: evidence(1) });
   const person = await service.observePerson('p', '0');
   const edge = await service.addPersonEventEdge({
     fromPersonId: person.id,
@@ -1342,7 +1344,7 @@ it.each(['人物', '事件', '实体', '边'])('待删的孤立%s在读图后变
     events: [kept],
   } = await store.loadAll();
   const person = await service.observePerson('p', 'a');
-  const event = await service.createEvent({ title: '会议', evidence: [] });
+  const event = await service.createEvent({ title: '会议', sessionScope: 'global', evidence: [] });
   const entity = await service.createEntity({ name: '会场', entityKind: 'place', evidence: [] });
   const edge = await service.addPersonEventEdge({ fromPersonId: 'p:missing', toEventId: kept.id, role: 'participant' });
   const load = store.loadAll.bind(store);
@@ -1504,7 +1506,7 @@ it('清空前取得写入资格的操作不能再删同键新记录', async () =
 it.each(['人物', '事件', '实体', '边'])('清空后按原样重建的%s不被在途清理删除或计数', async kind => {
   const { app, service, store } = await setup();
   if (kind === '人物') await service.observePerson('p', 'a');
-  if (kind === '事件') await service.createEvent({ title: '聚会', evidence: [] });
+  if (kind === '事件') await service.createEvent({ title: '聚会', sessionScope: 'global', evidence: [] });
   if (kind === '实体') await service.createEntity({ name: '会场', entityKind: 'place', evidence: [] });
   if (kind === '边')
     await service.addPersonEventEdge({ fromPersonId: 'p:a', toEventId: 'absent', role: 'participant' });

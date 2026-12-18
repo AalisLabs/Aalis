@@ -103,7 +103,7 @@ export interface EventNode extends DecayingWeight {
   /** 事件简称（LLM 提取生成，限长，便于图上显示） */
   title: string;
   /**
-   * 会话作用域（取值 = 提取它的会话，即 evidence[0].sessionId；建事件时两者都没给则为 'global'）。
+   * 会话作用域（取值 = 提取它的会话，建事件时由调用方给出）。
    * 作用：同名事件去重 / 强化匹配时的「硬隔离」键——
    * - 同 title + 同 scope → 强化（同一件事）
    * - 同 title + 不同 scope → 独立节点（避免「约定下周活动」跨群串线）

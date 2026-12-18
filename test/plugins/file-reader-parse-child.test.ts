@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { getEventListeners } from 'node:events';
 import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -33,7 +34,8 @@ import { within } from '../helpers/settling.js';
 // 宿主的堆不随之涨。PDF 取出的文字合计、DOCX 解压出的字节合计超过读取上限（maxFileSizeMB）时不交回正文，撑满子进程的堆时它
 // 中止，都写读不出「<格式> 解压后超过大小限制」。调用的中止信号断开、本插件关闭时 process 服务停掉子进程，以中止原因落定，不按
 // 解析失败报、不记解析失败的告警，取到的文字不交回；上传时内联解析接本插件这次激活的信号，停用时同样中止。process 服务不在时
-// PDF 与 DOCX 读不出，写明要启用它。
+// PDF 与 DOCX 读不出，写明要启用它。解析的子进程同一时刻至多一个：几份同时要解析时按先后排队，排队中停下、本插件关闭的不起
+// 子进程，按中止收尾。
 // 逐页取的文字照 unpdf 的 extractText（mergePages）规整空白，与它一次取全部页的结果相同。
 // process 服务是本机真的那个（起 node 时同仓包走源码，见 source-process），外包一层记下起过几个子进程、各自的参数、还有几个
 // 没退出、各自怎样退出。文件默认在群里上传（受众里有别人，上传时不解析），读的时候才解析；上传时内联解析的几条在不在会话表里的
@@ -44,6 +46,8 @@ const local = sourceProcessService();
 const children = {
   started: 0,
   running: 0,
+  /** 这条用例里同时在跑的最多几个 */
+  peak: 0,
   args: [] as (readonly string[])[],
   options: [] as SpawnOptions[],
   ended: [] as ExecResult[],
@@ -53,7 +57,7 @@ const recordedProcess = {
     children.started++;
     children.args.push(args[1]);
     children.options.push(args[2] ?? {});
-    children.running++;
+    children.peak = Math.max(children.peak, ++children.running);
     try {
       const result = await local.execFile(...args);
       children.ended.push(result);
@@ -123,27 +127,22 @@ const warns: string[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
   warns.length = 0;
+  children.peak = 0;
   children.args.length = 0;
   children.options.length = 0;
   children.ended.length = 0;
 });
 
 /**
- * 在 sessionId 里（默认在群里）上传一份文件，名字是 name（默认 zz.pdf；输入阶段的信号是 agentSignal，本插件的配置是 config，
- * withProcess 为假时不提供 process 服务，给了 describeImage 时登记只有它的识图服务），交回读它的调用。上传时内联解析的，等上传
- * 处理落定才交回
+ * 起一个装了本插件的应用（本插件的配置是 config，withProcess 为假时不提供 process 服务，给了 describeImage 时登记只有它的识图
+ * 服务），交回上传的做法：在 sessionId 里（默认在群里）上传几份文件（输入阶段的信号是 agentSignal），交回读各份的调用。上传时
+ * 内联解析的，等上传处理落定才交回
  */
-async function uploaded(
-  data: Buffer,
-  {
-    sessionId = GROUP,
-    name = 'zz.pdf',
-    agentSignal = new AbortController().signal,
-    config = {},
-    withProcess = true,
-    describeImage = undefined as MediaService['describeImage'] | undefined,
-  } = {},
-) {
+async function readerApp({
+  config = {},
+  withProcess = true,
+  describeImage = undefined as MediaService['describeImage'] | undefined,
+} = {}) {
   const logHub = new LogHub();
   logHub.onEntry(entry => void warns.push(entry.message));
   const app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
@@ -160,15 +159,41 @@ async function uploaded(
   if (describeImage) host.provide.use(media, { describeImage } as MediaService);
   await registerNetwork(app);
   await app.plugins.register(fileReaderPlugin, config);
-  const message: IncomingMessage = {
-    content: '看看这个',
-    sessionId,
-    platform: 'onebot',
-    attachments: [{ kind: 'file', name, data: `data:application/octet-stream;base64,${data.toString('base64')}` }],
+  return async (
+    files: { name: string; data: Buffer }[],
+    { sessionId = GROUP, agentSignal = new AbortController().signal } = {},
+  ) => {
+    const message: IncomingMessage = {
+      content: '看看这个',
+      sessionId,
+      platform: 'onebot',
+      attachments: files.map(({ name, data }) => ({
+        kind: 'file' as const,
+        name,
+        data: `data:application/octet-stream;base64,${data.toString('base64')}`,
+      })),
+    };
+    await host.hooks.use.run('agent:input:before', { message, signal: agentSignal }, async () => {});
+    return (message.attachments ?? []).map(
+      ({ data: ref }) =>
+        (signal?: AbortSignal) =>
+          handlers.get('read_uploaded_file')!({ ref }, { sessionId, signal }),
+    );
   };
-  await host.hooks.use.run('agent:input:before', { message, signal: agentSignal }, async () => {});
-  const ref = message.attachments?.[0]?.data;
-  return (signal?: AbortSignal) => handlers.get('read_uploaded_file')!({ ref }, { sessionId, signal });
+}
+
+/** 在 sessionId 里（默认在群里）上传一份文件，名字是 name（默认 zz.pdf），交回读它的调用；别的选项见 readerApp */
+async function uploaded(
+  data: Buffer,
+  {
+    sessionId,
+    name = 'zz.pdf',
+    agentSignal,
+    ...options
+  }: { sessionId?: string; name?: string; agentSignal?: AbortSignal } & Parameters<typeof readerApp>[0] = {},
+) {
+  const [read] = await (await readerApp(options))([{ name, data }], { sessionId, agentSignal });
+  return read;
 }
 
 /** 上传到不在会话表里的会话（上传时内联解析），交回上传的处理 */
@@ -522,5 +547,100 @@ describe('read_uploaded_file 按解析用的堆给 DOCX 把关', () => {
     expect(children.args.map(args => args.at(-1))).toEqual(['8']);
     expect(warns.join('\n'), '没有内嵌图片时不报识别结果为空').not.toContain('识别结果为空');
     expect(children.ended.map(({ code }) => code)).toEqual([0]);
+  });
+});
+
+/** 等后来的排进解析的队：读字节、判附件与存会话附件都在内存里，100 毫秒里早已排上 */
+const queuedUp = () => new Promise(resolve => setTimeout(resolve, 100));
+
+/** 起过的子进程各跑的是哪个脚本 */
+const scripts = () => children.args.map(args => /(pdf|docx)-child/.exec(args[1])?.[0]);
+
+// 每个解析的子进程的堆按读取上限给，模型一轮并行读几份、上传时内联解析的同时读别的，同时起几个就占几倍：同一时刻至多起一个，
+// 后来的按先后排队。排队中停下的不起子进程，按中止收尾
+describe('解析 PDF 与 DOCX 的子进程同一时刻至多一个', () => {
+  it('读工具并行读几份 PDF 与 DOCX、其间上传时内联解析两份：子进程一个接一个起，各份照常读出', async () => {
+    const upload = await readerApp();
+    const reads = await upload([
+      { name: 'zz-1.pdf', data: textPdf(['zz-1']) },
+      { name: 'zz-2.docx', data: minimalDocx(['zz-2']) },
+      { name: 'zz-3.pdf', data: textPdf(['zz-3']) },
+      { name: 'zz-4.docx', data: minimalDocx(['zz-4']) },
+    ]);
+    const before = children.started;
+    const reading = Promise.all(reads.map(read => read()));
+    const inline = upload(
+      [
+        { name: 'zz-5.docx', data: minimalDocx(['zz-5']) },
+        { name: 'zz-6.pdf', data: textPdf(['zz-6']) },
+      ],
+      { sessionId: 'zz-不在会话表里' },
+    );
+
+    const texts = await reading;
+    await inline;
+    for (const [i, text] of texts.entries()) expect(text).toContain(`--- 内容 ---\nzz-${i + 1}`);
+    expect(children.started, '上传时内联解析的两份也起了子进程').toBe(before + 6);
+    expect(children.peak).toBe(1);
+    // 排队等过的那几次轮到时摘掉自己的监听：不带信号的读排队时挂在本插件这次激活的信号上
+    for (const { signal } of children.options) expect(getEventListeners(signal!, 'abort')).toEqual([]);
+  });
+
+  it('排队中的读工具调用与上传时内联解析停下：不起子进程，以中止原因落定，不记解析失败；排在后面的照常读出', async () => {
+    const upload = await readerApp({ config: { maxFileSizeMB: 4 } });
+    const [slow, queued, after] = await upload([
+      { name: 'zz-1.docx', data: denseDocx(4, ONE_CHAR) },
+      { name: 'zz-2.pdf', data: textPdf(['zz-2']) },
+      { name: 'zz-3.docx', data: minimalDocx(['zz-3']) },
+    ]);
+    const before = children.started;
+    const first = slow();
+    await childStarted(before);
+    const ac = new AbortController();
+    const stop = new Error('zz-停下');
+    const waiting = queued(ac.signal);
+    const agentStop = new AbortController();
+    const uploading = upload([{ name: 'zz-4.pdf', data: textPdf(['zz-4']) }], {
+      sessionId: 'zz-不在会话表里',
+      agentSignal: agentStop.signal,
+    });
+    const last = after();
+    await queuedUp();
+    expect(children.started, '前一份还在解析，后面的都在排队').toBe(before + 1);
+    ac.abort(stop);
+    agentStop.abort();
+
+    await expect(within(waiting, 500)).rejects.toBe(stop);
+    await within(uploading, 500);
+    expect(await first).toContain('--- 内容 ---\nx\n\nx');
+    expect(await last).toContain('--- 内容 ---\nzz-3');
+    expect(scripts()).toEqual(['docx-child', 'docx-child']);
+    expect(children.peak, '停下的不占位置，排在后面的照样等在跑的那个退出').toBe(1);
+    expect(warns.join('\n')).not.toMatch(/解析失败|文件处理失败/);
+  });
+
+  it('本插件关闭时排队中的读与上传时内联解析都以本次激活的中止原因落定，不起子进程', async () => {
+    const upload = await readerApp({ config: { maxFileSizeMB: 4 } });
+    const [slow, queuedPdf, queuedDocx] = await upload([
+      { name: 'zz-1.docx', data: denseDocx(4, ONE_CHAR) },
+      { name: 'zz-2.pdf', data: textPdf(['zz-2']) },
+      { name: 'zz-3.docx', data: minimalDocx(['zz-3']) },
+    ]);
+    const before = children.started;
+    const first = slow();
+    await childStarted(before);
+    const waiting = [queuedPdf(), queuedDocx(new AbortController().signal)];
+    const uploading = upload([{ name: 'zz-4.pdf', data: textPdf(['zz-4']) }], { sessionId: 'zz-不在会话表里' });
+    await queuedUp();
+    expect(children.started, '前一份还在解析，后面的都在排队').toBe(before + 1);
+    await within(accepted(apps[0].plugins.disable(fileReaderPlugin.name)), 500);
+
+    await Promise.all(
+      [first, ...waiting].map(reading => expect(within(reading, 500)).rejects.toMatchObject({ name: 'AbortError' })),
+    );
+    await within(uploading, 500);
+    expect(scripts()).toEqual(['docx-child']);
+    expect(children.running).toBe(0);
+    expect(warns.join('\n')).not.toMatch(/解析失败|文件处理失败/);
   });
 });

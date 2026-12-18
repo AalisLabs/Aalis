@@ -56,14 +56,14 @@ const RELATION_NAMES: Record<string, string | TextRef> = {
   opposite: t('relationOpposite'),
 };
 
-/** 落盘值的显示名：表里有的取字典里的名字，表里没有的（第一方之外写进的值、词表之外的关系词）原样显示 */
-const nameIn = (names: Readonly<Record<string, string | TextRef>>, value: string): string | TextRef =>
-  Object.hasOwn(names, value) ? names[value] : value;
-
 /** 边上的关系：人物对事件、实体是角色，其余是关系类型 */
 export const edgeRelation = (e: RelationEdge) =>
   e.kind === 'person-event' || e.kind === 'person-entity' ? e.role : e.relationType;
-const edgeLabel = (edge: RelationEdge) => nameIn(RELATION_NAMES, edgeRelation(edge));
+/** 边上关系的显示名：表里有的取字典里的名字，词表之外的关系词原样显示 */
+const edgeLabel = (edge: RelationEdge) => {
+  const relation = edgeRelation(edge);
+  return Object.hasOwn(RELATION_NAMES, relation) ? RELATION_NAMES[relation] : relation;
+};
 
 /** 实体类型的显示名（存储里的值照旧）；/relation orphans 同用 */
 export const ENTITY_KIND_NAMES: Record<EntityKind, TextRef> = {

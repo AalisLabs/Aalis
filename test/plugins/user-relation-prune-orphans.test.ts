@@ -25,7 +25,11 @@ it('「淘汰回落目标」限 0.1 到 1，超出时这份配置不合法', () 
 describe('plugin-user-relation: pruneOrphans 收敛性', () => {
   it('只被悬空边引用的节点同一趟即被判为孤儿（不必再跑一次）', async () => {
     const { service } = await makeService();
-    const orphanOnlyViaDangling = await service.createEvent({ title: '只被悬空边引用', evidence: [] });
+    const orphanOnlyViaDangling = await service.createEvent({
+      title: '只被悬空边引用',
+      sessionScope: 'global',
+      evidence: [],
+    });
     // 悬空边：起点 person 根本不存在（节点被绕过 cascade 删除后的残留形态）
     await service.addPersonEventEdge({
       fromPersonId: 'onebot:ghost',
@@ -51,7 +55,7 @@ describe('plugin-user-relation: pruneOrphans 收敛性', () => {
   it('被存活边引用的节点不受影响（收紧不误伤）', async () => {
     const { service } = await makeService();
     await service.observePerson('onebot', 'u1');
-    const kept = await service.createEvent({ title: '有真边', evidence: [] });
+    const kept = await service.createEvent({ title: '有真边', sessionScope: 'global', evidence: [] });
     await service.addPersonEventEdge({
       fromPersonId: 'onebot:u1',
       toEventId: kept.id,
@@ -240,7 +244,8 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     const { service, cmd, kept, orphan } = await makeGraph();
     // 各项计数互不相同：孤立的人物 1、事件 2、实体 3（连同上面的真孤儿），悬空边 4（两端的节点都不存在）
     await service.observePerson('onebot', 'zz-lonely');
-    for (const title of ['孤立事件甲', '孤立事件乙']) await service.createEvent({ title, evidence: [] });
+    for (const title of ['孤立事件甲', '孤立事件乙'])
+      await service.createEvent({ title, sessionScope: 'global', evidence: [] });
     for (const name of ['孤立实体甲', '孤立实体乙']) {
       await service.createEntity({ name, entityKind: 'topic', evidence: [] });
     }

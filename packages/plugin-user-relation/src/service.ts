@@ -537,28 +537,22 @@ export class RelationService {
    * 把这个人一句话（时间戳 at）带的平台昵称同步到 Person 节点。只同步已有的节点（不建新节点，避免水群幽灵）；at 早于
    * nicknameSeenAt 的是比名字取自的那一句更早的话（等附件识别，归档事件晚到了），不同步。昵称不同时改名、刷新 lastSeenAt，并记下
    * at；相同时只把更新的 at 记进 nicknameSeenAt。不动 mentionCount / firstSeenAt / lastMentionedAt（与「显式提及」语义区分）。
-   * 返回是否真的发生了改名。
    *
    * 调用方：rename-watcher（订阅 inbound:message:archived，从 metadata.nickname 同步）。在途时记着，本插件关闭时清理等它落定
    */
-  syncDisplayName(platform: string, userId: string, displayName: string, at: number): Promise<boolean> {
+  syncDisplayName(platform: string, userId: string, displayName: string, at: number): Promise<void> {
     return this.track(() => this.runSyncDisplayName(platform, userId, displayName, at));
   }
 
   @graphWrite
-  private async runSyncDisplayName(
-    platform: string,
-    userId: string,
-    displayName: string,
-    at: number,
-  ): Promise<boolean> {
+  private async runSyncDisplayName(platform: string, userId: string, displayName: string, at: number): Promise<void> {
     const existing = await this.store.getPerson(platform, userId);
-    if (!existing || this.cleared) return false;
+    if (!existing || this.cleared) return;
     const seen = existing.nicknameSeenAt ?? 0;
-    if (at < seen) return false;
+    if (at < seen) return;
     if (existing.displayName === displayName) {
       if (at > seen) await this.store.upsertPerson({ ...existing, nicknameSeenAt: at });
-      return false;
+      return;
     }
     await this.store.upsertPerson({
       ...existing,
@@ -566,7 +560,6 @@ export class RelationService {
       lastSeenAt: Date.now(),
       nicknameSeenAt: at,
     });
-    return true;
   }
 
   @graphWrite
@@ -603,26 +596,11 @@ export class RelationService {
   async createEvent(
     input: Omit<
       EventNode,
-      | 'id'
-      | 'firstSeenAt'
-      | 'lastReinforcedAt'
-      | 'sessionScope'
-      | 'weight'
-      | 'decayBase'
-      | 'lastMentionedAt'
-      | 'mentionCount'
-    > & { sessionScope?: string },
+      'id' | 'firstSeenAt' | 'lastReinforcedAt' | 'weight' | 'decayBase' | 'lastMentionedAt' | 'mentionCount'
+    >,
   ): Promise<EventNode> {
     const now = Date.now();
-    // sessionScope 优先取显式传入；其次从 evidence[0].sessionId 推断；最终兜底 'global'。
-    // 'global' 哨兵表示「显式跨会话事件」。
-    // 若调用方真的无法给出 scope（如批处理脚本），落 'global' 并 audit warn 以便排查。
-    let scope = input.sessionScope ?? input.evidence[0]?.sessionId;
-    if (scope === undefined) {
-      scope = 'global';
-      this.logger.warn(`[user-relation] createEvent 缺失 sessionScope，回落 'global'；title="${input.title}"`);
-    }
-    const dup = await this.findEventByTitle(input.title, scope);
+    const dup = await this.findEventByTitle(input.title, input.sessionScope);
     if (dup) {
       const merged: EventNode = {
         ...dup,
@@ -639,7 +617,7 @@ export class RelationService {
       title: input.title,
       summary: input.summary,
       category: input.category,
-      sessionScope: scope,
+      sessionScope: input.sessionScope,
       firstSeenAt: now,
       lastReinforcedAt: now,
       lastMentionedAt: now,
@@ -1304,15 +1282,13 @@ export class RelationService {
   }
 
   /** 回写有效权重，保留强化时刻和首次衰减前的权重。 */
-  async rewriteWeights(
-    decay: WeightDecayCfg,
-  ): Promise<{ events: number; entities: number; edges: number; skipped: boolean }> {
+  async rewriteWeights(decay: WeightDecayCfg): Promise<{ events: number; entities: number; edges: number }> {
     return this.track(() => this.rewriteSnapshot(decay));
   }
 
   private async rewriteSnapshot(decay: WeightDecayCfg, snapshot?: RelationGraphSnapshot) {
     if (decay.halfLifeDays <= 0) {
-      return { events: 0, entities: 0, edges: 0, skipped: true };
+      return { events: 0, entities: 0, edges: 0 };
     }
     const now = Date.now();
     const snap = snapshot ?? (await this.store.loadAll());
@@ -1358,7 +1334,7 @@ export class RelationService {
       id => this.store.getEdge(id),
       v => this.store.upsertEdge(v),
     );
-    return { events, entities, edges, skipped: false };
+    return { events, entities, edges };
   }
 
   /**

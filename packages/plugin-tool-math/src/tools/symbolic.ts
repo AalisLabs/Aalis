@@ -53,13 +53,38 @@ export function registerSymbolicTools(
   proc: Pick<ServiceSelection<ProcessService>, 'present' | 'use'>,
 ): void {
   /**
+   * 已排上的各次计算都了结（子进程退出，或排队中停下、没起子进程）时兑现。计算的子进程同一时刻至多一个：每个的堆上限是
+   * HEAP_LIMIT_MB，模型一轮并行调几次时同时起几个就占几倍的内存
+   */
+  let computed: Promise<unknown> = Promise.resolve();
+
+  /**
    * 在子进程里算一次，交回子进程算出的结果原文（开始算后超过 2 秒的由子进程交回超时）；结果超过上限、子进程撑到堆上限中止、
-   * 到时限被杀时交回失败；signal 断开或本插件关闭时 process 服务停掉子进程，以中止原因失败
+   * 到时限被杀时交回失败。子进程按先后一个接一个起，排在前面的都了结才起，排队的时间不算进时限。signal 断开或本插件关闭时排队中
+   * 的不起子进程、在跑的由 process 服务停掉，都以中止原因失败
    */
   async function compute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
     if (!proc.present) return failure('符号计算需要 process 服务，请启用 @aalis/plugin-process-local');
     const stop = signal ? AbortSignal.any([signal, lifecycle.signal]) : lifecycle.signal;
+    // 进来时已断开的不排队：已断开的信号不再发断开的事件，排上了就要等前面的都了结才失败
+    stop.throwIfAborted();
+    const before = computed;
+    let settle!: () => void;
+    computed = Promise.all([
+      before,
+      new Promise<void>(resolve => {
+        settle = resolve;
+      }),
+    ]);
     try {
+      // 等排在前面的都了结；其间 stop 断开就不等了，以中止原因失败（见 catch）
+      await new Promise<void>((resolve, reject) => {
+        stop.addEventListener('abort', reject);
+        void before.then(() => {
+          stop.removeEventListener('abort', reject);
+          resolve();
+        });
+      });
       const { stdout, truncated } = await proc.use.execFile(
         process.execPath,
         [`--max-old-space-size=${HEAP_LIMIT_MB}`, CHILD],
@@ -71,6 +96,8 @@ export function registerSymbolicTools(
       stop.throwIfAborted();
       // 子进程被杀或非 0 退出：撑满堆时 V8 中止整个子进程，到时限时 process 服务杀掉它
       return failure('计算占用的内存或时间超过上限，请简化表达式');
+    } finally {
+      settle();
     }
   }
 

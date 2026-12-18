@@ -138,7 +138,7 @@ describe('整理判成层级与遗留数据整理（重复铸边回归）', () =
       });
     }
     // 两条边各有一条不同的证据，折叠时必须写回，才能检查写回的端点是否仍在图中。
-    const e1 = await service.createEvent({ title: '绝密航天翻车对局', evidence: [] });
+    const e1 = await service.createEvent({ title: '绝密航天翻车对局', sessionScope: 'global', evidence: [] });
     await service.addEventEntityEdge({
       fromEventId: e1.id,
       toEntityId: x.id,
@@ -373,6 +373,7 @@ describe('user-relation reinforceEvent 认事件', () => {
       title: '大刘和阿凯吵翻',
       summary: '两人为借钱的事吵翻',
       category: 'conflict',
+      sessionScope: 'sess1',
       evidence: [ev()],
     });
     const before = await store.getEvent(e.id);
@@ -390,7 +391,7 @@ describe('user-relation reinforceEvent 认事件', () => {
 
   it('标题规整后相同：照常强化，展示写法换成给的', async () => {
     const { store, service } = await makeService();
-    const e = await service.createEvent({ title: '星图 上线', evidence: [ev()] });
+    const e = await service.createEvent({ title: '星图 上线', sessionScope: 'sess1', evidence: [ev()] });
 
     const r = await service.reinforceEvent(e.id, { title: '星图上线', evidence: [ev({ messageIds: ['m2'] })] });
     expect(r?.id).toBe(e.id);
@@ -401,7 +402,7 @@ describe('user-relation reinforceEvent 认事件', () => {
 
   it('标题等于这件事的一个别名：算同一件事，照常强化，标题不变', async () => {
     const { store, service } = await makeService();
-    const created = await service.createEvent({ title: '莫干山徒步', evidence: [ev()] });
+    const created = await service.createEvent({ title: '莫干山徒步', sessionScope: 'sess1', evidence: [ev()] });
     const e = { ...created, aliases: ['周六徒步'] };
     await store.upsertEvent(e);
 

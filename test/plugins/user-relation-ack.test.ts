@@ -114,7 +114,7 @@ function world({
   const service = {
     withGraph: (work: () => Promise<unknown>) => work(),
     deletePerson,
-    rewriteWeights: async () => ({ events: 1, entities: 2, edges: 3, skipped: false }),
+    rewriteWeights: async () => ({ events: 1, entities: 2, edges: 3 }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
     evictByQuota: vi.fn(async () => ({ deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 2 })),

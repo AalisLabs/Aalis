@@ -409,10 +409,17 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
+   * 已排上的各次解析都了结（子进程退出，或排队中停下、没起子进程）时兑现。解析的子进程同一时刻至多一个：每个的堆按读取上限给，
+   * 几份同时要解析（模型一轮并行读几份、上传时内联解析的同时读别的）时同时起几个就占几倍的内存
+   */
+  let parsed: Promise<unknown> = Promise.resolve();
+
+  /**
    * 在子进程里解析外来的文档（child.script 是 pdf-child 或 docx-child，child.args 接在它后面）：解出的内容只在子进程有上限的堆
-   * 里，宿主的堆不随之涨。子进程交回 tooLarge（解出的超过读取上限）、撑到堆上限而中止、到时限被杀：三种都写读不出「<格式> 解压
-   * 后超过大小限制」，堆上限与时限按读取上限定，撑到它们说明解出的内容超出读取上限容得下的。子进程交回解析出错的原因时记告警，
-   * 写读不出「<格式> 解析失败」。signal 断开或本插件关闭时 process 服务停掉子进程，以中止原因失败，不按解析失败报
+   * 里，宿主的堆不随之涨。子进程按先后一个接一个起，排在前面的都了结才起，排队的时间不算进时限。子进程交回 tooLarge（解出的超过
+   * 读取上限）、撑到堆上限而中止、到时限被杀：三种都写读不出「<格式> 解压后超过大小限制」，堆上限与时限按读取上限定，撑到它们
+   * 说明解出的内容超出读取上限容得下的。子进程交回解析出错的原因时记告警，写读不出「<格式> 解析失败」。signal 断开或本插件关闭时
+   * 排队中的不起子进程、在跑的由 process 服务停掉，都以中止原因失败，不按解析失败报
    */
   async function parseInChild<T extends { text: string }>(
     format: 'PDF' | 'DOCX',
@@ -424,8 +431,24 @@ async function run(caps: Caps): Promise<void> {
     if (!proc.present) return { unreadable: `${format} 解析需要 process 服务，请启用 @aalis/plugin-process-local` };
     const stop = signal ? AbortSignal.any([signal, lifecycle.use.signal]) : lifecycle.use.signal;
     const tooLarge = { unreadable: `${format} 解压后超过大小限制 (> ${readLimit})` };
+    const before = parsed;
+    let settle!: () => void;
+    parsed = Promise.all([
+      before,
+      new Promise<void>(resolve => {
+        settle = resolve;
+      }),
+    ]);
     let stdout: string;
     try {
+      // 等排在前面的都了结；其间 stop 断开就不等了，以中止原因失败（见 catch）
+      await new Promise<void>((resolve, reject) => {
+        stop.addEventListener('abort', reject);
+        void before.then(() => {
+          stop.removeEventListener('abort', reject);
+          resolve();
+        });
+      });
       ({ stdout } = await proc.use.execFile(
         process.execPath,
         [`--max-old-space-size=${child.heapMb}`, child.script, ...child.args],
@@ -436,6 +459,8 @@ async function run(caps: Caps): Promise<void> {
       stop.throwIfAborted();
       // 子进程被杀或非 0 退出：撑满堆时 V8 中止整个子进程，到时限时 process 服务杀掉它
       return tooLarge;
+    } finally {
+      settle();
     }
     const out = JSON.parse(stdout) as T | { tooLarge: true } | { error: string };
     if ('tooLarge' in out) return tooLarge;

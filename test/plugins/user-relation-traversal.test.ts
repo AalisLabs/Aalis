@@ -35,7 +35,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a', 'A');
       await svc.observePerson('onebot', 'b', 'B');
-      const ev = await svc.createEvent({ title: 'E', evidence: [] });
+      const ev = await svc.createEvent({ title: 'E', sessionScope: 'global', evidence: [] });
       await svc.addPersonPersonEdge({
         fromPersonId: 'onebot:a',
         toPersonId: 'onebot:b',
@@ -59,7 +59,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
       await svc.observePerson('onebot', 'c');
-      const ev = await svc.createEvent({ title: 'E', evidence: [] });
+      const ev = await svc.createEvent({ title: 'E', sessionScope: 'global', evidence: [] });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:c', toEventId: ev.id, role: 'participant' });
@@ -156,7 +156,7 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     async function eventPath(depth: number) {
       const svc = await setup();
-      const ev = await svc.createEvent({ title: 'E', evidence: [] });
+      const ev = await svc.createEvent({ title: 'E', sessionScope: 'global', evidence: [] });
       for (const userId of ['a', 'b']) {
         const p = await svc.observePerson('onebot', userId);
         await svc.addPersonEventEdge({ fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
@@ -258,11 +258,11 @@ describe('plugin-user-relation: 多层遍历', () => {
         const svc = await setup();
         await svc.observePerson('onebot', 'a');
         await svc.observePerson('onebot', 'b');
-        const ev1 = await svc.createEvent({ title: 'E1', evidence: [] });
+        const ev1 = await svc.createEvent({ title: 'E1', sessionScope: 'global', evidence: [] });
         await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev1.id, role: 'participant' });
         await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev1.id, role: 'participant' });
         if (withSecondBridge) {
-          const ev2 = await svc.createEvent({ title: 'E2', evidence: [] });
+          const ev2 = await svc.createEvent({ title: 'E2', sessionScope: 'global', evidence: [] });
           await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev2.id, role: 'participant' });
           await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev2.id, role: 'participant' });
         }
@@ -313,7 +313,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         ['E2', 'bcd'],
         ['E3', 'ae'],
       ]) {
-        const event = await svc.createEvent({ title, evidence: [] });
+        const event = await svc.createEvent({ title, sessionScope: 'global', evidence: [] });
         for (const m of members)
           await svc.addPersonEventEdge({ fromPersonId: `onebot:${m}`, toEventId: event.id, role: 'participant' });
       }
@@ -484,7 +484,7 @@ describe('plugin-user-relation: 多层遍历', () => {
         const svc = await setup();
         await svc.observePerson('onebot', 'a');
         await svc.observePerson('onebot', 'b');
-        const ev = await svc.createEvent({ title: 'big', evidence: [] });
+        const ev = await svc.createEvent({ title: 'big', sessionScope: 'global', evidence: [] });
         await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
         await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
         for (let i = 0; i < 5; i++) {
@@ -565,7 +565,7 @@ describe('plugin-user-relation: 多层遍历', () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
-      const ev = await svc.createEvent({ title: 'meet', evidence: [] });
+      const ev = await svc.createEvent({ title: 'meet', sessionScope: 'global', evidence: [] });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
       await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
       const ab = svc.scoreBetween('onebot:a', 'onebot:b', { mode: 'directed', graph: await svc.loadAll() });
@@ -592,8 +592,8 @@ describe('plugin-user-relation: 多层遍历', () => {
   describe('searchEvents', () => {
     it('substring 匹配标题', async () => {
       const svc = await setup();
-      await svc.createEvent({ title: '直播讨论', evidence: [] });
-      await svc.createEvent({ title: '其他事件', evidence: [] });
+      await svc.createEvent({ title: '直播讨论', sessionScope: 'global', evidence: [] });
+      await svc.createEvent({ title: '其他事件', sessionScope: 'global', evidence: [] });
       const r = svc.searchEvents({ keyword: '直播', graph: await svc.loadAll() });
       expect(r.length).toBe(1);
       expect(r[0]?.title).toBe('直播讨论');
@@ -601,16 +601,16 @@ describe('plugin-user-relation: 多层遍历', () => {
 
     it('匹配 summary', async () => {
       const svc = await setup();
-      await svc.createEvent({ title: 'X', summary: '包含 keyword 的描述', evidence: [] });
+      await svc.createEvent({ title: 'X', summary: '包含 keyword 的描述', sessionScope: 'global', evidence: [] });
       const r = svc.searchEvents({ keyword: 'KEYWORD', graph: await svc.loadAll() });
       expect(r.length).toBe(1);
     });
 
     it('按 lastReinforcedAt 倒序', async () => {
       const svc = await setup();
-      const e1 = await svc.createEvent({ title: '老', evidence: [] });
+      const e1 = await svc.createEvent({ title: '老', sessionScope: 'global', evidence: [] });
       await new Promise(r => setTimeout(r, 2));
-      const e2 = await svc.createEvent({ title: '新', evidence: [] });
+      const e2 = await svc.createEvent({ title: '新', sessionScope: 'global', evidence: [] });
       const r = svc.searchEvents({ keyword: '', graph: await svc.loadAll() });
       expect(r[0]?.id).toBe(e2.id);
       expect(r[1]?.id).toBe(e1.id);
@@ -619,7 +619,7 @@ describe('plugin-user-relation: 多层遍历', () => {
     it('limit 限制结果数', async () => {
       const svc = await setup();
       for (let i = 0; i < 5; i++) {
-        await svc.createEvent({ title: `E${i}`, evidence: [] });
+        await svc.createEvent({ title: `E${i}`, sessionScope: 'global', evidence: [] });
       }
       expect(svc.searchEvents({ limit: 2, graph: await svc.loadAll() })).toHaveLength(2);
       for (const limit of [0, -1]) expect(svc.searchEvents({ limit, graph: await svc.loadAll() })).toHaveLength(5);
