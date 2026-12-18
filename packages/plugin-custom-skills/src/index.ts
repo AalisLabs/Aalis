@@ -40,13 +40,24 @@ import { t } from './texts.js';
 const GROUP = 'skill-authoring';
 const NEXT_TURN = '下一回合生效';
 
+/** 文件名的上限：常见文件系统按 UTF-8 计 255 字节。文件夹名就是整个文件名，后面不再接别的 */
+const NAME_MAX_BYTES = 255;
+const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
+
 /**
- * 技能的文件夹名：取名字的前 100 个 UTF-16 码元，只留各种文字的字母（含组合符号）、数字、-、_，别的换成 _。先截再洗：截断拆开的
- * 半个字符不是字母，随之换成 _
+ * 技能的文件夹名：取名字的前 100 个 UTF-16 码元，再按完整的字（连同组合符号）截到 UTF-8 下不超过 NAME_MAX_BYTES，只留各种文字的
+ * 字母（含组合符号）、数字、-、_，别的换成 _。先截再洗：前 100 个码元拆开的半个字符不是字母，随之换成 _；洗只把一个码点换成一个
+ * 字节的 _ 或去掉，不会变长，洗完照样不超过上限
  */
 function folderOf(name: string): string {
-  const cleaned = name
-    .slice(0, 100)
+  let head = '';
+  let bytes = 0;
+  for (const { segment } of GRAPHEMES.segment(name.slice(0, 100))) {
+    bytes += Buffer.byteLength(segment);
+    if (bytes > NAME_MAX_BYTES) break;
+    head += segment;
+  }
+  const cleaned = head
     .replace(/[^\p{L}\p{M}\p{N}_-]/gu, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');

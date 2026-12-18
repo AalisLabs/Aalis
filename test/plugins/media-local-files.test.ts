@@ -344,4 +344,18 @@ describe('回复里本机路径的标记', () => {
     expect((await replyIn([ownerSaid(webui)], tag('C:/a.png'))).data).toEqual([expect.stringMatching(copied(webui))]);
     expect((await replyIn([ownerSaid(webui)], tag('x:a.png'))).data).toEqual([]);
   });
+
+  it('地址的引号前后配对：双引号里可以有单引号、单引号里可以有双引号；前后不配对的不是标记，留在正文里', async () => {
+    const { paths, webui, replyIn, tier } = await start();
+    await tier(webui, 'workspace');
+    writeFileSync(join(paths.workspace, 'img', "it's.png"), PNG);
+    writeFileSync(join(paths.workspace, 'img', 'say "hi".png'), PNG);
+    const landed = expect.stringMatching(new RegExp(`^attachments:/${sessionDirName(webui)}/`));
+    for (const quoted of [`<image url="img/it's.png"/>`, `<image url='img/say "hi".png'/>`]) {
+      expect(await replyIn([ownerSaid(webui)], `一${quoted}二`), quoted).toEqual({ data: [landed], content: '一二' });
+    }
+    for (const unpaired of [`<image url="img/a.png'/>`, `<image url='img/a.png"/>`]) {
+      expect(await replyIn([ownerSaid(webui)], unpaired), unpaired).toEqual({ data: [], content: unpaired });
+    }
+  });
 });

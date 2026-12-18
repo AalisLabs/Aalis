@@ -1201,6 +1201,7 @@ it('在插件详情里发起卸载后回到市场，回执到达前不能再提�
   await act(async () => pending.resolve({ ok: true, message: '已卸载' }));
   expect(screen.getByText('已卸载')).toBeTruthy();
   expect(app.where()).toBe('/market');
-  expect(listed()).toBe(before + 1);
+  // 市场的重取排在定时器上（与搜索词的防抖同一处），act 不等定时器：等到重取发出
+  await vi.waitFor(() => expect(listed()).toBe(before + 1));
   expect(restCalls().filter(call => call.path === path)).toHaveLength(1);
 });

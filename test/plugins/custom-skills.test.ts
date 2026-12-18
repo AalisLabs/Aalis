@@ -256,6 +256,21 @@ describe('新建落在哪', () => {
     });
     expect(existsSync(join(roots.global, `a${'𝐀'.repeat(49)}`, 'SKILL.md'))).toBe(true);
   });
+
+  it('文件夹名在 UTF-8 下不超过 255 字节，按完整的字截：落在截断处的四字节字与带组合符号的字整个去掉；放得下的名字照旧取前 100 个码元', async () => {
+    const { call, sessions, roots } = await start();
+    const folders = {
+      [`${'技'.repeat(100)}`]: '技'.repeat(85),
+      [`${'技'.repeat(84)}a𝐀${'技'.repeat(10)}`]: `${'技'.repeat(84)}a`,
+      [`${'能'.repeat(84)}be\u0301${'能'.repeat(10)}`]: `${'能'.repeat(84)}b`,
+      [`${'名'.repeat(85)}`]: '名'.repeat(85),
+      [`${'z'.repeat(150)}`]: 'z'.repeat(100),
+    };
+    for (const [name, folder] of Object.entries(folders)) {
+      expect(await call('skill_create', { name, description: '长名字' }, sessions.plain)).toMatchObject({ ok: true });
+      expect(existsSync(join(roots.global, folder, 'SKILL.md')), folder).toBe(true);
+    }
+  });
 });
 
 describe('写之前交判定', () => {

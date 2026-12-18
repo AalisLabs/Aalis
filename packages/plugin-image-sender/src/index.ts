@@ -63,8 +63,11 @@ const NAME = '@aalis/plugin-image-sender';
 const GROUP = 'send-files';
 /** 本机文件按大小预检，读取期间按实际字节数限量 */
 const LOCAL_MAX_BYTES = 100 * 1024 * 1024;
-/** 回复正文里的媒体标记：与 onebot 适配器解析的写法相同 */
-const MEDIA_MARKUP = /<(image|video|record)\s+url=["']([^"']*)["']\s*\/>/g;
+/**
+ * 回复正文里的媒体标记：与 onebot 适配器解析的写法相同。url 的值按配对的引号取，值里可以有另一种引号；后两个捕获组依次是双引号里
+ * 与单引号里的值
+ */
+const MEDIA_MARKUP = /<(image|video|record)\s+url=(?:"([^"]*)"|'([^']*)')\s*\/>/g;
 const MARKUP_KIND: Record<string, MediaKind> = { image: 'image', video: 'video', record: 'audio' };
 /** send_attachment 能发的附件种类：媒体按文件头核对格式，文件任何格式都照原样发 */
 type SendKind = MediaKind | 'file';
@@ -410,9 +413,9 @@ function registerImageSender(caps: Caps): void {
     const judge = attachmentScopeOf(message, scopeServices);
     // 各标记转成的附件：没转成的为 undefined，标记留在正文里
     const converted: Array<MessageAttachment | undefined> = [];
-    for (const [, tag, url] of tags) {
+    for (const [, tag, doubleQuoted, singleQuoted] of tags) {
       const kind = MARKUP_KIND[tag];
-      const data = await markupMedia(url.trim(), kind, message.sessionId, turn, judge);
+      const data = await markupMedia((doubleQuoted ?? singleQuoted).trim(), kind, message.sessionId, turn, judge);
       converted.push(data === undefined ? undefined : { kind, data });
     }
     let i = 0;
