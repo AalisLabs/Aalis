@@ -11,6 +11,7 @@ import type { App } from './app.js';
 import type { ConfigNotes, ConfigStore, KeyNote } from './config-store.js';
 import { type HostConfigKeyNote, hostConfigNotes } from './host-config-contract.js';
 import { definitionOf } from './plugin-discovery.js';
+import { isMapping } from './secrets.js';
 import { t } from './texts.js';
 
 // ============================================================
@@ -27,9 +28,6 @@ interface Draft extends Omit<KeyNote, 'lines' | 'children'> {
   lines: Text[];
   children?: Draft[];
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** 键上方的那一行：「标签：说明」，没有说明只写标签，有括注的跟在后面；标签与说明都没有时不写 */
 function noteLines(label: Text | undefined, description: Text | undefined, hints: Text[] = []): Text[] {
@@ -70,7 +68,7 @@ function schemaNotes(schema: ConfigSchema, values: Record<string, unknown>, secr
     const value = values[key];
     if ('fields' in entry) {
       const inner = Object.entries(entry.fields).map(([name, field]) =>
-        fieldNote(name, field, isRecord(value) ? value[name] : undefined, secrets),
+        fieldNote(name, field, isMapping(value) ? value[name] : undefined, secrets),
       );
       return { key, lines: noteLines(entry.label, entry.description), children: inner };
     }
