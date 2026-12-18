@@ -5,7 +5,7 @@
 
 ## 概述
 
-注册 `media` 服务（`MediaService`），调度 vision / audio / video 三类媒体处理。内置 LLM-as-Processor adapter，把声明了 vision/audio 能力的 LLM 包装为 `MediaProcessor`；看图（含视频与动图的帧）的模型调用带上用途「识图」，转写语音（含视频的音轨）的带上用途「转写」；消息到达时的识别与转写另带消息所在的会话，`analyze_image` 和 `transcribe_audio` 带调用工具的会话（`DescribeInput.sessionId`、`TranscribeInput.sessionId`），供记账（见 [api-llm 的记账](../api/api-llm.md#记账)）。`analyze_image` 和 `transcribe_audio` 都声明可转后台（让出时限用执行器的默认 30 秒）：本地识图模型慢时一张图可达数分钟，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；执行器给这次调用的中止信号经 `describeImage` 的 `signal`、`DescribeInput.signal` 一路交给识图的模型调用，中止时识图随之停下；`describeImage` 与交给主模型前的规范化、抽帧（`transformModelImages`）把调用方的信号与本插件这次激活的合起来，调用方没中止、本插件停用或重启时下载、抽帧与识图同样停下。交原图时发出前抽帧被这样中止的，这条消息的图不再交出，这一轮照常往下。这一轮自己被停下时（`agent:llm:before` 的 `signal`），交给主模型前的下载与抽帧同样停下，钩子抛中止原因，这一轮按中止收尾。挂 `agent:input:before` 中间件，开始这条的处理（一到就开始的命中那一次）、给 `IncomingMessage.attachments` 写入描述：只等语音、视频的转写与抽帧，图不在这里等（交原图时原图直接交给主模型；要识图模型描述时 agent 在交给它之前带着这一轮等，见下面「看图方式与识图模型」）；agent 停下（钩子数据的 `signal` 断开）时不再等、照常放行，这一次处理在本插件的信号下照样做完、写回这条消息，存档在它落定之后补进聊天记录。处理的消息有附件且后台报告就绪时插件仍在运行，服务才发一次 `media:processed`。报告包含识别失败的附件，前台另起识图不另发事件。视频处理先用 ffmpeg 抽关键帧，交给后台识图模型做综合描述；`video.mode` 为 `frames+asr` 且 `audio.mode` 为 `enabled` 时，再用 ffmpeg 抽出音轨，交给音频处理器（Whisper/ASR 或能识别音频的 LLM）转写。服务给画面描述和音轨转写分别加上 `video.framePrefix` 和 `video.audioTrackPrefix`，按顺序用换行连接，同时写入描述位和视频附件的 `description`。消息到达时的识别是本插件自己发起的，它的下载、抽帧、抽音轨与交给内置 LLM 处理器的识别接本插件这次激活的中止信号；`transcribe` 与 `describeVideo` 把调用方给的 `signal` 与它合起来，交给内置 LLM 处理器的语音转码与转写、经 asr 桥接的转写（`TranscribeInput.signal`）、`describeVideo` 的下载、抽帧与抽音轨：调用方中止或本插件停用、停机时这些随之停下，不等到各自的时限，到达识别也不再处理这条消息后面的附件；中止的附件记为出错，但不告警，描述位不写「未能识别」或「识别失败」（已落盘的图只留指针），`transcribe` 抛中止原因，`describeVideo` 不告警。本插件取代并删除了 plugin-image-recognition，图片、动图、视频、音频统一走 `attachments[]`。
+注册 `media` 服务（`MediaService`），调度 vision / audio / video 三类媒体处理。内置 LLM-as-Processor adapter，把声明了 vision/audio 能力的 LLM 包装为 `MediaProcessor`；看图（含视频与动图的帧）的模型调用带上用途「识图」，转写语音（含视频的音轨）的带上用途「转写」；消息到达时的识别与转写另带消息所在的会话，`analyze_image` 和 `transcribe_audio` 带调用工具的会话，供记账（见 [api-llm 的记账](../api/api-llm.md#记账)）。`analyze_image` 和 `transcribe_audio` 都声明可转后台（让出时限用执行器的默认 30 秒）：本地识图模型慢时一张图可达数分钟，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；执行器给这次调用的中止信号经 `describeImage` 的 `signal` 一路交给识图的模型调用，中止时识图随之停下；`describeImage` 与交给主模型前的规范化、抽帧（`transformModelImages`）把调用方的信号与本插件这次激活的合起来，调用方没中止、本插件停用或重启时下载、抽帧与识图同样停下。交原图时发出前抽帧被这样中止的，这条消息的图不再交出，这一轮照常往下。这一轮自己被停下时（`agent:llm:before` 的 `signal`），交给主模型前的下载与抽帧同样停下，钩子抛中止原因，这一轮按中止收尾。挂 `agent:input:before` 中间件，开始这条的处理（一到就开始的命中那一次）、给 `IncomingMessage.attachments` 写入描述：只等语音、视频的转写与抽帧，图不在这里等（交原图时原图直接交给主模型；要识图模型描述时 agent 在交给它之前带着这一轮等，见下面「看图方式与识图模型」）；agent 停下（钩子数据的 `signal` 断开）时不再等、照常放行，这一次处理在本插件的信号下照样做完、写回这条消息，存档在它落定之后补进聊天记录。处理的消息有附件且后台报告就绪时插件仍在运行，服务才发一次 `media:processed`。报告包含识别失败的附件，前台另起识图不另发事件。视频处理先用 ffmpeg 抽关键帧，交给后台识图模型做综合描述；`video.mode` 为 `frames+asr` 且 `audio.mode` 为 `enabled` 时，再用 ffmpeg 抽出音轨，交给音频处理器（Whisper/ASR 或能识别音频的 LLM）转写。服务给画面描述和音轨转写分别加上 `video.framePrefix` 和 `video.audioTrackPrefix`，按顺序用换行连接，同时写入描述位和视频附件的 `description`。消息到达时的识别是本插件自己发起的，它的下载、抽帧、抽音轨与交给内置 LLM 处理器的识别接本插件这次激活的中止信号；`transcribe` 与 `describeVideo` 把调用方给的 `signal` 与它合起来，交给内置 LLM 处理器的语音转码与转写、经 asr 桥接的转写（`asr` 服务的 `TranscribeInput.signal`）、`describeVideo` 的下载、抽帧与抽音轨：调用方中止或本插件停用、停机时这些随之停下，不等到各自的时限，到达识别也不再处理这条消息后面的附件；中止的附件记为出错，但不告警，描述位不写「未能识别」或「识别失败」（已落盘的图只留指针），`transcribe` 抛中止原因，`describeVideo` 不告警。本插件取代并删除了 plugin-image-recognition，图片、动图、视频、音频统一走 `attachments[]`。
 
 ## 插件声明
 
@@ -40,16 +40,11 @@ export default definePlugin({
 
 ## 看图方式与识图模型
 
-看图方式、识图模型与后台识图模型可以按会话设（会话设置里，各层覆盖插件配置），按消息所在的会话读。规则与契约见 [media 服务的「看图方式与识图模型」](../services/media.md#看图方式与识图模型)：
-
-- 前台为当前回合和 `analyze_image` 生成描述时用识图模型。后台用后台识图模型，留空时跟随识图模型。后台负责消息到达时供判定和归档使用的识图、发出和转发的图片描述，以及 `describeVideo` 处理的视频与动图帧。后台识图、语音和视频共用 `recognitionTimeoutMs`（默认 60 秒），从 `processMessage` 开始处理消息时算起。当前回合需要识图时，前台复用同一模型的后台识图。若模型不同或后台未识图，前台从开始识图时单独计时。后台写回的描述不会覆盖前台的描述。
-- 只认模型服务里登记了看图能力的模型。没选、不在、没登记看图都算用不了，不按优先级另挑，识别失败也不换别的模型。
-- 这一轮看不了（看图方式是不识别，看图方式是主模型而这一轮的主模型没登记看图能力，要识图模型描述而识图模型用不了）时 `turnImages` 交回一行原因，agent 接在这条输入后面另起一行交给主模型：`[附了 N 张图，看不了：<原因>]`，原因写明是哪一项、去哪改；这一行不进聊天记录，日志记一条 error。前台识别失败的图描述位写「获取或识别失败（<原因>），内容未知」，记一条 error；后台用不了只记一条 warn（同一原因一次），后台识别失败只记 warn。
-- 关了生成描述（`vision.recognizeOnArrival`）时不生成也不存描述；关了后台识图（`vision.background`）时只识别要她回的那一轮要描述的图。
+看图方式（`visionMode`）、识图模型（`visionModel`）与后台识图模型（`backgroundVisionModel`）是本插件的会话设置字段，可以按会话设（会话设置里，各层覆盖插件配置），按消息所在的会话读；生成描述与后台识图的开关是 `vision.recognizeOnArrival` 与 `vision.background`，各项见下面「配置」。前台与后台各用哪个模型、能不能看图怎么判、看不了时怎么办与计时规则见 [media 服务的「看图方式与识图模型」](../services/media.md#看图方式与识图模型)；识图模型用不了时向 doctor 报的检查项见下面「诊断」。
 
 ## 一条消息的识别上限
 
-前后台的计时规则见[看图方式与识图模型](#看图方式与识图模型)。各次时限都包括等待内联图落盘。到时服务不再等待或开始落盘，保留已有引用。缓存命中的描述照用，未取得引用时只写描述。没有识图模型也不再等落盘。需要模型但尚未完成的识别按失败处理，服务中止在途请求，不再启动后续识别，也不采用迟到的结果。后台在描述位写「获取或识别失败，内容未知」（已有引用的图带引用），在 `media:processed` 报告对应项的 `error` 写「识别超时（N 秒）」，每项记一条 warn。只看帧却没有可用识图模型时，服务跳过视频物化与抽帧，继续处理后面的附件。按需调用的 `analyze_image` 和 `transcribe_audio` 不受此限。收到消息时替它识别别处媒体的调用方（如展开合并转发的平台适配器）也按此上限计时。
+上限由 `recognitionTimeoutMs`（默认 60 秒）配置。计时规则见 [media 服务的「看图方式与识图模型」](../services/media.md#看图方式与识图模型)，到时怎么处理见 [media 服务「边界与注意事项」](../services/media.md#_7-边界与注意事项)的「识别时限」。
 
 ## 图片到达时
 
@@ -84,7 +79,7 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `recognitionTimeoutMs` | number | `60000` | [附件识别时限](#看图方式与识图模型)（毫秒），须为正整数，否则实例转为出错 |
+| `recognitionTimeoutMs` | number | `60000` | [附件识别时限](#一条消息的识别上限)（毫秒），须为正整数，否则实例转为出错 |
 | `visionMode` | select | `'auto'` | 看图方式：这一轮带的图与看图工具看的图交给谁看。能不能看图只看模型服务里登记的看图能力（端点报告或单模型的能力覆盖）。看不了时这一轮照常回话，交给她的正文写明原因与怎么改，日志记一条 error。可以按会话设。`auto`：这一轮的主模型登记了看图能力就把原图交给它，否则交给识图模型写描述；`main`：原图交给这一轮的主模型（动图抽帧为多张静图），主模型没登记看图能力时看不了；`model`：由识图模型写描述，主模型只读描述；`off`：这个会话的图都不识别（一到时也不识别），只存引用，看图工具也看不了 |
 | `visionModel` | llm-ref | — | 识图模型：要她回的那一轮或看图工具要描述时，写描述的模型。只认模型服务里登记了看图能力的模型；没选、模型不在或没登记看图能力时，要描述的图看不了，识别失败也不换别的模型。可以按会话设 |
 | `backgroundVisionModel` | llm-ref | — | 后台识图模型：没让她回的消息里的图一到就识别、她发出的图补描述、转发里的图与视频的画面用的模型。留空跟随识图模型。用不了时这些图只存引用，日志记一条告警。可以按会话设 |

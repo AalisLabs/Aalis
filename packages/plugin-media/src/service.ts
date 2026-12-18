@@ -4,7 +4,7 @@
 
 import type { ASRService } from '@aalis/api-asr';
 import type { Events } from '@aalis/api-events';
-import { entryIdOf, type LLMModel, type ModelRef } from '@aalis/api-llm';
+import { entryIdOf, LLMCapabilities, type LLMModel, type ModelRef } from '@aalis/api-llm';
 import type {
   DescribeImageOptions,
   DescribeVideoOptions,
@@ -62,6 +62,7 @@ import {
   type MediaProcessor,
   scanLLMProcessors,
   type TranscribeInput,
+  wrapLLMAsProcessor,
 } from './llm-adapter.js';
 import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import { t } from './texts.js';
@@ -304,10 +305,6 @@ async function readMedia<T>(
   return { value, cacheable: true };
 }
 
-function frameAttachments(frames: string[]): MessageAttachment[] {
-  return frames.map(data => ({ kind: 'image', data }));
-}
-
 export class MediaServiceImpl implements MediaService {
   private readonly logger: Logger;
   /**
@@ -330,8 +327,10 @@ export class MediaServiceImpl implements MediaService {
     return this.cfg.recognitionTimeoutMs;
   }
 
+  /** 同名模型重新登记时会换句柄，每次按当前登记顺序包 */
   listProcessors(cap: MediaCapability): MediaProcessor[] {
-    return [...this.refreshLLMProcessors(), ...this.asrProcessors()].filter(p => p.capabilities.includes(cap));
+    const llmProcessors = scanLLMProcessors({ llm: this.caps.llm, logger: this.logger }, this.cfg);
+    return [...llmProcessors, ...this.asrProcessors()].filter(p => p.capability === cap);
   }
 
   /**
@@ -344,10 +343,10 @@ export class MediaServiceImpl implements MediaService {
       const name = `asr:${e.id}`;
       return {
         name,
-        capabilities: ['audio'],
+        capability: 'audio',
         displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
         priority: e.priority,
-        transcribe: async input => ({ text: (await asr.transcribe(input)).text }),
+        transcribe: async input => (await asr.transcribe(input)).text,
       };
     });
   }
@@ -370,10 +369,11 @@ export class MediaServiceImpl implements MediaService {
     const field = t(own ? 'backgroundVisionModelLabel' : 'visionModelLabel');
     if (!ref) return { reason: t('visionModelUnsetReason', { field }) };
     const id = entryIdOf(ref);
-    const describer = this.refreshLLMProcessors().find(p => p.name === `llm:${id}#vision`);
-    if (describer?.describe) return { id, describer: describer as ImageDescriber };
-    const present = this.caps.llm.list().some(e => e.id === id);
-    return { reason: t(present ? 'visionModelBlind' : 'visionModelAbsent', { field, model: id }) };
+    // 条目 id 由登记方自己起、可以重名：取排在前面的、登记了看图能力的那一个，只包它
+    const named = this.caps.llm.list().filter(e => e.id === id);
+    const entry = named.find(e => e.use.capabilities.includes(LLMCapabilities.Vision));
+    if (!entry) return { reason: t(named.length > 0 ? 'visionModelBlind' : 'visionModelAbsent', { field, model: id }) };
+    return { id, describer: wrapLLMAsProcessor(entry, 'vision', this.logger, this.cfg.vision) as ImageDescriber };
   }
 
   /** 这一轮（主模型能不能看图是 acceptsImages）的图怎么看，按看图方式：自动按主模型的看图能力在原图与描述之间选 */
@@ -442,7 +442,7 @@ export class MediaServiceImpl implements MediaService {
       this.logger.debug('无音频处理器可用（asr / audio LLM 均未注册）');
       throw new NoTranscript('没有能转写音频的模型或语音识别服务');
     }
-    const { text } = await proc.transcribe({ ...input, language: input.language ?? this.cfg.audio.language });
+    const text = await proc.transcribe({ ...input, language: input.language ?? this.cfg.audio.language });
     signal.throwIfAborted();
     if (!text.trim()) throw new NoTranscript('没有转写出文字，可能没有人声');
     return text;
@@ -920,9 +920,9 @@ export class MediaServiceImpl implements MediaService {
     // 视为用户强意图，直接尊重。basePrompt（完整 prompt 覆盖）vs hint（额外追加约束）语义分离，避免两段 prompt 同时存在产生指令冲突
     const basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_AUTO_PROMPT;
     this.logger.info(`[vision.describe] source=auto promptChars=${basePrompt.length} (session=${sessionId})`);
-    const r = await settleBy(
+    const raw = await settleBy(
       describer.describe({
-        attachments: [{ kind: 'image', data: staticImageSource(att.data, bytes) }],
+        images: [staticImageSource(att.data, bytes)],
         basePrompt,
         context: ctxText,
         sessionId,
@@ -930,7 +930,6 @@ export class MediaServiceImpl implements MediaService {
       }),
       within,
     );
-    const raw = r.description;
     if (!raw) throw new Error('识别模型没有返回内容');
     return raw;
   }
@@ -1099,15 +1098,14 @@ export class MediaServiceImpl implements MediaService {
     if (vision) {
       this.logger.info(`[video] 抽帧采样 ${frames.length}/${maxFrames} 帧（实际抽出/期望上限）`);
       if (frames.length > 0) {
-        const r = await vision.describe({
-          attachments: frameAttachments(frames),
+        const text = await vision.describe({
+          images: frames,
           basePrompt: animated ? this.animatedPrompt : undefined,
           hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
           context: contextText,
           sessionId,
           signal,
         });
-        const text = r.description;
         if (text) {
           frameTexts.push(`${this.cfg.video.framePrefix}${text}`);
         } else {
@@ -1135,11 +1133,6 @@ export class MediaServiceImpl implements MediaService {
     this.logger.info(`[video] 完成 ${Date.now() - t0}ms：产出 ${frameTexts.length} 段（帧综合 + 音轨转写）`);
     if (frameTexts.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noFrames };
     return { text: frameTexts.join('\n'), cacheable };
-  }
-
-  /** 同名模型重新登记时会换句柄，每次按当前登记顺序取处理器。 */
-  private refreshLLMProcessors(): MediaProcessor[] {
-    return scanLLMProcessors({ llm: this.caps.llm, logger: this.logger }, this.cfg);
   }
 
   // ===== 单图、单视频识别与描述缓存 =====
@@ -1216,14 +1209,13 @@ export class MediaServiceImpl implements MediaService {
       }
       this.logger.info(`[vision.describe] source=tool detailLevel=${detailLevel} promptChars=${basePrompt.length}`);
     }
-    const r = await model.describer.describe({
-      attachments: animated ? frameAttachments(frames) : [{ kind: 'image', data: staticImageSource(imageUrl, bytes) }],
+    const result = await model.describer.describe({
+      images: animated ? frames : [staticImageSource(imageUrl, bytes)],
       basePrompt,
       hint: opts.hint,
       sessionId: opts.sessionId,
       signal,
     });
-    const result = r.description;
     signal.throwIfAborted();
     if (generation && cacheable) rememberDescription(model.id, source, result, undefined, cacheVariant, generation);
     return result;

@@ -121,6 +121,14 @@ describe('识图模型只按配置与能力标记', () => {
     expect(blind.calls).toHaveLength(0);
   });
 
+  it('条目 id 重名：取排在前面的、登记了看图能力的那一个', async () => {
+    const blind = eyes('p/same', '不该被调用', ['chat']);
+    const seeing = eyes('p/same', '一只狗');
+    const svc = service([blind, seeing]);
+    expect(await svc.describeImage(png('same-id'))).toBe('一只狗');
+    expect(blind.calls).toHaveLength(0);
+  });
+
   it('前台识别运行失败：描述位写明原因、日志记一条 error，不换另一个能看图的模型', async () => {
     const failing = visionLLM('p/a', () => {
       throw new Error('模型超时');

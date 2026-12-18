@@ -125,11 +125,11 @@ describe('audio 附件 → LLM 转写', () => {
     const { caps, audios } = audioLLMCaps();
     const proc = scanLLMProcessors(caps, LIMITS).find(p => p.transcribe);
     if (!proc?.transcribe) throw new Error('未包出 audio processor');
-    const r = await proc.transcribe({
+    const text = await proc.transcribe({
       attachment: { kind: 'audio', data: `http://127.0.0.1:${port}/download` },
       signal,
     });
-    expect(r.text).toBe('转写文本');
+    expect(text).toBe('转写文本');
     expect(audios()[0]).toBe(`data:audio/mpeg;base64,${MP3.toString('base64')}`);
   });
 
@@ -149,8 +149,8 @@ describe('audio 附件 → LLM 转写', () => {
     const { caps, audios } = audioLLMCaps();
     const proc = scanLLMProcessors(caps, LIMITS).find(p => p.transcribe);
     if (!proc?.transcribe) throw new Error('未包出 audio processor');
-    const r = await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` }, signal });
-    expect(r.text).toBe('转写文本');
+    const text = await proc.transcribe({ attachment: { kind: 'audio', data: `file://${local}` }, signal });
+    expect(text).toBe('转写文本');
     expect(audios()[0]).toBe(`data:audio/mpeg;base64,${MP3.toString('base64')}`);
   });
   it('ftyp 容器按品牌分：MP4 视频不当 M4A 音频原样交出，先转 WAV；转不出时报格式，不点名平台', async () => {

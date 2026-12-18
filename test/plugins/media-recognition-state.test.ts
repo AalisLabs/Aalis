@@ -997,3 +997,27 @@ it.each([
   expect(prompts[1]).toContain('视频帧');
   expect(prompts[1]).not.toContain('只描述动作变化');
 });
+
+it('交给识图模型的是抽出的各帧：视频的帧一次全交，动图不交原图', async () => {
+  const frames = [sizedPng(1, 1), sizedPng(2, 1)];
+  const files = new Map(frames.map((frame, i) => [`tmp:/virtual/frame_000${i + 1}.png`, frame]));
+  const proc = {
+    makeTempDir: async () => ({ path: '/virtual', uri: 'tmp:/virtual', cleanup: async () => {} }),
+    execFile: async () => ({ stdout: '2' }),
+  };
+  setMediaRuntime({ storage: memoryStorage(files) as BoundStorage, proc: proc as never, network: {} as never });
+  const seen: string[][] = [];
+  const model = visionLLM('p/all-frames', request => {
+    seen.push(request.messages[0].images ?? []);
+    return '画面';
+  });
+  const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [model]), {
+    ...cfg,
+    video: { ...cfg.video, maxFrames: 2 },
+    animatedImage: { maxFrames: 2 },
+  });
+  await svc.describeVideo('file:///virtual/clip.mp4');
+  await svc.describeImage(`data:image/gif;base64,${Buffer.from(gif(2)).toString('base64')}`);
+  const extracted = frames.map(frame => `data:image/png;base64,${Buffer.from(frame).toString('base64')}`);
+  expect(seen).toEqual([extracted, extracted]);
+});

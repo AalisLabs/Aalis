@@ -73,12 +73,11 @@ private asrProcessors(): MediaProcessor[] {
     const asr = e.use;
     const name = `asr:${e.id}`;
     return {
-      name, capabilities: ['audio'], priority: e.priority,
-      transcribe: async input => {
-        const r = await asr.transcribe(input);
-        return { text: r.text, segments: r.segments, language: r.language,
-                 meta: { processor: name, model: r.meta?.model } };
-      },
+      name,
+      capability: 'audio',
+      displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
+      priority: e.priority,
+      transcribe: async input => (await asr.transcribe(input)).text,
     };
   });
 }

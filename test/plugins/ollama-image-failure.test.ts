@@ -177,10 +177,10 @@ describe('media 视觉识别的接线', () => {
     const vision = scanLLMProcessors(
       { llm: host.llm, logger: host.logger.use },
       { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
-    ).find(p => p.capabilities.includes('vision' as never));
+    ).find(p => p.capability === 'vision');
     if (!vision?.describe) throw new Error('未扫描出带 describe 的 vision processor');
     // data URL 直接内联，不触网
-    await vision.describe({ attachments: [{ data: PNG_1PX, mimeType: 'image/png' }] } as never);
+    await vision.describe({ images: [PNG_1PX] });
     expect(seen?.requireImages).toBe(true);
   });
 });

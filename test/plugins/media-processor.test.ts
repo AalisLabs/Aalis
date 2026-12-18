@@ -55,7 +55,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     const asrSvc: ASRService = {
       transcribe: async i => ({ text: `[whisper] ${i.attachment.data}` }),
     };
-    // 一个声明 audio 能力的模型（llm-adapter 包成的处理器 priority 恒为 0）：转写交回 [llm]
+    // 一个声明 audio 能力的模型（llm-adapter 包成的处理器不带 priority，按 0 排）：转写交回 [llm]
     const audioLLM = { id: 'gemma', capabilities: ['audio'], chat: async () => ({ content: '[llm] 转写' }) };
     return new MediaServiceImpl(
       caps({
@@ -78,15 +78,14 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     const bridge = audioSvc()
       .listProcessors('audio')
       .find(p => p.name.startsWith('asr:'));
-    const r = await bridge?.transcribe?.({ attachment: audioAtt('X'), signal });
-    expect(r?.text).toBe('[whisper] X');
+    expect(await bridge?.transcribe?.({ attachment: audioAtt('X'), signal })).toBe('[whisper] X');
   });
 
   it('prefer 钉死 whisper → transcribe() 真用 whisper（不是 LLM）', async () => {
     expect(await audioSvc('asr:@aalis/plugin-asr-whisper-cpp').transcribe(audioAtt('Y'))).toBe('[whisper] Y');
   });
 
-  it('prefer 钉死 音频 LLM → transcribe() 真用 LLM（曾经的死代码现在通了）', async () => {
+  it('prefer 钉死 音频 LLM → transcribe() 真用 LLM', async () => {
     expect(await audioSvc(AUDIO_LLM).transcribe(audioAtt(WAV_DATA_URL))).toBe('[llm] 转写');
   });
 
@@ -260,12 +259,10 @@ describe('LLM 识别在长度上限处停下', () => {
   it('识图和转写处理器接收带参数的内联媒体', async () => {
     const image = PNG_DATA_URL.replace(';base64', ';name=a.png;base64');
     const audio = WAV_DATA_URL.replace(';base64', ';name=a.wav;base64');
-    expect(
-      (await processor('vision', 'stop').describe?.({ attachments: [{ kind: 'image', data: image }] }))?.description,
-    ).toBe('半截描述');
-    expect(
-      (await processor('audio', 'stop').transcribe?.({ attachment: { kind: 'audio', data: audio }, signal }))?.text,
-    ).toBe('半截描述');
+    expect(await processor('vision', 'stop').describe?.({ images: [image] })).toBe('半截描述');
+    expect(await processor('audio', 'stop').transcribe?.({ attachment: { kind: 'audio', data: audio }, signal })).toBe(
+      '半截描述',
+    );
   });
 
   it.each([
@@ -273,35 +270,30 @@ describe('LLM 识别在长度上限处停下', () => {
     ['stop', '半截描述'],
     [undefined, '半截描述'],
   ] as const)('识图：结束原因 %s → %s', async (finishReason, expected) => {
-    const r = await processor('vision', finishReason).describe?.({
-      attachments: [{ kind: 'image', data: PNG_DATA_URL }],
-    });
-    expect(r?.description).toBe(expected);
+    expect(await processor('vision', finishReason).describe?.({ images: [PNG_DATA_URL] })).toBe(expected);
   });
 
   it.each([
     ['length', CUT_OFF],
     ['stop', '半截描述'],
   ] as const)('转写：结束原因 %s → %s', async (finishReason, expected) => {
-    const r = await processor('audio', finishReason).transcribe?.({
+    const text = await processor('audio', finishReason).transcribe?.({
       attachment: { kind: 'audio', data: WAV_DATA_URL },
       signal,
     });
-    expect(r?.text).toBe(expected);
+    expect(text).toBe(expected);
   });
 
   it('在上限处停下、正文为空：不加标记，仍是空的识别结果', async () => {
     const warn = vi.spyOn(logger, 'warn');
     const info = vi.spyOn(logger, 'info');
-    const described = await processor('vision', 'length', '  ').describe?.({
-      attachments: [{ kind: 'image', data: PNG_DATA_URL }],
-    });
+    const described = await processor('vision', 'length', '  ').describe?.({ images: [PNG_DATA_URL] });
     const transcribed = await processor('audio', 'length', null).transcribe?.({
       attachment: { kind: 'audio', data: WAV_DATA_URL },
       signal,
     });
-    expect(described?.description).toBe('');
-    expect(transcribed?.text).toBe('');
+    expect(described).toBe('');
+    expect(transcribed).toBe('');
     expect(info).toHaveBeenCalledWith(expect.stringContaining('raw=2字 trim=0字'));
     expect(warn).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[audio.transcribe]'));
@@ -341,7 +333,7 @@ describe('LLM 识别的思考档位', () => {
       { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
     );
     if (cap === 'vision') {
-      await found?.describe?.({ attachments: [{ kind: 'image', data: PNG_DATA_URL }] });
+      await found?.describe?.({ images: [PNG_DATA_URL] });
     } else {
       await found?.transcribe?.({ attachment: { kind: 'audio', data: WAV_DATA_URL }, signal });
     }
@@ -388,7 +380,6 @@ describe('处理器的显示名', () => {
 
 it('识图一次请求交回一段描述：一张用单图提示词，多张合并、用多图提示词', async () => {
   const images = [1, 2].map(width => `data:image/png;base64,${Buffer.from(sizedPng(width, 1)).toString('base64')}`);
-  const attachments = images.map(data => ({ kind: 'image' as const, data }));
   const chat = vi.fn(async ({ messages }: ChatModelRequest) => ({
     content: messages[0].images!.map(data => (data === images[0] ? '窄图' : '宽图')).join('和'),
   }));
@@ -398,9 +389,8 @@ it('识图一次请求交回一段描述：一张用单图提示词，多张合�
     visionConfig({ prompt: '单张', batchPrompt: '多张' }),
   );
   const processor = svc.listProcessors('vision')[0];
-  const single = await processor.describe!({ attachments: [attachments[0]] });
-  expect(single.description).toBe('窄图');
-  expect((await processor.describe!({ attachments })).description).toBe('窄图和宽图');
+  expect(await processor.describe!({ images: [images[0]] })).toBe('窄图');
+  expect(await processor.describe!({ images })).toBe('窄图和宽图');
   expect(chat.mock.calls.map(([req]) => req.messages[0])).toEqual(
     [[images[0]], images].map(images => ({
       role: 'user',

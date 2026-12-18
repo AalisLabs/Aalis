@@ -14,28 +14,28 @@ import { materializeAttachment, transcodeAudioToWav } from './ffmpeg.js';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
-/** Processor 的处理动作语义。一个 backend 可同时声明多种 cap。 */
+/** 处理器：本插件把一个模型条目或一家语音识别服务按一种能力包成的 */
 export interface MediaProcessor {
-  /** 唯一标识，建议 `<provider>:<modelOrKind>` 形式 */
+  /** 名字：模型条目包成的是 `llm:<条目 id>#<能力>`，语音识别服务包成的是 `asr:<条目 id>`；音频的 prefer 按它选 */
   name: string;
-  /** 可处理的能力集 */
-  capabilities: MediaCapability[];
+  /** 处理的能力 */
+  capability: MediaCapability;
   /** 显示名（UI 用）：可以是文字对象（@aalis/schema-i18n），出口按读者语言渲染 */
   displayName?: string | TextRef;
   /** 音频未命中 prefer 时数值大者优先，默认 0。识图按配置的模型条目选择 */
   priority?: number;
-  /** 图片描述（含视频帧，用于 vision） */
-  describe?(input: DescribeInput): Promise<DescribeResult>;
+  /** 图片描述（含视频帧，用于 vision）：一次交回一段 */
+  describe?(input: DescribeInput): Promise<string>;
   /**
-   * 音频→文本（用于 audio cap）。返回的 text 应能让下游 LLM
+   * 音频→文本（用于 audio cap）。返回的文本应能让下游 LLM
    * “听懂”该音频：语音输原文转写；音乐/环境音输描述；听不清也要说出听到什么。
    */
-  transcribe?(input: TranscribeInput): Promise<TranscribeResult>;
+  transcribe?(input: TranscribeInput): Promise<string>;
 }
 
-export interface DescribeInput {
+interface DescribeInput {
   /** 待描述的图片：按字节判过类型的 data URL（视频与动图由调用方先抽成帧） */
-  attachments: MessageAttachment[];
+  images: string[];
   /**
    * 主提示词覆盖（可选）：调用方决定本次 describe 用哪段 prompt 时，
    * 应该传 basePrompt 而非 hint —— adapter 会用 basePrompt 完全替换默认 base，
@@ -61,11 +61,6 @@ export interface DescribeInput {
   signal?: AbortSignal;
 }
 
-export interface DescribeResult {
-  /** 一次描述交回一段 */
-  description: string;
-}
-
 export interface TranscribeInput {
   /** 单条音频 attachment */
   attachment: MessageAttachment;
@@ -80,11 +75,6 @@ export interface TranscribeInput {
   sessionId?: string;
   /** 中止信号：交给转写前的转码与转写（模型调用或 asr 的转写），中止时转写随之停下 */
   signal: AbortSignal;
-}
-
-export interface TranscribeResult {
-  /** 完整文本 */
-  text: string;
 }
 
 /** 包装 LLM 为 processor 用到的能力：枚举 LLM entry 的 llm，以及识别过程的 logger */
@@ -261,7 +251,7 @@ function recognitionResult(resp: ChatResponse) {
 }
 
 /** 把 llm 的一个提供者条目包装成 MediaProcessor。 */
-function wrapLLMAsProcessor(
+export function wrapLLMAsProcessor(
   entry: ProviderEntry<LLMModel>,
   cap: MediaCapability,
   logger: Logger,
@@ -271,21 +261,20 @@ function wrapLLMAsProcessor(
   const name = `llm:${entry.id}#${cap}`;
   const proc: MediaProcessor = {
     name,
-    capabilities: [cap],
+    capability: cap,
     displayName: t('processorLabel', { label: asText(entry.label) ?? entry.id, cap }),
-    priority: 0,
   };
 
   // 按能力挂方法：vision 只有 describe，audio 只有 transcribe（与 asr 桥接出的音频处理器同形）
   if (cap === 'vision') {
-    proc.describe = async (input: DescribeInput): Promise<DescribeResult> => {
+    proc.describe = async (input: DescribeInput): Promise<string> => {
       // 显式 basePrompt 优先。合并多张图先用 batchPrompt，再与单图一样查 prompt，最后用相应内置模板。
       // 调用方需要切换 prompt（如详细/专业模板或自路由）时必须传 input.basePrompt，
       // 不要放入 hint —— 否则会和默认 base 同时存在产生指令冲突。
       const explicitBase = input.basePrompt;
       const base =
         explicitBase ??
-        (input.attachments.length > 1
+        (input.images.length > 1
           ? (opts.batchPrompt ?? opts.prompt ?? DEFAULT_VISION_BATCH_PROMPT)
           : (opts.prompt ?? DEFAULT_VISION_PROMPT));
       // 上下文仅作背景参考，必须显式防止"上下文污染描述"：模型容易把对话历史里出现、
@@ -301,7 +290,7 @@ function wrapLLMAsProcessor(
       const maxTokens = opts.maxTokens;
 
       // 图片走 images[] 字段：服务交来的都是按字节判过类型的 data URL，视频帧与动图帧已抽成图片
-      const images = input.attachments.map(a => a.data);
+      const { images } = input;
       const sizes = images.map(s => `${Math.round((s.length * 3) / 4 / 1024)}KB`);
       const messages: Message[] = [{ role: 'user', content: prompt, images }];
       const t0 = Date.now();
@@ -333,10 +322,10 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}`,
         );
       }
-      return { description: text };
+      return text;
     };
   } else {
-    proc.transcribe = async (input: TranscribeInput): Promise<TranscribeResult> => {
+    proc.transcribe = async (input: TranscribeInput): Promise<string> => {
       const langHint = input.language ? `\n* 输出语言：${input.language}` : '';
       const ctxBlock = input.context ? `\n\n上下文/最近对话:\n${input.context}` : '';
       const prompt = `${opts.prompt ?? DEFAULT_AUDIO_PROMPT}${langHint}${ctxBlock}`;
@@ -371,7 +360,7 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}, 内容="${raw.replace(/\n/g, ' ')}"`,
         );
       }
-      return { text };
+      return text;
     };
   }
 
@@ -379,7 +368,7 @@ function wrapLLMAsProcessor(
 }
 
 /**
- * 扫描当前全部 LLM entry，按其声明的能力返回应注册的 MediaProcessor 数组。
+ * 扫描当前全部 LLM entry，按其声明的能力包成 MediaProcessor，交回这些处理器。
  * @param opts 按 cap 分开的参数（vision/audio 各自配 prompt/maxTokens）
  * 视频帧使用 vision，音轨使用 audio。文件由文件读取服务处理。
  */
