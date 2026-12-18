@@ -16,14 +16,16 @@
 //   AALIS_E2E_KEEP_UNKNOWN  设了就给 start 传 configSync: { trimUnknownFields: false }：验证这项政策交到了宿主手里
 //   AALIS_E2E_NAME     传给 start 的应用名，不设时是 Aalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
 //                      第二代一进来（start 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
-//   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
+//   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 只有一项：把 cwd/restored.txt
+//                      写成这个值）
 //   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：先把自己的 pid 与进程组号
 //                      （ps 查到的）记进 cwd/reinstall-group.json，读标准输入读到结束时写 cwd/reinstall-stdin-end，再写下
 //                      cwd/reinstalling，过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
 //   AALIS_E2E_CLOCK_JUMP  设了就在调 start 之前把 Date.now 换掉：start 开始等实例锁之后（它在第一次 await 之前取锁）过 200ms
 //                      向前跳一分钟，跳的那一刻写下 cwd/clock-jumped
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数
-//   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启），
+//   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启，
+//                      写成 uncaught 的下一拍抛一个没人接的异常），
 //                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed。写成 `<信号>@gen2` 则只有第二代这样做
 //   AALIS_E2E_DISPOSE_REJECT  设了就让 e2e-probe 收尾时留下一个未处理的拒绝，收尾照常返回
@@ -36,6 +38,9 @@
 //   AALIS_E2E_LATE     'restart' 模式的第一代等到第二代轮转出 logs/latest.1.log（数据目录启动前没有日志文件时，它出现就是第二代
 //                      已经轮转）之后，先写下 cwd/gen1-late，再经日志器记一条 warn（'log'）或留一个未处理的拒绝（'reject'）：
 //                      这时第一代已停完、把数据目录交了出去，还在等第二代报就绪；配 AALIS_E2E_APPLY_MS 让第二代还没启动完
+//   AALIS_E2E_CHAIN_FATAL  设了就让 'restart' 模式多一代：第二代在启动途中经宿主请求重启（配 AALIS_E2E_STARTUP_SIGNAL=host-restart@gen2），
+//                      等第三代的 e2e-probe 开始激活（写下 cwd/gen3-applying，这次激活再等 1.5 秒）之后抛一个没人接的异常：这时它已经把
+//                      数据目录交给第三代、还在等第三代报就绪。它退出时把退出码与那时第三代启动完了没有记进 cwd/gen2-exit.txt。最后一代是第三代
 //   AALIS_E2E_LINGER_MS  'restart' 模式的第一代退出时多活这么多毫秒（同步空等，这段时间实例锁还是它的），随后把那一刻记进
 //                      cwd/gen1-exit-at.txt；第二代把自己那份实例锁建出的时刻记进 cwd/gen2-lock-at.txt。验证停机没停完的第一代
 //                      彻底不在之前第二代不取锁
@@ -53,6 +58,7 @@
 //                      self/custom-plugins）。验证数据目录里的插件包经插件来源的 addDirectory 装载、换新与卸下
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
+// 'restart' 模式的最后一代是第二代，给了 AALIS_E2E_CHAIN_FATAL 时是第三代。
 // 'restart' 模式的第二代一进来先记下第一代那时还在不在（cwd/gen1-alive.txt）：第一代停完了的，等第二代报就绪才退出，这时还在。
 // start 返回后当即写下 cwd/started.<代数>：启动途中开始了停机或受理了重启的那一代没有这个文件。
 // e2e-probe 每次初始化把读到的 known 与那时 start 返回了没有追加进 cwd/applies.jsonl。
@@ -85,7 +91,16 @@ writeFileSync(GEN_FILE, String(gen));
 const mode = process.env.AALIS_E2E_MODE ?? 'daemon';
 // 'restart' 与 'tty-respawn' 模式的第一代经 host-restart 服务启动第二代进程，第二代照常运行；除此之外的第二次启动都是不该发生的
 const respawns = mode === 'restart' || mode === 'tty-respawn';
-if (gen > (respawns ? 2 : 1)) process.exit(99);
+const chainFatal = process.env.AALIS_E2E_CHAIN_FATAL !== undefined;
+/** 'restart' 模式的最后一代 */
+const lastGen = chainFatal ? 3 : 2;
+if (gen > (respawns ? lastGen : 1)) process.exit(99);
+if (chainFatal && gen === 2) {
+  process.on('exit', code => {
+    const taken = existsSync(resolve(process.cwd(), 'started.3')) ? '第三代已启动完' : '第三代还没启动完';
+    writeFileSync(resolve(process.cwd(), 'gen2-exit.txt'), `${code} ${taken}`);
+  });
+}
 const reinstallMs = process.env.AALIS_E2E_REINSTALL_MS;
 if (gen === 2 && reinstallMs !== undefined) process.exit(3);
 if (mode === 'restart' && gen === 2) {
@@ -115,6 +130,7 @@ const [startupName, startupGen] = (process.env.AALIS_E2E_STARTUP_SIGNAL ?? '').s
 const startupSignal = startupGen === undefined || startupGen === `gen${gen}` ? startupName : '';
 const [restartSignal, restartAt] = (process.env.AALIS_E2E_RESTART_SIGNAL ?? '').split('@');
 const GEN2_APPLYING = resolve(process.cwd(), 'gen2-applying');
+const GEN3_APPLYING = resolve(process.cwd(), 'gen3-applying');
 /** 第一代等哪个文件出现才给自己发信号 */
 const signalAfter = (
   { gen2: GEN2_APPLYING, reinstall: resolve(process.cwd(), 'reinstalling') } as Record<string, string | undefined>
@@ -154,6 +170,17 @@ const plugin = definePlugin({
       `${JSON.stringify({ known: config.use.known, started })}\n`,
     );
     if (gen === 2 && restartAt === 'gen2') writeFileSync(GEN2_APPLYING, '');
+    if (chainFatal && gen === 2) {
+      const poll = setInterval(() => {
+        if (!existsSync(GEN3_APPLYING)) return;
+        clearInterval(poll);
+        throw new Error('e2e 第二代等第三代报就绪时出错');
+      }, 20);
+    }
+    if (chainFatal && gen === 3) {
+      writeFileSync(GEN3_APPLYING, '');
+      await new Promise<void>(r => setTimeout(r, 1500));
+    }
     // 指令服务的替身：配置文档里的服务偏好指向它
     provide.use(commands, {} as never);
     lifecycle.use.onDispose(async () => {
@@ -172,7 +199,11 @@ const plugin = definePlugin({
       // 插件经宿主请求关机或重启，与给自己发终止信号是不同的入口
       if (startupSignal === 'host-shutdown') shutdown.use.shutdown();
       else if (startupSignal === 'host-restart') restart.use.restart();
-      else process.kill(process.pid, startupSignal);
+      else if (startupSignal === 'uncaught') {
+        setImmediate(() => {
+          throw new Error('e2e 启动途中出错');
+        });
+      } else process.kill(process.pid, startupSignal);
       await new Promise<void>(r => setTimeout(r, 1000));
     }
   },
@@ -306,7 +337,7 @@ if (respawns && gen === 1) {
         : {
             rollback: {
               reason: rollback,
-              restore: [],
+              restore: [{ path: resolve(process.cwd(), 'restored.txt'), content: rollback }],
               ...(reinstallMs === undefined
                 ? {}
                 : {
@@ -357,7 +388,7 @@ if (mode === 'tty-respawn' && gen === 2) {
 // 给一个没装的包换代码交回什么；
 // 再记下宿主交给插件的数据目录与 profile、宿主装配的配置文档：host-config 是否在根上、文档里的服务偏好是否已应用；经 host-logs 订阅得到
 // 实时日志没有、读历史读得到启动时的日志没有；以及宿主提供的服务里哪些拒绝再登记一个提供者。
-if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen === 2)) {
+if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen === lastGen)) {
   const host = app.bind({ services }).services.use;
   const rescanned = await host.get(pluginSource)?.rescan();
   writeFileSync(resolve(process.cwd(), 'rescan.json'), JSON.stringify(rescanned ?? null));

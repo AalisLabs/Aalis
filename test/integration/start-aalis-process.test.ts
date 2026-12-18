@@ -976,6 +976,50 @@ describe('start 数据目录（真实子进程）', () => {
     expect(existsSync(join(dir, 'disposed')), '第二代走完了停机').toBe(true);
   }, 45_000);
 
+  it('前台 /restart 带着回滚凭据，第二代启动途中出了未捕获的异常：第一代还原安装集、再启动一份旧版，exit 1', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(
+      dir,
+      [],
+      { AALIS_E2E_MODE: 'restart', AALIS_E2E_ROLLBACK: 'e2e-update', AALIS_E2E_STARTUP_SIGNAL: 'uncaught@gen2' },
+      30_000,
+    );
+    expect(r.stderr, '前提：第二代是出了未捕获的异常退出的').toContain('e2e 启动途中出错');
+    expect(r.code).toBe(1);
+    expect(readFileSync(join(dir, 'restored.txt'), 'utf-8')).toBe('e2e-update');
+    // 旧版进程是第三代
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('3');
+  }, 45_000);
+
+  it('前台 /restart 带着回滚凭据，第二代启动途中又受理重启、等第三代报就绪时出了未捕获的异常：第一代不回滚、不再启动进程，第三代照常接手', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(
+      dir,
+      [],
+      {
+        AALIS_E2E_MODE: 'restart',
+        AALIS_E2E_ROLLBACK: 'e2e-update',
+        AALIS_E2E_STARTUP_SIGNAL: 'host-restart@gen2',
+        AALIS_E2E_CHAIN_FATAL: '1',
+      },
+      40_000,
+    );
+    expect(r.stderr, '前提：第二代是出了未捕获的异常退出的').toContain('e2e 第二代等第三代报就绪时出错');
+    // 出了致命错误的第二代等第三代报了就绪才退出，退出码仍是致命错误的那一个
+    expect(readFileSync(join(dir, 'gen2-exit.txt'), 'utf-8')).toBe('1 第三代已启动完');
+    // 数据目录已经在第三代手里：安装集没有被还原，也没有再启动一个旧版进程（它会是第四代）
+    expect(existsSync(join(dir, 'restored.txt'))).toBe(false);
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('3');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'lock.json'), 'utf8'))).toMatchObject({
+      handoffInEnv: false,
+      selfHolds: true,
+    });
+    expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+  }, 60_000);
+
   it('前台 /restart 已启动第二代、它还在启动时第一代收到 SIGTERM：第二代也停下，不留在后台', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');

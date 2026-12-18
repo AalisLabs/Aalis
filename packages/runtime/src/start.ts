@@ -263,6 +263,8 @@ export async function start(opts: StartOptions): Promise<App> {
   let fileLogger: FileLoggerHandle | undefined;
   /** 致命错误的收尾开始了：进程由它写完崩溃记录后以 1 结束，停机与重启的退出让给它（见 flushLogs） */
   let fatal = false;
+  /** 前台重启的策略，下面装配时给；服务形态没有 */
+  let respawn: ReturnType<typeof createProcessRespawnStrategy> | undefined;
   // 崩溃记录还没写完又来一个的：各自打印、各自写崩溃记录，先写完的那一个结束进程
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
     fatal = true;
@@ -281,6 +283,8 @@ export async function start(opts: StartOptions): Promise<App> {
     } catch {
       /* ignore */
     }
+    // 前台重启正把数据目录交给后继进程的，等交接有了结果再退出（见 restart.ts 的 createProcessRespawnStrategy）
+    await respawn?.handoff();
     process.exit(1);
   };
   process.on('uncaughtException', err => void exitWithFatalLog('Uncaught exception', err));
@@ -322,6 +326,21 @@ export async function start(opts: StartOptions): Promise<App> {
   };
   // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
   const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);
+  respawn = hostArgs.service
+    ? undefined
+    : createProcessRespawnStrategy({
+        name,
+        cwd: startCwd ?? paths.data,
+        env: { [handoffEnv]: instanceLock.handoffToken },
+        unstoppedEnv: { [waitEnv]: '1' },
+        beforeExit: flushLogs,
+        // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端。
+        // 退订之后排着的要写完才启动新进程：它们按路径追加，新进程轮转之后才写到的会落进它那一轮的文件
+        beforeHandoff() {
+          fileLogTarget = undefined;
+          return fileLogger?.dispose();
+        },
+      });
   // 装配的先后、停机与重启的受理在 core 的 createHost，这里交出 Node 才有的那几样。配置文档的形状不对（如插件配置段不是映射）
   // 在这里报出
   const host = loadOrExit(() =>
@@ -332,21 +351,7 @@ export async function start(opts: StartOptions): Promise<App> {
       configSync: opts.configSync,
       // 日志接 App 的日志器写的那个中枢（logHub），历史读本轮的文件日志
       logs: { hub: logHub, readRecent: fileLogger && readRecentFrom(fileLogger) },
-      restart: hostArgs.service
-        ? createServiceRestartStrategy({ name, beforeExit: flushLogs })
-        : createProcessRespawnStrategy({
-            name,
-            cwd: startCwd ?? paths.data,
-            env: { [handoffEnv]: instanceLock.handoffToken },
-            unstoppedEnv: { [waitEnv]: '1' },
-            beforeExit: flushLogs,
-            // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端。
-            // 退订之后排着的要写完才启动新进程：它们按路径追加，新进程轮转之后才写到的会落进它那一轮的文件
-            beforeHandoff() {
-              fileLogTarget = undefined;
-              return fileLogger?.dispose();
-            },
-          }),
+      restart: respawn ?? createServiceRestartStrategy({ name, beforeExit: flushLogs }),
       // 插件请宿主关机（如 /shutdown）与终止信号走同一次停机，受停机的等待上限管，停完或到上限都以 0 退出
       exit: () => exit(0),
       addDirectory: (dir, options, driver) => attachPluginDirectory(driver, loader, dir, options),

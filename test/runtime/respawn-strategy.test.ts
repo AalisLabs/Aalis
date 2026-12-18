@@ -28,6 +28,7 @@ const running = new AbortController().signal;
 //   容量等）。不等它报就绪就退出的两处（停机没停完、回滚之后）也要等到进程建出或建不出，建不出的照实报。
 // - 本进程自己也是被重启出来、还没向上一代报就绪的（启动途中又重启）：把数据目录交给了一个已经建出来的后继进程（接手者起来了，
 //   或回滚之后建出了旧版进程）时，退出之前先向自己的父进程报就绪，等发送的回调回来再退出；没有后继进程的各支不报。
+//   启动了后继进程之后本进程出了致命错误的，宿主先等 handoff() 落定再退出：回滚、重装与向父进程报就绪都照常做完。
 // 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵中止执行——
 // 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。每次启动的下场由 fates 按次给出，缺省是建出了。
 // 本进程与父进程之间的 IPC 换成替身：缺省没有 process.send（不连着父进程），就绪消息不会发进测试框架自己的通道。
@@ -64,7 +65,6 @@ vi.mock('node:child_process', async importOriginal => {
       spawned.paths.push(opts?.env?.PATH);
       const child = Object.assign(new EventEmitter(), {
         pid: spawned.pid,
-        disconnect() {},
         kill() {
           spawned.kills++;
         },
@@ -254,7 +254,7 @@ describe('createProcessRespawnStrategy', () => {
       }),
     ).rejects.toMatchObject({ code: 1 });
     expect(spawned.calls).toBe(2);
-    expect(order).toEqual(['收尾', '交出时已启动 0 个进程']);
+    expect(order, '最后一次是退出之前再等的').toEqual(['收尾', '交出时已启动 0 个进程', '收尾']);
   }, 3000);
 
   it('beforeHandoff 交回 Promise 的：等它落定才启动新进程', async () => {
@@ -539,6 +539,114 @@ describe('createProcessRespawnStrategy', () => {
     },
     3000,
   );
+
+  // 宿主的致命错误收尾在退出之前等 handoff()：交接有了结果、该向父进程报的报完，它才落定。beforeExit 给一个启动后继进程之后
+  // 不再落定的，就是致命错误的收尾开始之后的样子：策略自己不退出，由那次收尾结束进程
+  const fatalWhileHandingOff = (signal = running, stopped = true, rollback?: RestartRollback) => {
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 600_000,
+      beforeExit: () => (spawned.calls === 0 ? Promise.resolve() : new Promise<never>(() => {})),
+    });
+    void Promise.resolve(strategy.restart({ stop: async () => stopped, signal, rollback })).catch(() => {});
+    return strategy;
+  };
+  /** 到现在为止 handoff() 落定了没有：只绕过已经排着的回调 */
+  const settledYet = async (handoff: Promise<unknown> | undefined): Promise<boolean> => {
+    let settled = false;
+    void handoff?.then(() => {
+      settled = true;
+    });
+    await new Promise(r => setImmediate(() => setImmediate(r)));
+    return settled;
+  };
+
+  it('handoff：还没启动后继进程时没有', async () => {
+    connectToParent();
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      beforeHandoff: () => new Promise<never>(() => {}),
+    });
+    expect(strategy.handoff()).toBeUndefined();
+    void strategy.restart({ stop: async () => true, signal: running });
+    await new Promise(r => setTimeout(r, 600));
+    expect(strategy.handoff(), '停完了、日志文件还没放开').toBeUndefined();
+    expect(ipc.sent).toEqual([]);
+  });
+
+  it('handoff：后继进程报就绪、向父进程报的那一条发送落定之后才落定，不等宿主的收尾；后继进程随后退出不影响', async () => {
+    connectToParent();
+    const successorSpawned = new Promise<EventEmitter>(resolve => {
+      spawned.scripts.push(resolve);
+    });
+    const strategy = fatalWhileHandingOff();
+    const successor = await successorSpawned;
+    expect(await settledYet(strategy.handoff())).toBe(false);
+    expect(ipc.sent).toEqual([]);
+
+    successor.emit('message', { type: READY_MESSAGE });
+    successor.emit('exit', 0);
+    await strategy.handoff();
+    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+    expect(ipc.acked).toBe(true);
+    expect(process.exit).not.toHaveBeenCalled();
+  }, 3000);
+
+  it('handoff：停机没停完的，后继进程建出、向父进程报完才落定', async () => {
+    connectToParent();
+    const strategy = fatalWhileHandingOff(running, false);
+    await vi.waitFor(() => expect(strategy.handoff()).toBeDefined(), 1500);
+    await strategy.handoff();
+    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+    expect(ipc.acked).toBe(true);
+  }, 3000);
+
+  it.each<[string, () => void]>([
+    ['在报就绪前退出了', () => spawned.scripts.push(child => child.emit('exit', 1))],
+    ['没被操作系统建出来', () => spawned.fates.push(new Error('spawn /missing/node ENOENT'))],
+  ])(
+    'handoff：后继进程%s，回滚的重装做完、旧版进程建出并向父进程报完才落定',
+    async (_label, arrange) => {
+      connectToParent();
+      arrange();
+      const reinstalling = new Promise<EventEmitter>(resolve => {
+        // 没被建出来的那一次也占一个脚本
+        if (spawned.scripts.length === 0) spawned.scripts.push(() => {});
+        spawned.scripts.push(resolve);
+      });
+      const strategy = fatalWhileHandingOff(running, true, {
+        reason: 't',
+        restore: [{ path: file, content: 'OLD' }],
+        postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
+      });
+      const reinstall = await reinstalling;
+      expect(await settledYet(strategy.handoff()), '重装还在改安装集').toBe(false);
+      expect(ipc.sent).toEqual([]);
+
+      reinstall.emit('exit', 0);
+      await strategy.handoff();
+      expect(spawned.calls).toBe(3);
+      expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+      expect(ipc.acked).toBe(true);
+    },
+    3000,
+  );
+
+  it('handoff：等后继进程报就绪时宿主发起了停机，让它停下之后落定，不向父进程报', async () => {
+    connectToParent();
+    const successorSpawned = new Promise<EventEmitter>(resolve => {
+      spawned.scripts.push(resolve);
+    });
+    const terminating = new AbortController();
+    const strategy = fatalWhileHandingOff(terminating.signal);
+    await successorSpawned;
+    terminating.abort();
+    await strategy.handoff();
+    expect(spawned.kills).toBe(1);
+    expect(ipc.sent).toEqual([]);
+  }, 3000);
 
   // 最老的一代跑着 A，盘上换成 B 后带着还原成 A 的凭据重启、启动了中间一代；中间一代启动途中盘上又换成 C，它带着还原成 B 的凭据
   // 重启，它启动的接手者在就绪前夭折，它把盘上还原成 B、启动 B 的进程后退出
