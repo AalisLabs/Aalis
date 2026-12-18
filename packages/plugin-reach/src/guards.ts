@@ -242,8 +242,9 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardWrite',
     label: t('guardGit'),
     description: t('guardGitNote'),
-    // .git 本身（子模块工作树里文件形式的也是）与它里面的钩子、配置
-    rules: ({ paths }) => byName(`\\.git($|/${GIT_DIR_LANDING})`, paths.data),
+    // 按名字认的 git 目录本身与它里面的钩子、配置：.git（子模块工作树里文件形式的也是），与裸仓库的两种约定名字 .bare、
+    // <名字>.git。别的名字的裸仓库认不出，会话自己仓库的 git 目录另由触及按仓库补上
+    rules: ({ paths }) => byName(`(\\.bare|[^/]*\\.git)($|/${GIT_DIR_LANDING})`, paths.data),
   },
   {
     name: '@shell',

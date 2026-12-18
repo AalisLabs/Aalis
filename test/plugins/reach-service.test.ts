@@ -971,6 +971,79 @@ describe('主目录、附加目录与档位', () => {
     });
   }
 
+  /**
+   * .bare 布局：root 下放裸仓库 .bare 与照 git worktree add 的写法放的工作树 root/<name>，两边互指；root 里没有 .git。交回
+   * .bare、工作树的管理目录与工作树
+   */
+  function bareLayout(root: string, name: string) {
+    const bare = join(root, '.bare');
+    const admin = dir(join(bare, 'worktrees', name));
+    const worktree = dir(join(root, name));
+    mkdirSync(join(bare, 'objects'));
+    writeFileSync(join(bare, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(join(bare, 'config'), '[core]\n\tbare = true\n');
+    writeFileSync(join(admin, 'commondir'), '../..\n');
+    writeFileSync(join(admin, 'gitdir'), `${join(worktree, '.git')}\n`);
+    writeFileSync(join(worktree, '.git'), `gitdir: ${admin}\n`);
+    return { bare, admin, worktree };
+  }
+
+  it('项目根下与工作树并列的裸仓库 .bare、<名字>.git（往上找不到 .git）：它们本身、钩子与配置要问，沙箱里写不了；名字只是相近的照写', async () => {
+    const { sm, svc } = await start();
+    const root = dir(join(dirs.base, 'code', 'proj'));
+    const { bare } = bareLayout(root, 'main');
+    const backup = join(root, 'backup.git');
+    mkdirSync(join(backup, 'objects'), { recursive: true });
+    writeFileSync(join(backup, 'HEAD'), 'ref: refs/heads/main\n');
+    const cred = await svc.forCall(ownerTurn(await projectSession(sm, root)));
+    await expectGitGuarded(cred, bare);
+    await expectGitGuarded(cred, backup);
+    const { writeDeny } = cred.sandboxPolicy();
+    for (const at of [
+      '.github/hooks/pre-commit',
+      '.gitignore',
+      '.gitmodules',
+      '.gitattributes',
+      'git/config',
+      'bare/config',
+      'x.gitx/config',
+    ]) {
+      expect(await verdict(cred, write(join(root, at))), at).toBe('allow');
+      expect(
+        writeDeny.some(rule => matchesRule(rule, join(root, at), process.platform)),
+        `沙箱：${at}`,
+      ).toBe(false);
+    }
+  });
+
+  it('项目工作区登记在 .bare 布局的一个工作树上：.bare 可写，提交与检出要写的各处不问、沙箱里写得进；它本身、钩子、配置与管理目录要问', async () => {
+    const { sm, svc } = await start();
+    const { bare, admin, worktree } = bareLayout(dir(join(dirs.base, 'code', 'proj')), 'main');
+    const cred = await svc.forCall(ownerTurn(await projectSession(sm, worktree)));
+    const { write: writable, writeDeny } = cred.sandboxPolicy();
+    const sandboxWrites = (at: string) =>
+      writable.some(root => matchesRule({ path: root }, at, process.platform)) &&
+      !writeDeny.some(rule => matchesRule(rule, at, process.platform));
+    for (const at of [
+      join(worktree, 'src', 'a.ts'),
+      join(bare, 'objects', 'ab', 'cd'),
+      join(bare, 'refs', 'heads', 'main'),
+      join(bare, 'logs', 'refs', 'heads', 'main'),
+      join(admin, 'index'),
+      join(admin, 'HEAD'),
+      join(admin, 'ORIG_HEAD'),
+      join(admin, 'logs', 'HEAD'),
+    ]) {
+      expect(await verdict(cred, write(at)), at).toBe('allow');
+      expect(sandboxWrites(at), `沙箱：${at}`).toBe(true);
+    }
+    await expectGitGuarded(cred, bare);
+    for (const at of [admin, join(admin, 'config.worktree')]) {
+      expect(await verdict(cred, write(at)), at).toContain(GUARD_WRITE);
+      expect(sandboxWrites(at), `沙箱：${at}`).toBe(false);
+    }
+  });
+
   it('worktree 共用的 git 目录在围栏外、objects 被换成链接（不像 git 目录）：回指核得上也不算可写，它本身、钩子与配置照样要问（去掉「git 仓库的钩子与配置」也一样）', async () => {
     const { sm, svc } = await start(withoutGitCategory());
     const wt = join(dirs.base, 'code', 'main-wt-a');

@@ -97,7 +97,7 @@ export default defineLocale<Source>()({
   guardSelfNote: 'The whole self:/ folder, which takes effect once saved',
   guardGit: 'Git hooks and config',
   guardGitNote:
-    'Every .git itself and the hooks, config, submodules and worktree admin folders inside it, run on the next git operation',
+    'Every .git and bare repository named .bare or <name>.git, and the hooks, config, submodules and worktree admin folders inside them, run on the next git operation',
   guardShell: 'Shell and login files',
   guardShellNote:
     'The rc and profile files of each shell, ~/.config/fish, ~/.ssh, ~/.gitconfig, ~/.config/git, run at the next login',

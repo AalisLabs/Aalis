@@ -299,12 +299,14 @@ describe('写：按档位', () => {
       expect(codeOf(judgeReach(darwin('workspace'), { effect: 'read', path })), path).toBe('allow');
   });
 
-  it('伪装裸仓库要的 HEAD 只有写要批，仓库的 git 目录里的除外', () => {
+  it('伪装裸仓库要的 HEAD 只有写要批，.git 与仓库的 git 目录里的除外；不是仓库的 git 目录的 .bare、<名字>.git 里的不除外', () => {
     expectRows(
       [
         ['git 目录以外的 HEAD', write('/u/code/proj/fake/HEAD'), NONE, G, G, G, A],
         ['.git 里的 HEAD', write('/u/code/proj/.git/HEAD'), NONE, W, A, A, A],
         ['worktree 的 HEAD', write('/u/code/proj/.git/worktrees/wt/HEAD'), NONE, W, A, A, A],
+        ['.bare 里的 HEAD', write('/u/code/proj/.bare/worktrees/main/HEAD'), NONE, G, G, G, A],
+        ['叫 <名字>.git 的目录里任一层的 HEAD', write('/u/code/proj/site.git/sub/HEAD'), NONE, G, G, G, A],
       ],
       PROJECT,
     );

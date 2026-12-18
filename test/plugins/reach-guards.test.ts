@@ -199,6 +199,38 @@ describe('内置类别', () => {
     ]);
   });
 
+  it('裸仓库的两种约定名字（.bare 与 <名字>.git）照 .git 算：目录本身与它里面的钩子、配置；名字只是相近的不算', () => {
+    expectHits('guardWrite', [
+      ['/u/code/proj/.bare', true],
+      ['/u/code/proj/.bare/hooks/pre-commit', true],
+      ['/u/code/proj/.bare/config', true],
+      ['/u/code/proj/.bare/worktrees/main', true],
+      ['/u/code/proj/.bare/worktrees/main/config.worktree', true],
+      ['/u/code/proj/backup.git', true],
+      ['/u/code/proj/backup.git/hooks/x', true],
+      ['/u/code/proj/backup.git/config', true],
+      ['/u/code/proj/backup.git/modules/sub/config', true],
+      ['/u/code/proj/.bare/HEAD', false],
+      ['/u/code/proj/.bare/objects/ab/cd', false],
+      ['/u/code/proj/.bare/worktrees/main/index', false],
+      ['/u/code/proj/backup.git/objects/ab/cd', false],
+      ['/u/code/proj/.github', false],
+      ['/u/code/proj/.github/hooks/x', false],
+      ['/u/code/proj/.gitignore', false],
+      ['/u/code/proj/.gitmodules', false],
+      ['/u/code/proj/.gitattributes', false],
+      ['/u/code/proj/git/config', false],
+      ['/u/code/proj/git/hooks/x', false],
+      ['/u/code/proj/bare/config', false],
+      ['/u/code/proj/bare/hooks/x', false],
+      ['/u/code/proj/x.bare/config', false],
+      ['/u/code/proj/_bare/config', false],
+      ['/u/code/proj/legit/config', false],
+      ['/u/code/proj/x.gitx/config', false],
+      ['/u/code/proj/x.gitx/hooks/x', false],
+    ]);
+  });
+
   it('按名字写的目录本身也算：在别处摆好整棵子树再改名到位，改名的一端总会命中', () => {
     expectHits('guardWrite', [
       ['/u/code/proj/.vscode', true],

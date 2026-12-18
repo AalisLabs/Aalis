@@ -75,6 +75,8 @@ describe('checkDir', () => {
     dir(join(dirs.user, '.config'));
     const envOnly = dir(at('code', 'env-only'));
     writeFileSync(join(envOnly, '.env'), 'X=1');
+    const dotBare = dir(at('code', 'layout', '.bare'));
+    const bareClone = dir(at('code', 'backup.git'));
     const { paths, svc } = await start();
     const window = dir(join(paths.places, 'onebot', 'group', '20001'));
     for (const path of [paths.workspace, paths.self, paths.tmp]) dir(path);
@@ -103,6 +105,9 @@ describe('checkDir', () => {
       [window, 'dirProtected', window],
       [paths.self, 'dirProtected', paths.self],
       [paths.tmp, 'dirProtected', paths.tmp],
+      // 按名字认的 git 目录：裸仓库的两种约定名字
+      [dotBare, 'dirProtected', dotBare],
+      [bareClone, 'dirProtected', bareClone],
       // 包住受保护的：规则的根不存在也算（~/.config/gh 没建）
       [dirs.base, 'dirHoldsProtected', dirs.base],
       ['~/.config', 'dirHoldsProtected', join(dirs.user, '.config'), join(dirs.user, '.config', 'gh')],

@@ -90,7 +90,8 @@ const SOURCE = {
   guardSelf: '她自己的人设、技能与插件',
   guardSelfNote: 'self:/ 整个目录，存下就生效',
   guardGit: 'git 仓库的钩子与配置',
-  guardGitNote: '各处的 .git 本身与它里面的钩子、配置、子模块与 worktree 的管理目录，下一次 git 操作时执行',
+  guardGitNote:
+    '各处的 .git 与裸仓库 .bare、<名字>.git 本身与它们里面的钩子、配置、子模块与 worktree 的管理目录，下一次 git 操作时执行',
   guardShell: 'shell 与登录配置',
   guardShellNote:
     '各 shell 的 rc 与 profile 文件、~/.config/fish、~/.ssh、~/.gitconfig、~/.config/git，下一次登录时执行',

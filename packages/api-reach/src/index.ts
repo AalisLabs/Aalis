@@ -156,8 +156,8 @@ export interface ProtectedLists {
    */
   readonly guardReadWrite: readonly PathRule[];
   /**
-   * 只有写要批的：命令在沙箱里跑的档位写它要问，沙箱里写不了。伪装裸仓库要的 HEAD 与不叫 .git 的 git 目录由触及按这份触及的
-   * git 目录补上
+   * 只有写要批的：命令在沙箱里跑的档位写它要问，沙箱里写不了。伪装裸仓库要的 HEAD 与名字不是 .git、.bare 或 <名字>.git 的 git
+   * 目录由触及按这份触及的 git 目录补上
    */
   readonly guardWrite: readonly PathRule[];
 }
@@ -362,9 +362,10 @@ export const NO_LOCAL_EFFECT: Reach = Object.freeze({ exec: 'none' });
 
 /**
  * 解析触及：档位有本地效果的有本地效果。读写都要批的不管本会话临时区。只有写要批的按这份触及的 git 目录（gitDirs 与
- * guardOnlyGitDirs）补上：git 目录不一定叫 .git（裸仓库、分开放的 git 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装
- * 裸仓库要的 HEAD 也算，.git 与 gitDirs 里的除外。gitDirs 里的每个只由自己的那一条管：子模块的在上层仓库 git 目录的 modules/
- * 里，按上层的那一条是整棵拦，命令在子模块里提交不了
+ * guardOnlyGitDirs）补上：git 目录不一定叫 .git、.bare 或 <名字>.git（别的名字的裸仓库、分开放的 git 目录），它本身与它里面的
+ * GIT_DIR_LANDING 照样拦；伪装裸仓库要的 HEAD 也算，.git 与 gitDirs 里的除外。.bare 与 <名字>.git 里的不除外：<名字>.git 也
+ * 可能是工作树，按名字除外的是它下面任一层，那里摆得出钩子与配置不受拦的伪装裸仓库；会话自己仓库的照 gitDirs 除外。gitDirs 里
+ * 的每个只由自己的那一条管：子模块的在上层仓库 git 目录的 modules/ 里，按上层的那一条是整棵拦，命令在子模块里提交不了
  */
 export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
