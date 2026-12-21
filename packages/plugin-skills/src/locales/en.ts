@@ -75,4 +75,12 @@ export default defineLocale<Source>()({
   usableSkillLine: '{name}: {description}',
   skillLoaded: 'Loaded skill {name}; her replies from now on can use it.',
   unknownSkill: 'No skill {name} among the skills this session can use. Use {prefix}skills to see them.',
+  invalidTitle: 'Skill {file} was not registered',
+  invalidDetail: 'Fix this file; it is reread and registered on the next turn. Reason: {reason}',
+  bundledDetail:
+    'It comes with the plugin {plugin}: update that plugin, or tell its author the reason. Reason: {reason}',
+  noFrontmatter:
+    'The file does not start with a header between two --- lines, or the header is not YAML key-value pairs (quote values that contain a colon followed by a space)',
+  missingFields: 'The header must have name and description, both non-empty text',
+  nameTaken: 'The name {name} is the same as the name or alias of {other}; choose another name',
 });

@@ -104,7 +104,7 @@ const uses = {
   contributions: optional(contributions),
   /** 开始关（信号断开）之后不再做到期销毁、不再挂触发器；清理等正在往下走的到期销毁与在飞的运行收尾 */
   lifecycle,
-  /** 工作流页的登记口；无 WebUI 时编排照常运行 */
+  /** 工作流页与类型文件写坏时的「需要处理」；无 WebUI 时编排照常运行，写坏的只记日志 */
   webui: optional(webuiServer),
   /** 判调用者是不是 owner 定运行身份，判运行身份够不够送进已有会话；缺席时前者按两份名单比，后者节点失败 */
   authority: optional(authority),
@@ -128,7 +128,7 @@ export default definePlugin({
     const fields = caps.sessionSettings.use.fields(configSchema, caps);
     const subagents = registerSubagents(caps, limits, fields, runId => workflows?.overBudget(runId));
     // 类型扫完第一遍才登记 subagent_create（它的说明里列出各类型）、才读编排（节点按类型建子代理）
-    await watchTypes(caps.storage, caps.logger.use, types => subagents.setTypes(types));
+    await watchTypes(caps, types => subagents.setTypes(types));
     const maxRuns = parsed.maxRuns > 0 ? parsed.maxRuns : configSchema.maxRuns.default;
     workflows = await registerWorkflows(caps, maxRuns, subagents.nodes);
   },

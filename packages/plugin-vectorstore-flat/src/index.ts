@@ -1,8 +1,9 @@
 import { isStorageNotFound, type StorageService, storage, toStorageUri } from '@aalis/api-storage';
 import { type VectorSearchResult, type VectorStoreService, vectorstore } from '@aalis/api-vectorstore';
-import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
+import { webuiServer } from '@aalis/api-webui';
+import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
 
@@ -80,8 +81,8 @@ export class FlatVectorStore implements VectorStoreService {
     this.dataUri = dataUri;
   }
 
-  /** 启动加载（由 apply 调用） */
-  async init(): Promise<void> {
+  /** 启动加载（由 apply 调用）；读不懂数据文件时交回给用户看的处理办法与原因 */
+  async init(): Promise<TextRef | undefined> {
     let raw: string;
     try {
       raw = (await this.storage.readFile(this.dataUri, 'utf-8')) as string;
@@ -90,17 +91,18 @@ export class FlatVectorStore implements VectorStoreService {
       if (isStorageNotFound(err)) return;
       this.writes.refuse();
       this.logger?.warn(`读取向量数据文件失败，本次运行从空库开始且不再写入该文件: ${this.dataUri}: ${err}`);
-      return;
+      return t('loadFailedReading', { error: textOf(err) });
     }
     try {
       const parsed = JSON.parse(raw);
       // 合法 JSON 但不是数组（被别的东西写过 / 手工改坏）：同样读不懂。
       // 不能把它当 entries 用——size() 会返回 undefined、search() 在 entries[0] 上抛。
-      if (!Array.isArray(parsed)) throw new Error(`内容不是数组（${parsed === null ? 'null' : typeof parsed}）`);
+      if (!Array.isArray(parsed)) throw new TextError(t('badShape'));
       this.entries = parsed;
     } catch (err) {
       this.writes.refuse();
       this.logger?.warn(`向量数据文件无法解析，本次运行从空库开始且不再写入该文件: ${this.dataUri}: ${err}`);
+      return t('loadFailedContent', { error: textOf(err) });
     }
   }
 
@@ -168,7 +170,8 @@ export class FlatVectorStore implements VectorStoreService {
 // storage 声明为 required 而非 optional：向量全部存在 storage 上的 vectors.json 里，没有 storage
 // 连冷启动读取都做不到，更不可能落盘。required 挣到关停次序——消费者先关、提供者后关：app.stop() 与
 // 单独禁用、热重载唯一的 storage 提供者时都成立，onDispose 的落盘写得进去。
-const uses = { storage, provide, config, logger, lifecycle };
+// webui 是 optional：数据文件读不懂时发「需要处理」，不在时只记日志。
+const uses = { storage, provide, config, logger, lifecycle, webui: optional(webuiServer) };
 
 export default definePlugin({
   name: '@aalis/plugin-vectorstore-flat',
@@ -183,7 +186,15 @@ export default definePlugin({
     const dirUri = toStorageUri(cfg.path);
     const dataUri = dirUri.endsWith('/') ? `${dirUri}vectors.json` : `${dirUri}/vectors.json`;
     const store = new FlatVectorStore(caps.storage.use, dataUri, caps.logger.use);
-    await store.init();
+    const failure = await store.init();
+    if (failure) {
+      caps.webui.use.notify({
+        id: 'vectors-load',
+        level: 'error',
+        title: t('loadFailedTitle', { uri: dataUri }),
+        detail: failure,
+      });
+    }
 
     caps.logger.use.info(`向量数据库已加载: ${await store.size()} 条记录, 存储 URI=${dataUri}`);
 

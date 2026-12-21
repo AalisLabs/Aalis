@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { App } from '../../packages/core/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { pageHost } from '../fixtures/page-host.js';
 import { type SubagentHubOptions, startSubagentHub, typeFile } from '../fixtures/subagent.js';
 
 // ════════════════════════════════════════════════════════════
@@ -54,8 +57,12 @@ describe('类型的读法', () => {
       files: {
         'types/coder.md': CODER,
         'types/bare.md': '<没有前置块>',
+        'types/yaml.md': typeFile(['description: <说明>: 冒号没加引号'], '<正文>'),
         'types/list.md': typeFile(['- description'], '<正文>'),
+        'types/empty.md': typeFile([''], '<正文>'),
+        'types/word.md': typeFile(['<一句话>'], '<正文>'),
         'types/nodesc.md': typeFile(['groups: [web]'], '<正文>'),
+        'types/blank.md': typeFile(['description: "  "'], '<正文>'),
         'types/badgroups.md': typeFile(['description: <说明>', 'groups: web'], '<正文>'),
         'types/badmodel.md': typeFile(['description: <说明>', 'model: no-slash'], '<正文>'),
         'types/a.b.md': typeFile(['description: <说明>'], '<正文>'),
@@ -67,8 +74,12 @@ describe('类型的读法', () => {
     expect(listed()).toEqual(['- general：通用子代理：工具与派它的会话相同', '- coder：<写代码的>']);
     for (const [file, reason] of [
       ['bare.md', '没有 --- 包起来的前置块'],
+      ['yaml.md', '前置块不是 YAML：'],
       ['list.md', '前置块不是映射'],
+      ['empty.md', '前置块不是映射'],
+      ['word.md', '前置块不是映射'],
       ['nodesc.md', '缺少 description'],
+      ['blank.md', '缺少 description'],
       ['badgroups.md', 'groups 要是分组名的列表'],
       ['badmodel.md', 'model 要写成'],
       ['a.b.md', '名字只能用字母、数字、下划线与连字符'],
@@ -122,6 +133,75 @@ describe('类型的读法', () => {
     release();
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.registered.has('subagent_create')).toBe(false);
+  });
+});
+
+describe('写坏的类型文件', () => {
+  async function withPages(files: Record<string, string>) {
+    const pages = pageHost();
+    const webui = definePlugin({
+      name: 'zz-webui',
+      uses: { provide },
+      apply: ({ provide }) => void provide.use(webuiServer, pages.service),
+    });
+    const { hub, listed } = await setup({ files, plugins: [webui] });
+    return { hub, listed, notices: () => toSource(pages.notices()) };
+  }
+  const notice = (file: string, reason: string) => ({
+    instance: subagent.name,
+    id: `invalid-type:${file}`,
+    level: 'action',
+    title: `子代理类型 self:/subagent/types/${file} 没有载入`,
+    detail: `改好这个文件，保存后自动重读。原因：${reason}`,
+  });
+
+  it('一份一条「需要处理」，写明文件、原因与修法；改好、改了名或删掉的撤回，原因变了的换掉', async () => {
+    const { hub, listed, notices } = await withPages({
+      'types/coder.md': CODER,
+      'types/bare.md': '<没有前置块>',
+      'types/a.b.md': typeFile(['description: <说明>'], '<正文>'),
+      'types/nodesc.md': typeFile(['groups: [web]'], '<正文>'),
+      'types/gone.md': typeFile(['- description'], '<正文>'),
+      'types/notes.txt': '<不是类型>',
+    });
+    expect(notices()).toEqual([
+      notice('bare.md', '没有 --- 包起来的前置块'),
+      notice('a.b.md', '名字只能用字母、数字、下划线与连字符'),
+      notice('nodesc.md', '缺少 description'),
+      notice('gone.md', '前置块不是映射'),
+    ]);
+    const warned = hub.warns.length;
+    hub.touch({
+      'types/bare.md': typeFile(['description: <改好了>'], '<正文>'),
+      'types/nodesc.md': typeFile(['description: <说明>', 'groups: web'], '<正文>'),
+      'types/gone.md': undefined,
+    });
+    await vi.waitFor(() => expect(listed()).toContain('- bare：<改好了>'));
+    expect(notices()).toEqual([
+      notice('a.b.md', '名字只能用字母、数字、下划线与连字符'),
+      notice('nodesc.md', 'groups 要是分组名的列表'),
+    ]);
+    expect(
+      hub.warns.slice(warned).filter(line => line.includes('子代理类型')),
+      '没变的又告警了一遍',
+    ).toHaveLength(1);
+    hub.touch({ 'types/bare.md': '<没有前置块>' });
+    await vi.waitFor(() =>
+      expect(notices(), '撤回过的又写坏，没有再发').toContainEqual(notice('bare.md', '没有 --- 包起来的前置块')),
+    );
+    await hub.app.plugins.disable(subagent.name);
+    expect(notices()).toEqual([]);
+  });
+
+  it('目录这一遍列不出时保留上一遍的提示；目录删掉的撤回', async () => {
+    const { hub, notices } = await withPages({ 'types/bare.md': '<没有前置块>' });
+    hub.failList(new Error('<列不出>'));
+    hub.touch({});
+    await vi.waitFor(() => expect(hub.warns.some(line => line.includes('<列不出>'))).toBe(true));
+    expect(notices()).toHaveLength(1);
+    hub.failList();
+    hub.touch({ 'types/bare.md': undefined });
+    await vi.waitFor(() => expect(notices()).toEqual([]));
   });
 });
 

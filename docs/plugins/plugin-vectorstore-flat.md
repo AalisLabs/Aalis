@@ -18,6 +18,7 @@ export default definePlugin({
     config,
     logger,
     lifecycle,
+    webui: optional(webuiServer),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -38,7 +39,7 @@ export default definePlugin({
 - 支持 `add` / `search` / `clear` / `save` / `size`
 - `search` 给了 `filter` 时先按 metadata 各字段相等筛出条目再打分取 topK，没有匹配的交回空数组；`deleteByFilter` 用同一个匹配
 - dispose 时自动保存，并 `await` 落盘完成后才结束拆卸（必需依赖：本插件关完 storage 才开始关；必须 await，void 化会让停机时最后一批向量来不及落盘）
-- 数据文件读不出（不存在以外的读取错误，如权限不足）、解析失败或内容不是数组时告警并按空库启动，本次运行不再写入 `vectors.json`（`clear` 也不写），新增向量只在内存中生效，原文件保持原样；修复或移走该文件后重启即恢复落盘。文件不存在视为冷启动，照常写入
+- 数据文件读不出（不存在以外的读取错误，如权限不足）、解析失败或内容不是数组时告警并按空库启动，本次运行不再写入 `vectors.json`（`clear` 也不写），新增向量只在内存中生效，原文件保持原样；修复或移走该文件后重载本插件即恢复落盘。同时发一条「需要处理」（id `vectors-load`，级别 `error`），写明文件、后果、修法与原因：读不出的写去查 `path` 的根名与读取权限，内容不对的写修好或移走文件。提示随重载撤回；WebUI 不在时只记日志。文件不存在视为冷启动，照常写入
 - 适合开发调试和小规模数据，大规模场景建议使用 plugin-vectorstore-lancedb
 
 ## 配置校验

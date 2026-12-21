@@ -7,8 +7,9 @@ import { messageArchive } from '@aalis/api-message-archive';
 import { fromElsewhere, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
-import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
+import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
+import { TextError, textOf } from '@aalis/schema-i18n';
 import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { configSchema } from './config.js';
@@ -41,6 +42,8 @@ const uses = {
   agent: optional(agent),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
+  /** 禁言表读不懂时的「需要处理」 */
+  webui: optional(webuiServer),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -79,20 +82,30 @@ async function run(caps: Caps): Promise<void> {
     onError: err => logger.use.warn(`[flow] 持久化禁言状态失败: ${err}`),
   });
 
+  /** 禁言表读不懂：本次运行拒写；里面的禁言没生效、新设的也不落盘，只记日志用户看不到 */
+  function refuseMuteState(action: '读取' | '解析', err: unknown): void {
+    writes.refuse();
+    logger.use.warn(`[flow] ${action}禁言表失败，本次运行不再写入该文件: ${err}`);
+    caps.webui.use.notify({
+      id: 'mutes-load',
+      level: 'error',
+      title: t('loadFailedTitle', { uri: muteStateUri }),
+      detail: t('loadFailedDetail', { error: textOf(err) }),
+    });
+  }
+
   async function loadMuteState(): Promise<void> {
     let raw: string;
     try {
       raw = (await storage.readFile(muteStateUri, 'utf-8')) as string;
     } catch (err) {
-      if (isStorageNotFound(err)) return;
-      writes.refuse();
-      logger.use.warn(`[flow] 读取禁言表失败，本次运行不再写入该文件: ${err}`);
+      if (!isStorageNotFound(err)) refuseMuteState('读取', err);
       return;
     }
     try {
       const data = JSON.parse(raw) as Record<string, { platform?: string; mutedUntil?: number }>;
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        throw new Error('禁言表顶层不是 JSON 对象');
+        throw new TextError(t('badShape'));
       }
       const now = Date.now();
       let restored = 0;
@@ -106,8 +119,7 @@ async function run(caps: Caps): Promise<void> {
       }
       if (restored > 0) logger.use.info(`[flow] 已恢复 ${restored} 个未过期的禁言状态`);
     } catch (err) {
-      writes.refuse();
-      logger.use.warn(`[flow] 解析禁言表失败，本次运行不再写入该文件: ${err}`);
+      refuseMuteState('解析', err);
     }
   }
 

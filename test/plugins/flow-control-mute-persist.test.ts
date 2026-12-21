@@ -4,14 +4,17 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type FlowControlService, flowControl } from '../../packages/api-flow-control/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, lifecycle, optional, provide, services } from '../../packages/core/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { pageHost } from '../fixtures/page-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -265,6 +268,7 @@ describe('flow-control 禁言表持久化', () => {
       ['截断 JSON', '{"zz-old":{"platform":"onebot","mutedUntil":9999999999999'],
       ['null', 'null'],
       ['数组', '[]'],
+      ['数字', '42'],
     ])('%s：setMuted 不覆盖原文件', async (_label, seeded) => {
       writeFileSync(mutesPath(), seeded);
       await bootStorageFirst();
@@ -347,8 +351,61 @@ describe('flow-control 禁言表持久化', () => {
         .toContain('zz-b');
     });
 
-    it('文件不存在：按全新照常落盘', async () => {
+    /** 页面与提示的登记台，和提供它的插件 */
+    const webui = () => {
+      const pages = pageHost();
+      const plugin = definePlugin({
+        name: 'zz-webui',
+        uses: { provide },
+        apply: ({ provide }) => void provide.use(webuiServer, pages.service),
+      });
+      return { pages, plugin };
+    };
+    const NOTICE = {
+      instance: '@aalis/plugin-flow-control',
+      id: 'mutes-load',
+      level: 'error',
+      title: `禁言表 ${URI} 读不出来，里面的禁言没有生效`,
+    };
+    const DETAIL =
+      '修好这个文件（能读取、内容是完好的 JSON）后重载本插件；不要里面的禁言就把它移走再重载。' +
+      '修好之前设与解除的禁言只在本次运行生效。原因：';
+
+    it('读不懂时发「需要处理」，写明文件、后果、修法与原因；界面服务晚到、重载后提示都在，修好后重载撤回', async () => {
+      writeFileSync(mutesPath(), 'null');
       await bootStorageFirst();
+      const { pages, plugin } = webui();
+      await app.plugins.register(plugin);
+      expect(toSource(pages.notices())).toEqual([{ ...NOTICE, detail: `${DETAIL}禁言表顶层不是 JSON 对象` }]);
+      await app.plugins.disable(plugin.name);
+      expect(pages.notices()).toEqual([]);
+      await app.plugins.enable(plugin.name);
+      expect(pages.notices().map(notice => notice.id)).toEqual(['mutes-load']);
+
+      writeFileSync(mutesPath(), '{}');
+      await app.plugins.disable(flowControlPlugin.name);
+      expect(pages.notices(), '停用后提示还在').toEqual([]);
+      await app.plugins.enable(flowControlPlugin.name);
+      expect(app.plugins.getPlugin(flowControlPlugin.name)?.state).toBe('active');
+      expect(pages.notices()).toEqual([]);
+      pages.dispose();
+    });
+
+    it('文件读不到（不是不存在）：同样发「需要处理」', async () => {
+      mkdirSync(mutesPath());
+      await bootStorageFirst();
+      const { pages, plugin } = webui();
+      await app.plugins.register(plugin);
+      expect(toSource(pages.notices())).toEqual([{ ...NOTICE, detail: `${DETAIL}不能读取目录` }]);
+      pages.dispose();
+    });
+
+    it('文件不存在：按全新照常落盘，不发提示', async () => {
+      await bootStorageFirst();
+      const { pages, plugin } = webui();
+      await app.plugins.register(plugin);
+      expect(pages.notices()).toEqual([]);
+      pages.dispose();
       svcOf().setMuted('zz-new', 600, 'onebot');
       await expect
         .poll(() => {

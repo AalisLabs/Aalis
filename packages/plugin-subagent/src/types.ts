@@ -4,10 +4,13 @@
 
 import { type ModelRef, modelRefOf } from '@aalis/api-llm';
 import { isStorageNotFound } from '@aalis/api-storage';
+import type { NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
+import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { splitFrontmatter } from '@aalis/util-content-dirs';
 import { parse as parseYaml } from 'yaml';
 import type { Caps } from './index.js';
+import { t } from './texts.js';
 
 export interface SubagentType {
   name: string;
@@ -41,24 +44,24 @@ export function validName(name: string): boolean {
   return /^[\p{L}\p{M}\p{N}_-]+$/u.test(name) && !/[ᅟᅠㅤﾠ]/u.test(name);
 }
 
-/** 一份类型文件 → 类型；写坏的（没有前置块、YAML 解析不了、没有 description、字段类型不对）回原因 */
-function parseType(name: string, text: string): SubagentType | string {
+/** 一份类型文件 → 类型；写坏的（没有前置块、YAML 解析不了、没有 description、字段类型不对）抛出原因 */
+function parseType(name: string, text: string): SubagentType {
   const split = splitFrontmatter(text);
-  if (!split) return '没有 --- 包起来的前置块';
+  if (!split) throw new TextError(t('typeNoHead'));
   let head: unknown;
   try {
     head = parseYaml(split.head);
   } catch (err) {
-    return `前置块不是 YAML：${err instanceof Error ? err.message : String(err)}`;
+    throw new TextError(t('typeBadYaml', { error: textOf(err) }));
   }
-  if (!head || typeof head !== 'object' || Array.isArray(head)) return '前置块不是映射';
+  if (!head || typeof head !== 'object' || Array.isArray(head)) throw new TextError(t('typeBadHead'));
   const { description, groups, model } = head as Record<string, unknown>;
-  if (typeof description !== 'string' || !description.trim()) return '缺少 description';
+  if (typeof description !== 'string' || !description.trim()) throw new TextError(t('typeNoDescription'));
   if (groups !== undefined && !(Array.isArray(groups) && groups.every(g => typeof g === 'string'))) {
-    return 'groups 要是分组名的列表';
+    throw new TextError(t('typeBadGroups'));
   }
   const ref = typeof model === 'string' ? modelRefOf(model.trim()) : undefined;
-  if (model !== undefined && !ref) return 'model 要写成「<提供者实例 id>/<模型 id>」';
+  if (model !== undefined && !ref) throw new TextError(t('typeBadModel'));
   return {
     name,
     description: description.trim(),
@@ -71,45 +74,69 @@ function parseType(name: string, text: string): SubagentType | string {
 /** 类型所在的目录：内容目录下的 types/ */
 const TYPES_DIR = 'types';
 
-/** 读一遍类型目录：写坏的跳过并告警；目录不存在时只有内置的 general，general.md 覆盖它 */
-async function loadTypes(storage: Caps['storage']['use'], logger: Logger): Promise<Map<string, SubagentType>> {
+/** 读一遍类型目录的结果：invalid 是写坏的文件与原因，目录列不出时没有这一项 */
+interface TypesRead {
+  types: Map<string, SubagentType>;
+  invalid?: Map<string, string | TextRef>;
+}
+
+/** 读一遍类型目录：写坏的跳过；目录不存在时只有内置的 general，general.md 覆盖它 */
+async function loadTypes(storage: Caps['storage']['use'], logger: Logger): Promise<TypesRead> {
   const types = new Map([[GENERAL, BUILTIN_GENERAL]]);
+  const invalid = new Map<string, string | TextRef>();
   let entries: Array<{ name: string; isDirectory: boolean }>;
   try {
     entries = (await storage.content.list(TYPES_DIR)).entries;
   } catch (err) {
-    if (!isStorageNotFound(err)) logger.warn(`子代理类型目录读不出，只有内置的 ${GENERAL}：${err}`);
-    return types;
+    if (isStorageNotFound(err)) return { types, invalid };
+    logger.warn(`子代理类型目录读不出，只有内置的 ${GENERAL}：${err}`);
+    return { types };
   }
   for (const entry of entries) {
     const name = /^(.+)\.md$/i.exec(entry.name)?.[1];
     if (entry.isDirectory || name === undefined) continue;
-    if (!validName(name)) {
-      logger.warn(`子代理类型 ${entry.name} 的名字只能用字母、数字、下划线与连字符，已跳过`);
-      continue;
-    }
-    let parsed: SubagentType | string;
     try {
-      parsed = parseType(name, String(await storage.content.readFile(`${TYPES_DIR}/${entry.name}`, 'utf-8')));
+      if (!validName(name)) throw new TextError(t('typeBadName'));
+      types.set(name, parseType(name, String(await storage.content.readFile(`${TYPES_DIR}/${entry.name}`, 'utf-8'))));
     } catch (err) {
-      parsed = `读不出：${err}`;
+      invalid.set(entry.name, textOf(err));
     }
-    if (typeof parsed === 'string') logger.warn(`子代理类型 ${entry.name} 写坏了，已跳过：${parsed}`);
-    else types.set(name, parsed);
   }
-  return types;
+  return { types, invalid };
 }
 
 /**
  * 跟随 storage 读类型目录：挂上即补建目录、挂监听、读一遍；目录变了重读，读完交给 onTypes。选中的存储换成另一家时先撤掉旧的一家
- * 上的监听再重挂。等最近挂上的那一遍读完才返回。重读串行：读着时又变了的，读完再读一遍
+ * 上的监听再重挂。等最近挂上的那一遍读完才返回。重读串行：读着时又变了的，读完再读一遍。写坏的文件一份一条「需要处理」
  */
 export async function watchTypes(
-  selection: Caps['storage'],
-  logger: Logger,
+  caps: Pick<Caps, 'storage' | 'logger' | 'webui'>,
   onTypes: (types: ReadonlyMap<string, SubagentType>) => void,
 ): Promise<void> {
-  const storage = selection.use;
+  const storage = caps.storage.use;
+  const logger = caps.logger.use;
+  /** 写坏的文件各有的提示，与它的原因原文 */
+  const notices = new Map<string, { text: string; handle: NoticeHandle }>();
+  /** 原因变了的换掉，改好、改了名与删掉的撤回，没变的不动 */
+  const report = (invalid: ReadonlyMap<string, string | TextRef>): void => {
+    for (const [file, { handle }] of notices) {
+      if (invalid.has(file)) continue;
+      handle.clear();
+      notices.delete(file);
+    }
+    for (const [file, reason] of invalid) {
+      const text = toSource(reason);
+      if (notices.get(file)?.text === text) continue;
+      logger.warn(`子代理类型 ${file} 没有载入：${text}`);
+      const handle = caps.webui.use.notify({
+        id: `invalid-type:${file}`,
+        level: 'action',
+        title: t('typeInvalidTitle', { file: storage.content.uri(`${TYPES_DIR}/${file}`) }),
+        detail: t('typeInvalidDetail', { reason }),
+      });
+      notices.set(file, { text, handle });
+    }
+  };
   let reading: Promise<void> | undefined;
   let again = false;
   const reread = (): Promise<void> => {
@@ -120,7 +147,9 @@ export async function watchTypes(
     reading = (async () => {
       do {
         again = false;
-        onTypes(await loadTypes(storage, logger));
+        const { types, invalid } = await loadTypes(storage, logger);
+        onTypes(types);
+        if (invalid) report(invalid);
       } while (again);
     })().finally(() => {
       reading = undefined;
@@ -128,7 +157,7 @@ export async function watchTypes(
     return reading;
   };
   let latest: Promise<void> | undefined;
-  selection.follow(() => {
+  caps.storage.follow(() => {
     let off: (() => void) | undefined;
     let cancelled = false;
     latest = (async () => {

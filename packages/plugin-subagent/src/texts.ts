@@ -1,5 +1,6 @@
 // 本插件自己的原文字典。子代理：显示名、工具分组名与概述，插件配置与按会话字段「子代理模型」的称呼与说明，结果通知与空闲通知给人
-// 看的那句。工作流：工作流页的标题、workflow 分组名与概述、保留运行条数的配置，工作流页的文字、触发一列、动作回执与报错（删不掉
+// 看的那句，类型文件写坏时的提示与原因。
+// 工作流：工作流页的标题、workflow 分组名与概述、保留运行条数的配置，工作流页的文字、触发一列、动作回执与报错（删不掉
 // 定义文件的报错与 workflow_remove 共用，工具取原文），运行的错误原因（节点失败与各节点自己的原因、用完预算）、定义校验不过的原因
 // 与新定义要写的文件被另一条定义占用的报错（与 workflow_define 共用，工具取原文）、运行的状态、「立即运行」没有成功的报错，保存与
 // 启停的回执和 once 记录读不出时的附注（附注与 workflow_define 共用，工具取原文），定义的 event 触发器订阅不可作触发源的事件时的
@@ -30,6 +31,15 @@ const SOURCE = {
   maxHopsDescription: '传话和返回的结果通知合算一层，同一轮里等待结果不加层。达到上限后停止传话，等人发言',
   resultNotice: '{names, list}这一轮结束了',
   idleNotice: '{name}现在空闲',
+  typeInvalidTitle: '子代理类型 {file} 没有载入',
+  typeInvalidDetail: '改好这个文件，保存后自动重读。原因：{reason}',
+  typeBadName: '名字只能用字母、数字、下划线与连字符',
+  typeNoHead: '没有 --- 包起来的前置块',
+  typeBadYaml: '前置块不是 YAML：{error}',
+  typeBadHead: '前置块不是映射',
+  typeNoDescription: '缺少 description',
+  typeBadGroups: 'groups 要是分组名的列表',
+  typeBadModel: 'model 要写成「<提供者实例 id>/<模型 id>」',
   workflowsTitle: '工作流',
   workflowGroupLabel: '工作流',
   workflowGroupSummary: '定义、运行、查询自主工作流（DAG）',

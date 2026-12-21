@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名、配置项，技能页与会话右侧技能页的文字、列表、状态、动作回执与报错（只读的来源、删不掉技能目录、
 // 不能提升与提升失败、没有这一层），工具分组名与概述，按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与
-// 各项的说明，/skills 指令与它两个参数的说明、回复
+// 各项的说明，/skills 指令与它两个参数的说明、回复，技能没登记上时的提示与原因
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -72,6 +72,12 @@ const SOURCE = {
   usableSkillLine: '{name}：{description}',
   skillLoaded: '已加载技能 {name}，她之后的回复用得上。',
   unknownSkill: '认不出技能 {name}：这个会话能用的技能里没有它。用 {prefix}skills 看能用的技能。',
+  invalidTitle: '技能 {file} 没有登记',
+  invalidDetail: '改好这个文件，下一回合重读后登记。原因：{reason}',
+  bundledDetail: '它是插件 {plugin} 带的：更新这个插件，或把原因告诉它的作者。原因：{reason}',
+  noFrontmatter: '开头没有 --- 包起来的文件头，或文件头不是 YAML 键值（值里有冒号加空格的要用引号包起来）',
+  missingFields: '文件头里要写 name 与 description，都是非空的文字',
+  nameTaken: '名字 {name} 与 {other} 的名字或 alias 相同，换一个名字',
 } as const;
 export type Source = typeof SOURCE;
 

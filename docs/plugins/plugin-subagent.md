@@ -30,7 +30,7 @@ export default definePlugin({
     backgroundTasks: optional(backgroundTasks),   // 子会话在跑的后台任务：有的不到期销毁
     contributions: optional(contributions),       // 类型的提示词经 agent:prompt 给子代理会话
     lifecycle,                                    // 开始关之后不再做到期销毁、不再挂触发器；清理等到期销毁、运行与定义文件操作收尾
-    webui: optional(webuiServer),                 // 工作流页
+    webui: optional(webuiServer),                 // 工作流页，类型文件写坏时的「需要处理」
     authority: optional(authority),               // 判调用者是不是 owner 定运行身份，判运行身份够不够送进已有会话
     reach: optional(reach),                       // 写或删编排定义之前按定义文件的路径交判定
   },
@@ -57,7 +57,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 内置一个 `general`（「通用子代理：工具与派它的会话相同」，提示词是内置的一段：只做交给你的事，你的回复就是结果）。目录里有 `general.md` 时以文件为准。
 
-激活时读一遍，目录变了重读；写坏的（没有前置块、YAML 解析不了、没有 `description`、字段类型不对、名字不合规）跳过并记一条告警。`subagent_create` 的说明里列出各类型的名字与说明，类型变了时重新登记这个工具。类型由 owner 直接写文件，或她用文件工具写（内容目录整个在只有写要批的路径里，见 [plugin-reach](./plugin-reach.md#受保护的路径)）；不另设写类型的工具。
+激活时读一遍，目录变了重读；读不出与写坏的（没有前置块、YAML 解析不了、没有 `description`、字段类型不对、名字不合规）不载入，每个文件记一条告警、发一条「需要处理」（id `invalid-type:<文件名>`，级别 `action`），写明文件、原因与修法，改好、改名或删掉后撤回，WebUI 不在时只记告警。`subagent_create` 的说明里列出各类型的名字与说明，类型变了时重新登记这个工具。类型由 owner 直接写文件，或她用文件工具写（内容目录整个在只有写要批的路径里，见 [plugin-reach](./plugin-reach.md#受保护的路径)）；不另设写类型的工具。
 
 ## 注册工具组
 

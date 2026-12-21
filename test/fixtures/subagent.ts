@@ -38,7 +38,7 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 // - zz-gateway 是网关的替身：收下送达，等用例让它落定：执行完它开的那一轮（在送达它的那次调用的异步上下文里跑，与 agent 一样），
 //   或不开轮就落定；
 // - 存储是内存里的（files，按完整地址存），内容目录 self:/subagent/ 下可以预置文件，touch 通知目录变了，holdReads 让列目录列完
-//   之后停住，holdWrites 让写文件写进之前停住；本机路径是 /zz-data/<根>/<路径>；
+//   之后停住，failList 让列目录抛错，holdWrites 让写文件写进之前停住；本机路径是 /zz-data/<根>/<路径>；
 // - 定时引擎是真的；给了 reach 时由一个插件提供触及服务；
 // - 回合按 agent 的顺序在 agent:turn:before 的 next 里执行完毕、发 agent:turn:after；经事件注入的通知记在 notices 里。
 // ════════════════════════════════════════════════════════════
@@ -135,6 +135,8 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const watchers = new Set<() => void>();
   /** 列目录列完之后等它落定才返回（holdReads） */
   let readGate: Promise<void> | undefined;
+  /** 列目录抛的错（failList） */
+  let listError: Error | undefined;
   /** 写文件等它落定才写进 files（holdWrites） */
   let writeGate: Promise<void> | undefined;
   const memory = memoryStorage(files);
@@ -145,6 +147,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
       provide.use(storage, {
         ...memory,
         list: async (uri: string) => {
+          if (listError) throw listError;
           const listed = memory.list(uri);
           await readGate;
           return listed;
@@ -354,6 +357,11 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     };
   };
 
+  /** 之后的列目录都抛这个错；不给即恢复 */
+  const failList = (err?: Error) => {
+    listError = err;
+  };
+
   /** 之后的写文件写进之前停住，直到调返回的放行 */
   const holdWrites = () => {
     const gate = deferred();
@@ -384,6 +392,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     typePrompt,
     touch,
     holdReads,
+    failList,
     holdWrites,
     files,
     storedRuns: () => String(files.get('pluginData:/subagent/workflow-runs.json')),

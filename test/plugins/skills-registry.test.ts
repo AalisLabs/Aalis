@@ -11,7 +11,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { parseSkillMd, type SkillDir, type SkillInfo, skills } from '../../packages/api-skills/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, logger, provide, services } from '../../packages/core/src/index.js';
+import { App, type Logger, logger, provide, services } from '../../packages/core/src/index.js';
 import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -109,7 +109,10 @@ interface BootOptions {
 }
 
 async function boot(opts: BootOptions = {}) {
-  const app = new App({ logger: silentLogger() });
+  /** 各处记的告警 */
+  const warns: string[] = [];
+  const log: Logger = { ...silentLogger(), warn: (...args) => void warns.push(args.join(' ')), child: () => log };
+  const app = new App({ logger: log });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, contributions, logger, hooks, commands });
@@ -153,7 +156,7 @@ async function boot(opts: BootOptions = {}) {
       .map(m => String(m.content));
   };
   const names = () => service.list().map(info => info.exposed);
-  return { app, host, service, call, run, catalog, activated, names, hooks: host.hooks };
+  return { app, host, service, call, run, catalog, activated, names, warns, hooks: host.hooks };
 }
 
 it('没有前置块时保留正文，数组不算前置对象', () => {
@@ -588,6 +591,155 @@ describe('目录变动', () => {
     await turn(s.hooks, 's-1');
     expect(s.names()).toEqual(['zz-two']);
     expect([...watched.keys()]).toEqual([two]);
+  });
+});
+
+describe('坏的 SKILL.md', () => {
+  /** 用户技能的来源：给了删除，使用者改得了它的文件 */
+  const remove = async () => {};
+  const notices = () => toSource(pages?.notices() ?? []);
+  /** 监听着的目录变了：排一次重读 */
+  const change = (dir: string) => watched.get(dir)?.change();
+
+  it('一份一条「需要处理」，写明文件、原因与修法；改好或删掉的当场撤回，没变的不重发', async () => {
+    const user = temp();
+    const outside = temp();
+    writeSkill(user, 'zz-good');
+    writeSkill(user, 'zz-big', { body: 'x'.repeat(300) });
+    writeFileSync(join(writeSkill(user, 'zz-nohead'), 'SKILL.md'), '只有正文\n');
+    writeSkill(user, 'zz-yaml', { description: 'Use when: 冒号没加引号' });
+    writeFileSync(join(writeSkill(user, 'zz-nodesc'), 'SKILL.md'), '---\nname: zz-nodesc\n---\n\n正文\n');
+    writeFileSync(join(outside, 'SKILL.md'), '---\nname: zz-out\ndescription: d\n---\n');
+    mkdirSync(join(user, 'zz-out'));
+    symlinkSync(join(outside, 'SKILL.md'), join(user, 'zz-out', 'SKILL.md'));
+    mkdirSync(join(user, 'zz-not-a-skill'));
+    const s = await boot({
+      sources: [['zz-user', { dirs: () => [{ dir: user }], remove }]],
+      config: { maxSkillBytes: 200 },
+    });
+    expect(s.names()).toEqual(['zz-good']);
+    const noFrontmatter = '开头没有 --- 包起来的文件头，或文件头不是 YAML 键值（值里有冒号加空格的要用引号包起来）';
+    const missingFields = '文件头里要写 name 与 description，都是非空的文字';
+    const notice = (folder: string, reason: unknown) => ({
+      instance: skillsPlugin.name,
+      id: `invalid:${join(user, folder)}`,
+      level: 'action',
+      title: `技能 ${join(user, folder, 'SKILL.md')} 没有登记`,
+      detail: expect.stringMatching(/^改好这个文件，下一回合重读后登记。原因：/),
+      reason,
+    });
+    const listed = () =>
+      notices().map(({ detail, ...rest }) => ({ ...rest, detail, reason: String(detail).split('原因：')[1] }));
+    expect(listed()).toEqual([
+      notice('zz-big', expect.stringContaining('超出大小上限')),
+      notice('zz-nodesc', missingFields),
+      notice('zz-nohead', noFrontmatter),
+      notice('zz-out', expect.stringContaining('落在')),
+      notice('zz-yaml', noFrontmatter),
+    ]);
+    const file = join(user, 'zz-nodesc', 'SKILL.md');
+    expect(s.warns).toContain(`技能 ${file} 没有登记。改好这个文件，下一回合重读后登记。原因：${missingFields}`);
+
+    if (!pages) throw new Error('没有界面服务');
+    const sent = vi.spyOn(pages.service, 'addNotice');
+    writeSkill(user, 'zz-yaml', { description: '改好了' });
+    writeFileSync(join(user, 'zz-nohead', 'SKILL.md'), '---\nname: zz-nohead\n---\n');
+    rmSync(join(user, 'zz-big'), { recursive: true });
+    change(user);
+    await vi.waitFor(() =>
+      expect(listed()).toEqual([
+        notice('zz-nodesc', missingFields),
+        notice('zz-out', expect.stringContaining('落在')),
+        notice('zz-nohead', missingFields),
+      ]),
+    );
+    expect(
+      sent.mock.calls.map(([{ id }]) => id),
+      '没变的重发了',
+    ).toEqual([`invalid:${join(user, 'zz-nohead')}`]);
+    expect(s.names()).toEqual(['zz-good', 'zz-yaml']);
+
+    writeSkill(user, 'zz-yaml', { description: 'Use when: 冒号没加引号' });
+    change(user);
+    await vi.waitFor(() =>
+      expect(listed().at(-1), '撤回过的又写坏，没有再发').toEqual(notice('zz-yaml', noFrontmatter)),
+    );
+  });
+
+  it('来源没给删除（插件包里带的）：写明是哪个插件，让更新插件，不让改文件；插件停用后随下一回合撤回', async () => {
+    const pack = temp();
+    writeSkill(pack, 'zz-bad', { description: '""' });
+    const s = await boot({ sources: [['@zz/pack', { dirs: () => [{ dir: pack }] }]] });
+    expect(notices()).toEqual([
+      {
+        instance: skillsPlugin.name,
+        id: `invalid:${join(pack, 'zz-bad')}`,
+        level: 'action',
+        title: `技能 ${join(pack, 'zz-bad', 'SKILL.md')} 没有登记`,
+        detail:
+          '它是插件 @zz/pack 带的：更新这个插件，或把原因告诉它的作者。原因：文件头里要写 name 与 description，都是非空的文字',
+      },
+    ]);
+    await s.app.plugins.unload('@zz/pack');
+    await turn(s.hooks, 's-1');
+    expect(notices()).toEqual([]);
+  });
+
+  it('同一个文件夹经几个场所、几个会话读到时只有一条；还有一处交着它时留着，都撤下了才撤回', async () => {
+    const shared = temp();
+    writeSkill(shared, 'zz-bad', { description: '""' });
+    const dirs: SkillDir[] = [
+      { dir: shared, place: 'workspace:p1' },
+      { dir: shared, place: 'workspace:p2' },
+    ];
+    const s = await boot({
+      sources: [['zz-user', { dirs: () => dirs, remove }]],
+      places: { 's-1': 'workspace:p1', 's-2': 'workspace:p2', 's-3': 'workspace:p2' },
+    });
+    for (const id of ['s-1', 's-2', 's-3']) await turn(s.hooks, id);
+    expect(notices()).toHaveLength(1);
+    dirs.pop();
+    await turn(s.hooks, 's-1');
+    expect(notices(), '另一处还交着它').toHaveLength(1);
+    dirs.pop();
+    await turn(s.hooks, 's-1');
+    expect(notices()).toEqual([]);
+  });
+
+  it('名字已被用了的（同一来源同一场所的同名、与别的技能的 alias 相同）也发，写明与哪一个相同；换了名字当场撤回', async () => {
+    const one = temp();
+    const two = temp();
+    writeSkill(one, 'dup');
+    writeSkill(two, 'dup');
+    writeSkill(one, 'zz-other');
+    const alias = hashedName('zz-other', 'zz-user/skills');
+    writeSkill(two, 'zz-alias', { name: alias });
+    const s = await boot({ sources: [['zz-user', { dirs: () => [{ dir: one }, { dir: two }], remove }]] });
+    expect(notices().map(({ id, detail }) => [id, String(detail).split('原因：')[1]])).toEqual([
+      [`invalid:${join(two, 'dup')}`, `名字 dup 与 ${join(one, 'dup')} 的名字或 alias 相同，换一个名字`],
+      [`invalid:${join(two, 'zz-alias')}`, `名字 ${alias} 与 ${join(one, 'zz-other')} 的名字或 alias 相同，换一个名字`],
+    ]);
+    writeSkill(two, 'dup', { name: 'other' });
+    writeSkill(two, 'zz-alias');
+    change(two);
+    await vi.waitFor(() => expect(notices()).toEqual([]));
+    expect(s.names()).toEqual(['dup', 'zz-other', 'other', 'zz-alias']);
+  });
+
+  it('读目录失败时保留上一版的提示；注册表停用时全部撤回', async () => {
+    const pack = temp();
+    const dir = join(pack, 'skills');
+    writeSkill(dir, 'zz-bad', { description: '""' });
+    const s = await boot({ sources: [['zz-user', { dirs: () => [{ dir }], remove }]] });
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, '现在是一个文件');
+    change(dir);
+    await vi.waitFor(() =>
+      expect(s.warns.some(line => line.startsWith(`读技能目录失败，保留上一版的技能 ${dir}`))).toBe(true),
+    );
+    expect(notices()).toHaveLength(1);
+    await s.app.plugins.unload(skillsPlugin.name);
+    expect(notices()).toEqual([]);
   });
 });
 

@@ -22,10 +22,10 @@ import {
   validSkillFields,
 } from '@aalis/api-skills';
 import { tools } from '@aalis/api-tools';
-import { type SessionPageContext, type StatusValue, type TableRow, webuiServer } from '@aalis/api-webui';
+import { type NoticeHandle, type SessionPageContext, type StatusValue, type TableRow, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide, saveFailureText } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textLines, textOf } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { type DirFollower, followDir, isNotFound, listFiles, listFolders, readWithin } from '@aalis/util-content-dirs';
 import { t } from './texts.js';
 
@@ -65,12 +65,18 @@ interface Skill {
   other: string[];
 }
 
-/** 一个来源的一个技能目录：上一版读成的技能与跟着它的读 */
+/** 读一遍目录的结果：读成的技能，与写坏的技能文件夹的原因 */
+interface DirRead {
+  readonly skills: readonly Skill[];
+  readonly invalid: ReadonlyMap<string, string | TextRef>;
+}
+
+/** 一个来源的一个技能目录：上一版读成的与跟着它的读 */
 interface DirState {
   revision?: number;
   readonly place?: string;
-  /** 上一次读成的技能；读目录失败时不换 */
-  skills: Skill[];
+  /** 上一次读成的；读目录失败时不换 */
+  last: DirRead;
   readonly follower: DirFollower;
   /** 撤掉给命令只读的根；只在某个场所可见的目录没登记，没有这一项 */
   readonly unshare?: () => void;
@@ -194,28 +200,25 @@ async function run(caps: Caps): Promise<void> {
   // ── 收贡献与读目录 ──
   /** 来源：键是贡献的全局键 */
   const sources = new Map<string, SourceState>();
-  /** 每次登记的技能有变（读完一个目录、来源或目录增减）加一，注册表按它重算 */
-  let version = 0;
+  /** 登记的技能有变（读完一个目录、来源或目录增减）：重算注册表，页面重取 */
   function changed(): void {
-    version++;
+    rebuild();
     page.invalidate();
     panel.invalidate();
   }
 
+  /** 读一个技能文件夹；没有 SKILL.md 的不是技能，读不出、超过上限、经链接指到外面与写坏的抛出原因 */
   async function loadSkill(dir: string): Promise<Skill | undefined> {
     let raw: string;
     try {
       raw = await readWithin(dir, 'SKILL.md', config.maxSkillBytes);
     } catch (err) {
-      // 没有 SKILL.md 的文件夹不是技能；读不出、超过上限、经链接指到外面的跳过并告警
-      if (!isNotFound(err)) logger.warn(`读 SKILL.md 失败，跳过 ${dir}：${errorText(err)}`);
-      return undefined;
+      if (isNotFound(err)) return undefined;
+      throw err;
     }
     const { fm, body } = parseSkillMd(raw);
-    if (!validSkillFields(fm)) {
-      logger.warn(`SKILL.md frontmatter 缺少 name/description，跳过 ${dir}`);
-      return undefined;
-    }
+    if (!fm) throw new TextError(t('noFrontmatter'));
+    if (!validSkillFields(fm)) throw new TextError(t('missingFields'));
     const skill: Skill = {
       name: fm.name.trim(),
       description: fm.description,
@@ -238,13 +241,18 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 读一遍目录；不存在算零个 */
-  async function readDir(dir: string) {
-    const found: Skill[] = [];
+  async function readDir(dir: string): Promise<DirRead> {
+    const skills: Skill[] = [];
+    const invalid = new Map<string, string | TextRef>();
     for (const folder of await listFolders(dir)) {
-      const skill = await loadSkill(folder);
-      if (skill) found.push(skill);
+      try {
+        const skill = await loadSkill(folder);
+        if (skill) skills.push(skill);
+      } catch (err) {
+        invalid.set(folder, textOf(err));
+      }
     }
-    return found;
+    return { skills, invalid };
   }
 
   /**
@@ -255,13 +263,13 @@ async function run(caps: Caps): Promise<void> {
   function attachDir(dir: string, place: string | undefined): DirState {
     const state: DirState = {
       ...(place === undefined ? { unshare: caps.reach.use.shareReadRoot(dir) } : { place }),
-      skills: [],
+      last: { skills: [], invalid: new Map() },
       follower: followDir(dir, {
         file: 'SKILL.md',
         includeFiles: true,
         read: () => readDir(dir),
-        apply: skills => {
-          state.skills = skills;
+        apply: read => {
+          state.last = read;
           changed();
         },
         onError: (kind, err) =>
@@ -319,16 +327,27 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // ── 同名规则：次序与露出 ──
-  let rowsAt = -1;
-  let rowsCache: Row[] = [];
-  /** 全部登记，按次序；每次读都先同步取一次贡献，登记有变才重算 */
+  let registered: Row[] = [];
+  /** 全部登记，按次序；每次读都先同步取一次贡献 */
   function rows(): Row[] {
     sync();
-    if (rowsAt === version) return rowsCache;
+    return registered;
+  }
+
+  /** 按各目录上一次读成的重算全部登记，没登记上的交给提示 */
+  function rebuild(): void {
+    const invalid = new Map<string, TextRef>();
+    /** 使用者改得了的写去改文件；插件包里带的（来源没给删除）改不了，写明是哪个插件 */
+    const reject = (key: string, folder: string, reason: string | TextRef) => {
+      const plugin = key.slice(0, key.lastIndexOf('/'));
+      const editable = sources.get(key)?.spec.remove !== undefined;
+      invalid.set(folder, editable ? t('invalidDetail', { reason }) : t('bundledDetail', { plugin, reason }));
+    };
     const listed: Array<{ info: Omit<SkillInfo, 'exposed'>; skill: Skill; dirKey: string; yields: boolean }> = [];
     for (const source of [...sources.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
       for (const [dirKey, state] of source.dirs) {
-        for (const skill of state.skills) {
+        for (const [folder, reason] of state.last.invalid) reject(source.key, folder, reason);
+        for (const skill of state.last.skills) {
           const info = {
             name: skill.name,
             alias: skillAlias(skill.name, source.key, state.place),
@@ -348,15 +367,15 @@ async function run(caps: Caps): Promise<void> {
     );
     // alias 保留给对应登记，原名与它重合的技能不能占用同一写法。alias 由来源与场所算：同一来源同一场所里同名的 alias 相同，
     // 只收先读到的
-    const aliases = new Set(listed.map(row => row.info.alias));
+    const aliases = new Map(listed.map(({ info }) => [info.alias, info.dir]));
     const global = new Set<string>();
     const scoped = new Map<string, Set<string>>();
     const byAlias = new Map<string, Row>();
-    rowsCache = [];
+    registered = [];
     for (const { info, skill, dirKey } of listed) {
-      const twin = byAlias.get(info.alias);
-      if (aliases.has(info.name) || twin) {
-        logger.warn(`技能 ${info.dir} 与 ${twin?.info.dir ?? info.name} 的 alias 冲突，跳过`);
+      const other = byAlias.get(info.alias)?.info.dir ?? aliases.get(info.name);
+      if (other !== undefined) {
+        reject(info.source, info.dir, t('nameTaken', { name: info.name, other }));
         continue;
       }
       const local = info.place === undefined ? undefined : scoped.get(info.place);
@@ -367,11 +386,30 @@ async function run(caps: Caps): Promise<void> {
         else scoped.set(info.place, new Set([info.name]));
       }
       const row: Row = { skill, dirKey, info: { ...info, exposed: winner ? info.alias : info.name } };
-      rowsCache.push(row);
+      registered.push(row);
       byAlias.set(info.alias, row);
     }
-    rowsAt = version;
-    return rowsCache;
+    report(invalid);
+  }
+
+  /** 没登记上的技能文件夹各有的提示，与它的说明原文 */
+  const notices = new Map<string, { text: string; handle: NoticeHandle }>();
+  /** 一个文件夹一条「需要处理」：说明变了的换掉，改好、删掉与来源撤下的撤回，没变的不动 */
+  function report(invalid: ReadonlyMap<string, TextRef>): void {
+    for (const [folder, { handle }] of notices) {
+      if (invalid.has(folder)) continue;
+      handle.clear();
+      notices.delete(folder);
+    }
+    for (const [folder, detail] of invalid) {
+      const text = toSource(detail);
+      if (notices.get(folder)?.text === text) continue;
+      const file = join(folder, 'SKILL.md');
+      logger.warn(`技能 ${file} 没有登记。${text}`);
+      const title = t('invalidTitle', { file });
+      const handle = webui.use.notify({ id: `invalid:${folder}`, level: 'action', title, detail });
+      notices.set(folder, { text, handle });
+    }
   }
 
   /** 会话的场所键；没有会话管理时为 undefined（只有处处可见的） */

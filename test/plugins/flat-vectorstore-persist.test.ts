@@ -1,12 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type BoundOf, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import vectorstoreFlat, { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { pageHost } from '../fixtures/page-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -106,6 +109,64 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
 
     await app.stop();
     expect(readFileSync(join(dir, 'vectors.json'), 'utf-8')).toBe(broken);
+  });
+
+  const NOTICE = {
+    instance: '@aalis/plugin-vectorstore-flat',
+    id: 'vectors-load',
+    level: 'error',
+    title: '向量库文件 ws:/vectorstore/vectors.json 读不出来，里面的内容没有加载',
+  };
+  const ONLY_THIS_RUN = '修好之前新收录的内容重启后丢失。';
+
+  it.each([
+    ['不是数组', '{"entries":{}}', '向量库文件的内容不是数组'],
+    ['截断 JSON', '[{"vector":[1,0', expect.any(String)],
+  ])('内容读不懂（%s）：发「需要处理」，写明文件、后果、修法与原因；修好后重载撤回', async (_label, seeded, reason) => {
+    const pages = pageHost();
+    host.provide.use(webuiServer, pages.service);
+    writeFileSync(join(dir, 'vectors.json'), seeded);
+    await loadFlat();
+    const [notice, ...rest] = toSource(pages.notices());
+    expect(rest).toEqual([]);
+    const [advice, cause] = String(notice.detail).split('原因：');
+    expect({ ...notice, detail: advice }).toEqual({
+      ...NOTICE,
+      detail: `修好这个文件后重载本插件；不要里面的内容就把它移走再重载。${ONLY_THIS_RUN}`,
+    });
+    expect(cause).toEqual(reason);
+
+    writeFileSync(join(dir, 'vectors.json'), '[]');
+    await app.plugins.disable(vectorstoreFlat.name);
+    expect(pages.notices(), '停用后提示还在').toEqual([]);
+    await app.plugins.enable(vectorstoreFlat.name);
+    expect(host.services.use.get(vectorstore)).toBeDefined();
+    expect(pages.notices()).toEqual([]);
+    pages.dispose();
+  });
+
+  it('文件读不到（不是不存在）：「需要处理」写去查 path 的根名与读取权限，不让修文件', async () => {
+    const pages = pageHost();
+    host.provide.use(webuiServer, pages.service);
+    mkdirSync(join(dir, 'vectors.json'));
+    await loadFlat();
+    expect(toSource(pages.notices())).toEqual([
+      {
+        ...NOTICE,
+        detail: expect.stringMatching(
+          new RegExp(`^确认配置项 path 的根名写对、这个文件能读取，然后重载本插件。${ONLY_THIS_RUN}原因：EISDIR`),
+        ),
+      },
+    ]);
+    pages.dispose();
+  });
+
+  it('文件不存在：不发提示', async () => {
+    const pages = pageHost();
+    host.provide.use(webuiServer, pages.service);
+    await loadFlat();
+    expect(pages.notices()).toEqual([]);
+    pages.dispose();
   });
 });
 
