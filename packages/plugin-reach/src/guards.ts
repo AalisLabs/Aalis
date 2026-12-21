@@ -6,7 +6,8 @@
 //   （如 `self:/`）是存储的这个根下的这一处与它下面的全部；其余是正则，整条接在 `/` 后面对路径匹配（对路径里任一层起的那一截）。
 //   数据目录自己所在的路径不算：数据目录里只看它下面的那一截，实例数据目录自己叫 .aalis 时，它里面的不因此都算。
 // 按名字匹配写的（正则，内置类别里的同样）规则带 byName，其余写成具体位置：上面各级目录整个换掉也要批，由判定按规则的根认
-// （api-reach 的 judgeReach），这里不另补
+// （api-reach 的 judgeReach），这里不另补。
+// 两项的条目另写成给模型看的受保护路径说明（protectedNote）。
 // ============================================================
 
 import { join } from 'node:path';
@@ -321,6 +322,10 @@ const CATEGORIES: readonly Category[] = [
 const categoriesOf = (list: GuardList, platform: NodeJS.Platform) =>
   CATEGORIES.filter(category => category.list === list && (category.platforms?.includes(platform) ?? true));
 
+/** 条目是这一项在这个系统上的哪个内置类别；不是类别名的没有 */
+const categoryOf = (list: GuardList, entry: string, platform: NodeJS.Platform) =>
+  categoriesOf(list, platform).find(category => category.name === entry);
+
 const LABELS: Record<GuardList, TextRef> = {
   guardReadWrite: t('guardReadWriteLabel'),
   guardWrite: t('guardWriteLabel'),
@@ -411,9 +416,7 @@ function entryProblem(list: GuardList, entry: string, platform: NodeJS.Platform)
   const label = LABELS[list];
   if (entry.trim() === '') return t('guardEmpty', { label });
   if (entry.startsWith('@'))
-    return categoriesOf(list, platform).some(category => category.name === entry)
-      ? undefined
-      : t('guardUnknownCategory', { label, entry });
+    return categoryOf(list, entry, platform) ? undefined : t('guardUnknownCategory', { label, entry });
   if (isHomeEntry(entry)) return homeRel(entry) ? undefined : t('guardNoPath', { label, entry });
   if (isHostAbsolutePath(entry)) return undefined;
   if (isStorageUri(entry)) return storageRootOf(entry) ? undefined : t('guardNoRoot', { label, entry });
@@ -455,7 +458,7 @@ export function guardField(list: GuardList, platform: NodeJS.Platform) {
 export async function guardRules(list: GuardList, entries: readonly string[], ctx: GuardContext): Promise<PathRule[]> {
   const rules: PathRule[] = [];
   for (const entry of entries) {
-    const category = categoriesOf(list, ctx.platform).find(each => each.name === entry);
+    const category = categoryOf(list, entry, ctx.platform);
     if (category) rules.push(...category.rules(ctx));
     else if (isHomeEntry(entry)) rules.push(...inHome(ctx, homeRel(entry)));
     else if (isHostAbsolutePath(entry)) rules.push({ path: entry });
@@ -466,4 +469,16 @@ export async function guardRules(list: GuardList, entries: readonly string[], ct
     }
   }
   return rules;
+}
+
+/** 给模型的受保护路径说明：两项配置的条目按先后写，内置类别写名字与说明，自己加的照写，某项没有条目时写无 */
+export function protectedNote(entries: Readonly<Record<GuardList, readonly string[]>>, platform: NodeJS.Platform) {
+  const items = (list: GuardList) => {
+    const written = entries[list].map(entry => {
+      const category = categoryOf(list, entry, platform);
+      return category ? t('protectedCategory', { label: category.label, note: category.description }) : entry;
+    });
+    return written.length > 0 ? written : [t('protectedNone')];
+  };
+  return t('protectedPaths', { readWrite: items('guardReadWrite'), write: items('guardWrite') });
 }

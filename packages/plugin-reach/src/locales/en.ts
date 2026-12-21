@@ -66,11 +66,11 @@ export default defineLocale<Source>()({
   instructionFileBadName: 'Project instruction file names: write a file name only, without folders: {entry}',
   guardReadWriteLabel: 'Paths needing approval to read or write',
   guardReadWriteDescription:
-    "Outside the whole-machine tier, reading or writing these places needs a request the owner approves, and sandboxed commands can neither read nor write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be read and written without asking outside the whole-machine tier too: unchecking “Aalis data and secrets” lets her read the secrets and change her own permission state in the sandbox. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as \\.secret$; regular expressions use only these forms, so the check and the sandbox mean the same: letters, digits and symbols (a backslash before a metacharacter meant literally), brackets holding ASCII characters and ranges within 0-9, a-z or A-Z, a dot or negated bracket followed by * or +, parentheses, |, $ and a following *, + or ? (not after a non-ASCII character); \\d, \\w and the like, '{n}' counts, groups starting with (? and ^ are not accepted. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
+    "Outside the whole-machine tier, reading or writing these places needs a request the owner approves, and sandboxed commands can neither read nor write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be read and written without asking outside the whole-machine tier too: unchecking “This application's data and secrets” lets her read the secrets and change her own permission state in the sandbox. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as \\.secret$; regular expressions use only these forms, so the check and the sandbox mean the same: letters, digits and symbols (a backslash before a metacharacter meant literally), brackets holding ASCII characters and ranges within 0-9, a-z or A-Z, a dot or negated bracket followed by * or +, parentheses, |, $ and a following *, + or ? (not after a non-ASCII character); \\d, \\w and the like, '{n}' counts, groups starting with (? and ^ are not accepted. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
   guardWriteLabel: 'Paths needing approval to write',
   guardWriteDescription:
-    "Places where whatever is saved gets executed or takes effect automatically. Outside the whole-machine tier, writing them needs a request the owner approves, and sandboxed commands cannot write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be changed without asking outside the whole-machine tier too: unchecking “Aalis config and logs” lets her edit the config file in the sandbox, these two lists included; unchecking “Aalis program” lets her change the code she runs, effective at the next start. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with “Git hooks and config” unchecked. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as Makefile$; regular expressions use only these forms, so the check and the sandbox mean the same: letters, digits and symbols (a backslash before a metacharacter meant literally), brackets holding ASCII characters and ranges within 0-9, a-z or A-Z, a dot or negated bracket followed by * or +, parentheses, |, $ and a following *, + or ? (not after a non-ASCII character); \\d, \\w and the like, '{n}' counts, groups starting with (? and ^ are not accepted. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
-  guardHostData: 'Aalis data and secrets',
+    "Places where whatever is saved gets executed or takes effect automatically. Outside the whole-machine tier, writing them needs a request the owner approves, and sandboxed commands cannot write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be changed without asking outside the whole-machine tier too: unchecking “This application's config and logs” lets her edit the config file in the sandbox, these two lists included; unchecking “This application's program” lets her change the code she runs, effective at the next start. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with “Git hooks and config” unchecked. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as Makefile$; regular expressions use only these forms, so the check and the sandbox mean the same: letters, digits and symbols (a backslash before a metacharacter meant literally), brackets holding ASCII characters and ranges within 0-9, a-z or A-Z, a dot or negated bracket followed by * or +, parentheses, |, $ and a following *, + or ? (not after a non-ASCII character); \\d, \\w and the like, '{n}' counts, groups starting with (? and ^ are not accepted. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
+  guardHostData: "This application's data and secrets",
   guardHostDataNote:
     'Everything in the data folder except the default workspace, self, the logs and the main config: secrets.yaml, plugin state, caches, runtime files, the temp area, the chat window folders (except the one the session is in) and session attachments; the data folders of other instances in the same deployment',
   guardCredentials: 'Credentials',
@@ -83,14 +83,14 @@ export default defineLocale<Source>()({
     'Files and folders anywhere whose names start with .env, except .env.example, .env.sample and .env.template',
   guardProcessEnv: 'Process environment',
   guardProcessEnvNote:
-    "environ of every process and thread under /proc (/proc/<pid>/environ, /proc/<pid>/task/<tid>/environ), Aalis's own environment variables and the secrets in them included; /proc/self and /proc/thread-self land here by their real paths",
+    "environ of every process and thread under /proc (/proc/<pid>/environ, /proc/<pid>/task/<tid>/environ), this application's own environment variables and the secrets in them included; /proc/self and /proc/thread-self land here by their real paths",
   guardBrowsers: 'Browser data',
   guardBrowsersNote: 'Settings and data of common browsers: cookies, history, saved passwords',
   guardOtherApps: "Other apps' data",
   guardOtherAppsNote: '~/Library/Containers, ~/Library/Group Containers: where sandboxed apps keep their data',
-  guardHostConfig: 'Aalis config and logs',
+  guardHostConfig: "This application's config and logs",
   guardHostConfigNote: 'The main config file (where these two lists are written too) and the log folder',
-  guardHostProgram: 'Aalis program',
+  guardHostProgram: "This application's program",
   guardHostProgramNote:
     'Dependencies and build output of the install folder (plus those of each package in source form), plugin packages loaded from elsewhere and the node_modules of every folder above; in npm form also package.json and the entry file',
   guardSelf: 'Her personas, skills and plugins',
@@ -119,7 +119,9 @@ export default defineLocale<Source>()({
     "{label}: on this system names are compared after folding paths by the file system's rules (case, ß and ss, ſ and s, ﬁ and fi, composed and decomposed forms count as the same), so this spelling would not match even a path written the same way; write it folded as {folded}: {entry}",
   guardUnknownCategory: '{label}: no such built-in kind: {entry}',
   protectedPaths:
-    "Protected (inside the session's folders too): reading or writing needs a request for secrets and credentials (credential folders and files such as ~/.ssh and ~/.aws, environment files starting with .env, .envrc included), browser data, other apps' data and this application's internal data; writing needs a request for places where whatever is saved runs or takes effect automatically (shell and login files, git hooks and config, login items, project configs such as .vscode, AALIS.md and AGENTS.md, personas and skills) and this application's config, logs and code; the same goes for whatever the owner adds. File tools touching these say why in `_approval.reason`; commands reading or writing these list the paths under read and write in `_approval.request`",
+    "Protected places count inside the session's folders too. Reading or writing needs a request: {readWrite, list}. Writing needs a request: {write, list}. File tools touching these say why in `_approval.reason`; commands reading or writing these list the paths under read and write in `_approval.request`",
+  protectedCategory: '{label} ({note})',
+  protectedNone: 'none',
   dirForm: 'Only absolute paths or paths starting with ~ are accepted: {path}',
   dirMissing: 'Directory does not exist or cannot be read: {path}',
   dirNotDir: 'Not a directory: {path}',
@@ -157,7 +159,7 @@ export default defineLocale<Source>()({
   initNotProject: 'Only available in sessions of a project workspace',
   initNeedsPerson: 'Must be typed by hand: the turn starts as the person who typed it',
   initOff: 'This session is in the off tier and cannot read or write local files',
-  initDenied: 'This session refuses whatever would need approval, so the protected AALIS.md cannot be written',
+  initDenied: 'Cannot write AALIS.md: {reason}',
   sandboxMissing: 'No plugin provides a sandbox: install and enable one that does',
   checkSandbox: 'Sandbox available',
   checkNoSandbox: 'No sandbox available: {reason}',

@@ -61,11 +61,11 @@ const SOURCE = {
   instructionFileBadName: '项目指令文件名：只写文件名，不带目录：{entry}',
   guardReadWriteLabel: '读写都要批的路径',
   guardReadWriteDescription:
-    "全机档之外读或写这些位置要申请、owner 批，沙箱里的命令读写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能读写，如去掉「Aalis 的数据与密钥」，她在沙箱里能读密钥、改自己的权限状态。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 \\.secret$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
+    "全机档之外读或写这些位置要申请、owner 批，沙箱里的命令读写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能读写，如去掉「本应用的数据与密钥」，她在沙箱里能读密钥、改自己的权限状态。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 \\.secret$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
   guardWriteLabel: '只有写要批的路径',
   guardWriteDescription:
-    "存下来就会被自动执行或生效的地方。全机档之外写这些位置要申请、owner 批，沙箱里的命令写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能改：去掉「Aalis 的配置与日志」，她在沙箱里能改配置文件，包括这两项清单本身；去掉「Aalis 的程序」，她能改自己运行的代码，下次启动生效。会话的目录所在仓库的 git 目录另按仓库保护，去掉「git 仓库的钩子与配置」也照旧。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 Makefile$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
-  guardHostData: 'Aalis 的数据与密钥',
+    "存下来就会被自动执行或生效的地方。全机档之外写这些位置要申请、owner 批，沙箱里的命令写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能改：去掉「本应用的配置与日志」，她在沙箱里能改配置文件，包括这两项清单本身；去掉「本应用的程序」，她能改自己运行的代码，下次启动生效。会话的目录所在仓库的 git 目录另按仓库保护，去掉「git 仓库的钩子与配置」也照旧。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 Makefile$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
+  guardHostData: '本应用的数据与密钥',
   guardHostDataNote:
     '数据目录里除默认工作区、self、日志与主配置以外的全部：secrets.yaml、插件状态、缓存、运行中的文件、临时区、聊天窗口的文件夹（本会话所在窗口的除外）、会话附件；同一部署下别的实例的数据目录',
   guardCredentials: '凭据',
@@ -77,14 +77,14 @@ const SOURCE = {
   guardEnvNote: '各处名字以 .env 开头的文件与目录，.env.example、.env.sample、.env.template 除外',
   guardProcessEnv: '进程的环境变量',
   guardProcessEnvNote:
-    '/proc 下各进程与各线程的 environ（/proc/<进程号>/environ、/proc/<进程号>/task/<线程号>/environ），含 Aalis 自己的环境变量与里面的密钥；/proc/self、/proc/thread-self 按真实路径落在这里',
+    '/proc 下各进程与各线程的 environ（/proc/<进程号>/environ、/proc/<进程号>/task/<线程号>/environ），含本应用自己的环境变量与里面的密钥；/proc/self、/proc/thread-self 按真实路径落在这里',
   guardBrowsers: '浏览器资料',
   guardBrowsersNote: '常见浏览器的配置与数据：Cookie、历史、保存的密码',
   guardOtherApps: '别的应用的数据',
   guardOtherAppsNote: '~/Library/Containers、~/Library/Group Containers：沙箱里的应用存数据的地方',
-  guardHostConfig: 'Aalis 的配置与日志',
+  guardHostConfig: '本应用的配置与日志',
   guardHostConfigNote: '主配置文件（这两项清单也写在里面）与日志目录',
-  guardHostProgram: 'Aalis 的程序',
+  guardHostProgram: '本应用的程序',
   guardHostProgramNote:
     '安装目录的依赖与构建产物（源码形态下另有各包的），在别处加载的插件包与往上各级的 node_modules；npm 形态下另有 package.json 与入口文件',
   guardSelf: '她自己的人设、技能与插件',
@@ -111,9 +111,11 @@ const SOURCE = {
   guardFoldPattern:
     '{label}：这个系统上按名字比时，路径先按文件系统的规则折叠（大小写、ß 与 ss、ſ 与 s、ﬁ 与 fi、组合与分解写法认作同名），这样写连写法相同的路径也对不上，改写成折叠后的写法 {folded}：{entry}',
   guardUnknownCategory: '{label}：没有这个内置类别：{entry}',
-  // 给模型的环境说明：按两项受保护的路径的内置类别分两类写
+  // 给模型的环境说明：按两项受保护的路径此刻的条目分两类写，内置类别写名字与说明，自己加的照写
   protectedPaths:
-    '受保护的（在会话的目录里也算）：读写都要申请的是密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件，含 .envrc）、浏览器的资料、别的应用的数据、本应用的内部数据；写要申请的是存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、.vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的配置、日志和代码；owner 另外列进来的同样。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
+    '受保护的位置在会话的目录里也算。读写都要申请的：{readWrite, list}。写要申请的：{write, list}。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
+  protectedCategory: '{label}（{note}）',
+  protectedNone: '无',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',
@@ -149,7 +151,7 @@ const SOURCE = {
   initNotProject: '只在项目工作区的会话里能用',
   initNeedsPerson: '要亲手敲：这一轮以敲它的人的身份起',
   initOff: '这个会话是关闭档，读写不了本机的文件',
-  initDenied: '这个会话要人批时直接拒绝，写不了受保护的 AALIS.md',
+  initDenied: '写不了 AALIS.md：{reason}',
   // 没有可用的沙箱
   sandboxMissing: '没有插件提供沙箱：装上并启用提供沙箱的插件',
   checkSandbox: '沙箱能用',

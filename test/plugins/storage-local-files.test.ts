@@ -62,7 +62,7 @@ let outside: string;
 let plugins: string;
 let app: App;
 let paths: ReachPaths;
-/** 安装集外加载的插件目录 plugins/zz-ext 在只有写要批的路径里（Aalis 的程序） */
+/** 安装集外加载的插件目录 plugins/zz-ext 在只有写要批的路径里（本应用的程序） */
 let lists: ProtectedLists;
 let storage: StorageService;
 /** 检查点替身收到的改动：路径、操作、移动的目标 */

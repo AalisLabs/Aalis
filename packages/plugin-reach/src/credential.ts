@@ -223,15 +223,24 @@ function explain(
   const subject = subjectOf(request);
   if (decision.verdict === 'ask')
     return `${subject}：${why(decision.reason, unsandboxed)}，要 owner 批准，这里没有可用的审批`;
+  const refusal = refusalOf(decision, unsandboxed);
+  return `${subject}：${decision.rule === 'no-local-effect' ? `${noLocal}，${refusal}` : refusal}`;
+}
+
+/** 判定直接拒的原因，不带要做什么；unsandboxed 同 {@link why} */
+export function refusalOf(
+  decision: Extract<ReachDecision, { verdict: 'deny' }>,
+  unsandboxed: TextRef | undefined,
+): string {
   switch (decision.rule) {
     case 'no-local-effect':
-      return `${subject}：${noLocal}，没有本地效果`;
+      return '没有本地效果';
     case 'by-id-path':
-      return `${subject}：这种写法按编号够到文件，判不出是哪个路径，换成真实路径`;
+      return '这种写法按编号够到文件，判不出是哪个路径，换成真实路径';
     case 'terminal-device':
-      return `${subject}：终端设备，命令在沙箱里跑的档位读写不了`;
+      return '终端设备，命令在沙箱里跑的档位读写不了';
     case 'boundary-policy':
-      return `${subject}：${why(decision.reason, unsandboxed)}，这个会话要人批时直接拒绝`;
+      return `${why(decision.reason, unsandboxed)}，这个会话要人批时直接拒绝`;
   }
 }
 

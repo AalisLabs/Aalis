@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PromptContribution } from '../../packages/api-agent/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import {
   judgeReach,
   type PathMatcher,
@@ -15,6 +17,7 @@ import type { App } from '../../packages/core/src/index.js';
 import { type GuardList, guardField, guardRules, sandboxUnsupported } from '../../packages/plugin-reach/src/guards.js';
 import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { t } from '../../packages/plugin-reach/src/texts.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -553,7 +556,7 @@ describe('写成具体位置的条目：上面各级目录整个换掉也要批'
     expect(code(whole('/u/code/proj/src'))).toBe('allow');
   });
 
-  it('内置类别展开出的具体路径同样：装着凭据、Aalis 的程序的目录整个换掉要批，按它所在的那张清单', () => {
+  it('内置类别展开出的具体路径同样：装着凭据、本应用的程序的目录整个换掉要批，按它所在的那张清单', () => {
     const code = (request: ReachRequest) => codeOf(judgeReach(reachOf(PROJECT), request));
     expect(code(whole('/u/.config'))).toBe('ask:guard-read-write'); // 装着 ~/.config/gh
     expect(code(whole('/u'))).toBe('ask:guard-read-write');
@@ -718,6 +721,44 @@ describe('触及插件的配置', () => {
       expect(read(files.gemCredentials).status).not.toBe(0);
     },
   );
+
+  /** 给模型的环境说明里受保护的那一行：档位之后的第二行 */
+  async function protectedLine(app: App, session: string) {
+    const entry = app
+      .bind({ contributions })
+      .contributions.use.collect('agent:prompt')
+      .find(each => each.key.startsWith(reachPlugin.name) && each.key.endsWith('/environment'));
+    const text = await (entry?.spec as PromptContribution).build({
+      sessionId: session,
+      platform: 'webui',
+      inputs: [],
+      dryRun: false,
+      tools: new Set(),
+      messages: [],
+    });
+    return String(text).split('\n')[1];
+  }
+
+  it('给模型的环境说明按两项此刻的条目写受保护的路径：勾着的类别写名字与说明，自己加的照写，去掉勾的不写', async () => {
+    const guardReadWrite = [...defaults('guardReadWrite').filter(name => name !== '@credentials'), '~/vault'];
+    const guardWrite = [...defaults('guardWrite').filter(name => name !== '@instructions'), 'GUIDE\\.md$'];
+    const { app, session } = await projectCredential({ guardReadWrite, guardWrite });
+    const line = await protectedLine(app, session);
+    expect(line).toContain('、~/vault。');
+    expect(line).toContain('、GUIDE\\.md$。');
+    expect(line).toContain(`${toSource(t('guardEnv'))}（${toSource(t('guardEnvNote'))}）`);
+    expect(line).toContain(`${toSource(t('guardShell'))}（${toSource(t('guardShellNote'))}）`);
+    expect(line).not.toContain('~/.git-credentials');
+    expect(line).not.toContain(toSource(t('guardInstructionsNote')));
+  });
+
+  it('某一项没有条目时那一类写无', async () => {
+    const { app, session } = await projectCredential({ guardReadWrite: ['~/vault', '/srv/keys'], guardWrite: [] });
+    expect(await protectedLine(app, session)).toBe(
+      '受保护的位置在会话的目录里也算。读写都要申请的：~/vault、/srv/keys。写要申请的：无。' +
+        '文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
+    );
+  });
 
   it('只有写要批的清空了，会话的目录所在仓库的 git 目录照样按仓库保护', async () => {
     const git = dir(join(dirs.user, 'proj', '.git'));

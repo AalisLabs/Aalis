@@ -10,8 +10,10 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import { guardField, protectedNote } from '../../packages/plugin-reach/src/guards.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import {
   dir,
@@ -288,7 +290,7 @@ describe('一次调用的全部目标一起交判定', () => {
 
   it('整个换掉装着只有写要批的具体位置的目录（删除、移走）要问，它在围栏里也一样', async () => {
     const { project, sm, session, call } = await start();
-    // 安装集目录本身不在清单里，它下面的 node_modules 在只有写要批的路径里（Aalis 的程序）；当附加目录放进围栏
+    // 安装集目录本身不在清单里，它下面的 node_modules 在只有写要批的路径里（本应用的程序）；当附加目录放进围栏
     await sm.setExtraRoots(sm.placeOf(session), [dirs.app]);
     expect(await call('file_delete', { path: dirs.app })).toEqual({ error: '没批' });
     // 目标在主目录里，不问
@@ -571,13 +573,18 @@ describe('聊天窗口的文件夹', () => {
 });
 
 describe('给模型的环境说明', () => {
-  /** 命令在沙箱里跑的档位在档位之后写的受保护的几类与碰到时怎么申请 */
-  const PROTECTED =
-    '受保护的（在会话的目录里也算）：读写都要申请的是密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件，含 .envrc）、' +
-    '浏览器的资料、别的应用的数据、本应用的内部数据；写要申请的是存下就会自动执行或生效的地方（shell 与登录配置、' +
-    'git 的钩子与配置、开机自启、.vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的配置、' +
-    '日志和代码；owner 另外列进来的同样。' +
-    '文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径';
+  /**
+   * 命令在沙箱里跑的档位在档位之后写的受保护的路径（两项配置取默认）与碰到时怎么申请；按配置写的内容见 reach-guards 的用例
+   */
+  const PROTECTED = toSource(
+    protectedNote(
+      {
+        guardReadWrite: guardField('guardReadWrite', process.platform).default,
+        guardWrite: guardField('guardWrite', process.platform).default,
+      },
+      process.platform,
+    ),
+  );
 
   /** 触及插件交给提示词的一块（按贡献的 id 找）：交回它的槽与按这个会话建出的内容 */
   async function contributed(started: Awaited<ReturnType<typeof start>>, id: string, sessionId?: string) {

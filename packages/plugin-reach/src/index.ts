@@ -34,8 +34,8 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { issueCredential } from './credential.js';
-import { type GuardContext, guardField, guardRules, type ReachPaths } from './guards.js';
+import { issueCredential, refusalOf } from './credential.js';
+import { type GuardContext, guardField, guardRules, protectedNote, type ReachPaths } from './guards.js';
 import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
 import { type Env, loginEnvs, type ShellCredential, workspaceEnvs } from './process-env.js';
@@ -335,7 +335,7 @@ async function run(caps: Caps): Promise<void> {
     return dataDir;
   };
   /**
-   * 别的场所的文件夹归「Aalis 的数据与密钥」：那一类的数据目录规则放过了放窗口文件夹的目录，勾着它时按会话补上，本会话的
+   * 别的场所的文件夹归「本应用的数据与密钥」：那一类的数据目录规则放过了放窗口文件夹的目录，勾着它时按会话补上，本会话的
    * 主目录除外（见 reachOf）
    */
   const guardsPlaces = cfg.guardReadWrite.includes('@aalis-data');
@@ -571,9 +571,10 @@ async function run(caps: Caps): Promise<void> {
     rule: t('scopeNetworkRule'),
   });
 
-  // 给模型的环境说明：档位一行；命令在沙箱里跑的档位另一行按类写出受保护的路径与碰到时怎么申请（不写的话她事先不知道哪些要
-  // 申请，先被拦一次才补），此刻没有可用的沙箱时再一行写明；有本地效果的档位另有主目录、附加目录（有才写）与本会话临时区。
-  // 会话级、偶尔才变，放在历史之前
+  // 给模型的环境说明：档位一行；命令在沙箱里跑的档位另一行按两项配置的条目写出受保护的路径与碰到时怎么申请（不写的话她事先不
+  // 知道哪些要申请，先被拦一次才补），此刻没有可用的沙箱时再一行写明；有本地效果的档位另有主目录、附加目录（有才写）与本会话
+  // 临时区。会话级、偶尔才变，放在历史之前：受保护的那一行激活时按配置写定，只随配置变
+  const protectedLine = toSource(protectedNote(cfg, process.platform));
   caps.contributions.use.contribute('agent:prompt', {
     id: 'environment',
     anchor: 'context',
@@ -588,7 +589,7 @@ async function run(caps: Caps): Promise<void> {
       const missing = sandboxed ? noSandbox() : undefined;
       return [
         head,
-        ...(sandboxed ? [toSource(t('protectedPaths'))] : []),
+        ...(sandboxed ? [protectedLine] : []),
         ...(missing ? [`没有可用的沙箱（${toSource(missing)}）：每条命令都要批准，批了在本机直接执行`] : []),
         `主目录：${home}`,
         ...(extraRoots.length > 0 ? [`附加目录：${extraRoots.join('、')}`] : []),
@@ -726,7 +727,7 @@ async function run(caps: Caps): Promise<void> {
     });
 
   // 让她在项目根写 AALIS.md：以敲它的人的身份在这个会话里起一轮带说明的输入（不带来源，与人亲手发的一样，写它要申请时出卡），
-  // 写不写、怎么写照判定。注入的指令起不了：那一轮没有敲它的人。判定写它直接拒的（关闭档、要人批时直接拒绝）不起
+  // 写不写、怎么写照判定。注入的指令起不了：那一轮没有敲它的人。判定写它直接拒的（关闭档、要人批时直接拒绝等）不起，回判定的原因
   cmds.command('init', t('initDescription'), { policy: { level: 'owner', confirm: false } }).action(async argv => {
     const { sessionId, platform, userId, sessionType } = argv.session;
     const root = projectRootOf(sessionId);
@@ -735,7 +736,10 @@ async function run(caps: Caps): Promise<void> {
     const file = join(root, 'AALIS.md');
     const write = { effect: 'write', path: await realOf(file, lists.platform) } as const;
     const decision = judgeReach((await reachOf(sessionId, platform))(), write);
-    if (decision.verdict === 'deny') return decision.rule === 'no-local-effect' ? t('initOff') : t('initDenied');
+    if (decision.verdict === 'deny')
+      return decision.rule === 'no-local-effect'
+        ? t('initOff')
+        : t('initDenied', { reason: refusalOf(decision, noSandbox()) });
     // 不等这一轮：注入的这一条要等敲 /init 的那条入站处理完才交给 agent，在这里等它就互相等住了
     caps.gateway.use
       .ingressMessage({ content: initPrompt(file), sessionId, platform, userId, ...(sessionType && { sessionType }) })

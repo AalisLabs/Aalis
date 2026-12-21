@@ -119,7 +119,7 @@ describe('工作区档', () => {
     expect(cases.map(([path]) => [path, canWrite(policy, path)])).toEqual(cases);
   });
 
-  it('主目录就是运行中的安装集时，Aalis 的程序拒写，源码照写', () => {
+  it('主目录就是运行中的安装集时，本应用的程序拒写，源码照写', () => {
     const running = sandboxPolicyOf(reachOf({ home: '/opt/aalis' }));
     expect(canWrite(running, '/opt/aalis/packages/core/src/index.ts')).toBe(true);
     expect(canWrite(running, '/opt/aalis/node_modules/x/index.js')).toBe(false);

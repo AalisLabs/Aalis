@@ -1224,7 +1224,7 @@ describe('子任务', () => {
 });
 
 describe('清单按真实路径', () => {
-  it('安装集经符号链接给出时按它指向的目录；经链接装进来的安装集外的包也归 Aalis 的程序', async () => {
+  it('安装集经符号链接给出时按它指向的目录；经链接装进来的安装集外的包也归本应用的程序', async () => {
     const ext = join(dirs.base, 'ext', 'zz-linked');
     mkdirSync(ext, { recursive: true });
     symlinkSync(ext, join(dirs.app, 'node_modules', 'zz-linked'));
@@ -1234,7 +1234,7 @@ describe('清单按真实路径', () => {
     // 坏掉的作用域链接与同名的文件：跳过，不让插件启动失败
     symlinkSync(join(dirs.base, 'gone'), join(dirs.app, 'node_modules', '@zz-broken'));
     writeFileSync(join(dirs.app, 'node_modules', '@zz-file'), '');
-    // 源码形态下 packages/ 里链接到安装集以外的包：与安装集里的包一样，构建产物与依赖归 Aalis 的程序
+    // 源码形态下 packages/ 里链接到安装集以外的包：与安装集里的包一样，构建产物与依赖归本应用的程序
     const linkedPkg = join(dirs.base, 'ext', 'zz-pkg');
     mkdirSync(linkedPkg, { recursive: true });
     symlinkSync(linkedPkg, join(dirs.app, 'packages', 'zz-pkg'));
@@ -1256,7 +1256,7 @@ describe('清单按真实路径', () => {
     }
   });
 
-  it('安装集往上各级目录的 node_modules 也归 Aalis 的程序，此刻不在的也算：依赖没装进安装集时，加载器按 Node 的规则往上找', async () => {
+  it('安装集往上各级目录的 node_modules 也归本应用的程序，此刻不在的也算：依赖没装进安装集时，加载器按 Node 的规则往上找', async () => {
     const appLink = join(dir(join(dirs.base, 'links')), 'app-link');
     symlinkSync(dirs.app, appLink);
     const { svc, webui } = await start({ appPath: appLink });
@@ -1394,7 +1394,7 @@ describe('清单按真实路径', () => {
   });
 
   describe('守护进程的入口与安装集的 package.json', () => {
-    it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：两个都归 Aalis 的程序', async () => {
+    it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：两个都归本应用的程序', async () => {
       const entry = join(dirs.app, 'index.mjs');
       writeFileSync(entry, '');
       writeFileSync(join(dirs.app, 'package.json'), '{}');
@@ -1711,7 +1711,7 @@ describe('别的场所的文件夹', () => {
     expect(await verdict(cred, read(inWindow(elsewhere, 'group', '20001')))).toBe('allow');
   });
 
-  it('配置里去掉「Aalis 的数据与密钥」的勾，窗口的文件夹不问就能读', async () => {
+  it('配置里去掉「本应用的数据与密钥」的勾，窗口的文件夹不问就能读', async () => {
     const { paths, svc, webui } = await start({ reach: { guardReadWrite: ['@credentials'] } });
     const group = inWindow(paths.places, 'group', '20001');
     expect(await verdict(await svc.forCall(ownerTurn(webui)), read(group))).toBe('allow');

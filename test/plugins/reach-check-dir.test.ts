@@ -213,7 +213,7 @@ describe('checkDir', () => {
     }
   });
 
-  it('去掉「Aalis 的数据与密钥」的勾：数据目录与它布局里的目录照样不能当工作区，装着它的照样拒', async () => {
+  it('去掉「本应用的数据与密钥」的勾：数据目录与它布局里的目录照样不能当工作区，装着它的照样拒', async () => {
     const { paths, svc } = await start({ guardReadWrite: ['@credentials'] });
     for (const path of [paths.workspace, paths.tmp, paths.state]) dir(path);
     for (const given of [paths.data, paths.workspace, paths.tmp, paths.state]) {

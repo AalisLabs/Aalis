@@ -12,6 +12,7 @@ import { type App, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import { guardField } from '../../packages/plugin-reach/src/guards.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { projectInstructions } from '../../packages/plugin-reach/src/instructions.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -398,14 +399,25 @@ describe('/init', () => {
     expect(injected).toHaveLength(0);
   });
 
-  it('要人批时直接拒绝的会话不起（写 AALIS.md 要问），全机档照起', async () => {
+  it('要人批时直接拒绝的会话不起（写 AALIS.md 要问），回判定给的原因；全机档照起', async () => {
     const { session, run, injected, setTier, setReach } = await start();
     await setReach('onBoundary', 'deny');
-    expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话要人批时直接拒绝，写不了受保护的 AALIS.md');
+    expect(await run(OWNER_TURN, session, 'init')).toBe(
+      '写不了 AALIS.md：改要批的位置（会被自动执行或生效的，或你列进来的），这个会话要人批时直接拒绝',
+    );
     expect(injected).toHaveLength(0);
     await setTier('full');
     expect(await run(OWNER_TURN, session, 'init')).toContain('已请她读项目');
     expect(injected).toHaveLength(1);
+  });
+
+  it('去掉「项目指令」的勾，只读档要人批时直接拒绝：回的是超出可写范围，不说受保护', async () => {
+    const guardWrite = guardField('guardWrite', process.platform).default.filter(name => name !== '@instructions');
+    const { session, run, injected, setTier, setReach } = await start({ guardWrite });
+    await setTier('readonly');
+    await setReach('onBoundary', 'deny');
+    expect(await run(OWNER_TURN, session, 'init')).toBe('写不了 AALIS.md：超出了可写范围，这个会话要人批时直接拒绝');
+    expect(injected).toHaveLength(0);
   });
 
   it('判的是 AALIS.md 的真实路径：它链接到不受保护的文件时，要人批时直接拒绝也照起', async () => {

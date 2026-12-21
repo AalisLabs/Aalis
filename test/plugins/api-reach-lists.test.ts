@@ -20,7 +20,7 @@ function expectHits(list: List, cases: Array<[string, boolean]>, lists: Protecte
   expect(cases.map(([path]) => [path, inList(lists[list], path, lists)])).toEqual(cases);
 }
 
-describe('Aalis 的配置与日志、Aalis 的程序（只有写要批）', () => {
+describe('本应用的配置与日志、本应用的程序（只有写要批）', () => {
   it('主配置与日志；安装集的依赖与构建产物；安装集外加载的插件目录；数据目录里别的不在这一张', () => {
     expectHits('guardWrite', [
       [PATHS.config, true],
