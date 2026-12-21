@@ -739,7 +739,7 @@
 - @aalis/plugin-adapter-onebot 在提及等标记前遇到选中的分隔符时照常分条。实现端先通过事件确认账号后，适配器会忽略连上时发出、返回账号与事件不符的查询应答，其他在途动作继续执行。
 - @aalis/plugin-tool-onebot 按转发编号查询时能看到其他适配器实例已存下的收件会话。按消息号取回语音失败时，工具报告实现端的换取错误、格式不支持或转码失败等具体原因。
 
-- @aalis/plugin-session-manager 删除父会话时等各级子会话清理完成，并发删除的失败由各自的调用报告。会话管理重载后，同一存储上的在途附件仍保留到交接完成。附件主名按 UTF-8 字节截断，附件与它的元信息的文件名都不超过 255 字节。
+- @aalis/plugin-session-manager 删除父会话时等各级子会话清理完成，并发删除的失败由各自的调用报告。会话管理重载、存储重载或换了一家存储之后，还没交接完的附件照旧保留到交接完成。附件主名按 UTF-8 字节截断，附件与它的元信息的文件名都不超过 255 字节。
 - @aalis/plugin-gateway 在入站各相位取当前 agent，派发时服务下线会回复不可用，服务换人则交给当前提供者。
 - @aalis/plugin-session-server 上线时通过 agent 的空闲通知接手在跑的会话。范围回滚的空闲检查包括摘要里的全部后台工作。显示名变化时，列表同步更新各级子孙的路径。等待入口平台时会话被删除或替换，设置查询回 `not-found`。
 - @aalis/plugin-session-server 读取最近一页历史时，已知在跑的回合可由上一轮的结束记录定界。工具撤下后，历史仍按存档中的非零退出码显示失败。
@@ -1744,7 +1744,7 @@
 - @aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：订阅的快照加 `streaming`，列出在途条目里还在流式的思考与她说的话。原先订阅晚于流式开始时（刷新页面、新会话发出第一条之后才打开），WebUI 把在想的思考当成已经想完，不写「正在思考」、不计时，回复也没有「正在输出」，直到这一条收尾。
 - @aalis/api-publish、@aalis/plugin-publish-review、@aalis/plugin-publish-cloudflare：作品发布的三个包回到主仓维护。现在的形状：契约是 `works-site` 服务（目的地按登记 ID 认，提供 `management`：列出、查询、按版本新建与更新、下线）；Cloudflare Pages 目的地每件作品一个分支、一个网址，可以登记多个实例；发布审核提供 `works-publish` 工具组的六个工具（`site_destinations`、`site_list`、`site_get`、`site_publish`、`site_update`、`site_unpublish`）与 WebUI 的「作品管理」「从浏览器发布」两页，发布、更新与下线由权限守卫按门槛判（规则见本节 `@aalis/plugin-publish-review` 拆出 `site_update` 的那一条）。与 0.2.0 的写法不兼容：`publish` 服务、提名与审核流水线都已不在。Cloudflare Pages 目的地改名 `@aalis/plugin-publish-cloudflare`（显示名「Cloudflare Pages 发布」），原来的 `@aalis/plugin-works-site` 不再更新；插件名即包名，目的地 ID 随之是 `@aalis/plugin-publish-cloudflare` 起头的登记 ID。
 - 同一次工具调用先获准读取文件、再请求对外发布时，WebUI 会显示第二张审批卡，owner 可以继续批准或拒绝。
-- @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：可以从某一轮回滚到会话末尾。`CheckpointService` 加必须实现的 `previewRange`、`rollbackRange`、`undoRange`，类型加 `RangePreview`、`RangeRollbackResult`：预览交回这一段的修订号、牵涉的回合、文件数、消息数与能不能执行（检查点不完整、有回合在跑、开头那一毫秒分不清、删对话而有压缩归档或压缩摘要时不能）；执行要交回预览的修订号，对不上就不做，动手之前先存恢复记录，文件按回合从新到旧回滚，文件有错误或冲突时不删对话，结果的 `ok` 要错误与冲突都为空；撤销把删掉的消息照原样放回、回滚过的文件撤销，只能一次，回滚之后历史另有变动时不撤销；恢复记录在它牵涉的回合被淘汰时删掉。会话协议加 `turn/rewind/preview`，`turn/rewind` 加参数 `expectedRevision`、结果加 `rangeId` 与 `turnIds`，`turn/rewind/undo` 加参数 `rangeId`，协议版本不变；这三个只限 owner 在自己的会话里用，别的回 `forbidden`，这个会话有回合、后台工作、在发的消息、接着做或经会话协议发起的压缩没完时回 `conflict`。回滚、撤销与范围预览进行期间（单轮的也算），这个会话的发送、继续、接着做、压缩与别的回滚回 `conflict`。WebUI 在个人会话里回合上的回滚是「回到这一轮之前」，确认前列出这一段的轮数、消息数与文件数，回滚后可以撤销；别的会话按单轮回滚。
+- @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：可以从某一轮回滚到会话末尾。`CheckpointService` 加必须实现的 `previewRange`、`rollbackRange`、`undoRange`，类型加 `RangePreview`、`RangeRollbackResult`：预览交回这一段的修订号、牵涉的回合、文件数、消息数与能不能执行（检查点不完整、有回合在跑、开头那一毫秒分不清、删对话而有压缩归档或压缩摘要时不能）；执行要交回预览的修订号，对不上就不做，动手之前先存恢复记录，文件按回合从新到旧回滚，文件有错误或冲突时不删对话，结果的 `ok` 要错误与冲突都为空；撤销把删掉的消息照原样放回、回滚过的文件撤销，只能一次，回滚之后历史另有变动时不撤销；恢复记录在它牵涉的回合被淘汰时删掉。会话协议加 `turn/rewind/preview`，`turn/rewind` 加参数 `expectedRevision`、结果加 `rangeId` 与 `turnIds`，`turn/rewind/undo` 加参数 `rangeId`，协议号由 `0.5.0` 改为 `0.5.1`（只做加法）；这三个只限 owner 在自己的会话里用，别的回 `forbidden`，这个会话有回合、后台工作、在发的消息、接着做或经会话协议发起的压缩没完时回 `conflict`。回滚、撤销与范围预览进行期间（单轮的也算），这个会话的发送、继续、接着做、压缩与别的回滚回 `conflict`。WebUI 在个人会话里回合上的回滚是「回到这一轮之前」，确认前列出这一段的轮数、消息数与文件数，回滚后可以撤销；别的会话按单轮回滚。
 - 回复结束后可以展开处理过程查看思考与工具记录。
 - 工具搜索默认把新发现的参数说明追加到对话末尾。插件市场支持分页、全目录搜索、刷新与按正式版或预发布版本安装。媒体等配置项有明确默认值时，插件设置直接显示该值。
 - @aalis/plugin-reach、@aalis/api-reach：本机按档位给读、写、跑命令与联网各自的许可，档位许可的（判定放行的）在范围内，按工具的范围内门槛（读写文件、发文件、看图、Office 读图这些是 0 级），要问的在范围外；原先只有隔离档里读写会话范围里（围栏、仓库的 git 目录、本会话临时区、插件登记的只读目录）的路径才算。工作区档里读全机、写围栏、在沙箱里跑命令因此都在范围内，联网设置开着时联网也在，两张清单里要问的读写不在。
@@ -2591,7 +2591,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-tools：工具登记新增 `sandboxed`（起命令的工具），调用上下文新增 `escape`（这次调用写的出沙箱申请，类型 `SandboxEscape`：`host`、`read`、`write`、`network`），`ToolCallRequest` 不含它。
 - @aalis/plugin-tools：声明了 `sandboxed` 的工具不论门槛都在参数表里补 `_approval`，另多一个可选的 `request`（出沙箱的申请，只管这一条命令、要 owner 批）；写法不对回正确写法、不执行，没声明的工具写了 `request` 同样。写法对的经 `escape` 交给处理函数，也原样交给执行守卫。
-- @aalis/api-authority：`ExecutionGuardContext` 新增 `request`。@aalis/plugin-authority：没写原因、出不了卡时回的写法带上这次的申请。
+- @aalis/api-authority：`ExecutionGuardContext` 新增 `given`：模型这次写的参数，原样，由 @aalis/plugin-tools 填。@aalis/plugin-authority：没写原因、出不了卡时回的写法照它填，带上这次的申请与可转后台的 `runInBackground`、`waitSeconds`，模型照抄不丢参数。
 - @aalis/api-sandbox：`prepareCommand` 收 `escape` 与工具自己要碰的目标 `requests`，与命令本身一起交一次判定：在沙箱里执行的连同申请的读写（路径经凭据的 `at` 取）与联网；申请了 `host` 的按在沙箱外执行判、在本机起，申请的读写与联网不交。
 - @aalis/api-reach（破坏性）：`SandboxPolicy` 去掉 `readAllowWithin`，`writeExceptions` 只剩 node_modules；`sandboxPolicyOf` 的第二个参数由 `SandboxGrants` 换成这条命令批过的目标（`ReachRequest` 列表），去掉 `SandboxGrants`。批过的目标按此刻的触及再判，仍要问的才放。原先写宿主控制面与读拒读清单批了也做不到。凭据新增 `sessionTmp`（本会话临时区）。自己写沙箱后端的照新的各段翻。
 - @aalis/plugin-reach：凭据记下这次调用批过的全部目标（含联网），`sandboxPolicy()` 带上它们。

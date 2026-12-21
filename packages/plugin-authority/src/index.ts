@@ -237,8 +237,8 @@ async function run(caps: Caps): Promise<void> {
     if (!caps.approvals.present) return refuse('approvalsAbsent');
     if (!g.reason) {
       const example = JSON.stringify({
-        ...g.args,
-        [APPROVAL_PARAM]: { reason: '…', ...(g.request && { request: g.request }) },
+        ...g.given,
+        [APPROVAL_PARAM]: { ...(g.given?.[APPROVAL_PARAM] as object | undefined), reason: '…' },
       });
       return { ok: false, reason: t('noCardReason', { need, example }) };
     }

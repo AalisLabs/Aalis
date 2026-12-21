@@ -44,7 +44,7 @@ import {
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import type { OptionItem } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide, services } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, pluginsService, provide, services } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage, Message } from '@aalis/schema-message';
@@ -1926,11 +1926,8 @@ async function run(caps: Caps): Promise<void> {
     i18n: caps.i18n,
     logger: logger.use,
     retention: { days: retention.retentionDays, maxBytes: retention.maxTotalMB * 1024 * 1024 },
-  });
-  caps.storage.follow(() => {
-    // 转发句柄随激活更换，实际提供者只用来识别同一份存储。
-    const selected = caps.storage.list()[0].id;
-    return attachments.track(caps.services.use.all(storage).find(entry => entry.contextId === selected)!.instance);
+    // 业务句柄每次激活各一个，认不出同一个宿主。根在加载插件之前就登记了插件管理服务
+    host: caps.services.use.get(pluginsService)!,
   });
   provide.use(sessionAttachments, attachments.service, { label: t('attachmentsLabel') });
   // 删了会话：删除之前那一代还在路上的附件随接着的清理删（删会话的事件在清它的数据之前发）

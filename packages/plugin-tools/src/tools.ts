@@ -97,8 +97,9 @@ const SANDBOXED_APPROVAL_SCHEMA = {
   },
 };
 
-/** 调用里写的申请：原因与出沙箱的申请 */
+/** 调用里写的申请：原因与出沙箱的申请，连同模型写的整份参数（原样，见 ExecutionGuardContext.given） */
 interface Approval {
+  readonly given: Record<string, unknown>;
   readonly reason?: string;
   readonly request?: SandboxEscape;
 }
@@ -716,7 +717,7 @@ export class ToolRegistry implements ToolService {
       inbound: callCtx.inbound,
       signal: callCtx.signal,
       ...(approval.reason !== undefined && { reason: approval.reason }),
-      ...(approval.request && { request: approval.request }),
+      given: approval.given,
       ...(judgments && { judgments }),
     });
     if (!verdict.ok) {
@@ -779,13 +780,16 @@ function takeApproval(
 ): { args: Record<string, unknown>; approval: Approval } | string {
   const { [APPROVAL_PARAM]: approval, ...rest } = args;
   const usage = sandboxed ? SANDBOXED_USAGE : APPROVAL_USAGE;
-  if (approval === undefined) return { args: rest, approval: {} };
+  if (approval === undefined) return { args: rest, approval: { given: args } };
   if (!isRecord(approval)) return usage;
   const { reason, request, ...extra } = approval;
   if (Object.keys(extra).length > 0 || (reason !== undefined && typeof reason !== 'string')) return usage;
   if (request !== undefined && !(sandboxed && isEscape(request))) return usage;
   const written = reason?.trim();
-  return { args: rest, approval: { ...(written && { reason: written }), ...(request !== undefined && { request }) } };
+  return {
+    args: rest,
+    approval: { given: args, ...(written && { reason: written }), ...(request !== undefined && { request }) },
+  };
 }
 
 /** 出沙箱的申请写得对：至少一项；host、network 只能是 true；read、write 是不空的路径列表 */

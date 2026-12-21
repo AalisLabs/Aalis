@@ -57,9 +57,9 @@ function setup() {
     () => {},
     () => (_capability, declared) => declared,
   );
-  const guarded: Array<Pick<ExecutionGuardContext, 'args' | 'reason' | 'request'>> = [];
-  tools.setExecutionGuard(async ({ args, reason, request }) => {
-    guarded.push({ args, reason, request });
+  const guarded: Array<Pick<ExecutionGuardContext, 'args' | 'reason' | 'given'>> = [];
+  tools.setExecutionGuard(async ({ args, reason, given }) => {
+    guarded.push({ args, reason, given });
     return { ok: true };
   });
   const handled: Array<Record<string, unknown>> = [];
@@ -125,17 +125,20 @@ describe('调用里的 `_approval`', () => {
     const s = setup();
     s.register('t_open', {}, { x: { type: 'string' } });
     s.register('t_confirm', { policy: CONFIRM }, { x: { type: 'string' } });
-    await s.run('t_confirm', { x: '1', _approval: { reason: '  要清缓存 ' } });
-    await s.run('t_open', { x: '2', _approval: { reason: '写了也收' } });
-    await s.run('t_confirm', { x: '3', _approval: { reason: '   ' } });
-    await s.run('t_confirm', { x: '4', _approval: {} });
-    await s.run('t_confirm', { x: '5' });
+    const given = [
+      { x: '1', _approval: { reason: '  要清缓存 ' } },
+      { x: '2', _approval: { reason: '写了也收' } },
+      { x: '3', _approval: { reason: '   ' } },
+      { x: '4', _approval: {} },
+      { x: '5' },
+    ];
+    for (const [i, call] of given.entries()) await s.run(i === 1 ? 't_open' : 't_confirm', call);
     const args = ['1', '2', '3', '4', '5'].map(x => ({ x }));
     expect(s.handled).toEqual(args);
     expect(s.guarded).toEqual([
-      { args: args[0], reason: '要清缓存' },
-      { args: args[1], reason: '写了也收' },
-      ...args.slice(2).map(a => ({ args: a })),
+      { args: args[0], reason: '要清缓存', given: given[0] },
+      { args: args[1], reason: '写了也收', given: given[1] },
+      ...[2, 3, 4].map(i => ({ args: args[i], given: given[i] })),
     ]);
   });
 
@@ -185,7 +188,7 @@ describe('起命令的工具的出沙箱申请 `_approval.request`', () => {
     expect(Object.keys((s.params('t_level')?._approval as typeof approval).properties)).toEqual(['reason']);
   });
 
-  it('request 经调用上下文的 escape 交给处理函数、原样交给守卫；没写 request 的没有 escape', async () => {
+  it('request 经调用上下文的 escape 交给处理函数，没写 request 的没有 escape；守卫另收到模型写的整份参数', async () => {
     const s = setup();
     s.register('t_cmd', { sandboxed: true }, { x: { type: 'string' } });
     const request = { host: true, read: ['/zz/a'], write: ['b'], network: true };
@@ -195,9 +198,9 @@ describe('起命令的工具的出沙箱申请 `_approval.request`', () => {
     expect(s.handled).toEqual([{ x: '1' }, { x: '2' }, { x: '3' }]);
     expect(s.escapes).toEqual([request, { network: true }, undefined]);
     expect(s.guarded).toEqual([
-      { args: { x: '1' }, reason: '要装依赖', request },
-      { args: { x: '2' }, request: { network: true } },
-      { args: { x: '3' } },
+      { args: { x: '1' }, reason: '要装依赖', given: { x: '1', _approval: { reason: '要装依赖', request } } },
+      { args: { x: '2' }, given: { x: '2', _approval: { request: { network: true } } } },
+      { args: { x: '3' }, given: { x: '3' } },
     ]);
   });
 

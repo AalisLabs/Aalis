@@ -68,8 +68,12 @@ interface Carried {
   message?: IncomingMessage;
 }
 
-/** 同一存储上的在途附件跨会话管理的重载保留，交接状态仍由收到消息的收据更新 */
-const inTransit = new WeakMap<StorageService, Set<Carried>>();
+/**
+ * 各宿主上还在路上的附件（宿主实例 → 收到的各条消息存下的附件），按宿主身份记：会话管理重载、存储重载或换一家，还没交接完的照旧
+ * 在路上。消息里的附件地址在读的时候按当时的存储取，地址里带内容哈希，同一地址在哪家存储里都是这条消息要的那一份，所以不分存储。
+ * 弱引用不延长宿主寿命
+ */
+const inTransit = new WeakMap<object, Set<Carried>>();
 
 /** 保留期：天数与总字节数，0 为不按它清 */
 interface Retention {
@@ -91,22 +95,17 @@ interface Deps {
   i18n: Pick<ServiceSelection<I18nService>, 'present' | 'use'>;
   logger: Logger;
   retention: Retention;
+  /** 宿主身份（根提供的插件管理服务实例，每个 App 一个）：还在路上的附件按它记 */
+  host: object;
 }
 
 const dirUri = (dir: string) => `${ATTACHMENTS_ROOT}:/${dir}`;
 const zero = (): Record<AttachmentKind, number> => ({ image: 0, audio: 0, video: 0, file: 0 });
 
-export function createSessionAttachments({ storage, sessions, i18n, logger, retention }: Deps) {
+export function createSessionAttachments({ storage, sessions, i18n, logger, retention, host }: Deps) {
   const dirs = new Map<string, Dir>();
-  let carrying = new Set<Carried>();
-
-  function track(store: StorageService) {
-    carrying = inTransit.get(store) ?? new Set();
-    inTransit.set(store, carrying);
-    return () => {
-      carrying = new Set();
-    };
-  }
+  const carrying = inTransit.get(host) ?? new Set<Carried>();
+  inTransit.set(host, carrying);
 
   /** 同一目录的操作依次执行，队尾落定时只保留已知存在的目录 */
   function inDir<T>(name: string, op: (dir: Dir) => Promise<T>): Promise<T> {
@@ -349,24 +348,22 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     receive(sessionId, origin): AttachmentReceipt {
       prune();
       const generation = sessions.generationOf(sessionId);
-      // 同一条消息存各份附件之间也可能换存储。各自只保护写到那里的地址，交接时一起摘掉。
-      const records = new Map<Set<Carried>, Carried>();
+      // 第一次存的时候记下：没存过附件的收据不记
+      let record: Carried | undefined;
       const dropped = () => {
-        for (const [owner, record] of records) owner.delete(record);
+        if (record) carrying.delete(record);
       };
       return {
         store(file) {
-          let record = records.get(carrying);
           if (!record) {
             record = { sessionId, uris: new Set(), generation };
-            records.set(carrying, record);
             carrying.add(record);
           }
           return put(sessionId, file, origin, record);
         },
         async handOver(message) {
           if (sessions.generationOf(sessionId) === generation) {
-            for (const record of records.values()) record.message = message;
+            if (record) record.message = message;
             return true;
           }
           dropped();
@@ -536,7 +533,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     return { count: removed.length, bytes: removed.reduce((sum, { meta }) => sum + meta.size, 0) };
   }
 
-  return { service, track, clear, forget, refresh, expire, cleanBetween };
+  return { service, clear, forget, refresh, expire, cleanBetween };
 }
 
 /** 元信息的字段合规时交回只带这些字段的一份，否则没有 */

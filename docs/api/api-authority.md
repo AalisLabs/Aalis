@@ -59,7 +59,7 @@ interface ExecutionGuardContext {
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认；守卫交来的 signal 断开时在等的确认作废、resolve false，交来时已断开的不问
   signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具与指令撤回登记等）：等审批期间断开，审批即撤销；等发出者确认期间断开，在等的确认作废
   reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
-  request?: Readonly<Record<string, unknown>>; // 调用里写的出沙箱申请（`_approval` 的 request，原样）：没写原因、出不了卡时，回的写法照它填
+  given?: Readonly<Record<string, unknown>>; // 模型这次写的参数（原样），含执行器取走的 `_approval` 与可转后台的 runInBackground、waitSeconds；工具执行器填。没写原因、出不了卡时，回的写法照它填；判定与审批卡只看 args
   judgments?: readonly Judgment[];    // 声明了 touches 的工具这次要碰的全部目标各自的判定（经 approveFor 交来）：对别的会话做的事，或碰本机；没给的不是这种调用
 }
 

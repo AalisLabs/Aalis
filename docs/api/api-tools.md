@@ -117,7 +117,7 @@ type SandboxEscape = {
 };
 ```
 
-至少写一项；`host`、`network` 只能是 `true`，`read`、`write` 是不空的路径列表。写法对的经 `ToolCallContext.escape` 交给处理函数，处理函数连同命令一起交判定（见 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand`）；也原样交给执行守卫（`ExecutionGuardContext.request`），没写原因、出不了卡时回的写法照它填。没声明的工具写了 `request` 回正确写法、不执行。
+至少写一项；`host`、`network` 只能是 `true`，`read`、`write` 是不空的路径列表。写法对的经 `ToolCallContext.escape` 交给处理函数，处理函数连同命令一起交判定（见 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand`）；没写原因、出不了卡时，守卫回的写法照这次写的参数填（`ExecutionGuardContext.given`），带上这份申请。没声明的工具写了 `request` 回正确写法、不执行。
 
 ### 展示种类
 

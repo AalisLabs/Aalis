@@ -172,13 +172,14 @@ async function boot(opts: {
   const store = memoryStorage(files);
   const retired = (id: string) => opts.retired?.has(id) ?? false;
   host.provide.use(storage, store);
-  // 会话附件服务用会话管理里的那一份实现：会话表不在（不写说明），删过的会话换了代；不按保留期清
+  // 会话附件服务用会话管理里的那一份实现：会话表不在（不写说明），删过的会话换了代；不按保留期清；还在路上的附件只记在这一份里
   const attachments = createSessionAttachments({
     storage: fixedRef(store),
     sessions: { getSession: () => undefined, generationOf: (id: string) => (retired(id) ? 1 : 0) } as never,
     i18n: ref(),
     logger: silentLogger(),
     retention: { days: 0, maxBytes: 0 },
+    host: {},
   });
   host.provide.use(sessionAttachments, attachments.service);
   host.provide.use(processService, {} as never);

@@ -588,30 +588,38 @@ describe('说明', () => {
 });
 
 describe('收到的消息的附件（receive）', () => {
-  it('不同存储里的同地址附件各自交接，同一张收据跨存储写入的各份在撤回后都可清理', async () => {
-    const files: MemoryFiles = new Map();
-    const first = memoryStorage(files);
-    const { app, host, attachments, clear, withdraw } = await boot({ store: first });
+  it('存储的提供者重载（同一份文件，换了提供者对象）：还没交接完的附件清理不删', async () => {
+    const { host, attachments, files, clear, withdraw } = await boot();
+    const receipt = attachments.receive(GROUP, { from: 'onebot' });
+    const uri = await receipt.store({ kind: 'image', bytes: PNG });
+    expect(await receipt.handOver(message())).toBe(true);
+    withdraw();
+    host.provide.use(storage, memoryStorage(files));
+    await clear({ scope: 'session', sessionId: GROUP });
+    expect(files.has(uri)).toBe(true);
+  });
+
+  it('换了一家存储、会话管理重载：还没交接完的地址照样不删（消息里的地址读的时候按当时的存储取）；不交了之后清得掉', async () => {
+    const { app, host, attachments, clear, withdraw } = await boot();
     const receipt = attachments.receive(GROUP, { from: 'onebot' });
     const file = { kind: 'image', bytes: PNG } as const;
     const uri = await receipt.store(file);
     withdraw();
     const other: MemoryFiles = new Map();
-    const leave = host.provide.use(storage, memoryStorage(other));
+    host.provide.use(storage, memoryStorage(other));
     expect(await attachments.write(GROUP, file, { from: 'onebot' })).toBe(uri);
     const next = await receipt.store({ kind: 'file', bytes: BLOB });
     const request = { scope: 'session', sessionId: GROUP } as const;
     await clear(request);
-    expect(other.has(uri)).toBe(false);
+    expect(other.has(uri), '换了一家存储').toBe(true);
     expect(other.has(next)).toBe(true);
     await app.plugins.reload(sessionManagerPlugin.name);
+    await clear(request);
+    expect(other.has(uri), '会话管理重载之后').toBe(true);
+    expect(other.has(next), '会话管理重载之后').toBe(true);
     receipt.dropped();
     await clear(request);
-    expect(other.has(next)).toBe(false);
-    leave();
-    host.provide.use(storage, first);
-    await clear(request);
-    expect(files.has(uri)).toBe(false);
+    expect([...other.keys()]).toEqual([]);
   });
 
   it('存下之后、这条消息交接完之前清理不删；交接完的、不交了的照常删', async () => {

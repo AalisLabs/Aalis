@@ -90,6 +90,8 @@ interface Setup {
   boundary?: SessionBoundary;
   /** 探针声明为起命令的工具（收出沙箱的申请） */
   sandboxed?: true;
+  /** 探针声明可转后台（收执行器的 runInBackground 与 waitSeconds） */
+  background?: true;
   /** 给了时探针声明碰本机的写，处理函数先经 approveFor 交这些判定，没放行回 refused */
   judgments?: readonly Judgment[];
 }
@@ -101,6 +103,7 @@ async function setup({
   confirm = true,
   boundary,
   sandboxed,
+  background,
   judgments,
 }: Setup = {}) {
   const { app } = hostedApp({ owners: [OWNER_QQ], ...appConfig });
@@ -140,6 +143,7 @@ async function setup({
   host.tools.use.register({
     policy: { level, confirm },
     ...(sandboxed && { sandboxed }),
+    ...(background && { background: {} }),
     ...(judgments && { touches: ['local:write'] }),
     // 卡上的事实按声明的展示种类取：探针把 command 声明成命令
     display: { kind: 'command', fields: { command: 'command' } },
@@ -506,8 +510,17 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
       .content;
     expect(out).toContain(NO_REASON);
     expect(out).toContain(
-      JSON.stringify(JSON.stringify({ command: 'make', _approval: { reason: '…', request } })).slice(1, -1),
+      JSON.stringify(JSON.stringify({ command: 'make', _approval: { request, reason: '…' } })).slice(1, -1),
     );
+  });
+
+  it('可转后台的工具没写原因：回的写法带上这次写的 runInBackground 与 waitSeconds', async () => {
+    const s = await setup({ background: true });
+    const given = { command: 'make', runInBackground: true, waitSeconds: 5 };
+    const out = (await s.call(hand(MINE, OWNER), undefined, given).result).content;
+    expect(out).toContain(NO_REASON);
+    expect(out).toContain(JSON.stringify(JSON.stringify({ ...given, _approval: { reason: '…' } })).slice(1, -1));
+    expect(s.runs()).toBe(0);
   });
 
   it.each([
