@@ -8,5 +8,5 @@ export default defineLocale<Source>()({
   layerPlace: 'Place',
   layerSession: 'This session',
   settingsAbsent:
-    'Session settings are unavailable (@aalis/plugin-session-settings is not installed or enabled, or the session manager is not running)',
+    'No session settings service (@aalis/plugin-session-settings is not installed or enabled, or the session manager is not running)',
 });

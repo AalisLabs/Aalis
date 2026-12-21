@@ -24,7 +24,7 @@ const SOURCE = {
   itemNamed: '{label}（{item}）',
   badLayerName: '层的标识不合法：{name}（非空、不含 :、不是 *）',
   unknownLayer: '不认识这一层：{layer}',
-  noHostConfig: '宿主没有提供配置文档，全局层与平台档、平台类型档无处保存',
+  noHostConfig: '没有配置文档服务，全局层与平台档、平台类型档无处保存',
   notObject: '配置文件里的 {path} 不是对象，先改正它再写这一层',
   unknownProvider: '{item} 指向的 {contextId} 不是 {service} 的提供者',
   // 层的称呼

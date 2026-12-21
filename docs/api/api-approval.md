@@ -6,7 +6,7 @@
 
 ## 概述
 
-模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`、参数的写法 `paramsForCard` 与打字应答的识别 `answerWordOf`，不含实现。
+模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`、参数的写法 `paramsForCard`、各结算来源给人看的原因 `SETTLEMENT_REASONS` 与打字应答的识别 `answerWordOf`，不含实现。
 
 三类使用方：
 
@@ -90,6 +90,8 @@ type ApprovalOutcome =
 `state` 的结局：批准为 `approved`；拒绝（含这一轮的那个人撤掉自己这张、批不了却批准，子任务里不出卡，卡在等时来了别的消息）为 `denied`；没人应答（没人在场、等满时限）为 `expired`；发起方撤卡、回合结束或中止、服务停止为 `cancelled`。
 
 `ApprovalSource` 是结算从哪里来：`answer`（有人应答；因「这一轮都批」免卡批准的也是它，`by` 是点的人，带 `forTurn`）、`unqualified`（这一轮的那个人不能批却批准，按拒绝结算，`by` 是他）、`absent`（发起时没有覆盖它的在场接入，或排在同一会话后面的、轮到它推出时没有了；聊天窗口里的审批在给了 `windows` 的审批面登记着时不会这样结算）、`subtask`（所在会话是子会话，子任务里不出卡，发起时当场结算）、`timeout`、`next-message`（卡在等时这个会话里来了真人发的、要她回的别的消息，按拒绝结算）、`settings-changed`（发起方撤卡，如这个会话的档位、审批设置或权限变了）、`turn-ended`、`shutdown`。
+
+`SETTLEMENT_REASONS` 按来源给出 `answer` 之外的结算给人看的原因，是文字对象，如 `timeout` 是「等待超时」：WebUI 的工具卡与终端都用它写「已按拒绝，<原因>」「已撤销，<原因>」。
 
 ### 事实
 
@@ -189,7 +191,7 @@ interface BoundApprovals extends ApprovalService {
 import { approvals } from '@aalis/api-approval';
 
 // uses: { approvals: optional(approvals) }
-if (!caps.approvals.present) return '需要批准，但审批服务不在，操作没有执行';
+if (!caps.approvals.present) return '需要批准，但没有审批服务，操作没有执行';
 const service = caps.approvals.use;
 const outcome = await service.request(
   {

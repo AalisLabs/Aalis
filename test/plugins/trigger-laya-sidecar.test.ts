@@ -666,9 +666,9 @@ describe('托管侧车：退出与重启', () => {
   it('启动侧车进程时没有 process 服务：按启动失败处理、退避重试，服务回来后的下一次重试照常启动侧车进程', async () => {
     const h = start({ process: null });
     await settle();
-    expect(h.exits).toEqual([['process 服务缺席，无法启动侧车进程，1s 后重启', true]]);
+    expect(h.exits).toEqual([['没有进程服务，无法启动侧车进程，1s 后重启', true]]);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.exits.at(-1)).toEqual(['process 服务缺席，无法启动侧车进程，2s 后重启', false]);
+    expect(h.exits.at(-1)).toEqual(['没有进程服务，无法启动侧车进程，2s 后重启', false]);
     const later = fakeProcess();
     h.current.process = later.service;
     await vi.advanceTimersByTimeAsync(2_000);

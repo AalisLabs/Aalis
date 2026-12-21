@@ -152,7 +152,7 @@ function createSessionHistoryService(
 ): SessionHistoryService {
   return {
     async getHistory(options, callCtx) {
-      if (!memory.present) return { error: 'memory 服务不可用' };
+      if (!memory.present) return { error: '没有记忆服务' };
       const store = memory.use;
 
       const targetSessionId = String(options.sessionId ?? '').trim();

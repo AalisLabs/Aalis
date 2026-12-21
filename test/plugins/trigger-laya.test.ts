@@ -993,7 +993,7 @@ describe('plugin-trigger-laya：后备判定（只回点名）', () => {
     expect(sidecar.requests).toHaveLength(0);
     const errors = byLevel(logs, 'error');
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain('memory 缺席');
+    expect(errors[0]).toContain('没有记忆服务');
 
     host.provide.use(memory, fakeMemory() as never);
     expect((await send(groupMsg('再聊聊'))).reached).toBe(true);
@@ -1121,7 +1121,7 @@ describe('plugin-trigger-laya：诊断项', () => {
     const noMemory = await setup({ memory: null });
     const r2 = await noMemory.diagnose();
     expect(r2.level).toBe('error');
-    expect(r2.message).toContain('memory 缺席');
+    expect(r2.message).toContain('没有记忆服务');
   });
 
   it('熔断到期、还没有请求确认恢复：报探活结果与「上次判定不可用」，降为 warn；切走后不检查侧车、不报上次的故障', async () => {
@@ -1585,13 +1585,13 @@ describe('plugin-trigger-laya：托管侧车', () => {
     await send(groupMsg('第一条'));
     await vi.waitFor(() => expect(byLevel(logs, 'error')).toHaveLength(1));
     expect(byLevel(logs, 'error')[0]).toBe(
-      `[laya] 判定不可用（process 服务缺席，无法启动侧车进程，1s 后重启），${FALLBACK_TAIL}`,
+      `[laya] 判定不可用（没有进程服务，无法启动侧车进程，1s 后重启），${FALLBACK_TAIL}`,
     );
     expect((await send(groupMsg('随便聊聊'))).reached).toBe(false);
     expect(sidecar.requests).toHaveLength(0);
     const result = await diagnose();
     expect(result.level).toBe('error');
-    expect(result.message).toContain('process 服务缺席，无法启动侧车进程');
+    expect(result.message).toContain('没有进程服务，无法启动侧车进程');
 
     const proc = fakeProcess();
     host.provide.use(processService, proc.service);

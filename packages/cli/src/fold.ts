@@ -9,7 +9,7 @@
 // 后半写状态，完成的写用时（与 WebUI 工具卡同一写法）
 // ════════════════════════════════════════════════════════════
 
-import { clipForCard, sanitizeForCard } from '@aalis/api-approval';
+import { clipForCard, SETTLEMENT_REASONS, sanitizeForCard } from '@aalis/api-approval';
 import { normalizeLanguages, resolveSource, type TextRef } from '@aalis/schema-i18n';
 import type { TimelineItem } from './session-view.js';
 import { t } from './texts.js';
@@ -115,7 +115,26 @@ const inline = (text: string) => text.replace(/[\n\t]/g, char => (char === '\n' 
 
 export const sanitizeInline = (text: string) => inline(sanitizeForCard(text));
 
-/** 工具调用的状态：等审批的与失败的要醒目；完成的写用时，转到后台、任务还在跑的写明（这一组因此不收） */
+type Settlement = NonNullable<ToolCallItem['settlement']>;
+
+/** 不是 owner 的人怎么称呼：昵称，没有昵称时写 id 或平台；清洗过，占一行 */
+export const nameOf = (speaker: Item<'user-message'>['speaker']): string =>
+  sanitizeInline(speaker.nickname ?? speaker.userId ?? speaker.platform);
+
+/** 审批怎么结算的，与 WebUI 工具卡同一套句子：有人答的写结果，不是 owner 的写出是谁；别的写原因 */
+export function settlementText({ state, source, by, forTurn }: Settlement): TextRef {
+  if (source === 'answer') {
+    const approved = state === 'approved';
+    const turn = forTurn ? 'yes' : 'no';
+    if (!by || by.owner) return approved ? t('settledApproved', { turn }) : t('settledDenied');
+    const who = nameOf(by);
+    return approved ? t('settledApprovedBy', { who, turn }) : t('settledDeniedBy', { who });
+  }
+  const reason = SETTLEMENT_REASONS[source];
+  return state === 'cancelled' ? t('settledCancelled', { reason }) : t('settledAsDenied', { reason });
+}
+
+/** 工具调用的状态：等审批的与失败的要醒目；没批准的写怎么结算的，完成的写用时，转到后台、任务还在跑的写明（这一组因此不收） */
 function statusOf(
   call: ToolCallItem,
   display: Display | undefined,
@@ -135,7 +154,7 @@ function statusOf(
     case 'aborted':
       return { text: t('stopped') };
     case 'denied':
-      return { text: t('denied') };
+      return call.settlement && { text: settlementText(call.settlement) };
     case 'completed':
       if (call.taskId !== undefined && taskRunning(call.taskId)) return { text: t('backgroundRunning') };
       return call.durationMs === undefined ? undefined : { text: durationOf(call.durationMs, language) };

@@ -269,9 +269,9 @@ describe('实例树', () => {
     expect(posts('/api/plugins/scan')).toHaveLength(1);
     expect(listed).toBeGreaterThan(before);
 
-    scan = () => Response.json({ error: '宿主未提供插件来源，无法扫描' }, { status: 503 });
+    scan = () => Response.json({ error: '没有插件来源服务，无法扫描' }, { status: 503 });
     fireEvent.click(tree().getByRole('button', { name: '重新扫描插件目录' }));
-    const failed = (await screen.findByText('重新扫描插件目录失败：宿主未提供插件来源，无法扫描')).closest(
+    const failed = (await screen.findByText('重新扫描插件目录失败：没有插件来源服务，无法扫描')).closest(
       '[role="alert"]',
     ) as HTMLElement;
     expect(
@@ -299,12 +299,12 @@ describe('实例树', () => {
       {
         '/api/plugins': () =>
           fail
-            ? Response.json({ error: '插件管理服务不可用' }, { status: 500 })
+            ? Response.json({ error: '没有插件管理服务' }, { status: 500 })
             : { plugins: PLUGINS, secretRefCounts: {} },
       },
     );
     const alert = await tree().findByRole('alert');
-    expect(alert.textContent).toContain('插件管理服务不可用');
+    expect(alert.textContent).toContain('没有插件管理服务');
     expect(within(alert).queryByRole('link', { name: '查看日志' }), '插件列表没取到就指不出来源').toBeNull();
     fail = false;
     fireEvent.click(tree().getByRole('button', { name: '重试' }));
@@ -1085,7 +1085,7 @@ describe('详情', () => {
   });
 });
 
-describe('会话服务未启用', () => {
+describe('没有会话服务', () => {
   it('提供会话协议的插件缺服务：写它的链与根，按钮去根插件', async () => {
     const rows = PLUGINS.map(row =>
       row.instanceId === 'zz-sessions'

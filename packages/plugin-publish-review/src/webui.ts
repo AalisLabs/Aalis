@@ -1,6 +1,7 @@
 import { destinationLabel, listDestinations, type PublishedWork, WORK_NAME, type WorksSite } from '@aalis/api-publish';
 import type { BoundWebui, TableRow } from '@aalis/api-webui';
 import type { ProviderEntry } from '@aalis/core';
+import { TextError, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 export type Entries = () => readonly ProviderEntry<WorksSite>[];
@@ -25,7 +26,7 @@ function parseKey(value: string): WorkKey {
     !WORK_NAME.test(key.name) ||
     typeof key.version !== 'string'
   ) {
-    throw new Error('作品选择已失效，请刷新页面');
+    throw new TextError(t('selectionStale'));
   }
   return key as WorkKey;
 }
@@ -36,14 +37,15 @@ export function managedSite(entries: Entries, id: string) {
   return site && { site, management: site.management };
 }
 
-export function checkedSite(entries: Entries, id: string, identity: string, message: string) {
+/** 目的地还在、身份没变才交回；否则抛 `failure` 给的错：作品页上的带文字对象，工具里的只给模型看 */
+export function checkedSite(entries: Entries, id: string, identity: string, failure: () => Error) {
   const target = managedSite(entries, id);
-  if (!target || target.management.identity !== identity) throw new Error(message);
+  if (!target || target.management.identity !== identity) throw failure();
   return target;
 }
 
 function destinationOf(entries: Entries, key: WorkKey) {
-  return checkedSite(entries, key.destination, key.identity, '目的地已改变，请刷新页面后重新选择').management;
+  return checkedSite(entries, key.destination, key.identity, () => new TextError(t('destinationStale'))).management;
 }
 
 /** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。takeDown 把下线排进这件作品的改动里，随后删掉主人记录 */
@@ -67,7 +69,7 @@ export function registerWorksPage(
         async handler({ rowKey }) {
           const key = parseKey(rowKey);
           const current = await destinationOf(entries, key).get(key.name);
-          if (!current || current.version !== key.version) throw new Error('作品版本已变化，请刷新页面后重新选择');
+          if (!current || current.version !== key.version) throw new TextError(t('versionStale'));
           await takeDown(key.identity, key.name, () => destinationOf(entries, key).unpublish(key.name, key.version));
           page.invalidate('works');
           return t('unpublished', { name: key.name, url: current.url });
@@ -121,7 +123,7 @@ export function registerWorksPage(
               const key = parseKey(rowKey);
               const management = destinationOf(entries, key);
               const work = await management.get(key.name);
-              if (!work) throw new Error('作品已不存在，请刷新页面');
+              if (!work) throw new TextError(t('workGone'));
               return [
                 { label: t('work'), value: work.name },
                 { label: t('destinationId'), value: key.destination, kind: 'code' },
@@ -148,7 +150,7 @@ export function registerWorksPage(
               return [
                 {
                   id: `error:${entry.id}`,
-                  name: t('readFailed', { reason: r.reason instanceof Error ? r.reason.message : String(r.reason) }),
+                  name: t('readFailed', { reason: textOf(r.reason) }),
                   destination,
                   version: '',
                   updatedAt: '',

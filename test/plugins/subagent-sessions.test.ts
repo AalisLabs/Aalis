@@ -291,7 +291,7 @@ describe('经工具注册表与权限守卫', () => {
     const { web, run } = await guarded();
     expect(await run('session_notify_idle', { to: ROOM_B }, L2)).toBe(JSON.stringify({ idle: true }));
     for (const who of [L2, OWNER]) {
-      expect(await run('session_notify_idle', { to: web.id }, who)).toContain('要确认；审批服务不在');
+      expect(await run('session_notify_idle', { to: web.id }, who)).toContain('要确认；没有审批服务');
     }
   });
 
@@ -304,9 +304,7 @@ describe('经工具注册表与权限守卫', () => {
       [child, ROOM],
       [child, sibling],
     ]) {
-      expect(await run('session_send', { to, message: '<话>' }, L1, from), `${from} → ${to}`).toContain(
-        '消息网关不可用',
-      );
+      expect(await run('session_send', { to, message: '<话>' }, L1, from), `${from} → ${to}`).toContain('没有消息网关');
       expect(await run('session_send', { to, message: '<话>' }, L0, from), `${from} → ${to}`).toContain('需等级 1');
     }
   });
@@ -318,9 +316,9 @@ describe('经工具注册表与权限守卫', () => {
       [ROOM_B, OWNER],
       [asked.web.id, OWNER],
     ] as const) {
-      expect(await asked.run('session_send', { to, message: '<话>' }, who), to).toContain('要确认；审批服务不在');
+      expect(await asked.run('session_send', { to, message: '<话>' }, who), to).toContain('要确认；没有审批服务');
     }
     const { run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
-    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('审批服务不在');
+    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('没有审批服务');
   });
 });

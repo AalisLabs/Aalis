@@ -103,7 +103,7 @@ export default defineLocale<Source>()({
   unknownDep: 'Node “{id}” references unknown dep “{dep}”',
   selfDep: 'Node “{id}” references itself',
   dependencyCycle: 'The nodes have a dependency cycle',
-  noTools: "The 'tools' service is unavailable",
+  noTools: 'No tools service',
   agentCallerSession:
     'The agent node points to the session that started this run; that turn is waiting for this run, so the node cannot start a turn (session={session})',
   agentNotCompleted: 'The agent node did not complete normally (outcome={outcome}, session={session})',
@@ -159,5 +159,5 @@ export default defineLocale<Source>()({
   driveRefused:
     'The run identity does not meet the threshold of session_send, so nothing is sent into session {session}: {reason}',
   driveNoAuthority:
-    'The authority service is unavailable, so whether the run identity may send into session {session} cannot be judged',
+    'No authority service, so whether the run identity may send into session {session} cannot be judged',
 });

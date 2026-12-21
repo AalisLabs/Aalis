@@ -131,7 +131,11 @@ type GroupInfoCaps = ForwardCaps & Pick<Caps, 'sessionManager'>;
 
 /** 当前会话不是要的那种 OneBot 窗口时的报错：会话管理不在时判不出，照实说 */
 function notInRoom(sessionManager: SessionRef, message: string): Error {
-  return new Error(sessionManager.present ? message : `${message}（会话管理不在，判不出当前会话是哪个群或私聊）`);
+  return new Error(
+    sessionManager.present
+      ? message
+      : `${message}（没有会话管理服务，判不出当前会话是哪个群或私聊，请启用 @aalis/plugin-session-manager）`,
+  );
 }
 
 /**
@@ -140,7 +144,8 @@ function notInRoom(sessionManager: SessionRef, message: string): Error {
  */
 function findRoomId(sessionManager: SessionRef, selfId: string, type: 'group' | 'private', targetId: string): string {
   const who = type === 'group' ? `群 ${targetId}` : `QQ ${targetId} 的私聊`;
-  if (!sessionManager.present) throw new Error(`会话管理不在，找不到${who}的会话`);
+  if (!sessionManager.present)
+    throw new Error(`没有会话管理服务，找不到${who}的会话，请启用 @aalis/plugin-session-manager`);
   const room = sessionManager.use.findRoom({ platform: 'onebot', selfId, type, targetId });
   if (!room) throw new Error(`${who}在账号 ${selfId} 上还没有会话（会话在机器人收到那里的消息或通知时才建）`);
   return room.id;
@@ -2407,7 +2412,7 @@ function registerSessionHistoryTools(
     handler: async (args, callCtx) => {
       const { targetType, targetId, selfId } = resolveSessionTarget(caps, callCtx, args);
 
-      if (!sessionHistory.present) throw new Error('session-history 服务不可用，请启用 @aalis/plugin-tool-session');
+      if (!sessionHistory.present) throw new Error('没有会话历史服务，请启用 @aalis/plugin-tool-session');
       const history = sessionHistory.use;
 
       const limit = Math.max(1, Math.min(maxLimit, Math.floor((args.limit as number | undefined) || defaultLimit)));

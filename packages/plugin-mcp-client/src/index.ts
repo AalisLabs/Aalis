@@ -256,7 +256,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       if (!configured.some(s => s.id === id)) return JSON.stringify(missing);
 
       // 没有配置文档就不动运行态：改了却存不下，重启后会悄悄回退
-      if (!caps.hostConfig.present) return JSON.stringify({ error: 'host-config 服务不可用' });
+      if (!caps.hostConfig.present) return JSON.stringify({ error: '没有配置文档服务' });
       const doc = caps.hostConfig.use;
 
       // 以配置文档为底改写：解析后的配置补了默认值、丢了坏值，以它为底会把这些永久写进配置文件；

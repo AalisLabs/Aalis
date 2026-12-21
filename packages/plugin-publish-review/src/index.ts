@@ -121,7 +121,7 @@ export default definePlugin({
     const entries = () => site.list();
     const destination = (id?: string) => selectDestination(entries(), preferred(), id);
     const currentSite = (id: string, identity: string) =>
-      checkedSite(entries, id, identity, '目的地已变化，请重新操作').management;
+      checkedSite(entries, id, identity, () => new Error('目的地已变化，请重新操作')).management;
     // 站点可能先公开或删掉一版，再交回结果。同一作品的发布与下线依次做，各自连同主人记录；判主人时等前面的做完
     const changing = new Map<string, Promise<unknown>>();
     const waitForChange = (path: string) => Promise.allSettled([changing.get(path)]);

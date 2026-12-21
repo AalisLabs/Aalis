@@ -139,7 +139,7 @@ const SOURCE = {
   ownerOnlyCapability: '权限不足："{capability}" 只限 owner',
   intentUnreachable: '操作已取消：{command} 需要发出者本人确认，这条指令不是人亲手输入的，无从确认',
   intentDeclined: '操作已取消：{command} 没有得到发出者确认',
-  approvalsAbsent: '{need}；审批服务不在（由 @aalis/plugin-session-server 提供），出不了审批卡',
+  approvalsAbsent: '{need}；没有审批服务，出不了审批卡：请启用 @aalis/plugin-session-server',
   needsConfirm: '{capability} 要确认',
   noCardAutonomous: '{need}；这一轮不是人亲手发起的，出不了审批卡',
   noCardBoundary: '{need}；这个会话要人批时直接拒绝',

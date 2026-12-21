@@ -893,25 +893,25 @@ describe('连接状态', () => {
     expect(sent.filter((line, i) => sent.indexOf(line) !== i)).toEqual([]);
   });
 
-  it('会话服务不在（关闭码 4013）不算断线；桌面上只在主区写「会话服务未启用」，房间表同样写在主区；手机第一层写在会话列表里', async () => {
+  it('会话服务不在（关闭码 4013）不算断线；桌面上只在主区写「没有会话服务」，房间表同样写在主区；手机第一层写在会话列表里', async () => {
     stubViewport(1440);
     app = await renderApp('/', handlers);
     act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     expect(bar().textContent).toBe('');
-    expect(within(screen.getByRole('main')).getByText('会话服务未启用')).toBeTruthy();
-    expect(screen.getAllByText('会话服务未启用')).toHaveLength(1);
+    expect(within(screen.getByRole('main')).getByText('没有会话服务')).toBeTruthy();
+    expect(screen.getAllByText('没有会话服务')).toHaveLength(1);
 
     app.close();
     app = await renderApp('/rooms?platform=onebot', handlers);
     act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
-    expect(within(screen.getByRole('main')).getByText('会话服务未启用')).toBeTruthy();
-    expect(screen.getAllByText('会话服务未启用')).toHaveLength(1);
+    expect(within(screen.getByRole('main')).getByText('没有会话服务')).toBeTruthy();
+    expect(screen.getAllByText('没有会话服务')).toHaveLength(1);
 
     app.close();
     stubViewport(390);
     app = await renderApp('/', handlers);
     act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
-    expect(within(screen.getByRole('navigation', { name: '会话' })).getByText('会话服务未启用')).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: '会话' })).getByText('没有会话服务')).toBeTruthy();
   });
 
   it('服务端关闭：横条写明，管理连接重连上以后整页重新加载；client.reload 立即重新加载', async () => {

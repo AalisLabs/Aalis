@@ -292,7 +292,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(rawLineWith(s.rawLines(), '调用 zz_probe，失败')).toContain(painted(31, '失败'));
   });
 
-  it('有一个调用等你批准：那一行写等你批准、黄色；审批卡在时 Ctrl+O 照样全部展开与收起；拒绝之后写没批准', async () => {
+  it('有一个调用等你批准：那一行写等你批准、黄色；审批卡在时 Ctrl+O 照样全部展开与收起；拒绝之后写已拒绝', async () => {
     const s = await setup(
       n =>
         [
@@ -319,7 +319,7 @@ describe('一轮的几段回复与工具调用', () => {
     await s.ctrl('n');
     await s.shown('<问完了>');
     await settle();
-    expect(linesWith(s.lines(), '调用 zz_ask，没批准'), s.frame()).toHaveLength(1);
+    expect(linesWith(s.lines(), '调用 zz_ask，已拒绝'), s.frame()).toHaveLength(1);
   });
 
   it('这一轮还在跑、这一批在最后一段末尾：三行都在；回复之后收成一行', async () => {

@@ -307,7 +307,7 @@ describe('节点那一轮的结局', () => {
     );
     const out = await run();
     expect(out.status).toBe('failed');
-    expect(out.nodes[0].error).toContain('网关');
+    expect(out.nodes[0].error).toContain('没有消息网关');
     expect(hub.delivered).toEqual([]);
   });
 });
@@ -581,7 +581,7 @@ describe('写了 sessionId 的节点驱动已有会话', () => {
     await define(flow(sendRoom));
     const out = await run();
     expect(out.status).toBe('failed');
-    expect(toSource(out.nodes[0].error)).toContain('权限服务不在');
+    expect(toSource(out.nodes[0].error)).toContain('没有权限服务');
     expect(hub.delivered).toEqual([]);
   });
 

@@ -2553,7 +2553,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     productionApps.push(app);
     const svc = await singlePackage(app, ROOT, 'foo', { keywords: ['aalis-plugin'] });
     const result = await svc.uninstall('foo', { removeConfig });
-    expect(toSource(result)).toEqual({ ok: true, message: '插件 foo 已卸载。宿主未提供配置文档，未处理配置与密钥。' });
+    expect(toSource(result)).toEqual({ ok: true, message: '插件 foo 已卸载。没有配置文档服务，未处理配置与密钥。' });
   });
 
   it('PATH 里排前面的 stat 是 GNU 的（不认 BSD 的 -f）时，快照照常取到权限，装包照常进行', async () => {

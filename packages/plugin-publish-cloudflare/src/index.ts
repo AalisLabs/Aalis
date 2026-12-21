@@ -24,6 +24,7 @@ import {
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
+import { TextError, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 /** Bearer 令牌的写法（RFC 6750 第 2.1 节的 b64token）：夹了换行等字符的放进请求头时，fetch 的报错会带出原值 */
@@ -101,7 +102,12 @@ interface PageInfo {
 const filled = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /** Cloudflare 明确回了失败：应答是它的写法、success 为 false，不是网关回的（HTTP 502、504 这类） */
-class Refused extends Error {}
+class Refused extends TextError {}
+
+/** 发出就可能已生效的请求没成时怎么报：Cloudflare 明确回了失败的照它说的报，没收到明确结果的报 `key` 那一句 */
+const unconfirmed = (key: 'maybePublished' | 'maybeRemoved') => (err: unknown) => {
+  throw err instanceof Refused ? err : new TextError(t(key, { error: textOf(err) }), { cause: err });
+};
 
 /** 等 promise 落定；signal 先结束时随即按它的原因抛出，promise 照旧做完 */
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -139,7 +145,7 @@ function pagesSite(
    * 令牌与这次用的凭据），它明确回了失败的抛 Refused。正文不是 JSON 的当没有内容
    */
   async function call<T>(
-    step: string,
+    step: TextRef,
     url: string,
     credential: string,
     signal: AbortSignal | undefined,
@@ -163,12 +169,18 @@ function pagesSite(
       if (pageInfo) Object.assign(pageInfo, body.result_info);
       return body.result as T;
     }
-    const reasons = body?.errors?.map(e => [e.code, e.message].filter(Boolean).join(' ')).join('；');
-    const Failure = body?.success === false && response.status <= 500 ? Refused : Error;
+    const reasons = body?.errors?.map(e => [e.code, e.message].filter(Boolean).join(' ')).filter(Boolean);
+    const Failure = body?.success === false && response.status <= 500 ? Refused : TextError;
     throw new Failure(
-      `Cloudflare ${step}失败（HTTP ${response.status}）：${reasons || response.statusText}`
-        .replaceAll(cfg.apiToken, '<令牌>')
-        .replaceAll(credential, '<令牌>'),
+      t('callFailed', {
+        step,
+        status: response.status,
+        reason: textClauses(
+          (reasons?.length ? reasons : [response.statusText]).map(reason =>
+            reason.replaceAll(cfg.apiToken, '<令牌>').replaceAll(credential, '<令牌>'),
+          ),
+        ),
+      }),
     );
   }
 
@@ -183,7 +195,7 @@ function pagesSite(
     for (let page = 1; ; page++) {
       const info: PageInfo = {};
       const batch = await call<Deployment[]>(
-        '列部署',
+        t('stepList'),
         // 每页超过 25 条 Cloudflare 回 8000024
         `${project}/deployments?page=${page}&per_page=25`,
         cfg.apiToken,
@@ -191,7 +203,7 @@ function pagesSite(
         {},
         info,
       );
-      if (!Array.isArray(batch)) throw new Error('Cloudflare 部署列表认不出');
+      if (!Array.isArray(batch)) throw new TextError(t('badList'));
       const { total_pages: pages, total_count: total, per_page: perPage = 0 } = info;
       if (
         info.page !== page ||
@@ -201,29 +213,29 @@ function pagesSite(
         (pages !== undefined && !(Number.isSafeInteger(pages) && pages >= 0)) ||
         (total !== undefined && !(Number.isSafeInteger(total) && total >= 0))
       )
-        throw new Error('Cloudflare 部署分页信息缺失或不一致');
+        throw new TextError(t('badPageInfo'));
       if (page === 1) expected = total;
       for (const d of batch) {
         // id 会拼进删除部署的地址：只认字母、数字与连字符，.. 之类会被 URL 规整成项目本身的地址
         if (!d || typeof d.id !== 'string' || !/^[A-Za-z0-9-]+$/.test(d.id)) {
-          throw new Error('Cloudflare 部署列表里有一项认不出');
+          throw new TextError(t('badListItem'));
         }
         listed.set(d.id, d);
       }
       if (pages !== undefined ? page >= pages : batch.length < perPage) {
         if (expected !== undefined && listed.size !== expected) {
-          throw new Error('Cloudflare 部署分页结果不完整（翻页期间可能有部署被删），稍后再试');
+          throw new TextError(t('incompleteList'));
         }
         return [...listed.values()];
       }
-      if (batch.length === 0) throw new Error('Cloudflare 部署分页提前结束');
+      if (batch.length === 0) throw new TextError(t('listEndedEarly'));
     }
   }
 
   async function state(signal: AbortSignal) {
     const { subdomain, production_branch } =
-      (await call<Record<string, unknown> | null>('读项目', project, cfg.apiToken, signal)) ?? {};
-    if (!filled(subdomain) || !filled(production_branch)) throw new Error('Cloudflare 项目信息认不出');
+      (await call<Record<string, unknown> | null>(t('stepProject'), project, cfg.apiToken, signal)) ?? {};
+    if (!filled(subdomain) || !filled(production_branch)) throw new TextError(t('badProject'));
     /** 作品的网址：与作品同名的分支的别名。认别名与交出网址都用它 */
     const workUrl = (name: string) => `https://${name}.${subdomain}`;
     const all = await deployments(signal);
@@ -253,22 +265,24 @@ function pagesSite(
    */
   async function usable(name: string, signal: AbortSignal) {
     const { byName, unsafe, workUrl, production_branch } = await state(signal);
-    if (name === production_branch) throw new Error(`作品名 ${name} 与 Pages 项目的生产分支同名，换一个名字`);
-    if (unsafe.has(name)) throw new Error('作品分支存在其他别名，不能操作');
+    if (name === production_branch) throw new TextError(t('productionBranch', { name }));
+    if (unsafe.has(name)) throw new TextError(t('aliased'));
     const group = byName.get(name) ?? [];
     return { group, latest: group.find(successful), url: workUrl(name) };
   }
 
-  /** 动手前读到的那样此刻没变：在线的还是那次、没有进行中的部署、没被别的别名占着；变了就停下。交回此刻这件作品的部署 */
-  async function unchanged(name: string, latest: Deployment | undefined, action: string, signal: AbortSignal) {
+  /** 动手前读到的那样此刻没变：在线的还是那次、没有进行中的部署、没被别的别名占着；变了就停下、报 `changed`。交回此刻这件作品的部署 */
+  async function unchanged(name: string, latest: Deployment | undefined, changed: TextRef, signal: AbortSignal) {
     const now = await usable(name, signal);
-    if (now.group.some(pending) || now.latest?.id !== latest?.id) throw new Error(`${action}期间作品版本已变化`);
+    if (now.group.some(pending) || now.latest?.id !== latest?.id) throw new TextError(changed);
     return now.group;
   }
 
   async function remove(list: readonly Deployment[], signal: AbortSignal): Promise<void> {
     for (const d of list) {
-      await call('删除部署', `${project}/deployments/${d.id}?force=true`, cfg.apiToken, signal, { method: 'DELETE' });
+      await call(t('stepDelete'), `${project}/deployments/${d.id}?force=true`, cfg.apiToken, signal, {
+        method: 'DELETE',
+      });
     }
   }
 
@@ -297,7 +311,12 @@ function pagesSite(
   async function settled(deployment: Deployment, signal: AbortSignal): Promise<Deployment> {
     while (pending(deployment)) {
       await sleep(POLL_MS, undefined, { signal });
-      deployment = await call<Deployment>('查部署', `${project}/deployments/${deployment.id}`, cfg.apiToken, signal);
+      deployment = await call<Deployment>(
+        t('stepStatus'),
+        `${project}/deployments/${deployment.id}`,
+        cfg.apiToken,
+        signal,
+      );
     }
     return deployment;
   }
@@ -305,13 +324,18 @@ function pagesSite(
   /** 传文件，交回建部署用的清单：路径 → 资产键 */
   async function upload(files: readonly SiteFile[], signal: AbortSignal): Promise<string> {
     const { jwt } =
-      (await call<Record<string, unknown> | null>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal)) ?? {};
-    if (typeof jwt !== 'string' || !BEARER_TOKEN.test(jwt)) throw new Error('Cloudflare 上传凭据认不出');
+      (await call<Record<string, unknown> | null>(
+        t('stepCredential'),
+        `${project}/upload-token`,
+        cfg.apiToken,
+        signal,
+      )) ?? {};
+    if (typeof jwt !== 'string' || !BEARER_TOKEN.test(jwt)) throw new TextError(t('badCredential'));
     const keyed = files.map(file => ({
       file,
       key: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
     }));
-    await call('上传文件', `${cfg.apiBase}/pages/assets/upload`, jwt, signal, {
+    await call(t('stepUpload'), `${cfg.apiBase}/pages/assets/upload`, jwt, signal, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(
@@ -336,19 +360,13 @@ function pagesSite(
     const form = new FormData();
     form.set('manifest', manifest);
     form.set('branch', name);
-    const request = call<Deployment | null>('建部署', `${project}/deployments`, cfg.apiToken, undefined, {
+    const request = call<Deployment | null>(t('stepCreate'), `${project}/deployments`, cfg.apiToken, undefined, {
       method: 'POST',
       body: form,
     });
     creating = Promise.allSettled([creating, request]).then(() => {});
-    const created = await request.catch(err => {
-      if (err instanceof Refused) throw err;
-      throw new Error(
-        `没收到 Cloudflare 的应答（${err instanceof Error ? err.message : String(err)}），这件作品可能已经上线：先看作品列表再决定要不要重发`,
-        { cause: err },
-      );
-    });
-    if (!filled(created?.id)) throw new Error('Cloudflare 新建的部署认不出');
+    const created = await request.catch(unconfirmed('maybePublished'));
+    if (!filled(created?.id)) throw new TextError(t('badDeployment'));
     const limit = AbortSignal.timeout(DEPLOY_TIMEOUT_MS);
     let deployment: Deployment;
     try {
@@ -361,8 +379,8 @@ function pagesSite(
       return { id: created.id, live: false };
     }
     if (successful(deployment)) return { id: created.id, live: true };
-    const { name: stage, status } = deployment.latest_stage ?? {};
-    throw new Error(`部署没成功：停在 ${stage} 阶段（${status}）`);
+    const { name: stage = '?', status = '?' } = deployment.latest_stage ?? {};
+    throw new TextError(t('deployFailed', { stage, status }));
   }
 
   return {
@@ -395,10 +413,10 @@ function pagesSite(
         const op = signalOf(signal);
         return serialized(name, op, async () => {
           const { group, latest, url } = await usable(name, op);
-          if (group.some(pending)) throw new Error('作品部署进行中，暂不能发布');
-          if ((latest?.id ?? null) !== expectedVersion) throw new Error('作品版本已变化或已存在');
+          if (group.some(pending)) throw new TextError(t('deployingNoPublish'));
+          if ((latest?.id ?? null) !== expectedVersion) throw new TextError(t('changedOrExists'));
           const manifest = await upload(files, op);
-          const older = await unchanged(name, latest, '上传', op);
+          const older = await unchanged(name, latest, t('changedWhileUploading'), op);
           const { id, live } = await deploy(name, manifest, op);
           // 新部署成功之后删掉更早的：旧部署各有自己的网址，不删旧内容照样能打开。删不完不算发布失败，下次更新或下线接着删
           if (live) {
@@ -413,8 +431,8 @@ function pagesSite(
         const op = signalOf(signal);
         return serialized(name, op, async () => {
           const { group, latest } = await usable(name, op);
-          if (group.some(pending)) throw new Error('作品部署进行中，暂不能下线');
-          if (latest && latest.id !== expectedVersion) throw new Error('作品版本已变化');
+          if (group.some(pending)) throw new TextError(t('deployingNoRemove'));
+          if (latest && latest.id !== expectedVersion) throw new TextError(t('changed'));
           // 按这一遍列出的删，在线的那次最后删：删到一半失败时作品仍按原版本在线，再下线一次接着删
           await remove(
             group.filter(d => d !== latest),
@@ -422,8 +440,10 @@ function pagesSite(
           );
           if (!latest) return;
           // 删在线的那次之前再核一次：期间别处发了新版本就停下，在线的不删
-          await unchanged(name, latest, '下线', op);
-          await remove([latest], op);
+          await unchanged(name, latest, t('changedWhileRemoving'), op);
+          // 停在这之前的没下线；删除发出去之后，没收到明确结果的可能已经下线
+          op.throwIfAborted();
+          await remove([latest], op).catch(unconfirmed('maybeRemoved'));
         });
       },
     },

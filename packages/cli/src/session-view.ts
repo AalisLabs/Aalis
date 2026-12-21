@@ -27,7 +27,7 @@ const inTimeline = (item: Localized<SessionItem>): item is TimelineItem =>
 
 /** 推来的审批 */
 export type Approval = Localized<SessionNotificationParams<'approval/requested'>['approval']>;
-type Settled = Localized<SessionNotificationParams<'approval/settled'>>;
+export type Settled = Localized<SessionNotificationParams<'approval/settled'>>;
 
 /** 客户端名写包名，版本写它实现的协议版本 */
 const CLIENT = { name: '@aalis/cli', version: SESSION_PROTOCOL_VERSION };

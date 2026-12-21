@@ -1,5 +1,4 @@
-import { clipForCard, paramsForCard, sanitizeForCard } from '@aalis/api-approval';
-import type { TextRef } from '@aalis/schema-i18n';
+import { clipForCard, paramsForCard, SETTLEMENT_REASONS, sanitizeForCard } from '@aalis/api-approval';
 import { FilePen, LoaderCircle, SquareTerminal, Wrench } from 'lucide-react';
 import { failureText, TaskFoot, taskTone, useTaskStatusText } from '../background/Background';
 import { useBackground } from '../background/tasks';
@@ -31,17 +30,6 @@ type Settlement = NonNullable<ToolCallItem['settlement']>;
 /** 一行里命令最多显示这么多个字，完整的在细节里 */
 const SUMMARY_LIMIT = 60;
 
-const SETTLED_BY: Record<Exclude<Settlement['source'], 'answer'>, TextRef> = {
-  unqualified: t('settledByUnqualified'),
-  absent: t('settledByAbsent'),
-  subtask: t('settledInSubtask'),
-  timeout: t('settledByTimeout'),
-  'next-message': t('settledByNextMessage'),
-  'settings-changed': t('settledBySettingsChanged'),
-  'turn-ended': t('settledByTurnEnded'),
-  shutdown: t('settledByShutdown'),
-};
-
 /** 结算写成一句：结果、原因与时间；按「这一轮都批」批准的写明；不是 owner 批的、拒的写出是谁 */
 function settlementText({ state, source, at, by, forTurn }: Settlement): string {
   const time = clockTime(at);
@@ -51,7 +39,7 @@ function settlementText({ state, source, at, by, forTurn }: Settlement): string 
     if (!by || by.owner) return tr(approved ? 'settledApproved' : 'settledDenied', { time, turn });
     return tr(approved ? 'settledApprovedBy' : 'settledDeniedBy', { who: speakerName(by), time, turn });
   }
-  const reason = SETTLED_BY[source];
+  const reason = SETTLEMENT_REASONS[source];
   return state === 'cancelled' ? tr('settledCancelled', { reason, time }) : tr('settledAsDenied', { reason, time });
 }
 

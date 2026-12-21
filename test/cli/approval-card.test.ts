@@ -372,7 +372,7 @@ describe('模态应答', () => {
     expect(s.frame()).toContain('❯ 这一轮都批');
     await s.key('return');
     expect(r.outcome).toMatchObject({ approved: true });
-    expect(s.frame()).toContain('审批 exec：已批准（这一轮都批）');
+    expect(s.frame()).toContain('审批 exec：已批准，这一轮都批');
     const again = s.request({ turnId: 'turn-a', args: { command: 'pwd' } });
     await settle();
     expect(again.outcome).toMatchObject({ approved: true });
@@ -430,7 +430,7 @@ describe('模态应答', () => {
     expect(s.pending()).toHaveLength(1);
   });
 
-  it('卡片在别处结算（回合中止）：卡片关掉，聊天区留一行', async () => {
+  it('卡片在别处结算（回合中止）：卡片关掉，聊天区留一行，写明原因', async () => {
     const s = await setup();
     await s.type('a');
     const turn = new AbortController();
@@ -441,6 +441,6 @@ describe('模态应答', () => {
     await r.promise;
     await settle();
     expect(s.frame()).not.toContain('需要批准');
-    expect(s.frame()).toContain('审批 exec：已撤销');
+    expect(s.frame()).toContain('审批 exec：已撤销，回合已结束');
   });
 });

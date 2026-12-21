@@ -30,7 +30,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 上手与故障的端到端：没有能对话的模型时首页的「开始使用」（待配置的模型插件与市场里可装的提供者，填好 key 后消失、能对话）；
 // 「需要处理」里缺服务沿依赖链追到根（失败、没有提供者、成环），只在等别的插件启动的不计数；根已停用时在详情的依赖块里
-// 一键启用；记忆后端坏了时「会话服务未启用」写链、去根插件；市场按服务搜。测试插件与假模型、假检索源，不连真实服务。
+// 一键启用；记忆后端坏了时「没有会话服务」写链、去根插件；市场按服务搜。测试插件与假模型、假检索源，不连真实服务。
 // 桌面与手机两种宽度各走一遍
 // ════════════════════════════════════════════════════════════
 
@@ -301,12 +301,12 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('记忆后端坏了：「会话服务未启用」写提供会话协议的插件的链与根，按钮去根插件', async () => {
+  it('记忆后端坏了：「没有会话服务」写提供会话协议的插件的链与根，按钮去根插件', async () => {
     const stack = await start([]);
     await replaceMemory(stack.app);
     const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups);
     const absent = phone ? 'nav[aria-label="会话"]' : 'main';
-    await page.waitForSelector(`${absent} ${text('会话服务未启用')}`);
+    await page.waitForSelector(`${absent} ${text('没有会话服务')}`);
     const description = await page.$eval(`${absent} .empty-state-description`, node => node.textContent ?? '');
     expect(description).toContain('→ 坏的记忆，失败：打不开数据库');
     await page.locator(`${absent} ${aria('去处理 坏的记忆', 'link')}`).click();

@@ -135,6 +135,18 @@ export type ApprovalSource =
   | 'turn-ended'
   | 'shutdown';
 
+/** `answer` 之外的结算来源给人看的原因：审批面写「已按拒绝，<原因>」「已撤销，<原因>」时共用这一份 */
+export const SETTLEMENT_REASONS: Readonly<Record<Exclude<ApprovalSource, 'answer'>, TextRef>> = {
+  unqualified: t('settledUnqualified'),
+  absent: t('settledAbsent'),
+  subtask: t('settledSubtask'),
+  timeout: t('settledTimeout'),
+  'next-message': t('settledNextMessage'),
+  'settings-changed': t('settledSettingsChanged'),
+  'turn-ended': t('settledTurnEnded'),
+  shutdown: t('settledShutdown'),
+};
+
 /** 一个审批怎样结算的：结局、从哪里来、结算的时刻（毫秒时间戳），有人应答的带上应答人 */
 export interface ApprovalSettlement {
   state: SettledState;

@@ -159,7 +159,7 @@ export async function seedRooms(
 
 /**
  * 在房间里发指令、拿回执：执行守卫一律放行（/clear 要确认，没有权限插件的守卫时拒绝执行），等 /clear 挂上（指令经归属表挂上，
- * 比激活晚一拍，先发的会落到「Agent 服务不可用」），收这个平台的出站。返回的函数发一条指令，等到它的回执交出
+ * 比激活晚一拍，先发的会落到「没有 agent 服务」），收这个平台的出站。返回的函数发一条指令，等到它的回执交出
  */
 export async function roomCommands(
   app: App,

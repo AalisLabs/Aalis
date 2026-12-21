@@ -9,6 +9,7 @@
 - `approval:created`、`approval:settled`：审批推给审批面、结算时发出的事件。
 - `sanitizeForCard(text)`：审批卡显示事实之前的清洗，各审批面共用；`clipForCard(text, limit)` 清洗并截断，交出开头、结尾与中间省略的字数，「省略 N 字」由审批面按读者语言写。
 - `paramsForCard(params)`：参数在卡上的写法，一项一行「名字: 值」，交出原文，显示前照旧经 `sanitizeForCard` 或 `clipForCard`；各审批面共用。
+- `SETTLEMENT_REASONS`：`answer` 之外的各结算来源给人看的原因（文字对象），WebUI 的工具卡与终端写「已按拒绝，<原因>」「已撤销，<原因>」时共用。
 - `answerWordOf(text)`：打字回的应答词（「同意」「这一轮都同意」，英文 approve、approve turn），让人打字应答的审批面共用。
 - 应答被拒（`ApprovalResponse` 的 `ok: false`）时 `message` 是给应答人看的原因，可以是文字对象（`@aalis/schema-i18n`），审批面按读者语言渲染。
 

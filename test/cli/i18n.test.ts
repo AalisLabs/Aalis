@@ -131,7 +131,7 @@ const EN = {
   welcome: 'Welcome to Aalis. Press Ctrl+G to see the shortcuts.',
   heading: 'Approval needed exec, session session-a',
   keys: '←/→ choose  Enter confirm  Ctrl+Y approve  Ctrl+N deny',
-  settled: 'Approval for exec: approved',
+  settled: 'Approval for exec: Approved',
   help: 'Switching views',
 };
 

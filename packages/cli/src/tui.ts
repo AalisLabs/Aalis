@@ -7,20 +7,30 @@
 
 import * as readline from 'node:readline';
 import { clipForCard, sanitizeForCard } from '@aalis/api-approval';
-import type { SessionNotificationParams } from '@aalis/api-session-protocol';
 import { type Localized, type TextRef, textOf } from '@aalis/schema-i18n';
 import chalk from 'chalk';
 import cliTruncate from 'cli-truncate';
 import stringWidth from 'string-width';
 import { ChatLog } from './chat-log.js';
 import { type LocalCommand, parseLocal, sessionRow } from './commands.js';
-import { type Entry, groupSummary, languageOf, type Row, sanitizeInline, type ToolCallItem, toolLine } from './fold.js';
+import {
+  type Entry,
+  groupSummary,
+  languageOf,
+  nameOf,
+  type Row,
+  sanitizeInline,
+  settlementText,
+  type ToolCallItem,
+  toolLine,
+} from './fold.js';
 import {
   type Approval,
   ConnectionLost,
   ResultUnknown,
   type SessionView,
   type SessionViewSink,
+  type Settled,
   type TimelineItem,
 } from './session-view.js';
 import { t } from './texts.js';
@@ -64,14 +74,6 @@ type SystemRow = [string, TextRef] | ReturnType<typeof sessionRow>;
 const PROMPT = 'You';
 
 type Decision = Approval['options'][number];
-
-/** 卡片结算后在聊天区留的话 */
-const SETTLED_LINES = {
-  approved: 'settledApproved',
-  denied: 'settledDenied',
-  expired: 'settledExpired',
-  cancelled: 'settledCancelled',
-} as const satisfies Record<SessionNotificationParams<'approval/settled'>['state'], string>;
 
 export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private view: View = 'chat';
@@ -182,12 +184,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.refresh();
   }
 
-  settled({
-    approvalId,
-    state,
-    forTurn,
-  }: Pick<SessionNotificationParams<'approval/settled'>, 'approvalId' | 'state' | 'forTurn'>): void {
-    this.closeCard(approvalId, tool => t(SETTLED_LINES[state], { tool, turn: forTurn ? 'yes' : 'no' }));
+  settled(settlement: Settled): void {
+    this.closeCard(settlement.approvalId, tool => t('approvalSettled', { tool, outcome: settlementText(settlement) }));
   }
 
   lost(sessionId: string, error: Error): void {
@@ -744,7 +742,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
           ? this.block(assistant, [chalk.gray(this.deps.localize(t('generating')))])
           : this.message(assistant, item, width);
       case 'user-message':
-        return this.message(chalk.cyan(`❯ ${sanitizeInline(speakerName(item.speaker))}`), item, width);
+        return this.message(chalk.cyan(`❯ ${item.speaker.owner ? PROMPT : nameOf(item.speaker)}`), item, width);
       case 'notice':
         return item.step === undefined ? this.message(chalk.yellow('◆ System'), item, width) : [];
       case 'tool-call':
@@ -950,10 +948,6 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
  * 'exit'，复原终端随之做
  */
 const exitOnSigterm = (): void => process.exit(143);
-
-/** 说话人的署名：owner 写提示符，别人写昵称，没有昵称时写 id 或平台 */
-const speakerName = (speaker: Extract<Entry, { kind: 'user-message' }>['speaker']): string =>
-  speaker.owner ? PROMPT : (speaker.nickname ?? speaker.userId ?? speaker.platform);
 
 // ===== 帮助页 =====
 

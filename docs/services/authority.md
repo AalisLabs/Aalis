@@ -169,7 +169,7 @@ commands.use.command('level <target:string> <level:number>', '设等级', { poli
 业务句柄 `authority.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。可选依赖先看 `present`：
 
 ```ts
-if (!authority.present) throw new Error('Authority 服务不可用'); // 可选依赖：缺失要兜底
+if (!authority.present) throw new Error('没有权限服务'); // 可选依赖：缺失要兜底
 const auth = authority.use;
 if (!auth.meetsLevel(people, 'owner')) throw new Error('只有 owner 能用'); // people：这一轮的人
 const denied = auth.authorize(people, { capability: 'tool:memory_recall', level: 1 }); // 判这一轮的人能不能用这一项

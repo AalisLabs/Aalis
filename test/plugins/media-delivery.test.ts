@@ -522,7 +522,7 @@ describe('update_image_description：只改调用所在会话', () => {
     expect(updates).toEqual([['s', '[图片 | ref:attachments:/s/a.png]', '[图片: 一只猫 | ref:attachments:/s/a.png]']]);
   });
 
-  it('记忆服务不在时报记忆服务不可用', async () => {
+  it('记忆服务不在时报没有记忆服务', async () => {
     const handlers: Record<string, (args: Record<string, unknown>, ctx: { sessionId: string }) => Promise<string>> = {};
     registerMediaTools(
       {
@@ -545,6 +545,6 @@ describe('update_image_description：只改调用所在会话', () => {
       { ref: 'attachments:/s/a.png', description: '一只猫' },
       { sessionId: 's' },
     );
-    expect(JSON.parse(result)).toEqual({ error: '记忆服务不可用' });
+    expect(JSON.parse(result)).toEqual({ error: '没有记忆服务' });
   });
 });

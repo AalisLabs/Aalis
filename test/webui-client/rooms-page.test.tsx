@@ -203,6 +203,27 @@ describe('房间表', () => {
     await vi.waitFor(() => expect(batches.at(-1)).toEqual({ op: 'delete', ids: ['g1'] }));
   });
 
+  it('批量归档、批量删除有没成的：写没成的条数与第一个原因', async () => {
+    app = await renderApp('/rooms?instance=im-a&type=group', {
+      'sessions/list': serveRooms,
+      'session/batch': () => ({
+        failed: [
+          { sessionId: 'g1', message: '存储写入失败' },
+          { sessionId: 'g2', message: '会话不存在' },
+        ],
+      }),
+    });
+    await vi.waitFor(() => expect(names()).toHaveLength(3));
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选筛选结果' }));
+    fireEvent.click(screen.getByRole('button', { name: '归档' }));
+    expect(await screen.findByText('有 2 个会话没能归档：存储写入失败')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选筛选结果' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '删除' }));
+    expect(await screen.findByText('有 2 个会话没能删除：存储写入失败')).toBeTruthy();
+  });
+
   it('「场所设置」在页内打开这一行窗口的设置：按层读写这个场所，行与会话默认同一套', async () => {
     const place = { scope: 'place', key: 'onebot:group:g1' } as const;
     const rows = [

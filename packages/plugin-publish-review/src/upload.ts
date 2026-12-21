@@ -8,7 +8,7 @@ import {
   type WorksSite,
 } from '@aalis/api-publish';
 import type { BoundWebui } from '@aalis/api-webui';
-import type { TextRef } from '@aalis/schema-i18n';
+import { TextError, type TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 import { checkedSite, type Entries, managedSite, type Preferred } from './webui.js';
 
@@ -44,10 +44,10 @@ function decode(base64: string): Buffer {
     base64.length > Math.ceil(CHUNK / 3) * 4 + 4 ||
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)
   ) {
-    throw new Error('文件分片不是有效的 base64，或超过 512 KB');
+    throw new TextError(t('badChunk'));
   }
   const bytes = Buffer.from(base64, 'base64');
-  if (bytes.length === 0 || bytes.length > CHUNK) throw new Error('文件分片大小无效');
+  if (bytes.length === 0 || bytes.length > CHUNK) throw new TextError(t('badChunkSize'));
   return bytes;
 }
 
@@ -70,13 +70,13 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
   const own = (id: string, owner: UserIdentity) => {
     reap();
     const batch = batches.get(id);
-    if (!batch || batch.owner !== ownerKey(owner)) throw new Error('上传已过期或不属于当前用户，请重新选择目录');
-    if (!batch.timer) throw new Error('上传正在完成');
+    if (!batch || batch.owner !== ownerKey(owner)) throw new TextError(t('uploadGone'));
+    if (!batch.timer) throw new TextError(t('uploadFinishing'));
     return batch;
   };
   const checkPath = (path: string, site?: WorksSite) => {
     const problem = sitePathProblem(path, site);
-    if (problem) throw new Error(`${path}：${problem}`);
+    if (problem) throw new TextError(t('pathProblem', { path, problem }));
   };
   const writable = (input: { uploadId: string; path: string }, owner: UserIdentity) => {
     const batch = own(input.uploadId, owner);
@@ -84,7 +84,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
     return batch;
   };
   const destination = (id: string, identity: string) =>
-    checkedSite(entries, id, identity, '目的地已改变，请重新开始上传');
+    checkedSite(entries, id, identity, () => new TextError(t('destinationReplaced')));
   webui.definePage({
     key: 'works-upload',
     title: t('uploadTitle'),
@@ -97,7 +97,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         input: { destination: destinationField, name: nameField },
         async data({ input }) {
           const target = managedSite(entries, input.destination);
-          if (!target) throw new Error('目的地不可用');
+          if (!target) throw new TextError(t('destinationUnavailable'));
           return { identity: target.management.identity, work: await target.management.get(input.name) };
         },
       },
@@ -108,14 +108,14 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         effect: 'write',
         input: { name: nameField, destination: destinationField, identity: identityField, version: versionField },
         async handler({ input, ctx }) {
-          if (!WORK_NAME.test(input.name)) throw new Error('作品名不合写法');
+          if (!WORK_NAME.test(input.name)) throw new TextError(t('badWorkName'));
           const { management } = destination(input.destination, input.identity);
           const current = await management.get(input.name);
           const expectedVersion = input.version || null;
-          if ((current?.version ?? null) !== expectedVersion) throw new Error('作品版本已变化，请刷新后重试');
-          if (closed) throw new Error('上传已关闭');
+          if ((current?.version ?? null) !== expectedVersion) throw new TextError(t('versionChangedReload'));
+          if (closed) throw new TextError(t('uploadClosed'));
           reap();
-          if (batches.size >= MAX_BATCHES) throw new Error('待发布上传过多，请稍后重试');
+          if (batches.size >= MAX_BATCHES) throw new TextError(t('tooManyUploads'));
           const id = crypto.randomUUID();
           batches.set(id, {
             owner: ownerKey(ctx.caller),
@@ -143,10 +143,11 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         handler({ input, ctx }) {
           const batch = writable(input, ctx.caller);
           const file = batch.files.get(input.path);
-          if ((file?.size ?? 0) !== input.offset) throw new Error('分片位置不连续，请重新上传');
-          if (!file && batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');
+          if ((file?.size ?? 0) !== input.offset) throw new TextError(t('badOffset'));
+          if (!file && batch.files.size >= LIMITS.files) throw new TextError(t('tooManyFiles', { max: LIMITS.files }));
           const bytes = decode(input.data);
-          if (batch.total + bytes.length > LIMITS.bytes) throw new Error('文件总量超过上限');
+          if (batch.total + bytes.length > LIMITS.bytes)
+            throw new TextError(t('tooLarge', { max: LIMITS.bytes / 1024 / 1024 }));
           if (file) {
             file.chunks.push(bytes);
             file.size += bytes.length;
@@ -161,8 +162,8 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         input: { uploadId: uploadIdField, path: pathField },
         handler({ input, ctx }) {
           const batch = writable(input, ctx.caller);
-          if (batch.files.has(input.path)) throw new Error('文件已上传，请重新开始');
-          if (batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');
+          if (batch.files.has(input.path)) throw new TextError(t('fileRepeated'));
+          if (batch.files.size >= LIMITS.files) throw new TextError(t('tooManyFiles', { max: LIMITS.files }));
           batch.files.set(input.path, { chunks: [], size: 0 });
           extend(batch);
         },
@@ -195,15 +196,15 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             batch.name !== input.name ||
             batch.expectedVersion !== (input.version || null)
           )
-            throw new Error('确认内容与上传目标不一致');
+            throw new TextError(t('confirmMismatch'));
           clearTimeout(batch.timer);
           delete batch.timer;
           try {
             const current = await destination(batch.destination, batch.identity).management.get(batch.name);
-            if (!batches.has(input.uploadId)) throw new Error('上传已过期');
+            if (!batches.has(input.uploadId)) throw new TextError(t('uploadExpired'));
             const { site, management } = destination(batch.destination, batch.identity);
-            if ((current?.version ?? null) !== batch.expectedVersion) throw new Error('作品版本已变化，请重新上传');
-            if (!batch.files.has('index.html')) throw new Error('根目录缺少 index.html');
+            if ((current?.version ?? null) !== batch.expectedVersion) throw new TextError(t('versionChangedReupload'));
+            if (!batch.files.has('index.html')) throw new TextError(t('missingIndex'));
             const files: SiteFile[] = [...batch.files].map(([path, { chunks, size }]) => {
               checkPath(path, site);
               return { path, bytes: Buffer.concat(chunks, size) };

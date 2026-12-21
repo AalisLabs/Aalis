@@ -27,7 +27,7 @@ export default definePlugin({
     // 在处理指令或请求时调用，不要在 apply 里直接装包（每次激活都会装一次并触发重扫）；服务缺席时 present 为 false。
     // 结果的 message 可以是文字对象：作为回复交给出口按读者语言渲染，写日志的取 toSource
     async function install(npmPkg: string): Promise<string | TextRef> {
-      if (!packageManager.present) return '包管理服务不可用';
+      if (!packageManager.present) return '没有包管理服务';
       return (await packageManager.use.install(npmPkg)).message;
     }
     // 把 install 挂到指令或路由的处理函数上

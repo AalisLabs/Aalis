@@ -9,6 +9,7 @@ import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log
 import { type FakePages, startFakePages } from '../fixtures/fake-pages.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { type Harness, startHarness } from '../fixtures/works-harness.js';
+import { refused } from '../helpers/refused.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -195,8 +196,8 @@ describe('Cloudflare Pages 发布', () => {
     expect(await m.publish('first', files, null)).toMatchObject({ url: 'https://first.works.pages.dev' });
     const first = (await m.get('first'))?.version;
     if (!first) throw new Error('缺少首次版本');
-    await expect(m.publish('first', files, null)).rejects.toThrow(/版本|已存在/);
-    await expect(m.publish('first', files, 'wrong')).rejects.toThrow(/版本/);
+    await refused(() => m.publish('first', files, null), /版本|已存在/);
+    await refused(() => m.publish('first', files, 'wrong'), /版本/);
     await m.publish('first', [{ path: 'index.html', bytes: text('two') }], first);
     const second = (await m.get('first'))?.version;
     if (!second) throw new Error('缺少更新版本');
@@ -204,12 +205,12 @@ describe('Cloudflare Pages 发布', () => {
     const third = (await m.get('first'))?.version;
     if (!third) throw new Error('缺少再次更新的版本');
     h.fake.nextOutcome = 'failure';
-    await expect(m.publish('first', files, third)).rejects.toThrow(/部署没成功/);
+    await refused(() => m.publish('first', files, third), /部署没成功/);
     expect(branch('first')).toHaveLength(2);
     expect(branch('first')[0]).toBe(third);
     await m.publish('other', files, null);
     const deletes = h.fake.requests.filter(r => r.method === 'DELETE').length;
-    await expect(m.unpublish('first', second)).rejects.toThrow(/版本/);
+    await refused(() => m.unpublish('first', second), /版本/);
     expect(h.fake.requests.filter(r => r.method === 'DELETE')).toHaveLength(deletes);
     await expect(m.unpublish('first', third)).resolves.toBeUndefined();
     expect(await m.get('first')).toBeUndefined();
@@ -223,7 +224,7 @@ describe('Cloudflare Pages 发布', () => {
     const m = h.site.management;
     const d = h.fake.addDeployment('safe');
     d.aliases = ['https://other.works.pages.dev'];
-    await expect(m.unpublish('safe', d.id)).rejects.toThrow(/别名/);
+    await refused(() => m.unpublish('safe', d.id), /别名/);
     expect(h.fake.deployments).toContain(d);
   });
 
@@ -232,7 +233,7 @@ describe('Cloudflare Pages 发布', () => {
     const old = h.fake.addDeployment('retry').id;
     const version = h.fake.addDeployment('retry').id;
     h.fake.fail(`/deployments/${old}?force=true`, 500, 'temporary');
-    await expect(m.unpublish('retry', version)).rejects.toThrow(/删除部署.*temporary/);
+    await refused(() => m.unpublish('retry', version), /删除部署.*temporary/);
     expect(await m.get('retry')).toEqual(expect.objectContaining({ version }));
     expect(branch('retry')).toHaveLength(2);
     await expect(m.unpublish('retry', version)).resolves.toBeUndefined();
@@ -251,7 +252,7 @@ describe('Cloudflare Pages 发布', () => {
     old.polls = 2;
     h.fake.queuedPolls = 2;
     expect((await m.get('pending'))?.version).toBe(old.id);
-    await expect(m.unpublish('pending', old.id)).rejects.toThrow(/进行中/);
+    await refused(() => m.unpublish('pending', old.id), /进行中/);
   });
 
   it('删的过程中别处发了新版本：删在线的那次之前停下报冲突，在线的版本不删', async () => {
@@ -261,7 +262,7 @@ describe('Cloudflare Pages 发布', () => {
     h.fake.onDelete = () => {
       h.fake.addDeployment('race');
     };
-    await expect(m.unpublish('race', version)).rejects.toThrow(/版本/);
+    await refused(() => m.unpublish('race', version), '下线期间作品版本已变化');
     expect(h.fake.deployments.some(d => d.id === old)).toBe(false);
     expect(h.fake.deployments.some(d => d.id === version)).toBe(true);
     expect(branch('race')).toHaveLength(2);
@@ -273,9 +274,9 @@ describe('Cloudflare Pages 发布', () => {
     h.fake.addDeployment('second');
     h.fake.pageSize = 1;
     h.fake.listLimit = 0;
-    await expect(m.list()).rejects.toThrow(/分页/);
-    await expect(m.publish('new', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(/分页/);
-    await expect(m.unpublish('first', first.id)).rejects.toThrow(/分页/);
+    await refused(() => m.list(), /分页/);
+    await refused(() => m.publish('new', [{ path: 'index.html', bytes: text('x') }], null), /分页/);
+    await refused(() => m.unpublish('first', first.id), /分页/);
     expect(h.fake.requests.filter(r => r.method === 'POST' || r.method === 'DELETE')).toEqual([]);
   });
 
@@ -284,7 +285,7 @@ describe('Cloudflare Pages 发布', () => {
     h.fake.addDeployment('first');
     h.fake.addDeployment('second');
     h.fake.listLimit = 1;
-    await expect(m.list()).rejects.toThrow(/不完整/);
+    await refused(() => m.list(), /不完整/);
   });
 
   it('列部署的应答认不出（不是数组、有一项没有 id、分页信息缺失或对不上、没给总数时还没翻完就给空页）：报错，不当作没有作品', async () => {
@@ -315,7 +316,7 @@ describe('Cloudflare Pages 发布', () => {
       ];
       for (const [message, p] of cases) {
         patch = p;
-        await expect(management.list()).rejects.toThrow(message);
+        await refused(() => management.list(), message);
       }
     } finally {
       await app.stop();
@@ -357,7 +358,7 @@ describe('Cloudflare Pages 发布', () => {
         const name = p.path === '/projects/works' ? 'main' : `w${i}`;
         const version = name === 'main' ? null : h.fake.addDeployment(name).id;
         patch = p;
-        await expect(management.publish(name, FILES, version)).rejects.toThrow(message);
+        await refused(() => management.publish(name, FILES, version), message);
         patch = undefined;
         const last = h.fake.requests.findLastIndex(r => r.method === p.method && r.path.endsWith(p.path));
         expect(h.fake.requests.slice(last + 1)).toEqual([]);
@@ -382,7 +383,7 @@ describe('Cloudflare Pages 发布', () => {
       h.fake.addDeployment('kept');
       const latest = h.fake.addDeployment('kept');
       expect(await management.get('kept')).toMatchObject({ version: latest.id });
-      await expect(management.publish('kept', FILES, null)).rejects.toThrow(/版本|已存在/);
+      await refused(() => management.publish('kept', FILES, null), /版本|已存在/);
     } finally {
       await app.stop();
     }
@@ -405,8 +406,8 @@ describe('Cloudflare Pages 发布', () => {
       ] as const) {
         drop = field;
         expect(await management.get('kept')).toBeUndefined();
-        await expect(management.publish('kept', FILES, null)).rejects.toThrow(message);
-        await expect(management.unpublish('kept', id)).rejects.toThrow(message);
+        await refused(() => management.publish('kept', FILES, null), message);
+        await refused(() => management.unpublish('kept', id), message);
       }
       expect(creates()).toEqual([]);
       expect(h.fake.requests.filter(r => r.method === 'DELETE')).toEqual([]);
@@ -436,8 +437,8 @@ describe('Cloudflare Pages 发布', () => {
     const m = h.site.management;
     const d = h.fake.addDeployment('other');
     d.aliases = ['https://target.works.pages.dev'];
-    await expect(h.site.urlOf('target')).rejects.toThrow(/别名/);
-    await expect(m.publish('target', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(/别名/);
+    await refused(() => h.site.urlOf('target'), /别名/);
+    await refused(() => m.publish('target', [{ path: 'index.html', bytes: text('x') }], null), /别名/);
   });
 
   it('被别的别名占着的名字不进作品表：自定义域名指着这个分支最新的部署、别的分支拿走了它的分支别名，都不列、get 当作没有', async () => {
@@ -452,8 +453,8 @@ describe('Cloudflare Pages 发布', () => {
     expect((await m.list()).map(w => w.name)).toEqual(['plain']);
     expect(await m.get('foo')).toBeUndefined();
     expect(await m.get('foo-bar')).toBeUndefined();
-    await expect(h.site.urlOf('foo')).rejects.toThrow(/别名/);
-    await expect(h.site.urlOf('foo-bar')).rejects.toThrow(/别名/);
+    await refused(() => h.site.urlOf('foo'), /别名/);
+    await refused(() => h.site.urlOf('foo-bar'), /别名/);
   });
 
   it('更新成功后删掉这件作品更早的部署（含部署失败的），不碰别的作品；删到一半失败照样交回入口，下次更新接着删', async () => {
@@ -570,7 +571,7 @@ describe('Cloudflare Pages 发布', () => {
     h.fake.onUpload = () => {
       h.fake.addDeployment('external');
     };
-    await expect(m.publish('external', files, null)).rejects.toThrow(/版本.*变化/);
+    await refused(() => m.publish('external', files, null), '上传期间作品版本已变化');
     expect(branch('external')).toHaveLength(1);
   });
 
@@ -580,7 +581,7 @@ describe('Cloudflare Pages 发布', () => {
       h.fake.addDeployment('busy');
       h.fake.queuedPolls = 1;
     };
-    await expect(m.publish('busy', FILES, null)).rejects.toThrow(/版本.*变化/);
+    await refused(() => m.publish('busy', FILES, null), '上传期间作品版本已变化');
     expect(creates()).toEqual([]);
   });
 
@@ -776,9 +777,7 @@ describe('Cloudflare Pages 发布', () => {
       ];
       for (const [i, [respond, reason]] of cases.entries()) {
         answer = respond;
-        const message = await management.publish(`w${i}`, FILES, null).catch((err: Error) => err.message);
-        expect(message).toMatch(unclear);
-        expect(message).toMatch(reason);
+        expect(await refused(() => management.publish(`w${i}`, FILES, null), unclear)).toMatch(reason);
         expect(branch(`w${i}`)).toHaveLength(1);
       }
       for (const status of [400, 500]) {
@@ -786,6 +785,88 @@ describe('Cloudflare Pages 发布', () => {
         const message = await management.publish(`x${status}`, FILES, null).catch((err: Error) => err.message);
         expect(message).toBe(`Cloudflare 建部署失败（HTTP ${status}）：8000000 refused`);
       }
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('下线删在线那次的请求没收到明确结果（连接断了、超时、被停、网关回 502）：报没收到应答、作品可能已经下线；Cloudflare 明确回了失败的照报失败', async () => {
+    let answer: (init?: RequestInit) => Response | Promise<Response> = () => Response.error();
+    const { app, management } = await startSite((url, init) =>
+      init?.method === 'DELETE' ? Promise.resolve(init).then(answer) : fetch(url, init),
+    );
+    const caller = new AbortController();
+    const until = (signal: AbortSignal, init?: RequestInit) =>
+      new Promise<Response>((_, reject) =>
+        AbortSignal.any([signal, init?.signal ?? signal]).addEventListener('abort', () => reject(signal.reason)),
+      );
+    try {
+      const version = h.fake.addDeployment('live').id;
+      const cases: Array<[typeof answer, RegExp]> = [
+        [() => Promise.reject(new TypeError('fetch failed')), /（fetch failed）/],
+        [init => until(AbortSignal.timeout(50), init), /（The operation was aborted due to timeout）/],
+        [
+          init => {
+            setTimeout(() => caller.abort(new Error('stopped by the caller')), 10);
+            return until(caller.signal, init);
+          },
+          /（stopped by the caller）/,
+        ],
+        [() => new Response('<html>Bad Gateway</html>', { status: 502, statusText: 'Bad Gateway' }), /HTTP 502/],
+      ];
+      for (const [respond, reason] of cases) {
+        answer = respond;
+        const signal = caller.signal.aborted ? undefined : caller.signal;
+        const message = await refused(
+          () => management.unpublish('live', version, signal),
+          /^没收到 Cloudflare 的应答（.+），这件作品可能已经下线：先看作品列表$/,
+        );
+        expect(message).toMatch(reason);
+      }
+      answer = () =>
+        Response.json({ success: false, errors: [{ code: 8000000, message: 'refused' }] }, { status: 400 });
+      await refused(
+        () => management.unpublish('live', version),
+        /^Cloudflare 删除部署失败（HTTP 400）：8000000 refused$/,
+      );
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('下线还没删到在线那次就失败的，不说作品可能已经下线：删更早的部署没收到应答、再核一次之后才被停的，都照原因报', async () => {
+    const caller = new AbortController();
+    const reason = new Error('stopped by the caller');
+    let checks = 0;
+    const deleted: string[] = [];
+    let older = '';
+    const { app, management } = await startSite(async (url, init) => {
+      if (init?.method === 'DELETE') {
+        deleted.push(url);
+        if (older && url.includes(older)) throw new TypeError('fetch failed');
+        return fetch(url, init);
+      }
+      const response = await fetch(url, init);
+      if (older || !url.includes('/deployments?') || ++checks < 2) return response;
+      // 再核一次的应答收齐了才停
+      const body = await response.text();
+      return Object.assign(new Response(body), {
+        text: async () => {
+          queueMicrotask(() => caller.abort(reason));
+          return body;
+        },
+      });
+    });
+    try {
+      const only = h.fake.addDeployment('single').id;
+      await expect(management.unpublish('single', only, caller.signal)).rejects.toBe(reason);
+      expect(deleted).toEqual([]);
+
+      older = h.fake.addDeployment('twice').id;
+      const version = h.fake.addDeployment('twice').id;
+      await expect(management.unpublish('twice', version)).rejects.toThrow(/^fetch failed$/);
+      expect(deleted).toHaveLength(1);
+      expect(branch('twice')).toContain(version);
     } finally {
       await app.stop();
     }
@@ -821,7 +902,27 @@ describe('Cloudflare Pages 发布', () => {
       url.includes('/deployments?') ? new Response('<html>', { statusText: 'OK' }) : fetch(url, init),
     );
     try {
-      await expect(management.list()).rejects.toThrow('Cloudflare 列部署失败（HTTP 200）：OK');
+      await refused(() => management.list(), 'Cloudflare 列部署失败（HTTP 200）：OK');
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('Cloudflare 回的几条原因都写出来，没有写原因的那几条不留空；一条原因都没有时写 HTTP 状态的说明', async () => {
+    let errors: unknown[] = [];
+    const { app, management } = await startSite(async () =>
+      Response.json({ success: false, errors }, { status: 400, statusText: 'Bad Request' }),
+    );
+    try {
+      for (const [given, reason] of [
+        [[{ code: 7003, message: 'no route' }, {}, { message: 'no project' }], '7003 no route；no project'],
+        [[{}], 'Bad Request'],
+        [[], 'Bad Request'],
+      ] as const) {
+        errors = [...given];
+        const message = await refused(() => management.list(), /^Cloudflare 读项目失败/);
+        expect(message).toBe(`Cloudflare 读项目失败（HTTP 400）：${reason}`);
+      }
     } finally {
       await app.stop();
     }
@@ -831,7 +932,8 @@ describe('Cloudflare Pages 发布', () => {
     for (const outcome of ['failure', 'canceled', 'skipped'] as const) {
       h.fake.nextOutcome = outcome;
       const at = Date.now();
-      await expect(h.site.management.publish(`end-${outcome}`, FILES, null)).rejects.toThrow(
+      await refused(
+        () => h.site.management.publish(`end-${outcome}`, FILES, null),
         new RegExp(`部署没成功.*${outcome}`),
       );
       expect(Date.now() - at).toBeLessThan(1000);
@@ -867,8 +969,9 @@ describe('Cloudflare Pages 发布', () => {
   });
 
   it('作品名与项目的生产分支同名时不发：那会换掉整个项目的主站', async () => {
-    await expect(h.site.urlOf('main')).rejects.toThrow(/生产分支/);
-    await expect(h.site.management.publish('main', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(
+    await refused(() => h.site.urlOf('main'), /生产分支/);
+    await refused(
+      () => h.site.management.publish('main', [{ path: 'index.html', bytes: text('x') }], null),
       /生产分支/,
     );
     expect(h.fake.requests.filter(r => r.method === 'POST')).toEqual([]);
@@ -933,18 +1036,18 @@ describe('Cloudflare Pages 发布', () => {
     }
   });
 
-  it('传文件时 Cloudflare 回的错误原文里的上传凭据同样去掉', async () => {
+  it('传文件时 Cloudflare 回的错误原文里的上传凭据与 API 令牌都去掉', async () => {
     let jwt = '';
     const { app, management } = await startSite(async (url, init) => {
       if (!url.endsWith('/pages/assets/upload')) return fetch(url, init);
       jwt = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
-      return Response.json({ success: false, errors: [{ code: 8000000, message: `bad jwt ${jwt}` }] }, { status: 401 });
+      const message = `bad jwt ${jwt} for ${h.fake.token}`;
+      return Response.json({ success: false, errors: [{ code: 8000000, message }] }, { status: 401 });
     });
     try {
       const message = await management.publish('a', FILES, null).catch((err: Error) => err.message);
       expect(jwt).not.toBe('');
-      expect(message).toMatch(/上传文件失败.*401.*bad jwt/);
-      expect(message).not.toContain(jwt);
+      expect(message).toBe('Cloudflare 上传文件失败（HTTP 401）：8000000 bad jwt <令牌> for <令牌>');
     } finally {
       await app.stop();
     }
@@ -972,7 +1075,7 @@ describe('Cloudflare Pages 发布', () => {
     for (const id of ['..', 'abc/..', '../abc']) {
       h.fake.deployments.length = 0;
       h.fake.addDeployment('gone').id = id;
-      await expect(m.unpublish('gone', id)).rejects.toThrow(/部署列表里有一项认不出/);
+      await refused(() => m.unpublish('gone', id), /部署列表里有一项认不出/);
     }
     expect(h.fake.requests.filter(r => r.method === 'DELETE')).toEqual([]);
 

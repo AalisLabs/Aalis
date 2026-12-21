@@ -1,4 +1,4 @@
-// 终端客户端自己的原文字典：头部的连接状态、聊天区的提示、审批结算行、没有发出与可能已经发出的一行、附件说明、
+// 终端客户端自己的原文字典：头部的连接状态、聊天区的提示、审批怎么结算的、没有发出与可能已经发出的一行、附件说明、
 // 工具调用的一行与收起的一行、审批卡、帮助页、输入框位置的视图说明、底栏的按键提示
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
@@ -11,10 +11,14 @@ const SOURCE = {
   smallTerminal: '请放大终端至 40 列 14 行',
   online: '已连接',
   offline: '连接断开，正在重连',
-  settledApproved: '审批 {tool}：已批准{turn, select, yes {（这一轮都批）} other {}}',
-  settledDenied: '审批 {tool}：已拒绝',
-  settledExpired: '审批 {tool}：没有人应答，按拒绝处理',
-  settledCancelled: '审批 {tool}：已撤销',
+  // {outcome} 是下面几句之一；工具调用的一行也写它们
+  approvalSettled: '审批 {tool}：{outcome}',
+  settledApproved: '已批准{turn, select, yes {，这一轮都批} other {}}',
+  settledDenied: '已拒绝',
+  settledApprovedBy: '已批准{turn, select, yes {，这一轮都批} other {}}，{who}',
+  settledDeniedBy: '已拒绝，{who}',
+  settledCancelled: '已撤销，{reason}',
+  settledAsDenied: '已按拒绝，{reason}',
   answerRefused: '审批 {tool}：应答没有生效：{reason}',
   notSent: '这一行没有发出：{reason}',
   maybeSent: '这一行可能已经发出：连接在 {app} 回应之前断开，重连后看聊天区里有没有它，再决定要不要重发',
@@ -47,7 +51,6 @@ const SOURCE = {
   failed: '失败',
   exitCode: '退出码 {code}',
   stopped: '已停止',
-  denied: '没批准',
   backgroundRunning: '转到后台，运行中',
   durationSeconds: '{seconds} 秒',
   durationMinutes: '{minutes, number} 分 {seconds, number} 秒',

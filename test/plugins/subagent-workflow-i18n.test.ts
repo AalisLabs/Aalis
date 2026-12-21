@@ -165,11 +165,11 @@ describe('工作流运行的错误原因', () => {
     // 工具服务不在：tool 节点失败，这一次运行以失败收尾
     await app.plugins.unload(toolsPlugin.name);
     expect(await request('actions/runWorkflow', 'POST', { rowKey: 'zz-manual' })).toEqual({
-      error: "Run did not succeed (Failed): Node “a” failed: The 'tools' service is unavailable",
+      error: 'Run did not succeed (Failed): Node “a” failed: No tools service',
     });
     setLanguage(['zh-CN']);
     expect(await request('actions/runWorkflow', 'POST', { rowKey: 'zz-manual' })).toEqual({
-      error: '运行没有成功（失败）：节点 "a" 失败：\'tools\' 服务不可用',
+      error: '运行没有成功（失败）：节点 "a" 失败：没有工具服务',
     });
   });
 });

@@ -1,5 +1,4 @@
-import type { SessionMethodResult } from '@aalis/api-session-protocol';
-import type { Localized, TextRef } from '@aalis/schema-i18n';
+import type { TextRef } from '@aalis/schema-i18n';
 import {
   createContext,
   type FormEvent,
@@ -29,7 +28,14 @@ interface SessionRef {
   title: string;
 }
 
-type BatchResult = Localized<SessionMethodResult<'session/batch'>>;
+/** 批量操作里没做成的那几个，各带原因 */
+type Missed = readonly { message: string }[];
+
+const BATCH_FAILED = {
+  archive: 'batchArchiveFailed',
+  restore: 'batchRestoreFailed',
+  delete: 'batchDeleteFailed',
+} as const;
 
 interface SessionActions {
   rename(session: SessionRef): void;
@@ -70,12 +76,11 @@ export function SessionActionsProvider({ children }: { children: ReactNode }) {
   );
   /** 批量操作里有没做成的：写数目与第一个的原因 */
   const partial = useCallback(
-    (op: 'archive' | 'delete', { failed: missed }: BatchResult) => {
+    (op: keyof typeof BATCH_FAILED, missed: Missed) => {
       if (missed.length === 0) return;
-      const counted = { count: missed.length, error: missed[0].message };
       toast({
         kind: 'danger',
-        text: op === 'archive' ? tr('batchArchiveFailed', counted) : tr('batchDeleteFailed', counted),
+        text: tr(BATCH_FAILED[op], { count: missed.length, error: missed[0].message }),
         source,
       });
     },
@@ -87,10 +92,12 @@ export function SessionActionsProvider({ children }: { children: ReactNode }) {
       const results = await Promise.allSettled(
         sessions.map(s => client.request('session/unarchive', { sessionId: s.id })),
       );
-      const rejected = results.find(result => result.status === 'rejected');
-      if (rejected) failed(t('restore'), rejected.reason);
+      partial(
+        'restore',
+        results.flatMap(result => (result.status === 'rejected' ? [result.reason as Error] : [])),
+      );
     },
-    [client, failed],
+    [client, partial],
   );
 
   const archive = useCallback(
@@ -98,7 +105,7 @@ export function SessionActionsProvider({ children }: { children: ReactNode }) {
       try {
         const result = await client.request('session/batch', { op: 'archive', ids: sessions.map(s => s.id) });
         const done = sessions.filter(s => !result.failed.some(f => f.sessionId === s.id));
-        partial('archive', result);
+        partial('archive', result.failed);
         if (done.length > 0) {
           toast({
             kind: 'success',
@@ -203,7 +210,7 @@ function RenameDialog({ target, failed, onClose }: SessionDialogProps & { target
 
 interface DeleteDialogProps extends SessionDialogProps {
   targets?: readonly SessionRef[];
-  partial(op: 'archive' | 'delete', result: BatchResult): void;
+  partial(op: 'delete', missed: Missed): void;
 }
 
 function DeleteDialog({ targets, failed, partial, onClose }: DeleteDialogProps) {
@@ -213,7 +220,8 @@ function DeleteDialog({ targets, failed, partial, onClose }: DeleteDialogProps) 
   const deleteSessions = async (sessions: readonly SessionRef[]) => {
     const finish = begin();
     try {
-      partial('delete', await client.request('session/batch', { op: 'delete', ids: sessions.map(s => s.id) }));
+      const result = await client.request('session/batch', { op: 'delete', ids: sessions.map(s => s.id) });
+      partial('delete', result.failed);
     } catch (err) {
       failed(t('delete'), err);
     } finally {

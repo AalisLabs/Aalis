@@ -372,7 +372,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
 
       // 先读历史再改写：固定同一家
       const memory = caps.memory.list()[0]?.use;
-      if (!memory) return JSON.stringify({ error: '记忆服务不可用' });
+      if (!memory) return JSON.stringify({ error: '没有记忆服务' });
 
       const newText = formatAttachmentRef({ kind: AttachmentRefKind.Image, desc: args.description as string, ref });
       const history = await memory.getFullHistory(sessionId, HISTORY_LIMIT);

@@ -113,7 +113,7 @@ describe('给子代理传话', () => {
   it('网关不在：回错误，不送达', async () => {
     const { hub, send } = await setup({ withoutGateway: true });
     const child = await hub.sm.createChildSession(ROOM, { name: '<子代理>' });
-    expect((await send({ to: child.id })).error).toContain('网关');
+    expect((await send({ to: child.id })).error).toBe('没有消息网关，发不出，请启用 @aalis/plugin-gateway');
   });
 
   it('缺少要传的话：回错误', async () => {

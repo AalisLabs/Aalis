@@ -34,7 +34,7 @@ const SOURCE = {
   checkThrew: '检查项 {id} 抛出异常',
   nodeTooOld: '需要 Node 24.15.0 起；升级方法见 https://aalis.acenyan.com/guide/first-run#upgrade-node',
   platform: '平台 {platform}',
-  noPluginManager: 'PluginManagerService 不可用，跳过插件检查',
+  noPluginManager: '没有插件管理服务，跳过插件检查',
   pluginsActive: '已激活插件 {active, number} 个 / 共 {total, number} 个',
   noErrored: '没有激活失败的插件',
   errored: '{count, number} 个插件激活失败',

@@ -767,6 +767,8 @@ it('重连期间提交的消息在当前会话快照返回后才发送', async (
   expect(s.instance.called('turn/send').map(r => r.params.content)).toEqual(['第一句', '第二句']);
 });
 
+const OWNER = { platform: 'webui', userId: 'console', owner: true };
+const MEMBER = { platform: 'onebot', userId: '30001', nickname: '<群\n友>', owner: false };
 const card = (id: string) => ({
   id,
   sessionId: 'session-0000aaaa',
@@ -878,12 +880,39 @@ it.each([
   expect(s.instance.called('turn/send')[0].params.content).toBe(expected);
 });
 
+it.each([
+  [{ state: 'approved', source: 'answer' }, '已批准'],
+  [{ state: 'approved', source: 'answer', forTurn: true, by: OWNER }, '已批准，这一轮都批'],
+  [{ state: 'approved', source: 'answer', forTurn: true, by: MEMBER }, '已批准，这一轮都批，<群\\x0A友>'],
+  [{ state: 'denied', source: 'answer', by: OWNER }, '已拒绝'],
+  [{ state: 'denied', source: 'answer', by: { ...MEMBER, nickname: undefined } }, '已拒绝，30001'],
+  [{ state: 'denied', source: 'answer', by: { platform: 'onebot', owner: false } }, '已拒绝，onebot'],
+  [{ state: 'denied', source: 'unqualified', by: MEMBER }, '已按拒绝，要的人自己批不了'],
+  [{ state: 'expired', source: 'absent' }, '已按拒绝，没人在场'],
+  [{ state: 'denied', source: 'subtask' }, '已按拒绝，子会话里不出审批卡'],
+  [{ state: 'expired', source: 'timeout' }, '已按拒绝，等待超时'],
+  [{ state: 'denied', source: 'next-message' }, '已按拒绝，卡在等时来了别的消息'],
+  [{ state: 'cancelled', source: 'settings-changed' }, '已撤销，会话的档位、审批设置或权限变了'],
+  [{ state: 'cancelled', source: 'turn-ended' }, '已撤销，回合已结束'],
+  [{ state: 'cancelled', source: 'shutdown' }, '已撤销，审批服务已停止'],
+])('审批结算后聊天区留一行：有人答的写结果，不是 owner 的写出是谁；别的写原因（$1）', async (settlement, line) => {
+  const s = await open();
+  s.instance.push('approval/requested', { approval: card('a') });
+  await settle();
+  s.instance.push('approval/settled', { approvalId: 'a', at: 0, ...settlement });
+  await settle();
+  expect(
+    s.lines().filter(text => text.endsWith(` 审批 custom_tool_update：${line}`)),
+    s.frame(),
+  ).toHaveLength(1);
+});
+
 it('最后一张卡结算到画面刷新之间按回车不会发送草稿', async () => {
   const s = await open();
   await s.type('草稿');
   s.instance.push('approval/requested', { approval: card('a') });
   await settle();
-  s.instance.push('approval/settled', { approvalId: 'a', state: 'approved' });
+  s.instance.push('approval/settled', { approvalId: 'a', state: 'approved', source: 'answer', at: 0 });
   await s.key('return');
   expect(s.instance.called('turn/send')).toEqual([]);
   expect(s.frame()).toContain('草稿');
@@ -895,7 +924,7 @@ it('队尾增加或结算其他审批，不清掉当前卡片上的选择', asyn
   await settle();
   await s.key('left');
   s.instance.push('approval/requested', { approval: card('b') });
-  s.instance.push('approval/settled', { approvalId: 'b', state: 'denied' });
+  s.instance.push('approval/settled', { approvalId: 'b', state: 'denied', source: 'answer', at: 0 });
   await s.key('return');
   expect(s.instance.called('approval/respond').map(r => r.params.approvalId)).toEqual(['a']);
 });

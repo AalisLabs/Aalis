@@ -35,7 +35,7 @@ export default defineLocale<Source>()({
   nodeTooOld:
     'Node 24.15.0 or later is required; see https://aalis.acenyan.com/guide/first-run#upgrade-node for how to upgrade',
   platform: 'Platform {platform}',
-  noPluginManager: 'PluginManagerService is unavailable; plugin checks skipped',
+  noPluginManager: 'No plugin manager service, so plugin checks were skipped',
   pluginsActive: '{active, number} of {total, plural, one {# plugin} other {# plugins}} active',
   noErrored: 'No plugins failed to activate',
   errored: '{count, plural, one {# plugin} other {# plugins}} failed to activate',

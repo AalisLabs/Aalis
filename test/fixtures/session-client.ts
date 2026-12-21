@@ -23,7 +23,7 @@ import { type Localized, localize } from '../../packages/schema-i18n/src/index.j
 // ════════════════════════════════════════════════════════════
 
 /** 审批服务不在时的应答 */
-const UNAVAILABLE = { ok: false, refusal: 'unavailable', message: '审批服务不在' } as const;
+const UNAVAILABLE = { ok: false, refusal: 'unavailable', message: '没有审批服务' } as const;
 
 /** 不接审批服务的审批面：只看会话、不涉及审批的用例用它 */
 export const DETACHED_SURFACE: ApprovalSurface = {

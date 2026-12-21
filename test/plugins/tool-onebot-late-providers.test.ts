@@ -11,7 +11,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // tool-onebot 与可选依赖的上线顺序无关：OneBot 工具只在出现 OneBot 平台时注册，但适配器可能在它激活之后才上线，
 // 且作为 platform 的非胜者上线（follow 不触发）：平台出现时补注册一次，之后不重复。会话管理不在时，要按会话记录找会话、
-// 取当前会话的群的工具照实报会话管理不在。
+// 取当前会话的群的工具报没有会话管理服务。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10001:group:20002';
@@ -150,7 +150,7 @@ describe('tool-onebot 专属历史工具开关', () => {
 });
 
 describe('会话管理不在', () => {
-  it('按群号找会话、取当前会话的群的工具报会话管理不在，不发动作', async () => {
+  it('按群号找会话、取当前会话的群的工具报没有会话管理服务，不发动作', async () => {
     const { app, host, handlers } = await setup({ rooms: false });
     const actions: string[] = [];
     host.provide.use(platform, {
@@ -169,9 +169,9 @@ describe('会话管理不在', () => {
     };
 
     await expect(call('onebot_resolve_session_id', { target_type: 'group', target_id: '20002' })).rejects.toThrow(
-      '会话管理不在',
+      '没有会话管理服务，找不到群 20002的会话，请启用 @aalis/plugin-session-manager',
     );
-    await expect(call('onebot_get_group_info', {})).rejects.toThrow('会话管理不在');
+    await expect(call('onebot_get_group_info', {})).rejects.toThrow('没有会话管理服务');
     expect(actions).toEqual([]);
   });
 });

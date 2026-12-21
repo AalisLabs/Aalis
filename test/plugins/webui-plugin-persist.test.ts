@@ -159,7 +159,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect((await invoke('GET /api/plugins')).body).toMatchObject({ plugins: [] });
     for (const action of ['enable', 'disable', 'reload']) {
       const reply = await invoke(`POST /api/plugins/:name/${action}`, { params: { name: 'multi' } });
-      expect(reply).toEqual({ status: 500, body: { error: '插件管理服务不可用' } });
+      expect(reply).toEqual({ status: 500, body: { error: '没有插件管理服务' } });
     }
   });
 

@@ -162,7 +162,7 @@ describe('WebUI outbound delivery confirmation', () => {
     expect(message.delivery).toBeDefined();
     expect(localize(delivery, text => resolveText(text, ['en']))).toEqual({
       ok: false,
-      error: 'The message archive service is absent, so this message was not saved to the WebUI session history',
+      error: 'No message archive service, so this message was not saved to the WebUI session history',
     });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(delivered).toEqual([]);

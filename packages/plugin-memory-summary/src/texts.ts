@@ -28,7 +28,7 @@ const SOURCE = {
   notRewindable: '那时的摘要没记下压到了哪一条（之前的版本存下的），换不回去',
   historyChanged: '压缩期间历史被改动',
   busy: '这个会话正在压缩，稍后再试',
-  noMemory: 'memory 服务不可用',
+  noMemory: '没有记忆服务',
   clearedAll: '所有会话摘要已清空',
   clearedSession: '当前会话摘要已清空',
   clearFailed: '摘要清空失败：{error}',

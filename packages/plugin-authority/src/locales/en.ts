@@ -145,7 +145,7 @@ export default defineLocale<Source>()({
     'Operation cancelled: {command} needs confirmation from the sender in person, but this command was not typed by a person, so it cannot be confirmed',
   intentDeclined: 'Operation cancelled: {command} was not confirmed by the sender',
   approvalsAbsent:
-    '{need}; the approval service is absent (provided by @aalis/plugin-session-server), so no approval card can be raised',
+    '{need}; no approval service, so no approval card can be raised: enable @aalis/plugin-session-server',
   needsConfirm: '{capability} needs confirmation',
   noCardAutonomous: '{need}; this turn was not started by a person, so no approval card can be raised',
   noCardBoundary: '{need}; this session refuses everything that would need approval',

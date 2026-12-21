@@ -25,7 +25,7 @@ export default defineLocale<Source>()({
   badLayerName: 'Invalid layer name: {name} (must be non-empty, without : and not *)',
   unknownLayer: 'Unknown layer: {layer}',
   noHostConfig:
-    'The host provides no config document, so the global layer and the platform and platform-type profiles cannot be saved',
+    'No config document service, so the global layer and the platform and platform-type profiles cannot be saved',
   notObject: '{path} in the config file is not an object; fix it before writing this layer',
   unknownProvider: '{contextId}, set for {item}, is not a provider of {service}',
   workspacePlace: 'Workspace “{name}”',

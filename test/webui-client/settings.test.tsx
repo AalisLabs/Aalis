@@ -141,7 +141,7 @@ describe('目录与路由', () => {
     expect(await section().findByText('权限说明')).toBeTruthy();
   });
 
-  it('会话服务没启用时目录里没有「会话默认」，/settings 跳到第一个插件分区；直接打开它的地址写明会话服务未启用，链到提供者', async () => {
+  it('会话服务没启用时目录里没有「会话默认」，/settings 跳到第一个插件分区；直接打开它的地址写明没有会话服务，链到提供者', async () => {
     const stopped = { ...SESSIONS, state: 'disabled', providing: {} };
     app = await renderApp('/settings', {}, settingsRest({}, [stopped, AUTH]));
     await vi.waitFor(() => expect(app?.where()).toBe(`/settings/p/${SETTINGS_PAGE.instance}/${SETTINGS_PAGE.key}`));
@@ -149,7 +149,7 @@ describe('目录与路由', () => {
     app.close();
 
     app = await renderApp('/settings/session-defaults', {}, settingsRest({}, [stopped, AUTH]));
-    expect(await section().findByText('会话服务未启用')).toBeTruthy();
+    expect(await section().findByText('没有会话服务')).toBeTruthy();
     expect(section().getByRole('link', { name: '去处理' }).getAttribute('href')).toBe('/plugins/zz-sessions');
   });
 
@@ -165,13 +165,13 @@ describe('目录与路由', () => {
     const rest = settingsRest({
       '/api/plugins': () =>
         fail
-          ? Response.json({ error: '插件管理服务不可用' }, { status: 500 })
+          ? Response.json({ error: '没有插件管理服务' }, { status: 500 })
           : { plugins: [SESSIONS, AUTH], secretRefCounts: {} },
     });
     app = await renderApp('/settings/session-defaults', {}, rest);
-    expect((await directory().findByRole('alert')).textContent).toContain('插件列表没取到：插件管理服务不可用');
+    expect((await directory().findByRole('alert')).textContent).toContain('插件列表没取到：没有插件管理服务');
     expect(await section().findByText('插件列表没取到')).toBeTruthy();
-    expect(section().queryByText('会话服务未启用')).toBeNull();
+    expect(section().queryByText('没有会话服务')).toBeNull();
     expect(screen.queryByRole('link', { name: '查看日志' }), '插件列表没取到就指不出来源').toBeNull();
     fail = false;
     fireEvent.click(section().getByRole('button', { name: '重试' }));

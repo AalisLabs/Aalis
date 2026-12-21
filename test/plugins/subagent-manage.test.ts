@@ -375,7 +375,9 @@ describe('subagent_set_setting 的处理器', () => {
 
   it('会话设置不在：回错误', async () => {
     const { set } = await setup({ withoutSettings: true });
-    expect(await set({ key: 'persona', value: '<人设>' })).toContain('会话设置');
+    expect(await set({ key: 'persona', value: '<人设>' })).toContain(
+      '没有会话设置服务，改不了子代理的设置，请启用 @aalis/plugin-session-settings',
+    );
   });
 });
 
@@ -416,7 +418,7 @@ describe('subagent_set_setting 经工具注册表与权限守卫', () => {
   it('owner 在自己会话里发起：要审批（这里没有审批服务，被拒、不写）', async () => {
     const { mineChild, run, persona } = await setup();
     const out = await run({ sessionId: MINE, platform: 'onebot', userId: OWNER.userId, inbound: {} }, mineChild.id);
-    expect(out).toContain('要确认；审批服务不在');
+    expect(out).toContain('要确认；没有审批服务');
     expect(persona(mineChild.id)).toBe('default');
   });
 

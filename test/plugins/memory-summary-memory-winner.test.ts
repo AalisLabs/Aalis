@@ -96,12 +96,12 @@ async function setup(first: StubMemory, model: LLMModel) {
 }
 type Booted = Awaited<ReturnType<typeof setup>>;
 
-it('清理开始时后端已撤下，报告记忆服务不可用', async () => {
+it('清理开始时后端已撤下，报告没有记忆服务', async () => {
   const { host, removeMemory } = await setup(new StubMemory(), gatedLLM().model);
   removeMemory();
   const data = { scope: 'all' as const, types: ['summary'], results: [] };
   await host.hooks.use.run('memory:clear', data);
-  expect(toSource(data.results)).toMatchObject([{ success: false, message: '摘要清空失败：memory 服务不可用' }]);
+  expect(toSource(data.results)).toMatchObject([{ success: false, message: '摘要清空失败：没有记忆服务' }]);
 });
 
 /** LLM 挂起期间让更高优先级的 B 上线成为胜者，再放行 */

@@ -1915,7 +1915,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('停掉会话服务：会话区写「会话服务未启用」并链到它的插件详情，在那里重新启用后会话区回来', async () => {
+  it('停掉会话服务：会话区写「没有会话服务」并链到它的插件详情，在那里重新启用后会话区回来', async () => {
     const SERVER = '@aalis/plugin-session-server';
     const stack = await startStack();
     const { page, problems } = await openPage(stack, viewport, `/plugins/${encodeURIComponent(SERVER)}`);
@@ -1933,8 +1933,8 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForFunction(() => location.pathname === '/');
     // 手机第一层写在会话列表里，桌面上只写在主区
     const area = phone ? 'nav[aria-label="会话"]' : 'main';
-    await page.waitForSelector(`${area} ${text('会话服务未启用')}`);
-    if (!phone) expect(await page.$$(text('会话服务未启用'))).toHaveLength(1);
+    await page.waitForSelector(`${area} ${text('没有会话服务')}`);
+    if (!phone) expect(await page.$$(text('没有会话服务'))).toHaveLength(1);
     await page.locator(`${area} ${aria('去处理', 'link')}`).click();
     await page.waitForFunction(id => location.pathname === `/plugins/${encodeURIComponent(id)}`, {}, SERVER);
     await page.locator(`main ${aria('启用', 'button')}`).click();
@@ -1948,7 +1948,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       await page.locator(`.shell-rail ${aria('会话', 'link')}`).click();
     }
     await page.waitForSelector(`nav[aria-label="会话"] ${text('还没有会话')}`);
-    expect(await page.$$(text('会话服务未启用'))).toHaveLength(0);
+    expect(await page.$$(text('没有会话服务'))).toHaveLength(0);
     expect(problems).toEqual([]);
   }, 60_000);
 

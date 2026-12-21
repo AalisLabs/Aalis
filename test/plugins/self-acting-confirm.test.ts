@@ -79,7 +79,7 @@ const READ_ONLY: Array<[string, Record<string, unknown>]> = [
 const CONFIRM_OFF = Object.fromEntries(OWNER_CONFIRM.map(([name]) => [`tool:${name}`, { confirm: false }]));
 /** 守卫的话（见 plugin-authority 的字典）：要确认的、没有审批服务时出不了卡；门槛只有 owner */
 const NEEDS_CONFIRM = '要确认';
-const NEEDS_APPROVAL = `${NEEDS_CONFIRM}；审批服务不在`;
+const NEEDS_APPROVAL = `${NEEDS_CONFIRM}；没有审批服务`;
 const OWNER_ONLY = '只限 owner';
 
 let base: string;

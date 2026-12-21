@@ -20,7 +20,7 @@ import { tr } from '../language';
 import { getJson, isRecord, issuesOf, strings } from '../rest';
 
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或每次管理连接建立后重取。插件区、各处的插件显示名、
-// 「会话服务未启用」与页面占位的去处都读它；没有装载的插件留下的配置段与没人引用的密钥随它一起取
+// 「没有会话服务」与页面占位的去处都读它；没有装载的插件留下的配置段与没人引用的密钥随它一起取
 
 type PluginState = PluginListItem['state'];
 

@@ -14,6 +14,7 @@ import {
   optionsOf,
   placeIn,
   renderApp,
+  requests,
   room,
   server,
   setupDesktop,
@@ -240,6 +241,25 @@ describe('归档页', () => {
     const dialog = screen.getByRole('dialog', { name: '删除会话「周报」？' });
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
     await vi.waitFor(() => expect(batches).toEqual([{ op: 'delete', ids: ['a1'] }]));
+    // 都成了的不提示
+    expect(screen.queryByText(/没能/)).toBeNull();
+  });
+
+  it('批量恢复有没成的：写没成的条数与第一个原因，成的照样恢复', async () => {
+    const reasons: Record<string, string> = { a2: '存储写入失败', a4: '会话不存在' };
+    app = await renderApp('/archive', {
+      'sessions/list': serve(),
+      'session/unarchive': ({ sessionId }) => {
+        const reason = reasons[sessionId as string];
+        if (reason) throw new Error(reason);
+        return {};
+      },
+    });
+    await vi.waitFor(() => expect(names()).toHaveLength(4));
+    fireEvent.click(screen.getByRole('checkbox', { name: '全选筛选结果' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    expect(await screen.findByText('有 2 个会话没能恢复：存储写入失败')).toBeTruthy();
+    expect(requests('session/unarchive')).toHaveLength(4);
   });
 
   it('会话或日期组取不到时就地写明原因，可以重试', async () => {

@@ -600,7 +600,7 @@ describe.skipIf(!darwin)('命令联网只经网络服务的公网代理', () => 
       );
     const out = await run(`nc -z -w 2 127.0.0.1 ${local.port}`);
     expect(out.exitCode).not.toBe(0);
-    expect(out.stderr).toMatch(/\[这条命令没联网：没有插件提供网络服务\]$/);
+    expect(out.stderr).toMatch(/\[这条命令没联网：没有网络服务，请启用 @aalis\/plugin-network\]$/);
     expect((await run(proxyVarsCheck())).stdout).toBe('');
     expect(local.seen).toEqual([]);
   });

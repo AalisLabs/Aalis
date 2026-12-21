@@ -1409,7 +1409,7 @@ class DefaultAgent implements AgentService {
               this.logger.debug(`工具执行: ${toolBeforeData.name} 参数=${formatToolArgsForLog(toolBeforeData.args)}`);
               const executed: ToolExecutionResult = await (this.caps.tools.present
                 ? this.caps.tools.use.execute(toolBeforeData.name, toolBeforeData.args, callCtx)
-                : Promise.resolve({ content: JSON.stringify({ error: 'tools 服务不可用' }) }));
+                : Promise.resolve({ content: JSON.stringify({ error: '没有工具服务，请启用 @aalis/plugin-tools' }) }));
               executeDone = true;
               // 工具交给主模型看的图：主模型能看图时才随本回合的 tool 消息走（出口由 prepareLLMMessages 编码），
               // 不能看时工具硬塞的也不交，模型只读文字结果；不进钩子/事件/时间线（那些面都是文本），

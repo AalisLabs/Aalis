@@ -73,16 +73,36 @@ describe('建子会话与送出任务', () => {
     expect(scopeOf(id)).toEqual([]);
   });
 
+  it('会话管理不在：子代理与会话间传话的工具都回没有会话管理服务，写明要启用的插件', async () => {
+    const { hub } = await setup();
+    await hub.app.plugins.disable(SM);
+    const calls: [string, Record<string, unknown>][] = [
+      ['subagent_create', { task: '<任务>' }],
+      ['subagent_wait', { ids: ['x'] }],
+      ['subagent_set_setting', { id: 'x', key: 'persona', value: '<人设>' }],
+      ['subagent_stop', { id: 'x' }],
+      ['subagent_delete', { id: 'x' }],
+      ['session_list', {}],
+      ['session_send', { to: 'x', message: '<话>' }],
+      ['session_notify_idle', { to: 'x' }],
+    ];
+    for (const [name, args] of calls) {
+      expect(await hub.call(name, args, CTX), name).toEqual({
+        error: '没有会话管理服务，请启用 @aalis/plugin-session-manager',
+      });
+    }
+  });
+
   it('会话设置不在：回错误、不建', async () => {
     const { hub, create, children } = await setup({ withoutSettings: true });
-    expect((await create()).error).toContain('会话设置');
+    expect((await create()).error).toMatch(/^没有会话设置服务，.+请启用 @aalis\/plugin-session-settings$/);
     expect(children()).toEqual([]);
     expect(hub.delivered).toEqual([]);
   });
 
   it('网关不在：回错误、不建', async () => {
     const { hub, create, children } = await setup({ withoutGateway: true });
-    expect((await create()).error).toContain('网关');
+    expect((await create()).error).toMatch(/^没有消息网关，.+请启用 @aalis\/plugin-gateway$/);
     expect(children()).toEqual([]);
     expect(hub.delivered).toEqual([]);
   });
@@ -103,7 +123,7 @@ describe('建子会话与送出任务', () => {
       { sessionId: ROOM },
       { plugin: subagent.name, key: 'model', value: { provider: 'p-cheap', model: 'm' } },
     );
-    expect((await create()).error).toContain('agent');
+    expect((await create()).error).toMatch(/^没有 agent 服务，.+请启用 @aalis\/plugin-agent$/);
     expect(children()).toEqual([]);
     await hub.admin.update({ sessionId: ROOM }, { plugin: subagent.name, key: 'model', value: null });
     expect((await create()).id).toEqual(expect.any(String));

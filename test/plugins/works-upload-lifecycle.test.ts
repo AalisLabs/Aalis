@@ -11,6 +11,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { fullCredential } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
+import { refused } from '../helpers/refused.js';
 
 function useUploadTimers() {
   vi.useFakeTimers();
@@ -60,13 +61,14 @@ it('九个同时开始的上传至多成功八个', async () => {
   const { act, target } = setup();
   const results = await Promise.allSettled(Array.from({ length: 9 }, () => act('begin', target)));
   expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(8);
+  await refused(() => act('begin', target), '待发布上传过多，请稍后重试');
 });
 
 it('超过空闲期限时，即使计时器还没触发也不再接受上传', async () => {
   const { act, startUpload } = setup();
   const uploadId = await startUpload();
   vi.setSystemTime(Date.now() + 600001);
-  await expect(act('empty', { uploadId, path: 'style.css' })).rejects.toThrow('过期');
+  await refused(() => act('empty', { uploadId, path: 'style.css' }), '过期');
 });
 
 it('未列出的扩展名 constructor 没有 MIME 类型也不能发布', () => {
@@ -332,7 +334,7 @@ it.each([
   const { read, done } = publishPending(uploadId);
   expect(vi.getTimerCount()).toBe(0);
   vi.advanceTimersByTime(wait);
-  await expect(act('cancelUpload', { uploadId })).rejects.toThrow('正在完成');
+  await refused(() => act('cancelUpload', { uploadId }), '正在完成');
   read.resolve(undefined);
   await done;
   expect(publish).toHaveBeenCalledOnce();
@@ -474,7 +476,7 @@ it('确认发布前目的地被替换，不向新站查询作品', async () => {
   const uploadId = await startUpload();
   const get = vi.fn(async () => undefined);
   entries[0].use = { ...site, management: { ...site.management, identity: 'other', get } };
-  await expect(act('publish', { uploadId, ...target })).rejects.toThrow('目的地已改变');
+  await refused(() => act('publish', { uploadId, ...target }), '目的地已改变');
   expect(get).not.toHaveBeenCalled();
 });
 
@@ -483,15 +485,15 @@ it('等待版本查询时目的地被替换不能继续发布', async () => {
   const uploadId = await startUpload();
   const done = act('publish', { uploadId, ...target });
   site.management.identity = 'other';
-  await expect(done).rejects.toThrow('目的地已改变');
+  await refused(() => done, '目的地已改变');
   expect(publish).not.toHaveBeenCalled();
 });
 
 it('同一目的地有多个提供者时无法读取版本或创建批次', async () => {
   const { act, target, entries, current } = setup();
   entries.push({ ...entries[0] });
-  await expect(current({ input: target })).rejects.toThrow('目的地不可用');
-  await expect(act('begin', target)).rejects.toThrow('目的地已改变');
+  await refused(() => current({ input: target }), '目的地不可用');
+  await refused(() => act('begin', target), '目的地已改变');
 });
 
 it('更新沿用匹配版本的主人，无主的作品不把更新人记为主人', async () => {

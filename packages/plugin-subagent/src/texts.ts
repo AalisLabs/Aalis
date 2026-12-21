@@ -105,7 +105,7 @@ const SOURCE = {
   unknownDep: '节点 "{id}" 引用未知 dep "{dep}"',
   selfDep: '节点 "{id}" 自引用',
   dependencyCycle: '节点存在依赖环',
-  noTools: "'tools' 服务不可用",
+  noTools: '没有工具服务',
   agentCallerSession: 'agent 节点指向发起这次运行的会话，那一轮在等这次运行，节点无法开始一轮（会话={session}）',
   agentNotCompleted: 'agent 节点未正常完成（outcome={outcome}，会话={session}）',
   invalidWorkflowFile: '工作流 id {id} 已被无效的定义文件 {file} 占用，请先修好或删除该文件',
@@ -152,7 +152,7 @@ const SOURCE = {
   people: '{people, list}',
   runOverBudget: '节点子代理用完了这次运行的 token 预算',
   driveRefused: '运行身份不够 session_send 的门槛，不送进会话 {session}：{reason}',
-  driveNoAuthority: '权限服务不在，判不了运行身份能不能送进会话 {session}',
+  driveNoAuthority: '没有权限服务，判不了运行身份能不能送进会话 {session}',
 } as const;
 export type Source = typeof SOURCE;
 

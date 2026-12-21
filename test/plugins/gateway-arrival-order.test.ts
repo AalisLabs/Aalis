@@ -128,7 +128,7 @@ describe('网关按先后', () => {
     gate.release();
     await first;
     await send('乙');
-    expect(replies).toEqual([expect.stringContaining('Agent 服务不可用'), expect.stringContaining('Agent 服务不可用')]);
+    expect(replies).toEqual([expect.stringContaining('没有 agent 服务'), expect.stringContaining('没有 agent 服务')]);
     expect(calls).toEqual(['arrive:甲']);
   });
 
@@ -336,7 +336,7 @@ describe('网关按先后', () => {
     held.release();
     await pending;
     expect(s.calls).toEqual(['arrive:<甲>']);
-    expect(replies).toEqual([expect.stringContaining('Agent 服务不可用')]);
+    expect(replies).toEqual([expect.stringContaining('没有 agent 服务')]);
   });
 
   it('到达时会话管理不在、处理途中它回来：不按代号放掉，照常交给 agent', async () => {

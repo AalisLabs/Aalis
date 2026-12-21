@@ -1,5 +1,5 @@
-// 本插件自己的原文字典：显示名、工具分组、范围的说明，「作品管理」页，「从浏览器发布」页（含它的前端 webui/ 经 frame.t 取的字）。
-// 工具说明与报错不进字典
+// 本插件自己的原文字典：显示名、工具分组、范围的说明，「作品管理」页，「从浏览器发布」页（含它的前端 webui/ 经 frame.t 取的字），
+// 与两个页面上的报错。工具说明与工具的报错不进字典
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -35,6 +35,10 @@ const SOURCE = {
   currentVersion: '当前版本',
   unknown: '未知',
   readFailed: '读取失败：{reason}',
+  selectionStale: '作品选择已失效，请刷新页面',
+  destinationStale: '目的地已改变，请刷新页面后重新选择',
+  versionStale: '作品版本已变化，请刷新页面后重新选择',
+  workGone: '作品已不存在，请刷新页面',
   // 从浏览器发布页
   uploadTitle: '从浏览器发布',
   workName: '作品名',
@@ -50,6 +54,23 @@ const SOURCE = {
   publishConfirm:
     '即将公开这些浏览器选取的文件；同名作品将按显示的版本更新。请核对页面上的目的地、作品名、版本和文件清单。',
   published: '已发布 {name}：{url}',
+  badChunk: '文件分片不是有效的 base64，或超过 512 KB',
+  badChunkSize: '文件分片大小无效',
+  badOffset: '分片位置不连续，请重新上传',
+  fileRepeated: '文件已上传，请重新开始',
+  // {problem} 是目的地或作品站契约给的原因
+  pathProblem: '{path}：{problem}',
+  uploadGone: '上传已过期或不属于当前用户，请重新选择目录',
+  uploadFinishing: '上传正在完成',
+  uploadExpired: '上传已过期',
+  uploadClosed: '上传已关闭',
+  tooManyUploads: '待发布上传过多，请稍后重试',
+  badWorkName: '作品名不合写法',
+  destinationUnavailable: '目的地不可用',
+  destinationReplaced: '目的地已改变，请重新开始上传',
+  versionChangedReload: '作品版本已变化，请刷新后重试',
+  versionChangedReupload: '作品版本已变化，请重新上传',
+  confirmMismatch: '确认内容与上传目标不一致',
   // 从浏览器发布页的前端
   uploadHeading: '从浏览器发布作品',
   uploadIntro: '选择浏览器可访问的静态网页文件夹。发布前请核对目的地、作品名、版本和文件清单。',

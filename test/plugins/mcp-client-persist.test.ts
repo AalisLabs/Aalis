@@ -249,7 +249,7 @@ describe('mcp-client 自服务开关落盘', () => {
     expect(await enable()).toEqual({ error: '没有 id="a" 的 server，请先用 mcp_list_servers 查看' });
   });
 
-  it('宿主没提供 host-config：直接返回失败，运行态配置不变，也不 reload', async () => {
+  it('宿主没有配置文档服务：直接返回失败，运行态配置不变，也不 reload', async () => {
     // 不经 hostedApp：宿主不装配置文档，插件的 host-config 可选依赖为空；plugins 服务照常在场
     const app = new App({ logger: silent });
     apps.push(app);
@@ -272,7 +272,7 @@ describe('mcp-client 自服务开关落盘', () => {
       (await registry.execute('mcp_set_server_enabled', { id, enabled: true }, toolRequest({ sessionId: 't' })))
         .content;
     const out = await set('a');
-    expect(JSON.parse(out)).toEqual({ error: 'host-config 服务不可用' });
+    expect(JSON.parse(out)).toEqual({ error: '没有配置文档服务' });
     expect(toolFailed(out)).toBe(true);
     expect(toolFailed(await set('missing')), '列表里没有的 id').toBe(true);
     await pluginsSettled(app);

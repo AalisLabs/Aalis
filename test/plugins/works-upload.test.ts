@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { LIMITS, WORK_NAME, type WorksSite } from '../../packages/api-publish/src/index.js';
+import { LIMITS, type PublishedWork, WORK_NAME, type WorksSite } from '../../packages/api-publish/src/index.js';
 import type { BoundWebui } from '../../packages/api-webui/src/index.js';
 import type { ProviderEntry } from '../../packages/core/src/index.js';
 import { t } from '../../packages/plugin-publish-review/src/texts.js';
 import { createUploadPage } from '../../packages/plugin-publish-review/src/upload.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { refused } from '../helpers/refused.js';
 
 type Input = Record<string, string | number>;
 type Context = { caller: { platform: string; userId: string } };
@@ -22,9 +23,10 @@ interface TestPage {
 function fixture() {
   let page: TestPage | undefined;
   const publish = vi.fn(async () => ({ url: 'https://example.test/demo', version: 'v1' }));
+  const get = vi.fn(async (): Promise<PublishedWork | undefined> => undefined);
   const management = {
     identity: 'account/site',
-    get: async () => undefined,
+    get,
     list: async () => [],
     publish,
     unpublish: async () => {},
@@ -46,7 +48,7 @@ function fixture() {
       return { invalidate: vi.fn() };
     },
   } as unknown as BoundWebui;
-  createUploadPage(
+  const close = createUploadPage(
     webui,
     () => [entry],
     () => [],
@@ -59,6 +61,8 @@ function fixture() {
     page,
     call,
     publish,
+    get,
+    close,
   };
 }
 
@@ -119,7 +123,7 @@ describe('浏览器上传页', () => {
     await call('empty', home);
     await call('append', { ...style, offset: 0, data: 'YQ==' });
     for (let i = 2; i < LIMITS.files; i++) await call('empty', { uploadId, path: `${i}.js` });
-    expect(() => call('append', { uploadId, path: 'extra.js', offset: 0, data: 'YQ==' })).toThrow('文件数');
+    await refused(() => call('append', { uploadId, path: 'extra.js', offset: 0, data: 'YQ==' }), '文件数');
     await call('append', { ...home, offset: 0, data: 'YmM=' });
     await call('append', { ...style, offset: 1, data: 'ZA==' });
     await call('append', { ...home, offset: 2, data: 'ZQ==' });
@@ -163,7 +167,7 @@ describe('浏览器上传页', () => {
     const bytes = Buffer.from('ok');
     await call('append', { uploadId: second, path: 'index.html', offset: 0, data: bytes.toString('base64') });
     await call('cancelUpload', { uploadId: first });
-    expect(() => call('empty', { uploadId: first, path: 'index.html' })).toThrow(/过期/);
+    await refused(() => call('empty', { uploadId: first, path: 'index.html' }), /过期/);
     const third = (await call('begin', base)) as string;
     expect([first, second]).not.toContain(third);
     await call('publish', { uploadId: second, ...base });
@@ -181,11 +185,39 @@ describe('浏览器上传页', () => {
       offset: 0,
       data: Buffer.from('<h1>Hi</h1>').toString('base64'),
     });
-    await expect(call('publish', { uploadId, ...base, destination: 'wrong' })).rejects.toThrow(/不一致/);
+    await refused(() => call('publish', { uploadId, ...base, destination: 'wrong' }), /不一致/);
     expect(toSource(await call('publish', { uploadId, ...base }))).toContain('https://example.test/demo');
     expect(publish).toHaveBeenCalledWith('demo', [{ path: 'index.html', bytes: Buffer.from('<h1>Hi</h1>') }], null);
-    await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/过期/);
+    await refused(() => call('publish', { uploadId, ...base }), /过期/);
     expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('准备与传送时不合要求的：作品名、版本、分片内容、重复的空文件、总量，各报各的原因', async () => {
+    const { call, get } = fixture();
+    await refused(() => call('begin', { ...target, name: 'Bad/Name' }), /^作品名不合写法$/);
+    await refused(() => call('begin', { ...target, version: 'v0' }), /^作品版本已变化，请刷新后重试$/);
+    const uploadId = (await call('begin', target)) as string;
+    const file = { uploadId, path: 'index.html' };
+    await refused(() => call('append', { ...file, offset: 0, data: '不是' }), /^文件分片不是有效的 base64/);
+    await refused(() => call('append', { ...file, offset: 0, data: '' }), /^文件分片大小无效$/);
+    await call('empty', file);
+    await refused(() => call('empty', file), /^文件已上传，请重新开始$/);
+    const chunk = 512 * 1024;
+    const data = Buffer.alloc(chunk).toString('base64');
+    for (let offset = 0; offset < LIMITS.bytes; offset += chunk) await call('append', { ...file, offset, data });
+    await refused(() => call('append', { ...file, offset: LIMITS.bytes, data: 'YQ==' }), /^文件总量超过 25 MB$/);
+    get.mockResolvedValueOnce({ name: 'demo', url: 'https://example.test/demo', version: 'v2' });
+    await refused(() => call('publish', { uploadId, ...target }), /^作品版本已变化，请重新上传$/);
+  });
+
+  it('确认发布期间页面关掉：报上传已过期，不发；关掉之后不再收新的', async () => {
+    const { call, close, publish } = fixture();
+    const uploadId = (await call('begin', target)) as string;
+    const pending = call('publish', { uploadId, ...target });
+    close();
+    await refused(() => pending, /^上传已过期$/);
+    await refused(() => call('begin', target), /^上传已关闭$/);
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it('拒绝跨身份、非连续分片和缺少首页', async () => {
@@ -193,16 +225,18 @@ describe('浏览器上传页', () => {
     const base = { name: 'demo', destination: 'pages:one', identity: 'account/site', version: '' };
     const uploadId = (await call('begin', base)) as string;
     const data = Buffer.from('body{}').toString('base64');
-    expect(() =>
-      call(
-        'append',
-        { uploadId, path: 'style.css', offset: 0, data },
-        { caller: { platform: 'webui', userId: 'other' } },
-      ),
-    ).toThrow(/不属于/);
-    expect(() => call('append', { uploadId, path: 'style.css', offset: 1, data })).toThrow(/不连续/);
+    await refused(
+      () =>
+        call(
+          'append',
+          { uploadId, path: 'style.css', offset: 0, data },
+          { caller: { platform: 'webui', userId: 'other' } },
+        ),
+      /不属于/,
+    );
+    await refused(() => call('append', { uploadId, path: 'style.css', offset: 1, data }), /不连续/);
     await call('append', { uploadId, path: 'style.css', offset: 0, data });
-    await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/index.html/);
+    await refused(() => call('publish', { uploadId, ...base }), /index.html/);
   });
 
   it('目的地另外不收的路径传的时候就拒，分片与空文件都按这一批的目的地判；共用规则不拒的照收', async () => {
@@ -231,13 +265,14 @@ describe('浏览器上传页', () => {
     await call('append', { uploadId, path: 'index.html', offset: 0, data: Buffer.from('ok').toString('base64') });
     const first = call('publish', { uploadId, ...base });
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
-    expect(() =>
-      call('append', { uploadId, path: 'style.css', offset: 0, data: Buffer.from('x').toString('base64') }),
-    ).toThrow(/完成/);
-    await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/完成/);
+    await refused(
+      () => call('append', { uploadId, path: 'style.css', offset: 0, data: Buffer.from('x').toString('base64') }),
+      /完成/,
+    );
+    await refused(() => call('publish', { uploadId, ...base }), /完成/);
     finish({ url: 'https://example.test/demo', version: 'v1' });
     expect(toSource(await first)).toContain('https://example.test/demo');
-    await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/过期/);
+    await refused(() => call('publish', { uploadId, ...base }), /过期/);
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
@@ -247,7 +282,7 @@ describe('浏览器上传页', () => {
       const { call, publish } = fixture();
       const expired = (await call('begin', target)) as string;
       await vi.advanceTimersByTimeAsync(10 * 60_000);
-      expect(() => call('empty', { uploadId: expired, path: 'style.css' })).toThrow(/过期/);
+      await refused(() => call('empty', { uploadId: expired, path: 'style.css' }), /过期/);
       const uploadId = (await call('begin', target)) as string;
       // 计时器尚未回调，主动检查在恰好十分钟时仍允许续期。
       vi.setSystemTime(Date.now() + 600_000);

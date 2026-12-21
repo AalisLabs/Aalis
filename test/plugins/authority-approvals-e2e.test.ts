@@ -568,7 +568,7 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
     const s = await setup({ withoutApprovals: true });
     const out = (await s.call(hand(MINE, OWNER)).result).content;
     expect(s.runs()).toBe(0);
-    expect(out).toContain('审批服务不在');
+    expect(out).toContain('没有审批服务');
   });
 });
 

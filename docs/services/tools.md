@@ -73,7 +73,7 @@ const selection = tools.present ? tools.use.selectionOf(sessionId, platform) : u
 const defs = tools.present ? tools.use.getDefinitions({ selection, sessionId }) : [];
 const result = tools.present
   ? await tools.use.execute(call.name, call.args, { sessionId, userId, platform, people, selection })
-  : { content: JSON.stringify({ error: 'tools 服务不可用' }) };
+  : { content: JSON.stringify({ error: '没有工具服务，请启用 @aalis/plugin-tools' }) };
 ```
 
 `execute` 把失败转成 `{ error }` 回灌 LLM，**不会**冒泡异常（以 `plugin-tools` 实现为准）。

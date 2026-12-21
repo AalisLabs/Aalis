@@ -123,6 +123,8 @@ const RESULT_NOTICE = 'subagent-result';
 const IDLE_NOTICE = 'session-idle';
 
 const NOT_FOUND = '子代理不存在';
+const NO_SESSIONS = '没有会话管理服务，请启用 @aalis/plugin-session-manager';
+const NO_GATEWAY = '没有消息网关，发不出，请启用 @aalis/plugin-gateway';
 /** 停子代理最多等它停下多久，与执行器的 background_stop 相同 */
 const STOP_GRACE_MS = 3000;
 const HOUR_MS = 3_600_000;
@@ -702,20 +704,22 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     signal?: AbortSignal,
   ): Promise<{ delivery: Delivery; name: string } | string> {
     if (signal?.aborted) return CANCELLED;
-    if (!sessionManager.present) return 'session-manager 服务不可用';
+    if (!sessionManager.present) return NO_SESSIONS;
     const sm = sessionManager.use;
     const { task, typeName } = request;
     const type = types.get(typeName);
     if (!type) return `没有类型 ${typeName}，可用的类型：${[...types.keys()].join('、')}`;
     // 子会话在建立时写下本会话此刻的设置：会话设置不在时写不下，照常建的话本会话那一层的收窄就丢了
-    if (!sessionSettings.present) return '会话设置不在，不能派子代理：子会话要在建立时写下本会话此刻的设置';
+    if (!sessionSettings.present)
+      return '没有会话设置服务，不能派子代理：子会话要在建立时写下本会话此刻的设置。请启用 @aalis/plugin-session-settings';
     // 任务只有网关收：它不在时消息没人收，建了的子代理一直在等
-    const noGateway = '消息网关不可用，任务发不出，不能派子代理';
+    const noGateway = '没有消息网关，任务发不出，不能派子代理，请启用 @aalis/plugin-gateway';
     if (!gateway.present) return noGateway;
     const parentId = caller.sessionId;
     const at = { platform: caller.platform };
     const model = type.model ?? fields.get(parentId, at).model;
-    if (model && !agent.present) return '要给子代理指定模型，但 agent 服务不在，不能派子代理';
+    if (model && !agent.present)
+      return '没有 agent 服务，指定不了子代理的模型，不能派子代理，请启用 @aalis/plugin-agent';
 
     const parent = sm.getSession(parentId);
     const branch = parent && branchOf(sm, parent);
@@ -856,7 +860,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       },
     },
     handler: async (args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      if (!sessionManager.present) return failed(NO_SESSIONS);
       const sm = sessionManager.use;
       const { ids, timeout_seconds: seconds = cfg.maxWaitMs / 1000 } = args as {
         ids: string[];
@@ -933,8 +937,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       },
     },
     handler: async (args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
-      if (!sessionSettings.present) return failed('会话设置不在，改不了子代理的设置');
+      if (!sessionManager.present) return failed(NO_SESSIONS);
+      if (!sessionSettings.present)
+        return failed('没有会话设置服务，改不了子代理的设置，请启用 @aalis/plugin-session-settings');
       const { id: target, key: field, value } = args as { id: string; key: string; value: string };
       const id = target.trim();
       const key = field.trim();
@@ -952,7 +957,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     additionalProperties: false,
   };
   function childTarget(input: string, parentId: string) {
-    if (!sessionManager.present) return failed('session-manager 服务不可用');
+    if (!sessionManager.present) return failed(NO_SESSIONS);
     const sm = sessionManager.use;
     const id = input.trim();
     const session = id && directChild(sm, id, parentId);
@@ -980,7 +985,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const ids = [id, ...descendantsOf(sm, id).map(each => each.id)];
       const tasks = ids.flatMap(each => runningTasks(each));
       let active = ids.some(busy);
-      if (active && !agent.present) return failed('agent 服务不可用，停不了在跑的一轮');
+      if (active && !agent.present) return failed('没有 agent 服务，停不了在跑的一轮，请启用 @aalis/plugin-agent');
       for (const subscription of idleWatch) if (ids.includes(subscription.subscriber)) idleWatch.delete(subscription);
       if (agent.present) {
         const subtree = new Set(ids);
@@ -1111,7 +1116,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       },
     },
     handler: async (_args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      if (!sessionManager.present) return failed(NO_SESSIONS);
       const sm = sessionManager.use;
       const sessions = listable(sm, callCtx.sessionId, callCtx.people).map(s => {
         const calls = running.get(s.id);
@@ -1163,7 +1168,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       },
     },
     handler: async (args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      if (!sessionManager.present) return failed(NO_SESSIONS);
       const sm = sessionManager.use;
       const { to, message: text, wait = false } = args as { to: string; message: string; wait?: boolean };
       if (!text.trim()) return failed('缺少要传的话');
@@ -1176,7 +1181,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       ]);
       if (!verdict.ok) return failed(toSource(verdict.reason));
       if (!samePair()) return failed('会话已变更');
-      if (!gateway.present) return failed('消息网关不可用，发不出');
+      if (!gateway.present) return failed(NO_GATEWAY);
       const refusal = messageRefusal(sm, sm.getSession(target.id));
       if (refusal) return failed(refusal);
       const limit = hopLimit(callCtx, cfg.maxHops);
@@ -1221,7 +1226,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       },
     },
     handler: async (args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      if (!sessionManager.present) return failed(NO_SESSIONS);
       const sm = sessionManager.use;
       // 锚会话不跑回合：通知注入进去没人接（编排的 tool 节点在锚会话里调）
       const own = sm.getSession(callCtx.sessionId);
@@ -1234,7 +1239,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       if (!samePair() || !sm.getSession(target.id)) return failed('会话已变更');
       // 空闲：没有在跑的一轮，也没有发给它、还没落定的送达（消息已送出、对方的一轮还没开起来的那段时间算忙）
       if (!busy(target.id)) return json({ idle: true });
-      if (!agent.present) return failed('agent 服务不可用，等不了对方空闲');
+      if (!agent.present) return failed('没有 agent 服务，等不了对方空闲，请启用 @aalis/plugin-agent');
       const subscription = { subscriber: callCtx.sessionId, target: target.id };
       idleWatch.add(subscription);
       const base = { sessionId: callCtx.sessionId, platform: callCtx.platform || 'internal', source: IDLE_SOURCE };
@@ -1412,7 +1417,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       return (unit && recordOf(unit).workflowPath) ?? [workflow];
     },
     anchor(workflowId, title) {
-      if (!sessionManager.present) return Promise.reject(new Error('session-manager 服务不可用'));
+      if (!sessionManager.present) return Promise.reject(new Error(NO_SESSIONS));
       const sm = sessionManager.use;
       let making = anchoring.get(workflowId);
       if (!making) {
@@ -1469,8 +1474,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       });
     },
     send(caller, to, content, waiting) {
-      if (!sessionManager.present) return 'session-manager 服务不可用';
-      if (!gateway.present) return '消息网关不可用，发不出';
+      if (!sessionManager.present) return NO_SESSIONS;
+      if (!gateway.present) return NO_GATEWAY;
       const sm = sessionManager.use;
       const refusal = messageRefusal(sm, sm.getSession(to));
       if (refusal) return refusal;

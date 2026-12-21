@@ -99,7 +99,7 @@ const SOURCE = {
     '插件 {name} 已卸载（已从根依赖与 node_modules 移除），但配置文件没写成（{error}）：需要时手动删掉配置文件里它的配置段与停用标记。',
   uninstalledFlagUnsaved:
     '插件 {name} 已卸载（已从根依赖与 node_modules 移除），但配置文件没写成（{error}）：需要时手动删掉配置文件里它的停用标记。',
-  uninstalledNoDocument: '插件 {name} 已卸载。宿主未提供配置文档，未处理配置与密钥。',
+  uninstalledNoDocument: '插件 {name} 已卸载。没有配置文档服务，未处理配置与密钥。',
   uninstalledConfigRemoved:
     '插件 {name} 已卸载（已从根依赖与 node_modules 移除）。它的配置已从配置文件删除，只有它用的密钥一并删除；写在数据目录 state/ 等处的数据不会删除，需要时请手动清理。',
   uninstalledConfigKept:

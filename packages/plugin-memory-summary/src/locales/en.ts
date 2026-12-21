@@ -30,7 +30,7 @@ export default defineLocale<Source>()({
     'The summary from that point was saved by an earlier version without recording how far it covers, so it cannot be restored',
   historyChanged: 'The history changed during compaction',
   busy: 'This session is being compacted; try again later',
-  noMemory: 'The memory service is unavailable',
+  noMemory: 'No memory service',
   clearedAll: 'Cleared all session summaries',
   clearedSession: 'Cleared the summary of this session',
   clearFailed: 'Clearing summaries failed: {error}',

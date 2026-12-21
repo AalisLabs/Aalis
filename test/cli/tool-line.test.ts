@@ -9,12 +9,20 @@ import { call, scriptedInstance, terminalOn } from '../fixtures/terminal.js';
 // 60 字保留首尾、写明省略几个字；改文件的差异里全是加的行写「写入 <路径>」，有删的行或上下文行（改前那一侧有内容）写「修改
 // <路径>」；其余与认不出的展示种类写「调用 <工具名>」。来自参数与模型的文字经审批契约的清洗，换行与制表符同样写成转义：一个
 // 调用只占一行。后半按状态写，等你批准的醒目、失败的危险色；完成的写用时（一分钟以内到十分之一秒，数字按聊天区实际用的语言
-// 写），转到后台、任务还在跑的写明。按原文渲染
+// 写），没批准的写怎么结算的，转到后台、任务还在跑的写明。按原文渲染
 // ════════════════════════════════════════════════════════════
 
 const command = (line: string, fields: Partial<ToolCallItem> = {}) =>
   call({ name: 'exec', display: { kind: 'command', command: line }, ...fields });
-const settled = (state: 'approved' | 'denied') => ({ state, source: 'answer' as const, at: 0 });
+type Settlement = NonNullable<ToolCallItem['settlement']>;
+const settled = (state: Settlement['state'], fields: Partial<Settlement> = {}): Settlement => ({
+  state,
+  source: 'answer',
+  at: 0,
+  ...fields,
+});
+const denied = (settlement: Settlement) => call({ status: 'denied', approvalId: 'ap-1', settlement });
+const member = { platform: 'onebot', userId: '30001', nickname: '<群\n友>', owner: false };
 const fileChange = (path: string, lines: DiffHunk['lines'] = [{ op: 'added', text: 'x' }]) =>
   call({ display: { kind: 'file-change', path, hunks: [{ lines }] } });
 
@@ -108,7 +116,15 @@ describe('终端工具调用的一行：状态', () => {
       { text: '退出码 2', tone: 'danger' },
     ],
     ['已停止', call({ status: 'aborted' }), [], { text: '已停止' }],
-    ['没批准', call({ status: 'denied', approvalId: 'ap-1', settlement: settled('denied') }), [], { text: '没批准' }],
+    ['owner 拒绝了的', denied(settled('denied', { by: { ...member, owner: true } })), [], { text: '已拒绝' }],
+    ['别人拒绝了的：写出是谁', denied(settled('denied', { by: member })), [], { text: '已拒绝，<群\\x0A友>' }],
+    [
+      '来了别的消息而按拒绝结算的：写原因',
+      denied(settled('denied', { source: 'next-message' })),
+      [],
+      { text: '已按拒绝，卡在等时来了别的消息' },
+    ],
+    ['撤销了的：写原因', denied(settled('cancelled', { source: 'turn-ended' })), [], { text: '已撤销，回合已结束' }],
     ['完成：一分钟以内写到十分之一秒', call({ durationMs: 1_234 }), [], { text: '1.2 秒' }],
     ['完成：一分钟起写分与秒', call({ durationMs: 65_400 }), [], { text: '1 分 5 秒' }],
     ['完成：按十分之一秒舍入后到了一分钟的写分与秒', call({ durationMs: 59_950 }), [], { text: '1 分 0 秒' }],

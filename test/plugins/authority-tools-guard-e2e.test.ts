@@ -112,11 +112,11 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     const { ran, out } = await runTool({ level: 0, confirm: true }, OWNER);
     expect(ran).toBe(false);
     // 拒绝原因要指出「无处询问」，否则用户会以为是 owner 拒绝了
-    expect(out).toContain('审批服务不在');
+    expect(out).toContain('没有审批服务');
   });
 
   it('没写声明的工具只有 owner、要确认：owner 也被确认挡；关掉确认后 owner 执行到，9 级照旧只限 owner', async () => {
-    expect((await runTool(undefined, OWNER)).out).toContain('审批服务不在');
+    expect((await runTool(undefined, OWNER)).out).toContain('没有审批服务');
     const appConfig = overrides({ confirm: false });
     expect((await runTool(undefined, OWNER, { appConfig })).ran).toBe(true);
     const high = await runTool(undefined, ALICE, { level: 9, appConfig });

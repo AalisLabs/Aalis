@@ -183,7 +183,7 @@ describe('审批卡', () => {
     app = await renderApp('/s/s1', { 'session/subscribe': () => waiting('a1') });
     expect(card().getByRole('button', { name: '批准' })).toBeTruthy();
     act(() => server().drop(4013, '会话服务不在'));
-    expect(main().getByText('会话服务未启用')).toBeTruthy();
+    expect(main().getByText('没有会话服务')).toBeTruthy();
     expect(main().queryByRole('region', { name: '审批' })).toBeNull();
   });
 

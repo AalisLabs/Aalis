@@ -923,7 +923,7 @@ describe('操作门槛里的范围', () => {
   it('会话设置不在时带设置项的那一行写明读不出', async () => {
     const { pages } = await boot({ scopes: SCOPES });
     const [local, notice] = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
-    expect(local.current).toBe('会话设置不在（@aalis/plugin-session-settings 没装、没启用，或会话管理未启动）');
+    expect(local.current).toBe('没有会话设置服务（@aalis/plugin-session-settings 没装、没启用，或会话管理未启动）');
     expect(notice.current).toBe('');
   });
 

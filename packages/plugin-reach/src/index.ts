@@ -369,7 +369,7 @@ async function run(caps: Caps): Promise<void> {
 
   /** 命令联网经的公网代理：向网络服务按本实例取；网络服务不在或给不出时是原因 */
   async function proxyOf(): Promise<CommandProxy> {
-    if (!caps.network.present) return { unavailable: '没有插件提供网络服务' };
+    if (!caps.network.present) return { unavailable: '没有网络服务，请启用 @aalis/plugin-network' };
     try {
       return { port: Number(new URL(await caps.network.use.publicProxy()).port) };
     } catch (err) {
