@@ -65,6 +65,20 @@ describe('reportSlowPlugins：初始化', () => {
     await app.stop();
   });
 
+  it('到点时已经不在初始化、状态通知还没到的不记：到点再读一次状态', async () => {
+    const { app, warnings } = world();
+    const gate = deferred();
+    void app.plugins.register(waits('leaving', gate.promise));
+    await vi.advanceTimersByTimeAsync(29_999);
+    const unloading = app.plugins.unload('leaving');
+    // 状态当场换、通知随后到：定时器在通知之前到点
+    vi.advanceTimersByTime(1);
+    expect(warnings).toEqual([]);
+    gate.resolve();
+    await unloading;
+    await app.stop();
+  });
+
   it('几个插件各从自己开始初始化算起，各记一条', async () => {
     const { app, warnings } = world();
     const gates = { a: deferred(), b: deferred(), c: deferred() };

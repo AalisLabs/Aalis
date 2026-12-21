@@ -20,25 +20,20 @@ export function closingBlocker({ waitingFor }: Pick<PluginStatusEntry, 'waitingF
 export function reportSlowPlugins(app: Pick<App, 'bind' | 'plugins' | 'logger' | 'stopping'>): void {
   /** 宿主看到的停在这两种状态里的实例 → 那个状态与它的定时器。到点之后这一项留着，所以同一次只计一次时 */
   const timers = new Map<string, { state: PluginStatusEntry['state']; timer: ReturnType<typeof setTimeout> }>();
-  const slow = (): Map<string, PluginStatusEntry> =>
-    new Map(
-      app.plugins
-        .getStatus()
-        .filter(entry => entry.state === 'activating' || entry.state === 'deactivating')
-        .map(entry => [entry.instanceId, entry]),
-    );
   app.plugins.watch(() => {
-    const now = slow();
+    const now = new Map<string, PluginStatusEntry['state']>();
+    for (const { instanceId, state } of app.plugins.getStatus())
+      if (state === 'activating' || state === 'deactivating') now.set(instanceId, state);
     for (const [id, { state, timer }] of timers) {
-      if (now.get(id)?.state === state) continue;
+      if (now.get(id) === state) continue;
       clearTimeout(timer);
       timers.delete(id);
     }
-    for (const [id, { state }] of now) {
+    for (const [id, state] of now) {
       if (timers.has(id)) continue;
       // 到点再读一次状态：状态通知只说随后到，这时它可能已经不在这个状态；停机开始之后通知不再来
       const expired = (): void => {
-        const entry = slow().get(id);
+        const entry = app.plugins.getStatus().find(({ instanceId }) => instanceId === id);
         if (app.stopping || entry?.state !== state) return;
         app.logger.warn(
           state === 'activating'
