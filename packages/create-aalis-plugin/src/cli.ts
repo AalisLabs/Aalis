@@ -335,9 +335,7 @@ const rangeOf = (version: string) => `>=${version} <1.0.0`;
 
 export function renderPackageJson(a: Answers, versions: Versions): string {
   // 运行时依赖：服务描述符是值导入，用到的 api 包进 dependencies；@aalis/core 是宿主必有的核心，走 peerDependencies + devDep。
-  // core peerDep 的下限：显示名与页面标题写成文字对象（t()），core 0.21 起插件定义的展示值才放宽为 unknown，0.20 的 displayName
-  // 只收字符串；上限放到 1.0 之前，插件不必随 core 次版本升级而重发。注意 1.0 之前 core 的公开面可能在次版本被删——用了某版本
-  // 才有的 API，就把下限抬到那个版本。稳定性承诺自 1.0 起生效。
+  // core 的 peer 范围与别的依赖同一写法：源上的最新版是预发布版时，下限不带预发布号的范围收不下它，插件装不进用它的项目。
   const caps = selectedCapabilityUses(a.features);
   const deps = Object.fromEntries(runtimePackages(a.features, caps).map(pkg => [pkg, rangeOf(versions[pkg])]));
 
@@ -362,9 +360,7 @@ export function renderPackageJson(a: Answers, versions: Versions): string {
       test: 'npm run build && node --test',
     },
     dependencies: deps,
-    peerDependencies: {
-      '@aalis/core': '>=0.21.0 <1.0.0',
-    },
+    peerDependencies: { '@aalis/core': rangeOf(versions['@aalis/core']) },
     devDependencies: {
       '@aalis/core': rangeOf(versions['@aalis/core']),
       typescript: '^5.7.0',

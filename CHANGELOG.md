@@ -1,5 +1,6 @@
 # Changelog
 
+- create-aalis-plugin：生成的插件里 `@aalis/core` 的 peer 范围写 `>=<源上的最新版> <1.0.0`，与别的 `@aalis` 依赖一致。原先写死 `>=0.21.0 <1.0.0`，这个范围不收预发布版，npm 上 core 的最新版是预发布版时，生成的插件装进项目报依赖冲突。
 - @aalis/plugin-media、@aalis/plugin-trigger-laya：`vision.recognizeOnArrival` 的界面名由「接触到图片立即识别」改成「生成图片描述」（英文由 Recognize images on arrival 改成 Generate image descriptions），说明写明它是图片描述的总开关、视频的画面不归它管；plugin-trigger-laya 诊断里指向它的那一句同改。配置键不变。
 - @aalis/plugin-session-server：读历史时往前找页里各轮的开头有上限，最多读到页尾之前 8 × (limit + 1) 条（缺省一页时 808 条）。会话的第一轮在最新一页里，或很少开口的群里上一轮在几千条群聊之前时，打开会话与往前翻页不再读完整份存档；一轮的开头在上限之前时，这一轮拆在两页里。等送达回执的回合在读到的范围里找不到记录时留在快照里，不当作已回滚。
 - @aalis/plugin-webui-server：删留下的配置段或删实例时落盘失败，等保存期间这个实例的段又被写进来的，不再拿删之前的段盖掉，停用标记照删之前的放回；删留下的段时，等保存期间扫描装上了它的插件的，段与停用标记都不写回，文档与按没有这一段登记、在跑的插件一致，期间对它的停用不会被盖成启用。

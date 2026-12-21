@@ -80,9 +80,13 @@ describe('生成的依赖', () => {
       '@aalis/schema-i18n': '>=0.1.0 <1.0.0',
     });
     expect(pkg.devDependencies['@aalis/core']).toBe('>=0.19.1 <1.0.0');
-    // 显示名与页面标题是文字对象：core 0.21 起展示值才放宽为 unknown
-    expect(pkg.peerDependencies['@aalis/core']).toBe('>=0.21.0 <1.0.0');
+    expect(pkg.peerDependencies['@aalis/core']).toBe('>=0.19.1 <1.0.0');
     expect(JSON.stringify(pkg)).not.toMatch(/latest|workspace:/);
+  });
+
+  it('源上的 core 是预发布版：peer 的下限写到那一版（下限不带预发布号的范围不收预发布版，插件装不进这样的项目）', () => {
+    const pkg = JSON.parse(renderPackageJson(answers(NONE), { ...VERSIONS, '@aalis/core': '0.24.0-rc.1' }));
+    expect(pkg.peerDependencies).toEqual({ '@aalis/core': '>=0.24.0-rc.1 <1.0.0' });
   });
 
   it('什么能力都不选：依赖里照样有 schema-i18n（字典要它）；scripts 有构建后跑 node --test 的 test；tsconfig 按 NodeNext 解析', () => {
