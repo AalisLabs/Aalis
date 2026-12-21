@@ -1,4 +1,5 @@
-import { appendFile, mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { inspect } from 'node:util';
 import { DefaultLogger, formatLocalIso, formatLogLine } from '@aalis/schema-log';
@@ -20,38 +21,36 @@ export interface FileLoggerHandle {
   dispose(): Promise<void>;
 }
 
-/** 拒绝原因可以是任何值，属性访问器或自定义检查函数抛错时仍保留崩溃记录 */
-function formatUnknownError(err: unknown): string {
-  try {
-    if (err instanceof Error) return String(err.stack || err.message);
-    return typeof err === 'string' ? err : inspect(err);
-  } catch {
-    return '(error value could not be printed)';
-  }
+/** 没人接的异常与拒绝可以是任何值 */
+function printed(err: unknown): string {
+  if (err instanceof Error) return String(err.stack || err.message);
+  return typeof err === 'string' ? err : inspect(err);
 }
 
 /**
- * 把一条崩溃记录直接追加进日志文件，不经日志中枢，也不经文件日志的写入队列；`scope` 是这一条的作用域。整条以一次写入
- * 追加：同时追加的另一条崩溃记录、队列里的日志都落在它的前面或后面，不插进中间。这个文件上装着文件日志、又要崩溃记录
- * 排在最后的，调用方先放开它（{@link FileLoggerHandle.dispose}）
+ * 把一条崩溃记录直接追加进日志文件，返回时已写完：不经日志中枢，也不经文件日志的写入队列；`scope` 是这一条的作用域。
+ * 同步写，取号到写完之间没有别的追加插进来：接连的几条按先后排，seq 随文件位置递增。这个文件上装着文件日志的，调用方先放开它
+ * （{@link FileLoggerHandle.dispose}）：队列是异步写的，不放开的话，这一条会插进写到一半的那一条里，或排到先记的前面
  */
-export async function appendCrashLog(label: string, err: unknown, logFile: string, scope: string): Promise<void> {
-  await mkdir(dirname(logFile), { recursive: true });
-  const line = formatLogLine({
-    seq: logHub.allocSeq(),
-    timestamp: formatLocalIso(new Date()),
-    level: 'error',
-    scope,
-    message: `${label}: ${formatUnknownError(err)}`,
-  });
-  // 不经写入队列，不知道文件末尾是不是只写了半行：一律先写一个换行，多出的空行读的时候跳过。
-  // 不用 appendFile：它把长内容切成几段各写一次，段与段之间别的追加插得进来
-  const file = await open(logFile, 'a');
+export function appendCrashLog(label: string, err: unknown, logFile: string, scope: string): void {
+  mkdirSync(dirname(logFile), { recursive: true });
+  // 不经写入队列，不知道文件末尾是不是只写了半行：一律先写一个换行，多出的空行读的时候跳过
+  const lineOf = (detail: string): string =>
+    `\n${formatLogLine({
+      seq: logHub.allocSeq(),
+      timestamp: formatLocalIso(new Date()),
+      level: 'error',
+      scope,
+      message: `${label}: ${detail}`,
+    })}`;
+  let line: string;
   try {
-    await file.write(`\n${line}`);
-  } finally {
-    await file.close();
+    line = lineOf(printed(err));
+  } catch {
+    // 打印它时执行的外来代码（属性访问器、自定义检查函数）抛错，或长得写不成一条：写一句占位，记录照样留下
+    line = lineOf('(error value could not be printed)');
   }
+  appendFileSync(logFile, line);
 }
 
 /** 第 n 份历史日志的路径，编号插在扩展名前：logs/latest.log → logs/latest.1.log。 */

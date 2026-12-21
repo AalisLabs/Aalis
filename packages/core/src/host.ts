@@ -93,15 +93,18 @@ export interface Host {
   readonly app: App;
   /**
    * 冷启动：接上配置的热重载，发现并登记首批插件，等到没有正在初始化的插件，发起一次保存把配置文件对齐到现在的说明
-   * （不等它写完），点名依赖没满足的插件。起完兑现 true。途中开始了停机或受理了重启的不再往下做，等那一次结束落定后
-   * 兑现 false；停机开始或重启受理之后才调的不接热重载、不发现插件。只做一次，再调交回同一个 Promise
+   * （不等它写完），点名依赖没满足的插件，再让出一个任务：最后激活的插件漏接的拒绝在兑现之前已由平台报出。起完兑现 true。
+   * 首批插件加载完之前开始了停机或受理了重启的不再往下做，之后才开始的照做完；两种都等那一次结束落定后兑现 false。停机
+   * 开始或重启受理之后才调的不接热重载、不发现插件。只做一次，再调交回同一个 Promise
    */
   start(): Promise<boolean>;
   /**
-   * 停机：只做一次，再调交回同一个 Promise。受理当场记下（此后的重启请求被拒），下一个微任务里断开交给重启策略的信号、
+   * 停机：只做一次，再调交回同一个 Promise。受理当场记下（此后的重启请求被拒）并断开 {@link Host.ending}，下一个微任务里
    * 开始停 App，至多等 stopTimeoutSeconds（停的时候现读）；停完或到时，再等在途的重启落定，兑现停完了没有
    */
   shutdown(): Promise<boolean>;
+  /** 停机受理当场断开（{@link Host.shutdown}，插件经 host-shutdown 请求的也算）；只是重启的不断开。交给重启策略的也是它 */
+  readonly ending: AbortSignal;
 }
 
 /**
@@ -154,7 +157,7 @@ export function createHost(platform: HostPlatform): Host {
   reportSlowPlugins(app);
 
   // ── 结束：停机与重启共用同一次带上限的停 ──
-  /** 停机开始时断开，交给重启策略 */
+  /** 停机受理时断开，交给重启策略 */
   const ending = new AbortController();
   let stopping: Promise<boolean> | undefined;
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：停的时候现读，改了不用重启 */
@@ -163,15 +166,19 @@ export function createHost(platform: HostPlatform): Host {
   /** 在途的重启：不拒绝，策略的失败已记下 */
   let restarting: Promise<void> | undefined;
   let shutting: Promise<boolean> | undefined;
-  // 断信号与停都在下一个微任务里，不在调用方的栈上。在途的重启看到信号断开就停下、就此返回，只有回滚要做完
+  // 停在下一个微任务里，不在调用方的栈上。在途的重启看到信号断开就停下、就此返回，只有回滚要做完
   // （重装途中结束运行，工程停在「声明旧版、装着新版」的状态），所以等它落定
-  const shutdown = (): Promise<boolean> =>
-    (shutting ??= Promise.resolve().then(async () => {
+  const shutdown = (): Promise<boolean> => {
+    if (!shutting) {
+      shutting = Promise.resolve().then(async () => {
+        const stopped = await stop();
+        await restarting;
+        return stopped;
+      });
       ending.abort();
-      const stopped = await stop();
-      await restarting;
-      return stopped;
-    }));
+    }
+    return shutting;
+  };
 
   // 宿主服务先于任何插件接上：插件激活时就要用到，文档里的服务偏好要在全部提供者上线前生效
   if (platform.logs) root.provide.use(hostLogs, createHostLogs(platform.logs, app.logger), { exclusive: true });
@@ -245,6 +252,7 @@ export function createHost(platform: HostPlatform): Host {
   return {
     app,
     shutdown,
+    ending: ending.signal,
     start: () =>
       (started ??= (async () => {
         if (shutting || restarting) return ended();
@@ -260,7 +268,9 @@ export function createHost(platform: HostPlatform): Host {
         // 依赖 A 所提供服务的 B 静默挂起，用户只看到 A 的报错，不知道 B 也一并用不了。这里各报一句，只点名缺的服务
         for (const [instance, missing] of unprovidedServices(app.plugins.getStatus(), root.services.use))
           app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
-        // 对齐与点名都执行外来代码（存储的 save、日志的订阅方）：它们引出了停机或重启的，这次启动同样不算完成
+        // 让出一个任务再定：最后激活的插件在初始化里漏接的拒绝，平台到任务边界才报出，零延时的定时器也在这里到点。到这时
+        // 开始了停机或受理了重启的，这次启动同样不算完成
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
         return shutting || restarting ? ended() : true;
       })()),
   };

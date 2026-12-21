@@ -16,7 +16,7 @@
 - @aalis/core：热重载把手改进配置文件的明文移进密钥存储时，按配置文件上改动前的内容取键。原先按内存里的文档取：上一次保存没写成（被拒或写失败）时，内存里那次改动引用的键被手改的明文盖掉，共用这个键的别的实例拿到的成了这个明文。
 - @aalis/core：按配置文件重载一个实例时，内核没受理这次重载的（实例正在卸载、新配置过不了校验），不再记「插件 X 配置已变更，正在重新加载...」那一行。
 - @aalis/core、@aalis/runtime：配置的热重载在冷启动一开始、发现插件之前就接上，原先等首批插件都起完才接。启动途中手改 `aalis.config.yaml` 或 `secrets.yaml`：插件登记之前改的，首批按改后的那一份登记；登记之后改的当场按新内容重载，不等启动完。原先这份修改要等启动完才读进来，有插件的初始化一直不返回时就一直不生效。
-- @aalis/core、@aalis/runtime（破坏性）：宿主的装配进了 @aalis/core 的 `createHost(platform)`：配置文档与 `host-config`、插件发现与 `plugin-source`、登记前的配置同步与热重载、点出慢插件、停机与重启的受理、读日志的交接，先后固定。平台交来 `HostPlatform`（`config`、`logger`、`loader`，可选的 `configSync`、`logs`、`restart`、`exit`、`addDirectory`），交回 `Host`（`app`、`start()`、`shutdown()`）；给了 `logs`、`restart`、`exit` 才提供 `host-logs`、`host-restart`、`host-shutdown`。`start` 改为经它装配。@aalis/core 新导出 `createHost` 与类型 `Host`、`HostPlatform`、`HostLogSource`、`RestartStrategy`、`PluginSourceDriver`。自己装配的宿主改为给出平台项、调 `createHost`（@aalis/runtime 不再导出的装配件见「内核拆成单独的包」一节）。
+- @aalis/core、@aalis/runtime（破坏性）：宿主的装配进了 @aalis/core 的 `createHost(platform)`：配置文档与 `host-config`、插件发现与 `plugin-source`、登记前的配置同步与热重载、点出慢插件、停机与重启的受理、读日志的交接，先后固定。平台交来 `HostPlatform`（`config`、`logger`、`loader`，可选的 `configSync`、`logs`、`restart`、`exit`、`addDirectory`），交回 `Host`（`app`、`start()`、`shutdown()`，与停机受理时断开的信号 `ending`）；给了 `logs`、`restart`、`exit` 才提供 `host-logs`、`host-restart`、`host-shutdown`。`start` 改为经它装配。@aalis/core 新导出 `createHost` 与类型 `Host`、`HostPlatform`、`HostLogSource`、`RestartStrategy`、`PluginSourceDriver`。自己装配的宿主改为给出平台项、调 `createHost`（@aalis/runtime 不再导出的装配件见「内核拆成单独的包」一节）。
 - @aalis/runtime（破坏性）：不再导出 `createHostRestart`、`createHostLogs`（受理重启与日志的交接在 @aalis/core 的 `createHost` 里），类型 `RestartStrategy` 改从 `@aalis/core` 引。`RestartStrategy.restart` 收到的参数多一个 `signal`（宿主开始停机时断开），`RespawnOptions.signal` 与 `createServiceRestartStrategy` 的 `hooks.signal` 去掉：信号随每次 `restart` 交来。
 - @aalis/runtime：`start` 起来的实例有两处看得到的变化。Ctrl+C 的提示在头一个 SIGINT 到时写一次，停机已经由终止信号或插件请求的关机发起时也写（原先这时不写）。启动途中受理的重启失败（重启策略抛错）之后，`start` 不再接着做完启动，也不向父进程回报就绪。
 - @aalis/core（破坏性）、@aalis/runtime、@aalis/plugin-webui-server、@aalis/plugin-commands、@aalis/plugin-package-manager：宿主日志、重启两份契约并进 @aalis/core，`@aalis/api-host-logs`、`@aalis/api-host-restart` 两个包不再单独存在。`hostLogs`、`HostLogs`、`RecentLogsOptions`、`SubscribeLogsOptions`、`hostRestart`、`HostRestart`、`RestartRollback` 名字、服务名与行为不变，一律改从 `@aalis/core` 引。
@@ -90,7 +90,7 @@
   - 前台重启把数据目录交给新进程时，旧进程先放开日志文件、等排着的写完才启动新进程，之后不再写它：它等新进程报就绪的那一段里记的日志与崩溃记录只打到终端。原先照样按路径追加，落进新进程轮转出来的 `latest.log`，那一轮的文件里混进上一代的 seq。`RespawnOptions` 加可选的 `beforeHandoff`（停完了、带着 `env` 启动新进程之前调一次，等它落定才启动；出错时记一条、照样启动，等的途中宿主开始了停机的不再启动）。
   - 回滚之后重新启动旧版，等到操作系统建出新进程才退出：建不出的写「Rolled back, but the old version could not be started again (…); start it by hand.」，原先照样写「Rolled back and started the old version again.」。
   - `spawn` 当场抛错（参数与环境超出容量等）与新进程没启动起来同样处理：带回滚凭据的回滚，回滚的重装命令这样失败的按依赖重装失败报。原先重启就此中断、不回滚。
-  - 启动途中插件请求了重启：`start()` 不再把这次启动当成完成，等重启结束进程。这个进程自己也是重启出来的时，在它的接手者起来之后、以 0 退出之前向上一代报就绪：上一代不把它当成没起来，不回滚安装集、不启动旧版。它的接手者没起来、它回滚并建出了旧版进程的，也在退出之前报（退出码仍是 1）：上一代不再回滚一遍、再启动一份。重启出来的进程启动途中被关机（终止信号、输出断开或关机请求）停下的，同样在以 0 退出之前向上一代报就绪：上一代不把这次有意的停机当成新版起不来。原先它没报就退出，带回滚凭据的上一代回滚安装集、又启动一份旧版。它启动了接手者、交接还没有结果时出了没人接的异常的，等到有了结果再以 1 退出（至多等到 `readyTimeoutMs`，加上回滚时的重装），接手者起来了的先向上一代报就绪：原先当即退出，上一代回滚安装集、又启动一份旧版，而接手者正跑在新版上、占着实例锁，在回滚途中的则丢下只做了一半的重装。`createProcessRespawnStrategy` 交回的策略为此多一个 `handoff()`。
+  - 启动途中插件请求了重启：`start()` 不再把这次启动当成完成，等重启结束进程。这个进程自己也是重启出来的时，在它的接手者起来之后、以 0 退出之前向上一代报就绪：上一代不把它当成没起来，不回滚安装集、不启动旧版。它的接手者没起来、它回滚并建出了旧版进程的，也在退出之前报（退出码仍是 1）：上一代不再回滚一遍、再启动一份。回滚的重装途中被关机、重装又失败的，进程由那次关机结束，同样先报。重启出来的进程启动途中被关机（终止信号、输出断开或关机请求）停下的，同样在以 0 退出之前向上一代报就绪：上一代不把这次有意的停机当成新版起不来。原先它没报就退出，带回滚凭据的上一代回滚安装集、又启动一份旧版。停的途中又出了没人接的异常、以 1 退出的也一样先报。它启动途中出了没人接的异常或拒绝、崩溃记录还没写完插件就都起完了的（最后一个插件的初始化漏接的拒绝也算），不再向上一代报就绪：上一代照常回滚，原先当它起来了、放手退出。它启动了接手者、交接还没有结果时出了没人接的异常的，等到有了结果再以 1 退出（等新进程报就绪那一段至多 `readyTimeoutMs`，回滚的重装没有时限），接手者起来了的先向上一代报就绪：原先当即退出，上一代回滚安装集、又启动一份旧版，而接手者正跑在新版上、占着实例锁，在回滚途中的则丢下只做了一半的重装。`createProcessRespawnStrategy` 交回的策略为此多一个 `handoff()`，`RespawnOptions` 多一个可选的 `exit`（怎样结束本进程，缺省 `process.exit`）。
   - 回滚时的依赖重装命令自成进程组、标准输入不接终端：回滚途中在终端按 Ctrl+C 不再打断重装。
   - 取实例锁之后只删这次核对过的更低代号的锁文件，不再删掉别的进程在核对之后才建出的锁。
   - 锁文件里的 `startId`、`bootId`、`pidNs` 不是非空的字符串时按坏锁接手。原先其中的 `pidNs` 写成别的类型或空串会被当成另一个命名空间，一直报占用。
@@ -111,8 +111,8 @@
   - 未处理的拒绝原因连打印都会抛错时（访问器或自定义检查函数抛错），stderr 上与崩溃记录里各写一句 `(error value could not be printed)`，崩溃记录照样留下；原先宿主打印原因的那一步抛错，崩溃记录没写。
   - 崩溃记录的时间戳与别的日志同一种写法（带本地时区偏移的 ISO-8601），原先是 UTC。
   - 致命错误收尾时先放开文件日志（退订、等排着的写完）再写崩溃记录：崩溃记录是 `latest.log` 的最后一条，这之后记的日志只打到终端。原先只等排着的写完、不退订：崩溃记录长到要分几次写入时，这期间记的日志插进中间，两边的行都读不回。
-  - 致命错误收尾途中（等文件日志写完、写崩溃记录）又来一个未捕获的错误或未处理的拒绝时，两个各自打印、各自写崩溃记录，先写完的那一个结束进程；每条崩溃记录以一次写入追加，两条都很长时也各是完整的一行。原先后一个当场以 1 退出：头一个的崩溃记录没写进 `latest.log`，后一个连 stderr 都没打印。
-  - 停机或重启途中出了没人接的异常或拒绝（如插件的清理里漏接一个拒绝）时，那次停机、重启的退出让给致命错误的收尾：崩溃记录写进 `latest.log`，进程以 1 结束。原先停机的退出抢在前面：崩溃记录没写进文件，退出码是 0。
+  - 致命错误收尾途中（等文件日志写完、写崩溃记录）又来一个未捕获的错误或未处理的拒绝时，两个各自打印、各自写崩溃记录，先走完的那一个结束进程；崩溃记录同步追加，两条都很长时也各是完整的一行、按先后排。`appendCrashLog` 随之改为同步，返回时已写完。原先后一个当场以 1 退出：头一个的崩溃记录没写进 `latest.log`，后一个连 stderr 都没打印。
+  - 停机或重启途中（启动新进程之前）出了没人接的异常或拒绝（如插件的清理里漏接一个拒绝）时，那次停机、重启的退出让给致命错误的收尾：崩溃记录写进 `latest.log`，进程以 1 结束，不启动新进程。原先停机的退出抢在前面：崩溃记录没写进文件，退出码是 0。
 - @aalis/schema-log：`DefaultLogger` 的附加参数拼出来超过引擎的字符串上限时不再抛错，这一条只记正文。
 - @aalis/schema-log：新增导出 `formatLocalIso(date)`：`LogEntry.timestamp` 的写法，不经 `DefaultLogger` 自己造记录的一方用它出时间戳。
 - @aalis/runtime：配置文件与密钥文件读写的几处：
@@ -471,7 +471,7 @@
 - @aalis/plugin-websearch-serper：`web_search` 的自然结果里，链接是搜索引擎的跳转链接（主机 `google.com` 或 `www.google.com`、路径 `/goto`，点开可能打不开）的那一条只给序号、标题与摘要，别的照旧带链接，不看排第几；工具说明加一句：没有带链接的结果是搜索服务没给出原网页网址的，要读它的原网页就换个更准的词再搜。原先跳转链接原样交出。`web-search` 服务的 `search()` 不变。
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。记忆后端没有 `getMessagesBySessionRange`、或向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。队列满了丢掉的、向量化失败的不补。实时收录与补收用同一个判断，入站按存档记下的 `Source` 判，原先按入站消息的 `source`，第一方存档两者相同。原先停下时等排着的与在途的收录全部做完才关完（向量化不接中止信号）；没有补收，崩溃时排着与在途的那几条从此不在向量库里。
 - @aalis/runtime：新进程在报就绪前结束时，「The new process did not start」那一句带上它是怎么结束的（如 `(exit code 3)`、`(SIGKILL)`）。原先只有操作系统没建出进程时才带原因：被信号结束的新进程没有任何输出，看不出它是怎么没的。
-- @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
+- @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
 - @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。原先先取全库最近的 topK×4 条（`recallRoles: others-only` 时 ×8）再按可见范围筛：别的会话的高分向量占满这一批时，本会话分数够的向量排不进来就召回不到，别的会话越多越活跃漏得越多。按平台可见时仍是先取全库最近的再筛，别的平台的向量占多数时召回会少于 topK，甚至为零。
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。

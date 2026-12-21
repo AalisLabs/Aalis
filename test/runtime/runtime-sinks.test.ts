@@ -1,3 +1,4 @@
+import { constants } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -234,7 +235,7 @@ describe('runtime file-logger', () => {
       const another = entries.find(entry => entry?.message === 'another');
       expect(later).toMatchObject({ scope: 'flog', level: 'warn' });
       expect(another).toMatchObject({ scope: 'flog', level: 'info' });
-      expect(another?.seq, 'seq 递增').toBeGreaterThan(later?.seq ?? Number.POSITIVE_INFINITY);
+      expect(another!.seq, 'seq 递增').toBeGreaterThan(later!.seq);
     } finally {
       await handle.dispose();
     }
@@ -351,11 +352,11 @@ describe('runtime file-logger', () => {
     }
   });
 
-  it('appendCrashLog 写入 Error 堆栈', async () => {
-    const file = join(dir, 'crash.log');
+  it('appendCrashLog 写入 Error 堆栈；日志目录不在时先建', () => {
+    const file = join(dir, 'logs', 'crash.log');
     const err = new Error('crashy');
     const next = logHub.allocSeq() + 1;
-    await appendCrashLog('test-crash', err, file, 'aalis:runtime');
+    appendCrashLog('test-crash', err, file, 'aalis:runtime');
     const [entry] = readEntries(file);
     // 序号接着本进程日志中枢的往下排：同一份日志文件里不与别的记录重号
     expect(entry).toMatchObject({
@@ -367,10 +368,10 @@ describe('runtime file-logger', () => {
     expect(Date.parse(entry.timestamp)).not.toBeNaN();
   });
 
-  it('appendCrashLog 的时间戳与别的日志同一种写法：本地时间带偏移', async () => {
+  it('appendCrashLog 的时间戳与别的日志同一种写法：本地时间带偏移', () => {
     const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(-480);
     try {
-      await appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
+      appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
     } finally {
       offset.mockRestore();
     }
@@ -379,17 +380,18 @@ describe('runtime file-logger', () => {
 
   it('文件末尾留下半行时，仍能读回 appendCrashLog 追加的崩溃记录', async () => {
     writeFileSync(logFile, '残行');
-    await appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
+    appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
     const log = new DefaultLogger('flog', 'info', logHub);
     const logs = fileHostLogs(logHub, { path: logFile, flush: async () => {} }, log);
     expect(await logs.recent(1)).toMatchObject([{ level: 'error', message: '崩溃: 原因' }]);
   });
 
-  it('两条都长过文件一次写入长度的崩溃记录同时追加：各是完整的一行，不互相插进中间', async () => {
+  it('appendCrashLog 返回时已写进文件：接连两条各是完整的一行、按先后排，seq 递增', () => {
     const reasons = ['a', 'b'].map(char => char.repeat(4 * 1024 * 1024));
-    await Promise.all(reasons.map(reason => appendCrashLog('崩溃', reason, logFile, 'aalis:runtime')));
-    const read = new Set(readEntries(logFile).map(entry => entry.message));
-    expect(reasons.map(reason => read.has(`崩溃: ${reason}`))).toEqual([true, true]);
+    for (const reason of reasons) appendCrashLog('崩溃', reason, logFile, 'aalis:runtime');
+    const read = readEntries(logFile);
+    expect(read.map((entry, i) => entry.message === `崩溃: ${reasons[i]}`)).toEqual([true, true]);
+    expect(read[1].seq).toBeGreaterThan(read[0].seq);
   });
 
   const fail = (): never => {
@@ -400,17 +402,27 @@ describe('runtime file-logger', () => {
     ['读取消息', Object.defineProperty(Object.assign(new Error(), { stack: undefined }), 'message', { get: fail })],
     ['将堆栈转成文本', Object.assign(new Error(), { stack: { toString: fail } })],
     ['自定义检查', { [inspect.custom]: fail }],
-  ])('appendCrashLog 在%s时抛错仍写下标签和占位文本', async (_label, reason) => {
-    await appendCrashLog('未处理的拒绝', reason, logFile, 'aalis:runtime');
+    [
+      '堆栈接上标签（超过引擎的字符串上限）',
+      Object.assign(new Error(), { stack: 'x'.repeat(constants.MAX_STRING_LENGTH) }),
+    ],
+  ])('appendCrashLog 在%s时抛错仍写下标签和占位文本', (_label, reason) => {
+    appendCrashLog('未处理的拒绝', reason, logFile, 'aalis:runtime');
     expect(readEntries(logFile)).toMatchObject([
       { level: 'error', message: '未处理的拒绝: (error value could not be printed)' },
     ]);
   });
 
-  it('appendCrashLog 处理非 Error 值', async () => {
+  it('appendCrashLog 写不进文件：抛出系统的错，不当成打印不出再写一条占位', () => {
+    const seq = logHub.allocSeq();
+    expect(() => appendCrashLog('崩溃', '原因', dir, 'aalis:runtime')).toThrow('EISDIR');
+    expect(logHub.allocSeq() - seq, '占位的那一条会再取一个序号').toBe(2);
+  });
+
+  it('appendCrashLog 处理非 Error 值', () => {
     const file = join(dir, 'crash.log');
-    await appendCrashLog('s-crash', 'plain-string', file, 'aalis:runtime');
-    await appendCrashLog('o-crash', { code: 42 }, file, 'aalis:runtime');
+    appendCrashLog('s-crash', 'plain-string', file, 'aalis:runtime');
+    appendCrashLog('o-crash', { code: 42 }, file, 'aalis:runtime');
     expect(readEntries(file).map(e => e.message)).toEqual(['s-crash: plain-string', 'o-crash: { code: 42 }']);
   });
 
@@ -420,9 +432,9 @@ describe('runtime file-logger', () => {
     ['BigInt', 42n, 'rejection: 42n'],
     ['带 BigInt 的对象', { id: 123n }, 'rejection: { id: 123n }'],
     ['带环的对象', cyclic, 'rejection: <ref *1> { self: [Circular *1] }'],
-  ])('appendCrashLog 遇到 JSON 写不出的值（%s）照样留下记录', async (_label, reason, message) => {
+  ])('appendCrashLog 遇到 JSON 写不出的值（%s）照样留下记录', (_label, reason, message) => {
     const file = join(dir, 'crash.log');
-    await appendCrashLog('rejection', reason, file, 'aalis:runtime');
+    appendCrashLog('rejection', reason, file, 'aalis:runtime');
     expect(readEntries(file).map(e => e.message)).toEqual([message]);
   });
 

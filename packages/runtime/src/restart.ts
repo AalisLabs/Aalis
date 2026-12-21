@@ -53,11 +53,14 @@ export interface RespawnOptions {
   readyTimeoutMs?: number;
   /**
    * 停机之后、启动新进程之前等到落定，出错时记一条、照样往下走：宿主在这里把文件日志写完。新进程一起来就轮转日志，
-   * 停机尾声的日志（停机没停完时「还在关的是谁」那一条）要先进 latest.log。
-   * 交接有了结果、策略退出之前再等它一次，它落定之后当即退出：宿主让它在致命错误的收尾开始之后不再落定，这次退出就不会
-   * 抢在那次收尾前面
+   * 停机尾声的日志（停机没停完时「还在关的是谁」那一条）要先进 latest.log
    */
   beforeExit?: () => Promise<void>;
+  /**
+   * 交接有了结果，以 `code` 结束本进程；不给时是 `process.exit`。宿主在致命错误的收尾已经开始时不退出：进程由那次收尾
+   * 写完崩溃记录后结束
+   */
+  exit?: (code: number) => void;
   /**
    * 本进程停完了、就要带着 {@link env} 启动接手的新进程时调一次，等到落定才启动（出错时记一条、照样启动）：新进程一起来就
    * 轮转日志，宿主在这里放开日志文件、等排着的写完，此后本进程记的不再写进去（按路径写的会落进新进程那一轮的文件）。等它
@@ -121,15 +124,6 @@ function report(message: string, err: unknown): void {
   }
 }
 
-/** 等宿主的收尾落定；出错记一条、照样往下走 */
-async function settle(tag: string, beforeExit: RespawnOptions['beforeExit']): Promise<void> {
-  try {
-    await beforeExit?.();
-  } catch (err) {
-    report(`${tag} Error in the pre-exit step; restarting anyway:`, err);
-  }
-}
-
 /** 停掉 App，再等宿主的收尾落定；哪一步出错都记一条、照样往下走。交回停完了没有 */
 async function stopAndSettle(
   tag: string,
@@ -143,7 +137,11 @@ async function stopAndSettle(
     // 无法完全停止也要往下走：僵尸态比一次不完全的重启更糟
     report(`${tag} Error while stopping the app; restarting anyway:`, err);
   }
-  await settle(tag, beforeExit);
+  try {
+    await beforeExit?.();
+  } catch (err) {
+    report(`${tag} Error in the pre-exit step; restarting anyway:`, err);
+  }
   return stopped;
 }
 
@@ -193,25 +191,23 @@ export function createServiceRestartStrategy(hooks: Pick<RespawnOptions, 'name' 
  * 交接把数据目录给了一个已经建出来的后继进程，就先向本进程的父进程报就绪（{@link reportReady}），等发送落定：
  * 第 2 步建出了新进程、第 4 步等到 ready 或超时、回滚之后建出了旧版进程，这三处。本进程自己也是重启出来的、启动途中又受理了
  * 重启时，还没向上一代报过就绪，上一代看到的只有它的退出，会把它当成没起来，去回滚安装集、再启动一份，而后继进程正跑在
- * 盘上那一版上。没有后继进程的各支（新进程夭折而没有回滚凭据、还原失败、重装失败、旧版进程建不出）不报。被停机打断的
- * 这里也不报：进程由那次停机结束，`start` 在停机的退出之前报，有意的停机不是新版起不来。
- * 交接有了结果之后、退出之前再等一次 `beforeExit`（见该选项的说明）。
+ * 盘上那一版上。没有后继进程的各支（新进程夭折而没有回滚凭据、还原失败、重装失败、旧版进程建不出）不报。宿主这时已开始
+ * 停机的，进程由那次停机结束，`start` 在停机的退出之前报：有意的停机不是新版起不来。
  *
- * 交接途中本进程出了没人接的异常、要由宿主的致命错误收尾以 1 结束的，宿主先等交回的 `handoff()` 落定再退出：新进程起没起来
- * 要等操作系统与新进程回话才知道，这时就退出的话，上一代只看到它报就绪之前退出，去回滚安装集、再启动一份，而后继进程可能
- * 正跑在盘上那一版上，回滚的重装也可能还在改同一份安装集。等它落定，后继进程起来了的已经向父进程报过，没起来的回滚也做完了。
- * 至多等到 `readyTimeoutMs`，加上回滚时的重装。
+ * 交接途中本进程出了没人接的异常、要由宿主的致命错误收尾以 1 结束的，宿主先等交回的 `handoff()` 落定再退出：这时后继进程
+ * 起没起来还不知道，本进程的回滚也可能正重装到一半，退出了上一代同样误回滚。等它落定，后继进程起来了的已经向父进程报过，
+ * 没起来的回滚也做完了。其中有时限的只有等新进程报就绪那一段（`readyTimeoutMs`）；回滚的重装、向父进程发送的落定没有。
  *
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
  * **宿主发起停机**（交来的 `signal` 断开）打断这个时序。重启途中断开了，操作者要的是停下：第 2 步做完、第 3 步的
  * `beforeHandoff` 落定时已经断开的，不启动新进程；第 4 步等待期间断开的，让新进程停下（见 `terminate`）、不再等它，它在后台停下，这期间还占着实例锁；回滚途中断开的，
- * 还原与重装照常做完（重装失败照旧以 1 退出），不再启动旧版。三种情形都就此返回、不自行退出，进程由那次停机按它的退出码
- * 结束：宿主的停机等策略返回再退出，重装途中退出的话工程停在「声明旧版、装着新版」的状态。带回滚凭据而被打断时记一条
+ * 还原与重装照常做完，不再启动旧版。三种情形都就此返回、不自行退出，进程由那次停机按它的退出码
+ * 结束：宿主的停机等策略返回再退出，重装途中退出的话工程停在「声明旧版、装着新版」的状态。前两种带着回滚凭据的记一条
  * 说明：更新留在盘上，没有新进程替它验证。
  * 不等后继进程报就绪就退出的两处（第 2 步没停完时启动的新进程、回滚之后启动的旧版进程）一启动就算交出去了，与第 4 步等到
- * ready 或超时之后一样：这之后才断开的不算打断，后继进程照常接手，本进程照原来的退出码退出。
+ * ready 或超时之后一样：这之后才断开的不算打断，后继进程照常接手，本进程同样由那次停机结束。
  *
  * **只受理一次**：头一次调用起，之后的调用一律忽略；头一次被停机打断、已经返回的也一样，那时应用已经停了。
  * 经 host-restart 服务来的请求在 core 那里已经只受理一次；策略也可以
@@ -223,6 +219,7 @@ export function createProcessRespawnStrategy(
   opts: RespawnOptions,
 ): RestartStrategy & { handoff(): Promise<unknown> | undefined } {
   const readyTimeoutMs = opts.readyTimeoutMs ?? 30_000;
+  const exit = opts.exit ?? (code => process.exit(code));
   const tag = `[${opts.name}]`;
   /** 那一次交接，兑现退出码；被停机打断的兑现 undefined。各步出的错都在里面接住，不拒绝。还没开始时没有 */
   let handoff: Promise<number | undefined> | undefined;
@@ -252,6 +249,15 @@ export function createProcessRespawnStrategy(
     });
   }
 
+  /** 被宿主的停机打断：带着回滚凭据的说明一句。没有退出码可交，进程由那次停机结束 */
+  function interrupted(rollback: unknown): undefined {
+    if (isRestartRollback(rollback)) {
+      console.error(
+        `${tag} Restart interrupted by a shutdown; the update stays in place and is not rolled back automatically (${rollback.reason}).`,
+      );
+    }
+  }
+
   /** 停机没停完的交接：启动新进程，建出来就算交出去了 */
   async function abandon(rollback: unknown): Promise<number> {
     if (isRestartRollback(rollback)) {
@@ -269,11 +275,7 @@ export function createProcessRespawnStrategy(
   }
 
   /** 停完了的交接：启动新进程、等它报就绪，它在那之前就没了的按凭据回滚 */
-  async function handOver(
-    signal: AbortSignal,
-    rollback: unknown,
-    interrupted: () => void,
-  ): Promise<number | undefined> {
+  async function handOver(signal: AbortSignal, rollback: unknown): Promise<number | undefined> {
     const child = spawnChild(true);
     /**
      * `cause` 是新进程怎么没的：没启动起来的（可执行文件找不到等）是出错原因，报就绪前结束的是退出码或结束它的信号。
@@ -303,10 +305,7 @@ export function createProcessRespawnStrategy(
             child.on('exit', (code, killedBy) => done({ cause: killedBy ?? `exit code ${code}` }));
             child.on('error', err => done({ cause: err.message }));
           });
-    if (outcome === 'interrupted') {
-      interrupted();
-      return undefined;
-    }
+    if (outcome === 'interrupted') return interrupted(rollback);
     if (outcome === 'taken') {
       await reportReady();
       return 0;
@@ -390,28 +389,20 @@ export function createProcessRespawnStrategy(
   const { restart } = once(tag, async ({ stop, signal, rollback }) => {
     await new Promise(r => setTimeout(r, 500));
     const stopped = await stopAndSettle(tag, stop, opts.beforeExit);
-    const interrupted = (): void => {
-      if (isRestartRollback(rollback)) {
-        console.error(
-          `${tag} Restart interrupted by a shutdown; the update stays in place and is not rolled back automatically (${rollback.reason}).`,
-        );
-      }
-    };
     // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
-    if (signal.aborted) return interrupted();
+    if (signal.aborted) return interrupted(rollback);
     if (stopped) {
       try {
         await opts.beforeHandoff?.();
       } catch (err) {
         report(`${tag} Error in the handoff step; restarting anyway:`, err);
       }
-      if (signal.aborted) return interrupted();
+      if (signal.aborted) return interrupted(rollback);
     }
-    handoff = stopped ? handOver(signal, rollback, interrupted) : abandon(rollback);
+    handoff = stopped ? handOver(signal, rollback) : abandon(rollback);
     const code = await handoff;
-    if (code === undefined) return;
-    await settle(tag, opts.beforeExit);
-    process.exit(code);
+    // 宿主已开始停机的不自行退出，被打断的（没有退出码）也在其中：进程由那次停机结束
+    if (code !== undefined && !signal.aborted) exit(code);
   });
   return { restart, handoff: () => handoff };
 }

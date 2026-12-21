@@ -25,12 +25,14 @@
 //                      向前跳一分钟，跳的那一刻写下 cwd/clock-jumped
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数
 //   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启，
-//                      写成 uncaught 的下一拍抛一个没人接的异常），
+//                      写成 uncaught 的下一拍抛一个没人接的异常，写成 reject 的留下一个未处理的拒绝、这次 apply 当场返回：只有它一个插件，拒绝
+//                      报出来时它已激活完、启动还没走完，写成 reject-shutdown 的在它报出来、宿主开始收尾之后再请求关机），
 //                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
-//                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed。写成 `<信号>@gen2` 则只有第二代这样做
-//   AALIS_E2E_DISPOSE_REJECT  设了就让 e2e-probe 收尾时留下一个未处理的拒绝，收尾照常返回
-//   AALIS_E2E_READY_THROW  设了就当本进程是带 IPC 启动的（装一个 process.send 的替身）：向父进程回报的那次发送晚一拍落定，
-//                      落定之前先抛一个没人接的异常。配 AALIS_E2E_STARTUP_SIGNAL（启动途中就停机的，回报只在退出之前发一次）
+//                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed。写成 `<信号>@gen2` 则只有第二代这样做。
+//   AALIS_E2E_DISPOSE_REJECT  写成 `1` 时 e2e-probe 收尾时留下一个未处理的拒绝，收尾照常返回。写成 `gen2` 则只有第二代这样做
+//   AALIS_E2E_READY_THROW  设了就当本进程是带 IPC 启动的（装一个 process.send 的替身）：向父进程回报的发送都晚一拍落定，第几次的
+//                      落定之前先抛一个没人接的异常。启动完成时回报一次、停机退出之前再一次；启动途中就停机的没有前一次。退出之前那一次途中出了致命错误的，
+//                      致命错误的收尾再报一次
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完；
@@ -39,8 +41,9 @@
 //                      已经轮转）之后，先写下 cwd/gen1-late，再经日志器记一条 warn（'log'）或留一个未处理的拒绝（'reject'）：
 //                      这时第一代已停完、把数据目录交了出去，还在等第二代报就绪；配 AALIS_E2E_APPLY_MS 让第二代还没启动完
 //   AALIS_E2E_CHAIN_FATAL  设了就让 'restart' 模式多一代：第二代在启动途中经宿主请求重启（配 AALIS_E2E_STARTUP_SIGNAL=host-restart@gen2），
-//                      等第三代的 e2e-probe 开始激活（写下 cwd/gen3-applying，这次激活再等 1.5 秒）之后抛一个没人接的异常：这时它已经把
-//                      数据目录交给第三代、还在等第三代报就绪。它退出时把退出码与那时第三代启动完了没有记进 cwd/gen2-exit.txt。最后一代是第三代
+//                      等第三代的 e2e-probe 开始激活（写下 cwd/gen3-applying，这次激活再等 1.5 秒、等完写下 cwd/gen3-applied）之后抛一个没人接的
+//                      异常：这时它已经把数据目录交给第三代、还在等第三代报就绪。它退出时把退出码与那时第三代等完那 1.5 秒没有记进
+//                      cwd/gen2-exit.txt（等完在报就绪之前）。最后一代是第三代
 //   AALIS_E2E_LINGER_MS  'restart' 模式的第一代退出时多活这么多毫秒（同步空等，这段时间实例锁还是它的），随后把那一刻记进
 //                      cwd/gen1-exit-at.txt；第二代把自己那份实例锁建出的时刻记进 cwd/gen2-lock-at.txt。验证停机没停完的第一代
 //                      彻底不在之前第二代不取锁
@@ -54,6 +57,8 @@
 //                      'long' 的原因是 8 MiB 的字符串（崩溃记录长过文件一次写入的长度），留下它之后每一拍照常记一条日志
 //   AALIS_E2E_BACKLOG  'restart' 模式的第一代在 e2e-probe 收尾时先记 3000 条日志（停机之后把日志写完的那一步要等一阵），30 毫秒
 //                      后再记这么多条「e2e 积压」：它们排在那一步等的那些之后，第一代放开日志文件时还没写完
+//   AALIS_E2E_BACKLOG_THROW  配 AALIS_E2E_BACKLOG：第一代在日志文件里看到「e2e 积压」（这时正放开日志文件、等它们写完）就抛一个没人接的异常；
+//                      写成 SIGTERM 的改为给自己发这个信号
 //   AALIS_E2E_PLUGINS_DIR  设了才多登记两个：真的 plugin-custom-plugins，与只够它用的存储替身（self:/custom-plugins 落在数据目录的
 //                      self/custom-plugins）。验证数据目录里的插件包经插件来源的 addDirectory 装载、换新与卸下
 //
@@ -92,13 +97,14 @@ const mode = process.env.AALIS_E2E_MODE ?? 'daemon';
 // 'restart' 与 'tty-respawn' 模式的第一代经 host-restart 服务启动第二代进程，第二代照常运行；除此之外的第二次启动都是不该发生的
 const respawns = mode === 'restart' || mode === 'tty-respawn';
 const chainFatal = process.env.AALIS_E2E_CHAIN_FATAL !== undefined;
+const GEN3_APPLIED = resolve(process.cwd(), 'gen3-applied');
 /** 'restart' 模式的最后一代 */
 const lastGen = chainFatal ? 3 : 2;
 if (gen > (respawns ? lastGen : 1)) process.exit(99);
-if (chainFatal && gen === 2) {
+if (mode === 'restart' && gen === 2) {
   process.on('exit', code => {
-    const taken = existsSync(resolve(process.cwd(), 'started.3')) ? '第三代已启动完' : '第三代还没启动完';
-    writeFileSync(resolve(process.cwd(), 'gen2-exit.txt'), `${code} ${taken}`);
+    const applied = existsSync(GEN3_APPLIED) ? '第三代已等完' : '第三代还没等完';
+    writeFileSync(resolve(process.cwd(), 'gen2-exit.txt'), chainFatal ? `${code} ${applied}` : String(code));
   });
 }
 const reinstallMs = process.env.AALIS_E2E_REINSTALL_MS;
@@ -174,12 +180,13 @@ const plugin = definePlugin({
       const poll = setInterval(() => {
         if (!existsSync(GEN3_APPLYING)) return;
         clearInterval(poll);
-        throw new Error('e2e 第二代等第三代报就绪时出错');
+        throw new Error(`e2e 第二代${existsSync(GEN3_APPLIED) ? '来晚了，第三代已等完' : '等第三代报就绪时出错'}`);
       }, 20);
     }
     if (chainFatal && gen === 3) {
       writeFileSync(GEN3_APPLYING, '');
       await new Promise<void>(r => setTimeout(r, 1500));
+      writeFileSync(GEN3_APPLIED, '');
     }
     // 指令服务的替身：配置文档里的服务偏好指向它
     provide.use(commands, {} as never);
@@ -187,19 +194,32 @@ const plugin = definePlugin({
       if (slowMs > 0) await new Promise<void>(r => setTimeout(r, slowMs));
       if (mode === 'tty') logger.use.warn('e2e-probe 收尾');
       if (startupSignal) writeFileSync(resolve(process.cwd(), 'disposed'), '');
-      if (process.env.AALIS_E2E_DISPOSE_REJECT) void Promise.reject(new Error('e2e 收尾时漏接'));
+      if (['1', `gen${gen}`].includes(process.env.AALIS_E2E_DISPOSE_REJECT ?? ''))
+        void Promise.reject(new Error('e2e 收尾时漏接'));
       if (backlog > 0 && gen === 1) {
         for (let i = 0; i < 3000; i++) logger.use.info('e2e 垫底');
         setTimeout(() => {
           for (let i = 0; i < backlog; i++) app.logger.info('e2e 积压');
         }, 30);
+        if (process.env.AALIS_E2E_BACKLOG_THROW) {
+          const poll = setInterval(() => {
+            if (!readFileSync(resolve(process.cwd(), 'logs', 'latest.log'), 'utf-8').includes('e2e 积压')) return;
+            clearInterval(poll);
+            if (process.env.AALIS_E2E_BACKLOG_THROW === 'SIGTERM') process.kill(process.pid, 'SIGTERM');
+            else throw new Error('e2e 放开日志文件途中出错');
+          }, 20);
+        }
       }
     });
     if (startupSignal) {
       // 插件经宿主请求关机或重启，与给自己发终止信号是不同的入口
       if (startupSignal === 'host-shutdown') shutdown.use.shutdown();
       else if (startupSignal === 'host-restart') restart.use.restart();
-      else if (startupSignal === 'uncaught') {
+      else if (startupSignal.startsWith('reject')) {
+        // 宿主的监听先登记：轮到这一个时致命错误的收尾已经开始
+        if (startupSignal === 'reject-shutdown') process.once('unhandledRejection', () => shutdown.use.shutdown());
+        return void Promise.reject(new Error('e2e 启动途中出错'));
+      } else if (startupSignal === 'uncaught') {
         setImmediate(() => {
           throw new Error('e2e 启动途中出错');
         });
@@ -307,10 +327,12 @@ if (process.env.AALIS_E2E_CLOCK_JUMP !== undefined) {
   }, 200).unref();
 }
 if (process.env.AALIS_E2E_READY_THROW) {
+  let sends = 0;
   process.send = ((_message: unknown, callback: () => void) => {
+    const throws = ++sends === Number(process.env.AALIS_E2E_READY_THROW);
     setImmediate(() => {
       setImmediate(callback);
-      throw new Error('e2e 回报途中');
+      if (throws) throw new Error('e2e 回报途中');
     });
     return true;
   }) as typeof process.send;

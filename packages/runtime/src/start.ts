@@ -261,11 +261,13 @@ export async function start(opts: StartOptions): Promise<App> {
 
   // ── fatal handler（此后没人接的异常与拒绝由它接住；`start()` 自己被拒的交给调用方）──
   let fileLogger: FileLoggerHandle | undefined;
-  /** 致命错误的收尾开始了：进程由它写完崩溃记录后以 1 结束，停机与重启的退出让给它（见 flushLogs） */
+  /** 致命错误的收尾开始了：进程由它写完崩溃记录后以 1 结束，停机与重启的退出让给它（见 flushLogs、exit 与 respawn 的 exit） */
   let fatal = false;
   /** 前台重启的策略，下面装配时给；服务形态没有 */
   let respawn: ReturnType<typeof createProcessRespawnStrategy> | undefined;
-  // 崩溃记录还没写完又来一个的：各自打印、各自写崩溃记录，先写完的那一个结束进程
+  /** 宿主受理停机时断开（见 core 的 Host.ending），宿主装配好才有 */
+  let ending: AbortSignal | undefined;
+  // 收尾途中又来一个的：各自打印、各自写崩溃记录，先走完的那一个结束进程
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
     fatal = true;
     // 原因是外来的值，打印它也可能抛错（会抛错的访问器、自定义检查函数）：打印不出的写一句占位，崩溃记录照写。
@@ -279,12 +281,14 @@ export async function start(opts: StartOptions): Promise<App> {
       // 先放开文件日志（退订、等排着的写完）再写崩溃记录：它不经写入队列，排在它们后面才是文件的最后一条。
       // 放开之后本进程不再往这个文件里写别的
       await fileLogger?.dispose();
-      if (fileLogTarget) await appendCrashLog(label, err, fileLogTarget, runtimeScope);
+      if (fileLogTarget) appendCrashLog(label, err, fileLogTarget, runtimeScope);
     } catch {
       /* ignore */
     }
     // 前台重启正把数据目录交给后继进程的，等交接有了结果再退出（见 restart.ts 的 createProcessRespawnStrategy）
     await respawn?.handoff();
+    // 宿主已开始停机的，这次退出是有意的，出错在停机之前还是之后都一样：先向父进程回报（理由见下面的 exit）
+    if (ending?.aborted) await reportReady();
     process.exit(1);
   };
   process.on('uncaughtException', err => void exitWithFatalLog('Uncaught exception', err));
@@ -334,11 +338,17 @@ export async function start(opts: StartOptions): Promise<App> {
         env: { [handoffEnv]: instanceLock.handoffToken },
         unstoppedEnv: { [waitEnv]: '1' },
         beforeExit: flushLogs,
-        // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端。
-        // 退订之后排着的要写完才启动新进程：它们按路径追加，新进程轮转之后才写到的会落进它那一轮的文件
-        beforeHandoff() {
-          fileLogTarget = undefined;
-          return fileLogger?.dispose();
+        exit: code => {
+          if (!fatal) process.exit(code);
+        },
+        // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程此后不再按这个路径写，迟到的日志与崩溃记录只打到终端。
+        // 退订之后排着的要写完才启动新进程：它们按路径追加，新进程轮转之后才写到的会落进它那一轮的文件。
+        // 等它们写完的途中出了致命错误的不再启动新进程（flushLogs 不返回），开始了停机的也不启动：文件还是本进程的，
+        // 崩溃记录照旧写进去
+        async beforeHandoff() {
+          await fileLogger?.dispose();
+          await flushLogs();
+          if (!ending?.aborted) fileLogTarget = undefined;
         },
       });
   // 装配的先后、停机与重启的受理在 core 的 createHost，这里交出 Node 才有的那几样。配置文档的形状不对（如插件配置段不是映射）
@@ -358,6 +368,7 @@ export async function start(opts: StartOptions): Promise<App> {
     }),
   );
   const { app } = host;
+  ending = host.ending;
   // 版本三行由宿主记，自上而下：本包、core、内核。core 与内核环境无关，不自读 package.json；本包不直接依赖内核，
   // 内核的版本从 core 的位置去找，报的是 core 带出的那一份
   const coreManifest = '@aalis/core/package.json';
@@ -400,8 +411,10 @@ export async function start(opts: StartOptions): Promise<App> {
   }
 
   // 冷启动。途中受理了重启或开始了停机的不再往下走（不在这里回报父进程）：重启由策略结束进程，接手的进程起来之后由它向
-  // 父进程回报；停机走完后进程退出
-  if (!(await host.start())) await new Promise<never>(() => {});
+  // 父进程回报；停机走完后进程退出。致命错误的收尾已经开始的也不往下走：父进程收到回报就放手退出，不再回滚。最后激活的插件在
+  // 初始化里漏接的拒绝，start() 兑现之前也已报出（见 core 的 Host.start）
+  const started = await host.start();
+  if (!started || fatal) await new Promise<never>(() => {});
 
   // 向重启我们的父进程回报「已启动」（见 restart.ts 的 reportReady）；本进程照常运行，不等发送落定
   void reportReady();

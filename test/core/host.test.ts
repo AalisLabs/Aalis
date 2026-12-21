@@ -286,7 +286,6 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
     const initial = { plugins: { 'zz-noted': {} } };
     const { host } = memoryHost([noted], { config: { initial, provider: store } });
     await host.start();
-    await tick();
     expect(notes).toHaveLength(1);
     expect(JSON.stringify(notes[0])).toContain('语气');
   });
@@ -331,6 +330,7 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
     const started = host.start();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(messages('warn')).toEqual(['插件 "zz-stuck" 的初始化过了 30 秒还没返回，仍在等']);
+    vi.useRealTimers();
     gate.resolve();
     expect(await started).toBe(true);
   });
@@ -366,11 +366,42 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
 });
 
 describe('createHost：停机', () => {
-  it('受理当场记下，停 App 在下一个微任务里，不在调用方的栈上', async () => {
+  it('ending 在停机开始时断开：平台发起的与插件请求的都算，只是重启的不断开', async () => {
+    const restart: RestartStrategy = { restart: async ({ stop }) => void (await stop()) };
+    const byPlatform = memoryHost([], { restart }).host;
+    byPlatform.app.bind({ hostRestart }).hostRestart.use.restart();
+    await tick();
+    expect(byPlatform.app.stopping, '前提：重启已把 App 停掉').toBe(true);
+    expect(byPlatform.ending.aborted).toBe(false);
+    void byPlatform.shutdown();
+    expect(byPlatform.ending.aborted).toBe(true);
+
+    const cleaned = deferred();
+    const cleaning = definePlugin({
+      name: 'zz-cleaning',
+      uses: { lifecycle },
+      apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => cleaned.promise),
+    });
+    const byPlugin = memoryHost([cleaning], { exit() {} }).host;
+    await byPlugin.start();
+    byPlugin.app.bind({ hostShutdown }).hostShutdown.use.shutdown();
+    expect(byPlugin.ending.aborted, '受理当场断开，不等插件清理完').toBe(true);
+    await tick();
+    expect(states(byPlugin)).toEqual(['zz-cleaning:deactivating']);
+    cleaned.resolve();
+  });
+
+  it('受理当场记下、断开 ending，停 App 在下一个微任务里，不在调用方的栈上；ending 的监听里再调 shutdown 交回同一个 Promise', async () => {
     const { host } = memoryHost([provider], { restart: { restart() {} } });
     await host.start();
     const restart = host.app.bind({ hostRestart }).hostRestart.use;
+    let again: Promise<boolean> | undefined;
+    host.ending.addEventListener('abort', () => {
+      again = host.shutdown();
+    });
     const down = host.shutdown();
+    expect(host.ending.aborted).toBe(true);
+    expect(again).toBe(down);
     expect(host.app.stopping).toBe(false);
     // 受理了就不再收重启
     expect(() => restart.restart()).toThrow('重启不可用：应用已开始停机');
@@ -432,10 +463,38 @@ describe('createHost：停机', () => {
     expect(host.app.stopping).toBe(true);
   });
 
+  // 插件初始化里安排的、漏接的，平台到任务边界才执行、才报出：排在这一拍里的都算启动途中的
+  it.each([
+    'shutdown',
+    'restart',
+  ] as const)('最后激活的插件在初始化里用零延时的定时器请求 %s：这次启动不算完成，等它落定后兑现 false', async action => {
+    const gate = deferred();
+    const late = definePlugin({
+      name: 'zz-late',
+      uses: { shutdown: hostShutdown, restart: hostRestart, lifecycle },
+      apply({ shutdown, restart, lifecycle }) {
+        lifecycle.use.onDispose(() => gate.promise);
+        setTimeout(() => (action === 'shutdown' ? shutdown.use.shutdown() : restart.use.restart()), 0);
+      },
+    });
+    const { host } = memoryHost([late], {
+      restart: { restart: async ({ stop }) => void (await stop()) },
+      exit: () => {},
+    });
+    const settled = vi.fn();
+    const started = host.start();
+    void started.then(settled);
+    await vi.waitFor(() => expect(host.app.stopping).toBe(true));
+    await tick();
+    expect(settled).not.toHaveBeenCalled();
+    gate.resolve();
+    expect(await started).toBe(false);
+  });
+
   it('文档里没写 stopTimeoutSeconds：清理不返回时按默认的 30 秒等，到时兑现 false', async () => {
-    vi.useFakeTimers();
     const { host, messages } = memoryHost([hang]);
     await host.start();
+    vi.useFakeTimers();
     let settled = false;
     const down = host.shutdown().then(stopped => {
       settled = true;
@@ -449,11 +508,11 @@ describe('createHost：停机', () => {
   });
 
   it('stopTimeoutSeconds 写错：停的时候告警一次，按默认的 30 秒等', async () => {
-    vi.useFakeTimers();
     const { host, lines } = memoryHost([hang], {
       config: { initial: { stopTimeoutSeconds: 'soon' } as Partial<ConfigDocument> },
     });
     await host.start();
+    vi.useFakeTimers();
     expect(lines.filter(line => line.level === 'warn')).toEqual([]);
     let stopped: boolean | undefined;
     void host.shutdown().then(result => {
@@ -502,11 +561,11 @@ describe('createHost：插件请求关机（host-shutdown）', () => {
   });
 
   it('清理不返回、停机等到了上限：交给平台的 exit 的是 false', async () => {
-    vi.useFakeTimers();
     const hand: { ask?: () => void } = {};
     const exit = vi.fn();
     const { host } = memoryHost([asker(hand), hang], { exit });
     await host.start();
+    vi.useFakeTimers();
     hand.ask?.();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(exit.mock.calls).toEqual([[false]]);
@@ -581,7 +640,8 @@ describe('createHost：重启（host-restart）', () => {
       return stopped;
     });
     await vi.waitFor(() => expect(host.app.stopping).toBe(true));
-    expect(handed[0].signal.aborted).toBe(true);
+    expect(handed[0].signal).toBe(host.ending);
+    expect(host.ending.aborted).toBe(true);
     await tick();
     expect(settled).toBe(false);
     gate.resolve();
@@ -589,13 +649,13 @@ describe('createHost：重启（host-restart）', () => {
   });
 
   it('交给策略的 stop 与停机共用同一次带上限的停：清理不返回时超时只报一条，上限是停的时候现读的', async () => {
-    vi.useFakeTimers();
     const stops: Promise<boolean>[] = [];
     const { host, messages } = memoryHost([hang], {
       config: { initial: { stopTimeoutSeconds: 50 } as Partial<ConfigDocument> },
       restart: { restart: ({ stop }) => void stops.push(stop()) },
     });
     await host.start();
+    vi.useFakeTimers();
     host.app.bind({ hostConfig }).hostConfig.use.set('stopTimeoutSeconds' as never, 2 as never);
     host.app.bind({ hostRestart }).hostRestart.use.restart();
     const down = host.shutdown();

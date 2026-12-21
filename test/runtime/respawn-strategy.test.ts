@@ -29,8 +29,9 @@ const running = new AbortController().signal;
 // - 本进程自己也是被重启出来、还没向上一代报就绪的（启动途中又重启）：把数据目录交给了一个已经建出来的后继进程（接手者起来了，
 //   或回滚之后建出了旧版进程）时，退出之前先向自己的父进程报就绪，等发送的回调回来再退出；没有后继进程的各支不报。
 //   启动了后继进程之后本进程出了致命错误的，宿主先等 handoff() 落定再退出：回滚、重装与向父进程报就绪都照常做完。
-// 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵中止执行——
-// 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。每次启动的下场由 fates 按次给出，缺省是建出了。
+// - 宿主已开始停机的，策略不自行退出，进程由那次停机结束、由它向父进程回报。
+// 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵：用例从 restart() 的拒绝里核对退出码。
+// 每次启动的下场由 fates 按次给出，缺省是建出了。
 // 本进程与父进程之间的 IPC 换成替身：缺省没有 process.send（不连着父进程），就绪消息不会发进测试框架自己的通道。
 // ════════════════════════════════════════════════════════════
 
@@ -47,6 +48,8 @@ const spawned = vi.hoisted(() => ({
   scripts: [] as Array<(child: EventEmitter) => void>,
   /** 逐次启动的下场：Error 是操作系统没建出进程（下一拍报 'error'，不报 'spawn'），{ throws } 是 spawn 当场抛错；缺省建出 */
   fates: [] as Array<Error | { throws: Error } | undefined>,
+  /** 给了的话，它兑现之后才报建出了 */
+  held: undefined as Promise<void> | undefined,
 }));
 vi.mock('node:child_process', async importOriginal => {
   const cp = await importOriginal<typeof import('node:child_process')>();
@@ -69,7 +72,9 @@ vi.mock('node:child_process', async importOriginal => {
           spawned.kills++;
         },
       });
-      process.nextTick(() => (fate ? child.emit('error', fate) : child.emit('spawn')));
+      process.nextTick(() =>
+        fate ? child.emit('error', fate) : void Promise.resolve(spawned.held).then(() => child.emit('spawn')),
+      );
       const script = spawned.scripts.shift();
       if (script) setImmediate(() => script(child));
       return child;
@@ -116,6 +121,7 @@ beforeEach(() => {
   spawned.paths = [];
   spawned.scripts = [];
   spawned.fates = [];
+  spawned.held = undefined;
   dir = mkdtempSync(join(tmpdir(), 'aalis-respawn-'));
   file = join(dir, 'package.json');
   writeFileSync(file, 'NEW');
@@ -134,6 +140,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   process.send = realSend;
   rmSync(dir, { recursive: true, force: true });
@@ -218,7 +225,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(process.listeners('exit')).toHaveLength(exitHooks);
   }, 3000);
 
-  it('停完了的重启同样先等宿主的收尾落定（文件日志写完）再启动新进程；等新进程就绪到了时限，放手退出之前再等一次', async () => {
+  it('停完了的重启同样先等宿主的收尾落定（文件日志写完）再启动新进程，只等这一次', async () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -230,7 +237,7 @@ describe('createProcessRespawnStrategy', () => {
       },
     });
     await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
-    expect(order).toEqual(['收尾时已启动 0 个进程', '收尾时已启动 1 个进程']);
+    expect(order).toEqual(['收尾时已启动 0 个进程']);
     expect(spawned.calls).toBe(1);
   });
 
@@ -254,7 +261,7 @@ describe('createProcessRespawnStrategy', () => {
       }),
     ).rejects.toMatchObject({ code: 1 });
     expect(spawned.calls).toBe(2);
-    expect(order, '最后一次是退出之前再等的').toEqual(['收尾', '交出时已启动 0 个进程', '收尾']);
+    expect(order).toEqual(['收尾', '交出时已启动 0 个进程']);
   }, 3000);
 
   it('beforeHandoff 交回 Promise 的：等它落定才启动新进程', async () => {
@@ -304,19 +311,40 @@ describe('createProcessRespawnStrategy', () => {
     3000,
   );
 
-  it('等 beforeHandoff 落定的途中宿主发起了停机：不启动新进程，也不自行退出', async () => {
+  it('等 beforeHandoff 落定的途中宿主发起了停机：不启动新进程，也不自行退出；带回滚凭据时说明一句', async () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
-      beforeHandoff: async () => terminating.abort(),
+      beforeHandoff: () => Promise.resolve().then(() => terminating.abort()),
     });
-    await strategy.restart({ signal: terminating.signal, stop: async () => true });
+    await strategy.restart({
+      signal: terminating.signal,
+      stop: async () => true,
+      rollback: { reason: 'marketplace-update:@aalis/x', restore: [] },
+    });
     expect(spawned.calls).toBe(0);
+    expect(errors.join('\n')).toMatch(/interrupted by a shutdown.*not rolled back.*marketplace-update:@aalis\/x/);
   });
 
-  it('停机没停完，宿主的收尾两次都当场抛错（不是交回被拒的 Promise）：各记一条，照样启动新进程', async () => {
+  it('停 App 出错：记一条，照没停完的办，收尾照等、照样启动新进程', async () => {
+    const beforeExit = vi.fn(async () => {});
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 600_000,
+      beforeExit,
+      unstoppedEnv: { AALIS_LOCK_WAIT: '1' },
+    });
+    const stop = () => Promise.reject(new Error('stop failed'));
+    await expect(strategy.restart({ stop, signal: running })).rejects.toMatchObject({ code: 0 });
+    expect(beforeExit).toHaveBeenCalledOnce();
+    expect(spawned.waits).toEqual(['1']);
+    expect(errors.filter(line => line.includes('stop failed'))).toHaveLength(1);
+  }, 3000);
+
+  it('停机没停完，宿主的收尾当场抛错（不是交回被拒的 Promise）：记一条，照样启动新进程', async () => {
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
       cwd: '/launch-dir',
@@ -327,7 +355,7 @@ describe('createProcessRespawnStrategy', () => {
     });
     await expect(strategy.restart({ stop: async () => false, signal: running })).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
-    expect(errors.filter(line => line.includes('flush failed'))).toHaveLength(2);
+    expect(errors.filter(line => line.includes('flush failed'))).toHaveLength(1);
   }, 3000);
 
   it.each([
@@ -385,7 +413,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   });
 
-  it('停机没停完：先等宿主的收尾落定，启动新进程后再等一次收尾就 exit(0)，不等它报就绪，交给它的是没停完时的那份环境、不带交接令牌；带回滚凭据时说明不会自动回滚', async () => {
+  it('停机没停完：先等宿主的收尾落定，建出新进程就 exit(0)，不再等收尾（没关完的插件还在记日志），也不等它报就绪，交给它的是没停完时的那份环境、不带交接令牌；带回滚凭据时说明不会自动回滚', async () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -407,7 +435,7 @@ describe('createProcessRespawnStrategy', () => {
       rollback: { reason: 't', restore: [{ path: file, content: 'OLD' }] },
     });
     await expect(restarting).rejects.toMatchObject({ code: 0 });
-    expect(order).toEqual(['收尾时已启动 0 个进程', '收尾时已启动 1 个进程']);
+    expect(order).toEqual(['收尾时已启动 0 个进程']);
     expect(spawned.calls).toBe(1);
     expect(spawned.handoffs).toEqual([undefined]);
     expect(spawned.waits).toEqual(['1']);
@@ -438,7 +466,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
 
-  it('等就绪超时后、向父进程报就绪的回调回来之前收到停机请求，接手的新进程照常运行，本进程以 0 退出', async () => {
+  it('等就绪超时后、向父进程报就绪的回调回来之前收到停机请求，接手的新进程照常运行，本进程不自行退出', async () => {
     const terminating = new AbortController();
     connectToParent(() => terminating.abort());
     const strategy = createProcessRespawnStrategy({
@@ -446,10 +474,9 @@ describe('createProcessRespawnStrategy', () => {
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
     });
-    await expect(strategy.restart({ stop: async () => true, signal: terminating.signal })).rejects.toMatchObject({
-      code: 0,
-    });
-    expect(ipc.ackedAtExit).toBe(true);
+    await strategy.restart({ stop: async () => true, signal: terminating.signal });
+    expect(ipc.acked).toBe(true);
+    expect(process.exit).not.toHaveBeenCalled();
     expect(spawned.kills).toBe(0);
   });
 
@@ -461,30 +488,31 @@ describe('createProcessRespawnStrategy', () => {
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
 
-  // 以 0 退出之前的最后一步是宿主的收尾：致命错误的收尾开始之后它不再落定，建新进程、等它就绪、向父进程回报的这几段里
-  // 出的致命错误才不被这里的退出抢在前面（崩溃记录写不完、退出码成了 0）
-  it.each<[string, boolean]>([
-    ['停机没停完、建出了新进程', false],
-    ['停完了、新进程报了就绪', true],
+  // 结束进程的那一步由宿主给：交接途中出了致命错误的，宿主在这里不退出，让给写崩溃记录的那次收尾
+  it.each<[string, boolean, () => void, number]>([
+    ['停机没停完、建出了新进程', false, () => {}, 0],
+    [
+      '停完了、新进程报了就绪',
+      true,
+      () => spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE })),
+      0,
+    ],
+    ['停完了、新进程在就绪前夭折', true, () => spawned.scripts.push(child => child.emit('exit', 1)), 1],
   ])(
-    '%s：向父进程报完就绪之后再等一次宿主的收尾，它不落定就不退出',
-    async (_, stopped) => {
+    '%s：结束进程经宿主给的 exit，交给它退出码，只调一次，策略自己不退出',
+    async (_, stopped, arrange, code) => {
       connectToParent();
-      if (stopped) spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
-      const seen: string[] = [];
+      arrange();
+      const exits: string[] = [];
       const strategy = createProcessRespawnStrategy({
         name: 'aalis',
         cwd: '/launch-dir',
         readyTimeoutMs: 600_000,
-        beforeExit: () => {
-          seen.push(`已启动 ${spawned.calls} 个进程，${ipc.acked ? '报过就绪' : '没报就绪'}`);
-          return seen.length === 1 ? Promise.resolve() : new Promise<never>(() => {});
-        },
+        exit: given =>
+          void exits.push(`${given}，已启动 ${spawned.calls} 个进程，${ipc.acked ? '报过就绪' : '没报就绪'}`),
       });
-      void Promise.resolve(strategy.restart({ stop: async () => stopped, signal: running })).catch(() => {});
-      await vi.waitFor(() => expect(seen).toHaveLength(2), 1500);
-      await new Promise(r => setTimeout(r, 20));
-      expect(seen).toEqual(['已启动 0 个进程，没报就绪', '已启动 1 个进程，报过就绪']);
+      await strategy.restart({ stop: async () => stopped, signal: running });
+      expect(exits).toEqual([`${code}，已启动 1 个进程，${code === 0 ? '报过就绪' : '没报就绪'}`]);
       expect(process.exit).not.toHaveBeenCalled();
     },
     3000,
@@ -540,22 +568,23 @@ describe('createProcessRespawnStrategy', () => {
     3000,
   );
 
-  // 宿主的致命错误收尾在退出之前等 handoff()：交接有了结果、该向父进程报的报完，它才落定。beforeExit 给一个启动后继进程之后
-  // 不再落定的，就是致命错误的收尾开始之后的样子：策略自己不退出，由那次收尾结束进程
+  // 宿主的致命错误收尾在退出之前等 handoff()：交接有了结果、该向父进程报的报完，它才落定。exit 给一个什么都不做的，就是致命
+  // 错误的收尾开始之后的样子：策略自己不退出，由那次收尾结束进程
   const fatalWhileHandingOff = (signal = running, stopped = true, rollback?: RestartRollback) => {
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
       cwd: '/launch-dir',
       readyTimeoutMs: 600_000,
-      beforeExit: () => (spawned.calls === 0 ? Promise.resolve() : new Promise<never>(() => {})),
+      exit: () => {},
     });
-    void Promise.resolve(strategy.restart({ stop: async () => stopped, signal, rollback })).catch(() => {});
+    void strategy.restart({ stop: async () => stopped, signal, rollback });
     return strategy;
   };
   /** 到现在为止 handoff() 落定了没有：只绕过已经排着的回调 */
   const settledYet = async (handoff: Promise<unknown> | undefined): Promise<boolean> => {
+    if (!handoff) throw new Error('没有交接');
     let settled = false;
-    void handoff?.then(() => {
+    void handoff.then(() => {
       settled = true;
     });
     await new Promise(r => setImmediate(() => setImmediate(r)));
@@ -563,20 +592,19 @@ describe('createProcessRespawnStrategy', () => {
   };
 
   it('handoff：还没启动后继进程时没有', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
     connectToParent();
-    const strategy = createProcessRespawnStrategy({
-      name: 'aalis',
-      cwd: '/launch-dir',
-      beforeHandoff: () => new Promise<never>(() => {}),
-    });
+    const beforeHandoff = vi.fn(() => new Promise<never>(() => {}));
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', beforeHandoff });
     expect(strategy.handoff()).toBeUndefined();
     void strategy.restart({ stop: async () => true, signal: running });
-    await new Promise(r => setTimeout(r, 600));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(beforeHandoff, '前提：App 已停完').toHaveBeenCalledOnce();
     expect(strategy.handoff(), '停完了、日志文件还没放开').toBeUndefined();
     expect(ipc.sent).toEqual([]);
   });
 
-  it('handoff：后继进程报就绪、向父进程报的那一条发送落定之后才落定，不等宿主的收尾；后继进程随后退出不影响', async () => {
+  it('handoff：后继进程报就绪、向父进程报的那一条发送落定之后才落定；后继进程随后退出不影响', async () => {
     connectToParent();
     const successorSpawned = new Promise<EventEmitter>(resolve => {
       spawned.scripts.push(resolve);
@@ -595,12 +623,26 @@ describe('createProcessRespawnStrategy', () => {
   }, 3000);
 
   it('handoff：停机没停完的，后继进程建出、向父进程报完才落定', async () => {
-    connectToParent();
+    // 替身进程由用例放行才算建出，发送的回调也由用例放行：两处都在落定之前当场看一眼
+    let release = (): void => {};
+    spawned.held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let acknowledge = (): void => {};
+    process.send = ((message: unknown, callback?: () => void) => {
+      ipc.sent.push(message);
+      acknowledge = () => callback?.();
+      return true;
+    }) as typeof process.send;
     const strategy = fatalWhileHandingOff(running, false);
-    await vi.waitFor(() => expect(strategy.handoff()).toBeDefined(), 1500);
+    await vi.waitFor(() => expect(spawned.calls).toBe(1), 1500);
+    expect(await settledYet(strategy.handoff()), '后继进程还没建出').toBe(false);
+    expect(ipc.sent).toEqual([]);
+    release();
+    await vi.waitFor(() => expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]));
+    expect(await settledYet(strategy.handoff()), '向父进程报的那一条还没落定').toBe(false);
+    acknowledge();
     await strategy.handoff();
-    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
-    expect(ipc.acked).toBe(true);
   }, 3000);
 
   it.each<[string, () => void]>([
@@ -777,7 +819,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.cwds[2]).toBe('/launch-dir');
   });
 
-  it('停机途中宿主因终止信号发起了停机：停完不再启动新进程，也不自行退出，日志文件不交出', async () => {
+  it('停机途中宿主因终止信号发起了停机：停完不再启动新进程，也不自行退出，日志文件不交出；带回滚凭据时说明一句', async () => {
     const terminating = new AbortController();
     const handoff = vi.fn();
     const strategy = createProcessRespawnStrategy({
@@ -792,9 +834,11 @@ describe('createProcessRespawnStrategy', () => {
         terminating.abort();
         return true;
       },
+      rollback: { reason: 'marketplace-update:@aalis/x', restore: [] },
     });
     expect(spawned.calls).toBe(0);
     expect(handoff).not.toHaveBeenCalled();
+    expect(errors.join('\n')).toMatch(/interrupted by a shutdown.*not rolled back.*marketplace-update:@aalis\/x/);
   });
 
   // 替身进程缺省没有 pid，让它停下走的是 child.kill() 那一支；这里给它一个，看按进程组发的那一支
@@ -860,8 +904,11 @@ describe('createProcessRespawnStrategy', () => {
   });
 
   // 重装命令自成进程组，终端的 Ctrl+C 不会打断它。这里让它在宿主停机时因其他信号退出
-  it('回滚的重装途中宿主发起了停机而重装失败：照实报依赖重装失败并 exit(1)', async () => {
-    await expect(interruptedReinstall(null)).rejects.toMatchObject({ code: 1 });
+  it('回滚的重装途中宿主发起了停机而重装失败：照实报依赖重装失败，不自行退出，也不向父进程报就绪', async () => {
+    connectToParent();
+    await interruptedReinstall(null);
+    expect(process.exit).not.toHaveBeenCalled();
+    expect(ipc.sent).toEqual([]);
     expect(spawned.calls).toBe(2);
     expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   });
@@ -883,7 +930,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.calls).toBe(1);
     expect(spawned.kills).toBe(1);
     expect(readFileSync(file, 'utf-8')).toBe('NEW');
-    expect(errors.join('\n')).toContain('not rolled back automatically (marketplace-update:@aalis/x)');
+    expect(errors.join('\n')).toMatch(/interrupted by a shutdown.*not rolled back.*marketplace-update:@aalis\/x/);
   });
 
   it('重启还在进行时再调一次：忽略并说明一句（以应用名打头），只停一次、只启动一个新进程', async () => {
