@@ -155,7 +155,7 @@ function notYetActive(
 }
 
 /**
- * 改配置与新建实例的回执里实例还没激活的说明：宿主受理了就写文档、落盘并返回，不等重载或登记做完（见
+ * 改配置与新建实例的回执里实例还没激活的说明：宿主受理了就落盘并返回，不等重载或登记做完（见
  * applyPluginConfig），这时还在关、还在初始化的说尚未激活，其余同 {@link notYetActive}
  */
 function notYetActiveAfterApply(
@@ -480,7 +480,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
 
-    // 运行态、文档、密钥与落盘由宿主一步完成，重载受理了就写、不等它做完：解析出的配置与运行态相同、实例不在 error 态时
+    // 运行态、文档、密钥与落盘由宿主一步完成，重载受理了就落盘、不等它做完：解析出的配置与运行态相同、实例不在 error 态时
     // 不重建插件（reload 会连带重启去掉它之后站不住的插件），照常写回文档并落盘：上一次保存可能写文件失败（500），
     // 原样重试要能补写；自写回不会触发 watch 重载。error 态插件靠原样保存来重试激活
     let result: ApplyPluginConfigResult;
@@ -685,7 +685,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('configInvalid', { issues: issuesText(issues) }), issues: issueViews(issues) });
       return;
     }
-    // 宿主登记受理了才写文档与密钥、落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
+    // 宿主登记受理了就落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
     let result: ApplyPluginConfigResult;
     try {
       result = await doc.applyPluginConfig(instanceId, submitted);

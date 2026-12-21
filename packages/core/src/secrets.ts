@@ -45,7 +45,7 @@ export function plainSecretPaths(schema: ConfigSchema | undefined, config: Recor
 export interface SplitSecrets {
   /** 文档形态：密钥字段上只剩引用或没填的空值 */
   doc: Record<string, unknown>;
-  /** 要写进密钥存储的键值，由调用方在生效后提交 */
+  /** 要写进密钥存储的键值，由调用方与 doc 一起提交 */
   writes: Map<string, unknown>;
   /** 新值落到的位置与键（日志用，不带值） */
   placed: Array<{ path: string; key: string }>;

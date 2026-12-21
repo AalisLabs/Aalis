@@ -3,7 +3,7 @@
 //
 // 文档与密钥存储在 config-store，这里是插件经 host-config 看到的那一面：读法交出复制品，写入过形态检查、改了才通知订阅方，
 // save() 带上各键的说明（config-notes）并记日志；applyPluginConfig 按配置同步的同一份政策（config-sync）补默认、裁剪，
-// 再重载或登记实例、写文档、落盘。
+// 写下文档与密钥，再重载或登记实例（不受理就撤销写下的）、落盘。
 // ============================================================
 
 import { provide, services } from '@aalis/kernel';
@@ -78,11 +78,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     return done;
   };
 
-  /**
-   * 各实例受理过的提交数。重载的调用里会执行外来代码，它可以再提交同一个实例；重载回来时数变了，就是这期间有后受理的提交。
-   * 按提交认、不只按配置的值认：后受理的那一份解析出的值可以与这一份相同（只是引用的密钥键不同），那时它不重载、只写文档
-   */
-  const accepted = new Map<string, number>();
   const applyPluginConfig = async (
     instanceId: string,
     submitted: Record<string, unknown>,
@@ -107,8 +102,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     );
     const { config: normalized, trimmed } = normalizePluginConfig(schema, cleared, opts);
     const { doc, writes, placed } = store.splitPluginSecrets(instanceId, schema, normalized);
-    // 补进的默认值、换成引用的密钥可以比提交的深：要写进文档的这一份再量一遍层数，放不下的同样在动运行态之前抛给调用方
-    intoDocument(doc, 2);
     const { config: resolved, dangling } = store.resolvePluginConfig(instanceId, schema, doc, writes);
     if (dangling.length > 0) {
       // 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的）拒收，运行态与文档都不动；
@@ -122,39 +115,30 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       }
     }
     const entry = app.plugins.getPlugin(instanceId);
-    const earlier = accepted.get(instanceId);
-    let reloaded = true;
-    if (entry) {
-      // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
-      if (awaitsUnload(store, instanceId)) return { status: 'refused' };
-      // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后
-      // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，
-      // 照旧走 reload
-      if (entry.state !== 'error' && sameConfigValue(resolved, entry.config)) reloaded = false;
-      else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
-      // 内核受理重载时当场叫停在跑的那一次激活，它的取消监听可以在这个调用栈里再提交同一个实例：以后受理的那一份为准。
-      // 这期间受理过别的提交（见 accepted）、或运行态已不是这一份（如那次监听改了共用的密钥，带着这个实例按文档重载了）时
-      // 它已被取代，什么都不写（不记裁剪、不提交密钥、不写文档、不落盘）
-      else if (
-        accepted.get(instanceId) !== earlier ||
-        !sameConfigValue(app.plugins.getPlugin(instanceId)?.config, resolved)
-      )
-        return { status: 'applied', reloaded, changed: false, trimmed };
-    } else if (
-      // 没登记的后缀实例按同模块的定义登记，文档里的禁用标记照旧生效
-      app.plugins.register(definition, resolved, instanceId, { disabled: store.isPluginDisabled(instanceId) }) === false
-    )
+    // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
+    if (entry && awaitsUnload(store, instanceId)) return { status: 'refused' };
+    // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后站不住的插件），只写文档与
+    // 落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，照旧走 reload
+    const reloaded = !entry || entry.state === 'error' || !sameConfigValue(resolved, entry.config);
+    // 先写文档与密钥（补进默认值之后过深的在这里抛出，什么都还没动），再交给内核，内核不受理就撤销，与 App 换运行态配置的
+    // 次序相同。内核受理重载时当场叫停在跑的那一次激活，它的取消监听就在这个调用栈里跑，可以再提交这个实例、改它共用的密钥、
+    // 删掉它的段：文档那时已是这一份，它们都以此为底，后写的留下，这里回来之后不再写。登记同样如此：登记之后的热重载看到的
+    // 文档已有这一段，不会按没有这一段的文件把它卸掉
+    const before = sectionOf(instanceId);
+    const undo = store.submitPluginConfig(instanceId, doc, writes);
+    const changed = !sameConfigValue(before, sectionOf(instanceId));
+    // 受理了就落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置。没登记的后缀实例按同模块的定义登记，
+    // 文档里的禁用标记照旧生效
+    const accepted =
+      !reloaded ||
+      (entry
+        ? app.plugins.reload(instanceId, { config: resolved })
+        : app.plugins.register(definition, resolved, instanceId, { disabled: store.isPluginDisabled(instanceId) }));
+    if (accepted === false) {
+      undo();
       return { status: 'refused' };
-    // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写（也不记裁剪）。
-    // 登记与写文档在同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉。
-    // 判完没被取代到写完文档之间不执行外来代码：裁剪的告警与悬空引用的 error 排在写完之后。日志的订阅方在回调里再提交时
-    // 看到的文档已是这一份；它改了这个实例引用的密钥的，这个实例已在册、文档里已是这一段，照共用密钥的规矩跟着换上新值
-    accepted.set(instanceId, (accepted.get(instanceId) ?? 0) + 1);
-    store.commitSecrets(writes);
-    const changed = notifyIfChanged(
-      () => sectionOf(instanceId),
-      () => store.setPluginConfig(instanceId, doc),
-    );
+    }
+    if (changed) store.changed();
     warnTrimmed(app, instanceId, trimmed);
     if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
     // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）

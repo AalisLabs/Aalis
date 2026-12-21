@@ -170,6 +170,15 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   ): SplitSecrets;
   /** 把暂存的写入提交进密钥存储 */
   commitSecrets(writes: ReadonlyMap<string, unknown>): void;
+  /**
+   * 写下对一个实例的一次提交：配置段换成 `doc`，拆出的 `writes` 提交进密钥存储。交回撤销，运行态没受理这次提交时在同一个
+   * 同步段里调：段、各键的值与待删的记号都回到写下之前；写下之后又被别处改过的段与键不动
+   */
+  submitPluginConfig(
+    instanceId: string,
+    doc: Record<string, unknown>,
+    writes: ReadonlyMap<string, unknown>,
+  ): () => void;
 }
 
 /**
@@ -226,8 +235,8 @@ export function createConfigStore(
   let fileSecrets = secretMap(secrets?.values ?? {}, secretsLabel);
   let values = new Map(fileSecrets);
   // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们；
-  // 密钥存储能落盘时，主配置按文件换下文档就作废（见 watch）
-  const pending = new Map<string, unknown>();
+  // 密钥存储能落盘时，主配置按文件换下文档就作废（见 watch）。每次提交各造一项：两次提交给一个键的值可以相同，认是哪一次的靠它
+  const pending = new Map<string, { value: unknown }>();
   // 密钥文件拒写过：配置落盘的宿主上，下一次密钥文件变更按文件核对，pending 不再并进读入的内容（见 watch）
   let secretsRefused = false;
   // 还有保存没落定时，最后发起的那一次落定即兑现（失败也兑现），下一次保存接在它后面；都落定了为 undefined
@@ -287,7 +296,7 @@ export function createConfigStore(
           fileSecrets = writing;
           // 写成了：盘上已是内存里的内容，不必再按文件核对（文件被原样改回后保存就会走到这里）
           secretsRefused = false;
-          for (const [key, value] of flushing) if (pending.get(key) === value) pending.delete(key);
+          for (const [key, entry] of flushing) if (pending.get(key) === entry) pending.delete(key);
           if (replaced === epoch) break;
           epoch = replaced;
           written = intoDocument(config);
@@ -333,7 +342,7 @@ export function createConfigStore(
             marks.add(key);
             if (values !== held || values.has(key)) continue;
             values.set(key, value);
-            if (unwritten.has(key)) pending.set(key, value);
+            if (unwritten.has(key)) pending.set(key, { value });
           }
           orphansKept = { keys: [...removed.keys()], error };
         }
@@ -444,8 +453,37 @@ export function createConfigStore(
         // 新建的键是待删的候选：落盘时还有人引用就留着，没人引用了（文件核对回退、被后来的写入顶掉）就删
         if (!values.has(key)) created.add(key);
         values.set(key, value);
-        pending.set(key, value);
+        pending.set(key, { value });
       }
+    },
+    submitPluginConfig(instanceId, doc, writes) {
+      const held = Object.hasOwn(config.plugins, instanceId) ? config.plugins[instanceId] : undefined;
+      const before = [...writes.keys()].map(key => ({
+        key,
+        value: values.get(key),
+        unsaved: pending.get(key),
+      }));
+      store.setPluginConfig(instanceId, doc);
+      store.commitSecrets(writes);
+      const own = config.plugins[instanceId];
+      const submitted = new Map(pending);
+      return () => {
+        if (config.plugins[instanceId] === own) {
+          if (held) {
+            config.plugins[instanceId] = held;
+            for (const key of referencedKeys(held)) dropped.delete(key);
+          } else delete config.plugins[instanceId];
+        }
+        for (const { key, value, unsaved } of before) {
+          if (pending.get(key) !== submitted.get(key)) continue;
+          if (value === undefined) {
+            values.delete(key);
+            created.delete(key);
+          } else values.set(key, value);
+          if (unsaved) pending.set(key, unsaved);
+          else pending.delete(key);
+        }
+      };
     },
     // 保存一个接一个做：没有保存在途时当场开始，有的话等上一次落定（写成或失败）才开始；provider 同步的抛错也以拒绝传出。
     // 交叠着写的话，前一次的文档会带上后一次才提交的引用，那个键要等后一次保存才写出去。
@@ -502,7 +540,7 @@ export function createConfigStore(
           replaced++;
           dropped.clear();
         } else {
-          for (const [key, value] of pending) values.set(key, value);
+          for (const [key, { value }] of pending) values.set(key, value);
         }
         onChangeCallback?.(previous, secretBase);
       });
