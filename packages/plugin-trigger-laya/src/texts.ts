@@ -52,7 +52,7 @@ const SOURCE = {
   external:
     '侧车不由本插件托管：本插件首次启动侧车进程前，端口上已有别的侧车在运行；要改由本插件托管，先停掉它（系统服务要卸载），再重启本应用或把 trigger 偏好切走再切回',
   blind:
-    '近 {total} 条带图消息有 {count} 条判定时只有图片指针、没有内容描述：「多模态媒体识别」未开启「图像识别 → 生成图片描述」（vision.recognizeOnArrival），或没有可用的识别模型',
+    '近 {total} 条带图消息有 {count} 条判定时只有图片指针、没有内容描述：「多模态媒体识别」的「生成图片描述」或「后台识图」关着，「看图方式」是「不识别」，或没有可用的后台识图模型（没另选时跟随识图模型）',
   notManaged: '启动不了侧车：{problem}',
   dirMissing: '由本插件启动侧车时要填 sidecarDir（侧车目录的绝对路径）；侧车由外部启动的，打开 externalSidecar',
   dirNotAbsolute: 'sidecarDir 须为绝对路径（当前：{dir}）',

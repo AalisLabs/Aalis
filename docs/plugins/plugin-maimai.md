@@ -19,6 +19,7 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     network,                        // 连查分器按本实例的出口走：不在时本插件停在等待
     logger,
+    lifecycle,
     config,
   },
   apply(caps) { /* 见源码 */ },

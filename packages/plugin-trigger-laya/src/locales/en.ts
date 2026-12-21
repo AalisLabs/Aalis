@@ -56,7 +56,7 @@ export default defineLocale<Source>()({
   external:
     'the sidecar is not managed by this plugin: another sidecar was already running on the port before the first launch; to have this plugin manage it, stop that one first (uninstall it if it is a system service), then restart this application or switch the trigger preference away and back',
   blind:
-    '{count} of the last {total} messages with images had only image pointers and no content descriptions when judged: “Image recognition → Generate image descriptions” is off in “Multimodal media recognition” (vision.recognizeOnArrival), or no recognition model is available',
+    '{count} of the last {total} messages with images had only image pointers and no content descriptions when judged: in “Multimodal media recognition”, “Generate image descriptions” or “Background recognition” is off, “How images are seen” is “Off”, or no background vision model is available (it follows the vision model unless set)',
   notManaged: 'cannot start the sidecar: {problem}',
   dirMissing:
     'sidecarDir (absolute path of the sidecar directory) is required when this plugin starts the sidecar; if the sidecar is started externally, turn on externalSidecar',

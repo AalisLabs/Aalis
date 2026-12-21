@@ -18,27 +18,27 @@
 
 | 服务名 | 提供方插件 | 内存态内容 | 持久化来源 | 重载是否保留 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins` | `@aalis/kernel` | PluginManager | n/a | n/a | 由 host 注入，永不重载 |
+| `plugins` | `@aalis/kernel`（内核） | PluginManager | n/a | n/a | 由内核在根激活上提供，永不重载 |
 | `host-config` | 宿主（`@aalis/core` 的 `createHost`，Node 宿主由 `@aalis/runtime` 的 `start` 交来文件的读写） | 配置文档与密钥存储 | `aalis.config.yaml`、`secrets.yaml` | n/a | 由宿主在根上提供，永不重载；改插件配置用 `applyPluginConfig`（运行态、文档、密钥与落盘一步完成）；启停等管理动作不写文档，要跨重启保留由调用方写文档后 `save()` |
 | `events` | `@aalis/plugin-events` | 监听器表 | n/a | 否（由登记方重建） | 没有别的站得住的提供者时，重载时必选依赖它的插件先关完，它重新发布服务之后各自重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |
 | `hooks` | `@aalis/plugin-hooks` | 钩子链 | n/a | 否（由登记方重建） | 没有别的站得住的提供者时，重载时必选依赖它的插件先关完，它重新发布服务之后各自重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |
 | `contributions` | `@aalis/plugin-contributions` | 贡献登记表 | n/a | 否（由登记方重建） | 同上；`collect` 顺序只由全局键决定，重建后不变 |
-| `commands` | `@aalis/plugin-commands` | 命令注册表（Map） | n/a | 否 | 重载后由各插件 apply 时重新 `register` |
-| `tools` | `@aalis/plugin-tool-system` | tool 定义 Map | n/a | 否 | 同上 |
+| `commands` | `@aalis/plugin-commands` | 命令注册表（Map） | n/a | 否（由登记方重建） | 必选依赖它的插件随它重启、重新登记；optional 依赖它的不重启，登记由 `registrar` 重挂 |
+| `tools` | `@aalis/plugin-tools` | tool 定义 Map | n/a | 否（由登记方重建） | 同上 |
 | `webui-server` | `@aalis/plugin-webui-server` | 页面与提示的登记表 | n/a | 否 | 重载后下游插件经业务层的 `definePage` / `notify` 由 registrar 跟随重挂；owner 的布局记录在插件数据里，不随之丢失 |
-| `doctor` | `@aalis/plugin-doctor` | `lastReport` 单例 | n/a | 否 | 重载后报告丢失，需重新 `runChecks` |
-| `scheduler` | `@aalis/plugin-scheduler` | 任务调度状态 | `data/scheduler-jobs.json` | 是（持久部分） | 重载后从 JSON 读回；运行中的 timer 会重建 |
-| `authority` | `@aalis/plugin-authority` | 角色规则 | 配置文件 | 是 | 规则随配置一起回填 |
+| `doctor` | `@aalis/plugin-doctor` | 检查项、最近一次报告 | n/a | 否 | 重载后检查项由 `registrar` 重挂；报告丢失，需重新 `runChecks` |
+| `scheduler` | `@aalis/plugin-scheduler` | 任务调度状态 | `data:/scheduler-jobs.json` | 是（持久部分） | 重载后从 JSON 读回；运行中的 timer 会重建 |
+| `authority` | `@aalis/plugin-authority` | 用户等级、所属权限组与备注 | `data:/users.json`；owner 名单、封禁的能力、门槛覆盖与权限组的定义在配置文件 | 是 | 重载后从 `data:/users.json` 读回；配置文件里的几项不留副本，每次判定现读 |
 | `session-manager` | `@aalis/plugin-session-manager` | 活跃 session Map | 视下游 memory 插件 | 部分 | 历史走 memory 服务，活跃句柄丢失需重建；会话表跟随 memory 选中的那一家，换后端时先把未落盘的变更写回旧后端，再从新后端读表整体替换（不跨后端合并） |
-| `memory` | `@aalis/plugin-memory-sqlite` / `-mongodb` / `-files` / `-summary` / `-inmemory` | LRU / 缓存 | SQLite / MongoDB / 明文文件（内存版除外） | 是（持久驱动）/ 否（inmemory） | inmemory 驱动重载即清空 |
-| `vectorstore` | `@aalis/plugin-vectorstore-lancedb` / `-flat` | 索引句柄 | `data/lancedb/` / 平铺文件 | 是 | 句柄重建后数据可用 |
+| `memory` | `@aalis/plugin-memory-sqlite` / `-mongodb` / `-files` / `-inmemory` | sqlite、mongodb 是连接，files 是各会话的位置表，inmemory 是全部数据 | SQLite / MongoDB / 明文文件（内存版除外） | 是（持久驱动）/ 否（inmemory） | inmemory 驱动重载即清空 |
+| `vectorstore` | `@aalis/plugin-vectorstore-lancedb` / `-flat` | lancedb 是库与表的句柄，flat 是全部向量 | `data:/lancedb` / `data:/vectorstore/vectors.json` | 是 | 重建后数据可用 |
 | `embedding` | `@aalis/plugin-embedding-*` | HTTP client | n/a | n/a（无状态） | 重建即可用 |
-| `llm-*` | 各 LLM provider 插件 | HTTP client | n/a | n/a | 同上 |
-| `storage` | `@aalis/plugin-storage-local` | fs handles | 磁盘 | 是 | 文件系统抽象，重载安全 |
-| `tools.search` | `@aalis/plugin-tool-search` | 配置 | n/a | n/a | 重建即可用 |
-| `tools.browser` | `@aalis/plugin-tool-browser` | Playwright 会话 | n/a | 否 | 重建会断开当前浏览器会话 |
+| `llm` | 各 LLM provider 插件 | HTTP client | n/a | n/a | 同上 |
+| `storage` | `@aalis/plugin-storage-local` | 各根的路径、文件监听 | 磁盘 | 是 | 文件系统抽象，重载安全；文件监听随重载关闭，订阅的一方用 `follow` 重挂 |
+| 无（登记工具） | `@aalis/plugin-tool-search` | 各会话搜出过的工具 | n/a | 部分 | 重建即可用；搜出过的工具从还在上下文里的调用记录重新得出，得不出的要再搜 |
+| 无（登记工具） | `@aalis/plugin-tool-browser` | Puppeteer 会话 | n/a | 否 | 重建会断开当前浏览器会话 |
 | `todo-list` | `@aalis/plugin-todo-list` | 无 | memory 服务 | 是 | 清单按会话存进 memory 服务，memory 是必需依赖 |
-| `user-profile` | `@aalis/plugin-user-profile` | profile 缓存 | memory 服务 | 是 | 走 memory 服务持久化 |
+| 无（登记工具与提示词） | `@aalis/plugin-user-profile` | 还没提取的发言的计数 | memory 服务 | 部分 | 档案走 memory 服务持久化；计数丢失，从重载之后的发言重新数 |
 
 ## 重载注意事项
 

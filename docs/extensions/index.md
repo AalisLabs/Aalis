@@ -25,10 +25,21 @@
 > 它们挂在服务**实例 / model-handle 元数据**上，由各领域 `*-api` 的 helper（如 `resolveLLMModel`）按需筛选。
 
 一方契约包各导出一条描述符，服务名即包名去掉 `api-` 前缀（`agent` / `asr` / `authority` / `checkpoint` / `commands` /
-`contributions` / `cron-engine` / `doctor` / `embedding` / `events` / `flow-control` / `gateway` / `hooks` / `host-config` / `host-logs` / `host-paths` / `host-restart` / `host-shutdown` / `llm` / `media` /
-`memory` / `message-archive` / `package-manager` / `persona` / `platform` / `plugin-source` / `process` /
-`reach` / `sandbox` / `session-history` / `session-manager` / `session-protocol` / `skills` / `storage` / `todo-list` / `tools` / `trigger` / `vectorstore`），两个例外：
-`@aalis/api-webui` 导出 `webui-server` 与 `webui-client` 两条；`@aalis/api-approval` 的服务名是 `approvals`。
+`contributions` / `cron-engine` / `doctor` / `embedding` / `events` / `flow-control` / `gateway` / `hooks` / `host-config` / `host-logs` / `host-paths` / `host-restart` / `host-shutdown` / `i18n` / `llm` / `media` /
+`memory` / `message-archive` / `network` / `package-manager` / `persona` / `platform` / `plugin-source` / `process` /
+`reach` / `sandbox` / `session-history` / `session-manager` / `session-protocol` / `session-settings` / `skills` / `storage` / `todo-list` / `tools` / `trigger` / `vectorstore`）。例外：
+
+| 契约包 | 服务 |
+|---|---|
+| `@aalis/api-approval` | 服务名是 `approvals` |
+| `@aalis/api-publish` | 服务名是 `works-site` |
+| `@aalis/api-webui` | 导出 `webui-server` 与 `webui-client` 两条 |
+| `@aalis/api-host-config` | 另导出 `host-config-notes` |
+| `@aalis/api-media` | 另导出 `session-attachments`（`src/session-attachments.ts`） |
+| `@aalis/api-memory` | 另导出 `compression` |
+| `@aalis/api-tools` | 另导出 `background-tasks` |
+
+`host-config` 与 `session-settings` 各有两条同名的描述符：`ownHostConfig` 与 `sessionFields` 是只读的窄面，只写进 `uses`，不拿来 `provide`。
 
 没有独立契约包、在自己 `src/index.ts` 里就地 `defineService` 的插件：
 
@@ -101,15 +112,19 @@
 | api 包 | 注入的贡献点键 |
 |---|---|
 | `@aalis/api-agent` | `agent:prompt`（提示词块，锚位 identity / knowledge / context / turn-context / turn-hint） |
+| `@aalis/api-authority` | `authority:scope`（工具的 `touches` 引用的一种范围：称呼与怎么算在范围内） |
+| `@aalis/api-checkpoint` | `checkpoint:state`（不在消息里的会话状态：每轮记下，回滚对话时写回） |
+| `@aalis/api-i18n` | `i18n:pack`（语言包） |
 | `@aalis/api-memory` | `memory:clear-type`（`/clear` 的清理类型） |
 | `@aalis/api-session-manager` | `session:holdings`（会话名下在跑或排好要跑的事：删会话时列出、叫停） |
 | `@aalis/api-skills` | `skills:source`（技能来源交的技能目录） |
+| `@aalis/api-webui` | `webui:options`（字段的 `dynamicOptions` 引用的可选项来源，`src/rest.ts`）/ `webui:theme`（主题文件，`src/theme.ts`） |
 
 ---
 
 ## 5. `ConfigDocument`（配置 schema 业务字段）
 
-宿主配置文档的字段表。`@aalis/core` 的 `ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`），
+宿主配置文档的字段表。`@aalis/core` 的 `ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences` / `pluginServicePreferences`），
 业务字段由 `-api` 包通过 declaration merging 注入。`App` 不持配置文档。
 
 **位置**：`packages/core/src/host-config-contract.ts`（`interface ConfigDocument`；增广写 `declare module '@aalis/core'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
@@ -119,7 +134,8 @@
 
 | api 包 | 注入的字段 |
 |---|---|
-| `@aalis/api-authority` | `owners` / `deniedCapabilities` / `authorityOverrides` / `authorityGroups` / `network` |
+| `@aalis/api-authority` | `owners` / `deniedCapabilities` / `authorityOverrides` / `authorityGroups` |
+| `@aalis/api-session-settings` | `sessionConfig` |
 
 ---
 
@@ -134,6 +150,14 @@
 | `@aalis/api-tools` | `tools.use.register` / `registerGroup`；`withToolGroups(tools.use, groups)` |
 | `@aalis/api-commands` | `commands.use.command(name, description?)` |
 | `@aalis/api-webui` | `webui.use.definePage` / `notify`（描述符 `webuiServer`） |
+| `@aalis/api-events` | `events.use.on` |
+| `@aalis/api-hooks` | `hooks.use.middleware` |
+| `@aalis/api-contributions` | `contributions.use.contribute` |
+| `@aalis/api-approval` | `approvals.use.registerSurface` |
+| `@aalis/api-doctor` | `doctor.use.registerCheck` |
+| `@aalis/api-session-settings` | `sessionFields.use.fields` / `sessionSettings.use.fields` |
+| `@aalis/api-reach` | `reach.use.shareReadRoot` |
+| `@aalis/api-host-logs` | `hostLogs.use.subscribe` |
 
 示例：
 
@@ -169,16 +193,16 @@ export default definePlugin({
 
 ## 7. `PluginMeta`
 
-插件定义的元数据扩展点（core 对这里的字段零感知，只原样带在定义上）。`PluginDefinition` 自持 `name` / `displayName` / `subsystem` / `uses` / `apply`。
+插件定义的元数据扩展点（内核对这里的字段零感知，只原样带在定义上）。`PluginDefinition` 自持 `name` / `uses` / `apply`。
 
 **扩展者**：
 
 | 包 | 注入的字段 |
 |---|---|
+| `@aalis/core` | `displayName`（给人看的名字，`packages/core/src/app.ts`） |
 | `@aalis/schema-config` | `configSchema`（插件配置表单 schema，默认值经 `defaultsFrom` 派生）、`reusable`（允许宿主按配置文档的 `name:suffix` 段登记多个实例） |
-| `@aalis/api-webui` | `extends`（对 core 扩展的声明，仅前端展示；页面与提示在 apply 里经 `webui.use.definePage` / `notify`） |
-
-`subsystem` 是 `PluginDefinition` 上的展示字符串，core 不读不校验；第一方界面认的 id 见 `DEFAULT_SUBSYSTEM_METADATA`。
+| `@aalis/api-host-config` | `hostConfigKeys`（插件写进配置文档顶层的键的说明） |
+| `@aalis/api-webui` | `extends`（对 core 扩展的声明，仅前端展示；页面与提示在 apply 里经 `webui.use.definePage` / `notify`）、`subsystem`（插件列表里归到哪一组，第一方界面认的 id 见 `DEFAULT_SUBSYSTEM_METADATA`） |
 
 ---
 

@@ -19,6 +19,7 @@ definePlugin({
   uses: {
     logger,
     config,
+    lifecycle,
     provide,
     network,
     proc: optional(processService),

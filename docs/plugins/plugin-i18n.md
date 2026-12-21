@@ -23,6 +23,7 @@ export default definePlugin({
     events: optional(events),                 // 语言诊断随会话设置的变化重算
     plugins: optional(pluginsService),        // 语言诊断随插件的变化重算（语言包与字典随插件交付与撤回）
     config,                                   // 没有宿主配置文档时 language 的全局层取这里
+    logger,                                   // 按会话字段的声明或取值写错时，读取器经它告警
     contributions: optional(contributions),   // 语言包的来源，交可选项来源；缺席时没有语言包
     sessionManager: optional(sessionManager), // 子会话的读者按根会话；诊断写场所的显示名
     sessionFields: optional(sessionFields),   // 读者的语言按会话解析；缺席时只取本插件配置里的值

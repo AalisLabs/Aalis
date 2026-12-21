@@ -1159,7 +1159,7 @@ describe('plugin-trigger-laya：诊断项', () => {
     const IMAGE = { kind: 'image', data: 'https://example.invalid/a.jpg' } as const;
     const POINTER = '[图片 | ref:data/images/a.png]';
     const BLIND =
-      '条判定时只有图片指针、没有内容描述：「多模态媒体识别」未开启「图像识别 → 生成图片描述」（vision.recognizeOnArrival），或没有可用的识别模型';
+      '条判定时只有图片指针、没有内容描述：「多模态媒体识别」的「生成图片描述」或「后台识图」关着，「看图方式」是「不识别」，或没有可用的后台识图模型（没另选时跟随识图模型）';
 
     /** 按给定写法写图片描述位的 media 替身（undefined = 识别完成但没有描述） */
     function describing(desc: () => string | undefined) {
@@ -1171,7 +1171,7 @@ describe('plugin-trigger-laya：诊断项', () => {
       };
     }
 
-    it('近 20 条带图消息里只有指针的达到 10 条：生效时 warn 并说明两种可能原因；未生效不报；有描述的挤出窗口后恢复 ok', async () => {
+    it('近 20 条带图消息里只有指针的达到 10 条：生效时 warn 并说明可能的原因；未生效不报；有描述的挤出窗口后恢复 ok', async () => {
       let desc: string | undefined = POINTER;
       const { host, send, diagnose } = await setup({ media: describing(() => desc) });
       const image = (content: string) => send(groupMsg(content, { attachments: [IMAGE] }));

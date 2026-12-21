@@ -23,6 +23,7 @@ export default definePlugin({
     webui: optional(webuiServer),
     network,
     paths: optional(hostPaths),
+    reach: optional(reach),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -93,7 +94,10 @@ MCP 服务器子进程的环境：SDK 只取宿主的 `HOME`、`LOGNAME`、`PATH
 - `@modelcontextprotocol/sdk` ^1.29.0
 - `uses.tools`：required，描述符来自 `@aalis/api-tools`
 - `uses.webui`：optional，描述符来自 `@aalis/api-webui`，用来发连不上的提示
-- `uses.paths`：optional，描述符来自 `@aalis/api-host-paths`：握手时自报的客户端名字是 `<应用名>-mcp-client`（宿主不提供时应用名是 `aalis`）
+- `uses.network`：required，描述符来自 `@aalis/api-network`：给 MCP 服务器子进程按本实例的出口写代理变量
+- `uses.hostConfig`：optional，描述符来自 `@aalis/api-host-config`：`mcp_set_server_enabled` 经它改配置，不在时这个工具回失败
+- `uses.paths`：optional，描述符来自 `@aalis/api-host-paths`：握手时自报的客户端名字是 `<应用名>-mcp-client`（宿主不提供时应用名是 `aalis`）；`mcp_set_server_enabled` 从它取主配置文件的路径，不在时这个工具用不了
+- `uses.reach`：optional，描述符来自 `@aalis/api-reach`：`mcp_set_server_enabled` 靠它判能不能写主配置文件，不在时这个工具用不了，桥进来的工具不受影响
 
 ## 已知限制
 

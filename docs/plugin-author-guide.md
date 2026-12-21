@@ -293,6 +293,13 @@ tools.use.register({
 - 进度写进 `ctx.output`：前台时推给界面，转到后台之后成为任务的最后一行与可取的输出。结果照旧在结束时一次返回。
 - 参数表里不要用 `runInBackground`、`waitSeconds` 这两个名字：执行器要补上它们，同名的工具被当作没声明。
 
+### 漏了不报错、要自己记得的几件事
+
+- **按会话存了数据，要随清空与删会话清掉**：在钩子 `memory:clear` 上挂中间件，按 `scope`、`sessionId` 与 `types` 删自己的数据，结果写进 `results`；`/clear` 与删会话都走这条链，不挂的话会话没了、数据还在。想让 `/clear -t` 能单独清它，再经贡献点 `memory:clear-type` 登记一个类型（见 [api-memory 的「钩子与贡献点」](api/api-memory.md#钩子与贡献点)）。只在内存里按会话记的状态，监听 `session:deleted` 忘掉；会在会话里留下在跑或排好要跑的事的，经贡献点 `session:holdings` 登记，删会话时才停得下它们（见 [api-session-manager 的「会话」](api/api-session-manager.md#会话)）。
+- **工具碰本机或别的会话，要声明 `touches`**：读写本机路径、起命令、联网取东西存进本机，读或操作别的会话，都算。声明之后，处理函数在做之前要交这次碰的目标的判定：本机的用触及凭据的 `require` 或 `localCall`，别的会话的用 `accessOf` 加 `ctx.approveFor`。不声明的话，要不要人批只看固定的门槛，与这次碰的是哪里无关（见 [api-tools 的「RegisteredTool 结构」](api/api-tools.md#registeredtool-结构)与 [api-storage 的「碰本机的一次调用」](api/api-storage.md#碰本机的一次调用)）。
+- **给人看的话用文字对象**：配置项的标签与说明、指令的回复、提示、报错写进自己的字典，用 `t()` 取，出口按读者的语言渲染；写成字符串的只有一种语言。交给模型的与写日志的取原文 `toSource`（见[多语言：给人看的文字](guide/i18n.md)）。
+- **收到停下的信号就停**：工具听 `ctx.signal`，插件自己发起的事听 `lifecycle.use.signal`，把信号一路传给网络请求、模型调用与子进程。不听的话，停止键按下之后它还在跑，插件的停用与重载也要一直等它（见上文「长任务与取消」与 [api-tools 的「ToolCallContext」](api/api-tools.md#toolcallcontext)）。
+
 ---
 
 ## 9.5 报错与故障说明

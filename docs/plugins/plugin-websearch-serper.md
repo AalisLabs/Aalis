@@ -17,6 +17,7 @@ export default definePlugin({
     network,                        // 连搜索接口按本实例的出口走：不在时本插件停在等待
     logger,
     config,
+    lifecycle,
     provide,
     llm: optional(llm),
   },

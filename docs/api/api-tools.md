@@ -84,7 +84,7 @@ interface RegisteredTool {
 
 `OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，各项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。
 
-`touches` 声明这个工具碰哪些范围，按「对象:动作」写，与贡献点 `authority:scope` 登记的范围说明的 id 对应（第一方有 `local:read`、`local:write`、`local:exec`、`local:network`、`session:read`、`session:operate` 与 `job:operate`，见 [api-authority](./api-authority.md)），不为空。权限页照它列出这个工具碰的范围（按登记的称呼写，没登记的写原样）；`getAll` 的结果带着这一项。碰别的会话或本机的工具声明它：要不要人批看碰的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，处理函数在做之前调一次 `approveFor`，守卫这时判（见下文 [ToolCallContext](#toolcallcontext)）。
+`touches` 声明这个工具碰哪些范围，按「对象:动作」写，与贡献点 `authority:scope` 登记的范围说明的 id 对应（第一方有 `local:read`、`local:write`、`local:exec`、`local:network`、`session:read`、`session:operate`、`job:operate` 与 `work:operate`，见 [api-authority](./api-authority.md)），不为空。权限页照它列出这个工具碰的范围（按登记的称呼写，没登记的写原样）；`getAll` 的结果带着这一项。碰别的会话或本机的工具声明它：要不要人批看碰的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，处理函数在做之前调一次 `approveFor`，守卫这时判（见下文 [ToolCallContext](#toolcallcontext)）。
 
 `direct` 声明这个工具总是直接给模型：工具多、只把一部分直接给模型的一层（参考实现是 [plugin-tool-search](../plugins/plugin-tool-search.md)）也带着完整定义直接给它；分组没开的照旧不给。提示词里叫模型直接调的工具声明它。`getSummaries` 的结果 `ToolSummary` 带着这一项。
 

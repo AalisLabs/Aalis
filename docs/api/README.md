@@ -24,12 +24,16 @@
 |---|---|---|
 | [api-agent](./api-agent.md) | `agent` 描述符 + `AgentService`，`agent:*` 钩子键与 `agent:prompt` 贡献点 | plugin-agent |
 | [api-approval](./api-approval.md) | `approvals` 描述符 + `BoundApprovals`（`registerSurface`）：审批的发起、在场、应答与结算；审批对象类型、`approval:*` 事件与卡片清洗 `sanitizeForCard` | plugin-session-server |
+| [api-asr](../services/asr.md) | `asr` 描述符 + `ASRService`：语音转写 | plugin-asr-openai / plugin-asr-whisper-cpp |
 | [api-authority](./api-authority.md) | `authority` 描述符 + `ExecutionGuard` | plugin-authority |
 | [api-checkpoint](./api-checkpoint.md) | `checkpoint` 描述符 + `CheckpointService`：存储写前快照、按回合回滚 | plugin-checkpoint |
 | [api-commands](./api-commands.md) | `commands` 描述符 + `BoundCommands`（`command` builder） | plugin-commands |
 | [api-contributions](./api-contributions.md) | `contributions` 描述符 + `Contributions`（`contribute` / `collect`）+ 扩展点 `ContributionPointMap` | plugin-contributions |
+| [api-cron-engine](../services/cron-engine.md) | `cronEngine` 描述符（服务名 `cron-engine`）+ `CronEngine`：cron 表达式与间隔的校验、订阅 | plugin-cron-engine |
+| [api-doctor](../services/doctor.md) | `doctor` 描述符 + `BoundDoctor`（`registerCheck`）；检查结果 `CheckResult` 与报告 `DoctorReport` | plugin-doctor |
 | [api-embedding](./api-embedding.md) | `embedding` 描述符 | plugin-embedding-openai / plugin-embedding-ollama |
 | [api-events](./api-events.md) | `events` 描述符 + `Events`（`on` / `emit`）+ 扩展点 `EventMap` | plugin-events |
+| [api-flow-control](../services/flow-control.md) | `flowControl` 描述符（服务名 `flow-control`）+ `FlowControlService`：按会话的禁言、冷却与限速 | plugin-flow-control |
 | [api-gateway](./api-gateway.md) | `gateway` 描述符 | plugin-gateway |
 | [api-hooks](./api-hooks.md) | `hooks` 描述符 + `Hooks`（`middleware` / `run`）+ 扩展点 `HookContextMap` | plugin-hooks |
 | [api-host-paths](./api-host-paths.md) | `hostPaths` 描述符（服务名 `host-paths`）+ `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径 | 宿主提供（`@aalis/runtime`） |
@@ -37,9 +41,15 @@
 | [api-media](../services/media.md) | `media` 描述符 | plugin-media |
 | [api-llm](./api-llm.md) | `llm` 描述符（per-model handle）+ `listLLMModels` / `resolveLLMModel` | plugin-llm-openai / plugin-llm-ollama / plugin-llm-deepseek / plugin-llm-anthropic / plugin-llm-openai-account 等 |
 | [api-memory](./api-memory.md) | `memory` 描述符 | plugin-memory-inmemory / sqlite / mongodb / vector |
+| [api-message-archive](../services/message-archive.md) | `messageArchive` 描述符（服务名 `message-archive`）+ `MessageArchiveService`：入站与发出的消息记进会话历史 | plugin-message-archive |
+| [api-network](../services/network.md) | `network` 描述符 + `Network`：按本实例的出口连网、开 HTTP 监听 | plugin-network |
 | [api-package-manager](./api-package-manager.md) | `packageManager` 描述符（服务名 `package-manager`）+ `PackageManagerService` | plugin-package-manager |
+| [api-persona](../services/persona.md) | `persona` 描述符 + `PersonaService`：人设卡渲染成提示词、解析结构化输出、取人设名 | plugin-persona |
+| [api-platform](../services/platform.md) | `platform` 描述符 + `PlatformAdapter`；`getPlatformAdapters` / `resolvePlatformBySession` / `sendPlatformMessage` | plugin-adapter-onebot 等 |
+| [api-process](../services/process.md) | `processService` 描述符（服务名 `process`）+ `ProcessService`：起子进程、建临时目录 | plugin-process-local |
 | [api-publish](./api-publish.md) | `worksSite` 描述符（服务名 `works-site`）+ `WorksSite` 与管理接口 `WorksManagement`；目的地的挑选与列举、能发的文件类型、作品名写法与上限 | plugin-publish-cloudflare；使用方 plugin-publish-review |
 | [api-reach](./api-reach.md) | `reach` 描述符（服务名 `reach`）+ `ReachService`；档位（五档与属性表 `TIER_TRAITS`）与会话的审批设置、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、沙箱策略 `sandboxPolicyOf`、触及凭据的类型与品牌符号 | plugin-reach |
+| [api-sandbox](../services/sandbox.md) | `sandbox` 描述符 + `SandboxService`：按触及凭据在操作系统的隔离里起命令 | plugin-sandbox-os |
 | [schema-i18n](./schema-i18n.md) | 给人看的文字对象：原文字典、消息格式与按读者语言解析（库，无 service） | 没有实现，各包直接依赖 |
 | [schema-message](./schema-message.md) | 消息数据契约（无 service） | 由各 adapter 直接 emit |
 | [api-session-history](../services/tool-session.md) | `sessionHistory` 描述符（服务名 `session-history`），按会话 id 读历史 | plugin-tool-session |

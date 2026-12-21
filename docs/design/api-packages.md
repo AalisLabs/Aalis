@@ -103,11 +103,11 @@ await entry?.use.chat({ messages });
 | `api-storage` | — | `storage` | — | `StorageService`；业务层 `BoundStorage` 恒定义 `resolveLocalPath` / `readFileRange` / `watch` / `local`，碰本机的一次调用 `localCall`，另带本插件私有目录的视图 `own`；导出 URI 文法 helper（`isStorageUri` / `toStorageUri` 等） |
 | `api-embedding` | — | `embedding` | — | `EmbeddingService` |
 | `api-vectorstore` | — | `vectorstore` | — | `VectorStoreService` |
-| `api-tools` | — | `tools` | — | `ToolService`；工具调用上下文 `ToolCallContext`（这一轮的人 `people` 与取用判定 `approveFor`）、调用方交的 `ToolCallRequest`；工具定义的展示种类 `ToolDisplay`；业务层带 `register` / `registerGroup`，另导出 `withToolGroups` |
+| `api-tools` | — | `tools` / `background-tasks` | — | `ToolService`, `BackgroundTaskService`（后台任务的列出、取输出与停止）；工具调用上下文 `ToolCallContext`（这一轮的人 `people` 与取用判定 `approveFor`）、调用方交的 `ToolCallRequest`；工具定义的展示种类 `ToolDisplay`；业务层带 `register` / `registerGroup`，另导出 `withToolGroups` |
 | `api-commands` | — | `commands` | — | `CommandService` |
 | `api-gateway` | `inbound:command` / `inbound:trigger` / `inbound:flow` / `inbound:dispatch` / `outbound:dispatch` | `gateway` | — | `GatewayService`, `InboundPhaseData`；注入事件 `gateway:phase:done` |
-| `api-webui` | — | `webui-server` / `webui-client` | — | `WebUIService`、`PageDefinition`、`Notice`、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式等；业务层带 `definePage` / `notify`；向 `PluginMeta` 注入 `extends` |
-| `api-authority` | — | `authority` | — | `AuthorityService`, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的人 `people`）, 这一轮的人 `TurnPeople`, `InboundTurn`, `OriginTurn`, 一条输入的人 `peopleOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `Judgment` 与对这一轮的人判在不在范围内的 `withinScope` 等；向 `ConfigDocument`（`@aalis/core`）注入 `owners` 等字段 |
+| `api-webui` | — | `webui-server` / `webui-client` | `webui:options` / `webui:theme` | `WebUIService`、`PageDefinition`、`Notice`、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式等；业务层带 `definePage` / `notify`；向 `PluginMeta` 注入 `extends` 与 `subsystem` |
+| `api-authority` | — | `authority` | `authority:scope` | `AuthorityService`, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的人 `people`）, 这一轮的人 `TurnPeople`, `InboundTurn`, `OriginTurn`, 一条输入的人 `peopleOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `Judgment` 与对这一轮的人判在不在范围内的 `withinScope` 等；向 `ConfigDocument`（`@aalis/core`）注入 `owners` 等字段 |
 | `api-agent` | `agent:input:before` / `agent:turn:before` / `agent:turn:after` / `agent:tool:before` / `agent:tool:after` / `agent:reply:before` / `agent:llm:before` / `agent:llm:after` | `agent` | `agent:prompt` | `AgentService`, `TurnInput` |
 | `api-events` | — | `events` | — | `Events`, `EventBus`, `EventHandler`；定义扩展点 `EventMap`；默认提供者 plugin-events |
 | `api-hooks` | （定义该扩展点） | `hooks` | — | `Hooks`, `HookRegistry`, `MiddlewareFn`, `MiddlewareNext`；默认提供者 plugin-hooks |
@@ -116,22 +116,27 @@ await entry?.use.chat({ messages });
 | `api-reach` | — | `reach` | — | `ReachService`（`forCall` 签发凭据）、`ReachCredential` 与品牌符号、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、`SandboxPolicy` / `sandboxPolicyOf`；默认提供者 plugin-reach |
 | `api-approval` | — | `approvals` | — | `ApprovalService`, `Approval`, `ApprovalRequest`, `ApprovalOutcome`, `ApprovalSettlement`, `ApprovalSurface`；业务层带 `registerSurface`；注入事件 `approval:created` / `approval:settled`；卡片清洗 `sanitizeForCard`；默认提供者 plugin-session-server |
 | `api-asr` | — | `asr` | — | `ASRService`, `TranscribeInput`, `TranscribeResult` |
-| `api-checkpoint` | — | `checkpoint` | — | `CheckpointService`, `CheckpointTurn`, `RollbackScope`, `RollbackResult`；注入事件 `checkpoint:changed`；默认提供者 plugin-checkpoint |
+| `api-checkpoint` | — | `checkpoint` | `checkpoint:state` | `CheckpointService`, `CheckpointTurn`, `RollbackScope`, `RollbackResult`；注入事件 `checkpoint:changed`；默认提供者 plugin-checkpoint |
 | `api-sandbox` | — | `sandbox` | — | `SandboxService`, `SandboxStatus`, `SandboxCommand`（按触及凭据起命令）；默认提供者 plugin-sandbox-os |
 | `api-cron-engine` | — | `cron-engine` | — | `CronEngine`, `CronSubscribeOptions`；转出 `@aalis/util-cron` 的 `CronExprKind` / `ValidateResult` 类型 |
 | `api-doctor` | — | `doctor` | — | `DoctorService`, `CheckSpec`, `CheckResult`, `DoctorReport`；业务层带 `registerCheck` |
 | `api-flow-control` | — | `flow-control` | — | `FlowControlService`, `FlowSessionStateSnapshot` |
-| `api-media` | — | `media` | — | `MediaService`, `MediaProcessReport` 等 |
+| `api-i18n` | — | `i18n` | `i18n:pack` | `I18nService`, `Audience`；导出出口共用的 `localizeFor` 与模型生成的文字用的 `outputLanguageFor`；默认提供者 plugin-i18n |
+| `api-media` | — | `media` / `session-attachments` | — | `MediaService`, `MediaProcessReport` 等；`SessionAttachmentsService`（会话附件的存取），默认提供者 plugin-session-manager |
 | `api-message-archive` | — | `message-archive` | — | `MessageArchiveService` |
+| `api-network` | — | `network` | — | `Network`（按本实例的出口连网、开 HTTP 监听）, `Route`, `ServeOptions`；业务层给调用填上本激活的实例 id；默认提供者 plugin-network |
 | `api-package-manager` | — | `package-manager` | — | `PackageManagerService`, `UpdateTarget`, `UpdateResult`；默认提供者 plugin-package-manager |
 | `api-persona` | — | `persona` | — | `PersonaService`, `PersonaSessionOptions` |
 | `api-platform` | — | `platform` | — | `PlatformAdapter`, `PlatformConnection`；导出 `getPlatformAdapters` / `resolvePlatformBySession` / `sendPlatformMessage` 等 helper（基于选择层的 `list`，条目是 `ProviderEntry`） |
 | `api-process` | — | `process` | — | `ProcessService`, `SpawnOptions`, `ExecResult`；导出 `makeTempDirViaStorage` helper |
+| `api-publish` | — | `works-site` | — | `WorksSite`, `WorksManagement`；导出目的地的挑选与列举 `selectDestination` / `listDestinations`、作品名写法 `WORK_NAME` 与上限 `LIMITS`；第一方提供者 plugin-publish-cloudflare |
 | `api-session-history` | — | `session-history` | — | `SessionHistoryService`；默认提供者 plugin-tool-session |
 | `api-session-manager` | — | `session-manager` | `session:holdings` | `SessionManagerService`, `SessionInfo`, `PlaceInfo`, `SessionHoldings`；导出 `sessionKind` / `roomClass` / `isUnfiled` / `placeLabel` / `accessOf` / `ACCESS_UNKNOWN` |
 | `api-session-settings` | — | `session-settings` | — | 两个同名描述符：读取门面 `sessionFields`（`fields()` 取读取器、`getAll`）与管理面 `sessionSettings`；`SessionFieldSpec`（并进 schema-config）、层表 `SESSION_LAYERS`、解析 `resolveFields`、`SessionSettingsError`；默认提供者 plugin-session-settings |
 | `api-session-protocol` | — | `session-protocol` | — | `SessionProtocolService`, `SessionPeer`, `SessionConnection`；会话协议的 zod schema（`sessionMethods` / `sessionNotifications`、帧与错误码），类型由 schema 推导；默认提供者 plugin-session-server |
+| `api-skills` | — | `skills` | `skills:source` | `SkillsService`, `SkillSource`, `SkillInfo`；导出 `parseSkillMd` / `skillAlias`；默认提供者 plugin-skills |
 | `api-todo-list` | — | `todo-list` | — | `TodoListService`, `TodoItem`；注入事件 `todo:updated`；默认提供者 plugin-todo-list |
+| `api-trigger` | — | `trigger` | — | `TriggerService`（选中的那一家是生效的触发插件）；导出触发插件共用的 `isActiveTrigger` / `createBotNames` / `isAddressed` / `markTriggered` / `archiveSwallowed` 等；第一方提供者 plugin-trigger-policy 与 plugin-trigger-laya |
 
 ## 何时需要新建 api 包
 

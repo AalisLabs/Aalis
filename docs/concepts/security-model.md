@@ -338,7 +338,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 含等级 0，都能经自然语言驱动）。onebot 里分三种：群管九个（含 `onebot_group_ban` / `onebot_group_kick` / `onebot_set_group_admin` /
 `onebot_approve_join_request`）对这个会话所在的群 0 级、不确认，对别的群 2 级、要确认；发、删群公告对这个会话所在的群 0 级，对
 别的群 1 级、要确认；按群号或 QQ 号查资料、群打卡、戳一戳、发合并转发、`onebot_recall_self` 与不按会话判的（`onebot_delete_msg` 等）
-不论目标在哪都是 0 级，按会话判的目标在范围外时要确认（见下文「对别的会话做事」）。onebot 读别的会话的七个工具与 office 读写本机文件的工具（各格式的保存、插图、
+不论目标在哪都是 0 级，按会话判的目标在范围外时要确认（见下文「对别的会话做事」）。onebot 读别的会话的八个工具与 office 读写本机文件的工具（各格式的保存、插图、
 `pdf_convert`）普通门槛只有 owner，不在此列。
 
 这是**明确的取舍，不是遗漏**。对 onebot 而言尤其是设计核心而非疏忽：

@@ -101,9 +101,13 @@ interface ContributionRegistry {
 | 贡献点 | owner | spec | 说明 |
 |---|---|---|---|
 | `agent:prompt` | `@aalis/plugin-agent` | `PromptContribution`（`@aalis/api-agent`） | LLM 提示词块；锚位 `identity` / `knowledge` / `context` / `turn-context` / `turn-hint`（前三者在历史前、供会话级稳定材料，`turn-context` 在历史后、供每轮取材的材料——分界依据见概念文档《消息与 LLM 管线》），`build(view)` 返回 `string | string[] | null` |
+| `authority:scope` | `@aalis/plugin-authority` | `ScopeContribution`（`@aalis/api-authority`） | 工具的 `touches` 引用的一种范围：`{ id, label, rule, field?, where? }`，`id` 写成「对象:动作」（如 `session:read`），判这种范围、给判定写 `inRange` 的插件登记；权限页按它列出怎么算在范围内、现在怎么设（`field` 是登记方自己的一个会话设置字段）与去哪改，工具碰的范围按 `label` 写，没登记的写原样 |
 | `checkpoint:state` | `@aalis/plugin-checkpoint` | `CheckpointState`（`@aalis/api-checkpoint`） | 不在消息里、却进下一次请求的会话状态：`{ id, derived?, read(sessionId), write(sessionId, value) }`，存着它的插件登记；每轮开始与结束时读，回滚对话时写回 |
+| `i18n:pack` | `@aalis/plugin-i18n` | `LanguagePack`（`@aalis/schema-i18n`） | 语言包：`{ id, language, entries }`，给字典补它没有的语言；`entries` 按字典名与键给译文，各带翻译时原文的指纹，原文改过的当作缺失。`@aalis/plugin-webui-server` 也收它，补插件前端的字典 |
 | `memory:clear-type` | `@aalis/plugin-commands` | `ClearTypeContribution`（`@aalis/api-memory`） | 清理类型：`{ id, label }`，处理这个类型的 `memory:clear` 中间件所在的插件登记；`/clear -t` 只认登记了的类型，帮助按登记表列出，同一类型几家登记时显示名取收集次序里第一家的 |
 | `session:holdings` | `@aalis/plugin-session-manager` | `SessionHoldings`（`@aalis/api-session-manager`） | 会话名下在跑或排好要跑的一类事（在跑的一轮、后台任务、定时任务等）：`{ id, label, count(sessionIds), stop(sessionIds) }`，手里有它的插件登记；删会话的确认按 `count` 列出（会话协议的 `sessions/holdings`），删除时会话管理在发 `session:deleted` 之前调各份的 `stop`、全部落定才往下 |
+| `skills:source` | `@aalis/plugin-skills` | `SkillSource`（`@aalis/api-skills`） | 技能来源：`{ id, dirs(), revision?, yields?, remove?, promote? }`，包里带技能的插件与管用户技能的插件登记；`dirs()` 给此刻的技能目录，收到时与每回合开始时各取一次；声明 `yields` 的，与没声明的来源里的技能同名时让位；给了 `remove` 的，它的技能可以删；给了 `promote` 的，它的限场所的技能可以提升成处处可见的 |
+| `webui:options` | `@aalis/plugin-webui-server` | `OptionsContribution`（`@aalis/api-webui`） | 配置字段的可选项来源：`{ id, list(dependency?) }`，`id` 即字段的 `dynamicOptions`，`list` 收字段依赖的那一项的生效值、给出可选项，由 `GET /api/models/:service` 交给界面；同名的几家取全局键最前的。`@aalis/plugin-authority` 也收它，权限页按可选项的称呼写设置的取值 |
 | `webui:theme` | `@aalis/plugin-webui-server` | `ThemeContribution`（`@aalis/api-webui`） | 界面主题：一份主题文件（只收颜色令牌），经 `parseTheme` 校验后由 `GET /api/themes` 列出，出现在设置「外观」的主题选择里；不合格式的不列出、告警一次 |
 
 ## 定义自己的贡献点

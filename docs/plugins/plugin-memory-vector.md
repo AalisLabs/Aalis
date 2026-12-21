@@ -26,7 +26,6 @@ export default definePlugin({
     events,
     hooks,
     contributions,
-    provide,
     logger,
     config,
     lifecycle,

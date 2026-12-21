@@ -24,11 +24,14 @@ export default definePlugin({
     messageArchive: optional(messageArchive),
     sessionManager: optional(sessionManager),
     sessionFields: optional(sessionFields),
+    agent: optional(agent),
     document: optional(ownHostConfig),
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
+
+`agent` 用来在禁言时停下这个会话在跑的一轮、放掉排着的；它不在时禁言只挡之后的消息（见「禁言」）。
 
 ## 注册的服务
 
