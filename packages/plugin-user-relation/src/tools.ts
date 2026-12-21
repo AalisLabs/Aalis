@@ -34,6 +34,7 @@ import type { AuthorityService, OperationPolicy } from '@aalis/api-authority';
 import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
+import { formatTimeLabel } from '@aalis/schema-message';
 import { type RelationService, SCORE_EXPANSION_LIMIT } from './service.js';
 import { t } from './texts.js';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot, ScoreMode } from './types.js';
@@ -1628,14 +1629,17 @@ function serializeSubgraph(sub: RelationGraphSnapshot) {
   };
 }
 
+/** 给模型的时刻写成本地时间，与历史里每句话前的时间标注同一种写法 */
+const timeLabel = (at: number) => formatTimeLabel(at, Date.now());
+
 function serializePerson(p: PersonNode) {
   return {
     id: p.id,
     platform: p.platform,
     userId: p.userId,
     displayName: p.displayName,
-    lastSeenAt: p.lastSeenAt,
-    lastMentionedAt: p.lastMentionedAt,
+    lastSeenAt: timeLabel(p.lastSeenAt),
+    lastMentionedAt: timeLabel(p.lastMentionedAt),
     mentionCount: p.mentionCount,
   };
 }
@@ -1647,7 +1651,7 @@ function serializeEntity(e: EntityNode) {
     name: e.name,
     aliases: e.aliases,
     summary: e.summary,
-    lastReinforcedAt: e.lastReinforcedAt,
+    lastReinforcedAt: timeLabel(e.lastReinforcedAt),
   };
 }
 
@@ -1671,7 +1675,7 @@ function serializeEdge(e: RelationEdge) {
     ...('role' in e ? { role: e.role, sentiment: e.sentiment } : { relation: e.relationType, directed: e.directed }),
     weight: e.weight,
     description: e.description,
-    lastReinforcedAt: e.lastReinforcedAt,
+    lastReinforcedAt: timeLabel(e.lastReinforcedAt),
   };
 }
 
@@ -1682,7 +1686,7 @@ function serializeEvent(e: EventNode) {
     category: e.category,
     sessionScope: e.sessionScope,
     summary: e.summary,
-    lastReinforcedAt: e.lastReinforcedAt,
+    lastReinforcedAt: timeLabel(e.lastReinforcedAt),
   };
 }
 

@@ -17,6 +17,10 @@ describe('parseTimestamp', () => {
   it('ISO 8601 字符串解析为毫秒', () => {
     expect(parseTimestamp('2026-06-15T12:00:00Z')).toBe(NOW);
   });
+  it('没写年份的不收（会被读成 2001 年）；写了年份的本地时间照收', () => {
+    expect(parseTimestamp('12/22 12:30')).toBeNull();
+    expect(parseTimestamp('2025/12/22 12:30')).toBe(new Date(2025, 11, 22, 12, 30).getTime());
+  });
   it('空 / null / 非法字符串返回 null', () => {
     expect(parseTimestamp('')).toBeNull();
     expect(parseTimestamp(null)).toBeNull();

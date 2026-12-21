@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { type PersonaService, persona } from '../../packages/api-persona/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
+import { modelContent } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -12,7 +13,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话（有父会话的会话）不带人设：系统提示里没有人设卡、会话级额外提示与结构化输出说明，易变上下文里没有上一轮状态，回复不经
-// 结构化输出（不做结构化解析、不存状态）；时间与会话环境照旧。根会话照旧。会话管理是替身：child 的父会话是 root。
+// 结构化输出（不做结构化解析、不存状态）；时间与会话环境照旧。根会话照旧。会话管理是替身：child 的父会话是 root。易变上下文里的
+// 当前时间按进程的时区写。
 // ════════════════════════════════════════════════════════════
 
 const CARD = [
@@ -105,5 +107,24 @@ describe('字段只适用于 owner 会话与房间', () => {
     for (const key of ['persona', 'systemPromptExtra', 'disableOutputFormat', 'clientSideJsonRendering']) {
       expect(schema[key].session?.appliesTo, key).toEqual(['owner', 'room']);
     }
+  });
+});
+
+describe('当前时间', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['Asia/Tokyo', '2026/12/22周二 13:30:00（Asia/Tokyo GMT+9）', '(12/22 13:30) 在吗'],
+    ['America/New_York', '2026/12/21周一 23:30:00（America/New_York GMT-5）', '(12/21 23:30) 在吗'],
+  ])('按进程的时区写，与历史里每句话前的时间标注是同一个时刻：TZ 为 %s', async (tz, time, labelled) => {
+    vi.stubEnv('TZ', tz);
+    const now = Date.parse('2026-12-22T04:30:00Z');
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    const { volatile } = await boot();
+    expect(await volatile('root')).toContain(`当前时间：${time}`);
+    expect(modelContent({ role: 'user', content: '在吗', timestamp: now }, now)).toBe(labelled);
   });
 });

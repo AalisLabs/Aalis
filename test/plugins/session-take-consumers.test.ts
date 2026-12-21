@@ -169,8 +169,8 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
 
   it('session_get_history 与 onebot_get_session_history：交目标会话的判定（别人的私聊与别的平台的在范围外），还没有会话的报错', async () => {
     const { call, judged } = await setup();
-    expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toMatchObject({ ok: true });
-    expect(JSON.parse(await call('session_get_history', { session_id: X1 }))).toMatchObject({ ok: true });
+    expect(JSON.parse(await call('session_get_history', { sessionId: PB }))).toMatchObject({ ok: true });
+    expect(JSON.parse(await call('session_get_history', { sessionId: X1 }))).toMatchObject({ ok: true });
     const onebot = (targetId: string) =>
       call('onebot_get_session_history', { target_type: 'private', target_id: targetId });
     expect(JSON.parse(await onebot('30002'))).toMatchObject({ ok: true, sessionId: PB });
@@ -200,18 +200,18 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
 
   it('范围按取的一方判：群的本会话层一项不勾时同平台别的群交范围外的判定；只把别的群设成这样时在范围内', async () => {
     const scoped = await setup([G1]);
-    await scoped.call('session_get_history', { session_id: G2 });
+    await scoped.call('session_get_history', { sessionId: G2 });
     await scoped.call('onebot_get_msg', { message_id: '103' });
     expect(scoped.judged).toEqual([[OUT], [OUT]]);
     const target = await setup([G2]);
-    await target.call('session_get_history', { session_id: G2 });
+    await target.call('session_get_history', { sessionId: G2 });
     await target.call('onebot_get_msg', { message_id: '103' });
     expect(target.judged).toEqual([[IN], [IN]]);
   });
 
   it('取用判定拒绝时照它拒绝，回它给的原因，不交原文', async () => {
     const { call } = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
-    expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toEqual({ error: '<取用判定给的原因>' });
+    expect(JSON.parse(await call('session_get_history', { sessionId: PB }))).toEqual({ error: '<取用判定给的原因>' });
     await expect(call('onebot_get_msg', { message_id: '102' })).rejects.toThrow('<取用判定给的原因>');
   });
 });

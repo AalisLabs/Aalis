@@ -21,6 +21,7 @@ const SOURCE = {
   deleteFailed: '删除会话时 {count, number} 处出错',
   noHoldings: '没有贡献点服务，停不了会话名下在跑的事，这时不删会话',
   holdingsUnstopped: '没有贡献点服务，会话名下在跑的事没能停下',
+  historyClearFailed: '会话消息历史清空失败：{error}',
   attachmentsLabel: '会话附件',
   retentionDaysLabel: '附件保留天数',
   retentionDaysDescription: '会话收发与产生的附件收到超过这么多天就删掉，按清理间隔清；0 为不按天数清',

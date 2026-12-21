@@ -2524,6 +2524,28 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     };
   }
 
+  it('人物、实体、事件与边交回的时刻是本地时间：同年写月日与时分，跨年带年份', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 22, 13, 0) });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const at = new Date(2026, 11, 22, 12, 30).getTime();
+    const lastMentionedAt = new Date(2025, 11, 31, 23, 5).getTime();
+    const { persons, events, edges } = crowd(1, 1);
+    const { call } = await graphTools({
+      persons: [{ ...persons[0], lastSeenAt: at, lastMentionedAt }],
+      events: [{ ...events[0], lastReinforcedAt: at }],
+      entities: [{ ...events[0], id: 'en0', entityKind: 'work', name: '游戏', aliases: [], lastReinforcedAt: at }],
+      edges: [{ ...edges[0], lastReinforcedAt: at }],
+    });
+    const time = '12/22 12:30';
+    const { persons: people } = await call('search_persons');
+    expect(people).toMatchObject([{ lastSeenAt: time, lastMentionedAt: '2025/12/31 23:05' }]);
+    expect((await call('search_entities')).entities).toMatchObject([{ lastReinforcedAt: time }]);
+    expect((await call('search_events')).events).toMatchObject([{ lastReinforcedAt: time }]);
+    expect((await call('list_edges')).edges).toMatchObject([{ lastReinforcedAt: time }]);
+  });
+
   it('联系评分路径太多、扩展到上限时写明只看了部分路径，看全了不写', async () => {
     const pair = { from_node_id: 'onebot:0', to_node_id: 'onebot:1', max_depth: 6 };
     expect((await (await graphTools(crowd(3, 1))).call('score', pair)).note).toBeUndefined();

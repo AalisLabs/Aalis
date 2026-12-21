@@ -19,6 +19,7 @@ export default defineLocale<Source>()({
   noHoldings:
     'No contribution points service, so what is running under the session can’t be stopped; the session isn’t deleted for now',
   holdingsUnstopped: 'No contribution points service, so what was running under the session wasn’t stopped',
+  historyClearFailed: 'Failed to clear the session’s message history: {error}',
   attachmentsLabel: 'Session attachments',
   retentionDaysLabel: 'Attachment retention (days)',
   retentionDaysDescription:

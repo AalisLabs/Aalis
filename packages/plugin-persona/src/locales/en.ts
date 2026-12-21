@@ -8,9 +8,6 @@ export default defineLocale<Source>()({
     'When on, the persona state (mood, current activity and other outputFormat fields) carries over within the same session and is injected into the next prompt',
   timeInjectionLabel: 'Time injection',
   timeInjectionDescription: 'When on, the current time is injected into the system prompt automatically',
-  timeZoneLabel: 'Time zone (IANA)',
-  timeZoneDescription:
-    "For example Asia/Shanghai, Europe/London, America/New_York. Empty uses the system's local time zone.",
   personaLabel: 'Persona',
   personaDescription:
     'Persona card name (without the extension); default is the default card in the persona directory, or the built-in default persona when there is none',

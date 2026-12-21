@@ -304,7 +304,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     };
     const image = 'data:image/png;base64,AAAA';
     const guarded = [
-      ...(await guardedOf(sessionTools, { session_get_history: { session_id: 'zz-other' } }, memoryAndModel)),
+      ...(await guardedOf(sessionTools, { session_get_history: { sessionId: 'zz-other' } }, memoryAndModel)),
       ...(await guardedOf(
         toolOnebot,
         {

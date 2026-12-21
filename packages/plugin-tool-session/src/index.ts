@@ -1,4 +1,4 @@
-import { memory } from '@aalis/api-memory';
+import { memory, visibleText } from '@aalis/api-memory';
 import { type SessionHistoryReadResult, type SessionHistoryService, sessionHistory } from '@aalis/api-session-history';
 import { accessOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
@@ -6,7 +6,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
+import { CONTROL_KINDS, formatTimeLabel, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ===== 插件元数据与能力声明 =====
@@ -57,7 +57,7 @@ type SessionHistoryResult = Extract<SessionHistoryReadResult, { ok: true }>;
  * 把一个时间值解析为毫秒时间戳。接受：
  * - number：直接当毫秒时间戳（有限值）。
  * - 纯数字字符串：当毫秒时间戳。
- * - ISO 8601 等可被 `Date.parse` 识别的字符串。
+ * - ISO 8601 等可被 `Date.parse` 识别、写明年份的字符串。
  * 无法解析时返回 `null`。
  */
 export function parseTimestamp(value: unknown): number | null {
@@ -70,6 +70,8 @@ export function parseTimestamp(value: unknown): number | null {
       const n = Number(trimmed);
       return Number.isFinite(n) ? n : null;
     }
+    // 没写年份的（如历史里的时间标注 12/22 12:30）会被 Date.parse 读成 2001 年
+    if (!/^\d{4}[-/]/.test(trimmed)) return null;
     const parsed = Date.parse(trimmed);
     return Number.isNaN(parsed) ? null : parsed;
   }
@@ -127,12 +129,7 @@ export function resolveTimeRange(
 const isSaid = (message: Message) => !CONTROL_KINDS.includes(message.kind ?? '');
 
 function formatHistoryMessage(message: Message, index: number, perMessageMaxChars: number): Record<string, unknown> {
-  const text =
-    typeof message.content === 'string'
-      ? message.content
-      : message.content == null
-        ? ''
-        : JSON.stringify(message.content);
+  const text = visibleText(message);
   const content =
     perMessageMaxChars > 0 && text.length > perMessageMaxChars
       ? `${text.slice(0, perMessageMaxChars)}…[已截断，还剩 ${text.length - perMessageMaxChars} 个字符未展示]`
@@ -253,7 +250,7 @@ function registerSessionHistoryTools(
         parameters: {
           type: 'object',
           properties: {
-            session_id: {
+            sessionId: {
               type: 'string',
               description:
                 '目标会话的 ID。会话 ID 由系统给，不能按群号或 QQ 号拼：取上下文里给过的会话 ID，或用平台的解析会话 ID 工具（如 onebot_resolve_session_id）查',
@@ -280,7 +277,7 @@ function registerSessionHistoryTools(
               description: '时间区间上界，ISO 8601 或毫秒时间戳。省略时默认取「现在」。',
             },
           },
-          required: ['session_id'],
+          required: ['sessionId'],
           additionalProperties: false,
         },
       },
@@ -289,8 +286,8 @@ function registerSessionHistoryTools(
     policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
     handler: async (args, callCtx) => {
-      const targetSessionId = String(args.session_id ?? '').trim();
-      if (!targetSessionId) return JSON.stringify({ error: 'session_id 不能为空' });
+      const targetSessionId = String(args.sessionId ?? '').trim();
+      if (!targetSessionId) return JSON.stringify({ error: 'sessionId 不能为空' });
       const range = resolveTimeRange(args, Date.now());
       if (range && 'error' in range) return JSON.stringify({ error: range.error });
       const result = await historyService.getHistory(
@@ -303,7 +300,18 @@ function registerSessionHistoryTools(
         },
         callCtx,
       );
-      return JSON.stringify(result);
+      if ('error' in result) return JSON.stringify(result);
+      // 服务交的是毫秒，给模型的写成本地时间，与历史里每句话前的时间标注同一种写法
+      const now = Date.now();
+      const messages = result.messages.map(message => ({
+        ...message,
+        timestamp: typeof message.timestamp === 'number' ? formatTimeLabel(message.timestamp, now) : null,
+      }));
+      if (!result.range) return JSON.stringify({ ...result, messages });
+      const { fromTs, toTs } = result.range;
+      // 没给起点时服务交的是 0，不写成 1970 年
+      const from = fromTs > 0 ? formatTimeLabel(fromTs, now) : undefined;
+      return JSON.stringify({ ...result, range: { from, to: formatTimeLabel(toTs, now) }, messages });
     },
   });
 

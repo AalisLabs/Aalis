@@ -68,12 +68,6 @@ const configSchema = defineConfig({
     description: t('timeInjectionDescription'),
     default: true,
   },
-  timeZone: {
-    type: 'string',
-    label: t('timeZoneLabel'),
-    description: t('timeZoneDescription'),
-    default: '',
-  },
   // ----- 按会话字段：人设服务按调用方给的会话读；子会话不带人设，四项只适用于 owner 会话与房间 -----
   persona: {
     type: 'select',
@@ -165,7 +159,6 @@ class PersonaServiceImpl implements PersonaService {
   private _outputFormat?: OutputFormat;
   private statePersistence: boolean;
   private timeInjection: boolean;
-  private timeZone: string;
   /** 按名称缓存的角色卡（由启动扫描 + watch 预填；键集即 listModels 的结果） */
   private cardCache = new Map<string, PersonaCard>();
   /** 按卡对象缓存的 OutputFormat：卡被重扫换成新对象后旧缓存自然失效，同名的两张卡也互不串用 */
@@ -178,7 +171,7 @@ class PersonaServiceImpl implements PersonaService {
 
   constructor(
     card: PersonaCard,
-    options: { statePersistence: boolean; timeInjection: boolean; timeZone: string },
+    options: { statePersistence: boolean; timeInjection: boolean },
     /** 调用方给的会话的四项：插件按会话读，不给会话时按插件配置 */
     private readonly settingsOf: (options?: PersonaSessionOptions) => PersonaSettings,
     /** 这个会话是子会话（有父会话）：子会话不带人设 */
@@ -187,7 +180,6 @@ class PersonaServiceImpl implements PersonaService {
     this.card = card;
     this.statePersistence = options.statePersistence;
     this.timeInjection = options.timeInjection;
-    this.timeZone = options.timeZone;
 
     // 解析基础 outputFormat
     if (card.outputFormat) {
@@ -351,24 +343,16 @@ class PersonaServiceImpl implements PersonaService {
     let prompt = '';
     const id = this.identityStore.getStore();
 
-    // 时间注入
+    // 时间注入：按进程的时区写，与历史里每句话前的时间标注同一个时区
     if (this.timeInjection) {
       const now = new Date();
-      // 解析有效时区：配置 > 系统本地
-      let tz = this.timeZone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
-      // 验证时区合法性，无效时回退到系统本地
-      try {
-        new Intl.DateTimeFormat('en-US', { timeZone: tz });
-      } catch {
-        tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      }
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       // 计算 UTC 偏移（如 +08:00 / -05:00）用于消除歧义
       const offsetParts =
-        new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' })
+        new Intl.DateTimeFormat('en-US', { timeZoneName: 'shortOffset' })
           .formatToParts(now)
           .find(p => p.type === 'timeZoneName')?.value ?? '';
       const timeStr = now.toLocaleString('zh-CN', {
-        timeZone: tz,
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -514,7 +498,7 @@ export default definePlugin({
 async function run(caps: Caps): Promise<void> {
   const { provide, config, logger, hooks } = caps;
   const cfg = parseConfig(configSchema, config.use, logger.use);
-  const { statePersistence, timeInjection, timeZone } = cfg;
+  const { statePersistence, timeInjection } = cfg;
 
   const storage = caps.storage.use;
 
@@ -644,7 +628,7 @@ async function run(caps: Caps): Promise<void> {
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   const service = new PersonaServiceImpl(
     card,
-    { statePersistence, timeInjection, timeZone },
+    { statePersistence, timeInjection },
     options => fields.get(options?.sessionId, { platform: options?.platform }),
     // 会话管理不在时认不出子会话，按根会话
     sessionId =>

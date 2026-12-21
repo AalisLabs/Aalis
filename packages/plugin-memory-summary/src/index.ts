@@ -37,6 +37,7 @@ import type { Message } from '@aalis/schema-message';
 import {
   afterCut,
   CONTROL_KINDS,
+  formatTimeLabel,
   groupToolCalls,
   modelContent,
   settledBefore,
@@ -170,17 +171,12 @@ function buildUnits(snapshot: Message[], from: number, now: number) {
 /** 编号为 id 的单位在摘要输入里的写法：开头加「#编号〔约 N token〕」，N 是 cost */
 const label = (id: number, unit: Unit) => `#${id}〔约 ${unit.cost} token〕`;
 
-/** 时间戳写成本地时间的 HH:mm */
-function clock(timestamp: number): string {
-  const at = new Date(timestamp);
-  return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
-}
-
 /**
- * 接着问时，在上文里、有编号的单位在目录里的一行：「#编号〔约 N token〕谁 HH:mm：正文前 30 字」。谁是用户、助手、通知，工具调用写
- * 工具名、正文是调用的参数；时间取单位第一条的。正文的空白并成一个空格，一个单位一行
+ * 接着问时，在上文里、有编号的单位在目录里的一行：「#编号〔约 N token〕谁 时间：正文前 30 字」。谁是用户、助手、通知，工具调用写
+ * 工具名、正文是调用的参数；时间取单位第一条的，写法同历史里每句话前的标注（formatTimeLabel）。正文的空白并成一个空格，一个
+ * 单位一行
  */
-function tocLine(unit: Unit, span: Message[]): string {
+function tocLine(unit: Unit, span: Message[], now: number): string {
   const head = span[unit.at[0]];
   const calls = head.toolCalls ?? [];
   const who =
@@ -193,7 +189,7 @@ function tocLine(unit: Unit, span: Message[]): string {
           : '助手';
   const body = calls.length > 0 ? calls.map(call => call.function.arguments).join('、') : visibleText(head);
   const opening = truncateChars(body.replace(/\s+/g, ' ').trim(), 30, '…');
-  return `${label(unit.id!, unit)}${who} ${clock(head.timestamp!)}：${opening}`;
+  return `${label(unit.id!, unit)}${who} ${formatTimeLabel(head.timestamp!, now)}：${opening}`;
 }
 
 /** 编号（预算定下之后）：形状完整、原样留下要占的不超过保留上限的，按时间从 1 起编号（见 label） */
@@ -389,7 +385,7 @@ function followUpRequest(
   return [
     `暂停对话：把上文的对话压缩成一份摘要，并挑出值得原样保留的原文。这一次只输出摘要，不回复对话。${scene}`,
     ...(previous === undefined ? [] : [`以下是之前的对话摘要：\n${previous}\n\n上文是之后新增的对话内容。${MERGE}。`]),
-    '能原样保留的部分标着「#编号〔约 N token〕」：上文里的列在下面的目录里（编号、约多少 token、谁、几点、开头几个字），更早的写在目录之后的对话里；工具调用连同它的全部结果是一个整体、共用一个编号；没有编号的不能保留。',
+    '能原样保留的部分标着「#编号〔约 N token〕」：上文里的列在下面的目录里（编号、约多少 token、谁、时间、开头几个字），更早的写在目录之后的对话里；工具调用连同它的全部结果是一个整体、共用一个编号；没有编号的不能保留。',
     ...summaryRules(sections, budget, keepCap),
     ...(toc.length > 0 ? ['目录：', ...toc] : []),
     ...(earlier.length > 0 ? ['以下是更早的对话（上文里没有）：', ...earlier] : []),
@@ -862,7 +858,7 @@ async function run(caps: Caps): Promise<void> {
         template,
         limits,
         previous,
-        numbered.slice(first).flatMap(unit => (unit.id === undefined ? [] : [tocLine(unit, span)])),
+        numbered.slice(first).flatMap(unit => (unit.id === undefined ? [] : [tocLine(unit, span, now)])),
         numbered.slice(0, first).map(unit => unit.text),
         todo,
       );

@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
-import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
+import { type Message, WellKnownKinds, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -11,7 +11,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 读会话历史给模型（session-history 服务，session_get_history 与 onebot_get_session_history 都经它）：事件标记
 // （CONTROL_KINDS，如压缩分隔线、指令的回复）不是对话内容，不交给模型；按条数读与按时间区间读都一样。按条数读时多读一段
-// 再去掉它们，取最后 limit 条；还是没凑满、又确实略去了记录时，结果写明略去了几条。
+// 再去掉它们，取最后 limit 条；还是没凑满、又确实略去了记录时，结果写明略去了几条。她的回复是结构化输出的信封时交可见正文，
+// 每条截断按可见正文算；session_get_history 交回的时刻写成本地时间，与历史里每句话前的时间标注同一种写法。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'onebot:10000:group:20001';
@@ -30,6 +31,7 @@ const STORED: Message[] = [
 
 const apps: App[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const app of apps.splice(0)) await app.stop();
 });
 
@@ -37,7 +39,12 @@ afterEach(async () => {
  * 存档里活跃的是 stored、已归档的是 archived（都按时间升序，归档的在前），按条数读取最后 limit 条；返回 session_get_history
  * 的结果
  */
-async function readHistory(args: Record<string, unknown>, stored = STORED, archived: Message[] = []) {
+async function readHistory(
+  args: Record<string, unknown>,
+  stored = STORED,
+  archived: Message[] = [],
+  config: Record<string, unknown> = {},
+) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -55,14 +62,11 @@ async function readHistory(args: Record<string, unknown>, stored = STORED, archi
     getFullHistory: async (_sessionId: string, limit: number) => [...archived, ...stored].slice(-limit),
     getMessagesBySessionRange: async () => [...archived, ...stored],
   } as never);
-  await app.plugins.register(sessionTools);
+  await app.plugins.register(sessionTools, config);
   const handler = handlers.get('session_get_history');
   if (!handler) throw new Error('session_get_history 未注册');
   return JSON.parse(
-    (await handler(
-      { session_id: SESSION, ...args },
-      toolContext({ sessionId: SESSION, platform: 'onebot' }),
-    )) as string,
+    (await handler({ sessionId: SESSION, ...args }, toolContext({ sessionId: SESSION, platform: 'onebot' }))) as string,
   );
 }
 
@@ -134,4 +138,49 @@ describe('session-history：含不含归档', () => {
     ]);
     expect(result.includeArchived).toBe(true);
   });
+});
+
+it('每条的 timestamp 是本地时间：同年写月日与时分，跨年带年份；没有时刻的为 null', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 22, 13, 0) });
+  const stored: Message[] = [
+    { role: 'user', content: '去年', timestamp: new Date(2025, 11, 31, 23, 5).getTime() },
+    { role: 'user', content: '今天', timestamp: new Date(2026, 11, 22, 12, 30).getTime() },
+    { role: 'assistant', content: '没记时刻' },
+  ];
+  for (const args of [{}, { since: 0 }]) {
+    const { messages } = await readHistory(args, stored);
+    expect(messages.map((message: { timestamp: unknown }) => message.timestamp)).toEqual([
+      '2025/12/31 23:05',
+      '12/22 12:30',
+      null,
+    ]);
+  }
+});
+
+it('按时间区间读时，结果写明读的是哪一段，写成本地时间；没给起点的不写起点', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 22, 13, 0) });
+  const [since, until] = [new Date(2026, 11, 22, 8, 0), new Date(2026, 11, 22, 9, 30)].map(at => at.toISOString());
+  expect((await readHistory({ since, until })).range).toEqual({ from: '12/22 08:00', to: '12/22 09:30' });
+  expect((await readHistory({ until })).range).toEqual({ to: '12/22 09:30' });
+  expect(await readHistory({})).not.toHaveProperty('range');
+});
+
+it('她的回复是结构化输出的信封时交可见正文，每条截断按可见正文算', async () => {
+  const stored: Message[] = [
+    {
+      role: 'assistant',
+      content: '{"message":"晚安，明天见","mood":"困"}',
+      timestamp: 1,
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: '晚安，明天见' },
+    },
+    { role: 'assistant', content: '在', timestamp: 2 },
+  ];
+  expect(said(await readHistory({}, stored))).toEqual([
+    ['assistant', '晚安，明天见'],
+    ['assistant', '在'],
+  ]);
+  expect(said(await readHistory({}, stored, [], { perMessageMaxChars: 2 }))).toEqual([
+    ['assistant', '晚安…[已截断，还剩 4 个字符未展示]'],
+    ['assistant', '在'],
+  ]);
 });

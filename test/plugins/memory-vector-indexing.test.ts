@@ -189,7 +189,7 @@ async function setup(rangeQueryLimit = 500) {
         await host.hooks.use.run('memory:clear', { ...target, types, results }, async () => {
           if (target.scope === 'all') await mem.clearAll();
           else await mem.clearSession(target.sessionId!);
-          results.push({ source: 'memory', type: types ? 'context' : undefined, success: true, message: '已清理' });
+          results.push({ source: 'memory', type: 'context', success: true, message: '已清理' });
           if (after) await after();
         });
       },

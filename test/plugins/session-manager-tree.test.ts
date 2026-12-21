@@ -7,9 +7,10 @@ import { isUnfiled, sessionManager } from '../../packages/api-session-manager/sr
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { createSessions } from '../../packages/plugin-session-server/src/sessions.js';
-import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { textOf, toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
+import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
@@ -392,13 +393,27 @@ describe('删除会话', () => {
     }
   });
 
-  it('消息历史清理失败时交出存储给的原因，会话已经摘掉', async () => {
-    const { sm, mem } = await setup();
+  it('消息历史那一行成败都标 context；清理失败时交出存储给的原因，中英两份，会话已经摘掉', async () => {
+    const { host, sm, mem } = await setup();
+    const rows: Array<[string | undefined, boolean]> = [];
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      await next();
+      rows.push(...data.results.map(({ type, success }): [string | undefined, boolean] => [type, success]));
+    });
+    await sm.deleteSession((await sm.createSession()).id);
     const { id } = await sm.createSession();
     mem.clearSession = async () => {
       throw new Error('存储不可写');
     };
-    await expect(sm.deleteSession(id)).rejects.toThrow('存储不可写');
+    const error = await sm.deleteSession(id).catch((err: unknown) => err);
+    expect(rows).toEqual([
+      ['context', true],
+      ['context', false],
+    ]);
+    expect([renderIn(textOf(error), 'zh-CN'), renderIn(textOf(error), 'en')]).toEqual([
+      '会话消息历史清空失败：存储不可写',
+      'Failed to clear the session’s message history: 存储不可写',
+    ]);
     expect(sm.getSession(id)).toBeUndefined();
   });
 
@@ -565,7 +580,7 @@ describe('清空连带删除子会话', () => {
     expect(sm.getSession(childB.id)).toBeDefined();
     expect(sm.getSession(parent.id)?.children).toEqual([]);
     const row = results.find(r => r.source !== 'memory');
-    expect(row).toMatchObject({ type: 'context', success: true });
+    expect(row).toMatchObject({ success: true });
     expect(toSource(row!.message)).toContain('2');
   });
 
@@ -617,6 +632,7 @@ describe('清空连带删除子会话', () => {
     expect([childA, grandchild].filter(({ id }) => sm.getSession(id))).toEqual([]);
     const row = results.find(r => r.source !== 'memory');
     expect(row && toSource(row.message)).toBe('已删除 2 个子会话');
+    expect(row).not.toHaveProperty('type');
   });
 
   it('/clear all：删掉全部子会话', async () => {

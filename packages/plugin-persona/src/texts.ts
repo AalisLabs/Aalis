@@ -9,8 +9,6 @@ const SOURCE = {
     '启用后，角色状态（心情、当前行为等 outputFormat 字段）会在同一会话内延续并注入到下一轮提示中',
   timeInjectionLabel: '时间注入',
   timeInjectionDescription: '启用后，当前时间会自动注入到系统提示中',
-  timeZoneLabel: '时区 (IANA)',
-  timeZoneDescription: '例如 Asia/Shanghai、Europe/London、America/New_York。留空使用系统本地时区。',
   personaLabel: '人设',
   personaDescription: '角色卡名（不含后缀）；default 是人设目录里的 default 卡，没有时用内置的默认角色',
   extraLabel: '额外提示',

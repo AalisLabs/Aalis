@@ -1209,15 +1209,17 @@ class SessionManager implements SessionManagerService {
       sessionId: id,
       results: [],
     };
+    // 删除途中换了记忆后端的，清掉的是原来那一家的历史，这一行不标 context：按它判的各方（摘要、子会话）管的是新后端里的同名会话
+    const type = () => (memory === this.caps.memory.list()[0]?.use ? 'context' : undefined);
 
     try {
       await this.caps.hooks.use.run('memory:clear', clearData, async () => {
         try {
           await memory.clearSession(id);
-          clearData.results.push({ source: 'memory', success: true, message: '会话消息历史已清空' });
+          clearData.results.push({ source: 'memory', type: type(), success: true, message: '会话消息历史已清空' });
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          clearData.results.push({ source: 'memory', success: false, message: `会话消息历史清空失败: ${msg}` });
+          const message = t('historyClearFailed', { error: textOf(err) });
+          clearData.results.push({ source: 'memory', type: type(), success: false, message });
         }
       });
     } finally {
@@ -2021,7 +2023,6 @@ async function run(caps: Caps): Promise<void> {
     if (deleted > 0) {
       data.results.push({
         source: 'session-manager',
-        type: 'context',
         success: true,
         message: t('childrenDeleted', { count: deleted }),
       });

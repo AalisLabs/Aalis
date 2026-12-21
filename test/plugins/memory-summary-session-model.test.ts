@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent, type FollowUpAsk, type FollowUpReply } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -23,7 +23,7 @@ import { settledFlag } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 「用会话的模型压缩」（按会话字段 compressWithSessionModel，缺省关）：开着且 agent 在场时，压缩请 agent 接着这个会话最近一次
-// 请求问一句（followUp），末尾那条用户消息由 compose 写：在上文里的单位列成目录（编号、约多少 token、谁、几点、开头 30 字），
+// 请求问一句（followUp），末尾那条用户消息由 compose 写：在上文里的单位列成目录（编号、约多少 token、谁、时间、开头 30 字），
 // 更早的照文字稿写在后面。更早的排在在上文里的之后、在上文里的一个都没有、或这条消息装不下时，这一次照原来的做法压，模型用
 // compose 收到的会话的模型。agent 用替身：请求里有的存档消息缺省是活跃历史的后 4 条，会话的模型是另一个假模型。
 // ════════════════════════════════════════════════════════════
@@ -31,11 +31,14 @@ import { settledFlag } from '../helpers/settling.js';
 const ID = memorySummary.name;
 const apps: App[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const app of apps.splice(0)) await app.stop();
 });
 
 /** 一条超过 30 字的正文 */
 const long = (i: number) => `第 ${i} 条消息：${'内容'.repeat(20)}`;
+/** seed 写下的各条的日期，目录里照跨年的写法 */
+const DAY = '2001/1/2';
 /** 时间戳写成本地时间的 HH:mm */
 const clock = (ts: number | undefined) => {
   const d = new Date(ts ?? 0);
@@ -177,7 +180,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
       .slice(2)
       .map(
         (m, i) =>
-          `#${i + 3}〔约 ${estimateMsgTokens(m)} token〕${m.role === 'user' ? '用户' : '助手'} ${clock(m.timestamp)}：` +
+          `#${i + 3}〔约 ${estimateMsgTokens(m)} token〕${m.role === 'user' ? '用户' : '助手'} ${DAY} ${clock(m.timestamp)}：` +
           `${String(m.content).slice(0, 30)}…`,
       );
     const lines = prompt.split('\n');
@@ -225,12 +228,28 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
 
     const [{ prompt }] = s.composed;
     const group = estimateMsgTokens(history[1]) + estimateMsgTokens(history[2]);
-    expect(prompt).toContain(`〔约 ${group} token〕probe_x ${clock(history[1].timestamp)}：{"q":"天气"}`);
+    expect(prompt).toContain(`〔约 ${group} token〕probe_x ${DAY} ${clock(history[1].timestamp)}：{"q":"天气"}`);
     expect(prompt).toContain(
-      `〔约 ${estimateMsgTokens(history[3])} token〕通知 ${clock(history[3].timestamp)}：有人 进群`,
+      `〔约 ${estimateMsgTokens(history[3])} token〕通知 ${DAY} ${clock(history[3].timestamp)}：有人 进群`,
     );
-    expect(prompt).toContain(`助手 ${clock(history[4].timestamp)}：在的`);
+    expect(prompt).toContain(`助手 ${DAY} ${clock(history[4].timestamp)}：在的`);
     expect(prompt).not.toContain('以下是更早的对话');
+  });
+
+  it('目录的时间带日期：同年写月日与时分，跨几天的分得出哪天', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 22, 13, 0) });
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    for (const [day, content] of [
+      [20, '前天'],
+      [22, '今天'],
+    ] as const) {
+      const timestamp = new Date(2026, 11, day, 12, 30).getTime();
+      await s.host.memory.use.saveMessage(s.session.id, { role: 'user', content, timestamp });
+    }
+    await s.compress();
+    const [{ prompt }] = s.composed;
+    expect(prompt).toContain('用户 12/20 12:30：前天');
+    expect(prompt).toContain('用户 12/22 12:30：今天');
   });
 
   it('待办那一段写在最后，与全部单位的文字稿一起算进保留上限', async () => {

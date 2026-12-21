@@ -62,11 +62,6 @@ const POSITION_ALLOWLIST: readonly (Position & { reason: string })[] = [
     reason: '删除会话时的清理结果只进日志（属显示但不翻）',
   },
   {
-    file: 'packages/plugin-session-manager/src/index.ts',
-    literal: `\`会话消息历史清空失败: \${msg}\``,
-    reason: '删除会话时的清理结果只进日志（属显示但不翻）',
-  },
-  {
     file: 'packages/plugin-tools/src/tools.ts',
     literal: "'回合已中止，未执行'",
     reason: '执行守卫的拒绝语在工具路径只给模型（交工具结果前取原文），与「调用已中止，未执行」同类，不进字典',

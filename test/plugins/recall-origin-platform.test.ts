@@ -280,7 +280,7 @@ describe('session-history：按出生平台判', () => {
         return base.approveFor(take);
       };
       const handler = handlers.get('session_get_history')!;
-      const result = JSON.parse((await handler({ session_id: target }, { ...base, approveFor })) as string);
+      const result = JSON.parse((await handler({ sessionId: target }, { ...base, approveFor })) as string);
       return { result, judged };
     };
   }
