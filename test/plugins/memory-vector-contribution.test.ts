@@ -751,8 +751,20 @@ describe('检索词取这一轮各条输入的归档正文', () => {
       search: { topK: 2, userPriorityBoost: 10 },
       hits: [
         hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '别人的高分记忆', userId: 'u9' }),
-        hit(0.5, { sessionId: 's-a', timestamp: BASE_TS + 1, content: '甲的记忆', userId: 'u1' }),
-        hit(0.4, { sessionId: 's-a', timestamp: BASE_TS + 2, content: '乙的记忆', userId: 'u2' }),
+        hit(0.5, {
+          sessionId: 's-a',
+          timestamp: BASE_TS + 1,
+          content: '甲的记忆',
+          platform: 'onebot',
+          userId: 'u1',
+        }),
+        hit(0.4, {
+          sessionId: 's-a',
+          timestamp: BASE_TS + 2,
+          content: '乙的记忆',
+          platform: 'onebot',
+          userId: 'u2',
+        }),
       ],
     });
     const messages = baseMessages();
@@ -764,6 +776,34 @@ describe('检索词取这一轮各条输入的归档正文', () => {
     expect(block).toContain('甲的记忆');
     expect(block).toContain('乙的记忆');
     expect(block).not.toContain('别人的高分记忆');
+  });
+
+  it.each([
+    ['本人说的', { userId: '10001' }],
+    ['@ 到本人的', { userId: 'u9', mentions: ['10001'] }],
+  ])('同用户加权按平台与账号认人（%s）：别的平台上同一个账号的、没记平台的不加权', async (_, who) => {
+    const at = (platform: string | undefined, score: number, order: number, content: string) =>
+      hit(score, { sessionId: 's-a', timestamp: BASE_TS + order, content, ...who, ...(platform ? { platform } : {}) });
+    const { assembly, toolHandlers } = await setup({
+      search: { topK: 1, userPriorityBoost: 10 },
+      hits: [
+        at('webui', 0.9, 0, '<别的平台同号的>'),
+        at(undefined, 0.8, 1, '<没记平台的>'),
+        at('onebot', 0.4, 2, '<本平台的>'),
+      ],
+    });
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, [
+      turnInput({ userId: '10001' }, archivedAs('在吗')),
+    ]);
+    const passive = String(injectedBlock(messages)?.content ?? '');
+    const call = { sessionId: 's-cur', platform: 'onebot', userId: '10001' };
+    const active = await toolHandlers.get('memory_recall')!({ query: '在吗', topK: 1 }, call);
+    for (const recalled of [passive, active]) {
+      expect(recalled).toContain('<本平台的>');
+      expect(recalled).not.toContain('<别的平台同号的>');
+      expect(recalled).not.toContain('<没记平台的>');
+    }
   });
 });
 
@@ -1035,11 +1075,18 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
       search: { topK: 1 },
       hits: [
         hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: '别人的高分记忆', userId: 'u2' }),
-        hit(0.6, { sessionId: 's-old', timestamp: BASE_TS + 1, content: '本人的记忆', userId: 'u1' }),
+        hit(0.6, {
+          sessionId: 's-old',
+          timestamp: BASE_TS + 1,
+          content: '本人的记忆',
+          platform: 'onebot',
+          userId: 'u1',
+        }),
         hit(0.55, {
           sessionId: 's-old',
           timestamp: BASE_TS + 2,
           content: '提到本人的记忆',
+          platform: 'onebot',
           userId: 'u3',
           mentions: ['u1'],
         }),
@@ -1057,7 +1104,8 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
 
     // memory_recall 曾不做同用户加权：同一语料下返回的是别人的高分记忆
     const recall = toolHandlers.get('memory_recall')!;
-    const out = JSON.parse(await recall({ query: '记忆', topK: 2 }, { sessionId: 's-cur', userId: 'u1' }));
+    const call = { sessionId: 's-cur', platform: 'onebot', userId: 'u1' };
+    const out = JSON.parse(await recall({ query: '记忆', topK: 2 }, call));
     const texts = (out.results ?? []).map((r: { text: string }) => r.text);
     expect(texts).toHaveLength(2);
     expect(texts[0]).toContain('本人的记忆');

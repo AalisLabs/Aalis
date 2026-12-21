@@ -13,7 +13,10 @@ const SOURCE = {
   pathUnresolvable: '无法解析存放位置 {uri}（检查配置项 path）：{error}',
   lineUnreadable: '消息文件 {file} 第 {line} 行不是有效的消息记录',
   fileChanged: '消息文件 {file} 在改动途中被改过，这次改动没有写入',
-  metadataUnreadable: '元数据 {namespace}/{key} 读不出：文件 {file} 不是 data 为对象的 JSON 对象',
+  metadataUnreadable: '元数据 {namespace}/{key} 读不出（文件 {file}）：{reason}',
+  notJsonObject: '内容不是 JSON 对象',
+  dataMissing: '缺 data',
+  dataNotObject: 'data 不是对象',
 } as const;
 export type Source = typeof SOURCE;
 

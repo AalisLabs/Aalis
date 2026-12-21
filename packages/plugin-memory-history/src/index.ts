@@ -88,7 +88,8 @@ const TOOL_NAME = 'recent_messages';
  */
 const TOOL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
 /**
- * 归入 plugin-tool-session 的 'session-history' 分组（同属读取、聚合会话历史），用不用由这个分组按会话开关
+ * 与 session_get_history 同在 'session-history' 分组（同属读取、聚合会话历史），用不用由这个分组按会话开关。plugin-tool-session
+ * 与本插件各登记一份、文字相同：同名的分组只列一个，停用其中一家时另一家的顶上
  */
 const TOOL_GROUPS = ['session-history'];
 
@@ -167,8 +168,9 @@ export default definePlugin({
     logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
 
     /**
-     * 近期消息按时间升序，默认排除当前会话，关闭 excludeCurrentSession 时可包含当前会话。超取（limit 的十倍、封顶 1000）后从新到旧逐条取会话管理给的判定（同一会话只判一次），
-     * keep 不留的不占名额，留下的再按每会话上限与总数截
+     * 近期消息按时间升序，默认排除当前会话，关闭 excludeCurrentSession 时可包含当前会话。会话管理列得出的会话先逐个取它给的
+     * 判定，keep 不留的不进查询，它们再活跃也不占取回的条数。查询超取（limit 的十倍、封顶 1000），取回的从新到旧逐条再判一次
+     * （同一会话只判一次）：会话管理列不出的（不在会话表里）在这里去掉，不占名额；留下的再按每会话上限与总数截
      */
     async function queryRecent(
       currentSessionId: string,
@@ -182,7 +184,10 @@ export default definePlugin({
       if (limit < 1) return [];
       const maxAge = opts.maxAgeMinutes ?? cfg.maxAgeMinutes;
       const sinceTs = maxAge > 0 ? Date.now() - maxAge * 60_000 : undefined;
-      const excludeSessionIds = cfg.excludeCurrentSession ? [currentSessionId] : undefined;
+      const permitted = (id: string) => keep(accessOf(sessionManager, currentSessionId, id, 'read'));
+      const listed = sessionManager.present ? sessionManager.use.listSessions() : [];
+      const excludeSessionIds = listed.map(session => session.id).filter(id => !permitted(id));
+      if (cfg.excludeCurrentSession) excludeSessionIds.push(currentSessionId);
       // 小于 1 的正上限不能舍入成不限。
       const perSessionLimit = Math.floor(Math.max(0, opts.perSessionLimit ?? cfg.perSessionLimit) || Infinity);
 
@@ -203,8 +208,7 @@ export default definePlugin({
         const rec = raw[i];
         let ok = allowed.get(rec.sessionId);
         if (ok === undefined) {
-          const verdict = accessOf(sessionManager, currentSessionId, rec.sessionId, 'read');
-          ok = keep(verdict);
+          ok = permitted(rec.sessionId);
           allowed.set(rec.sessionId, ok);
         }
         const cnt = perSessionCount.get(rec.sessionId) ?? 0;
@@ -246,6 +250,13 @@ export default definePlugin({
 
     // ---- 工具注册 ----
 
+    const summary = t('groupSummary');
+    tools.use.registerGroup({
+      name: 'session-history',
+      label: t('groupLabel'),
+      summary,
+      description: summary.source,
+    });
     tools.use.register({
       groups: TOOL_GROUPS,
       definition: {

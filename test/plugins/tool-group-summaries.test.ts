@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { media } from '../../packages/api-media/src/index.js';
-import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { type App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
 import customToolsPlugin from '../../packages/plugin-custom-tools/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
@@ -9,6 +9,7 @@ import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import mcpClientPlugin from '../../packages/plugin-mcp-client/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
+import memoryHistoryPlugin from '../../packages/plugin-memory-history/src/index.js';
 import memoryVectorPlugin from '../../packages/plugin-memory-vector/src/index.js';
 import officePlugin from '../../packages/plugin-office/src/index.js';
 import okxPlugin from '../../packages/plugin-okx-trading/src/index.js';
@@ -58,6 +59,7 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
   ['file-reader', fileReaderPlugin, ['received-files', 'file-reader']],
   ['media', mediaPlugin, ['media']],
   ['image-sender', imageSenderPlugin, ['send-files']],
+  ['memory-history', memoryHistoryPlugin, ['session-history'], {}, memoryAndModel],
   ['memory-vector', memoryVectorPlugin, ['memory'], {}, vectorBackends],
   ['draw', drawPlugin, ['draw']],
   ['office', officePlugin, ['office']],
@@ -156,6 +158,38 @@ describe('工具插件的分组带文字对象的概述', () => {
         'Query the user relation graph: node resolution across kinds / BFS subgraphs / shortest paths between any nodes / edges filtered by type / node timelines',
       ],
     ]);
+  });
+
+  it('session-history 由 tool-session 与 memory-history 各登记一份，名字与说明相同：只列一个，停用哪一家都照样在', async () => {
+    for (const [first, second] of [
+      [sessionToolPlugin, memoryHistoryPlugin],
+      [memoryHistoryPlugin, sessionToolPlugin],
+    ]) {
+      let app: App | undefined;
+      const registry = await plugins.boot(
+        first,
+        {},
+        {
+          before: memoryAndModel.before,
+          async after(booted) {
+            app = booted;
+            await booted.plugins.register(second, {});
+          },
+        },
+      );
+      const shown = () =>
+        registry.getGroups().flatMap(({ name, label, summary, description }) => {
+          if (name !== 'session-history') return [];
+          if (!isTextRef(label) || !isTextRef(summary)) throw new Error('名字或概述不是文字对象');
+          return [{ texts: [label, summary].flatMap(t => [toSource(t), resolveText(t, ['en'])]), description }];
+        });
+      const both = shown();
+      expect(both).toHaveLength(1);
+      expect(registry.getAll().filter(tool => tool.groups.includes('session-history'))).toHaveLength(2);
+      await app?.plugins.disable(first.name);
+      expect(registry.getAll().filter(tool => tool.groups.includes('session-history'))).toHaveLength(1);
+      expect(shown(), `停用 ${first.name}`).toEqual(both);
+    }
   });
 
   it('okx-trading：模拟盘与实盘各一句', async () => {

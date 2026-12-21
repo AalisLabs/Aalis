@@ -16,6 +16,26 @@ import { openFilesMemory } from '../fixtures/files-memory.js';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
+/** 这段文字不是 JSON 时解析报的错 */
+function parseError(text: string): Error {
+  try {
+    JSON.parse(text);
+  } catch (err) {
+    return err as Error;
+  }
+  throw new Error(`是合法的 JSON：${text}`);
+}
+
+/** 文件后端里读不出的各条与报错里写的原因 */
+const BROKEN = '{ 坏的';
+const FILE_REASONS: Record<string, string> = {
+  array: 'data 不是对象',
+  bare: '缺 data',
+  broken: parseError(BROKEN).message,
+  null: 'data 不是对象',
+  plain: '内容不是 JSON 对象',
+};
+
 function recordingWarn() {
   const warns: string[] = [];
   return { warns, logger: { warn: (message: string) => void warns.push(message) } };
@@ -56,7 +76,7 @@ async function withFiles(
     })) {
       writeFileSync(file(key), JSON.stringify(content));
     }
-    writeFileSync(file('broken'), '{ 坏的');
+    writeFileSync(file('broken'), BROKEN);
     await body({ mem, warns, goodAt: good.updatedAt, file });
   } finally {
     await stop();
@@ -124,7 +144,7 @@ describe('listMetadata 跳过读不出的条目', () => {
     ]);
   });
 
-  it('files：文件不是 data 为对象的 JSON 对象的条目跳过并点名；缺写入时间或不是数字的照常返回，updatedAt 为 0', () =>
+  it('files：文件不是 data 为对象的 JSON 对象的条目跳过，点名并带上原因；缺写入时间或不是数字的照常返回，updatedAt 为 0', () =>
     withFiles(async ({ mem, warns, goodAt, file }) => {
       expect(await mem.listMetadata('sessions')).toEqual([
         { key: 'good', data: { id: 'good' }, updatedAt: goodAt },
@@ -132,8 +152,8 @@ describe('listMetadata 跳过读不出的条目', () => {
         { key: 'text-time', data: { id: 'text-time' }, updatedAt: 0 },
       ]);
       expect(warns.toSorted()).toEqual(
-        ['array', 'bare', 'broken', 'null', 'plain'].map(
-          key => `元数据 sessions/${key} 读不出：文件 ${file(key)} 不是 data 为对象的 JSON 对象，已跳过`,
+        Object.entries(FILE_REASONS).map(
+          ([key, reason]) => `元数据 sessions/${key} 读不出（文件 ${file(key)}）：${reason}，已跳过`,
         ),
       );
     }));
@@ -229,13 +249,14 @@ describe('getMetadata 读到读不出的条目时报错点名', () => {
     expect(await svc.getMetadata('sessions', 'absent')).toBeUndefined();
   });
 
-  it('files：文件不是 data 为对象的 JSON 对象的条目报错点名；读得出的照常返回，没有的为 undefined', () =>
+  it('files：文件不是 data 为对象的 JSON 对象的条目报错点名，带上原因，解析的原错误放在 cause 里；读得出的照常返回，没有的为 undefined', () =>
     withFiles(async ({ mem, file }) => {
-      for (const key of ['null', 'array', 'bare', 'plain', 'broken']) {
-        await expect(mem.getMetadata('sessions', key)).rejects.toThrow(
-          `元数据 sessions/${key} 读不出：文件 ${file(key)} 不是 data 为对象的 JSON 对象`,
-        );
+      for (const [key, reason] of Object.entries(FILE_REASONS)) {
+        await expect(mem.getMetadata('sessions', key)).rejects.toMatchObject({
+          message: `元数据 sessions/${key} 读不出（文件 ${file(key)}）：${reason}`,
+        });
       }
+      await expect(mem.getMetadata('sessions', 'broken')).rejects.toMatchObject({ cause: parseError(BROKEN) });
       expect(await mem.getMetadata('sessions', 'good')).toEqual({ id: 'good' });
       expect(await mem.getMetadata('sessions', 'absent')).toBeUndefined();
     }));

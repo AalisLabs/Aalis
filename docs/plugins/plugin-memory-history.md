@@ -5,15 +5,15 @@
 
 ## 概述
 
-把跨会话最近 N 条消息作为可选上下文注入 agent。数据来源为 `MemoryService.getRecentMessagesAcrossSessions`。持久性与跨进程可见性取决于记忆后端。插件本身不维护进程内缓冲。注入方式是向 `agent:prompt` 贡献点提交一块内容，锚位为 `turn-context`。插件还会把 `recent_messages` 工具注册到 `session-history` 工具分组，供 agent 主动查询跨会话近期消息，用不用由这个分组按会话开关（本插件不另设开关）；`tools` 是可选依赖，服务就绪后才完成注册。该工具的声明与 `session_get_history` 相同：普通门槛只有 owner，范围内门槛 1 级，不确认，因为它查到的是其他会话的消息（默认排除当前会话）；它声明 `touches: ['session:read']`，按条过滤，没有单独一样要批的东西：处理函数交空列表，守卫按范围内门槛判（1 级起调得了，不够的照常出卡）。被动注入不经工具，不受门槛约束：是否注入由按会话设的 `injectEnabled` 决定（见下面「配置」）。与对话代理读的本会话历史的区别：对话代理按会话设置 `historyLimit` 读的是当前 sessionId 的历史，本插件注入的是跨 session 聚合的近期片段。默认 `excludeCurrentSession: true` 会把当前会话排除掉，避免两者重复；关闭该项后，两者内容可能重叠。
+把跨会话最近 N 条消息作为可选上下文注入 agent。数据来源为 `MemoryService.getRecentMessagesAcrossSessions`。持久性与跨进程可见性取决于记忆后端。插件本身不维护进程内缓冲。注入方式是向 `agent:prompt` 贡献点提交一块内容，锚位为 `turn-context`。插件还会把 `recent_messages` 工具注册到 `session-history` 工具分组，供 agent 主动查询跨会话近期消息，用不用由这个分组按会话开关（本插件不另设开关）。这个分组的显示名「会话历史读取」与概述由本插件和 [plugin-tool-session](./plugin-tool-session.md) 各登记一份、内容相同，停用其中一家时分组照样有名字与概述；`tools` 是可选依赖，服务就绪后才完成注册。该工具的声明与 `session_get_history` 相同：普通门槛只有 owner，范围内门槛 1 级，不确认，因为它查到的是其他会话的消息（默认排除当前会话）；它声明 `touches: ['session:read']`，按条过滤，没有单独一样要批的东西：处理函数交空列表，守卫按范围内门槛判（1 级起调得了，不够的照常出卡）。被动注入不经工具，不受门槛约束：是否注入由按会话设的 `injectEnabled` 决定（见下面「配置」）。与对话代理读的本会话历史的区别：对话代理按会话设置 `historyLimit` 读的是当前 sessionId 的历史，本插件注入的是跨 session 聚合的近期片段。默认 `excludeCurrentSession: true` 会把当前会话排除掉，避免两者重复；关闭该项后，两者内容可能重叠。
 
 取数只取 user、assistant、notice 三种角色，并排除指令类 kind（`DIRECTIVE_KINDS`，见 [schema-message](../api/schema-message.md#kind-常量)）：宿主通知与代发任务的指令只对所在会话的那一轮有意义，被动注入与 `recent_messages` 都不带别的会话的这类消息，戳一戳等普通通知照常带上。
 
 ## 能取哪些会话
 
-本插件不设自己的范围：取到的每条消息按所在的会话取会话管理读的判定（[plugin-session-manager](./plugin-session-manager.md)，契约的 `accessOf`），同一次查询里同一会话只判一次，判不出来历的不取。被动注入只取被动的取法能取的（`passive`：同一棵会话树里的，与当前会话的「自动带进来的会话」勾了它的「平台:类型」的），不看是谁要取。`recent_messages` 取在范围内的（判定的 `inRange`）；范围外的，这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）才取，权限服务不在时不取；不出审批。「自动带进来的会话」缺省是全部：被动注入带所有平台的群、一对一窗口（别人的私聊、owner 与她的私聊）与 owner 在 WebUI、终端上的会话（`webui:private`），不分机器人账号，QQ 群里的一轮也会带进 owner 网页对话里的消息；只勾群的类型（如 `onebot:group`）时只带群。会话表里没有或判不出窗口的会话都不带。
+本插件不设自己的范围：取到的每条消息按所在的会话取会话管理读的判定（[plugin-session-manager](./plugin-session-manager.md)，契约的 `accessOf`），判不出来历的不取。被动注入只取被动的取法能取的（`passive`：同一棵会话树里的，与当前会话的「自动带进来的会话」勾了它的「平台:类型」的），不看是谁要取。`recent_messages` 取在范围内的（判定的 `inRange`）；范围外的，这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）才取，权限服务不在时不取；不出审批。「自动带进来的会话」缺省是全部：被动注入带所有平台的群、一对一窗口（别人的私聊、owner 与她的私聊）与 owner 在 WebUI、终端上的会话（`webui:private`），不分机器人账号，QQ 群里的一轮也会带进 owner 网页对话里的消息；只勾群的类型（如 `onebot:group`）时只带群。会话表里没有或判不出窗口的会话都不带。
 
-会话按会话记录判，不按消息落库时记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮，按群取。查询先超取（`limit` 的十倍、封顶 1000），从新到旧逐条过规则，被拒的不占名额，再按每会话上限与总数截；被拒的多时，注入可能少于上限。会话管理不在时只取得到当前会话的消息（默认又排除当前会话，于是不注入）；会话设置不在时只取得到当前会话所在会话树里的，`injectEnabled` 只读得到插件配置里的值。
+会话按会话记录判，不按消息落库时记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮，按群取。会话管理列得出的会话先逐个过规则，取不到的不进查询，它们再活跃也不占取回的条数。查询超取（`limit` 的十倍、封顶 1000），取回的从新到旧逐条再过一遍规则（同一会话只判一次），再按每会话上限与总数截；会话管理列不出的会话（不在会话表里）只在这一遍去掉，它们的近期消息多时，注入可能少于上限。会话管理不在时只取得到当前会话的消息（默认又排除当前会话，于是不注入）；会话设置不在时只取得到当前会话所在会话树里的，`injectEnabled` 只读得到插件配置里的值。
 
 ## 插件声明
 

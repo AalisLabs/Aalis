@@ -49,7 +49,7 @@ caps.provide.use(sessionHistory, historyService, { label: '会话历史读取' }
 
 **消费点**：
 - `@aalis/plugin-tool-onebot`：平台专属工具 `onebot_get_session_history` 把群号或 QQ 号拼成会话 id，转调本服务（`packages/plugin-tool-onebot/src/index.ts`）。这是**最完整的「写 provider 之外的消费」范例**。
-- `@aalis/plugin-memory-history`：把它的跨会话查询工具挂进 `'session-history'` 工具分组（`packages/plugin-memory-history/src/index.ts`），属于 UI 分组复用，不调用服务接口本身。
+- `@aalis/plugin-memory-history`：把它的跨会话查询工具挂进 `'session-history'` 工具分组，并登记一份与 `plugin-tool-session` 相同的分组名与概述（`packages/plugin-memory-history/src/index.ts`），停用其中一家时分组照样有名字与概述；它不调用服务接口本身。
 
 注意：`session-history` 这个名字**在工具分组层面被多个插件共享贡献**，但**服务实例**目前只有 `plugin-tool-session` 一个 provider。
 

@@ -195,6 +195,44 @@ describe('plugin-memory-history', () => {
     expect(messages[0].content).not.toContain('WEB');
   });
 
+  it('取不到的会话最活跃时不占取回的条数：范围外的刷满之后，能取的会话里更早的几条照样都取到', async () => {
+    const { app, host, memory } = await boot({ passiveScope: ['onebot:group'] });
+    const baseTs = Date.now() - 60_000;
+    // 一次至多取回 limit 的十倍（50 条）
+    await saveAcross(memory, [
+      ...['A1', 'A2', 'A3'].map((content, i) => ({ sessionId: 's-a', platform: 'onebot', content, ts: baseTs + i })),
+      ...Array.from({ length: 60 }, (_, i) => ({
+        sessionId: 's-b',
+        platform: 'webui',
+        content: `WEB-${i}`,
+        ts: baseTs + 100 + i,
+      })),
+    ]);
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0, limit: 5 });
+    const block = await historyBlock(host, 'current');
+    for (const content of ['A1', 'A2', 'A3']) expect(block).toContain(content);
+    expect(block).not.toContain('WEB-');
+  });
+
+  it('会话管理不在时只取得到当前会话的', async () => {
+    const app = new App({ logger: silentLogger() });
+    await registerHubs(app);
+    const host = app.bind({ services, contributions, logger });
+    await app.plugins.register(memoryInMemory);
+    const memory = host.services.use.get(memoryService);
+    if (!memory) throw new Error('memory 服务未就绪');
+    const ts = Date.now() - 1000;
+    await saveAcross(memory, [
+      { sessionId: 'current', platform: 'onebot', content: 'SELF', ts },
+      { sessionId: 'other', platform: 'onebot', content: 'OTHER', ts: ts + 1 },
+    ]);
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0, excludeCurrentSession: false });
+    const block = await historyBlock(host, 'current');
+    expect(block).toContain('SELF');
+    expect(block).not.toContain('OTHER');
+    await app.stop();
+  });
+
   it('自动带进来的按平台档设：WebUI 那一层勾 WebUI，WebUI 会话的一轮带上别的 WebUI 会话的；onebot 那一层只勾群，群里的一轮不带', async () => {
     const { app, host, memory } = await boot(
       {},
@@ -440,7 +478,7 @@ async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Reco
     timestamp: Date.now() - 1000,
     metadata: { platform: 'other-im' },
   });
-  return { app, toolSvc, authoritySvc: authoritySvc as AuthorityManager };
+  return { app, toolSvc, memory, authoritySvc: authoritySvc as AuthorityManager };
 }
 
 /** 群会话里开了 session-history 组：被拒只能来自门槛，不是分组闸 */
@@ -469,6 +507,25 @@ describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）
     await app.stop();
     expect(out.content).toContain('OTHER-GROUP-ONLY');
     expect(out.content).not.toContain('FOREIGN-GROUP-ONLY');
+  });
+
+  it('范围外的会话最活跃时不占取回的条数：limit 之内范围内的照样取到；范围外的也取得到的人照按时间取最近的', async () => {
+    const { app, toolSvc, memory, authoritySvc } = await bootGuarded();
+    authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
+    // limit 为 1 时一次取回 10 条
+    for (let i = 0; i < 20; i++) {
+      await memory.saveMessage(FOREIGN_GROUP, {
+        role: 'user',
+        content: `FOREIGN-${i}`,
+        timestamp: Date.now(),
+        metadata: { platform: 'other-im' },
+      });
+    }
+    const member = await toolSvc.execute('recent_messages', { limit: 1 }, groupCall('20002'));
+    const owner = await toolSvc.execute('recent_messages', { limit: 1 }, groupCall(GROUP_OWNER.userId));
+    await app.stop();
+    expect(member.content).toContain('OTHER-GROUP-ONLY');
+    expect(owner.content).toContain('FOREIGN-19');
   });
 
   it('owner 把普通门槛调到 1 级：等级 1 的群成员范围外的也拿得到', async () => {

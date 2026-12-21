@@ -214,7 +214,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
     for (const scope of [undefined, 'all', 'session']) {
       const out = await recall(scope ? { scope } : {}, CUR, '30001');
       expect(out.scope, `scope=${scope}`).toBe('session');
-      // 本会话的出自只在本会话里找的那次检索，全库最近的那一批里的同一条不再收一遍
+      // 树里每个会话各找一次，一条命中只出自它所在会话的那次
       expect(out.texts.split('<本群记忆>').length - 1, `scope=${scope}`).toBe(1);
       expect(out.texts, `scope=${scope}`).toContain('<子任务记忆>');
       expect(out.texts, `scope=${scope}`).not.toContain('<别的群记忆>');
@@ -222,10 +222,10 @@ describe('plugin-memory-vector：跨会话召回', () => {
     }
   });
 
-  it('关着时本会话的由存储只在本会话的向量里找，树里有别的会话时它们另从全库最近的里取；开着时不带 filter', async () => {
+  it('关着时由存储只在本会话树的向量里找，树里每个会话各找一次；开着时不带 filter', async () => {
     const off = await setup({ sessions: { [CUR]: { crossSessionRecall: false } } });
     await off.passive();
-    expect(off.filters).toEqual([{ sessionId: CUR }, undefined]);
+    expect(off.filters).toEqual([{ sessionId: CUR }, { sessionId: TASK }]);
     // 树里只有本会话：只找一次
     const lone = await setup({ sessions: { [OTHER]: { crossSessionRecall: false } } });
     await lone.passive(OTHER);

@@ -21,6 +21,7 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { openForTest as open, openFilesMemory } from '../fixtures/files-memory.js';
 import { fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
@@ -977,11 +978,26 @@ describe('元数据文件', () => {
     const { mem, dir } = await open();
     await mem.saveMetadata('ns', 'k', { v: 0 });
     const file = metadataFile(dir, 'ns', 'k');
-    for (const content of ['{ 坏的', '[1,2]', JSON.stringify({ data: 'x', updatedAt: 1 })]) {
+    const unreadable: [string | Uint8Array, string, string][] = [
+      ['[1,2]', '内容不是 JSON 对象', 'the content is not a JSON object'],
+      [JSON.stringify({ updatedAt: 1 }), '缺 data', 'data is missing'],
+      [JSON.stringify({ data: 'x', updatedAt: 1 }), 'data 不是对象', 'data is not an object'],
+      // 解析与解码的报错照原样带上：空文件，不是 UTF-8 的字节
+      ['', 'Unexpected end of JSON input', 'Unexpected end of JSON input'],
+      [Buffer.from([0xff]), 'not valid for encoding', 'not valid for encoding'],
+    ];
+    for (const [content, zh, en] of unreadable) {
       writeFileSync(file, content);
-      await expect(mem.getMetadata('ns', 'k')).rejects.toThrow(
-        `元数据 ns/k 读不出：文件 ${file} 不是 data 为对象的 JSON 对象`,
+      const err = await mem.getMetadata('ns', 'k').then(
+        () => undefined,
+        (caught: unknown) => caught,
       );
+      if (!isTextError(err)) throw new Error('没有报错');
+      expect(err.message).toContain(`元数据 ns/k 读不出（文件 ${file}）：`);
+      expect(err.message).toContain(zh);
+      const translated = resolveText(err.text, ['en']);
+      expect(translated).toContain(`Cannot read metadata ns/k (file ${file}): `);
+      expect(translated).toContain(en);
       expect(await mem.listMetadataKeys('ns')).toEqual(['k']);
     }
     await mem.saveMetadata('ns', 'k', { v: 1 });

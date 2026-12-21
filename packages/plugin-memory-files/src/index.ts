@@ -21,7 +21,7 @@ import { storage, toStorageUri } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 import { t } from './texts.js';
 
@@ -560,17 +560,23 @@ interface Session {
 // ===== 元数据：一条一个 metadata/<命名空间的文件名>/<键的文件名>.json，内容是 { data, updatedAt } =====
 
 /**
- * 一条元数据的文件内容读成条目：是 data 为对象的 JSON 对象时交回 data 与写入时间（缺失或非有限数时为 0），否则读不出
- * （undefined）
+ * 一条元数据的文件内容读成条目：data 与写入时间（缺失或非有限数时为 0）。不是 data 为对象的 JSON 对象时读不出，报错点名
+ * 命名空间、键与文件，带上原因：解析的报错（原错误放在 cause 里），或是哪里的形状不对
  */
-function entryOf(bytes: Uint8Array): { data: Record<string, unknown>; updatedAt: number } | undefined {
+function entryOf(
+  bytes: Uint8Array,
+  at: { namespace: string; key: string; file: string },
+): { data: Record<string, unknown>; updatedAt: number } {
+  const unreadable = (reason: string | TextRef) => t('metadataUnreadable', { ...at, reason });
   let value: unknown;
   try {
     value = JSON.parse(decoder.decode(bytes));
-  } catch {
-    return undefined;
+  } catch (cause) {
+    throw new TextError(unreadable(textOf(cause)), { cause });
   }
-  if (!isRecord(value) || !isRecord(value.data)) return undefined;
+  if (!isRecord(value)) throw new TextError(unreadable(t('notJsonObject')));
+  if (value.data === undefined) throw new TextError(unreadable(t('dataMissing')));
+  if (!isRecord(value.data)) throw new TextError(unreadable(t('dataNotObject')));
   return {
     data: value.data,
     updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : 0,
@@ -1021,9 +1027,7 @@ class FilesMemoryService implements MemoryService {
     const text = await this.readMetadataFile(file);
     if (text === undefined) return undefined;
     // 读不出的条目（手改或损坏）报错点名：当作没有的话，调用方随后的保存会把这一条盖掉
-    const entry = entryOf(text);
-    if (!entry) throw new TextError(t('metadataUnreadable', { namespace, key, file }));
-    return entry.data;
+    return entryOf(text, { namespace, key, file }).data;
   }
 
   listMetadata(namespace: string) {
@@ -1034,11 +1038,13 @@ class FilesMemoryService implements MemoryService {
         (await this.readMetadataKeys(namespace)).map(async key => {
           const file = this.metadataFile(namespace, key);
           const text = await this.readMetadataFile(file);
-          const entry = text === undefined ? undefined : entryOf(text);
-          if (text !== undefined && !entry) {
-            this.logger.warn(`${toSource(t('metadataUnreadable', { namespace, key, file }))}，已跳过`);
+          if (text === undefined) return undefined;
+          try {
+            return { key, ...entryOf(text, { namespace, key, file }) };
+          } catch (err) {
+            this.logger.warn(`${toSource(textOf(err))}，已跳过`);
+            return undefined;
           }
-          return entry && { key, ...entry };
         }),
       );
       // readMetadataKeys 已按键升序排列

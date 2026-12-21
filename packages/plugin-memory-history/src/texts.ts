@@ -1,9 +1,11 @@
-// 本插件自己的原文字典：显示名与配置项
+// 本插件自己的原文字典：显示名、工具分组名与概述（与 plugin-tool-session 登记的同名分组相同）、配置项
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '跨会话历史上下文',
+  groupLabel: '会话历史读取',
+  groupSummary: '按 sessionId 读取近期会话历史，用于核实跨会话上下文',
   injectEnabledLabel: '被动注入 prompt',
   injectEnabledDescription:
     '每次调用模型前，自动注入别的会话的近期消息；recent_messages 工具不归它管，由「会话历史读取」工具分组开关。能取哪些会话，看会话管理的「自动带进来的会话」。',

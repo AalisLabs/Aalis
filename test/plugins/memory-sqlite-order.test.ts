@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// getHistory/getFullHistory 排序回归：同毫秒消息必须按插入序稳定返回。
+// 按时间排的各种查询：同毫秒消息必须按插入序稳定返回，限条数时取最近插入的。
 // ════════════════════════════════════════════════════════════
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
@@ -67,13 +67,19 @@ describe('SQLiteMemoryService 同毫秒排序稳定性', () => {
     expect(full.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'user']);
   });
 
-  it('多组同毫秒平票下顺序整体等于插入序', async () => {
+  it('多条同毫秒平票：各种查询整体等于插入序，限条数时取到、改写的是最近插入的', async () => {
     const svc2 = makeService();
     for (let i = 0; i < 6; i++) {
       await svc2.saveMessage(SESSION, { role: i % 2 === 0 ? 'user' : 'assistant', content: `m${i}`, timestamp: 5000 });
     }
     const history = await svc2.getHistory(SESSION, 50);
     expect(history.map(m => m.content)).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
+    expect(await svc2.getMessagesBySessionRange(SESSION, 5000, 5000)).toEqual(history);
+    const recent = await svc2.getRecentMessagesAcrossSessions({ limit: 2, roles: ['user', 'assistant'] });
+    expect(recent.map(r => r.message)).toEqual(history.slice(-2));
+    await svc2.updateMessageContent(SESSION, 'm', 'n', 2);
+    const updated = await svc2.getFullHistory(SESSION, 50);
+    expect(updated.map(m => m.content)).toEqual(['m0', 'm1', 'm2', 'm3', 'n4', 'n5']);
   });
 });
 

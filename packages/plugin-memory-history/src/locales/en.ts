@@ -3,6 +3,8 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Cross-session history context',
+  groupLabel: 'Session history reading',
+  groupSummary: 'Read recent session history by sessionId to verify cross-session context',
   injectEnabledLabel: 'Inject into the prompt',
   injectEnabledDescription:
     "Automatically inject recent messages from other sessions before every model call; the recent_messages tool is not governed by this and is switched by the “Session history reading” tool group. Which sessions can be taken from is set by session management's “Sessions brought in automatically”.",

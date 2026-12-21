@@ -34,6 +34,10 @@ const NOT_ARCHIVE_READS = new Map([
     'packages/plugin-memory-vector/src/index.ts mentions',
     '向量条目的元数据：本插件写入向量库时自己定的字段，按被 @ 的人加权',
   ],
+  [
+    'packages/plugin-memory-vector/src/index.ts platform',
+    '向量条目的元数据：本插件写入向量库时自己定的字段，加权时与账号一起认人',
+  ],
 ]);
 
 function visitAll(node: ts.Node, visit: (node: ts.Node) => void): void {

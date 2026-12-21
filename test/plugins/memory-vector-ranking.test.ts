@@ -42,7 +42,15 @@ async function setup(topK?: number) {
   return {
     search,
     add: (values: number[], userId: string, content: string) =>
-      store.add(values, { sessionId, modelId: 'sample', role: 'user', timestamp: timestamp++, content, userId }),
+      store.add(values, {
+        sessionId,
+        modelId: 'sample',
+        role: 'user',
+        timestamp: timestamp++,
+        content,
+        platform: 'webui',
+        userId,
+      }),
     /** memory_recall 的 topK 参数说明 */
     topKParameter() {
       const [recallTool] = register.mock.calls.find(([tool]) => tool.definition.function.name === 'memory_recall')!;
@@ -50,7 +58,9 @@ async function setup(topK?: number) {
         .description;
     },
     async recall(userId: string, limit?: number) {
-      return JSON.parse(await recall({ query: '历史', scope: 'session', topK: limit }, { sessionId, userId }));
+      return JSON.parse(
+        await recall({ query: '历史', scope: 'session', topK: limit }, { sessionId, platform: 'webui', userId }),
+      );
     },
     async passive() {
       const spec = host.contributions.use.collect('agent:prompt').find(v => v.spec.id === 'memory-vector')!.spec;

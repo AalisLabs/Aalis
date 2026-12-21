@@ -306,7 +306,7 @@ export class SQLiteMemoryService implements MemoryService {
     const stmt = this.db.prepare(`SELECT ${MESSAGE_COLUMNS}
                FROM messages
                WHERE sessionId = ? AND timestamp BETWEEN ? AND ?
-               ORDER BY timestamp ASC LIMIT ?`);
+               ORDER BY timestamp ASC, id ASC LIMIT ?`);
     const rows = stmt.all(sessionId, fromTs, toTs, this.rangeQueryLimit) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0]
     >;
@@ -332,7 +332,7 @@ export class SQLiteMemoryService implements MemoryService {
       sql += ' AND sessionId NOT IN (SELECT value FROM json_each(?))';
       params.push(JSON.stringify(query.excludeSessionIds));
     }
-    sql += ' ORDER BY timestamp DESC LIMIT ?';
+    sql += ' ORDER BY timestamp DESC, id DESC LIMIT ?';
     const rows = this.db.prepare(sql).all(...params, Math.min(query.limit, this.crossSessionMaxLimit)) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { sessionId: string }
     >;
@@ -474,7 +474,7 @@ export class SQLiteMemoryService implements MemoryService {
     const findStmt = this.db.prepare(`
       SELECT id, content FROM messages
       WHERE sessionId = ? AND instr(content, ?) > 0
-      ORDER BY timestamp DESC
+      ORDER BY timestamp DESC, id DESC
       LIMIT ?
     `);
     const rows = findStmt.all(sessionId, from, sqlLimit(recentLimit)) as Array<{

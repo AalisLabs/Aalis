@@ -1,5 +1,5 @@
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
-import { authority, type OperationPolicy } from '@aalis/api-authority';
+import { authority, type OperationPolicy, type UserIdentity } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
@@ -352,20 +352,24 @@ async function run(caps: Caps): Promise<void> {
     return toSource(sessionTypeLabel(caps.platform, platformName, type) ?? type);
   }
 
-  /** 这个会话开没开跨会话召回（每次检索现读，改了下一轮即生效）；坏值按关着。platform 是入口平台 */
+  /**
+   * 这个会话此刻用不用跨会话召回（每次检索现读，改了下一轮即生效）；坏值按关着。会话管理不在时判不出别的会话取不取得到，
+   * 按关着。platform 是入口平台
+   */
   const crossSessionRecallOf = (sessionId: string, platform: string | undefined) =>
-    fields.get(sessionId, { platform }).crossSessionRecall === true;
+    sessionManager.present && fields.get(sessionId, { platform }).crossSessionRecall === true;
 
   /**
-   * 本会话树里别的会话（与本会话同一个根会话的父会话、子任务）：判一个会话是不是其中之一。根会话没有子会话（树里只有本会话）、
-   * 会话管理不在、本会话不在会话表里或父会话链断了时没有
+   * 本会话树里各会话的 id：根会话与它下面各级子会话。会话管理不在、本会话不在会话表里或父会话链断了时只有本会话
    */
-  function relativesOf(sessionId: string): ((id: string) => boolean) | undefined {
-    const sm = sessionManager.present ? sessionManager.use : undefined;
-    const rootOf = (id: string) => sm && rootSessionOf(sm.getSession(id), lookup => sm.getSession(lookup));
-    const root = rootOf(sessionId);
-    if (root === undefined || root.children.length === 0) return undefined;
-    return id => id !== sessionId && rootOf(id) === root;
+  function treeOf(sessionId: string): string[] {
+    if (!sessionManager.present) return [sessionId];
+    const sm = sessionManager.use;
+    const root = rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id));
+    if (!root) return [sessionId];
+    const tree = [root];
+    for (const { children } of tree) tree.push(...children.flatMap(id => sm.getSession(id) ?? []));
+    return tree.map(session => session.id);
   }
 
   /**
@@ -460,12 +464,13 @@ async function run(caps: Caps): Promise<void> {
   /**
    * 检索并排序：search 与所在会话 → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序。
    * 所在会话：给了 keep（跨会话召回开着）时先取全库最近的，逐条按会话管理给的取用判定（accessOf）由 keep 定留不留；没给时只留
-   * 本会话树，本会话的由存储只在本会话的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时本会话的照样
-   * 召回到，树里还有别的会话（父会话、子任务）时它们另从全库最近的那一批里取。
+   * 本会话树，树里每个会话各找一次，由存储只在它的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时树里的
+   * 照样召回到。检索次数是树里的会话数，没有上限（子任务闲置到期由子代理插件删掉）。
    * 同模型：queryModelId 取自算查询向量的那个提供者；声明了时只留同模型的向量（存量向量按存量标记
    * 认定模型），未声明时不按模型过滤。
    * 准入：others-only 档过滤 AI 自身发言；存量旧向量无 role 字段，不等于 'assistant'，按对方对待。
-   * 同用户加权只管排序：作者是 boostUserIds 里的一位或其中一位被 @提及，按 userPriorityBoost 提高正分或减小负分的绝对值。
+   * 同用户加权只管排序：作者是 speakers 里的一位或其中一位被 @提及，按 userPriorityBoost 提高正分或减小负分的绝对值。人按平台
+   * 与账号认，被 @ 的账号按那条消息的平台算；没记平台的向量认不出是谁，不加权。
    */
   async function rankCandidates(
     query: string,
@@ -473,7 +478,7 @@ async function run(caps: Caps): Promise<void> {
     scope: {
       curSessionId: string;
       keep: ((take: AccessVerdict) => boolean) | undefined;
-      boostUserIds: readonly string[];
+      speakers: readonly UserIdentity[];
       signal?: AbortSignal;
       mem: MemoryService | undefined;
     },
@@ -490,15 +495,13 @@ async function run(caps: Caps): Promise<void> {
         keep(accessOf(sessionManager, curSessionId, sessionOf(c), 'read')),
       );
     } else {
-      // 存储不认 filter 时交回的是全库最近的，同样只留本会话的
-      candidates = (await vectorstore.use.search(queryVec, candidateCount, { sessionId: curSessionId })).filter(
-        c => sessionOf(c) === curSessionId,
+      // 存储不认 filter 时每次交回的都是全库最近的，各次只收那个会话自己的
+      const found = await Promise.all(
+        treeOf(curSessionId).map(async id =>
+          (await vectorstore.use.search(queryVec, candidateCount, { sessionId: id })).filter(c => sessionOf(c) === id),
+        ),
       );
-      const relative = relativesOf(curSessionId);
-      if (relative) {
-        const nearest = await vectorstore.use.search(queryVec, candidateCount);
-        candidates.push(...nearest.filter(c => relative(sessionOf(c))));
-      }
+      candidates = found.flat();
     }
     const legacy = queryModelId && mem ? await queueMarker(() => loadLegacyModelId(mem, queryModelId)) : undefined;
     const excludedModels = new Set<string>();
@@ -517,10 +520,14 @@ async function run(caps: Caps): Promise<void> {
         let score =
           (1 - cfg.search.timeWeight) * c.score +
           cfg.search.timeWeight * recencyScore((c.metadata.timestamp as number) ?? 0, now);
-        const mentions = c.metadata.mentions as string[] | undefined;
+        const { platform, userId, mentions } = c.metadata;
         const boosted =
           cfg.search.userPriorityBoost > 1 &&
-          scope.boostUserIds.some(id => c.metadata.userId === id || (Array.isArray(mentions) && mentions.includes(id)));
+          scope.speakers.some(
+            who =>
+              who.platform === platform &&
+              (who.userId === userId || (Array.isArray(mentions) && mentions.includes(who.userId))),
+          );
         if (boosted) score = score < 0 ? score / cfg.search.userPriorityBoost : score * cfg.search.userPriorityBoost;
         return { ...c, finalScore: score };
       });
@@ -858,7 +865,9 @@ async function run(caps: Caps): Promise<void> {
       try {
         const crossRecall = crossSessionRecallOf(curSessionId, data.platform);
         /** 同用户加权：这一轮各条输入的发言者 */
-        const speakers = data.inputs.flatMap(({ message }) => (message.userId ? [message.userId] : []));
+        const speakers = data.inputs.flatMap(({ message: { platform, userId } }) =>
+          userId ? [{ platform, userId }] : [],
+        );
 
         const mem = selectedMemory();
         const candidateCount = Math.min(cfg.search.topK * candidateOversample, await vectorstore.use.size());
@@ -871,7 +880,7 @@ async function run(caps: Caps): Promise<void> {
           signal: data.signal,
           curSessionId,
           keep: crossRecall ? take => take.ok && take.passive : undefined,
-          boostUserIds: speakers,
+          speakers,
         });
         data.signal?.throwIfAborted();
 
@@ -1029,9 +1038,9 @@ async function run(caps: Caps): Promise<void> {
       const effectiveWindow = Math.min(cfg.contextExpand.window, contextWindow);
       const effectiveCrossSession = cfg.contextExpand.crossSession && crossSession;
 
-      const { sessionId: curSessionId, people } = callCtx;
-      // scope 只能收窄：传 session 或这个会话关了跨会话召回时只在本会话树里找
-      const crossRecall = requestedScope !== 'session' && crossSessionRecallOf(curSessionId, callCtx.platform);
+      const { sessionId: curSessionId, platform, userId, people } = callCtx;
+      // scope 只能收窄：传 session、这个会话关了跨会话召回或会话管理不在时只在本会话树里找
+      const crossRecall = requestedScope !== 'session' && crossSessionRecallOf(curSessionId, platform);
       const scope = crossRecall ? 'all' : 'session';
 
       // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。别的会话的命中按会话管理给的判定逐条留：对这一轮的
@@ -1064,7 +1073,7 @@ async function run(caps: Caps): Promise<void> {
           signal: callCtx.signal,
           curSessionId,
           keep: crossRecall ? take => take.ok && (wide || take.inRange) : undefined,
-          boostUserIds: callCtx.userId ? [callCtx.userId] : [],
+          speakers: platform && userId ? [{ platform, userId }] : [],
         });
 
         callCtx.signal?.throwIfAborted();

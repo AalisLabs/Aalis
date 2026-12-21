@@ -592,6 +592,7 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 查近期消息之前先排除会话管理列得出、按它的判定取不到的会话，它们再活跃也不占取回的条数。原先先取回 `limit` 的十倍（封顶 1000 条）再逐条去掉，取不到的会话占满这一批时，结果会少于上限甚至为空。
 - @aalis/plugin-webui-client：会话连接握手之后、界面挂上之前推来的功能位变化（服务重启后重连、页面重新载入时对话服务或会话设置服务稍后才认出）挂上后照样生效，输入框与设置入口按最新的功能位开；原先一直关着，要等下一次功能位变化或重连。
 - @aalis/plugin-webui-client：提示条的条数上限只淘汰会到时消失的，最多 3 条、旧的先走；出错的不自动消失，不受上限，留到用户关掉，回滚时写明被跳过的文件的那一条不再被之后的提示挤掉。原先不分种类只留最新 3 条。
 - @aalis/api-session-protocol、@aalis/plugin-session-server：`sessions/list` 在 `archived` 为真、不给 `parentId` 时结果另带 `archivedGroups`：已归档的房间的分组，分法、排法与组名同 `groups`，`rooms` 与 `accounts` 数的是已归档的房间，不受分区、搜索、时间范围与分页影响。协议号 `0.5.1` 改为 `0.5.2`（只做加法），@aalis/plugin-webui-client 声明的协议号随之改为 `0.5.2`。
@@ -2050,7 +2051,7 @@
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。同一位置有消息向量化失败时，插件保留该位置已有的向量，记一条 warn，进度越过该位置。入站按存档记下的 `Source` 判。
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
-- @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。跨会话时先取候选，再逐条按会话管理给出的范围筛选。
+- @aalis/plugin-memory-vector：只召回本会话树时，树里的每个会话（本会话、父会话、各级子任务）各检索一次，带上 `{ sessionId }` 的 `filter`，由向量存储只在那个会话的向量里找，别的会话的向量再多也挤不掉它们。跨会话时先取候选，再逐条按会话管理给出的范围筛选。
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
 - @aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`getMetadata` 读到读不出的条目（sqlite 里不是 JSON 对象的行，mongodb 里 `data` 不是对象的文档）时报错并点名 namespace 与 key。原先 sqlite 遇到坏 JSON 抛解析错误、不说是哪一条，遇到不是对象的 JSON 值原样交回；mongodb 把不是对象的 `data` 原样交回。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：非流式请求的应答是 2xx，应答体是 `null`，或 `choices` 缺失、不是数组或为空时，一律报「LLM 返回了空的 choices」（DeepSeek 写「DeepSeek 返回了空的 choices」）。原先只有空数组报这一句，其余几种报读不到属性的内部错误，如「Cannot read properties of undefined (reading '0')」。
@@ -2757,7 +2758,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 记忆的明文文件后端
 
 - 新包 @aalis/plugin-memory-files 提供 `memory` 服务，注册优先级 1，`path` 缺省为 `data:/memory`。每个会话的活跃消息和归档消息分别写在 `messages/` 和 `archive/` 的 JSONL 文件里。后端按 `storedMessage` 存字段，用位置表按需读取消息，文件变化后重建表。归档时先追加归档文件，再替换活跃文件，两步之间崩溃可能留下重复行。同毫秒内分开归档时，后端用活跃文件里的归档标记保留写入顺序。跨会话最近消息上限 `crossSessionMaxLimit` 默认为 1000。
-- @aalis/plugin-memory-files 在 `metadata/<命名空间>/<键>.json` 分条存放 `{ data, updatedAt }`。单读坏文件报错，列举时跳过坏条目并告警。批量提交先校验全部载荷，再依次替换文件，写入失败时已完成的条目生效，其他条目保持原样。手改文件与程序同时写入可能丢掉一边的修改。
+- @aalis/plugin-memory-files 在 `metadata/<命名空间>/<键>.json` 分条存放 `{ data, updatedAt }`。单读坏文件报错，写明命名空间、键、文件与原因（解析错误的原文，或内容不是 JSON 对象、缺 `data`、`data` 不是对象），列举时跳过坏条目并按同样的内容告警。批量提交先校验全部载荷，再依次替换文件，写入失败时已完成的条目生效，其他条目保持原样。手改文件与程序同时写入可能丢掉一边的修改。
 - create-aalis：`--advanced` 的记忆后端多一项「明文文件」，full 档也装上它。
 
 ### QQ 工具：表情回应、合并转发、精华、群公告、禁言名单与待处理的加群申请
@@ -2945,8 +2946,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 能从哪些会话取东西只看会话管理的「取别的会话的范围」一处；用不用某种取法由提供它的插件各自开关，开关一律按会话。
 
-- @aalis/plugin-memory-vector（破坏性）：去掉跨会话检索范围的四档 `crossSessionMode`，改为按会话设置的 `crossSessionRecall`，默认开启。插件按会话管理的 `accessOf` 判定跨会话命中，被动召回看 `passive`（默认全部），`memory_recall` 看 `inRange` 与额外授权。关掉或值无效时只召回本会话树。会话管理不在时只召回本会话。`search.userPriorityBoost` 不再只在「同用户增强」档生效：这一轮说话的人自己说的或 @ 到他的命中，正分乘以这个系数，负分除以这个系数（默认 2，设 1 即不加权），只管排序，不放宽能取的会话。`memory_recall` 的 `scope` 去掉 `platform`，只剩 `session`（只在本会话树里找）与 `all`；结果里的 `scope` 是实际用的那一个。
-- @aalis/plugin-memory-history（破坏性）：去掉 `toolEnabled`（注册 recent_messages 工具）：`recent_messages` 总是登记，用不用由「会话历史读取」工具分组按会话开关。`injectEnabled`（被动注入）改成按会话设的字段，插件配置里的是全局层，某一层填错的值按关着；原先整个插件一份。新可选依赖 `session-settings`、`host-config`。
+- @aalis/plugin-memory-vector（破坏性）：去掉跨会话检索范围的四档 `crossSessionMode`，改为按会话设置的 `crossSessionRecall`，默认开启。插件按会话管理的 `accessOf` 判定跨会话命中，被动召回看 `passive`（默认全部），`memory_recall` 看 `inRange` 与额外授权。关掉或值无效时只召回本会话树。会话管理不在时只检索本会话，`memory_recall` 结果里的 `scope` 是 `session`。`search.userPriorityBoost` 不再只在「同用户增强」档生效：这一轮说话的人自己说的或 @ 到他的命中，正分乘以这个系数，负分除以这个系数（默认 2，设 1 即不加权），只管排序，不放宽能取的会话；人按平台与账号认，没记平台的向量不加权。`memory_recall` 的 `scope` 去掉 `platform`，只剩 `session`（只在本会话树里找）与 `all`；结果里的 `scope` 是实际用的那一个。
+- @aalis/plugin-memory-history（破坏性）：去掉 `toolEnabled`（注册 recent_messages 工具）：`recent_messages` 总是登记，用不用由「会话历史读取」工具分组按会话开关，本插件也登记这个分组的名字与概述，停用 plugin-tool-session 时照样有。`injectEnabled`（被动注入）改成按会话设的字段，插件配置里的是全局层，某一层填错的值按关着；原先整个插件一份。新可选依赖 `session-settings`、`host-config`。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写明它管读历史、最近消息、向量召回、文件与媒体，被动注入只取范围内的。
 
 ### 隔离档不联网写明原因
