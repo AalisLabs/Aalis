@@ -4,6 +4,7 @@ import {
   type Approval,
   ConnectionLost,
   RequestFailed,
+  ResultUnknown,
   SessionView,
   type TimelineItem,
 } from '../../packages/cli/src/session-view.js';
@@ -294,6 +295,24 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await expect(v.view.request('turn/send', { sessionId: SESSION, content: '<话>' })).rejects.toBeInstanceOf(
       ConnectionLost,
     );
+  });
+
+  it('断线时已写给连接、还没回应的请求以 ResultUnknown 失败（会话服务可能已经办了）；排着没写出的只是 ConnectionLost', async () => {
+    const gate = deferred<void>();
+    const v = await following({ 'turn/send': () => gate.promise });
+    const sent = v.view.request('turn/send', { sessionId: SESSION, content: '<话>' });
+    v.view.drop();
+    await expect(sent).rejects.toBeInstanceOf(ResultUnknown);
+    // 重连的握手还没回应时发的请求排在握手后面，还没写给连接
+    const retry = fakeServer(v.view, { initialize: () => new Promise(() => {}) });
+    const attached = v.view.attach(retry.link);
+    const listing = v.view.request('sessions/list', { section: 'owner', limit: 1 });
+    v.view.drop();
+    await expect(attached).rejects.toBeInstanceOf(ConnectionLost);
+    const lost = await listing.catch((err: unknown) => err);
+    expect(lost).toBeInstanceOf(ConnectionLost);
+    expect(lost).not.toBeInstanceOf(ResultUnknown);
+    expect(retry.called('sessions/list')).toBe(0);
   });
 
   it('接上新连接：重新握手，重新订阅当前会话，快照再整份交出', async () => {

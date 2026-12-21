@@ -242,6 +242,8 @@ async function start({
     tier: (sessionId: string, value: string) =>
       bound.sessionSettings.use.update({ sessionId }, { plugin: reachPlugin.name, key: 'tier', value }),
     turn: (sessionId: string) => turn(bound.hooks, sessionId),
+    /** 终端订阅这个会话时交来的环境快照：本机起的命令以它为基础环境 */
+    reportEnv: (sessionId: string, env: Record<string, string>) => host.reach.use.reportEnv(sessionId, env),
   };
 }
 
@@ -358,6 +360,26 @@ describe('不合法的 tool.yaml', () => {
     expect((await call('custom_tool_create', echo('bad', { parameters }), sessions.plain)).error).toContain(path);
   });
 
+  it('两个参数名只差大小写时不登记，提示点名这两个参数（Windows 的环境变量名不分大小写，两个 ARG_ 是同一个）；对象参数里的属性名不是环境变量，不查', async () => {
+    const parameters = { type: 'object', properties: { path: { type: 'string' }, Path: { type: 'string' } } };
+    const nested = {
+      type: 'object',
+      properties: { opts: { type: 'object', properties: { a: { type: 'string' }, A: { type: 'string' } } } },
+    };
+    const { specs, notices, call, sessions } = await start({
+      seed: at => {
+        writeTool(at.global, 'demo', echo('demo', { parameters }));
+        writeTool(at.global, 'nested', echo('nested', { parameters: nested }));
+      },
+    });
+    expect(specs.has('nested\u0000')).toBe(true);
+    expect(specs.has('demo\u0000')).toBe(false);
+    expect(notices()[0]?.detail).toContain('参数名 path 与 Path 只差大小写');
+    expect((await call('custom_tool_create', echo('bad', { parameters }), sessions.plain)).error).toContain(
+      '参数名 path 与 Path 只差大小写',
+    );
+  });
+
   it('参数支持七种类型的组合、嵌套数组和省略类型的描述', async () => {
     const parameters = {
       type: 'object',
@@ -444,7 +466,12 @@ describe('跑用户工具', () => {
   it('沙箱能用：经沙箱起 /bin/sh -c 命令，工作目录是会话的当前目录；参数只经 ARG_* 交给命令，TOOL_DIR 是工具文件夹', async () => {
     const parameters = {
       type: 'object',
-      properties: { text: { type: 'string' }, count: { type: 'number' }, tags: { type: 'array' } },
+      properties: {
+        text: { type: 'string' },
+        count: { type: 'number' },
+        tags: { type: 'array' },
+        note: { type: 'string' },
+      },
     };
     const { call, sessions, spawned, roots, placeOf } = await start({
       withSandbox: true,
@@ -466,13 +493,29 @@ describe('跑用户工具', () => {
     expect([command.cmd, ...command.args]).toEqual(['/bin/sh', '-c', 'printf %s "$ARG_text"']);
     expect(command.cwd).toBe(realpathSync(roots.p));
     expect(command.signal).toBe(controller.signal);
-    // 参数表里没有的不进环境
-    expect(command.env).toEqual({
+    // 参数表里没有的不进环境；声明了、这次没给的写成不设，沙箱的环境里有同名的也去掉
+    expect(command.env).toStrictEqual({
       TOOL_DIR: join(realpathSync(roots.p), '.aalis', 'tools', 'zz_say'),
       ARG_text: 'a b; rm -rf /',
       ARG_count: '3',
       ARG_tags: '["x"]',
+      ARG_note: undefined,
     });
+  });
+
+  it('没给的参数在命令的环境里是没设的：终端交来的环境里有同名的 ARG_ 也不带进来', async () => {
+    const parameters = { type: 'object', properties: { text: { type: 'string' } } };
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: 是 shell 的参数展开，变量没设时取缺省
+    const command = 'printf %s "${ARG_text-<没设>}" > "$TOOL_DIR/out.txt"';
+    const { call, sessions, roots, placeOf, reportEnv } = await start({
+      seed: at => void writeTool(at.p, 'zz_echo', echo('zz_echo', { command, parameters })),
+    });
+    reportEnv(sessions.p, { PATH: '/usr/bin:/bin', HOME: dirs.user, ARG_text: '<终端里留着的旧值>' });
+    const out = join(roots.p, '.aalis', 'tools', 'zz_echo', 'out.txt');
+    await call('zz_echo', {}, sessions.p, placeOf(sessions.p));
+    expect(readFileSync(out, 'utf-8')).toBe('<没设>');
+    await call('zz_echo', { text: '' }, sessions.p, placeOf(sessions.p));
+    expect(readFileSync(out, 'utf-8')).toBe('');
   });
 
   it('没有沙箱：按「在沙箱外执行」交判定，没批不起；批了在本机起，命令从环境变量取参数', async () => {

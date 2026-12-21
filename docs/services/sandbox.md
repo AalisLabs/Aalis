@@ -19,7 +19,7 @@ interface SandboxCommand {
   readonly cmd: string;
   readonly args: readonly string[];
   readonly cwd: string;                 // 本机绝对路径
-  readonly env?: Readonly<Record<string, string>>; // 另加的环境变量，叠在凭据给的环境上（同名的以它为准）
+  readonly env?: Readonly<Record<string, string | undefined>>; // 另加的环境变量，叠在凭据给的环境上（同名的以它为准，值为 undefined 的不设）
   readonly credential: ReachCredential; // 这次工具调用的触及凭据
   readonly signal?: AbortSignal;
 }
@@ -52,7 +52,7 @@ function commandResult(
 - `prepareCommand`：起命令的工具共用的一步，先交判定，准了回 `start` 再起。交什么判定按凭据此刻在哪执行、沙箱在不在且能用、申请了 `host` 没有：
   - 凭据的 `exec` 是 `sandbox`、沙箱在且能用、没申请 `host`：交「在沙箱里执行」（`{ effect: 'exec', host: false }`）与申请的读写（路径经凭据的 `at` 取绝对路径）、联网，批过的读写与联网由凭据并进这条命令的沙箱策略；
   - `exec` 是 `host`（全机档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；
-  - `start` 起每条命令时按凭据那一刻的 `exec` 定在哪起，判定之后改了档的不再判（一次调用依次起几条命令时，中途换档的照此刻的起）：此刻是 `sandbox`、这次调用没在沙箱档里批过在本机执行的，经沙箱起，该联网却没有公网代理可连（凭据的 `networkUnavailable`）时照起、按断网跑，等待的结果在错误输出末尾写明「这条命令没联网」与原因，不退回直连；别的经进程服务在本机起，环境取凭据那一刻的 `processEnv('host')` 再叠上命令的 `env`，此刻没有本地效果（关掉了本机读写）的取环境抛错、什么都不起。在沙箱档里批过在本机执行的（申请了 `host`，或判定时沙箱不在、不能用），之后仍是沙箱档时照批过的在本机起；
+  - `start` 起每条命令时按凭据那一刻的 `exec` 定在哪起，判定之后改了档的不再判（一次调用依次起几条命令时，中途换档的照此刻的起）：此刻是 `sandbox`、这次调用没在沙箱档里批过在本机执行的，经沙箱起，该联网却没有公网代理可连（凭据的 `networkUnavailable`）时照起、按断网跑，等待的结果在错误输出末尾写明「这条命令没联网」与原因，不退回直连；别的经进程服务在本机起，环境取凭据那一刻的 `processEnv('host')` 再叠上命令的 `env`（Windows 上变量名不分大小写，宿主环境里与命令的 `env` 只差大小写的变量同样让给命令的），此刻没有本地效果（关掉了本机读写）的取环境抛错、什么都不起。在沙箱档里批过在本机执行的（申请了 `host`，或判定时沙箱不在、不能用），之后仍是沙箱档时照批过的在本机起；
   - 上面两种判定与工具自己的 `requests` 一起交一次，不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。准了之后工具可以先经存储做别的（存储认这次批过的目标，如建输出目录），再调 `start`。
   - 凭据此刻带命令的上限（api-reach 的 `limits`，现在只有隔离档）时，`start` 起的命令到了 `seconds` 按中止停下（进程组整组停：命令先退出、留下的同组后台进程也到时停下；Windows 上没有进程组，根进程先退出时留下的进程不在管内），等待的结果在错误输出末尾写明超过了时长上限；Windows 之外经 `/bin/sh` 先设 `ulimit` 再换成命令：每个进程的 CPU 秒数（`cpuSeconds`），单个文件的大小（`bytes` 按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块算的 sh 上，单个文件的上限是一半）。内存与进程数 macOS 上限不住，不设。文件夹合计在判定里量（见 api-reach 的 `require`）。
 

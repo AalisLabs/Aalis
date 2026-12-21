@@ -293,7 +293,7 @@ describe('sandbox-os 的 spawn', () => {
     expect(run.opts).toMatchObject({ cwd: '/zz/w', env: { PATH: '/usr/bin:/bin', HOME: '/zz/home' } });
   });
 
-  it('命令另加的环境变量叠在凭据的沙箱环境上（同名的以命令的为准）；工具链目录只按凭据的 PATH 算', async () => {
+  it('命令另加的环境变量叠在凭据的沙箱环境上（同名的以命令的为准，值为 undefined 的不设）；工具链目录只按凭据的 PATH 算', async () => {
     const extra = realpathSync(mkdtempSync(join(tmpdir(), 'zz-extra-')));
     try {
       mkdirSync(join(extra, 'bin'));
@@ -304,14 +304,15 @@ describe('sandbox-os 的 spawn', () => {
         cmd: '/bin/sh',
         args: [],
         cwd: '/zz/w',
-        env: { ZZ_ARG: '甲', HOME: '/zz/other', PATH },
+        env: { ZZ_ARG: '甲', HOME: '/zz/other', PATH, ZZ_UNSET: undefined },
         credential: credential({
           policy: () => ({ ...POLICY, readWithin: ['/zz/w'] }),
-          env: async () => ({ PATH: '/usr/bin:/bin', HOME: '/zz/home' }),
+          env: async () => ({ PATH: '/usr/bin:/bin', HOME: '/zz/home', ZZ_UNSET: '<旧值>' }),
         }),
       });
       const [, run] = calls;
-      expect(run.opts.env).toEqual({ PATH, HOME: '/zz/other', ZZ_ARG: '甲' });
+      // 进程服务按 Node 的约定跳过值为 undefined 的变量
+      expect(run.opts.env).toStrictEqual({ PATH, HOME: '/zz/other', ZZ_ARG: '甲', ZZ_UNSET: undefined });
       expect(String(run.args[1])).not.toContain(extra);
     } finally {
       rmSync(extra, { recursive: true, force: true });

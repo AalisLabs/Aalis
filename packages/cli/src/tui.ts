@@ -18,6 +18,7 @@ import { type Entry, groupSummary, languageOf, type Row, sanitizeInline, type To
 import {
   type Approval,
   ConnectionLost,
+  ResultUnknown,
   type SessionView,
   type SessionViewSink,
   type TimelineItem,
@@ -571,7 +572,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     }
   }
 
-  /** 发出一行：还没有会话时先建一个（默认工作区）、订上，这一轮的条目从头画进聊天区 */
+  /**
+   * 发出一行：还没有会话时先建一个（默认工作区）、订上，这一轮的条目从头画进聊天区。这一行已写给实例、回应之前断线的，实例可能
+   * 已经收下：写明可能已经发出，不重发
+   */
   private async deliver(text: string): Promise<void> {
     const { view } = this.deps;
     let sessionId = view.current();
@@ -584,7 +588,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
         throw err;
       });
     }
-    await view.request('turn/send', { sessionId, content: text });
+    await view.request('turn/send', { sessionId, content: text }).catch(err => {
+      if (!(err instanceof ResultUnknown)) throw err;
+      this.systemLine(t('maybeSent', { app: this.deps.displayName }));
+    });
   }
 
   /** 请求没成的原因：没连上时写明，会话服务回的错误取它的说明 */

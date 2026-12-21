@@ -1,5 +1,5 @@
-// 终端客户端自己的原文字典：头部的连接状态、聊天区的提示、审批结算行与没有发出的一行、附件说明、工具调用的一行与收起的一行、
-// 审批卡、帮助页、输入框位置的视图说明、底栏的按键提示
+// 终端客户端自己的原文字典：头部的连接状态、聊天区的提示、审批结算行、没有发出与可能已经发出的一行、附件说明、
+// 工具调用的一行与收起的一行、审批卡、帮助页、输入框位置的视图说明、底栏的按键提示
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -17,6 +17,7 @@ const SOURCE = {
   settledCancelled: '审批 {tool}：已撤销',
   answerRefused: '审批 {tool}：应答没有生效：{reason}',
   notSent: '这一行没有发出：{reason}',
+  maybeSent: '这一行可能已经发出：连接在 {app} 回应之前断开，重连后看聊天区里有没有它，再决定要不要重发',
   notConnected: '没有连上 {app}',
   subscribeFailed: '没能订上会话 {session}：{reason}',
   localUsage: '用法：',

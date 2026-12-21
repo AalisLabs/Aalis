@@ -239,24 +239,70 @@ function makeHarness(
   return { deps, files, execCalls };
 }
 
-it('主实例与具名实例共用激活时的运行版本，磁盘换版后重装提示重启', async () => {
-  const { deps, files } = makeHarness({ registered: ['foo'], json: { [`${ROOT}/package.json`]: {} } });
+it('给已在运行的插件安装：只能重装运行中的那一版（激活时记下的，主实例与具名实例共用）；别的版本与不写版本的在动盘之前拒绝，写明换版本在市场里更新', async () => {
+  const { deps, files, execCalls } = makeHarness({ registered: ['foo'], json: { [`${ROOT}/package.json`]: {} } });
   const definition = { name: 'foo' };
   deps.definition = () => definition;
   usePlugins(deps, [snap('foo', 'disabled'), { ...snap('foo', 'active'), instanceId: 'foo:other' }]);
+  const manifest = `${ROOT}/node_modules/foo/package.json`;
   const setVersion = (version: string) =>
-    files.set(
-      `${ROOT}/node_modules/foo/package.json`,
-      JSON.stringify({ name: 'foo', version, keywords: ['aalis-plugin'] }),
-    );
+    files.set(manifest, JSON.stringify({ name: 'foo', version, keywords: ['aalis-plugin'] }));
   setVersion('1.0.0');
   const manager = createPackageManager(deps);
   await manager.ready;
+  // 盘上被别处换成了 2.0.0，运行中的照旧是激活时记下的 1.0.0
   setVersion('2.0.0');
-  const result = await manager.install('foo');
+  const installs = () => execCalls.filter(call => call.cmd === 'npm' && call.args[0] === 'install');
+  for (const spec of ['foo@2.0.0', 'foo@3.0.0', 'foo']) {
+    const result = await manager.install(spec);
+    expect(result.ok, spec).toBe(false);
+    expect(toSource(result.message), spec).toBe(
+      'foo 已在运行（运行中的版本：1.0.0），安装只能重装这一版；换版本请在市场里更新它',
+    );
+  }
+  expect(installs()).toEqual([]);
+  expect(JSON.parse(files.get(manifest) ?? '{}').version).toBe('2.0.0');
+  expect(files.get(`${ROOT}/package.json`)).toBe('{}');
+  expect(await manager.install('foo@1.0.0')).toMatchObject({ ok: true, plugin: 'foo' });
+  expect(installs()).toHaveLength(1);
+});
+
+it('激活时认不出运行中是哪一版（盘上没有包清单）：给它安装一律在动盘之前拒绝', async () => {
+  const { deps, execCalls } = makeHarness({ registered: ['foo'], json: { [`${ROOT}/package.json`]: {} } });
+  const definition = { name: 'foo' };
+  deps.definition = () => definition;
+  usePlugins(deps, [snap('foo', 'active')]);
+  const manager = createPackageManager(deps);
+  await manager.ready;
+  const result = await manager.install('foo@1.0.0');
   expect(result.ok).toBe(false);
-  expect(toSource(result.message)).toContain('重启');
-  expect((await manager.install('foo@1.0.0')).ok).toBe(true);
+  expect(toSource(result.message)).toBe(
+    'foo 已在运行（运行中的版本：未知），安装只能重装这一版；换版本请在市场里更新它',
+  );
+  expect(execCalls.filter(call => call.cmd === 'npm' && call.args[0] === 'install')).toEqual([]);
+});
+
+it('这次装上、扫描时加载上的插件按这次装上的版本记作运行中的：盘上之后被换了版也只放行重装它', async () => {
+  const { deps, files } = makeHarness({ registered: ['foo'], json: { [`${ROOT}/package.json`]: {} } });
+  const definition = { name: 'foo' };
+  let scanned = false;
+  deps.loaded = name => scanned && name === 'foo';
+  deps.definition = name => (scanned && name === 'foo' ? definition : undefined);
+  deps.rescanPlugins = async () => {
+    scanned = true;
+    return ['foo'];
+  };
+  usePlugins(deps, [snap('foo', 'active')]);
+  const manager = createPackageManager(deps);
+  await manager.ready;
+  expect(await manager.install('foo@1.0.0')).toMatchObject({ ok: true, plugin: 'foo' });
+  files.set(
+    `${ROOT}/node_modules/foo/package.json`,
+    JSON.stringify({ name: 'foo', version: '2.0.0', keywords: ['aalis-plugin'] }),
+  );
+  const result = await manager.install('foo@2.0.0');
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toContain('运行中的版本：1.0.0');
 });
 
 describe('纯函数判据', () => {
@@ -673,9 +719,9 @@ describe('install（只有一条路径：写根依赖）', () => {
       plugin: '@scope/foo',
     });
 
-    // 只看主实例：同名的后缀实例出错不算这次安装的结果
+    // 只看主实例：同名的后缀实例出错不算这次安装的结果。上一次已装上 1.0.0，这次重装这一版
     h.deps.pluginStatus = () => [entry('@scope/foo:b', 'error', '坏配置'), entry('@scope/foo', 'active')];
-    expect(toSource(await createPackageManager(h.deps).install('@scope/foo'))).toEqual({
+    expect(toSource(await createPackageManager(h.deps).install('@scope/foo@1.0.0'))).toEqual({
       ok: true,
       message: '已安装并加载：@scope/foo',
       plugin: '@scope/foo',
@@ -723,7 +769,8 @@ describe('install（只有一条路径：写根依赖）', () => {
     ] as const) {
       settled = false;
       h.deps.pluginStatus = () => [entry('@scope/foo', settled ? state : 'pending')];
-      expect(toSource(await createPackageManager(h.deps).install('@scope/foo'))).toEqual({
+      // 上一次已装上 1.0.0，这次重装这一版
+      expect(toSource(await createPackageManager(h.deps).install('@scope/foo@1.0.0'))).toEqual({
         ok: true,
         message,
         plugin: '@scope/foo',
@@ -1273,7 +1320,7 @@ describe('update — 流程', () => {
       `rm -f ${shrinkwrap}`,
     ];
 
-    it('只更新经插件来源加载的目标时原地重载，磁盘再次换版后重装提示重启', async () => {
+    it('只更新经插件来源加载的目标时原地重载，之后运行中的按换上的版本算：盘上再换了版也只放行重装它', async () => {
       const { r, h, manager, reloaded, restarted } = await run();
       expect([r.ok, r.restarting]).toEqual([true, false]);
       expect(toSource(r.message)).toContain('不用重启');
@@ -1285,7 +1332,7 @@ describe('update — 流程', () => {
       );
       const result = await manager.install(`${PLUGIN}@1.2.0`);
       expect(result.ok).toBe(false);
-      expect(toSource(result.message)).toContain('重启');
+      expect(toSource(result.message)).toContain('运行中的版本：1.1.0');
       expect((await manager.install(`${PLUGIN}@1.1.0`)).ok).toBe(true);
     });
 
@@ -2381,7 +2428,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
   });
 
   // 插件名即包名：定义名与包名不同的包发现时拒载，插件名被宿主直接登记的插件占着时发现驱动跳过同名的包，两种都没加载
-  it('包没加载上（定义名与包名不同）或插件名被宿主直接登记的插件占着：回执报未加载，不指向那个插件；已加载的包重装照常报已加载', async () => {
+  it('包没加载上（定义名与包名不同）或插件名被宿主直接登记的插件占着：回执报未加载，不指向那个插件；已加载的包重装运行中的那一版照常报已加载', async () => {
     const proj = mkdtempSync(join(tmpdir(), 'aalis-pm-taken-'));
     try {
       const rootDeps: Record<string, string> = {};
@@ -2412,7 +2459,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         ok: false,
         message: '已安装 zz-pm-hosted，但宿主已直接登记了同名的插件，这个包未加载',
       });
-      expect(toSource(await svc.install('zz-pm-holder'))).toEqual({
+      expect(toSource(await svc.install('zz-pm-holder@1.0.0'))).toEqual({
         ok: true,
         message: '已安装并加载：zz-pm-holder',
         plugin: 'zz-pm-holder',

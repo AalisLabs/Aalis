@@ -111,6 +111,23 @@ it('重订阅被拒时仍按顺序执行排队的切换指令，指令后的话�
   ]);
 });
 
+it('实例已收下这一行、回应之前断线：写这一行可能已经发出，不写没有发出，重连之后也不重发', async () => {
+  const reply = deferred<Record<string, never>>();
+  const s = await open(scriptedInstance({ 'turn/send': () => reply.promise }));
+  await s.say('<你好>');
+  await vi.waitFor(() => expect(s.instance.called('turn/send')).toHaveLength(1));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  s.instance.drop();
+  await settle();
+  expect(s.frame()).toContain('这一行可能已经发出');
+  expect(s.frame()).not.toContain('这一行没有发出');
+  await vi.advanceTimersByTimeAsync(1000);
+  await settle();
+  expect(s.instance.connects()).toBe(2);
+  expect(s.instance.called('turn/send')).toHaveLength(1);
+  reply.resolve({});
+});
+
 it('重连订阅被拒后下一句话建新会话', async () => {
   let id = 0;
   const s = await open(

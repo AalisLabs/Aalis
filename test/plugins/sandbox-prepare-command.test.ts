@@ -155,14 +155,39 @@ describe('prepareCommand：先交判定，准了再起', () => {
     ]);
   });
 
-  it('命令另加的环境变量：本机一路叠在宿主环境上（同名的以命令的为准），沙箱一路原样交给沙箱', async () => {
-    const env = { ZZ_ARG: '甲', ZZ_HOST_ENV: '命令的' };
-    const host = fakes({ exec: 'host', env: { ZZ_HOST_ENV: '1', ZZ_KEEP: '2' } });
+  it('命令另加的环境变量：本机一路叠在宿主环境上（同名的以命令的为准，值为 undefined 的不设），沙箱一路原样交给沙箱', async () => {
+    const env = { ZZ_ARG: '甲', ZZ_HOST_ENV: '命令的', ZZ_UNSET: undefined };
+    const host = fakes({ exec: 'host', env: { ZZ_HOST_ENV: '1', ZZ_KEEP: '2', ZZ_UNSET: '<旧值>' } });
     await (await prepareCommand(host.services, { credential: host.credential }))({ ...COMMAND, env });
-    expect(host.procCalls[0].opts.env).toEqual({ ZZ_HOST_ENV: '命令的', ZZ_KEEP: '2', ZZ_ARG: '甲' });
+    // 进程服务按 Node 的约定跳过值为 undefined 的变量
+    expect(host.procCalls[0].opts.env).toStrictEqual({
+      ZZ_HOST_ENV: '命令的',
+      ZZ_KEEP: '2',
+      ZZ_ARG: '甲',
+      ZZ_UNSET: undefined,
+    });
     const boxed = fakes({ exec: 'sandbox', sandbox: { available: true } });
     await (await prepareCommand(boxed.services, { credential: boxed.credential }))({ ...COMMAND, env });
-    expect(boxed.sandboxCalls).toEqual([{ ...COMMAND, env, credential: boxed.credential }]);
+    expect(boxed.sandboxCalls).toStrictEqual([{ ...COMMAND, env, credential: boxed.credential }]);
+  });
+
+  it('本机一路按平台认同名：Windows 上不分大小写，宿主环境里只差大小写的变量让给命令另加的；别的系统上两个都留着', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    const base = { ARG_TEXT: '<旧值>', Arg_Note: '<旧值>', ZZ_KEEP: '2' };
+    const env = { ARG_text: '新的', ARG_note: undefined };
+    try {
+      for (const [value, expected] of [
+        ['win32', { ZZ_KEEP: '2', ...env }],
+        ['linux', { ...base, ...env }],
+      ] as const) {
+        Object.defineProperty(process, 'platform', { ...platform, value });
+        const host = fakes({ exec: 'host', env: base });
+        await (await prepareCommand(host.services, { credential: host.credential }))({ ...COMMAND, env });
+        expect(host.procCalls[0].opts.env).toStrictEqual(expected);
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
   });
 
   it('沙箱里的命令该联网却没有公网代理：照起，结果的错误输出末尾写明没联网的原因；在本机起的不写', async () => {

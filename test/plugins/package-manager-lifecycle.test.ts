@@ -140,7 +140,7 @@ it('实装类型与查询不符时还原根清单和单独使用的 npm-shrinkwr
   const before = files.get(pkg);
   files.set(shrinkwrap, tree('1.0.0'));
   files.delete(lock);
-  const result = await manager.install(plugin);
+  const result = await manager.install(`${plugin}@1.0.0`);
   expect(result.ok).toBe(false);
   expect(toSource(result.message)).toContain('安装结果不符');
   expect(files.get(pkg)).toBe(before);
@@ -148,29 +148,32 @@ it('实装类型与查询不符时还原根清单和单独使用的 npm-shrinkwr
   expect(files.has(lock)).toBe(false);
 });
 
-it.each([plugin, `${plugin}@1.2.3.canary`])('安装 %s 解析到正在运行的版本时保留根依赖且无需重启', async spec => {
-  const { manager, files, restart } = await boot(files => {
-    files.set(pkg, JSON.stringify({ dependencies: { [plugin]: '^1.0.0' } }));
-  });
-  expect((await manager.install(spec)).ok).toBe(true);
-  expect(JSON.parse(files.get(pkg)!).dependencies).toEqual({ [plugin]: '^1.0.0' });
+it.each([
+  plugin,
+  `${plugin}@1.2.3.canary`,
+  `${plugin}@1.0.1`,
+])('对运行中的插件安装 %s：不是写明运行中那一版的，在动盘之前拒绝，不重启', async spec => {
+  const { manager, files, versions, restart } = await boot(upgrade);
+  const before = [...projectFiles(files), files.get(manifest)];
+  for (let i = 0; i < 2; i++) {
+    const result = await manager.install(spec);
+    expect(result.ok).toBe(false);
+    expect(toSource(result.message)).toContain('运行中的版本：1.0.0');
+  }
+  expect([...projectFiles(files), files.get(manifest)]).toEqual(before);
   expect(restart).not.toHaveBeenCalled();
+  expect(versions).toEqual(['1.0.0']);
 });
 
 it.each(['1.0.0-rc.1', '1.0.0+build'])('精确指定 %s 而实装为 1.0.0 时拒绝安装', async version => {
-  const { manager } = await boot(() => {});
-  expect(toSource((await manager.install(`${plugin}@${version}`)).message)).toContain('安装结果不符');
-});
-
-it('首次和重复安装新版本都提示重启，不主动重启宿主', async () => {
-  const { manager, versions, restart } = await boot(upgrade);
-  for (let i = 0; i < 2; i++) {
-    const result = await manager.install(`${plugin}@1.0.1`);
-    expect(result.ok).toBe(false);
-    expect(toSource(result.message)).toContain('重启');
-    expect(restart).not.toHaveBeenCalled();
-  }
-  expect(versions).toEqual(['1.0.0']);
+  const { manager } = await boot(files => {
+    files.set(pkg, JSON.stringify({ dependencies: { demo: '1.0.0' } }));
+    files.set(
+      `${root}/node_modules/demo/package.json`,
+      JSON.stringify({ name: 'demo', version: '1.0.0', keywords: ['aalis-plugin'] }),
+    );
+  });
+  expect(toSource((await manager.install(`demo@${version}`)).message)).toContain('安装结果不符');
 });
 
 it('未加载的插件卸载并移除配置时也应清理具名实例', async () => {
@@ -287,7 +290,7 @@ it.each([null, [], { dependencies: [] }, { dependencies: null }])('卸载后根�
 
 it.each(['', 1])('安装时版本字段无效不报成功 %j', async version => {
   const { manager } = await boot(files => files.set(manifest, JSON.stringify({ name: plugin, version })));
-  expect(toSource((await manager.install(plugin)).message)).toContain('安装结果不符');
+  expect(toSource((await manager.install(`${plugin}@1.0.0`)).message)).toContain('安装结果不符');
 });
 
 it('宿主无法无损接收回滚内容时停止更新', async () => {
@@ -310,30 +313,30 @@ it('卸载最后一个依赖后清单可以省略 dependencies', async () => {
 it('更新未完全生效时随后安装也要核对运行版本', async () => {
   const { manager, versions } = await boot(upgrade);
   expect((await manager.update([{ name: plugin, version: '1.0.2' }])).ok).toBe(false);
-  const result = await manager.install(plugin);
-  expect(toSource(result.message)).toContain('重启');
+  const result = await manager.install(`${plugin}@1.0.1`);
+  expect(toSource(result.message)).toContain('运行中的版本：1.0.0');
   expect(versions).toEqual(['1.0.0']);
 });
 
-it('激活时清单缺失，重复安装也不把新版本认作运行版本', async () => {
+it('激活时清单缺失，认不出运行中的版本，安装一律拒绝', async () => {
   const { manager, versions } = await boot(upgrade, { missingAtActivation: true });
   for (let i = 0; i < 2; i++) {
-    const result = await manager.install(plugin);
+    const result = await manager.install(`${plugin}@1.0.1`);
     expect(result.ok).toBe(false);
-    expect(toSource(result.message)).toContain('重启');
+    expect(toSource(result.message)).toContain('运行中的版本：未知');
   }
   expect(versions).toEqual(['1.0.0']);
 });
 
-it('共享安装目录时，另一实例首次重装仍按自身激活时的运行版本提示重启', async () => {
+it('共享安装目录时，盘上已被换成新版，各实例仍按自身激活时的运行版本拒绝安装', async () => {
   const a = await boot(upgrade);
   const b = await boot(upgrade, { shared: a.files });
+  upgrade(a.files);
   for (const { manager, versions } of [a, b]) {
     const result = await manager.install(`${plugin}@1.0.1`);
-    expect(a.files.get(manifest)).toBe(versionOf('1.0.1'));
     expect(versions).toEqual(['1.0.0']);
     expect(result.ok).toBe(false);
-    expect(toSource(result.message)).toContain('重启');
+    expect(toSource(result.message)).toContain('运行中的版本：1.0.0');
   }
 });
 
@@ -367,8 +370,8 @@ it('市场重载不把磁盘版本当成同一插件定义的运行版本', asyn
   await app.plugins.reload(pm.name);
   expect(reads).toEqual([versionOf('1.0.0')]);
   const manager = app.bind({ services }).services.use.get(packageManager)!;
-  const result = await manager.install(plugin);
+  const result = await manager.install(`${plugin}@1.0.1`);
   expect(result.ok).toBe(false);
-  expect(toSource(result.message)).toContain('重启');
+  expect(toSource(result.message)).toContain('运行中的版本：1.0.0');
   expect(versions).toEqual(['1.0.0']);
 });

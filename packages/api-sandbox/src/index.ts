@@ -2,7 +2,7 @@
 // @aalis/api-sandbox — 沙箱契约
 //
 // 按触及凭据在操作系统的隔离里起命令。隔离到哪一步（读写哪些路径、联不联网、联网时连的公网代理、连得到哪些 socket）只由触及生成
-// （凭据的 sandboxPolicy()），沙箱照它翻成本系统的规则；命令的环境同样取自凭据（processEnv('sandbox')），调用方只能另加变量。
+// （凭据的 sandboxPolicy()），沙箱照它翻成本系统的规则；命令的环境同样取自凭据（processEnv('sandbox')），调用方只能另加或不设变量。
 // 调用方不自己拼策略。起命令的工具经 prepareCommand 先交判定、再按档位与申请在沙箱里或在本机起，经 commandResult 收结果。
 // ============================================================
 
@@ -21,8 +21,11 @@ export interface SandboxCommand {
   readonly args: readonly string[];
   /** 工作目录（本机绝对路径） */
   readonly cwd: string;
-  /** 这条命令另加的环境变量，叠在凭据给的环境上（同名的以这里的为准） */
-  readonly env?: Readonly<Record<string, string>>;
+  /**
+   * 这条命令另加的环境变量，叠在凭据给的环境上：同名的以这里的为准（Windows 上变量名不分大小写，只差大小写的也算同名），值为
+   * undefined 的是这条命令里不设的变量
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   /** 这次工具调用的触及凭据：策略与环境按它此刻的状态取，含这次调用批过的目标 */
   readonly credential: ReachCredential;
   /** 中止：停掉整个进程组，语义同 api-process 的 spawn */
@@ -90,7 +93,7 @@ export async function prepareCommand(
     if (credential.exec !== 'sandbox' || hostApproved)
       return services.proc.spawn(command.cmd, command.args, {
         cwd: command.cwd,
-        env: { ...(await credential.processEnv('host')), ...command.env },
+        env: overlayEnv(await credential.processEnv('host'), command.env),
         signal: command.signal,
       });
     const handle = await services.sandbox.use.spawn({ ...command, credential });
@@ -113,6 +116,19 @@ export async function prepareCommand(
       timer.aborted && !command.signal?.aborted ? `[超过单条命令的时长上限 ${limits.seconds} 秒，已停下]` : undefined,
     );
   };
+}
+
+/**
+ * base 叠上命令另加的 extra，同名的以 extra 为准。Windows 上变量名不分大小写：base 里与 extra 只差大小写的也去掉，两个都留下
+ * 时起进程只取其中一个，不一定是 extra 的。extra 里值为 undefined 的照样留着，进程服务起进程时不设它
+ */
+function overlayEnv(
+  base: Readonly<Record<string, string>>,
+  extra: Readonly<Record<string, string | undefined>> = {},
+): Record<string, string | undefined> {
+  const fold = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
+  const names = new Set(Object.keys(extra).map(fold));
+  return { ...Object.fromEntries(Object.entries(base).filter(([name]) => !names.has(fold(name)))), ...extra };
 }
 
 /** 句柄的 wait() 在错误输出末尾另起一行接上 note 在命令结束时给的话；给的是 undefined 时原样交回 */

@@ -15,6 +15,8 @@ export default defineLocale<Source>()({
   settledCancelled: 'Approval for {tool}: cancelled',
   answerRefused: 'Approval for {tool}: the answer did not take effect: {reason}',
   notSent: 'This line was not sent: {reason}',
+  maybeSent:
+    'This line may have been sent: the connection closed before {app} replied. After reconnecting, check the chat for it before sending it again',
   notConnected: 'not connected to {app}',
   subscribeFailed: 'Could not follow session {session}: {reason}',
   localUsage: 'Usage:',

@@ -89,10 +89,18 @@ function checkSchema(schema: unknown, path = 'parameters'): void {
   }
   if (properties !== undefined) {
     if (!isRecord(properties)) throw new Error(`${path}.properties 要是对象`);
+    /** 按大写认的参数名：Windows 的环境变量名不分大小写，只差大小写的两个参数是同一个 ARG_ */
+    const folded = new Map<string, string>();
     for (const [name, child] of Object.entries(properties)) {
       if (root && !PARAM.test(name))
         throw new Error(`参数名 ${name} 要由字母、数字与 _ 组成、不以数字开头（它是环境变量 ARG_${name}）`);
       if (root && name === APPROVAL_PARAM) throw new Error(`参数名 ${APPROVAL_PARAM} 留给出沙箱申请`);
+      if (root) {
+        const same = folded.get(name.toUpperCase());
+        if (same !== undefined)
+          throw new Error(`参数名 ${same} 与 ${name} 只差大小写：Windows 的环境变量名不分大小写，两个 ARG_ 是同一个`);
+        folded.set(name.toUpperCase(), name);
+      }
       checkSchema(child, `${path}.${name}`);
     }
   }
@@ -259,10 +267,12 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
             { sandbox: caps.sandbox, proc: caps.process.use },
             { credential, approve: callCtx.approveFor, escape: callCtx.escape },
           );
-          const env: Record<string, string> = { TOOL_DIR: folder };
+          // 没给的参数写成不设：基础环境（终端交来的快照、登录环境）里同名的变量冒充不了这次的参数
+          const env: Record<string, string | undefined> = { TOOL_DIR: folder };
           for (const key of Object.keys(def.declaration.parameters.properties)) {
             const value = args[key];
-            if (value !== undefined) env[`ARG_${key}`] = typeof value === 'string' ? value : JSON.stringify(value);
+            env[`ARG_${key}`] =
+              value === undefined ? undefined : typeof value === 'string' ? value : JSON.stringify(value);
           }
           return start({
             cmd: isWin ? 'cmd' : '/bin/sh',
@@ -579,8 +589,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     parameters: {
       type: 'object',
       description:
-        '参数表，JSON Schema：type 为 object、properties 里每个参数一项（参数名只用字母、数字与 _）。不给时没有参数。' +
-        '调用时每个给了的参数经环境变量 ARG_<参数名> 交给命令（字符串原样，其余为 JSON），不拼进命令行',
+        '参数表，JSON Schema：type 为 object、properties 里每个参数一项（参数名只用字母、数字与 _，只差大小写的算重名）。' +
+        '不给时没有参数。调用时每个给了的参数经环境变量 ARG_<参数名> 交给命令（字符串原样，其余为 JSON），没给的不设，' +
+        '不拼进命令行',
     },
     command: {
       type: 'string',

@@ -974,12 +974,12 @@ export function createPackageManager(
    * 本激活开始关闭就不等 rescan（{@link untilClosing}），按那时的状态说明；那时目标还没登记、名字也没被宿主占着的，
    * 扫描可能还没走到登记这一步，加载不加载得上还说不准，回 ok 并写明没等到它加载。
    */
-  async function settleInstall(target: string, meta: Record<string, unknown>, before: unknown): Promise<InstallResult> {
+  async function settleInstall(target: string, meta: Record<string, unknown>): Promise<InstallResult> {
     // rescan 只当副作用用（让加载器发现新包），**不看返回值**——判据是目标自身是否就位。
     const scanned = await untilClosing(deps.rescanPlugins());
     if (deps.loaded(target)) {
-      if (meta.version !== runningVersion(deps.definition(target), before ?? meta.version))
-        return { ok: false, message: t('installedNeedsRestart', { target }) };
+      // 这次新加载上的：运行中的就是这次装上的版本
+      runningVersion(deps.definition(target), meta.version);
       const main = deps.pluginStatus().find(p => p.instanceId === target);
       const settled = (message: TextRef): InstallResult => ({ ok: true, message, plugin: target });
       switch (main?.state) {
@@ -1042,11 +1042,19 @@ export function createPackageManager(
     const target = stripVersion(npmPkg);
     if (deps.pluginStatus().some(p => p.name === target && p.state === 'deactivating'))
       return { ok: false, message: t('uninstallClosing', { target }) };
-    const before = deps.loaded(target) ? await readRunningVersion(target) : undefined;
+    const requested = npmPkg.slice(target.length + 1);
+    // 热扫描不重载已加载的插件：装上别的版本只换了盘上的，要重启才用上，又没有更新那样的预检与回滚凭据。运行中的只放行写明它那一版
+    // 的重装，别的（含不写版本、写范围或标签的）动盘之前拒绝，换版本走更新。认不出运行中是哪一版的（null）同样拒绝；没有登记的定义、
+    // 盘上也没有包清单的（undefined）没有可比的
+    const running = deps.loaded(target) ? await readRunningVersion(target) : undefined;
+    if (running !== undefined && requested !== running)
+      return {
+        ok: false,
+        message: t('installRunning', { target, version: typeof running === 'string' ? running : t('unknown') }),
+      };
     const stopped = await npmOnTree(['install', npmPkg, ...INSTALL_FLAGS], root, snapshot, STRICT_PEERS_ENV);
     if (stopped) return { ok: false, message: stopped };
     const meta = await readInstalled(root, target);
-    const requested = npmPkg.slice(target.length + 1);
     if (
       meta?.name !== target ||
       typeof meta.version !== 'string' ||
@@ -1056,7 +1064,7 @@ export function createPackageManager(
       !(await rootHas(root, target))
     )
       return mismatch(snapshot, root, t('installMismatch', { spec: npmPkg }));
-    return settleInstall(target, meta, before);
+    return settleInstall(target, meta);
   }
 
   /**

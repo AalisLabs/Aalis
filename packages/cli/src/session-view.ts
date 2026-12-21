@@ -4,7 +4,8 @@
 // 计划、用量、排着的输入与能回滚的回合不进聊天区。审批的推出与结算按连接推来，与订着哪个会话无关。
 // 一次收到的几帧可能在同一拍里依次交来，中间不让出：订阅的回应要在到达的那一拍写上快照的位置，紧接着补发的推送才接得上，所以它不经
 // Promise 的下一拍处理。
-// 连接断开时等着的请求以 ConnectionLost 失败；接上新的连接时重新握手，订着会话的重新订阅
+// 连接断开时等着的请求以 ConnectionLost 失败，已写给连接的以它的子类 ResultUnknown（会话服务可能已经办了）；接上新的连接时重新握手，
+// 订着会话的重新订阅，断线时等着的请求不重发
 // ════════════════════════════════════════════════════════════
 
 import {
@@ -46,6 +47,9 @@ export class RequestFailed extends Error {
 export class ConnectionLost extends Error {
   override message = 'The connection is closed';
 }
+
+/** 请求已写给连接、回应到达之前连接断开：会话服务可能已经收下并办了，结果不知道 */
+export class ResultUnknown extends ConnectionLost {}
 
 /** 发帧的一端 */
 interface FrameSender {
@@ -90,7 +94,8 @@ export interface SessionViewSink {
 export class SessionView {
   private link?: FrameSender;
   private nextId = 0;
-  private readonly pending = new Map<number, Waiting>();
+  /** 等着回应的请求；written：帧已写给连接 */
+  private readonly pending = new Map<number, { waiting: Waiting; written: boolean }>();
   /** 当前的会话：第一句话发出之前没有 */
   private sessionId?: string;
   /** 最近一次快照的位置；没订上或正在订时为空，这期间的推送都丢掉 */
@@ -164,14 +169,18 @@ export class SessionView {
     if (generation === this.generation && this.sessionId !== undefined) void this.subscribe(true);
   }
 
-  /** 连接断开：等着的请求以 ConnectionLost 失败，订阅作废；当前会话留着，接上新连接时重新订阅 */
+  /**
+   * 连接断开：等着的请求失败，已写给连接的以 ResultUnknown（会话服务可能已经办了），还没写出的以 ConnectionLost；订阅作废。
+   * 当前会话留着，接上新连接时重新订阅
+   */
   drop(): void {
     this.link = undefined;
     this.initializing = undefined;
     this.position = undefined;
     this.listing = undefined;
     this.tasks.clear();
-    for (const waiting of this.pending.values()) waiting.reject(new ConnectionLost());
+    for (const { waiting, written } of this.pending.values())
+      waiting.reject(written ? new ResultUnknown() : new ConnectionLost());
     this.pending.clear();
     // 当前这一代要收到断线失败，只有被另一次切换取代的订阅才可忽略。
     this.generation++;
@@ -237,7 +246,7 @@ export class SessionView {
     }
     // id 为空的错误帧：会话服务认不出这边发的一帧，没有等着它的请求
     if (frame.id === null) return true;
-    const waiting = this.pending.get(frame.id);
+    const waiting = this.pending.get(frame.id)?.waiting;
     if (!waiting) return true;
     this.pending.delete(frame.id);
     if ('error' in frame) waiting.reject(new RequestFailed(frame.error.message, frame.error.data?.code));
@@ -287,8 +296,12 @@ export class SessionView {
     }
     const id = ++this.nextId;
     // 等握手的请求也先登记，断线时由 drop 在切换订阅代次之前一起拒绝。
-    this.pending.set(id, waiting);
-    const write = () => link.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    const entry = { waiting, written: false };
+    this.pending.set(id, entry);
+    const write = () => {
+      link.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+      entry.written = true;
+    };
     if (method === 'initialize' || !this.initializing) {
       write();
       return;
