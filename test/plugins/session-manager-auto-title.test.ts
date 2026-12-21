@@ -84,16 +84,29 @@ async function waitTitle(sm: SessionManagerService, id: string): Promise<string 
 }
 
 describe('自动标题按创建来源', () => {
-  it('首条输入只有空白时取历史，历史也为空就不请求模型', async () => {
-    const { app, sm, say, stored, llmCalls } = await setup();
+  it('首条输入只有空白时取历史，她的结构化回复取可见正文；历史也为空就不请求模型', async () => {
+    const prompts: string[] = [];
+    const { app, sm, say, stored, llmCalls } = await setup(async req => {
+      prompts.push(req.messages.at(-1)?.content ?? '');
+      return { content: '装修预算' };
+    });
     const first = await sm.createSession({}, { createdFrom: 'webui' });
     await say(first.id, ' ');
     expect(llmCalls.chats).toBe(0);
-    stored.getHistory = async () => [{ role: 'user', content: '<历史>', timestamp: 1 }];
+    stored.getHistory = async () => [
+      { role: 'user', content: '<历史>', timestamp: 1 },
+      {
+        role: 'assistant',
+        content: '{"reply":"<她说的话>"}',
+        timestamp: 2,
+        metadata: { visibleContent: '<她说的话>' },
+      },
+    ];
     const second = await sm.createSession({}, { createdFrom: 'webui' });
     await say(second.id, '');
     await app.stop();
     expect(llmCalls.chats).toBe(1);
+    expect(prompts[0]).toMatch(/user: <历史>\nassistant: <她说的话>$/);
     expect(stored.meta.get(first.id)?.title).toBeUndefined();
     expect(stored.meta.get(second.id)?.title).toBe('装修预算');
   });

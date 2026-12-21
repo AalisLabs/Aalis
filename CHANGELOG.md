@@ -600,7 +600,7 @@
 - @aalis/plugin-session-manager：删会话时消息历史没清成的，报错按界面的语言显示，原先只有中文。
 - @aalis/plugin-session-manager：删会话清成消息历史后，它的压缩摘要随之清掉，原先留在记忆库里。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 只带对话：人说的话、她的可见回复与平台通知。定时任务的指令、子代理的任务消息这类内部注入，带工具调用的那几条，指令与插件发的附件都不带，也不占每会话上限与总数。原先只去掉宿主通知与代发任务的指令，别的会话里到点的定时任务指令写成 `[User]` 说的话带进来。
-- @aalis/plugin-memory-history、@aalis/plugin-media、@aalis/plugin-user-profile、@aalis/plugin-user-relation：人设要求结构化输出时，跨会话历史、识图的最近前文、用户档案与关系图的提取取她的回复的可见正文，原先取整串 JSON 信封。
+- @aalis/plugin-memory-history、@aalis/plugin-media、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-session-manager：人设要求结构化输出时，跨会话历史、识图的最近前文、用户档案与关系图的提取、会话标题的生成取她的回复的可见正文，原先取整串 JSON 信封。
 - @aalis/plugin-user-profile：事实提取的模型调用失败、读写档案出错时记一条告警，原先只记 debug；停用、停机时中止的不告警。
 - @aalis/plugin-user-relation：没有可用的提取模型时记一条告警，连着没有时只记第一次，原先只在打开调试时记 debug。
 - @aalis/plugin-memory-history：`recent_messages` 没过取用判定时交回 `{ error }`，工作流节点、执行日志与工具卡按失败算；原先交回原因的文字，按成功算。

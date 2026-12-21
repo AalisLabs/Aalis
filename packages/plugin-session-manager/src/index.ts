@@ -10,7 +10,7 @@ import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
 import { type LLMUsageEvent, llm, resolveLLMModel } from '@aalis/api-llm';
 import { sessionAttachments } from '@aalis/api-media';
-import { historyCleared, type MemoryService, type MetadataOp, memory } from '@aalis/api-memory';
+import { historyCleared, type MemoryService, type MetadataOp, memory, visibleText } from '@aalis/api-memory';
 import {
   getPlatformAdapters,
   type PlatformAdapter,
@@ -1412,7 +1412,7 @@ class SessionManager implements SessionManagerService {
       const history = await this.caps.memory.use.getHistory(sessionId, 4);
       contextStr = history
         .filter((m: Message) => m.role === 'user' || m.role === 'assistant')
-        .map((m: Message) => `${m.role}: ${(m.content || '').slice(0, 200)}`)
+        .map((m: Message) => `${m.role}: ${visibleText(m).slice(0, 200)}`)
         .join('\n');
     }
 
