@@ -196,6 +196,34 @@ describe('第一方指令的描述：第一句就是摘要', () => {
   });
 });
 
+describe('字典里提到指令不写死前缀', () => {
+  // 指令前缀由 commandPrefix 配置：拿得到指令服务的句子写 {prefix}，拿不到的写指令名。终端自己处理的 /new、/resume、
+  // /continue 不是登记的指令，不在此列
+  const names = [...new Set(found.flatMap(({ name }) => name?.split('.')[0] ?? []))];
+  const typed = new RegExp(`(?<![\\w./:}*-])/(?:${names.join('|')})(?![\\w/-])`);
+
+  it('各包 texts.ts 与 locales 的句子里没有 /<指令名>', () => {
+    const hits = readdirSync(join(ROOT, 'packages')).flatMap(pkg => {
+      const src = join(ROOT, 'packages', pkg, 'src');
+      if (!existsSync(src)) return [];
+      return readdirSync(src, { recursive: true, encoding: 'utf-8' })
+        .filter(rel => /^(?:texts|locales\/.+)\.ts$/.test(rel))
+        .flatMap(rel => {
+          const source = ts.createSourceFile(rel, readFileSync(join(src, rel), 'utf-8'), ts.ScriptTarget.Latest, true);
+          const sentences: string[] = [];
+          const visit = (node: ts.Node): void => {
+            const text = literalText(node);
+            if (text !== undefined && typed.test(text)) sentences.push(`${pkg}/src/${rel}「${text}」`);
+            ts.forEachChild(node, visit);
+          };
+          visit(source);
+          return sentences;
+        });
+    });
+    expect(hits).toEqual([]);
+  });
+});
+
 describe('守卫对本包字典的描述按各语言核', () => {
   it('英文的第一句超过 48 列的被拦下，原文与另一条不受影响', async () => {
     const fixture = await registrations([FIXTURE]);

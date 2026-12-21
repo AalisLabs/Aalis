@@ -16,10 +16,10 @@ export default defineLocale<Source>()({
   scopeNetworkRule:
     'Going online is within scope when the tier allows it: the workspace and whole-machine tiers are online, the read-only and isolated tiers are not, and the “Network access” setting can change that; going online when not allowed is outside scope. Commands, inserting an image from a URL into a document and downloading from a URL are all judged by it',
   scopeWhere:
-    'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; /mode changes this session',
+    'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; the mode command changes this session',
   tierLabel: 'Access tier',
   tierDescription:
-    "How far this session reaches on this machine: what it can read, where it can write without asking, and where commands run. The session's folders are its home folder and extra folders. When unset it goes by audience: sessions whose audience includes others (groups, other people’s private chats) are isolated, the rest workspace; /mode explains the five tiers",
+    "How far this session reaches on this machine: what it can read, where it can write without asking, and where commands run. The session's folders are its home folder and extra folders. When unset it goes by audience: sessions whose audience includes others (groups, other people’s private chats) are isolated, the rest workspace; the mode command explains the five tiers",
   tierUnset: 'By audience',
   tierOff: 'Off',
   tierOffSummary: 'No reading or writing local files, no commands',
@@ -137,7 +137,7 @@ export default defineLocale<Source>()({
   dirAddDescription:
     'Add a shared extra directory. It is recorded on the workspace or chat window this session is in and every session there shares it',
   dirRmDescription:
-    'Remove a shared extra directory. It goes from the workspace or chat window this session is in, for every session there; write the path as /dir status lists it',
+    'Remove a shared extra directory. It goes from the workspace or chat window this session is in, for every session there; write the path as the dir status command lists it',
   dirArgument:
     'Directory: an absolute path, or a path starting with ~. Everything after the command name is the path (leading and trailing whitespace removed), taken as is: not split into words, quotes not interpreted',
   dirsListed: 'Home directory: {home}\nExtra directories:\n{extra, lines}',
@@ -147,10 +147,10 @@ export default defineLocale<Source>()({
   dirNotListed: 'Not an extra directory: {path}',
   dirNoRoot: 'This session has no root session (its parent chain is broken), so the extra directory cannot be recorded',
   modeDescription: "Show this session's tier and the five tiers. With a tier, switch this session to it",
-  modeArgument: 'The tier name, as listed by /mode',
+  modeArgument: 'The tier name, as listed by the mode command',
   modeCurrent: "This session's access tier: {tier}",
   modeTier: '{name} ({label}): {summary}',
-  modeHint: "Change this session's tier: /mode <tier name>",
+  modeHint: "Change this session's tier: {prefix}mode <tier name>",
   modeNoSandbox:
     'No sandbox is available on this machine ({reason}): in {tiers, list}, every command needs approval and, once approved, runs directly on this machine',
   initDescription:

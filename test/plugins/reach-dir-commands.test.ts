@@ -407,11 +407,11 @@ describe('/dir rm', () => {
     expect(extraOf(webui)).toBeUndefined();
   });
 
-  it('没给目录：照旧报缺参数，什么都不变', async () => {
+  it('没给目录：报缺参数并附上用法，什么都不变', async () => {
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await run(OWNER_TURN, webui, 'dir add   ')).toBe('缺少必填参数：path');
-    expect(await run(OWNER_TURN, webui, 'dir rm')).toBe('缺少必填参数：path');
+    expect(await run(OWNER_TURN, webui, 'dir add   ')).toMatch(/^缺少必填参数：path\n[\s\S]*用法：\/dir add <path>/);
+    expect(await run(OWNER_TURN, webui, 'dir rm')).toMatch(/^缺少必填参数：path\n[\s\S]*用法：\/dir rm <path>/);
     expect(extraOf(webui)).toBeUndefined();
   });
 

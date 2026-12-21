@@ -719,7 +719,7 @@ async function run(caps: Caps): Promise<void> {
           t('modeCurrent', { tier: TIER_TEXTS[now].label }),
           ...ACCESS_TIERS.map(tier => t('modeTier', { name: tier, ...TIER_TEXTS[tier] })),
           ...(missing ? [t('modeNoSandbox', { reason: missing, tiers: sandboxTiers })] : []),
-          t('modeHint'),
+          t('modeHint', { prefix: cmds.prefix }),
         ]);
       }
       const item = `${lifecycle.use.id}/tier`;

@@ -2553,7 +2553,7 @@ function run(caps: Caps): void {
 
   // 分页渲染 helper：限制每页 PAGE_SIZE 条 + 关键词过滤 + 翻页提示（/model 与 /persona 共用）。
   const PAGE_SIZE = 20;
-  function renderPaged(all: string[], query: unknown, requested: unknown, label: TextRef, command: string): TextRef {
+  function renderPaged(all: string[], query: unknown, requested: unknown, label: TextRef, name: string): TextRef {
     const keyword = String(query ?? '');
     const kw = keyword.trim().toLowerCase();
     const list = kw ? all.filter(x => x.toLowerCase().includes(kw)) : all;
@@ -2564,6 +2564,7 @@ function run(caps: Caps): void {
     const counts = { label, count: list.length, page: p, pages };
     const lines = [kw ? t('pagedHeaderMatching', { ...counts, keyword }) : t('pagedHeader', counts), ...body];
     if (pages > 1) {
+      const command = `${caps.commands.use.prefix}${name}`;
       const next = p < pages ? p + 1 : 1;
       lines.push(kw ? t('pagedHintMatching', { command, keyword, next }) : t('pagedHint', { command, next }));
     }
@@ -2573,10 +2574,11 @@ function run(caps: Caps): void {
   caps.commands.use
     .command('model [keyword:string]', t('modelDescription'), { policy: { level: 0, confirm: false } })
     .option('page', '-p <n:number>', { description: t('pageOptionDescription') })
+    .example('/model grok')
     .action(async (argv, keyword) => {
       const ids = new Set<string>();
       for (const entry of listLLMModels(caps.llm, { caps: ['chat'] })) ids.add(entry.id);
-      return renderPaged([...ids], keyword, argv.options.page, t('modelsLabel'), '/model');
+      return renderPaged([...ids], keyword, argv.options.page, t('modelsLabel'), 'model');
     });
 
   caps.commands.use
@@ -2585,7 +2587,7 @@ function run(caps: Caps): void {
     .action(async (argv, keyword) => {
       const persona = caps.persona.present ? caps.persona.use : undefined;
       const names = persona?.listModels ? await persona.listModels() : [];
-      return renderPaged(names, keyword, argv.options.page, t('personasLabel'), '/persona');
+      return renderPaged(names, keyword, argv.options.page, t('personasLabel'), 'persona');
     });
 
   /**

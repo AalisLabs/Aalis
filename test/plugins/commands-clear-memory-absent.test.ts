@@ -20,8 +20,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 记忆后端替身：只有两个清理方法；withMemory=false 时不提供记忆服务 */
-async function world(withMemory = true) {
+/** 记忆后端替身：只有两个清理方法；withMemory=false 时不提供记忆服务。prefix 是指令前缀 */
+async function world(withMemory = true, prefix = '/') {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -45,7 +45,7 @@ async function world(withMemory = true) {
       },
     }),
   );
-  await app.plugins.register(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, { commandPrefix: prefix });
 
   async function run(name: 'clear' | 'clear.all', type?: string[]): Promise<string> {
     const cmd = host.commands.use.getAll().find(c => c.name === name);
@@ -101,5 +101,13 @@ describe('/clear：记忆服务缺席', () => {
 
     await run('clear', ['vector']);
     expect(middlewareRuns).toEqual(['session']);
+  });
+
+  it.each([
+    ['!', '!doctor'],
+    ['', 'doctor'],
+  ])('前缀是「%s」：看原因的指令按它写', async (prefix, typed) => {
+    const { run } = await world(false, prefix);
+    expect(await run('clear')).toContain(`启用后仍无法启动就用 ${typed} 看原因。`);
   });
 });

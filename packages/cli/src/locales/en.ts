@@ -107,7 +107,7 @@ export default defineLocale<Source>()({
   helpTips: 'Tips',
   tipRestore: '• The original terminal content is restored on exit (alternate screen).',
   tipCommands:
-    '• Input starting with / is a command: /new, /resume and /continue are handled by the terminal, the others by {app} (type /help to list them); anything else goes to the agent.',
+    '• /new, /resume and /continue are handled by the terminal. Commands of {app} start with the command prefix (/ by default) and are handled by {app}; its help command lists them. Anything else goes to the agent.',
   tipKeys: 'PgUp/PgDn page through chat or help. Help also supports ↑/↓ and Home/End. Select and copy in the terminal.',
   viewLine: '{view}: {total, plural, one {# line} other {# lines}}, scroll {scroll}  press Ctrl+T to return to chat',
   footerBack: 'Back',

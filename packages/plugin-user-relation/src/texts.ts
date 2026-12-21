@@ -71,7 +71,7 @@ const SOURCE = {
   floorDescription: '衰减后的权重不低于原权重的这个比例。默认 0.3。',
   injectionLabel: '向 agent 注入关系上下文',
   injectionDescription:
-    '把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 /relation 指令不归它管，各由「向 Agent 暴露 dig 工具」「注册 /relation 指令」开关。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」',
+    '把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与指令 relation 不归它管，各由「向 Agent 暴露 dig 工具」「注册指令 relation」开关。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」',
   injectionDepthLabel: '注入：BFS 最大深度',
   injectionDepthDescription: '0=仅起点；1=直接邻居；2=同事件其他参与者 / 朋友的朋友。token 敏感，默认 2',
   injectionBreadthLabel: '注入：单节点展开邻居上限',
@@ -90,8 +90,8 @@ const SOURCE = {
   groupOnlyDescription: '私聊一般无需关系图上下文',
   toolsLabel: '向 Agent 暴露 dig 工具',
   toolsDescription: '允许模型调用关系图工具：检索、分析、社群，以及改名、修边、删除、合并等写工具',
-  commandsLabel: '注册 /relation 指令',
-  commandsDescription: '注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令只给 owner',
+  commandsLabel: '注册指令 relation',
+  commandsDescription: '注册指令 relation，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令只给 owner',
   strictLabel: '严格自证模式',
   strictDescription: '开启时，人际关系只记在说过那句原话的人名下：至少要有一条证据是关系发起方本人说的。',
   digDepthLabel: 'dig 工具：默认深度',
@@ -224,8 +224,7 @@ const SOURCE = {
   cleanupEventDescription: '删除事件及其所有相关边',
   cleanupEntityDescription: '删除实体及其所有相关边',
   cleanupOrphansDescription: '一键清理所有孤立点',
-  cleanupAllDescription: '【危险】清空整个关系图。要加 --yes 才执行',
-  yesOption: '确认执行',
+  cleanupAllDescription: '【危险】清空整个关系图',
   consolidateDescription: '整理关系图。扫描别名候选、规范化 PersonEventEdge',
   autoLinkOption: '经整理模型核验后合并别名候选、建层级边；没有整理模型时只统计候选',
   noLlmOption: '跳过「整理使用的模型」做的增强（A 核验 + B 摘要重写）',
@@ -253,9 +252,8 @@ const SOURCE = {
   needId: '请提供 {kind} id',
   orphansPruned:
     '已清理 {total, number} 个孤立点（人物 {persons, number} / 事件 {events, number} / 实体 {entities, number}），悬空边 {edges, number} 条',
-  cleanupAllWarning: '注意：该操作将删除所有人物 / 事件 / 实体 / 边。如确实需要，请追加 --yes。',
   graphCleared: '已清空关系图（删除 {count, number} 条记录：人物 / 事件 / 实体 / 边 / 合并否决缓存）',
-  busy: '上一次 /relation {command} 还在跑（已累计 {seconds}s），请稍后再试…',
+  busy: '上一次 {prefix}relation {command} 还在跑（已累计 {seconds}s），请稍后再试…',
   ackConsolidate: '正在整理关系图（autoLink={autoLink}，模型={llm}），请稍候…',
   consolidated: '关系图整理完成：',
   consolidatedAliases:
@@ -301,7 +299,7 @@ const SOURCE = {
   maintainOrphansOnly:
     '[2/2] 压缩：仅清孤儿（未配置淘汰阈值）—人物 {persons1, number}→{persons2, number}，事件 {events1, number}→{events2, number}，实体 {entities1, number}→{entities2, number}，边 {edges1, number}→{edges2, number}',
   notConsolidatedYet:
-    '注意：本次运行以来尚未执行过整理。\n触发方式：/relation consolidate（手动）、/relation maintain（先整理后压缩），或容量淘汰前自动触发。',
+    '注意：本次运行以来尚未执行过整理。\n触发方式：{prefix}relation consolidate（手动）、{prefix}relation maintain（先整理后压缩），或容量淘汰前自动触发。',
   lastConsolidation: '最近一次整理：{at, date, short} {at, time, medium}（触发方式：{trigger}）\n{summary}',
   triggerManual: '手动',
   triggerEviction: '淘汰前自动',

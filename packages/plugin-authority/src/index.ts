@@ -207,7 +207,9 @@ async function run(caps: Caps): Promise<void> {
     //（这条指令撤回登记）时同样作废、按没确认拒，与卡随它撤回一样
     if (g.type === 'command') {
       if (access) return { ok: false, reason: access.below };
-      if (!g.confirmIntent) return { ok: false, reason: t('intentUnreachable', { capability }) };
+      // 问之前就取：等的期间指令服务可能停下
+      const command = typedCommand(caps, g.name);
+      if (!g.confirmIntent) return { ok: false, reason: t('intentUnreachable', { command }) };
       let refusal: TextRef | undefined;
       const stale = staleWatch(() => {
         const { access: verdict } = judge();
@@ -217,7 +219,7 @@ async function run(caps: Caps): Promise<void> {
       try {
         return (await g.confirmIntent(stale.signal))
           ? { ok: true }
-          : { ok: false, reason: refusal ?? t('intentDeclined', { capability }) };
+          : { ok: false, reason: refusal ?? t('intentDeclined', { command }) };
       } finally {
         stale.off();
       }
@@ -441,6 +443,10 @@ function identityOf(key: string): UserIdentity {
   return identity;
 }
 
+/** 指令敲得出的写法：当前的前缀加指令名，各级用空格隔开 */
+const typedCommand = ({ commands }: Pick<Caps, 'commands'>, name: string) =>
+  `${commands.present ? commands.use.prefix : '/'}${name.split('.').join(' ')}`;
+
 /**
  * 指令与工具此刻的登记，每条登记（指令的每一层，alias 相同的几层只有靠上的那层）一项：name 是只指它的带 hash 的写法，byName
  * 是同时管着它的不带 hash 的写法。
@@ -449,8 +455,7 @@ function identityOf(key: string): UserIdentity {
  * 不同（原名还取压在下面的层，见 api-commands 的「同名」）；被压住的层只管 alias，两份相同。typed 是两条路的敲法
  */
 function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
-  const prefix = commands.present ? commands.use.prefix : '/';
-  const typed = (name: string) => `${prefix}${name.split('.').join(' ')}`;
+  const typed = (name: string) => typedCommand({ commands }, name);
   return [
     ...(commands.present ? commands.use.getAll() : [])
       .filter(n => n.handler !== undefined)

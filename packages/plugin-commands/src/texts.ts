@@ -57,7 +57,7 @@ const SOURCE = {
   typeContext: '消息历史与会话上下文（含摘要与待办）',
   unknownClearType: '未知清理类型：{type}。可用类型：{types}。说明见 {prefix}help clear',
   noMemoryBackend:
-    '没有在运行的记忆后端，本次未清理任何内容：在 WebUI 插件区启用一个（如 SQLite 记忆），或把它从配置文件的 disabledPlugins 里删掉；启用后仍无法启动就用 /doctor 看原因。',
+    '没有在运行的记忆后端，本次未清理任何内容：在 WebUI 插件区启用一个（如 SQLite 记忆），或把它从配置文件的 disabledPlugins 里删掉；启用后仍无法启动就用 {prefix}doctor 看原因。',
   unhandledType: '{type}：没有已启用的插件处理这一类型，未清理',
   nothingCleared: '无可清除的记忆模块。',
   historyClearedAll: '所有消息历史和归档已清空',

@@ -251,12 +251,14 @@ describe('指令回复按会话的语言', () => {
     await vi.waitFor(() => expect(notices(c.timeline(session.id, base))).toEqual(['Hello, zz']));
   });
 
-  it('解析报错按会话的语言', async () => {
+  it('解析报错与附上的用法按会话的语言', async () => {
     const s = await setup();
     expect((await s.ask(await s.session(['en']), '/zz-count abc')).content).toBe(
-      'Argument n needs a number, got “abc”',
+      'Argument n needs a number, got “abc”\n\n/zz-count — 计数\n\nUsage: /zz-count <n>',
     );
-    expect((await s.ask(await s.session(['zh-CN']), '/zz-count abc')).content).toBe('参数 n 需要数字，收到「abc」');
+    expect((await s.ask(await s.session(['zh-CN']), '/zz-count abc')).content).toBe(
+      '参数 n 需要数字，收到「abc」\n\n/zz-count — 计数\n\n用法：/zz-count <n>',
+    );
   });
 
   it('/help 按会话的语言渲染好再交出（不带文字对象）：概览的摘要取英文说明的第一句，过长的按 48 列截断', async () => {
@@ -287,13 +289,13 @@ describe('指令回复按会话的语言', () => {
     expect(names).toEqual([...names].sort());
   });
 
-  it('网关自己的兜底回复（没有 agent）按会话的语言，指向 /doctor 查原因', async () => {
+  it('网关自己的兜底回复（没有 agent）按会话的语言，指向指令 doctor 查原因', async () => {
     const s = await setup();
     expect((await s.ask(await s.session(['en']), '在吗')).content).toBe(
-      '[System] The agent service is unavailable; check the plugin configuration, or use /doctor to see why.',
+      '[System] The agent service is unavailable; check the plugin configuration, or use the doctor command to see why.',
     );
     expect((await s.ask(await s.session(['zh-CN']), '在吗')).content).toBe(
-      '[系统] Agent 服务不可用，请检查插件配置，或用 /doctor 查看原因。',
+      '[系统] Agent 服务不可用，请检查插件配置，或用指令 doctor 查看原因。',
     );
   });
 });

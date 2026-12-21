@@ -1,4 +1,5 @@
 import { agent } from '@aalis/api-agent';
+import { answerWordOf } from '@aalis/api-approval';
 import { authority, peopleOf } from '@aalis/api-authority';
 import { type CommandArgv, commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
@@ -187,7 +188,8 @@ function registerCommands({
   // ===== 意图确认：人亲手输入的指令，在同一会话里当面问发出者本人 =====
   //
   // 声明了 confirm 的指令执行前问（守卫的 confirmIntent），处理函数执行到一半也能问（argv.session.confirm），同一个入口。
-  // 只认这个人在这个会话里的下一条消息（带 source 的注入不认）：y 为确认，其余取消，这条回复吞掉、不往下走；
+  // 只认这个人在这个会话里的下一条消息（带 source 的注入不认）：y、yes 或审批卡的批准词（answerWordOf）为确认，其余取消，
+  // 这条回复吞掉、不往下走；
   // 时限内不回也取消。问的是「确定要这么做吗」，不是 owner 审批：非 owner 的发出者本人确认即可。
   const INTENT_TIMEOUT_MS = 30_000;
   const YES = /^\s*(?:y|yes)\s*$/i;
@@ -255,7 +257,7 @@ function registerCommands({
     const text = withoutEdgeMentions(content);
     const pending = injected ? undefined : intents.get(intentKey(message));
     if (pending) {
-      pending.settle(YES.test(text));
+      pending.settle(YES.test(text) || answerWordOf(text) !== undefined);
       return;
     }
     // 带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与命令解析
@@ -406,7 +408,7 @@ function registerCommands({
     // 预检：消息历史清不了就整条不执行。各插件的 memory:clear 中间件先于消息清理运行，放行就会清掉摘要、待办、
     // 附件等，留下「消息还在、其余已清」的半截状态。预检只决定执行与否，清理时另取当时的记忆后端
     const clearsMessages = !types || types.includes('context');
-    if (clearsMessages && !memory.present) return t('noMemoryBackend');
+    if (clearsMessages && !memory.present) return t('noMemoryBackend', { prefix: registry.prefix });
     const clearData: HookContextMap['memory:clear'] = {
       scope,
       types,

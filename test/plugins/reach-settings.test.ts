@@ -90,15 +90,16 @@ async function start() {
     );
   /**
    * 以 who 为这一轮的人在 sessionId 里执行一行指令，回复取渲染后的文字。物理发言者缺省就是 who；注入的指令没有物理发言者，
-   * 给 null
+   * 给 null。prefix 是指令前缀
    */
   const run = async (
     who: { platform: string; userId: string },
     sessionId: string,
     line: string,
     speaker: { platform: string; userId: string } | null = who,
+    prefix = '/',
   ) => {
-    const parsed = (bound.commands.use as CommandRegistry).parseCommand(`/${line}`);
+    const parsed = (bound.commands.use as CommandRegistry).parseCommand(`${prefix}${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
       toSource(
@@ -329,6 +330,16 @@ describe('/mode', () => {
     const listed = await run(OWNER_TURN, session, 'mode');
     expect(listed).toContain('这个会话的档位：工作区');
     for (const tier of ACCESS_TIERS) expect(listed, tier).toContain(`${tier}（`);
+    expect(listed.split('\n').at(-1)).toBe('改这个会话的档位：/mode <档位的名字>');
+  });
+
+  it('指令前缀在运行中改了：改档位的写法跟着新的前缀', async () => {
+    const { app, run, session } = await start();
+    await app.plugins.reload(commandsPlugin.name, { config: { commandPrefix: '' } });
+    await pluginsSettled(app);
+    expect((await run(OWNER_TURN, session, 'mode', OWNER_TURN, '')).split('\n').at(-1)).toBe(
+      '改这个会话的档位：mode <档位的名字>',
+    );
   });
 
   it('owner 在群里敲 /mode readonly：改的是这个群会话自己那一层，场所与全局不变，凭据随之', async () => {

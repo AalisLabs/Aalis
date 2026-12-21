@@ -44,7 +44,7 @@ const SOURCE = {
   clearedAll: '所有向量记忆已清空',
   clearedSession: '向量记忆已清空（{count, number} 条）',
   clearUnsupported:
-    '当前向量存储不支持会话级清空，向量记忆未清除（可改用 /clear all -t vector 或换支持按条件删除的后端）',
+    '当前向量存储不支持会话级清空，向量记忆未清除（可改用指令 clear all -t vector，或换支持按条件删除的后端）',
   clearFailed: '向量清空失败：{error}',
 } as const;
 export type Source = typeof SOURCE;

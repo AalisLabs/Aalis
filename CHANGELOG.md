@@ -593,6 +593,12 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-user-relation（破坏性）：指令 `relation cleanup all` 去掉选项 `--yes`，删图的五条 `relation cleanup person`、`event`、`entity`、`orphans`、`all` 都要发出者当面确认（`confirm: true`），与清空记忆的指令一致；门槛照旧只有 owner。原先前四条敲了就删，清空整张图要另敲一遍 `--yes`，这个选项现在按未知选项报错。
+- @aalis/plugin-commands：指令的示例跟着当前的指令前缀：登记时照旧写 `/指令 …`，帮助把行首的 `/` 换成当前的前缀。原先前缀改成 `!` 之后，用法一行写 `!weather`、示例仍写 `/weather`，照着敲不认。
+- @aalis/plugin-commands：意图确认（含处理函数经 `session.confirm` 问的）除 `y`、`yes` 外，也认审批卡的批准词：「同意」、`approve`、「这一轮都同意」、`approve turn`，识别与审批卡同一个（api-approval 的 `answerWordOf`）。原先回「同意」算取消。
+- @aalis/plugin-commands：参数写错都附上这条指令的用法：缺选项的取值、缺必填的选项、缺位置参数、取值不合法与未知选项一样，用不了这条指令的人照旧只看到哪里错了。原先只有未知选项附。
+- @aalis/plugin-authority：指令没得到发出者确认或无从确认时，回的话写这条指令的敲法（如「操作已取消：/clear all 没有得到发出者确认」），前缀按当前的写；原先写的是能力名 `command:clear.all`。
+- @aalis/plugin-agent、@aalis/plugin-commands、@aalis/plugin-reach、@aalis/plugin-user-relation、@aalis/plugin-gateway、@aalis/plugin-memory-vector、@aalis/plugin-skills、@aalis/plugin-maimai、@aalis/cli：回复与说明里提到指令时不写死 `/`：回指令的那几句写当前的指令前缀，别处写「指令 doctor」这样不带前缀的说法。原先改了前缀之后照着提示敲不认。
 - @aalis/plugin-persona（破坏性）：去掉配置 `timeZone`：注入的当前时间按服务进程的时区写，与历史里每句话前的时间标注同一个时区，原先两处可以差着几个小时。要换时区给进程设环境变量 `TZ`，历史标注、没有另设时区的定时任务与按天的用量一起变。配置里还留着的 `timeZone` 不起作用，启动时记告警。
 - @aalis/plugin-tool-session（破坏性）：工具 `session_get_history` 的参数 `session_id` 改名 `sessionId`。
 - @aalis/plugin-tool-session：`session_get_history` 交回的 `timestamp` 写成服务进程时区的本地时间（同年 `12/22 12:30`，跨年带年份），与历史里每句话前的时间标注同一种写法，原先是毫秒；按时间区间读时结果的 `range` 改成 `{ from, to }`，同一种写法。`since`、`until` 没写年份的回错误，原先读成 2001 年。她的回复是结构化输出的信封时，`content` 交可见正文，每条的字数上限也按它算，`onebot_get_session_history` 同样；原先交整串 JSON。
@@ -2071,7 +2077,7 @@
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
 - @aalis/plugin-memory-vector：只召回本会话树时，树里的每个会话（本会话、父会话、各级子任务）各检索一次，带上 `{ sessionId }` 的 `filter`，由向量存储只在那个会话的向量里找，别的会话的向量再多也挤不掉它们。跨会话时先取候选，再逐条按会话管理给出的范围筛选。
-- @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
+- @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成「指令 clear all -t vector」；原先写的是指令的登记名 `/clear.all`，照着发不认。
 - @aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`getMetadata` 读到读不出的条目（sqlite 里不是 JSON 对象的行，mongodb 里 `data` 不是对象的文档）时报错并点名 namespace 与 key。原先 sqlite 遇到坏 JSON 抛解析错误、不说是哪一条，遇到不是对象的 JSON 值原样交回；mongodb 把不是对象的 `data` 原样交回。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：非流式请求的应答是 2xx，应答体是 `null`，或 `choices` 缺失、不是数组或为空时，一律报「LLM 返回了空的 choices」（DeepSeek 写「DeepSeek 返回了空的 choices」）。原先只有空数组报这一句，其余几种报读不到属性的内部错误，如「Cannot read properties of undefined (reading '0')」。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama：读应答途中与模型服务的连接断开（底层报 `terminated`）时，报「<服务商> 与模型服务的连接中途断开，详情见日志」（服务商写 LLM、DeepSeek 或 Ollama），原始错误连同原因记 warn。原先原样报「terminated」，聊天里显示成「[错误] terminated」。
@@ -3263,9 +3269,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-llm-ollama：配置 `contextLength`（上下文窗口，num_ctx）的缺省由 8192 改为 32768，`maxTokens`（单次回复最大生成 token 数，num_predict）由 4096 改为 8192。原先的缺省装不下自带的后台抽取：关系图一次读约一万多、写两千多 token，回复又与系统提示、工具、历史共用窗口。窗口越大，模型载入时占的内存越多：内存小的机器载入大模型放不下时 Ollama 报错，把这两项调小。配置里写了这两项的不受影响。
 
-### 「Agent 服务不可用」指向 /doctor
+### 「Agent 服务不可用」指向指令 doctor
 
-- @aalis/plugin-gateway：agent 不在时（如模型插件都没起来）网关回的那句改为「[系统] Agent 服务不可用，请检查插件配置，或用 /doctor 查看原因。」（英文同改），原先不写去哪查。
+- @aalis/plugin-gateway：agent 不在时（如模型插件都没起来）网关回的那句改为「[系统] Agent 服务不可用，请检查插件配置，或用指令 doctor 查看原因。」（英文同改），原先不写去哪查。
 
 ### 聊天窗口里的审批卡直接发，不判在场
 

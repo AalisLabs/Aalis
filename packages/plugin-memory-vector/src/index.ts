@@ -536,7 +536,7 @@ async function run(caps: Caps): Promise<void> {
       logger.use.warn(
         `向量库里有其它 embedding 模型生成的向量（${[...excludedModels].join('、')}），与当前模型 ${queryModelId} ` +
           '的向量不可比较，检索时已排除。要继续召回这些记忆，改回原模型或用当前模型重新 embed 这些向量；' +
-          '不再需要时可用 /clear all -t vector 清空向量库，由新消息重建。',
+          '不再需要时可用指令 clear all -t vector 清空向量库，由新消息重建。',
       );
     }
     ranked.sort((a, b) => b.finalScore - a.finalScore);

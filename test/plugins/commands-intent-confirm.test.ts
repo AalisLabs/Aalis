@@ -30,6 +30,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 
 const MEMBER = { platform: 'onebot', userId: '30001' };
 const OTHER = { platform: 'onebot', userId: '30002' };
+const OWNER = { platform: 'webui', userId: 'console' };
 const DM = `onebot:10000:private:${MEMBER.userId}`;
 const GROUP = 'onebot:10000:group:20001';
 const TIMEOUT_MS = 30_000;
@@ -42,13 +43,13 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function setup({ appConfig = {} }: { appConfig?: object } = {}) {
+async function setup({ appConfig = {}, prefix = '/' }: { appConfig?: object; prefix?: string } = {}) {
   const { app } = hostedApp(appConfig);
   apps.push(app);
   await registerHubs(app);
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(gatewayPlugin);
-  await app.plugins.register(commandsPlugin);
+  await app.plugins.register(commandsPlugin, { commandPrefix: prefix });
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
   await app.plugins.register(authorityPlugin);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin]) {
@@ -123,6 +124,57 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), 'ran']));
     expect(s.runs()).toBe(1);
     expect(s.passed, '确认回复不得进入后续相位').toEqual([]);
+  });
+
+  it.each([
+    'yes',
+    '同意',
+    '同意。',
+    'Approve',
+    '这一轮都同意',
+    'approve turn',
+  ])('本人回「%s」：同 y，执行（与审批卡同一套应答词）', async word => {
+    const s = await setup();
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await s.say({ content: word });
+    await vi.waitFor(() => expect(s.to(DM)).toEqual([expect.any(String), 'ran']));
+    expect(s.runs()).toBe(1);
+    expect(s.passed).toEqual([]);
+  });
+
+  it.each(['同意吗', '不同意', 'y 吧'])('本人回「%s」：带了别的字，按取消算', async word => {
+    const s = await setup();
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await s.say({ content: word });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    expect(s.runs()).toBe(0);
+  });
+
+  it.each([
+    ['/', '/probe'],
+    ['!', '!probe'],
+    ['', 'probe'],
+  ])('前缀是「%s」：没确认与无从确认的拒绝语写敲得出的指令', async (prefix, typed) => {
+    const s = await setup({ prefix });
+    await s.say({ content: typed });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    await s.say({ content: '算了' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    expect(s.to(DM)[1]).toBe(`操作已取消：${typed} 没有得到发出者确认`);
+    await s.say({ content: typed, userId: undefined });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(3));
+    expect(s.to(DM)[2]).toBe(`操作已取消：${typed} 需要发出者本人确认，这条指令不是人亲手输入的，无从确认`);
+  });
+
+  it('子指令的拒绝语各级用空格隔开', async () => {
+    const s = await setup();
+    await s.say({ content: '/clear all', ...OWNER, sessionId: 'webui:s1' });
+    await vi.waitFor(() => expect(s.to('webui:s1')).toHaveLength(1));
+    await s.say({ content: '算了', ...OWNER, sessionId: 'webui:s1' });
+    await vi.waitFor(() => expect(s.to('webui:s1')).toHaveLength(2));
+    expect(s.to('webui:s1')[1]).toBe('操作已取消：/clear all 没有得到发出者确认');
   });
 
   it('本人回别的话：取消，不执行；这条回复同样被吞掉', async () => {

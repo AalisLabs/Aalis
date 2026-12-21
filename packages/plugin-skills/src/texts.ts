@@ -59,7 +59,7 @@ const SOURCE = {
   groupSummary: '查询与加载可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准），读技能的附属文件',
   enabledLabel: '启用的技能',
   enabledDescription:
-    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用；写名字的管所有同名的，写名字加短 hash 的只管那一个。技能清单、/skills、技能列表与加载都只认这里启用的',
+    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用；写名字的管所有同名的，写名字加短 hash 的只管那一个。技能清单、指令 skills、技能列表与加载都只认这里启用的',
   allSkills: '全部技能',
   optionDescription: '{description}（来源：{source}）',
   skillsCommandDescription:

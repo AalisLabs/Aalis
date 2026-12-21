@@ -177,10 +177,10 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     await store.upsertEntity({ ...node, lastReinforcedAt: Date.now() - 180 * 86400000 });
     const order: string[] = [];
     const { gate, reached } = gateWrites(order);
-    const run = (name: string, args: string[] = []) =>
+    const run = (name: string) =>
       registry.run(name, {
-        args,
-        raw: `/${[name, ...args].join(' ')}`,
+        args: [],
+        raw: `/${name}`,
         sessionId: 's',
         platform: 'p',
         userId: 'u',
@@ -198,7 +198,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       expect(order).toEqual(['写入开始', '写完', '停用落定']);
       expect((await store.getEntity(node.id))?.weight).toBeCloseTo(0.25);
       await app.plugins.enable(userRelationPlugin.name);
-      await run('relation.cleanup.all', ['--yes']);
+      await run('relation.cleanup.all');
       expect(await store.getEntity(node.id)).toBeUndefined();
     } finally {
       gate.resolve();

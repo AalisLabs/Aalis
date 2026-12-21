@@ -25,7 +25,7 @@ export default defineLocale<Source>()({
   agentStopped: 'The plugin handling messages stopped',
   llmNone: 'No model with the chat capability was found — none of the enabled model providers offers a chat model.',
   llmNotFound: 'The model the configuration points to does not exist: {wanted}. Available now: {models, list}{more}.',
-  llmMore: ' ({count, number} in total; use /model to see all)',
+  llmMore: ' ({count, number} in total; use the model command to see all)',
   llmUnresolved:
     'Model resolution failed: {count, plural, one {# entry is} other {# entries are}} available after capability filtering, but none was obtained during resolution (the service may be loading or unloading; try again later).',
   partHistory: 'History',
@@ -69,7 +69,7 @@ export default defineLocale<Source>()({
   bgNone: 'No tool call running in the foreground can move to the background',
   bgDenied: 'Only those who have spoken in this turn and the owner can move tool calls to the background',
   holdingsLabel: 'running turns',
-  modelDescription: 'List or search available chat models. Paged, -p turns the page; e.g. /model grok',
+  modelDescription: 'List or search available chat models. Paged, -p turns the page',
   personaDescription: 'List or search available personas. Paged, -p turns the page',
   pageOptionDescription: 'Page number (default 1)',
   modelsLabel: 'available models',

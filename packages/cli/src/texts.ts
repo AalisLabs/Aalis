@@ -108,7 +108,7 @@ const SOURCE = {
   helpTips: '提示',
   tipRestore: '• 退出时自动恢复原终端内容（alternate screen）。',
   tipCommands:
-    '• 以 / 开头的输入按指令处理：/new、/resume 与 /continue 由终端处理，别的由 {app} 处理（输入 /help 列出它的指令）；其余发给 agent。',
+    '• /new、/resume 与 /continue 由终端处理；{app} 的指令以指令前缀（默认 /）开头，由 {app} 处理，指令 help 列出它们；其余发给 agent。',
   tipKeys: '聊天和帮助都能用 PgUp/PgDn 翻页。帮助页还支持 ↑/↓、Home/End。选择和复制用终端原生操作。',
   viewLine: '{view}：{total, number} 行，scroll {scroll}  按 Ctrl+T 回到聊天',
   footerBack: '返回',

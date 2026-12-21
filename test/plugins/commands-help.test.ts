@@ -173,6 +173,22 @@ describe('help: 各平台通用的纯文本', () => {
   });
 });
 
+describe('help: 示例跟着当前的前缀', () => {
+  it.each([
+    ['!', '!pick'],
+    ['$&', '$&pick'],
+    ['', 'pick'],
+  ])('前缀是「%s」：示例行首的 / 换成它，与用法一行同一个写法；行里别处的 / 与不以 / 开头的示例照写', (prefix, head) => {
+    const r = new CommandRegistry(silent, fixedRef(allowAll), ref());
+    r.command('pick', '选一个', { examples: ['/pick <实例>/<模型>', 'pick 见 /tmp/x'] }).action(() => 'ok');
+    // 登记之后才改的前缀：渲染时现取
+    r.prefix = prefix;
+    expect(r.detail(['pick'], caller)).toBe(
+      [`${head} — 选一个`, '', `用法：${head}`, '', '示例：', `- ${head} <实例>/<模型>`, '- pick 见 /tmp/x'].join('\n'),
+    );
+  });
+});
+
 describe('help: 没有权限插件时按执行时的 fail-closed 列', () => {
   it('只列默认等级能用、不用确认的指令；没写声明的只有 owner、要确认，不列', () => {
     const r = new CommandRegistry(silent, ref(), ref());
@@ -239,7 +255,30 @@ describe('help: 登记', () => {
       .action(argv => String(argv.options.to));
     const run = (args: string[]) => reg.run('unit', { ...caller, args, raw: '' }).then(toSource);
     expect(await run(['-t', 'f'])).toBe('f');
-    expect(await run(['-t', 'k'])).toBe('选项 --to 只能是：c, f');
+    expect(await run(['-t', 'k'])).toMatch(/^选项 --to 只能是：c, f\n/);
+  });
+
+  it.each([
+    ['缺长选项的取值', 'calc', ['1', '--top'], '选项 --top 缺少取值'],
+    ['缺短选项的取值', 'calc', ['1', '-t'], '选项 -t 缺少取值'],
+    ['缺必填选项', 'calc', ['1'], '缺少必填选项：--unit'],
+    ['缺位置参数', 'calc', ['-u', 'c'], '缺少必填参数：n'],
+    ['缺 raw 参数', 'tell', ['x'], '缺少必填参数：words'],
+    ['长选项要数字', 'calc', ['1', '--top', 'x'], '选项 --top 需要数字，收到「x」'],
+    ['短选项的取值不在可选的里', 'calc', ['1', '-u', 'k'], '选项 --unit 只能是：c, f'],
+    ['位置参数要数字', 'calc', ['一', '-u', 'c'], '参数 n 需要数字，收到「一」'],
+  ])('参数写错：%s，报错后附上用法，不执行', async (_label, name, args, error) => {
+    const reg = r();
+    const ran = vi.fn(() => 'ok');
+    reg
+      .command('calc <n:number>', '算')
+      .option('top', '-t <top:number>')
+      .option('unit', '-u <unit:string>', { required: true, choices: ['c', 'f'] })
+      .action(ran);
+    reg.command('tell <who:string> <words:raw>', '说').action(ran);
+    const raw = `/${name} ${args.join(' ')}`;
+    expect(toSource(await reg.run(name, { ...caller, args, raw }))).toBe(`${error}\n\n${reg.detail([name], caller)}`);
+    expect(ran).not.toHaveBeenCalled();
   });
 
   it('取值可以是函数：帮助与取值校验每次现取', async () => {
@@ -250,7 +289,7 @@ describe('help: 登记', () => {
       .option('to', '-t <to:string>', { choices: () => units })
       .action(argv => String(argv.options.to));
     const run = (args: string[]) => reg.run('unit', { ...caller, args, raw: '' }).then(toSource);
-    expect(await run(['-t', 'f'])).toBe('选项 --to 只能是：c');
+    expect(await run(['-t', 'f'])).toMatch(/^选项 --to 只能是：c\n/);
     units.push('f');
     expect(reg.detail(['unit'], caller).split('\n').slice(-2)).toEqual(['  - c', '  - f']);
     expect(await run(['-t', 'f'])).toBe('f');
@@ -438,10 +477,12 @@ describe('help: 按调用者的等级过滤', () => {
     expect(await ask(MEMBER, '/admin opne')).toBe('没有指令 admin。敲 /help 看可用指令。');
   });
 
-  it('未知选项：能用的指令附上用法；用不了的只回错误', async () => {
+  it('参数写错：能用的指令附上用法；用不了的只回错误', async () => {
     const { ask } = await setup();
     expect(await ask(MEMBER, '/probe x --bogus')).toBe(`未知选项：--bogus\n\n${await ask(MEMBER, '/help probe')}`);
     expect(await ask(MEMBER, '/clear all --bogus')).toBe('未知选项：--bogus');
+    expect(await ask(MEMBER, '/probe')).toBe(`缺少必填参数：keyword\n\n${await ask(MEMBER, '/help probe')}`);
+    expect(await ask(MEMBER, '/clear all --type')).toBe('选项 --type 缺少取值');
     expect(await ask(OWNER, '/clear all --bogus')).toBe(`未知选项：--bogus\n\n${await ask(OWNER, '/help clear all')}`);
   });
 

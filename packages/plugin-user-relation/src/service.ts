@@ -3522,7 +3522,7 @@ export class RelationService {
   private _assertNodeDeletable(weight: number, evidenceCount: number, nameForErr: string): void {
     if (weight >= 0.8) {
       throw new Error(
-        `节点 "${nameForErr}" 权重 ${weight.toFixed(2)} ≥ 0.8（强节点保护）。请先通过 correctEdge 或多次 cleanup 自然淡化，或走 /relation cleanup 人工命令。`,
+        `节点 "${nameForErr}" 权重 ${weight.toFixed(2)} ≥ 0.8（强节点保护）。请先通过 correctEdge 或多次 cleanup 自然淡化，或由 owner 用指令 relation cleanup 删。`,
       );
     }
     if (evidenceCount >= 5) {
@@ -3554,7 +3554,7 @@ export class RelationService {
     if (!edge) throw new Error(`deleteEdgeWithGuard: edge ${opts.edgeId} 不存在`);
     const rt = String((edge as { relationType?: string }).relationType ?? '');
     if (isAliasMarkerEdge(edge)) {
-      throw new Error('alias 边（is-alias-of）禁止删除——会破坏别名合并。请走 /relation cleanup 人工命令。');
+      throw new Error('alias 边（is-alias-of）禁止删除——会破坏别名合并。请由 owner 用指令 relation cleanup 删。');
     }
     if (edge.weight >= 0.8) {
       throw new Error(`边权重 ${edge.weight.toFixed(2)} ≥ 0.8（强边保护）。请先用 correctEdge weaken 衰减。`);

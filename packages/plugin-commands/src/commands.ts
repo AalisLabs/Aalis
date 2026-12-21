@@ -542,14 +542,14 @@ export class CommandRegistry implements CommandService {
   }
 
   /** 用法（同帮助，按调用者所在会话的语言渲染好）；给了 error 时报错在前，同一次渲染 */
-  private usageOf(cmd: Command, caller: Caller, error?: TextRef): string {
+  private usageOf(cmd: Command, caller: Caller, error?: string | TextRef): string {
     const localize: Localize = value => this.localize(value, caller);
     if (cmd.usage !== undefined) return error ? `${localize(error)}\n\n${cmd.usage}` : cmd.usage;
     return renderDetail(cmd, this.entries(this.childNames(cmd.exposed), caller), this.prefix, localize, error);
   }
 
   /** 报错后附上用法；调用者看不见这条指令时只回报错 */
-  private withUsage(error: TextRef, cmd: Command, caller: Caller): string | TextRef {
+  private withUsage(error: string | TextRef, cmd: Command, caller: Caller): string | TextRef {
     return this.visible(cmd.exposed, caller) ? this.usageOf(cmd, caller, error) : error;
   }
 
@@ -666,7 +666,8 @@ export class CommandRegistry implements CommandService {
               i += 1;
               rawValue = rawArgs[i];
             }
-            if (rawValue === undefined) return t('missingValue', { option: `--${optName}` });
+            if (rawValue === undefined)
+              return this.withUsage(t('missingValue', { option: `--${optName}` }), cmd, caller);
             options[def.name] = parseOptionValue(def, rawValue, options[def.name]);
           }
           continue;
@@ -690,7 +691,7 @@ export class CommandRegistry implements CommandService {
                 options[def.name] = true;
                 continue;
               }
-              return t('missingValue', { option: `-${alias}` });
+              return this.withUsage(t('missingValue', { option: `-${alias}` }), cmd, caller);
             }
             options[def.name] = parseOptionValue(def, rawValue, options[def.name]);
           }
@@ -700,21 +701,23 @@ export class CommandRegistry implements CommandService {
       }
 
       for (const o of cmd.options) {
-        if (o.required && options[o.name] === undefined) return t('missingOption', { option: `--${o.name}` });
+        if (o.required && options[o.name] === undefined)
+          return this.withUsage(t('missingOption', { option: `--${o.name}` }), cmd, caller);
       }
 
       const positionals: unknown[] = [];
       let cursor = 0;
       for (const def of cmd.positionalArgs) {
         if (def.type === 'raw') {
-          if (rest === undefined && def.required) return t('missingArgument', { name: def.name });
+          if (rest === undefined && def.required)
+            return this.withUsage(t('missingArgument', { name: def.name }), cmd, caller);
           positionals.push(rest);
           continue;
         }
         const values =
           def.type === 'text' ? positionalTokens.slice(cursor) : positionalTokens.slice(cursor, cursor + 1);
         if (values.length === 0) {
-          if (def.required) return t('missingArgument', { name: def.name });
+          if (def.required) return this.withUsage(t('missingArgument', { name: def.name }), cmd, caller);
           positionals.push(undefined);
           continue;
         }
@@ -730,7 +733,7 @@ export class CommandRegistry implements CommandService {
       return { positionals, options };
     } catch (err) {
       // 取值解析错误（数字非法 / choices 越界）→ 返回给人看的报错，而非抛出冒泡到命令管道。
-      return textOf(err);
+      return this.withUsage(textOf(err), cmd, caller);
     }
   }
 

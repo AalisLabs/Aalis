@@ -62,7 +62,7 @@ export default defineLocale<Source>()({
     'Query and load reusable Agent Skills (compatible with the Anthropic SKILL.md standard), read the files attached to a skill',
   enabledLabel: 'Enabled skills',
   enabledDescription:
-    'Which skills this session can use: * means all skills, an empty list enables none; a name covers every skill with that name, a name with a short hash only that one. The skill list in the prompt, /skills, listing and loading only see the enabled ones',
+    'Which skills this session can use: * means all skills, an empty list enables none; a name covers every skill with that name, a name with a short hash only that one. The skill list in the prompt, the skills command, listing and loading only see the enabled ones',
   allSkills: 'All skills',
   optionDescription: '{description} (source: {source})',
   skillsCommandDescription:

@@ -16,11 +16,11 @@ const SOURCE = {
   scopeNetworkLabel: '联网',
   scopeNetworkRule:
     '联网在档位许可时在范围内：工作区与全机档联网，只读与隔离档不联网，「联网」设置可以改；不许可的要联网在范围外。命令、往文档里插网址图片与按网址下载都按它判',
-  scopeWhere: '会话设置里的「档位」：全局、平台档、平台类型档、场所与本会话都能设，/mode 改本会话',
+  scopeWhere: '会话设置里的「档位」：全局、平台档、平台类型档、场所与本会话都能设，指令 mode 改本会话',
   // 按会话设置
   tierLabel: '档位',
   tierDescription:
-    '这个会话在本机能读到哪、不问能写到哪、命令在哪跑。会话的目录指它的主目录与附加目录。没设时按受众：受众里有别人的会话（群、别人的私聊）是隔离档，别的是工作区档；五档的说明用 /mode 看',
+    '这个会话在本机能读到哪、不问能写到哪、命令在哪跑。会话的目录指它的主目录与附加目录。没设时按受众：受众里有别人的会话（群、别人的私聊）是隔离档，别的是工作区档；五档的说明用指令 mode 看',
   tierUnset: '按受众',
   tierOff: '关闭',
   tierOffSummary: '不读写本机的文件，不跑命令',
@@ -129,7 +129,7 @@ const SOURCE = {
   dirStatusDescription: '列出主目录与附加目录。看的是当前会话所在的工作区或聊天窗口',
   dirAddDescription: '给当前会话所在的工作区或聊天窗口加一个附加目录。那里的会话共用这一份',
   dirRmDescription:
-    '从当前会话所在的工作区或聊天窗口去掉一个附加目录。那里的会话共用这一份，都不再有它；目录照 /dir status 列出的写法写',
+    '从当前会话所在的工作区或聊天窗口去掉一个附加目录。那里的会话共用这一份，都不再有它；目录照指令 dir status 列出的写法写',
   dirArgument: '目录：绝对路径，或 ~ 开头的写法。指令名后面的整段就是目录（去掉首尾空白），不拆词、不认引号',
   dirsListed: '主目录：{home}\n附加目录：\n{extra, lines}',
   dirsListedNone: '主目录：{home}\n附加目录：无',
@@ -139,10 +139,10 @@ const SOURCE = {
   dirNoRoot: '这个会话找不到根会话（父会话链断了），附加目录记不上',
   // /mode
   modeDescription: '看当前会话的档位与五档的说明。带档位时把当前会话改成那一档',
-  modeArgument: '档位的名字，照 /mode 列出的写',
+  modeArgument: '档位的名字，照指令 mode 列出的写',
   modeCurrent: '这个会话的档位：{tier}',
   modeTier: '{name}（{label}）：{summary}',
-  modeHint: '改这个会话的档位：/mode <档位的名字>',
+  modeHint: '改这个会话的档位：{prefix}mode <档位的名字>',
   modeNoSandbox: '这台机器上没有可用的沙箱（{reason}）：{tiers, list}这几档的命令每条都要批准，批了在本机直接执行',
   // /init
   initDescription:

@@ -8,6 +8,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { persona } from '../../packages/api-persona/src/index.js';
 import { type SessionInfo, sessionLabel, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -64,13 +65,15 @@ afterEach(async () => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-/** withI18n 为假时没有 i18n 服务；llm 是模型插件（agent 必需模型），不给时装一个能对话的模拟模型 */
+/** withI18n 为假时没有 i18n 服务；llm 是模型插件（agent 必需模型），不给时装一个能对话的模拟模型；prefix 是指令前缀 */
 async function setup({
   withI18n = true,
   llm = createMockLLMPlugin(),
+  prefix = '/',
 }: {
   withI18n?: boolean;
   llm?: PluginDefinition;
+  prefix?: string;
 } = {}) {
   const app = new App({ logger: silent });
   apps.push(app);
@@ -102,7 +105,7 @@ async function setup({
     { definition: sessionManagerPlugin },
     { definition: sessionSettingsPlugin },
     { definition: gatewayPlugin },
-    { definition: commandsPlugin },
+    { definition: commandsPlugin, config: { commandPrefix: prefix } },
     { definition: agentPlugin, config: { systemPrompt: 'test' } },
     { definition: doctorPlugin },
     ...(withI18n ? [{ definition: i18nPlugin }] : []),
@@ -252,18 +255,34 @@ describe('/model 与 /persona 的分页回复按会话的语言', () => {
     ],
   };
 
+  const models = definePlugin({
+    name: 'zz-models',
+    uses: { provide },
+    apply: caps => {
+      for (let i = 1; i <= 21; i++) {
+        caps.provide.use(llm, new MockLLMService(), { entryId: `zz/m${String(i).padStart(2, '0')}` });
+      }
+    },
+  });
+
+  it.each(['!', ''])('指令前缀是「%s」：翻页提示与 /help 里的示例都按它写', async prefix => {
+    const s = await setup({ llm: models, prefix });
+    s.host.provide.use(persona, {
+      listModels: async () => Array.from({ length: 21 }, (_, i) => `zz-p${i}`),
+      getSystemPrompt: () => '',
+      getPersonaName: () => '',
+    });
+    const room = (await s.session(['zh-CN'])).id;
+    for (const name of ['model', 'persona']) {
+      const typed = `${prefix}${name}`;
+      expect((await s.ask(room, typed)).at(-1)).toBe(`—— 翻页：${typed} -p 2　搜索：${typed} <关键词>`);
+    }
+    expect(await s.ask(room, `${prefix}help model`)).toContain(`- ${prefix}model grok`);
+  });
+
   it.each(
     Object.entries(REPLIES),
   )('%s 会话：21 个模型分两页，带关键词与没有匹配；没有人设服务', async (language, expected) => {
-    const models = definePlugin({
-      name: 'zz-models',
-      uses: { provide },
-      apply: caps => {
-        for (let i = 1; i <= 21; i++) {
-          caps.provide.use(llm, new MockLLMService(), { entryId: `zz/m${String(i).padStart(2, '0')}` });
-        }
-      },
-    });
     const s = await setup({ llm: models });
     const room = (await s.session([language])).id;
     const replies = [];

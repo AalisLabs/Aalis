@@ -289,7 +289,7 @@ $$
 | `maxGlobalHotEntities` | number | `5` | 注入：全局热点实体数：与当前用户无关，取得到的会话里最近提到的实体；0 关闭 |
 | `groupOnly` | boolean | `false` | 仅在群聊中注入：私聊一般无需关系图上下文。按会话管理记下的聊天窗口判，根会话（子会话取根会话的）的窗口是多方才注入：OneBot 的群与频道、第三方平台声明的多方类型都算，owner 从 WebUI 往群里插话的一轮也算；WebUI、终端会话不算，不看消息带不带群号。会话管理不在时判不出，不注入 |
 | `toolsEnabled` | boolean | `true` | 向 Agent 暴露 dig 工具：允许模型调用关系图工具：检索、分析、社群，以及改名、修边、删除、合并等写工具 |
-| `commandsEnabled` | boolean | `true` | 注册 /relation 指令：注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令只给 owner |
+| `commandsEnabled` | boolean | `true` | 注册指令 relation：注册指令 relation，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令只给 owner |
 | `strictSelfAssertion` | boolean | `true` | 人际关系是否要求发起人原话自证。 |
 | `digToolDefaultMaxDepth` | number | `2` | dig 工具：默认深度 |
 | `digToolDefaultMaxBreadth` | number | `8` | dig 工具：默认宽度 |
@@ -317,7 +317,7 @@ $$
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
 - `/relation forget-me`、`/relation compress` 与 `/relation maintain` 从头到尾用开头选中的记忆服务，中途换了记忆服务也不会改到另一份图。
-- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。
+- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。`cleanup` 的五条（`person`、`event`、`entity`、`orphans`、`all`）删掉的找不回来，执行前要你[当面确认](./plugin-commands.md#意图确认)，别的几条不问。
 - 无论是否开启 `strictSelfAssertion`，插件都先核对双方身份，在写入关系前补齐人物节点。
 
 ## 7. WebUI 页面

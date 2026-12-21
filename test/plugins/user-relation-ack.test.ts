@@ -107,6 +107,9 @@ function world({
   const registry = new CommandRegistry(silentLogger(), fixedRef(owner), i18n);
   registry.setExecutionGuard(async () => ({ ok: true }));
   const commands = {
+    get prefix() {
+      return registry.prefix;
+    },
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
@@ -350,6 +353,36 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
     expect(service.pruneOrphans).toHaveBeenCalledTimes(1);
     expect(service.evictByQuota).not.toHaveBeenCalled();
     expect(acks()).toEqual([ack]);
+  });
+});
+
+describe('/relation 的提示按当前的指令前缀写', () => {
+  it.each([
+    ['!', '!relation'],
+    ['', 'relation'],
+  ])('登记之后前缀改成「%s」：还没整理过时的触发方式按它写', async (prefix, typed) => {
+    const { run, registry } = world();
+    registry.prefix = prefix;
+    expect(await run(GROUP, 'onebot', 'consolidation-status')).toBe(
+      `注意：本次运行以来尚未执行过整理。\n触发方式：${typed} consolidate（手动）、${typed} maintain（先整理后压缩），或容量淘汰前自动触发。`,
+    );
+  });
+
+  it.each([
+    'consolidate',
+    'rewrite-weights',
+    'event-duplicates',
+    'compress',
+    'maintain',
+  ])('%s 还在跑时再敲一次：回执里的指令按它写', async command => {
+    const { run, registry, service } = world();
+    registry.prefix = '!';
+    // 头一次停在读图或改图这一步，不返回
+    for (const method of ['consolidate', 'rewriteWeights', 'findEventDuplicates', 'loadAll'] as const) {
+      service[method] = () => new Promise<never>(() => {});
+    }
+    void run(GROUP, 'onebot', command);
+    expect(await run(GROUP, 'onebot', command)).toBe(`上一次 !relation ${command} 还在跑（已累计 1s），请稍后再试…`);
   });
 });
 

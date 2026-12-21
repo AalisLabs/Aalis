@@ -10,7 +10,7 @@ export default defineLocale<Source>()({
   enableToolsLabel: 'Register agent tools',
   enableToolsDescription: 'Register structured tools for the model (keeping it on is recommended)',
   enableCommandsLabel: 'Register slash commands',
-  enableCommandsDescription: 'Register slash commands such as /maimai for users',
+  enableCommandsDescription: 'Register the maimai command for users',
   defaultBindOnPrivateChatLabel: 'Default binding in private chats',
   defaultBindOnPrivateChatDescription:
     'In OneBot private chats, if the caller has not bound a friend code but their QQ number is registered with the score service, query by their QQ number automatically',
@@ -38,12 +38,12 @@ export default defineLocale<Source>()({
   unknownSender:
     'Cannot tell who sent the message (no platform user ID); binding only works on platforms that can identify the sender, such as QQ',
   noMemory:
-    'No memory backend is running (bindings are stored in it): enable one in the WebUI plugin area (such as SQLite memory), or remove it from disabledPlugins in the config file; if it still fails to start, use /doctor to see why',
-  byQq: 'Querying the score service with your QQ number (if this fails, run /maimai bind <friend code> first)',
+    'No memory backend is running (bindings are stored in it): enable one in the WebUI plugin area (such as SQLite memory), or remove it from disabledPlugins in the config file; if it still fails to start, use the doctor command to see why',
+  byQq: 'Querying the score service with your QQ number (if this fails, run the command maimai bind <friend code> first)',
   noTargetHint:
-    'No query target found. Provide the friend_code/qq parameter, or bind yourself first with /maimai bind <friend code>.',
+    'No query target found. Provide the friend_code/qq parameter, or bind yourself first with the command maimai bind <friend code>.',
   noFriendCode:
-    'The player found by QQ number has no friend code: query with the friend code directly, or bind it first with /maimai bind <friend code>',
+    'The player found by QQ number has no friend code: query with the friend code directly, or bind it first with the command maimai bind <friend code>',
   queryFailed: 'Query failed: {error}',
   hint: '({hint})',
   playerName: '{name}  (DX Rating: {rating})',

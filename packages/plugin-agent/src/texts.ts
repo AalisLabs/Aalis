@@ -26,7 +26,7 @@ const SOURCE = {
   agentStopped: '处理消息的插件停下了',
   llmNone: '未找到任何具备 chat 能力的模型 —— 启用着的模型提供者都没有能对话的模型。',
   llmNotFound: '配置指向的模型不存在：{wanted}。当前可用：{models, list}{more}。',
-  llmMore: ' 等 {count, number} 个（用 /model 查看全部）',
+  llmMore: ' 等 {count, number} 个（用指令 model 查看全部）',
   llmUnresolved:
     '模型解析失败：能力过滤后有 {count, number} 个可用 entry，但解析时一个都没取到（服务可能正在装卸中，稍后重试）。',
   partHistory: '历史消息',
@@ -67,7 +67,7 @@ const SOURCE = {
   bgNone: '没有在前台跑、可以转到后台的工具调用',
   bgDenied: '只有这一轮里说过话的人和 owner 能把工具调用转到后台',
   holdingsLabel: '在跑的回合',
-  modelDescription: '列出/搜索可用对话模型。分页显示，-p 翻页；如 /model grok',
+  modelDescription: '列出/搜索可用对话模型。分页显示，-p 翻页',
   personaDescription: '列出/搜索可用人设（分页，-p 翻页）',
   pageOptionDescription: '页码（默认 1）',
   modelsLabel: '可用模型',

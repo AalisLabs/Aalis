@@ -91,6 +91,10 @@ function optionLines(option: OptionSpec): (string | TextRef)[] {
 /** 用法里以空格相连的一串：占位词（<子指令>、[选项]）是文字对象，嵌套着交出，与整条回复同一次渲染 */
 const spaced = (words: readonly (string | TextRef)[]) => words.reduce((head, tail) => t('spaced', { head, tail }));
 
+/** 一条示例：登记时照 `/指令 …` 写，行首的 `/` 换成当前的前缀；行里别处的 `/` 与不以它开头的照写 */
+const exampleLine = (example: string, prefix: string) =>
+  `- ${example.startsWith('/') ? prefix + example.slice(1) : example}`;
+
 /** 一段：标题加一行一条；没有条目时整段不出 */
 const section = (title: string, lines: string[]) => (lines.length > 0 ? [title, ...lines].join('\n') : '');
 
@@ -105,7 +109,7 @@ export function renderOverview(entries: Entry[], prefix: string, localize: Local
 }
 
 /**
- * 详情：标题（带完整描述）、用法、示例、参数、选项、子指令，各段之间空一行。给了 error 时（选项写错附上用法）报错在
+ * 详情：标题（带完整描述）、用法、示例、参数、选项、子指令，各段之间空一行。给了 error 时（参数写错附上用法）报错在
  * 最前面
  */
 export function renderDetail(
@@ -113,7 +117,7 @@ export function renderDetail(
   children: Entry[],
   prefix: string,
   localize: Localize,
-  error?: TextRef,
+  error?: string | TextRef,
 ): string {
   const head = spelled(cmd.exposed, prefix);
   const usage = spaced([
@@ -140,7 +144,7 @@ export function renderDetail(
     texts.usage,
     section(
       texts.examples,
-      (cmd.examples ?? []).map(e => `- ${e}`),
+      (cmd.examples ?? []).map(e => exampleLine(e, prefix)),
     ),
     section(texts.arguments, texts.argumentLines),
     section(texts.options, texts.optionLines),

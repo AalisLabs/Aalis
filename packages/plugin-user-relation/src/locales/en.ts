@@ -77,7 +77,7 @@ export default defineLocale<Source>()({
   floorDescription: 'Decayed weight never drops below this fraction of the original weight. Default 0.3.',
   injectionLabel: 'Inject relation context for the agent',
   injectionDescription:
-    "Injects an overview of the current speaker's relation graph into the prompt, after the history and before the current message; the relation tools and /relation commands are not governed by this and are switched by “Expose the dig tools to the agent” and “Register the /relation commands”. Which sessions' events and relationships can be taken is set by session management's “Sessions brought in automatically”",
+    "Injects an overview of the current speaker's relation graph into the prompt, after the history and before the current message; the relation tools and the relation commands are not governed by this and are switched by “Expose the dig tools to the agent” and “Register the relation commands”. Which sessions' events and relationships can be taken is set by session management's “Sessions brought in automatically”",
   injectionDepthLabel: 'Injection: maximum BFS depth',
   injectionDepthDescription:
     '0 = the start node only; 1 = direct neighbors; 2 = other participants of the same events / friends of friends. Costs tokens; default 2',
@@ -100,9 +100,9 @@ export default defineLocale<Source>()({
   toolsLabel: 'Expose the dig tools to the agent',
   toolsDescription:
     'Lets the model call the relation graph tools: search, analysis, communities, plus write tools such as rename, fix edges, delete and merge',
-  commandsLabel: 'Register the /relation commands',
+  commandsLabel: 'Register the relation commands',
   commandsDescription:
-    'Registers the /relation commands for viewing, cleaning up and consolidating the graph; maintenance commands such as cleanup and consolidate are owner-only',
+    'Registers the relation commands for viewing, cleaning up and consolidating the graph; maintenance commands such as cleanup and consolidate are owner-only',
   strictLabel: 'Strict self-assertion',
   strictDescription:
     'When on, a relationship is only attributed to the person who said the original words: at least one piece of evidence must come from the person the relationship starts from.',
@@ -233,8 +233,7 @@ export default defineLocale<Source>()({
   cleanupEventDescription: 'Delete an event and all related edges',
   cleanupEntityDescription: 'Delete an entity and all related edges',
   cleanupOrphansDescription: 'Clean up all isolated nodes at once',
-  cleanupAllDescription: '[Dangerous] Clear the whole relation graph. Requires --yes',
-  yesOption: 'Confirm',
+  cleanupAllDescription: '[Dangerous] Clear the whole relation graph',
   consolidateDescription: 'Consolidate the relation graph. Scans alias candidates and normalizes PersonEventEdge',
   autoLinkOption:
     'Merge alias candidates and build hierarchy edges after the consolidation model verifies them; without a consolidation model, only count candidates',
@@ -266,10 +265,9 @@ export default defineLocale<Source>()({
   needId: 'Please give the {kind} id',
   orphansPruned:
     'Isolated nodes cleaned up: {total, number} (people {persons, number} / events {events, number} / entities {entities, number}), dangling edges: {edges, number}',
-  cleanupAllWarning: 'Note: this deletes all people / events / entities / edges. If you really mean it, add --yes.',
   graphCleared:
     'Cleared the relation graph (records deleted: {count, number}; people / events / entities / edges / merge rejection cache)',
-  busy: 'The previous /relation {command} is still running ({seconds}s so far); try again later…',
+  busy: 'The previous {prefix}relation {command} is still running ({seconds}s so far); try again later…',
   ackConsolidate: 'Consolidating the relation graph (autoLink={autoLink}, model={llm}), please wait…',
   consolidated: 'Relation graph consolidated:',
   consolidatedAliases:
@@ -319,7 +317,7 @@ export default defineLocale<Source>()({
   maintainOrphansOnly:
     '[2/2] Compress: orphans only (no eviction limits set) — people {persons1, number}→{persons2, number}, events {events1, number}→{events2, number}, entities {entities1, number}→{entities2, number}, edges {edges1, number}→{edges2, number}',
   notConsolidatedYet:
-    'Note: consolidation has not run since startup.\nTriggers: /relation consolidate (manual), /relation maintain (consolidate, then compress), or automatically before capacity eviction.',
+    'Note: consolidation has not run since startup.\nTriggers: {prefix}relation consolidate (manual), {prefix}relation maintain (consolidate, then compress), or automatically before capacity eviction.',
   lastConsolidation: 'Last consolidation: {at, date, short} {at, time, medium} (trigger: {trigger})\n{summary}',
   triggerManual: 'manual',
   triggerEviction: 'automatic, before eviction',

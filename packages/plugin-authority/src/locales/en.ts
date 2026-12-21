@@ -141,8 +141,8 @@ export default defineLocale<Source>()({
   levelTooLow: 'Insufficient permission: “{capability}” needs level {required} (current {level})',
   ownerOnlyCapability: 'Insufficient permission: “{capability}” is owner-only',
   intentUnreachable:
-    'Operation cancelled: {capability} needs confirmation from the sender in person, but this command was not typed by a person, so it cannot be confirmed',
-  intentDeclined: 'Operation cancelled: {capability} was not confirmed by the sender',
+    'Operation cancelled: {command} needs confirmation from the sender in person, but this command was not typed by a person, so it cannot be confirmed',
+  intentDeclined: 'Operation cancelled: {command} was not confirmed by the sender',
   approvalsAbsent:
     '{need}; the approval service is absent (provided by @aalis/plugin-session-server), so no approval card can be raised',
   needsConfirm: '{capability} needs confirmation',

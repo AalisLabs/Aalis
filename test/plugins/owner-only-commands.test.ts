@@ -39,11 +39,11 @@ const OWNER_ONLY = [
   { line: 'shutdown', name: 'shutdown', confirm: false },
   { line: 'restart', name: 'restart', confirm: false },
   { line: 'clear all', name: 'clear.all', confirm: true },
-  { line: 'relation cleanup person onebot:30002', name: 'relation.cleanup.person', confirm: false },
-  { line: 'relation cleanup event <事件>', name: 'relation.cleanup.event', confirm: false },
-  { line: 'relation cleanup entity <实体>', name: 'relation.cleanup.entity', confirm: false },
-  { line: 'relation cleanup orphans', name: 'relation.cleanup.orphans', confirm: false },
-  { line: 'relation cleanup all --yes', name: 'relation.cleanup.all', confirm: false },
+  { line: 'relation cleanup person onebot:30002', name: 'relation.cleanup.person', confirm: true },
+  { line: 'relation cleanup event <事件>', name: 'relation.cleanup.event', confirm: true },
+  { line: 'relation cleanup entity <实体>', name: 'relation.cleanup.entity', confirm: true },
+  { line: 'relation cleanup orphans', name: 'relation.cleanup.orphans', confirm: true },
+  { line: 'relation cleanup all', name: 'relation.cleanup.all', confirm: true },
   { line: 'relation consolidate', name: 'relation.consolidate', confirm: false },
   { line: 'relation rewrite-weights', name: 'relation.rewrite-weights', confirm: false },
   { line: 'relation event-duplicates', name: 'relation.event-duplicates', confirm: false },
@@ -60,7 +60,7 @@ afterEach(async () => {
 
 /**
  * 装上指令、权限、关系图与用户档案（不提取），宿主的关机与重启记下每次请求；MEMBER 是 2 级。run 以 who 的身份在群里执行一行指令，
- * 要确认的发出者本人回 y
+ * 要确认的发出者本人按 confirmed 回（缺省回 y）
  */
 async function boot() {
   const { app } = hostedApp({ owners: [OWNER] });
@@ -95,7 +95,7 @@ async function boot() {
   (host.authority.use as AuthorityManager).setUserLevel(MEMBER, 2);
   (host.authority.use as AuthorityManager).setUserLevel(STRANGER, 0);
   const service = host.commands.use;
-  const run = async (who: typeof OWNER, line: string) => {
+  const run = async (who: typeof OWNER, line: string, confirmed = true) => {
     const parsed = (service as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
@@ -107,7 +107,7 @@ async function boot() {
           people: [who],
           args: parsed.args,
           raw: parsed.raw,
-          confirmIntent: async () => true,
+          confirmIntent: async () => confirmed,
         }),
       ),
     );
@@ -148,13 +148,16 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
     expect(await mem.countHistory(OTHER)).toBe(0);
   });
 
-  it('/relation cleanup all：2 级成员敲的关系图不变，owner 敲的清空', async () => {
+  it('/relation cleanup all：2 级成员敲的与 owner 没确认的关系图不变，owner 确认后清空', async () => {
     const { run, mem } = await boot();
     const store = new RelationStore(fixedRef(mem), silentLogger());
     await new RelationService(store, silentLogger()).observePerson('onebot', '30002', '<名字>');
-    await run(MEMBER, 'relation cleanup all --yes');
+    await run(MEMBER, 'relation cleanup all');
+    expect(await run(OWNER, 'relation cleanup all', false)).toBe(
+      '操作已取消：/relation cleanup all 没有得到发出者确认',
+    );
     expect((await store.loadAll()).persons).toHaveLength(1);
-    await run(OWNER, 'relation cleanup all --yes');
+    await run(OWNER, 'relation cleanup all');
     expect((await store.loadAll()).persons).toHaveLength(0);
   });
 

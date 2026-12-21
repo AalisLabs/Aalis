@@ -7,9 +7,9 @@
  * - `relation orphans`：列出"孤立点"（不被任何边引用的 person/event/entity）
  * - `relation forget-me`：删除调用者自己的 Person 节点及其级联边
  * - `relation consolidation-status`：查看最近一次 consolidate 的运行时间、触发源与结果
- * - `relation cleanup person|event|entity <id>`：删该节点 + 级联边（只有 owner）
- * - `relation cleanup orphans`：一键清理所有孤立点（只有 owner）
- * - `relation cleanup all --yes`：清空整个关系图，不带 --yes 只返回提示（只有 owner）
+ * - `relation cleanup person|event|entity <id>`：删该节点 + 级联边（只有 owner，要确认）
+ * - `relation cleanup orphans`：一键清理所有孤立点（只有 owner，要确认）
+ * - `relation cleanup all`：清空整个关系图（只有 owner，要确认）
  * - `relation consolidate [--auto-link] [--no-llm]`：整理关系图（只有 owner）
  * - `relation rewrite-weights`：把 weight 物理回写为当前 effectiveWeight（只有 owner）
  * - `relation event-duplicates`：查找重复事件，不合并节点，可能更新向量、哈希和否决缓存（只有 owner）
@@ -189,7 +189,7 @@ export function registerRelationCommands(
   // ---- cleanup person/event/entity ----
   cmds
     .command('relation.cleanup.person <id:text>', t('cleanupPersonDescription'), {
-      policy: { level: 'owner', confirm: false },
+      policy: { level: 'owner', confirm: true },
     })
     .argument('id', 'platform:userId')
     .action(async (_argv, idArg) => {
@@ -220,7 +220,7 @@ export function registerRelationCommands(
 
   cmds
     .command('relation.cleanup.event <id:text>', t('cleanupEventDescription'), {
-      policy: { level: 'owner', confirm: false },
+      policy: { level: 'owner', confirm: true },
     })
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
@@ -231,7 +231,7 @@ export function registerRelationCommands(
 
   cmds
     .command('relation.cleanup.entity <id:text>', t('cleanupEntityDescription'), {
-      policy: { level: 'owner', confirm: false },
+      policy: { level: 'owner', confirm: true },
     })
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
@@ -241,7 +241,7 @@ export function registerRelationCommands(
     });
 
   cmds
-    .command('relation.cleanup.orphans', t('cleanupOrphansDescription'), { policy: { level: 'owner', confirm: false } })
+    .command('relation.cleanup.orphans', t('cleanupOrphansDescription'), { policy: { level: 'owner', confirm: true } })
     .action(async () => {
       const r = await service.pruneOrphans();
       return t('orphansPruned', {
@@ -254,14 +254,8 @@ export function registerRelationCommands(
     });
 
   cmds
-    .command('relation.cleanup.all', t('cleanupAllDescription'), {
-      policy: { level: 'owner', confirm: false },
-    })
-    .option('yes', '--yes', { description: t('yesOption') })
-    .action(async argv => {
-      if (argv.options.yes !== true) {
-        return t('cleanupAllWarning');
-      }
+    .command('relation.cleanup.all', t('cleanupAllDescription'), { policy: { level: 'owner', confirm: true } })
+    .action(async () => {
       // 一次批量提交（sqlite/inmemory 原子，mongodb 仅按序遇错即停、可幂等重清），
       // 不逐节点级联：后者每删一个节点付 2 次全图读，
       // 生产图规模下要跑数分钟且中途失败会留下半张图（见 service.clearAll 的注释）。
@@ -299,6 +293,7 @@ export function registerRelationCommands(
   function releaseCommand(name: string): void {
     runningCommands.delete(name);
   }
+  const busy = (command: string, seconds: number) => t('busy', { prefix: cmds.prefix, command, seconds });
 
   const modelOptions = options.consolidateLLM
     ? { llm: { models: llm, modelRef: options.consolidateLLM.modelRef } }
@@ -324,7 +319,7 @@ export function registerRelationCommands(
     .option('no-llm', '--no-llm', { description: t('noLlmOption') })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.consolidate');
-      if (!gate.ok) return t('busy', { command: 'consolidate', seconds: gate.elapsedSec });
+      if (!gate.ok) return busy('consolidate', gate.elapsedSec);
       try {
         const autoLink = argv.options['auto-link'] === true;
         const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
@@ -375,7 +370,7 @@ export function registerRelationCommands(
     .command('relation.rewrite-weights', t('rewriteWeightsDescription'), { policy: { level: 'owner', confirm: false } })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.rewrite-weights');
-      if (!gate.ok) return t('busy', { command: 'rewrite-weights', seconds: gate.elapsedSec });
+      if (!gate.ok) return busy('rewrite-weights', gate.elapsedSec);
       try {
         const { weightDecayHalfLifeDays: halfLifeDays, weightDecayFloor: floor } = options.eviction;
         if (halfLifeDays <= 0) {
@@ -402,7 +397,7 @@ export function registerRelationCommands(
     })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.event-duplicates');
-      if (!gate.ok) return t('busy', { command: 'event-duplicates', seconds: gate.elapsedSec });
+      if (!gate.ok) return busy('event-duplicates', gate.elapsedSec);
       try {
         ackBackground(argv.session, t('ackDuplicates'));
         const r = await service.findEventDuplicates(modelOptions);
@@ -455,7 +450,7 @@ export function registerRelationCommands(
     .action(
       onOneGraph(async argv => {
         const gate = tryAcquireCommand('relation.compress');
-        if (!gate.ok) return t('busy', { command: 'compress', seconds: gate.elapsedSec });
+        if (!gate.ok) return busy('compress', gate.elapsedSec);
         try {
           const ev = options.eviction;
           ackBackground(argv.session, t('ackCompress'));
@@ -505,7 +500,7 @@ export function registerRelationCommands(
     .action(
       onOneGraph(async argv => {
         const gate = tryAcquireCommand('relation.maintain');
-        if (!gate.ok) return t('busy', { command: 'maintain', seconds: gate.elapsedSec });
+        if (!gate.ok) return busy('maintain', gate.elapsedSec);
         try {
           const ev = options.eviction;
           const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
@@ -590,7 +585,7 @@ export function registerRelationCommands(
     })
     .action(async () => {
       const last = service.getLastConsolidateInfo();
-      if (!last) return t('notConsolidatedYet');
+      if (!last) return t('notConsolidatedYet', { prefix: cmds.prefix });
       return t('lastConsolidation', {
         at: last.at,
         trigger: TRIGGER_NAMES[last.trigger],
