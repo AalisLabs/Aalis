@@ -140,7 +140,7 @@ function formatHistoryMessage(message: Message, index: number, perMessageMaxChar
     index,
     role: message.role,
     content,
-    timestamp: message.timestamp ?? null,
+    timestamp: typeof message.timestamp === 'number' ? formatTimeLabel(message.timestamp, Date.now()) : null,
     name: message.name ?? null,
     metadata: message.metadata ?? undefined,
   };
@@ -302,18 +302,12 @@ function registerSessionHistoryTools(
         },
         callCtx,
       );
-      if ('error' in result) return JSON.stringify(result);
-      // 服务交的是毫秒，给模型的写成本地时间，与历史里每句话前的时间标注同一种写法
+      if ('error' in result || !result.range) return JSON.stringify(result);
       const now = Date.now();
-      const messages = result.messages.map(message => ({
-        ...message,
-        timestamp: typeof message.timestamp === 'number' ? formatTimeLabel(message.timestamp, now) : null,
-      }));
-      if (!result.range) return JSON.stringify({ ...result, messages });
       const { fromTs, toTs } = result.range;
       // 没给起点时服务交的是 0，不写成 1970 年
       const from = fromTs > 0 ? formatTimeLabel(fromTs, now) : undefined;
-      return JSON.stringify({ ...result, range: { from, to: formatTimeLabel(toTs, now) }, messages });
+      return JSON.stringify({ ...result, range: { from, to: formatTimeLabel(toTs, now) } });
     },
   });
 

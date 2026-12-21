@@ -28,7 +28,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { config, definePlugin, logger, optional, ownHostConfig } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
-import { DIRECTIVE_KINDS, isDialogue, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { DIRECTIVE_KINDS, formatTimeLabel, isDialogue, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ===== 配置 schema =====
@@ -104,13 +104,6 @@ function asString(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
-function formatTimestamp(ts: number): string {
-  if (!ts) return '????-??-?? ??:??:??';
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
 function shortSession(sessionId: string): string {
   const max = 24;
   if (sessionId.length <= max) return sessionId;
@@ -118,6 +111,7 @@ function shortSession(sessionId: string): string {
 }
 
 function formatRecords(records: RecentMessageRecord[]): string {
+  const now = Date.now();
   return records
     .map(({ sessionId, message }) => {
       const meta = message.metadata ?? {};
@@ -129,7 +123,8 @@ function formatRecords(records: RecentMessageRecord[]): string {
       const notice = message.role === 'notice';
       const role = notice ? 'Notice' : message.role === 'assistant' ? 'Assistant' : 'User';
       const sender = !notice && senderName ? `/${senderName}` : '';
-      return `[${formatTimestamp(message.timestamp ?? 0)}][${platform}/${shortSession(sessionId)}${group}][${role}${sender}] ${visibleText(message)}`;
+      const at = message.timestamp ? formatTimeLabel(message.timestamp, now) : '时间不明';
+      return `[${at}][${platform}/${shortSession(sessionId)}${group}][${role}${sender}] ${visibleText(message)}`;
     })
     .join('\n');
 }

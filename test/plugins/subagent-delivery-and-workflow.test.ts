@@ -695,7 +695,7 @@ it('删除不存在的编排不交判定，回没有删', async () => {
       return { allowed: false, message: '禁止写入' };
     }),
   });
-  expect(await call('workflow_remove', { id: 'missing' })).toMatchObject({ ok: false });
+  expect(await call('workflow_remove', { id: 'missing' })).toEqual({ error: '工作流不存在' });
   expect(asked).toBe(0);
 });
 
@@ -728,7 +728,7 @@ it.each([true, false])('中止排队的保存和删除时立即退出，轮到�
   }
   expect((await first).ok).toBe(true);
   // 等后续请求出队再检查，确认取消的操作没有在轮到时执行。
-  expect((await call('workflow_remove', { id: 'missing' })).ok).toBe(false);
+  expect(await call('workflow_remove', { id: 'missing' })).toEqual({ error: '工作流不存在' });
   expect((await call('workflow_list')).workflows).toMatchObject([{ name: 'sample' }]);
   expect(h.files.get('self:/subagent/workflows/sample.yaml')).not.toContain('后写');
 });

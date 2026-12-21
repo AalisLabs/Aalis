@@ -193,10 +193,7 @@ it('失败的写入不挡住后面的写入；删除按排到时的状态判定'
     call('workflow_remove', { id: 'sample' }),
     call('workflow_remove', { id: 'sample' }),
   ]);
-  expect(removed).toEqual([
-    { ok: true, message: '已删除' },
-    { ok: false, message: '不存在' },
-  ]);
+  expect(removed).toEqual([{ ok: true, message: '已删除' }, { error: '工作流不存在' }]);
   expect(h.files.has('self:/subagent/workflows/sample.yaml')).toBe(false);
   expect((await call('workflow_list')).workflows).toEqual([]);
 });

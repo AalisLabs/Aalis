@@ -87,7 +87,7 @@ async function tool(
 const listed = async () => (await tool('workflow_list', {})).workflows as Array<{ id: string; enabled: boolean }>;
 const ids = async () => (await listed()).map(def => def.id).sort();
 /** 经 workflow_remove 删，回删没删掉 */
-const remove = async (id: string) => (await tool('workflow_remove', { id })).ok;
+const remove = async (id: string) => 'ok' in (await tool('workflow_remove', { id }));
 /** 跑过的运行 */
 const runs = async () => (await tool('workflow_get_runs', {})).runs as unknown[];
 
@@ -137,7 +137,7 @@ describe('编排标识、文件占用与输出名', () => {
       'id: zz-broken\ntrigger:\n  type: manual\nnodes:\n  - id: a\n    type: wait\n    seconds: 0\n    deps: [nope]\n',
     );
     await boot();
-    expect(await tool('workflow_remove', { id: '../notes' })).toEqual({ ok: false, message: '不存在' });
+    expect(await tool('workflow_remove', { id: '../notes' })).toEqual({ error: '工作流不存在' });
     expect(await remove('../project/docker-compose')).toBe(false);
     expect(await remove('zz-broken')).toBe(false);
     expect(existsSync(contentFile('notes.yaml'))).toBe(true);

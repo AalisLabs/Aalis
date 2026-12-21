@@ -925,8 +925,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     },
     handler: async (args, callCtx) => {
       const id = args.id as string;
-      const ok = await workflows.remove(id, callCtx);
-      return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
+      const removed = await workflows.remove(id, callCtx);
+      return JSON.stringify(removed ? { ok: true, message: '已删除' } : { error: '工作流不存在' });
     },
   });
 }

@@ -147,7 +147,7 @@ describe('删、停、恢复', () => {
     const once = (delaySeconds: number) => ({ name: 'zz-once', content: '<提醒>', delaySeconds });
     expect(await call('scheduler_create_job', once(3600))).toMatchObject({ ok: true });
     const before = Date.parse(service.getJobs()[0].runAt!);
-    expect(await call('scheduler_pause_job', { name: 'zz-once' })).toMatchObject({ ok: false });
+    expect(await call('scheduler_pause_job', { name: 'zz-once' })).toHaveProperty('error');
     expect(await call('scheduler_remove_job', { name: 'zz-once' })).toMatchObject({ ok: true });
     expect(await call('scheduler_create_job', once(7200))).toMatchObject({ ok: true });
     expect(Date.parse(service.getJobs()[0].runAt!) - before).toBeGreaterThanOrEqual(3_600_000);
@@ -159,7 +159,7 @@ describe('删、停、恢复', () => {
     refuse('<不许>');
     for (const [tool] of OPS) expect(await call(tool, { name: 'zz-b' }), tool).toEqual({ error: '<不许>' });
     expect(service.getJobs().map(job => [job.name, job.paused])).toEqual([['zz-b', false]]);
-    for (const [tool] of OPS) expect(await call(tool, { name: 'zz-missing' }), tool).toMatchObject({ ok: false });
+    for (const [tool] of OPS) expect(await call(tool, { name: 'zz-missing' }), tool).toHaveProperty('error');
     expect(judged).toHaveLength(3);
     expect(names()).toEqual(['zz-b']);
   });

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionHistory } from '../../packages/api-session-history/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
@@ -12,7 +13,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 读会话历史给模型（session-history 服务，session_get_history 与 onebot_get_session_history 都经它）：事件标记
 // （CONTROL_KINDS，如压缩分隔线、指令的回复）不是对话内容，不交给模型；按条数读与按时间区间读都一样。按条数读时多读一段
 // 再去掉它们，取最后 limit 条；还是没凑满、又确实略去了记录时，结果写明略去了几条。她的回复是结构化输出的信封时交可见正文，
-// 每条截断按可见正文算；session_get_history 交回的时刻写成本地时间，与历史里每句话前的时间标注同一种写法。
+// 每条截断按可见正文算；交回的时刻写成本地时间，与历史里每句话前的时间标注同一种写法。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'onebot:10000:group:20001';
@@ -155,6 +156,14 @@ it('每条的 timestamp 是本地时间：同年写月日与时分，跨年带�
       null,
     ]);
   }
+});
+
+it('时刻由服务写成本地时间：别的工具经服务读到的同样是', async () => {
+  const stored: Message[] = [{ role: 'user', content: '以前', timestamp: new Date(2020, 0, 2, 3, 4).getTime() }];
+  await readHistory({}, stored);
+  const { use } = apps[0].bind({ sessionHistory }).sessionHistory;
+  const result = await use.getHistory({ sessionId: SESSION }, toolContext({ sessionId: SESSION, platform: 'onebot' }));
+  expect(result).toMatchObject({ messages: [{ timestamp: '2020/1/2 03:04' }] });
 });
 
 it('按时间区间读时，结果写明读的是哪一段，写成本地时间；没给起点的不写起点', async () => {

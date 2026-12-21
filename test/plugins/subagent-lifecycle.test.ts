@@ -385,14 +385,14 @@ it('运行或节点的字段无效时只跳过这一条记录', async () => {
   expect((await s.history()).map((r: { runId: string }) => r.runId)).toEqual(['cancelled', 'r']);
 });
 
-it('多个文件声明同一编排时不加载，删除返回 ok 为 false，重新定义返回错误', async () => {
+it('多个文件声明同一编排时不加载，删除回不存在，重新定义返回错误', async () => {
   const s = await setup({
     files: { 'workflows/f.yaml': yaml(), 'workflows/other.yml': yaml(), 'workflows/third.yaml': yaml() },
   });
   const out = await s.call('workflow_remove', { id: 'f' });
   await hub.app.plugins.reload('@aalis/plugin-subagent');
   const after = await s.call('workflow_list', {});
-  expect(out.ok).toBe(false);
+  expect(out).toEqual({ error: '工作流不存在' });
   await expect(s.call('workflow_define', { yaml: yaml() })).rejects.toThrow();
   expect(after.workflows.map((w: { id: string }) => w.id)).not.toContain('f');
 });

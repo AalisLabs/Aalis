@@ -593,6 +593,8 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-scheduler（破坏性）、@aalis/plugin-subagent（破坏性）：`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` 与 `workflow_remove` 没做成时交回 `{ error }`，工具卡与后台任务据此记为失败；原先回 `{ ok: false, message }`。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里每条的时刻写成同年 `12/22 12:30`、跨年带年份，与消息上的时间标注同一写法；原先写到秒、总带年份。
 - @aalis/plugin-flow-control：激活时禁言表 `data:/flow-control-mutes.json` 读不出、不是完好的 JSON 或顶层不是对象，在「需要处理」里提示：写明文件、里面的禁言没有生效、修好之前设与解除的禁言只在本次运行生效，以及怎么修。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
 - @aalis/plugin-vectorstore-flat：激活时 `vectors.json` 读不出、解析失败或内容不是数组，在「需要处理」里提示：写明文件、里面的内容没有加载、修好之前新收录的内容重启后丢失，以及怎么修（读不出的查配置项 `path` 的根名与读取权限，内容不对的修好或移走）。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
 - @aalis/plugin-skills：没登记上的 `SKILL.md`（读不出、超过大小上限、经链接指到技能文件夹外、没有文件头或它不是 YAML 键值、缺 `name` 或 `description`、名字与别的技能的名字或 alias 冲突）在「需要处理」里各列一条，写明文件、原因与怎么改；插件包里带的写明是哪个插件。改好、删掉或来源撤下之后撤回。原先只记一条告警。
@@ -623,7 +625,7 @@
 - @aalis/plugin-agent、@aalis/plugin-commands、@aalis/plugin-reach、@aalis/plugin-user-relation、@aalis/plugin-gateway、@aalis/plugin-memory-vector、@aalis/plugin-skills、@aalis/plugin-maimai、@aalis/cli：回复与说明里提到指令时不写死 `/`：回指令的那几句写当前的指令前缀，别处写「指令 doctor」这样不带前缀的说法。原先改了前缀之后照着提示敲不认。
 - @aalis/plugin-persona（破坏性）：去掉配置 `timeZone`：注入的当前时间按服务进程的时区写，与历史里每句话前的时间标注同一个时区，原先两处可以差着几个小时。要换时区给进程设环境变量 `TZ`，历史标注、没有另设时区的定时任务与按天的用量一起变。配置里还留着的 `timeZone` 不起作用，启动时记告警。
 - @aalis/plugin-tool-session（破坏性）：工具 `session_get_history` 的参数 `session_id` 改名 `sessionId`。
-- @aalis/plugin-tool-session：`session_get_history` 交回的 `timestamp` 写成服务进程时区的本地时间（同年 `12/22 12:30`，跨年带年份），与历史里每句话前的时间标注同一种写法，原先是毫秒；按时间区间读时结果的 `range` 改成 `{ from, to }`，同一种写法。`since`、`until` 没写年份的回错误，原先读成 2001 年。她的回复是结构化输出的信封时，`content` 交可见正文，每条的字数上限也按它算，`onebot_get_session_history` 同样；原先交整串 JSON。
+- @aalis/plugin-tool-session：`session_get_history` 交回的 `timestamp` 写成服务进程时区的本地时间（同年 `12/22 12:30`，跨年带年份），与历史里每句话前的时间标注同一种写法，原先是毫秒；按时间区间读时结果的 `range` 改成 `{ from, to }`，同一种写法。`onebot_get_session_history` 的 `timestamp` 同样，两个工具都经 `session-history` 服务读，时刻由服务写好。`since`、`until` 没写年份的回错误，原先读成 2001 年。她的回复是结构化输出的信封时，`content` 交可见正文，每条的字数上限也按它算，`onebot_get_session_history` 同样；原先交整串 JSON。
 - @aalis/plugin-user-relation：关系图工具交回的 `lastSeenAt`、`lastMentionedAt`、`lastReinforcedAt` 写成服务进程时区的本地时间（同年 `12/22 12:30`，跨年带年份），原先是毫秒。
 - @aalis/plugin-session-manager：删会话时消息历史没清成的，报错按界面的语言显示，原先只有中文。
 - @aalis/plugin-session-manager：删会话清成消息历史后，它的压缩摘要随之清掉，原先留在记忆库里。

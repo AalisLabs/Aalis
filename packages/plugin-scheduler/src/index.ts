@@ -1520,7 +1520,7 @@ async function run(caps: Caps): Promise<void> {
           return JSON.stringify({ ok, message: action === 'resume' ? receipt : toSource(stopReceipt(name, receipt)) });
         }
         const message = action === 'delete' ? runningOneShot(rt) : pauseFailure(rt, action);
-        return JSON.stringify({ ok, message: message ? toSource(message) : '任务不存在' });
+        return JSON.stringify({ error: message ? toSource(message) : '任务不存在' });
       },
     });
   }

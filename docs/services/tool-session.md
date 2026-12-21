@@ -32,7 +32,7 @@ export interface SessionHistoryService {
 
 `callCtx` 的会话是取的一方，会话管理给的取用判定经 `callCtx.approveFor` 交出（每次调用一次），调它的工具在 `touches` 里写 `session:read`（见 [api-tools](../api/api-tools.md#toolcallcontext)）；不放行时回 `{ error: 原因 }`。
 
-返回类型 `SessionHistoryReadResult`（`index.ts`）是判别联合：成功为 `{ ok: true; sessionId; count; limit; includeArchived; range?; truncated?; omittedNonConversation?; messages }`（`omittedNonConversation`：条数模式返回不满 `limit` 条时，读到的记录里略去的事件标记条数；`messages` 每条的 `content` 是可见正文，`timestamp` 是毫秒），失败为 `{ error: string }`——**没有 `ok: false` 形态，错误分支只有 `error` 字段**，消费方用 `'error' in result` 判别。
+返回类型 `SessionHistoryReadResult`（`index.ts`）是判别联合：成功为 `{ ok: true; sessionId; count; limit; includeArchived; range?; truncated?; omittedNonConversation?; messages }`（`omittedNonConversation`：条数模式返回不满 `limit` 条时，读到的记录里略去的事件标记条数；`messages` 每条的 `content` 是可见正文，`timestamp` 是服务进程时区的本地时间，同年写 `M/D HH:mm`，跨年带年份，没有时刻的为 `null`），失败为 `{ error: string }`——**没有 `ok: false` 形态，错误分支只有 `error` 字段**，消费方用 `'error' in result` 判别。
 
 契约导出描述符 `sessionHistory = defineService<SessionHistoryService>('session-history')`（`index.ts`），消费方把描述符写进 `uses` 即得类型，`sessionHistory.use` 无需手写泛型。
 

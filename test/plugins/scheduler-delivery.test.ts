@@ -310,7 +310,7 @@ it('一次性任务正在投递时页面和工具说明正在执行，服务拒�
     expect(svc.removeJob(name)).toBe(false);
     for (const action of ['pause', 'resume', 'remove']) {
       const reply = await handlers.get(`scheduler_${action}_job`)!({ name }, ctx);
-      expect(JSON.parse(String(reply))).toMatchObject({ ok: false, message: expect.stringContaining('正在执行') });
+      expect(JSON.parse(String(reply))).toEqual({ error: expect.stringContaining('正在执行') });
       const page = await pages.act('scheduler', `${action}Job`, { rowKey: name });
       expect(toSource(page)).toMatchObject({ status: 500, body: { error: expect.stringContaining('正在执行') } });
     }
@@ -775,7 +775,7 @@ it('一次性任务已记账，重载期间删除提示正在执行，重载等�
   gate.resolve();
   await change;
   expect({ late, removed }).toEqual({ late: false, removed: false });
-  expect(JSON.parse(String(reply))).toMatchObject({ ok: false, message: expect.stringContaining('正在执行') });
+  expect(JSON.parse(String(reply))).toEqual({ error: expect.stringContaining('正在执行') });
   expect(messages).toEqual(['first']);
 });
 
@@ -1106,7 +1106,7 @@ it.each(['pause', 'resume'])('工具 %s 和页面区分任务不存在、未启�
   ]) {
     const message = `${reason}，不能${verb}`;
     const result = await handlers.get(`scheduler_${action}_job`)!({ name }, toolContext({ sessionId: 's' }));
-    expect(JSON.parse(String(result))).toEqual({ ok: false, message });
+    expect(JSON.parse(String(result))).toEqual({ error: message });
     expect(svc.getJobs().find(job => job.name === basic.name)?.paused).toBe(paused);
     expect(toSource(await pages.act('scheduler', `${action}Job`, { rowKey: name }))).toMatchObject({
       body: { error: message },
@@ -1118,7 +1118,7 @@ it('删除工具找不到任务时说明原因并保留其他任务的状态', a
   const { svc, handlers } = await boot();
   svc.addJob({ ...basic, interval: 5 });
   const result = await handlers.get('scheduler_remove_job')!({ name: 'missing' }, toolContext({ sessionId: 's' }));
-  expect(JSON.parse(String(result))).toEqual({ ok: false, message: '任务不存在' });
+  expect(JSON.parse(String(result))).toEqual({ error: '任务不存在' });
   expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused: false }]);
 });
 

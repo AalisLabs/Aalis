@@ -157,7 +157,7 @@ describe('编排定义的写与删', () => {
 
   it('不存在的编排不交判定', async () => {
     const { call, cards } = await start();
-    expect(await call('workflow_remove', { id: 'zz-none' })).toEqual({ ok: false, message: '不存在' });
+    expect(await call('workflow_remove', { id: 'zz-none' })).toEqual({ error: '工作流不存在' });
     expect(cards).toEqual([]);
   });
 });
