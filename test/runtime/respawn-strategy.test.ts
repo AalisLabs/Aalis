@@ -96,14 +96,14 @@ let errors: string[];
 const ipc = { sent: [] as unknown[], acked: false, ackedAtExit: undefined as boolean | undefined };
 const realSend = process.send;
 
-/** 让本进程连着父进程，process.send 记下消息、下一拍才回调 */
-function connectToParent(beforeAck?: () => void): void {
+/** 让本进程连着父进程，process.send 记下消息、下一拍才回调；给了 failure 的，回调带着它（父进程已关掉通道） */
+function connectToParent(beforeAck?: () => void, failure: Error | null = null): void {
   process.send = ((message: unknown, callback?: (error: Error | null) => void) => {
     ipc.sent.push(message);
     setImmediate(() => {
       beforeAck?.();
       ipc.acked = true;
-      callback?.(null);
+      callback?.(failure);
     });
     return true;
   }) as typeof process.send;
@@ -204,6 +204,19 @@ describe('createProcessRespawnStrategy', () => {
       expect.stringContaining(`did not start (${shown})`),
     ]);
   });
+
+  it('新进程报就绪之前经 IPC 发来的别的消息不算就绪：它随后退出的照样回滚', async () => {
+    spawned.scripts.push(child => {
+      for (const message of [null, 'aalis', { type: 'other' }]) child.emit('message', message);
+      setImmediate(() => child.emit('exit', 1));
+    });
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+    const rollback = { reason: 't', restore: [{ path: file, content: 'OLD' }] };
+    await expect(strategy.restart({ stop: async () => true, rollback, signal: running })).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(readFileSync(file, 'utf-8')).toBe('OLD');
+  }, 3000);
 
   // 新进程报就绪之后终端上是它的输出：父进程放手退出时不再往终端写
   it('新进程报就绪：当即放手 exit(0)，不等到超时；退出前不往终端写东西，也不留退出时才跑的钩子', async () => {
@@ -362,12 +375,14 @@ describe('createProcessRespawnStrategy', () => {
     ['操作系统没建出新进程', new Error('spawn /missing/node ENOENT')],
     ['spawn 当场抛错', { throws: new Error('spawn E2BIG') }],
   ] as const)(
-    '停机没停完、%s：报重启失败并写出原因，exit(1)，不当成已启动',
+    '停机没停完、%s：报重启失败并写出原因、exit(1)，不当成已启动，不向父进程报就绪',
     async (_label, fate) => {
+      connectToParent();
       spawned.fates.push(fate);
       const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
       await expect(strategy.restart({ stop: async () => false, signal: running })).rejects.toMatchObject({ code: 1 });
       expect(spawned.calls).toBe(1);
+      expect(ipc.sent).toEqual([]);
       const reason = fate instanceof Error ? fate.message : fate.throws.message;
       expect(errors.filter(line => line.includes('Restart failed'))).toEqual([expect.stringContaining(reason)]);
     },
@@ -461,6 +476,14 @@ describe('createProcessRespawnStrategy', () => {
     connectToParent();
     spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+    await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
+    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+    expect(ipc.ackedAtExit).toBe(true);
+  }, 3000);
+
+  it('父进程已经不等、关掉了通道，发送的回调带着错误：照样算报过，不卡在这一步', async () => {
+    connectToParent(undefined, Object.assign(new Error('Channel closed'), { code: 'ERR_IPC_CHANNEL_CLOSED' }));
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 10 });
     await expect(strategy.restart({ stop: async () => true, signal: running })).rejects.toMatchObject({ code: 0 });
     expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
     expect(ipc.ackedAtExit).toBe(true);
@@ -913,7 +936,9 @@ describe('createProcessRespawnStrategy', () => {
     expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   });
 
-  it('新进程已启动、还没报就绪时宿主因终止信号发起了停机：让新进程停下，不等它就绪、不回滚、不自行退出；带回滚凭据时说明一句', async () => {
+  it('新进程已启动、还没报就绪时宿主因终止信号发起了停机：让新进程停下，不等它就绪、不回滚、不自行退出，不向父进程报，也不留定时器；带回滚凭据时说明一句', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    connectToParent();
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -922,11 +947,16 @@ describe('createProcessRespawnStrategy', () => {
     });
     // 新进程启动后一直不报就绪；随即终止信号到
     spawned.scripts.push(() => terminating.abort());
-    await strategy.restart({
+    const restarting = strategy.restart({
       signal: terminating.signal,
       stop: async () => true,
       rollback: { reason: 'marketplace-update:@aalis/x', restore: [{ path: file, content: 'OLD' }] },
     });
+    // 停机之前等的 500 毫秒
+    vi.advanceTimersByTime(500);
+    await restarting;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(ipc.sent).toEqual([]);
     expect(spawned.calls).toBe(1);
     expect(spawned.kills).toBe(1);
     expect(readFileSync(file, 'utf-8')).toBe('NEW');

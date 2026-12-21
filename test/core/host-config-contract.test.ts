@@ -4,6 +4,7 @@ import {
   ConfigSaveRefusedError,
   definePlugin,
   hostConfig,
+  isConfigSaveRefused,
   type OwnHostConfig,
   ownHostConfig,
   saveFailureText,
@@ -12,10 +13,11 @@ import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 
 // ════════════════════════════════════════════════════════════
-// host-config 契约的只读窄面与落盘失败的说法
+// host-config 契约的只读窄面、拒写的判据与落盘失败的说法
 //
 // ownHostConfig 与 hostConfig 同一个服务名、业务层不同：插件在 uses 里声明它，只读得到本实例在配置文档里那一段的复制品，
 // 文档变了收得到通知，没有写方法，也够不到完整的提供者。saveFailureText 是落盘失败的那一句，拒写与其余失败各一句。
+// isConfigSaveRefused 认得出的（本包的类与另一份副本的同名类）在 config-store.test.ts 的 save 契约里，这里是不算拒写的。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -74,6 +76,16 @@ describe('ownHostConfig', () => {
     host.setPluginConfig('p', { known: 2 });
     await Promise.resolve();
     expect(calls).toBe(1);
+  });
+});
+
+describe('isConfigSaveRefused', () => {
+  it('写入失败等其它拒绝不算拒写，文案里带类名也不算', () => {
+    expect(isConfigSaveRefused(new Error('ConfigSaveRefusedError'))).toBe(false);
+    expect(isConfigSaveRefused(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }))).toBe(false);
+    expect(isConfigSaveRefused('ConfigSaveRefusedError')).toBe(false);
+    expect(isConfigSaveRefused(null)).toBe(false);
+    expect(isConfigSaveRefused(undefined)).toBe(false);
   });
 });
 

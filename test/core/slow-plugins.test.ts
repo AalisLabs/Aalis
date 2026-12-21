@@ -259,23 +259,41 @@ describe('reportSlowPlugins：运行中的关闭', () => {
     await app.stop();
   });
 
-  it('在等别的插件关完的，写明它在等谁', async () => {
+  it('在等别的插件关完的，写明到点时它还在等谁：这之前已经关完的不在里面', async () => {
     const { app, warnings } = world();
     const gate = deferred();
+    const early = deferred();
     const svc = defineService<object>('slow-test:svc');
     await app.plugins.register(
       definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(svc, {}) }),
     );
-    await app.plugins.register(
-      definePlugin({
-        name: 'user',
-        uses: { svc, lifecycle },
-        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => gate.promise),
-      }),
-    );
+    for (const [name, cleaned] of [
+      ['user', gate],
+      ['brief', early],
+      ['other', gate],
+    ] as const) {
+      await app.plugins.register(
+        definePlugin({
+          name,
+          uses: { svc, lifecycle },
+          apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => cleaned.promise),
+        }),
+      );
+    }
     const disabling = app.plugins.disable('provider');
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(warnings).toEqual([closingSaid('provider', '在等 user'), closingSaid('user', OWN)]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(app.plugins.getStatus().find(entry => entry.instanceId === 'provider')?.waitingFor).toEqual([
+      'user',
+      'brief',
+      'other',
+    ]);
+    early.resolve();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(warnings).toEqual([
+      closingSaid('provider', '在等 user、other'),
+      closingSaid('user', OWN),
+      closingSaid('other', OWN),
+    ]);
     gate.resolve();
     await disabling;
     await app.stop();

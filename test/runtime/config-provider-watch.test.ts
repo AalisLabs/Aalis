@@ -177,6 +177,11 @@ describe('FsYamlConfigProvider.watch', () => {
     await quiet();
     expect(hits).toBe(1);
 
+    // 退订时已经排上的那一次核对也不投递：武装即核对，盘上这时与读入的不同
+    provider.watch?.(() => hits++)?.();
+    await quiet();
+    expect(hits).toBe(1);
+
     // 退订之后能重新武装
     unwatch = provider.watch?.(() => hits++) ?? null;
     await settle();

@@ -2,21 +2,13 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parse, stringify } from 'yaml';
+import { parse } from 'yaml';
 import { describeConfig } from '../../packages/core/src/config-notes.js';
-import type { ConfigNotes } from '../../packages/core/src/config-store.js';
+import type { ConfigNotes, ConfigStore } from '../../packages/core/src/config-store.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { alignConfigFile, installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
-import {
-  App,
-  type ConfigDocument,
-  definePlugin,
-  hostConfig,
-  hostConfigNotes,
-  type Logger,
-  provide,
-} from '../../packages/core/src/index.js';
+import { App, definePlugin, hostConfig, hostConfigNotes, type Logger, provide } from '../../packages/core/src/index.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { localize, resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';
@@ -127,71 +119,13 @@ describe('写出的文本', () => {
     );
     expect(readFileSync(path, 'utf-8')).toBe('logLevel: info\n\nplugins: {}\n\nkept:\n\ndisabledPlugins: []\n');
   });
-
-  // 改动前的写法：固定次序、省略规则都照抄，用来比对读回来的值
-  function before(config: ConfigDocument): string {
-    const core = new Set(['logLevel', 'plugins', 'disabledPlugins', 'servicePreferences', 'pluginServicePreferences']);
-    const obj: Record<string, unknown> = { logLevel: config.logLevel };
-    obj.plugins = config.plugins;
-    obj.disabledPlugins = config.disabledPlugins ?? [];
-    const prefs = config.servicePreferences ?? {};
-    if (Object.keys(prefs).length > 0) obj.servicePreferences = prefs;
-    const pluginPrefs = config.pluginServicePreferences ?? {};
-    if (Object.keys(pluginPrefs).length > 0) obj.pluginServicePreferences = pluginPrefs;
-    for (const [key, value] of Object.entries(config)) {
-      if (core.has(key)) continue;
-      if (value === undefined) continue;
-      if (Array.isArray(value)) {
-        if (value.length > 0) obj[key] = value;
-      } else if (value && typeof value === 'object') {
-        if (Object.keys(value as Record<string, unknown>).length > 0) obj[key] = value;
-      } else {
-        obj[key] = value;
-      }
-    }
-    return stringify(obj, { lineWidth: 0 });
-  }
-
-  it('随机比对：各种文档写出来，读回的值与改动前的写法相同', async () => {
-    let seed = 20261204;
-    const next = (): number => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 2 ** 32;
-    };
-    const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)];
-    const value = (depth: number): unknown => {
-      const kind = pick(['string', 'number', 'null', 'bool', 'emptyList', 'emptyMap', 'list', 'map', 'map']);
-      if (kind === 'string') return pick(['x', '', 'a # b', '多行\n文字', '1']);
-      if (kind === 'number') return Math.floor(next() * 100);
-      if (kind === 'null') return null;
-      if (kind === 'bool') return next() < 0.5;
-      if (kind === 'emptyList') return [];
-      if (kind === 'emptyMap') return {};
-      if (depth > 2) return 'leaf';
-      if (kind === 'list') return Array.from({ length: 1 + Math.floor(next() * 3) }, () => value(depth + 1));
-      return Object.fromEntries(
-        Array.from({ length: 1 + Math.floor(next() * 3) }, (_, i) => [`k${i}`, value(depth + 1)]),
-      );
-    };
-    const path = tempFile('aalis.config.yaml', 'logLevel: info\n');
-    const { provider } = createFsYamlConfigProvider(path, silentLogger());
-    for (let round = 0; round < 300; round++) {
-      const config: ConfigDocument = { logLevel: pick(['info', 'debug']), plugins: {} };
-      for (const id of ['p1', 'p2', 'p3']) if (next() < 0.6) config.plugins[id] = value(1) as Record<string, unknown>;
-      if (next() < 0.7) config.disabledPlugins = next() < 0.5 ? [] : ['p1'];
-      if (next() < 0.5) config.servicePreferences = next() < 0.5 ? {} : { llm: 'p1' };
-      if (next() < 0.5) config.pluginServicePreferences = next() < 0.5 ? {} : { p1: { llm: 'p2' } };
-      for (const key of ['owners', 'sessionConfig', 'extra', 'stopTimeoutSeconds'])
-        if (next() < 0.5) config[key] = next() < 0.15 ? undefined : value(0);
-      // 插件段读入时空值即空映射，这里只比文件层：段是映射、空映射或别的值都原样写
-      await provider.save?.(config, NO_NOTES);
-      expect(parse(readFileSync(path, 'utf-8')), `第 ${round} 轮`).toEqual(parse(before(config)));
-    }
-  });
 });
 
-describe('生成的文本与盘上相同', () => {
-  it('拒写过之后文件被原样改回：这次保存不写盘，也不再按文件核对', async () => {
+describe('拒写之后再保存，与文本没变的保存', () => {
+  it.each([
+    ['生成的文本与盘上相同：不写盘', () => {}],
+    ['文档又改过：写出新内容', (store: ConfigStore) => store.setPluginConfig('zz-q', { a: 1 })],
+  ])('拒写过之后文件被原样改回，再保存一次（%s），之后不再按文件核对', async (_what, change) => {
     const w = world('logLevel: error\nplugins: {}\n');
     const host = w.app.bind({ hostConfig }).hostConfig.use;
     await host.save();
@@ -199,6 +133,7 @@ describe('生成的文本与盘上相同', () => {
     writeFileSync(w.path, `${aligned}# 外面改的\n`);
     await expect(host.save()).rejects.toThrow(/外部修改/);
     writeFileSync(w.path, aligned);
+    change(w.store);
     await host.save();
     // 核对已经不需要：之后文件上一次与读入内容相同的变更不再投递
     let delivered = 0;

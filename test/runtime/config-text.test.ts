@@ -507,7 +507,7 @@ function sectionsAsMaps(value: unknown, notes: readonly KeyNote[] | undefined, s
 }
 
 describe('随机比对', () => {
-  it('值与原先整份写出的相同；拿写出的文本当上一份再写一遍，文本不变', () => {
+  it('读回的值与交来的相同；拿写出的文本当上一份再写一遍，文本不变', () => {
     for (let seed = 1; seed <= 400; seed++) {
       const rng = mulberry32(seed);
       const value = randomRecord(rng, 4);

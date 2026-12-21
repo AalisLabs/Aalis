@@ -1371,6 +1371,28 @@ describe('没加载上的原因', () => {
     expect(source.loadFailure('zz-held')).toEqual(reason);
   });
 
+  it('换代码时只有后缀实例同步出错：主实例换上新定义，交回 false，原因是后缀实例的那个错', async () => {
+    const { app, store } = world({ plugins: { 'zz-multi:b': {} } });
+    const multi = (): PluginDefinition => definePlugin({ name: 'zz-multi', reusable: true, apply() {} });
+    const script: Parameters<typeof scripted>[0] = { 'zz-multi': multi() };
+    let failing = false;
+    const source = createPluginDiscovery(app, scripted(script), store, {
+      prepare(_definition, instanceId) {
+        if (failing && instanceId === 'zz-multi:b') throw new Error('zz-multi:b 同步不了');
+        return () => {};
+      },
+      settle() {},
+    });
+    await source.loadAll();
+    const next = multi();
+    script['zz-multi'] = next;
+    failing = true;
+    expect(await source.reload('zz-multi')).toBe(false);
+    expect(app.plugins.getPlugin('zz-multi')?.definition).toBe(next);
+    expect(app.plugins.getPlugin('zz-multi:b')?.definition).not.toBe(next);
+    expect(source.loadFailure('zz-multi')).toBe('zz-multi:b 同步不了');
+  });
+
   it('之后的热扫描导入成了：原因清掉；还是不成的换成这一次的原因', async () => {
     const { discovery } = world();
     const script: Parameters<typeof scripted>[0] = {

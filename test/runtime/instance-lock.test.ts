@@ -169,7 +169,7 @@ describe('acquireInstanceLock', () => {
     },
   );
 
-  // 下面两条靠权限位制造读不了、写不进：root 不受权限位限制，Windows 的 chmod 只切换只读属性
+  // 下面三条靠权限位制造读不了、写不进：root 不受权限位限制，Windows 的 chmod 只切换只读属性
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '锁文件读不了（权限）不猜它是残留：报错，不建新锁',
     () => {
@@ -178,6 +178,18 @@ describe('acquireInstanceLock', () => {
       expect(() => acquireInstanceLock(run, { probe: probe() })).toThrow(/Cannot read lock file/);
       chmodSync(join(run, 'instance.2.lock'), 0o600);
       expect(files()).toEqual(['instance.2.lock']);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '现行锁是残留、更低代号的锁文件读不了：报错，让出刚建的这一代',
+    () => {
+      writeLock(2, holder());
+      writeLock(5, holder());
+      chmodSync(join(run, 'instance.2.lock'), 0o000);
+      expect(() => acquireInstanceLock(run, { probe: probe() })).toThrow(/Cannot read lock file/);
+      chmodSync(join(run, 'instance.2.lock'), 0o600);
+      expect(files()).toEqual(['instance.2.lock', 'instance.5.lock']);
     },
   );
 

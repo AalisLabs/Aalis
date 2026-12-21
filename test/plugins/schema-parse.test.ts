@@ -783,6 +783,8 @@ describe("parseConfig onInvalid: 'error'", () => {
     };
     expect(parse(schema, {}).config).toEqual({ server: { port: 80 } });
     expect(parse(schema, { server: null }).config).toEqual({ server: { port: 80 } });
+    // 严格字段只在数组元素里的，整份配置写错同样拒绝
+    expect(() => parse({ servers: schema.servers }, 'bad')).toThrow('配置整体');
     for (const [raw, path] of [
       ['bad', '配置整体'],
       [{ server: SECRET }, 'server'],

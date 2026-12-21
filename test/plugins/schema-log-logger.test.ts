@@ -54,25 +54,29 @@ describe('LogHub', () => {
     expect(hub.allocSeq()).toBe(2);
   });
 
-  it('监听器抛错（同步或返回被拒的 Promise）不影响其余监听器，也不让日志调用抛出', async () => {
+  it('监听器抛错（同步或返回被拒的 Promise）不影响其余监听器，也不让日志调用抛出，它自己照样收到下一条', async () => {
     const escaped: unknown[] = [];
     const onEscape = (reason: unknown) => void escaped.push(reason);
     process.on('unhandledRejection', onEscape);
     try {
       const hub = new LogHub();
       const seen: string[] = [];
-      hub.onEntry(() => {
+      hub.onEntry(e => {
+        seen.push(`同步抛错 ${e.message}`);
         throw new Error('sink down');
       });
-      hub.onEntry(async () => {
+      hub.onEntry(async e => {
+        seen.push(`拒绝 ${e.message}`);
         throw new Error('async sink down');
       });
-      hub.onEntry(e => seen.push(e.message));
+      hub.onEntry(e => seen.push(`正常 ${e.message}`));
       const log = new DefaultLogger('t', 'debug', hub);
-      expect(() => log.warn('hello')).not.toThrow();
-      log.info('again');
-      expect(seen).toEqual(['hello', 'again']);
-      await new Promise(resolve => setTimeout(resolve, 10));
+      // 两条之间隔开一拍：上一条的拒绝已处理完，抛过错的照样还订阅着
+      for (const message of ['一', '二']) {
+        expect(() => log.warn(message)).not.toThrow();
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      expect(seen).toEqual(['同步抛错 一', '拒绝 一', '正常 一', '同步抛错 二', '拒绝 二', '正常 二']);
       expect(escaped).toEqual([]);
     } finally {
       process.off('unhandledRejection', onEscape);
@@ -101,7 +105,7 @@ describe('LogHub', () => {
 const CAP = 1000; // 违例时会无限送达；数到上限停手，免得阻塞测试进程
 
 describe('日志分发', () => {
-  it('前一个订阅者在回调里同步记日志，后一个按序收到两条，随后加入的只收到排队的那条', () => {
+  it('前一个订阅者在回调里同步记两条日志，后一个按序收到三条，随后加入的只收到排队的那两条', () => {
     const hub = new LogHub();
     const logger = new DefaultLogger('t', 'info', hub);
     const seen: number[] = [];
@@ -111,13 +115,14 @@ describe('日志分发', () => {
       if (++got > 1) return;
       off();
       logger.info('回调里记的');
+      logger.info('回调里又记的');
       hub.onEntry(next => void joined.push(next.seq));
     });
     hub.onEntry(entry => void seen.push(entry.seq));
     logger.info('第一条');
     expect(got).toBe(1);
-    expect(seen).toEqual([0, 1]);
-    expect(joined).toEqual([1]);
+    expect(seen).toEqual([0, 1, 2]);
+    expect(joined).toEqual([1, 2]);
   });
 
   it('订阅者处理一条时退订再重订：同一条日志只送达一次', () => {

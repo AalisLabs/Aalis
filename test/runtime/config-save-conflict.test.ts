@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,6 +79,20 @@ describe('save 写前比对磁盘实况', () => {
     expect(readFileSync(path, 'utf-8')).toBe(B);
   });
 
+  // Windows 没有这样的权限位，root 不受它管
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
+    '写前读不了盘上的文件（没有读权限）：save 抛出，不当成没有文件去盖掉它',
+    () => {
+      writeFileSync(path, A);
+      const { provider } = createFsYamlConfigProvider(path, configLogger);
+      writeFileSync(path, B);
+      chmodSync(path, 0o200);
+      expect(() => saveOf(provider)({ logLevel: 'info', plugins: {} })).toThrow('EACCES');
+      chmodSync(path, 0o600);
+      expect(readFileSync(path, 'utf-8')).toBe(B);
+    },
+  );
+
   it('去抖窗口内（经 ConfigStore）：persist 拒绝，去抖到期后手改进入文档', async () => {
     writeFileSync(path, A);
     const { config, provider } = createFsYamlConfigProvider(path, configLogger);
@@ -118,6 +132,7 @@ describe('save 写前比对磁盘实况', () => {
     ['别的顶层键写成 .inf', `${A.replace('model: x\n', 'model: y\n')}extra: .inf\n`],
     ['服务偏好里写成 .inf', `${A.replace('model: x\n', 'model: y\n')}servicePreferences:\n  llm: .inf\n`],
     ['整份文件的根节点带 !!set 标签', '!!set { a, b }\n'],
+    ['整份文件是一个列表', '- a\n'],
   ])('收不下的配置（%s）：本次变更不生效，之后的保存拒写、盘上原样', async (_where, edited) => {
     writeFileSync(path, A);
     const { config, provider } = createFsYamlConfigProvider(path, configLogger);
@@ -154,6 +169,25 @@ describe('save 写前比对磁盘实况', () => {
     writeFileSync(path, A);
     await quiet();
     expect(seen, '核对之后同内容的事件照常去重').toHaveLength(1);
+  });
+
+  it('拒写之后改成处理器收不下的内容、再原样改回：改回的这次照样投递', async () => {
+    writeFileSync(path, A);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
+    let tries = 0;
+    const seen: Partial<ConfigDocument>[] = [];
+    stop = provider.watch?.(c => {
+      tries++;
+      if (c.logLevel === 'warn') throw new Error('zz-rejected');
+      seen.push(c);
+    });
+    await settle();
+
+    writeFileSync(path, A.replace('info', 'warn'));
+    expect(() => saveOf(provider)({ logLevel: 'debug', plugins: {} })).toThrow(ConfigSaveRefusedError);
+    expect(await waitFor(() => tries === 1)).toBe(true);
+    writeFileSync(path, A);
+    expect(await waitFor(() => seen.length === 1), '文档还领先于文件，要按文件核对').toBe(true);
   });
 
   it('武装即核对：武装前的外部修改在武装后投递，之后 save 不再拒写', async () => {
@@ -193,9 +227,9 @@ describe('save 写前比对磁盘实况', () => {
 
 describe('监听不了', () => {
   it.each([
-    ['fs.watch 不可用', () => path, true],
-    ['文件所在的目录不存在', () => join(dir, 'missing', 'aalis.config.yaml'), false],
-  ] as const)('%s：告警一次，说明手改需重启才生效', (_case, file, fail) => {
+    ['fs.watch 不可用', () => path, true, 'ENOSYS'],
+    ['文件所在的目录不存在', () => join(dir, 'missing', 'aalis.config.yaml'), false, 'ENOENT'],
+  ] as const)('%s：告警一次，点名原因，说明手改需重启才生效', (_case, file, fail, reason) => {
     const { provider } = createFsYamlConfigProvider(file(), configLogger);
     const warns: string[] = [];
     const offHub = hub.onEntry(e => {
@@ -206,6 +240,7 @@ describe('监听不了', () => {
       stop = provider.watch?.(() => {});
       expect(warns).toHaveLength(1);
       expect(warns[0]).toMatch(/无法监听配置文件变更.*重启/);
+      expect(warns[0]).toContain(reason);
     } finally {
       offHub();
     }

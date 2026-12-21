@@ -45,12 +45,15 @@ describe('createFsSecretsProvider', () => {
     expect(createFsSecretsProvider(join(dir, 'vault.yaml'), secretsLogger).label).toBe('vault.yaml');
   });
 
-  it('运行中改成空文件或只剩注释：按空的密钥文件投递，之后照常写回，不拒写', async () => {
+  it('运行中改了内容：照新内容投递；改成空文件或只剩注释：按空的密钥文件投递，之后照常写回，不拒写', async () => {
     writeFileSync(file, 'k: v\n');
     const { provider } = createFsSecretsProvider(file, secretsLogger);
     const seen: unknown[] = [];
     unwatch = provider.watch?.(next => seen.push(next)) ?? null;
     await settle();
+    writeFileSync(file, 'k: w\n');
+    await settle();
+    expect(seen.splice(0)).toEqual([{ k: 'w' }]);
     const tmp = `${file}.edit`;
     writeFileSync(tmp, '# 全部注释掉了\n');
     renameSync(tmp, file);

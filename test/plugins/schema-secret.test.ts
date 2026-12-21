@@ -119,6 +119,19 @@ describe('validateConfig 与 parseConfig 对引用的处理', () => {
     expect(thrown?.message).toContain('llm.apiKey');
   });
 
+  it('parseConfig：不是密钥的字段上写成引用的样子，照类型不符处理：有 default 的回落', () => {
+    const warns: string[] = [];
+    const parsed = parseConfig(
+      { plain: { type: 'string', label: 'P', default: 'd' } },
+      { plain: { $secret: 'k' } },
+      {
+        warn: message => void warns.push(message),
+      },
+    );
+    expect(parsed).toEqual({ plain: 'd' });
+    expect(warns).toEqual(['配置项 plain 期望 string，得到 object，改用默认值 "d"']);
+  });
+
   it('parseConfig：map 密钥字段上的引用不当成一个名为 $secret 的映射交给插件', () => {
     expect(() => parseConfig(SCHEMA, { apiKey: 'x', env: { $secret: 'mcp.env' } })).toThrow('mcp.env');
   });

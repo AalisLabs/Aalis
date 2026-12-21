@@ -220,6 +220,18 @@ describe('applyPluginConfig', () => {
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
   });
 
+  it('没引用这个键的实例不动：它的配置段被宿主改过、还没交给它的，不跟着换上', async () => {
+    const w = world({ plugins: { a: { apiKey: { $secret: 'k' } }, b: {} } }, { k: 'old-PLACEHOLDER' });
+    const b = probe('b');
+    await registerFromDoc(w.app, w.store, probe('a').definition);
+    await registerFromDoc(w.app, w.store, b.definition);
+    w.host().setPluginConfig('b', { model: 'm9' });
+
+    await w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
+    await pluginsSettled(w.app);
+    expect(b.seen).toEqual([{ model: 'm1' }]);
+  });
+
   it('字段名里带点的顶层密钥字段：同样写进原处引用的键，共用它的实例按新值重载', async () => {
     const schema = { 'api.key': { type: 'string', label: 'Key', secret: true } } satisfies ConfigSchema;
     const shared = { 'api.key': { $secret: 'shared' } };
@@ -650,6 +662,16 @@ describe('applyPluginConfig', () => {
     });
   });
 
+  it('新建的后缀实例已在停用名单里：登记成停用，不启动', async () => {
+    const w = world({ plugins: { p: {} }, disabledPlugins: ['p:x'] });
+    const p = probe('p', { reusable: true });
+    await registerFromDoc(w.app, w.store, p.definition);
+    expect(await w.host().applyPluginConfig('p:x', { model: 'm2' })).toMatchObject({ status: 'applied' });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p:x')).toMatchObject({ state: 'disabled', config: { model: 'm2' } });
+    expect(p.seen, '起来的只有主实例').toEqual([{ model: 'm1' }]);
+  });
+
   it('新建后缀实例受理了就写文档、落盘并返回：它的 apply 不返回时照常返回，这时它还在初始化', async () => {
     const w = world({ plugins: { p: {} } });
     const gate = deferred();
@@ -886,6 +908,17 @@ describe('孤儿键', () => {
     w.emit.config?.({ logLevel: 'error', plugins: { p: {} } });
     await w.host().save();
     expect(w.savedSecrets).toEqual([]);
+  });
+
+  it('宿主新建、已经随引用落盘的键：之后手改去掉引用同样不触发删除，由 unreferencedSecrets 列出', async () => {
+    const w = world({ plugins: { p: {} } });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    w.store.watch(() => {});
+    await w.host().applyPluginConfig('p', { apiKey: 'a-PLACEHOLDER' });
+    w.emit.config?.({ logLevel: 'error', plugins: { p: {} } });
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([{ 'p.apiKey': 'a-PLACEHOLDER' }]);
+    expect(w.host().unreferencedSecrets()).toEqual(['p.apiKey']);
   });
 
   it('原样交回引用的提交没写成、文档按文件换下：之后手改去掉引用不触发删除', async () => {
@@ -2436,11 +2469,14 @@ describe('新键名与没有密钥存储的宿主', () => {
     );
   });
 
-  it('宿主没有密钥存储：setPluginConfig 照收密钥字段上的明文（密钥本来就以明文留在文档里）', async () => {
+  it.each([
+    'setPluginConfig',
+    'applyPluginConfig',
+  ] as const)('宿主没有密钥存储：%s 照收密钥字段上的明文（密钥本来就以明文留在文档里）', async method => {
     const { app, store } = hostedApp({ plugins: { p: { model: 'm1' } } });
     apps.push(app);
     await registerFromDoc(app, store, probe('p').definition);
-    app.bind({ hostConfig }).hostConfig.use.setPluginConfig('p', { model: 'm1', apiKey: 'plain-PLACEHOLDER' });
+    await app.bind({ hostConfig }).hostConfig.use[method]('p', { model: 'm1', apiKey: 'plain-PLACEHOLDER' });
     expect(store.getPluginConfig('p')).toEqual({ model: 'm1', apiKey: 'plain-PLACEHOLDER' });
   });
 });

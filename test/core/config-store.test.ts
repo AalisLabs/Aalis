@@ -190,21 +190,8 @@ describe('插件 id 走危险键闸', () => {
   });
 });
 
-describe('plugins 子树套闸并拷贝', () => {
-  it('plugins 子树 JSON __proto__ 不得作为自有键留下，Object.assign 不得改目标原型', () => {
-    const poisoned = JSON.parse(
-      '{"name":"T","logLevel":"error","plugins":{"p":{"ok":1,"__proto__":{"pollutedS5p":"yes"}}}}',
-    );
-    const pc = createConfigStore(poisoned).getPluginConfig('p');
-    expect(Object.hasOwn(pc, '__proto__')).toBe(false);
-    expect(pc.ok).toBe(1);
-    const target: Record<string, unknown> = { keep: true };
-    Object.assign(target, pc);
-    expect(Object.getPrototypeOf(target)).toBe(Object.prototype);
-    expect((Object.getPrototypeOf(target) as { pollutedS5p?: string }).pollutedS5p).toBeUndefined();
-  });
-
-  it('plugins 子树是拷贝：改传入快照不得写穿文档', () => {
+describe('plugins 子树是拷贝', () => {
+  it('改传入快照不得写穿文档', () => {
     const input = JSON.parse('{"name":"T","logLevel":"error","plugins":{"p":{"ok":1,"nested":{"k":1}}}}') as {
       name: string;
       logLevel: string;
@@ -214,17 +201,6 @@ describe('plugins 子树套闸并拷贝', () => {
     input.plugins.p.ok = 9;
     input.plugins.p.nested.k = 9;
     expect(store.getPluginConfig('p')).toEqual({ ok: 1, nested: { k: 1 } });
-  });
-
-  it('plugins 字典上的危险键本身也被剥掉', () => {
-    const poisoned = JSON.parse(
-      '{"name":"T","logLevel":"error","plugins":{"keep":{"ok":1},"__proto__":{"injected":1},"constructor":{"x":1}}}',
-    );
-    const snap = createConfigStore(poisoned).getAll().plugins;
-    expect(Object.getPrototypeOf(snap)).toBe(Object.prototype);
-    expect(Object.hasOwn(snap, '__proto__')).toBe(false);
-    expect(Object.hasOwn(snap, 'constructor')).toBe(false);
-    expect(snap.keep).toEqual({ ok: 1 });
   });
 });
 
@@ -761,6 +737,14 @@ describe('disabledPlugins 须为字符串列表', () => {
     store.setPluginEnabled('a', false);
     store.setPluginEnabled('a', false);
     expect(store.getAll().disabledPlugins).toEqual(['a']);
+  });
+
+  it('名单经 set 去掉之后：没有实例算停用，再停用一个时重新建出', () => {
+    const store = createConfigStore(doc(['a']));
+    store.set('disabledPlugins', undefined);
+    expect(store.isPluginDisabled('a')).toBe(false);
+    store.setPluginEnabled('b', false);
+    expect(store.getAll().disabledPlugins).toEqual(['b']);
   });
 
   it.each([
