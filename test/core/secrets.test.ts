@@ -152,7 +152,7 @@ describe('resolveSecrets', () => {
     const { config, dangling } = resolveSecrets(
       SCHEMA,
       { apiKey: { $secret: 'k1' }, conns: [{ url: 'u', token: { $secret: 'gone' } }], name: { $secret: 'k1' } },
-      key => (store.has(key) ? { value: store.get(key) } : undefined),
+      key => store.get(key),
     );
     expect(config).toEqual({
       apiKey: 'v1',
@@ -166,7 +166,7 @@ describe('resolveSecrets', () => {
   });
 
   it.each([[null], [''], [{}], [[]]])('键在、值是 %j（没填的值）：与键不在一样，引用原样留着并列进 dangling', empty => {
-    const { config, dangling } = resolveSecrets(SCHEMA, { apiKey: { $secret: 'k' } }, () => ({ value: empty }));
+    const { config, dangling } = resolveSecrets(SCHEMA, { apiKey: { $secret: 'k' } }, () => empty);
     expect(config).toEqual({ apiKey: { $secret: 'k' } });
     expect(dangling).toEqual([{ path: 'apiKey', key: 'k' }]);
   });

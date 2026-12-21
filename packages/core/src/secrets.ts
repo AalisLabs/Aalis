@@ -19,7 +19,6 @@ import { t } from './texts.js';
 export function isSecretValue(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
   if (isSecretRef(value)) return false;
-  if (Array.isArray(value)) return value.length > 0;
   if (typeof value === 'object') return Object.keys(value).length > 0;
   return true;
 }
@@ -27,7 +26,6 @@ export function isSecretValue(value: unknown): boolean {
 /** 值里出现的全部引用的键。不看 schema：用来判断一个键还有没有人用，宁可多算 */
 export function referencedKeys(value: unknown, into = new Set<string>()): Set<string> {
   if (isSecretRef(value)) into.add(value.$secret);
-  else if (Array.isArray(value)) for (const item of value) referencedKeys(item, into);
   else if (value !== null && typeof value === 'object') for (const v of Object.values(value)) referencedKeys(v, into);
   return into;
 }
@@ -113,13 +111,13 @@ export interface ResolvedSecrets {
 export function resolveSecrets(
   schema: ConfigSchema | undefined,
   doc: Record<string, unknown>,
-  lookup: (key: string) => { value: unknown } | undefined,
+  lookup: (key: string) => unknown,
 ): ResolvedSecrets {
   const dangling: ResolvedSecrets['dangling'] = [];
   const config = mapSecretFields(schema, doc, (value, at) => {
     if (!isSecretRef(value)) return value;
-    const hit = lookup(value.$secret);
-    if (hit && isSecretValue(hit.value)) return hit.value;
+    const held = lookup(value.$secret);
+    if (isSecretValue(held)) return held;
     dangling.push({ path: at.path, key: value.$secret });
     return value;
   });

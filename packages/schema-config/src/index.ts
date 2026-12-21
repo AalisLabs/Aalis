@@ -476,7 +476,7 @@ export function deepMergeDefaults(
  * 校验问题的原因种类：
  * - `missing`：必填却没配；
  * - `type`：类型或形状不符（如期望字符串却是对象、期望数组却是字符串）；
- * - `not-option`：不是可选值；`pattern`：不匹配正则；`format`：路径的写法不符；
+ * - `not-option`：不是可选值；`pattern`：不匹配正则；`format`：路径或地址的写法不符；
  * - `integer`、`min`、`max`：数值约束；`reserved-key`：映射里用了保留键；
  * - `validate`：字段自己的 validate 判为不合法（含它抛错）。
  */
@@ -898,7 +898,7 @@ function isUnset(field: SchemaField, value: unknown): boolean {
 /** 期望字符串的位置：字符串原样，有限数字转成字符串（YAML 里不加引号的 QQ 号、端口照常可用） */
 function asText(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (Number.isFinite(value)) return String(value);
   return undefined;
 }
 
@@ -1147,7 +1147,7 @@ export function parseInstanceId(instanceId: string): { moduleName: string; suffi
 }
 
 function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }

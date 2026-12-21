@@ -151,8 +151,6 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
   // 让宿主按文件重新核对。否则把文件原样改回的「修好」会被当成空变更跳过，文档与运行态从此偏离文件，
   // 下一次成功保存还会把被拒的改动写进去。
   let reconcilePending = false;
-  let watcher: FSWatcher | null = null;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   function load(): T {
     if (!existsSync(absPath)) return opts.missing();
@@ -248,11 +246,12 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
       // 守目录而非文件：文件可能尚未落盘，建出来时也要能接上
       if (!existsSync(fileDir)) return () => {};
       const fileName = basename(absPath);
+      let watcher: FSWatcher | undefined;
+      let debounceTimer: NodeJS.Timeout | undefined;
       try {
         const schedule = () => {
-          if (debounceTimer) clearTimeout(debounceTimer);
+          clearTimeout(debounceTimer);
           debounceTimer = setTimeout(() => {
-            debounceTimer = null;
             // 读盘失败与解析失败分开：编辑器先删后建式保存的瞬时 ENOENT 不能报成「YAML 写错了」。
             // 读不到安静返回（下一个事件会来），解析失败才出声
             let current: string;
@@ -307,10 +306,9 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
         // 不接 error 会成为未捕获异常、带倒进程（Windows 上被监听的目录被删或不可访问时会报 EPERM）
         watcher.on('error', err => {
           logger.warn(
-            `${label.source}监听出错，已停止监听（${err instanceof Error ? err.message : String(err)}）：手动修改后需重启才生效，重启前的进程保存会被拒绝`,
+            `${label.source}监听出错，已停止监听（${err.message}）：手动修改后需重启才生效，重启前的进程保存会被拒绝`,
           );
           watcher?.close();
-          watcher = null;
         });
         // 武装即核对一次：武装前（启动期）的外部修改不会再有事件，不补就既不生效、又让 save 一直拒写
         schedule();
@@ -320,12 +318,8 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
         );
       }
       return () => {
-        if (debounceTimer) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
+        clearTimeout(debounceTimer);
         watcher?.close();
-        watcher = null;
       };
     },
   };

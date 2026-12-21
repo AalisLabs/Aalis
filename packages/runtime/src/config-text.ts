@@ -56,7 +56,7 @@ function elementPaths(path: string, values: readonly unknown[]): string[] {
   const seen = new Map<string, number>();
   return values.map(value => {
     const id = JSON.stringify(value, (_key, v) =>
-      isPlain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+      isPlain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v,
     );
     const nth = seen.get(id) ?? 0;
     seen.set(id, nth + 1);
@@ -237,7 +237,7 @@ export function renderConfigText(value: Plain, previous: string | null, notes: C
       attach(node, keyNode, child);
       map.items.push(new Pair(keyNode, node));
     }
-    map.comment = join(spaced ? [[], ...pending] : pending);
+    map.comment = join([[], ...pending]);
     return map;
   }
 

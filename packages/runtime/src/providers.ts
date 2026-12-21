@@ -14,8 +14,7 @@ import { exactInteger, openYamlFile } from './yaml-file.js';
 function fileDocument(config: ConfigDocument): Record<string, unknown> {
   const doc: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config)) {
-    const empty =
-      value !== null && typeof value === 'object' && (Array.isArray(value) ? value : Object.keys(value)).length === 0;
+    const empty = value !== null && typeof value === 'object' && Object.keys(value).length === 0;
     if (!empty || key === 'plugins' || key === 'disabledPlugins') doc[key] = value;
   }
   doc.disabledPlugins ??= [];

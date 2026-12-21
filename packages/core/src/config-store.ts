@@ -237,7 +237,7 @@ export function createConfigStore(
   // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们；
   // 密钥存储能落盘时，主配置按文件换下文档就作废（见 watch）。每次提交各造一项：两次提交给一个键的值可以相同，认是哪一次的靠它
   const pending = new Map<string, { value: unknown }>();
-  // 密钥文件拒写过：配置落盘的宿主上，下一次密钥文件变更按文件核对，pending 不再并进读入的内容（见 watch）
+  // 密钥文件拒写过：下一次密钥文件变更按文件核对（见 watch）
   let secretsRefused = false;
   // 还有保存没落定时，最后发起的那一次落定即兑现（失败也兑现），下一次保存接在它后面；都落定了为 undefined
   let saving: Promise<unknown> | undefined;
@@ -348,7 +348,7 @@ export function createConfigStore(
         }
       }
     }
-    return { saved: provider?.save !== undefined, ...(orphansKept && { orphansKept }) };
+    return { saved: provider?.save !== undefined, orphansKept };
   };
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
@@ -435,10 +435,7 @@ export function createConfigStore(
     },
     resolvePluginConfig(instanceId, schema, doc, staged) {
       const source = doc ?? store.getPluginConfig(instanceId);
-      const resolved = resolveSecrets(schema, source, key => {
-        if (staged?.has(key)) return { value: staged.get(key) };
-        return values.has(key) ? { value: values.get(key) } : undefined;
-      });
+      const resolved = resolveSecrets(schema, source, key => (staged?.has(key) ? staged : values).get(key));
       return { ...resolved, config: withoutSessionFields(schema, resolved.config) };
     },
     splitPluginSecrets(instanceId, schema, submitted, base, earlier) {
@@ -530,8 +527,7 @@ export function createConfigStore(
         // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
         fileSecrets = secretMap(next, secretsLabel);
         values = new Map(fileSecrets);
-        // 拒写之后的这次变更按文件核对，同主配置拒写：没写成的密钥作废，与它们一起改的文档退回配置文件上那一份。
-        // 配置不落盘的宿主没有那一份可退，作废了密钥文档里的引用就悬空：照没被拒时的做法，没写成的并进读入的内容，下次保存再写
+        // 拒写之后的这次变更按文件核对。配置不落盘的宿主没有那一份文档可退，作废了密钥文档里的引用就悬空，照没被拒时的做法
         const reconcile = secretsRefused && provider?.save !== undefined;
         secretsRefused = false;
         if (reconcile) {
