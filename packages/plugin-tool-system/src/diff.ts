@@ -59,7 +59,7 @@ export function registerDiffCommand(
           }),
         });
       } catch (err) {
-        // 判定拒的原因（关闭档、要人批时直接拒绝、要问又问不到、没答应），或取不到命令的环境
+        // 判定拒的原因（关闭档、要人批时直接拒绝、要问又问不到、没答应）
         return textOf(err);
       }
       const dir = credential.at(undefined);

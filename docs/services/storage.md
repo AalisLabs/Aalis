@@ -240,14 +240,14 @@ root 名不认识时抛「未知存储根」并附存储根列表；在只读的
 
 ### 宿主控制文件
 
-参考实现在执行点兜底：不管经哪个根，数据目录的 `secrets.yaml` 读写都拒绝，`aalis.config.yaml` 拒绝写入（可以读）；按 (dev, ino) 比对，硬链接与符号链接都挡得住。删除、移动目录，或经 `resolveLocalPath` 以写的方式交出目录的本地路径时，子树里含受保护的文件也拒绝（以读的方式交出目录不查子树）。细节见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)。
+参考实现在存储地址的各方法的执行点兜底：不管经哪个根，数据目录的 `secrets.yaml` 读写都拒绝，`aalis.config.yaml` 拒绝写入（可以读）；按 (dev, ino) 比对，硬链接与符号链接都挡得住。删除、移动目录，或经 `resolveLocalPath` 以写的方式交出目录的本地路径时，子树里含受保护的文件也拒绝（以读的方式交出目录不查子树）。本机文件视图不经这道兜底，读写这两个文件按触及凭据判。细节见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)。
 
 ---
 
 ## 7. 边界与注意事项
 
 1. **watch 去抖**：创建、修改与删除报同一种事件。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
-2. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出这个视图（写入不在回合里时它直接返回，不读原文件；原内容经视图的 `stat` 与 `createReadStream` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
+2. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出一个只读者（读法同这个视图，取到的真实路径就是这次要改的路径的不按凭据的读许可，别的照凭据判；写入不在回合里时检查点直接返回，不读原文件；原内容经只读者的 `stat` 与 `createReadStream` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
 
 ---
 

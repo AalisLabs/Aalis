@@ -620,7 +620,7 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
 宿主的两个控制文件另有一道执行点兜底：不管经哪个根，storage-local 都拒绝读写数据目录的 `secrets.yaml`、
 拒绝改写 `aalis.config.yaml`（读取允许），按 (dev, ino) 比对，硬链接与符号链接都挡得住；要删除、移动、改名的目录
 或 `resolveLocalPath` 以写、删的方式要交出的目录，子树里含受保护的文件时同样拒绝（见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)）。
-它同样只管经 storage 的访问：子进程不受它约束，仍能按 OS 用户权限访问这两个文件。
+它只管经存储地址的访问：本机文件视图读写这两个文件按触及凭据判（全机档放行；别的档里 `secrets.yaml` 读写、主配置写要批），子进程不受它约束，仍能按 OS 用户权限访问这两个文件。
 
 两个文件的分工：schema 里标了 `secret: true` 的字段（API key、token、带账号密码的连接串），值存在 `secrets.yaml`（0600），
 `aalis.config.yaml` 里只有引用 `{ $secret: '<键>' }`，所以经 storage 读主配置读不到这些值；WebUI 的配置接口同样只回引用。

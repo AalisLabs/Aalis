@@ -48,8 +48,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 本机文件视图：按一张触及凭据读写本机的真实路径。每次操作按凭据此刻的判定再核一次（批过的一次性目标也认），判定之后
-// 换成链接的照样拦；列目录不带出读不得的；移动两端与删除按整个换掉判；密钥与主配置按身份照旧拦。经视图的改动交检查点，
-// 按真实路径；存储地址的写入不交。
+// 换成链接的照样拦；列目录不带出读不得的；移动两端与删除按整个换掉判；受保护的路径只按凭据判。经视图的改动交检查点，
+// 按真实路径，原内容经只读者读（这次要改的路径不按凭据的读许可）；存储地址的写入不交。
 // ════════════════════════════════════════════════════════════
 
 /** 临时目录的原写法（macOS 上经 /var 的符号链接）与真实路径 */
@@ -67,6 +67,8 @@ let lists: ProtectedLists;
 let storage: StorageService;
 /** 检查点替身收到的改动：路径、操作、移动的目标 */
 let mutations: Array<[string, string, string?]>;
+/** 检查点替身收到的只读者，按收到的先后 */
+let readers: Array<Pick<LocalFiles, 'stat' | 'createReadStream'>>;
 /** 检查点替身收到改动时另做的一步（判过之后、落盘之前），收操作名 */
 let duringSnapshot: ((op: string) => void) | undefined;
 /** 凭据规整要判的路径时另做的一步（取过真实路径之后、判之前），收规整后的路径 */
@@ -77,6 +79,8 @@ let duringJudge: ((path: string) => void) | undefined;
  */
 const fsCalls = vi.hoisted(() => ({
   after: undefined as ((call: 'stat' | 'readdir', path: string) => void) | undefined,
+  /** 写文件之前另做的一步（抛错即这次写失败），收路径 */
+  beforeWrite: undefined as ((path: string) => void) | undefined,
   opened: [] as FileHandle[],
   realpaths: [] as string[],
   stats: { now: 0, max: 0 },
@@ -104,6 +108,10 @@ vi.mock('node:fs/promises', async importOriginal => {
       fsCalls.after?.('readdir', String(args[0]));
       return result;
     }) as typeof fs.readdir,
+    writeFile: (async (...args: Parameters<typeof fs.writeFile>) => {
+      fsCalls.beforeWrite?.(String(args[0]));
+      return fs.writeFile(...args);
+    }) as typeof fs.writeFile,
     open: (async (...args: Parameters<typeof fs.open>) => {
       const handle = await fs.open(...args);
       fsCalls.opened.push(handle);
@@ -134,13 +142,16 @@ beforeEach(async () => {
     codeDirs: [join(plugins, 'zz-ext')],
   });
   mutations = [];
+  readers = [];
   duringSnapshot = undefined;
   duringJudge = undefined;
   fsCalls.after = undefined;
+  fsCalls.beforeWrite = undefined;
   fsCalls.opened = [];
   app.bind({ provide }).provide.use(checkpoint, {
-    async beforeMutate(path: string, op: string, _load: unknown, toPath?: string) {
+    async beforeMutate(path: string, op: string, reader: (typeof readers)[number], toPath?: string) {
       mutations.push(toPath === undefined ? [path, op] : [path, op, toPath]);
+      readers.push(reader);
       duringSnapshot?.(op);
     },
   } as never);
@@ -359,6 +370,32 @@ describe('本机文件视图', () => {
     expect(statSync(join(project, 'a.sh')).mode & 0o777).toBe(0o755);
   });
 
+  it('排他写：目标早就在的报目标已存在、不交快照；查过不在之后、写之前它出现了，同样报目标已存在，那份原样', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    writeFileSync(join(project, 'old.md'), 'old');
+    await expect(files.writeFile(join(project, 'old.md'), 'mine', { exclusive: true })).rejects.toThrow(/已存在/);
+    expect(mutations).toEqual([]);
+    const target = join(project, 'new.md');
+    duringSnapshot = op => {
+      if (op === 'write') writeFileSync(target, 'other');
+    };
+    await expect(files.writeFile(target, 'mine', { exclusive: true })).rejects.toThrow(/已存在/);
+    expect(readFileSync(target, 'utf8')).toBe('other');
+    expect(readFileSync(join(project, 'old.md'), 'utf8')).toBe('old');
+  });
+
+  it('写不成时：排他写不留下目标；覆写已有文件的，原文件不动', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    writeFileSync(join(project, 'old.md'), 'old');
+    fsCalls.beforeWrite = () => {
+      throw new Error('写不进');
+    };
+    await expect(files.writeFile(join(project, 'new.md'), 'x', { exclusive: true })).rejects.toThrow('写不进');
+    await expect(files.writeFile(join(project, 'old.md'), 'x')).rejects.toThrow('写不进');
+    expect(readdirSync(project).sort()).toEqual(['old.md']);
+    expect(readFileSync(join(project, 'old.md'), 'utf8')).toBe('old');
+  });
+
   it('名字有 250 字节的已有文件写得了：临时文件名不随原名变长', async () => {
     const long = join(project, `${'a'.repeat(246)}.txt`);
     writeFileSync(long, 'old');
@@ -469,12 +506,41 @@ describe('本机文件视图', () => {
     expect(mutations).toEqual([]);
   });
 
-  it('密钥文件按身份照旧拦：全机档读它的真实路径也拒；它的位置上是个空目录时也删不得', async () => {
-    const files = storage.local!(credentialOf('full'));
-    await expect(files.readFile(join(data, 'secrets.yaml'))).rejects.toThrow();
-    rmSync(join(data, 'secrets.yaml'));
-    mkdirSync(join(data, 'secrets.yaml'));
-    await expect(files.rmdir(join(data, 'secrets.yaml'))).rejects.toThrow(/密钥文件/);
+  it('受保护的路径只按凭据判：全机档读数据目录里的密钥文件照读；隔离档批了写主配置，写得进', async () => {
+    expect(await storage.local!(credentialOf('full')).readFile(join(data, 'secrets.yaml'), 'utf8')).toBe(
+      'key: SECRET\n',
+    );
+    writeFileSync(paths.config, 'logLevel: info\n');
+    const credential = credentialOf('isolated');
+    expect(await credential.require([{ effect: 'write', path: paths.config }], async () => ({ ok: true }))).toEqual({
+      allowed: true,
+    });
+    await storage.local!(credential).writeFile(paths.config, 'logLevel: debug\n');
+    expect(readFileSync(paths.config, 'utf8')).toBe('logLevel: debug\n');
+  });
+
+  it('交给检查点的只读者：这次要改的路径不按凭据的读许可，批了写的围栏外文件读得到；经链接指到别处的与别的路径照凭据判', async () => {
+    const target = join(outside, 'x.txt');
+    writeFileSync(target, 'OLD');
+    writeFileSync(join(outside, 'y.txt'), 'Y');
+    symlinkSync(join(outside, 'y.txt'), join(project, 'link'));
+    const credential = credentialOf('isolated');
+    await credential.require([{ effect: 'write', path: target }], async () => ({ ok: true }));
+    expect(await credential.allows('read', target)).toBe(false);
+    const files = storage.local!(credential);
+    await files.writeFile(target, 'NEW');
+    await files.move(join(project, 'link'), join(project, 'moved'));
+    const [written, moved] = readers;
+    expect((await written.stat(target)).size).toBe(3);
+    expect(await text(await written.createReadStream(target))).toBe('NEW');
+    for (const [reader, path] of [
+      [moved, join(project, 'moved')],
+      [written, join(outside, 'y.txt')],
+      [written, join(data, 'secrets.yaml')],
+    ] as const) {
+      await expect(reader.stat(path)).rejects.toThrow('不能读');
+      await expect(reader.createReadStream(path)).rejects.toThrow('不能读');
+    }
   });
 
   it('经视图的写入、建目录、移动、删除交检查点，按真实路径；要新建的每一级目录从上往下各交一次；存储地址的写入不交', async () => {

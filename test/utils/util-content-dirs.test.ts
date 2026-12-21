@@ -1,16 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
   closeSync,
   constants,
   existsSync,
   mkdirSync,
   openSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { snapshot, watchDir } from '../../packages/util-content-dirs/src/files.js';
 import {
   checkRelPath,
@@ -24,8 +26,35 @@ import { within } from '../helpers/settling.js';
 
 // 本机内容目录的工具：相对路径校验、按真实路径限在根内读、删与挪、拆 frontmatter、递归监听（静下才通知一次）。目录是临时目录。
 
+/** 系统调用之间插进的一步：判过之后、打开之前（beforeOpen），按打开的句柄取过属性之后（afterStat） */
+const hooks = vi.hoisted(() => ({
+  beforeOpen: undefined as (() => void) | undefined,
+  afterStat: undefined as (() => void) | undefined,
+}));
+vi.mock('node:fs/promises', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    open: (async (...args: Parameters<typeof fs.open>) => {
+      hooks.beforeOpen?.();
+      const file = await fs.open(...args);
+      const stat = file.stat.bind(file);
+      file.stat = (async (...statArgs: Parameters<typeof file.stat>) => {
+        const result = await stat(...statArgs);
+        hooks.afterStat?.();
+        return result;
+      }) as typeof file.stat;
+      return file;
+    }) as typeof fs.open,
+  };
+});
+
 const temps: string[] = [];
-afterEach(() => removeTemp(temps));
+afterEach(() => {
+  hooks.beforeOpen = undefined;
+  hooks.afterStat = undefined;
+  removeTemp(temps);
+});
 
 const temp = () => {
   const dir = tempDir('zz-content-dirs-');
@@ -52,7 +81,7 @@ describe('readWithin', () => {
     expect(await readWithin(root, 'in.md')).toBe('里面的');
     for (const limit of [9, 9.5, Number.MAX_VALUE]) expect(await readWithin(root, 'in.md', limit)).toBe('里面的');
     await expect(readWithin(root, 'out.md')).rejects.toThrow('之外');
-    await expect(readWithin(root, 'in.md', 3)).rejects.toThrow('超出大小上限');
+    await expect(readWithin(root, 'in.md', 3)).rejects.toThrow('超出大小上限 9B > 3B');
   });
 
   // 打开命名管道要等写入方，等不到就一直挂着，占着的线程放不开
@@ -68,6 +97,63 @@ describe('readWithin', () => {
         closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
       } catch {}
     }
+  });
+
+  /** 判过之后、打开之前把 path 换成 make 造的东西，只换一次 */
+  const swapBeforeOpen = (path: string, make: () => void) => {
+    hooks.beforeOpen = () => {
+      hooks.beforeOpen = undefined;
+      rmSync(path);
+      make();
+    };
+  };
+
+  it.skipIf(process.platform === 'win32')('判过之后换成命名管道：不挂住，报不是普通文件', async () => {
+    const root = temp();
+    const file = join(root, 'SKILL.md');
+    writeFileSync(file, '里面的');
+    swapBeforeOpen(file, () => execFileSync('mkfifo', [file]));
+    try {
+      await expect(within(readWithin(root, 'SKILL.md'), 2000)).rejects.toThrow('不是普通文件');
+    } finally {
+      try {
+        closeSync(openSync(file, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {}
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('判过之后换成指向根外的链接：不读', async () => {
+    const root = temp();
+    const outside = temp();
+    writeFileSync(join(outside, 'secret.md'), '外面的');
+    writeFileSync(join(root, 'in.md'), '里面的');
+    swapBeforeOpen(join(root, 'in.md'), () => symlinkSync(join(outside, 'secret.md'), join(root, 'in.md')));
+    await expect(readWithin(root, 'in.md')).rejects.toMatchObject({ code: 'ELOOP' });
+  });
+
+  // 别的系统上只不跟随最后一段
+  it.skipIf(process.platform !== 'darwin')('判过之后上级目录换成指向根外的链接：不读', async () => {
+    const root = temp();
+    const outside = temp();
+    mkdirSync(join(root, 'sub'));
+    writeFileSync(join(root, 'sub', 'in.md'), '里面的');
+    writeFileSync(join(outside, 'in.md'), '外面的');
+    hooks.beforeOpen = () => {
+      hooks.beforeOpen = undefined;
+      rmSync(join(root, 'sub'), { recursive: true });
+      symlinkSync(outside, join(root, 'sub'));
+    };
+    await expect(readWithin(root, 'sub/in.md')).rejects.toMatchObject({ code: 'ELOOP' });
+  });
+
+  it('按句柄核过大小之后文件变大：读到超过上限就停下，报超出大小上限', async () => {
+    const root = temp();
+    writeFileSync(join(root, 'in.md'), 'abc');
+    hooks.afterStat = () => {
+      hooks.afterStat = undefined;
+      appendFileSync(join(root, 'in.md'), 'defgh');
+    };
+    await expect(readWithin(root, 'in.md', 5)).rejects.toThrow('超出大小上限 6B > 5B');
   });
 });
 

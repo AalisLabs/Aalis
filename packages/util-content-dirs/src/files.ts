@@ -1,9 +1,9 @@
 // 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
-import { createReadStream, watch } from 'node:fs';
+import { constants, watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
-import { lstat, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 
@@ -68,25 +68,36 @@ export function checkExactRelPath(rel: string): string {
 }
 
 /**
+ * macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP。别的系统上只靠 O_NOFOLLOW 不跟随最后一段
+ */
+const noFollow = (path: string) => (process.platform === 'darwin' ? `/.nofollow${path}` : path);
+
+/**
  * 读根下一个文件的文本（UTF-8）：相对路径先校验，取真实路径，落在根的真实路径之外的（经符号链接指出去的）抛错；
- * 不是普通文件的抛错，不打开（命名管道打开时要等写入方、设备读不到头，打开就挂住）；给了 maxBytes 的超过时抛错。
- * 不存在时抛带 ENOENT 的错误
+ * 按判过的真实路径不跟随链接（{@link noFollow} 与 O_NOFOLLOW）、以不阻塞的方式打开，按打开的句柄核是普通文件、核大小，再从
+ * 这个句柄读：判过之后换成链接的报错、不读链接指到的；换进来的命名管道、设备打开不挂住，报不是普通文件。给了 maxBytes 的超过
+ * 时抛错。不存在时抛带 ENOENT 的错误
  */
 export async function readWithin(root: string, rel: string, maxBytes?: number): Promise<string> {
   const base = await realpath(root);
   const real = await realpath(join(base, checkRelPath(rel)));
   if (!inside(base, real)) throw new Error(`${rel} 落在 ${base} 之外`);
-  const s = await stat(real);
-  if (!s.isFile()) throw new Error(`${rel} 不是普通文件（命名管道、设备等），不读`);
-  const checkSize = (size: number) => {
-    if (maxBytes !== undefined && size > maxBytes) throw new Error(`${rel} 超出大小上限 ${size}B > ${maxBytes}B`);
-  };
-  checkSize(s.size);
-  // end 是包含在内的字节下标。多读一个字节即可区别恰好到上限和超限，文件增长时也不整份读入。
-  const end = maxBytes === undefined ? undefined : Math.min(Math.floor(maxBytes), Number.MAX_SAFE_INTEGER);
-  const bytes = await buffer(createReadStream(real, { end }));
-  checkSize(bytes.length);
-  return bytes.toString();
+  const file = await open(noFollow(real), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const s = await file.stat();
+    if (!s.isFile()) throw new Error(`${rel} 不是普通文件（命名管道、设备等），不读`);
+    const checkSize = (size: number) => {
+      if (maxBytes !== undefined && size > maxBytes) throw new Error(`${rel} 超出大小上限 ${size}B > ${maxBytes}B`);
+    };
+    checkSize(s.size);
+    // end 是包含在内的字节下标。多读一个字节即可区别恰好到上限和超限，文件增长时也不整份读入。
+    const end = maxBytes === undefined ? undefined : Math.min(Math.floor(maxBytes), Number.MAX_SAFE_INTEGER);
+    const bytes = await buffer(file.createReadStream({ end, autoClose: false }));
+    checkSize(bytes.length);
+    return bytes.toString();
+  } finally {
+    await file.close();
+  }
 }
 
 /**

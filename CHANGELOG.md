@@ -2505,7 +2505,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 文件工具、`cd` 与 `exec` 改用本机的真实路径：相对路径接在会话的当前目录后，一次调用要碰的全部目标一起交触及的判定，过了经存储的本机文件视图读写。存储加本机文件视图，按一张触及凭据读写，每次操作按凭据再核一次；检查点只记经它的改动，按真实路径记，回滚经回滚方的凭据写回。
 
 - @aalis/api-storage：加本机文件视图 `StorageService.local?(credential)`，交出 `LocalFiles`（`list`、`stat`、`readFile`、`createReadStream`、`writeFile`、`move`、`mkdir`、`delete`）：收绝对路径，结果与交回的路径是真实路径；不带品牌符号的凭据抛错。插件目录视图（`own`、`content`）不带它。
-- @aalis/plugin-storage-local（行为变化）：实现本机文件视图：读取跟随链接取真实路径后按凭据判；写、移动、删除与建目录取上级的真实路径接上最后一段再判，写的目标是链接时拒，移动的两端与删除按整个换掉判；列目录不列读不得的项。写前快照只在本机文件视图里做，存储地址的 `writeFile`、`rename`、`move`、`delete` 不再交检查点。
+- @aalis/plugin-storage-local（行为变化）：实现本机文件视图：读取跟随链接取真实路径后按凭据判；写、移动、删除与建目录取上级的真实路径接上最后一段再判，写的目标是链接时拒，移动的两端与删除按整个换掉判；列目录不列读不得的项。读写受保护的路径（含数据目录的 `secrets.yaml` 与主配置）只按凭据判，不另查宿主控制文件：全机档照读照写，别的档里要批的批了就做得到；存储地址的各方法照旧拦。写前快照只在本机文件视图里做，存储地址的 `writeFile`、`rename`、`move`、`delete` 不再交检查点。
 - @aalis/api-reach：`ReachCredential.allows` 加第三个参数 `whole`（整个换掉这个路径）。@aalis/plugin-reach 照实现。
 - @aalis/api-checkpoint（破坏性）：`beforeMutate` 收真实路径（参数 `path`、`toPath`）；`rollback`、`rollbackWithChat` 加参数 `credential`；`RollbackResult` 的 `errors`、`alsoChangedBy` 里的 `uri` 改名 `path`。
 - @aalis/plugin-checkpoint（破坏性）：按真实路径记，数据目录的 `tmp` 下不记（移动要两端都在它下面）、其余都记，不再按存储根的种类判（原先 data、pluginData、tmp、cache、logs、self 这几种根下的不记）。回滚经交来的凭据开的本机文件视图写回，写不了的（如会话改成关闭本机读写的档位之后）报进 `errors`；没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。清单的字段改成 `path`、`toPath`，改动之前记下的回合回滚不了。
@@ -2550,7 +2550,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 收到的文件留在原处，要用时由新工具取进本机。
 
 - @aalis/plugin-tool-system：加 `file_take`（文件工具，`system` 组），把会话里收到的文件（`ref` 写会话里的文件引用）写到 `path`（必填，绝对或相对当前目录），目标已存在时拒绝、不覆盖，不超过 `file.maxWriteSize`。声明 `touches`（`session:read` 与 `local:write`），普通门槛只有 owner、范围内 0 级、不确认，按一次写交判定（判写进去的位置）。文件先过媒体判据：本会话树的与调用所在会话历史里记下的照取；别的会话的只在读的判定在范围内（判定的 `inRange`），或这一轮的人都是 owner 时才取，取时按普通门槛，别的直接拒、不出卡。可选依赖加记忆服务（判据认历史里记下的引用）。
-- @aalis/api-storage：本机文件视图的 `writeFile` 加 `options.exclusive`：目标已存在就抛错、不覆盖。@aalis/plugin-storage-local 照此实现。
+- @aalis/api-storage：本机文件视图的 `writeFile` 加 `options.exclusive`：目标已存在就抛错、不覆盖。@aalis/plugin-storage-local 照此实现：交过快照之后先以独占方式占住目标再写，查过之后才出现的同样报目标已存在、不盖掉。
 
 ### 去掉跑代码的插件
 
@@ -2587,7 +2587,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 命令按档位进沙箱，环境按这一轮是谁给
 
-- @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全机档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
+- @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全机档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。`start` 起每条命令时按凭据那一刻在哪执行定在哪起（在沙箱档里批过在本机执行的照批过的在本机起），一次调用依次起几条命令、中途换了档的照此刻的起，宿主环境在本机起的那一刻取。
 - @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全机档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、经判定，档位许可的按范围内门槛：在沙箱里跑的（只读、隔离、工作区档）与全机档里在本机跑的都是，要问的（申请在沙箱外执行、沙箱不在或不能用）按普通门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
 - @aalis/plugin-reach（破坏性）：凭据的 `processEnv` 按这一轮是谁与档位给：owner 自己的一轮带登录环境；别人的一轮，以及隔离档在沙箱里，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项，原先一律是 owner 的登录环境。沙箱里 `TMPDIR` 指向本会话临时区，隔离档的 `HOME` 同样指向它。判是不是 owner 经权限服务（新增可选依赖 `authority`），不在时按不是。
 - @aalis/api-reach：`ReachService` 新增 `reportEnv`，收客户端报的环境快照。@aalis/plugin-reach：快照按根会话存在内存，新的替换旧的，根会话删除时清掉；报过快照的会话树里子进程以它为基础环境，代替 owner 的 login shell 环境，其余规则不变。
@@ -2837,7 +2837,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 检查点的写前快照：新建的目录、权限位与大文件
 
-- @aalis/api-checkpoint（破坏性）：`beforeMutate` 的第三个参数由读原内容的函数 `loadOriginal` 改成这次改动所经的本机文件视图（`Pick<LocalFiles, 'stat' | 'createReadStream'>`），原内容由检查点经它读；op 多一种 `mkdir`（视图要新建这个目录）。自定义存储后端要照改。新增依赖 `@aalis/api-storage`。
+- @aalis/api-checkpoint（破坏性）：`beforeMutate` 的第三个参数由读原内容的函数 `loadOriginal` 改成存储为这次改动给的只读者（`Pick<LocalFiles, 'stat' | 'createReadStream'>`，读法同本机文件视图，这次要改的路径不按凭据的读许可：批了写、没批读的路径原内容也备份得上），原内容由检查点经它读；op 多一种 `mkdir`（视图要新建这个目录）。自定义存储后端要照改。新增依赖 `@aalis/api-storage`。
 - @aalis/api-storage：`LocalStat` 加 `mode`（权限位）；`LocalFiles.writeFile` 的选项加 `mode`（新建文件时的权限位，覆写已有文件时照旧沿用原文件的）；`LocalFiles` 加 `rmdir`（只删空目录，不存在、不是目录、不空时分别抛 `ENOENT`、`ENOTDIR`、`ENOTEMPTY`）。别的本机文件视图实现要补上 `rmdir` 与 `mode`。
 - @aalis/plugin-storage-local：本机文件视图要新建目录时（写文件、移动时顺带建的上级目录与 `mkdir`），对要新建的每一级从上往下先交检查点；实现 `rmdir`、`mode`。
 - @aalis/plugin-checkpoint：回滚删掉这一轮新建的文件时，连同这一轮建的、已经空了的目录一起删；此前留下空目录。恢复这一轮删掉或移走的文件时照原来的权限位，此前按默认权限新建，可执行脚本丢掉执行位，0600 的凭据文件变成别人读得到。超过 `maxFileSize` 的文件不再整份读进内存，这类文件读不出时，清单里的原因从「原文件读取失败」变成「文件过大」。
@@ -2848,7 +2848,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-checkpoint、@aalis/plugin-session-server、@aalis/plugin-webui-client：新增只回对话：会话协议 `turn/rewind` 的 scope 加 `chat`，只删这一轮的消息与向量条目，不碰文件；WebUI 回滚菜单多一项「回滚这一轮对话」。
 - @aalis/plugin-checkpoint、@aalis/plugin-session-server、@aalis/plugin-webui-client：回滚了文件之后可以撤销一次：会话协议新增 `turn/rewind/undo`，WebUI 回滚的成功提示上有「撤销文件回滚」。撤销同样不覆盖回滚之后又被改过的文件；删掉的消息不恢复。回滚过、还没撤销的一轮不能再回滚文件，同一轮的回滚与撤销同一时刻只跑一个。
 - @aalis/plugin-webui-client：之后又被改过、没有动的文件另起一条不自动消失的提示，点名列出；什么都没变、又有没能回滚的或冲突时，不再同时写「这一轮没有可以回滚的改动」。
-- @aalis/api-checkpoint（破坏性）：`rollback` 多一个参数 `scope`（`RollbackScope`：`code`、`chat`、`code-and-chat`），`rollbackWithChat` 与 `RollbackWithChatResult` 删掉，新增 `undoRollback`；`RollbackResult` 删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 与 `removedMessages` 必有。`beforeMutate` 交来的视图多要 `createReadStream`：这一轮结束时经它按流读改过的路径。
+- @aalis/api-checkpoint（破坏性）：`rollback` 多一个参数 `scope`（`RollbackScope`：`code`、`chat`、`code-and-chat`），`rollbackWithChat` 与 `RollbackWithChatResult` 删掉，新增 `undoRollback`；`RollbackResult` 删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 与 `removedMessages` 必有。`beforeMutate` 交来的只读者多要 `createReadStream`：这一轮结束时经它按流读改过的路径。
 - @aalis/api-session-protocol（破坏性）：`turn/rewind` 的 scope 加 `chat`，结果删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 必有；新增方法 `turn/rewind/undo`。
 
 ### 回滚入口只给有检查点的回合
@@ -3081,7 +3081,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 技能由来源经贡献点交来，写技能的工具挪进用户技能
 
 - 新包 @aalis/api-skills：贡献点 `skills:source`（`SkillSource`：`id`、`dirs()` 交此刻的技能目录 `SkillDir { dir, place? }`、`yields?` 与没声明它的同名时让位、`remove?` 删技能文件夹）与服务描述符 `skills`（`SkillsService`：`maxSkillBytes`、`list()`、`find(name, sessionId)`；`SkillInfo` 带 `name`、`alias`、`exposed`、`description`、`dir`、`place?`、`source`）。同名规则：先比场所（处处可见的在前），再比让位，再比位次（贡献的全局键）；处处可见的在全部处处可见的里算，限场所的在处处可见的加同一场所的里算，同名第一个露出原名，其余露出 `hashedName(名字, 来源的全局键[接场所键])`。
-- 新包 @aalis/util-content-dirs：本机内容目录（插件包里的、项目 `.aalis/` 下的，不在存储根里）的列、按真实路径限在根内读（只读普通文件，命名管道、设备等不打开）、限在根内删，按工作区列表取各项目的 `<root>/.aalis/<sub>`；`followDir` 跟着一个目录的变动重读：先挂递归监听再读，挂不上的由调用方按时比对快照、再试挂监听，读串行，读着时再来只排一次尾随，读失败保留上一版。
+- 新包 @aalis/util-content-dirs：本机内容目录（插件包里的、项目 `.aalis/` 下的，不在存储根里）的列、按真实路径限在根内读（不跟随链接、以不阻塞的方式打开，按打开的句柄核是普通文件，判过之后换成链接、命名管道的也不读、不挂住）、限在根内删，按工作区列表取各项目的 `<root>/.aalis/<sub>`；`followDir` 跟着一个目录的变动重读：先挂递归监听再读，挂不上的由调用方按时比对快照、再试挂监听，读串行，读着时再来只排一次尾随，读失败保留上一版。
 - @aalis/plugin-skills（破坏性）：只做注册表，收 `skills:source` 交来的目录，不再依赖存储、不写文件，不再读 `self:/skills/`。服务描述符 `skills` 挪到 api-skills，服务只剩 `maxSkillBytes`、`list`、`find`：去掉 `createSkill`、`updateSkill`、`deleteSkill`、`addSkillFile`、`removeSkillFile`、`listSkillFiles`、`readSkillFile`、`rescan`、`loadSkillForSession`、`getLoadedSkills`，去掉导出 `SkillsService`、`SkillFileInput`、`skills`。去掉工具 `skill_rescan`：每个目录挂递归监听，挂不上的每回合开始时比对快照、再试挂监听；各来源的目录每回合重取。写技能的五个工具挪到 plugin-custom-skills。`maxSkills` 改成每个技能目录的上限。同名的技能都留着：清单、`list_skills`、`/skills` 与设置页写露出的名字，`load_skill` 收露出的名字或 alias，`list_skills` 每项加 `source`；会话已加载的技能与正文贡献的局部 id 按 alias 记。`enabledSkills` 写名字的管所有同名的、写 alias 的只管那一个，下拉可选项的值改成 alias。限场所的技能只在场所是它的会话里，会话管理缺席时一个都不出现。处处可见的技能目录登记成给命令只读的根，插件包里的也是。设置页列全部登记、加「来源」一列，详情加 alias、来源与场所，行键改成技能文件夹的真实路径；删除只在来源给了删除的行上，交给来源删。必需依赖去掉 storage、加 lifecycle，可选依赖加 session-manager；包依赖去掉 api-storage，加 api-authority、api-session-manager、api-skills、util-content-dirs。
 - 新包 @aalis/plugin-custom-skills：用户技能。全局 `self:/custom-skills/`（激活时建出）与各项目工作区的 `<root>/.aalis/skills`（写技能时随之建出）经 `skills:source` 交给注册表，声明让位、给删除。「技能编写」组（`skill-authoring`）六个工具，owner 门槛、不声明确认：从 plugin-skills 挪来的 `skill_create`、`skill_update`、`skill_delete`、`skill_add_file`、`skill_remove_file`（名字与参数不变，原在分组 `skills`），与新的 `skill_promote`（把项目里的挪到全局）。新建落会话所在的项目，别的落全局；落下之后会与某个会话里看得见的同名技能撞上时报错；只改本插件交的技能，别的来源的回只读。写之前每个要写的文件各交一项触及判定（删除与提升按整个文件夹），过了经本机文件视图写。
 - create-aalis：standard 档加装 @aalis/plugin-custom-skills。

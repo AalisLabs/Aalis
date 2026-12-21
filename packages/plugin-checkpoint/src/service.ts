@@ -86,7 +86,7 @@ interface Recording {
   snapshotted: Set<string>;
   /** 备份文件计数器 */
   blobIndex: number;
-  /** 各路径最近一次改动所经的视图：记下改完的样子经它读 */
+  /** 各路径最近一次改动时存储给的只读者：记下改完的样子经它读 */
   views: Map<string, StateReader>;
   /** 一轮在结束时关上，撤销记录在回滚完时关上；关上之后的改动不记 */
   open: boolean;
@@ -346,13 +346,13 @@ export class CheckpointServiceImpl implements CheckpointService {
       rec.files.push({ path, action: 'mkdir' });
       return;
     }
-    // 删除、移动的是链接本身，经视图读到的是它指到的内容：不备份，回滚时删掉的如实报回不去（不写成一份普通文件），移走的照常原路移回
+    // 删除、移动的是链接本身，读到的是它指到的内容：不备份，回滚时删掉的如实报回不去（不写成一份普通文件），移走的照常原路移回
     if (symlink) {
       rec.files.push({ path, action: op, toPath, skipped: t('notSnapshotSymlink') });
       return;
     }
 
-    // 原内容经这次改动所经的视图读，超过上限的不读内容（data 是大小）；判过大小之后文件变大的，读到超过上限就停下，同样按过大记。
+    // 原内容经存储给的只读者读，超过上限的不读内容（data 是大小）；判过大小之后文件变大的，读到超过上限就停下，同样按过大记。
     // 只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合开始前
     // 就存在、且没有备份的文件直接删掉（这个路径结束时的样子没变就删），所以读取失败的 write 记成 'write' + skipped，回滚时如实报
     // 「不可回滚」
@@ -933,7 +933,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
   }
 
-  /** 记下 rec 里回滚要动的各路径此刻的样子，经各自最近一次改动所经的视图读；读不出的不记（回滚时按改过处理）并告警 */
+  /** 记下 rec 里回滚要动的各路径此刻的样子，经各自最近一次改动时的只读者读；读不出的不记（回滚时按改过处理）并告警 */
   private async statesOf(rec: Recording): Promise<PathStates> {
     const states: PathStates = {};
     for (const path of actedOn(rec.files)) {

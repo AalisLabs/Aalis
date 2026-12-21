@@ -27,6 +27,7 @@ import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import { CheckpointServiceImpl, normalizeConfig } from '../../packages/plugin-checkpoint/src/service.js';
 import { t } from '../../packages/plugin-checkpoint/src/texts.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
@@ -34,7 +35,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { readEntriesOf } from '../fixtures/memory-entries.js';
-import { fullCredential } from '../fixtures/reach.js';
+import { fullCredential, reachOf, USER } from '../fixtures/reach.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -185,6 +186,42 @@ describe('checkpoint × storage (真 fs)', () => {
       expect(readlinkSync(join(ws, 'locked', 'b'))).toBe(target);
     },
   );
+
+  it('隔离档里批了写围栏外的路径：凭据读不得它们，写前快照照样记下原内容与回合结束时的样子，回滚恢复原样', async () => {
+    const target = join(ws, 'notes.md');
+    writeFileSync(target, 'ORIGINAL\n');
+    const fence = join(base, 'fence');
+    mkdirSync(fence);
+    writeFileSync(join(fence, 'out.md'), 'OUT\n');
+    const isolated = issueCredential(() => reachOf({ tier: 'isolated', home: fence }), {
+      userHome: USER,
+      instancePrefix: 'AALIS_',
+      owner: true,
+      baseEnv: async () => ({}),
+      canonical: async path => path,
+      noSandbox: () => undefined,
+    });
+    const requests = [
+      { effect: 'write' as const, path: target },
+      { effect: 'write' as const, path: join(ws, 'out.md'), whole: true as const },
+    ];
+    expect(await isolated.require(requests, async () => ({ ok: true }))).toEqual({ allowed: true });
+    expect(await isolated.allows('read', target)).toBe(false);
+    expect(await isolated.allows('read', join(ws, 'out.md'))).toBe(false);
+
+    const turnId = await runTurn('s-fence', async () => {
+      const view = storage.local(isolated);
+      await view.writeFile(target, 'NEW\n');
+      await view.move(join(fence, 'out.md'), join(ws, 'out.md'));
+    });
+    expect(readFileSync(target, 'utf-8')).toBe('NEW\n');
+
+    const result = await svc.rollback('s-fence', turnId, 'code', credential);
+    expect(result).toMatchObject({ ok: true, errors: [], conflicts: [] });
+    expect(readFileSync(target, 'utf-8')).toBe('ORIGINAL\n');
+    expect(readFileSync(join(fence, 'out.md'), 'utf-8')).toBe('OUT\n');
+    expect(existsSync(join(ws, 'out.md'))).toBe(false);
+  });
 
   it('move 回滚：源端复原且目标被清掉，不留重复文件', async () => {
     writeFileSync(join(ws, 'a.txt'), 'hello');

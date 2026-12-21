@@ -9,7 +9,7 @@ import { isStorageNotFound, type LocalFiles } from '@aalis/api-storage';
 
 export type PathState = { kind: 'absent' } | { kind: 'directory' } | { kind: 'file'; size: number; sha256: string };
 
-/** 经它读路径的视图 */
+/** 经它读路径：本机文件视图，或存储为一次改动给的只读者 */
 export type StateReader = Pick<LocalFiles, 'stat' | 'createReadStream'>;
 
 type Shape = { kind: 'absent' } | { kind: 'directory' } | { kind: 'file'; size: number };

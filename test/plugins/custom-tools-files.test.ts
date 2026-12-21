@@ -75,33 +75,23 @@ async function boot(
   return { call, registry, file, dir };
 }
 
-const growth = vi.hoisted(() => ({ enabled: false, bytes: 0, path: '' }));
-vi.mock('node:fs', async original => {
-  const fs = await original<typeof import('node:fs')>();
-  return {
-    ...fs,
-    createReadStream(path: string, options: Parameters<typeof fs.createReadStream>[1]) {
-      const stream = fs.createReadStream(path, options);
-      if (path === growth.path)
-        stream.on('data', chunk => {
-          growth.bytes += chunk.length;
-        });
-      return stream;
-    },
-  };
-});
+const growth = vi.hoisted(() => ({ enabled: false }));
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>();
   return {
     ...fs,
-    async stat(path: string) {
-      const info = await fs.stat(path);
-      if (growth.enabled && path.endsWith(join('demo', 'tool.yaml'))) {
-        growth.enabled = false;
-        growth.path = path;
-        await fs.appendFile(path, `\n#${'字'.repeat(150000)}`);
-      }
-      return info;
+    async open(path: string, ...rest: [number]) {
+      const handle = await fs.open(path, ...rest);
+      if (!growth.enabled || !path.endsWith(join('demo', 'tool.yaml'))) return handle;
+      growth.enabled = false;
+      const stat = handle.stat.bind(handle);
+      return Object.assign(handle, {
+        stat: async () => {
+          const info = await stat();
+          await fs.appendFile(path, `\n#${'字'.repeat(150000)}`);
+          return info;
+        },
+      });
     },
   };
 });
@@ -110,11 +100,11 @@ it('量过大小后定义增长到超过字节上限，即使字符数未超限�
   growth.enabled = true;
   onTestFinished(() => {
     growth.enabled = false;
-    growth.path = '';
   });
   const { registry, file } = await boot();
-  expect(growth.bytes).toBe(200001);
-  expect((await readFile(file, 'utf8')).length).toBeLessThan(200000);
+  const grown = await readFile(file);
+  expect(grown.length).toBeGreaterThan(200000);
+  expect(grown.toString().length).toBeLessThan(200000);
   expect(registry.has('demo')).toBe(false);
 });
 

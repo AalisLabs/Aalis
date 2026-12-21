@@ -58,8 +58,8 @@ const LIST_STATS = 16;
  * 2. 在每条 API 内对 `..` 穿越做规范化与校验，防止"workspace:/../../etc/passwd"
  *    这类逻辑越界 bug。
  * 3. 把所有读/写/删过一道 logger，作为统一审计点。
- * 4. 宿主控制文件的执行点兜底：不管经哪个根进来，密钥文件读写都拒，主配置拒写（见 {@link HostFileGuard}）。
- * 5. 按触及凭据开本机文件视图（{@link LocalView}）：文件工具按真实路径读写，每次操作按凭据再核一次，改动交检查点。
+ * 4. 存储地址的各方法上宿主控制文件的执行点兜底：不管经哪个根进来，密钥文件读写都拒，主配置拒写（见 {@link HostFileGuard}）。
+ * 5. 按触及凭据开本机文件视图（{@link LocalView}）：文件工具按真实路径读写，每次操作只按凭据再核一次，改动交检查点。
  *
  * 它无法阻止子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件——
  * 这种隔离只能靠 OS 用户权限、容器或 OS 级沙箱。
@@ -122,8 +122,8 @@ function parseUri(uri: string): { root: string; relPath: string } {
 }
 
 /**
- * 宿主控制文件的执行点兜底：密钥文件读写都拒，主配置拒写，只许 runtime 自己读写它们。
- * 不管目标经哪个根进来都查：
+ * 存储地址的各方法上宿主控制文件的执行点兜底：密钥文件读写都拒，主配置拒写。本机文件视图不经它：那里读写这两个文件按凭据判，
+ * 批了就做得到。不管目标经哪个根进来都查：
  * - 文件本身：按 (dev, ino) 比，硬链接与符号链接都挡得住；文件还不存在时按真实路径比（按 api-reach 的 foldPath 折叠后比，
  *   macOS 与 Windows 的卷默认不分大小写），落在控制文件路径之下的也拒（不许把它建成目录）；
  *   ino 按 bigint 取：Windows 的 64 位文件 ID 转成 number 会丢低位，不同文件可能撞号；
@@ -628,6 +628,23 @@ async function openRegular(real: string): Promise<FileHandle> {
   }
 }
 
+/** 判过的真实路径的属性：本机文件视图的 stat 与交给检查点的只读者共用 */
+async function statOf(real: string): Promise<LocalStat> {
+  const s = await stat(noFollow(real));
+  return { ...localEntry(basename(real), real, s), birthtime: s.birthtime.toISOString(), mode: s.mode & 0o777 };
+}
+
+/** 以独占方式占住判过的目标：directory 为真建空目录，否则建空文件；目标已在（含查过之后才出现的）时报目标已存在 */
+async function occupy(target: string, directory: boolean): Promise<void> {
+  try {
+    if (directory) await mkdir(noFollow(target));
+    else await (await open(noFollow(target), 'wx')).close();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new TextError(t('targetExists'));
+    throw err;
+  }
+}
+
 /** 列目录的次序：先目录后文件，各按名字排 */
 const dirsFirstByName = (a: LocalEntry, b: LocalEntry) =>
   a.isDirectory !== b.isDirectory ? (a.isDirectory ? -1 : 1) : a.name.localeCompare(b.name);
@@ -652,7 +669,6 @@ function localEntry(name: string, path: string, s: Stats): LocalEntry {
 class LocalView implements LocalFiles {
   constructor(
     private readonly credential: ReachCredential,
-    private readonly guard: HostFileGuard,
     private readonly logger: Logger,
     private readonly services: Services,
   ) {}
@@ -680,9 +696,7 @@ class LocalView implements LocalFiles {
   }
 
   async stat(path: string): Promise<LocalStat> {
-    const real = await this.readable(path);
-    const s = await stat(noFollow(real));
-    return { ...localEntry(basename(real), real, s), birthtime: s.birthtime.toISOString(), mode: s.mode & 0o777 };
+    return statOf(await this.readable(path));
   }
 
   async readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer> {
@@ -708,13 +722,19 @@ class LocalView implements LocalFiles {
     if (existing?.isSymbolicLink()) throw new TextError(t('symlink'));
     if (existing?.isDirectory()) throw new TextError(t('overwriteDirectory'));
     await this.permit(target);
-    await this.guard.check(target, 'write');
     if (existing && options?.exclusive) throw new TextError(t('targetExists'));
     // 先建目录再快照文件：清单里目录排在文件之前，回滚逆序先删文件、再删空了的目录
     await this.makeDir(dirname(target));
     await this.snapshot(target, 'write');
-    // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644；新建时用调用方给的（检查点恢复删掉的文件）
-    await atomicWrite(noFollow(target), data, existing ? existing.mode & 0o777 : options?.mode);
+    // 排他写同移动先以独占方式占住目标：查过之后才出现的占不住，报目标已存在、不盖掉；改名原子地换掉占位，写不成时删掉占位
+    if (options?.exclusive) await occupy(target, false);
+    try {
+      // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644；新建时用调用方给的（检查点恢复删掉的文件）
+      await atomicWrite(noFollow(target), data, existing ? existing.mode & 0o777 : options?.mode);
+    } catch (err) {
+      if (options?.exclusive) await unlink(noFollow(target)).catch(() => {});
+      throw err;
+    }
     this.logger.info(`storage.local.write ${target} size=${Buffer.byteLength(data)}`);
     return target;
   }
@@ -725,8 +745,6 @@ class LocalView implements LocalFiles {
     const moving = await lstat(source);
     await this.permit(source, true);
     await this.permit(target, true);
-    await this.guard.check(source, 'write', true);
-    await this.guard.check(target, 'write');
     const existing = await lstatOf(target);
     // 大小写不敏感的卷上只改大小写：目标就是源本身（身份相同、同一个上级、名字折叠后相同），照常改名，不占位。目标的写法是目录里
     // 另有的一项时不算（大小写敏感的卷上名字只差大小写的两个硬链接）；同一个文件的别的名字（硬链接）也不算：改名对同一个文件的
@@ -741,15 +759,7 @@ class LocalView implements LocalFiles {
     await this.makeDir(dirname(target));
     // 先以独占方式占住目标（源是目录建空目录，否则建空文件）再交快照：快照读源文件期间别人在目标位置建出的东西不会被改名盖掉。
     // 目标已在（早就在的与查过之后才出现的）就占不住，报目标已存在，这时还没有记下这次移动
-    if (!recase) {
-      try {
-        if (moving.isDirectory()) await mkdir(noFollow(target));
-        else await (await open(noFollow(target), 'wx')).close();
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new TextError(t('targetExists'));
-        throw err;
-      }
-    }
+    if (!recase) await occupy(target, moving.isDirectory());
     try {
       await this.snapshot(source, 'rename', target, moving.isSymbolicLink());
       // Windows 上改名换不掉已有的目录：先删目录占位，从这里到改名之间别人在目标位置建出的东西让改名失败
@@ -768,7 +778,6 @@ class LocalView implements LocalFiles {
   async mkdir(path: string): Promise<string> {
     const target = await landing(path);
     await this.permit(target);
-    await this.guard.check(target, 'write');
     await this.makeDir(target);
     this.logger.info(`storage.local.mkdir ${target}`);
     return target;
@@ -778,7 +787,6 @@ class LocalView implements LocalFiles {
     const target = await landing(path);
     const s = await lstat(target);
     await this.permit(target, true);
-    await this.guard.check(target, 'write', true);
     await this.snapshot(target, 'delete', undefined, s.isSymbolicLink());
     await removeTree(noFollow(target));
     this.logger.info(`storage.local.delete ${target}`);
@@ -789,7 +797,6 @@ class LocalView implements LocalFiles {
     const target = await landing(path);
     const s = await lstat(target);
     await this.permit(target, true);
-    await this.guard.check(target, 'write', true);
     if (!s.isDirectory()) throw Object.assign(new TextError(t('notDirectory')), { code: 'ENOTDIR' });
     if ((await readdir(noFollow(target))).length > 0)
       throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
@@ -798,11 +805,11 @@ class LocalView implements LocalFiles {
     this.logger.info(`storage.local.rmdir ${target}`);
   }
 
-  /** 读的路径：跟随链接取真实路径，凭据此刻许读，不是密钥文件 */
-  private async readable(path: string): Promise<string> {
+  /** 读的路径：跟随链接取真实路径，凭据此刻许读；真实路径在 changing（这次要改的路径）里的不判 */
+  private async readable(path: string, changing: readonly string[] = []): Promise<string> {
     const real = await realpath(absolute(path));
-    if (!(await this.credential.allows('read', real))) throw new TextError(t('localReadRefused', { path: real }));
-    await this.guard.check(real, 'read');
+    if (!changing.includes(real) && !(await this.credential.allows('read', real)))
+      throw new TextError(t('localReadRefused', { path: real }));
     return real;
   }
 
@@ -821,8 +828,8 @@ class LocalView implements LocalFiles {
   }
 
   /**
-   * 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断。交出这个视图，原内容经它读，
-   * 按这张凭据此刻的判定；删除、移动的是链接本身时 symlink 为 true（视图读的是链接指到的内容）
+   * 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断。原内容与回合结束时的样子经
+   * {@link readerFor} 读；删除、移动的是链接本身时 symlink 为 true（读的是链接指到的内容）
    */
   private async snapshot(
     path: string,
@@ -832,7 +839,19 @@ class LocalView implements LocalFiles {
   ): Promise<void> {
     // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
     // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
-    await this.services.get(checkpoint)?.beforeMutate(path, op, this, toPath, symlink);
+    const reader = this.readerFor(toPath === undefined ? [path] : [path, toPath]);
+    await this.services.get(checkpoint)?.beforeMutate(path, op, reader, toPath, symlink);
+  }
+
+  /**
+   * 交给检查点的只读者：读法同这个视图的 stat 与 createReadStream（跟随链接取真实路径），真实路径就是 paths（这次要改的路径）
+   * 之一的不按凭据的读许可：批了写、没批读的路径也备份得上。经链接指到别处的与别的路径照凭据判，借它读不到凭据读不得的
+   */
+  private readerFor(paths: readonly string[]): Pick<LocalFiles, 'stat' | 'createReadStream'> {
+    return {
+      stat: async path => statOf(await this.readable(path, paths)),
+      createReadStream: async path => (await openRegular(await this.readable(path, paths))).createReadStream(),
+    };
   }
 }
 
@@ -855,7 +874,6 @@ async function landing(path: string): Promise<string> {
 class LocalStorage implements StorageService {
   constructor(
     private readonly roots: ReadonlyMap<string, ScopedStorageService>,
-    private readonly guard: HostFileGuard,
     private readonly logger: Logger,
     private readonly services: Services,
   ) {}
@@ -899,7 +917,7 @@ class LocalStorage implements StorageService {
   }
   local(credential: ReachCredential): LocalFiles {
     if (!isReachCredential(credential)) throw new TextError(t('noCredential'));
-    return new LocalView(credential, this.guard, this.logger, this.services);
+    return new LocalView(credential, this.logger, this.services);
   }
 }
 
@@ -934,7 +952,7 @@ export default definePlugin({
     for (const root of roots) {
       scoped.set(root.name, new ScopedStorageService(root, guard, logger, caps.lifecycle.use.onDispose));
     }
-    caps.provide.use(storage, new LocalStorage(scoped, guard, logger, caps.services.use), { label: t('provideLabel') });
+    caps.provide.use(storage, new LocalStorage(scoped, logger, caps.services.use), { label: t('provideLabel') });
 
     // 诊断检查项：可写的各根真的写得进去，按根各报一项
     caps.doctor.use.registerCheck({

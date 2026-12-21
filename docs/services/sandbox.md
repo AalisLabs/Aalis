@@ -49,10 +49,11 @@ function commandResult(
 
 - `status`：这台机器上的沙箱能不能用；不能用时 `reason` 是给人看的原因，写明怎么办。
 - `spawn`：策略取凭据此刻的 `sandboxPolicy()`（含这次调用批过的目标），环境取 `processEnv('sandbox')` 再叠上命令的 `env`，在沙箱里起 `cmd`，回 [process 服务](./process.md) 的进程句柄：输出、等待与中止（停掉整个进程组）都同它的 `spawn`。三种情形抛错、不起进程：沙箱不能用；凭据不是触及插件签发的（`isReachCredential` 认不出）；此刻这次调用的命令不在沙箱里执行（档位改了，或没有本地效果，`sandboxPolicy()` 抛错）。
-- `prepareCommand`：起命令的工具共用的一步，先交判定，准了回 `start` 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 `host` 没有：
-  - 凭据的 `exec` 是 `sandbox`、沙箱在且能用、没申请 `host`：交「在沙箱里执行」（`{ effect: 'exec', host: false }`）与申请的读写（路径经凭据的 `at` 取绝对路径）、联网；`start` 经沙箱起，批过的读写与联网由凭据并进这条命令的沙箱策略；该联网却没有公网代理可连（凭据的 `networkUnavailable`）时照起、按断网跑，等待的结果在错误输出末尾写明「这条命令没联网」与原因，不退回直连；
-  - `exec` 是 `host`（全机档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；`start` 经进程服务在本机起，环境取凭据的 `processEnv('host')` 再叠上命令的 `env`。宿主环境在准了之后取：取的期间关掉本机读写的，取环境抛错、什么都不起；改成别的档位的不再判，同改档之前已经起了的命令一样照起；
-  - 上面的与工具自己的 `requests` 一起交一次，不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。准了之后工具可以先经存储做别的（存储认这次批过的目标，如建输出目录），再调 `start`。
+- `prepareCommand`：起命令的工具共用的一步，先交判定，准了回 `start` 再起。交什么判定按凭据此刻在哪执行、沙箱在不在且能用、申请了 `host` 没有：
+  - 凭据的 `exec` 是 `sandbox`、沙箱在且能用、没申请 `host`：交「在沙箱里执行」（`{ effect: 'exec', host: false }`）与申请的读写（路径经凭据的 `at` 取绝对路径）、联网，批过的读写与联网由凭据并进这条命令的沙箱策略；
+  - `exec` 是 `host`（全机档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；
+  - `start` 起每条命令时按凭据那一刻的 `exec` 定在哪起，判定之后改了档的不再判（一次调用依次起几条命令时，中途换档的照此刻的起）：此刻是 `sandbox`、这次调用没在沙箱档里批过在本机执行的，经沙箱起，该联网却没有公网代理可连（凭据的 `networkUnavailable`）时照起、按断网跑，等待的结果在错误输出末尾写明「这条命令没联网」与原因，不退回直连；别的经进程服务在本机起，环境取凭据那一刻的 `processEnv('host')` 再叠上命令的 `env`，此刻没有本地效果（关掉了本机读写）的取环境抛错、什么都不起。在沙箱档里批过在本机执行的（申请了 `host`，或判定时沙箱不在、不能用），之后仍是沙箱档时照批过的在本机起；
+  - 上面两种判定与工具自己的 `requests` 一起交一次，不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。准了之后工具可以先经存储做别的（存储认这次批过的目标，如建输出目录），再调 `start`。
   - 凭据此刻带命令的上限（api-reach 的 `limits`，现在只有隔离档）时，`start` 起的命令到了 `seconds` 按中止停下（进程组整组停：命令先退出、留下的同组后台进程也到时停下；Windows 上没有进程组，根进程先退出时留下的进程不在管内），等待的结果在错误输出末尾写明超过了时长上限；Windows 之外经 `/bin/sh` 先设 `ulimit` 再换成命令：每个进程的 CPU 秒数（`cpuSeconds`），单个文件的大小（`bytes` 按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块算的 sh 上，单个文件的上限是一半）。内存与进程数 macOS 上限不住，不设。文件夹合计在判定里量（见 api-reach 的 `require`）。
 
 - `commandResult`：跑一条命令、收它的结果，交回给模型的 JSON 文本，跑命令的工具共用（`exec` 与用户工具用它）。`launch` 起命令（含它之前的取目录、`prepareCommand`）；它抛出的回 `{ error, exitCode: -1 }`，`signal` 已断开的回 `{ aborted: true, message: '命令已中止', exitCode: -1 }`。起了的输出边跑边写进 `output`（给了的话），结束后回 `{ exitCode, stdout, stderr }`，两路各自超过 `maxOutputSize` 字节截断。`signal` 断开时被信号结束的另带 `aborted: true` 与 `message`，中止前已正常退出的按实际退出回报、另带 `note: '调用已中止'`；没中止而被信号结束的 `note` 写明是哪个信号。

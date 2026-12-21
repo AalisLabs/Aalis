@@ -42,14 +42,15 @@ export interface SandboxService {
 export const sandbox = defineService<SandboxService>('sandbox');
 
 /**
- * 起命令的一次调用：先交判定，准了回 start 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
- * - 在沙箱里：交「在沙箱里执行」、申请的读写（路径经凭据的 at 取绝对路径）与联网，批过的由凭据并进这条命令的沙箱策略；该联网
- *   却没有公网代理可连（凭据的 networkUnavailable）时照起、按断网跑，结果的错误输出末尾写明原因；
+ * 起命令的一次调用：先交判定，准了回 start 再起。交什么判定按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
+ * - 在沙箱里：交「在沙箱里执行」、申请的读写（路径经凭据的 at 取绝对路径）与联网，批过的由凭据并进这条命令的沙箱策略；
  * - 在本机（命令在本机执行的档位即全机，沙箱不在、不能用，或申请了 host）：交「在沙箱外执行」（沙箱档里要问），申请的读写与
- *   联网不交（本机执行不受沙箱限制）；准了之后取凭据的宿主环境，命令另加的环境变量叠在它上面。取的期间关掉本机读写的，取环境
- *   抛错、什么都不起；改成别的档位的不再判，同改档之前已经起了的命令一样照起。
+ *   联网不交（本机执行不受沙箱限制）。
  * requests 是工具自己要碰的目标（如要读的输入、要写的输出目录），与上面的一起交一次（approve 是这次工具调用的 approveFor）；
  * 不准时抛出它回的话，什么都不起。准了之后工具可以先经存储做别的（存储认这次批过的目标），再调 start 起命令。
+ * start 起每条命令时按凭据那一刻在哪执行定在哪起，判定之后改了档的不再判：此刻在沙箱里执行、这次调用没在沙箱档里批过在本机
+ * 执行的，经沙箱起，该联网却没有公网代理可连（凭据的 networkUnavailable）时照起、按断网跑，结果的错误输出末尾写明原因；别的
+ * 在本机起，环境取凭据此刻的宿主环境，命令另加的环境变量叠在它上面，此刻没有本地效果的取环境抛错、什么都不起。
  * 凭据此刻带命令的上限（api-reach 的 CommandLimits）时，start 到了时长上限按中止停下，错误输出末尾写明；Windows 之外经 sh 先设
  * ulimit 再换成命令：每个进程的 CPU 秒数，单个文件的大小（按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块
  * 算的 sh 上，单个文件的上限是一半）
@@ -71,8 +72,9 @@ export async function prepareCommand(
     readonly requests?: readonly ReachRequest[];
   },
 ): Promise<(command: Omit<SandboxCommand, 'credential'>) => Promise<SpawnHandle>> {
+  const { exec } = credential;
   const sandboxed =
-    !asked.host && credential.exec === 'sandbox' && services.sandbox.present && services.sandbox.use.status.available;
+    !asked.host && exec === 'sandbox' && services.sandbox.present && services.sandbox.use.status.available;
   const outside: ReachRequest[] = sandboxed
     ? [
         ...(asked.read ?? []).map(path => ({ effect: 'read' as const, path: credential.at(path) })),
@@ -82,12 +84,13 @@ export async function prepareCommand(
     : [];
   const verdict = await credential.require([{ effect: 'exec', host: !sandboxed }, ...outside, ...requests], approve);
   if (!verdict.allowed) throw new Error(verdict.message);
-  const env = sandboxed ? undefined : await credential.processEnv('host');
+  // 在沙箱档里批过在本机执行的（申请了 host，或沙箱不在、不能用）：之后仍是沙箱档时照批过的在本机起
+  const hostApproved = !sandboxed && exec === 'sandbox';
   const spawn = async (command: Omit<SandboxCommand, 'credential'>) => {
-    if (!sandboxed)
+    if (credential.exec !== 'sandbox' || hostApproved)
       return services.proc.spawn(command.cmd, command.args, {
         cwd: command.cwd,
-        env: { ...env, ...command.env },
+        env: { ...(await credential.processEnv('host')), ...command.env },
         signal: command.signal,
       });
     const handle = await services.sandbox.use.spawn({ ...command, credential });

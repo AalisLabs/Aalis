@@ -22,10 +22,10 @@ import { textLines } from '../../packages/schema-i18n/src/index.js';
 import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
-// 起命令的共用步骤 prepareCommand：先交判定，准了回 start 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
-// 在沙箱里的交「在沙箱里执行」、申请的读写（路径经凭据的 at 取）与联网、工具自己的目标，start 经沙箱起；在本机的交「在沙箱外
-// 执行」与工具自己的目标（申请的读写与联网不交），准了再取凭据的宿主环境，start 在本机起。全部一起交一次；不准时抛出它回的话，
-// 不取环境、什么都不起。凭据、沙箱与进程服务都是替身，记下调用的先后
+// 起命令的共用步骤 prepareCommand：先交判定，准了回 start 再起。交什么判定按凭据此刻在哪执行、沙箱在不在且能用、申请了 host
+// 没有：在沙箱里的交「在沙箱里执行」、申请的读写（路径经凭据的 at 取）与联网、工具自己的目标；在本机的交「在沙箱外执行」与工具
+// 自己的目标（申请的读写与联网不交）。全部一起交一次；不准时抛出它回的话，不取环境、什么都不起。start 起每条命令时按凭据那一刻
+// 在哪执行定在哪起，在本机起的那一刻取宿主环境。凭据、沙箱与进程服务都是替身，记下调用的先后
 // ════════════════════════════════════════════════════════════
 
 const HANDLE = {
@@ -44,8 +44,12 @@ function fakes(opts: {
   const order: string[] = [];
   const judged: ReachRequest[][] = [];
   const approvers: unknown[] = [];
+  /** 凭据此刻在哪执行：用例改它模拟中途换档 */
+  const state: { exec: ReachCredential['exec'] } = { exec: opts.exec };
   const fake = {
-    exec: opts.exec,
+    get exec() {
+      return state.exec;
+    },
     limits: opts.limits,
     networkUnavailable: opts.networkUnavailable,
     at: (input: string) => resolve('/zz/w', input),
@@ -57,6 +61,7 @@ function fakes(opts: {
     },
     async processEnv(mode: 'sandbox' | 'host') {
       order.push(`env:${mode}`);
+      if (state.exec === 'none') throw new Error('<没有本地效果>');
       return opts.env ?? { ZZ_HOST_ENV: '1' };
     },
   };
@@ -83,7 +88,7 @@ function fakes(opts: {
     sandbox: { present: sandbox !== undefined, use: sandbox as SandboxService },
     proc,
   };
-  return { credential, services, order, judged, approvers, sandboxCalls, procCalls };
+  return { credential, state, services, order, judged, approvers, sandboxCalls, procCalls };
 }
 
 const approve = async () => ({ ok: true as const });
@@ -133,7 +138,7 @@ describe('prepareCommand：先交判定，准了再起', () => {
       { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus },
       { host: true } as const,
     ],
-  ])('%s：交在沙箱外执行与工具自己的目标（申请的读写与联网不交），准了再取宿主环境，start 在本机起', async (_label, opts, host) => {
+  ])('%s：交在沙箱外执行与工具自己的目标（申请的读写与联网不交）；start 在本机起，起的时候取宿主环境', async (_label, opts, host) => {
     const f = fakes(opts);
     const start = await prepareCommand(f.services, {
       credential: f.credential,
@@ -142,7 +147,7 @@ describe('prepareCommand：先交判定，准了再起', () => {
       requests: OWN,
     });
     expect(f.judged).toEqual([[{ effect: 'exec', host: true }, ...OWN]]);
-    expect(f.order).toEqual(['require', 'env:host']);
+    expect(f.order).toEqual(['require']);
     expect(await start(COMMAND)).toBe(HANDLE);
     expect(f.order).toEqual(['require', 'env:host', 'host']);
     expect(f.procCalls).toEqual([
@@ -188,6 +193,38 @@ describe('prepareCommand：先交判定，准了再起', () => {
     const f = fakes({ ...opts, allowed: false });
     await expect(prepareCommand(f.services, { credential: f.credential, approve })).rejects.toThrow('<不准的原因>');
     expect(f.order).toEqual(['require']);
+    expect(f.sandboxCalls).toEqual([]);
+    expect(f.procCalls).toEqual([]);
+  });
+});
+
+describe('prepareCommand：起每条命令时按凭据此刻在哪执行', () => {
+  it('判定时在沙箱里、起之前改成全机档：这条在本机起，宿主环境此刻取', async () => {
+    const f = fakes({ exec: 'sandbox', sandbox: { available: true } });
+    const start = await prepareCommand(f.services, { credential: f.credential, approve });
+    await start(COMMAND);
+    f.state.exec = 'host';
+    expect(await start(COMMAND)).toBe(HANDLE);
+    expect(f.order).toEqual(['require', 'sandbox', 'env:host', 'host']);
+  });
+
+  it('判定时在本机（全机档）、起之前改回沙箱档：这条在沙箱里起', async () => {
+    const f = fakes({ exec: 'host', sandbox: { available: true } });
+    const start = await prepareCommand(f.services, { credential: f.credential, approve });
+    await start(COMMAND);
+    f.state.exec = 'sandbox';
+    expect(await start(COMMAND)).toBe(HANDLE);
+    expect(f.order).toEqual(['require', 'env:host', 'host', 'sandbox']);
+  });
+
+  it.each([
+    ['判定时在沙箱里', { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus }],
+    ['判定时在本机', { exec: 'host' as const }],
+  ])('%s、起之前关掉了本机读写：抛错，什么都不起', async (_label, opts) => {
+    const f = fakes(opts);
+    const start = await prepareCommand(f.services, { credential: f.credential, approve });
+    f.state.exec = 'none';
+    await expect(start(COMMAND)).rejects.toThrow('<没有本地效果>');
     expect(f.sandboxCalls).toEqual([]);
     expect(f.procCalls).toEqual([]);
   });
