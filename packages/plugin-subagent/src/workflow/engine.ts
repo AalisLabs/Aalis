@@ -16,12 +16,15 @@ import {
   type ToolNodeSpec,
   type WaitNodeSpec,
   type WorkflowDef,
+  type WorkflowRun,
 } from './spec.js';
 
 const MAX_OUTPUT_PREVIEW = 1000;
 /** 原因最多多少字：文字对象的参数截到它（上游的整段报错可能在参数里），随运行历史落盘 */
 const ERROR_MAX = 200;
 const DEFAULT_AGENT_TIMEOUT_SEC = 120;
+/** 应用停止或本插件关闭时中止运行给的原因：运行与在跑的节点记被打断，别的原因中止的记取消 */
+export const INTERRUPTED = new DOMException('运行被打断', 'AbortError');
 
 /** 执行碰会话的节点：参数都已插值 */
 export interface NodeRunner {
@@ -243,7 +246,10 @@ interface RunOptions {
   vars: Record<string, unknown>;
   runner: NodeRunner;
   logger: Logger;
-  /** 取消信号：中止后不再调度新节点，阻塞中的 wait、agent 节点立即失败；tool 节点收到它，是否提前返回由工具决定 */
+  /**
+   * 中止信号（取消，或原因为 {@link INTERRUPTED} 的打断）：中止后不再调度新节点，阻塞中的 wait、agent 节点立即结束；tool 节点收到
+   * 它，是否提前返回由工具决定
+   */
   signal: AbortSignal;
   /** 节点开始、送达与完成时回调，跳过的只记在最终结果里 */
   onProgress: () => void;
@@ -254,7 +260,7 @@ interface RunOptions {
  * 返回最终的 WorkflowRun（不含 runId/workflowId/startedAt 等元数据，由 caller 填充）。
  */
 export async function runDag(opts: RunOptions): Promise<{
-  status: 'success' | 'failed' | 'cancelled';
+  status: Exclude<WorkflowRun['status'], 'running'>;
   nodes: NodeRunInfo[];
   error?: string | TextRef;
 }> {
@@ -282,11 +288,17 @@ export async function runDag(opts: RunOptions): Promise<{
       if (node.out) outputs[node.out] = result;
       logger.debug(`run=${runId} node=${id} ok (${info.finishedAt - info.startedAt}ms)`);
     } catch (err) {
-      info.status = 'failed';
+      const error = errorReason(err);
       info.finishedAt = Date.now();
-      info.error = errorReason(err);
-      firstError ??= truncateParams(t('nodeFailed', { id, error: info.error }), ERROR_MAX);
-      logger.warn(`run=${runId} node=${id} failed: ${toSource(info.error)}`);
+      if (signal.reason === INTERRUPTED) {
+        info.status = 'interrupted';
+        info.error = t('interrupted');
+      } else {
+        info.status = 'failed';
+        info.error = error;
+        firstError ??= truncateParams(t('nodeFailed', { id, error }), ERROR_MAX);
+      }
+      logger.warn(`run=${runId} node=${id} ${info.status}: ${toSource(error)}`);
     } finally {
       onProgress();
     }
@@ -306,6 +318,9 @@ export async function runDag(opts: RunOptions): Promise<{
 
   // 单独生成最终结果，让运行中的记录仍显示等待。
   const allNodes = nodes.map<NodeRunInfo>(info => (info.status === 'pending' ? { ...info, status: 'skipped' } : info));
+  if (signal.reason === INTERRUPTED) {
+    return { status: 'interrupted', nodes: allNodes, error: firstError ?? t('interrupted') };
+  }
   if (signal.aborted) return { status: 'cancelled', nodes: allNodes, error: firstError ?? undefined };
   if (firstError) return { status: 'failed', nodes: allNodes, error: firstError };
   return { status: 'success', nodes: allNodes };

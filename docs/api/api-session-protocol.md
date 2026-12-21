@@ -14,7 +14,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 
 与 [api-platform](../services/platform.md) 的分工：平台契约管 Aalis 接入外部聊天平台（连接、账号、按会话发消息），每个 IM 适配器一个实例；会话协议管 owner 自己的客户端怎么看到和操作会话，IM 房间经平台契约产生会话，owner 经会话协议看到同一批会话。
 
-**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.5.2`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
+**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.6.0`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
 
 ## 帧
 
@@ -371,18 +371,18 @@ interface BackgroundTask {
   kind: 'tool-call';          // 宿主维护的封闭集合，以后按加法加
   label: string;              // 显示名：工具调用是工具名
   call?: { tool: string; turnId: string; callId: string };  // tool-call 才有；callId 就是工具卡的 itemId
-  status: 'running' | 'completed' | 'failed' | 'stopped' | 'aborted';
+  status: 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted';
   startedAt: number;
   endedAt?: number;
   lastLine?: string;          // 输出的最后一行
   lastOutputAt?: number;      // 最后一次有输出的时刻
-  reason?: string;            // 失败或中断的一句原因
+  reason?: string;            // 失败或被打断的一句原因
   exitCode?: number;          // 命令的退出码（取自登记，工具撤回登记、Aalis 重启之后照样在）
   display?: ToolDisplay;      // 同工具卡：按工具声明的展示种类从参数解析，不带退出码
 }
 ```
 
-- **状态**：失败是结果带 `error` 或退出码不为 0；被停止是经 `background/stop`、`background/stopAll` 或模型自己停的；被中断是工具撤回登记、工具注册表停用或 Aalis 重启时还在跑的。界面只画推送来的状态：按了停止之后等推送，不先自行标成已停止。
+- **状态**：失败是结果带 `error` 或退出码不为 0；被停止是经 `background/stop`、`background/stopAll` 或模型自己停的；被打断是工具撤回登记、工具注册表停用或 Aalis 重启时还在跑的。界面只画推送来的状态：按了停止之后等推送，不先自行标成已停止。
 - **不下发的**：模型给的参数与工具的结果都不下发。`display` 按工具现在的声明从参数解析，工具已撤回登记时没有；退出码在 `exitCode`，取自后台任务登记（随登记落盘），不随工具在不在。
 - **推送的节拍**：开始、结束、停止与删除立即推；只有最后一行与最后输出时间变了的暂存起来，每秒至多推一次；状态变了时，暂存的那次并进这一次。删掉的（会话删除、超出保留）在 `removes` 里。`background/watch` 不依赖后台任务登记在不在，登记晚些上线时照样推。
 - **服务不在**：没有后台任务登记时，`background/list`、`background/output`、`background/stop`、`background/move` 回 `unsupported`；`background/stopAll` 照样停子会话的回合。子会话有回合在跑、对话服务却无法停止回合时，`background/stopAll` 回 `unsupported`，什么都不停。任务不认识回 `not-found`，会话不存在回 `not-found`。

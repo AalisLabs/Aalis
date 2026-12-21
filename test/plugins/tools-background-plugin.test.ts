@@ -22,7 +22,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-tools 的转后台接线：配置的两项上限、backgroundTasks 服务、会话名下的事的登记、会话删除事件与应用停机、
-// 停用时落成 aborted 并写进插件数据、停用之后不再接可转后台的调用、storage 晚于本插件上线时照样读回。
+// 停用时落成 interrupted 并写进插件数据、停用之后不再接可转后台的调用、storage 晚于本插件上线时照样读回。
 // 执行器本身的规则见 tools-background.test.ts，重启读回见 test/integration/background-restart.test.ts。
 // ════════════════════════════════════════════════════════════
 
@@ -208,18 +208,18 @@ describe('plugin-tools 的转后台接线', () => {
   });
 
   // 经门面登记的工具在执行器开始关时随撤回中止，原因是工具撤回登记
-  it('应用停机时在跑的落成 aborted 并写进插件数据', async () => {
+  it('应用停机时在跑的落成 interrupted 并写进插件数据', async () => {
     const files = new Map<string, string>();
     const w = await start({}, { storage: pluginDataStorage(files) });
     await w.run({ runInBackground: true });
     await w.app.stop();
     const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
     expect(saved.tasks.map(t => [t.status, t.reason])).toEqual([
-      ['aborted', expect.objectContaining({ source: '工具 zz_slow 已撤回登记' })],
+      ['interrupted', expect.objectContaining({ source: '工具 zz_slow 已撤回登记' })],
     ]);
   });
 
-  it('停用时在跑的落成 aborted 并写进插件数据', async () => {
+  it('停用时在跑的落成 interrupted 并写进插件数据', async () => {
     const files = new Map<string, string>();
     const w = await start({}, { storage: pluginDataStorage(files) });
     await w.run({ runInBackground: true });
@@ -229,12 +229,12 @@ describe('plugin-tools 的转后台接线', () => {
     await w.app.plugins.unload(toolsPlugin.name);
     const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
     expect(saved.tasks.map(t => [t.status, t.reason])).toEqual([
-      ['aborted', expect.objectContaining({ source: '工具 zz_slow 已撤回登记' })],
+      ['interrupted', expect.objectContaining({ source: '工具 zz_slow 已撤回登记' })],
       ['completed', undefined],
     ]);
   });
 
-  it('直接登记在执行器上的工具不随撤回中止：停用时在跑的由本插件的清理落成 aborted 并写进插件数据', async () => {
+  it('直接登记在执行器上的工具不随撤回中止：停用时在跑的由本插件的清理落成 interrupted 并写进插件数据', async () => {
     const files = new Map<string, string>();
     const w = await start({}, { storage: pluginDataStorage(files) });
     const registry = w.app.bind({ services }).services.use.get(tools);
@@ -268,7 +268,7 @@ describe('plugin-tools 的转后台接线', () => {
     await w.app.plugins.unload(toolsPlugin.name);
     const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
     expect(saved.tasks.map(t => [t.label, t.status, t.reason])).toEqual([
-      ['zz_kept', 'aborted', expect.objectContaining({ source: '应用停止或工具注册表停用时还在跑' })],
+      ['zz_kept', 'interrupted', expect.objectContaining({ source: '应用停止或工具注册表停用时还在跑' })],
     ]);
   });
 

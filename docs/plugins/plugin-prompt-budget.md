@@ -54,7 +54,7 @@ export default definePlugin({
 {
   "sessionId": "...",
   "ageMs": 1234,
-  "observedAt": "2026-...",
+  "observedAt": "5/18 16:32",
   "tag": "OK | INFO | WARN | CRITICAL",
   "used": 12345,
   "contextWindow": 32000,
@@ -71,6 +71,8 @@ export default definePlugin({
   "advice": "预算健康，无需干预。"
 }
 ```
+
+`observedAt` 是记下这份用量的时刻，按服务所在的时区写；`ageMs` 是到现在过了多少毫秒。
 
 无数据（首轮调用前 / 该 session 从未调过 LLM）：
 
@@ -114,7 +116,7 @@ plugin-agent                             plugin-webui-server
 
 - 总代码 < 140 行
 - 0 业务逻辑、0 计算，仅缓存最近一次事件
-- 运行时依赖：`@aalis/api-tools`（`tools` 描述符）、`@aalis/api-session-manager`（`sessionManager` 描述符与 `accessOf`）、`@aalis/util-bounded-map`；`@aalis/core` 为 peer
+- 运行时依赖：`@aalis/api-tools`（`tools` 描述符）、`@aalis/api-session-manager`（`sessionManager` 描述符与 `accessOf`）、`@aalis/schema-message`（时刻的写法）、`@aalis/util-bounded-map`；`@aalis/core` 为 peer
 
 ## 何时启用
 

@@ -82,11 +82,13 @@ async function setup({ withI18n = true, language }: { withI18n?: boolean; langua
     { runInBackground: true },
     toolRequest({ sessionId, platform: 'webui', userId: 'console', inbound: {}, turnId: 'zz-turn', callId: 'zz-call' }),
   );
-  // 工具撤回登记：后台的任务落成 aborted，原因是宿主写的「已撤回登记」
+  // 工具撤回登记：后台的任务落成 interrupted，原因是宿主写的「已撤回登记」
   withdraw();
   /** 最近推出的这个任务的原因 */
   return async () => {
-    await vi.waitFor(() => expect(c.notifications('background/changed').at(-1)?.upserts[0]?.status).toBe('aborted'));
+    await vi.waitFor(() =>
+      expect(c.notifications('background/changed').at(-1)?.upserts[0]?.status).toBe('interrupted'),
+    );
     return c.notifications('background/changed').at(-1)?.upserts[0]?.reason;
   };
 }

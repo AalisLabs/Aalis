@@ -366,14 +366,14 @@ describe('停下节点开的那一轮', () => {
     expect(hub.aborted).toEqual([{ sessionId: message.sessionId, options: expect.objectContaining({ turnId }) }]);
   });
 
-  it('停用本插件：在跑的运行取消，节点开的一轮停下', async () => {
+  it('停用本插件：在跑的运行被打断，节点开的一轮停下', async () => {
     const { hub, define, run } = await setup();
     await define(flow(agentNode('a')));
     const running = run();
     const paused = await pauseTurn(hub);
     await vi.waitFor(() => expect(paused.turnId).not.toBe(''));
     const disabled = hub.app.plugins.disable(subagent.name);
-    expect((await running).status).toBe('cancelled');
+    expect((await running).status).toBe('interrupted');
     expect(hub.aborted).toEqual([
       { sessionId: paused.sessionId, options: expect.objectContaining({ turnId: paused.turnId }) },
     ]);

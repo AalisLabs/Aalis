@@ -85,13 +85,13 @@ function Elapsed({ since }: { since: number }) {
   return useElapsed(since);
 }
 
-const ENDINGS = { completed: t('done'), stopped: t('stopped'), aborted: t('interrupted') };
+const ENDINGS = { completed: t('done'), stopped: t('stopped'), interrupted: t('turnInterrupted') };
 /** 结局的语气：失败用危险色 */
 export const ENDING_TONES = {
   completed: undefined,
   failed: 'error',
   stopped: 'inactive',
-  aborted: 'inactive',
+  interrupted: 'inactive',
 } as const;
 
 /** 结束了的任务的结局 */
@@ -211,7 +211,7 @@ function shortPath(path: string): string {
 
 /**
  * 后台任务的一行：第一行是命令（或工具名），占满整行；第二行是状态与耗时、工作目录与动作；下面是最后一行，以及失败或
- * 中断的原因
+ * 被打断的原因
  */
 function TaskRow({ task, onOutput }: { task: BackgroundTask; onOutput?(): void }) {
   const command = commandOf(task);

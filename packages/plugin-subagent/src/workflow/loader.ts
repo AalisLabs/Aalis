@@ -4,8 +4,9 @@
 
 import type { TurnPeople } from '@aalis/api-authority';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
+import type { BoundWebui, NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
-import { TextError, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, textOf } from '@aalis/schema-i18n';
 import { parse, stringify } from 'yaml';
 import { t } from '../texts.js';
 import { validName } from '../types.js';
@@ -58,16 +59,14 @@ export function normalizeDef(raw: unknown, fallbackId?: string): LoadedDef | nul
   };
 }
 
-function validFileDef(def: LoadedDef | null, file: string, logger?: Logger): def is LoadedDef {
-  if (!def) logger?.warn(`workflow 文件格式不合法: ${file}`);
-  else if (!def.id || /[/\\\0]/.test(def.id))
-    logger?.warn(`workflow 文件 ${file} 的 id 为空或带 /、\\、NUL，不载入: ${JSON.stringify(def.id)}`);
-  else {
-    const err = validateGraph(def);
-    if (!err) return true;
-    logger?.warn(`workflow "${def.id}" 校验失败: ${toSource(err)}`);
-  }
-  return false;
+/** 定义文件里的定义；不合法的抛出原因 */
+function fileDef(raw: unknown, fallbackId: string): LoadedDef {
+  const def = normalizeDef(raw, fallbackId);
+  if (!def) throw new TextError(t('badDefinition'));
+  if (!def.id || /[/\\\0]/.test(def.id)) throw new TextError(t('badFileId', { id: JSON.stringify(def.id) }));
+  const err = validateGraph(def);
+  if (err) throw new TextError(err);
+  return def;
 }
 
 async function sha256(text: string): Promise<string> {
@@ -78,6 +77,7 @@ async function sha256(text: string): Promise<string> {
 export class WorkflowLoader {
   private storage: PluginDirStorage;
   private logger: Logger;
+  private webui: Pick<BoundWebui, 'notify'>;
   private conflicts = new Set<string>();
   private loaded = new Map<string, LoadedDef>();
   /** 定义者（定义的那一轮的人）：不写进定义文件，记在运行历史文件的记录里（见 RunStore），空名单即匿名 */
@@ -86,10 +86,27 @@ export class WorkflowLoader {
   private files = new Map<string, string>();
   /** 内存里的那份没写进文件的 id（`persist: false` 定义或覆盖的）：启停只改内存。覆盖了已有文件的，那个文件仍记在 files 里 */
   private memoryOnly = new Set<string>();
+  /** 没有载入的文件（相对内容目录）各发一条「需要处理」。目录只在激活时扫描，改好或删掉的重载后随激活撤回；新定义写到这个文件上的当场撤回 */
+  private notices = new Map<string, NoticeHandle>();
 
-  constructor(storage: PluginDirStorage, logger: Logger) {
+  constructor(storage: PluginDirStorage, logger: Logger, webui: Pick<BoundWebui, 'notify'>) {
     this.storage = storage;
     this.logger = logger;
+    this.webui = webui;
+  }
+
+  /** 这个文件没有载入：记日志并发「需要处理」（只记日志用户看不到） */
+  private reject(path: string, err: unknown): void {
+    this.logger.warn(`加载 workflow 文件 ${fileOf(path)} 失败: ${err}`);
+    this.notices.set(
+      path,
+      this.webui.notify({
+        id: `invalid-workflow:${fileOf(path)}`,
+        level: 'action',
+        title: t('invalidFileTitle', { uri: this.storage.uri(path) }),
+        detail: t('invalidFileDetail', { reason: textOf(err) }),
+      }),
+    );
   }
 
   list(): LoadedDef[] {
@@ -125,7 +142,7 @@ export class WorkflowLoader {
   }
 
   /**
-   * 扫描存储 → 内存。失败的文件记 warn 跳过。返回扫描是否成功：目录不存在算成功（零定义），列目录失败或文件未能载入时无法认定其余定义已删除。
+   * 扫描存储 → 内存。失败的文件跳过，见 reject。返回扫描是否成功：目录不存在算成功（零定义），列目录失败或文件未能载入时无法认定其余定义已删除。
    * id 不按新定义的字符集拒（它不拼路径），只拒空的与带 `/`、`\`、NUL 的。
    * definerOf 按 id 与文件文本的哈希给出定义者，给不出的（手写的、被改过的）是空名单
    */
@@ -141,33 +158,30 @@ export class WorkflowLoader {
     }
     let complete = true;
     for (const e of entries) {
+      const path = `${DIR}/${e.name}`;
       try {
-        const path = `${DIR}/${e.name}`;
         const text = String(await this.storage.readFile(path, 'utf-8'));
         const raw = parse(text);
         const fallbackId = idFromFile(e.name);
         // 先登记再校验，让冲突判断不依赖扫描顺序。
         const id = isObject(raw) ? (raw.id ?? fallbackId) : undefined;
         if (typeof id === 'string') {
-          if (this.files.has(id) || this.conflicts.has(id)) {
+          const first = this.files.get(id);
+          if (first || this.conflicts.has(id)) {
+            const duplicate = new TextError(t('duplicateWorkflow', { id }));
             this.conflicts.add(id);
             this.removeMemory(id);
-            this.logger.warn(`多个文件声明同一编排，不载入：${id}`);
-            complete = false;
-            continue;
+            if (first) this.reject(first, duplicate);
+            throw duplicate;
           }
           this.files.set(id, path);
         }
-        const def = normalizeDef(raw, fallbackId);
-        if (!validFileDef(def, e.name, this.logger)) {
-          complete = false;
-          continue;
-        }
+        const def = fileDef(raw, fallbackId);
         this.putMemory(def, definerOf(def.id, await sha256(text)), true);
         this.logger.info(`已加载 workflow: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
       } catch (err) {
         complete = false;
-        this.logger.warn(`加载 workflow 文件 ${e.name} 失败: ${err}`);
+        this.reject(path, err);
       }
     }
     return complete;
@@ -182,6 +196,7 @@ export class WorkflowLoader {
     signal.throwIfAborted();
     await this.storage.writeFile(path, text);
     this.files.set(def.id, path);
+    this.notices.get(path)?.clear();
     return digest;
   }
 
@@ -203,8 +218,11 @@ export class WorkflowLoader {
     }
     let other = isObject(raw) && typeof raw.id === 'string' ? raw.id : undefined;
     if (this.files.has(id) && other !== id) {
-      const def = normalizeDef(raw, idFromFile(file));
-      if (!validFileDef(def, file)) return;
+      try {
+        fileDef(raw, idFromFile(file));
+      } catch {
+        return;
+      }
     }
     if (other === undefined) {
       const { entries } = await this.storage.list(DIR);

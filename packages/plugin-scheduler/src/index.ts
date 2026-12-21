@@ -11,7 +11,7 @@ import { type NoticeHandle, type PageContext, type StatusValue, webuiServer } fr
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { type IncomingMessage, identityKey, parseIdentityKey } from '@aalis/schema-message';
+import { formatTimeLabel, type IncomingMessage, identityKey, parseIdentityKey } from '@aalis/schema-message';
 import {
   MAX_INTERVAL_SECONDS,
   normalizeCronExpr,
@@ -588,12 +588,14 @@ async function run(caps: Caps): Promise<void> {
             const status: StatusValue | undefined = !j.enabled
               ? { text: t('statusDisabled'), state: 'inactive' }
               : unscheduled.has(j.name)
-                ? { text: t('statusUnscheduled'), state: 'inactive' }
-                : j.paused
-                  ? { text: t('paused'), state: 'inactive' }
-                  : j.running
-                    ? { text: t('statusRunning'), state: 'running' }
-                    : undefined;
+                ? { text: t('statusUnscheduled'), state: 'attention' }
+                : retiredTargets.has(j.name)
+                  ? { text: t('targetDeleted'), state: 'attention' }
+                  : j.paused
+                    ? { text: t('paused'), state: 'inactive' }
+                    : j.running
+                      ? { text: t('statusRunning'), state: 'running' }
+                      : undefined;
             const ready = !status;
             return {
               name: j.name,
@@ -805,7 +807,7 @@ async function run(caps: Caps): Promise<void> {
 
       rt.lastRun = Date.now();
       rt.runCount++;
-      rt.lastResult = t('jobSucceeded');
+      rt.lastResult = t('jobHandedOver');
       await events.use.emit('scheduler:job:done', jobName);
       if (once) disableOneShot(rt);
       return true;
@@ -839,10 +841,12 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 初始化所有任务 ──
 
+  /** 不会运行的任务的提示与原因（计划任务页的状态与 scheduler_list_jobs 也看它） */
+  type Unscheduled = { notice: NoticeHandle; reason: string | TextRef };
   /** cron 订阅不上、固定间隔无效，永远不会运行的任务各一条提示：任务重排或删掉时撤回 */
-  const unscheduled = new Map<string, NoticeHandle>();
-  function clearNotice(notices: Map<string, NoticeHandle>, name: string): void {
-    notices.get(name)?.clear();
+  const unscheduled = new Map<string, Unscheduled>();
+  function clearNotice(notices: Map<string, Unscheduled>, name: string): void {
+    notices.get(name)?.notice.clear();
     notices.delete(name);
   }
 
@@ -855,7 +859,7 @@ async function run(caps: Caps): Promise<void> {
     return sessionManager.present && sessionManager.use.isRetired(sessionId);
   }
   /** 配置文件里目标会话删过的任务各一条指向配置的提示（见 configTargetRetired）：任务删掉时撤回 */
-  const retiredTargets = new Map<string, NoticeHandle>();
+  const retiredTargets = new Map<string, Unscheduled>();
   /**
    * 目标会话删过没有，删过的到点与立即执行都不执行。动态任务比收下时记下的删过次数与会话管理此刻记的（generationOf，跟会话表
    * 一起存着），不相等即收下之后删过：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。
@@ -869,25 +873,28 @@ async function run(caps: Caps): Promise<void> {
   }
   /**
    * 配置文件里的任务的目标会话是不是删过、不会再回来（{@link sessionRetired}）。启用着的任务的提示跟着答案走：删过的发一条、记一条
-   * 告警（已发的不重发），没删过的撤回（换后端之后答案会变）
+   * 告警（已发的不重发），没删过的撤回（换后端之后答案会变）；提示变了，页面随之重取
    */
   function configTargetRetired(rt: JobRuntime): boolean {
     const { name, sessionId, enabled } = rt.config;
     const retired = sessionRetired(sessionId);
-    if (!retired || !enabled) clearNotice(retiredTargets, name);
-    else if (!retiredTargets.has(name)) {
+    const blocked = retired && enabled;
+    if (blocked === retiredTargets.has(name)) return retired;
+    if (!blocked) clearNotice(retiredTargets, name);
+    else {
       logger.use.warn(`配置文件里的任务 ${name} 指着的会话 ${sessionId} 已删除，到点不执行`);
-      retiredTargets.set(
-        name,
-        webui.use.notify({
+      retiredTargets.set(name, {
+        reason: t('targetDeleted'),
+        notice: webui.use.notify({
           id: `target-deleted:${name}`,
           level: 'error',
           title: t('targetDeletedTitle', { name }),
           detail: t('targetDeletedDetail', { sessionId }),
           open: 'config',
         }),
-      );
+      });
     }
+    jobsPage.invalidate();
     return retired;
   }
   /**
@@ -904,16 +911,16 @@ async function run(caps: Caps): Promise<void> {
   /** 发「没有排上」的提示：配置文件里的任务写去配置里改，别的写去计划任务页编辑，带出原因 */
   function markUnscheduled(name: string, reason: string | TextRef): void {
     const fromConfig = configJobNames.has(name);
-    unscheduled.set(
-      name,
-      webui.use.notify({
+    unscheduled.set(name, {
+      reason,
+      notice: webui.use.notify({
         id: `unscheduled:${name}`,
         level: 'error',
         title: t('unscheduledTitle', { name }),
         detail: t(fromConfig ? 'unscheduledInConfig' : 'unscheduledOnPage', { error: reason }),
         open: fromConfig ? 'config' : { page: 'scheduler' },
       }),
-    );
+    });
   }
 
   function checkSchedule(job: SchedulerJobConfig, source: 'load' | 'service') {
@@ -1303,7 +1310,7 @@ async function run(caps: Caps): Promise<void> {
           '  - interval=N → 每 N 秒重复执行（循环任务，不会自动停）；\n' +
           '  - delaySeconds=N → N 秒后执行一次后自动停止（"X 分钟后提醒我"用这个）；\n' +
           '  - runAt="2026-05-19T15:46:44+08:00" → 指定 ISO 时间执行一次后停止；\n' +
-          '  - cron="0 9 * * *" → 按 cron 周期重复（每天 9 点之类）。\n' +
+          `  - cron="0 9 * * *" → 按 cron 周期重复（每天 9 点之类），时刻按服务所在的时区（${Intl.DateTimeFormat().resolvedOptions().timeZone}）算。\n` +
           '四者互斥、必须恰好提供一个。不传 sessionId 和 platform 时，默认使用当前会话。',
         parameters: {
           type: 'object',
@@ -1396,7 +1403,7 @@ async function run(caps: Caps): Promise<void> {
         ? `cron="${job.cron}"`
         : job.interval
           ? `每 ${job.interval}s 重复`
-          : `一次性 @ ${job.runAt}`;
+          : `一次性 @ ${formatTimeLabel(Date.parse(job.runAt!), Date.now())}`;
       const note = persistNote();
       return JSON.stringify({
         ok: true,
@@ -1412,7 +1419,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'scheduler_list_jobs',
         description:
-          '列出计划任务及其状态，支持按名称关键词、启用状态过滤与分页。任务多时务必使用 keyword 或翻页（offset+limit）避免返回过多数据。翻页：下次调用传 offset = 上次 offset + limit，直到返回的 has_more=false。',
+          '列出计划任务及其状态，支持按名称关键词、启用状态过滤与分页。任务多时务必使用 keyword 或翻页（offset+limit）避免返回过多数据。翻页：下次调用传 offset = 上次 offset + limit，直到返回的 has_more=false。没排上、不会运行的任务带 unscheduled，写明原因。',
         parameters: {
           type: 'object',
           properties: {
@@ -1446,16 +1453,22 @@ async function run(caps: Caps): Promise<void> {
       const limit = Math.max(1, Math.floor(size || 30));
       const offset = Math.max(0, Math.floor(start || 0));
       const matched = filtered.length;
-      const jobs = filtered.slice(offset, offset + limit).map(j => ({
-        name: j.name,
-        schedule: j.cron ?? (j.interval ? `每 ${j.interval}s` : j.runAt ? `一次性@${j.runAt}` : '未设置'),
-        sessionId: j.sessionId,
-        enabled: j.enabled,
-        paused: j.paused,
-        running: j.running,
-        lastRun: j.lastRun ? new Date(j.lastRun).toISOString() : null,
-        runCount: j.runCount,
-      }));
+      const now = Date.now();
+      const jobs = filtered.slice(offset, offset + limit).map(j => {
+        const runAt = j.runAt && validTime(j.runAt) ? formatTimeLabel(Date.parse(j.runAt), now) : j.runAt;
+        const blocked = unscheduled.get(j.name) ?? retiredTargets.get(j.name);
+        return {
+          name: j.name,
+          schedule: j.cron ?? (j.interval ? `每 ${j.interval}s` : runAt ? `一次性@${runAt}` : '未设置'),
+          sessionId: j.sessionId,
+          enabled: j.enabled,
+          paused: j.paused,
+          running: j.running,
+          ...(blocked ? { unscheduled: toSource(blocked.reason) } : {}),
+          lastRun: j.lastRun ? formatTimeLabel(j.lastRun, now) : null,
+          runCount: j.runCount,
+        };
+      });
       return JSON.stringify({
         total: all.length,
         matched,

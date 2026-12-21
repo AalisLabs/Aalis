@@ -6,8 +6,9 @@
 
 import type { TurnPeople, UserIdentity } from '@aalis/api-authority';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
+import type { BoundWebui } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
-import { isTextRef } from '@aalis/schema-i18n';
+import { isTextRef, TextError, textOf } from '@aalis/schema-i18n';
 import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from '../texts.js';
@@ -51,6 +52,7 @@ export class RunStore {
   private storage: PluginDirStorage;
   private maxRuns: number;
   private logger: Logger;
+  private webui: Pick<BoundWebui, 'notify'>;
   private runs: WorkflowRun[] = [];
   /** once 触发记录：workflowId → 首次触发时刻（ms），只含已写进文件的。与运行历史同文件，重启后读回即不再触发 */
   private onceFired: Record<string, number> = Object.create(null);
@@ -100,10 +102,23 @@ export class RunStore {
     onError: err => this.logger.warn(`写入运行历史失败: ${err}`),
   });
 
-  constructor(storage: PluginDirStorage, maxRuns: number, logger: Logger) {
+  constructor(storage: PluginDirStorage, maxRuns: number, logger: Logger, webui: Pick<BoundWebui, 'notify'>) {
     this.storage = storage;
     this.maxRuns = Math.max(10, maxRuns);
     this.logger = logger;
+    this.webui = webui;
+  }
+
+  /** 读不懂：本次运行拒写，记日志并发「需要处理」（只记日志用户看不到），随本次激活撤回 */
+  private refuse(detail: 'runsLoadFailedReading' | 'runsLoadFailedContent', err: unknown): void {
+    this.writes.refuse();
+    this.logger.warn(`加载运行历史失败，本次运行不再写入该文件: ${err}`);
+    this.webui.notify({
+      id: 'runs-load',
+      level: 'error',
+      title: t('runsLoadFailedTitle', { uri: this.storage.uri(FILE) }),
+      detail: t(detail, { error: textOf(err) }),
+    });
   }
 
   /** 初始化时从存储加载历史；文件不存在视为空，其它失败本次运行拒写。 */
@@ -112,40 +127,37 @@ export class RunStore {
     try {
       raw = await this.storage.readFile(FILE, 'utf-8');
     } catch (err) {
-      if (isStorageNotFound(err)) return;
-      this.writes.refuse();
-      this.logger.warn(`读取运行历史失败，本次运行不再写入该文件: ${err}`);
+      if (!isStorageNotFound(err)) this.refuse('runsLoadFailedReading', err);
       return;
     }
     // 解析与结构校验单独一段：解析报错的文案（会带上短文件原文）不能进「不存在」判据
     try {
       const data: unknown = JSON.parse(String(raw));
-      if (!isObject(data)) throw new Error('顶层不是 JSON 对象');
-      if (data.runs !== undefined && !Array.isArray(data.runs)) throw new Error('runs 不是数组');
+      if (!isObject(data) || (data.runs !== undefined && !Array.isArray(data.runs)))
+        throw new TextError(t('badRunsShape'));
       const { onceFired = {}, definers = {} } = data;
-      if (!isObject(onceFired)) throw new Error('onceFired 不是对象');
-      if (!isObject(definers)) throw new Error('definers 不是对象');
+      if (!isObject(onceFired) || !isObject(definers)) throw new TextError(t('badRunsShape'));
       if (data.runs) {
         // 各条彼此独立：读不懂的（null、缺字段、起止时刻无效）略过、记一条告警，别的照常，once 记录也照常可信
         this.runs = data.runs.filter(isRun);
         const skipped = data.runs.length - this.runs.length;
         if (skipped > 0) this.logger.warn(`运行历史里有 ${skipped} 条读不懂，已略过`);
       }
-      // 还在「运行中」的是进程没有正常退出时留下的（停机会中止在跑的、等它们收尾）：收口成已取消，与停机打断的同一状态；
-      // 不知道停在何时，不写结束时刻。节点与引擎取消时同样收：在跑的记失败、等着的记跳过
+      // 还在「运行中」的是进程没有正常退出时留下的（停机会中止在跑的、等它们收尾）：收口成被打断，与停机打断的同一状态；
+      // 不知道停在何时，不写结束时刻。节点同引擎收尾时：在跑的记被打断、等着的记跳过
       for (const run of this.runs) {
         if (run.status !== 'running') continue;
-        run.status = 'cancelled';
+        run.status = 'interrupted';
         run.error = t('interruptedByExit');
         for (const node of run.nodes) {
           if (node.status === 'pending') node.status = 'skipped';
           if (node.status !== 'running') continue;
-          node.status = 'failed';
+          node.status = 'interrupted';
           node.error = t('interruptedByExit');
         }
       }
       for (const [id, at] of Object.entries(onceFired)) {
-        if (!timestamp(at)) throw new Error('onceFired 中的触发时刻无效');
+        if (!timestamp(at)) throw new TextError(t('badRunsShape'));
         this.onceFired[id] = at;
       }
       // 名单有一项拆不开的整条不认：丢掉那一项会把定义者变成别人
@@ -160,8 +172,7 @@ export class RunStore {
       }
       if (this.runs.length > this.maxRuns) this.persist();
     } catch (err) {
-      this.writes.refuse();
-      this.logger.warn(`解析运行历史失败，本次运行不再写入该文件: ${err}`);
+      this.refuse('runsLoadFailedContent', err);
     }
   }
 
@@ -249,9 +260,8 @@ export class RunStore {
     if (changed) this.writes.request();
   }
 
-  list(limit?: number, workflowId?: string): WorkflowRun[] {
+  list(workflowId?: string): WorkflowRun[] {
     const arr = workflowId ? this.runs.filter(r => r.workflowId === workflowId) : [...this.runs];
-    arr.reverse().sort((a, b) => b.startedAt - a.startedAt);
-    return limit && limit > 0 ? arr.slice(0, limit) : arr;
+    return arr.reverse().sort((a, b) => b.startedAt - a.startedAt);
   }
 }

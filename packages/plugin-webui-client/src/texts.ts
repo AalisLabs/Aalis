@@ -427,7 +427,6 @@ const SOURCE = {
   optionsFailed: '可选项没取到：{error}',
   entries: '入口',
   backgroundCount: '后台 {count, number}',
-  interrupted: '已中断',
   stopNamed: '停止「{name}」',
   outputOf: '输出「{name}」',
   moveToBackground: '转到后台',

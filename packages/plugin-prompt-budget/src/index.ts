@@ -17,6 +17,7 @@ import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
+import { formatTimeLabel } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';
 
@@ -98,7 +99,7 @@ function registerBudgetTool({ tools, events, lifecycle, logger, sessionManager }
             '在 LLM 至少调用一次后再查询本工具即可。',
         });
       }
-      const ageMs = Date.now() - u.observedAt;
+      const now = Date.now();
       const tag =
         u.usageRatio >= 0.85 ? 'CRITICAL' : u.usageRatio >= 0.7 ? 'WARN' : u.usageRatio >= 0.5 ? 'INFO' : 'OK';
       // top3 提示哪几个桶最大。breakdown 里的 injectors 是 Record 不是 token 数，
@@ -119,8 +120,8 @@ function registerBudgetTool({ tools, events, lifecycle, logger, sessionManager }
             : '预算健康，无需干预。';
       return JSON.stringify({
         sessionId,
-        ageMs,
-        observedAt: new Date(u.observedAt).toISOString(),
+        ageMs: now - u.observedAt,
+        observedAt: formatTimeLabel(u.observedAt, now),
         tag,
         used: u.used,
         contextWindow: u.contextWindow,

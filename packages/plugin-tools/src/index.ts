@@ -133,8 +133,8 @@ export default definePlugin({
       stop: sessionIds => tasks.stopSessions(sessionIds),
     });
     events.use.on('session:deleted', sessionId => tasks.deleteSession(sessionId));
-    // 关闭时：经门面登记的工具在开始关时已随撤回中止，它们在跑的后台任务已落成 aborted（原因是工具撤回登记）；这里中止余下
-    // 在跑的，落成 aborted，等写盘落定。存储是 optional，这时不保证还在
+    // 关闭时：经门面登记的工具在开始关时已随撤回中止，它们在跑的后台任务已落成 interrupted（原因是工具撤回登记）；这里中止余下
+    // 在跑的，落成 interrupted，等写盘落定。存储是 optional，这时不保证还在
     lifecycle.use.onDispose(() => tasks.close());
     // 登记表读回一次：optional 依赖不在激活条件里，存储可能晚于本插件上线，上线时才读
     const store = caps.storage.use;

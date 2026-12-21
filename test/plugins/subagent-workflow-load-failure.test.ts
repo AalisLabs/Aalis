@@ -5,9 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginDirStorage } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
+import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { WorkflowLoader } from '../../packages/plugin-subagent/src/workflow/loader.js';
 import { RunStore } from '../../packages/plugin-subagent/src/workflow/persistence.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolRequest } from '../fixtures/tool-call.js';
@@ -24,6 +28,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const logger = silentLogger();
+/** 直接构造时的提示登记：不看提示 */
+const noNotices = { notify: () => ({ clear() {} }) };
 const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 
 /** 假 storage：readFile 按给定方式失败或返回内容，只数 writeFile 次数 */
@@ -34,8 +40,9 @@ function runStoreWith(read: () => Promise<string>) {
     writeFile: async () => {
       writes++;
     },
+    uri: (path: string) => path,
   } as unknown as PluginDirStorage;
-  const store = new RunStore(storage, 100, logger);
+  const store = new RunStore(storage, 100, logger, noNotices);
   return { store, writes: () => writes };
 }
 
@@ -117,6 +124,7 @@ describe('RunStore 运行历史里的坏条目', () => {
       { readFile: async () => file, writeFile: async () => {} } as unknown as PluginDirStorage,
       100,
       recording,
+      noNotices,
     );
     await store.init();
     expect(store.list().map(run => run.runId)).toEqual(['r1']);
@@ -134,6 +142,7 @@ describe('WorkflowLoader 扫描判据', () => {
         },
       } as unknown as PluginDirStorage,
       logger,
+      noNotices,
     );
 
   it('列目录报错带非 ENOENT 的 code、文案含 not found：扫描失败（不据空集清 once 记录）', async () => {
@@ -202,6 +211,116 @@ describe('工作流：once 记录读不出时不安排 once', () => {
     await app?.stop();
     pages?.dispose();
     rmSync(base, { recursive: true, force: true });
+  });
+
+  /** 登记着的提示：编号、级别与原文 */
+  const notices = () => pages.notices().map(({ id, level, title, detail }) => toSource({ id, level, title, detail }));
+  const reload = () => app.plugins.reload('@aalis/plugin-subagent');
+
+  it('运行历史整份读不懂：发一条「需要处理」，写明文件、后果与怎么修；修好后重载，提示撤掉', async () => {
+    writeFileSync(runsPath(), 'null');
+    await boot();
+    const uri = 'pluginData:/subagent/workflow-runs.json';
+    expect(notices()).toEqual([
+      {
+        id: 'runs-load',
+        level: 'error',
+        title: `工作流的运行历史 ${uri} 读不出来，这次运行不再写入它`,
+        detail: expect.stringMatching(/^修好这个文件后重载本插件；.*移走再重载.*原因：运行历史文件的结构不对：/),
+      },
+    ]);
+    const [notice] = pages.notices();
+    expect(resolveText(notice.title as never, ['en'])).toContain(uri);
+    expect(resolveText(notice.detail as never, ['en'])).toMatch(/^Fix this file, .* Reason: .*wrong structure/);
+
+    writeFileSync(runsPath(), JSON.stringify({ runs: [], onceFired: { 'zz-once': 1 } }));
+    await reload();
+    expect(notices()).toEqual([]);
+  });
+
+  it('运行历史读文件这一步就失败：提示写确认文件能读取，不叫人改内容', async () => {
+    // 同名目录占着：读不出来，也不算「不存在」
+    mkdirSync(runsPath());
+    await boot();
+    expect(notices()).toEqual([
+      expect.objectContaining({
+        id: 'runs-load',
+        detail: expect.stringMatching(
+          /^确认这个文件能读取，然后重载本插件。修好之前，.*新的运行记录不写进文件。原因：不能读取目录$/,
+        ),
+      }),
+    ]);
+  });
+
+  it('没有界面服务时只记日志：照常激活，读不懂的运行历史与没有载入的定义文件各记一条告警', async () => {
+    writeFileSync(runsPath(), 'null');
+    writeFileSync(join(defsDir(), 'broken.yaml'), 'bad: [');
+    const warns: string[] = [];
+    const recording: Logger = { ...silentLogger(), warn: (...args) => void warns.push(args.join(' ')) };
+    recording.child = () => recording;
+    app = new App({ logger: recording });
+    await registerHubs(app);
+    provideHostPaths(app, base);
+    for (const plugin of [storageLocalPlugin, cronEnginePlugin, subagentPlugin]) await app.plugins.register(plugin, {});
+    expect(app.plugins.getPlugin('@aalis/plugin-subagent')?.state).toBe('active');
+    expect(warns.filter(line => line.includes('加载运行历史失败'))).toHaveLength(1);
+    expect(warns.filter(line => line.includes('加载 workflow 文件 broken.yaml 失败'))).toHaveLength(1);
+  });
+
+  it('没有载入的定义文件一份一条「需要处理」，写明文件与原因；载入了的没有', async () => {
+    const definition = (id: string, rest = '') => `id: ${JSON.stringify(id)}
+trigger: { type: manual }
+nodes: [{ id: a, type: wait, seconds: 0${rest} }]
+`;
+    const files: Record<string, string> = {
+      'broken.yaml': 'bad: [',
+      'dep.yml': definition('dep', ', deps: [nope]'),
+      'path.yaml': definition('../notes'),
+      'same-1.yaml': definition('same'),
+      'same-2.yaml': definition('same'),
+      'same-3.yaml': definition('same'),
+      'shape.yaml': 'id: shape\nnodes: []\n',
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(defsDir(), name), text);
+    await boot();
+    const invalid = (file: string, reason: string) => ({
+      id: `invalid-workflow:${file}`,
+      level: 'action',
+      title: `工作流文件 self:/subagent/workflows/${file} 没有载入`,
+      detail: expect.stringMatching(
+        new RegExp(`^改好或删掉这个文件，然后重载本插件。原因：${reason.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&')}`),
+      ),
+    });
+    expect(notices().sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual([
+      invalid('broken.yaml', ''),
+      invalid('dep.yml', '节点 "a" 引用未知 dep "nope"'),
+      invalid('path.yaml', 'id 不能为空，也不能带 /、\\ 与 NUL："../notes"'),
+      invalid('same-1.yaml', '多个定义文件声明了同一编排：same'),
+      invalid('same-2.yaml', '多个定义文件声明了同一编排：same'),
+      invalid('same-3.yaml', '多个定义文件声明了同一编排：same'),
+      invalid('shape.yaml', '定义不合法：缺少必填字段或字段类型不符'),
+    ]);
+    const shown = pages.notices().find(n => n.id === 'invalid-workflow:dep.yml');
+    expect(resolveText(shown?.title as never, ['en'])).toBe(
+      'Workflow file self:/subagent/workflows/dep.yml was not loaded',
+    );
+    expect(resolveText(shown?.detail as never, ['en'])).toMatch(/^Fix or delete this file, then reload this plugin\. /);
+
+    // 改好的、删掉的重载后撤掉，还坏着的留着
+    writeFileSync(join(defsDir(), 'dep.yml'), definition('dep'));
+    for (const name of ['broken.yaml', 'path.yaml', 'same-1.yaml', 'same-2.yaml']) rmSync(join(defsDir(), name));
+    await reload();
+    expect(notices().map(n => n.id)).toEqual(['invalid-workflow:shape.yaml']);
+  });
+
+  it('新建的定义写到没有载入的那个文件上：这一份的提示当场撤掉；只在内存里定义的不动文件，提示留着', async () => {
+    writeFileSync(join(defsDir(), 'broken.yaml'), 'bad: [');
+    await boot();
+    const yaml = ONCE_YAML.replace('zz-once', 'broken').replace(/type: once\n.*\n/, 'type: manual\n');
+    expect(await call('workflow_define', { yaml, persist: false })).toMatchObject({ ok: true });
+    expect(notices().map(n => n.id)).toEqual(['invalid-workflow:broken.yaml']);
+    expect(await call('workflow_define', { yaml, persist: true })).toMatchObject({ ok: true });
+    expect(notices()).toEqual([]);
   });
 
   it('运行历史文件损坏：过期 once 不补触发', async () => {

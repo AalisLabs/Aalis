@@ -12,6 +12,7 @@ import schedulerPlugin, { type SchedulerService, scheduler } from '../../package
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { formatTimeLabel } from '../../packages/schema-message/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -282,6 +283,23 @@ describe('新建', () => {
       expect(jobs()).toEqual([]);
       expect(files.has('data:/scheduler-jobs.json')).toBe(false);
       expect(pages.notices(), '拒收的输入不该再发「没有排上」').toEqual([]);
+    });
+  });
+
+  it('scheduler_create_job 的说明写明 cron 按哪个时区算；回执里的一次性时间是带日期的本地时间，原样填回 runAt 时拒收，不当成别的时区', async () => {
+    await withScheduler(async ({ host, createByTool, jobs }) => {
+      const tool = host.services.use
+        .get(tools)
+        ?.getAll()
+        .find(each => each.name === 'scheduler_create_job');
+      expect(tool?.description).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+      const { message } = await createByTool({ name: 'later', delaySeconds: 300, content: 'x' });
+      const at = formatTimeLabel(Date.parse(jobs()[0].runAt ?? ''), Date.now());
+      expect(message).toContain(`一次性 @ ${at})`);
+      expect(await createByTool({ name: 'again', runAt: at, content: 'x' })).toEqual({
+        error: 'runAt 必须是 ISO 8601 绝对时间',
+      });
     });
   });
 
@@ -902,7 +920,8 @@ describe('固定间隔的上下限', () => {
         ]);
         await vi.advanceTimersByTimeAsync(50);
         const rows = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
-        for (const row of rows) expect(toSource(row)).toMatchObject({ status: { text: '没排上' }, pausable: false });
+        for (const row of rows)
+          expect(toSource(row)).toMatchObject({ status: { text: '没排上', state: 'attention' }, pausable: false });
         expect(started, '每毫秒触发的话 50 毫秒里会执行 50 次').toEqual([]);
 
         service.addJob({ ...base, name: 'five', interval: 5 });
@@ -986,7 +1005,7 @@ describe('计划任务给人看的出口按读者的语言', () => {
       "Fix this task's scheduling method or timeZone in the configuration file; it takes effect once saved. Reason: Invalid time zone: Mars/Olympus",
       'Not scheduled',
       'Ran every',
-      'Succeeded',
+      'Sent to the session',
       'One of cron, fixed interval, one-time run at and run once after X seconds must be filled in',
     ],
     'zh-CN': [
@@ -994,7 +1013,7 @@ describe('计划任务给人看的出口按读者的语言', () => {
       '在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：非法时区：Mars/Olympus',
       '没排上',
       '已执行 every',
-      '成功',
+      '已交出',
       'cron、固定间隔、一次性运行时间、X 秒后执行必须填写其中之一',
     ],
   };

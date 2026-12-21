@@ -244,12 +244,12 @@ describe('「后台」标签', () => {
     expect(rowOf(within(calls).getByText('pdf_convert')).textContent).toContain('已停止');
   });
 
-  it('失败与中断的行写一句原因', async () => {
+  it('失败与被打断的行写一句原因', async () => {
     const tasks = [
       backgroundTask('t-error', { label: 'http_download', status: 'failed', endedAt: AT + 2000, reason: '连接被拒绝' }),
       backgroundTask('t-restart', {
         label: 'draw_image',
-        status: 'aborted',
+        status: 'interrupted',
         endedAt: AT + 1000,
         reason: '应用重启时还在跑',
       }),
@@ -259,7 +259,7 @@ describe('「后台」标签', () => {
     const row = (name: string) => rowOf(panel().getByText(name));
     expect(row('http_download').textContent).toContain('失败');
     expect(within(row('http_download')).getByText('连接被拒绝').getAttribute('data-status')).toBe('failed');
-    expect(row('draw_image').textContent).toContain('已中断');
+    expect(row('draw_image').textContent).toContain('被打断');
     expect(row('draw_image').textContent).toContain('应用重启时还在跑');
   });
 

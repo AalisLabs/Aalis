@@ -177,7 +177,7 @@ describe('到期销毁', () => {
 
   it.each<BackgroundTaskStatus>([
     'stopped',
-    'aborted',
+    'interrupted',
   ])('后台任务结束为 %s（不发结束通知）：结束时按最近一轮重判到期', async status => {
     const tasks: BackgroundTask[] = [];
     const { hub, child } = await setup(1, [backgroundPlugin(tasks)]);

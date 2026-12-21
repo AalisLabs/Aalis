@@ -9,6 +9,7 @@ import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { RunStore } from '../../packages/plugin-subagent/src/workflow/persistence.js';
 import type { WorkflowRun } from '../../packages/plugin-subagent/src/workflow/spec.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
+import { formatTimeLabel } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolRequest } from '../fixtures/tool-call.js';
@@ -20,7 +21,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 定义（含覆盖了写过文件的那一份的）启停只改内存，不写文件、不记定义者。定义表列出
 // 定义者，没有定义者的（如手写进定义目录的）写「匿名」。运行表里在跑的运行能「取消运行」（要确认），取消之后照常收尾、留在表里；
 // 在跑的不在最近 50 次里也列出，运行历史按上限裁剪时也不裁，运行已经记下终态之后点取消回已经结束。进程没有正常退出时留下的
-// 「运行中」载入时收口成已取消。概况的 24 小时失败只数失败的。
+// 「运行中」载入时收口成被打断。概况的 24 小时失败只数失败的。
 // 运行、定义与删除都推 invalidate；删除不存在的回错误。真 storage-local + 真 tools + webui-server 的真实登记表；工具经放行一切的
 // 执行守卫调。
 // ════════════════════════════════════════════════════════════
@@ -96,8 +97,8 @@ async function boot(config: Record<string, unknown> = {}) {
   const call = async (name: string, args: Record<string, unknown> = {}) =>
     JSON.parse((await tools.execute(name, args, toolRequest({ sessionId: 'internal', platform: 'internal' }))).content);
   /** 运行历史（交给模型的那一份），新的在前 */
-  const runs = async (workflowId?: string): Promise<Array<{ runId: string; status: string }>> =>
-    (await call('workflow_get_runs', { limit: 500, ...(workflowId && { workflowId }) })).runs;
+  const runs = async (id?: string): Promise<Array<{ runId: string; status: string }>> =>
+    (await call('workflow_get_runs', { limit: 500, ...(id && { id }) })).runs;
   return {
     call,
     runs,
@@ -372,7 +373,7 @@ describe('工作流页', () => {
     expect(await runs()).toHaveLength(10);
   });
 
-  it('进程没有正常退出时留下的「运行中」：载入时收口成已取消，错误写进程退出时中断、没有用时，行上不带取消运行；节点与引擎取消时同样收：在跑的记失败、等着的记跳过', async () => {
+  it('进程没有正常退出时留下的「运行中」：载入时收口成被打断，错误写进程退出时被打断、没有用时，行上不带取消运行；在跑的节点同样记被打断，等着的记跳过', async () => {
     const startedAt = Date.now() - 60_000;
     storedRuns({
       ...storedRun('zz-crashed', 'running'),
@@ -388,40 +389,50 @@ describe('工作流页', () => {
       { readFile: async () => readFileSync(file, 'utf-8') } as unknown as PluginDirStorage,
       200,
       silentLogger(),
+      { notify: () => ({ clear() {} }) },
     );
     await store.init();
     const crashed = store.list().find(r => r.runId === 'zz-crashed');
-    expect(crashed).toMatchObject({ status: 'cancelled' });
+    expect(crashed).toMatchObject({ status: 'interrupted' });
     expect(resolveText(crashed?.error as TextRef, ['en'])).toBe('Interrupted when the process exited');
     const nodes = crashed?.nodes ?? [];
     expect(nodes.map(({ id, status }) => [id, status])).toEqual([
       ['zz-done', 'success'],
-      ['zz-busy', 'failed'],
+      ['zz-busy', 'interrupted'],
       ['zz-next', 'skipped'],
     ]);
-    expect(toSource(nodes[1].error)).toBe('进程退出时中断');
+    expect(toSource(nodes[1].error)).toBe('进程退出时被打断');
     const { call } = await boot();
     expect(toSource(await pages.data('workflows', 'runs'))).toEqual([
       expect.objectContaining({
         runId: 'zz-crashed',
-        status: { text: '已取消', state: 'inactive' },
-        error: '进程退出时中断',
+        status: { text: '被打断', state: 'inactive' },
+        error: '进程退出时被打断',
         duration: '—',
         running: false,
       }),
     ]);
     // 交给模型的运行历史同样不写用时
     const [run] = (await call('workflow_get_runs')).runs as Array<Record<string, unknown>>;
-    expect(run).toMatchObject({ runId: 'zz-crashed', status: 'cancelled', error: '进程退出时中断' });
+    expect(run).toMatchObject({
+      runId: 'zz-crashed',
+      status: 'interrupted',
+      startedAt: formatTimeLabel(startedAt, Date.now()),
+      error: '进程退出时被打断',
+    });
     expect(run).not.toHaveProperty('durationMs');
   });
 
-  it('概况的「24 小时失败」只数失败的，不算已取消的', async () => {
-    storedRuns(storedRun('zz-failed', 'failed'), storedRun('zz-cancelled', 'cancelled'));
+  it('概况的「24 小时失败」只数失败的，不算已取消与被打断的', async () => {
+    storedRuns(
+      storedRun('zz-failed', 'failed'),
+      storedRun('zz-cancelled', 'cancelled'),
+      storedRun('zz-interrupted', 'interrupted'),
+    );
     await boot();
     expect(toSource(await pages.data('workflows', 'summary'))).toEqual(
       expect.arrayContaining([
-        { label: '24 小时运行', value: 2 },
+        { label: '24 小时运行', value: 3 },
         { label: '24 小时失败', value: 1 },
       ]),
     );

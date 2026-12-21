@@ -9,6 +9,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const logger = silentLogger();
+/** 直接构造时的提示登记：不看提示 */
+const noNotices = { notify: () => ({ clear() {} }) };
 
 describe('RunStore.flushed', () => {
   it('定义者按原样保存与读回名字为 __proto__ 的编排', async () => {
@@ -19,11 +21,11 @@ describe('RunStore.flushed', () => {
       },
       readFile: async () => text,
     } as unknown as PluginDirStorage;
-    const store = new RunStore(storage, 10, logger);
+    const store = new RunStore(storage, 10, logger, noNotices);
     const people = [{ platform: 'webui', userId: 'owner' }];
     store.recordDefiner('__proto__', people, 'hash');
     await store.flushed();
-    const restored = new RunStore(storage, 10, logger);
+    const restored = new RunStore(storage, 10, logger, noNotices);
     await restored.init();
     expect(restored.definerOf('__proto__', 'hash')).toEqual(people);
   });
@@ -42,7 +44,7 @@ describe('RunStore.flushed', () => {
         writes++;
       },
     } as unknown as PluginDirStorage;
-    const store = new RunStore(storage, 100, logger);
+    const store = new RunStore(storage, 100, logger, noNotices);
     await store.init();
     const marked = [store.markOnceFired('a'), store.markOnceFired('a'), store.markOnceFired('b')];
     expect(writes).toBe(0); // 还在飞
@@ -74,7 +76,7 @@ describe('RunStore 的 once 记录先写进文件才算触发过', () => {
 
   it('写不进去：交回 false、不算触发过，写着时排上的下一次写不带它；写得进去之后再记照常写成', async () => {
     const { state, dir, onceFired } = storage();
-    const store = new RunStore(dir, 100, logger);
+    const store = new RunStore(dir, 100, logger, noNotices);
     await store.init();
     state.fail = true;
     const marked = store.markOnceFired('a');
@@ -92,7 +94,7 @@ describe('RunStore 的 once 记录先写进文件才算触发过', () => {
 
   it('已写进的再记：交回 true，不重写，触发时刻不变', async () => {
     const { state, dir } = storage();
-    const store = new RunStore(dir, 100, logger);
+    const store = new RunStore(dir, 100, logger, noNotices);
     await store.init();
     expect(await store.markOnceFired('a')).toBe(true);
     const { text } = state;
@@ -105,7 +107,7 @@ describe('RunStore 的 once 记录先写进文件才算触发过', () => {
 
   it('写着的时候 forget 又重记（删掉又同 id 重建）：前一次交回 false，重记的按自己那次写交回 true', async () => {
     const { dir, onceFired } = storage();
-    const store = new RunStore(dir, 100, logger);
+    const store = new RunStore(dir, 100, logger, noNotices);
     await store.init();
     const removed = store.markOnceFired('a');
     store.forget('a');
@@ -117,7 +119,7 @@ describe('RunStore 的 once 记录先写进文件才算触发过', () => {
 
   it('写着的时候 forget：写成之后不记回，下一次写出的文件里也没有', async () => {
     const { dir, onceFired } = storage();
-    const store = new RunStore(dir, 100, logger);
+    const store = new RunStore(dir, 100, logger, noNotices);
     await store.init();
     const marked = store.markOnceFired('a');
     store.forget('a');

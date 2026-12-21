@@ -439,7 +439,6 @@ export default defineLocale<Source>()({
   optionsFailed: 'Couldn’t load the options: {error}',
   entries: 'Entries',
   backgroundCount: 'Background {count, number}',
-  interrupted: 'Interrupted',
   stopNamed: 'Stop “{name}”',
   outputOf: 'Output of “{name}”',
   moveToBackground: 'Move to background',

@@ -24,7 +24,7 @@ import {
 } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, toSource, truncateParams } from '@aalis/schema-i18n';
-import type { FromTurn, IncomingMessage } from '@aalis/schema-message';
+import { type FromTurn, formatTimeLabel, type IncomingMessage } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { createWriteChain, type WriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
@@ -62,7 +62,7 @@ const STATUSES: ReadonlySet<unknown> = new Set<BackgroundTaskStatus>([
   'completed',
   'failed',
   'stopped',
-  'aborted',
+  'interrupted',
 ]);
 
 /**
@@ -90,18 +90,17 @@ function formatDuration(ms: number): string {
   return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
-const iso = (at: number) => new Date(at).toISOString();
-
-/** 给模型看的任务：时刻写成 ISO 字符串，不带参数与结果 */
+/** 给模型看的任务：时刻写成带日期的本地时间，不带参数与结果 */
 export function viewOf(task: BackgroundTask): Record<string, unknown> {
+  const now = Date.now();
   return {
     taskId: task.id,
     tool: task.label,
     status: task.status,
-    startedAt: iso(task.startedAt),
-    ...(task.endedAt !== undefined ? { endedAt: iso(task.endedAt) } : {}),
+    startedAt: formatTimeLabel(task.startedAt, now),
+    ...(task.endedAt !== undefined ? { endedAt: formatTimeLabel(task.endedAt, now) } : {}),
     ...(task.lastLine !== undefined ? { lastLine: task.lastLine } : {}),
-    ...(task.lastOutputAt !== undefined ? { lastOutputAt: iso(task.lastOutputAt) } : {}),
+    ...(task.lastOutputAt !== undefined ? { lastOutputAt: formatTimeLabel(task.lastOutputAt, now) } : {}),
     ...(task.reason !== undefined ? { reason: toSource(task.reason) } : {}),
     ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
   };
@@ -516,7 +515,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     });
   }
 
-  /** 工具撤回登记（所属插件停用）：这个登记在跑的调用一并中止，后台的落成 aborted */
+  /** 工具撤回登记（所属插件停用）：这个登记在跑的调用一并中止，后台的落成 interrupted */
   withdraw(owner: object, name: string): void {
     this.abortWhere(call => call.owner === owner, t('withdrawn', { name }));
   }
@@ -524,7 +523,7 @@ export class BackgroundTasks implements BackgroundTaskService {
   // ---- 插件接线 ----
 
   /**
-   * 读回插件数据里的登记：还在跑的落成 aborted（重启时还在跑），每个会话留最近的结束的，与读回之前发起的任务并存，之后状态
+   * 读回插件数据里的登记：还在跑的落成 interrupted（重启时还在跑），每个会话留最近的结束的，与读回之前发起的任务并存，之后状态
    * 变了就写。文件不存在按没有记录起步；内容读不懂告警后同样起步，下次写盘时覆盖；读不出来（权限、存储不可用）告警，
    * 本次运行只记在内存里，不覆盖它
    */
@@ -579,7 +578,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     this.writes?.request();
   }
 
-  /** 本插件关闭（清理）：在跑的调用一并中止，后台的落成 aborted，等写盘落定 */
+  /** 本插件关闭（清理）：在跑的调用一并中止，后台的落成 interrupted，等写盘落定 */
   async close(): Promise<void> {
     this.abortWhere(() => true, t('closed'));
     await this.writes?.flushed();
@@ -674,7 +673,7 @@ export class BackgroundTasks implements BackgroundTaskService {
    */
   private finish(record: TaskRecord, result: ToolExecutionResult, display: ToolDisplay | undefined): void {
     const call = record.call;
-    // 已经落成 aborted（撤回、停用）或随会话删掉的不再改
+    // 已经落成 interrupted（撤回、停用）或随会话删掉的不再改
     if (!call || this.records.get(record.task.id) !== record) return;
     const exitCode = exitCodeOf(display, result.content);
     const ending = { result, ...(exitCode !== undefined ? { exitCode } : {}) };
@@ -702,13 +701,13 @@ export class BackgroundTasks implements BackgroundTaskService {
     this.writes?.request();
   }
 
-  /** 中止匹配的调用，后台的落成 aborted；原因随登记落盘，参数截短 */
+  /** 中止匹配的调用，后台的落成 interrupted；原因随登记落盘，参数截短 */
   private abortWhere(match: (call: Call) => boolean, why: TextRef): void {
     const reason = truncateParams(why, REASON_MAX);
     for (const call of this.calls) {
       if (!match(call)) continue;
       call.controller.abort();
-      if (call.record?.call === call) this.land(call.record, 'aborted', { reason });
+      if (call.record?.call === call) this.land(call.record, 'interrupted', { reason });
     }
   }
 
@@ -803,7 +802,7 @@ export class BackgroundTasks implements BackgroundTaskService {
       }
       if (task.status === 'running') {
         Object.assign(task, {
-          status: 'aborted',
+          status: 'interrupted',
           reason: t('restarted'),
           endedAt: task.lastOutputAt ?? task.startedAt,
         });

@@ -199,6 +199,18 @@ async function boot(
       );
       return JSON.parse(res.content) as Record<string, unknown>;
     },
+    /** scheduler_list_jobs 列出的任务 */
+    async listByTool() {
+      const toolSvc = host.services.use.get(tools);
+      if (!toolSvc) throw new Error('tools 服务未注册');
+      toolSvc.setExecutionGuard(async () => ({ ok: true }));
+      const res = await toolSvc.execute(
+        'scheduler_list_jobs',
+        {},
+        toolRequest({ sessionId: OTHER, platform: 'onebot' }),
+      );
+      return JSON.parse(res.content).jobs as Array<Record<string, unknown>>;
+    },
     /** 不经会话管理发一次删除事件 */
     emitDeleted: (sessionId: string) => host.events.use.emit('session:deleted', sessionId),
     /** 订阅着的 cron 任务一齐到点，等执行的开头跑完 */
@@ -297,6 +309,44 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
     });
     expect(t.started).toEqual(['other']);
     expect(t.svc().getJobs()).toContainEqual(expect.objectContaining({ name: 'daily', runCount: 0 }));
+  });
+
+  it('计划任务页的状态写目标会话已删除，不出下次执行与「暂停」，scheduler_list_jobs 带上原因，停用的不带；找回目标会话后恢复。两次页面都重取', async () => {
+    const hourly = { cron: undefined, interval: 3600 };
+    const t = await boot([fromConfig('hourly', ROOM, hourly), fromConfig('off', ROOM, { ...hourly, enabled: false })]);
+    const row = async () => toSource((await t.pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs'))[0]);
+    const reasons = async () => (await t.listByTool()).map(job => [job.name, job.unscheduled]);
+    const ready = { status: { text: '就绪' }, nextRun: expect.any(Number), pausable: true };
+    const scheduled = [
+      ['hourly', undefined],
+      ['off', undefined],
+    ];
+    expect(await row()).toMatchObject(ready);
+    expect(await reasons()).toEqual(scheduled);
+
+    let invalidated = t.pages.invalidations.length;
+    await t.sm().deleteSession(ROOM);
+    expect(t.pages.invalidations.length).toBeGreaterThan(invalidated);
+    const deleted = await row();
+    expect(deleted).toMatchObject({ status: { text: '目标会话已删除', state: 'attention' }, pausable: false });
+    expect(deleted.nextRun).toBeUndefined();
+    expect(await reasons()).toEqual([
+      ['hourly', '目标会话已删除'],
+      ['off', undefined],
+    ]);
+    // 之后再问到同一个答案：提示已在，页面不再重取
+    invalidated = t.pages.invalidations.length;
+    await t.pages.act('scheduler', 'triggerJob', { rowKey: 'hourly' });
+    expect(t.pages.invalidations.length).toBe(invalidated);
+
+    t.switchMemory(fakeMemory({ [ROOM]: generated(ROOM, storedRoom(ROOM)) }));
+    await pluginsSettled(t.app);
+    invalidated = t.pages.invalidations.length;
+    expect(await t.app.plugins.reload(sessionManagerPlugin.name)).toBe(true);
+    await pluginsSettled(t.app);
+    expect(t.pages.invalidations.length).toBeGreaterThan(invalidated);
+    expect(await row()).toMatchObject(ready);
+    expect(await reasons()).toEqual(scheduled);
   });
 
   it('在计划任务页删掉这条任务时提示一并撤回', async () => {

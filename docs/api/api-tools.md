@@ -288,12 +288,12 @@ interface BackgroundTask {
   kind: 'tool-call';                 // 宿主维护的封闭集合，以后按加法加
   label: string;                     // 显示名：工具调用是工具名
   call: { tool: string; args: Record<string, unknown>; turnId: string; callId: string }; // 发起它的那次调用，参数是模型给的原样
-  status: 'running' | 'completed' | 'failed' | 'stopped' | 'aborted';
+  status: 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted';
   startedAt: number;
   endedAt?: number;
   lastLine?: string;                 // 输出的最后一行
   lastOutputAt?: number;             // 最后一次有输出的时刻
-  reason?: string | TextRef;         // 失败或中断的一句原因：失败的取自结果里的 error（原文），中断的是宿主写的文字对象
+  reason?: string | TextRef;         // 失败或被打断的一句原因：失败的取自结果里的 error（原文），被打断的是宿主写的文字对象
   exitCode?: number;                 // 命令的退出码：声明了 command 种类展示、结束时取得到才有（随登记落盘）
   result?: ToolExecutionResult;      // 结束的任务：工具的结果（不落盘）
 }
@@ -316,7 +316,7 @@ export const backgroundTasks = defineService<BackgroundTaskService>('background-
 - `output`：`text` 是 `after` 之后的输出；`end` 是至今的输出总字数，下次带作 `after` 只取新增的；缓冲只留末尾 64 KiB，早于缓冲的部分取不到时 `truncated` 为 true。Aalis 重启前的任务没有留下输出。
 - `stop`：中止并等它落定（宽限 3 秒），回落定后的任务；宽限内没停下的仍是 `running`，之后停下时记为 `stopped`。被停止的不通知。
 - `moveToBackground`：把这个会话里在前台跑的可转后台调用当场转到后台，给 `callId`（`ToolCallContext.callId`）只转那一次，不给转这个会话里的全部。结果与等满让出时限转后台相同：登记成任务、先回给模型、结束时通知。守卫的判定还没回来的（等人批）先记下，判定过了当场转，没过的在前台落定。回收下的个数；不认识的、已在后台的、不可转后台的、不在对话回合里的与正在中止的不算，没有可转的回 0、什么都不改。
-- 结局：结果带 `error` 或退出码不为 0 为 `failed`；`stop` 停的为 `stopped`；工具撤回登记、执行器停用、重启时还在跑的为 `aborted`；其余 `completed`。
+- 结局：结果带 `error` 或退出码不为 0 为 `failed`；`stop` 停的为 `stopped`；工具撤回登记、执行器停用、重启时还在跑的是被打断，为 `interrupted`；其余 `completed`。
 
 ### 结束通知
 

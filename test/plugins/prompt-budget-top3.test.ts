@@ -12,6 +12,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import promptBudget from '../../packages/plugin-prompt-budget/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { formatTimeLabel } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
@@ -86,6 +87,8 @@ async function start(canAccess?: SessionManagerService['canAccess']) {
       used: number;
       top3: Array<{ name: string; tokens: number }>;
       advice: string;
+      observedAt: string;
+      ageMs: number;
     };
   };
   await host.events.use.emit('token:usage', usage);
@@ -111,6 +114,15 @@ describe('prompt_budget_info 的 top3 与 advice', () => {
     expect(warn.advice).not.toContain('memory.compress');
     expect(warn.advice, 'advice 不得写死压缩阈值').not.toContain('0.7');
   });
+});
+
+it('prompt_budget_info 的记录时刻写本地时间，过了多久看 ageMs', async () => {
+  const { query } = await start();
+  const { observedAt, ageMs } = await query();
+  const now = Date.now();
+  // 跨分钟的那一刻两处取的当前时刻可能差一分钟
+  expect([now, now - 60_000].map(at => formatTimeLabel(at, now))).toContain(observedAt);
+  expect(ageMs).toBeGreaterThanOrEqual(0);
 });
 
 describe('prompt_budget_info 查哪个会话', () => {

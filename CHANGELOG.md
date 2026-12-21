@@ -593,6 +593,13 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/api-tools（破坏性）、@aalis/api-session-protocol（破坏性）、@aalis/plugin-tools、@aalis/plugin-session-server、@aalis/plugin-webui-client：后台任务因应用停止或重启、工具撤回登记（所属插件停用）而没跑完的，状态值由 `aborted` 改为 `interrupted`（`BackgroundTaskStatus` 与会话协议的后台任务状态），界面写「被打断」；停掉的照旧是 `stopped`。协议号 `0.5.2` 改为 `0.6.0`，@aalis/plugin-webui-client 声明的协议号随之改为 `0.6.0`，声明 `0.5` 的客户端连接时按版本不合拒绝。登记文件里状态还是 `aborted` 的旧条目读不懂，读回时丢掉、记一条告警，下次写盘时从文件里去掉。
+- @aalis/plugin-subagent（破坏性）：`workflow_get_runs` 的参数 `workflowId` 改名为 `id`，与 `workflow_run`、`workflow_remove` 一致；写旧名字的按没有给处理，列出全部工作流的运行。结果的 `total` 是全部条数（给了 `id` 的只数这个工作流的），原先是这次列出的条数，等于上限时看不出后面还有没有。
+- @aalis/plugin-subagent：工作流的运行与节点加状态 `interrupted`，界面写「被打断」：应用停止、本插件停用或重载时在跑的运行与在跑的节点记它，进程没有正常退出时留下的在激活时收口成它；`cancelled` 只表示被取消（工作流页「取消运行」、删除编排、节点子代理用完预算）。原先进程退出时留下的运行记 `cancelled`；停用与停机时，在跑的节点一律记 `failed`，工具随停机撤回登记的，整次运行也记 `failed`、算进「24 小时失败」。
+- @aalis/plugin-subagent：工作流的运行历史（含一次性触发与定义者记录）整份读不懂、这次运行不再写入时，与定义文件没有载入时，在「需要处理」里提示：前者一条，写明文件、原因与怎么修；后者一份一条，写明文件与原因，改好或删掉后重载本插件撤回，新建的定义写到这个文件上时当场撤回。原先只记日志。
+- @aalis/plugin-scheduler：配置文件里的定时任务，目标会话已删除的，计划任务页的状态写「目标会话已删除」，不写下次执行、没有「暂停」；原先写「就绪」，照常显示下次执行的时间。这样的任务与没排上的，状态按需要处理的颜色显示；`scheduler_list_jobs` 给这两种任务带 `unscheduled`，写明不会运行的原因。
+- @aalis/plugin-scheduler：计划任务页的「最近结果」在内容交给会话之后写「已交出」，原先写「成功」：交出只说明内容送进了会话，不说明她做完了、做成了。
+- @aalis/plugin-scheduler、@aalis/plugin-tools、@aalis/plugin-subagent、@aalis/plugin-prompt-budget：交给模型的时刻写服务所在时区的「月/日 时:分」，跨年的带年份，与消息上的时间标注同一写法：`scheduler_create_job` 的回执，`scheduler_list_jobs`、后台任务的几个工具、`workflow_get_runs` 与 `prompt_budget_info` 的结果；原先写 UTC 的 ISO 时间。`runAt` 的写法不变，照旧写带时区的完整 ISO 8601 时间，`workflow_define` 的说明随之写明。`scheduler_create_job` 的说明写明 cron 按服务所在时区算，并给出是哪个时区。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-mcp-client、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-tool-onebot（破坏性）：工具没做成的一律交回带 `error` 的 JSON，工具卡与后台任务据此记为失败。`custom_tool_*`、`skill_*` 找不到目标时原先回 `{ ok: false, message }`；`mcp_set_server_enabled` 原先不论成败都回一句文字，改成时与没有变化时现在回 `{ ok: true, message }`；`update_image_description` 找不到这张图时原先回一句文字，描述本来就是这样的现在单独说明、不算失败；`preview_image` 一张都没看成时原先仍回 `ok: true`，现在 `error` 里逐张写原因，看成一部分的照旧。`onebot_list_self_mutes` 结果里的 `hasMore` 改名 `has_more`，与别的 OneBot 工具一致。
 - @aalis/plugin-media、@aalis/plugin-skills、@aalis/plugin-custom-skills（破坏性）：工具参数统一叫法：`update_image_description` 的 `image_ref` 改名 `ref`；`skill_list_files`、`skill_read_file`、`skill_add_file`、`skill_remove_file` 的 `skill` 改名 `name`，前两个结果里的 `skill` 同样改名 `name`。
 - @aalis/plugin-tool-system、@aalis/plugin-mcp-client：改对方状态的请求可能已经发出而没等到应答时，报错写明可能已经执行，先查再决定要不要重发：`http_request` 的方法不是 GET、HEAD、OPTIONS，到时、被停、连接中途断开、读应答时出错或应答超过上限；MCP 工具的调用被中止、到时或等的时候连接断了。没有发出就失败的（出口拒绝、域名解析不了、连接没建立成）照旧。原先只写失败的原因，照着再调一次会做成两份。
@@ -1894,7 +1901,7 @@
 - @aalis/plugin-session-server：没结的审批改在本插件的取消信号断开时结算，原先在 `onDrain` 回调里；这时审批发起方给的 `canAnswer` 抛错的，记一条 warn、按不能批算。
 - @aalis/plugin-memory-summary：本插件开始关之后，还没开始归档的在途压缩放弃：没写摘要的不写，已写的回滚到写入前，都不归档；已开始归档的照常归档完，「对话已压缩」的分隔标记经 optional 的消息归档写，那时它已撤回的就不写；清理等它们落定。原先已经拿到摘要的照常写摘要、归档并写分隔标记，`onDrain` 等它们做完。
 - @aalis/plugin-subtask：本插件开始关之后不再做到期销毁；写回报期间开始关的不删子会话，回报留着，重新起来以后到期时换成新写的那一份。清理等正在往下走的那次做完。
-- @aalis/plugin-tools：本插件开始关时还登记着的工具里，经 `tools` 服务登记的（插件在 `uses` 里声明后登记的、宿主经 `app.bind` 登记的）随登记撤回中止，它们在跑的后台任务落成 aborted，原因是「工具 X 已撤回登记」，原先是「Aalis 停止或工具注册表停用时还在跑」；直接登记在执行器对象上的仍由清理落成 aborted，原因照旧。落成 aborted 之后写盘的那一步改在清理里做，这时 optional 的存储不保证还在。停机时正在执行的前台调用，先随登记撤回结束的，结果是「工具 X 已撤回登记」的错误、不带已中止的标记，会话历史里显示成失败；原先工具的登记方晚于 agent 关的（宿主登记的、agent 可选地用到的服务的提供者登记的），这次调用随回合中止结束，结果是「This operation was aborted」，显示成已中止。
+- @aalis/plugin-tools：本插件开始关时还登记着的工具里，经 `tools` 服务登记的（插件在 `uses` 里声明后登记的、宿主经 `app.bind` 登记的）随登记撤回中止，它们在跑的后台任务收成被打断，原因是「工具 X 已撤回登记」，原先是「Aalis 停止或工具注册表停用时还在跑」；直接登记在执行器对象上的仍由清理收成被打断，原因照旧。收成被打断之后写盘的那一步改在清理里做，这时 optional 的存储不保证还在。停机时正在执行的前台调用，先随登记撤回结束的，结果是「工具 X 已撤回登记」的错误、不带已中止的标记，会话历史里显示成失败；原先工具的登记方晚于 agent 关的（宿主登记的、agent 可选地用到的服务的提供者登记的），这次调用随回合中止结束，结果是「This operation was aborted」，显示成已中止。
 - @aalis/plugin-process-local：只有把 `process` 声明成必需的插件先于它关完；可选地用它的插件与它不排先后，停机时它可能先收掉这些插件起的进程组，这些进程的 `wait()` 随之落定。原先可选地用它的插件也先关完。
 - 原先写在 `onDrain` 里的事并进 `onDispose`，改在各自撤回登记之后做（见上面删 `onDrain` 与开始关两条）：@aalis/plugin-adapter-onebot（转发原文落盘）、@aalis/plugin-agent（停下在跑的回合）、@aalis/plugin-authority、@aalis/plugin-checkpoint、@aalis/plugin-flow-control、@aalis/plugin-memory-vector、@aalis/plugin-message-archive、@aalis/plugin-package-manager、@aalis/plugin-session-manager（等标题生成、收口进行中的会话并落盘合成一项）、@aalis/plugin-usage-stats、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-webui-server，以及 @aalis/runtime 的配置文件监听。
 - @aalis/plugin-gateway：停机开始时还在入站流程里的消息，走完流程时 agent 或会话管理已撤回的，放掉、不进历史。原先停机在等在跑的回合停下时，这期间走完入站流程的消息照常交给 agent、记进历史（不开新的一轮）。
@@ -1999,7 +2006,7 @@
 - @aalis/plugin-mcp-client、@aalis/plugin-mcp-server：自报的名字按应用名派生（`<应用名>-mcp-client`、`<应用名>-mcp-server`），没给应用名时与原先相同。plugin-mcp-server（破坏性）：导出的 `buildMcpServer` 多一个必填的参数 `name`（应用名）。
 - @aalis/plugin-memory-mongodb：`database` 留空时派生的库名以应用名开头，没给应用名时与原先相同。
 - 上面用到显示名或应用名的插件新增可选依赖 `host-paths`，宿主不提供时按 `DEFAULT_APP_NAMES`。
-- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务落成 `aborted` 的原因改为「应用重启时还在跑」「应用停止或工具注册表停用时还在跑」。
+- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务被打断的原因改为「应用重启时还在跑」「应用停止或工具注册表停用时还在跑」。
 
 ### 给已登记的插件包换代码
 
@@ -2244,7 +2251,7 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 ### 定时任务删掉执行失败的事件
 
-- @aalis/plugin-scheduler（破坏性）：删掉 `scheduler:job:error`。任务做的事是把内容作为入站消息交出去，发出即走，事件派发又从不把监听方的错抛给发出方，这个事件从来发不出来，编排的事件触发器选它也从不触发。计划任务页的「最近结果」显示成功或一次性任务记账失败，还没执行过时留空。
+- @aalis/plugin-scheduler（破坏性）：删掉 `scheduler:job:error`。任务做的事是把内容作为入站消息交出去，发出即走，事件派发又从不把监听方的错抛给发出方，这个事件从来发不出来，编排的事件触发器选它也从不触发。计划任务页的「最近结果」写已交出或一次性任务记账失败，还没执行过时留空。
 
 ### QQ 的会话 id 由系统给，会话按记录找
 

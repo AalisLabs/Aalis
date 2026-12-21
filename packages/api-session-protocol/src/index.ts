@@ -26,7 +26,7 @@ import { asText, isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { z } from 'zod';
 
 /** 协议版本（0.x 三段，见文件头）：握手时比的部分不同即断开。0.20 那一代报两段的 1.0 */
-export const SESSION_PROTOCOL_VERSION = '0.5.2';
+export const SESSION_PROTOCOL_VERSION = '0.6.0';
 
 /** 给人看的文字：服务端交出字符串或文字对象，发出前按全局层的语言渲染成字符串 */
 const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
@@ -1040,15 +1040,15 @@ export const BackgroundTaskSchema = z.object({
   label: z.string(),
   /** tool-call 才有：发起它的那次工具调用的工具名、所在回合与调用的 id（即工具卡的 itemId） */
   call: z.object({ tool: z.string(), turnId: z.string(), callId: z.string() }).optional(),
-  /** 在跑、完成、失败（结果带 error 或退出码不为 0）、被停止、被中断（工具撤回、停用、重启） */
-  status: z.enum(['running', 'completed', 'failed', 'stopped', 'aborted']),
+  /** 在跑、完成、失败（结果带 error 或退出码不为 0）、被停下、被打断（工具撤回、停用、重启） */
+  status: z.enum(['running', 'completed', 'failed', 'stopped', 'interrupted']),
   startedAt: z.number(),
   endedAt: z.number().optional(),
   /** 输出的最后一行 */
   lastLine: z.string().optional(),
   /** 最后一次有输出的时刻 */
   lastOutputAt: z.number().optional(),
-  /** 失败或中断的一句原因 */
+  /** 失败或被打断的一句原因 */
   reason: TextSchema.optional(),
   /** 命令的退出码：工具声明了 command 种类的展示、结束时取得到才有；取自登记，工具撤回登记、Aalis 重启之后照样在 */
   exitCode: z.number().int().optional(),

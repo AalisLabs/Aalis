@@ -235,7 +235,7 @@ it('同目录有循环变量的定义，手动执行过的 once 在重载后仍�
   await h.tick();
   await app.plugins.reload(subagent.name);
   await vi.advanceTimersByTimeAsync(11000);
-  const result = await call('workflow_get_runs', { workflowId: 'b' });
+  const result = await call('workflow_get_runs', { id: 'b' });
   expect(result.runs.map((r: { triggerSource: string }) => r.triggerSource)).toEqual(['manual:tool']);
 });
 

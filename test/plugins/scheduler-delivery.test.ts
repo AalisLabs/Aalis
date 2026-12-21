@@ -9,6 +9,7 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { formatTimeLabel } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
@@ -23,6 +24,8 @@ const basic = { name: 'probe', content: 'first', platform: 'internal', sessionId
 const generatedId = 'session-0000aaaa';
 const now = Date.parse('2030-03-09T00:00:00Z');
 const soon = new Date(now + 1000).toISOString();
+/** 交给模型的时刻：带日期的本地时间 */
+const local = (ts: number) => formatTimeLabel(ts, now);
 
 function delayWrites(mem: ReturnType<typeof memoryStorage>) {
   const put = mem.service.writeFile;
@@ -147,7 +150,7 @@ it('任务列表按关键词和状态过滤后分页，只返回命中页的调�
     svc.addJob({ ...basic, name, interval: 5, enabled: name !== 'job1' });
   await svc.triggerJob('job2');
   await svc.triggerJob('job3');
-  const format = vi.spyOn(Date.prototype, 'toISOString');
+  const format = vi.spyOn(Date.prototype, 'getMonth');
   onTestFinished(() => {
     format.mockRestore();
   });
@@ -163,8 +166,24 @@ it('任务列表按关键词和状态过滤后分页，只返回命中页的调�
     offset: 1,
     returned: 1,
     has_more: true,
-    jobs: [{ name: 'job3', schedule: '每 5s', lastRun: new Date(now).toISOString(), runCount: 1 }],
+    jobs: [{ name: 'job3', schedule: '每 5s', lastRun: local(now), runCount: 1 }],
   });
+});
+
+it('scheduler_list_jobs 带上没排上的原因；写坏的一次性时间照原文列出', async () => {
+  const { handlers } = await boot([
+    { name: 'bad-time', runAt: 'not-a-time' },
+    { name: 'bad-cron', cron: 'nope' },
+    { name: 'fine', cron: '@daily' },
+  ]);
+  const listed = JSON.parse(
+    String(await handlers.get('scheduler_list_jobs')!({}, toolContext({ sessionId: 'target' }))),
+  );
+  expect(listed.jobs).toEqual([
+    expect.objectContaining({ schedule: '一次性@not-a-time', unscheduled: '一次性运行时间无效' }),
+    expect.objectContaining({ schedule: 'nope', unscheduled: expect.stringMatching(/\S/) }),
+    expect.not.objectContaining({ unscheduled: expect.anything() }),
+  ]);
 });
 
 it.each([
@@ -179,7 +198,7 @@ it.each([
   expect(page).not.toHaveProperty('status');
   const expected = [
     { schedule: '@daily', lastRun: null },
-    { schedule: `一次性@${soon}`, lastRun: null },
+    { schedule: `一次性@${local(now + 1000)}`, lastRun: null },
     { schedule: '未设置', lastRun: null },
   ];
   expect(page.jobs).toMatchObject(expected.slice(0, limit));

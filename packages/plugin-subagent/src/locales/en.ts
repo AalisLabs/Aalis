@@ -101,6 +101,9 @@ export default defineLocale<Source>()({
   invalidWorkflowFile:
     'Workflow id {id} is in use by the invalid definition file {file}. Fix or delete the file first.',
   duplicateWorkflow: 'Multiple files define workflow {id}',
+  badFileId: 'The id must not be empty or contain /, \\ or NUL: {id}',
+  invalidFileTitle: 'Workflow file {uri} was not loaded',
+  invalidFileDetail: 'Fix or delete this file, then reload this plugin. Reason: {reason}',
   approvedFileChanged:
     'While waiting for approval, the definition file of workflow {id} changed from {approved} to {file}; nothing was changed. Call again to change it',
   queueTimeout: 'Agent node {id} timed out waiting for a slot or creating a session ({seconds}s)',
@@ -112,6 +115,7 @@ export default defineLocale<Source>()({
   statusSuccess: 'Succeeded',
   statusFailed: 'Failed',
   statusCancelled: 'Cancelled',
+  statusInterrupted: 'Interrupted',
   runNotSucceeded: 'Run did not succeed ({status})',
   runNotSucceededBecause: 'Run did not succeed ({status}): {error}',
   cancelRun: 'Cancel run',
@@ -119,10 +123,18 @@ export default defineLocale<Source>()({
     'Cancel this run? Finished nodes are not undone, and a turn an agent node started that has not ended is stopped; the record stays in the run history.',
   runCancelled: 'Cancelled {id}',
   runEnded: 'This run has already ended',
+  interrupted: 'Interrupted when the app stopped, or this plugin was disabled or reloaded',
   interruptedByExit: 'Interrupted when the process exited',
   saved: 'Saved workflow {id}',
   enabled: 'Enabled {id}',
   disabled: 'Disabled {id}',
+  runsLoadFailedTitle: 'The workflow run history {uri} could not be read, so nothing is written to it in this run',
+  runsLoadFailedReading:
+    'Make sure this file can be read, then reload this plugin. Until it is fixed, the loaded workflows have no definer (they run as anonymous when triggered automatically or run by you), once triggers do not fire, and new run records are not written to the file. Reason: {error}',
+  runsLoadFailedContent:
+    "Fix this file, then reload this plugin; if you don't want the records in it, move it away and reload: the definer records go with it, and once triggers whose time has passed fire once more. Until it is fixed, the loaded workflows have no definer (they run as anonymous when triggered automatically or run by you), once triggers do not fire, and new run records are not written to the file. Reason: {error}",
+  badRunsShape:
+    'The run history file has the wrong structure: it must be an object whose runs is an array of run records, whose onceFired maps workflow ids to trigger times (millisecond timestamps) and whose definers maps workflow ids to their definers',
   onceSkipped:
     'reading the once ledger failed (see the logs), so it will not trigger in this run; use {manualRun} to run it manually',
   onceSkippedPersisted:

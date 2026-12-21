@@ -4,7 +4,7 @@
 // 与新定义要写的文件被另一条定义占用的报错（与 workflow_define 共用，工具取原文）、运行的状态、「立即运行」没有成功的报错，保存与
 // 启停的回执和 once 记录读不出时的附注（附注与 workflow_define 共用，工具取原文），定义的 event 触发器订阅不可作触发源的事件时的
 // 报错，定义表状态一列的「触发源不可用」（原因取触发器校验不过的那一句），定义表的定义者一列，运行表的「取消运行」、它的确认与
-// 回执，以及进程退出时中断的运行的错误原因
+// 回执，被打断的运行的错误原因，以及运行历史读不出来、定义文件没有载入时发的「需要处理」
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -100,6 +100,9 @@ const SOURCE = {
   agentNotCompleted: 'agent 节点未正常完成（outcome={outcome}，会话={session}）',
   invalidWorkflowFile: '工作流 id {id} 已被无效的定义文件 {file} 占用，请先修好或删除该文件',
   duplicateWorkflow: '多个定义文件声明了同一编排：{id}',
+  badFileId: 'id 不能为空，也不能带 /、\\ 与 NUL：{id}',
+  invalidFileTitle: '工作流文件 {uri} 没有载入',
+  invalidFileDetail: '改好或删掉这个文件，然后重载本插件。原因：{reason}',
   approvedFileChanged: '等确认期间编排 {id} 的定义文件由 {approved} 换成了 {file}，没有改动；要改请重新调用',
   queueTimeout: 'agent 节点 {id} 在等名额或建立会话时超时（{seconds}s）',
   agentTimeout: 'agent 节点超时（{seconds}s 内那一轮没有结束，已停下，会话={session}）',
@@ -109,16 +112,25 @@ const SOURCE = {
   statusSuccess: '成功',
   statusFailed: '失败',
   statusCancelled: '已取消',
+  statusInterrupted: '被打断',
   runNotSucceeded: '运行没有成功（{status}）',
   runNotSucceededBecause: '运行没有成功（{status}）：{error}',
   cancelRun: '取消运行',
   cancelRunConfirm: '取消这次运行？已做完的节点不撤回，agent 节点开的、还没结束的那一轮会被停下；记录留在运行历史里。',
   runCancelled: '已取消 {id}',
   runEnded: '这次运行已经结束',
-  interruptedByExit: '进程退出时中断',
+  interrupted: '应用停止或本插件停用、重载时被打断',
+  interruptedByExit: '进程退出时被打断',
   saved: '已保存工作流 {id}',
   enabled: '已启用 {id}',
   disabled: '已停用 {id}',
+  runsLoadFailedTitle: '工作流的运行历史 {uri} 读不出来，这次运行不再写入它',
+  runsLoadFailedReading:
+    '确认这个文件能读取，然后重载本插件。修好之前，载入的工作流没有定义者（自动触发与由你运行时按匿名），once 触发器不触发，新的运行记录不写进文件。原因：{error}',
+  runsLoadFailedContent:
+    '修好这个文件后重载本插件；不要里面的记录就把它移走再重载，定义者记录随之没了，过了时间的 once 触发器会再触发一次。修好之前，载入的工作流没有定义者（自动触发与由你运行时按匿名），once 触发器不触发，新的运行记录不写进文件。原因：{error}',
+  badRunsShape:
+    '运行历史文件的结构不对：要是对象，runs 是运行记录的数组，onceFired 是工作流 id 到触发时刻（毫秒时间戳）的对象，definers 是工作流 id 到定义者的对象',
   onceSkipped: 'once 记录读取失败（见日志），本次运行不会触发；可用{manualRun}手动执行',
   onceSkippedPersisted:
     'once 记录读取失败（见日志），本次运行不会触发；可用{manualRun}手动执行，修复运行历史文件后重启恢复',

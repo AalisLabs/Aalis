@@ -8,14 +8,14 @@ import type { TurnPeople } from '@aalis/api-authority';
 import { exitCodeOf, type ToolCallContext, toolFailed } from '@aalis/api-tools';
 import { type BoundWebui, markdownCode } from '@aalis/api-webui';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
-import { identityKey } from '@aalis/schema-message';
+import { formatTimeLabel, identityKey } from '@aalis/schema-message';
 import { validateIntervalSeconds } from '@aalis/util-cron';
 import { parse, stringify } from 'yaml';
 import type { Caps } from '../index.js';
 import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
 import { GENERAL } from '../types.js';
-import { initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
+import { INTERRUPTED, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
 import { type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
 import { isObject, type TriggerSpec, type WorkflowRun } from './spec.js';
@@ -65,7 +65,7 @@ function fmtDuration(ms: number | undefined): string | TextRef {
   return ms === undefined || ms < 0 ? '—' : t('elapsed', { ms });
 }
 
-/** 运行的用时（ms）：在跑的算到现在；进程退出时中断的不知道停在何时，没有用时 */
+/** 运行的用时（ms）：在跑的算到现在；进程退出时被打断的不知道停在何时，没有用时 */
 function elapsed(run: WorkflowRun): number | undefined {
   const end = run.status === 'running' ? Date.now() : run.finishedAt;
   return end === undefined ? undefined : end - run.startedAt;
@@ -93,6 +93,7 @@ const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | '
   success: { text: t('statusSuccess') },
   failed: { text: t('statusFailed'), state: 'error' },
   cancelled: { text: t('statusCancelled'), state: 'inactive' },
+  interrupted: { text: t('statusInterrupted'), state: 'inactive' },
 };
 
 /** 本插件的两个入口（AI 工具、工作流页）经它操作编排：它们认证得出调用者，定义时记下定义者 */
@@ -118,7 +119,7 @@ interface Workflows {
   ): Promise<WorkflowRun>;
   /** 发出取消；运行已结束回 false */
   cancel(runId: string): boolean;
-  runs(limit?: number, workflowId?: string): WorkflowRun[];
+  runs(workflowId?: string): WorkflowRun[];
   onceLedgerReadable(): boolean;
 }
 
@@ -132,13 +133,22 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   const logger = caps.logger.use.child('workflow');
 
   // 先读运行历史：载入定义时按里面的定义者记录认定义者
-  const runStore = new RunStore(storage.own, maxRuns, logger);
+  const runStore = new RunStore(storage.own, maxRuns, logger, webui.use);
   await runStore.init();
-  const loader = new WorkflowLoader(storage.content, logger);
+  const loader = new WorkflowLoader(storage.content, logger, webui.use);
   const scanned = await loader.loadAll((id, sha256) => runStore.definerOf(id, sha256));
 
   /** 在飞 run 的取消开关，按 runId */
   const aborts = new Map<string, AbortController>();
+  // 本插件开始关（含应用停止）的那一刻就打断在飞的运行：不再调度新节点，阻塞中的 wait、agent 节点立即结束、它们开的一轮停下。
+  // 停机时工具在同一拍撤回登记，留到清理时才中止的话，tool 节点会先因工具撤回记成失败
+  lifecycle.use.signal.addEventListener(
+    'abort',
+    () => {
+      for (const abort of aborts.values()) abort.abort(INTERRUPTED);
+    },
+    { once: true },
+  );
   /** 拆卸等在跑的编排和定义文件的保存、删除全部落定 */
   const running = new Set<Promise<unknown>>();
   /** 节点子代理用完预算的运行 */
@@ -295,7 +305,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   /**
    * recorded 是 once 这次触发的记录写没写进运行历史文件：等它写成才运行，写不成的不运行（否则下次激活按从未触发过再补触发一次）。
-   * 等记录期间本插件开始关的，运行照常记下、当场取消，与运行中被关停打断的一样
+   * 等记录期间本插件开始关的，运行照常记下、当场收尾，与运行中被关停打断的一样
    */
   async function execute(
     workflowId: string,
@@ -314,7 +324,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     const runId = `${workflowId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const vars = { ...def.vars, ...extraVars };
     const abort = new AbortController();
-    if (lifecycle.use.signal.aborted) abort.abort();
+    if (lifecycle.use.signal.aborted) abort.abort(INTERRUPTED);
     aborts.set(runId, abort);
 
     const run: WorkflowRun = {
@@ -489,7 +499,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         await track(loader.removeDef(id, signal));
         lifecycle.use.signal.throwIfAborted();
         triggers.unregister(id);
-        for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
+        for (const run of runStore.list(id)) aborts.get(run.runId)?.abort();
         runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
         await nodes.dropAnchors(workflowId => workflowId !== id);
         page.invalidate();
@@ -508,7 +518,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       abort.abort();
       return true;
     },
-    runs: (limit, workflowId) => runStore.list(limit, workflowId),
+    runs: workflowId => runStore.list(workflowId),
     onceLedgerReadable: () => runStore.onceLedgerReadable(),
   };
 
@@ -518,13 +528,12 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   lifecycle.use.onDispose(async () => {
     triggers.dispose();
-    // 中止全部在飞 run：不再调度新节点，阻塞中的 wait、agent 节点立即结束、它们开的一轮停下。再等它们收尾、排队中的运行历史与
-    // once 记录写完才结束拆卸：否则停下之后仍有落盘在飞，重载时迟到的快照会盖掉新实例的记录。不响应中止信号的工具节点会让这里
-    // 一直等；同 id 的新实例要等那次 run 落定、这里返回之后才启动
-    for (const abort of aborts.values()) abort.abort();
+    // 在飞的运行开始关时已打断（见 aborts）。等它们收尾、排队中的运行历史与 once 记录写完才结束拆卸：否则停下之后仍有落盘在飞，
+    // 重载时迟到的快照会盖掉新实例的记录。不响应中止信号的工具节点会让这里一直等；同 id 的新实例要等那次 run 落定、这里返回之后
+    // 才启动
     await Promise.allSettled(running);
     await runStore.flushed();
-  }, '取消在飞的运行，等定义文件与运行历史写完');
+  }, '等在飞的运行收尾、定义文件与运行历史写完');
 
   logger.info(`${loaded.length} 个编排已加载`);
 
@@ -757,7 +766,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
           ' agent 节点（instruction 必填，可选 subagent/sessionId/timeoutSeconds）把指令交出去并等那一轮的回复：没写 sessionId 时' +
           '在这个工作流的锚会话下建一个子代理（类型取 subagent，不填为 general），写了时送进那个会话；' +
           '回复经 out 存入 outputs 供下游插值——用 deps + agent 节点即可表达"分解→依赖→串/并行→管道→聚合"的确定性多智能体编排。' +
-          ' once 触发器一生只触发一次：同 id 覆盖不会重新触发，要再执行一次请先 workflow_remove 再定义，或直接 workflow_run。',
+          ' once 触发器的 runAt 写带时区的完整 ISO 8601 时间（如 2026-05-19T15:46:44+08:00），一生只触发一次：同 id 覆盖不会重新触发，要再执行一次请先 workflow_remove 再定义，或直接 workflow_run。',
         parameters: {
           type: 'object',
           properties: {
@@ -834,7 +843,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       if (signal?.aborted) return aborted;
       // 透传这次调用那一轮的人；运行身份按它与定义者定。发起这次运行的会话也带上：这一轮在等这次运行，指向它的 agent 节点立即
       // 失败。调用被中止（这一轮被停止键、禁言、/clear 等停下，或本插件停用、重启）时不再等这次运行，这一轮才落定得了。回合停下
-      // 时运行照常进行；本插件停用、重启时运行随拆卸取消
+      // 时运行照常进行；本插件停用、重启时运行随之被打断
       const run = await new Promise<WorkflowRun | undefined>((resolve, reject) => {
         const stop = () => resolve(undefined);
         signal?.addEventListener('abort', stop, { once: true });
@@ -866,28 +875,29 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       type: 'function',
       function: {
         name: 'workflow_get_runs',
-        description: '查询最近的工作流运行历史（按时间倒序）。',
+        description: '查询最近的工作流运行历史（按时间倒序）；total 是全部条数，不只这次列出的。',
         parameters: {
           type: 'object',
           properties: {
-            workflowId: { type: 'string', description: '只看某个 workflow（可选）' },
+            id: { type: 'string', description: '只看这个 id 的工作流（可选）' },
             limit: { type: 'number', description: '返回条数（默认 20）' },
           },
         },
       },
     },
     handler: async args => {
-      const { limit = 20, workflowId } = args as { limit?: number; workflowId?: string };
+      const { limit = 20, id } = args as { limit?: number; id?: string };
       if (!Number.isFinite(limit)) return JSON.stringify({ error: 'limit 须为有限数' });
-      const runs = workflows.runs(limit, workflowId);
+      const runs = workflows.runs(id);
+      const now = Date.now();
       return JSON.stringify({
         total: runs.length,
-        runs: runs.map(r => ({
+        runs: (limit > 0 ? runs.slice(0, limit) : runs).map(r => ({
           runId: r.runId,
           workflowId: r.workflowId,
           status: r.status,
           triggerSource: r.triggerSource,
-          startedAt: new Date(r.startedAt).toISOString(),
+          startedAt: formatTimeLabel(r.startedAt, now),
           durationMs: elapsed(r),
           error: toSource(r.error),
         })),

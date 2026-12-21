@@ -14,14 +14,14 @@ import type { Logger } from '../../packages/core/src/index.js';
 import { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
 import { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
-import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { type FromTurn, formatTimeLabel, type IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { ownView } from '../fixtures/own-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具执行器一层的转后台（plugin-tools）：声明了 background 的工具多两项参数（runInBackground、waitSeconds），
 // 过了守卫之后先等让出时限，到时没结束就登记成后台任务、先回给模型；登记表（backgroundTasks）可查、可取输出、可停，
-// 停用与撤回时落成 aborted，删会话时先叫停（落成 stopped）、删除时删掉，状态变了写进插件数据。正常结束（含失败）时向
+// 停用与撤回时落成 interrupted，删会话时先叫停（落成 stopped）、删除时删掉，状态变了写进插件数据。正常结束（含失败）时向
 // 发起它的会话注入结束通知，身份取发起它的那次调用。四个后台任务工具只在有可转后台的工具时下发；停任务声明只限 owner、
 // 要确认，由执行守卫按声明判
 //（这里的守卫是替身，真权限插件下的裁决见 self-acting-confirm.test.ts）。全程假计时器与替身工具，不启动真实进程。
@@ -829,7 +829,7 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(await stopping).toMatchObject({ status: 'stopped', exitCode: -1 });
   });
 
-  it('工具撤回登记时在跑的（前台与后台）一并中止，后台的落成 aborted，不通知', async () => {
+  it('工具撤回登记时在跑的（前台与后台）一并中止，后台的落成 interrupted，不通知', async () => {
     const w = world();
     const off = w.slow();
     await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
@@ -841,7 +841,7 @@ describe('停止、撤回、停用与会话删除', () => {
     await flush();
     expect(w.tasks.list()).toEqual([
       expect.objectContaining({
-        status: 'aborted',
+        status: 'interrupted',
         reason: expect.objectContaining({ source: '工具 zz_slow 已撤回登记' }),
       }),
     ]);
@@ -944,7 +944,7 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(w.runs).toEqual([]);
   });
 
-  it('plugin-tools 关闭时在跑的落成 aborted 并写盘，之后落定的不改结局、不通知', async () => {
+  it('plugin-tools 关闭时在跑的落成 interrupted 并写盘，之后落定的不改结局、不通知', async () => {
     const w = world();
     const store = memoryStore();
     await w.tasks.restore(ownView(store.service, 'tools'));
@@ -953,13 +953,13 @@ describe('停止、撤回、停用与会话删除', () => {
     await w.close();
     expect(w.runs[0].ctx.signal?.aborted).toBe(true);
     expect(w.tasks.list()[0]).toMatchObject({
-      status: 'aborted',
+      status: 'interrupted',
       reason: { source: '应用停止或工具注册表停用时还在跑' },
     });
-    expect(store.saved()?.tasks[0]).toMatchObject({ status: 'aborted' });
+    expect(store.saved()?.tasks[0]).toMatchObject({ status: 'interrupted' });
     w.runs[0].finish();
     await flush();
-    expect(w.tasks.list()[0].status).toBe('aborted');
+    expect(w.tasks.list()[0].status).toBe('interrupted');
     expect(w.notices()).toEqual([]);
   });
 
@@ -1207,7 +1207,7 @@ describe('落盘', () => {
     ...over,
   });
 
-  it('读回时还在跑的落成 aborted（原因写应用重启时还在跑），结束的保持原来的结局；坏条目丢掉并告警', async () => {
+  it('读回时还在跑的落成 interrupted（原因写应用重启时还在跑），结束的保持原来的结局；坏条目丢掉并告警', async () => {
     const w = world();
     const store = memoryStore({
       tasks: [
@@ -1218,12 +1218,12 @@ describe('落盘', () => {
     });
     await w.tasks.restore(ownView(store.service, 'tools'));
     expect(w.tasks.list().map(t => [t.id, t.status, toSource(t.reason)])).toEqual([
-      ['bg_old_1', 'aborted', '应用重启时还在跑'],
+      ['bg_old_1', 'interrupted', '应用重启时还在跑'],
       ['bg_old_2', 'completed', undefined],
     ]);
     expect(w.tasks.list()[0].endedAt).toBe(2_000);
     expect(w.warnings.some(m => m.includes('1 条'))).toBe(true);
-    expect(store.saved()?.tasks.map(t => t.status)).toEqual(['aborted', 'completed']);
+    expect(store.saved()?.tasks.map(t => t.status)).toEqual(['interrupted', 'completed']);
     expect(w.tasks.output('bg_old_1')).toEqual({ text: '', end: 0, truncated: false });
   });
 
@@ -1590,7 +1590,8 @@ describe('四个后台任务工具', () => {
     w.runs[0].ctx.output?.('zz-line-1\n');
     const first = parse(await w.registry.execute('background_output', { taskId }, turn().ctx));
     expect(first).toMatchObject({ taskId, status: 'running', output: 'zz-line-1\n', end: 10, truncated: false });
-    expect(first.lastOutputAt).toBe(new Date(Date.now()).toISOString());
+    const at = formatTimeLabel(Date.now(), Date.now());
+    expect([first.startedAt, first.lastOutputAt]).toEqual([at, at]);
     w.runs[0].ctx.output?.('zz-line-2\n');
     const next = parse(await w.registry.execute('background_output', { taskId, after: 10 }, turn().ctx));
     expect(next.output).toBe('zz-line-2\n');
@@ -1598,7 +1599,7 @@ describe('四个后台任务工具', () => {
     w.runs[0].finish('zz-final');
     await flush();
     const done = parse(await w.registry.execute('background_output', { taskId }, turn().ctx));
-    expect(done).toMatchObject({ status: 'completed', result: 'zz-final' });
+    expect(done).toMatchObject({ status: 'completed', result: 'zz-final', endedAt: at });
   });
 
   it('结束的任务带图的结果：能看图的调用方拿到图，不能的只拿文字', async () => {

@@ -71,7 +71,7 @@ export interface WorkflowDef {
   enabled?: boolean;
 }
 
-export const NODE_STATUSES = ['pending', 'running', 'success', 'failed', 'skipped'] as const;
+export const NODE_STATUSES = ['pending', 'running', 'success', 'failed', 'skipped', 'interrupted'] as const;
 
 export interface NodeRunInfo {
   id: string;
@@ -83,11 +83,12 @@ export interface NodeRunInfo {
   sessionId?: string;
   /** 结果（截断后的） */
   output?: string;
-  /** 失败原因（读法同 {@link WorkflowRun.error}） */
+  /** 失败或被打断的原因（读法同 {@link WorkflowRun.error}） */
   error?: string | TextRef;
 }
 
-export const RUN_STATUSES = ['running', 'success', 'failed', 'cancelled'] as const;
+/** cancelled 是人取消的（含删掉工作流）与用完预算停下的；interrupted 是应用停止、本插件停用或重载、进程退出打断的 */
+export const RUN_STATUSES = ['running', 'success', 'failed', 'cancelled', 'interrupted'] as const;
 
 export interface WorkflowRun {
   runId: string;

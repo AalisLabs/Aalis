@@ -68,9 +68,7 @@ it('同一毫秒启动的编排按启动先后倒序列出，限取一条时取�
   const last = await s.run();
   expect([first.status, last.status]).toEqual(['success', 'success']);
   expect(last.runId).not.toBe(first.runId);
-  expect((await s.call('workflow_get_runs', { workflowId: 'f', limit: 1 })).runs).toMatchObject([
-    { runId: last.runId },
-  ]);
+  expect((await s.call('workflow_get_runs', { id: 'f', limit: 1 })).runs).toMatchObject([{ runId: last.runId }]);
   expect(await s.history()).toMatchObject([{ runId: last.runId }, { runId: first.runId }, { runId: earlier.runId }]);
 });
 
@@ -255,13 +253,13 @@ it('带连字符的输出名应能按原名插值', async () => {
         tool: 'workflow_get_runs',
         id: 'b',
         deps: ['a'],
-        args: { workflowId: '{{outputs.起点-step.1}}', inherited: '{{vars.constructor.name}}' },
+        args: { id: '{{outputs.起点-step.1}}', inherited: '{{vars.constructor.name}}' },
       },
     ]),
   );
   await s.run();
   expect(hub.executed[0].args.inherited).toBe('');
-  expect(hub.executed[0].args.workflowId).toBe('waited 0s');
+  expect(hub.executed[0].args.id).toBe('waited 0s');
 });
 
 it('等待节点从执行开始就在运行历史里标作运行中', async () => {

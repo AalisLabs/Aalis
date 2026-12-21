@@ -337,14 +337,14 @@ it('分段定时最后还差半秒时，不能提前触发 once', async () => {
   expect((await call('workflow_get_runs')).runs).toHaveLength(1);
 });
 
-it('工具默认列二十次运行，概况统计一天内的所有已保存运行', async () => {
+it('workflow_get_runs 默认列二十次、总数写截之前的条数，给 id 时只数这个工作流的；概况统计一天内的所有已保存运行', async () => {
   const { h, call } = await setup({
     config: { maxRuns: 300 },
     uris: {
       'pluginData:/subagent/workflow-runs.json': JSON.stringify({
         runs: Array.from({ length: 201 }, (_, i) => ({
           runId: `run-${i}`,
-          workflowId: 'sample',
+          workflowId: i < 30 ? 'early' : 'sample',
           status: i === 0 ? 'failed' : 'success',
           nodes: [],
           startedAt: Date.now() - 500 + i,
@@ -355,8 +355,14 @@ it('工具默认列二十次运行，概况统计一天内的所有已保存运�
       }),
     },
   });
-  expect((await call('workflow_get_runs')).runs).toHaveLength(20);
-  expect((await call('workflow_get_runs', { workflowId: 'other' })).runs).toEqual([]);
+  const listed = async (args = {}) => {
+    const { total, runs } = await call('workflow_get_runs', args);
+    return [total, runs.length];
+  };
+  expect(await listed()).toEqual([201, 20]);
+  expect(await listed({ id: 'early', limit: 5 })).toEqual([30, 5]);
+  expect(await listed({ id: 'other' })).toEqual([0, 0]);
+  expect(await listed({ id: 'early', limit: 0 }), '上限不是正数的不截').toEqual([30, 30]);
   const pages = pageHost();
   try {
     h.host.provide.use(webuiServer, pages.service);
@@ -507,7 +513,7 @@ it('编排的下级会话不能触发所属编排，也不能经另一编排的�
   expect((await call('workflow_define', { yaml: other })).ok).toBe(true);
   await expect(run('sample')).rejects.toThrow('递归');
   expect(await run('other')).toMatchObject({ status: 'failed', error: expect.stringContaining('递归') });
-  expect((await call('workflow_get_runs', { workflowId: 'sample' })).runs).toEqual([]);
+  expect((await call('workflow_get_runs', { id: 'sample' })).runs).toEqual([]);
   expect((await call('workflow_run', { id: 'other' })).status).toBe('success');
 });
 

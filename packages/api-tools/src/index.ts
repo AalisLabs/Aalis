@@ -448,8 +448,8 @@ export function toolFailed(result: string, exitCode?: number): boolean {
 
 // ===== 后台任务登记 =====
 
-/** 后台任务的状态：在跑、完成、失败（结果带 error 或退出码不为 0）、被停止、被中断（撤回、停用、重启） */
-export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'stopped' | 'aborted';
+/** 后台任务的状态：在跑、完成、失败（结果带 error 或退出码不为 0）、被停下、被打断（撤回、停用、重启） */
+export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted';
 
 /**
  * 一个后台任务。kind 是宿主维护的封闭集合，以后按加法加；现在只有 `tool-call`（转到后台的工具调用，由执行器登记）。
@@ -471,7 +471,7 @@ export interface BackgroundTask {
   /** 最后一次有输出的时刻 */
   lastOutputAt?: number;
   /**
-   * 失败或中断的一句原因：失败的取自结果里的 error（原文字符串），中断的是宿主写的文字对象（出口按读者语言渲染）。
+   * 失败或被打断的一句原因：失败的取自结果里的 error（原文字符串），被打断的是宿主写的文字对象（出口按读者语言渲染）。
    * 交给模型的取 toSource
    */
   reason?: string | TextRef;

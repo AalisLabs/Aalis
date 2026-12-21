@@ -28,7 +28,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 重启之后的后台任务：真的 agent 在一轮里发起两次可转后台的调用，都转到后台；一个在重启之前正常结束，一个还在跑。
 // 停掉整个应用，再以同一份插件数据、同一份存档与同一个宿主目录起第二个应用：
-// 还在跑的在停机时落成 aborted，已结束的保持原来的结局；历史里两张工具卡的 taskId 都在 background/list 里，
+// 还在跑的在停机时落成 interrupted，已结束的保持原来的结局；历史里两张工具卡的 taskId 都在 background/list 里，
 // 状态与登记表一致。
 // ════════════════════════════════════════════════════════════
 
@@ -49,7 +49,7 @@ const callBackground = (id: string, command: string) => ({
 });
 
 describe('重启之后的后台任务', () => {
-  it('重启前在跑的落成 aborted，已结束的保持原来的结局；历史里工具卡的 taskId 在 background/list 里，状态与登记表一致', async () => {
+  it('重启前在跑的落成 interrupted，已结束的保持原来的结局；历史里工具卡的 taskId 在 background/list 里，状态与登记表一致', async () => {
     const home = mkdtempSync(join(tmpdir(), 'aalis-background-restart-'));
     homes.push(home);
     /** 插件数据：前后两个应用共用这一份 */
@@ -124,7 +124,7 @@ describe('重启之后的后台任务', () => {
     await vi.waitFor(() => expect(registry()).toHaveLength(2));
     expect(registry().map(task => [task.call.tool, task.status, toSource(task.reason)])).toEqual([
       [BG, 'completed', undefined],
-      [BG, 'aborted', `工具 ${BG} 已撤回登记`],
+      [BG, 'interrupted', `工具 ${BG} 已撤回登记`],
     ]);
 
     const c = client(restarted.host.sessionProtocol.use);
@@ -139,7 +139,7 @@ describe('重启之后的后台任务', () => {
       }),
     ).toEqual([
       ['make build', 'completed'],
-      ['npm run dev', 'aborted'],
+      ['npm run dev', 'interrupted'],
     ]);
     expect(tasks.map(task => [task.id, task.status])).toEqual(registry().map(task => [task.id, task.status]));
     expect(tasks[0].exitCode, '重启前结束的命令照样带退出码').toBe(0);

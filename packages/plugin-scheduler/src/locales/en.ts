@@ -115,7 +115,8 @@ export default defineLocale<Source>()({
   statusRunning: 'Running',
   statusUnscheduled: 'Not scheduled',
   statusReady: 'Ready',
-  jobSucceeded: 'Succeeded',
+  targetDeleted: 'Target session deleted',
+  jobHandedOver: 'Sent to the session',
   badShape:
     'The persisted task file has the wrong structure: it must be an object whose jobs is an array of tasks and whose onceFired maps task names to run times',
   loadFailedTitle: 'The scheduled task file {uri} could not be read, so the tasks in it were not loaded',
