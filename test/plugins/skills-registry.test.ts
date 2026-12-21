@@ -221,11 +221,11 @@ describe('插件经 skills:source 交技能目录', () => {
     symlinkSync(join(outside, 'secret.md'), join(real, 'references', 'out.md'));
     const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
     expect(s.names()).toEqual(['zz-real']);
-    expect((await s.call('skill_read_file', { skill: 'zz-real', relPath: 'references/in.md' })).content).toBe('里面的');
-    expect((await s.call('skill_list_files', { skill: 'zz-real' })).files, '列了 SKILL.md 或符号链接').toEqual([
+    expect((await s.call('skill_read_file', { name: 'zz-real', relPath: 'references/in.md' })).content).toBe('里面的');
+    expect((await s.call('skill_list_files', { name: 'zz-real' })).files, '列了 SKILL.md 或符号链接').toEqual([
       'references/in.md',
     ]);
-    const out = await s.call('skill_read_file', { skill: 'zz-real', relPath: 'references/out.md' });
+    const out = await s.call('skill_read_file', { name: 'zz-real', relPath: 'references/out.md' });
     expect(out.content).toBeUndefined();
     expect(out.error).toBeDefined();
   });
@@ -463,7 +463,7 @@ describe('目录变动', () => {
     symlinkSync(join(folder, 'SKILL.md'), join(folder, 'linked.md'));
     const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
     for (const relPath of ['SKILL.md', './SKILL.md', 'linked.md']) {
-      expect((await s.call('skill_read_file', { skill: 'zz-one', relPath })).content).toBeUndefined();
+      expect((await s.call('skill_read_file', { name: 'zz-one', relPath })).content).toBeUndefined();
     }
   });
 
@@ -475,8 +475,8 @@ describe('目录变动', () => {
     const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
     // 分得清这两个名字的卷上，文件夹里没有 SKILL.md，不是技能
     if (!existsSync(join(pack, 'zz-one', 'SKILL.md'))) return;
-    expect((await s.call('skill_list_files', { skill: 'zz-one' })).files).toEqual([]);
-    expect((await s.call('skill_read_file', { skill: 'zz-one', relPath })).content).toBeUndefined();
+    expect((await s.call('skill_list_files', { name: 'zz-one' })).files).toEqual([]);
+    expect((await s.call('skill_read_file', { name: 'zz-one', relPath })).content).toBeUndefined();
     expect((await s.call('load_skill', { name: 'zz-one' })).other).toEqual([]);
   });
 
@@ -691,8 +691,8 @@ it('会话未启用的技能既不列附属文件也不交出内容', async () =
     sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]],
     values: { 's-1': { enabledSkills: [] } },
   });
-  expect((await s.call('skill_list_files', { skill: 'alpha' })).files).toEqual([]);
+  expect((await s.call('skill_list_files', { name: 'alpha' })).files).toEqual([]);
   for (const relPath of ['references/one', 'SKILL.md']) {
-    expect((await s.call('skill_read_file', { skill: 'alpha', relPath })).content).toBeUndefined();
+    expect((await s.call('skill_read_file', { name: 'alpha', relPath })).content).toBeUndefined();
   }
 });

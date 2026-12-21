@@ -1546,7 +1546,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         offset,
         limit,
         count: sliced.length,
-        hasMore: offset + sliced.length < total,
+        has_more: offset + sliced.length < total,
         mutes: sliced.map(m => ({
           selfId: m.selfId,
           groupId: m.groupId,
@@ -1794,7 +1794,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_download_group_file',
         description:
-          '把一个群文件取成这个会话的附件，交回它的附件地址 ref。单文件受 attachmentCache.fetchMaxBytes 限制（默认 100 MiB）。之后用 read_uploaded_file(ref) 读内容，或用 file_take 取进本机目录。' +
+          '把一个群文件取成这个会话的附件，交回它的附件地址 ref。之后用 read_uploaded_file(ref) 读内容，或用 file_take 取进本机目录。' +
           'file_id、name 与 busid 取 onebot_get_group_files 列出的。可传 group_id 取别的群的；不传则默认当前群。能取哪些群按会话管理的跨会话规则。',
         parameters: {
           type: 'object',

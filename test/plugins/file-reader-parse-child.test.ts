@@ -295,7 +295,7 @@ describe('read_uploaded_file 逐页取 PDF 的文字', () => {
   it('照 unpdf 合并多页的写法规整空白：行内多余的空白压成一个空格，换行两边的空格去掉，连续空行至多留一行', async () => {
     const read = await uploaded(textPdf(['A', 'B', '', '', 'C'], { A: 'zz  a', B: 'zz-b ' }));
 
-    expect(await read()).toMatch(/\n--- 内容 ---\nzz a\nzz-b\n\nC$/);
+    expect(await read()).toMatch(/\n---\nzz a\nzz-b\n\nC$/);
   });
 });
 
@@ -323,7 +323,7 @@ describe('read_uploaded_file 按取出的内容给 PDF 把关', () => {
   it('取出的文字按 UTF-8 字节数正好等于读取上限时照常交回，多一个字节就写读不出', async () => {
     const pdf = textPdf(['A'.repeat(30)], { A: '中'.repeat(50) });
     const whole = await (await uploaded(pdf))();
-    const text = whole.slice(whole.indexOf('--- 内容 ---\n') + '--- 内容 ---\n'.length);
+    const text = whole.slice(whole.indexOf('\n---\n') + '\n---\n'.length);
     const bytes = Buffer.byteLength(text);
     expect(pdf.length, '防空跑：文件本身没超上限').toBeLessThan(bytes - 1);
 
@@ -373,7 +373,7 @@ describe('read_uploaded_file 在子进程里解析 DOCX', () => {
   it('取出正文，读完子进程退出；子进程拿不到宿主的环境变量，时限按读取上限算', async () => {
     const read = await uploaded(minimalDocx(['zz-正文']), { name: 'zz.docx' });
 
-    expect(await read()).toMatch(/--- 内容 ---\nzz-正文/);
+    expect(await read()).toMatch(/\n---\nzz-正文/);
     expect(children.running).toBe(0);
     expect(children.options.map(({ env, timeout }) => ({ env, timeout }))).toEqual([{ env: {}, timeout: 110_000 }]);
   });
@@ -543,7 +543,7 @@ describe('read_uploaded_file 按解析用的堆给 DOCX 把关', () => {
       describeImage: async () => 'zz-图',
     });
 
-    expect(await read()).toMatch(/--- 内容 ---\nx\n\nx\n\n/);
+    expect(await read()).toMatch(/\n---\nx\n\nx\n\n/);
     expect(children.args.map(args => args.at(-1))).toEqual(['8']);
     expect(warns.join('\n'), '没有内嵌图片时不报识别结果为空').not.toContain('识别结果为空');
     expect(children.ended.map(({ code }) => code)).toEqual([0]);
@@ -579,7 +579,7 @@ describe('解析 PDF 与 DOCX 的子进程同一时刻至多一个', () => {
 
     const texts = await reading;
     await inline;
-    for (const [i, text] of texts.entries()) expect(text).toContain(`--- 内容 ---\nzz-${i + 1}`);
+    for (const [i, text] of texts.entries()) expect(text).toContain(`\n---\nzz-${i + 1}`);
     expect(children.started, '上传时内联解析的两份也起了子进程').toBe(before + 6);
     expect(children.peak).toBe(1);
     // 排队等过的那几次轮到时摘掉自己的监听：不带信号的读排队时挂在本插件这次激活的信号上
@@ -612,8 +612,8 @@ describe('解析 PDF 与 DOCX 的子进程同一时刻至多一个', () => {
 
     await expect(within(waiting, 500)).rejects.toBe(stop);
     await within(uploading, 500);
-    expect(await first).toContain('--- 内容 ---\nx\n\nx');
-    expect(await last).toContain('--- 内容 ---\nzz-3');
+    expect(await first).toContain('\n---\nx\n\nx');
+    expect(await last).toContain('\n---\nzz-3');
     expect(scripts()).toEqual(['docx-child', 'docx-child']);
     expect(children.peak, '停下的不占位置，排在后面的照样等在跑的那个退出').toBe(1);
     expect(warns.join('\n')).not.toMatch(/解析失败|文件处理失败/);

@@ -200,7 +200,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   /** 这个会话里按名字找自己目录里的技能；找不到或是别的来源的，交回给模型的话 */
   function own(name: string, sessionId: string, missing: string): { info: SkillInfo } | { stop: string } {
     const info = caps.skills.use.find(name, sessionId);
-    if (!info) return { stop: json({ ok: false, message: missing }) };
+    if (!info) return { stop: json({ error: missing }) };
     if (info.source !== sourceKey()) return { stop: json({ error: `技能 ${name} 来自 ${info.source}，只读` }) };
     return { info };
   }
@@ -446,16 +446,16 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         parameters: {
           type: 'object',
           properties: {
-            skill: { type: 'string', description: '目标技能名' },
+            name: { type: 'string', description: '目标技能名' },
             ...fileItems.items.properties,
           },
-          required: ['skill', 'relPath', 'content'],
+          required: ['name', 'relPath', 'content'],
         },
       },
     },
     handler: async (args, callCtx) => {
-      const { skill, ...input } = args as Attachment & { skill: string };
-      const found = own(skill, callCtx.sessionId, 'skill 不存在');
+      const { name, ...input } = args as Attachment & { name: string };
+      const found = own(name, callCtx.sessionId, 'skill 不存在');
       if ('stop' in found) return found.stop;
       const [{ path, content }] = attached(found.info.dir, [input]);
       await write(callCtx, [{ effect: 'write', path }], async view => {
@@ -476,17 +476,17 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         parameters: {
           type: 'object',
           properties: {
-            skill: { type: 'string', description: '目标技能名' },
+            name: { type: 'string', description: '目标技能名' },
             relPath: { type: 'string', description: '相对技能文件夹的路径' },
           },
-          required: ['skill', 'relPath'],
+          required: ['name', 'relPath'],
         },
       },
     },
     handler: async (args, callCtx) => {
-      const { skill, relPath } = args as { skill: string; relPath: string };
+      const { name, relPath } = args as { name: string; relPath: string };
       const missing = 'skill 不存在或文件不存在';
-      const found = own(skill, callCtx.sessionId, missing);
+      const found = own(name, callCtx.sessionId, missing);
       if ('stop' in found) return found.stop;
       const rel = checkExactRelPath(relPath);
       if (rel.normalize('NFD').toUpperCase() === 'SKILL.MD') return json({ error: 'SKILL.md 不能当附属文件删' });
@@ -502,7 +502,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           absent = true;
         }
       });
-      return json(absent ? { ok: false, message: missing } : { ok: true, message: `已删除，${NEXT_TURN}` });
+      return json(absent ? { error: missing } : { ok: true, message: `已删除，${NEXT_TURN}` });
     },
   });
 

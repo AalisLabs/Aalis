@@ -715,7 +715,7 @@ describe('写工具的工具', () => {
     const path = join(roots.p, '.aalis/tools/demo/tool.yaml');
     const before = readFileSync(path, 'utf8');
     const result = await call(`custom_tool_${action}`, { name: 'missing' }, sessions.p);
-    expect(result).toEqual({ ok: false, message: '工具不存在' });
+    expect(result).toEqual({ error: '工具不存在' });
     expect(cards).toHaveLength(0);
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
@@ -808,7 +808,7 @@ describe('写工具的工具', () => {
       seed: at => void writeTool(at.p, 'local', echo('local')),
     });
     const name = hashedName('local', `${PLUGIN}\u0000${placeOf(sessions.p)}`);
-    expect(await call('custom_tool_show', { name }, sessions.q)).toEqual({ ok: false, message: '工具不存在' });
+    expect(await call('custom_tool_show', { name }, sessions.q)).toEqual({ error: '工具不存在' });
     expect(cards).toHaveLength(0);
     expect(await call('custom_tool_show', { name }, sessions.p)).toMatchObject({ name: 'local' });
   });
@@ -1020,7 +1020,7 @@ describe('写工具的工具', () => {
       expect(out.error, tool).toContain('zz-tools');
     }
     for (const name of ['zz_none', 'custom_tool_delete']) {
-      expect(await call('custom_tool_delete', { name }, sessions.plain)).toEqual({ ok: false, message: '工具不存在' });
+      expect(await call('custom_tool_delete', { name }, sessions.plain)).toEqual({ error: '工具不存在' });
     }
 
     const alias = hashedName('zz_shared', PLUGIN);

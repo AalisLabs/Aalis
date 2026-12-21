@@ -122,8 +122,8 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       att?.name,
       file => attachments.write(session, file, { from: 'onebot' }),
       10 * 1024 * 1024,
-      { warn: () => {} },
       new AbortController().signal,
+      () => {},
     );
     expect(local, '发出的附件带着原文件名，落盘落成的就是画出来的那一份').toBe(drawn.ref);
     const { segments } = await materializeAttachments(

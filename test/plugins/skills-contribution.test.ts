@@ -481,17 +481,17 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
 
     await s.load('a', 's-2');
     await s.load('b', 's-2');
-    expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/r.md' }, 's-2')).content).toBe('参考');
+    expect((await s.call('skill_read_file', { name: 'a', relPath: 'references/r.md' }, 's-2')).content).toBe('参考');
     expect((await s.load('c', 's-2')).unloaded).toEqual(['b']);
 
     // 读不成的不算用过
     await s.load('a', 's-3');
     await s.load('b', 's-3');
-    expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/none.md' }, 's-3')).error).toBeDefined();
+    expect((await s.call('skill_read_file', { name: 'a', relPath: 'references/none.md' }, 's-3')).error).toBeDefined();
     expect((await s.load('c', 's-3')).unloaded).toEqual(['a']);
 
     // 读这个会话没加载的技能的文件不算加载
-    expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/r.md' }, 's-4')).content).toBe('参考');
+    expect((await s.call('skill_read_file', { name: 'a', relPath: 'references/r.md' }, 's-4')).content).toBe('参考');
     expect(await s.shown('s-4')).toEqual([]);
   });
 

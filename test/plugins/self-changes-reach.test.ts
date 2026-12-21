@@ -100,7 +100,7 @@ async function start() {
         return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
       },
     });
-    return typeof out === 'string' && out.startsWith('{') ? JSON.parse(out) : out;
+    return JSON.parse(out as string);
   };
   /** 一张卡上要问的项 */
   const asksOf = (card: Judgment[]) => card.flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
@@ -169,19 +169,24 @@ describe('开关 MCP 服务器', () => {
     expect(tool?.touches).toEqual(['local:write']);
     expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
     const enabled = () => (store.getPluginConfig(MCP) as { servers: Array<{ enabled: boolean }> }).servers[0].enabled;
-    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toBe('失败：没批');
+    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toEqual({ error: '没批' });
     expect(lastAsks()).toEqual([`写 ${paths.config}：改要批的位置（会被自动执行或生效的，或你列进来的）`]);
     expect(enabled()).toBe(false);
     await tier('off');
-    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatch(/^失败：.*没有本地效果/);
+    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toEqual({
+      error: expect.stringContaining('没有本地效果'),
+    });
     await tier('workspace');
     grantAll();
-    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatch(/^已将 server "zz"/);
+    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatchObject({ ok: true });
     expect(enabled()).toBe(true);
     // 改的是工具自己所在插件的配置：回来时插件还在按新配置重载，等它起来再调
     await pluginsSettled(app);
     const before = cards.length;
-    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatch(/^无变化/);
+    expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toEqual({
+      ok: true,
+      message: '无变化：server "zz" 当前 enabled=true',
+    });
     expect(cards.length).toBe(before);
   });
 });

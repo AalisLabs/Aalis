@@ -19,7 +19,7 @@ import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl, readLocalFileWithin, storage } from '@aalis/api-storage';
-import { type ToolCallContext, tools } from '@aalis/api-tools';
+import { type ToolCallContext, tools, wrapUntrustedContent } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -628,7 +628,7 @@ async function run(caps: Caps): Promise<void> {
         maxLength,
         `\n\n... [文本已截断，原始长度: ${extraction.text.length} 字符；可通过 maxLength 参数请求更多]`,
       );
-      return `文件: ${name}\n类型: ${formatName(file.format)}\n大小: ${kilobytes(file.size)} KB\n\n--- 内容 ---\n${text}`;
+      return `文件: ${name}\n类型: ${formatName(file.format)}\n大小: ${kilobytes(file.size)} KB\n\n${wrapUntrustedContent(text, `上传的文件 ${name}`)}`;
     },
   });
 

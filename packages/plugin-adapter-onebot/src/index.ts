@@ -41,6 +41,7 @@ import {
   ATTACHMENT_REF_KINDS,
   type ForwardedChat,
   formatAttachmentRef,
+  formatTimeLabel,
   type IncomingMessage,
   type Message,
   type MessageAttachment,
@@ -55,7 +56,7 @@ import {
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import WebSocket from 'ws';
-import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
+import { cacheOneAttachment, type StoreAttachment, warnNotStored } from './attachment-cache.js';
 import {
   type AttachmentFailure,
   capReplyMedia,
@@ -1636,13 +1637,12 @@ function runAdapter(caps: Caps): void {
         return sessionFiles.write(sessionId, input, { from: PLATFORM });
       },
       fetchMaxBytes,
-      logger.use,
       stop,
       reason => {
         error ??= new TextError(reason);
       },
     );
-    if (!ref) throw error ?? new TextError(t('attachmentNotFetched', { max: fetchMaxBytes }));
+    if (!ref) throw error;
     return ref;
   }
 
@@ -2605,8 +2605,8 @@ function runAdapter(caps: Caps): void {
             att.name,
             store,
             attachmentMaxBytes,
-            logger.use,
             lifecycle.use.signal,
+            warnNotStored(logger.use, att.kind),
           );
           // 拒收的内联图片不再交给媒体服务落盘。写入异常仍保留来源。
           if (!landed && att.kind === 'image' && /^data:/i.test(source)) att.url = '';
@@ -2998,7 +2998,7 @@ function runAdapter(caps: Caps): void {
             const targetNick = isSelf ? undefined : await resolveNickname(on, notice.userId, notice.groupId);
             const target = isSelf ? t('self') : who(targetNick, notice.userId, t('someone'));
             const verb = isLift ? '解除了禁言' : `禁言了 ${duration > 0 ? `${duration} 秒` : '若干时间'}`;
-            const untilLabel = untilTs > 0 ? `（解禁于 ${new Date(untilTs).toISOString()}）` : '';
+            const untilLabel = untilTs > 0 ? `（解禁于 ${formatTimeLabel(untilTs, Date.now())}）` : '';
             content = `${tag} ${toSource(op)} 把 ${toSource(target)} ${verb}${untilLabel}`;
             text = isLift
               ? t('banLifted', { op, target })
@@ -3212,8 +3212,8 @@ function runAdapter(caps: Caps): void {
                 name,
                 upload.store,
                 attachmentMaxBytes,
-                logger.use,
                 lifecycle.use.signal,
+                warnNotStored(logger.use, 'file'),
               ).catch(err => {
                 logger.use.debug(`OneBot 群文件上传的附件缓存异常: ${err}`);
                 return null;
@@ -3544,8 +3544,8 @@ function runAdapter(caps: Caps): void {
               att.name,
               file => sessionFiles.write(msg.sessionId, file, { from: PLATFORM }),
               cacheMaxBytes,
-              logger.use,
               lifecycle.use.signal,
+              reason => logger.use.debug(`OneBot 出站附件没有缓存 [${att.kind}]: ${toSource(reason)}`),
             );
             if (local) {
               rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.data, local);

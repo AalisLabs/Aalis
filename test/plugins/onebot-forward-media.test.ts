@@ -553,6 +553,16 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     expect(out).toContain(`[视频: 视频述 | ref:${sessionAttachmentsUri(SESSION)}/video-1.bin]`);
   });
 
+  it('媒体取不到：记一条 warn 写明原因，照样拿原网址识别', async () => {
+    const h = makeHarness({}, { nodes: [node('甲', '1', [img('https://example.invalid/a.jpg')])] });
+    h.releaseDescribe();
+    await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
+    expect(h.warnLogs).toEqual([
+      'OneBot 收到的图片没有存下: 附件下载失败：zz-no-network: https://example.invalid/a.jpg',
+    ]);
+    expect(h.describeCalls).toEqual(['https://example.invalid/a.jpg']);
+  });
+
   it('落盘不可用（storage/process 缺席）→ 回退原始 src 识别，不阻塞展开', async () => {
     const h = makeHarness({}, { brokenDownload: true });
     const pending = h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);

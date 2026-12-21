@@ -388,9 +388,9 @@ describe('改写的两个发出方', () => {
       },
       {} as MediaServiceImpl,
     );
-    expect(
-      await handlers.update_image_description({ image_ref: image, description: '一只狗' }, { sessionId: SESSION }),
-    ).toBe('已更新 1 处图片描述');
+    expect(await handlers.update_image_description({ ref: image, description: '一只狗' }, { sessionId: SESSION })).toBe(
+      '已更新 1 处图片描述',
+    );
     const after = `[阿一(30001)]: 看图 [图片: 一只狗 | ref:${image}]`;
     expect(rewritten).toEqual([[{ ...message, content: after }]]);
     await vi.waitFor(() => expect(entries.map(entry => entry.content)).toEqual([after]));

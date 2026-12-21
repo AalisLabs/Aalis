@@ -312,7 +312,7 @@ describe('OneBot 平台通知：给模型的正文与给人看的那句', () => 
     ]);
   });
 
-  it('禁言：content 照旧写秒数与 ISO 时刻，text 的时长与解禁时刻按读者语言；没有操作者时写管理员', async () => {
+  it('禁言：content 写秒数与本机时间的解禁时刻，text 的时长与解禁时刻按读者语言；没有操作者时写管理员', async () => {
     const h = await boot('v11');
     const before = Date.now();
     const ban = { post_type: 'notice', notice_type: 'group_ban', sub_type: 'ban', group_id: 20001, user_id: 30009 };
@@ -322,7 +322,7 @@ describe('OneBot 平台通知：给模型的正文与给人看的那句', () => 
     await until(() => h.directNotices.length === 2);
     const [notice, byAdmin] = h.directNotices;
     expect(notice?.content).toMatch(
-      /^\[notice\/group_ban\] 30005 把 30009 禁言了 60 秒（解禁于 \d{4}-\d\d-\d\dT[\d:.]+Z）$/,
+      /^\[notice\/group_ban\] 30005 把 30009 禁言了 60 秒（解禁于 (\d{4}\/)?\d+\/\d+ \d\d:\d\d）$/,
     );
     expect(english(notice?.text)).toMatch(/^30005 muted 30009 for 1 min \(until .+\)$/);
     const until_ = (notice?.text?.params?.until as number) - before;

@@ -2,6 +2,7 @@ import { events } from '@aalis/api-events';
 import { media } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
+import { toolFailed } from '@aalis/api-tools';
 import { App, provide } from '@aalis/core';
 import memoryPlugin from '@aalis/plugin-memory-inmemory';
 import archive from '@aalis/plugin-message-archive';
@@ -39,9 +40,9 @@ async function setup(see: () => string | Promise<string>) {
   registerMediaTools({ ...host, tools, sessionManager: ref(), storage: ref(), reach: ref() }, service);
   await app.plugins.register(archive);
   const history = () => host.memory.use.getFullHistory('s');
-  const update = (image_ref: string) =>
+  const update = (ref: string) =>
     registered.handlers.get('update_image_description')!(
-      { image_ref, description: '人工确认' },
+      { ref, description: '人工确认' },
       { sessionId: 's', platform: 'onebot' },
     );
   return { host, service, history, update };
@@ -269,4 +270,15 @@ it('图片说明只在最近 200 条之外时，回执提示图片可能在更�
   for (let i = 2; i <= 201; i++) await store.saveMessage('s', { role: 'user', content: '发言', timestamp: i });
   expect(await update(ref)).toContain('图在更早的历史里');
   expect((await store.getFullHistory('s', 201))[0].content).toBe(first);
+});
+
+it('改图片描述：历史里没有这张图算失败；描述本来就一样不算失败，写明没有改动', async () => {
+  const { host, history, update } = await setup(() => '自动描述');
+  const seen = 'attachments:/s/seen.png';
+  await host.memory.use.saveMessage('s', { role: 'user', content: `[图片: 人工确认 | ref:${seen}]`, timestamp: 1 });
+  const missing = String(await update('attachments:/s/missing.png'));
+  expect(toolFailed(missing), missing).toBe(true);
+  expect(JSON.parse(missing).error).toContain('未找到匹配的图片引用');
+  expect(await update(seen)).toBe('这张图的描述本来就是这样，没有改动');
+  expect((await history()).map(row => row.content)).toEqual([`[图片: 人工确认 | ref:${seen}]`]);
 });

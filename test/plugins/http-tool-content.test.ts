@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { t as networkText } from '../../packages/plugin-network/src/texts.js';
 import { registerHttpTools } from '../../packages/plugin-tool-system/src/tools/http.js';
+import { TextError } from '../../packages/schema-i18n/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -9,6 +11,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // http_request 按内容判正文是不是文本：服务端声明的 Content-Type 是标签，声明类型不常见的文本（如 application/vnd.api+json）
 // 照样给出正文，声明成文本的二进制与按编码解不开的文本不硬解出乱码；编码按服务端声明的 charset，没声明或认不出的按 UTF-8。请求正文分两个参数：body 是字符串、原样发出、不补请求头，json 按 JSON 发出、
 // 没写 Content-Type（任何大小写）时补 application/json。按 Content-Length 判超限后取消响应体，不占着连接。
+// 改对方状态的请求可能已经发出而没拿到应答的，报错写明对方可能已经执行。
 // ════════════════════════════════════════════════════════════
 
 /** 网络服务的替身：取不可信网址时记下请求、就地回 respond 给的响应，不联网 */
@@ -39,12 +42,13 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
       network: net,
     },
   );
-  const call = async (name: string, args: Record<string, unknown>) =>
-    JSON.parse((await handlers[name](args, toolContext({ sessionId: 's' }))) as string);
+  const call = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+    JSON.parse((await handlers[name](args, toolContext({ sessionId: 's', signal }))) as string);
 
   beforeEach(() => {
     net.requests.length = 0;
   });
+  afterEach(() => void vi.restoreAllMocks());
 
   it('声明类型不常见的文本照样给出正文', async () => {
     net.respond = () => new Response('{"a":1}', { headers: { 'content-type': 'application/vnd.api+json' } });
@@ -160,6 +164,113 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
     const { init } = net.requests[0];
     expect(init.body).toBe('{"a":1}');
     expect(new Headers(init.headers).get('content-type')).toBe('application/x-www-form-urlencoded');
+  });
+
+  const MAYBE = '（对方可能已经执行，先查再决定要不要重发）';
+  const url = 'https://example.invalid/a';
+  /** Node 自带 fetch 的网络错误：message 都是 fetch failed，原因在 cause 里 */
+  const failed = (cause: Error) => new TypeError('fetch failed', { cause });
+  const coded = (message: string, fields: { code: string; syscall?: string }) =>
+    Object.assign(new Error(message), fields);
+  const refused = (address: string) =>
+    coded(`connect ECONNREFUSED ${address}`, { code: 'ECONNREFUSED', syscall: 'connect' });
+
+  it.each<[string, Error]>([
+    ['连接中途断开', failed(coded('other side closed', { code: 'UND_ERR_SOCKET' }))],
+    ['对端重置连接', failed(coded('read ECONNRESET', { code: 'ECONNRESET', syscall: 'read' }))],
+    ['连上之后读不到', failed(coded('read ETIMEDOUT', { code: 'ETIMEDOUT', syscall: 'read' }))],
+    ['等响应头到时', failed(coded('Headers Timeout Error', { code: 'UND_ERR_HEADERS_TIMEOUT' }))],
+    [
+      '几个地址里有一个不是没连上',
+      failed(new AggregateError([refused('192.0.2.1:80'), coded('read ECONNRESET', { code: 'ECONNRESET' })])),
+    ],
+  ])('POST 发出后没拿到应答（%s）：写明对方可能已经执行；GET 照旧只报失败', async (_label, error) => {
+    net.respond = () => {
+      throw error;
+    };
+    expect(await call('http_request', { url, method: 'post', body: 'x' })).toEqual({
+      error: `请求失败: fetch failed${MAYBE}`,
+    });
+    for (const method of [undefined, 'GET', 'HEAD', 'OPTIONS']) {
+      expect(await call('http_request', { url, method })).toEqual({ error: '请求失败: fetch failed' });
+    }
+  });
+
+  it.each<[string, Error]>([
+    ['出口拒绝', new TextError(networkText('localName', { host: 'localhost' }))],
+    [
+      '连接时解析到不许连的地址',
+      failed(new TextError(networkText('notPublic', { host: 'example.invalid', address: '192.0.2.1' }))),
+    ],
+    ['直连时先解析不了', coded('getaddrinfo ENOTFOUND example.invalid', { code: 'ENOTFOUND', syscall: 'getaddrinfo' })],
+    [
+      '连接时解析不了',
+      failed(coded('getaddrinfo EAI_AGAIN example.invalid', { code: 'EAI_AGAIN', syscall: 'getaddrinfo' })),
+    ],
+    ['对方没在听', failed(refused('192.0.2.1:80'))],
+    ['几个地址都没连上', failed(new AggregateError([refused('192.0.2.1:80'), refused('[2001:db8::1]:80')]))],
+    ['连接到时', failed(coded('Connect Timeout Error', { code: 'UND_ERR_CONNECT_TIMEOUT' }))],
+  ])('POST 没发出去（%s）：只报失败', async (_label, error) => {
+    net.respond = () => {
+      throw error;
+    };
+    expect(await call('http_request', { url, method: 'POST', body: 'x' })).toEqual({
+      error: `请求失败: ${error.message}`,
+    });
+  });
+
+  it.each([
+    ['请求头的值不合法', { headers: { 'x-a': 'a\nb' } }],
+    ['方法写错', { method: 'FOO BAR' }],
+    ['超时写成负数', { timeout: -1 }],
+  ])('参数不对、请求没有开始（%s）：只报失败', async (_label, wrong) => {
+    vi.spyOn(net, 'fetchUntrusted').mockImplementation((to, init) => fetch(to, init));
+    const out = await call('http_request', { url, method: 'POST', body: 'x', ...wrong });
+    expect(out.error).toMatch(/^请求失败: /);
+    expect(out.error).not.toContain('可能已经执行');
+  });
+
+  /** 一直不应答的对方：信号断开时以中止原因落定，同 fetch */
+  const silent = (_url: string, init: RequestInit = {}) =>
+    new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+    });
+
+  it('PUT 发出后到时：写明对方可能已经执行', async () => {
+    vi.spyOn(net, 'fetchUntrusted').mockImplementation(silent);
+    const out = await call('http_request', { url, method: 'PUT', body: 'x', timeout: 20 });
+    expect(out.error).toMatch(/^请求失败: .*timeout/);
+    expect(out.error).toContain(MAYBE);
+  });
+
+  it('DELETE 发出后被停：写明对方可能已经执行，停下的原因是哪种错误都一样', async () => {
+    vi.spyOn(net, 'fetchUntrusted').mockImplementation(silent);
+    const stop = new AbortController();
+    const pending = call('http_request', { url, method: 'DELETE' }, stop.signal);
+    stop.abort(new TextError(networkText('localName', { host: 'localhost' })));
+    expect((await pending).error).toMatch(/^请求失败: 拒绝访问本机.*（对方可能已经执行，先查再决定要不要重发）$/);
+  });
+
+  it.each<[string, () => Response, string]>([
+    [
+      '读应答时断开',
+      () => new Response(new ReadableStream({ pull: c => c.error(new TypeError('terminated')) })),
+      'terminated',
+    ],
+    ['应答读到超过上限', () => new Response(Buffer.alloc(MAX + 1)), '响应体过大'],
+    [
+      '应答声明的长度超过上限',
+      () => new Response('x', { headers: { 'content-length': String(MAX * 2) } }),
+      '响应体过大',
+    ],
+  ])('POST 有了应答但没读成（%s）：写明对方可能已经执行；GET 照旧只报失败', async (_label, respond, reason) => {
+    net.respond = respond;
+    const posted = await call('http_request', { url, method: 'POST', body: 'x' });
+    expect(posted.error).toContain(reason);
+    expect(posted.error.endsWith(MAYBE)).toBe(true);
+    const got = await call('http_request', { url });
+    expect(got.error).toContain(reason);
+    expect(got.error).not.toContain('可能已经执行');
   });
 
   it('body 与 json 都给：报错，不发请求', async () => {

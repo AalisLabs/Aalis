@@ -5,7 +5,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, type LifecycleCap, provide } from '../../packages/core/src/index.js';
-import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import {
   clearDescriptionCache,
   closeDescriptionCache,
@@ -243,7 +243,20 @@ it.each([
     { status, headers: { 'content-length': '30000000' } },
   );
   if (side === '适配器') {
-    expect(await readBodyCapped(response, 1024)).toBeNull();
+    const network = { fetchUntrusted: async () => response };
+    const landed = await cacheOneAttachment(
+      {} as never,
+      {} as never,
+      network,
+      'file',
+      'https://example.invalid/a',
+      undefined,
+      async () => 'zz-stored',
+      1024,
+      new AbortController().signal,
+      () => {},
+    );
+    expect(landed).toBeNull();
   } else {
     setMediaRuntime({
       storage: {} as never,
@@ -318,7 +331,7 @@ it('同一条消息中同图的两种旧描述都换成新描述，回执报两�
       content: `[图片: 甲 | ref:${uri}] [图片: 乙 | ref:${uri}]`,
     });
     const result = await handlers.get('update_image_description')!(
-      { image_ref: uri, description: '屏幕上写着 $&' },
+      { ref: uri, description: '屏幕上写着 $&' },
       toolContext({ sessionId: 's', platform: 'onebot' }),
     );
     const text = `[图片: 屏幕上写着 $& | ref:${uri}]`;

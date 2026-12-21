@@ -101,16 +101,20 @@ it('附属文件与已有目录冲突，拒绝时正文应仍为原文', async (
 it('列出的附属文件合计应与实际清单相符', async () => {
   const { call } = await setup();
   const [row] = (await call('list_skills', {})).skills;
-  const files = await call('skill_list_files', { skill: 'demo' });
+  const files = await call('skill_list_files', { name: 'demo' });
   expect(row.scripts + row.references + row.assets).toBe(files.count);
 });
 
 it('按清单里末尾带空格的文件名读取应返回该文件的内容', async () => {
   const { call } = await setup();
   expect((await call('load_skill', { name: 'demo' })).other).toContain('note ');
-  expect((await call('skill_list_files', { skill: 'demo' })).files).toContain('note ');
-  expect((await call('skill_read_file', { skill: 'demo', relPath: 'note ' })).content).toBe('带空格');
-  expect((await call('skill_read_file', { skill: 'demo', relPath: 'note' })).content).toBe('不带空格');
+  expect(await call('skill_list_files', { name: 'demo' })).toMatchObject({
+    name: 'demo',
+    files: expect.arrayContaining(['note ']),
+  });
+  const read = await call('skill_read_file', { name: 'demo', relPath: 'note ' });
+  expect(read).toEqual({ name: 'demo', relPath: 'note ', content: '带空格' });
+  expect((await call('skill_read_file', { name: 'demo', relPath: 'note' })).content).toBe('不带空格');
 });
 
 it('技能数和激活数一起扩大四倍，单次构建提示耗时不应超过九倍', async () => {

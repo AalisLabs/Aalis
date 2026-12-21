@@ -353,13 +353,13 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         parameters: {
           type: 'object',
           properties: {
-            image_ref: {
+            ref: {
               type: 'string',
               description: '图片引用（ref: 后面的部分），如 attachments:/<会话目录>/<文件>',
             },
             description: { type: 'string', description: '图片描述文字' },
           },
-          required: ['image_ref', 'description'],
+          required: ['ref', 'description'],
           additionalProperties: false,
         },
       },
@@ -367,7 +367,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     policy: { level: 0, confirm: false },
     groups: ['media'],
     handler: async (args, callCtx) => {
-      const ref = normalizeImageRef(args.image_ref as string);
+      const ref = normalizeImageRef(args.ref as string);
       const { sessionId } = callCtx;
 
       // 先读历史再改写：固定同一家
@@ -384,8 +384,13 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       for (const oldText of replaced) {
         updated += await memory.updateMessageContent(sessionId, oldText, newText, HISTORY_LIMIT);
       }
-      if (updated === 0)
-        return `未找到匹配的图片引用（session=${sessionId}，可能引用路径不匹配、描述已相同或图在更早的历史里）`;
+      if (updated === 0) {
+        // 描述本来就是这样的，历史里已有要写的那一段
+        if (history.some(({ content }) => content?.includes(newText))) return '这张图的描述本来就是这样，没有改动';
+        return JSON.stringify({
+          error: `未找到匹配的图片引用（session=${sessionId}，可能引用路径不匹配，或图在更早的历史里）`,
+        });
+      }
       // 改写通知带改写后的整条：按改写前读到的这段历史、同一替换算出（更早的消息改到了也不在其中）
       const rewritten = history.flatMap(message => {
         const content = replaced.reduce(

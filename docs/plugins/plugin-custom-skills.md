@@ -42,7 +42,7 @@ export default definePlugin({
 | `skill_update` | 改技能的 description、body、license、frontmatter（新值压过旧值），写入或覆盖附属文件；`frontmatter` 里的 `name` 不认：名字钉死，文件夹名由它而来，改名请重建 |
 | `skill_delete` | 删除技能，连同整个文件夹 |
 | `skill_add_file` | 写入一个附属文件，同名覆盖 |
-| `skill_remove_file` | 删除一个附属文件（不能是 SKILL.md）；文件不在时回 `ok: false` |
+| `skill_remove_file` | 删除一个附属文件（不能是 SKILL.md）；文件不在时回 `error` |
 | `skill_promote` | 把当前项目里的技能挪到全局，所有会话都能用；已在全局的报错 |
 
 - 找目标：改、删、加删文件、提升按名字（露出的名字或 alias）在这个会话看得见的技能里找，只认本插件交的；找到的是别的来源的回「技能 X 来自 &lt;来源&gt;，只读」。

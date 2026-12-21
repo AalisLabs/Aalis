@@ -1050,17 +1050,17 @@ async function run(caps: Caps): Promise<void> {
         parameters: {
           type: 'object',
           properties: {
-            skill: { type: 'string', description: '目标 skill 名称' },
+            name: { type: 'string', description: '目标 skill 名称' },
           },
-          required: ['skill'],
+          required: ['name'],
         },
       },
     },
     handler: async (args, callCtx) => {
-      const skill = args.skill as string;
-      const row = findEnabled(skill, callCtx.sessionId, callCtx.platform);
+      const name = args.name as string;
+      const row = findEnabled(name, callCtx.sessionId, callCtx.platform);
       const files = row ? (await listFiles(row.info.dir)).filter(isAttachment) : [];
-      return JSON.stringify({ skill, count: files.length, files });
+      return JSON.stringify({ name, count: files.length, files });
     },
   });
 
@@ -1076,16 +1076,16 @@ async function run(caps: Caps): Promise<void> {
         parameters: {
           type: 'object',
           properties: {
-            skill: { type: 'string', description: '目标 skill 名称' },
+            name: { type: 'string', description: '目标 skill 名称' },
             relPath: { type: 'string', description: '相对 skill 根的路径' },
           },
-          required: ['skill', 'relPath'],
+          required: ['name', 'relPath'],
         },
       },
     },
     handler: async (args, callCtx) => {
-      const { skill, relPath } = args as { skill: string; relPath: string };
-      const row = findEnabled(skill, callCtx.sessionId, callCtx.platform);
+      const { name, relPath } = args as { name: string; relPath: string };
+      const row = findEnabled(name, callCtx.sessionId, callCtx.platform);
       if (!row) return JSON.stringify({ error: 'skill 不存在或文件不存在' });
       let content: string;
       try {
@@ -1098,7 +1098,7 @@ async function run(caps: Caps): Promise<void> {
       }
       // 读这个会话已加载的技能的附属文件算用过它
       if (sessionLoaded.get(callCtx.sessionId)?.has(row.info.alias)) touch(callCtx.sessionId, row.info.alias);
-      return JSON.stringify({ skill, relPath, content });
+      return JSON.stringify({ name, relPath, content });
     },
   });
 }

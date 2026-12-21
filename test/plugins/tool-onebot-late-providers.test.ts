@@ -115,6 +115,29 @@ describe('tool-onebot 在适配器缺非契约扩展时报错', () => {
   });
 });
 
+describe('onebot_list_self_mutes', () => {
+  it('分页的键名与别的 OneBot 工具一样是 has_more：没列完为 true，列到头为 false', async () => {
+    const { app, host, handlers } = await setup();
+    const muted = [60, 120].map(remainingSec => ({
+      selfId: '10001',
+      groupId: `2000${remainingSec}`,
+      untilTs: 1_700_000_000_000 + remainingSec * 1000,
+      remainingSec,
+    }));
+    host.provide.use(platform, { ...adapter('onebot'), getSelfMutes: () => muted } as PlatformAdapter);
+    await app.plugins.register(toolOnebot);
+    const page = async (args: Record<string, unknown>) =>
+      JSON.parse(
+        (await handlers.get('onebot_list_self_mutes')?.(args, toolContext({ sessionId: GROUP }))) as string,
+      ) as Record<string, unknown>;
+
+    const first = await page({ limit: 1 });
+    expect(first).toMatchObject({ total: 2, count: 1, has_more: true });
+    expect(first).not.toHaveProperty('hasMore');
+    expect(await page({ limit: 1, offset: 1 })).toMatchObject({ count: 1, has_more: false });
+  });
+});
+
 describe('tool-onebot 专属历史工具开关', () => {
   it('sessionHistory.enabled=false：专属历史工具不注册，其它工具照常', async () => {
     const { app, host, onebotTools } = await setup();

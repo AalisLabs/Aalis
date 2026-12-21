@@ -457,7 +457,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     }
   }
 
-  const missingTool = JSON.stringify({ ok: false, message: '工具不存在' });
+  const missingTool = JSON.stringify({ error: '工具不存在' });
   /** 只查本会话可见的登记，先按 alias，再按原名（自己的优先）。 */
   function onTool(act: (target: Target, ctx: ToolCallContext, args: Record<string, unknown>) => Promise<string>) {
     return async (args: Record<string, unknown>, ctx: ToolCallContext) => {

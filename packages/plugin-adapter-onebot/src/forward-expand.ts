@@ -9,7 +9,7 @@ import type { ProcessService } from '@aalis/api-process';
 import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
-import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
+import { cacheOneAttachment, type StoreAttachment, warnNotStored } from './attachment-cache.js';
 import type { ExpandedForward, ForwardMediaTask, ResolvedForwardMedia } from './forward.js';
 import { collectInlineIds, expandForward, forwardedChat } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
@@ -452,8 +452,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           task.name,
           store,
           attachmentMaxBytes,
-          logger,
           signal,
+          warnNotStored(logger, task.kind),
         );
         // 落盘成功即登记「原始 URL → 落盘 ref」描述缓存别名：识别阶段按落盘 ref 写入的
         // 描述，此后经原始 URL（引用消息手里只有它）也查得到。

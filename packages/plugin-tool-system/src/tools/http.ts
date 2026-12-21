@@ -9,6 +9,7 @@
 import type { Network } from '@aalis/api-network';
 import { localCall } from '@aalis/api-storage';
 import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
+import { isTextError } from '@aalis/schema-i18n';
 import { decodeUtf8Text } from '@aalis/util-file-signature';
 import type { LocalDeps } from './local.js';
 
@@ -61,6 +62,28 @@ function decodeBody(bytes: Uint8Array, contentType: string): { text: string | nu
   } catch {
     return { text: null, encoding: declared };
   }
+}
+
+/** 不改对方状态的方法：没拿到应答时再发一次没有害处 */
+const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+/**
+ * fetchUntrusted 的这个报错出在请求发出之前：参数不对（TypeError，不带 cause）、出口拒绝（网络服务的文字报错）、域名解析不了、
+ * 连接没建立成。fetch 把网络错误包成 TypeError，原因在 cause 里；试了几个地址的，各自的原因在 cause.errors 里。认不出的不算
+ */
+function neverSent(err: unknown): boolean {
+  if (isTextError(err)) return true;
+  const { cause, errors, code, syscall } = err as {
+    cause?: unknown;
+    errors?: unknown[];
+    code?: string;
+    syscall?: string;
+  };
+  if (cause) return neverSent(cause);
+  if (errors) return errors.every(neverSent);
+  return (
+    err instanceof TypeError || syscall === 'getaddrinfo' || syscall === 'connect' || code === 'UND_ERR_CONNECT_TIMEOUT'
+  );
 }
 
 export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
@@ -117,15 +140,15 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
       const json = args.json;
       const timeout = (args.timeout as number) || config.defaultTimeout;
       if (body !== undefined && json !== undefined) return JSON.stringify({ error: 'body 与 json 只能给一个' });
+      // 改对方状态的请求可能已经发出之后，各处失败的报错后面都接这一句
+      const executed = SAFE_METHODS.includes(method) ? '' : '（对方可能已经执行，先查再决定要不要重发）';
+      let sent = false;
 
       try {
         // 超时与执行器给这次调用的中止信号谁先到按谁停
         const deadline = AbortSignal.timeout(timeout);
-        const fetchOptions: RequestInit = {
-          method,
-          headers,
-          signal: callCtx.signal ? AbortSignal.any([deadline, callCtx.signal]) : deadline,
-        };
+        const signal = callCtx.signal ? AbortSignal.any([deadline, callCtx.signal]) : deadline;
+        const fetchOptions: RequestInit = { method, headers, signal };
 
         // 字符串正文原样发出（fetch 给 text/plain;charset=UTF-8），不猜它是不是 JSON
         const payload = json !== undefined ? JSON.stringify(json) : body;
@@ -136,7 +159,12 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
           }
         }
 
-        const response = await config.network.fetchUntrusted(url, fetchOptions);
+        const response = await config.network.fetchUntrusted(url, fetchOptions).catch(err => {
+          // 到时与被停说不出停在哪一步，按可能已经发出
+          sent = signal.aborted || !neverSent(err);
+          throw err;
+        });
+        sent = true;
         // 状态说明与响应头由对方服务器写，和正文一样是不可信内容
         const head = wrapUntrustedContent(
           JSON.stringify({ statusText: response.statusText, headers: Object.fromEntries(response.headers.entries()) }),
@@ -150,7 +178,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
           await response.body?.cancel();
           return JSON.stringify({
             status: response.status,
-            error: `响应体过大 (${contentLength} 字节)，超过限制 ${config.maxResponseSize} 字节`,
+            error: `响应体过大 (${contentLength} 字节)，超过限制 ${config.maxResponseSize} 字节${executed}`,
             head,
           });
         }
@@ -187,7 +215,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return JSON.stringify({ error: `请求失败: ${message}` });
+        return JSON.stringify({ error: `请求失败: ${message}${sent ? executed : ''}` });
       }
     },
   });

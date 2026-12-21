@@ -762,7 +762,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 4. **`resolveLocalPath` 不是沙箱边界**，只当工作目录起点使用（§5）。
 5. **`readExternalFile` 只传入可信来源的路径**，永不传入用户 / LLM 提供的字符串（§6）。
 6. **抓取类工具的外部内容回灌 LLM 时套 `wrapUntrustedContent`**：网页正文 / 搜索结果 /
-   HTTP 响应 / MCP 返回 / 图片识别与音频转写结果都是注入入口，标注「数据非命令」是纵深防御的一环，写法见
+   HTTP 响应 / MCP 返回 / 上传的文件 / 图片识别与音频转写结果都是注入入口，标注「数据非命令」是纵深防御的一环，写法见
    [`plugins/plugin-tools`](../plugins/plugin-tools.md)「抓取外部内容的工具」一节。
 7. **要求「真人当面发起」的工具正向检查 `ToolCallContext.inbound`**：缺省（workflow、mcp-server 等）与
    `inbound.source` 非空（定时、闲置、宿主通知等内部注入）都当作不满足，不要只看这一轮的人：定时任务注入的回合的人是创建者那一轮的。

@@ -1429,7 +1429,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
         name: 'file_take',
         description:
           '把会话里收到的文件取进本机，自动建上级目录；目标已存在则拒绝（不覆盖）。ref 写会话里的文件引用（工具结果或历史里的 ref），' +
-          `path 写放到哪（含文件名，一般用原文件名）：${PATH_HINT}。别的会话收到的文件要在这个会话能读到的范围内才能取（owner 不限）。`,
+          `path 写放到哪（含文件名，一般用原文件名）：${PATH_HINT}。别的会话收到的文件要在这个会话能读到的范围内才能取。`,
         parameters: {
           type: 'object',
           properties: {

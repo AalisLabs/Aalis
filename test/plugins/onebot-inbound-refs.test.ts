@@ -603,10 +603,10 @@ describe('onebot 适配器的 fetchGroupFile：把群文件取成会话附件', 
     expect(t.externalReads).toEqual([]);
   });
 
-  it('超过按需取回上限时写明上限，不存', async () => {
+  it('超过按需取回的单文件上限时写明上限，不存', async () => {
     const base = await fileServer();
     const t = await boot('v11', { get_group_file_url: { url: `${base}/notes.txt` } }, { ...opened, fetchMaxBytes: 3 });
-    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow('超过按需取回上限 3 字节');
+    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow('附件超过单文件上限 3 字节');
     expect([...t.files.keys()].some(uri => uri.startsWith('attachments:/zz-session/'))).toBe(false);
   });
 

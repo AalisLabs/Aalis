@@ -1,7 +1,7 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reach } from '../../packages/api-reach/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { toolFailed, tools } from '../../packages/api-tools/src/index.js';
 import { App, type ConfigDocument, ConfigSaveRefusedError, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
@@ -71,7 +71,10 @@ describe('mcp-client 自服务开关落盘', () => {
       { id: 'a', enabled: true },
       toolRequest({ sessionId: 't' }),
     );
-    expect(out.content).toBe('已将 server "a" 设置为 enabled=true，插件正在重载、重载后生效');
+    expect(JSON.parse(out.content)).toEqual({
+      ok: true,
+      message: '已将 server "a" 设置为 enabled=true，插件正在重载、重载后生效',
+    });
     await pluginsSettled(app);
 
     expect((app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(true);
@@ -107,7 +110,7 @@ describe('mcp-client 自服务开关落盘', () => {
       { id: '7', enabled: true },
       toolRequest({ sessionId: 't' }),
     );
-    expect(out.content).toContain('已将 server "7" 设置为 enabled=true');
+    expect(JSON.parse(out.content).message).toContain('已将 server "7" 设置为 enabled=true');
     await pluginsSettled(app);
     expect((store.getPluginConfig(NAME) as { servers: unknown[] }).servers[0]).toEqual({ ...server, enabled: true });
   });
@@ -167,10 +170,12 @@ describe('mcp-client 自服务开关落盘', () => {
 
     // 运行态确已切换：只回一个错误的话，agent 会以为什么都没发生
     expect((app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(true);
-    expect(out.content).toBe(
-      '已将 server "a" 设置为 enabled=true（插件正在重载、重载后生效）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
+    expect(JSON.parse(out.content)).toEqual({
+      ok: true,
+      message:
+        '已将 server "a" 设置为 enabled=true（插件正在重载、重载后生效）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
         '为免覆盖已拒绝本次保存。配置文件里仍是原值，重启或配置重新载入后可能回退',
-    );
+    });
   });
 
   // 配置文档与运行态不一致时，改成的值可能正是运行态的值：宿主不重载、只写文档与落盘，回执不说重载
@@ -200,17 +205,48 @@ describe('mcp-client 自服务开关落盘', () => {
     app.plugins.watch(() => void stateNotices++);
     const disable = async () => {
       store.setPluginConfig(NAME, { servers: [{ ...server, enabled: true }] });
-      return registry.execute('mcp_set_server_enabled', { id: 'a', enabled: false }, toolRequest({ sessionId: 't' }));
+      const out = await registry.execute(
+        'mcp_set_server_enabled',
+        { id: 'a', enabled: false },
+        toolRequest({ sessionId: 't' }),
+      );
+      return JSON.parse(out.content).message;
     };
 
-    expect((await disable()).content).toBe(
+    expect(await disable()).toBe(
       '已将 server "a" 设置为 enabled=false（运行态已是这个值，不用重载）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
         '为免覆盖已拒绝本次保存。配置文件里仍是原值，重启或配置重新载入后可能回退',
     );
     refuse = false;
-    expect((await disable()).content).toBe('已将 server "a" 设置为 enabled=false，运行态已是这个值，不用重载');
+    expect(await disable()).toBe('已将 server "a" 设置为 enabled=false，运行态已是这个值，不用重载');
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     expect(stateNotices).toBe(0);
+  });
+
+  it('没改成的按失败回：宿主不受理重载时配置文档不变，配置文档里已经没有这个 server 时写明', async () => {
+    const server = { id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false };
+    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [server] } } });
+    apps.push(app);
+    const registry = makeToolRegistry(silent);
+    registry.setExecutionGuard(async () => ({ ok: true }));
+    app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
+    passReach(app);
+    await registerFromDoc(app, store, mcpClient);
+    await pluginsSettled(app);
+    const enable = async () => {
+      const args = { id: 'a', enabled: true };
+      const { content } = await registry.execute('mcp_set_server_enabled', args, toolRequest({ sessionId: 't' }));
+      return JSON.parse(content);
+    };
+
+    const reload = vi.spyOn(app.plugins, 'reload').mockReturnValue(false);
+    expect(await enable()).toEqual({ error: '插件当前不接受配置更新（停机中或正在卸载）' });
+    reload.mockRestore();
+    expect((store.getPluginConfig(NAME) as Servers).servers[0].enabled).toBe(false);
+
+    store.setPluginConfig(NAME, { servers: [] });
+    expect(await enable()).toEqual({ error: '没有 id="a" 的 server，请先用 mcp_list_servers 查看' });
   });
 
   it('宿主没提供 host-config：直接返回失败，运行态配置不变，也不 reload', async () => {
@@ -232,12 +268,13 @@ describe('mcp-client 自服务开关落盘', () => {
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     app.plugins.watch(() => void stateNotices++);
 
-    const out = await registry.execute(
-      'mcp_set_server_enabled',
-      { id: 'a', enabled: true },
-      toolRequest({ sessionId: 't' }),
-    );
-    expect(out.content).toMatch(/^失败：.*host-config/);
+    const set = async (id: string) =>
+      (await registry.execute('mcp_set_server_enabled', { id, enabled: true }, toolRequest({ sessionId: 't' })))
+        .content;
+    const out = await set('a');
+    expect(JSON.parse(out)).toEqual({ error: 'host-config 服务不可用' });
+    expect(toolFailed(out)).toBe(true);
+    expect(toolFailed(await set('missing')), '列表里没有的 id').toBe(true);
     await pluginsSettled(app);
 
     // 改了却存不下，重启后会悄悄回退：运行态必须原样不动

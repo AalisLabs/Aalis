@@ -202,7 +202,7 @@ it('只加附属文件时 SKILL.md 一个字节都不动，换行与正文开头
 
 it('写成规范等价字符的 SKILL.md 也不能当附属文件删', async () => {
   const { call, sessions, roots } = await start(at => writeSkill(at.global, 'alpha'));
-  const removed = await call('skill_remove_file', { skill: 'alpha', relPath: 'S\u212aILL.md' }, sessions.plain);
+  const removed = await call('skill_remove_file', { name: 'alpha', relPath: 'S\u212aILL.md' }, sessions.plain);
   expect(removed).toEqual({ error: 'SKILL.md 不能当附属文件删' });
   expect(existsSync(join(roots.global, 'alpha', 'SKILL.md'))).toBe(true);
 });
@@ -307,18 +307,14 @@ describe('每次写各交一张卡', () => {
     const { call, sessions, roots, cards, asksOf } = await start();
     const at = join(realpathSync(roots.global), 'zz-demo');
     expect(await call('skill_update', { name: 'zz-none', body: 'x' }, sessions.plain)).toEqual({
-      ok: false,
-      message: 'skill 不存在',
+      error: 'skill 不存在',
     });
-    expect(await call('skill_delete', { name: 'zz-none' }, sessions.plain)).toEqual({
-      ok: false,
-      message: 'skill 不存在',
-    });
+    expect(await call('skill_delete', { name: 'zz-none' }, sessions.plain)).toEqual({ error: 'skill 不存在' });
     expect(cards).toEqual([]);
     await call('skill_create', { name: 'zz-demo', description: '演示' }, sessions.plain);
     await call('skill_update', { name: 'zz-demo', body: '改过' }, sessions.plain);
-    await call('skill_add_file', { skill: 'zz-demo', relPath: 'scripts/a.sh', content: 'echo a' }, sessions.plain);
-    await call('skill_remove_file', { skill: 'zz-demo', relPath: 'scripts/a.sh' }, sessions.plain);
+    await call('skill_add_file', { name: 'zz-demo', relPath: 'scripts/a.sh', content: 'echo a' }, sessions.plain);
+    await call('skill_remove_file', { name: 'zz-demo', relPath: 'scripts/a.sh' }, sessions.plain);
     expect(cards.map(asksOf)).toEqual([
       [guarded(join(at, 'SKILL.md'))],
       [guarded(join(at, 'SKILL.md'))],
@@ -356,8 +352,8 @@ describe('改、删只认自己目录里的', () => {
     for (const [tool, args] of [
       ['skill_update', { name: 'zz-pkg', body: 'x' }],
       ['skill_delete', { name: 'zz-pkg' }],
-      ['skill_add_file', { skill: 'zz-pkg', relPath: 'a.md', content: 'x' }],
-      ['skill_remove_file', { skill: 'zz-pkg', relPath: 'SKILL.md' }],
+      ['skill_add_file', { name: 'zz-pkg', relPath: 'a.md', content: 'x' }],
+      ['skill_remove_file', { name: 'zz-pkg', relPath: 'SKILL.md' }],
       ['skill_promote', { name: 'zz-pkg' }],
     ] as const) {
       const out = await call(tool, args, sessions.plain);
@@ -368,15 +364,14 @@ describe('改、删只认自己目录里的', () => {
     expect(await call('skill_update', { name: 'zz-g', body: '改过' }, sessions.plain)).toMatchObject({ ok: true });
     expect(readFileSync(join(skill, 'SKILL.md'), 'utf-8')).toContain('改过');
     expect(
-      await call('skill_add_file', { skill: 'zz-g', relPath: 'references/a.md', content: '甲' }, sessions.plain),
+      await call('skill_add_file', { name: 'zz-g', relPath: 'references/a.md', content: '甲' }, sessions.plain),
     ).toMatchObject({ ok: true });
-    expect(
-      await call('skill_remove_file', { skill: 'zz-g', relPath: 'references/a.md' }, sessions.plain),
-    ).toMatchObject({ ok: true });
+    expect(await call('skill_remove_file', { name: 'zz-g', relPath: 'references/a.md' }, sessions.plain)).toMatchObject(
+      { ok: true },
+    );
     expect(existsSync(join(skill, 'references', 'a.md'))).toBe(false);
     expect(await call('skill_update', { name: 'zz-none', body: 'x' }, sessions.plain)).toEqual({
-      ok: false,
-      message: 'skill 不存在',
+      error: 'skill 不存在',
     });
     expect(await call('skill_delete', { name: 'zz-g' }, sessions.plain)).toMatchObject({ ok: true });
     expect(existsSync(skill)).toBe(false);
@@ -405,7 +400,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('删�
     for (const dir of locked) chmodSync(dir, 0o555);
     try {
       await expect(call('skill_delete', { name: 'zz-g' }, sessions.plain)).rejects.toThrow('删除技能目录失败');
-      const removed = call('skill_remove_file', { skill: 'zz-g', relPath: 'references/a.md' }, sessions.plain);
+      const removed = call('skill_remove_file', { name: 'zz-g', relPath: 'references/a.md' }, sessions.plain);
       await expect(removed).rejects.toThrow('删除附属文件失败');
       expect(existsSync(join(roots.global, 'zz-g', 'references', 'a.md'))).toBe(true);
     } finally {
@@ -440,22 +435,21 @@ describe('提升', () => {
 });
 
 describe('参数与文件的校验', () => {
-  it('超过大小上限、附属文件写成 SKILL.md 的报错不写；删不在的附属文件回 ok: false', async () => {
+  it('超过大小上限、附属文件写成 SKILL.md 的报错不写；删不在的附属文件回 error', async () => {
     const { call, sessions, roots } = await start(at => writeSkill(at.global, 'zz-g'));
     const big = { name: 'zz-big', description: '大', body: 'x'.repeat(200_001) };
     await expect(call('skill_create', big, sessions.plain)).rejects.toThrow('超出大小上限');
     expect(existsSync(join(roots.global, 'zz-big'))).toBe(false);
     const md = join(roots.global, 'zz-g', 'SKILL.md');
     const before = readFileSync(md, 'utf-8');
-    const asFile = { skill: 'zz-g', relPath: 'SKILL.md', content: '盖掉' };
+    const asFile = { name: 'zz-g', relPath: 'SKILL.md', content: '盖掉' };
     await expect(call('skill_add_file', asFile, sessions.plain)).rejects.toThrow('SKILL.md');
-    expect((await call('skill_remove_file', { skill: 'zz-g', relPath: 'SKILL.md' }, sessions.plain)).error).toContain(
+    expect((await call('skill_remove_file', { name: 'zz-g', relPath: 'SKILL.md' }, sessions.plain)).error).toContain(
       'SKILL.md',
     );
     expect(readFileSync(md, 'utf-8')).toBe(before);
-    expect(await call('skill_remove_file', { skill: 'zz-g', relPath: 'references/none.md' }, sessions.plain)).toEqual({
-      ok: false,
-      message: 'skill 不存在或文件不存在',
+    expect(await call('skill_remove_file', { name: 'zz-g', relPath: 'references/none.md' }, sessions.plain)).toEqual({
+      error: 'skill 不存在或文件不存在',
     });
   });
 
@@ -580,7 +574,7 @@ describe('用户技能的正文与附属文件', () => {
   }
   it('删除附属文件拒绝目录，目录中的文件都保留', async () => {
     const s = await existing();
-    await expect(s.call('skill_remove_file', { skill: 'alpha', relPath: 'references' })).rejects.toThrow('目录');
+    await expect(s.call('skill_remove_file', { name: 'alpha', relPath: 'references' })).rejects.toThrow('目录');
     expect(s.file('references/one')).toBe('原文');
     expect(s.file('references/two')).toBe('二');
   });
@@ -597,7 +591,7 @@ describe('用户技能的正文与附属文件', () => {
     const s = await existing();
     const load = async () => (await s.call('load_skill', { name: 'alpha' })).references;
     expect(await load()).toEqual(['one', 'two']);
-    expect((await s.call('skill_add_file', { skill: 'alpha', relPath: 'references/three', content: '三' })).ok).toBe(
+    expect((await s.call('skill_add_file', { name: 'alpha', relPath: 'references/three', content: '三' })).ok).toBe(
       true,
     );
     expect(await load()).toEqual(['one', 'three', 'two']);
@@ -653,8 +647,8 @@ it('增删附属文件保留首尾空格，拒绝反斜杠和空字符，不改�
     writeSkill(at.global, 'alpha', {}, { note: '甲', 'dir/one': '乙' }),
   );
   const file = (rel: string) => join(roots.global, 'alpha', rel);
-  const add = (relPath: string) => call('skill_add_file', { skill: 'alpha', relPath, content: '丙' }, sessions.plain);
-  const remove = (relPath: string) => call('skill_remove_file', { skill: 'alpha', relPath }, sessions.plain);
+  const add = (relPath: string) => call('skill_add_file', { name: 'alpha', relPath, content: '丙' }, sessions.plain);
+  const remove = (relPath: string) => call('skill_remove_file', { name: 'alpha', relPath }, sessions.plain);
   expect((await add(' note ')).ok).toBe(true);
   expect(readFileSync(file(' note '), 'utf8')).toBe('丙');
   expect((await remove(' note ')).ok).toBe(true);
@@ -697,8 +691,10 @@ it.each(['skill_update', 'skill_add_file'])('等待确认时删除技能，%s �
   const { call, sessions, roots } = await start(at => writeSkill(at.global, 'demo'));
   const entered = deferred(),
     release = deferred();
-  const args =
-    tool === 'skill_update' ? { name: 'demo', body: '迟到' } : { skill: 'demo', relPath: 'note', content: '迟到' };
+  const args = {
+    name: 'demo',
+    ...(tool === 'skill_update' ? { body: '迟到' } : { relPath: 'note', content: '迟到' }),
+  };
   const pending = call(tool, args, sessions.plain, async () => {
     entered.resolve();
     await release.promise;
@@ -738,7 +734,7 @@ it('混合大小写的正文文件不计入附属清单和资源数', async () =
     if (existsSync(lower)) renameSync(join(dir, 'SKILL.md'), lower);
     else writeFileSync(lower, '正文');
   });
-  expect((await call('skill_list_files', { skill: 'demo' }, sessions.plain)).files).toEqual(['note']);
+  expect((await call('skill_list_files', { name: 'demo' }, sessions.plain)).files).toEqual(['note']);
   expect((await call('load_skill', { name: 'demo' }, sessions.plain)).other).toEqual(['note']);
 });
 
@@ -766,14 +762,9 @@ it('等待确认时文件头换名，迟到的删除和附属文件操作不动�
   const at = join(roots.global, 'sample');
   const before = readFileSync(join(at, 'SKILL.md'), 'utf8');
   for (const tool of ['skill_remove_file', 'skill_add_file', 'skill_delete', 'skill_update']) {
-    const out = call(
-      tool,
-      { name: 'sample', skill: 'sample', relPath: 'note', content: '写入' },
-      sessions.plain,
-      async () => {
-        writeSkill(roots.global, 'sample', { name: 'another' });
-      },
-    );
+    const out = call(tool, { name: 'sample', relPath: 'note', content: '写入' }, sessions.plain, async () => {
+      writeSkill(roots.global, 'sample', { name: 'another' });
+    });
     await expect(out).rejects.toThrow('技能名');
     expect(readFileSync(join(at, 'note'), 'utf8')).toBe('原文');
     writeFileSync(join(at, 'SKILL.md'), before);

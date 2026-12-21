@@ -12,7 +12,7 @@ import { App, provide, services } from '@aalis/core';
 import onebot from '@aalis/plugin-adapter-onebot';
 import memoryPlugin from '@aalis/plugin-memory-inmemory';
 import archivePlugin from '@aalis/plugin-message-archive';
-import { type IncomingMessage, type OutgoingMessage, WellKnownKinds } from '@aalis/schema-message';
+import { formatTimeLabel, type IncomingMessage, type OutgoingMessage, WellKnownKinds } from '@aalis/schema-message';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
@@ -523,6 +523,28 @@ describe('收件内容', () => {
   });
 });
 
+describe('通知入档', () => {
+  it('禁言通知给模型的解禁时刻是本机时间，写法与消息的时间标注一样', async () => {
+    const { rows } = await start();
+    const said = () =>
+      `[notice/group_ban] 30005 把 30009 禁言了 3600 秒（解禁于 ${formatTimeLabel(Date.now() + 3_600_000, Date.now())}）`;
+    const before = said();
+    push({
+      post_type: 'notice',
+      notice_type: 'group_ban',
+      sub_type: 'ban',
+      self_id: 10000,
+      group_id: 20001,
+      user_id: 30009,
+      operator_id: 30005,
+      duration: 3600,
+    });
+    await drain();
+    const [notice] = await rows();
+    expect([before, said()]).toContain(notice.content); // 前后各算一次：跑到一半跨过整分时与其中一个相同
+  });
+});
+
 describe('发送与动作', () => {
   it('取群文件等地址期间中止：不写会话目录', async () => {
     const { adapter, files } = await start();
@@ -633,8 +655,8 @@ describe('发送与动作', () => {
     }
   });
 
-  it('调大缓存上限之后，超过 10 MiB 的存储文件仍不整份读进内存', async () => {
-    const { host, files, store } = await start(
+  it('调大缓存上限之后，超过 10 MiB 的存储文件仍不整份读进内存；照样分块发出，不记告警', async () => {
+    const { host, files, store, warnings } = await start(
       undefined,
       a => (a === 'upload_file_stream' ? ok({ file_path: '/virtual/ready' }) : undefined),
       { maxBytes: 12 * 1024 * 1024 },
@@ -653,6 +675,7 @@ describe('发送与动作', () => {
     expect(await m.delivery).toMatchObject({ ok: true });
     expect(actions.some(a => a.action === 'upload_file_stream')).toBe(true);
     expect(spy.mock.calls.map(c => c[0])).not.toContain(data);
+    expect(warnings).toEqual([]);
   });
 
   it('发送回执没带消息号的不进可撤回记录', async () => {
@@ -843,22 +866,52 @@ describe('按需取回 QQ 附件', () => {
       { fetchMaxBytes: 2 },
     );
     const call = await recorder();
-    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow('超过按需取回上限 2 字节');
-    await expect(call(tool, args)).rejects.toThrow('超过按需取回上限 2 字节');
+    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow(/^附件超过单文件上限 2 字节$/);
+    await expect(call(tool, args)).rejects.toThrow(/^附件超过单文件上限 2 字节$/);
     expect(await attachments.list(room)).toEqual([]);
   });
 
-  it.each([undefined, 0, -1])('按需上限为 %s 时使用 100 MiB，下载失败写明生效值', async fetchMaxBytes => {
+  it.each([undefined, 0, -1])('按需上限为 %s 时使用 100 MiB，超过时写明生效值', async fetchMaxBytes => {
     const { fetchUntrusted } = await start(undefined, a => (a === 'get_group_file_url' ? ok({ url }) : undefined), {
       maxBytes: 1,
       fetchMaxBytes,
     });
     const call = await recorder();
-    fetchUntrusted.mockResolvedValueOnce(new Response(null, { status: 404 }));
-    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow(/下载失败.*104,?857,?600 字节/);
+    fetchUntrusted.mockResolvedValueOnce(new Response(null, { headers: { 'content-length': '104857601' } }));
+    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow(
+      /^附件超过单文件上限 104,?857,?600 字节$/,
+    );
   });
 
-  it('读响应体时断流，收件保留原网址，按需取回报下载失败和生效上限', async () => {
+  it('网络服务拒绝下载：按需取回的报错带出它的原话，不说超过上限；自动保存的各记一条 warn，写明种类与原因', async () => {
+    const msg = incoming(42, { message: [{ type: 'image', data: { url } }] });
+    const { fetchUntrusted, inbox, warnings } = await start(undefined, a =>
+      a === 'get_msg' ? ok(msg) : a === 'get_group_file_url' ? ok({ url }) : undefined,
+    );
+    fetchUntrusted.mockRejectedValue(new Error('zz-出口策略写错'));
+    push(msg);
+    push({
+      post_type: 'notice',
+      notice_type: 'group_upload',
+      self_id: 10000,
+      group_id: 20001,
+      user_id: 30001,
+      file: { id: 'f', name: '清单.txt' },
+    });
+    await drain();
+    expect(inbox.map(m => m.attachments?.[0].data)).toEqual([url, url]);
+    expect(warnings).toEqual([
+      'OneBot 收到的图片没有存下: 附件下载失败：zz-出口策略写错',
+      'OneBot 收到的文件没有存下: 附件下载失败：zz-出口策略写错',
+    ]);
+    const call = await recorder();
+    for (const result of [call(tool, args), call('onebot_download_group_file', groupFile)]) {
+      await expect(result).rejects.toMatchObject({ message: '附件下载失败：zz-出口策略写错' });
+    }
+    expect(warnings, '按需取回的原因已经写进报错，不另记').toHaveLength(2);
+  });
+
+  it('读响应体时断流，收件保留原网址，按需取回报下载失败和断流的报错', async () => {
     const msg = incoming(42, { message: [{ type: 'video', data: { url } }] });
     const { fetchUntrusted, inbox, attachments } = await start(
       undefined,
@@ -881,7 +934,7 @@ describe('按需取回 QQ 附件', () => {
     await drain();
     expect(inbox[0].attachments?.[0].data).toBe(url);
     const call = await recorder();
-    await expect(call(tool, args)).rejects.toThrow(/下载失败.*12 字节/);
+    await expect(call(tool, args)).rejects.toThrow(/^附件下载失败：断流$/);
     expect(await attachments.list(room)).toEqual([]);
   });
 

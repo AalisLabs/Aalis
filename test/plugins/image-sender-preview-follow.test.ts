@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { toolFailed, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
@@ -94,8 +94,9 @@ describe('preview_image 的识图接这次调用的中止信号与时限', () =>
     const { app, preview, signals } = await bootPreview(async () => '图片');
     try {
       const urls = ['https://', 'HTTPS://example.invalid/a'];
-      const { results } = JSON.parse(await preview({ urls }, toolContext({ sessionId: 's' })));
-      expect(results).toMatchObject([
+      const out = String(await preview({ urls }, toolContext({ sessionId: 's' })));
+      expect(toolFailed(out), '看成了一张就不算失败').toBe(false);
+      expect(JSON.parse(out).results).toMatchObject([
         { ok: false, url: urls[0] },
         { ok: true, url: urls[1] },
       ]);
@@ -105,16 +106,14 @@ describe('preview_image 的识图接这次调用的中止信号与时限', () =>
     }
   });
 
-  it('预览保留识图异常的消息和非异常的拒绝原因', async () => {
+  it('一张都没看成算失败：error 里逐张写原因，识图异常的消息和非异常的拒绝原因都在', async () => {
     const describeImage = vi.fn().mockRejectedValueOnce(new Error('无法解码')).mockRejectedValueOnce('读取失败');
     const { app, preview } = await bootPreview(describeImage);
     try {
       const urls = ['https://example.invalid/a', 'https://example.invalid/b'];
-      const { results } = JSON.parse(await preview({ urls }, toolContext({ sessionId: 's' })));
-      expect(results).toMatchObject([
-        { ok: false, error: '无法解码' },
-        { ok: false, error: '读取失败' },
-      ]);
+      const out = String(await preview({ urls }, toolContext({ sessionId: 's' })));
+      expect(toolFailed(out), out).toBe(true);
+      expect(JSON.parse(out)).toEqual({ error: '一张都没看成。第 1 张：无法解码；第 2 张：读取失败' });
     } finally {
       await app.stop();
     }
@@ -167,7 +166,7 @@ describe('preview_image 的识图接这次调用的中止信号与时限', () =>
       expect(timeout).toHaveBeenCalledWith(25_000);
       deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
       expect(signals[0]?.aborted).toBe(true);
-      expect(JSON.parse(await pending).results).toEqual([{ index: 0, url, ok: false, error: 'vision 超时' }]);
+      expect(JSON.parse(String(await pending))).toEqual({ error: '一张都没看成。第 1 张：vision 超时' });
     } finally {
       await app.stop();
     }

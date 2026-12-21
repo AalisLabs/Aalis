@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server as McpSdkServer } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool, ToolExecutionResult } from '../../packages/api-tools/src/index.js';
 import { bridgeClientToTools } from '../../packages/plugin-mcp-client/src/index.js';
@@ -67,7 +67,7 @@ async function setup() {
     client,
     { id: 'remote' },
   );
-  return { held, registered };
+  return { held, registered, server };
 }
 
 const parse = (out: string | ToolExecutionResult) =>
@@ -88,7 +88,19 @@ describe('mcp-client 桥进来的工具可转后台', () => {
     await vi.waitFor(() => expect(held).toHaveLength(1));
     ac.abort();
     await vi.waitFor(() => expect(held[0].signal.aborted).toBe(true));
-    expect(parse(await pending).error).toBeDefined();
+    expect(parse(await pending).error).toMatch(
+      /^MCP 调用 remote\/slow 失败: .+（可能已经执行，先查再决定要不要重发）$/,
+    );
+  });
+
+  it('没等到应答连接就断了：写明可能已经执行；断开之后再调，没发出去，只报失败', async () => {
+    const { held, registered, server } = await setup();
+    const call = () => registered.mcp_remote_slow.handler({}, toolContext({ sessionId: 's' }));
+    const pending = call();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await server.close();
+    expect(parse(await pending).error).toMatch(/Connection closed（可能已经执行，先查再决定要不要重发）$/);
+    expect(parse(await call()).error).toBe('MCP 调用 remote/slow 失败: Not connected');
   });
 
   it('调用过了 60 秒不被 SDK 截断', async () => {
@@ -127,13 +139,22 @@ describe('mcp-client 桥进来的工具可转后台', () => {
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(settled).toBe(true);
-    expect(String(parse(await pending).error)).toMatch(/timed out/i);
+    expect(parse(await pending).error).toMatch(/timed out（可能已经执行，先查再决定要不要重发）$/);
   });
 
-  it('远端报错以 error 报出', async () => {
+  it('远端报错以 error 报出，不写可能已经执行', async () => {
     const { registered } = await setup();
-    expect(parse(await registered.mcp_remote_broken.handler({}, toolContext({ sessionId: 's' }))).error).toContain(
-      'zz-remote-error',
-    );
+    const { error } = parse(await registered.mcp_remote_broken.handler({}, toolContext({ sessionId: 's' })));
+    expect(error).toContain('zz-remote-error');
+    expect(error).not.toContain('可能已经执行');
+  });
+
+  it('远端把调用整个拒掉（JSON-RPC 错误）：有明确的应答，只报它的原话', async () => {
+    const { registered, server } = await setup();
+    server.setRequestHandler(CallToolRequestSchema, () => {
+      throw new McpError(ErrorCode.InvalidParams, 'zz-参数不对');
+    });
+    const { error } = parse(await registered.mcp_remote_slow.handler({}, toolContext({ sessionId: 's' })));
+    expect(error).toMatch(/^MCP 调用 remote\/slow 失败: .*zz-参数不对$/);
   });
 });

@@ -35,6 +35,7 @@ import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { t } from './texts.js';
 
 const PLUGIN_NAME = '@aalis/plugin-mcp-client';
@@ -251,10 +252,11 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
     touches: ['local:write'],
     handler: async (args, callCtx) => {
       const { id, enabled } = args as { id: string; enabled: boolean };
-      if (!configured.some(s => s.id === id)) return `失败：没有 id="${id}" 的 server，请先用 mcp_list_servers 查看`;
+      const missing = { error: `没有 id="${id}" 的 server，请先用 mcp_list_servers 查看` };
+      if (!configured.some(s => s.id === id)) return JSON.stringify(missing);
 
       // 没有配置文档就不动运行态：改了却存不下，重启后会悄悄回退
-      if (!caps.hostConfig.present) return '失败：host-config 服务不可用';
+      if (!caps.hostConfig.present) return JSON.stringify({ error: 'host-config 服务不可用' });
       const doc = caps.hostConfig.use;
 
       // 以配置文档为底改写：解析后的配置补了默认值、丢了坏值，以它为底会把这些永久写进配置文件；
@@ -268,33 +270,35 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
           (typeof raw === 'string' || (typeof raw === 'number' && Number.isFinite(raw))) && String(raw).trim() === id
         );
       });
-      if (idx < 0) return `失败：没有 id="${id}" 的 server，请先用 mcp_list_servers 查看`;
+      if (idx < 0) return JSON.stringify(missing);
 
       const before = (servers[idx] as Record<string, unknown>) ?? {};
       if ((before.enabled !== false) === enabled) {
-        return `无变化：server "${id}" 当前 enabled=${enabled}`;
+        return JSON.stringify({ ok: true, message: `无变化：server "${id}" 当前 enabled=${enabled}` });
       }
       const credential = await caps.reach.use.forCall(callCtx);
       const verdict = await credential.require([{ effect: 'write', path: caps.paths.use.config }], callCtx.approveFor);
-      if (!verdict.allowed) return `失败：${verdict.message}`;
+      if (!verdict.allowed) return JSON.stringify({ error: verdict.message });
       servers[idx] = { ...before, enabled };
 
       const next = { ...current, servers };
       // 运行态、文档与落盘由宿主一步完成：重载本插件受理了就写文档、落盘并返回，不等重载做完（重载要关掉这一次激活，
       // 关闭又等这次调用落定）
       const result = await doc.applyPluginConfig(PLUGIN_NAME, next);
-      if (result.status === 'refused') return '失败：插件当前不接受配置更新（停机中或正在卸载）';
+      if (result.status === 'refused') return JSON.stringify({ error: '插件当前不接受配置更新（停机中或正在卸载）' });
       // 配置文档与运行态原本不一致时，改成的值可能正是运行态的值，宿主不重载
       const effect = result.reloaded ? '插件正在重载、重载后生效' : '运行态已是这个值，不用重载';
       // 落盘失败时运行态已经切换：如实说明，别报成什么都没发生（save 自己记过日志）
       if (result.saveError !== undefined) {
         const err = result.saveError;
-        return (
-          `已将 server "${id}" 设置为 enabled=${enabled}（${effect}）；` +
-          `写入配置文件失败：${err instanceof Error ? err.message : String(err)}。配置文件里仍是原值，重启或配置重新载入后可能回退`
-        );
+        return JSON.stringify({
+          ok: true,
+          message:
+            `已将 server "${id}" 设置为 enabled=${enabled}（${effect}）；` +
+            `写入配置文件失败：${err instanceof Error ? err.message : String(err)}。配置文件里仍是原值，重启或配置重新载入后可能回退`,
+        });
       }
-      return `已将 server "${id}" 设置为 enabled=${enabled}，${effect}`;
+      return JSON.stringify({ ok: true, message: `已将 server "${id}" 设置为 enabled=${enabled}，${effect}` });
     },
   });
 }
@@ -400,7 +404,13 @@ export async function bridgeClientToTools(
           return formatToolResult(result, `${spec.id}/${t.name}`, ctx.acceptsImages === true);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          return JSON.stringify({ error: `MCP 调用 ${spec.id}/${t.name} 失败: ${msg}` });
+          // 请求发出后没等到应答：被停与到时 SDK 都按 RequestTimeout 报，等的时候连接断了按 ConnectionClosed 报。
+          // 没连上的（Not connected）没有发出，远端拒掉的有明确的应答
+          const unanswered =
+            err instanceof McpError &&
+            (err.code === ErrorCode.RequestTimeout || err.code === ErrorCode.ConnectionClosed);
+          const executed = unanswered ? '（可能已经执行，先查再决定要不要重发）' : '';
+          return JSON.stringify({ error: `MCP 调用 ${spec.id}/${t.name} 失败: ${msg}${executed}` });
         }
       },
     });

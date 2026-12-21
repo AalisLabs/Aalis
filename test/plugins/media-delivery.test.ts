@@ -512,16 +512,12 @@ describe('update_image_description：只改调用所在会话', () => {
     const call = toolRequest({ sessionId: 's', platform: 'test' });
     const refused = await registry.execute(
       'update_image_description',
-      { image_ref: 'attachments:/s/a.png', description: '一只猫', session_id: 'other' },
+      { ref: 'attachments:/s/a.png', description: '一只猫', session_id: 'other' },
       call,
     );
     expect(JSON.parse(refused.content).error).toContain('包含未知参数 "session_id"');
     expect(updates).toEqual([]);
-    await registry.execute(
-      'update_image_description',
-      { image_ref: 'attachments:/s/a.png', description: '一只猫' },
-      call,
-    );
+    await registry.execute('update_image_description', { ref: 'attachments:/s/a.png', description: '一只猫' }, call);
     await app.stop();
     expect(updates).toEqual([['s', '[图片 | ref:attachments:/s/a.png]', '[图片: 一只猫 | ref:attachments:/s/a.png]']]);
   });
@@ -546,7 +542,7 @@ describe('update_image_description：只改调用所在会话', () => {
       visionService({}).svc,
     );
     const result = await handlers.update_image_description(
-      { image_ref: 'attachments:/s/a.png', description: '一只猫' },
+      { ref: 'attachments:/s/a.png', description: '一只猫' },
       { sessionId: 's' },
     );
     expect(JSON.parse(result)).toEqual({ error: '记忆服务不可用' });

@@ -257,6 +257,11 @@ function registerImageSender(caps: Caps): void {
           }
         }
 
+        // 看成一张就算成；一张都没看成的按失败回，error 里逐张写原因
+        if (results.every(each => !each.ok)) {
+          const reasons = results.map((each, i) => `第 ${i + 1} 张：${each.error}`).join('；');
+          return JSON.stringify({ error: `一张都没看成。${reasons}` });
+        }
         return JSON.stringify({ ok: true, count: results.length, results });
       },
     }),

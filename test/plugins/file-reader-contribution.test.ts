@@ -1067,7 +1067,7 @@ describe('plugin-file-reader: 受众里有别人的会话不内联', () => {
       ac.abort();
       expect(signals[0]?.aborted).toBe(true);
       const stopped = (await reading).content;
-      expect(stopped).not.toContain('--- 内容 ---');
+      expect(stopped).not.toContain('正文');
       expect(stopped, '中止不按解析失败报').not.toContain('解析失败');
       hang = false;
       const again = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: GROUP }));
@@ -1330,7 +1330,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
       const ref = 'attachments:/s-r/old.deadbeefdeadbeef.txt';
       await fx.app.bind({ memory }).memory.use.saveMessage('s-r', {
         role: 'tool',
-        content: `文件: old.txt\n类型: text/plain\n大小: 0.1 KB\n\n--- 内容 ---\n旧的正文 ${ref}`,
+        content: `文件: old.txt\n类型: text/plain\n大小: 0.1 KB\n\n---\n旧的正文 ${ref}`,
       });
       const read = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: 's-r' }));
       expect(toolFailed(read.content)).toBe(true);
@@ -1394,7 +1394,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
       const { ref } = await fx.upload('s-r', 'notes.txt', '一二三四五六七八九十');
       const read = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: 's-r' }));
       expect(toolFailed(read.content)).toBe(false);
-      expect(read.content.endsWith('--- 内容 ---\n一二三四五六七八九十')).toBe(true);
+      expect(read.content.endsWith('\n---\n一二三四五六七八九十')).toBe(true);
     } finally {
       await fx.dispose();
     }
@@ -1423,7 +1423,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
         toolRequest({ sessionId: 's-r' }),
       );
       expect(toolFailed(read.content)).toBe(false);
-      const body = read.content.slice(read.content.indexOf('--- 内容 ---\n') + '--- 内容 ---\n'.length);
+      const body = read.content.slice(read.content.indexOf('\n---\n') + '\n---\n'.length);
       expect(body.startsWith('\u{1F600}\n')).toBe(true);
       expect(read.content).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
     } finally {

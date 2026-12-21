@@ -1,7 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Network } from '../../packages/api-network/src/index.js';
 import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { MAX_INLINE_BYTES, materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
+import { t as networkText } from '../../packages/plugin-network/src/texts.js';
+import { TextError, toSource } from '../../packages/schema-i18n/src/index.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { PNG_BYTES, PNG_DATA_URL } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -55,21 +58,25 @@ import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/att
 /** 交给存法的各份：存法是替身，交回 `zz-stored:<种类>` */
 const stored: AttachmentInput[] = [];
 
-/** 落盘一个附件：name 是附件的原文件名 */
+/** 没存下的原因，按交出的先后 */
+const reasons: string[] = [];
+beforeEach(() => void reasons.splice(0));
+
+/** 落盘一个附件：name 是附件的原文件名；没存下的原因记进 reasons */
 const cache = (
   storage: unknown,
   proc: unknown,
   kind: 'image' | 'audio' | 'video' | 'file',
   source: string,
   maxBytes: number,
-  logger: { warn: (msg: string) => void },
   signal: AbortSignal,
   name?: string,
+  network: Pick<Network, 'fetchUntrusted'> = noNetwork,
 ) =>
   cacheOneAttachment(
     storage as never,
     proc as never,
-    noNetwork,
+    network,
     kind,
     source,
     name,
@@ -78,8 +85,8 @@ const cache = (
       return `zz-stored:${file.kind}`;
     },
     maxBytes,
-    logger,
     signal,
+    reason => void reasons.push(toSource(reason)),
   );
 
 describe('cacheOneAttachment SILK 短路', () => {
@@ -92,18 +99,16 @@ describe('cacheOneAttachment SILK 短路', () => {
         throw new Error('不应触发转码（SILK 应在 ffmpeg 之前短路）');
       },
     };
-    const warns: string[] = [];
     const out = await cache(
       storage as never,
       proc as never,
       'audio',
       source,
       1024 * 1024,
-      { warn: (m: string) => warns.push(m) },
       new AbortController().signal,
     );
     expect(out).toBeNull();
-    expect(warns.some(w => w.includes('SILK'))).toBe(true);
+    expect(reasons).toEqual(['不支持 SILK 语音转码']);
   });
 });
 
@@ -130,7 +135,6 @@ describe('cacheOneAttachment 语音转码', () => {
       'audio',
       `data:audio/mpeg;base64,${mp3.toString('base64')}`,
       1024 * 1024,
-      { warn: () => {} },
       new AbortController().signal,
       'voice.mp3',
     );
@@ -160,7 +164,6 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
       'file',
       'data:/files/big.bin',
       1024 * 1024,
-      { warn: () => {} },
       new AbortController().signal,
     );
     expect(out).toBeNull();
@@ -179,7 +182,6 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
       'file',
       'data:/files/small.bin',
       1024 * 1024,
-      { warn: () => {} },
       new AbortController().signal,
     );
     expect(out, '正常大小不该被误拒').not.toBeNull();
@@ -199,7 +201,6 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
       'file',
       '/var/napcat/cache/big.mp4',
       1024 * 1024,
-      { warn: () => {} },
       new AbortController().signal,
     );
     expect(out).toBeNull();
@@ -223,7 +224,6 @@ describe('cacheOneAttachment 交给存法的', () => {
       'image',
       `data:application/octet-stream;base64,${PNG.toString('base64')}`,
       1024 * 1024,
-      { warn: () => {} },
       new AbortController().signal,
       name,
     );
@@ -248,16 +248,14 @@ describe('cacheOneAttachment 中止', () => {
       'file',
       '/zz-napcat/cache/a.bin',
       1024 * 1024,
-      { warn: () => {} },
       ac.signal,
     );
     await expect(pending).rejects.toThrow('zz-停用');
   });
 
-  it('转码途中中止：抛中止原因，不记「转 WAV 失败」', async () => {
+  it('转码途中中止：抛中止原因，不当成转码失败', async () => {
     const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(16)]);
     const ac = new AbortController();
-    const warns: string[] = [];
     let transcoding = false;
     const pending = cache(
       { writeFile: async () => {} } as never,
@@ -273,13 +271,75 @@ describe('cacheOneAttachment 中止', () => {
       'audio',
       `data:audio/mpeg;base64,${mp3.toString('base64')}`,
       1024 * 1024,
-      { warn: (m: string) => warns.push(m) },
       ac.signal,
     );
     await expect.poll(() => transcoding).toBe(true);
     ac.abort(new Error('zz-停用'));
     await expect(pending).rejects.toThrow('zz-停用');
-    expect(warns).toEqual([]);
+    expect(reasons).toEqual([]);
+  });
+});
+
+// ── 没存下的原因：每次一条，下载失败写对方或网络服务的原话，超过上限写生效的上限，两种不混 ──
+
+describe('cacheOneAttachment 没存下时交出原因', () => {
+  const url = 'https://example.invalid/a';
+  const dataUrl = (bytes: number) => `data:application/octet-stream;base64,${Buffer.alloc(bytes).toString('base64')}`;
+  const never = new AbortController().signal;
+  const from = (fetchUntrusted: Network['fetchUntrusted'], maxBytes = 1000) =>
+    cache({}, {}, 'file', url, maxBytes, never, undefined, { fetchUntrusted });
+
+  it('出口拒绝：带出网络服务的原话', async () => {
+    const refused = new TextError(networkText('localName', { host: 'localhost' }));
+    expect(await from(() => Promise.reject(refused))).toBeNull();
+    expect(reasons).toEqual(['附件下载失败：拒绝访问本机的主机名 localhost。']);
+  });
+
+  it('对方回 404：写状态码', async () => {
+    expect(await from(async () => new Response('没有了', { status: 404 }))).toBeNull();
+    expect(reasons).toEqual(['附件下载失败：HTTP 404']);
+  });
+
+  it('读到一半断流：写断流的报错', async () => {
+    const broken = new ReadableStream({ pull: controller => controller.error(new Error('zz-断流')) });
+    expect(await from(async () => new Response(broken))).toBeNull();
+    expect(reasons).toEqual(['附件下载失败：zz-断流']);
+  });
+
+  it('data URL 解不开：按下载失败报', async () => {
+    expect(await cache({}, {}, 'image', 'data:image/png,abc', 1000, never)).toBeNull();
+    expect(reasons).toEqual([expect.stringMatching(/^附件下载失败：.+/)]);
+  });
+
+  it('超过上限：写生效的上限，不说下载失败', async () => {
+    const big = { stat: async () => ({ size: 1001 }) };
+    const proc = {
+      makeTempDir: async () => ({ uri: 'tmp:/t', path: '/virtual', cleanup: async () => {} }),
+      execFile: async () => {},
+    };
+    const wav = { writeFile: async () => {}, readFile: async () => Buffer.alloc(1001) };
+    const over = [
+      await from(async () => new Response(Buffer.alloc(1001))),
+      await cache(big, {}, 'file', 'data:/files/big.bin', 1000, never),
+      await cache({}, {}, 'file', dataUrl(1001), 1000, never),
+      await cache(wav, proc, 'audio', dataUrl(10), 1000, never), // 原音没超，转出的 WAV 超了
+    ];
+    expect(over).toEqual([null, null, null, null]);
+    expect(reasons).toEqual(Array(4).fill('附件超过单文件上限 1,000 字节'));
+  });
+
+  it('语音转不了：写转码失败', async () => {
+    const proc = {
+      makeTempDir: async () => ({ uri: 'tmp:/t', path: '/virtual', cleanup: async () => {} }),
+      execFile: () => Promise.reject(new Error('zz-ffmpeg 不在')),
+    };
+    expect(await cache({ writeFile: async () => {} }, proc, 'audio', dataUrl(10), 1000, never)).toBeNull();
+    expect(reasons).toEqual(['语音转码失败']);
+  });
+
+  it('存下了：不交原因', async () => {
+    expect(await from(async () => new Response(Buffer.alloc(1000)))).toBe('zz-stored:file');
+    expect(reasons).toEqual([]);
   });
 });
 
@@ -296,7 +356,6 @@ it('内联音频原件超限时不进转码，正好达到上限可以存', asyn
       'audio',
       `data:audio/wav;base64,${Buffer.alloc(size).toString('base64')}`,
       40000,
-      silentLogger(),
       new AbortController().signal,
     );
   expect(await run(96044)).toBeNull();
