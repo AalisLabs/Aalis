@@ -436,15 +436,15 @@ describe('目录变动', () => {
     expect(s.service.list()[0].description).toBe('改过的说明');
   });
 
-  it('关闭正文注入时指令说明原因，不把附言交给模型', async () => {
+  it('关掉技能清单时 /skills 名字照常加载，正文注入', async () => {
     const pack = temp();
     writeSkill(pack, 'zz-one');
     const s = await boot({
       config: { discoveryEnabled: false },
       sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]],
     });
-    expect(await s.run('/skills zz-one 继续')).toContain('已关闭');
-    expect(await s.activated()).toHaveLength(0);
+    expect(await s.run('/skills zz-one')).toContain('已加载技能 zz-one');
+    expect((await s.activated()).join('\n')).toContain('zz-one 的正文');
   });
 
   it('挂不上监听时新增附属文件也更新激活清单', async () => {

@@ -4,7 +4,7 @@ import { originTurnOf, type TurnPeople } from '../../packages/api-authority/src/
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -27,7 +27,7 @@ import { deferred } from '../helpers/deferred.js';
 // 还有几个子代理在跑。回复了的一轮以回复收口，别的不收口；真的 agent 上，回复发出之后别的插件的 agent:turn:after 中间件出错，交回的
 // 仍是回复。被打断的一轮写明原因，并写明要不要接着做由 owner 在它的会话里点「继续」，不叫父会话自己叫它接着做。
 // subagent_wait 只认直接子代理，等到它们都不忙或等满；状态取最近一轮的结局（被停下的报 stopped，被打断的报 interrupted、出错的
-// 报 error，后两种带原因），不等会话管理那边的收口。
+// 报 error，后两种带原因，被别的插件拦下、没开的报 none），不等会话管理那边的收口。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -437,6 +437,33 @@ describe('subagent_wait', () => {
       await vi.waitFor(() => expect(waited).toBeDefined());
       expect(waited, outcome).toMatchObject({ allCompleted: false, timedOut: false, subagents: [{ id, ...expected }] });
     }
+  });
+
+  it('这一轮在 agent:turn:before 被别的插件拦下：报没开这一轮的 none，与通知一致，不沿用上一轮的结果', async () => {
+    const { hub, create, wait } = await setup();
+    const blocked = new Set<string>();
+    // 名字排在本插件之后：它的中间件在子代理插件的里面，拦下时子代理插件的 next 照常返回
+    await hub.app.plugins.register(
+      definePlugin({
+        name: 'zz-turn-blocker',
+        uses: { hooks },
+        apply({ hooks }) {
+          hooks.use.middleware('agent:turn:before', async (data, next) => {
+            if (!blocked.has(data.sessionId)) await next();
+          });
+        },
+      }),
+    );
+    const id = await create();
+    await hub.deliveryTurn('replied');
+    blocked.add(id);
+    await hub.call('session_send', { to: id, message: '<追问>' }, { ...CTX, inbound: {}, turnId: 'tp' });
+    expect(await hub.deliveryTurn('replied'), '这一轮应被拦下').toBe(false);
+    expect((await wait({ ids: [id], timeout_seconds: 0 })).subagents[0]).toMatchObject({
+      status: 'none',
+      result: null,
+    });
+    await vi.waitFor(() => expect(hub.notices.at(-1)?.content).toContain('没有开这一轮'));
   });
 
   it('出错但没有原因：不带 reason，不拿上一轮的结果充当原因', async () => {

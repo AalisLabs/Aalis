@@ -1190,10 +1190,8 @@ class DefaultAgent implements AgentService {
       this.logger.debug(`LLM 请求: ${base.length} 条消息, ${firstSent.tools.length} 个工具, maxTokens=${maxTokens}`);
 
       const t0 = Date.now();
-      // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据。
-      const turnUsageAcc: { promptTokens?: number; completionTokens: number; cachedPromptTokens?: number } = {
-        completionTokens: 0,
-      };
+      // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据：没报的没有，与报了 0 不同
+      const turnUsageAcc: { promptTokens?: number; completionTokens?: number; cachedPromptTokens?: number } = {};
       /** 定稿那次调用列出了各次尝试时，交回回复的那一次实际跑的模型（服务端回退时是备用模型） */
       let attemptedModel: string | undefined;
       let remembered: LastRequest | undefined;
@@ -1248,7 +1246,8 @@ class DefaultAgent implements AgentService {
         attemptedModel = u?.attempts?.at(-1)?.model;
         turnUsageAcc.promptTokens = u?.promptTokens;
         turnUsageAcc.cachedPromptTokens = u?.cachedPromptTokens;
-        for (const each of u?.attempts ?? (u ? [u] : [])) turnUsageAcc.completionTokens += each.completionTokens;
+        for (const each of u?.attempts ?? (u ? [u] : []))
+          turnUsageAcc.completionTokens = (turnUsageAcc.completionTokens ?? 0) + each.completionTokens;
 
         turnSegments.push(...response.segments);
         return response;
@@ -1633,11 +1632,11 @@ class DefaultAgent implements AgentService {
       const turnModelInfo = {
         provider: llm.providerId,
         model: attemptedModel ?? llm.id,
-        promptTokens: turnUsageAcc.promptTokens || undefined,
+        ...(turnUsageAcc.promptTokens === undefined ? {} : { promptTokens: turnUsageAcc.promptTokens }),
         ...(turnUsageAcc.cachedPromptTokens === undefined
           ? {}
           : { cachedPromptTokens: turnUsageAcc.cachedPromptTokens }),
-        completionTokens: turnUsageAcc.completionTokens || undefined,
+        ...(turnUsageAcc.completionTokens === undefined ? {} : { completionTokens: turnUsageAcc.completionTokens }),
       };
       const finalAssistantMetadata: Record<string, unknown> = {
         ...assistantMetadata,
@@ -2285,7 +2284,7 @@ class DefaultAgent implements AgentService {
         const m = result[i];
         if (!m.content || m.content.length <= 200) continue;
         const targetLen = Math.max(200, Math.floor(m.content.length * ratio));
-        const shorter = { ...m, content: truncateChars(m.content, targetLen, '\n... [记忆内容已缩减]') };
+        const shorter = { ...m, content: truncateChars(m.content, targetLen, '\n... [内容已缩减]') };
         estimated -= estimateMsgTokens(m) - estimateMsgTokens(shorter);
         result[i] = shorter;
       }

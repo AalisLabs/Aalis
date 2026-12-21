@@ -776,7 +776,7 @@ async function run(caps: Caps): Promise<void> {
   // 组装器每次组装新建一份消息快照，同一次组装的各条 build 拿到同一个数组：按它取，每次组装只筛选、按窗口裁剪一次。
   const perPrompt = new WeakMap<PromptContributionView['messages'], Map<string, Row>>();
   function contributeActivation(alias: string): void {
-    if (!config.discoveryEnabled || activations.has(alias)) return;
+    if (activations.has(alias)) return;
     // 局部键不能带斜杠，先转义百分号以保持一一对应。
     const localId = ACTIVATION_SOURCE_PREFIX + alias.replaceAll('%', '%25').replaceAll('/', '%2F');
     const release = contributions.use.contribute('agent:prompt', {
@@ -878,7 +878,6 @@ async function run(caps: Caps): Promise<void> {
       const canLoad = seesLoadSkill(sessionId, platform);
       const row = findEnabled(String(name), sessionId, platform);
       if (!canLoad || !row) return t('unknownSkill', { name: String(name), prefix: commands.use.prefix });
-      if (!config.discoveryEnabled) return t('activationOff');
       activate(row, sessionId, platform);
       return message === undefined ? t('skillLoaded', { name: row.info.exposed }) : { continueWith: String(message) };
     });
@@ -935,7 +934,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'load_skill',
         description:
-          '加载指定 skill 的完整 SKILL.md 内容到当前会话上下文。开启技能注入时，加载后下一次模型调用会自动看到该 skill 的详细指令与附属资源清单。技能可先用 list_skills 检索；当某个技能的 description 匹配当前任务时调用本工具。已加载的技能合计有上限，超了卸下最久没用的，返回里写明卸了哪个。',
+          '加载指定 skill 的完整 SKILL.md 内容到当前会话上下文。加载后下一次模型调用会自动看到该 skill 的详细指令与附属资源清单。技能可先用 list_skills 检索；当某个技能的 description 匹配当前任务时调用本工具。已加载的技能合计有上限，超了卸下最久没用的，返回里写明卸了哪个。',
         parameters: {
           type: 'object',
           properties: {
@@ -969,9 +968,7 @@ async function run(caps: Caps): Promise<void> {
       return JSON.stringify({
         ok: true,
         message:
-          (config.discoveryEnabled
-            ? `skill "${name}" 已激活，详细指令将在下一次模型调用时注入上下文。`
-            : '技能正文注入已关闭。') +
+          `skill "${name}" 已激活，详细指令将在下一次模型调用时注入上下文。` +
           (unloadedNames.length > 0
             ? `已加载的技能合计超过上限，卸下了最久没用的：${unloadedNames.join('、')}；要用时再调用 load_skill。`
             : ''),

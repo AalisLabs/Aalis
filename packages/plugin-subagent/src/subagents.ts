@@ -554,8 +554,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     } finally {
       const result = outcomes.get(turnId);
       outcomes.delete(turnId);
+      // 没有结局的是没开的一轮（被别的插件在 agent:turn:before 拦下）：与通知一样按没开报，不沿用上一轮的
       if (sameSession?.()) {
-        lastTurns.set(sessionId, result ?? { outcome: 'silent' });
+        lastTurns.set(sessionId, result ?? { outcome: 'none' });
       }
       finish();
       parent?.(result);
@@ -817,7 +818,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   /**
    * 子代理空闲时按最近一轮的结局取状态，回复了与没回复的 completed、被停下 stopped，别的照结局写（被打断
-   * interrupted、出错 error）；从没跑过一轮的取会话状态
+   * interrupted、出错 error、没开这一轮 none）；从没跑过一轮的取会话状态
    */
   function lastStatus(session: SessionInfo, last: TurnResult | undefined): string {
     return last ? endOf(last) : session.status;
@@ -837,7 +838,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         name: 'subagent_wait',
         description: [
           '等本会话派出的子代理（直接子代理）做完这一轮：等到每一个都不在跑，或等满时限。',
-          '返回每个的状态（active 进行中、completed 已完成、error 出错、stopped 被停下、interrupted 被打断）、结果与出错或被打断的原因；取到的结果不再另行通知。',
+          '返回每个的状态（active 进行中、completed 已完成、error 出错、stopped 被停下、interrupted 被打断、none 没开这一轮）、结果与出错或被打断的原因；取到的结果不再另行通知。',
           'timeout_seconds 为 0 时不等，回此刻的状态。已销毁的回不存在。',
         ].join('\n'),
         parameters: {
@@ -1104,7 +1105,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         name: 'session_list',
         description: [
           '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加在这个会话能读到的范围内的别的根会话。',
-          '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数，空闲的带最近一轮怎么结束的（last：completed 做完、stopped 被停下、error 出错、interrupted 被打断）；self 是本会话。',
+          '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数，空闲的带最近一轮怎么结束的（last：completed 做完、stopped 被停下、error 出错、interrupted 被打断、none 没开这一轮）；self 是本会话。',
         ].join('\n'),
         parameters: { type: 'object', properties: {}, additionalProperties: false },
       },
@@ -1231,32 +1232,36 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
       if (!verdict.ok) return failed(toSource(verdict.reason));
       if (!samePair() || !sm.getSession(target.id)) return failed('会话已变更');
-      if (!inTurn(target)) return json({ idle: true });
+      // 空闲：没有在跑的一轮，也没有发给它、还没落定的送达（消息已送出、对方的一轮还没开起来的那段时间算忙）
+      if (!busy(target.id)) return json({ idle: true });
       if (!agent.present) return failed('agent 服务不可用，等不了对方空闲');
       const subscription = { subscriber: callCtx.sessionId, target: target.id };
       idleWatch.add(subscription);
       const base = { sessionId: callCtx.sessionId, platform: callCtx.platform || 'internal', source: IDLE_SOURCE };
       const identity = identityOf(callCtx);
-      agent.use.idle(target.id).then(
-        () => {
-          // 订阅的或目标会话删了时已撤
-          if (!idleWatch.delete(subscription) || !samePair() || !gateway.present) return;
-          const name = nameOf(target);
-          const message: IncomingMessage = {
-            ...base,
-            content: `${name}（${target.id}）现在空闲。`,
-            ...identity,
-            hostNotice: { kind: IDLE_NOTICE, id: target.id, text: t('idleNotice', { name }) },
-          };
-          events.use.emit('inbound:message', message).catch(err => {
-            logger.use.warn(`空闲通知注入失败 (${callCtx.sessionId}):`, err);
-          });
-        },
-        err => {
-          idleWatch.delete(subscription);
-          logger.use.warn(`等会话 ${target.id} 空闲失败:`, err);
-        },
-      );
+      // 先等发给它的送达都落定、没有回合在飞，再等 agent 报空闲（别处交给它、排着的输入）：送达还在网关里时 agent 还没收到它
+      waitUntil(() => !busy(target.id), undefined)
+        .then(() => agent.use.idle(target.id))
+        .then(
+          () => {
+            // 订阅的或目标会话删了时已撤
+            if (!idleWatch.delete(subscription) || !samePair() || !gateway.present) return;
+            const name = nameOf(target);
+            const message: IncomingMessage = {
+              ...base,
+              content: `${name}（${target.id}）现在空闲。`,
+              ...identity,
+              hostNotice: { kind: IDLE_NOTICE, id: target.id, text: t('idleNotice', { name }) },
+            };
+            events.use.emit('inbound:message', message).catch(err => {
+              logger.use.warn(`空闲通知注入失败 (${callCtx.sessionId}):`, err);
+            });
+          },
+          err => {
+            idleWatch.delete(subscription);
+            logger.use.warn(`等会话 ${target.id} 空闲失败:`, err);
+          },
+        );
       return json({ subscribed: true });
     },
   });

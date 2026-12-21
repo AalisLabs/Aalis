@@ -125,6 +125,35 @@ describe('拆卸取消在飞 run', () => {
     expect((await running).status).toBe('cancelled');
   });
 
+  it('once 的触发记录写着时开始关：写成之后这次运行照常记下、当场取消，拆卸不等它跑完', async () => {
+    const { hub, define, recorded } = await boot();
+    const release = hub.holdWrites();
+    const runAt = new Date(Date.now() - 60_000).toISOString();
+    await define(
+      [
+        'id: zz-once-closing',
+        'trigger:',
+        '  type: once',
+        `  runAt: '${runAt}'`,
+        'nodes:',
+        '  - id: a',
+        '    type: wait',
+        '    seconds: 3600',
+      ].join('\n'),
+    );
+    await new Promise(r => setTimeout(r, 20)); // 补触发的定时器走过，记录停在写上
+    const unloading = hub.app.plugins.unload(subagent.name);
+    if (!unloading) throw new Error('卸载被拒');
+    await new Promise(r => setTimeout(r, 20));
+    release();
+    const settled = await Promise.race([
+      unloading.then(() => 'unloaded'),
+      new Promise(r => setTimeout(() => r('still waiting'), 2000)),
+    ]);
+    expect(settled, '拆卸在等一个没被取消的运行').toBe('unloaded');
+    expect(recorded('zz-once-closing')?.status).toBe('cancelled');
+  });
+
   it('开始关之后才定义完的工作流不挂触发器：卸载之后旧实例不再触发', async () => {
     const judging = deferred();
     const verdict = deferred();

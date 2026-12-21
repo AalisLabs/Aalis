@@ -8,7 +8,7 @@ const SOURCE = {
   displayName: '默认 Agent',
   systemPromptLabel: '行为准则提示词',
   systemPromptDescription: '定义 Agent 的行为准则。当人设插件存在时，身份描述由人设提供，此处仅作为行为指令追加。',
-  memoryTokenBudgetLabel: '长期记忆预留（占模型窗口的比例）',
+  memoryTokenBudgetLabel: '注入内容的额度（占模型窗口的比例）',
   memoryTokenBudgetDescription:
     '裁掉历史后仍超预算时，如果注入的系统消息（技能、摘要、记忆等）的估算 token 总量超过模型窗口的这一比例（0 到 1），代理会按比例截短各块。每块至少保留 200 字符，不足的保留全文，合计可能超过该比例。整份请求仍超预算时，代理才开始删块。',
   promptBuildTimeoutMsLabel: '提示词贡献构建超时 (ms)',

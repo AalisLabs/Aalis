@@ -226,6 +226,13 @@ describe('工作流：once 记录读不出时不安排 once', () => {
     },
   );
 
+  it('记录读不出时 workflow_run 手动执行照常运行：写不了记录，不等它', async () => {
+    writeFileSync(runsPath(), 'null');
+    await boot();
+    expect(await call('workflow_run', { id: 'zz-once' })).toMatchObject({ ok: true, status: 'success' });
+    expect(await calls()).toBe(1);
+  });
+
   it('运行期定义一个过期 once：记录读不出时同样不触发', async () => {
     rmSync(join(defsDir(), 'zz-once.yaml'));
     writeFileSync(runsPath(), 'null');

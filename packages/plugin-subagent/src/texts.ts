@@ -41,6 +41,7 @@ const SOURCE = {
   workflowMissing: '工作流 {id} 不存在',
   runMissing: 'workflow "{id}" 不存在',
   runDisabled: 'workflow "{id}" 已禁用',
+  onceNotRecorded: 'workflow "{id}" 的 once 触发记录没有写进运行历史（见日志），这次没有运行',
   runWorkflow: '立即运行',
   ran: '已运行 {id}，用时 {duration}',
   elapsed: '{ms, duration}',

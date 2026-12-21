@@ -109,7 +109,7 @@ interface Workflows {
   triggerError(trigger: TriggerSpec): string | TextRef | null;
   /** 删掉已载入的定义连同它的锚会话；不存在回 false */
   remove(id: string, callCtx?: ToolCallContext): Promise<boolean>;
-  /** 手动运行一次。定义的 once 还没触发过的，这次算它触发过，到点不再触发 */
+  /** 手动运行一次。定义的 once 还没触发过的，这次算它触发过，记录写进运行历史文件之后才运行，到点不再触发 */
   run(
     id: string,
     vars: Record<string, unknown>,
@@ -146,11 +146,13 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   const triggers = new TriggerManager(
     { cronEngine: caps.cronEngine, events: events.use, logger, signal: lifecycle.use.signal, triggerError },
-    (workflowId, source, payload) => {
+    (workflowId, source, payload, recorded) => {
       // 定时与事件触发以定义者作调用者；异步触发，不阻塞触发源；event 触发的 payload（{args}）作为 vars 注入
-      track(execute(workflowId, payload ?? {}, source, { people: loader.definedBy(workflowId) })).catch(err => {
-        logger.error(`触发执行 workflow=${workflowId} source=${source} 失败: ${toSource(textOf(err))}`);
-      });
+      track(execute(workflowId, payload ?? {}, source, { people: loader.definedBy(workflowId) }, [], recorded)).catch(
+        err => {
+          logger.error(`触发执行 workflow=${workflowId} source=${source} 失败: ${toSource(textOf(err))}`);
+        },
+      );
     },
     runStore, // once 的 firedAt 与运行历史同一份持久化
   );
@@ -291,13 +293,19 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     };
   }
 
+  /**
+   * recorded 是 once 这次触发的记录写没写进运行历史文件：等它写成才运行，写不成的不运行（否则下次激活按从未触发过再补触发一次）。
+   * 等记录期间本插件开始关的，运行照常记下、当场取消，与运行中被关停打断的一样
+   */
   async function execute(
     workflowId: string,
     extraVars: Record<string, unknown>,
     triggerSource: string,
     caller: { people: TurnPeople; sessionId?: string },
     ancestors: string[] = [],
+    recorded?: Promise<boolean>,
   ): Promise<WorkflowRun> {
+    if (recorded && !(await recorded)) throw new TextError(t('onceNotRecorded', { id: workflowId }));
     const def = loader.get(workflowId);
     if (!def) throw new TextError(t('runMissing', { id: workflowId }));
     if (def.enabled === false) throw new TextError(t('runDisabled', { id: workflowId }));
@@ -306,6 +314,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     const runId = `${workflowId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const vars = { ...def.vars, ...extraVars };
     const abort = new AbortController();
+    if (lifecycle.use.signal.aborted) abort.abort();
     aborts.set(runId, abort);
 
     const run: WorkflowRun = {
@@ -491,8 +500,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       const ancestors = caller.sessionId === undefined ? [] : nodes.workflowPath(caller.sessionId);
       if (ancestors.includes(id)) throw new Error(`不能递归运行编排 ${id}，当前调用链已包含该编排`);
       const def = loader.get(id);
-      if (def) triggers.ranManually(def);
-      return track(execute(id, vars, source, caller, ancestors));
+      return track(execute(id, vars, source, caller, ancestors, def && triggers.ranManually(def)));
     },
     cancel(runId) {
       const abort = aborts.get(runId);

@@ -52,8 +52,13 @@ export class RunStore {
   private maxRuns: number;
   private logger: Logger;
   private runs: WorkflowRun[] = [];
-  /** once 触发记录：workflowId → 首次触发时刻（ms）。与运行历史同文件，重启后读回即不再触发 */
+  /** once 触发记录：workflowId → 首次触发时刻（ms），只含已写进文件的。与运行历史同文件，重启后读回即不再触发 */
   private onceFired: Record<string, number> = Object.create(null);
+  /**
+   * 已记下触发、还没写进文件的 once（workflowId → 这一次记下的条目）：随下一次整份写出，写成才并进 onceFired、条目标上 written，
+   * 写不成的丢掉、不算触发过
+   */
+  private onceFiring = new Map<string, { at: number; written?: true }>();
   /**
    * 定义者记录：workflowId → 定义的那一轮的人与写进定义文件的那份文本的哈希。不放进定义文件：内容目录能被文件工具写，写在
    * 文件里的定义者伪造得出来。与运行历史同文件，读不出时没有定义者
@@ -64,17 +69,33 @@ export class RunStore {
    * 就用空的 once 记录覆盖文件，下次启动过期 once 全部重放
    */
   private readonly writes = createWriteChain({
-    write: () => {
+    write: async () => {
       const definers = Object.fromEntries(
         Object.entries(this.definers).map(([id, { people, sha256 }]) => [
           id,
           { people: people.map(who => identityKey(who.platform, who.userId)), sha256 },
         ]),
       );
-      return this.storage.writeFile(
-        FILE,
-        JSON.stringify({ runs: this.runs, onceFired: this.onceFired, definers }, null, 2),
-      );
+      const firing = [...this.onceFiring];
+      // 没有正在写的 once 时不另拼一份：记录多时整份拷一遍与整份序列化同一个量级
+      const onceFired =
+        firing.length > 0
+          ? { ...this.onceFired, ...Object.fromEntries(firing.map(([id, { at }]) => [id, at])) }
+          : this.onceFired;
+      let written = false;
+      try {
+        await this.storage.writeFile(FILE, JSON.stringify({ runs: this.runs, onceFired, definers }, null, 2));
+        written = true;
+      } finally {
+        // 这次带出去的 once 落定：写成的并进 onceFired，写不成的丢掉；带出去之后被 forget 清掉（又重记了的是另一个条目）的不记回
+        for (const [id, entry] of firing) {
+          if (this.onceFiring.get(id) !== entry) continue;
+          this.onceFiring.delete(id);
+          if (!written) continue;
+          this.onceFired[id] = entry.at;
+          entry.written = true;
+        }
+      }
     },
     onError: err => this.logger.warn(`写入运行历史失败: ${err}`),
   });
@@ -166,17 +187,25 @@ export class RunStore {
     this.writes.request();
   }
 
-  /** once 触发器的首次触发时刻；undefined = 从未触发过 */
+  /** once 触发器的首次触发时刻，含已记下、正在写的；undefined = 从未触发过 */
   onceFiredAt(workflowId: string): number | undefined {
-    return this.onceFired[workflowId];
+    return this.onceFired[workflowId] ?? this.onceFiring.get(workflowId)?.at;
   }
 
-  /** 首次触发才记账并返回 true，已有记录不覆盖、不重复落盘。 */
-  markOnceFired(workflowId: string): boolean {
-    if (this.onceFired[workflowId] !== undefined) return false;
-    this.onceFired[workflowId] = Date.now();
-    this.writes.request();
-    return true;
+  /**
+   * 记下 once 触发过，等这条记录写进文件：交回写成与否。已写进的不覆盖、不重写，交回 true；正在写的等同一次写。写成之前被
+   * forget 清掉的交回 false。拒写时写不成，调用方先看 onceLedgerReadable
+   */
+  async markOnceFired(workflowId: string): Promise<boolean> {
+    if (this.onceFired[workflowId] !== undefined) return true;
+    let entry = this.onceFiring.get(workflowId);
+    if (!entry) {
+      entry = { at: Date.now() };
+      this.onceFiring.set(workflowId, entry);
+      this.writes.request();
+    }
+    await this.writes.flushed();
+    return entry.written === true;
   }
 
   /** 定义文件这份文本的定义者：记录里的哈希对得上才有，手写的、被改过的与没有记录的都没有（空名单） */
@@ -195,8 +224,9 @@ export class RunStore {
 
   /** 删除 workflow 时一并清掉记录：同 id 重建视为新工作流，可再触发一次 once，也没有原来的定义者 */
   forget(workflowId: string): void {
-    if (this.onceFired[workflowId] === undefined && this.definers[workflowId] === undefined) return;
+    if (this.onceFiredAt(workflowId) === undefined && this.definers[workflowId] === undefined) return;
     delete this.onceFired[workflowId];
+    this.onceFiring.delete(workflowId);
     delete this.definers[workflowId];
     this.writes.request();
   }

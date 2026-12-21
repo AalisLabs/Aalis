@@ -344,15 +344,14 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages.find(activationOf('a_b'))?.content).toContain('UNDERSCORE-BODY');
   });
 
-  it('discoveryEnabled=false：discovery 与激活块都不注入', async () => {
+  it('discoveryEnabled=false：不列技能清单，load_skill 加载的正文照常注入', async () => {
     const { assembly, load } = await setup({ discoveryEnabled: false }, { skills: [ALPHA] });
-    expect(await load('alpha', 's-1')).toMatchObject({ ok: true, message: expect.stringContaining('已关闭') });
+    expect(await load('alpha', 's-1')).toMatchObject({ ok: true, message: expect.stringContaining('已激活') });
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
     expect(messages.some(isDiscovery)).toBe(false);
-    expect(messages.some(activationOf('alpha'))).toBe(false);
-    expect(messages).toHaveLength(2);
+    expect(messages.find(activationOf('alpha'))?.content).toContain('ALPHA-BODY');
   });
 
   it('无 sessionId 组装：清单与激活块都不出（无从判定归属会话）', async () => {

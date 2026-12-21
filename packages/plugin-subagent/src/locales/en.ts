@@ -38,6 +38,8 @@ export default defineLocale<Source>()({
   workflowMissing: 'Workflow {id} does not exist',
   runMissing: 'workflow “{id}” does not exist',
   runDisabled: 'workflow “{id}” is disabled',
+  onceNotRecorded:
+    'The once trigger record of workflow “{id}” was not written to the run history (see the logs), so it did not run',
   runWorkflow: 'Run now',
   ran: 'Ran {id} in {duration}',
   elapsed: '{ms, duration}',

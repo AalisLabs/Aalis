@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashedName, type Judgment } from '../../packages/api-authority/src/index.js';
@@ -456,6 +466,22 @@ describe('参数与文件的校验', () => {
     });
     await expect(call('skill_create', { name: 'zz-broken', description: '新的' }, sessions.plain)).rejects.toThrow();
     expect(readFileSync(join(roots.global, 'zz-broken', 'SKILL.md'), 'utf-8')).toBe('没有 frontmatter\n');
+  });
+
+  it('要建的文件夹已存在、里面没有 SKILL.md 时新建报错点明文件夹，正文与附属文件都不写', async () => {
+    const { call, sessions, roots } = await start(at => {
+      mkdirSync(join(at.global, 'zz-folder', 'scripts'), { recursive: true });
+      writeFileSync(join(at.global, 'zz-folder', 'scripts', 'old.sh'), 'echo old\n');
+    });
+    const folder = join(roots.global, 'zz-folder');
+    await expect(
+      call(
+        'skill_create',
+        { name: 'zz-folder', description: '新的', files: [{ relPath: 'references/new.md', content: '新' }] },
+        sessions.plain,
+      ),
+    ).rejects.toThrow(folder);
+    expect(readdirSync(folder)).toEqual(['scripts']);
   });
 });
 

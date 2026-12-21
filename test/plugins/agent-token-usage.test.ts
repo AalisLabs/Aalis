@@ -373,6 +373,20 @@ describe('回复的模型信息：缓存命中与输入 token 取同一次调用
     ).toStrictEqual({ sent: [info], stored: info });
   });
 
+  it('报 0 的输入与输出照记 0，外发与落库同一份', async () => {
+    const info = { ...MODEL, promptTokens: 0, completionTokens: 0 };
+    expect(
+      await replied([{ content: '好', usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } }], 'zz-zero'),
+    ).toStrictEqual({ sent: [info], stored: info });
+  });
+
+  it('这一轮的调用都没报用量：没有输入与输出这两项', async () => {
+    expect(await replied([{ ...callProbe() }, { content: '查好了' }], 'zz-unreported')).toStrictEqual({
+      sent: [MODEL],
+      stored: MODEL,
+    });
+  });
+
   it('最后一次调用没报缓存命中时没有这一项，不沿用前面几次报的', async () => {
     const info = { ...MODEL, promptTokens: 2000, completionTokens: 2 };
     expect(

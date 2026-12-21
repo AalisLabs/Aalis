@@ -268,6 +268,17 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       async view => {
         const current = 'alias' in target ? await currentSkill(target) : undefined;
         const entry = current ? undefined : await checkName(name, dir, place);
+        // 新建的文件夹已存在（里面没有 SKILL.md 也算，如删技能时留下的附属文件）：不写进去，原有的文件会并进新技能
+        if (entry) {
+          const taken = await view.stat(dir).then(
+            () => true,
+            (err: unknown) => {
+              if (isNotFound(err)) return false;
+              throw err;
+            },
+          );
+          if (taken) throw new Error(`技能文件夹 ${dir} 已存在，换一个名字，或先移走这个文件夹`);
+        }
         const was = current && splitFrontmatter(current.text)!.header;
         let header: string;
         if (description !== undefined || license !== undefined || frontmatter !== undefined) {

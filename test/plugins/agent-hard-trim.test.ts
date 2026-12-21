@@ -386,7 +386,7 @@ describe('先丢历史，头部的注入块不缩', () => {
     const [request] = s.model.requests;
     expect(turnShape(request)).toEqual(['<问末>']);
     const block = request.messages.find(m => typeof m.content === 'string' && m.content.startsWith('摘'));
-    expect(block?.content).toContain('[记忆内容已缩减]');
+    expect(block?.content).toContain('[内容已缩减]');
     expect(String(block?.content).indexOf('\n')).toBeGreaterThan(400);
   });
 });

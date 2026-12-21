@@ -15,7 +15,7 @@ const SOURCE = {
     '每个会话已加载的技能正文合计（按 token 估）最多占这次所用模型窗口的多少，0.01 到 0.5。加载新技能超了就卸下最久没用的；单个技能本身就超了的不加载。',
   discoveryEnabledLabel: '在提示词里列出技能',
   discoveryEnabledDescription:
-    '在系统提示里列出这个会话能用的技能，每个一行名称与描述，只在模型看得见 load_skill 时列；关闭时已加载技能的正文也不再注入。',
+    '在系统提示里列出这个会话能用的技能，每个一行名称与描述，只在模型看得见 load_skill 时列；关闭时不列，已加载技能的正文照常注入。',
   skills: '技能',
   delete: '删除',
   deleteConfirm: '删除这个技能的整个目录（含脚本、引用与资源）？',
@@ -70,7 +70,6 @@ const SOURCE = {
     '这个会话没有能用的技能：技能要在这个会话启用，模型还要看得见 load_skill 工具（在「使用技能」工具分组里）',
   usableSkillsHeader: '这个会话能用的技能（{count, number} 个），点名要用哪个时她会加载：',
   usableSkillLine: '{name}：{description}',
-  activationOff: '技能正文注入已关闭，无法加载。',
   skillLoaded: '已加载技能 {name}，她之后的回复用得上。',
   unknownSkill: '认不出技能 {name}：这个会话能用的技能里没有它。用 {prefix}skills 看能用的技能。',
 } as const;

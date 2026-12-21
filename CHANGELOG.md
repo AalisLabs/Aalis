@@ -592,6 +592,10 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-subagent：`once` 编排到点时先把 `firedAt` 写进运行历史文件，写成之后才运行；写不进去的（只读、磁盘满）这次不运行、记一条错误，不自动重试，重新保存这个定义或下次激活时按从未触发过补触发。原先先运行、再写记录，写不进去时每次重启都再补触发一次。
+- @aalis/plugin-subagent：子代理这一轮被别的插件在 `agent:turn:before` 拦下（没开这一轮）时，`subagent_wait` 与 `subagent_stop` 回的状态、`session_list` 的 `last` 是 `none`，与结果通知里写的「没有开这一轮」一致，不沿用上一轮的结果。原先报 `completed`。
+- @aalis/plugin-subagent：`session_notify_idle` 把发给目标、还没落定的送达也算忙：消息已送出、对方的一轮还没开起来时订阅，送达落定、那一轮结束之后才通知。原先这段时间直接回 `idle: true`。
+- @aalis/plugin-custom-skills：`skill_create` 要建的技能文件夹已存在时（里面没有 SKILL.md 的也算，如删技能时留下的附属文件）报错并写明文件夹，什么都不写。原先只在 SKILL.md 已在时报错，没有 SKILL.md 的照样写进去，原有的文件并进新技能。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 查近期消息之前先排除会话管理列得出、按它的判定取不到的会话，它们再活跃也不占取回的条数。原先先取回 `limit` 的十倍（封顶 1000 条）再逐条去掉，取不到的会话占满这一批时，结果会少于上限甚至为空。
 - @aalis/plugin-webui-client：会话连接握手之后、界面挂上之前推来的功能位变化（服务重启后重连、页面重新载入时对话服务或会话设置服务稍后才认出）挂上后照样生效，输入框与设置入口按最新的功能位开；原先一直关着，要等下一次功能位变化或重连。
 - @aalis/plugin-webui-client：提示条的条数上限只淘汰会到时消失的，最多 3 条、旧的先走；出错的不自动消失，不受上限，留到用户关掉，回滚时写明被跳过的文件的那一条不再被之后的提示挤掉。原先不分种类只留最新 3 条。
@@ -994,7 +998,7 @@
 - @aalis/plugin-webui-client：市场与布局收到格式错误的记录时显示取数错误并提供重试。页面时间超出日期范围时按文字显示，地址编码不完整时按无法识别处理。
 - @aalis/plugin-agent：同一批重号的工具调用分别归档，只有空串按无参处理。保护本轮输入和最后一组调用后，回复上限取窗口余量与模型上限的较小值，按估算放不下时提示原因并停止请求。终态开始提交后，停止操作返回 `false`。
 - @aalis/plugin-agent：连续清理全部结束后才接收等待中的输入，在途请求不能恢复清掉的记忆。大段历史按序读入，开轮前已经记下的插话只计一次。用户正文的时间标注与历史重发一致，知识块排在附件说明和焦点指引之前。回复的输入量与缓存命中量只取定稿调用。
-- @aalis/api-agent、@aalis/plugin-skills：提示贡献可用 `rebuildEachCall: true` 在每次组装时重建。技能清单与正文跟随激活、卸下和来源撤回，注销最后一个使用者的会话时释放登记。关闭正文注入时，加载工具与指令说明原因。文件工具只认会话已启用的技能和清单里的附属文件。
+- @aalis/api-agent、@aalis/plugin-skills：提示贡献可用 `rebuildEachCall: true` 在每次组装时重建。技能清单与正文跟随激活、卸下和来源撤回，注销最后一个使用者的会话时释放登记。文件工具只认会话已启用的技能和清单里的附属文件。
 - @aalis/api-skills、@aalis/plugin-skills、@aalis/plugin-custom-skills：名称与描述必须含非空白文字，登记时保留别名的唯一含义。写入前校验合并后的技能、附属文件内容与路径冲突，删除单个文件时拒绝目录。写入后的下一回合更新资源清单。
 - @aalis/plugin-subagent：等待只取最近一轮的结果，保留其他回合的通知。长等待按截止时刻分段计时。后代忙时保留祖先，销毁后代不退还预算，耗尽预算的送达不能开轮。工具拒绝类型不符的派发参数，编排锚会话不接收传话。
 - @aalis/plugin-subagent：编排节点必须有标识，模板支持中文和连字符。节点超时计入排队，运行历史记录节点开始和送达，结束后按上限裁剪。删除编排取消在途运行。重名定义不加载，扫描不完整时保留一次性触发记录，账本时间无效时暂停一次性触发，无法表示时间的单条运行不影响其余记录。
@@ -2091,7 +2095,7 @@
 - @aalis/api-tools：`RegisteredTool` 加 `direct`（总是直接给模型：工具多、只把一部分直接给模型的一层也带着完整定义直接给它，分组没开的照旧不给），`ToolSummary` 带着它。
 - @aalis/plugin-tools：`getSummaries` 的结果带 `direct`。
 - @aalis/plugin-tool-search：登记时声明了 `direct` 的工具与 `alwaysDirectTools` 里的一样直出。
-- @aalis/plugin-skills：`discoveryEnabled` 开启时，提示词按会话列出能用的技能，每行写名称与描述。工具服务在且会话按分组和单项开关能看见 `load_skill` 时，清单列出该会话启用的技能。正文注入与已加载技能的总量上限只计算能用的技能。`load_skill` 声明 `direct`，工具多时不折进搜索。
+- @aalis/plugin-skills：`discoveryEnabled` 开启时，提示词按会话列出能用的技能，每行写名称与描述；关闭时只是不列，`load_skill` 与 `/skills 名字` 照常加载，已加载技能的正文照常注入（原先关闭时正文也不注入）。工具服务在且会话按分组和单项开关能看见 `load_skill` 时，清单列出该会话启用的技能。正文注入与已加载技能的总量上限只计算能用的技能。`load_skill` 声明 `direct`，工具多时不折进搜索。
 - @aalis/plugin-skills：可选依赖 `commands`。`/skills [name] [message]` 为 0 级指令，无需确认。无参数时列出这个会话能用的技能。
 
 ### 已加载技能的总量上限，按模型窗口的比例限量
@@ -2099,7 +2103,7 @@
 - @aalis/api-agent：提示词视图 `PromptContributionView` 加 `contextWindow`（这一次调用的模型的上下文窗口，token）。
 - @aalis/api-tools：工具调用上下文 `ToolCallContext` 加 `contextWindow`（这次调用的主模型的上下文窗口，token），agent 工具循环填，不在模型回合里的调用方没有。
 - @aalis/plugin-agent：组装提示词贡献（真实回合与 `token:request` 的快照）与构造工具调用上下文时填 `contextWindow`，取这一轮的模型的 `contextLength`。
-- @aalis/plugin-agent（破坏性）的「长期记忆预留」配置项 `memoryTokenBudget` 取模型窗口的比例，范围为 0 到 1，默认 `0.03`（128K 窗口下约 3900 token）。大于 1 的配置值校验不通过，代理使用默认值并记告警。代理按比例截短注入的系统消息时，每块至少保留 200 字符，不足的保留全文，合计可能超过该比例。
+- @aalis/plugin-agent（破坏性）的配置项 `memoryTokenBudget` 取模型窗口的比例，范围为 0 到 1，默认 `0.03`（128K 窗口下约 3900 token）。大于 1 的配置值校验不通过，代理使用默认值并记告警。代理按比例截短注入的系统消息时，每块至少保留 200 字符，不足的保留全文，合计可能超过该比例。它管全部注入的系统消息，标签由「长期记忆预留」改成「注入内容的额度」，截短处的标记由「[记忆内容已缩减]」改成「[内容已缩减]」。
 - @aalis/plugin-agent：单条工具结果的 `estimateTextTokens` 不超过窗口乘 `toolResultMaxRatio`，包括参数错误与执行异常。截断时先给原始长度说明留出额度，说明本身放不下时只留正文前缀。
 - @aalis/plugin-skills：新增配置项 `loadedMaxRatio`（已加载技能的总量上限，占模型窗口的比例，默认 0.1，可设 0.01 到 0.5）：每个会话已加载的技能激活块合计（按 token 估）不超过这次调用的模型窗口乘它。`load_skill` 加上之后超了就从最久没用的起卸（加载与读它的附属文件都算用过），结果的 `unloaded` 与说明里写明卸了哪几个；单个技能就超了的不加载、回错误；注入时按那次调用的窗口只放最近用过、放得下的几个，指令加载的技能也按这次调用的窗口裁剪。`/clear` 与删除会话时清空这个会话已加载的技能。
 
@@ -2807,7 +2811,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 回复下面的缓存命中
 
 - @aalis/schema-message：`OutgoingMessage.modelInfo`（存档元数据 `ModelInfo` 同形）加可选的 `cachedPromptTokens`：`promptTokens` 那一次调用里命中服务商缓存的部分，那次调用没报时没有。
-- @aalis/plugin-agent：回复记的 `modelInfo` 带上 `cachedPromptTokens`，与 `promptTokens` 取这一轮最后一次调用报的；那次没报时不写，不沿用之前几次报的，报 0 的照写。
+- @aalis/plugin-agent：回复记的 `modelInfo` 带上 `cachedPromptTokens`，与 `promptTokens` 取这一轮最后一次调用报的；那次没报时不写，不沿用之前几次报的，报 0 的照写。`promptTokens` 与 `completionTokens` 同样报 0 的记 0、没报的不写，原先报 0 的当成没报。
 - @aalis/api-session-protocol：`agent-message` 的 `model` 加可选的 `cachedPromptTokens`（加法，协议号不变）。
 - @aalis/plugin-session-server：实时推送与历史里的回复都带上它，取法同 `promptTokens`。
 - @aalis/plugin-webui-client：回复下面的输入写成「输入 1.2k（缓存 800）」，服务商没报缓存命中时照旧只写「输入 1.2k」。
@@ -2931,7 +2935,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 一次性任务手动执行算执行过
 
 - @aalis/plugin-scheduler：首次手动执行一次性任务与到点执行遵循同一规则，禁用的任务也一样。调度器投递前先把静态任务的执行记录写入存档，或从存档移除动态任务。写入失败时不投递。激活时读不懂存档的情况下，新建的动态任务仅在内存中生效。
-- @aalis/plugin-subagent：工作流页「立即运行」和 `workflow_run` 手动执行尚未触发的一次性工作流时，插件记下 `firedAt` 并撤掉定时器，到点不再触发。
+- @aalis/plugin-subagent：工作流页「立即运行」和 `workflow_run` 手动执行尚未触发的一次性工作流时，插件先把 `firedAt` 写进运行历史文件、写成之后才运行，到点不再触发；写不进去的报错、不运行，排着的到点照常触发；运行历史文件读不出时不记 `firedAt`，照常运行。
 
 ### 文件搜索不再被成环的链接与命名管道挂住
 

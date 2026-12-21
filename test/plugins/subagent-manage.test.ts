@@ -201,20 +201,17 @@ describe('subagent_stop', () => {
     const { hub, create, stop } = await setup();
     const [child, sibling] = [await create(), await create()];
     await hub.deliveryTurn('replied');
-    /** 各次订阅等的那个「空闲」的放行 */
-    const released: Array<() => void> = [];
     const subscribe = (sessionId: string) =>
       hub.call('session_notify_idle', { to: sibling }, { ...CTX, sessionId, turnId: 'tc' });
+    // 两个订阅都等 sibling 这一轮结束：结束之后 agent 随即报空闲
     await hub.deliveryTurn('replied', {
       during: async () => {
         for (const subscriber of [child, ROOM]) {
           expect(await subscribe(subscriber)).toEqual({ subscribed: true });
-          released.push(hub.idles.get(sibling) as () => void);
         }
         await stop(child);
       },
     });
-    for (const release of released) release();
     const idleNotices = () => hub.notices.filter(notice => notice.source === 'subagent:idle');
     await vi.waitFor(() => expect(idleNotices()).not.toEqual([]));
     await new Promise(resolve => setTimeout(resolve, 20));

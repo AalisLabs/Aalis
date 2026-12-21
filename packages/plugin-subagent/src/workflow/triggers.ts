@@ -56,19 +56,25 @@ const MAX_ONCE_TIMEOUT_MS = 2 ** 31 - 1;
 
 // ─── 触发管理器 ───
 
-type FireFn = (workflowId: string, source: string, payload?: Record<string, unknown>) => void;
+/** 派发一次运行。recorded 是 once 这次触发的记录写没写进文件：写进了才运行 */
+type FireFn = (
+  workflowId: string,
+  source: string,
+  payload?: Record<string, unknown>,
+  recorded?: Promise<boolean>,
+) => void;
 
 /**
  * once 触发记录（由 RunStore 实现，落在运行历史同一份持久化里）。
  *
- * once 的语义：**一生只触发一次**——触发即记下 firedAt，此后重启进程、重新注册、
- * 重复 workflow_define 都不再触发；只有删除该 workflow 才清掉记录（同 id 重建算新工作流）。
- * 记录读不出时（onceLedgerReadable 为 false）无从判断是否触发过，本次运行不安排任何 once。
+ * once 的语义：**一生只触发一次**——触发即记下 firedAt，写进文件之后才运行，此后重启进程、重新注册、
+ * 重复 workflow_define 都不再触发；写不进文件的这次不运行，重新注册或下次激活时按从未触发过补触发；只有删除该
+ * workflow 才清掉记录（同 id 重建算新工作流）。记录读不出时（onceLedgerReadable 为 false）无从判断是否触发过，本次运行不安排任何 once。
  */
 interface OnceLedger {
   onceLedgerReadable(): boolean;
   onceFiredAt(workflowId: string): number | undefined;
-  markOnceFired(workflowId: string): boolean;
+  markOnceFired(workflowId: string): Promise<boolean>;
 }
 
 /** 触发器登记用到的能力：cron / interval 经 cron-engine 订阅，event 触发器订阅事件总线。 */
@@ -148,14 +154,16 @@ export class TriggerManager {
         // runAt 已过的排 0ms，下一轮定时器就补触发（负数延迟会引来运行时告警）；与远期的同记在 onceTimers，
         // unregister / dispose 一并撤掉。
         // 远期 runAt 分段重排：setTimeout 的 delay 超过 2^31-1ms（约 24.8 天）会溢出成立即触发，把"一个月后跑"变成
-        // "现在就跑"。每段最多排到上限，段末若还没到 runAt 就续排下一段、不记录，到点时先记账再触发。
+        // "现在就跑"。每段最多排到上限，段末若还没到 runAt 就续排下一段、不记录，到点时先记账再触发：派发时带上记录写没写成，
+        // 写成才运行。写不成的不重排，重新登记时按从未触发过再排
         const arm = (wait: number): void => {
           const delay = Math.max(0, Math.min(wait, MAX_ONCE_TIMEOUT_MS));
           const timer = setTimeout(() => {
             const remain = targetMs - Date.now();
             if (remain > 0) return arm(remain);
             this.onceTimers.delete(def.id);
-            if (this.once.markOnceFired(def.id)) this.fire(def.id, `once:${t.runAt}`);
+            if (this.once.onceFiredAt(def.id) !== undefined) return;
+            this.fire(def.id, `once:${t.runAt}`, undefined, this.once.markOnceFired(def.id));
           }, delay);
           this.onceTimers.set(def.id, timer);
         };
@@ -179,11 +187,14 @@ export class TriggerManager {
     }
   }
 
-  /** 手动执行了一次：启用的 once 就算触发过（触发时间写错、没排上的也算，改对之后不再跑一次），先记下再撤定时器；停用的不动 */
-  ranManually({ id, enabled, trigger }: WorkflowDef): void {
-    if (trigger.type !== 'once' || enabled === false) return;
-    this.once.markOnceFired(id);
-    this.unregister(id);
+  /**
+   * 手动执行一次：启用的 once 就算触发过（触发时间写错、没排上的也算，改对之后不再跑一次），记下，交回记录写没写进文件，写进了
+   * 才运行。排着的定时器留着：到点先看记录，记过的不触发，没写进的照常触发。停用的与别的触发器不记；记录读不出时本次运行不安排
+   * once、也写不了记录，不记，照常运行
+   */
+  ranManually({ id, enabled, trigger }: WorkflowDef): Promise<boolean> | undefined {
+    if (trigger.type !== 'once' || enabled === false || !this.once.onceLedgerReadable()) return undefined;
+    return this.once.markOnceFired(id);
   }
 
   unregister(workflowId: string): void {

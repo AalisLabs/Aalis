@@ -87,6 +87,8 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
       remove: (id: string) => call('workflow_remove', { id }),
       run: (id: string) => call('workflow_run', { id }),
       listed: async () => ((await call('workflow_list', {})).workflows as Array<{ id: string }>).map(def => def.id),
+      /** 这次激活里跑过几次（内存里的运行历史，文件写不进去时也有） */
+      started: async () => (await call('workflow_get_runs', {})).total as number,
     };
   };
 
@@ -177,6 +179,34 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     expect(await waitUntil(() => calls() >= 2), '同 id 重建算新工作流，应再触发一次').toBe(true);
   });
 
+  // 私有目录只读：运行历史文件写不进去（EACCES）；root 不受目录权限约束，按 root 跑时跳过
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '运行历史写不进去时 once 不运行：到点与手动运行都不运行，重启后也不补跑出第二次',
+    async () => {
+      const id = 'zz-once-unwritable';
+      const privateDir = join(base, 'state', 'plugins', 'subagent');
+      mkdirSync(privateDir, { recursive: true });
+      chmodSync(privateDir, 0o555);
+      try {
+        const first = await boot();
+        await first.define(pastOnce(id), true);
+        await new Promise(r => setTimeout(r, 200)); // 留出补触发与写运行历史的时间
+        expect(await first.started(), '记录没写进去，到点的这次不得运行').toBe(0);
+        expect(await first.run(id), '手动运行同样先记后跑').toEqual({
+          error: expect.stringContaining('没有写进运行历史'),
+        });
+        expect(await first.started()).toBe(0);
+        await first.app.stop();
+
+        const second = await boot();
+        await new Promise(r => setTimeout(r, 200));
+        expect(await second.started(), '重启后照样写不进去，仍不运行').toBe(0);
+      } finally {
+        chmodSync(privateDir, 0o755);
+      }
+    },
+  );
+
   // 定义写下之后把定义目录改成只读，里面的定义文件删不掉（EACCES）；root 不受目录权限约束，按 root 跑时跳过
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '定义文件删不掉时 workflow_remove 报错，定义与 once 记录都保留，重启不重放；只在内存里的定义照常删除',
@@ -222,7 +252,14 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
 const DAY = 86_400_000;
 
 /** once 分支只排自己的定时器：cron-engine 与事件总线一旦被碰就当场报错，免得哪天走岔了路还静默通过 */
-function onceManager(fired: string[], ledger: Map<string, number>): TriggerManager {
+function onceManager(
+  fired: string[],
+  ledger: Map<string, number>,
+  markOnceFired = async (id: string): Promise<boolean> => {
+    if (!ledger.has(id)) ledger.set(id, Date.now());
+    return true;
+  },
+): TriggerManager {
   const unusable = (what: string) => (): never => {
     throw new Error(`once 触发器不应使用 ${what}`);
   };
@@ -241,11 +278,7 @@ function onceManager(fired: string[], ledger: Map<string, number>): TriggerManag
     {
       onceLedgerReadable: () => true,
       onceFiredAt: id => ledger.get(id),
-      markOnceFired: id => {
-        if (ledger.has(id)) return false;
-        ledger.set(id, Date.now());
-        return true;
-      },
+      markOnceFired,
     },
   );
 }
@@ -287,7 +320,21 @@ describe('once 触发器的定时（假时钟）', () => {
     tm.dispose();
   });
 
-  it('没到点时手动执行：当场记录、撤掉定时器，到点不再触发；触发时间写错、没排上的也记；停用的与别的触发器不记', () => {
+  it('没到点时手动执行、记录没写成：到点照常触发', async () => {
+    const fired: string[] = [];
+    const tm = onceManager(fired, new Map(), async () => false);
+    const armed: WorkflowDef = {
+      ...pastOnce('zz-once-manual-unwritten'),
+      trigger: { type: 'once', runAt: new Date(Date.now() + DAY).toISOString() },
+    };
+    tm.register(armed);
+
+    expect(await tm.ranManually(armed)).toBe(false);
+    vi.advanceTimersByTime(2 * DAY);
+    expect(fired).toEqual(['zz-once-manual-unwritten']);
+  });
+
+  it('没到点时手动执行：当场记录，到点不再触发；触发时间写错、没排上的也记；停用的与别的触发器不记', () => {
     const fired: string[] = [];
     const ledger = new Map<string, number>();
     const tm = onceManager(fired, ledger);
@@ -306,7 +353,6 @@ describe('once 触发器的定时（假时钟）', () => {
     tm.ranManually(once('zz-once-disabled', later, false));
     tm.ranManually({ ...armed, id: 'zz-manual', trigger: { type: 'manual' } });
     expect([...ledger.keys()]).toEqual(['zz-once-manual', 'zz-once-misspelt']);
-    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(2 * DAY);
     expect(fired).toEqual([]);
   });

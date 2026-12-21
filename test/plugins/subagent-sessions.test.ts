@@ -18,8 +18,8 @@ import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // session_list 列本会话树里的全部会话，加在范围内的别的根会话（owner 列判得出来历的全部；判不出来历的谁都不列），
 // 带在跑一轮还是空闲、正在跑的工具，
-// 子代理另带父会话、类型与层数，不带内容。session_notify_idle：对方此刻空闲回 idle，否则订阅，对方空闲时向订阅的会话注入一条只说
-// 空闲了的通知（身份是订阅那一轮），一次性；订阅的或目标会话删了时撤。经真的工具注册表与权限守卫：两个按范围的工具交取用判定，
+// 子代理另带父会话、类型与层数，不带内容。session_notify_idle：对方此刻空闲（没有回合在飞，也没有还没落定的送达）回 idle，否则
+// 订阅，对方空闲时向订阅的会话注入一条只说空闲了的通知（身份是订阅那一轮），一次性；订阅的或目标会话删了时撤。经真的工具注册表与权限守卫：两个按范围的工具交取用判定，
 // 范围外只限 owner。
 // ════════════════════════════════════════════════════════════
 
@@ -153,6 +153,32 @@ describe('session_notify_idle', () => {
     hub.idles.get(ROOM_B)?.();
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices).toHaveLength(1);
+  });
+
+  it('消息已送出、对方的一轮还没开起来：不算空闲，订阅；送达落定、那一轮结束之后才通知', async () => {
+    const { hub } = await setup();
+    await hub.call('session_send', { to: ROOM_B, message: '<话>' }, IN_TURN);
+    expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
+    const idleNotices = () => hub.notices.filter(notice => notice.source === 'subagent:idle');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(idleNotices(), '送达还没落定就说空闲了').toEqual([]);
+    await hub.deliveryTurn('replied');
+    await vi.waitFor(() => expect(idleNotices()).toHaveLength(1));
+  });
+
+  it('对方这一轮结束了、agent 那边还有排着的输入：等 agent 报空闲才通知', async () => {
+    const { hub } = await setup();
+    hub.queuedInputs.add(ROOM_B);
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
+      },
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.notices, 'agent 还没报空闲就通知了').toEqual([]);
+    hub.queuedInputs.delete(ROOM_B);
+    hub.idles.get(ROOM_B)?.();
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
   });
 
   it('订阅的会话删了：撤，不再通知', async () => {

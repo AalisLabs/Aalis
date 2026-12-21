@@ -14,7 +14,7 @@ export default defineLocale<Source>()({
     'The largest share of the model window used this time that the bodies of the skills loaded in a session may take together, estimated in tokens; 0.01 to 0.5. Loading a skill beyond it unloads the least recently used ones; a skill that is over it on its own is not loaded.',
   discoveryEnabledLabel: 'List skills in the prompt',
   discoveryEnabledDescription:
-    'List the skills this session can use in the system prompt, one line each with name and description, only when the model can see load_skill; turning it off also stops injecting the bodies of loaded skills.',
+    'List the skills this session can use in the system prompt, one line each with name and description, only when the model can see load_skill; when off, the list is left out and the bodies of loaded skills are still injected.',
   skills: 'Skills',
   delete: 'Delete',
   deleteConfirm: "Delete this skill's whole directory (including scripts, references and assets)?",
@@ -73,7 +73,6 @@ export default defineLocale<Source>()({
     'This session has no usable skills: a skill must be enabled in this session, and the model must see the load_skill tool (in the "Using skills" tool group)',
   usableSkillsHeader: 'Skills this session can use ({count, number}); she loads one when you name it:',
   usableSkillLine: '{name}: {description}',
-  activationOff: 'Skill content injection is disabled. The skill cannot be loaded.',
   skillLoaded: 'Loaded skill {name}; her replies from now on can use it.',
   unknownSkill: 'No skill {name} among the skills this session can use. Use {prefix}skills to see them.',
 });

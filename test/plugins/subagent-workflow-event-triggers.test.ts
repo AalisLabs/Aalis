@@ -38,7 +38,7 @@ function manager() {
     {
       onceLedgerReadable: () => true,
       onceFiredAt: () => undefined,
-      markOnceFired: () => true,
+      markOnceFired: async () => true,
     },
   );
   return { triggers, subscribed, warnings };
