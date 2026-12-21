@@ -681,8 +681,8 @@ describe('createHost：重启（host-restart）', () => {
 });
 
 describe('createHost：日志（host-logs）', () => {
-  /** 一个日志中枢与照它记的环形缓冲：平台拿缓冲当历史 */
-  function ring() {
+  /** 一个日志中枢与照它记下的全部条目：平台拿后者当历史 */
+  function recorded() {
     const hub = new LogHub();
     const kept: LogEntry[] = [];
     hub.onEntry(entry => void kept.push(entry));
@@ -695,7 +695,7 @@ describe('createHost：日志（host-logs）', () => {
   }
 
   it('历史取平台的 readRecent，实时接它的中枢：补发途中记的排在后面，按 seq 不重不漏', async () => {
-    const { hub, readRecent, release, log } = ring();
+    const { hub, readRecent, release, log } = recorded();
     const { host } = memoryHost([], { logs: { hub, readRecent } });
     const logs = host.app.bind({ hostLogs }).hostLogs.use;
     for (let i = 0; i < 4; i++) log.info(`历史 ${i}`);
@@ -715,7 +715,7 @@ describe('createHost：日志（host-logs）', () => {
   });
 
   it('recent 按条数、before 与 match 取；条数不到 1 的一条不给', async () => {
-    const { hub, readRecent, release, log } = ring();
+    const { hub, readRecent, release, log } = recorded();
     release();
     const { host } = memoryHost([], { logs: { hub, readRecent } });
     const logs = host.app.bind({ hostLogs }).hostLogs.use;
@@ -737,7 +737,7 @@ describe('createHost：日志（host-logs）', () => {
   });
 
   it('平台没给 readRecent：没有历史，带历史的订阅只收此后的', async () => {
-    const { hub, log } = ring();
+    const { hub, log } = recorded();
     const { host } = memoryHost([], { logs: { hub } });
     const logs = host.app.bind({ hostLogs }).hostLogs.use;
     log.info('订阅之前');
@@ -750,7 +750,7 @@ describe('createHost：日志（host-logs）', () => {
   });
 
   it('不带历史的订阅直通中枢：记下的那一刻就送到', () => {
-    const { hub, readRecent, log } = ring();
+    const { hub, readRecent, log } = recorded();
     const { host } = memoryHost([], { logs: { hub, readRecent } });
     const seen: number[] = [];
     host.app.bind({ hostLogs }).hostLogs.use.subscribe(entry => void seen.push(entry.seq));
@@ -759,7 +759,7 @@ describe('createHost：日志（host-logs）', () => {
   });
 
   it('读历史失败：记一条告警，只送此后的', async () => {
-    const { hub, log } = ring();
+    const { hub, log } = recorded();
     const { host, messages } = memoryHost([], {
       logs: { hub, readRecent: () => Promise.reject(new Error('zz-unreadable')) },
     });
@@ -772,7 +772,7 @@ describe('createHost：日志（host-logs）', () => {
   });
 
   it('补发途中订阅者抛错：只丢那一条，余下的历史与此后的照送', async () => {
-    const { hub, readRecent, release, log } = ring();
+    const { hub, readRecent, release, log } = recorded();
     release();
     const { host } = memoryHost([], { logs: { hub, readRecent } });
     for (let i = 0; i < 3; i++) log.info(`历史 ${i}`);
@@ -815,7 +815,7 @@ describe('createHost：日志（host-logs）', () => {
   });
 
   it('插件的订阅归它这一次激活：停用之后不再收到，历史还没读回来就停用的、读回来也不补发', async () => {
-    const { hub, readRecent, release, log } = ring();
+    const { hub, readRecent, release, log } = recorded();
     const seen: string[] = [];
     const reader = definePlugin({
       name: 'zz-reader',

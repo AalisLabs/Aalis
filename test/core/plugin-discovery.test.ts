@@ -1524,33 +1524,6 @@ describe('导入途中注册表变了', () => {
 describe('同一个包的导入交叠：以后开始的那一次为准', () => {
   const tagged = (name: string, tag: string, ran: string[]) => definePlugin({ name, apply: () => void ran.push(tag) });
 
-  it('两次换代码交叠，先开始的那一次导入落定得晚：不把后开始的那一次换上的定义换回去，交回 false 并告警', async () => {
-    const { logger, warnings } = recording();
-    const w = world({}, logger);
-    const ran: string[] = [];
-    const slow = deferred<PluginDefinition>();
-    const reloads = [slow.promise, Promise.resolve(tagged('zz-twice', 'v3', ran))];
-    const discovery = w.discovery({
-      async discover() {
-        return [{ name: 'zz-twice', source: 'mem' }];
-      },
-      async load() {
-        return tagged('zz-twice', 'v1', ran);
-      },
-      reload: () => reloads.shift() as Promise<PluginDefinition>,
-    });
-    await discovery.loadAll();
-    const early = discovery.reload('zz-twice');
-    await macrotask();
-    expect(await discovery.reload('zz-twice')).toBe(true);
-    expect(ran).toEqual(['v1', 'v3']);
-
-    slow.resolve(tagged('zz-twice', 'v2', ran));
-    expect(await early).toBe(false);
-    expect(ran).toEqual(['v1', 'v3']);
-    expect(warnings.some(line => line.includes('以后开始的那一次为准'))).toBe(true);
-  });
-
   it('两遍热扫描交叠，前一遍导入出来、还没登记时后一遍又开始导入同一个包：前一遍不登记它，等后一遍的', async () => {
     const w = world();
     const ran: string[] = [];

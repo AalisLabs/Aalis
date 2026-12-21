@@ -117,7 +117,7 @@ describe('host-logs：先补发最近的，再接实时', () => {
   });
 });
 
-describe('host-logs：补发途中到的实时记录', () => {
+describe('host-logs：读历史，与补发途中到的实时记录', () => {
   /** 中枢、读它的宿主服务，与一份随到随写的文件日志：每条到了当场写进文件，读历史时订阅之后来的也已在文件里 */
   function direct() {
     const dir = mkdtempSync(join(tmpdir(), 'aalis-host-logs-'));

@@ -230,12 +230,11 @@ describe('runtime file-logger', () => {
       const content = readFileSync(logFile, 'utf-8');
       expect(content.startsWith('\n')).toBe(false);
       const entries = content.split('\n').filter(Boolean).map(parseLogLine);
-      expect(entries).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ scope: 'flog', level: 'warn', message: 'later-msg' }),
-          expect.objectContaining({ scope: 'flog', level: 'info', message: 'another' }),
-        ]),
-      );
+      const later = entries.find(entry => entry?.message === 'later-msg');
+      const another = entries.find(entry => entry?.message === 'another');
+      expect(later).toMatchObject({ scope: 'flog', level: 'warn' });
+      expect(another).toMatchObject({ scope: 'flog', level: 'info' });
+      expect(another?.seq, 'seq 递增').toBeGreaterThan(later?.seq ?? Number.POSITIVE_INFINITY);
     } finally {
       await handle.dispose();
     }
@@ -425,26 +424,6 @@ describe('runtime file-logger', () => {
     const file = join(dir, 'crash.log');
     await appendCrashLog('rejection', reason, file, 'aalis:runtime');
     expect(readEntries(file).map(e => e.message)).toEqual([message]);
-  });
-
-  it('文件记录包含递增 seq，可被 parseLogLine 反解', async () => {
-    const handle = await setupFileLogger(logFile, 'aalis:runtime');
-    try {
-      new DefaultLogger('flog', 'info', logHub).info('alpha');
-      new DefaultLogger('flog', 'info', logHub).warn('beta');
-      await handle.flush();
-      const entries = readEntries(logFile);
-      expect(entries.length).toBeGreaterThanOrEqual(2);
-      const a = entries.find(e => e.message === 'alpha');
-      const b = entries.find(e => e.message === 'beta');
-      expect(a).toBeDefined();
-      expect(b).toBeDefined();
-      expect(b!.seq).toBeGreaterThan(a!.seq);
-      expect(a!.level).toBe('info');
-      expect(b!.level).toBe('warn');
-    } finally {
-      await handle.dispose();
-    }
   });
 
   it('dispose 之后记的不再写进来，兑现之后文件不再变', async () => {
