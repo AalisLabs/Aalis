@@ -1,5 +1,5 @@
 import type { Network } from '@aalis/api-network';
-import type { ReachService } from '@aalis/api-reach';
+import type { ReachCredential, ReachService } from '@aalis/api-reach';
 import { type BoundStorage, isWebUrl, localCall, readLocalFileWithin } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
@@ -42,12 +42,13 @@ export function saveParameters() {
   };
 }
 
-export function documentPath(filename: string): string {
+/** 保存位置：非空白的文件名接在这次调用的当前目录后（绝对路径原样），取规整后的绝对路径 */
+export function documentPath(credential: Pick<ReachCredential, 'at'>, filename: string): string {
   if (!filename.trim()) throw new Error('保存路径不能为空');
-  return filename;
+  return credential.at(filename);
 }
 
-/** 把文档存到本机：文件名接在当前目录后（绝对路径原样），按写交判定；交回写入的真实路径 */
+/** 把文档存到本机：给了 filename 存到它，没给存到建文档时解析出的位置，按写交判定；交回写入的真实路径 */
 export async function saveLocal(
   local: OfficeLocal,
   ctx: ToolCallContext,
@@ -55,9 +56,8 @@ export async function saveLocal(
   data: Buffer,
   filename?: string,
 ): Promise<string> {
-  const target = filename === undefined ? session.filename : documentPath(filename);
   const call = await localCall(local, ctx);
-  const path = call.credential.at(target);
+  const path = filename === undefined ? session.path : documentPath(call.credential, filename);
   const files = await call.open([{ effect: 'write', path }]);
   ctx.signal?.throwIfAborted();
   session.assertCurrent();

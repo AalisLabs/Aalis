@@ -353,10 +353,10 @@ export function registerPptTools(
       },
     },
     policy: { level: 0, confirm: false },
-    async handler(args) {
+    async handler(args, callCtx) {
       type Create = { filename: string; title?: string; author?: string; layout?: string; template?: string };
       const { filename, title, author, layout = 'LAYOUT_16x9', template } = args as Create;
-      documentPath(filename);
+      const path = documentPath(await local.reach.forCall(callCtx), filename);
       const pptx = new PptxGenJS();
       if (title) pptx.title = xmlText(title);
       if (author) pptx.author = xmlText(author);
@@ -375,7 +375,7 @@ export function registerPptTools(
       }
 
       const state: PptState = { pptx, slides: [], masterNames, slideW, slideH };
-      const docId = sessions.create('pptx', filename, state);
+      const docId = sessions.create('pptx', path, state);
 
       const result: Record<string, unknown> = {
         docId,

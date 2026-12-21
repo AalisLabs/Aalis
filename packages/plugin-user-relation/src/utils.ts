@@ -511,8 +511,8 @@ export function withinScope<T extends { events: EventNode[]; edges: RelationEdge
 }
 
 /**
- * 事件、实体与边按证据来源筛选，同一会话只判一次。删除缺端点的边与没有可见边的人物。
- * 需要排热点时，seenAt 收集各事件和实体最近一条可见证据的提取时间。
+ * 事件、实体与边按证据来源筛选，同一会话只判一次：证据只留过得了的（都过得了的原样留下，原图不动），一条也不剩的不留。删除缺端点
+ * 的边与没有可见边的人物。需要排热点时，seenAt 收集各事件和实体最近一条可见证据的提取时间。
  */
 export function takenGraph(
   snapshot: RelationGraphSnapshot,
@@ -520,31 +520,32 @@ export function takenGraph(
   seenAt?: Map<string, number>,
 ): RelationGraphSnapshot {
   const verdicts = new Map<string, boolean>();
-  function latestTaken(evidence: readonly EvidenceRef[]): number | undefined {
-    let latest: number | undefined;
-    for (const { sessionId, extractedAt } of evidence) {
-      let allowed = verdicts.get(sessionId);
-      if (allowed === undefined) {
-        allowed = takes(sessionId);
-        verdicts.set(sessionId, allowed);
-      }
-      if (allowed && (latest === undefined || extractedAt > latest)) latest = extractedAt;
+  const taken = ({ sessionId }: EvidenceRef) => {
+    let allowed = verdicts.get(sessionId);
+    if (allowed === undefined) {
+      allowed = takes(sessionId);
+      verdicts.set(sessionId, allowed);
     }
-    return latest;
-  }
-  const keep = (node: EventNode | EntityNode) => {
-    const at = latestTaken(node.evidence);
-    if (at === undefined) return false;
-    seenAt?.set(node.id, at);
-    return true;
+    return allowed;
   };
-  const events = snapshot.events.filter(keep);
-  const entities = snapshot.entities.filter(keep);
+  function keep<T extends { id: string; evidence: EvidenceRef[] }>(items: readonly T[], seen?: Map<string, number>) {
+    const kept: T[] = [];
+    for (const item of items) {
+      const evidence = item.evidence.filter(taken);
+      if (evidence.length === 0) continue;
+      kept.push(evidence.length === item.evidence.length ? item : { ...item, evidence });
+      if (!seen) continue;
+      let latest = evidence[0].extractedAt;
+      for (const { extractedAt } of evidence) if (extractedAt > latest) latest = extractedAt;
+      seen.set(item.id, latest);
+    }
+    return kept;
+  }
+  const events = keep(snapshot.events, seenAt);
+  const entities = keep(snapshot.entities, seenAt);
   const nodes = indexNodes({ persons: snapshot.persons, events, entities });
   const linked = { person: new Set<string>() };
-  const edges = snapshot.edges.filter(
-    e => latestTaken(e.evidence) !== undefined && markLiveEndpoints(e, nodes, linked),
-  );
+  const edges = keep(snapshot.edges).filter(e => markLiveEndpoints(e, nodes, linked));
   return { persons: snapshot.persons.filter(p => linked.person.has(p.id)), events, entities, edges };
 }
 

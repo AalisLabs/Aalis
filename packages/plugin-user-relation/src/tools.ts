@@ -142,7 +142,7 @@ export function registerRelationTools(
       '- "群里最近的瓜" → `user_relation_gossip`',
       '- "A 的关系网长什么样" → `user_relation_expand_node`（BFS 子图，注意 max_depth/max_breadth）',
       '- "给 A 推荐想认识的人" → `user_relation_recommend_persons`（一次出 top-K，**不要**手撕循环调 score）',
-      '- "A 平时跟谁混 / A 在哪个圈子" → `user_relation_community_peers`（按缓存的主社群找活跃成员）',
+      '- "A 平时跟谁混 / A 在哪个圈子" → `user_relation_community_peers`（按主社群找活跃成员）',
       '- "A 和 B 是不是同一拨人" → `user_relation_community_bridge`（同社群判断 + 各自社群规模）',
       '- "这群里有几个圈子 / 谁是桥梁人" → `user_relation_community_overview`（全局社群概览 + modularity Q + bridges，支持 algorithm=louvain|leiden|slpa 切换）',
       '',
@@ -905,7 +905,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_community_peers',
         description: [
-          '查"某人所在小圈子里其他活跃成员是谁"。按缓存的主社群查找，按 PageRank 降序排列。',
+          '查"某人所在小圈子里其他活跃成员是谁"。按主社群查找，按 PageRank 降序排列。',
           '典型场景："X 平时跟谁混"、"X 的核心朋友圈"、"找跟 X 同圈子的 KOL"。',
           '注意：',
           '- 社群标签由 evictByQuota 周期性写入，新人/冷门人可能还没有标签，此时返回 communitySize=0、peers=[]。',
@@ -944,7 +944,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_community_bridge',
         description: [
-          '判断两人是否同社群 + 各自社群规模。同社群 = 缓存的主社群编号一致。',
+          '判断两人是否同社群 + 各自社群规模。同社群 = 主社群编号一致。',
           '典型场景："X 和 Y 是同一波人吗"、"他俩跨圈了吗"。',
           '想要具体最短路径请改用 user_relation_find_path；本工具只回答"圈层归属"。',
           '注意：未跑过 evictByQuota 的节点 communityId 为 null。',

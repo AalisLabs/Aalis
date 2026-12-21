@@ -10,6 +10,7 @@ import { textPdf } from '../fixtures/file-heads.js';
 import { NO_SANDBOX } from '../fixtures/local-deps.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // pdf_convert（文档转 PDF）与 exec 同一类：起的 LibreOffice 按档位在沙箱里或本机跑，调用可以申请出沙箱（声明 sandboxed）。
@@ -65,8 +66,11 @@ function localDouble(
   };
 }
 
-/** 替身进程服务：记下 spawn 的命令与选项；hang 时一直不结束，中止后按中止契约以终止信号结束；missing 是起不来（命令不在） */
-function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'missing') {
+/**
+ * 替身进程服务：记下 spawn 的命令与选项；hang 时一直不结束，中止后按中止契约以终止信号结束；missing 是起不来（命令不在）；
+ * fail 非零退出、错误输出与标准输出都有内容，quiet 非零退出、只有标准输出有内容
+ */
+function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'quiet' | 'missing') {
   const outputs = new Map<string, Buffer>();
   const calls: Array<{ cmd: string; args: readonly string[]; opts?: SpawnOptions }> = [];
   const result = (over: Partial<ExecResult>): ExecResult => ({
@@ -87,7 +91,9 @@ function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'mi
       } else if (mode === 'unreadable') {
         done = Promise.resolve(result({ stderr: 'Source file could not be loaded' }));
       } else if (mode === 'fail') {
-        done = Promise.resolve(result({ code: 1, stderr: 'zz-坏了' }));
+        done = Promise.resolve(result({ code: 1, stdout: 'zz-标准输出', stderr: 'zz-坏了' }));
+      } else if (mode === 'quiet') {
+        done = Promise.resolve(result({ code: 1, stdout: 'zz-标准输出里的原因\n' }));
       } else if (mode === 'missing') {
         done = Promise.reject(new Error('spawn soffice ENOENT'));
       } else {
@@ -105,6 +111,7 @@ function register(
   proc?: ProcessService,
   local = localDouble().local,
   sandbox: { present: boolean; use: SandboxService } = NO_SANDBOX,
+  logger = silentLogger(),
 ) {
   let convert: Omit<RegisteredTool, 'pluginName'> | undefined;
   registerPdfTools(
@@ -117,6 +124,7 @@ function register(
     local,
     fixedRef(proc),
     sandbox,
+    logger,
   );
   if (!convert) throw new Error('pdf_convert 没有登记');
   return convert;
@@ -230,13 +238,41 @@ describe('pdf_convert 起转换', () => {
   it('失败以错误报出：非零退出（带上它的错误输出）、起不来、没有进程服务', async () => {
     await expect(
       register(fakeProcess('fail').proc).handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' })),
-    ).rejects.toThrow(/PDF 转换失败.*zz-坏了/);
+    ).rejects.toThrow(/PDF 转换失败.*退出码 1：zz-坏了$/);
     await expect(
       register(fakeProcess('missing').proc).handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' })),
     ).rejects.toThrow(/PDF 转换失败.*ENOENT/);
     await expect(register().handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }))).rejects.toThrow(
       'process 服务',
     );
+  });
+
+  it('非零退出、错误输出为空时报标准输出', async () => {
+    await expect(
+      register(fakeProcess('quiet').proc).handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' })),
+    ).rejects.toThrow(/PDF 转换失败.*退出码 1：zz-标准输出里的原因$/);
+  });
+
+  it('删临时目录失败只告警，不改结果：PDF 已写好的照回成功，转换失败的照回原因', async () => {
+    const logger = silentLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    const ok = fakeProcess('ok');
+    const { local, files } = localDouble(undefined, undefined, ok.outputs);
+    files.delete = async () => {
+      throw new Error('zz-删不掉');
+    };
+    const ctx = toolContext({ sessionId: 's' });
+    expect(
+      parse(await register(ok.proc, local, NO_SANDBOX, logger).handler({ inputPath: 'a.docx' }, ctx)),
+    ).toMatchObject({
+      success: true,
+      path: '/real/w/a.pdf',
+    });
+    await expect(
+      register(fakeProcess('fail').proc, local, NO_SANDBOX, logger).handler({ inputPath: 'a.docx' }, ctx),
+    ).rejects.toThrow(/PDF 转换失败.*zz-坏了/);
+    expect(warn).toHaveBeenCalledTimes(2);
+    for (const [message] of warn.mock.calls) expect(String(message)).toMatch(/\/real\/t\/pdf-[^/]+.*zz-删不掉/);
   });
 
   it('命令、读输入、写目录和文件一起交判定，相对路径接在当前目录后，输出目录缺省与输入同目录', async () => {

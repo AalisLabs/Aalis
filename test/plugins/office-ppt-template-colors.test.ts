@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerPptTools } from '../../packages/plugin-office/src/tools/pptx.js';
 import { recordTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -43,7 +44,7 @@ afterEach(() => {
 async function mastersOf(template: string): Promise<MasterProps[]> {
   const { handlers, service } = recordTools();
   const sessions = new DocSessionManager();
-  registerPptTools(service, sessions, {} as never, {} as never);
+  registerPptTools(service, sessions, localDeps('/w'), {} as never);
   const ctx = toolContext({ sessionId: 's', selection: undefined });
   // 先建一份不带模板的文稿拿到 pptxgenjs 原型，再在原型上记录母版定义
   const probe = JSON.parse(await handlers.get('ppt_create')!({ filename: 'probe.pptx' }, ctx));

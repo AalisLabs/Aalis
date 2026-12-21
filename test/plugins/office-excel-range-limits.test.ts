@@ -3,6 +3,7 @@ import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerExcelTools } from '../../packages/plugin-office/src/tools/xlsx.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { callWithin } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -35,7 +36,7 @@ async function workbook() {
   registerExcelTools(
     stubBoundTools({ onRegister: tool => tools.set(tool.definition.function.name, tool) }),
     sessions,
-    {} as never,
+    localDeps('/w'),
   );
   const tool = (name: string) => {
     const found = tools.get(name);

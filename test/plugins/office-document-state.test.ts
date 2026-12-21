@@ -9,6 +9,7 @@ import { registerExcelTools } from '../../packages/plugin-office/src/tools/xlsx.
 import * as signature from '../../packages/util-file-signature/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { png, sizedPng } from '../fixtures/file-heads.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { callWithin, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { readZipBuffers, readZipEntries } from '../fixtures/zip-entries.js';
@@ -53,7 +54,7 @@ async function start(
   registerDocxTools(reg, sessions, local as never, network, '示例应用');
   registerExcelTools(reg, sessions, local as never);
   registerPptTools(reg, sessions, local as never, network);
-  registerPdfTools(reg, sessions, local as never, {} as never, {} as never);
+  registerPdfTools(reg, sessions, local as never, {} as never, {} as never, silentLogger());
   const controller = new AbortController();
   const call = (name: string, args: Record<string, unknown>) => {
     const spec = tools.get(name);
@@ -161,6 +162,35 @@ it('文档工具声明默认颜色、条件格式比较值的类型和列表、�
       if (key in properties) expect(properties[key]).toMatchObject({ type: 'integer' });
     }
   }
+});
+it('省略 filename 的保存存到建文档那一刻的当前目录下：建好之后换了当前目录也不变', async () => {
+  const writes: string[] = [];
+  const local = localDeps('/w', {
+    writeFile: async (path: string) => {
+      writes.push(path);
+      return path;
+    },
+  });
+  const tools = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
+  const reg = stubBoundTools({ onRegister: t => tools.set(t.definition.function.name, t) });
+  const sessions = new DocSessionManager();
+  registerDocxTools(reg, sessions, local, {} as never, '示例应用');
+  registerExcelTools(reg, sessions, local);
+  registerPptTools(reg, sessions, local, {} as never);
+  registerPdfTools(reg, sessions, local, {} as never, {} as never, silentLogger());
+  const call = (name: string, args: Record<string, unknown>) => callWithin(3000, tools.get(name)!, args);
+  for (const [kind, ext] of [
+    ['doc', 'docx'],
+    ['excel', 'xlsx'],
+    ['ppt', 'pptx'],
+    ['pdf', 'pdf'],
+  ]) {
+    await local.sessions.setCurrentDir('s', '/w/first');
+    const { docId } = await call(`${kind}_create`, { filename: `r.${ext}` });
+    await local.sessions.setCurrentDir('s', '/w/second');
+    expect(await call(`${kind}_save`, { docId }), kind).toMatchObject({ path: `/w/first/r.${ext}` });
+  }
+  expect(writes).toEqual(['/w/first/r.docx', '/w/first/r.xlsx', '/w/first/r.pptx', '/w/first/r.pdf']);
 });
 it('显式另存到空路径不能写原文件', async () => {
   const { run, writes } = await start();

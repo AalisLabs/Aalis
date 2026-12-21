@@ -217,13 +217,18 @@ describe('plugin-user-profile: 提取看这个人上次提取之后的全部发�
       expect(text).not.toContain(dropped);
   });
 
-  it.each([0, -1, 0.5])('extractionContextMessages 为 %s：只给他自己的话', async extractionContextMessages => {
-    const run = await setup({ extractEveryNMessages: 1, extractionContextMessages });
+  it('extractionContextMessages 为 0：只给他自己的话', async () => {
+    const run = await setup({ extractEveryNMessages: 1, extractionContextMessages: 0 });
     const lines = chat(3, [1]);
     await run.save(lines);
     await run.announce(lines[1]);
     await run.calledTimes(1);
     expectExactly(run.prompt(0), 3, [1]);
+  });
+
+  it.each([-3, 2.7])('extractionContextMessages 为 %s：不是非负整数，拒绝启用插件', async extractionContextMessages => {
+    const { app } = await setup({ extractionContextMessages });
+    expect(app.plugins.getPlugin(userProfile.name)?.state).toBe('error');
   });
 
   it('同一毫秒别人也说了一句：只认他说的那句', async () => {

@@ -65,6 +65,7 @@ import {
   computePageRank,
   computeSlpa,
   cosineSimilarity,
+  type EvictionConfig,
   edgeDedupKey,
   edgeEndpoints,
   edgeReferences,
@@ -335,6 +336,34 @@ function discoverCommunities(
   const primary = new Map<string, string>();
   for (const [id, list] of memberships) primary.set(id, list[0].id);
   return { memberships, primary, effectiveResolution };
+}
+
+/** 节点上记的 PageRank 与主社群：取算出时的值，记下算出的时刻 */
+function rankFields(pr: Map<string, number>, primary: Map<string, string>, at: number) {
+  return (id: string) => ({ lastPageRank: pr.get(id)!, lastPageRankAt: at, communityId: primary.get(id) });
+}
+
+/**
+ * 在 snap 上现算 PageRank 与主社群（算法与参数同按配额清理写回节点的那一次），换进三类节点的副本，边与原图不动。只取到图的一部分时
+ * 用：社群与分数只由这一部分定，取不到的部分里的往来不从节点上记的值漏出来
+ */
+export function withRanks(
+  snap: RelationGraphSnapshot,
+  cfg: Pick<EvictionConfig, 'pagerankDamping' | 'pagerankIterations' | 'pagerankEpsilon' | 'communityAlgorithm'>,
+): RelationGraphSnapshot {
+  const pr = computePageRank(snap, {
+    damping: cfg.pagerankDamping,
+    maxIter: cfg.pagerankIterations,
+    epsilon: cfg.pagerankEpsilon,
+  });
+  const fields = rankFields(pr, discoverCommunities(snap, cfg.communityAlgorithm).primary, Date.now());
+  const ranked = <T extends { id: string }>(node: T): T => ({ ...node, ...fields(node.id) });
+  return {
+    persons: snap.persons.map(ranked),
+    events: snap.events.map(ranked),
+    entities: snap.entities.map(ranked),
+    edges: snap.edges,
+  };
 }
 
 function quotaTrigger(hysteresisPct = 0.2) {
@@ -1513,11 +1542,7 @@ export class RelationService {
       this.logger.info(
         `[user-relation] community algorithm=${alg} Q=${q.toFixed(4)} communities=${allCommIds.size} (nodes=${snap.persons.length + snap.events.length + snap.entities.length})`,
       );
-      const fields = (id: string) => ({
-        lastPageRank: pr.get(id)!,
-        lastPageRankAt: now,
-        communityId: primary.get(id),
-      });
+      const fields = rankFields(pr, primary, now);
       for (const p of snap.persons) await this.writeBackPersonIfLive(p, fields(p.id));
       for (const ev of snap.events) await this.writeBackEventIfLive(ev, fields(ev.id));
       for (const en of snap.entities) await this.writeBackEntityIfLive(en, fields(en.id));
@@ -4019,7 +4044,8 @@ export class RelationService {
   }
 
   /**
-   * 同社群活跃成员（Louvain 社群标签由 evictByQuota 写入；未跑过则返回空）。
+   * 同社群活跃成员：读 snap 里节点上的社群标签与 PageRank（全图上的由 evictByQuota 写入，未跑过则返回空；取一部分图时由
+   * withRanks 在这部分上现算）。
    *
    * 用途：关系图注入 / agent 工具——「跟 X 同一个圈子的高活跃成员是谁」。
    *

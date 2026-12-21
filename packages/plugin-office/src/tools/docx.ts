@@ -202,10 +202,10 @@ export function registerDocxTools(
       },
     },
     policy: { level: 0, confirm: false },
-    async handler(args) {
+    async handler(args, callCtx) {
       type Create = FontDefaults & { filename: string; preset?: DocPresetName; title?: string; author?: string };
       const { filename, preset: presetName, title, author, ...defaults } = args as Create;
-      documentPath(filename);
+      const path = documentPath(await local.reach.forCall(callCtx), filename);
       const preset = presetName && DOC_PRESETS[presetName];
       const state: DocState = {
         sections: [],
@@ -216,7 +216,7 @@ export function registerDocxTools(
           paragraphDefaults: { ...preset?.paragraphDefaults },
         },
       };
-      const docId = sessions.create('docx', filename, { state, title, author } satisfies WordDocument);
+      const docId = sessions.create('docx', path, { state, title, author } satisfies WordDocument);
       return JSON.stringify({
         docId,
         filename,

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import type { ProcessService } from '@aalis/api-process';
 import { prepareCommand, type SandboxService } from '@aalis/api-sandbox';
 import type { BoundTools } from '@aalis/api-tools';
-import type { ServiceSelection } from '@aalis/core';
+import type { Logger, ServiceSelection } from '@aalis/core';
 import { detectDocumentFormat } from '@aalis/util-file-signature';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
@@ -56,6 +56,7 @@ export function registerPdfTools(
   proc: Pick<ServiceSelection<ProcessService>, 'present' | 'use'>,
   /** 沙箱；不在时转换要在沙箱外执行，按档位要问 */
   sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>,
+  logger: Logger,
 ) {
   function addPage(state: PdfState) {
     const page = state.pdfDoc.addPage([state.pageWidth, state.pageHeight]);
@@ -87,7 +88,7 @@ export function registerPdfTools(
       },
     },
     policy: { level: 0, confirm: false },
-    async handler(args) {
+    async handler(args, callCtx) {
       type Create = {
         filename: string;
         title?: string;
@@ -96,7 +97,7 @@ export function registerPdfTools(
         margin?: number;
       };
       const { filename, title, author, pageSize = 'A4', margin = 50 } = args as Create;
-      documentPath(filename);
+      const path = documentPath(await local.reach.forCall(callCtx), filename);
       const [w, h] = PageSizes[pageSize];
       if (margin < 0 || margin * 2 >= Math.min(w, h))
         throw new Error('页边距不能为负，两侧之和必须小于页面的宽度和高度');
@@ -116,7 +117,7 @@ export function registerPdfTools(
       // 添加第一页
       pdfDoc.addPage([w, h]);
 
-      const docId = sessions.create('pdf', filename, state);
+      const docId = sessions.create('pdf', path, state);
       return JSON.stringify({ docId, filename, message: 'PDF 文档已创建' });
     },
   });
@@ -310,7 +311,9 @@ export function registerPdfTools(
           signal: ctx.signal,
         });
         const result = await child.wait();
-        if (result.code !== 0) throw new Error(`退出码 ${result.code ?? result.signal}：${result.stderr.trim()}`);
+        if (result.code !== 0) {
+          throw new Error(`退出码 ${result.code ?? result.signal}：${result.stderr.trim() || result.stdout.trim()}`);
+        }
         const bytes = await files.readFile(join(staging, pdfName(inputLocal)));
         if (!Buffer.isBuffer(bytes) || detectDocumentFormat(bytes.subarray(0, 5)) !== 'PDF')
           throw new Error('未生成 PDF');
@@ -322,7 +325,10 @@ export function registerPdfTools(
         const detail = e instanceof Error ? e.message : String(e);
         throw new Error(`PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误: ${detail}`);
       } finally {
-        await files.delete(staging);
+        // 删不掉临时目录不改这次的结果：PDF 已写好的照回成功，转换失败的照回原因
+        await files.delete(staging).catch((e: unknown) => {
+          logger.warn(`PDF 转换的临时目录 ${staging} 没删掉：${e instanceof Error ? e.message : String(e)}`);
+        });
       }
     },
   });

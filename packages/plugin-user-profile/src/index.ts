@@ -67,6 +67,9 @@ const configSchema = defineConfig({
   },
   extractionContextMessages: {
     type: 'number',
+    integer: true,
+    min: 0,
+    onInvalid: 'error',
     label: t('contextLabel'),
     description: t('contextDescription'),
     default: 2,
@@ -377,7 +380,6 @@ function registerUserProfile({
   const parsed = parseConfig(configSchema, config.use, logger.use);
   const cfg: UserProfileConfig = {
     ...parsed,
-    extractionContextMessages: Math.max(0, Math.floor(parsed.extractionContextMessages)),
     maxFactsPerUser: Math.max(5, parsed.maxFactsPerUser),
     maxFactCharsPerItem: Math.max(1, Math.floor(parsed.maxFactCharsPerItem)),
     maxOtherParticipants: Math.max(0, parsed.maxOtherParticipants),

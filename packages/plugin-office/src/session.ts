@@ -4,7 +4,8 @@ type DocType = 'docx' | 'xlsx' | 'pptx' | 'pdf';
 
 interface DocSession {
   type: DocType;
-  filename: string;
+  /** 省略 filename 时存到哪：建文档时解析出的绝对路径 */
+  path: string;
   saving?: boolean;
   /** 编辑状态，Word 的正文与元数据在保存时组装成文档 */
   doc: unknown;
@@ -28,9 +29,9 @@ export class DocSessionManager {
   // 超过容量时，逐出最久未访问的文档。
   private sessions = createBoundedMap<string, DocSession>({ max: 50, ttlMs: 30 * 60 * 1000 });
 
-  create(type: DocType, filename: string, doc: unknown): string {
+  create(type: DocType, path: string, doc: unknown): string {
     const id = `doc-${crypto.randomUUID().slice(0, 8)}`;
-    this.sessions.set(id, { type, filename, doc, imageBytes: 0 });
+    this.sessions.set(id, { type, path, doc, imageBytes: 0 });
     return id;
   }
 
@@ -63,7 +64,7 @@ export class DocSessionManager {
     session.saving = true;
     return {
       doc: session.doc,
-      filename: session.filename,
+      path: session.path,
       assertCurrent: () => {
         if (this.sessions.get(id) !== session) throw new Error('文档不存在或已过期');
       },

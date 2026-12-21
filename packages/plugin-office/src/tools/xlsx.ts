@@ -187,14 +187,14 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       },
     },
     policy: { level: 0, confirm: false },
-    async handler(args) {
+    async handler(args, callCtx) {
       const { filename, author, sheetName } = args as { filename: string; author?: string; sheetName?: string };
-      documentPath(filename);
+      const path = documentPath(await local.reach.forCall(callCtx), filename);
       const wb = new ExcelJS.Workbook();
       if (author) wb.creator = xmlText(author);
       wb.created = new Date();
       wb.addWorksheet(worksheetName(sheetName || 'Sheet1'));
-      const docId = sessions.create('xlsx', filename, wb);
+      const docId = sessions.create('xlsx', path, wb);
       return JSON.stringify({ docId, filename, message: `Excel 工作簿已创建` });
     },
   });

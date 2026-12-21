@@ -42,7 +42,7 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `extractEveryNMessages` | number | `5` | 每 N 条消息提取一次：同一用户每发 N 条消息提取一次事实，看他在这个会话里上次提取之后说的全部话；不论是否回复都计数，群里每人分开计。0 或负数表示不提取，已有档案照常注入 |
-| `extractionContextMessages` | number | `2` | 提取时每句带的前后条数：提取时他的每句话前后各带几条对话给模型参考；0 表示只给他自己的话。取非负整数 |
+| `extractionContextMessages` | integer | `2` | 提取时每句带的前后条数：提取时他的每句话前后各带几条对话给模型参考；0 表示只给他自己的话。取非负整数，写成负数或小数时报错、插件不启用 |
 | `maxFactsPerUser` | integer | `30` | 单用户事实上限：每人最多记多少条事实，超出时先淘汰已过期、不再注入的临时事实，再淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0 |
 | `maxFactCharsPerItem` | number | `80` | 单条事实按 Unicode 码点计数，截断时省略号占一个码点 |
 | `maxOtherParticipants` | number | `3` | 群聊其他参与者档案上限：群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示禁用群聊多用户注入 |

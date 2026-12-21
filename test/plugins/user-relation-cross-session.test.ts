@@ -398,6 +398,26 @@ describe('plugin-user-relation：takenGraph', () => {
     ]);
   });
 
+  it('留下的事件、实体与边只带过得了的证据，全都过得了的原样留下', () => {
+    const node = (id: string, evidence: EvidenceRef[]) => ({ id, evidence }) as unknown as EventNode & EntityNode;
+    const edge = { kind: 'person-event', fromPersonId: 'p1', toEventId: 'e1', evidence: [ev(X1), ev(G1, 5)] };
+    const whole = node('e2', [ev(G1)]);
+    const graph = takenGraph(
+      {
+        persons: [{ id: 'p1' } as unknown as RelationGraphSnapshot['persons'][number]],
+        events: [node('e1', [ev(G1, 1), ev(X1, 2), ev(G2, 3)]), whole],
+        entities: [node('n1', [ev(X1), ev(G2, 4)])],
+        edges: [edge as unknown as RelationGraphSnapshot['edges'][number]],
+      },
+      sessionId => sessionId !== X1,
+    );
+    expect(graph.events.map(e => e.evidence)).toEqual([[ev(G1, 1), ev(G2, 3)], [ev(G1)]]);
+    expect(graph.events[1]).toBe(whole);
+    expect(graph.entities[0].evidence).toEqual([ev(G2, 4)]);
+    expect(graph.edges[0].evidence).toEqual([ev(G1, 5)]);
+    expect(edge.evidence, '原图不动').toHaveLength(2);
+  });
+
   it('人物只留有留下的边连着的：边过不了、连着去掉的事件，或根本不挂边的人都不留', () => {
     const node = (id: string, evidence: EvidenceRef[]) => ({ id, evidence }) as unknown as EventNode & EntityNode;
     const person = (id: string) => ({ id }) as unknown as RelationGraphSnapshot['persons'][number];
@@ -456,14 +476,19 @@ const OWNER = '20003';
 
 /**
  * 装上关系图插件（只开工具与指令），工具经真的工具表执行、指令登记在真的指令表上，两者都经真的权限插件裁决（这一轮的人的等级与
- * 权限组现查）；会话管理是真的，会话表同上。hostConfig 是宿主配置里权限的几项（覆盖、权限组），users 是预置的 users.json。图里：
+ * 权限组现查）；会话管理是真的，会话表同上。hostConfig 是宿主配置里权限的几项（覆盖、权限组），users 是预置的 users.json，
+ * relationConfig 是关系图插件另加的配置。图里：
  * - 本群开黑（G1）u1、u2 参与；群二聚会（G2）u1、u3 参与；私聊约饭（PB，对端 30002）u1 参与；
  * - 别的平台团建（X1）u1、u4 参与，u4 喜欢别的平台的游戏（X1），u3 → u5、u1 → u3 是朋友也只记在 X1；
  * - 没记会话的事（P9）u1 参与，没有证据的事 u1 参与（参与也没有证据）；本群聚餐（G1）只有 u4 参与，参与只记在 X1；
  * - 本群孤立（G1）、别的平台孤立（X1）两件事与 u6 不挂边；u1、u2、u4 同在社群 c0。
  * 返回在本群以某人的身份调工具、执行 /relation 的函数，节点 id，与权限服务
  */
-async function relationHost(hostConfig: Record<string, unknown> = {}, users: Record<string, unknown> = {}) {
+async function relationHost(
+  hostConfig: Record<string, unknown> = {},
+  users: Record<string, unknown> = {},
+  relationConfig: Record<string, unknown> = {},
+) {
   const { app, store } = hostedApp({
     owners: [{ platform: 'onebot', userId: OWNER }],
     plugins: {
@@ -472,6 +497,7 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
         toolsEnabled: true,
         commandsEnabled: true,
         agentInjection: false,
+        ...relationConfig,
       },
     },
     sessionConfig: SAME_PLATFORM_CONFIG,
@@ -596,12 +622,12 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
         }),
       ),
     );
-  return { call, run, ids, authority: host.authority.use as AuthorityManager };
+  return { call, run, ids, service, relationStore, authority: host.authority.use as AuthorityManager };
 }
 
 /**
  * 读图的各个工具与参数，和 owner 取得到、0 级的群成员取不到的一样东西：只从范围外的会话（别的平台的群 X1）来的事件、实体、边或人，
- * 或要算上它们才有的结果（u1 与 u3 直连、社群 c0 有 3 人、u1 参与 6 件事）
+ * 或要算上它们才有的结果（u1 与 u3 直连、u1 与 u4 同社群、u1 参与 6 件事）
  */
 const readCalls: Array<[string, Record<string, unknown>, string]> = [
   ['user_relation_resolve_node', { keyword: '别的平台' }, '别的平台团建'],
@@ -620,7 +646,7 @@ const readCalls: Array<[string, Record<string, unknown>, string]> = [
   ['user_relation_gossip', { limit: 30 }, '别的平台团建'],
   ['user_relation_shared', { a_id: 'onebot:u1', b_id: 'onebot:u4', kind: 'event' }, '别的平台团建'],
   ['user_relation_community_peers', { person_id: 'onebot:u1' }, 'Dave'],
-  ['user_relation_community_bridge', { person_a_id: 'onebot:u1', person_b_id: 'onebot:u2' }, '"communitySize": 3'],
+  ['user_relation_community_bridge', { person_a_id: 'onebot:u1', person_b_id: 'onebot:u4' }, '"sameCommunity": true'],
   ['user_relation_community_overview', {}, 'Dave'],
   ['user_relation_node_score', { node_id: 'onebot:u1' }, '"relatedEvents": 6'],
   ['user_relation_directional_degree', { node_id: 'onebot:u3' }, 'Eve'],
@@ -716,6 +742,104 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     authorityService.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
     expect(await call('20002', 'user_relation_search_events')).toContain('别的平台团建');
     expect(await call('20002', 'user_relation_search_persons')).not.toContain('Dave');
+  });
+
+  it('0 级的群成员：社群与分数在取得到的那部分图上现算，在这部分里相连的同社群，只在范围外的会话里相连的两人不同社群、结构对称时分数相同；owner 读整理时写进节点的', async () => {
+    const { call, service, relationStore } = await relationHost();
+    // 甲乙、丙丁只在别的平台的群（X1）里相连，本群（G1）里甲只连丙、乙只连丁；整理时按全图把甲乙分进 c9、丙丁分进 c8，甲的
+    // PageRank 远高于乙
+    const cached: Array<[string, string, number]> = [
+      ['pa', 'c9', 0.9],
+      ['pb', 'c9', 0.01],
+      ['pc', 'c8', 0.05],
+      ['pd', 'c8', 0.05],
+    ];
+    for (const [userId, communityId, lastPageRank] of cached) {
+      await service.observePerson('onebot', userId, `<${userId}>`);
+      const person = await relationStore.getPerson('onebot', userId);
+      await relationStore.upsertPerson({ ...person!, communityId, lastPageRank, lastPageRankAt: 1, lastSeenAt: 1 });
+    }
+    for (const [from, to, at] of [
+      ['pa', 'pb', X1],
+      ['pa', 'pc', G1],
+      ['pb', 'pd', G1],
+      ['pc', 'pd', X1],
+    ]) {
+      await service.addPersonPersonEdge({
+        fromPersonId: `onebot:${from}`,
+        toPersonId: `onebot:${to}`,
+        relationType: 'friend',
+        evidence: [ev(at)],
+      });
+    }
+    const read = async (userId: string) => {
+      const bridge = async (other: string) =>
+        JSON.parse(
+          await call(userId, 'user_relation_community_bridge', { person_a_id: 'onebot:pa', person_b_id: other }),
+        ).sameCommunity;
+      const peers = JSON.parse(await call(userId, 'user_relation_community_peers', { person_id: 'onebot:pa' }));
+      const score = async (id: string) => JSON.parse(await call(userId, 'user_relation_node_score', { node_id: id }));
+      const overview = JSON.parse(await call(userId, 'user_relation_community_overview', { top_n: 0 }));
+      const listed = new Map<string, number>(
+        overview.communities.flatMap((c: { topMembers: Array<{ id: string; pagerank: number }> }) =>
+          c.topMembers.map(m => [m.id, m.pagerank]),
+        ),
+      );
+      return {
+        same: [await bridge('onebot:pb'), await bridge('onebot:pc')],
+        peers: peers.peers.map((p: { id: string }) => p.id),
+        a: await score('onebot:pa'),
+        b: await score('onebot:pb'),
+        listed: [listed.get('onebot:pa'), listed.get('onebot:pb')],
+      };
+    };
+
+    const member = await read('20001');
+    expect(member.same).toEqual([false, true]);
+    expect(member.peers).not.toContain('onebot:pb');
+    expect(member.peers).toContain('onebot:pc');
+    expect(member.a.compositeScore).toBe(member.b.compositeScore);
+    expect(member.a.pagerank).toBe(member.b.pagerank);
+    expect(member.listed[0]).toBe(member.listed[1]);
+
+    const owner = await read(OWNER);
+    expect(owner.same).toEqual([true, false]);
+    expect(owner.peers).toContain('onebot:pb');
+    expect(owner.peers).not.toContain('onebot:pc');
+    expect(owner.a.pagerank).toBe(0.9);
+    expect(owner.a.compositeScore).toBeGreaterThan(owner.b.compositeScore);
+    expect(owner.listed).toEqual([0.9, 0.01]);
+  });
+
+  it('0 级的群成员：现算的 PageRank 用配置的阻尼、迭代次数与收敛阈值', async () => {
+    const pagerankOf = async (relationConfig: Record<string, unknown>) => {
+      const { call } = await relationHost({}, {}, relationConfig);
+      return JSON.parse(await call('20001', 'user_relation_node_score', { node_id: 'onebot:u1' })).pagerank;
+    };
+    const base = await pagerankOf({});
+    for (const config of [{ pagerankDamping: 0.3 }, { pagerankIterations: 1 }, { pagerankEpsilon: 1 }]) {
+      expect(await pagerankOf(config), JSON.stringify(config)).not.toBe(base);
+    }
+  });
+
+  it('0 级的群成员：证据只留取得到的，证据条数只数取得到的，事件与实体的 PageRank 在这部分图上现算；owner 数全部、读节点上记的', async () => {
+    const { call, service } = await relationHost();
+    const evidence = [ev(G1), { ...ev(X1), messageIds: ['<另一条>'] }];
+    const event = await service.createEvent({ title: '<两边都记了的事>', sessionScope: G1, evidence });
+    const entity = await service.createEntity({ entityKind: 'work', name: '<两边都记了的东西>', evidence });
+    const counted = async (userId: string) => {
+      const { events: found } = JSON.parse(
+        await call(userId, 'user_relation_search_events', { keyword: '两边都记了' }),
+      );
+      const score = async (id: string) => JSON.parse(await call(userId, 'user_relation_node_score', { node_id: id }));
+      const [ofEvent, ofEntity] = [await score(event.id), await score(entity.id)];
+      return {
+        counts: [found[0].evidenceCount, ofEvent.evidenceCount, ofEntity.evidenceCount],
+        fresh: [ofEvent.pagerankFresh, ofEntity.pagerankFresh],
+      };
+    };
+    expect(await counted('20001')).toEqual({ counts: [1, 1, 1], fresh: [true, true] });
+    expect(await counted(OWNER)).toEqual({ counts: [2, 2, 2], fresh: [false, false] });
   });
 
   it('owner 把一个工具的范围内门槛调到 1 级：0 级的群成员调它被拒，范围内的也取不到', async () => {

@@ -2520,7 +2520,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`ReachCredential` 加 `cwd`（当前目录：会话的 `currentDir`，没有时是 `home`；没有本地效果的不带）与 `at`（模型给的路径取规整后的绝对路径，相对的接在 `cwd` 后）；`forCall` 收的入口平台可以缺省，按 `'unknown'` 读，与执行器交给守卫的写法相同。自己实现触及服务的照此实现。@aalis/plugin-reach 照实现。
 - @aalis/api-storage：业务层上的 `local` 恒定义，选中的那一家不支持时调用本身抛错；加 `localCall`：碰本机的工具按一次调用签发凭据，要碰的全部目标一起交判定，过了开本机文件视图。
 - @aalis/plugin-tool-system（破坏性）：`http_download` 的 `savePath` 收绝对路径或相对当前目录的路径，不再收存储地址；下载之前按写交判定（声明 `touches: ['local:write', 'local:network']`），经本机文件视图写（进检查点），回写入的真实路径；去掉「只许写 workspace、tmp」。存储不在时报服务不可用。
-- @aalis/plugin-office（破坏性）：必需触及服务；删配置项 `outputDir`。保存时文件名接在当前目录后（也可以是绝对路径），按写交判定、经本机文件视图写，结果里的 `path` 是真实路径；`doc_add_image`、`ppt_add_image` 的本机来源按读交判定，不再收存储地址；`pdf_convert` 的 `inputPath`、`outputDir` 收本机路径，读输入与写输出目录一起交判定。这几个工具声明 `touches`（保存 `local:write`；插图 `local:read` 与 `local:network`；`pdf_convert` 是命令、读写与联网），原有的在围栏内 0 级门槛随之生效。
+- @aalis/plugin-office（破坏性）：必需触及服务；删配置项 `outputDir`。新建文档时给的文件名在新建那一刻接在当前目录后（也可以是绝对路径），之后换了当前目录也存到那里；保存时按写交判定、经本机文件视图写，结果里的 `path` 是真实路径；`doc_add_image`、`ppt_add_image` 的本机来源按读交判定，不再收存储地址；`pdf_convert` 的 `inputPath`、`outputDir` 收本机路径，读输入与写输出目录一起交判定。这几个工具声明 `touches`（保存 `local:write`；插图 `local:read` 与 `local:network`；`pdf_convert` 是命令、读写与联网），原有的在围栏内 0 级门槛随之生效。
 
 ### 发文件、看图与回复里的媒体标记改用真实路径
 
@@ -2529,7 +2529,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-media（破坏性）：媒体判据只认会话媒体目录里的，不在任何会话媒体目录下的存储地址一律不能取。删 `localFileInScope`、`LocalFileDeps` 与 `MediaScopeDeps.local`；`MediaScopeCall` 只剩 `sessionId`；`mediaScopeOf` 的服务不再收 `authority`。不再依赖 @aalis/api-authority。
 - @aalis/api-authority（破坏性）：`AuthorityService` 删 `principalOf`。@aalis/plugin-authority 照删。
 - @aalis/api-storage（破坏性）：`localCall` 的 `approveFor` 改为必填。
-- @aalis/plugin-image-sender（破坏性）：`send_attachment` 的来源改成 `url`、`ref`、`path` 三选一。`ref` 收会话里的媒体引用，原 `storage_uri` 与 `history_ref` 合并到它。`path` 收本机文件的绝对路径或相对当前目录的路径，按读交判定，过了读出（最多 100 MiB）、核文件头，拷进调用所在会话的会话媒体（写入方 `send`）再发；发出的附件、记进历史的与结果里的 `sent.ref` 都是拷贝的存储地址，`sent.via` 取 `url`、`ref`、`path`。回复里本机路径的媒体标记（不是网址、存储地址，也不带别的协议名；盘符路径算）按回复所在那一轮签发凭据、按读判，出不了卡：判定没有要问的、且这一轮的授权身份够门槛（都在围栏内 0 级，否则只有 owner）才拷进目标会话的会话媒体、转成附件。`memory:clear` 清这些拷贝，登记清理类型 `image`、`audio`、`video`。可选依赖加触及服务与贡献点。
+- @aalis/plugin-image-sender（破坏性）：`send_attachment` 的来源改成 `url`、`ref`、`path` 三选一。`ref` 收会话附件或网址，原 `storage_uri` 与 `history_ref` 合并到它。`path` 收本机文件的绝对路径或相对当前目录的路径，按读交判定，过了读出（最多 100 MiB）、核文件头，拷进调用所在会话的会话媒体（写入方 `send`）再发；发出的附件、记进历史的与结果里的 `sent.ref` 都是拷贝的存储地址，`sent.via` 取 `url`、`ref`、`path`。回复里本机路径的媒体标记（不是网址、存储地址，也不带别的协议名；盘符路径算）按回复所在那一轮签发凭据、按读判，出不了卡：判定没有要问的、且这一轮的授权身份够门槛（都在围栏内 0 级，否则只有 owner）才拷进目标会话的会话媒体、转成附件。`memory:clear` 清这些拷贝，登记清理类型 `image`、`audio`、`video`。可选依赖加触及服务与贡献点。
 - @aalis/plugin-media（破坏性）：`analyze_image` 的 `image` 只收会话里的媒体引用、网址与 data URI，不再把相对路径当工作区里的路径；本机文件用新参数 `path`（绝对，或相对当前目录），按读交判定。可选依赖加触及服务，不再用权限服务。
 - @aalis/plugin-draw、@aalis/plugin-tool-browser（破坏性）：`draw_image`、`draw_animation` 结果里的 `uri` 与 `browser_screenshot` 结果里的 `storage_uri` 改名 `ref`。
 
@@ -2600,7 +2600,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`SandboxPolicy` 去掉 `readAllowWithin`，`writeExceptions` 只剩 node_modules；`sandboxPolicyOf` 的第二个参数由 `SandboxGrants` 换成这条命令批过的目标（`ReachRequest` 列表），去掉 `SandboxGrants`。批过的目标按此刻的触及再判，仍要问的才放。原先写宿主控制面与读拒读清单批了也做不到。凭据新增 `sessionTmp`（本会话临时区）。自己写沙箱后端的照新的各段翻。
 - @aalis/plugin-reach：凭据记下这次调用批过的全部目标（含联网），`sandboxPolicy()` 带上它们。
 - @aalis/plugin-tool-system：`exec` 声明 `sandboxed`，把调用的出沙箱申请交给 `prepareCommand`。
-- @aalis/plugin-office（破坏性）：`pdf_convert` 与 `exec` 同一类，经 `prepareCommand` 按档位在沙箱里或本机起 LibreOffice（原先一律在本机、继承守护进程的环境），声明 `sandboxed`；命令本身、出沙箱的申请、读输入与写输出目录一起交判定；LibreOffice 的配置目录放在本会话临时区，工作目录是输出目录；非零退出的报错带上它的错误输出。可选依赖加 `sandbox`。
+- @aalis/plugin-office（破坏性）：`pdf_convert` 与 `exec` 同一类，经 `prepareCommand` 按档位在沙箱里或本机起 LibreOffice（原先一律在本机、继承守护进程的环境），声明 `sandboxed`；命令本身、出沙箱的申请、读输入与写输出目录一起交判定；LibreOffice 的配置目录放在本会话临时区，工作目录是输出目录；非零退出的报错带上它的错误输出，错误输出为空时带标准输出；这次用的临时目录删不掉时记一条 warn，不改转换的结果。可选依赖加 `sandbox`。
 
 ### 本机端口与给命令只读的根由插件登记
 
@@ -2739,7 +2739,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 画像与关系图
 
 - @aalis/plugin-user-profile：事实超过 `maxFactsPerUser` 时先淘汰已过期、不再注入的临时事实，其余照旧按最久没改写的淘汰，淘汰时记一条 info，只写条数；原先只按最后改写的时间淘汰，淘汰不记日志。模型改写一条事实时没写时效的，时效照旧；原先按分类补成长期（「近期处境」类补成临时）。
-- @aalis/plugin-user-profile（破坏性）：删配置项 `historyForExtraction`（提取参考历史条数，默认 8），配置文件里留着的由 runtime 按 schema 裁掉并写回，记一条 warn；新增 `extractionContextMessages`（提取时每句带的前后条数，默认 2，取非负整数）。一次提取改看这个人在这个会话里上次提取之后说的全部话（压缩归档过的也读），每句带前后各 `extractionContextMessages` 条对话，重叠的并成一段，段与段之间一行写明中间隔了几条，核对原话认这些段里他自己的话；原先只看触发那一刻会话里最近的 `historyForExtraction` 条，热闹的群里他前几句常常不在里面。只读对话：工具记录、事件标记与带来源的消息不算，也不占前后文的条数；原先只滤掉指令类消息。启动日志里的 `history=` 改为 `context=`。
+- @aalis/plugin-user-profile（破坏性）：删配置项 `historyForExtraction`（提取参考历史条数，默认 8），配置文件里留着的由 runtime 按 schema 裁掉并写回，记一条 warn；新增 `extractionContextMessages`（提取时每句带的前后条数，默认 2，取非负整数，写成负数或小数时报错、插件不启用）。一次提取改看这个人在这个会话里上次提取之后说的全部话（压缩归档过的也读），每句带前后各 `extractionContextMessages` 条对话，重叠的并成一段，段与段之间一行写明中间隔了几条，核对原话认这些段里他自己的话；原先只看触发那一刻会话里最近的 `historyForExtraction` 条，热闹的群里他前几句常常不在里面。只读对话：工具记录、事件标记与带来源的消息不算，也不占前后文的条数；原先只滤掉指令类消息。启动日志里的 `history=` 改为 `context=`。
 - @aalis/plugin-user-profile：提取在跑时他又说满 N 条的，跑完立刻再跑一次；原先这一次跳过，要等他再说满 N 条。同一个人在几个会话里的提取一前一后跑；原先后到的那次跳过。模型调用失败、重试后仍不是合法 JSON、读写档案出错时，这一批留到下一次一起提取，最多留两批（2N 条），再多丢掉最早的并记一条 warn「事实提取攒下的发言超过 2 批，丢掉最早的 K 条 (…)」；原先这一批就此丢掉。重试后仍不合格时的那条 warn 由「放弃本批次」改为「这一批留到下一次」。
 - @aalis/plugin-media（破坏性）：删配置组 `senderContext`（`enabled`、`profileMaxChars`），配置文件里留着的由 runtime 按 schema 裁掉并写回，记一条 warn。识图的上下文只有这条消息、引用的消息与最近前文，不再带发送者的用户画像；原先默认开着，直接从画像插件的存储读这个人的事实（已过期、不再注入的近况也在内），截到 200 字，作为识别上下文的最后一行。
 - @aalis/plugin-user-relation（破坏性）：人物之间不再有别名、小号关系。提取提示不再让模型对人物输出 `is-alias-of`、`alt-account-of`；模型给了的，规整后是这两个词的人际关系不落库，人物不再因此合并；推荐词表 `RecommendedPersonRelationTypes` 去掉这两个词，`RelationService.mergeAlias` 的 `kind` 不再收 `person`。实体与事件的别名合并照旧。原先这两种边一落库，就把前者并进后者，并删掉前者的人物节点。
@@ -3280,7 +3280,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 关系图的工具与查看指令也走取别的会话的规则
 
-- @aalis/plugin-user-relation（破坏性）：读图的 17 个工具（检索、分析与社群，改图的 7 个除外）与 `/relation show`、`/relation orphans` 按这一轮的人过会话管理的取用判定，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话在取用范围内才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分与分社群都在这部分图上做，节点 id 不在其中的回「节点不存在」。这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）时取全图，指令只给 owner；权限服务不在时只取范围内的，会话管理不在时只取本会话的。带 `session_scope` 的工具在取得到的部分上再按它收窄。`/relation orphans` 在这部分图上判孤立，只有取不到的边连着的事件、实体也算孤立，孤立的人只有 owner 看得到。原先工具与这两条指令取全图。
+- @aalis/plugin-user-relation（破坏性）：读图的 17 个工具（检索、分析与社群，改图的 7 个除外）与 `/relation show`、`/relation orphans` 按这一轮的人过会话管理的取用判定，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话在取用范围内才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分与分社群都在这部分图上做：证据只留在范围内的，证据条数也只数这些；社群与 PageRank 在这部分图上现算，不读整理时按全图写进节点的；节点 id 不在其中的回「节点不存在」。这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）时取全图，社群与 PageRank 读整理时写进节点的，指令只给 owner；权限服务不在时只取范围内的，会话管理不在时只取本会话的。带 `session_scope` 的工具在取得到的部分上再按它收窄。`/relation orphans` 在这部分图上判孤立，只有取不到的边连着的事件、实体也算孤立，孤立的人只有 owner 看得到。原先工具与这两条指令取全图。
 - @aalis/plugin-user-relation（破坏性）：读图的工具的权限声明由 0 级、不确认改为普通门槛只有 owner、范围内门槛 0、不确认，并声明 `touches: ['session:read']`（取之前交空列表过守卫）：0 级起照常调得了，拿到范围内的；`authorityOverrides` 里对这些工具写的 `level` 改管范围外的门槛，要改谁调得了写 `inScope`。改图的工具与指令的声明不变。
 - @aalis/plugin-user-relation（破坏性）：`RelationService` 读图的方法改为在调用方给的图上算（全图，或这一轮取得到的那部分），不再自己读全图：`searchPersons`、`searchEntities`、`searchEvents`、`listEdges`、`getTimeline`、`getCommunityOverview`、`computeDirectionalDegree`、`traverseSubgraph` 与 `scoreBetween` 的选项多一项必填的 `graph`，`findPath`、`computeNodeScore`、`getCommunityBridge` 与 `getNeighborhood` 的末一个参数、`getCommunityPeers` 的第二个参数是必填的图。原先 `traverseSubgraph`、`scoreBetween`、`getCommunityPeers` 收可选的 `_snapshot`，不给时读全图，其余的不收。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明里，取东西的几种由「关系图注入」改为「关系图」。
