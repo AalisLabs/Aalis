@@ -35,7 +35,7 @@ function definePlugin<U extends object = {}>(
 内核对 `PluginMeta` 的字段零感知，只原样带在定义上：
 
 ```typescript
-// @aalis/schema-config：配置表单是插件配置的唯一声明来源
+// @aalis/core：配置表单是插件配置的唯一声明来源
 declare module '@aalis/kernel' {
   interface PluginMeta {
     configSchema?: ConfigSchema;

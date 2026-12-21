@@ -6,7 +6,7 @@
 
 ## 概述
 
-写日志是本包发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务。core 只把日志写给宿主注入的 logger，日志的去处与历史都在宿主那里，所以读日志的服务由宿主提供。
+写日志经本包的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，是另一项服务，要读的插件在 `uses` 里另外声明它。core 只把日志写给宿主注入的 logger，日志的去处与历史都在宿主那里，所以读日志的服务由宿主提供。
 
 契约是 `hostLogs` 描述符（服务名 `host-logs`）与服务接口 `HostLogs`，都从 `@aalis/core` 引入。宿主把日志的来源（`HostPlatform.logs`：日志中枢的订阅口与读历史的函数）交给 `createHost`，它就在根上独占提供本服务；没交的宿主不提供。除了定义它的 `@aalis/schema-log` 与 runtime，`packages` 下的源码不引用日志中枢 `LogHub`（architecture 守卫 `test/architecture/log-hub-readers.test.ts` 会拦下）。
 

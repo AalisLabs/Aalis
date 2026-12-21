@@ -1823,7 +1823,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 管理动作被拒时当场返回 false
 
-- @aalis/core（破坏性）：`plugins.register`、`unload`、`enable`、`disable`、`reload` 的返回类型由 `Promise<boolean>` 改为 `false | Promise<true>`：被拒（不在注册表、停机中、卸载在途、入参校验不过、重名、新定义换不到这条登记上）时当场返回 `false`，不是 Promise；受理了返回 Promise，做完时兑现 `true`。两种都可以直接 `await`。受理与否看返回的是不是 `false`，不用等它做完；原先被拒的也交回 Promise，兑现之后才知道。
+- @aalis/core（破坏性）：`plugins.register`、`unload`、`enable`、`disable`、`reload` 的返回类型由 `Promise<boolean>` 改为 `false | Promise<true>`：被拒（不在注册表、停机中、卸载在途、入参校验不过、重名）时当场返回 `false`，不是 Promise；受理了返回 Promise，做完时兑现 `true`。两种都可以直接 `await`。受理与否看返回的是不是 `false`，不用等它做完；原先被拒的也交回 Promise，兑现之后才知道。
 
 ### agent 停下时输入阶段的处理随之停下
 
