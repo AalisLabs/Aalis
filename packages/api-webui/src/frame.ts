@@ -203,10 +203,10 @@ export interface FrameClient {
   open(target: FrameOpenRequest['target']): Promise<void>;
   /** 数据变了：带 source 时只重取这个数据源，不带时全部重取。回退订 */
   onInvalidate(listener: (source?: string) => void): () => void;
-  /** 列会话（要 sessions:read），文字已渲染；同增量，不带 groups 与 workspaces */
+  /** 列会话（要 sessions:read），文字已渲染；同增量，不带 groups、archivedGroups 与 workspaces */
   listSessions(
     params?: Omit<FrameSessionsListRequest, 'type' | 'id'>,
-  ): Promise<Omit<Localized<SessionMethodResult<'sessions/list'>>, 'groups' | 'workspaces'>>;
+  ): Promise<Omit<Localized<SessionMethodResult<'sessions/list'>>, 'groups' | 'archivedGroups' | 'workspaces'>>;
   /** 会话列表的增量（要 sessions:read）。回退订 */
   onSessionsChanged(listener: (change: Omit<FrameSessionsChanged, 'type'>) => void): () => void;
   /** 停止一个会话的回合（要 turn:abort） */

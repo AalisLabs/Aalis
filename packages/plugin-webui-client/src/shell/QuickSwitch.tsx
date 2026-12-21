@@ -21,6 +21,7 @@ const RESULT_LIMIT = 20;
 
 interface Found {
   sessions: SessionSummary[];
+  /** 没归档的房间的分组，另搜了已归档的时并上已归档的房间的分组 */
   groups: RoomGroup[];
   workspaces: WorkspaceGroup[];
 }
@@ -85,7 +86,11 @@ function Search({ onClose }: { onClose(): void }) {
         try {
           const [next, archived] = await Promise.all([search(), typed ? search(true) : undefined]);
           if (disposed) return;
-          setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining) });
+          setFound({
+            ...next,
+            sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining),
+            groups: [...next.groups, ...(archived?.archivedGroups ?? [])],
+          });
           setError(undefined);
         } catch (err) {
           if (disposed) return;

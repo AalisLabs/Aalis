@@ -22,7 +22,7 @@ import { type ConnectionState, openSocket } from './socket';
 // 断线后重连，重新握手、watch 并重订打开着的会话；断开时在途的请求以 ConnectionLostError 失败，不重发。
 
 /** 本客户端实现的协议版本 */
-export const PROTOCOL_VERSION = '0.5.1';
+export const PROTOCOL_VERSION = '0.5.2';
 const CLIENT = { name: 'webui', version };
 
 // 线上的形状：帧里的文字已由服务端按全局层的语言渲染成字符串
@@ -85,7 +85,10 @@ export interface SessionClient {
   /** 握手完成才算 open */
   readonly state: ConnectionState;
   onState(listener: (state: ConnectionState) => void): () => void;
-  /** 每次握手完成（包括重连后的）时调用；登记时这一次连接已握手完成的，当即以这一次握手的结果调用一次 */
+  /**
+   * 每次握手完成（包括重连后的）时调用；登记时这一次连接已握手完成的，当即以这一次握手的结果调用一次，功能位换成握手之后最近一次
+   * features/changed 推来的
+   */
   onReady(listener: (init: InitializeResult) => void): () => void;
   /** 发一个请求；还没握手时等握手完再发。回来的文字已按读者语言渲染成字符串 */
   request<M extends SessionMethod>(
@@ -155,7 +158,7 @@ export function createSessionClient(): SessionClient {
   const subscriptions = new Map<string, Subscription>();
   const handlers = new Map<string, Set<(params: never) => void>>();
   const readyListeners = new Set<(init: InitializeResult) => void>();
-  /** 当前连接握手的结果；还没握手完、已断开时为空 */
+  /** 当前连接握手的结果，功能位随 features/changed 更新；还没握手完、已断开时为空 */
   let ready: InitializeResult | undefined;
   /** 当前连接已 watch 的增量 */
   const watching = new Set<string>();
@@ -255,6 +258,10 @@ export function createSessionClient(): SessionClient {
         if (method === 'approval/settled') {
           const { approvalId } = params as SessionNotificationParams<'approval/settled'>;
           for (const subscription of subscriptions.values()) subscription.settled?.add(approvalId);
+        }
+        // 握手之前推来的不记：这时没有握手的结果可改，握手的回应带着服务端处理握手时的功能位
+        if (method === 'features/changed' && ready) {
+          ready = { ...ready, features: (params as SessionNotificationParams<'features/changed'>).features };
         }
         for (const handler of handlers.get(method) ?? []) (handler as (params: unknown) => void)(params);
     }

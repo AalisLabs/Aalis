@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  group,
   type Harness,
   HOME_WORKSPACE,
   INIT,
@@ -14,6 +15,7 @@ import {
   pluginRow as plugin,
   renderApp,
   requests,
+  room,
   server,
   setupDialogs,
   summary,
@@ -761,6 +763,31 @@ describe('搜索', () => {
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     expect(app.where()).toBe('/s/z');
+  });
+
+  it('已归档的房间的出处写它所在的组名：组取已归档那一次回应的 archivedGroups', async () => {
+    stubViewport(1440);
+    const rooms = [room('r1', 'onebot-a', { title: '读书会' })];
+    const archived = [room('r2', 'onebot-b', { title: '旧读书会', archived: true })];
+    const search = lists(
+      params => (params.archived ? archived : rooms).filter(s => s.title.includes(params.query ?? '')),
+      [group('onebot-a', { label: 'QQ（甲）', rooms: 1 })],
+    );
+    app = await renderApp('/', {
+      'sessions/list': params => ({
+        ...search(params),
+        ...(params.archived ? { archivedGroups: [group('onebot-b', { label: 'QQ（乙）', rooms: 1 })] } : {}),
+      }),
+    });
+    press({ key: 'k', code: 'KeyK', metaKey: true });
+    type('读书会');
+    await vi.waitFor(() =>
+      expect(
+        within(dialog())
+          .getAllByRole('option')
+          .map(option => option.textContent),
+      ).toEqual(['读书会QQ（甲）', '旧读书会已归档，QQ（乙）']),
+    );
   });
 
   it('页面表与插件列表没取到时写明原因', async () => {

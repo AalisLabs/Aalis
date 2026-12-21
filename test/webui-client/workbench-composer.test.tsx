@@ -243,6 +243,18 @@ describe('输入框', () => {
     expect(input().disabled).toBe(false);
   });
 
+  it('握手之后、界面挂上之前推来的能力变化，挂上后照样生效：对话服务后来才认出时输入框可用', async () => {
+    stubViewport(1440);
+    app = await renderApp(
+      '/',
+      { initialize: () => ({ ...INIT, features: { ...INIT.features, send: false } }) },
+      undefined,
+      { handshakeFirst: socket => socket.notify('features/changed', { features: INIT.features }) },
+    );
+    expect(input().disabled).toBe(false);
+    expect(main().queryByText('没有对话服务，暂时不能发消息')).toBeNull();
+  });
+
   it('正在跑的回合：发送键换成停止，停止带这一轮的 turnId；发新消息照常可以', async () => {
     stubViewport(1440);
     app = await renderApp('/s/s1', {

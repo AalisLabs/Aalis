@@ -45,7 +45,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(0);
   const show = useCallback((toast: ToastInput) => {
     const id = ++nextId.current;
-    setToasts(list => [...list, { ...toast, id }].slice(-LIMIT));
+    setToasts(list => {
+      const next = [...list, { ...toast, id }];
+      // 上限只管会到时消失的，旧的先走；出错的不自动消失，留到用户关掉
+      const over = new Set(next.filter(item => item.kind !== 'danger').slice(0, -LIMIT));
+      return next.filter(item => !over.has(item));
+    });
   }, []);
   const dismiss = useCallback((id: number) => setToasts(list => list.filter(toast => toast.id !== id)), []);
   // 鼠标停在通知上或键盘聚焦其中时全部暂停计时，离开后各自接着剩下的时间

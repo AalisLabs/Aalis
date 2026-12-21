@@ -382,11 +382,11 @@ describe('Dialog', () => {
 });
 
 describe('Toast', () => {
-  function Trigger({ toast }: { toast: Parameters<ReturnType<typeof useToast>>[0] }) {
+  function Trigger({ toast, label = '触发' }: { toast: Parameters<ReturnType<typeof useToast>>[0]; label?: string }) {
     const show = useToast();
     return (
       <button type="button" onClick={() => show(toast)}>
-        触发
+        {label}
       </button>
     );
   }
@@ -475,7 +475,7 @@ describe('Toast', () => {
     expect(screen.queryByText('已归档')).toBeNull();
   });
 
-  it('出错的（danger）不自动消失、立即播报，手动关；同时最多 3 条，旧的先走', () => {
+  it('出错的（danger）不自动消失、立即播报，手动关；几条都留着，不受条数上限', () => {
     vi.useFakeTimers();
     render(
       <ToastProvider>
@@ -489,9 +489,26 @@ describe('Toast', () => {
     // 语气名与颜色令牌同名，样式按它取危险色
     expect(alert.dataset.kind).toBe('danger');
     for (let i = 0; i < 3; i++) trigger();
-    expect(screen.getAllByRole('alert')).toHaveLength(3);
+    expect(screen.getAllByRole('alert')).toHaveLength(4);
     fireEvent.click(within(screen.getAllByRole('alert')[0]).getByRole('button', { name: '关闭' }));
-    expect(screen.getAllByRole('alert')).toHaveLength(2);
+    expect(screen.getAllByRole('alert')).toHaveLength(3);
+  });
+
+  it('会到时消失的同时最多 3 条，旧的先走；不自动消失的不被它们挤掉', () => {
+    render(
+      <ToastProvider>
+        <Trigger label="出错" toast={{ kind: 'danger', text: '这 1 个文件之后又被改过，没有回滚：/zz/a.txt' }} />
+        {[1, 2, 3, 4].map(n => (
+          <Trigger key={n} label={`成功 ${n}`} toast={{ kind: 'success', text: `已保存 ${n}` }} />
+        ))}
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '出错' }));
+    for (const n of [1, 2, 3, 4]) fireEvent.click(screen.getByRole('button', { name: `成功 ${n}` }));
+    const region = within(screen.getByRole('region', { name: '通知' }));
+    expect(region.getByRole('alert').textContent).toContain('/zz/a.txt');
+    expect(region.queryByText('已保存 1')).toBeNull();
+    for (const n of [2, 3, 4]) expect(region.getByText(`已保存 ${n}`)).toBeTruthy();
   });
 });
 

@@ -245,13 +245,13 @@ export function createSessions(deps: SessionDeps) {
       : t('instanceLabel', { name, instance: instance.slice(definition.name.length + 1) });
   }
 
-  /** 没归档的房间按接管的适配器实例分组；还没记下实例的按平台成一组，排在同平台各实例之后 */
-  function groups(roots: SessionInfo[]): RoomGroup[] {
+  /** 房间按接管的适配器实例分组，archived 为真时只分已归档的，否则只分没归档的；还没记下实例的按平台成一组，排在同平台各实例之后 */
+  function groups(roots: SessionInfo[], archived = false): RoomGroup[] {
     type Group = Omit<RoomGroup, 'accounts'> & { accounts: Set<string> };
     const byKey = new Map<string, Group>();
     for (const info of roots) {
       const platform = info.originPlatform;
-      if (!platform || info.status === 'archived') continue;
+      if (!platform || (info.status === 'archived') !== archived) continue;
       const key = JSON.stringify([platform, info.originInstance]);
       const group = byKey.get(key) ?? {
         platform,
@@ -435,7 +435,7 @@ export function createSessions(deps: SessionDeps) {
       sessions: page.map(row => row.summary),
       nextCursor: page.length < rest.length ? JSON.stringify(page.at(-1)?.at) : undefined,
       ...grouping(roots),
-      ...(archived && !parent ? { dates: dateGroups(roots) } : {}),
+      ...(archived && !parent ? { dates: dateGroups(roots), archivedGroups: groups(roots, true) } : {}),
     };
   }
 

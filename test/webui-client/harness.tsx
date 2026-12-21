@@ -374,7 +374,7 @@ export function restCalls(): Array<FakeRequest & { path: string }> {
  * 在 url 上渲染整个前端，等界面画出来、会话连接握手完成；rest 是假的 REST 回应。url 给成几条时，前面的是打开页面之前就有的
  * 历史。page 是服务端写进页面的语言块：缺省照 GET /api/i18n/languages 的回应，false 是没有这一块（直接打开 /index.html、
  * 开发模式）；displayName 是入口页 application-name 里的显示名，缺省是入口文件里写的那个；handshakeFirst 为真时会话连接先握手完、
- * 再画界面
+ * 再画界面，给成函数时握手完成后先拿会话连接的服务端一侧调它（推握手之后、界面挂上之前到的帧），再画界面
  */
 export async function renderApp(
   url: string | string[],
@@ -384,7 +384,11 @@ export async function renderApp(
     page,
     displayName = 'Aalis',
     handshakeFirst = false,
-  }: { page?: PageLanguage | false; displayName?: string; handshakeFirst?: boolean } = {},
+  }: {
+    page?: PageLanguage | false;
+    displayName?: string;
+    handshakeFirst?: boolean | ((server: FakeWebSocket) => void);
+  } = {},
 ): Promise<Harness> {
   const nameTag = Object.assign(document.createElement('meta'), { name: 'application-name', content: displayName });
   document.head.append(nameTag);
@@ -411,7 +415,11 @@ export async function renderApp(
     return server;
   };
   FakeWebSocket.at('/admin').open();
-  const early = handshakeFirst ? await connect() : undefined;
+  let early: FakeWebSocket | undefined;
+  if (handshakeFirst) {
+    early = await connect();
+    if (typeof handshakeFirst === 'function') handshakeFirst(early);
+  }
   render(
     <MemoryRouter initialEntries={[url].flat()}>
       <div data-testid="app">

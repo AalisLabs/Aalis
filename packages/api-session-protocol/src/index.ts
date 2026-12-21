@@ -26,7 +26,7 @@ import { asText, isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { z } from 'zod';
 
 /** 协议版本（0.x 三段，见文件头）：握手时比的部分不同即断开。0.20 那一代报两段的 1.0 */
-export const SESSION_PROTOCOL_VERSION = '0.5.1';
+export const SESSION_PROTOCOL_VERSION = '0.5.2';
 
 /** 给人看的文字：服务端交出字符串或文字对象，发出前按全局层的语言渲染成字符串 */
 const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
@@ -300,6 +300,11 @@ export const SessionsListResultSchema = z.object({
   workspaces: z.array(WorkspaceGroupSchema),
   /** archived 为真、不给 parentId 时才有：已归档的根会话的日期组，只列有会话的，新的在前；同样不受分区、搜索、时间范围与分页影响 */
   dates: z.array(DateGroupSchema).optional(),
+  /**
+   * archived 为真、不给 parentId 时才有：已归档的房间的分组，分法、排法与组名同 groups，rooms 与 accounts 数的是已归档的房间；
+   * 同样不受分区、搜索、时间范围与分页影响
+   */
+  archivedGroups: z.array(RoomGroupSchema).optional(),
 });
 
 /** `sessions/watch` 之后的增量：变了的会话给完整摘要，删掉的给 id，另附最新的房间分组与工作区的各组 */

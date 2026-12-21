@@ -185,6 +185,25 @@ describe('握手与请求', () => {
     await vi.waitFor(() => expect(offline.mock.calls).toEqual([[next]]));
     expect(late.mock.calls).toEqual([[init], [next]]);
   });
+
+  it('握手之后推来的 features/changed 记进这一次连接的结果，之后才登记的 onReady 拿到最新的功能位，别的推送不动它；握手之前推来的以握手的结果为准', async () => {
+    client = createSessionClient();
+    const socket = FakeWebSocket.last;
+    socket.open();
+    socket.notify('features/changed', { features: { ...init.features, rewind: true } });
+    const early = vi.fn();
+    client.onReady(early);
+    expect(early).not.toHaveBeenCalled();
+    socket.reply('initialize', init);
+    await vi.waitFor(() => expect(early.mock.calls).toEqual([[init]]));
+
+    const features = { ...init.features, send: false, settings: false };
+    socket.notify('features/changed', { features });
+    socket.notify('sessions/changed', { upserts: [], removes: [], groups: [], workspaces: [] });
+    const late = vi.fn();
+    client.onReady(late);
+    expect(late.mock.calls).toEqual([[{ ...init, features }]]);
+  });
 });
 
 describe('订阅与去重', () => {

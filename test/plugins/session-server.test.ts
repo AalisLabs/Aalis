@@ -497,6 +497,45 @@ describe('会话列表', () => {
     ]);
   });
 
+  it('不给 parentId、archived 为真时另带 archivedGroups：已归档的房间同样分组，数的是已归档的房间，不受搜索影响', async () => {
+    const { server, sm } = await setup();
+    for (const spec of [
+      'onebot:10000:group:1',
+      'onebot:10001:group:2',
+      'onebot:20000:group:3',
+      'onebot:20000:private:5',
+      'onebot:30000:group:4',
+    ]) {
+      await openRoom(sm, spec, spec);
+    }
+    for (const spec of [
+      'onebot:10001:group:2',
+      'onebot:20000:group:3',
+      'onebot:20000:private:5',
+      'onebot:30000:group:4',
+    ])
+      await sm.updateSession(roomOf(sm, spec), { status: 'archived' });
+    const c = client(server());
+    await c.init();
+
+    const archivedGroups = [
+      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1 },
+      { platform: 'onebot', instance: 'onebot-b', label: 'onebot-b', rooms: 2, accounts: 1 },
+      { platform: 'onebot', label: 'onebot', rooms: 1, accounts: 1 },
+    ];
+    const archived = await c.list({ archived: true });
+    expect(archived.groups).toEqual([
+      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1 },
+    ]);
+    expect(archived.archivedGroups).toEqual(archivedGroups);
+    expect((await c.list({ archived: true, query: 'group:3', limit: 1 })).archivedGroups).toEqual(archivedGroups);
+    expect((await c.list()).archivedGroups).toBeUndefined();
+    expect((await c.list({ archived: false })).archivedGroups).toBeUndefined();
+    expect(
+      (await c.list({ parentId: roomOf(sm, 'onebot:20000:group:3'), archived: true })).archivedGroups,
+    ).toBeUndefined();
+  });
+
   it('搜索：名称、标题、id 与「平台:群号」都能命中，不分大小写', async () => {
     const { server, sm } = await setup();
     const weekly = await sm.createSession({ name: '会话 1' });

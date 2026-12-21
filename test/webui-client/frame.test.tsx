@@ -186,8 +186,13 @@ function rosterRest(extra: FakeRest = {}): FakeRest {
 
 const SESSIONS = [summary('a', { title: '整理周报' }), summary('b', { title: '读书笔记', parentId: 'a' })];
 
+const listed = lists(() => SESSIONS, [group('zz-im')]);
+
 const handlers = {
-  'sessions/list': lists(() => SESSIONS, [group('zz-im')]),
+  'sessions/list': (params: Parameters<typeof listed>[0]) => ({
+    ...listed(params),
+    archivedGroups: [group('zz-old-im')],
+  }),
   'session/subscribe': ({ sessionId }: { sessionId: string }) => snapshot([], { session: summary(sessionId) }),
   'session/config/get': () => ({ items: [] }),
   'turn/abort': () => ({}),
@@ -1101,7 +1106,7 @@ describe('宿主数据能力', () => {
   ];
 
   for (const { title, capability, message, method, params, value } of CASES) {
-    it(`${title}：申请了 ${capability} 时转发 ${method}，参数逐字对上，sessions.list 的结果不带 groups 与 workspaces`, async () => {
+    it(`${title}：申请了 ${capability} 时转发 ${method}，参数逐字对上，sessions.list 的结果不带 groups、archivedGroups 与 workspaces`, async () => {
       app = await renderApp(ROSTER_PATH, handlers, rosterRest());
       const peer = await connect();
       const before = requests(method).length;
