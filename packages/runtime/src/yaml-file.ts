@@ -243,8 +243,6 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
     },
 
     watch(onChange) {
-      // 守目录而非文件：文件可能尚未落盘，建出来时也要能接上
-      if (!existsSync(fileDir)) return () => {};
       const fileName = basename(absPath);
       let watcher: FSWatcher | undefined;
       let debounceTimer: NodeJS.Timeout | undefined;
@@ -295,8 +293,8 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
             }
           }, 300);
         };
-        // 必须监听目录，不能监听文件本身：fs.watch 绑的是那一刻的 inode，编辑器保存与本模块的 save
-        // 都是「写临时文件 → rename」，换了 inode 之后绑在旧 inode 上的 watcher 永不触发，也没有任何报错。
+        // 必须监听目录，不能监听文件本身：文件可能还没建出来；fs.watch 绑的又是那一刻的 inode，编辑器保存与本模块的
+        // save 都是「写临时文件 → rename」，换了 inode 之后绑在旧 inode 上的 watcher 永不触发，也没有任何报错。
         // 监听的是链接指向的那份所在的目录：别处改了那份，链接所在的目录里没有事件
         watcher = fsWatch(fileDir, (_event, filename) => {
           // filename 平台不保证非空；为空时不过滤，交给内容比对兜底

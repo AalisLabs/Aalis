@@ -191,16 +191,18 @@ describe('save 写前比对磁盘实况', () => {
   });
 });
 
-describe('fs.watch 不可用', () => {
-  it('告警一次，说明手改需重启才生效', () => {
+describe('监听不了', () => {
+  it.each([
+    ['fs.watch 不可用', () => path, true],
+    ['文件所在的目录不存在', () => join(dir, 'missing', 'aalis.config.yaml'), false],
+  ] as const)('%s：告警一次，说明手改需重启才生效', (_case, file, fail) => {
+    const { provider } = createFsYamlConfigProvider(file(), configLogger);
     const warns: string[] = [];
     const offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
     });
     try {
-      writeFileSync(path, A);
-      const { provider } = createFsYamlConfigProvider(path, configLogger);
-      watchFault.fail = true;
+      watchFault.fail = fail;
       stop = provider.watch?.(() => {});
       expect(warns).toHaveLength(1);
       expect(warns[0]).toMatch(/无法监听配置文件变更.*重启/);
