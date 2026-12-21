@@ -273,11 +273,17 @@ export function acquireInstanceLock(
       };
     }
   } finally {
-    try {
-      unlinkSync(temp);
-    } catch {
-      /* 删不掉的临时文件过一阵由取到锁的进程清掉 */
-    }
+    // 删不掉的临时文件过一阵由取到锁的进程清掉
+    tryUnlink(temp);
+  }
+}
+
+/** 删一个文件，删不掉就算了：已经不在，或并发清理时别的进程先删了 */
+function tryUnlink(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch {
+    /* 见上 */
   }
 }
 
@@ -306,24 +312,14 @@ function otherBlocker(
     }
     return { stale };
   } catch (err) {
-    try {
-      unlinkSync(own);
-    } catch {
-      /* 已经不在 */
-    }
+    tryUnlink(own);
     throw err;
   }
 }
 
 /** 删掉核对过的更低代号的锁（此时都已确认不是活着的持有者），以及取锁中途退出留下的旧临时文件 */
 function cleanup(runDir: string, stale: readonly string[]): void {
-  for (const file of stale) {
-    try {
-      unlinkSync(file);
-    } catch {
-      /* 并发清理时可能已被删掉 */
-    }
-  }
+  for (const file of stale) tryUnlink(file);
   for (const name of readdirSync(runDir)) {
     const path = join(runDir, name);
     try {
