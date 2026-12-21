@@ -21,7 +21,7 @@
 - @aalis/runtime：`start` 起来的实例有两处看得到的变化。Ctrl+C 的提示在头一个 SIGINT 到时写一次，停机已经由终止信号或插件请求的关机发起时也写（原先这时不写）。启动途中受理的重启失败（重启策略抛错）之后，`start` 不再接着做完启动，也不向父进程回报就绪。
 - @aalis/core（破坏性）、@aalis/runtime、@aalis/plugin-webui-server、@aalis/plugin-commands、@aalis/plugin-package-manager：宿主日志、重启两份契约并进 @aalis/core，`@aalis/api-host-logs`、`@aalis/api-host-restart` 两个包不再单独存在。`hostLogs`、`HostLogs`、`RecentLogsOptions`、`SubscribeLogsOptions`、`hostRestart`、`HostRestart`、`RestartRollback` 名字、服务名与行为不变，一律改从 `@aalis/core` 引。
 - @aalis/core（破坏性）、@aalis/runtime：core 的文字不再写死 Node 宿主的文件名与 YAML 文件的写法，改由宿主交来。密钥存储的称呼经平台项 `config.secrets` 的 `label` 给（`createFsSecretsProvider` 交回文件名），说到密钥存储的报错、日志与配置说明用它，没给时是「密钥存储」；配置文件开头那句讲整行注释与行尾留言的说明经 `ConfigProvider.header` 给（`createFsYamlConfigProvider` 交出），没给时文件开头不写这一句。Node 宿主上看到的文字有三处变了，其余不变：删密钥被拒的报错与「没人引用的键没删成」那条告警里的「密钥存储」换成 `secrets.yaml`；密钥文件里有收不下的值（如 `.inf`、带标签的值）时，报错开头点名 `secrets.yaml`，原先只给键名，读起来像主配置里的路径。自己实现 `ConfigProvider` 或密钥存储的宿主：原先开头那句与 `secrets.yaml` 这个名字由 core 写上，现在要各自交来。
-- @aalis/core：宿主的配置同步没放行的插件包（如 schema 的默认值不是纯数据），`plugin-source` 的 `loadFailure(name)` 现在答「宿主的配置同步没放行，原因见日志」；原先答 undefined，界面上问不到它没加载上的原因。
+- @aalis/core：宿主按它的 schema 同步不了配置的插件包（如 schema 的默认值不是纯数据），`plugin-source` 的 `loadFailure(name)` 现在答那个错；原先答 undefined，界面上问不到它没加载上的原因。
 - @aalis/runtime：打到终端的日志里，正文与来源中的控制字符写成 `\xNN`（换行与制表符照原样），没人接的异常与拒绝打到终端的原因同样。原先原样写出：日志里带着聊天内容这类外面来的文字时，其中的转义序列会被终端照着执行（改窗口标题、移动光标改写前面的日志行）。文件日志不受影响，照旧逐条转义。
 - @aalis/core（破坏性）、@aalis/runtime（破坏性）：`ConfigProvider.watch` 交给回调的文档，类型由 `ConfigDocument` 改为 `Partial<ConfigDocument>`，与平台项 `config.initial` 同一类型：交来的是读到的那一份，缺的键由配置文档补。`createFsYamlConfigProvider` 交回的 `config` 类型同样改了；配置文件不存在时它交回空的一份，原先自己补上 `logLevel` 与 `plugins`。经 `createHost` 启动的结果不变。
 - @aalis/core：配置文档的保存一个接一个做（host-config 的 `save()` 与配置同步的落盘走的是同一条）。上一次还没落定时发起的保存，等它落定（写成或失败）才开始，前一次失败不挡后一次；每次保存开始时把密钥与文档各定格一份，写出去的是这两份。`ConfigProvider.save` 拿到的是定格的那一份，原先是文档本身；宿主不再在它的上一次调用落定之前调下一次。host-config 的 `save()` 原先写明不保证并发保存的先后，现在按发起的先后。异步写的 provider 上，原先几次保存交叠着写：前一次写出的主配置带上了后一次才提交的密钥引用，那个键要等后一次保存才写进密钥存储；后发起的也可以先于先发起的写成。
@@ -75,7 +75,8 @@
   - 停机开始之后插件发现不再发起新的导入（在途的那一个照常等），给已登记的包换代码也一样。原先发现返回之后仍逐个导入余下的包、执行它们的模块代码，导入出来的又一律不登记。
   - schema 的字段名带点时（如顶层字段 `'api.key'`），替换明文写进原处引用的那个键，共用它的实例跟着换上；顶层 `'auth.token'` 与分组 `auth` 下的 `token` 各写各的键。原先按点切开去找，取到另一处的引用或取不到。`@aalis/schema-config` 的 `SecretPosition` 多一个 `keys`（逐层的键）。
   - 落盘时删掉的没人引用的键，删的时候还没写进密钥文件的不再留在待写的那一份里：密钥存储不落盘的宿主上，原先密钥文件下一次外部变更会把它并回存储。
-  - 已登记的可复用插件，配置文档里新写进它的一个后缀实例的段（不经热重载）时，热扫描与冷启动登记这个实例之前先补默认值、裁掉 schema 外字段，首次激活拿到的与写回文件的都是规范化之后的；宿主直接登记的可复用插件同样。原先这样的实例拿到的是文档里的原样配置。
+  - 已登记的可复用插件，配置文档里新写进它的一个后缀实例的段（不经热重载）时，登记这个实例之前先补默认值、裁掉 schema 外字段，首次激活拿到的与写回文件的都是规范化之后的；宿主直接登记的可复用插件同样。原先这样的实例拿到的是文档里的原样配置。
+  - 给已登记的包换代码（`reload(name)`）时，只同步换上新定义的那些实例的配置段。原先同名模块在文档里的段都按新定义的 schema 改，宿主直接登记的后缀实例也在其中：它没换上新定义，配置段却被裁掉了字段。
   - host-config 的 `get` 只读文档自有的键：`get('constructor')`、`get('toString')` 回 `undefined`。原先读到原型链上的函数，复制时抛错。
 - @aalis/core：带历史的日志订阅（`host-logs` 的 `subscribe`）补发的是订阅那一刻之前的最近 `history` 条；补发途中到的实时记录（含订阅者在回调里同步记的）排着、补发完按序送到，不再被当成重复跳过；日志文件里一条序号异常大的记录不再挡住之后的实时记录。补发完历史之后，排着的实时记录里历史已经送过的不再送。原先宿主的历史里读得到一条还没分发的记录（中枢分发一条的途中订阅者再记的）、订阅又落在两者之间时，这一条送两遍；Node 宿主的历史由分发写入，不受影响。`recent` 的筛选 `match` 按选项对象的方法调。
 - @aalis/schema-config、@aalis/core：schema 字段写成 `required: true` 且 `default: undefined` 的按没有默认值处理：`validateConfig` 报缺失，`defaultsFrom` 给必填的字符串字段写空串占位，配置文件里的说明写「必填」，与 `parseConfig` 拒绝激活一致。原先这三处当它有默认值，校验不报，说明里还会出现「留空用默认值 {value}」。
@@ -1175,7 +1176,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-server：插件列表与「需要处理」按上一条带出不合法的值；配置文档改了（host-config 的 `watch`）也重算「需要处理」，故障变了就推 `attention.changed`，只改文档、插件不重载时同样推。原先只在插件状态可能变了时（`plugins.watch`）重算。
 - @aalis/plugin-webui-client：配置里有不合法的值的插件进「需要处理」，在状态与原因之后写哪几项的值不合法，按钮「去配置」；插件树上带需要处理的标记，「只看有问题的」留下它；详情头部的原因同样写上；配置表打开时就把这些值的问题写在对应的行下，那一项改过后不再写。原先这类插件在运行时界面上看不出来，配置表只在保存被拒时写服务端报的问题。
 - @aalis/core、@aalis/runtime：写配置文件时，每个键上方按它的说明写一行整行注释（「标签：说明」，括注必填、密钥与文件里看不到的默认值），文件开头一行讲这条规则。说明取自宿主设置的 schema、各插件的 `configSchema` 与定义上的 `hostConfigKeys`，语言由 `host-config-notes` 的提供者定（见「底座不用别的插件的服务」一节），没有提供者时按原文。写在行尾的注释留着，各键保持文件里的次序，新出现的键按说明的次序插进去；schema 里有、文件里没有的字段写成注释掉的键（全局层由服务偏好承担的会话设置项除外）；顶层键之间、插件段之间各空一行，显式的空值写成空。别的整行注释不保留，没有说明来源的段（已卸载插件留下的）只留值与行尾注释。原先每次保存整份重写：注释全丢，顶层键按 `logLevel`、`plugins`、`disabledPlugins`、`servicePreferences`、`pluginServicePreferences`、其余在后的固定次序输出。
-- @aalis/core、@aalis/runtime：`start` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载与热扫描在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
+- @aalis/core、@aalis/runtime：`start` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载、与登记了新实例的热扫描，在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
 - @aalis/core（破坏性）：`ConfigProvider.save` 多收第二个参数 `notes`（各键的说明，类型 `ConfigNotes`）。新导出类型 `ConfigNotes`、`KeyNote`。
 - @aalis/api-host-config（破坏性）：`HostConfig` 加 `unreferencedSecrets()` 与 `removeSecret(key)`。前者列出密钥存储里没有被任何配置段引用的键，只有键名；后者删其中一个，`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，键不在前者列出的里面时抛错。自己提供 `host-config` 的宿主要实现这两个方法。
 - @aalis/core：实现上一条的两个方法。手加进 `secrets.yaml`、卸载后留下而没有被引用的键，原先只能手改文件删。

@@ -20,7 +20,7 @@ import {
 import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import type { ConfigSchema, SchemaField } from '../../packages/schema-config/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
-import { hostedApp, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
+import { hostedApp, NO_CONFIG_SYNC, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { settle, waitFor } from '../helpers/fs-watch.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -400,13 +400,13 @@ describe('host-config 的 watch', () => {
   it('加载插件时补写了配置段（首批与之后的热加载都算）就通知；配置段已齐时不通知', async () => {
     const w = world({ plugins: { q: { known: 0, mood: 'calm' } } });
     const sync = withPluginConfigSync(w.app, w.store);
-    sync.prepare([probe('q').definition]);
+    sync.prepare(probe('q').definition, 'q');
     await notified();
     expect(w.seen.calls, '配置段已齐').toBe(0);
-    sync.prepare([probe('p').definition]);
+    sync.prepare(probe('p').definition, 'p');
     await notified();
     expect(w.seen.calls).toBe(1);
-    sync.prepare([probe('r').definition]);
+    sync.prepare(probe('r').definition, 'r');
     await notified();
     expect(w.store.getPluginConfig('r')).toEqual({ known: 0, mood: 'calm' });
     expect(w.seen.calls).toBe(2);
@@ -455,7 +455,7 @@ describe('热重载', () => {
         return () => {};
       },
     });
-    const discovery = createPluginDiscovery(w.app, NO_PLUGINS, w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(w.app, NO_PLUGINS, w.store, NO_CONFIG_SYNC);
     let reloading: Promise<void> = Promise.resolve();
     w.store.watch((previous, secretBase) => {
       reloading = handleConfigChanged(w.app, w.store, discovery, previous, secretBase);
@@ -546,7 +546,7 @@ describe('热重载', () => {
     );
     temps.push(temp);
     const w = world(temp.config, temp.provider);
-    installConfigHotReload(w.app, w.store, createPluginDiscovery(w.app, NO_PLUGINS, w.store, { prepare: d => d }));
+    installConfigHotReload(w.app, w.store, createPluginDiscovery(w.app, NO_PLUGINS, w.store, NO_CONFIG_SYNC));
     const warns: string[] = [];
     const off = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);

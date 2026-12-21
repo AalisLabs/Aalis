@@ -36,6 +36,7 @@ import {
   directorySync,
   withPluginDirectories,
 } from '../../packages/runtime/src/plugin-directories.js';
+import { NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -998,7 +999,7 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     };
     app = new App({ logger });
     loader = withPluginDirectories({ discover: async () => [], load: async () => null }, root);
-    discovery = createPluginDiscovery(app, loader, createConfigStore({}), { prepare: d => d });
+    discovery = createPluginDiscovery(app, loader, createConfigStore({}), NO_CONFIG_SYNC);
   });
   afterEach(async () => {
     vi.unstubAllGlobals();

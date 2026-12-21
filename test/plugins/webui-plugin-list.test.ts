@@ -21,7 +21,7 @@ import {
 import { createPluginDiscovery } from '../../packages/core/src/plugin-discovery.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
-import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, NO_CONFIG_SYNC, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
@@ -544,7 +544,7 @@ describe('列表行：包清单声明要提供的服务与此刻实际在提供�
         load: async () => pkg,
       },
       store,
-      { prepare: d => d },
+      NO_CONFIG_SYNC,
     );
     await discovery.loadAll();
     await app.plugins.register(definePlugin({ name: 'zz-sfx-user', uses: { needed }, apply() {} }));

@@ -23,14 +23,13 @@ import type { App } from './app.js';
 import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigNotes, type ConfigStore, type Persisted } from './config-store.js';
 import { type ConfigDocument, isConfigSaveRefused } from './host-config-contract.js';
-import { definitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
+import type { PluginDiscovery, PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
 /**
  * 后缀实例由配置段定义：在册而文档里没有它的段，就是等着卸载的（文件里删了它，卸载还没完成、或被停机拒绝），不是缺配置的。
  * 只有卸载碰它：同步会把默认值当成它的新配置段写回文件，重载会让它带着默认值重新激活。各轮热重载不排队，
- * 判断一律按当前文档现取。还没登记的后缀实例同此：同步按开头取的键逐个做，前一个实例同步时记的日志，订阅方可以在回调里
- * 经 host-config 删掉后面某一段，轮到它时段已不在，不同步
+ * 判断一律按当前文档现取
  */
 export function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
   return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(store.get('plugins'), instanceId);
@@ -46,12 +45,11 @@ export interface ConfigSyncOptions {
 }
 
 /**
- * 将各插件 schema 派生默认值中缺失的字段合并到配置；同时按 configSchema
- * 移除多余字段。返回发生变更的插件 instanceId 列表。
+ * 热重载换下文档之后，按各自的 configSchema 同步已登记实例的配置段：补上 schema 派生的默认值，裁掉多余字段，把密钥字段上的
+ * 明文移进密钥存储。返回配置段变了的实例。等着卸载的后缀实例除外（见 {@link awaitsUnload}）；文件里新出现的后缀实例不在
+ * 这里，发现驱动登记它时当场同步（见 {@link withPluginConfigSync}）。
  *
- * 覆盖已登记的实例（等着卸载的后缀实例除外，见 {@link awaitsUnload}），以及文档里新出现、尚未登记的 `name:suffix` 实例
- * （模块已登记且 reusable 时，定义取法同热重载登记）：
- * 后者随后由热重载按文档登记，先在这里规范化，首次 apply 拿到的就是带默认值的这一份。
+ * 先把全部实例同步完，再由调用方逐个判要不要重载：几个实例可以共用一个密钥，后同步的写进共用键的新值，先判的看不到。
  *
  * `previous` 是热重载前内存里的文档，`secretBase` 是拆密钥的底（两样都由 ConfigStore 的 watch 交来，见那里）：
  * 密钥字段上的明文写进 `secretBase` 在同一位置引用的键，也就是它在配置文件上改成明文之前引用的键，与 WebUI 替换同一规则。
@@ -59,10 +57,7 @@ export interface ConfigSyncOptions {
  * 同步完校验各实例的配置、有问题的记一条 warn。校验只看同步后的配置段与停用标记：这两样都与 `previous`
  * 相同的实例不再校验，结果就是上一次记过的那些，每次重载都重记会把别的日志淹掉。
  *
- * 副作用：对每个变化条目 setPluginConfig；有变化、或各键的说明与上一次写盘用的不同（换了语言等）时落盘，只改了注释的
- * 手改不回写；移进密钥存储的字段写成之后才记日志。
- * 插件的 configSchema 经 `getPlugin(instanceId).definition` 读取
- * （状态摘要不携带定义）。
+ * 有变化、或各键的说明与上一次写盘用的不同（换了语言等）时落盘，只改了注释的手改不回写；移进密钥存储的字段写成之后才记日志
  */
 export function syncPluginDefaults(
   app: App,
@@ -71,83 +66,50 @@ export function syncPluginDefaults(
   secretBase: Readonly<ConfigDocument>,
   opts?: ConfigSyncOptions,
 ): string[] {
-  const changed: string[] = [];
-  const round: SyncRound = { moved: [], written: new Map() };
+  const round = newRound();
   const sectionIn = (doc: Readonly<ConfigDocument>, id: string) =>
     Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
-  const sync = (definition: PluginDefinition, id: string): void => {
-    if (awaitsUnload(store, id)) return;
-    if (syncPluginConfig(app, store, definition, id, round, opts, sectionIn(secretBase, id))) changed.push(id);
+  for (const { instanceId: id } of app.plugins.getStatus()) {
+    const definition = app.plugins.getPlugin(id)?.definition;
+    if (!definition || awaitsUnload(store, id)) continue;
+    const trimmed = syncPluginConfig(store, definition, id, round, opts, sectionIn(secretBase, id));
+    if (trimmed) warnTrimmed(app, id, trimmed);
     const same =
       sameConfigValue(sectionIn(previous, id), sectionIn(store.getAll(), id)) &&
       (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
     if (!same) warnConfigProblems(app, store, definition, id);
-  };
-  for (const status of app.plugins.getStatus()) {
-    const entry = app.plugins.getPlugin(status.instanceId);
-    if (entry) sync(entry.definition, status.instanceId);
   }
-  for (const id of Object.keys(store.get('plugins'))) {
-    if (app.plugins.getPlugin(id)) continue;
-    const definition = definitionOf(app, id);
-    if (definition) sync(definition, id);
-  }
-  const notes = describeConfig(app, store);
-  if (changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
-  return changed;
+  saveRound(app, store, round);
+  return round.changed;
 }
 
 /**
- * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动每批定下要登记的定义后、交给 App 登记前，规范化各定义的主实例
- * 与已配置的复用实例，以及发现驱动同一批里按注册表里的定义登记的后缀实例（模块早已登记、不在这一批里，文档里有它的段而它
- * 还没登记；定义取法见 {@link definitionOf}）。这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同
- * （装进了新插件）就落盘一次（冷启动整批至多一次，之后每次热扫描至多一次；写出的说明含这一批的定义）。
- * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
- * 发现驱动随后按文档取每个实例的配置交给 App，首次 apply 拿到的就是规范化后的这一份。
- * 有实例的配置段被改了就通知 host-config 的 watch。某个定义同步时抛错只记该条、不登记它，其余照常
+ * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动把一个实例交给 App 之前（冷启动、热扫描、热重载时的登记，
+ * 给已登记的包换代码），当场按要跑的那份定义规范化它的配置段，首次 apply 拿到的就是规范化后的这一份。不在导入时做：导入了
+ * 不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
+ * 一批交完之后，这一批有改动、或各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次。
+ * 配置段被改了就通知 host-config 的 watch
  */
 export function withPluginConfigSync(app: App, store: ConfigStore, opts?: ConfigSyncOptions): PluginDiscoveryOptions {
+  let round = newRound();
   return {
-    prepare(definitions) {
-      const ready: PluginDefinition[] = [];
-      let changed = false;
-      const round: SyncRound = { moved: [], written: new Map() };
-      const sync = (definition: PluginDefinition, id: string): void => {
-        if (awaitsUnload(store, id)) return;
-        const synced = syncPluginConfig(app, store, definition, id, round, opts);
-        warnConfigProblems(app, store, definition, id);
-        if (!synced) return;
-        app.logger.debug(`同步插件配置: ${id}`);
-        changed = true;
-        store.changed();
-      };
-      for (const definition of definitions) {
-        try {
-          const ids = [definition.name];
-          if (definition.reusable) {
-            for (const id of Object.keys(store.get('plugins'))) {
-              const { moduleName, suffix } = parseInstanceId(id);
-              if (suffix && moduleName === definition.name) ids.push(id);
-            }
-          }
-          for (const id of ids) sync(definition, id);
-          ready.push(definition);
-        } catch (err) {
-          app.logger.error(`同步插件 "${definition.name}" 的配置失败，不加载:`, err);
+    prepare(definition, id) {
+      // 换代码时可以轮到等着卸载的后缀实例：不给它补回配置段，内核随后也不受理它的重载
+      if (awaitsUnload(store, id)) return () => {};
+      const trimmed = syncPluginConfig(store, definition, id, round, opts);
+      if (trimmed) store.changed();
+      return () => {
+        if (trimmed) {
+          warnTrimmed(app, id, trimmed);
+          app.logger.debug(`同步插件配置: ${id}`);
         }
-      }
-      // 发现驱动同一批里还会按注册表里的定义登记文档里还没登记的后缀实例（模块早已登记、不在这一批里），先在这里规范化。
-      // 模块在这一批里的跳过：已按这一批的定义同步过，换代码时注册表里还是旧定义，按它再同步一遍会按旧 schema 裁掉新字段。
-      // 同步时抛错、不登记的那份不算在内：发现驱动这时按在册的定义登记它的后缀实例，这里也按在册的定义同步
-      const batch = new Set(ready.map(definition => definition.name));
-      for (const id of Object.keys(store.get('plugins'))) {
-        if (app.plugins.getPlugin(id) || batch.has(parseInstanceId(id).moduleName)) continue;
-        const definition = definitionOf(app, id);
-        if (definition) sync(definition, id);
-      }
-      const notes = describeConfig(app, store, ready);
-      if (changed || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
-      return ready;
+        warnConfigProblems(app, store, definition, id);
+      };
+    },
+    settle() {
+      const done = round;
+      round = newRound();
+      saveRound(app, store, done);
     },
   };
 }
@@ -158,7 +120,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
  * 经发现驱动登记文件里新出现的后缀实例（判据同冷启动与热扫描）。`previous` 是变更前内存里的文档：核对偏好与停用名单的基线；
  * `secretBase` 交给同步作拆密钥的底（见 {@link syncPluginDefaults}）。
  * 同步段做完（各实例的动作已发出、还没开始等它们；同步段抛错时一样）文档与 `previous` 不同就通知 host-config 的 watch：
- * 热重载换下整份文档，不经 host-config 的写方法；文档到这里已定形，之后的动作不再改它，订阅方不等它们做完。
+ * 热重载换下整份文档，不经 host-config 的写方法；订阅方不等那些动作做完，之后登记实例时同步又改了文档的另有通知。
  * 只换了密钥文件、文档没换时不通知。配置文件解析失败的变更到不了这里
  */
 export async function handleConfigChanged(
@@ -182,7 +144,7 @@ export async function handleConfigChanged(
         .map(status => status.instanceId)
         .filter(id => awaitsUnload(store, id));
 
-      // 与启动路径同一政策先同步一遍（补 schema 派生默认值缺失字段 + 裁剪 schema 外字段）
+      // 在册的实例按登记时的同一政策先同步一遍（补 schema 派生默认值缺失字段 + 裁剪 schema 外字段）
       // ——否则热重载读入的原始快照会绕过政策，内存态与启动态在字段清理上不一致。
       const synced = syncPluginDefaults(app, store, previous, secretBase, opts);
       for (const id of synced) app.logger.debug(`热重载配置同步: ${id}`);
@@ -208,7 +170,7 @@ export async function handleConfigChanged(
 
       // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，
       // 别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
-      // 这时才登记得上（还在册的不重复登记）。新出现的后缀实例按上面已规范化的文档登记，首次 apply 即带默认值
+      // 这时才登记得上（还在册的不重复登记）
       settled = Promise.all([
         ...gone.map(id => {
           app.logger.info(`实例 ${id} 已不在配置文件中，正在卸载...`);
@@ -218,7 +180,7 @@ export async function handleConfigChanged(
         discovery.registerConfiguredInstances(),
       ]);
     } finally {
-      // 文档在这里已定形（同步段抛错时也已换下）：通知不等上面发出的动作
+      // 文档在这里已换下、同步过（同步段抛错时也已换下）：通知不等上面发出的动作
       if (!sameConfigValue(previous, store.getAll())) store.changed();
     }
     await settled;
@@ -307,24 +269,36 @@ export function warnTrimmed(app: App, id: string, trimmed: readonly string[]): v
 
 // ---- helpers ----
 
-/** 一轮同步（一次热重载、一批加载）里跨实例攒着的 */
+/** 一轮同步（一次热重载、一批登记或换代码）里跨实例攒着的 */
 interface SyncRound {
+  /** 配置段变了的实例 */
+  changed: string[];
   /** 移进密钥存储的字段的说明：落盘写成之后才记日志 */
   moved: string[];
   /** 这一轮里已经写进密钥存储的键值：后面的实例拆密钥时据此不往同一个键写不同的值（见 splitSecrets） */
   written: Map<string, unknown>;
 }
 
-/** 同步一个实例的配置，返回文档有没有变。移进密钥存储的字段说明在这个实例写进文档之后才记进 `round.moved` */
+const newRound = (): SyncRound => ({ changed: [], moved: [], written: new Map() });
+
+/** 一轮同步完：有实例的配置段变了、或各键的说明与上一次写盘用的不同，就落盘一次 */
+function saveRound(app: App, store: ConfigStore, round: SyncRound): void {
+  const notes = describeConfig(app, store);
+  if (round.changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
+}
+
+/**
+ * 同步一个实例的配置段：没有变化的返回 undefined，变了的记进 `round`、返回裁掉的字段路径。只改文档，不记日志：日志的订阅方
+ * 可以在回调里提交这个实例，那时文档要已是这一份，否则这里随后写下的是它提交之前算好的，把它的提交盖掉
+ */
 function syncPluginConfig(
-  app: App,
   store: ConfigStore,
   definition: PluginDefinition,
   id: string,
   round: SyncRound,
   opts?: ConfigSyncOptions,
   base?: Record<string, unknown>,
-): boolean {
+): string[] | undefined {
   const schema = definition.configSchema;
   const fileConfig = store.getPluginConfig(id);
   const normalized = normalizePluginConfig(schema, fileConfig, opts);
@@ -333,15 +307,12 @@ function syncPluginConfig(
   const { doc, writes, placed } = store.splitPluginSecrets(id, schema, normalized.config, base, round.written);
   store.commitSecrets(writes);
   for (const [key, value] of writes) round.written.set(key, value);
-  if (JSON.stringify(doc) === JSON.stringify(fileConfig)) return false;
+  if (JSON.stringify(doc) === JSON.stringify(fileConfig)) return undefined;
   // 裁掉的字段里的引用不记成待删：那是手改留下的（如字段名写错），键留在密钥存储里，由人经 unreferencedSecrets 处置
   store.setPluginConfig(id, doc, { keepSecrets: true });
-  // 拆出了密钥时文档换成了引用、与原段必然不同，一定走到这里
+  round.changed.push(id);
   for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 ${toSource(store.secretsLabel)}（键 ${p.key}）`);
-  // 裁剪的告警排在写完文档之后（裁掉了字段的文档同样与原段不同，一定走到这里）：日志的订阅方可以在回调里提交这个实例，
-  // 排在前面的话，上面写下的是它提交之前算好的那一份，把它的提交盖掉
-  warnTrimmed(app, id, normalized.trimmed);
-  return true;
+  return normalized.trimmed;
 }
 
 /**

@@ -13,6 +13,7 @@ import { createFsPluginLoader } from '../../packages/runtime/src/fs-loader.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
@@ -491,9 +492,7 @@ describe('扫 packages 目录：包清单没写 name', () => {
     const { logger, errors } = capturingLogger();
     const app = new App({ logger });
     try {
-      await createPluginDiscovery(app, createFsPluginLoader(root), createConfigStore({}), {
-        prepare: d => d,
-      }).loadAll();
+      await createPluginDiscovery(app, createFsPluginLoader(root), createConfigStore({}), NO_CONFIG_SYNC).loadAll();
       expect(app.plugins.getStatus().map(p => p.instanceId)).toEqual(['zz-named']);
       for (const dir of ['zz-nameless', 'zz-numeric']) {
         expect(errors.filter(e => e.includes(`"${dir}"`) && e.includes('name'))).toHaveLength(1);
@@ -512,9 +511,7 @@ describe('扫 packages 目录：包清单没写 name', () => {
     writeFileSync(join(root, 'zz-empty', 'index.mjs'), 'export default { name: "", apply() {} };\n');
     const app = new App({ logger: silentLogger() });
     try {
-      const discovery = createPluginDiscovery(app, createFsPluginLoader(root), createConfigStore({}), {
-        prepare: d => d,
-      });
+      const discovery = createPluginDiscovery(app, createFsPluginLoader(root), createConfigStore({}), NO_CONFIG_SYNC);
       await discovery.loadAll();
       expect(app.plugins.getStatus().map(p => p.instanceId)).toEqual(['zz-named']);
       expect(discovery.loadFailure('')).toBeDefined();
@@ -688,7 +685,7 @@ describe('加载器交出包清单', () => {
         app,
         loader(),
         createConfigStore({ disabledPlugins: ['plugin-declares'] }),
-        { prepare: d => d },
+        NO_CONFIG_SYNC,
       );
       await discovery.loadAll();
       expect(app.plugins.getPlugin('plugin-declares')?.state).toBe('disabled');
@@ -781,7 +778,7 @@ describe('两份 @aalis/core', () => {
         app,
         createNodeModulesPluginLoader(proj, { hostCoreDir: hostCore }),
         createConfigStore({}),
-        { prepare: d => d },
+        NO_CONFIG_SYNC,
       ).loadAll();
       const hit = errCaptured.find(line => line.includes('另一份 @aalis/core'));
       expect(hit).toContain('ERROR');

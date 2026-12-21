@@ -17,10 +17,12 @@ import {
   createPluginDiscovery,
   moduleDefinitionOf,
   type PluginDescriptor,
+  type PluginDiscoveryOptions,
   type PluginLoader,
 } from '../../packages/core/src/plugin-discovery.js';
 import { t as coreText } from '../../packages/core/src/texts.js';
 import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import { NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -40,7 +42,7 @@ function world(doc: Partial<ConfigDocument> = {}, logger: Logger = silentLogger(
   return {
     app,
     store,
-    discovery: (loader: PluginLoader) => createPluginDiscovery(app, loader, store, { prepare: d => d }),
+    discovery: (loader: PluginLoader) => createPluginDiscovery(app, loader, store, NO_CONFIG_SYNC),
   };
 }
 function memoryLoader(definitions: PluginDefinition[]): PluginLoader {
@@ -66,6 +68,14 @@ function gated(name: string) {
   return { definition, entered: entered.promise, release: gate.resolve };
 }
 const reusable = (name: string) => definePlugin({ name, reusable: true, apply() {} });
+/** 不同步配置，只按先后记下交来同步的定义；收尾时调 `settle` */
+const recordingSync = (prepared: PluginDefinition[], settle = () => {}): PluginDiscoveryOptions => ({
+  prepare(definition) {
+    prepared.push(definition);
+    return () => {};
+  },
+  settle,
+});
 function recording() {
   const warnings: string[] = [];
   const errors: string[] = [];
@@ -809,7 +819,7 @@ describe('导入之后来源撤掉了的定义', () => {
     const w = world();
     const stale = new Set<PluginDefinition>();
     const gate = deferred();
-    const prepared: string[] = [];
+    const prepared: PluginDefinition[] = [];
     const discovery = createPluginDiscovery(
       w.app,
       {
@@ -825,12 +835,7 @@ describe('导入之后来源撤掉了的定义', () => {
         stale: definition => stale.has(definition),
       },
       w.store,
-      {
-        prepare(definitions) {
-          prepared.push(...definitions.map(d => d.name));
-          return definitions;
-        },
-      },
+      recordingSync(prepared),
     );
     const running = discovery[method]();
     await macrotask();
@@ -838,7 +843,7 @@ describe('导入之后来源撤掉了的定义', () => {
     gate.resolve();
     await running;
     expect(w.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-kept']);
-    expect(prepared).toEqual(['zz-kept']);
+    expect(prepared).toEqual([kept]);
     expect(discovery.loaded('zz-gone')).toBe(false);
   });
 
@@ -864,12 +869,7 @@ describe('导入之后来源撤掉了的定义', () => {
         stale: definition => stale.has(definition),
       },
       w.store,
-      {
-        prepare(definitions) {
-          prepared.push(...definitions);
-          return definitions;
-        },
-      },
+      recordingSync(prepared),
     );
     await discovery.loadAll();
     expect(await discovery.reload('zz-gone')).toBe(false);
@@ -1001,6 +1001,59 @@ describe('给已登记的包换代码', () => {
     expect(discovery.declaredProvides('zz-hot')).toEqual(['zz-new']);
   });
 
+  it('配置同步的收尾：换代码在等实例起来之前收一次；一个实例也没登记的那一批不收', async () => {
+    const w = world();
+    const { pkg, loader } = swappable(definePlugin({ name: 'zz-hot', apply() {} }));
+    let settled = 0;
+    const discovery = createPluginDiscovery(
+      w.app,
+      loader,
+      w.store,
+      recordingSync([], () => settled++),
+    );
+    await discovery.loadAll();
+    expect(settled).toBe(1);
+    expect(await discovery.rescan()).toEqual([]);
+    await discovery.registerConfiguredInstances();
+    expect(settled).toBe(1);
+
+    const next = gated('zz-hot');
+    pkg.now = next.definition;
+    const reloading = discovery.reload('zz-hot');
+    await next.entered;
+    expect(settled).toBe(2);
+    next.release();
+    expect(await reloading).toBe(true);
+    expect(settled).toBe(2);
+  });
+
+  it('配置段已删、还没卸载完的后缀实例：换代码不给它补回配置段', async () => {
+    const held = deferred();
+    const first = definePlugin({
+      name: 'zz-hot',
+      reusable: true,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        if (lifecycle.use.id === 'zz-hot:2') lifecycle.use.onDispose(() => held.promise);
+      },
+    });
+    const { app, store } = world({ plugins: { 'zz-hot': { a: 1 }, 'zz-hot:2': { a: 2 } } });
+    const { pkg, loader } = swappable(first);
+    const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    await discovery.loadAll();
+    store.removePluginConfig('zz-hot:2');
+    const unloading = app.plugins.unload('zz-hot:2');
+    try {
+      pkg.now = version('v2', [], ab);
+      // 卸载在途的实例内核不受理重载，这一次换代码因此交回 false
+      expect(await discovery.reload('zz-hot')).toBe(false);
+      expect(store.get('plugins')).toEqual({ 'zz-hot': { a: 1, b: 'new' } });
+    } finally {
+      held.resolve();
+      await unloading;
+    }
+  });
+
   it('主实例的清理还没返回时，后缀实例已经在跑新定义', async () => {
     const held = deferred();
     const first = definePlugin({
@@ -1098,6 +1151,25 @@ describe('给已登记的包换代码', () => {
     expect(warnings.filter(w => w.includes('"zz-hot:2"') && w.includes('不是经插件来源加载的'))).toHaveLength(1);
   });
 
+  it('只同步换上新定义的实例的配置段：宿主以同名模块直接登记的后缀实例、别的模块还没登记的后缀段都不动', async () => {
+    const ran: string[] = [];
+    const { app, store } = world({ plugins: { 'zz-hot': { a: 1 }, 'zz-hot:own': { keep: 8 } } });
+    const { pkg, loader } = swappable(version('v1', ran, a));
+    const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    const hosted = (name: string) => definePlugin({ name, reusable: true, configSchema: a, apply() {} });
+    await app.plugins.register(hosted('zz-hot'), { keep: 8 }, 'zz-hot:own');
+    await app.plugins.register(hosted('zz-other'));
+    await discovery.loadAll();
+    store.setPluginConfig('zz-hot:own', { keep: 8 });
+    store.setPluginConfig('zz-other:late', { keep: 8 });
+
+    pkg.now = version('v2', ran, ab);
+    expect(await discovery.reload('zz-hot')).toBe(true);
+    expect(store.getPluginConfig('zz-hot')).toEqual({ a: 1, b: 'new' });
+    expect(store.getPluginConfig('zz-hot:own')).toEqual({ keep: 8 });
+    expect(store.getPluginConfig('zz-other:late')).toEqual({ keep: 8 });
+  });
+
   it('停用着的实例换上新定义与文档里现在的配置、保持停用，启用时按它们起', async () => {
     const ran: string[] = [];
     const { app, store } = world({ plugins: { 'zz-hot': { a: 1 } }, disabledPlugins: ['zz-hot'] });
@@ -1118,11 +1190,7 @@ describe('给已登记的包换代码', () => {
     const { app, store } = world({ plugins: { 'zz-hot': { a: 1 } } }, logger);
     const first = version('v1', ran, a);
     const { pkg, loader } = swappable(first);
-    let ready = true;
-    const sync = withPluginConfigSync(app, store);
-    const discovery = createPluginDiscovery(app, loader, store, {
-      prepare: definitions => (ready ? sync.prepare(definitions) : []),
-    });
+    const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
     await discovery.loadAll();
     await app.plugins.register(definePlugin({ name: 'zz-hosted', apply() {} }));
     const unchanged = async (name: string) => {
@@ -1149,11 +1217,11 @@ describe('给已登记的包换代码', () => {
     await unchanged('zz-hot');
     expect(errors[1]).toBe('插件包 "zz-hot" 的定义 name 是 "zz-renamed"，必须与包名相同，已拒绝加载');
 
-    // 配置同步没放行的不交给 core
-    pkg.now = version('v2', ran, a);
-    ready = false;
+    // 按新定义的 schema 同步不了配置的（默认值写成了函数）不换，文档里的配置段不动
+    pkg.now = version('v2', ran, { a: { type: 'number', label: 'A', default: (() => 0) as never } });
     await unchanged('zz-hot');
-    ready = true;
+    expect(errors[2]).toContain('实例 "zz-hot" 换上新导入的定义失败:');
+    expect(store.getPluginConfig('zz-hot')).toEqual({ a: 1 });
 
     pkg.installed = false;
     await unchanged('zz-hot');
@@ -1166,7 +1234,7 @@ describe('给已登记的包换代码', () => {
     const { app, store } = world({ plugins: { 'zz-hot:2': {} } }, logger);
     const first = version('v1', [], undefined);
     const { pkg, loader } = swappable(first);
-    const discovery = createPluginDiscovery(app, loader, store, { prepare: d => d });
+    const discovery = createPluginDiscovery(app, loader, store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     const single = definePlugin({ name: 'zz-hot', apply() {} });
     pkg.now = single;
@@ -1197,7 +1265,7 @@ describe('给已登记的包换代码', () => {
       load,
       reload: load,
     };
-    const discovery = createPluginDiscovery(app, loader, store, { prepare: d => d });
+    const discovery = createPluginDiscovery(app, loader, store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     expect(ran).toEqual(['v1:{}']);
 
@@ -1235,6 +1303,13 @@ describe('没加载上的原因', () => {
     };
   }
   const fine = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
+  /** 按它的 schema 同步不了配置的定义：默认值写成了函数 */
+  const unsyncable = (name: string): PluginDefinition =>
+    definePlugin({
+      name,
+      configSchema: { f: { type: 'string', label: 'F', default: (() => 'x') as never } },
+      apply() {},
+    });
   /** 原因按英文读者渲染：文字对象取英文，字符串（报错的 message）原样 */
   const inEnglish = (reason: string | TextRef | undefined) =>
     reason === undefined || typeof reason === 'string' ? reason : resolveText(reason, ['en']);
@@ -1277,30 +1352,23 @@ describe('没加载上的原因', () => {
     expect(source.loadFailure('zz-never-seen')).toBeUndefined();
   });
 
-  it('宿主的配置同步没放行的（冷启动与换代码）：原因是没放行，之后的热扫描放行了清掉', async () => {
+  it('配置同步出错的（冷启动与换代码）：原因是那个错，之后的热扫描同步成了清掉', async () => {
     const { app, store } = world();
-    const held = new Set(['zz-held']);
-    const source = createPluginDiscovery(
-      app,
-      scripted({ 'zz-held': fine('zz-held'), 'zz-fine': fine('zz-fine') }),
-      store,
-      {
-        prepare: definitions => definitions.filter(definition => !held.has(definition.name)),
-      },
-    );
-    const notAdmitted = "the host's config sync did not admit it; see the log";
+    const script: Parameters<typeof scripted>[0] = { 'zz-held': unsyncable('zz-held'), 'zz-fine': fine('zz-fine') };
+    const source = createPluginDiscovery(app, scripted(script), store, withPluginConfigSync(app, store));
+    const reason = expect.stringContaining('is not plain data: function');
     await source.loadAll();
     expect(source.loaded('zz-held')).toBe(false);
-    expect(inEnglish(source.loadFailure('zz-held'))).toBe(notAdmitted);
+    expect(source.loadFailure('zz-held')).toEqual(reason);
     expect(source.loadFailure('zz-fine')).toBeUndefined();
 
-    held.clear();
+    script['zz-held'] = fine('zz-held');
     expect(await source.rescan()).toEqual(['zz-held']);
     expect(source.loadFailure('zz-held')).toBeUndefined();
 
-    held.add('zz-held');
+    script['zz-held'] = unsyncable('zz-held');
     expect(await source.reload('zz-held')).toBe(false);
-    expect(inEnglish(source.loadFailure('zz-held'))).toBe(notAdmitted);
+    expect(source.loadFailure('zz-held')).toEqual(reason);
   });
 
   it('之后的热扫描导入成了：原因清掉；还是不成的换成这一次的原因', async () => {
@@ -1439,14 +1507,15 @@ describe('导入途中注册表变了', () => {
       },
       store,
       {
-        prepare(definitions) {
-          prepared.push(...definitions.map(definition => definition.name));
-          return sync.prepare(definitions);
+        ...sync,
+        prepare(definition, instanceId) {
+          prepared.push(instanceId);
+          return sync.prepare(definition, instanceId);
         },
       },
     );
     expect(await d.rescan()).toEqual(['q']);
-    expect(prepared).toEqual(['q']);
+    expect(prepared).toEqual(['q', 'p:x']);
     expect(store.getPluginConfig('p')).toEqual({ keep: 1 });
     expect(app.plugins.getPlugin('p:x')?.definition).toBe(host);
   });
@@ -1661,10 +1730,11 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
 });
 
 describe('导入途中开始停机', () => {
-  it('导入途中开始停机：落定的定义不交给配置同步，prepare 一次也不调', async () => {
+  it('导入途中开始停机：落定的定义不交给配置同步，prepare 与 settle 一次也不调', async () => {
     const w = world();
     const gate = deferred<PluginDefinition>();
-    const prepared: PluginDefinition[][] = [];
+    const prepared: PluginDefinition[] = [];
+    let settled = 0;
     const discovery = createPluginDiscovery(
       w.app,
       {
@@ -1674,12 +1744,7 @@ describe('导入途中开始停机', () => {
         load: () => gate.promise,
       },
       w.store,
-      {
-        prepare(definitions) {
-          prepared.push(definitions);
-          return definitions;
-        },
-      },
+      recordingSync(prepared, () => settled++),
     );
     const scanning = discovery.rescan();
     await macrotask();
@@ -1688,6 +1753,7 @@ describe('导入途中开始停机', () => {
     expect(await scanning).toEqual([]);
     await stopping;
     expect(prepared).toEqual([]);
+    expect(settled).toBe(0);
   });
 
   it('换代码的导入途中开始停机：交回 false，原因记进日志', async () => {

@@ -1,4 +1,3 @@
-import type { PluginDefinition } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
   type ConfigSchema,
@@ -96,15 +95,14 @@ function settle(drafts: readonly Localized<Draft>[]): KeyNote[] {
 
 /**
  * 主配置文件现在该写的说明：按 `store` 里的文档与 `app` 上已登记的插件定义生成，交给说明的渲染（host-config-notes）
- * 换成文字，没有人提供、或它抛错时按原文。`batch` 是这一批定下要登记、还没登记的定义（见 {@link definitionOf}）：它们的
- * 段与它们声明的顶层键也有说明
+ * 换成文字，没有人提供、或它抛错时按原文
  */
-export function describeConfig(app: App, store: ConfigStore, batch: readonly PluginDefinition[] = []): ConfigNotes {
+export function describeConfig(app: App, store: ConfigStore): ConfigNotes {
   const doc = store.getAll();
   const secrets = store.hasSecretStore ? store.secretsLabel : undefined;
   const sections: Draft[] = [];
   for (const [id, section] of Object.entries(doc.plugins)) {
-    const schema = definitionOf(app, id, batch)?.configSchema;
+    const schema = definitionOf(app, id)?.configSchema;
     if (schema) sections.push({ key: id, lines: [], children: schemaNotes(schema, section, secrets) });
   }
   const top = new Map<string, Draft>();
@@ -118,8 +116,8 @@ export function describeConfig(app: App, store: ConfigStore, batch: readonly Plu
   for (const key of ['disabledPlugins', 'servicePreferences', 'pluginServicePreferences'] as const)
     top.set(key, { key, lines: noteLines(t(`${key}Label`), t(`${key}Description`)) });
   // 插件声明的顶层键排在宿主的之后；与宿主的键或先到的声明同名的不收
-  const registered = app.plugins.getStatus().map(status => app.plugins.getPlugin(status.instanceId)?.definition);
-  for (const definition of [...registered, ...batch]) {
+  for (const status of app.plugins.getStatus()) {
+    const definition = app.plugins.getPlugin(status.instanceId)?.definition;
     for (const [key, note] of Object.entries(definition?.hostConfigKeys ?? {}))
       if (!top.has(key)) top.set(key, hostKeyNote(key, note));
   }

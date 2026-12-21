@@ -10,6 +10,7 @@ import {
 } from '../../packages/core/src/config-store.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
 import { App, type ConfigDocument, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import type { PluginDiscoveryOptions } from '../../packages/core/src/plugin-discovery.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, type LogHub, type LogLevel } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -21,6 +22,9 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 没有任何说明：只管值与文件读写的用例落盘时用 */
 export const NO_NOTES: ConfigNotes = { header: [], keys: [] };
+
+/** 不同步配置的发现驱动：登记时配置照文档里的原样取 */
+export const NO_CONFIG_SYNC: PluginDiscoveryOptions = { prepare: () => () => {}, settle() {} };
 
 export interface TempConfigHandle {
   path: string;

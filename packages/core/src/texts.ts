@@ -26,7 +26,6 @@ const SOURCE = {
   definitionNameMismatch: '定义的 name 是 "{name}"，与包名不同',
   unusablePackageName:
     '包名不能作插件名：不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"',
-  notAdmitted: '宿主的配置同步没放行，原因见日志',
   // 写进配置文件的说明（见 config-notes.ts）
   noteLabeled: '{label}：{description}',
   noteHinted: '{note}（{hints, list}）',

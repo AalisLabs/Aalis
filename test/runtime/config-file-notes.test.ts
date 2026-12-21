@@ -242,16 +242,24 @@ describe('加载完一批插件之后对齐', () => {
   });
 });
 
-describe('这一批要登记的定义同步时', () => {
+describe('登记插件时同步配置，这一批登记完', () => {
   const fresh = definePlugin({
     name: 'zz-new',
     configSchema: { a: { type: 'number', label: '新来的甲', default: 1 } },
     apply() {},
   });
+  /** 登记 fresh：与发现驱动同一先后，先同步、再登记、这一批都登记完再收尾 */
+  function load(w: ReturnType<typeof world>) {
+    const sync = withPluginConfigSync(w.app, w.store);
+    sync.prepare(fresh, 'zz-new')();
+    w.register(fresh);
+    sync.settle();
+    return sync;
+  }
 
   it('这一批改了值：当批写盘，带这一批定义的说明', async () => {
     const w = world('logLevel: error\nplugins: {}\n');
-    withPluginConfigSync(w.app, w.store).prepare?.([fresh]);
+    load(w);
     await flushed();
     expect(w.text()).toContain('  zz-new:\n    # 新来的甲\n    a: 1\n');
   });
@@ -259,7 +267,7 @@ describe('这一批要登记的定义同步时', () => {
   it('还没对齐过（启动时）、这一批没改值：不为说明写盘', async () => {
     const yaml = 'logLevel: error\nplugins:\n  zz-new:\n    a: 1\n';
     const w = world(yaml);
-    withPluginConfigSync(w.app, w.store).prepare?.([fresh]);
+    load(w);
     await flushed();
     expect(w.text()).toBe(yaml);
   });
@@ -269,13 +277,12 @@ describe('这一批要登记的定义同步时', () => {
     alignConfigFile(w.app, w.store);
     await flushed();
     expect(w.text()).toContain('  zz-new:\n    a: 1 # 留下的\n');
-    const sync = withPluginConfigSync(w.app, w.store);
-    sync.prepare?.([fresh]);
+    const sync = load(w);
     await flushed();
     expect(w.text()).toContain('  zz-new:\n    # 新来的甲\n    a: 1 # 留下的\n');
-    // 说明没再变：同一批再来一次不重写
+    // 值与说明都没再变：再收尾一次不重写
     const written = w.inode();
-    sync.prepare?.([fresh]);
+    sync.settle();
     await flushed();
     expect(w.inode()).toBe(written);
   });

@@ -302,18 +302,6 @@ describe('插件段', () => {
     expect(at(notes, 'plugins')?.children?.map(note => note.key)).toEqual(['zz-multi', 'zz-multi:two', 'zz-single']);
     expect(at(notes, 'plugins', 'zz-multi:two', 'a')?.lines).toEqual(['甲']);
   });
-
-  it('还没登记、这一批要登记的定义，它的段也有说明（含它的后缀实例）', () => {
-    const { app, store } = host({ plugins: { 'zz-new': {}, 'zz-new:two': {}, 'zz-other:two': {} } });
-    const schema = { a: { type: 'number', label: '甲' } } as const;
-    const batch = [
-      definePlugin({ name: 'zz-new', reusable: true, configSchema: schema, apply() {} }),
-      definePlugin({ name: 'zz-other', configSchema: schema, apply() {} }),
-    ];
-    expect(at(describeConfig(app, store), 'plugins')?.children).toEqual([]);
-    const notes = describeConfig(app, store, batch);
-    expect(at(notes, 'plugins')?.children?.map(note => note.key)).toEqual(['zz-new', 'zz-new:two']);
-  });
 });
 
 describe('插件写进顶层的键', () => {
@@ -339,10 +327,11 @@ describe('插件写进顶层的键', () => {
     expect(at(notes, 'plugins')?.lines).toEqual(['插件配置：每个插件实例一段，段名是实例 id']);
   });
 
-  it('这一批要登记的定义声明的键也有说明；同一个键几处声明时取先到的', () => {
+  it('同一个键几处声明时取先登记的', async () => {
     const { app, store } = host();
     const again = definePlugin({ name: 'zz-top-2', hostConfigKeys: { zzTop: { label: '后到的' } }, apply() {} });
-    const notes = describeConfig(app, store, [declaring, again]);
+    for (const definition of [declaring, again]) await registerFromDoc(app, store, definition);
+    const notes = describeConfig(app, store);
     expect(notes.keys.filter(note => note.key === 'zzTop')).toHaveLength(1);
     expect(at(notes, 'zzTop')?.lines).toEqual(['顶层键']);
   });

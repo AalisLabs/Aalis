@@ -18,7 +18,7 @@ import { createPluginDiscovery, type PluginLoader } from '../../packages/core/sr
 import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
 import { defineTexts, resolveSource, resolveText, type TextRef, textOf } from '../../packages/schema-i18n/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
-import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, NO_CONFIG_SYNC, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { within } from '../helpers/settling.js';
@@ -134,6 +134,13 @@ function world(doc: Partial<ConfigDocument>, secrets: Record<string, unknown> = 
   apps.push(app);
   const host = (): HostConfig => app.bind({ hostConfig }).hostConfig.use;
   return { app, store, host, order, savedConfigs, savedSecrets, failConfigSave, failSecretsSave, hold, emit, lines };
+}
+
+function loaderOf(definitions: PluginDefinition[]): PluginLoader {
+  return {
+    discover: async () => definitions.map(d => ({ name: d.name, source: d.name })),
+    load: async d => definitions.find(def => def.name === d.name) ?? null,
+  };
 }
 
 /** 日志的订阅方在头一条含 needle 的 level 级日志记下之后，当场提交 config；交回的函数取那次提交 */
@@ -1201,6 +1208,17 @@ describe('热重载途中记的日志：都排在写完文档、发出重载之�
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
     expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm9' });
   });
+
+  it('登记时同步记的裁剪告警上，日志的订阅方又提交了同一个实例：那时它已在册，运行态与文档都是提交的那一份', async () => {
+    const w = world({ plugins: { p: { model: 'm2', extra: 1 } } });
+    const inner = submitOnLog(w, 'warn', '裁掉', { model: 'm9' });
+    const loader = loaderOf([probe('p').definition]);
+    await createPluginDiscovery(w.app, loader, w.store, withPluginConfigSync(w.app, w.store)).loadAll();
+    expect(await inner()).toMatchObject({ status: 'applied', changed: true });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm9' });
+  });
 });
 
 describe('写密钥文件途中的提交', () => {
@@ -1568,13 +1586,6 @@ describe('主配置有尚未生效的外部修改，与之后按文件换下文�
 });
 
 describe('登记、同步与热重载', () => {
-  function loaderOf(definitions: PluginDefinition[]): PluginLoader {
-    return {
-      discover: async () => definitions.map(d => ({ name: d.name, source: d.name })),
-      load: async d => definitions.find(def => def.name === d.name) ?? null,
-    };
-  }
-
   it('热扫描登记前同步新写进的后缀实例段、记裁剪告警时日志的订阅方提交了这个实例：文档与运行态都是它提交的那一份', async () => {
     const w = world({ plugins: { p: { model: 'main' } } });
     const p = probe('p', { reusable: true });
@@ -1653,7 +1664,7 @@ describe('登记、同步与热重载', () => {
   it('悬空引用：登记时记 error 点名键，插件激活失败、消息点名键名', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'missing-key' } } } });
     const p = probe('p');
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     expect(w.lines.some(l => l.startsWith('error') && l.includes('missing-key'))).toBe(true);
     const entry = w.app.plugins.getPlugin('p');
@@ -1692,7 +1703,7 @@ describe('登记、同步与热重载', () => {
   ])('密钥存储里键在、值是 %j：与键不在一样，登记时记 error 点名键、插件激活失败，danglingSecrets 列出', async empty => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: empty });
     const p = probe('p');
-    await createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, { prepare: d => d }).loadAll();
+    await createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, NO_CONFIG_SYNC).loadAll();
     expect(w.lines.filter(l => l.startsWith('error') && l.includes('apiKey（键 k）'))).toHaveLength(1);
     expect(w.app.plugins.getPlugin('p')?.state).toBe('error');
     expect(p.seen).toEqual([]);
@@ -1752,7 +1763,7 @@ describe('登记、同步与热重载', () => {
 
   it('热重载：手改把引用所在的字段名写错，同步当 schema 外字段裁掉它并落盘：引用的键留在密钥存储里，由 unreferencedSecrets 列出', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'p.apiKey' } } } }, { 'p.apiKey': 'sk-test-000' });
-    const discovery = createPluginDiscovery(w.app, loaderOf([probe('p').definition]), w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(w.app, loaderOf([probe('p').definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKye: { $secret: 'p.apiKey' } } } });
@@ -1806,8 +1817,8 @@ describe('登记、同步与热重载', () => {
     expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([
       'info 配置同步：已把 p 的 apiKey 移进 密钥存储（键 p.apiKey）',
     ]);
-    expect(w.lines.filter(l => l.includes('不加载'))).toEqual([
-      'error 同步插件 "bad" 的配置失败，不加载: Error: The config value at "" is not plain data: function',
+    expect(w.lines.filter(l => l.startsWith('error'))).toEqual([
+      'error 加载插件 "bad" 失败: Error: The config value at "" is not plain data: function',
     ]);
   });
 
@@ -1828,7 +1839,7 @@ describe('登记、同步与热重载', () => {
 
     // 热重载：密钥文件写失败
     const h = world({ plugins: { p: {} } });
-    const discovery = createPluginDiscovery(h.app, loaderOf([probe('p').definition]), h.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(h.app, loaderOf([probe('p').definition]), h.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(h.app, h.store, discovery);
     h.failSecretsSave.times = 1;
@@ -1841,7 +1852,7 @@ describe('登记、同步与热重载', () => {
     expect(h.lines.filter(l => l.startsWith('warn 配置同步落盘失败'))).toHaveLength(1);
   });
 
-  it('首次加载之后热扫描新装的插件：同步把明文移进密钥存储，落盘写成之后记「已移进 密钥存储」', async () => {
+  it('首次加载之后热扫描新装的插件：同步把明文移进密钥存储，落盘写成之后记「已移进 密钥存储」；下一次热扫描不重记', async () => {
     const w = world({ plugins: { p: {}, q: { apiKey: 'sk-PLACEHOLDER-LATE' } } });
     const definitions = [probe('p').definition];
     const discovery = createPluginDiscovery(
@@ -1860,9 +1871,14 @@ describe('登记、同步与热重载', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(q.seen).toEqual([{ apiKey: 'sk-PLACEHOLDER-LATE', model: 'm1' }]);
     expect(w.savedConfigs.at(-1)?.plugins.q).toEqual({ apiKey: { $secret: 'q.apiKey' }, model: 'm1' });
-    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual([
-      'info 配置同步：已把 q 的 apiKey 移进 密钥存储（键 q.apiKey）',
-    ]);
+    const moved = ['info 配置同步：已把 q 的 apiKey 移进 密钥存储（键 q.apiKey）'];
+    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual(moved);
+
+    definitions.push(probe('r').definition);
+    expect(await discovery.rescan()).toEqual(['r']);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(w.savedConfigs.at(-1)?.plugins.r).toEqual({ model: 'm1' });
+    expect(w.lines.filter(l => l.includes('移进 密钥存储'))).toEqual(moved);
   });
 
   it('写密钥文件失败（不是拒写）后文件被外部改动：已提交、还没写成的值并进新内容，文档里的引用不会落空，下次保存写入', async () => {
@@ -1885,9 +1901,7 @@ describe('登记、同步与热重载', () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'k' } }, q: {} } }, { k: 'v1-PLACEHOLDER' });
     const p = probe('p');
     const q = probe('q');
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition, q.definition]), w.store, {
-      prepare: d => d,
-    });
+    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition, q.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     w.failSecretsSave.times = 2;
@@ -1932,9 +1946,12 @@ describe('登记、同步与热重载', () => {
   ])('密钥文件拒写之后修好：文档退回的是配置文件上最后%s的那一份，不是启动时的', async (_label, touchFile) => {
     const w = world({ plugins: { p: { model: 'm1' }, q: { model: 'm1' } } });
     const p = probe('p');
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition, probe('q').definition]), w.store, {
-      prepare: d => d,
-    });
+    const discovery = createPluginDiscovery(
+      w.app,
+      loaderOf([p.definition, probe('q').definition]),
+      w.store,
+      NO_CONFIG_SYNC,
+    );
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     await touchFile(w);
@@ -2026,7 +2043,7 @@ describe('登记、同步与热重载', () => {
   it('运行中把引用改成明文：写进原来那个键（同 WebUI 替换），旧值不留在 secrets.yaml', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'k' }, model: 'm1' } } }, { k: 'old-PLACEHOLDER' });
     const p = probe('p');
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
 
@@ -2043,7 +2060,12 @@ describe('登记、同步与热重载', () => {
   it('主实例已卸载、后缀实例还在册：文件里新加的后缀实例在同一轮热重载里补默认值、明文移进密钥存储', async () => {
     const w = world({ plugins: { p: {}, 'p:b': {} } });
     const p = probe('p', { reusable: true });
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(
+      w.app,
+      loaderOf([p.definition]),
+      w.store,
+      withPluginConfigSync(w.app, w.store),
+    );
     await discovery.loadAll();
     await w.app.plugins.unload('p');
     installConfigHotReload(w.app, w.store, discovery);
@@ -2085,9 +2107,7 @@ describe('登记、同步与热重载', () => {
     );
     const a = probe('a');
     const b = probe('b');
-    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, {
-      prepare: d => d,
-    });
+    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     w.emit.secrets?.({ ka: 'a2', kb: 'b1' });
@@ -2109,7 +2129,7 @@ describe('登记、同步与热重载', () => {
       uses: { config },
       apply: ({ config: own }) => void seen.push(own.use),
     });
-    const discovery = createPluginDiscovery(w.app, loaderOf([p]), w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(w.app, loaderOf([p]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     expect(seen.map(c => JSON.stringify(c))).toEqual(['{"env":{"A":"1","deep":[{"B":"2"}]}}']);
@@ -2144,10 +2164,6 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     });
     return { definition, seen };
   };
-  const loaderOf = (definitions: PluginDefinition[]): PluginLoader => ({
-    discover: async () => definitions.map(d => ({ name: d.name, source: d.name })),
-    load: async d => definitions.find(def => def.name === d.name) ?? null,
-  });
   const sharedByTwoFields = () =>
     world(
       { plugins: { p: { primary: { $secret: 'shared' }, backup: { $secret: 'shared' } } } },
@@ -2180,7 +2196,7 @@ describe('同一轮里几处往同一个键写不同的值', () => {
   it('热重载：手改配置文件把这两处引用各改成不同的明文，同样各拿到各自写的', async () => {
     const w = sharedByTwoFields();
     const p = reader('p', TWO);
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, { prepare: d => d });
+    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     w.emit.config?.({ logLevel: 'error', plugins: { p: { primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' } } });
@@ -2197,9 +2213,7 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     );
     const a = reader('a', ONE);
     const b = reader('b', ONE);
-    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, {
-      prepare: d => d,
-    });
+    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     w.emit.config?.({
@@ -2220,9 +2234,7 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     const w = world(doc, secrets);
     const a = reader('a', ONE);
     const b = reader('b', ONE);
-    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, {
-      prepare: d => d,
-    });
+    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     const settled = async () => {
@@ -2268,7 +2280,7 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     apps.push(app);
     const a = reader('a', ONE);
     const b = reader('b', ONE);
-    const discovery = createPluginDiscovery(app, loaderOf([a.definition, b.definition]), store, { prepare: d => d });
+    const discovery = createPluginDiscovery(app, loaderOf([a.definition, b.definition]), store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(app, store, discovery);
     // a 改指向 k2：只在内存里，这个宿主没有地方写
@@ -2390,7 +2402,7 @@ describe('只换了密钥文件的那一轮热重载', () => {
         load: async () => p.definition,
       },
       w.store,
-      { prepare: d => d },
+      NO_CONFIG_SYNC,
     );
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);

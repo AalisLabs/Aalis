@@ -16,7 +16,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
-import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, NO_CONFIG_SYNC, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 import { rootActivation } from '../helpers/inspectable-kernel.js';
@@ -292,7 +292,25 @@ describe('加载前配置同步', () => {
     await f.app.stop();
   });
 
-  it('给已登记的包换代码，文档里另有它还没登记的后缀段：那一段按新定义同步，新定义多出的字段不被旧定义的 schema 裁掉', async () => {
+  it('在册模块的后缀段同步时抛错：只有那个实例登记不上，冷启动照常走完，别的插件照常加载', async () => {
+    const f = fixture();
+    // 默认值写成了函数：按它同步时抛错
+    const broken = definePlugin({
+      name: 'broken',
+      reusable: true,
+      configSchema: { known: { type: 'number', label: 'K', default: (() => 1) as never } },
+      apply() {},
+    });
+    await f.app.plugins.register(broken, { known: 1 });
+    f.store.setPluginConfig('broken:x', { known: 5 });
+    f.add('one');
+    await f.discovery.loadAll();
+    expect(f.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['broken', 'one', 'one:other']);
+    expect(f.store.getPluginConfig('broken:x')).toEqual({ known: 5 });
+    await f.app.stop();
+  });
+
+  it('给已登记的包换代码，文档里另有它还没登记的后缀段：换代码不动那一段，之后登记它时按新定义同步，新定义多出的字段不被旧定义的 schema 裁掉', async () => {
     const f = fixture();
     f.add('one');
     await f.discovery.loadAll();
@@ -309,6 +327,8 @@ describe('加载前配置同步', () => {
         apply() {},
       });
     expect(await f.discovery.reload('one')).toBe(true);
+    expect(f.store.getPluginConfig('one:late')).toEqual({ known: 4, extra: 9 });
+    expect(await f.discovery.rescan()).toEqual([]);
     expect(f.store.getPluginConfig('one:late')).toEqual({ known: 4, extra: 9, nested: { filled: 7 } });
     await f.app.stop();
   });
@@ -421,7 +441,7 @@ describe('同步途中配置段被删掉的后缀实例：轮到它时不补回'
 
   it('热重载的同步', async () => {
     const { app, store } = setup();
-    await registerFromDoc(app, store, m);
+    for (const id of ['m', 'm:a', 'm:b']) await registerFromDoc(app, store, m, id);
     syncPluginDefaults(app, store, BLANK, BLANK);
     expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 1 } });
     await app.stop();
@@ -429,7 +449,9 @@ describe('同步途中配置段被删掉的后缀实例：轮到它时不补回'
 
   it('登记前的同步', async () => {
     const { app, store } = setup();
-    withPluginConfigSync(app, store).prepare([m]);
+    const loader = { discover: async () => [{ name: 'm', source: 'memory' }], load: async () => m };
+    await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
+    expect(app.plugins.getStatus().map(status => status.instanceId)).toEqual(['m', 'm:a']);
     expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 1 } });
     await app.stop();
   });
@@ -511,7 +533,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         },
       },
     );
-    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d }));
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC));
     const live = app.bind({ services }).services.use;
     // 管理动作只改运行态，文档里还是 a
     live.prefer('zz-svc', 'b');
@@ -553,7 +575,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     expect(applies).toBe(1);
     expect(seen).toEqual({ known: 1 });
 
-    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d }));
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC));
 
     // 模拟外部把 schema 外字段写进配置文件
     pushSnapshot?.({ logLevel: 'error', plugins: { p1: { known: 2, sneaky: true } } });
@@ -601,7 +623,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     for (const name of ['plain', 'other'] as const) {
       await registerFromDoc(app, store, definePlugin({ name, apply: () => void applies[name]++ }));
     }
-    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d }));
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC));
 
     // 只换了密钥文件：文档还是那一份
     pushSecrets?.({ unused: 1 });
@@ -647,7 +669,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       infos.push(String(msg));
       origInfo(msg, ...rest);
     };
-    const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
+    const discovery = createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC);
     let reloading: Promise<void> = Promise.resolve();
     store.watch((previous, secretBase) => {
       reloading = handleConfigChanged(app, store, discovery, previous, secretBase);
@@ -710,7 +732,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       });
       void registerFromDoc(app, store, a);
       await registerFromDoc(app, store, b);
-      installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d }));
+      installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC));
       return { app, store, seen, push: (next: Record<string, unknown>) => push?.(next), inner: () => inner };
     }
 
@@ -775,7 +797,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         infos.push(String(msg));
         info(msg, ...rest);
       };
-      const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
+      const discovery = createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC);
       let round: Promise<void> = Promise.resolve();
       store.watch((previous, secretBase) => {
         round = handleConfigChanged(app, store, discovery, previous, secretBase);
@@ -873,7 +895,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       await registerFromDoc(app, store, multi);
       await registerFromDoc(app, store, multi, 'multi:b');
       expect(app.plugins.getPlugin('multi:b')?.state).toBe('disabled');
-      const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
+      const discovery = createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC);
       let round: Promise<void> = Promise.resolve();
       store.watch((previous, secretBase) => {
         round = handleConfigChanged(app, store, discovery, previous, secretBase);
@@ -976,7 +998,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       /** 每次激活拿到的配置 */
       const applied: string[] = [];
       // 与 installConfigHotReload 同一接线（每次变更各起一轮，不排队），另外留住各轮重载的 Promise，等它们整段走完再断言
-      const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
+      const discovery = createPluginDiscovery(app, NO_PLUGINS, store, withPluginConfigSync(app, store));
       const rounds: Promise<void>[] = [];
       store.watch(
         (previous, secretBase) => void rounds.push(handleConfigChanged(app, store, discovery, previous, secretBase)),
@@ -1098,6 +1120,22 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       for (let i = 0; i < 100 && !cond(); i++) await macrotask();
     }
 
+    it('删掉的实例还没卸完，这时经文档新写进另一段：它随那个实例卸完登记，首次 apply 拿到的与文档里的都是规范化之后的', async () => {
+      const hold = deferred();
+      const f = fixture({ multi: { port: 8080 }, 'multi:a': { port: 1 } }, 'multi:a', hold.promise);
+      await registerFromDoc(f.app, f.store, f.multi);
+      await registerFromDoc(f.app, f.store, f.multi, 'multi:a');
+      f.edit({ multi: { port: 8080 } });
+      f.store.setPluginConfig('multi:c', { typo: 1, tag: 'mine' });
+      hold.resolve();
+      await f.settled();
+      const expected = { tag: 'mine', port: 8080 };
+      expect(f.applied.at(-1)).toBe(`multi:c ${JSON.stringify(expected)}`);
+      expect(f.store.getPluginConfig('multi:c')).toEqual(expected);
+      expect(f.saved.at(-1)?.plugins).toEqual({ multi: { port: 8080 }, 'multi:c': expected });
+      await f.app.stop();
+    });
+
     it('一个实例重载时清理不返回：同一轮里别的实例照常重载，新出现的后缀实例照常登记；这一轮等它关完才算走完', async () => {
       const release = deferred();
       const f = await threeInstances(release.promise);
@@ -1179,7 +1217,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         },
       },
     );
-    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d }));
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC));
     expect(push).toBeDefined();
     await app.stop();
     expect(stops).toBe(1);
@@ -1209,7 +1247,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         },
       },
     );
-    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d }));
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC));
     let release!: () => void;
     const held = new Promise<void>(resolve => (release = resolve));
     let reached!: () => void;
@@ -1244,15 +1282,15 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
   it('热重载与发现时的配置同步反复做：根激活名下的登记不随次数增长', async () => {
     const store = createConfigStore({ logLevel: 'error', plugins: {} });
     const app = createInspectableApp({ logger: silentLogger() });
-    const discovery = createPluginDiscovery(app, NO_PLUGINS, store, { prepare: d => d });
-    const { prepare } = withPluginConfigSync(app, store);
+    const discovery = createPluginDiscovery(app, NO_PLUGINS, store, NO_CONFIG_SYNC);
+    const { settle } = withPluginConfigSync(app, store);
     const held = () => rootActivation(app).resources.withdrawals.labels().length;
     await handleConfigChanged(app, store, discovery, BLANK, BLANK);
-    prepare([]);
+    settle();
     const before = held();
     for (let i = 0; i < 5; i++) {
       await handleConfigChanged(app, store, discovery, BLANK, BLANK);
-      prepare([]);
+      settle();
     }
     expect(held()).toBe(before);
     await app.stop();
@@ -1340,7 +1378,9 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     });
     const { app, store } = makeApp({});
     const warned = captureWarnsOf(app);
-    expect(withPluginConfigSync(app, store).prepare?.([mod])).toEqual([mod]);
+    const announce = withPluginConfigSync(app, store).prepare(mod, 'pl');
+    expect(warned, '交出之前不记日志').toEqual([]);
+    announce();
     // 必填的数字没有默认值、也不写占位：同步没给它写配置段
     expect(store.getAll().plugins).toEqual({});
     const [issue] = validateConfig(mod.configSchema, {});

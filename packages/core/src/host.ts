@@ -211,7 +211,7 @@ export function createHost(platform: HostPlatform): Host {
     );
   }
   installHostConfig(app, store, platform.configSync);
-  // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 App
+  // 默认值从 configSchema 派生（唯一声明来源），发现驱动把每个实例交给 App 之前当场深合并进文档
   const discovery = createPluginDiscovery(
     app,
     platform.loader,
@@ -252,7 +252,6 @@ export function createHost(platform: HostPlatform): Host {
         // 登记）：初始化迟迟不返回的插件不挡住外面改的配置生效。首批登记之前到的变更照常处理（换下文档、核对服务偏好、
         // 重载这时已在册的实例）；首批的同步与登记在同一个同步段里现读文档，用的是换下之后的那一份
         installConfigHotReload(app, store, discovery, platform.configSync);
-        // 每个定义交给 App 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
         await discovery.loadAll();
         if (shutting || restarting) return ended();
         // 各插件的 schema 与 i18n 这时都已在场：把配置文件对齐到现在的说明（文本与盘上相同时不重写）
