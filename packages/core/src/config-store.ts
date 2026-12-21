@@ -123,8 +123,8 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   /** 通知订阅方文档被改了：下一个微任务里各调一次，期间再调的合并进这一次；只调那时还登记着的 */
   changed(): void;
   /**
-   * `notes` 与上一次写成时用的说明不同（装了插件、换了语言、插件改了说明）。本进程还没写成过时为 false：那时不知道盘上
-   * 用的是哪一份，由加载完之后的那一次对齐去比文本
+   * `notes` 与上一次写成时用的说明不同（装了插件、换了语言、插件改了说明）。本进程还没写成过、也没有保存在途时为 false：
+   * 那时不知道盘上用的是哪一份，由加载完之后的那一次对齐去比文本
    */
   notesChanged(notes: ConfigNotes): boolean;
   /**
@@ -496,7 +496,8 @@ export function createConfigStore(
         if (saving === settled) saving = undefined;
       }
     },
-    notesChanged: notes => writtenNotes !== undefined && writtenNotes !== JSON.stringify(notes),
+    // 头一次保存还在途时算不同：它带的说明在发起时就定下了
+    notesChanged: notes => !!(saving || writtenNotes) && writtenNotes !== JSON.stringify(notes),
     watch(onChange) {
       if (onChangeCallback)
         throw new Error(

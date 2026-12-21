@@ -290,6 +290,37 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
     expect(JSON.stringify(notes[0])).toContain('语气');
   });
 
+  it('起完那一次对齐还没写成时热扫描装进了新插件：它的说明随后也写出去', async () => {
+    const written: string[] = [];
+    const gate = deferred();
+    const store: ConfigProvider = {
+      async save(_next, notes) {
+        written.push(JSON.stringify(notes));
+        if (written.length === 1) await gate.promise;
+      },
+    };
+    const late = definePlugin({
+      name: 'zz-late',
+      configSchema: { tone: { type: 'string', label: '语气' } },
+      apply() {},
+    });
+    const found: PluginDefinition[] = [];
+    const loader: PluginLoader = {
+      discover: async () => found.map(({ name }) => ({ name, source: name })),
+      load: async () => late,
+    };
+    // 文档里已有它的段：装进来时同步没有要改的，要写的只有说明
+    const { host } = memoryHost([], { config: { initial: { plugins: { 'zz-late': {} } }, provider: store }, loader });
+    await host.start();
+    found.push(late);
+    expect(await host.app.bind({ pluginSource }).pluginSource.use.rescan()).toEqual(['zz-late']);
+    gate.resolve();
+    await tick();
+    expect(written).toHaveLength(2);
+    expect(written[0]).not.toContain('语气');
+    expect(written[1]).toContain('语气');
+  });
+
   it('平台的 exit、addDirectory 与日志来源的 readRecent 按方法调：方法里读得到交来的那个对象', async () => {
     const receivers: boolean[] = [];
     const platform: HostPlatform = {
