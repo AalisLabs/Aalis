@@ -12,7 +12,7 @@
 
 - @aalis/runtime（破坏性）：`aalis.config.yaml` 与 `secrets.yaml` 里 YAML 认不出的标签（`!xxx`；没加引号、以 `!` 开头的值就是）按文件格式有误处理：启动时拒绝启动，运行中这次变更不生效、之后的保存拒写，报错给错误码 `TAG_RESOLVE_FAILED` 与行列，不带原文。原先只记一条警告、照读（丢掉标签，后面没写值的读成空串），宿主下一次保存就把文件里的原文换成读到的值。要当字符串的值加上引号。
 - @aalis/runtime（破坏性）：`aalis.config.yaml` 与 `secrets.yaml` 里映射的键照字面读成字符串：没加引号的 `4.10`、`007`、`0x10`、`1e3`、`~` 就是这几个名字。原先按 YAML 的值读，`4.10` 成了 `4.1`、`007` 成了 `7`、`~` 成了空串，宿主下一次保存就把文件里原来的写法换掉；靠这个写法读成 `4.1` 的键要改成要的名字。同一个映射里 `1` 与 `"1"` 这样只差引号的两个键是重复键，按文件格式有误处理：启动时拒绝启动，运行中这次变更不生效、之后的保存拒写，报错给错误码 `DUPLICATE_KEY` 与后一个键的行列，不带原文；原先照收，后一个盖掉前一个。
-- @aalis/runtime（破坏性）：`aalis.config.yaml` 与 `secrets.yaml` 里以列表、映射作键（`? [a, b]`、`{ a: 1 }: x`）、以别名作键（`*k : x`）或给键带标签（`!!int 1: x`）的按文件格式有误处理：启动时拒绝启动，运行中这次变更不生效、之后的保存拒写，报错给错误码 `NON_STRING_KEY` 与键的行列，不带原文。原先照收，键换成字符串（集合按它的流式写法，别名按它指向的值）：宿主下一次保存就把原来的写法换掉，换出来的名字与旁边的键相同时后一个盖掉前一个。
+- @aalis/runtime（破坏性）：`aalis.config.yaml` 与 `secrets.yaml` 里以列表、映射作键（`? [a, b]`、`{ a: 1 }: x`）、以别名作键（`*k : x`）或给键带 `!!str` 以外的标签（`!!int 1: x`）的按文件格式有误处理：启动时拒绝启动，运行中这次变更不生效、之后的保存拒写，报错给错误码 `NON_STRING_KEY` 与键的行列，不带原文。原先照收，键换成字符串（集合按它的流式写法，别名按它指向的值）：宿主下一次保存就把原来的写法换掉，换出来的名字与旁边的键相同时后一个盖掉前一个。
 - @aalis/core：热重载把手改进配置文件的明文移进密钥存储时，按配置文件上改动前的内容取键。原先按内存里的文档取：上一次保存没写成（被拒或写失败）时，内存里那次改动引用的键被手改的明文盖掉，共用这个键的别的实例拿到的成了这个明文。
 - @aalis/core：按配置文件重载一个实例时，内核没受理这次重载的（实例正在卸载、新配置过不了校验），不再记「插件 X 配置已变更，正在重新加载...」那一行。
 - @aalis/core、@aalis/runtime：配置的热重载在冷启动一开始、发现插件之前就接上，原先等首批插件都起完才接。启动途中手改 `aalis.config.yaml` 或 `secrets.yaml`：插件登记之前改的，首批按改后的那一份登记；登记之后改的当场按新内容重载，不等启动完。原先这份修改要等启动完才读进来，有插件的初始化一直不返回时就一直不生效。
@@ -340,7 +340,7 @@
 - @aalis/core：`apply` 交回的 Promise 实例上另挂了 `then` 的，初始化什么时候落定按这个 `then` 算，关闭等它落定才清理；原先关闭可能不等 `apply` 落定。
 - @aalis/core：一次服务变更的送达途中（如跟随的挂载回调里）自行撤回一个条目、紧接着发起管理动作的，这个动作当场把靠那个条目站着的插件一并定下要关；原先那次撤回要等正在送的这一条送完才记下，这些插件晚一次评估才被定下。
 - @aalis/core、@aalis/schema-config：配置里自己带 `constructor`（指向数组子类）的普通数组拷成普通数组；原先拷出来的是那个子类的实例，之后各次激活与 `getPlugin` 拿到的是同一个对象。
-- @aalis/core：`applyPluginConfig` 先把提交的配置照写文档的口径复制一份（整份深复制，滤掉 `__proto__` / `constructor` / `prototype` 键），运行态与文档都由这一份得出。函数这类复制不了的值在动运行态之前抛给调用方；原先运行态先换上带着它的配置，写文档时才抛，运行态与文档对不上。密钥存储里的值（组装时给的与密钥文件变更读入的）读入时照读配置文档的口径复制一份：值里各层的这三个键不收，原先只不收顶层的这三个键名、值里的由 core 在收下配置时滤掉；成环的值读入时拒收（组装时抛错，密钥文件变更时这次变更不生效），原先到登记、重载引用它的插件时才被 core 拒收。
+- @aalis/core：`applyPluginConfig` 的运行态与文档由同一份拷贝得出，收不下的值在动运行态之前抛给调用方；原先运行态先换上带着它的配置，写文档时才抛，两边对不上。密钥存储里的值照配置文档的口径收：值里各层名叫 `__proto__`、`constructor`、`prototype` 的键不收，原先只不收顶层的；成环的值读入时拒收（组装时抛错，密钥文件变更时这次变更不生效），原先到登记、重载引用它的插件时才拒收。
 - @aalis/core：一次激活装配途中就被定下要关的（描述符的 `bind` 里发起了管理动作），照样算它必需服务的使用方，提供者等它关完才开始关；原先这时它不算使用方。
 - @aalis/core（破坏性）：`defineService` 不再检查 `name` 是不是字符串、`bind` 是不是函数（这两种入参违反它的声明类型）；空串与纯空白的 `name` 照旧抛错。
 - @aalis/core（破坏性）：删 `App.plugin()`。它与 `app.plugins.register()` 是同一件事，登记插件改用后者，参数与返回值相同。
@@ -426,14 +426,13 @@
 
 ### 底座不用别的插件的服务
 
-- @aalis/api-host-config（破坏性）：去掉事件 `host-config:changed` 与类型 `HostConfigChange`，配置文档在内存里改了之后改由 `HostConfig.watch(fn)` 通知，通知的情形与原先发事件的相同。`fn` 不带改了哪里，在改动之后的下一个微任务里调，期间的多次改动合并成一次；`fn` 抛错或返回被拒的 Promise 由宿主记一条 error，不影响别的订阅方；返回退订，要随激活撤回的经选择层的 `follow` 登记。原先宿主经事件总线每改一次发一次，带改了哪个实例的配置段（`{ instanceId }`）或整份文档（`{ document: true }`），一次写入可能连带几次，监听器出错由事件总线记；事件总线没有提供者时谁都收不到。不再依赖 @aalis/api-events。自己提供 `host-config` 的宿主要实现 `watch`。
-- @aalis/core、@aalis/runtime（破坏性）：不再发 `host-config:changed`，提供的 `host-config` 实现上一条的 `watch`。不再依赖 @aalis/api-events。
-- @aalis/api-host-config：只读窄面 `ownHostConfig` 加 `watch(fn)`，同 `HostConfig.watch`（整份文档里哪里变了都通知）：只要通知、不写文档的插件不必声明整份 `hostConfig`。
+- @aalis/core、@aalis/runtime（破坏性）：去掉事件 `host-config:changed` 与类型 `HostConfigChange`，配置文档在内存里改了之后改由 `HostConfig.watch(fn)` 通知，除另有条目写明的，通知的情形与原先发事件的相同。`fn` 不带改了哪里，在改动之后的下一个微任务里调，期间的多次改动合并成一次；`fn` 抛错或返回被拒的 Promise 由宿主记一条 error，不影响别的订阅方；返回退订，要随激活撤回的经选择层的 `follow` 登记。原先宿主经事件总线每改一次发一次，带改了哪个实例的配置段（`{ instanceId }`）或整份文档（`{ document: true }`），一次写入可能连带几次，监听器出错由事件总线记；事件总线没有提供者时谁都收不到。不再依赖 @aalis/api-events。自己提供 `host-config` 的宿主要实现 `watch`。
+- @aalis/core：只读窄面 `ownHostConfig` 加 `watch(fn)`，同 `HostConfig.watch`（整份文档里哪里变了都通知）：只要通知、不写文档的插件不必声明整份 `hostConfig`。
 - @aalis/plugin-session-server：新增可选依赖 `host-config`（只读窄面），配置文档变了经它的 `watch` 得知；@aalis/plugin-i18n、@aalis/plugin-trigger-policy 经已声明的只读窄面得知。
 - @aalis/plugin-i18n、@aalis/plugin-webui-server：事件总线没有提供者时，配置文档变了也照常重算「需要处理」（webui-server 同时推 `plugins.changed`）；原先这时收不到通知。
-- @aalis/api-host-config（破坏性）：`HostConfig` 加 `danglingSecrets()`：列出配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用（字段位置与键）。
+- @aalis/core（破坏性）：`HostConfig` 加 `danglingSecrets()`：列出配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用（字段位置与键）。
 - @aalis/core、@aalis/runtime（破坏性）：不再向诊断服务登记检查项 `config.secrets`，同一份事实改经 `danglingSecrets()` 交出；不再依赖 `@aalis/api-doctor`。启动时给缺服务的插件记的 warn 只点名此刻没有提供者的服务：「插件 "X" 依赖未满足，未激活：缺少服务 a、b」，原先还写沿依赖链追到的根（如「（Y 失败：…）」「（没有已装的插件提供）」），根因看诊断与管理页。悬空密钥引用的那条 error 里「在 WebUI 重新填写」改为「重新填写」。
-- @aalis/api-host-config：新描述符 `hostConfigNotes`（服务名 `host-config-notes`，`render(value)`）：宿主把写进配置文件的说明交给它换成文字。
+- @aalis/core：新描述符 `hostConfigNotes`（服务名 `host-config-notes`，`render(value)`）：宿主把写进配置文件的说明交给它换成文字。
 - @aalis/plugin-i18n：提供 `host-config-notes`，按宿主读者的语言渲染。
 - @aalis/plugin-doctor：内置检查项 `config.secrets`（原先由宿主登记）：读 `danglingSecrets()`，id 与级别不变，说明里的「secrets.yaml」改写「密钥存储」；宿主配置服务不在时报通过。
 - @aalis/schema-config：配置不合法与缺配置项的四句报错去掉「在 WebUI 或配置文件中」，只说「改正后生效」「填入后生效」（英文同样去掉）：在哪里改由宿主应用决定，装没装 WebUI 这个包不知道。
@@ -441,7 +440,7 @@
 ### 底座的导出名不带应用的名字
 
 - @aalis/runtime（破坏性）：`startAalis` 改名 `start`，`StartAalisOptions` 改名 `StartOptions`。
-- @aalis/api-host-config（破坏性）：配置文档的类型 `AalisConfig` 改名 `ConfigDocument`；经 declaration merging 往里加字段的，接口名跟着改。
+- @aalis/core（破坏性）：配置文档的类型 `AalisConfig` 改名 `ConfigDocument`；经 declaration merging 往里加字段的，接口名跟着改。
 - @aalis/api-events（破坏性）：事件表 `AalisEvents` 改名 `EventMap`；经 declaration merging 声明事件的，接口名跟着改。
 - create-aalis：生成的 `index.mjs` 调 `start`，并写明 `name: 'Aalis'`。
 
@@ -498,7 +497,7 @@
 
 ### 改插件配置时由宿主补默认值、裁剪
 
-- @aalis/api-host-config（破坏性）：删 `HostConfig.trimUnknownFields`。`applyPluginConfig` 先按宿主的配置政策规范化提交（补 `configSchema` 派生的默认值，宿主裁剪时删掉 schema 外字段，与加载插件时同步配置同一政策），再拆密钥、更新运行态、写文档；提交里顶层值为 `null` 的键是清空：有默认值的原地回到默认值，没有的删掉。结果 `applied` 加 `changed`（这个实例在文档里的那一段变没变）与 `trimmed`（裁掉的字段路径，分组里的写成 `组.键`）。原先它把提交原样写进文档，经它写进去的 schema 外字段要到下次启动或配置热重载才裁掉。
+- @aalis/core（破坏性）：删 `HostConfig.trimUnknownFields`。`applyPluginConfig` 先按宿主的配置政策规范化提交（补 `configSchema` 派生的默认值，宿主裁剪时删掉 schema 外字段，与加载插件时同步配置同一政策），再拆密钥、写文档、更新运行态；提交里顶层值为 `null` 的键是清空：有默认值的原地回到默认值，没有的删掉。结果 `applied` 加 `changed`（这个实例在文档里的那一段变没变）与 `trimmed`（裁掉的字段路径，分组里的写成 `组.键`）。原先它把提交原样写进文档，经它写进去的 schema 外字段要到下次启动或配置热重载才裁掉。
 - @aalis/core：`applyPluginConfig` 照上一条实现，裁掉字段时记一条 warn「配置同步：<实例> 裁掉 schema 外字段 [...]」，与配置同步同一句；被拒时不记。
 - @aalis/plugin-webui-server：保存插件配置与新建实例不再自己补默认值、裁剪，交给 `applyPluginConfig`，响应的 `ignored`、`removed` 按宿主带回的 `trimmed` 分，裁剪的 warn 由宿主记。「配置无改动」按宿主说的运行态与文档都没变判定：提交的密钥明文与已存的相同时也回「无改动」，原先回「已更新」。
 
@@ -1170,7 +1169,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 配置文件
 
 - @aalis/schema-config（破坏性）：`defaultsFrom` 给必填的 `string`、`textarea` 字段产出空串占位，条件是字段是密钥或没有默认值。宿主同步插件配置时把占位写进配置文档：必填的 API key 写成 `apiKey: ""`；带默认值的必填密钥（如 @aalis/plugin-memory-mongodb 的 `uri`）同样写成空串，默认值不写进文件。在 WebUI 把这类字段提交成 `null` 时回到空串，`GET /api/plugins` 的 `defaultConfig` 也带上占位。`required` 字段的空串与没写同义：没有默认值的照旧激活失败、进「需要处理」，有默认值的照旧用默认值。`select`、数字、列表等别的类型，与数组元素里的字段，都不产出。原先密钥字段一律不产出，没写默认值的字段不产出，WebUI 提交 `null` 时删掉没有默认值的键。
-- @aalis/api-host-config：插件定义上加可选的 `hostConfigKeys`（类型 `HostConfigKeyNote`），声明插件写进配置文档顶层的键的标签与说明，值是映射时可以带各子键的说明。
+- @aalis/core：插件定义上加可选的 `hostConfigKeys`（类型 `HostConfigKeyNote`），声明插件写进配置文档顶层的键的标签与说明，值是映射时可以带各子键的说明。
 - @aalis/plugin-session-settings：定义里声明它写进配置文档顶层的 `sessionConfig` 与 `platforms`、`platformTypes` 两段的说明，中英两份。
 - @aalis/plugin-authority：定义里声明它写进配置文档顶层的 `owners`、`deniedCapabilities`、`authorityOverrides`、`authorityGroups` 四个键的说明，中英两份。
 - @aalis/api-webui（破坏性）：`PluginBlockers` 加必有的 `invalid`（类型 `ConfigIssueView`，与 `ErrorResponse.issues` 的每项同一形状），列出插件实例没停用时配置里不合法的值（`validateConfig` 报的 invalid，密钥引用算合法），插件列表的每一行与「需要处理」的插件项都带它。「需要处理」的插件项也收配置里有不合法的值的插件，这样的插件可以照常在运行，插件项的 `state` 因此放宽成 `PluginState`。原先插件项只有失败与缺服务两种，`state` 只取 `error`、`pending`。
@@ -1179,7 +1178,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/core、@aalis/runtime：写配置文件时，每个键上方按它的说明写一行整行注释（「标签：说明」，括注必填、密钥与文件里看不到的默认值），文件开头一行讲这条规则。说明取自宿主设置的 schema、各插件的 `configSchema` 与定义上的 `hostConfigKeys`，语言由 `host-config-notes` 的提供者定（见「底座不用别的插件的服务」一节），没有提供者时按原文。写在行尾的注释留着，各键保持文件里的次序，新出现的键按说明的次序插进去；schema 里有、文件里没有的字段写成注释掉的键（全局层由服务偏好承担的会话设置项除外）；顶层键之间、插件段之间各空一行，显式的空值写成空。别的整行注释不保留，没有说明来源的段（已卸载插件留下的）只留值与行尾注释。原先每次保存整份重写：注释全丢，顶层键按 `logLevel`、`plugins`、`disabledPlugins`、`servicePreferences`、`pluginServicePreferences`、其余在后的固定次序输出。
 - @aalis/core、@aalis/runtime：`start` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载、与登记了新实例的热扫描，在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
 - @aalis/core（破坏性）：`ConfigProvider.save` 多收第二个参数 `notes`（各键的说明，类型 `ConfigNotes`）。新导出类型 `ConfigNotes`、`KeyNote`。
-- @aalis/api-host-config（破坏性）：`HostConfig` 加 `unreferencedSecrets()` 与 `removeSecret(key)`。前者列出密钥存储里没有被任何配置段引用的键，只有键名；后者删其中一个，`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，键不在前者列出的里面时抛错。自己提供 `host-config` 的宿主要实现这两个方法。
+- @aalis/core（破坏性）：`HostConfig` 加 `unreferencedSecrets()` 与 `removeSecret(key)`。前者列出密钥存储里没有被任何配置段引用的键，只有键名；后者删其中一个，`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，键不在前者列出的里面时抛错。自己提供 `host-config` 的宿主要实现这两个方法。
 - @aalis/core：实现上一条的两个方法。手加进 `secrets.yaml`、卸载后留下而没有被引用的键，原先只能手改文件删。
 - @aalis/api-webui（破坏性）：`PluginListResponse` 加必有的 `leftovers`（配置文档里没有装载的插件留下的段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败；每项 `{ instanceId, config }`）与 `unreferencedSecrets`（密钥存储里没人引用的键）；路由表加 `DELETE /api/plugins/:instanceId/leftover` 与 `DELETE /api/secrets/:key`。
 - @aalis/plugin-webui-server：`GET /api/plugins` 交出上一条的两样；两个删除路由：删段连同停用标记去掉再落盘，落盘之后只有它引用的密钥随之删掉，落盘失败时段与停用标记放回文档；删密钥只收没人引用的键。不收的回 400，落盘被拒回 409、写盘失败回 500。
@@ -1845,7 +1844,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 改插件配置与新建实例受理了就写配置，不等插件做完
 
-- @aalis/core、@aalis/api-host-config（破坏性）：`applyPluginConfig` 在重载或登记受理时就提交密钥、写配置文档并落盘，返回时不等重载或登记做完，实例可能还在关或还在初始化，结果看插件状态；共用被改动密钥的其他实例的重载同样只发起、不等。新的后缀实例改成先登记、受理了才写文档与密钥，登记被拒时什么都不写（原先先写、被拒再撤回）。原先等重载或登记做完才写文档、才返回，插件的 `apply` 或清理不返回时一直不返回，配置也没写进文件。经它改配置的 WebUI 保存与新建实例、@aalis/plugin-mcp-client 的 `mcp_set_server_enabled` 随之在受理时返回。
+- @aalis/core（破坏性）：`applyPluginConfig` 在重载或登记受理时就落盘、返回，不等重载或登记做完，实例可能还在关或还在初始化，结果看插件状态；共用被改动密钥的其他实例的重载同样只发起、不等。原先等重载或登记做完才写文档、才返回，插件的 `apply` 或清理不返回时一直不返回，配置也没写进文件。经它改配置的 WebUI 保存与新建实例、@aalis/plugin-mcp-client 的 `mcp_set_server_enabled` 随之在受理时返回。
 - @aalis/plugin-webui-server：`PUT /api/plugins/:name/config` 与 `POST /api/plugins/:name/instances` 的回执按落盘完成那一刻的实例状态写：已经激活失败的照旧说明失败及原因，还在关或还在初始化的写「尚未激活，结果以插件列表为准」。
 - @aalis/plugin-webui-server：`POST /api/auth/token/regenerate` 与 `/api/auth/token/fixed` 的回应设新口令的登录 cookie。改成固定口令在宿主受理时就回应，不等本插件按新配置重载做完，回应之前旧实例换成新口令与 `fixed` 模式。@aalis/plugin-webui-client：换口令之后不再另外登录；原先拿交回的口令 `POST /api/auth/login`，改成固定时这一步会落进新旧实例交替的空档。
 

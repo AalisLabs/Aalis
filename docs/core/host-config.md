@@ -12,21 +12,7 @@
 
 ## 配置文档类型
 
-```ts
-interface ConfigDocument {
-  logLevel: string;
-  plugins: Record<string, Record<string, unknown>>;
-  /** 被禁用的插件实例 id；宿主登记插件时据此以禁用态登记 */
-  disabledPlugins?: string[];
-  /** 服务偏好：serviceName → preferred contextId；宿主启动时与配置热重载时应用到服务容器 */
-  servicePreferences?: Record<string, string>;
-  /** 本插件偏好：插件实例 id → (serviceName → preferred contextId)，只对那个插件生效；应用时机同 servicePreferences */
-  pluginServicePreferences?: Record<string, Record<string, string>>;
-  [key: string]: unknown;
-}
-```
-
-`ConfigDocument` 只声明宿主层字段。各域业务字段经 declaration merging 注入；`[key: string]: unknown` 兜底，未做 declaration merging 的插件也能读到自己的顶层字段（类型为 `unknown`）。
+各字段见 [配置系统](config.md#configdocument-结构)。`ConfigDocument` 只声明宿主层字段（`logLevel`、`plugins`、`disabledPlugins` 与两层服务偏好）。各域业务字段经 declaration merging 注入；`[key: string]: unknown` 兜底，未做 declaration merging 的插件也能读到自己的顶层字段（类型为 `unknown`）。
 
 ```ts
 import type {} from '@aalis/core'; // declaration merging 锚点
@@ -127,7 +113,7 @@ type ApplyPluginConfigResult =
 
 新键是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标，被占用时依次加 `-2`、`-3`。宿主没有密钥存储时不拆，值原样进文档。本次提交新引入的悬空引用（键不在密钥存储里或在里面但值是空的，也不是这次写入的）被拒绝：抛错，运行态与文档都不动；提交前就悬空、原样带回的不拦。
 
-返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载，或新的后缀实例登记被拒）时为 `{ status: 'refused' }`，文档与密钥都与提交之前相同。受理后为 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进配置文件（密钥先写，新填的值可能已经写进密钥存储）。文档先于运行态写下：重载叫停的那次激活在取消时读到的已是这一份，它又提交同一个实例的，以这一份为底，以后写的为准。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
+返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载、新的后缀实例登记被拒，或填进密钥的原值之后嵌套过深）时为 `{ status: 'refused' }`，文档与密钥都与提交之前相同。受理后为 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进配置文件（密钥先写，新填的值可能已经写进密钥存储）。文档先于运行态写下：重载叫停的那次激活在取消时读到的已是这一份，它又提交同一个实例的，以这一份为底，以后写的为准。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
 
 ## 变化通知
 

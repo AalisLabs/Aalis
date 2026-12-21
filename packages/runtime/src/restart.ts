@@ -16,7 +16,7 @@ export const READY_MESSAGE = 'aalis:ready';
 /**
  * 向重启本进程的父进程报就绪，发送落定（或本进程不是带 IPC 启动的）时兑现。父进程据此决定放手退出，还是判定本次更新失败并回滚。
  *
- * 发送必须带回调，本进程不能因为报就绪而死：父进程等 ready 超时后会断开通道再退出，这时 `process.send` 仍在、通道已关。
+ * 发送必须带回调，本进程不能因为报就绪而死：父进程等 ready 超时后就退出，这时 `process.send` 仍在、通道已关。
  * 带回调时发不出去的错误（ERR_IPC_CHANNEL_CLOSED）交给回调；不带时 Node 在下一拍往 process 上发没人监听的 'error'，
  * 升级成未捕获的异常、被 start.ts 的处理函数接住并 exit(1)，同步的 try/catch 接不住。症状是「一重启就没、手动启动就好」。
  */
