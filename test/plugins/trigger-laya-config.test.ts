@@ -51,8 +51,11 @@ describe('trigger-laya 配置解析', () => {
     expect(warnings).toEqual([expect.stringContaining('historyRows')]);
   });
 
-  it('小于一秒的正禁言时长至少禁言一秒', () => {
-    expect(readConfig({ muteTimeSeconds: 0.5 }).muteTimeSeconds).toBe(1);
+  it('小于一秒的禁言时长按缺省的 60 秒算，写一条告警', () => {
+    const warnings: string[] = [];
+    const parsed = parseConfig(configSchema, { muteTimeSeconds: 0.5 }, { warn: w => warnings.push(w) });
+    expect(normalizeConfig(parsed).muteTimeSeconds).toBe(60);
+    expect(warnings).toEqual([expect.stringContaining('muteTimeSeconds')]);
   });
 
   it('坏地址提前拒绝', () => {

@@ -916,9 +916,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       function: {
         name: 'subagent_set_setting',
         description: [
-          '改一个直接子代理（本会话派出的子会话，不含它再派出的）这个会话自己那一层的一项设置，下一轮起生效。',
-          '写法同 /session.set：key 是项名，几个插件同名时写「<实例 id>/<键>」；value 是取值的文字，模型写「<提供者实例 id>/<模型 id>」，列表用逗号分隔；列表与映射写 []、文字传空串即设成空。',
-          '只写值，不能恢复继承。项写错、不适用或重名时，回执列出能改的项。每次调用都要 owner 确认。',
+          '改一个直接子代理（本会话派出的子会话，不含它再派出的）这个会话自己那一层的一项设置，从下一次用到它时生效。',
+          '写法同指令 session.set：key 是项名，几个插件同名时写「<实例 id>/<键>」；value 是取值的文字，模型写「<提供者实例 id>/<模型 id>」，列表用逗号分隔；列表与映射写 []、文字传空串即设成空。',
+          '只写值，不能恢复继承。项写错、不适用或重名时，回执列出能改的项。',
         ].join('\n'),
         parameters: {
           type: 'object',

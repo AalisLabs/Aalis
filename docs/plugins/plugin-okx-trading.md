@@ -33,7 +33,7 @@ export default definePlugin({
 | `baseUrl` | string | `'https://www.okx.com'` | API 地址：默认实盘地址，可改为自定义域名；经 [network 服务](../services/network.md)按本实例的出口连。声明 `format: 'base-url'`：不是 http 或 https 的完整地址、带查询串或片段（`?` 或 `#` 之后的部分：插件在它后面拼路径）或带用户名或密码时，由配置校验报错，激活报配置错误，不回落到默认地址 |
 | `demo` | boolean | `true` | 模拟盘：启用后将使用模拟交易环境，强烈建议先在模拟盘测试 |
 | `confirmRealMoney` | boolean | `false` | 确认实盘风险：关闭模拟盘、用真实资金交易时须打开以确认风险；不打开时只保留查询，不提供下单、策略与划转等交易工具。 |
-| `timeoutMs` | number | `15000` | 请求超时 (ms) |
+| `timeoutMs` | number | `15000` | 请求超时 (ms)，不小于 1000 |
 | `enableTrading` | boolean | `true` | 启用交易工具：关闭后仅保留查询类工具，不暴露下单/撤单操作 |
 | `enableAlgo` | boolean | `false` | 启用策略委托：启用止盈止损 / 计划委托工具 |
 | `enableTransfer` | boolean | `false` | 启用资金划转：启用资金账户划转工具 |

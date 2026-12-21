@@ -38,9 +38,9 @@ definePlugin({
 | `apiKey` | string | 必填 | API Key（secret） |
 | `baseUrl` | string | `'https://api.openai.com/v1'` | Base URL |
 | `model` | string | `'whisper-1'` | 模型 |
-| `timeoutMs` | number | `600000` | 请求超时 (ms)：整段上传与识别的最长时间，超时即中止，默认 10 分钟。 |
+| `timeoutMs` | number | `600000` | 请求超时 (ms)：整段上传与识别的最长时间，超时即中止，默认 10 分钟，不小于 1000。 |
 
-`timeoutMs` 默认取宽（10 分钟）：这道闸的目的是掐断真正卡死的请求，不是给长音频限速。实际生效下限为 1000，更小的值按 1000 处理；与 http(s) 音频下载的 15 秒超时相互独立。
+`timeoutMs` 默认取宽（10 分钟）：这道闸的目的是掐断真正卡死的请求，不是给长音频限速；与 http(s) 音频下载的 15 秒超时相互独立。
 
 `apiKey` 为必填：没填时插件激活失败，报「缺少配置项 apiKey」，WebUI 把它标成待配置，不注册服务；不使用本插件时应在插件管理中禁用。请求地址为 `baseUrl`（去除末尾斜杠）直接拼接 `/audio/transcriptions`，插件不会自动补版本前缀，因此 `baseUrl` 应写到版本前缀为止（例如 OpenAI 官方为 `https://api.openai.com/v1`）。登记 `asr` 服务时的优先级是插件里的常量 50（本地的 whisper.cpp 为 80，排在它前面），只作第一方提供者之间的默认先后，不可配置。转写由 media 调用，用哪个音频后端由 media 的 `audio.prefer` 定（处理器名为 `asr:<插件实例 id>`）：指定的处理器存在则直接采用，否则在统一音频池（含具备音频能力的 LLM）中取优先级最高者。服务偏好 `servicePreferences.asr` 只决定 `asr` 服务的当前提供者，在 media 的统一音频池里只在优先级相同时决胜。
 
@@ -51,4 +51,4 @@ definePlugin({
 
 ## 配置校验
 
-`apiKey` 的显式无效值、`baseUrl` 的错误类型、不是 http 或 https 的完整地址、带查询串或片段（插件在它后面拼路径）或带用户名或密码的地址会在服务注册前报配置错误；`baseUrl` 的写法由它声明的 `format: 'base-url'` 交配置校验判。未填 `apiKey` 仍报缺失；`timeoutMs` 小于 1000 时仍夹到 1000 毫秒。
+`apiKey` 的显式无效值、`baseUrl` 的错误类型、不是 http 或 https 的完整地址、带查询串或片段（插件在它后面拼路径）或带用户名或密码的地址会在服务注册前报配置错误；`baseUrl` 的写法由它声明的 `format: 'base-url'` 交配置校验判。未填 `apiKey` 仍报缺失；`timeoutMs` 小于 1000 时告警并用默认值。

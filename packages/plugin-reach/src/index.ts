@@ -17,12 +17,14 @@ import {
   type CommandProxy,
   judgeReach,
   matchesRule,
+  type NetworkSetting,
   NO_LOCAL_EFFECT,
   type ProtectedLists,
   type Reach,
   type ReachService,
   reach,
   resolveReach,
+  type SessionBoundary,
   TIER_TRAITS,
   withRealRoots,
 } from '@aalis/api-reach';
@@ -76,13 +78,14 @@ const TIER_TEXTS: Record<AccessTier, { label: TextRef; summary: TextRef }> = {
 };
 
 // 四项都可按会话覆盖：适用全部会话种类，子会话建立时照抄父会话此刻的值、之后固定；只有 owner 能改。档位哪一层都没设时见
-// unsetTier
+// unsetTier。它们管放行，是严格字段（onInvalid: 'error'）：某一层的值认不出时不取更宽的一层，按最窄的算（valuesOf）
 const configSchema = defineConfig({
   tier: {
     type: 'select',
     label: t('tierLabel'),
     description: t('tierDescription'),
     options: ACCESS_TIERS.map(tier => ({ label: TIER_TEXTS[tier].label, value: tier })),
+    onInvalid: 'error',
     session: { prominence: 'composer', fixedInChild: true, unset: t('tierUnset') },
   },
   noConfirm: {
@@ -90,6 +93,7 @@ const configSchema = defineConfig({
     label: t('noConfirmLabel'),
     description: t('noConfirmDescription'),
     default: false,
+    onInvalid: 'error',
     session: { prominence: 'common', fixedInChild: true, popoverOf: 'tier' },
   },
   onBoundary: {
@@ -101,6 +105,7 @@ const configSchema = defineConfig({
       { label: t('onBoundaryDeny'), value: 'deny' },
     ],
     default: 'ask',
+    onInvalid: 'error',
     session: { prominence: 'advanced', fixedInChild: true },
   },
   network: {
@@ -113,6 +118,7 @@ const configSchema = defineConfig({
       { label: t('networkOff'), value: 'off' },
     ],
     default: 'tier',
+    onInvalid: 'error',
     session: { prominence: 'advanced', fixedInChild: true },
   },
   limitSeconds: {
@@ -236,10 +242,20 @@ async function run(caps: Caps): Promise<void> {
       return value && { value, label: TIER_TEXTS[value].label };
     },
   });
-  /** 会话此刻生效的各项，档位没设时按受众 */
-  const valuesOf = (sessionId: string, at: Parameters<typeof fields.get>[1]) => {
-    const values = fields.get(sessionId, at);
-    return { ...values, tier: values.tier ?? unsetTier(sessionId) };
+  /**
+   * 会话此刻生效的各项：档位没设时按受众；坏值原样交来，按最窄的算（关闭、不免确认、直接拒绝、不联网）。触及读这四项只经这里
+   */
+  const valuesOf = (
+    sessionId: string,
+    at: Parameters<typeof fields.get>[1],
+  ): SessionBoundary & { network: NetworkSetting } => {
+    const { tier, noConfirm, onBoundary, network } = fields.get(sessionId, at);
+    return {
+      tier: tier === undefined ? unsetTier(sessionId) : (ACCESS_TIERS.find(each => each === tier) ?? 'off'),
+      noConfirm: noConfirm === true,
+      onBoundary: onBoundary === 'ask' ? 'ask' : 'deny',
+      network: network === 'tier' || network === 'on' ? network : 'off',
+    };
   };
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   /** 此刻没有可用的沙箱的原因：没有插件提供，或提供的那一家报不能用；能用时没有 */

@@ -35,7 +35,7 @@ export default definePlugin({
 | `enableTools` | boolean | `true` | 注册 Agent 工具：为模型注册结构化工具（推荐保持开启） |
 | `enableCommands` | boolean | `true` | 注册斜杠指令：为用户注册指令 maimai |
 | `defaultBindOnPrivateChat` | boolean | `true` | 私聊缺省绑定：在 OneBot 私聊中，若调用者未绑定但其 QQ 已注册查分器账号，自动以其 QQ 查分 |
-| `timeoutMs` | number | `30000` | 请求超时 (ms)：查分器 API 单次请求的超时时间 |
+| `timeoutMs` | number | `30000` | 请求超时 (ms)：查分器 API 单次请求的超时时间，不小于 1000 |
 
 ## 指令
 

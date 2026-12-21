@@ -36,6 +36,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('timeoutMsLabel'),
     default: 30000,
+    min: 1000,
     description: t('timeoutMsDescription'),
   },
 });
@@ -65,7 +66,7 @@ class OpenAIEmbeddingService implements EmbeddingService {
     this.model = model;
     this.modelId = `openai:${model}`;
     this.apiKey = apiKey;
-    this.timeoutMs = Math.max(1000, timeoutMs);
+    this.timeoutMs = timeoutMs;
   }
 
   async embed(text: string, options?: EmbeddingRequestOptions): Promise<number[]> {

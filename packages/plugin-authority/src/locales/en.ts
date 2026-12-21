@@ -125,6 +125,7 @@ export default defineLocale<Source>()({
   platformTypeLayer: '{layer} "{platform} ({type})"',
   optionInGroup: '{group} ({option})',
   noneTicked: 'None ticked',
+  strictInvalid: '{value} (invalid, treated as the strictest choice)',
   scopePlaces: '{count, plural, =1 {1 place sets its own} other {{count} places set their own}}',
   scopeSessions: '{count, plural, =1 {1 session sets its own} other {{count} sessions set their own}}',
   plugin: 'Plugin',

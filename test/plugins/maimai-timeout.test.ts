@@ -65,7 +65,7 @@ describe('plugin-maimai: 查分器请求必须带超时', () => {
 
   it('对端不应答时在 timeoutMs 内以错误结果返回，而不是一直阻塞', async () => {
     vi.stubGlobal('fetch', hangingFetch());
-    const registry = await setup(1000); // 实现有 1000ms 地板
+    const registry = await setup(1000); // timeoutMs 的下限是 1000
     const outcome = await Promise.race([
       registry
         .execute('maimai_get_player_info', { friend_code: '123' }, toolRequest({ sessionId: 's1' }))

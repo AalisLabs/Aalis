@@ -30,9 +30,9 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `apiKey` | string | 必填 | Serper API Key：Serper.dev API 密钥（secret）。**缺失时 apply 直接抛错，插件转 error 态**——启动不中断，但网络搜索不可用 |
-| `maxPerMinute` | number | `10` | 每分钟最大次数：频率限制：每分钟最多搜索次数 |
-| `maxPerDay` | number | `100` | 每天最大次数：频率限制：每天最多搜索次数 |
-| `maxConcurrent` | number | `3` | 最大并发：同时进行的搜索请求数上限 |
+| `maxPerMinute` | number | `10` | 每分钟最大次数：频率限制：每分钟最多搜索次数，不小于 1 |
+| `maxPerDay` | number | `100` | 每天最大次数：频率限制：每天最多搜索次数，不小于 1 |
+| `maxConcurrent` | number | `3` | 最大并发：同时进行的搜索请求数上限，不小于 1 |
 | `defaultNumResults` | number | `5` | 默认结果数：每次搜索返回的结果条数 |
 | `enableCompression` | boolean | `false` | 启用搜索结果压缩：启用后，搜索结果将先经过模型压缩整合后再返回给 Agent，减少 Token 消耗并提升信息质量。 |
 | `compressionPrompt` | textarea | `''` | 压缩提示词：自定义压缩搜索结果的提示词。留空使用默认提示。提示词中用 {query} 代表搜索关键词、{results} 代表搜索结果（不写 {results} 模型就收不到结果）。 |

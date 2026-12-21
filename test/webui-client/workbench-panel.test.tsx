@@ -202,7 +202,7 @@ describe('右侧面板与会话头', () => {
     app = await renderApp('/s/s1/settings', { ...subscribe(), 'session/config/get': () => ({ items: rows }) }, PLUGINS);
     await panel().findByRole('group', { name: '人设' });
     expect(requests('session/config/get')).toEqual([{ sessionId: 's1' }]);
-    expect(panel().getByText('改动从下一轮起生效')).toBeTruthy();
+    expect(panel().getByText('改了的项从下一次用到它时生效')).toBeTruthy();
     expect(settingRow('人设').getByText('群聊人设')).toBeTruthy();
     expect(settingRow('人设').getByText('来自：平台档')).toBeTruthy();
     expect(settingRow('开关项').getByRole('switch', { name: '开关项' }).getAttribute('aria-checked')).toBe('true');

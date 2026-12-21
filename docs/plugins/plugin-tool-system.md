@@ -36,18 +36,18 @@ export default definePlugin({
 |---|---|---|---|
 | `shell` | object | — | Shell 工具 |
 | `shell.enabled` | boolean | `true` | 启用 Shell 工具 |
-| `shell.maxOutputSize` | number | `65536` | 最大输出字节：`exec` 结果里 stdout、stderr 各自保留的上限 |
+| `shell.maxOutputSize` | number | `65536` | 最大输出字节：`exec` 结果里 stdout、stderr 各自保留的上限，不小于 1 |
 | `file` | object | — | 文件工具 |
 | `file.enabled` | boolean | `true` | 启用文件工具 |
-| `file.maxReadSize` | number | `1048576` | 最大读取字节 |
-| `file.maxSearchBytes` | number | `1048576` | 单次搜索最大扫描字节 |
-| `file.maxWriteSize` | number | `10485760` | 最大写入字节（`file_edit`、`file_append` 的原文也不能超过它） |
+| `file.maxReadSize` | number | `1048576` | 最大读取字节，不小于 1 |
+| `file.maxSearchBytes` | number | `1048576` | 单次搜索最大扫描字节，不小于 1 |
+| `file.maxWriteSize` | number | `10485760` | 最大写入字节，不小于 1（`file_edit`、`file_append` 的原文也不能超过它） |
 | `system` | object | — | 系统工具 |
 | `system.enabled` | boolean | `true` | 启用系统工具 |
 | `http` | object | — | HTTP 工具 |
 | `http.enabled` | boolean | `true` | 启用 HTTP 工具 |
-| `http.defaultTimeout` | number | `30000` | 默认超时 (ms)：http_request 的默认超时；http_download 不另设超时，等多久由工具执行器的让出时限管 |
-| `http.maxResponseSize` | number | `1048576` | 最大响应字节 |
+| `http.defaultTimeout` | number | `30000` | 默认超时 (ms)，不小于 1000：http_request 的默认超时；http_download 不另设超时，等多久由工具执行器的让出时限管 |
+| `http.maxResponseSize` | number | `1048576` | 最大响应字节，不小于 1 |
 
 各工具启用开关的显式值无效时，插件拒绝激活。
 

@@ -404,7 +404,11 @@ describe('subagent_set_setting 经工具注册表与权限守卫', () => {
         )
       ).content;
     const persona = (child: string) => agentFields.reader().get(child).persona;
-    return { mineChild, roomChild, run, persona };
+    const description = () =>
+      host.tools.use
+        .getDefinitions({ selection: { groups: ['subagent'], switches: {} } })
+        .find(({ function: { name } }) => name === 'subagent_set_setting')?.function.description;
+    return { mineChild, roomChild, run, persona, description };
   }
 
   const OFF = { authorityOverrides: { 'tool:subagent_set_setting': { confirm: false } } };
@@ -416,8 +420,10 @@ describe('subagent_set_setting 经工具注册表与权限守卫', () => {
     expect(persona(mineChild.id)).toBe('default');
   });
 
-  it('owner 关掉了确认：owner 发起的照常写，不弹', async () => {
-    const { mineChild, run, persona } = await setup(OFF);
+  it('owner 关掉了确认：owner 发起的照常写，不弹；交给模型的说明不写要谁确认（门槛可以改），写什么时候生效', async () => {
+    const { mineChild, run, persona, description } = await setup(OFF);
+    expect(description()).toContain('从下一次用到它时生效');
+    expect(description()).not.toContain('确认');
     const out = await run({ sessionId: MINE, platform: 'onebot', userId: OWNER.userId, inbound: {} }, mineChild.id);
     expect(out).toContain('已改');
     expect(persona(mineChild.id)).toBe('<人设>');

@@ -146,24 +146,56 @@ describe('按会话的开关字段与 selectionOf', () => {
     expect((field.session as { minLevel?: number }).minLevel).toBeUndefined();
   });
 
-  it('哪一层都没设时开关是空表、分组按会话从哪里建的算；写了的层按那一层；取值不是 on 或 off 的那一层按没设处理并告警', async () => {
-    const started = await startSettings({
-      doc: { sessionConfig: { platforms: { cli: { [TOOLS]: { toolSwitches: { zz_x: '<坏值>' } } } } } },
-      fields: [toolsPlugin],
-      owners: [OWNER],
-    });
+  it('哪一层都没设时开关是空表、分组按会话从哪里建的算；写了的层按那一层；取值不是 on 或 off 的写不进去', async () => {
+    const started = await startSettings({ fields: [toolsPlugin], owners: [OWNER] });
     apps.push(started.app);
-    const { sm, admin, warns } = started;
+    const { sm, admin } = started;
     const registry = started.app.bind({ tools }).tools.use;
     const local = await sm.createSession({ name: '本机会话' }, { createdFrom: 'webui' });
     expect(registry.selectionOf(local.id, 'webui')).toEqual({ groups: ['*'], switches: {} });
     await admin.update({ sessionId: local.id }, { plugin: TOOLS, key: 'toolSwitches', value: { zz_x: 'off' } });
     expect(registry.selectionOf(local.id, 'webui')).toEqual({ groups: ['*'], switches: { zz_x: 'off' } });
-    const other = await sm.createSession({ name: '另一个' }, { createdFrom: 'webui' });
-    expect(registry.selectionOf(other.id, 'cli').switches).toEqual({});
-    expect(warns.some(line => line.includes('toolSwitches') && line.includes('按没设置处理'))).toBe(true);
     await expect(
       admin.update({ sessionId: local.id }, { plugin: TOOLS, key: 'toolSwitches', value: { zz_x: 'maybe' } }),
     ).rejects.toThrow();
+  });
+
+  /** 全局关着 zz_x，工具分组全开；cli 平台档的开关直接写成给的值。交出在 cli 里用的会话选的工具 */
+  async function platformSwitches(value: unknown) {
+    const started = await startSettings({
+      doc: {
+        plugins: { [TOOLS]: { enabledToolGroups: ['*'], toolSwitches: { zz_x: 'off' } } },
+        sessionConfig: { platforms: { cli: { [TOOLS]: { toolSwitches: value } } } },
+      },
+      fields: [toolsPlugin],
+    });
+    apps.push(started.app);
+    const local = await started.sm.createSession({ name: '本机会话' }, { createdFrom: 'webui' });
+    const registry = started.app.bind({ tools }).tools.use;
+    expect(registry.selectionOf(local.id, 'webui')).toEqual({ groups: ['*'], switches: { zz_x: 'off' } });
+    return { ...started, registry, local };
+  }
+
+  it('一层里不是 on 的取值都按 off 算并告警，不落回下一层；写成 on 的照开', async () => {
+    const { registry, local, warns } = await platformSwitches({ zz_x: 'no', zz_y: true, zz_z: 'on' });
+    expect(registry.selectionOf(local.id, 'cli')).toEqual({
+      groups: ['*'],
+      switches: { zz_x: 'off', zz_y: 'off', zz_z: 'on' },
+    });
+    expect(warns.some(line => line.includes('toolSwitches') && line.includes('按拒绝处理'))).toBe(true);
+  });
+
+  it.each([
+    ['字符串', 'zz_x'],
+    ['列表', ['zz_x']],
+  ])('整份写成%s、不是映射时按一个工具都不开', async (_case, value) => {
+    const { registry, local } = await platformSwitches(value);
+    expect(registry.selectionOf(local.id, 'cli')).toEqual({ groups: [], switches: {} });
+    registry.register(tool('zz_find', { groups: [] }));
+    registry.register(tool('zz_plain'));
+    const listed = (platform: string) =>
+      names(registry.getDefinitions({ selection: registry.selectionOf(local.id, platform), sessionId: local.id }));
+    expect(listed('cli')).toEqual([]);
+    expect(listed('webui')).toEqual(['zz_find', 'zz_plain']);
   });
 });

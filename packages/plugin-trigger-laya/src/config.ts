@@ -35,6 +35,7 @@ export const configSchema = defineConfig({
     type: 'number',
     label: t('muteTimeSecondsLabel'),
     default: 60,
+    min: 1,
   },
   endpoint: {
     type: 'string',
@@ -57,6 +58,10 @@ export const configSchema = defineConfig({
   },
   timeoutMs: {
     type: 'number',
+    integer: true,
+    min: 1,
+    // 计时器能表示的最长时限：超过时 Node 按 1 毫秒算
+    max: 2_147_483_647,
     label: t('timeoutMsLabel'),
     default: 1000,
     description: t('timeoutMsDescription'),
@@ -84,7 +89,7 @@ function splitNames(value: string): string[] {
     .filter(Boolean);
 }
 
-/** 文本名单与运行参数在解析后派生 */
+/** 文本名单在解析后派生，地址与目录去掉末尾的斜杠 */
 export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
   const endpoint = cfg.endpoint.replace(/\/+$/, '');
   return {
@@ -93,9 +98,5 @@ export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
     sidecarDir: cfg.sidecarDir.trim().replace(/(.)\/+$/, '$1'),
     triggerNames: splitNames(cfg.triggerNames),
     muteKeywords: splitNames(cfg.muteKeywords),
-    muteTimeSeconds:
-      cfg.muteTimeSeconds > 0 ? Math.max(1, Math.floor(cfg.muteTimeSeconds)) : configSchema.muteTimeSeconds.default,
-    timeoutMs:
-      cfg.timeoutMs > 0 && cfg.timeoutMs <= 2 ** 31 - 1 ? Math.ceil(cfg.timeoutMs) : configSchema.timeoutMs.default,
   };
 }

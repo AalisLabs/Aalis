@@ -288,12 +288,14 @@ const configSchema = defineConfig({
         type: 'number',
         label: t('cacheMaxBytesLabel'),
         default: 10 * 1024 * 1024,
+        min: 1,
         description: t('cacheMaxBytesDescription'),
       },
       fetchMaxBytes: {
         type: 'number',
         label: t('cacheFetchMaxBytesLabel'),
         default: 100 * 1024 * 1024,
+        min: 1,
         description: t('cacheFetchMaxBytesDescription'),
       },
     },
@@ -773,12 +775,7 @@ function runAdapter(caps: Caps): void {
   const maxReplyDepth = Math.max(1, Math.floor(cfg.reply.maxDepth));
 
   // 收发时自动存与按需取回各有一个单文件上限
-  function attachmentLimit(key: 'maxBytes' | 'fetchMaxBytes') {
-    const value = cfg.attachmentCache[key];
-    return value > 0 ? value : configSchema.attachmentCache.fields[key].default;
-  }
-  const attachmentMaxBytes = attachmentLimit('maxBytes');
-  const fetchMaxBytes = attachmentLimit('fetchMaxBytes');
+  const { maxBytes: attachmentMaxBytes, fetchMaxBytes } = cfg.attachmentCache;
 
   if (connections.length === 0) {
     logger.use.info('OneBot 适配器未配置任何连接');

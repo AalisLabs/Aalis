@@ -54,7 +54,7 @@ const configSchema = defineConfig({
     onInvalid: 'error',
     description: t('confirmRealMoneyDescription'),
   },
-  timeoutMs: { type: 'number', label: t('timeoutMsLabel'), default: 15000 },
+  timeoutMs: { type: 'number', label: t('timeoutMsLabel'), default: 15000, min: 1000 },
   enableTrading: {
     type: 'boolean',
     label: t('enableTradingLabel'),

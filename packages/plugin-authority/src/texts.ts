@@ -121,6 +121,7 @@ const SOURCE = {
   platformTypeLayer: '{layer}「{platform}（{type}）」',
   optionInGroup: '{group}（{option}）',
   noneTicked: '一项不勾',
+  strictInvalid: '{value}（不合法，按最严的算）',
   scopePlaces: '{count, plural, other {{count} 处场所另设}}',
   scopeSessions: '{count, plural, other {{count} 个会话另设}}',
   plugin: '插件',

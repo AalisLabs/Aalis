@@ -68,6 +68,28 @@ describe('optional select with an empty-string option', () => {
   });
 });
 
+it.each([
+  [
+    '按会话设的严格字段写明不合法、按最严的算',
+    { onInvalid: 'error', session: { prominence: 'common' } },
+    '"zz-gone"（不合法，按最严的算）',
+  ],
+  ['按会话设的别的字段只写值', { session: { prominence: 'common' } }, 'zz-gone'],
+  ['不能按会话设的严格字段只写值', { onInvalid: 'error' }, 'zz-gone'],
+])('单选的当前值不在选项里时也列出来，%s', (_name, extra, label) => {
+  render(
+    <FieldInput
+      field={{ ...field, ...extra } as Field}
+      value="zz-gone"
+      onChange={() => {}}
+      common={{ id: 'audio' }}
+      options={options}
+    />,
+  );
+  fireEvent.click(screen.getByRole('combobox'));
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['不选', label, '自动', '语音识别']);
+});
+
 it('有序多选按已选键排序，同键选项沿用首次出现的名称', () => {
   const first = { key: 'one', value: 'one', label: '第一项' };
   render(

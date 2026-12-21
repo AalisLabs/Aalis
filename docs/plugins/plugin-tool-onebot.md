@@ -148,8 +148,8 @@ export default definePlugin({
 | `interaction.enabled` | boolean | `true` | 启用特殊交互：戳一戳、群打卡等 |
 | `sessionHistory` | object | — | 会话历史读取 |
 | `sessionHistory.enabled` | boolean | `true` | 启用 OneBot 专属历史工具：注册按群号或 QQ 号读取近期聊天记录的工具。能读哪些会话按会话管理的跨会话规则。 |
-| `sessionHistory.maxLimit` | number | `100` | 单次最多读取条数：读取聊天记录一次最多返回的条数，模型要的更多时按这个值算。 |
-| `sessionHistory.defaultLimit` | number | `20` | 默认读取条数：模型没指定条数时读取的条数，不能超过「单次最多读取条数」。 |
+| `sessionHistory.maxLimit` | number | `100` | 单次最多读取条数（不小于 1）：读取聊天记录一次最多返回的条数，模型要的更多时按这个值算。 |
+| `sessionHistory.defaultLimit` | number | `20` | 默认读取条数（不小于 1）：模型没指定条数时读取的条数，不能超过「单次最多读取条数」。 |
 
 工具启用开关若显式给出非布尔值（如 YAML 的 `no`、带引号的 `'false'`），按表中默认值处理并告警，插件照常激活。历史条数仍按既有上下限收口。
 

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import adapterOnebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
@@ -13,11 +15,16 @@ import maimai from '../../packages/plugin-maimai/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import okx from '../../packages/plugin-okx-trading/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
+import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
+import toolSession from '../../packages/plugin-tool-session/src/index.js';
+import toolSystem from '../../packages/plugin-tool-system/src/index.js';
+import laya from '../../packages/plugin-trigger-laya/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -191,6 +198,92 @@ describe('缺必填配置：激活失败并点名缺的键，WebUI 标「待配�
     expect(requests).toEqual([]);
     expect(processes).toEqual([]);
     expect(registerTool).not.toHaveBeenCalled();
+  });
+});
+
+// 写 0 没有意义的项（时限、条数、大小、并发）在 schema 里声明下限：越界的由配置校验报出，运行时告警并用缺省值，插件里不另夹取
+describe('没有意义的 0 与负数由配置校验报出', () => {
+  /** 每个包里缺了就不解析的必填项 */
+  const REQUIRED: Record<string, Record<string, unknown>> = {
+    [asrOpenai.name]: { apiKey: 'k' },
+    [embeddingOpenai.name]: { apiKey: 'k' },
+    [maimai.name]: { developerToken: 'k' },
+    [okx.name]: { apiKey: 'k', secretKey: 's', passphrase: 'p' },
+    [serper.name]: { apiKey: 'k' },
+  };
+  const FIELDS: Array<[plugin: PluginDefinition, path: string, min: number, fallback: number]> = [
+    [asrOpenai, 'timeoutMs', 1000, 600_000],
+    [embeddingOllama, 'timeoutMs', 1000, 30_000],
+    [embeddingOpenai, 'timeoutMs', 1000, 30_000],
+    [maimai, 'timeoutMs', 1000, 30_000],
+    [okx, 'timeoutMs', 1000, 15_000],
+    [toolSystem, 'http.defaultTimeout', 1000, 30_000],
+    [toolSystem, 'http.maxResponseSize', 1, 1_048_576],
+    [toolSystem, 'shell.maxOutputSize', 1, 65_536],
+    [toolSystem, 'file.maxReadSize', 1, 1_048_576],
+    [toolSystem, 'file.maxSearchBytes', 1, 1_048_576],
+    [toolSystem, 'file.maxWriteSize', 1, 10_485_760],
+    [serper, 'maxPerMinute', 1, 10],
+    [serper, 'maxPerDay', 1, 100],
+    [serper, 'maxConcurrent', 1, 3],
+    [adapterOnebot, 'attachmentCache.maxBytes', 1, 10_485_760],
+    [adapterOnebot, 'attachmentCache.fetchMaxBytes', 1, 104_857_600],
+    [toolOnebot, 'sessionHistory.maxLimit', 1, 100],
+    [toolOnebot, 'sessionHistory.defaultLimit', 1, 20],
+    [toolSession, 'maxLimit', 1, 100],
+    [toolSession, 'defaultLimit', 1, 20],
+    [laya, 'muteTimeSeconds', 1, 60],
+    [laya, 'timeoutMs', 1, 1000],
+  ];
+
+  it.each(
+    FIELDS.map(([plugin, path, min, fallback]) => ({
+      name: plugin.name,
+      schema: plugin.configSchema!,
+      path,
+      min,
+      fallback,
+    })),
+  )('$name 的 $path：小于 $min 的告警并用缺省值，$min 照用', ({ name, schema, path, min, fallback }) => {
+    const keys = path.split('.');
+    const configOf = (value: number) => ({
+      ...REQUIRED[name],
+      ...(keys.reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>),
+    });
+    const read = (value: number) => {
+      const warnings: string[] = [];
+      const parsed = parseConfig(schema, configOf(value), { warn: message => warnings.push(message) });
+      return { warnings, value: keys.reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], parsed) };
+    };
+    for (const value of [0, -1, min - 1]) {
+      expect(validateConfig(schema, configOf(value))).toEqual([expect.objectContaining({ path, kind: 'invalid' })]);
+      expect(read(value)).toEqual({ value: fallback, warnings: [expect.stringContaining(path)] });
+    }
+    expect(read(min)).toEqual({ value: min, warnings: [] });
+  });
+
+  it('搜索的三项限额写 0：激活时与运行中改成 0 之后都按缺省值限，照常搜得了', async () => {
+    const zeros = { apiKey: 'k', maxPerMinute: 0, maxPerDay: 0, maxConcurrent: 0 };
+    const { app, requests, registry } = await activate(serper, zeros);
+    const search = () => registry.execute('web_search', { query: '<词>' }, toolRequest({ sessionId: 's' }));
+    expect((await search()).content).not.toContain('上限');
+    await app.plugins.reload(serper.name, { config: { ...zeros, defaultNumResults: 3 } });
+    expect((await search()).content).not.toContain('上限');
+    expect(requests).toHaveLength(2);
+  });
+
+  it.each([
+    [{ maxLimit: 5000, defaultLimit: 2000 }, '默认 1000，最多 1000'],
+    [{ maxLimit: 100, defaultLimit: 3.5 }, '默认 3，最多 100'],
+  ])('两个读历史的工具按 %j 取条数：单次最多封顶 1000，默认条数取整、不超过它', async (limits, stated) => {
+    const { app, registerTool } = await activate(toolSession, limits);
+    app.bind({ provide }).provide.use(platform, { adapterName: 'onebot', platform: 'onebot' } as never);
+    await app.plugins.register(toolOnebot, { sessionHistory: limits });
+    await pluginsSettled(app);
+    for (const name of ['session_get_history', 'onebot_get_session_history']) {
+      const tool = registerTool.mock.calls.map(([each]) => each).find(each => each.definition.function.name === name);
+      expect(JSON.stringify(tool?.definition), name).toContain(stated);
+    }
   });
 });
 

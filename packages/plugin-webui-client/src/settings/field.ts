@@ -1,5 +1,5 @@
 import type { SettingRow } from '@aalis/api-session-protocol';
-import { isSessionField, type WireSchemaField } from '@aalis/schema-config';
+import { isSessionField, readFieldValue, type WireSchemaField } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { listText } from '../format';
 import { groupBy } from '../group-by';
@@ -218,9 +218,17 @@ export const selectOption = (option: Option) => ({ value: option.key, label: opt
 
 /**
  * 取值写成一句：开关写开或关，选项写选项名，模型写模型名，列表与映射的各项按界面的语言连起来，列表里有代表其余全部的那一项时
- * 只写它；空列表、空映射与不在选项里的空文字写「无」
+ * 只写它；空列表、空映射与不在选项里的空文字写「无」。可按会话覆盖的严格字段（onInvalid: 'error'）上认不出的值原样写，写明声明它
+ * 的插件按最严的算
  */
-export function formatValue(field: Field, value: unknown, options: readonly Option[] = staticOptions(field)): string {
+export function formatValue(field: Field, value: unknown, options?: readonly Option[]): string {
+  return isSessionField(field) && field.onInvalid === 'error' && 'invalid' in readFieldValue(field, value)
+    ? tr('strictInvalid', { value: JSON.stringify(value) })
+    : describeValue(field, value, options);
+}
+
+/** 同 {@link formatValue}，不判合不合法：多选里单独的一项也用它写 */
+function describeValue(field: Field, value: unknown, options: readonly Option[] = staticOptions(field)): string {
   const labelOf = (item: unknown) => {
     const option = findOption(field, options, item);
     return option?.group ? tr('qualifiedName', { name: option.group.label, qualifier: option.label }) : option?.label;
@@ -240,16 +248,16 @@ export function formatValue(field: Field, value: unknown, options: readonly Opti
   return JSON.stringify(value);
 }
 
-const unlisted = (field: Field, options: readonly Option[], value: unknown): Option => ({
+const unlisted = (field: Field, value: unknown, label: string): Option => ({
   key: valueKey(field, value),
-  label: formatValue(field, value, options),
+  label,
   value,
 });
 
 /** 当前值不在选项里（服务不在了、手写的值）时也列出来，免得看起来像选了别的；known 包含来源另给的取值名称 */
 export function withCurrent(field: Field, options: Option[], current: unknown, known: readonly Option[]): Option[] {
   if (current === undefined || findOption(field, options, current)) return options;
-  return [unlisted(field, known, current), ...options];
+  return [unlisted(field, current, formatValue(field, current, known)), ...options];
 }
 
 /** 多选：已选的值不在选项里时接在后面列出来，known 同上 */
@@ -262,6 +270,8 @@ export function withChosen(
   const listed = new Set(options.map(option => option.key));
   return [
     ...options,
-    ...chosen.filter(item => !listed.has(valueKey(field, item))).map(item => unlisted(field, known, item)),
+    ...chosen
+      .filter(item => !listed.has(valueKey(field, item)))
+      .map(item => unlisted(field, item, describeValue(field, item, known))),
   ];
 }

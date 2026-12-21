@@ -389,7 +389,7 @@ describe('会话默认', () => {
     expect(settingRow('最大工具迭代').getByText('来自：全局（插件配置）')).toBeTruthy();
     expect(
       section().getByText(
-        '会话设置按本会话、场所、平台类型档、平台档、全局（插件配置）的先后，取第一个设了值的一层；哪一层都没设时按各项自己的默认。改动从下一轮起生效。',
+        '会话设置按本会话、场所、平台类型档、平台档、全局（插件配置）的先后，取第一个设了值的一层；哪一层都没设时按各项自己的默认。改了的项从下一次用到它时生效。',
       ),
     ).toBeTruthy();
     expect(section().queryByText(/类型档互不包含/)).toBeNull();
@@ -460,6 +460,46 @@ describe('会话默认', () => {
       settingsRest(chain.length > 0 ? language(chain) : {}),
     );
     expect(await settingRow('最大工具迭代').findByText(text)).toBeTruthy();
+  });
+
+  it('严格字段存着认不出的值：值按原样写、写明不合法与按最严的算，来源照写；这一层自己存的能恢复继承；合法的与开关照常显示', async () => {
+    const tier = {
+      type: 'select' as const,
+      label: '档位',
+      options: [{ label: '全机', value: 'full' }],
+      onInvalid: 'error' as const,
+    };
+    const groups = {
+      type: 'multiselect' as const,
+      label: '分组',
+      allowCustom: true,
+      onInvalid: 'error' as const,
+    };
+    const bad = [
+      row('tier', { field: tier, value: 'isolate', effective: 'isolate', source: 'platformType' }),
+      row('wide', { field: { ...tier, label: '好的档位' }, value: 'full', effective: 'full', source: 'platformType' }),
+      row('groups', { field: groups, effective: 'zz-media', source: 'platform' }),
+      row('listed', { field: { ...groups, label: '好的分组' }, effective: ['zz-media'], source: 'platform' }),
+      row('noConfirm', {
+        field: { type: 'boolean', label: '免确认', onInvalid: 'error' },
+        value: 'yes',
+        effective: 'yes',
+        source: 'platformType',
+      }),
+    ];
+    app = await renderApp(
+      '/settings/session-defaults?layer=platformType%3Aonebot%3Agroup',
+      { ...handlers(), 'session/config/layer/get': () => ({ items: bad }) },
+      settingsRest(),
+    );
+    expect(await settingRow('档位').findByText('"isolate"（不合法，按最严的算）')).toBeTruthy();
+    expect(settingRow('档位').getByRole('button', { name: '恢复继承' })).toBeTruthy();
+    expect(settingRow('好的档位').getByText('全机')).toBeTruthy();
+    expect(settingRow('分组').getByText('"zz-media"（不合法，按最严的算）')).toBeTruthy();
+    expect(settingRow('分组').getByText('来自：平台档「onebot」')).toBeTruthy();
+    expect(settingRow('免确认').getByRole('switch').getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(settingRow('好的分组').getByText('zz-media'));
+    expect(section().getByRole('checkbox', { name: 'zz-media' })).toBeTruthy();
   });
 
   it('窗口场所这一层：从平台档、平台类型档继承来的项写明取的是哪一份', async () => {
@@ -615,7 +655,7 @@ describe('会话默认', () => {
     expect(await section().findByRole('heading', { name: 'Global (plugin config)' })).toBeTruthy();
     expect(
       section().getByText(
-        'Session settings take the first layer that has a value, in the order This session, Place, Platform-type profile, Platform profile, Global (plugin config); when no layer sets an item, its own default applies. Changes take effect from the next turn.',
+        'Session settings take the first layer that has a value, in the order This session, Place, Platform-type profile, Platform profile, Global (plugin config); when no layer sets an item, its own default applies. Changes take effect the next time the setting is used.',
       ),
     ).toBeTruthy();
   });

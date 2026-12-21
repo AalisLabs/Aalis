@@ -191,14 +191,14 @@ describe('plugin-embedding-ollama: 健康状况对用户可见', () => {
     async () => {
       const fake = await startFake('ok');
       servers.push(fake.server);
-      const { host } = await boot(fake, 'nomic-embed-text', { timeoutMs: 800, retries: 0 });
+      const { host } = await boot(fake, 'nomic-embed-text', { timeoutMs: 1000, retries: 0 });
       fake.mode = 'stallBody';
       const svc = host.services.use.get(embedding);
 
       const t0 = Date.now();
       await expect(svc!.embed('你好'), '体读取若落在超时窗口之外就会一直未返回').rejects.toThrow();
       const elapsed = Date.now() - t0;
-      expect(elapsed, `应在 timeoutMs(800ms) 附近失败，实际 ${elapsed}ms`).toBeLessThan(8_000);
+      expect(elapsed, `应在 timeoutMs(1000ms) 附近失败，实际 ${elapsed}ms`).toBeLessThan(8_000);
     },
     { timeout: 20_000 },
   );

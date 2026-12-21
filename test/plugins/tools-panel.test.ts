@@ -247,6 +247,43 @@ describe('会话右侧的工具页', () => {
     });
   });
 
+  it('存着认不出的值时照实际在用的写：分组是一组不开，单个开关里不是 on 的写成单独关；再开一组、开一个工具写进的是合法的值', async () => {
+    const { store, rows, act, own } = await start();
+    const states = async (component: string) =>
+      (await rows<{ name: string; status: { text: string } }>(component)).map(r => [r.name, r.status.text]);
+    store.setPluginConfig(TOOLS, { enabledToolGroups: 'zz-g', toolSwitches: { zz_plain: 'yes', zz_a: 'on' } });
+    expect(await states('groups-session')).toEqual([
+      ['全部分组', '关'],
+      ['其他', '关'],
+      ['zz 分组', '关'],
+      ['zz-h', '关'],
+    ]);
+    expect(await states('tools-session')).toEqual([
+      ['zz_a', '开，单独开（按名字）'],
+      ['zz_b', '关，分组没开'],
+      ['zz_plain', '关，单独关（按名字）'],
+      ['zz_place', '关，分组没开'],
+    ]);
+    expect((await act('groupOn', { rowKey: 'global:zz-h' })).status).toBe(200);
+    expect(own({ layer: { scope: 'global' } }, 'enabledToolGroups')).toEqual(['zz-h']);
+    expect((await act('toolOn', { rowKey: `global:${alias('zz_b')}` })).status).toBe(200);
+    expect(own({ layer: { scope: 'global' } }, 'toolSwitches')).toEqual({
+      zz_plain: 'off',
+      zz_a: 'on',
+      [alias('zz_b')]: 'on',
+    });
+  });
+
+  it('开关整份不是映射时照实际在用的写：分组与工具都关着', async () => {
+    const { store, rows } = await start();
+    store.setPluginConfig(TOOLS, { enabledToolGroups: ['*'], toolSwitches: 'zz_a' });
+    const texts = async (component: string) => [
+      ...new Set((await rows<{ status: { text: string } }>(component)).map(r => r.status.text)),
+    ];
+    expect(await texts('groups-session')).toEqual(['关']);
+    expect(await texts('tools-session')).toEqual(['关，分组没开']);
+  });
+
   it('本会话标签按调用者的平台算：平台档写的分组在本会话标签上生效', async () => {
     const { admin, rows } = await start();
     await admin.update(

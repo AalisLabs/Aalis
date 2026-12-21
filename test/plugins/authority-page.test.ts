@@ -894,6 +894,32 @@ describe('操作门槛里的范围', () => {
     expect(row.current).toBe('全局（插件配置）：跟随服务偏好；平台档「onebot」：zz-m1');
   });
 
+  it.each([
+    [
+      '严格字段另写明不合法、按最严的算',
+      { ...MODE, onInvalid: 'error' },
+      '全局（插件配置）：宽；平台档「onebot」："zz-坏值"（不合法，按最严的算）；平台档「webui」：["wide"]（不合法，按最严的算）；平台档「cli」：窄',
+    ],
+    ['别的字段只写值', MODE, '全局（插件配置）：宽；平台档「onebot」：zz-坏值；平台档「webui」：宽；平台档「cli」：窄'],
+  ])('平台档里写坏的值原样写，%s', async (_name, field, current) => {
+    const at = (platform: string) => ({ layer: { scope: 'platform' as const, platform } });
+    const { pages } = await boot({
+      settings: [],
+      layered: {
+        rows: () => [{ plugin: 'zz-scope', key: 'mode', field, prominence: 'common', effective: 'wide' } as never],
+        placements: () => [
+          { key: 'mode', value: 'zz-坏值', at: at('onebot') },
+          { key: 'mode', value: ['wide'], at: at('webui') },
+          { key: 'mode', value: 'narrow', at: at('cli') },
+        ],
+        layers: () => [],
+      },
+      scopes: SCOPES,
+    });
+    const [local] = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
+    expect(local.current).toBe(current);
+  });
+
   it('会话设置不在时带设置项的那一行写明读不出', async () => {
     const { pages } = await boot({ scopes: SCOPES });
     const [local, notice] = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));

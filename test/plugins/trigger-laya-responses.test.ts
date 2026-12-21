@@ -80,7 +80,7 @@ it.each([
   [false, 'error'],
   ['true', 'error'],
   [undefined, 'error'],
-])('小数毫秒超时下健康探测只接受布尔真，ok 为 %s 时诊断为 %s', async (ok, level) => {
+])('健康探测只接受布尔真，ok 为 %s 时诊断为 %s', async (ok, level) => {
   const { app, host } = await boot();
   let check!: CheckSpec;
   host.provide.use(doctor, {
@@ -96,7 +96,7 @@ it.each([
       return Response.json({ ok, version: 'v1' });
     },
   } as never);
-  await app.plugins.register(laya, { externalSidecar: true, timeoutMs: 1000.5 });
+  await app.plugins.register(laya, { externalSidecar: true });
   const result = (await check.run()) as CheckResult;
   expect({ count: calls, level: result.level }).toEqual({ count: 1, level });
 });
@@ -106,11 +106,15 @@ it('托管地址显式指定 HTTP 的默认端口时保留 80', () => {
   expect(sidecarTarget('/demo', config.endpoint)).toMatchObject({ port: 80 });
 });
 
+// 计时器只认整数毫秒，最长 2147483647；取不了的由配置校验报出，按缺省的 1000 算
 it.each([
-  [0, 1000],
-  [0.1, 1],
-  [2147483647, 2147483647],
-  [2147483648, 1000],
-])('超时 %s 毫秒使用可排程的整数 %s', (timeoutMs, expected) => {
-  expect(normalizeConfig(parseConfig(configSchema, { timeoutMs })).timeoutMs).toBe(expected);
+  [0.1, 1000, 1],
+  [1000.5, 1000, 1],
+  [2147483647, 2147483647, 0],
+  [2147483648, 1000, 1],
+])('超时写成 %s 毫秒时按 %s 算，告警 %s 条', (timeoutMs, expected, count) => {
+  const warnings: string[] = [];
+  const parsed = parseConfig(configSchema, { timeoutMs }, { warn: message => warnings.push(message) });
+  expect(normalizeConfig(parsed).timeoutMs).toBe(expected);
+  expect(warnings).toEqual(Array(count).fill(expect.stringContaining('timeoutMs')));
 });

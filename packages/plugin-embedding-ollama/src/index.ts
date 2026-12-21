@@ -28,7 +28,13 @@ const configSchema = defineConfig({
     dynamicOptions: 'embedding-ollama',
     description: t('modelDescription'),
   },
-  timeoutMs: { type: 'number', label: t('timeoutMsLabel'), default: 30000, description: t('timeoutMsDescription') },
+  timeoutMs: {
+    type: 'number',
+    label: t('timeoutMsLabel'),
+    default: 30000,
+    min: 1000,
+    description: t('timeoutMsDescription'),
+  },
   retries: { type: 'number', label: t('retriesLabel'), default: 1, description: t('retriesDescription') },
 });
 
@@ -97,7 +103,7 @@ class OllamaEmbeddingService implements EmbeddingService {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.model = model;
     this.modelId = `ollama:${model}`;
-    this.timeoutMs = Math.max(1000, timeoutMs);
+    this.timeoutMs = timeoutMs;
     this.retries = Math.max(0, Math.floor(retries));
   }
 
@@ -269,9 +275,7 @@ async function startOllamaEmbedding({
   // doctor 的 runChecks 顺序 await 且不设超时（plugin-doctor/src/index.ts:runChecks），
   // 而 embed 最长要等 (retries + 1) × timeoutMs（默认 60s）。/doctor 正是出问题时才跑的
   // 命令，不能被一条网络探测阻塞：探测自带上限，取 5s 与配置超时中的小者。
-  // 与服务构造函数的 clamp 对齐（this.timeoutMs = Math.max(1000, timeoutMs)）：
-  // 直接取原始配置值的话，timeoutMs 填 0 会让探测立刻 reject，/doctor 恒报假阳性。
-  const probeTimeoutMs = Math.min(5_000, Math.max(1_000, timeoutMs));
+  const probeTimeoutMs = Math.min(5_000, timeoutMs);
   // 本插件 reusable=true，可按 `name:suffix` 启动多个实例；doctor 以 spec.id 为键，
   // 同 id 重复注册后者覆盖前者——两个实例共用一个 id 就只有一个的健康度可见，
   // 恰是这条检查要堵的洞。默认实例保持 `embedding.ollama`，多实例带上后缀。

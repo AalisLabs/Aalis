@@ -76,6 +76,56 @@ describe('selectionOf 的分组', () => {
   });
 });
 
+describe('认不出的分组', () => {
+  it.each([
+    ['单个字符串', 'zz-media'],
+    ['夹着不是名字的列表', ['zz-media', { name: 'zz-system' }]],
+  ])('平台类型档写成%s：按一组不开，不落回全局的全部分组，也不按没设处理', async (_case, value) => {
+    const { app, warns } = await startSettings({
+      doc: {
+        plugins: { [TOOLS]: { enabledToolGroups: ['*'] } },
+        sessionConfig: { platforms: { onebot: { [TOOLS]: { enabledToolGroups: value } } } },
+      },
+      fields: [toolsPlugin, GROUPS],
+      stored: ROOMS,
+      owners: [OWNER],
+    });
+    apps.push(app);
+    const registry = app.bind({ tools }).tools.use;
+    expect(registry.selectionOf(GROUP, 'onebot').groups).toEqual([]);
+    expect(warns.some(line => line.includes('enabledToolGroups') && line.includes('按拒绝处理'))).toBe(true);
+  });
+
+  it('全局写坏：插件照常激活，按一组不开', async () => {
+    const { app } = await startSettings({
+      doc: { plugins: { [TOOLS]: { enabledToolGroups: '*' } } },
+      fields: [toolsPlugin, GROUPS],
+      stored: ROOMS,
+      owners: [OWNER],
+    });
+    apps.push(app);
+    expect(app.bind({ tools }).tools.use.selectionOf(GROUP, 'onebot').groups).toEqual([]);
+  });
+
+  it('从写坏的会话建子会话：照抄坏值，子会话里同样一组不开', async () => {
+    const { app, sm, admin } = await startSettings({
+      fields: [toolsPlugin, GROUPS],
+      stored: {
+        [GROUP]: {
+          ...storedRoom(GROUP),
+          metadata: { 'session-settings': { values: [{ plugin: TOOLS, key: 'enabledToolGroups', value: '*' }] } },
+        },
+      },
+      owners: [OWNER],
+    });
+    apps.push(app);
+    const registry = app.bind({ tools }).tools.use;
+    expect(registry.selectionOf(GROUP, 'onebot').groups).toEqual([]);
+    const child = await sm.createChildSession(GROUP, { metadata: admin.childMetadata(GROUP, { platform: 'onebot' }) });
+    expect(registry.selectionOf(child.id, 'onebot').groups).toEqual([]);
+  });
+});
+
 describe('哪一层都没设：按会话从哪里建的算', () => {
   /** 权限服务在场、认得 owner：它在不在都不影响这条规则 */
   async function start() {

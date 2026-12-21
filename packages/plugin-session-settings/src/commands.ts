@@ -274,7 +274,10 @@ export class SettingsEditor {
     };
   }
 
-  /** /session：只列这一轮的人在本会话层能改的项（owner 看到全部），每项写生效值与来源 */
+  /**
+   * /session：只列这一轮的人在本会话层能改的项（owner 看到全部），每项写生效值与来源。生效值不合法的只有严格字段
+   * （onInvalid: 'error'，别的字段的坏值不生效）：原样写，写明声明它的插件按最严的算
+   */
   list(people: TurnPeople, sessionId: string, at: SessionAt): TextRef {
     if (!this.caps.authority.present) return t('authorityAbsent');
     const target = this.target(sessionId, at, 'session') as Target;
@@ -292,7 +295,10 @@ export class SettingsEditor {
         const now = row.actual && (row.actual.label ?? writeText(item.field, row.actual.value));
         lines.push(t('rowUnset', { ...params, value: now ? t('unsetNow', { unset, now }) : unset }));
       } else {
-        const value = writeText(item.field, row.effective);
+        const value =
+          'invalid' in readFieldValue(item.field, row.effective)
+            ? t('strictInvalid', { value: JSON.stringify(row.effective) })
+            : writeText(item.field, row.effective);
         lines.push(t('row', { ...params, value, source: this.sourceText(row.source, ctx) }));
       }
     }

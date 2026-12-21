@@ -85,7 +85,7 @@ export function SessionSettings({
   const write = layer ? { update: selected.update, targetRows: selected.rows ?? [] } : { update };
   return (
     <div className="session-panel-section">
-      <p className="session-panel-note">{newIn === undefined ? tr('nextTurnNote') : tr('newSessionSettingsNote')}</p>
+      <p className="session-panel-note">{newIn === undefined ? tr('nextUseNote') : tr('newSessionSettingsNote')}</p>
       {layers.error && (
         <p className="session-panel-note" role="alert">
           {tr('layerTableFailed', { error: layers.error.message })}

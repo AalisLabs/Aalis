@@ -120,7 +120,7 @@ describe('本会话层', () => {
     const { run, value } = await setup();
     for (const session of [GROUP, PRIVATE]) {
       const reply = await run(L1, session, 'session.set llm zz-llm/m1');
-      expect(reply).toContain('下一轮起生效');
+      expect(reply).toContain('从下一次用到它时生效');
       expect(reply).not.toContain('重启不丢');
       expect(value('llm', session)).toEqual({ provider: 'zz-llm', model: 'm1' });
       await run(L1, session, 'session.set persona <人设>');
@@ -228,7 +228,7 @@ describe('各层的门槛', () => {
     expect(doc.get('sessionConfig')).toBeUndefined();
     expect(doc.getPluginConfig('zz-agent').persona).toBeUndefined();
     for (const at of ['platformType', 'platform', 'global']) {
-      expect(await run(OWNER, GROUP, `session.set --at ${at} persona <${at}>`)).toContain('下一轮起生效');
+      expect(await run(OWNER, GROUP, `session.set --at ${at} persona <${at}>`)).toContain('从下一次用到它时生效');
     }
     expect(await run(OWNER, GROUP, 'session.set --at type persona <type>')).toContain('只能是');
     expect(doc.get('sessionConfig')).toEqual({
@@ -288,7 +288,7 @@ describe('会话与层的情形', () => {
     await run(L1, GROUP, 'session.reset');
     expect(value('persona')).toBe('default');
     expect(value('groups'), '1 级成员清不掉工具分组').toEqual(['system']);
-    await run(OWNER, GROUP, 'session.reset groups');
+    expect(await run(OWNER, GROUP, 'session.reset groups')).toContain('从下一次用到它时生效');
     expect(value('groups')).toEqual([]);
 
     await run(OWNER, GROUP, 'session.set --at platformType persona <平台类型档>');
@@ -334,5 +334,19 @@ describe('/session', () => {
     const owner = await run(OWNER, GROUP, 'session');
     for (const key of ['llm', 'groups', 'iterations', 'scope']) expect(owner).toContain(key);
     expect(owner).not.toContain('只列出你能改的项');
+  });
+
+  it('严格字段在某一层写坏：原样写出那个值，写明不合法、按最严的算，来源写它所在的层；别的字段写坏时写实际生效的那一层', async () => {
+    const { run } = await setup({
+      doc: {
+        sessionConfig: {
+          platforms: { onebot: { 'zz-agent': { scope: 'zz-everyone', mode: 'zz-none' }, 'zz-other': { scope: '?' } } },
+        },
+      },
+    });
+    const listed = (await run(OWNER, GROUP, 'session')).split('\n');
+    expect(listed).toContain('范围（zz-agent/scope）："zz-everyone"（不合法，按最严的算） — 来自 平台档「onebot」');
+    expect(listed).toContain('渲染（mode）：按角色卡 — 来自 默认');
+    expect(listed).toContain('读取范围（zz-other/scope）：同平台 — 来自 默认');
   });
 });

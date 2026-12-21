@@ -17,7 +17,7 @@ import {
 import { saveFailureText } from '@aalis/core';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
-import { type Exposure, inGroups, switchKey, type ToolRegistry } from './tools.js';
+import { type Exposure, inGroups, readSelection, switchKey, type ToolRegistry } from './tools.js';
 
 export function defineToolsPage(webui: Pick<BoundWebui, 'definePage'>, registry: ToolRegistry): PageHandle {
   /** 按 alias 找这一条登记；不在了的回 owner 一句 */
@@ -164,17 +164,14 @@ export function defineSessionToolsPage(
   const ON: StatusValue = { text: t('stateOn') };
   const OFF: StatusValue = { text: t('stateOff'), state: 'inactive' };
 
-  /** 这一层的生效值：分组没写时本会话取此刻实际在用的，场所与全局没有底（undefined）；开关缺省是空表 */
+  /** 这一层的生效值，坏值按执行时的算法（readSelection）：分组没写时本会话取此刻实际在用的，场所与全局没有底（undefined） */
   function baseOf(target: PanelTarget, ctx: SessionPageContext): { groups?: string[]; switches: ToolSwitches } {
     const rows = deps.settings
       .rows('sessionId' in target ? { ...target, at: { platform: ctx.caller.platform } } : target)
       .filter(row => row.plugin === deps.self);
     const groups = rows.find(row => row.key === 'enabledToolGroups');
-    const switches = rows.find(row => row.key === 'toolSwitches')?.effective;
-    return {
-      groups: (groups?.effective ?? groups?.actual?.value) as string[] | undefined,
-      switches: (switches ?? {}) as ToolSwitches,
-    };
+    const switches = rows.find(row => row.key === 'toolSwitches');
+    return readSelection(groups?.effective ?? groups?.actual?.value, switches?.effective);
   }
 
   /** 这个标签上看得见的登记：全局只有处处可见的，另两个另有会话场所的 */

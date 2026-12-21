@@ -30,6 +30,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('timeoutMsLabel'),
     default: 600000,
+    min: 1000,
     description: t('timeoutMsDescription'),
   },
 });
@@ -173,7 +174,7 @@ function buildAsrService(
         method: 'POST',
         headers: { Authorization: `Bearer ${cfg.apiKey}` },
         body: fd,
-        signal: AbortSignal.any([AbortSignal.timeout(Math.max(1000, cfg.timeoutMs)), signal]),
+        signal: AbortSignal.any([AbortSignal.timeout(cfg.timeoutMs), signal]),
       });
       if (!resp.ok) {
         const text = await resp.text().catch(() => '');

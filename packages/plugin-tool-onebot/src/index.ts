@@ -79,12 +79,14 @@ const configSchema = defineConfig({
         type: 'number',
         label: t('maxLimitLabel'),
         default: 100,
+        min: 1,
         description: t('maxLimitDescription'),
       },
       defaultLimit: {
         type: 'number',
         label: t('defaultLimitLabel'),
         default: 20,
+        min: 1,
         description: t('defaultLimitDescription'),
       },
     },
@@ -709,9 +711,9 @@ export default definePlugin({
       personal: withToolGroups(tools.use, ['onebot-personal']),
     };
 
-    const maxLimit = Math.max(1, Math.min(1000, cfg.sessionHistory.maxLimit || 100));
-    const defaultLimitRaw = Math.max(1, Math.floor(cfg.sessionHistory.defaultLimit || 20));
-    const historyCfg: OneBotSessionHistoryConfig = { maxLimit, defaultLimit: Math.min(defaultLimitRaw, maxLimit) };
+    const maxLimit = Math.min(1000, cfg.sessionHistory.maxLimit);
+    const defaultLimit = Math.min(Math.floor(cfg.sessionHistory.defaultLimit), maxLimit);
+    const historyCfg: OneBotSessionHistoryConfig = { maxLimit, defaultLimit };
 
     // 仅当 OneBot 平台可用时才注册工具。platform 是可选的多提供者服务，OneBot 适配器可能晚于
     // 本插件激活才上线（WebUI 启用、市场热装、启动失败后修好），且作为非胜者上线时 follow 不触发：

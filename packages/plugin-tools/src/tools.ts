@@ -58,6 +58,19 @@ export function inGroups(tool: GroupedTool, groups: readonly string[]): boolean 
 }
 
 /**
+ * 会话的工具分组与开关归成选择用的样子；分组没设时仍没有值，由调用方定。两项是严格字段，坏值原样交来，按最窄的算：分组不是名字的
+ * 列表时一组不开；开关里不是 on 的都是 off，整份不是映射时看不出原来关着哪些，一个工具都不开
+ */
+export function readSelection(groups: unknown, switches: unknown): { groups?: string[]; switches: ToolSwitches } {
+  if (!isRecord(switches)) return { groups: [], switches: {} };
+  const named = Array.isArray(groups) && groups.every(group => typeof group === 'string');
+  return {
+    groups: groups === undefined ? undefined : named ? groups : [],
+    switches: Object.fromEntries(Object.entries(switches).map(([key, value]) => [key, value === 'on' ? 'on' : 'off'])),
+  };
+}
+
+/**
  * 一条登记在这份选择里选上没有（见 ToolSelection）：开关里有管它的一项（{@link switchKey}）按那一项，都没有按分组
  */
 function isSelected(entry: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: ToolSelection): boolean {

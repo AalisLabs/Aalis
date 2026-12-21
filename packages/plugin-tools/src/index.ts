@@ -5,7 +5,7 @@ import { gateway } from '@aalis/api-gateway';
 import { isUnfiled, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
-import { backgroundTasks, type ToolSwitches, tools } from '@aalis/api-tools';
+import { backgroundTasks, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -13,7 +13,7 @@ import type { TextRef } from '@aalis/schema-i18n';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
 import { defineSessionToolsPage, defineToolsPage, type PanelScope, type PanelTarget } from './pages.js';
 import { t } from './texts.js';
-import { ToolRegistry } from './tools.js';
+import { readSelection, ToolRegistry } from './tools.js';
 
 const configSchema = defineConfig({
   background: {
@@ -39,13 +39,15 @@ const configSchema = defineConfig({
       },
     },
   },
-  // 按会话字段：空列表即一组不开，只有 owner 能改；哪一层都没设时见 unsetGroups
+  // 按会话字段：空列表即一组不开，只有 owner 能改；哪一层都没设时见 unsetGroups。与下面的开关都管她够得着哪些工具，是严格字段
+  // （onInvalid: 'error'）：某一层的值认不出时不取更宽的一层，按最窄的算（readSelection）
   enabledToolGroups: {
     type: 'multiselect',
     label: t('groupsLabel'),
     description: t('groupsDescription'),
     dynamicOptions: 'toolGroups',
     allowCustom: true,
+    onInvalid: 'error',
     session: { prominence: 'common', order: 30, unset: t('groupsUnset') },
   },
   // 按会话字段：单个工具的开关，越过分组开或关一个工具；只有 owner 能改
@@ -58,6 +60,7 @@ const configSchema = defineConfig({
       Object.values(value as Record<string, string>).every(v => v === 'on' || v === 'off')
         ? undefined
         : t('switchesInvalid'),
+    onInvalid: 'error',
     session: { prominence: 'advanced' },
   },
 });
@@ -147,11 +150,8 @@ export default definePlugin({
 
     const selectionOf = (sessionId: string, platform?: string) => {
       const values = fields.get(sessionId, { platform });
-      // 开关的取值经字段的 validate 判过：每一层不是 on、off 的整份按没设处理
-      return {
-        groups: values.enabledToolGroups ?? unsetGroups(sessionId).value,
-        switches: values.toolSwitches as ToolSwitches,
-      };
+      const { groups, switches } = readSelection(values.enabledToolGroups, values.toolSwitches);
+      return { groups: groups ?? unsetGroups(sessionId).value, switches };
     };
     // 限场所的工具按会话的场所出现；会话管理缺席时取不到场所，限场所的一条都不出现
     const placeOf = (sessionId: string) =>

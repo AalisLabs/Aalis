@@ -324,6 +324,57 @@ describe('四项设置', () => {
   });
 });
 
+describe('认不出的值按最窄的算', () => {
+  /** 全局这一层写最宽的，群会话自己那一层直接写进会话记录（经界面与指令写的保存时就拒） */
+  async function broken(values: Record<string, unknown>) {
+    const started = await start();
+    const { set, sm } = started;
+    for (const [key, value] of Object.entries({ tier: 'full', noConfirm: true, onBoundary: 'ask', network: 'on' })) {
+      await set(key, value, { layer: { scope: 'global' } });
+    }
+    expect(started.svc.boundaryOf(GROUP, 'onebot')).toEqual({ tier: 'full', noConfirm: true, onBoundary: 'ask' });
+    await sm.updateSession(GROUP, {
+      metadata: {
+        'session-settings': { values: Object.entries(values).map(([key, value]) => ({ plugin: REACH, key, value })) },
+      },
+    });
+    return started;
+  }
+  const WRONG = { tier: 'isolate', noConfirm: 'no', onBoundary: 'refuse' };
+  const NARROWEST = { tier: 'off', noConfirm: false, onBoundary: 'deny' };
+
+  it('群会话那一层写坏，不取全局更宽的值：档位按关闭、免确认按否、要人批时按直接拒绝；凭据与 /mode 一致', async () => {
+    const { svc, run } = await broken(WRONG);
+    expect(svc.boundaryOf(GROUP, 'onebot')).toEqual(NARROWEST);
+    const cred = await svc.forCall({ sessionId: GROUP, ...OWNER_IM, people: [OWNER_IM], inbound: {} });
+    expect(cred.exec).toBe('none');
+    expect(await run(OWNER_IM, GROUP, 'mode')).toContain('这个会话的档位：关闭');
+  });
+
+  it('联网写坏按关：全局设成开的工作区档也不联网', async () => {
+    const { svc } = await broken({ tier: 'workspace', network: 'yes' });
+    const cred = await svc.forCall({ sessionId: GROUP, ...OWNER_IM, people: [OWNER_IM], inbound: {} });
+    expect(cred.exec).toBe('sandbox');
+    expect(await online(cred)).toBe(false);
+  });
+
+  it('从写坏的会话建子会话：照抄坏值，子会话里同样按最窄的算', async () => {
+    const { svc, sm, admin } = await broken(WRONG);
+    const metadata = admin().childMetadata(GROUP, { platform: 'onebot' });
+    const child = (await sm.createChildSession(GROUP, { metadata })).id;
+    expect(svc.boundaryOf(child, 'onebot')).toEqual(NARROWEST);
+  });
+
+  it('全局这一层写坏：插件照常激活，按最窄的算，不按受众、也不取作者默认', async () => {
+    const { app, store, host } = await start();
+    const config = { ...WRONG, network: 'yes' };
+    store.setPluginConfig(REACH, config);
+    await app.plugins.reload(REACH, { config });
+    expect(app.plugins.getPlugin(REACH)?.state).toBe('active');
+    expect(host.reach.use.boundaryOf(GROUP, 'onebot')).toEqual(NARROWEST);
+  });
+});
+
 describe('/mode', () => {
   it('不带参数：列出这个会话此刻的档位与五档的说明', async () => {
     const { run, session } = await start();

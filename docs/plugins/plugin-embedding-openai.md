@@ -33,7 +33,7 @@ export default definePlugin({
 | `apiKey` | string | 必填 | API Key：OpenAI API 密钥（secret） |
 | `baseUrl` | string | `'https://api.openai.com/v1'` | API 地址：API 端点完整前缀（含版本段）；插件只在其后拼 /embeddings 与 /models |
 | `model` | select | `'text-embedding-3-small'` | Embedding 模型：用于生成文本向量的模型 |
-| `timeoutMs` | number | `30000` | 请求超时 (ms)：单次 embedding 请求的超时时间。 |
+| `timeoutMs` | number | `30000` | 请求超时 (ms)：单次 embedding 请求的超时时间，不小于 1000。 |
 
 ## 特性
 
@@ -48,4 +48,4 @@ export default definePlugin({
 
 ## 配置校验
 
-`apiKey` 的显式无效值、`baseUrl` 的错误类型、不是 http 或 https 的完整地址、带查询串或片段（插件在它后面拼路径）或带用户名或密码的地址会使实例进入错误态，启动连通性探测不会发请求；`baseUrl` 的写法由它声明的 `format: 'base-url'` 交配置校验判。缺省地址仍用官方端点；`timeoutMs` 小于 1000 时仍夹到 1000 毫秒。
+`apiKey` 的显式无效值、`baseUrl` 的错误类型、不是 http 或 https 的完整地址、带查询串或片段（插件在它后面拼路径）或带用户名或密码的地址会使实例进入错误态，启动连通性探测不会发请求；`baseUrl` 的写法由它声明的 `format: 'base-url'` 交配置校验判。缺省地址仍用官方端点；`timeoutMs` 小于 1000 时告警并用默认值。

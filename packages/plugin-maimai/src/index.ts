@@ -52,6 +52,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('timeoutMsLabel'),
     default: 30000,
+    min: 1000,
     description: t('timeoutMsDescription'),
   },
 });
@@ -198,7 +199,7 @@ class MaimaiClient {
     try {
       // 工具执行面与调用方都没有外层超时：对端不应答即那轮对话一直阻塞（与已修的 embedding-openai 同形）。
       // 时限连读响应体一起算：响应头到了、响应体卡住时同样超时
-      const timeout = AbortSignal.timeout(Math.max(1000, this.cfg.timeoutMs));
+      const timeout = AbortSignal.timeout(this.cfg.timeoutMs);
       resp = await this.network.fetchFixed(url.toString(), {
         method: 'GET',
         headers,

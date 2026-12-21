@@ -46,7 +46,7 @@ describe('plugin-asr-openai: 请求必须带超时', () => {
 
   it('对端不应答时在 timeoutMs 内被掐断，而不是一直阻塞', async () => {
     vi.stubGlobal('fetch', hangingFetch());
-    // 实现有 1000ms 地板（与 embedding-openai 同），故取 1000
+    // timeoutMs 的下限是 1000
     const app = await bootOpenai({ apiKey: 'k', timeoutMs: 1000 });
     const service = app.bind({ asr }).asr.present ? app.bind({ asr }).asr.use : undefined;
     expect(service).toBeDefined();

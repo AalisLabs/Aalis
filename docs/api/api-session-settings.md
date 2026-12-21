@@ -92,7 +92,7 @@ sessionConfig:
 `resolveFields(schema, global, chain, warn)` 对每一个带标记字段：
 
 1. 依次叠全局层与 `chain` 的各层（平台档、平台类型档、场所、本会话），后面的压过前面的。会话种类已知且这一项不适用时只取全局层；只能设到场所的项跳过本会话层；场所层只在 `appliesTo` 含场所种类（窗口按房间，工作区按 owner 的会话，api-session-manager 的 `placeKind`）时生效。
-2. 每个值过 `readFieldValue`（类型、约束键与字段的 `validate`）：合法的取换算后的值；严格字段（`onInvalid: 'error'`）的坏值原样交给插件按拒绝处理、不回落到更宽的层；其余坏值当作没设，告警。
+2. 每个值过 `readFieldValue`（类型、约束键与字段的 `validate`）：合法的取换算后的值；严格字段（`onInvalid: 'error'`）的坏值告警并原样交给插件按拒绝处理、不回落到更宽的层，这时它的类型是 `unknown`；其余坏值当作没设，告警。
 3. 哪一层都没有时取 `default`，来源记为 `'default'`；没有 `default` 的不给值。
 
 来源 `SessionSource` 是层名或 `'default'`（全局层的值缺失或不合法、按作者默认）。
@@ -190,6 +190,7 @@ interface SessionFieldReader<S> {
 
 - 读这类字段只能经读取器：`caps.config` 与 `parseConfig` 不交出它们，`ConfigOf` 里也没有（类型见 `SessionFieldsOf`）。
 - 权限类的项（决定能用什么工具、能读多宽的记忆之类）不要把 `task` 排除在 `appliesTo` 之外：子会话建立时只写下适用于子会话的项，不适用的项在子会话里按全局层取。
+- 权限类的项标 `onInvalid: 'error'`，读到认不出的值时由插件自己按最窄的算（第一方：能读到的会话与自动带进来的会话按一项不勾，三个注入开关按关，工具分组按一组不开，单个工具的开关里不是 `on` 的按 `off`、整份不是映射的按一个工具都不开，档位按关闭，免确认按否，要人批时按直接拒绝，联网按关）。不标的坏值按没设处理，会落到更宽的一层。会话设置的行上是那个原样的值：`/session`、设置页与权限页照写出来，写明不合法、按最严的算。
 - 建子会话的插件在建之前调管理面的 `childMetadata`，并进 `createChildSession` 的 `metadata`；会话设置不在时不建（第一方的两个入口都这样）。
 - 层值写在插件自己的实例 id 下：同一个插件装多个实例时各列各的。删除后缀实例不清它在各层的值，同名重建会继承原值。
 

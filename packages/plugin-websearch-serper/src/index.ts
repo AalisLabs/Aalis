@@ -31,13 +31,21 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('maxPerMinuteLabel'),
     default: 10,
+    min: 1,
     description: t('maxPerMinuteDescription'),
   },
-  maxPerDay: { type: 'number', label: t('maxPerDayLabel'), default: 100, description: t('maxPerDayDescription') },
+  maxPerDay: {
+    type: 'number',
+    label: t('maxPerDayLabel'),
+    default: 100,
+    min: 1,
+    description: t('maxPerDayDescription'),
+  },
   maxConcurrent: {
     type: 'number',
     label: t('maxConcurrentLabel'),
     default: 3,
+    min: 1,
     description: t('maxConcurrentDescription'),
   },
   defaultNumResults: {

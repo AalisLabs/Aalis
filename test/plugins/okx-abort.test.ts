@@ -97,14 +97,14 @@ describe('OKX 请求随这次调用中止', () => {
   });
 
   it('下单发出之后超时：回结果未知那句，与中止同一句', async () => {
-    const { call } = await boot({ timeoutMs: 50 });
+    const { call } = await boot({ timeoutMs: 1000 });
     expect(errorOf(await call('okx_place_order', ORDER, new AbortController().signal))).toBe(
       '请求已发出后中止，OKX 是否已执行未知：先查询订单、持仓或资金状态，确认之后再决定是否重试',
     );
   });
 
   it('查询超时：照旧回超时，不说结果未知', async () => {
-    const { call } = await boot({ timeoutMs: 50 });
+    const { call } = await boot({ timeoutMs: 1000 });
     const error = errorOf(await call('okx_get_ticker', { instId: 'BTC-USDT' }, new AbortController().signal));
     expect(error).toContain('timeout');
     expect(error).not.toContain('是否已执行未知');

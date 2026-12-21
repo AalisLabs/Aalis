@@ -63,8 +63,8 @@ export default definePlugin({
 | `reply` | object | — | 引用消息处理：收到引用回复时如何展开被引用消息链 |
 | `reply.maxDepth` | number | `5` | 引用链深度上限：递归获取被引用消息的最大层数。1 = 只读取直接引用；2 = 继续读取直接引用所引用的消息，依此类推。 |
 | `attachmentCache` | object | — | 附件本地缓存：收发的图片、语音、视频与文件存进这个会话的附件目录 attachments:/{会话目录}/，便于归档与工具复用；清理与保留期归会话附件管 |
-| `attachmentCache.maxBytes` | number | `10485760` | 自动保存的单文件上限，单位为字节，默认 10 MiB。附件到达时超过上限就不自动保存，保留原网址。 |
-| `attachmentCache.fetchMaxBytes` | number | `104857600` | 她主动取回消息附件或群文件时的单文件上限，单位为字节，默认 100 MiB。到达时自动保存用上面的 `maxBytes`。 |
+| `attachmentCache.maxBytes` | number | `10485760` | 自动保存的单文件上限，单位为字节，默认 10 MiB，不小于 1。附件到达时超过上限就不自动保存，保留原网址。 |
+| `attachmentCache.fetchMaxBytes` | number | `104857600` | 她主动取回消息附件或群文件时的单文件上限，单位为字节，默认 100 MiB，不小于 1。到达时自动保存用上面的 `maxBytes`。 |
 
 `forward.imageRecognitionConcurrency` 建议本地模型设 1-2，是因为转发批量识别是后台工作，低并发能减少对实时入站识别的挤占；这是统计性缓解，不是优先级调度：多条消息各有各的并发额度，模型侧也无插队机制。超出 `forward.recognitionMaxItems` 的媒体不送识别，不再消耗模型算力。
 

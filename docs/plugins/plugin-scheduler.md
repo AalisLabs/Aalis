@@ -41,8 +41,8 @@ export default definePlugin({
 | `jobs` | array | `[]` | 计划任务列表：配置定时/周期性任务，让 AI 主动执行计划。 |
 | `persistPath` | string | `'data:/scheduler-jobs.json'` | 动态任务存储路径：AI 或 WebUI 创建的任务与配置里一次性任务的执行记录存在这里（storage URI），重启后自动加载。 |
 | `limits.minIntervalMinutes` | number | `10` | 不是 owner 经工具建的重复任务，相邻两次触发至少隔这么多分钟（整数，不小于 0） |
-| `limits.perPerson` | number | `3` | 不是 owner 经工具建任务时，这一轮每个人名下最多几个任务（整数，不小于 0） |
-| `limits.total` | number | `30` | 不是 owner 建的任务合计最多几个，到了之后不是 owner 的经工具建不了（整数，不小于 0） |
+| `limits.perPerson` | number | `3` | 不是 owner 经工具建任务时，这一轮每个人名下最多几个任务（整数，不小于 0）；写 0 是一个都不许建 |
+| `limits.total` | number | `30` | 不是 owner 建的任务合计最多几个，到了之后不是 owner 的经工具建不了（整数，不小于 0）；写 0 是一个都不许建 |
 
 静态 `jobs` 支持 `runAt` 指定一次性执行时间。显式填写的任务名不能为空或全是空白。省略 `name`、`sessionId` 或 `content` 时，分别使用 `unnamed`、`scheduler::<任务名>` 和空内容；任务名重复时（含多条都省略名称），调度器从第二条起逐条报重名并跳过。省略执行身份、写 `people: null` 或把 `people:` 留空时按静态配置任务的规则使用 `['webui:console']`，写 `[]` 即匿名。执行身份与目标平台无关：`people` 每项写 `平台:账号`（按第一个冒号拆，平台与账号都不能空），触发时拆回这一轮的人，权限服务按名单里每个人触发那一刻的等级与权限组裁决，人人都过才放行。有一项写错是配置错误，这条任务不载入（丢掉写错的那一项可能把名单变成别人），日志记一条错误、WebUI 出一条「需要处理」提示；配置文件里写了的名字归配置文件，持久化里同名的动态任务不顶替它，经服务的 `addJob`、`setJob`（计划任务页、`scheduler_create_job` 与别的插件）新建同名的任务时报「来自配置文件」。类型错误的 `cron`、`interval`、`runAt`、`timeZone`、`sessionId`，显式非法的启用状态、目标平台、执行身份（`people` 非空值且不是列表，或有一项写成布尔、数组、对象；数字按字符串处理）或持久化路径会阻止插件激活。
 

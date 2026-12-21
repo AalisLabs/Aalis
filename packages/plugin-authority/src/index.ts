@@ -9,17 +9,8 @@ import { layerLabel, SETTINGS_ABSENT, sessionFieldLevel, sessionSettings } from 
 import { storage as storageService } from '@aalis/api-storage';
 import { APPROVAL_PARAM, tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import {
-  type BoundOf,
-  definePlugin,
-  type HostConfig,
-  hostConfig,
-  lifecycle,
-  logger,
-  optional,
-  provide,
-} from '@aalis/core';
-import { isUnsafeConfigKey, type WireSchemaField } from '@aalis/schema-config';
+import { type BoundOf, definePlugin, type HostConfig, hostConfig, lifecycle, logger, optional, provide } from '@aalis/core';
+import { isUnsafeConfigKey, readFieldValue, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { onePerson, sameIdentity } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
@@ -564,7 +555,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
   /**
    * 设置项现在怎么设：全局的生效值、各平台档与平台类型档另设的值（平台类型有显示名的写显示名），场所与会话另设过的只写处数。
    * 值按可选项的称呼写（多选逐项写，勾着代表全部的那一项时只写它，一项不勾的写明），可选项里没有的原样写，没设又没有缺省值的
-   * 写字段声明的含义
+   * 写字段声明的含义；严格字段（onInvalid: 'error'）认不出的值原样写，写明按最严的算
    */
   const currentOf = async (instance: string, key: string): Promise<string | TextRef> => {
     if (!sessionSettings.present) return SETTINGS_ABSENT;
@@ -575,6 +566,9 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     const nameOf = (item: unknown) => choices.find(choice => choice.value === item)?.label ?? String(item);
     const show = (value: unknown) => {
       if (value === undefined) return row.field.session.unset ?? '';
+      if (row.field.onInvalid === 'error' && 'invalid' in readFieldValue(row.field, value)) {
+        return t('strictInvalid', { value: JSON.stringify(value) });
+      }
       if (!Array.isArray(value)) return nameOf(value);
       const whole = choices.find(choice => choice.all && value.includes(choice.value));
       if (whole) return whole.label;

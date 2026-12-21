@@ -17,12 +17,14 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('maxLimitLabel'),
     default: 100,
+    min: 1,
     description: t('maxLimitDescription'),
   },
   defaultLimit: {
     type: 'number',
     label: t('defaultLimitLabel'),
     default: 20,
+    min: 1,
     description: t('defaultLimitDescription'),
   },
   includeArchivedDefault: { type: 'boolean', label: t('includeArchivedDefaultLabel'), default: false },
@@ -328,14 +330,11 @@ export default definePlugin({
   uses,
   apply(caps) {
     const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    const maxLimit = Math.max(1, Math.min(1000, parsed.maxLimit || configSchema.maxLimit.default));
+    const maxLimit = Math.min(1000, parsed.maxLimit);
     const cfg: PluginConfig = {
       ...parsed,
       maxLimit,
-      defaultLimit: Math.min(
-        Math.max(1, Math.floor(parsed.defaultLimit || configSchema.defaultLimit.default)),
-        maxLimit,
-      ),
+      defaultLimit: Math.min(Math.floor(parsed.defaultLimit), maxLimit),
       perMessageMaxChars: Math.max(0, parsed.perMessageMaxChars),
     };
     if (!cfg.enabled) return;

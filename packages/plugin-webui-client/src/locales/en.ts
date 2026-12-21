@@ -811,7 +811,7 @@ export default defineLocale<Source>()({
   fieldRequired: 'Required',
   layerEmpty: 'This layer has nothing to set',
   settingsOrderNote:
-    'Session settings take the first layer that has a value, in the order {layers, list}; when no layer sets an item, its own default applies. Changes take effect from the next turn.',
+    'Session settings take the first layer that has a value, in the order {layers, list}; when no layer sets an item, its own default applies. Changes take effect the next time the setting is used.',
   sessionDefaultLayers: 'Session default layers',
   sessionDefaults: 'Session defaults',
   originFrom: 'From: {layer}',
@@ -826,6 +826,7 @@ export default defineLocale<Source>()({
   defaultIs: 'Default: {value}',
   defaultNone: 'not set',
   emptyValue: 'None',
+  strictInvalid: '{value} (invalid, treated as the strictest choice)',
   unsetIs: 'When not set: {unset}',
   defaultItems: '{count, plural, one {# item} other {# items}}',
   resetFieldDefault: 'Reset {label} to default',
@@ -841,7 +842,7 @@ export default defineLocale<Source>()({
   scopeGroup: 'This group',
   scopePrivate: 'This private chat',
   sessionNoSettings: 'This session has nothing to set',
-  nextTurnNote: 'Changes take effect from the next turn',
+  nextUseNote: 'Changes take effect the next time the setting is used',
   newSessionSettingsNote:
     'Changes stay on this page and are written to the new session when you send the first message',
   layerTableFailed: 'Couldn’t load the layer table ({error}); sources are shown by layer name',
