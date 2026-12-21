@@ -140,7 +140,10 @@ interface APIChatResponse {
 /** 流式正文不做后处理时：照原样交出 */
 const PASS_THROUGH: StreamFilter = { push: delta => delta, end: rest => rest };
 
-/** 函数名的上限：OpenAI 的 Chat Completions 文档写明至多 64 个字符；经本包接的别的服务商按同一个上限发 */
+/**
+ * 函数名的上限：OpenAI 的 Chat Completions 文档写明函数名只含字母、数字、`_` 与 `-`，至多 64 个字符；经本包接的别的服务商
+ * 按同一个要求发
+ */
 const NAME_LIMIT = 64;
 
 // ===== 客户端（不是 service，只是底层 fetch 封装，多个模型句柄共用） =====
@@ -282,7 +285,7 @@ export class CompatClient {
     original: (wire: string) => string;
   }> {
     const original = originalFunctionNames(
-      (request.tools ?? []).map(tool => tool.function.name),
+      request,
       NAME_LIMIT,
       clash => new TextError(t('toolNameClash', { provider: this.dialect.provider, limit: NAME_LIMIT, ...clash })),
     );

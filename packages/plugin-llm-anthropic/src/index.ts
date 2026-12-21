@@ -392,7 +392,7 @@ class AnthropicClient {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
     const final: Pick<ChatStreamChunk, 'usage'> | undefined = whole ? {} : undefined;
     const original = originalFunctionNames(
-      (request.tools ?? []).map(tool => tool.function.name),
+      request,
       NAME_LIMIT,
       clash => new TextError(t('toolNameClash', { limit: NAME_LIMIT, ...clash })),
     );

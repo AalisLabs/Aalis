@@ -31,8 +31,8 @@ const REPLAY_FORMAT = 'openai-responses';
 type Item = Record<string, unknown>;
 
 /**
- * 函数名的上限：Responses API 的文档没写，按同一家 Chat Completions 文档写明的 64 个字符发；Responses API 超过 64 个字符整份
- * 请求被拒来自使用者的报告，不是服务商的原文
+ * 函数名的上限：Responses API 的文档没写函数名的格式，按同一家 Chat Completions 文档写明的发（只含字母、数字、`_` 与 `-`，至多
+ * 64 个字符）；Responses API 超过 64 个字符整份请求被拒来自使用者的报告，不是服务商的原文
  */
 const NAME_LIMIT = 64;
 
@@ -193,7 +193,7 @@ export class ResponsesClient {
   ): AsyncIterable<ChatStreamChunk> {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
     const original = originalFunctionNames(
-      (request.tools ?? []).map(tool => tool.function.name),
+      request,
       NAME_LIMIT,
       clash => new TextError(t('toolNameClash', { limit: NAME_LIMIT, ...clash })),
     );

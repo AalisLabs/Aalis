@@ -57,7 +57,7 @@ OpenAI 不对中国大陆、香港与澳门提供服务。在这些地区部署�
 - **消息的写法**: 开头连续的 system 消息并成顶层 `instructions`；之后的 system 消息写成 `developer` 条目（不收 system 角色的条目）。tool 消息写成 `function_call_output`；工具写成顶层函数工具，没写 `strict` 的写 `false`（服务端缺省按严格校验参数形状）。空白的正文不写
 - **推理与带回**: 推理的摘要不返回，没有 `reasoningContent` 与 `reasoningDelta`；推理条目开始与结束时各交一个 `hiddenReasoning`（`start`、`end`），界面据此显示想了多久。`done` 那一段带 `replay`（`format` 为 `openai-responses`，`data` 是这次回复按顺序的输出条目：带加密内容的推理、回答与函数调用）；assistant 消息带这个 `format` 的 `replay` 时，插件原样发它的条目，不再看消息的正文与工具调用，否则按正文与工具调用重建、不带推理。agent 只在工具循环里把 `replay` 交给下一次请求，落库的消息不带（见 [api-llm 的关键类型](../api/api-llm.md#关键类型)里的「要带回的数据」）
 - **工具调用的进度**: 函数调用开始与每段参数各交一个 `toolCallProgress`
-- **函数名**: 函数工具与历史里助手的函数调用，名字超过 64 个字符（Responses API 的文档没写函数名的上限，按同一家 Chat Completions 文档写明的 64）的按 [schema-message 的 `wireFunctionName`](../api/schema-message.md#工具函数-runtime-exports) 发成 64 个字符的写法，不超过的原样；模型的函数调用与 `toolCallProgress` 里的名字按这一次请求的工具换回原名，`replay` 里留发出的写法。同一次请求里两个不同的名字发出去是同一个写法时不发请求，报错写明这两个原名
+- **函数名**: 函数工具与历史里助手的函数调用，名字超过 64 个字符、为空或含字母、数字、`_` 与 `-` 以外字符的（Responses API 的文档没写函数名的格式，按同一家 Chat Completions 文档写明的）按 [schema-message 的 `wireFunctionName`](../api/schema-message.md#工具函数-runtime-exports) 发成合这个格式的写法，别的原样；模型的函数调用与 `toolCallProgress` 里的名字按这一次请求发出的名字（工具与历史里助手的函数调用）换回原名，`replay` 里留发出的写法。同一次请求里两个不同的名字发出去是同一个写法时不发请求，报错写明这两个原名
 - **用量**: `promptTokens` 取 `input_tokens`，`cachedPromptTokens` 与 `cacheWritePromptTokens` 取其中读缓存与写缓存的部分，`reasoningTokens` 取输出里推理的部分
 - **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是正文、函数调用的开始和参数；推理条目开着时（它开始之后、它结束或别的输出条目开始之前），服务端发的保活事件也重新计时：推理的摘要不返回，服务端想的期间只发保活事件，想得比 `timeout` 久的请求照常收齐。超时报「OpenAI 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」
 - **结束原因**:

@@ -229,7 +229,7 @@ export interface RegisteredTool {
    * 可以转后台：工具响应中止信号（{@link ToolCallContext.signal}），晚些拿到结果仍有意义。执行器给它的参数表补
    * `runInBackground`（立即转后台）与 `waitSeconds`（前台最多等多少秒），在前台等满让出时限还没结束就登记成后台任务、
    * 先回给模型，结束时通知发起它的会话。`yieldSeconds` 是这个工具的让出时限，缺省用执行器的默认（30 秒）。
-   * 参数表里已有同名项的当作没声明。不发给模型（{@link ToolDefinition} 是线上格式）；没声明的照旧等到底
+   * 参数表里已有同名项的当作没声明。不进交给模型服务的工具声明（{@link ToolDefinition}）；没声明的照旧等到底
    */
   background?: { yieldSeconds?: number };
   /**

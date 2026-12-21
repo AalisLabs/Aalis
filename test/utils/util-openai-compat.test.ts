@@ -502,7 +502,7 @@ describe('流式', () => {
   });
 });
 
-describe('函数名至多 64 个字符', () => {
+describe('函数名至多 64 个字符、只含字母、数字、_ 与 -', () => {
   /** 名字 length 个字符的工具 */
   const named = (length: number) => `zz_${length}_${'x'.repeat(length - 4 - String(length).length)}`;
   const toolNamed = (name: string) => ({
@@ -561,6 +561,64 @@ describe('函数名至多 64 个字符', () => {
     json = true;
     const whole = await chunksOf(model('zz-think'), request);
     expect(whole.at(-1)?.toolCalls?.map(call => call.function.name)).toEqual(originals);
+  });
+
+  /** 对话请求的替身：依次调 pick 从请求体里取出的这几个名字，流式回一帧、非流式回整份 */
+  const callsOf = (pick: (body: Body) => string[]) => (body: Body) => {
+    const calls = pick(body).map((name, index) => ({
+      index,
+      id: `c${index}`,
+      type: 'function',
+      function: { name, arguments: '{}' },
+    }));
+    return body.stream
+      ? sse({ choices: [{ delta: { tool_calls: calls } }] })
+      : reply({ content: null, tool_calls: calls });
+  };
+  /** 非流式交回的、流式交出的调用与流式进度里的名字 */
+  async function calledNames(handle: LLMModel, request: ChatModelRequest) {
+    const reply = await handle.chat(request);
+    const chunks = await chunksOf(handle, request);
+    return {
+      chat: reply.toolCalls?.map(call => call.function.name),
+      stream: chunks.at(-1)?.toolCalls?.map(call => call.function.name),
+      progress: chunks.flatMap(chunk => (chunk.toolCallProgress ? [chunk.toolCallProgress.name] : [])),
+    };
+  }
+
+  it('名字里有字母、数字、_ 与 - 以外的字符：发成别的字符换成 _ 接原名指纹的写法，模型照它调用时交回原名', async () => {
+    const names = ['weather.get', 'weather_get'];
+    const sent = stubFetch({ chat: callsOf(body => body.tools.map(tool => tool.function.name)) });
+    const { model } = await start();
+
+    const called = await calledNames(model('zz-think'), ask({ tools: names.map(toolNamed) }));
+
+    const wire = [`weather_get_${fingerprint('weather.get')}`, 'weather_get'];
+    expect(sent.filter(s => s.url === CHAT_URL).map(s => s.body?.tools.map(tool => tool.function.name))).toEqual([
+      wire,
+      wire,
+    ]);
+    expect(called).toEqual({ chat: names, stream: names, progress: names });
+  });
+
+  it('历史里调用过、这次没声明的名字：模型照历史里发出的写法调用时交回原名', async () => {
+    const history = [NAMES[3], 'weather.get'];
+    stubFetch({ chat: callsOf(body => body.messages[1].tool_calls?.map(call => call.function.name) ?? []) });
+    const { model } = await start();
+    const calls = history.map((name, i) => ({
+      id: `h${i}`,
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }));
+    const messages: ChatModelRequest['messages'] = [
+      { role: 'user', content: '查' },
+      { role: 'assistant', content: null, toolCalls: calls },
+      ...calls.map(call => ({ role: 'tool', content: 'ok', toolCallId: call.id })),
+    ];
+
+    const called = await calledNames(model('zz-think'), ask({ messages, tools: [toolNamed('zz_other')] }));
+
+    expect(called).toEqual({ chat: history, stream: history, progress: history });
   });
 
   it('两个不同的原名换出同一个名字：不发请求，报错写明两个原名；同一个名字声明两次不算', async () => {

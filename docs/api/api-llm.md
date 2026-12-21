@@ -41,6 +41,8 @@ interface ChatResponse {
 
 **这一次不许调工具**：`toolChoice: 'none'` 时工具定义照带（请求开头不变，服务商的前缀缓存照常命中），这一次不许模型调用。只在请求带了工具定义时写进请求体：OpenAI 与 DeepSeek（经 util-openai-compat）、OpenAI 账号（Responses 接口）写 `tool_choice: 'none'`，Anthropic 写 `tool_choice: { type: 'none' }`；Ollama 的接口没有这个选项，不写，照常带工具定义。接口不认这个选项的服务商不保证模型不调用。
 
+**函数名**：`ChatResponse.toolCalls`、`ChatStreamChunk.toolCalls` 与 `ToolCallProgress.name` 里的函数名是 Aalis 里的原名（请求的工具声明与历史里写的名字）。服务商收的函数名格式不同时，发出时的改写与交回之前的换回由服务商适配负责，共用的写法见 [schema-message 的 `wireFunctionName`](./schema-message.md#工具函数-runtime-exports)。
+
 OpenAI 和 DeepSeek 兼容端点的工具调用在一次回复内各有唯一标识。插件按调用首次出现的先后分配进度位次，最终的 `toolCalls` 按相同顺序交出。增量没给位次时，只有一个调用就接入该调用，多个调用则按已知标识配对。无法配对、同一位次的工具名或标识冲突、消息或增量类型错误时，插件报告应答不完整。图片地址去掉首尾空白，空图片不计入 `requireImages`。
 
 **用量**：各数都是非负有限数，服务商交出前自己规整，记账照用。输入与输出的合计溢出时不交出用量。兼容端点报告的 `total_tokens` 是有限数且不小于两项之和时，插件采用这个总数，否则取两项之和。`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。服务商把一次调用分成几次尝试、各自计费时（如 [Anthropic](../plugins/plugin-llm-anthropic.md) 的服务端回退），`attempts` 按先后列出各次：`model` 是那次实际跑的模型，其余各数同外层的同名字段、只算那一次；这时外层各数只是交回这条回复的那一次，记账以 `attempts` 为准。没有 `attempts` 时外层各数就是这次调用的全部用量。

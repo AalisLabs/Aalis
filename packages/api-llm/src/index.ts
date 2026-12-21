@@ -17,6 +17,10 @@ export * from './provider.js';
 
 export interface ChatResponse {
   content: string | null;
+  /**
+   * 模型的工具调用。函数名是 Aalis 里的原名（请求的工具声明与历史里写的名字）：服务商收的函数名格式不同时，发出时的改写与交回
+   * 之前的换回由服务商适配负责（共用的写法见 schema-message 的 wireFunctionName）
+   */
   toolCalls?: ToolCall[];
   reasoningContent?: string | null;
   /**
@@ -68,7 +72,7 @@ export interface ToolCallProgress {
    * 可能仍是被丢弃的那个工具名，开始执行时改对
    */
   index: number;
-  /** 当前已确定的函数名，名称尚未到达时为空串 */
+  /** 当前已确定的函数名，是 Aalis 里的原名（见 {@link ChatResponse.toolCalls}）；名称尚未到达时为空串 */
   name: string;
   /** 已累积的 arguments JSON 字符数（不含 name），用于显示进度 */
   charsAccumulated: number;
@@ -83,6 +87,7 @@ export interface ChatStreamChunk {
    * 重发的那次再报一次开始，调用方接着同一段思考算
    */
   hiddenReasoning?: 'start' | 'end';
+  /** 模型的工具调用，函数名是 Aalis 里的原名，见 {@link ChatResponse.toolCalls} */
   toolCalls?: ToolCall[];
   /** 工具调用生成进度（与 toolCalls 互斥：前者是增量提示，后者是最终结果） */
   toolCallProgress?: ToolCallProgress;

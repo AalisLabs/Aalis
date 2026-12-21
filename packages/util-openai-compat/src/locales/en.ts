@@ -28,7 +28,7 @@ export default defineLocale<Source>()({
   responseError: '{provider} reported an error in the response',
   imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   toolNameClash:
-    'Function names sent to {provider} are at most {limit} characters, and the tools {first} and {second} are both sent as {name}, so the model’s calls could not be told apart; this request was not sent. Rename one of the tools',
+    'Function names sent to {provider} may use only letters, digits, _ and -, up to {limit} characters, and the tools {first} and {second} are both sent as {name}, so the model’s calls could not be told apart; this request was not sent. Rename one of the tools',
   apiKeyRequired: 'required when using the official OpenAI API',
   customModelsRequired: 'required when discoverModels is off',
   noModelsDiscoveryFailed:

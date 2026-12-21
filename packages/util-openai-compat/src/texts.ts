@@ -28,7 +28,7 @@ const SOURCE = {
   responseError: '{provider} 在应答里报错',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
   toolNameClash:
-    '发给 {provider} 的函数名至多 {limit} 个字符，工具 {first} 与 {second} 发出去都是 {name}，模型的调用分不出是哪一个，这次请求没有发出；改掉其中一个工具的名字',
+    '发给 {provider} 的函数名只含字母、数字、_ 与 -，至多 {limit} 个字符，工具 {first} 与 {second} 发出去都是 {name}，模型的调用分不出是哪一个，这次请求没有发出；改掉其中一个工具的名字',
   apiKeyRequired: '使用 OpenAI 官方 API 时必填',
   customModelsRequired: '关闭 discoverModels 时必填',
   noModelsDiscoveryFailed:

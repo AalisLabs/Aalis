@@ -931,7 +931,7 @@ describe('流式回复', () => {
   });
 });
 
-describe('函数名至多 64 个字符', () => {
+describe('函数名至多 64 个字符、只含字母、数字、_ 与 -', () => {
   /** 名字 length 个字符、前 60 个字符相同的工具名 */
   const named = (length: number) => `zz_${'x'.repeat(57)}${String(length).padStart(length - 60, '_')}`;
   const NAMES = [64, 65, 100].map(named);
@@ -1020,6 +1020,49 @@ describe('函数名至多 64 个字符', () => {
     });
 
     expect(namesIn(responsesOf(sent)[1])).toEqual({ tools: WIRE, called: WIRE });
+  });
+
+  it('名字里有字母、数字、_ 与 - 以外的字符：发成别的字符换成 _ 接原名指纹的写法，模型照它调用时交回原名', async () => {
+    const names = ['weather.get', 'weather_get'];
+    const wire = [`weather_get_${fingerprint('weather.get')}`, 'weather_get'];
+    const { handles, sent, state } = await start({ credentials: signedIn() });
+    state.reply = callsReply(wire);
+    const request = { ...ASK, tools: names.map(toolNamed) };
+
+    const chunks = await collect(first(handles()), request);
+    const reply = await first(handles()).chat(request);
+
+    expect(responsesOf(sent).map(s => namesIn(s).tools)).toEqual([wire, wire]);
+    expect(chunks.flatMap(c => (c.toolCallProgress ? [c.toolCallProgress.name] : []))).toEqual(
+      names.flatMap(name => [name, name]),
+    );
+    expect(doneOf(chunks)?.toolCalls?.map(call => call.function.name)).toEqual(names);
+    expect(reply.toolCalls?.map(call => call.function.name)).toEqual(names);
+  });
+
+  it('历史里调用过、这次没声明的名字：模型照历史里发出的写法调用时交回原名', async () => {
+    const history = [NAMES[2], 'weather.get'];
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = request => callsReply(namesIn(request).called.map(String))();
+    const calls = history.map((name, i) => ({
+      id: `h${i}`,
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }));
+    const request: ChatModelRequest = {
+      messages: [
+        { role: 'user', content: '查' },
+        { role: 'assistant', content: null, toolCalls: calls },
+        ...calls.map(call => ({ role: 'tool' as const, toolCallId: call.id, content: 'ok' })),
+      ],
+      tools: [toolNamed('zz_other')],
+    };
+
+    const chunks = await collect(first(handles()), request);
+    const reply = await first(handles()).chat(request);
+
+    expect(doneOf(chunks)?.toolCalls?.map(call => call.function.name)).toEqual(history);
+    expect(reply.toolCalls?.map(call => call.function.name)).toEqual(history);
   });
 
   it('两个不同的名字发出去是同一个写法：不发请求，报错写明两个原名；同一个名字声明两次不算', async () => {
