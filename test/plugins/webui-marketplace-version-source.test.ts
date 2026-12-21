@@ -935,19 +935,19 @@ describe('市场的版本来源与安装源一致', () => {
     expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', channel: 'prerelease' })).body).toMatchObject(
       {
         versions: [
-          { version: '2.1.0-rc.1', channel: 'rc', upgradable: true },
-          { version: '2.0.0+build-beta', channel: 'stable', upgradable: true },
+          { version: '2.1.0-rc.1', maturity: 'rc', upgradable: true },
+          { version: '2.0.0+build-beta', maturity: 'stable', upgradable: true },
         ],
       },
     );
     const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c', channel: 'prerelease' })).body as {
-      versions: Array<{ version: string; channel: string; upgradable: boolean }>;
+      versions: Array<{ version: string; maturity: string; upgradable: boolean }>;
     };
     expect(detail.versions).toEqual([
-      { version: '2.2.0-alpha.1', channel: 'alpha', upgradable: true },
-      { version: '2.1.0-beta.10', channel: 'beta', upgradable: true },
-      { version: '2.1.0-beta.2', channel: 'beta', upgradable: true },
-      { version: '2.0.0', channel: 'stable', upgradable: true },
+      { version: '2.2.0-alpha.1', maturity: 'alpha', upgradable: true },
+      { version: '2.1.0-beta.10', maturity: 'beta', upgradable: true },
+      { version: '2.1.0-beta.2', maturity: 'beta', upgradable: true },
+      { version: '2.0.0', maturity: 'stable', upgradable: true },
     ]);
     expect(requested).toContain(`${INSTALL}/zz-plugin-c`);
     const installed = (await get('/api/marketplace/versions', { name: 'zz-plugin-a' })).body as {

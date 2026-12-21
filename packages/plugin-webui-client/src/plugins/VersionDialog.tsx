@@ -16,7 +16,7 @@ type Details = Extract<Versions, { version: string }>;
 type VersionDetails = Omit<Details, 'version' | 'service'> & { service?: Partial<Details['service']> };
 
 /** 版本下拉里每一版后面写的成熟度 */
-const MATURITY: Record<VersionRow['channel'], TextRef> = {
+const MATURITY: Record<VersionRow['maturity'], TextRef> = {
   stable: t('marketMaturityStable'),
   rc: t('marketMaturityRc'),
   beta: t('marketMaturityBeta'),
@@ -103,8 +103,8 @@ export function VersionDialog({
           (row): row is VersionRow =>
             isRecord(row) &&
             typeof row.version === 'string' &&
-            typeof row.channel === 'string' &&
-            Object.hasOwn(MATURITY, row.channel) &&
+            typeof row.maturity === 'string' &&
+            Object.hasOwn(MATURITY, row.maturity) &&
             typeof row.upgradable === 'boolean',
         );
         setVersions(rows);
@@ -185,7 +185,7 @@ export function VersionDialog({
             value: row.version,
             label: partsText([
               row.version,
-              text(MATURITY[row.channel]),
+              text(MATURITY[row.maturity]),
               row.version === installedVersion
                 ? tr('marketInstalledVersion')
                 : !row.upgradable && tr('marketNoDowngrade'),

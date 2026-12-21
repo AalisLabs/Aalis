@@ -618,7 +618,7 @@
 - @aalis/plugin-adapter-onebot：私聊里一个聊天窗口同时只显示一份「正在输入」：一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮开始显示时旧一轮的那份就停下，新一轮的那份照常停在它发出回复或结束时。原先旧一轮先收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到新一轮结束；旧一轮还没收尾时，新一轮发出回复之后旧一轮的那份照样显示，直到旧一轮收尾。
 - @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
 - create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在这些标签与 `latest` 指的版本里只取成熟度不低于所给档（alpha < beta < rc < 正式版）的、按 semver 最高的那一版，`latest` 指着更不成熟的版本或预发布号的第一段认不出的版本时也不取；都取不到，或有一个标签的查询本身失败（连不上、超时、回别的错误码或不合格式的内容；源上没有这个标签不算）时，这个包写 `latest`；写成 `latest` 的包在终端里另起一行列出，说明它们没按所给渠道定下版本。取值不分大小写，别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。不论给没给，取到的是预发布版时写确切的版本号（预发布版的 caret 在同一主次修订号上还收预发布号按 ASCII 序不低于它的别的预发布版，如 `^0.24.0-beta.2` 收 `0.24.0-next.5`，`npm install` 可能装上没选中的那一版），正式版写 `^<版本>`。`--channel`、`--tier`、`--registry` 与 `--lang` 写了多次时取命令行里最后一次，不论用空格还是等号写。原先一律只查 `latest`，取到的写成 `^<版本>`，回的版本号不合写法时照原样写成 `^<回的值>`；同一个参数写了多次时带等号的那次优先，都用空格写时取第一次。
-- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」收正式版与 `latest` 标签指的那一版（带不带预发布号、认不认得出都收），取 `latest` 指的那一版，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，`latest` 指的那一版在这两档里只按它自己的预发布号判，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版、详情里的版本表与按版本装、更新时的核对都照这一条：`GET /api/marketplace/versions` 加查询参数 `channel`，只列这一档收的版本，不给时按「默认」档列，每一版的 `channel` 多了 `rc` 与 `other`（认不出的预发布号）；`GET /api/system-components` 加查询参数 `channel`（取值与缺省同市场检索），最新版与可更新照这一档选，市场按当前档取、换档时重取；它另收 `fresh=1`（不用缓存），取最新版与卡片共用同一份版本清单缓存、同时最多查 8 个包，市场手动刷新时带上 `fresh=1`；从详情装或更新按当前渠道提交，版本下拉里每一版后面的成熟度按界面语言写（如「正式版」「RC 版」「其他预发布版」）。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到；系统组件不论选哪一档都只取正式版，每次都向安装源取、不限并发；详情的版本表不分渠道列出正式版与 beta、alpha 版，成熟度原样写 `stable`、`beta`、`alpha`。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」收正式版与 `latest` 标签指的那一版（带不带预发布号、认不认得出都收），取 `latest` 指的那一版，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，`latest` 指的那一版在这两档里只按它自己的预发布号判，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版、详情里的版本表与按版本装、更新时的核对都照这一条：`GET /api/marketplace/versions` 加查询参数 `channel`，只列这一档收的版本，不给时按「默认」档列，每一版的成熟度字段由 `channel` 改名为 `maturity`，取值多了 `rc` 与 `other`（认不出的预发布号）；`GET /api/system-components` 加查询参数 `channel`（取值与缺省同市场检索），最新版与可更新照这一档选，市场按当前档取、换档时重取；它另收 `fresh=1`（不用缓存），取最新版与卡片共用同一份版本清单缓存、同时最多查 8 个包，市场手动刷新时带上 `fresh=1`；从详情装或更新按当前渠道提交，版本下拉里每一版后面的成熟度按界面语言写（如「正式版」「RC 版」「其他预发布版」）。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到；系统组件不论选哪一档都只取正式版，每次都向安装源取、不限并发；详情的版本表不分渠道列出正式版与 beta、alpha 版，成熟度原样写 `stable`、`beta`、`alpha`。
 - @aalis/cli、@aalis/plugin-webui-client：终端客户端的类型关键词改成 `aalis-interface`，与网页前端同归市场的一类，这一类的名字由「前端界面」改成「客户端」：市场里搜得到、装得上、卸得掉、更新得了它，系统组件里不再列它。原先关键词是 `aalis-runtime`，市场把它当工具链，只在系统组件里能更新。
 - @aalis/plugin-llm-ollama：原生接口的应答没写输入或输出的计数时按 0 记，照样记这次的用量，不像别的模型插件那样缺一项就不记账：Ollama 计数为 0 时不写这一项。写了的计数照别的模型插件一样核，不是非负数时不记这次的用量。
 - @aalis/api-llm、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：流式调用方在 `done` 之前的块上也会收到用量，每次是到那时为止的累计值，以最后收到的为准：Anthropic 开始帧与消息增量报的用量各成一块，Ollama 终帧拆出的正文、思考与工具进度块带这一帧的用量。原先 Ollama 只在 `done` 块上带用量。
@@ -898,7 +898,7 @@
 - @aalis/plugin-webui-client 的快速搜索移除已删除会话，输入法组字期间保留方向键给输入法。选项减少到隐藏筛选框时清空筛选词。手机上带尾斜线的设置目录显示左栏。
 - @aalis/plugin-webui-server：一键登录（`?token=`）去掉地址里的 token 时，302 的去处一律是本服务自己的路径：路径开头连着的斜杠与反斜杠并成一个，`//evil.example/?token=…` 跳到 `/evil.example/`。原先把请求的路径原样写进 Location，以两个斜杠或斜杠加反斜杠开头的被浏览器当成协议相对的地址，跳到别的站点：owner 点开别人发来的这种链接，带着有效 cookie 或口令对的都会被送去别的站点。
 - @aalis/plugin-webui-server：离开 `persist` 模式（改成 `ephemeral` 或 `fixed`，含经「改成固定」）的那一次激活删掉 `data:/webui/token`，之后回到 `persist`（含 `fixed` 而 `fixedToken` 留空）重新生成口令；删不掉（不存在的不算）时插件激活失败并写明原因。原先 token 文件一直留着，回到 `persist` 时读回离开之前的口令，泄露过、已经换掉的口令与带着它的 cookie 又能登录。
-- @aalis/plugin-webui-server：市场列表查询版本清单、预览可更新包和带渠道的批量更新各自最多并发查询 8 个包。系统组件列表查询最新版时没有这项限制。
+- @aalis/plugin-webui-server：市场列表查询版本清单、预览可更新包和带渠道的批量更新各自最多并发查询 8 个包。
 - @aalis/plugin-session-server：读回已读记录时丢掉已删会话的记录（会话表里没有、会话管理记着删过的），丢掉的下次落盘不写回；会话管理的会话表没读出来时一条都不丢。原先只在运行时收到 `session:deleted` 才丢，会话服务停用、重载或没启用期间删掉的会话一直留在 `seen.json` 里。
 - @aalis/plugin-agent、@aalis/schema-message：清理期间的输入按到达顺序恢复。无对话模型时先结束流，再报错。格式重试重新组装动态贡献，请求前检查中止信号。模型请求与用量事件采用同一个回复上限，历史条数包含读取前到达的插话，会话清除后丢弃迟到的用量快照。
 - @aalis/plugin-agent、@aalis/schema-message：自定义角色和消息种类可以与对象内置属性同名。空工具调用 id 在执行和归档前补齐，达到迭代上限的工具前言不作为回复发出。`followUp` 能按归档时间识别请求中的跨会话委派。
@@ -3584,7 +3584,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 插件市场里带 `aalis-runtime` 的一类改叫「工具链」
 
-- @aalis/plugin-webui-client、@aalis/plugin-package-manager：带 `aalis-runtime` 关键词的一类在插件市场的系统组件与包管理的回执里由「宿主」改叫「工具链」（英文由 Host 改为 Toolchain），与文档里的类型词表一致；市场里「所选含内核或宿主」那句随改。在市场卸载这一类被拒时，回执点名删掉后实例起不来的是 @aalis/core 与 @aalis/runtime，原先说「删掉它实例将无法启动」，对同属这一类的终端客户端不成立。
+- @aalis/plugin-webui-client、@aalis/plugin-package-manager：带 `aalis-runtime` 关键词的一类在插件市场的系统组件与包管理的回执里由「宿主」改叫「工具链」（英文由 Host 改为 Toolchain），与文档里的类型词表一致；市场里「所选含内核或宿主」那句随改。在市场卸载这一类被拒时，回执点名删掉后实例起不来的是 @aalis/core 与 @aalis/runtime，原先说「删掉它实例将无法启动」。
 
 ### 本地存储列大目录、连着读很多文件变快
 

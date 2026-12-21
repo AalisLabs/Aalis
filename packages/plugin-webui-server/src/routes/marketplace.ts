@@ -925,7 +925,7 @@ export function registerMarketplaceRoutes(
         .filter(version => allowedInChannel(version, channel, latest))
         .map(version => ({
           version,
-          channel: versionMaturity(version) ?? ('other' as const),
+          maturity: versionMaturity(version) ?? ('other' as const),
           upgradable: !local?.version || isUpgrade(local.version, version),
         }))
         .sort((a, b) => compareVersions(b.version, a.version) ?? 0);

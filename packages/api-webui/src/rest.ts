@@ -610,7 +610,7 @@ export interface WebuiRestRoutes {
       | {
           versions: Array<{
             version: string;
-            channel: 'stable' | 'rc' | 'beta' | 'alpha' | 'other';
+            maturity: 'stable' | 'rc' | 'beta' | 'alpha' | 'other';
             upgradable: boolean;
           }>;
           installed?: string;

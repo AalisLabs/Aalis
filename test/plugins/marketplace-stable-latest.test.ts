@@ -117,9 +117,9 @@ function mountMarket(packument: { 'dist-tags': { latest: string }; versions: Rec
   const list = async (channel: string) =>
     (
       (await invoke('GET /api/marketplace/versions', { query: { name: 'zz-demo', channel } })).body as {
-        versions: Array<{ version: string; channel: string }>;
+        versions: Array<{ version: string; maturity: string }>;
       }
-    ).versions.map(row => [row.version, row.channel]);
+    ).versions.map(row => [row.version, row.maturity]);
   const installStatus = async (version: string, channel: string) =>
     (await invoke('POST /api/marketplace/install', { body: { name: 'zz-demo', version, channel } })).status;
   const updateStatus = async (version: string, channel: string) =>

@@ -77,7 +77,7 @@ export default definePlugin({
 
 ## 源 B：`package.json` 的 `aalis.service`（市场读）
 
-core 完全不感知这块。市场路由从 npm registry 的 packument 读取 latest 版本的 `aalis.service` 和依赖名，做安装前披露。`provides` 另有三处读者，宿主的插件来源（`plugin-source` 服务的 `declaredProvides`）按插件名交出它：诊断靠它认出停用、出错或在等依赖的插件会提供什么（这些插件此刻没有登记，只有这一处认得出）；管理界面的插件详情把它与插件实际在提供的服务并排显示；包管理卸载前预判会断谁时，靠它认出在启动的插件马上会提供什么。
+core 完全不感知这块。市场路由从 npm registry 的 packument 读取 `aalis.service` 和依赖名，做安装前披露：卡片与搜索读所选渠道选出的那一版（默认档是 `latest` 标签指的那一版），版本详情与装前的依赖披露读请求给的那一版（卡片上的版本，或在详情里选中的版本）。`provides` 另有三处读者，宿主的插件来源（`plugin-source` 服务的 `declaredProvides`）按插件名交出它：诊断靠它认出停用、出错或在等依赖的插件会提供什么（这些插件此刻没有登记，只有这一处认得出）；管理界面的插件详情把它与插件实际在提供的服务并排显示；包管理卸载前预判会断谁时，靠它认出在启动的插件马上会提供什么。
 
 `PluginManifest.service` 的形状：
 
@@ -159,7 +159,7 @@ export function declaresPlugin(manifest: unknown): boolean {
 
 ### 顶层 `displayName`：装前的显示名
 
-`package.json` 顶层的 `displayName`（非空字符串才认）是给人看的包名。市场的卡片与「开始使用」里没装的包有它时写它、没有时写包名，搜索也匹配它：已装的取本地这份，没装的取安装源上的最新版（与 `aalis.service.provides` 同一取法）；前端发现拿它作前端候选的名字（没有时依次用 `description`、包名）。
+`package.json` 顶层的 `displayName`（非空字符串才认）是给人看的包名。市场的卡片与「开始使用」里没装的包有它时写它、没有时写包名，搜索也匹配它：已装的取本地这份，没装的取安装源上所选渠道选出的那一版（与卡片上的 `aalis.service.provides` 同一取法）；前端发现拿它作前端候选的名字（没有时依次用 `description`、包名）。
 
 装上并加载之后，插件列表、详情等处写的是 `definePlugin` 的 `displayName`，所以两处写成同一句：定义的显示名是文字对象（`t('displayName')`）时，`package.json` 里写它的原文。`package.json` 里只能写一个字符串，不随读者的语言换：装前读不到插件自己的字典。第一方插件由 `manifest-parity` 核对两处一致。
 
@@ -169,7 +169,7 @@ export function declaresPlugin(manifest: unknown): boolean {
 
 1. **两套源不自动核对。** core 不读 `package.json`，市场在装前只读得到 `package.json`——必须手写一致；第一方的 `required` / `optional` 靠 `manifest-parity` 测试兜底。
 2. **`aalis.service.provides` 要等于插件实际发布的服务名。** 少写了，市场按服务搜不到它，它没在跑时诊断也认不出它会提供这个服务，它在运行时插件详情给这一项标「插件包里没有声明」，在它启动时卸载，包管理卸载前的预判漏掉依赖这一项的插件；多写了，它在运行却没发布这一项时，诊断把它报成「在运行但没有提供」，插件详情标「声明了，却没有提供」。
-3. **市场读的是 npm packument 的 latest 版本**，不是你本地工作区——`aalis.service` 改了之后要发版才会在市场生效。
+3. **市场读的是 npm packument 里所选渠道选出的那一版**（默认档是 `latest` 标签指的那一版，版本详情读选中的那一版），不是你本地工作区——`aalis.service` 改了之后要发版才会在市场生效。
 4. **`keywords: ["aalis-plugin"]` 是加载硬门。** 漏了它，插件永远不被发现。
 5. **`aalis` 字段只有 `service` 与 `client` 两个键会被读取**（顶层的 `displayName` 不在 `aalis` 下）。 前者供市场披露（`provides` 另供诊断、管理界面与包管理），后者控制前端发现。包类型只看 `keywords`，`aalis` 下的其它键没有代码读取，不要把行为挂在上面。
 6. **`extends` 写在 `definePlugin` 对象上**（`PluginMeta` 字段），不要另导出带下划线的具名绑定；消费端读 `definition.extends`。

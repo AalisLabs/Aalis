@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { declaresPlugin } from '../../packages/api-plugin-source/src/index.js';
 import type { SystemComponent } from '../../packages/api-webui/src/index.js';
 import { nonMarketKind } from '../../packages/plugin-package-manager/src/index.js';
 import {
@@ -264,11 +265,14 @@ describe('classifyPackage（按类型关键词分类）', () => {
   it('aalis-interface → 客户端', () => {
     expect(classifyPackage(['aalis', 'aalis-interface'])).toBe('interface');
   });
-  it('终端客户端 @aalis/cli 与网页前端同归客户端一类：市场可装可卸，系统组件页不列它', () => {
-    const { keywords } = JSON.parse(readFileSync(new URL('../../packages/cli/package.json', import.meta.url), 'utf-8'));
+  it('终端客户端 @aalis/cli 与网页前端同归客户端一类：市场可装可卸，系统组件页不列它；它不带 aalis.client，不按网页前端发现，也不按插件加载', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../../packages/cli/package.json', import.meta.url), 'utf-8'));
+    const { keywords } = manifest;
     expect(classifyPackage(keywords)).toBe('interface');
     expect(nonMarketKind(keywords)).toBeUndefined();
     expect(classifySystemComponent(keywords)).toBeUndefined();
+    expect(manifest.aalis?.client).toBeUndefined();
+    expect(declaresPlugin(manifest)).toBe(false);
   });
   it('aalis-api → 契约', () => {
     expect(classifyPackage(['aalis', 'aalis-api'])).toBe('api');

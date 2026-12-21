@@ -71,8 +71,8 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
       },
       '/api/marketplace/versions?name=first&channel=stable': {
         versions: [
-          { version: '1.1.0-beta.10', channel: 'beta', upgradable: true },
-          { version: '1.0.0', channel: 'stable', upgradable: true },
+          { version: '1.1.0-beta.10', maturity: 'beta', upgradable: true },
+          { version: '1.0.0', maturity: 'stable', upgradable: true },
         ],
       },
     },
@@ -162,7 +162,7 @@ it('版本列表与所选版本的详情在各自取数时显示加载环', asyn
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
   const dialog = within(screen.getByRole('dialog'));
   expect(await dialog.findByRole('status')).toBeTruthy();
-  await act(async () => versions.resolve({ versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] }));
+  await act(async () => versions.resolve({ versions: [{ version: '1.0.0', maturity: 'stable', upgradable: true }] }));
   expect(dialog.getByRole('combobox', { name: '选择版本' })).toBeTruthy();
   expect(dialog.getByRole('status')).toBeTruthy();
   await act(async () =>
@@ -179,7 +179,7 @@ it.each(['required', 'provides', 'optional'])('版本详情中的服务列表 %s
     {
       [first]: { packages: [pkg('first')], total: 1 },
       '/api/marketplace/versions?name=first&channel=stable': {
-        versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }],
+        versions: [{ version: '1.0.0', maturity: 'stable', upgradable: true }],
       },
       '/api/marketplace/versions?name=first&version=1.0.0': {
         version: '1.0.0',
@@ -202,8 +202,8 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
       [first]: { packages: [{ ...pkg('first'), version: '1.1.0' }], total: 1, page: 1, pageSize: 10 },
       '/api/marketplace/versions?name=first&channel=stable': {
         versions: [
-          { version: '1.1.0', channel: 'stable', upgradable: true },
-          { version: '1.0.0', channel: 'stable', upgradable: false },
+          { version: '1.1.0', maturity: 'stable', upgradable: true },
+          { version: '1.0.0', maturity: 'stable', upgradable: false },
         ],
       },
       '/api/marketplace/versions?name=first&version=1.1.0': {
@@ -249,8 +249,8 @@ it('详情按市场所选的档取版本表，从版本表装选中的版本时�
       [first.replace('stable', 'beta')]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
       '/api/marketplace/versions?name=first&channel=beta': {
         versions: [
-          { version: rc, channel: 'rc', upgradable: true },
-          { version: '1.0.0', channel: 'stable', upgradable: true },
+          { version: rc, maturity: 'rc', upgradable: true },
+          { version: '1.0.0', maturity: 'stable', upgradable: true },
         ],
       },
       [`/api/marketplace/versions?name=first&version=${rc}`]: {
@@ -293,8 +293,8 @@ it('默认档的卡片是 latest 指着的预发布号认不出的版本时，�
       [first]: { packages: [{ ...pkg('first'), version: next }], total: 1, page: 1, pageSize: 10 },
       '/api/marketplace/versions?name=first&channel=stable': {
         versions: [
-          { version: next, channel: 'other', upgradable: true },
-          { version: '1.0.0', channel: 'stable', upgradable: true },
+          { version: next, maturity: 'other', upgradable: true },
+          { version: '1.0.0', maturity: 'stable', upgradable: true },
         ],
       },
       [`/api/marketplace/versions?name=first&version=${next}`]: {
@@ -335,7 +335,7 @@ it('详情版本下拉里每一版的成熟度按界面语言写，不写原样�
     return Response.json(
       version
         ? { version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} }
-        : { versions: rows.map(([version, channel]) => ({ version, channel, upgradable: true })) },
+        : { versions: rows.map(([version, maturity]) => ({ version, maturity, upgradable: true })) },
     );
   });
   const labels = async () => {
@@ -383,10 +383,11 @@ it('版本表里成熟度不是那五种的行不列出', async () => {
         ? { version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} }
         : {
             versions: [
-              { version: '1.0.0', channel: 'stable', upgradable: true },
-              { version: '1.1.0-nightly.1', channel: 'nightly', upgradable: true },
-              { version: '1.1.0-x.1', channel: 'toString', upgradable: true },
-              { version: '1.1.0-y.1', channel: 1, upgradable: true },
+              { version: '1.0.0', maturity: 'stable', upgradable: true },
+              { version: '1.1.0-nightly.1', maturity: 'nightly', upgradable: true },
+              { version: '1.1.0-x.1', maturity: 'toString', upgradable: true },
+              { version: '1.1.0-y.1', maturity: 1, upgradable: true },
+              { version: '1.1.0-z.1', maturity: ['stable'], upgradable: true },
             ],
           },
     );
@@ -432,8 +433,8 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
       '/api/marketplace/versions?name=first&channel=stable': {
         installed: '1.0.0',
         versions: [
-          { version: '0.9.0', channel: 'stable', upgradable: false },
-          { version: '1.0.0', channel: 'stable', upgradable: false },
+          { version: '0.9.0', maturity: 'stable', upgradable: false },
+          { version: '1.0.0', maturity: 'stable', upgradable: false },
         ],
       },
       '/api/marketplace/versions?name=first&version=1.0.0': {
@@ -605,7 +606,7 @@ it('由依赖管理的契约包在版本详情里也不提供独立安装', asyn
       [first]: { packages: ten, total: 10 },
       [all]: { packages: [api], total: 1 },
       '/api/system-components?channel=stable': { components: [] },
-      [`${versions}&channel=stable`]: { versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] },
+      [`${versions}&channel=stable`]: { versions: [{ version: '1.0.0', maturity: 'stable', upgradable: true }] },
       [`${versions}&version=1.0.0`]: {
         version: '1.0.0',
         dependencies: {},
@@ -674,8 +675,8 @@ const marketRow = (name: string, origin = 'registry') => ({
 const versions = {
   installed: '1.0.0',
   versions: [
-    { version: '2.0.0', channel: 'stable', upgradable: true },
-    { version: '1.0.0', channel: 'stable', upgradable: false },
+    { version: '2.0.0', maturity: 'stable', upgradable: true },
+    { version: '1.0.0', maturity: 'stable', upgradable: false },
   ],
 };
 const details = (version: string) => ({ version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
@@ -1157,7 +1158,7 @@ it('切换市场包时只取新包选中版本的详情', async () => {
     [first]: { packages },
   };
   for (const { name, version } of packages) {
-    rest[`${route}${name}&channel=stable`] = { versions: [{ version, channel: 'stable', upgradable: true }] };
+    rest[`${route}${name}&channel=stable`] = { versions: [{ version, maturity: 'stable', upgradable: true }] };
     rest[`${route}${name}&version=${version}`] = {
       ...details(version),
       dependencies: { [`${name}-dep`]: '^1' },
