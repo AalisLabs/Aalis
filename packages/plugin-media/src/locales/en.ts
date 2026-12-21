@@ -27,9 +27,9 @@ export default defineLocale<Source>()({
     'The model for images in messages she is not asked to answer (recognized on arrival), for describing images she sends, for images in forwarded messages, and for video frames. Empty = same as the vision model. When it cannot be used, those images are kept as references only and the log gets a warning. Can be set per session',
   backgroundVisionModelUnset: 'Same as the vision model',
   visionLabel: 'Image recognition',
-  recognizeOnArrivalLabel: 'Recognize images on arrival',
+  recognizeOnArrivalLabel: 'Generate image descriptions',
   recognizeOnArrivalDescription:
-    'Master switch for descriptions. On: images are recognized as they arrive (with background recognition off, only the images a turn she is answering needs described), and the descriptions go into the history where memory search can find them. Off: no descriptions are made; images are kept as references only, the original still goes to a main model that can see images, and when the vision model would be used she only sees the reference and can look with the image-viewing tool.',
+    'Master switch for image descriptions; video frames are not affected by it. On: images are recognized as they arrive (with background recognition off, only the images a turn she is answering needs described), and the descriptions go into the history where memory search can find them. Off: no descriptions are made; images are kept as references only, the original still goes to a main model that can see images, and when the vision model would be used she only sees the reference and can look with the image-viewing tool.',
   backgroundLabel: 'Background recognition',
   backgroundDescription:
     'On: images in messages she is not asked to answer are also recognized on arrival with the background vision model, and the descriptions go into the history. Off: only the images a turn she is answering needs described are recognized; other images are kept as references only.',

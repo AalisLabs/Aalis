@@ -109,6 +109,33 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
       ],
     });
   });
+
+  it('动图抽出的帧与静图过同一道关：一帧的边超过 8000 像素时整张不交，原因记一条；每帧都过的照交', async () => {
+    const animated = dataUrl('image/gif', gif(2));
+    /** 抽帧的替身：ffprobe 数出 frames.length 帧，读第 i 帧交回 frames[i - 1]（ffmpeg 抽帧不缩放，帧保持源图的宽高） */
+    const deliver = (...frames: Uint8Array[]) => {
+      setMediaRuntime({
+        proc: {
+          makeTempDir: async () => ({ path: '/zz-frames', uri: 'tmp:/zz-frames', cleanup: async () => {} }),
+          execFile: async (command: string) => ({ stdout: command === 'ffprobe' ? String(frames.length) : '' }),
+        } as never,
+        storage: {
+          writeFile: async () => {},
+          readFile: async (uri: string) => frames[Number(/frame_(\d+)\.png$/.exec(uri)?.[1]) - 1],
+        } as never,
+        network: {} as never,
+      });
+      return svcWith().transformModelImages([animated]);
+    };
+    expect(await deliver(sizedPng(8000, 10), sizedPng(9000, 10))).toEqual({
+      images: [],
+      failures: [{ reason: '宽高 9000×10，超过每边 8000 像素的上限', source: animated }],
+    });
+    expect(await deliver(sizedPng(8000, 10), sizedPng(10, 8000))).toEqual({
+      images: [dataUrl('image/png', sizedPng(8000, 10)), dataUrl('image/png', sizedPng(10, 8000))],
+      failures: [],
+    });
+  });
 });
 
 async function boot(visionMode: 'main' | 'model') {

@@ -1159,7 +1159,7 @@ describe('plugin-trigger-laya：诊断项', () => {
     const IMAGE = { kind: 'image', data: 'https://example.invalid/a.jpg' } as const;
     const POINTER = '[图片 | ref:data/images/a.png]';
     const BLIND =
-      '条判定时只有图片指针、没有内容描述：「多模态媒体识别」未开启「图像识别 → 接触到图片立即识别」（vision.recognizeOnArrival），或没有可用的识别模型';
+      '条判定时只有图片指针、没有内容描述：「多模态媒体识别」未开启「图像识别 → 生成图片描述」（vision.recognizeOnArrival），或没有可用的识别模型';
 
     /** 按给定写法写图片描述位的 media 替身（undefined = 识别完成但没有描述） */
     function describing(desc: () => string | undefined) {

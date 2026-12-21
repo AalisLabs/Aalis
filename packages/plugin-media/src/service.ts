@@ -247,7 +247,7 @@ export interface MediaConfigResolved {
   recognitionTimeoutMs: number;
   vision: {
     /**
-     * 生成描述（接触到图片立即识别）：关掉时不做任何自动识图，图只存引用 `[图片 | ref:…]`；主模型能看图时照样交原图，看图方式
+     * 生成图片描述：关掉时不做任何自动识图，图只存引用 `[图片 | ref:…]`；主模型能看图时照样交原图，看图方式
      * 要识图模型的那一轮看到的是引用，要看用看图工具。
      */
     recognizeOnArrival: boolean;
@@ -1028,7 +1028,7 @@ export class MediaServiceImpl implements MediaService {
    *
    * 读到静图字节时，按文件头确定类型并编码为 data URI。无法取到图片的网址不交给模型。
    * 规范化出的静图只交完整的 PNG、JPEG、WebP 与 GIF，每张至多 20 MiB、每边至多 8000 像素（见
-   * checkModelImage）；动图只交抽出的帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
+   * checkModelImage）；动图只交抽出的帧，帧过同一道关，一帧不过或抽不出帧的整张不交。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。
@@ -1045,6 +1045,9 @@ export class MediaServiceImpl implements MediaService {
         if (bytes && needsFrames(bytes)) {
           const frames = await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal);
           if (frames.length > 0) {
+            // 抽出的帧是 PNG（见 extractFrames）、保持源图的宽高，与静图过同一道关：一帧不过就抛出，整张不交、原因记一条
+            for (const frame of frames)
+              checkModelImage(Buffer.from(frame.slice(frame.indexOf(',') + 1), 'base64'), 'PNG');
             this.logger.info(`[passthrough] 动图抽帧 ${frames.length} 帧直通主模型`);
             out.images.push(...frames);
           } else out.failures.push({ reason: '动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图', source });

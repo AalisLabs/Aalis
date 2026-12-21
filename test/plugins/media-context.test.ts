@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { buildIncomingImageContext } from '../../packages/plugin-media/src/context.js';
-import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 
 // 识图带的「最近前文」：这一条一到就记进了聊天记录，识别时它与之后到的话已在历史里，前文截到它之前
 
@@ -45,6 +45,38 @@ describe('识图的最近前文', () => {
     );
     const context = text.slice(text.indexOf('最近前文:\n') + '最近前文:\n'.length).split('\n');
     expect(context).toEqual(['user: <一>', 'assistant: 二 正文', 'user: ', 'user: <四>']);
+  });
+
+  it('只取人说的话与她看得见的回复：只调工具的 assistant 记录与带来源的内部注入不进前文、不占名额', async () => {
+    const toolCall = (n: number): Message => ({
+      role: 'assistant',
+      content: '',
+      timestamp: 2000 + n,
+      toolCalls: [{ id: `call-${n}`, type: 'function', function: { name: 'web_search', arguments: '{}' } }],
+    });
+    const injected = (n: number): Message => ({
+      role: 'user',
+      content: `<定时提醒${n}>`,
+      timestamp: 2500 + n,
+      metadata: { [WellKnownMetadataKeys.Source]: 'scheduler' },
+    });
+    const memory = memoryOf([
+      said('<问>', 1000),
+      said('<答>', 1100, 'assistant'),
+      said('<又问>', 1200),
+      ...[1, 2, 3, 4].map(toolCall),
+      said('{"ok":true}', 2400, 'tool'),
+      injected(1),
+      injected(2),
+      said('<这一条>', 3000),
+    ]);
+    const text = await buildIncomingImageContext(
+      { memory: { present: true, use: memory } as never, logger: silent },
+      { sessionId: 'onebot:10000:private:1', platform: 'onebot', content: '<这一条>', recordedAt: 3000 },
+      4,
+    );
+    const context = text.slice(text.indexOf('最近前文:\n') + '最近前文:\n'.length).split('\n');
+    expect(context).toEqual(['user: <问>', 'assistant: <答>', 'user: <又问>']);
   });
 
   it('太长的消息截断时不把一个表情切成半个', async () => {

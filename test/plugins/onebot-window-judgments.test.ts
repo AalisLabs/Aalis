@@ -155,6 +155,15 @@ describe('按操作判', () => {
     expect(fromGroup.judged).toEqual([[OUT]]);
   });
 
+  it('发合并转发的节点写错时直接报参数错，不交判定、不发出动作', async () => {
+    const { call, judged, actions } = await setup();
+    expect(await call('onebot_send_forward_msg', { group_id: '20002', messages: [{}] })).toBe(
+      '合并转发的第 1 条要写 content 或 messages，二选一',
+    );
+    expect(judged).toEqual([]);
+    expect(actions).toEqual([]);
+  });
+
   it('不放行时报判定的原因，不查权限、不发出动作', async () => {
     const { call, actions } = await setup({ refuse: '<不许>' });
     for (const [name, args] of [...GROUP_ADMIN, ...GROUP_OPERATE, ['onebot_recall_self', {}] as const]) {

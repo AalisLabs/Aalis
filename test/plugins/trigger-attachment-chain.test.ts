@@ -115,7 +115,7 @@ async function setup(opts: {
   flow?: Record<string, unknown>;
   trigger?: 'laya' | 'policy';
   interval?: number;
-  /** media 的「接触到图片立即识别」：缺省开 */
+  /** media 的「生成图片描述」：缺省开 */
   recognizeOnArrival?: boolean;
 }) {
   const app = new App({ logger: silentLogger() });
@@ -360,7 +360,7 @@ describe('吞掉时不等识别', () => {
   });
 });
 
-describe('关了接触到图片立即识别', () => {
+describe('关了生成图片描述', () => {
   it.each([
     ['laya', true],
     ['laya', false],

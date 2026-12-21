@@ -10,7 +10,7 @@
 
 import { type MemoryService, recentBefore } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import type { IncomingMessage, Message } from '@aalis/schema-message';
+import { type IncomingMessage, isPersonSpeech, isVisibleReply, type Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 
 /** 构造上下文用到的能力：读历史的 memory（可缺席），以及记降级原因的 logger */
@@ -23,9 +23,8 @@ function compactText(input: string | null | undefined, maxLength = 500): string 
   return truncateChars((input ?? '').replace(/\s+/g, ' ').trim(), maxLength, '...');
 }
 
-/** 进最近前文的：双方说的话 */
-const isChat = (m: Message): m is Message & { role: 'user' | 'assistant' } =>
-  m.role === 'user' || m.role === 'assistant';
+/** 进最近前文的：双方说的话，即人说的话与她看得见的回复；工具调用与结果、带来源的内部注入不算，不占名额 */
+const isChat = (m: Message): m is Message => isPersonSpeech(m) || isVisibleReply(m);
 
 /**
  * 从 IncomingMessage + memory 历史构造上下文文本。

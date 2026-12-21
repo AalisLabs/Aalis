@@ -2287,14 +2287,15 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
       if (!groupId && !userId) {
         throw notInRoom(sessionManager, '当前不在 OneBot 群或私聊会话中，请用 group_id 或 user_id 指定发到哪里');
       }
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, groupId ? 'group' : 'private', groupId || userId);
-      // 发送人是账号与实例记下的它的昵称：各实现端对没写名字的节点各有缺省，这里写明
+      // 发送人是账号与实例记下的它的昵称：各实现端对没写名字的节点各有缺省，这里写明。节点在交判定之前校验：写错的直接报错，
+      // 不为它出卡
       const nickname =
         accountInstance(platform, selfId)
           .getConnections()
           .find(c => c.selfId === selfId && c.selfNickname)?.selfNickname ?? selfId;
-      callCtx.signal?.throwIfAborted();
       const messages = forwardNodes(args.messages, { userId: selfId, nickname });
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, groupId ? 'group' : 'private', groupId || userId);
+      callCtx.signal?.throwIfAborted();
       const data = (await callAction(
         platform,
         selfId,
