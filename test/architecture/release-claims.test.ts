@@ -17,7 +17,7 @@ const CORE_PEER_022 = '>=0.22.0 <1.0.0';
  * api-skills 与 plugin-custom-skills 同样取这个下限，共 63 个；再之后新加的 plugin-custom-tools 同样取这个下限，共 64 个；
  * 再之后新加的 plugin-llm-anthropic 同样取这个下限，共 65 个；再之后新加的 util-openai-compat 同样取这个下限，共 66 个；之后公开的
  * plugin-trigger-laya 同样取这个下限（它用到事件契约，从私有时的 0.18 抬上来），共 67 个；再之后公开的 cli 同样取这个下限，共 68 个；
- * 再之后并回主仓的 api-publish、plugin-publish-review、plugin-works-site（之后改名 plugin-publish-cloudflare）同样取这个下限，共 71 个；api-host-config 改成依赖内核包 @aalis/kernel 之后剩 70 个；
+ * 再之后并回主仓的 api-publish、plugin-publish-review 与作品站的实现（今名 plugin-publish-cloudflare）同样取这个下限，共 71 个；api-host-config 改成依赖内核包 @aalis/kernel 之后剩 70 个；
  * 再之后新加的 plugin-llm-openai-account 同样取这个下限，共 71 个；cli 不引 core（用到 core 的依赖各自声明了 core peer），去掉这条 peer 之后剩 70 个；
  * api-host-restart 与 api-host-shutdown 并进 @aalis/core 之后剩 68 个
  */

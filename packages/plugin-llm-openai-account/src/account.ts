@@ -2,7 +2,7 @@ import { TransientError } from '@aalis/api-llm';
 import type { Network, ServeHandlers } from '@aalis/api-network';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
-import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 // ===== 线上的约定（Sign in with ChatGPT 开源程序的接法） =====
@@ -46,16 +46,13 @@ interface Session {
 
 /**
  * 存在私有目录里的凭据，标成密钥。hostId 是这台机器的标识，第一次登录之前就定下、一直沿用；clientId、email 是这个账号的
- * 登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有。unconfirmed 是退出登录时远端没确认吊销、还没随回执报出去：
- * 退出登录写的凭据不带它，写进去了就随回执报出去；写不进时留在内存里（那次报的是存不了凭据），停用、重载与停机时补写带上它，
- * 读回它的实例由下一次退出登录报出去。之后又登录也留着
+ * 登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有
  */
 interface Credentials {
   hostId: string;
   clientId?: string;
   email?: string;
   session?: Session;
-  unconfirmed?: true;
 }
 
 /** 外来的值按对象读：不是对象时当空对象 */
@@ -104,7 +101,7 @@ function credentialsOf(r: Record<string, unknown>): Credentials | undefined {
     clientId && accessToken && BEARER_TOKEN.test(accessToken) && refreshToken && typeof s.expiresAt === 'number'
       ? { accessToken, refreshToken, expiresAt: s.expiresAt }
       : undefined;
-  return { hostId, clientId, email: text(r.email), session, ...(r.unconfirmed === true && { unconfirmed: true }) };
+  return { hostId, clientId, email: text(r.email), session };
 }
 
 /**
@@ -210,14 +207,25 @@ export class Account {
   private readonly refreshing = new Map<string, Promise<Session>>();
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
+  /**
+   * 生成请求把它的信号并进请求信号。退出登录一进来就中止它，从这时起状态算没登录、不再交出令牌，不等排到；排到时清掉内存里的
+   * 令牌，同时换上新的
+   */
+  private untilSignOut = new AbortController();
   /** 上一次点「登录」没成的原因，账号页显示；再点「登录」与登录成功时清掉 */
   lastError: string | TextRef | undefined;
 
   constructor(private readonly deps: AccountDeps) {}
 
   get state(): AccountState {
+    if (this.untilSignOut.signal.aborted) return 'signedOut';
     if (this.creds?.session) return 'signedIn';
     return this.expired ? 'expired' : 'signedOut';
+  }
+
+  /** 退出登录时中止的信号，见 untilSignOut */
+  get signal(): AbortSignal {
+    return this.untilSignOut.signal;
   }
 
   get email(): string | undefined {
@@ -277,12 +285,14 @@ export class Account {
 
   /**
    * 模型请求用的 access token：现在的快到期了、或正是 rejected（服务端拒了的那一枚）时排队续期，rejected 已经换掉了的不看它。
-   * 同时要换同一枚的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前不另排；没登录、登录失效时抛给人看的错。
-   * signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
+   * 同时要换同一枚的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前不另排；没登录（含点了退出登录、还没
+   * 排到）、登录失效时抛给人看的错。signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
    */
   async token(signal?: AbortSignal, rejected?: string): Promise<string> {
     const session = this.creds?.session;
-    if (!session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
+    if (!session || this.untilSignOut.signal.aborted) {
+      throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
+    }
     const stale = session.accessToken;
     if (stale !== rejected && session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return stale;
     let refreshed = this.refreshing.get(stale);
@@ -298,8 +308,8 @@ export class Account {
    * 取模型列表，取列表本身可能正等着这次续期
    */
   private async refresh(stale: string): Promise<Session> {
-    // 轮到时重读：排队期间退出了的报还没登录，重新登录了的（现在的已经不是 stale）直接用现在的。排在前面的续期换的是更早的
-    // 那一枚，换成了或轮到时已被换掉，都不会把登录判失效
+    // 轮到时重读：重新登录了的（现在的已经不是 stale）直接用现在的。排在前面的续期换的是更早的那一枚，换成了或轮到时已被
+    // 换掉，都不会把登录判失效
     const creds = this.creds;
     const session = creds?.session;
     if (!creds?.clientId || !session) throw new TextError(t('notSignedIn'));
@@ -523,51 +533,40 @@ export class Account {
     if (!(typeof scope === 'string' ? scope : SCOPE).split(' ').includes(PLAN_SCOPE)) {
       throw new TextError(t('loginNoPlanScope'));
     }
-    await this.save({
-      hostId: creds.hostId,
-      clientId,
-      email: text(claims.email),
-      session,
-      unconfirmed: creds.unconfirmed,
-    });
+    await this.save({ hostId: creds.hostId, clientId, email: text(claims.email), session });
     this.deps.logger.info('OpenAI 账号已登录');
   }
 
   /**
-   * 退出登录：作废排在后面的登录回调，吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的
-   * 请求随之中止）都清掉本地的令牌、留下登记信息，先清内存再写盘，写不进时报存不了凭据、本地照样已退出；之前没写进文件的这时
-   * 同样再写。停下时 close 等这次写盘落定。写进去了交回远端确认吊销了没有：之前记着没确认的、这次吊销没成的交回没确认（见
-   * Credentials.unconfirmed）
+   * 退出登录：一进来就中止 untilSignOut，在飞的生成请求随之停下，状态算没登录、不再交出令牌。排到时作废排在后面的登录回调，
+   * 先清掉内存里的令牌、换上新的 untilSignOut、撤下模型条目，再吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销
+   * 成没成（含插件停下、吊销的请求随之中止）都把留下登记信息的凭据写盘，之前没写进文件的这时同样再写。写进去了交回远端确认
+   * 吊销了没有；写不进时报存不了凭据，吊销也没成的一并写明，本地照样已退出。停下时 close 等这次写盘落定
    */
   async signOut(): Promise<boolean> {
-    const signedOut = this.exclusive(async () => {
+    this.untilSignOut.abort();
+    return this.exclusive(async () => {
       this.cancel();
       this.signOuts++;
       this.expired = false;
       const creds = this.creds;
+      if (creds?.session) this.creds = { ...creds, session: undefined };
+      this.untilSignOut = new AbortController();
+      // 状态已是没登录，这次取模型列表不要令牌；正在取的那次若在等续期，那次续期排在这次退出之前、已经落定
+      await this.deps.changed();
+      let confirmed = true;
       if (creds?.session && creds.clientId) {
-        let unconfirmed = creds.unconfirmed;
         await this.revoke(creds.clientId, creds.session.refreshToken).catch(err => {
-          unconfirmed = true;
+          confirmed = false;
           this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
         });
-        this.creds = { ...creds, session: undefined, unconfirmed };
       }
-      const current = this.creds;
-      if (!current?.unconfirmed) {
-        await this.sync();
-        return true;
-      }
-      // 写不带标记的这一份：save 写进去了才换上，写不进时内存里的仍带着标记
-      await this.save({ ...current, unconfirmed: undefined });
-      return false;
+      // 写不进时 save 已记 warn
+      await this.sync().catch(err => {
+        throw confirmed ? err : new TextError(textClauses([textOf(err), t('signedOutUnconfirmed')]), { cause: err });
+      });
+      return confirmed;
     });
-    // 排队之外更新：更新要取模型列表，可能要续期，续期也排这一队。写不进凭据时本地已经退出，同样要撤下模型
-    try {
-      return await signedOut;
-    } finally {
-      await this.deps.changed();
-    }
   }
 
   private async revoke(clientId: string, refreshToken: string): Promise<void> {

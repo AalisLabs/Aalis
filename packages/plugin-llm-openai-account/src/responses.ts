@@ -173,13 +173,20 @@ export class ResponsesClient {
   ) {}
 
   /**
-   * 请求没拿到完整回复时抛出的错误：调用方中止的抛它的中止原因、本插件停用或重载的报中途停下；已经写成给人看的错（含可以
-   * 重发的）原样抛；停顿超时、连不上（没拿到应答）与拿到应答之后读到一半断开（回复没收完）报可以重发的错。原因记 warn，
-   * 抛出处已记过的不再记
+   * 请求没拿到完整回复时抛出的错误：调用方中止的抛它的中止原因、本插件停用或重载的报中途停下、退出了登录（untilSignOut 是
+   * 发请求时账号的 signal）的报还没登录；已经写成给人看的错（含可以重发的）原样抛；停顿超时、连不上（没拿到应答）与拿到应答
+   * 之后读到一半断开（回复没收完）报可以重发的错。原因记 warn，抛出处已记过的不再记
    */
-  private failure(err: unknown, request: ChatModelRequest, timer: AbortSignal, received: boolean): unknown {
+  private failure(
+    err: unknown,
+    request: ChatModelRequest,
+    timer: AbortSignal,
+    received: boolean,
+    untilSignOut: AbortSignal,
+  ): unknown {
     if (request.signal?.aborted) return request.signal.reason;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
+    if (untilSignOut.aborted) return new TextError(t('notSignedIn'));
     if (!logged(err)) this.logger.warn('OpenAI 账号的请求失败:', err);
     if (err instanceof TextError) return err;
     if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
@@ -201,8 +208,9 @@ export class ResponsesClient {
     this.logger.debug(
       `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model}, ${(body.input as unknown[]).length} 个输入条目`,
     );
-    // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
+    // 交出一段期间不计时：调用方处理一段的时间不算停顿。退出登录时随之中止
+    const untilSignOut = this.account.signal;
+    const timer = idleTimeout(this.timeout, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
     let received = false;
     const send = (token: string) =>
       this.network.fetchFixed(`${RESOURCE}/responses`, {
@@ -229,7 +237,7 @@ export class ResponsesClient {
         timer.resume();
       }
     } catch (err) {
-      throw this.failure(err, request, timer.signal, received);
+      throw this.failure(err, request, timer.signal, received, untilSignOut);
     }
   }
 

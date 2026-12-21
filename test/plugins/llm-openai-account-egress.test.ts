@@ -94,7 +94,7 @@ it('生成请求与消息里网址形式的图片经它的出口', async () => {
     policy: { blockPrivate: false },
   });
   const network = await networkFor(app, account.name);
-  const signedIn = { token: async () => 'at' } as unknown as Account;
+  const signedIn = { token: async () => 'at', signal: new AbortController().signal } as unknown as Account;
   const client = new ResponsesClient(signedIn, network, silentLogger(), new AbortController().signal, 5000);
   const model = new ModelHandle(client, 'gpt-a', account.name, 1000, undefined, [], undefined);
 

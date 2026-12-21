@@ -648,6 +648,7 @@ const REMOVED: Array<[string, string]> = [
   ['finalUsageOnly', '记账包装 metered 去掉流里 done 之前的用量的选项：流式调用方照收各块上的累计用量'],
   ['semanticMemory', 'memory-vector 发布的 semantic-memory 标记服务：没有消费方'],
   ['CompatUsage', '兼容端点 usage 类型的第二个名字，与 APIUsage 合成一个'],
+  ['plugin-works-site', '作品站的 Cloudflare Pages 实现，改名为 plugin-publish-cloudflare'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */
