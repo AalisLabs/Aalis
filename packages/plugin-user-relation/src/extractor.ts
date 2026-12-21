@@ -14,7 +14,7 @@
 
 import type { Events } from '@aalis/api-events';
 import { type ChatResponse, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
-import { type MemoryService, readSince } from '@aalis/api-memory';
+import { type MemoryService, readSince, visibleText } from '@aalis/api-memory';
 import type { PersonaService } from '@aalis/api-persona';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import type { Message } from '@aalis/schema-message';
@@ -269,6 +269,8 @@ export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
   private readonly running = new Set<Promise<void>>();
+  /** 上一次提取取不到模型：连着取不到的只告警第一次 */
+  private modelMissing = false;
 
   /** extractsIn：这个会话提不提取（受众只有 owner 的会话不提取，由插件按房间类别判） */
   constructor(
@@ -375,9 +377,11 @@ export class RelationExtractor {
 
     const modelEntry = resolveLLMModel(this.caps.llm, this.cfg.extractionModel, [LLMCapabilities.Chat]);
     if (!modelEntry) {
-      if (this.cfg.debug) this.caps.logger.use.debug('[user-relation] 未找到可用 LLM，跳过提取');
+      if (!this.modelMissing) this.caps.logger.use.warn('[user-relation] 没有可用的提取模型，关系图提取跳过');
+      this.modelMissing = true;
       return true;
     }
+    this.modelMissing = false;
 
     const platform = inferPlatform(userMsgs);
     // 一次全图读喂候选、邻居与写入守卫的「图里已有的人」。它们之间只有纯函数调用、零写操作，共享同一份快照行为等价；
@@ -544,7 +548,7 @@ export class RelationExtractor {
       const sid = metaString(m, WellKnownMetadataKeys.MessageId);
       if (!sid) continue;
       const { platform, userId } = senderOf(m);
-      const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+      const content = visibleText(m);
       const key = WellKnownMetadataKeys.SpokenContent;
       messages.set(sid, {
         sender: m.role === 'user' && userId ? identityKey(platform ?? ctxInfo.platform, userId) : undefined,
@@ -1058,8 +1062,7 @@ function renderHistoryForLLM(history: Message[], botName: string): string {
       sender = `${nickname ?? '匿名'}(${userId ?? '?'})`;
     }
     const mid = metaString(m, WellKnownMetadataKeys.MessageId) ?? '-';
-    const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
-    lines.push(`[${mid}] (${sender}) ${content.replace(/\n+/g, ' ').slice(0, 400)}`);
+    lines.push(`[${mid}] (${sender}) ${visibleText(m).replace(/\n+/g, ' ').slice(0, 400)}`);
   }
   return lines.join('\n');
 }

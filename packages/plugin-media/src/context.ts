@@ -8,7 +8,7 @@
 // - 任何读取失败/服务缺失都**静默跳过**，绝不阻断 vision 主流程。
 // ============================================================
 
-import { type MemoryService, recentBefore } from '@aalis/api-memory';
+import { type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type IncomingMessage, isPersonSpeech, isVisibleReply, type Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -19,8 +19,8 @@ interface ContextCaps {
   logger: Logger;
 }
 
-function compactText(input: string | null | undefined, maxLength = 500): string {
-  return truncateChars((input ?? '').replace(/\s+/g, ' ').trim(), maxLength, '...');
+function compactText(input: string, maxLength = 500): string {
+  return truncateChars(input.replace(/\s+/g, ' ').trim(), maxLength, '...');
 }
 
 /** 进最近前文的：双方说的话，即人说的话与她看得见的回复；工具调用与结果、带来源的内部注入不算，不占名额 */
@@ -57,7 +57,7 @@ export async function buildIncomingImageContext(
           keep: isChat,
         });
         if (history.length > 0) {
-          lines.push(`最近前文:\n${history.map(m => `${m.role}: ${compactText(m.content, 220)}`).join('\n')}`);
+          lines.push(`最近前文:\n${history.map(m => `${m.role}: ${compactText(visibleText(m), 220)}`).join('\n')}`);
         }
       }
     } catch (err) {

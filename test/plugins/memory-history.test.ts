@@ -3,7 +3,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type MemoryService, memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallRequest, toolFailed, tools } from '../../packages/api-tools/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -13,7 +13,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type ConfigSchema, isSessionField } from '../../packages/schema-config/src/index.js';
-import type { Message } from '../../packages/schema-message/src/index.js';
+import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -133,6 +133,19 @@ describe('plugin-memory-history', () => {
     } finally {
       await app.stop();
     }
+  });
+  it('她的结构化回复交可见正文，不交整串 JSON 信封', async () => {
+    const { app, host, memory } = await boot();
+    await memory.saveMessage('other', {
+      role: 'assistant',
+      content: JSON.stringify({ mood: '<心情>', reply: '<她说的话>' }),
+      metadata: { platform: 'onebot', [WellKnownMetadataKeys.VisibleContent]: '<她说的话>' },
+    });
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
+    const text = await historyBlock(host, 'current');
+    await app.stop();
+    expect(text).toContain('[Assistant] <她说的话>');
+    expect(text).not.toContain('<心情>');
   });
   it('缺省（自动带进来的是全部）：注入跨会话最近消息为独立 system block', async () => {
     const { app, host, memory } = await boot();
@@ -492,10 +505,11 @@ function groupCall(userId: string): ToolCallRequest {
 }
 
 describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）', () => {
-  it('等级 0 的群成员调用被拒，拿不到别的会话的内容', async () => {
+  it('等级 0 的群成员调用被拒，拿不到别的会话的内容，结果按失败判', async () => {
     const { app, toolSvc } = await bootGuarded();
     const out = await toolSvc.execute('recent_messages', {}, groupCall('20001'));
     await app.stop();
+    expect(toolFailed(out.content)).toBe(true);
     expect(out.content).toContain('权限不足');
     expect(out.content).not.toContain('OTHER-GROUP-ONLY');
   });

@@ -263,7 +263,7 @@ interface MessageUnit {
 
 | 常量 | 键 | 谁写、写在哪 | 形状 | 谁读 |
 |---|---|---|---|---|
-| `VisibleContent` | `visibleContent` | agent：落库的回复是结构化输出的信封时，写解码后的可见正文 | 字符串，只在与 `content` 不同时写 | 检索和摘要插件接着问时列出的目录优先读它，读不到时用 `content` |
+| `VisibleContent` | `visibleContent` | agent：落库的回复是结构化输出的信封时，写解码后的可见正文 | 字符串，只在与 `content` 不同时写 | 向量检索、跨会话历史、识图的最近前文、用户档案与关系图的提取和摘要插件接着问时列出的目录优先读它，读不到时用 `content` |
 | `SpokenContent` | `spokenContent` | 存档：提问里发言人自己写的话（入站消息的 `content`；合并转发的展开不在里面，只有它的占位） | 字符串，可以是空串；在与归档文本不同时写 | 会话服务给出提问条目的正文；用户档案核对原话 |
 | `Attachments` | `attachments` | 存档：提问带的附件 | `ArchivedAttachment[]`，按入站顺序；没有附件时不写 | 会话服务把文件还原成卡片、图片等按地址显示 |
 | `Forwards` | `forwards` | 存档：提问随附的转发（入站消息 `forwards` 的 id 与事实，不存展开），有才写 | `ArchivedForward[]` | 会话服务把转发画成单独的块，提问的文字里去掉它们的占位 |
@@ -345,7 +345,7 @@ function isDialogue(message: Message): boolean;
 - `isVisibleReply`：她对外可见的回复，即 `assistant`、有正文、不带工具调用、不是事件标记。
 - `isDialogue`：对话，即真人的发言、她的可见回复与平台通知（`notice`，不属于 `DIRECTIVE_KINDS`、不带 `Source`）。工具记录、事件标记（指令的回复记成它）、宿主通知与代发任务、带来源的注入与插件和指令发的附件都不算。
 
-提取窗口按 `isDialogue` 取上下文、数前后几条，按 `isPersonSpeech` 认发言人；向量记忆按 `isPersonSpeech` 与 `isVisibleReply` 收录。
+用户档案与关系图的提取窗口按 `isDialogue` 取上下文、数前后几条，跨会话历史按它挑要带的；认发言人按 `isPersonSpeech`；向量记忆按 `isPersonSpeech` 与 `isVisibleReply` 收录。
 
 ## 身份键
 

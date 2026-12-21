@@ -897,6 +897,31 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
     for (const i of [1, 2, 3]) expect(window).toContain(`<第${i}句>`);
   });
 
+  it('她的结构化回复按可见正文交给模型、核对引文，不看整串 JSON 信封', async () => {
+    const visible = '我最爱去"青石巷"';
+    const reply = JSON.stringify({
+      entities: [
+        { refKey: 'e1', name: '青石巷', entityKind: 'place', evidence: { messageIds: ['m2'], quote: visible } },
+      ],
+      personEntityEdges: [{ personPlatform: 'onebot', personUserId: 'a', entityRefKey: 'e1', role: 'enthusiast' }],
+    });
+    const { mem, service, extractor, calls } = await setup(reply);
+    await mem.saveMessage('sv', line(1));
+    await mem.saveMessage('sv', {
+      role: 'assistant',
+      content: JSON.stringify({ mood: '<心情>', reply: visible }),
+      timestamp: 20,
+      metadata: { messageId: 'm2', [WellKnownMetadataKeys.VisibleContent]: visible },
+    });
+    await extractNow(extractor, 'sv');
+
+    const { window } = sections(calls[0]);
+    expect(window).toContain(`[m2] (机器人) ${visible}`);
+    expect(window).not.toContain('<心情>');
+    const { entities } = await service.loadAll();
+    expect(entities.map(e => e.evidence.map(item => item.quote))).toEqual([[visible]]);
+  });
+
   it('指令的回复与插件、指令发的附件不在窗口里', async () => {
     const { mem, extractor, calls } = await setup(EMPTY_EXTRACTION);
     await mem.saveMessage('sd', line(1));
@@ -974,6 +999,32 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
     const { window } = sections(ctx.calls[1]);
     for (let i = 1; i <= 6; i++) expect(window).toContain(`<第${i}句>`);
     expect(ctx.warns.filter(w => w.includes('提取失败'))).toHaveLength(1);
+  });
+
+  it('没有可用的提取模型：连着没有只告警一次，有过又没有时再告警；没有时的一批算提取过了', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION, {
+      triggerEveryNMessages: 1,
+      extractionModel: { provider: 'gone', model: 'm' },
+    });
+    const batch = async (i: number) => {
+      await say(ctx, 'sn', line(i));
+      await ctx.extractor.settled();
+    };
+    const missing = () => ctx.warns.filter(w => w.includes('没有可用的提取模型')).length;
+    await batch(1);
+    await batch(2);
+    expect(missing()).toBe(1);
+    // 别的能对话的模型（fake/extractor）在，不拿它顶替
+    expect(ctx.calls).toHaveLength(0);
+
+    const { model, calls } = makeFakeLLM(EMPTY_EXTRACTION);
+    const withdraw = ctx.host.provide.use(llm, model, { entryId: 'gone/m' });
+    await batch(3);
+    expect(calls).toHaveLength(1);
+    expect(sections(calls[0]).window).not.toContain('<第2句>');
+    withdraw();
+    await batch(4);
+    expect(missing()).toBe(2);
   });
 
   it('重试后仍不是合法的 JSON 也算失败：这一批留到下一批', async () => {

@@ -5,7 +5,7 @@ import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
 import { type ChatResponse, chatModelPicker, llm } from '@aalis/api-llm';
-import { clearMetadataNamespaces, type MemoryService, memory, readSince } from '@aalis/api-memory';
+import { clearMetadataNamespaces, type MemoryService, memory, readSince, visibleText } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
@@ -298,13 +298,13 @@ function passagesAround(dialogue: Message[], targets: number[], k: number): Pass
 
 /**
  * 渲染交给提取模型的会话片段作为消歧上下文：每行带时间与身份标签，区分「目标用户」「其他用户」、她自己（botName）与平台通知；
- * 段与段之间一行写明中间隔了几条。不做 strip：给模型看的是归档正文（引用、附件描述与转发都在，消歧要用）；核对原话另取发言人
- * 自己写的话（buildTargetUserCorpus）
+ * 段与段之间一行写明中间隔了几条。不做 strip：给模型看的是归档正文（引用、附件描述与转发都在，消歧要用），她的回复取可见正文；
+ * 核对原话另取发言人自己写的话（buildTargetUserCorpus）
  */
 function renderHistoryForExtract(passages: Passage[], userId: string, platform: string, botName: string): string {
   const render = (m: Message): string => {
     const time = m.timestamp ? new Date(m.timestamp).toLocaleString('zh-CN', { hour12: false }) : '';
-    const content = (m.content ?? '').trim();
+    const content = visibleText(m).trim();
     if (!content) return '';
     if (m.role === 'assistant') {
       // 她的回复：加标签让 LLM 知道用户是在跟谁互动，用于判断用户对她的行为
@@ -828,7 +828,7 @@ function registerUserProfile({
         { role: 'system', content: sys },
         { role: 'user', content: user },
       ];
-      // 提取是本插件自己发起的：停用、停机时随之停下（出错照旧只记 debug、这一批不写）。输出上限不另设、用模型自己的：会思考的
+      // 提取是本插件自己发起的：停用、停机时随之停下（这时不告警、这一批不写）。输出上限不另设、用模型自己的：会思考的
       // 模型把思考也算在上限里，思考多长由模型定，写死的小上限会被思考用光、正文为空
       const chat = (messages: Message[]) =>
         extractLlm.chat({
@@ -901,7 +901,7 @@ function registerUserProfile({
       const remove = ops.remove.filter(item => validateSourceQuote(item.sourceQuote, 'remove', `id=${item.id}`));
       return { add, update, remove };
     } catch (err) {
-      logger.use.debug(`事实提取 LLM 调用失败：${errorMessage(err)}`);
+      if (!lifecycle.use.signal.aborted) logger.use.warn(`事实提取 LLM 调用失败：${errorMessage(err)}`);
       return undefined;
     }
   }
@@ -1076,7 +1076,7 @@ function registerUserProfile({
         return true;
       });
     } catch (err) {
-      logger.use.debug(`事实提取失败 (${userKey}): ${errorMessage(err)}`);
+      logger.use.warn(`事实提取失败 (${userKey}): ${errorMessage(err)}`);
       return false;
     }
   }

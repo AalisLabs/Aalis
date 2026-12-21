@@ -665,10 +665,11 @@ describe('跨会话历史与召回过规则', () => {
     const { save, search } = await setup();
     await save(G2, '<群二原文>');
     const refuse = async () => ({ ok: false as const, reason: '<取用判定给的原因>' });
-    expect((await search('recent_messages', OWNER.userId, refuse)).out).toBe('<取用判定给的原因>');
-    expect(JSON.parse((await search('memory_recall', OWNER.userId, refuse)).out)).toEqual({
-      error: '<取用判定给的原因>',
-    });
+    for (const tool of ['recent_messages', 'memory_recall'] as const) {
+      expect(JSON.parse((await search(tool, OWNER.userId, refuse)).out), tool).toEqual({
+        error: '<取用判定给的原因>',
+      });
+    }
   });
 
   it('范围按读的一方判：群的本会话层两项都一项不勾时被动注入与 recent_messages 都不带同平台别的群的，只把那个群设成这样时照带', async () => {

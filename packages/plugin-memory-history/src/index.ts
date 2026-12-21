@@ -20,7 +20,7 @@
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
 import { authority, type OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
-import { memory, type RecentMessageRecord } from '@aalis/api-memory';
+import { memory, type RecentMessageRecord, visibleText } from '@aalis/api-memory';
 import { type AccessVerdict, accessOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
@@ -28,7 +28,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { config, definePlugin, logger, optional, ownHostConfig } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
-import { DIRECTIVE_KINDS, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { DIRECTIVE_KINDS, isDialogue, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ===== 配置 schema =====
@@ -129,7 +129,7 @@ function formatRecords(records: RecentMessageRecord[]): string {
       const notice = message.role === 'notice';
       const role = notice ? 'Notice' : message.role === 'assistant' ? 'Assistant' : 'User';
       const sender = !notice && senderName ? `/${senderName}` : '';
-      return `[${formatTimestamp(message.timestamp ?? 0)}][${platform}/${shortSession(sessionId)}${group}][${role}${sender}] ${message.content ?? ''}`;
+      return `[${formatTimestamp(message.timestamp ?? 0)}][${platform}/${shortSession(sessionId)}${group}][${role}${sender}] ${visibleText(message)}`;
     })
     .join('\n');
 }
@@ -168,9 +168,9 @@ export default definePlugin({
     logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
 
     /**
-     * 近期消息按时间升序，默认排除当前会话，关闭 excludeCurrentSession 时可包含当前会话。会话管理列得出的会话先逐个取它给的
-     * 判定，keep 不留的不进查询，它们再活跃也不占取回的条数。查询超取（limit 的十倍、封顶 1000），取回的从新到旧逐条再判一次
-     * （同一会话只判一次）：会话管理列不出的（不在会话表里）在这里去掉，不占名额；留下的再按每会话上限与总数截
+     * 近期对话（isDialogue）按时间升序，默认排除当前会话，关闭 excludeCurrentSession 时可包含当前会话。会话管理列得出的会话先逐个
+     * 取它给的判定，keep 不留的不进查询，它们再活跃也不占取回的条数。查询超取（limit 的十倍、封顶 1000），取回的从新到旧逐条再判
+     * 一次（同一会话只判一次）：不是对话的与会话管理列不出的（不在会话表里）在这里去掉，不占名额；留下的再按每会话上限与总数截
      */
     async function queryRecent(
       currentSessionId: string,
@@ -196,7 +196,7 @@ export default definePlugin({
         sinceTs,
         excludeSessionIds,
         roles: ['user', 'assistant', 'notice'],
-        // 宿主通知与代发任务的指令只对所在会话的那一轮有意义，不带进别的会话（注入与 recent_messages 同一口径）
+        // 宿主通知与代发任务的指令不是对话，按 kind 在查询里就排除，不占取回的条数
         excludeKinds: [...DIRECTIVE_KINDS],
       });
 
@@ -206,6 +206,8 @@ export default definePlugin({
       const picked: RecentMessageRecord[] = [];
       for (let i = raw.length - 1; i >= 0 && picked.length < limit; i--) {
         const rec = raw[i];
+        // 定时任务这类带来源的内部注入只对所在会话的那一轮有意义，不带进别的会话（注入与 recent_messages 同一口径）
+        if (!isDialogue(rec.message)) continue;
         let ok = allowed.get(rec.sessionId);
         if (ok === undefined) {
           ok = permitted(rec.sessionId);
@@ -291,7 +293,7 @@ export default definePlugin({
         // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。在范围内的记录照交；范围外的，
         // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
         const verdict = await callCtx.approveFor([]);
-        if (!verdict.ok) return toSource(verdict.reason);
+        if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
         const { people } = callCtx;
         const wide =
           authority.present &&

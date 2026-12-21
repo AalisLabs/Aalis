@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type ChatResponse, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { type Message, WellKnownKinds, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
@@ -217,6 +217,25 @@ describe('plugin-user-profile: 提取看这个人上次提取之后的全部发�
       expect(text).not.toContain(dropped);
   });
 
+  it('她的结构化回复交可见正文，不交整串 JSON 信封', async () => {
+    const run = await setup({ extractEveryNMessages: 1 });
+    const his = line(2, 'u1');
+    await run.save([
+      line(0, 'u1'),
+      {
+        role: 'assistant',
+        content: JSON.stringify({ mood: '<心情>', reply: '<她说的话>' }),
+        timestamp: BASE + 1,
+        metadata: { [WellKnownMetadataKeys.VisibleContent]: '<她说的话>' },
+      },
+      his,
+    ]);
+    await run.announce(his);
+    await run.calledTimes(1);
+    expect(run.prompt(0)).toContain('[机器人]: <她说的话>\n');
+    expect(run.prompt(0)).not.toContain('<心情>');
+  });
+
   it('extractionContextMessages 为 0：只给他自己的话', async () => {
     const run = await setup({ extractEveryNMessages: 1, extractionContextMessages: 0 });
     const lines = chat(3, [1]);
@@ -291,7 +310,7 @@ describe('plugin-user-profile: 提取在跑、失败与结转', () => {
     expect(run.warns).toContainEqual(expect.stringContaining('提取操作集合必须是数组'));
   });
 
-  it('模型调用失败：这一批留到下一批一起提取', async () => {
+  it('模型调用失败：这一批留到下一批一起提取，记一条告警', async () => {
     const run = await setup();
     const targets = range(0, 9).map(i => i * 10);
     const lines = chat(91, targets);
@@ -302,6 +321,30 @@ describe('plugin-user-profile: 提取在跑、失败与结转', () => {
     for (const i of targets.slice(5)) await run.announce(lines[i]);
     await run.calledTimes(2);
     for (const i of targets) expect(run.prompt(1)).toContain(lines[i].content);
+    expect(run.warns).toEqual([expect.stringContaining('模拟的调用失败')]);
+  });
+
+  it('读写档案出错：记一条告警', async () => {
+    const run = await setup({ extractEveryNMessages: 1 });
+    const his = line(0, 'u1');
+    await run.save([his]);
+    await run.announce(his);
+    await run.calledTimes(1);
+    const backend = run.app.bind({ services }).services.use.get(memory)!;
+    vi.spyOn(backend, 'saveMetadata').mockRejectedValueOnce(new Error('模拟的写入失败'));
+    run.calls[0].resolve(adds('<事实占位>', '<m00>'));
+    await vi.waitFor(() => expect(run.warns).toEqual([expect.stringContaining('模拟的写入失败')]));
+  });
+
+  it('模型调用途中停用：调用随之断开，不算提取失败、不告警', async () => {
+    const run = await setup({ extractEveryNMessages: 1 });
+    const his = line(0, 'u1');
+    await run.save([his]);
+    await run.announce(his);
+    await run.calledTimes(1);
+    await accepted(run.app.plugins.disable(userProfile.name));
+    expect(run.calls[0].settled).toBe(true);
+    expect(run.warns).toEqual([]);
   });
 
   it('重试后仍不是合法 JSON 也算失败：留到下一批一起提取', async () => {

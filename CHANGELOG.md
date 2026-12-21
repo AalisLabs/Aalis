@@ -593,6 +593,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 只带对话：人说的话、她的可见回复与平台通知。定时任务的指令、子代理的任务消息这类内部注入，带工具调用的那几条，指令与插件发的附件都不带，也不占每会话上限与总数。原先只去掉宿主通知与代发任务的指令，别的会话里到点的定时任务指令写成 `[User]` 说的话带进来。
+- @aalis/plugin-memory-history、@aalis/plugin-media、@aalis/plugin-user-profile、@aalis/plugin-user-relation：人设要求结构化输出时，跨会话历史、识图的最近前文、用户档案与关系图的提取取她的回复的可见正文，原先取整串 JSON 信封。
+- @aalis/plugin-user-profile：事实提取的模型调用失败、读写档案出错时记一条告警，原先只记 debug；停用、停机时中止的不告警。
+- @aalis/plugin-user-relation：没有可用的提取模型时记一条告警，连着没有时只记第一次，原先只在打开调试时记 debug。
+- @aalis/plugin-memory-history：`recent_messages` 没过取用判定时交回 `{ error }`，工作流节点、执行日志与工具卡按失败算；原先交回原因的文字，按成功算。
 - @aalis/plugin-custom-tools、@aalis/api-sandbox：用户工具的参数表里有、这次没给的参数在命令的环境里不设：基础环境（终端交来的环境快照、owner 的登录环境）里有同名的 `ARG_<参数名>` 也去掉，命令里 `${ARG_text-缺省}` 取到缺省；原先取到基础环境里的那个值，冒充这次调用的参数。`SandboxCommand.env` 的值可以是 `undefined`，表示这条命令里不设这个变量；在本机起的命令在 Windows 上按不分大小写认同名，宿主环境里与命令另加的只差大小写的变量让给命令的。
 - @aalis/cli：一句话已经交给实例、等它回应时断线的，聊天区写「这一行可能已经发出」，重连后看聊天区里有没有它再决定要不要重发，不自动重发；原先写「这一行没有发出」，照着重发会让同一句话进两轮、工具调用也做两遍。还没交给实例就断线的照旧写没有发出。
 - @aalis/plugin-custom-tools：tool.yaml 里两个参数名只差大小写（如 `path` 与 `Path`）的不合法，不登记，「需要处理」与写工具的工具写明是哪两个：Windows 的环境变量名不分大小写，两个 `ARG_` 是同一个。原先照常登记，Windows 上两个参数撞成一个变量。

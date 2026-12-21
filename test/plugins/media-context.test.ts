@@ -79,6 +79,22 @@ describe('识图的最近前文', () => {
     expect(context).toEqual(['user: <问>', 'assistant: <答>', 'user: <又问>']);
   });
 
+  it('她的结构化回复交可见正文，不交整串 JSON 信封', async () => {
+    const memory = memoryOf([
+      said('<问>', 1000),
+      {
+        ...said(JSON.stringify({ mood: '<心情>'.repeat(60), reply: '<她说的话>' }), 1100, 'assistant'),
+        metadata: { [WellKnownMetadataKeys.VisibleContent]: '<她说的话>' },
+      },
+    ]);
+    const text = await buildIncomingImageContext(
+      { memory: { present: true, use: memory } as never, logger: silent },
+      { sessionId: 's', platform: 'p', content: '' },
+      4,
+    );
+    expect(text).toBe('最近前文:\nuser: <问>\nassistant: <她说的话>');
+  });
+
   it('太长的消息截断时不把一个表情切成半个', async () => {
     const text = await buildIncomingImageContext(
       { memory: { present: false } as never, logger: silent },
