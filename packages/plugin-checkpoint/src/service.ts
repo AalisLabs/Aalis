@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { sep } from 'node:path';
+import { dirname, sep } from 'node:path';
 import type {
   CheckpointChange,
   CheckpointService,
@@ -82,18 +82,42 @@ interface Recording {
   /** 备份所在的目录：一轮是回合目录，撤销记录是回合目录下的 undo */
   dir: string;
   files: CheckpointFileRecord[];
-  /** 已快照的路径（去重） */
-  snapshotted: Set<string>;
+  /** 各路径上记下的改动，按先后（移动在两端各有）；没做成、撤回了的拿掉。一个路径算不算备份过由它看出，不另记 */
+  steps: Map<string, Step[]>;
+  /** 排着的最后一次快照：一份记录里一次做一个，后到的等先到的备份完，才看得出靠不靠得上它 */
+  tail: Promise<unknown>;
+  /** 下一次改动的序号 */
+  order: number;
   /** 备份文件计数器 */
   blobIndex: number;
-  /** 各路径最近一次改动时存储给的只读者：记下改完的样子经它读 */
-  views: Map<string, StateReader>;
   /** 一轮在结束时关上，撤销记录在回滚完时关上；关上之后的改动不记 */
   open: boolean;
 }
 
+/** 一次改动 */
+interface Step {
+  /** 这一份里的第几次 */
+  order: number;
+  /** 移走、删掉，或移来：这个路径与它下面的路径（`d` 不含 `dx`）上不再是之前备份过的那份 */
+  replaces: boolean;
+  /** 回滚这次改动靠的那一条：为它新记的，或同一路径上之前备份过、不必再备份时的那一条 */
+  entry: CheckpointFileRecord;
+  /** 存储为这次改动给的只读者：记下改完的样子经最近一次的读 */
+  files: StateReader;
+}
+
 function recording(dir: string, files: CheckpointFileRecord[]): Recording {
-  return { dir, files, snapshotted: new Set(), blobIndex: 0, views: new Map(), open: true };
+  return { dir, files, steps: new Map(), tail: Promise.resolve(), order: 0, blobIndex: 0, open: true };
+}
+
+/** 最近一次动到 path 的改动：在它自己上的，或换掉了它哪一级上级的 */
+function lastStep({ steps }: Recording, path: string): Step | undefined {
+  let last = steps.get(path)?.at(-1);
+  for (let dir = dirname(path), below = path; dir !== below; below = dir, dir = dirname(dir)) {
+    const step = steps.get(dir)?.findLast(({ replaces }) => replaces);
+    if (step && !(last && last.order > step.order)) last = step;
+  }
+  return last;
 }
 
 /** 进行中的回合：files 与 manifest.files 是同一个数组 */
@@ -326,39 +350,57 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 数据目录的 tmp 下（各会话的临时区）是临时文件：清理不经检查点，记了回滚只会报找不到。移动的一端在它外面就记：移进来的
     // 要能撤掉，移出去的要能移回
     if (this.inTmp(path) && (toPath === undefined || this.inTmp(toPath))) return;
-    rec.views.set(path, files);
-    if (toPath !== undefined) rec.views.set(toPath, files);
-    // 去重按路径：同一路径这一轮只备份最早的原内容。被移走或删掉之后，这个路径与它下面的路径（按路径段，`d` 不含 `dx`）上不再是
-    // 这一轮开始时的那份，之后在它们上面的写入照一次新的改动记（写入不存在的路径就是新建），回滚逆序先撤掉它。移动的目标不算
-    // 记过：移来之后改写目标，目标另记一条带备份的写入，回滚先写回再移回
-    const recorded = rec.snapshotted.has(path);
-    const forgotten: string[] = [];
-    if (op === 'rename' || op === 'delete') {
-      const under = `${path}${sep}`;
-      for (const p of rec.snapshotted) if (p === path || p.startsWith(under)) forgotten.push(p);
-      for (const p of forgotten) rec.snapshotted.delete(p);
-    } else rec.snapshotted.add(path);
-    // 记下这一条，交回撤回它的：去掉这一条，去重的记录还原成这次之前的样子（期间那一条也撤回了的不还原，之后在它上面的写入要
-    // 重新备份）。这之后同一路径上又有改动的不撤：那次按去重可能没有另记，靠的就是这一条
-    const note = (entry?: CheckpointFileRecord) => {
-      if (entry) rec.files.push(entry);
-      return () => {
-        if (rec.views.get(path) !== files) return;
-        if (entry) rec.files.splice(rec.files.indexOf(entry), 1);
-        rec.snapshotted.delete(path);
-        const kept = new Set(rec.files.map(file => file.path));
-        for (const p of forgotten) if (kept.has(p)) rec.snapshotted.add(p);
-      };
-    };
+    const step = rec.tail.then(() => this.record(rec, path, op, files, toPath, symlink));
+    rec.tail = step.catch(() => {});
+    return step;
+  }
+
+  /** 记下一次改动，交回撤回它的 */
+  private async record(
+    rec: Recording,
+    path: string,
+    op: 'write' | 'delete' | 'rename' | 'mkdir',
+    files: StateReader,
+    toPath: string | undefined,
+    symlink: boolean | undefined,
+  ): Promise<(() => void) | undefined> {
+    if (!rec.open) return;
+    // 同一路径这一轮只备份最早的原内容。被移走、删掉或移来的盖掉之后，这个路径与它下面的路径上的改动照一次新的记（写入不存在的
+    // 路径就是新建），回滚逆序先撤掉它
+    const last = lastStep(rec, path);
+    const backed = last?.replaces ? undefined : last?.entry;
+    let entry = backed;
     // rename 不能因去重被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时补记一条不带 blob 的 rename（内容已由更早的条目备份，
     // 不重复备份）：LIFO 回滚先由它把目标移回源端，再由更早的 write/write-new 条目恢复原文或删除
-    if (recorded) {
-      if (op === 'rename') return note({ path, action: 'rename', toPath });
-      return op === 'delete' ? note() : undefined;
-    }
-    if (op === 'mkdir') return note({ path, action: 'mkdir' });
+    if (backed && op === 'rename') entry = { path, action: 'rename', toPath };
+    entry ??= await this.snapshot(rec, path, op, files, toPath, symlink);
+    if (entry !== backed) rec.files.push(entry);
+    const step: Step = { order: rec.order++, replaces: op === 'delete' || op === 'rename', entry, files };
+    const lists = (toPath === undefined ? [path] : [path, toPath]).map(at => {
+      const list = rec.steps.get(at) ?? [];
+      rec.steps.set(at, list);
+      list.push(step);
+      return list;
+    });
+    return () => {
+      for (const list of lists) list.splice(list.indexOf(step), 1);
+      // 同一路径上还有别的改动靠着的那一条留着
+      if (!lists[0].some(other => other.entry === entry)) rec.files.splice(rec.files.indexOf(entry), 1);
+    };
+  }
+
+  /** 改动之前的样子：有内容的备份下来，备份不了的写明原因 */
+  private async snapshot(
+    rec: Recording,
+    path: string,
+    op: 'write' | 'delete' | 'rename' | 'mkdir',
+    files: StateReader,
+    toPath: string | undefined,
+    symlink: boolean | undefined,
+  ): Promise<CheckpointFileRecord> {
+    if (op === 'mkdir') return { path, action: 'mkdir' };
     // 删除、移动的是链接本身，读到的是它指到的内容：不备份，回滚时删掉的如实报回不去（不写成一份普通文件），移走的照常原路移回
-    if (symlink) return note({ path, action: op, toPath, skipped: t('notSnapshotSymlink') });
+    if (symlink) return { path, action: op, toPath, skipped: t('notSnapshotSymlink') };
 
     // 原内容经存储给的只读者读，超过上限的不读内容（data 是大小）；判过大小之后文件变大的，读到超过上限就停下，同样按过大记。
     // 只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合开始前
@@ -374,7 +416,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     } catch (err) {
       if (!isStorageNotFound(err)) {
         this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
-        return note({ path, action: op, toPath, skipped: t('notSnapshotUnreadable') });
+        return { path, action: op, toPath, skipped: t('notSnapshotUnreadable') };
       }
       original = null;
     }
@@ -384,36 +426,19 @@ export class CheckpointServiceImpl implements CheckpointService {
     //   否则目录递归删除零记录，UI 却照样渲染「回滚本轮对话（含文件）」并报回滚完成。
     //   rename 有 toPath 时回滚仍能原路移回；delete 则如实标为不可回滚。
     if (!original) {
-      return note(
-        op === 'write'
-          ? { path, action: 'write-new' }
-          : { path, action: op, toPath, skipped: t('notSnapshotDirectory') },
-      );
+      return op === 'write'
+        ? { path, action: 'write-new' }
+        : { path, action: op, toPath, skipped: t('notSnapshotDirectory') };
     }
     const { stat, data } = original;
     // 情况 3：过大 → 没读内容，记录为「skipped」
     if (typeof data === 'number') {
-      return note({
-        path,
-        action: op,
-        toPath,
-        skipped: t('tooLarge', { size: data, max: this.cfg.maxFileSize }),
-      });
+      return { path, action: op, toPath, skipped: t('tooLarge', { size: data, max: this.cfg.maxFileSize }) };
     }
     // 情况 4：正常快照
     const blobName = `${rec.blobIndex++}.bin`;
-    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blobName}`), data).catch(err => {
-      // 没备份上，这次改动也就不做：去重的记录还原，同一轮里再改这个路径时照样备份
-      note()();
-      throw err;
-    });
-    return note({
-      path,
-      action: op,
-      toPath,
-      blob: blobName,
-      mode: stat.mode,
-    });
+    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blobName}`), data);
+    return { path, action: op, toPath, blob: blobName, mode: stat.mode };
   }
 
   /** 在数据目录的 tmp 下（含它本身） */
@@ -954,7 +979,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     const states: PathStates = {};
     for (const path of actedOn(rec.files)) {
       try {
-        states[path] = await stateOf(rec.views.get(path) as StateReader, path);
+        states[path] = await stateOf(rec.steps.get(path)!.at(-1)!.files, path);
       } catch (err) {
         this.logger.warn(`checkpoint 记不下 ${path} 此刻的样子: ${(err as Error).message}`);
       }

@@ -55,6 +55,7 @@ export function makeCheckpointService({
   const move = (from: string, to: string) => {
     const cur = disk.get(from);
     if (cur === undefined) throw Object.assign(new Error(`ENOENT: ${from}`), { code: 'ENOENT' });
+    if (disk.has(to)) throw new Error(`目标已存在：${to}`);
     disk.set(to, cur);
     disk.delete(from);
   };

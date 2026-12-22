@@ -1,6 +1,7 @@
 # Changelog
 
-- @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/plugin-storage-local：没做成的改动不进检查点。`beforeMutate` 交回撤回这次记录的函数（没留记录时为 `undefined`），本机文件视图在改动没做成、什么都没动时调它：没占住目标的排他写、失败的写入与移动、删不掉的单个文件与空目录、没建成的目录；自定义存储后端要照改。原先记录留在这一轮里，如把目录移进它自己里面失败之后，回滚这一轮报错。
+- @aalis/plugin-checkpoint：文件移到一个路径上之后再改写，改写之前的内容一律备份，回滚恢复得了。原先同一轮里在这个路径上新建过别的文件、又被命令删掉的，改写时当作备份过，回滚报成功，移回去的文件里却是改写后的内容。
+- @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/plugin-storage-local：没做成的改动不进检查点。`beforeMutate` 交回撤回这次记录的函数（不记的为 `undefined`），本机文件视图在改动没做成、什么都没动时调它：没占住目标的排他写、失败的写入与移动、删不掉的单个文件与空目录、没建成的目录；自定义存储后端要照改。原先记录留在这一轮里，如把目录移进它自己里面失败之后，回滚这一轮报错。
 - @aalis/plugin-checkpoint：按 `keepSessions` 淘汰会话时，跳过有回合在跑、在提交或在回滚的会话、淘汰途中才提交完的会话与刚提交的这一个。原先一轮跑得久、期间别的会话提交得多时（如一轮里派出很多子代理），这一轮的备份被连同会话目录删掉，改过的文件回滚不了。淘汰按最近一次提交的先后，原先按会话目录的修改时间，开得早、跑得久的一轮刚结束就排在最旧。备份写不进（如磁盘满）的那次改动不做，同一轮里再改同一个文件时照样备份；原先不再备份，回滚报成功而文件停在新内容。
 - @aalis/api-process（破坏性）、@aalis/plugin-process-local、@aalis/api-sandbox、@aalis/plugin-tool-system、@aalis/plugin-custom-tools：起命令时没给 `input` 的，标准输入接空设备：`exec` 与用户工具里读标准输入的命令（没写文件的 `cat`、`grep`，等人输入的脚本）当即读到头，不给路径的搜索程序搜当前目录；原先一直等着没有人会写的输入，自己结束不了。读到头就退出的监视命令，要用它自己一直跑的选项。`SpawnHandle` 去掉 `stdin`，要写的内容经 `input` 给。
 - create-aalis-plugin：生成的插件里 `@aalis/core` 的 peer 范围写 `>=<源上的最新版> <1.0.0`，与别的 `@aalis` 依赖一致。原先写死 `>=0.21.0 <1.0.0`，这个范围不收预发布版，npm 上 core 的最新版是预发布版时，生成的插件装进项目报依赖冲突。

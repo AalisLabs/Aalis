@@ -10,6 +10,7 @@ import {
   TMP_DIR,
 } from '../fixtures/checkpoint-disk.js';
 import { deferred } from '../helpers/deferred.js';
+import { stream } from '../helpers/interleave.js';
 
 // ════════════════════════════════════════════════════════════
 // checkpoint 回滚：覆盖的写回原文、删掉的写回、本回合新建的删掉；删不掉、移不回时如实报错，不当成已回滚。
@@ -291,6 +292,75 @@ describe('checkpoint：没做成的改动撤回它的记录', () => {
     expect(disk.get('/w/d/x.txt')).toBe('x0');
   });
 
+  it('改过又移走的 d/x 之后，写 d/x 与移走 d 都没做成、先后撤回：再写 d/x 的照新建记，回滚得回去', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/d/x.txt', 'x0');
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile('/w/d/x.txt', 'x1');
+      await files.move('/w/d/x.txt', '/w/d/y.txt');
+      const write = await svc.beforeMutate('/w/d/x.txt', 'write', { ...files });
+      const move = await svc.beforeMutate('/w/d', 'rename', { ...files }, '/w/e');
+      write?.();
+      move?.();
+      await files.writeFile('/w/d/x.txt', 'x2');
+    });
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(['/w/d/x.txt', '/w/d/y.txt'].map(path => disk.get(path))).toEqual(['x0', undefined]);
+  });
+
+  it.each([
+    ['write', '先到的先撤回', 0],
+    ['write', '后到的先撤回', 1],
+    ['mkdir', '先到的先撤回', 0],
+    ['mkdir', '后到的先撤回', 1],
+  ] as const)('同一路径上的两次 %s 都没做成，%s：不留记录', async (op, _order, first) => {
+    const { svc, disk, files } = makeService();
+    await svc.runTurn('t1', 's1', async () => {
+      const both = await Promise.all([1, 2].map(() => svc.beforeMutate('/w/new', op, { ...files })));
+      await files.writeFile('/w/other.txt', 'o');
+      both[first]?.();
+      both[1 - first]?.();
+    });
+    expect(manifestOf(disk, 's1', 't1')?.files.map(file => file.path)).toEqual(['/w/other.txt']);
+  });
+
+  it('随机的写、删、移动里夹着没做成的，撤回得或早或晚：回滚都恢复原样', async () => {
+    const random = stream(20261222);
+    const paths = ['/w/a', '/w/b', '/w/d/x', '/w/d/y', '/w/e/x'];
+    for (let round = 0; round < 300; round++) {
+      const { svc, disk, files } = makeService();
+      for (const path of paths) if (random.chance(0.5)) disk.set(path, `${path} 原文`);
+      const before = [...disk].filter(([path]) => path.startsWith('/w/')).sort();
+      const steps: string[] = [];
+      const pending: Array<() => void> = [];
+      await svc.runTurn('t1', 's1', async () => {
+        for (let i = 0; i < 12; i++) {
+          const path = random.pick(paths);
+          const toPath = random.pick(paths);
+          const op = random.pick(['write', 'delete', 'rename'] as const);
+          if (random.chance(0.4)) {
+            const at = random.chance(0.4) ? path.replace(/\/[xy]$/, '') : path;
+            steps.push(`没做成 ${op} ${at} ${toPath}`);
+            const withdraw = await svc.beforeMutate(at, op, { ...files }, op === 'rename' ? toPath : undefined);
+            if (withdraw) pending.push(withdraw);
+          } else if (op === 'write') {
+            steps.push(`write ${path}`);
+            await files.writeFile(path, `第 ${i} 步`);
+          } else if (disk.has(path) && (op === 'delete' || !disk.has(toPath))) {
+            steps.push(`${op} ${path} ${toPath}`);
+            await (op === 'delete' ? files.delete(path) : files.move(path, toPath));
+          }
+          while (pending.length > 0 && random.chance(0.5)) pending.splice(random.int(pending.length), 1)[0]();
+        }
+        for (const withdraw of pending) withdraw();
+      });
+      if (!manifestOf(disk, 's1', 't1')) continue;
+      const result = await svc.rollback('s1', 't1', 'code', CREDENTIAL);
+      const after = [...disk].filter(([path]) => path.startsWith('/w/')).sort();
+      expect({ errors: result.errors, after }, steps.join('\n')).toEqual({ errors: [], after: before });
+    }
+  });
+
   it('同一轮里这之后同一路径上又有写入的不撤：那次按去重没有另记，靠的就是这一条', async () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'old');
@@ -304,19 +374,95 @@ describe('checkpoint：没做成的改动撤回它的记录', () => {
     expect(disk.get('/w/a.txt')).toBe('old');
   });
 
-  it('没留记录的没有可撤回的：不在任何一轮里、数据目录的 tmp 下、已记过的写入与新建目录', async () => {
+  it('不记的没有可撤回的：不在任何一轮里、数据目录的 tmp 下', async () => {
     const { svc, files } = makeService();
     expect(await svc.beforeMutate('/w/a.txt', 'write', files)).toBeUndefined();
     await svc.runTurn('t1', 's1', async () => {
       expect(await svc.beforeMutate(`${TMP_DIR}/a.txt`, 'write', files)).toBeUndefined();
-      for (const [op, path] of [
-        ['write', '/w/a.txt'],
-        ['mkdir', '/w/d'],
-      ] as const) {
-        expect(await svc.beforeMutate(path, op, files)).toBeTypeOf('function');
-        expect(await svc.beforeMutate(path, op, files)).toBeUndefined();
-      }
     });
+  });
+});
+
+describe('checkpoint：同一路径上改几次', () => {
+  it('上级移走之后在里面新建、再改写：新建记一次，改写不另备份', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/d/x.txt', 'x0');
+    await svc.runTurn('t1', 's1', async () => {
+      await svc.beforeMutate('/w/d', 'rename', { ...files }, '/w/e');
+      disk.delete('/w/d/x.txt');
+      await files.writeFile('/w/d/x.txt', 'x1');
+      await files.writeFile('/w/d/x.txt', 'x2');
+    });
+    expect(manifestOf(disk, 's1', 't1')?.files.map(file => file.action)).toEqual(['rename', 'write-new']);
+  });
+
+  /** 第一次的原文件先卡住再读得出，第二次随后到；交回两次与放行的 */
+  function together(svc: ReturnType<typeof makeService>['svc'], files: ReturnType<typeof makeService>['files']) {
+    const release = deferred();
+    const stat = async (path: string) => {
+      await release.promise;
+      return files.stat(path);
+    };
+    const [first, second] = [{ ...files, stat }, files].map(view => svc.beforeMutate('/w/a.txt', 'write', view));
+    return { first, second, release };
+  }
+
+  it('同时到的两次：后到的等先到的备份完，只备份一次', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/a.txt', 'a0');
+    await svc.runTurn('t1', 's1', async () => {
+      const { first, second, release } = together(svc, files);
+      const done: string[] = [];
+      const both = [first.then(() => done.push('先到的')), second.then(() => done.push('后到的'))];
+      await new Promise(resolve => setImmediate(resolve));
+      expect(done).toEqual([]);
+      release.resolve();
+      await Promise.all(both);
+      expect(done).toEqual(['先到的', '后到的']);
+    });
+    expect(manifestOf(disk, 's1', 't1')?.files.map(file => file.path)).toEqual(['/w/a.txt']);
+  });
+
+  it('还排着时回合结束了的不记', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/a.txt', 'a0');
+    let held!: ReturnType<typeof together>;
+    await svc.runTurn('t1', 's1', async () => {
+      held = together(svc, files);
+    });
+    held.release.resolve();
+    expect(await held.first).toBeTypeOf('function');
+    expect(await held.second).toBeUndefined();
+  });
+
+  it('改完的样子经最近一次改动时给的只读者读', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/a.txt', 'a0');
+    const refused = async () => {
+      throw new Error('读许可收回了');
+    };
+    await svc.runTurn('t1', 's1', async () => {
+      const first = { ...files };
+      await svc.beforeMutate('/w/a.txt', 'write', first);
+      Object.assign(first, { stat: refused, createReadStream: refused });
+      await files.writeFile('/w/a.txt', 'a1');
+    });
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
+  });
+});
+
+describe('checkpoint：移动的目标', () => {
+  it('这一轮新建的 p 被命令删掉之后，q 移到 p 再改写：回滚后 q 是原文', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/q.txt', 'q0');
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile('/w/p.txt', '新建的');
+      disk.delete('/w/p.txt');
+      await files.move('/w/q.txt', '/w/p.txt');
+      await files.writeFile('/w/p.txt', '改写过');
+    });
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(['/w/p.txt', '/w/q.txt'].map(path => disk.get(path))).toEqual([undefined, 'q0']);
   });
 });
 
