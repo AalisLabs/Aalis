@@ -20,9 +20,9 @@ export interface PluginEntry {
   instanceId: string;
   state: PluginState;
   /**
-   * 激活失败时抛出的原值（抛出 undefined 时是说明它的 Error；内核抛出的失败里带 `code` 的见 `KernelFailureCode`）；enable、disable、reload 时清掉。
+   * 激活失败时抛出的原值（抛出 undefined 时是说明它的 Error；内核自己抛的见 `KernelFailure`）；enable、disable、reload 时清掉。
    * 有它就是记着失败；给人看的说明由展示方从它现算。
-   * 可能不可序列化、可能含敏感数据，清掉之前一直留在内存里：出口只取其中挂的文字对象与 `code`，不得整体序列化或下发。
+   * 可能不可序列化、可能含敏感数据，清掉之前一直留在内存里：出口只取其中挂的 `code` 与给人看的说明，不得整体序列化或下发。
    * 经管理面读到（插件的 pluginsService、宿主的 kernel.plugins）
    */
   failure?: unknown;

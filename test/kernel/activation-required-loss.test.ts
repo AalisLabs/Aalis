@@ -8,11 +8,10 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 const dependency = defineService<{ value: number }>('activation-required-loss');
 // apply 解构的绑定会遮住描述符；恢复提供者仍使用契约描述符。
@@ -23,19 +22,11 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const apps: Kernel[] = [];
 const releases: Array<() => void> = [];
 function world() {
-  const errors: unknown[] = [];
-  const debugs: string[] = [];
-  const logger: Logger = {
-    debug: (...args) => void debugs.push(args.map(String).join(' ')),
-    info() {},
-    warn() {},
-    error: (...args) => void errors.push(...args),
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
   const host = app.bind({ provide, services });
-  return { app, host, errors, debugs };
+  return { app, host, signals };
 }
 const consumer = (app: Kernel) => app.plugins.getPlugin('consumer')!;
 afterEach(async () => {
@@ -248,7 +239,7 @@ describe('初始化期间 required 依赖消失', () => {
   });
 
   it('初始化里连着 30 次用到已被撤的 required 依赖：每次回到 pending、依赖在就再装，不按次数停下；不再丢时照常激活（规则 7）', async () => {
-    const { app, host, errors, debugs } = world();
+    const { app, host, signals } = world();
     let off = host.provide.use(dependency, { value: 1 });
     let attempts = 0;
     await app.plugins.register(
@@ -271,8 +262,10 @@ describe('初始化期间 required 依赖消失', () => {
     expect(attempts).toBe(31);
     expect(consumer(app).state).toBe('active');
     expect(consumer(app).failure).toBeUndefined();
-    expect(errors).toEqual([]);
-    expect(debugs.filter(message => message.includes('等待依赖恢复'))).toHaveLength(30);
+    expect(faultsIn(signals)).toEqual([]);
+    expect(signals.filter(signal => signal.code === 'activation-waiting')).toEqual(
+      Array(30).fill({ code: 'activation-waiting', instance: 'consumer', service: dependency.name }),
+    );
   });
 
   it.each([

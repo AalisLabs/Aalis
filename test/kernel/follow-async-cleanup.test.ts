@@ -7,8 +7,7 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // follow 的 cleanup 可以是异步的。三项承诺分开测：
@@ -27,17 +26,10 @@ afterEach(async () => {
 });
 
 function makeApp() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug: () => {},
-    info: () => {},
-    warn: (message, extra) => warnings.push(extra instanceof Error ? `${message} ${extra.message}` : String(message)),
-    error: () => {},
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
-  return { app, warnings, host: app.bind({ provide }) };
+  return { app, signals, host: app.bind({ provide }) };
 }
 
 /** 一个会拖 `ms` 毫秒再（可选）拒绝的异步 cleanup，外带落地标记 */
@@ -67,18 +59,23 @@ async function watch(app: Kernel, attach: Parameters<ServiceSelection<{ id?: str
 }
 
 describe('follow 异步 cleanup', () => {
-  it('拆卸路径：关闭等 cleanup 落地，拒绝记 warn 不逃逸（规则 3、4）', async () => {
-    const { app, warnings, host } = makeApp();
+  it('拆卸路径：关闭等 cleanup 落地，拒绝往外报、不逃逸（规则 3、4）', async () => {
+    const { app, signals, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(20, 'cleanup failed');
     await watch(app, () => cleanup);
     await app.plugins.unload('watcher');
     expect(state.finished, '关闭返回时 cleanup 已落地').toBe(true);
-    expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'withdraw-rejected',
+      instance: 'watcher',
+      service: svc.name,
+      error: new Error('cleanup failed'),
+    });
   });
 
   it('手动退订路径：早先启动的 cleanup 由随后的关闭等到（规则 3、4）', async () => {
-    const { app, warnings, host } = makeApp();
+    const { app, signals, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(20, 'off failed');
     const off = await watch(app, () => cleanup);
@@ -86,7 +83,12 @@ describe('follow 异步 cleanup', () => {
     expect(state.finished).toBe(false);
     await app.plugins.unload('watcher');
     expect(state.finished, '关闭等到了手动退订启动的清理').toBe(true);
-    expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'withdraw-rejected',
+      instance: 'watcher',
+      service: svc.name,
+      error: new Error('off failed'),
+    });
   });
 
   it('手动退订后不拆卸：异步清理落定之后卸载不悬挂（规则 3）', async () => {
@@ -102,7 +104,7 @@ describe('follow 异步 cleanup', () => {
   });
 
   it('提供者切换路径：旧 cleanup 落定前不挂新实例；关闭等到它；拒绝被接住（规则 3、4、11）', async () => {
-    const { app, warnings, host } = makeApp();
+    const { app, signals, host } = makeApp();
     const offA = host.provide.use(svc, { id: 'A' }, { entryId: 'root/A' });
     host.provide.use(svc, { id: 'B' }, { entryId: 'root/B' });
     const attached: string[] = [];
@@ -119,7 +121,12 @@ describe('follow 异步 cleanup', () => {
     await app.plugins.unload('watcher');
     expect(state.finished, '关闭等到了切换时启动的旧 cleanup').toBe(true);
     expect(attached, '关闭开始后不再挂载，哪怕旧清理后来才落定').toEqual(['A']);
-    expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'withdraw-rejected',
+      instance: 'watcher',
+      service: svc.name,
+      error: new Error('switch failed'),
+    });
   });
 
   it('回调里自退订并返回异步 cleanup：仍被等待（规则 3）', async () => {

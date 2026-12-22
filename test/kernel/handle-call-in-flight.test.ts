@@ -4,8 +4,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 interface Store {
   fetch(): Promise<string>;
@@ -21,7 +19,7 @@ afterEach(async () => {
 const CONSUMER = 'zz-inflight-consumer';
 
 async function world() {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   const host = app.bind({ services });
   const calls: string[] = [];

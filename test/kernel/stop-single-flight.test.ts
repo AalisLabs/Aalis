@@ -1,9 +1,8 @@
+import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // stop() 只停一次：重入汇入同一 Promise，清理回调里再调不另起一次停机。
 // stop() 在同步段里进入停机态，避免 reload 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
@@ -11,23 +10,11 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-function capturingLogger(): { logger: Logger; lines: string[] } {
-  const lines: string[] = [];
-  const logger: Logger = {
-    debug: (...a: unknown[]) => void lines.push(`debug:${a.map(String).join(' ')}`),
-    info: (...a: unknown[]) => void lines.push(`info:${a.map(String).join(' ')}`),
-    warn: (...a: unknown[]) => void lines.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void lines.push(`error:${a.map(String).join(' ')}`),
-    child: () => logger,
-  };
-  return { logger, lines };
-}
-
-function capturingApp(): { app: Kernel; lines: string[] } {
-  const { logger, lines } = capturingLogger();
+function capturingApp() {
+  const { report, signals } = recordSignals();
   return {
-    app: new Kernel({ report: reportTo(logger) }),
-    lines,
+    app: new Kernel({ report }),
+    signals,
   };
 }
 
@@ -46,7 +33,7 @@ interface Box {
 
 describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () => {
   it('并发两次 stop()：都落定、每个清理只跑一遍（规则 16）', async () => {
-    const { app, lines } = capturingApp();
+    const { app, signals } = capturingApp();
     apps.push(app);
     const flushing = deferred();
     const flushGate = deferred();
@@ -74,11 +61,16 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     await flushing.promise;
     flushGate.resolve();
     const [a, b] = await both;
-    expect({ a, b, flushes, closes }, lines.join(' | ')).toEqual({ a: 'ok', b: 'ok', flushes: 1, closes: 1 });
+    expect({ a, b, flushes, closes }, inspect(signals)).toEqual({
+      a: 'ok',
+      b: 'ok',
+      flushes: 1,
+      closes: 1,
+    });
   });
 
   it('清理回调里再次请求 stop()：共享完成对象，不重复启动停机（规则 12、16）', async () => {
-    const { app, lines } = capturingApp();
+    const { app, signals } = capturingApp();
     apps.push(app);
     const log: string[] = [];
     let nested: Promise<void> | undefined;
@@ -100,7 +92,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const stopping = app.stop();
     const outcome = await stopWithin(app, 3000);
-    expect({ outcome, disposed: app.plugins.getPlugin('p')?.state }, lines.join(' | ')).toEqual({
+    expect({ outcome, disposed: app.plugins.getPlugin('p')?.state }, inspect(signals)).toEqual({
       outcome: 'ok',
       disposed: 'disposed',
     });
@@ -165,18 +157,17 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     }
   });
 
-  it('同步日志回调中的 stop() 也汇入同一关闭，不重复启动停机（规则 16）', async () => {
-    const { logger } = capturingLogger();
-    let app: Kernel;
+  it('同步出口回调中的 stop() 也汇入同一关闭，不重复启动停机（规则 16）', async () => {
     let nested: Promise<void> | undefined;
     let calls = 0;
-    logger.info = message => {
-      if (message !== '正在停止...') return;
-      calls++;
-      // 错误实现再次发起停机时只记录，不再次递归，以免 worker 的调用栈溢出。
-      if (calls === 1) nested = app.stop();
-    };
-    app = new Kernel({ report: reportTo(logger) });
+    const app = new Kernel({
+      report(signal) {
+        if (signal.code !== 'kernel-stopping') return;
+        calls++;
+        // 错误实现再次发起停机时只记录，不再次递归，以免 worker 的调用栈溢出。
+        if (calls === 1) nested = app.stop();
+      },
+    });
     apps.push(app);
     const stopping = app.stop();
     await stopping;
@@ -185,7 +176,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
   });
 
   it('还在初始化的插件在取消信号的监听里再调 stop()：拿到同一个完成对象，不重复启动停机（规则 2、16）', async () => {
-    const { app, lines } = capturingApp();
+    const { app, signals } = capturingApp();
     apps.push(app);
     let nested: Promise<void> | undefined;
     void app.plugins.register(
@@ -207,25 +198,26 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     // 监听在停机的同步段里执行：这时根激活已被定下要关
     expect(nested).toBe(stopping);
     await stopping;
-    expect(lines.filter(line => line === 'info:正在停止...')).toHaveLength(1);
+    expect(signals.filter(signal => signal.code === 'kernel-stopping')).toEqual([
+      { code: 'kernel-stopping', instance: '' },
+    ]);
   });
 
-  it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带新定义各一次）都被拒，条目照常随停机关闭（规则 16、17）', async () => {
-    const { logger } = capturingLogger();
-    let app: Kernel;
+  it('报「正在停止」的出口回调里发起的五个管理动作（reload 带与不带新定义各一次）都被拒，条目照常随停机关闭（规则 16、17）', async () => {
     const applied: string[] = [];
     const plain = (name: string) => definePlugin({ name, apply: () => void applied.push(name) });
     const asked: Record<string, false | Promise<boolean>> = {};
-    logger.info = message => {
-      if (message !== '正在停止...') return;
-      asked.reload = app.plugins.reload('b');
-      asked.redefine = app.plugins.reload('c', { definition: plain('c') });
-      asked.enable = app.plugins.enable('off');
-      asked.disable = app.plugins.disable('d');
-      asked.unload = app.plugins.unload('u');
-      asked.register = app.plugins.register(plain('late'));
-    };
-    app = new Kernel({ report: reportTo(logger) });
+    const app = new Kernel({
+      report(signal) {
+        if (signal.code !== 'kernel-stopping') return;
+        asked.reload = app.plugins.reload('b');
+        asked.redefine = app.plugins.reload('c', { definition: plain('c') });
+        asked.enable = app.plugins.enable('off');
+        asked.disable = app.plugins.disable('d');
+        asked.unload = app.plugins.unload('u');
+        asked.register = app.plugins.register(plain('late'));
+      },
+    });
     apps.push(app);
     const original = plain('c');
     await Promise.all([
@@ -277,7 +269,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
   });
 
   it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed（规则 16、17）', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     await app.plugins.register(
       definePlugin({

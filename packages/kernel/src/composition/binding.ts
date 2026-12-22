@@ -1,4 +1,4 @@
-import type { KernelFailureCode } from '../types/failure.js';
+import { KernelError } from '../types/codes.js';
 
 import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 
@@ -9,22 +9,13 @@ import type { Caller, ServiceRuntime } from './runtime.js';
 
 // 只认本次激活 required 依赖的 use 目标抛出的不可用错误，转发到这个目标的句柄都算；optional、list() 条目与
 // follow 交出的句柄是别的目标，动态查询拿到的是原始实例，都不按「required 依赖不可用」处理，不会因此自动重试。
-class ServiceUnavailableError extends Error {
+class ServiceUnavailableError extends KernelError {
   override name = 'ServiceUnavailableError';
-  readonly code: KernelFailureCode = 'service-unavailable';
-  readonly service: string;
-  /** 钉住的那一家，use 的目标缺席时 undefined */
-  readonly provider: string | undefined;
   readonly #origin: { resources: Resources; name: string } | undefined;
 
   /** at 同 createTarget：钉住的目标失效时同一个 id 可能已有新登记，报的是钉住的那条失效 */
   constructor(scope: BindingScope, name: string, required: boolean, at: ServiceEntry | undefined) {
-    const reason = at
-      ? `钉住的 "${at.contextId}" 那条登记已失效，同一个 id 的现有登记要重新取句柄`
-      : '声明的依赖当前没有提供者';
-    super(`服务 "${name}" 不可用（"${scope.id}" ${reason}）`);
-    this.service = name;
-    this.provider = at?.contextId;
+    super({ code: 'service-unavailable', service: name, consumer: scope.id, provider: at?.contextId });
     this.#origin = required ? { resources: scope.resources, name } : undefined;
   }
 
@@ -97,9 +88,10 @@ export function createSelection<P, B>(
       throw err;
     }
     return () => {
-      // 清理经 withdraw 执行：抛错与拒绝在那里记下，是不是异步也只在那里判。交回了落定的（不拒绝），等它落定再作废句柄；
+      // 清理经 withdraw 执行：抛错与拒绝在那里报出，是不是异步也只在那里判。交回了落定的（不拒绝），等它落定再作废句柄；
       // 没交回的（同步做完、抛错、没有清理）当场作废
-      const settled = typeof ret === 'function' ? scope.resources.withdraw(ret, descriptor.name) : undefined;
+      const settled =
+        typeof ret === 'function' ? scope.resources.withdraw(ret, { service: descriptor.name }) : undefined;
       if (settled) return settled.then(pinned.retire);
       pinned.retire();
     };
@@ -200,7 +192,7 @@ function createTarget<P, B>(
       if (hung?.entry === next) break;
       if (hung) {
         follower.attached = undefined;
-        const settled = hung.cleanup && scope.resources.withdraw(hung.cleanup, name);
+        const settled = hung.cleanup && scope.resources.withdraw(hung.cleanup, { service: name });
         // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
         hung.releaseEdge(settled);
         if (settled && !follower.overlap) {
@@ -217,7 +209,8 @@ function createTarget<P, B>(
         try {
           follower.attached.cleanup = follower.attach(entry);
         } catch (err) {
-          scope.resources.reporter.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
+          // 订阅保持，下次提供者变更时再挂
+          scope.resources.report({ code: 'follow-failed', instance: scope.seat, service: name, error: err });
         }
       }
     }
@@ -231,7 +224,7 @@ function createTarget<P, B>(
   };
 
   const follow = (attach: Follower['attach'], overlap: boolean): (() => void) => {
-    if (scope.resources.refuses(`${name} 的跟随`)) return () => {};
+    if (scope.resources.refuses({ kind: 'follow', service: name })) return () => {};
     const follower: Follower = { attach, overlap, busy: false };
     followers.add(follower);
     // 归属表的条目是本激活对外可见的能力，关闭时与原语在同一步里同步撤掉，不等下游交接
@@ -294,7 +287,7 @@ function createTarget<P, B>(
           if (entry.settling === settling) entry.settling = undefined;
           finish();
         };
-        const settled = scope.resources.withdraw(off, `${name} "${key}"`);
+        const settled = scope.resources.withdraw(off, { service: name, key });
         if (settled) void settled.then(done);
         else done();
         return settled && settling;
@@ -332,7 +325,13 @@ function createTarget<P, B>(
             attachOne(entry, item, key);
           } catch (err) {
             // 单条失败不拖垮同批：当前条目留在归属表里，下次提供者变更时重试
-            scope.resources.reporter.warn(`${name} 登记 "${key}" 失败（保留待重试）:`, err);
+            scope.resources.report({
+              code: 'registration-failed',
+              instance: scope.seat,
+              service: name,
+              key,
+              error: err,
+            });
           }
         }
         return () => {
@@ -349,7 +348,7 @@ function createTarget<P, B>(
       return {
         add(item: Item) {
           const key = options.key(item);
-          if (scope.resources.refuses(`${name} 登记 "${key}"`)) return () => {};
+          if (scope.resources.refuses({ kind: 'registrar', service: name, key })) return () => {};
           const previous = entries.get(key);
           const entry: Entry = { item };
           // 先占位再执行任何用户回调：旧 off 或新 register 的重入替换都必须成为最新条目。挪到末尾：换提供者时按登记到达的

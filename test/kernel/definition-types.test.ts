@@ -8,8 +8,6 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/kernel/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 类型推导：uses 声明 → apply 参数。负向用例用 @ts-expect-error 标出——该行若不再报错，
@@ -106,7 +104,7 @@ describe('uses → apply 的类型推导', () => {
         caps.provide.use(kv, { fetch: () => 1 });
       },
     });
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     await app.plugins.register(plugin);
     const status = app.plugins.getStatus().find(p => p.instanceId === 'typed');
@@ -125,12 +123,12 @@ describe('uses → apply 的类型推导', () => {
         uses: { kv: 'zz-kv' },
         apply() {},
       }),
-    ).toThrow('不是服务描述符');
+    ).toThrow(expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'bad', key: 'kv' }));
   });
 
   it('不声明任何能力的插件照样合法（归属与关闭由框架管理，不取决于声明了什么）（规则 6）', async () => {
     const bare = definePlugin({ name: 'bare', apply() {} });
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     await app.plugins.register(bare);
     expect(app.plugins.getPlugin('bare')?.state).toBe('active');
@@ -147,30 +145,32 @@ describe('定义对象的 uses / apply', () => {
 
   it('uses 为数字、布尔或数组在定义期拒绝', () => {
     expect(() => definePlugin(asDef({ name: 'u-num', uses: 5, apply() {} }))).toThrow(
-      '插件 "u-num" 的 uses 必须是纯对象（不能是数组或原始值）',
+      expect.objectContaining({ code: 'plugin-uses-not-plain', plugin: 'u-num' }),
     );
     expect(() => definePlugin(asDef({ name: 'u-bool', uses: true, apply() {} }))).toThrow(
-      '插件 "u-bool" 的 uses 必须是纯对象（不能是数组或原始值）',
+      expect.objectContaining({ code: 'plugin-uses-not-plain', plugin: 'u-bool' }),
     );
     expect(() => definePlugin(asDef({ name: 'u-arr', uses: [], apply() {} }))).toThrow(
-      '插件 "u-arr" 的 uses 必须是纯对象（不能是数组或原始值）',
+      expect.objectContaining({ code: 'plugin-uses-not-plain', plugin: 'u-arr' }),
     );
   });
 
   it('uses 为 null 或类实例同样拒绝；原型为 null 的对象照收', () => {
     expect(() => definePlugin(asDef({ name: 'u-null', uses: null, apply() {} }))).toThrow(
-      '插件 "u-null" 的 uses 必须是纯对象（不能是数组或原始值）',
+      expect.objectContaining({ code: 'plugin-uses-not-plain', plugin: 'u-null' }),
     );
     expect(() => definePlugin(asDef({ name: 'u-class', uses: new (class {})(), apply() {} }))).toThrow(
-      '插件 "u-class" 的 uses 必须是纯对象（不能是数组或原始值）',
+      expect.objectContaining({ code: 'plugin-uses-not-plain', plugin: 'u-class' }),
     );
     const bare = Object.assign(Object.create(null), { provide });
     expect(() => definePlugin(asDef({ name: 'u-bare', uses: bare, apply() {} }))).not.toThrow();
   });
 
   it('apply 非函数：definePlugin 抛；手写 register 返回 false 且不登记（规则 15）', async () => {
-    expect(() => definePlugin(asDef({ name: 'no-apply' }))).toThrow('插件 "no-apply" 的 apply 必须是函数');
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    expect(() => definePlugin(asDef({ name: 'no-apply' }))).toThrow(
+      expect.objectContaining({ code: 'plugin-apply-not-function', plugin: 'no-apply' }),
+    );
+    const app = new Kernel({ report() {} });
     apps.push(app);
     expect(app.plugins.register(asDef({ name: 'no-apply' }))).toBe(false);
     expect(app.plugins.getPlugin('no-apply')).toBeUndefined();

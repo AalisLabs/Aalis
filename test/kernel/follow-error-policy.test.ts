@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, optional, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
-// follow 统一错误政策：attach 抛错 = warn + 订阅保持，首挂与重挂同一策略。
+// follow 统一错误政策：attach 抛错 = 往外报 + 订阅保持，首挂与重挂同一策略。
 // 半注册态（抛错逃出 follow 调用、无人持有退订）会让选中的那一家变了也再唤不醒回调。
 // ════════════════════════════════════════════════════════════
 
@@ -17,24 +16,15 @@ afterEach(async () => {
 });
 
 function makeWorld() {
-  const lines: string[] = [];
-  const logger: Logger = {
-    warn: (m, e?) => {
-      lines.push(`warn|${String(m)} ${e instanceof Error ? e.message : ''}`);
-    },
-    debug: () => {},
-    info: () => {},
-    error: () => {},
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
-  return { app, host: app.bind({ provide }), lines };
+  return { app, host: app.bind({ provide }), signals };
 }
 
 describe('follow 统一错误政策', () => {
-  it('首挂抛错：不逃逸出注册调用、返回可用 disposer、warn 点名、订阅保持（规则 4）', async () => {
-    const { app, host, lines } = makeWorld();
+  it('首挂抛错：不逃逸出注册调用、返回可用 disposer、信号点名、订阅保持（规则 4）', async () => {
+    const { app, host, signals } = makeWorld();
     const offP = host.provide.use(svc, { v: 1 }, { entryId: 'p1' });
 
     let calls = 0;
@@ -55,7 +45,12 @@ describe('follow 统一错误政策', () => {
     );
     expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
     expect(off).toBeTypeOf('function');
-    expect(lines.find(l => l.includes('跟随回调抛错'))).toMatch(/^warn\|/);
+    expect(signals).toContainEqual({
+      code: 'follow-failed',
+      instance: 'watcher',
+      service: svc.name,
+      error: new Error('首挂爆炸'),
+    });
 
     offP();
     host.provide.use(svc, { v: 2 }, { entryId: 'p2' });
@@ -65,8 +60,8 @@ describe('follow 统一错误政策', () => {
     expect(() => off()).not.toThrow();
   });
 
-  it('服务变更驱动的挂载抛错：记一条 warn（点出服务名与原因），订阅保持，下一次换人照常再挂（规则 4）', async () => {
-    const { app, host, lines } = makeWorld();
+  it('服务变更驱动的挂载抛错：报一条（点出服务名与原因），订阅保持，下一次换人照常再挂（规则 4）', async () => {
+    const { app, host, signals } = makeWorld();
     let calls = 0;
     await app.plugins.register(
       definePlugin({
@@ -86,9 +81,9 @@ describe('follow 统一错误政策', () => {
     const offP = host.provide.use(svc, { v: 1 }, { entryId: 'p1' });
     await flush();
     expect(calls).toBe(1);
-    const warned = lines.filter(l => l.includes('跟随回调抛错'));
-    expect(warned).toHaveLength(1);
-    expect(warned[0]).toMatch(/^warn\|.*__t:ws-err 跟随回调抛错.*重挂爆炸$/);
+    expect(signals.filter(signal => signal.code === 'follow-failed')).toEqual([
+      { code: 'follow-failed', instance: 'watcher', service: svc.name, error: new Error('重挂爆炸') },
+    ]);
 
     offP();
     host.provide.use(svc, { v: 2 }, { entryId: 'p2' });

@@ -225,15 +225,16 @@
 
 ### 内核拆成单独的包 `@aalis/kernel`
 
-- 新包 @aalis/kernel：原来的 @aalis/core 整个搬到这里，是零依赖、环境无关的内核。主类改名 `Kernel`，选项类型改名 `KernelOptions`，`CoreFailureCode` 改名 `KernelFailureCode`。
-- @aalis/core（破坏性）：改成通用运行层，把 @aalis/kernel 的导出原样带出，另导出 `App` 与 `AppOptions`：`App` 是包着一个 `Kernel` 的独立的类，`AppOptions` 收宿主的 `logger`；运行时依赖 @aalis/kernel。从它引入的写法不变，只有 `CoreFailureCode` 要改成 `KernelFailureCode`。
-- @aalis/api-doctor：改用 `KernelFailureCode`。
+- 新包 @aalis/kernel：原来的 @aalis/core 整个搬到这里，是零依赖、环境无关的内核。主类改名 `Kernel`，选项类型改名 `KernelOptions`，`CoreFailureCode` 换成 `KernelFailure`：每个代号连同它的数据，代号本身是 `KernelFailure['code']`。
+- @aalis/core（破坏性）：改成通用运行层，把 @aalis/kernel 的导出原样带出，另导出 `App` 与 `AppOptions`：`App` 是包着一个 `Kernel` 的独立的类，`AppOptions` 收宿主的 `logger`；运行时依赖 @aalis/kernel。从它引入的写法不变，只有 `CoreFailureCode` 要改成 `KernelFailure['code']`。
+- @aalis/api-doctor：内核自己的失败，`failureText` 给的就是日志里的那一句（如「服务 "db" 不可用（"p" 声明的依赖当前没有提供者）」），英文读者看到它的译文；原先是另写的一句短的。
 - @aalis/kernel（破坏性）：配置移出内核。`register(definition, instanceId?, options?)` 不再收配置，`reload(id, { definition? })` 不再收 `config`，`getPlugin` 的条目没有 `config`；服务 `config` 不再由内核登记与导出。
 - @aalis/core：`App` 记各实例生效的配置，以服务 `config` 发给插件。宿主照旧经 `app.plugins.register(definition, config?, instanceId?, options?)` 交配置、经 `app.plugins.getPlugin(id).config` 读，换配置用 `app.plugins.reload(id, { config })`（见下文删 `plugins.bounce` 与 `plugins.updateConfig` 那一条）；插件读自己的配置照旧是 `config.use`。`config` 的提供者是按实例 id 读配置的函数：`services.use.get(config)?.(instanceId)` 交出那个实例生效的配置的一份拷贝。运行时依赖加 @aalis/schema-config。
 - @aalis/core（破坏性）：插件经 `pluginsService` 拿到的管理面不经手配置：`register` 与 `reload` 不收配置，`getPlugin` 的条目没有 `config`；这样登记的实例，id 在 `App` 里没有配置记录时读到空配置，同一个 id 卸载后、`App` 清掉旧记录之前再登记的读到上一个实例的配置。读别的实例的配置改经 `config` 的提供者，改配置经 host-config 的 `applyPluginConfig`。
 - @aalis/schema-config：新导出 `ownConfigObject`（校验是纯对象并拷一份，不是的抛错）。
 - @aalis/schema-config、@aalis/core、@aalis/runtime（破坏性）：配置只收纯数据，即 `null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。别的值（`Date`、`Map`、`Set`、类实例、数组子类、函数、`NaN`、`Infinity`、数组里的 `undefined`）原先照收（登记、重载与配置文件读入按引用带过去；host-config 的写方法按结构化复制拷一份，类实例被拍平成普通对象，函数在这里原先就抛错），现在拒收，报错点名位置与种类、不带值：`app.plugins.register` 与 `reload` 返回 false；host-config 的 `set`、`setPluginConfig` 抛错，`applyPluginConfig` 返回被拒的 Promise；配置文件与密钥文件里带 YAML 标签的值（`!!timestamp`、`!!binary`、`!!set`、`!!omap`）、`%YAML 1.1` 下不加引号的日期、`.inf`、`.nan` 让启动报错退出、热重载时这次变更不生效（原先照收，写回文件时 `!!timestamp`、`!!set`、`!!omap` 的值被写成 `{}`）。schema 里 `default` 是这类值的同样抛错。对象里值是 `undefined` 的键当作没写，拷贝时去掉（原先留着）；`default: undefined` 不再派生出键。host-config 的 `set(key, undefined)` 把这个键从文档里删掉（原先留一个值是 `undefined` 的键）；`set` 不写名叫 `__proto__`、`constructor`、`prototype` 的顶层键（原先前一个会换掉文档的原型，后两个写进文件、下次读入时丢掉）。@aalis/schema-config 新导出 `cloneConfigValue`（规则只写在它一处），删 `cloneConfigObject`。
-- @aalis/kernel（破坏性）：日志器移出内核。`KernelOptions` 的 `logger` 换成 `report`：`(level, scope, message, ...args) => void`，内核要往外报的都经它交出；`scope` 是这条报告说的是谁：一个插件实例的事（登记、启停、卸载、激活的经过、内核替它吞掉的错误，管理动作被拒的是动作指向的那个 id）是它的实例 id，根与内核自己的、不针对某一个实例的是空串；插件管理器发出的照旧晚一个微任务交出。删 `Logger` 接口、服务 `logger`、`kernel.logger` 与 `BindingPort.logger`；内核登记的基础服务是三项（`lifecycle`、`provide`、`services`）。登记插件时内核不再当场调用宿主的日志器（原先调一次它的 `child`）。
+- @aalis/kernel（破坏性）：日志器移出内核。`KernelOptions` 的 `logger` 换成 `report`：`(signal: KernelSignal) => void`，内核要往外报的都经它交出，一条是一个对象：`code` 是英文代号，`instance` 是说的是谁，其余是这个代号的数据，没有级别，也没有句子（两样由 @aalis/core 定，日志里看到的不变）。一个插件实例的事（登记、启停、卸载、激活的经过、内核替它吞掉的错误，管理动作被拒的是动作指向的那个 id），`instance` 是它的实例 id，根与内核自己的、不针对某一个实例的是空串；插件管理器发出的照旧晚一个微任务交出。删 `Logger` 接口、服务 `logger`、`kernel.logger` 与 `BindingPort.logger`；内核登记的基础服务是三项（`lifecycle`、`provide`、`services`）。登记插件时内核不再当场调用宿主的日志器（原先调一次它的 `child`）。
+- @aalis/kernel（破坏性）、@aalis/core：内核抛的错误不带句子，都挂 `code` 与数据（类型 `KernelFailure`，原先只有两种挂），`message` 就是代号。从 @aalis/core 引入的，core 装载时用新导出的 `setFailureWords` 把句子配好：`message` 与原先相同，另挂文字对象 `text` 与 `status`（500），界面按读者的语言显示；原先只有 `failureText` 给「服务不可用」与「独占」两种写了英文，别处英文界面上看到的是内核的中文原句。各代号见 `docs/core/kernel-codes.md`。
 - @aalis/core：`App` 以服务 `logger` 把宿主的日志器发给插件，并把内核报的转到对应的日志器上。插件与宿主的写法不变（`logger.use`、`app.logger`、`AppOptions.logger`）。插件拿到的是 `child(实例 id)`，每次激活装配时取一个，原先登记时取一次、各次激活共用；内核说某个实例的报告每条也取一次：注入的日志器的 `child` 要不记状态、调多少次都行。运行时依赖加 @aalis/schema-log。
 - @aalis/core：插件管理的日志（已注册、已激活、已启用、已禁用、已卸载、回到等待、激活失败、管理动作与配置被拒）记在说的那个实例名下，作用域是 `根名:实例 id`，原先都在 `根名:plugins` 名下；按插件筛日志因此看得到这些，含激活失败那一条带的 stack。required 互相等的一组记在根名下。
 - @aalis/schema-log（破坏性）：`Logger` 接口改在本包定义并导出（@aalis/core 带出它的类型），不再对内核有 peer 依赖。
@@ -364,7 +365,7 @@
 - @aalis/core（破坏性）：`PluginEntry` 与 `PluginStatusEntry` 去掉 `error`（由 `failure` 现算的那句说明），只留抛出的原值 `failure`。要一句说明用 `@aalis/schema-log` 的 `summarizeError(failure)`，给人看的用 `@aalis/api-doctor` 的 `failureText(entry)`。
 - @aalis/schema-log：新增导出 `DefaultLogger`、`LogHub` 与 `summarizeError`，`LogEntry`、`LogLevel` 改在本包定义。`LogHub` 不再有进程级的 `LogHub.default`；`DefaultLogger` 的级别与中枢两个参数必给（原先缺省 `'info'` 与 `LogHub.default`）。
 - @aalis/runtime：新增导出 `logHub`，runtime 的日志中枢：`start` 给 App 造的 logger、终端与文件日志、`host-logs` 都接在它上面（原先接 core 的 `LogHub.default`）。
-- @aalis/api-doctor（破坏性）：`failureText(entry)` 不再读 `entry.error`；没有文字对象、也不是认识的 code 时给 `summarizeError(entry.failure)`。
+- @aalis/api-doctor（破坏性）：`failureText(entry)` 不再读 `entry.error`；没有文字对象时给 `summarizeError(entry.failure)`。
 - @aalis/core（破坏性）：交来的 logger 原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，`@aalis/schema-log` 的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。
 - @aalis/core：`stop()` 先进入停机态、把在跑的插件与根一起定下要关，再记「正在停止...」：日志器回调里发起的管理动作一律返回 false，原先仍被接受。
 - @aalis/core：同一次激活以同一个条目 id 重复 `provide` 不再告警。

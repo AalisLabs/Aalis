@@ -8,11 +8,10 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import { Resources } from '../../packages/kernel/src/resources/resources.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { reporterTo, reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 内核与原语的边角路径：重入退订、已被整体清走后的旧句柄等。
@@ -22,49 +21,38 @@ import { reporterTo, reportTo } from '../helpers/report-to.js';
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function capture() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (message, ...args) => void warnings.push([message, ...args.map(String)].join(' ')),
-    error: (message, ...args) => void warnings.push([message, ...args.map(String)].join(' ')),
-    child: () => logger,
-  };
-  return { logger, warnings };
-}
-
 const apps: Kernel[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
 function world() {
-  const { logger, warnings } = capture();
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
-  return { app, warnings };
+  return { app, signals };
 }
 
 describe('Resources 每段结束前的等待', () => {
   it('清理链取走后迟到登记的异步清理同样在这一段结束前被等到', async () => {
-    const { logger, warnings } = capture();
-    const life = new Resources('t', reporterTo(logger), { cut: cuts => void cuts(), afterCleanup: () => {} });
+    const { report, signals } = recordSignals();
+    const { host, activation } = createActivationFixture({ id: 't', report });
+    const life = activation.resources;
     const order: string[] = [];
     life.disposables.push(() => {
       life.disposables.push(() => sleep(5).then(() => void order.push('late')), 'late');
     }, 'origin');
 
-    await life.close();
+    await closeActivations(host, activation);
 
     expect(order).toEqual(['late']);
-    expect(warnings).toEqual(['激活 "t" 已过了这一段，迟到登记的清理 [late] 就地执行']);
+    expect(faultsIn(signals)).toEqual([{ code: 'cleanup-late', instance: 't', label: 'late' }]);
   });
 });
 
 describe('归属表登记的旧退订句柄（规则 3）', () => {
-  it('插件在 onDispose 里自行退订归属表登记：拆卸时条目已同步撤回，旧句柄无害返回、不产生告警', async () => {
-    const { app, warnings } = world();
+  it('插件在 onDispose 里自行退订归属表登记：拆卸时条目已同步撤回，旧句柄无害返回、不报故障', async () => {
+    const { app, signals } = world();
     const registry = new HubRegistry();
     app.bind({ provide }).provide.use(hub, registry);
     await app.plugins.register(
@@ -80,7 +68,7 @@ describe('归属表登记的旧退订句柄（规则 3）', () => {
 
     await app.plugins.unload('self-unsubscribe');
 
-    expect(warnings, '同步撤回之后再执行的退订闭包不得抛错或告警').toEqual([]);
+    expect(faultsIn(signals), '同步撤回之后再执行的退订闭包不得抛错或报故障').toEqual([]);
     expect(registry.list()).toEqual([]);
   });
 });
@@ -128,8 +116,8 @@ describe('registrar 换提供者重挂（规则 11）', () => {
     port => port.registrar<Item>({ key: item => item.key, register: (provider, item) => provider.register(item) }),
   );
 
-  it('重挂途中某条目在前一条的 register 回调里被退订：跳过它，不挂到新提供者、不告警', async () => {
-    const { app, warnings } = world();
+  it('重挂途中某条目在前一条的 register 回调里被退订：跳过它，不挂到新提供者、不报故障', async () => {
+    const { app, signals } = world();
     const host = app.bind({ provide });
     const first = hub();
     host.provide.use(Registry, first, { entryId: 'prov-1' });
@@ -155,6 +143,6 @@ describe('registrar 换提供者重挂（规则 11）', () => {
 
     expect(first.values()).toEqual([]);
     expect(second.values()).toEqual(['a']);
-    expect(warnings).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
   });
 });

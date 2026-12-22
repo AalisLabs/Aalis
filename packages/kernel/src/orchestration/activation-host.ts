@@ -1,6 +1,7 @@
+import { KernelError, type Report } from '../types/codes.js';
+
 import type { ServiceContainer } from '../primitives/services.js';
 
-import { type Report, Reporter } from '../resources/report.js';
 import { Resources } from '../resources/resources.js';
 
 import { createSelection } from '../composition/binding.js';
@@ -73,7 +74,7 @@ export class ActivationHost {
   /** 按身份认出调用方的激活；认不出就抛错 */
   caller(identity: symbol, name: string): Activation {
     const activation = this.owners.get(identity);
-    if (!activation) throw new Error(`内置服务 "${name}" 收到的身份不属于任何在册的激活`);
+    if (!activation) throw new KernelError({ code: 'builtin-unknown-identity', service: name });
     return activation;
   }
 
@@ -88,7 +89,7 @@ export class ActivationHost {
   #make(id: string, seat: string, closed?: () => void, progressed?: () => void): Activation {
     const owner = Symbol(id);
     const runtime = this.runtime;
-    const resources = new Resources(id, new Reporter(this.#report, seat), {
+    const resources = new Resources(seat, this.#report, {
       // 先把服务登记按归属整体切断，不逐条 await 让一半登记仍然对外可用。随后、提供者自己的清理之前：挂在它上面的
       // 跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理。切断项与头一遍交接驱动在同一次 gather 里做：
       // 切断项执行期间引出的服务变更（撤回的回调里发布、撤回了服务或改了偏好）排到这一遍驱动完才送，本激活的原语与

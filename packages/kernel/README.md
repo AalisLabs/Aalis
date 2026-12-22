@@ -4,7 +4,7 @@ Aalis 的内核：显式服务声明、按激活绑定、资源清理与依赖�
 
 ## 角色
 
-插件通过 `definePlugin({ uses, apply })` 声明使用的服务。三项内置服务（生命周期、发布、查询）和第三方服务共用容器与描述符协议；没有默认注入。事件、钩子与贡献点由 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 及其默认提供者插件提供；内核不认识配置与日志器：各实例的配置由 `@aalis/core` 的 `App` 记着、以服务 `config` 发给插件，宿主的日志器同样由 `App` 以服务 `logger` 发给插件；内核自己要往外报的经 `KernelOptions.report` 一个出口交出（级别、出处、消息与附加参数）；插件发现与配置文档由宿主（Node 下为 `@aalis/runtime`）负责，内核只接收插件定义。
+插件通过 `definePlugin({ uses, apply })` 声明使用的服务。三项内置服务（生命周期、发布、查询）和第三方服务共用容器与描述符协议；没有默认注入。事件、钩子与贡献点由 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 及其默认提供者插件提供；内核不认识配置与日志器：各实例的配置由 `@aalis/core` 的 `App` 记着、以服务 `config` 发给插件，宿主的日志器同样由 `App` 以服务 `logger` 发给插件；内核不写给人看的句子，往外报的信号（经 `KernelOptions.report` 一个出口）与抛出的错误都是英文代号加数据，句子由上一层写，见 [内核的代号](https://github.com/AalisLabs/Aalis/blob/main/docs/core/kernel-codes.md)；插件发现与配置文档由宿主（Node 下为 `@aalis/runtime`）负责，内核只接收插件定义。
 
 提供者登记进容器的是实现对象本身。消费者每次激活拿到两层：选择层（`list` / `use` / `present` / `follow` / `watch`，各服务相同）与业务层 `use`（转发给本插件选中的提供者；描述符给了 `bind` 时为它的返回值）。资源随消费者清理，提供者换人时有状态资源经 `follow` 交接；关闭根据资源归属与服务依赖分阶段执行。
 

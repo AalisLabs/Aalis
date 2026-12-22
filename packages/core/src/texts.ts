@@ -1,5 +1,5 @@
 // 本包自己的原文字典：经 WebUI 显示的配置文档的报错、落盘失败的说法、插件包没加载上的原因（经包管理的回执显示）、
-// 密钥引用的说明，以及写进配置文件的说明。日志取原文
+// 密钥引用的说明、写进配置文件的说明，以及内核抛的错误。日志取原文
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -25,6 +25,22 @@ const SOURCE = {
   definitionNameMismatch: '定义的 name 是 "{name}"，与包名不同',
   unusablePackageName:
     '包名不能作插件名：不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"',
+  // 内核抛的错误（见 kernel-failures.ts）
+  serviceUnavailable: '服务 "{service}" 不可用（"{consumer}" 声明的依赖当前没有提供者）',
+  pinnedUnavailable:
+    '服务 "{service}" 不可用（"{consumer}" 钉住的 "{provider}" 那条登记已失效，同一个 id 的现有登记要重新取句柄）',
+  exclusiveConflict: '服务 "{service}" 为独占登记，不能添加另一个提供者',
+  provideInvalidDescriptor: 'provide 的第一个参数不是服务描述符（应为 defineService 的结果）',
+  provideEmpty: 'provide 的实现不能为空',
+  providePriority: 'provide 的 priority 必须是有限数字（收到 {priority}）',
+  serviceNameEmpty: '服务 name 不能为空',
+  unknownIdentity: '内置服务 "{service}" 收到的身份不属于任何在册的激活',
+  usesNotPlain: '插件 "{plugin}" 的 uses 必须是纯对象（不能是数组或原始值）',
+  usesReservedKey: '插件 "{plugin}" 的 uses 不能有名为 {key} 的键',
+  usesInvalidDescriptor:
+    '插件 "{plugin}" 的 uses.{key} 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/kernel 时另一份造的也不收，排查见 https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
+  applyNotFunction: '插件 "{plugin}" 的 apply 必须是函数',
+  activationClosing: '激活 "{instance}" 正在关',
   // 写进配置文件的说明（见 config-notes.ts）
   noteLabeled: '{label}：{description}',
   noteHinted: '{note}（{hints, list}）',

@@ -9,6 +9,8 @@
 // 原语登记按身份归属，由拆卸时那一步同步切断、统一撤回；手动退订直接撤原语登记，不另记清理链。
 // ============================================================
 
+import { KernelError } from '../types/codes.js';
+
 import type { ServiceInfo, ServiceView } from '../primitives/services.js';
 
 import { defineService, type ProviderOf, type ServiceDescriptor } from './descriptors.js';
@@ -142,18 +144,19 @@ export function builtinProviders(
     // 这里只按服务名登记，手写的对象也收：名字是唯一要读的字段，缺了会登记到 undefined 名下、谁也用不到
     const name = descriptor.name;
     if (typeof name !== 'string' || name.trim() === '') {
-      throw new Error('provide 的第一个参数不是服务描述符（应为 defineService 的结果）');
+      throw new KernelError({ code: 'provide-invalid-descriptor' });
     }
     // 先读完选项再判定：选项上的 getter 在这里执行完，往外报（宿主的出口）排在写入并通知之后，判定与写入之间没有外来代码。
     // 四项都是普通读取（原型链上的照样读到），每项只读一次
     const { entryId: given, priority, exclusive, label } = options ?? {};
-    if (c.resources.refuses(`provide("${name}")`)) return () => {};
+    if (c.resources.refuses({ kind: 'provide', service: name })) return () => {};
     const entryId = given ?? c.id;
     const entry = { priority, exclusive, label, seat: c.seat };
     const off = container.register(name, implementation, entryId, c.owner, entry);
     runtime.serviceChanged(name, 'registered');
-    // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
-    c.resources.reporter.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
+    // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的几条无从区分
+    const listed = entryId === c.id ? undefined : entryId;
+    c.resources.report({ code: 'service-registered', instance: c.seat, service: name, entryId: listed });
     // 重复退订、激活关闭后再退订都是空操作，不通知。已被定下要关的激活撤回条目不算自行撤回：靠它站着的在它被定下时已一起定下
     return () => {
       if (off()) runtime.serviceChanged(name, c.resources.disposed ? undefined : 'withdrawn');

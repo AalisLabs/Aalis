@@ -27,6 +27,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的 REST 出口按全局层的语言渲染文字对象（读者是 owner 自己，不看浏览器的语言与时区）；i18n 是真的
@@ -476,6 +477,22 @@ describe('REST 回应按全局层的语言渲染', () => {
     setLanguage(['zh-CN']);
     const refused = await request('/api/platforms');
     expect([refused.status, await refused.json()]).toEqual([400, { error: '平台掉线' }]);
+  });
+
+  it('内核抛的错（要的服务不在）：不是请求方写错了，回 500，说明按全局层的语言', async () => {
+    const { request, fault } = await setup({ language: ['en'] });
+    const absentee = defineService<{ ping(): void }>('zz-absent');
+    const { absent } = new App({ logger: silentLogger() }).bind({ absent: optional(absentee) });
+    try {
+      absent.use.ping();
+    } catch (error) {
+      fault.error = error as Error;
+    }
+    const failed = await request('/api/platforms');
+    expect([failed.status, await failed.json()]).toEqual([
+      500,
+      { error: 'Service "zz-absent" is unavailable (nothing provides this dependency of "root" right now)' },
+    ]);
   });
 
   it('插件与留下的段的配置值、schema 与动作输入字段的默认值、插件前端的数据原样返回，里面伪造的文字对象不被换掉', async () => {

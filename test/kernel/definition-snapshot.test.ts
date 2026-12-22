@@ -8,11 +8,9 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // 定义在登记时取定：内核用到的字段（name、apply、uses）当场读一次，之后各处读这一份；内核不用的字段（如 displayName）它不读。
 // 登记后再改定义对象不生效；读选项、读字段这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
@@ -22,7 +20,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp(): Kernel {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }
@@ -71,7 +69,9 @@ describe('定义登记时取定', () => {
     const absent = defineService<object>('snapshot:proto-key');
     const uses = { ['__proto__']: absent };
     expect(Object.keys(uses)).toEqual(['__proto__']);
-    expect(() => definePlugin({ name: 'proto-key', uses, apply() {} })).toThrow(/__proto__/);
+    expect(() => definePlugin({ name: 'proto-key', uses, apply() {} })).toThrow(
+      expect.objectContaining({ code: 'plugin-uses-reserved-key', plugin: 'proto-key', key: '__proto__' }),
+    );
     expect(app.plugins.register({ name: 'proto-key', uses, apply() {} } as PluginDefinition)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
   });
@@ -98,16 +98,9 @@ describe('定义登记时取定', () => {
     expect(seen).toEqual([['dep'], 'a']);
   });
 
-  it('登记后把定义的 uses 换掉：提供者下线时日志仍点名登记时依赖的那个服务（接口约定「管理面」）', async () => {
-    const infos: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info: (...a) => void infos.push(a.map(String).join(' ')),
-      warn() {},
-      error() {},
-      child: () => logger,
-    };
-    const app = new Kernel({ report: reportTo(logger) });
+  it('登记后把定义的 uses 换掉：提供者下线时信号仍点名登记时依赖的那个服务（接口约定「管理面」）', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     apps.push(app);
     const real = defineService<{ v: number }>('snapshot-real');
     const withdraw = app.bind({ provide }).provide.use(real, { v: 1 });
@@ -116,7 +109,11 @@ describe('定义登记时取定', () => {
     (consumer as { uses?: object }).uses = { ghost: defineService('snapshot-ghost') };
     withdraw();
     await pluginsSettled(app);
-    expect(infos.find(line => line.includes('插件回到等待: needs-real'))).toContain('依赖 "snapshot-real" 不可用');
+    expect(signals.find(signal => signal.code === 'dependency-lost' && signal.instance === 'needs-real')).toEqual({
+      code: 'dependency-lost',
+      instance: 'needs-real',
+      service: 'snapshot-real',
+    });
   });
 
   it('apply 以登记的定义对象作 this 调用', async () => {
@@ -216,7 +213,7 @@ describe('定义登记时取定', () => {
 
   it('登记选项的 getter 在读取时停机：这次登记被挡下，不入注册表（规则 15、16）', async () => {
     let stopping: Promise<void> | undefined;
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     const options = {
       get disabled() {

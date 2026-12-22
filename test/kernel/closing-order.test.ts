@@ -9,12 +9,11 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 关闭先后与重入清理的契约测试：复现过的反例。
@@ -36,17 +35,10 @@ afterEach(async () => {
 function world() {
   const log: string[] = [];
   const saved: string[] = [];
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
-  return { app, log, saved, warnings, host: app.bind({ provide }).provide };
+  return { app, log, saved, signals, host: app.bind({ provide }).provide };
 }
 type World = ReturnType<typeof world>;
 
@@ -328,12 +320,12 @@ describe('follow 的串行交接', () => {
     await tick();
     expect(owner).toBe('c');
     expect(acquired, 'b 从未被挂上').toEqual(['a', 'c']);
-    expect(w.warnings.filter(x => x.includes('租约'))).toEqual([]);
+    expect(faultsIn(w.signals)).toEqual([]);
     await closeActivations(activationHost(w.app), activation);
     expect(owner).toBeUndefined();
   });
 
-  it('旧清理被拒：记 warn（不代表已释放），仍继续挂新实例（规则 4、11）', async () => {
+  it('旧清理被拒：报撤回拒绝（不代表已释放），仍继续挂新实例（规则 4、11）', async () => {
     const w = world();
     const d = defineService<{ tag: string }>('zz-cp-reject');
     const attached: string[] = [];
@@ -348,7 +340,12 @@ describe('follow 的串行交接', () => {
     w.host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
     await tick();
     expect(attached).toEqual(['a', 'b']);
-    expect(w.warnings.some(x => x.includes('释放失败'))).toBe(true);
+    expect(w.signals).toContainEqual({
+      code: 'withdraw-rejected',
+      instance: 'consumer',
+      service: d.name,
+      error: new Error('释放失败'),
+    });
     await closeActivations(activationHost(w.app), activation);
   });
 

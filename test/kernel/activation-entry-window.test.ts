@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // 激活开头：建激活记录、挂上记录（条目从这时起显示 activating）、记下它必需的服务在同一个同步段里做完，中间不执行外来代码。
 // 之后头一处外来代码是装配函数（描述符的 bind）：里面发起的管理动作拿下的是本次激活，动作返回 true 时结果与返回值一致，
@@ -19,8 +16,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function makeApp(logger?: Logger): Kernel {
-  const app = new Kernel({ report: reportTo(logger ?? silentLogger()) });
+function makeApp(): Kernel {
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

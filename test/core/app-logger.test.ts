@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { App, definePlugin, type Logger, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
+import {
+  App,
+  definePlugin,
+  defineService,
+  type Logger,
+  lifecycle,
+  logger,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
 
 // 日志器是 App 的事，内核只有一个往外报的出口：App 把内核报出来的交给注入的日志器，并以服务 `logger` 发给插件。
 
@@ -55,6 +64,17 @@ describe('内核报出来的交给注入的日志器', () => {
     expect(lines).toContain('host:p1|info|插件已注册: p1');
     expect(lines).toContain('host:p1|warn|清理 [tidy] 抛错（已忽略）: Error: boom');
     expect(extras.flat()).toContain(boom);
+  });
+
+  it('报出来的当场就交给日志器，不隔微任务；抛出的是 undefined 也照样跟着', async () => {
+    const lines: string[] = [];
+    const { app } = makeApp(lines);
+    app.bind({ provide }).provide.use(defineService<object>('s'), {});
+    expect(lines.at(-1)).toBe('host|debug|服务已注册: s');
+    await app.plugins.register(definePlugin({ name: 'p1', apply: () => Promise.reject(undefined) }));
+    expect(lines).toContain('host:p1|error|插件 "p1" 激活失败: undefined');
+    void app.stop();
+    expect(lines.at(-1)).toBe('host|info|正在停止...');
   });
 
   it('配置被拒的记在那个实例名下：登记时 error，重载时 warn', async () => {

@@ -8,10 +8,9 @@ import {
   type ServiceSelection,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 interface Provider {
   id: string;
@@ -25,15 +24,8 @@ afterEach(async () => {
 });
 
 function makeWorld() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug: () => {},
-    info: () => {},
-    warn: (message, extra) => warnings.push(extra instanceof Error ? `${message} ${extra.message}` : String(message)),
-    error: () => {},
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
   const host = app.bind({ provide, services });
   for (const id of ['a', 'b', 'c']) host.provide.use(svc, { id }, { entryId: `root/${id}` });
@@ -51,7 +43,7 @@ function makeWorld() {
       live.delete(key);
     };
   };
-  return { app, host, trace, live, released, attach, warnings };
+  return { app, host, trace, live, released, attach, signals };
 }
 
 async function watch(app: Kernel, follow: (ref: ServiceSelection<Provider>) => void) {
@@ -197,8 +189,8 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('回调切换了选中的那一家后抛错：仍能挂到新选中的那一家，错误只警告一次（规则 4、11）', async () => {
-    const { app, host, live, attach, warnings } = makeWorld();
+  it('回调切换了选中的那一家后抛错：仍能挂到新选中的那一家，错误只报一次（规则 4、11）', async () => {
+    const { app, host, live, attach, signals } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
       off = x.follow(provider => {
@@ -211,7 +203,9 @@ describe('follow 重入时的资源归属', () => {
     });
 
     expect([...live]).toEqual(['b:1']);
-    expect(warnings.filter(message => message.includes('跟随回调抛错'))).toHaveLength(1);
+    expect(signals.filter(signal => signal.code === 'follow-failed')).toEqual([
+      { code: 'follow-failed', instance: 'watcher', service: svc.name, error: new Error('failed setup') },
+    ]);
     host.services.use.prefer(svc, 'root/c');
     expect([...live]).toEqual(['c:2']);
     off();
@@ -219,7 +213,7 @@ describe('follow 重入时的资源归属', () => {
   });
 
   it('cleanup 切换了选中的那一家后抛错：错误不阻止挂载最后选中的那一家（规则 4、11）', async () => {
-    const { app, host, trace, live, attach, warnings } = makeWorld();
+    const { app, host, trace, live, attach, signals } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
       off = x.follow(provider => {
@@ -237,7 +231,9 @@ describe('follow 重入时的资源归属', () => {
     host.services.use.prefer(svc, 'root/b');
     expect(trace).toEqual(['attach:a:1', 'cleanup:a:1', 'attach:c:2']);
     expect([...live]).toEqual(['c:2']);
-    expect(warnings.filter(message => message.includes('撤回抛错'))).toHaveLength(1);
+    expect(signals.filter(signal => signal.code === 'withdraw-threw')).toEqual([
+      { code: 'withdraw-threw', instance: 'watcher', service: svc.name, error: new Error('failed cleanup') },
+    ]);
     off();
     expect([...live]).toEqual([]);
   });

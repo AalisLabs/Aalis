@@ -4,13 +4,13 @@
 // 一次激活被定下要关之后，等「required 它所发布的服务、自己也被定下要关、还没关完」的激活全部关完，才开始关：使用方清理时
 // 它 required 的服务都还在。没有要等的立即开始，互不相干的同时关。只看 required；optional 的提供者不等使用方。
 // 宿主的根等其余的激活全部关完，所以插件清理时根提供的服务都还在；根自己用的插件服务不让插件等它。
-// 沿 required 互相等的几个合成一组：一起等组外的使用方，同一个同步段里一起开始关，彼此不排先后，记一条。
+// 沿 required 互相等的几个合成一组：一起等组外的使用方，同一个同步段里一起开始关，彼此不排先后，往外报一条。
 // 一次激活自己怎么关由 Resources 做（切断对外登记 → 等交接 → 撤回 → 清理），这里只定它什么时候开始。
 // ============================================================
 
-import type { ServiceContainer } from '../primitives/services.js';
+import type { Report } from '../types/codes.js';
 
-import type { Report } from '../resources/report.js';
+import type { ServiceContainer } from '../primitives/services.js';
 
 import type { Activation, ClosingGroup } from './activation.js';
 
@@ -28,7 +28,7 @@ export class ClosingOrder {
   /**
    * 把一批激活定下要关，已经定下的跳过。同步段里设关闭标记、记下谁等谁、断开其中初始化还没成功返回的取消信号；
    * 没有要等的在下一个微任务开始关。要关根激活时，其余在册的激活须已定下或同在这一批里。
-   * report 报互相等的那几个，不是某一个实例的事、记在空串名下：记账途中调用，须是推迟交出的那一种（不当场执行宿主的代码）。
+   * report 报互相等的那几个，不是某一个实例的事、instance 是空串：记账途中调用，须是推迟交出的那一种（不当场执行宿主的代码）。
    */
   decide(batch: readonly Activation[], report: Report): void {
     const fresh = batch.filter(activation => !activation.resources.disposed);
@@ -58,8 +58,7 @@ export class ClosingOrder {
           on.awaited.delete(group);
           wait(merged, on);
         }
-      const ids = merged.members.map(member => member.id).join(', ');
-      report('warn', '', `关闭先后：required 依赖互相等 [${ids}]，这几个一起开始关，各自清理时对方的服务已不在`);
+      report({ code: 'required-cycle', instance: '', instances: merged.members.map(member => member.id) });
     }
     // 监听器是外来代码，可能重入、再定下别的激活：放在账记完之后
     for (const activation of fresh) if (!activation.ready) activation.resources.abort();

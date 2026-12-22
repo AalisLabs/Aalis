@@ -1,5 +1,9 @@
+import { type KernelSignal, type Report, wordsFor } from '../types/codes.js';
+
 import { adopt, DisposableChain, thenableOf } from './disposable-chain.js';
-import type { Reporter } from './report.js';
+
+type Registration = Pick<Extract<KernelSignal, { code: 'registration-refused' }>, 'kind' | 'service' | 'key'>;
+type Withdrawn = Pick<Extract<KernelSignal, { code: 'withdraw-threw' }>, 'service' | 'key' | 'label'>;
 
 /**
  * cut：开始关的那一刻调一次。cuts 把切断项按登记序逐个执行完，由实现方调它一次（途中引出的通知什么时候送由实现方安排）；
@@ -24,7 +28,7 @@ export class Resources {
   /** 本激活发起、尚未落定的异步工作（落定自删）：每段结束前等它们落定 */
   readonly #inflight = new Set<Promise<void>>();
   #closing = false;
-  /** 关闭标记设上之后已经拒收过登记：只记一条，之后的不再记 */
+  /** 关闭标记设上之后已经拒收过登记：只报一条，之后的不再报 */
   #refused = false;
   #initialization?: Promise<void>;
   readonly #cuts = new Set<() => void>();
@@ -39,24 +43,26 @@ export class Resources {
   readonly whenAborted = new Promise<void>(resolve => {
     this.#onAbort = resolve;
   });
-  readonly #id: string;
-  /** 记在这次激活名下往外报的那一面 */
-  readonly reporter: Reporter;
+  /** 登记位次：报这次激活的事时说的是谁 */
+  readonly #seat: string;
+  /** 往外报的出口：当场交给宿主 */
+  readonly report: Report;
   readonly #hooks: ResourceHooks;
 
-  constructor(id: string, reporter: Reporter, hooks: ResourceHooks) {
-    this.#id = id;
-    this.reporter = reporter;
+  constructor(seat: string, report: Report, hooks: ResourceHooks) {
+    this.#seat = seat;
+    this.report = report;
     this.#hooks = hooks;
-    // 链取走之后才登记的：记一条 warn（多半是登记方的时序问题）并当场执行，与撤回走同一条路。登记方拿不到它的返回值，
+    // 链取走之后才登记的：报一条（多半是登记方的时序问题）并当场执行，与撤回走同一条路。登记方拿不到它的返回值，
     // 拒绝在那里接住，异步的部分在这一段结束前等
     const late = (fn: () => unknown, label?: string): void => {
-      const what = `迟到登记的清理${label ? ` [${label}]` : ''}`;
-      this.reporter.warn(`激活 "${this.#id}" 已过了这一段，${what} 就地执行`);
-      this.withdraw(fn, what);
+      report({ code: 'cleanup-late', instance: seat, label });
+      this.withdraw(fn, { label });
     };
-    this.withdrawals = new DisposableChain(reporter, late);
-    this.disposables = new DisposableChain(reporter, late);
+    const failed = (index: number, label: string | undefined, error: unknown): void =>
+      report({ code: 'cleanup-failed', instance: seat, label, index, error });
+    this.withdrawals = new DisposableChain(failed, late);
+    this.disposables = new DisposableChain(failed, late);
   }
 
   /** 关闭标记已设 */
@@ -65,23 +71,23 @@ export class Resources {
   }
 
   /**
-   * 关闭标记设上之后拒收登记的统一出口：回 true，调用方据此不收这次登记。头一次告警并点出被拒的是什么，之后的不再记：
+   * 关闭标记设上之后拒收登记的统一出口：回 true，调用方据此不收这次登记。头一次报一条、点出被拒的是什么，之后的不再报：
    * 初始化途中被定下要关的激活，余下的登记会一条条撞上来
    */
-  refuses(what: string): boolean {
+  refuses(registration: Registration): boolean {
     if (this.#closing && !this.#refused) {
       this.#refused = true;
-      this.reporter.warn(`激活 "${this.#id}" 正在关，不再收新的登记（头一条被拒的是 ${what}）`);
+      this.report({ code: 'registration-refused', instance: this.#seat, ...registration });
     }
     return this.#closing;
   }
 
   /**
    * 订阅「可能变了，请重读」：source 把 poke 接到变更来源上、交回摘除。每次 poke 在下一个微任务里调一次 fn，期间的多次
-   * 合并成一次；已退订、已被定下要关的不调，抛错与拒绝记 warn。订阅随撤回段摘除；返回退订。what 是被看的东西，诊断用。
+   * 合并成一次；已退订、已被定下要关的不调，抛错与拒绝往外报。订阅随撤回段摘除；返回退订。service 是被看的服务，只用于报告。
    */
-  watch(what: string, source: (poke: () => void) => () => unknown, fn: () => unknown): () => void {
-    if (this.refuses(`${what} 的 watch`)) return () => {};
+  watch(service: string, source: (poke: () => void) => () => unknown, fn: () => unknown): () => void {
+    if (this.refuses({ kind: 'watch', service })) return () => {};
     let queued = false;
     let live = true;
     const unhook = source(() => {
@@ -92,12 +98,12 @@ export class Resources {
           queued = false;
           return live && !this.#closing ? fn() : undefined;
         })
-        .catch(error => this.reporter.warn(`${what} 的 watch 回调抛错（已忽略）:`, error));
+        .catch(error => this.report({ code: 'watch-failed', instance: this.#seat, service, error }));
     });
     return this.trackWithdrawal(() => {
       live = false;
       unhook();
-    }, `watch:${what}`);
+    }, `watch:${service}`);
   }
 
   /**
@@ -106,7 +112,10 @@ export class Resources {
    */
   abort(): void {
     this.#onAbort();
-    this.#controller.abort(new DOMException(`激活 "${this.#id}" 正在关`, 'AbortError'));
+    if (this.signal.aborted) return;
+    // 代号不挂：DOMException 的 code 是标准里的数值，只读
+    const { message, ...extra } = wordsFor({ code: 'activation-closing', instance: this.#seat });
+    this.#controller.abort(Object.assign(new DOMException(message, 'AbortError'), extra, { instance: this.#seat }));
   }
 
   /** 跟踪调用方的一次初始化。失败由调用方处理，关闭只等它落定。至多 track 一次，调用方保证。 */
@@ -152,20 +161,20 @@ export class Resources {
     this.#hooks.afterCleanup();
   }
 
-  /** 当场执行一项撤回或迟到登记的清理：异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已记下），并在这一段结束前等待。 */
-  withdraw(off: () => unknown, label: string): Promise<void> | undefined {
+  /** 当场执行一项撤回或迟到登记的清理：异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已报出），并在这一段结束前等待。 */
+  withdraw(off: () => unknown, what: Withdrawn): Promise<void> | undefined {
     let result: unknown;
     try {
       result = off();
     } catch (error) {
-      this.reporter.warn(`${label} 撤回抛错（已忽略）:`, error);
+      this.report({ code: 'withdraw-threw', instance: this.#seat, ...what, error });
       return undefined;
     }
     const pending = thenableOf(result);
     if (!pending) return undefined;
     const settled = adopt(pending).then(
       () => undefined,
-      error => this.reporter.warn(`${label} 撤回拒绝（已忽略）:`, error),
+      error => this.report({ code: 'withdraw-rejected', instance: this.#seat, ...what, error }),
     );
     // 记进进行中的工作，落定自删。关闭的各段不在调用方的栈上结束：同步段途中发起了关闭，拿到的句柄也来得及补登
     const held: Promise<void> = settled.then(() => void this.#inflight.delete(held));

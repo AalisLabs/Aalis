@@ -6,37 +6,28 @@ import {
   optional,
   type Provide,
   provide,
+  type Report,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，「服务已注册」
-// 这条日志（宿主的日志器）在写入并通知之后才记。判定与写入之间不执行外来代码。
+// 这条信号在写入并通知之后才报。判定与写入之间不执行外来代码。
 
 const apps: Kernel[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-/** 一个应用、一个已激活的插件 p（交出它的 provide 能力）；onLine 在宿主日志器收到每一条时调用 */
-async function world(onLine: (line: string) => void = () => {}) {
-  const lines: string[] = [];
-  const tag =
-    (level: string) =>
-    (...args: unknown[]) => {
-      const line = `${level}|${args.map(String).join(' ')}`;
-      lines.push(line);
-      onLine(line);
-    };
-  const logger: Logger = {
-    debug: tag('debug'),
-    info: tag('info'),
-    warn: tag('warn'),
-    error: tag('error'),
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+/** 一个应用、一个已激活的插件 p（交出它的 provide 能力）；每报一条就调用 onSignal */
+async function world(onSignal: Report = () => {}) {
+  const { report, signals } = recordSignals();
+  const app = new Kernel({
+    report(signal) {
+      report(signal);
+      onSignal(signal);
+    },
+  });
   apps.push(app);
   const host = app.bind({ services });
   let cap!: Provide;
@@ -49,14 +40,14 @@ async function world(onLine: (line: string) => void = () => {}) {
       },
     }),
   );
-  lines.length = 0;
-  return { app, host, cap, lines };
+  signals.length = 0;
+  return { app, host, cap, signals };
 }
 
 describe('provide 先读完选项，再判定与写入', () => {
   it('选项的 getter 里卸载这个插件：这次登记被拒收，容器里没有这一条（规则 2、15）', async () => {
     const svc = defineService<object>('po:unload');
-    const { app, host, cap, lines } = await world();
+    const { app, host, cap, signals } = await world();
     const off = cap(
       svc,
       {},
@@ -68,15 +59,15 @@ describe('provide 先读完选项，再判定与写入', () => {
       },
     );
     expect(host.services.use.inspect(svc)).toEqual([]);
-    expect(lines.filter(line => line.includes('po:unload'))).toEqual([
-      'warn|激活 "p" 正在关，不再收新的登记（头一条被拒的是 provide("po:unload")）',
+    expect(signals.filter(signal => 'service' in signal && signal.service === svc.name)).toEqual([
+      { code: 'registration-refused', instance: 'p', kind: 'provide', service: svc.name },
     ]);
     expect(() => off()).not.toThrow();
   });
 
-  it('选项的 getter 里停机：这次登记被拒收，不记「服务已注册」（规则 2、16）', async () => {
+  it('选项的 getter 里停机：这次登记被拒收，不报「服务已注册」（规则 2、16）', async () => {
     const svc = defineService<object>('po:stop');
-    const { app, cap, lines } = await world();
+    const { app, cap, signals } = await world();
     let stopping: Promise<void> | undefined;
     cap(
       svc,
@@ -88,8 +79,8 @@ describe('provide 先读完选项，再判定与写入', () => {
         },
       },
     );
-    expect(lines.filter(line => line.includes('po:stop'))).toEqual([
-      'warn|激活 "p" 正在关，不再收新的登记（头一条被拒的是 provide("po:stop")）',
+    expect(signals.filter(signal => 'service' in signal && signal.service === svc.name)).toEqual([
+      { code: 'registration-refused', instance: 'p', kind: 'provide', service: svc.name },
     ]);
     await stopping;
   });
@@ -162,24 +153,29 @@ describe('provide 先读完选项，再判定与写入', () => {
     expect(() => cap(svc, {}, { entryId: 'two' })).toThrow(expect.objectContaining({ code: 'exclusive-conflict' }));
   });
 
-  it('「服务已注册」记下时，跟随这项服务的一方已经换到新登记的这一条（规则 9、11）', async () => {
+  it('报「服务已注册」时，跟随这项服务的一方已经换到新登记的这一条（规则 9、11）', async () => {
     const svc = defineService<{ n: number }>('po:notified');
     const events: string[] = [];
-    const { app, cap } = await world(line => {
-      if (line.startsWith('debug|服务已注册: po:notified')) events.push('logged');
+    const { app, cap } = await world(signal => {
+      if (signal.code === 'service-registered' && signal.service === svc.name && signal.instance === 'p')
+        events.push('reported');
     });
     app.bind({ svc: optional(svc) }).svc.follow(handle => void events.push(`follow ${handle.n}`));
     cap(svc, { n: 1 });
     cap(svc, { n: 2 }, { priority: 1, entryId: 'p/2' });
-    expect(events).toEqual(['follow 1', 'logged', 'follow 2', 'logged']);
+    expect(events).toEqual(['follow 1', 'reported', 'follow 2', 'reported']);
   });
 
-  it('登记没成（独占冲突）时不记「服务已注册」（规则 9）', async () => {
+  it('登记没成（独占冲突）时不报「服务已注册」（规则 9）', async () => {
     const svc = defineService<object>('po:exclusive');
-    const { host, cap, lines } = await world();
+    const { host, cap, signals } = await world();
     cap(svc, {}, { exclusive: true });
-    expect(() => cap(svc, {}, { entryId: 'p/2' })).toThrow(/独占登记/);
-    expect(lines.filter(line => line.includes('服务已注册'))).toEqual(['debug|服务已注册: po:exclusive']);
+    expect(() => cap(svc, {}, { entryId: 'p/2' })).toThrow(
+      expect.objectContaining({ code: 'exclusive-conflict', service: svc.name }),
+    );
+    expect(signals.filter(signal => signal.code === 'service-registered')).toEqual([
+      { code: 'service-registered', instance: 'p', service: svc.name },
+    ]);
     expect(host.services.use.inspect(svc)).toHaveLength(1);
   });
 });

@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // 服务变更当场不处理：评估在之后做，看的是那时的现态。
 // - 登记的返回时机不取决于调用方看不见的状态：应用刚建好、宿主刚登记或撤回服务、刚改偏好之后，在同一个同步段里或隔几个微任务登记，
@@ -17,7 +15,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp(): Kernel {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

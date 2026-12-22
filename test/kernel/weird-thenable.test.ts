@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
+import {
+  definePlugin,
+  defineService,
+  Kernel,
+  lifecycle,
+  provide,
+  type Report,
+} from '../../packages/kernel/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理；then 读得到、一调就抛的，抛错不落在内核的
-// 调用栈上，当作撤回被拒记一条告警；then 头一次读到的不是函数的，按普通返回值处理，不管之后读到什么。follow 交给 attach 的句柄照常在换人、
+// 调用栈上，当作撤回被拒报一条；then 头一次读到的不是函数的，按普通返回值处理，不管之后读到什么。follow 交给 attach 的句柄照常在换人、
 // 清理落定之后作废，不再打到已撤下的旧实例。
 
 const weird = () =>
@@ -24,8 +29,8 @@ const flipping = () => {
   return Object.defineProperty({}, 'then', { get: () => (reads++ === 0 ? undefined : () => {}) });
 };
 
-function twoProviders(name: string, logger?: Logger) {
-  const world = createActivationFixture({ logger });
+function twoProviders(name: string, report?: Report) {
+  const world = createActivationFixture({ report });
   const svc = defineService<{ who(): string }>(name);
   const a = spawnActivation(world.host, 'a');
   const b = spawnActivation(world.host, 'b');
@@ -113,16 +118,9 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('清理返回 then 一调就抛错的对象：当作撤回被拒，记一条告警，提供者照常关完（规则 4；接口约定「follow 交出的句柄」）', async () => {
-    const warnings: unknown[][] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...args) => void warnings.push(args),
-      error: (...args) => void warnings.push(args),
-      child: () => logger,
-    };
-    const { host, a, selection } = twoProviders('zz-weird-then-call', logger);
+  it('清理返回 then 一调就抛错的对象：当作撤回被拒，报一条，提供者照常关完（规则 4；接口约定「follow 交出的句柄」）', async () => {
+    const { report, signals } = recordSignals();
+    const { host, a, selection } = twoProviders('zz-weird-then-call', report);
     const boom = new Error('then call boom');
     let pinned: { who(): string } | undefined;
     selection.follow(handle => {
@@ -137,9 +135,9 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     });
     await closeActivations(host, a);
     expect(call(pinned!)).toBe('ServiceUnavailableError');
-    const rejected = warnings.filter(args => args.includes(boom));
-    expect(rejected).toHaveLength(1);
-    expect(String(rejected[0][0])).toContain('撤回拒绝');
+    expect(signals.filter(signal => 'error' in signal && signal.error === boom)).toEqual([
+      { code: 'withdraw-rejected', instance: 'c', service: 'zz-weird-then-call', error: boom },
+    ]);
   });
 
   it('清理返回原生 Promise、它自己另挂了一个一调就抛错的 then：抛错同样不落在内核的调用栈上，句柄照常作废（规则 4；接口约定「follow 交出的句柄」）', async () => {
@@ -158,16 +156,9 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('登记表的退订交回 then 一调就抛错的对象：同样当作撤回被拒，记一条告警，登记方照常关完（规则 4）', async () => {
-    const warnings: unknown[][] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...args) => void warnings.push(args),
-      error: (...args) => void warnings.push(args),
-      child: () => logger,
-    };
-    const world = createActivationFixture({ logger });
+  it('登记表的退订交回 then 一调就抛错的对象：同样当作撤回被拒，报一条，登记方照常关完（规则 4）', async () => {
+    const { report, signals } = recordSignals();
+    const world = createActivationFixture({ report });
     const boom = new Error('then call boom');
     // 提供者是一张登记表，登记交回的退订函数返回怪值：这个返回值不经跟随那条路，直接到撤回
     const table = defineService<{ put(): () => unknown }, { add(): void }>('zz-weird-then-registrar', port => {
@@ -185,16 +176,16 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     const user = spawnActivation(world.host, 'user');
     world.host.bind(user, { table }).table.use.add();
     await closeActivations(world.host, user);
-    const rejected = warnings.filter(args => args.includes(boom));
-    expect(rejected).toHaveLength(1);
-    expect(String(rejected[0][0])).toContain('撤回拒绝');
+    expect(signals.filter(signal => 'error' in signal && signal.error === boom)).toEqual([
+      { code: 'withdraw-rejected', instance: 'user', service: table.name, key: 'x', error: boom },
+    ]);
   });
 });
 
 describe('apply 交回的 thenable 接成内核自己的 Promise', () => {
   it('交回原生 Promise、它自己另挂了一个 then：初始化什么时候落定按这个 then 算，落定之前不清理（规则 3、12）', async () => {
     const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     const order: string[] = [];
     let settle = () => {};
     void app.plugins.register(
@@ -228,12 +219,8 @@ describe('apply 交回的 thenable 接成内核自己的 Promise', () => {
 
 describe('onDispose 交回的值，then 只读一次', () => {
   it('交回 Promise 的子类、它的 then 第二次读就抛错：照头一次读到的等，落定之后才轮到下一项（规则 3、12）', async () => {
-    const warnings: string[] = [];
-    const app = new Kernel({
-      report(level, _scope, message) {
-        if (level === 'warn') warnings.push(message);
-      },
-    });
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     class Job extends Promise<void> {}
     const gate = deferred();
     const job = new Job(resolve => void gate.promise.then(resolve));
@@ -260,17 +247,13 @@ describe('onDispose 交回的值，then 只读一次', () => {
     order.push('放行');
     gate.resolve();
     await closing;
-    expect({ reads, order, warnings }).toEqual({ reads: 1, order: ['放行', '下一项'], warnings: [] });
+    expect({ reads, order, faults: faultsIn(signals) }).toEqual({ reads: 1, order: ['放行', '下一项'], faults: [] });
     await app.stop();
   });
 
-  it('交回的不是 thenable（没有返回值、then 不是函数的对象）：不等、不告警，下一项接着跑，中间不让出微任务', async () => {
-    const warnings: string[] = [];
-    const app = new Kernel({
-      report(level, _scope, message) {
-        if (level === 'warn') warnings.push(message);
-      },
-    });
+  it('交回的不是 thenable（没有返回值、then 不是函数的对象）：不等、不报故障，下一项接着跑，中间不让出微任务', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     const order: string[] = [];
     await app.plugins.register(
       definePlugin({
@@ -291,7 +274,10 @@ describe('onDispose 交回的值，then 只读一次', () => {
       }),
     );
     await app.plugins.disable('p');
-    expect({ order, warnings }).toEqual({ order: ['第一项', '第二项', '第三项', '微任务'], warnings: [] });
+    expect({ order, faults: faultsIn(signals) }).toEqual({
+      order: ['第一项', '第二项', '第三项', '微任务'],
+      faults: [],
+    });
     await app.stop();
   });
 });

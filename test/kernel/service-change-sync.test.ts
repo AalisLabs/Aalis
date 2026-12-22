@@ -16,8 +16,6 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 interface Hub {
   readonly items: string[];
@@ -54,7 +52,7 @@ function world(): {
   app: Kernel;
   host: { provide: ServiceSelection<Provide>; services: ServiceSelection<Services> };
 } {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   const host = app.bind({ provide, services });
   return { app, host };
@@ -249,7 +247,7 @@ describe('服务变更时内核的跟随就地收敛', () => {
   });
 
   it('提供者关闭驱动的交接里，跟随的清理又发布了服务：引出的跟随等这一轮交接驱动完才挂上，不嵌在清理里（规则 11、12）', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     const X = defineService<object>('t:service-change-sync:x');
     const Y = defineService<object>('t:service-change-sync:y');
     const root = app.bind({ provide, x: optional(X), y: optional(Y) });
@@ -269,7 +267,7 @@ describe('服务变更时内核的跟随就地收敛', () => {
   });
 
   it('提供者关闭时，它经登记表登记的那一项的撤回回调里改了偏好：挂在它条目上的跟随仍整批驱动完，清理引出的跟随才挂上（规则 12）', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     const X = defineService<object>('t:service-change-sync:cut-x');
     const Y = defineService<object>('t:service-change-sync:cut-y');
     const Z = defineService<object>('t:service-change-sync:cut-z');

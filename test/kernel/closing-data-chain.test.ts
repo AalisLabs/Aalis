@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { knotIds } from '../helpers/knot-ids.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 关闭数据链：Agent 把最后的数据交给 Memory，Memory 等异步落盘，Storage 最后关。
@@ -21,10 +19,9 @@ interface Memory {
 const storage = defineService<Storage>('zz-storage');
 const memory = defineService<Memory>('zz-memory');
 
-interface World {
+interface World extends ReturnType<typeof recordSignals> {
   log: string[];
   persisted: string[];
-  warnings: string[];
   /** 挡住写入的 Promise：默认放行 */
   gate: Promise<void>;
   /** 头一次写入开始时落定 */
@@ -38,21 +35,14 @@ afterEach(async () => {
 });
 
 function makeApp(w: World) {
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...a: unknown[]) => void w.warnings.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void w.warnings.push(a.map(String).join(' ')),
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+  const app = new Kernel({ report: w.report });
   apps.push(app);
   return app;
 }
 const world = (): World => ({
   log: [],
   persisted: [],
-  warnings: [],
+  ...recordSignals(),
   gate: Promise.resolve(),
   writing: deferred(),
   storageClosed: false,
@@ -145,13 +135,17 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     await pluginsSettled(app);
     const stopping = app.stop();
     await w.writing.promise;
-    gate.reject(new Error('磁盘已满'));
+    const error = new Error('磁盘已满');
+    gate.reject(error);
     await stopping;
     expect(w.persisted).toEqual([]);
-    expect(
-      w.warnings.some(x => x.includes('memory:flush') && x.includes('磁盘已满')),
-      w.warnings.join('\n'),
-    ).toBe(true);
+    expect(w.signals).toContainEqual({
+      code: 'cleanup-failed',
+      instance: 'memory',
+      label: 'memory:flush',
+      index: 1,
+      error,
+    });
     expect(w.log.at(-1)).toBe('close:storage');
   });
 
@@ -184,7 +178,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     expect(w.persisted.sort()).toEqual(['memory-new:last-words', 'memory-new:via-new', 'memory-old:via-old']);
   });
 
-  it('required 互相等（选中的那一家换了造成）：a、b 合成一组一起开始关、记一条 warn，各自清理时对方的服务已不在；环外的 seed 等这一组关完，a 清理时 ping 仍由 seed 提供（规则 12、13）', async () => {
+  it('required 互相等（选中的那一家换了造成）：a、b 合成一组一起开始关、报一条，各自清理时对方的服务已不在；环外的 seed 等这一组关完，a 清理时 ping 仍由 seed 提供（规则 12、13）', async () => {
     const w = world();
     const app = makeApp(w);
     const ping = defineService<{ hit(): void }>('zz-rping');
@@ -221,9 +215,10 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
       }),
     );
     await app.stop();
-    const knots = w.warnings.filter(x => x.includes('互相等'));
+    const knots = w.signals.filter(signal => signal.code === 'required-cycle');
     expect(knots).toHaveLength(1);
-    expect(knotIds(knots[0])).toEqual(['a', 'b']);
+    expect(knots[0].instance).toBe('');
+    expect(knots[0].instances.toSorted()).toEqual(['a', 'b']);
     expect(w.log.slice(0, 2).sort()).toEqual(['close:a ping=[seed]', 'close:b pong 不在']);
     expect(w.log.slice(2)).toEqual(['close:seed']);
   });

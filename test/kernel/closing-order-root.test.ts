@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, optional, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // 宿主的根与插件互用：根等全部插件关完才开始关，插件清理时根的服务都还在；根经 app.bind 用插件的服务（required 也一样）
 // 不让插件等它，根清理时插件都已关完、用不到它们的服务。
@@ -21,12 +20,10 @@ interface Sink {
 function world() {
   const log: string[] = [];
   const saved: string[] = [];
-  const lines: string[] = [];
-  const record = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
-  const logger: Logger = { debug: record, info() {}, warn: record, error: record, child: () => logger };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
-  return { app, log, saved, knots: () => lines.filter(line => line.includes('互相等')) };
+  return { app, log, saved, knots: () => signals.filter(signal => signal.code === 'required-cycle') };
 }
 
 describe('关闭先后：宿主的根与插件互用（规则 13、14）', () => {

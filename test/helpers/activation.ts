@@ -1,10 +1,7 @@
-import { lifecycle, provide, services } from '../../packages/kernel/src/index.js';
+import { lifecycle, provide, type Report, services } from '../../packages/kernel/src/index.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reportTo } from './report-to.js';
-import { silentLogger } from './silent-logger.js';
 
 /** 真实内置能力装配；激活记录与插件能调用的能力保持分开。 */
 export function bindActivationFixture(host: ActivationHost, activation: Activation) {
@@ -34,9 +31,8 @@ export function spawnActivation(host: ActivationHost, id: string): Activation {
   );
 }
 
-export function createActivationFixture(options: { id?: string; logger?: Logger } = {}) {
-  const log = options.logger ?? silentLogger();
-  const host = new ActivationHost(new ServiceContainer(), reportTo(log));
+export function createActivationFixture(options: { id?: string; report?: Report } = {}) {
+  const host = new ActivationHost(new ServiceContainer(), options.report ?? (() => {}));
   const activation = options.id && options.id !== 'root' ? spawnActivation(host, options.id) : host.root;
   return bindActivationFixture(host, activation);
 }

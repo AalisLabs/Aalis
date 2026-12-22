@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { Resources } from '../../packages/kernel/src/resources/resources.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reporterTo } from '../helpers/report-to.js';
 
 function gate() {
   let open!: () => void;
@@ -13,11 +11,6 @@ function gate() {
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-
-function stubLogger(): Logger {
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  return logger;
-}
 
 describe('Resources 的关闭过程', () => {
   // 两者谁后落定都一样：先落定的那一个不够，撤回与清理等另一个
@@ -41,7 +34,7 @@ describe('Resources 的关闭过程', () => {
     const initialization = gate();
     const handover = gate();
     const trace: string[] = [];
-    const life = new Resources('t', reporterTo(stubLogger()), {
+    const life = new Resources('t', () => {}, {
       cut: cuts => {
         cuts();
         trace.push('handover');
@@ -84,7 +77,7 @@ describe('Resources 的关闭过程', () => {
     const started = gate();
     const released = gate();
     const trace: string[] = [];
-    const life = new Resources('t', reporterTo(stubLogger()), {
+    const life = new Resources('t', () => {}, {
       cut: cuts => void cuts(),
       afterCleanup: () => void trace.push('finished'),
     });

@@ -1,4 +1,4 @@
-// 本包自己的原文字典：未启动的原因（缺、在等）与 core 自己的失败的说明
+// 本包自己的原文字典：未启动的原因（缺、在等）的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -13,9 +13,6 @@ const SOURCE = {
   unprovidedVia: '{path} → 没有已装的插件提供 {service}',
   cycle: '互相等待成环：{instances, list}',
   cycleVia: '{path} → 互相等待成环：{instances, list}',
-  exclusiveConflict: '服务 {service} 为独占登记，不能再添加提供者',
-  unavailable: '服务 {service} 当前没有提供者',
-  unavailableFrom: '服务 {service} 的提供者 {provider} 当前不可用',
 } as const;
 export type Source = typeof SOURCE;
 

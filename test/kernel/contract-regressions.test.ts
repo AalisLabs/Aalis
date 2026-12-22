@@ -2,14 +2,14 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, type Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 关闭的先后、等待 Promise、归属表与调度中复现过的契约违例，逐条转成回归测试。
@@ -27,20 +27,13 @@ afterAll(() => {
   for (const dir of kernelCopies.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function world(options?: { logger?: Logger }) {
+function world() {
   const log: string[] = [];
   const saved: string[] = [];
-  const warnings: string[] = [];
-  const logger: Logger = options?.logger ?? {
-    debug() {},
-    info() {},
-    warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
-  return { app, log, saved, warnings };
+  return { app, log, saved, signals };
 }
 type World = ReturnType<typeof world>;
 
@@ -131,7 +124,7 @@ describe('关闭的先后', () => {
       await pluginsSettled(w.app);
       await w.app.plugins.disable('gate');
       await pluginsSettled(w.app);
-      expect(w.saved, `consumerFirst=${consumerFirst} ${w.warnings.join(' | ')}`).toEqual(['agent:last']);
+      expect(w.saved, `consumerFirst=${consumerFirst} ${inspect(faultsIn(w.signals))}`).toEqual(['agent:last']);
     }
   });
 
@@ -168,7 +161,7 @@ describe('关闭的先后', () => {
     await pluginsSettled(w.app);
     offGate(); // 非管理撤回：mem 丢了 gate，agent 自己没丢东西
     await pluginsSettled(w.app);
-    expect(w.saved, w.warnings.join(' | ')).toEqual(['agent:last']);
+    expect(w.saved, inspect(faultsIn(w.signals))).toEqual(['agent:last']);
     expect(w.app.plugins.getStatus().map(p => p.state)).toEqual(['pending', 'pending']);
   });
 
@@ -204,7 +197,7 @@ describe('关闭的先后', () => {
     offGate(); // main 丢了 gate；backup 已在关，agent 的 mem 没有站得住的提供者
     await reloading;
     await pluginsSettled(w.app);
-    expect(seen, w.warnings.join(' | ')).toEqual([true]);
+    expect(seen, inspect(faultsIn(w.signals))).toEqual([true]);
   });
 
   it('停机途中又来卸载一个提供者：被拒，提供者照旧等 required 它的使用方关完（规则 13、16）', async () => {
@@ -305,23 +298,14 @@ describe('归属表（规则 3、11）', () => {
 });
 
 describe('调度与类型面（规则 15；接口约定「描述符」）', () => {
-  it('另一份内核造的描述符与 optional 包装：注册时按 error 拒绝，定义时直接抛错，报错带装了两份内核的排查地址；provide 只按服务名登记、照常可用', async () => {
+  it('另一份内核造的描述符与 optional 包装：注册时拒绝，定义时直接抛错，错误点名插件与无效的键；provide 只按服务名登记、照常可用', async () => {
     type KernelNs = typeof import('../../packages/kernel/src/index.js');
     const srcRoot = fileURLToPath(new URL('../../packages/kernel/src', import.meta.url));
     const dir = mkdtempSync(join(tmpdir(), 'aalis-kernel-copy-'));
     kernelCopies.push(dir);
     cpSync(srcRoot, dir, { recursive: true });
     const B = (await import(`${pathToFileURL(join(dir, 'index.ts')).href}?copy=2`)) as KernelNs;
-    const errors: string[] = [];
-    const warns: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...a: unknown[]) => void warns.push(a.map(String).join(' ')),
-      error: (...a: unknown[]) => void errors.push(a.map(String).join(' ')),
-      child: () => logger,
-    };
-    const w = world({ logger });
+    const w = world();
     // 另一份内核的 definePlugin 认得它自己造的描述符，能造出定义；交到宿主注册时被拒
     expect(
       w.app.plugins.register(B.definePlugin({ name: 'mixed', uses: { lifecycle: B.lifecycle }, apply() {} })),
@@ -331,13 +315,23 @@ describe('调度与类型面（规则 15；接口约定「描述符」）', () =
         B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} }),
       ),
     ).toBe(false);
-    await tick(); // 管理器的日志推迟一个微任务交给宿主
-    expect(errors.filter(l => l.includes('不是服务描述符') && l.includes('装了两份 @aalis/kernel'))).toHaveLength(2);
-    expect(warns).toEqual([]);
+    await tick(); // 管理器的信号推迟一个微任务交给宿主
+    expect(faultsIn(w.signals)).toEqual([
+      {
+        code: 'plugin-register-invalid',
+        instance: '',
+        error: expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'mixed', key: 'lifecycle' }),
+      },
+      {
+        code: 'plugin-register-invalid',
+        instance: '',
+        error: expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'mixed-opt', key: 'x' }),
+      },
+    ]);
     expect(w.app.plugins.getStatus()).toEqual([]);
-    // 本份内核的 definePlugin 在定义时就拒绝另一份的描述符；排查指引给文档站地址：npm 装的项目里没有仓库的 docs/ 目录
+    // 本份内核的 definePlugin 在定义时就拒绝另一份的描述符
     expect(() => definePlugin({ name: 'ours', uses: { lifecycle: B.lifecycle }, apply() {} })).toThrow(
-      'https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
+      expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'ours', key: 'lifecycle' }),
     );
     // 外来描述符经 provide 发布：按服务名登记，本份的消费者照常用到
     const { provide: publish } = w.app.bind({ provide });

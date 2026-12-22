@@ -10,11 +10,10 @@ import {
   services,
 } from '../../packages/kernel/src/index.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 const OWNER = Symbol('owner');
 
@@ -27,17 +26,10 @@ afterEach(async () => {
 });
 
 function world() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
-  return { app, warnings, host: app.bind({ provide }).provide };
+  return { app, signals, host: app.bind({ provide }).provide };
 }
 
 /** 句柄按登记身份存，同名可以并存——用来发现按旧快照把同一条挂了两次，不被按名覆盖掩盖 */
@@ -125,8 +117,8 @@ describe('registrar：重入替换后续键不留孤儿', () => {
 });
 
 describe('follow：只认函数当清理，别的返回值当作没有清理', () => {
-  it('跟随回调返回 Promise（违反同步返回的要求）：内核不接它、不告警，换人与关闭照常', async () => {
-    const { app, host, warnings } = world();
+  it('跟随回调返回 Promise（违反同步返回的要求）：内核不接它、不报故障，换人与关闭照常', async () => {
+    const { app, host, signals } = world();
     const d = defineService<{ tag: string }>('zz-bind-thenable-attach');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
     const activation = spawnActivation(activationHost(app), 'c');
@@ -139,11 +131,11 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
     await closeActivations(activationHost(app), activation);
     expect(then).not.toHaveBeenCalled();
-    expect(warnings).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
   });
 
   it('返回数字不得当 cleanup，换人与关闭不抛（规则 11）', async () => {
-    const { app, host, warnings } = world();
+    const { app, host, signals } = world();
     const d = defineService<{ tag: string }>('zz-bind-number-cleanup');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
     const activation = spawnActivation(activationHost(app), 'c');
@@ -153,14 +145,11 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
     await tick();
     await closeActivations(activationHost(app), activation);
-    expect(
-      warnings.some(w => w.includes('is not a function')),
-      `warnings=${warnings.join(' | ')}`,
-    ).toBe(false);
+    expect(faultsIn(signals)).toEqual([]);
   });
 
   it('返回对象不得当 cleanup，关闭不抛（规则 11）', async () => {
-    const { app, host, warnings } = world();
+    const { app, host, signals } = world();
     const d = defineService<{ tag: string }>('zz-bind-object-cleanup');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
     const activation = spawnActivation(activationHost(app), 'c');
@@ -168,10 +157,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     // @ts-expect-error 对象不得当 cleanup
     ref.follow(() => ({ close() {} }));
     await closeActivations(activationHost(app), activation);
-    expect(
-      warnings.some(w => w.includes('is not a function')),
-      `warnings=${warnings.join(' | ')}`,
-    ).toBe(false);
+    expect(faultsIn(signals)).toEqual([]);
   });
 });
 
@@ -207,17 +193,23 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     ['null', () => null],
   ])('手写的对象放进 uses：定义时拒绝（%s）（接口约定「描述符」）', (_label, make) => {
     expect(() => definePlugin({ name: 'c', uses: { s: make() as never }, apply() {} })).toThrow(
-      '不是服务描述符（应为 defineService 的结果）',
+      expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'c', key: 's' }),
     );
   });
 
-  it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记一笔日志（规则 15；接口约定「描述符」）', async () => {
-    const { app, warnings } = world();
+  it('没经 definePlugin 的定义带手写描述符：登记时拒绝并往外报一条（规则 15；接口约定「描述符」）', async () => {
+    const { app, signals } = world();
     const handwritten = { name: 'c', uses: { s: { ...d } }, apply() {} };
     expect(app.plugins.register(handwritten as never)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
-    await tick(); // 管理器的日志推迟一个微任务交给宿主
-    expect(warnings.filter(m => m.includes('不是服务描述符（应为 defineService 的结果）'))).toHaveLength(1);
+    await tick(); // 管理器的信号推迟一个微任务交给宿主
+    expect(signals.filter(signal => signal.code === 'plugin-register-invalid')).toEqual([
+      {
+        code: 'plugin-register-invalid',
+        instance: '',
+        error: expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'c', key: 's' }),
+      },
+    ]);
   });
 
   it('真正的 optional() 缺席时仍激活（规则 5、6）', async () => {
@@ -243,7 +235,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     const { app } = world();
     const publish = app.bind({ provide }).provide.use as (descriptor: unknown, implementation: unknown) => unknown;
     for (const wrong of [{}, { name: '' }, { name: '  ' }, { name: 7 }, { bind() {} }]) {
-      expect(() => publish(wrong, { n: 1 })).toThrow('不是服务描述符');
+      expect(() => publish(wrong, { n: 1 })).toThrow(expect.objectContaining({ code: 'provide-invalid-descriptor' }));
     }
     // 手写对象只要带着服务名，照常按名字登记
     publish({ name: 'zz-bind-by-name' }, { n: 1 });
@@ -253,7 +245,9 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
   it('provide(null) 抛，提供者 error、消费者不得 active（规则 6、7）', async () => {
     const ping = defineService<{ ping(): string }>('zz-bind-null');
     const { app, host } = world();
-    expect(() => host.use(ping, null as never)).toThrow('provide 的实现不能为空');
+    expect(() => host.use(ping, null as never)).toThrow(
+      expect.objectContaining({ code: 'provide-empty-implementation', service: ping.name }),
+    );
 
     await app.plugins.register(
       definePlugin({
@@ -275,7 +269,10 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
       }),
     );
     expect(app.plugins.getPlugin('null-prov')?.state).toBe('error');
-    expect(String(app.plugins.getPlugin('null-prov')?.failure)).toMatch(/provide 的实现不能为空/);
+    expect(app.plugins.getPlugin('null-prov')?.failure).toMatchObject({
+      code: 'provide-empty-implementation',
+      service: ping.name,
+    });
     expect(required).toBe('unset');
     expect(app.plugins.getPlugin('null-cons')?.state).not.toBe('active');
   });
@@ -283,7 +280,9 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
   it('provide(undefined) 抛，不得提供者 active 而消费者永久 pending（规则 6、7）', async () => {
     const ping = defineService<{ ping(): string }>('zz-bind-undef');
     const { app, host } = world();
-    expect(() => host.use(ping, undefined as never)).toThrow('provide 的实现不能为空');
+    expect(() => host.use(ping, undefined as never)).toThrow(
+      expect.objectContaining({ code: 'provide-empty-implementation', service: ping.name }),
+    );
 
     await app.plugins.register(
       definePlugin({
@@ -296,7 +295,10 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     );
     await app.plugins.register(definePlugin({ name: 'undef-cons', uses: { ping }, apply() {} }));
     expect(app.plugins.getPlugin('undef-prov')?.state).toBe('error');
-    expect(String(app.plugins.getPlugin('undef-prov')?.failure)).toMatch(/provide 的实现不能为空/);
+    expect(app.plugins.getPlugin('undef-prov')?.failure).toMatchObject({
+      code: 'provide-empty-implementation',
+      service: ping.name,
+    });
     expect(app.plugins.getPlugin('undef-cons')?.state).toBe('pending');
   });
 
@@ -304,13 +306,17 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     const { app, host } = world();
     const kv = defineService<{ get(): number }>('zz-bind-prio');
     expect(() => host.use(kv, { get: () => 2 }, { priority: 'high' as never, entryId: 'root/b' })).toThrow(
-      'provide 的 priority 必须是有限数字（收到 high）',
+      expect.objectContaining({ code: 'provide-invalid-priority', service: kv.name, priority: 'high' }),
     );
     expect(() => host.use(kv, { get: () => 2 }, { priority: Number.NaN, entryId: 'root/n' })).toThrow(
-      'provide 的 priority 必须是有限数字（收到 NaN）',
+      expect.objectContaining({ code: 'provide-invalid-priority', service: kv.name, priority: Number.NaN }),
     );
     expect(() => host.use(kv, { get: () => 2 }, { priority: Number.POSITIVE_INFINITY, entryId: 'root/i' })).toThrow(
-      'provide 的 priority 必须是有限数字（收到 Infinity）',
+      expect.objectContaining({
+        code: 'provide-invalid-priority',
+        service: kv.name,
+        priority: Number.POSITIVE_INFINITY,
+      }),
     );
     host.use(kv, { get: () => 1 }, { priority: 10, entryId: 'root/a' });
     expect((app.bind({ services }).services.use.get('zz-bind-prio') as { get(): number } | undefined)?.get()).toBe(1);
@@ -318,18 +324,22 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
 
   it('ServiceContainer.register 同样拒空实现与非有限 priority', () => {
     const c = new ServiceContainer();
-    expect(() => c.register('x', null, 'id', OWNER, {})).toThrow('provide 的实现不能为空');
-    expect(() => c.register('x', undefined, 'id', OWNER, {})).toThrow('provide 的实现不能为空');
+    expect(() => c.register('x', null, 'id', OWNER, {})).toThrow(
+      expect.objectContaining({ code: 'provide-empty-implementation', service: 'x' }),
+    );
+    expect(() => c.register('x', undefined, 'id', OWNER, {})).toThrow(
+      expect.objectContaining({ code: 'provide-empty-implementation', service: 'x' }),
+    );
     expect(() => c.register('x', { v: 1 }, 'id', OWNER, { priority: Number.NaN })).toThrow(
-      'provide 的 priority 必须是有限数字（收到 NaN）',
+      expect.objectContaining({ code: 'provide-invalid-priority', service: 'x', priority: Number.NaN }),
     );
   });
 });
 
 describe('defineService：造时校验 name', () => {
   it('name 是空串或空白：拒绝', () => {
-    expect(() => defineService('')).toThrow('服务 name 不能为空');
-    expect(() => defineService('   ')).toThrow('服务 name 不能为空');
+    expect(() => defineService('')).toThrow(expect.objectContaining({ code: 'service-name-empty' }));
+    expect(() => defineService('   ')).toThrow(expect.objectContaining({ code: 'service-name-empty' }));
   });
 });
 
@@ -355,7 +365,7 @@ describe('bind 抛错：建到一半的目标当场作废，它经资源口登�
   }
 
   it('follow 挂上时 bind 在登记之后抛错：这一条不留在那一家上', async () => {
-    const { app, host, warnings } = world();
+    const { app, host, signals } = world();
     let fail = false;
     const table = tableService('zz-bind-throws-follow', () => fail);
     const provider: Table = { items: new Set() };
@@ -364,12 +374,17 @@ describe('bind 抛错：建到一半的目标当场作废，它经资源口登�
     expect([...provider.items]).toEqual(['bind#0']);
     fail = true;
     bound.follow(() => undefined);
-    expect(warnings.some(line => line.includes('bind boom'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'follow-failed',
+      instance: '',
+      service: table.name,
+      error: new Error('bind boom'),
+    });
     expect([...provider.items]).toEqual(['bind#0']);
   });
 
   it('follow 的挂载回调抛错：为这次挂载钉住的目标当场作废，它装配时登记的那一条不留在那一家上（规则 3、4）', () => {
-    const { app, host, warnings } = world();
+    const { app, host, signals } = world();
     const table = tableService('zz-attach-throws-follow', () => false);
     const provider: Table = { items: new Set() };
     host.use(table, provider);
@@ -377,7 +392,12 @@ describe('bind 抛错：建到一半的目标当场作废，它经资源口登�
     bound.follow(() => {
       throw new Error('attach boom');
     });
-    expect(warnings.some(line => line.includes('attach boom'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'follow-failed',
+      instance: '',
+      service: table.name,
+      error: new Error('attach boom'),
+    });
     expect([...provider.items]).toEqual(['bind#0']);
   });
 

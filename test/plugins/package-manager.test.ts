@@ -589,16 +589,19 @@ describe('install（只有一条路径：写根依赖）', () => {
     });
   });
 
-  it('主实例激活失败的原因与插件页同一说法：core 自己的失败按 code 给说明，英文读者看到英文', async () => {
+  it('主实例激活失败的原因与插件页同一说法：内核自己抛的也有说明，英文读者看到英文', async () => {
     const h = makeHarness({ registered: ['@scope/foo'], json: { [rootPkg]: {} } });
-    const failure = Object.assign(new Error('core 的诊断句'), { code: 'exclusive-conflict', service: 'llm' });
-    h.deps.pluginStatus = () => [{ ...entry('@scope/foo', 'error', 'core 的诊断句'), failure }];
+    let failure: unknown;
+    try {
+      defineService(' ');
+    } catch (error) {
+      failure = error;
+    }
+    h.deps.pluginStatus = () => [{ ...entry('@scope/foo', 'error'), failure }];
     const r = await createPackageManager(h.deps).install('@scope/foo');
-    expect(toSource(r.message)).toBe(
-      '已安装 @scope/foo，但激活失败，已转为 error 态（服务 llm 为独占登记，不能再添加提供者）',
-    );
+    expect(toSource(r.message)).toBe('已安装 @scope/foo，但激活失败，已转为 error 态（服务 name 不能为空）');
     expect(isTextRef(r.message) && resolveText(r.message, ['en'])).toBe(
-      'Installed @scope/foo, but activation failed and it is now in the error state (Service llm is registered exclusively; no other provider can be added)',
+      'Installed @scope/foo, but activation failed and it is now in the error state (The service name must not be empty)',
     );
   });
 

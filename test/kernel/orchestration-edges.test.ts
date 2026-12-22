@@ -9,13 +9,11 @@ import {
   provide,
 } from '../../packages/kernel/src/index.js';
 import { Resources } from '../../packages/kernel/src/resources/resources.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { knotIds } from '../helpers/knot-ids.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排层的边缘路径：required 真环、关闭先后里 required 与 optional 混成的环、
@@ -27,25 +25,11 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-type Level = 'debug' | 'info' | 'warn' | 'error';
-
 function world() {
-  const lines: Array<{ level: Level; text: string }> = [];
-  const record =
-    (level: Level) =>
-    (...args: unknown[]) =>
-      void lines.push({ level, text: args.map(String).join(' ') });
-  const logger: Logger = {
-    debug: record('debug'),
-    info: record('info'),
-    warn: record('warn'),
-    error: record('error'),
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
-  const at = (level?: Level) => lines.filter(line => !level || line.level === level).map(line => line.text);
-  return { app, at, host: app.bind({ provide }).provide };
+  return { app, signals, host: app.bind({ provide }).provide };
 }
 
 const stateOf = (app: Kernel, id: string) => app.plugins.getPlugin(id)?.state;
@@ -104,7 +88,7 @@ describe('required 真环（规则 5、6）', () => {
 });
 
 describe('关闭先后：required 与 optional 混成的环（规则 13）', () => {
-  it('只把 required 互相等的几个合成一组、记一条 warn，只靠 optional 连上的不算；这一组等组外 required 它的先关完，它 required 的提供者等这一组关完', async () => {
+  it('只把 required 互相等的几个合成一组、报一条，只靠 optional 连上的不算；这一组等组外 required 它的先关完，它 required 的提供者等这一组关完', async () => {
     const w = world();
     const s = defineService<object>('zz-oe-mix-s');
     const t = defineService<object>('zz-oe-mix-t');
@@ -156,10 +140,10 @@ describe('关闭先后：required 与 optional 混成的环（规则 13）', () 
     expect(w.app.plugins.getStatus().every(p => p.state === 'active')).toBe(true);
 
     await w.app.stop();
-    const knots = w.at().filter(line => line.includes('互相等'));
+    const knots = w.signals.filter(signal => signal.code === 'required-cycle');
     expect(knots).toHaveLength(1);
-    expect(w.at('warn')).toContain(knots[0]);
-    expect(knotIds(knots[0])).toEqual(['w', 'y']);
+    expect(knots[0].instance).toBe('');
+    expect(knots[0].instances.toSorted()).toEqual(['w', 'y']);
     expect(trail[0]).toBe('x');
     expect(trail.slice(1, 3).sort()).toEqual(['w', 'y']);
     expect(trail.slice(3)).toEqual(['seed']);
@@ -177,12 +161,14 @@ describe('管理动作的幂等早退（规则 15）', () => {
     await pluginsSettled(w.app);
     expect(stateOf(w.app, 'steady')).toBe('active');
     expect(applies).toBe(1);
-    expect(w.at('info').filter(x => x.includes('插件已启用'))).toEqual([]);
+    expect(w.signals.filter(signal => signal.code === 'plugin-enabled')).toEqual([]);
 
     expect(await w.app.plugins.disable('steady')).toBe(true);
     await expect(w.app.plugins.disable('steady')).resolves.toBe(true);
     expect(stateOf(w.app, 'steady')).toBe('disabled');
-    expect(w.at('info').filter(x => x.includes('插件已停用'))).toEqual(['插件已停用: steady']);
+    expect(w.signals.filter(signal => signal.code === 'plugin-disabled')).toEqual([
+      { code: 'plugin-disabled', instance: 'steady' },
+    ]);
   });
 });
 
@@ -266,8 +252,8 @@ describe('卸载在途时再 unload（规则 15）', () => {
   });
 });
 
-describe('非 Error 抛出值的文案', () => {
-  it('注册期校验以非 Error 值抛出：记 error、带上抛出的值，并拒绝注册（规则 15）', async () => {
+describe('信号里的非 Error 抛出值', () => {
+  it('注册期校验以非 Error 值抛出：报定义无效、带上抛出的值，并拒绝注册（规则 15）', async () => {
     const w = world();
     const definition = {
       name: 'odd-def',
@@ -277,8 +263,8 @@ describe('非 Error 抛出值的文案', () => {
       apply() {},
     } as unknown as PluginDefinition;
     expect(w.app.plugins.register(definition)).toBe(false);
-    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    expect(w.at('error')).toContain('插件的定义或登记选项无效，拒绝注册: uses 读取失败');
+    await macrotask(); // 管理器的信号推迟一个微任务交给宿主
+    expect(w.signals).toContainEqual({ code: 'plugin-register-invalid', instance: '', error: 'uses 读取失败' });
     expect(w.app.plugins.getPlugin('odd-def')).toBeUndefined();
   });
 
@@ -300,7 +286,7 @@ describe('非 Error 抛出值的文案', () => {
     gate.resolve();
     await pluginsSettled(w.app);
     expect(status()).toMatchObject({ state: 'error', failure: 404 });
-    expect(w.at('error')).toContain('插件 "odd-apply" 激活失败: 404');
+    expect(w.signals).toContainEqual({ code: 'activation-failed', instance: 'odd-apply', error: 404 });
   });
 });
 

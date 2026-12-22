@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, optional, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { createInspectableKernel, pluginActivations } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -96,15 +95,8 @@ describe('binding cleanup boundaries', () => {
     'sync',
     'async',
   ] as const)('%s watch callback failure does not strand a closed plugin identity（规则 4）', async failure => {
-    const warnings: unknown[][] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...args) => void warnings.push(args),
-      error: (...args) => void warnings.push(args),
-      child: () => logger,
-    };
-    const app = createInspectableKernel({ report: reportTo(logger) });
+    const { report, signals } = recordSignals();
+    const app = createInspectableKernel({ report });
     const service = defineService('notification-cleanup');
     const definition = definePlugin({
       name: 'worker',
@@ -128,7 +120,12 @@ describe('binding cleanup boundaries', () => {
       expect(pluginActivations(app)).not.toContain(oldActivation);
       await expect(app.plugins.register(definition)).resolves.toBe(true);
       expect(pluginActivations(app).map(activation => activation.id)).toEqual(['worker']);
-      expect(warnings.flat().map(String).join(' ')).toContain(`${failure} notification failure`);
+      expect(signals).toContainEqual({
+        code: 'watch-failed',
+        instance: '',
+        service: service.name,
+        error: new Error(`${failure} notification failure`),
+      });
     } finally {
       fail = false;
       await app.stop();

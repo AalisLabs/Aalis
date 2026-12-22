@@ -8,11 +8,9 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // follow 的 cleanup 是对外绑定的撤回：拆卸时先于全部 onDispose 执行，
@@ -50,8 +48,7 @@ afterEach(async () => {
 });
 
 function makeApp() {
-  const logger: Logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => logger };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const app = createInspectableKernel({ report() {} });
   apps.push(app);
   return { app, host: app.bind({ provide, services }) };
 }

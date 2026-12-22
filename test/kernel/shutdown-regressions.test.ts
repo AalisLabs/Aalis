@@ -1,19 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
 
 function quietApp(): Kernel {
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn() {},
-    error() {},
-    child: () => logger,
-  };
-  return new Kernel({ report: reportTo(logger) });
+  return new Kernel({ report() {} });
 }
 
 async function within<T>(work: false | Promise<T>, ms = 1_000, label = '操作'): Promise<false | T> {

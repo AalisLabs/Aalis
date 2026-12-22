@@ -7,12 +7,12 @@ import {
   optional,
   pluginsService,
   provide,
+  type Report,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次激活从被定下要关到关完的这一段（状态 deactivating）：
@@ -35,15 +35,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-function makeApp(warns?: string[]): Kernel {
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (message: string) => void warns?.push(message),
-    error() {},
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+function makeApp(report: Report = () => {}): Kernel {
+  const app = new Kernel({ report });
   apps.push(app);
   return app;
 }
@@ -363,8 +356,8 @@ describe('很长的依赖链与跟随链', () => {
 
   it('一千级跟随链：每一级在挂载时发布下一级的服务、清理时撤回；头上发布之后全部挂上，撤回之后全部清理（规则 11；接口约定「退订」）', async () => {
     const DEPTH = 1000;
-    const warns: string[] = [];
-    const app = makeApp(warns);
+    const { report, signals } = recordSignals();
+    const app = makeApp(report);
     const host = app.bind({ provide, services });
     const links = Array.from({ length: DEPTH + 1 }, (_, i) => defineService<{ level: number }>(`zz-deact:follow${i}`));
     let attached = 0;
@@ -393,7 +386,7 @@ describe('很长的依赖链与跟随链', () => {
     off();
     expect(cleaned).toBe(DEPTH);
     expect(host.services.use.get(links[DEPTH])).toBeUndefined();
-    expect(warns).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
   });
 
   it('同一个跟随者挂在它的两个服务上：提供者没在关时不给在等谁，开始关之后只列它一次（规则 12、17）', async () => {

@@ -3,8 +3,6 @@ import { defineService, type Kernel } from '../../packages/kernel/src/index.js';
 import { bindActivationFixture, closeActivations, spawnActivation } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { activationHost, createInspectableKernel, pluginActivations } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 两次激活可以用同一字符串 id：id 是逻辑身份（路由 / 显示 / 贡献键 / 偏好 / 前缀查询），
@@ -23,7 +21,7 @@ afterEach(async () => {
   }
 });
 const mkApp = () => {
-  const app = createInspectableKernel({ report: reportTo(silentLogger()) });
+  const app = createInspectableKernel({ report() {} });
   apps.push(app);
   return app;
 };
@@ -100,6 +98,8 @@ describe('清理身份与逻辑身份分离', () => {
     const gone = spawnActivation(host, 'gone');
     expect(host.caller(gone.owner, 'probe')).toBe(gone);
     await closeActivations(host, gone);
-    expect(() => host.caller(gone.owner, 'probe')).toThrow('不属于任何在册的激活');
+    expect(() => host.caller(gone.owner, 'probe')).toThrow(
+      expect.objectContaining({ code: 'builtin-unknown-identity', service: 'probe' }),
+    );
   });
 });

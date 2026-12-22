@@ -1,28 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { Resources } from '../../packages/kernel/src/resources/resources.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { reporterTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function world(options: { afterCleanup?: () => void } = {}) {
-  const warnings: unknown[][] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args) => void warnings.push(args),
-    error: (...args) => void warnings.push(args),
-    child: () => logger,
-  };
+  const { report, signals } = recordSignals();
   return {
-    resources: new Resources('test', reporterTo(logger), {
+    resources: new Resources('test', report, {
       cut: cuts => void cuts(),
       afterCleanup: () => {},
       ...options,
     }),
-    warnings,
+    signals,
   };
 }
 
@@ -55,7 +47,7 @@ describe('Resources', () => {
       };
     };
     const off = register();
-    if (resources.disposed) resources.withdraw(off, 'late registration');
+    if (resources.disposed) resources.withdraw(off, { label: 'late registration' });
     let closed = false;
     const observed = closing.then(() => {
       closed = true;
@@ -69,12 +61,12 @@ describe('Resources', () => {
   });
 
   it('前一项撤回落定时又交来的撤回一并等，拒绝就地隔离', async () => {
-    const { resources, warnings } = world();
+    const { resources, signals } = world();
     const first = deferred();
     const second = deferred();
     resources.withdraw(
-      () => first.promise.then(() => void resources.withdraw(() => second.promise, 'second')),
-      'first',
+      () => first.promise.then(() => void resources.withdraw(() => second.promise, { label: 'second' })),
+      { label: 'first' },
     );
     let closed = false;
     const closing = resources.close().then(() => {
@@ -83,9 +75,10 @@ describe('Resources', () => {
     first.resolve();
     await tick();
     expect(closed).toBe(false);
-    second.reject(new Error('cleanup failed'));
+    const error = new Error('cleanup failed');
+    second.reject(error);
     await closing;
-    expect(warnings.flat().map(String).join(' ')).toContain('cleanup failed');
+    expect(signals).toContainEqual({ code: 'withdraw-rejected', instance: 'test', label: 'second', error });
   });
 
   it('手动摘掉的撤回项不执行；关完之后才登记的清理就地执行', async () => {
@@ -102,15 +95,15 @@ describe('Resources', () => {
   });
 
   it('关完之后才登记的异步清理被拒：拒绝被接住并按 label 点名（登记方拿不到这个返回值，没人接就成了进程的 unhandledRejection）', async () => {
-    const { resources, warnings } = world();
+    const { resources, signals } = world();
     await resources.close();
     const late = new Error('late');
     resources.onDispose(async () => {
       throw late;
     }, 'y');
     await tick();
-    expect(warnings.filter(args => args.includes(late)).map(args => String(args[0]))).toEqual([
-      expect.stringContaining('[y]'),
+    expect(signals.filter(signal => 'error' in signal && signal.error === late)).toEqual([
+      { code: 'withdraw-rejected', instance: 'test', label: 'y', error: late },
     ]);
   });
 });

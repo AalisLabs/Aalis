@@ -64,9 +64,9 @@ interface PluginEntry {
   failure?: unknown;           // 激活失败时抛出的原值；抛出的是 undefined 时换成 Error('undefined')
 }
 
-type KernelFailureCode = 'exclusive-conflict' | 'service-unavailable';
-
 ```
+
+内核抛出的错误挂的 `code` 与数据是 `KernelFailure`，往外报的一条是 `KernelSignal`；`setFailureWords` 收的写句子的函数交回 `FailureWords`（`message` 与要挂到错误上的别的属性）：见 [内核的代号](kernel-codes.md)。
 
 公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；宿主的 `app.plugins.getPlugin` 交出的条目另带 `config`（类型 `PluginEntry & { config: Record<string, unknown> }`），是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是声明里各项的服务名与是否 required，每项为 `{ service, kind: 'required' | 'optional' }`，零声明为 `[]`。Core 基础服务也计入。定义上的各项经 `getPlugin(instanceId)` 从 `entry.definition` 读取；配置见 [插件管理](plugin.md)。
 
@@ -180,6 +180,6 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 ## 编排
 
-`App` / `AppOptions`；内核的 `Kernel` / `KernelOptions` 与出口的类型 `Report` / `ReportLevel`（直接用内核的宿主用）；`PluginEntry` / `PluginState`。插件加载器的类型 `PluginLoader` / `PluginDescriptor` 随发现驱动在本包（Node 的加载器实现在 `@aalis/runtime`），插件包入口判定 `pluginDefinitionOf` 见 [插件来源契约](plugin-source.md)。
+`App` / `AppOptions`；内核的 `Kernel` / `KernelOptions` 与出口的类型 `Report` / `KernelSignal`（直接用内核的宿主用）；`PluginEntry` / `PluginState`。插件加载器的类型 `PluginLoader` / `PluginDescriptor` 随发现驱动在本包（Node 的加载器实现在 `@aalis/runtime`），插件包入口判定 `pluginDefinitionOf` 见 [插件来源契约](plugin-source.md)。
 
 事件的 `Events` / `EventHandler` / `EventBus`、钩子的 `Hooks` / `MiddlewareFn` / `MiddlewareNext` 与贡献点的 `Contributions` / `ContributionSpec` / `ContributionHandle` 见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。

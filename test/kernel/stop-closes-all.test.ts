@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // 停机把在跑的插件激活连同根激活一起定下要关，每一个都关掉。
 describe('Kernel.stop 关掉全部插件（规则 3、16、17）', () => {
   it('无依赖、有依赖、二级依赖的插件在 stop 后都已清理，服务从容器消失，条目进入 disposed', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     const A = defineService<{ v: number }>('t:stop-all:a');
     const B = defineService<{ v: number }>('t:stop-all:b');
     const closed: string[] = [];

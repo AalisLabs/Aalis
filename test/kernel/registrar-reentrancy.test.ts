@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineService, type Kernel, optional, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -13,17 +12,10 @@ afterEach(async () => {
 });
 
 function world() {
-  const warnings: unknown[][] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args) => void warnings.push(args),
-    error: (...args) => void warnings.push(args),
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   apps.push(app);
-  return { app, warnings, publish: app.bind({ provide }).provide };
+  return { app, signals, publish: app.bind({ provide }).provide };
 }
 
 interface Item {
@@ -179,7 +171,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
   });
 
   it('a stale registration cleanup may throw without removing the live replacement（规则 1、3、4）', async () => {
-    const { app, publish, warnings } = world();
+    const { app, publish, signals } = world();
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
@@ -194,13 +186,19 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
       },
     });
     expect(provider.values()).toEqual(['inner']);
-    expect(warnings.flat().map(String).join(' ')).toContain('withdraw failed');
+    expect(signals).toContainEqual({
+      code: 'withdraw-threw',
+      instance: 'consumer',
+      service: registry.name,
+      key: 'same',
+      error: new Error('withdraw failed'),
+    });
     await closeActivations(host, activation);
     expect(provider.values()).toEqual([]);
   });
 
-  it('asynchronous withdrawal of a superseded registration is awaited and rejection is isolated（规则 1、3、4）', async () => {
-    const { app, publish, warnings } = world();
+  it('asynchronous withdrawal of a superseded registration is awaited and rejection is isolated; an empty key is still reported as a key（规则 1、3、4）', async () => {
+    const { app, publish, signals } = world();
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
@@ -211,9 +209,9 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
       reject = rejectPromise;
     });
     bound.use.add({
-      key: 'same',
+      key: '',
       value: 'outer',
-      during: () => bound.use.add({ key: 'same', value: 'inner' }),
+      during: () => bound.use.add({ key: '', value: 'inner' }),
       cleanup: () => pending,
     });
     expect(provider.values()).toEqual(['inner']);
@@ -226,7 +224,13 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     reject(new Error('async withdraw failed'));
     await closing;
     expect(provider.values()).toEqual([]);
-    expect(warnings.flat().map(String).join(' ')).toContain('async withdraw failed');
+    expect(signals).toContainEqual({
+      code: 'withdraw-rejected',
+      instance: 'consumer',
+      service: registry.name,
+      key: '',
+      error: new Error('async withdraw failed'),
+    });
   });
 
   it('closing inside register withdraws the returned handle and waits for asynchronous cleanup（规则 3）', async () => {

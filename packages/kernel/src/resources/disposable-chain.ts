@@ -1,14 +1,12 @@
-/** 清理器只需要错误报告能力，不依赖使用方的日志系统。报告器须不抛错（使用方保证）。 */
-export interface CleanupReporter {
-  warn(message: string, ...args: unknown[]): void;
-}
+/** 一项清理抛错或拒绝。index 是它在链里的序号 */
+type Failed = (index: number, label: string | undefined, error: unknown) => void;
 
 /** 链取走后才登记的清理不进链，原样交给使用方处置：它握着资源，不能忽略 */
 type Late = (fn: () => unknown, label?: string) => void;
 
 interface Entry {
   fn: () => unknown;
-  /** 可选来源标注，仅用于诊断日志（抛错时点名是哪一项）。 */
+  /** 可选来源标注，仅用于报告（抛错时点名是哪一项）。 */
   label?: string;
 }
 
@@ -44,7 +42,7 @@ export function adopt(value: unknown): Promise<unknown> {
  * 一次性清理器链
  *
  * 用途：需要累积「注册 → 卸载」副作用的使用方，提供：
- * - `push(fn, label?)` 追加清理函数（label 仅进诊断日志）
+ * - `push(fn, label?)` 追加清理函数（label 仅进报告）
  * - `remove(fn)` 精确移除单个清理函数（不执行）
  * - `disposeAsync()` 逆序**串行等待**每个清理函数（含异步返回值）
  */
@@ -52,11 +50,11 @@ export class DisposableChain {
   #items: Entry[] = [];
   /** 链是否已被取走（见 disposeAsync） */
   #disposed = false;
-  readonly #reporter: CleanupReporter;
+  readonly #failed: Failed;
   readonly #late: Late;
 
-  constructor(reporter: CleanupReporter, late: Late) {
-    this.#reporter = reporter;
+  constructor(failed: Failed, late: Late) {
+    this.#failed = failed;
     this.#late = late;
   }
 
@@ -94,8 +92,7 @@ export class DisposableChain {
         const pending = thenableOf(items[i].fn());
         if (pending) await pending;
       } catch (err) {
-        // 点名是哪一项：有 label 用 label，否则用链内序号
-        this.#reporter.warn(`清理 [${items[i].label || `#${i}`}] 抛错（已忽略）:`, err);
+        this.#failed(i, items[i].label, err);
       }
     }
   }

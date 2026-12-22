@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
-import { reportTo } from '../helpers/report-to.js';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -12,8 +10,7 @@ describe('会返回的 apply 被停机拿下（规则 3、6、16、17）', () =>
     'resolve',
     'reject',
   ] as const)('apply %s 后停机接着把它关完，资源清理完成；不相干的插件不等它、照常激活，随停机关闭', async result => {
-    const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-    const app = createInspectableKernel({ report: reportTo(logger) });
+    const app = createInspectableKernel({ report() {} });
     const gate = deferred();
     const entered = deferred();
     const owned = defineService<{ live: Set<string> }>('finite-activation-owned');

@@ -32,10 +32,11 @@ export interface PluginStatusEntry {
  * 管理动作（register / unload / enable / disable / reload）的返回值同一口径：受理与否在调用当场判定。
  * **被拒时当场返回 false**（不是 Promise）：主体不在注册表、本次动作被状态 / 政策规则挡下，或入参校验不过；
  * **其余都受理**（含主体已在目标态的幂等情形），返回一个 Promise，做完时兑现 true。两种都可以直接 await，得到 false 或 true。
- * 每个 false 分支都已往外报过一笔，调用方不必重复，按级别分：
- * - error：注册被拒、该插件或实例因此不会运行——登记选项读不了、定义校验失败（含定义里有另一份内核造的对象）；
- * - warn：实例 id 已被占用（已登记过，重复请求被忽略；宿主根占着 `root` 与空串）、reload 的新定义无效（在跑的那一次不动）；
- * - debug：主体不在注册表、卸载在途、停机中。
+ * 每个 false 分支都往外报一条（下一个微任务里送到），调用方不必重复，按代号分：
+ * - `plugin-register-invalid`：登记选项读不了、定义校验失败（含定义里有另一份内核造的对象），该插件或实例因此不会运行；
+ * - `instance-occupied`：实例 id 已被占用（已登记过，重复请求被忽略；宿主根占着 `root` 与空串）；
+ * - `plugin-reload-invalid`：reload 的新定义读不了或校验不过，在跑的那一次不动；
+ * - `action-refused`：主体不在注册表、卸载在途、停机中。
  * 受理后返回的 Promise 只等自己这一件：register、enable 等这条登记这一次激活落定（条件没成立的不等：它的某个 required 服务没有没在关
  * 的提供者时留在 pending，它上一次激活还没关完时仍显示 deactivating）；unload、disable 等它关完；reload 等它关完，再与
  * register 一样等它这一次激活。
@@ -59,7 +60,7 @@ export interface PluginManagerService {
   /**
    * 重载单个插件：把当前这次激活关掉 → 关完回到 pending → 再起一次。`change.definition` 给了就换上新定义（换代码），
    * 不给就是原样重启：插件要重启自己就调它。
-   * 新定义过与登记相同的校验，名字不必与原来的相同（实例 id 不变）；不过就什么都不动（warn，返回 false）。
+   * 新定义过与登记相同的校验，名字不必与原来的相同（实例 id 不变）；不过就什么都不动，返回 false。
    * 在跑的这一次带着它起来时的定义关，新的一次按新的起。
    * 停用着的登记只换不起、保持停用，返回的 Promise 当即兑现 true，启用时按新的起。
    * 不得在本激活关完要等的回调里（apply、onDispose、跟随的清理、registrar 的撤回）await 要等本激活关完才做得完的

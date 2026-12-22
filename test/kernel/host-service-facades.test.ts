@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, Kernel, pluginsService, services } from '../../packages/kernel/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // 插件管理服务由提供方控制暴露面：只交出契约列出的方法，PluginManager 本体不进容器（提供者是「身份 → 门面」，
 // 看它交出的门面）。
@@ -12,7 +10,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function world() {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

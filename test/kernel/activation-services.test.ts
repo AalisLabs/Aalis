@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, provide, services } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import {
   bindActivationFixture,
   closeActivations,
@@ -9,7 +8,6 @@ import {
 } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
-import { reportTo } from '../helpers/report-to.js';
 
 function makeFixture(id = 'root') {
   return createActivationFixture({ id });
@@ -20,8 +18,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp() {
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new Kernel({ report: reportTo(logger) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

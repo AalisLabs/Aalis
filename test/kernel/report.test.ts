@@ -3,26 +3,26 @@ import {
   definePlugin,
   defineService,
   Kernel,
+  type KernelSignal,
   lifecycle,
+  optional,
   provide,
-  type Report,
+  type Registrar,
 } from '../../packages/kernel/src/index.js';
-import { Reporter } from '../../packages/kernel/src/resources/report.js';
 import { deferred } from '../helpers/deferred.js';
+import { within } from '../helpers/settling.js';
+import { recordSignals } from '../helpers/signals.js';
 
-// 内核不认识日志器：它吞掉的错误与经过叙述都从宿主给的一个出口出去，说的是哪个实例由 scope 给出。
-
-type Line = [level: string, scope: string, message: string, ...args: unknown[]];
-const recording =
-  (lines: Line[]): Report =>
-  (...line) =>
-    void lines.push(line);
+// 内核不认识日志器，也不写句子：它吞掉的错误与经过都从宿主给的一个出口出去，每条是一个对象，code 说是什么事，
+// instance 说的是哪个实例，其余是这个代号的数据。
 
 describe('KernelOptions.report：内核往外报的唯一出口', () => {
-  it('scope 是这条报告说的是谁：内核自己起停的是空串，说某个实例的是它的实例 id，没有别的名字', async () => {
-    const lines: Line[] = [];
+  const plain = (name: string) => definePlugin({ name, apply() {} });
+
+  it('instance 是这条说的是谁：内核自己起停的是空串，说某个实例的是它的实例 id，没有别的名字', async () => {
+    const { report, signals } = recordSignals();
     const boom = new Error('boom');
-    const kernel = new Kernel({ report: recording(lines) });
+    const kernel = new Kernel({ report });
     await kernel.plugins.register(
       definePlugin({
         name: 'p1',
@@ -35,24 +35,23 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
     );
     await kernel.stop();
 
-    expect(lines).toContainEqual(['info', '', '正在停止...']);
-    expect(lines).toContainEqual(['info', '', '已停止']);
-    // 管理器说它的经过、内核吞掉的它的清理抛错（抛出的值原样跟在内容后面）都在这个实例名下
-    expect(lines.filter(([, scope]) => scope === 'p1')).toEqual([
-      ['info', 'p1', '插件已注册: p1'],
-      ['info', 'p1', '插件已激活: p1'],
-      ['warn', 'p1', '清理 [tidy] 抛错（已忽略）:', boom],
+    expect(signals).toContainEqual({ code: 'kernel-stopping', instance: '' });
+    expect(signals).toContainEqual({ code: 'kernel-stopped', instance: '' });
+    // 管理器说它的经过、内核吞掉的它的清理抛错都在这个实例名下
+    expect(signals.filter(({ instance }) => instance === 'p1')).toEqual([
+      { code: 'plugin-registered', instance: 'p1', disabled: false },
+      { code: 'plugin-activated', instance: 'p1' },
+      { code: 'cleanup-failed', instance: 'p1', label: 'tidy', index: 0, error: boom },
     ]);
-    expect(new Set(lines.map(([, scope]) => scope))).toEqual(new Set(['', 'p1']));
+    expect(new Set(signals.map(({ instance }) => instance))).toEqual(new Set(['', 'p1']));
   });
 
   it('插件管理器说哪个实例就记在哪个实例 id 名下：登记、启停、卸载、被拒、回到等待、激活失败', async () => {
-    const lines: Line[] = [];
+    const { report, signals } = recordSignals();
     const boom = new Error('boom');
     const T = defineService<object>('t');
-    const kernel = new Kernel({ report: recording(lines) });
+    const kernel = new Kernel({ report });
     const withdraw = kernel.bind({ provide }).provide.use(T, {});
-    const plain = (name: string) => definePlugin({ name, apply() {} });
     const { plugins } = kernel;
 
     await plugins.register(plain('a'));
@@ -72,55 +71,135 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
           throw boom;
         },
       }),
+      'broken:x',
     );
 
-    const about = (scope: string) =>
-      lines.filter(line => line[1] === scope).map(([level, , ...rest]) => [level, ...rest]);
+    const about = (id: string) =>
+      signals.filter(({ instance }) => instance === id).map(({ instance: _, ...signal }) => signal);
     expect(about('a')).toEqual([
-      ['info', '插件已注册: a'],
-      ['info', '插件已激活: a'],
-      ['warn', '实例 id "a" 已被占用，跳过'],
+      { code: 'plugin-registered', disabled: false },
+      { code: 'plugin-activated' },
+      { code: 'instance-occupied' },
     ]);
     expect(about('b:off')).toEqual([
-      ['info', '插件已注册(停用): b:off'],
-      ['info', '插件已启用: b:off'],
-      ['info', '插件已激活: b:off'],
-      ['info', '插件已停用: b:off'],
-      ['warn', 'reload: 插件 "b:off" 的新定义无效，不重载:', expect.any(Error)],
-      ['info', '插件已卸载: b:off'],
+      { code: 'plugin-registered', disabled: true },
+      { code: 'plugin-enabled' },
+      { code: 'plugin-activated' },
+      { code: 'plugin-disabled' },
+      { code: 'plugin-reload-invalid', error: expect.objectContaining({ code: 'plugin-apply-not-function' }) },
+      { code: 'plugin-unloaded' },
     ]);
-    expect(about('nobody')).toEqual([['debug', 'enable: 插件 "nobody" 不在注册表']]);
+    expect(about('nobody')).toEqual([{ code: 'action-refused', action: 'enable', reason: 'absent' }]);
     expect(about('needs')).toEqual([
-      ['info', '插件已注册: needs'],
-      ['info', '插件已激活: needs'],
-      ['info', '依赖 "t" 不可用，插件回到等待: needs'],
+      { code: 'plugin-registered', disabled: false },
+      { code: 'plugin-activated' },
+      { code: 'dependency-lost', service: 't' },
     ]);
-    expect(about('broken')).toEqual([
-      ['info', '插件已注册: broken'],
-      ['error', '插件 "broken" 激活失败:', boom],
+    expect(about('broken:x')).toEqual([
+      { code: 'plugin-registered', disabled: false },
+      { code: 'activation-failed', error: boom },
     ]);
-    expect(new Set(lines.map(([, scope]) => scope))).toEqual(new Set(['', 'a', 'b:off', 'nobody', 'needs', 'broken']));
+    expect(new Set(signals.map(({ instance }) => instance))).toEqual(
+      new Set(['', 'a', 'b:off', 'nobody', 'needs', 'broken:x']),
+    );
     await kernel.stop();
   });
 
+  it('带着错误的每一种信号：error 就是抛出来的那一个，不是拷贝', async () => {
+    const { report, signals } = recordSignals();
+    const boom = new Error('boom');
+    const refuse = () => {
+      throw boom;
+    };
+    const table = defineService<{ add(item: string): () => unknown }, Registrar<string>>('table', port =>
+      port.registrar<string>({ key: item => item, register: (provider, item) => provider.add(item) }),
+    );
+    const kernel = new Kernel({ report });
+    const { plugins } = kernel;
+    await plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle, table: optional(table) },
+        apply({ lifecycle, table }) {
+          lifecycle.use.onDispose(refuse);
+          for (const item of ['threw', 'rejected', 'refused']) table.use.add(item);
+          table.follow(refuse);
+          table.watch(refuse);
+        },
+      }),
+    );
+    const invalid = {
+      name: 'p',
+      get apply() {
+        return refuse();
+      },
+    };
+    expect(plugins.register(invalid, 'q')).toBe(false);
+    expect(plugins.reload('p', { definition: invalid })).toBe(false);
+    // 提供者后到：登记、跟随与 watch 的回调都由内核替插件调，抛的错由它吞掉
+    const withdrawals: Record<string, () => unknown> = { threw: refuse, rejected: () => Promise.reject(boom) };
+    kernel.bind({ provide }).provide.use(table, { add: item => withdrawals[item] ?? refuse() });
+    await Promise.resolve();
+    await plugins.unload('p');
+    await plugins.register(definePlugin({ name: 'failing', apply: refuse }));
+    const entered = deferred();
+    const gate = deferred();
+    const apply = () => {
+      entered.resolve();
+      return gate.promise;
+    };
+    const registering = plugins.register(definePlugin({ name: 'closing', apply }));
+    await entered.promise;
+    void plugins.unload('closing');
+    gate.reject(boom);
+    await registering;
+    await kernel.stop();
+
+    const carrying = signals.filter(signal => 'error' in signal);
+    expect(new Set(carrying.map(({ code }) => code))).toEqual(
+      new Set([
+        'plugin-register-invalid',
+        'plugin-reload-invalid',
+        'activation-failed',
+        'activation-aborted',
+        'registration-failed',
+        'follow-failed',
+        'watch-failed',
+        'cleanup-failed',
+        'withdraw-threw',
+        'withdraw-rejected',
+      ]),
+    );
+    for (const { code, error } of carrying) expect(error, code).toBe(boom);
+  });
+
   it('定义或登记选项无效被拒的登记：给了实例 id 的记在它名下，没给的记在空串名下', async () => {
-    const lines: Line[] = [];
-    const kernel = new Kernel({ report: recording(lines) });
+    const { report, signals } = recordSignals();
+    const kernel = new Kernel({ report });
     const invalid = { name: 'bad', apply: 1 } as never;
     expect(kernel.plugins.register(invalid)).toBe(false);
     expect(kernel.plugins.register(invalid, 'bad:second')).toBe(false);
+    const boom = new Error('boom');
+    const options = {
+      get disabled(): boolean {
+        throw boom;
+      },
+    };
+    expect(kernel.plugins.register(plain('good'), 'good:second', options)).toBe(false);
     await kernel.stop();
-    expect(lines.filter(([level]) => level === 'error')).toEqual([
-      ['error', '', '插件的定义或登记选项无效，拒绝注册:', expect.any(Error)],
-      ['error', 'bad:second', '插件的定义或登记选项无效，拒绝注册:', expect.any(Error)],
+    const error = expect.objectContaining({ code: 'plugin-apply-not-function', plugin: 'bad' });
+    expect(signals.filter(({ code }) => code === 'plugin-register-invalid')).toEqual([
+      { code: 'plugin-register-invalid', instance: '', error },
+      { code: 'plugin-register-invalid', instance: 'bad:second', error },
+      { code: 'plugin-register-invalid', instance: 'good:second', error: boom },
     ]);
   });
 
   it('required 依赖互相等的一组不是某一个实例的事：记在空串名下', async () => {
-    const lines: Line[] = [];
+    const { report, signals } = recordSignals();
     const ping = defineService<object>('ping');
     const pong = defineService<object>('pong');
-    const kernel = new Kernel({ report: recording(lines) });
+    const kernel = new Kernel({ report });
     await kernel.plugins.register(
       definePlugin({ name: 'seed', uses: { provide }, apply: ({ provide }) => void provide.use(ping, {}) }),
     );
@@ -132,56 +211,91 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
       definePlugin({ name: 'b', uses: { pong, provide }, apply: ({ provide }) => void provide.use(ping, {}) }),
     );
     await kernel.stop();
-    expect(lines.filter(([, , message]) => message.includes('互相等')).map(([level, scope]) => [level, scope])).toEqual(
-      [['warn', '']],
-    );
+    expect(signals.filter(({ code }) => code === 'required-cycle')).toEqual([
+      { code: 'required-cycle', instance: '', instances: ['a', 'b'] },
+    ]);
+  });
+
+  it('出口在构造时取定：之后改同一个选项对象、拿它再造一个内核，先造的那个照旧交给原来的出口', async () => {
+    const [first, second] = [recordSignals(), recordSignals()];
+    const options = { report: first.report };
+    const kernel = new Kernel(options);
+    options.report = second.report;
+    new Kernel(options);
+    // 清掉它自己建起来时报的
+    second.signals.length = 0;
+    await kernel.plugins.register(plain('p'));
+    await kernel.stop();
+    expect(second.signals).toEqual([]);
+    expect(first.signals.at(-1)).toEqual({ code: 'kernel-stopped', instance: '' });
   });
 
   it('以另一个实例 id 登记的，记在那个实例 id 名下', async () => {
-    const lines: Line[] = [];
+    const { report, signals } = recordSignals();
     const S = defineService<object>('s');
-    const kernel = new Kernel({ report: recording(lines) });
+    const kernel = new Kernel({ report });
     await kernel.plugins.register(
       definePlugin({ name: 'p1', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }),
       'p1:second',
     );
-    expect(lines).toContainEqual(['debug', 'p1:second', '服务已注册: s']);
+    expect(signals).toContainEqual({ code: 'service-registered', instance: 'p1:second', service: 's' });
     await kernel.stop();
   });
 
+  it('宿主挂在根激活上的跟随、登记失败：记在空串名下，不叫 root', async () => {
+    const { report, signals } = recordSignals();
+    const boom = new Error('boom');
+    const refuse = () => {
+      throw boom;
+    };
+    const table = defineService<{ add(): () => void }, Registrar<string>>('table', port =>
+      port.registrar<string>({ key: item => item, register: provider => provider.add() }),
+    );
+    const kernel = new Kernel({ report });
+    const root = kernel.bind({ provide, table: optional(table) });
+    root.table.use.add('x');
+    root.table.follow(refuse);
+    root.provide.use(table, { add: refuse });
+    await kernel.stop();
+    expect(signals.filter(({ code }) => code.endsWith('-failed'))).toEqual([
+      { code: 'registration-failed', instance: '', service: 'table', key: 'x', error: boom },
+      { code: 'follow-failed', instance: '', service: 'table', error: boom },
+    ]);
+  });
+
   it('登记的同步段里不调出口：插件管理器发出的推迟一个微任务，一次激活里内核当场报的不推迟，同一个实例名下两种都有', async () => {
-    const lines: Line[] = [];
+    const { report, signals } = recordSignals();
     const S = defineService<object>('s');
-    const kernel = new Kernel({ report: recording(lines) });
-    let atProvide: Line[] = [];
-    const before = lines.length;
+    const kernel = new Kernel({ report });
+    let atProvide: KernelSignal[] = [];
+    const before = signals.length;
     const landing = kernel.plugins.register(
       definePlugin({
         name: 'p1',
         uses: { provide },
         apply: ({ provide }) => {
-          const sofar = lines.length;
+          const sofar = signals.length;
           provide.use(S, {});
-          atProvide = lines.slice(sofar);
+          atProvide = signals.slice(sofar);
         },
       }),
     );
-    expect(lines.slice(before)).toEqual([]);
+    expect(signals.slice(before)).toEqual([]);
     // 恰好晚一个微任务：登记返回后紧跟着排的微任务执行时，「插件已注册」已经交出
-    let atNextMicrotask: Line[] = [];
+    let atNextMicrotask: KernelSignal[] = [];
     queueMicrotask(() => {
-      atNextMicrotask = lines.slice(before);
+      atNextMicrotask = signals.slice(before);
     });
     expect(await landing).toBe(true);
-    expect(atNextMicrotask).toContainEqual(['info', 'p1', '插件已注册: p1']);
-    expect(atProvide).toEqual([['debug', 'p1', '服务已注册: s']]);
+    expect(atNextMicrotask).toContainEqual({ code: 'plugin-registered', instance: 'p1', disabled: false });
+    expect(atProvide).toEqual([{ code: 'service-registered', instance: 'p1', service: 's' }]);
     await kernel.stop();
   });
 
-  it('初始化途中被定下要关、之后 apply 拒绝：在这个实例名下报一条 debug，拒绝的原值跟在后面，不报成激活失败', async () => {
-    const lines: Line[] = [];
+  it('初始化途中被定下要关、之后 apply 拒绝：在这个实例名下报激活中止，带着拒绝的原值，不报成激活失败', async () => {
+    const { report, signals } = recordSignals();
     const boom = new Error('boom');
-    const kernel = new Kernel({ report: recording(lines) });
+    const kernel = new Kernel({ report });
     const entered = deferred();
     const gate = deferred();
     const registering = kernel.plugins.register(
@@ -192,20 +306,21 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
           return gate.promise;
         },
       }),
+      'p1:second',
     );
     await entered.promise;
-    const disabling = kernel.plugins.disable('p1');
+    const disabling = kernel.plugins.disable('p1:second');
     gate.reject(boom);
     await Promise.all([registering, disabling]);
     await kernel.stop();
-    expect(lines).toContainEqual(['debug', 'p1', '插件 "p1" 激活中止，此前已被定下要关:', boom]);
-    expect(lines.filter(([level]) => level === 'error')).toEqual([]);
+    expect(signals).toContainEqual({ code: 'activation-aborted', instance: 'p1:second', error: boom });
+    expect(signals.filter(({ code }) => code === 'activation-failed')).toEqual([]);
   });
 
-  it('初始化途中被定下要关、之后 apply 照常返回，或 apply 里必需的服务不可用：各在这个实例名下报一条 debug', async () => {
-    const lines: Line[] = [];
+  it('初始化途中被定下要关、之后 apply 照常返回，或 apply 里必需的服务不可用：各在这个实例名下报一条，都不算激活失败', async () => {
+    const { report, signals } = recordSignals();
     const S = defineService<{ call(): void }>('s');
-    const kernel = new Kernel({ report: recording(lines) });
+    const kernel = new Kernel({ report });
     const off = kernel.bind({ provide }).provide.use(S, { call() {} });
     const entered = deferred();
     const gate = deferred();
@@ -217,9 +332,10 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
           return gate.promise;
         },
       }),
+      'slow:x',
     );
     await entered.promise;
-    const disabling = kernel.plugins.disable('slow');
+    const disabling = kernel.plugins.disable('slow:x');
     gate.resolve();
     await Promise.all([registering, disabling]);
     await kernel.plugins.register(
@@ -231,23 +347,35 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
           s.use.call();
         },
       }),
+      'retry:x',
     );
     await kernel.stop();
-    expect(lines.filter(([level, scope]) => level === 'debug' && (scope === 'slow' || scope === 'retry'))).toEqual([
-      ['debug', 'slow', '插件 "slow" 激活期间已被定下要关，本次激活不再写结局'],
-      ['debug', 'retry', '插件 "retry" 初始化期间 required 服务不可用（缺 "s"），清理后等待依赖恢复'],
+    expect(signals.filter(({ code }) => code.startsWith('activation-'))).toEqual([
+      { code: 'activation-superseded', instance: 'slow:x' },
+      { code: 'activation-waiting', instance: 'retry:x', service: 's' },
     ]);
   });
-});
 
-describe('Reporter：内核内部带着出处往出口报的那一面', () => {
-  it('三个级别各自原样交出级别、出处、内容与附带的值，不把出口的返回值交回', () => {
-    const lines: Line[] = [];
-    // 出口返回一个数：内核的各处把报告写成箭头函数的返回值、交回要等的地方，这个值不能漏出去
-    const reporter = new Reporter((...line) => lines.push(line), 'seat');
-    const extra = new Error('x');
-    const levels = ['debug', 'info', 'warn'] as const;
-    expect(levels.map(level => reporter[level]('m', extra, 1))).toEqual([undefined, undefined, undefined]);
-    expect(lines).toEqual(levels.map(level => [level, 'seat', 'm', extra, 1]));
+  it('出口交回什么内核都不看、不等：交回不落定的 Promise，停机与撤回照常做完', async () => {
+    const { signals, report } = recordSignals();
+    const S = defineService<object>('s');
+    const kernel = new Kernel({
+      report: signal => {
+        report(signal);
+        return new Promise(() => {});
+      },
+    });
+    await kernel.plugins.register(
+      definePlugin({ name: 'p1', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }),
+    );
+    await kernel.plugins.register(
+      definePlugin({
+        name: 'p2',
+        uses: { s: S },
+        apply: ({ s }) => void s.follow(() => () => Promise.reject(new Error('撤不掉'))),
+      }),
+    );
+    await within(kernel.stop(), 1000);
+    expect(signals.map(({ code }) => code)).toEqual(expect.arrayContaining(['withdraw-rejected', 'kernel-stopped']));
   });
 });

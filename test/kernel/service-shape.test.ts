@@ -14,11 +14,9 @@ import {
   type Services,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // caps.xxx 两层：选择层（list / use / present / follow / watch）由内核定、只读；业务层是活句柄，每次访问按
@@ -58,19 +56,12 @@ afterEach(async () => {
 });
 
 function world() {
-  const warns: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
-    error() {},
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
   const host = app.bind({ provide, services });
   const give = (tag: string, priority = 0) => host.provide.use(kv, impl(tag), { priority, entryId: tag });
-  return { app, host, give, warns };
+  return { app, host, give, signals };
 }
 
 /** 一个只声明 kv 的插件，交出它的选择层 */
@@ -136,7 +127,14 @@ describe('业务句柄是活的', () => {
     const kvs = await consumer(app);
     expect(kvs.present).toBe(false);
     expect(() => kvs.use.get).toThrow(expect.objectContaining({ name: 'ServiceUnavailableError' }));
-    expect(() => kvs.use.get).toThrow('服务 "zz-shape-kv" 不可用（"consumer" 声明的依赖当前没有提供者）');
+    expect(() => kvs.use.get).toThrow(
+      expect.objectContaining({
+        code: 'service-unavailable',
+        service: kv.name,
+        consumer: 'consumer',
+        provider: undefined,
+      }),
+    );
   });
 
   it('then、symbol 键与 toJSON 不转发：await 句柄得到句柄本身，序列化不触发解析，symbol 键读到 undefined（接口约定「句柄转发什么」）', async () => {
@@ -210,18 +208,23 @@ describe('选择层', () => {
     const pinned = kvs.list().find(p => p.selected)!.use;
     expect(pinned.get()).toBe('old');
     off();
+    // use 不钉住哪一家：它的错误不点名刚撤回的那一家
+    expect(() => kvs.use.get).toThrow(expect.objectContaining({ code: 'service-unavailable', provider: undefined }));
     host.provide.use(kv, impl('new'), { entryId: 'a' });
     expect(() => pinned.get()).toThrow(
       expect.objectContaining({
         name: 'ServiceUnavailableError',
-        message: '服务 "zz-shape-kv" 不可用（"consumer" 钉住的 "a" 那条登记已失效，同一个 id 的现有登记要重新取句柄）',
+        code: 'service-unavailable',
+        service: kv.name,
+        consumer: 'consumer',
+        provider: 'a',
       }),
     );
     expect(kvs.list()[0].use.get()).toBe('new');
   });
 
   it('已撤回的条目在下一次 list() 时作废（还在场的不动）：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
-    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
+    const app = createInspectableKernel({ report() {} });
     apps.push(app);
     const host = app.bind({ provide });
     let bound = 0;
@@ -257,7 +260,7 @@ describe('选择层', () => {
   });
 
   it('list() 清退已撤回条目的回调里改了偏好、又发布了一家：交回的次序与选中的是清退之后的（规则 9、10）', async () => {
-    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
+    const app = createInspectableKernel({ report() {} });
     apps.push(app);
     const host = app.bind({ provide, services });
     // 登记在一家上的项被撤回时：把偏好设给 b，再发布优先级更高的 c
@@ -414,8 +417,8 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     return { marks, mark: m => void marks.push(m) };
   };
 
-  it('同一个 id 换了新实例：旧挂载的异步清理仍打到旧实例，新实例另挂一次，不告警（规则 11；接口约定「follow 交出的句柄」）', async () => {
-    const { app, host, warns } = world();
+  it('同一个 id 换了新实例：旧挂载的异步清理仍打到旧实例，新实例另挂一次，不报故障（规则 11；接口约定「follow 交出的句柄」）', async () => {
+    const { app, host, signals } = world();
     const [v1, v2] = [make(), make()];
     const off = host.provide.use(marked, v1, { entryId: 'same' });
     let selection!: ServiceSelection<Marked>;
@@ -439,10 +442,10 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     host.provide.use(marked, v2, { entryId: 'same' });
     await expect.poll(() => v2.marks).toEqual(['attach']);
     expect(v1.marks).toEqual(['attach', 'cleanup']);
-    expect(warns).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
   });
 
-  it('提供者撤回时清理仍调得到它（setGuard 这样的 setter），不告警；清理落定之后句柄才失效（接口约定「follow 交出的句柄」）', async () => {
+  it('提供者撤回时清理仍调得到它（setGuard 这样的 setter），不报故障；清理落定之后句柄才失效（接口约定「follow 交出的句柄」）', async () => {
     interface Guarded {
       guard?: string;
       setGuard(guard?: string): void;
@@ -453,7 +456,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
         this.guard = guard;
       },
     };
-    const { app, warns } = world();
+    const { app, signals } = world();
     await app.plugins.register(
       definePlugin({
         name: 'hub',
@@ -477,12 +480,19 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     expect(hub.guard).toBe('on');
     await app.plugins.unload('hub');
     expect(hub.guard).toBeUndefined();
-    expect(warns).toEqual([]);
-    expect(() => held.guard).toThrow(/（"guard" 钉住的 "hub" 那条登记已失效，同一个 id 的现有登记要重新取句柄）/);
+    expect(faultsIn(signals)).toEqual([]);
+    expect(() => held.guard).toThrow(
+      expect.objectContaining({
+        code: 'service-unavailable',
+        service: guarded.name,
+        consumer: 'guard',
+        provider: 'hub',
+      }),
+    );
   });
 
-  it('清理同步抛错：记一条撤回抛错的告警，句柄照常失效（规则 4；接口约定「follow 交出的句柄」）', async () => {
-    const { app, host, warns } = world();
+  it('清理同步抛错：报一条撤回抛错，句柄照常失效（规则 4；接口约定「follow 交出的句柄」）', async () => {
+    const { app, host, signals } = world();
     const off = host.provide.use(marked, make());
     let selection!: ServiceSelection<Marked>;
     await app.plugins.register(
@@ -503,8 +513,17 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     });
     off();
     await pluginsSettled(app);
-    expect(warns).toEqual([expect.stringContaining('撤回抛错（已忽略）')]);
-    expect(() => held.marks).toThrow(/那条登记已失效/);
+    expect(faultsIn(signals)).toEqual([
+      { code: 'withdraw-threw', instance: 'follower', service: marked.name, error: new Error('cleanup boom') },
+    ]);
+    expect(() => held.marks).toThrow(
+      expect.objectContaining({
+        code: 'service-unavailable',
+        service: marked.name,
+        consumer: 'follower',
+        provider: 'root',
+      }),
+    );
   });
 
   it('钉住的句柄作废时撤掉它的 bind 登记的切断项：提供者换人多次，旧实例都可回收', async () => {
@@ -625,7 +644,12 @@ describe('缺席与初始化重试', () => {
       }),
     );
     // 登记在失败、开始回滚时返回：失败当场记下，关完之后是 error，不回到等待
-    expect(String(app.plugins.getPlugin('pinned')?.failure)).toContain('钉住的 "a" 那条登记已失效');
+    expect(app.plugins.getPlugin('pinned')?.failure).toMatchObject({
+      code: 'service-unavailable',
+      service: kv.name,
+      consumer: 'pinned',
+      provider: 'a',
+    });
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('pinned')?.state).toBe('error');
   });
@@ -649,7 +673,12 @@ describe('缺席与初始化重试', () => {
         },
       }),
     );
-    expect(String(app.plugins.getPlugin('followed')?.failure)).toContain('钉住的 "a" 那条登记已失效');
+    expect(app.plugins.getPlugin('followed')?.failure).toMatchObject({
+      code: 'service-unavailable',
+      service: kv.name,
+      consumer: 'followed',
+      provider: 'a',
+    });
     await pluginsSettled(app);
     expect([app.plugins.getPlugin('followed')?.state, applied]).toEqual(['error', 1]);
   });

@@ -3,10 +3,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { knotIds } from '../helpers/knot-ids.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 const apps: Kernel[] = [];
 afterEach(async () => {
@@ -15,18 +13,16 @@ afterEach(async () => {
 
 function world() {
   const trace: string[] = [];
-  const knots: string[] = [];
-  const record = (...a: unknown[]) => void (String(a[0]).includes('互相等') && knots.push(String(a[0])));
-  const logger: Logger = { debug: record, info() {}, warn: record, error: record, child: () => logger };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
   const status = (id: string) => app.plugins.getStatus().find(entry => entry.instanceId === id);
-  return { app, trace, knots, status };
+  return { app, trace, signals, status };
 }
 
 describe('先后被定下要关的激活', () => {
-  it('c 已被定下、在等使用方 d 关完；这时卸载 p（c required p 的 sn，p required c 也提供的 sm）：两者互相等，合成一组、记一条 warn，一起等 d 关完才开始关（规则 12、13、17）', async () => {
-    const { app, trace, knots, status } = world();
+  it('c 已被定下、在等使用方 d 关完；这时卸载 p（c required p 的 sn，p required c 也提供的 sm）：两者互相等，合成一组、报一条，一起等 d 关完才开始关（规则 12、13、17）', async () => {
+    const { app, trace, signals, status } = world();
     const sn = defineService<{ from: string }>('cpo-r-sn');
     const sm = defineService<{ from: string }>('cpo-r-sm');
     const sk = defineService<{ from: string }>('cpo-r-sk');
@@ -80,12 +76,14 @@ describe('先后被定下要关的激活', () => {
     await Promise.all([first, second]);
     expect(trace[0]).toBe('d 清理');
     expect(trace.slice(1).sort()).toEqual(['c 清理，sn 不在', 'p 清理']);
+    const knots = signals.filter(signal => signal.code === 'required-cycle');
     expect(knots).toHaveLength(1);
-    expect(knotIds(knots[0])).toEqual(['cpo-c', 'cpo-p']);
+    expect(knots[0].instance).toBe('');
+    expect(knots[0].instances.toSorted()).toEqual(['cpo-c', 'cpo-p']);
   });
 
   it('提供者 p 已被定下、在等使用方 c1 关完；这时又有 required 它的 c2 被定下：p 也等 c2 关完才开始关（规则 8、13、17）', async () => {
-    const { app, trace, knots, status } = world();
+    const { app, trace, signals, status } = world();
     const s = defineService<object>('cpo-late-s');
     const entered = { c1: deferred(), c2: deferred() };
     const gates = { c1: deferred(), c2: deferred() };
@@ -130,7 +128,7 @@ describe('先后被定下要关的激活', () => {
     gates.c2.resolve();
     await Promise.all(unloads);
     expect(trace).toEqual(['c1 清理', 'c2 清理', 'cpo-late-p 清理']);
-    expect(knots).toEqual([]);
+    expect(signals.filter(signal => signal.code === 'required-cycle')).toEqual([]);
   });
 
   it('两个使用方 a、b 已被卸载、卡在清理里，卸载它们共同 required 的提供者 x：x 等两个都关完；随 x 被定下的 y 只被 a 挡着，a 关完它就开始关（规则 8、13、17）', async () => {

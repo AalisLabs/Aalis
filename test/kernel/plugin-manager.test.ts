@@ -10,11 +10,9 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // activating 窗口里的管理动作（unload / disable / reload 撞上还没返回的 apply）
 // 由 admin-during-activation.test.ts 守；本文件测调度的常规路径。
@@ -30,7 +28,7 @@ afterEach(async () => {
 });
 
 function makeApp(): { app: Kernel; state: ScratchState } {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return { app, state: { applied: [], disposed: [] } };
 }
@@ -271,7 +269,7 @@ describe('Kernel plugin lifecycle', () => {
   });
 
   it('卸载没有激活的登记：同一个同步段里顺带被拿下的插件读它，显示 disposed；动作返回时已离开注册表（规则 17）', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     const needed = defineService<object>('zz-needed');
     let withdraw!: () => void;
@@ -371,7 +369,7 @@ describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
   it('stop：根激活的异步清理在 stop() 交回的 Promise 兑现前完成', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     let rootCleaned = false;
     app.bind({ lifecycle }).lifecycle.use.onDispose(async () => {
@@ -383,17 +381,10 @@ describe('停机等根激活的清理（规则 16）', () => {
   });
 });
 
-describe('管理动作的 info 日志记在目标写下的那一刻（规则 15、17）', () => {
-  it('停用还在关的时候又启用：日志的先后就是目标改动的先后；卸载的那一行不等它关完', async () => {
-    const lines: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info: (message: string) => void lines.push(message),
-      warn() {},
-      error() {},
-      child: () => logger,
-    };
-    const app = new Kernel({ report: reportTo(logger) });
+describe('管理动作在目标写下的那一刻发出信号（规则 15、17）', () => {
+  it('停用还在关的时候又启用：信号的先后就是目标改动的先后；卸载的那一条不等它关完', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     apps.push(app);
     const hold = deferred();
     await app.plugins.register(
@@ -403,15 +394,22 @@ describe('管理动作的 info 日志记在目标写下的那一刻（规则 15�
         apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => hold.promise),
       }),
     );
-    const admin = () => lines.filter(line => /插件已(启用|停用|卸载)/.test(line));
+    const admin = () =>
+      signals.filter(
+        ({ code }) => code === 'plugin-disabled' || code === 'plugin-enabled' || code === 'plugin-unloaded',
+      );
 
     const disabling = app.plugins.disable('x');
     const enabling = app.plugins.enable('x');
     const unloading = app.plugins.unload('x');
     await new Promise<void>(resolve => setImmediate(resolve));
-    // 清理还卡着：三行都已记下，先后与目标改动的先后相同
+    // 清理还卡着：三条都已报出，先后与目标改动的先后相同
     expect([admin(), app.plugins.getPlugin('x')?.state]).toEqual([
-      ['插件已停用: x', '插件已启用: x', '插件已卸载: x'],
+      [
+        { code: 'plugin-disabled', instance: 'x' },
+        { code: 'plugin-enabled', instance: 'x' },
+        { code: 'plugin-unloaded', instance: 'x' },
+      ],
       'deactivating',
     ]);
     hold.resolve();
@@ -421,16 +419,9 @@ describe('管理动作的 info 日志记在目标写下的那一刻（规则 15�
 });
 
 describe('初始化途中被定下要关（规则 15、17）', () => {
-  it('apply 之后照常返回：不记「插件已激活」，去向归定下它的那个动作', async () => {
-    const lines: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info: (message: string) => void lines.push(message),
-      warn() {},
-      error() {},
-      child: () => logger,
-    };
-    const app = new Kernel({ report: reportTo(logger) });
+  it('apply 之后照常返回：不报「插件已激活」，去向归定下它的那个动作', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     apps.push(app);
     const entered = deferred();
     const gate = deferred();
@@ -448,6 +439,11 @@ describe('初始化途中被定下要关（规则 15、17）', () => {
     gate.resolve();
     await Promise.all([registering, disabling]);
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect([lines, app.plugins.getPlugin('x')?.state]).toEqual([['插件已注册: x', '插件已停用: x'], 'disabled']);
+    expect(signals.filter(signal => signal.code !== 'service-registered')).toEqual([
+      { code: 'plugin-registered', instance: 'x', disabled: false },
+      { code: 'plugin-disabled', instance: 'x' },
+      { code: 'activation-superseded', instance: 'x' },
+    ]);
+    expect(app.plugins.getPlugin('x')?.state).toBe('disabled');
   });
 });

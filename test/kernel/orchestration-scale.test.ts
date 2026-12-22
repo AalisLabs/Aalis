@@ -14,16 +14,12 @@ import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import { spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件变多、依赖链变长时，编排里量的几项次数不按平方涨。每条用例量一项，量的是次数，不量耗时：
 // 结果不随机器负载变。没有用例量的不在这里下结论：每次定下要关，都从新定下的那几个沿「等谁」把够得着、还没开始关的
 // 激活看一遍，找互相等的。
 // ════════════════════════════════════════════════════════════
-
-const log = silentLogger();
 
 /** fn 同步执行期间的 Map 查表次数 */
 function mapLookups(fn: () => void): number {
@@ -67,9 +63,9 @@ describe('互不依赖的插件变多时，定下要关的查表次数不按平�
   it('互不依赖的激活数翻两番，连同根一起定下要关的查表次数不到八倍', async () => {
     // 记谁等谁在 decide 的同步段里
     const lookups = async (count: number): Promise<number> => {
-      const host = new ActivationHost(new ServiceContainer(), reportTo(log));
+      const host = new ActivationHost(new ServiceContainer(), () => {});
       for (let i = 0; i < count; i++) spawnActivation(host, `p${i}`);
-      const total = mapLookups(() => host.order.decide([...host.owners.values()], reportTo(log)));
+      const total = mapLookups(() => host.order.decide([...host.owners.values()], () => {}));
       await host.root.closed;
       return total;
     };
@@ -83,7 +79,7 @@ describe('依赖链变长时，启动里判「该不该起」的次数不按平�
    * 问了容器几次：判该不该起与判谁站不住问的是同一句「去掉要走的还有没有人提供」
    */
   async function asked(count: number): Promise<number> {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const links = Array.from({ length: count }, (_, i) => defineService<object>(`scale:link${i}`));
     const chain = links.map((link, i) =>
       definePlugin({
@@ -125,7 +121,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
 
   it('很多登记等着一个一直没来的服务，它们也必需的另一个服务一家家来：只有头一家来时重判；规模翻两番，问的次数不到八倍', async () => {
     const arrivals = async (size: number): Promise<number> => {
-      const app = new Kernel({ report: reportTo(log) });
+      const app = new Kernel({ report() {} });
       const arriving = defineService<object>('scale:arriving');
       const absent = defineService<object>('scale:absent');
       await Promise.all(
@@ -148,7 +144,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
 
   it('同一个服务的很多家提供者与很多使用方随底层提供者一起被拿下，提供者逐个撤掉条目：等着的使用方不逐次重判；规模翻两番，问的次数不到八倍', async () => {
     const departures = async (size: number): Promise<number> => {
-      const app = new Kernel({ report: reportTo(log) });
+      const app = new Kernel({ report() {} });
       const floor = defineService<object>('scale:fall-floor');
       const shared = defineService<object>('scale:fall-shared');
       const base = definePlugin({
@@ -177,7 +173,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
   });
 
   it('卸载了的登记不留在缺服务的记录里：那个服务之后来了，不把它们交回待判', async () => {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const late = defineService<object>('scale:late');
     for (let i = 0; i < 50; i++) {
       await app.plugins.register(definePlugin({ name: `gone${i}`, uses: { late }, apply() {} }));
@@ -192,7 +188,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
   });
 
   it('卸载了的登记不留在 required 的记录里：那个服务之后有条目被撤回，判谁站不住时不再看它们', async () => {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const kept = defineService<object>('scale:kept-names');
     const host = app.bind({ provide });
     host.provide.use(kept, {});
@@ -207,7 +203,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
   });
 
   it('发布过某个服务、已自行撤回的插件被停用：它此刻不提供这个服务，判谁站不住时不看必需这个服务的插件', async () => {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const shared = defineService<object>('scale:withdrawn-then-disabled');
     app.bind({ provide }).provide.use(shared, {});
     let off!: () => void;
@@ -268,7 +264,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 
   it('卸载依赖链的链头，整条链逐个关、逐个撤掉条目：正在关的激活撤条目，不重判谁站不住', async () => {
     const count = 400;
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const links = Array.from({ length: count }, (_, i) => defineService<object>(`scale:fall${i}`));
     await Promise.all(
       links.map((link, i) =>
@@ -289,7 +285,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 
   it('同一个服务的很多家提供者随底层提供者被拿下，使用方靠宿主根那一家仍站得住：同样不重判，使用方也不记进待判', async () => {
     const count = 400;
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const floor = defineService<object>('scale:floor');
     const kept = defineService<object>('scale:kept');
     app.bind({ provide }).provide.use(kept, {});
@@ -311,7 +307,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 
   it('很多插件各发布自己的条目，停机：开始关时一并撤回条目，同样不重判', async () => {
     const count = 400;
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const floor = defineService<object>('scale:leave-floor');
     const own = defineService<object>('scale:leave-own');
     const base = definePlugin({ name: 'base', uses: { provide }, apply: ({ provide }) => void provide.use(floor, {}) });
@@ -325,7 +321,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 
   it('很多互不相干的插件在跑时停用其中一个：没人必需它登记的服务，判谁站不住时注册表一遍都不看', async () => {
     const count = 400;
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     await Promise.all(
       Array.from({ length: count }, (_, i) => app.plugins.register(definePlugin({ name: `lone${i}`, apply() {} }))),
     );
@@ -337,7 +333,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 
   it('很多提供者随底层提供者被拿下，各有一个没在关的插件跟着撤回自己发布的、没人必需的条目：每次撤回不把注册表整个看一遍', async () => {
     const count = 400;
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const floor = defineService<object>('scale:wrap-floor');
     const inner = Array.from({ length: count }, (_, i) => defineService<object>(`scale:wrap-inner${i}`));
     const outer = Array.from({ length: count }, (_, i) => defineService<object>(`scale:wrap-outer${i}`));
@@ -363,7 +359,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 
   it('已有很多在跑的使用方时再来一家提供者：没有自行撤回，不重判谁站不住', async () => {
     const count = 400;
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const shared = defineService<object>('scale:shared');
     const host = app.bind({ provide });
     host.provide.use(shared, {});
@@ -382,7 +378,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
 describe('跟随与 watch 的订阅变多时，一次服务变更调到的订阅数不随订阅的总数涨', () => {
   /** count 个互不相干的插件各发布一个自己的服务、并以 how 订阅它（optional）；停机期间逐个走过的集合元素数 */
   async function steps(count: number, how: 'follow' | 'watch'): Promise<number> {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     await Promise.all(
       Array.from({ length: count }, (_, i) => {
         const mine = defineService<object>(`scale:${how}${count}:${i}`);
@@ -414,7 +410,7 @@ describe('跟随与 watch 的订阅变多时，一次服务变更调到的订阅
 describe('登记表里的项与同名的条目变多时，整表换到另一家的工作不按平方涨', () => {
   /** 根发布 count 条同名的条目、在一张登记表里登记 count 项，再把偏好切到排在最后的那一条：整表换过去期间读条目身份的次数 */
   async function reads(count: number): Promise<number> {
-    const app = createInspectableKernel({ report: reportTo(log) });
+    const app = createInspectableKernel({ report() {} });
     let landed = 0;
     const hub = defineService<number, Registrar<string>>(`scale:rehang${count}`, port =>
       port.registrar<string>({
@@ -453,7 +449,7 @@ describe('登记表里的项与同名的条目变多时，整表换到另一家�
 describe('沿 required 互相等的一组变大时，开始关的工作不按平方涨', () => {
   /** count 个插件沿 required 成环（各自必需下一个发布的服务，靠宿主根发布的同名服务起来）；停机期间调了几次激活的关闭 */
   async function closes(count: number): Promise<number> {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const ring = Array.from({ length: count }, (_, i) => defineService<object>(`scale:ring${count}:${i}`));
     const root = app.bind({ provide }).provide;
     for (const service of ring) root.use(service, {});
@@ -504,7 +500,7 @@ describe('服务名变多时，摘除一次激活的条目不把全部服务名�
     return seen / count;
   }
   const chain = async (count: number): Promise<Kernel> => {
-    const app = new Kernel({ report: reportTo(log) });
+    const app = new Kernel({ report() {} });
     const links = Array.from({ length: count }, (_, i) => defineService<object>(`scale:own${i}`));
     await Promise.all(
       links.map((link, i) =>
@@ -625,7 +621,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
    * x 的条目要走，必需 ground 的插件都得重新证明站得住。related 给 false 时 x 什么都不发布
    */
   async function looks(shape: keyof typeof shapes, count: number, related = true): Promise<number> {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     const [ground] = services('ground', 1);
     app.bind({ provide }).provide.use(ground, {});
     const definitions = [
@@ -667,7 +663,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
   // ownersOf 交出的条数因此随两者的乘积涨，不在这里量；这里量判定与点名各自向容器问的次数
   it('底层提供者撤回登记，count 家提供者与 count 个依赖方随它被拿下：规模翻两番，逐条问登记的次数不到八倍', async () => {
     const asked = async (count: number): Promise<number> => {
-      const app = new Kernel({ report: reportTo(silentLogger()) });
+      const app = new Kernel({ report() {} });
       const [floor, shared] = services('loss', 2);
       let off!: () => void;
       const base = definePlugin({

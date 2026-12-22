@@ -19,6 +19,8 @@ import {
 import { type ConfigSchema, cloneConfigValue, ownConfigObject } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Logger } from '@aalis/schema-log';
+import './kernel-failures.js';
+import { signalLine } from './kernel-signals.js';
 
 type Config = Record<string, unknown>;
 
@@ -102,10 +104,15 @@ export class App {
   constructor(options: AppOptions) {
     const root = options.logger;
     this.logger = root;
-    // 作用域 → 日志器：与内核往外报时的 scope、服务登记的位次是同一套名字。宿主根（空串）用注入的那一个；实例名下的每次
+    // 作用域 → 日志器：与内核往外报时说的是谁（instance）、服务登记的位次是同一套名字。宿主根（空串）用注入的那一个；实例名下的每次
     // 现要（子日志器不带状态，Logger 的要求），不另存一张要清的表
     const scoped = (scope: string): Logger => (scope === '' ? root : root.child(scope));
-    const kernel = new Kernel({ report: (level, scope, message, ...args) => scoped(scope)[level](message, ...args) });
+    const kernel = new Kernel({
+      report(signal) {
+        const [level, message, ...args] = signalLine(signal);
+        scoped(signal.instance)[level](message, ...args);
+      },
+    });
     this.#kernel = kernel;
     const manage = kernel.plugins;
 

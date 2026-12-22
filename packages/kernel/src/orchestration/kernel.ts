@@ -1,8 +1,7 @@
+import type { Report } from '../types/codes.js';
 import type { PluginManagerService } from '../types/management.js';
 
 import { ServiceContainer } from '../primitives/services.js';
-
-import type { Report } from '../resources/report.js';
 
 import { provide } from '../composition/builtins.js';
 import type { BoundOf, Uses } from '../composition/descriptors.js';
@@ -22,7 +21,7 @@ import { PluginManager } from './plugin.js';
  */
 export interface KernelOptions {
   /**
-   * 往外报的唯一出口：内核吞掉的错误与经过叙述都交给它，各参数与对实现的要求见 {@link Report}。清理与撤回交回的值
+   * 往外报的唯一出口：内核吞掉的错误与经过都交给它，每条是一个信号（见 {@link KernelSignal}），对实现的要求见 {@link Report}。清理与撤回交回的值
    * （`onDispose` 的清理、`follow` 的清理、经 `registrar` 登记的撤回）上读 `then` 抛的错不在其中：那个值按普通返回值处理，
    * 不等也不报。`apply` 与 `watch` 回调交回的值上读 `then` 抛的错照各自的失败报（激活失败、回调抛错）。
    * 插件管理器发出的（登记、启停、卸载、被拒的管理动作、一次激活的结局、谁回到等待、互相等的一组）推迟一个微任务交给它，
@@ -39,7 +38,7 @@ export interface KernelOptions {
  * 给插件发配置、读配置文档、发现插件由上面的 @aalis/core 与宿主做。
  *
  * @example
- * const kernel = new Kernel({ report: (level, scope, message, ...args) => console[level](scope, message, ...args) });
+ * const kernel = new Kernel({ report: signal => console.log(signal) });
  * await Promise.all([kernel.plugins.register(memoryPlugin), kernel.plugins.register(agentPlugin, 'agent:second')]);
  */
 export class Kernel {
@@ -49,18 +48,22 @@ export class Kernel {
   readonly plugins: PluginManagerService;
   readonly #plugins: PluginManager;
 
-  /** 停机做完时落定（根激活关完、记下「已停止」之后）：每次 stop() 交回的都是它 */
+  /** 停机做完时落定（根激活关完、报出 kernel-stopped 之后）：每次 stop() 交回的都是它 */
   readonly #stopped: Promise<void>;
 
-  constructor(options: KernelOptions) {
+  constructor({ report: out }: KernelOptions) {
+    // 不交回宿主那个函数的返回值：内核里报告常写成箭头函数的返回值，交回的正是要等的地方
+    const report: Report = signal => {
+      out(signal);
+    };
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
-    this.#host = new ActivationHost(new ServiceContainer(), options.report);
+    this.#host = new ActivationHost(new ServiceContainer(), report);
     const { root } = this.#host;
-    this.#stopped = root.closed.then(() => root.resources.reporter.info('已停止'));
+    this.#stopped = root.closed.then(() => report({ code: 'kernel-stopped', instance: '' }));
     const caps = this.#host.bind(this.#host.root, { provide });
 
     // 2. 插件管理器
-    this.#plugins = new PluginManager(this.#host, options.report);
+    this.#plugins = new PluginManager(this.#host, report);
 
     // 3. 插件管理服务：与内置三项同一登记规则（根激活、独占），只交出契约列出的方法
     const plugins = this.#plugins;
@@ -105,7 +108,7 @@ export class Kernel {
     // 先定下、再往外报：出口是宿主的代码，在出口里发起的管理动作此时已一律被拒
     if (!this.stopping) {
       this.#plugins.stop();
-      this.#host.root.resources.reporter.info('正在停止...');
+      this.#host.root.resources.report({ code: 'kernel-stopping', instance: '' });
     }
     return this.#stopped;
   }

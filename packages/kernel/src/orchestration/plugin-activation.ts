@@ -7,10 +7,10 @@
 // 谁该拿下、谁该起由 PluginManager 定。这里要它做的三件事（拿下一条登记、得知它的激活关完了、得知正在关的激活少等了一个）经 deps 传入。
 // ============================================================
 
+import type { Report } from '../types/codes.js';
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
 import { adopt } from '../resources/disposable-chain.js';
-import type { Report } from '../resources/report.js';
 
 import { missingRequiredService } from '../composition/binding.js';
 import type { DefinitionSpec } from '../composition/plugin-definition.js';
@@ -92,24 +92,23 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     // 看是否已被定下要关（管理动作、依赖丢失、所靠的提供者初始化失败、停机）：去向归定下它的那一处，本次激活不再写结局。
     // 检查与下方各写入之间无 await，中间插不进别的代码
     if (activation.resources.disposed) {
-      report('debug', instanceId, `插件 "${instanceId}" 激活期间已被定下要关，本次激活不再写结局`);
+      report({ code: 'activation-superseded', instance: instanceId });
       return;
     }
 
     activation.ready = true;
-    report('info', instanceId, `插件已激活: ${instanceId}`);
+    report({ code: 'plugin-activated', instance: instanceId });
   } catch (err) {
     // 已被定下要关的同上：apply 拒绝也不记失败，资源由定下它的那一处回滚
     if (activation.resources.disposed) {
-      report('debug', instanceId, `插件 "${instanceId}" 激活中止，此前已被定下要关:`, err);
+      report({ code: 'activation-aborted', instance: instanceId, error: err });
       return;
     }
     const missing = missingRequiredService(err, activation.resources);
     if (missing !== undefined) {
-      const note = `插件 "${instanceId}" 初始化期间 required 服务不可用（缺 "${missing}"），清理后等待依赖恢复`;
-      report('debug', instanceId, note);
+      report({ code: 'activation-waiting', instance: instanceId, service: missing });
     } else {
-      report('error', instanceId, `插件 "${instanceId}" 激活失败:`, err);
+      report({ code: 'activation-failed', instance: instanceId, error: err });
       // 抛出 undefined 时没有原值可存：换成说明它的 Error，免得 error 态没有原因
       entry.failure = err === undefined ? new Error('undefined') : err;
     }

@@ -13,15 +13,13 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: Kernel[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) void app.stop();
 });
 function kernel(): Kernel {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

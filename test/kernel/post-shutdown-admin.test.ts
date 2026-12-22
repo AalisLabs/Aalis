@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // 停机一开始，在跑的激活就都被定下要关，各自按 required 的先后关完；管理动作不得抢关提供者。停机中、停机后五个管理动作
 // 一律回 false、不改状态与定义，由 shutdown-regressions.test.ts 按各条目状态与两个阶段守。
@@ -16,18 +15,11 @@ interface Store {
   save(data: string): void;
 }
 
-function capturingApp(): { app: Kernel; warnings: string[] } {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug: (...a: unknown[]) => void warnings.push(`debug:${a.map(String).join(' ')}`),
-    info() {},
-    warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void warnings.push(`error:${a.map(String).join(' ')}`),
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+function capturingApp() {
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
-  return { app, warnings };
+  return { app, signals };
 }
 
 /**
@@ -113,7 +105,7 @@ describe('停机已开始、插件还没开始关', () => {
   });
 
   it('reload 提供者：返回 false、不重建，停机照常关掉原实例（规则 13、16、17）', async () => {
-    const { app, warnings } = capturingApp();
+    const { app, signals } = capturingApp();
     const saved: string[] = [];
     const log: string[] = [];
     const store = defineService<Store>('psa-stop-bnc');
@@ -156,10 +148,7 @@ describe('停机已开始、插件还没开始关', () => {
     };
     expect(await stopWithin(app, during)).toBe('ok');
     expect(reloaded).toBe(false);
-    expect(
-      warnings.some(x => x.startsWith('debug:') && x.includes('reload: 插件 "store" 处于停机态')),
-      warnings.join(' | '),
-    ).toBe(true);
+    expect(signals).toContainEqual({ code: 'action-refused', action: 'reload', instance: 'store', reason: 'stopping' });
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('store')?.state).toBe('disposed');
     expect(log.indexOf('writer-dispose'), `log=${log.join('>')}`).toBeGreaterThanOrEqual(0);
@@ -171,7 +160,7 @@ describe('停机已开始、插件还没开始关', () => {
   });
 
   it('register：返回 false，apply 不执行（规则 16）', async () => {
-    const { app, warnings } = capturingApp();
+    const { app, signals } = capturingApp();
     await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
     let accepted: boolean | undefined;
     let apply = 0;
@@ -189,14 +178,16 @@ describe('停机已开始、插件还没开始关', () => {
     expect(accepted).toBe(false);
     expect(apply).toBe(0);
     expect(app.plugins.getPlugin('latecomer')).toBeUndefined();
-    expect(
-      warnings.some(x => x.startsWith('debug:') && x.includes('latecomer') && x.includes('停机')),
-      warnings.join(' | '),
-    ).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'action-refused',
+      action: 'register',
+      instance: 'latecomer',
+      reason: 'stopping',
+    });
   });
 
-  it('宿主 provide：按正在关的激活拒收登记的规则忽略、不抛，同一次激活只 warn 一条、点名头一条被拒的（规则 2、16）', async () => {
-    const { app, warnings } = capturingApp();
+  it('宿主 provide：按正在关的激活拒收登记的规则忽略、不抛，同一次激活只报一条、点名头一条被拒的（规则 2、16）', async () => {
+    const { app, signals } = capturingApp();
     const extra = defineService<{ n: number }>('psa-late-prov');
     const second = defineService<{ n: number }>('psa-late-prov-2');
     const { provide: hostProvide } = app.bind({ provide });
@@ -211,10 +202,9 @@ describe('停机已开始、插件还没开始关', () => {
     };
     expect(await stopWithin(app, during)).toBe('ok');
     expect(threw).toBe(false);
-    expect(
-      warnings.filter(x => x.includes('不再收新的登记')),
-      warnings.join(' | '),
-    ).toEqual(['激活 "root" 正在关，不再收新的登记（头一条被拒的是 provide("psa-late-prov")）']);
+    expect(signals.filter(signal => signal.code === 'registration-refused')).toEqual([
+      { code: 'registration-refused', instance: '', kind: 'provide', service: extra.name },
+    ]);
   });
 });
 

@@ -1,13 +1,15 @@
+import type { KernelSignal, Report } from '../types/codes.js';
 import type { PluginManagerService, PluginStatusEntry } from '../types/management.js';
 import type { PluginEntry } from '../types/plugin.js';
-
-import { deferred, type Report } from '../resources/report.js';
 
 import { type DefinitionSpec, type PluginDefinition, validateDefinition } from '../composition/plugin-definition.js';
 
 import type { Activation } from './activation.js';
 import type { ActivationHost } from './activation-host.js';
 import { type ActivationDeps, activatePlugin, type PluginRecord, stateOf } from './plugin-activation.js';
+
+/** 被前置检查挡下的管理动作 */
+type Refused = Extract<KernelSignal, { code: 'action-refused' }>;
 
 /**
  * 插件管理器
@@ -18,7 +20,10 @@ import { type ActivationDeps, activatePlugin, type PluginRecord, stateOf } from 
  */
 export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #plugins = new Map<string, PluginRecord>();
-  /** 管理器往外报用的出口：推迟交出的那一种（见 deferred），每条给出说的是哪个实例 */
+  /**
+   * 管理器往外报用的出口：调用当场返回，下一个微任务才交给宿主，彼此的先后不变。状态改到一半时的报告因此不当场执行宿主的
+   * 代码，宿主在出口里发起的管理动作或 stop() 看到的是改完之后的状态。各次激活的资源记录报的不推迟
+   */
   readonly #report: Report;
   readonly #host: ActivationHost;
   /** 交给 activatePlugin 用的几样东西（见 ActivationDeps），构造一次 */
@@ -58,8 +63,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
   constructor(host: ActivationHost, report: Report) {
     this.#host = host;
-    // 状态改到一半时的报告推迟交给宿主（见 deferred）；交给编排层自由函数的也是这一个
-    this.#report = deferred(report);
+    this.#report = signal => queueMicrotask(() => report(signal));
     this.#deps = {
       host,
       report: this.#report,
@@ -130,9 +134,9 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       const { retiring, unmet } = this.#closure([]);
       if (retiring.length === 0) continue;
       for (const entry of retiring) {
-        // 点名这个插件缺的服务
-        const lacks = entry.spec.required.find(name => unmet.has(name));
-        this.#report('info', entry.instanceId, `依赖 "${lacks}" 不可用，插件回到等待: ${entry.instanceId}`);
+        // 点名这个插件缺的服务：被拿下的都缺至少一个（见 #closure）
+        const lacks = entry.spec.required.find(name => unmet.has(name))!;
+        this.#report({ code: 'dependency-lost', instance: entry.instanceId, service: lacks });
       }
       this.#host.order.decide(
         retiring.map(entry => entry.activation!),
@@ -183,7 +187,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   /** 注册一个插件，口径见 {@link PluginManagerService.register} */
   register(definition: PluginDefinition, instanceId?: string, options?: { disabled?: boolean }): false | Promise<true> {
     // 先完成会执行外部代码的两步（读选项、读定义的字段：getter 与 Proxy 陷阱都在这里），之后的检查与写入之间不再有：
-    // 外部代码重入登记同一 id 时，查重看得到它。选项读不了、定义校验不过的报 error、返回 false。手写的定义对象
+    // 外部代码重入登记同一 id 时，查重看得到它。选项读不了、定义校验不过的往外报、返回 false。手写的定义对象
     // （没经 definePlugin）在这里补上同一道校验
     let disabled: boolean;
     let spec: DefinitionSpec;
@@ -191,22 +195,22 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       disabled = options?.disabled === true;
       spec = validateDefinition(definition);
     } catch (err) {
-      this.#report('error', instanceId ?? '', '插件的定义或登记选项无效，拒绝注册:', err);
+      this.#report({ code: 'plugin-register-invalid', instance: instanceId ?? '', error: err });
       return false;
     }
     const id = instanceId ?? spec.name;
 
-    if (this.#host.root.resources.disposed) return this.#refuse('register', id, '处于停机态');
+    if (this.#host.root.resources.disposed) return this.#refuse('register', id, 'stopping');
     // 实例 id 不与已有的激活相撞：宿主根占着它的 id 与位次（空串），其余是已登记的插件
     const { root } = this.#host;
     if (id === root.id || id === root.seat || this.#plugins.has(id)) {
-      this.#report('warn', id, `实例 id "${id}" 已被占用，跳过`);
+      this.#report({ code: 'instance-occupied', instance: id });
       return false;
     }
     const entry: PluginRecord = { definition, spec, instanceId: id, enabled: !disabled };
     this.#plugins.set(id, entry);
     for (const name of spec.required) this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
-    this.#report('info', id, disabled ? `插件已注册(停用): ${id}` : `插件已注册: ${id}`);
+    this.#report({ code: 'plugin-registered', instance: id, disabled });
     this.#judge(entry);
     return finish(this.#landed(entry));
   }
@@ -228,7 +232,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     // 关完之后才离开注册表（见 #released）：注册表是登记查重的依据（plugins.has(id)），提前摘除会让同一个 id 在旧激活
     // 还在关的时候重新登记，新旧实例同 id 并存：同名服务重复 provide、偏好按 contextId 二义。
     entry.disposed = 'unload';
-    this.#report('info', instanceId, `插件已卸载: ${instanceId}`);
+    this.#report({ code: 'plugin-unloaded', instance: instanceId });
     return finish(this.#takeDown(entry));
   }
 
@@ -277,25 +281,22 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     else this.#released(entry);
   }
 
-  /**
-   * 管理动作被前置检查挡下时记 debug 而非 warn：这不是故障，调用方（WebUI 路由、市场卸载流程）常在探测，
-   * 停机中的请求常见于收尾路径。
-   */
-  #refuse(action: string, instanceId: string, why: string): false {
-    this.#report('debug', instanceId, `${action}: 插件 "${instanceId}" ${why}`);
+  /** 管理动作被前置检查挡下：往外报一条，交回 false */
+  #refuse(action: Refused['action'], instance: string, reason: Refused['reason']): false {
+    this.#report({ code: 'action-refused', instance, action, reason });
     return false;
   }
 
   /**
    * 管理动作的前置检查，依次为：不在注册表、停机中（根激活已被定下要关）、卸载在途，挡下时经 {@link #refuse}
-   * 记一笔并返回 false。停机先于后一项：清理回调里的 unload 若去等在途的卸载，会与停机互等。
+   * 报一条并返回 false。停机先于后一项：清理回调里的 unload 若去等在途的卸载，会与停机互等。
    * 卸载在途的登记不再接管理动作：它关完就离开注册表。只有 unload 交回这条登记，等在途的那一次。
    */
   #target(action: 'unload' | 'enable' | 'disable' | 'reload', instanceId: string): PluginRecord | false {
     const entry = this.#plugins.get(instanceId);
-    if (!entry) return this.#refuse(action, instanceId, '不在注册表');
-    if (this.#host.root.resources.disposed) return this.#refuse(action, instanceId, '处于停机态');
-    if (entry.disposed && action !== 'unload') return this.#refuse(action, instanceId, '卸载在途');
+    if (!entry) return this.#refuse(action, instanceId, 'absent');
+    if (this.#host.root.resources.disposed) return this.#refuse(action, instanceId, 'stopping');
+    if (entry.disposed && action !== 'unload') return this.#refuse(action, instanceId, 'unloading');
     return entry;
   }
 
@@ -388,7 +389,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     if (!entry.enabled || entry.failure !== undefined) {
       entry.enabled = true;
       entry.failure = undefined;
-      this.#report('info', instanceId, `插件已启用: ${instanceId}`);
+      this.#report({ code: 'plugin-enabled', instance: instanceId });
       this.#judge(entry);
     }
     return finish(this.#landed(entry));
@@ -403,7 +404,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
     entry.enabled = false;
     entry.failure = undefined;
-    this.#report('info', instanceId, `插件已停用: ${instanceId}`);
+    this.#report({ code: 'plugin-disabled', instance: instanceId });
     return finish(this.#takeDown(entry));
   }
 
@@ -449,7 +450,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       const definition = change?.definition;
       if (definition !== undefined) swap = { definition, spec: validateDefinition(definition) };
     } catch (err) {
-      this.#report('warn', instanceId, `reload: 插件 "${instanceId}" 的新定义无效，不重载:`, err);
+      this.#report({ code: 'plugin-reload-invalid', instance: instanceId, error: err });
       return false;
     }
     const entry = this.#target('reload', instanceId);

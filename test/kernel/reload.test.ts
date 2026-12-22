@@ -9,11 +9,10 @@ import {
   provide,
 } from '../../packages/kernel/src/index.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // reload：重启、换定义是同一个动作。把当前这次激活关掉，关完回到 pending，再按登记上的定义起一次。
@@ -31,17 +30,10 @@ afterEach(async () => {
 });
 
 function makeApp() {
-  const warns: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (message: string) => void warns.push(message),
-    error() {},
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
-  return { app, warns };
+  return { app, signals };
 }
 const stateOf = (app: Kernel, id: string) => app.plugins.getPlugin(id)?.state;
 const statusOf = (app: Kernel, id: string) => app.plugins.getStatus().find(entry => entry.instanceId === id);
@@ -238,7 +230,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
 
 describe('reload：停用着的登记只换不起', () => {
   it('返回 true，状态仍是 disabled；启用时按新的定义起（规则 15、17）', async () => {
-    const { app, warns } = makeApp();
+    const { app, signals } = makeApp();
     const seen: string[] = [];
     await app.plugins.register(definePlugin({ name: 'p', apply: () => void seen.push('旧定义') }), undefined, {
       disabled: true,
@@ -246,7 +238,7 @@ describe('reload：停用着的登记只换不起', () => {
 
     const next = definePlugin({ name: 'p', apply: () => void seen.push('新定义') });
     expect(await app.plugins.reload('p', { definition: next })).toBe(true);
-    expect([stateOf(app, 'p'), seen, warns]).toEqual(['disabled', [], []]);
+    expect([stateOf(app, 'p'), seen, faultsIn(signals)]).toEqual(['disabled', [], []]);
     expect(await app.plugins.enable('p')).toBe(true);
     expect(seen).toEqual(['新定义']);
   });
@@ -298,8 +290,8 @@ describe('reload：停用着的登记只换不起', () => {
 });
 
 describe('reload：新定义先校验，不过的什么都不动（规则 15）', () => {
-  it('新定义校验不过（没有 apply）：返回 false、记一条 warn，在跑的那一次不动', async () => {
-    const { app, warns } = makeApp();
+  it('新定义校验不过（没有 apply）：返回 false、报一条，在跑的那一次不动', async () => {
+    const { app, signals } = makeApp();
     let runs = 0;
     const original = definePlugin({ name: 'p', apply: () => void runs++ });
     await app.plugins.register(original);
@@ -307,25 +299,32 @@ describe('reload：新定义先校验，不过的什么都不动（规则 15）'
 
     expect(app.plugins.reload('p', { definition: { name: 'p' } as PluginDefinition })).toBe(false);
     await pluginsSettled(app);
-    expect([warns.length, runs, stateOf(app, 'p')]).toEqual([1, 1, 'active']);
+    expect(faultsIn(signals)).toEqual([
+      {
+        code: 'plugin-reload-invalid',
+        instance: 'p',
+        error: expect.objectContaining({ code: 'plugin-apply-not-function', plugin: 'p' }),
+      },
+    ]);
+    expect([runs, stateOf(app, 'p')]).toEqual([1, 'active']);
     expect(app.plugins.getPlugin('p')?.definition).toBe(original);
   });
 
   it('换上名字不同的定义：照换，实例 id 不变，状态里的 name 跟着新定义', async () => {
-    const { app, warns } = makeApp();
+    const { app, signals } = makeApp();
     const ran: string[] = [];
     await app.plugins.register(definePlugin({ name: 'p', apply: () => void ran.push('p') }));
     const renamed = definePlugin({ name: 'q', apply: () => void ran.push('q') });
     expect(await app.plugins.reload('p', { definition: renamed })).toBe(true);
     expect(ran).toEqual(['p', 'q']);
     expect(app.plugins.getStatus().map(s => [s.instanceId, s.name, s.state])).toEqual([['p', 'q', 'active']]);
-    expect(warns).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
   });
 });
 
 describe('reload：与别的管理动作同一套前置检查（规则 15、16）', () => {
-  it('不在注册表、卸载在途、停机之后：返回 false，不记 warn', async () => {
-    const { app, warns } = makeApp();
+  it('不在注册表、卸载在途、停机之后：返回 false，各报一条写明是哪一种，不报故障', async () => {
+    const { app, signals } = makeApp();
     const release = deferred();
     await app.plugins.register(
       definePlugin({
@@ -343,6 +342,12 @@ describe('reload：与别的管理动作同一套前置检查（规则 15、16�
     await app.plugins.register(definePlugin({ name: 'q', apply() {} }));
     await app.stop();
     expect(app.plugins.reload('q')).toBe(false);
-    expect(warns).toEqual([]);
+    await macrotask();
+    expect(signals.filter(signal => signal.code === 'action-refused')).toEqual([
+      { code: 'action-refused', instance: 'nobody', action: 'reload', reason: 'absent' },
+      { code: 'action-refused', instance: 'p', action: 'reload', reason: 'unloading' },
+      { code: 'action-refused', instance: 'q', action: 'reload', reason: 'stopping' },
+    ]);
+    expect(faultsIn(signals)).toEqual([]);
   });
 });

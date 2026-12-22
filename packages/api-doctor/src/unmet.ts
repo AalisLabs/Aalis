@@ -45,8 +45,7 @@ type PluginSnapshot = PluginStatus & { provides: readonly string[] };
 
 /**
  * 一条链的根：
- * - `error`：根插件激活失败（含失败之后还在关的），`error` 是它的失败说明（{@link failureText}：挂了文字对象的取它，core 自己的
- *   失败按 code，其余是原值的一行摘要；失败的原值不在这里）；
+ * - `error`：根插件激活失败（含失败之后还在关的），`error` 是它的失败说明（{@link failureText}），不是原值；
  * - `disabled`：根插件已停用；
  * - `starting`：根插件在启动（激活中，或它要的都在了、还没起；正在关、没有失败的也这样算）。只是在等，不算缺；
  * - `withdrawn`：根插件在运行，包清单声明了 `service`，此刻却没有登记着（一直没登记，或激活之后自己撤回了，例如模型

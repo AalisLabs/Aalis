@@ -14,15 +14,14 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 const apps: Kernel[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) void app.stop();
 });
 function kernel(): Kernel {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }
@@ -228,12 +227,8 @@ describe('开始关的那一刻撤回对外登记途中，撤回的回调里又�
 
 describe('跟随的挂载回调里连着改偏好', () => {
   it('两万次：每一次都挂上、清掉，内核自己的调用栈不随次数涨（规则 11）', () => {
-    const problems: unknown[] = [];
-    const app = new Kernel({
-      report(level, _scope, _message, ...args) {
-        if (level === 'warn' || level === 'error') problems.push(String(args[0]));
-      },
-    });
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     apps.push(app);
     const root = app.bind({ provide, x: optional(X), services });
     for (const id of ['a', 'b']) root.provide.use(X, { id }, { entryId: id });
@@ -244,6 +239,10 @@ describe('跟随的挂载回调里连着改偏好', () => {
       if (++attaches < times) root.services.use.prefer(X, handle.id === 'a' ? 'b' : 'a');
       return () => void cleanups++;
     });
-    expect({ attaches, cleanups, problems }).toEqual({ attaches: times, cleanups: times - 1, problems: [] });
+    expect({ attaches, cleanups, problems: faultsIn(signals) }).toEqual({
+      attaches: times,
+      cleanups: times - 1,
+      problems: [],
+    });
   });
 });

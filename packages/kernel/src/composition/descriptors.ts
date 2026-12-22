@@ -9,6 +9,8 @@
 // 也不需要 import 时的进程全局副作用；服务身份是描述符的 name，契约包装了两份也指向同一服务。
 // ============================================================
 
+import { KernelError } from '../types/codes.js';
+
 /**
  * 跟随回调的返回：不需要清理就什么都不返回，需要就返回清理函数。用 void 而非 undefined，
  * 块体回调不必写 `return undefined`；联合里的 void 不吞 Promise，async 回调照样被类型拒掉。
@@ -162,7 +164,7 @@ export type ProviderOf<D> = D extends ServiceDescriptor<infer P, any> ? P : neve
 export function defineService<P>(name: string): ServiceDescriptor<P, P>;
 export function defineService<P, B>(name: string, bind: (port: BindingPort<P>) => B): ServiceDescriptor<P, B>;
 export function defineService<P, B>(name: string, bind?: (port: BindingPort<P>) => B): ServiceDescriptor<P, B> {
-  if (name.trim() === '') throw new Error('服务 name 不能为空');
+  if (name.trim() === '') throw new KernelError({ code: 'service-name-empty' });
   return mint({ name, bind: bind ?? (port => port.provider as unknown as B) });
 }
 

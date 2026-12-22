@@ -1,12 +1,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
+import {
+  definePlugin,
+  defineService,
+  Kernel,
+  type KernelSignal,
+  lifecycle,
+  provide,
+  type Report,
+  services,
+} from '../../packages/kernel/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
 
-// 宿主日志器的回调是外部代码。插件管理器在状态改到一半时记日志，回调若当场执行，里面发起的管理动作或 stop() 看到的是
-// 半截状态，写下的状态随后又被这次改动剩下的步骤覆盖。管理器的日志推迟一个微任务再交给宿主，回调看到的是改完之后的状态。
+// 宿主给的出口是外部代码。插件管理器在状态改到一半时往外报，回调若当场执行，里面发起的管理动作或 stop() 看到的是
+// 半截状态，写下的状态随后又被这次改动剩下的步骤覆盖。管理器的信号推迟一个微任务再交给宿主，回调看到的是改完之后的状态。
 
 type Box = { save(v?: string): void };
 const apps: Kernel[] = [];
@@ -14,20 +21,18 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-/** 日志器：某一级的消息含 needle 时触发一次 action */
-function hooked(level: 'debug' | 'info' | 'warn' | 'error', needle: string, action: () => void): Logger {
+// 指定实例第一次报出这个代号时触发 action
+function hooked(code: KernelSignal['code'], instance: string, action: () => void): Report {
   let fired = false;
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  logger[level] = (message: string, ...args: unknown[]) => {
-    if (fired || ![message, ...args].map(String).join(' ').includes(needle)) return;
+  return signal => {
+    if (fired || signal.code !== code || signal.instance !== instance) return;
     fired = true;
     action();
   };
-  return logger;
 }
 
-function makeApp(logger: Logger): Kernel {
-  const app = new Kernel({ report: reportTo(logger) });
+function makeApp(report: Report): Kernel {
+  const app = new Kernel({ report });
   apps.push(app);
   return app;
 }
@@ -40,12 +45,12 @@ const stopWithin = (app: Kernel, ms: number): Promise<'ok' | 'timeout'> =>
 
 const state = (app: Kernel, id: string) => app.plugins.getPlugin(id)?.state;
 
-describe('日志回调里停用插件：不被这次改动写回', () => {
-  it('依赖丢失记「插件回到等待」时停用它：之后仍停用，依赖恢复也不再激活（规则 6、8、15、17）', async () => {
+describe('出口回调里停用插件：不被这次改动写回', () => {
+  it('依赖丢失报「插件回到等待」时停用它：之后仍停用，依赖恢复也不再激活（规则 6、8、15、17）', async () => {
     let app!: Kernel;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('info', '插件回到等待: c-a', () => {
+      hooked('dependency-lost', 'c-a', () => {
         disabling = accepted(app.plugins.disable('c-a'));
       }),
     );
@@ -62,11 +67,11 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     expect([state(app, 'c-a'), state(app, 'c-b')]).toEqual(['disabled', 'active']);
   });
 
-  it('激活失败记日志时停用它：终态是 disabled，不被写回 error（规则 15、17）', async () => {
+  it('激活失败往外报时停用它：终态是 disabled，不被写回 error（规则 15、17）', async () => {
     let app!: Kernel;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('error', '激活失败', () => {
+      hooked('activation-failed', 'boom', () => {
         disabling = accepted(app.plugins.disable('boom'));
       }),
     );
@@ -83,11 +88,11 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     expect(state(app, 'boom')).toBe('disabled');
   });
 
-  it('初始化期间 required 服务不可用、记日志时停用它：终态是 disabled，不被写回 pending（规则 6、15、17）', async () => {
+  it('初始化期间 required 服务不可用、往外报时停用它：终态是 disabled，不被写回 pending（规则 6、15、17）', async () => {
     let app!: Kernel;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('debug', 'required 服务不可用', () => {
+      hooked('activation-waiting', 'zz-retry', () => {
         disabling = accepted(app.plugins.disable('zz-retry'));
       }),
     );
@@ -110,11 +115,11 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     expect(state(app, 'zz-retry')).toBe('disabled');
   });
 
-  it('记「插件已激活」时停用它：终态是 disabled，服务不再上线（规则 3、15、17）', async () => {
+  it('报「插件已激活」时停用它：终态是 disabled，服务不再上线（规则 3、15、17）', async () => {
     let app!: Kernel;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('info', '插件已激活: zz-loose', () => {
+      hooked('plugin-activated', 'zz-loose', () => {
         disabling = accepted(app.plugins.disable('zz-loose'));
       }),
     );
@@ -135,12 +140,12 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
   });
 });
 
-describe('日志回调里调 stop()：停机照常结束（规则 7、16）', () => {
-  it('激活失败记日志时', async () => {
+describe('出口回调里调 stop()：停机照常结束（规则 7、16）', () => {
+  it('激活失败往外报时', async () => {
     let app!: Kernel;
     let stopping: Promise<void> | undefined;
     let disposed = 0;
-    app = makeApp(hooked('error', '激活失败', () => (stopping = app.stop())));
+    app = makeApp(hooked('activation-failed', 'zz-fail', () => (stopping = app.stop())));
     await app.plugins.register(
       definePlugin({
         name: 'zz-fail',
@@ -157,12 +162,12 @@ describe('日志回调里调 stop()：停机照常结束（规则 7、16）', ()
   });
 });
 
-describe('评估途中记的日志，回调里登记插件（规则 6、8、15）', () => {
-  it('依赖丢失记「插件回到等待」时登记新插件：新插件照常激活', async () => {
+describe('评估途中报出的信号，回调里登记插件（规则 6、8、15）', () => {
+  it('依赖丢失报「插件回到等待」时登记新插件：新插件照常激活', async () => {
     let app!: Kernel;
     let late: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('info', '插件回到等待: zz-needs', () => {
+      hooked('dependency-lost', 'zz-needs', () => {
         late = accepted(app.plugins.register(definePlugin({ name: 'zz-late', apply() {} })));
       }),
     );

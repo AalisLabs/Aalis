@@ -3,24 +3,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
 function world() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args: unknown[]) => void warnings.push(args.map(String).join(' ')),
-    error() {},
-    child: () => logger,
-  };
-  return { app: new Kernel({ report: reportTo(logger) }), warnings };
+  const { report, signals } = recordSignals();
+  return { app: new Kernel({ report }), signals };
 }
 
 /** 过一分钟之后这件事落定了没有 */
@@ -53,26 +45,26 @@ function slowToStop(name: string, gate: Promise<void>, events: string[]) {
 }
 
 describe('拆卸一直等到交给内核的工作落定', () => {
-  it('清理不返回：停用一直等，落定后才返回，期间不告警（规则 3、15）', async () => {
-    const { app, warnings } = world();
+  it('清理不返回：停用一直等，落定后才返回，期间不报故障（规则 3、15）', async () => {
+    const { app, signals } = world();
     const gate = deferred();
     await app.plugins.register(slowToStop('slow', gate.promise, []));
     const disabling = app.plugins.disable('slow');
     expect(await settledAfterAMinute(disabling)).toBe(false);
-    expect(warnings).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
     gate.resolve();
     expect(await disabling).toBe(true);
     await app.stop();
   });
 
   it('清理不返回：停机一直等，落定后才返回（规则 3、16）', async () => {
-    const { app, warnings } = world();
+    const { app, signals } = world();
     const gate = deferred();
     const events: string[] = [];
     await app.plugins.register(slowToStop('slow', gate.promise, events));
     const stopping = app.stop();
     expect(await settledAfterAMinute(stopping)).toBe(false);
-    expect(warnings).toEqual([]);
+    expect(faultsIn(signals)).toEqual([]);
     gate.resolve();
     await stopping;
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end']);

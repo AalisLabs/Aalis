@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, Kernel, lifecycle } from '../../packages/kernel/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // Kernel.stopping：应用是否已开始停机，给持有 Kernel 本体的宿主读。
@@ -15,7 +13,7 @@ afterEach(async () => {
 });
 
 function world() {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

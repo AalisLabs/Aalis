@@ -23,6 +23,22 @@ export default defineLocale<Source>()({
   secretStore: 'the secret store',
   secretNotRemovable: 'Secret {key} is not in {store}, or is still referenced by the config, so it cannot be removed',
   secretStoreRejected: 'Cannot accept the contents of {store}: {reason}',
+  serviceUnavailable: 'Service "{service}" is unavailable (nothing provides this dependency of "{consumer}" right now)',
+  pinnedUnavailable:
+    'Service "{service}" is unavailable (the registration of "{provider}" that "{consumer}" holds on to is gone; get a new handle for the current one with the same id)',
+  exclusiveConflict: 'Service "{service}" is registered exclusively, so another provider cannot be added',
+  provideInvalidDescriptor:
+    'The first argument of provide is not a service descriptor (it must come from defineService)',
+  provideEmpty: 'The implementation given to provide must not be empty',
+  providePriority: 'The priority given to provide must be a finite number (got {priority})',
+  serviceNameEmpty: 'The service name must not be empty',
+  unknownIdentity: 'The identity given to the built-in service "{service}" does not belong to any live activation',
+  usesNotPlain: 'uses of plugin "{plugin}" must be a plain object (not an array or a primitive)',
+  usesReservedKey: 'uses of plugin "{plugin}" must not have a key named {key}',
+  usesInvalidDescriptor:
+    'uses.{key} of plugin "{plugin}" is not a service descriptor (it must come from defineService). When two copies of @aalis/kernel are installed, descriptors made by the other copy are rejected too; see https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
+  applyNotFunction: 'apply of plugin "{plugin}" must be a function',
+  activationClosing: 'Activation "{instance}" is closing',
   noteLabeled: '{label}: {description}',
   noteHinted: '{note} ({hints, list})',
   hintRequired: 'required',

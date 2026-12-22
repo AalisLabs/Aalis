@@ -51,7 +51,9 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
             if (!lifecycleProvider) throw new Error('lifecycle 提供者缺席');
             expect(lookup.use.get('lifecycle')).toBe(lifecycleProvider);
             expect(lookup.use.all(lifecycle)[0]?.instance).toBe(lifecycleProvider);
-            expect(() => lifecycleProvider(Symbol(name))).toThrow('不属于任何在册的激活');
+            expect(() => lifecycleProvider(Symbol(name))).toThrow(
+              expect.objectContaining({ code: 'builtin-unknown-identity', service: 'lifecycle' }),
+            );
             const viaLookup = lifecycleProvider(me.use);
             expect(viaLookup.id).toBe(ownLifecycle.use.id);
             expect(viaLookup.signal.aborted).toBe(false);
@@ -131,10 +133,16 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
         },
       }),
     );
-    expect(() => host.provide.use(unique, { value: 2 })).toThrow(/独占/);
+    expect(() => host.provide.use(unique, { value: 2 })).toThrow(
+      expect.objectContaining({ code: 'exclusive-conflict', service: unique.name }),
+    );
     const off = host.provide.use(ordinary, { value: 1 });
-    expect(() => host.provide.use(ordinary, { value: 2 }, { exclusive: true })).toThrow(/独占/);
-    expect(() => host.provide.use(lifecycle, () => ({}) as never)).toThrow(/独占/);
+    expect(() => host.provide.use(ordinary, { value: 2 }, { exclusive: true })).toThrow(
+      expect.objectContaining({ code: 'exclusive-conflict', service: ordinary.name }),
+    );
+    expect(() => host.provide.use(lifecycle, () => ({}) as never)).toThrow(
+      expect.objectContaining({ code: 'exclusive-conflict', service: lifecycle.name }),
+    );
     expect(host.services.use.all(unique)).toHaveLength(1);
     await app.plugins.unload('exclusive-provider');
     host.provide.use(unique, { value: 3 }, { exclusive: true });

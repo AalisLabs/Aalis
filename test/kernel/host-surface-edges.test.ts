@@ -7,11 +7,9 @@ import {
   pluginsService,
   provide,
 } from '../../packages/kernel/src/index.js';
-import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordSignals } from '../helpers/signals.js';
 
-// 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、provide 的登记日志、插件管理服务查不到插件时的返回。
+// 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、provide 的登记信号、插件管理服务查不到插件时的返回。
 
 const apps: Kernel[] = [];
 afterEach(async () => {
@@ -25,7 +23,7 @@ function track(app: Kernel): Kernel {
 describe('选择层的 list()（规则 9、10）', () => {
   it('required 与 optional 的选择层都按挑选次序列出全部提供者的登记视图', async () => {
     const svc = defineService<{ id: string }>('__t:surface-all');
-    const app = track(new Kernel({ report: reportTo(silentLogger()) }));
+    const app = track(new Kernel({ report() {} }));
     const host = app.bind({ provide });
     host.provide.use(svc, { id: 'low' }, { entryId: 'root/low' });
     host.provide.use(svc, { id: 'high' }, { priority: 5, entryId: 'root/high' });
@@ -46,14 +44,10 @@ describe('选择层的 list()（规则 9、10）', () => {
   });
 });
 
-describe('provide 的登记日志', () => {
+describe('provide 的登记信号', () => {
   it('同一激活登记多个条目时带上条目 id；按激活身份登记的一条保持原样', async () => {
-    const hub = new LogHub();
-    const registered: string[] = [];
-    hub.onEntry(entry => {
-      if (entry.level === 'debug' && entry.message.startsWith('服务已注册')) registered.push(entry.message);
-    });
-    const app = track(new Kernel({ report: reportTo(new DefaultLogger('app', 'debug', hub)) }));
+    const { report, signals } = recordSignals();
+    const app = track(new Kernel({ report }));
     const svc = defineService<{ id: string }>('__t:surface-log');
     await app.plugins.register(
       definePlugin({
@@ -62,6 +56,7 @@ describe('provide 的登记日志', () => {
         apply({ provide }) {
           provide.use(svc, { id: 'a' }, { entryId: 'multi/a' });
           provide.use(svc, { id: 'b' }, { entryId: 'multi/b' });
+          provide.use(svc, { id: 'c' }, { entryId: '' });
         },
       }),
     );
@@ -72,17 +67,18 @@ describe('provide 的登记日志', () => {
         apply: ({ provide }) => void provide.use(svc, { id: 'single' }),
       }),
     );
-    expect(registered.filter(m => m.includes('__t:surface-log'))).toEqual([
-      '服务已注册: __t:surface-log（multi/a）',
-      '服务已注册: __t:surface-log（multi/b）',
-      '服务已注册: __t:surface-log',
+    expect(signals.filter(signal => signal.code === 'service-registered' && signal.service === svc.name)).toEqual([
+      { code: 'service-registered', instance: 'multi', service: svc.name, entryId: 'multi/a' },
+      { code: 'service-registered', instance: 'multi', service: svc.name, entryId: 'multi/b' },
+      { code: 'service-registered', instance: 'multi', service: svc.name, entryId: '' },
+      { code: 'service-registered', instance: 'single', service: svc.name },
     ]);
   });
 });
 
 describe('插件管理服务的快照', () => {
   it('getPlugin 查不到的实例返回 undefined，不抛', () => {
-    const app = track(new Kernel({ report: reportTo(silentLogger()) }));
+    const app = track(new Kernel({ report() {} }));
     const { plugins } = app.bind({ plugins: pluginsService });
     expect(plugins.use.getPlugin('nope')).toBeUndefined();
   });

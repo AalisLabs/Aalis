@@ -1,6 +1,6 @@
 // ----- 服务系统数据契约（与容器实现同文件） -----
 
-import type { KernelFailureCode } from '../types/failure.js';
+import { KernelError } from '../types/codes.js';
 
 /** ServiceContainer.getAll 的元素：ServiceEntry 的投影，不含清理归属 owner。 */
 export interface ServiceView<T = unknown> {
@@ -95,16 +95,15 @@ export class ServiceContainer {
   ): () => boolean {
     // 空实现会骗过缺席判断；非有限 priority 相减得 NaN，比较器退到只比位次，排序失去全序
     if (instance === null || instance === undefined) {
-      throw new Error('provide 的实现不能为空');
+      throw new KernelError({ code: 'provide-empty-implementation', service: name });
     }
     if (options.priority !== undefined && !Number.isFinite(options.priority)) {
-      throw new Error(`provide 的 priority 必须是有限数字（收到 ${String(options.priority)}）`);
+      throw new KernelError({ code: 'provide-invalid-priority', service: name, priority: options.priority });
     }
     let list = this.#entries.get(name);
     // 表里的数组不会是空的（空了就摘掉）。独占的条目在场时名下只有它一条，看头一条就够
     if (list && (options.exclusive || list[0].exclusive)) {
-      const code: KernelFailureCode = 'exclusive-conflict';
-      throw Object.assign(new Error(`服务 "${name}" 为独占登记，不能添加另一个提供者`), { code, service: name });
+      throw new KernelError({ code: 'exclusive-conflict', service: name });
     }
     if (!list) {
       list = [];

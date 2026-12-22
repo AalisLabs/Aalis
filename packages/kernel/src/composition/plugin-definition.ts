@@ -5,6 +5,8 @@
 // 每次激活：按 uses 装配选择层 → 调 apply。
 // ============================================================
 
+import { KernelError } from '../types/codes.js';
+
 import type { BoundOf, CheckedUses, Dependency, Uses } from './descriptors.js';
 import { dependencies, isOwnDescriptor } from './descriptors.js';
 
@@ -52,24 +54,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 export function validateDefinition(definition: PluginDefinition): DefinitionSpec {
   const { name, apply, uses = {} } = definition;
-  if (!isPlainObject(uses)) {
-    throw new Error(`插件 "${name}" 的 uses 必须是纯对象（不能是数组或原始值）`);
-  }
+  if (!isPlainObject(uses)) throw new KernelError({ code: 'plugin-uses-not-plain', plugin: name });
   // 另一份内核的 optional 包装在这里不算包装，按它本身查，与外来的描述符落在同一处
   const deps = dependencies(uses as Uses);
   for (const { key, descriptor } of deps) {
     // 这个键存不进交给 apply 的那个普通对象（赋值改的是原型）：收下就会悄悄少一项依赖
-    if (key === '__proto__') throw new Error(`插件 "${name}" 的 uses 不能有名为 __proto__ 的键`);
-    if (!isOwnDescriptor(descriptor)) {
-      throw new Error(
-        `插件 "${name}" 的 uses.${key} 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/kernel 时另一份造的` +
-          `也不收，排查见 https://aalis.acenyan.com/guide/third-party-plugin#two-cores`,
-      );
-    }
+    if (key === '__proto__') throw new KernelError({ code: 'plugin-uses-reserved-key', plugin: name, key });
+    if (!isOwnDescriptor(descriptor))
+      throw new KernelError({ code: 'plugin-uses-invalid-descriptor', plugin: name, key });
   }
-  if (typeof apply !== 'function') {
-    throw new Error(`插件 "${name}" 的 apply 必须是函数`);
-  }
+  if (typeof apply !== 'function') throw new KernelError({ code: 'plugin-apply-not-function', plugin: name });
   const required = deps.filter(dep => dep.required).map(dep => dep.descriptor.name);
   return { name, apply, deps, required };
 }

@@ -10,7 +10,6 @@ import {
   services as servicesCapability,
   type Uses,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { stream } from '../helpers/interleave.js';
 import {
@@ -20,7 +19,6 @@ import {
   type ModelPlugin,
   ReferenceModel,
 } from '../helpers/reference-model.js';
-import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 真内核与参照模型（test/helpers/reference-model.ts）跑同一批场景，查两件事：
@@ -140,8 +138,7 @@ function run(sc: Scenario): Promise<string[]> {
     STUCK,
   );
 
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new Kernel({ report: reportTo(logger) });
+  const app = new Kernel({ report() {} });
   const model = new ReferenceModel();
 
   /** 活着、还没记过被拿下的激活 */

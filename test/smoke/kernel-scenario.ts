@@ -3,7 +3,7 @@ import type * as KernelPackage from '@aalis/kernel';
 // ════════════════════════════════════════════════════════════
 // 内核多运行时冒烟的场景（由 kernel-multi-runtime.test.ts 转译后分别交给 Node、Chromium 主线程与 Worker）
 //
-// 只用参数交来的内核包根导出；本模块没有运行期 import（上面的类型导入转译时擦除），也不碰 process、
+// 只用参数交来的内核包根导出与信号记录函数；本模块没有运行期 import（类型导入转译时擦除），也不碰 process、
 // Buffer、console 等宿主专有件，内核报出来的由场景里给的出口收集。
 // 异步只走微任务，结果因此不随机器负载变化。
 // ════════════════════════════════════════════════════════════
@@ -21,20 +21,18 @@ export interface SmokeResult {
   signal: { beforeStop: boolean[]; afterStop: boolean[]; reasons: string[] };
   /** stop 之后各插件的状态 */
   stopped: Record<string, State>;
-  /** warn 与 error 日志 */
-  warnings: string[];
+  /** 内核报出的问题 */
+  faults: KernelPackage.KernelSignal[];
 }
 
-export async function smoke(kernelPackage: typeof KernelPackage): Promise<SmokeResult> {
+export async function smoke(
+  kernelPackage: typeof KernelPackage,
+  { recordSignals, faultsIn }: typeof import('../helpers/signals.js'),
+): Promise<SmokeResult> {
   const { Kernel, definePlugin, defineService, lifecycle, provide } = kernelPackage;
 
-  const warnings: string[] = [];
-  /** 只收 warn 与 error：一行是级别、scope 与各参数 */
-  const app = new Kernel({
-    report: (level, ...line) => {
-      if (level === 'warn' || level === 'error') warnings.push([level, ...line].join(' '));
-    },
-  });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
 
   /** apply 走完的先后（各插件在 apply 末尾记一笔） */
   const loaded: string[] = [];
@@ -71,14 +69,14 @@ export async function smoke(kernelPackage: typeof KernelPackage): Promise<SmokeR
 
   const consumerSaw: number[] = [];
   const consumerDisposed: number[] = [];
-  const signals: AbortSignal[] = [];
+  const abortSignals: AbortSignal[] = [];
   const consumer = definePlugin({
     name: 'consumer',
     uses: { store, lifecycle },
     apply({ store, lifecycle }) {
       const { generation } = store.use;
       consumerSaw.push(generation);
-      signals.push(lifecycle.use.signal);
+      abortSignals.push(lifecycle.use.signal);
       lifecycle.use.onDispose(() => void consumerDisposed.push(generation));
       loaded.push('consumer');
     },
@@ -98,7 +96,7 @@ export async function smoke(kernelPackage: typeof KernelPackage): Promise<SmokeR
   const reload = { loaded: loaded.splice(0), consumerSaw: [...consumerSaw], consumerDisposed: [...consumerDisposed] };
 
   // stop：仍在的激活 abort 各自的 signal，全部插件关停
-  const beforeStop = signals.map(signal => signal.aborted);
+  const beforeStop = abortSignals.map(signal => signal.aborted);
   await app.stop();
   return {
     cascade,
@@ -106,10 +104,10 @@ export async function smoke(kernelPackage: typeof KernelPackage): Promise<SmokeR
     flushed,
     signal: {
       beforeStop,
-      afterStop: signals.map(signal => signal.aborted),
-      reasons: signals.map(signal => (signal.reason as Error | undefined)?.name ?? String(signal.reason)),
+      afterStop: abortSignals.map(signal => signal.aborted),
+      reasons: abortSignals.map(signal => (signal.reason as Error | undefined)?.name ?? String(signal.reason)),
     },
     stopped: states(),
-    warnings,
+    faults: faultsIn(signals),
   };
 }

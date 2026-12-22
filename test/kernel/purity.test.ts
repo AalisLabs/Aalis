@@ -43,6 +43,7 @@ const RUNTIME_EXPORTS = [
   'pluginsService',
   'provide',
   'services',
+  'setFailureWords',
 ];
 
 /** 已删机制或内部实现，不得从包根出现 */

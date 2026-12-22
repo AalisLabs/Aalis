@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import {
   type BindingPort,
   definePlugin,
@@ -13,8 +14,7 @@ import {
   services,
   type Uses,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
-import { reportTo } from './report-to.js';
+import { faultsIn } from './signals.js';
 
 /** 带种子的伪随机数（mulberry32）：同一种子同一序列 */
 export function mulberry32(seed: number): () => number {
@@ -127,14 +127,11 @@ export function createWorld(seed: number, profile: Profile) {
   let inflight = 0;
   const flag = (inv: string, detail: string) => void violations.push({ inv, detail });
 
-  const capture = (scope: string): Logger => {
-    const warn = (message: string, ...args: unknown[]) => {
-      const text = [message, ...args].map(String).join(' ');
-      note(`${scope}: ${text}`);
-    };
-    return { debug() {}, info() {}, warn, error: warn, child: capture };
-  };
-  const app = new Kernel({ report: reportTo(capture('app')) });
+  const app = new Kernel({
+    report(signal) {
+      if (faultsIn([signal]).length) note(inspect(signal));
+    },
+  });
   const host = app.bind({ provide, services });
   const states = () => new Map(app.plugins.getStatus().map(s => [s.instanceId, s.state]));
 

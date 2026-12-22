@@ -8,9 +8,7 @@ import {
   optional,
   provide,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { reportTo } from '../helpers/report-to.js';
 
 /** 提供者的实现：清理之后 alive 为 false，跟随方的清理据此看自己打到的是不是还活着的提供者 */
 interface Impl {
@@ -22,8 +20,7 @@ const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 const apps: Kernel[] = [];
 function world() {
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new Kernel({ report: reportTo(logger) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

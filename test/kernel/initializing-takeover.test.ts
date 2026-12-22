@@ -10,11 +10,10 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 激活没有时限，但可以被拿下：
@@ -66,25 +65,13 @@ function untilAborted(life: LifecycleCap): Promise<never> {
 }
 
 function world() {
-  const lines: Array<{ level: string; text: string }> = [];
-  const record =
-    (level: string) =>
-    (...args: unknown[]) =>
-      void lines.push({ level, text: args.map(String).join(' ') });
-  const logger: Logger = {
-    debug: record('debug'),
-    info: record('info'),
-    warn: record('warn'),
-    error: record('error'),
-    child: () => logger,
-  };
-  const app = new Kernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
   const host = app.bind({ lifecycle, services });
-  const at = (level: string) => lines.filter(line => line.level === level).map(line => line.text);
   const status = (id: string): PluginStatusEntry | undefined =>
     app.plugins.getStatus().find(entry => entry.instanceId === id);
-  return { app, host, at, status };
+  return { app, host, signals, status };
 }
 
 describe('激活没有时限（规则 3、6、15、17）', () => {
@@ -107,8 +94,8 @@ describe('激活没有时限（规则 3、6、15、17）', () => {
         applied,
         stuck: w.status('stuck')?.state,
         other: w.status('other')?.state,
-        warns: w.at('warn'),
-      }).toEqual({ settled: ['register other'], applied: ['other'], stuck: 'activating', other: 'active', warns: [] });
+        faults: faultsIn(w.signals),
+      }).toEqual({ settled: ['register other'], applied: ['other'], stuck: 'activating', other: 'active', faults: [] });
 
       const disabled = w.app.plugins.disable('stuck');
       void accepted(disabled).then(() => void settled.push('disable'));
@@ -120,14 +107,14 @@ describe('激活没有时限（规则 3、6、15、17）', () => {
         stuck: w.status('stuck')?.state,
         waitingFor: w.status('stuck')?.waitingFor,
         other: w.status('other')?.state,
-        warns: w.at('warn'),
+        faults: faultsIn(w.signals),
       }).toEqual({
         settled: ['register other', 'register stuck'],
         applied: ['other'],
         stuck: 'deactivating',
         waitingFor: [],
         other: 'active',
-        warns: [],
+        faults: [],
       });
       expect([await stuck, await other]).toEqual([true, true]);
 
@@ -177,7 +164,39 @@ describe('lifecycle.signal 的时机', () => {
     const reason = providerLife.signal.reason as DOMException;
     expect(reason).toBeInstanceOf(DOMException);
     expect(reason.name).toBe('AbortError');
-    expect(reason.message).toContain('provider');
+    expect(reason).toMatchObject({ message: 'activation-closing', instance: 'provider' });
+  });
+
+  it.each([
+    ['断开之前就读过', true],
+    ['断开之后才头一次读', false],
+  ])('初始化途中被停用，信号%s：原因都是停用的那一刻造的，调用栈里有停用它的那一处；每次读到的是同一个信号（规则 2）', async (_label, early) => {
+    const w = world();
+    const gate = deferred();
+    let life!: LifecycleCap;
+    let before: AbortSignal | undefined;
+    const registering = w.app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          life = lifecycle.use;
+          if (early) before = life.signal;
+          return gate.promise;
+        },
+      }),
+    );
+    await macrotask();
+    const takeDown = () => w.app.plugins.disable('p');
+    const disabling = takeDown();
+    const { signal } = life;
+    if (early) expect(signal).toBe(before);
+    expect(signal.aborted).toBe(true);
+    expect(signal.reason).toMatchObject({ name: 'AbortError', message: 'activation-closing', instance: 'p' });
+    expect(signal.reason.stack).toContain('takeDown');
+    expect(life.signal).toBe(signal);
+    gate.resolve();
+    await Promise.all([registering, disabling]);
   });
 
   it.each([
@@ -278,7 +297,12 @@ describe('lifecycle.signal 的时机', () => {
     await entered.promise;
     const stopping = w.app.stop();
     expect(accepted, '监听器执行时已激活的那个也已被定下要关').toBe(false);
-    expect(w.at('warn')).toContain('激活 "active" 正在关，不再收新的登记（头一条被拒的是 provide("zz-signal-late")）');
+    expect(w.signals).toContainEqual({
+      code: 'registration-refused',
+      instance: 'active',
+      kind: 'provide',
+      service: 'zz-signal-late',
+    });
     // 停机等这次 apply 落定
     releaseAll();
     await within(stopping, 2000, 'stop');
@@ -312,11 +336,11 @@ describe('旧实例关完之前不启动新实例（规则 6、15、17）', () =
     });
     await cleaning.promise;
     await macrotask();
-    expect({ reloaded, applies, state: w.status('slowstop')?.state, warns: w.at('warn') }).toEqual({
+    expect({ reloaded, applies, state: w.status('slowstop')?.state, faults: faultsIn(w.signals) }).toEqual({
       reloaded: false,
       applies: 1,
       state: 'deactivating',
-      warns: [],
+      faults: [],
     });
     slowStop.resolve();
     expect(await within(reloading, 2000, 'reload')).toEqual([true, true]);
@@ -377,7 +401,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     'disable',
     'unload',
     'reload',
-  ] as const)('apply 响应 signal：%s 很快落定，不记 error（规则 2、7、15）', async action => {
+  ] as const)('apply 响应 signal：%s 很快落定，不报故障（规则 2、7、15）', async action => {
     const w = world();
     const entered = deferred();
     let applies = 0;
@@ -397,7 +421,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     expect(await w.app.plugins[action]('responsive')).toBe(true);
     await registering;
     expect(Date.now() - started).toBeLessThan(1000);
-    expect(w.at('error')).toEqual([]);
+    expect(faultsIn(w.signals)).toEqual([]);
     if (action === 'disable') expect(w.status('responsive')?.state).toBe('disabled');
     if (action === 'unload') expect(w.status('responsive')).toBeUndefined();
     if (action === 'reload') {
@@ -435,15 +459,13 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
       applies,
       state: w.status('deaf')?.state,
       waitingFor: w.status('deaf')?.waitingFor,
-      warns: w.at('warn'),
-      errors: w.at('error'),
+      faults: faultsIn(w.signals),
     }).toEqual({
       reloaded: false,
       applies: 1,
       state: 'deactivating',
       waitingFor: [],
-      warns: [],
-      errors: [],
+      faults: [],
     });
     zombie.resolve();
     expect(await within(reloading, 2000, 'reload')).toBe(true);
@@ -471,7 +493,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     });
     await within(registering, 1000, 'register');
     await macrotask();
-    expect({ stopped, stopping, warns: w.at('warn') }).toEqual({ stopped: false, stopping: [], warns: [] });
+    expect({ stopped, stopping, faults: faultsIn(w.signals) }).toEqual({ stopped: false, stopping: [], faults: [] });
     releaseAll();
     await within(stop, 1000, 'stop');
     expect(stopping).toEqual(['根清理']);

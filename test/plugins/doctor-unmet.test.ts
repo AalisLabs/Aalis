@@ -16,10 +16,22 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
-import { defineTexts, resolveText, toSource, withText } from '../../packages/schema-i18n/src/index.js';
+import { defineTexts, resolveText, withText } from '../../packages/schema-i18n/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+
+/** 内核自己抛的一个错误：独占登记的服务又来一家提供者 */
+function exclusiveConflict(): unknown {
+  const host = new App({ logger: silent }).bind({ provide }).provide;
+  const llm = defineService<object>('llm');
+  host.use(llm, {}, { exclusive: true });
+  try {
+    host.use(llm, {});
+  } catch (error) {
+    return error;
+  }
+}
 
 // ════════════════════════════════════════════════════════════
 // 「缺」与「在等」的共享判据（packages/api-doctor/src/unmet.ts）：pending 插件没满足的 required 服务沿提供它的插件追到根。
@@ -564,64 +576,39 @@ describe('describeUnmet：启动告警、诊断与回执里的一句', () => {
   });
 
   it('按读者语言渲染：英文读者看到英文，根的失败说明是文字对象时照样翻译', () => {
-    const exclusive = Object.assign(new Error('core 的诊断句'), { code: 'exclusive-conflict', service: 'llm' });
     const unmet = unmetOf([
       plugin('a', 'pending', { requires: ['llm', 'sa'] }),
-      plugin('model', 'error', { provides: ['llm'], failure: exclusive }),
+      plugin('model', 'error', { provides: ['llm'], failure: exclusiveConflict() }),
       plugin('b', 'pending', { requires: ['sb'], provides: ['sa'] }),
       plugin('x', 'activating', { provides: ['sb'] }),
     ]).get('a');
     expect(unmet && resolveText(describeUnmet(unmet), ['en'])).toBe(
-      'missing service llm (model failed: Service llm is registered exclusively; no other provider can be added); ' +
+      'missing service llm (model failed: Service "llm" is registered exclusively, so another provider cannot be added); ' +
         'waiting for x to start',
     );
   });
 });
 
 describe('failureText：插件失败给人看的说明', () => {
-  const failed = (data: Record<string, unknown>) => ({
-    failure: Object.assign(new Error('core 的诊断句'), data),
+  it('内核自己的失败与日志里是同一句，英文读者看到英文', () => {
+    const text = failureText({ failure: exclusiveConflict() });
+    expect(typeof text === 'object' && [text.source, resolveText(text, ['en'])]).toEqual([
+      '服务 "llm" 为独占登记，不能添加另一个提供者',
+      'Service "llm" is registered exclusively, so another provider cannot be added',
+    ]);
   });
 
-  it.each([
-    [
-      { code: 'exclusive-conflict', service: 'llm' },
-      '服务 llm 为独占登记，不能再添加提供者',
-      'Service llm is registered exclusively; no other provider can be added',
-    ],
-    [
-      { code: 'service-unavailable', service: 'llm' },
-      '服务 llm 当前没有提供者',
-      'Service llm has no provider right now',
-    ],
-    [
-      { code: 'service-unavailable', service: 'llm', provider: 'p' },
-      '服务 llm 的提供者 p 当前不可用',
-      'Provider p of service llm is not available right now',
-    ],
-  ])('core 自己的失败按 code 给说明：%j', (data, source, english) => {
-    const text = failureText(failed(data));
-    expect(typeof text === 'object' && [text.source, resolveText(text, ['en'])]).toEqual([source, english]);
-  });
-
-  it('不认识的 code、没有 code 时是原值的摘要（消息后接 cause 链各层消息的首行），没有失败时 undefined', () => {
-    expect(failureText(failed({ code: 'ENOENT' }))).toBe('core 的诊断句');
-    expect(failureText(failed({}))).toBe('core 的诊断句');
+  it('没挂文字对象的是原值的摘要（消息后接 cause 链各层消息的首行），没有失败时 undefined', () => {
+    expect(failureText({ failure: Object.assign(new Error('打不开文件'), { code: 'ENOENT' }) })).toBe('打不开文件');
     const chained = new Error('打不开数据库', { cause: new Error('文件被占用\n第二行') });
     expect(failureText({ failure: chained })).toBe('打不开数据库 ← 文件被占用');
     expect(failureText({ failure: '抛出的不是 Error' })).toBe('抛出的不是 Error');
     expect(failureText({})).toBeUndefined();
   });
 
-  it('挂了文字对象的先取它，其次按 code，再其次原值的摘要', () => {
+  it('挂了文字对象的取它', () => {
     const t = defineTexts({ ns: 'test/doctor-failure', language: 'zh-CN', source: { broken: '坏了' } });
-    const texted = withText(
-      Object.assign(new Error('坏了'), { code: 'exclusive-conflict', service: 'llm' }),
-      t('broken'),
-    );
+    const texted = withText(new Error('坏了', { cause: new Error('文件被占用') }), t('broken'));
     expect(failureText({ failure: texted })).toBe(texted.text);
-    expect(toSource(failureText(failed({ code: 'exclusive-conflict', service: 'llm' })))).toBe(
-      '服务 llm 为独占登记，不能再添加提供者',
-    );
   });
 });

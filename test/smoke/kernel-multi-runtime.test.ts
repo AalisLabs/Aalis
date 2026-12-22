@@ -32,10 +32,10 @@ const EXPECTED: SmokeResult = {
   flushed: ['provider#1', 'provider#2'],
   signal: { beforeStop: [true, false], afterStop: [true, true], reasons: ['AbortError', 'AbortError'] },
   stopped: { consumer: 'disposed', provider: 'disposed' },
-  warnings: [],
+  faults: [],
 };
 
-/** 场景转译成的 ES 模块源码（没有 import，Node 以 data: URL、浏览器以虚拟源加载） */
+/** 信号记录函数与场景一起转译成的 ES 模块源码（没有 import，Node 以 data: URL、浏览器以虚拟源加载） */
 let scenario = '';
 beforeAll(() => {
   if (!existsSync(join(KERNEL_DIST, 'index.js'))) {
@@ -43,7 +43,9 @@ beforeAll(() => {
       `缺少 ${relative(ROOT, KERNEL_DIST)}/index.js：本测试跑内核的构建产物，先执行 pnpm --filter @aalis/kernel build`,
     );
   }
-  const source = readFileSync(join(HERE, 'kernel-scenario.ts'), 'utf-8');
+  const source = ['../helpers/signals.ts', 'kernel-scenario.ts']
+    .map(file => readFileSync(join(HERE, file), 'utf-8'))
+    .join('\n');
   scenario = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText;
@@ -53,8 +55,8 @@ beforeAll(() => {
 const NODE_RUNNER = `
 import { readFileSync } from 'node:fs';
 const kernel = await import('@aalis/kernel');
-const { smoke } = await import('data:text/javascript,' + encodeURIComponent(readFileSync(0, 'utf-8')));
-process.stdout.write(JSON.stringify({ resolved: import.meta.resolve('@aalis/kernel'), result: await smoke(kernel) }));
+const scenario = await import('data:text/javascript,' + encodeURIComponent(readFileSync(0, 'utf-8')));
+process.stdout.write(JSON.stringify({ resolved: import.meta.resolve('@aalis/kernel'), result: await scenario.smoke(kernel, scenario) }));
 `;
 
 describe('内核多运行时冒烟', () => {
@@ -108,8 +110,8 @@ describe('内核多运行时冒烟', () => {
     it('主线程：没有 process，场景结果符合预期', async () => {
       const out = await page.evaluate<Run>(`(async () => {
         const kernel = await import('/kernel/index.js');
-        const { smoke } = await import('/scenario.js');
-        return { process: typeof process, result: await smoke(kernel) };
+        const scenario = await import('/scenario.js');
+        return { process: typeof process, result: await scenario.smoke(kernel, scenario) };
       })()`);
       expect(out.process).toBe('undefined');
       expect(out.result).toEqual(EXPECTED);
@@ -133,9 +135,9 @@ describe('内核多运行时冒烟', () => {
 /** Worker 入口：与主线程同一段场景，结果或错误经 postMessage 交回页面 */
 const WORKER = `
 import * as kernel from '/kernel/index.js';
-import { smoke } from '/scenario.js';
+import * as scenario from '/scenario.js';
 try {
-  postMessage({ process: typeof process, result: await smoke(kernel) });
+  postMessage({ process: typeof process, result: await scenario.smoke(kernel, scenario) });
 } catch (error) {
   postMessage({ error: String(error && error.stack || error) });
 }

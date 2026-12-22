@@ -7,11 +7,8 @@ import {
   type PluginRecord,
   stateOf,
 } from '../../packages/kernel/src/orchestration/plugin-activation.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // ============================================================
 // 关闭与还没完成的初始化：关完时，初始化里迟到登记的异步清理已经落定。
@@ -174,7 +171,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
     const activating = activatePlugin(entry, {
       host,
-      report: reportTo(silentLogger()),
+      report() {},
       fall() {},
       released() {},
       progressed() {},
@@ -200,29 +197,5 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
     expect(flushed).toBe(true);
     await activating;
-  });
-});
-
-// ════════════════════════════════════════════════════════════
-// 清理项的诊断标注：清理抛错的告警点名是哪一项，否则不知道是哪个插件的哪个资源。
-// ════════════════════════════════════════════════════════════
-describe('清理抛错时点名', () => {
-  it('清理抛错记 warn 并点名是哪一项，不是一句无主的「已忽略」', async () => {
-    const lines: string[] = [];
-    const tag = (lv: string) => (m: unknown, e?: unknown) =>
-      lines.push(`${lv}|${String(m)} ${e instanceof Error ? e.message : ''}`);
-    const logger: Logger = {
-      warn: tag('warn'),
-      debug: tag('debug'),
-      info: tag('info'),
-      error: tag('error'),
-      child: () => logger,
-    };
-    const { host, activation } = createActivationFixture({ id: 'p', logger });
-    activation.resources.onDispose(() => {
-      throw new Error('boom');
-    }, 'mongo-client');
-    await closeActivations(host, activation);
-    expect(lines.find(l => l.includes('boom'))).toMatch(/^warn\|.*\[mongo-client\]/);
   });
 });

@@ -14,12 +14,7 @@
 
 本页各方法按宿主的 `app.plugins` 写。插件经 `pluginsService` 拿到的管理面不经手配置：`register(definition, instanceId?, options?)`、`reload(instanceId, { definition? })`，`getPlugin` 的条目没有 `config`。这样登记的实例读到 `App` 按这个 id 记着的配置：从没写过配置的 id 是空对象，同一个 id 卸载之后、`App` 清掉它那一份之前再登记的读到上一个实例的配置（见 [运行态与配置文档](config.md)）。别的实例生效的配置向 `config` 服务的提供者按实例 id 读（`services.use.get(config)?.(instanceId)`，拿到的是拷贝）；要改配置，经 host-config 的 `applyPluginConfig`。
 
-`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。内核抛出的失败里，下面两种是挂 `code` 与数据属性的普通 Error（`code` 的取值见包根类型 `KernelFailureCode`）：
-
-| code | 情形 | 数据 |
-|---|---|---|
-| `exclusive-conflict` | 服务为独占登记期间又登记同名提供者，或已有同名条目时以独占登记 | `service` |
-| `service-unavailable` | 业务句柄选不到提供者（`ServiceUnavailableError`） | `service`；钉住的那一家另给 `provider` |
+`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 先取文字对象，没有的取这句摘要。内核抛出的失败都挂 `code` 与数据，见 [内核的代号](kernel-codes.md#抛错)。
 
 插件显示名 `displayName` 是展示值（字符串或文字对象），类型由 `@aalis/core` 声明：内核与 core 都不读、不校验，展示方从登记上的定义读（`getPlugin(id).definition.displayName`）。
 
@@ -92,7 +87,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 **Promise** = 正常运行中其余都受理，含主体已在目标态的幂等情形；做完时兑现 true。正常运行中，对已在途卸载再次 `unload` 会 join 首次卸载，兑现时该实例已拆卸并离开注册表；进入停机后不再 join 或新增拆卸。
 
-每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/kernel` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
+每个 false 分支都记一条日志：内核判定的几种与级别见 [内核的代号](kernel-codes.md#登记与管理动作)；配置无效由 `App` 判定，登记时记 error，`reload` 时记 warn。停机完整完成信号是 `app.stop()`。
 
 管理动作只改运行态（实例配置、停用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
 

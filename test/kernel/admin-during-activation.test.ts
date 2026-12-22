@@ -13,8 +13,6 @@ import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // 管理操作撞上 activating 窗口（apply 还没返回）时的行为用例。
 //
@@ -38,7 +36,7 @@ afterEach(async () => {
 
 function makeWorld() {
   const trace: string[] = [];
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   // 测试枢纽由根提供：插件在 apply 里登记，拆卸后登记表里不得留下残留的条目
   app.bind({ provide }).provide.use(hub, new HubRegistry());
@@ -429,7 +427,7 @@ describe('reload 撞上 activating 窗口（规则 6、15）', () => {
 
 describe('管理动作把仍在初始化的激活定下要关时，当场断开它的取消信号（规则 2、8、17）', () => {
   it('停用提供者：初始化中的依赖方在定下的同步段里被 abort；已激活的依赖方此刻信号未断，开始关之后才清理', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     apps.push(app);
     const svc = defineService<{ v: number }>('zz-abort-order');
     const order: string[] = [];

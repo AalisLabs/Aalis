@@ -12,7 +12,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 //
 // 分层即目录，自下而上三级，每级只许 import 本级与更低的；最底下一级是两个并排的目录，互不引用：
 // - primitives/：原语注册表（服务容器），只认基础词汇
-// - resources/：清理链、资源记录与往外报的出口，只认自己，不引用类型词汇、原语或上层
+// - resources/：清理链与资源记录，只认基础词汇
 // - composition/：服务描述符、绑定与工厂、内置服务和插件定义，不依赖编排层
 // - orchestration/：把下层机制编排成插件生命周期与内核主类
 // src 根只留 barrel（index）。
@@ -134,7 +134,7 @@ function isSourceFile(target: string): boolean {
 function violation(layer: Layer, target: string): string | null {
   if (!isSourceFile(target)) return '解析不到 kernel/src 内的文件（相对说明符须写到文件，不认目录形式）';
   const top = target.split('/')[0];
-  if (layer === 'resources') return top === layer ? null : 'resources/ 只能引用 resources/ 内部';
+  if (layer === 'resources' && top === 'primitives') return 'resources/ 与 primitives/ 并排，互不引用';
   const targetLayer = LAYERS.indexOf(top as Layer);
   if (targetLayer >= 0) return targetLayer > LAYERS.indexOf(layer) ? `${layer}/ 不得依赖上层 ${top}/` : null;
   if (layer === 'orchestration') return null;
@@ -165,11 +165,10 @@ describe('内核内部分层（目录即层，依赖只许向下）', () => {
 
   it('包根只从这几个模块再导出：别的模块都是内部实现，类型也不经包根带出', () => {
     expect(parse(join(SRC_DIR, 'index.ts')).specifiers).toEqual([
-      './types/failure.js',
+      './types/codes.js',
       './types/management.js',
       './types/plugin.js',
       './primitives/services.js',
-      './resources/report.js',
       './composition/builtins.js',
       './composition/descriptors.js',
       './composition/plugin-definition.js',
@@ -230,6 +229,14 @@ describe('内核内部分层（目录即层，依赖只许向下）', () => {
     expect(imports).toHaveLength(2);
     for (const spec of imports) expect(violation('composition', resolveTarget(file, spec)!)).not.toBeNull();
   });
+
+  it.each([
+    ['resources', 'primitives/services.ts'],
+    ['primitives', 'resources/resources.ts'],
+    ['resources', 'types/management.ts'],
+  ] as const)('%s/ 引用 %s 被拒绝', (layer, target) => {
+    expect(violation(layer, target)).not.toBeNull();
+  });
 });
 
 /**
@@ -284,7 +291,6 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
       import { type LogLevel } from '@aalis/schema-log';
       type Entry = import('@aalis/schema-log').LogEntry;`;
     for (const path of [
-      'resources/report.ts',
       'orchestration/kernel.ts',
       'resources/disposable-chain.ts',
       'primitives/services.ts',
@@ -297,7 +303,7 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
   });
 
   it('混合值导入、动态加载、转导出与其他外部包一律拒绝', () => {
-    const file = join(SRC_DIR, 'resources/report.ts');
+    const file = join(SRC_DIR, 'resources/resources.ts');
     for (const source of [
       "import { formatLogLine } from '@aalis/schema-log';",
       "import { type LogEntry, parseLogLine } from '@aalis/schema-log';",
@@ -450,6 +456,37 @@ describe('内核不读时钟、不设定时器', () => {
   });
 });
 
+describe('内核不写给人看的句子', () => {
+  /** 一个源文件里带汉字的字符串与模板片段（`行:原文`）；注释里的不算 */
+  function sentencesIn(fileName: string, text: string): string[] {
+    const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+    const hits: string[] = [];
+    const visit = (node: ts.Node) => {
+      if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && /\p{Script=Han}/u.test(node.text)) {
+        hits.push(`${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}:${node.text}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return hits;
+  }
+
+  it('探针认得出字符串、模板与带插值的模板，注释里的不算', () => {
+    expect(sentencesIn('probe.ts', `// 注释\nconst a = '字';\nconst b = "串";\nconst c = \`\${a}头\${b}\`;`)).toEqual([
+      '2:字',
+      '3:串',
+      '4:头',
+    ]);
+  });
+
+  it('packages/kernel/src 的字符串里没有汉字：往外说的一律是代号加数据，句子由上一层写', () => {
+    const offenders = walk(SRC_DIR).flatMap(file =>
+      sentencesIn(file, readFileSync(file, 'utf-8')).map(hit => `${relToSrc(file)}:${hit}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('内核源码不含覆盖率 ignore 注释', () => {
   it('packages/kernel/src 下没有 v8 / c8 / istanbul 的 ignore 注释', () => {
     const offenders: string[] = [];
@@ -465,7 +502,7 @@ describe('内核源码不含覆盖率 ignore 注释', () => {
 //
 // 去掉注释与空行后的代码行数。上限按改动后的实测值设定，不留余量；抬高上限的提交要写明理由，不能随别的改动一并抬高。
 // 计数方法：逐字符状态机去注释（识别字符串、模板串含嵌套 ${}），再数非空行。
-const KERNEL_CODE_LINE_CEILING = 1581;
+const KERNEL_CODE_LINE_CEILING = 1619;
 
 /** 去掉注释：字符串与模板串里的 `//` `/*` 不算注释 */
 function stripComments(src: string): string {

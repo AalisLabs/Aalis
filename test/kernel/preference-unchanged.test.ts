@@ -3,8 +3,6 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, optional, provide, services } from '../../packages/kernel/src/index.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 const store = defineService<{ id: string }>('zz-pref-store');
 const macrotask = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -15,7 +13,7 @@ afterEach(async () => {
 });
 
 async function world() {
-  const app = new Kernel({ report: reportTo(silentLogger()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   const host = app.bind({ provide, services, store: optional(store) });
   host.provide.use(store, { id: 'a' }, { entryId: 'root/a' });

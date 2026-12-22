@@ -10,12 +10,11 @@ import {
   services,
 } from '../../packages/kernel/src/index.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
+import { recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // 从契约到使用方纵向走一遍：插件声明描述符，拿按激活绑定的接口。
@@ -102,15 +101,8 @@ afterEach(async () => {
 });
 
 function world() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug: () => {},
-    info: () => {},
-    warn: (message: unknown, ...rest: unknown[]) => warnings.push([message, ...rest].map(String).join(' ')),
-    error: () => {},
-    child: () => logger,
-  };
-  const app = createInspectableKernel({ report: reportTo(logger) });
+  const { report, signals } = recordSignals();
+  const app = createInspectableKernel({ report });
   const created: Activation[] = [];
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */
@@ -119,7 +111,7 @@ function world() {
     created.push(activation);
     return activation;
   };
-  return { app, warnings, create, host: app.bind({ provide, services }) };
+  return { app, signals, create, host: app.bind({ provide, services }) };
 }
 
 /** 提供 zz-hub 的插件（第三方提供者，走同一套定义入口） */
@@ -328,7 +320,7 @@ describe('失败回滚', () => {
   });
 
   it('重挂中途某条 register 抛错：其余照挂、该条留待重试，批次的撤回没有丢（规则 4、8、11）', async () => {
-    const { app, host, warnings } = world();
+    const { app, host, signals } = world();
     const first = makeHub('first');
     host.provide.use(hub, first);
     const flaky: HubItem = { name: 'flaky' };
@@ -349,7 +341,13 @@ describe('失败回滚', () => {
     host.provide.use(hub, second, { priority: 9, entryId: 'root/second' });
     expect(first.list(), '旧提供者上的整批已撤').toEqual([]);
     expect(second.list()).toEqual(['a', 'b']);
-    expect(warnings.some(w => w.includes('"flaky" 失败（保留待重试）'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'registration-failed',
+      instance: 'batch',
+      service: hub.name,
+      key: 'flaky',
+      error: new Error('second: 拒绝登记 flaky'),
+    });
     // 再换一次：second 上已挂的两条必须被撤回（那次抛错没有让批次的 cleanup 丢失），flaky 被重试
     flaky.failOnRegister = false;
     const third = makeHub('third');
@@ -375,7 +373,7 @@ describe('失败回滚', () => {
 
 describe('关闭契约', () => {
   it('批量撤回：同步抛错、异步拒绝各自隔离，慢撤回被卸载等到；无未处理拒绝（规则 3、4）', async () => {
-    const { app, warnings } = world();
+    const { app, signals } = world();
     const instance = makeHub();
     await app.plugins.register(hubProvider(instance));
     await app.plugins.register(
@@ -402,8 +400,20 @@ describe('关闭契约', () => {
       process.off('unhandledRejection', onEscape);
     }
     expect(escaped).toEqual([]);
-    expect(warnings.some(w => w.includes('撤回抛错'))).toBe(true);
-    expect(warnings.some(w => w.includes('拒绝'))).toBe(true);
+    expect(signals).toContainEqual({
+      code: 'withdraw-threw',
+      instance: 'mixed',
+      service: hub.name,
+      key: 'throws',
+      error: new Error('off throws 同步抛错'),
+    });
+    expect(signals).toContainEqual({
+      code: 'withdraw-rejected',
+      instance: 'mixed',
+      service: hub.name,
+      key: 'rejects',
+      error: new Error('off rejects 拒绝'),
+    });
   });
 
   it('手动退订与同键替换启动的异步撤回，由随后的关闭等到（规则 1、3）', async () => {
@@ -422,8 +432,8 @@ describe('关闭契约', () => {
     expect(instance.list()).toEqual([]);
   });
 
-  it('关闭中迟到的登记（apply 跨 await）：被拒，同一次激活只记一条 warn、点出头一条，不进枢纽；迟到的 onDispose 仍被执行（规则 2）', async () => {
-    const { app, warnings } = world();
+  it('关闭中迟到的登记（apply 跨 await）：被拒，同一次激活只报一条、点出头一条，不进枢纽；迟到的 onDispose 仍被执行（规则 2）', async () => {
+    const { app, signals } = world();
     const instance = makeHub();
     await app.plugins.register(hubProvider(instance));
     const started = deferred();
@@ -452,8 +462,8 @@ describe('关闭契约', () => {
     await registering;
     await unloading;
     expect(instance.list()).toEqual([]);
-    expect(warnings.filter(w => w.includes('正在关，不再收新的登记'))).toEqual([
-      '激活 "late" 正在关，不再收新的登记（头一条被拒的是 zz-hub 登记 "late"）',
+    expect(signals.filter(signal => signal.code === 'registration-refused')).toEqual([
+      { code: 'registration-refused', instance: 'late', kind: 'registrar', service: hub.name, key: 'late' },
     ]);
     expect(lateCleanup, '迟到的资源清理不泄漏').toBe(true);
   });

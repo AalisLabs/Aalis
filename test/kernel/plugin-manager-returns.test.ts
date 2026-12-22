@@ -7,18 +7,16 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/kernel/src/index.js';
-import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
 //   当场返回 false = 主体不在注册表、本次动作被状态 / 政策规则挡下，或入参校验不过；其余受理，返回做完时兑现 true 的 Promise，含幂等。
-// 本文件测五个动作的返回值与 register 被拒时的日志级别。
+// 本文件测五个动作的返回值与 register 被拒时的信号。
 
 function silentApp(): Kernel {
-  return new Kernel({ report: reportTo(silentLogger()) });
+  return new Kernel({ report() {} });
 }
 
 const plugin = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
@@ -47,17 +45,15 @@ describe('返回值的形状（规则 15、16）', () => {
 
 describe('register 的返回值', () => {
   it('注册为 disabled 态也是登记（true）（规则 15、17）', async () => {
-    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const app = new Kernel({ report() {} });
     expect(await app.plugins.register(plugin('p'), undefined, { disabled: true })).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     await app.stop();
   });
 
-  it('实例 id 与宿主根的 id（root）或位次（空串）相同：false + warn 一次 + 不登记，与重名同一句（规则 15）', async () => {
-    const hub = new LogHub();
-    const lines: string[] = [];
-    hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'warn', hub)) });
+  it('实例 id 与宿主根的 id（root）或位次（空串）相同：false + 报一次 + 不登记，与重名同一代号（规则 15）', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
 
     expect(app.plugins.register(plugin('root'))).toBe(false);
     expect(app.plugins.register(plugin(''))).toBe(false);
@@ -65,12 +61,12 @@ describe('register 的返回值', () => {
     expect(app.plugins.register(plugin('p'), '')).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
 
-    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    expect(lines).toEqual([
-      'warn:实例 id "root" 已被占用，跳过',
-      'warn:实例 id "" 已被占用，跳过',
-      'warn:实例 id "root" 已被占用，跳过',
-      'warn:实例 id "" 已被占用，跳过',
+    await macrotask(); // 管理器的信号推迟一个微任务交给宿主
+    expect(faultsIn(signals)).toEqual([
+      { code: 'instance-occupied', instance: 'root' },
+      { code: 'instance-occupied', instance: '' },
+      { code: 'instance-occupied', instance: 'root' },
+      { code: 'instance-occupied', instance: '' },
     ]);
     await app.stop();
   });
@@ -89,11 +85,9 @@ describe('register 的返回值', () => {
     await app.stop();
   });
 
-  it('手写 uses 非描述符：false + error，不登记（规则 15；接口约定「描述符」）', async () => {
-    const hub = new LogHub();
-    const lines: string[] = [];
-    hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'warn', hub)) });
+  it('手写 uses 非描述符：false + 报定义无效，不登记（规则 15；接口约定「描述符」）', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
 
     expect(
       app.plugins.register({
@@ -103,20 +97,22 @@ describe('register 的返回值', () => {
       } as unknown as PluginDefinition),
     ).toBe(false);
     expect(app.plugins.getPlugin('bad-uses')).toBeUndefined();
-    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    expect(
-      lines.filter(l => l.startsWith('error:') && l.includes('拒绝注册') && l.includes('不是服务描述符')),
-    ).toHaveLength(1);
+    await macrotask(); // 管理器的信号推迟一个微任务交给宿主
+    expect(signals.filter(signal => signal.code === 'plugin-register-invalid')).toEqual([
+      {
+        code: 'plugin-register-invalid',
+        instance: '',
+        error: expect.objectContaining({ code: 'plugin-uses-invalid-descriptor', plugin: 'bad-uses', key: 'x' }),
+      },
+    ]);
     await app.stop();
   });
 });
 
-describe('register 被拒时的日志级别', () => {
-  it('实例因此不会运行的记 error；重名的重复注册只是被忽略，记 warn；停机中被拒记 debug', async () => {
-    const hub = new LogHub();
-    const lines: string[] = [];
-    hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'debug', hub)) });
+describe('register 被拒时的信号', () => {
+  it('定义无效、重名与停机中被拒各报对应的代号', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     expect(await app.plugins.register(plugin('p'))).toBe(true);
 
     expect(app.plugins.register({ name: 'no-apply' } as PluginDefinition), '定义校验失败').toBe(false);
@@ -125,8 +121,18 @@ describe('register 被拒时的日志级别', () => {
     expect(app.plugins.register(plugin('late')), '停机中').toBe(false);
     await stopping;
 
-    const refusals = lines.filter(l => /拒绝注册|已被占用|停机态/.test(l)).map(l => l.split(':')[0]);
-    expect(refusals).toEqual(['error', 'warn', 'debug']);
+    const refusals = signals.filter(
+      ({ code }) => code === 'plugin-register-invalid' || code === 'instance-occupied' || code === 'action-refused',
+    );
+    expect(refusals).toEqual([
+      {
+        code: 'plugin-register-invalid',
+        instance: '',
+        error: expect.objectContaining({ code: 'plugin-apply-not-function', plugin: 'no-apply' }),
+      },
+      { code: 'instance-occupied', instance: 'p' },
+      { code: 'action-refused', action: 'register', instance: 'late', reason: 'stopping' },
+    ]);
   });
 });
 
@@ -206,17 +212,21 @@ describe('已经启用的登记上再调 enable（规则 15）', () => {
   });
 });
 
-describe('enable / disable / reload 的 false 分支与停用着的登记', () => {
-  it('主体不在注册表：三个动作都是 false，且各记一条 debug 而非静默（规则 15）', async () => {
-    const hub = new LogHub();
-    const lines: string[] = [];
-    hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'debug', hub)) });
+describe('管理动作的 false 分支与停用着的登记', () => {
+  it('主体不在注册表：四个动作都是 false，且各报一条（规则 15）', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     expect(app.plugins.enable('nobody')).toBe(false);
     expect(app.plugins.disable('nobody')).toBe(false);
     expect(app.plugins.reload('nobody')).toBe(false);
-    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    expect(lines.filter(l => l.startsWith('debug:') && l.includes('"nobody" 不在注册表'))).toHaveLength(3);
+    expect(app.plugins.unload('nobody')).toBe(false);
+    await macrotask(); // 管理器的信号推迟一个微任务交给宿主
+    expect(signals.filter(signal => signal.code === 'action-refused')).toEqual([
+      { code: 'action-refused', instance: 'nobody', action: 'enable', reason: 'absent' },
+      { code: 'action-refused', instance: 'nobody', action: 'disable', reason: 'absent' },
+      { code: 'action-refused', instance: 'nobody', action: 'reload', reason: 'absent' },
+      { code: 'action-refused', instance: 'nobody', action: 'unload', reason: 'absent' },
+    ]);
     await app.stop();
   });
 
@@ -250,8 +260,9 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     await app.stop();
   });
 
-  it('卸载在途（正在关）：enable / disable 为 false（被卸载的登记对管理路径单向）（规则 15、17）', async () => {
-    const app = silentApp();
+  it('卸载在途（正在关）：enable / disable 为 false、各报一条（被卸载的登记对管理路径单向）（规则 15、17）', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     const gate = deferred();
     const cleaning = deferred();
     await app.plugins.register(
@@ -274,16 +285,18 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     expect(app.plugins.disable('p')).toBe(false);
     gate.resolve();
     await unloading;
+    expect(signals.filter(signal => signal.code === 'action-refused')).toEqual([
+      { code: 'action-refused', instance: 'p', action: 'enable', reason: 'unloading' },
+      { code: 'action-refused', instance: 'p', action: 'disable', reason: 'unloading' },
+    ]);
     await app.stop();
   });
 });
 
-describe('拒收日志的错误', () => {
-  it('定义校验失败、新定义校验失败：抛出的错误作日志的附加参数，不拼进消息', async () => {
-    const calls: Array<{ message: string; args: unknown[] }> = [];
-    const record = (message: string, ...args: unknown[]) => void calls.push({ message, args });
-    const logger = { debug: record, info: record, warn: record, error: record, child: () => logger };
-    const app = new Kernel({ report: reportTo(logger) });
+describe('拒收信号带的错误', () => {
+  it('定义校验失败、新定义校验失败：信号带着抛出的原错误', async () => {
+    const { report, signals } = recordSignals();
+    const app = new Kernel({ report });
     const definitionError = new Error('uses 读取失败');
     const updateError = new Error('新定义的 uses 读取失败');
     const odd = (error: Error) =>
@@ -297,12 +310,13 @@ describe('拒收日志的错误', () => {
     expect(app.plugins.register(odd(definitionError))).toBe(false);
     expect(await app.plugins.register(plugin('live'))).toBe(true);
     expect(app.plugins.reload('live', { definition: odd(updateError) })).toBe(false);
-    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    for (const error of [definitionError, updateError]) {
-      const call = calls.find(c => c.args.includes(error));
-      expect(call, error.message).toBeDefined();
-      expect(call?.message).not.toContain(error.message);
-    }
+    await macrotask(); // 管理器的信号推迟一个微任务交给宿主
+    expect(faultsIn(signals)).toEqual([
+      { code: 'plugin-register-invalid', instance: '', error: definitionError },
+      { code: 'plugin-reload-invalid', instance: 'live', error: updateError },
+    ]);
+    expect(signals.find(signal => signal.code === 'plugin-register-invalid')?.error).toBe(definitionError);
+    expect(signals.find(signal => signal.code === 'plugin-reload-invalid')?.error).toBe(updateError);
     await app.stop();
   });
 });

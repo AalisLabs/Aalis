@@ -13,16 +13,15 @@ import { ActivationHost } from '../../packages/kernel/src/orchestration/activati
 import { PluginManager } from '../../packages/kernel/src/orchestration/plugin.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
 import { Resources } from '../../packages/kernel/src/resources/resources.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { reporterTo, reportTo } from '../helpers/report-to.js';
+import { faultsIn, recordSignals } from '../helpers/signals.js';
 
 // ════════════════════════════════════════════════════════════
 // watch：「可能变了，请重读」的订阅。选择层的 caps.xxx.watch 看一个服务的提供者与选择，plugins.watch 看插件状态，
 // 两处同一套规则：
 //   - 登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；
 //   - 已退订的、订阅方已被定下要关的不调；抛错与拒绝只记在订阅方名下；
-//   - 被定下要关之后登记拒收，同一次激活只告警一条；订阅随这次激活撤回。
+//   - 被定下要关之后登记拒收，同一次激活只报一条；订阅随这次激活撤回。
 // ════════════════════════════════════════════════════════════
 
 const apps: Kernel[] = [];
@@ -37,21 +36,14 @@ const microtask = async () => {
 };
 
 /**
- * 一个 Kernel 与它的 warn 记录。构造 Kernel 时宿主的根登记内置服务，排下了一次评估；调用方 await 本函数时让出执行，这次评估在这期间先做完，
+ * 一个 Kernel 与它的信号记录。构造 Kernel 时宿主的根登记内置服务，排下了一次评估；调用方 await 本函数时让出执行，这次评估在这期间先做完，
  * 之后登记的订阅才不会收到这一次的通知
  */
 async function world() {
-  const warns: string[] = [];
-  const scoped = (scope: string): Logger => ({
-    debug() {},
-    info() {},
-    warn: (...args: unknown[]) => void warns.push(`[${scope}] ${args.map(String).join(' ')}`),
-    error() {},
-    child: name => scoped(`${scope}:${name}`),
-  });
-  const app = new Kernel({ report: reportTo(scoped('aalis')) });
+  const { report, signals } = recordSignals();
+  const app = new Kernel({ report });
   apps.push(app);
-  return { app, warns };
+  return { app, signals };
 }
 
 const model = defineService<{ tag: string }>('watch-test:model');
@@ -204,7 +196,7 @@ describe('选择层的 watch', () => {
   });
 
   it('回调抛错或拒绝：只记在订阅方名下，别的订阅者照常收到（规则 4）', async () => {
-    const { app, warns } = await world();
+    const { app, signals } = await world();
     let good = 0;
     await Promise.all([
       app.plugins.register(
@@ -232,14 +224,14 @@ describe('选择层的 watch', () => {
     app.bind({ provide }).provide.use(model, { tag: 'a' });
     await tick();
     expect(good).toBe(1);
-    expect(warns).toEqual([
-      '[aalis:bad] watch-test:model 的 watch 回调抛错（已忽略）: Error: 同步抛',
-      '[aalis:bad] watch-test:model 的 watch 回调抛错（已忽略）: Error: 异步拒',
+    expect(faultsIn(signals)).toEqual([
+      { code: 'watch-failed', instance: 'bad', service: model.name, error: new Error('同步抛') },
+      { code: 'watch-failed', instance: 'bad', service: model.name, error: new Error('异步拒') },
     ]);
   });
 
-  it('激活被定下要关之后登记：拒收，同一次激活只告警一条（规则 2）', async () => {
-    const { app, warns } = await world();
+  it('激活被定下要关之后登记：拒收，同一次激活只报一条（规则 2）', async () => {
+    const { app, signals } = await world();
     let calls = 0;
     let selection!: { watch(fn: () => void): () => void };
     await app.plugins.register(
@@ -263,7 +255,9 @@ describe('选择层的 watch', () => {
     await heard.promise;
     expect(calls).toBe(0);
     // 同一次激活被拒的登记只记头一条
-    expect(warns).toEqual(['[aalis:p] 激活 "p" 正在关，不再收新的登记（头一条被拒的是 watch-test:model 的 watch）']);
+    expect(faultsIn(signals)).toEqual([
+      { code: 'registration-refused', instance: 'p', kind: 'watch', service: model.name },
+    ]);
   });
 });
 
@@ -422,7 +416,7 @@ describe('plugins.watch', () => {
   });
 
   it('回调抛错：宿主经 app.plugins 登记的记在根名下，插件登记的记在插件名下（规则 4）', async () => {
-    const { app, warns } = await world();
+    const { app, signals } = await world();
     app.plugins.watch(() => {
       throw new Error('宿主的回调');
     });
@@ -437,15 +431,17 @@ describe('plugins.watch', () => {
       }),
     );
     await tick();
-    // 每次评估做完各通知一次，同一条告警可能记几遍
-    expect([...new Set(warns)]).toEqual([
-      '[aalis] plugins 的 watch 回调抛错（已忽略）: Error: 宿主的回调',
-      '[aalis:observer] plugins 的 watch 回调抛错（已忽略）: Error: 插件的回调',
-    ]);
+    // 每次评估做完各通知一次，同一条信号可能报几遍
+    const faults = faultsIn(signals);
+    const host = { code: 'watch-failed', instance: '', service: 'plugins', error: new Error('宿主的回调') };
+    const plugin = { code: 'watch-failed', instance: 'observer', service: 'plugins', error: new Error('插件的回调') };
+    expect(faults[0]).toEqual(host);
+    expect(faults).toContainEqual(plugin);
+    for (const fault of faults) expect([host, plugin]).toContainEqual(fault);
   });
 
-  it('激活被定下要关之后登记：拒收，同一次激活只告警一条（规则 2）', async () => {
-    const { app, warns } = await world();
+  it('激活被定下要关之后登记：拒收，同一次激活只报一条（规则 2）', async () => {
+    const { app, signals } = await world();
     let calls = 0;
     let handle!: { watch(fn: () => void): () => void };
     await app.plugins.register(
@@ -467,14 +463,13 @@ describe('plugins.watch', () => {
     await heard.promise;
     expect(calls).toBe(0);
     // 同一次激活被拒的登记只记头一条
-    expect(warns).toEqual([
-      '[aalis:observer] 激活 "observer" 正在关，不再收新的登记（头一条被拒的是 plugins 的 watch）',
+    expect(faultsIn(signals)).toEqual([
+      { code: 'registration-refused', instance: 'observer', kind: 'watch', service: 'plugins' },
     ]);
   });
 });
 
 describe('订阅的摘除', () => {
-  const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
   /** 记下挂上与摘下的变更来源 */
   function source() {
     const hooked = new Set<() => void>();
@@ -486,7 +481,7 @@ describe('订阅的摘除', () => {
   }
 
   it('退订把订阅从来源上摘掉，重复退订无害', () => {
-    const resources = new Resources('r', reporterTo(quiet), { cut: cuts => void cuts(), afterCleanup: () => {} });
+    const resources = new Resources('r', () => {}, { cut: cuts => void cuts(), afterCleanup: () => {} });
     const { hooked, hook } = source();
     const off = resources.watch('x', hook, () => {});
     expect(hooked.size).toBe(1);
@@ -497,7 +492,7 @@ describe('订阅的摘除', () => {
   });
 
   it('没退订的订阅在关闭的撤回段摘掉', async () => {
-    const resources = new Resources('r', reporterTo(quiet), { cut: cuts => void cuts(), afterCleanup: () => {} });
+    const resources = new Resources('r', () => {}, { cut: cuts => void cuts(), afterCleanup: () => {} });
     const { hooked, hook } = source();
     resources.watch('x', hook, () => {});
     await resources.close();
@@ -505,7 +500,7 @@ describe('订阅的摘除', () => {
   });
 
   it('plugins.watch 交出的来源：摘掉之后评估做完不再通知它', async () => {
-    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), reportTo(quiet)), reportTo(quiet));
+    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), () => {}), () => {});
     let pokes = 0;
     let unhook = (): unknown => undefined;
     // 订阅方的替身：只接下来源，自己挂一个计数的通知
