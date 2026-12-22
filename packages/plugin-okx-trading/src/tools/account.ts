@@ -1,5 +1,8 @@
 import { errJson, type PageLimitCfg, pickLimit, type RegFn, truncate } from './_shared.js';
 
+/** 近 7 天与近 3 个月账单流水的 type 的说明 */
+const BILL_TYPE_DESCRIPTION = '账单类型：1=划转 2=交易 3=交割 4=自动换币 5=强平 6=保证金划转 7=扣息 8=资金费 等';
+
 export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void {
   reg({
     definition: {
@@ -204,7 +207,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           properties: {
             instType: { type: 'string', description: '产品类型' },
             ccy: { type: 'string', description: '币种' },
-            type: { type: 'string', description: '账单类型：1=划转 2=交易 3=交割 4=强平 5=保证金划转 等' },
+            type: { type: 'string', description: BILL_TYPE_DESCRIPTION },
             limit: {
               type: 'number',
               description: `条数，默认 ${pageLimit.defaultLimit}，最多 ${pageLimit.maxLimit}`,
@@ -241,7 +244,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           properties: {
             instType: { type: 'string', description: '产品类型' },
             ccy: { type: 'string', description: '币种' },
-            type: { type: 'string', description: '账单类型' },
+            type: { type: 'string', description: BILL_TYPE_DESCRIPTION },
             limit: {
               type: 'number',
               description: `条数，默认 ${pageLimit.defaultLimit}，最多 ${pageLimit.maxLimit}`,

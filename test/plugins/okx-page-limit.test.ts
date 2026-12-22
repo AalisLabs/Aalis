@@ -25,7 +25,7 @@ const PAGED_TOOLS = [
 /** 各工具的必填参数 */
 const REQUIRED_ARGS: Record<string, Record<string, unknown>> = {
   okx_get_fills_archive: { instType: 'SPOT' },
-  okx_get_algo_order_history: { ordType: 'conditional' },
+  okx_get_algo_order_history: { ordType: 'conditional', state: 'effective' },
 };
 
 type ToolSpec = Omit<RegisteredTool, 'pluginName'>;

@@ -1,4 +1,4 @@
-import { errJson, type PageLimitCfg, pickLimit, type RegFn, truncate } from './_shared.js';
+import { errJson, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
 
 export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: PageLimitCfg): void {
   reg({
@@ -14,7 +14,7 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
             tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
             side: { type: 'string', description: '方向：buy / sell' },
             ordType: { type: 'string', description: '策略类型：conditional / oco / trigger' },
-            sz: { type: 'string', description: '数量' },
+            sz: { type: 'string', description: SZ_DESCRIPTION },
             posSide: { type: 'string', description: '持仓方向' },
             tpTriggerPx: { type: 'string', description: '止盈触发价' },
             tpOrdPx: { type: 'string', description: '止盈委托价（-1 表示市价）' },
@@ -115,11 +115,16 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
       type: 'function',
       function: {
         name: 'okx_get_algo_order_history',
-        description: '查询策略委托历史订单（已完成/已取消/已触发的止盈止损和计划委托）',
+        description: '查询策略委托历史订单（已触发/已撤销/委托失败的止盈止损和计划委托）。state 与 algoId 必须给一个',
         parameters: {
           type: 'object',
           properties: {
             ordType: { type: 'string', description: '订单类型：conditional / oco / trigger' },
+            state: {
+              type: 'string',
+              description: '状态：effective(已触发生效) / canceled(已撤销) / order_failed(委托失败)',
+            },
+            algoId: { type: 'string', description: '策略订单 ID' },
             instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '产品 ID' },
             limit: {
@@ -133,10 +138,15 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
       },
     },
     handler: async (args, client) => {
+      if (!args.state && !args.algoId) {
+        return errJson('state（effective / canceled / order_failed）与 algoId 必须给一个，这次没有查询');
+      }
       try {
         const limit = pickLimit(args, pageLimit);
         const r = await client.getAlgoOrderHistory(
           args.ordType as string,
+          args.state as string | undefined,
+          args.algoId as string | undefined,
           args.instType as string | undefined,
           args.instId as string | undefined,
           limit,

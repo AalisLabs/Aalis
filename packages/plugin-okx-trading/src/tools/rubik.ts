@@ -60,12 +60,12 @@ export function registerRubikTools(reg: RegFn): void {
       type: 'function',
       function: {
         name: 'okx_get_taker_volume',
-        description: '获取 Taker 主动买入/卖出量，判断买方卖方力量对比。instType: SPOT(现货) / FUTURES(合约)',
+        description: '获取 Taker 主动买入/卖出量，判断买方卖方力量对比。instType: SPOT(现货) / CONTRACTS(合约)',
         parameters: {
           type: 'object',
           properties: {
             ccy: { type: 'string', description: '币种' },
-            instType: { type: 'string', description: '产品类型：SPOT / FUTURES' },
+            instType: { type: 'string', description: '产品类型：SPOT / CONTRACTS' },
             period: { type: 'string', description: '时间周期：5m / 1H / 1D' },
           },
           required: ['ccy', 'instType'],

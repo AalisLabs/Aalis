@@ -389,10 +389,19 @@ export class OkxClient {
     return this.request('GET', '/api/v5/trade/orders-algo-pending', { ordType, instType, instId });
   }
 
-  /** 查询历史策略委托 */
-  async getAlgoOrderHistory(ordType: string, instType?: string, instId?: string, limit?: number) {
+  /** 查询历史策略委托（state 与 algoId 必须给一个） */
+  async getAlgoOrderHistory(
+    ordType: string,
+    state?: string,
+    algoId?: string,
+    instType?: string,
+    instId?: string,
+    limit?: number,
+  ) {
     return this.request('GET', '/api/v5/trade/orders-algo-history', {
       ordType,
+      state,
+      algoId,
       instType,
       instId,
       limit: limit ? String(limit) : undefined,
@@ -466,9 +475,9 @@ export class OkxClient {
 
   // ========== 公共数据 ==========
 
-  /** 获取交易产品列表 */
-  async getInstruments(instType: string, instId?: string) {
-    return this.request('GET', '/api/v5/public/instruments', { instType, instId });
+  /** 获取交易产品列表（instType 为 OPTION 时必须给 instFamily） */
+  async getInstruments(instType: string, instId?: string, instFamily?: string) {
+    return this.request('GET', '/api/v5/public/instruments', { instType, instId, instFamily });
   }
 
   /** 获取标记价格 */

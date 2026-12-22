@@ -119,6 +119,7 @@ export function registerMarketTools(reg: RegFn): void {
           properties: {
             instType: { type: 'string', description: '产品类型' },
             instId: { type: 'string', description: '可选，查看特定产品' },
+            instFamily: { type: 'string', description: '交易品种，如 BTC-USD；instType 为 OPTION 时必填' },
           },
           required: ['instType'],
           additionalProperties: false,
@@ -127,7 +128,11 @@ export function registerMarketTools(reg: RegFn): void {
     },
     handler: async (args, client) => {
       try {
-        const r = await client.getInstruments(args.instType as string, args.instId as string | undefined);
+        const r = await client.getInstruments(
+          args.instType as string,
+          args.instId as string | undefined,
+          args.instFamily as string | undefined,
+        );
         return JSON.stringify(truncate(r.data, 30));
       } catch (e) {
         return errJson(e);

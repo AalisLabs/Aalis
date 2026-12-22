@@ -1,4 +1,8 @@
-import { errJson, type PageLimitCfg, pickLimit, type RegFn, truncate } from './_shared.js';
+import { errJson, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
+
+/** 单笔与批量下单的 tgtCcy 的说明 */
+const TGT_CCY_DESCRIPTION =
+  '现货市价单的 sz 按哪种货币算：base_ccy(交易货币) / quote_ccy(计价货币)，不写时买入按 quote_ccy、卖出按 base_ccy；只对现货市价单有效';
 
 export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: PageLimitCfg): void {
   reg({
@@ -6,7 +10,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
       type: 'function',
       function: {
         name: 'okx_place_order',
-        description: `下单交易 (${modeLabel})。现货用 tdMode=cash，合约用 cross/isolated。市价单不需要 px，限价单必须指定 px。sz 为交易数量。`,
+        description: `下单交易 (${modeLabel})。现货用 tdMode=cash，合约用 cross/isolated。市价单不需要 px，限价单必须指定 px。`,
         parameters: {
           type: 'object',
           properties: {
@@ -14,10 +18,10 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
             tdMode: { type: 'string', description: '交易模式：cash(现货) / cross(全仓) / isolated(逐仓)' },
             side: { type: 'string', description: '方向：buy / sell' },
             ordType: { type: 'string', description: '订单类型：market(市价) / limit(限价) / post_only / fok / ioc' },
-            sz: { type: 'string', description: '数量' },
+            sz: { type: 'string', description: SZ_DESCRIPTION },
             px: { type: 'string', description: '价格（限价单必填）' },
             posSide: { type: 'string', description: '持仓方向：long / short / net（双向持仓时需指定）' },
-            tgtCcy: { type: 'string', description: '市价单的计量单位：base_ccy(交易货币) / quote_ccy(计价货币)' },
+            tgtCcy: { type: 'string', description: TGT_CCY_DESCRIPTION },
           },
           required: ['instId', 'tdMode', 'side', 'ordType', 'sz'],
           additionalProperties: false,
@@ -87,7 +91,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
             instId: { type: 'string', description: '产品 ID' },
             ordId: { type: 'string', description: '订单 ID' },
             clOrdId: { type: 'string', description: '客户自定义订单 ID' },
-            newSz: { type: 'string', description: '新数量' },
+            newSz: { type: 'string', description: '改后的总数量，含已成交的部分' },
             newPx: { type: 'string', description: '新价格' },
           },
           required: ['instId'],
@@ -222,9 +226,10 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
                   tdMode: { type: 'string' },
                   side: { type: 'string' },
                   ordType: { type: 'string' },
-                  sz: { type: 'string' },
+                  sz: { type: 'string', description: SZ_DESCRIPTION },
                   px: { type: 'string' },
                   posSide: { type: 'string' },
+                  tgtCcy: { type: 'string', description: TGT_CCY_DESCRIPTION },
                 },
                 required: ['instId', 'tdMode', 'side', 'ordType', 'sz'],
               },

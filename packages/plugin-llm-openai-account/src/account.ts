@@ -166,7 +166,7 @@ interface Pending {
   timer?: ReturnType<typeof setTimeout>;
   /** 回调已经来过（state 对得上的那一次），之后的不再处理 */
   answered: boolean;
-  /** 点登录时退出过几次：之后又退出了的，这次登录作废 */
+  /** 点登录时点过几次退出登录：之后又点了的，这次登录作废 */
   signOuts: number;
 }
 
@@ -185,8 +185,8 @@ interface AccountDeps {
   render(text: TextRef): string;
   /** 登录状态变了（登录、退出、失效、等待结束）：更新模型条目与账号页 */
   changed(): Promise<void>;
-  /** 续期换了令牌，到期时刻随之变了：账号页重取 */
-  renewed(): void;
+  /** 不用更新模型条目时只让账号页重取：续期换了令牌、到期时刻随之变了，或点了退出登录、还没排到 */
+  invalidatePage(): void;
 }
 
 /**
@@ -199,7 +199,7 @@ export class Account {
   /** 凭据文件里的那份：写进去了才换上。与 creds 不是同一份时，文件里的还不是现在的（上一次写不进） */
   private stored: Credentials | undefined;
   private pending: Pending | undefined;
-  /** 退出过几次，见 Pending.signOuts */
+  /** 点过几次退出登录，见 Pending.signOuts */
   private signOuts = 0;
   /** 改登录状态的操作排成的队尾 */
   private queue: Promise<unknown> = Promise.resolve();
@@ -336,7 +336,7 @@ export class Account {
     // 先换上内存里的再写盘：写不进时报存不了凭据，换来的照样用，再续期用的也是它
     const next = sessionOf(body, session);
     this.creds = { ...creds, session: next };
-    this.deps.renewed();
+    this.deps.invalidatePage();
     await this.save(this.creds);
     return next;
   }
@@ -370,13 +370,16 @@ export class Account {
 
   /**
    * 点了「登录」：先关掉上一次没完成的，在 127.0.0.1 的空闲端口上开回调口，备好 PKCE、state、nonce 与授权链接，10 分钟没完成
-   * 就关掉。这台机器的标识在第一次登录之前存下；已登记过的沿用 client id、带上次的邮箱，第一次的带应用名做动态注册
+   * 就关掉。这台机器的标识在第一次登录之前存下；已登记过的沿用 client id、带上次的邮箱，第一次的带应用名做动态注册。排队期间
+   * 点了退出登录的作废，不开回调口
    */
   signIn(): Promise<void> {
-    return this.exclusive(() => this.start());
+    const { signOuts } = this;
+    return this.exclusive(() => this.start(signOuts));
   }
 
-  private async start(): Promise<void> {
+  private async start(signOuts: number): Promise<void> {
+    if (signOuts !== this.signOuts) throw new TextError(t('callbackStale'));
     this.cancel();
     this.lastError = undefined;
     if (!this.creds) await this.save({ hostId: `urn:uuid:${crypto.randomUUID()}` });
@@ -393,7 +396,7 @@ export class Account {
       redirect: '',
       clientId: creds.clientId,
       answered: false,
-      signOuts: this.signOuts,
+      signOuts,
     };
     const server = await this.deps.network.serve(
       { host: '127.0.0.1', port: 0 },
@@ -499,8 +502,8 @@ export class Account {
   }
 
   /**
-   * 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存；点登录之后退出过的作废。本机还没有 client id 时，动态注册签发的
-   * 那个在换令牌之前先存下：换令牌没成也留着，再点登录沿用它，不再登记一个应用
+   * 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存；点登录之后点过退出登录的作废。本机还没有 client id 时，动态注册
+   * 签发的那个在换令牌之前先存下：换令牌没成也留着，再点登录沿用它，不再登记一个应用
    */
   private async complete(pending: Pending, params: URLSearchParams): Promise<void> {
     if (pending.signOuts !== this.signOuts) throw new TextError(t('callbackStale'));
@@ -538,16 +541,20 @@ export class Account {
   }
 
   /**
-   * 退出登录：一进来就中止 untilSignOut，在飞的生成请求随之停下，状态算没登录、不再交出令牌。排到时作废排在后面的登录回调，
-   * 先清掉内存里的令牌、换上新的 untilSignOut、撤下模型条目，再吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销
-   * 成没成（含插件停下、吊销的请求随之中止）都把留下登记信息的凭据写盘，之前没写进文件的这时同样再写。写进去了交回远端确认
-   * 吊销了没有；写不进时报存不了凭据，吊销也没成的一并写明，本地照样已退出。停下时 close 等这次写盘落定
+   * 退出登录：一进来就中止 untilSignOut，在飞的生成请求随之停下，状态算没登录、不再交出令牌；作废还排着的登录与登录回调，关掉
+   * 等着的回调口，让账号页重取。排到时先清掉内存里的令牌、换上新的 untilSignOut、撤下模型条目，再吊销长期令牌（吊销地址取自
+   * 登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的请求随之中止）都把留下登记信息的凭据写盘，之前没写进文件的这时同样
+   * 再写。写进去了交回远端确认吊销了没有；写不进时报存不了凭据，吊销也没成的一并写明，本地照样已退出。停下时 close 等这次写盘
+   * 落定
    */
   async signOut(): Promise<boolean> {
     this.untilSignOut.abort();
+    this.signOuts++;
+    this.cancel();
+    this.deps.invalidatePage();
     return this.exclusive(async () => {
+      // 点退出时正在开的回调口，排到这里才开好
       this.cancel();
-      this.signOuts++;
       this.expired = false;
       const creds = this.creds;
       if (creds?.session) this.creds = { ...creds, session: undefined };

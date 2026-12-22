@@ -120,7 +120,7 @@ async function apply(caps: Caps): Promise<void> {
       });
       page?.invalidate();
     },
-    renewed: () => page?.invalidate(),
+    invalidatePage: () => page?.invalidate(),
   });
   caps.lifecycle.use.onDispose(() => account.close());
   await account.load();

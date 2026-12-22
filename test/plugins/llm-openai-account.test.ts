@@ -819,6 +819,51 @@ describe('流式回复', () => {
     expect(doneOf(chunks)?.finishReason).toBe('length');
   });
 
+  it.each<[string, Array<Record<string, unknown>>, boolean, string]>([
+    ['完成之后连接才断', textReply(['好']), true, 'stop'],
+    ['完成之后服务端不关连接', textReply(['好']), false, 'stop'],
+    [
+      '不完整收尾之后连接才断',
+      [
+        { type: 'response.output_text.delta', output_index: 0, delta: '好' },
+        {
+          type: 'response.incomplete',
+          response: { incomplete_details: { reason: 'max_output_tokens' }, output: [], usage: USAGE },
+        },
+      ],
+      true,
+      'length',
+    ],
+  ])('收到结局就收住（%s）：回复照常交回、记用量，放掉应答的连接', async (_when, list, cut, finishReason) => {
+    const { handles, state, usages } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+    let cancelled = false;
+    state.reply = ({ signal }) =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            start(controller) {
+              for (const e of list) controller.enqueue(frame(e));
+              signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+            },
+            pull(controller) {
+              if (cut) controller.error(new TypeError('terminated'));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      );
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(textOf(chunks)).toBe('好');
+    expect(doneOf(chunks)?.finishReason).toBe(finishReason);
+    expect(usages).toHaveLength(1);
+    expect(cancelled).toBe(true);
+  });
+
   it('chat 经同一条流式请求收齐交回', async () => {
     const { handles, state } = await start({ credentials: signedIn() });
     state.reply = () => sse(textReply(['你', '好']));
@@ -2401,8 +2446,8 @@ describe('账号页', () => {
     return { ...started, authorize, reply };
   }
 
-  it('点了退出登录、先前那次登录的回调才回来，两样都排在一次续期后面：不换令牌，回调页说链接过期，退出之后还没登录；再点登录照常', async () => {
-    const { reply, sent, state, stored, pages } = await queued(host => host.act(PAGE, 'openaiSignOut'), false);
+  it('登录的回调回来了、还排在续期后面时点了退出登录：不换令牌，回调页说链接过期，退出之后还没登录；再点登录照常', async () => {
+    const { reply, sent, state, stored, pages } = await queued(host => host.act(PAGE, 'openaiSignOut'), true);
 
     expect(reply.status).toBe(400);
     expect(await reply.text()).toContain('这个登录链接已经用过或过期了');
@@ -2416,6 +2461,64 @@ describe('账号页', () => {
       Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }) }));
     expect((await callback(authorize, { code: 'code-2', state: q.state })).status).toBe(200);
     expect((await statusOf(pages)).状态).toBe('已登录');
+  });
+
+  it('等着登录、又有续期挂着时点退出登录：当场关掉回调口、页上不再给登录链接、账号页重取，不等续期落定', async () => {
+    const { handles, sent, state, pages } = await start({ credentials: signedIn() });
+    const servers = watchServers();
+    await signIn(pages);
+    expireSoon();
+    let release = () => {};
+    state.token = () => new Promise<Response>(resolve => (release = () => resolve(Response.json(tokenBody()))));
+    const request = outcome(collect(first(handles()), ASK));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+    const before = pages.invalidations.length;
+
+    const signOut = pages.act(PAGE, 'openaiSignOut');
+    await request;
+
+    expect(servers[0].listening).toBe(false);
+    expect(pages.invalidations.length).toBeGreaterThan(before);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+    expect(String(plain(await pages.data(PAGE, 'openaiSignInLink')))).not.toContain('Continue with ChatGPT');
+    release();
+    await signOut;
+  });
+
+  it('点登录还排在续期后面时点了退出登录：轮到它时作废，不开回调口，回执说链接过期', async () => {
+    const { handles, sent, state, pages } = await start({ credentials: signedIn() });
+    const servers = watchServers();
+    expireSoon();
+    let release = () => {};
+    state.token = () => new Promise<Response>(resolve => (release = () => resolve(Response.json(tokenBody()))));
+    const request = outcome(collect(first(handles()), ASK));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+
+    const clicked = pages.act(PAGE, 'openaiSignIn');
+    const signOut = pages.act(PAGE, 'openaiSignOut');
+    await request;
+    release();
+    const reply = await clicked;
+    await signOut;
+
+    expect(String(plain(replyOf(reply)))).toContain('这个登录链接已经用过或过期了');
+    expect(servers).toEqual([]);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('点了登录、回调口还没开好时点了退出登录：回调口开好随即关掉，页上不给登录链接', async () => {
+    let release = () => {};
+    const { pages, writes } = await start({ holdWrites: new Promise<void>(r => (release = r)) });
+    const servers = watchServers();
+    const clicked = pages.act(PAGE, 'openaiSignIn');
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+
+    const signOut = pages.act(PAGE, 'openaiSignOut');
+    release();
+    await Promise.all([clicked, signOut]);
+
+    expect(servers.map(server => server.listening)).toEqual([false]);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
   });
 
   it('登录的回调回来了、还在排队时 10 分钟到了：照常换令牌、登录成功', async () => {

@@ -11,6 +11,10 @@ export type OkxTool = Omit<Parameters<BoundTools['register']>[0], 'handler'> & {
 
 export type RegFn = (tool: OkxTool) => void;
 
+/** 下单数量 sz 的说明：单笔、批量、策略委托按同一套单位 */
+export const SZ_DESCRIPTION =
+  '数量：合约与期权按张；现货限价单按交易货币，现货市价单买入默认按计价货币、卖出默认按交易货币';
+
 /** 分页 limit 参数的 default 与硬上限（OKX API 单页一般 100，个别 300）。 */
 export interface PageLimitCfg {
   defaultLimit: number;

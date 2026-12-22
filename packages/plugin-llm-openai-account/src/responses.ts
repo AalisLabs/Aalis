@@ -244,9 +244,9 @@ export class ResponsesClient {
   /**
    * 流式事件交成契约的增量：正文与函数调用的名字、参数逐段交出并重新计时；推理条目不给文字，开始与结束各交出一次 hiddenReasoning，
    * 不重新计时（没有生成的内容）。推理条目开着时（它开始之后、它结束或别的输出条目开始之前）保活事件也重新计时：服务端想的期间
-   * 只发保活事件，想得久的请求不当成停住；别的时候保活事件不重新计时。结局（completed 或 incomplete）写成 done 那一段；流里报错
-   * 按错误抛，没有结局就断了报可以重发的错。别的事件（元数据等）不交出，推理条目的内容随结局的输出带回。original 把函数调用的
-   * 名字换回原名
+   * 只发保活事件，想得久的请求不当成停住；别的时候保活事件不重新计时。收到结局（completed 或 incomplete）就收住、写成 done 那一段，
+   * 不等流结束：回复已经收全，之后连接断了或迟迟不关都不影响它；流里报错按错误抛，没有结局就断了报可以重发的错。别的事件（元数据
+   * 等）不交出，推理条目的内容随结局的输出带回。original 把函数调用的名字换回原名
    */
   private async *read(
     body: ReadableStream<Uint8Array>,
@@ -314,6 +314,7 @@ export class ResponsesClient {
         case 'error':
           throw failedError(event.error ?? event, token);
       }
+      if (outcome) break;
     }
     timer.signal.throwIfAborted();
     if (!outcome) throw new TransientError(t('streamInterrupted'));
