@@ -27,7 +27,7 @@ import {
 import { media as mediaService } from '@aalis/api-media';
 import { memory as memoryService, readRecent } from '@aalis/api-memory';
 import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-message-archive';
-import { type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
+import { type PersonaService, type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
 import {
   originChatOf,
@@ -1530,7 +1530,6 @@ class DefaultAgent implements AgentService {
       let rawLlmContent = toolLimitReached ? '' : (response.content ?? '');
 
       // Hook: agent:reply:before — 插件可以修改最终回复
-      // JSON 解析/修复统一由 persona 的 agent:reply:before 钩子处理
       const responseData: HookContextMap['agent:reply:before'] = {
         content: rawLlmContent,
         sessionId,
@@ -1542,7 +1541,9 @@ class DefaultAgent implements AgentService {
         // 只转述通知和格式重试都不执行工具，调用前言不能交给钩子当作回复。
         const called = attemptedTools(response);
         if (called) responseData.content = '';
-        await this.caps.hooks.use.run('agent:reply:before', responseData);
+        await this.caps.hooks.use.run('agent:reply:before', responseData, async () => {
+          Object.assign(responseData, built.readReply?.(responseData.content));
+        });
         visibleContent = responseData.visibleContent ?? responseData.content;
         // 误调用工具或静默先给模型一次纠正机会，复用格式重试预算，不能无限尝试或执行工具。
         const replyLinks = reportOnly ? noticeUrls(visibleContent) : [];
@@ -1565,8 +1566,8 @@ class DefaultAgent implements AgentService {
       };
       if (!toolLimitReached) await validateReply();
 
-      // 重试循环：hook（如 persona 的 outputFormat 解析）判这一版不合格时，把失败的 assistant 输出与系统反馈追加到消息列表，
-      // 重新请求 LLM，最多 maxRetries 次（由 hook 写入，plugin-persona 取 outputFormat.retries，缺省 1）。
+      // 重试循环：这一版不合格（人设服务的解码函数或中间件判的）时，把失败的 assistant 输出与系统反馈追加到消息列表，重新请求
+      // LLM，最多 maxRetries 次（由判的那一方给，plugin-persona 取 outputFormat.retries，缺省 1）。
       // 上游吐空流同样会被判不合格：此时没有可回放的失败输出，只追加系统反馈再请求一次。
       const maxRetries = responseData.maxRetries ?? 0;
       let attempt = 0;
@@ -1731,8 +1732,11 @@ class DefaultAgent implements AgentService {
     historyMessages: number;
     history: ReadonlySet<Message>;
     readThrough: number;
+    readReply: ReturnType<NonNullable<PersonaService['getReplyReader']>>;
   }> {
     const messages = [this.buildSystemPrompt(personaOpts, model)];
+    // 与系统提示同一刻取
+    const readReply = this.caps.persona.present ? this.caps.persona.use.getReplyReader?.(personaOpts) : undefined;
     const history = new Set<Message>();
     let historyMessages = 0;
     let readThrough = -Infinity;
@@ -1766,7 +1770,7 @@ class DefaultAgent implements AgentService {
         content: noticeBody(first),
         metadata: { injector: WellKnownKinds.HostNotice },
       });
-      return { messages, historyMessages, history, readThrough };
+      return { messages, historyMessages, history, readThrough, readReply };
     }
 
     // proactive 分支：别的会话写给本会话的（子代理的任务、会话之间传的话、工作流的节点）
@@ -1785,7 +1789,7 @@ class DefaultAgent implements AgentService {
         timestamp: inputs[0].archived?.timestamp,
         metadata: { injector: WellKnownKinds.CrossSessionDelegation },
       });
-      return { messages, historyMessages, history, readThrough };
+      return { messages, historyMessages, history, readThrough, readReply };
     }
 
     // 普通用户消息分支
@@ -1819,7 +1823,7 @@ class DefaultAgent implements AgentService {
 
     for (const input of inputs) messages.push(await this.inputMessage(input, acceptsImages));
 
-    return { messages, historyMessages, history, readThrough };
+    return { messages, historyMessages, history, readThrough, readReply };
   }
 
   /**

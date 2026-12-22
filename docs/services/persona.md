@@ -22,7 +22,7 @@ export interface PersonaService {
   getPersonaName(options?: PersonaSessionOptions): string;
   listModels?(): Promise<string[]>;
   getNickNames?(options?: PersonaSessionOptions): string[];
-  hasStructuredOutput?(options?: PersonaSessionOptions): boolean;
+  getReplyReader?(options?: PersonaSessionOptions): ((content: string) => ReplyReading) | undefined;
 }
 ```
 
@@ -33,7 +33,7 @@ export interface PersonaService {
 - `getPersonaName(options?)` — 返回角色卡的 `name`：按 `options` 这个会话的「人设」取卡（找不到该卡时回落主卡），不给会话时按人设插件的配置。触发插件、画像与关系的提取都按会话传入；没有会话的用途不传。
 - `listModels()` — 列出已扫描到的全部角色卡名，供会话设置里「人设」的可选项（webui-server 按服务名合并各提供者的 `listModels()`）。
 - `getNickNames(options?)` — 返回角色卡的 `nick_name` 列表，供触发检测匹配；按 `options` 取卡，同 `getPersonaName`。
-- `hasStructuredOutput(options?)` — 这个会话的回复经不经结构化输出：经的话模型交出的是整串信封，发往平台的那一份在定稿校验（`agent:reply:before`）里定下。按 `options` 取卡与设置，同 `getPersonaName`；没实现的按不经。参考实现在卡有 `outputFormat`、这个会话没设「不用结构化输出」时为真，子会话为假。
+- `getReplyReader(options?)` — 回复经结构化输出（`getSystemPrompt` 要模型按某种格式写，交出的是整串信封）时交出解开它的函数，不经时不给，没实现的按不经。按 `options` 取卡与设置，同 `getPersonaName`。agent 与系统提示在同一刻取，这一轮的每一版回复都交给它解；取到之后换了卡、改了设置，给它的插件重载、停用了，照样按取的那一刻的格式解开。函数收模型交出的原文，解开的交回 `{ content, visibleContent, archiveContent }`（发往平台的、用户看到的、存档的），不合格的交回 `{ rejection, retryFeedback, maxRetries }`，agent 把它并进 `agent:reply:before` 的数据。参考实现在卡有 `outputFormat`、这个会话没设「不用结构化输出」时给，子会话不给。
 
 ### 2.2 重要类型
 
@@ -60,10 +60,10 @@ export const persona = defineService<PersonaService>('persona');
 
 典型消费点如下，它们全部走可选依赖 + 存在性判断：
 
-- `@aalis/plugin-agent`（核心消费者）— `buildSystemPrompt()` 取 persona 拼进 system 块：先 `const persona = this.caps.persona.present ? this.caps.persona.use : undefined`，再 `persona.getSystemPrompt(personaOpts)`；易变上下文由 `getVolatilePrompt?.(personaOpts)` 取出，作为 system 消息放在历史之后、当前用户消息之前；`'persona'` 在其 `uses optional` 中。注意 JSON 解析与状态持久化并不在 agent 里做，而是由 persona 自己挂 `agent:reply:before` 钩子统一处理（见 §4）。
+- `@aalis/plugin-agent`（核心消费者）— `buildSystemPrompt()` 取 persona 拼进 system 块：先 `const persona = this.caps.persona.present ? this.caps.persona.use : undefined`，再 `persona.getSystemPrompt(personaOpts)`；易变上下文由 `getVolatilePrompt?.(personaOpts)` 取出，作为 system 消息放在历史之后、当前用户消息之前；`'persona'` 在其 `uses optional` 中。JSON 解析与状态持久化不在 agent 里做：agent 组系统提示时一并取 `getReplyReader?.(personaOpts)`，在 `agent:reply:before` 的默认动作里调它（见 §4）。
 - 触发插件（`@aalis/plugin-trigger-policy` 等，经 `@aalis/api-trigger` 的 `createBotNames`）— 按会话取在用的人设（触发插件按自己的服务偏好选出的提供者）的 `getPersonaName(options)` 与 `getNickNames(options)`，收集 bot 名字与昵称，做点名识别。
 - `@aalis/plugin-webui-server` — 不声明 persona 依赖；会话设置里人设的可选项（`dynamicOptions: 'persona'`）按服务名合并各提供者的 `listModels()`。
-- `@aalis/plugin-session-server` — 开轮时按这一轮的会话与平台取 `hasStructuredOutput?.(options)`：经结构化输出的一轮里，她流式说的话在成为回复之前带会话协议的 `pending`，界面不显示信封原样。
+- `@aalis/plugin-session-server` — 开轮时按这一轮的会话与平台取 `getReplyReader?.(options)`：经结构化输出的一轮里，她流式说的话在成为回复之前带会话协议的 `pending`，界面不显示信封原样。
 - `@aalis/plugin-user-relation`、`@aalis/plugin-user-profile` — 关系图与档案的提取提示里对她的称呼：每次提取按触发它的会话取一次 `getPersonaName({ sessionId, platform })`，系统提示与历史里她那几行用同一个名字；缺席或回空串时用「机器人」。
 
 消费者都把描述符 `persona` 写进 `uses`（以 `optional` 声明），类型随描述符走。只有按字符串名动态查询时（如 webui-server 的 `services.use.all('persona')`）不带类型，由消费侧窄化。
@@ -74,9 +74,9 @@ export const persona = defineService<PersonaService>('persona');
 
 必须实现的是 `getSystemPrompt()` 与 `getPersonaName()`。只实现这两个，agent、trigger 就能运行——trigger 只是少了几个昵称。
 
-其余带 `?` 的方法都是可选的。契约里结构化输出只有一个问询 `hasStructuredOutput?()`：如果你想支持 outputFormat 结构化输出，JSON 指令块写进 `getSystemPrompt()`，JSON 解析、回填、状态持久化与重试发生在参考实现自己注册的 `agent:reply:before` 中间件里，而不是 agent 替你完成的。你的 provider 要复刻这套行为，就得自己挂同名钩子，并实现 `hasStructuredOutput()`，会话服务据此在流式期间不显示信封原样。
+其余带 `?` 的方法都是可选的。契约里结构化输出只有一个方法 `getReplyReader?()`：要支持结构化输出，JSON 指令块写进 `getSystemPrompt()`，解析与状态持久化写在 `getReplyReader()` 交出的函数里，重试由 agent 按它给的 `maxRetries` 做。会话服务也按给不给这个函数，在流式期间不显示信封原样。
 
-如果不打算做结构化输出，不挂 reply 钩子即可。这种情况下 agent 会把 LLM 原文当作回复直接发出。
+如果不打算做结构化输出，不实现 `getReplyReader` 即可。这种情况下 agent 会把 LLM 原文当作回复直接发出。
 
 ### 4.2 注册（priority / entryId / label）与双源同步
 
@@ -139,21 +139,21 @@ export default definePlugin({
 
 **角色卡只在存储的内容目录里找。** 参考实现只在 `self:/persona/`（`caps.storage.use.content`，即数据目录的 `self/persona`）这一个目录下找卡，目录不能配置。读卡时经 `caps.storage.use`，按 URI 路由。需要注意 storage 不是沙箱：路径授权由 storage 的 root 权限位决定，persona 能读到哪些卡取决于你授予的 root。详见 `docs/concepts/storage-uri-grammar.md` 与 `docs/services/storage.md`。
 
-**跨会话身份隔离（防止会话间串档）。** 参考实现把当前消息的会话身份（platform、sessionId、群号、自身与发送者的角色头衔）放进 `AsyncLocalStorage`，并在一轮开始的 `agent:turn:before` 用 `runWithIdentity()` 包住后续的异步链。这样身份能穿透 `await` 而不串，并发会话各自隔离，从而杜绝把 A 会话的发送者信息泄漏进 B 会话的 LLM 提示。会话管理在场时，平台取它记下的出生平台（子会话取根会话的），会话类型取它记下的聊天窗口的类型，窗口是多方会话时群号取窗口的目标；消息上的类型名不算数，没有聊天窗口时（WebUI、终端，或没装会话管理）不写会话类型与群信息。这些只用于提示词，不写回消息。群名、自己的群身份与头衔取自开轮的输入；说话人事实（发送者 ID、昵称、群身份与头衔）只在这一轮各条输入的说话人相同时写，几个人的话一起开的一轮没有单一的当前发送者，不写。
+**跨会话身份隔离（防止会话间串档）。** 参考实现把当前消息的会话身份（platform、sessionId、群号、自身与发送者的角色头衔）放进 `AsyncLocalStorage`，并在一轮开始的 `agent:turn:before` 包住后续的异步链。这样身份能穿透 `await` 而不串，并发会话各自隔离，从而杜绝把 A 会话的发送者信息泄漏进 B 会话的 LLM 提示。会话管理在场时，平台取它记下的出生平台（子会话取根会话的），会话类型取它记下的聊天窗口的类型，窗口是多方会话时群号取窗口的目标；消息上的类型名不算数，没有聊天窗口时（WebUI、终端，或没装会话管理）不写会话类型与群信息。这些只用于提示词，不写回消息。群名、自己的群身份与头衔取自开轮的输入；说话人事实（发送者 ID、昵称、群身份与头衔）只在这一轮各条输入的说话人相同时写，几个人的话一起开的一轮没有单一的当前发送者，不写。
 
 ::: warning 安全要点
 这是一处安全约束。第三方 provider 若也注入会话上下文，必须保证同等的隔离——不要用裸实例字段存储「当前会话」。
 :::
 
-**状态持久化。** `statePersistence` 开启时，reply 钩子会把 outputFormat 的非回复字段（如 mood、state）按类型强制后存进 `sessionStates`，并在下一轮注入「你上一轮的状态」：按这个会话此刻的输出格式只写它声明的字段，没有输出格式（换了卡、设了不用结构化输出）时不注入。这些状态参与 `memory:clear` 中间件：scope 为 all 时清全部会话的，否则清当前会话的；只在未指定 type、或 type 含 `context` 或 `persona` 时参与（`persona` 类型由参考实现登记）。状态只存内存、按 sessionId 隔离，provider 不应跨会话泄漏。
+**状态持久化。** `statePersistence` 开启时，`getReplyReader()` 交出的函数解开回复后，把 outputFormat 的非回复字段（如 mood、state）按类型强制后存进 `sessionStates`，并在下一轮注入「你上一轮的状态」：按这个会话此刻的输出格式只写它声明的字段，没有输出格式（换了卡、设了不用结构化输出）时不注入。这些状态参与 `memory:clear` 中间件：scope 为 all 时清全部会话的，否则清当前会话的；只在未指定 type、或 type 含 `context` 或 `persona` 时参与（`persona` 类型由参考实现登记）。状态只存内存、按 sessionId 隔离，provider 不应跨会话泄漏。
 
-**outputFormat 严格校验与重试。** 声明的所有字段必须出现且类型正确，否则抛错触发重试。重试次数来自角色卡的 `outputFormatRetries`（缺省 1），写入 `data.maxRetries` 透传给 agent 的重试循环。校验失败时钩子写 `rejection`（「没按规定的格式回复：」加失败原因）与给模型的 `retryFeedback`，正文不动；重试用尽后由 agent 丢掉回复，以避免把原始 JSON 当作回复发出。解码成功时，钩子把回复字段写进 `data.visibleContent`：落库内容是整串 JSON，agent 据此在 assistant 消息的 metadata 里另存可见正文（键见 schema-message 的 `WellKnownMetadataKeys.VisibleContent`）；交给模型的历史照落库内容给，是整串 JSON。
+**outputFormat 严格校验与重试。** 声明的所有字段必须出现且类型正确，否则这一版不合格，触发重试。这时函数交回 `rejection`（「没按规定的格式回复：」加失败原因）、给模型的 `retryFeedback` 与允许的重试次数 `maxRetries`（取角色卡的 `outputFormatRetries`，缺省 1），正文不动；重试用尽后由 agent 丢掉回复，以避免把原始 JSON 当作回复发出。解开时，函数把回复字段作为 `visibleContent` 交回：落库内容是整串 JSON，agent 据此在 assistant 消息的 metadata 里另存可见正文（键见 schema-message 的 `WellKnownMetadataKeys.VisibleContent`）；交给模型的历史照落库内容给，是整串 JSON。
 
 ## 7. 边界与常见错误
 
 **「单例 PersonaService 跨平台」是真实约束。** 触发插件共用的点名识别（`@aalis/api-trigger`）的注释明确指出：mute 关键词不从 persona 读，以避免单例 PersonaService 跨平台泄漏。persona 是进程级单例，会话差异全部依靠 `PersonaSessionOptions` 与 `AsyncLocalStorage` 身份来承载；任何「当前会话状态」都不能写进裸字段。
 
-**结构化输出的逻辑在 reply 钩子里，不在契约方法里。** 角色卡的格式声明与会话的两个结构化输出开关只在参考实现内部读；解析、对 `data.content` 的回填、状态持久化与重试，全在 `agent:reply:before` 中间件里完成。
+**结构化输出的格式外面看不到。** 角色卡的格式声明与会话的两个结构化输出开关只在参考实现内部读，`getReplyReader()` 只交出按这一份格式解开回复的函数；重不重试、丢不丢由 agent 定。
 
 **角色卡加载是 cache-only + 跟随 storage 预扫 + watch。** `loadCard` 只查缓存。插件在初始化里跟随 storage 提供者（`storage.follow`，storage 是必需依赖）：挂监听并用 `scanAll` 全量预填，这一遍扫完才发布人设服务、挂钩子；选中的存储换成另一家时先关旧监听再重挂、重扫；之后由 storage 的 `watch` 做热更新。新增的卡文件在扫描或 watch 触发前不可见；目录所在根不支持 `watch` 时（调用抛错，记一条 warn），只有 storage 换代或重启才会刷新。目录列不出（不是不存在）时本次扫描失败并记 warn，已载入的卡不剔除。
 
@@ -165,6 +165,6 @@ export default definePlugin({
 
 ## 8. 交叉链接
 
-- 概念：`docs/concepts/service-model.md`（按名 DI、挑选规则）、`docs/concepts/lazy-service-access.md`（业务句柄是活的）、`docs/concepts/manifest-metadata.md`（aalis.service 与 definePlugin 双源）、`docs/concepts/storage-uri-grammar.md`（`<root>:/path`）、`docs/concepts/message-llm-pipeline.md`（`agent:turn:before` 与 `agent:reply:before` 钩子的时序，以及 persona 在其中的位置）。
+- 概念：`docs/concepts/service-model.md`（按名 DI、挑选规则）、`docs/concepts/lazy-service-access.md`（业务句柄是活的）、`docs/concepts/manifest-metadata.md`（aalis.service 与 definePlugin 双源）、`docs/concepts/storage-uri-grammar.md`（`<root>:/path`）、`docs/concepts/message-llm-pipeline.md`（人设卡与易变块在一次请求里的位置）。
 - 服务：`docs/services/agent.md`（主消费者，system prompt 组装与重试循环）、`docs/services/storage.md`（角色卡的读取后端与 root 权限）、`docs/services/commands.md`（session 与 persona 配置）。
 - 核心：`docs/core/service.md`、`docs/core/context.md`、`docs/core/plugin.md`。

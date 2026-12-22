@@ -222,7 +222,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
     other.release();
     await registering;
     expect(early, '另一家上还没扫完就对外了').toEqual({ published: 0, contributed: false, hooked: [] });
-    expect(hooked).toEqual(expect.arrayContaining(['memory:clear', 'agent:turn:before', 'agent:reply:before']));
+    expect(hooked).toEqual(expect.arrayContaining(['memory:clear', 'agent:turn:before']));
     expect(published).toHaveLength(1);
     const names = await published[0];
     expect(names).toContain('zzother');

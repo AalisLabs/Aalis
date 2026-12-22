@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type {} from '../../packages/api-agent/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type PersonaService, persona } from '../../packages/api-persona/src/index.js';
 import { createBotNames } from '../../packages/api-trigger/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
@@ -64,11 +63,8 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     return svc;
   };
   /** 按会话 card 跑一次回复的结构化解析，回 agent 拿到的正文 */
-  const reply = async (card: string, content: string): Promise<string> => {
-    const data = { content, sessionId: card, platform: 'webui', attempt: 0 };
-    await app.bind({ hooks }).hooks.use.run('agent:reply:before', data);
-    return data.content;
-  };
+  const reply = async (card: string, content: string): Promise<string> =>
+    ({ content, ...getService().getReplyReader?.({ sessionId: card })?.(content) }).content;
 
   /** 会话用的卡：会话 id 就是卡名，它的「人设」设成这张卡 */
   const as = (card: string) => ({ sessionId: card });

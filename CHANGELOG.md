@@ -612,6 +612,12 @@
 - @aalis/plugin-persona（破坏性）：人设卡里的字段类型写错时，只有写错的那一个按没写处理（`outputFormat` 里某一个字段写得不是对象的只去掉这一个，它的 `description`、`type`、`reply` 写错的只是那一项；回复字段的 `type` 只能是 `string`，写成别的也按没写处理，原先这样的卡每一轮都判不合格），记一条 warn 写明文件与字段名。原先 `traits` 写成一个词、`outputFormat` 里有一个字段后面留空时，用这张卡的会话每一轮都失败，写错的是主卡时人设插件起不来，报错里不写是哪张卡。开关 `clientSideJsonRendering` 与 `reply` 只认 `true` 与 `false`，写成 `on`、`yes` 或带引号的 `"true"` 的不再当成打开；原先写成 `off`、`no`、`"false"` 也当成打开，整串 JSON 发进群里，或拿心情那一项当回复发出去。输出字段没写 `description` 时，字段说明里只写字段名，原先写成 undefined。几个字段都写了 `reply: true` 时，说明里只有起作用的最后一个写成发给用户的回复，原先每个都写。
 - @aalis/plugin-persona、@aalis/plugin-agent：一轮的回复按这一轮的系统提示里写的格式收：组系统提示时向人设服务取一次解开的函数，这一轮的每一版都交给它解。原先在回复到达时现看会话的卡：生成途中换到没有 `outputFormat` 的卡，整串 JSON 原样发出去；换到有格式的卡，写得好好的一句被要求重写；系统提示由另一家人设服务给的，也按本插件的卡判。「客户端渲染 JSON」同样按这一轮组系统提示时的取。回复到时人设插件重载过、正在重载或停用了，照样解开，整串 JSON 不再发出去。
 - @aalis/api-agent、@aalis/plugin-agent、@aalis/plugin-persona：结构化输出的回复在 `agent:reply:before` 的默认动作里解开，中间件在 `next` 之前看到的是模型交出的信封，之后是解开的结果。原先由人设插件自己的中间件解，别的中间件看到哪一样要看插件的先后。
+- @aalis/plugin-persona：一轮的回复按这一轮的系统提示里写的格式收。原先在回复到达时现看会话的卡：生成途中换到没有 `outputFormat` 的卡，整串 JSON 原样发出去；换到有格式的卡，写得好好的一句被要求重写。
+- @aalis/plugin-persona：一轮的回复按这一轮的系统提示里写的格式收。原先在回复到达时现看会话的卡：生成途中换到没有 `outputFormat` 的卡，整串 JSON 原样发出去；换到有格式的卡，写得好好的一句被要求重写。「客户端渲染 JSON」同样按这一轮组系统提示时的取。
+- @aalis/plugin-persona、@aalis/plugin-agent：一轮的回复按这一轮的系统提示里写的格式收：组系统提示时向人设服务取一次格式，定稿时照那一份解开。原先在回复到达时现看会话的卡：生成途中换到没有 `outputFormat` 的卡，整串 JSON 原样发出去；换到有格式的卡，写得好好的一句被要求重写；系统提示由另一家人设服务给的，也按本插件的卡判。「客户端渲染 JSON」同样按这一轮组系统提示时的取。回复到时人设插件停用着或正在重载的，整串 JSON 不再发出去：这一版判不合格，请模型重写一次，仍解不开就丢掉，时间线里写明原因。
+- @aalis/api-agent：`agent:reply:before` 的数据加可选的 `replyFormat`：人设服务随系统提示给的回复格式（`getReplyFormat`）。带着它的一版，中间件要写 `visibleContent` 或 `rejection`，两样都没写的 agent 判不合格。
+- @aalis/plugin-persona、@aalis/plugin-agent：一轮的回复按这一轮的系统提示里写的格式收：组系统提示时向人设服务取一次解开的函数，这一轮的每一版都交给它解。原先在回复到达时现看会话的卡：生成途中换到没有 `outputFormat` 的卡，整串 JSON 原样发出去；换到有格式的卡，写得好好的一句被要求重写；系统提示由另一家人设服务给的，也按本插件的卡判。「客户端渲染 JSON」同样按这一轮组系统提示时的取。回复到时人设插件重载过、正在重载或停用了，照样解开，整串 JSON 不再发出去。
+- @aalis/api-agent、@aalis/plugin-agent、@aalis/plugin-persona：结构化输出的回复在 `agent:reply:before` 的默认动作里解开，中间件在 `next` 之前看到的是模型交出的信封，之后是解开的结果。原先由人设插件自己的中间件解，别的中间件看到哪一样要看插件的先后。
 - @aalis/plugin-persona：开着「状态持久化」时，上一轮的状态按会话此刻的输出格式注入：换成没有 `outputFormat` 的卡、或打开「不用结构化输出」之后不注入，换成别的有格式的卡只注入它声明的字段。原先之前那张卡留下的状态每一轮都写进提示词，直到清理或重启。
 - @aalis/plugin-todo-list：任务计划工具关掉之后，`/clear` 与删除会话照样删掉之前留下的待办，`/clear` 的结果里也有这一行。原先不删，界面上照旧显示那份计划。
 - @aalis/plugin-trigger-policy：`idleTriggerMinutes` 与 `idleTriggerMaxMinutes` 最大 28800（20 天），`idleTriggerMaxMinutes`、`muteTimeSeconds`、`fixedInterval` 与 `activityDecayMinutes` 不小于 1。超出时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理。原先两个闲置分钟写到约 25 天以上时，静默之后马上一轮接一轮地主动开口；`idleTriggerMaxMinutes` 写 0 或负数时一分钟开口一次；`fixedInterval` 写 0 或负数时每条都回（`intervalMode` 为 `dynamic` 的除外）；`activityDecayMinutes` 写负数时活跃指数的阈值越涨越高，`intervalMode` 为 `dynamic` 时不点名就不再开口。`idleTriggerMinutes` 写成不到 1 的小数按 1 分钟算，写 0 与负数照旧不排。
@@ -3468,8 +3474,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 回复经结构化输出时模型流式交出的是整串 JSON 信封，时间线上先闪一串 JSON，回复发出时才换成正文。
 
-- @aalis/api-persona：`PersonaService` 加可选方法 `hasStructuredOutput(options?)`：这个会话的回复经不经结构化输出，按会话取卡与设置；没实现的按不经。
-- @aalis/plugin-persona：实现 `hasStructuredOutput`：卡有 `outputFormat`、这个会话没设「不用结构化输出」时为真，子会话为假。
+- @aalis/api-persona：`PersonaService` 加可选方法 `getReplyReader(options?)`：这个会话的回复经结构化输出时交出解开回复的函数（类型 `ReplyReading` 是它的结果），不经时不给，按会话取卡与设置；没实现的按不经。自己提供人设服务、要结构化输出的，解析写在这个函数里，不再挂 `agent:reply:before`。
+- @aalis/plugin-persona：实现 `getReplyReader`：卡有 `outputFormat`、这个会话没设「不用结构化输出」时给，子会话不给。
 - @aalis/api-session-protocol：`agent-message` 条目加可选的 `pending`（只取 `true`）：结构化输出的一轮里她说的话还没定，`text` 是信封原样。回复发出时换成正文、去掉它；没成为回复的（工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的）收起时去掉它，`text` 留原样。
 - @aalis/plugin-session-server：可选使用人设服务，开轮时按这一轮的会话与平台问回复经不经结构化输出，经的话流式正文带 `pending`，快照里同样带；收起与发出时照上一条去掉。
 - @aalis/plugin-webui-client：带 `pending` 的话不显示正文，只写「正在生成」，发出时换成正文。

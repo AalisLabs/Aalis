@@ -72,7 +72,7 @@ export interface AgentService {
 - `plugin-commands`：清消息历史的 `/clear` 把整条 `memory:clear` 链交给 `clearing`（`/clear all` 不给会话 id）。
 - `plugin-session-manager`：删会话时把删子会话、叫停会话名下的事、发 `session:deleted` 与清数据交给 `clearing([id], …)`。
 
-**钩子订阅方**：`plugin-file-reader` / `plugin-media`（`agent:input:before`，处理文件附件、识别媒体附件）、`plugin-persona`（`agent:reply:before`）、`plugin-checkpoint`、`plugin-session-manager`、`plugin-memory-summary`、`plugin-subagent` / `plugin-tool-search` 等。
+**钩子订阅方**：`plugin-file-reader` / `plugin-media`（`agent:input:before`，处理文件附件、识别媒体附件）、`plugin-persona`（`agent:turn:before`，记下会话环境）、`plugin-checkpoint`、`plugin-session-manager`、`plugin-memory-summary`、`plugin-subagent` / `plugin-tool-search` 等。
 
 ## 4. 写一个 provider
 

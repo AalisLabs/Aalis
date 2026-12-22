@@ -84,7 +84,7 @@ definePlugin({
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
 - `gateway`：`turn/send`、`turn/continue`、`turn/resume` 发的入站消息只有它收；缺席时这三个方法回 `unsupported`、不发消息，界面按发送失败显示。
 - `agent`、`checkpoint`、`compression`、`todoList`：停止回合（含全部停止里子会话的回合）、能回滚的回合（`rewind` 条目）、回滚与撤销回滚、改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带能回滚的回合、计划与压缩线。
-- `persona`：开轮时按这一轮的会话与开轮那条输入的平台问回复经不经结构化输出（`hasStructuredOutput`），经的话她流式说的话在成为回复之前带 `pending`（见下文「条目」）；缺席或没实现这个方法时都不经。
+- `persona`：开轮时按这一轮的会话与开轮那条输入的平台问回复经不经结构化输出（`getReplyReader` 给不给），经的话她流式说的话在成为回复之前带 `pending`（见下文「条目」）；缺席或没实现这个方法时都不经。
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出、停止与手动转后台，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop`、`move` 回 `unsupported`。

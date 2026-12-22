@@ -373,7 +373,7 @@ async function run(caps: Caps): Promise<void> {
     const [{ message }] = data.inputs;
     const structured =
       caps.persona.present &&
-      caps.persona.use.hasStructuredOutput?.({ sessionId, platform: message.platform }) === true;
+      caps.persona.use.getReplyReader?.({ sessionId, platform: message.platform }) !== undefined;
     const turn = timeline.begin(data.turnId, sessionId, message.source, structured);
     sessionChanged(sessionId);
     try {

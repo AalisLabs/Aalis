@@ -1293,9 +1293,10 @@ describe('条目', () => {
     host.provide.use(persona, {
       getSystemPrompt: () => '',
       getPersonaName: () => '',
-      hasStructuredOutput: (options: PersonaSessionOptions = {}) => {
+      getReplyReader: (options: PersonaSessionOptions = {}) => {
         asked.push(options);
-        return structured.includes(options.sessionId ?? '');
+        const read = (content: string) => ({ content, visibleContent: content, archiveContent: content });
+        return structured.includes(options.sessionId ?? '') ? read : undefined;
       },
     });
     return asked;

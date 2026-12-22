@@ -190,12 +190,16 @@ declare module '@aalis/api-hooks' {
       toolCallContext: ToolCallRequest;
       metadata: Record<string, unknown>;
     };
+    /**
+     * 一版回复定稿之前。回复经结构化输出时，content 是模型交出的整串信封，默认动作用人设服务随系统提示给的函数（api-persona 的
+     * getReplyReader）解开它：中间件在 next 之前看到的是信封，之后是解开的结果
+     */
     'agent:reply:before': {
       content: string;
       archiveContent?: string;
       /**
        * 回复的可见正文（用户实际看到的文本）。缺省时 agent 以 `content` 为可见正文；`content` 不是
-       * 可见正文时中间件应填写，如 persona 的客户端渲染模式下 `content` 保留整串 JSON 交给前端解码。
+       * 可见正文时应填写，如人设的客户端渲染模式下 `content` 保留整串 JSON 交给前端解码。
        * 与落库内容不同时，agent 把它写进 assistant 消息的 metadata（键为 schema-message 的
        * `WellKnownMetadataKeys.VisibleContent`）。
        */
@@ -203,7 +207,7 @@ declare module '@aalis/api-hooks' {
       sessionId: string;
       platform?: string;
       /**
-       * 这一版回复不合格（如结构化输出解不开）：中间件写一句给人看的原因（可以是文字对象）。agent 把它记进时间线（schema-message
+       * 这一版回复不合格（如结构化输出解不开）：一句给人看的原因（可以是文字对象）。agent 把它记进时间线（schema-message
        * 的 ContentSegment rejected）并推一条流式消息。只转述宿主通知时，agent 不为不合格的那一版记 rejected，也不推流。
        * 重试过的次数（attempt）不到 `maxRetries` 时，agent 带上 retryFeedback 请模型重写，到了就丢掉正文，这一轮不回复
        */
@@ -216,8 +220,7 @@ declare module '@aalis/api-hooks' {
        */
       attempt?: number;
       /**
-       * 中间件期望的最大重试次数。第一次进入 hook 时由中间件写入，agent 据此决定循环次数。
-       * 缺省视为 0（不重试）。
+       * 最多重试几次：第一版判不合格时由解开它的函数或中间件写，agent 据此决定循环次数。缺省视为 0（不重试）
        */
       maxRetries?: number;
     };

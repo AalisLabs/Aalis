@@ -4,7 +4,7 @@ import { contributions as contributionsCap } from '@aalis/api-contributions';
 import { hooks as hooksCap } from '@aalis/api-hooks';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import type {} from '@aalis/api-memory'; // 本包唯一的 declaration merging 激活点（memory:clear 钩子与 memory:clear-type 贡献点）——删掉会丢键类型，不可删
-import { type PersonaService, type PersonaSessionOptions, persona } from '@aalis/api-persona';
+import { type PersonaService, type PersonaSessionOptions, persona, type ReplyReading } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService, sessionTypeLabel } from '@aalis/api-platform';
 import { rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -14,6 +14,7 @@ import {
   type BoundOf,
   config as configCap,
   definePlugin,
+  type Logger,
   logger as loggerCap,
   optional,
   ownHostConfig,
@@ -180,6 +181,7 @@ class PersonaServiceImpl implements PersonaService {
     private readonly settingsOf: (options?: PersonaSessionOptions) => PersonaSettings,
     /** 这个会话是子会话（有父会话）：子会话不带人设 */
     private readonly isChild: (sessionId: string | undefined) => boolean,
+    private readonly log: Logger,
   ) {
     this.card = card;
     this.statePersistence = options.statePersistence;
@@ -221,11 +223,6 @@ class PersonaServiceImpl implements PersonaService {
     // 取值已由 asCard 校验为非负整数，这里只补默认值
     const normalizedRetries = retries ?? 1;
     return { fields, replyField, retries: normalizedRetries };
-  }
-
-  /** 保存会话状态 */
-  saveSessionState(sessionId: string, state: Record<string, unknown>): void {
-    this.sessionStates.set(sessionId, state);
   }
 
   /** 清除指定会话的状态 */
@@ -287,8 +284,8 @@ class PersonaServiceImpl implements PersonaService {
     if (extra) prompt += `\n\n${extra}`;
 
     // 追加结构化输出指令 — 这个会话设了不用结构化输出时不加
-    const effectiveFormat = settings.disableOutputFormat ? undefined : this.getCardOutputFormat(effectiveCard);
-    if (effectiveFormat) {
+    const outputFormat = this.getOutputFormat(options);
+    if (outputFormat) {
       // 角色卡若提供 outputFormatPrompt，则用其替换默认 header/footer；
       // schema 块仍由插件根据 fields 自动生成，避免与字段定义脱节。
       const customPrompt = effectiveCard.outputFormatPrompt?.trim();
@@ -301,7 +298,7 @@ class PersonaServiceImpl implements PersonaService {
           '你的每一条文字回复都必须且只能是一个合法 JSON 对象。不得在 JSON 前后输出任何其他内容，不得使用 markdown 代码块包裹。\n\n';
       }
       prompt += '{\n';
-      const entries = Object.entries(effectiveFormat.fields);
+      const entries = Object.entries(outputFormat.fields);
       entries.forEach(([key, field], i) => {
         const comma = i < entries.length - 1 ? ',' : '';
         let placeholder: string;
@@ -451,8 +448,133 @@ class PersonaServiceImpl implements PersonaService {
     return this.getCardOutputFormat(this.cardFor(settings.persona));
   }
 
-  hasStructuredOutput(options?: PersonaSessionOptions): boolean {
-    return this.getOutputFormat(options) !== undefined;
+  getReplyReader(options?: PersonaSessionOptions): ((content: string) => ReplyReading) | undefined {
+    const format = this.getOutputFormat(options);
+    if (!format) return undefined;
+    const clientRendered = this.isClientSideJsonRendering(options);
+    return content => this.readReply(content, format, clientRendered, options?.sessionId);
+  }
+
+  /**
+   * 解开一版回复：解析、严格核对字段。合格的存下上一轮状态，交出回复字段；不合格的给原因、反馈与允许的重试次数，重试还是丢掉由
+   * agent 按名额定
+   */
+  private readReply(
+    content: string,
+    format: OutputFormat,
+    clientRendered: boolean,
+    sessionId: string | undefined,
+  ): ReplyReading {
+    const jsonStr = extractJsonCandidate(content);
+    const { parsed, repairsApplied } = tryParseJsonObject(jsonStr);
+    if (parsed && repairsApplied.length > 0) {
+      this.log.debug(`outputFormat JSON 自动修复成功：${repairsApplied.join(' → ')}`);
+    }
+    try {
+      if (!parsed) throw new Error('JSON 解析失败');
+      // 只认声明的回复字段。主动不回话的合法写法是回复字段为空字符串（如 {"message":"","state":"..."}）
+      const reply = parsed[format.replyField];
+      if (typeof reply !== 'string') {
+        throw new Error(
+          `JSON 合法但找不到回复字段「${format.replyField}」（实际字段：${Object.keys(parsed).join(',')}）`,
+        );
+      }
+
+      // 严格字段校验：声明的所有字段都必须出现且类型正确，缺一不可 → 否则 retry。
+      // 这样可以避免模型养成省略 state/mood 等状态字段的坏习惯，让上下文信号始终完整。
+      const missing: string[] = [];
+      const typeMismatch: string[] = [];
+      for (const [key, def] of Object.entries(format.fields)) {
+        const val = parsed[key];
+        if (val === undefined || val === null) {
+          missing.push(key);
+          continue;
+        }
+        const expectedType = def.type ?? 'string';
+        const actualType = typeof val;
+        if (expectedType === 'number') {
+          if (actualType !== 'number' && !(actualType === 'string' && !Number.isNaN(Number(val)))) {
+            typeMismatch.push(`${key}(期望 number, 实际 ${actualType})`);
+          }
+        } else if (expectedType === 'boolean') {
+          if (actualType !== 'boolean' && !(actualType === 'string' && (val === 'true' || val === 'false'))) {
+            typeMismatch.push(`${key}(期望 boolean, 实际 ${actualType})`);
+          }
+        } else if (actualType !== 'string') {
+          typeMismatch.push(`${key}(期望 string, 实际 ${actualType})`);
+        }
+      }
+      if (missing.length > 0 || typeMismatch.length > 0) {
+        const parts: string[] = [];
+        if (missing.length > 0) parts.push(`缺失字段：${missing.join(',')}`);
+        if (typeMismatch.length > 0) parts.push(`类型错误：${typeMismatch.join(',')}`);
+        throw new Error(parts.join('; '));
+      }
+
+      // 输出所有字段概要
+      const fieldSummary = Object.entries(parsed)
+        .filter(([k]) => k !== format.replyField)
+        .map(([k, v]) => {
+          const s = typeof v === 'string' ? v : JSON.stringify(v);
+          return `${k}=${s.length > 60 ? `${s.slice(0, 60)}...` : s}`;
+        })
+        .join(', ');
+      this.log.debug(
+        `outputFormat 解码成功 [${fieldSummary}] → ${format.replyField}: ${reply.slice(0, 100) || '(空，静默)'}`,
+      );
+      if (this.statePersistence && sessionId) this.saveState(sessionId, parsed, format);
+      // 可见正文单独交给 agent 落库：客户端渲染模式下交给前端的仍是整串 JSON
+      return {
+        content: clientRendered ? content : reply,
+        visibleContent: reply,
+        archiveContent: JSON.stringify(parsed),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const preview = jsonStr.length > 300 ? `${jsonStr.slice(0, 300)}...` : jsonStr;
+      this.log.debug(`outputFormat 解码失败：${message}; json=${preview}`);
+      const fieldSpec = Object.entries(format.fields)
+        .map(
+          ([k, v]) => `  - "${k}"（${v.description ?? ''}${k === format.replyField ? '；最终回复内容写在这里' : ''}）`,
+        )
+        .join('\n');
+      return {
+        maxRetries: format.retries,
+        rejection: t('replyRejected', { message }),
+        retryFeedback:
+          '你的上一条回复没有按照规定的 JSON 输出格式返回（解析失败原因：' +
+          message +
+          '）。请严格按照以下字段输出一个合法 JSON 对象（不要包 markdown 代码块，所有声明的字段都必须出现，缺一不可）：\n' +
+          fieldSpec +
+          '\n请勿输出任何 JSON 之外的文本。' +
+          '\n请只修正格式，保留本来需要传达的正文，并写入回复字段；确实不需对外回复时，才将回复字段留空（空字符串）。',
+      };
+    }
+  }
+
+  /** 存下非回复字段，按声明的类型转换 */
+  private saveState(sessionId: string, parsed: Record<string, unknown>, format: OutputFormat): void {
+    const state: Record<string, unknown> = {};
+    for (const key of Object.keys(format.fields)) {
+      if (key !== format.replyField && parsed[key] !== undefined) {
+        const fieldType = format.fields[key].type ?? 'string';
+        let val = parsed[key];
+        if (fieldType === 'number') {
+          const n = Number(val);
+          val = Number.isNaN(n) ? val : n;
+        } else if (fieldType === 'boolean') {
+          if (typeof val === 'string') val = val === 'true';
+          else val = Boolean(val);
+        } else {
+          if (typeof val !== 'string') val = String(val);
+        }
+        state[key] = val;
+      }
+    }
+    if (Object.keys(state).length > 0) {
+      this.sessionStates.set(sessionId, state);
+      this.log.debug(`状态已持久化 (session=${sessionId}): ${JSON.stringify(state)}`);
+    }
   }
 
   getNickNames(options?: PersonaSessionOptions): string[] {
@@ -680,6 +802,7 @@ async function run(caps: Caps): Promise<void> {
       sessionId !== undefined &&
       caps.sessionManager.present &&
       caps.sessionManager.use.getSession(sessionId)?.parentId !== undefined,
+    logger.use,
   );
 
   /** 全量扫描 → cache（listModels / 动态切换用），剔除已消失的卡，并按 cache 刷新主卡 */
@@ -827,144 +950,9 @@ async function run(caps: Caps): Promise<void> {
     await service.runWithIdentity(identity, () => next());
   });
 
-  // agent:reply:before 钩子：会话的卡有 outputFormat 时做结构化解析、校验重试与状态持久化
   const baseFormat = service.getOutputFormat();
 
   if (baseFormat) {
     logger.use.info(`角色卡启用结构化输出 (回复字段: ${baseFormat.replyField})`);
   }
-
-  hooks.use.middleware('agent:reply:before', async (data, next) => {
-    await next();
-
-    // 按这一轮的会话取卡与两个结构化输出开关
-    const personaOpts: PersonaSessionOptions = { sessionId: data.sessionId, platform: data.platform };
-    const outputFormat = service.getOutputFormat(personaOpts);
-
-    if (!outputFormat) return;
-
-    const clientRendered = service.isClientSideJsonRendering(personaOpts);
-
-    const persistStateFromParsed = (parsedObj: Record<string, unknown>, fmt: OutputFormat): void => {
-      const state: Record<string, unknown> = {};
-      for (const key of Object.keys(fmt.fields)) {
-        if (key !== fmt.replyField && parsedObj[key] !== undefined) {
-          const fieldType = fmt.fields[key].type ?? 'string';
-          let val = parsedObj[key];
-          if (fieldType === 'number') {
-            const n = Number(val);
-            val = Number.isNaN(n) ? val : n;
-          } else if (fieldType === 'boolean') {
-            if (typeof val === 'string') val = val === 'true';
-            else val = Boolean(val);
-          } else {
-            if (typeof val !== 'string') val = String(val);
-          }
-          state[key] = val;
-        }
-      }
-      if (Object.keys(state).length > 0) {
-        service.saveSessionState(data.sessionId, state);
-        logger.use.debug(`状态已持久化 (session=${data.sessionId}): ${JSON.stringify(state)}`);
-      }
-    };
-
-    const jsonStr = extractJsonCandidate(data.content);
-    const { parsed, repairsApplied } = tryParseJsonObject(jsonStr);
-    if (parsed && repairsApplied.length > 0) {
-      logger.use.debug(`outputFormat JSON 自动修复成功：${repairsApplied.join(' → ')}`);
-    }
-    try {
-      if (!parsed) throw new Error('JSON 解析失败');
-      // 只认声明的回复字段。主动不回话的合法写法是回复字段为空字符串（如 {"message":"","state":"..."}）
-      const reply = parsed[outputFormat.replyField];
-      if (typeof reply !== 'string') {
-        throw new Error(
-          `JSON 合法但找不到回复字段「${outputFormat.replyField}」（实际字段：${Object.keys(parsed).join(',')}）`,
-        );
-      }
-
-      // 严格字段校验：声明的所有字段都必须出现且类型正确，缺一不可 → 否则 retry。
-      // 这样可以避免模型养成省略 state/mood 等状态字段的坏习惯，让上下文信号始终完整。
-      const missing: string[] = [];
-      const typeMismatch: string[] = [];
-      for (const [key, def] of Object.entries(outputFormat.fields)) {
-        const val = parsed[key];
-        if (val === undefined || val === null) {
-          missing.push(key);
-          continue;
-        }
-        const expectedType = def.type ?? 'string';
-        const actualType = typeof val;
-        if (expectedType === 'number') {
-          if (actualType !== 'number' && !(actualType === 'string' && !Number.isNaN(Number(val)))) {
-            typeMismatch.push(`${key}(期望 number, 实际 ${actualType})`);
-          }
-        } else if (expectedType === 'boolean') {
-          if (actualType !== 'boolean' && !(actualType === 'string' && (val === 'true' || val === 'false'))) {
-            typeMismatch.push(`${key}(期望 boolean, 实际 ${actualType})`);
-          }
-        } else if (actualType !== 'string') {
-          typeMismatch.push(`${key}(期望 string, 实际 ${actualType})`);
-        }
-      }
-      if (missing.length > 0 || typeMismatch.length > 0) {
-        const parts: string[] = [];
-        if (missing.length > 0) parts.push(`缺失字段：${missing.join(',')}`);
-        if (typeMismatch.length > 0) parts.push(`类型错误：${typeMismatch.join(',')}`);
-        throw new Error(parts.join('; '));
-      }
-
-      data.archiveContent = JSON.stringify(parsed);
-      // 可见正文单独交给 agent 落库：客户端渲染模式下 content 仍是整串 JSON
-      data.visibleContent = reply;
-
-      // 客户端渲染模式：保留完整 JSON 给前端，不提取回复字段
-      if (!clientRendered) {
-        data.content = reply;
-      }
-      // 输出所有字段概要
-      const fieldSummary = Object.entries(parsed)
-        .filter(([k]) => k !== outputFormat.replyField)
-        .map(([k, v]) => {
-          const s = typeof v === 'string' ? v : JSON.stringify(v);
-          return `${k}=${s.length > 60 ? `${s.slice(0, 60)}...` : s}`;
-        })
-        .join(', ');
-      if (reply.length > 0) {
-        logger.use.debug(
-          `outputFormat 解码成功 [${fieldSummary}] → ${outputFormat.replyField}: ${reply.slice(0, 100)}`,
-        );
-      } else {
-        logger.use.debug(`outputFormat 解码成功 [${fieldSummary}] → ${outputFormat.replyField}: (空，静默)`);
-      }
-      // 状态持久化：保存非回复字段（按 field type 强制类型）
-      if (statePersistence) {
-        persistStateFromParsed(parsed, outputFormat);
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const preview = jsonStr.length > 300 ? `${jsonStr.slice(0, 300)}...` : jsonStr;
-
-      // 判不合格、透出允许的重试次数：重试还是丢掉由 agent 按名额定
-      logger.use.debug(
-        `outputFormat 解码失败 (attempt=${data.attempt ?? 0}/${outputFormat.retries})：${message}; json=${preview}`,
-      );
-      const fieldSpec = Object.entries(outputFormat.fields)
-        .map(
-          ([k, v]) =>
-            `  - "${k}"（${v.description ?? ''}${k === outputFormat.replyField ? '；最终回复内容写在这里' : ''}）`,
-        )
-        .join('\n');
-      data.maxRetries = outputFormat.retries;
-      data.rejection = t('replyRejected', { message });
-      data.retryFeedback =
-        '你的上一条回复没有按照规定的 JSON 输出格式返回（解析失败原因：' +
-        message +
-        '）。请严格按照以下字段输出一个合法 JSON 对象（不要包 markdown 代码块，所有声明的字段都必须出现，缺一不可）：\n' +
-        fieldSpec +
-        '\n请勿输出任何 JSON 之外的文本。' +
-        '\n请只修正格式，保留本来需要传达的正文，并写入回复字段；确实不需对外回复时，才将回复字段留空（空字符串）。';
-    }
-  });
 }

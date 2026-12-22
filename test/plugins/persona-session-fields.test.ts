@@ -51,6 +51,7 @@ async function boot(sessions: Record<string, Record<string, unknown>>, config: R
   writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', { clientSide: true }));
   writeFileSync(join(dir, 'both.yaml'), formatCard('两项状态的卡', { states: ['mood', 'place'] }));
   writeFileSync(join(dir, 'mood.yaml'), formatCard('一项状态的卡', { states: ['energy', 'mood'] }));
+  writeFileSync(join(dir, 'answer.yaml'), formatCard('回复字段叫别的名字的卡').replace('  message:', '  answer:'));
   writeFileSync(join(dir, 'bare.yaml'), ['name: 无格式卡', 'description: d', 'prompt: 无格式卡 正文', ''].join('\n'));
   app = new App({ logger: silentLogger() });
   provideHostPaths(app, base);
@@ -64,23 +65,26 @@ async function boot(sessions: Record<string, Record<string, unknown>>, config: R
   expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
   const host = app.bind({ services, hooks });
   const svc = host.services.use.get(persona) as PersonaService;
-  /** 跑一次回复的结构化解析，回钩子执行完毕后的数据：agent 拿到的正文与要不要重试 */
-  const reply = async (sessionId: string, content: string) => {
-    const data: HookContextMap['agent:reply:before'] = { content, sessionId, platform: 'webui', attempt: 0 };
-    await host.hooks.use.run('agent:reply:before', data);
-    return data;
+  /** 解开一版回复，函数照 agent 的做法向人设服务取；回并好的数据：agent 拿到的正文与要不要重试 */
+  const reply = async (sessionId: string, content: string, read = svc.getReplyReader?.({ sessionId })) => {
+    const data: HookContextMap['agent:reply:before'] = { content, sessionId };
+    return Object.assign(data, read?.(content));
+  };
+  /** 在这个会话的一轮里跑 */
+  const inTurn = (sessionId: string, run: () => Promise<void>) => {
+    const message = { content: '<话>', sessionId, platform: 'webui' };
+    return host.hooks.use.run('agent:turn:before', { turnId: 't', sessionId, inputs: [{ message }] }, run);
   };
   /** 在一轮里取易变上下文，回其中「上一轮的状态」的各项，没有这一段时回 undefined */
   const lastState = async (sessionId: string) => {
     let text = '';
-    const message = { content: '<话>', sessionId, platform: 'webui' };
-    await host.hooks.use.run('agent:turn:before', { turnId: 't', sessionId, inputs: [{ message }] }, async () => {
+    await inTurn(sessionId, async () => {
       text = svc.getVolatilePrompt?.({ sessionId, platform: 'webui' }) ?? '';
     });
     const section = text.split('# 你上一轮的状态\n')[1];
     return section?.split('\n').filter(line => /^\w+: /.test(line));
   };
-  return { svc, reply, lastState };
+  return { svc, reply, inTurn, lastState };
 }
 
 describe('字段声明', () => {
@@ -141,9 +145,31 @@ describe('人设服务按会话解析', () => {
 
   it('回复经不经结构化输出按会话答：卡有输出格式、这个会话没关掉的经；关掉的、卡没有输出格式的不经', async () => {
     const { svc } = await boot({ plain: { disableOutputFormat: true }, bare: { persona: 'bare' } });
-    expect(svc.hasStructuredOutput?.({ sessionId: 'other' })).toBe(true);
-    expect(svc.hasStructuredOutput?.({ sessionId: 'plain' })).toBe(false);
-    expect(svc.hasStructuredOutput?.({ sessionId: 'bare' })).toBe(false);
+    expect(svc.getReplyReader?.({ sessionId: 'other' })).toBeDefined();
+    expect(svc.getReplyReader?.({ sessionId: 'plain' })).toBeUndefined();
+    expect(svc.getReplyReader?.({ sessionId: 'bare' })).toBeUndefined();
+  });
+
+  const envelope = '{"message":"你好"}';
+  it.each([
+    ['从有格式的换成没有的', { persona: 'default' }, { persona: 'bare' }, envelope, envelope],
+    ['从没有格式的换成有的', { persona: 'bare' }, { persona: 'default' }, '你好', '你好'],
+    ['换成回复字段叫别的名字的', { persona: 'default' }, { persona: 'answer' }, envelope, envelope],
+    ['换成客户端渲染的', { persona: 'default' }, { persona: 'client' }, envelope, envelope],
+    ['把客户端渲染改成开', {}, { clientSideJsonRendering: 'on' }, envelope, envelope],
+  ])('取了解开的函数之后换了卡、改了设置（%s），插件重载过也一样：仍按取的那一刻的格式解，再取的按新的', async (_name, before, after, content, next) => {
+    const sessions: Record<string, Record<string, unknown>> = { s: before };
+    const { svc, reply } = await boot(sessions);
+    const read = svc.getReplyReader?.({ sessionId: 's' });
+    const check = async () => {
+      expect({ content, ...read?.(content) }.content).toBe('你好');
+    };
+    sessions.s = after;
+    await check();
+    await app!.plugins.reload(personaPlugin.name);
+    await check();
+    const reloaded = app!.bind({ services }).services.use.get(persona) as PersonaService;
+    expect((await reply('s', envelope, reloaded.getReplyReader?.({ sessionId: 's' }))).content).toBe(next);
   });
 
   it('客户端渲染 JSON 三档：按角色卡、开、关', async () => {

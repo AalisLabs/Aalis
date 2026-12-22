@@ -51,9 +51,8 @@ async function boot() {
   await app.plugins.register(personaPlugin, { statePersistence: true, timeInjection: true });
   const svc = host.services.use.get(persona) as PersonaService;
   const reply = async (sessionId: string, content: string) => {
-    const data: HookContextMap['agent:reply:before'] = { content, sessionId, platform: 'webui', attempt: 0 };
-    await host.hooks.use.run('agent:reply:before', data);
-    return data;
+    const data: HookContextMap['agent:reply:before'] = { content, sessionId };
+    return Object.assign(data, svc.getReplyReader?.({ sessionId })?.(content));
   };
   /** 在一轮里取易变上下文（会话环境按这一轮的会话） */
   const volatile = async (sessionId: string) => {
@@ -79,8 +78,8 @@ describe('子会话不带人设', () => {
 
   it('子会话的回复不经结构化输出，根会话照旧经', async () => {
     const { svc } = await boot();
-    expect(svc.hasStructuredOutput?.({ sessionId: 'child' })).toBe(false);
-    expect(svc.hasStructuredOutput?.({ sessionId: 'root' })).toBe(true);
+    expect(svc.getReplyReader?.({ sessionId: 'child' })).toBeUndefined();
+    expect(svc.getReplyReader?.({ sessionId: 'root' })).toBeDefined();
   });
 
   it('回复：子会话不做结构化解析、不存状态，易变上下文里没有上一轮状态，时间与会话环境照旧', async () => {

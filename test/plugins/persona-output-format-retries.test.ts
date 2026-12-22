@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hooks } from '../../packages/api-hooks/src/index.js';
-import { App, type BoundOf } from '../../packages/core/src/index.js';
+import { persona } from '../../packages/api-persona/src/index.js';
+import { App, type BoundOf, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
@@ -14,15 +14,15 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 角色卡的 outputFormatRetries 必须真的传到重试闸：asCard 曾漏抄这个键，
 // 于是卡里写多少都被解析处当"未设"→ 一律回落缺省 1 次重试，写 0 也照样重试一次。
-// 真 fs 角色卡 + 真 agent:reply:before 钩子驱动（生产路径），断言 0 = 不重试。
+// 真 fs 角色卡，解开的函数由人设服务交出，断言 0 = 不重试。
 // 解不开的一版判不合格（rejection 写一句给人看的原因，带解析失败的说明），正文不动：重试还是丢掉由 agent 按名额定。
 // 回复只认卡上声明的回复字段：缺了就重试，不拿别名或别的字段顶上；没有 outputFormat 的卡不动回复，以 { 开头的照原样交出。
 // ════════════════════════════════════════════════════════════
 
-/** 宿主侧驱动钩子链 */
-const hostUses = { hooks };
+/** 宿主侧取人设服务 */
+const hostUses = { services };
 
-describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => {
+describe('persona 角色卡 outputFormatRetries（真 fs）', () => {
   let base: string;
   let app: App;
   let host: BoundOf<typeof hostUses>;
@@ -40,6 +40,12 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');
     host = app.bind(hostUses);
+  };
+
+  /** 解开一版回复：函数照 agent 的做法向人设服务取，结果并进钩子的数据 */
+  const check = async (data: Record<string, unknown>) => {
+    const read = host.services.use.get(persona)?.getReplyReader?.({ sessionId: String(data.sessionId) });
+    Object.assign(data, read?.(String(data.content)));
   };
 
   /** 带结构化输出的卡，retriesLine 是它的 outputFormatRetries 一行 */
@@ -77,7 +83,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: '{"message":"你好"}',
       attempt: 0,
     };
-    await host.hooks.use.run('agent:reply:before', data as never);
+    await check(data);
 
     expect(data.maxRetries).toBe(0);
     expect(toSource(data.rejection as TextRef)).toContain('缺失字段：mood');
@@ -93,7 +99,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: '{"message":"你好"}',
       attempt: 0,
     };
-    await host.hooks.use.run('agent:reply:before', data as never);
+    await check(data);
 
     expect(data.maxRetries).toBe(1);
     expect(data.rejection).toBeDefined();
@@ -108,7 +114,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: `报告已生成：${url}`,
       attempt: 0,
     };
-    await host.hooks.use.run('agent:reply:before', data as never);
+    await check(data);
 
     expect(toSource(data.rejection as TextRef)).toContain('JSON 解析失败');
     expect(data.retryFeedback).toContain('只修正格式');
@@ -121,7 +127,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: JSON.stringify({ message: `报告已生成：${url}`, mood: '开心' }),
       attempt: 1,
     };
-    await host.hooks.use.run('agent:reply:before', corrected as never);
+    await check(corrected);
 
     expect(corrected.content).toBe(`报告已生成：${url}`);
     expect(corrected.visibleContent).toBe(`报告已生成：${url}`);
@@ -136,7 +142,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: '{"message":"","mood":"平静"}',
       attempt: 0,
     };
-    await host.hooks.use.run('agent:reply:before', silent as never);
+    await check(silent);
     expect(silent.content).toBe('');
     expect(silent.visibleContent).toBe('');
     expect(silent.rejection).toBeUndefined();
@@ -147,7 +153,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: '报告已生成：https://example.com/reports/weekly',
       attempt: 1,
     };
-    await host.hooks.use.run('agent:reply:before', invalid as never);
+    await check(invalid);
     expect(toSource(invalid.rejection as TextRef)).toContain('JSON 解析失败');
     expect(invalid.archiveContent).toBeUndefined();
   });
@@ -158,7 +164,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
   ])('回复字段缺了（%s）：要求重试，不拿别的字段（%s）顶上', async (content, standIn) => {
     await boot('zz-default');
     const data: Record<string, unknown> = { sessionId: 'zz-missing', platform: 'test', content, attempt: 0 };
-    await host.hooks.use.run('agent:reply:before', data as never);
+    await check(data);
 
     expect(toSource(data.rejection as TextRef)).toContain('回复字段');
     expect(data.content).not.toBe(standIn);
@@ -168,7 +174,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     await boot('zz-plain');
     const content = '{"message":"ok","code":0}';
     const data: Record<string, unknown> = { sessionId: 'zz-plain', platform: 'test', content, attempt: 0 };
-    await host.hooks.use.run('agent:reply:before', data as never);
+    await check(data);
 
     expect(data.content).toBe(content);
     expect(data.archiveContent).toBeUndefined();
@@ -189,7 +195,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       content: '{"message":"你好"}',
       attempt: 0,
     };
-    await host.hooks.use.run('agent:reply:before', data as never);
+    await check(data);
     expect(data.maxRetries).toBe(1);
   });
 });
