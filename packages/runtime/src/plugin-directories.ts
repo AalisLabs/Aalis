@@ -117,8 +117,9 @@ function foldersIn(root: string): Folder[] {
  * @param appDir 安装集目录
  */
 export function withPluginDirectories(primary: PluginLoader, appDir: string): DirectoryPluginLoader {
-  /** 宿主解析自己的包的位置，上一次 discover 时定下 */
-  let anchors: string[] = [];
+  /** 宿主解析自己的包的位置，由发现定下；几遍发现交叠时以后开始的那一遍为准，`from` 是定下它的那一遍的编号 */
+  let anchors = { from: 0, urls: [] as string[] };
+  let discoveries = 0;
   /** 接着的各次：目录的真实路径 → 那一次 */
   const attached = new Map<string, Source>();
   /** 描述符是从哪一次接上的目录发现的 */
@@ -159,10 +160,12 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
 
   return {
     async discover(logger) {
+      const from = ++discoveries;
       const hosted = await primary.discover(logger);
-      anchors = [appDir, ...hosted.flatMap(d => (typeof d.metadata?.dir === 'string' ? [d.metadata.dir] : []))].map(
-        dir => pathToFileURL(join(dir, 'package.json')).href,
-      );
+      if (from > anchors.from) {
+        const dirs = [appDir, ...hosted.flatMap(d => (typeof d.metadata?.dir === 'string' ? [d.metadata.dir] : []))];
+        anchors = { from, urls: dirs.map(dir => pathToFileURL(join(dir, 'package.json')).href) };
+      }
       const mine: PluginDescriptor[] = [];
       for (const source of attached.values()) {
         for (const { dir, manifest, shadowedBy } of foldersIn(source.dir)) {
@@ -208,7 +211,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
           const { parentURL } = context;
           if (parentURL === undefined || !governs(rootUrl, parentURL)) return nextResolve(specifier, context);
           if (isPackage(specifier) && shared(specifier)) {
-            for (const anchor of anchors) {
+            for (const anchor of anchors.urls) {
               try {
                 return nextResolve(specifier, { ...context, parentURL: anchor });
               } catch {

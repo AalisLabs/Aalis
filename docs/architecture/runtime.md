@@ -36,7 +36,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 
 装配的先后、停机与重启的受理、读日志的交接不在本包：`start` 把上面的 Node 实现作为平台项交给 `@aalis/core` 的 `createHost`，见 [宿主的装配](../core/host.md)。插件发现的规则见 [插件来源契约](../core/plugin-source.md)。
 
-加载器契约 `PluginLoader`（`discover` / `load` / 可选的 `reload` 与 `stale`）由 `@aalis/core` 导出。`discover`、`load`、`reload` 各多收一个 `Logger`（App 日志器下的 `loader` 子日志器）；`stale(definition)` 回答一份导入出来的定义的来源是不是已经撤掉，登记或换上之前问一次，撤掉了的不登记。
+加载器契约 `PluginLoader`（`discover` / `load` / 可选的 `reload` 与 `stale`）由 `@aalis/core` 导出。`discover`、`load`、`reload` 各多收一个 `Logger`（App 日志器下的 `loader` 子日志器）；`stale(definition)` 回答一份导入出来的定义的来源是不是已经撤掉，登记主实例、给在册的每个实例换上之前各问一次，撤掉了的不登记、不换上。
 
 两种重启都沿用原来的环境变量：前台重启的新进程继承当前进程的环境，服务形态由服务管理器按服务配置里的环境重新启动进程，都不重读 shell 的配置。改了环境变量要从改过的环境重新启动 Aalis：前台运行的先停掉，再从新开的终端启动；服务形态改了服务配置要让服务管理器重新载入（launchd 先 `bootout` 再 `bootstrap`，systemd 先 `daemon-reload` 再 `restart`）。这样重启不会丢掉启动时在命令前临时给的变量，也不与服务管理器给的环境冲突。
 

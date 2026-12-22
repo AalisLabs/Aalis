@@ -148,7 +148,14 @@ describe('从接着的目录装载（真实子进程）', () => {
 // 另一个的），经 tsx 起一个 Node 接上目录、装载里面的插件，交回规则被问到的说明符与装载的结果
 describe('目录里的模块引包（真实子进程）', () => {
   let base: string;
-  let observed: { asked: string[]; own: unknown; refused: unknown; nested: unknown[]; askedOuter: string[] };
+  let observed: {
+    asked: string[];
+    own: unknown;
+    refused: unknown;
+    nested: unknown[];
+    askedOuter: string[];
+    overlapped: unknown;
+  };
 
   beforeAll(() => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-resolve-')));
@@ -187,6 +194,13 @@ describe('目录里的模块引包（真实子进程）', () => {
       );
       pkg(`${dir}/node_modules/dual-lib`, { name: 'dual-lib' }, "export const dual = 'her folder';\n");
     }
+    // 规则说共用、只有从安装集里的一个插件包才解析得到的包
+    pkg('hosted/node_modules/hosted-lib', { name: 'hosted-lib' }, "export const lib = 'host';\n");
+    pkg(
+      'data/late/late',
+      { name: 'zz-late', keywords: ['aalis-plugin'] },
+      "import { lib } from 'hosted-lib';\nexport default { name: 'zz-late', apply() {}, lib };\n",
+    );
     const source = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'plugin-directories.ts')).href;
     const script = [
       `const { withPluginDirectories } = await import(${JSON.stringify(source)});`,
@@ -214,7 +228,25 @@ describe('目录里的模块引包（真实子进程）', () => {
       "for (const name of ['zz-inner-first', 'zz-inner-second']) {",
       '  nested.push(await load(name).then(definition => definition.dual, err => err.message));',
       '}',
-      'console.log(JSON.stringify({ asked: [...new Set(asked)].sort(), own, refused, nested, askedOuter }));',
+      // 两遍发现交叠：先开始的那一遍看到的是装上那个插件包之前的安装集，落定得晚
+      'const slow = Promise.withResolvers();',
+      `const hosted = [{ name: 'zz-hosted', source: '', metadata: { dir: ${JSON.stringify(join(base, 'hosted'))} } }];`,
+      'const finds = [slow.promise, Promise.resolve(hosted)];',
+      'const racing = withPluginDirectories(',
+      '  { discover: () => finds.shift(), load: async () => null },',
+      `  ${JSON.stringify(join(base, 'app'))},`,
+      ');',
+      `racing.attach(${JSON.stringify(join(base, 'data', 'late'))}, () => true);`,
+      'const older = racing.discover(logger);',
+      'const newer = await racing.discover(logger);',
+      'slow.resolve([]);',
+      'await older;',
+      'const overlapped = await racing',
+      "  .load(newer.find(d => d.name === 'zz-late'), logger)",
+      '  .then(definition => definition.lib, err => err.message);',
+      'console.log(',
+      '  JSON.stringify({ asked: [...new Set(asked)].sort(), own, refused, nested, askedOuter, overlapped }),',
+      ');',
     ].join('\n');
     const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
       cwd: repoRoot,
@@ -243,6 +275,10 @@ describe('目录里的模块引包（真实子进程）', () => {
   it('一个接着的目录套着另一个：里层目录里的模块按里层的规则走，外层的规则不被问到，先接哪个都一样', () => {
     expect(observed.nested).toEqual(['her folder', 'her folder']);
     expect(observed.askedOuter).toEqual([]);
+  });
+
+  it('两遍发现交叠、先开始的落定得晚：与宿主共用的包照后开始的那一遍发现到的安装集解析', () => {
+    expect(observed.overlapped).toBe('host');
   });
 });
 
@@ -1334,6 +1370,41 @@ export default definePlugin({
     ]);
     closed.resolve();
     await removing;
+  });
+
+  it('旧的一遍扫描途中目录撤掉、又接上并开始了新的一遍：旧的那一遍轮到撤掉的包时不作废新的导入', async () => {
+    const [scanning, slow, importing, gate] = [deferred(), deferred(), deferred(), deferred()];
+    vi.stubGlobal('zzPluginGate', () => {
+      importing.resolve();
+      return gate.promise;
+    });
+    let hosted: PluginDescriptor[] = [{ name: 'zz-slow', source: 'hosted' }];
+    loader = withPluginDirectories(
+      {
+        discover: async () => hosted,
+        async load() {
+          scanning.resolve();
+          await slow.promise;
+          return null;
+        },
+      },
+      root,
+    );
+    discovery = createPluginDiscovery(app, loader, createConfigStore({}), NO_CONFIG_SYNC);
+    plugin('gated', { name: 'zz-gated' }, `await globalThis.zzPluginGate();\n${bare('zz-gated')}`);
+    const first = attach();
+    const older = first.sync();
+    await scanning.promise;
+    await first.remove();
+    hosted = [];
+    const newer = attach().sync();
+    await importing.promise;
+    slow.resolve();
+    await older;
+    gate.resolve();
+    await newer;
+    expect(app.plugins.getPlugin('zz-gated')?.state).toBe('active');
+    expect(discovery.loadFailure('zz-gated')).toBeUndefined();
   });
 
   // 对一遍时看的是排在前面的那一份，它算不出指纹就不热扫描；这里由别处的一次热扫描触发发现
