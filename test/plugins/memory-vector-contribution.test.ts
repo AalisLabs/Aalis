@@ -348,6 +348,31 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(store.lastTopK).toBe(4);
   });
 
+  it.each([
+    [1, 5],
+    [2, 6],
+    [3, 6],
+  ])('候选池另加这一次请求里已有的 %i 条：检索 %i 条，不超过库的大小', async (count, topK) => {
+    const { assembly, store } = await setup({
+      search: { topK: 1 },
+      hits: Array.from({ length: 6 }, (_, i) =>
+        hit(0.9 - i * 0.1, { sessionId: 's-a', timestamp: BASE_TS + i * 1000, content: `候选记忆${i}` }),
+      ),
+    });
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      // 同一毫秒的几条各有各的向量，按条数算
+      ...Array.from({ length: count }, (_, i) => ({
+        role: 'user' as const,
+        content: `上文第 ${i} 句`,
+        timestamp: BASE_TS,
+      })),
+      { role: 'user', content: '还记得我上次说的吗' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    expect(store.lastTopK).toBe(topK);
+  });
+
   it('minScore 阈值过滤低分命中', async () => {
     const { assembly } = await setup({
       search: { minScore: 0.5 },
@@ -460,6 +485,34 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block.match(/旧记忆第 \d 名|上文第 \d 句/g)).toEqual(['旧记忆第 1 名', '旧记忆第 2 名']);
+  });
+
+  it.each([
+    [20, 'all'],
+    [200, 'all'],
+    [40, 'others-only'],
+    [200, 'others-only'],
+  ])('上文 %i 条都比旧记忆更像检索词（recallRoles: %s）：旧记忆照样召回', async (count, recallRoles) => {
+    const context = Array.from({ length: count }, (_, i) => ({
+      role: i % 2 ? ('assistant' as const) : ('user' as const),
+      content: `上文第 ${i} 句`,
+      timestamp: BASE_TS + 1000 + i,
+    }));
+    const { assembly } = await setup({
+      recallRoles,
+      hits: [
+        ...context.map(({ role, content, timestamp }) => hit(0.9, { sessionId: 's-cur', timestamp, content, role })),
+        ...[0, 1, 2].map(i => hit(0.8, { sessionId: 's-cur', timestamp: BASE_TS + i, content: `旧记忆 ${i}` })),
+      ],
+    });
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      ...context,
+      { role: 'user', content: '还记得这件事最早怎么说的吗' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    const block = String(injectedBlock(messages)?.content ?? '');
+    expect(block.match(/旧记忆 \d|上文第 \d+ 句/g)).toEqual(['旧记忆 0', '旧记忆 1', '旧记忆 2']);
   });
 
   it('不按正文认：别的消息里说过同一句话的照样收', async () => {

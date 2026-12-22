@@ -294,6 +294,8 @@ export default defineLocale<Source>()({
   duplicatesScannedJaccard: 'Duplicate event scan done (embedding unavailable, fell back to jaccard)',
   duplicatesCounted:
     'Candidate pairs: {candidates, number}, model passed {verified, number}, model rejected {rejected, number}, cache hits {cacheHits, number}',
+  duplicatesPartial:
+    'Some event pairs have too many paths, only some were examined: later pairs count common neighbors only, so their structural scores (struct) are lower than with every path counted and some candidates may be missing',
   duplicatesHead: '--- Candidate details (first 20) ---',
   duplicateLine: '  - [{scope}] {a} ↔ {b}  {scores}  {verdict}',
   verdictCached: '[cached] {reason}',

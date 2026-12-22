@@ -278,6 +278,8 @@ const SOURCE = {
   duplicatesScannedJaccard: '重复事件扫描完成（embedding 不可用，降级 jaccard）',
   duplicatesCounted:
     '候选 {candidates, number} 对，模型通过 {verified, number}，模型否决 {rejected, number}，缓存命中 {cacheHits, number}',
+  duplicatesPartial:
+    '有的事件对路径太多，只看了一部分：后面的只按共同邻居算，结构分（struct）比看全时低，候选可能没列全',
   duplicatesHead: '--- 候选明细（前 20 条）---',
   duplicateLine: '  - [{scope}] {a} ↔ {b}  {scores}  {verdict}',
   verdictCached: '[缓存] {reason}',

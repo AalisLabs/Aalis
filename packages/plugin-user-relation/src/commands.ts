@@ -188,13 +188,16 @@ export function registerRelationCommands(
     });
 
   // ---- cleanup person/event/entity ----
-  /** 在写入队列里先核节点在且种类对再删：删除本身对不存在的节点什么也不做，不核就会把找不到当成已删除 */
-  const cleanupNode = (kind: NodeKind, id: string, remove: () => Promise<{ deletedEdges: number }>) =>
-    service.withGraph(async () => {
-      if ((await service.findNodeById(id))?.kind !== kind) return t('nodeNotFound', { kind, id });
-      const { deletedEdges } = await remove();
-      return t('nodeDeleted', { kind, id, edges: deletedEdges });
-    }, true);
+  /**
+   * 在写入队列里先核节点在且种类对再删，不在或种类不对时不删、交回 undefined：删除本身对不存在的节点什么也不做，不核就会把找
+   * 不到当成已删除
+   */
+  const removeNode = (kind: NodeKind, id: string, remove: () => Promise<{ deletedEdges: number }>) =>
+    service.withGraph(async () => ((await service.findNodeById(id))?.kind === kind ? await remove() : undefined), true);
+  const cleanupNode = async (kind: NodeKind, id: string, remove: () => Promise<{ deletedEdges: number }>) => {
+    const removed = await removeNode(kind, id, remove);
+    return removed ? t('nodeDeleted', { kind, id, edges: removed.deletedEdges }) : t('nodeNotFound', { kind, id });
+  };
 
   cmds
     .command('relation.cleanup.person <id:text>', t('cleanupPersonDescription'), {
@@ -212,19 +215,16 @@ export function registerRelationCommands(
   // 注意：只能清掉「自己作为发言者」被记录的节点和直接挂在节点上的边；
   // 别人在事件 title / evidence 里**提及**你的名字（纯字符串）无法清理——
   // 因为这种情况下系统根本没把"你"识别为一个节点，没有 id 可定位。
-  cmds.command('relation.forget-me', t('forgetMeDescription'), { policy: { level: 0, confirm: false } }).action(
-    onOneGraph(async argv => {
+  cmds
+    .command('relation.forget-me', t('forgetMeDescription'), { policy: { level: 0, confirm: false } })
+    .action(async argv => {
       const me = onePerson(argv.session.people);
       if (!me) return t('noIdentity');
       const { platform, userId } = me;
       const id = identityKey(platform, userId);
-      const snap = await service.loadAll();
-      const exists = snap.persons.some(p => p.id === id);
-      if (!exists) return t('notInGraph', { id });
-      const r = await service.deletePerson(platform, userId);
-      return t('selfDeleted', { id, edges: r.deletedEdges });
-    }),
-  );
+      const removed = await removeNode('person', id, () => service.deletePerson(platform, userId));
+      return removed ? t('selfDeleted', { id, edges: removed.deletedEdges }) : t('notInGraph', { id });
+    });
 
   cmds
     .command('relation.cleanup.event <id:text>', t('cleanupEventDescription'), {
@@ -415,6 +415,7 @@ export function registerRelationCommands(
             rejected: r.llmRejected,
             cacheHits: r.llmRejectCacheHits,
           }),
+          ...(r.partial ? [t('duplicatesPartial')] : []),
         ];
         if (r.candidates.length > 0) {
           lines.push(t('duplicatesHead'));

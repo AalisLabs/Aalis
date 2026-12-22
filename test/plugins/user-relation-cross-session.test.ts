@@ -863,6 +863,21 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     expect(await counted(OWNER)).toEqual({ counts: [2, 2, 2], fresh: [false, false] });
   });
 
+  it('本群最近常提的东西，别的会话早先提过再多次，群里看到的证据条数也不变少', async () => {
+    const { call, service } = await relationHost();
+    const at = (sessionId: string, extractedAt: number) => ({
+      ...ev(sessionId),
+      extractedAt,
+      messageIds: [`m${extractedAt}`],
+      quote: `<第 ${extractedAt} 句>`,
+    });
+    const entity = await service.createEntity({ entityKind: 'work', name: '<常提的东西>', evidence: [] });
+    for (let i = 0; i < 12; i++) await service.reinforceEntity(entity.id, { evidence: [at(`<别处 ${i}>`, 1 + i)] });
+    for (let i = 0; i < 30; i++) await service.reinforceEntity(entity.id, { evidence: [at(G1, 100 + i)] });
+    const { evidenceCount } = JSON.parse(await call('20001', 'user_relation_node_score', { node_id: entity.id }));
+    expect(evidenceCount).toBe(10);
+  });
+
   it('owner 把一个工具的范围内门槛调到 1 级：0 级的群成员调它被拒，范围内的也取不到', async () => {
     const { call } = await relationHost({
       authorityOverrides: { 'tool:user_relation_search_events': { inScope: 1 } },

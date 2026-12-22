@@ -75,7 +75,7 @@ export interface ExtractorConfig extends EvictionConfig {
   consolidateAfterEviction: boolean;
   /** consolidation 使用的 LLM 模型（可选；为空时整理只统计别名与层级候选、不改图） */
   consolidateLLMModelRef?: ModelRef;
-  /** consolidation 是否自动建别名/层级边（对应 consolidate({ autoLink }) 参数） */
+  /** consolidation 是否自动合并别名（对应 consolidate({ autoLink }) 参数）；名字包含的层级边不看它 */
   consolidateAutoLink: boolean;
   /** 宽召回阶段双方低权 entity 是否跳过 LLM 核验 */
   consolidateSkipLowScorePairs: boolean;

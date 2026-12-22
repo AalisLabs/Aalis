@@ -19,7 +19,7 @@ export const stringifyErr = (err: unknown) => (err instanceof Error ? err.messag
 
 export const stringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
 
-const EVIDENCE_SLOTS = 10; // 每条记录保留证据的名额，见 trimEvidence
+const EVIDENCE_SLOTS = 10; // 每条记录按时间保留最新的几条证据，见 trimEvidence
 const MAX_ALIASES_PER_ENTITY = 20; // 单实体保留的 aliases 上限，防 prompt 注入塞爆
 
 /**
@@ -336,11 +336,11 @@ export function effectiveWeight(
   return clamp01(Math.max(base * cfg.floor, base * 0.5 ** (days / cfg.halfLifeDays)));
 }
 
-/** 证据条数：最多按名额数算，来源会话多、留下的超过名额时，算分与显示不随会话数上涨 */
+/** 证据条数：最多按 EVIDENCE_SLOTS 算，来源会话多、留下的超过它时，算分与显示不随会话数上涨 */
 export const countEvidence = (list: readonly unknown[]) => Math.min(list.length, EVIDENCE_SLOTS);
 
-/** 每条记录保留的 evidence：同 key 去重，每个来源会话最新的一条都留（按来源会话取图时，别处再提多少次也不挤掉本会话的），
- *  其余名额按 extractedAt 从新到旧补到 EVIDENCE_SLOTS 条；来源会话比名额多时就有那么多条。按 extractedAt 从新到旧排。
+/** 每条记录保留的 evidence：同 key 去重，按 extractedAt 从新到旧留最新的 EVIDENCE_SLOTS 条，另留每个来源会话最新的一条（按来源
+ *  会话取图时，别处再提多少次，本会话提过的也不会一条不剩）。按 extractedAt 从新到旧排。
  *  去重双键：
  *    1) `sessionId|sorted(messageIds).join(',')` — 精确判同：同会话同批 messageIds 视为重复。
  *    2) 内容合并：同 sessionId + 同 quote 且 messageIds **存在交集** → 合并为一条
@@ -373,22 +373,21 @@ export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
     if (merged) merged.messageIds = [...ids];
     else arr.push({ ...e, messageIds: [...ids] });
   }
-  // 2) 合并后做 messageIds-key 兜底去重，再按名额截断
+  // 2) 合并后做 messageIds-key 兜底去重并截断
   const merged: EvidenceRef[] = [...passthrough];
   for (const arr of buckets.values()) merged.push(...arr);
   const sorted = merged.sort((a, b) => b.extractedAt - a.extractedAt);
   const seen = new Set<string>();
-  const unique: EvidenceRef[] = [];
-  const latest = new Map<string, EvidenceRef>();
+  const sessions = new Set<string>();
+  const kept: EvidenceRef[] = [];
   for (const e of sorted) {
     const k = evidenceKey(e);
     if (seen.has(k)) continue;
     seen.add(k);
-    unique.push(e);
-    if (!latest.has(e.sessionId)) latest.set(e.sessionId, e);
+    if (kept.length < EVIDENCE_SLOTS || !sessions.has(e.sessionId)) kept.push(e);
+    sessions.add(e.sessionId);
   }
-  let spare = EVIDENCE_SLOTS - latest.size;
-  return unique.filter(e => latest.get(e.sessionId) === e || spare-- > 0);
+  return kept;
 }
 
 /** 两条 evidence 是否识别为「同一条」（来自同会话 + 同批 messageIds）。 */

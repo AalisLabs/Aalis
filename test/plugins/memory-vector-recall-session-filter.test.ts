@@ -108,10 +108,11 @@ async function setup(
     recallRoles: 'all',
   });
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('plugin-memory-vector 未激活');
-  /** 跑一次被动召回，返回注入块正文（没有注入时为空串） */
-  async function passive(sessionId = CUR): Promise<string> {
+  /** 跑一次被动召回，返回注入块正文（没有注入时为空串）；context 是这一次请求里的上文 */
+  async function passive(sessionId = CUR, context: Message[] = []): Promise<string> {
     const messages: Message[] = [
       { role: 'system', content: '人设' },
+      ...context,
       { role: 'user', content: '还记得吗' },
     ];
     await assemblePromptContributions(
@@ -143,6 +144,22 @@ describe('plugin-memory-vector：只召回本会话树时由存储只在树里�
     expect(text).toContain('本会话二');
     expect(text).not.toContain('别的会话');
     expect(w.filters).toEqual([{ sessionId: CUR }]);
+  });
+
+  it('被动召回：上文里已有的占满检索出的那一批，本会话里不在上文的照样召回到', async () => {
+    const context = Array.from({ length: 30 }, (_, i) => hit(0.9 - i * 0.01, CUR, `上文${i}`));
+    const w = await setup(false, { all: library([...context, hit(0.5, CUR, '本会话一'), hit(0.49, CUR, '本会话二')]) });
+    const text = await w.passive(
+      CUR,
+      context.map(({ metadata }) => ({
+        role: 'user',
+        content: metadata.content as string,
+        timestamp: metadata.timestamp as number,
+      })),
+    );
+    expect(text).toContain('本会话一');
+    expect(text).toContain('本会话二');
+    expect(text).not.toContain('上文');
   });
 
   it('memory_recall 把范围收到本会话时同样', async () => {

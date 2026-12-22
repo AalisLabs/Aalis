@@ -116,6 +116,7 @@ function world({
   const deletePerson = vi.fn(async (_platform: string, _userId: string) => ({ deletedEdges: 0 }));
   const service = {
     withGraph: (work: () => Promise<unknown>) => work(),
+    findNodeById: async (id: string) => (id === 'onebot:30001' ? { kind: 'person', name: id } : null),
     deletePerson,
     rewriteWeights: async () => ({ events: 1, entities: 2, edges: 3 }),
     consolidate: async () => CONSOLIDATED,
@@ -386,6 +387,26 @@ describe('/relation 的提示按当前的指令前缀写', () => {
   });
 });
 
+it.each([
+  [
+    'zh-CN',
+    '有的事件对路径太多，只看了一部分：后面的只按共同邻居算，结构分（struct）比看全时低，候选可能没列全',
+    '重复事件扫描完成（embedding 不可用，降级 jaccard）\n候选 0 对，模型通过 0，模型否决 0，缓存命中 0',
+  ],
+  [
+    'en',
+    'Some event pairs have too many paths, only some were examined: later pairs count common neighbors only, so their structural scores (struct) are lower than with every path counted and some candidates may be missing',
+    'Duplicate event scan done (embedding unavailable, fell back to jaccard)\nCandidate pairs: 0, model passed 0, model rejected 0, cache hits 0',
+  ],
+])('/relation event-duplicates 的结构分没看全时回执多一句写明（%s），看全时没有', async (language, note, counted) => {
+  const { run, service } = world({ language });
+  const report = { candidates: [], llmVerified: 0, llmRejected: 0, llmRejectCacheHits: 0, embeddingAvailable: false };
+  service.findEventDuplicates = async () => ({ ...report, partial: false });
+  expect(await run(GROUP, 'onebot', 'event-duplicates')).toBe(counted);
+  service.findEventDuplicates = async () => ({ ...report, partial: true });
+  expect(await run(GROUP, 'onebot', 'event-duplicates')).toBe(`${counted}\n${note}`);
+});
+
 describe('/relation consolidation-status 按会话的语言', () => {
   /**
    * 没整理过，再依次是：手动、重复事件有候选没合并、LLM 带缓存命中；淘汰前自动、只有计数；API 调用、重复事件只有合并（会话事件并进
@@ -485,9 +506,7 @@ it.each([
 describe('/relation forget-me', () => {
   it('定时任务注入的（没有物理发言者）按这一轮的人认：删的是建任务的人的人物节点', async () => {
     const who = { platform: 'onebot', userId: '30001' };
-    const { registry, deletePerson } = world({
-      snapshots: [{ persons: [{ id: 'onebot:30001' }], events: [], entities: [], edges: [] }],
-    });
+    const { registry, deletePerson } = world();
     await registry.run('relation', {
       sessionId: GROUP,
       platform: 'onebot',

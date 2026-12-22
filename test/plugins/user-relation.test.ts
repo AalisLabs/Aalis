@@ -45,7 +45,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { ev, makeService, makeStore } from '../fixtures/user-relation.js';
-import { mulberry32 } from '../helpers/interleave.js';
+import { mulberry32, stream } from '../helpers/interleave.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 type StubChat = (request: { messages: Array<{ content: unknown }> }) => Promise<{ content: string }>;
@@ -1020,12 +1020,12 @@ describe('plugin-user-relation: helpers', () => {
     expect(trimmed[0].extractedAt).toBe(140);
   });
 
-  it('截断证据时每个来源会话留最新的一条，其余名额按时间补到 10 条，从新到旧排', () => {
+  it('截断证据时留最新的 10 条，另留每个来源会话最新的一条，从新到旧排', () => {
     const at = (sessionId: string, extractedAt: number) =>
       ev({ sessionId, extractedAt, messageIds: [`m${extractedAt}`], quote: `${extractedAt}` });
     const list = [at('a', 1), at('a', 2), at('b', 3), ...Array.from({ length: 12 }, (_, i) => at('c', 10 + i))];
     expect(trimEvidence(list).map(e => [e.sessionId, e.extractedAt])).toEqual([
-      ...[21, 20, 19, 18, 17, 16, 15, 14].map(time => ['c', time]),
+      ...[21, 20, 19, 18, 17, 16, 15, 14, 13, 12].map(time => ['c', time]),
       ['b', 3],
       ['a', 2],
     ]);
@@ -1034,6 +1034,24 @@ describe('plugin-user-relation: helpers', () => {
     // 没有引文、同一批消息的算一条，留较新的
     const repeated = [1, 2].map(time => ev({ quote: undefined, extractedAt: time }));
     expect(trimEvidence(repeated).map(e => e.extractedAt)).toEqual([2]);
+  });
+
+  it('随机的证据：只留最新 10 条时看得到的一条不少，每个来源会话都在；再截一次不变，分批并进来与一次给全相同', () => {
+    for (let seed = 0; seed < 200; seed++) {
+      const { int } = stream(seed);
+      const sessions = 1 + int(14);
+      const list = Array.from({ length: 1 + int(40) }, (_, i) =>
+        ev({ sessionId: `s${int(sessions)}`, extractedAt: i, messageIds: [`m${i}`], quote: `${i}` }),
+      );
+      const newest = list.toReversed();
+      const kept = trimEvidence(list);
+      expect(kept).toEqual(
+        newest.filter((e, i) => i < 10 || newest.findIndex(other => other.sessionId === e.sessionId) === i),
+      );
+      expect(trimEvidence(kept)).toEqual(kept);
+      const cut = int(list.length);
+      expect(trimEvidence([...list.slice(cut), ...trimEvidence(list.slice(0, cut))])).toEqual(kept);
+    }
   });
 
   it('normalizeRelationType 只做大小写与空白规整，不改词义', () => {
@@ -2957,7 +2975,8 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('文本有些相近（字符 Jaccard 不到 0.4）、没有向量时，结构分过了门槛的列为重复事件', async () => {
     const service = await sharedEvents(['周末爬山', '周末聚餐']);
-    const { candidates } = await service.findEventDuplicates();
+    const { candidates, partial } = await service.findEventDuplicates();
+    expect(partial).toBe(false);
     expect(candidates).toEqual([expect.objectContaining({ jaccardScore: 1 / 3, structuralScore: expect.any(Number) })]);
     expect(candidates[0].structuralScore).toBeGreaterThanOrEqual(0.5);
   });
@@ -3034,7 +3053,8 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
         return result;
       };
     });
-    const { candidates } = await service.findEventDuplicates();
+    const { candidates, partial } = await service.findEventDuplicates();
+    expect(partial).toBe(true);
     // 两个会话作用域各 14 件、91 对，合用一份
     expect(pairs).toHaveLength(182);
     let left = SCORE_EXPANSION_LIMIT;

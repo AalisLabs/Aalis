@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { UserIdentity } from '../../packages/api-authority/src/index.js';
 import type { BoundCommands, CommandBuilder, CommandHandler } from '../../packages/api-commands/src/index.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import userRelation from '../../packages/plugin-user-relation/src/index.js';
@@ -83,6 +84,8 @@ describe('plugin-user-relation: pruneOrphans 收敛性', () => {
 function captureCommands(): {
   commands: BoundCommands;
   run(name: string, ...args: string[]): Promise<string | TextRef | undefined>;
+  /** 以这些人的一轮跑 */
+  runAs(people: readonly UserIdentity[], name: string, ...args: string[]): Promise<string | TextRef | undefined>;
 } {
   const handlers = new Map<string, CommandHandler>();
   const commands = {
@@ -100,21 +103,19 @@ function captureCommands(): {
       return builder;
     },
   } as unknown as BoundCommands;
-  return {
-    commands,
-    async run(name, ...args) {
-      const handler = handlers.get(name);
-      if (!handler) throw new Error(`指令未注册：${name}`);
-      // /relation 的指令只回话，不交回接着走
-      return ((await handler(
-        {
-          session: { sessionId: 's', platform: 'test', people: [], raw: '' },
-          options: {},
-        },
-        ...args,
-      )) ?? undefined) as string | TextRef | undefined;
-    },
+  const runAs = async (people: readonly UserIdentity[], name: string, ...args: string[]) => {
+    const handler = handlers.get(name);
+    if (!handler) throw new Error(`指令未注册：${name}`);
+    // /relation 的指令只回话，不交回接着走
+    return ((await handler(
+      {
+        session: { sessionId: 's', platform: 'test', people, raw: '' },
+        options: {},
+      },
+      ...args,
+    )) ?? undefined) as string | TextRef | undefined;
   };
+  return { commands, runAs, run: (name, ...args) => runAs([], name, ...args) };
 }
 
 const NO_EVICTION: EvictionConfig = {
@@ -264,6 +265,19 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     ]);
     expect(await cleanup('event', kept[0])).toBe(`已删除 event ${kept[0]}（级联 1 条边）`);
     expect(await cleanup('entity', kept[3])).toBe(`已删除 entity ${kept[3]}（级联 1 条边）`);
+  });
+
+  it('forget-me 只删自己的人物节点；图里没有时回没有，连着来两次的后一次也是', async () => {
+    const { service, cmd, kept } = await makeGraph();
+    const [me, other] = [await service.observePerson('onebot', 'u1'), await service.observePerson('onebot', 'u2')];
+    await service.addPersonEventEdge({ fromPersonId: me.id, toEventId: kept[0], role: 'participant' });
+    const forget = async (userId: string) =>
+      renderIn(await cmd.runAs([{ platform: 'onebot', userId }], 'relation.forget-me'), 'zh-CN');
+    expect(await forget('404')).toBe('关系图中没有你的节点（onebot:404），无需清理。');
+    const [first, second] = await Promise.all([forget('u1'), forget('u1')]);
+    expect(first).toContain('已删除你的节点 onebot:u1（级联 1 条边）');
+    expect(second).toBe('关系图中没有你的节点（onebot:u1），无需清理。');
+    expect((await service.loadAll()).persons.map(p => p.id)).toEqual([other.id]);
   });
 
   it('relation.cleanup.orphans 只删真孤儿，不误删挂 event-entity / entity-entity 边的节点', async () => {

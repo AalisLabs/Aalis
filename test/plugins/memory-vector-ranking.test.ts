@@ -66,7 +66,8 @@ async function setup(topK?: number) {
       const spec = host.contributions.use.collect('agent:prompt').find(v => v.spec.id === 'memory-vector')!.spec;
       const archived = { role: 'user' as const, content: '历史' };
       const inputs = [turnInput({ sessionId, platform: 'webui', content: archived.content }, archived)];
-      return spec.build({ sessionId, inputs, messages: [], platform: 'webui', dryRun: false, tools: new Set() });
+      const messages = [{ role: 'user' as const, content: '上文', timestamp: 1000 }];
+      return spec.build({ sessionId, inputs, messages, platform: 'webui', dryRun: false, tools: new Set() });
     },
   };
 }

@@ -168,7 +168,7 @@ describe('视频失败不进缓存', () => {
 });
 
 // 视频要交画面与音轨两段，其中一段这一次没识别出来时照旧交出另一段。缺一段的描述写进缓存的话，之后 30 天每次命中都缺，命中一次又
-// 续 30 天。没有音轨与没有人声不是失败，照样进缓存
+// 续 30 天。没有音轨与没有人声（语音识别服务回了空文字）不是失败，照样进缓存；模型的空响应不是「没有人声」
 describe('视频与动图的一段这一次没识别出来：不进缓存，下次重新识别', () => {
   const both: MediaConfigResolved = {
     ...cfg(),
@@ -177,6 +177,8 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   };
   const AUDIO = 'tmp:/virtual/audio.mp3';
   const FRAME = 'tmp:/virtual/frame_0001.png';
+  /** 按文件头认得出是 MP3 的音轨：交给模型的音频要认得出格式 */
+  const MP3 = Buffer.concat([Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00', 'latin1'), Buffer.alloc(512)]);
   /** 每例一段各不相同的视频：描述缓存是模块级的 */
   let video: string;
   let seq = 0;
@@ -187,6 +189,19 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
   const hear = vi.fn(() => '声音');
   const make = (senses: Parameters<typeof recognitionCaps>[1] = { see, hear }) =>
     new MediaServiceImpl(recognitionCaps(logger, senses), both);
+  /** 听语音的是模型 */
+  const modelEar = () =>
+    new MediaServiceImpl(visionMediaCaps(logger, [visionLLM('p/eye', see), visionLLM('p/ear', hear, ['audio'])]), both);
+  /** 语音识别的提供者可以撤下、放回 */
+  const reloadable = () => {
+    const ear = { instance: { transcribe: async () => ({ text: hear() }) }, contextId: 'fake-audio' };
+    const ears = [ear];
+    return {
+      svc: new MediaServiceImpl({ ...recognitionCaps(logger, { see }), asr: ref(ears) }, both),
+      withdraw: () => ears.splice(0),
+      restore: () => ears.splice(0, 1, ear),
+    };
+  };
   const arrive = async (svc: MediaServiceImpl, data: string) => {
     const msg = msgWith(data);
     await svc.processMessage(msg);
@@ -251,6 +266,55 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
     expect(see).toHaveBeenCalledOnce();
   });
 
+  it.each(['', '  \n'])('describeVideo：听语音的是模型、这一次只回了 %j：不进缓存', async blank => {
+    files.set(AUDIO, MP3);
+    const svc = modelEar();
+    hear.mockReturnValueOnce(blank);
+    expect(await svc.describeVideo(video)).toBe('画面');
+    expect(await svc.describeVideo(video)).toBe('画面\n声音');
+    expect(await svc.describeVideo(video)).toBe('画面\n声音');
+    expect(see).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['识图', '取视频'])('describeVideo：%s期间语音识别的提供者撤下：缺了音轨的不进缓存', async step => {
+    const { svc, withdraw, restore } = reloadable();
+    const { proc } = getMediaRuntime();
+    const { makeTempDir } = proc;
+    if (step === '识图')
+      see.mockImplementationOnce(() => {
+        withdraw();
+        return '画面';
+      });
+    else
+      proc.makeTempDir = async prefix => {
+        withdraw();
+        return makeTempDir(prefix);
+      };
+    expect(await svc.describeVideo(video)).toBe('画面');
+    proc.makeTempDir = makeTempDir;
+    restore();
+    expect(await svc.describeVideo(video)).toBe('画面\n声音');
+  });
+
+  it('describeVideo：取视频期间才有能转写的处理器：这一次照旧只看画面，描述按只看画面缓存', async () => {
+    const { svc, withdraw, restore } = reloadable();
+    withdraw();
+    const { proc } = getMediaRuntime();
+    const { makeTempDir } = proc;
+    proc.makeTempDir = async prefix => {
+      restore();
+      return makeTempDir(prefix);
+    };
+    expect(await svc.describeVideo(video)).toBe('画面');
+    expect(hear).not.toHaveBeenCalled();
+    withdraw();
+    expect(await svc.describeVideo(video), '没有处理器时照旧命中').toBe('画面');
+    expect(see).toHaveBeenCalledOnce();
+    proc.makeTempDir = makeTempDir;
+    restore();
+    expect(await svc.describeVideo(video)).toBe('画面\n声音');
+  });
+
   it('describeVideo：转写途中调用方中止，回空串，不记转写失败', async () => {
     const stop = new AbortController();
     const warn = vi.fn();
@@ -284,6 +348,38 @@ describe('视频与动图的一段这一次没识别出来：不进缓存，下�
     expect(await arrive(svc, data)).toBe('画面\n声音');
     expect(await arrive(svc, data)).toBe('画面\n声音');
     expect(see).toHaveBeenCalledTimes(2);
+  });
+
+  it('到达识别：图片附件的内容是视频，听语音的模型空响应、识图期间提供者撤下的那次都不进缓存', async () => {
+    const data = (name: string) =>
+      `data:image/gif;base64,${Buffer.concat([MP4, Buffer.from(name)]).toString('base64')}`;
+    files.set(AUDIO, MP3);
+    const model = modelEar();
+    hear.mockReturnValueOnce('');
+    expect(await arrive(model, data('空响应'))).toBe('画面');
+    expect(await arrive(model, data('空响应'))).toBe('画面\n声音');
+
+    const { svc, withdraw, restore } = reloadable();
+    see.mockImplementationOnce(() => {
+      withdraw();
+      return '画面';
+    });
+    expect(await arrive(svc, data('撤下'))).toBe('画面');
+    restore();
+    expect(await arrive(svc, data('撤下'))).toBe('画面\n声音');
+  });
+
+  it('到达识别：一条消息里有两段视频，识别第一段期间才有能转写的处理器：两段都只看画面', async () => {
+    const { svc, withdraw, restore } = reloadable();
+    withdraw();
+    see.mockImplementationOnce(() => {
+      restore();
+      return '画面';
+    });
+    const attachments = ['一', '二'].map(n => ({ kind: 'video' as const, data: `${video}${n}` }));
+    const { items } = await svc.processMessage({ ...msgWith(''), attachments });
+    expect(items.map(i => i.description)).toEqual(['画面', '画面']);
+    expect(hear).not.toHaveBeenCalled();
   });
 
   it('到达识别：动图的帧交了、识图没返回内容，退回整图的描述照交、不进缓存', async () => {

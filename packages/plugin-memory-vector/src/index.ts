@@ -879,9 +879,17 @@ async function run(caps: Caps): Promise<void> {
         );
 
         const mem = selectedMemory();
-        const candidateCount = Math.min(cfg.search.topK * candidateOversample, await vectorstore.use.size());
+        const storeSize = await vectorstore.use.size();
         data.signal?.throwIfAborted();
-        if (candidateCount === 0) return null;
+        if (storeSize === 0 || cfg.search.topK === 0) return null;
+
+        // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
+        // 输入带时间标注、回复取可见正文，与记下的正文对不上）。候选按它们的条数多取、先去掉再取前 topK 名：它们不占候选，也不占名额
+        const present = [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].filter(
+          ts => ts !== undefined,
+        );
+        const excluded = new Set(present.map(ts => `${curSessionId}|${ts}`));
+        const candidateCount = Math.min(cfg.search.topK * candidateOversample + present.length, storeSize);
 
         // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在会话管理的「自动带进来的会话」里）
         const ranked = await rankCandidates(query, candidateCount, {
@@ -893,13 +901,6 @@ async function run(caps: Caps): Promise<void> {
         });
         data.signal?.throwIfAborted();
 
-        // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
-        // 输入带时间标注、回复取可见正文，与记下的正文对不上）。先去掉再取前 topK 名，它们不占名额
-        const excluded = new Set(
-          [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].flatMap(ts =>
-            ts === undefined ? [] : [`${curSessionId}|${ts}`],
-          ),
-        );
         const topResults = ranked
           .filter(({ metadata }) => !excluded.has(`${metadata.sessionId}|${metadata.timestamp}`))
           .slice(0, cfg.search.topK);

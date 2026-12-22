@@ -79,10 +79,12 @@ type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>
 
 /** 工具交回具体原因，公开的转写接口用 undefined 表示没有文字。 */
 class NoTranscript extends Error {}
+/** 语音识别服务回了空文字：没有人声。模型的空响应不是（见 docs/services/media.md 第 7 节） */
+class NoSpeech extends NoTranscript {}
 
 /**
  * processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试）。画面与音轨里有一段这一次没识别出来时，
- * 文字是另一段的，cacheable 为假。framed：抽出了帧，识图模型没返回内容
+ * 文字是另一段的，cacheable 为假；没有音轨、没有人声（NoSpeech）的不算缺。framed：抽出了帧，识图模型没返回内容
  */
 type VideoResult = { text: string; cacheable: boolean } | { failure: string; framed?: boolean };
 
@@ -350,7 +352,11 @@ export class MediaServiceImpl implements MediaService {
         capability: 'audio',
         displayName: t('asrLabel', { label: asText(e.label) ?? e.id }),
         priority: e.priority,
-        transcribe: async input => (await asr.transcribe(input)).text,
+        transcribe: async input => {
+          const { text } = await asr.transcribe(input);
+          if (!text.trim()) throw new NoSpeech('没有转写出文字，可能没有人声');
+          return text;
+        },
       };
     });
   }
@@ -448,7 +454,7 @@ export class MediaServiceImpl implements MediaService {
     }
     const text = await proc.transcribe({ ...input, language: input.language ?? this.cfg.audio.language });
     signal.throwIfAborted();
-    if (!text.trim()) throw new NoTranscript('没有转写出文字，可能没有人声');
+    if (!text) throw new NoTranscript('识别模型没有返回内容');
     return text;
   }
 
@@ -725,7 +731,7 @@ export class MediaServiceImpl implements MediaService {
     return this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT;
   }
 
-  /** 视频要不要转写音轨：没有能转写的处理器时不转写，描述按只看画面缓存 */
+  /** 视频要不要转写音轨：没有能转写的处理器时不转写。识别一个视频只在开始时定一次，描述缓存的键也按它定 */
   private get transcribeTrack(): boolean {
     return this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled' && !!this.pickAudioProcessor();
   }
@@ -788,7 +794,7 @@ export class MediaServiceImpl implements MediaService {
           } else if (waits) {
             working();
             const video = await settleBy(
-              this.processVideo(att.data, limit, vision, { hint: ctxText, sessionId: msg.sessionId }),
+              this.processVideo(att.data, limit, vision, plan!.transcribe, { hint: ctxText, sessionId: msg.sessionId }),
               limit,
             );
             const recognized = 'text' in video;
@@ -921,7 +927,10 @@ export class MediaServiceImpl implements MediaService {
   ): Promise<{ text: string; cacheable: boolean }> {
     const frames =
       bytes && needsFrames(bytes)
-        ? await settleBy(this.processVideo(bytes, within, describer, { hint: ctxText, sessionId }), within)
+        ? await settleBy(
+            this.processVideo(bytes, within, describer, this.transcribeTrack, { hint: ctxText, sessionId }),
+            within,
+          )
         : undefined;
     if (frames && 'text' in frames) return frames;
     // 自动归档路径：单次自路由推理（模型看图自判类型、按类型给相应详略），不再前置一次分类推理。显式覆盖的 cfg.vision.prompt
@@ -1069,7 +1078,7 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 视频：抽帧（交给 vision；没有时不识别画面）+ 抽音轨转写 → 拼综合描述。
+   * 视频：抽帧（交给 vision；没有时不识别画面）+ 抽音轨转写（transcribe 为真时）→ 拼综合描述。
    * 视频传来源地址，动图传判定时已读到的字节，两者各用自己的抽帧上限。帧识别与音轨转写按 sessionId 记账。
    * signal 交给下载、ffprobe、ffmpeg 与帧识别：中止时抛中止原因，不等到各自的时限。
    */
@@ -1077,6 +1086,7 @@ export class MediaServiceImpl implements MediaService {
     data: string | Uint8Array,
     signal: AbortSignal,
     vision: ImageDescriber | undefined,
+    transcribe: boolean,
     { hint: contextText, sessionId }: DescribeVideoOptions,
   ): Promise<VideoResult> {
     const animated = typeof data !== 'string';
@@ -1099,7 +1109,7 @@ export class MediaServiceImpl implements MediaService {
     let partial = false;
     try {
       frames = vision ? await this.framesFromLocal(local.path, maxFrames, signal) : [];
-      if (this.transcribeTrack) {
+      if (transcribe) {
         audioDataUrl = await extractAudioTrack(local.path, signal);
         if (!audioDataUrl) {
           partial = await hasAudioTrack(local.path, signal);
@@ -1142,7 +1152,7 @@ export class MediaServiceImpl implements MediaService {
         frameTexts.push(`${this.cfg.video.audioTrackPrefix}${text}`);
       } catch (err) {
         signal.throwIfAborted();
-        if (err instanceof NoTranscript) this.logger.info(`[video] 音轨抽取成功但没有转写: ${err.message}`);
+        if (err instanceof NoSpeech) this.logger.info(`[video] 音轨抽取成功但没有转写: ${err.message}`);
         else {
           partial = true;
           this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
@@ -1258,7 +1268,7 @@ export class MediaServiceImpl implements MediaService {
     using generation = cacheModel ? descriptionGeneration('video', source) : undefined;
     const signal = this.callSignal(opts.signal);
     try {
-      const result = await this.processVideo(videoUrl, signal, vision?.describer, opts);
+      const result = await this.processVideo(videoUrl, signal, vision?.describer, transcribe, opts);
       signal.throwIfAborted();
       if ('failure' in result) {
         this.logger.warn(result.failure);

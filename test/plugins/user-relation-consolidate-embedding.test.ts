@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import { provide, services } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { makeStore } from '../fixtures/user-relation.js';
+import { stream } from '../helpers/interleave.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 一轮整理里的向量出自同一家 embedding 提供者：开头选中的那一家，中途偏好切到另一家也不跟过去。
@@ -115,4 +116,175 @@ it('宽召回先按类别再跨类配对，两档余弦阈值均含边界，每�
     '跨 kind embedding 相似（topic↔work，cos=1.00）：远足 ↔ 夏日',
   ]);
   expect(llmRejected).toBe(aliasCandidates.length);
+});
+
+// 事件与实体各自两两比：图大又配了向量模型时要算几百万次余弦，连着占住进程满 50 毫秒就让出一次事件循环
+describe('两两比的循环按时让出事件循环', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** 每看一次钟过去 step 毫秒 */
+  const clock = (step: number) => {
+    let at = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (at += step));
+  };
+
+  /** 跑 work，数期间事件循环转了几圈；onTurn 在第一圈时跑 */
+  async function turnsDuring<T>(work: () => Promise<T>, onTurn?: () => unknown) {
+    let turns = 0;
+    let running = true;
+    const tick = () => {
+      if (!running) return;
+      if (++turns === 1) onTurn?.();
+      setImmediate(tick);
+    };
+    setImmediate(tick);
+    try {
+      return { result: await work(), turns };
+    } finally {
+      running = false;
+    }
+  }
+
+  const at = { firstSeenAt: 1, lastReinforcedAt: 1, lastMentionedAt: 1, mentionCount: 1, weight: 0.5, evidence: [] };
+  type Vectors = (text: string) => number[] | undefined;
+  /** 图存在内存里：读写只等微任务，不让出事件循环 */
+  async function setup(vectors?: Vectors, signal?: AbortSignal) {
+    const { store } = await makeStore();
+    const embedding =
+      vectors &&
+      ref<EmbeddingService>([
+        { contextId: 'vector', instance: { modelId: 'm', embed: async text => vectors(text.split('\n')[0]) ?? [] } },
+      ]);
+    return { store, service: new RelationService(store, silentLogger(), embedding, signal) };
+  }
+  const agreeing = () => {
+    const chat = vi.fn(async () => ({ content: '{"isSame":true,"verdict":"same"}' }));
+    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    return { chat, llm: { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} } };
+  };
+
+  it.each([
+    ['没有向量', undefined],
+    ['有向量', () => [1, 0]],
+  ])('事件（%s）：每满 50 毫秒让出一圈，没满时不让出', async (_, vectors) => {
+    const { store, service } = await setup(vectors);
+    for (let i = 0; i < 12; i++) await store.upsertEvent({ ...at, id: `v${i}`, title: `第${i}场`, sessionScope: 's' });
+    const run = () => turnsDuring(() => service.findEventDuplicates());
+    clock(0);
+    expect((await run()).turns).toBe(0);
+    clock(50);
+    expect((await run()).turns).toBeGreaterThanOrEqual(11);
+    // 从上次让出算起：看两次钟过去 98 毫秒，隔一次让出一圈
+    clock(49);
+    expect((await run()).turns).toBeLessThan(8);
+  });
+
+  it('事件：读向量期间也让出（从存储同步读几千条向量同样占住进程）', async () => {
+    const { store, service } = await setup(() => [1, 0]);
+    // 各在各的会话作用域里，没有要比的对
+    for (let i = 0; i < 17; i++)
+      await store.upsertEvent({ ...at, id: `v${i}`, title: `第${i}场`, sessionScope: `s${i}` });
+    clock(50);
+    expect((await turnsDuring(() => service.findEventDuplicates())).turns).toBeGreaterThanOrEqual(3);
+  });
+
+  it('实体：每满 50 毫秒让出一圈，没满时不让出', async () => {
+    const { store, service } = await setup(() => [1, 0]);
+    for (let i = 0; i < 6; i++)
+      await store.upsertEntity({ ...at, id: `e${i}`, name: '甲乙丙丁戊己'[i], entityKind: 'topic' });
+    const run = () => turnsDuring(() => service.consolidate({ autoLink: true, llm: DISAGREEING_LLM }));
+    clock(0);
+    expect((await run()).turns).toBe(0);
+    clock(50);
+    // 同类里 15 对，每对之前让出一圈
+    expect((await run()).turns).toBeGreaterThanOrEqual(15);
+  });
+
+  it('停用（中止信号断开）后停在让出处，抛中止原因，不再问模型、不改图', async () => {
+    for (const kind of ['event', 'entity'] as const) {
+      const stop = new AbortController();
+      const reason = new Error('停用');
+      const { store, service } = await setup(kind === 'entity' ? () => [1, 0] : undefined, stop.signal);
+      for (const i of [0, 1, 2])
+        if (kind === 'event') await store.upsertEvent({ ...at, id: `v${i}`, title: '周末爬山', sessionScope: 's' });
+        else await store.upsertEntity({ ...at, id: `e${i}`, name: '甲乙丙'[i], entityKind: 'topic' });
+      const { chat, llm } = agreeing();
+      clock(50);
+      const work = turnsDuring<unknown>(
+        () => (kind === 'event' ? service.findEventDuplicates({ llm }) : service.consolidate({ autoLink: true, llm })),
+        () => stop.abort(reason),
+      );
+      await expect(work).rejects.toBe(reason);
+      expect(chat).not.toHaveBeenCalled();
+      const graph = await store.loadAll();
+      expect(graph.events.length + graph.entities.length).toBe(3);
+    }
+  });
+
+  it('让出期间改了名的事件、实体：照开头的图比，落笔时核对当前的图，不合并', async () => {
+    for (const kind of ['event', 'entity'] as const) {
+      const { store, service } = await setup(kind === 'entity' ? () => [1, 0] : undefined);
+      const names = kind === 'event' ? ['周末爬山', '周末爬山去'] : ['甲', '乙'];
+      for (const [i, name] of names.entries())
+        if (kind === 'event') await store.upsertEvent({ ...at, id: `n${i}`, title: name, sessionScope: 's' });
+        else await store.upsertEntity({ ...at, id: `n${i}`, name, entityKind: 'topic' });
+      const { chat, llm } = agreeing();
+      clock(50);
+      let renamed: Promise<unknown> | undefined;
+      const { result } = await turnsDuring(
+        () => service.consolidate({ autoLink: true, llm, lowScoreThreshold: 0 }),
+        () => (renamed = service.renameNode({ kind, id: 'n1', newName: '围棋比赛' })),
+      );
+      await renamed;
+      expect(chat).toHaveBeenCalled();
+      expect(result).toMatchObject({ llmVerified: 0, eventDuplicatesMerged: 0, aliasEdgesCreated: 0 });
+      const graph = await store.loadAll();
+      expect([...graph.events.map(e => e.title), ...graph.entities.map(e => e.name)].sort()).toEqual(
+        [names[0], '围棋比赛'].sort(),
+      );
+    }
+  });
+
+  it('随机的图上，让出与不让出的结果逐位相同', async () => {
+    for (let seed = 0; seed < 12; seed++) {
+      const { int, chance } = stream(seed);
+      const word = (n: number) => Array.from({ length: n }, () => '山水风月花鸟'[int(6)]).join('');
+      const events = Array.from({ length: 10 }, (_, i) => ({ id: `v${i}`, title: word(3), scope: `s${int(2)}` }));
+      const entities = Array.from({ length: 8 }, (_, i) => ({
+        id: `e${i}`,
+        name: word(3),
+        kind: ['topic', 'work'][int(2)],
+      }));
+      const links = Array.from({ length: 24 }, () => [int(4), int(10)]);
+      const vectors = new Map(
+        [...events.map(e => e.title), ...entities.map(e => e.name)].map(name => [name, [1 + int(9), int(9), int(9)]]),
+      );
+      const silent = new Set([...vectors.keys()].filter(() => chance(0.1)));
+      const run = async (step: number) => {
+        const { store, service } = await setup(name => (silent.has(name) ? [] : vectors.get(name)));
+        for (const { id, title, scope } of events) await store.upsertEvent({ ...at, id, title, sessionScope: scope });
+        for (const { id, name, kind } of entities)
+          await store.upsertEntity({ ...at, id, name, entityKind: kind as 'topic' });
+        for (const p of [0, 1, 2, 3]) await service.observePerson('p', String(p));
+        for (const [n, [p, v]] of links.entries())
+          await store.upsertEdge({
+            ...at,
+            id: `d${n}`,
+            kind: 'person-event',
+            fromPersonId: `p:${p}`,
+            toEventId: `v${v}`,
+            role: 'participant',
+          });
+        clock(step);
+        const found = await turnsDuring(() => service.findEventDuplicates());
+        const tidied = await turnsDuring(() => service.consolidate({ autoLink: true, llm: DISAGREEING_LLM }));
+        vi.restoreAllMocks();
+        return { turns: [found.turns, tidied.turns], results: [found.result, tidied.result] };
+      };
+      const [straight, sliced] = [await run(0), await run(50)];
+      expect(straight.turns).toEqual([0, 0]);
+      expect(Math.min(...sliced.turns)).toBeGreaterThan(0);
+      expect(sliced.results).toEqual(straight.results);
+    }
+  });
 });

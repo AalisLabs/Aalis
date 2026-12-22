@@ -410,7 +410,7 @@ function start(caps: Caps): void {
     return take.ok && take.passive;
   };
   // 工具与 /relation 查看指令是有人要的取法，与 recent_messages、memory_recall 同一判法：wide（这一轮的人够取范围外的门槛）
-  // 时是全图，社群与 PageRank 读整理时写进节点的；否则事件、实体与边只留证据里至少一条在范围内的，证据只留在范围内的，人物只留有
+  // 时是全图，社群与 PageRank 读按配额清理时写进节点的；否则事件、实体与边只留证据里至少一条在范围内的，证据只留在范围内的，人物只留有
   // 留下的边连着的（同注入，见 takenGraph），社群与 PageRank 在这部分图上现算（见 withRanks）；会话管理不在时只取得到本会话的
   const takenFor = (graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot =>
     wide

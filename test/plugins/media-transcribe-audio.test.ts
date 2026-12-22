@@ -6,8 +6,9 @@ import type { TranscribeInput } from '../../packages/plugin-media/src/llm-adapte
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { fixedRef, recognitionCaps, ref } from '../fixtures/service-ref.js';
+import { fixedRef, recognitionCaps, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -27,13 +28,20 @@ const audioOf = (bytes: Buffer) => ({
   data: `data:audio/mpeg;base64,${bytes.toString('base64')}`,
 });
 
-/** 来源、临时目录、抽音轨与转写后端都在内存里。工具走实际的附件判据、下载限额和处理器选择。 */
-function setup(mode: 'enabled' | 'passthrough' | 'disabled' | 'absent' = 'enabled') {
+/** 来源、临时目录、抽音轨与转写后端都在内存里。工具走实际的附件判据、下载限额和处理器选择。model 是听语音的只有模型 */
+function setup(mode: 'enabled' | 'passthrough' | 'disabled' | 'absent' | 'model' = 'enabled') {
   const logger = silentLogger();
   const warn = vi.spyOn(logger, 'warn');
   const hear = vi.fn(async (_input: TranscribeInput) => TEXT);
-  const svc = new MediaServiceImpl(recognitionCaps(logger, { hear: mode === 'absent' ? undefined : hear }), {
-    audio: { mode: mode === 'absent' ? 'enabled' : mode, language: 'zh' },
+  const listen = vi.fn(async () => TEXT);
+  const caps =
+    mode === 'model'
+      ? visionMediaCaps(logger, [visionLLM('p/ear', listen, ['audio'])])
+      : recognitionCaps(logger, { hear: mode === 'absent' ? undefined : hear });
+  const svc = new MediaServiceImpl(caps, {
+    recognitionTimeoutMs: 60_000,
+    contextHistory: { enabled: false, maxMessages: 0 },
+    audio: { mode: mode === 'absent' || mode === 'model' ? 'enabled' : mode, language: 'zh' },
     vision: {},
     video: { mode: 'disabled' },
   } as MediaConfigResolved);
@@ -104,6 +112,7 @@ function setup(mode: 'enabled' | 'passthrough' | 'disabled' | 'absent' = 'enable
     svc,
     warn,
     hear,
+    listen,
     stat,
     open,
     readFile,
@@ -334,6 +343,23 @@ describe('转写失败与中止', () => {
     expect(await svc.transcribe(audioOf(MP3))).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
     expect(await call({ audio: AUDIO })).toEqual({ error: '没有转写出文字，可能没有人声' });
+  });
+
+  it.each([
+    '',
+    '  \n',
+  ])('听语音的是模型、只回了 %j：服务交回 undefined，工具不说成没有人声，语音附件写识别失败', async text => {
+    const { call, svc, listen, warn } = setup('model');
+    listen.mockResolvedValue(text);
+    expect(await svc.transcribe(audioOf(TRACK))).toBeUndefined();
+    // 空响应由处理器写日志，服务不再告警一遍
+    expect(warn.mock.calls.filter(([line]) => String(line).includes('音频识别失败'))).toEqual([]);
+    expect(await call({ audio: `data:audio/mpeg;base64,${TRACK.toString('base64')}` })).toEqual({
+      error: '识别模型没有返回内容',
+    });
+    const msg = { content: '', sessionId: 's', platform: 'p', attachments: [audioOf(TRACK)] } as IncomingMessage;
+    await svc.processMessage(msg);
+    expect(msg._attachmentDescriptions).toEqual(['[音频] 识别失败（模型未返回内容，详见日志）']);
   });
 
   it('调用已经中止时不交审批也不读文件', async () => {

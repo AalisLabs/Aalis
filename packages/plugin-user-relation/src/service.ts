@@ -332,6 +332,24 @@ function pairNeighborsIn(
  */
 export const SCORE_EXPANSION_LIMIT = 1_000_000;
 
+/** 两两比的循环连着占住进程这么多毫秒时让出一次事件循环 */
+const SLICE_MS = 50;
+
+/**
+ * 两两比的循环里反复调：离上次让出满 SLICE_MS 时等一次事件循环，别的会话的收发与定时器先跑；没满时没有要等的。
+ * signal 在让出时已断开的（停用、停机）抛中止原因，循环停在这里
+ */
+function timeSlice(signal: AbortSignal | undefined) {
+  let resumed = performance.now();
+  return () => {
+    if (performance.now() - resumed < SLICE_MS) return;
+    return new Promise<void>(resolve => setImmediate(resolve)).then(() => {
+      signal?.throwIfAborted();
+      resumed = performance.now();
+    });
+  };
+}
+
 function discoverCommunities(
   snap: RelationGraphSnapshot,
   algorithm: 'louvain' | 'leiden' | 'slpa',
@@ -420,9 +438,9 @@ export class RelationService {
     /** 相似度召回用；省略或提供者缺席时 consolidate 自动降级为纯文本路径 */
     private readonly embedding?: ServiceSelection<EmbeddingService>,
     /**
-     * 本插件这次激活的中止信号：整理（consolidate 与事件查重）里的模型调用与向量化接它，停用、停机时停在当前这一步、抛中止
-     * 原因，之前做完的写入留着。写图都在这一步的网络调用之后，中间没有别的中止点，每一步的写入要么做完要么没做。它断开之后
-     * 不再发起新的长操作（见 track）
+     * 本插件这次激活的中止信号：整理（consolidate 与事件查重）里的模型调用与向量化接它，两两比的循环在让出处看它（见
+     * timeSlice），停用、停机时停在当前这一步、抛中止原因，之前做完的写入留着。写图都在这一步的网络调用之后，中间没有别的中止
+     * 点，两两比的循环不写图，每一步的写入要么做完要么没做。它断开之后不再发起新的长操作（见 track）
      */
     private readonly signal?: AbortSignal,
   ) {}
@@ -2429,6 +2447,7 @@ export class RelationService {
         // 向量只对生成它的名称、类别和摘要有效。
         return hashOf(left) === embedCache.get(a.id)!.hash && hashOf(right) === embedCache.get(b.id)!.hash;
       };
+      const breathe = timeSlice(this.signal);
       const collect = async (list: EntityNode[], crossKind: boolean) => {
         const threshold = crossKind ? 0.9 : 0.86;
         for (let i = 0; i + 1 < list.length; i++) {
@@ -2449,6 +2468,7 @@ export class RelationService {
               reason = crossKind ? `跨 kind 子串包含（${a.entityKind}↔${b.entityKind}）` : '名称子串包含';
             } else {
               if (!embedding) continue;
+              await breathe();
               const va = await ensureEntityEmbedding(a, embedding);
               const vb = await ensureEntityEmbedding(b, embedding);
               if (!va || !vb) continue;
@@ -2958,6 +2978,8 @@ export class RelationService {
     llmRejectCacheHits: number;
     /** 实际合并的别名 event 数（dryRun=true 时为 0） */
     merged: number;
+    /** 结构分的扩展上限用完了，有的对没看全，候选可能没列全 */
+    partial: boolean;
   }> {
     const fusedThreshold = 0.7;
     const jaccardThreshold = 0.4;
@@ -3075,6 +3097,7 @@ export class RelationService {
 
     // 跨作用域合并后只预热仍在的事件，每个编号只读一次。缺席或未算出的向量不进表。
     const eventVecCache = new Map<string, number[]>();
+    const breathe = timeSlice(this.signal);
     const { embedding } = opts;
     if (embedding) {
       let embeddedCount = 0;
@@ -3091,6 +3114,7 @@ export class RelationService {
         // 同批已拿到向量的先写完，再传播失败或中止。
         const settled = await Promise.allSettled(workingEvents.slice(start, start + EMBED_CONCURRENCY).map(preload));
         for (const result of settled) if (result.status === 'rejected') throw result.reason;
+        await breathe();
       }
       logger.info(
         `[user-relation] consolidate event 预热 embedding：${workingEvents.length} 个事件（重算 ${embeddedCount}，其余读库/缓存命中）`,
@@ -3103,10 +3127,12 @@ export class RelationService {
     // 用完之后的对只按共同邻居算，分数只低不高，候选只少不多
     const structural = this.scorer(graph);
     let expansionLimit = SCORE_EXPANSION_LIMIT;
+    let partial = false;
 
     for (const [scope, list] of pools.entries()) {
       const jaccard = eventJaccard(list);
       for (let i = 0; i + 1 < list.length; i++) {
+        await breathe();
         const jaccardWith = jaccard(i);
         for (let j = i + 1; j < list.length; j++) {
           const a = list[i];
@@ -3127,6 +3153,7 @@ export class RelationService {
             const r = structural(a.id, b.id, { maxDepth: 3, topPaths: 1, expansionLimit });
             structuralScore = r.score;
             expansionLimit -= r.expansions;
+            if (r.partial) partial = true;
           }
           const fusedScore = cosineScore === null ? null : 0.7 * cosineScore + 0.3 * structuralScore;
           const isCandidate =
@@ -3146,7 +3173,7 @@ export class RelationService {
       return sy - sx;
     });
     logger.info(
-      `[user-relation] consolidate event 候选生成完成：events=${snapshot.events.length}，candidates=${candidates.length}${expansionLimit > 0 ? '' : '（结构分的扩展次数用完了，之后的对只按共同邻居算）'}`,
+      `[user-relation] consolidate event 候选生成完成：events=${snapshot.events.length}，candidates=${candidates.length}${partial ? '（结构分的扩展次数用完了，之后的对只按共同邻居算）' : ''}`,
     );
 
     const report: EventDuplicateCandidate[] = [];
@@ -3207,6 +3234,7 @@ export class RelationService {
       llmRejected,
       llmRejectCacheHits,
       merged: merged + crossScopeMerged,
+      partial,
     };
   }
 
@@ -3228,6 +3256,8 @@ export class RelationService {
     llmRejected: number;
     llmRejectCacheHits: number;
     embeddingAvailable: boolean;
+    /** 结构分的扩展上限用完了，有的对没看全，候选可能没列全 */
+    partial: boolean;
   }> {
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     // 钉住此刻选中的那一家，理由同整理
@@ -3243,6 +3273,7 @@ export class RelationService {
       llmRejected: r.llmRejected,
       llmRejectCacheHits: r.llmRejectCacheHits,
       embeddingAvailable: !!embedding,
+      partial: r.partial,
     };
   }
 
