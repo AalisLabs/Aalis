@@ -374,7 +374,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
+            instType: { type: 'string', description: '产品类型：SPOT / MARGIN / SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '产品 ID' },
             limit: {
               type: 'number',

@@ -848,10 +848,13 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(w.notices()).toEqual([]);
   });
 
-  it('普通工具在处理函数里等取用判定的审批时撤回登记：交给守卫的信号随之断开', async () => {
+  it.each([
+    ['守卫不理会信号、批了下来', null],
+    ['守卫因信号断开而拒绝', '发起它的回合已结束'],
+  ])('普通工具在处理函数里等取用判定的审批时撤回登记：交给守卫的信号随之断开，回撤回登记、未执行。%s', async (_name, outcome) => {
     let approve = () => {};
-    const approval = new Promise<null>(resolve => {
-      approve = () => resolve(null);
+    const approval = new Promise<string | null>(resolve => {
+      approve = () => resolve(outcome);
     });
     const w = world({ guard: onTake(approval) });
     const off = w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), {

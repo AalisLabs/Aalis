@@ -743,6 +743,8 @@ export class ToolRegistry implements ToolService {
       given: approval.given,
       ...(judgments && { judgments }),
     });
+    // 撤回先认：守卫因此撤掉审批的拒绝不算这次调用的结局
+    if (withdrawn.aborted) return aborted();
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
