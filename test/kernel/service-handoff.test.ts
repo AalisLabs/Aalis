@@ -139,6 +139,34 @@ describe('同键替换（规则 1、11）', () => {
     await turn();
     expect(b.names()).toEqual(['y', 'x']);
   });
+
+  it('算键的函数里又登记了同键的一项：先后按拿到键的那一刻算，后拿到的外层那一项留下，里层的撤回', () => {
+    const { app, host, create } = world();
+    let table: { register(name: string): () => void } | undefined;
+    const nested = defineService<{ add(name: string): () => void }, { register(name: string): () => void }>(
+      'zz-nested-key-hub',
+      port => {
+        const book = port.registrar<string>({
+          key(name) {
+            if (name === '外层') table?.register('里层');
+            return 'k';
+          },
+          register: (provider, name) => provider.add(name),
+        });
+        return { register: name => book.add(name) };
+      },
+    );
+    const log: string[] = [];
+    host.provide.use(nested, {
+      add(name) {
+        log.push(`+${name}`);
+        return () => void log.push(`-${name}`);
+      },
+    });
+    table = activationHost(app).bind(create('consumer'), { nested }).nested.use;
+    table.register('外层');
+    expect(log).toEqual(['+里层', '-里层', '+外层']);
+  });
 });
 
 describe('调用型服务的有状态消费者——follow 取代整插件重启（规则 3、8、10、11）', () => {
