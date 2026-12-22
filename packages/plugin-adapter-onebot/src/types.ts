@@ -83,6 +83,8 @@ export interface NormalizedNoticeEvent {
   noticeType: string;
   subType?: string;
   userId?: string;
+  /** 私聊戳一戳真正发起的人，实现端给了才有：这时 userId 是会话的对端，不一定是发起的人 */
+  senderId?: string;
   targetId?: string;
   groupId?: string;
   /** 附加数据（如上传文件的信息等） */

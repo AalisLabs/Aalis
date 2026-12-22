@@ -20,13 +20,15 @@ import {
   rememberDescription,
   VIDEO_FAILURE_TEXTS,
 } from '../../packages/plugin-media/src/cache.js';
-import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
+import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { gif } from '../fixtures/file-heads.js';
+import { MP4 } from '../fixtures/onebot-media.js';
 import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import {
   fixedRef,
@@ -34,6 +36,7 @@ import {
   pngMediaRuntime,
   recognitionCaps,
   ref,
+  videoFiles,
   visionConfig,
   visionLLM,
   visionMediaCaps,
@@ -161,6 +164,147 @@ describe('视频失败不进缓存', () => {
     expect(await svc.describeVideo(video)).toBe('');
     expect(await svc.describeVideo(video)).toBe('');
     expect(probes, '第二次照样去抽帧').toBe(2);
+  });
+});
+
+// 视频要交画面与音轨两段，其中一段这一次没识别出来时照旧交出另一段。缺一段的描述写进缓存的话，之后 30 天每次命中都缺，命中一次又
+// 续 30 天。没有音轨与没有人声不是失败，照样进缓存
+describe('视频与动图的一段这一次没识别出来：不进缓存，下次重新识别', () => {
+  const both: MediaConfigResolved = {
+    ...cfg(),
+    audio: { mode: 'enabled' },
+    video: { mode: 'frames+asr', maxFrames: 1, framePrefix: '', audioTrackPrefix: '' },
+  };
+  const AUDIO = 'tmp:/virtual/audio.mp3';
+  const FRAME = 'tmp:/virtual/frame_0001.png';
+  /** 每例一段各不相同的视频：描述缓存是模块级的 */
+  let video: string;
+  let seq = 0;
+  let files: Map<string, Uint8Array>;
+  /** ffprobe 找音轨（-select_streams a）时的回答 */
+  let audioStreams: () => string;
+  const see = vi.fn(() => '画面');
+  const hear = vi.fn(() => '声音');
+  const make = (senses: Parameters<typeof recognitionCaps>[1] = { see, hear }) =>
+    new MediaServiceImpl(recognitionCaps(logger, senses), both);
+  const arrive = async (svc: MediaServiceImpl, data: string) => {
+    const msg = msgWith(data);
+    await svc.processMessage(msg);
+    return msg.attachments?.[0].description;
+  };
+
+  beforeEach(() => {
+    see.mockReset().mockReturnValue('画面');
+    hear.mockReset().mockReturnValue('声音');
+    video = `data:video/mp4;base64,${Buffer.from(`half-${seq++}`).toString('base64')}`;
+    files = videoFiles();
+    audioStreams = () => '1\n';
+    getMediaRuntime().proc.execFile = (async (cmd: string, args: string[]) => ({
+      stdout: cmd === 'ffprobe' && args[args.indexOf('-select_streams') + 1] === 'a' ? audioStreams() : '1',
+    })) as never;
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      '转写出错',
+      () =>
+        hear.mockImplementationOnce(() => {
+          throw new Error('503');
+        }),
+      '画面',
+    ],
+    ['有音轨但没抽出来', () => files.delete(AUDIO), '画面'],
+    [
+      '音轨没抽出来，有没有音轨也查不出',
+      () => {
+        files.delete(AUDIO);
+        audioStreams = () => {
+          throw new Error('ffprobe 出错');
+        };
+      },
+      '画面',
+    ],
+    ['识图没返回内容', () => see.mockReturnValueOnce(''), '声音'],
+    ['帧没抽出来', () => files.delete(FRAME), '声音'],
+  ])('describeVideo：%s', async (_, fail, got) => {
+    const svc = make();
+    fail();
+    expect(await svc.describeVideo(video)).toBe(got);
+    files.set(AUDIO, Buffer.alloc(256)).set(FRAME, PNG_BYTES);
+    expect(await svc.describeVideo(video)).toBe('画面\n声音');
+  });
+
+  it.each<[string, () => void]>([
+    ['没有人声', () => hear.mockReturnValue('')],
+    [
+      '没有音轨',
+      () => {
+        files.delete(AUDIO);
+        audioStreams = () => '';
+      },
+    ],
+  ])('describeVideo：%s的照样进缓存', async (_, silent) => {
+    const svc = make();
+    silent();
+    expect(await svc.describeVideo(video)).toBe('画面');
+    expect(await svc.describeVideo(video)).toBe('画面');
+    expect(see).toHaveBeenCalledOnce();
+  });
+
+  it('describeVideo：转写途中调用方中止，回空串，不记转写失败', async () => {
+    const stop = new AbortController();
+    const warn = vi.fn();
+    const senses = {
+      see,
+      hear: () => {
+        stop.abort();
+        throw new Error('被中止');
+      },
+    };
+    const svc = new MediaServiceImpl(recognitionCaps({ ...logger, warn }, senses), both);
+    expect(await svc.describeVideo(video, { signal: stop.signal })).toBe('');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('describeVideo：没有能转写的处理器时的描述按只看画面缓存，有了之后重新识别', async () => {
+    const deaf = make({ see });
+    expect(await deaf.describeVideo(video)).toBe('画面');
+    expect(await deaf.describeVideo(video)).toBe('画面');
+    expect(see).toHaveBeenCalledOnce();
+    expect(await make().describeVideo(video)).toBe('画面\n声音');
+  });
+
+  it('到达识别：图片附件的内容是视频，转写出错的那次不进缓存', async () => {
+    const svc = make();
+    hear.mockImplementationOnce(() => {
+      throw new Error('503');
+    });
+    const data = `data:image/gif;base64,${MP4.toString('base64')}`;
+    expect(await arrive(svc, data)).toBe('画面');
+    expect(await arrive(svc, data)).toBe('画面\n声音');
+    expect(await arrive(svc, data)).toBe('画面\n声音');
+    expect(see).toHaveBeenCalledTimes(2);
+  });
+
+  it('到达识别：动图的帧交了、识图没返回内容，退回整图的描述照交、不进缓存', async () => {
+    files.delete(AUDIO);
+    audioStreams = () => '';
+    const svc = make();
+    see.mockReturnValueOnce('').mockReturnValueOnce('整图').mockReturnValue('动图');
+    const data = `data:image/gif;base64,${Buffer.from(gif(2)).toString('base64')}`;
+    expect(await arrive(svc, data)).toBe('整图');
+    expect(await arrive(svc, data)).toBe('动图');
+  });
+
+  it('到达识别：没有 ffmpeg、动图抽不出帧时，退回整图的描述照样进缓存', async () => {
+    getMediaRuntime().proc.execFile = async () => {
+      throw new Error('找不到 ffmpeg');
+    };
+    const svc = make();
+    const data = `data:image/gif;base64,${Buffer.from(gif(3)).toString('base64')}`;
+    expect(await arrive(svc, data)).toBe('画面');
+    expect(await arrive(svc, data)).toBe('画面');
+    expect(see).toHaveBeenCalledOnce();
   });
 });
 

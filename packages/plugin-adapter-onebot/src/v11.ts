@@ -177,6 +177,7 @@ export class OneBotV11 implements OneBotProtocol {
         selfId,
         noticeType: WellKnownNoticeTypes.Poke,
         userId,
+        senderId: groupId ? undefined : idOf(raw.sender_id),
         targetId: idOf(raw.target_id),
         groupId,
       };

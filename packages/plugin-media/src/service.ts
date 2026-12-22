@@ -46,6 +46,7 @@ import {
   extractAudioTrack,
   extractFrames,
   getFrameCount,
+  hasAudioTrack,
   materializeAttachment,
   materializeBytes,
   needsFrames,
@@ -79,8 +80,11 @@ type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>
 /** 工具交回具体原因，公开的转写接口用 undefined 表示没有文字。 */
 class NoTranscript extends Error {}
 
-/** processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试） */
-type VideoResult = { text: string; cacheable: boolean } | { failure: string };
+/**
+ * processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试）。画面与音轨里有一段这一次没识别出来时，
+ * 文字是另一段的，cacheable 为假。framed：抽出了帧，识图模型没返回内容
+ */
+type VideoResult = { text: string; cacheable: boolean } | { failure: string; framed?: boolean };
 
 /** 看图方式与两个识图模型在一个会话里的生效值（会话设置字段，见 index.ts） */
 export interface VisionSettings {
@@ -721,8 +725,9 @@ export class MediaServiceImpl implements MediaService {
     return this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT;
   }
 
+  /** 视频要不要转写音轨：没有能转写的处理器时不转写，描述按只看画面缓存 */
   private get transcribeTrack(): boolean {
-    return this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled';
+    return this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled' && !!this.pickAudioProcessor();
   }
 
   /** 入站与主动描述共用视频开关和后台模型选择，图片开关只管图片。 */
@@ -874,12 +879,14 @@ export class MediaServiceImpl implements MediaService {
               readMedia(readSourceBytes, att.data, source.source, within),
               within,
             );
-            raw = await this.recognizeImage(model.describer, att, bytes, ctxText, msg.sessionId, within);
+            const described = await this.recognizeImage(model.describer, att, bytes, ctxText, msg.sessionId, within);
+            raw = described.text;
             within.throwIfAborted();
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
             // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            if (cacheable) rememberDescription(model.id, source, raw, contextSession, undefined, generation);
+            if (cacheable && described.cacheable)
+              rememberDescription(model.id, source, raw, contextSession, undefined, generation);
           }
           item.description = imageDescription(raw, imageRef);
           result.outcomes.set(i, { text: item.description, description: raw });
@@ -900,8 +907,9 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 用 describer 识别一张图，交回裸描述。动图（多帧的 GIF、APNG、动态 WebP 与视频容器）走视频帧流程获得综合描述，按读到的字节
-   * 判。抽不出帧的动图退回整图识别，直通主模型时则跳过。没返回内容时抛出；到了识别上限不再等
+   * 用 describer 识别一张图，交回裸描述与它能不能进描述缓存。动图（多帧的 GIF、APNG、动态 WebP 与视频容器）走视频帧流程获得综合
+   * 描述，按读到的字节判。抽不出帧的动图退回整图识别，直通主模型时则跳过；抽出了帧、识图模型没返回内容的同样退回，这一次的描述
+   * 不进缓存。没返回内容时抛出；到了识别上限不再等
    */
   private async recognizeImage(
     describer: ImageDescriber,
@@ -910,12 +918,12 @@ export class MediaServiceImpl implements MediaService {
     ctxText: string | undefined,
     sessionId: string,
     within: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ text: string; cacheable: boolean }> {
     const frames =
       bytes && needsFrames(bytes)
         ? await settleBy(this.processVideo(bytes, within, describer, { hint: ctxText, sessionId }), within)
         : undefined;
-    if (frames && 'text' in frames) return frames.text;
+    if (frames && 'text' in frames) return frames;
     // 自动归档路径：单次自路由推理（模型看图自判类型、按类型给相应详略），不再前置一次分类推理。显式覆盖的 cfg.vision.prompt
     // 视为用户强意图，直接尊重。basePrompt（完整 prompt 覆盖）vs hint（额外追加约束）语义分离，避免两段 prompt 同时存在产生指令冲突
     const basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_AUTO_PROMPT;
@@ -931,7 +939,7 @@ export class MediaServiceImpl implements MediaService {
       within,
     );
     if (!raw) throw new Error('识别模型没有返回内容');
-    return raw;
+    return { text: raw, cacheable: !frames?.framed };
   }
 
   /**
@@ -1087,11 +1095,16 @@ export class MediaServiceImpl implements MediaService {
     const maxFrames = animated ? this.cfg.animatedImage.maxFrames : this.cfg.video.maxFrames;
     let frames: string[];
     let audioDataUrl: string | null = null;
+    /** 画面与音轨里有一段这一次没识别出来 */
+    let partial = false;
     try {
       frames = vision ? await this.framesFromLocal(local.path, maxFrames, signal) : [];
       if (this.transcribeTrack) {
         audioDataUrl = await extractAudioTrack(local.path, signal);
-        if (!audioDataUrl) this.logger.info('[video] extractAudioTrack 返回空，无可用音轨');
+        if (!audioDataUrl) {
+          partial = await hasAudioTrack(local.path, signal);
+          this.logger.info(`[video] extractAudioTrack 返回空，${partial ? '音轨没抽出来' : '无可用音轨'}`);
+        }
       }
     } finally {
       await local.cleanup();
@@ -1119,23 +1132,27 @@ export class MediaServiceImpl implements MediaService {
       } else {
         this.logger.warn(`[video] 未抽出关键帧（ffprobe 失败/非视频容器/解码失败）；path=${local.path}`);
       }
+      if (frameTexts.length === 0) partial = true;
     }
 
     if (audioDataUrl) {
-      const text = await this.transcribe(
-        { kind: 'audio', data: audioDataUrl, mimeType: 'audio/mpeg' },
-        { context: contextText, sessionId, signal },
-      );
-      if (text) {
+      try {
+        const attachment = { kind: 'audio' as const, data: audioDataUrl, mimeType: 'audio/mpeg' };
+        const text = await this.transcribeOrThrow({ attachment, context: contextText, sessionId, signal });
         frameTexts.push(`${this.cfg.video.audioTrackPrefix}${text}`);
-      } else {
-        this.logger.info('[video] 音轨抽取成功但转写为空（无人声或转写失败，详见 audio.transcribe 日志）');
+      } catch (err) {
+        signal.throwIfAborted();
+        if (err instanceof NoTranscript) this.logger.info(`[video] 音轨抽取成功但没有转写: ${err.message}`);
+        else {
+          partial = true;
+          this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
+        }
       }
     }
 
     this.logger.info(`[video] 完成 ${Date.now() - t0}ms：产出 ${frameTexts.length} 段（帧综合 + 音轨转写）`);
-    if (frameTexts.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noFrames };
-    return { text: frameTexts.join('\n'), cacheable };
+    if (frameTexts.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noFrames, framed: frames.length > 0 };
+    return { text: frameTexts.join('\n'), cacheable: cacheable && !partial };
   }
 
   // ===== 单图、单视频识别与描述缓存 =====

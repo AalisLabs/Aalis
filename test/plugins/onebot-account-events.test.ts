@@ -16,6 +16,7 @@ import { sessionHistory } from '../../packages/api-session-history/src/index.js'
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import flow from '../../packages/plugin-flow-control/src/index.js';
+import { VIDEO_FAILURE_TEXTS } from '../../packages/plugin-media/src/cache.js';
 import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -269,6 +270,67 @@ it.each(['', '（格式不支持）'])('截掉内层引用时保留本条图片�
   expect(inbox[0].replyTo?.content).toBe(`${content}\n${failure}`);
 });
 
+// 视频与文件的失败说明不带附件引用，视频的不以 ] 收尾
+const failureNotes: Array<[note: string, kind: 'video' | 'file']> = [
+  ...Object.values(VIDEO_FAILURE_TEXTS).map((note): [string, 'video'] => [note, 'video']),
+  ['[文件: 报告.pdf — 读不出内容：来源没有给出文件地址]', 'file'],
+  ['[文件: 报告.pdf - 超过大小限制 (> 20 MiB)]', 'file'],
+  ['[文件: 报告.pdf - 处理失败：打不开 [报告] 目录]', 'file'],
+];
+
+it.each(failureNotes)('截掉内层引用时保留本条的「%s」与它前后的图', async (note, kind) => {
+  const { host, inbox } = await start();
+  const lines = ['[图片: 海面 | ref:attachments:/s/1.png]', note, '[图片: 沙滩 | ref:attachments:/s/2.png]'];
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '二',
+    messageId: '1',
+    replyTo: { messageId: '0', content: '一\n[图片 | ref:attachments:/s/inner.png]' },
+    attachments: [
+      { kind: 'image', data: 'attachments:/s/1.png' },
+      { kind, data: '' },
+      { kind: 'image', data: 'attachments:/s/2.png' },
+    ],
+    _attachmentDescriptions: lines,
+  });
+  push(frame(2, '[CQ:reply,id=1]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(['二', ...lines].join('\n'));
+});
+
+it.each(failureNotes)('截掉内层引用时本条的附件没有描述：不把引用末尾的「%s」当成它的', async (note, kind) => {
+  const { host, inbox } = await start();
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '二',
+    messageId: '1',
+    replyTo: { messageId: '0', content: `一\n[图片 | ref:attachments:/s/inner.png]\n${note}` },
+    attachments: [{ kind, data: '' }],
+  });
+  push(frame(2, '[CQ:reply,id=1]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe('二');
+});
+
+it.each(failureNotes)('截掉内层引用时，本条语音的转写以像「%s」的一行收尾，整段照留', async note => {
+  const { host, inbox } = await start();
+  const voice = `[音频] 念一段说明\n${note}`;
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '二',
+    messageId: '1',
+    replyTo: { messageId: '0', content: '一' },
+    attachments: [{ kind: 'audio', data: 'attachments:/s/voice.wav' }],
+    _attachmentDescriptions: [voice],
+  });
+  push(frame(2, '[CQ:reply,id=1]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(`二\n${voice}`);
+});
+
 it.each([
   ['只给说明', '\n说明：正文没有放进上下文，需要时用 read_uploaded_file 读取。'],
   ['带正文', '\n--- 文件内容 ---\n第一行]\n第二行\n--- 文件内容结束 0a1b2c3d ---'],
@@ -454,6 +516,25 @@ it('转发里的文件段随普通文件段一样落进会话目录并带引用'
     text: expect.stringContaining('ref:attachments:/'),
     paths: expect.arrayContaining([expect.stringMatching(/^attachments:.*\/a\.[^.]+\.txt$/)]),
   });
+});
+
+it('私聊戳一戳的 user_id 恒是对端时按 sender_id 认出她自己戳好友的回显，不转成入站；没带 sender_id 的与群里的按 user_id 认', async () => {
+  const { inbox } = await start();
+  const poke = (fields: Frame) =>
+    push({ post_type: 'notice', notice_type: 'notify', sub_type: 'poke', self_id: 10000, ...fields });
+  poke({ user_id: 30001, sender_id: 10000, target_id: 30001 });
+  poke({ user_id: 10000, target_id: 30001 });
+  poke({ user_id: 10000, target_id: 30001, group_id: 20001 });
+  poke({ user_id: 30001, sender_id: 30001, target_id: 10000 });
+  poke({ user_id: 30002, target_id: 10000 });
+  poke({ user_id: 30003, sender_id: 10000, target_id: 30001, group_id: 20001 });
+  await drain();
+  await drain();
+  expect(inbox.map(m => [m.sessionId, m.userId, m.content, m.noticeTargetIsSelf]).sort()).toEqual([
+    [room, '30003', '[戳一戳: 30003 戳了30001]', false],
+    ['onebot:10000:private:30001', '30001', '[戳一戳: 30001 戳了你]', true],
+    ['onebot:10000:private:30002', '30002', '[戳一戳: 30002 戳了你]', true],
+  ]);
 });
 
 it('频道快照与发出的文字一致，去掉引用，提及显示名字或编号', async () => {

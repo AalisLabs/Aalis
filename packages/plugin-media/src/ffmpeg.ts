@@ -153,6 +153,17 @@ export async function extractAudioTrack(filePath: string, signal: AbortSignal): 
   return audio && `data:audio/mpeg;base64,${audio}`;
 }
 
+/** 视频里有没有音轨；查不出的按有算 */
+export async function hasAudioTrack(filePath: string, signal: AbortSignal): Promise<boolean> {
+  const args = ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', filePath];
+  try {
+    const { stdout } = await getMediaRuntime().proc.execFile('ffprobe', args, { timeout: 30000, signal });
+    return stdout.trim() !== '';
+  } catch {
+    return true;
+  }
+}
+
 /** 转成 16 kHz 单声道无损 WAV，返回纯 base64。失败时返回 null，中止时抛中止原因。 */
 export function transcodeAudioToWav(filePath: string, signal: AbortSignal): Promise<string | null> {
   return convertAudio(filePath, signal, 'wav');

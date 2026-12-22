@@ -1228,6 +1228,9 @@ function runAdapter(caps: Caps): void {
               if (ref && ref.ref === att?.ref && formatAttachmentRef(ref) === line) end = start;
               else if (/^\[(?:图片|音频|视频|文件)：获取或识别失败(?:（.*）)?，内容未知\]$/.test(line)) end = start;
               else if (typeof text === 'string' && text && body.endsWith(`\n${text}`, end)) end -= text.length + 1;
+              // 视频与文件的失败说明不带附件引用。引用末行比它里面的原文多一个 ]，本条没有描述时据此不认成它的
+              else if (att?.kind === 'video' && /^\[视频\] .*[^\]]$/.test(line)) end = start;
+              else if (att?.kind === 'file' && /^\[文件: .*[^\]]\]$/.test(line)) end = start;
               else if (att?.kind === 'audio') {
                 const voice = body.lastIndexOf('\n[音频] ', start);
                 // 本条语音可能还没有转写，不能越过引用末尾去取内层的转写。
@@ -2915,7 +2918,7 @@ function runAdapter(caps: Caps): void {
     if (notice.noticeType === WellKnownNoticeTypes.Poke) {
       const selfId = notice.selfId;
       // 自己发出的动作是工具回显，不作为新用户输入再次触发。
-      if (notice.userId === selfId || (!notice.groupId && !notice.userId)) return;
+      if (notice.userId === selfId || notice.senderId === selfId || (!notice.groupId && !notice.userId)) return;
       const sessionType = notice.groupId ? 'group' : 'private';
       const targetIsBot = notice.targetId === selfId || (!notice.groupId && notice.targetId == null);
       const sessionId = roomOf(selfId, { sessionType, groupId: notice.groupId, userId: notice.userId });

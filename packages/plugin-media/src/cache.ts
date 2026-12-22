@@ -187,7 +187,7 @@ export function lookupCachedDescription(
  * 还没落盘的网址与 data URI）没有键：别名表不分会话，A 群落盘登记的别名会把 B 群的同一个来源带到 A 群的条目上。
  * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
  * 默认档（auto）与不带前文的到达识别共用无后缀的那条。后缀加在来源键之后，别名与跨会话共享对各档同样生效。
- * describeVideo 启用音轨转写时用 {@link VIDEO_ASR_VARIANT} 后缀，只看画面时用 {@link VIDEO_VARIANT}。
+ * describeVideo 启用音轨转写、又有能转写的处理器时用 {@link VIDEO_ASR_VARIANT} 后缀，只看画面时用 {@link VIDEO_VARIANT}。
  */
 function cacheKey(model: string, { source: src }: Source, contextSession: string | undefined, variant?: string) {
   let base: string;

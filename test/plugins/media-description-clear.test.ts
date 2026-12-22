@@ -93,7 +93,7 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
       name: 'eyes',
       uses: { provide },
       apply({ provide }) {
-        provide.use(llm, visionLLM(M, () => '').instance, { entryId: M });
+        provide.use(llm, visionLLM(M, () => '', ['vision', 'audio']).instance, { entryId: M });
       },
     }),
   );
