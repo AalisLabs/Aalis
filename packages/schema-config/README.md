@@ -44,7 +44,7 @@ export default definePlugin({
 ## 给人看的文字
 
 - 字段、分组与数组的 `label`、`description` 和选项的 `label` 可以写字符串，也可以写 `@aalis/schema-i18n` 的文字对象（插件自己原文字典里的 `t('…')`），渲染宿主按读者语言渲染。`default` 是取值，不是文字；须是纯数据（见 `cloneConfigValue`），不是的在 `defaultsFrom` 与 `parseConfig` 拷它时抛错。
-- `validateConfig` 的每条问题带 `code`（`missing`、`type`、`not-option`、`pattern`、`format`、`integer`、`min`、`max`、`reserved-key`、`validate`）与原因的文字对象 `text`；`message` 是它的原文，日志用。
+- `validateConfig` 的每条问题带 `code`（`SchemaIssueCode`，含义见 [parseConfig 的处置](#parseconfig-的处置)里的表）与原因的文字对象 `text`；`message` 是它的原文，日志用。
 - `configError(message)` 收字符串或文字对象，收文字对象时挂上它（name 仍是 `ConfigError`），WebUI 按读者语言显示失败原因；`missingConfigError` 的说法本身是文字对象，`note` 同样可以是文字对象。
 - 本包自己的字典（ns `@aalis/schema-config`）收核心配置表单（`CORE_CONFIG_SCHEMA`）、校验原因与配置错误的说法。
 
@@ -108,6 +108,20 @@ export default definePlugin({
 数组也可声明 `onInvalid: 'error'`：非对象元素或元素内不可恢复的字段会拒绝整个数组，避免丢弃坏项后触发空数组的业务默认；元素内普通字段仍按自身的回落策略解析。未声明时继续逐项跳过，适合相互独立的 server 列表。
 
 `validateConfig(schema, config)` 用同一份判定做只读检查，返回问题清单（`kind` 为 `missing` 或 `invalid`），不转换、不回填、不裁剪；它把 `undefined` / `null` 当作未配置，`required` 字段另把 `''`（声明了 `format` 的字符串只有空白也算）当作缺失，与 `parseConfig` 同一判定；只在 `required` 且无 `default` 时报缺，有 `default` 的永远不算缺；写成 `default: undefined` 与不写同义，与 `parseConfig` 一样按无 `default` 处理。`onInvalid` 改变 `parseConfig` 的处置，不改变校验器的判定或报告。宿主用它告警或拦截保存：宿主的配置同步对启用中的插件打告警，WebUI 保存插件配置时拒绝本次新引入的 `invalid`。
+
+每条问题的 `code`（`SchemaIssueCode`，封闭集合）说是哪一种问题，程序按它分辨，不看 `message`。除 `missing` 以外的 `kind` 都是 `invalid`：
+
+| code | 含义 |
+|---|---|
+| `missing` | 必填的没有配 |
+| `type` | 类型或形状不对，如该是字符串的写了对象 |
+| `not-option` | 不是可选值之一 |
+| `pattern` | 不匹配字段的 `pattern` |
+| `format` | 写法不合字段的 `format`（绝对路径、可执行文件、服务地址） |
+| `integer` | 该是整数的不是 |
+| `min`、`max` | 小于下限、大于上限 |
+| `reserved-key` | 映射里用了保留键（`__proto__` 等） |
+| `validate` | 字段自己的 `validate` 判为不合法，或它抛了错 |
 
 `list` 与 `map` 的补充约定：
 

@@ -33,7 +33,44 @@
 - 只读提供者内存状态、在热路径上每次都要读的成员可以同步（例如每条消息都要读的工具定义）。同步与否要在契约里一次定好：改成异步会落到每一个调用点。
 - 转发到提供者的成员缺席时的错误是同步抛出的：`caps.x.use.m().catch(...)` 接不住它。`bind` 里写成 async 函数的成员缺席时得到被拒的 Promise。
 
-尚未约定、留到收敛批再定的：`AbortSignal` 放在参数的哪里、流式结果的形状、错误类与命名。
+尚未约定、留到收敛批再定的：`AbortSignal` 放在参数的哪里、流式结果的形状。
+
+## 错误与代号
+
+出了问题要分开说给两种读者：程序认代号，人看句子。内核、core、runtime 与契约包都照下面写：
+
+- 代号是固定的英文短词，如 `not-found`，不编数字。数字只用在外面的协议要求的地方：HTTP 状态码、会话协议错误帧的数值码。
+- 抛出的错误，程序需要分辨的，在错误上挂固定的短词，认的时候看它，不用 `instanceof`：进程里装了两份这个包时，两份的类互不认得（抛它的函数与这个类取自同一份包的除外，如包内自己抛、自己接）。单独一种的，短词是错误的 `name`；同一处会抛好几种的，各种的短词在 `code` 上，如内核抛的、网页请求的；文件与进程的错误也是，用系统的写法，如 `ENOENT`。定义它的包可以另导出判断函数，如 `isTransient(err)`。
+- 状态、返回值与网页消息里需要分辨的，用一组写死的短词，类型是封闭的联合；每个词的含义写在这个包的文档里。
+- 给人看的是句子：界面按读者的语言显示，日志写原文，写法见 [报错](../guide/i18n.md#报错)。只有内核例外：它抛的错与往外报的信号都只有代号和数据，句子由 core 写，见 [内核的代号](../core/kernel-codes.md)。
+- 程序不拿我们自己写的句子来分辨情况。
+
+下面是内核往外报的信号，与说明「为什么失败、被拒或不合格」的各组代号。业务上的状态（会话、审批、后台任务等走到哪一步）不在这里，写在各契约的文档里。
+
+| 代号 | 在哪个包 | 用在 | 含义见 |
+|---|---|---|---|
+| `KernelSignal` | `@aalis/kernel` | 内核往外报的信号的 `code` | [内核的代号](../core/kernel-codes.md#信号) |
+| `KernelFailure` | `@aalis/kernel` | 内核抛的错误上的 `code`；取消信号的原因是标准的 `AbortError`，不挂它 | [内核的代号](../core/kernel-codes.md#抛错) |
+| `SchemaIssueCode` | `@aalis/schema-config` | `validateConfig` 每条问题的 `code` | [包 README](../../packages/schema-config/README.md#parseconfig-的处置) |
+| `CatalogIssue`、`TextIssue` | `@aalis/schema-i18n` | 字典登记的冲突、字典自查的问题 | [schema-i18n](../api/schema-i18n.md) |
+| `ErrorCode`、`RPC_ERROR_CODES` | `@aalis/api-session-protocol` | 会话协议错误帧的 `error.data.code` 与 `error.code` | [api-session-protocol](../api/api-session-protocol.md) |
+| `FrameErrorCode` | `@aalis/api-webui` | 插件前端的请求失败时 `error.code` | [api-webui](../api/api-webui.md) |
+| `ApprovalRefusal` | `@aalis/api-approval` | 审批应答被拒的 `refusal` | [api-approval](../api/api-approval.md) |
+| `ReachDecision` 的 `rule`、`ReachAskReason` | `@aalis/api-reach` | 触及判定为拒的规则、要问的原因 | [api-reach](../api/api-reach.md) |
+| `UnmetRoot` 的 `kind` | `@aalis/api-doctor` | 插件缺的依赖追到的根 | [doctor](../services/doctor.md#缺与在等的共享判据-unmetdependencies) |
+
+程序要分辨的错误（取消与超时用标准的 `DOMException`，`name` 是 `AbortError`、`TimeoutError`，不列在这里）：
+
+| 错误的 `name` | 怎么认 | 什么时候抛 | 见 |
+|---|---|---|---|
+| `ServiceUnavailableError` | `err.name` | 访问业务句柄时选不到提供者 | [内核的代号](../core/kernel-codes.md#抛错) |
+| `ConfigSaveRefusedError` | `isConfigSaveRefused`（`@aalis/core`） | 配置文件有还没生效的外部修改，拒绝覆盖它 | [host-config](../core/host-config.md) |
+| `ConfigError` | `err.name`；由 `missingConfigError`、`configError` 造（`@aalis/schema-config`） | 配置缺了或不对，插件无法激活 | [包 README](../../packages/schema-config/README.md#parseconfig-的处置) |
+| `SessionSettingsError` | `isSessionSettingsError`（`@aalis/api-session-settings`） | 写会话设置被拒，或要用的会话设置、宿主配置不在 | [api-session-settings](../api/api-session-settings.md) |
+| `TransientError` | `isTransient`（`@aalis/api-llm`） | 模型服务商一时不可用，可以原样重发 | [api-llm](../api/api-llm.md) |
+| `HostArgsError` | `err.name` | 启动参数有误，或数据目录不能初始化（`@aalis/runtime` 的 `parseHostArgs`、`resolveDataDir`、`initDataDir`） | [runtime](../architecture/runtime.md) |
+| 不定，`code` 是 `ENOENT` | `isStorageNotFound`（`@aalis/api-storage`）；没有 `code` 的才看消息 | 存储操作的目标不存在 | [api-storage](../api/api-storage.md) |
+| 不定，`code` 是 `ENOTDIR`、`ENOTEMPTY` | `err.code` | `rmdir` 的目标不是目录、不是空的 | [api-storage](../api/api-storage.md) |
 
 ## 本插件偏好
 
