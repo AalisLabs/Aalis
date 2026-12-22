@@ -14,7 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
+import { sessionsOf, sessionTableManager } from '../fixtures/session-table.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -59,7 +59,7 @@ async function setup(opts: { memory?: MemoryService } = {}) {
   });
   host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);
   // 命中出自别的会话：会话管理在场，取用规则一律在范围内
-  host.provide.use(sessionManager, sessionTableManager([]));
+  host.provide.use(sessionManager, sessionTableManager(sessionsOf(hits)));
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(memoryVector, {

@@ -69,7 +69,7 @@ async function setup(topK?: number, { timeWeight = 0, crossSessionRecall = false
     },
     async recall(userId: string, limit?: number) {
       return JSON.parse(
-        await recall({ query: '历史', scope: 'session', topK: limit }, { sessionId, platform: 'webui', userId }),
+        await recall({ query: '历史', sessions: ['current'], topK: limit }, { sessionId, platform: 'webui', userId }),
       );
     },
     /** 被动召回；context 是这一次请求里上文各条的时间戳，userId 是这一轮的发言者 */

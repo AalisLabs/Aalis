@@ -241,6 +241,40 @@ export function rootSessionOf(
 }
 
 /**
+ * 会话树里各会话的 id：根会话与它下面各级子会话。会话管理不在、会话不在会话表里或父会话链断了时只有它自己
+ */
+export function sessionTreeOf(
+  sessionId: string,
+  sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>,
+): string[] {
+  if (!sessionManager.present) return [sessionId];
+  const sm = sessionManager.use;
+  const root = rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id));
+  if (!root) return [sessionId];
+  const tree = [root];
+  for (const { children } of tree) tree.push(...children.flatMap(id => sm.getSession(id) ?? []));
+  return tree.map(session => session.id);
+}
+
+/** 没有聊天窗口的会话（WebUI、终端与项目会话）在「平台:类型」里的类型 */
+export const SURFACE_TYPE = 'private';
+
+/**
+ * 会话的「平台:类型」，子会话取根会话的：IM 房间取出生平台与聊天窗口的类型（onebot:group），owner 的面取创建来源与
+ * {@link SURFACE_TYPE}（webui:private）。判不出的没有：不在会话表里、父会话链断了、按 id 兜底建档的空记录、有出生平台却没有聊天窗口
+ */
+export function sessionTypeOf(
+  info: SessionInfo | undefined,
+  lookup: (id: string) => SessionInfo | undefined,
+): string | undefined {
+  const root = rootSessionOf(info, lookup);
+  if (root?.originPlatform !== undefined) {
+    return root.originChat && `${root.originPlatform}:${root.originChat.type}`;
+  }
+  return root?.createdFrom === undefined ? undefined : `${root.createdFrom}:${SURFACE_TYPE}`;
+}
+
+/**
  * 会话所在的聊天窗口：根会话建档时记下的（子会话取根会话的）。会话管理缺席、会话不在表里或根会话没有聊天窗口时没有
  */
 export function originChatOf(
@@ -334,6 +368,76 @@ export function accessOf(
   return currentId === target
     ? { ok: true, inRange: true, passive: action === 'read' }
     : { ok: false, reason: ACCESS_UNKNOWN };
+}
+
+/** 工具参数 `sessions` 的声明：一次搜很多会话的工具用它写明搜哪些，写法由 {@link sessionsToSearch} 认 */
+export const SESSIONS_PARAM = {
+  type: 'array',
+  items: { type: 'string' },
+  description:
+    '搜哪些会话，可以写几项：auto 是能读到的会话（不写就按它），current 是本会话（连同派出它的与它派出的），' +
+    '「平台:类型」（如 onebot:private）是这一类，会话 ID 是那一个，* 是全部。点到能读到的之外要人批',
+} as const;
+
+/** 一次搜很多会话时搜哪些（{@link sessionsToSearch}） */
+export interface SessionSearch {
+  /** 交给工具调用上下文的 approveFor：点名的各会话的判定；只搜 auto 与 current 时为空，写了 `*` 的总有一项在范围外 */
+  judgments: AccessVerdict[];
+  /** 写了 `*`：判不出来历的来源留不留由搜的一方定 */
+  all: boolean;
+  /** 这个会话搜不搜：点名的，或判得出来历、在范围内（写了 `*` 时不看范围）的 */
+  includes(sessionId: string): boolean;
+}
+
+/**
+ * 一次搜很多会话的工具按参数 `sessions`（{@link SESSIONS_PARAM}）定搜哪些，不写或是空列表按 auto。与读单个会话同一条规则：
+ * 交判定（judgments）过守卫，全在范围内的照搜，点到范围外的要人批，批了才搜。写了会话表里没有的会话或类型时交回 error，不当成
+ * 什么都没搜到
+ */
+export function sessionsToSearch(
+  sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>,
+  currentId: string,
+  names: readonly string[] | undefined,
+): SessionSearch | { error: string } {
+  const wanted = new Set(names?.length ? names : ['auto']);
+  const all = wanted.delete('*');
+  const others = wanted.delete('auto') || all;
+  const named = new Set(wanted.delete('current') ? sessionTreeOf(currentId, sessionManager) : []);
+  const judgments: AccessVerdict[] = all ? [{ ok: true, inRange: false, passive: false }] : [];
+  if (wanted.size > 0) {
+    const sm = sessionManager.present ? sessionManager.use : undefined;
+    const byType = new Map<string, string[]>();
+    for (const session of sm?.listSessions() ?? []) {
+      const type = sessionTypeOf(session, id => sm?.getSession(id));
+      if (type === undefined) continue;
+      const ids = byType.get(type);
+      if (ids) ids.push(session.id);
+      else byType.set(type, [session.id]);
+    }
+    for (const name of wanted) {
+      const ids = byType.get(name) ?? (name === currentId || sm?.getSession(name) ? [name] : undefined);
+      if (!ids) {
+        const types = [...byType.keys()].sort().join('、') || '无';
+        return {
+          error: `会话表里没有「${name}」：sessions 写 auto、current、*、会话 ID 或一类会话（现有的类：${types}）`,
+        };
+      }
+      for (const id of ids) {
+        named.add(id);
+        judgments.push(accessOf(sessionManager, currentId, id, 'read'));
+      }
+    }
+  }
+  return {
+    judgments,
+    all,
+    includes(sessionId) {
+      if (named.has(sessionId)) return true;
+      if (!others) return false;
+      const verdict = accessOf(sessionManager, currentId, sessionId, 'read');
+      return verdict.ok && (all || verdict.inRange);
+    },
+  };
 }
 
 /** 改会话时调用方能给的字段：metadata 合并式改（顶层键整键替换） */

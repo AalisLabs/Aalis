@@ -43,9 +43,10 @@ interface StoredEntry {
   metadata: Record<string, unknown>;
 }
 
-/** 条目的 metadata 在 filter 的各字段上都等于给定值（检索与按条件删除共用；空 filter 配上全部） */
-function matches(entry: StoredEntry, filter: Record<string, unknown>): boolean {
-  return Object.entries(filter).every(([key, value]) => entry.metadata[key] === value);
+/** 条目的 metadata 在 filter 的各字段上都等于给定值，给数组时等于其中之一（检索与按条件删除共用；空 filter 配上全部） */
+function matcher(filter: Record<string, unknown>): (entry: StoredEntry) => boolean {
+  const wanted = Object.entries(filter).map(([key, value]) => ({ key, values: new Set([value].flat()) }));
+  return ({ metadata }) => wanted.every(({ key, values }) => values.has(metadata[key]));
 }
 
 export class FlatVectorStore implements VectorStoreService {
@@ -125,7 +126,8 @@ export class FlatVectorStore implements VectorStoreService {
     // 空过滤器不删任何东西（防误清全库；与 lancedb 后端保护行为一致）。
     if (Object.keys(filter).length === 0) return 0;
     const before = this.entries.length;
-    this.entries = this.entries.filter(e => !matches(e, filter));
+    const matches = matcher(filter);
+    this.entries = this.entries.filter(e => !matches(e));
     const deleted = before - this.entries.length;
     if (deleted > 0) this.dirty = true;
     return deleted;
@@ -147,12 +149,10 @@ export class FlatVectorStore implements VectorStoreService {
       );
     }
 
-    const scored = this.entries
-      .filter(e => matches(e, filter))
-      .map(e => ({
-        score: dotProduct(q, e.vector),
-        metadata: e.metadata,
-      }));
+    const scored = this.entries.filter(matcher(filter)).map(e => ({
+      score: dotProduct(q, e.vector),
+      metadata: e.metadata,
+    }));
 
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, Math.min(topK, scored.length));

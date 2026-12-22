@@ -3,8 +3,8 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 检索带 filter：只在 metadata 各字段都等于给定值的向量里找最近邻（与 deleteByFilter 同一个匹配），没给或给空对象时在全部
-// 向量里找。search 与 add 不碰存储，用空桩即可。
+// 检索带 filter：只在 metadata 各字段都等于给定值（给一组时等于其中之一）的向量里找最近邻（与 deleteByFilter 同一个匹配），
+// 没给或给空对象时在全部向量里找。search 与 add 不碰存储，用空桩即可。
 // ════════════════════════════════════════════════════════════
 
 const stubStorage = {} as unknown as StorageService;
@@ -35,6 +35,17 @@ describe('FlatVectorStore 检索带 filter', () => {
     await store.add([1, 0.1, 0], { sessionId: 't', role: 'user', id: '别的会话对方的' });
     await store.add([1, 0.2, 0], { sessionId: 's', role: 'user', id: '同会话对方的' });
     expect(ids(await store.search(QUERY, 10, { sessionId: 's', role: 'user' }))).toEqual(['同会话对方的']);
+  });
+
+  it('一个字段给一组值：等于其中之一的都算，合在一起按分数排；空的一组配不上任何一条。按条件删除同样', async () => {
+    const store = await crowded();
+    const some = { sessionId: ['own', 'other:7', 'nobody'] };
+    expect(ids(await store.search(QUERY, 10, some))).toEqual(['别的7', '本会话近', '本会话远']);
+    expect(await store.search(QUERY, 10, { sessionId: [] })).toEqual([]);
+    expect(await store.deleteByFilter({ sessionId: [] })).toBe(0);
+    expect(await store.deleteByFilter(some)).toBe(3);
+    expect(await store.search(QUERY, 10, some)).toEqual([]);
+    expect(await store.size()).toBe(99);
   });
 
   it('空对象与没给相同：在全部向量里找', async () => {

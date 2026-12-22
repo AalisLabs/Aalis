@@ -152,6 +152,36 @@ function accessOf(
 
 被动的取法（被动注入）只看 `passive`；有人要的取法（工具）不看它，照 `inRange` 判。读范围与「自动带进来的会话」是参考实现的两个按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），各是一组「平台:类型」，`*` 是全部，缺省都是全部，对所有人一样；参考实现经会话设置读它们，会话设置不在时与值写坏了时按一项不勾。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
 
+一次搜很多会话的工具用同一个参数写明搜哪些会话，声明与认法都在这里：
+
+```ts
+/** 工具参数 sessions 的声明（字符串列表） */
+const SESSIONS_PARAM: ToolParameterProperty;
+/** 参数里写的 names 指哪些会话；写了会话表里没有的会话或类时交回 error */
+function sessionsToSearch(
+  sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>,
+  currentId: string,
+  names: readonly string[] | undefined,
+): SessionSearch | { error: string };
+interface SessionSearch {
+  judgments: AccessVerdict[];                // 交给 approveFor：点名的各会话的判定
+  all: boolean;                              // 写了 *
+  includes(sessionId: string): boolean;      // 这个会话搜不搜
+}
+```
+
+| 写法 | 搜的会话 | 交的判定 |
+|---|---|---|
+| `auto`，不写与空列表同它 | 在范围内的 | 没有 |
+| `current` | 本会话树 | 没有 |
+| 「平台:类型」（如 `onebot:private`） | 会话表里这一类的各会话，连它们派出的子会话 | 逐个 |
+| 会话 id | 那一个 | 它的 |
+| `*` | 判得出来历的全部 | 一项范围外的 |
+
+工具先把 `judgments` 交给 `approveFor`，过了再按 `includes` 搜：全在范围内的不出卡，有一个在范围外就要批，判不出来历的拒。先用 `includes` 从会话表里挑出要搜的会话、交给存储过滤，免得别的会话的内容占满取回的条数。
+
+取会话树与类的两个函数：`sessionTreeOf(sessionId, sessionManager)` 是会话树里各会话的 id（根会话与各级子会话；会话管理不在、会话不在表里或父会话链断了时只有它自己），`sessionTypeOf(info, lookup)` 是会话的「平台:类型」（子会话取根会话的，判不出的为 `undefined`；owner 的面的类型是导出的 `SURFACE_TYPE`）。
+
 ## 场所与工作区
 
 每个会话恰好一个场所，子会话取根会话的。场所管归属与插件按场所存的数据（如会话设置的场所层），也划出对别的会话做事的范围：同一个场所的会话互相在范围内（见上文「对别的会话做事」）；碰本机按会话的档位（见 [api-reach](./api-reach.md)）。

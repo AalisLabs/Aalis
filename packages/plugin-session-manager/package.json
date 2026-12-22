@@ -44,6 +44,7 @@
     "@aalis/api-session-manager": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-session-settings": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
@@ -81,7 +82,8 @@
         "llm",
         "platform",
         "session-settings",
-        "storage"
+        "storage",
+        "tools"
       ],
       "provides": [
         "session-attachments",

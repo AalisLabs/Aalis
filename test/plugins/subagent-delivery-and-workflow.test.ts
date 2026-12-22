@@ -467,7 +467,7 @@ async function turnAgent(h: SubagentHub, model: StepModel) {
   const { default: agentPlugin } = await import('../../packages/plugin-agent/src/index.js');
   const { default: archive } = await import('../../packages/plugin-message-archive/src/index.js');
   Object.assign(h.host.services.use.get(tools)!, {
-    getDefinitions: () => [h.registered.get('workflow_remove')?.definition],
+    getDefinitions: () => [h.registered.get('workflow_remove')?.definition].filter(Boolean),
   });
   Object.assign(h.mem, { saveMessage: async () => {} });
   await app.plugins.register(stepModelPlugin(model));

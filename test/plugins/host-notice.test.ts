@@ -41,7 +41,7 @@ import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
+import { sessionsOf, sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 import { extractNow } from '../fixtures/user-relation.js';
@@ -274,7 +274,7 @@ async function setupVector(hits: VectorSearchResult[] = []) {
     save: async () => {},
   });
   // 命中出自房间，召回在别的会话里：会话管理在场，取用规则一律在范围内
-  host.provide.use(sessionManager, sessionTableManager([]));
+  host.provide.use(sessionManager, sessionTableManager(sessionsOf(hits)));
   const toolHandlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
   host.provide.use(tools, {
     register: (tool: { definition: { function: { name: string } }; handler: never }) => {

@@ -36,13 +36,16 @@ import {
   type SessionManagerService,
   type SessionPlace,
   type SessionUpdates,
+  SURFACE_TYPE,
   sessionKind,
   sessionLabel,
   sessionManager,
+  sessionTypeOf,
   type WorkspaceInfo,
 } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
+import { tools } from '@aalis/api-tools';
 import type { OptionItem } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, pluginsService, provide, services } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -56,8 +59,6 @@ import { t } from './texts.js';
 
 /** 读范围与自动带进来的会话里代表全部「平台:类型」的那一项（含以后才接上的平台与类型） */
 const ALL_SCOPES = '*';
-/** owner 的面（没有聊天窗口、带创建来源的会话）在「平台:类型」里的类型：判范围的键与范围的可选项用同一个 */
-const SURFACE_TYPE = 'private';
 /** 两项的可选项来源：读范围只列多方的类型（一对一窗口与 owner 的面只有同一个场所的在范围内，勾不勾不改结果），自动带进来的列全部类型 */
 const MULTI_PARTY_TYPES_SOURCE = 'session-types-multi-party';
 const SESSION_TYPES_SOURCE = 'session-types';
@@ -912,14 +913,40 @@ class SessionManager implements SessionManagerService {
     const root = rootSessionOf(this.sessions.get(target), this.lookup);
     // 同一棵会话树，根会话判不判得出平台都算：两个找不到的根会话（都是 undefined）不算相同
     if (current && current === root) return here;
-    const to = platformOf(root);
-    if (!current || !root || from === undefined || to === undefined) return { ok: false, reason: ACCESS_UNKNOWN };
-    // 没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）类型按 SURFACE_TYPE
-    const chat = root.originChat;
-    return this.judge(currentId, from, `${to}:${chat?.type ?? SURFACE_TYPE}`, action, {
+    const type = sessionTypeOf(root, this.lookup);
+    if (!current || !root || from === undefined || type === undefined) return { ok: false, reason: ACCESS_UNKNOWN };
+    return this.judge(currentId, from, type, action, {
       samePlace: this.placeOf(current.id).key === this.placeOf(root.id).key,
-      multiParty: chat?.multiParty === true,
+      multiParty: root.originChat?.multiParty === true,
     });
+  }
+
+  /**
+   * 写给模型的一段：她能读到哪些会话、别处的哪几类在范围外。别处的会话在不在范围内只看它的「平台:类型」，每类取一个判；别处没有判得出
+   * 来历的会话时没有这一段
+   */
+  readScopeNote(currentId: string): string | undefined {
+    const current = rootSessionOf(this.sessions.get(currentId), this.lookup);
+    if (!current) return undefined;
+    const here = this.placeOf(current.id).key;
+    const kinds = new Map<string, boolean>();
+    for (const session of this.listSessions({ parentId: null })) {
+      const type = sessionTypeOf(session, this.lookup);
+      if (type === undefined || kinds.has(type) || this.placeOf(session.id).key === here) continue;
+      const verdict = this.canAccess(currentId, session.id, 'read');
+      if (verdict.ok) kinds.set(type, verdict.inRange);
+    }
+    if (kinds.size === 0) return undefined;
+    const listed = (inRange: boolean) =>
+      [...kinds.keys()]
+        .filter(type => kinds.get(type) === inRange)
+        .sort()
+        .join('、');
+    const [open, closed] = [listed(true), listed(false)];
+    return (
+      `能读到的会话：本会话、同一处（同一个聊天窗口或工作区）的会话${open && `，与别处的这几类：${open}`}。` +
+      (closed && `别处的 ${closed} 在范围外，读要人批；一次搜很多会话的工具要在 sessions 里点名才搜它们。`)
+    );
   }
 
   /**
@@ -1851,6 +1878,8 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
+  /** 这个会话选没选读别的会话的工具：选了才把能读到哪些会话写进提示词，缺席时不写 */
+  tools: optional(tools),
   /** 会话附件存在它的 attachments 根里；缺席时写附件抛错，清理、保留期与说明什么都不做 */
   storage: optional(storage),
   services,
@@ -1910,6 +1939,20 @@ async function run(caps: Caps): Promise<void> {
     id: 'session:operate',
     label: t('scopeOperateLabel'),
     rule: t('scopeOperateRule'),
+  });
+  // 能读到哪些会话写进提示词，这个会话选了读别的会话的工具时才写：工具的说明各会话相同，写不进这个会话的范围。会话级、偶尔才变，
+  // 放在历史之前。看会话选的工具，不看这一次给模型的：工具多时只先给一部分，别的搜到了才给
+  caps.contributions.use.contribute('agent:prompt', {
+    id: 'read-scope',
+    anchor: 'context',
+    build({ sessionId, platform, tools: offered }) {
+      if (!sessionId || offered.size === 0 || !caps.tools.present) return null;
+      const service = caps.tools.use;
+      const selection = service.selectionOf(sessionId, platform);
+      const selected = new Set(service.getSummaries({ selection, sessionId }).map(tool => tool.name));
+      const reads = service.getAll().some(tool => tool.touches?.includes('session:read') && selected.has(tool.exposed));
+      return (reads && manager.readScopeNote(sessionId)) || null;
+    },
   });
   // 两项范围的可选项（见 scopeOptions）：读范围只列多方的类型，自动带进来的列全部类型
   for (const [id, multiPartyOnly] of [

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { ApprovalRequest } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type MemoryService, memory as memoryService } from '../../packages/api-memory/src/index.js';
@@ -15,6 +16,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type ConfigSchema, isSessionField } from '../../packages/schema-config/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { approvingPlugin } from '../fixtures/approvals.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
@@ -436,9 +438,8 @@ describe('plugin-memory-history', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// recent_messages 的门槛：它查的是别的会话（默认排除当前会话，能取哪些按取别的会话的规则），与 session_get_history
-// 同属跨会话读取，同为只有 owner、范围内 1 级、不确认。按条过滤，守卫按范围内门槛判：1 级起调得了，拿到范围内的；范围外的
-// 只给够普通门槛的人（照算 owner 的覆盖与权限组）；不弹确认。
+// recent_messages 的门槛：它查的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取，同为只有 owner、范围内
+// 1 级。搜参数 sessions 写明的，不写按能读到的；点到范围外的要人批，owner 自己的一轮也一样，不写就不带出来。
 // 走真链路：plugin-tools 执行 → plugin-authority 守卫 → 本插件 handler。
 // ════════════════════════════════════════════════════════════
 
@@ -447,26 +448,29 @@ const OTHER_GROUP = 'onebot:10000:group:20009';
 /** 别的平台的群：读范围设成同平台时在范围外 */
 const FOREIGN_GROUP = 'other-im:group:30000';
 const GROUP_OWNER = { platform: 'onebot', userId: '20003' };
+/** 要批的调用写的原因：没有它出不了卡 */
+const WHY = { _approval: { reason: '<原因>' } };
 
-/** hostConfig 是宿主配置里权限的几项（覆盖、权限组），users 是预置的 users.json */
-async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Record<string, unknown> = {}) {
+/** 审批服务是一律批准的替身，请人批过的记在 asked */
+async function bootGuarded() {
   // authority 裁决要读配置文档（owners 等），宿主经 host-config 提供
   const { app, store } = hostedApp({
     owners: [GROUP_OWNER],
     plugins: { [memoryHistory.name]: { maxAgeMinutes: 0 } },
     sessionConfig: SAME_PLATFORM_CONFIG,
-    ...hostConfig,
   });
   await registerHubs(app);
   const host = app.bind({ provide, services, authority, tools });
   host.provide.use(
     storage,
-    memoryStorage({ 'data:/users.json': JSON.stringify({ version: 5, users }) }).service as never,
+    memoryStorage({ 'data:/users.json': JSON.stringify({ version: 5, users: {} }) }).service as never,
   );
   await app.plugins.register(memoryInMemory);
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await fileGroups(memory, { [GUARDED_GROUP]: 'onebot', [OTHER_GROUP]: 'onebot', [FOREIGN_GROUP]: 'other-im' });
+  const asked: ApprovalRequest[] = [];
+  await app.plugins.register(approvingPlugin(asked), {});
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
@@ -493,7 +497,7 @@ async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Reco
     timestamp: Date.now() - 1000,
     metadata: { platform: 'other-im' },
   });
-  return { app, toolSvc, memory, authoritySvc: authoritySvc as AuthorityManager };
+  return { app, toolSvc, memory, authoritySvc: authoritySvc as AuthorityManager, asked };
 }
 
 /** 群会话里开了 session-history 组：被拒只能来自门槛，不是分组闸 */
@@ -502,11 +506,12 @@ function groupCall(userId: string): ToolCallRequest {
     sessionId: GUARDED_GROUP,
     platform: 'onebot',
     userId,
+    inbound: {},
     selection: { groups: ['session-history'], switches: {} },
   });
 }
 
-describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）', () => {
+describe('recent_messages 的门槛（范围内 1 级，范围外要 owner 批）', () => {
   it('等级 0 的群成员调用被拒，拿不到别的会话的内容，结果按失败判', async () => {
     const { app, toolSvc } = await bootGuarded();
     const out = await toolSvc.execute('recent_messages', {}, groupCall('20001'));
@@ -525,9 +530,8 @@ describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）
     expect(out.content).not.toContain('FOREIGN-GROUP-ONLY');
   });
 
-  it('范围外的会话最活跃时不占取回的条数：limit 之内范围内的照样取到；范围外的也取得到的人照按时间取最近的', async () => {
-    const { app, toolSvc, memory, authoritySvc } = await bootGuarded();
-    authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
+  it('范围外的会话最活跃时不占取回的条数：limit 之内范围内的照样取到；批过搜全部的照按时间取最近的', async () => {
+    const { app, toolSvc, memory, asked } = await bootGuarded();
     // limit 为 1 时一次取回 10 条
     for (let i = 0; i < 20; i++) {
       await memory.saveMessage(FOREIGN_GROUP, {
@@ -537,40 +541,54 @@ describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）
         metadata: { platform: 'other-im' },
       });
     }
-    const member = await toolSvc.execute('recent_messages', { limit: 1 }, groupCall('20002'));
-    const owner = await toolSvc.execute('recent_messages', { limit: 1 }, groupCall(GROUP_OWNER.userId));
+    const owner = groupCall(GROUP_OWNER.userId);
+    const inRange = await toolSvc.execute('recent_messages', { limit: 1 }, owner);
+    const everywhere = await toolSvc.execute('recent_messages', { limit: 1, sessions: ['*'], ...WHY }, owner);
     await app.stop();
-    expect(member.content).toContain('OTHER-GROUP-ONLY');
-    expect(owner.content).toContain('FOREIGN-19');
+    expect(inRange.content).toContain('OTHER-GROUP-ONLY');
+    expect(everywhere.content).toContain('FOREIGN-19');
+    expect(asked).toHaveLength(1);
   });
 
-  it('owner 把普通门槛调到 1 级：等级 1 的群成员范围外的也拿得到', async () => {
-    const { app, toolSvc, authoritySvc } = await bootGuarded({
-      authorityOverrides: { 'tool:recent_messages': { level: 1 } },
-    });
-    authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
-    const out = await toolSvc.execute('recent_messages', {}, groupCall('20002'));
-    await app.stop();
-    expect(out.content).toContain('OTHER-GROUP-ONLY');
-    expect(out.content).toContain('FOREIGN-GROUP-ONLY');
-  });
-
-  it('所属权限组放行 session-history 分组：等级 0 的群成员范围内外的都拿得到', async () => {
-    const { app, toolSvc } = await bootGuarded(
-      { authorityGroups: { history: ['tool-group:session-history'] } },
-      { 'onebot:20004': { groups: ['history'] } },
-    );
-    const out = await toolSvc.execute('recent_messages', {}, groupCall('20004'));
-    await app.stop();
-    expect(out.content).toContain('OTHER-GROUP-ONLY');
-    expect(out.content).toContain('FOREIGN-GROUP-ONLY');
-  });
-
-  it('owner 照常调用，且不需确认（本实例没有审批服务，需要确认就会被拒）', async () => {
-    const { app, toolSvc } = await bootGuarded();
+  it('不写 sessions：owner 也只拿到范围内的，不请人批', async () => {
+    const { app, toolSvc, asked } = await bootGuarded();
     const out = await toolSvc.execute('recent_messages', {}, groupCall(GROUP_OWNER.userId));
     await app.stop();
     expect(out.content).toContain('OTHER-GROUP-ONLY');
-    expect(out.content).toContain('FOREIGN-GROUP-ONLY');
+    expect(out.content).not.toContain('FOREIGN-GROUP-ONLY');
+    expect(asked).toEqual([]);
+  });
+
+  it('点名范围外的会话要 owner 批，批了才拿得到；只点名范围内的不用批，也只拿到它的', async () => {
+    const { app, toolSvc, authoritySvc, asked } = await bootGuarded();
+    authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
+    for (const userId of [GROUP_OWNER.userId, '20002']) {
+      const run = async (sessions: string[], why = WHY) =>
+        (await toolSvc.execute('recent_messages', { sessions, ...why }, groupCall(userId))).content;
+      expect(await run([OTHER_GROUP], {} as typeof WHY)).toContain('OTHER-GROUP-ONLY');
+      expect(await run([FOREIGN_GROUP], {} as typeof WHY)).not.toContain('FOREIGN-GROUP-ONLY');
+      expect(asked).toEqual([]);
+      expect(JSON.parse(await run(['zz-nowhere'])).error).toContain('zz-nowhere');
+      const foreign = await run([FOREIGN_GROUP]);
+      expect(foreign).toContain('FOREIGN-GROUP-ONLY');
+      expect(foreign).not.toContain('OTHER-GROUP-ONLY');
+      expect(asked.splice(0)).toMatchObject([{ tool: 'recent_messages', approver: 'owner' }]);
+    }
+    await app.stop();
+  });
+
+  it('写 current 时当前会话的也给，不受「默认排除当前会话」影响', async () => {
+    const { app, toolSvc, memory } = await bootGuarded();
+    await memory.saveMessage(GUARDED_GROUP, { role: 'user', content: 'HERE', timestamp: Date.now() });
+    const run = async (sessions?: string[]) =>
+      (await toolSvc.execute('recent_messages', { sessions }, groupCall(GROUP_OWNER.userId))).content;
+    const seen = [await run(), await run(['auto']), await run(['current']), await run(['current', 'auto'])];
+    await app.stop();
+    expect(seen.map(text => [text.includes('HERE'), text.includes('OTHER-GROUP-ONLY')])).toEqual([
+      [false, true],
+      [false, true],
+      [true, false],
+      [true, true],
+    ]);
   });
 });

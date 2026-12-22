@@ -2517,7 +2517,7 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     const cap = captureTools();
     // 社群算法的取法与取用规则无关：取全图
     registerRelationTools(
-      { tools: cap.tools, logger: app.logger, authority: ref(), takenFor: loaded => graph ?? loaded },
+      { tools: cap.tools, logger: app.logger, sessionManager: ref(), takenFor: loaded => graph ?? loaded },
       service,
       {
         defaultMaxDepth: 2,

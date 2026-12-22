@@ -55,8 +55,8 @@ interface CommandsCaps {
   logger: Logger;
   /** 查看指令判这一轮的人是不是 owner：是的取全图；缺席时只取范围内的 */
   authority: ServiceSelection<AuthorityService>;
-  /** 图里在会话 sessionId 里取得到的那部分（wide 为这一轮的人够取范围外的门槛，取全图） */
-  takenFor(graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot;
+  /** 图里在会话 sessionId 里取得到的那部分 */
+  inRange(graph: RelationGraphSnapshot, sessionId: string): RelationGraphSnapshot;
 }
 
 /** consolidation 的触发来源的显示名 */
@@ -100,7 +100,7 @@ function consolidateSummary(counts: ConsolidateCounts): TextRef {
 }
 
 export function registerRelationCommands(
-  { commands: cmds, gateway, llm, logger, authority, takenFor }: CommandsCaps,
+  { commands: cmds, gateway, llm, logger, authority, inRange }: CommandsCaps,
   service: RelationService,
   options: {
     consolidateLLM?: { modelRef: ModelRef };
@@ -121,7 +121,7 @@ export function registerRelationCommands(
    * 范围外的只给 owner）
    */
   const takenBy = (session: CommandArgv['session'], graph: RelationGraphSnapshot) =>
-    takenFor(graph, session.sessionId, authority.present && authority.use.meetsLevel(session.people, 'owner'));
+    authority.present && authority.use.meetsLevel(session.people, 'owner') ? graph : inRange(graph, session.sessionId);
 
   /** 读图与改写落在同一份图上：指令跑到一半换了记忆服务，也接着用开头那一个 */
   const onOneGraph =

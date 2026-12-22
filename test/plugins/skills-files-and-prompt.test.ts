@@ -45,6 +45,8 @@ async function setup(n = 0) {
     },
     registerGroup: () => () => {},
     selectionOf: selection,
+    getSummaries: () => [],
+    getAll: () => [],
     getDefinitions: ({ selection }: { selection: { groups: string[] } }) =>
       selection.groups.includes('skills') ? Array.from(registered.values(), t => t.definition) : [],
   } as never);

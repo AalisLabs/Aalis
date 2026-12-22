@@ -51,8 +51,14 @@ type LanceDBConfig = ConfigOf<typeof configSchema>;
  * metadata 以紧凑 JSON.stringify 存于 metadata_json 字符串列，字段形如 `"key":<json值>`，其后必跟 `,` 或 `}`。
  * 故按 `"key":<json值>` + 边界 子串匹配：字符串值自带引号（自定界），数字值靠尾随 `,`/`}` 定界，
  * 杜绝「"timestamp":1751 误配 17510」这类数字前缀误删。转义 LIKE 特殊字符（\ % _）与 SQL 单引号。
+ * 值是数组时等于其中之一就算：逐个 LIKE 的耗时随个数涨，改为取出这个字段的 JSON 值再比，几百个与一个一样快。
  */
 export function metaJsonFieldPredicate(key: string, value: unknown): string {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'false';
+    const listed = value.map(each => `'${JSON.stringify(each).replace(/'/g, "''")}'`).join(', ');
+    return `(regexp_match(metadata_json, '"${key}":("(?:[^"\\\\]|\\\\.)*"|[^",}]*)'))[1] IN (${listed})`;
+  }
   const kv = `"${key}":${JSON.stringify(value)}`;
   const esc = (s: string): string => s.replace(/([\\%_])/g, '\\$1').replace(/'/g, "''");
   const e = esc(kv);

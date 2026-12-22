@@ -60,7 +60,6 @@
       "optional": [
         "tools",
         "session-manager",
-        "authority",
         "session-settings",
         "host-config"
       ]

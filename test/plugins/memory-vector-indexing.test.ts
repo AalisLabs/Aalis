@@ -87,6 +87,7 @@ async function setup(rangeQueryLimit = 500) {
       isRetired: () => false,
       getSession: () => undefined,
       listSessions: () => [{ id: sessionId }],
+      canAccess: () => ({ ok: true, inRange: true, passive: true }),
     } as never);
     host.provide.use(embedding, {
       modelId: 'test:A',
@@ -204,7 +205,7 @@ async function setup(rangeQueryLimit = 500) {
         expect(results.map(r => r.success)).toContain(true);
       },
       async recall(signal?: AbortSignal, contextWindow?: number, query = '检索') {
-        const args = { query, scope: 'session', contextWindow };
+        const args = { query, sessions: ['current'], contextWindow };
         return JSON.parse((await recall.handler(args, toolContext({ sessionId, signal }))) as string);
       },
     };
@@ -920,7 +921,13 @@ it.each(['排队', '在途'])('换后端时取消%s改写，回到原后端应�
 it('空库也应返回实际检索范围', async () => {
   const { start } = await setup();
   const w = await start();
-  expect(await w.recall()).toEqual({ ok: true, query: '检索', scope: 'session', results: [], message: '向量库为空' });
+  expect(await w.recall()).toEqual({
+    ok: true,
+    query: '检索',
+    sessions: ['current'],
+    results: [],
+    message: '向量库为空',
+  });
 });
 
 it('四倍条数的输入裁到4000字符，拼接的字符总数应在八倍以内', async () => {
@@ -978,7 +985,7 @@ it('存量条目被模型筛选排除时，空结果也包含实际范围', asyn
   const { start, entries } = await setup();
   entries.push({ sessionId, timestamp: 2, content: '其他模型', modelId: 'test:B' });
   const w = await start();
-  expect(await w.recall()).toMatchObject({ ok: true, results: [], scope: 'session', message: '无命中' });
+  expect(await w.recall()).toMatchObject({ ok: true, results: [], sessions: ['current'], message: '无命中' });
 });
 
 it('首次启用时间不是安全整数时重新记下启用时刻，不补收之前的历史', async () => {

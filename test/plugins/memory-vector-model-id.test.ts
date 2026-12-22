@@ -21,7 +21,7 @@ import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
+import { sessionsOf, sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 import { writeArchive } from '../fixtures/vector-archive.js';
@@ -145,10 +145,10 @@ async function setup(opts: {
   }
   const offEmbedding = host.provide.use(embedding, opts.embedder ?? makeEmbedder(opts.modelId));
   if (opts.memory) host.provide.use(memory, opts.memory);
-  // 召回的命中出自别的会话：会话管理在场，取用规则一律在范围内。启动补收列出的会话为空，补收的会话与会话管理不在时相同
-  host.provide.use(sessionManager, { ...sessionTableManager([]), listSessions: () => [] });
-
+  // 召回的命中出自别的会话：会话管理在场，取用规则一律在范围内
   const hits = opts.hits ?? [];
+  host.provide.use(sessionManager, sessionTableManager(sessionsOf(hits)));
+
   const added: Array<Record<string, unknown>> = [];
   const store: VectorStoreService = {
     async add(_vector: number[], metadata: Record<string, unknown>): Promise<void> {

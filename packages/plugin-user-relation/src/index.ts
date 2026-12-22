@@ -409,19 +409,11 @@ function start(caps: Caps): void {
     const take = accessOf(caps.sessionManager, sessionId, sourceSessionId, 'read');
     return take.ok && take.passive;
   };
-  // 工具与 /relation 查看指令是有人要的取法，与 recent_messages、memory_recall 同一判法：wide（这一轮的人够取范围外的门槛）
-  // 时是全图，社群与 PageRank 读按配额清理时写进节点的；否则事件、实体与边只留证据里至少一条在范围内的，证据只留在范围内的，人物只留有
-  // 留下的边连着的（同注入，见 takenGraph），社群与 PageRank 在这部分图上现算（见 withRanks）；会话管理不在时只取得到本会话的
-  const takenFor = (graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot =>
-    wide
-      ? graph
-      : withRanks(
-          takenGraph(graph, sourceSessionId => {
-            const take = accessOf(caps.sessionManager, sessionId, sourceSessionId, 'read');
-            return take.ok && take.inRange;
-          }),
-          cfg,
-        );
+  // 工具与 /relation 查看指令是有人要的取法：事件、实体与边只留证据里至少一条记在 takes 放行的会话里的，证据只留放行的，人物只留有
+  // 留下的边连着的（同注入，见 takenGraph），社群与 PageRank 在这部分图上现算（见 withRanks）。取全图时不经这里，社群与 PageRank
+  // 读按配额清理时写进节点的
+  const takenFor = (graph: RelationGraphSnapshot, takes: (sourceSessionId: string) => boolean): RelationGraphSnapshot =>
+    withRanks(takenGraph(graph, takes), cfg);
   registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
     maxDepth: cfg.injectionMaxDepth,
     maxBreadth: cfg.injectionMaxBreadth,
@@ -436,7 +428,7 @@ function start(caps: Caps): void {
 
   if (cfg.toolsEnabled) {
     registerRelationTools(
-      { tools: caps.tools.use, logger: caps.logger.use, authority: caps.authority, takenFor },
+      { tools: caps.tools.use, logger: caps.logger.use, sessionManager: caps.sessionManager, takenFor },
       service,
       {
         defaultMaxDepth: cfg.digToolDefaultMaxDepth,
@@ -461,7 +453,11 @@ function start(caps: Caps): void {
         llm: caps.llm,
         logger: caps.logger.use,
         authority: caps.authority,
-        takenFor,
+        inRange: (graph, sessionId) =>
+          takenFor(graph, sourceSessionId => {
+            const take = accessOf(caps.sessionManager, sessionId, sourceSessionId, 'read');
+            return take.ok && take.inRange;
+          }),
       },
       service,
       {

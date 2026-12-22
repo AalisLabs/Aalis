@@ -23,7 +23,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
+import { sessionsOf, sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
@@ -130,7 +130,7 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       save: async () => {},
     });
     // 命中出自房间，召回在别的会话里：会话管理在场，取用规则一律在范围内
-    host.provide.use(sessionManager, sessionTableManager([]));
+    host.provide.use(sessionManager, sessionTableManager(sessionsOf([replyHit])));
     const toolHandlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
     host.provide.use(tools, {
       register: (tool: { definition: { function: { name: string } }; handler: never }) => {

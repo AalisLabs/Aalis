@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ApprovalRequest } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
@@ -6,7 +7,6 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
-import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -23,6 +23,7 @@ import { takenGraph } from '../../packages/plugin-user-relation/src/utils.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { approvingPlugin } from '../fixtures/approvals.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
@@ -39,8 +40,9 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 一条证据的来源会话是这一轮会话自动带进来的会话才注入；没有证据的判不出来历，不注入。最近热点只从过得了的证据里取，按这些证据
 // 的提取时间排。自动带进来的会话按这一轮的会话读。会话管理不在时只取本会话的。
 // 注入不注入按这一轮的会话读 agentInjection（按会话字段，插件配置里的是全局层，填错按关）。
-// 关系图工具与 /relation 查看指令是有人要的取法，过同一条规则：事件、实体与边各按证据记的来源会话判，至少一条在范围内才取，
-// 人物只取有取得到的边连着的；这一轮的人够工具的普通门槛（指令是 owner）时取全图。
+// 关系图工具与 /relation 查看指令是有人要的取法，过同一条规则：事件、实体与边各按证据记的来源会话判，至少一条在要搜的会话里才
+// 取，人物只取有取得到的边连着的。工具搜的是参数 sessions 写明的（不写按能读到的），点到范围外的要人批，写 * 批了取全图；指令没有
+// 这个参数，owner 自己敲的取全图。
 // ════════════════════════════════════════════════════════════
 
 /** 这一轮所在的群 */
@@ -503,12 +505,13 @@ const OWNER = '20003';
  * - 别的平台团建（X1）u1、u4 参与，u4 喜欢别的平台的游戏（X1），u3 → u5、u1 → u3 是朋友也只记在 X1；
  * - 没记会话的事（P9）u1 参与，没有证据的事 u1 参与（参与也没有证据）；本群聚餐（G1）只有 u4 参与，参与只记在 X1；
  * - 本群孤立（G1）、别的平台孤立（X1）两件事与 u6 不挂边；u1、u2、u4 同在社群 c0。
- * 返回在本群以某人的身份调工具、执行 /relation 的函数，节点 id，与权限服务
+ * withApprovals 为假时没有审批服务。返回在本群以某人的身份调工具、执行 /relation 的函数，节点 id，与请人批过的事
  */
 async function relationHost(
   hostConfig: Record<string, unknown> = {},
   users: Record<string, unknown> = {},
   relationConfig: Record<string, unknown> = {},
+  withApprovals = true,
 ) {
   const { app, store } = hostedApp({
     owners: [{ platform: 'onebot', userId: OWNER }],
@@ -536,6 +539,8 @@ async function relationHost(
   await app.plugins.register(memoryInMemory);
   const mem = app.bind({ memory }).memory.use;
   await seedRooms(mem, { [G1]: '<群一>', [G2]: '<群二>', [PB]: '<B>', [X1]: '<别的平台的群>' });
+  const asked: ApprovalRequest[] = [];
+  if (withApprovals) await app.plugins.register(approvingPlugin(asked), {});
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
@@ -625,6 +630,8 @@ async function relationHost(
       sessionId: G1,
       platform: 'onebot',
       userId,
+      // 他在群里发来的一条：要批的出得了卡
+      inbound: {},
       selection: { groups: ['user-relation'], switches: {} },
     });
     return (await toolService.execute(name, args, request)).content;
@@ -643,11 +650,16 @@ async function relationHost(
         }),
       ),
     );
-  return { call, run, ids, service, relationStore, authority: host.authority.use as AuthorityManager };
+  return { call, run, ids, service, relationStore, asked };
 }
 
+/** 要批的调用写的原因：没有它出不了卡 */
+const WHY = { _approval: { reason: '<原因>' } };
+/** 搜全部会话 */
+const EVERYWHERE = { sessions: ['*'], ...WHY };
+
 /**
- * 读图的各个工具与参数，和 owner 取得到、0 级的群成员取不到的一样东西：只从范围外的会话（别的平台的群 X1）来的事件、实体、边或人，
+ * 读图的各个工具与参数，和 owner 搜全部会话时取得到、0 级的群成员取不到的一样东西：只从范围外的会话（别的平台的群 X1）来的事件、实体、边或人，
  * 或要算上它们才有的结果（u1 与 u3 直连、u1 与 u4 同社群、u1 参与 6 件事）
  */
 const readCalls: Array<[string, Record<string, unknown>, string]> = [
@@ -673,7 +685,7 @@ const readCalls: Array<[string, Record<string, unknown>, string]> = [
   ['user_relation_directional_degree', { node_id: 'onebot:u3' }, 'Eve'],
 ];
 
-describe('plugin-user-relation：关系图工具按这一轮的人过取用判定', () => {
+describe('plugin-user-relation：关系图工具按要搜的会话过取用判定', () => {
   it('路径与评分检查两端，边列表只列指定人物发出的边并保留角色', async () => {
     const { call } = await relationHost();
     for (const name of ['user_relation_find_path', 'user_relation_score']) {
@@ -685,29 +697,76 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     const { edges } = JSON.parse(await call(OWNER, 'user_relation_list_edges', { from_id: ' onebot:u1 ' }));
     expect(edges).toContainEqual(expect.objectContaining({ kind: 'person-event', role: 'participant' }));
     expect(edges.every((e: { from: string }) => e.from === 'onebot:u1')).toBe(true);
-    const friends = JSON.parse(await call(OWNER, 'user_relation_list_edges', { relation_types: ['friend'] }));
+    const friends = JSON.parse(
+      await call(OWNER, 'user_relation_list_edges', { relation_types: ['friend'], ...EVERYWHERE }),
+    );
     expect(friends.edges).toMatchObject([{ relation: 'friend' }, { relation: 'friend' }]);
   });
 
   it('节点解析和共同邻居按指定类别筛选，联系评分可指定方向', async () => {
     const { call, ids } = await relationHost();
-    const args = { keyword: '别的平台', kinds: ['entity'] };
+    const args = { keyword: '别的平台', kinds: ['entity'], ...EVERYWHERE };
     const found = await call(OWNER, 'user_relation_resolve_node', args);
     expect(found).toContain('别的平台的游戏');
     expect(found).not.toContain('别的平台团建');
-    const pair = { a_id: 'onebot:u3', b_id: ids.别的平台团建 };
+    const pair = { a_id: 'onebot:u3', b_id: ids.别的平台团建, ...EVERYWHERE };
     expect(await call(OWNER, 'user_relation_shared', pair)).toContain('onebot:u1');
     expect(await call(OWNER, 'user_relation_shared', { ...pair, kind: 'event' })).not.toContain('onebot:u1');
     const directed = { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3', mode: 'directed' };
     expect(JSON.parse(await call(OWNER, 'user_relation_score', directed)).mode).toBe('directed');
   });
 
-  it('读图的每个工具：0 级的群成员取不到只从范围外的会话来的事件、实体、边与人，owner 取得到', async () => {
-    const { call } = await relationHost();
+  it('读图的每个工具：不写 sessions 时 owner 与 0 级的群成员一样只取范围内的，不请人批；写 * 的要 owner 批，批了才取得到范围外的', async () => {
+    const { call, asked } = await relationHost();
     for (const [name, args, outside] of readCalls) {
-      expect(await call(OWNER, name, args), name).toContain(outside);
-      expect(await call('20001', name, args), name).not.toContain(outside);
+      for (const userId of [OWNER, '20001']) {
+        expect(await call(userId, name, args), name).not.toContain(outside);
+        expect(await call(userId, name, { ...args, sessions: ['*'] }), '没写原因，出不了卡').toMatch(/^\{"error"/);
+        expect(asked, name).toEqual([]);
+        expect(await call(userId, name, { ...args, ...EVERYWHERE }), name).toContain(outside);
+        expect(asked.splice(0), name).toMatchObject([{ tool: name, approver: 'owner' }]);
+      }
     }
+  });
+
+  it('点名的会话：全在范围内的不请人批，只取这几个会话的；有一个在范围外就请人批，批了连它一起取', async () => {
+    const { call, asked } = await relationHost();
+    const search = async (...sessions: string[]) => {
+      const { events } = JSON.parse(await call(OWNER, 'user_relation_search_events', { sessions, ...WHY }));
+      return events.map((event: { title: string }) => event.title).sort();
+    };
+    const here = ['本群孤立', '本群开黑', '本群聚餐'];
+    expect(await search('current')).toEqual(here);
+    expect(await search(G2)).toEqual(['群二聚会']);
+    expect(await search('onebot:group')).toEqual([...here, '群二聚会'].sort());
+    expect(asked).toEqual([]);
+    expect(await search('auto', PB)).toEqual([...here, '私聊约饭', '群二聚会'].sort());
+    expect(await search('chat2:group')).toEqual(['别的平台团建', '别的平台孤立']);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('没有审批服务时范围外的取不到，回的是错误', async () => {
+    const { call } = await relationHost({}, {}, {}, false);
+    const refused = await call(OWNER, 'user_relation_search_events', EVERYWHERE);
+    expect(refused).toMatch(/"error"/);
+    expect(refused).not.toContain('别的平台团建');
+  });
+
+  it('写错的会话：列出现有的类，不当成什么都没搜到', async () => {
+    const { call } = await relationHost();
+    const { error } = JSON.parse(await call(OWNER, 'user_relation_search_events', { sessions: ['onebot:friend'] }));
+    expect(error).toContain('onebot:friend');
+    expect(error).toContain('chat2:group、onebot:group、onebot:private');
+  });
+
+  it('session_scope 写着一个会话、不写 sessions：连这个会话一起搜，在范围外的同样要批', async () => {
+    const { call, asked } = await relationHost();
+    const scoped = (session_scope: string) => call(OWNER, 'user_relation_search_events', { session_scope, ...WHY });
+    expect(await scoped(G2)).toContain('群二聚会');
+    expect(JSON.parse(await scoped('global')).events).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(await scoped(X1)).toContain('别的平台团建');
+    expect(asked).toHaveLength(1);
   });
 
   it('0 级的群成员：本群与同平台别的群的照取；别人的私聊、判不出来历的、没有证据的与不挂边的人取不到', async () => {
@@ -741,31 +800,33 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     expect(events).not.toContain('别的平台团建');
   });
 
-  it('owner：全图，判不出来历的、没有证据的与不挂边的人也取得到', async () => {
+  it('owner 写 *：全图，判不出来历的、没有证据的与不挂边的人也取得到', async () => {
     const { call } = await relationHost();
-    const events = await call(OWNER, 'user_relation_search_events');
+    const events = await call(OWNER, 'user_relation_search_events', EVERYWHERE);
     for (const title of ['私聊约饭', '没记会话的事', '没有证据的事', '别的平台孤立']) expect(events).toContain(title);
-    expect(await call(OWNER, 'user_relation_search_persons')).toContain('Frank');
+    expect(await call(OWNER, 'user_relation_search_persons', EVERYWHERE)).toContain('Frank');
   });
 
-  it('所属权限组放行关系图分组：0 级的群成员范围外的也取得到', async () => {
-    const { call } = await relationHost(
+  it('所属权限组放行关系图分组：0 级的群成员范围外的批过之后也取得到', async () => {
+    const { call, asked } = await relationHost(
       { authorityGroups: { relation: ['tool-group:user-relation'] } },
       { 'onebot:20004': { groups: ['relation'] } },
     );
-    expect(await call('20004', 'user_relation_search_events')).toContain('别的平台团建');
+    expect(await call('20004', 'user_relation_search_events', EVERYWHERE)).toContain('别的平台团建');
+    expect(asked).toHaveLength(1);
   });
 
-  it('owner 把一个工具的普通门槛调到 1 级：1 级的群成员用它取得到范围外的，别的工具照旧取不到', async () => {
-    const { call, authority: authorityService } = await relationHost({
+  it('owner 把一个工具的普通门槛调到 1 级：用它搜范围外的 1 级就能批，别的工具照旧只有 owner 能批', async () => {
+    const { call, asked } = await relationHost({
       authorityOverrides: { 'tool:user_relation_search_events': { level: 1 } },
     });
-    authorityService.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
-    expect(await call('20002', 'user_relation_search_events')).toContain('别的平台团建');
-    expect(await call('20002', 'user_relation_search_persons')).not.toContain('Dave');
+    for (const tool of ['user_relation_search_events', 'user_relation_search_persons']) {
+      await call('20002', tool, EVERYWHERE);
+    }
+    expect(asked.map(({ approver }) => approver)).toEqual([1, 'owner']);
   });
 
-  it('0 级的群成员：社群与分数在取得到的那部分图上现算，在这部分里相连的同社群，只在范围外的会话里相连的两人不同社群、结构对称时分数相同；owner 读整理时写进节点的', async () => {
+  it('0 级的群成员：社群与分数在取得到的那部分图上现算，在这部分里相连的同社群，只在范围外的会话里相连的两人不同社群、结构对称时分数相同；owner 搜全部会话时读整理时写进节点的', async () => {
     const { call, service, relationStore } = await relationHost();
     // 甲乙、丙丁只在别的平台的群（X1）里相连，本群（G1）里甲只连丙、乙只连丁；整理时按全图把甲乙分进 c9、丙丁分进 c8，甲的
     // PageRank 远高于乙
@@ -793,14 +854,21 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
         evidence: [ev(at)],
       });
     }
-    const read = async (userId: string) => {
+    const read = async (userId: string, where = {}) => {
       const bridge = async (other: string) =>
         JSON.parse(
-          await call(userId, 'user_relation_community_bridge', { person_a_id: 'onebot:pa', person_b_id: other }),
+          await call(userId, 'user_relation_community_bridge', {
+            person_a_id: 'onebot:pa',
+            person_b_id: other,
+            ...where,
+          }),
         ).sameCommunity;
-      const peers = JSON.parse(await call(userId, 'user_relation_community_peers', { person_id: 'onebot:pa' }));
-      const score = async (id: string) => JSON.parse(await call(userId, 'user_relation_node_score', { node_id: id }));
-      const overview = JSON.parse(await call(userId, 'user_relation_community_overview', { top_n: 0 }));
+      const peers = JSON.parse(
+        await call(userId, 'user_relation_community_peers', { person_id: 'onebot:pa', ...where }),
+      );
+      const score = async (id: string) =>
+        JSON.parse(await call(userId, 'user_relation_node_score', { node_id: id, ...where }));
+      const overview = JSON.parse(await call(userId, 'user_relation_community_overview', { top_n: 0, ...where }));
       const listed = new Map<string, number>(
         overview.communities.flatMap((c: { topMembers: Array<{ id: string; pagerank: number }> }) =>
           c.topMembers.map(m => [m.id, m.pagerank]),
@@ -823,7 +891,7 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     expect(member.a.pagerank).toBe(member.b.pagerank);
     expect(member.listed[0]).toBe(member.listed[1]);
 
-    const owner = await read(OWNER);
+    const owner = await read(OWNER, EVERYWHERE);
     expect(owner.same).toEqual([true, false]);
     expect(owner.peers).toContain('onebot:pb');
     expect(owner.peers).not.toContain('onebot:pc');
@@ -843,16 +911,17 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
     }
   });
 
-  it('0 级的群成员：证据只留取得到的，证据条数只数取得到的，事件与实体的 PageRank 在这部分图上现算；owner 数全部、读节点上记的', async () => {
+  it('0 级的群成员：证据只留取得到的，证据条数只数取得到的，事件与实体的 PageRank 在这部分图上现算；owner 搜全部会话时数全部、读节点上记的', async () => {
     const { call, service } = await relationHost();
     const evidence = [ev(G1), { ...ev(X1), messageIds: ['<另一条>'] }];
     const event = await service.createEvent({ title: '<两边都记了的事>', sessionScope: G1, evidence });
     const entity = await service.createEntity({ entityKind: 'work', name: '<两边都记了的东西>', evidence });
-    const counted = async (userId: string) => {
+    const counted = async (userId: string, where = {}) => {
       const { events: found } = JSON.parse(
-        await call(userId, 'user_relation_search_events', { keyword: '两边都记了' }),
+        await call(userId, 'user_relation_search_events', { keyword: '两边都记了', ...where }),
       );
-      const score = async (id: string) => JSON.parse(await call(userId, 'user_relation_node_score', { node_id: id }));
+      const score = async (id: string) =>
+        JSON.parse(await call(userId, 'user_relation_node_score', { node_id: id, ...where }));
       const [ofEvent, ofEntity] = [await score(event.id), await score(entity.id)];
       return {
         counts: [found[0].evidenceCount, ofEvent.evidenceCount, ofEntity.evidenceCount],
@@ -860,7 +929,7 @@ describe('plugin-user-relation：关系图工具按这一轮的人过取用判�
       };
     };
     expect(await counted('20001')).toEqual({ counts: [1, 1, 1], fresh: [true, true] });
-    expect(await counted(OWNER)).toEqual({ counts: [2, 2, 2], fresh: [false, false] });
+    expect(await counted(OWNER, EVERYWHERE)).toEqual({ counts: [2, 2, 2], fresh: [false, false] });
   });
 
   it('本群最近常提的东西，别的会话早先提过再多次，群里看到的证据条数也不变少', async () => {

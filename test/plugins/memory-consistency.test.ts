@@ -167,9 +167,9 @@ it('recent_messages 接受数字条数时，返回数不能超过上限', async 
   expect(result).not.toContain('第一条');
   const reads = vi.spyOn(m, 'getRecentMessagesAcrossSessions');
   for (const args of [{ limit: 0.5 }, { limit: 0 }])
-    expect.soft(await query(args, toolContext({ sessionId: 's' }))).toContain('最近没有可取的消息');
+    expect.soft(await query(args, toolContext({ sessionId: 's' }))).toContain('最近没有消息');
   expect(reads).not.toHaveBeenCalled();
-  expect(await query({ perSessionLimit: 0.5 }, toolContext({ sessionId: 's' }))).toContain('最近没有可取的消息');
+  expect(await query({ perSessionLimit: 0.5 }, toolContext({ sessionId: 's' }))).toContain('最近没有消息');
   expect(await query({ perSessionLimit: 0 }, toolContext({ sessionId: 's' }))).toContain('第一条');
 });
 it('只查不存在的会话，不能永久保留每个空位置表', async () => {

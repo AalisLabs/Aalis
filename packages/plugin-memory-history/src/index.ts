@@ -6,7 +6,7 @@
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
  *   - 能取哪些会话的消息按会话管理给的判定逐条判（accessOf）：被动注入只取被动的取法能取的（在会话管理的「自动带进来的
- *     会话」里）；recent_messages 取在范围内的，够工具普通门槛的人范围外的也取。
+ *     会话」里）；recent_messages 搜参数 sessions 写明的那些，点到范围外的由守卫出卡（sessionsToSearch）。
  *   - 注入不注入按会话设（injectEnabled）。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询，用不用由「会话历史读取」工具分组按会话开关。
@@ -18,10 +18,10 @@
  */
 
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
-import { authority, type OperationPolicy } from '@aalis/api-authority';
+import type { OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { memory, type RecentMessageRecord, visibleText } from '@aalis/api-memory';
-import { type AccessVerdict, accessOf, sessionManager } from '@aalis/api-session-manager';
+import { accessOf, SESSIONS_PARAM, sessionManager, sessionsToSearch } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
@@ -98,6 +98,8 @@ interface QueryOptions {
   maxAgeMinutes?: number;
   /** 覆盖 perSessionLimit；不传则用配置默认值 */
   perSessionLimit?: number;
+  /** 当前会话的也取，不管 excludeCurrentSession */
+  withCurrent?: boolean;
 }
 
 function asString(v: unknown): string | undefined {
@@ -139,8 +141,6 @@ const uses = {
   tools: optional(tools),
   /** 能取哪些会话的消息按它的规则判（accessOf）；不在时只取得到当前会话的 */
   sessionManager: optional(sessionManager),
-  /** recent_messages 范围外的记录按工具的普通门槛裁决；不在时不交范围外的 */
-  authority: optional(authority),
   /**
    * 按会话读被动注入的开关；缺席时取插件配置里的值。这时会话管理读不出范围，别的会话都在范围外，被动注入只取得到本会话树里的
    */
@@ -156,7 +156,7 @@ export default definePlugin({
   configSchema,
   uses,
   apply(caps) {
-    const { memory, config, logger, contributions, tools, sessionManager, authority } = caps;
+    const { memory, config, logger, contributions, tools, sessionManager } = caps;
     const cfg = parseConfig(configSchema, config.use, logger.use);
     const fields = caps.sessionFields.use.fields(configSchema, caps);
 
@@ -164,12 +164,12 @@ export default definePlugin({
 
     /**
      * 近期对话（isDialogue）按时间升序，默认排除当前会话，关闭 excludeCurrentSession 时可包含当前会话。会话管理列得出的会话先逐个
-     * 取它给的判定，keep 不留的不进查询，它们再活跃也不占取回的条数。查询超取（limit 的十倍、封顶 1000），取回的从新到旧逐条再判
+     * 判，permitted 不放行的不进查询，它们再活跃也不占取回的条数。查询超取（limit 的十倍、封顶 1000），取回的从新到旧逐条再判
      * 一次（同一会话只判一次）：不是对话的与会话管理列不出的（不在会话表里）在这里去掉，不占名额；留下的再按每会话上限与总数截
      */
     async function queryRecent(
       currentSessionId: string,
-      keep: (verdict: AccessVerdict) => boolean,
+      permitted: (sessionId: string) => boolean,
       opts: QueryOptions = {},
     ): Promise<RecentMessageRecord[]> {
       // 每次查询取当前提供者：换后端时下一次查询自然走新实例
@@ -179,10 +179,9 @@ export default definePlugin({
       if (limit < 1) return [];
       const maxAge = opts.maxAgeMinutes ?? cfg.maxAgeMinutes;
       const sinceTs = maxAge > 0 ? Date.now() - maxAge * 60_000 : undefined;
-      const permitted = (id: string) => keep(accessOf(sessionManager, currentSessionId, id, 'read'));
       const listed = sessionManager.present ? sessionManager.use.listSessions() : [];
       const excludeSessionIds = listed.map(session => session.id).filter(id => !permitted(id));
-      if (cfg.excludeCurrentSession) excludeSessionIds.push(currentSessionId);
+      if (cfg.excludeCurrentSession && !opts.withCurrent) excludeSessionIds.push(currentSessionId);
       // 小于 1 的正上限不能舍入成不限。
       const perSessionLimit = Math.floor(Math.max(0, opts.perSessionLimit ?? cfg.perSessionLimit) || Infinity);
 
@@ -226,9 +225,13 @@ export default definePlugin({
         if (!view.sessionId || fields.get(view.sessionId, { platform: view.platform }).injectEnabled !== true) {
           return null;
         }
+        const { sessionId } = view;
         let records: RecentMessageRecord[];
         try {
-          records = await queryRecent(view.sessionId, verdict => verdict.ok && verdict.passive);
+          records = await queryRecent(sessionId, id => {
+            const verdict = accessOf(sessionManager, sessionId, id, 'read');
+            return verdict.ok && verdict.passive;
+          });
         } catch (err) {
           logger.use.warn('memory-history: 查询近期消息失败，跳过注入:', err);
           return null;
@@ -261,10 +264,11 @@ export default definePlugin({
         function: {
           name: TOOL_NAME,
           description:
-            '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
+            '查询别的会话的近期消息，可用于了解最近的对话动态。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
           parameters: {
             type: 'object',
             properties: {
+              sessions: SESSIONS_PARAM,
               limit: {
                 type: 'number',
                 description: `返回条数上限（默认 ${cfg.limit}）。`,
@@ -285,22 +289,16 @@ export default definePlugin({
       policy: TOOL_POLICY,
       touches: ['session:read'],
       handler: async (args, callCtx) => {
-        // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。在范围内的记录照交；范围外的，
-        // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
-        const verdict = await callCtx.approveFor([]);
+        const { sessions, ...opts } = args as QueryOptions & { sessions?: string[] };
+        const search = sessionsToSearch(sessionManager, callCtx.sessionId, sessions);
+        if ('error' in search) return JSON.stringify(search);
+        const verdict = await callCtx.approveFor(search.judgments);
         if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-        const { people } = callCtx;
-        const wide =
-          authority.present &&
-          authority.use.authorize(people, {
-            capability: `tool:${TOOL_NAME}`,
-            level: TOOL_POLICY.level,
-            toolGroups: TOOL_GROUPS,
-          }) === null;
-        const keep = (take: AccessVerdict) => take.ok && (wide || take.inRange);
-        const records = await queryRecent(callCtx.sessionId, keep, args);
-        if (records.length === 0) return '（最近没有可取的消息：能取哪些会话按会话管理的跨会话规则）';
-        return formatRecords(records);
+        const records = await queryRecent(callCtx.sessionId, search.includes, {
+          ...opts,
+          withCurrent: sessions?.includes('current'),
+        });
+        return records.length === 0 ? '（搜的这些会话最近没有消息）' : formatRecords(records);
       },
     });
   },

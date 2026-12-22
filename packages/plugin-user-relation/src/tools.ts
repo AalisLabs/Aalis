@@ -20,17 +20,18 @@
  *   gossip             —— 某会话最近的「瓜」（事件热度榜）
  *   shared             —— 两节点共同邻居（共同兴趣/事件/朋友）
  * 社群：
- *   community_peers / community_bridge / community_overview —— 同社群成员 / 两人是否同社群 / 全局社群概览
+ *   community_peers / community_bridge / community_overview —— 同社群成员 / 两人是否同社群 / 社群概览
  * 带保护门的写工具（1 级起能用，不逐次确认；reason 必填）：
  *   rename_node / correct_edge / delete_node / delete_edge / merge_nodes / change_entity_kind / split_alias
  *
- * 检索、分析与社群的工具只在这一轮取得到的那部分图上算（取法见入口的 takenFor），与 recent_messages 同一种门槛：范围内门槛 0，
- * 范围外的只给够普通门槛（缺省只有 owner）的人。
+ * 检索、分析与社群的工具只在搜的那些会话里记下的那部分图上算：搜哪些由参数 sessions 写明（sessionsToSearch），点到范围外的由守卫
+ * 出卡。范围内门槛 0。
  *
  * 所有 depth/breadth/limit 参数会被 hardMax 截断，防止 Agent 一次拉满爆 token。
  */
 
-import type { AuthorityService, OperationPolicy } from '@aalis/api-authority';
+import type { OperationPolicy } from '@aalis/api-authority';
+import { SESSIONS_PARAM, type SessionManagerService, sessionsToSearch } from '@aalis/api-session-manager';
 import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
@@ -41,7 +42,7 @@ import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnap
 import { type EntityKind, EntityKinds } from './types.js';
 import { countEvidence, edgeEndpoints, type NodeKind, withinScope } from './utils.js';
 
-/** 读图的工具：取得到的照取（范围内门槛 0），范围外的只给够普通门槛的人，都不确认 */
+/** 读图的工具：范围内门槛 0、不确认；范围外只限 owner、由守卫一律要确认 */
 const READ_POLICY: OperationPolicy = { level: 'owner', inScope: 0, confirm: false };
 
 type PageArgs = { offset?: number; limit?: number };
@@ -68,19 +69,16 @@ interface ToolsConfig {
   debug: boolean;
 }
 
-/**
- * 工具注册用到的能力：takenFor 交回图里在会话 sessionId 里取得到的那部分（wide 为这一轮的人够取范围外的门槛，取全图）；权限服务
- * 判 wide，不在时只取范围内的
- */
+/** 工具注册用到的能力：takenFor 交回图里记在 takes 放行的会话里的那部分 */
 interface ToolsCaps {
   tools: BoundTools;
   logger: Logger;
-  authority: ServiceSelection<AuthorityService>;
-  takenFor(graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot;
+  sessionManager: ServiceSelection<SessionManagerService>;
+  takenFor(graph: RelationGraphSnapshot, takes: (sourceSessionId: string) => boolean): RelationGraphSnapshot;
 }
 
 export function registerRelationTools(
-  { tools, logger, authority, takenFor }: ToolsCaps,
+  { tools, logger, sessionManager, takenFor }: ToolsCaps,
   service: RelationService,
   cfg: ToolsConfig,
 ): void {
@@ -89,8 +87,8 @@ export function registerRelationTools(
   const entityKindList = EntityKinds.join(' / ');
 
   /**
-   * 登记读图的工具：按条过滤的取法，没有单独一样要批的东西，取之前交空列表过守卫（按范围内门槛）；处理函数拿到这一轮取得到的
-   * 那部分图，这一轮的人人人都够这个工具的普通门槛（权限服务按 owner 的覆盖与权限组判）时是全图
+   * 登记读图的工具，都带参数 sessions：处理函数拿到的是搜的那些会话里记下的那部分图，写了 `*` 时是全图（判不出来历的与没有证据的
+   * 也在内）。没写 sessions 而 session_scope 写了一个会话的，那个会话另算点名
    */
   const read = ({
     definition,
@@ -98,27 +96,32 @@ export function registerRelationTools(
   }: {
     definition: ToolDefinition;
     handler: (args: Record<string, unknown>, graph: RelationGraphSnapshot, sessionScope?: string) => Promise<string>;
-  }) =>
-    tools.register({
+  }) => {
+    const { parameters } = definition.function;
+    return tools.register({
       policy: READ_POLICY,
       touches: ['session:read'],
-      definition,
+      definition: {
+        ...definition,
+        function: {
+          ...definition.function,
+          parameters: { ...parameters, properties: { ...parameters.properties, sessions: SESSIONS_PARAM } },
+        },
+      },
       groups: [groupName],
       handler: async (args, callCtx) => {
-        const verdict = await callCtx.approveFor([]);
+        const { sessions, session_scope } = args as { sessions?: string[]; session_scope?: string };
+        const scope = optionalText(session_scope);
+        const names = sessions?.length || !scope || scope === 'global' ? sessions : ['auto', scope];
+        const search = sessionsToSearch(sessionManager, callCtx.sessionId, names);
+        if ('error' in search) return JSON.stringify(search);
+        const verdict = await callCtx.approveFor(search.judgments);
         if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-        const scope = args.session_scope as string | undefined;
-        const { people } = callCtx;
-        const wide =
-          authority.present &&
-          authority.use.authorize(people, {
-            capability: `tool:${definition.function.name}`,
-            level: READ_POLICY.level,
-            toolGroups: [groupName],
-          }) === null;
-        return handler(args, takenFor(await service.loadAll(), callCtx.sessionId, wide), optionalText(scope));
+        const graph = await service.loadAll();
+        return handler(args, search.all ? graph : takenFor(graph, search.includes), scope);
       },
     });
+  };
 
   tools.registerGroup({
     name: groupName,
@@ -132,6 +135,7 @@ export function registerRelationTools(
       '- event / entity 节点 ID：UUID 字符串（不含冒号）。',
       '- 只知道名字 / 不确定 ID 时，**先调 user_relation_resolve_node** 把关键词解析成 ID 再传给其它工具。',
       '- 工具收到不存在的 ID 会返回 `{ "error": "节点「xxx」不存在", "hint": ... }`；看到这种返回**就是 ID 错了**，不是系统问题，请改用 resolve_node / search_persons 重新拿 ID，不要继续猜参数。',
+      '- sessions：搜哪些会话里记下的，所有查询工具都有；不写就是能读到的会话。查不到、又可能记在别处（如某人的私聊）时再点名，点到范围外的要人批。',
       '- session_scope：取值是会话 ID 或 "global"（跨会话的事件）。会话 ID 由系统给，不能按平台、账号或群号拼：用工具结果里事件带的 sessionScope，或用平台的解析会话 ID 工具（如 onebot_resolve_session_id）按群号或 QQ 号查。',
       '',
       '🧭 常见任务 → 推荐工具（避免选错）：',
@@ -145,7 +149,7 @@ export function registerRelationTools(
       '- 「给 A 推荐想认识的人」 → `user_relation_recommend_persons`（一次出 top-K，**不要**手撕循环调 score）',
       '- 「A 平时跟谁混 / A 在哪个圈子」 → `user_relation_community_peers`（按主社群找活跃成员）',
       '- 「A 和 B 是不是同一拨人」 → `user_relation_community_bridge`（同社群判断 + 各自社群规模）',
-      '- 「这群里有几个圈子 / 谁是桥梁人」 → `user_relation_community_overview`（全局社群概览 + modularity Q + bridges，支持 algorithm=louvain|leiden|slpa 切换）',
+      '- 「这群里有几个圈子 / 谁是桥梁人」 → `user_relation_community_overview`（社群概览 + modularity Q + bridges，支持 algorithm=louvain|leiden|slpa 切换）',
       '',
       '⚠️ 方向怎么读：',
       '- person-person 边是「主动声明」：从主动方指向被动方。',
@@ -160,7 +164,7 @@ export function registerRelationTools(
       '- pagerank（结构性中心度）∈ [0, ~0.1]：值越大越中心。**0 不一定代表边缘** —— 也可能节点从未参与过 PR 计算，看 pagerankFresh 字段；compositeScore 已把它归一到 [0, 1]。',
       '- compositeScore + tier + rankInKind/Global + percentileInKind/Global（user_relation_node_score 返回）：',
       '  - 判断节点份量优先看 **tier**（core/active/normal/edge）与 **percentile**（0.9=top10%），它们已结合绝对分与图内相对位置，比裸 compositeScore 更鲁棒。',
-      '  - rankInKind="2/14" = 同类型 14 个节点里排第 2；rankInGlobal="30/120" = 全图 120 个节点里排第 30。',
+      '  - rankInKind="2/14" = 同类型 14 个节点里排第 2；rankInGlobal="30/120" = 所有类型 120 个节点里排第 30。都只在取到的那部分图里排（`sessions` 写了 `*` 时是全图）。',
       '- daysSinceLastReinforced：天，-1=无数据/从未强化。',
       '',
       '写工具（rename_node / correct_edge / delete_node / delete_edge / merge_nodes / change_entity_kind / split_alias）',
@@ -691,7 +695,8 @@ export function registerRelationTools(
             max_depth: { type: 'number', description: 'scoreBetween 路径深度，默认 3，硬上限 5' },
             session_scope: {
               type: 'string',
-              description: '仅在该会话作用域内做推荐：分数、共同邻居与解释路径只经该 scope 下的事件。不传=全图。',
+              description:
+                '仅在该会话作用域内做推荐：分数、共同邻居与解释路径只经该 scope 下的事件。不传=`sessions` 取的那部分都算。',
             },
             ...paginationSchema(5, 15, '推荐'),
           },
@@ -802,7 +807,7 @@ export function registerRelationTools(
           properties: {
             session_scope: {
               type: 'string',
-              description: '会话作用域；不传=全图。强烈建议传，否则会把所有群/私聊的事件混在一起。',
+              description: '会话作用域；不传=`sessions` 取的那部分都算。强烈建议传，否则几个群与私聊的事件会混在一起。',
             },
             days: { type: 'number', description: '仅看最近 N 天；默认 7，0=不限' },
             ...paginationSchema(8, 30, '事件'),
@@ -909,7 +914,7 @@ export function registerRelationTools(
           '查「某人所在小圈子里其他活跃成员是谁」。按主社群查找，按 PageRank 降序排列。',
           '典型场景：「X 平时跟谁混」、「X 的核心朋友圈」、「找跟 X 同圈子的 KOL」。',
           '注意：',
-          '- 只取得到部分图的一轮里社群现算，人人都有。取全图的一轮（这一轮的人都够工具的普通门槛）读按配额清理时写下的社群标签，之后才出现的人还没有，此时返回 communitySize=0、peers=[]。',
+          '- 只取部分图时社群现算，人人都有。取全图时（`sessions` 写了 `*`）读按配额清理时写下的社群标签，之后才出现的人还没有，此时返回 communitySize=0、peers=[]。',
           '- communityId 是不透明字符串（c0/c1/...），**仅在同一批次内可比**，不要持久化使用。',
           '- 只返回 person 类型成员；事件/实体也有 communityId 但用户视角无意义。',
         ].join('\n'),
@@ -948,7 +953,7 @@ export function registerRelationTools(
           '判断两人是否同社群 + 各自社群规模。同社群 = 主社群编号一致。',
           '典型场景：「X 和 Y 是同一波人吗」、「他俩跨圈了吗」。',
           '想要具体最短路径请改用 user_relation_find_path；本工具只回答「圈层归属」。',
-          '注意：取全图的一轮（这一轮的人都够工具的普通门槛）读按配额清理时写下的社群标签，之后才出现的人 communityId 为 null；只取得到部分图时社群现算，没有这种情况。',
+          '注意：取全图时（`sessions` 写了 `*`）读按配额清理时写下的社群标签，之后才出现的人 communityId 为 null；只取部分图时社群现算，没有这种情况。',
         ].join('\n'),
         parameters: {
           type: 'object',
@@ -981,7 +986,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_community_overview',
         description: [
-          '【全局】社群发现概览：把所有人按「圈子」分组，列出每个社群的核心成员/话题/事件，并标出「桥梁人」。',
+          '社群发现概览：把取到的那部分图里的人按「圈子」分组，列出每个社群的核心成员/话题/事件，并标出「桥梁人」。',
           '典型场景：「这群里有几个圈子」、「哪几个人是连接不同圈子的桥梁」、「X 这个 session 里都聊什么」。',
           '参数说明：',
           '- algorithm：可选 "louvain" / "leiden" / "slpa"。不传则用插件配置的默认算法（communityAlgorithm，默认 louvain）。',
@@ -990,7 +995,7 @@ export function registerRelationTools(
           '  - slpa = Speaker-Listener Label Propagation，原生**重叠社区**算法；一个人可同时属于多个社群（如同时混在 c2 和 c4），bridges 返回的 communityMemberships 字段会展示其多归属。',
           '  - 选择建议：分析「圈子结构清晰度」用 louvain/leiden；分析「跨圈人物 / 多重身份」或 louvain 出来的 bridges 太少时换 slpa。',
           '- session_scope：可选。只统计 evidence 含该 session 的节点（events 看 sessionScope；persons 看是否参与过 scope 内 event；entities 看 evidence）。',
-          '  - 注意：社群划分仍在全图上跑，scope 只是后过滤展示，避免切断跨群关系。',
+          '  - 注意：社群划分在 `sessions` 取的整个部分上做，scope 只是后过滤展示，避免切断跨群关系。',
           '- top_n：每个社群展示的成员/话题/事件条数。',
           '  - 不传：per-community 自适应，按各社群规模独立计算 max(3, ceil(log2(comSize+1)))，大社群展示多、小社群展示少，无硬上限。',
           '  - 传 0：不限（全部展示）。',
@@ -1013,7 +1018,7 @@ export function registerRelationTools(
             },
             session_scope: {
               type: 'string',
-              description: '只统计该 sessionId 内的节点；不传 = 全图',
+              description: '只统计该 sessionId 内的节点；不传=`sessions` 取的那部分都算',
             },
             top_n: {
               type: 'number',
@@ -1428,7 +1433,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_node_score',
         description: [
-          '**单节点**的综合活跃度评分 + 同 kind / 全图排名 + 分级（tier）。**不是**两节点关系紧密度——后者用 `user_relation_score`。',
+          '**单节点**的综合活跃度评分 + 在取到的那部分图里同 kind / 所有 kind 的排名 + 分级（tier）。**不是**两节点关系紧密度——后者用 `user_relation_score`。',
           '',
           '🔑 person 节点 ID 必须是 `<platform>:<userId>`（如 `onebot:10001`），裸 userId 会返回「节点不存在」错误。不确定先调 `user_relation_resolve_node`。',
           '',

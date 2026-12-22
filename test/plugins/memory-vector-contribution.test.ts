@@ -23,7 +23,7 @@ import {
 import { anchorProbe, registerHubs } from '../fixtures/hubs.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
+import { sessionsOf, sessionTableManager } from '../fixtures/session-table.js';
 import { recordToolCalls } from '../fixtures/tool-call.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
 import { writeArchive } from '../fixtures/vector-archive.js';
@@ -145,8 +145,8 @@ async function setup(opts: SetupOptions) {
   if (opts.withMemory) await app.plugins.register(memoryInMemory);
   if (opts.withArchive) await app.plugins.register(messageArchivePlugin, { debugLogs: false });
 
-  // 会话表为空、取用规则一律在范围内：别的会话的命中照常召回
-  host.provide.use(sessionManager, sessionTableManager([]));
+  // 会话表里是各条命中所在的会话，与起来之后才放命中的 s-old；取用规则一律在范围内：别的会话的命中照常召回
+  host.provide.use(sessionManager, sessionTableManager([{ id: 's-old' }, ...sessionsOf(opts.hits ?? [])]));
   for (const adapter of opts.adapters ?? [])
     host.provide.use(platform, { ...adapter, getConnections: () => [], sendMessage: async () => {} } as never, {
       entryId: adapter.platform,

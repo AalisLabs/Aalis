@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
+import type { ApprovalRequest } from '../../packages/api-approval/src/index.js';
 import { authority, type OperationPolicy, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
+import { type App, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -19,6 +19,7 @@ import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideAgent } from '../fixtures/agent.js';
 import { hostedApp } from '../fixtures/app.js';
+import { approvingPlugin } from '../fixtures/approvals.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { passingReach } from '../fixtures/reach.js';
@@ -85,25 +86,6 @@ const OWNER_ONLY = '只限 owner';
 let base: string;
 let apps: App[];
 
-/** 审批替身：把每个审批请求记进 requests，一律由 OWNER 批准 */
-const approvalsDouble = (requests: ApprovalRequest[]) =>
-  definePlugin({
-    name: 'zz-approvals',
-    uses: { provide },
-    apply({ provide }) {
-      provide.use(approvals, {
-        async request(req) {
-          requests.push(req);
-          return { approvalId: `zz-${requests.length}`, approved: true };
-        },
-        list: () => [],
-        attachSurface: () => {
-          throw new Error('替身不接审批面');
-        },
-      });
-    },
-  });
-
 async function boot(
   authorityOverrides: Record<string, Partial<OperationPolicy>> = {},
   opts: { approvals?: ApprovalRequest[] } = {},
@@ -159,7 +141,7 @@ async function boot(
   await app.plugins.register(storageLocalPlugin);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});
-  if (opts.approvals) await app.plugins.register(approvalsDouble(opts.approvals), {});
+  if (opts.approvals) await app.plugins.register(approvingPlugin(opts.approvals), {});
   await app.plugins.register(authorityPlugin, {});
   await app.plugins.register(schedulerPlugin, {});
   host.provide.use(reach, passingReach);

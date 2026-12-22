@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { authority, type Judgment } from '../../packages/api-authority/src/index.js';
+import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
@@ -53,7 +53,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
 //   id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
 // - 跨会话历史与向量召回：两种被动注入同一种判法，只取被动的取法能取的（passive，在范围外的私聊也可能能取）；recent_messages 与
-//   memory_recall 按条过滤，范围外的够普通门槛才交。查询超取后逐条过规则，被拒的再多也不占名额
+//   memory_recall 搜参数 sessions 写明的会话、不写按范围内的，点名的各会话的判定一并交出。查询超取后逐条过规则，被拒的再多也不占名额
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10000';
@@ -501,14 +501,10 @@ describe('跨会话历史与召回过规则', () => {
     [G3, '<群三记忆>'],
   ].map(([sessionId, content], i) => ({ score: 0.9 - i * 0.01, metadata: { sessionId, timestamp: i + 1, content } }));
 
-  /**
-   * config 是历史记忆的配置；sessionValues 是各会话本会话层的会话管理设置（会话设置的替身）。权限服务的替身认 OWNER 是
-   * owner，按普通门槛裁决时只放行 owner，收到的裁决请求记在 asked；withAuthority 为假时不提供权限服务
-   */
+  /** config 是历史记忆的配置；sessionValues 是各会话本会话层的会话管理设置（会话设置的替身） */
   async function setup(
     config: Record<string, unknown> = {},
     sessionValues: Record<string, Record<string, unknown>> = {},
-    withAuthority = true,
   ) {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
@@ -533,17 +529,6 @@ describe('跨会话历史与召回过规则', () => {
       getConnections: () => [],
       sendMessage: async () => {},
     });
-    const isOwner = (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId;
-    const asked: unknown[] = [];
-    if (withAuthority) {
-      host.provide.use(authority, {
-        isOwner,
-        authorize: (people: ReadonlyArray<{ platform: string; userId: string }>, request: unknown) => {
-          asked.push(request);
-          return people.length > 0 && people.every(who => isOwner(who.platform, who.userId)) ? null : '<不够>';
-        },
-      } as never);
-    }
     host.provide.use(embedding, { embed: async () => [0.1, 0.2, 0.3] });
     host.provide.use(vectorstore, {
       add: async () => {},
@@ -591,7 +576,7 @@ describe('跨会话历史与召回过规则', () => {
       const out = await recorder.call(name, name === 'memory_recall' ? { query: '<查>', ...args } : args, callCtx);
       return { out, judged };
     };
-    return { save, passive, recent, search, asked };
+    return { save, passive, recent, search };
   }
 
   it('被动注入按「自动带进来的会话」取：带上同平台别的群与在范围外的私聊的近期原文，别的平台的不带', async () => {
@@ -617,44 +602,44 @@ describe('跨会话历史与召回过规则', () => {
     expect(out).not.toContain('<没记会话记忆>');
   });
 
-  it('recent_messages 与 memory_recall 按条过滤：交空列表；在范围内的照交（群看能读到的会话，别的场所的私聊不在范围内，对端本人来取也一样），范围外的够普通门槛才交，权限服务不在时不交；判不出来历的谁都不交', async () => {
-    const all = ['群二', 'B 私聊', 'owner 私聊', '别的平台'];
-    const expected: Array<[string, string, readonly string[], boolean]> = [
-      ['群成员 A', A.userId, ['群二'], true],
-      ['私聊的对方 B', '30002', ['群二'], true],
-      ['owner', OWNER.userId, all, true],
-      ['权限服务不在时的 owner', OWNER.userId, ['群二'], false],
+  it('recent_messages 与 memory_recall 搜的会话：不写只交在范围内的，不交判定，owner 与别人一样（群看能读到的会话，别的场所的私聊不在范围内，对端本人来取也一样）；点名的交它们的判定、过了连范围外的也交；判不出来历的谁都不交', async () => {
+    const { save, search } = await setup();
+    await save(G2, '<群二原文>');
+    await save(PB, '<B 私聊原文>');
+    await save(PO, '<owner 私聊原文>');
+    await save(X1, '<别的平台原文>', 'chat2');
+    await save(P9, '<没记会话原文>');
+    const cases: Array<[string[] | undefined, readonly Judgment[], readonly string[]]> = [
+      [undefined, [], ['群二']],
+      [['auto', PB], [PRIVATE_OUT], ['群二', 'B 私聊']],
+      [['onebot:private'], [PRIVATE_OUT, PRIVATE_OUT], ['B 私聊', 'owner 私聊']],
+      [
+        [G2, X1],
+        [IN, OUT],
+        ['群二', '别的平台'],
+      ],
+      [['*'], [OUT], ['群二', 'B 私聊', 'owner 私聊', '别的平台']],
     ];
-    for (const [label, userId, kept, withAuthority] of expected) {
-      const { save, search, asked } = await setup({}, {}, withAuthority);
-      await save(G2, '<群二原文>');
-      await save(PB, '<B 私聊原文>');
-      await save(PO, '<owner 私聊原文>');
-      await save(X1, '<别的平台原文>', 'chat2');
-      await save(P9, '<没记会话原文>');
-      for (const [tool, suffix] of [
-        ['recent_messages', '原文'],
-        ['memory_recall', '记忆'],
-      ] as const) {
-        const { out, judged } = await search(tool, userId);
-        expect(judged, `${label} ${tool}`).toEqual([[]]);
-        const seen = [...all, '没记会话'].filter(name => out.includes(`<${name}${suffix}>`));
-        expect(seen, `${label} ${tool}`).toEqual(kept);
+    for (const [tool, suffix] of [
+      ['recent_messages', '原文'],
+      ['memory_recall', '记忆'],
+    ] as const) {
+      for (const userId of [A.userId, '30002', OWNER.userId]) {
+        for (const [sessions, judgments, kept] of cases) {
+          const label = `${tool} ${userId} ${sessions}`;
+          const { out, judged } = await search(tool, userId, undefined, { sessions });
+          expect(judged, label).toEqual([judgments]);
+          const seen = ['群二', 'B 私聊', 'owner 私聊', '别的平台', '没记会话'].filter(name =>
+            out.includes(`<${name}${suffix}>`),
+          );
+          expect(seen, label).toEqual(kept);
+        }
       }
-      // 范围外的按工具的普通门槛裁决：能力名、声明的门槛与工具分组（权限组按它放行）
-      expect(asked, label).toEqual(
-        withAuthority
-          ? [
-              { capability: 'tool:recent_messages', level: 'owner', toolGroups: ['session-history'] },
-              { capability: 'tool:memory_recall', level: 'owner', toolGroups: ['memory'] },
-            ]
-          : [],
-      );
     }
   });
 
   it('memory_recall 逐条去掉的命中不占 topK 名额：排在前面的被去掉时往后补', async () => {
-    const { search } = await setup({}, {}, false);
+    const { search } = await setup();
     const { out } = await search('memory_recall', OWNER.userId, undefined, { topK: 2 });
     expect(out).toContain('<群二记忆>');
     for (const dropped of ['<B 私聊记忆>', '<owner 私聊记忆>', '<别的平台记忆>']) expect(out).not.toContain(dropped);
@@ -685,7 +670,7 @@ describe('跨会话历史与召回过规则', () => {
     }
   });
 
-  it('这一轮的会话自动带进来的只勾群：被动注入与向量的被动召回不取私聊窗口里的，群里的照取；recent_messages 与 memory_recall 照旧取得到', async () => {
+  it('这一轮的会话自动带进来的只勾群：被动注入与向量的被动召回不取私聊窗口里的，群里的照取；recent_messages 与 memory_recall 点名的照旧取得到', async () => {
     const { save, passive, search } = await setup({}, { [G1]: { passiveScope: ['onebot:group'] } });
     await save(G2, '<群二原文>');
     await save(PB, '<B 私聊原文>');
@@ -703,7 +688,7 @@ describe('跨会话历史与召回过规则', () => {
       ['recent_messages', '原文'],
       ['memory_recall', '记忆'],
     ] as const) {
-      const { out } = await search(tool, OWNER.userId);
+      const { out } = await search(tool, A.userId, undefined, { sessions: ['auto', 'onebot:private'] });
       for (const name of ['群二', 'B 私聊', 'owner 私聊']) expect(out, tool).toContain(`<${name}${suffix}>`);
     }
   });

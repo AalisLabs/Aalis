@@ -137,7 +137,7 @@ function world({
       llm: ref(),
       logger,
       authority: ref(),
-      takenFor: graph => graph,
+      inRange: graph => graph,
     },
     service,
     {
@@ -492,7 +492,7 @@ it.each([
       llm: ref(),
       logger: silentLogger(),
       authority: ref(),
-      takenFor: (graph: unknown) => graph,
+      inRange: (graph: unknown) => graph,
     } as never,
     new RelationService(store, silentLogger()),
     { eviction: { maxPersons: 0, maxEvents: 0, maxEntities: 0, maxEdges: 0 } } as never,

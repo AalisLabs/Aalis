@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
+import type { ApprovalRequest } from '../../packages/api-approval/src/index.js';
 import { authority, type OperationPolicy, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -17,6 +17,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { approvingPlugin } from '../fixtures/approvals.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { passingReach } from '../fixtures/reach.js';
@@ -66,25 +67,6 @@ const defsDir = () => join(base, 'self', 'subagent', 'workflows');
 const defFile = () => join(defsDir(), `${ID}.yaml`);
 const runsFile = () => join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json');
 
-/** 审批替身：把每个审批请求记进 requests，一律由 OWNER 批准 */
-const approvalsDouble = (requests: ApprovalRequest[]) =>
-  definePlugin({
-    name: 'zz-wf-approvals',
-    uses: { provide },
-    apply({ provide }) {
-      provide.use(approvals, {
-        async request(req) {
-          requests.push(req);
-          return { approvalId: `zz-${requests.length}`, approved: true };
-        },
-        list: () => [],
-        attachSurface: () => {
-          throw new Error('替身不接审批面');
-        },
-      });
-    },
-  });
-
 interface Boot {
   owners?: UserIdentity[];
   /** 给了就在权限插件之前装审批替身，请求记在这里 */
@@ -109,7 +91,7 @@ async function boot({
   await registerWorkflowDependencies(app, pages, base);
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(sessionManagerPlugin);
-  if (requests) await app.plugins.register(approvalsDouble(requests), {});
+  if (requests) await app.plugins.register(approvingPlugin(requests), {});
   await app.plugins.register(authorityPlugin, {});
   const host = app.bind({ tools: toolsService, events });
   const probe = (name: string) => ({
