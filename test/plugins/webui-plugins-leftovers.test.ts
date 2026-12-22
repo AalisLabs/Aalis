@@ -182,7 +182,7 @@ describe('DELETE /api/secrets/:key', () => {
     w.failSecrets.on = true;
     expect(await w.removeSecret('orphan')).toEqual({
       status: 500,
-      body: { error: '密钥 orphan 还没删：配置已保存，密钥存储没写成；下次保存成功时，它仍没人引用就一并删掉' },
+      body: { error: '密钥 orphan 还没删：配置已保存，密钥存储没写成；可以再删一次' },
     });
     expect((await w.list()).unreferencedSecrets).toEqual(['orphan']);
     w.failSecrets.on = false;
@@ -202,13 +202,13 @@ describe('DELETE /api/secrets/:key', () => {
     expect(w.savedSecrets).toEqual([]);
   });
 
-  it('落盘被拒回 409、写盘失败回 500，写明还没删、下次保存成功时删', async () => {
+  it('落盘被拒回 409、写盘失败回 500，写明还没删', async () => {
     const w = await world();
     w.failSave.error = new ConfigSaveRefusedError('配置文件有尚未生效的外部修改');
     expect(await w.removeSecret('orphan')).toEqual({
       status: 409,
       body: {
-        error: '密钥 orphan 还没删：没保存成（配置文件有尚未生效的外部修改）；下次保存成功时，它仍没人引用就一并删掉',
+        error: '密钥 orphan 还没删：没保存成（配置文件有尚未生效的外部修改）；可以再删一次',
       },
     });
     w.failSave.error = new Error('磁盘满了');

@@ -124,12 +124,16 @@ export interface HostConfig {
    * 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的，或在存储里但值是空的）同样抛错，运行态与文档都不动；提交前就悬空、原样带回的放行。
    */
   applyPluginConfig(instanceId: string, submitted: Record<string, unknown>): Promise<ApplyPluginConfigResult>;
-  /** 删掉实例的配置段，只改文档；落盘之后，不再被任何配置引用的密钥由宿主从密钥存储里一并删掉 */
+  /**
+   * 删掉实例的配置段，只改文档；它去掉了最后一处引用的密钥，落盘之后由宿主从密钥存储里一并删掉。删掉之前配置源的外部修改
+   * 读了进来的留着，由 {@link HostConfig.unreferencedSecrets} 列出
+   */
   removePluginConfig(instanceId: string): void;
   /** 密钥存储里没有被任何配置段引用的键，只有键名；宿主没有密钥存储时为空 */
   unreferencedSecrets(): string[];
   /**
-   * 删掉密钥存储里一个没有被引用的键：落盘（{@link HostConfig.save}）之后由宿主从密钥存储里删掉，那时又被配置引用了的留着。
+   * 删掉密钥存储里一个没有被引用的键：落盘（{@link HostConfig.save}）之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，
+   * 删掉之前配置源的外部修改读了进来的也留着。
    * 键不在 {@link HostConfig.unreferencedSecrets} 里（不在密钥存储里，或还被引用）时抛错
    */
   removeSecret(key: string): void;

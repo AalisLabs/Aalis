@@ -340,7 +340,7 @@ function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefi
 export function warnOrphansKept(app: App, store: ConfigStore, { orphansKept }: Persisted): void {
   if (orphansKept)
     app.logger.warn(
-      `${toSource(store.secretsLabel)} 里没人引用的键没删成，留到下次保存再删：${orphansKept.keys.join('、')}`,
+      `${toSource(store.secretsLabel)} 里没人引用的键没删成，还留着：${orphansKept.keys.join('、')}`,
       orphansKept.error,
     );
 }

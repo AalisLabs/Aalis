@@ -139,10 +139,9 @@ export default defineLocale<Source>()({
   notLeftover: '{instance} is not a config section left by a plugin that is not loaded',
   leftoverNotDeleted: 'The config of {instance} was not deleted: not written to the config file ({error})',
   leftoverDeleted: 'Deleted the config of {instance}',
-  secretNotRemoved:
-    'Secret {key} is not deleted yet: saving failed ({error}); it is deleted at the next successful save if still unreferenced',
+  secretNotRemoved: 'Secret {key} is not deleted yet: saving failed ({error}); you can delete it again',
   secretStillStored:
-    'Secret {key} is not deleted yet: the config was saved but the secret store was not written; it is deleted at the next successful save if still unreferenced',
+    'Secret {key} is not deleted yet: the config was saved but the secret store was not written; you can delete it again',
   secretRemoved: 'Deleted secret {key}',
   noAppDir: 'The host provides no install directory (host-paths), so installed packages cannot be determined',
   marketDependenciesUnavailable: 'Cannot read installed package dependencies',

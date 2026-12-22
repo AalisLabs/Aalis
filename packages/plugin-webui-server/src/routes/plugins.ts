@@ -798,7 +798,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     res.json({ ok: true, message: t('leftoverDeleted', { instance: instanceId }) });
   });
 
-  // 删掉密钥存储里一个没人引用的键，宿主在落盘之后删。没写进文件时这次删除仍记在宿主那里，下次保存成功时它仍没人引用就删掉
+  // 删掉密钥存储里一个没人引用的键，宿主在落盘之后删
   route(expressApp, 'DELETE /api/secrets/:key', gate(), async (req, res) => {
     const doc = docOr503(res);
     if (!doc) return;
