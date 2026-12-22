@@ -3368,6 +3368,26 @@ function runAdapter(caps: Caps): void {
           '注意：本轮上下文中的群聊历史记录包含多位群友的发言。' +
             '请留意消息的时间先后顺序，优先关注近期的对话内容和上下文。',
         );
+        // 引用要写的消息 id 正文里没有，在这里列出这一轮各条的：按时间与账号认，群友自己设的名字不进系统消息。示例用单引号，回复
+        // 写在 JSON 里时不用转义
+        const now = Date.now();
+        const quotes = view.inputs.flatMap(({ message: { messageId, userId, recordedAt }, archived }) =>
+          messageId && userId
+            ? [
+                `- (${formatTimeLabel(archived?.timestamp ?? recordedAt ?? now, now)}) ${userId}：<reply id='${messageId}'/>`,
+              ]
+            : [],
+        );
+        if (quotes.length > 0) {
+          blocks.push(
+            [
+              '有不止一个人在跟你说话时，让群里的人看得出你每句是对谁说的：回某一条，就在那一句的开头写它的引用标记；' +
+                "叫某个人，写 <at id='账号'>名字</at>。同时回几个人的，一人一句，各写各的。只有一个人在跟你说话时不用写。",
+              '这一轮各条的引用标记，按时间与账号认：',
+              ...quotes,
+            ].join('\n'),
+          );
+        }
       }
 
       // 特殊事件触发上下文：这一轮有一条输入是这种事件时说明缘由

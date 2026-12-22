@@ -18,7 +18,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 声明的三个类型带显示名（进本插件的字典，有英文）；平台提示里「群聊历史含多位群友」那一句按会话记下的聊天窗口的类型查
-// 本插件声明的多方标记：群与频道给，私聊不给；戳一戳、群文件上传与表情回应的事件提示按这一轮各条输入自带的事件种类给，不看正文。
+// 本插件声明的多方标记：群与频道给，私聊不给；多方窗口里另列这一轮各条的引用标记；戳一戳、群文件上传与表情回应的事件提示按这一轮各条输入自带的事件种类给，不看正文。
 // 不连实现端（没有连接，提示照常出）。
 // ════════════════════════════════════════════════════════════
 
@@ -80,6 +80,37 @@ describe('OneBot 的类型声明与群聊历史提示', () => {
     expect(await hinted(GROUP), '群').toBe(true);
     expect(await hinted(CHANNEL), '频道').toBe(true);
     expect(await hinted(PRIVATE), '私聊').toBe(false);
+  });
+
+  it('群里列出这一轮各条的引用标记，按时间与账号认，不写群友的名字；没有消息 id 的不列，一条都没有时不提；私聊不给', async () => {
+    const host = await boot();
+    const at = new Date(new Date().getFullYear(), 2, 4, 5, 6).getTime();
+    const quoting = async (sessionId: string, inputs: Array<Partial<IncomingMessage>>) => {
+      const messages: Message[] = [
+        { role: 'system', content: '人设' },
+        { role: 'user', content: '<占位>' },
+      ];
+      await assemblePromptContributions(
+        host,
+        { messages, sessionId },
+        inputs.map(input => turnInput({ sessionId, recordedAt: at, ...input })),
+      );
+      return messages.map(m => String(m.content)).find(c => c.includes('引用标记'));
+    };
+    const inputs = [
+      { content: '在吗', userId: '30001', nickname: '<昵称>', messageId: '-501' },
+      { content: '看看这个', userId: '30002', messageId: '502' },
+      { content: '网页里插的话', userId: '30003' },
+    ];
+    const hint = await quoting(GROUP, inputs);
+    expect(hint?.split('\n').slice(-2)).toEqual([
+      "- (3/4 05:06) 30001：<reply id='-501'/>",
+      "- (3/4 05:06) 30002：<reply id='502'/>",
+    ]);
+    expect(hint).toContain("<at id='账号'>名字</at>");
+    expect(hint).not.toContain('<昵称>');
+    expect(await quoting(GROUP, inputs.slice(2))).toBeUndefined();
+    expect(await quoting(PRIVATE, inputs)).toBeUndefined();
   });
 });
 
