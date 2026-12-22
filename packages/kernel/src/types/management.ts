@@ -73,13 +73,13 @@ export interface PluginManagerService {
    * 不得在插件自己的 apply 内 await 对自身的本动作：它等的正是这一次 apply 落定。
    */
   enable(instanceId: string): false | Promise<true>;
-  /** 禁用插件。调用约束同 reload */
+  /** 停用插件。调用约束同 reload */
   disable(instanceId: string): false | Promise<true>;
-  /** 彻底卸载插件：关掉激活，关完从注册表移除（用于市场卸载，区别于 disable 仅置禁用态）。调用约束同 reload */
+  /** 彻底卸载插件：关掉激活，关完从注册表移除（用于市场卸载，区别于 disable 仅置停用态）。调用约束同 reload */
   unload(instanceId: string): false | Promise<true>;
   /**
    * 注册一份插件定义（definePlugin 的产物）：实例 id 是 instanceId，没给就是定义的 name；同一份定义可以用不同的 id 登记多次。
-   * options.disabled 以禁用态登记、不激活，之后经 enable 启用。
+   * options.disabled 以停用态登记、不激活，之后经 enable 启用。
    * 登记当场生效；随后的评估里它的 required 服务都有没在关的提供者的，起一次激活。返回的 Promise：内核至少评估过一遍之后看
    * 这条登记，已经起了激活的等这次激活落定（成功；失败、已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才兑现，不等
    * 别的插件；还没起的（条件没成立）留在 pending、不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：返回的 Promise 一直

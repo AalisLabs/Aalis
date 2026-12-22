@@ -82,10 +82,10 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
       ['warn', '实例 id "a" 已被占用，跳过'],
     ]);
     expect(about('b:off')).toEqual([
-      ['info', '插件已注册(禁用): b:off'],
+      ['info', '插件已注册(停用): b:off'],
       ['info', '插件已启用: b:off'],
       ['info', '插件已激活: b:off'],
-      ['info', '插件已禁用: b:off'],
+      ['info', '插件已停用: b:off'],
       ['warn', 'reload: 插件 "b:off" 的新定义无效，不重载:', expect.any(Error)],
       ['info', '插件已卸载: b:off'],
     ]);

@@ -1,7 +1,7 @@
 # 宿主日志契约
 
 **包名**: `@aalis/core`  
-**源码**: `packages/core/src/host-logs-contract.ts`  
+**源码**：`packages/core/src/host-logs-contract.ts`  
 **实现**: 宿主交来日志的来源，本包的 `createHost` 在根上提供（见 [宿主的装配](host.md)）
 
 ## 概述

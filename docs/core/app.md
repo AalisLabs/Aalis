@@ -2,7 +2,7 @@
 
 `App` 是 Aalis 的顶层容器：包着一个内核（`@aalis/kernel` 的 `Kernel`），加上各实例的配置与宿主的日志器。插件生命周期由内核管；消息路由、指令、权限、工具等能力由插件提供。
 
-**源码**: `packages/core/src/app.ts`（内核主类在 `packages/kernel/src/orchestration/kernel.ts`）
+**源码**：`packages/core/src/app.ts`（内核主类在 `packages/kernel/src/orchestration/kernel.ts`）
 
 ## 构造函数
 
@@ -13,8 +13,8 @@ import { DefaultLogger, LogHub } from '@aalis/schema-log';
 const app = new App({ logger: new DefaultLogger('myapp', 'info', new LogHub()) });
 ```
 
-`App` 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
-宿主把插件定义连同各实例的配置与禁用标记经 `app.plugins.register` 交进来。重启与关机也是宿主的事：`App` 没有重启的概念，`stop()` 等插件关完、宿主在根上登记的清理做完，不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [宿主重启契约](host-restart.md)、[宿主关机契约](host-shutdown.md)）。
+`App` 不感知文件系统、进程、终端等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
+宿主把插件定义连同各实例的配置与停用标记经 `app.plugins.register` 交进来。重启与关机也是宿主的事：`App` 没有重启的概念，`stop()` 等插件关完、宿主在根上登记的清理做完，不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [宿主重启契约](host-restart.md)、[宿主关机契约](host-shutdown.md)）。
 Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](config.md)。
 
 `AppOptions` 只有一个字段，必给：
@@ -75,4 +75,4 @@ App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-
 
 插件发现、配置文档与配置同步都属**宿主政策**，`App` 不做。本包的 `createHost(platform)` 把它们按固定的先后接到一个 `App` 上：配置文档与 `host-config` 服务、插件发现与 `plugin-source` 服务、登记前的配置同步与配置外部变更的热重载，另有读日志、重启与关机的受理。平台交来它才知道的那几样；Node 宿主 `@aalis/runtime` 的 `start` 交的是 YAML 文件、node_modules 加载器这些 Node 的实现。见 [宿主的装配](host.md)，配置的规则见 [运行态与配置文档](config.md)，发现的规则见 [插件来源契约](plugin-source.md)。
 
-`App` 只持有机制：各实例的运行配置与禁用态、`plugins.register`、`plugins.reload`。不经 `createHost`、自己编排的嵌入式宿主用这些公开 API。
+`App` 只持有机制：各实例的运行配置与停用态、`plugins.register`、`plugins.reload`。不经 `createHost`、自己编排的嵌入式宿主用这些公开 API。

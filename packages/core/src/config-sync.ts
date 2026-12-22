@@ -150,7 +150,7 @@ export async function handleConfigChanged(
       const synced = syncPluginDefaults(app, store, previous, secretBase, opts);
       for (const id of synced) app.logger.debug(`热重载配置同步: ${id}`);
 
-      // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
+      // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；停用插件只换配置、状态不变，这里都不必再补发。
       // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
       /** 配置与运行态不同的：换配置、记日志；相同的不动 */
       const swap = (id: string): unknown => reloadFromDocument(app, store, id, '配置已变更');
@@ -216,7 +216,7 @@ export function installConfigHotReload(
 }
 
 /**
- * 按文档重新解析一个已登记实例的配置，与运行态不同就交给 reload 换上（禁用态只换配置、保持禁用），返回 reload 的结果；
+ * 按文档重新解析一个已登记实例的配置，与运行态不同就交给 reload 换上（停用态只换配置、保持停用），返回 reload 的结果；
  * 相同、或它是等着卸载的后缀实例时不重载，返回 undefined。悬空引用记 error，换了的按那时的状态记一行（`change` 是起因，
  * 如「配置已变更」）。热重载与改了共用密钥之后的重载共用；不在这里 await，没有改动时调用方一路同步走完
  */
@@ -237,7 +237,7 @@ export function reloadFromDocument(
   if (reloading)
     app.logger.info(
       entry.state === 'disabled'
-        ? `插件 ${instanceId} ${change}；插件已禁用，启用时按新配置激活`
+        ? `插件 ${instanceId} ${change}；插件已停用，启用时按新配置激活`
         : `插件 ${instanceId} ${change}，正在重新加载...`,
     );
   return reloading;
@@ -326,7 +326,7 @@ function keep(app: App, store: ConfigStore, round: SyncRound, id: string, synced
 
 /**
  * 校验一个实例同步之后的配置，有问题记一条 warn。脏值只告警、不改文档也不拦登记，读取时怎么处置归插件（parseConfig 回落
- * 默认值、忽略或拒绝激活）；禁用实例的休眠配置不产生必填缺失噪音
+ * 默认值、忽略或拒绝激活）；停用实例的休眠配置不产生必填缺失噪音
  */
 function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefinition, id: string): void {
   if (store.isPluginDisabled(id)) return;

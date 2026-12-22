@@ -128,7 +128,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     const undo = store.submitPluginConfig(instanceId, doc, writes);
     const changed = !sameConfigValue(before, sectionOf(instanceId));
     // 受理了就落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置。没登记的后缀实例按同模块的定义登记，
-    // 文档里的禁用标记照旧生效
+    // 文档里的停用标记照旧生效
     const accepted =
       !reloaded ||
       (entry

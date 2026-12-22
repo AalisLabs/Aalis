@@ -1,8 +1,8 @@
 /**
  * host-config-contract.ts — 宿主配置文档契约
  *
- * 配置文档记的是「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（owners 等）。
- * 运行态里实例配置在 App，禁用态与服务偏好在它包着的内核；文档的读写在本包的宿主件（host-config.ts），落盘交给宿主给的
+ * 配置文档记的是「下次启动用什么」：插件配置、停用名单、服务偏好与各域业务字段（owners 等）。
+ * 运行态里实例配置在 App，停用态与服务偏好在它包着的内核；文档的读写在本包的宿主件（host-config.ts），落盘交给宿主给的
  * provider。本包的 createHost 把文档作为 host-config 服务独占登记在根上；不经 createHost 装配的宿主要给插件读写文档，
  * 自己 provide 本描述符。管理类插件在 uses 里声明它；没有宿主提供时，声明 optional 的插件要自行降级。
  */
@@ -27,7 +27,7 @@ import { t } from './texts.js';
 export interface ConfigDocument {
   logLevel: string;
   plugins: Record<string, Record<string, unknown>>;
-  /** 被禁用的插件实例 id；宿主登记插件时据此以禁用态登记 */
+  /** 被停用的插件实例 id；宿主登记插件时据此以停用态登记 */
   disabledPlugins?: string[];
   /** 服务偏好：serviceName → preferred contextId；宿主启动时与配置热重载时应用到服务容器 */
   servicePreferences?: Record<string, string>;

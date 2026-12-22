@@ -555,7 +555,7 @@ export function isBuiltinFieldType(type: string): boolean {
  *   （WebUI 与脚手架用 `''` 表示未填，与 parseConfig 一致；声明了 format 的只有空白也算；空数组仍算已配置），仅在 required 且未声明 default 时报缺——顶层/分组的默认值在调用点已合并，数组元素的默认值
  *   不参与合并（defaultsFrom 把 SchemaArray 当叶子），靠 default 声明本身放行。
  *
- * 政策留给调用方：config-sync 对启用插件打 warn（禁用插件的配置是休眠数据，不告警），
+ * 政策留给调用方：config-sync 对启用插件打 warn（停用插件的配置是休眠数据，不告警），
  * webui 的 PUT 只拦**新增**的 `invalid`（存量问题与 `missing` 放行——拦新不追旧，半成品配置允许落盘）。
  */
 export function validateConfig(schema: ConfigSchema | undefined, config: Record<string, unknown>): SchemaIssue[] {

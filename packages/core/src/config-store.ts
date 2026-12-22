@@ -1,8 +1,8 @@
 // ============================================================
 // config-store —— 宿主配置文档（内存态 + 危险键闸 + 落盘委托）与密钥存储
 //
-// 运行态（实例配置、禁用态、服务偏好）在 App 与内核；本模块持「下次启动用什么」的文档：
-//   - 启动：宿主从文档取每个实例的配置（解析密钥引用后）与禁用标记交给 app.plugins.register，偏好（全局与本插件）经根绑定
+// 运行态（实例配置、停用态、服务偏好）在 App 与内核；本模块持「下次启动用什么」的文档：
+//   - 启动：宿主从文档取每个实例的配置（解析密钥引用后）与停用标记交给 app.plugins.register，偏好（全局与本插件）经根绑定
 //     services.prefer 应用，热重载时按改动前后的文档核对；
 //   - 运行：改插件配置经 host-config 的 applyPluginConfig 一步完成；启停、偏好等管理动作只改运行态，
 //     要跨重启保留的调用方经 host-config 自己写文档并 save()。
@@ -185,7 +185,7 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
 
 /**
  * 插件 id 是 `plugins` 与本插件偏好（pluginServicePreferences）的对象键，危险键名会落到原型链，不收。
- * 按 id 取放的入口（含只查改禁用名单的）共用这一抛错，文案给 WebUI 映射 400。
+ * 按 id 取放的入口（含只查改停用名单的）共用这一抛错，文案给 WebUI 映射 400。
  */
 export function assertSafePluginId(id: string): void {
   if (isUnsafeConfigKey(id)) throw new TextError(t('unsafePluginId', { id }));

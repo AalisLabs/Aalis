@@ -12,7 +12,7 @@ import { t } from './texts.js';
 // plugin-discovery —— 插件发现与自动加载（宿主层）
 //
 // App 只接收定义好的插件（app.plugins.register）。「发现到的怎么交给 App」在这里：先把本轮发现的定义全部导入，
-// 再连同配置文档里各实例的配置与禁用标记在同一个同步段里逐个登记：它们各自起、同时初始化。
+// 再连同配置文档里各实例的配置与停用标记在同一个同步段里逐个登记：它们各自起、同时初始化。
 // 本模块不依赖平台：到哪里找、怎么导入由宿主交来的加载器（PluginLoader）回答，Node 宿主的加载器在 @aalis/runtime。
 // ============================================================
 
@@ -98,7 +98,7 @@ export function definitionOf(app: App, instanceId: string): PluginDefinition | u
 }
 
 /**
- * @param doc 配置文档：登记时按实例 id 取配置（解析密钥引用后交给 App）与禁用标记，并从中枚举 `name:suffix` 实例。
+ * @param doc 配置文档：登记时按实例 id 取配置（解析密钥引用后交给 App）与停用标记，并从中枚举 `name:suffix` 实例。
  *   默认值回填与密钥拆出由 `options.prepare`（宿主的配置同步政策）在取之前写进文档。
  */
 export function createPluginDiscovery(

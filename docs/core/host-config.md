@@ -1,12 +1,12 @@
 # 宿主配置文档契约
 
 **包名**: `@aalis/core`  
-**源码**: `packages/core/src/host-config-contract.ts`  
+**源码**：`packages/core/src/host-config-contract.ts`  
 **实现**: 本包的 `createHost` 在根上提供（见 [宿主的装配](host.md)）
 
 ## 概述
 
-配置文档记录「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。`App` 只持运行态（各实例的配置、禁用态、服务偏好），不读写配置文档；文档的读写由本包的 `createHost` 做，落盘交给宿主给的 provider。
+配置文档记录「下次启动用什么」：插件配置、停用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。`App` 只持运行态（各实例的配置、停用态、服务偏好），不读写配置文档；文档的读写由本包的 `createHost` 做，落盘交给宿主给的 provider。
 
 契约是 `hostConfig` 描述符（服务名 `host-config`）、读写面 `HostConfig` 与配置文档类型 `ConfigDocument`，都从 `@aalis/core` 引入。本包的 `createHost` 把文档以本服务独占登记在根上（Node 宿主的文档是 `aalis.config.yaml`）；不经 `createHost` 装配的宿主要让插件读写文档，需自行 provide 本描述符。该服务由宿主而非插件提供，需要读写文档的插件（WebUI、市场、authority 等）在 `uses` 里显式声明，通常写成 `optional(hostConfig)`，宿主未提供时自行降级。
 
@@ -187,7 +187,7 @@ async function disablePersistently(id: string): Promise<boolean> {
 | plugin-authority | 读 owners 等裁决字段；WebUI 权限页改动后落盘 | 激活失败（`apply` 内访问 `hostConfig.use` 的成员时抛 `ServiceUnavailableError`） |
 | plugin-webui-server | 全局配置、插件配置、启停、实例增删与服务偏好路由 | 读写文档的路由与服务偏好路由返回 503 |
 | plugin-mcp-client | `mcp_set_server_enabled` 经 `applyPluginConfig` 改配置并落盘 | 工具返回失败，不改运行态 |
-| plugin-package-manager | 卸载后清掉禁用标记，选了同时删除配置时删配置块 | 不整理 |
+| plugin-package-manager | 卸载后清掉停用标记，选了同时删除配置时删配置块 | 不整理 |
 | plugin-session-settings | 写全局层（插件配置与本插件偏好）、平台档与平台类型档（`sessionConfig`） | 这三层写不了，平台档与平台类型档为空 |
 | plugin-doctor | 体检读服务偏好（`services.preferences`）与引用了不存在的密钥的实例（`config.secrets`，`danglingSecrets`） | 这两项不报 |
 | plugin-i18n（只读窄面） | 文档变了时重查语言设置的提示 | 不随文档重查 |

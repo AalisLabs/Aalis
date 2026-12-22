@@ -2,7 +2,7 @@
 
 插件通过**服务描述符**声明与发布服务；容器按名保存多个提供者，每个消费方按「本插件偏好 > 全局偏好 > 优先级 > 位次」选中其中一家。
 
-**源码**: `packages/kernel/src/composition/descriptors.ts`、`packages/kernel/src/composition/binding.ts`、`packages/kernel/src/primitives/services.ts`、`packages/kernel/src/composition/builtins.ts`
+**源码**：`packages/kernel/src/composition/descriptors.ts`、`packages/kernel/src/composition/binding.ts`、`packages/kernel/src/primitives/services.ts`、`packages/kernel/src/composition/builtins.ts`
 
 消费与发布的插件侧入口见 [插件定义与能力](context.md)。本页补描述符、容器投影、以及动态查询 / 偏好（`services`）。
 

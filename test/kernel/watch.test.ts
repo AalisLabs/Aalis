@@ -326,7 +326,7 @@ describe('plugins.watch', () => {
     expect(latest()).toBe('');
   });
 
-  it('只登记禁用条目：名单多了一行照样通知；被拒的登记不通知（规则 15、18）', async () => {
+  it('只登记停用条目：名单多了一行照样通知；被拒的登记不通知（规则 15、18）', async () => {
     const { app } = await world();
     const seen: string[] = [];
     app.plugins.watch(

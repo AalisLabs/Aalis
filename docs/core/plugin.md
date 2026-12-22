@@ -2,7 +2,7 @@
 
 管理插件的注册、激活、停用和热更新。
 
-**源码**: `packages/kernel/src/orchestration/plugin.ts`、`packages/kernel/src/types/plugin.ts`；`app.plugins` 多带的配置在 `packages/core/src/app.ts`
+**源码**：`packages/kernel/src/orchestration/plugin.ts`、`packages/kernel/src/types/plugin.ts`；`app.plugins` 多带的配置在 `packages/core/src/app.ts`
 
 ## 插件定义
 
@@ -33,7 +33,7 @@
 | `activating` | 正在激活（调用 `apply`） |
 | `active` | 已激活，正常运行 |
 | `deactivating` | 正在关：从被定下要关到关完都显示它，关完才按去向显示（`pending`、`disabled`、`error`、`disposed`，卸载的离开注册表）。`getStatus()` 条目的 `waitingFor` 给出它还在等的别的激活的 id（插件的实例 id，宿主的根是 `root`），空数组就是在等它自己这一边：初始化返回、它登记在别处的条目撤回完、清理返回 |
-| `disabled` | 手动禁用 |
+| `disabled` | 手动停用 |
 | `disposed` | 停机时被关掉，关完之后显示；终态，不再变。被卸载的登记没有激活时，离开注册表之前的那个同步段里也显示它 |
 | `error` | 激活失败（原值在 `failure`，见上文）。之后的评估不会自动重试，需 `enable` / `reload` |
 
@@ -94,7 +94,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/kernel` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
 
-管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
+管理动作只改运行态（实例配置、停用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
 
 受理后返回的 Promise 只等自己这一件：`register` / `enable` 等这条登记这一次激活的结局定下（激活成功；初始化失败、已开始回滚，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等（required 服务还没有没在关的提供者时留在 `pending`，上一次激活还没关完时仍显示 `deactivating`）；`unload` / `disable` 等它关完；`reload` 等它关完，再与 `register` 一样等它这一次激活（停用着的登记只换不起、当即兑现，旧激活还在关也不等）。别的插件的初始化不等；一个管理动作拿下的激活还在关的期间，别的登记照常起。受理的动作不在调用方的栈上起激活：`register` / `enable` / `reload` 返回时，这一次的 `apply` 还没开始。
 
@@ -104,7 +104,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 ### `register(definition, config?, instanceId?, options?)`
 
-注册并尝试激活。`config` 原样生效（`App` 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算），以及定义里有另一份 `@aalis/kernel` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；里面有纯数据之外的值：`Date`、类实例、`NaN` 等，见[配置](config.md)；嵌套超过 64 层，配置本身是第 1 层；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
+注册并尝试激活。`config` 原样生效（`App` 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以停用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算），以及定义里有另一份 `@aalis/kernel` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；里面有纯数据之外的值：`Date`、类实例、`NaN` 等，见[配置](config.md)；嵌套超过 64 层，配置本身是第 1 层；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
 
 定义在登记时取定：内核用到的字段（`name`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段与拷配置都在判停机与查重之前完成，其中的 getter 或 Proxy 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
 
@@ -114,7 +114,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 ### `enable(instanceId)` / `disable(instanceId)`
 
-正常运行中启用 / 禁用。`error` 态可经 `enable` 转 `pending` 重试。`disable` 清掉上一次激活失败留下的 `error`。停机中两个动作都当场返回 false，`enable` 不会把禁用或错误条目转回 `pending`。
+正常运行中启用 / 停用。`error` 态可经 `enable` 转 `pending` 重试。`disable` 清掉上一次激活失败留下的 `error`。停机中两个动作都当场返回 false，`enable` 不会把停用或错误条目转回 `pending`。
 
 ### `reload(instanceId, change?)`
 
@@ -123,6 +123,6 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 - 新定义过与 `register` 相同的校验，名字不必与原来的相同（实例 id 不变）；新配置的规则同 `register`，拷贝后再挂到 entry，插件经内置 `config` 就地改嵌套不会改到调用方的对象。有一样不过就什么都不动：记一条 warn，返回 false，在跑的那一次照常跑。读 `change` 与新定义的字段、拷新配置都在前置检查之前完成（同 `register`）：其中执行的 getter 或 Proxy 陷阱里发起的动作，前置检查按动作之后的状态判定；新定义或新配置无效时不再做前置检查。
 - 校验过了当场换到登记上：在跑的这一次带着它起来时的定义与配置关（关闭的先后看它自己的依赖声明），之后谁站得住按新定义算。
 - 去掉本插件之后站不住的插件随之重启，仍站得住的不重启（先后见上文「关闭的先后只看 required」一段）。有状态的接线经 `follow` 在换人时交接。
-- 停用着的登记（`disabled`，或停用之后旧激活还在关、仍显示 `deactivating`）只换不起：换上新的定义或配置、保持禁用，返回的 Promise 当即兑现 true，启用时按新的起。
+- 停用着的登记（`disabled`，或停用之后旧激活还在关、仍显示 `deactivating`）只换不起：换上新的定义或配置、保持停用，返回的 Promise 当即兑现 true，启用时按新的起。
 - `error` 态清掉失败再试一次。
 - 卸载在途、已进入停机态时返回 false，不换定义或配置。

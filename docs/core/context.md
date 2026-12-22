@@ -2,7 +2,7 @@
 
 插件与框架的交界面是一份**定义对象**和一次激活上**按声明装配的能力**，不是一份公开的执行上下文。
 
-**源码**: `packages/kernel/src/composition/plugin-definition.ts`、`packages/kernel/src/composition/descriptors.ts`、`packages/kernel/src/composition/binding.ts`、`packages/kernel/src/composition/builtins.ts`；`config`、`logger` 在 `packages/core/src/app.ts`
+**源码**：`packages/kernel/src/composition/plugin-definition.ts`、`packages/kernel/src/composition/descriptors.ts`、`packages/kernel/src/composition/binding.ts`、`packages/kernel/src/composition/builtins.ts`；`config`、`logger` 在 `packages/core/src/app.ts`
 
 ## 定义对象
 
@@ -283,7 +283,7 @@ required 互相等（成环）的几个合成一组：一起等组外的使用�
 
 宿主不拿插件那份绑定。`App` 提供：
 
-- `app.plugins`：插件管理面。`app.plugins.register(definition, config?, instanceId?, options?)` 注册定义对象，配置与禁用标记由宿主传入；登记多个就连着调
+- `app.plugins`：插件管理面。`app.plugins.register(definition, config?, instanceId?, options?)` 注册定义对象，配置与停用标记由宿主传入；登记多个就连着调
 - `app.bind(uses)`：按与插件同一套描述符为**根激活**装配各项选择层（如 `app.bind({ provide }).provide.use(...)`），登记归属根激活、随 App 停止撤回
 - `app.logger`
 - `app.stopping`：应用是否已开始停机。插件读不到它，插件关闭时用 `lifecycle` 的 `signal`、`onDispose`

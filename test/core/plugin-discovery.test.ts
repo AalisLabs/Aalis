@@ -28,7 +28,7 @@ import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
-// 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与禁用标记取自配置文档。经它登记的包声明要提供的服务按
+// 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与停用标记取自配置文档。经它登记的包声明要提供的服务按
 // 加载器交来的包清单回答；发现了却没加载上的包，原因按包名问得到。
 
 const apps: App[] = [];
@@ -401,7 +401,7 @@ describe('热扫描', () => {
 });
 
 describe('热重载登记配置里的后缀实例', () => {
-  it('模块取注册表里已登记的定义，配置与禁用标记取自文档；已注册的跳过，模块没登记的不登记、不告警', async () => {
+  it('模块取注册表里已登记的定义，配置与停用标记取自文档；已注册的跳过，模块没登记的不登记、不告警', async () => {
     const { logger, warnings } = recording();
     const { app, store, discovery } = world({}, logger);
     // 模块不经加载器、直接登记：加载器什么也发现不到，定义只能从注册表取
@@ -496,7 +496,7 @@ describe('热重载登记配置里的后缀实例', () => {
 });
 
 describe('按配置文档登记', () => {
-  it('冷启动与热扫描都按实例 id 从文档取配置与禁用标记，配置原样交给 core', async () => {
+  it('冷启动与热扫描都按实例 id 从文档取配置与停用标记，配置原样交给 core', async () => {
     const seen: Record<string, unknown> = {};
     const probe = (name: string) =>
       definePlugin({

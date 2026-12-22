@@ -206,7 +206,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     const entry: PluginRecord = { definition, spec, instanceId: id, enabled: !disabled };
     this.#plugins.set(id, entry);
     for (const name of spec.required) this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
-    this.#report('info', id, disabled ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
+    this.#report('info', id, disabled ? `插件已注册(停用): ${id}` : `插件已注册: ${id}`);
     this.#judge(entry);
     return finish(this.#landed(entry));
   }
@@ -398,12 +398,12 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   disable(instanceId: string): false | Promise<true> {
     const entry = this.#target('disable', instanceId);
     if (!entry) return false;
-    // 已经禁用：还在关的等它关完
+    // 已经停用：还在关的等它关完
     if (!entry.enabled) return finish(entry.activation?.closed);
 
     entry.enabled = false;
     entry.failure = undefined;
-    this.#report('info', instanceId, `插件已禁用: ${instanceId}`);
+    this.#report('info', instanceId, `插件已停用: ${instanceId}`);
     return finish(this.#takeDown(entry));
   }
 

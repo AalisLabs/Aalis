@@ -1,7 +1,7 @@
 # 宿主重启契约
 
 **包名**: `@aalis/core`  
-**源码**: `packages/core/src/host-restart-contract.ts`  
+**源码**：`packages/core/src/host-restart-contract.ts`  
 **实现**: 宿主交来重启策略，本包的 `createHost` 受理请求（见 [宿主的装配](host.md)）
 
 ## 概述

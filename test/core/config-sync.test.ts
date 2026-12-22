@@ -639,7 +639,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await app.stop();
   });
 
-  it('禁用插件的配置段改了：热重载只换配置、保持禁用，日志如实说明；启用时按新配置激活', async () => {
+  it('停用插件的配置段改了：热重载只换配置、保持停用，日志如实说明；启用时按新配置激活', async () => {
     let push: ((next: Record<string, unknown>) => void) | undefined;
     const { app, store } = hostedApp(
       { plugins: { p1: { known: 1 } }, disabledPlugins: ['p1'] },
@@ -681,7 +681,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
 
     expect(app.plugins.getPlugin('p1')?.state).toBe('disabled');
     expect(seen).toEqual([]);
-    expect(infos.filter(m => m.includes('p1'))).toEqual(['插件 p1 配置已变更；插件已禁用，启用时按新配置激活']);
+    expect(infos.filter(m => m.includes('p1'))).toEqual(['插件 p1 配置已变更；插件已停用，启用时按新配置激活']);
 
     await app.plugins.enable('p1');
     expect(seen).toEqual([{ known: 2 }]);
@@ -836,7 +836,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       expect(stateOf('p1')).toBe('disabled');
       expect(seen.p1).toEqual([{ known: 1 }]);
       expect(app.plugins.getPlugin('p1')?.config).toEqual({ known: 2 });
-      expect(infos.filter(m => m.includes('p1'))).toEqual(['插件 p1 配置已变更；插件已禁用，启用时按新配置激活']);
+      expect(infos.filter(m => m.includes('p1'))).toEqual(['插件 p1 配置已变更；插件已停用，启用时按新配置激活']);
       await app.stop();
     });
 
@@ -1037,7 +1037,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       const f = fixture({ multi: { port: 8081 }, 'multi:b': { port: 9000, tag: 'mine' } });
       await registerFromDoc(f.app, f.store, f.multi);
       await registerFromDoc(f.app, f.store, f.multi, 'multi:b');
-      // 与 WebUI 删实例同一编排：先卸载，再移除配置段与禁用标记；随后落盘被拒，配置文件里仍有这一段
+      // 与 WebUI 删实例同一编排：先卸载，再移除配置段与停用标记；随后落盘被拒，配置文件里仍有这一段
       await f.app.plugins.unload('multi:b');
       f.store.removePluginConfig('multi:b');
       f.store.setPluginEnabled('multi:b', true);
@@ -1343,7 +1343,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     await app.stop();
   });
 
-  it('禁用插件跳过校验（休眠配置的必填缺失不是噪音源）', async () => {
+  it('停用插件跳过校验（休眠配置的必填缺失不是噪音源）', async () => {
     const mod = definePlugin({
       name: 'pd',
       configSchema: { apiKey: { type: 'string', label: 'K', required: true } },

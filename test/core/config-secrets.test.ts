@@ -231,7 +231,7 @@ describe('applyPluginConfig', () => {
     expect(w.app.plugins.getPlugin('b')?.config).toEqual({ 'api.key': 'new-PLACEHOLDER' });
   });
 
-  it('共用这个键的实例处于禁用态：只换上新值、保持禁用，日志与热重载同一说法', async () => {
+  it('共用这个键的实例处于停用态：只换上新值、保持停用，日志与热重载同一说法', async () => {
     const shared = { apiKey: { $secret: 'shared' } };
     const w = world(
       { plugins: { a: { ...shared }, b: { ...shared } }, disabledPlugins: ['b'] },
@@ -246,7 +246,7 @@ describe('applyPluginConfig', () => {
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
     expect(b.seen).toEqual([]);
     expect(w.lines.filter(l => l.includes('共用的密钥'))).toEqual([
-      'info 插件 b 共用的密钥已更改；插件已禁用，启用时按新配置激活',
+      'info 插件 b 共用的密钥已更改；插件已停用，启用时按新配置激活',
     ]);
   });
 

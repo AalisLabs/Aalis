@@ -217,7 +217,7 @@
 
 ## 5. 与其它文档的关系
 
-- 架构总览：`docs/architecture.md` § "环境无关 core"。
+- 架构总览：`docs/architecture.md`「宿主层 vs 核心层」一节。
 - StorageService 接口与沙箱说明：`packages/api-storage/src/index.ts` 顶部 JSDoc。
 - ProcessService 接口与方法：`packages/api-process/src/index.ts`。
 - 插件作者指南：`docs/plugin-author-guide.md` —— 新作者首先建议看的就是本文件。

@@ -167,7 +167,7 @@ describe('关闭先后：required 与 optional 混成的环（规则 13）', () 
 });
 
 describe('管理动作的幂等早退（规则 15）', () => {
-  it('已启用再 enable、已禁用再 disable：照样交回兑现 true 的 Promise，不重跑激活也不重复登记', async () => {
+  it('已启用再 enable、已停用再 disable：照样交回兑现 true 的 Promise，不重跑激活也不重复登记', async () => {
     const w = world();
     let applies = 0;
     await w.app.plugins.register(definePlugin({ name: 'steady', apply: () => void applies++ }));
@@ -182,7 +182,7 @@ describe('管理动作的幂等早退（规则 15）', () => {
     expect(await w.app.plugins.disable('steady')).toBe(true);
     await expect(w.app.plugins.disable('steady')).resolves.toBe(true);
     expect(stateOf(w.app, 'steady')).toBe('disabled');
-    expect(w.at('info').filter(x => x.includes('插件已禁用'))).toEqual(['插件已禁用: steady']);
+    expect(w.at('info').filter(x => x.includes('插件已停用'))).toEqual(['插件已停用: steady']);
   });
 });
 

@@ -13,7 +13,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 - 运行时基础设施：`App` / `definePlugin` / `defineService` / `Logger`，以及内置能力描述符（`lifecycle` / `logger` / `config` / `provide` / `services`）
 - 扩展点 `PluginMeta`（插件定义的元数据，契约包经 declaration merging 挂字段）。事件、钩子与贡献点的扩展点 `EventMap` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`。服务类型随描述符走，没有服务名类型表
 - 宿主入口：`app.plugins` / `app.bind`
-- 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，`App` 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `reload`）只改运行态，不写文档
+- 运行态：各实例的配置、停用态与服务偏好。登记时交来的配置原样生效，`App` 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `reload`）只改运行态，不写文档
 
 配置文档不在 `App` 里，由宿主提供（实现在 `@aalis/core` 的 `createHost` 里，见 [宿主的装配](core/host.md)）。契约也在 `@aalis/core`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / authorityGroups 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
 
@@ -31,7 +31,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 > 业务插件同样受约束：直接 import `node:fs` / `node:child_process` / `node:os` / `node:http(s)` 被 biome 拦截，必须改走 `@aalis/api-storage` / `@aalis/api-process`。完整白名单与豁免理由见 [node-usage-policy](architecture/node-usage-policy.md)。
 
-环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `start` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、禁用标记经 `app.plugins.register` 交给 core，宿主路径、日志、配置文档、热扫描、重启与关机以服务的形式登记在根激活上：
+环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `start` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、停用标记经 `app.plugins.register` 交给 core，宿主路径、日志、配置文档、热扫描、重启与关机以服务的形式登记在根激活上：
 
 | 宿主件 | 接到 core 的方式 | Node 的实现（在 `@aalis/runtime`） | 职责 |
 |---|---|---|---|
@@ -269,7 +269,7 @@ pending ──(所有 required 依赖满足)──→ activating ──→ activ
   │                                                    ▼
   └─────────────────(关完)───────────────────── deactivating
 
-disabled ←─(关完)─ deactivating ←─(手动禁用)─ active
+disabled ←─(关完)─ deactivating ←─(手动停用)─ active
   │
   └─(手动启用)─→ pending → ...
 ```

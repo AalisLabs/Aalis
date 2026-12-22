@@ -1,8 +1,8 @@
 # 运行态与配置文档
 
-`App` 只持运行态，不持配置文档。运行态有三样：各实例的配置、禁用态、服务偏好，决定「现在怎么跑」。配置文档记的是「下次启动用什么」，由宿主持有并落盘：Node 宿主 `@aalis/runtime` 读写数据目录里的 `aalis.config.yaml`，并把文档作为 `host-config` 服务（契约见 [宿主配置文档契约](host-config.md)）提供给在 `uses` 里声明了它的插件。`App` 也不解释任何 schema：默认值回填与按 `configSchema` 裁剪未知字段属宿主政策。
+`App` 只持运行态，不持配置文档。运行态有三样：各实例的配置、停用态、服务偏好，决定「现在怎么跑」。配置文档记的是「下次启动用什么」，由宿主持有并落盘：Node 宿主 `@aalis/runtime` 读写数据目录里的 `aalis.config.yaml`，并把文档作为 `host-config` 服务（契约见 [宿主配置文档契约](host-config.md)）提供给在 `uses` 里声明了它的插件。`App` 也不解释任何 schema：默认值回填与按 `configSchema` 裁剪未知字段属宿主政策。
 
-**源码**: `packages/core/src/app.ts`（各实例的配置）、`packages/kernel/src/orchestration/plugin.ts`（禁用态与重载）、`packages/core/src/host-config-contract.ts`（文档契约）、`packages/core/src/config-store.ts`、`packages/core/src/host-config.ts`、`packages/core/src/config-sync.ts`
+**源码**：`packages/core/src/app.ts`（各实例的配置）、`packages/kernel/src/orchestration/plugin.ts`（停用态与重载）、`packages/core/src/host-config-contract.ts`（文档契约）、`packages/core/src/config-store.ts`、`packages/core/src/host-config.ts`、`packages/core/src/config-sync.ts`
 
 ## 插件配置解析
 
@@ -16,11 +16,11 @@
 
 | 运行态 | 写入口 | 读入口 |
 |---|---|---|
-| 实例配置 | 宿主登记时传入（`app.plugins.register`）；`app.plugins.reload(id, { config })` 替换（禁用态同样替换、保持禁用，启用时按新配置激活） | 插件经内置服务 `config`（`config.use`，每次激活从当前配置拷一份，改它只影响本次激活）；宿主经 `app.plugins.getPlugin(id).config`，插件读别的实例的经 `config` 服务的提供者（`services.use.get(config)?.(id)`），都是拷贝 |
-| 禁用态 | 登记时的 `{ disabled }`；`plugins.enable` / `disable` | `plugins.getStatus()`、`plugins.getPlugin(id).state` |
+| 实例配置 | 宿主登记时传入（`app.plugins.register`）；`app.plugins.reload(id, { config })` 替换（停用态同样替换、保持停用，启用时按新配置激活） | 插件经内置服务 `config`（`config.use`，每次激活从当前配置拷一份，改它只影响本次激活）；宿主经 `app.plugins.getPlugin(id).config`，插件读别的实例的经 `config` 服务的提供者（`services.use.get(config)?.(id)`），都是拷贝 |
+| 停用态 | 登记时的 `{ disabled }`；`plugins.enable` / `disable` | `plugins.getStatus()`、`plugins.getPlugin(id).state` |
 | 服务偏好 | `services.use.prefer` / `unprefer`（全局，或给 `{ for }` 按插件实例） | `services.use.preferred` |
 
-- 登记时交入的配置原样生效：`App` 不合并默认值，也不读禁用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、也不转换成别的形状）。入参会被逐层拷贝，调用方之后改它不影响实例。配置只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组；里面有别的值（`Date`、`Map`、类实例、数组子类、函数、`NaN`、`Infinity`、数组里的 `undefined` 等）、嵌套超过 64 层（一个纯对象或普通数组算一层，配置本身是第 1 层）或拷贝失败（环状引用、读取抛错）时管理动作返回 false；配置本身不是纯对象时，日志只说明配置须是纯对象。日志对配置里纯数据之外的值点名位置与种类，对过深的嵌套与环状引用点名位置，读取抛错的照错误原样记。对象里值是 `undefined` 的键当作没写；名叫 `__proto__`、`constructor`、`prototype` 的键不收，各层逐个丢掉。
+- 登记时交入的配置原样生效：`App` 不合并默认值，也不读停用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、也不转换成别的形状）。入参会被逐层拷贝，调用方之后改它不影响实例。配置只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组；里面有别的值（`Date`、`Map`、类实例、数组子类、函数、`NaN`、`Infinity`、数组里的 `undefined` 等）、嵌套超过 64 层（一个纯对象或普通数组算一层，配置本身是第 1 层）或拷贝失败（环状引用、读取抛错）时管理动作返回 false；配置本身不是纯对象时，日志只说明配置须是纯对象。日志对配置里纯数据之外的值点名位置与种类，对过深的嵌套与环状引用点名位置，读取抛错的照错误原样记。对象里值是 `undefined` 的键当作没写；名叫 `__proto__`、`constructor`、`prototype` 的键不收，各层逐个丢掉。
 - 实例配置记在 `App` 的一张表里（实例 id → 配置），内核不存。登记在内核收下之后写表，被拒的不写。换配置在交给内核之前先写上、被拒就还原：重载叫停的那一次激活，它的取消监听里读这个实例，配置与定义都已是新的；被拒的那一次，内核读新定义的字段时（其中的 getter）读得到这份新配置；还原只还原仍是这一次写上的那一份，这期间重入受理的另一次换配置留着。实例卸载之后它那一份不是当场清掉：`App` 在写进一个新的实例 id、表的条数超过上次清完时的两倍时对一遍注册表、清掉不在册的，所以记着的条数不超过上次清完时的两倍。清掉之前，按这个 id 向 `config` 的提供者读到的还是它最后那一份。这期间经 `app.plugins.register` 用同一个 id 再登记的照常写上新配置；经插件拿到的管理面（`pluginsService`，登记不带配置）用同一个 id 再登记的，新实例读到的是上一个实例的配置，之后也一直是这一份，除非宿主经 `app.plugins.reload(id, { config })` 换掉。
 - 管理动作（`plugins.enable` / `disable` / `reload`、`services.use.prefer` / `unprefer`）只改运行态，不写配置文档。要跨重启保留，见下文[跨重启保留](#跨重启保留)。
 
@@ -33,7 +33,7 @@
 interface ConfigDocument {
   logLevel: string;                // 默认日志级别
   plugins: Record<string, Record<string, unknown>>;   // 各实例配置，键为实例 id；指令前缀、agent 参数等都在这里
-  disabledPlugins?: string[];      // 宿主登记插件时据此以禁用态登记；运行中改了的随热重载停用或启用
+  disabledPlugins?: string[];      // 宿主登记插件时据此以停用态登记；运行中改了的随热重载停用或启用
   servicePreferences?: Record<string, string>;        // 服务名 → 偏好的 contextId；宿主启动与热重载时应用
   pluginServicePreferences?: Record<string, Record<string, string>>;  // 插件实例 id → 它的服务偏好，只对它生效（见下文「服务偏好」）
   [key: string]: unknown;          // 未做 declaration merging 的插件也能读到自己的顶层字段（类型为 unknown）
@@ -65,7 +65,7 @@ const doc = hostConfig.use;
 doc.get('logLevel')                    // 顶层字段
 doc.getAll()                           // 完整文档
 doc.getPluginConfig(instanceId)        // 插件配置（键是实例 id；密钥字段上是引用，不是原值）
-doc.isPluginDisabled(instanceId)       // 是否在禁用名单
+doc.isPluginDisabled(instanceId)       // 是否在停用名单
 doc.getServicePreferences()            // 全局偏好；给 { for: 实例 id } 是那个插件的本插件偏好
 
 // 改插件配置并生效（运行态、文档、密钥与落盘一步完成）
@@ -100,7 +100,7 @@ await doc.save()
 - 配置文档（平台项 `config` 的 `initial`、`provider`、`secrets`）：文档的内存态、危险键检查与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`save` 会拒写的实现须另给 `assertSavable`（此刻保存会被拒时抛出同样的拒写错误、不写任何东西，宿主在写密钥文件之前先问它），`createFsYamlConfigProvider` 是读写 YAML 的实现。宿主的保存一个接一个做：上一次落定（写成或失败）才调下一次 `save`，交给它的是定格的一份文档，之后不再改它；写的途中文档按文件换下的（异步写盘时），同一次保存里照换下之后的再调一次。`ConfigProvider.header` 是写在整份说明最前面的一句，讲这种存法自己的规矩，不给时没有；`createFsYamlConfigProvider` 交的是下面「配置文件里的注释」里那句整行注释会被改写、留话写在行尾。`secrets` 是密钥存储 `{ values, provider?, label? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；`label` 是给人看的称呼，填进说到密钥存储的报错、日志与配置说明，`createFsSecretsProvider` 交回的是文件名，不给时是「密钥存储」；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不转换形状、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。文档与密钥存储同样只收纯数据：配置文件或密钥文件里带 YAML 标签的值（`!!timestamp`、`!!binary`、`!!set`、`!!omap`）、`%YAML 1.1` 下不加引号的日期、`.inf`、`.nan` 读入报错并点名位置与种类（整份文件的根节点带标签时报的是 `A config must be a plain object`，不带种类），处置同上。YAML 自己认不出的标签（`!xxx`；没加引号、以 `!` 开头的值就是，要当字符串得加引号）按文件格式有误处理，错误码 `TAG_RESOLVE_FAILED`：宿主照收的话读到的是丢了标签的值（没写值的是空串），之后整份落盘会把原文写没。映射的键照字面读成字符串：没加引号的 `4.10`、`007`、`~` 就是这几个名字，不读成 `4.1`、`7` 与空值；只差引号的两个键（`1` 与 `"1"`）是重复键，按文件格式有误处理，错误码 `DUPLICATE_KEY`。以列表、映射作键（`? [a, b]`、`{ a: 1 }: x`）、以别名作键（`*k : x`）或给键带 `!!str` 以外的标签（`!!int 1: x`）的同样按文件格式有误处理，错误码 `NON_STRING_KEY`：这样的键读进来只能换成别的写法，之后整份落盘会把原来的写法换掉。嵌套超过 64 层（一个映射或列表算一层，从文件的根数起）的值同样读入报错并点名位置，处置同上。两个文件里写成整数、超出能精确表示范围的数（例如没加引号的 19 位 id）读入报错并点名键路径与行列，不舍入、也不转成字符串，要原样保留请加引号写成字符串，处置同上；能精确表示的大整数与写成浮点的数照常读入。宿主自己写出超出安全整数范围的数时逐位写全（如 `12345678901234567168`），写出的文件照常读回。
 - `createFsYamlConfigProvider` 保存前比对盘上内容：文件里有尚未生效的外部修改（手改尚未热重载、改坏未能解析、另一个进程写过）时拒绝本次保存、不覆盖（拒绝原因为 `@aalis/core` 的 `ConfigSaveRefusedError`，用同包的 `isConfigSaveRefused` 判定；错误只带文件路径），宿主记一条告警。保存的文本里，键上方的整行注释按宿主交来的说明生成（见下面「配置文件里的注释」），盘上那一份里各键的次序与写在行尾的注释留着（例外见「配置文件里的注释」）；生成的文本与盘上相同时不重写文件。写入先写临时文件再改名替换，临时文件创建时即沿用原文件的权限位，没有原文件时为 0600；写临时文件或改名失败时删掉临时文件再传出原错误。配置文件或 `secrets.yaml` 是链接到别处的符号链接时，读写与监听落在它指向的那份上，链接保留，报错与拒写说明里的路径也是那份；指向在打开文件时定下，运行中换成链接或改了指向的不跟踪。拒绝之后调用方的文档已领先于文件，下一次文件变更即使内容与上次生效的那份相同也照常热重载，按文件重新核对；监听开始生效后立即核对一次，生效之前的手改随之生效；平台不支持文件监听时记一条告警，此后手改需重启才生效。
 - `host-config` 服务：`createHost` 把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好），先于任何插件登记，偏好才先于全部提供者生效。`applyPluginConfig` 按平台给的 `configSync` 补默认值、裁剪 schema 外字段，与配置同步同一政策。
-- 插件发现登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugins.register`（见 [插件管理](plugin.md)）。`plugins` 下查不到插件的配置段（多为直接 `npm uninstall` 后的残留，也可能是之后才接上的插件的）不登记、不告警，文档本身不改；WebUI 把它们列在「没有装载的插件留下的配置」里。
+- 插件发现登记插件时，按实例 id 从文档取配置（解析密钥引用后）与停用标记，交给 `app.plugins.register`（见 [插件管理](plugin.md)）。`plugins` 下查不到插件的配置段（多为直接 `npm uninstall` 后的残留，也可能是之后才接上的插件的）不登记、不告警，文档本身不改；WebUI 把它们列在「没有装载的插件留下的配置」里。
 - 登记前的配置同步：发现驱动把一个实例交给 `App` 之前（冷启动、热扫描、热重载时的登记，给已登记的包换代码），当场把要跑的那份定义的 `configSchema` 派生的默认值深合并进它在文档里的配置段（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留；没有 `configSchema`、或它是空对象的插件不裁），并把密钥字段上的明文移进密钥存储；一批登记完，这一批有改动、或各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次（冷启动整批至多一次）。某个实例同步时抛错只记该条、不登记它（换代码时不换）；`App` 没受理的（定义过不了校验、实例正在卸载等）撤销这次同步。首次 apply 拿到的就是规范化后的配置；没有交给 `App` 的实例，它的配置段不动。
 - 热重载（`Host.start()` 在发现插件之前接上，不等插件起完；首批登记之前到的改动，首批按改后的那一份登记）：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步已登记的实例（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们；卸完之前同步与重载都不碰它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，停用名单（`disabledPlugins`）里这一轮进出的实例停用或启用（新列进去的 `disable`，拿掉的 `enable`；同一次改动里它的配置段也改了的，停用的停下之后只换配置，启用的先换配置再起；名单没变的实例不碰，记着失败的不借此重试），文件里新出现的后缀实例经发现驱动登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，不挡住别的实例；对 host-config 的 `watch` 的通知在各实例的动作发出之后就发（同步出错中止这一轮时也发），不等它们做完。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
 - 对齐配置文件：`Host.start()` 在首批插件加载完之后按这时各键的说明落盘一次，生成的文本与盘上相同时不重写，拒写或写失败只记告警：升级后说明变了、手改时删掉了说明，都在这时对齐。

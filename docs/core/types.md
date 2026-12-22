@@ -1,8 +1,8 @@
 # 核心类型定义
 
-`@aalis/core` 导出的是运行时基础设施。业务服务接口、消息、工具、命令等一律在 `@aalis/api-*` / `@aalis/schema-*`，类型随服务描述符走，core 不持有领域词汇。
+`@aalis/core` 导出的是运行时基础设施。业务服务接口、消息、工具、指令等一律在 `@aalis/api-*` / `@aalis/schema-*`，类型随服务描述符走，core 不持有领域词汇。
 
-**源码**: `packages/core/src/index.ts` 把内核的包根 `packages/kernel/src/index.ts` 原样带出（内核值导出的固定清单见 `test/kernel/purity.test.ts`），另加 `App` 与宿主的装配；内核的类型按分层散在 `packages/kernel/src` 的 `types/`、`primitives/`、`resources/`、`composition/`、`orchestration/`。
+**源码**：`packages/core/src/index.ts` 把内核的包根 `packages/kernel/src/index.ts` 原样带出（内核值导出的固定清单见 `test/kernel/purity.test.ts`），另加 `App` 与宿主的装配；内核的类型按分层散在 `packages/kernel/src` 的 `types/`、`primitives/`、`resources/`、`composition/`、`orchestration/`。
 
 一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`（清单由 `test/architecture/core-layer.test.ts` 核对）；`@aalis/kernel` 的 `exports` 同形，由 `test/kernel/package-exports.test.ts` 连同 Node 实测核对。
 

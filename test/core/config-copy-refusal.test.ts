@@ -321,7 +321,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     await stopping;
   });
 
-  it('禁用态的条目，新配置的 getter 里停机：返回 false，仍是禁用态，旧配置不变', async () => {
+  it('停用态的条目，新配置的 getter 里停机：返回 false，仍是停用态，旧配置不变', async () => {
     const { app } = mk();
     await app.plugins.register(quiet('p'), { v: 1 }, undefined, { disabled: true });
     let stopping: Promise<void> | undefined;

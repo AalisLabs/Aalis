@@ -94,7 +94,7 @@ describe('Kernel plugin lifecycle', () => {
     expect(state.applied).toContain('consumer');
   });
 
-  it('禁用 active 插件 → dispose 副作用 + state 转为 disabled（规则 15、17）', async () => {
+  it('停用 active 插件 → dispose 副作用 + state 转为 disabled（规则 15、17）', async () => {
     const { app, state } = makeApp();
     await app.plugins.register(makePlugin('p', state));
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
@@ -403,7 +403,7 @@ describe('管理动作的 info 日志记在目标写下的那一刻（规则 15�
         apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => hold.promise),
       }),
     );
-    const admin = () => lines.filter(line => /插件已(启用|禁用|卸载)/.test(line));
+    const admin = () => lines.filter(line => /插件已(启用|停用|卸载)/.test(line));
 
     const disabling = app.plugins.disable('x');
     const enabling = app.plugins.enable('x');
@@ -411,7 +411,7 @@ describe('管理动作的 info 日志记在目标写下的那一刻（规则 15�
     await new Promise<void>(resolve => setImmediate(resolve));
     // 清理还卡着：三行都已记下，先后与目标改动的先后相同
     expect([admin(), app.plugins.getPlugin('x')?.state]).toEqual([
-      ['插件已禁用: x', '插件已启用: x', '插件已卸载: x'],
+      ['插件已停用: x', '插件已启用: x', '插件已卸载: x'],
       'deactivating',
     ]);
     hold.resolve();
@@ -448,6 +448,6 @@ describe('初始化途中被定下要关（规则 15、17）', () => {
     gate.resolve();
     await Promise.all([registering, disabling]);
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect([lines, app.plugins.getPlugin('x')?.state]).toEqual([['插件已注册: x', '插件已禁用: x'], 'disabled']);
+    expect([lines, app.plugins.getPlugin('x')?.state]).toEqual([['插件已注册: x', '插件已停用: x'], 'disabled']);
   });
 });

@@ -234,7 +234,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 - **日志器**（`logger(level)`，必给）：级别、去处与时钟都是它的事。`start` 按配置文件的 `logLevel` 造（改了要重启）。
 - **插件加载器**（`loader`，必给，类型 `PluginLoader`）：回答到哪里找插件、怎么导入（例：Deno 用 import map、无 node_modules；浏览器打包成静态插件表）。
-  定义连同各实例的配置与禁用标记逐个交给 `app.plugins.register`；连着登记的各自起，依赖方等它 required 的服务有人发布之后再起，
+  定义连同各实例的配置与停用标记逐个交给 `app.plugins.register`；连着登记的各自起，依赖方等它 required 的服务有人发布之后再起，
   与登记的先后无关（见 [插件管理](../core/plugin.md) 的 `register`）。`@aalis/plugin-events`、`@aalis/plugin-hooks` 与
   `@aalis/plugin-contributions` 一并交出。
 - **配置文档的持久化**（`config.provider`，类型 `ConfigProvider`；要把密钥拆出文档时另给 `config.secrets`）：例：浏览器配置走 fetch / IndexedDB。
