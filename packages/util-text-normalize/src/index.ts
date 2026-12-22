@@ -1,123 +1,12 @@
 /**
  * @aalis/util-text-normalize
  *
- * 对话内容净化工具集：处理 LLM 输出的自然语言 Markdown 中常见错误，
- * 让下游渲染器（remark-gfm / KaTeX 等）能正确解析。
+ * 对话内容净化工具集：剥掉漏进正文的协议标记，截断与规整文本时不留孤代理。纯函数、无副作用，可在 agent 端、webui 端、
+ * 其它前端复用。
  *
- * 设计原则：
- * - 纯函数、无副作用；可在 agent 端、webui 端、其它前端复用
- * - 只修复**明确错误**的格式问题；不做风格改写
- * - 跳过围栏代码块以避免误改示例代码
- *
- * 谁用：fixGfmTables 给渲染端用（只改显示，存下的原文不动）；stripLeakedSpecialTokens 给拿到完整回复的一方用。
- *
- * 与 `@aalis/util-json-repair` 的边界：
- * - util-json-repair：处理"被 prompt 要求输出 JSON 的 LLM 响应"的解析问题
- *   （结构化数据通道，调用者主动调用）
- * - util-text-normalize：处理"自然语言对话 content"的渲染与协议残渣问题
+ * 与 `@aalis/util-json-repair` 的边界：util-json-repair 处理被要求输出 JSON 的 LLM 响应的解析问题（结构化数据通道，调用者主动
+ * 调用），这里处理自然语言对话的正文。
  */
-
-/**
- * 统计 GFM 表格行的列数（兼容有无首尾竖线两种写法），与渲染器同一个数法：转义的竖线不分格，行内代码里没转义的照样分格。
- *
- * 示例：
- * - `| a | b | c |`  → 3
- * - `a | b | c`      → 3
- * - `|:--|:--|`      → 2
- * - `| a \| b | c |` → 2
- */
-function countGfmCols(line: string): number {
-  // 转义的（`\|` 与 `\\`）换成一个普通字再数
-  const t = line.replace(/\\[\\|]/g, 'x').trim();
-  const parts = t.split('|');
-  const start = parts[0].trim() === '' ? 1 : 0;
-  const end = parts[parts.length - 1].trim() === '' ? parts.length - 1 : parts.length;
-  return Math.max(0, end - start);
-}
-
-/**
- * 将分隔行的列数规范为 targetCols：多裁少补，保留原始对齐符号（`:--`、`--:`、`:--:`）。
- */
-function normalizeSepRow(sepLine: string, targetCols: number): string {
-  const t = sepLine.trim();
-  const lead = t.startsWith('|') ? '|' : '';
-  const trail = t.endsWith('|') ? '|' : '';
-  const inner = t.slice(lead.length, trail ? t.length - 1 : undefined);
-  // 只保留合法对齐符号；过滤掉空段（例如末尾多余的 `|` 造成的空 cell）
-  const cells = inner
-    .split('|')
-    .map(c => c.trim())
-    .filter(c => /^:?-+:?$/.test(c));
-  while (cells.length < targetCols) cells.push('---');
-  cells.length = targetCols;
-  return lead + cells.join('|') + trail;
-}
-
-/**
- * 判断某行是否符合 GFM 表格的"分隔行"特征
- * （仅由 `|`, `-`, `:`, 空白 组成，且至少含一个 `-`；`|` 与 `:` 一个也没有的是分隔线或标题的下划线）。
- */
-function isSeparatorRow(line: string): boolean {
-  return /^(?=.*[|:])\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?\s*$/.test(line);
-}
-
-/** 去掉行首的缩进与列表标记：围栏的开头与表头可以写在列表标记那一行 */
-const unlisted = (line: string) => line.replace(/^(?:[ \t]|[-*+][ \t]|\d+[.)][ \t])*/, '');
-
-/** 围栏的开头；反引号围栏的那一行后面不能再有反引号，否则是行内代码 */
-const FENCE_OPEN = /^(`{3,}(?=[^`]*$)|~{3,})/;
-const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})\s*$/;
-
-/**
- * 修复 GFM 表格分隔行与表头列数不一致的问题。
- *
- * 背景：`micromark-extension-gfm-table` v2 严格要求表头列数 === 分隔行列数，
- * 否则整个表格退化为纯文本（用户在 UI 上看到的就是裸露的 `|...|...|` 字符串）。
- *
- * 典型 LLM 错误：
- * ```
- * | A | B |          ← 2 列
- * |:--|:--|:--|      ← 3 列（多打了一个 |）
- * | x | y |
- * ```
- *
- * 修复后：
- * ```
- * | A | B |
- * |:--|:--|
- * | x | y |
- * ```
- *
- * 实现要点：
- * - 跳过围栏代码块：收尾要与开头同种字符、不短于它，还没闭合的到文末
- * - 仅当上一行包含 `|` 时才认为是表头；表身里长得像分隔行的一行（用 `-` 占位的）不是分隔行，表身到没有 `|` 的一行为止
- * - 列数双向修复：分隔行多 → 截断；少 → 补 `---`；行内代码与 `$$` 公式里没转义的竖线算不算列线，两种数法有一种对得上就不动
- */
-export function fixGfmTables(content: string): string {
-  const lines = content.split('\n');
-  /** 所在围栏的开头那一串字符，不在围栏里时为空 */
-  let fence = '';
-  let inTable = false;
-  return lines
-    .map((line, i) => {
-      if (fence) {
-        if (FENCE_CLOSE.exec(line)?.[1].startsWith(fence)) fence = '';
-        return line;
-      }
-      fence = FENCE_OPEN.exec(unlisted(line))?.[1] ?? '';
-      if (!inTable && isSeparatorRow(line) && lines[i - 1]?.includes('|')) {
-        inTable = true;
-        const header = unlisted(lines[i - 1]);
-        const cols = countGfmCols(header);
-        // 不把行内代码与 $$ 公式里的竖线算作列线时对得上的也不动：错在那根竖线没转义，照渲染器的数法补列会让表身错位
-        const fits = [cols, countGfmCols(header.replace(/`[^`]*`|\$\$.+?\$\$/g, 'x'))].includes(countGfmCols(line));
-        return cols === 0 || fits ? line : normalizeSepRow(line, cols);
-      }
-      inTable &&= line.includes('|');
-      return line;
-    })
-    .join('\n');
-}
 
 /**
  * 剥离 LLM 输出 `content` 字段中泄漏的"特殊 token 标记"残渣。

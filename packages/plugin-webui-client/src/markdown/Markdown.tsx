@@ -5,25 +5,24 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 import { CopyButton, canCopy } from '../components/CopyButton';
 import { Picture } from '../components/Picture';
 import { tr } from '../language';
 import { isWebUrl, mediaUrl } from '../media';
-import { preprocessLaTeX } from './latex';
+import { mathAndTables } from './latex';
 import { Mermaid, Streaming } from './Mermaid';
 import './Markdown.css';
 
 // 模型、插件与房间成员写的文字都不可信：原始 HTML 当文字显示；图片只认媒体地址，外站图片显示成链接、不发请求；
 // 链接只许 http、https 与 mailto；公式不信任输入（\href 等不生效）。裸换行照写的换行显示。
-// 单个 ~ 不是删除线（常用来写「约」）；单美元不是公式的定界符，行内公式由预处理写成行内的 $$（见 latex.ts）。
+// 单个 ~ 不是删除线（常用来写「约」）；公式的写法见 latex.ts。
 // plain 只认段落与列表，其余写法在解析时关掉（micromark 的 disable），按原文显示；分隔线的检查也随之关掉，单独一行的
 // `- - -` 会成为空的嵌套列表（指令回复不这样写）
 
-const REMARK_PLUGINS: Options['remarkPlugins'] = [
+const remarkPlugins = (streaming: boolean): Options['remarkPlugins'] => [
   [remarkGfm, { singleTilde: false }],
-  [remarkMath, { singleDollarTextMath: false }],
   remarkBreaks,
+  [mathAndTables, { streaming }],
 ];
 const PLAIN_DISABLED = [
   'attention',
@@ -142,12 +141,12 @@ export const Markdown = memo(function Markdown({ text, streaming = false, plain 
     <div className="markdown">
       <Streaming.Provider value={streaming}>
         <ReactMarkdown
-          remarkPlugins={plain ? PLAIN_REMARK_PLUGINS : REMARK_PLUGINS}
+          remarkPlugins={plain ? PLAIN_REMARK_PLUGINS : remarkPlugins(streaming)}
           rehypePlugins={plain ? [] : REHYPE_PLUGINS}
           components={COMPONENTS}
           urlTransform={urlTransform}
         >
-          {plain ? text : preprocessLaTeX(text)}
+          {text}
         </ReactMarkdown>
       </Streaming.Provider>
     </div>

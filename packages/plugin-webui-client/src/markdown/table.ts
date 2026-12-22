@@ -1,0 +1,147 @@
+// ============================================================
+// table.ts — 表格的写法：公式里的竖线不是列线，分隔行的列数照表头修好
+// ============================================================
+
+import type { TokenizeContext } from 'micromark-util-types';
+import {
+  columnOf,
+  countCols,
+  type Disguise,
+  hide,
+  lineAt,
+  nextDisplay,
+  type Page,
+  quoteNext,
+  SEPARATOR,
+  unbarred,
+} from './formula.js';
+
+/** 分隔行里写对了的各格 */
+const marksOf = (separator: string) =>
+  separator.split('|').flatMap(cell => /^[ \t>]*(:?-+:?)\s*$/.exec(cell)?.[1] ?? []);
+/** 末尾的空格子不算，有几格 */
+const filled = (text: string) => countCols(/^.*[^\s|]/s.exec(text)?.[0] ?? '');
+/** 表头与分隔行的列数对得上时，有几列 */
+const matching = (head: string, separator: string) => {
+  const count = SEPARATOR.test(separator) ? countCols(separator) : 0;
+  return count === marksOf(separator).length && count === countCols(head) ? count : 0;
+};
+
+/** 分隔行照表头修好的样子，与原来的一样长，长出来的写在换行后面 */
+const mend = (separator: string, count: number) => {
+  const marks = marksOf(separator);
+  const cells = Array.from({ length: count }, (_, n) => marks[n] ?? '---');
+  return `${separator.replace(/\S.*/s, old => '|'.padEnd(old.length))}\n${cells.join('|')}`;
+};
+
+/** 前面紧接着的是表格的一行 */
+const isBody = ({ events }: TokenizeContext): boolean => {
+  const last = events.findLast(([, { type }]) => type !== 'lineEnding' && type !== 'linePrefix');
+  return /^table(?:Head|Row)$/.test(last?.[1].type ?? '');
+};
+/** 表格里从 at 起的一行，遮住公式与它里面的竖线 */
+const read = (page: Page, at: number, inside: number) => unbarred(hide(page, at, inside, inside, true));
+/**
+ * 从 at 起的一行是表身：接着表格，表头写了外侧竖线的以竖线开头，没写的里面有竖线。别的行渲染器也当表身，只有里面有整块排的公式的不是，
+ * 那是接在表格后面的一段
+ */
+export const isRow = (page: Page, self: TokenizeContext, at: number, inside: number): boolean => {
+  if (!isBody(self)) return false;
+  const line = read(page, at, inside);
+  return page.barred ? line.startsWith('|') : line.includes('|');
+};
+
+/** 修了分隔行的表格里的一行，表头也是 */
+export interface Row {
+  /** 下一行从哪里起 */
+  under: number;
+  /** 有几格，与末尾的空格子不算时有几格；没有竖线的、正在输出还没写完的是 0 */
+  cols: number;
+  filled: number;
+  /** 下一行是对得上它的分隔行，它是另一张的表头：那一张有几列 */
+  heads: number;
+  /** 下一行是对不上它的分隔行：那里写了几列 */
+  written?: number;
+}
+
+/**
+ * 第 n 行起的一张照表头修，修错了：表身的宽度说明错的是表头。
+ * - 表头比分隔行多、表身每一行都放得进分隔行那么多列：多出来的竖线在表头的某一格里、没有转义，照它补列会让表身错位；
+ * - 表身有放不进表头的（末尾的空格子不算）：表头漏了一格，照它修成表格的话，表身多出来的格子不显示
+ */
+const isWrong = (rows: Row[], n: number): boolean => {
+  const { cols, written } = rows[n];
+  if (written === undefined) return false;
+  let [width, most] = [0, 0];
+  // 表身里的一张，下一行是它的分隔行
+  for (const row of rows.slice(n ? n + 2 : 1)) {
+    if (row.heads && row.heads !== cols) break;
+    [width, most] = [Math.max(width, row.cols), Math.max(most, row.filled)];
+  }
+  return most > cols || (cols > written && width > 0 && width <= written);
+};
+
+/** 一张修了的表格修错了的话，要不修的各分隔行从哪里起：它自己的，与它退成文字之后，表身里露出来的另几张里也修错了的 */
+export const wrongIn = (rows: Row[]): number[] =>
+  isWrong(rows, 0) ? rows.flatMap((row, n) => (isWrong(rows, n) ? [row.under] : [])) : [];
+
+/**
+ * 表格的替身。分隔行的列数对不上表头的按表头修好：模型常多打或少打一根竖线，渲染器遇到列数不等会把整张表当成一段文字。多的截断，少的补
+ * `---`，对齐符号照留。边读边记下各行有几格，读完再看修得对不对（{@link wrongIn}）。修好的后面不空行接着列数不同的另一张时，两张各是
+ * 各的
+ */
+export function tables(page: Page): Disguise {
+  /** 正读的这一张，没修的没有 */
+  let table: Row[] | undefined;
+  /** 正读的一行从第几格写起 */
+  let inside = 0;
+
+  const rowOf = (at: number, line: string): Row => {
+    const under = at + line.length + 1;
+    const separator = lineAt(page.source, under);
+    const right = matching(line, separator);
+    const isCounted = line.includes('|') && (!page.streaming || under <= page.source.length);
+    return {
+      under,
+      cols: isCounted ? countCols(line) : 0,
+      filled: isCounted ? filled(line) : 0,
+      // 每格只有一个 `-` 的不是分隔行：那是表身里占位的
+      heads: /--|:/.test(separator) ? right : 0,
+      written: isCounted && !right && SEPARATOR.test(separator) ? marksOf(separator).length : undefined,
+    };
+  };
+
+  return {
+    look(n) {
+      const at = this.now().offset;
+      if (n > 0) return table ? mend(lineAt(page.source, at), table[0].cols) : lineAt(page.source, at);
+      inside = columnOf(page, this);
+      const line = read(page, at, inside);
+      const row = rowOf(at, line);
+      if (isBody(this)) {
+        const isAfter = !isRow(page, this, at, inside) && nextDisplay(page, at, inside, inside);
+        // 到了列表项、引用外面的一行解析器也不当表身
+        if (isAfter || this.parser.lazy[this.now().line]) return undefined;
+        table?.push(row);
+        return line;
+      }
+      const separator = lineAt(page.source, row.under);
+      if (!SEPARATOR.test(separator)) return undefined;
+      table = undefined;
+      page.barred = line.startsWith('|');
+      if (matching(line, separator)) return line;
+      // 不修的分隔行不是下一行的表头
+      if (row.written === undefined || page.refused.has(at)) page.refused.add(row.under);
+      if (page.refused.has(row.under)) return undefined;
+      table = [row];
+      page.mended.push(table);
+      return line;
+    },
+    apart: next => {
+      if (!table) return false;
+      quoteNext(page, next);
+      const { heads } = rowOf(next, read(page, next, inside));
+      return heads > 0 && heads !== table[0].cols;
+    },
+  };
+}

@@ -11,7 +11,7 @@
 | [util-chromium](util-chromium.md) | 启动 Chromium：`launchChromium` 是浏览器工具与绘图共用的启动器（沙箱开关、信号与管道只写一处）；`BrowserHolder` 是两边共用的浏览器换代管理（单飞启动、判活、停用后拒起、换代与清理）；`OfflineRenderer` 是离线渲染，调用方拥有 renderer，并在退出时等待 `dispose()`。消费者：tool-browser、draw。 |
 | [util-content-dirs](util-content-dirs.md) | 本机内容目录（插件包里与项目 `.aalis/` 下，不在存储根里）：`listFolders`/`listFiles`/`readWithin`（按真实路径限在根内读）/`followDir`（跟着目录的变动重读：递归监听，挂不上的按快照比对，读串行）/`removeWithin`/`moveWithin`/`projectDirs`（按工作区列表取各项目里的目录）。消费者：skills、custom-skills、custom-tools。 |
 | [util-openai-compat](util-openai-compat.md) | OpenAI 兼容的对话模型客户端：`provideModels` 在插件的 `apply` 里发现模型、逐个登记 `llm` 条目，请求、流式解析、报错与模型发现两家共用一份，服务之间的写法差异由插件经 `Dialect` 给出。消费者：llm-openai、llm-deepseek。 |
-| [text-normalize](text-normalize.md) | 净化 LLM 助手输出：`fixGfmTables`（渲染端修 GFM 表格，只改显示）/`stripLeakedSpecialTokens`（拿到完整回复的一方剥泄漏的特殊 token）。 |
+| [text-normalize](text-normalize.md) | 净化 LLM 助手输出：`stripLeakedSpecialTokens`（拿到完整回复的一方剥泄漏的特殊 token）。 |
 | `util-cron`（无单独页面） | Cron 表达式解析与匹配（POSIX 5 字段 + `@` 别名 + `@every` 间隔）：`validateCronExpr`/`matchesCron`/`parseEverySeconds` 等。消费者：cron-engine、scheduler、工作流；`api-cron-engine` 只转发其类型。 |
 | `util-dep-spec`（无单独页面） | npm 依赖声明的来源分档、semver 版本序比较与版本号的成熟度：`classifyDepSpec`/`isRegistryDep`/`compareVersions`/`isUpgrade`/`versionMaturity`。消费者：package-manager、webui-server 的市场路由、create-aalis。 |
 | [util-write-chain](util-write-chain.md) | 整份写盘的写链：`createWriteChain({ write, onError })` 交回 `request`（一次一个，写着时再要的并成一次，快照在开始写时取）/`refuse`（读不懂原文件时拒写）/`refused`/`flushed`（拆卸时等写完，不抛）；写失败交给 `onError`，之后照常写。消费者：scheduler、subagent 的工作流、authority、flow-control、tools、media 的描述缓存、vectorstore-flat。 |

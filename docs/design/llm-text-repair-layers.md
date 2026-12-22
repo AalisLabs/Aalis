@@ -30,7 +30,7 @@ LLM API 响应存在两类常见的「脏输出」问题，需要在不同的系
 
 ┌──────────────────────────────────────────────────┐
 │  plugin-webui-client                             │
-│  preprocessLaTeX → fixGfmTables(...)             │  ← 渲染层修复（只改显示）
+│  mathAndTables（换掉解析器的 remark 插件）       │  ← 渲染层修复（只改显示）
 └──────────────────────────────────────────────────┘
 ```
 
@@ -48,14 +48,13 @@ LLM API 响应存在两类常见的「脏输出」问题，需要在不同的系
 
 ### 层 2：`util-text-normalize`（`@aalis/util-text-normalize`）
 
-**职责**：提供无副作用的纯函数文本处理工具集，供适配器层、agent 层、webui 层复用。
+**职责**：提供无副作用的纯函数文本处理工具集，供适配器层与 agent 层复用。
 
 | 函数 | 用途 | 设计约束 |
 |---|---|---|
 | `stripLeakedSpecialTokens` | 剥离 DSML 等泄漏的特殊 token 标记（`[｜\|]+ ... DSML ...` 等） | 不返回 ToolCall[]；不 import 业务类型 |
-| `fixGfmTables` | 修复 GFM 表格分隔行与表头列数不一致 | 跳过围栏代码块，仅修正明确错误：列数按渲染器的数法，对得上的不改 |
 
-**设计约束**：该包不能依赖 `@aalis/schema-message` 等业务包，以便在 webui 客户端（browser bundle）中也能使用。返回类型只能是 `string` 或 `{ string, boolean }`。
+**设计约束**：该包不能依赖 `@aalis/schema-message` 等业务包，以便在 webui 客户端（browser bundle）中也能使用。参数与返回值只用字符串、数字、布尔与由它们组成的简单结构。
 
 ### 层 3：`plugin-agent`
 
@@ -65,7 +64,7 @@ LLM API 响应存在两类常见的「脏输出」问题，需要在不同的系
 
 ### 层 4：`plugin-webui-client`（前端）
 
-**职责**：在客户端渲染前跑 `fixGfmTables`：模型常多打或少打一根竖线，渲染器遇到列数不等会把整张表退成纯文字。只改显示，存下的原文不动；流式输出时每次渲染同样修。
+**职责**：渲染时修表格与公式的写法（`src/markdown/latex.ts` 的 remark 插件 `mathAndTables`，公式的写法在同一目录的 `formula.ts`、表格的在 `table.ts`）：模型常多打或少打一根竖线，渲染器遇到列数不等会把整张表退成纯文字，按表头修好分隔行；公式是加给解析器的一条语法，代码、链接、段落与格子到哪里为止都由解析器管。跨行的公式，解析器读到它的开头时当场定下末尾，到末尾为止的每一行都归它，不会当成列表、引用、表格的一行。文里有代码或链接时先不认公式解析一遍，找出它们在哪里，一头在外、一头在它们里面的不是公式；照表头修了分隔行、读完整张才看出不该修的，那几张改成不修，再解析一遍。遍数与公式的个数无关。只改显示，存下的原文不动；流式输出时每次渲染同样修。
 
 ---
 
@@ -143,9 +142,6 @@ plugin-agent
 plugin-llm-deepseek
   └── @aalis/util-text-normalize  (stripLeakedSpecialTokens)
 
-plugin-webui-client
-  └── @aalis/util-text-normalize  (fixGfmTables)
-
 util-text-normalize
   └── （无业务依赖）
 ```
@@ -158,9 +154,8 @@ util-text-normalize
 
 1. **不恢复成工具调用**：漏进正文的标记只剥离，工具调用只取服务端给的，适配器不自己解析标记去执行
 2. **剥离文本**：扩展 `util-text-normalize` 的 `stripLeakedSpecialTokens` 中的 regex，不要新建 `stripQwenTokens` 等并列函数，避免调用方认知碎片化
-3. **GFM / 渲染修复**：只加进渲染端的预处理（webui-client 的 `preprocessLaTeX`），不改存下的原文
+3. **GFM / 渲染修复**：只加进渲染端（webui-client 的 `mathAndTables`），不改存下的原文
 
 **扩展 util-text-normalize 时的约束**：
-- 只接受/返回 `string`，不引入业务包类型
+- 参数与返回值不引入业务包类型
 - 所有函数必须是纯函数，无副作用，可在 Node.js 和 browser 环境运行
-- 跳过围栏代码块（` ``` ` 与 `~~~` 内）以避免误改代码示例；行内代码所在的一行按整行判断，不拆开跳过

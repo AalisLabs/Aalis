@@ -497,8 +497,8 @@ describe('WebUI 客户端只认契约不认插件', () => {
   const dataSources = collected(keys => keys.dataSources);
   const settings = collected(keys => keys.settings);
   const tools = collected(keys => keys.tools);
-  // 对话模型的服务名 llm 也是会话设置的键：客户端按服务名找提供者时写它，是契约的词
-  const excluded = new Set([...protocolFields(), ...adminFields(), ...frameFields(), llm.name]);
+  // 对话模型的服务名 llm 也是会话设置的键：客户端按服务名找提供者时写它，是契约的词；begin 是公式里 LaTeX 的命令
+  const excluded = new Set([...protocolFields(), ...adminFields(), ...frameFields(), llm.name, 'begin']);
 
   it('收集到的登记与排除表不空：判据没有因为写法变化失效', () => {
     expect([...pages]).toEqual(expect.arrayContaining(['scheduler', 'authority', 'skills', 'doctor', 'uploads']));
