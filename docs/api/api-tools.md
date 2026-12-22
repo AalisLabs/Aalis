@@ -72,7 +72,7 @@ interface RegisteredTool {
 }
 ```
 
-处理函数收到的 `args` 合得上参数表，不用自己再核类型。执行器在过守卫与出审批卡之前对着 `definition.function.parameters` 核一遍，合不上的当场拒绝，错误文字说清是哪一处（如 `参数 "edits[0].oldText" 要是 string`），模型照着改：
+处理函数收到的 `args` 合得上参数表，不用自己再核类型。执行器在过守卫与出审批卡之前对着 `definition.function.parameters` 核一遍，合不上的当场拒绝，错误文字说清是哪一处（如 `参数「edits[0].oldText」要是 string`），模型照着改：
 
 - 核的是各层的 `type`（可以写几个）、`enum`、`items`、`properties` 与 `required`，以及最外层的 `additionalProperties: false`。别的关键字不核（如 `minimum`、`maxLength`、`pattern`、`anyOf`），由处理函数自己管。
 - 不代为转换：要数字的给 `"5"`，拒绝。`integer` 收 `5.0`，不收 `5.5`；`number` 收整数。

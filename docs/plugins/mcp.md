@@ -18,7 +18,7 @@ Aalis 内部的 `ToolService` 抽象与 MCP 协议是同构的：
 | `RegisteredTool.policy`                           | client 侧按 server 配的档位定门槛（缺省只有 owner），一律要确认 |
 | 服务描述符 / `ServiceSelection`                   | MCP capabilities     |
 
-因此两侧只是适配层薄壁封装（client ~200 行；server ~230 行）。
+因此两侧只是适配层薄壁封装。
 
 ## 安全边界
 
@@ -33,7 +33,7 @@ Client 端工具名采用 `mcp_<server-id>_<tool-name>` 前缀避免冲突；非
 
 **MCP 工具在 Aalis 内部就是普通工具**——没有任何特殊代码路径。一旦 plugin-mcp-client 完成 `bridgeClientToTools()` 把远端工具注册到 `ToolService`：
 
-1. **LLM tool-calling 阶段**：agent（如 plugin-agent）在 `tools.present` 时调用 `tools.use.getDefinitions({ groups })` 拼装 `tools` 参数发给模型；MCP 工具与 `file_read` / `exec` 等本地工具混在同一个数组里返给 LLM
+1. **LLM tool-calling 阶段**：agent（如 plugin-agent）在 `tools.present` 时调用 `tools.use.getDefinitions({ selection, sessionId })` 拼装 `tools` 参数发给模型；MCP 工具与 `file_read` / `exec` 等本地工具混在同一个数组里返给 LLM
 2. **执行阶段**：LLM 返回 `tool_call { name: 'mcp_<id>_<tool>', arguments }` → `ToolService.execute()` 找到注册的 handler → handler 内部走 MCP `client.callTool({...})` → 远端 server 返回 content → 文本化后回到 agent
 3. **权限/安全**：工具门槛由 server config 的档位按条目设置（默认 `owner`，只有 owner），一律要确认，执行前会走 Aalis 标准的 ExecutionGuard
 

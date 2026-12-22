@@ -54,7 +54,7 @@ const SOURCE = {
   ruleRemoved: '已把 {rule} 移出禁用清单',
   noRule: '没有这条规则：{key}',
   capability: '能力',
-  patternHint: '能力键或通配，如 tool:shell_exec、command:level、tool:*',
+  patternHint: '能力键或通配，如 tool:exec、command:level、tool:*',
   levelHint: '整数，越大权限越高；0 是默认，负数是封禁',
   thresholdHint: '整数，或 owner（只有 owner）；留空即按插件的声明',
   normalLevel: '普通门槛',

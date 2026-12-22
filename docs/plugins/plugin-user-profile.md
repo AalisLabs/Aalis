@@ -45,7 +45,7 @@ export default definePlugin({
 | `extractionContextMessages` | integer | `2` | 提取时每句带的前后条数：提取时他的每句话前后各带几条对话给模型参考；0 表示只给他自己的话。取非负整数，写成负数或小数时报错、插件不启用 |
 | `maxFactsPerUser` | integer | `30` | 单用户事实上限：每人最多记多少条事实，超出时先淘汰已过期、不再注入的临时事实，再淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0 |
 | `maxFactCharsPerItem` | number | `80` | 单条事实按 Unicode 码点计数，截断时省略号占一个码点 |
-| `maxOtherParticipants` | number | `3` | 群聊其他参与者档案上限：群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示禁用群聊多用户注入 |
+| `maxOtherParticipants` | number | `3` | 群聊其他参与者档案上限：群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示停用群聊多用户注入 |
 | `maxFactsForOthers` | number | `5` | 其他参与者摘要条数上限：每人最多显示最近更新的 N 条事实。设为 0 时，插件只显示关系强度与互动次数，没有关系行的人不列入摘要 |
 | `temporaryFactMaxAgeDays` | number | `90` | 临时事实保留天数：临时事实超过这么多天没更新，就不再注入提示词（仍留在档案里）。0 表示一直注入 |
 | `relationScoreDecayPerDay` | number | `0.5` | 关系强度每日衰减：用户长期未互动时，关系强度每天衰减的分数。0 表示不衰减 |

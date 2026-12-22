@@ -62,16 +62,13 @@ export const CONTROL_KINDS: ReadonlyArray<string> = [WellKnownKinds.EventMarker]
 
 `CONTROL_KINDS` 里的 kind 不携带可供模型理解或抽取的语义内容，仅用于 UI 与内部状态。因此 LLM 出口、信息抽取等流程默认应排除它们。
 
-需要注意的是，这个过滤不是 `prepareLLMMessages` 做的，而是由消费方（构造历史的一方）做的。权威过滤点在 agent 构造消息列表时：
+需要注意的是，这个过滤不是 `prepareLLMMessages` 做的，而是由消费方（构造历史的一方）做的。权威过滤点在 agent 装载历史的 `modelHistory`（真实回合与 `token:request` 的快照共用）：
 
 ```ts
-// agent 构造历史时过滤
-messages.push(...history.filter(m => !CONTROL_KINDS.includes(m.kind ?? '')));
-// 另一处构造路径同理
 if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
 ```
 
-对插件作者而言，这意味着：如果你自己拼一份 `Message[]` 交给 `resolveLLMModel(...).chat()`，你有责任先过滤掉 `CONTROL_KINDS`。`prepareLLMMessages` 只做 role 转译与前缀拼接，不剔除 event-marker。
+对插件作者而言，这意味着：如果你自己拼一份 `Message[]` 交给 `resolveLLMModel(...).chat()`，你有责任先过滤掉 `CONTROL_KINDS`。`prepareLLMMessages` 不剔除 event-marker。
 
 `CrossSessionDelegation` 与 `HostNotice` 不在 `CONTROL_KINDS` 内，它们会进入上下文（分别带 `[跨会话委派]`、`[宿主通知]` 前缀，见 §3）。两者与 `IdlePrompt` 合称指令类 kind，由常量 `DIRECTIVE_KINDS` 列出：它们是宿主或系统撰写的，不是任何人的发言，用户关系、用户档案的抽取窗口与向量记忆的扩窗都按这个常量排除它们。自己拼历史做抽取的插件也应如此。`OutboundDeliveryFailed` 与 `TurnStopped` 同样进上下文，没有前缀，是写给下一轮模型的记录，界面不显示，也不进向量召回。
 
@@ -82,13 +79,17 @@ if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
 这是 LLM provider 作者必须遵守的强制约定。
 
 ```ts
-export function prepareLLMMessages<T extends Pick<Message, 'role' | 'content' | 'kind'>>(messages: T[]): T[]
+export function prepareLLMMessages<T extends Pick<Message, 'role' | 'content' | 'kind' | 'images' | 'toolCallId'>>(
+  messages: T[],
+): T[]
 ```
 
-每个 provider 在序列化请求体之前必须调用它。它做两件事：
+每个 provider 在序列化请求体之前必须调用它。它做四件事：
 
 1. **role 归一**：所有自定义 role 转译为 `WellKnownRole`。
 2. **内容前缀**：按 kind 优先、role 次之，给 `content` 前面拼一段可读前缀。
+3. **工具结果的图**：`tool` 消息带的 `images` 摘下，在这一段连续的 `tool` 消息之后追加一条注明来源的 `user` 消息带着它们（见 §10 第 8 条）。
+4. **良构文字**：`content` 里落单的代理项（半个 UTF-16 字符）换成 U+FFFD。
 
 role 归一的回落规则是：`user`、`assistant`、`tool` 原样返回，其余（`system`、`'notice'` 与任何其它未知 role）一律为 `'system'`，确保没有漏网 role 导致 provider 报错。
 
@@ -97,11 +98,11 @@ role 归一的回落规则是：`user`、`assistant`、`tool` 原样返回，其
 - kind 级（优先）：`CrossSessionDelegation` → `'[跨会话委派]'`，`HostNotice` → `'[宿主通知]'`（`KIND_PREFIX`）
 - role 级（次之）：`'notice'` → `'[系统通知]'`
 
-前缀只在 `content` 是非空字符串时拼接。函数不修改原对象，返回浅拷贝数组，必要时浅拷贝单条消息。
+前缀只在 `content` 是非空字符串时拼接。函数不修改原对象，返回新数组，必要时浅拷贝单条消息。
 
 ### 3.1 Provider 出口示例（OpenAI 风格）
 
-三家官方 provider（OpenAI、DeepSeek、Ollama）都遵循同一模式：
+官方的模型提供者都遵循同一模式：
 
 ```ts
 import { prepareLLMMessages } from '@aalis/schema-message';
@@ -129,7 +130,7 @@ private toAPIMessage(msg: Message): APIMessage {
 ```
 
 ::: warning 即使不支持自定义 role 也要调用
-`prepareLLMMessages` 是幂等的：纯标准 role 时原样返回同一引用，开销很小。但如果漏调，某天上游传入 `notice` 或跨会话委派消息时，未归一的非标准 role 会让你的 provider 直接抛错。请在 `chat` / `chatStream` 第一步就调用它。
+`prepareLLMMessages` 是幂等的：不用改的消息原样放进返回的新数组，开销很小。但如果漏调，某天上游传入 `notice` 或跨会话委派消息时，未归一的非标准 role 会让你的 provider 直接抛错。请在 `chat` / `chatStream` 第一步就调用它。
 :::
 
 ---
@@ -202,11 +203,7 @@ case 'at': {
 
 用户写的字（文字段、昵称、分享标题，相邻的文字段连成一串）与模型写的字（识别出的图片描述、合并转发的摘要）写进正文前过 `escapeMarkup`：`<at`、`<forward` 开头的 `<` 与 `</forward>` 的 `<` 换成全角 `＜`，`| ref:` 里的 `|` 换成 `丨`。群友手打的 `<at self>`、`<at id="…">`、`<forward id="…">`、`</forward>` 与 `[图片 | ref:…]` 因此不算标记，读的一方见到的标记都是适配器按消息段写下的。
 
-字符串消息格式（`message` 为含 `[CQ:…]` 码的字符串）在 OneBot v11 入站时先被 `parseCqMessageToSegments()` 规范化成消息段，再走上面这条同一路径——CQ 码不会流进下游文本。合并转发内的节点 content 若为 CQ 串，同样归一到这套文法：
-
-```ts
-.replace(/\[CQ:at,[^\]]*qq=([^,\]]+)[^\]]*\]/g, '<at id="$1">$1</at>')
-```
+字符串消息格式（`message` 为含 `[CQ:…]` 码的字符串）在 OneBot v11 入站时先被 `parseCqMessageToSegments()` 规范化成消息段，再走上面这条同一路径——CQ 码不会流进下游文本。合并转发内的节点 content 若为 CQ 串，同样归一到这套文法。
 
 完整的文法家族：
 
@@ -244,7 +241,7 @@ export const AT_SELF_PATTERN = /<at self[\s>][\s\S]*?<\/at>/;
 
 ## 6. 身份标识工具
 
-message-api 提供三个跨插件统一的发送者标识函数：
+`@aalis/schema-message` 提供三个跨插件统一的发送者标识函数：
 
 - `getSenderLabel(nickname?, userId?)`：两者都有时返回 `昵称(ID)`；只有一个时取其一；都没有时返回 `undefined`。
 - `prefixSender(content, nickname?, userId?)`：有标签时返回 `[label]: content`，否则原样返回。
@@ -336,7 +333,7 @@ await handle?.chat({ messages });   // 条目已固定是哪个 model
 ## 10. 边界与注意事项
 
 1. **漏调 `prepareLLMMessages` 会导致 provider 崩溃。** 某天上游传入 `notice` 或跨会话委派消息，未归一的非标准 role 会让你的 API 直接返回 400。务必在 `chat` / `chatStream` 第一步调用（§3.1）。
-2. **`prepareLLMMessages` 不剔除 event-marker。** 它只做 role 转译加前缀。`CONTROL_KINDS` 过滤是消费方的职责。你自己拼历史喂模型时要先 `filter(m => !CONTROL_KINDS.includes(m.kind ?? ''))`。
+2. **`prepareLLMMessages` 不剔除 event-marker。** `CONTROL_KINDS` 过滤是消费方的职责。你自己拼历史喂模型时要先 `filter(m => !CONTROL_KINDS.includes(m.kind ?? ''))`。
 3. **自定义 kind 不要撞已占用语义。** 可以定义新 kind，但要避开 `WellKnownKinds`。
 4. **附件占位符必须走 `formatAttachmentRef` / `parseAttachmentRefs`**（§4.3）——`desc` 的分隔符净化在 format 里，手写字符串既绕过净化又会让四处解析悄悄断链。
 5. **`<at>` 是约定不是 API**，没有编译期兜底。新平台适配器产出的入站文本必须严格遵循 `<at id="X">名</at>` / `<at self …>` / `<at>all</at>`，否则归档、向量、触发判定会全部静默失效（§5.2）。`<at self>` 是判定「机器人被 @」的唯一信号：触发判定、聊天审批的应答与指令都只认它。

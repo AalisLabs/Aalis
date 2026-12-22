@@ -285,7 +285,7 @@ export type WebuiAdminClientMessage = { type: 'log.subscribe'; filter?: LogFilte
  * `/admin` 推给前端的事件：
  * - `log`：一条新日志，只推给订阅了、符合它订阅时的筛选的连接。先订阅、再带同一份筛选取 `GET /api/logs/tail`，两边按 `seq` 去重；
  * - `plugins.changed`：插件状态可能变了，或页面登记表变了，前端重取插件与页面（`GET /api/plugins`、`GET /api/pages`）。
- *   一次启停可能连着推几条，服务端不合并；
+ *   一次启停可能接连变几次，服务端合并短时间内的几次再推；
  * - `page.invalidate`：插件说这一页的数据变了。带 componentId 时只重取这个组件；带 sessionId 时只有打开着这个会话的面板重取。
  *   服务端按这四项合并短时间内的连发；
  * - `layout.changed`：owner 的布局记录（固定的页面、会话面板的标签）变了，前端重取 `GET /api/layout`；

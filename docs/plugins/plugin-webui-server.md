@@ -262,13 +262,15 @@ WebSocket 与 HTTP 同端口，两个端点：`/session` 是会话协议，`/adm
 浏览器里的客户端：
 
 ```ts
+import { SESSION_PROTOCOL_VERSION } from '@aalis/api-session-protocol';
+
 const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/session`); // 同源，cookie 自动带上
 socket.onopen = () =>
   socket.send(JSON.stringify({
     jsonrpc: '2.0',
     id: 1,
     method: 'initialize',
-    params: { protocolVersion: '0.5.0', client: { name: 'my-client', version: '0.1.0' } },
+    params: { protocolVersion: SESSION_PROTOCOL_VERSION, client: { name: 'my-client', version: '0.1.0' } },
   }));
 socket.onmessage = event => {
   const frame = JSON.parse(event.data); // 带 id 的是回应，不带 id 的是推送

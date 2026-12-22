@@ -189,7 +189,7 @@ logs 是宿主写的日志，只读：写、删、建目录与按写解析本机
 这是最容易被插件作者误解的一点，接口注释中已明确写出（`index.ts`、
 `plugin-storage-local/src/index.ts`）：
 
-- 存储层做三件事：**命名根**、**路径解析**（根内 `..` 穿越保护 + symlink realpath 校验）、**审计点**（读写删过 logger）。参考实现另有一道宿主控制文件兜底：不能经存储读写数据目录的 `secrets.yaml`、改写 `aalis.config.yaml`（见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)）。
+- 存储层做三件事：**命名根**、**路径解析**（根内 `..` 穿越保护 + symlink realpath 校验）、**审计点**（写、建目录、移动、删与按流读过 logger，别的读不全记）。参考实现另有一道宿主控制文件兜底：不能经存储读写数据目录的 `secrets.yaml`、改写 `aalis.config.yaml`（见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)）。
 - 路径校验只防**上层代码意外越界的 bug**（如 `workspace:/../../etc/passwd` 会被 `isInside` 拒掉，
   `plugin-storage-local/src/index.ts`），**不是用来对抗恶意子进程**。
 

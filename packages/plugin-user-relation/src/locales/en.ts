@@ -29,7 +29,7 @@ export default defineLocale<Source>()({
   consolidationModelDescription:
     'The model used to consolidate the graph: it verifies aliases, infers entity hierarchies and rewrites summaries after merges. When empty, consolidation only tidies old edges, and aliases and hierarchies are only counted as candidates without changing the graph.',
   autoLinkDescription:
-    'When on and a consolidation model is set, aliases are merged and hierarchy edges built after the model verifies them; without a consolidation model, candidates are only counted and the graph is not changed.',
+    'When on and a consolidation model is set, aliases are merged after the model verifies them; hierarchy edges from names that contain one another do not depend on this switch and are built after verification whenever a consolidation model is set. Without a consolidation model, candidates are only counted and the graph is not changed.',
   skipLowLabel: 'Consolidation: skip low-score candidates',
   skipLowDescription:
     'When on, alias candidates whose two ends both score below the threshold are not sent to the model for verification, to save model calls. On by default.',
@@ -236,7 +236,7 @@ export default defineLocale<Source>()({
   cleanupAllDescription: '[Dangerous] Clear the whole relation graph',
   consolidateDescription: 'Consolidate the relation graph. Scans alias candidates and normalizes PersonEventEdge',
   autoLinkOption:
-    'Merge alias candidates and build hierarchy edges after the consolidation model verifies them; without a consolidation model, only count candidates',
+    'Merge alias candidates after the consolidation model verifies them; without a consolidation model, only count candidates',
   noLlmOption: 'Skip the enhancements made by “Model for consolidation” (A verification + B summary rewriting)',
   rewriteWeightsDescription:
     'Write decayed weights back to the graph. The weight field of events, entities and edges is physically set to the current effectiveWeight (applying the time decay)',

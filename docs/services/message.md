@@ -48,11 +48,11 @@
 | `ArchivedForward` | type | `index.ts` | 存档记下的一段转发（`WellKnownMetadataKeys.Forwards` 的一项）：`ForwardedChat` 去掉 `content` |
 | `CONTROL_KINDS` | const 数组 | `index.ts` | 控制类 kind（当前仅 `EventMarker`）——**消费方拼装历史时须自行过滤**（并非 `prepareLLMMessages` 的职责） |
 | `DIRECTIVE_KINDS` | const 数组 | `index.ts` | 指令类 kind（`CrossSessionDelegation`、`HostNotice`、`IdlePrompt`）：宿主或系统撰写、不是任何人发言。归档消息属于它时抽取与记忆扩窗跳过；请求期 `metadata.injector` 属于它时是本轮指令块（见 [schema-message](../api/schema-message.md)） |
-| `prepareLLMMessages(messages)` | function | `index.ts` | **LLM provider 出口必调**：归一 role + 加前缀；不改原对象，返回浅拷贝；幂等 |
+| `prepareLLMMessages(messages)` | function | `index.ts` | **LLM provider 出口必调**：归一 role、加前缀，工具结果带的图另拆成一条 `user` 消息，落单的代理项换成 U+FFFD；不改原对象，返回新数组；幂等 |
 | `outboundMediaMessage(kind, ref, { desc, source }?)` | function | `index.ts` | 发出的图片、音频、视频与文件在会话历史里的记法：`kind` 为 `OutboundImage`/`OutboundAudio`/`OutboundVideo`/`OutboundFile`，正文是附件引用占位符（文件的描述位记文件名）；`source` 是 agent 的是她发的（role `assistant`），其余是插件发的（role `notice`，进模型时是系统通知）；时间戳与 `metadata` 由调用方补上。出站附件的归档一律用它，`memory_recall` 与会话服务回看历史才能按同一格式命中、还原 |
 | `outboundMarkerMessage(msg)` | function | `index.ts` | 不是她回复的出站文字（`source` 不是 agent）在会话历史里的记法：一条事件标记，元数据记 `Text`（有才记）；她的回复与空文字回 `undefined`，时间戳与出站的 `Source`、`TurnId`、`CallId` 由调用方补上。不是她回复的出站文字的归档一律用它，会话服务回看历史才能还原成同样的通知 |
 
-> `prepareLLMMessages` 签名：`<T extends Pick<Message, 'role' \| 'content' \| 'kind'>>(messages: T[]): T[]`（`index.ts`）。语义、为何必调、为何不剔 event-marker——见概念文档 §3 + §10。
+> `prepareLLMMessages` 签名：`<T extends Pick<Message, 'role' \| 'content' \| 'kind' \| 'images' \| 'toolCallId'>>(messages: T[]): T[]`（`index.ts`）。语义、为何必调、为何不剔 event-marker——见概念文档 §3 + §10。
 
 ### 附件占位符文法 — `src/attachment-ref.ts`（经 `index.ts` 转出）
 
@@ -90,9 +90,11 @@
 | --- | --- | --- |
 | `'inbound:message'` | `[IncomingMessage]` | 适配器流入的入站消息 |
 | `'inbound:message:archived'` | `[{ sessionId, incoming: IncomingMessage, archivedMessage: Message }]` | 入站在会话历史里的记录定下来了，每条记录发一次（无论是否触发回复都发；一到就记下的那一条记下时不发，交给 `archiveIncoming` 补成最终的样子时发，没交给它的不发） |
+| `'assistant:message:archived'` | `[{ sessionId, message: Message }]` | 她的一条回复记进了会话历史：role 为 `assistant`、有正文且不带工具调用的一条落库之后由存档发（她发出的附件记下的一条也算） |
 | `'outbound:message'` | `[OutgoingMessage]` | 发往平台的回复 |
 | `'outbound:delivered'` | `[OutgoingMessage]` | 送达之后的消息快照，给存档与旁观者用：`content` 只在文字送达时有，`attachments` 只含成功的附件。认领回执的适配器在送达后对每条消息都发（只有文字的也发），存档据此调 `recordOutbound` 记进会话历史；送达本身就是写进会话历史的适配器（WebUI）不发，改为直接调 `recordOutbound` |
 | `'outbound:stream'` | `[StreamChunkMessage]` | 流式片段（发往 WebUI 等前端） |
+| `'session:step'` | `[SessionStepMessage]` | 会话里要等上一阵的一步处理（识别附件、压缩上下文等）的进度，由做这一步的一方发，见 [schema-message 的「事件」](../api/schema-message.md) |
 
 > 该包仅以 `import type {} from '@aalis/core'` 锚定模块身份做增强（`index.ts`），运行时无副作用。listen/emit 这些事件的方式见 `docs/core/context.md` / `docs/concepts/service-model.md`。
 

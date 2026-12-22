@@ -9,7 +9,7 @@ export default defineLocale<Source>()({
   writeSecrets: "The host's secrets file cannot be modified through storage (only the host reads and writes it)",
   writeConfig: "The host's main config cannot be modified through storage (only the host modifies it)",
   containsControl:
-    "The directory contains the host's secrets file or main config, so it cannot be deleted, moved or handed out for writing through storage",
+    "The directory contains the host's secrets file or main config, so it cannot be deleted or handed out for writing through storage",
   notDirectory: 'Not a directory',
   notEmpty: 'The directory is not empty',
   readDirectory: 'Cannot read a directory',

@@ -28,7 +28,8 @@ const SOURCE = {
   consolidationModelLabel: '整理使用的模型',
   consolidationModelDescription:
     '整理关系图用的模型，用来核验别名、推断实体层级与重写合并后的摘要。留空时整理只规整旧边，别名与层级只统计候选、不改图。',
-  autoLinkDescription: '开启且配置了整理模型时，经模型核验后自动合并别名、建层级边；没配整理模型时只统计候选、不改图。',
+  autoLinkDescription:
+    '开启且配置了整理模型时，经模型核验后自动合并别名；名字包含的层级边不看这个开关，配了整理模型就核验后建。没配整理模型时只统计候选、不改图。',
   skipLowLabel: '整理：跳过低分候选',
   skipLowDescription: '开启时，两端综合分都低于阈值的别名候选不交给模型核验，以节省模型调用。默认开启。',
   lowThresholdLabel: '整理：低分阈值',
@@ -226,7 +227,7 @@ const SOURCE = {
   cleanupOrphansDescription: '一键清理所有孤立点',
   cleanupAllDescription: '【危险】清空整个关系图',
   consolidateDescription: '整理关系图。扫描别名候选、规范化 PersonEventEdge',
-  autoLinkOption: '经整理模型核验后合并别名候选、建层级边；没有整理模型时只统计候选',
+  autoLinkOption: '经整理模型核验后合并别名候选；没有整理模型时只统计候选',
   noLlmOption: '跳过「整理使用的模型」做的增强（A 核验 + B 摘要重写）',
   rewriteWeightsDescription:
     '把关系图的权重回写为衰减后的值。event/entity/edge 的 weight 字段物理回写为当前 effectiveWeight（时间衰减落地）',

@@ -60,7 +60,7 @@ interface NoticeHandle {
 
 ## 展示元数据（declaration merging）
 
-本包向 `PluginMeta` 注入 `extends?: ExtendDeclaration`（core 不读，仅 WebUI 展示）。`subsystem` 是 `PluginDefinition` 上的展示字段，写在 `definePlugin({ subsystem })`。
+本包向 `PluginMeta` 注入 `extends?: ExtendDeclaration` 与 `subsystem?: string`（core 都不读，仅 WebUI 展示），写在 `definePlugin` 的定义上。用这两个字段的包要引入本包才看得到声明；只为类型引入时写 `import type {} from '@aalis/api-webui'`、把本包列进 devDependencies 即可。
 
 本包不向 `@aalis/schema-config` 的 `SchemaField` 注入属性：`secret`（值是凭据，宿主存进密钥存储、WebUI 不回显）与影响取值判定的 `dynamicOptions` / `allowCustom` 都由 `@aalis/schema-config` 声明，插件用它们不必引入本包。
 
@@ -927,7 +927,7 @@ interface DependencyNode {
 | 字段 | 说明 |
 |---|---|
 | `format` | 固定为 `THEME_FILE_FORMAT`（`aalis-theme`） |
-| `version` | 格式版本，现为 `THEME_FILE_VERSION`（1）。令牌表改名时加一，旧版本的文件按版本迁移，迁不了的拒收并说明 |
+| `version` | 格式版本，现为 `THEME_FILE_VERSION`（1）。令牌表改名时加一；只收当前版本，别的版本号拒收并说明 |
 | `name` | 1 到 40 个字，按纯文本显示 |
 | `kind` | `dark` 或 `light` |
 | `colors` | 令牌名 → 颜色。只收令牌表里的名字；值只认十六进制（3、4、6、8 位）、`rgb()` 与 `hsl()`（逗号或空格分隔，可带不透明度），命名色、`url()` 与样式文本一律拒收 |

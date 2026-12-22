@@ -61,9 +61,9 @@ export default definePlugin({
 
 数据目录的 `secrets.yaml` 与 `aalis.config.yaml`（`host-paths` 的 `secrets` 与 `config`）由宿主（runtime）负责读写。插件在存储地址的各方法的执行点再做一道检查，不管目标经哪个根进来（本机文件视图不经它，按触及凭据判，见上）：
 
-- `secrets.yaml` 读写都拒绝；`aalis.config.yaml` 拒绝写入，允许读取。写入、删除、移动与建目录都按写处理。
+- `secrets.yaml` 读写都拒绝；`aalis.config.yaml` 拒绝写入，允许读取。写入、删除与建目录都按写处理。
 - 按 (dev, ino) 比对目标与控制文件，硬链接与符号链接都挡得住；目标还不存在时按真实路径比对。
-- 删除、移动一个目录，或经 `resolveLocalPath` 以写的方式交出一个目录的本地路径时，子树里含受保护的文件也拒绝，按目录身份 (dev, ino) 判断（macOS 的 firmlink、bind mount 给同一目录的别名也认得出）。指到目录的链接不查子树：删、移的是链接本身。以读的方式交出目录（例如命令的工作目录）不查子树：拿到目录的工具本来就能按绝对路径读任何文件，挡它们靠沙箱。
+- 删除一个目录，或经 `resolveLocalPath` 以写的方式交出一个目录的本地路径时，子树里含受保护的文件也拒绝，按目录身份 (dev, ino) 判断（macOS 的 firmlink、bind mount 给同一目录的别名也认得出）。指到目录的链接不查子树：删的是链接本身。以读的方式交出目录（例如命令的工作目录）不查子树：拿到目录的工具本来就能按绝对路径读任何文件，挡它们靠沙箱。
 - 控制文件不存在时，往它的位置写、在它下面建目录都拒绝；路径按 api-reach 的 `foldPath` 折叠后比（macOS 与 Windows 的卷默认不分大小写，`ſecrets.yaml` 这类写法落到的就是控制文件）。
 - `list` 与 `stat` 不受影响。
 

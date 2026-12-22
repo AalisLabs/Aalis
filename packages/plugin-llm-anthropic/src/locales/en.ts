@@ -33,10 +33,10 @@ export default defineLocale<Source>()({
   contextLengthDescription: 'Used when the Models API does not report the model’s context window',
   thinkingLevelsLabel: 'Thinking levels',
   thinkingLevelsDescription:
-    'Comma-separated, shallow to deep, written as the thinking effort sent to the model service (output_config.effort; the official values are low, medium, high, xhigh and max, and models support different ones). The session setting “Deep thinking” picks from these. Leave empty if the level cannot be adjusted; requests then carry no thinking effort.',
+    'Comma-separated, shallow to deep, written as the thinking effort sent to the model service (output_config.effort; the official values are low, medium, high, xhigh and max, and models support different ones). The session setting “Thinking” picks from these. Leave empty if the level cannot be adjusted; requests then carry no thinking effort.',
   thinkingDefaultLabel: 'Default level',
   thinkingDefaultDescription:
-    'Used when the session setting “Deep thinking” is unset or names a level not in the thinking levels; must be one of the thinking levels, otherwise the instance goes into error. Unused when the thinking levels are empty.',
+    'Used when the session setting “Thinking” is unset or names a level not in the thinking levels; must be one of the thinking levels, otherwise the instance goes into error. Unused when the thinking levels are empty.',
   thinkingBackgroundLabel: 'Background level',
   thinkingBackgroundDescription:
     'Used for mechanical background tasks such as summaries, session titles, information extraction and image recognition; must be one of the thinking levels, otherwise the instance goes into error. Unused when the thinking levels are empty.',

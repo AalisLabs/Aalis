@@ -133,7 +133,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 等待（`subagent_wait`）
 
-等到每一个都不忙，或等满 `min(timeout_seconds, maxWaitMs)`；`timeout_seconds` 为 0 时不等。调用被中止时回「调用已中止，不再等」，本插件停用、重载时当场回错误；会话管理停用、重载时同样当场返回，它不在的回错误，已经回来的照下面回，随它打断的那一轮写 `interrupted`。回 `{ allCompleted, timedOut, subagents: [{ id, name, type, status, result, reason, task }] }`：`status` 忙时为 `active`，否则按最近一轮的结局：回复了与没回复的 `completed`、被停下 `stopped`、被打断 `interrupted` 与出错 `error`（这两种 `reason` 带原因），送去的消息没开成一轮（在网关被挡下、被放掉，或开轮时被别的插件拦下、预算已用完）的 `none`，不沿用上一轮的回复；上一轮是被停下或被打断的，之后的消息没开成一轮（包括排在它后面、随它放掉的）仍报 `stopped` 或 `interrupted`，那条消息的下落看它自己的结果通知；从没跑过一轮的取会话状态。最近一轮的结局在那一轮收尾时就记下，等待随即返回，不等会话管理那边的收口。已销毁的回「子代理不存在」。只有最近一轮已回复且当前空闲时，插件才交回这一轮的正文。插件重载、宿主重启之后取会话记着的结果：开轮时被拦下的，会话记成没回复，这时回 `completed`（上一轮被停下、被打断的，会话记着的仍是那一轮，照报）；在网关被挡下、被放掉的不经会话的回合，会话记着的仍是上一轮的，这时回上一轮的结局与正文。这一轮在插件停用期间结束的，会话没有记下它的结果，回 `status: completed`、`result: null`，在 `reason` 里说明这一轮已结束、没取到正文，并提示用 `session_get_history` 查看子会话记录。其余没有正文的结果也用 `null`。只撤掉这一轮已取走的通知。长等待按同一截止时刻分段计时。
+等到每一个都不忙，或等满 `min(timeout_seconds, maxWaitMs)`；`timeout_seconds` 为 0 时不等。调用被中止时回「调用已中止，不再等」。回 `{ allCompleted, timedOut, subagents: [{ id, name, type, status, result, reason, task }] }`：`status` 忙时为 `active`，否则按最近一轮的结局：回复了与没回复的 `completed`、被停下 `stopped`、被打断 `interrupted` 与出错 `error`（这两种 `reason` 带原因），没开这一轮（被别的插件在 `agent:turn:before` 拦下）的 `none`，与通知里写的一致、不沿用上一轮的结果；从没跑过一轮的取会话状态。最近一轮的结局在那一轮收尾时就记下，等待随即返回，不等会话管理那边的收口。已销毁的回「子代理不存在」。只有最近一轮已回复且当前空闲时，插件才交回这一轮的正文。插件重载、宿主重启之后取会话记着的结果，会话记录把没开的一轮记成没回复，这时回 `completed`。这一轮在插件停用期间结束的，会话没有记下它的结果，回 `status: completed`、`result: null`，在 `reason` 里说明这一轮已结束、没取到正文，并提示用 `session_get_history` 查看子会话记录。其余没有正文的结果也用 `null`。只撤掉这一轮已取走的通知。长等待按同一截止时刻分段计时。
 
 ## 会话之间传话
 
@@ -153,7 +153,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 列会话（`session_list`）
 
-列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断、`none` 没开这一轮，插件重载、宿主重启之后按会话记着的写，见「等待」），没跑过一轮的没有。不带内容。
+列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断、`none` 没开这一轮，插件重载、宿主重启之后写成 `completed`），没跑过一轮的没有。不带内容。
 
 ## 空闲通知（`session_notify_idle`）
 

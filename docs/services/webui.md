@@ -9,7 +9,7 @@ WebUI 是 Aalis 的 **Web 管理后台**：启动一个 HTTP 服务器，提供 
 - `'webui-server'` —— 后端服务，契约 `WebUIService`。描述符 `webuiServer`，绑定接口 `BoundWebui`（`packages/api-webui/src/index.ts`）。
 - `'webui-client'` —— 前端「忒修斯之船」provider，契约 `WebuiClientProvider`。描述符 `webuiClient`，契约不给 bind，业务层就是 `WebuiClientProvider` 形状的活句柄。
 
-契约包：`@aalis/api-webui`（`packages/api-webui/src/index.ts` 与 `page.ts`、`frame.ts`、`theme.ts`、`rest.ts`），**MIT**。它导出运行时服务契约、页面与提示的类型、插件前端的消息通道（消息类型、校验函数与宿主数据能力）、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式，以及向 `PluginMeta` 注入的 `extends`。
+契约包：`@aalis/api-webui`（`packages/api-webui/src/index.ts` 与 `page.ts`、`frame.ts`、`theme.ts`、`rest.ts`），**MIT**。它导出运行时服务契约、页面与提示的类型、插件前端的消息通道（消息类型、校验函数与宿主数据能力）、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式，以及向 `PluginMeta` 注入的 `extends` 与 `subsystem`。
 
 参考实现 `@aalis/plugin-webui-server` 与前端 `@aalis/plugin-webui-client` 均为 **AGPL-3.0-only**（与契约包许可不同，见第 6 节 AGPL 说明）。
 
@@ -58,7 +58,7 @@ export interface WebuiClientProvider {
 
 本包不向 `SchemaField` 注入属性。`secret`（值是凭据）与影响取值判定的 `dynamicOptions` / `allowCustom`（`parseConfig` / `validateConfig` 据此决定是否查选项成员资格）都由 `@aalis/schema-config` 声明，插件用到它们不必引入本包。多选的静态选项可带 `description`（一行说明），勾选列表写在选项名字下面。动作的 `input` 用同一套字段。`secret` 字段在 WebUI 里的呈现见第 5 节。
 
-`subsystem` 写在 `definePlugin({ subsystem })`（`PluginDefinition` 字段，core 不读）。`extends` 经本包 declaration merging 挂到 `PluginMeta`。
+`extends` 与 `subsystem` 写在 `definePlugin` 的定义上（core 都不读），由本包经 declaration merging 挂到 `PluginMeta`，引入本包才写得了（见 [api-webui](../api/api-webui.md) 的「展示元数据」一节）。
 
 ## 3. 谁提供 / 谁消费
 
@@ -73,14 +73,20 @@ export interface WebuiClientProvider {
 | --- | --- |
 | `plugin-scheduler` | 定时任务 |
 | `plugin-authority` | 权限（设置） |
-| `plugin-skills` | 技能（设置） |
+| `plugin-skills` | 技能（设置与会话面板各一页） |
+| `plugin-tools` | 工具（设置与会话面板各一页） |
 | `plugin-doctor` | 诊断，另按每次运行的结果发出或撤回提示 |
 | `plugin-subagent` | 工作流 |
 | `plugin-tool-browser` | 浏览器 |
 | `plugin-user-relation` | 人物关系图（插件前端：节点大小按 PageRank、边粗细按权重，搜索与聚焦邻居，疏密取本插件的 `graphSpacing`）与原始数据 |
 | `plugin-file-reader` | 本会话上传的文件（会话面板） |
+| `plugin-user-profile` | 用户档案 |
+| `plugin-publish-review` | 作品管理与从浏览器发布 |
+| `plugin-llm-openai-account` | OpenAI 账号 |
+| `plugin-i18n` | 翻译 |
 | `plugin-usage-stats` | 用量统计（按天、按周、按模型，服务商实现了余额查询时另有余额） |
 | `plugin-mcp-client` | 没有页面；连不上的 MCP 服务器各发一条提示，改好配置重载后撤回 |
+| `plugin-adapter-onebot`、`plugin-custom-tools`、`plugin-flow-control`、`plugin-vectorstore-flat` | 没有页面，只发提示 |
 
 页面登记在 webui-server 实例的内存登记表里，路由按这张表分派。
 

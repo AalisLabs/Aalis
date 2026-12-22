@@ -108,7 +108,7 @@ interface ChatModelRequest {
 | --- | --- | --- |
 | `id` / `providerId` / `contextLength` / `capabilities` | 必须 | entry 元数据 |
 | `chat()` | 必须 | 非流式契约 |
-| `chatStream()` | 强烈建议 | agent 只按 `chat` 能力挑 model，再直接调 `chatStream!`：不实现时，选中这个 model 的回合失败（见 §7） |
+| `chatStream()` | 可选 | 实现了的在 `capabilities` 里写上 `streaming`，agent 据它走流式；没有的 agent 调 `chat`，收齐的回复按一段推（见 §5） |
 | `maxOutputTokens` | 建议 | 否则消费方回退默认值，token 预算估算变粗 |
 | `refresh()` | 可选 | 仅远端动态发现型需要；没有时 webui 的「刷新」按钮照常显示，点击后提示该 provider 不支持运行时刷新 |
 | `balance()` | 可选 | 服务商有余额接口才实现；记账插件的「余额」一页按它出现 |
@@ -233,7 +233,7 @@ provider 的出站都经网络服务（[network](network.md)），按本插件�
 
 4. **Ollama 非流式路径也必须 `prepareLLMMessages`**：曾有 bug 仅在流式分支调用，导致非流式丢 `[系统通知]`/`[跨会话委派]` 前缀。现已对齐（`packages/plugin-llm-ollama/src/index.ts`）。音频请求会自动改路到 OpenAI 兼容 `/v1/chat/completions`（`/api/chat` 不支持 audios），该路径也先 `prepareLLMMessages`。
 
-5. **`chatStream` 是可选的，但 agent 直接 `chatStream!()`**：agent 用非空断言调用（`packages/plugin-agent/src/index.ts`），意味着被选为对话 model 的 entry 实际需要实现 `chatStream`。只实现 `chat` 的 model 不应被 preference 选为对话默认（可只用于 media 处理器等只调 `chat` 的场景）。
+5. **`chatStream` 是可选的**：agent 看能力里有没有 `streaming` 决定走不走流式（`packages/plugin-agent/src/index.ts`），只实现 `chat` 的 model 照样能用来对话，回复收齐了才推。实现了 `chatStream` 而没写 `streaming` 的，agent 不走流式。
 
 6. **`think` 的语义**：`request.think === undefined` 表示「按模型的默认档」，带了就必须是模型声明的档位之一，提供者经 `requestedThinking` 拒绝别的值。三家对能思考的模型都把这次的档位写进请求（没带时写默认档），各按自己的协议写成线上字段：DeepSeek 写 `thinking.type`（v4 系列不发会保持开启），强度写 `reasoning_effort`；Ollama 写 `think`（原生思考模型省略字段会默认思考，content 可能为空）；OpenAI 按实例选的写法（`packages/plugin-llm-*/src/index.ts`）。
 

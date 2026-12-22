@@ -44,7 +44,7 @@ export interface FlowControlService {
 **消费点**（全部 `optional`，缺席即不设闸）：
 
 - `@aalis/plugin-trigger-policy`：`isMuted` 决定禁言期不计数、不识别关键词；命中禁言关键词时 `setMuted`；session 档闲置到点前查 `isMuted`，platform 档挑候选时排除 `isMuted` / `isCoolingDown` / `isRateLimited` 为真的会话（`packages/plugin-trigger-policy/src/index.ts`、`packages/plugin-trigger-policy/src/idle-scheduler.ts`）。
-- `@aalis/plugin-trigger-laya`（仓库内私有插件）：`isMuted` 为真时放行给 flow 相位吞掉，不识别关键词；命中禁言关键词时 `setMuted`（`packages/plugin-trigger-laya/src/index.ts`）。
+- `@aalis/plugin-trigger-laya`：`isMuted` 为真时放行给 flow 相位吞掉，不识别关键词；命中禁言关键词时 `setMuted`（`packages/plugin-trigger-laya/src/index.ts`）。
 - `@aalis/plugin-adapter-onebot`：bot 自身被禁言/解禁的 notice、重连后按 `shut_up_timestamp` 恢复时调 `setMuted`（`packages/plugin-adapter-onebot/src/index.ts`）。
 
 ## 4. 写一个 provider
@@ -56,7 +56,7 @@ export interface FlowControlService {
 ```json
 { "aalis": { "service": {
   "required": ["config", "events", "hooks", "lifecycle", "logger", "provide", "storage"],
-  "optional": ["message-archive", "session-manager", "session-settings", "host-config", "agent"],
+  "optional": ["message-archive", "session-manager", "session-settings", "host-config", "agent", "webui-server"],
   "provides": ["flow-control"]
 } } }
 ```

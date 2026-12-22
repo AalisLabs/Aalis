@@ -6,7 +6,7 @@
 
 - 服务注册名：`'cron-engine'`（描述符 `cronEngine`，消费方经 `cronEngine.use` 调用；`packages/api-cron-engine/src/index.ts`）。
 - 契约包：`@aalis/api-cron-engine`（订阅协议：接口 + 描述符 `cronEngine`）。
-- 表达式算法：`@aalis/util-cron`（无状态纯函数，零依赖，与 Aalis 无关，可单独用）。
+- 表达式算法：`@aalis/util-cron`（无状态纯函数，不经服务就能单独用；依赖 `@aalis/schema-i18n`：校验不过的原因是它的文字对象）。
 - 参考实现：`@aalis/plugin-cron-engine`（`packages/plugin-cron-engine/src/index.ts`）。
 
 它**只负责定时与触发**，不负责任务定义、持久化、权限或执行——那些属于上层（scheduler / 工作流）。失败的 handler 仅记日志，不影响其他订阅者（`packages/plugin-cron-engine/src/index.ts`）。
@@ -83,8 +83,8 @@ export type ValidateResult =
 
 **消费方**：
 
-- `@aalis/plugin-scheduler`：`uses required = ['tools', 'cron-engine']`（`packages/plugin-scheduler/src/index.ts`）。经业务句柄调用：cron 任务 `cronEngine.use.subscribe(jobCfg.cron, ..., tz ? { timeZone: tz } : undefined)`，并用 `cronEngine.use.nextFireTime(job.cron, new Date(), undefined, tz ? { timeZone: tz } : undefined)` 估算下次运行。它在 `initJob` 里先用 `parseEverySeconds` 把 `@every Ns` 折进自己的 interval 通道。
-- `@aalis/plugin-subagent` 的工作流：`uses required = ['cron-engine']`（`packages/plugin-subagent/src/index.ts`）。`cron` 触发器 `cronEngine.use.subscribe(t.expr, ...)`（`packages/plugin-subagent/src/workflow/triggers.ts`）；`interval` 触发器统一转成 `@every ${sec}s` 再 subscribe，避免与 scheduler 维护两份 setInterval（`triggers.ts`）；定义时先用 `validate` 与 `validateIntervalSeconds` 校验 `cron`、`interval` 触发器，写错的不保存。
+- `@aalis/plugin-scheduler`：必需依赖（`packages/plugin-scheduler/src/index.ts`，全部依赖见它的 `package.json`）。经业务句柄调用：cron 任务 `cronEngine.use.subscribe(jobCfg.cron, ..., tz ? { timeZone: tz } : undefined)`，并用 `cronEngine.use.nextFireTime(job.cron, new Date(), undefined, tz ? { timeZone: tz } : undefined)` 估算下次运行。它在 `initJob` 里先用 `parseEverySeconds` 把 `@every Ns` 折进自己的 interval 通道。
+- `@aalis/plugin-subagent` 的工作流：必需依赖（`packages/plugin-subagent/src/index.ts`，全部依赖见它的 `package.json`）。`cron` 触发器 `cronEngine.use.subscribe(t.expr, ...)`（`packages/plugin-subagent/src/workflow/triggers.ts`）；`interval` 触发器统一转成 `@every ${sec}s` 再 subscribe，避免与 scheduler 维护两份 setInterval（`triggers.ts`）；定义时先用 `validate` 与 `validateIntervalSeconds` 校验 `cron`、`interval` 触发器，写错的不保存。
 
 ## 4. 写一个 provider
 
@@ -189,6 +189,7 @@ export default definePlugin({
 - **最小粒度是分钟**：cron tick 对齐整分钟、`runMinute` 只按整分钟求值（`packages/plugin-cron-engine/src/index.ts`），秒级 cron 不支持；要更细只能用 `@every Ns`（走独立 `setInterval`）。
 - **回补只在进程活着时发生**：休眠唤醒 / 长阻塞后的补跑上限 5 分钟，且同一分钟只补一次（不会重复触发）；handler 因此可能在整分钟之后几秒甚至几分钟才被调用，别把「被调用的时刻」当成表达式命中的时刻。
 - **墙钟回拨按当前时刻重锚**：若 tick 发现当前整分钟早于已求值过的最后一分钟（NTP 校正 / 手动改表），引擎 warn 一条「检测到墙钟回拨，按当前时刻重锚，回拨跨过的分钟不补跑」并把锚点退到当前分钟的前一分钟——当前这一分钟照常求值一次，回拨跨过的分钟不做补跑（也不会因锚点停在未来而静默停摆）；注意墙钟重新走过那段时间时命中的分钟会再触发一次，引擎不对此去重。
+- **夏令时切换那天可能多触发或少触发一次**：cron 逐分钟按所用时区的墙上时间比对。时钟往回拨时重复的那一小时走两遍，落在里面的每天一次的任务触发两次；往前拨时跳过的那一小时不存在，落在里面的任务那天不触发。没有夏令时的时区与 `@every` 不受影响。
 - **`@every` 不参与 cron 匹配也不认时区**：`matchesCron`/`normalizeCronExpr` 对 `@every` 直接放过/原样返回（`packages/util-cron/src/index.ts`），间隔从注册时刻起算、`timeZone` 对它无意义。
 - **`nextFireTime` 有上限**：引擎按指定时区查找。当前小时、日、月或星期不匹配时，引擎跳到下一个当地整点。若期间有夏令时切换使当地日期或小时提前变化，引擎逐分钟检查这段时间。cron 在 `lookaheadMinutes`（默认 366×24×60 ≈ 一年零一天）内没命中就返回 `null`，极稀疏的表达式（如 `2/30` 月）可能落空。
 - **进程内、非持久化**：所有订阅都是内存 timer，进程重启即丢；持久化任务定义、重启恢复属上层（scheduler/工作流各自落盘后重新 `subscribe`）。**进程停机期间错过的触发不会补跑**（回补只覆盖进程活着但 tick 晚到的情形，且上限 5 分钟）。

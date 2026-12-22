@@ -120,7 +120,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，代号没变的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。相位数据带上 `preceding()`（契约里是必填项）：排队的指令在指令相位里经它定下自己的位置、等前面的都处理完再执行；排在指令相位之后的话，指令会越过前面还在判定、还在跑的话先执行，相位插件调 `preceding` 也会抛错。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。
 
-`package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'i18n', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队）：
+`package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'i18n', 'message-archive', 'platform', 'session-manager']`；另必需 `services`，按宿主记各会话的队）：
 
 ```jsonc
 // package.json（与下方骨架的 uses 对应）
@@ -199,6 +199,11 @@ export default definePlugin({
         const generation = generationOf(message.sessionId);
         // 会话管理说不往下交的（删除之前的一代、建档没能落盘）放掉
         if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) return;
+        // 会话代号与收到时不同：两次都取得到才比，有一次会话管理不在的不算
+        const superseded = () => {
+          const now = generationOf(message.sessionId);
+          return generation !== undefined && now !== undefined && now !== generation;
+        };
         const data: InboundPhaseData = {
           message,
           metadata: {},
@@ -211,17 +216,17 @@ export default definePlugin({
             place();
             await before?.handed;
             await data.agent?.idle(message.sessionId);
-            return generationOf(message.sessionId) === generation;
+            return !superseded();
           },
         };
         for (const phase of INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH)) {
-          if (generationOf(message.sessionId) !== generation) return;
+          if (superseded()) return;
           const reachedEnd = await hooks.use.run(phase, data);
           if (!reachedEnd) return;
           // 过了指令相位：等前面的消息都定了位置再交给 agent 记下这一条（群里的话一到就记），记完再判要不要回
           if (phase === INBOUND_PHASE.COMMAND) {
             await before?.placed;
-            if (generationOf(message.sessionId) !== generation) return;
+            if (superseded()) return;
             await data.agent?.arrive(data.message);
             if (data.message.recordedAt !== undefined) place();
           }
@@ -229,7 +234,7 @@ export default definePlugin({
         // 前面的都判完才交给 agent
         await before?.handed;
         await hooks.use.run(INBOUND_PHASE.DISPATCH, data, async () => {
-          if (generationOf(message.sessionId) !== generation) return;
+          if (superseded()) return;
           // 调了就算判完：agent 按调用的先后交进通道，handleMessage 在这一轮结束之后才返回
           const handled = data.agent?.handleMessage(data.message);
           hand();

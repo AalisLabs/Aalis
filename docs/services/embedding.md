@@ -60,7 +60,7 @@ OpenAI 实现（`packages/plugin-embedding-openai/src/index.ts`）：
 - 注册：`provide.use(embedding, service, { label: \`OpenAI / ${model}\` })`。
 
 Ollama 实现（`packages/plugin-embedding-ollama/src/index.ts`）：
-- 自动探测新旧 API：首次 `embed` 先试 `/api/embed`，失败则缓存为旧版走 `/api/embeddings`。
+- 自动探测新旧 API：首次 `embed` 先试 `/api/embed`，回 404 或 405 时再试 `/api/embeddings`，旧端点答上来才记成旧版；连不上、超时、5xx 原样抛出，下次再探测。
 - 自带超时（`AbortController`）+ 5xx 重试（`postJson`）；`embed` 失败时同样抛 `Error`。
 - 模型下拉：可选项来源 `embedding-ollama`，拉 `/api/tags`。
 - `modelId`：`ollama:<model>`。

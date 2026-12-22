@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-asr-whisper-cpp
 `definePlugin` 默认导出：
 
 - 提供：`asr`
-- uses：`logger`、`config`、`provide`、`proc`（`process`）、`storage`
+- uses：`logger`、`config`、`lifecycle`、`provide`、`network`、`proc`（`process`）、`storage`
 
 ## 文档
 

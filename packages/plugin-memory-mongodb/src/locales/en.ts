@@ -18,7 +18,7 @@ export default defineLocale<Source>()({
     'Timeout for establishing the connection and for server selection (serverSelection); both use this value',
   rangeQueryLimitLabel: 'Range query limit',
   rangeQueryLimitDescription:
-    'Maximum messages returned by one range query (such as context-window expansion for vector recall). Results beyond the limit are cut off silently',
+    'Maximum messages returned by one range query. Results beyond the limit are cut off silently',
   crossSessionMaxLimitLabel: 'Cross-session query limit',
   crossSessionMaxLimitDescription:
     'Maximum messages a cross-session recent-messages query may return; larger requests are narrowed to this limit',

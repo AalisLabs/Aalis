@@ -14,7 +14,7 @@
 
 ## 2. 契约
 
-`AgentService` 接口（`packages/api-agent/src/index.ts`）。`handleMessage`、`arrive`、`abort`、`clearing` 与 `assignModel` 都必须实现：
+`AgentService` 接口（`packages/api-agent/src/index.ts`）。`handleMessage`、`arrive`、`abort`、`clearing`、`idle`、`assignModel` 与 `followUp` 都必须实现：
 
 ```ts
 export interface AgentService {
@@ -25,7 +25,9 @@ export interface AgentService {
     options?: { turnId?: string; queued?: boolean; reason?: string; by?: { platform: string; userId: string } },
   ): boolean;
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
+  idle(sessionId: string): Promise<void>;
   assignModel(sessionId: string, model: ModelRef): Promise<void>;
+  followUp(sessionId: string, ask: FollowUpAsk): Promise<FollowUpReply>;
 }
 ```
 
@@ -35,8 +37,9 @@ export interface AgentService {
 - `abort(sessionId, { turnId?, queued?, reason?, by? })`：停下这个会话在跑的一轮。给了 `turnId` 而对不上（那一轮已结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉（不开轮，在那一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；`reason` 只写进回合结束那一行日志；`by` 是停下这一轮的那一个人（平台与账号），不给即没有具体的人，参考实现据此在历史里给下一轮的模型写停下标记（schema-message 的 `TurnStopped`）。返回有没有停下在跑的一轮。
 - `clearing(sessionIds, clear, reason?)`：清消息历史的一方（`/clear` 与会话管理删会话）把整条清理（`memory:clear` 链连同默认动作；会话管理删会话时交来的先删各级子会话、叫停会话名下的事、发 `session:deleted`）交给它：先停下这些会话（不给即全部会话）在跑的一轮、放掉排着与待插入的输入（不归档），等它们落定、`arrive` 正在写的写完再跑 `clear`，按住这些会话到 `clear` 结束，这期间到的输入之后再记、再处理。停下与按住在各家清理之外，不看中间件在清理链上的位置。实现者自己登记的 `session:holdings` 的 `stop` 与 `session:deleted` 监听在这次按住之内被调用，不能等按住放开。`reason` 同 `abort` 的，只写进回合结束那一行日志。
 - 事件 `agent:queue`：`{ sessionId, waiting }`，这个会话排着与待插入的输入里逐条处理完的，按入队先后。一条列进去之后一直列到它进了一轮之后归档完、被放掉或被丢掉：从排着或待插入进了一轮的照样列着，归档完才移走；群里一到就记过的列着的同时已在聊天记录里。列表变了时发。
-- `idle(sessionId)`：这个会话某一刻空闲时落定：调用之前交来的输入都落定了，没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的。网关让排队的指令等它，子代理插件判订阅的对方空闲了没有、把结果与空闲通知交给子代理会话之前也等它。
+- `idle(sessionId)`：这个会话某一刻空闲时落定：调用之前交来的输入都落定了，没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的。网关让排队的指令等它，子代理插件的空闲通知也等它。
 - `assignModel(sessionId, model)`：把这个会话本会话层的对话模型设成 `model`（写进会话设置）。子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。
+- `followUp(sessionId, ask)`：接着这个会话的上下文问一句：用最近一次发给模型的请求接上那次的回复，末尾接 `ask.compose` 写出的用户消息，这一次不许调工具，返回模型的回复。摘要插件的「用会话的模型压缩」经它压缩，细则见 [api-agent](../api/api-agent.md)。
 - `TokenUsageEvent` / `TokenUsageBreakdown` / `TokenUsagePart`：每次 LLM 调用之后通过 `token:usage` 事件 emit 的输入用量：`used` 取模型服务返回的输入 token（没有时取估算），11 桶拆分与按显示次序排好、带显示名的拆分表 `parts`（界面照画）是估算的拆分，另带本回合到这次调用为止是否经过了硬裁剪（`trimmed`）、按没经过硬裁剪的列表估算的历史与工具结果（`untrimmedHistory`）、会话历史的条数（`historyMessages`，只数对话消息，含条数线之外、没发给模型的部分）与所在回合的 `turnId`（回应 `token:request` 的快照不带）。
 - **回合 id**：实现者在一轮开始时生成 `turnId`，这一轮的 `agent:turn:before`、`agent:turn:after`、输入的归档（`archiveIncoming` 的回合参数，存档给没一到就记过的记成 `TurnId` 与进入方式 `TurnEntry`）、`outbound:stream`、`ToolCallContext` 与 `tool:execute`、`token:usage` 都带同一个。每次工具调用另生成全局唯一的 `callId`（不取模型给的 tool call id，模型给的不保证唯一），工具开始与结束事件按它配对。
 
@@ -75,10 +78,10 @@ export interface AgentService {
 
 99% 的需求用**钩子**就够了，无需替换整个服务。只有当你要彻底接管编排逻辑时才自己 provide `agent`。
 
-**最小必须**：`handleMessage`、`arrive`、`abort`、`clearing` 与 `assignModel`。
+**最小必须**：`handleMessage`、`arrive`、`abort`、`clearing`、`idle`、`assignModel` 与 `followUp`。
 
 ```ts
-import { agent, type AgentService } from '@aalis/api-agent';
+import { agent, type AgentService, type FollowUpAsk, type FollowUpReply } from '@aalis/api-agent';
 import { definePlugin, optional, provide } from '@aalis/core';
 import { llm, type ModelRef } from '@aalis/api-llm';
 import type { IncomingMessage } from '@aalis/schema-message';
@@ -102,8 +105,14 @@ class MyAgent implements AgentService {
     // 先停下这些会话在跑的一轮、放掉排着的并按住它们，等落定再清，清完才放开
     await clear();
   }
+  async idle(_sessionId: string): Promise<void> {
+    // 等到这个会话空闲：之前交来的都落定，没有在跑的一轮、排着与待插入的
+  }
   async assignModel(_sessionId: string, _model: ModelRef): Promise<void> {
     throw new Error('不支持给会话指定模型');
+  }
+  async followUp(_sessionId: string, _ask: FollowUpAsk): Promise<FollowUpReply> {
+    throw new Error('不支持接着会话的上下文追问');
   }
 }
 
@@ -116,7 +125,7 @@ export default definePlugin({
 });
 ```
 
-default agent 用整个 service 注册（不是 per-entry）。自定义 `handleMessage` 必须在一轮开始时生成 `turnId` 并在上述钩子与事件里带上，归档输入时把回合交给 `archiveIncoming`，并把交回的那一条记在这一轮输入的 `archived` 上（连对话回滚按回合 id 与各条输入的 `archived` 认这一轮的输入，都没有的话删不掉它们），在 `agent:turn:after` 之前写这一轮的回合记录（`TurnRecord`，见 [api-agent](../api/api-agent.md#落库与外发的约定)；不写的话会话服务的历史里没有这一轮的结局），必须在四条终态路径都发 `agent:turn:after`，结局为 `error` 时在 `error` 里给一句原因。漏发的话，工作流的 agent 节点认不到结局、在指令落定时按没开轮失败，子代理不会回报父会话，出错的一轮收口为 completed 而不是 error，`lastReplyAt` 不更新，`lastTurn` 记为 silent，会话服务按 silent 收尾；不给原因的话，会话的 `lastTurn` 没有原因，界面上出错的会话写不出原因。
+default agent 用整个 service 注册（不是 per-entry）。自定义 `handleMessage` 必须在一轮开始时生成 `turnId` 并在上述钩子与事件里带上，归档输入时把回合交给 `archiveIncoming`，并把交回的那一条记在这一轮输入的 `archived` 上（连对话回滚按回合 id 与各条输入的 `archived` 认这一轮的输入，都没有的话删不掉它们），在 `agent:turn:after` 之前写这一轮的回合记录（`TurnRecord`，见 [api-agent](../api/api-agent.md#落库与外发的约定)；不写的话会话服务的历史里没有这一轮的结局），必须在五条终态路径都发 `agent:turn:after`，结局为 `error` 时在 `error` 里给一句原因。漏发的话，工作流的 agent 节点认不到结局、在指令落定时按没开轮失败，经 `session_send`、`subagent_create` 送达开的一轮向发件会话报成没有开这一轮，子代理里别的一轮不回报父会话，出错的一轮收口为 completed 而不是 error，`lastReplyAt` 不更新，`lastTurn` 记为 silent，会话服务按 silent 收尾；不给原因的话，会话的 `lastTurn` 没有原因，界面上出错的会话写不出原因。
 
 ## 5. 标准消费方式
 

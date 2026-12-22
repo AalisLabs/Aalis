@@ -56,12 +56,12 @@ export interface TranscribeResult {
 
 | 包 | 后端 | uses | priority |
 |---|---|---|---|
-| `@aalis/plugin-asr-openai` | OpenAI 兼容 `/audio/transcriptions`（OpenAI / Groq / 本地网关） | `optional: ['process','storage']`（`plugin-asr-openai/src/index.ts`） | 50 |
-| `@aalis/plugin-asr-whisper-cpp` | 本地 `whisper-cli` 二进制 + ffmpeg 转码 | `required: ['process','storage']`（`plugin-asr-whisper-cpp/src/index.ts`） | 80 |
+| `@aalis/plugin-asr-openai` | OpenAI 兼容 `/audio/transcriptions`（OpenAI / Groq / 本地网关） | `required: ['config','lifecycle','logger','network','provide']`、`optional: ['process','storage']`（`plugin-asr-openai/src/index.ts`） | 50 |
+| `@aalis/plugin-asr-whisper-cpp` | 本地 `whisper-cli` 二进制 + ffmpeg 转码 | `required: ['config','lifecycle','logger','network','process','provide','storage']`（`plugin-asr-whisper-cpp/src/index.ts`） | 80 |
 
 两者都在 `apply` 内 `caps.provide.use(asr, impl, { priority })` 注册（`plugin-asr-openai/src/index.ts`；`plugin-asr-whisper-cpp/src/index.ts`）。
 
-`uses` 一个 optional 一个 required 的原因：openai 后端只在「附件是本地路径/storage URI」时才需要 process/storage（base64/http 自带数据），所以可选；whisper-cpp 永远要落临时文件并跑 ffmpeg/whisper-cli，process/storage 是硬依赖。
+`process`、`storage` 一家写 optional、一家写 required 的原因：openai 后端只在「附件是本地路径/storage URI」时才需要 process/storage（base64/http 自带数据），所以可选；whisper-cpp 永远要落临时文件并跑 ffmpeg/whisper-cli，process/storage 是硬依赖。
 
 ### Consumer（标准消费点）
 
@@ -143,9 +143,9 @@ manifest 是双源的（`docs/concepts/manifest-metadata.md`）：
 
 ```jsonc
 // plugin-asr-openai/package.json
-"aalis": { "service": { "provides": ["asr"], "optional": ["process", "storage"] } }
+"aalis": { "service": { "provides": ["asr"], "required": ["config", "lifecycle", "logger", "network", "provide"], "optional": ["process", "storage"] } }
 // plugin-asr-whisper-cpp/package.json
-"aalis": { "service": { "provides": ["asr"], "required": ["process", "storage"] } }
+"aalis": { "service": { "provides": ["asr"], "required": ["config", "lifecycle", "logger", "network", "process", "provide", "storage"] } }
 ```
 
 ---

@@ -9,7 +9,7 @@ HTTP + SSE。Aalis 是常驻进程，stdio 已被日志占用，因此不使用 
 - SSE endpoint: `http://<bind>:<port>/sse`
 - POST messages: `http://<bind>:<port>/messages?sessionId=<这条连接的会话>`，整个地址由 SSE 流的第一条消息（`endpoint` 事件）给出
 
-> SSE 同时只支持一个活跃连接（协议标准），带对令牌的新连接会挤掉旧连接，旧连接的客户端再发来的请求回 404，不执行。
+> SSE 同时只支持一个活跃连接（本实现的限制），带对令牌的新连接会挤掉旧连接，旧连接的客户端再发来的请求回 404，不执行。
 
 ## 安全约束
 
@@ -52,7 +52,7 @@ plugins:
 ## 依赖
 
 - `@modelcontextprotocol/sdk` ^1.29.0
-- required 依赖：`tools`（在插件定义的 `uses` 里声明）
+- uses：`tools`、`logger`、`lifecycle`、`config`、`network`（监听端口经它开）；可选 `paths`（自报的服务端名字按应用名派生）
 
 ## 工具调用上下文
 

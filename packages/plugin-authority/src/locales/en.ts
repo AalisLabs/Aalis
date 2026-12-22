@@ -54,7 +54,7 @@ export default defineLocale<Source>()({
   ruleRemoved: 'Removed {rule} from the deny list',
   noRule: 'No such rule: {key}',
   capability: 'Capability',
-  patternHint: 'A capability key or wildcard, such as tool:shell_exec, command:level or tool:*',
+  patternHint: 'A capability key or wildcard, such as tool:exec, command:level or tool:*',
   levelHint: 'An integer, the higher the more permissions; 0 is the default and negative means banned',
   thresholdHint: "An integer, or owner (owner only); leave it empty to follow the plugin's declaration",
   normalLevel: 'Normal threshold',

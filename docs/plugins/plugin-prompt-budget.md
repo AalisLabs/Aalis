@@ -114,9 +114,8 @@ plugin-agent                             plugin-webui-server
 
 ## 实现复杂度
 
-- 总代码 < 140 行
 - 0 业务逻辑、0 计算，仅缓存最近一次事件
-- 运行时依赖：`@aalis/api-tools`（`tools` 描述符）、`@aalis/api-session-manager`（`sessionManager` 描述符与 `accessOf`）、`@aalis/schema-message`（时刻的写法）、`@aalis/util-bounded-map`；`@aalis/core` 为 peer
+- 运行时依赖：`@aalis/api-events`（`events` 描述符）、`@aalis/api-tools`（`tools` 描述符）、`@aalis/api-session-manager`（`sessionManager` 描述符与 `accessOf`）、`@aalis/schema-i18n`（界面文字的字典）、`@aalis/schema-message`（时刻的写法）、`@aalis/util-bounded-map`；`@aalis/core` 为 peer
 
 ## 何时启用
 

@@ -171,11 +171,13 @@ interface SessionFieldReader<S> {
 |---|---|---|---|---|
 | [plugin-agent](../plugins/plugin-agent.md) | `llm`（模型，全局层是本插件偏好）、`think` | 全部 | 1 级 | 跟随服务偏好；按模型的默认档 |
 | plugin-agent | `whileBusy`、`maxToolIterations`、`historyLimit` | 全部 | owner | 处理时追加；不限；0 |
-| [plugin-persona](../plugins/plugin-persona.md) | `persona` | 全部 | 1 级 | `default` |
-| plugin-persona | `systemPromptExtra`、`disableOutputFormat`、`clientSideJsonRendering` | 全部 | owner | 空；关；按角色卡 |
+| [plugin-persona](../plugins/plugin-persona.md) | `persona` | owner 会话与房间 | 1 级 | `default` |
+| plugin-persona | `systemPromptExtra`、`disableOutputFormat`、`clientSideJsonRendering` | owner 会话与房间 | owner | 空；关；按角色卡 |
+| [plugin-media](../plugins/plugin-media.md) | `visionMode`（看图方式）、`visionModel`（识图模型）、`backgroundVisionModel`（后台识图模型） | 全部 | owner | 自动；没选（回话时要描述的图看不了）；跟随识图模型 |
 | [plugin-tools](../plugins/plugin-tools.md) | `enabledToolGroups` | 全部 | owner | 在本机（WebUI、终端）建的会话全部分组，别的会话开声明为默认的分组 |
+| plugin-tools | `toolSwitches`（单个工具的开关） | 全部 | owner | 空，按分组 |
 | [plugin-skills](../plugins/plugin-skills.md) | `enabledSkills` | 全部 | owner | `['*']` |
-| [plugin-memory-summary](../plugins/plugin-memory-summary.md) | `compressAt` | 全部 | owner | 0.8 |
+| [plugin-memory-summary](../plugins/plugin-memory-summary.md) | `compressAt`、`compressWithSessionModel`（用会话的模型压缩） | 全部 | owner | 0.8；关 |
 | [plugin-checkpoint](../plugins/plugin-checkpoint.md) | `coverage`（记检查点的会话） | 全部 | owner | 按受众（`ownerOnly`） |
 | [plugin-session-manager](../plugins/plugin-session-manager.md) | 能读到的会话 `readScope`、自动带进来的会话 `passiveScope` | 全部 | owner | 全部；全部 |
 | [plugin-memory-history](../plugins/plugin-memory-history.md) | 被动注入 `injectEnabled` | 全部 | owner | 开 |

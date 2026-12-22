@@ -50,7 +50,8 @@
   "aalis": {
     "service": {
       "provides": [
-        "i18n"
+        "i18n",
+        "host-config-notes"
       ],
       "required": [
         "provide",

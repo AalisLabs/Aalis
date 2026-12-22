@@ -240,7 +240,7 @@ root 名不认识时抛「未知存储根」并附存储根列表；在只读的
 
 ### 宿主控制文件
 
-参考实现在存储地址的各方法的执行点兜底：不管经哪个根，数据目录的 `secrets.yaml` 读写都拒绝，`aalis.config.yaml` 拒绝写入（可以读）；按 (dev, ino) 比对，硬链接与符号链接都挡得住。删除、移动目录，或经 `resolveLocalPath` 以写的方式交出目录的本地路径时，子树里含受保护的文件也拒绝（以读的方式交出目录不查子树）。本机文件视图不经这道兜底，读写这两个文件按触及凭据判。细节见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)。
+参考实现在存储地址的各方法的执行点兜底：不管经哪个根，数据目录的 `secrets.yaml` 读写都拒绝，`aalis.config.yaml` 拒绝写入（可以读）；按 (dev, ino) 比对，硬链接与符号链接都挡得住。删除目录，或经 `resolveLocalPath` 以写的方式交出目录的本地路径时，子树里含受保护的文件也拒绝（以读的方式交出目录不查子树）。本机文件视图不经这道兜底，读写这两个文件按触及凭据判。细节见 [plugin-storage-local](../plugins/plugin-storage-local.md#宿主控制文件)。
 
 ---
 

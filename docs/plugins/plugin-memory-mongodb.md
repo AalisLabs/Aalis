@@ -34,7 +34,7 @@ export default definePlugin({
 | `claimFrom` | string | `''` | 认领库的归属：平时留空。库已归另一个数据目录时，先停掉那边的实例，再填它的路径；库里有数据却没有归属记录时填 `unowned`。启动一次即完成认领，之后删掉这一项。见下「库的归属」 |
 | `collection` | string | `'messages'` | 集合名：消息集合名称 |
 | `connectTimeoutMs` | number | `5000` | 连接超时（毫秒）：建立连接与服务器选择（serverSelection）的超时时间，两者共用此值 |
-| `rangeQueryLimit` | number | `500` | 范围查询返回上限：区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断 |
+| `rangeQueryLimit` | number | `500` | 范围查询返回上限：区间消息查询单次返回的最大条数。命中上限会静默截断 |
 | `crossSessionMaxLimit` | number | `1000` | 跨会话查询返回上限：跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限 |
 
 ## 特性

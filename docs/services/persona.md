@@ -2,7 +2,7 @@
 
 ## 1. 概述
 
-persona 服务负责把「角色卡」渲染成 system prompt，并在回复链路里解析结构化输出（JSON），把结果回填到回复字段与角色状态。角色卡是一份 YAML 定义的人设，包含名字、描述、性格、prompt、结构化输出格式与 skill 白名单。
+persona 服务负责把「角色卡」渲染成 system prompt，并在回复链路里解析结构化输出（JSON），把结果回填到回复字段与角色状态。角色卡是一份 YAML 定义的人设，包含名字、昵称、描述、性格、prompt 与结构化输出格式。
 
 - 服务注册名：`'persona'`，消费方经 `persona.use` 调用。
 - 契约包：`@aalis/api-persona`。
@@ -72,7 +72,7 @@ export const persona = defineService<PersonaService>('persona');
 
 ### 4.1 最小必须 vs 可选
 
-必须实现的是 `getSystemPrompt()` 与 `getPersonaName()`。只实现这两个，agent、cli、trigger 就能运行——trigger 只是少了几个昵称。
+必须实现的是 `getSystemPrompt()` 与 `getPersonaName()`。只实现这两个，agent、trigger 就能运行——trigger 只是少了几个昵称。
 
 其余带 `?` 的方法都是可选的。契约里结构化输出只有一个问询 `hasStructuredOutput?()`：如果你想支持 outputFormat 结构化输出，JSON 指令块写进 `getSystemPrompt()`，JSON 解析、回填、状态持久化与重试发生在参考实现自己注册的 `agent:reply:before` 中间件里，而不是 agent 替你完成的。你的 provider 要复刻这套行为，就得自己挂同名钩子，并实现 `hasStructuredOutput()`，会话服务据此在流式期间不显示信封原样。
 
@@ -131,15 +131,15 @@ export default definePlugin({
 ## 5. 标准消费方式
 
 - 业务句柄是活的。`persona.use` 的选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
-- persona 是可选依赖。在 `uses optional` 里声明它（agent、cli 与两个触发插件都如此），使用前先看 `persona.present` 并给出降级值。agent 的降级是只用 base prompt，cli 的降级是 `?? 'Aalis'`。
+- persona 是可选依赖。在 `uses optional` 里声明它（agent 与两个触发插件都如此），使用前先看 `persona.present` 并给出降级值。agent 的降级是只用 base prompt，触发插件的降级是点名识别只用别名。
 - 可选方法先判存在再调。接口里除两个核心方法外全带 `?`，统一写成 `persona?.getNickNames?.()`，因为第三方 provider 可能没有实现。
-- 注意错误边界。跨会话与可选读取统一用 `try/catch` 后静默忽略（persona 自身读 session-manager 就这么处理），不要让 persona 不可用拖垮主链路。
+- 注意错误边界。读 persona 抛错时记一条 warn、按缺席降级（触发插件共用的 `createBotNames` 就这么处理），不要让 persona 不可用拖垮主链路。
 
 ## 6. 能力 / 风险 → 影响
 
 **角色卡只在存储的内容目录里找。** 参考实现只在 `self:/persona/`（`caps.storage.use.content`，即数据目录的 `self/persona`）这一个目录下找卡，目录不能配置。读卡时经 `caps.storage.use`，按 URI 路由。需要注意 storage 不是沙箱：路径授权由 storage 的 root 权限位决定，persona 能读到哪些卡取决于你授予的 root。详见 `docs/concepts/storage-uri-grammar.md` 与 `docs/services/storage.md`。
 
-**跨会话身份隔离（防止会话间串档）。** 参考实现把当前消息的会话身份（platform、sessionId、群号、自身与发送者的角色头衔）放进 `AsyncLocalStorage`，并在一轮开始的 `agent:turn:before` 用 `runWithIdentity()` 包住后续的异步链。这样身份能穿透 `await` 而不串，并发会话各自隔离，从而杜绝把 A 会话的发送者信息泄漏进 B 会话的 LLM 提示。会话管理在场时，平台取它记下的出生平台（子会话取根会话的）；记下的聊天窗口是多方会话时，群号取窗口的目标；类型名在消息上没有时（定时、工作流、空闲这类合成回合不经适配器）取聊天窗口的类型。这些只用于提示词，不写回消息。会话事实取自开轮的输入；说话人事实（发送者 ID、昵称、群身份与头衔）只在这一轮各条输入的说话人相同时写，几个人的话一起开的一轮没有单一的当前发送者，不写。
+**跨会话身份隔离（防止会话间串档）。** 参考实现把当前消息的会话身份（platform、sessionId、群号、自身与发送者的角色头衔）放进 `AsyncLocalStorage`，并在一轮开始的 `agent:turn:before` 用 `runWithIdentity()` 包住后续的异步链。这样身份能穿透 `await` 而不串，并发会话各自隔离，从而杜绝把 A 会话的发送者信息泄漏进 B 会话的 LLM 提示。会话管理在场时，平台取它记下的出生平台（子会话取根会话的），会话类型取它记下的聊天窗口的类型，窗口是多方会话时群号取窗口的目标；消息上的类型名不算数，没有聊天窗口时（WebUI、终端，或没装会话管理）不写会话类型与群信息。这些只用于提示词，不写回消息。群名、自己的群身份与头衔取自开轮的输入；说话人事实（发送者 ID、昵称、群身份与头衔）只在这一轮各条输入的说话人相同时写，几个人的话一起开的一轮没有单一的当前发送者，不写。
 
 ::: warning 安全要点
 这是一处安全约束。第三方 provider 若也注入会话上下文，必须保证同等的隔离——不要用裸实例字段存储「当前会话」。
@@ -159,7 +159,7 @@ export default definePlugin({
 
 **YAML 解析失败会点名告警，但不会阻止启动。** `tryLoadCardFromUri` 把「读不到文件」与「读到了但解析不出对象」分开：前者是候选路径探测的正常结果（静默），后者 warn 出 uri 与原因后跳过该卡。顶层不是对象（标量/数组）的卡按解析失败处理，不再被当成全空卡加载。启动时主角色卡解析失败则回退内置 default，日志说的是「存在但解析失败」而非「未找到」。运行中主角色卡被删或写坏时不回退：已载入的那份继续生效，直到它重新解析成功或重启。
 
-**启动时找不到主角色卡则回退到内置 default。** 此时 name 为 `Aalis`，不会报错。另外，卡没写名字时 `getPersonaName()` 返回空串，不给兜底的名字：点名检测跳过空串，要显示名字的一方自己兜底（关系图与档案的提取提示写「机器人」）。
+**启动时找不到主角色卡则回退到内置 default。** 此时 name 是应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`），不会报错。另外，卡没写名字时 `getPersonaName()` 返回空串，不给兜底的名字：点名检测跳过空串，要显示名字的一方自己兜底（关系图与档案的提取提示写「机器人」）。
 
 **`reply: true` 必须有且仅有一个。** `parseRawOutputFormat` 取最后一个 `reply:true` 的 key 作为 `replyField`。如果没有任何 reply 字段，整段 outputFormat 作废并返回 `undefined`。存在多个 reply 字段时不会报错，但只有最后一个生效。
 

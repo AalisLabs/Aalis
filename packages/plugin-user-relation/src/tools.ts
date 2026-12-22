@@ -909,7 +909,7 @@ export function registerRelationTools(
           '查「某人所在小圈子里其他活跃成员是谁」。按主社群查找，按 PageRank 降序排列。',
           '典型场景：「X 平时跟谁混」、「X 的核心朋友圈」、「找跟 X 同圈子的 KOL」。',
           '注意：',
-          '- 社群标签由 evictByQuota 周期性写入，新人/冷门人可能还没有标签，此时返回 communitySize=0、peers=[]。',
+          '- 只取得到部分图的一轮里社群现算，人人都有。取全图的一轮（这一轮的人都够工具的普通门槛）读按配额清理时写下的社群标签，之后才出现的人还没有，此时返回 communitySize=0、peers=[]。',
           '- communityId 是不透明字符串（c0/c1/...），**仅在同一批次内可比**，不要持久化使用。',
           '- 只返回 person 类型成员；事件/实体也有 communityId 但用户视角无意义。',
         ].join('\n'),
@@ -948,7 +948,7 @@ export function registerRelationTools(
           '判断两人是否同社群 + 各自社群规模。同社群 = 主社群编号一致。',
           '典型场景：「X 和 Y 是同一波人吗」、「他俩跨圈了吗」。',
           '想要具体最短路径请改用 user_relation_find_path；本工具只回答「圈层归属」。',
-          '注意：未跑过 evictByQuota 的节点 communityId 为 null。',
+          '注意：取全图的一轮（这一轮的人都够工具的普通门槛）读按配额清理时写下的社群标签，之后才出现的人 communityId 为 null；只取得到部分图时社群现算，没有这种情况。',
         ].join('\n'),
         parameters: {
           type: 'object',

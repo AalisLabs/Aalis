@@ -106,7 +106,7 @@ async function run({ tools, logger, lifecycle, config: rawConfig, network, paths
   const config: Config = parseConfig(configSchema, rawConfig.use, logger.use);
   if (!config.bind.trim()) throw configError(t('bindEmpty'));
 
-  // SSE 同时只支持一个活跃连接（标准约束）；新连接挤掉旧的
+  // SSE 同时只支持一个活跃连接（本实现的限制）；新连接挤掉旧的
   let currentTransport: SSEServerTransport | undefined;
   let mcpServer: McpServer | undefined;
 

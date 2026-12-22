@@ -37,7 +37,7 @@ export default defineLocale<Source>()({
   pageLanguage: 'en',
   loginTitle: '{app} WebUI sign-in',
   loginHint:
-    'The login token is in state/webui/access.txt under the data directory; the startup log line “Login token written” gives its full path. A fixed token is stored in secrets.yaml under the data directory.',
+    'The login token is in state/webui/access.txt under the data directory. A fixed token is stored in secrets.yaml under the data directory.',
   tokenPlaceholder: 'Login token',
   loginButton: 'Sign in',
   tokenWrong: 'Incorrect login token',

@@ -65,7 +65,8 @@ const LIST_STATS = 16;
  *    表示文件，避免到处写宿主机绝对路径。
  * 2. 在每条 API 内对 `..` 穿越做规范化与校验，防止"workspace:/../../etc/passwd"
  *    这类逻辑越界 bug。
- * 3. 把所有读/写/删过一道 logger，作为统一审计点。
+ * 3. 写、建目录、移动、删与按流读各记一行 info 日志，作为统一审计点；存储地址的列目录、取属性与整份读只抽样记 debug，按区间读与本机
+ *    文件视图的读不记。
  * 4. 存储地址的各方法上宿主控制文件的执行点兜底：不管经哪个根进来，密钥文件读写都拒，主配置拒写（见 {@link HostFileGuard}）。
  * 5. 按触及凭据开本机文件视图（{@link LocalView}）：文件工具按真实路径读写，每次操作只按凭据再核一次，改动交检查点。
  *
@@ -135,22 +136,22 @@ function parseUri(uri: string): { root: string; relPath: string } {
  * - 文件本身：按 (dev, ino) 比，硬链接与符号链接都挡得住；文件还不存在时按真实路径比（按 api-reach 的 foldPath 折叠后比，
  *   macOS 与 Windows 的卷默认不分大小写），落在控制文件路径之下的也拒（不许把它建成目录）；
  *   ino 按 bigint 取：Windows 的 64 位文件 ID 转成 number 会丢低位，不同文件可能撞号；
- * - 整个子树：删除、移动、改名一个目录，或以写、删的方式把目录的本地路径交给别的工具时，按目录身份 (dev, ino)
+ * - 整个子树：删除一个目录，或以写的方式把目录的本地路径交给别的工具时，按目录身份 (dev, ino)
  *   看它是不是控制文件的祖先目录。按身份而不按路径比：macOS 的 firmlink 与 bind mount 给同一个目录不同的路径。指到目录的
- *   链接不查子树：删、移的是链接本身。
+ *   链接不查子树：删的是链接本身。
  * 控制文件每次现查：主配置保存时整份换掉，inode 会变。
  */
 class HostFileGuard {
   constructor(private readonly files: { secrets: string; config: string }) {}
 
   /**
-   * `read`：读内容（只挡密钥文件）；`write`：写、删、移动（两个都挡）；`subtree`：目标本身是目录（不是指到目录的链接）时连子树
+   * `read`：读内容（只挡密钥文件）；`write`：写、删、建目录（两个都挡）；`subtree`：目标本身是目录（不是指到目录的链接）时连子树
    * 一起查。
    */
   async check(abs: string, mode: 'read' | 'write', subtree = false): Promise<void> {
     const guarded = mode === 'read' ? [this.files.secrets] : [this.files.secrets, this.files.config];
     const target = await identify(abs);
-    // 子树只对目录本身查：最后一段是链接时删、移的是链接，它指到的子树不动
+    // 子树只对目录本身查：最后一段是链接时删的是链接，它指到的子树不动
     const directory = subtree && (await lstatOf(abs))?.isDirectory() ? target.stat : undefined;
     for (const file of guarded) {
       const control = await identify(file);

@@ -6,7 +6,7 @@
 
 为什么单独抽出 `-api` 包。如果 storage、commands 等下游插件必须直接 runtime depend 实现包 `plugin-doctor` 才能注册检查项，就会形成「实现包 ↔ 业务插件」的双向耦合。doctor 仿照 storage-api、commands-api 的做法，把类型和一个 `doctor.use.registerCheck` helper 抽到 `-api`，业务插件只依赖契约，doctor 自身不反向硬依赖任何业务插件。
 
-参考实现是 `@aalis/plugin-doctor`，它是唯一的 provider，内置 `env.node`、`env.platform`、`plugins.status`、`services.preferences` 四条与领域无关的检查。典型 consumer 是注册检查项的插件，例如 `@aalis/plugin-storage-local` 注册 `storage.roots` 探测可写性。
+参考实现是 `@aalis/plugin-doctor`，它是唯一的 provider，内置 `env.node`、`env.platform`、`plugins.status`、`services.preferences`、`config.secrets` 五条与领域无关的检查。典型 consumer 是注册检查项的插件，例如 `@aalis/plugin-storage-local` 注册 `storage.roots` 探测可写性。
 
 ---
 

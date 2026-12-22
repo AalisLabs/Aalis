@@ -9,7 +9,7 @@ const SOURCE = {
   readSecrets: '不能经存储读取宿主的密钥文件（只经宿主读写）',
   writeSecrets: '不能经存储修改宿主的密钥文件（只经宿主读写）',
   writeConfig: '不能经存储修改宿主的主配置（只经宿主修改）',
-  containsControl: '目录里有宿主的密钥文件或主配置，不能经存储删除、移动或交出写权限',
+  containsControl: '目录里有宿主的密钥文件或主配置，不能经存储删除或交出写权限',
   notDirectory: '不是目录',
   notEmpty: '目录不是空的',
   readDirectory: '不能读取目录',

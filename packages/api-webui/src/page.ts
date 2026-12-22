@@ -56,7 +56,8 @@ export interface PanelSession {
  * - `link`：只认 http、https，新标签打开，其余按文本；`status`：{@link StatusValue}；`code`：等宽；
  *   `long-text`：单行省略，可以展开；
  * - `image`：值是存储地址，宿主换成 `/api/media` 地址，按需懒加载；
- * - `file`：值是存储地址，宿主换成下载句柄（{@link FileCell}）。插件私有数据的根（data、pluginData）里的文件不签发，只显示名字。
+ * - `file`：值是存储地址，宿主换成下载句柄（{@link FileCell}）。插件私有数据与日志的根（data、pluginData、logs）里的
+ *   文件不签发，只显示名字。
  *
  * 值也可以是字符串数组：按界面的语言连成一句列出，`code` 等宽，`long-text` 可展开，别的种类按文字；空数组按空值；`image`、`file` 不收。
  */

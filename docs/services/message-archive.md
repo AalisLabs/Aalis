@@ -226,7 +226,7 @@ export default definePlugin({
         }
         if (!message) return undefined; // 删过的会话不记
         announce(incoming, message);
-        return { message };
+        return message;
       },
       recordOutbound: msg => recordOutbound(msg, false),
     };

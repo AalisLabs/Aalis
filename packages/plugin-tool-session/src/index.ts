@@ -284,7 +284,7 @@ function registerSessionHistoryTools(
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 1 级起可用，范围外只限 owner；不弹确认
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 1 级起可用、不确认，范围外只限 owner、由守卫一律要确认
     policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
     handler: async (args, callCtx) => {

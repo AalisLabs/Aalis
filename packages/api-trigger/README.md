@@ -21,7 +21,7 @@ pnpm add @aalis/api-trigger
 import { trigger } from '@aalis/api-trigger';
 ```
 
-触发插件：规则判定 `@aalis/plugin-trigger-policy`；模型判定 `@aalis/plugin-trigger-laya`（仓库内私有插件，不发布到 npm）。
+触发插件：规则判定 `@aalis/plugin-trigger-policy`；模型判定 `@aalis/plugin-trigger-laya`。
 
 ## 文档
 

@@ -184,6 +184,7 @@ interface OutgoingMessage {
 ```ts
 'inbound:message':           [message: IncomingMessage]
 'inbound:message:archived':  [data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message & { timestamp: number } }]
+'assistant:message:archived': [data: { sessionId: string; message: Message }]
 'outbound:message':          [message: OutgoingMessage]
 'outbound:delivered':        [message: OutgoingMessage]
 'outbound:stream':           [chunk: StreamChunkMessage]
@@ -191,6 +192,8 @@ interface OutgoingMessage {
 ```
 
 `inbound:message:archived` 是入站消息记成了最终的样子：存档的 `archiveIncoming` 记下新一条、补完或在它到的位置另记一到就记下的那一条时发，每条一次。一到就记下（`recordArrival`）时不发；之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。`archivedMessage` 是写下的那一条，带写下的时间戳：按时间从会话历史里往后读的一方（画像与关系图的提取窗口）据此认出这一条。
+
+`assistant:message:archived` 是她的一条记进了会话历史：存档的 `saveMessage` 与 `recordOutbound` 写下 role 为 `assistant`、有正文且不带工具调用的一条之后发，工具调用前的话不发。
 
 `session:step` 是会话里要等上一阵的一步处理的进度（识别附件、压缩上下文等），负载 `SessionStepMessage { sessionId, stepId, kind, status, text }`。做这一步的一方在真的开始时报 `start`，等这次派发完（`emit` 返回）再报一次 `done` 或 `error`，不等的话结束可能比开始先到某个订阅方；没开始的不报，报了 `start` 的要报结束，不报的话订阅方一直当它还在做。`stepId` 由报的一方生成，在这个会话里不与别的步重复，同一步的几次上报相同；`kind` 是这一步的种类，同一种处理用同一个名字；`text` 是给人看的一句（字符串，或按读者语言显示的文字对象），`start` 时写正在做什么，`done`、`error` 时写结果。任何插件都可以报；订阅方据此显示正在做什么（会话服务画成时间线上的一行，见 [plugin-session-server](../plugins/plugin-session-server.md)），没有订阅方时照常。
 
@@ -328,7 +331,7 @@ const DIRECTIVE_KINDS: ReadonlyArray<string>; // [CrossSessionDelegation, HostNo
 
 `DIRECTIVE_KINDS` 是宿主或系统撰写、不是任何人发言的指令类 kind：
 
-- 归档消息的 `kind` 属于它时，抽取（用户事实、指令、关系）与记忆扩窗一律跳过，跨会话读取（plugin-memory-history 的注入与 `recent_messages`、plugin-user-relation 的跨会话窗口）不带别的会话的这类消息；
+- 归档消息的 `kind` 属于它时，抽取（用户事实、指令、关系）与记忆扩窗一律跳过，跨会话读取（plugin-memory-history 的注入与 `recent_messages`）不带别的会话的这类消息；
 - 请求期消息的 `metadata.injector` 属于它时，就是本轮的指令块：`turn-context`、`turn-hint` 两个锚位落在它之前，agent 裁剪时不缩不删，DeepSeek 提供者不把它改成 user。
 
 自己拼历史交给模型抽取的插件，应按这个常量过滤，不要只写其中一个 kind。

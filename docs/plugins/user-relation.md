@@ -263,7 +263,7 @@ $$
 | `senderNeighborhoodEdgeLimit` | number | `8` | 候选人 1 跳邻居展示上限：提取时，对窗口内每位已知发言人附带其 1 跳邻居子图（已关联的事件/实体/人际关系，按权重降序），上限条数。0 = 关闭 |
 | `extractionModel` | llm-ref | — | 提取使用的模型：建议挑一个具备 chat 能力的便宜模型；留空则使用默认的对话模型 |
 | `consolidationModel` | llm-ref | — | 整理使用的模型：整理关系图用的模型，用来核验别名、推断实体层级与重写合并后的摘要。留空时整理只规整旧边，别名与层级只统计候选、不改图。 |
-| `consolidationAutoLink` | boolean | `false` | Consolidate autoLink：开启且配置了整理模型时，经模型核验后自动合并别名、建层级边；没配整理模型时只统计候选、不改图。 |
+| `consolidationAutoLink` | boolean | `false` | Consolidate autoLink：开启且配置了整理模型时，经模型核验后自动合并别名；名字包含的层级边不看这个开关，配了整理模型就核验后建。没配整理模型时只统计候选、不改图。 |
 | `consolidationSkipLowScorePairs` | boolean | `true` | 整理：跳过低分候选：开启时，两端综合分都低于阈值的别名候选不交给模型核验，以节省模型调用。默认开启。 |
 | `consolidationLowScoreThreshold` | number | `0.2` | 整理：低分阈值：综合分低于这个值算低分，取 0 到 1，默认 0.2。设 0 即不跳过；只在开启「整理：跳过低分候选」时生效。 |
 | `consolidateAfterEviction` | boolean | `true` | 淘汰前自动整理：自动淘汰前先整理一次关系图（去重、规整边、推断层级），再执行淘汰。 |

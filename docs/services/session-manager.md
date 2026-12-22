@@ -580,7 +580,7 @@ export default definePlugin({
 "keywords": ["aalis", "aalis-plugin"],
 "aalis": {
   "service": {
-    "required": ["config", "events", "hooks", "lifecycle", "logger", "memory", "provide"],
+    "required": ["config", "events", "hooks", "lifecycle", "logger", "memory", "provide", "services"],
     "optional": ["agent", "commands", "contributions", "host-config", "i18n", "llm", "platform", "session-settings", "storage"],
     "provides": ["session-attachments", "session-manager"]
   }

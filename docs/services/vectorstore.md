@@ -24,7 +24,7 @@ export interface VectorSearchResult {
 // VectorStoreService（index.ts）
 export interface VectorStoreService {
   add(vector: number[], metadata: Record<string, unknown>): Promise<void>;
-  search(queryVector: number[], topK: number): Promise<VectorSearchResult[]>;
+  search(queryVector: number[], topK: number, filter?: Record<string, unknown>): Promise<VectorSearchResult[]>;
   size(): Promise<number>;
   clear(): Promise<void>;
   deleteByFilter?(filter: Record<string, unknown>): Promise<number>; // 可选
@@ -37,7 +37,7 @@ export interface VectorStoreService {
 方法语义（以契约注释 + 参考实现为准）：
 
 - `add(vector, metadata)`：追加一条向量。契约**未规定唯一性/去重**——同向量重复 `add` 会得到多条记录。元数据是后续 `search` 结果与 `deleteByFilter` 的唯一寻址依据。
-- `search(queryVector, topK)`：返回**最多** topK 条，按 `score` 降序。`score` 约定为**余弦相似度**（见 §6 跨后端可比性）。
+- `search(queryVector, topK, filter?)`：返回**最多** topK 条，按 `score` 降序。给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。实现方要认它：memory-vector 只召回本会话树时按会话逐个带着它查，不认的话每次交回的都是全库最近的一批，被别的会话占满时本会话的召回不到。`score` 约定为**余弦相似度**（见 §6 跨后端可比性）。
 - `size()`：当前向量总数。
 - `clear()`：清空全部数据。
 - `deleteByFilter?(filter)`：删除「metadata 中 filter 的每个键都精确相等」的条目，返回删除条数。是**可选方法**——消费者调用前必须判存在性（`!!store.deleteByFilter`）。语义是「全部键匹配才删」，flat 与 lancedb 实现一致（flat `index.ts`、lancedb `index.ts`）；**空 filter 返回 0、不删任何东西**（防误清全库，两实现均如此）。
@@ -91,8 +91,14 @@ class MyVectorStore implements VectorStoreService {
     this.rows.push({ vector, metadata });
   }
 
-  async search(queryVector: number[], topK: number): Promise<VectorSearchResult[]> {
-    const scored = this.rows.map(r => ({ score: cosine(queryVector, r.vector), metadata: r.metadata }));
+  async search(
+    queryVector: number[],
+    topK: number,
+    filter: Record<string, unknown> = {},
+  ): Promise<VectorSearchResult[]> {
+    const scored = this.rows
+      .filter(r => Object.entries(filter).every(([k, v]) => r.metadata[k] === v))
+      .map(r => ({ score: cosine(queryVector, r.vector), metadata: r.metadata }));
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, Math.min(topK, scored.length));
   }

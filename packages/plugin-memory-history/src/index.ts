@@ -84,7 +84,7 @@ const configSchema = defineConfig({
 /** 工具名硬编码：避免运行期改名导致 prompt/agent hardcode 失效，与其他插件（subagent/scheduler/todo 等）保持一致 */
 const TOOL_NAME = 'recent_messages';
 /**
- * 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：范围内 1 级起可用，范围外只限 owner；不弹确认
+ * 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：范围内 1 级起可用、不确认，范围外只限 owner、由守卫一律要确认
  */
 const TOOL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
 /**

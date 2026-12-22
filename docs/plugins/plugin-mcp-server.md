@@ -94,7 +94,7 @@ MCP 协议不传 session / user 概念，server 每次调用注入合成 `ToolCa
 ## 依赖
 
 - `@modelcontextprotocol/sdk` ^1.29.0
-- uses required: `tools`
+- uses required：`tools`、`logger`、`lifecycle`、`config`、`network`（监听端口经它开）
 - uses optional：`paths`（`@aalis/api-host-paths`）：自报的服务端名字是 `<应用名>-mcp-server`（宿主不提供时应用名是 `aalis`）
 
 ## 已知限制

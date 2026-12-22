@@ -6,7 +6,7 @@
 
 - 服务注册名：`'trigger'`（描述符 `trigger`）
 - 契约包：`@aalis/api-trigger`（描述符、服务接口，以及触发插件共用的函数）
-- 触发插件：`@aalis/plugin-trigger-policy`（规则：点名、计数与评分，另有闲置主动开口）；仓库内的私有插件 `@aalis/plugin-trigger-laya`（模型：经本机侧车由 Laya 模型判定，不发布到 npm，说明见该包 README）
+- 触发插件：`@aalis/plugin-trigger-policy`（规则：点名、计数与评分，另有闲置主动开口）；`@aalis/plugin-trigger-laya`（模型：经本机侧车由 Laya 模型判定，侧车与模型不在包里、要另外放好，说明见该包 README）
 - 相邻相位：`inbound:command` → `inbound:trigger`（生效的触发插件）→ `inbound:flow`（flow-control）→ `inbound:dispatch`。
 
 ## 2. 契约
@@ -41,7 +41,7 @@ export const trigger = defineService<TriggerService>('trigger');
 | 插件 | 标签 | 优先级 | 判定 |
 |---|---|---|---|
 | `@aalis/plugin-trigger-policy` | 「规则（计数/评分）」 | 0 | 点名直接开口，否则按计数与活跃指数；同步判定。另有闲置主动开口 |
-| `@aalis/plugin-trigger-laya`（私有） | 「Laya 模型」 | -10 | 模型分数 ≥ 阈值即开口，点名不强制开口（指令接着走的那条不问模型、直接开口）；判定不了时只回点名 |
+| `@aalis/plugin-trigger-laya` | 「Laya 模型」 | -10 | 模型分数 ≥ 阈值即开口，点名不强制开口（指令接着走的那条不问模型、直接开口）；判定不了时只回点名 |
 
 两个都启用、没有偏好时 trigger-policy 生效（见 §5）。
 
@@ -122,7 +122,7 @@ export default definePlugin({
 
 ## 5. 行为不变量
 
-- **二选一**。选中哪一家按服务的挑选规则：本插件偏好 > 全局偏好 > 优先级 > 位次。每条消息只由生效者判定；不生效的触发插件对这条消息不做任何事。两者都启用、没有偏好时由 trigger-policy 生效（Laya 的优先级 -10 低于它的 0，两者都是插件里的常量，选哪个只用偏好；从源码运行时 Laya 会被自动发现并启用，但默认不生效）；想用 Laya，在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`，或在 WebUI 设置「系统」的服务偏好里切换 `trigger`。
+- **二选一**。选中哪一家按服务的挑选规则：本插件偏好 > 全局偏好 > 优先级 > 位次。每条消息只由生效者判定；不生效的触发插件对这条消息不做任何事。两者都启用、没有偏好时由 trigger-policy 生效（Laya 的优先级 -10 低于它的 0，两者都是插件里的常量，选哪个只用偏好；装上的 Laya 默认启用，但默认不生效）；想用 Laya，在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`，或在 WebUI 设置「系统」的服务偏好里切换 `trigger`。
 - **生效者每次入站只取一次**。`isActiveTrigger` 在相位里先跑到的触发插件处取下 trigger 选中那一条的 id，以这次入站的相位数据为键记下（api-trigger 模块内的 `WeakMap`，经全局符号表取同一个对象：契约包装了两份、两个触发插件各用一份时仍共用这张表），后跑到的沿用它。判定途中切换偏好、停用或重载触发插件时，同一条消息不会被两个触发插件各判一次：在途消息由取下的那个判完；它若在轮到自己之前就被停用（中间件已从链上撤下），这条消息不经判定直接放行。
 - **切换即时生效**。在 WebUI 设置「系统」的服务偏好里把 `trigger` 切到另一个触发插件，下一条消息起由它判定；停用生效的触发插件，下一条消息由剩下的接手。手改 `aalis.config.yaml` 的 `servicePreferences` 随配置热重载生效。不要给单个触发插件设 `trigger` 的本插件偏好：生效者由相位里先跑到的那个触发插件按它自己的选择取下，各插件的选择不同时，谁生效取决于哪个先跑到。
 - **owner 自己的会话不经本相位**。房间类别为 `owner-only` 的会话由 plugin-gateway 跳过 `inbound:trigger`（[结构性放行](../plugins/plugin-gateway.md#结构性放行)），触发插件收不到这些消息，不必按平台或生效范围另做判断。

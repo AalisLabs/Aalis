@@ -34,7 +34,7 @@ plugins:
 ## 依赖
 
 - `@modelcontextprotocol/sdk`
-- uses：`tools`（api-tools / plugin-tools）、`logger`、`lifecycle`、`config`；可选 `hostConfig`（`mcp_set_server_enabled` 经它的 `applyPluginConfig` 改配置并落盘）
+- uses：`tools`（api-tools / plugin-tools）、`logger`、`lifecycle`、`config`、`network`（给 MCP 服务器子进程按本实例的出口写代理变量）；可选 `hostConfig`（`mcp_set_server_enabled` 经它的 `applyPluginConfig` 改配置并落盘）、`paths`（自报的客户端名字按应用名派生，`mcp_set_server_enabled` 从它取主配置文件的路径）、`reach`（`mcp_set_server_enabled` 靠它判能不能写主配置文件）、`webui`（发连不上的提示）；`hostConfig`、`paths`、`reach` 有一个不在，`mcp_set_server_enabled` 就用不了
 
 ## 注意
 

@@ -115,7 +115,7 @@ interface GatewayService {
 }]
 ```
 
-供遥测插件订阅，主流程对 observer 异常零容忍——observer 报错不影响入站处理。
+供遥测插件订阅；订阅方抛错不影响入站处理。
 
 ## 典型用法
 

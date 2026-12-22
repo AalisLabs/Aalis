@@ -88,7 +88,7 @@ export default definePlugin({
     document: optional(ownHostConfig),
     /** 后台任务登记写进插件数据；没有时只记在内存里 */
     storage: optional(storage),
-    /** 工具分组哪一层都没设时看根会话从哪里建的，限场所的工具按会话的场所出现；缺席时分组一律不开，限场所的工具不出现 */
+    /** 工具分组哪一层都没设时看根会话从哪里建的，限场所的工具按会话的场所出现；缺席时只开默认开的几组，限场所的工具不出现 */
     sessionManager: optional(sessionManager),
     /** 后台任务的结束通知只有它收；缺席时不发，日志写明没送到 */
     gateway: optional(gateway),

@@ -16,7 +16,7 @@ const SOURCE = {
   connectTimeoutMsLabel: '连接超时（毫秒）',
   connectTimeoutMsDescription: '建立连接与服务器选择（serverSelection）的超时时间，两者共用此值',
   rangeQueryLimitLabel: '范围查询返回上限',
-  rangeQueryLimitDescription: '区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断',
+  rangeQueryLimitDescription: '区间消息查询单次返回的最大条数。命中上限会静默截断',
   crossSessionMaxLimitLabel: '跨会话查询返回上限',
   crossSessionMaxLimitDescription: '跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限',
   databaseTooLong: 'MongoDB 库名 {database} 超过 63 字节的上限：请给 {instance} 另配一个短些的 database',
