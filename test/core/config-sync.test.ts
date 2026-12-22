@@ -965,7 +965,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await app.stop();
   });
 
-  describe('后缀实例以配置文件为准：没有配置段的卸载，重新出现的登记', () => {
+  describe('没有配置段的实例：后缀实例卸载、段重新出现时登记，正在关的主实例不碰', () => {
     /** slowToClose：这个实例的清理要等一会儿；给了 hold 就等到它兑现，关它的动作在那之前不返回 */
     function fixture(plugins: Record<string, Record<string, unknown>>, slowToClose?: string, hold?: Promise<void>) {
       let push: ((next: Record<string, unknown>) => void) | undefined;
@@ -1057,6 +1057,61 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       expect(f.app.plugins.getPlugin('multi')?.config).toEqual({ port: 8080 });
       expect(f.saved.at(-1)?.plugins).toEqual({ multi: { port: 8080 } });
       await f.app.stop();
+    });
+
+    describe('主实例正在关', () => {
+      /** 只有主实例，清理要等 finish 才返回；closing 是让它关的那个动作，deleted 时动作发出之后经文档删掉它的配置段 */
+      async function closing(action: 'unload' | 'reload', deleted: boolean) {
+        const gate = deferred();
+        const f = fixture({ multi: { port: 8081 } }, 'multi', gate.promise);
+        await registerFromDoc(f.app, f.store, f.multi);
+        const done = Promise.resolve(f.app.plugins[action]('multi'));
+        if (deleted) f.store.removePluginConfig('multi');
+        await macrotask();
+        expect(f.app.plugins.getPlugin('multi')?.state).toBe('deactivating');
+        const finish = async () => {
+          gate.resolve();
+          await done;
+          await f.settled();
+        };
+        return { ...f, finish };
+      }
+
+      it('卸载并删掉了配置，还没关完时文件别处改了：不按默认值把它的配置段写回来', async () => {
+        const f = await closing('unload', true);
+        f.edit({ other: { a: 1 } });
+        await f.finish();
+        expect(f.app.plugins.getPlugin('multi')).toBeUndefined();
+        expect(f.store.get('plugins')).toEqual({ other: { a: 1 } });
+        expect(f.saved.filter(s => Object.hasOwn(s.plugins, 'multi'))).toEqual([]);
+      });
+
+      it('重启途中，它的配置段早先删了：这一轮不碰它，照原来的配置起来', async () => {
+        const f = await closing('reload', true);
+        f.edit({ other: { a: 1 } });
+        await f.finish();
+        expect(f.store.get('plugins')).toEqual({ other: { a: 1 } });
+        expect(f.applied).toEqual(['multi {"port":8081}', 'multi {"port":8081}']);
+        await f.app.stop();
+      });
+
+      it('重启途中，配置段是这一次手改删掉的：照常按默认值补上，起来就是它', async () => {
+        const f = await closing('reload', false);
+        f.edit({});
+        await f.finish();
+        expect(f.store.get('plugins')).toEqual({ multi: { port: 8080 } });
+        expect(f.applied.at(-1)).toBe('multi {"port":8080}');
+        await f.app.stop();
+      });
+
+      it('重启途中，早先删掉的配置段这一次手改又写了回来：照文件的来', async () => {
+        const f = await closing('reload', true);
+        f.edit({ multi: { tag: 'x' } });
+        await f.finish();
+        expect(f.store.get('plugins')).toEqual({ multi: { port: 8080, tag: 'x' } });
+        expect(f.app.plugins.getPlugin('multi')?.config).toEqual({ port: 8080, tag: 'x' });
+        await f.app.stop();
+      });
     });
 
     it('外部编辑器半截写入卸掉的实例，随下一次完整写入按文件重新登记', async () => {

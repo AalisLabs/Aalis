@@ -35,6 +35,23 @@ export function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
   return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(store.get('plugins'), instanceId);
 }
 
+/**
+ * 正在关、配置段在这一次变更之前就删了的（市场卸载并删配置时先删段，不等它关完），这一轮热重载不碰：它不是缺配置的，
+ * 补默认值会把删掉的段写回文件。重启、停用途中的也显示正在关，从状态上分不出是哪一种，段是这一次手改删掉的一律照常补
+ */
+function closingWithoutSection(
+  app: App,
+  store: ConfigStore,
+  previous: Readonly<ConfigDocument>,
+  instanceId: string,
+): boolean {
+  return (
+    app.plugins.getPlugin(instanceId)?.state === 'deactivating' &&
+    !Object.hasOwn(previous.plugins, instanceId) &&
+    !Object.hasOwn(store.get('plugins'), instanceId)
+  );
+}
+
 export interface ConfigSyncOptions {
   /**
    * 是否按 configSchema 裁剪未知字段（默认 `true`），配置同步与 host-config 的 applyPluginConfig 同一政策。
@@ -46,8 +63,8 @@ export interface ConfigSyncOptions {
 
 /**
  * 热重载换下文档之后，按各自的 configSchema 同步已登记实例的配置段：补上 schema 派生的默认值，裁掉多余字段，把密钥字段上的
- * 明文移进密钥存储。返回配置段变了的实例。等着卸载的后缀实例除外（见 {@link awaitsUnload}）；文件里新出现的后缀实例不在
- * 这里，发现驱动登记它时当场同步（见 {@link withPluginConfigSync}）。
+ * 明文移进密钥存储。返回配置段变了的实例。不碰的有两种，见 {@link awaitsUnload} 与 {@link closingWithoutSection}；文件里新出现的
+ * 后缀实例不在这里，发现驱动登记它时当场同步（见 {@link withPluginConfigSync}）。
  *
  * 同步完校验各实例的配置、有问题的记一条 warn。校验只看同步后的配置段与停用标记：这两样都与 `previous`（热重载前内存里的
  * 文档）相同的实例不再校验，结果就是上一次记过的那些，每次重载都重记会把别的日志淹掉。
@@ -65,7 +82,7 @@ export function syncPluginDefaults(
     Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
   for (const { instanceId: id } of app.plugins.getStatus()) {
     const definition = app.plugins.getPlugin(id)?.definition;
-    if (!definition || awaitsUnload(store, id)) continue;
+    if (!definition || awaitsUnload(store, id) || closingWithoutSection(app, store, previous, id)) continue;
     const synced = syncPluginConfig(store, definition, id, opts);
     keep(app, store, round, id, synced);
     const same =
@@ -144,7 +161,8 @@ export async function handleConfigChanged(
       // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；停用插件只换配置、状态不变，这里都不必再补发。
       // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
       /** 配置与运行态不同的：换配置、记日志；相同的不动 */
-      const swap = (id: string): unknown => reloadFromDocument(app, store, id, '配置已变更');
+      const swap = (id: string): unknown =>
+        closingWithoutSection(app, store, previous, id) || reloadFromDocument(app, store, id, '配置已变更');
       // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
       // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
       // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停。
