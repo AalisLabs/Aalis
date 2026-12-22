@@ -1,5 +1,5 @@
 import { constants } from 'node:buffer';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 
 describe('LogHub', () => {
@@ -54,33 +54,25 @@ describe('LogHub', () => {
     expect(hub.allocSeq()).toBe(2);
   });
 
-  it('监听器抛错（同步或返回被拒的 Promise）不影响其余监听器，也不让日志调用抛出，它自己照样收到下一条', async () => {
-    const escaped: unknown[] = [];
-    const onEscape = (reason: unknown) => void escaped.push(reason);
-    process.on('unhandledRejection', onEscape);
-    try {
-      const hub = new LogHub();
-      const seen: string[] = [];
-      hub.onEntry(e => {
-        seen.push(`同步抛错 ${e.message}`);
-        throw new Error('sink down');
-      });
-      hub.onEntry(async e => {
-        seen.push(`拒绝 ${e.message}`);
-        throw new Error('async sink down');
-      });
-      hub.onEntry(e => seen.push(`正常 ${e.message}`));
-      const log = new DefaultLogger('t', 'debug', hub);
-      // 两条之间隔开一拍：上一条的拒绝已处理完，抛过错的照样还订阅着
-      for (const message of ['一', '二']) {
-        expect(() => log.warn(message)).not.toThrow();
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      expect(seen).toEqual(['同步抛错 一', '拒绝 一', '正常 一', '同步抛错 二', '拒绝 二', '正常 二']);
-      expect(escaped).toEqual([]);
-    } finally {
-      process.off('unhandledRejection', onEscape);
-    }
+  it('监听器抛错不影响其余监听器，也不让日志调用抛出，它自己照样收到下一条', () => {
+    const hub = new LogHub();
+    const seen: string[] = [];
+    hub.onEntry(e => {
+      seen.push(`抛错 ${e.message}`);
+      throw new Error('sink down');
+    });
+    hub.onEntry(e => seen.push(`正常 ${e.message}`));
+    const log = new DefaultLogger('t', 'debug', hub);
+    for (const message of ['一', '二']) expect(() => log.warn(message)).not.toThrow();
+    expect(seen).toEqual(['抛错 一', '正常 一', '抛错 二', '正常 二']);
+  });
+
+  it('监听器交回的值不看：记日志是热路径，不为它建 Promise', () => {
+    const hub = new LogHub();
+    const read = vi.fn();
+    hub.onEntry(() => Object.defineProperty({}, 'then', { get: read }));
+    new DefaultLogger('t', 'debug', hub).info('一');
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('timestamp 是带本地时区偏移的 ISO-8601（偏移为 0 时写 Z），解析出的时刻与此刻相差不到 1 秒', () => {
