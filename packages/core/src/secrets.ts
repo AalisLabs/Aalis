@@ -23,6 +23,10 @@ export function isSecretValue(value: unknown): boolean {
   return true;
 }
 
+/** 没写键的引用：`$secret:` 后面空着（读成 null），或写成空串 */
+const isUnnamedRef = (value: unknown): boolean =>
+  isMapping(value) && Object.keys(value).length === 1 && (value.$secret === null || value.$secret === '');
+
 /** 值里出现的全部引用的键。不看 schema：用来判断一个键还有没有人用，宁可多算 */
 export function referencedKeys(value: unknown, into = new Set<string>()): Set<string> {
   if (isSecretRef(value)) into.add(value.$secret);
@@ -55,6 +59,8 @@ export interface SplitSecrets {
  *   那里没有引用、或引用的是危险键名（密钥文件读入时不收，写进去下次读不回来）就取新键。
  * - 数组元素里的字段：一律取新键。元素可能被重排、增删，按下标找到的可能是别的元素的键。
  * 新键是 `<实例 id>.<字段路径>`（数组元素的路径不带下标），`taken` 认为这个值不能放进去时依次加 `-2`、`-3`。
+ * 没写键的引用同样给一个新键、不写值：`taken` 不给值时只看这个键有没有别处引用，存储里已有的就接着用；数组元素里的只接着用
+ * 还没有值的，已有的值可能是别的元素留下的。
  * 一次拆分里一个键只收一个值：已经有别处往 `base` 引用的那个键写了不同的值时，这一处另取新键，不让后写的盖掉先写的。
  */
 export function splitSecrets(
@@ -62,16 +68,21 @@ export function splitSecrets(
   instanceId: string,
   submitted: Record<string, unknown>,
   base: Record<string, unknown>,
-  taken: (key: string, value: unknown) => boolean,
+  taken: (key: string, value?: unknown) => boolean,
 ): SplitSecrets {
   const writes = new Map<string, unknown>();
   const placed: SplitSecrets['placed'] = [];
+  // 这一次拆分里给出去的键
+  const given = new Set<string>();
   const doc = mapSecretFields(schema, submitted, (value, at) => {
-    if (!isSecretValue(value)) return value;
-    const held = at.inArray ? undefined : refAt(base, at.keys);
+    const unnamed = isUnnamedRef(value);
+    if (!unnamed && !isSecretValue(value)) return value;
+    const held = unnamed || at.inArray ? undefined : refAt(base, at.keys);
     const clash = held !== undefined && writes.has(held) && !sameConfigValue(writes.get(held), value);
-    const key =
-      held === undefined || clash ? freshKey(`${instanceId}.${at.path}`, k => taken(k, value) || writes.has(k)) : held;
+    const used = (key: string) => given.has(key) || taken(key, unnamed && !at.inArray ? undefined : value);
+    const key = held === undefined || clash ? freshKey(`${instanceId}.${at.path}`, used) : held;
+    given.add(key);
+    if (unnamed) return { $secret: key };
     writes.set(key, value);
     placed.push({ path: at.path, key });
     return { $secret: key };
@@ -91,7 +102,7 @@ export interface ResolvedSecrets {
 /**
  * 文档形态解析成运行态：密钥字段上的引用换成密钥存储里的值。键不在存储里时不回落任何东西，引用原样留着，
  * 让插件激活失败、点名键名（回落默认值会悄悄连上别的东西，例如默认的本机数据库）。键在、值却是 isSecretValue 不认的
- * 空值（手改密钥存储清空或写成 `''`，宿主自己不这样写）同样处理：把空值交出去的话，插件的 parseConfig 会当成没填、取默认值。
+ * 空值（宿主补的空条目、手改密钥存储清空的）同样处理：把空值交出去的话，插件的 parseConfig 会当成没填、取默认值。
  */
 export function resolveSecrets(
   schema: ConfigSchema | undefined,

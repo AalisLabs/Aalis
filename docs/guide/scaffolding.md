@@ -173,7 +173,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 首次启动时 runtime 会把每个已装插件 `configSchema` 的默认值同步写回该文件（`config-sync`），几行的初始配置会展开成全量键值——这是预期行为，之后可直接在文件里改任意项；WebUI 配置页与文件双向同步。
 
-**密钥的值存在 `data/secrets.yaml` 里**，`data/aalis.config.yaml` 只放引用。填写时直接写进 `aalis.config.yaml` 或在 WebUI 配置页填都可以：启动或热重载时，runtime 把标了 `secret` 的字段上的明文移进 `secrets.yaml`（0600），原处换成 `{ $secret: '<键>' }`，日志只写字段路径与键名。运行中把已有的引用改写成明文时写回原来那个键（数组元素里的除外），这个键被别的插件共用时，它们一起换成新值并重载；启动时会另取新键，旧值留在 `secrets.yaml` 里。只想换某一个插件的 key，把它的字段改成指向新键的引用，并在 `secrets.yaml` 里加上这个键。移走之前的明文可能还留在编辑器的备份文件里。`data/` 在生成的 `.gitignore` 内、不入库；备份数据目录时连同 `secrets.yaml` 一起备份。规则见 [运行态与配置文档](../core/config.md#密钥配置)。曾经走 `.env` + `${VAR}` 插值，但它承载的东西与配置文件完全重合，唯一区别只是「哪个文件进 git」；把数据目录本身 ignore 掉之后，那一层就成了多余，已随 `${VAR}` 插值一并删除。**现在写 `${VAR}` 会被原样当作字面量字符串**（不再替换），不应再这样写。
+**密钥的值存在 `data/secrets.yaml` 里**，`data/aalis.config.yaml` 只放引用。填写时直接写进 `aalis.config.yaml` 或在 WebUI 配置页填都可以：启动或热重载时，runtime 把标了 `secret` 的字段上的明文移进 `secrets.yaml`（0600），原处换成 `{ $secret: '<键>' }`，日志只写字段路径与键名。在配置文件里把已有的引用改写成明文时另取新键，旧值留在 `secrets.yaml` 里，共用它的别的插件照旧用旧值。也可以只写引用（`{ $secret: '<键>' }`，键名自己起）：`secrets.yaml` 里没有这个键时宿主补一条空的，把值填在那里。移走之前的明文可能还留在编辑器的备份文件里。`data/` 在生成的 `.gitignore` 内、不入库；备份数据目录时连同 `secrets.yaml` 一起备份。规则见 [运行态与配置文档](../core/config.md#密钥配置)。曾经走 `.env` + `${VAR}` 插值，但它承载的东西与配置文件完全重合，唯一区别只是「哪个文件进 git」；把数据目录本身 ignore 掉之后，那一层就成了多余，已随 `${VAR}` 插值一并删除。**现在写 `${VAR}` 会被原样当作字面量字符串**（不再替换），不应再这样写。
 
 > 装更多插件：长尾插件交给 WebUI 的插件市场（可按名称、说明或提供的服务搜），装上立即加载；也可以在项目目录 `npm install @aalis/plugin-<name>`，之后重启实例或在 WebUI 插件区点「重新扫描」才加载。
 

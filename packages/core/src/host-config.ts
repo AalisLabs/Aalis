@@ -23,8 +23,8 @@ import {
   type ConfigSyncOptions,
   normalizePluginConfig,
   reloadFromDocument,
-  warnOrphansKept,
   warnTrimmed,
+  warnUntidied,
 } from './config-sync.js';
 import { type ApplyPluginConfigResult, hostConfig, isConfigSaveRefused } from './host-config-contract.js';
 import { definitionOf } from './plugin-discovery.js';
@@ -68,7 +68,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       const result = await store.persist(describeConfig(app, store));
       // 宿主不持久化时没有写盘，不记「已保存」
       if (result.saved) app.logger.info('配置已保存');
-      warnOrphansKept(app, store, result);
+      warnUntidied(app, store, result);
     })();
     done.catch(err => {
       // 拒写是保护盘上外部修改的预期结果，调用方已收到拒绝：一行告警即可，不带栈

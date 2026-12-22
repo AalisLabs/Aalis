@@ -2,8 +2,10 @@ import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createFsSecretsProvider } from '../../packages/runtime/src/providers.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
+import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { NO_NOTES } from '../fixtures/app.js';
 
 const hub = new LogHub();
 const secretsLogger = new DefaultLogger('aalis:secrets', 'info', hub);
@@ -135,6 +137,21 @@ describe('createFsSecretsProvider', () => {
     provider.save?.({ 'p.apiKey': 'sk-PLACEHOLDER' });
     expect(readFileSync(file, 'utf-8')).toBe('p.apiKey: sk-PLACEHOLDER\n');
     expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('只有配置文件、没有密钥文件：保存时建出密钥文件，配置引用着的键各一条空的，权限 0600；重新读入、再保存都不再写它', async () => {
+    const configPath = join(dir, 'aalis.config.yaml');
+    writeFileSync(configPath, 'plugins:\n  "@x/p":\n    apiKey: { $secret: "@x/p.apiKey" }\n');
+    const open = () => {
+      const { config, provider } = createFsYamlConfigProvider(configPath, secretsLogger);
+      return createConfigStore(config, provider, createFsSecretsProvider(file, secretsLogger));
+    };
+    await open().persist(NO_NOTES);
+    expect(readFileSync(file, 'utf-8')).toBe('"@x/p.apiKey": ""\n');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const { ino } = statSync(file);
+    await open().persist(NO_NOTES);
+    expect(statSync(file).ino).toBe(ino);
   });
 
   it('原文件权限更宽（0644）时，写回后仍是 0600，不沿用原文件的权限位', () => {

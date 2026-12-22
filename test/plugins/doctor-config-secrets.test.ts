@@ -10,7 +10,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 诊断「配置引用的密钥不在密钥存储里」：不走 parseConfig 的插件拿到引用对象不会激活失败，只看日志的话没人发现。
+// 诊断「配置引用的密钥在密钥存储里没有值」：不走 parseConfig 的插件拿到引用对象不会激活失败，只看日志的话没人发现。
 // 悬空的引用由宿主配置服务给出（danglingSecrets），每个这样的实例报一条错误，点名字段与键；都解析得到（或宿主配置服务
 // 不在）时一条通过。宿主配置经 runtime 的 installHostConfig 提供。
 // ════════════════════════════════════════════════════════════
@@ -31,7 +31,7 @@ async function checksOf(app: App): Promise<CheckResult[]> {
   return report.checks.filter(c => c.id.startsWith('config.secrets'));
 }
 
-describe('诊断：配置引用的密钥不在密钥存储里', () => {
+describe('诊断：配置引用的密钥在密钥存储里没有值', () => {
   it('每个有悬空引用的实例报一条错误，点名字段与键，说明按读者语言显示；引用都解析得到的实例不报', async () => {
     const { app, store } = hostedApp(
       { plugins: { p: { apiKey: { $secret: 'missing-key' } }, q: { apiKey: { $secret: 'k' } } } },
@@ -48,11 +48,11 @@ describe('诊断：配置引用的密钥不在密钥存储里', () => {
         category: 'config',
         level: 'error',
         message:
-          'p 引用的密钥不在密钥存储里：apiKey（键 missing-key）；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在密钥存储里补上这些键',
+          'p 引用的密钥在密钥存储里没有值：apiKey（键 missing-key）；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在密钥存储里填上',
       },
     ]);
     expect(resolveText(checks[0]!.message as TextRef, ['en'])).toBe(
-      'p references secrets missing from the secret store: apiKey (key missing-key); plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to the secret store',
+      'p references secrets that have no value in the secret store: apiKey (key missing-key); plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add them to the secret store',
     );
   });
 
@@ -67,7 +67,7 @@ describe('诊断：配置引用的密钥不在密钥存储里', () => {
     await app.bind({ hostConfig }).hostConfig.use.applyPluginConfig('p', { apiKey: 'fixed-PLACEHOLDER' });
 
     expect(toSource(await checksOf(app))).toMatchObject([
-      { id: 'config.secrets', category: 'config', level: 'ok', message: '配置引用的密钥都在密钥存储里' },
+      { id: 'config.secrets', category: 'config', level: 'ok', message: '配置引用的密钥都有值' },
     ]);
   });
 

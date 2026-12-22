@@ -138,6 +138,27 @@ describe('splitSecrets', () => {
     ]);
   });
 
+  it('没写键的引用：各给一个没被引用的缺省键，同一次拆出的明文也不与它们重复；不算明文，不写值', () => {
+    const inUse = new Set(['p.conns.token']);
+    const { doc, writes, placed } = splitSecrets(
+      SCHEMA,
+      'p',
+      { apiKey: { $secret: null }, conns: [{ token: { $secret: '' } }, { token: 'tb' }, { token: { $secret: null } }] },
+      {},
+      key => inUse.has(key),
+    );
+    expect(doc).toEqual({
+      apiKey: { $secret: 'p.apiKey' },
+      conns: [
+        { token: { $secret: 'p.conns.token-2' } },
+        { token: { $secret: 'p.conns.token-3' } },
+        { token: { $secret: 'p.conns.token-4' } },
+      ],
+    });
+    expect([...writes]).toEqual([['p.conns.token-3', 'tb']]);
+    expect(placed).toEqual([{ path: 'conns.token', key: 'p.conns.token-3' }]);
+  });
+
   it('map 整个值是一个密钥', () => {
     const { doc, writes } = splitSecrets(SCHEMA, 'mcp', { env: { TOKEN: 'v' } }, {}, free);
     expect(doc).toEqual({ env: { $secret: 'mcp.env' } });
@@ -160,7 +181,7 @@ describe('resolveSecrets', () => {
     });
     expect(dangling).toEqual([{ path: 'conns.token', key: 'gone' }]);
     expect(describeDangling('p', dangling, 'vault.yaml').source).toBe(
-      'p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里补上这些键',
+      'p 引用的密钥在 vault.yaml 里没有值：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里填上',
     );
   });
 

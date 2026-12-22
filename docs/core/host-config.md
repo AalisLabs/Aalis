@@ -87,7 +87,7 @@ type ApplyPluginConfigResult =
 - `setPluginConfig` 只写文档、不改运行态，只收文档形态：宿主有密钥存储、且查得到该实例的 schema 时，密钥字段上的非空明文（例如把 `config` 服务给的运行态原样写回）抛错，不让原值进文档。
 - `applyPluginConfig` 改一个实例的配置并让它生效，见下文[改插件配置](#改插件配置)。
 - `unreferencedSecrets` 列出密钥存储里没有被任何配置段引用的键，只有键名、不带值；没登记的实例留下的配置段里的引用照算，宿主没有密钥存储时为空。`removeSecret` 删其中一个：`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，删掉之前读进来外部修改的也留着；键不在 `unreferencedSecrets()` 里（不在密钥存储里，或还被引用）时抛错。
-- `danglingSecrets` 列出配置里引用了密钥存储里没有的键（键在、值是空的同样算）的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。这样的引用宿主原样交给插件：经 `parseConfig` 读配置的插件激活失败，不经它的照常激活、拿到的是引用对象。诊断插件的检查 `config.secrets` 读它。
+- `danglingSecrets` 列出引用的键在密钥存储里没有值（不在里面，或值是空的）的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。这样的引用宿主原样交给插件：经 `parseConfig` 读配置的插件激活失败，不经它的照常激活、拿到的是引用对象。诊断插件的检查 `config.secrets` 读它。
 - 三个服务偏好方法的 `scope` 与 core 的 `services.prefer` 同形：给 `for`（插件实例 id）读写那个插件的本插件偏好（文档的 `pluginServicePreferences`），不给读写全局偏好（`servicePreferences`）。删掉一个插件的最后一条本插件偏好时，它那一段一并去掉。两种偏好的用法与什么时候不该设本插件偏好，见 [运行态与配置文档](../core/config.md#服务偏好)。
 - 其余写方法只改文档，不改运行态。
 - 按实例 id 取放的方法遇到 `__proto__` / `constructor` / `prototype` 这类 id 抛「插件 id 不合法」。
@@ -111,7 +111,7 @@ type ApplyPluginConfigResult =
 - 非空明文：顶层与分组里的字段写进该实例当前文档在同一位置引用的那个键，键被别的配置共用时一并改到它们；那里没有引用时新建键。同一次提交里几个字段引用同一个键、填的值不同时，先一个写进这个键，其余各新建键。数组元素里的字段一律新建键（元素可能被重排或增删，按下标找到的可能是别的元素的键）；
 - `''`、空 map、空 list：不是密钥值，原样写进文档。
 
-新键是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标，被占用时依次加 `-2`、`-3`。宿主没有密钥存储时不拆，值原样进文档。本次提交新引入的悬空引用（键不在密钥存储里或在里面但值是空的，也不是这次写入的）被拒绝：抛错，运行态与文档都不动；提交前就悬空、原样带回的不拦。
+新键是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标，被占用时依次加 `-2`、`-3`。宿主没有密钥存储时不拆，值原样进文档。本次提交新引入的悬空引用（键在密钥存储里没有值，也不是这次写入的）被拒绝：抛错，运行态与文档都不动；提交前就悬空、原样带回的不拦。
 
 返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载、新的后缀实例登记被拒，或填进密钥的原值之后嵌套过深）时为 `{ status: 'refused' }`，文档与密钥都与提交之前相同。受理后为 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进配置文件（密钥先写，新填的值可能已经写进密钥存储）。文档先于运行态写下：重载叫停的那次激活在取消时读到的已是这一份，它又提交同一个实例的，以这一份为底，以后写的为准。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
 
@@ -189,7 +189,7 @@ async function disablePersistently(id: string): Promise<boolean> {
 | plugin-mcp-client | `mcp_set_server_enabled` 经 `applyPluginConfig` 改配置并落盘 | 工具返回失败，不改运行态 |
 | plugin-package-manager | 卸载后清掉停用标记，选了同时删除配置时删配置块 | 不整理 |
 | plugin-session-settings | 写全局层（插件配置与本插件偏好）、平台档与平台类型档（`sessionConfig`） | 这三层写不了，平台档与平台类型档为空 |
-| plugin-doctor | 体检读服务偏好（`services.preferences`）与引用了不存在的密钥的实例（`config.secrets`，`danglingSecrets`） | 这两项不报 |
+| plugin-doctor | 体检读服务偏好（`services.preferences`）与引用的密钥没有值的实例（`config.secrets`，`danglingSecrets`） | 这两项不报 |
 | plugin-i18n（只读窄面） | 文档变了时重查语言设置的提示 | 不随文档重查 |
 | plugin-session-server（只读窄面） | 文档变了时推 `session/config/changed` | 不推 |
 | plugin-trigger-policy（只读窄面） | 文档变了时按新的全局层重排平台级空闲触发 | 不随文档重排 |

@@ -56,8 +56,8 @@ const SOURCE = {
   preferencesInEffect: '没有未生效的服务偏好',
   secretAt: '{path}（键 {key}）',
   secretsDangling:
-    '{instance} 引用的密钥不在密钥存储里：{items, list}；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在密钥存储里补上这些键',
-  secretsResolved: '配置引用的密钥都在密钥存储里',
+    '{instance} 引用的密钥在密钥存储里没有值：{items, list}；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在密钥存储里填上',
+  secretsResolved: '配置引用的密钥都有值',
   pluginLine: '{instance}: {reason}',
   reportTitle: '系统诊断 — {at, datetime, medium}',
   reportSummary: '汇总：通过 {ok, number}　警告 {warn, number}　错误 {error, number}',

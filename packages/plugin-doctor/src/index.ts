@@ -418,7 +418,7 @@ function registerBuiltinChecks(
     },
   });
 
-  // 配置里引用的密钥不在宿主的密钥存储里：宿主已各记一条日志，这里也报出来。不经 parseConfig 读配置的插件拿到引用对象
+  // 配置里引用的密钥在宿主的密钥存储里没有值：宿主已各记一条日志，这里也报出来。不经 parseConfig 读配置的插件拿到引用对象
   // 不会激活失败，只看日志的话这种情况没人发现。每个这样的实例一条，点名字段与键
   reg.registerCheck({
     id: 'config.secrets',

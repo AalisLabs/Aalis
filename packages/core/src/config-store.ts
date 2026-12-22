@@ -23,7 +23,14 @@ import {
 } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
-import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
+import {
+  isSecretValue,
+  type ResolvedSecrets,
+  referencedKeys,
+  resolveSecrets,
+  type SplitSecrets,
+  splitSecrets,
+} from './secrets.js';
 import { t } from './texts.js';
 
 /** 一个键的说明 */
@@ -64,7 +71,7 @@ export interface ConfigProvider {
   save?(config: ConfigDocument, notes: ConfigNotes): void | Promise<void>;
   /**
    * 此刻 save 会被拒写时抛出与 save 相同的拒写错误，不写任何东西；不提供表示不会拒写。宿主把新提交的密钥写进密钥文件、从中
-   * 删键之前问它，会拒写时密钥文件也不写。save 会拒写的实现须同时提供它，否则被拒的那次保存已经把密钥写出去了
+   * 删键、往里补空条目之前问它，会拒写时密钥文件也不写。save 会拒写的实现须同时提供它，否则被拒的那次保存已经把密钥写出去了
    */
   assertSavable?(): void;
   /**
@@ -90,18 +97,23 @@ export interface Persisted {
   /** 文档是否交给了 provider 落盘（provider 不提供 save 时为 false） */
   readonly saved: boolean;
   /**
-   * 文档写成之后要删的没人引用的键没删成（写密钥失败，或主配置又有还没读进来的手改）：不算保存失败（文档已经写成），
-   * 原因交给调用方记。都删成了、没有要删的时没有这一项
+   * 文档写成之后整理密钥文件没做成（写密钥失败，或主配置又有还没读进来的手改）：不算保存失败（文档已经写成），原因交给
+   * 调用方记，下次保存再做。`orphans` 是没删成的没人引用的键，`blanks` 是没补上空条目的键。做成了、没有要做的时没有这一项
    */
-  readonly orphansKept?: { readonly keys: readonly string[]; readonly error: unknown };
+  readonly untidied?: {
+    readonly orphans: readonly string[];
+    readonly blanks: readonly string[];
+    readonly error: unknown;
+  };
 }
 
 /**
  * 宿主持有的配置文档。读写方法与插件经 host-config 看到的同名，但读法交出文档里的活对象（插件拿到的是复制品），写方法
  * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不通知订阅方（要通知另调 `changed`）；落盘、外部变更监听与密钥的换算只给宿主：
- * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同各键的说明，见 config-notes.ts 的 describeConfig），兑现值
- * 见 {@link Persisted}，失败原样以拒绝传出；保存一个接一个做，上一次落定才开始下一次，前一次失败不挡后一次。插件拿到的 `save()` 由
- * host-config.ts 的 installHostConfig 包上说明、日志与「拒绝已处理」，
+ * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同各键的说明，见 config-notes.ts 的 describeConfig），再给密钥文件里
+ * 缺的键补空条目，兑现值见 {@link Persisted}，失败原样以拒绝传出；保存一个接一个做，上一次落定才开始下一次，前一次失败不挡
+ * 后一次。`automatic` 是宿主自己那几轮同步发起的：读进密钥文件的手改之后，这种保存不补，等到配置文件的手改读进来，或有别的保存。
+ * 插件拿到的 `save()` 由 host-config.ts 的 installHostConfig 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
  * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
  */
@@ -112,7 +124,7 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
    * 手改留下的 schema 外字段，不是宿主要删的引用
    */
   setPluginConfig(instanceId: string, next: Record<string, unknown>, opts?: { keepSecrets?: boolean }): void;
-  persist(notes: ConfigNotes): Promise<Persisted>;
+  persist(notes: ConfigNotes, automatic?: boolean): Promise<Persisted>;
   /** 订阅「文档在内存里被改了」（host-config 的 watch 接在这里，见 {@link ConfigStore.changed}）；返回退订 */
   subscribe(fn: () => void): () => void;
   /** 通知订阅方文档被改了：下一个微任务里各调一次，期间再调的合并进这一次；只调那时还登记着的 */
@@ -135,6 +147,11 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   readonly hasSecretStore: boolean;
   /** 密钥存储落不落盘（它的 provider 给了 save）：不落盘时写进密钥存储的值只在内存里 */
   readonly savesSecrets: boolean;
+  /**
+   * 该实例的配置段里有引用指向密钥存储里没有的键（危险键名不算），要保存一次补上空条目。此刻不补（见 {@link persist}）、
+   * 密钥存储不落盘时为 false
+   */
+  lacksSecrets(instanceId: string): boolean;
   /** 密钥存储的称呼（{@link SecretStoreInit.label}，没给时是本包字典里的「密钥存储」） */
   readonly secretsLabel: string | TextRef;
   /** provider 交来的那句写在说明最前面的话（{@link ConfigProvider.header}） */
@@ -228,6 +245,9 @@ export function createConfigStore(
   let secretsRefused = false;
   // 写成了密钥文件、途中 values 却按文件换下过（见 watch）：分不出盘上最后是哪一份，照 fileSecrets 再写成一遍才算
   let rewriteSecrets = false;
+  // 读进了密钥文件的手改：有人正在改它，读到的可能只存了一半，这时回写会盖掉后一半，先不补空条目。配置文件的手改读进来、
+  // 有人要求保存时解除，不用等哪一轮同步做完：那一轮里登记的实例、途中还没落定的保存都看它
+  let editingSecrets = false;
   // 还有保存没落定时，最后发起的那一次落定即兑现（失败也兑现），下一次保存接在它后面；都落定了为 undefined
   let saving: Promise<unknown> | undefined;
   // 文档按文件换下的次数（见 watch）：保存开始时定格的文档，途中被换下就作废
@@ -257,6 +277,9 @@ export function createConfigStore(
     const live = referencedKeys(config.plugins);
     for (const key of dropped) if (live.has(key)) dropped.delete(key);
   };
+  /** `refs` 里密钥存储缺、这时该补空条目的键。危险键名不算：密钥文件读入时不收，补了也读不回来 */
+  const lacking = (refs: ReadonlySet<string>): string[] =>
+    secretProvider?.save && !editingSecrets ? [...refs].filter(key => !values.has(key) && !isUnsafeConfigKey(key)) : [];
   /**
    * 把 `from`（values，或补写时的 fileSecrets）照此刻的定格一份写进密钥文件，交回写成的是不是现在的那一份：途中按文件换下过的
    * 不是，要再写（见 rewriteSecrets）。写盘途中可能有新的提交：写成后只清掉这次写出去、之后没再改过的
@@ -275,12 +298,13 @@ export function createConfigStore(
     return true;
   };
   /**
-   * 一次保存：先写密钥，再写文档，最后删没人引用的键。文档里的引用落盘时，它指向的键已经在盘上。
+   * 一次保存：先写密钥，再写文档，最后整理密钥文件：删没人引用的键，给文档引用着、密钥文件里没有的键补一条空的等人填。
+   * 文档里的引用落盘时，它指向的值已经在盘上。
    * 每一遍开始时定格文档；哪一步写盘的途中密钥或文档按文件换下了（见 watch），定格的那一份与写出去的都不作数，照换下之后的
    * 从头再来，直到有一遍途中没被换下：盘上的密钥、文档与内存里是同一份（写与读交错时分不出盘上最后是哪一份）
    */
   const persistOnce = async (notes: ConfigNotes): Promise<Persisted> => {
-    let orphansKept: Persisted['orphansKept'];
+    let untidied: Persisted['untidied'];
     for (;;) {
       const epoch = replaced;
       const written = intoDocument(config);
@@ -303,8 +327,8 @@ export function createConfigStore(
         fileDoc = written;
         writtenNotes = JSON.stringify(notes);
       }
-      // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
-      // 不让保存报错；原因随兑现值交给调用方记
+      // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。空条目也在这里补：没补上时与键不在一样算没有值，
+      // 不该挡住文档。主配置已经写成，这一步写密钥失败不让保存报错；原因随兑现值交给调用方记
       // 配置不落盘的宿主没有盘上的那一份，按定格的这一份判
       const onDisk = referencedKeys(written.plugins);
       const removed: string[] = [];
@@ -317,17 +341,21 @@ export function createConfigStore(
         pending.delete(key);
         if (fileSecrets.has(key)) removed.push(key);
       }
-      if (removed.length === 0 || !secretProvider?.save) break;
+      if (!secretProvider?.save) break;
+      const blanks = lacking(onDisk);
+      if (removed.length === 0 && blanks.length === 0) break;
+      for (const key of blanks) values.set(key, '');
       const held = values;
       try {
         // 主配置又被手改过、还没读进来的先不删：手改可以正引用着它
         provider?.assertSavable?.();
         if (await writeSecrets(values)) break;
       } catch (error) {
-        orphansKept = { keys: removed, error };
+        untidied = { orphans: removed, blanks, error };
         // 途中密钥按文件重新读入过的（values 换了一份，见 watch）照读入的那一份，不再待删。否则放回密钥文件上的值、下次保存再删；
-        // 同名的键又提交了新值的留着新值，途中又有人引用的不再待删
+        // 同名的键又提交了新值的留着新值，途中又有人引用的不再待删。补的空条目拿掉、下次再补，途中填上了值的留着
         if (values === held) {
+          for (const key of blanks) if (values.get(key) === '') values.delete(key);
           const live = referencedKeys(config.plugins);
           for (const key of removed) {
             if (!values.has(key)) values.set(key, fileSecrets.get(key));
@@ -337,7 +365,7 @@ export function createConfigStore(
         break;
       }
     }
-    return { saved: provider?.save !== undefined, orphansKept };
+    return { saved: provider?.save !== undefined, untidied };
   };
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
@@ -380,6 +408,7 @@ export function createConfigStore(
       assertSafePluginId(instanceId);
       putSection(instanceId, undefined, () => true);
     },
+    lacksSecrets: instanceId => lacking(referencedKeys(store.getPluginConfig(instanceId))).length > 0,
     unreferencedSecrets() {
       const inUse = referencedKeys(config.plugins);
       return [...values.keys()].filter(key => !inUse.has(key));
@@ -429,9 +458,12 @@ export function createConfigStore(
       if (!secrets) return { doc: submitted, writes: new Map(), placed: [] };
       const inUse = referencedKeys(config.plugins);
       referencedKeys(submitted, inUse);
-      // 没人引用、值又相同的键接着用：主配置写不进去、明文一直留在里面时，每次启动与热重载都会再移一遍，另取新键就越积越多
-      const taken = (key: string, value: unknown): boolean =>
-        inUse.has(key) || (values.has(key) && !sameConfigValue(values.get(key), value));
+      // 没人引用、值又相同的键接着用：主配置写不进去、明文一直留在里面时，每次启动与热重载都会再移一遍，另取新键就越积越多。
+      // 没人引用、没有值的（如补上的空条目）同样接着用
+      const taken = (key: string, value?: unknown): boolean => {
+        const kept = values.get(key);
+        return inUse.has(key) || (value !== undefined && isSecretValue(kept) && !sameConfigValue(kept, value));
+      };
       return splitSecrets(schema, instanceId, submitted, store.getPluginConfig(instanceId), taken);
     },
     commitSecrets(writes) {
@@ -469,7 +501,8 @@ export function createConfigStore(
     // 交叠着写的话，前一次的文档会带上后一次才提交的引用，那个键要等后一次保存才写出去。
     // 排队的那一环（settled）只挂在 turn 上：交给调用方的是本函数自己的 Promise，没人接住的失败照旧算未处理的拒绝；
     // 在途的记号在交出去的 Promise 落定之前清掉，调用方等到结果后发起的保存当场开始
-    persist: async notes => {
+    persist: async (notes, automatic) => {
+      if (!automatic) editingSecrets = false;
       const turn = saving ? saving.then(() => persistOnce(notes)) : persistOnce(notes);
       const settled = turn.catch(() => {});
       saving = settled;
@@ -496,6 +529,7 @@ export function createConfigStore(
         fileDoc = doc;
         replaced++;
         dropped.clear();
+        editingSecrets = false;
         // 还没写进密钥文件的密钥都是随还没落盘的文档改动提交的（密钥先写、写成了才写主配置）：文档按文件换下，它们对应的
         // 改动已经不在了，同密钥文件拒写之后按文件核对，一并作废、values 退回密钥文件上那一份。密钥存储不落盘的宿主没有那一份，照旧
         if (secretProvider?.save) {
@@ -511,6 +545,7 @@ export function createConfigStore(
         fileSecrets = secretMap(next, secretsLabel);
         values = new Map(fileSecrets);
         dropped.clear();
+        editingSecrets = true;
         // 拒写之后的这次变更按文件核对。配置不落盘的宿主没有那一份文档可退，作废了密钥文档里的引用就悬空，照没被拒时的做法
         const reconcile = secretsRefused && provider?.save !== undefined;
         secretsRefused = false;

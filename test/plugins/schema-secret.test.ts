@@ -107,7 +107,7 @@ describe('validateConfig 与 parseConfig 对引用的处理', () => {
 
   it('parseConfig：顶层密钥字段上还是引用时拒绝，即使有 default 也不回落，消息点名键名', () => {
     expect(() => parseConfig(SCHEMA, { apiKey: 'sk-PLACEHOLDER', uri: { $secret: 'mongo.uri' } })).toThrow(
-      '配置项 uri 引用的密钥 mongo.uri 不在宿主的密钥存储里，或在里面但值是空的',
+      '配置项 uri 引用的密钥 mongo.uri 在宿主的密钥存储里没有值',
     );
     let thrown: Error | undefined;
     try {

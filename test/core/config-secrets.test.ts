@@ -804,7 +804,7 @@ describe('applyPluginConfig', () => {
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
     await expect(w.host().applyPluginConfig('p', { apiKey: { $secret: 'n' } })).rejects.toThrow(
-      'p 引用的密钥不在 密钥存储 里，或在里面但值是空的：apiKey（键 n）',
+      'p 引用的密钥在 密钥存储 里没有值：apiKey（键 n）',
     );
     await expect(w.host().applyPluginConfig('p', { apiKey: { $secret: 'e' } })).rejects.toThrow('apiKey（键 e）');
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1' });
@@ -1100,7 +1100,7 @@ describe('孤儿键', () => {
     w.store.commitSecrets(new Map([['k', 'new-PLACEHOLDER']]));
     Object.assign(w.failSecretsSave, { times: 1, refused: false });
     gate.resolve();
-    expect((await saving).orphansKept?.keys).toEqual(['k']);
+    expect((await saving).untidied?.orphans).toEqual(['k']);
     expect(w.store.resolvePluginConfig('p', SCHEMA, { apiKey: { $secret: 'k' } }).config.apiKey).toBe(
       'old-PLACEHOLDER',
     );
@@ -1145,6 +1145,277 @@ describe('孤儿键', () => {
     );
     await w.store.persist(NO_NOTES);
     expect(w.savedSecrets).toEqual([]);
+  });
+});
+
+describe('引用指向的键密钥文件里没有：补一条空的，等人填', () => {
+  /** 接上热重载的宿主；p 引用 k，值已在密钥文件里 */
+  const running = async (secrets: Record<string, unknown> = { k: 'v-PLACEHOLDER' }) => {
+    const w = world({ logLevel: 'error', plugins: { p: { model: 'm1', apiKey: { $secret: 'k' } } } }, secrets);
+    const p = probe('p');
+    await registerFromDoc(w.app, w.store, p.definition);
+    installConfigHotReload(w.app, w.store, { registerConfiguredInstances: async () => {} });
+    /** 手改配置文件里 p 的这几个字段 */
+    const edit = (fields: Record<string, unknown>) =>
+      w.emit.config?.({ logLevel: 'error', plugins: { p: { model: 'm1', ...fields } } });
+    return { ...w, seen: p.seen, edit };
+  };
+
+  it('启动后的对齐：缺的键各补一条空的，已有的值不动，没装载的插件的段也算；插件照旧激活失败', async () => {
+    const w = world(
+      {
+        plugins: {
+          p: { apiKey: { $secret: 'gone' }, conns: [{ url: 'u', token: { $secret: 'k' } }] },
+          absent: { token: { $secret: 'gone-too' } },
+        },
+      },
+      { k: 'v-PLACEHOLDER' },
+    );
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    alignConfigFile(w.app, w.store);
+    await pluginsSettled(w.app);
+    expect(w.savedSecrets.at(-1)).toEqual({ k: 'v-PLACEHOLDER', gone: '', 'gone-too': '' });
+    expect(w.order.at(-1)).toBe('secrets');
+    expect(w.app.plugins.getPlugin('p')?.state).toBe('error');
+    expect(w.host().danglingSecrets()).toEqual([{ instanceId: 'p', refs: [{ path: 'apiKey', key: 'gone' }] }]);
+  });
+
+  it('手改配置文件写了一个新引用：随这次热重载补上；填了值之后插件拿到它', async () => {
+    const w = await running();
+    w.edit({ apiKey: { $secret: 'mine' } });
+    await pluginsSettled(w.app);
+    expect(w.savedSecrets).toEqual([{ k: 'v-PLACEHOLDER', mine: '' }]);
+    w.emit.secrets?.({ k: 'v-PLACEHOLDER', mine: 'filled-PLACEHOLDER' });
+    await pluginsSettled(w.app);
+    expect(w.seen.at(-1)?.apiKey).toBe('filled-PLACEHOLDER');
+    expect(w.savedSecrets).toHaveLength(1);
+    // 密钥文件的手改之后又手改配置文件：照样补
+    w.edit({ apiKey: { $secret: 'other' } });
+    await pluginsSettled(w.app);
+    expect(w.savedSecrets.at(-1)).toEqual({ k: 'v-PLACEHOLDER', mine: 'filled-PLACEHOLDER', other: '' });
+  });
+
+  it('手改给没装载的插件写了一段，里面引用着没有的键：当轮不为它落盘，下一次保存补上', async () => {
+    const w = await running();
+    const p = { model: 'm1', apiKey: { $secret: 'k' } };
+    w.emit.config?.({ logLevel: 'error', plugins: { p, absent: { token: { $secret: 'gone' } } } });
+    await pluginsSettled(w.app);
+    expect(w.order).toEqual([]);
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([{ k: 'v-PLACEHOLDER', gone: '' }]);
+  });
+
+  it('键在、值是空的：不算缺，不重写密钥文件', async () => {
+    const w = await running({ k: null });
+    w.edit({ model: 'm2', apiKey: { $secret: 'k' } });
+    await pluginsSettled(w.app);
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([]);
+  });
+
+  it('只改了密钥文件（去掉一个还被引用的键，或读到的是存了一半的）：当时两个文件都不写，下一次保存再补', async () => {
+    const w = await running();
+    alignConfigFile(w.app, w.store);
+    await pluginsSettled(w.app);
+    const before = w.savedConfigs.length;
+    w.emit.secrets?.({});
+    await pluginsSettled(w.app);
+    expect(w.savedConfigs).toHaveLength(before);
+    expect(w.savedSecrets).toEqual([]);
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([{ k: '' }]);
+  });
+
+  it.each([
+    ['写主配置、后面还排着一次', 'config', 2, []],
+    ['补空条目', 'secrets', 1, [{ k: 'v-PLACEHOLDER', new: '' }, {}]],
+  ] as const)('保存正在%s，读进来存了一半的密钥文件：已经要求的保存不再补，盘上照读进来的那一份，之后的保存再补', async (_label, step, saves, written) => {
+    const w = await running();
+    w.store.setPluginConfig('q', { apiKey: { $secret: 'new' } });
+    const gate = deferred();
+    w.hold[step] = gate.promise;
+    const saving = Promise.all(Array.from({ length: saves }, () => w.host().save()));
+    await macrotask();
+    w.emit.secrets?.({});
+    gate.resolve();
+    await saving;
+    await pluginsSettled(w.app);
+    expect(w.savedSecrets).toEqual(written);
+    await w.host().save();
+    expect(w.savedSecrets.at(-1)).toEqual({ k: '', new: '' });
+  });
+
+  it('密钥文件拒写之后读进它的手改、文档随之退回：文档变了，这一轮照样不回写密钥文件', async () => {
+    const w = await running();
+    Object.assign(w.failSecretsSave, { times: 1, refused: true });
+    expect(await w.host().applyPluginConfig('p', { model: 'm9', apiKey: 'typed-PLACEHOLDER' })).toHaveProperty(
+      'saveError',
+    );
+    w.emit.secrets?.({});
+    await pluginsSettled(w.app);
+    expect(w.host().getPluginConfig('p')).toEqual({ model: 'm1', apiKey: { $secret: 'k' } });
+    expect(w.savedSecrets).toEqual([]);
+  });
+
+  it('有密钥提交了还没写成，读进密钥文件的手改：这一轮不替它写，下一次保存才写', async () => {
+    const w = await running();
+    Object.assign(w.failSecretsSave, { times: 1, refused: false });
+    expect(await w.host().applyPluginConfig('p', { model: 'm1', apiKey: 'typed-PLACEHOLDER' })).toHaveProperty(
+      'saveError',
+    );
+    w.emit.secrets?.({ added: 'y' });
+    await pluginsSettled(w.app);
+    expect(w.savedSecrets).toEqual([]);
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([{ added: 'y', k: 'typed-PLACEHOLDER' }]);
+  });
+
+  it('冷启动：首批登记完就补，不等初始化不返回的插件', async () => {
+    const w = world({ plugins: { p: { model: 'm1', apiKey: { $secret: 'gone' } } } });
+    const gate = deferred();
+    const stuck = definePlugin({ name: 'stuck', apply: () => gate.promise });
+    const loader = loaderOf([probe('p').definition, stuck]);
+    void createPluginDiscovery(w.app, loader, w.store, withPluginConfigSync(w.app, w.store)).loadAll();
+    await macrotask();
+    expect(w.app.plugins.getPlugin('stuck')?.state).toBe('activating');
+    expect(w.savedSecrets).toEqual([{ gone: '' }]);
+    gate.resolve();
+  });
+
+  it('首批登记之前手改了配置：那时还没有各插件的说明，不为补空条目重写配置文件，登记完再补', async () => {
+    const w = world({ plugins: { p: { model: 'm1', apiKey: { $secret: 'k' } } } }, { k: 'v-PLACEHOLDER' });
+    const discovery = createPluginDiscovery(
+      w.app,
+      loaderOf([probe('p').definition]),
+      w.store,
+      withPluginConfigSync(w.app, w.store),
+    );
+    installConfigHotReload(w.app, w.store, discovery);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { model: 'm1', apiKey: { $secret: 'mine' } } } });
+    await pluginsSettled(w.app);
+    expect(w.order).toEqual([]);
+    await discovery.loadAll();
+    expect(w.savedSecrets).toEqual([{ k: 'v-PLACEHOLDER', mine: '' }]);
+  });
+
+  it('写主配置的途中文档又改了：补的是刚写出的那一份引用着的键', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'old' } } } });
+    const gate = deferred();
+    w.hold.config = gate.promise;
+    const saving = w.store.persist(NO_NOTES);
+    w.store.setPluginConfig('p', { apiKey: { $secret: 'new' } });
+    gate.resolve();
+    await saving;
+    expect(w.savedSecrets).toEqual([{ old: '' }]);
+  });
+
+  it('补的那次写还没落定，经界面给这个键填了值、那次写又失败：填的值留着，随它自己的保存写出', async () => {
+    const w = await running();
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    w.edit({ apiKey: { $secret: 'mine' } });
+    await macrotask();
+    const applied = w.host().applyPluginConfig('p', { model: 'm1', apiKey: 'typed-PLACEHOLDER' });
+    gate.reject(new Error('写盘失败'));
+    await applied;
+    await pluginsSettled(w.app);
+    expect(w.savedSecrets.at(-1)).toEqual({ k: 'v-PLACEHOLDER', mine: 'typed-PLACEHOLDER' });
+    expect(w.seen.at(-1)?.apiKey).toBe('typed-PLACEHOLDER');
+  });
+
+  it('没补成不算保存失败：主配置照常写成，记一条 warn 点名，下次保存再补', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'gone' } } } });
+    Object.assign(w.failSecretsSave, { times: 1, refused: false });
+    await w.host().save();
+    expect(w.savedConfigs).toHaveLength(1);
+    expect(w.lines).toEqual(['info 配置已保存', 'warn 密钥存储 里缺的键没补上空条目：gone Error: 写盘失败']);
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([{ gone: '' }]);
+  });
+
+  it('没删成的与没补上的同在一次：一条 warn 都点名，下次保存都做完', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'gone' } }, q: { apiKey: { $secret: 'k' } } } }, { k: 'v' });
+    w.host().removePluginConfig('q');
+    Object.assign(w.failSecretsSave, { times: 1, refused: false });
+    await w.host().save();
+    expect(w.lines.at(-1)).toBe(
+      'warn 密钥存储 里没人引用的键没删成，还留着：k；缺的键没补上空条目：gone Error: 写盘失败',
+    );
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([{ gone: '' }]);
+  });
+
+  it('引用的是危险键名：密钥文件读入时不收它，不补', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'constructor' } } } });
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([]);
+  });
+
+  it('密钥存储不落盘的宿主：不补', async () => {
+    const { app, store } = hostedApp({ plugins: { p: { apiKey: { $secret: 'gone' } } } }, { secrets: { values: {} } });
+    apps.push(app);
+    expect(store.lacksSecrets('p')).toBe(false);
+    await store.persist(NO_NOTES);
+    store.removePluginConfig('p');
+    expect(store.unreferencedSecrets()).toEqual([]);
+  });
+
+  it('没有密钥存储的宿主：不因为有引用就重写手改过的配置文件', async () => {
+    const saved: ConfigDocument[] = [];
+    let edited: ((next: ConfigDocument) => void) | undefined;
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1', apiKey: { $secret: 'gone' } } } },
+      {
+        provider: {
+          save: doc => void saved.push(structuredClone(doc)),
+          watch: cb => {
+            edited = cb;
+            return () => {};
+          },
+        },
+      },
+    );
+    apps.push(app);
+    await registerFromDoc(app, store, probe('p').definition);
+    installConfigHotReload(app, store, { registerConfiguredInstances: async () => {} });
+    alignConfigFile(app, store);
+    await pluginsSettled(app);
+    expect(saved).toHaveLength(1);
+    edited?.({ logLevel: 'info', plugins: { p: { model: 'm2', apiKey: { $secret: 'gone' } } } });
+    await pluginsSettled(app);
+    expect(saved).toHaveLength(1);
+  });
+
+  describe('`$secret:` 后面空着', () => {
+    it('那个键名在密钥文件里、没有别处引用：就用它，值照旧', async () => {
+      const w = await running({ k: 'v-PLACEHOLDER', 'p.apiKey': 'own-PLACEHOLDER' });
+      w.edit({ apiKey: { $secret: null } });
+      await pluginsSettled(w.app);
+      expect(w.seen.at(-1)?.apiKey).toBe('own-PLACEHOLDER');
+      expect(w.savedSecrets).toEqual([]);
+    });
+
+    it('数组元素里的：那个键名有值就另取，不拿删掉的元素留下的值；还没有值的接着用', async () => {
+      const w = await running({ k: 'v-PLACEHOLDER', 'p.conns.token': 'other-PLACEHOLDER' });
+      const conns = [{ url: 'u', token: { $secret: null } }];
+      for (const _ of [1, 2]) {
+        w.edit({ conns });
+        await pluginsSettled(w.app);
+        expect(w.host().getPluginConfig('p').conns).toEqual([{ url: 'u', token: { $secret: 'p.conns.token-2' } }]);
+      }
+      expect(w.savedSecrets).toEqual([
+        { k: 'v-PLACEHOLDER', 'p.conns.token': 'other-PLACEHOLDER', 'p.conns.token-2': '' },
+      ]);
+    });
+
+    it('经 applyPluginConfig 提交、那个键名没有值：同指向不存在的键一样拒收，什么都不写', async () => {
+      const w = await running();
+      await expect(w.host().applyPluginConfig('p', { model: 'm1', apiKey: { $secret: '' } })).rejects.toThrow(
+        'apiKey（键 p.apiKey）',
+      );
+      expect(w.order).toEqual([]);
+      expect(w.host().getPluginConfig('p').apiKey).toEqual({ $secret: 'k' });
+    });
   });
 });
 
@@ -2424,7 +2695,7 @@ describe('登记、同步与热重载', () => {
     ['改成明文', 'new-PLACEHOLDER'],
     ['写岔了，少写 $', { secret: 'k' }],
     ['写岔了，多带一个键', { $secret: 'k', note: 1 }],
-    ['写岔了，键名留空', { $secret: '' }],
+    ['写岔了，代号空着又多带一个键', { $secret: null, note: 1 }],
   ])('运行中手改把引用%s：值存进新键，原来那个键与共用它的实例不动，改回引用就恢复', async (_label, typed) => {
     const held = { apiKey: { $secret: 'k' }, model: 'm1' };
     const w = world({ plugins: { p: held, q: held } }, { k: 'old-PLACEHOLDER' });
@@ -2757,6 +3028,18 @@ describe('配置不落盘的宿主', () => {
     expect(saved).toEqual([{}]);
   });
 
+  it('密钥存储落盘：运行中写进文档的引用，缺的键在保存时照样补空条目', async () => {
+    const saved: Record<string, unknown>[] = [];
+    const { app, store } = hostedApp(
+      { plugins: {} },
+      { secrets: { values: {}, provider: { save: values => void saved.push({ ...values }) } } },
+    );
+    apps.push(app);
+    store.setPluginConfig('p', { apiKey: { $secret: 'new' } });
+    await store.persist(NO_NOTES);
+    expect(saved).toEqual([{ new: '' }]);
+  });
+
   it('密钥存储也只在内存里：removeSecret 之后 save()，键同样删掉', async () => {
     const { app } = hostedApp({ plugins: {} }, { secrets: { values: { orphan: 'x-PLACEHOLDER' } } });
     apps.push(app);
@@ -2812,7 +3095,7 @@ describe('密钥存储的称呼', () => {
     await registerFromDoc(app, store, probe('p').definition);
     const host = app.bind({ hostConfig }).hostConfig.use;
     await expect(host.applyPluginConfig('p', { apiKey: { $secret: 'gone' } })).rejects.toThrow(
-      'p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：apiKey（键 gone）；重新填写值，或先在 vault.yaml 里补上这些键',
+      'p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；重新填写，或先在 vault.yaml 里填上',
     );
     await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' });
     expect(lines).toContain('info 已把 p 的 apiKey 写进 vault.yaml（键 p.apiKey）');
@@ -2834,7 +3117,7 @@ describe('密钥存储的称呼', () => {
     const loader: PluginLoader = { discover: async () => [{ name: 'p', source: 'p' }], load: async () => p };
     await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
     expect(lines.filter(line => line.startsWith('error') && line.includes('vault.yaml'))).toEqual([
-      'error p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里补上这些键',
+      'error p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里填上',
     ]);
   });
 
@@ -2863,7 +3146,7 @@ describe('密钥存储的称呼', () => {
     installConfigHotReload(app, store, discovery);
     const dangling = () => lines.splice(0).filter(line => line.startsWith('error p 引用的密钥'));
     const DANGLING =
-      'error p 引用的密钥不在 vault.yaml 里，或在里面但值是空的：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里补上这些键';
+      'error p 引用的密钥在 vault.yaml 里没有值：apiKey（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 vault.yaml 里填上';
     dangling();
     await app.bind({ hostConfig }).hostConfig.use.applyPluginConfig('p', { model: 'm2', apiKey: { $secret: 'gone' } });
     expect(dangling(), '提交时原样带回').toEqual([DANGLING]);
@@ -2889,7 +3172,7 @@ describe('密钥存储的称呼', () => {
     const host = app.bind({ hostConfig }).hostConfig.use;
     const refused = await host.applyPluginConfig('p', { apiKey: { $secret: 'gone' } }).catch((err: unknown) => err);
     expect(resolveText(textOf(refused) as TextRef, ['en'])).toBe(
-      'p references secrets that are missing from the vault or empty there: apiKey (key gone); enter the values again, or add these keys to the vault first',
+      'p references secrets that have no value in the vault: apiKey (key gone); enter the values again, or add them to the vault first',
     );
     await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' });
     expect(lines).toContain('info 已把 p 的 apiKey 写进 保险箱（键 p.apiKey）');

@@ -52,7 +52,7 @@ export interface ConfigSyncOptions {
  * 同步完校验各实例的配置、有问题的记一条 warn。校验只看同步后的配置段与停用标记：这两样都与 `previous`（热重载前内存里的
  * 文档）相同的实例不再校验，结果就是上一次记过的那些，每次重载都重记会把别的日志淹掉。
  *
- * 有变化、或各键的说明与上一次写盘用的不同（换了语言等）时落盘，只改了注释的手改不回写；移进密钥存储的字段写成之后才记日志
+ * 要不要落盘见 {@link saveRound}，只改了注释的手改不回写；移进密钥存储的字段写成之后才记日志
  */
 export function syncPluginDefaults(
   app: App,
@@ -67,7 +67,7 @@ export function syncPluginDefaults(
     const definition = app.plugins.getPlugin(id)?.definition;
     if (!definition || awaitsUnload(store, id)) continue;
     const synced = syncPluginConfig(store, definition, id, opts);
-    if (synced) keep(app, store, round, id, synced);
+    keep(app, store, round, id, synced);
     const same =
       sameConfigValue(sectionIn(previous, id), sectionIn(store.getAll(), id)) &&
       (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
@@ -81,8 +81,7 @@ export function syncPluginDefaults(
  * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动把一个实例交给 App 之前（冷启动、热扫描、热重载时的登记，
  * 给已登记的包换代码），当场按要跑的那份定义规范化它的配置段，首次 apply 拿到的就是规范化后的这一份；App 没受理的撤销。
  * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
- * 一批交完之后，这一批有改动、或各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次。
- * 配置段被改了就通知 host-config 的 watch
+ * 一批交完之后至多落盘一次（见 {@link saveRound}）。配置段被改了就通知 host-config 的 watch
  */
 export function withPluginConfigSync(app: App, store: ConfigStore, opts?: ConfigSyncOptions): PluginDiscoveryOptions {
   let round = newRound();
@@ -93,8 +92,8 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
       const synced = syncPluginConfig(store, definition, id, opts);
       return accepted => {
         if (!accepted) return synced?.undo();
+        keep(app, store, round, id, synced);
         if (synced) {
-          keep(app, store, round, id, synced);
           store.changed();
           app.logger.debug(`同步插件配置: ${id}`);
         }
@@ -266,14 +265,19 @@ interface SyncRound {
   changed: string[];
   /** 移进密钥存储的字段的说明：落盘写成之后才记日志 */
   moved: string[];
+  /** 有实例引用着的键要补空条目（见 {@link ConfigStore.lacksSecrets}） */
+  lacking: boolean;
 }
 
-const newRound = (): SyncRound => ({ changed: [], moved: [] });
+const newRound = (): SyncRound => ({ changed: [], moved: [], lacking: false });
 
-/** 一轮同步完：有实例的配置段变了、或各键的说明与上一次写盘用的不同，就落盘一次 */
+/**
+ * 一轮同步完：有实例的配置段变了、有引用要补空条目、或各键的说明与上一次写盘用的不同（换了语言、装进了新插件等），就落盘一次
+ */
 function saveRound(app: App, store: ConfigStore, round: SyncRound): void {
   const notes = describeConfig(app, store);
-  if (round.changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
+  if (round.changed.length > 0 || round.lacking || store.notesChanged(notes))
+    saveSyncedConfig(app, store, round.moved, notes);
 }
 
 /** 一个实例的配置段同步的结果 */
@@ -303,8 +307,10 @@ function syncPluginConfig(
   return { trimmed: normalized.trimmed, placed, undo };
 }
 
-/** 一个实例的同步结果留下：记进这一轮，裁掉的字段点名 */
-function keep(app: App, store: ConfigStore, round: SyncRound, id: string, synced: SyncedConfig): void {
+/** 一个实例的同步结果（没有变化的是 undefined）留下：记进这一轮，裁掉的字段点名 */
+function keep(app: App, store: ConfigStore, round: SyncRound, id: string, synced: SyncedConfig | undefined): void {
+  if (store.lacksSecrets(id)) round.lacking = true;
+  if (!synced) return;
   round.changed.push(id);
   for (const p of synced.placed)
     round.moved.push(`${id} 的 ${p.path} 移进 ${toSource(store.secretsLabel)}（键 ${p.key}）`);
@@ -323,13 +329,15 @@ function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefi
   app.logger.warn(`配置校验：${id} 有 ${problems.length} 处问题：${detail}`);
 }
 
-/** 落盘之后删没人引用的键没删成（见 Persisted.orphansKept）：点名记一条 warn，配置同步与 host-config 的 save 同一句 */
-export function warnOrphansKept(app: App, store: ConfigStore, { orphansKept }: Persisted): void {
-  if (orphansKept)
-    app.logger.warn(
-      `${toSource(store.secretsLabel)} 里没人引用的键没删成，还留着：${orphansKept.keys.join('、')}`,
-      orphansKept.error,
-    );
+/** 落盘之后整理密钥文件没做成（见 Persisted.untidied）：点名记一条 warn，配置同步与 host-config 的 save 同一句 */
+export function warnUntidied(app: App, store: ConfigStore, { untidied }: Persisted): void {
+  if (!untidied) return;
+  const { orphans, blanks, error } = untidied;
+  const parts = [
+    ...(orphans.length > 0 ? [`没人引用的键没删成，还留着：${orphans.join('、')}`] : []),
+    ...(blanks.length > 0 ? [`缺的键没补上空条目：${blanks.join('、')}`] : []),
+  ];
+  app.logger.warn(`${toSource(store.secretsLabel)} 里${parts.join('；')}`, error);
 }
 
 /**
@@ -337,10 +345,10 @@ export function warnOrphansKept(app: App, store: ConfigStore, { orphansKept }: P
  * 写盘，不记
  */
 function saveSyncedConfig(app: App, store: ConfigStore, moved: readonly string[], notes: ConfigNotes): void {
-  store.persist(notes).then(
+  store.persist(notes, true).then(
     result => {
       if (store.savesSecrets) for (const line of moved) app.logger.info(`配置同步：已把 ${line}`);
-      warnOrphansKept(app, store, result);
+      warnUntidied(app, store, result);
     },
     err => {
       // 拒写是保护盘上外部修改的预期结果，与 host-config 的 save 同一口径：一行告警，不带栈

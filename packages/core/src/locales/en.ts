@@ -17,9 +17,9 @@ export default defineLocale<Source>()({
     'setPluginConfig only accepts the document form: raw values cannot be written to the secret fields of {instance} ({paths, list}); use applyPluginConfig to change the config',
   secretAt: '{path} (key {key})',
   danglingRejected:
-    '{instance} references secrets that are missing from {store} or empty there: {items, list}; enter the values again, or add these keys to {store} first',
+    '{instance} references secrets that have no value in {store}: {items, list}; enter the values again, or add them to {store} first',
   dangling:
-    '{instance} references secrets that are missing from {store} or empty there: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again, or add these keys to {store}',
+    '{instance} references secrets that have no value in {store}: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again, or add them to {store}',
   secretStore: 'the secret store',
   secretNotRemovable: 'Secret {key} is not in {store}, or is still referenced by the config, so it cannot be removed',
   secretStoreRejected: 'Cannot accept the contents of {store}: {reason}',

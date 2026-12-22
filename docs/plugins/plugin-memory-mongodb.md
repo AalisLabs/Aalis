@@ -29,7 +29,7 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `uri` | string | `'mongodb://localhost:27017'` | MongoDB URI：MongoDB 连接字符串（secret：连接串可能带账号密码，值存进 `secrets.yaml`，WebUI 不回显）。默认值不写进配置文件，没填时插件按默认值连接；引用的键不在 `secrets.yaml` 里时激活失败，不回落到默认的本机库 |
+| `uri` | string | `'mongodb://localhost:27017'` | MongoDB URI：MongoDB 连接字符串（secret：连接串可能带账号密码，值存进 `secrets.yaml`，WebUI 不回显）。默认值不写进配置文件，没填时插件按默认值连接；引用的键在 `secrets.yaml` 里没有值时激活失败，不回落到默认的本机库 |
 | `database` | string | `''` | 数据库名：存消息历史的数据库名。留空时按应用名、数据目录与实例自动命名（如 `aalis`、`aalis_<profile>`）；同一连接下的两个实例不能共用一个库。命名规则与归属见下 |
 | `claimFrom` | string | `''` | 认领库的归属：平时留空。库已归另一个数据目录时，先停掉那边的实例，再填它的路径；库里有数据却没有归属记录时填 `unowned`。启动一次即完成认领，之后删掉这一项。见下「库的归属」 |
 | `collection` | string | `'messages'` | 集合名：消息集合名称 |

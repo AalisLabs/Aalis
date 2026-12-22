@@ -58,8 +58,8 @@ export default defineLocale<Source>()({
   preferencesInEffect: 'All service preferences are in effect',
   secretAt: '{path} (key {key})',
   secretsDangling:
-    '{instance} references secrets missing from the secret store: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to the secret store',
-  secretsResolved: 'All secrets referenced by the config are in the secret store',
+    '{instance} references secrets that have no value in the secret store: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add them to the secret store',
+  secretsResolved: 'All secrets referenced by the config have a value',
   pluginLine: '{instance}: {reason}',
   reportTitle: 'System diagnostics — {at, datetime, medium}',
   reportSummary:
