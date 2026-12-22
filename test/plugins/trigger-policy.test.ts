@@ -64,6 +64,17 @@ describe('trigger-policy 按会话的参数（全局层）', () => {
     expect(minutes(28_801)).toEqual([180, 1440]);
   });
 
+  it.each([
+    ['muteTimeSeconds', 60],
+    ['fixedInterval', 5],
+    ['activityDecayMinutes', 10],
+    ['idleTriggerMaxMinutes', 1440],
+  ] as const)('%s 不小于 1：写 0、负数或 0 与 1 之间的小数回退默认，1 照用', (key, fallback) => {
+    const read = (value: number) => resolveTriggerPolicySettings({ [key]: value })[key];
+    expect([0, -1, 0.5].map(read)).toEqual([fallback, fallback, fallback]);
+    expect(read(1)).toBe(1);
+  });
+
   it('intervalMode 非法值回退', () => {
     const c = resolveTriggerPolicySettings({ intervalMode: 'bogus' });
     expect(c.intervalMode).toBe(defaultTriggerPolicySettings.intervalMode);

@@ -91,7 +91,7 @@ const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})\s*$/;
  * 实现要点：
  * - 跳过围栏代码块：收尾要与开头同种字符、不短于它，还没闭合的到文末
  * - 仅当上一行包含 `|` 时才认为是表头；表身里长得像分隔行的一行（用 `-` 占位的）不是分隔行，表身到没有 `|` 的一行为止
- * - 列数双向修复：分隔行多 → 截断；少 → 补 `---`；行内代码里没转义的竖线算不算列线，两种数法有一种对得上就不动
+ * - 列数双向修复：分隔行多 → 截断；少 → 补 `---`；行内代码与 `$$` 公式里没转义的竖线算不算列线，两种数法有一种对得上就不动
  */
 export function fixGfmTables(content: string): string {
   const lines = content.split('\n');
@@ -109,8 +109,8 @@ export function fixGfmTables(content: string): string {
         inTable = true;
         const header = unlisted(lines[i - 1]);
         const cols = countGfmCols(header);
-        // 不把行内代码里的竖线算作列线时对得上的也不动：错在那根竖线没转义，照渲染器的数法补列会让表身错位
-        const fits = [cols, countGfmCols(header.replace(/`[^`]*`/g, 'x'))].includes(countGfmCols(line));
+        // 不把行内代码与 $$ 公式里的竖线算作列线时对得上的也不动：错在那根竖线没转义，照渲染器的数法补列会让表身错位
+        const fits = [cols, countGfmCols(header.replace(/`[^`]*`|\$\$.+?\$\$/g, 'x'))].includes(countGfmCols(line));
         return cols === 0 || fits ? line : normalizeSepRow(line, cols);
       }
       inTable &&= line.includes('|');

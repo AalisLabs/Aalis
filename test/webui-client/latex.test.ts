@@ -12,6 +12,23 @@ describe('preprocessLaTeX', () => {
     expect(preprocessLaTeX('行内 \\(|x|\\) 与块 \\[a|b\\]')).toBe('行内 $$\\vert x\\vert $$ 与块 $$a\\vert b$$');
   });
 
+  it('公式里的 \\| 是双竖线，原样留着；换行的 \\\\ 后面的 | 照换', () => {
+    expect(preprocessLaTeX('\\(\\|x\\|\\) 与 \\[\\|a|b\\|\\]')).toBe('$$\\|x\\|$$ 与 $$\\|a\\vert b\\|$$');
+    expect(preprocessLaTeX('\\(a\\\\|b\\)')).toBe('$$a\\\\\\vert b$$');
+  });
+
+  it('表格的列数按换过竖线的数：表头的公式里有竖线时，列数对的分隔行不改、列数错的照表头修；代码块里的不改', () => {
+    const table = (header: string, separator: string) => `${header}\n${separator}\n| 1 | 2 |`;
+    expect(preprocessLaTeX(table('| \\(P(A|B)\\) | 说明 |', '|---|---|'))).toBe(
+      table('| $$P(A\\vert B)$$ | 说明 |', '|---|---|'),
+    );
+    expect(preprocessLaTeX(table('| \\(P(A|B)\\) | 说明 |', '|---|---|---|'))).toBe(
+      table('| $$P(A\\vert B)$$ | 说明 |', '|---|---|'),
+    );
+    const fenced = `\`\`\`md\n${table('| \\(P(A|B)\\) | 说明 |', '|---|')}\n\`\`\``;
+    expect(preprocessLaTeX(fenced)).toBe(fenced);
+  });
+
   it('单美元：开头的 $ 右边紧跟非空白、结尾的 $ 左边紧跟非空白且右边不紧跟数字或 $、同一行、中间没有未转义的 $，才是公式', () => {
     expect(preprocessLaTeX('设 $x^2$ 与 $a$。')).toBe('设 $$x^2$$ 与 $$a$$。');
     expect(preprocessLaTeX('转义的 $a \\$ b$ 照样是一个')).toBe('转义的 $$a \\$ b$$ 照样是一个');

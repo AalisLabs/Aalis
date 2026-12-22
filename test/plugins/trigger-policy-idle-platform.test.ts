@@ -6,7 +6,7 @@ import {
   clearSessionIdle,
   type IdleCaps,
   PlatformIdleScheduler,
-  scheduleSessionIdle,
+  restartSessionIdle,
 } from '../../packages/plugin-trigger-policy/src/idle-scheduler.js';
 import { createState, type TriggerSessionState } from '../../packages/plugin-trigger-policy/src/state.js';
 import { fixedRef } from '../fixtures/service-ref.js';
@@ -244,7 +244,7 @@ describe('闲置触发只在触发策略生效时开口', () => {
       idleTriggerJitter: false,
     });
     const state = quietState();
-    const reschedule = () => scheduleSessionIdle(caps, state, 'S1', reschedule);
+    const reschedule = () => restartSessionIdle(caps, state, 'S1', reschedule);
     trigger.active = false;
     reschedule();
 
@@ -261,6 +261,112 @@ describe('闲置触发只在触发策略生效时开口', () => {
     expect(state.idleBackoff).toBe(2);
     clearSessionIdle(state);
     await app.stop();
+  });
+});
+
+describe('PlatformIdleScheduler：配置文档变了随即重排', () => {
+  const MINUTE = 60_000;
+  let opened: Awaited<ReturnType<typeof open>> | undefined;
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(async () => {
+    opened?.sched.stop();
+    await opened?.app.stop();
+    opened = undefined;
+    vi.useRealTimers();
+  });
+
+  /** 开始排一个调度器，一个会话此刻说过话；global 可以就地改，改完调 sched.wake() 就是配置文档变了 */
+  function open(strategy: 'all-quiet' | 'fixed', global: Record<string, unknown>) {
+    const base = setup(global);
+    const states = new Map<string, TriggerSessionState>([['S1', quietState(0)]]);
+    const sched = new PlatformIdleScheduler(base.caps, strategy, states);
+    const from = Date.now();
+    /** 各轮开口的时刻，从开始排起算的分钟 */
+    const times: number[] = [];
+    base.gw.hold = async () => void times.push((Date.now() - from) / MINUTE);
+    sched.start();
+    return { ...base, sched, times };
+  }
+
+  it.each(['all-quiet', 'fixed'] as const)('%s：分钟数改短按新值，不等旧的到点；改长不照旧的提前', async strategy => {
+    const global = { idleTriggerScope: 'platform', idleTriggerMinutes: 28_800 };
+    opened = open(strategy, global);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    global.idleTriggerMinutes = 30;
+    opened.sched.wake();
+    await vi.advanceTimersByTimeAsync(25 * MINUTE);
+    expect(opened.times).toEqual([30]);
+    global.idleTriggerMinutes = 60;
+    opened.sched.wake();
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(opened.times).toEqual([30, 90]);
+    // 新的到点时刻已经过了：当场开口
+    global.idleTriggerMinutes = 2;
+    opened.sched.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opened.times).toEqual([30, 90, 95]);
+  });
+
+  it.each([
+    'all-quiet',
+    'fixed',
+  ] as const)('%s：别处改了配置（值没变）重排多少次，都不推迟也不提前下一轮', async strategy => {
+    opened = open(strategy, { idleTriggerScope: 'platform', idleTriggerMinutes: 5 });
+    for (let second = 0; second < 20 * 60; second += 7) {
+      opened.sched.wake();
+      await vi.advanceTimersByTimeAsync(7_000);
+    }
+    expect(opened.times).toEqual([5, 10, 15, 20]);
+  });
+
+  it('没有候选的一轮之后别处改了配置：照样隔一个阈值才有下一轮', async () => {
+    opened = open('all-quiet', { idleTriggerScope: 'platform', idleTriggerMinutes: 5 });
+    opened.flow.muted.add('S1');
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    opened.flow.muted.delete('S1');
+    opened.sched.wake();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(opened.times).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(opened.times).toEqual([10]);
+  });
+
+  it('fixed 从关闭改成 platform：从打开那一刻起满一个阈值才开口；关上就停', async () => {
+    const global = { idleTriggerScope: 'off', idleTriggerMinutes: 5 };
+    opened = open('fixed', global);
+    await vi.advanceTimersByTimeAsync(12 * MINUTE);
+    global.idleTriggerScope = 'platform';
+    opened.sched.wake();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(opened.times).toEqual([17]);
+    global.idleTriggerScope = 'off';
+    opened.sched.wake();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('一轮在途时配置变了：不另排，这一轮结束后从结束时刻起隔一个阈值', async () => {
+    opened = open('fixed', { idleTriggerScope: 'platform', idleTriggerMinutes: 5 });
+    const { gw, sched, times } = opened;
+    const record = gw.hold;
+    let release!: () => void;
+    gw.hold = async msg => {
+      await record(msg);
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+    };
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    sched.wake();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    release();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(times).toEqual([5]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(times).toEqual([5, 13]);
+    release();
   });
 });
 

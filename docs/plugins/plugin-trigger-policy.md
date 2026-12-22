@@ -96,10 +96,10 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 `idleTriggerScope` 三档：
 
 - `off`：关闭。
-- `session`：每会话一个定时器，真人消息到来时退避复位为 1 并重排。到点时会话处于禁言期则跳过并按原退避重排；否则 `gateway.ingressMessage` 注入一条 `source='idle-trigger'` 消息，`exponential` 风格下退避翻倍（上限 `idleTriggerMaxMinutes`）。只有真人消息复位退避，agent 回复（包括回复闲置提示）不复位。
-- `platform`：跨会话共用一个定时器。`idleTriggerStrategy` 决定触发时机：`all-quiet` 在所有会话都静默满 `idleTriggerMinutes` 后触发，`fixed` 每隔 `idleTriggerMinutes` 触发一次。到点后，在不处于禁言、冷却或限速已满状态的会话中，选最近活动最早的一个注入闲置触发消息。候选还要按它自己的设置：这个会话生效的 `idleTriggerScope` 不是 `platform`（被单独关成 `off` 或改成 `session`）就跳过，提示词也按候选会话生效的 `idleTriggerPrompt` 取。跨会话的开关与节奏只看全局层（插件配置）：`idleTriggerScope` 的全局层是 `platform` 才排这个定时器，`idleTriggerMinutes` 取全局层，`idleTriggerStrategy` 只在插件配置里；某个会话层设成 `platform` 不会开起跨会话选举。每轮之间至少隔一个阈值量级（`idleTriggerMinutes`，下限 60 秒）。进程内还没有任何活动记录时，以启动时刻为静默起点。
+- `session`：每会话一个定时器，真人消息到来时退避复位为 1 并重排。到点时会话处于禁言期则跳过并按原退避重排；否则 `gateway.ingressMessage` 注入一条 `source='idle-trigger'` 消息，`exponential` 风格下退避翻倍（上限 `idleTriggerMaxMinutes`）。间隔不低于 60 秒。只有真人消息复位退避，agent 回复（包括回复闲置提示）不复位。
+- `platform`：跨会话共用一个定时器。`idleTriggerStrategy` 决定触发时机：`all-quiet` 在所有会话都静默满 `idleTriggerMinutes` 后触发，`fixed` 从开始排（启动，或从关闭改成 `platform`）起每隔 `idleTriggerMinutes` 触发一次。到点后，在不处于禁言、冷却或限速已满状态的会话中，选最近活动最早的一个注入闲置触发消息。候选还要按它自己的设置：这个会话生效的 `idleTriggerScope` 不是 `platform`（被单独关成 `off` 或改成 `session`）就跳过，提示词也按候选会话生效的 `idleTriggerPrompt` 取。跨会话的开关与节奏只看全局层（插件配置）：`idleTriggerScope` 的全局层是 `platform` 才排这个定时器，`idleTriggerMinutes` 取全局层，`idleTriggerStrategy` 只在插件配置里；某个会话层设成 `platform` 不会开起跨会话选举。每轮之间至少隔一个阈值量级（`idleTriggerMinutes`，下限 60 秒）。进程内还没有任何活动记录时，以启动时刻为静默起点。
 
-闲置参数改了不重载插件：session 档下一次排定时器时现读；platform 档每次排定时器时现读全局层，宿主配置文档变了（host-config 的 `watch`）时随即重排，所以从关闭改成 `platform` 时不用重启就开始排。
+闲置参数改了不重载插件，随即重排。session 档按会话现读，会话与场所层变了（`session-settings:changed`）、宿主配置文档变了（host-config 的 `watch`）时，按新值从最近一次重排的时刻（有人说话、她开口）重新算，已经过了的当场触发，抖动沿用那时掷的；关掉的不再开口，没在排的从此刻起算。上一次到点注入的那一条还没落定时不排，落定后从那时起算。会话设置下线时（重载、停用）不重排，等它回来再排；其间有人说话、她开口的照常重排，参数取插件配置里的值。platform 档现读全局层，宿主配置文档变了时重排：从关闭改成 `platform` 时不用重启就开始排，改了 `idleTriggerMinutes` 按新值从上一轮（与静默开始）的时刻重新算，已经过了的当场触发。文档里改的是别处时同样重排，下一轮的时刻不变。
 
 会话的「最近活动」取真人消息与 bot 开口中较晚者；bot 开口指 agent 的真实回复或闲置注入本身。因此 agent 对闲置提示沉默时，刚被注入的会话在下一轮也不会再次当选。禁言期内的真人消息与命中禁言关键词的那条同样算真人活动，只是不计数（判定流程第 3、4 步）：session 档从这条消息起重排、退避复位为 1，platform 档的静默计时与挑选候选看的最近活动也随之更新。
 
@@ -121,23 +121,23 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 | `triggerOnPoke` | boolean | `true` | 戳一戳直触发：戳一戳等注意力动作视同 @ 即时触发；关闭后此类动作落回正常意愿评估，不强制回复。 |
 | `triggerNames` | string | `''` | 触发名别名（逗号或换行分隔）。消息正文里出现其中任一个名字就算点名，在用的人设的名字与昵称也算。按子串匹配：名字太短（如单个字）时，正好含有它的别的话也会被当成点名。 |
 | `muteKeywords` | string | `''` | 禁言关键词（逗号或换行分隔） |
-| `muteTimeSeconds` | number | `60` | 禁言关键词命中时长（秒） |
-| `fixedInterval` | number | `5` | 固定间隔（每 N 条触发） |
+| `muteTimeSeconds` | number | `60` | 禁言关键词命中时长（秒），不小于 1 |
+| `fixedInterval` | number | `5` | 固定间隔（每 N 条触发），不小于 1 |
 | `activityScoreLower` | number | `0.3` | 活跃指数阈值下限 |
 | `activityScoreUpper` | number | `0.85` | 活跃指数阈值上限 |
-| `activityDecayMinutes` | number | `10` | 阈值衰减分钟 |
+| `activityDecayMinutes` | number | `10` | 阈值衰减分钟，不小于 1 |
 | `scoreDecayMinutes` | number | `0` | 评分衰减分钟（0=不衰减） |
 | `idleTriggerScope` | select | `'off'` | 闲置触发范围 |
 | `idleTriggerStrategy` | select | `'all-quiet'` | 闲置触发策略（platform 档） |
-| `idleTriggerMinutes` | number | `180` | 闲置触发分钟，最大 28800（20 天） |
+| `idleTriggerMinutes` | number | `180` | 闲置触发分钟，最大 28800（20 天）；0 与负数不排，不到 1 的按 1 分钟 |
 | `idleTriggerStyle` | select | `'exponential'` | 闲置触发风格（session 档） |
-| `idleTriggerMaxMinutes` | number | `1440` | 闲置触发上限分钟（`exponential` 的退避最长到多少），最大 28800（20 天） |
+| `idleTriggerMaxMinutes` | number | `1440` | 闲置触发上限分钟（`exponential` 的退避最长到多少），1 到 28800（20 天） |
 | `idleTriggerJitter` | boolean | `true` | 闲置触发抖动（±10%，不低于 60 秒） |
 | `idleTriggerPrompt` | string | `''` | 闲置触发系统提示（留空用内置提示） |
 
 除 `idleTriggerStrategy` 外都是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），只适用于房间，只有 owner 能改：全局层是这里的插件配置，另可按平台档、平台类型档、群（场所）与单个会话设，例如只给某个群设别的禁言关键词或固定间隔。每条消息按会话现读，改了不重载插件，下一条消息起生效。会话设置不在场时只取插件配置里的值。
 
-两个闲置分钟的上限来自计时器能表示的最长时长（约 24.8 天），留出了抖动的余量。写得更大时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理，取上面一层的值；在界面上写不进去。
+两个闲置分钟的上限来自计时器能表示的最长时长（约 24.8 天），留出了抖动的余量。写得超出表里的范围时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理，取上面一层的值；在界面上写不进去。
 
 ## 状态清理
 

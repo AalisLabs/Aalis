@@ -40,7 +40,7 @@ pnpm aalis                      # 另开一个终端：终端客户端连上正�
 
 `pnpm dev` 与 `pnpm start` 的数据目录都是仓库里的 `data/`（已在 `.gitignore` 里），配置、数据与日志都在里面；每个工作树各有一份。另开一个实例用 `pnpm dev --profile <名>`，数据目录是 `data-<名>/`，终端客户端连它用 `pnpm aalis --profile <名>`；`--data` 或 `AALIS_DATA` 可以换到别处，它们与 profile 同时给出会报错退出，不会静默忽略 profile。`data/` 在 git 工作树里，`git clean -x` 会把它删掉。
 
-`pnpm dev` 会发现并默认启用仓库内的私有插件 `@aalis/plugin-trigger-laya`，但它默认不生效，群聊判定仍由 trigger-policy 负责；想用它，在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`，或在 WebUI 设置「系统」的服务偏好里切换 `trigger`，它生效而本机没有侧车时群里只回点名（见 `packages/plugin-trigger-laya/README.md`）。
+`pnpm dev` 会发现并默认启用仓库内的 `@aalis/plugin-trigger-laya`，但它默认不生效，群聊判定仍由 trigger-policy 负责；想用它，在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`，或在 WebUI 设置「系统」的服务偏好里切换 `trigger`，它生效而本机没有侧车时群里只回点名（见 `packages/plugin-trigger-laya/README.md`）。
 
 ## 2. 校验
 

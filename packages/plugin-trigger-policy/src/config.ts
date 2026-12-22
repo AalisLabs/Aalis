@@ -50,12 +50,14 @@ export const configSchema = defineConfig({
     type: 'number',
     label: t('muteTimeSecondsLabel'),
     default: 60,
+    min: 1,
     session: ROOM,
   },
   fixedInterval: {
     type: 'number',
     label: t('fixedIntervalLabel'),
     default: 5,
+    min: 1,
     session: ROOM,
   },
   activityScoreLower: { type: 'number', label: t('activityScoreLowerLabel'), default: 0.3, session: ROOM },
@@ -64,6 +66,7 @@ export const configSchema = defineConfig({
     type: 'number',
     label: t('activityDecayMinutesLabel'),
     default: 10,
+    min: 1,
     session: ROOM,
   },
   scoreDecayMinutes: {
@@ -113,6 +116,7 @@ export const configSchema = defineConfig({
     type: 'number',
     label: t('idleTriggerMaxMinutesLabel'),
     default: 1440,
+    min: 1,
     max: MAX_IDLE_MINUTES,
     session: ROOM,
   },
@@ -143,13 +147,11 @@ function splitNames(value: string): string[] {
     .filter(Boolean);
 }
 
-/** 按会话读到的参数派生：表单文本拆成名字列表，禁言时长取正整数（不是正数的取默认） */
+/** 按会话读到的参数派生：表单文本拆成名字列表 */
 export function normalizeSettings(fields: SessionFields): TriggerPolicySettings {
   return {
     ...fields,
     triggerNames: splitNames(fields.triggerNames),
     muteKeywords: splitNames(fields.muteKeywords),
-    muteTimeSeconds:
-      fields.muteTimeSeconds > 0 ? Math.floor(fields.muteTimeSeconds) : configSchema.muteTimeSeconds.default,
   };
 }

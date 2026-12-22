@@ -23,7 +23,13 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHos
 import { parseConfig } from '@aalis/schema-config';
 import { arrivalTag, type OutgoingMessage } from '@aalis/schema-message';
 import { configSchema, normalizeSettings, type TriggerPolicySettings } from './config.js';
-import { clearSessionIdle, type IdleCaps, PlatformIdleScheduler, scheduleSessionIdle } from './idle-scheduler.js';
+import {
+  clearSessionIdle,
+  type IdleCaps,
+  PlatformIdleScheduler,
+  restartSessionIdle,
+  wakeSessionIdle,
+} from './idle-scheduler.js';
 import {
   applyScoreDecay,
   calculateScoreIncrement,
@@ -133,11 +139,16 @@ function run(caps: Caps): void {
     s.activityScore = 0;
   }
 
-  /** 按会话重排 session 档 idle（非 session 档时只清定时器）；参数按会话现读 */
+  /** 从此刻起重排这个会话的 session 档 idle（非 session 档时只清定时器）；参数按会话现读 */
   function rescheduleIdle(sessionId: string): void {
     const s = states.get(sessionId);
     if (!s) return;
-    scheduleSessionIdle(idleCaps, s, sessionId, () => rescheduleIdle(sessionId));
+    restartSessionIdle(idleCaps, s, sessionId, () => rescheduleIdle(sessionId));
+  }
+
+  /** 设置变了：各会话的 session 档 idle 按此刻的参数重排 */
+  function wakeSessions(): void {
+    for (const [sessionId, s] of states) wakeSessionIdle(idleCaps, s, sessionId, () => rescheduleIdle(sessionId));
   }
 
   /** 记一条真人入站的计数：评分衰减、计数、评分增量、用户交互。衰减按上一条消息的时间算，须在 recordActivity 之前调用 */
@@ -275,9 +286,20 @@ function run(caps: Caps): void {
   // 会话删掉时清掉它的状态
   events.use.on('session:deleted', sessionId => dropState(sessionId));
 
-  // 平台级 idle 启动；全局层改了（宿主文档变化）时原来关着的随即按新值排
+  // 平台级 idle 启动；设置变了两档都随即按新值重排，会话与场所层的只影响 session 档
   platformIdle.start();
-  caps.document.follow(document => document.watch(() => platformIdle.wake()));
+  // 会话设置下线时也发这个事件：它重载的空档里读不到按会话设的值，等它回来再排
+  let settingsGone = false;
+  events.use.on('session-settings:changed', () => {
+    settingsGone = !caps.sessionFields.present;
+    if (!settingsGone) wakeSessions();
+  });
+  caps.document.follow(document =>
+    document.watch(() => {
+      platformIdle.wake();
+      if (!settingsGone) wakeSessions();
+    }),
+  );
 
   // 长寿进程下避免 states 无限增长：每天扫描一次，清理 30 天无活动且无 idle 定时器的会话
   const SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;

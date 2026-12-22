@@ -70,9 +70,9 @@ outputFormat:
     description: 当前的情绪状态
 ```
 
-`outputFormat` 的每个键即一个输出字段，可选 `type`（`string` / `number` / `boolean`，缺省 `string`）；必须有一个字段标记 `reply: true`，否则整个 `outputFormat` 视为未定义。
+`outputFormat` 的每个键即一个输出字段，可选 `description`（没写时字段说明里只写字段名）与 `type`（`string` / `number` / `boolean`，缺省 `string`）；必须有一个字段标记 `reply: true`，否则整个 `outputFormat` 视为未定义。
 
-`name`、`description`、`prompt` 与 `outputFormatPrompt` 要是字符串，`traits` 要是字符串列表，`outputFormat` 与它的每个键的值要是对象。类型写错的那一个字段（`outputFormat` 里写错的只是那一个键，留空也算）按没写处理，别的字段照常用，每次载入该卡记一条 warn，写明文件与字段名；这几个字段自己留空与不写相同，不告警。
+`name`、`description`、`prompt` 与 `outputFormatPrompt` 要是字符串，`traits` 要是字符串列表，`outputFormat` 与它的每个键的值要是对象，`outputFormatRetries` 要是非负整数，`clientSideJsonRendering` 要是 `true` 或 `false`；输出字段里的 `description` 要是字符串，`type` 要是上面三种之一（回复字段的只能是 `string`），`reply` 要是 `true` 或 `false`。开关只认 `true` 与 `false`：`on`、`off`、`yes`、`no` 与带引号的 `"true"` 在 YAML 里都是字符串。类型写错的那一个字段（`outputFormat` 里写错的只是那一个键或键里的那一项，键的值留空也算写错）按没写处理，别的字段照常用，每次载入该卡记一条 warn，写明文件与字段名；字段自己留空与不写相同，不告警。
 
 其它可选字段：
 
@@ -80,7 +80,7 @@ outputFormat:
 |---|---|
 | `nick_name` | 昵称列表（字符串列表），供触发检测使用。各项去掉首尾空白，非字符串与空串的项丢弃；写成单个字符串时按一个昵称取；留空（`nick_name:` 后不写值，即 null）与不写相同，不告警；其它类型整项忽略，每次载入该卡记一条 warn |
 | `outputFormatPrompt` | 替换默认的输出格式说明与字段说明；JSON 字段骨架仍按 `outputFormat` 自动生成。仅在定义了 `outputFormat` 时生效 |
-| `outputFormatRetries` | `outputFormat` 校验失败时允许的重试次数（不含首次），缺省 `1`；`0` = 不重试，首次不合格即丢弃该回复。仅接受非负整数，其它值按未设处理 |
+| `outputFormatRetries` | `outputFormat` 校验失败时允许的重试次数（不含首次），缺省 `1`；`0` = 不重试，首次不合格即丢弃该回复 |
 | `clientSideJsonRendering` | 为 `true` 时不提取回复字段，保留 JSON 由客户端渲染 |
 
 ## 结构化输出

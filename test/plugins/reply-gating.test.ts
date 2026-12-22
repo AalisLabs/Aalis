@@ -1358,6 +1358,50 @@ describe('闲置触发', () => {
     expect(h.idles()).toHaveLength(1);
   });
 
+  it.each<[string, SetupOptions]>([
+    [
+      '插件配置里写 0',
+      { trigger: { idleTriggerScope: 'session', idleTriggerJitter: false, idleTriggerMaxMinutes: 0 } },
+    ],
+    ['插件配置里写负数，开着抖动', { trigger: { idleTriggerScope: 'session', idleTriggerMaxMinutes: -1 } }],
+    [
+      '只在一个会话上写 0',
+      {
+        trigger: { idleTriggerScope: 'session', idleTriggerJitter: false },
+        sessions: { [sid('20001')]: { idleTriggerMaxMinutes: 0 } },
+      },
+    ],
+  ])('退避上限写 0 或负数：按没设处理，静默一天里按 180、360、720 分钟退避，不会一分钟开口一次。%s', async (_name, opts) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5); // 抖动取中间，不偏
+    onTestFinished(() => void vi.restoreAllMocks());
+    const h = await setup(opts);
+    await h.send(groupMsg('20001', '随便聊聊'));
+    await advance(180 * 60_000 - 1_000);
+    expect(h.idles()).toHaveLength(0);
+    await advance((24 - 3) * 60 * 60_000 + 1_000);
+    expect(h.idles()).toHaveLength(3);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['session 档、关着抖动', sessionIdle('fixed')],
+    ['platform 档 fixed', { idleTriggerScope: 'platform', idleTriggerStrategy: 'fixed' }],
+    ['platform 档 all-quiet', { idleTriggerScope: 'platform' }],
+  ])('闲置分钟写成不到一分钟的小数：间隔不低于 60 秒；写 0 或负数不排。%s', async (_name, trigger) => {
+    const spoken = async (idleTriggerMinutes: number) => {
+      const h = await setup({ trigger: { ...trigger, idleTriggerMinutes } });
+      await h.send(groupMsg('20001', '随便聊聊'));
+      const counts: number[] = [];
+      for (const ms of [59_000, 2_000, 9 * 60_000]) {
+        await advance(ms);
+        counts.push(h.idles().length);
+      }
+      return counts;
+    };
+    expect(await spoken(0.01)).toEqual([0, 1, 10]);
+    expect(await spoken(0)).toEqual([0, 0, 0]);
+    expect(await spoken(-5)).toEqual([0, 0, 0]);
+  });
+
   it.each([
     0,
     1 - Number.EPSILON,

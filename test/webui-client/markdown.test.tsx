@@ -2,8 +2,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
+import { preprocessLaTeX } from '../../packages/plugin-webui-client/src/markdown/latex.js';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
-import { fixGfmTables } from '../../packages/util-text-normalize/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // Markdown：不渲染原始 HTML；图片只认媒体地址（/api/media 与存储地址），外站图片显示成链接、不发请求；链接只许 http、https、
@@ -183,7 +183,24 @@ describe('Markdown', () => {
     expect(view.querySelector('pre, code')).toBeNull();
   });
 
-  it('随机的合法表格（合不合法由渲染器判）：表格修复一个字也不改，照样显示成表格', () => {
+  /** 一格的写法与它占的列数：行内代码里没转义的竖线照样分格 */
+  const CELLS: Array<readonly [string, number]> = [
+    ...['名称', '`k`', '`a \\| b`', 'a \\| b', '\\|', 'x \\\\', '**粗**'].map(text => [text, 1] as const),
+    ['`a|b`', 2],
+  ];
+  /** 四种写法的公式：\( \) 与 \[ \] 里的竖线不分格，单美元与 $$ 里没转义的照样分格 */
+  const FORMULAS: Array<readonly [string, number]> = [
+    ...['\\(P(A|B)\\)', '\\(|x|\\)', '\\(\\|x\\|\\)', '\\(x\\)', '\\[a|b\\]', '$x^2$', '$\\|x\\|$', '$$x_1$$'].map(
+      text => [text, 1] as const,
+    ),
+    ['$P(A|B)$', 2],
+    ['$$|x|$$', 3],
+  ];
+
+  it.each([
+    ['行内代码与转义的竖线', CELLS],
+    ['另混着四种写法的公式', [...CELLS, ...FORMULAS]],
+  ])('随机的合法表格（合不合法由渲染器判）：分隔行与表后面的都不改，每一行照样显示成表头那么多格。%s', (_name, cells) => {
     // 固定种子（mulberry32）：每次生成同一批
     let seed = 20261222;
     const below = (n: number) => {
@@ -194,11 +211,6 @@ describe('Markdown', () => {
     };
     const pick = <T,>(items: readonly T[]) => items[below(items.length)];
     const times = <T,>(n: number, make: () => T) => Array.from({ length: n }, make);
-    /** 一格的写法与它占的列数：行内代码里没转义的竖线照样分格 */
-    const cells = [
-      ...['名称', '`k`', '`a \\| b`', 'a \\| b', '\\|', 'x \\\\', '**粗**'].map(text => [text, 1] as const),
-      ['`a|b`', 2] as const,
-    ];
     /** 分隔行的格，也在表身里当占位；首尾不带竖线的表不用单个的 -，行首的「- 」是列表 */
     const dashes = ['---', ':-:', '--:', '-'];
     const table = () => {
@@ -227,10 +239,16 @@ describe('Markdown', () => {
     for (let n = 0; n < 300; n++) {
       const { cols, lines } = table();
       const listed = below(4) === 0 ? lines.map((line, i) => (i ? `  ${line}` : `- ${line}`)) : lines;
-      const text = [...listed, ...pick(after)].join('\n');
-      expect(fixGfmTables(text)).toBe(text);
+      const rest = pick(after);
+      const text = [...listed, ...rest].join('\n');
+      const written = preprocessLaTeX(text).split('\n');
+      expect([written[1], ...written.slice(listed.length)], text).toEqual([listed[1], ...rest]);
       const view = render(<Markdown text={text} />);
-      expect(view.container.querySelectorAll('table:first-of-type th').length, text).toBe(cols);
+      const rows = [...(view.container.querySelector('table')?.querySelectorAll('tr') ?? [])];
+      expect(
+        rows.map(row => row.childElementCount),
+        text,
+      ).toEqual(Array(listed.length - 1).fill(cols));
       view.unmount();
     }
   });

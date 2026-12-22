@@ -2301,6 +2301,98 @@ it('多选勾过一项之后恢复默认，这一行的新值还在路上时再�
   expect(reopenTags()).toEqual([]);
 });
 
+type FieldOfRow = NonNullable<NonNullable<Parameters<typeof row>[1]>['field']>;
+/** 改到全局的一行，全局层存着 stored；回这一行取 value 时的样子 */
+async function storedGlobalRow(field: FieldOfRow, stored: unknown) {
+  const at = (value: unknown) => row('tags', { field, effective: value, value, source: 'global' });
+  await selectGlobalRow(at(stored));
+  await act(async () => server().reply('session/config/layer/get', { items: [at(stored)] }));
+  return at;
+}
+/** 会话服务先推设置变了、再回这次写：行跟着重取，重取还没回来 */
+const written = async (item: SettingRow) => {
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/update', { items: [item] }));
+};
+const tagsField: FieldOfRow = { type: 'multiselect', label: '标签', options: [tagA, { value: 'y', label: '乙' }] };
+
+it('存着的多选恢复默认写成之后、重取还没回来就再点开：是恢复之后的，接着勾不把恢复之前的写回去；重取回来按重取的', async () => {
+  const at = await storedGlobalRow(tagsField, ['x']);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  await written(at([]));
+  expect(reopenTags()).toEqual([]);
+  fireEvent.click(screen.getByRole('checkbox', { name: '乙' }));
+  expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: ['y'] });
+  await written(at(['y']));
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(1);
+  await act(async () => server().reply('session/config/layer/get', { items: [at(['x', 'y'])] }));
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(2);
+});
+
+it('重取先回来、恢复默认的回包后到：再点开同样是恢复之后的', async () => {
+  const at = await storedGlobalRow(tagsField, ['x']);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/get', { items: [at([])] }));
+  await act(async () => server().reply('session/config/layer/update', { items: [at([])] }));
+  expect(reopenTags()).toEqual([]);
+});
+
+it('另一项先写成、它引起的重取先回来之后恢复默认才写成：再点开同样是恢复之后的', async () => {
+  const at = await storedGlobalRow(tagsField, ['x']);
+  const other = (value: string) =>
+    row('note', { field: { type: 'string', label: '备注' }, effective: value, value, source: 'global' });
+  const notify = () => act(() => server().notify('session/config/changed', {}));
+  const reply = (method: string, items: SettingRow[]) =>
+    act(async () => server().reply(`session/config/${method}`, { items }));
+  notify();
+  await reply('get', [at(['x']), other('旧')]);
+  await reply('layer/get', [at(['x']), other('旧')]);
+  fireEvent.click(settingRow('备注').getByRole('button', { name: '恢复默认' }));
+  fireEvent.click(settingRow('标签').getByRole('button', { name: '恢复默认' }));
+  notify();
+  await reply('layer/get', [at(['x']), other('')]);
+  notify();
+  await reply('layer/update', [at([]), other('')]);
+  expect(reopenTags()).toEqual([]);
+});
+
+it('恢复默认没写成：再点开仍是存着的，接着勾加在它上面', async () => {
+  await storedGlobalRow(tagsField, ['x']);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  await act(async () => server().fail('session/config/layer/update', '写不进去'));
+  expect(reopenTags()).toEqual(['甲']);
+  fireEvent.click(screen.getByRole('checkbox', { name: '乙' }));
+  expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: ['x', 'y'] });
+});
+
+it('文字项存完或恢复默认之后、重取还没回来就再点开：从写进去的那一份接着改', async () => {
+  const at = await storedGlobalRow({ type: 'string', label: '标签' }, '旧');
+  const box = () => screen.getByRole<HTMLInputElement>('textbox', { name: '标签' });
+  fireEvent.click(screen.getByText('标签'));
+  fireEvent.change(box(), { target: { value: '新' } });
+  fireEvent.keyDown(box(), { key: 'Enter' });
+  await written(at('新'));
+  fireEvent.click(screen.getByText('标签'));
+  expect(box().value).toBe('新');
+  fireEvent.keyDown(box(), { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  await written(at(''));
+  fireEvent.click(screen.getByText('标签'));
+  expect(box().value).toBe('');
+});
+
+it('恢复默认的回包到之前换了要改的那一层：回包不写进换过去的那一层', async () => {
+  const at = await storedGlobalRow(tagsField, ['x']);
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  selectLayer('只这个会话');
+  selectLayer('全局（插件配置）');
+  await act(async () => server().reply('session/config/layer/update', { items: [at([])] }));
+  expect(settingRow('标签').getByRole<HTMLButtonElement>('button', { name: /标签/ }).disabled).toBe(true);
+  await act(async () => server().reply('session/config/layer/get', { items: [at(['y'])] }));
+  expect(reopenTags()).toEqual(['乙']);
+});
+
 it('先后请求打开两个标签，前一个先回来，最终应停在后点的标签', async () => {
   const first = deferred<unknown>();
   const last = deferred<unknown>();

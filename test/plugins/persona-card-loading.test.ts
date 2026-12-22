@@ -266,6 +266,102 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     ]);
   });
 
+  /** 有结构化输出的卡，message 是回复字段，mood 另写 mood 里的几行，extra 是顶层另加的几行 */
+  const moodCard = ({ mood = '    description: 心情\n', extra = '' } = {}) =>
+    `${formatCard('Bob', 'message')}  mood:\n${mood}${extra}`;
+  const JSON_REPLY = '{"message":"你好","mood":"开心"}';
+
+  it.each([
+    'off',
+    'no',
+    'on',
+    '"true"',
+    '1',
+  ])('开关只认 true 与 false：clientSideJsonRendering 写成 %s 按没写处理、照常取出回复字段，记一条 warn', async written => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    writeCard('b.yaml', moodCard({ extra: `clientSideJsonRendering: ${written}\n` }));
+    const { logHub, warnings } = collectWarnings();
+    await boot(true, { logHub });
+    expect(await reply('b', JSON_REPLY)).toBe('你好');
+    expect(warnings).toEqual(['角色卡的 clientSideJsonRendering 应为 true 或 false，已忽略：self:/persona/b.yaml']);
+  });
+
+  it('clientSideJsonRendering 写 true 时整串 JSON 交给客户端，写 false 与留空时取出回复字段，都不告警', async () => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    writeCard('a.yaml', moodCard({ extra: 'clientSideJsonRendering: true\n' }));
+    writeCard('b.yaml', moodCard({ extra: 'clientSideJsonRendering: false\n' }));
+    writeCard('c.yaml', moodCard({ extra: 'clientSideJsonRendering:\n' }));
+    const { logHub, warnings } = collectWarnings();
+    await boot(true, { logHub });
+    expect(JSON.parse(await reply('a', JSON_REPLY))).toEqual(JSON.parse(JSON_REPLY));
+    expect([await reply('b', JSON_REPLY), await reply('c', JSON_REPLY)]).toEqual(['你好', '你好']);
+    expect(warnings).toEqual([]);
+  });
+
+  it('outputFormat 一个字段里的 reply、type、description 写错：只有写错的那一项按没写处理，各记一条 warn；字段照样要求', async () => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    writeCard('b.yaml', moodCard({ mood: '    reply: no\n    type: integer\n    description: [心情]\n' }));
+    writeCard('c.yaml', moodCard({ mood: '    reply: false\n    type: number\n    description:\n' }));
+    const { logHub, warnings } = collectWarnings();
+    const svc = await boot(true, { logHub });
+    expect(await reply('b', JSON_REPLY)).toBe('你好');
+    expect(svc.getSystemPrompt(as('b'))).toContain('"message": "...",\n  "mood": "..."\n');
+    expect(svc.getSystemPrompt(as('c'))).toContain('"mood": 0\n');
+    const ignored = (field: string, expected: string) =>
+      `角色卡的 outputFormat.mood.${field} 应为${expected}，已忽略：self:/persona/b.yaml`;
+    expect(warnings.sort()).toEqual(
+      [
+        ignored('reply', ' true 或 false'),
+        ignored('type', ' string、number 或 boolean'),
+        ignored('description', '字符串'),
+      ].sort(),
+    );
+  });
+
+  it.each(['number', 'boolean'])('回复字段的 type 写成 %s：按没写处理，照常取出回复，记一条 warn', async type => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    const typed = (written: string) => `name: Bob\noutputFormat:\n  message:\n    reply: true\n    type: ${written}\n`;
+    writeCard('b.yaml', typed(type));
+    writeCard('c.yaml', typed('string'));
+    const { logHub, warnings } = collectWarnings();
+    const svc = await boot(true, { logHub });
+    expect(await reply('b', '{"message":"你好"}')).toBe('你好');
+    expect(svc.getSystemPrompt(as('b'))).toContain('"message": "..."\n');
+    expect(warnings).toEqual([
+      '角色卡的 outputFormat.message.type 应为 string（它是回复字段），已忽略：self:/persona/b.yaml',
+    ]);
+  });
+
+  it('两个字段都写了 reply: true：只有最后一个是回复字段，前一个的 type 照写的要求、说明里不写成回复', async () => {
+    writeCard(
+      'default.yaml',
+      'name: Main\noutputFormat:\n  mood:\n    type: number\n    reply: true\n  message:\n    reply: true\n',
+    );
+    const { logHub, warnings } = collectWarnings();
+    const svc = await boot(true, { logHub });
+    expect(svc.getSystemPrompt()).toContain('"mood": 0,\n');
+    expect(svc.getSystemPrompt()).toContain('- mood\n- message（发送给用户的回复，不想说话则填空字符串）\n');
+    expect(await reply('default', '{"mood":1,"message":"你好"}')).toBe('你好');
+    expect(warnings).toEqual([]);
+  });
+
+  it('输出字段没写 description：字段说明里只写字段名', async () => {
+    writeCard('default.yaml', 'name: Main\noutputFormat:\n  message:\n    reply: true\n  mood: {}\n');
+    expect((await boot(true)).getSystemPrompt()).toContain(
+      '字段说明：\n- message（发送给用户的回复，不想说话则填空字符串）\n- mood\n',
+    );
+  });
+
+  it.each(['-1', '1.5', '"3"', 'true'])('outputFormatRetries 写成 %s：按没写处理，记一条 warn', async written => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    writeCard('b.yaml', moodCard({ extra: `outputFormatRetries: ${written}\n` }));
+    writeCard('c.yaml', moodCard({ extra: 'outputFormatRetries:\n' }));
+    writeCard('d.yaml', moodCard({ extra: 'outputFormatRetries: 0\n' }));
+    const { logHub, warnings } = collectWarnings();
+    await boot(true, { logHub });
+    expect(warnings).toEqual(['角色卡的 outputFormatRetries 应为非负整数，已忽略：self:/persona/b.yaml']);
+  });
+
   it('热改非主卡的 outputFormat：重扫后提示词与回复字段都换成新的', async () => {
     writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
     writeCard('a.yaml', formatCard('Alice', 'old'));

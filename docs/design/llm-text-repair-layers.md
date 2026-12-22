@@ -163,4 +163,4 @@ util-text-normalize
 **扩展 util-text-normalize 时的约束**：
 - 只接受/返回 `string`，不引入业务包类型
 - 所有函数必须是纯函数，无副作用，可在 Node.js 和 browser 环境运行
-- 跳过 fenced code block（` ``` ` 内）和 inline code（`` ` `` 内）以避免误改代码示例
+- 跳过围栏代码块（` ``` ` 与 `~~~` 内）以避免误改代码示例；行内代码所在的一行按整行判断，不拆开跳过

@@ -15,6 +15,11 @@ export interface TriggerSessionState {
   /** 每个用户在本会话的入站条数（评分权重用） */
   userInteractions: Map<string, number>;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  /** session 档的闲置到点了，注入的那一条还没落定 */
+  idleSpeaking: boolean;
+  /** session 档的闲置从哪一刻起算，与那时掷的抖动（占间隔的几成） */
+  idleSince: number;
+  idleJitter: number;
   idleBackoff: number;
 }
 
@@ -28,6 +33,9 @@ export function createState(platform: string): TriggerSessionState {
     lastBotActivityAt: 0,
     userInteractions: new Map(),
     idleTimer: null,
+    idleSpeaking: false,
+    idleSince: 0,
+    idleJitter: 0,
     idleBackoff: 1,
   };
 }

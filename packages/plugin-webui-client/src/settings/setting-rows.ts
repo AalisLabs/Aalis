@@ -24,8 +24,15 @@ export function useSessionQuery<T>(
 ): { value?: T; error?: Error; begin(): () => boolean; set(value: T): void; retry(): void } {
   const client = useSessionClient();
   const [state, setState] = useState<{ value?: T; error?: Error }>({});
-  const begin = useLatestRequest();
+  const latest = useLatestRequest();
   const reload = useRef<() => void>(() => {});
+  /** 最近开始的重取或写入出自哪个 request：重取回来即清掉 */
+  const awaiting = useRef<typeof request>(undefined);
+  /** 开始一次重取或写入，交回的函数问它是不是最近开始的那一次 */
+  const begin = useCallback(() => {
+    awaiting.current = request;
+    return latest();
+  }, [request, latest]);
 
   useEffect(() => {
     setState({});
@@ -35,7 +42,9 @@ export function useSessionQuery<T>(
       const current = begin();
       request(client).then(
         value => {
-          if (current()) setState({ value });
+          if (!current()) return;
+          awaiting.current = undefined;
+          setState({ value });
         },
         (error: Error) => currentFailure(current, error) && setState(state => ({ ...state, error })),
       );
@@ -48,7 +57,13 @@ export function useSessionQuery<T>(
     };
   }, [client, request, more, begin]);
 
-  const set = useCallback((value: T) => setState({ value }), []);
+  /** 写入的回包：重取还没回来就先用上它，重取已经回来的以重取为准；换了 request 的不用 */
+  const set = useCallback(
+    (value: T) => {
+      if (awaiting.current === request) setState({ value });
+    },
+    [request],
+  );
   const retry = useCallback(() => reload.current(), []);
   return { ...state, set, begin, retry };
 }
@@ -78,7 +93,7 @@ export function useSettingRows(target: SettingsTarget | undefined) {
           'sessionId' in target
             ? await client.request('session/config/update', { ...target, ...item })
             : await client.request('session/config/layer/update', { ...target, ...item });
-        if (current()) set(rows);
+        set(rows);
         return unsaved;
       } catch (error) {
         if (currentFailure(current, error)) retry();

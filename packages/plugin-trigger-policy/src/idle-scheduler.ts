@@ -2,7 +2,7 @@
 //
 // session 范围：每会话一个 setTimeout，触发时合成 system 提示注入 gateway。
 // platform 范围：跨平台一个 tick，挑"最久未联系"的 session 主动开聊。
-// 参数不在这里存：每次排定时器与每个 tick 都按会话现读（platform 范围的开关与间隔取全局层），改了下一次起生效。
+// 参数不在这里存：每次排定时器与到点时都现读，改了随即重排；platform 范围的开关与间隔取全局层。
 // 到点时本插件不是生效的触发插件（trigger 服务胜者）就不开口：不注入，也不记为 bot 开口。
 // 受众只有 owner 的会话两档都不开口，它的状态随之删掉。
 
@@ -24,6 +24,9 @@ export interface IdleCaps {
   /** 会话的受众只有 owner（房间类别 owner-only）时清掉它的定时器、删掉它的状态，交回 true：不往里注入 */
   dropIfOwnerOnly(sessionId: string): boolean;
 }
+
+/** 闲置间隔的下限，两档同一个 */
+const IDLE_MIN_MS = 60_000;
 
 const DEFAULT_PROMPT =
   '当前会话已长时间无消息，请根据人设主动开启一个轻松的话题或问候。不要提及「系统提示」或表明你是被触发发言的。';
@@ -53,13 +56,33 @@ async function injectIdle(caps: IdleCaps, msg: IncomingMessage): Promise<void> {
 
 // ===== session 范围调度 =====
 
-export function scheduleSessionIdle(
+/** 会话里有人说话、bot 开口之后：从此刻起算，重排 */
+export function restartSessionIdle(
   caps: IdleCaps,
   state: TriggerSessionState,
   sessionId: string,
-  reschedule: () => void,
+  restart: () => void,
 ): void {
+  state.idleSince = Date.now();
+  state.idleJitter = 0.1 * (Math.random() * 2 - 1);
+  scheduleSessionIdle(caps, state, sessionId, restart);
+}
+
+/** 设置变了（改的不一定是闲置触发的）：按此刻的参数重排，没在排的从此刻起算 */
+export function wakeSessionIdle(
+  caps: IdleCaps,
+  state: TriggerSessionState,
+  sessionId: string,
+  restart: () => void,
+): void {
+  if (state.idleTimer) scheduleSessionIdle(caps, state, sessionId, restart);
+  else restart();
+}
+
+/** 每次从起算的时刻算，所以重排多少次都是同一时刻，已经过了的当即到点。上一次到点的还没说完时不排，说完自会重排 */
+function scheduleSessionIdle(caps: IdleCaps, state: TriggerSessionState, sessionId: string, restart: () => void): void {
   clearSessionIdle(state);
+  if (state.idleSpeaking) return;
   const cfg = caps.settingsOf(sessionId, state.platform);
   if (cfg.idleTriggerScope !== 'session') return;
   if (cfg.idleTriggerMinutes <= 0) return;
@@ -70,39 +93,42 @@ export function scheduleSessionIdle(
   } else {
     delayMs = cfg.idleTriggerMinutes * 60 * 1000;
   }
-  if (cfg.idleTriggerJitter) {
-    const jitter = delayMs * (0.1 * (Math.random() * 2 - 1));
-    delayMs = Math.max(60_000, delayMs + jitter);
-  }
+  if (cfg.idleTriggerJitter) delayMs += delayMs * state.idleJitter;
+  delayMs = Math.max(IDLE_MIN_MS, delayMs);
 
-  state.idleTimer = setTimeout(async () => {
-    try {
-      // 受众只有 owner 的会话不注入：状态删掉，不再重排
-      if (caps.dropIfOwnerOnly(sessionId)) return;
-      // 本插件不生效、或禁言期（flow 相位也会吞，这里省掉一次注入）不开口：跳过本次并按原退避重排
-      const skip = !caps.isActive()
-        ? '触发策略未生效'
-        : (caps.flowControl.present ? caps.flowControl.use.isMuted(sessionId) : undefined)
-          ? '禁言中'
-          : '';
-      if (skip) {
-        caps.logger.debug(`[trigger] 空闲触发跳过（${skip}）: session=${sessionId}`);
-        reschedule();
-        return;
+  state.idleTimer = setTimeout(
+    async () => {
+      state.idleSpeaking = true;
+      try {
+        // 受众只有 owner 的会话不注入：状态删掉，不再重排
+        if (caps.dropIfOwnerOnly(sessionId)) return;
+        // 本插件不生效、或禁言期（flow 相位也会吞，这里省掉一次注入）不开口：跳过本次并按原退避重排
+        const skip = !caps.isActive()
+          ? '触发策略未生效'
+          : (caps.flowControl.present ? caps.flowControl.use.isMuted(sessionId) : undefined)
+            ? '禁言中'
+            : '';
+        if (skip) {
+          caps.logger.debug(`[trigger] 空闲触发跳过（${skip}）: session=${sessionId}`);
+          return;
+        }
+        caps.logger.info(`[trigger] 空闲触发: session=${sessionId} (退避 x${state.idleBackoff})`);
+        if (cfg.idleTriggerStyle === 'exponential') {
+          state.idleBackoff = Math.min(state.idleBackoff * 2, 64);
+        }
+        state.lastBotActivityAt = Date.now();
+        await injectIdle(caps, buildIdleMessage(sessionId, state.platform, cfg.idleTriggerPrompt));
+      } catch (err) {
+        caps.logger.warn(`空闲触发执行失败: ${err}`);
+      } finally {
+        state.idleSpeaking = false;
+        restart();
       }
-      caps.logger.info(`[trigger] 空闲触发: session=${sessionId} (退避 x${state.idleBackoff})`);
-      if (cfg.idleTriggerStyle === 'exponential') {
-        state.idleBackoff = Math.min(state.idleBackoff * 2, 64);
-      }
-      state.lastBotActivityAt = Date.now();
-      await injectIdle(caps, buildIdleMessage(sessionId, state.platform, cfg.idleTriggerPrompt));
-      reschedule();
-    } catch (err) {
-      caps.logger.warn(`空闲触发执行失败: ${err}`);
-    }
-  }, delayMs);
+    },
+    Math.max(0, state.idleSince + delayMs - Date.now()),
+  );
 
-  caps.logger.debug(`[trigger] 空闲触发已调度: session=${sessionId}, ${Math.round(delayMs / 60_000)}分钟后`);
+  caps.logger.debug(`[trigger] 空闲触发已调度: session=${sessionId}, 静默 ${Math.round(delayMs / 60_000)} 分钟后`);
 }
 
 export function clearSessionIdle(state: TriggerSessionState): void {
@@ -114,16 +140,15 @@ export function clearSessionIdle(state: TriggerSessionState): void {
 
 // ===== platform 范围调度 =====
 
-/** 两轮 tick 之间的最小间隔（阈值更长则按阈值） */
-const IDLE_RETRY_MIN_MS = 60_000;
-
 export class PlatformIdleScheduler {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   /** stop() 之后不再重排——tick 回调可能已在飞行中，回来时要认这面旗，否则留下僵尸定时器 */
   private stopped = true;
-  /** start() 时刻——无任何活动记录时拿它当「最后一次活动」的基准 */
+  /** 开始排的时刻（启动，或从关闭改成 platform）：fixed 从它起算第一轮，all-quiet 无任何活动记录时拿它当「最后一次活动」 */
   private startedAt = 0;
+  /** 上一轮跑完的时刻，还没跑过时为 0 */
+  private lastRoundAt = 0;
 
   constructor(
     private readonly caps: IdleCaps,
@@ -137,9 +162,11 @@ export class PlatformIdleScheduler {
     this.schedule();
   }
 
-  /** 全局层改了：没在排 tick（原来关着）时按新值排一次；已在排的到下一个 tick 自然按新值 */
+  /** 宿主配置文档变了（改的不一定是本插件的值）：按此刻的全局值重排；一轮正在跑的，跑完自会重排 */
   wake(): void {
-    if (!this.timer && !this.running) this.schedule();
+    if (this.running) return;
+    if (!this.timer) this.startedAt = Date.now();
+    this.schedule();
   }
 
   stop(): void {
@@ -150,18 +177,14 @@ export class PlatformIdleScheduler {
     }
   }
 
-  /** 距离全部会话静默达标还需多少 ms（返回 0 = 已达标） */
-  private timeUntilAllQuiet(thresholdMs: number): number {
-    let maxLast = 0;
-    for (const s of this.states.values()) {
-      const last = lastActivityOf(s);
-      if (last > maxLast) maxLast = last;
-    }
-    // 没有任何活动记录（states 为空）≠「已达标」：直接返回 0 会让 schedule 退化成每秒一 tick
-    // 的死转。改用 start() 时刻当基准——从启动起静默满一个阈值才算达标。
-    const since = maxLast || this.startedAt || Date.now();
-    const elapsed = Date.now() - since;
-    return Math.max(0, thresholdMs - elapsed);
+  /**
+   * 下一轮的时刻：离上一轮满一个阈值（没有候选、没发出去的一轮也算，否则静默达标之后会一轮接一轮地空转），all-quiet 另要全部会话
+   * 静默满一个阈值。每次从头算，所以重排多少次都是同一时刻
+   */
+  private nextRoundAt(thresholdMs: number): number {
+    let since = 0;
+    if (this.strategy === 'all-quiet') for (const s of this.states.values()) since = Math.max(since, lastActivityOf(s));
+    return Math.max(this.lastRoundAt, since || this.startedAt) + thresholdMs;
   }
 
   /** 选一个最适合主动开聊的会话（带该会话的有效提示词） */
@@ -209,11 +232,12 @@ export class PlatformIdleScheduler {
       this.caps.logger.warn(`[trigger] platform idle tick 失败: ${err}`);
     } finally {
       this.running = false;
+      this.lastRoundAt = Date.now();
     }
   }
 
-  /** 排下一个 tick；afterTick 为真时至少隔一个阈值量级（见回调末尾） */
-  private schedule(afterTick = false): void {
+  /** 排下一轮，已在排的先撤掉 */
+  private schedule(): void {
     if (this.stopped) return;
     if (this.timer) {
       clearTimeout(this.timer);
@@ -224,29 +248,16 @@ export class PlatformIdleScheduler {
     if (global.idleTriggerScope !== 'platform') return;
     if (global.idleTriggerMinutes <= 0) return;
 
-    const baseMs = global.idleTriggerMinutes * 60_000;
-    let delay: number;
-    if (this.strategy === 'fixed') {
-      delay = baseMs;
-    } else {
-      delay = this.timeUntilAllQuiet(baseMs);
-      if (delay === 0) delay = 1000;
-    }
-    if (afterTick) delay = Math.max(delay, baseMs, IDLE_RETRY_MIN_MS);
-
-    this.timer = setTimeout(async () => {
-      this.timer = null;
-      if (this.strategy === 'all-quiet') {
-        const remaining = this.timeUntilAllQuiet(baseMs);
-        if (remaining > 0) {
-          this.schedule();
-          return;
-        }
-      }
-      await this.runOnce();
-      // 每轮之后**无条件**退避一个阈值量级：无候选时静默达标条件在 tick 之后仍然成立，
-      // 照 delay===0→1s 重排就是 1 Hz 死转。发没发出去都一样等，语义是「每轮之间至少隔一个阈值量级」（按此刻的全局值）。
-      this.schedule(true);
-    }, delay);
+    const thresholdMs = Math.max(IDLE_MIN_MS, global.idleTriggerMinutes * 60_000);
+    const waitMs = () => this.nextRoundAt(thresholdMs) - Date.now();
+    this.timer = setTimeout(
+      async () => {
+        this.timer = null;
+        // 等的时候又有会话说过话的，还没静默满，接着等
+        if (waitMs() <= 0) await this.runOnce();
+        this.schedule();
+      },
+      Math.max(0, waitMs()),
+    );
   }
 }

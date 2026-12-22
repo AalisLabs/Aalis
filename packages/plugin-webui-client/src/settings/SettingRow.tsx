@@ -88,8 +88,6 @@ export function SettingRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [unsaved, setUnsaved] = useState<string>();
-  // 连续勾选从刚保存的值接着选，写入层的新行到达、或这一行的值已经是它时即以这一行为准；恢复继承时一并清掉。
-  const [selection, setSelection] = useState<{ field: Field; value: unknown }>();
 
   /** 写进去；keepOpen 时写完编辑控件留着（多选一项一项地勾） */
   const commit = (next: unknown, keepOpen = false) => {
@@ -103,7 +101,6 @@ export function SettingRow({
         if (current()) {
           setBusy(false);
           setUnsaved(problem);
-          setSelection(keepOpen ? { field, value: next } : undefined);
           if (!keepOpen) setEditing(false);
         } else if (problem !== undefined && layerLabel) {
           toast({
@@ -127,7 +124,6 @@ export function SettingRow({
   /** 选择框里有「不设」那一项（不是必填的选择与模型）：没有值时停在它上面；别的控件没有值时从此刻实际在用的值开始 */
   const unsetChoice = (isModelField(field) || field.type === 'select') && !field.required;
   const current = value === undefined && !unsetChoice ? actual : value;
-  if (selection && (selection.field !== field || sameValue(selection.value, current))) setSelection(undefined);
   const fallback = options.find(option => option.isDefault);
   const shown = value === undefined ? (fallback ? optionLabel(fallback) : unset) : formatValue(field, value, known);
   const fixed = dependency !== undefined && loaded && options.length === 0;
@@ -193,7 +189,7 @@ export function SettingRow({
             <Editor
               ref={leave}
               field={field}
-              value={selection ? selection.value : current}
+              value={current}
               options={choices}
               labelId={labelId}
               busy={busy}

@@ -115,7 +115,7 @@ type PersonaSettings = SessionFieldsOf<typeof configSchema>;
 /** 输出格式中单个字段的定义 */
 interface OutputFormatField {
   /** 字段用途描述（写入 system prompt 供 LLM 理解） */
-  description: string;
+  description?: string;
   /** 字段类型（影响 system prompt 占位符和输出后的类型强制） */
   type?: 'string' | 'number' | 'boolean';
   /** 是否为发送给用户的回复字段（有且仅有一个） */
@@ -135,12 +135,16 @@ interface OutputFormat {
   retries: number;
 }
 
+/** 回复字段：写了 reply 的那一个，写了几个时是最后一个 */
+const replyFieldOf = (fields: Record<string, OutputFormatField>): string | undefined =>
+  Object.keys(fields).findLast(key => fields[key].reply);
+
 interface PersonaCard {
   name: string;
   description: string;
   prompt: string;
   traits?: string[];
-  outputFormat?: Record<string, { description: string; reply?: boolean }>;
+  outputFormat?: Record<string, OutputFormatField>;
   /** 角色卡自定义的「JSON 输出说明」，用于替换插件默认的强制提示文案。
    *  字段 schema 仍由插件根据 outputFormat.fields 自动渲染并附在文本之后。
    *  仅在 outputFormat 存在时生效。 */
@@ -209,19 +213,10 @@ class PersonaServiceImpl implements PersonaService {
 
   /** 解析原始 outputFormat 定义 → OutputFormat 结构 */
   private static parseRawOutputFormat(
-    raw: Record<string, { description: string; reply?: boolean; type?: string }>,
+    fields: Record<string, OutputFormatField>,
     retries?: number,
   ): OutputFormat | undefined {
-    const fields: Record<string, OutputFormatField> = {};
-    let replyField: string | undefined;
-    for (const [key, def] of Object.entries(raw)) {
-      const type = (['string', 'number', 'boolean'].includes(def.type ?? '') ? def.type : 'string') as
-        | 'string'
-        | 'number'
-        | 'boolean';
-      fields[key] = { description: def.description, type, reply: def.reply };
-      if (def.reply) replyField = key;
-    }
+    const replyField = replyFieldOf(fields);
     if (!replyField) return undefined;
     // 取值已由 asCard 校验为非负整数，这里只补默认值
     const normalizedRetries = retries ?? 1;
@@ -320,7 +315,8 @@ class PersonaServiceImpl implements PersonaService {
         // 单独输出字段说明，避免行内注释干扰 JSON 解析
         prompt += '\n字段说明：\n';
         entries.forEach(([key, field]) => {
-          prompt += `- ${key}：${field.description}${field.reply ? '（发送给用户的回复，不想说话则填空字符串）' : ''}\n`;
+          const about = field.description ? `：${field.description}` : '';
+          prompt += `- ${key}${about}${key === outputFormat.replyField ? '（发送给用户的回复，不想说话则填空字符串）' : ''}\n`;
         });
         prompt += '\n调用工具时无需遵守此格式，正常使用工具即可。\n';
         prompt += '工具全部调用完毕后，必须按上述 JSON 格式输出最终回复，不得输出纯文本。';
@@ -471,6 +467,14 @@ class PersonaServiceImpl implements PersonaService {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+// 角色卡各字段的取值
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
+const isFlag = (value: unknown): value is boolean => typeof value === 'boolean';
+const isRetries = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+const isOutputType = (value: unknown): value is NonNullable<OutputFormatField['type']> =>
+  value === 'string' || value === 'number' || value === 'boolean';
+
 // ===== 插件入口 =====
 
 const uses = {
@@ -536,30 +540,44 @@ async function run(caps: Caps): Promise<void> {
     logger.use.warn(`角色卡的 ${field} 应为${expected}，已忽略：${uri}`);
   }
 
-  /** 角色卡的一个文字字段；留空（null）与不写相同，不告警 */
-  function asText(parsed: Record<string, unknown>, field: keyof PersonaCard, uri: string): string | undefined {
-    const value = parsed[field] ?? undefined;
-    return value === undefined || typeof value === 'string' ? value : ignoreField(field, '字符串', uri);
-  }
-
-  /** 角色卡的 traits；留空与不写相同，不告警 */
-  function asTraits(value: unknown, uri: string): string[] | undefined {
+  /** 角色卡的一个字段；留空（null）与不写相同，不告警；fits 不认的按没写处理 */
+  function asField<T>(
+    value: unknown,
+    fits: (value: unknown) => value is T,
+    field: string,
+    expected: string,
+    uri: string,
+  ): T | undefined {
     if (value === undefined || value === null) return undefined;
-    return Array.isArray(value) && value.every(item => typeof item === 'string')
-      ? value
-      : ignoreField('traits', '字符串列表', uri);
+    return fits(value) ? value : ignoreField(field, expected, uri);
   }
 
-  /** 角色卡的 outputFormat：留空与不写相同，不告警；里面某一个字段不是对象（含留空）时只去掉这一个 */
+  const asText = (value: unknown, field: string, uri: string) => asField(value, isText, field, '字符串', uri);
+  const asFlag = (value: unknown, field: string, uri: string) => asField(value, isFlag, field, ' true 或 false', uri);
+
+  /** 角色卡的 outputFormat：里面某一个字段不是对象（含留空）时只去掉这一个，字段里某一项写错时只是那一项按没写处理 */
   function asOutputFormat(value: unknown, uri: string): PersonaCard['outputFormat'] {
-    if (value === undefined || value === null) return undefined;
-    if (!isRecord(value)) return ignoreField('outputFormat', '对象', uri);
-    for (const [key, field] of Object.entries(value)) {
-      if (isRecord(field)) continue;
-      ignoreField(`outputFormat.${key}`, '对象', uri);
-      delete value[key];
+    const raw = asField(value, isRecord, 'outputFormat', '对象', uri);
+    if (!raw) return undefined;
+    const fields: Record<string, OutputFormatField> = {};
+    for (const [key, field] of Object.entries(raw)) {
+      const name = `outputFormat.${key}`;
+      if (!isRecord(field)) {
+        ignoreField(name, '对象', uri);
+        continue;
+      }
+      fields[key] = {
+        description: asText(field.description, `${name}.description`, uri),
+        type: asField(field.type, isOutputType, `${name}.type`, ' string、number 或 boolean', uri),
+        reply: asFlag(field.reply, `${name}.reply`, uri),
+      };
     }
-    return value as PersonaCard['outputFormat'];
+    // 回复是一段文字
+    const reply = replyFieldOf(fields);
+    if (reply && (fields[reply].type ?? 'string') !== 'string') {
+      fields[reply].type = ignoreField(`outputFormat.${reply}.type`, ' string（它是回复字段）', uri);
+    }
+    return fields;
   }
 
   /**
@@ -577,21 +595,16 @@ async function run(caps: Caps): Promise<void> {
   /** YAML 对象 → PersonaCard（字段口径与角色卡文档一致）：类型写错的字段在这里按没写处理，之后各处照类型用 */
   function asCard(parsed: Record<string, unknown>, uri: string): PersonaCard {
     return {
-      name: asText(parsed, 'name', uri) ?? '',
-      description: asText(parsed, 'description', uri) ?? '',
-      prompt: asText(parsed, 'prompt', uri) ?? '',
-      traits: asTraits(parsed.traits, uri),
+      name: asText(parsed.name, 'name', uri) ?? '',
+      description: asText(parsed.description, 'description', uri) ?? '',
+      prompt: asText(parsed.prompt, 'prompt', uri) ?? '',
+      traits: asField(parsed.traits, isTextList, 'traits', '字符串列表', uri),
       outputFormat: asOutputFormat(parsed.outputFormat, uri),
-      outputFormatPrompt: asText(parsed, 'outputFormatPrompt', uri),
-      // 仅接受非负整数（0 = 不重试）；负数/小数/非数字按未设处理，交由解析处取缺省 1
-      outputFormatRetries:
-        typeof parsed.outputFormatRetries === 'number' &&
-        Number.isInteger(parsed.outputFormatRetries) &&
-        parsed.outputFormatRetries >= 0
-          ? parsed.outputFormatRetries
-          : undefined,
+      outputFormatPrompt: asText(parsed.outputFormatPrompt, 'outputFormatPrompt', uri),
+      // 0 = 不重试；没写时由解析处取缺省 1
+      outputFormatRetries: asField(parsed.outputFormatRetries, isRetries, 'outputFormatRetries', '非负整数', uri),
       nick_name: asNickNames(parsed.nick_name, uri),
-      clientSideJsonRendering: parsed.clientSideJsonRendering as boolean | undefined,
+      clientSideJsonRendering: asFlag(parsed.clientSideJsonRendering, 'clientSideJsonRendering', uri),
     };
   }
 

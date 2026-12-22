@@ -331,15 +331,15 @@ describe('闲置调度', () => {
     expect(idles(received)).toBe(1);
   });
 
-  it('全局的闲置参数改了以后，下一个 tick 起按新值', async () => {
+  it('全局的闲置分钟改短以后：随即按新值重排，不等原来那个到点', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const idle = { idleTriggerScope: 'platform', idleTriggerStrategy: 'fixed', idleTriggerMinutes: 60 };
     const { send, admin, received } = await setup({ doc: { plugins: { [POLICY]: { ...NEVER, ...idle } } } });
     await send(fromGroup('<群>'));
     await admin.update({ layer: { scope: 'global' } }, { plugin: POLICY, key: 'idleTriggerMinutes', value: 5 });
-    await vi.advanceTimersByTimeAsync(60 * 60_000);
-    expect(idles(received), '原来排好的 tick 照旧到点').toBe(1);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(idles(received), '之后按新的 5 分钟').toBe(2);
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(idles(received)).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(idles(received), '开始排起满新的 5 分钟').toBe(1);
   });
 });
