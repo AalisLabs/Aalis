@@ -11,6 +11,7 @@
  * - WebUI 端点 → webui.ts
  */
 
+import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbeddingService } from '@aalis/api-embedding';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
@@ -332,20 +333,22 @@ function pairNeighborsIn(
  */
 export const SCORE_EXPANSION_LIMIT = 1_000_000;
 
-/** 两两比的循环连着占住进程这么多毫秒时让出一次事件循环 */
+/** 两两比与合并的循环连着占住进程这么多毫秒时，让出同样长的一段 */
 const SLICE_MS = 50;
 
 /**
- * 两两比的循环里反复调：离上次让出满 SLICE_MS 时等一次事件循环，别的会话的收发与定时器先跑；没满时没有要等的。
+ * 两两比与合并的循环里反复调：离上次让出满 SLICE_MS 时让出 SLICE_MS，别的会话的收发与定时器先跑；没满时没有要等的。让出一段而
+ * 不是只转一圈：收一条消息要十几次磁盘来回，每转一圈只够走一次。占住多久看事件循环忙了多久，等向量服务与存储回来的时间不算。
+ * 合并在写入队列里，让出期间别的写入照样排着。
  * signal 在让出时已断开的（停用、停机）抛中止原因，循环停在这里
  */
 function timeSlice(signal: AbortSignal | undefined) {
-  let resumed = performance.now();
+  let resumed = performance.eventLoopUtilization();
   return () => {
-    if (performance.now() - resumed < SLICE_MS) return;
-    return new Promise<void>(resolve => setImmediate(resolve)).then(() => {
+    if (performance.eventLoopUtilization(resumed).active < SLICE_MS) return;
+    return new Promise<void>(resolve => setTimeout(resolve, SLICE_MS)).then(() => {
       signal?.throwIfAborted();
-      resumed = performance.now();
+      resumed = performance.eventLoopUtilization();
     });
   };
 }
@@ -438,9 +441,9 @@ export class RelationService {
     /** 相似度召回用；省略或提供者缺席时 consolidate 自动降级为纯文本路径 */
     private readonly embedding?: ServiceSelection<EmbeddingService>,
     /**
-     * 本插件这次激活的中止信号：整理（consolidate 与事件查重）里的模型调用与向量化接它，两两比的循环在让出处看它（见
+     * 本插件这次激活的中止信号：整理（consolidate 与事件查重）里的模型调用与向量化接它，两两比与合并的循环在让出处看它（见
      * timeSlice），停用、停机时停在当前这一步、抛中止原因，之前做完的写入留着。写图都在这一步的网络调用之后，中间没有别的中止
-     * 点，两两比的循环不写图，每一步的写入要么做完要么没做。它断开之后不再发起新的长操作（见 track）
+     * 点，两两比的循环不写图、合并的循环在两次合并之间让出，每一步的写入要么做完要么没做。它断开之后不再发起新的长操作（见 track）
      */
     private readonly signal?: AbortSignal,
   ) {}
@@ -2599,11 +2602,13 @@ export class RelationService {
             // 把其他成员逐个合并到 canonical
             for (const memberId of members) {
               if (memberId === canonicalId) continue;
+              await breathe();
               const reason =
                 reasonLookup.get(pairKeyOf(memberId, canonicalId)) ??
                 `consolidate 簇内传递闭包：${snapshotNodes().entity.get(memberId)?.name ?? memberId} ↔ ${snapshotNodes().entity.get(canonicalId)?.name ?? canonicalId}`;
               // 同一簇内前一次合并可能把层级边改指到这一对。
               const current = await this.store.loadAll();
+              if (this.cleared) return;
               if (hasEvidencedHierarchy(current, memberId, canonicalId)) continue;
               await mergeConfirmed(current, memberId, canonicalId, 0.7, `consolidate LLM 确认：${reason}`);
             }
@@ -3212,6 +3217,7 @@ export class RelationService {
           const canonicalId = pickCanonicalByMergeScore(members, eventById, eventEdgeStats);
           for (const memberId of members) {
             if (memberId === canonicalId) continue;
+            await breathe();
             try {
               const r = await this.mergeAlias({ aliasId: memberId, canonicalId, kind: 'event' });
               if (r.aliasDeleted) {

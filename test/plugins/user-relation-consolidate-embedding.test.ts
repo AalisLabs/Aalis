@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
@@ -122,10 +124,14 @@ it('宽召回先按类别再跨类配对，两档余弦阈值均含边界，每�
 describe('两两比的循环按时让出事件循环', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  /** 每看一次钟过去 step 毫秒 */
+  /** 每看一次事件循环又忙了 step 毫秒；让出的那一段不真等，转一圈就回来 */
   const clock = (step: number) => {
-    let at = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => (at += step));
+    let active = 0;
+    vi.spyOn(performance, 'eventLoopUtilization').mockImplementation(from => {
+      active += step;
+      return { active: active - (from?.active ?? 0), idle: 0, utilization: 1 };
+    });
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => setImmediate(run)) as never);
   };
 
   /** 跑 work，数期间事件循环转了几圈；onTurn 在第一圈时跑 */
@@ -174,7 +180,7 @@ describe('两两比的循环按时让出事件循环', () => {
     expect((await run()).turns).toBe(0);
     clock(50);
     expect((await run()).turns).toBeGreaterThanOrEqual(11);
-    // 从上次让出算起：看两次钟过去 98 毫秒，隔一次让出一圈
+    // 从上次让出算起：看两次忙了 98 毫秒，隔一次让出一圈
     clock(49);
     expect((await run()).turns).toBeLessThan(8);
   });
@@ -219,6 +225,103 @@ describe('两两比的循环按时让出事件循环', () => {
       const graph = await store.loadAll();
       expect(graph.events.length + graph.entities.length).toBe(3);
     }
+  });
+
+  it.each([
+    'event',
+    'entity',
+  ] as const)('合并（%s）：两次合并之间让出；停用后停在让出处，之前并好的留着', async kind => {
+    for (const stopping of [false, true]) {
+      const stop = new AbortController();
+      const reason = new Error('停用');
+      const { store, service } = await setup(kind === 'entity' ? () => [1, 0] : undefined, stop.signal);
+      for (const i of [0, 1, 2, 3])
+        if (kind === 'event') await store.upsertEvent({ ...at, id: `n${i}`, title: '周末爬山', sessionScope: 's' });
+        else await store.upsertEntity({ ...at, id: `n${i}`, name: '甲乙丙丁'[i], entityKind: 'topic' });
+      const { llm } = agreeing();
+      const merge = service.mergeAlias.bind(service);
+      /** 并了几个之后事件循环转过 */
+      const turned = new Set<number>();
+      let merged = 0;
+      vi.spyOn(service, 'mergeAlias').mockImplementation(async opts => {
+        const done = await merge(opts);
+        merged++;
+        if (stopping && merged === 2) stop.abort(reason);
+        setImmediate(() => turned.add(merged));
+        return done;
+      });
+      clock(50);
+      const work = service.consolidate({ autoLink: true, llm, lowScoreThreshold: 0 });
+      if (stopping) await expect(work).rejects.toBe(reason);
+      else await work;
+      expect([...turned].slice(0, 2)).toEqual([1, 2]);
+      const graph = await store.loadAll();
+      expect(graph.events.length + graph.entities.length).toBe(stopping ? 2 : 1);
+    }
+  });
+
+  it('让出的一段够别的会话走完一串读写：合并期间三十次磁盘来回，并完两个之内走完', async () => {
+    const { store, service } = await setup();
+    for (let i = 0; i < 8; i++) await store.upsertEvent({ ...at, id: `v${i}`, title: '周末爬山', sessionScope: 's' });
+    const merge = service.mergeAlias.bind(service);
+    let merged = 0;
+    let others: Promise<number> | undefined;
+    vi.spyOn(service, 'mergeAlias').mockImplementation(opts => {
+      others ??= (async () => {
+        for (let i = 0; i < 30; i++) await stat('.');
+        return merged;
+      })();
+      const until = performance.now() + 60;
+      while (performance.now() < until);
+      merged++;
+      return merge(opts);
+    });
+    await service.consolidate({ autoLink: true, llm: agreeing().llm });
+    expect(merged).toBe(7);
+    expect(await others).toBeLessThanOrEqual(2);
+  });
+
+  it('等向量服务回来的时间不算占住进程，不为它让出', async () => {
+    const { store } = await makeStore();
+    const embed = () => new Promise<number[]>(resolve => setTimeout(resolve, 60, [1, 0]));
+    const embedding = ref<EmbeddingService>([{ contextId: 'vector', instance: { modelId: 'm', embed } }]);
+    const service = new RelationService(store, silentLogger(), embedding);
+    for (let i = 0; i < 4; i++)
+      await store.upsertEntity({ ...at, id: `e${i}`, name: '甲乙丙丁'[i], entityKind: 'topic' });
+    const waits = vi.spyOn(globalThis, 'setTimeout');
+    await service.consolidate({ autoLink: true, llm: DISAGREEING_LLM });
+    expect(waits.mock.calls.map(([, ms]) => ms)).toEqual([60, 60, 60, 60]);
+  });
+
+  it.each([
+    ['event', '让出'],
+    ['entity', '让出'],
+    ['entity', '读图'],
+  ] as const)('合并途中清空了图（%s，正在%s）：不再写入，整理照常结束', async (kind, during) => {
+    const { store, service } = await setup(kind === 'entity' ? () => [1, 0] : undefined);
+    for (const i of [0, 1, 2, 3])
+      if (kind === 'event') await store.upsertEvent({ ...at, id: `n${i}`, title: '周末爬山', sessionScope: 's' });
+      else await store.upsertEntity({ ...at, id: `n${i}`, name: '甲乙丙丁'[i], entityKind: 'topic' });
+    const merge = service.mergeAlias.bind(service);
+    const loadAll = store.loadAll.bind(store);
+    let clearing: Promise<unknown> | undefined;
+    vi.spyOn(service, 'mergeAlias').mockImplementation(async opts => {
+      const done = await merge(opts);
+      const clear = () => store.clearAll(silentLogger());
+      if (during === '让出') clearing ??= new Promise(resolve => setImmediate(resolve)).then(clear);
+      else
+        vi.spyOn(store, 'loadAll').mockImplementationOnce(async () => {
+          const graph = await loadAll();
+          clearing = clear();
+          await clearing;
+          return graph;
+        });
+      return done;
+    });
+    clock(50);
+    await service.consolidate({ autoLink: true, llm: agreeing().llm, lowScoreThreshold: 0 });
+    await clearing;
+    expect(await store.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
   });
 
   it('让出期间改了名的事件、实体：照开头的图比，落笔时核对当前的图，不合并', async () => {
