@@ -410,7 +410,7 @@ export interface TokenUsageEvent {
   untrimmedHistory: number;
   /**
    * 会话历史的条数：这一轮开头会话的活跃历史条数（含这一轮开轮的输入，也含条数线之外、没发给模型的部分），加本回合到这次
-   * 调用为止追加的工具调用与结果（插进来的输入与它们一样按追加计，这一轮读历史时已在其中的不重复计）。只数对话消息，事件标记（schema-message 的 CONTROL_KINDS）
+   * 调用为止追加的工具调用与结果（插进来的输入、随它们带上的夹在中间的话与它们一样按追加计，这一轮读历史时已在其中的不重复计）。只数对话消息，事件标记（schema-message 的 CONTROL_KINDS）
    * 不算，与 api-memory 的 countHistory 同一口径。与硬裁剪无关；快照只有活跃历史条数
    */
   historyMessages: number;

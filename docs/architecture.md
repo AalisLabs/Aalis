@@ -122,7 +122,7 @@ plugin-gateway 入站相位链（任一相位吞掉即终止，消息不交给 A
   ├─ 4. hooks.use.run('agent:llm:before') ← 拦截者审已成型的 messages
   │     └─ plugin-tool-search: 替换工具列表为搜索层
   │
-  ├─ 4a. 插入点：取走待插入的输入，归档、追加到末尾，再增量组装、重跑 agent:llm:before，取空为止
+  ├─ 4a. 插入点：取走待插入的输入，归档、连同夹在中间的话追加到末尾，再增量组装、重跑 agent:llm:before，取空为止
   │
   ├─ 5. trimMessages() ← 按 token 预算裁剪
   │

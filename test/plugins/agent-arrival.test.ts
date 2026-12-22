@@ -61,6 +61,7 @@ async function boot({
   vector,
   historyLimit,
   decide,
+  warn,
 }: {
   recognize?: (message: IncomingMessage) => string[];
   summary?: boolean;
@@ -75,8 +76,15 @@ async function boot({
   historyLimit?: number;
   /** 对话请求（摘要请求之外）怎么答：不给即第 n 次答「回n」 */
   decide?: (request: ChatModelRequest, n: number) => ChatResponse;
+  /** 收下告警的文字：不给即不收 */
+  warn?: (text: string) => void;
 } = {}) {
-  const app = new App({ logger: silentLogger() });
+  const logger = silentLogger();
+  if (warn) {
+    logger.child = () => logger;
+    logger.warn = (...args) => warn(args.map(String).join(' '));
+  }
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({
@@ -119,7 +127,9 @@ async function boot({
       : (decide?.(request, n) ?? { content: `回${n}` }),
   );
   await app.plugins.register(stepModelPlugin(model));
-  await app.plugins.register(sessionValuesPlugin({}));
+  /** 群这个会话本会话层的设置 */
+  const settings: Record<string, unknown> = {};
+  await app.plugins.register(sessionValuesPlugin({ [ROOM]: settings }));
   await app.plugins.register(toolsPlugin, { enabledToolGroups: ['other'] });
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
@@ -200,7 +210,11 @@ async function boot({
   /** 群里一条话，经网关交进来（交回的 promise 在这条处理完时兑现） */
   const ingress = (content: string) =>
     host.gateway.use.ingressMessage({ sessionId: ROOM, platform: 'onebot', userId: '1', nickname: '甲', content });
-  return { app, host, model, holdAtTrigger, users, say, backend, deleteSession, ingress, vectors };
+  /** 改群这个会话的「新消息进来的方式」：之后到的照它 */
+  const setWhileBusy = (value: 'join' | 'queue' | 'interrupt') => {
+    settings.whileBusy = value;
+  };
+  return { app, host, model, holdAtTrigger, users, say, backend, deleteSession, ingress, vectors, setWhileBusy };
 }
 
 /** 卡住开的第一轮（agent:turn:before 里，开轮之前）：entered 在它停住时落定，release 放它往下走 */
@@ -973,31 +987,245 @@ describe('交给她的先后照到的先后', () => {
     await handled;
   });
 
-  it('一轮进行中到、判定不回的话：这一轮之后几次请求里也不在上文里（上文在开轮时读一次）', async () => {
-    const PROBE = 'zz_arrival_probe';
-    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
-    const entered = deferred();
-    const gate = deferred();
+  const PROBE = 'zz_arrival_probe';
+  /** 登记探针工具：entered 在它停住时落定，release 放它往下走。times 是停几次，每次各自放行 */
+  const holdTool = (s: Awaited<ReturnType<typeof boot>>, times = 1) => {
+    const calls = Array.from({ length: times }, () => ({ entered: deferred(), gate: deferred() }));
+    let n = 0;
     s.host.tools.use.register({
       definition: {
         type: 'function',
         function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
       },
       handler: async () => {
-        entered.resolve();
-        await gate.promise;
+        const call = calls[n++];
+        call?.entered.resolve();
+        await call?.gate.promise;
         return '<结果>';
       },
       policy: { level: 0, confirm: false },
     });
+    return calls.map(({ entered, gate }) => ({ entered: entered.promise, release: () => gate.resolve() }));
+  };
+  /** 等正文含 content 的那条记进聊天记录 */
+  const noted = (s: Awaited<ReturnType<typeof boot>>, content: string) =>
+    vi.waitFor(async () => expect(await s.users(ROOM)).toContainEqual(expect.stringContaining(content)));
+  /** 等会话里排着、待插入的有 count 条 */
+  const waitingOf = (s: Awaited<ReturnType<typeof boot>>) => {
+    let waiting = 0;
+    s.host.events.use.on('agent:queue', state => {
+      waiting = state.waiting.length;
+    });
+    return (count: number) => vi.waitFor(() => expect(waiting).toBe(count));
+  };
+  /** 第 n 次请求比上一次多出来的各条：工具组写 call、result，焦点指引写「焦点」，别的系统消息写正文，其余取尖括号记号 */
+  const appended = (s: Awaited<ReturnType<typeof boot>>, n: number) => {
+    const before = s.model.requests[n - 1].messages;
+    const after = s.model.requests[n].messages;
+    expect(after.slice(0, before.length), '之前发过的不变').toEqual(before);
+    return after.slice(before.length).map(m => {
+      if (m.toolCalls?.length) return 'call';
+      if (m.role === 'tool') return 'result';
+      if (m.metadata?.injector === 'focus-guidance') return '焦点';
+      return m.role === 'system' ? m.content : String(m.content).match(/<[^<>]+>/)?.[0];
+    });
+  };
+  const DURING = '下面几条是你这一轮进行期间到的。';
+
+  it('一轮进行中到、判定不回的话，之后没有人再找她：这一轮之后几次请求里也不在上文里（上文在开轮时读一次）', async () => {
+    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
+    const [tool] = holdTool(s);
     swallowAtTrigger(s, '<闲话>');
     await s.say(ROOM, '<甲>');
-    await entered.promise;
+    await tool.entered;
     await s.say(ROOM, '<闲话>');
-    await vi.waitFor(async () => expect(await s.users(ROOM)).toContainEqual(expect.stringContaining('<闲话>')));
-    gate.resolve();
+    await noted(s, '<闲话>');
+    tool.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
     expect(mentions(s, 1, '<闲话>')).toBe(0);
+  });
+
+  it('一轮进行中到、判定不回的话与群里的通知，之后又有人找她、插进这一轮：按到的先后一起交给她，前面写明是这一轮进行期间到的；用量的历史条数算上它们，下一轮不重复', async () => {
+    const s = await boot({ decide: (_r, n) => (n <= 2 ? callTool(PROBE) : { content: `回${n}` }) });
+    const counts: number[] = [];
+    s.host.events.use.on('token:usage', ({ historyMessages }) => void counts.push(historyMessages));
+    const [tool, again] = holdTool(s, 2);
+    const waiting = waitingOf(s);
+    for (const content of ['<闲话一>', '<闲话二>', '<闲话三>', '<之后的>']) judgeSilent(s, content);
+    await s.say(ROOM, '<甲>');
+    await tool.entered;
+    await s.say(ROOM, '<闲话一>');
+    await noted(s, '<闲话一>');
+    await s.host.messageArchive.use.archiveNotice?.({ sessionId: ROOM, noticeType: 'recall', content: '<撤回>' });
+    await s.say(ROOM, '<乙>');
+    await s.say(ROOM, '<闲话二>');
+    await s.say(ROOM, '<丙>');
+    await s.say(ROOM, '<之后的>');
+    await waiting(2);
+    await noted(s, '<之后的>');
+    tool.release();
+    await again.entered;
+    expect(appended(s, 1)).toEqual([
+      'call',
+      'result',
+      DURING,
+      '焦点',
+      '<闲话一>',
+      '<撤回>',
+      '<乙>',
+      '<闲话二>',
+      '<丙>',
+    ]);
+    const heard = s.model.requests[1].messages.find(m => String(m.content).includes('<闲话一>'));
+    expect(heard?.content, '时间标注同上文里的').toMatch(/^\(\d+\/\d+ \d\d:\d\d\) /);
+    // 甲，工具调用与结果，插进来的五条
+    expect(counts).toEqual([1, 8]);
+
+    await s.say(ROOM, '<闲话三>');
+    await s.say(ROOM, '<丁>');
+    await waiting(1);
+    again.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(3));
+    expect(appended(s, 2), '之前带过的不再带').toEqual([
+      'call',
+      'result',
+      DURING,
+      '焦点',
+      '<之后的>',
+      '<闲话三>',
+      '<丁>',
+    ]);
+    await vi.waitFor(async () => expect(await replies(s)).toBe(3));
+
+    await s.say(ROOM, '<戊>');
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(4));
+    for (const content of ['<闲话一>', '<乙>', '<闲话二>', '<丙>', '<之后的>', '<闲话三>', '<丁>'])
+      expect(mentions(s, 3, content), content).toBe(1);
+  });
+
+  it('读上文之前已经判完的不重复带；读上文时还在判定、之后判定不回的，随之后插进来的一起带上，用量的历史条数不重复计', async () => {
+    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
+    const counts: number[] = [];
+    s.host.events.use.on('token:usage', ({ historyMessages }) => void counts.push(historyMessages));
+    const [tool] = holdTool(s);
+    const waiting = waitingOf(s);
+    const first = holdFirstTurn(s);
+    const early = judgeSilent(s, '<早判完的>');
+    const late = judgeSilent(s, '<判得慢的>', { hold: true });
+    await s.say(ROOM, '<甲>');
+    await first.entered;
+    await s.say(ROOM, '<早判完的>');
+    await early.judged;
+    await s.say(ROOM, '<判得慢的>');
+    await late.reached;
+    await s.say(ROOM, '<乙>');
+    await noted(s, '<乙>');
+    first.release();
+    await tool.entered;
+    expect(mentions(s, 0, '<早判完的>')).toBe(1);
+    expect(mentions(s, 0, '<判得慢的>')).toBe(0);
+    expect(mentions(s, 0, '<乙>')).toBe(0);
+    late.release();
+    await waiting(1);
+    tool.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', '<判得慢的>', '<乙>']);
+    await vi.waitFor(() => expect(counts).toHaveLength(2));
+    // 甲与读上文时已记下的三句；加工具调用与结果
+    expect(counts).toEqual([4, 6]);
+  });
+
+  it('插进来的归档出错：照样交给她，用量的历史条数照算一条', async () => {
+    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
+    const counts: number[] = [];
+    s.host.events.use.on('token:usage', ({ historyMessages }) => void counts.push(historyMessages));
+    const inner = s.backend();
+    const saveMessage = async (id: string, message: Message) => {
+      if (String(message.content).includes('<乙>')) throw new Error('写坏了');
+      return inner.saveMessage(id, message);
+    };
+    s.host.provide.use(memory, wrapMemory(inner, { saveMessage }), { priority: 1000 });
+    const [tool] = holdTool(s);
+    const waiting = waitingOf(s);
+    await s.say(LOCAL, '<甲>');
+    await tool.entered;
+    await s.say(LOCAL, '<乙>');
+    await waiting(1);
+    tool.release();
+    await vi.waitFor(() => expect(counts).toHaveLength(2));
+    expect(mentions(s, 1, '<乙>')).toBe(1);
+    // 甲；加工具调用、结果与乙
+    expect(counts).toEqual([1, 4]);
+  });
+
+  it('夹在中间的话太长、超出上下文：随历史丢，插进来的留着', async () => {
+    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
+    const [tool] = holdTool(s);
+    const waiting = waitingOf(s);
+    // 模型窗口 32768、输出上限 1024：约 24300 个 token 的一条，连别的一起仍在预算 31232 内，只超过留给历史的那一份（四分之三）
+    const long = `<长篇>${'x'.repeat(85_000)}`;
+    judgeSilent(s, long);
+    await s.say(ROOM, '<甲>');
+    await tool.entered;
+    await s.say(ROOM, long);
+    await s.say(ROOM, '<乙>');
+    await waiting(1);
+    tool.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
+    expect(mentions(s, 1, '<长篇>')).toBe(0);
+    expect(mentions(s, 1, '<甲>')).toBe(1);
+    expect(mentions(s, 1, '<乙>')).toBe(1);
+  });
+
+  it('夹在中间、排着等下一轮的话不带：它是下一轮的输入', async () => {
+    const s = await boot({
+      whileBusy: 'queue',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const [tool] = holdTool(s);
+    const waiting = waitingOf(s);
+    await s.say(ROOM, '<甲>');
+    await tool.entered;
+    await s.say(ROOM, '<乙>');
+    await waiting(1);
+    s.setWhileBusy('join');
+    await s.say(ROOM, '<丙>');
+    await waiting(2);
+    tool.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(3));
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', '<丙>']);
+    expect(lastInput(s, 2)).toContain('<乙>');
+  });
+
+  it('读不出中间的话：记一条告警，插进来的照样交给她', async () => {
+    const warnings: string[] = [];
+    const s = await boot({
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+      warn: text => void warnings.push(text),
+    });
+    const inner = s.backend();
+    s.host.provide.use(
+      memory,
+      wrapMemory(inner, {
+        getMessagesBySessionRange: async (id: string, from: number, to: number) => {
+          if (from !== to) throw new Error('读坏了');
+          return inner.getMessagesBySessionRange(id, from, to);
+        },
+      }),
+      { priority: 10 },
+    );
+    const [tool] = holdTool(s);
+    const waiting = waitingOf(s);
+    judgeSilent(s, '<闲话>');
+    await s.say(ROOM, '<甲>');
+    await tool.entered;
+    await s.say(ROOM, '<闲话>');
+    await s.say(ROOM, '<乙>');
+    await waiting(1);
+    tool.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', '<乙>']);
+    expect(warnings).toContainEqual(expect.stringContaining('读坏了'));
   });
 
   it('带来源的注入开的一轮：它交给 agent 之后才记下、还在判定里的群话不进这一轮的上文，进下一轮时只出现一次', async () => {

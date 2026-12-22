@@ -98,6 +98,7 @@ import {
   hasAttachmentDescriptions,
   INPUT_CONVENTIONS,
   interruptedNote,
+  joinedNote,
   parseToolArguments,
   queuedNote,
   readHistory,
@@ -1078,6 +1079,8 @@ class DefaultAgent implements AgentService {
       let base = built.messages;
       /** 会话历史的条数：这一轮开头的活跃条数（含没发给模型的），加本回合追加的工具调用、结果与插进来的输入 */
       let historyMessages = built.historyMessages;
+      /** 会话里到这里为止，已经定稿的都交给过这一轮的模型 */
+      let heardThrough = cut;
       // 这个会话选的工具：工具注册表按会话读它的设置，不在时没有工具
       const selection: ToolSelection = this.caps.tools.present
         ? this.caps.tools.use.selectionOf(sessionId, platform)
@@ -1151,18 +1154,31 @@ class DefaultAgent implements AgentService {
             this.queues.archived(message);
             this.logRoute(message, '插入', turnId);
           }
-          // 读上文时已经记下的插话已计入这一轮开头的历史条数。
-          let counted = 0;
-          for (const input of joined) {
-            inputs.push(input);
-            const at = input.message.recordedAt ?? input.archived?.timestamp;
-            if (at !== undefined && at <= built.readThrough) counted++;
-          }
+          inputs.push(...joined);
+          base.push(joinedNote());
           // 多方房间里插进被点名的：在它们之前另加一块列出至今被点名的各条，不改前面那块
           const focus = multiParty && joined.some(input => wasAddressed(input.message)) ? this.focusOf(inputs) : null;
           if (focus) base.push(focus);
-          for (const input of joined) base.push(await this.inputMessage(input, acceptsImages));
-          historyMessages += joined.length - counted;
+          // 读上文时已经记下的已计入这一轮开头的历史条数
+          const count = (at: number | undefined) => {
+            if (at === undefined || at > built.readThrough) historyMessages++;
+          };
+          const known = recordedStamps(inputs);
+          for (const { timestamp } of built.history) if (timestamp !== undefined) known.add(timestamp);
+          for (const input of joined) {
+            const { recordedAt } = input.message;
+            // 一到就记的会话里才有夹在中间的话。它们算上文：裁剪时随历史丢，不当作这一轮的输入
+            if (recordedAt !== undefined) {
+              for (const heard of await this.heardBetween(sessionId, heardThrough, recordedAt, known)) {
+                base.push(heard);
+                built.history.add(heard);
+                count(heard.timestamp);
+              }
+              heardThrough = recordedAt;
+            }
+            base.push(await this.inputMessage(input, acceptsImages));
+            count(recordedAt ?? input.archived?.timestamp);
+          }
           data = await prepareCall();
         }
         return data;
@@ -1730,7 +1746,7 @@ class DefaultAgent implements AgentService {
   ): Promise<{
     messages: Message[];
     historyMessages: number;
-    history: ReadonlySet<Message>;
+    history: Set<Message>;
     readThrough: number;
     readReply: ReturnType<NonNullable<PersonaService['getReplyReader']>>;
   }> {
@@ -2394,6 +2410,30 @@ class DefaultAgent implements AgentService {
     }
     // 存档按会话递增分配时间戳。按条数读尾部时，起点之前的插话也在总条数里。
     return { messages, count: stored.count, dropped, readThrough: stored.messages.at(-1)?.timestamp ?? -Infinity };
+  }
+
+  /**
+   * 夹在插进来的输入之间、没交给过这一轮的模型的话与平台通知（判定不回的、被流控挡下的），写法同上文里的：from 到 to 之间记下的，
+   * 跳过 known 里的（这一轮的输入与开轮时读过的）与还没定稿的（排着的是下一轮的输入）。没有记忆服务时为空；读不出时记一条告警，
+   * 插进来的照样交给模型
+   */
+  private async heardBetween(
+    sessionId: string,
+    from: number,
+    to: number,
+    known: ReadonlySet<number>,
+  ): Promise<Message[]> {
+    if (!this.caps.memory.present) return [];
+    try {
+      const stored = await this.caps.memory.use.getMessagesBySessionRange(sessionId, from, to);
+      const now = Date.now();
+      return stored
+        .filter(m => (m.role === 'user' || m.role === 'notice') && !known.has(m.timestamp!) && !afterCut(m, from))
+        .map(m => ({ ...m, content: modelContent(m, now) }));
+    } catch (err) {
+      this.logger.warn(`读不出插话之间的话 (session=${sessionId}):`, err);
+      return [];
+    }
   }
 
   /**

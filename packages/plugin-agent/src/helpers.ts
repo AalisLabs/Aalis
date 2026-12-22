@@ -59,7 +59,7 @@ export function buildFocusGuidance(focus: readonly string[]): Message | null {
       '回应前请先识别它们的核心诉求类型：评价某事 / 回答提问 / 吐槽附和 / 闲聊回应。',
       '若焦点消息中通过引用、转发、@他人提及、或文字指向了一个被讨论的对象（事件、作品、',
       '行为、观点），你的回应应当针对「被指向的对象」，而不是把「陈述者本人」当成评价主体。',
-      '群里前面其他成员的长篇陈述只是背景上下文，不是焦点。',
+      '群里其他成员的长篇陈述只是背景上下文，不是焦点。',
     ].join('\n'),
     metadata: { injector: 'focus-guidance' },
   };
@@ -73,6 +73,15 @@ export function queuedNote(quiet: boolean): Message {
   return {
     role: 'system',
     content: `下面几条是你上一轮进行期间到的。${quiet ? '没有需要接的可以不说话。' : ''}`,
+    metadata: { injector: 'system-other' },
+  };
+}
+
+/** 插进这一轮的输入的说明：排在它们与夹在中间的话（见 index.ts 的 heardBetween）之前，写明是这一轮进行期间到的 */
+export function joinedNote(): Message {
+  return {
+    role: 'system',
+    content: '下面几条是你这一轮进行期间到的。',
     metadata: { injector: 'system-other' },
   };
 }

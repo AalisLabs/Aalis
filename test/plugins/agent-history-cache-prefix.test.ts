@@ -397,12 +397,12 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
   // T3
   await say('问题 5');
 
-  // 插进来的排在工具结果之后；排队开的 T2 前面是上一轮进行期间到的说明
+  // 插进来的排在工具结果之后，前面是这一轮进行期间到的说明；排队开的 T2 前面是上一轮进行期间到的说明
   expect(sent.map(body => body.messages.map(m => m.role).join(' '))).toEqual([
     'system user',
-    'system user assistant tool user',
+    'system user assistant tool system user',
     'system user assistant tool user assistant system user',
-    'system user assistant tool user assistant system user assistant tool user',
+    'system user assistant tool user assistant system user assistant tool system user',
     'system user assistant tool user assistant user assistant tool user assistant user',
   ]);
   const rests = sent.map(({ messages: _, ...rest }) => JSON.stringify(rest));
@@ -416,9 +416,9 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
       sent[before].messages.length,
     );
   }
-  // 下一轮：上一轮最后一次请求去掉说明块（排着的消息开的一轮前面那句，不落库）整个是前缀，输入的时间标注取归档时刻，进历史后
+  // 下一轮：上一轮最后一次请求去掉说明块（排着开轮的与插进来的前面那句，不落库）整个是前缀，输入的时间标注取归档时刻，进历史后
   // 不变
-  const note = (m: ApiMessage) => m.role === 'system' && String(m.content).includes('上一轮进行期间到的');
+  const note = (m: ApiMessage) => m.role === 'system' && String(m.content).includes('进行期间到的');
   for (const [before, after] of [
     [1, 2],
     [3, 4],

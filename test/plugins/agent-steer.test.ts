@@ -66,6 +66,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const PROBE = 'zz_steer_probe';
 const QUEUED_NOTE = '下面几条是你上一轮进行期间到的';
+const JOINED_NOTE = '下面几条是你这一轮进行期间到的。';
 const QUIET_NOTE = '没有需要接的可以不说话';
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 /** 没有停下的人时停下标记的那一句 */
@@ -1048,7 +1049,7 @@ describe('插入与排队', () => {
     expect(latest, '焦点指引是系统消息，不放群友自己设的名字').not.toContain('<小明>');
   });
 
-  it('多方房间里插进点名的输入：焦点指引不改旧的那块，在插进来的之前另加一块，下一次请求以上一次请求为前缀', async () => {
+  it('多方房间里插进点名的输入：焦点指引不改旧的那块，在说明与插进来的之间另加一块，下一次请求以上一次请求为前缀', async () => {
     const s = await boot({
       sessions: true,
       decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
@@ -1066,7 +1067,7 @@ describe('插入与排队', () => {
     expect(first.some(m => m.metadata?.injector === 'focus-guidance')).toBe(true);
     expect(second.slice(0, first.length)).toEqual(first);
     const focusOrShape = (m: Message) => (m.metadata?.injector === 'focus-guidance' ? 'focus' : shape(m));
-    expect(second.slice(first.length).map(focusOrShape)).toEqual(['call', 'result', 'focus', '<乙>']);
+    expect(second.slice(first.length).map(focusOrShape)).toEqual(['call', 'result', JOINED_NOTE, 'focus', '<乙>']);
   });
 
   it('带来源的注入不算点名：群里定时任务开的一轮没有焦点指引', async () => {
