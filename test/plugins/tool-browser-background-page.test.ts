@@ -63,12 +63,29 @@ const PAGE = `<!doctype html><title>zz-page</title><body>
 <input id="input" value="zz-old">
 </body>`;
 
+/** 链接配了预加载规则的网页，按下链接时开始 */
+const preloading = (kind: string) => `<!doctype html><title>zz-${kind}</title><a id="next" href="/next">next</a>
+<script type="speculationrules">{"${kind}":[{"where":{"href_matches":"/next"},"eagerness":"conservative"}]}</script>`;
+
+/** 别的几个网址 */
+const PAGES: Record<string, string> = {
+  '/landing': '<title>zz-landing</title>landing',
+  '/prerender': preloading('prerender'),
+  '/prefetch': preloading('prefetch'),
+  '/svg': `<!doctype html><title>zz-svg</title><a>none</a><svg viewBox="0 0 90 90"><a><text y="20">none</text></a>
+<a xlink:href="/old"><text y="40">old</text></a><a href="/new" xlink:href="/other"><text y="60">new</text></a></svg><a href="/landing">html</a>`,
+  // 一个控制字符在消息里写成六个，这一条约 2.8 亿字节
+  '/flood': `<!doctype html><title>zz-flood</title><script>console.log('\\u0001'.repeat(4.6e7))</script>`,
+};
+
 /**
  * 单次工具调用的时限：覆盖首次调用里的浏览器冷启动（懒启动 Chrome 与本机代理）与点击后最多 5 秒的网络空闲等待，
  * 阻塞时仍远早于用例的 60 秒时限暴露
  */
 const CALL_LIMIT_MS = 20_000;
 
+/** 浏览器替网页预加载的请求 */
+const preloads: string[] = [];
 /** 新窗口载入的 /ping 每 100 毫秒访问一次 /beat：这是最近一次到达的时刻 */
 let lastBeat = 0;
 
@@ -80,6 +97,7 @@ const handlers: Record<string, Handler> = {};
 beforeAll(async () => {
   const ping = "<script>setInterval(() => fetch('/beat'), 100)</script>";
   server = createServer((req, res) => {
+    if (req.headers['sec-purpose']) preloads.push(req.url!);
     // 一直不应答的、没有内容的、交给下载的、4 秒后才应答的
     if (req.url === '/hang') return;
     if (req.url === '/empty') return void res.writeHead(204).end();
@@ -88,7 +106,7 @@ beforeAll(async () => {
     if (req.url === '/slow') return void setTimeout(() => res.end(ping), 4000);
     if (req.url === '/beat') lastBeat = Date.now();
     if (req.url === '/ping') return res.end(ping);
-    res.end(req.url === '/landing' ? '<title>zz-landing</title>landing' : PAGE);
+    res.end(PAGES[req.url ?? ''] ?? PAGE);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -132,8 +150,8 @@ const pagesOpened: string[] = [];
 afterEach(async () => {
   for (const pageId of pagesOpened.splice(0)) await call('browser_close_page', { pageId });
 });
-async function openPage(): Promise<string> {
-  const out = await call('browser_navigate', { url: `${origin}/` });
+async function openPage(path = '/'): Promise<string> {
+  const out = await call('browser_navigate', { url: `${origin}${path}` });
   if (out.error) throw new Error(`打开页面失败: ${out.error}`);
   pagesOpened.push(out.pageId as string);
   return out.pageId as string;
@@ -202,6 +220,22 @@ describe('网页开出的窗口不留着', () => {
   }, 180_000);
 });
 
+describe('网页给链接配了预加载规则', () => {
+  it.each([
+    'prerender',
+    'prefetch',
+  ])('%s：不预加载，点进去照常载入，不等满网络空闲的 5 秒，结果里的网址是新的', async kind => {
+    const pageId = await openPage(`/${kind}`);
+    const from = Date.now();
+    await call('browser_click', { pageId, selector: '#next' });
+    expect(Date.now() - from).toBeLessThan(4500);
+    expect(await call('browser_get_text', { pageId })).toMatchObject({
+      text: expect.stringContaining(`${origin}/next`),
+    });
+    expect(preloads).toEqual([]);
+  }, 60_000);
+});
+
 describe('网页改写了内建', () => {
   it('输入照常，核对的是选中的元素本身，网页抛的错不进结果', async () => {
     const pageId = await openPage();
@@ -219,6 +253,33 @@ describe('网页改写了内建', () => {
     const links = String((await call('browser_get_links', { pageId })).links);
     expect(links).toContain('[地址已截断、打不开，共 3000014 字符]');
     expect(links.length).toBeLessThan(10_000);
+  }, 60_000);
+});
+
+describe('SVG 链接', () => {
+  it('只写了 xlink:href 的也取得到，两样都写的取 href；没有地址的不列、不占上限', async () => {
+    const pageId = await openPage('/svg');
+    const list = async (limit: number) =>
+      JSON.parse(String((await call('browser_get_links', { pageId, limit })).links).split('\n---\n')[1]);
+    const svg = [
+      { text: 'old', href: '/old' },
+      { text: 'new', href: '/new' },
+    ];
+    expect(await list(50)).toEqual([...svg, { text: 'html', href: `${origin}/landing` }]);
+    expect(await list(1)).toEqual(svg.slice(0, 1));
+  }, 60_000);
+});
+
+describe('网页往控制台输出一条超过 256 MiB 的内容', () => {
+  it('强杀这个浏览器，这次导航报错，宿主照常：再开页就启动新的', async () => {
+    await openPage();
+    const flooded = chrome.browser!;
+    expect(await call('browser_navigate', { url: `${origin}/flood` })).toHaveProperty('error');
+    await vi.waitFor(() => expect(flooded.process()?.signalCode).toBe('SIGKILL'), { timeout: 5000 });
+
+    const pageId = await openPage();
+    expect(chrome.browser).not.toBe(flooded);
+    expect(await call('browser_click', { pageId, selector: '#plain' })).toMatchObject({ title: 'zz-clicked' });
   }, 60_000);
 });
 

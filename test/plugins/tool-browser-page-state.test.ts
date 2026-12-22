@@ -217,6 +217,19 @@ it('读取 SVG 的两种链接属性，同一元素优先使用 href', async () 
     { text: '二', href: '/second' },
   ]);
 });
+it('SVG 链接按 XLink 命名空间认，前缀写什么都一样；没有地址的不列，也不占上限', async () => {
+  const { call, pageId } = await setup();
+  document.body.innerHTML =
+    '<a>无</a><a xlink:href="/html">无</a><svg><a>无</a><a>一</a><a href="/2">二</a></svg><a href="">三</a>';
+  const xlink = 'http://www.w3.org/1999/xlink';
+  document.querySelectorAll('svg a')[1].setAttributeNS(xlink, 'xl:href', '/1');
+  const list = async (limit: number) => {
+    const { links } = await call('get_links', { pageId, limit });
+    return JSON.parse(links.split('\n---\n')[1]).map((link: { href: string }) => link.href);
+  };
+  expect(await list(50)).toEqual(['/1', '/2', document.baseURI]);
+  expect(await list(1)).toEqual(['/1']);
+});
 it('截图超时换代后关掉迟到的页面，只登记新浏览器的页面', async () => {
   const { call, pageId, newPage, resume, close, browser } = await setup({ maxPages: 2, defaultTimeout: 20 });
   const created = newPage.getMockImplementation()!;

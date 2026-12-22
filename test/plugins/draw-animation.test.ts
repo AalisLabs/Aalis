@@ -169,6 +169,14 @@ describe('缺省时长（真浏览器）', () => {
     ['CSS 无限循环、延迟为负的录满一遍', box('animation:s 4s linear -2s infinite'), 4000],
     ['CSS 时长为零、到点换上的留 1 秒', box('opacity:0;animation:v 0s 2s forwards'), 3000],
     ['CSS 时长只有 1 毫秒的同样', box('opacity:0;animation:v 1ms 2s forwards'), 3000],
+    ['CSS 到结尾才换上的', box('opacity:0;animation:v 2s steps(1) forwards'), 2000],
+    [
+      'SMIL 到结尾才换上的',
+      svg(
+        '<circle r="9"><animate attributeName="cx" values="0;90" keyTimes="0;1" calcMode="discrete" dur="2s" fill="freeze"/></circle>',
+      ),
+      2000,
+    ],
   ])(
     '%s，最后的样子录得到',
     async (_label, source, durationMs) => {
@@ -188,6 +196,36 @@ describe('缺省时长（真浏览器）', () => {
     },
     60_000,
   );
+});
+
+describe('自动时长没算上的 SMIL 动画（真浏览器）', () => {
+  it('写了 end 的与列了几个开始时刻的另外数出来，不会自己开始的不算', async () => {
+    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
+    const animate = (attrs: string) =>
+      `<circle r="9"><animate attributeName="cx" from="0" to="90" dur="1s" ${attrs}/></circle>`;
+    try {
+      const plan = resolveCanvas(
+        `<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">${[
+          'repeatCount="indefinite" end="50s"',
+          'begin="0s;30s"',
+          'begin="click" end="50s"',
+          'begin="0.5s"',
+        ]
+          .map(animate)
+          .join('')}</svg>`,
+        200,
+        caps,
+      );
+      const { frames: _, ...drawn } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), {
+        fps: 2,
+        maxDurationMs: 8000,
+        maxFrames: 160,
+      });
+      expect(drawn).toEqual({ durationMs: 1500, animationCount: 4, inexactCount: 2 });
+    } finally {
+      await renderer.dispose();
+    }
+  }, 60_000);
 });
 
 describe('draw_animation 工具全流（真运行时：检查帧落盘）', () => {

@@ -33,8 +33,9 @@ vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
 const PAGE_WORLD = 1;
 const ISOLATED_WORLD = 2;
 
-/** 普通链接；SVG 的不是它，地址从属性上取 */
+/** 普通链接；SVG 的不是它，地址从属性上取。都有地址 */
 class Anchor {
+  hasAttribute = () => true;
   constructor(
     readonly href: string,
     readonly innerText = '链接',
@@ -72,7 +73,7 @@ class FakeChrome {
     setImmediate(() => this.onmessage?.(JSON.stringify(message)));
   }
 
-  /** 在标签页下面挂一个页面目标：窗口自己的那个，或它预渲染的（subtype） */
+  /** 在标签页下面挂一个页面目标：窗口自己的那个，或网页带出的 */
   private attachPage(id: string, tab: string, info: object) {
     const targetInfo = { attached: true, title: '', canAccessOpener: false, targetId: id, type: 'page', ...info };
     this.targets.set(id, targetInfo);
@@ -111,8 +112,8 @@ class FakeChrome {
     return id;
   }
 
-  /** 窗口 tab 里的网页带出另一个页面类目标，同在一个标签页下面：预渲染的网页（subtype），或嵌着的查看器（webview） */
-  attachInside(tab: string, id: string, info: { type?: string; subtype?: string }) {
+  /** 窗口 tab 里的网页带出另一个页面类目标，同在一个标签页下面：嵌着的查看器（webview） */
+  attachInside(tab: string, id: string, info: { type: string }) {
     this.attachPage(id, tab, { url: 'https://inside.invalid/', browserContextId: this.windows.get(tab), ...info });
   }
 
@@ -355,14 +356,18 @@ describe('网页开出的新窗口', () => {
     expect(chrome.closed).toEqual(['T2']);
   });
 
-  it('开页失败、窗口却开出来了的，也关掉', async () => {
+  it.each([
+    ['之前', 0, 30],
+    ['之后', 30, 0],
+  ])('开页失败、窗口却开出来了的，也关掉：窗口在失败%s报上来', async (_label, openDelay, failDelay) => {
     const { chrome, navigate } = await setup();
     const send = chrome.send.bind(chrome);
     chrome.send = raw => {
       const { id, method, params } = JSON.parse(raw);
       if (method !== 'Target.createTarget') return send(raw);
-      chrome.open({ context: params.browserContextId });
-      setImmediate(() => chrome.onmessage?.(JSON.stringify({ id, error: { code: -32000, message: '开页失败' } })));
+      setTimeout(() => chrome.open({ context: params.browserContextId }), openDelay);
+      const failed = JSON.stringify({ id, error: { code: -32000, message: '开页失败' } });
+      setTimeout(() => chrome.onmessage?.(failed), failDelay);
     };
     expect(await navigate()).toMatchObject({ error: expect.stringContaining('开页失败') });
     await vi.waitFor(() => expect(chrome.closed).toEqual(['T2']));
@@ -396,9 +401,8 @@ describe('网页开出的新窗口', () => {
     await vi.waitFor(() => expect(chromes[1].closed).toEqual([popup]));
   });
 
-  it('网页预渲染的、嵌着的查看器，以及浏览器自带的那一页，都不动', async () => {
+  it('嵌着的查看器，以及浏览器自带的那一页，都不动', async () => {
     const { chrome, call, pageId } = await setup();
-    chrome.attachInside('T1', 'P1', { subtype: 'prerender' });
     chrome.attachInside('T1', 'V1', { type: 'webview' });
     chrome.open({ context: '默认的上下文' });
     await settled();
@@ -470,7 +474,7 @@ describe('标题、正文与链接在网页里截断', () => {
     chrome.tamper = TAMPER;
     const head = 'data:text/csv,';
     const exact = `https://a.invalid/${'x'.repeat(1982)}`;
-    const svg = (href: string) => ({ textContent: '矢量', getAttribute: () => href });
+    const svg = (href: string) => ({ textContent: '矢量', hasAttribute: () => true, getAttribute: () => href });
     const anchors = [
       new Anchor(head + 'x'.repeat(20_000_000)),
       new Anchor(exact),

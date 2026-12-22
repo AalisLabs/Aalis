@@ -83,6 +83,7 @@ function fakeBrowser(options: { signal: AbortSignal; userDataDir: string }) {
   const chrome = Object.assign(new EventEmitter(), {
     exitCode: null as number | null,
     signalCode: null as NodeJS.Signals | null,
+    stdio: [],
   });
   const exited = deferred();
   /** 进程退出：不给信号是自己退出（退出码 0），给了是被这个信号杀掉 */

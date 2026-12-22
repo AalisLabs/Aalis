@@ -4,7 +4,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 离线渲染的截图范围：高过限高的裁到限高，结果里带上原来的高；元素比视口宽的，限高按同样的面积折低，截出的像素不超过
-// 视口宽 × 限高。浏览器是替身（换掉启动）：量元素与量整页交回用例给的尺寸，截图记下收到的范围。
+// 视口宽 × 限高。动画的探测结果随帧一起交回。浏览器是替身（换掉启动）：量元素与量整页交回用例给的尺寸，截图记下收到的范围。
 // ════════════════════════════════════════════════════════════
 
 const fake = vi.hoisted(() => ({
@@ -23,7 +23,8 @@ vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
       setViewport: async () => {},
       goto: async () => {},
       // 等字体与定格交来的是字符串；量尺寸交来的是函数
-      evaluate: async (work: unknown) => (typeof work === 'string' ? { count: 1, durationMs: 0 } : fake.measured),
+      evaluate: async (work: unknown) =>
+        typeof work === 'string' ? { count: 3, durationMs: 500, settledMs: [], inexactCount: 2 } : fake.measured,
       screenshot: async ({ clip }: { clip: Record<string, number> }) => {
         fake.clips.push(clip);
         return new Uint8Array([1]);
@@ -73,5 +74,11 @@ describe('离线渲染的截图范围', () => {
       clippedFrom,
     );
     expect(fake.clips).toEqual(Array.from({ length: 3 }, () => ({ x: 0, y: 0, ...size })));
+  });
+
+  it('动画的个数、时长与没算上的个数照探测到的交回', async () => {
+    const { renderer, req } = request({ kind: 'viewport' }, undefined);
+    const { frames: _, ...drawn } = await renderer.renderFrames(req, { fps: 4, maxFrames: 9, maxDurationMs: 1000 });
+    expect(drawn).toEqual({ animationCount: 3, durationMs: 500, inexactCount: 2 });
   });
 });

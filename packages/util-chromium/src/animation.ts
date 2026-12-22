@@ -24,25 +24,38 @@ export interface FramesResult {
   durationMs: number;
   /** 探测到的动画数（SMIL 元素与 CSS/WAAPI 动画之和）；0 表示文档是静态的 */
   animationCount: number;
+  /** 其中写了 end 或列了几个开始时刻的 SMIL 动画数：探测时长时没算上这两样，它们演完的时间可能与探测的不同 */
+  inexactCount: number;
   /** 截图范围高过限高、被裁掉一截时，裁之前的高（CSS 像素）；没裁的不给 */
   clippedFrom?: number;
+}
+
+/** 探测交回的：动画数、声明的时长、结束后停在最后样子的（写了 fill）各几时结束、时长没算准的动画数 */
+export interface Probe {
+  count: number;
+  durationMs: number;
+  settledMs: number[];
+  inexactCount: number;
 }
 
 /**
  * 暂停两套时钟，顺带数动画数与声明时长：SMIL、CSS、WAAPI 的动画各算各的，取最晚的那个，一个取不到不影响别的。
  * - 有尽头的录到它结束：开始加单次时长乘次数；SMIL 写了 repeatDur 的到它为止，两样都写取先到的。从开始算起不满 1 秒的录满 1 秒：
- *   到点一下子换上的常写成几毫秒，只录到结束时最后一帧还在它之前。
+ *   到点一下子换上的常写成几毫秒，换上之后的样子要留一会。
  * - 没有尽头的从开始录一遍，在零之前就开始的（错开相位的循环）从零录起、录得满一遍。没有单次时长的（<set> 之类，CSS 的时长为零）
  *   生效之后不变，一遍按 1 秒。
- * 不会自己开始的（等点击等，getStartTime 抛错）不算。时长由浏览器解析：getSimpleDuration 只认 dur，没写或写成 indefinite 时抛错，
- * repeatDur 换到副本的 dur 上取。
+ * 不会自己开始的（等点击等，getStartTime 抛错）不算。SMIL 的 end 不看，列了几个开始时刻的只算当前这一次，这样写的另外数出来
+ * （inexactCount）。时长由浏览器解析：getSimpleDuration 只认 dur，没写或写成 indefinite 时抛错，repeatDur 换到副本的 dur 上取。
  */
 export const PAUSE_AND_PROBE = `(() => {
   let count = 0;
   let max = 0;
-  const include = (start, once, total) => {
+  const settled = [];
+  let inexactCount = 0;
+  const include = (start, once, total, stays) => {
     const end = total < Infinity ? start + Math.max(total, 1000) : Math.max(0, start) + (once < Infinity ? once : 1000);
     max = Math.max(max, end);
+    if (stays && total < Infinity) settled.push(Math.round(start + total));
   };
   const simple = el => {
     try { return el.getSimpleDuration() * 1000; } catch { return Infinity; }
@@ -59,7 +72,9 @@ export const PAUSE_AND_PROBE = `(() => {
       const endless = el.hasAttribute('repeatCount') || el.hasAttribute('repeatDur');
       const repeatDur = el.cloneNode();
       repeatDur.setAttribute('dur', el.getAttribute('repeatDur'));
-      include(start, once, Math.min(once * (repeat > 0 ? repeat : endless ? Infinity : 1), simple(repeatDur)));
+      const total = Math.min(once * (repeat > 0 ? repeat : endless ? Infinity : 1), simple(repeatDur));
+      include(start, once, total, el.getAttribute('fill') === 'freeze');
+      if (el.getAttribute('end') || /;\\s*[^\\s;]/.test(el.getAttribute('begin'))) inexactCount += 1;
     } catch {}
   }
   for (const a of document.getAnimations()) {
@@ -68,17 +83,19 @@ export const PAUSE_AND_PROBE = `(() => {
       count += 1;
       const t = a.effect.getComputedTiming();
       const once = Number(t.duration) || Infinity;
-      include(t.delay, once, once * t.iterations);
+      include(t.delay, once, once * t.iterations, t.fill === 'forwards' || t.fill === 'both');
     } catch {}
   }
-  return { count, durationMs: Math.round(max) };
+  return { count, durationMs: Math.round(max), settledMs: settled, inexactCount };
 })()`;
 
-/** 把两套时钟定格到第 t 秒 */
+/**
+ * 把两套时钟定格到第 t 秒。SMIL 的时刻是单精度的、截成整数微秒，正好在动画结束那一刻的会落到它之前，看到的还是结束之前的样子：多给 1 微秒
+ */
 export function seekScript(t: number): string {
   return `((t) => {
   for (const svg of document.querySelectorAll('svg')) {
-    try { svg.setCurrentTime(t); } catch {}
+    try { svg.setCurrentTime(t + 1e-6); } catch {}
   }
   for (const a of document.getAnimations()) {
     try { a.pause(); a.currentTime = t * 1000; } catch {}
@@ -86,12 +103,21 @@ export function seekScript(t: number): string {
 })(${t.toFixed(6)})`;
 }
 
-/** 时长：指定 > 探测 > 缺省，受 maxDurationMs 收口；帧数至少 2，受 maxFrames 收口（超出按帧数反推时长）。 */
-export function planFrames(probedMs: number, anim: AnimationOptions): { frameCount: number; durationMs: number } {
+/**
+ * 时长：指定 > 探测 > 缺省，受 maxDurationMs 收口；帧数至少 2，受 maxFrames 收口（超出按帧数反推时长）。第 i 帧定格在 i / fps。停在
+ * 最后样子的，录到结束的各个在结束那一刻也要有一帧：到结尾才换上的（steps() 的最后一格）只在那时有。别的不多这一帧：循环的会首尾
+ * 重复，不停住的会闪回原样
+ */
+export function planFrames(
+  probe: Pick<Probe, 'durationMs' | 'settledMs'>,
+  anim: AnimationOptions,
+): { frameCount: number; durationMs: number } {
   if (!(anim.fps > 0)) throw new TypeError(`fps 必须大于 0：${anim.fps}`);
-  let durationMs = anim.durationMs ?? (probedMs > 0 ? probedMs : (anim.defaultDurationMs ?? 0));
+  let durationMs = anim.durationMs ?? (probe.durationMs || (anim.defaultDurationMs ?? 0));
   durationMs = Math.min(durationMs, anim.maxDurationMs);
-  let frameCount = Math.max(2, Math.round((durationMs / 1000) * anim.fps));
+  const settled = probe.settledMs.reduce((last, at) => (at <= durationMs ? Math.max(last, at) : last), 0);
+  const ending = Math.ceil((settled * anim.fps) / 1000) + 1;
+  let frameCount = Math.max(2, Math.round((durationMs / 1000) * anim.fps), ending);
   if (frameCount > anim.maxFrames) {
     frameCount = anim.maxFrames;
     durationMs = Math.round((frameCount / anim.fps) * 1000);

@@ -309,7 +309,10 @@ function registerDraw(caps: Caps): void {
           properties: {
             source: { type: 'string', description: '带 SMIL/CSS 动画的 SVG 文档或 HTML 片段' },
             width: { type: 'number', description: '画布宽 px（可选，动图建议 ≤600 控制体积）' },
-            duration_seconds: { type: 'number', description: '动画时长秒（可选；缺省自动探测声明时长）' },
+            duration_seconds: {
+              type: 'number',
+              description: '动画时长秒（可选；缺省自动探测声明时长，SMIL 写了 end 或几个开始时刻的探测不准，要给）',
+            },
             fps: { type: 'number', description: '帧率（可选，默认 15，上限 25）' },
           },
           required: ['source'],
@@ -328,11 +331,12 @@ function registerDraw(caps: Caps): void {
         const reqDur = Number(args.duration_seconds);
         const reqFps = Number(args.fps);
         const fps = Number.isFinite(reqFps) && reqFps > 0 ? Math.min(Math.floor(reqFps), 25) : cfg.animDefaultFps;
+        const durationMs = Number.isFinite(reqDur) && reqDur > 0 ? Math.round(reqDur * 1000) : undefined;
 
         // 动图按 1x：帧数×像素才是体积主宰，清晰度靠画布宽
         const r = await renderer.renderFrames(renderRequest(plan, 1, cfg.maxPixels, callCtx.signal), {
           fps,
-          durationMs: Number.isFinite(reqDur) && reqDur > 0 ? Math.round(reqDur * 1000) : undefined,
+          durationMs,
           defaultDurationMs: 3000,
           maxDurationMs: cfg.animMaxDurationSec * 1000,
           maxFrames: cfg.animMaxFrames,
@@ -363,6 +367,10 @@ function registerDraw(caps: Caps): void {
         const warnings = clipWarnings(height, r.clippedFrom);
         if (r.animationCount === 0)
           warnings.push('未检测到任何声明式动画——产物是静态画面的重复帧。动画请用 SMIL 或 CSS @keyframes。');
+        if (durationMs === undefined && r.inexactCount > 0)
+          warnings.push(
+            `有 ${r.inexactCount} 个 SMIL 动画写了 end 或几个开始时刻，自动时长没算上这些，录下的 ${r.durationMs / 1000} 秒可能短了或长了。要录全请给 duration_seconds。`,
+          );
         return JSON.stringify({
           ref: uri,
           width,

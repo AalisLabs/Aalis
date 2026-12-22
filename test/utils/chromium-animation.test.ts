@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { runInNewContext } from 'node:vm';
-import { expect, it } from 'vitest';
-import { PAUSE_AND_PROBE } from '../../packages/util-chromium/src/animation.js';
+import { describe, expect, it } from 'vitest';
+import { PAUSE_AND_PROBE, planFrames, seekScript } from '../../packages/util-chromium/src/animation.js';
 
 it('嵌套 SVG 内的一项动画只应计一次', () => {
   const doc = document.implementation.createHTMLDocument();
   doc.body.innerHTML = '<set></set><svg><animateMotion/><svg><animate/><animateTransform/><set/></svg></svg>';
   Object.assign(doc.querySelector('animate')!, { getStartTime: () => 0, getSimpleDuration: () => 1.5 });
   Object.defineProperty(doc, 'getAnimations', { value: () => [] });
-  expect(runInNewContext(PAUSE_AND_PROBE, { document: doc })).toEqual({ count: 4, durationMs: 1500 });
+  const probed = runInNewContext(PAUSE_AND_PROBE, { document: doc });
+  expect(probed).toMatchObject({ count: 4, durationMs: 1500, inexactCount: 0 });
 });
 
 /** 一段 SMIL 动画：属性照写，开始由替身交回，不会自己开始的给 undefined */
@@ -16,16 +17,16 @@ const smil = (attrs: string, start?: number, tag = 'animate') => ({ attrs, start
 const infinite = Number.POSITIVE_INFINITY;
 /**
  * 探测这份文档的时长。取不到的抛错，同浏览器：没有当前区间时 getStartTime 抛，dur 没写、不认得或是 indefinite 时
- * getSimpleDuration 抛；后者照元素自己的 dur 属性作答
+ * getSimpleDuration 抛；后者照元素自己的 dur 属性作答，秒数经 seconds 交回
  */
-function probe(smils: ReturnType<typeof smil>[], css: object[] = []) {
+function probe(smils: ReturnType<typeof smil>[], css: object[] = [], seconds = (value: number) => value) {
   const doc = document.implementation.createHTMLDocument();
   doc.body.innerHTML = `<svg>${smils.map(a => `<${a.tag} ${a.attrs}></${a.tag}>`).join('')}</svg>`;
   Object.assign(SVGElement.prototype, {
     getSimpleDuration(this: Element) {
       const [, value, unit] = this.getAttribute('dur')?.match(/^([\d.]+)(ms|min|s)$/) ?? [];
       if (!value) throw new Error('No simple duration defined.');
-      return Number(value) * { ms: 0.001, s: 1, min: 60 }[unit as 's'];
+      return seconds(Number(value) * { ms: 0.001, s: 1, min: 60 }[unit as 's']);
     },
   });
   for (const [i, el] of [...doc.querySelectorAll('svg > *')].entries()) {
@@ -64,7 +65,7 @@ it.each([
   ['没有单次时长、写了 repeatDur 的到它结束', [smil('repeatDur="3s"', 1, 'set')], 4000],
   ['不会自己开始的（等点击）不算，也不影响别的', [smil('dur="9s"'), smil('dur="1s"', 0), smil('dur="9s"')], 1000],
 ])('SMIL 动画的声明时长：%s', (_label, animations, durationMs) => {
-  expect(probe(animations)).toEqual({ count: animations.length, durationMs });
+  expect(probe(animations)).toMatchObject({ count: animations.length, durationMs, inexactCount: 0 });
 });
 
 it.each([
@@ -84,11 +85,91 @@ it.each([
     2000,
   ],
 ])('CSS 动画的声明时长：%s', (_label, animations, durationMs) => {
-  expect(probe([], animations)).toEqual({ count: animations.length, durationMs });
+  expect(probe([], animations)).toMatchObject({ count: animations.length, durationMs, inexactCount: 0 });
+});
+
+it.each([
+  ['写了 end', [smil('dur="1s" repeatCount="indefinite" end="5s"', 0), smil('end="3s"', 0, 'set')], 2],
+  ['列了几个开始时刻', [smil('begin="0s;3s" dur="1s"', 0), smil('begin="0s; b.end" dur="1s"', 0)], 2],
+  ['只有一个开始时刻、end 是空的，不算', [smil('begin="1s;" end="" dur="1s"', 1)], 0],
+  ['不会自己开始的（等点击）不算', [smil('begin="click" end="5s" dur="1s"')], 0],
+])('时长没算上的 SMIL 动画另外数出来：%s', (_label, animations, inexactCount) => {
+  expect(probe(animations)).toMatchObject({ count: animations.length, inexactCount });
+});
+
+it('SMIL 的时刻是单精度的：停住的与别的同时结束时，它结束的时刻不比总时长晚', () => {
+  const { durationMs, settledMs } = probe([smil('dur="1.1s" fill="freeze"', 0)], [], Math.fround);
+  expect({ durationMs, settledMs: [...settledMs] }).toEqual({ durationMs: 1100, settledMs: [1100] });
+});
+
+it('定格在停住的 SMIL 动画结束那一刻，看到的是结束之后的样子', () => {
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = '<svg></svg>';
+  Object.defineProperty(doc, 'getAnimations', { value: () => [] });
+  let micros = 0;
+  // 同浏览器：参数是单精度的秒，截成整数微秒，不四舍五入
+  Object.assign(doc.querySelector('svg')!, {
+    setCurrentTime: (t: number) => (micros = Math.trunc(Math.fround(t) * 1e6)),
+  });
+  const early = Array.from({ length: 300 }, (_, i) => (i + 1) / 10).filter(end => {
+    runInNewContext(seekScript(end), { document: doc });
+    return micros < Math.round(end * 1e6);
+  });
+  expect(early).toEqual([]);
 });
 
 it('SMIL 与 CSS 都有时取最晚结束的', () => {
   const css = { delay: 0, duration: 3000, iterations: 1 };
-  expect(probe([smil('dur="1s"', 0)], [css])).toEqual({ count: 2, durationMs: 3000 });
-  expect(probe([smil('dur="4s"', 0)], [css])).toEqual({ count: 2, durationMs: 4000 });
+  expect(probe([smil('dur="1s"', 0)], [css])).toMatchObject({ count: 2, durationMs: 3000 });
+  expect(probe([smil('dur="4s"', 0)], [css])).toMatchObject({ count: 2, durationMs: 4000 });
+});
+
+describe('录几帧，每秒 15 帧', () => {
+  const css = (duration: number, iterations = 1, delay = 0, fill = 'forwards') => ({
+    delay,
+    duration,
+    iterations,
+    fill,
+  });
+  const frames = (animations: object[], durationMs?: number, limits: object = {}) =>
+    planFrames(probe([], animations), { fps: 15, maxDurationMs: 8000, maxFrames: 160, durationMs, ...limits });
+
+  it.each<[string, object[], number | undefined, number]>([
+    ['停在最后样子的多定格一帧在结束那一刻：到结尾才换上的（steps 的最后一格）录得到', [css(2000)], undefined, 31],
+    ['fill 写 both 的同样', [css(2000, 1, 0, 'both')], undefined, 31],
+    ['停住的有几个，照最晚结束的', [css(2000), css(1000)], undefined, 31],
+    [
+      '停住的不到 1 秒就结束、录满 1 秒是循环的：不多，多一格循环的就首尾重复',
+      [css(300), css(1000, infinite, 0, 'none')],
+      undefined,
+      15,
+    ],
+    ['结束后回到原样的不多一帧', [css(2000, 1, 0, 'none')], undefined, 30],
+    ['结束那一刻不正好在一帧上的，定格在它后面的一帧', [css(1500, 1, 510)], undefined, 32],
+    ['给了时长、正好到它结束的同样', [css(2000)], 2000, 31],
+    ['给的时长不到它结束的照给的', [css(2000)], 1000, 15],
+    ['给的时长正好到前一个结束、后一个还没结束的，照前一个', [css(1000), css(2000)], 1000, 16],
+    ['给的时长过了它结束的照给的', [css(2000)], 3000, 45],
+    ['无限循环的不多一帧，首尾接得上', [css(2000, infinite)], undefined, 30],
+    ['停住的先结束、循环的还没录满一遍的，照循环的', [css(1000), css(2000, infinite)], undefined, 30],
+    ['到上限还没结束的照上限', [css(9000)], undefined, 120],
+    ['上限正好到前一个结束的，照前一个', [css(9000), css(8000)], undefined, 121],
+  ])('%s', (_label, animations, durationMs, frameCount) => {
+    expect(frames(animations, durationMs).frameCount).toBe(frameCount);
+  });
+
+  it('结束那一刻正好在一帧上的不多一帧：2.2 秒、每秒 25 帧', () => {
+    expect(frames([css(2200)], undefined, { fps: 25 }).frameCount).toBe(56);
+  });
+
+  it('SMIL 停不停住看 fill', () => {
+    const limits = { fps: 15, maxDurationMs: 8000, maxFrames: 160 };
+    expect(planFrames(probe([smil('dur="2s" fill="freeze"', 0)]), limits).frameCount).toBe(31);
+    expect(planFrames(probe([smil('dur="2s"', 0)]), limits).frameCount).toBe(30);
+  });
+
+  it('帧数受上限收口时按帧数算时长', () => {
+    expect(frames([css(2000)], undefined, { maxFrames: 30 })).toEqual({ frameCount: 30, durationMs: 2000 });
+    expect(frames([css(4000)], undefined, { maxFrames: 30 })).toEqual({ frameCount: 30, durationMs: 2000 });
+  });
 });

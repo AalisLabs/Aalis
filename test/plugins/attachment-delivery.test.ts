@@ -271,6 +271,7 @@ it('链接上限为零不应返回链接', async () => {
   class Anchor {
     innerText = '样本链接';
     href = url;
+    hasAttribute = () => true;
   }
   vi.stubGlobal('HTMLAnchorElement', Anchor);
   vi.stubGlobal('document', { querySelectorAll: () => [new Anchor()], title: '', body: { innerText: '' } });

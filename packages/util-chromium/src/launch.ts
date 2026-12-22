@@ -4,17 +4,22 @@
 // 两边相同的部分只写在这里，调用方只加自己的参数（浏览器工具的网络闸、离线渲染的封网）：
 // - 沙箱：sandbox 为真时不带 --no-sandbox 启动，启动失败就直接报错、不回落；为假时带 --no-sandbox --disable-setuid-sandbox 启动。
 // - --disable-dev-shm-usage：共享内存改用临时目录，容器里的 /dev/shm 常只有 64MB，渲染大页面时会让渲染进程崩溃。
+// - 不预加载：网页能让浏览器把它链接的页面先取回来，甚至在后台先开好（speculation rules）。点进先开好的页面时标签页换到另一个
+//   目标上，puppeteer 的 page.url() 停在原来的网址，也不报跳转；先取回来的请求 puppeteer 一直当没收完，之后等网络空闲都等满时限。
+//   所以启动前在用户数据目录里把 Chrome 的「预加载网页」设成不预加载。headless shell 不读这一项，企业策略也盖得过它，所以在后台
+//   先开好的那一种另用启动参数关掉（--disable-features=Prerender2）。
 // - 信号：puppeteer 默认在 SIGINT 时先杀浏览器、再 process.exit(130)，宿主的优雅停机无法执行完毕；SIGTERM、SIGHUP 时另行
 //   关浏览器，挂着 SIGHUP 监听还让宿主在终端关闭后不退出。三种信号都不交给它，浏览器由调用方的生命周期关。
 // - 经管道连接：宿主不经停机退出（崩溃、被 SIGKILL、未捕获异常）时管道由系统关掉，浏览器随之退出；崩溃与 SIGKILL 时
 //   exit 钩子不跑，经 WebSocket 连接的浏览器自成进程组，整组留下。
+// - 浏览器写回来的一条消息有上限，还没收完就超过的强杀这个浏览器（见 limitMessageSize）：有的消息多长由网页定。
 // - 只启动 Chrome：不指定时 puppeteer 启动它配置里的默认浏览器（PUPPETEER_BROWSER、.puppeteerrc）。配成 Firefox 时 Chrome 的
 //   命令行参数（沙箱、共享内存，以及浏览器工具网络闸的 --proxy-server、离线渲染封网的解析规则）它都不认，也不经管道连接，网络闸
 //   与封网随之失效。puppeteer 配置里的可执行文件是它默认浏览器的：默认浏览器不是 Chrome 时那个文件也不是，当作 Chrome 启动会一直等
 //   到协议超时，所以调用方没给路径时不启动它，抛 PuppeteerConfigError 写明原因与改法。
 // - 要启动的可执行文件不在时先报出来，抛 ChromiumSetupError：交给 puppeteer 启动时才报的话落进 ChromiumLaunchError，调用方
 //   会接上关沙箱的提示。调用方给的、puppeteer 配置里的不在，写明是哪一处给的路径。两样都没给时查自带的 Chrome 在不在，不在就
-//   写明没装、该在哪与安装命令（用这个包依赖的那份 puppeteer 的命令行）。puppeteer 自己的报错不写该在哪，
+//   写明没装、该在哪与安装命令（用这个包依赖的那份 puppeteer 的命令行）：puppeteer 自己的报错不写该在哪，
 //   给的安装命令是 npx，不提升依赖的布局下 npx 另取一份 puppeteer、装上别的版本。路径照 puppeteer 自己的解析求（launch 用的
 //   同一个，按无头模式分 Chrome 与 headless shell）；它求自带的路径用上次启动的浏览器（还没启动过时是默认浏览器）的版本，那不是
 //   Chrome 时求出的不是 launch 要用的，这一次不查，交给 puppeteer 报它的原话（它把上次启动的记成 Chrome，之后的启动都先查）。
@@ -36,13 +41,18 @@
 // puppeteer 只在这个包里加载，且在真要启动浏览器时才加载：查 Chrome 装没装、下载它与启动用的是同一份 puppeteer。
 // ============================================================
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 // biome-ignore lint/style/noRestrictedImports: 自带的浏览器在 puppeteer 的缓存里，浏览器的用户数据目录与 Chrome 进程单例的目录在临时目录里，都不在任何存储根里
-import { access, mkdtemp, readlink, rm, rmdir } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readlink, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 // biome-ignore lint/style/noRestrictedImports: puppeteer 的配置里没给临时目录时取系统临时目录，用户数据目录建在那里
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { Browser, Configuration, Target } from 'puppeteer';
+import type { Browser, Configuration, LaunchOptions, Target } from 'puppeteer';
+
+/** 浏览器的子进程 */
+type BrowserProcess = NonNullable<ReturnType<Browser['process']>>;
 
 export interface ChromiumLaunchOptions {
   headless: boolean | 'shell';
@@ -65,13 +75,13 @@ export interface ChromiumLaunchOptions {
    */
   signal?: AbortSignal;
   /**
-   * 浏览器里每出现一个目标（标签页、页面、iframe、worker）就交给它一次，不等目标有网址：puppeteer 的 targetcreated 要等到有了
-   * 网址才发，网页开出的窗口在载入提交之前没有
+   * 浏览器里出现一个目标（标签页、页面、iframe、worker；service worker 不交）就当场交给它，不等目标有网址：puppeteer 的
+   * targetcreated 要等到有了网址才发，网页开出的窗口在载入提交之前没有。已有的目标再次接上时，同一个目标会再交一次
    */
   onTarget?: (target: Target) => void;
   /**
-   * 删不掉用户数据目录（目录留在了临时目录里）或 Chrome 进程单例的目录、读不了进程单例的链接、closeChromium 关这个浏览器出错时
-   * 记一条告警
+   * 删不掉用户数据目录（目录留在了临时目录里）或 Chrome 进程单例的目录、读不了进程单例的链接、closeChromium 关这个浏览器出错、
+   * 一条消息超过上限而强杀这个浏览器时记一条告警
    */
   logger: { warn(message: string): void };
 }
@@ -88,8 +98,9 @@ export class ChromiumLaunchError extends Error {
 }
 
 /**
- * 还没交给 puppeteer 启动就失败：调用方给的或 puppeteer 配置里的可执行文件不在（写明是哪一处给的路径）、自带的没装（写明
- * 没装、该在哪与安装命令）、求自带的路径时 puppeteer 抛错、建不了用户数据目录（后两种消息是原话）。Chromium 未启动，与沙箱无关
+ * 浏览器进程没起来就失败：调用方给的或 puppeteer 配置里的可执行文件不在（写明是哪一处给的路径）、自带的没装（写明没装、该在哪与
+ * 安装命令）、求自带的路径时 puppeteer 抛错、建不了用户数据目录（这两种消息是原话）、系统起不来这个文件。
+ * Chromium 未启动，与沙箱无关
  */
 export class ChromiumSetupError extends Error {
   override name = 'ChromiumSetupError';
@@ -112,10 +123,18 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
     );
   }
   const killSwitch = new AbortController();
-  // 启动途中停下经同一个取消信号强杀；启动完成时摘掉，之后只由 closeChromium 断开它
-  const stop = () => killSwitch.abort();
-  opts.signal?.addEventListener('abort', stop, { once: true });
+  /** puppeteer 起的浏览器进程。系统起不来的没有进程号，原因在它的 error 事件里（spawnError），或由 spawn 当场抛出 */
+  let child: BrowserProcess | undefined;
+  let spawnError: Error | undefined;
+  const unspawned = () => child !== undefined && child.pid === undefined;
+  // 启动途中停下经同一个取消信号强杀；启动完成时摘掉，之后只由 closeChromium 与 limitMessageSize 断开它。系统起不来的没有要杀的：
+  // spawn 当场抛出时，puppeteer 收到断开照样去取还没有的进程的进程号，成为未捕获异常
+  const kill = () => {
+    if (!unspawned()) killSwitch.abort();
+  };
+  opts.signal?.addEventListener('abort', kill, { once: true });
   let userDataDir: string | undefined;
+  let handedOver = false;
   try {
     // 交进来时已断开的不启动：断开的事件已经发过，上面挂的监听不会再触发，交给 puppeteer 就照常起来
     opts.signal?.throwIfAborted();
@@ -139,12 +158,21 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
     }
     // 同 puppeteer 自己建用户数据目录时取的位置
     userDataDir = await mkdtemp(join(config.temporaryDirectory ?? tmpdir(), 'aalis-chromium-profile-'));
-    const browser = await puppeteer.launch({
+    const preferences = join(userDataDir, 'Default', 'Preferences');
+    await mkdir(dirname(preferences));
+    // 2 是不预加载，见文件头
+    await writeFile(preferences, '{"net":{"network_prediction_options":2}}');
+    const launchOptions: LaunchOptions = {
       browser: 'chrome',
       headless: opts.headless,
       ...(opts.executablePath ? { executablePath: opts.executablePath } : {}),
       ...(opts.viewport ? { defaultViewport: opts.viewport } : {}),
-      args: ['--disable-dev-shm-usage', ...(opts.sandbox ? [] : NO_SANDBOX_ARGS), ...opts.args],
+      args: [
+        '--disable-dev-shm-usage',
+        '--disable-features=Prerender2',
+        ...(opts.sandbox ? [] : NO_SANDBOX_ARGS),
+        ...opts.args,
+      ],
       protocolTimeout: opts.protocolTimeout,
       handleSIGINT: false,
       handleSIGTERM: false,
@@ -158,7 +186,19 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
       },
       userDataDir,
       signal: killSwitch.signal,
-    });
+    };
+    handedOver = true;
+    const browser = await watchingChild(
+      () => puppeteer.launch(launchOptions),
+      started => {
+        child = started;
+        // puppeteer 经管道连接时不听它：没人听的 error 事件成为未捕获异常
+        started.on('error', err => {
+          spawnError = err;
+        });
+      },
+    );
+    limitMessageSize(browser, killSwitch, opts.logger);
     await waitForFirstPage(browser, killSwitch.signal);
     launched.set(browser, {
       killSwitch,
@@ -169,17 +209,43 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
   } catch (err) {
     // 启动途中失败时浏览器进程可能还在（如握手超时，puppeteer 发出关闭命令、还在等它退出；第一个页面没等到）：先强杀再删。
     // 进程还在时删，它接着写可能把目录再建出来，Windows 上它占着的文件删不掉
-    killSwitch.abort();
+    kill();
     if (userDataDir) await removeProfile(userDataDir, opts.logger);
     // 调用方停下了：以停下的原因失败，不报成启动失败
     opts.signal?.throwIfAborted();
+    if (unspawned()) {
+      const cause = (spawnError ?? err) as NodeJS.ErrnoException;
+      throw new ChromiumSetupError(
+        `系统起不来浏览器的可执行文件（spawn ${child?.spawnfile} ${cause.code ?? cause.message}）。EACCES 是给了目录或没有执行权限的` +
+          '文件（macOS 上要写到 .app 里面的可执行文件）；ENOENT 是文件在，它要的解释器或动态加载器不在（如在 Alpine 上启动 glibc 的 ' +
+          'Chrome）；ENOEXEC、Unknown system error 是文件不是这台机器能执行的格式（没下载完，或是别的架构的）',
+        { cause },
+      );
+    }
     const message = errorText(err);
-    // 用户数据目录建好之后才交给 puppeteer 启动：没建好时出的错（可执行文件不在、求路径出错、建不了目录）Chromium 还没启动
-    throw userDataDir
+    // 交给 puppeteer 之前出的错（可执行文件不在、求路径出错、建不了用户数据目录）与沙箱无关，Chromium 还没启动
+    throw handedOver
       ? new ChromiumLaunchError(message, { cause: err })
       : new ChromiumSetupError(message, { cause: err });
   } finally {
-    opts.signal?.removeEventListener('abort', stop);
+    opts.signal?.removeEventListener('abort', kill);
+  }
+}
+
+/**
+ * 跑 start，它起的子进程在建出来、还没交给系统起的那一刻交给 onChild；别处同时起的不交。puppeteer 起的进程在握手之前从外面取不到，
+ * 经 Node 的诊断通道接，按异步上下文认出是它起的
+ */
+async function watchingChild<T>(start: () => Promise<T>, onChild: (child: BrowserProcess) => void): Promise<T> {
+  const mine = new AsyncLocalStorage<true>();
+  const listener = (message: unknown) => {
+    if (mine.getStore()) onChild((message as { process: BrowserProcess }).process);
+  };
+  subscribe('child_process', listener);
+  try {
+    return await mine.run(true, start);
+  } finally {
+    unsubscribe('child_process', listener);
   }
 }
 
@@ -194,6 +260,29 @@ const launched = new WeakMap<
   Browser,
   { killSwitch: AbortController; profileRemoved: Promise<void>; logger: ChromiumLaunchOptions['logger'] }
 >();
+
+/** 浏览器写回来的一条消息的上限（字节），见 limitMessageSize。取 puppeteer 经 WebSocket 连接时的上限 */
+const MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * 浏览器写回来的一条消息还没收完就超过上限时，强杀这个浏览器、记一条告警，对使用方来说同浏览器自己断开一样。网页往控制台输出的
+ * 内容整条写回来，多长由网页定；puppeteer 收完一条才拼起来转成字符串，超过 Node 的字符串上限（约 5.37 亿字）时在管道的 data
+ * 事件里抛错，没有人接得住，宿主随之退出。消息以 0 字节结尾，结尾之后的归下一条。
+ * 从管道本身算，排在 puppeteer 的监听之前；prependListener 不改流的模式，数据照旧由 puppeteer 收。强杀的同时关掉管道：已写进
+ * 管道的那一截不再读，puppeteer 等不到结尾，不拼已收到的。握手期间的不算：这时还没有网页，回来的都是浏览器自己的
+ */
+function limitMessageSize(browser: Browser, killSwitch: AbortController, logger: ChromiumLaunchOptions['logger']) {
+  const pipe = browser.process()?.stdio[4];
+  let pending = 0;
+  pipe?.prependListener('data', (chunk: Buffer) => {
+    const end = chunk.lastIndexOf(0);
+    pending = end < 0 ? pending + chunk.length : chunk.length - end - 1;
+    if (pending <= MAX_MESSAGE_BYTES) return;
+    logger.warn('浏览器写回来的一条消息超过 256 MiB（如网页输出到控制台的内容过长），强杀这个浏览器');
+    pipe.destroy();
+    killSwitch.abort();
+  });
+}
 
 /**
  * 等第一个页面的时限（毫秒）：puppeteer 的 launch 等初始页面用它的 timeout 选项，缺省 30 秒（这里不给）。改由这里等之后沿用；

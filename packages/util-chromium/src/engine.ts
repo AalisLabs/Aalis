@@ -15,7 +15,14 @@
 // ============================================================
 
 import type { Browser, BrowserContext, HTTPRequest, Page } from 'puppeteer';
-import { type AnimationOptions, type FramesResult, PAUSE_AND_PROBE, planFrames, seekScript } from './animation.js';
+import {
+  type AnimationOptions,
+  type FramesResult,
+  PAUSE_AND_PROBE,
+  type Probe,
+  planFrames,
+  seekScript,
+} from './animation.js';
 import { BrowserHolder } from './holder.js';
 import {
   ChromiumLaunchError,
@@ -204,14 +211,14 @@ export class OfflineRenderer {
   /** 动画：暂停 SMIL 与 CSS/WAAPI 两套时钟、探测时长、逐帧定格截图。 */
   renderFrames(req: RenderRequest, anim: AnimationOptions): Promise<FramesResult> {
     return this.run(req, async (page, { box, clippedFrom }) => {
-      const probe = (await page.evaluate(PAUSE_AND_PROBE)) as { count: number; durationMs: number };
-      const { frameCount, durationMs } = planFrames(probe.durationMs, anim);
+      const probe = (await page.evaluate(PAUSE_AND_PROBE)) as Probe;
+      const { frameCount, durationMs } = planFrames(probe, anim);
       const frames: Uint8Array[] = [];
       for (let i = 0; i < frameCount; i++) {
         await page.evaluate(seekScript(i / anim.fps));
         frames.push(await this.shot(page, box, `frame ${i}`));
       }
-      return { frames, durationMs, animationCount: probe.count, clippedFrom };
+      return { frames, durationMs, animationCount: probe.count, inexactCount: probe.inexactCount, clippedFrom };
     });
   }
 

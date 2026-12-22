@@ -209,8 +209,7 @@ function runBrowserTools(caps: Caps): void {
   /**
    * 会话的上下文里只留宿主开的页面，别的随即关掉：网页自己开出的窗口（window.open、target=_blank，连同这样开出的窗口再开的）不进
    * 页面表，工具取不到也关不掉，开着会一直留到浏览器关闭。不按开启者认：开它的页面可能已经关掉，这时没有开启者。宿主开的页面在
-   * 开页返回之前就报上来，等这个上下文里在途的开页都落定再认。浏览器自带的那一页在没有 id 的默认上下文里，网页预渲染的页面
-   * （有 subtype）与预渲染它的网页同在一个标签页，都不动。
+   * 开页返回之前就报上来，等这个上下文里在途的开页都落定再认。浏览器自带的那一页在没有 id 的默认上下文里，不动。
    * 不经 target.page() 关：它要等渲染进程作答，而载入提交之前 Chrome 压着发给渲染进程的命令不送，网址不应答时一直等不到
    */
   async function closePopup(target: Target): Promise<void> {
@@ -221,7 +220,6 @@ function runBrowserTools(caps: Caps): void {
     if (hosted.has(target)) return;
     const session = await target.createCDPSession();
     const { targetInfo } = await session.send('Target.getTargetInfo');
-    if (targetInfo.subtype) return session.detach();
     logger.debug(`关掉 ${opener} 开出的新窗口`);
     await session.connection()?.send('Target.closeTarget', { targetId: targetInfo.targetId });
   }
@@ -1081,14 +1079,19 @@ const clippedText = (max: number, selector?: string) => {
 /** browser_get_links 一次最多取几个链接 */
 const MAX_LINKS = 1000;
 
-/** 在页面里执行：前 max 个链接的文字（前 100 字）与地址，地址超过 2000 字的截断、写明原来多长 */
-const clippedLinks = (max: number) =>
-  Array.from(document.querySelectorAll('a[href], svg a[xlink\\:href]'))
+/**
+ * 在页面里执行：前 max 个有地址的链接的文字（前 100 字）与地址，地址超过 2000 字的截断、写明原来多长。旧式 SVG 链接的地址在
+ * XLink 命名空间的 href 上，按属性名写的选择器选不中它，所以先取全部 a 再筛
+ */
+const clippedLinks = (max: number) => {
+  const xlink = 'http://www.w3.org/1999/xlink';
+  return Array.from(document.querySelectorAll<Element>('a'))
+    .filter(a => a.hasAttribute('href') || a.hasAttributeNS(xlink, 'href'))
     .slice(0, max)
     .map(a => {
       const html = a instanceof HTMLAnchorElement;
       const text = html ? a.innerText : a.textContent;
-      const href = html ? a.href : (a.getAttribute('href') ?? a.getAttribute('xlink:href')!);
+      const href = html ? a.href : (a.getAttribute('href') ?? a.getAttributeNS(xlink, 'href')!);
       const cut = Array.from(href.slice(0, 4000)).slice(0, 2000).join('');
       return {
         text: Array.from((text ?? '').trim())
@@ -1097,6 +1100,7 @@ const clippedLinks = (max: number) =>
         href: cut.length === href.length ? href : `${cut}... [地址已截断、打不开，共 ${href.length} 字符]`,
       };
     });
+};
 
 /** 发给页面的一步：调用停下了就不发（抛停下的原因），发出的记下名字 */
 type Send = <R>(name: string, run: () => Promise<R>) => Promise<R>;
