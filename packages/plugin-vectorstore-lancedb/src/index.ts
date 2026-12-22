@@ -3,7 +3,9 @@ import { type VectorSearchResult, type VectorStoreService, vectorstore } from '@
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { TextError } from '@aalis/schema-i18n';
 import { type Connection, connect, type Table as LanceTable } from '@lancedb/lancedb';
+import type { FixedSizeList } from 'apache-arrow';
 import { t } from './texts.js';
 
 function toUri(input: string): string {
@@ -61,6 +63,17 @@ export function metaJsonFieldPredicate(key: string, value: unknown): string {
 function filterPredicate(filter: Record<string, unknown>): string | undefined {
   const clauses = Object.entries(filter).map(([key, value]) => metaJsonFieldPredicate(key, value));
   return clauses.length > 0 ? clauses.join(' AND ') : undefined;
+}
+
+/**
+ * 向量的维度要与表的相同（换了维度不同的 embedding 模型时不同），写入与检索都先核：LanceDB 自己不拦，写入按表的维度截断或补空、
+ * 照报成功，检索只报找不到匹配的向量列
+ */
+async function assertDimension(table: LanceTable, vector: number[]): Promise<void> {
+  const { fields } = await table.schema();
+  const { listSize } = fields.find(field => field.name === 'vector')!.type as FixedSizeList;
+  if (vector.length !== listSize)
+    throw new TextError(t('dimensionMismatch', { table: table.name, size: listSize, given: vector.length }));
 }
 
 // ===== LanceDB 向量存储实现 =====
@@ -150,6 +163,7 @@ export class LanceDBVectorStore implements VectorStoreService {
         this.table = await this.initTable(record);
         return;
       }
+      await assertDimension(this.table, vector);
       await this.table.add([record]);
       this.maybeOptimize();
     });
@@ -159,10 +173,11 @@ export class LanceDBVectorStore implements VectorStoreService {
    * 取表句柄并写入首条。open-first：表可能已由别的实例或进程建好，先查先开，存在就打开并补写首条，确实不存在才建。
    * 失败时表句柄仍为空，下一条写入重新走这一步
    */
-  private async initTable(firstRecord: Record<string, unknown>): Promise<LanceTable> {
+  private async initTable(firstRecord: { vector: number[]; metadata_json: string }): Promise<LanceTable> {
     const names = await this.db.tableNames();
     if (names.includes(this.tableName)) {
       const t = await this.db.openTable(this.tableName);
+      await assertDimension(t, firstRecord.vector);
       await t.add([firstRecord]);
       return t;
     }
@@ -235,6 +250,7 @@ export class LanceDBVectorStore implements VectorStoreService {
 
     const count = await this.table.countRows();
     if (count === 0) return [];
+    await assertDimension(this.table, queryVector);
 
     // 显式用余弦度量：默认是 L2，1-L2 既非相似度也与 flat 后端（归一化点积=余弦）量纲不一致，
     // 会让 memory-vector 的 minScore 阈值与时间加权融合在两后端含义不同。余弦距离 = 1-余弦相似度，

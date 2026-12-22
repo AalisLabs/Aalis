@@ -695,6 +695,7 @@ describe('checkpoint × storage (真 fs)', () => {
     keeping.setDeps({
       memory: { use: { readEntries: readEntriesOf([]) } } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });

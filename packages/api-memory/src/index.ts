@@ -474,9 +474,9 @@ export async function readSince(
 
 // ----- 记忆变更事件契约 -----
 //
-// 落库之后动了已有消息的一方发通知：删除由动手的检查点发（回滚），改写由改写的一方发（消息存档给发出的附件补上
-// 识图描述、改写图片描述的工具写回描述）。消费方：向量记忆（按会话与时间戳删掉或重收录派生
-// 的向量）、会话服务（history:changed 时通知订阅的客户端重新取快照）。
+// 动了已落库的消息、或把消息按原来的时间写进历史的一方发通知：删除由动手的检查点发（回滚），改写由改写的一方发（消息存档给发出的附件补上
+// 识图描述、改写图片描述的工具写回描述），插入由检查点（撤销范围回滚放回消息）与消息存档（补记漏掉的入站）发。消费方：向量记忆
+// （按会话与时间戳删掉、重收录或补收派生的向量）、会话服务（history:changed 时通知订阅的客户端重新取快照）。
 declare module '@aalis/api-events' {
   interface EventMap {
     /** 某会话的若干消息被按时间戳删除（回滚等场景），下游存储应同步清理 */
@@ -486,6 +486,11 @@ declare module '@aalis/api-events' {
      * 建派生索引的下游按会话与时间戳换掉旧条目
      */
     'memory:messages-rewritten': [payload: { sessionId: string; messages: Message[] }];
+    /**
+     * 消息按它原来的时间写进了某会话的历史，可能落在已有的各条之间（撤销范围回滚放回的、事后补记的）：写的一方写完后发，timestamps
+     * 是真写下的各条的时间戳，中途失败时只含已写下的。按时间顺序读历史、可能已读过那一段的下游据此补上
+     */
+    'memory:messages-inserted': [payload: { sessionId: string; timestamps: number[] }];
     /** 某会话的历史发生结构性变化（删除、回滚，补记进了漏掉的消息），前端应重新拉取 */
     'history:changed': [payload: { sessionId: string }];
   }

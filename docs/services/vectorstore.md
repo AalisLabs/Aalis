@@ -179,7 +179,7 @@ export default definePlugin({
 - **跨后端 score 不严格等价**。lancedb 取 `1 - _distance`（cosine 距离 → 相似度），与 flat 的归一化点积理论一致；但两后端浮点路径、归一化时机不同，**绝对分值在边界处可能有微小差异**，迁移后端后命中集合可能轻微漂移。早期 lancedb 曾用默认 L2（`1 - L2` 既非相似度也与 flat 不可比），现已改为显式 cosine（见 lancedb `search` 的注释）——若你看到旧库/旧版本表现异常，先确认 `distanceType('cosine')` 生效。
 - **维度不匹配**（换了 embedding 模型却复用旧库）：
   - flat：`dotProduct` 对长度不等返回 `Number.NEGATIVE_INFINITY`，不匹配项被排到末尾并被下游 `minScore` 过滤，**不会读越界产 NaN、不会静默清空**；并一次性告警提示清库重建。注：早期的「flat dim-mismatch 产 NaN」已修复为 `-Infinity`。自研 provider 应照此处理（骨架里的 `cosine` 已对齐）。
-  - lancedb：维度由表 schema 固定，写入不同维向量会由 LanceDB 自身报错。
+  - lancedb：维度由表 schema 固定。`add` 与 `search` 先比向量长度与表的维度，不同就报错，写明表是几维、交来几维、要清空向量库。LanceDB 自身写入时不报错，按表的维度截断或补空；检索时只报找不到匹配的向量列。
 - **flat 并发写竞态（已加固）**：索引默认 `concurrency=10` 会并发 `save()`，裸 `writeFile` 同路径并发写可能交错损坏 JSON、致下次 `init` 解析失败、只能按空库启动。flat 的写盘经 `@aalis/util-write-chain` 的写链一次一个，失败重标脏下次重试。自研「文件型」provider 必须同样串行化持久化，可用同一个写链。
 - **flat 全量内存 + 全量重写**：所有向量常驻内存、每次 save 整库 `JSON.stringify` 落盘——大规模数据用 lancedb。
 - **lancedb 写入与压实回收串行**：写入（含第一次写入时的建表、开表）与压实、`deleteByFilter`、`clear()` 排在同一条串行链上，一个做完下一个才开始。压实回收带 `deleteUnverified`，没被任何版本引用的文件不论新旧都删，与写入重叠会删掉在途写入的数据文件，之后压实与检索都报找不到文件。并发的首批 `add` 在链上一条接一条做：第一条建表，其余写进已建的表；建表与 `clear()` 的删表不会交错。

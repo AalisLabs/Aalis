@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -6,8 +7,10 @@ import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.j
 import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import type { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -16,6 +19,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { makeCheckpointService } from '../fixtures/checkpoint-disk.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -26,6 +30,7 @@ import { deferred } from '../helpers/deferred.js';
 // 改写已落库的消息（出站附件补上识图描述、update_image_description 写回描述）的一方在改写成功后发
 // memory:messages-rewritten，带改写后的整条。向量记忆按会话与时间戳删掉旧条目，删到了才按改写后的正文重收录：
 // assistant 按她的发言收，user 按存档消息的元数据收（与入站收录取同一份事实）；原来就没收录的不收。
+// 把消息按原来的时间写进历史的一方（检查点撤销范围回滚、存档补记）写完后发 memory:messages-inserted，向量记忆照插入收录。
 // ════════════════════════════════════════════════════════════
 
 const T = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -394,6 +399,61 @@ describe('改写的两个发出方', () => {
     const after = `[阿一(30001)]: 看图 [图片: 一只狗 | ref:${image}]`;
     expect(rewritten).toEqual([[{ ...message, content: after }]]);
     await vi.waitFor(() => expect(entries.map(entry => entry.content)).toEqual([after]));
+  });
+});
+
+describe('按原来的时间写进历史的消息', () => {
+  const said = (content: string, timestamp: number): Message => ({ role: 'assistant', content, timestamp });
+
+  it('补记进中间的漏收消息照样收录；带图的先按占位收，描述补上之后换成带描述的，同一时间戳只有一条', async () => {
+    const { app, host, entries } = await setup({ archive: true });
+    const description = deferred<string>();
+    onTestFinished(() => description.resolve(''));
+    host.provide.use(media, {
+      processMessage: async (message: IncomingMessage) => {
+        message._attachmentDescriptions = [await description.promise];
+        return { total: 1, successCount: 1 };
+      },
+    } as never);
+    const archive = app.bind({ messageArchive }).messageArchive.use;
+    await archive.saveMessage(SESSION, said('断线之前', T));
+    await archive.saveMessage(SESSION, said('连上之后', T + 1000));
+    const image: IncomingMessage['attachments'] = [{ kind: 'image', data: 'attachments:/room/a.png' }];
+    await archive.backfillIncoming!(SESSION, [
+      { message: { ...userIncoming, content: '漏掉的话' }, at: T + 300 },
+      { message: { ...userIncoming, content: '漏掉的图', attachments: image }, at: T + 600 },
+    ]);
+    const at = (timestamp: number) => entries.filter(e => e.timestamp === timestamp).map(e => String(e.content));
+    await vi.waitFor(() => expect(entries).toHaveLength(4));
+    expect(at(T + 300)).toEqual([expect.stringContaining('漏掉的话')]);
+    expect(at(T + 600)).toEqual([expect.stringContaining('ref:attachments:/room/a.png')]);
+    description.resolve('[图片: 一只橘猫]');
+    await vi.waitFor(() => expect(at(T + 600)).toEqual([expect.stringContaining('一只橘猫')]));
+    expect(entries).toHaveLength(4);
+  });
+
+  it('撤销范围回滚放回的消息重新进向量库', async () => {
+    const { app, host, entries } = await setup({ archive: true });
+    host.provide.use(storage, {
+      ...makeCheckpointService().storage,
+      resolveLocalPath: async () => '/d/tmp',
+    } as never);
+    await app.plugins.register(checkpointPlugin, { coverage: 'all', rootDir: 'ws:/checkpoints' });
+    const { messageArchive: archive, checkpoint: turns } = app.bind({ messageArchive, checkpoint });
+    for (const [i, content] of ['第一轮', '第二轮'].entries()) {
+      const turnId = `t${i + 1}`;
+      const inputs = [{ message: { sessionId: SESSION, platform: 'webui', content } }];
+      await host.hooks.use.run('agent:turn:before', { sessionId: SESSION, turnId, inputs } as never, async () => {
+        await archive.use.saveMessage(SESSION, { role: 'assistant', content, metadata: { turnId } });
+      });
+    }
+    const contents = () => entries.map(e => e.content);
+    await vi.waitFor(() => expect(contents()).toEqual(['第一轮', '第二轮']));
+    const { revision } = await turns.use.previewRange(SESSION, 't2', 'chat');
+    const { rangeId } = await turns.use.rollbackRange(SESSION, 't2', 'chat', revision);
+    await vi.waitFor(() => expect(contents()).toEqual(['第一轮']));
+    expect((await turns.use.undoRange(SESSION, rangeId!)).errors).toEqual([]);
+    await vi.waitFor(() => expect(contents()).toEqual(['第一轮', '第二轮']));
   });
 });
 

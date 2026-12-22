@@ -421,6 +421,26 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     ).toHaveLength(1);
   });
 
+  it('不支持按条件删除时，只报了插入的会话不从插入处读：它之后收过的不重收', async () => {
+    const f = fakes({ deleteByFilter: false });
+    f.memory.setProgress(S, BASE + 3);
+    f.memory.put(S, said(BASE + 3, '收过的'));
+    const { app, archive } = await start(f);
+    f.memory.put(S, said(BASE + 1, '插入的'));
+    await app.bind({ events }).events.use.emit('memory:messages-inserted', { sessionId: S, timestamps: [BASE + 1] });
+    await archive.write(said(BASE + 5, '新消息'));
+    await until(() => expect(f.store.contents()).toEqual(['新消息']));
+  });
+
+  it('没见过的会话只报了插入：第一次写入时从首次启用的时刻读起，插入的一并收录', async () => {
+    const f = fakes();
+    const { app, archive } = await start(f);
+    f.memory.put(S, said(BASE + 1, '插入的'));
+    await app.bind({ events }).events.use.emit('memory:messages-inserted', { sessionId: S, timestamps: [BASE + 1] });
+    await archive.write(said(BASE + 5, '新消息'));
+    await until(() => expect(f.store.contents()).toEqual(['插入的', '新消息']));
+  });
+
   it('不支持按条件删除时从首次写入开始读，进度不能倒退', async () => {
     const f = fakes({ deleteByFilter: false });
     f.memory.setFloor(BASE - 100);

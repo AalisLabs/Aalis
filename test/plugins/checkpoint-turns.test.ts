@@ -23,6 +23,7 @@ function withDeps(svc: Service, stored: Message[] = []) {
       },
     } as never,
     emitMessagesDeleted: () => {},
+    emitMessagesInserted: () => {},
     emitHistoryChanged: () => {},
     emitChanged: sessionId => void changed.push(sessionId),
   });

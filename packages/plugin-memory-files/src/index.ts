@@ -152,7 +152,8 @@ async function replaceFile(file: string, content: string | Buffer): Promise<Stam
 
 /**
  * 在文件末尾追加 text（一行或几行，以换行结尾）；文件不以换行结尾（手改时删掉了末尾的换行）时先补一个，新的一行不接在上一行
- * 后面。交回追加之前与之后文件的身份，与 text 在文件里的起始位置
+ * 后面。交回追加之前与之后文件的身份，与 text 在文件里的起始位置。写到一半失败（如磁盘满）时截回追加之前的长度再抛：留下的半行
+ * 读不出，这个会话之后的读写都会报错
  */
 async function appendText(file: string, text: string): Promise<{ before?: Stamp; after?: Stamp; at: number }> {
   await mkdir(dirname(file), { recursive: true });
@@ -162,8 +163,15 @@ async function appendText(file: string, text: string): Promise<{ before?: Stamp;
     const last = Buffer.from('\n');
     if (stats.size > 0) await handle.read(last, 0, 1, stats.size - 1);
     const lead = last[0] === 0x0a ? '' : '\n';
-    await handle.appendFile(lead + text);
-    return { before: stampOf(stats), after: stampOf(await handle.stat()), at: stats.size + lead.length };
+    try {
+      await handle.appendFile(lead + text);
+      return { before: stampOf(stats), after: stampOf(await handle.stat()), at: stats.size + lead.length };
+    } catch (cause) {
+      await handle.truncate(stats.size).catch(err => {
+        throw new TextError(t('halfLineLeft', { file, error: textOf(cause), truncateError: textOf(err) }), { cause });
+      });
+      throw cause;
+    }
   } finally {
     await handle.close();
   }
@@ -844,13 +852,11 @@ class FilesMemoryService implements MemoryService {
     // 归档文件里的都是归档的，不带 archived 标记
     const entries = moved.map(message => ({ message, archived: false }));
     const lines = entries.map(toLine);
-    const size = (await stampFile(file))?.size ?? 0;
-    let appended: Appended | undefined;
+    const appended = lines.length > 0 ? await appendText(file, lines.join('')) : undefined;
     try {
-      if (lines.length > 0) appended = await appendText(file, lines.join(''));
       session.active = await rewrite(active, changes);
     } catch (err) {
-      if (lines.length > 0) await ifPresent(truncate(file, size));
+      if (appended) await ifPresent(truncate(file, appended.before?.size ?? 0));
       throw err;
     }
     if (appended)

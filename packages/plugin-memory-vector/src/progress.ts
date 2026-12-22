@@ -358,7 +358,8 @@ export function createProgress(deps: ProgressDeps) {
           const cut = settledBefore(messages);
           if (cut > -Infinity) {
             for (const pending of s.arrived) {
-              if (pending >= cut) break;
+              // 已落定的重读过一次、仍没定稿，留在 arrived 里只等定稿通知。不跳过的话，重读后加回的又会被这个循环遍历到
+              if (pending >= cut || !s.pending.has(pending)) continue;
               s.arrived.delete(pending);
               // 归档可能已去掉标记，定稿通知还在等附件描述。由收录任务重读后判定。
               await enqueue(s, pending);
@@ -455,6 +456,17 @@ export function createProgress(deps: ProgressDeps) {
     }),
     rewritten: onPosition((s, ts) => {
       if (ts <= s.cursor) return redo(s, ts, false);
+    }),
+    // 按原来的时间写进历史的，可能落在已读过的一段里。没见过的会话不必登记：第一次写入时从首次启用的时刻读起，读得到它
+    inserted: onPosition((s, ts) => {
+      if (ts > s.cursor) {
+        // 手上的页可能是插入之前读出来的
+        s.version++;
+        void read(s);
+      } else {
+        s.deleted.delete(ts);
+        return redo(s, ts, true);
+      }
     }),
     async deleted(id: string, timestamps: number[]) {
       await ready;

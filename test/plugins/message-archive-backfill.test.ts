@@ -16,8 +16,8 @@ import { settledFlag } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 补记漏掉的入站消息（backfillIncoming）：按各条的发送时间插进会话历史里它该在的位置，标明是补进来的，不发写完与入站已归档的
-// 通知（这两样的监听方会把它们当成刚到的消息），写进了时发一次 history:changed 让读历史的一方重新取；给了通知的记在补进的最早一条
-// 之前。带附件的写进之后在后台交给媒体服务识别，不论哪个会话一条落定了才开始下一条，落定之后按时间戳补成带描述的样子。
+// 通知（这两样的监听方会把它们当成刚到的消息），写进了时发一次 memory:messages-inserted 报写下的位置，发一次 history:changed 让读
+// 历史的一方重新取；给了通知的记在补进的最早一条之前。带附件的写进之后在后台交给媒体服务识别，不论哪个会话一条落定了才开始下一条，落定之后按时间戳补成带描述的样子。
 
 const ROOM = 'onebot:10000:group:20001';
 const OTHER_ROOM = 'onebot:10000:group:20002';
@@ -72,10 +72,12 @@ async function setup(opts: { recognize?: ReturnType<typeof recognizer> } = {}) {
   await app.plugins.register(messageArchivePlugin);
   const notified: string[] = [];
   const rewritten: Array<{ sessionId: string; messages: Message[] }> = [];
+  const inserted: Array<{ sessionId: string; timestamps: number[] }> = [];
   host.events.use.on('message-archive:written', () => void notified.push('written'));
   host.events.use.on('inbound:message:archived', () => void notified.push('archived'));
   host.events.use.on('history:changed', ({ sessionId }) => void notified.push(`changed:${sessionId}`));
   host.events.use.on('memory:messages-rewritten', payload => void rewritten.push(payload));
+  host.events.use.on('memory:messages-inserted', payload => void inserted.push(payload));
   const history = () => host.memory.use.getHistory(ROOM, Infinity);
   const archive = host.messageArchive.use;
   /** 经存档补记进 sessionId（缺省 ROOM） */
@@ -88,7 +90,7 @@ async function setup(opts: { recognize?: ReturnType<typeof recognizer> } = {}) {
     return archive.backfillIncoming(sessionId, entries, notice);
   };
   const store = host.services.use.get(memory)!;
-  return { app, host, store, archive, backfill, offManager, retired, notified, rewritten, history };
+  return { app, host, store, archive, backfill, offManager, retired, notified, rewritten, inserted, history };
 }
 
 const incoming = (content: string, messageId: string): IncomingMessage => ({
@@ -153,8 +155,8 @@ describe('补记漏掉的入站消息', () => {
     expect(live.metadata?.[WellKnownMetadataKeys.Backfilled]).toBeUndefined();
   });
 
-  it('同一毫秒的补记按交来顺序逐条错开 1 毫秒，新到的消息排在它们之后', async () => {
-    const { archive, backfill, history } = await setup();
+  it('同一毫秒的补记按交来顺序逐条错开 1 毫秒，新到的消息排在它们之后；报的是错开之后的位置', async () => {
+    const { archive, backfill, history, inserted } = await setup();
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now);
     await archive.archiveIncoming(incoming('先到', 'm1'));
@@ -162,6 +164,7 @@ describe('补记漏掉的入站消息', () => {
       { message: incoming('漏掉的一', 'm2'), at: now },
       { message: incoming('漏掉的二', 'm3'), at: now },
     ]);
+    expect(inserted).toEqual([{ sessionId: ROOM, timestamps: [now + 1, now + 2] }]);
     await archive.archiveIncoming(incoming('刚到', 'm4'));
     expect((await history()).map(m => [m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp])).toEqual([
       ['m1', now],
@@ -171,29 +174,32 @@ describe('补记漏掉的入站消息', () => {
     ]);
   });
 
-  it('不发写完与入站已归档的通知，写进了时发一次 history:changed；一条都没有时什么都不发', async () => {
-    const { backfill, notified } = await setup();
+  it('不发写完与入站已归档的通知，写进了时报一次写下的位置、发一次 history:changed；一条都没有时什么都不发', async () => {
+    const { backfill, notified, inserted } = await setup();
     await backfill([]);
     expect(notified).toEqual([]);
+    expect(inserted).toEqual([]);
     await backfill([
       { message: incoming('漏掉的一', 'm2'), at: 1000 },
       { message: incoming('漏掉的二', 'm3'), at: 2000 },
     ]);
     expect(notified).toEqual([`changed:${ROOM}`]);
+    expect(inserted).toEqual([{ sessionId: ROOM, timestamps: [1000, 2000] }]);
   });
 
   it.each([false, true])('删过的会话不写、不发通知（排队后撤回会话管理 %s）', async withdraw => {
-    const { backfill, retired, notified, history, offManager } = await setup();
+    const { backfill, retired, notified, inserted, history, offManager } = await setup();
     retired.add(ROOM);
     const done = backfill([{ message: incoming('漏掉的', 'm2'), at: 1000 }]);
     if (withdraw) queueMicrotask(offManager);
     await done;
     expect(await history()).toEqual([]);
     expect(notified).toEqual([]);
+    expect(inserted).toEqual([]);
   });
 
-  it('查询第二条的时间戳期间会话被删，只写入第一条并通知历史变化', async () => {
-    const { store, host, backfill, retired, notified, history } = await setup();
+  it('查询第二条的时间戳期间会话被删，只写入第一条、只报它的位置并通知历史变化', async () => {
+    const { store, host, backfill, retired, notified, inserted, history } = await setup();
     host.provide.use(
       memory,
       wrapMemory(store, {
@@ -207,6 +213,7 @@ describe('补记漏掉的入站消息', () => {
     await backfill([100, 200].map(at => ({ message: incoming('来信', String(at)), at })));
     expect((await history()).map(m => m.timestamp)).toEqual([100]);
     expect(notified).toEqual([`changed:${ROOM}`]);
+    expect(inserted).toEqual([{ sessionId: ROOM, timestamps: [100] }]);
   });
 
   it('给了通知时记在补进的最早一条之前，记法同平台通知入档，不带补记的标记', async () => {
@@ -326,9 +333,9 @@ describe('补记漏掉的入站消息', () => {
   });
 });
 
-it.each(['撤回登记', '写入失败'])('补记第二条时%s，通知历史变化并只为已写入的消息补描述', async reason => {
+it.each(['撤回登记', '写入失败'])('补记第二条时%s，通知历史变化，只报已写入的消息、只为它补描述', async reason => {
   const recognize = recognizer();
-  const { store, host, backfill, notified, history, rewritten } = await setup({ recognize });
+  const { store, host, backfill, notified, history, rewritten, inserted } = await setup({ recognize });
   let saves = 0;
   const off = host.provide.use(
     memory,
@@ -351,6 +358,7 @@ it.each(['撤回登记', '写入失败'])('补记第二条时%s，通知历史�
     if (reason === '撤回登记') await expect(batch).rejects.toMatchObject({ name: 'ServiceUnavailableError' });
     else await expect(batch).rejects.toThrow('写入失败');
     expect(notified).toEqual([`changed:${ROOM}`]);
+    expect(inserted).toEqual([{ sessionId: ROOM, timestamps: [100] }]);
     expect((await history()).map(m => m.timestamp)).toEqual([100]);
     expect(recognize.calls.map(m => m.recordedAt)).toEqual([100]);
   } finally {

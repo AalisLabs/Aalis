@@ -72,7 +72,7 @@
 | `@aalis/api-gateway` | `gateway:phase:done` |
 | `@aalis/api-llm` | `llm:usage` |
 | `@aalis/api-media` | `media:processed` |
-| `@aalis/api-memory` | `memory:messages-deleted` / `memory:messages-rewritten` / `history:changed` |
+| `@aalis/api-memory` | `memory:messages-deleted` / `memory:messages-rewritten` / `memory:messages-inserted` / `history:changed` |
 | `@aalis/api-message-archive` | `message-archive:written` |
 | `@aalis/api-session-manager` | `session:created` / `session:updated` / `session:completed` / `session:deleted` |
 | `@aalis/api-session-settings` | `session-settings:changed` |

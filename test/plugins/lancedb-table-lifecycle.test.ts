@@ -12,6 +12,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 表生命周期：建表失败一次不让之后的写入跟着失败；表已由别的实例建好时打开它而不是再建；清空之后再写入重新建表。
+// 表的维度在建表时定下：向量的维度与它不同时写入与检索都报错，清空之后才按新的维度建表。
 // ════════════════════════════════════════════════════════════
 
 const VEC = [0.1, 0.2, 0.3, 0.4];
@@ -149,6 +150,54 @@ describe('写入与压实回收不重叠', () => {
     writes[1].resolve({});
     await second;
     await store.close();
+  });
+});
+
+describe('向量的维度与表不同（换了 embedding 模型）', () => {
+  const LONGER = [...VEC, 0.5];
+  const SHORTER = VEC.slice(1);
+  const reasonOf = (work: Promise<unknown>) =>
+    work.then(
+      () => undefined,
+      (err: Error) => err.message,
+    );
+
+  it.each([
+    ['更长', LONGER],
+    ['更短', SHORTER],
+  ])('%s的向量：写入与检索都报错，同一句，写明两边各几维与要清空向量库；表里原有的不变，同维度的照常写', async (_, vector) => {
+    const store = makeStore(newDir());
+    await store.init();
+    await store.add(VEC, { sessionId: 's', timestamp: 1 });
+
+    const reason = await reasonOf(store.add(vector, { sessionId: 's', timestamp: 2 }));
+    expect(reason).toContain('vectors 是 4 维');
+    expect(reason).toContain(`交来的向量是 ${vector.length} 维`);
+    expect(reason).toContain('清空向量库');
+    expect(await reasonOf(store.search(vector, 5))).toBe(reason);
+
+    await store.add(VEC, { sessionId: 's', timestamp: 3 });
+    expect((await store.search(VEC, 5)).map(hit => hit.metadata.timestamp).sort()).toEqual([1, 3]);
+  });
+
+  it('表由别的实例建好、这个实例第一次写时也核', async () => {
+    const dir = newDir();
+    const store = makeStore(dir);
+    await store.init();
+    const other = makeStore(dir);
+    await other.init();
+    await other.add(VEC, { sessionId: 's', timestamp: 1 });
+    await expect(store.add(LONGER, { sessionId: 's', timestamp: 2 })).rejects.toThrow('清空向量库');
+    expect(await other.size()).toBe(1);
+  });
+
+  it('清空之后按新的维度重新建表，写入与检索照常', async () => {
+    const store = makeStore(newDir());
+    await store.init();
+    await store.add(VEC, { sessionId: 's', timestamp: 1 });
+    await store.clear();
+    await store.add(LONGER, { sessionId: 's', timestamp: 2 });
+    expect((await store.search(LONGER, 5)).map(hit => hit.metadata.timestamp)).toEqual([2]);
   });
 });
 

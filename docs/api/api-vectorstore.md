@@ -56,7 +56,7 @@ export default definePlugin({
 
 ## 维度一致性
 
-向量维度由配套的 `embedding` 服务决定。**vectorstore 实现不强校验维度**——调用方应保证 `embedding.use.embed()` 与历史写入向量来自同一模型。
+向量维度由配套的 `embedding` 服务决定。契约**不要求实现校验维度**——调用方应保证 `embedding.use.embed()` 与历史写入向量来自同一模型。维度对不上时，`lancedb` 写入与检索都报错，`flat` 照写、检索时排除并告警（见 [vectorstore 服务](../services/vectorstore.md#_7-边界情形与注意事项)）。
 
 ## 持久化
 

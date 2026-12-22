@@ -87,6 +87,11 @@ async function run(caps: Caps): Promise<void> {
         .emit('memory:messages-deleted', { sessionId, timestamps })
         .catch(err => logger.debug(`emit memory:messages-deleted 失败: ${(err as Error).message}`));
     },
+    emitMessagesInserted: (sessionId, timestamps) => {
+      events.use
+        .emit('memory:messages-inserted', { sessionId, timestamps })
+        .catch(err => logger.debug(`emit memory:messages-inserted 失败: ${(err as Error).message}`));
+    },
     emitHistoryChanged: sessionId => {
       events.use
         .emit('history:changed', { sessionId })

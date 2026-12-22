@@ -36,7 +36,7 @@ export const BLOCKED_EVENT_TRIGGERS: ReadonlySet<string> = new Set([
   'session:created',
   'session:updated',
   'session:completed',
-  // 会话的活动：模型用量与用量快照的请求、排着的输入、入站相位、消息的删除与改写、历史变更、压缩、能回滚的回合、会话删除，带会话
+  // 会话的活动：模型用量与用量快照的请求、排着的输入、入站相位、消息的删除、改写与插入、历史变更、压缩、能回滚的回合、会话删除，带会话
   // id，有的另带平台与正文
   'token:usage',
   'token:request',
@@ -46,6 +46,7 @@ export const BLOCKED_EVENT_TRIGGERS: ReadonlySet<string> = new Set([
   'gateway:phase:done',
   'memory:messages-deleted',
   'memory:messages-rewritten',
+  'memory:messages-inserted',
   'history:changed',
   'session:step',
   'session:deleted',

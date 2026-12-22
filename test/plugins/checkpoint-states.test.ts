@@ -54,6 +54,7 @@ function world(...specs: Array<Partial<CheckpointState> & { id: string }>) {
       },
     } as never,
     emitMessagesDeleted() {},
+    emitMessagesInserted() {},
     emitHistoryChanged() {},
     emitChanged() {},
   });

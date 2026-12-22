@@ -441,6 +441,27 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(block).not.toContain('记下的那一条');
   });
 
+  it('命中的是这一次请求里已有的消息：不占 topK 的名额，名次排在后面的旧记忆（别的会话里同一毫秒的也算）照样召回，条数仍不超过 topK', async () => {
+    const context = [1, 2].map(i => ({ role: 'user' as const, content: `上文第 ${i} 句`, timestamp: BASE_TS + i }));
+    const { assembly } = await setup({
+      search: { topK: 2 },
+      hits: [
+        ...context.map(({ content, timestamp }) => hit(0.9, { sessionId: 's-cur', timestamp, content })),
+        ...[0.8, 0.7, 0.6].map((score, i) =>
+          hit(score, { sessionId: 's-old', timestamp: BASE_TS + 1 + i, content: `旧记忆第 ${i + 1} 名` }),
+        ),
+      ],
+    });
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      ...context,
+      { role: 'user', content: '还记得我上次说的吗' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    const block = String(injectedBlock(messages)?.content ?? '');
+    expect(block.match(/旧记忆第 \d 名|上文第 \d 句/g)).toEqual(['旧记忆第 1 名', '旧记忆第 2 名']);
+  });
+
   it('不按正文认：别的消息里说过同一句话的照样收', async () => {
     const { assembly } = await setup({
       hits: [hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '完全一样的一句话' })],

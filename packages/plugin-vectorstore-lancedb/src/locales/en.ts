@@ -14,4 +14,6 @@ export default defineLocale<Source>()({
   cleanupRetentionMinutesDescription:
     'Compaction removes old table versions older than this many minutes. Larger is more conservative and uses more disk.',
   tableNameEmpty: 'tableName cannot be empty',
+  dimensionMismatch:
+    'The vector table {table} has {size} dimensions but the given vector has {given}: after switching to an embedding model with a different dimension, clear the vector store before writing or searching',
 });

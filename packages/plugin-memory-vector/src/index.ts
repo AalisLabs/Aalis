@@ -748,6 +748,10 @@ async function run(caps: Caps): Promise<void> {
     const tracker = progress ?? (await pendingTracker());
     await Promise.all(messages.map(m => tracker?.rewritten(sessionId, m.timestamp)));
   });
+  events.use.on('memory:messages-inserted', async ({ sessionId, timestamps }) => {
+    const tracker = progress ?? (await pendingTracker());
+    await Promise.all(timestamps.map(ts => tracker?.inserted(sessionId, ts)));
+  });
   events.use.on('session:deleted', async id => (progress ?? (await pendingTracker()))?.forget(id));
 
   // === 按时间戳删除向量（供 plugin-checkpoint 回滚整轮对话使用） ===
@@ -759,14 +763,18 @@ async function run(caps: Caps): Promise<void> {
       logger.use.warn('当前向量存储不支持按条件删除，跳过 memory:messages-deleted');
       return;
     }
-    let total = 0;
-    for (const ts of data.timestamps) {
-      try {
-        total += await currentStore.deleteByFilter({ sessionId: data.sessionId, timestamp: ts });
-      } catch (err) {
-        logger.use.warn(`按时间戳删除向量失败 (ts=${ts}):`, err);
-      }
-    }
+    // 一次全发给存储，不等前一条删完：撤销回滚随后放回的消息收录时排在它们后面，不会写进去又被删掉
+    const counts = await Promise.all(
+      data.timestamps.map(async ts => {
+        try {
+          return await currentStore.deleteByFilter!({ sessionId: data.sessionId, timestamp: ts });
+        } catch (err) {
+          logger.use.warn(`按时间戳删除向量失败 (ts=${ts}):`, err);
+          return 0;
+        }
+      }),
+    );
+    const total = counts.reduce((sum, count) => sum + count, 0);
     if (total > 0) {
       try {
         await currentStore.save();
@@ -884,7 +892,16 @@ async function run(caps: Caps): Promise<void> {
         });
         data.signal?.throwIfAborted();
 
-        const topResults = ranked.slice(0, cfg.search.topK);
+        // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
+        // 输入带时间标注、回复取可见正文，与记下的正文对不上）。先去掉再取前 topK 名，它们不占名额
+        const excluded = new Set(
+          [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].flatMap(ts =>
+            ts === undefined ? [] : [`${curSessionId}|${ts}`],
+          ),
+        );
+        const topResults = ranked
+          .filter(({ metadata }) => !excluded.has(`${metadata.sessionId}|${metadata.timestamp}`))
+          .slice(0, cfg.search.topK);
         if (topResults.length === 0) return null;
 
         // 命中点 + 上下文窗口扩展（合并区间，去重）
@@ -895,13 +912,6 @@ async function run(caps: Caps): Promise<void> {
             : new Map<string, PivotWindow>();
         const collected: Message[] = [];
 
-        // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
-        // 输入带时间标注、回复取可见正文，与记下的正文对不上）
-        const excluded = new Set(
-          [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].flatMap(ts =>
-            ts === undefined ? [] : [`${curSessionId}|${ts}`],
-          ),
-        );
         // 扩窗带出的邻居另不收当前会话里这一轮截断点（第一条输入的位置）之后一到就记下、还没补成最终样子的（见 unsettled）
         const cut = placeOf(data.inputs[0].message) ?? Number.NEGATIVE_INFINITY;
 
@@ -923,7 +933,7 @@ async function run(caps: Caps): Promise<void> {
         for (const hit of topResults) {
           const { sessionId: sid, timestamp: ts, role, content, userId, groupIndex } = hit.metadata;
           if (typeof sid !== 'string' || !sid || !isTimestamp(ts) || !content) continue;
-          if (excluded.has(`${sid}|${ts}`) || windows.get(sid)?.pivots.has(hit)) continue;
+          if (windows.get(sid)?.pivots.has(hit)) continue;
           const key = JSON.stringify([sid, ts, role, content, userId, groupIndex]);
           if (seen.has(key)) continue;
           seen.add(key);

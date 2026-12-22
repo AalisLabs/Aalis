@@ -669,6 +669,8 @@ export class CheckpointServiceImpl implements CheckpointService {
       };
     this.rangeRewinding.add(sessionId);
     const result: RangeRollbackResult = { ...rollbackResult(), turnIds: record.turnIds };
+    /** 这次真写下的各条的时间戳 */
+    const inserted: number[] = [];
     try {
       const memory = this._memory.use;
       if (record.messages.length) {
@@ -714,7 +716,10 @@ export class CheckpointServiceImpl implements CheckpointService {
           const key = JSON.stringify(message);
           const left = existing.get(key) ?? 0;
           if (left > 0) existing.set(key, left - 1);
-          else await memory.saveMessage(sessionId, message);
+          else {
+            await memory.saveMessage(sessionId, message);
+            inserted.push(message.timestamp!);
+          }
         }
       }
       if (record.states) await this.writeStates(sessionId, record.states);
@@ -727,6 +732,8 @@ export class CheckpointServiceImpl implements CheckpointService {
       result.ok = false;
       return result;
     } finally {
+      // 中途失败时也报已写下的：重试撤销只写还缺的，不会再报它们
+      if (inserted.length) this._emitMessagesInserted(sessionId, inserted);
       this.rangeRewinding.delete(sessionId);
     }
   }
@@ -955,21 +962,24 @@ export class CheckpointServiceImpl implements CheckpointService {
   /** 插件构造服务之后当即调 setDeps 注入，用到之前总在 */
   private _memory!: ServiceSelection<MemoryService>;
   private _emitMessagesDeleted!: (sessionId: string, timestamps: number[]) => void;
+  private _emitMessagesInserted!: (sessionId: string, timestamps: number[]) => void;
   private _emitHistoryChanged!: (sessionId: string) => void;
   private _emitChanged!: (sessionId?: string) => void;
 
   /**
-   * 注入 memory 引用（每次用时解析当前提供者；提交回合时取消息时间戳、删对话）与事件发出器：删对话的两个，与能回滚的回合变了的
-   * checkpoint:changed（不带会话是哪个会话都可能变了）
+   * 注入 memory 引用（每次用时解析当前提供者；提交回合时取消息时间戳、删对话）与事件发出器：删对话的两个，撤销范围回滚放回消息的
+   * memory:messages-inserted，与能回滚的回合变了的 checkpoint:changed（不带会话是哪个会话都可能变了）
    */
   setDeps(deps: {
     memory: ServiceSelection<MemoryService>;
     emitMessagesDeleted: (sessionId: string, timestamps: number[]) => void;
+    emitMessagesInserted: (sessionId: string, timestamps: number[]) => void;
     emitHistoryChanged: (sessionId: string) => void;
     emitChanged: (sessionId?: string) => void;
   }): void {
     this._memory = deps.memory;
     this._emitMessagesDeleted = deps.emitMessagesDeleted;
+    this._emitMessagesInserted = deps.emitMessagesInserted;
     this._emitHistoryChanged = deps.emitHistoryChanged;
     this._emitChanged = deps.emitChanged;
   }

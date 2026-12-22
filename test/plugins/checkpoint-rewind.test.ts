@@ -29,6 +29,7 @@ function withMemory(svc: ReturnType<typeof makeCheckpointService>['svc'], stored
       },
     } as never,
     emitMessagesDeleted: sessionId => void emitted.push(`messages-deleted ${sessionId}`),
+    emitMessagesInserted: () => {},
     emitHistoryChanged: sessionId => void emitted.push(`history ${sessionId}`),
     emitChanged: () => {},
   });
@@ -66,6 +67,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -102,6 +104,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -138,6 +141,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     svc.setDeps({
       memory: { use: { readEntries, getFullHistory } } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -167,6 +171,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -201,6 +206,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -235,6 +241,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -266,6 +273,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -315,6 +323,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -356,6 +365,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -378,13 +388,14 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(result.rangeId).toEqual(expect.any(String));
     expect(deleted).toEqual([]);
   });
-  it('撤销记录写失败不删消息；撤销写回中断后重试不重复写入', async () => {
+  it('撤销记录写失败不删消息；撤销写回中断后重试不重复写入，每次只报这次真写下的位置', async () => {
     const { svc, storage } = makeCheckpointService();
     const messages: Message[] = [
       { role: 'user', content: 'first', timestamp: 10, metadata: { turnId: 't1' } },
       { role: 'assistant', content: 'answer', timestamp: 20, metadata: { turnId: 't1' } },
     ];
     let saveCalls = 0;
+    const inserted: Array<[string, number[]]> = [];
     svc.setDeps({
       memory: {
         use: {
@@ -401,6 +412,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: (sessionId, timestamps) => void inserted.push([sessionId, timestamps]),
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -424,11 +436,14 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     messages.push({ role: 'user', content: 'new tail', timestamp: 30 });
     expect((await svc.undoRange('s', result.rangeId!)).ok).toBe(false);
     expect(messages.map(m => m.timestamp)).toEqual([30]);
+    expect(inserted).toEqual([]);
     messages.splice(0);
     expect((await svc.undoRange('s', result.rangeId!)).ok).toBe(false);
     expect(messages.map(m => m.timestamp)).toEqual([10]);
+    expect(inserted).toEqual([['s', [10]]]);
     expect((await svc.undoRange('s', result.rangeId!)).ok).toBe(true);
     expect(messages.map(m => m.timestamp)).toEqual([10, 20]);
+    expect(inserted.slice(1)).toEqual([['s', [20]]]);
   });
   it('只回代码时同一路径按后向顺序复原；外部改写会留下冲突', async () => {
     const { svc, disk, files } = makeCheckpointService();
@@ -445,6 +460,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -476,6 +492,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     svc.setDeps({
       memory: { use: { getFullHistory: async () => messages, readEntries: readEntriesOf(messages) } } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });
@@ -499,6 +516,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
         },
       } as never,
       emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
       emitChanged: () => {},
     });

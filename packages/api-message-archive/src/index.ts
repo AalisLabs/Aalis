@@ -105,8 +105,8 @@ export interface MessageArchiveService {
   /**
    * 补记会话 sessionId 里漏掉的入站消息（如平台适配器连上之后取回的、断开期间的消息）：各条按它的发送时间 at（毫秒）插进会话历史
    * 里它该在的位置，正文与元数据同 archiveIncoming 记的新一条（不记回合），另带 Backfilled（schema-message）。不发
-   * message-archive:written 与 inbound:message:archived（它们的监听方把收到的当成刚到的消息），写进了至少一条时发一次
-   * history:changed（api-memory），读历史的一方据此重新取。给了 notice（如补到了上限、更早的没有补上）时在补进的最早一条之前记
+   * message-archive:written 与 inbound:message:archived（它们的监听方把收到的当成刚到的消息），写进了至少一条时各发一次
+   * memory:messages-inserted（带真写下的各条的时间戳）与 history:changed（api-memory），读历史的一方据此补上、重新取。给了 notice（如补到了上限、更早的没有补上）时在补进的最早一条之前记
    * 这条通知，记法同 archiveNotice，不带 Backfilled；entries 为空时什么都不记。
    *
    * 带附件的写进之后在后台交给媒体服务识别（api-media 的 processMessage；交给它的消息带着写下的时间戳 recordedAt，识别读的前文

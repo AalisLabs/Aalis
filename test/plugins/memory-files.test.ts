@@ -11,7 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { type FileHandle, mkdir, open as openFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -155,6 +155,63 @@ describe('消息文件', () => {
     await mem.archiveSpan('s', { count: 1, keep: [] });
     expect(lines(archiveFile(dir, 's'))).toEqual([msg('手写的归档', 500), msg('手写的', 1000)]);
     expect(contents(await mem.getFullHistory('s'))).toEqual(['手写的归档', '手写的', '新的']);
+  });
+
+  /** 下一次追加只写下一半就报磁盘已满；stuck 时截断文件也报错 */
+  async function fillDisk(dir: string, stuck = false) {
+    const handle = await openFile(join(dir, 'zz-handle'), 'a');
+    const proto: FileHandle = Object.getPrototypeOf(handle);
+    await handle.close();
+    onTestFinished(() => void vi.restoreAllMocks());
+    vi.spyOn(proto, 'appendFile').mockImplementationOnce(async function (this: FileHandle, data) {
+      const bytes = Buffer.from(data as string);
+      await this.write(bytes.subarray(0, bytes.length / 2));
+      throw new Error('ENOSPC: no space left on device, write');
+    });
+    if (stuck) vi.spyOn(proto, 'truncate').mockRejectedValueOnce(new Error('EIO: i/o error, ftruncate'));
+  }
+
+  it.each<[string, (mem: MemoryService) => Promise<unknown>]>([
+    ['记一条', mem => mem.saveMessage('s', msg('写不下的', 5000))],
+    [
+      '拷贝写入',
+      mem =>
+        mem.appendEntries('s', [
+          { message: msg('写不下的一', 5000), archived: false },
+          { message: msg('写不下的二', 6000), archived: false },
+        ]),
+    ],
+    ['归档', mem => mem.archiveSpan('s', { count: 2, keep: [] })],
+    ['取消归档', mem => mem.restoreArchived('s', { after: Infinity, at: [1000] })],
+  ])('%s时追加到一半磁盘满了：报错，两个文件都是追加之前的样子，腾出地方之后照常读写', async (_, write) => {
+    const { mem, dir } = await open();
+    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]) await mem.saveMessage('s', m);
+    await mem.archiveSpan('s', { count: 1, keep: [] });
+    const texts = () => [messagesFile(dir, 's'), archiveFile(dir, 's')].map(file => readFileSync(file, 'utf8'));
+    const before = texts();
+    await fillDisk(dir);
+    await expect(write(mem)).rejects.toThrow('ENOSPC');
+    expect(texts()).toEqual(before);
+
+    await mem.saveMessage('s', msg('后一条', 7000));
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3', '后一条']);
+    expect(
+      contents((await mem.getRecentMessagesAcrossSessions({ limit: 1, roles: ['user'] })).map(r => r.message)),
+    ).toEqual(['后一条']);
+  });
+
+  it('追加到一半失败、又截不回去：报错写明文件、两次的原因与末尾可能有半行，写失败的错误放在 cause 里', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('s', msg('m0', 1000));
+    await fillDisk(dir, true);
+    const err = await mem.saveMessage('s', msg('写不下的', 2000)).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(isTextError(err)).toBe(true);
+    for (const part of [messagesFile(dir, 's'), 'ENOSPC', 'EIO', '末尾可能有半行'])
+      expect(err?.message).toContain(part);
+    expect((err?.cause as Error).message).toContain('ENOSPC');
   });
 
   it('归档把这一段追加到 archive/<文件名>.jsonl（不带 archived 标记），活跃文件整份换上；活跃文件换不上时报错，归档文件截回原样、两边都不动', async () => {
@@ -318,6 +375,13 @@ describe('消息文件', () => {
     expect(lines(archiveFile(dir, 's'))).toEqual([msg('k1', 2000), msg('m1', 2000), msg('k2', 2000)]);
     expect(lines(messagesFile(dir, 's'))).toEqual([msg('m2', 3000)]);
     expect(contents(await mem.getFullHistory('s'))).toEqual(['k1', 'm1', 'k2', 'm2']);
+  });
+
+  it('归档的几条都要留在活跃文件里时，不碰归档文件', async () => {
+    const { mem, dir } = await open();
+    for (const m of [msg('m1', 2000), msg('k1', 2000)]) await mem.saveMessage('s', m);
+    expect(await mem.archiveSpan('s', { count: 2, keep: [0] })).toBe(1);
+    expect(existsSync(archiveFile(dir, 's'))).toBe(false);
   });
 
   it('文件名用 id 转义（会话 id、命名空间与键都是）：小写字母、数字、- 与 _ 原样，其余（含大写字母、. : %）按 UTF-8 每个字节写成 %XX；只差大小写的两个 id 不撞', async () => {

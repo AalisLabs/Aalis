@@ -15,6 +15,8 @@ export default defineLocale<Source>()({
   pathUnresolvable: 'Cannot resolve the location {uri} (check the path config item): {error}',
   lineUnreadable: 'Line {line} of the message file {file} is not a valid message record',
   fileChanged: 'The message file {file} changed while it was being updated; this update was not written',
+  halfLineLeft:
+    'Appending to the message file {file} failed partway ({error}), and restoring its original length failed too ({truncateError}): it may end with half a line, which has to be deleted before this conversation can be read or written again',
   metadataUnreadable: 'Cannot read metadata {namespace}/{key} (file {file}): {reason}',
   notJsonObject: 'the content is not a JSON object',
   dataMissing: 'data is missing',

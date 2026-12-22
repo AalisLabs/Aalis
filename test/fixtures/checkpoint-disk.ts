@@ -140,6 +140,7 @@ export function makeCheckpointService({
   svc.setDeps({
     memory: { use: { readEntries: readEntriesOf([]) } } as never,
     emitMessagesDeleted() {},
+    emitMessagesInserted() {},
     emitHistoryChanged() {},
     emitChanged() {},
   });

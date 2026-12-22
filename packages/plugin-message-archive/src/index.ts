@@ -779,6 +779,8 @@ function createArchiveService(
       } finally {
         // 即使后续写入失败，也要通知已写入的部分并交给识别。错误由调用方处理。
         if (written) {
+          const timestamps = rows.slice(0, written).map(({ recorded }) => recorded.timestamp);
+          await events.use.emit('memory:messages-inserted', { sessionId, timestamps });
           await events.use.emit('history:changed', { sessionId });
           const tail = backfillRecognition;
           for (let i = 0; i < written; i++) {
