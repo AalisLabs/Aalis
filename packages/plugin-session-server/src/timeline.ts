@@ -8,6 +8,7 @@
 // itemId（时间戳）；带这个会话的回合 id 的（进了这一轮的提问与通知、回合里的外发）在这一轮还没收尾时并进这一轮，快照的历史跳过它、
 // 由在途条目给出，别的会话的回合 id 不算。落了库的消息被改写（写回图片描述），或一到就记下的那一条补成最终的样子（补上识别结果）时按同一个
 // itemId 重推，只换掉客户端已有的。
+// 房间里她的话流式期间是原文，定了（成了回复或收起）之后其中的 @ 与引用标记换成给界面看的写法，与历史同一份（见 marks.ts）。
 // 不是她发的外发（指令回复、宿主提示、插件发的附件）送达记进存档时才出现：文字一条、每个附件各一条，派发与送达之间别人说的话排在它
 // 之前，与历史同序。带文字对象（text）的给出它而不是 content，由连接按读者渲染；时间线自己的固定句（工具调用上限、没发出的原因）取本
 // 插件的字典，平台给的送达原因原样作参数。会话里的一步（session:step，如识别附件、压缩）画成一条通知，文字由报的一方给，带 step
@@ -84,16 +85,18 @@ import {
   recordedTurn,
   rejectedEmpty,
   replyModel,
+  type Said,
   spokenText,
   turnOf,
   UNSENT,
   unsentRejected,
 } from './history.js';
+import { drawSaid, hasQuotes } from './marks.js';
 import { t } from './texts.js';
 
 type Outcome = HookContextMap['agent:turn:after']['outcome'];
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
-type Streamed = Item<'agent-message'> | Item<'reasoning'>;
+type Streamed = Said | Item<'reasoning'>;
 
 /**
  * 条目在时间线上的位置，先比时间戳、再比 side：写进了聊天记录的是 [记下的时间戳, 0]；她还没写进的输出是 [Infinity, 0]；回合条目是
@@ -129,7 +132,7 @@ interface Turn {
   sessionId: string;
   /** 房间里的回合：她没发出去的话要标出来，经工具发进房间的消息要等平台收下 */
   room?: {
-    replies: Array<{ message: OutgoingMessage; item: Item<'agent-message'> }>;
+    replies: Array<{ message: OutgoingMessage; item: Said }>;
     sent: Map<string, OutgoingMessage>;
   };
   /** 这一轮的回复经结构化输出：她流式说的话是信封原样，在成为回复或被收起之前带 pending */
@@ -162,7 +165,7 @@ interface Turn {
   /** 最近的一段思考：这次模型调用里思考用的 token 后到，记在它上面 */
   thought?: Item<'reasoning'>;
   /** 最近一次工具调用或没过定稿校验的那一版之后她说的话：最后一条是回复 */
-  candidates: Item<'agent-message'>[];
+  candidates: Said[];
   outcome?: Outcome;
 }
 
@@ -282,13 +285,21 @@ export function createTimeline(deps: TimelineDeps) {
     isOwner: deps.isOwner,
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
   });
-  function readPage(sessionId: string, page: HistoryQuery, marks: PageMarks) {
+  async function readPage(sessionId: string, page: HistoryQuery, marks: PageMarks) {
     const context: MergeContext = {
       ...itemContext(sessionId),
       room: deps.isRoom(sessionId),
       declared: tool => deps.declared(sessionId, tool),
     };
-    return readHistory(deps.memory.use, sessionId, page, context, deps.logger, marks);
+    const history = await readHistory(deps.memory.use, sessionId, page, context, deps.logger, marks);
+    if (context.room) {
+      // 条目的时刻就是这句话写进存档的时刻，与实时换的时候取的（drawText）相同
+      const said = history.items.flatMap(item =>
+        item.kind === 'agent-message' ? [{ item: item as Said, at: item.at }] : [],
+      );
+      await drawSaid(deps.memory, sessionId, said);
+    }
+    return history;
   }
 
   const live = (turnId: string) => {
@@ -331,10 +342,31 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   /**
-   * 没成为回复的几条：给了 reason（房间里没发出去）时标出原因；带 pending 的去掉它，正文留原样（同历史）。交回有变化、要再推的
+   * 她在房间里说的一句话定了（成了回复或收起）：其中的 @ 与引用标记换成给界面看的写法（见 marks.ts），不是房间的会话不换。只有 @ 的
+   * 当场换好，随后推出的就是；有引用的要读存档，先照原文推出，读到之后按同一个 itemId 再推一次，只换掉客户端已有的。at 是这句话写进
+   * 存档的时刻；还没写进的不给，存档里的都在它之前（不拿此刻的时间比：存档的时钟可能走在系统时钟前面）
    */
-  function unsent(said: Item<'agent-message'>[], reason?: TextRef): Item<'agent-message'>[] {
-    const changed = said.filter(item => reason || item.pending);
+  function drawText(sessionId: string, item: Said, at = Infinity): void {
+    if (!deps.isRoom(sessionId)) return;
+    const quoting = hasQuotes(item.text);
+    const drawn = drawSaid(deps.memory, sessionId, [{ item, at }]);
+    if (!quoting) return;
+    drawn.then(
+      () => emit(sessionId, 'item/completed', item, { replace: true }),
+      err => deps.logger.warn(`会话 ${sessionId} 里她引用的消息没读出来，那句话照原文显示:`, err),
+    );
+  }
+
+  /**
+   * 没成为回复的几条：给了 reason（房间里没发出去）时标出原因；带 pending 的去掉它，正文留原样，房间里的换掉标记（同历史）。交回
+   * 有变化、要再推的
+   */
+  function unsent(turn: Turn, said: Said[], reason?: TextRef): Said[] {
+    const changed = said.filter(item => {
+      const { text } = item;
+      drawText(turn.sessionId, item, turn.landed.get(item.itemId));
+      return reason || item.pending || item.text !== text;
+    });
     for (const item of changed) {
       if (reason) item.undelivered = { reason };
       delete item.pending;
@@ -345,7 +377,7 @@ export function createTimeline(deps: TimelineDeps) {
   /** 收起最近一次工具调用之后说的话：流式中的那条收尾，其余有变化的再推（见 unsent） */
   function dropCandidates(turn: Turn, reason?: TextRef): void {
     const open = turn.streaming;
-    const changed = unsent(turn.candidates, reason);
+    const changed = unsent(turn, turn.candidates, reason);
     closeStream(turn);
     for (const said of changed) if (said !== open) complete(turn, said);
     turn.candidates = [];
@@ -378,7 +410,7 @@ export function createTimeline(deps: TimelineDeps) {
     push(turn, 'item/started', item);
   }
 
-  function message(turn: Turn, text: string): Item<'agent-message'> {
+  function message(turn: Turn, text: string): Said {
     return produce(turn, {
       kind: 'agent-message',
       itemId: `${turn.turnId}/${++turn.next}`,
@@ -400,10 +432,11 @@ export function createTimeline(deps: TimelineDeps) {
     turn.candidates = [];
     const item = candidates.at(-1) ?? message(turn, out.content);
     if (candidates.map(part => part.text).join('') !== out.content) item.text = out.content;
+    drawText(turn.sessionId, item, turn.landed.get(item.itemId));
     delete item.pending;
     if (out.modelInfo) item.model = replyModel(out.modelInfo);
     if (open && open !== item) complete(turn, open);
-    for (const discarded of unsent(candidates.slice(0, -1))) complete(turn, discarded);
+    for (const discarded of unsent(turn, candidates.slice(0, -1))) complete(turn, discarded);
     complete(turn, item);
     turn.room?.replies.push({ message: out, item });
   }
@@ -766,14 +799,15 @@ export function createTimeline(deps: TimelineDeps) {
     if (out.source !== 'agent' || !out.content.trim()) return;
     if (turn) reply(turn, out);
     else {
-      const itemId = `out/${crypto.randomUUID()}`;
-      emitNew(out.sessionId, 'item/completed', {
+      const item: Said = {
         kind: 'agent-message',
-        itemId,
+        itemId: `out/${crypto.randomUUID()}`,
         at: Date.now(),
         text: out.content,
         attachments: [],
-      });
+      };
+      drawText(out.sessionId, item);
+      emitNew(out.sessionId, 'item/completed', item);
     }
   }
 

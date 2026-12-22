@@ -48,6 +48,10 @@ export default defineLocale<Source>()({
   noTodoList: 'No to-do service',
   noCommands: 'No command service',
   instanceLabel: '{name} ({instance})',
+  quote: '> Quoting {who}: {said, list}',
+  quoteMissing: '> Quoting a message that could not be found',
+  quotedKind:
+    '{kind, select, image {[image]} audio {[voice message]} video {[video]} forward {[chat history]} other {[file]}}',
   toolLimit: 'Tool calls reached the limit for this turn; you can let the assistant continue',
   unsentSilent: 'Not sent: this turn ended silently',
   unsentAborted: 'Not sent: the turn was stopped',

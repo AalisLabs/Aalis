@@ -102,6 +102,9 @@ export interface MergeContext {
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 
+/** 她说的话，正文还是原文：其中的 @ 与引用标记由 marks.ts 的 drawSaid 换成给界面看的写法 */
+export type Said = Omit<Item<'agent-message'>, 'text'> & { text: string };
+
 type Attachment = { kind: ArchivedAttachment['kind']; src?: string; name?: string; description?: string };
 
 const OUTBOUND_KINDS: Readonly<Record<string, Attachment['kind']>> = {
@@ -554,7 +557,9 @@ function mergeGroup(
   const { steps, lastAt, model, results, batches, replied, visible } = groupTimeline(group, turnTimeline);
   const items: SessionItem[] = [];
   /** 这一版说的话：上一个 rejected 或工具调用之后的 */
-  const version: Item<'agent-message'>[] | undefined = context.room ? [] : undefined;
+  const version: Said[] | undefined = context.room ? [] : undefined;
+  /** 上一次工具调用之后说的话：与下一次调用写在同一条回复里，之后没有调用的写在最后一条里 */
+  const spoken: Said[] = [];
   const id = () => `${base}/${items.length}`;
   for (const segment of shownCalls ? steps.slice(lastCallIn(steps, shownCalls) + 1) : steps) {
     const last = items.at(-1);
@@ -564,6 +569,8 @@ function mergeGroup(
       const result = segment.result ?? undefined;
       const metadata = callId === undefined ? undefined : results.get(callId);
       const batch = callId === undefined ? undefined : batches.get(callId);
+      const issuedAt = batch === undefined ? undefined : group[batch].timestamp;
+      for (const said of spoken.splice(0)) said.at = issuedAt ?? lastAt;
       const approval = recordedApproval(metadata);
       const taskId = text(metadata?.backgroundTask);
       const args = isRecord(segment.args) ? segment.args : {};
@@ -638,7 +645,7 @@ function mergeGroup(
       for (const said of version) said.undelivered = { reason: unsentRejected(segment.reason) };
       version.length = 0;
     } else {
-      const said: Item<'agent-message'> = {
+      const said: Said = {
         kind: 'agent-message',
         itemId: id(),
         turnId,
@@ -647,6 +654,7 @@ function mergeGroup(
         attachments: [],
       };
       items.push(said);
+      spoken.push(said);
       if (said.text !== '') version?.push(said);
     }
   }
@@ -655,7 +663,7 @@ function mergeGroup(
     i => !((i.kind === 'agent-message' || (i.kind === 'reasoning' && i.durationMs === undefined)) && i.text === ''),
   );
   const lastCall = shown.findLastIndex(i => i.kind === 'tool-call');
-  const said = shown.flatMap((item, index) => (item.kind === 'agent-message' ? [{ item, index }] : []));
+  const said = shown.flatMap((item, index) => (item.kind === 'agent-message' ? [{ item: item as Said, index }] : []));
   const final = said.at(-1);
   const reply = replied && final && final.index > lastCall ? final.item : undefined;
   if (reply && visible !== undefined) {
@@ -812,7 +820,7 @@ const wellFormedCall = (call: unknown) =>
  * 存档读回的消息字段对不对。没有的字段存成 null 的（MongoDB 就是这样）算没有；不对的（旧数据、手改或别的插件写坏的）
  * 整条不进历史，前后的照常归并。元数据里的键按登记的类型逐个取，不在这里核
  */
-function wellFormed(message: Message): boolean {
+export function wellFormed(message: Message): boolean {
   const { role, content, kind, timestamp, toolCallId, reasoningContent, toolCalls, segments, metadata } =
     message as unknown as Record<string, unknown>;
   return (

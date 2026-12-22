@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { drawMarks } from '../../packages/plugin-session-server/src/marks.js';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { stream } from '../helpers/interleave.js';
 
 // ════════════════════════════════════════════════════════════
@@ -61,6 +63,35 @@ describe('Markdown', () => {
     expect(view.querySelector('img')).toBeNull();
     expect(view.querySelector('b')).toBeNull();
     expect(view.textContent).toContain('<b>粗</b>');
+  });
+
+  it('会话服务写进她话里的引用与 @：画成一段引用，群友的昵称与原话照字面显示，记号、标签、链接与公式都不起作用', () => {
+    const hostile = [
+      '**粗** _斜_ ~~删~~ `码` $x^2$ $$y$$ \\(a\\) \\[b\\]',
+      '[点我](https://a.example) ![图](/api/media?uri=x) [^1] <https://a.example>',
+      '<b>粗</b> <img src=x onerror="alert(1)"> &amp; &lt;',
+      '看https://a.example/x_y?z=1&w=2 www.a.example c@a.example',
+      '`https://a.example/a`b**c** `d@a.example`',
+      '(圆括号) [图片] 约~5 | a | b',
+    ];
+    for (const text of hostile) {
+      const quoted = { role: 'user', content: text, timestamp: 1, metadata: { nickname: `${text}\n\n# 标题` } };
+      const drawn = drawMarks(`**她**写的<reply id='1'/>看<at id='1'>${text.replaceAll('<', '')}</at>`, () => quoted);
+      const view = show(toSource(drawn));
+      const [before, quote, after] = view.querySelector('.markdown')?.children ?? [];
+      expect(before.innerHTML).toBe('<strong>她</strong>写的');
+      expect(quote.tagName).toBe('BLOCKQUOTE');
+      const tags = [quote, after].flatMap(block => [...block.querySelectorAll('*')].map(each => each.tagName));
+      expect(
+        tags.filter(tag => tag !== 'P' && tag !== 'CODE'),
+        text,
+      ).toEqual([]);
+      const name = `${text} # 标题`;
+      const said = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+      expect(quote.textContent?.trim()).toBe(`引用 ${name}：${said}`);
+      expect(after.textContent).toBe(`看@${text.replaceAll('<', '')}`);
+      cleanup();
+    }
   });
 
   it('公式照常渲染，不信任输入：\\href 不变成链接', () => {

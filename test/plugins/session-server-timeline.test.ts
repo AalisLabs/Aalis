@@ -38,13 +38,16 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import { QUOTE_SPAN } from '../../packages/plugin-session-server/src/marks.js';
 import { createTimeline } from '../../packages/plugin-session-server/src/timeline.js';
 import { createTurnControl } from '../../packages/plugin-session-server/src/turns.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
+import type { Localized } from '../../packages/schema-i18n/src/index.js';
 import {
   type ContentSegment,
+  forwardPlaceholder,
   type IncomingMessage,
   type Message,
   type OutboundDeliveryResult,
@@ -65,7 +68,7 @@ import { callTool } from '../fixtures/step-llm.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { recordingLogger, silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的后一半：订阅与快照、条目推送、历史、回合控制。
@@ -3516,7 +3519,7 @@ describe('输入与回合', () => {
   });
 
   /** 房间里的一轮与看它的几种办法：实时（一直开着的连接）与此刻新订阅取的快照，条目按 visible 列出 */
-  async function watchRoom(visible: (items: SessionItem[]) => string[]) {
+  async function watchRoom(visible: (items: Localized<SessionItem>[]) => string[]) {
     const started = await setup();
     const c = client(started.server());
     await c.init();
@@ -5354,6 +5357,406 @@ describe('历史', () => {
   });
 });
 
+describe('房间里她的话带 @ 与引用标记', () => {
+  const heard = (messageId: string, content: string, extra: Partial<IncomingMessage> = {}): IncomingMessage => ({
+    content,
+    messageId,
+    sessionId: ROOM,
+    platform: 'onebot',
+    userId: '424242',
+    nickname: '小明',
+    ...extra,
+  });
+  const said = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'agent-message' ? [i.text] : []));
+  const read = async (c: ReturnType<typeof client>, sessionId = ROOM) =>
+    said((await c.call('session/history', { sessionId })).items);
+  /** 她在一轮里流式说完、落库、发出；segments 是这一轮的时间线，不给时只有这句话 */
+  const say = async (
+    turn: ReturnType<Awaited<ReturnType<typeof setup>>['openTurn']>,
+    content: string,
+    segments: ContentSegment[] = [{ type: 'text', content }],
+  ) => {
+    await turn.text(content);
+    await turn.replyCheck();
+    await turn.save({ role: 'assistant', content, segments });
+    return turn.reply(content, { delivery: Promise.resolve({ ok: true }) });
+  };
+
+  it('引用各在各的位置写成单独一行，@ 写成「@名字」，没有名字的写账号；实时、快照与历史一样；存档与发往平台的不变', async () => {
+    const { server, host, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('m-1', '<at id="424243">小红</at> 今天几点开会？'));
+    await archive.archiveIncoming(heard('m-2', ' 记得\n带  电脑 ', { userId: '424243', nickname: undefined }));
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const written =
+      "<reply id='m-1'/>三点\n" +
+      '<reply id="m-2" />好，<at id=\'424243\'>小红</at>、<at id="424244"></at>、<at>424245</at> 和 <at id=\'all\'>全体成员</at> 都带上';
+    const drawn =
+      '> 引用 小明：@小红 今天几点开会？\n\n三点\n\n' +
+      '> 引用 424243：记得 带 电脑\n\n好，@小红、@424244、@424245 和 @all 都带上';
+
+    const turn = openTurn(ROOM);
+    const out = await say(turn, written);
+    await vi.waitFor(() => expect(said(c.timeline(ROOM, live))).toEqual([drawn]));
+    expect(said((await c.subscribe(ROOM)).snapshot.items), '这一轮还没收尾时的快照').toEqual([drawn]);
+    await turn.finish();
+    expect(said(c.timeline(ROOM, live))).toEqual([drawn]);
+    const fresh = client(server());
+    await fresh.init();
+    expect(said((await fresh.subscribe(ROOM)).snapshot.items), '刷新之后').toEqual([drawn]);
+    expect(await read(fresh)).toEqual([drawn]);
+    expect(out.content).toBe(written);
+    expect((await host.memory.use.getFullHistory(ROOM, 1))[0]).toMatchObject({
+      content: written,
+      segments: [{ type: 'text', content: written }],
+    });
+  });
+
+  it('只有 @ 的不读存档，推出收全的那一条时就写好了；引用的读一次存档，换掉的那次推送只换已有的', async () => {
+    const { app, server, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('m-1', '在吗'));
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const first = openTurn(ROOM);
+    const reads = vi.spyOn(mem, 'getFullHistory');
+    await say(first, "<at id='424242'>小明</at> 在");
+    const last = () => c.notifications('item/completed').filter(({ item }) => item.kind === 'agent-message');
+    expect(last().map(({ item }) => 'text' in item && item.text)).toEqual([
+      "<at id='424242'>小明</at> 在", // 定稿校验时流式的那条收尾
+      '@小明 在',
+    ]);
+    await first.finish();
+    expect(reads).not.toHaveBeenCalled();
+
+    const second = openTurn(ROOM);
+    await say(second, "<reply id='m-1'/>在的<reply id='m-1'/>怎么了");
+    await vi.waitFor(() =>
+      expect(said(c.timeline(ROOM, live)).at(-1)).toBe('> 引用 小明：在吗\n\n在的\n\n> 引用 小明：在吗\n\n怎么了'),
+    );
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(last().at(-1)).toMatchObject({ replace: true });
+    await second.finish();
+    expect(reads, '之后的推送不再读').toHaveBeenCalledTimes(1);
+  });
+
+  it('只有图片、语音、文件、转发的写成是什么；有字的只写字，太长的截断；找不到的写明，不显示编号', async () => {
+    const { server, archive } = await setup();
+    const attachment = (kind: 'image' | 'audio' | 'video' | 'file', name: string) => ({
+      kind,
+      data: `attachments:/room/${name}`,
+      name,
+    });
+    await archive.archiveIncoming(heard('图', '', { attachments: [attachment('image', 'a.png')] }));
+    await archive.archiveIncoming(
+      heard('几样', '', {
+        attachments: [attachment('audio', 'b.wav'), attachment('file', 'c.pdf'), attachment('file', 'd.pdf')],
+      }),
+    );
+    await archive.archiveIncoming(
+      heard('转发', forwardPlaceholder('F1'), { forwards: [{ id: 'F1', content: '<展开>' }] }),
+    );
+    await archive.archiveIncoming(heard('图文', '看这个', { attachments: [attachment('video', 'e.mp4')] }));
+    await archive.archiveIncoming(heard('长', `${'一'.repeat(59)}😀尾巴`));
+    const c = client(server());
+    await c.init();
+    const quotes = ['图', '几样', '转发', '图文', '长', '404'];
+    await archive.saveMessage(ROOM, { role: 'assistant', content: quotes.map(id => `<reply id='${id}'/>`).join('') });
+    expect(await read(c)).toEqual([
+      [
+        '> 引用 小明：[图片]',
+        '> 引用 小明：[语音]、[文件]',
+        '> 引用 小明：[聊天记录]',
+        '> 引用 小明：看这个',
+        `> 引用 小明：${'一'.repeat(59)}…`,
+        '> 引用了一条找不到的消息',
+      ].join('\n\n'),
+    ]);
+  });
+
+  it('没有编号的、字段不对的记录与通知不当成被引的那条；同一编号有几条时取最近的', async () => {
+    const { server, host, archive } = await setup();
+    await archive.archiveIncoming(heard('m-1', '<没有编号>', { messageId: undefined }));
+    await archive.saveMessage(ROOM, { role: 'notice', content: '<通知>', metadata: { messageId: '通知' } });
+    const bad = { role: 'user', content: 5, timestamp: 1, metadata: { messageId: '坏' } };
+    await host.memory.use.saveMessage(ROOM, bad as unknown as Message);
+    await archive.archiveIncoming(heard('同', '<先>'));
+    await archive.archiveIncoming(heard('同', '后'));
+    const quotes = ['undefined', '通知', '坏', '同'];
+    await archive.saveMessage(ROOM, { role: 'assistant', content: quotes.map(id => `<reply id='${id}'/>`).join('') });
+    const c = client(server());
+    await c.init();
+    const missing = '> 引用了一条找不到的消息';
+    expect(await read(c)).toEqual([[missing, missing, missing, '> 引用 小明：后'].join('\n\n')]);
+  });
+
+  it('往前翻页时被引的不在这一页里也认得出；一页里引用再多，读存档只多一次', async () => {
+    const { app, server, archive } = await setup();
+    for (let i = 0; i < 30; i++) await archive.archiveIncoming(heard(`m-${i}`, `第 ${i} 句`));
+    for (let i = 0; i < 30; i++) {
+      await archive.saveMessage(ROOM, {
+        role: 'assistant',
+        content: `<reply id='m-${i}'/>答<reply id='404'/>`,
+        metadata: { turnId: `t${i}`, turnRecord: { outcome: 'replied' } },
+      });
+    }
+    const c = client(server());
+    await c.init();
+    const latest = await c.call('session/history', { sessionId: ROOM, limit: 10 });
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    const reads = vi.spyOn(mem, 'getFullHistory');
+    const page = await c.call('session/history', { sessionId: ROOM, limit: 10, before: latest.before });
+    expect(said(page.items)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `> 引用 小明：第 ${i + 10} 句\n\n答\n\n> 引用了一条找不到的消息`),
+    );
+    const own = reads.mock.calls.length - 1;
+    const wants = reads.mock.calls.map(([, limit]) => limit);
+    expect(wants.slice(0, own), '历史自己的读法不变').toEqual([11, 22].slice(0, own));
+    expect(wants.slice(own)).toEqual([2 * (QUOTE_SPAN + 1)]);
+  });
+
+  it.each([
+    'replied',
+    'silent',
+  ] as const)('只往前找这么多条存档：正好在界上的认得出，再早一条的写成找不到；实时与刷新后一样（%s）', async outcome => {
+    const { server, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('早', '<早一条>'));
+    await archive.archiveIncoming(heard('界', '<界上>'));
+    for (let i = 3; i < QUOTE_SPAN; i++) await archive.saveMessage(ROOM, { role: 'user', content: '群聊' });
+    // 同一页里她更早的一句引用了界外那条：两句各从自己往前数
+    await archive.saveMessage(ROOM, { role: 'assistant', content: "<reply id='早'/>乙" });
+    await archive.saveMessage(ROOM, { role: 'user', content: '群聊' });
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const turn = openTurn(ROOM);
+    const text = "<reply id='早'/><reply id='界'/>甲";
+    if (outcome === 'replied') {
+      await say(turn, text);
+    } else {
+      await turn.text(text);
+      await turn.replyCheck();
+      await archive.saveMessage(ROOM, {
+        role: 'system',
+        kind: WellKnownKinds.EventMarker,
+        content: '',
+        segments: [{ type: 'text', content: text }],
+        metadata: { turnId: turn.turnId, turnRecord: { outcome } },
+      });
+    }
+    await turn.finish(outcome);
+    const drawn = ['> 引用 小明：\\<早一条>\n\n乙', '> 引用了一条找不到的消息\n\n> 引用 小明：\\<界上>\n\n甲'];
+    await vi.waitFor(() => expect(said(c.timeline(ROOM, live))).toEqual(drawn));
+    // 之后再来多少条都不改变它
+    for (let i = 0; i < 20; i++) await archive.saveMessage(ROOM, { role: 'user', content: '群聊' });
+    expect(await read(c)).toEqual(drawn);
+  });
+
+  it('一轮里写进存档的条数很多：各句话从自己写进存档的那一刻往前找，实时与刷新后一样', async () => {
+    const { server, host, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('m-1', '都查一遍'));
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const turn = openTurn(ROOM);
+    const mark = "<reply id='m-1'/>";
+    const segments: ContentSegment[] = [];
+    /** 说一句，同时调用 count 个工具 */
+    const step = async (content: string, count: number) => {
+      const ids = Array.from({ length: count }, (_, i) => `${content}-${i}`);
+      await turn.text(content);
+      const toolCalls = ids.map(id => ({ id, type: 'function' as const, function: { name: 'q', arguments: '{}' } }));
+      await turn.save({ role: 'assistant', content, toolCalls });
+      await turn.toolStart(ids[0], 'q');
+      for (const id of ids) await turn.save({ role: 'tool', content: 'ok', toolCallId: id, metadata: { callId: id } });
+      segments.push({ type: 'text', content });
+      for (const callId of ids) segments.push({ type: 'tool_call', name: 'q', args: {}, result: 'ok', callId });
+    };
+    await step(`${mark}我查`, 1);
+    await step(`${mark}再查`, QUOTE_SPAN);
+    await say(turn, `${mark}查完了`, [...segments, { type: 'text', content: `${mark}查完了` }]);
+    await turn.finish();
+
+    const quoted = '> 引用 小明：都查一遍';
+    const drawn = [`${quoted}\n\n我查`, `${quoted}\n\n再查`, '> 引用了一条找不到的消息\n\n查完了'];
+    await vi.waitFor(() => expect(said(c.timeline(ROOM, live))).toEqual(drawn));
+    const { items } = await c.call('session/history', { sessionId: ROOM });
+    expect(said(items)).toEqual(drawn);
+    const stored = (await host.memory.use.getFullHistory(ROOM, Infinity)).filter(({ role }) => role === 'assistant');
+    expect(items.flatMap(i => (i.kind === 'agent-message' ? [i.at] : []))).toEqual(stored.map(m => m.timestamp));
+  });
+
+  it('没发出去的话同样写好：工具调用之前说的、被思考分开的几段、静默结束的；思考与工具卡照原文', async () => {
+    const { server, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('m-1', '在吗'));
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const mark = "<reply id='m-1'/>";
+    const at = "<at id='424242'>小明</at>";
+    const quoted = '> 引用 小明：在吗\n\n';
+
+    const turn = openTurn(ROOM);
+    await turn.think(`${mark}想`);
+    await turn.text(`${mark}我查`);
+    const toolCalls = [{ id: 'm1', type: 'function' as const, function: { name: 'exec', arguments: `{"a":"${at}"}` } }];
+    await turn.save({ role: 'assistant', content: `${mark}我查`, toolCalls });
+    await turn.toolStart('call-1', 'exec', { a: at });
+    await turn.toolEnd('call-1', 'exec', at, { a: at });
+    await turn.save({ role: 'tool', content: at, toolCallId: 'm1', metadata: { callId: 'call-1' } });
+    await turn.text(`${at} 甲`);
+    await turn.think('再想');
+    await turn.text(`${mark}乙`);
+    await turn.replyCheck();
+    const segments: ContentSegment[] = [
+      { type: 'reasoning_text', content: `${mark}想` },
+      { type: 'text', content: `${mark}我查` },
+      { type: 'tool_call', name: 'exec', args: { a: at }, result: at, callId: 'call-1' },
+      { type: 'text', content: `${at} 甲` },
+      { type: 'reasoning_text', content: '再想' },
+      { type: 'text', content: `${mark}乙` },
+    ];
+    const content = `${at} 甲${mark}乙`;
+    await turn.save({ role: 'assistant', content, segments, metadata: { turnRecord: { outcome: 'replied' } } });
+    await turn.reply(content, { delivery: Promise.resolve({ ok: true }) });
+    await turn.finish();
+    const quiet = openTurn(ROOM);
+    await quiet.text(`${mark}算了 ${at}`);
+    await quiet.replyCheck();
+    await quiet.finish('silent');
+    await archive.saveMessage(ROOM, {
+      role: 'system',
+      kind: WellKnownKinds.EventMarker,
+      content: '',
+      segments: [{ type: 'text', content: `${mark}算了 ${at}` }],
+      metadata: { turnId: quiet.turnId, turnRecord: { outcome: 'silent' } },
+    });
+
+    const told = (items: SessionItem[]) =>
+      items.flatMap((i): unknown[][] => {
+        if (i.kind === 'tool-call') return [[i.kind, i.args, i.result]];
+        return i.kind === 'agent-message' || i.kind === 'reasoning' ? [[i.kind, i.text]] : [];
+      });
+    const expected = [
+      ['reasoning', `${mark}想`],
+      ['agent-message', `${quoted}我查`],
+      ['tool-call', { a: at }, at],
+      ['agent-message', '@小明 甲'],
+      ['reasoning', '再想'],
+      ['agent-message', `${quoted}乙`],
+      ['agent-message', `${quoted}算了 @小明`],
+    ];
+    await vi.waitFor(() => expect(told(c.timeline(ROOM, live))).toEqual(expected));
+    expect(told((await c.call('session/history', { sessionId: ROOM })).items)).toEqual(expected);
+  });
+
+  it('没有给出原因、也不是信封的一版（没经外发就收尾）里的 @ 同样写好', async () => {
+    const { server, openTurn } = await setup();
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const turn = openTurn(ROOM);
+    await turn.text("<at id='424242'>小明</at>");
+    await turn.replyCheck();
+    await turn.finish('replied');
+    expect(said(c.timeline(ROOM, live))).toEqual(['@小明']);
+  });
+
+  it('经结构化输出的回复：正文写好，raw 照旧是信封原样；不在回合里发出的同样写好', async () => {
+    const { server, host, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('m-1', '在吗'));
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const visible = "<reply id='m-1'/>在，<at id='424242'>小明</at>";
+    const envelope = JSON.stringify({ message: visible });
+    const drawn = '> 引用 小明：在吗\n\n在，@小明';
+    const turn = openTurn(ROOM);
+    await turn.text(envelope);
+    await turn.replyCheck();
+    await turn.save({
+      role: 'assistant',
+      content: envelope,
+      segments: [{ type: 'text', content: envelope }],
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: visible },
+    });
+    await turn.reply(visible);
+    await turn.finish();
+    const both = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.raw]] : []));
+    await vi.waitFor(() => expect(both(c.timeline(ROOM, live))).toEqual([[drawn, envelope]]));
+    expect(both((await c.call('session/history', { sessionId: ROOM })).items)).toEqual([[drawn, envelope]]);
+
+    await host.events.use.emit('outbound:message', {
+      content: visible,
+      sessionId: ROOM,
+      platform: 'onebot',
+      source: 'agent',
+    });
+    await vi.waitFor(() => expect(said(c.timeline(ROOM, live))).toEqual([drawn, drawn]));
+  });
+
+  it('存档的时钟走在系统时钟前面时，还没写进存档的话照样认得出刚来的那一条', async () => {
+    const { server, host, archive, openTurn } = await setup();
+    await host.memory.use.saveMessage(ROOM, { role: 'user', content: '前一条', timestamp: Date.now() + 60_000 });
+    await archive.archiveIncoming(heard('m-1', '在吗'));
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const text = "<reply id='m-1'/>算了";
+    const turn = openTurn(ROOM);
+    await turn.text(text);
+    await turn.replyCheck();
+    await turn.finish('silent');
+    await host.events.use.emit('outbound:message', {
+      content: text,
+      sessionId: ROOM,
+      platform: 'onebot',
+      source: 'agent',
+    });
+    const drawn = '> 引用 小明：在吗\n\n算了';
+    await vi.waitFor(() => expect(said(c.timeline(ROOM, live))).toEqual([drawn, drawn]));
+  });
+
+  it('不是房间的会话照原文：owner 自己的会话、房间的子会话', async () => {
+    const { server, sm, archive, openTurn } = await setup();
+    await archive.archiveIncoming(heard('m-1', '在吗'));
+    const c = client(server());
+    await c.init();
+    const text = "写成 <reply id='m-1'/> 与 <at id='424242'>小明</at>";
+    for (const session of [await sm.createSession(), await sm.createSession({ parentId: ROOM })]) {
+      const live = await c.subscribe(session.id);
+      const turn = openTurn(session.id);
+      await say(turn, text);
+      await turn.finish();
+      expect(said(c.timeline(session.id, live))).toEqual([text]);
+      expect(await read(c, session.id)).toEqual([text]);
+    }
+  });
+
+  it('读不出存档时实时的照原文留着，记一条告警', async () => {
+    const logger = recordingLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    const { app, server, openTurn } = await setup({ logger });
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(ROOM);
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    const turn = openTurn(ROOM);
+    // 存档写之前只读最后一条给时钟定下限，不拦它
+    const read = mem.getFullHistory.bind(mem);
+    mem.getFullHistory = async (sessionId, limit) => {
+      if (limit !== 1) throw new Error('<读不出>');
+      return read(sessionId, limit);
+    };
+    await say(turn, "<reply id='m-1'/>在");
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining(ROOM), expect.any(Error)));
+    expect(said(c.timeline(ROOM, live))).toEqual(["<reply id='m-1'/>在"]);
+    await turn.finish();
+  });
+});
+
 /** PNG 的文件头（签名加 IHDR 块头）：会话服务按内容判定附件种类 */
 const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const PNG_DATA_URL = `data:image/png;base64,${PNG_HEAD.toString('base64')}`;
@@ -6857,7 +7260,7 @@ describe('接 agent 与网关', () => {
   });
 
   /** 时间线上看得到的：输入、她的话与回合条目（结局与来源） */
-  const visible = (items: SessionItem[]) =>
+  const visible = (items: Localized<SessionItem>[]) =>
     items.flatMap(i =>
       i.kind === 'turn'
         ? [['turn', i.outcome, i.source]]

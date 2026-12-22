@@ -41,6 +41,7 @@
 - create-aalis-plugin：生成的插件里 `@aalis/core` 的 peer 范围写 `>=<源上的最新版> <1.0.0`，与别的 `@aalis` 依赖一致。原先写死 `>=0.21.0 <1.0.0`，这个范围不收预发布版，npm 上 core 的最新版是预发布版时，生成的插件装进项目报依赖冲突。
 - @aalis/plugin-media、@aalis/plugin-trigger-laya：`vision.recognizeOnArrival` 的界面名由「接触到图片立即识别」改成「生成图片描述」（英文由 Recognize images on arrival 改成 Generate image descriptions），说明写明它是图片描述的总开关、视频的画面不归它管；plugin-trigger-laya 诊断里指向它的那一句同改，另写上「后台识图」关着、「看图方式」是「不识别」这两种原因。配置键不变。
 - @aalis/plugin-session-server：读历史时往前找页里各轮的开头有上限，最多读到页尾之前 8 × (limit + 1) 条（缺省一页时 808 条）。会话的第一轮在最新一页里，或很少开口的群里上一轮在几千条群聊之前时，打开会话与往前翻页不再读完整份存档；一轮的开头在上限之前时，这一轮拆在两页里。等送达回执的回合在读到的范围里找不到记录时留在快照里，不当作已回滚。
+- @aalis/plugin-session-server、@aalis/api-session-protocol：聊天平台的房间里，她的话在界面上把 @ 写成「@名字」，把引用写成一行块引用「引用 昵称：那句话的开头」，找不到被引的那条（含引用她自己的话）时写「引用了一条找不到的消息」；流式期间仍是原文，存档与发往平台的不变。原先原样显示 `<at id="…">…</at>` 与 `<reply id="…"/>`。
 - @aalis/plugin-webui-server：删留下的配置段或删实例时落盘失败，等保存期间这个实例的段又被写进来的，不再拿删之前的段盖掉，停用标记照删之前的放回；删留下的段时，等保存期间扫描装上了它的插件的，段与停用标记都不写回，文档与按没有这一段登记、在跑的插件一致，期间对它的停用不会被盖成启用。
 - @aalis/api-reach、@aalis/plugin-storage-local：macOS 与 Windows 上比路径按文件系统认作同名的规则折叠：`ſ` 与 `s`、开尔文符号与 `k`、`ﬁ` 与 `fi`、`ß` 与 `ss`、组合与分解写法都算同一个名字，受保护的路径与控制文件换这些写法也拦得住，原先只比大小写，这些写法绕得过去；同一目录里名字只差这些写法的移动照常改名，原先报目标已存在。折叠由 api-reach 导出为 `foldPath`。
 - @aalis/api-reach：导出 `ancestorsOf`（一个路径的各级上级，不含它自己与根目录）与 `foldsCase`（这个平台比路径时折不折叠）。`LocalReach` 的类型写明 `readRoots` 只有读限在围栏内的档位有，且必有。
@@ -60,7 +61,7 @@
 - @aalis/plugin-agent：一轮进行中插进来的消息，前面写明是这一轮进行期间到的；群里夹在中间、没有叫她的话与平台通知（撤回、入群等）按到的先后一起带上，算进用量的历史条数，超出上下文时随历史丢；`agent:prompt` 里贴着输入的提示（`turn-hint` 锚位）按插进来的那几条另构建一份，放在它们前面，先前发过的不变。原先只带插进来的那几条，「你觉得他说得对吗」里的「他」说了什么，她要到下一轮才看得到。
 - @aalis/plugin-adapter-onebot：群与频道里，每一轮的提示列出这一轮各条消息的引用标记，途中插进来的也列，提醒她不止一个人找她说话时用引用或 @ 标明每句是对谁说的；v11 的频道发不出引用，只提醒用 @。原先她看不到消息 id，写不出引用。
 - @aalis/plugin-adapter-onebot：她的回复里写了几个引用标记时，从第二个起各另起一条消息，没开分条也一样；连着写的几个只留最后一个。原先几个引用挤在同一条消息里。
-- @aalis/schema-message：`extractMentions` 认单引号写的 `<at id='…'>`，与适配器发出时认的一致；向量记忆因此记得下她回复里这样写的 @。加 `AT_MARKUP`、`REPLY_MARKUP`，是她的回复里 @ 与引用标记的文法。
+- @aalis/schema-message：`extractMentions` 也认单引号写的 `<at id='…'>`，原先只认双引号写的；向量记忆因此记得下她回复里这样写的 @。加 `AT_MARKUP`、`REPLY_MARKUP`，是她的回复里 @ 与引用标记的文法，适配器与会话服务按同一份认。
 - @aalis/plugin-adapter-onebot：全员禁言的开与关（`user_id` 为 0 的群禁言通知）入档写成「X 开启了全员禁言」「X 关闭了全员禁言」，原先写成把 0 号成员禁言了、解除了禁言。
 - @aalis/plugin-adapter-onebot：出站正文里媒体标记的 `url` 值按配对的引号取，值里可以有另一种引号：网址带撇号的图片照样发成一条图片，分条时不在网址里切开；原先在撇号处认不出标记，整段当文字发出或在网址里的点处切开。v12 连接上，引用链往下查被引消息时与入站时一样先认引用段的 `message_id`。语音附件不再带 `mimeType`。
 - @aalis/api-media（破坏性）：删掉没有第一方调用方的选项：`DescribeImageOptions` 的 `localPath`、`noCache`、`maxTokens`，`DescribeVideoOptions.localPath`。`describeVideo` 读本地视频在 `videoUrl` 传 `file://` 地址。

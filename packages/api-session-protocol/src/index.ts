@@ -628,7 +628,8 @@ const itemBase = {
  * - agent-message：她的文字与附件（可以只有附件）、模型与这一轮的 token。一轮的回复写发往平台的正文：回复经结构化输出时
  *   模型交出的是整串信封，流式时照原样推、带 pending（还不是给人看的正文），回复发出时换成平台收到的正文、去掉 pending，没成为
  *   回复的收起时去掉 pending、留原样；历史里取 agent 记下的可见正文（schema-message 的 VisibleContent）；记了可见正文的回复
- *   另带 raw（存档里的信封原样）；房间里没发出去的
+ *   另带 raw（存档里的信封原样）；聊天平台的房间里，她的话定了（成了回复或收起）之后，正文里的 @ 与引用标记（schema-message 的
+ *   AT_MARKUP、REPLY_MARKUP）写成 Markdown：@ 是「@名字」，引用是一行块引用，流式期间是原文；房间里没发出去的
  *   （工具调用之前说的、没过定稿校验的那一版、没回复就收尾的一轮里说的、平台没收下的）带 undelivered，reason 写原因，历史里
  *   同样标出（没回复就收尾的一轮从 agent 记在回合记录上的时间线还原）；
  * - reasoning：思考文字，服务商不给文字的是空串。想完（流式收尾）时带 durationMs：第一个到最后一个思考增量到的间隔，不给文字的是
@@ -710,7 +711,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('agent-message'),
     ...itemBase,
-    text: z.string(),
+    text: TextSchema,
     /** 经结构化输出的回复：模型交出的信封原样（text 是发往平台的正文），存档记了可见正文的才有，实时与历史是同一份 */
     raw: z.string().optional(),
     attachments: z.array(ItemAttachmentSchema),

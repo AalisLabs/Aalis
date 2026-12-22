@@ -233,6 +233,8 @@ export function extractMentions(text: string): string[] {
 export const AT_SELF_PATTERN = /<at self[\s>][\s\S]*?<\/at>/;
 ```
 
+她的回复里的 @（`<at id="QQ">昵称</at>`）与引用（`<reply id="平台消息编号"/>`）按 `schema-message` 导出的 `AT_MARKUP`、`REPLY_MARKUP` 认：适配器把它们发成平台的 @ 与引用，会话服务把房间里她的话写成给界面看的样子（见[会话服务的「提及与引用」](../plugins/plugin-session-server.md#提及与引用)）。
+
 ::: warning 写新平台适配器时必须遵循这套文法
 要让 @提及在归档、向量记忆、触发判定里都生效，你产出的入站文本必须遵循：@提及用 `<at id="X">显示名</at>`、机器人自身用 `<at self id="X">`、@全体用 `<at>all</at>`。用户打的字里能拼成这些标记的起始字符要换掉（OneBot 换成全角，见上），否则手打的标记会被当成真的。这是事实标准而非编译期契约，没有类型会替你兜底，写错只会静默断链。
 :::
