@@ -1619,79 +1619,59 @@ describe('主配置有尚未生效的外部修改，与之后按文件换下文�
 });
 
 describe('登记、同步与热重载', () => {
-  it('热扫描登记前同步新写进的后缀实例段、记裁剪告警时日志的订阅方提交了这个实例：文档与运行态都是它提交的那一份', async () => {
-    const w = world({ plugins: { p: { model: 'main' } } });
-    const p = probe('p', { reusable: true });
-    await registerFromDoc(w.app, w.store, p.definition);
-    const discovery = createPluginDiscovery(w.app, loaderOf([]), w.store, withPluginConfigSync(w.app, w.store));
-    w.host().setPluginConfig('p:x', { model: 'file', extra: 1 });
-    let inner: Promise<unknown> | undefined;
-    const warn = w.app.logger.warn.bind(w.app.logger);
-    w.app.logger.warn = (msg: string, ...rest: unknown[]) => {
-      warn(msg, ...rest);
-      if (msg.includes('裁掉')) inner ??= w.host().applyPluginConfig('p:x', { model: 'm9' });
-    };
-    await discovery.rescan();
-    expect(await inner).toMatchObject({ status: 'applied' });
-    await pluginsSettled(w.app);
-    expect(w.store.getPluginConfig('p:x')).toEqual({ model: 'm9' });
-    expect(w.app.plugins.getPlugin('p:x')?.config).toEqual({ model: 'm9' });
-  });
-
-  /** 不经 parseConfig 读配置的插件：带着悬空引用也激活得成 */
-  const plain = (name: string) => definePlugin({ name, configSchema: SCHEMA, apply() {} });
-  const STALE = [{ url: 'u', token: { $secret: 'missing' } }];
-  /** 头一条说到 missing 的 error 上，日志的订阅方经 q 改掉共用的密钥；交回那次提交 */
-  function rekeyOnDangling(w: ReturnType<typeof world>): () => Promise<unknown> | undefined {
-    let inner: Promise<unknown> | undefined;
-    let fired = false;
-    const error = w.app.logger.error.bind(w.app.logger);
-    // 那次提交带着共用这个键的实例按文档重载，又会记它们的悬空引用：只在头一条上提交
-    w.app.logger.error = (msg: string, ...rest: unknown[]) => {
-      error(msg, ...rest);
-      if (fired || !msg.includes('missing')) return;
-      fired = true;
-      inner = w.host().applyPluginConfig('q', { apiKey: 'sk-test-001' });
-    };
-    return () => inner;
-  }
-
-  it('一批里记后一个实例的悬空引用时日志的订阅方改了前一个共用的密钥：error 排在交给 App 之后，前一个已在册、跟着换上新值', async () => {
-    const shared = { $secret: 'shared' };
-    const w = world(
-      { plugins: { q: { apiKey: shared }, b: { apiKey: shared }, a: { conns: STALE } } },
-      { shared: 'sk-test-000' },
-    );
-    await registerFromDoc(w.app, w.store, plain('q'));
-    const inner = rekeyOnDangling(w);
-    const loader = loaderOf([plain('b'), plain('a')]);
-    await createPluginDiscovery(w.app, loader, w.store, withPluginConfigSync(w.app, w.store)).rescan();
-    expect(await inner()).toMatchObject({ status: 'applied' });
-    await pluginsSettled(w.app);
-    expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'sk-test-001' });
-  });
-
-  it('换代码时记这个实例的悬空引用、日志的订阅方改了它共用的密钥：error 排在发出重载之后，新定义带着密钥存储里的新值起', async () => {
-    const shared = { $secret: 'shared' };
-    const w = world(
-      { plugins: { q: { apiKey: shared }, p: { apiKey: shared, conns: STALE } } },
-      { shared: 'sk-test-000' },
-    );
-    await registerFromDoc(w.app, w.store, plain('q'));
-    const next = plain('p');
+  it('卸载在途时换代码、内核不受理：配置段与密钥都不按新定义同步，不落盘、不记同步的日志', async () => {
+    const release = deferred();
+    const old = definePlugin({
+      name: 'p',
+      configSchema: { ...SCHEMA, old: { type: 'string', label: 'O' } },
+      uses: { lifecycle },
+      apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => release.promise),
+    });
+    const next = definePlugin({
+      name: 'p',
+      configSchema: {
+        added: { type: 'string', label: 'A', default: 'x' },
+        old: { type: 'string', label: 'O', secret: true },
+      },
+      apply() {},
+    });
+    const section = { model: 'm1', old: '手填的值' };
+    const w = world({ plugins: { p: section } });
     const discovery = createPluginDiscovery(
       w.app,
-      { ...loaderOf([plain('p')]), reload: async () => next },
+      { ...loaderOf([old]), reload: async () => next },
       w.store,
       withPluginConfigSync(w.app, w.store),
     );
     await discovery.loadAll();
-    const inner = rekeyOnDangling(w);
-    expect(await discovery.reload('p')).toBe(true);
-    expect(await inner()).toMatchObject({ status: 'applied' });
-    await pluginsSettled(w.app);
-    expect(w.app.plugins.getPlugin('p')?.definition).toBe(next);
-    expect(w.app.plugins.getPlugin('p')?.config).toMatchObject({ apiKey: 'sk-test-001' });
+    void w.app.plugins.unload('p');
+    try {
+      expect(await discovery.reload('p')).toBe(false);
+      expect(w.store.getPluginConfig('p')).toEqual(section);
+      expect(w.host().unreferencedSecrets()).toEqual([]);
+      expect([w.savedConfigs, w.savedSecrets]).toEqual([[], []]);
+      expect(w.lines.filter(line => line.includes('同步'))).toEqual([]);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  it('导出的对象过不了内核的定义校验：没登记上，它的配置段不动、不落盘，不记裁剪、悬空引用与配置校验的日志', async () => {
+    // 没用描述符的 uses 违反类型，过得了入口约定、过不了内核
+    const bad = {
+      name: 'p',
+      uses: { memory: 'memory' },
+      configSchema: { ...SCHEMA, added: { type: 'string', label: 'A', default: 'x' } },
+      apply() {},
+    } as unknown as PluginDefinition;
+    const section = { old: '手填的值', apiKey: { $secret: 'missing' }, model: ['不是文字'] };
+    const w = world({ plugins: { p: section } });
+    const discovery = createPluginDiscovery(w.app, loaderOf([bad]), w.store, withPluginConfigSync(w.app, w.store));
+    await discovery.loadAll();
+    expect(w.app.plugins.getPlugin('p')).toBeUndefined();
+    expect(w.store.getPluginConfig('p')).toEqual(section);
+    expect(w.savedConfigs).toEqual([]);
+    expect(w.lines.filter(line => /裁掉|missing|配置校验/.test(line))).toEqual([]);
   });
 
   it('悬空引用：登记时记 error 点名键，插件激活失败、消息点名键名', async () => {

@@ -186,8 +186,9 @@ describe('登记插件时同步配置，这一批登记完', () => {
   /** 登记 fresh：与发现驱动同一先后，先同步、再登记、这一批都登记完再收尾 */
   function load(w: ReturnType<typeof world>) {
     const sync = withPluginConfigSync(w.app, w.store);
-    sync.prepare(fresh, 'zz-new')();
+    const done = sync.prepare(fresh, 'zz-new');
     w.register(fresh);
+    done(true);
     sync.settle();
     return sync;
   }

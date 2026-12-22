@@ -171,13 +171,14 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   /** 把暂存的写入提交进密钥存储 */
   commitSecrets(writes: ReadonlyMap<string, unknown>): void;
   /**
-   * 写下对一个实例的一次提交：配置段换成 `doc`，拆出的 `writes` 提交进密钥存储。交回撤销，运行态没受理这次提交时在同一个
-   * 同步段里调：段、各键的值与待删的记号都回到写下之前；写下之后又被别处改过的段与键不动
+   * 写下要交给 App 的一个实例的配置：配置段换成 `doc`，拆出的 `writes` 提交进密钥存储，`opts` 同 setPluginConfig。交回撤销，
+   * App 没受理时在同一个同步段里调：段、各键的值与待删的记号都回到写下之前；段在写下之后又被改过的什么都不动，别处又写过的键不动
    */
   submitPluginConfig(
     instanceId: string,
     doc: Record<string, unknown>,
     writes: ReadonlyMap<string, unknown>,
+    opts?: { keepSecrets?: boolean },
   ): () => void;
 }
 
@@ -453,24 +454,24 @@ export function createConfigStore(
         pending.set(key, { value });
       }
     },
-    submitPluginConfig(instanceId, doc, writes) {
+    submitPluginConfig(instanceId, doc, writes, opts) {
       const held = Object.hasOwn(config.plugins, instanceId) ? config.plugins[instanceId] : undefined;
       const before = [...writes.keys()].map(key => ({
         key,
         value: values.get(key),
         unsaved: pending.get(key),
       }));
-      store.setPluginConfig(instanceId, doc);
+      store.setPluginConfig(instanceId, doc, opts);
       store.commitSecrets(writes);
       const own = config.plugins[instanceId];
       const submitted = new Map(pending);
       return () => {
-        if (config.plugins[instanceId] === own) {
-          if (held) {
-            config.plugins[instanceId] = held;
-            for (const key of referencedKeys(held)) dropped.delete(key);
-          } else delete config.plugins[instanceId];
-        }
+        // 段又被改过：以那一次为准。它可以带着这里写下的引用，键与值都留着，没人引用的由之后的保存清掉
+        if (config.plugins[instanceId] !== own) return;
+        if (held) {
+          config.plugins[instanceId] = held;
+          for (const key of referencedKeys(held)) dropped.delete(key);
+        } else delete config.plugins[instanceId];
         for (const { key, value, unsaved } of before) {
           if (pending.get(key) !== submitted.get(key)) continue;
           if (value === undefined) {

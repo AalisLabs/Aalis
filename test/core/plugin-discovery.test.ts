@@ -591,7 +591,11 @@ describe('插件名即包名', () => {
     const imports = new Map<string, number>();
     const loader: PluginLoader = {
       async discover() {
-        return list.map(([name, source]) => ({ name, source }));
+        return list.map(([name, source]) => ({
+          name,
+          source,
+          manifest: { name, aalis: { service: { provides: [source] } } },
+        }));
       },
       async load(desc) {
         imports.set(desc.source, (imports.get(desc.source) ?? 0) + 1);
@@ -694,8 +698,10 @@ describe('插件名即包名', () => {
       if (desc.source === '/broken') throw new Error('入口坏了');
       return load(desc, logger);
     };
-    await w.discovery(loader).loadAll();
+    const discovery = w.discovery(loader);
+    await discovery.loadAll();
     expect(w.app.plugins.getPlugin('zz-dup')?.definition).toBe(good);
+    expect(discovery.declaredProvides('zz-dup')).toEqual(['/good']);
     expect(warnings.filter(line => line.includes('两份'))).toEqual([]);
   });
 
@@ -1001,9 +1007,10 @@ describe('给已登记的包换代码', () => {
     expect(discovery.declaredProvides('zz-hot')).toEqual(['zz-new']);
   });
 
-  it('配置同步的收尾：换代码在等实例起来之前收一次；一个实例也没登记的那一批不收', async () => {
+  it('配置同步的收尾：登记与换代码都在等实例起来之前收一次；一个实例也没交出的那一批不收', async () => {
     const w = world();
-    const { pkg, loader } = swappable(definePlugin({ name: 'zz-hot', apply() {} }));
+    const first = gated('zz-hot');
+    const { pkg, loader } = swappable(first.definition);
     let settled = 0;
     const discovery = createPluginDiscovery(
       w.app,
@@ -1011,9 +1018,14 @@ describe('给已登记的包换代码', () => {
       w.store,
       recordingSync([], () => settled++),
     );
-    await discovery.loadAll();
+    const loading = discovery.loadAll();
+    await first.entered;
     expect(settled).toBe(1);
+    first.release();
+    await loading;
     expect(await discovery.rescan()).toEqual([]);
+    // 配置里的后缀实例，它的定义没有声明 reusable：不登记
+    w.store.setPluginConfig('zz-hot:2', {});
     await discovery.registerConfiguredInstances();
     expect(settled).toBe(1);
 
@@ -1052,6 +1064,19 @@ describe('给已登记的包换代码', () => {
       held.resolve();
       await unloading;
     }
+  });
+
+  it('配置段已删、卸载还没发出的后缀实例：换代码照常受理，不给它补回配置段', async () => {
+    const { app, store } = world({ plugins: { 'zz-hot': { a: 1 }, 'zz-hot:2': { a: 2 } } });
+    const { pkg, loader } = swappable(version('v1', [], a));
+    const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    await discovery.loadAll();
+    store.removePluginConfig('zz-hot:2');
+    const next = version('v2', [], ab);
+    pkg.now = next;
+    expect(await discovery.reload('zz-hot')).toBe(true);
+    expect(app.plugins.getPlugin('zz-hot:2')?.definition).toBe(next);
+    expect(store.get('plugins')).toEqual({ 'zz-hot': { a: 1, b: 'new' } });
   });
 
   it('主实例的清理还没返回时，后缀实例已经在跑新定义', async () => {
@@ -1152,18 +1177,16 @@ describe('给已登记的包换代码', () => {
   });
 
   it('只同步换上新定义的实例的配置段：宿主以同名模块直接登记的后缀实例、别的模块还没登记的后缀段都不动', async () => {
-    const ran: string[] = [];
     const { app, store } = world({ plugins: { 'zz-hot': { a: 1 }, 'zz-hot:own': { keep: 8 } } });
-    const { pkg, loader } = swappable(version('v1', ran, a));
+    const { pkg, loader } = swappable(version('v1', [], a));
     const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
     const hosted = (name: string) => definePlugin({ name, reusable: true, configSchema: a, apply() {} });
     await app.plugins.register(hosted('zz-hot'), { keep: 8 }, 'zz-hot:own');
     await app.plugins.register(hosted('zz-other'));
     await discovery.loadAll();
-    store.setPluginConfig('zz-hot:own', { keep: 8 });
     store.setPluginConfig('zz-other:late', { keep: 8 });
 
-    pkg.now = version('v2', ran, ab);
+    pkg.now = version('v2', [], ab);
     expect(await discovery.reload('zz-hot')).toBe(true);
     expect(store.getPluginConfig('zz-hot')).toEqual({ a: 1, b: 'new' });
     expect(store.getPluginConfig('zz-hot:own')).toEqual({ keep: 8 });
@@ -1229,41 +1252,50 @@ describe('给已登记的包换代码', () => {
     expect(ran).toEqual(['v1:{"a":1}']);
   });
 
-  it('后缀实例在册而新定义没声明 reusable：主实例换上新定义，后缀实例不换、照旧在跑，记一条 warn，交回 false', async () => {
+  it('后缀实例在册而新定义没声明 reusable：主实例换上新定义、这一批照样收尾，后缀实例不换、照旧在跑，记一条 warn，交回 false', async () => {
     const { logger, warnings } = recording();
     const { app, store } = world({ plugins: { 'zz-hot:2': {} } }, logger);
-    const first = version('v1', [], undefined);
+    const ran: string[] = [];
+    const first = version('v1', ran, undefined);
     const { pkg, loader } = swappable(first);
-    const discovery = createPluginDiscovery(app, loader, store, NO_CONFIG_SYNC);
+    let settled = 0;
+    const sync = recordingSync([], () => settled++);
+    const discovery = createPluginDiscovery(app, loader, store, sync);
     await discovery.loadAll();
     const single = definePlugin({ name: 'zz-hot', apply() {} });
     pkg.now = single;
+    settled = 0;
+    ran.length = 0;
     expect(await discovery.reload('zz-hot')).toBe(false);
+    expect([settled, ran]).toEqual([1, []]);
     expect(app.plugins.getPlugin('zz-hot')).toMatchObject({ definition: single, state: 'active' });
     expect(app.plugins.getPlugin('zz-hot:2')).toMatchObject({ definition: first, state: 'active' });
     expect(warnings).toEqual(['插件 "zz-hot" 的新定义没有声明 reusable，实例 "zz-hot:2" 不换上它']);
   });
 
-  it('同名的包发现了几份、头一份导入不成：与冷启动同一口径，换上头一份导入成的，再后面的不导入；都不成才交回 false', async () => {
+  it('同名的包发现了几份、头一份导入不成：与冷启动同一口径，换上头一份导入成的，再后面的不导入，每一份都重新导入；都不成才交回 false', async () => {
     const ran: string[] = [];
     const { app, store } = world();
     const later = { now: version('v1', ran, undefined) as PluginDefinition | Error };
     const imported: string[] = [];
-    const load = async ({ source }: { source: string }): Promise<PluginDefinition> => {
-      imported.push(source);
-      if (source === 'broken') throw new Error('头一份导入不成');
-      if (source === 'last') return version('last', ran, undefined);
-      if (later.now instanceof Error) throw later.now;
-      return later.now;
-    };
+    const importBy =
+      (how: string) =>
+      async ({ source }: { source: string }): Promise<PluginDefinition> => {
+        imported.push(`${how} ${source}`);
+        if (source === 'broken') throw new Error('头一份导入不成');
+        if (source === 'last') return version('last', ran, undefined);
+        if (later.now instanceof Error) throw later.now;
+        return later.now;
+      };
     const loader: PluginLoader = {
-      discover: async () => [
-        { name: 'zz-hot', source: 'broken' },
-        { name: 'zz-hot', source: 'mem' },
-        ...(later.now instanceof Error ? [] : [{ name: 'zz-hot', source: 'last' }]),
-      ],
-      load,
-      reload: load,
+      discover: async () =>
+        ['broken', 'mem', ...(later.now instanceof Error ? [] : ['last'])].map(source => ({
+          name: 'zz-hot',
+          source,
+          manifest: { name: 'zz-hot', aalis: { service: { provides: [source] } } },
+        })),
+      load: importBy('load'),
+      reload: importBy('reload'),
     };
     const discovery = createPluginDiscovery(app, loader, store, NO_CONFIG_SYNC);
     await discovery.loadAll();
@@ -1273,9 +1305,10 @@ describe('给已登记的包换代码', () => {
     later.now = second;
     imported.length = 0;
     expect(await discovery.reload('zz-hot')).toBe(true);
-    expect(imported).toEqual(['broken', 'mem']);
+    expect(imported).toEqual(['reload broken', 'reload mem']);
     expect(app.plugins.getPlugin('zz-hot')).toMatchObject({ definition: second, state: 'active' });
     expect(discovery.loadFailure('zz-hot')).toBeUndefined();
+    expect(discovery.declaredProvides('zz-hot')).toEqual(['mem']);
 
     expect(ran).toEqual(['v1:{}', 'v2:{}']);
 
@@ -1748,6 +1781,23 @@ describe('导入途中开始停机', () => {
     expect(await scanning).toEqual([]);
     await stopping;
     expect(prepared).toEqual([]);
+    expect(settled).toBe(0);
+  });
+
+  it('登记了前一个之后开始停机：后一个不登记，这一批不收尾', async () => {
+    const w = world();
+    let settled = 0;
+    const discovery = createPluginDiscovery(
+      w.app,
+      memoryLoader(['zz-a', 'zz-b'].map(name => definePlugin({ name, apply() {} }))),
+      w.store,
+      {
+        prepare: () => () => void w.app.stop(),
+        settle: () => settled++,
+      },
+    );
+    await discovery.rescan();
+    expect(w.app.plugins.getPlugin('zz-b')).toBeUndefined();
     expect(settled).toBe(0);
   });
 

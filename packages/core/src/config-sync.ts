@@ -24,7 +24,7 @@ import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigNotes, type ConfigStore, type Persisted } from './config-store.js';
 import { type ConfigDocument, isConfigSaveRefused } from './host-config-contract.js';
 import type { PluginDiscovery, PluginDiscoveryOptions } from './plugin-discovery.js';
-import { describeDangling } from './secrets.js';
+import { describeDangling, type SplitSecrets } from './secrets.js';
 
 /**
  * 后缀实例由配置段定义：在册而文档里没有它的段，就是等着卸载的（文件里删了它，卸载还没完成、或被停机拒绝），不是缺配置的。
@@ -72,8 +72,8 @@ export function syncPluginDefaults(
   for (const { instanceId: id } of app.plugins.getStatus()) {
     const definition = app.plugins.getPlugin(id)?.definition;
     if (!definition || awaitsUnload(store, id)) continue;
-    const trimmed = syncPluginConfig(store, definition, id, round, opts, sectionIn(secretBase, id));
-    if (trimmed) warnTrimmed(app, id, trimmed);
+    const synced = syncPluginConfig(store, definition, id, round, opts, sectionIn(secretBase, id));
+    if (synced) keep(app, store, round, id, synced);
     const same =
       sameConfigValue(sectionIn(previous, id), sectionIn(store.getAll(), id)) &&
       (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
@@ -85,8 +85,8 @@ export function syncPluginDefaults(
 
 /**
  * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动把一个实例交给 App 之前（冷启动、热扫描、热重载时的登记，
- * 给已登记的包换代码），当场按要跑的那份定义规范化它的配置段，首次 apply 拿到的就是规范化后的这一份。不在导入时做：导入了
- * 不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
+ * 给已登记的包换代码），当场按要跑的那份定义规范化它的配置段，首次 apply 拿到的就是规范化后的这一份；App 没受理的撤销。
+ * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
  * 一批交完之后，这一批有改动、或各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次。
  * 配置段被改了就通知 host-config 的 watch
  */
@@ -94,13 +94,14 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
   let round = newRound();
   return {
     prepare(definition, id) {
-      // 换代码时可以轮到等着卸载的后缀实例：不给它补回配置段，内核随后也不受理它的重载
+      // 换代码时可以轮到等着卸载的后缀实例：不给它补回配置段（卸载还没发出的，内核照常受理它换代码）
       if (awaitsUnload(store, id)) return () => {};
-      const trimmed = syncPluginConfig(store, definition, id, round, opts);
-      if (trimmed) store.changed();
-      return () => {
-        if (trimmed) {
-          warnTrimmed(app, id, trimmed);
+      const synced = syncPluginConfig(store, definition, id, round, opts);
+      return accepted => {
+        if (!accepted) return synced?.undo();
+        if (synced) {
+          keep(app, store, round, id, synced);
+          store.changed();
           app.logger.debug(`同步插件配置: ${id}`);
         }
         warnConfigProblems(app, store, definition, id);
@@ -287,10 +288,15 @@ function saveRound(app: App, store: ConfigStore, round: SyncRound): void {
   if (round.changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
 }
 
-/**
- * 同步一个实例的配置段：没有变化的返回 undefined，变了的记进 `round`、返回裁掉的字段路径。只改文档，不记日志：日志的订阅方
- * 可以在回调里提交这个实例，那时文档要已是这一份，否则这里随后写下的是它提交之前算好的，把它的提交盖掉
- */
+/** 一个实例的配置段同步的结果 */
+interface SyncedConfig extends Pick<SplitSecrets, 'writes' | 'placed'> {
+  /** 裁掉的字段路径 */
+  trimmed: string[];
+  /** 撤销，见 ConfigStore 的 submitPluginConfig */
+  undo(): void;
+}
+
+/** 同步一个实例的配置段，写进文档与密钥存储：没有变化的返回 undefined。留下结果的再调 {@link keep} */
 function syncPluginConfig(
   store: ConfigStore,
   definition: PluginDefinition,
@@ -298,21 +304,26 @@ function syncPluginConfig(
   round: SyncRound,
   opts?: ConfigSyncOptions,
   base?: Record<string, unknown>,
-): string[] | undefined {
+): SyncedConfig | undefined {
   const schema = definition.configSchema;
   const fileConfig = store.getPluginConfig(id);
   const normalized = normalizePluginConfig(schema, fileConfig, opts);
   // 密钥字段上的明文（手写进配置文件的、旧配置里的）移进密钥存储，文档里换成引用。这会改写用户刚编辑过的文件，
   // 日志只写路径与键，不写值
   const { doc, writes, placed } = store.splitPluginSecrets(id, schema, normalized.config, base, round.written);
-  store.commitSecrets(writes);
-  for (const [key, value] of writes) round.written.set(key, value);
   if (JSON.stringify(doc) === JSON.stringify(fileConfig)) return undefined;
   // 裁掉的字段里的引用不记成待删：那是手改留下的（如字段名写错），键留在密钥存储里，由人经 unreferencedSecrets 处置
-  store.setPluginConfig(id, doc, { keepSecrets: true });
+  const undo = store.submitPluginConfig(id, doc, writes, { keepSecrets: true });
+  return { trimmed: normalized.trimmed, writes, placed, undo };
+}
+
+/** 一个实例的同步结果留下：记进这一轮，裁掉的字段点名 */
+function keep(app: App, store: ConfigStore, round: SyncRound, id: string, synced: SyncedConfig): void {
   round.changed.push(id);
-  for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 ${toSource(store.secretsLabel)}（键 ${p.key}）`);
-  return normalized.trimmed;
+  for (const [key, value] of synced.writes) round.written.set(key, value);
+  for (const p of synced.placed)
+    round.moved.push(`${id} 的 ${p.path} 移进 ${toSource(store.secretsLabel)}（键 ${p.key}）`);
+  warnTrimmed(app, id, synced.trimmed);
 }
 
 /**

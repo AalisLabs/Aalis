@@ -400,15 +400,19 @@ describe('host-config 的 watch', () => {
   it('加载插件时补写了配置段（首批与之后的热加载都算）就通知；配置段已齐时不通知', async () => {
     const w = world({ plugins: { q: { known: 0, mood: 'calm' } } });
     const sync = withPluginConfigSync(w.app, w.store);
-    sync.prepare(probe('q').definition, 'q');
+    sync.prepare(probe('q').definition, 'q')(true);
     await notified();
     expect(w.seen.calls, '配置段已齐').toBe(0);
-    sync.prepare(probe('p').definition, 'p');
+    sync.prepare(probe('p').definition, 'p')(true);
     await notified();
     expect(w.seen.calls).toBe(1);
-    sync.prepare(probe('r').definition, 'r');
+    sync.prepare(probe('r').definition, 'r')(true);
     await notified();
     expect(w.store.getPluginConfig('r')).toEqual({ known: 0, mood: 'calm' });
+    expect(w.seen.calls).toBe(2);
+    sync.prepare(probe('s').definition, 's')(false);
+    await notified();
+    expect(w.store.getAll().plugins, 'App 不受理的撤销，不通知').not.toHaveProperty('s');
     expect(w.seen.calls).toBe(2);
   });
 });

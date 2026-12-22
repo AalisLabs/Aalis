@@ -1380,7 +1380,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     const warned = captureWarnsOf(app);
     const announce = withPluginConfigSync(app, store).prepare(mod, 'pl');
     expect(warned, '交出之前不记日志').toEqual([]);
-    announce();
+    announce(true);
     // 必填的数字没有默认值、也不写占位：同步没给它写配置段
     expect(store.getAll().plugins).toEqual({});
     const [issue] = validateConfig(mod.configSchema, {});

@@ -53,10 +53,10 @@ export interface PluginLoader {
 export interface PluginDiscoveryOptions {
   /**
    * 按 `definition` 同步这个实例在文档里的配置段（宿主的配置同步政策 withPluginConfigSync 挂在这里）。每次要把一个实例
-   * 交给 App（登记，或换上新定义）时先调它，随后在同一个同步段里按文档取配置、交出；抛错的不交出。要记的日志放进交回的
-   * 函数，交出之后调（见 {@link createPluginDiscovery} 里的 handOver）
+   * 交给 App（登记，或换上新定义）时先调它，随后在同一个同步段里按文档取配置、交出；抛错的不交出。交出之后调一次交回的
+   * 函数，`accepted` 是 App 受理了没有：没受理的撤销这次同步，受理的到这时才记日志（见 {@link createPluginDiscovery} 里的 handOver）
    */
-  prepare(definition: PluginDefinition, instanceId: string): () => void;
+  prepare(definition: PluginDefinition, instanceId: string): (accepted: boolean) => void;
   /** 一批实例都交出之后、等它们之前调一次，收下这一批同步的结果（落盘） */
   settle(): void;
 }
@@ -111,10 +111,9 @@ export function createPluginDiscovery(
   const loaderLog = log.child('loader');
 
   /**
-   * 把一个实例交给 App 的唯一一处：同步它在文档里的配置段，按文档取配置，当场交给 `hand`（登记，或换上新定义）；同步的
-   * 日志与悬空引用的 error 排在交出之后。从同步到交出不执行外来代码：内核登记时读的定义字段、日志的订阅方都是外来代码，
-   * 可以在回调里改文档与共用的密钥；隔着它们才交出的，交出去的是改之前的那一份，运行态与文档对不上，或是没同步过的那一份。
-   * 排在交出之后，它们改的时候这个实例已在册，照已登记实例的规矩跟着换。
+   * 把一个实例交给 App 的唯一一处：同步它在文档里的配置段，按文档取配置，当场交给 `hand`（登记，或换上新定义）；App 没受理的
+   * 撤销这次同步，配置段与密钥照旧，不记悬空引用。同步与交出之间不执行外来代码（schema 里的 validate 排在交出之后）：它可以
+   * 改文档与共用的密钥，隔着它才交出的，交出去的是改之前的那一份，运行态与文档对不上。
    * 停机开始之后不交出，也不同步：App 这时一律拒收
    */
   const handOver = (
@@ -123,17 +122,21 @@ export function createPluginDiscovery(
     hand: (config: Record<string, unknown>) => false | Promise<true>,
   ): false | Promise<true> => {
     if (app.stopping) return false;
-    const announce = options.prepare(definition, instanceId);
+    const done = options.prepare(definition, instanceId);
     const { config, dangling } = doc.resolvePluginConfig(instanceId, definition.configSchema);
     const handed = hand(config);
-    announce();
-    if (dangling.length > 0) log.error(describeDangling(instanceId, dangling, doc.secretsLabel).source);
+    done(handed !== false);
+    if (handed && dangling.length > 0) log.error(describeDangling(instanceId, dangling, doc.secretsLabel).source);
     return handed;
   };
 
-  /** 一批实例都交出之后收尾。停机开始之后不收：提供各键说明的插件多半已关掉，这时落盘写出的说明不对 */
-  const settle = (): void => {
-    if (!app.stopping) options.settle();
+  /**
+   * 一批实例都交出之后收尾，再等它们各自这一次初始化落定。一个也没交出的不收；停机开始之后也不收：提供各键说明的插件多半
+   * 已关掉，这时落盘写出的说明不对
+   */
+  const settle = (started: (false | Promise<true>)[]): Promise<boolean[]> => {
+    if (started.some(Boolean) && !app.stopping) options.settle();
+    return Promise.all(started);
   };
 
   /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure`：宿主自己的话是文字对象，接住的报错经 textOf 取 */
@@ -179,8 +182,7 @@ export function createPluginDiscovery(
       const definition = moduleDefinitionOf(app, moduleName);
       if (definition) started.push(registerOne(definition, configKey));
     }
-    if (started.length > 0) settle();
-    return Promise.all(started);
+    return settle(started);
   };
 
   /**
@@ -255,8 +257,7 @@ export function createPluginDiscovery(
   /** 一批导入里对一个包名的那一次导入：它的记号，与同名的几份里导入成了的那一份（都没成时没有） */
   interface Attempt {
     mark: symbol;
-    definition?: PluginDefinition;
-    desc?: PluginDescriptor;
+    loaded?: { definition: PluginDefinition; desc: PluginDescriptor };
   }
 
   /**
@@ -287,16 +288,16 @@ export function createPluginDiscovery(
         continue;
       }
       let attempt = batch.get(desc.name);
-      if (attempt?.desc) {
-        log.warn(`插件 "${desc.name}" 发现了两份（${attempt.desc.source} 与 ${desc.source}），只加载前一份`);
+      if (attempt?.loaded) {
+        log.warn(`插件 "${desc.name}" 发现了两份（${attempt.loaded.desc.source} 与 ${desc.source}），只加载前一份`);
         continue;
       }
       if (!attempt) {
         attempt = { mark: begin(desc.name) };
         batch.set(desc.name, attempt);
       }
-      attempt.definition = await importDefinition(desc, fresh, attempt.mark);
-      if (attempt.definition) attempt.desc = desc;
+      const definition = await importDefinition(desc, fresh, attempt.mark);
+      if (definition) attempt.loaded = { definition, desc };
     }
     return batch;
   }
@@ -304,15 +305,15 @@ export function createPluginDiscovery(
   /**
    * 这一批导入出来的定义里要登记的，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间同名的又开始过
    * 一次导入的、来源撤掉了的、名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记不再让出。
-   * 要登记的记下它所在包的包清单声明要提供的服务。跳过、拒载与丢掉都在登记之前：
-   * 留给 App 去拒收为时已晚，它们的 schema 已同步进同名的配置段（见 handOver）
+   * 要登记的记下它所在包的包清单声明要提供的服务
    */
   function admit(batch: Map<string, Attempt>): PluginDefinition[] {
     const admitted: PluginDefinition[] = [];
-    for (const [name, { mark, definition, desc }] of batch) {
-      if (!definition || latest.get(name) !== mark || loader.stale?.(definition) || app.plugins.getPlugin(name))
-        continue;
-      ours.set(definition, declaredProvidesOf(desc?.manifest));
+    for (const [name, { mark, loaded }] of batch) {
+      if (!loaded || latest.get(name) !== mark) continue;
+      const { definition, desc } = loaded;
+      if (loader.stale?.(definition) || app.plugins.getPlugin(name)) continue;
+      ours.set(definition, declaredProvidesOf(desc.manifest));
       admitted.push(definition);
     }
     return admitted;
@@ -369,25 +370,25 @@ export function createPluginDiscovery(
       }
       const mark = begin(name);
       let desc = found[0];
-      let imported: PluginDefinition | undefined;
+      let definition: PluginDefinition | undefined;
       for (desc of found) {
         // 停机开始之后不再发起导入，在途的那一个照常等（同 importAll）
         if (app.stopping) break;
-        imported = await importDefinition(desc, true, mark);
-        if (imported) break;
+        definition = await importDefinition(desc, true, mark);
+        if (definition) break;
       }
       // 停机开始之后不换：重载这时一律被拒
       if (app.stopping) {
         log.warn(`已开始停机，插件 "${name}" 不换代码`);
         return false;
       }
-      if (!imported) return false;
+      if (!definition) return false;
       // 从这里到发出各实例的重载不再让出
       if (latest.get(name) !== mark) {
         log.warn(`插件 "${name}" 重新导入途中又开始了一次导入，以后开始的那一次为准，不换上这一份`);
         return false;
       }
-      if (loader.stale?.(imported)) {
+      if (loader.stale?.(definition)) {
         log.warn(`插件 "${name}" 的来源已撤掉，不换上新导入的定义`);
         return false;
       }
@@ -397,7 +398,6 @@ export function createPluginDiscovery(
         log.warn(`插件 "${name}" 在重新导入途中已卸载，不换上新导入的定义`);
         return false;
       }
-      const definition = imported;
       ours.set(definition, declaredProvidesOf(desc.manifest));
       // 各实例一起发出、一起等：按文档取各自的配置（见 handOver），停用着的只换不起
       const started = instances.map(instanceId => {
@@ -421,8 +421,7 @@ export function createPluginDiscovery(
           return false;
         }
       });
-      settle();
-      return (await Promise.all(started)).every(Boolean);
+      return (await settle(started)).every(Boolean);
     },
 
     loaded: isOurs,
