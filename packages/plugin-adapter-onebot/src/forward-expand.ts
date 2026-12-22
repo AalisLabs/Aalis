@@ -40,12 +40,14 @@ type ForwardExpansion = Omit<ExpandedForward, 'id'> & { summary: string | null }
 /**
  * 收到过的一条合并转发：收到它的会话（同一会话只记一次）。不论展开没展开、获取成功与否都记——关掉展开的、顶层获取失败
  * 的、什么也没展开出来的、展开出错的与嵌套在里面的同样记；工具按 id 取原文（命中展开结果或向实现端当场获取）时按它们过取别的会话的
- * 规则，从没收到过的判不出。展开了的另带展开结果与摘要
+ * 规则，从没收到过的判不出。messageIds 是带着它的那条消息在各会话里的平台 id（几条都带着它时是最后收到的），嵌套在里面的没有。
+ * 展开了的另带展开结果与摘要
  */
-type ForwardEntry = { sessionIds: string[]; views?: Record<string, ForwardExpansion> } & (
-  | ForwardExpansion
-  | { [K in keyof ForwardExpansion]?: undefined }
-);
+type ForwardEntry = {
+  sessionIds: string[];
+  messageIds?: Record<string, string>;
+  views?: Record<string, ForwardExpansion>;
+} & (ForwardExpansion | { [K in keyof ForwardExpansion]?: undefined });
 
 export interface ForwardConfig {
   enabled: boolean;
@@ -106,13 +108,15 @@ interface ForwardExpander<TState> {
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
    * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。转发里的媒体经 store 存：收消息时是这一条消息的附件的存法，
-   * 随它丢弃时一并删掉、还在路上时清理不删。补存档不传 store，只登记收件。没有 forward 段时交空数组
+   * 随它丢弃时一并删掉、还在路上时清理不删。补存档不传 store，只登记收件。messageId 是带着这些段的消息的平台 id。没有 forward 段
+   * 时交空数组
    */
   expandForwards(
     state: TState,
     segments: OneBotMessageSegment[],
     sessionId: string,
     store?: StoreAttachment,
+    messageId?: string,
   ): Promise<ForwardedChat[]>;
   /**
    * 清空转发原文：本展开器的内存缓存与持久化层（/clear all 用），返回持久化层删除的条数。
@@ -300,13 +304,17 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const expiresAt = (savedAt as number) + FORWARD_PERSIST_TTL_MS;
     if (expiresAt < Date.now()) return undefined;
     const sessionIds = strings(data.sessionIds);
-    let entry: ForwardEntry;
     if (typeof data.fullText === 'string') {
-      entry = { ...(data as unknown as ForwardExpansion), nested: strings(data.nested), sessionIds };
-    } else {
-      if (!sessionIds.length) return undefined;
-      entry = data.views ? { sessionIds, views: data.views as ForwardEntry['views'] } : { sessionIds };
+      const entry: ForwardEntry = {
+        ...(data as unknown as ForwardExpansion),
+        nested: strings(data.nested),
+        sessionIds,
+      };
+      return { entry, expiresAt };
     }
+    if (!sessionIds.length) return undefined;
+    const { messageIds, views } = data as ForwardEntry;
+    const entry: ForwardEntry = { sessionIds, ...(messageIds && { messageIds }), ...(views && { views }) };
     return { entry, expiresAt };
   }
 
@@ -328,14 +336,23 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   }
 
   /** 只把本次收件与本会话的展开合入各自的最新记录，其他会话的视图以各自存储里的为准。 */
-  function remember(id: string, sessionId: string, expansion?: ForwardExpansion): void {
+  function remember(
+    id: string,
+    sessionId: string,
+    { messageId, expansion }: { messageId?: string; expansion?: ForwardExpansion },
+  ): void {
     const entry = getCachedForward(id);
-    if (!expansion && entry?.sessionIds.includes(sessionId)) return;
+    const known = messageId === undefined || entry?.messageIds?.[sessionId] === messageId;
+    if (!expansion && known && entry?.sessionIds.includes(sessionId)) return;
     function merge(base?: ForwardEntry): ForwardEntry {
-      const sessionIds = [...new Set([...(base?.sessionIds ?? []), sessionId])];
-      if (!expansion) return { ...base, sessionIds };
-      if (expansion.refs || base?.views) return { sessionIds, views: { ...base?.views, [sessionId]: expansion } };
-      return { ...expansion, sessionIds };
+      const messageIds = messageId === undefined ? base?.messageIds : { ...base?.messageIds, [sessionId]: messageId };
+      const received = {
+        sessionIds: [...new Set([...(base?.sessionIds ?? []), sessionId])],
+        ...(messageIds && { messageIds }),
+      };
+      if (!expansion) return { ...base, ...received };
+      if (expansion.refs || base?.views) return { ...received, views: { ...base?.views, [sessionId]: expansion } };
+      return { ...expansion, ...received };
     }
     const local = setCachedForward(id, merge(entry));
     const provider = memory.list()[0];
@@ -538,19 +555,20 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     segments: OneBotMessageSegment[],
     sessionId: string,
     store?: StoreAttachment,
+    messageId?: string,
   ): Promise<ForwardedChat[]> {
     const started = generation;
     const stopped = () => obsolete(started);
-    // 先登记收件。
-    async function receive(id: string) {
-      const entry = getCachedForward(id) ?? (await getOrLoadForward(id));
-      if (!stopped()) remember(id, sessionId);
-      return entry;
-    }
-
     const forwards = collectForwardSegments(segments);
     const ids = new Set(forwards.map(f => f.id));
     if (ids.size === 0) return [];
+    const own = new Set(ids);
+    // 先登记收件。
+    async function receive(id: string) {
+      const entry = getCachedForward(id) ?? (await getOrLoadForward(id));
+      if (!stopped()) remember(id, sessionId, own.has(id) ? { messageId } : {});
+      return entry;
+    }
     if (!store || !forwardCfg.enabled) {
       const placeholders = store ? Array.from(ids, pendingForward) : [];
       // 只登记随消息收到的转发。即使 id 相同，也要遍历每份节点里的内层转发。
@@ -609,7 +627,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           const summary = await summarizeForward(expanded.fullText, expanded);
           if (stopped()) return pendingForward(id);
           const { id: _id, ...forward } = expanded;
-          remember(id, sessionId, { ...forward, summary });
+          remember(id, sessionId, { expansion: { ...forward, summary } });
 
           const truncFlag = expanded.truncatedDepth || expanded.truncatedNodes ? ' [truncated]' : '';
           const fullPreview = (summary ?? expanded.fullText).replace(/\n/g, ' ');

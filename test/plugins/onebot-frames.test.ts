@@ -1,6 +1,6 @@
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import { tools } from '@aalis/api-tools';
+import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { App, provide, services } from '@aalis/core';
 import { formatTimeLabel, type IncomingMessage, type OutgoingMessage, WellKnownKinds } from '@aalis/schema-message';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -145,12 +145,12 @@ async function start(
   const ids = async () => (await rows()).map(m => m.metadata?.messageId);
   return { inbox, delivered, send, files, store, host, rows, ids, adapter, warnings, attachments, fetchUntrusted };
 }
-async function recorder(sessionId = room, signal?: AbortSignal) {
+async function recorder(sessionId = room, context: Partial<ToolCallContext> = {}) {
   const { service, handlers } = recordTools();
   app.bind({ provide }).provide.use(tools, service);
   await app.plugins.register(toolOnebot);
   return (name: string, args: Frame = {}) =>
-    handlers.get(name)!(args, toolContext({ sessionId, platform: 'onebot', signal }));
+    handlers.get(name)!(args, { ...toolContext({ sessionId, platform: 'onebot' }), ...context });
 }
 
 describe('账号归属：实现端报出账号的证据都经同一个入口认', () => {
@@ -678,11 +678,21 @@ describe('发送与动作', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('发送回执没带消息号的不进可撤回记录', async () => {
-    const { send, adapter } = await start(undefined, a => (a === 'send_group_msg' ? ok({}) : undefined));
+  it('发送回执没带消息号的照样按先后记着，撤回最近一条时报撤不了，不撤它之前的', async () => {
+    const { send } = await start(undefined, (a, params) =>
+      a === 'get_msg'
+        ? ok({ message_type: 'group', group_id: 20001, sender: { user_id: 30001 } })
+        : a === 'forward_group_single_msg' || (a === 'send_group_msg' && JSON.stringify(params).includes('没有消息号'))
+          ? ok(null)
+          : undefined,
+    );
+    const call = await recorder();
+    await send('上一条');
     expect(await send('没有消息号')).toEqual({ ok: true });
-    const sent = adapter() as unknown as { getSentMessages(session: string): unknown[] };
-    expect(sent.getSentMessages(room)).toEqual([]);
+    await expect(call('onebot_recall_self')).rejects.toThrow('「没有消息号」：没有它的消息编号');
+    await call('onebot_forward_single_msg', { message_id: '7' });
+    await expect(call('onebot_recall_self')).rejects.toThrow('「[转发的消息]」：没有它的消息编号');
+    expect(actions.some(a => a.action === 'delete_msg')).toBe(false);
   });
 });
 
@@ -964,7 +974,7 @@ describe('按需取回 QQ 附件', () => {
         return ok({ url });
       }
     });
-    const call = await recorder(room, stop.signal);
+    const call = await recorder(room, { signal: stop.signal });
     await expect(call(tool, args)).rejects.toThrow('取消取回');
     expect(fetchUntrusted).not.toHaveBeenCalled();
   });
@@ -974,7 +984,7 @@ describe('按需取回 QQ 附件', () => {
       a === 'get_msg' ? ok(incoming(42, { message: [{ type: 'image', data: { url } }] })) : undefined,
     );
     const stop = new AbortController();
-    const call = await recorder(room, how === '没有调用信号时停用' ? undefined : stop.signal);
+    const call = await recorder(room, how === '没有调用信号时停用' ? {} : { signal: stop.signal });
     const response = deferred<Response>();
     fetchUntrusted.mockReturnValueOnce(response.promise);
     const stopped = expect(call(tool, args)).rejects.toThrow();
@@ -998,6 +1008,180 @@ describe('QQ 工具经适配器', () => {
     expect(result).toContain(`message_id=${id}`);
     await call('onebot_recall_self');
     expect(String(actions.find(a => a.action === 'delete_msg')?.params.message_id)).toBe(String(id));
+  });
+
+  it('原样转发之后，撤回最近一条撤的是转发出的那条', async () => {
+    const { send, adapter } = await start(undefined, a =>
+      a === 'get_msg' ? ok({ message_type: 'group', group_id: 20001, sender: { user_id: 30001 } }) : undefined,
+    );
+    const call = await recorder();
+    await send('上一条');
+    const result = await call('onebot_forward_single_msg', { message_id: '7' });
+    const id = actions.length;
+    expect(actions.at(-1)).toMatchObject({ action: 'forward_group_single_msg', params: { message_id: 7 } });
+    expect(result).toContain(`message_id=${id}`);
+    expect(await call('onebot_recall_self')).toContain('[转发的消息]');
+    expect(String(actions.find(a => a.action === 'delete_msg')?.params.message_id)).toBe(String(id));
+    // 转到私聊的同样认得，在那个私聊里撤得到
+    await call('onebot_forward_single_msg', { message_id: '7', user_id: '30001' });
+    const sent = actions.length;
+    expect(actions.at(-1)?.action).toBe('forward_friend_single_msg');
+    const records = adapter() as unknown as { getSentMessages(session: string): unknown[] };
+    expect(records.getSentMessages('onebot:10000:private:30001')).toMatchObject([{ messageId: String(sent) }]);
+  });
+
+  it('最近发的是一个文件（平台不给编号）：报撤不了，不去撤它之前的那句话；私聊里发的同样记着', async () => {
+    const { host, files, adapter } = await start(undefined, a =>
+      a.startsWith('upload_') ? ok({ file_id: 'f-1' }) : undefined,
+    );
+    const call = await recorder();
+    files.set('data:/a.txt', Buffer.from('abc'));
+    const records = adapter() as unknown as { getSentMessages(session: string): unknown[] };
+    for (const [sessionId, upload] of [
+      [room, 'upload_group_file'],
+      ['onebot:10000:private:30001', 'upload_private_file'],
+    ]) {
+      for (const extra of [
+        { content: '上一条' },
+        { content: '', attachments: [{ kind: 'file', name: 'a.txt', data: 'data:/a.txt' }] },
+      ] satisfies Partial<OutgoingMessage>[]) {
+        const m: OutgoingMessage = { platform: 'onebot', sessionId, ...extra };
+        await host.events.use.emit('outbound:message', m);
+        expect(await m.delivery).toMatchObject({ ok: true });
+      }
+      expect(actions.at(-1)?.action).toBe(upload);
+      expect(records.getSentMessages(sessionId)).toMatchObject([
+        { messageId: '', preview: 'a.txt' },
+        { messageId: expect.stringMatching(/./), preview: '上一条' },
+      ]);
+    }
+    await expect(Promise.resolve(call('onebot_recall_self'))).rejects.toThrow('「a.txt」：没有它的消息编号，撤不了');
+    expect(actions.filter(a => a.action === 'delete_msg')).toEqual([]);
+  });
+
+  it.each([
+    ['一句话', 'send_group_msg'],
+    ['一个文件', 'upload_group_file'],
+    ['经工具转发的', 'forward_group_single_msg'],
+  ])('最近发的还没等到平台确认（%s）：报撤不了，不去撤它之前的那句话；平台回了没发成的不算', async (_what, action) => {
+    let answer: Frame | undefined = { status: 'failed', retcode: 1200, message: '发不出去' };
+    let hold = false;
+    const { host, files, send } = await start();
+    const usual = reply;
+    reply = (a, params) => {
+      if (a === 'get_msg') return ok({ message_type: 'group', group_id: 20001, sender: { user_id: 30001 } });
+      return hold && a === action ? answer : usual(a, params);
+    };
+    const call = await recorder();
+    files.set('data:/a.txt', Buffer.from('abc'));
+    const again = async () => {
+      if (action === 'send_group_msg') return void (await send('没确认的一条'));
+      if (action === 'upload_group_file') {
+        const file: OutgoingMessage = {
+          platform: 'onebot',
+          sessionId: room,
+          content: '',
+          attachments: [{ kind: 'file', name: 'a.txt', data: 'data:/a.txt' }],
+        };
+        await host.events.use.emit('outbound:message', file);
+        return void (await file.delivery);
+      }
+      await Promise.resolve(call('onebot_forward_single_msg', { message_id: '7' })).catch(() => {});
+    };
+    await send('更早的');
+    await send('上一条');
+    hold = true;
+    await again();
+    expect(await call('onebot_recall_self')).toContain('「上一条」');
+    answer = undefined;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = again();
+      for (let i = 0; i < 20; i++) await drain();
+      const before = actions.filter(a => a.action === 'delete_msg').length;
+      // 还在等应答的，与等满时限没等到的
+      await expect(Promise.resolve(call('onebot_recall_self'))).rejects.toThrow('没有它的消息编号，撤不了');
+      await vi.advanceTimersByTimeAsync(31_000);
+      await pending;
+      await expect(Promise.resolve(call('onebot_recall_self'))).rejects.toThrow('没有它的消息编号，撤不了');
+      expect(actions.filter(a => a.action === 'delete_msg')).toHaveLength(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('先发出的那条后有结果：仍按发出的先后，撤回最近一条撤的是后发出的', async () => {
+    const { send } = await start(undefined, a =>
+      a === 'get_msg' ? ok({ message_type: 'group', group_id: 20001, sender: { user_id: 30001 } }) : undefined,
+    );
+    const usual = reply;
+    reply = (a, params) => (a === 'forward_group_single_msg' ? undefined : usual(a, params));
+    const call = await recorder();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = Promise.resolve(call('onebot_forward_single_msg', { message_id: '7' })).catch(() => {});
+      for (let i = 0; i < 20; i++) await drain();
+      expect(actions.at(-1)?.action).toBe('forward_group_single_msg');
+      await send('后发出的');
+      await vi.advanceTimersByTimeAsync(31_000);
+      await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await call('onebot_recall_self')).toContain('「后发出的」');
+  });
+
+  /** 撤过的各条的消息编号，与发出时写着 text 的那一条的 */
+  const deletedIds = () => actions.filter(a => a.action === 'delete_msg').map(a => a.params.message_id);
+  const idOf = (text: string) => actions.findIndex(a => JSON.stringify(a.params).includes(text)) + 1;
+
+  it.each([1, 2])('撤最近 %i 条，同一批里另发一份合并转发：撤的是这次调用之前发的', async count => {
+    const { send } = await start();
+    const call = await recorder();
+    for (const text of ['更早的', '前一条', '写错的']) await send(text);
+    await Promise.all([
+      call('onebot_recall_self', { count }),
+      call('onebot_send_forward_msg', { messages: [{ content: '重写的一份' }] }),
+    ]);
+    expect(actions.map(a => a.action)).toContain('send_group_forward_msg');
+    expect(deletedIds()).toEqual(['写错的', '前一条'].slice(0, count).map(idOf));
+  });
+
+  it('撤别的窗口里的话等人批，期间她又在那里发了一条：撤的是要撤时的最近一条', async () => {
+    const { send } = await start();
+    const approved = deferred();
+    const call = await recorder('onebot:10000:private:30001', {
+      approveFor: async () => {
+        await approved.promise;
+        return { ok: true };
+      },
+    });
+    await send('要撤的');
+    const running = Promise.resolve(call('onebot_recall_self', { group_id: '20001' }));
+    await drain();
+    await send('期间回别人的');
+    approved.resolve();
+    expect(await running).toContain('「要撤的」');
+    expect(deletedIds()).toEqual([idOf('要撤的')]);
+  });
+
+  it('最近的没有编号、撤不了：写明更早一条能撤的与它的编号', async () => {
+    const { host, files, send } = await start(undefined, a => (a.startsWith('upload_') ? ok({}) : undefined));
+    files.set('data:/a.txt', Buffer.from('abc'));
+    const call = await recorder();
+    await send('更早的');
+    await send('上一条');
+    for (const name of ['a.txt', 'b.txt']) {
+      const attachments: OutgoingMessage['attachments'] = [{ kind: 'file', name, data: 'data:/a.txt' }];
+      const file: OutgoingMessage = { platform: 'onebot', sessionId: room, content: '', attachments };
+      await host.events.use.emit('outbound:message', file);
+      await file.delivery;
+    }
+    const told = await Promise.resolve(call('onebot_recall_self')).catch(err => String(err.message));
+    expect(told).toContain(`更早一条能撤的是「上一条」，要撤它用 onebot_delete_msg，message_id 填 ${idOf('上一条')}`);
+    // 撤成了几条的不提
+    expect(await call('onebot_recall_self', { count: 3 })).not.toContain('onebot_delete_msg');
+    expect(deletedIds()).toEqual([idOf('上一条')]);
   });
 
   it('平铺的待处理列表里没写入群者的记录：审批加群申请报认不出，不发审批', async () => {

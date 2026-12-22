@@ -28,7 +28,7 @@ export default definePlugin({
 ```
 
 
-> 工具经 `withToolGroups(tools, …)` 登记到 `tools` 服务，分为三个工具组：`onebot-daily`（只读查询与戳一戳、好友赞、表情回应、发合并转发）、`onebot-group`（群务管理、设精华、发删群公告、群打卡、审批加群申请）、`onebot-personal`（退群、删好友、处理好友申请与入群邀请）。工具在插件激活时与 `platform` 服务可能变了时（选择层的 `watch`）检测，出现 OneBot 平台即注册一次，平台离场不反注册；没有 OneBot 平台时不注册。
+> 工具经 `withToolGroups(tools, …)` 登记到 `tools` 服务，分为三个工具组：`onebot-daily`（只读查询与戳一戳、好友赞、表情回应、发合并转发、原样转发消息）、`onebot-group`（群务管理、设精华、发删群公告、群打卡、审批加群申请）、`onebot-personal`（退群、删好友、处理好友申请与入群邀请）。工具在插件激活时与 `platform` 服务可能变了时（选择层的 `watch`）检测，出现 OneBot 平台即注册一次，平台离场不反注册；没有 OneBot 平台时不注册。
 
 ## 跨会话调用
 
@@ -42,12 +42,13 @@ export default definePlugin({
 
 这意味着 LLM 不需要切到目标群的会话再调工具——一次性把目标 ID 传进来即可。
 
-按群号或 QQ 号找会话的工具（`onebot_resolve_session_id`、`onebot_get_session_history`、写了 `group_id` 或 `user_id` 的 `onebot_recall_self`、`onebot_get_msg` 与 `onebot_download_attachment` 取到的消息所在的会话、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file` 的目标群）查会话管理的 `findRoom`（平台、账号与聊天窗口）：会话 ID 由会话管理给，不按群号拼。调用方给的群或人在这个账号上还没有会话（会话在机器人收到那里的消息或通知时才建，删掉之后等下一条再建）时报错，不顺手建空会话；会话管理不在时同样报错。`onebot_get_msg` 与 `onebot_download_attachment` 取到的消息所在的窗口没有会话时按判不出来历拒绝，报错不带那里的群号或 QQ 号：号码取自消息、不是调用方给的，不先于取用判定透露出去。
+按群号或 QQ 号找会话的工具（`onebot_resolve_session_id`、`onebot_get_session_history`、写了 `group_id` 或 `user_id` 的 `onebot_recall_self`、`onebot_get_msg` 与 `onebot_download_attachment` 取到的消息所在的会话、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file` 的目标群）查会话管理的 `findRoom`（平台、账号与聊天窗口）：会话 ID 由会话管理给，不按群号拼。调用方给的群或人在这个账号上还没有会话（会话在机器人收到那里的消息或通知时才建，删掉之后等下一条再建）时报错，不顺手建空会话；会话管理不在时同样报错。`onebot_get_msg`、`onebot_download_attachment` 与 `onebot_forward_single_msg` 取到的消息所在的窗口没有会话时按判不出来历拒绝，报错不带那里的群号或 QQ 号：号码取自消息、不是调用方给的，不先于取用判定透露出去。
 
 按会话判的工具把判定经 `approveFor` 交给权限守卫（会话管理的 `accessOf`，见 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)），对窗口做事的判定在查机器人的群角色与发出动作之前，不放行时回它的原因、不做；读的工具什么时候向实现端取见下面各工具的说明。按群号或 QQ 号给目标的，交的是目标窗口的聊天地址：会话表里没有这个窗口也判得出，当前会话判不出时按范围外。
 
 - **读别的会话的东西**（`touches: ['session:read']`）：`onebot_get_session_history`、`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file` 交目标会话的读的判定。目标在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级）、不确认，否则按普通门槛（只有 owner）、要确认，门槛不够与要确认的出卡（见[安全模型](../concepts/security-model.md)的「对别的会话做事」）。
 - **撤回自己的消息**（`onebot_recall_self`，`touches: ['session:read', 'session:operate']`）：交目标会话的读与操作两项判定（回执里带着她在那里说的话），两行都是 0 级，范围内不确认，范围外要确认。
+- **原样转发一条消息**（`onebot_forward_single_msg`，`touches: ['session:read', 'session:operate']`）：交消息所在会话的读与目标窗口的操作两项判定，两行都是 0 级。消息在范围内、转到当前窗口的不确认；转到别处要确认；消息在范围外的会话里（如别人的私聊）时要 owner 批，卡上写明是把别的会话里的消息转出来。
 - **按群号或 QQ 号查资料**（`touches: ['session:read']`）：`onebot_get_group_info`、`onebot_get_group_member_info`、`onebot_get_group_member_list`、`onebot_get_self_mute_status`、`onebot_get_group_honor_info`、`onebot_get_group_shut_list`、`onebot_get_group_join_requests`、`onebot_get_stranger_info` 与 `onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级，范围内不确认，范围外要确认；范围外那一行 owner 可以在权限页单独调高。
 - **按群号或 QQ 号对窗口做事**（`touches: ['session:operate']`）：按目标窗口交操作的判定。这个会话所在的窗口（同一个群或私聊，不比机器人账号；子会话按它的根会话算）在范围内；别处在范围外，从私聊、网页会话里写明群号的也算别处。
   - 群管九个（`onebot_group_ban`、`onebot_group_whole_ban`、`onebot_group_kick`、`onebot_leave_group`、`onebot_set_group_card`、`onebot_set_group_name`、`onebot_set_group_special_title`、`onebot_set_group_admin`、`onebot_approve_join_request`）：这个会话所在的群 0 级、不确认；别的群 2 级、要确认。
@@ -70,7 +71,7 @@ export default definePlugin({
 | `onebot_set_group_special_title` | 设置专属头衔 |
 | `onebot_set_group_admin` | 设置/取消管理员 |
 | `onebot_delete_msg` | 撤回消息（需 message_id，撤回他人消息需管理员） |
-| `onebot_recall_self` | 撤回机器人自己最近发的消息（含合并转发，按发送顺序认最近的 N 条，回执先后不影响顺序，无需 message_id，条数由 count 指定）；`group_id`、`user_id`、`self_id` 指到的目标会话的读与操作两项判定（会话管理的跨会话规则）经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
+| `onebot_recall_self` | 撤回机器人自己最近发的消息（含合并转发与发出的文件，从这次调用开始的一刻往回数最近的 N 条，等批期间与同一批里别的工具发出的不算；按发送顺序认，回执先后不影响顺序，无需 message_id，条数由 count 指定；其中没有消息编号的报撤不了、不改撤更早的：实现端没给，如发出的文件，或还没等到它确认、可能已经发出；要撤的几条都没有编号时，写明更早一条能撤的与它的 message_id）；`group_id`、`user_id`、`self_id` 指到的目标会话的读与操作两项判定（会话管理的跨会话规则）经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
 | `onebot_set_essence_msg` | 设置/取消精华消息（按 message_id，`enable` 选 `set_essence_msg` 或 `delete_essence_msg`） |
 | `onebot_send_group_notice` | 发布纯文字的群公告；`pinned`、`confirm_required` 可选，缺省都不开 |
 | `onebot_delete_group_notice` | 删除群公告（`notice_id` 来自 `onebot_get_group_notice`） |
@@ -113,7 +114,8 @@ export default definePlugin({
 | `onebot_send_like` | 给好友点赞 |
 | `onebot_send_group_sign` | 群打卡 |
 | `onebot_set_msg_emoji_like` | 给群消息贴表情或取消（表情回应，按 message_id 与表情 id） |
-| `onebot_send_forward_msg` | 发合并转发：`group_id` 发到群，`user_id` 发到私聊，都不写时发到当前会话 |
+| `onebot_send_forward_msg` | 自己写一份合并转发发出：`group_id` 发到群，`user_id` 发到私聊，都不写时发到当前会话 |
+| `onebot_forward_single_msg` | 把一条已有的消息原样转发，目标的写法同上：`message_id` 是要转的消息，要转的是一份聊天记录时写 `forward_id`（`<forward id="…">` 里的 id），两个写一个 |
 
 ### 会话历史（`sessionHistory.enabled`）
 
@@ -166,7 +168,8 @@ export default definePlugin({
 - **图像识别联动**：没展开过、按 id 当场获取的转发，`onebot_get_forward_msg` 会把转发消息中的图片交给 `media` 服务的 `describeImage`（带选中会话、后台识别选项和调用的中止信号。`get_image` 给的地址原样交过去，由 media 读出来按文件头认），识别结果以 `[图片: 描述]` 的形式嵌入返回文本；缓存命中时工具读取选中会话的附件引用与描述。`limit` 按顶层节点计数，工具截取部分节点时保留节点内的嵌套内容，省去整篇摘要，展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
 - **转发里的图从哪读**：图片段里写的只有网址与 base64 的 data URL 直接交给识图；别的（文件名、本机路径、像存储地址的串）只当 `get_image` 的 `file` 参数，读的是实现端交回的地址，换不出地址的不识别、写 `[图片]`。
 - **可选的开关都写明**：调可选开关的动作时写明取值，不靠实现端的缺省（各实现端的缺省不同）：贴表情带 `set`（工具没写时为 `true`）；发公告带 `pinned`、`confirm_required`（工具没写时都为 0）与固定的 `type: 1`（普通公告）、`tip_window_type: 1`（不弹窗）、`is_show_edit_card: 0`（不引导改群名片）；查加群申请带 `group_id`、`only_pending: true` 与 `count: 100`。设精华、取消精华只按 message_id，不预检权限，同 `onebot_delete_msg`。
-- **合并转发的节点**：照 NapCat 的写法发 `node` 段。每条写 `content`（作一个文字段发出，不当 CQ 码解析，写进去的 `[CQ:…]` 原样显示）或嵌套的 `messages`（这一条是一个合并转发，写法同外层，可多层），二选一。每一条的发送人都是机器人自己：`user_id` 用机器人账号、`nickname` 用该账号任一连接已取得的昵称（都没取到时写账号），不能指定成别人（0 级工具，指定别人就能以别人的名义与头像伪造聊天记录）。没有节点、任一节点两样都写或都没写、文字为空时，工具报错，整条不发。空字符串也算写了 `content`。不支持按 id 引用已有的消息。结果里带实现端给的 `message_id`。
+- **合并转发的节点**：照 NapCat 的写法发 `node` 段。每条写 `content`（作一个文字段发出，不当 CQ 码解析，写进去的 `[CQ:…]` 原样显示）或嵌套的 `messages`（这一条是一个合并转发，写法同外层，可多层），二选一。每一条的发送人都是机器人自己：`user_id` 用机器人账号、`nickname` 用该账号任一连接已取得的昵称（都没取到时写账号），不能指定成别人（0 级工具，指定别人就能以别人的名义与头像伪造聊天记录）。没有节点、任一节点两样都写或都没写、文字为空时，工具报错，整条不发。空字符串也算写了 `content`。转别人发过的话用 `onebot_forward_single_msg`。结果里带实现端给的 `message_id`。
+- **原样转发**：调实现端的 `forward_group_single_msg`（`message_id`、`group_id`）或 `forward_friend_single_msg`（`message_id`、`user_id`），同在 QQ 里点「转发」：内容由实现端照原消息转，工具不经手，不能借它改写别人的话。聊天记录里的发送人、图片与条数照原来的；单独一条转出去，发送人是机器人自己。给 `message_id` 的先取一次消息，看它在哪个会话；给 `forward_id` 的由适配器按收件记录换成带着它的那条消息（同一份收到过几次时是最后一次的），没收到过的判不出、拒绝，嵌在别的聊天记录里的没有自己的消息、报错说明。实现端不支持、转不了时报它的原话，不改成抄文字重发。结果带实现端给的新消息 id（NapCat 不给，这样的撤不了）。实现端回的私聊消息里没有对方是谁，她自己在私聊里发的那些判不出在哪个会话，转不了，要重新发一次。
 - **两种回包形状都认**：`onebot_get_group_shut_list` 认 QQ 的成员对象（`uin`、`nick`、`cardName`、`shutUpTime`）与 `{ user_id, nickname, shut_up_time }`，名字取群名片、没有时取昵称，只列禁言没到期的；`onebot_get_group_join_requests` 认 `{ join_requests, invited_requests }`（只读 `join_requests`）与平铺的数组，只列这个群里没处理的（`checked` 不为 `true`），申请人取 `requester_uin`、没有时取 `invitor_uin`。平铺的数组靠入群者（`target_uin`）认出加群申请，入群者不是申请人的不列。工具先核对申请人，再按群号和处理状态筛选。回包不是对象的列表、缺账号或申请人、到期时刻不是有限数字、平铺的条目缺入群者时，工具报返回格式认不出；精华与公告列表不是对象的列表时同样报错。
 - **权限预检**：禁言、全员禁言、踢人、设置群名片、改群名、设置专属头衔、设管理员、发公告、删公告这些工具会先调用 `assertAdminPermission`，检查机器人在目标群的角色（专属头衔与设管理员要求群主，禁言与踢人还会比较目标成员的角色），不满足时报错，执行层按失败记；取不到机器人自身成员信息或其中没有角色时跳过检查（真不够权限时实现端的返回码会报出来），查不到目标成员时报错带适配器的原话，实现端回成功却没给成员信息或没给角色时同样报错（写明没给的是哪样），不当成普通成员。禁言或解禁后，工具回查成员信息，按到期时刻核实结果。到期时刻不晚于发出禁言动作的时刻时，工具报告禁言未生效。否则工具按动作发出时刻加请求时长算出预期到期时刻，两者相差不超过 60 秒就算生效，即使回查时禁言已经结束。偏差超过 60 秒时，工具报告剩余秒数和时长不符。回查失败、缺少到期时刻或时刻解析不出时，工具只确认指令已发送，写明无法验证是否生效。
 - **停下之后不再发出变更**：调用被停下（这一轮被停下，或本插件停用、重启撤回了工具）之后不再发出变更动作。权限预检之后、戳一戳换动作名之前，都先看这次调用的中止信号，停下了就不发，调用以中止原因结束；已经发出的照旧等回执（结果未知，不能当成没发生）。`onebot_recall_self` 开始撤之前停下的以中止原因结束；撤完一条看一次，停下了就不再撤下一条，撤过的照实交回：结果照常列出撤了哪几条、哪几条失败，并写明剩下几条因调用被停下没撤（一条也没撤成时照旧报撤回失败，同样写明）。查询类动作没有中止，停下之后照旧等回执。

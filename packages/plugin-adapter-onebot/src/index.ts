@@ -516,6 +516,14 @@ const BACKFILL_PAGE = 20;
 const BACKFILL_LIMIT = 100;
 /** 认存档里已有的消息时头一次读的条数：还没读到 liveSince 那一刻之前的入站时加倍再读（见 backfillRoom） */
 const BACKFILL_KNOWN_WINDOW = 500;
+
+/** 工具经 callActionAs 往群或私聊里发消息的动作：发到哪种窗口，发出的那条在「撤回自己发的消息」里写成什么 */
+const SENDING_ACTIONS = new Map<string, { type: 'group' | 'private'; preview: string }>([
+  ['send_group_forward_msg', { type: 'group', preview: '[合并转发]' }],
+  ['send_private_forward_msg', { type: 'private', preview: '[合并转发]' }],
+  ['forward_group_single_msg', { type: 'group', preview: '[转发的消息]' }],
+  ['forward_friend_single_msg', { type: 'private', preview: '[转发的消息]' }],
+]);
 /** 入站记录记下的消息 id，别的记录（她的话、工具调用与结果、通知）没有 */
 const inboundId = (m: Message) => (m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined);
 /** 每个适配器实例记下的消息号上限，实时与补记各自计数 */
@@ -891,7 +899,6 @@ function runAdapter(caps: Caps): void {
    * 会话删掉、另建之后照样撤得回删除之前发的
    */
   const sentTracker = new SentMessageTracker();
-  let sendOrder = 0;
 
   /**
    * 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁）：按群记下，不用找会话（会话管理建不了会话时照样记得下），
@@ -1289,7 +1296,7 @@ function runAdapter(caps: Caps): void {
 
       // 2. 嵌套合并转发：展开为信封 + 摘要（缓存有效时复用原文与摘要），换回占位的位置
       try {
-        content = withForwards(content, await expandForwards(on, segments, sessionId, store));
+        content = withForwards(content, await expandForwards(on, segments, sessionId, store, messageId));
       } catch (err) {
         logger.use.debug(`引用消息中的合并转发展开失败: ${err}`);
       }
@@ -1459,6 +1466,28 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
+   * 经这条连接往聊天窗口 room 里发一条，交回应答；可撤回的记录里发出时就记下（said 是撤回时回显的内容），应答到了填上编号，不然撤最近
+   * 一条会撤到它之前的。确定没发成的去掉，没等到确认的（可能已经发出）留着
+   */
+  async function sendInto(
+    state: ConnectionState,
+    room: RoomAddress,
+    said: string,
+    action: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const record = sentTracker.begin(room, said, performance.now());
+    try {
+      const data = await sendAction(state, action, params);
+      record.messageId = extractSentMessageId(data);
+      return data;
+    } catch (err) {
+      if (!(err instanceof ActionUnconfirmedError)) sentTracker.drop(record);
+      throw err;
+    }
+  }
+
+  /**
    * 逐条发出，一条没发成就停，后面的不发：交回实现端给出的各条消息 id（按发送顺序，没给的不算）、已发出的各条发出的正文（见
    * sentText，按发送顺序，条数即已发出的条数）与停下那一条的错误。不重试：没等到回执的那条实现端可能已经发出，重发会在群里出现两遍。连接不可用时在发第一条之前抛错；之后这条连接换了号
    * 的，停在没发的那一条。replyTo 是被引用的平台消息 id，只加在第一条前。还在下载的媒体逐条等，空分条和只有引用的分条不计条数。
@@ -1510,20 +1539,15 @@ function runAdapter(caps: Caps): void {
             : segments,
       });
 
-      const order = ++sendOrder;
+      const said = sentText(sent ?? segments);
       let sendResult: unknown;
       try {
-        sendResult = await sendAction(state, action, params);
+        sendResult = await sendInto(state, address, said, action, params);
       } catch (failure) {
         return { messageIds, texts, failure };
       }
-      const said = sentText(sent ?? segments);
-      // 记录发出消息的 message_id，支撑「撤回自己发的消息」（每分条各自独立的 id）
       const sentId = extractSentMessageId(sendResult);
-      if (sentId) {
-        sentTracker.record(address, sentId, said, Date.now(), order);
-        messageIds.push(sentId);
-      }
+      if (sentId) messageIds.push(sentId);
       texts.push(said);
     }
     return { messageIds, texts };
@@ -1578,17 +1602,14 @@ function runAdapter(caps: Caps): void {
     action: string,
     params: Record<string, unknown>,
   ): Promise<unknown> {
-    const group = action === 'send_group_forward_msg';
-    const forward =
-      group || action === 'send_private_forward_msg'
-        ? {
-            platform: PLATFORM,
-            selfId,
-            type: group ? 'group' : 'private',
-            targetId: String(group ? params.group_id : params.user_id),
-          }
-        : undefined;
-    const state = forward ? startSending(forward) : connectionAs(selfId);
+    const sending = SENDING_ACTIONS.get(action);
+    const target = sending && {
+      platform: PLATFORM,
+      selfId,
+      type: sending.type,
+      targetId: String(sending.type === 'group' ? params.group_id : params.user_id),
+    };
+    const state = target ? startSending(target) : connectionAs(selfId);
     if (action === 'get_forward_msg') {
       const check = accountGuard(state);
       const id = String(params.id ?? '');
@@ -1600,6 +1621,7 @@ function runAdapter(caps: Caps): void {
         return {
           __aalisForwardReceipt: true,
           sessionIds: entry?.sessionIds ?? [],
+          messageIds: entry?.messageIds,
           forSession: (id: string) => entry?.views?.[id],
           fetch: () => {
             check();
@@ -1609,16 +1631,13 @@ function runAdapter(caps: Caps): void {
       }
     }
 
+    if (sending && target) return sendInto(state, target, sending.preview, action, params);
     const epoch = state.accountEpoch;
-    const order = ++sendOrder;
     const data = await sendAction(state, action, params);
     if (state.accountEpoch === epoch && action === state.protocol.getSelfInfoAction()) {
       takeAccount(state, state.protocol.parseSelfInfo(data).userId, 'login');
     } else if (action === 'delete_msg') {
       sentTracker.forget(selfId, String(params.message_id));
-    } else if (forward) {
-      const id = extractSentMessageId(data);
-      if (id) sentTracker.record(forward, id, '[合并转发]', Date.now(), order);
     }
     return data;
   }
@@ -1731,12 +1750,13 @@ function runAdapter(caps: Caps): void {
     },
 
     /**
-     * 非标准扩展：返回机器人自身在某会话的聊天窗口近期发出的消息（新→旧），用于「撤回自己发的消息」。按会话记下的账号与窗口取，
-     * 那里的会话删掉、另建之前发的也在；不是本平台房间的会话没有
+     * 非标准扩展：返回机器人自身在某会话的聊天窗口近期发出的消息（新→旧，至多 20 条），用于「撤回自己发的消息」；ts 是发出的时刻
+     * （performance.now()），还没等到实现端确认的、它没给编号的 messageId 是空串。按会话记下的账号与窗口取，那里的会话删掉、另建
+     * 之前发的也在；不是本平台房间的会话没有
      */
-    getSentMessages(sessionId: string, limit = 10) {
+    getSentMessages(sessionId: string) {
       const address = addressOf(sessionId);
-      return address ? sentTracker.recent(address, limit, Date.now()) : [];
+      return address ? sentTracker.recent(address, performance.now()) : [];
     },
 
     /** 非标准扩展：从已经过取用判定的 get_msg 原始应答里按收件顺序取一个附件，index 从 0 起。 */
@@ -2477,12 +2497,8 @@ function runAdapter(caps: Caps): void {
         throw err;
       }
       // 取历史中途失败、被实时收件取代或未能写入的消息不登记。
-      if (forwards.size)
-        await expandForwards(
-          on,
-          fresh.flatMap(({ message }) => forwards.get(message.messageId!) ?? []),
-          sessionId,
-        );
+      for (const { message } of fresh)
+        await expandForwards(on, forwards.get(message.messageId!) ?? [], sessionId, undefined, message.messageId);
       logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${fresh.length} 条`);
       return true;
     } finally {
@@ -2772,7 +2788,7 @@ function runAdapter(caps: Caps): void {
         // 转发里的媒体与直接收到的附件同样经 upload 存：交接完之前清理不删
         let forwards: ForwardedChat[] = [];
         try {
-          forwards = await expandForwards(on, event.message, sessionId, upload.store);
+          forwards = await expandForwards(on, event.message, sessionId, upload.store, event.messageId);
         } catch (err) {
           logger.use.debug(`合并转发自动展开失败: ${err}`);
         }
@@ -3660,9 +3676,9 @@ function runAdapter(caps: Caps): void {
           if (state.protocol.version !== 'v11') throw new TextError(t('v12NoFile'));
           const targetId = Number(address.targetId) || address.targetId;
           if (address.type === 'group') {
-            await sendAction(state, 'upload_group_file', { group_id: targetId, file, name });
+            await sendInto(state, address, name, 'upload_group_file', { group_id: targetId, file, name });
           } else if (address.type === 'private') {
-            await sendAction(state, 'upload_private_file', { user_id: targetId, file, name });
+            await sendInto(state, address, name, 'upload_private_file', { user_id: targetId, file, name });
           } else {
             throw new TextError(t('typeNoFile', { type: address.type }));
           }

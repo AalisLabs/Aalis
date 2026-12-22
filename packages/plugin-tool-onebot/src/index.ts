@@ -1,5 +1,7 @@
 import { type AttachmentKind, media } from '@aalis/api-media';
 import {
+  forwardSender,
+  forwardSenderId,
   getPlatformAdapters,
   getPlatformNames,
   oneBotMessageId,
@@ -102,11 +104,11 @@ const uses = {
   sessionHistory: optional(sessionHistory),
   /**
    * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息、列精华与公告）查它的
-   * 记录。onebot_get_msg 与 onebot_download_attachment 取到的消息所在的会话、onebot_recall_self 的目标会话、精华与公告列表的目标群的会话与
-   * onebot_get_forward_msg 取的转发收到它的会话按它的规则给判定（accessOf）；按群号或 QQ 号对一个窗口做事、查资料的工具按目标窗口
-   * 的聊天地址给判定（approveWindow）。判定交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具
-   * 照实报错，聊天地址按范围外判；会话只有同一个会话 id 判得出来历（accessOf 的退路）：撤回与取转发只取得到当前会话里的，
-   * 取消息与附件时认不出取到的消息在哪个会话，一律按判不出来历拒绝
+   * 记录。onebot_get_msg、onebot_download_attachment 与 onebot_forward_single_msg 取到的消息所在的会话、onebot_recall_self 的目标会话、
+   * 精华与公告列表的目标群的会话与 onebot_get_forward_msg 取的转发收到它的会话按它的规则给判定（accessOf）；按群号或 QQ 号对一个窗口
+   * 做事、查资料的工具按目标窗口的聊天地址给判定（approveWindow）。判定交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个
+   * 群或私聊，要找会话的工具照实报错，聊天地址按范围外判；会话只有同一个会话 id 判得出来历（accessOf 的退路）：撤回与取转发只取得到当前会话里的，
+   * 取消息与附件、原样转发时认不出取到的消息在哪个会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
   logger,
@@ -256,6 +258,17 @@ function windowTarget(caps: TargetCaps, callCtx: ToolCallContext, args: Record<s
   return { argGroupId, argUserId, ...resolveAccount(caps, callCtx, args, !argGroupId && !argUserId) };
 }
 
+/** 往一个窗口发东西的工具发到哪：写了 group_id 是那个群，写了 user_id 是那个人的私聊，都没写时是当前的群或私聊 */
+function sendTarget(caps: TargetCaps, callCtx: ToolCallContext, args: Record<string, unknown>) {
+  const { selfId, current, argGroupId, argUserId } = windowTarget(caps, callCtx, args);
+  if (argGroupId) return { selfId, type: 'group', targetId: argGroupId } as const;
+  if (argUserId) return { selfId, type: 'private', targetId: argUserId } as const;
+  if (current?.type === 'group' || current?.type === 'private') {
+    return { selfId, type: current.type, targetId: current.targetId } as const;
+  }
+  throw notInRoom(caps.sessionManager, '当前不在 OneBot 群或私聊会话中，请用 group_id 或 user_id 指定发到哪里');
+}
+
 // 工具列表按实现端给的类型保留编号，按窗口比对时再转成字符串。
 function identifier(value: unknown): string | number | undefined {
   return typeof value === 'string' || typeof value === 'number' ? value : undefined;
@@ -279,6 +292,75 @@ function windowOfMessage(
   const peer = identifier(sender?.user_id)?.toString();
   if (data.message_type === 'private' && peer && peer !== selfId) return { type: 'private', targetId: peer };
   return undefined;
+}
+
+/**
+ * 按 id 取一条消息，连同取它所在会话的判定（由调用方交 approveFor，过了才用）。判不出窗口（她自己发的私聊消息、实现端不给字段）
+ * 的、那里没有会话的（会话删过、会话管理不在）按判不出来历报错：号码取自这条消息、不是调用方给的，报错不带，不先于取用判定透露
+ * 它在哪个群或私聊
+ */
+async function locateMessage(caps: TargetCaps, callCtx: ToolCallContext, selfId: string, messageId: string) {
+  const { platform, sessionManager } = caps;
+  let data: Record<string, unknown> | null;
+  try {
+    data = (await callAction(platform, selfId, 'get_msg', { message_id: oneBotMessageId(messageId) })) as Record<
+      string,
+      unknown
+    > | null;
+  } catch (err) {
+    throw new Error(`获取消息失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+  const window = data ? windowOfMessage(selfId, data) : undefined;
+  const target =
+    window && sessionManager.present
+      ? sessionManager.use.findRoom({ platform: 'onebot', selfId, ...window })?.id
+      : undefined;
+  if (!data || target === undefined) throw new Error(toSource(ACCESS_UNKNOWN));
+  return { data, access: accessOf(sessionManager, callCtx.sessionId, target, 'read') };
+}
+
+const forwardReadFailed = (err: unknown) =>
+  new Error(`合并转发读取失败：${err instanceof Error ? err.message : String(err)}`);
+
+/**
+ * 按 id 向适配器要收到过的合并转发，连同取它的判定（由调用方交 approveFor，过了才用）。适配器按账号调动作的那条路
+ * （callActionAs）上记着收到它的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同按 id
+ * 当场获取的办法。优先当前会话收到的，其次范围内的，再次判得出来历的第一处；几处都判不出的与没记会话的（从没收到过的、别的
+ * 适配器交回的原始数据）按判不出报错
+ */
+async function receivedForward(caps: TargetCaps, callCtx: ToolCallContext, selfId: string, forwardId: string) {
+  let data: unknown;
+  try {
+    data = await callAction(caps.platform, selfId, 'get_forward_msg', { id: forwardId });
+  } catch (err) {
+    throw forwardReadFailed(err);
+  }
+  const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
+  const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
+  const verdicts = sessionIds.map(id => accessOf(caps.sessionManager, callCtx.sessionId, id, 'read'));
+  const own = verdicts[sessionIds.indexOf(callCtx.sessionId)];
+  const access = own ?? verdicts.find(v => v.ok && v.inRange) ?? verdicts.find(v => v.ok);
+  if (!access) throw new Error(toSource(ACCESS_UNKNOWN));
+  return { reply, access, sessionId: sessionIds[verdicts.indexOf(access)] };
+}
+
+/** 带着这份合并转发的那条消息的 id，连同取它的判定 */
+async function carrierOf(caps: TargetCaps, callCtx: ToolCallContext, selfId: string, forwardId: string) {
+  const { reply, access, sessionId } = await receivedForward(caps, callCtx, selfId, forwardId);
+  const messageId = (reply.messageIds as Record<string, string> | undefined)?.[sessionId];
+  if (messageId === undefined) {
+    throw new Error(
+      '没有记下带着这份聊天记录的是哪条消息：嵌在别的聊天记录里的转不了单独这一段，转外面那份；别的写 message_id 再试',
+    );
+  }
+  return { messageId, access };
+}
+
+/** 发出之后的回话：实现端给了新消息的 id 时带上 */
+function withMessageId(done: string, data: unknown): string {
+  const id = (data as { message_id?: unknown } | null)?.message_id;
+  return id == null ? done : `${done}（message_id=${id}）`;
 }
 
 /** 认得账号的 OneBot 适配器（非标准扩展 callActionAs，不在平台契约内） */
@@ -599,18 +681,10 @@ function formatForwardMessage(nodes: ForwardNode[], total: number, images: Map<s
   const lines = nodes.map(({ node, nodeData, content: rawContent }, index) => {
     const sender =
       node.sender && typeof node.sender === 'object' ? (node.sender as Record<string, unknown>) : undefined;
-    const name = String(
-      nodeData.nickname ??
-        sender?.nickname ??
-        nodeData.name ??
-        nodeData.user_id ??
-        sender?.user_id ??
-        `节点${index + 1}`,
-    );
-    const userId = nodeData.user_id ?? nodeData.uin ?? sender?.user_id;
-    const prefix = userId != null ? `${name}(${String(userId)})` : name;
+    const userId = forwardSenderId(nodeData.user_id, nodeData.uin, sender?.user_id);
+    const name = String(nodeData.nickname ?? sender?.nickname ?? nodeData.name ?? userId ?? `节点${index + 1}`);
     const content = formatMessageContent(rawContent, images);
-    return `${index + 1}. ${prefix}: ${content || '[空消息]'}`;
+    return `${index + 1}. ${forwardSender(name, userId)}: ${content || '[空消息]'}`;
   });
 
   const header = `合并转发共 ${total} 条${total > nodes.length ? `，以下显示前 ${nodes.length} 条` : ''}：`;
@@ -1097,6 +1171,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     policy: { level: 0, inScope: 0, confirm: false },
     touches: ['session:read', 'session:operate'],
     handler: async (args, callCtx) => {
+      // 最近的几条从这一刻往回数：等批期间与同一批里别的工具发出的不算
+      const asOf = performance.now();
       const { selfId, current, argGroupId, argUserId } = windowTarget(caps, callCtx, args);
       let targetSessionId: string;
       if (argGroupId) targetSessionId = findRoomId(sessionManager, selfId, 'group', argGroupId);
@@ -1118,7 +1194,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       // 发出记录在发消息的那个实例里：按目标会话路由
       const adapter = (await resolvePlatformBySession(platform, targetSessionId))?.use as
         | (PlatformAdapter & {
-            getSentMessages?: (sessionId: string, limit?: number) => Array<{ messageId: string; preview: string }>;
+            /** 新→旧；messageId 是空串的，还没等到实现端确认，或它没给编号；ts 是发出的时刻（performance.now()） */
+            getSentMessages?: (sessionId: string) => Array<{ messageId: string; ts: number; preview: string }>;
           })
         | undefined;
       if (!adapter?.getSentMessages) {
@@ -1128,17 +1205,24 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       }
 
       const count = Math.max(1, Math.min(10, Math.floor((args.count as number | undefined) || 1)));
-      const targets = adapter.getSentMessages(targetSessionId, count); // 新→旧
+      const sent = adapter.getSentMessages(targetSessionId).filter(each => each.ts < asOf);
+      const targets = sent.slice(0, count);
       if (targets.length === 0) {
         throw new Error('没有可撤回的记录：机器人近期未在该会话发送消息，或已超出记录时窗（约 30 分钟）。');
       }
       // 一条都还没撤时停下：以中止原因结束。撤过之后停下：不再撤下一条，撤过的照实交回、写明剩下几条没撤（适配器已忘掉撤掉的，
       // 报成失败的话，照原 count 重撤会撤到更早的消息）
       callCtx.signal?.throwIfAborted();
+      const nameOf = (t: (typeof sent)[number]) => (t.preview ? `「${t.preview}」` : `msg=${t.messageId || '未知'}`);
       const recalled: string[] = [];
       const failed: string[] = [];
       for (const t of targets) {
-        const label = t.preview ? `「${t.preview}」` : `msg=${t.messageId}`;
+        const label = nameOf(t);
+        // 不越过它去撤更早的：要撤的是最近这条
+        if (!t.messageId) {
+          failed.push(`${label}：没有它的消息编号，撤不了（平台没给，或还没等到平台确认，过几秒可以再撤）`);
+          continue;
+        }
         try {
           await callAction(platform, selfId, 'delete_msg', { message_id: oneBotMessageId(t.messageId) });
           recalled.push(label);
@@ -1150,7 +1234,12 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       const left = targets.length - recalled.length - failed.length;
       const stopped = left > 0 ? `；调用被停下，剩下的 ${left} 条没撤` : '';
       if (recalled.length === 0) {
-        throw new Error(`撤回失败：${failed.join('；')}${stopped}`);
+        // 更早的按编号撤，不按条数：没有编号的那条随时可能等到编号，或没发成、不再算在内
+        const older = targets.every(t => !t.messageId) && sent.find(t => t.messageId);
+        const hint = older
+          ? `；更早一条能撤的是${nameOf(older)}，要撤它用 onebot_delete_msg，message_id 填 ${older.messageId}`
+          : '';
+        throw new Error(`撤回失败：${failed.join('；')}${stopped}${hint}`);
       }
       let msg = `已撤回机器人发送的 ${recalled.length} 条消息：${recalled.join('、')}`;
       if (failed.length > 0) msg += `；另有 ${failed.length} 条撤回失败：${failed.join('；')}`;
@@ -1293,34 +1382,12 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     handler: async (args, callCtx) => {
       const { selfId } = resolveAccount(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
-      const forwardId = args.id as string;
       const limit = Math.max(1, Math.min(100, Math.floor((args.limit as number | undefined) ?? 30)));
-
-      const readFailed = (err: unknown) =>
-        new Error(`合并转发读取失败：${err instanceof Error ? err.message : String(err)}`);
-      // 适配器按账号调用动作的那条路（callActionAs）上维护了一份接收时即抓取并展开（含摘要与图像识别）的缓存，每个收到的转发都记着收到它的会话。
-      let data: unknown;
-      try {
-        data = await callAction(platform, selfId, 'get_forward_msg', { id: forwardId });
-      } catch (err) {
-        throw readFailed(err);
-      }
-
-      // 适配器交回收到这条转发的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同
-      // 按 id 当场获取的办法。优先读取当前会话收到的版本。其他会话的取用判定交给 approveFor，范围内的
-      // 优先，其次判得出来历的第一处；过了才获取。几处都判不出的与没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
-      const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
-      const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
-      const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
-      const verdicts = sessionIds.map(id => accessOf(sessionManager, callCtx.sessionId, id, 'read'));
-      const own = verdicts[sessionIds.indexOf(callCtx.sessionId)];
-      const picked = own ?? verdicts.find(v => v.ok && v.inRange) ?? verdicts.find(v => v.ok);
-      if (!picked) throw new Error(toSource(ACCESS_UNKNOWN));
-      const verdict = await callCtx.approveFor([picked]);
+      const { reply, sessionId, access } = await receivedForward(caps, callCtx, selfId, args.id as string);
+      const verdict = await callCtx.approveFor([access]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 展开过的直接返回原文给 LLM，无需再做协议端结构解析
-      const sessionId = sessionIds[verdicts.indexOf(picked)];
       const view =
         reply.__aalisForwardEntry === true
           ? reply
@@ -1354,7 +1421,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       try {
         messages = await (reply.fetch as () => Promise<unknown>)();
       } catch (err) {
-        throw readFailed(err);
+        throw forwardReadFailed(err);
       }
       if (!Array.isArray(messages)) throw new Error('合并转发的返回格式认不出');
       if (!messages.length) return '合并转发内容为空';
@@ -1580,24 +1647,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
   async function readableMessage(args: Record<string, unknown>, callCtx: ToolCallContext) {
     const { selfId } = resolveAccount(caps, callCtx, args);
     if (!args.message_id) throw new Error('参数错误：缺少 message_id');
-    let data: Record<string, unknown> | null;
-    try {
-      data = (await callAction(platform, selfId, 'get_msg', {
-        message_id: oneBotMessageId(args.message_id as string),
-      })) as Record<string, unknown> | null;
-    } catch (err) {
-      throw new Error(`获取消息失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-    // 取到的消息按所在的窗口找它的会话过规则。判不出窗口（她自己发的私聊消息、实现端不给字段）的、那里没有会话的（会话删过、
-    // 会话管理不在）按判不出来历拒绝：号码取自这条消息、不是调用方给的，报错不带，不先于取用判定透露它在哪个群或私聊
-    if (!data) throw new Error(toSource(ACCESS_UNKNOWN));
-    const window = windowOfMessage(selfId, data);
-    const target =
-      window && sessionManager.present
-        ? sessionManager.use.findRoom({ platform: 'onebot', selfId, ...window })?.id
-        : undefined;
-    if (target === undefined) throw new Error(toSource(ACCESS_UNKNOWN));
-    const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
+    const { data, access } = await locateMessage(caps, callCtx, selfId, args.message_id as string);
+    const verdict = await callCtx.approveFor([access]);
     if (!verdict.ok) throw new Error(toSource(verdict.reason));
     return { selfId, data };
   }
@@ -2257,7 +2308,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
       function: {
         name: 'onebot_send_forward_msg',
         description:
-          '发一条合并转发（聊天记录）消息。messages 按先后列出其中各条：每条写纯文字的 content，或写嵌套的 messages' +
+          '自己写一份合并转发（聊天记录）发出，每一条的发送人都是你自己；转别人发过的话、图片或聊天记录用 onebot_forward_single_msg。messages 按先后列出其中各条：每条写纯文字的 content，或写嵌套的 messages' +
           '（这一条是一个合并转发，写法同外层），二选一。传 group_id 发到那个群，传 user_id 发到那个人的私聊；都不传时发到当前会话。',
         parameters: {
           type: 'object',
@@ -2287,13 +2338,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
     },
     ...WINDOW_OPERATE,
     handler: async (args, callCtx) => {
-      const { selfId, current, argGroupId, argUserId } = windowTarget(caps, callCtx, args);
-      // 写了 group_id 发到群，写了 user_id 发到私聊，都没写时发到当前的群或私聊
-      const groupId = argGroupId || (!argUserId && current?.type === 'group' ? current.targetId : '');
-      const userId = argUserId || (current?.type === 'private' ? current.targetId : '');
-      if (!groupId && !userId) {
-        throw notInRoom(sessionManager, '当前不在 OneBot 群或私聊会话中，请用 group_id 或 user_id 指定发到哪里');
-      }
+      const { selfId, type, targetId } = sendTarget(caps, callCtx, args);
       // 发送人是账号与实例记下的它的昵称：各实现端对没写名字的节点各有缺省，这里写明。节点在交判定之前校验：写错的直接报错，
       // 不为它出卡
       const nickname =
@@ -2301,16 +2346,83 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
           .getConnections()
           .find(c => c.selfId === selfId && c.selfNickname)?.selfNickname ?? selfId;
       const messages = forwardNodes(args.messages, { userId: selfId, nickname });
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, groupId ? 'group' : 'private', groupId || userId);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, type, targetId);
       callCtx.signal?.throwIfAborted();
-      const data = (await callAction(
+      const group = type === 'group';
+      const data = await callAction(
         platform,
         selfId,
-        groupId ? 'send_group_forward_msg' : 'send_private_forward_msg',
-        groupId ? { group_id: Number(groupId), messages } : { user_id: Number(userId), messages },
-      )) as Record<string, unknown> | null;
-      const sent = groupId ? `已在群 ${groupId} 发出合并转发` : `已在与 ${userId} 的私聊里发出合并转发`;
-      return data?.message_id != null ? `${sent}（message_id=${data.message_id}）` : sent;
+        group ? 'send_group_forward_msg' : 'send_private_forward_msg',
+        group ? { group_id: Number(targetId), messages } : { user_id: Number(targetId), messages },
+      );
+      return withMessageId(group ? `已在群 ${targetId} 发出合并转发` : `已在与 ${targetId} 的私聊里发出合并转发`, data);
+    },
+  });
+
+  // ---- 原样转发一条已有的消息 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_forward_single_msg',
+        description:
+          '把一条已有的消息原样转发到别处，同在 QQ 里点「转发」。别人让你把谁的话、图片或聊天记录转给谁时用它，不要自己抄成文字。' +
+          '聊天记录里的发送人、图片与条数照原来的；单独一条转出去显示为你发的，看不出原来是谁说的，要对方知道就另说一句。你自己在私聊里发的转不了，重新发一次。' +
+          '转哪条，message_id 与 forward_id 写一个。传 group_id 转到那个群，传 user_id 转到那个人的私聊；都不传时转到当前会话。',
+        parameters: {
+          type: 'object',
+          properties: {
+            forward_id: {
+              type: 'string',
+              description: '要转的是一份聊天记录时写它：<forward id="..."> 里的 id，转的是带着它的那条消息',
+            },
+            message_id: {
+              type: 'string',
+              description: '要转的消息的 ID：引用标记里的 id，或历史里那条的 metadata.messageId',
+            },
+            group_id: { type: 'string', description: '可选：转到这个群。' },
+            user_id: { type: 'string', description: '可选：转到这个 QQ 号的私聊。' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: [],
+        },
+      },
+    },
+    policy: WINDOW_OPERATE.policy,
+    touches: ['session:read', 'session:operate'],
+    handler: async (args, callCtx) => {
+      const messageArg = trimArg(args.message_id);
+      const forwardId = trimArg(args.forward_id);
+      if (!messageArg === !forwardId) throw new Error('参数错误：message_id 与 forward_id 要写一个，只写一个');
+      const { selfId, type, targetId } = sendTarget(caps, callCtx, args);
+      const { messageId, access } = messageArg
+        ? { messageId: messageArg, ...(await locateMessage(caps, callCtx, selfId, messageArg)) }
+        : await carrierOf(caps, callCtx, selfId, forwardId as string);
+      // 两项一起交：转到别处照范围外的操作确认；消息在范围外的会话里时等于把那里的话拿出来给人看，要 owner 批
+      const verdict = await callCtx.approveFor([
+        access.ok && !access.inRange ? { ...access, ask: t('askForwardOut') } : access,
+        accessOf(
+          sessionManager,
+          callCtx.sessionId,
+          { platform: 'onebot', selfId, type, targetId, multiParty: type === 'group' },
+          'operate',
+        ),
+      ]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      callCtx.signal?.throwIfAborted();
+      const message = { message_id: oneBotMessageId(messageId) };
+      const group = type === 'group';
+      // 只写一个目标：NapCat 的两个动作是同一份实现，写了 user_id 就转到私聊
+      const data = await callAction(
+        platform,
+        selfId,
+        group ? 'forward_group_single_msg' : 'forward_friend_single_msg',
+        group ? { ...message, group_id: Number(targetId) } : { ...message, user_id: Number(targetId) },
+      );
+      return withMessageId(
+        `已把消息 ${messageId} 原样转发到${group ? `群 ${targetId}` : `与 ${targetId} 的私聊`}`,
+        data,
+      );
     },
   });
 

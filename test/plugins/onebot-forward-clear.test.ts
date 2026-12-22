@@ -152,7 +152,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     expect((await first.getOrLoadForward('f'))?.views?.[G].fullText).toContain(`图述 ${G}`);
     const withoutMedia = expanderOn(mem);
     const [chat] = await withoutMedia.expandForwards(null, forward, 'other', noForwardMedia);
-    expect(chat.facts?.text).toBe('1. 甲: [图片]');
+    expect(chat.facts?.text).toBe('1. 甲(账号未知): [图片]');
     await withoutMedia.settled();
   });
 
@@ -324,7 +324,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     await mem.saveMetadata(NS, 'f', { sessionIds: [P], savedAt: Date.now() });
     const expander = expanderOn(mem);
     const [chat] = await expander.expandForwards(null, [{ type: 'forward', data: { id: 'f' } }], G, noForwardMedia);
-    expect(chat.facts?.text).toBe('1. 甲: 在');
+    expect(chat.facts?.text).toBe('1. 甲(账号未知): 在');
     await expander.settled();
     const saved = await mem.getMetadata(NS, 'f');
     expect(saved?.fullText).toBe(chat.facts?.text);

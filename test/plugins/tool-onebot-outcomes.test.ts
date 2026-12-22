@@ -262,13 +262,13 @@ describe('失败抛错', () => {
     await expect(ban(60)).rejects.toThrow('未生效');
   });
 
-  it('撤回自己发的消息全部失败：报错只带适配器的原话，不猜可撤回的时限', async () => {
+  it('撤回自己发的消息全部失败：报错只带适配器的原话，不猜可撤回的时限，不提更早的', async () => {
     const { call } = await withStub(
       async action => {
         if (action === 'delete_msg') throw new Error('<占位原话>');
         return {};
       },
-      { getSentMessages: () => [{ messageId: '1', ts: 0, preview: '占位' }] },
+      { getSentMessages: () => ['占位', '更早的'].map((preview, i) => ({ messageId: `${i}1`, ts: 0, preview })) },
     );
     await expect(call('onebot_recall_self', { self_id: SELF })).rejects.toThrow(/^撤回失败：「占位」：<占位原话>$/);
   });
@@ -297,7 +297,17 @@ describe('失败抛错', () => {
     const { call } = await withStub(async action => (action === 'get_forward_msg' ? unexpanded(data) : {}));
     expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发内容为空');
     data = [{ nickname: '甲', content: '消息' }];
-    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条：\n1. 甲: 消息');
+    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条：\n1. 甲(账号未知): 消息');
+    data = {
+      messages: [
+        { nickname: '乙(1)', user_id: 0, content: '话' },
+        { user_id: 0, content: '话' },
+        { nickname: '丙', user_id: 3, content: '话' },
+      ],
+    };
+    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe(
+      '合并转发共 3 条：\n1. 乙（1）(账号未知): 话\n2. 节点2(账号未知): 话\n3. 丙(3): 话',
+    );
     for (data of [null, { zz: 1 }]) {
       await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow('返回格式认不出');
     }
@@ -344,7 +354,7 @@ describe('合并转发里的图：get_image 给的地址原样交给识图', () 
       },
     );
     expect(await call('onebot_get_forward_msg', { id: 'f', limit: 1 })).toBe(
-      '合并转发共 2 条，以下显示前 1 条：\n1. a: [图片: 图述]',
+      '合并转发共 2 条，以下显示前 1 条：\n1. a(账号未知): [图片: 图述]',
     );
     expect(sources).toEqual(['https://example.invalid/a.png']);
   });
@@ -457,7 +467,7 @@ describe('合并转发里的图：消息段里写的只有网址与 base64 的 d
         },
       },
     );
-    expect(String(await call('onebot_get_forward_msg', { id: 'zz-forward' }))).toContain('甲: [图片]');
+    expect(String(await call('onebot_get_forward_msg', { id: 'zz-forward' }))).toContain('甲(账号未知): [图片]');
     expect(actions).toContain('get_image');
     expect(reads).toEqual([]);
     expect(sources).toEqual([]);
@@ -612,6 +622,78 @@ describe('表情回应与合并转发', () => {
     const { call, sent } = await recording();
     await expect(Promise.resolve(call('onebot_send_forward_msg', args))).rejects.toThrow('合并转发');
     expect(sent).toEqual([]);
+  });
+});
+
+describe('原样转发一条已有的消息', () => {
+  /** 当前群里的一条消息 */
+  const HERE = { message_type: 'group', group_id: 20002, sender: { user_id: 30001 } };
+
+  it('写了 user_id 转到那个人的私聊，写了 group_id 转到那个群，都没写时转到当前会话；消息 id 交给实现端，不带内容', async () => {
+    const { call, sent } = await recording({ get_msg: HERE });
+    expect(await call('onebot_forward_single_msg', { message_id: '501', user_id: '30003' })).toBe(
+      '已把消息 501 原样转发到与 30003 的私聊',
+    );
+    expect(await call('onebot_forward_single_msg', { message_id: '501', group_id: '20009' })).toBe(
+      '已把消息 501 原样转发到群 20009',
+    );
+    await call('onebot_forward_single_msg', { message_id: '501' });
+    expect(sent.filter(([action]) => action !== 'get_msg')).toEqual([
+      ['forward_friend_single_msg', { message_id: 501, user_id: 30003 }],
+      ['forward_group_single_msg', { message_id: 501, group_id: 20009 }],
+      ['forward_group_single_msg', { message_id: 501, group_id: 20002 }],
+    ]);
+  });
+
+  it('实现端给了新消息的 id 时写在结果里；回 null 的照样算转成了', async () => {
+    const { call } = await recording({ get_msg: HERE, forward_group_single_msg: { message_id: 802 } });
+    expect(await call('onebot_forward_single_msg', { message_id: '501' })).toBe(
+      '已把消息 501 原样转发到群 20002（message_id=802）',
+    );
+    const none = await withStub(async action => (action === 'get_msg' ? HERE : null));
+    expect(await none.call('onebot_forward_single_msg', { message_id: '501' })).toBe('已把消息 501 原样转发到群 20002');
+  });
+
+  it('判不出消息在哪个会话的：按判不出来历拒绝，不转', async () => {
+    const { call, sent } = await recording({ get_msg: { message_type: 'private', sender: { user_id: Number(SELF) } } });
+    await expect(Promise.resolve(call('onebot_forward_single_msg', { message_id: '501' }))).rejects.toThrow(
+      toSource(ACCESS_UNKNOWN),
+    );
+    expect(sent.map(([action]) => action)).toEqual(['get_msg']);
+  });
+
+  it('不在 OneBot 会话里又没写目标、message_id 与 forward_id 都没写或都写了：报错，不向实现端取', async () => {
+    const { call, sent } = await recording();
+    await expect(
+      Promise.resolve(call('onebot_forward_single_msg', { message_id: '501', self_id: SELF }, 'zz-not-a-room')),
+    ).rejects.toThrow('请用 group_id 或 user_id 指定发到哪里');
+    for (const args of [{}, { message_id: '501', forward_id: 'zz-forward' }]) {
+      await expect(Promise.resolve(call('onebot_forward_single_msg', args))).rejects.toThrow('要写一个，只写一个');
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it('实现端不支持、转发失败：照实报错', async () => {
+    const { call } = await withStub(async action => {
+      if (action === 'get_msg') return HERE;
+      throw unsupported(action);
+    });
+    await expect(Promise.resolve(call('onebot_forward_single_msg', { message_id: '501' }))).rejects.toThrow(
+      '不支持的API forward_group_single_msg',
+    );
+  });
+
+  it('判定过了之后停下：不转', async () => {
+    const { call, sent } = await recording({ get_msg: HERE });
+    const stop = new AbortController();
+    const approved: ToolCallContext['approveFor'] = async () => {
+      stop.abort(new Error('zz-停下'));
+      return { ok: true };
+    };
+    await expect(
+      Promise.resolve(call('onebot_forward_single_msg', { message_id: '501' }, GROUP, stop.signal, approved)),
+    ).rejects.toThrow('zz-停下');
+    expect(sent.map(([action]) => action)).toEqual(['get_msg']);
   });
 });
 
@@ -999,27 +1081,38 @@ describe('停下之后不再发出变更', () => {
   describe('onebot_recall_self：停下之后不再撤下一条，撤过的照实交回', () => {
     const sent = () => ['一', '二', '三'].map((preview, i) => ({ messageId: String(i + 1), ts: 0, preview }));
 
-    it('按要撤回的条数取记录，缺少预览的消息按消息号列出', async () => {
-      const limits: number[] = [];
+    it('按要撤回的条数撤，缺少预览的消息按消息号列出', async () => {
       const { call, sent } = await recording(
         {},
-        {
-          getSentMessages: (_session: string, limit: number) => {
-            limits.push(limit);
-            return [{ messageId: '123', preview: '' }];
-          },
-        },
+        { getSentMessages: () => ['3', '2', '1'].map(messageId => ({ messageId, ts: 0, preview: '' })) },
       );
-      expect(await call('onebot_recall_self', { count: 2 })).toContain('msg=123');
-      expect(sent).toEqual([['delete_msg', { message_id: 123 }]]);
+      expect(await call('onebot_recall_self', { count: 2 })).toContain('msg=3、msg=2');
       await call('onebot_recall_self', {});
-      expect(limits).toEqual([2, 1]);
+      expect(sent.map(([, params]) => params)).toEqual([3, 2, 3].map(message_id => ({ message_id })));
     });
 
     it('查不到发件记录时报没有可撤回的记录，不发出撤回动作', async () => {
       const stub = await recording({}, { getSentMessages: () => [] });
       await expect(stub.call('onebot_recall_self', {})).rejects.toThrow('没有可撤回的记录');
       expect(stub.sent).toEqual([]);
+    });
+
+    it('最近的一条没有消息编号：报撤不了，不去撤更早的；要撤两条时照撤前面那条，写明这条没撤成', async () => {
+      const { call, sent } = await recording(
+        {},
+        {
+          getSentMessages: () => [
+            { messageId: '', ts: 0, preview: '' },
+            { messageId: '1', ts: 0, preview: '一' },
+          ],
+        },
+      );
+      await expect(call('onebot_recall_self', {})).rejects.toThrow(/^撤回失败：msg=未知：没有它的消息编号/);
+      expect(sent).toEqual([]);
+      expect(await call('onebot_recall_self', { count: 2 })).toMatch(
+        /^已撤回机器人发送的 1 条消息：「一」；另有 1 条撤回失败：msg=未知：没有它的/,
+      );
+      expect(sent).toEqual([['delete_msg', { message_id: 1 }]]);
     });
 
     it('撤第一条途中停下：它照旧等回执，结果写明撤了哪条、剩下的没撤，后面的不再撤', async () => {
@@ -1299,6 +1392,66 @@ describe('群请求：各认自己的申请类型', () => {
       sub_type: 'invite',
       approve: true,
     });
+  });
+});
+
+describe('原样转发收到过的聊天记录：forward_id 换成带着它的那条消息', () => {
+  const node = (content: unknown[]) => ({ type: 'node', data: { nickname: '甲', user_id: 30001, content } });
+  const inner = {
+    type: 'forward',
+    data: { id: 'zz-inner', content: [node([{ type: 'text', data: { text: '里面' } }])] },
+  };
+  const outer = { type: 'forward', data: { id: 'zz-outer', content: [node([inner])] } };
+  const inGroup = (message_id: number, message: unknown[]) => ({
+    post_type: 'message',
+    message_type: 'group',
+    sub_type: 'normal',
+    message_id,
+    group_id: 20002,
+    user_id: 30001,
+    sender: { user_id: 30001, nickname: '甲' },
+    message,
+  });
+
+  it.each([
+    ['展开', {}],
+    ['关掉展开', { forward: { enabled: false } }],
+  ])('%s时：转的是带着它的那条消息，同一份又收到时转最后那条；嵌在里面的那份转不了，报错说明', async (_, config) => {
+    const { call, actions, push, inbound } = await withAdapter({}, { config });
+    const forward = (forward_id: string) => call('onebot_forward_single_msg', { forward_id, user_id: '30003' });
+    push(inGroup(802, [outer]));
+    await until(() => inbound.length === 1);
+    expect(await forward('zz-outer')).toContain('已把消息 802 原样转发到与 30003 的私聊');
+    push(inGroup(803, [outer]));
+    await until(() => inbound.length === 2);
+    await forward('zz-outer');
+    expect(actions.filter(a => a.action === 'forward_friend_single_msg').map(a => a.params)).toEqual([
+      { message_id: 802, user_id: 30003 },
+      { message_id: 803, user_id: 30003 },
+    ]);
+    await expect(Promise.resolve(forward('zz-inner'))).rejects.toThrow('转外面那份');
+  });
+
+  it('引用一份没收到过的聊天记录：转的是被引用的那条', async () => {
+    const quoted = { message_type: 'group', group_id: 20002, sender: { user_id: 30001 }, message: [outer] };
+    const { call, actions, push, inbound } = await withAdapter({}, { data: { get_msg: quoted } });
+    push(
+      inGroup(804, [
+        { type: 'reply', data: { id: '700' } },
+        { type: 'text', data: { text: '转给他' } },
+      ]),
+    );
+    await until(() => inbound.length === 1);
+    await call('onebot_forward_single_msg', { forward_id: 'zz-outer', user_id: '30003' });
+    expect(actions.find(a => a.action === 'forward_friend_single_msg')?.params.message_id).toBe(700);
+  });
+
+  it('没收到过的：按判不出来历拒绝，不转', async () => {
+    const { call, actions } = await withAdapter();
+    await expect(Promise.resolve(call('onebot_forward_single_msg', { forward_id: 'zz-never' }))).rejects.toThrow(
+      toSource(ACCESS_UNKNOWN),
+    );
+    expect(actions.map(a => a.action)).not.toContain('forward_group_single_msg');
   });
 });
 

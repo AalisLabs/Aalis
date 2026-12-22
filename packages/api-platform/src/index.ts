@@ -248,4 +248,11 @@ export async function callPlatformAction(
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----
 export const platform = defineService<PlatformAdapter>('platform');
 
-export { oneBotMessageId, parseCqParams, participantsForModel, segmentSource } from './onebot.js';
+export {
+  forwardSender,
+  forwardSenderId,
+  oneBotMessageId,
+  parseCqParams,
+  participantsForModel,
+  segmentSource,
+} from './onebot.js';

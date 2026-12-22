@@ -32,6 +32,25 @@ export function parseCqParams(body: string): Record<string, string> {
   return params;
 }
 
+/**
+ * 合并转发里一条的发送人账号：给的几处里第一个有的。QQ 不给聊天记录里别人的账号，实现端写 0：0 与空的当没有，不然几个人会并成
+ * 一个
+ */
+export function forwardSenderId(...given: unknown[]): string | undefined {
+  const id = given.find(value => value != null && Number(value) !== 0);
+  return id === undefined ? undefined : String(id);
+}
+
+/**
+ * 合并转发里一个发送人给模型看的写法：昵称(账号)，没给账号的写 昵称(账号未知)；没给昵称、拿账号当名字的只写一遍。昵称是本人随意起
+ * 的，冒充不了别人：它里面的半角括号换成全角（一行里头一对半角括号写的总是账号），换行与连着的空白并成一个空格（做不出另一行）
+ */
+export function forwardSender(name: string, userId: string | undefined): string {
+  if (name === userId) return name;
+  const plain = name.replace(/\s+/g, ' ').replaceAll('(', '（').replaceAll(')', '）');
+  return `${plain}(${userId ?? '账号未知'})`;
+}
+
 /** 参与人给模型看的写法：前 8 个用「, 」连起来，有没列出的人时末尾接人数 */
 export function participantsForModel({
   participants,

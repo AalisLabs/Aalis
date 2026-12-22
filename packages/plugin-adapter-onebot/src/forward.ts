@@ -1,4 +1,4 @@
-import { participantsForModel, segmentSource } from '@aalis/api-platform';
+import { forwardSender, forwardSenderId, participantsForModel, segmentSource } from '@aalis/api-platform';
 /**
  * 合并转发（forward）展开、图片识别，与信封、给界面的事实的构造。
  *
@@ -40,8 +40,8 @@ interface ForwardLine {
   /** 遍历深度从 1 开始，顶层不缩进 */
   depth: number;
   index: number;
-  nickname: string;
-  userId?: string;
+  /** 发送人的写法；说明展开情形的行写「系统」 */
+  sender: string;
   text: string;
 }
 
@@ -50,7 +50,7 @@ export interface ExpandedForward {
   id: string;
   /** 顶层节点条数（嵌套不计入） */
   count: number;
-  /** 去重后的参与人列表（昵称(uid) 形式，最多前 8 个） */
+  /** 去重后的参与人列表（写法见 api-platform 的 forwardSender，最多前 8 个） */
   participants: string[];
   /** 没列出的参与人数（多于 8 个时）；都列出了时没有 */
   unlisted?: number;
@@ -217,11 +217,9 @@ function extractNodeMeta(item: unknown): NodeMeta {
     | Record<string, unknown>
     | undefined;
 
-  const nickname = escapeMarkup(
-    stripNul(String(data.nickname ?? sender?.nickname ?? data.name ?? data.user_id ?? sender?.user_id ?? '匿名')),
-  );
-  const userIdRaw = data.user_id ?? data.uin ?? sender?.user_id;
-  const userId = userIdRaw != null ? stripNul(String(userIdRaw)) : undefined;
+  const id = forwardSenderId(data.user_id, data.uin, sender?.user_id);
+  const userId = id && stripNul(id);
+  const nickname = escapeMarkup(stripNul(String(data.nickname ?? sender?.nickname ?? data.name ?? userId ?? '匿名')));
   return { nickname, userId, segments };
 }
 
@@ -249,7 +247,8 @@ export async function expandForward(
   const visited = new Set<string>();
   const nested = new Set<string>();
   const lines: ForwardLine[] = [];
-  const participants = new Map<string, string>(); // userId -> nickname
+  /** 键是账号，没给账号的是写法 */
+  const participants = new Map<string, string>();
   let truncatedDepth = false;
   let truncatedNodes = false;
   let topCount = 0;
@@ -271,7 +270,7 @@ export async function expandForward(
       lines.push({
         depth,
         index: 0,
-        nickname: '系统',
+        sender: '系统',
         text: `[嵌套合并转发 id=${stripNul(id)} 已超过深度上限，未展开]`,
       });
       return;
@@ -282,12 +281,12 @@ export async function expandForward(
     if (!nodes?.length) {
       const data = await opts.fetchForward(id);
       if (!data) {
-        lines.push({ depth, index: 0, nickname: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 拉取失败]` });
+        lines.push({ depth, index: 0, sender: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 拉取失败]` });
         return;
       }
       nodes = getForwardNodes(data);
       if (!nodes?.length) {
-        lines.push({ depth, index: 0, nickname: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 内容为空]` });
+        lines.push({ depth, index: 0, sender: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 内容为空]` });
         return;
       }
     }
@@ -298,14 +297,14 @@ export async function expandForward(
 
     for (let i = 0; i < slice.length; i++) {
       const meta = extractNodeMeta(slice[i]);
-      participants.set(meta.userId || meta.nickname, meta.nickname);
+      const sender = forwardSender(meta.nickname, meta.userId);
+      participants.set(meta.userId ?? sender, sender);
 
       const rendered = renderNodeContent(meta.segments, collect);
       lines.push({
         depth,
         index: i + 1,
-        nickname: meta.nickname,
-        userId: meta.userId,
+        sender,
         text: rendered,
       });
 
@@ -329,11 +328,7 @@ export async function expandForward(
   await walk(topId, topNodes, 1);
 
   const resolved = tasks.length ? await opts.resolveMedia(tasks) : undefined;
-  const listed: string[] = [];
-  for (const [uid, nick] of participants) {
-    listed.push(uid === nick ? nick : `${nick}(${uid})`);
-    if (listed.length === 8) break;
-  }
+  const listed = [...participants.values()].slice(0, 8);
   const unlisted = participants.size - listed.length;
 
   // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
@@ -356,8 +351,7 @@ export async function expandForward(
       const label = ATTACHMENT_LABELS[task.kind];
       return text ? `[${label}: ${text}]` : `[${label}]`;
     });
-    const prefix = ln.userId ? `${ln.nickname}(${ln.userId})` : ln.nickname;
-    const line = `${'  '.repeat(ln.depth - 1)}${ln.index}. ${prefix}: ${rendered.trim() || '[空消息]'}`;
+    const line = `${'  '.repeat(ln.depth - 1)}${ln.index}. ${ln.sender}: ${rendered.trim() || '[空消息]'}`;
     offset += line.length + 1;
     return line;
   });

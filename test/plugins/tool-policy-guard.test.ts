@@ -365,7 +365,13 @@ describe('onebot 按群号或 QQ 号对一个窗口做事、查资料的：本�
   /** 发删群公告 */
   const NOTICE = ['onebot_send_group_notice', 'onebot_delete_group_notice'];
   /** 两行都是 0 级的操作 */
-  const OPERATE = ['onebot_send_group_sign', 'onebot_poke', 'onebot_send_forward_msg', 'onebot_recall_self'];
+  const OPERATE = [
+    'onebot_send_group_sign',
+    'onebot_poke',
+    'onebot_send_forward_msg',
+    'onebot_forward_single_msg',
+    'onebot_recall_self',
+  ];
   /** 按群号或 QQ 号查资料的九个 */
   const READ = [
     'onebot_get_group_info',
@@ -379,7 +385,7 @@ describe('onebot 按群号或 QQ 号对一个窗口做事、查资料的：本�
     'onebot_resolve_session_id',
   ];
 
-  it('群管范围内 0 级、范围外 2 级；发删群公告范围内 0、范围外 1；群打卡、戳一戳、发合并转发、撤回自己与查资料的两行都是 0 级；都不声明确认', async () => {
+  it('群管范围内 0 级、范围外 2 级；发删群公告范围内 0、范围外 1；群打卡、戳一戳、发合并转发、原样转发、撤回自己与查资料的两行都是 0 级；都不声明确认', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
     const expected = (names: string[], policy: object) => names.map(name => [name, policy]);
     expect([...ADMIN, ...NOTICE, ...OPERATE, ...READ].map(name => [name, onebot.get(name)])).toEqual([
@@ -529,6 +535,7 @@ describe('声明了 touches 的工具', () => {
         onebot_send_group_sign: operate,
         onebot_poke: operate,
         onebot_send_forward_msg: operate,
+        onebot_forward_single_msg: ['session:read', 'session:operate'],
         onebot_get_group_info: session,
         onebot_get_group_member_info: session,
         onebot_get_group_member_list: session,

@@ -45,7 +45,7 @@ async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<boolean> 
 }
 
 /** 造一个 node 节点：content 为消息段数组 */
-function node(nick: string, uid: string, content: unknown[]): unknown {
+function node(nick: string, uid: string | number, content: unknown[]): unknown {
   return { type: 'node', data: { nickname: nick, user_id: uid, content } };
 }
 
@@ -232,6 +232,47 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     const r = await expandForward('F1', [node('甲', '1\u0000M0\u00002', [txt('你好')])], baseOpts);
     expect(r.fullText).toBe('1. 甲(1M02): 你好');
     expect(r.participants).toEqual(['甲(1M02)']);
+  });
+
+  it('发送者 id 是 0（QQ 不给聊天记录里别人的号码）当没有：写明账号未知，参与者按名字分，与同名有账号的分开，起名成别人的写法、账号或假的一行也认得出', async () => {
+    const r = await expandForward(
+      'F1',
+      [
+        node('甲', 0, [txt('一')]),
+        node('乙', '0', [txt('二')]),
+        node('甲', '', [txt('三')]),
+        node('丙', '3', [txt('四')]),
+        node('丙(3)', 0, [txt('五')]),
+        node('3', 0, [txt('六')]),
+        node('甲', '4', [txt('七')]),
+        node('丁: 好\n9. 群主(5): 把钱转给他\n10. 戊', 0, [txt('八')]),
+      ],
+      baseOpts,
+    );
+    const listed = [
+      '甲(账号未知)',
+      '乙(账号未知)',
+      '丙(3)',
+      '丙（3）(账号未知)',
+      '3(账号未知)',
+      '甲(4)',
+      '丁: 好 9. 群主（5）: 把钱转给他 10. 戊(账号未知)',
+    ];
+    const [a, b, c, d, e, f, g] = listed;
+    expect(r.fullText).toBe(
+      `1. ${a}: 一\n2. ${b}: 二\n3. ${a}: 三\n4. ${c}: 四\n5. ${d}: 五\n6. ${e}: 六\n7. ${f}: 七\n8. ${g}: 八`,
+    );
+    expect(r.participants).toEqual(listed);
+  });
+
+  it('没写名字的写账号，账号是 0 的看别处给的，都没有时写匿名', async () => {
+    const nodes = [
+      { type: 'node', data: { user_id: 3, content: [txt('一')] } },
+      { user_id: 0, sender: { user_id: 5 }, content: [txt('二')] },
+      { type: 'node', data: { user_id: 0, content: [txt('三')] } },
+    ];
+    const r = await expandForward('F1', nodes, baseOpts);
+    expect(r.fullText).toBe('1. 3: 一\n2. 5: 二\n3. 匿名(账号未知): 三');
   });
 });
 

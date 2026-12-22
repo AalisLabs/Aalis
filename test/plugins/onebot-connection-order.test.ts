@@ -671,8 +671,8 @@ it('指定另一账号时不能取当前账号的发件记录让另一账号撤�
     getConnections: () =>
       ['10000', '30000'].map(selfId => ({ id: `onebot:${selfId}`, platform: 'onebot', selfId, status: 'online' })),
     getSentMessages: (id: string) => {
-      if (id === room) return [{ messageId: '77', ts: Date.now(), preview: '甲发的' }];
-      if (id === 'onebot:30000:private:20000') return [{ messageId: '88', ts: Date.now(), preview: '乙发的' }];
+      if (id === room) return [{ messageId: '77', ts: 0, preview: '甲发的' }];
+      if (id === 'onebot:30000:private:20000') return [{ messageId: '88', ts: 0, preview: '乙发的' }];
       return [];
     },
     callActionAs: async (selfId: string, action: string, params: Row) => {
@@ -708,6 +708,19 @@ it('缓存命中的合并转发也要遵守节点条数上限', async () => {
 });
 
 const other = 'onebot:10000:private:30000';
+it('同一份带图的转发在两个会话里各收到一次：在哪个会话里原样转发，转的是那里收到的那条', async () => {
+  const s = await boot('v11', [room, other]);
+  const call = await recordTools(s.app);
+  push(raw(2, imageForward()));
+  push({ ...raw(5, imageForward()), user_id: 30000 });
+  await tick();
+  for (const id of [room, other]) await call('onebot_forward_single_msg', { forward_id: 'f' }, id);
+  expect(actions.filter(a => a.action === 'forward_friend_single_msg').map(a => a.params)).toEqual([
+    { message_id: 2, user_id: 20000 },
+    { message_id: 5, user_id: 30000 },
+  ]);
+});
+
 it('两会话同时收到同一条转发，收件记录要同时保留', async () => {
   const s = await boot('v11', [room, other]);
   replies.set('get_forward_msg', { messages: [] });
@@ -1284,6 +1297,11 @@ it('补记的转发保留占位，收件会话能按外层与内层的编号当�
     replies.set('get_forward_msg', { messages: [{ content: `${id}的原文` }] });
     expect(await call('onebot_get_forward_msg', { id }, room)).toContain(`${id}的原文`);
   }
+  await call('onebot_forward_single_msg', { forward_id: 'f' }, room);
+  expect(actions.find(a => a.action === 'forward_friend_single_msg')?.params).toEqual({
+    message_id: 2,
+    user_id: 20000,
+  });
 });
 
 it('工具即时读取 content 节点列表和内层转发，保留 v12 提及与语音', async () => {

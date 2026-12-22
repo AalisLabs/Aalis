@@ -213,10 +213,10 @@ describe('合并转发的摘要请求与什么也没展开出来的转发', () =
   it('参与者多于 8 个：摘要请求照旧写前 8 个与没列出的人数', async () => {
     const people = Array.from({ length: 10 }, (_, i) => ({
       type: 'node',
-      data: { nickname: `p${i}`, user_id: String(i), content: [{ type: 'text', data: { text: '在' } }] },
+      data: { nickname: `p${i}`, user_id: String(i + 1), content: [{ type: 'text', data: { text: '在' } }] },
     }));
     const { requests } = await expand('stop', fixedRef<I18nService>(undefined), {}, { messages: people });
-    const listed = people.slice(0, 8).map((_, i) => `p${i}(${i})`);
+    const listed = people.slice(0, 8).map((_, i) => `p${i}(${i + 1})`);
     expect(String(requests[0].messages[1].content)).toContain(`主要参与人：${listed.join(', ')}, ...(+2 人未列出)。`);
   });
 

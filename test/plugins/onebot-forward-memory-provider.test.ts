@@ -88,9 +88,9 @@ function database() {
 
 /**
  * 起一个 App：记忆服务由 db 的插件提供，onebot 适配器连上新起的假 OneBot v11 实现端。postForward 由实现端推一条私聊消息，
- * 内嵌一段合并转发（展开不用拉取）；inbound 是适配器交出的入站；getForward 与工具一样经平台调 get_forward_msg 按 id 取转发
+ * 内嵌一段合并转发（展开不用拉取）；config 是适配器的其余配置；inbound 是适配器交出的入站；getForward 与工具一样经平台调 get_forward_msg 按 id 取转发
  */
-async function boot(db: ReturnType<typeof database>) {
+async function boot(db: ReturnType<typeof database>, config: Record<string, unknown> = {}) {
   const server = await startOneBotServer(cleanups);
   let loggedIn = false;
   server.on('connection', ws => {
@@ -117,6 +117,7 @@ async function boot(db: ReturnType<typeof database>) {
   await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
+    ...config,
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   await expect.poll(() => loggedIn).toBe(true);
@@ -147,20 +148,20 @@ async function boot(db: ReturnType<typeof database>) {
   };
 }
 
-/** 入站带的各段转发，连同收到它的会话 */
+/** 入站带的各段转发，连同收到它的会话与带着它的那条消息的 id */
 const forwardsOf = (inbound: IncomingMessage[]) =>
-  inbound.flatMap(msg => (msg.forwards ?? []).map(forward => ({ id: forward.id, sessionId: msg.sessionId })));
+  inbound.flatMap(msg =>
+    (msg.forwards ?? []).map(forward => ({ id: forward.id, sessionId: msg.sessionId, messageId: msg.messageId })),
+  );
 
-/** 重启之后按 id 取：适配器交出过的每一段转发都取得到展开结果与收到它的会话 */
-async function expectRetrievable(
-  restarted: Awaited<ReturnType<typeof boot>>,
-  forwards: Array<{ id: string; sessionId: string }>,
-) {
-  for (const { id, sessionId } of forwards) {
+/** 重启之后按 id 取：适配器交出过的每一段转发都取得到展开结果、收到它的会话与带着它的那条消息的 id */
+async function expectRetrievable(restarted: Awaited<ReturnType<typeof boot>>, forwards: ReturnType<typeof forwardsOf>) {
+  for (const { id, sessionId, messageId } of forwards) {
     expect(await restarted.getForward(sessionId, id)).toMatchObject({
       __aalisForwardEntry: true,
       fullText: expect.stringContaining(`<${id} 的原文>`),
       sessionIds: [sessionId],
+      messageIds: { [sessionId]: messageId },
     });
   }
 }
@@ -188,6 +189,21 @@ describe('onebot 收到的转发存进记忆服务，重启之后按 id 取得�
     const forwards = forwardsOf(first.inbound);
     expect(forwards.map(f => f.id)).toContain('zz-before');
     await expectRetrievable(await boot(db), forwards);
+  });
+
+  it('关掉展开的只有收件记录：重启之后取得到收到它的会话与带着它的那条消息的 id', async () => {
+    const db = database();
+    const off = { forward: { enabled: false } };
+    const first = await boot(db, off);
+    first.postForward('zz-off');
+    await expect.poll(() => forwardsOf(first.inbound).map(f => f.id)).toEqual(['zz-off']);
+    await first.app.stop();
+    const [{ sessionId, messageId }] = forwardsOf(first.inbound);
+    expect(await (await boot(db, off)).getForward(sessionId, 'zz-off')).toMatchObject({
+      __aalisForwardReceipt: true,
+      sessionIds: [sessionId],
+      messageIds: { [sessionId]: messageId },
+    });
   });
 
   it('记忆服务停用时适配器还有转发条目在写：写完之后记忆服务才关，重启之后按 id 取得到', async () => {
