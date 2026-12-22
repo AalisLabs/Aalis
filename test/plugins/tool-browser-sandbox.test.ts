@@ -25,6 +25,7 @@ const fake = vi.hoisted(() => {
   const launch = vi.fn(async (_options: { args: string[] }) => {
     const page = {
       setDefaultTimeout: () => {},
+      target: () => ({}),
       on: () => {},
       goto: async () => {},
       url: () => 'http://example.zz-test/',
@@ -43,7 +44,7 @@ const fake = vi.hoisted(() => {
       // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
       process: () => null,
       close: async () => {},
-      createBrowserContext: async () => ({ on: () => {}, newPage: async () => page }),
+      createBrowserContext: async () => ({ newPage: async () => page }),
     };
   });
   /** puppeteer 的缓存根：下载之前先在里面建临时目录 */

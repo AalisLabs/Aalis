@@ -27,6 +27,7 @@ import {
   installBundledChrome,
   launchChromium,
   type Page,
+  type Target,
 } from '@aalis/util-chromium';
 import { t } from './texts.js';
 
@@ -48,6 +49,14 @@ interface PageSlot {
   tail: Promise<void>;
   /** 正在这一页上执行或排队、还没停下的调用数，见 usePage；页数到上限时只关它为 0 的页面，见 useOrOpenPage */
   users: number;
+}
+
+/** 正在开的页面；context 与 opened 发出开页命令时才有 */
+interface Opening {
+  owner: string;
+  deleted: boolean;
+  context?: BrowserContext;
+  opened?: Promise<Page>;
 }
 
 /** 下载 Chrome 失败时报错里带的 stderr 结尾长度：命令行失败时先打一整屏用法，报错与调用栈在最后 */
@@ -163,7 +172,9 @@ function runBrowserTools(caps: Caps): void {
    * 正在开的页面与它所属的根会话：开好之前这个会话被删了（见 session:deleted），不登记。还没登记进页面表的这些页面也算进页数，
    * 见 useOrOpenPage
    */
-  const opening = new Set<{ owner: string; deleted: boolean; requested: boolean }>();
+  const opening = new Set<Opening>();
+  /** 宿主自己开的页面的目标，见 closePopup */
+  const hosted = new WeakSet<Target>();
 
   /**
    * 页面与登录态归打开它的根会话：子会话取根会话，与它共用。会话管理不在、会话不在会话表里（工作流、mcp-server 等）时按调用所在的
@@ -187,26 +198,32 @@ function runBrowserTools(caps: Caps): void {
   function contextOf(b: Browser, owner: string): Promise<BrowserContext> {
     const held = contexts.get(owner);
     if (held) return held;
-    const created = b.createBrowserContext({ downloadBehavior: { policy: 'deny' } }).then(context => {
-      // 网页自己开出的窗口（window.open、target=_blank，连同这样开出的窗口再开的）随即关掉：它们不进页面表，工具取不到也关不掉，
-      // 开着会一直留到浏览器关闭。按开启者认：宿主开的页面没有开启者。不听页面的 popup 事件：新窗口开出来的同一拍里又开窗的，
-      // puppeteer 查监听时还来不及给它挂上
-      context.on('targetcreated', target => {
-        const opener = target.opener();
-        if (!opener) return;
-        logger.debug(`关掉 ${opener.url().slice(0, 200)} 开出的新窗口`);
-        void target
-          .page()
-          .then(page => page?.close())
-          .catch(() => {});
-      });
-      return context;
-    });
+    const created = b.createBrowserContext({ downloadBehavior: { policy: 'deny' } });
     contexts.set(owner, created);
     created.catch(() => {
       if (contexts.get(owner) === created) contexts.delete(owner);
     });
     return created;
+  }
+
+  /**
+   * 会话的上下文里只留宿主开的页面，别的随即关掉：网页自己开出的窗口（window.open、target=_blank，连同这样开出的窗口再开的）不进
+   * 页面表，工具取不到也关不掉，开着会一直留到浏览器关闭。不按开启者认：开它的页面可能已经关掉，这时没有开启者。宿主开的页面在
+   * 开页返回之前就报上来，等这个上下文里在途的开页都落定再认。浏览器自带的那一页在没有 id 的默认上下文里，网页预渲染的页面
+   * （有 subtype）与预渲染它的网页同在一个标签页，都不动。
+   * 不经 target.page() 关：它要等渲染进程作答，而载入提交之前 Chrome 压着发给渲染进程的命令不送，网址不应答时一直等不到
+   */
+  async function closePopup(target: Target): Promise<void> {
+    const context = target.browserContext();
+    if (target.type() !== 'page' || !context.id) return;
+    const opener = target.opener()?.url().slice(0, 200) ?? '网页';
+    await Promise.allSettled([...opening].map(pending => pending.context === context && pending.opened));
+    if (hosted.has(target)) return;
+    const session = await target.createCDPSession();
+    const { targetInfo } = await session.send('Target.getTargetInfo');
+    if (targetInfo.subtype) return session.detach();
+    logger.debug(`关掉 ${opener} 开出的新窗口`);
+    await session.connection()?.send('Target.closeTarget', { targetId: targetInfo.targetId });
   }
 
   function forgetPage(id: string) {
@@ -395,6 +412,8 @@ function runBrowserTools(caps: Caps): void {
         protocolTimeout: config.defaultTimeout * 2,
         sandbox: config.sandbox,
         signal: lifecycle.use.signal,
+        // 窗口这时自己关掉了的，关它会失败
+        onTarget: target => void closePopup(target).catch(() => {}),
         logger,
       });
       logger.info('浏览器已启动');
@@ -471,7 +490,7 @@ function runBrowserTools(caps: Caps): void {
     }
 
     // 所属的根会话先定下：下面要等关页面、启动浏览器、建上下文与开页面，这期间会话可能被删
-    const pending = { owner, deleted: false, requested: false };
+    const pending: Opening = { owner, deleted: false };
     let closingLate = false;
     opening.add(pending);
     try {
@@ -501,8 +520,12 @@ function runBrowserTools(caps: Caps): void {
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
       const context = await abortable(contextOf(b, pending.owner), signal);
       if (pending.deleted) throw new Error('调用所在的会话已删除');
-      pending.requested = true;
-      const opened = context.newPage({ type: 'window' });
+      const opened = context.newPage({ type: 'window' }).then(page => {
+        hosted.add(page.target());
+        return page;
+      });
+      pending.context = context;
+      pending.opened = opened;
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
       let page: Page;
       try {
@@ -766,8 +789,12 @@ function runBrowserTools(caps: Caps): void {
       try {
         await usePage(pageId, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
-          // 页面响应按键时可能把选择器和焦点一起移走，始终核对最初的元素。
-          const target = await send('$', () => slot.page.$(selector));
+          // 页面响应按键时可能把选择器和焦点一起移走，始终核对最初的元素。元素在隔离环境里取，核对随之在那里执行：
+          // 网页改写 focus、matches 等，影响不到结果，抛出多长的错也不会传回来
+          const target = await send('$', async () => {
+            const root = await isolatedWorld(slot.page).evaluateHandle(() => document);
+            return root.$(selector).finally(() => root.dispose());
+          });
           if (!target) throw new Error(`未找到元素：${selector}`);
           const prepare = async (action: 'selectAll' | 'focus' | 'check') => {
             callCtx.signal?.throwIfAborted();
@@ -932,7 +959,7 @@ function runBrowserTools(caps: Caps): void {
           type: 'object',
           properties: {
             pageId: { type: 'string', description: '页面 ID' },
-            limit: { type: 'integer', description: '返回链接数量上限（默认 50）' },
+            limit: { type: 'integer', description: `返回链接数量上限（默认 50，最多 ${MAX_LINKS}）` },
           },
           required: ['pageId'],
         },
@@ -943,23 +970,10 @@ function runBrowserTools(caps: Caps): void {
       const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        if (limit < 0) return JSON.stringify({ error: '链接数量上限须为非负整数' });
+        if (limit < 0 || limit > MAX_LINKS)
+          return JSON.stringify({ error: `链接数量上限须为 0 到 ${MAX_LINKS} 的整数` });
         return await usePage(pageId, slot, callCtx.signal, async send => {
-          const links = await send('evaluate', () =>
-            slot.page.evaluate((max: number) => {
-              const anchors = Array.from(document.querySelectorAll('a[href], svg a[xlink\\:href]'));
-              return anchors.slice(0, max).map(a => {
-                const html = a instanceof HTMLAnchorElement;
-                const text = html ? a.innerText : a.textContent;
-                return {
-                  text: Array.from((text ?? '').trim())
-                    .slice(0, 100)
-                    .join(''),
-                  href: html ? a.href : (a.getAttribute('href') ?? a.getAttribute('xlink:href')),
-                };
-              });
-            }, limit),
-          );
+          const links = await send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedLinks, limit));
           slot.lastAccess = Date.now();
           return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`) });
         });
@@ -1010,7 +1024,7 @@ function runBrowserTools(caps: Caps): void {
       if (pending.owner !== sessionId) continue;
       pending.deleted = true;
       // 开页可能先于上下文关闭返回。把名额交给正在关闭的上下文，开页结束时不再释放它。
-      if (context && pending.requested) {
+      if (context && pending.opened) {
         opening.delete(pending);
         occupied.add(pending);
       }
@@ -1041,12 +1055,12 @@ function runBrowserTools(caps: Caps): void {
 // ──────────── 辅助函数 ────────────
 
 /**
- * 页面的隔离环境：DOM 与网页共用，String、Array 等内建各有一份，网页改写自己的影响不到。标题与正文在这里面截断之后才交回，
+ * 页面的隔离环境：DOM 与网页共用，String、Array 等内建各有一份，网页改写自己的影响不到。标题、正文与链接在这里面截断之后才交回，
  * 网页给多长都由渲染它的进程承担，宿主只收截断后的。puppeteer 的 page.title() 就在它里面执行；公开的 evaluate 都在网页自己的
  * 环境里执行，取它的 isolatedRealm 没有写进公开的类型
  */
-function isolatedWorld(page: Page): Pick<Page, 'evaluate'> {
-  return (page.mainFrame() as unknown as { isolatedRealm(): Pick<Page, 'evaluate'> }).isolatedRealm();
+function isolatedWorld(page: Page): Pick<Page, 'evaluate' | 'evaluateHandle'> {
+  return (page.mainFrame() as unknown as { isolatedRealm(): ReturnType<typeof isolatedWorld> }).isolatedRealm();
 }
 
 /** 在页面里执行：标题的前 300 字，防超长 <title> 夹带注入。按码点算，300 个码点至多 600 个码元，不展开整个标题 */
@@ -1063,6 +1077,26 @@ const clippedText = (max: number, selector?: string) => {
   for (const char of text) if (++count <= max) end += char.length;
   return end === text.length ? text : `${text.slice(0, end)}\n... [内容已截断，共 ${count} 字符]`;
 };
+
+/** browser_get_links 一次最多取几个链接 */
+const MAX_LINKS = 1000;
+
+/** 在页面里执行：前 max 个链接的文字（前 100 字）与地址，地址超过 2000 字的截断、写明原来多长 */
+const clippedLinks = (max: number) =>
+  Array.from(document.querySelectorAll('a[href], svg a[xlink\\:href]'))
+    .slice(0, max)
+    .map(a => {
+      const html = a instanceof HTMLAnchorElement;
+      const text = html ? a.innerText : a.textContent;
+      const href = html ? a.href : (a.getAttribute('href') ?? a.getAttribute('xlink:href')!);
+      const cut = Array.from(href.slice(0, 4000)).slice(0, 2000).join('');
+      return {
+        text: Array.from((text ?? '').trim())
+          .slice(0, 100)
+          .join(''),
+        href: cut.length === href.length ? href : `${cut}... [地址已截断、打不开，共 ${href.length} 字符]`,
+      };
+    });
 
 /** 发给页面的一步：调用停下了就不发（抛停下的原因），发出的记下名字 */
 type Send = <R>(name: string, run: () => Promise<R>) => Promise<R>;

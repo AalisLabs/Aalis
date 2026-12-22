@@ -42,7 +42,7 @@ import { createRequire } from 'node:module';
 // biome-ignore lint/style/noRestrictedImports: puppeteer 的配置里没给临时目录时取系统临时目录，用户数据目录建在那里
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { Browser, Configuration } from 'puppeteer';
+import type { Browser, Configuration, Target } from 'puppeteer';
 
 export interface ChromiumLaunchOptions {
   headless: boolean | 'shell';
@@ -64,6 +64,11 @@ export interface ChromiumLaunchOptions {
    * 失败；交进来时已断开的不启动。启动完成（第一个页面开出来）之后不再理会，关浏览器经 closeChromium（先体面关）
    */
   signal?: AbortSignal;
+  /**
+   * 浏览器里每出现一个目标（标签页、页面、iframe、worker）就交给它一次，不等目标有网址：puppeteer 的 targetcreated 要等到有了
+   * 网址才发，网页开出的窗口在载入提交之前没有
+   */
+  onTarget?: (target: Target) => void;
   /**
    * 删不掉用户数据目录（目录留在了临时目录里）或 Chrome 进程单例的目录、读不了进程单例的链接、closeChromium 关这个浏览器出错时
    * 记一条告警
@@ -147,6 +152,10 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
       pipe: true,
       // 第一个页面由这里等，见文件头
       waitForInitialPage: false,
+      targetFilter: target => {
+        opts.onTarget?.(target);
+        return true;
+      },
       userDataDir,
       signal: killSwitch.signal,
     });

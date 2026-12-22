@@ -55,6 +55,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     fn(el, action),
   );
   const dispose = vi.fn(async () => {});
+  const releaseDocument = vi.fn();
   const capture = deferred<boolean>(),
     resume = deferred();
   const close = vi.fn(async () => {
@@ -63,7 +64,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   const closeContext = vi.fn(async () => {
     open--;
   });
-  // 标题与正文在隔离环境里取：在这份 document 上照常执行
+  // 标题、正文、链接与要输入的元素在隔离环境里取：在这份 document 上照常执行
   Object.defineProperty(document.body, 'innerText', { configurable: true, get: () => `正文 ${url}` });
   const main = {
     isolatedRealm: () => ({
@@ -71,6 +72,15 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
         document.title = title ?? url;
         return fn(...args);
       },
+      evaluateHandle: async () => ({
+        $: async (selector: string) => {
+          focused = selector;
+          const root = document.body.firstElementChild?.shadowRoot ?? document;
+          const el = root.querySelector(selector);
+          return el && { evaluate: evaluate.bind(null, el), dispose };
+        },
+        dispose: releaseDocument,
+      }),
     }),
   };
   let navigated: (frame: object) => void;
@@ -85,17 +95,11 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       if (event === 'close') closed = listener;
     },
     setDefaultTimeout: () => {},
+    target: () => ({}),
     goto: async (u: string) => {
       url = u;
     },
     url: () => url,
-    evaluate: async (fn: (limit: number) => unknown, limit: number) => fn(limit),
-    $: async (selector: string) => {
-      focused = selector;
-      const root = document.body.firstElementChild?.shadowRoot ?? document;
-      const el = root.querySelector(selector);
-      return el && { evaluate: evaluate.bind(null, el), dispose };
-    },
     async bringToFront() {},
     waitForSelector: async () => {
       throw new Error('等待超时');
@@ -130,7 +134,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     open++;
     return { ...page };
   });
-  const createBrowserContext = vi.fn(async () => ({ on: () => {}, newPage, close: closeContext }));
+  const createBrowserContext = vi.fn(async () => ({ newPage, close: closeContext }));
   const browser = {
     connected: true,
     on: () => {},
@@ -151,6 +155,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     inputs,
     evaluate,
     dispose,
+    releaseDocument,
     type: (selector: string, text = 'a', id = pageId) => call('type', { pageId: id, selector, clear: false, text }),
     newPage,
     createBrowserContext,
@@ -332,6 +337,13 @@ it('标题和链接文字按码点保留完整的边界字符', async () => {
   link.innerText = `${'x'.repeat(99)}𠀀字`;
   document.body.append(link);
   expect((await call('get_links', { pageId })).links).toContain(`"text":"${'x'.repeat(99)}𠀀"`);
+});
+it('链接数量上限最多 1000，超过的报错', async () => {
+  const { call, pageId } = await setup();
+  document.body.innerHTML = '<svg><a href="/x"/></svg>'.repeat(1001);
+  const { links } = await call('get_links', { pageId, limit: 1000 });
+  expect(JSON.parse(links.split('\n---\n')[1])).toHaveLength(1000);
+  expect(await call('get_links', { pageId, limit: 1001 })).toEqual({ error: '链接数量上限须为 0 到 1000 的整数' });
 });
 it.each([true, false])('截图返回捕获时的地址和图片，仅存入附件时带引用，服务在场 %s', async storage => {
   const { handlers, pageId, navigate, resume } = await setup({}, storage);
@@ -532,7 +544,7 @@ it('输入框不存在时返回选择器，不向页面发键', async () => {
 });
 
 it('选择器和焦点一起移到另一个输入框时，停止输入和提交', async () => {
-  const { pageId, call, inputs, pressed, dispose } = await setup();
+  const { pageId, call, inputs, pressed, dispose, releaseDocument } = await setup();
   document.body.innerHTML = twoInputs;
   const first = document.getElementById('a')!;
   const next = document.getElementById('b')!;
@@ -548,6 +560,7 @@ it('选择器和焦点一起移到另一个输入框时，停止输入和提交'
   expect(inputs).toEqual({ '.target': 'a' });
   expect(pressed).toEqual([]);
   expect(dispose).toHaveBeenCalledOnce();
+  expect(releaseDocument).toHaveBeenCalledOnce();
 });
 
 it('文字和数字输入框在选择器不再匹配时仍向原框输入', async () => {

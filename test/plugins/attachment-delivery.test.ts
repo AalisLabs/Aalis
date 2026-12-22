@@ -31,7 +31,7 @@ vi.mock('@aalis/util-chromium', async importOriginal => ({
     on() {},
     close: async () => {},
     process: () => null,
-    createBrowserContext: async () => ({ on() {}, newPage, close: async () => {} }),
+    createBrowserContext: async () => ({ newPage, close: async () => {} }),
   }),
 }));
 const apps: App[] = [];
@@ -40,12 +40,20 @@ afterEach(async () => {
   newPage.mockReset();
 });
 const url = 'https://example.invalid/';
+/** 页面的隔离环境：标题、正文与链接经 evaluate 取，要输入的元素从 document 的句柄上取 */
+const isolated = (evaluate: (...args: never[]) => Promise<unknown>, element?: object) => () => ({
+  isolatedRealm: () => ({
+    evaluate,
+    evaluateHandle: async () => ({ $: async () => element, dispose: async () => {} }),
+  }),
+});
 const page = () => ({
   setDefaultTimeout() {},
+  target: () => ({}),
   on() {},
   goto: async () => {},
   url: () => url,
-  mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async () => 'page' }) }),
+  mainFrame: isolated(async () => 'page'),
   close: vi.fn(async () => {}),
   bringToFront: async () => {},
   screenshot: async () => new Uint8Array([1]),
@@ -221,12 +229,14 @@ it('点击和提交表单后分别刷新页面信息', async () => {
   let current = url;
   newPage.mockResolvedValueOnce({
     ...page(),
-    mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async () => (current === url ? '首页' : '表单') }) }),
+    mainFrame: isolated(async () => (current === url ? '首页' : '表单'), {
+      evaluate: async () => {},
+      dispose: async () => {},
+    }),
     url: () => current,
     click: async () => {
       current = `${url}form`;
     },
-    $: async () => ({ evaluate: async () => {}, dispose: async () => {} }),
     keyboard: {
       type: async () => {},
       press: async (key: string) => {
@@ -263,9 +273,10 @@ it('链接上限为零不应返回链接', async () => {
     href = url;
   }
   vi.stubGlobal('HTMLAnchorElement', Anchor);
-  vi.stubGlobal('document', { querySelectorAll: () => [new Anchor()], body: { innerText: '' } });
+  vi.stubGlobal('document', { querySelectorAll: () => [new Anchor()], title: '', body: { innerText: '' } });
   try {
-    newPage.mockResolvedValueOnce({ ...page(), evaluate: async (fn: (n?: number) => unknown, n?: number) => fn(n) });
+    const evaluate = async (fn: (n?: number) => unknown, n?: number) => fn(n);
+    newPage.mockResolvedValueOnce({ ...page(), mainFrame: isolated(evaluate) });
     const { pageId } = await call('browser_navigate', { url });
     expect(pageId).toBeTruthy();
     const result = await call('browser_get_links', { pageId, limit: 0 });
@@ -284,7 +295,7 @@ it('清空输入栏后提交空串，不能提交原来的值', async () => {
     submitted: string | undefined;
   newPage.mockResolvedValueOnce({
     ...page(),
-    $: async () => ({
+    mainFrame: isolated(async () => 'page', {
       evaluate: async (_fn: unknown, action: string) => {
         selected = action === 'selectAll';
       },

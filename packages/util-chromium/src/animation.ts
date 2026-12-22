@@ -29,22 +29,37 @@ export interface FramesResult {
 }
 
 /**
- * 暂停两套时钟，顺带数动画数与声明时长：各动画的开始加单次时长乘次数，取最晚结束的，无限循环按一遍计。CSS 按
- * delay + duration × iterations；SMIL 按 getStartTime + getSimpleDuration × repeatCount，开始在零之前的（错开相位的循环）从零算起、
- * 录得满一遍，不会自己开始的（等点击等，getStartTime 抛错）不算。
+ * 暂停两套时钟，顺带数动画数与声明时长：SMIL、CSS、WAAPI 的动画各算各的，取最晚的那个，一个取不到不影响别的。
+ * - 有尽头的录到它结束：开始加单次时长乘次数；SMIL 写了 repeatDur 的到它为止，两样都写取先到的。从开始算起不满 1 秒的录满 1 秒：
+ *   到点一下子换上的常写成几毫秒，只录到结束时最后一帧还在它之前。
+ * - 没有尽头的从开始录一遍，在零之前就开始的（错开相位的循环）从零录起、录得满一遍。没有单次时长的（<set> 之类，CSS 的时长为零）
+ *   生效之后不变，一遍按 1 秒。
+ * 不会自己开始的（等点击等，getStartTime 抛错）不算。时长由浏览器解析：getSimpleDuration 只认 dur，没写或写成 indefinite 时抛错，
+ * repeatDur 换到副本的 dur 上取。
  */
 export const PAUSE_AND_PROBE = `(() => {
   let count = 0;
   let max = 0;
+  const include = (start, once, total) => {
+    const end = total < Infinity ? start + Math.max(total, 1000) : Math.max(0, start) + (once < Infinity ? once : 1000);
+    max = Math.max(max, end);
+  };
+  const simple = el => {
+    try { return el.getSimpleDuration() * 1000; } catch { return Infinity; }
+  };
   for (const svg of document.querySelectorAll('svg')) {
     try { svg.pauseAnimations(); } catch {}
   }
   for (const el of document.querySelectorAll('svg :is(animate,animateTransform,animateMotion,set)')) {
     count += 1;
     try {
+      const start = el.getStartTime() * 1000;
+      const once = simple(el);
       const repeat = Number(el.getAttribute('repeatCount'));
-      const passes = repeat > 0 ? repeat : 1;
-      max = Math.max(max, (Math.max(0, el.getStartTime()) + el.getSimpleDuration() * passes) * 1000);
+      const endless = el.hasAttribute('repeatCount') || el.hasAttribute('repeatDur');
+      const repeatDur = el.cloneNode();
+      repeatDur.setAttribute('dur', el.getAttribute('repeatDur'));
+      include(start, once, Math.min(once * (repeat > 0 ? repeat : endless ? Infinity : 1), simple(repeatDur)));
     } catch {}
   }
   for (const a of document.getAnimations()) {
@@ -52,8 +67,8 @@ export const PAUSE_AND_PROBE = `(() => {
       a.pause();
       count += 1;
       const t = a.effect.getComputedTiming();
-      const iters = Number.isFinite(t.iterations) ? t.iterations : 1;
-      max = Math.max(max, (t.delay || 0) + (Number(t.duration) || 0) * iters);
+      const once = Number(t.duration) || Infinity;
+      include(t.delay, once, once * t.iterations);
     } catch {}
   }
   return { count, durationMs: Math.round(max) };

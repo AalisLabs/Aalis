@@ -57,8 +57,10 @@ interface WordDocument {
 
 interface DocState {
   sections: SectionChildren[];
-  /** 列表的个数：紧接着添加的列表项算同一个列表，隔了别的内容的另算一个 */
+  /** 列表的个数，各级分开算，见 listReference */
   lists: number;
+  /** 各级正在接着添加的是第几个列表。添加某一级的项时比它深的各级都结束，隔了别的内容时全部结束 */
+  numbering: number[];
   /** 最近一次添加列表项之后 sections 的长度 */
   listEnd?: number;
   styles: DocStyles;
@@ -215,6 +217,7 @@ export function registerDocxTools(
       const state: DocState = {
         sections: [],
         lists: 0,
+        numbering: [],
         styles: {
           defaultFontFamily: defaults.defaultFont || preset?.defaultFontFamily,
           defaultFontSize: defaults.defaultFontSize || preset?.defaultFontSize,
@@ -544,7 +547,7 @@ export function registerDocxTools(
       function: {
         name: 'doc_add_list',
         description:
-          '向 Word 文档添加有序或无序列表。紧接着再添加的列表项算同一个列表、接着编号，换 level 可以拼出多级列表；中间隔了段落、标题等别的内容的，另从 1 编号。',
+          '向 Word 文档添加有序或无序列表。紧接着再添加的同级项接着编号，换 level 可以拼出多级列表；中间隔了上级的项，或段落、标题等别的内容的，另从 1 编号。',
         parameters: {
           type: 'object',
           properties: {
@@ -563,8 +566,9 @@ export function registerDocxTools(
       const { docId, items, ordered, level = 0 } = args as ListArgs;
       const { state } = documentOf(docId);
       if (level < 0 || level >= LIST_LEVELS) throw new Error(`缩进级别须为 0 到 ${LIST_LEVELS - 1} 的整数`);
-      if (state.listEnd !== state.sections.length) state.lists++;
-      const reference = listReference(ordered ? state.lists : 0);
+      state.numbering.splice(state.listEnd === state.sections.length ? level + 1 : 0);
+      state.numbering[level] ??= ++state.lists;
+      const reference = listReference(ordered ? state.numbering[level] : 0);
 
       for (const item of items) {
         state.sections.push(

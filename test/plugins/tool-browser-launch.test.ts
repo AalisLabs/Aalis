@@ -41,6 +41,7 @@ const fake = vi.hoisted(() => {
     instances.push(state);
     const page = {
       setDefaultTimeout: () => {},
+      target: () => ({}),
       on: () => {},
       goto,
       url: () => 'http://example.zz-test/',
@@ -64,7 +65,7 @@ const fake = vi.hoisted(() => {
         state.closed = true;
         return closeResult();
       },
-      createBrowserContext: async () => ({ on: () => {}, newPage: async () => page }),
+      createBrowserContext: async () => ({ newPage: async () => page }),
     };
   });
   return { launch, goto, closeResult, pageClose, instances };

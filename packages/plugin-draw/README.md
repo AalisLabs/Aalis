@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-draw
 `definePlugin` 默认导出：
 
 - 提供：无
-- uses：`logger`、`lifecycle`、`config`；可选 `tools`、`storage`、`processService`（`process`）、`attachments`（`session-attachments`，画好的图存成会话附件，没有时 `draw_image` 报错）
+- uses：`logger`、`lifecycle`、`config`；可选 `tools`、`storage`、`processService`（`process`）、`attachments`（`session-attachments`，画好的图存成会话附件，没有时 `draw_image` 与 `draw_animation` 报错）
 
 ## 文档
 

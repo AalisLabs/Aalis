@@ -97,29 +97,32 @@ const fake = vi.hoisted(() => {
     const keyboard = { press: step('press', undefined), type: step('type', undefined) };
     return {
       setDefaultTimeout: () => ctl.handedOver?.(),
+      target: () => ({}),
       on: () => {},
       goto: step('goto', null),
       waitForSelector: step('waitForSelector', null),
       url: () => 'http://example.zz-test/',
-      // 标题与正文在隔离环境里取：取正文的带上限
+      // 标题、正文、链接与要输入的元素在隔离环境里取：取正文与链接的带上限
       mainFrame: () => ({
         isolatedRealm: () => ({
           evaluate: (_fn: unknown, max?: number) => (max ? step('evaluate', 'zz-body') : step('title', 'zz'))(),
+          evaluateHandle: async () => ({
+            $: step('$', {
+              evaluate: async (_fn: unknown, action: string) => {
+                if (action === 'selectAll') await step('selectAll', undefined)();
+              },
+              dispose: async () => {},
+            }),
+            dispose: async () => {},
+          }),
         }),
       }),
-      evaluate: step('evaluate', []),
       bringToFront: step('bringToFront', undefined),
       click: step('click', undefined),
       // 输入逐字经键盘发，一个字一步
       keyboard,
       waitForNetworkIdle: step('waitForNetworkIdle', undefined),
-      $: step('$', {
-        screenshot,
-        evaluate: async (_fn: unknown, action: string) => {
-          if (action === 'selectAll') await step('selectAll', undefined)();
-        },
-        dispose: async () => {},
-      }),
+      $: step('$', { screenshot, dispose: async () => {} }),
       screenshot,
       browser: () => browser,
       close: async () => {
@@ -172,7 +175,6 @@ const fake = vi.hoisted(() => {
         if (ctl.contextHangs) await new Promise(() => {});
         const context = { shooting: Promise.resolve() };
         return {
-          on: () => {},
           newPage: async () => {
             await ctl.opening;
             return openPage(browser, context);

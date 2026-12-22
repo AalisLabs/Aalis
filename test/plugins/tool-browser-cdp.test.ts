@@ -1,5 +1,6 @@
 import { createContext, runInContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -14,8 +15,9 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 要靠 puppeteer 自己的行为才守得住的两件事：
-// - 网页开出的新窗口，连同新窗口再开的，都随即关掉：哪一层的新窗口 puppeteer 会报、什么时候报，由它自己定；
-// - 标题与正文在网页的隔离环境里截断之后才交回宿主：宿主从连接上收到多长，网页改写 String、Array 等内建影响不到。
+// - 网页开出的新窗口，连同新窗口再开的，都随即关掉，宿主自己开的页面一个都不误关：哪一层的窗口 puppeteer 会报、什么时候报、
+//   开页返回与报上来谁先谁后，由它自己定；
+// - 标题、正文与链接在网页的隔离环境里截断之后才交回宿主：宿主从连接上收到多长，网页改写 String、Array 等内建影响不到。
 // 不开浏览器：真的 puppeteer 接一条 CDP 连接的替身，插件照常开页、导航。替身按收到的顺序作答，交来求值的函数在 node:vm 里
 // 真的执行，网页自己的环境与隔离环境各是一个 vm 上下文，共用一个 document。
 // ════════════════════════════════════════════════════════════
@@ -31,50 +33,100 @@ vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
 const PAGE_WORLD = 1;
 const ISOLATED_WORLD = 2;
 
+/** 普通链接；SVG 的不是它，地址从属性上取 */
+class Anchor {
+  constructor(
+    readonly href: string,
+    readonly innerText = '链接',
+  ) {}
+}
+
+interface OpenOptions {
+  opener: string;
+  url: string;
+  context: string;
+}
+
 class FakeChrome {
   onmessage?: (message: string) => void;
   onclose?: () => void;
   /** 收到关闭命令的窗口，按先后 */
   closed: string[] = [];
-  /** 求值交回宿主的字符串，最长的有多长 */
+  /** 求值交回宿主的内容，最长的有多长：字符串算它自己，别的算 JSON */
   longestReply = 0;
   document: Record<string, unknown> = { title: '标题', body: { innerText: '正文' }, querySelector: () => null };
   /** 网页改写内建：在网页自己的环境里先执行 */
   tamper = '';
-  private windows = 0;
+  /** 开着的窗口所在的浏览器上下文 */
+  private windows = new Map<string, string>();
+  private contexts = 0;
+  private attached = 0;
   private isolatedName = '';
   private sessions = new Map<string, { target: string; attachPage?: () => void }>();
+  private targets = new Map<string, object>();
+  /** 在等第一次应答的窗口：Chrome 在载入提交之前把发给它的渲染进程的命令压着不送，只有 Target 的命令照答 */
+  private loading = new Set<string>();
 
   close() {}
   private emit(message: object) {
     setImmediate(() => this.onmessage?.(JSON.stringify(message)));
   }
 
-  /** 开一个窗口：标签页目标下面挂页面目标；openerId 是开它的窗口，没有的是宿主开的 */
-  open(openerId?: string): string {
-    const id = `T${++this.windows}`;
-    const info = {
-      attached: true,
-      url: 'about:blank',
-      title: '',
-      browserContextId: 'CTX',
-      canAccessOpener: !!openerId,
-    };
-    const attached = (sessionId: string, targetInfo: object, parent?: string) =>
-      this.emit({
-        sessionId: parent,
-        method: 'Target.attachedToTarget',
-        params: { sessionId, targetInfo, waitingForDebugger: false },
-      });
+  /** 在标签页下面挂一个页面目标：窗口自己的那个，或它预渲染的（subtype） */
+  private attachPage(id: string, tab: string, info: object) {
+    const targetInfo = { attached: true, title: '', canAccessOpener: false, targetId: id, type: 'page', ...info };
+    this.targets.set(id, targetInfo);
+    this.sessions.set(`page-${id}`, { target: id });
+    this.emit({
+      sessionId: `tab-${tab}`,
+      method: 'Target.attachedToTarget',
+      params: { sessionId: `page-${id}`, targetInfo, waitingForDebugger: false },
+    });
+  }
+
+  /**
+   * 开一个窗口：标签页目标下面挂页面目标。opener 是开它的窗口，没有的是宿主开的；开它的窗口已关掉时，浏览器报上来的页面目标
+   * 同样没有开启者。网址在载入提交之前是空串，一直不应答、应答是下载或 204 的一直是空串
+   */
+  open({ opener, url = 'about:blank', context = this.windows.get(opener ?? '') ?? 'CTX1' }: Partial<OpenOptions> = {}) {
+    const id = `T${this.windows.size + 1}`;
+    this.windows.set(id, context);
+    if (!url) this.loading.add(id);
     this.sessions.set(`tab-${id}`, {
       target: `tab-${id}`,
       attachPage: () => {
-        this.sessions.set(`page-${id}`, { target: id });
-        attached(`page-${id}`, { ...info, targetId: id, type: 'page', openerId }, `tab-${id}`);
+        const openerId = opener && !this.closed.includes(opener) ? opener : undefined;
+        this.attachPage(id, id, { url, browserContextId: context, openerId });
       },
     });
-    attached(`tab-${id}`, { ...info, targetId: `tab-${id}`, type: 'tab' });
+    const targetInfo = { attached: true, url, title: '', browserContextId: context, canAccessOpener: false };
+    this.emit({
+      method: 'Target.attachedToTarget',
+      params: {
+        sessionId: `tab-${id}`,
+        targetInfo: { ...targetInfo, targetId: `tab-${id}`, type: 'tab' },
+        waitingForDebugger: false,
+      },
+    });
     return id;
+  }
+
+  /** 窗口 tab 里的网页带出另一个页面类目标，同在一个标签页下面：预渲染的网页（subtype），或嵌着的查看器（webview） */
+  attachInside(tab: string, id: string, info: { type?: string; subtype?: string }) {
+    this.attachPage(id, tab, { url: 'https://inside.invalid/', browserContextId: this.windows.get(tab), ...info });
+  }
+
+  /** 窗口关掉了 */
+  detach(id: string) {
+    const detached = (sessionId: string, targetId: string, parent?: string) =>
+      this.emit({ sessionId: parent, method: 'Target.detachedFromTarget', params: { sessionId, targetId } });
+    detached(`page-${id}`, id, `tab-${id}`);
+    detached(`tab-${id}`, `tab-${id}`);
+  }
+
+  /** 浏览器进程退出 */
+  exit() {
+    this.onclose?.();
   }
 
   private evaluate(params: {
@@ -82,12 +134,15 @@ class FakeChrome {
     executionContextId: number;
     arguments: { value: unknown }[];
   }) {
-    const world = createContext({ document: this.document });
+    const world = createContext({ document: this.document, HTMLAnchorElement: Anchor });
     if (params.executionContextId === PAGE_WORLD) runInContext(this.tamper, world);
     try {
       const fn = runInContext(`(${params.functionDeclaration}\n)`, world) as (...args: unknown[]) => unknown;
       const value = fn(...params.arguments.map(arg => arg.value));
-      if (typeof value === 'string') this.longestReply = Math.max(this.longestReply, value.length);
+      this.longestReply = Math.max(
+        this.longestReply,
+        (typeof value === 'string' ? value : JSON.stringify(value)).length,
+      );
       return { result: { type: typeof value, value } };
     } catch (err) {
       const exception = { type: 'object', subtype: 'error', className: 'Error', description: `${err}\n` };
@@ -101,30 +156,36 @@ class FakeChrome {
     const session = this.sessions.get(sessionId);
     const target = session?.target ?? '';
     const event = (name: string, body: object) => this.emit({ sessionId, method: name, params: body });
+    if (this.loading.has(target) && !method.startsWith('Target.')) return;
     switch (method) {
       case 'Browser.getVersion':
         return reply({ product: 'Chrome/1', userAgent: 'x', protocolVersion: '1.3', revision: '', jsVersion: '' });
       case 'Target.getBrowserContexts':
         return reply({ browserContextIds: [] });
       case 'Target.createBrowserContext':
-        return reply({ browserContextId: 'CTX' });
+        return reply({ browserContextId: `CTX${++this.contexts}` });
       case 'Target.createTarget':
-        return reply({ targetId: this.open() });
+        return reply({ targetId: this.open({ context: params.browserContextId }) });
       case 'Target.setAutoAttach':
         reply();
         return session?.attachPage?.();
+      case 'Target.attachToTarget': {
+        const attached = `more-${++this.attached}`;
+        this.sessions.set(attached, { target: params.targetId });
+        const targetInfo = this.targets.get(params.targetId);
+        this.emit({
+          method: 'Target.attachedToTarget',
+          params: { sessionId: attached, targetInfo, waitingForDebugger: false },
+        });
+        return reply({ sessionId: attached });
+      }
+      case 'Target.getTargetInfo':
+        return reply({ targetInfo: this.targets.get(target) });
       case 'Target.closeTarget': {
         const closing = params.targetId as string;
         this.closed.push(closing);
         reply({ success: true });
-        const detached = (child: string, childTarget: string, parent?: string) =>
-          this.emit({
-            sessionId: parent,
-            method: 'Target.detachedFromTarget',
-            params: { sessionId: child, targetId: childTarget },
-          });
-        detached(`page-${closing}`, closing, `tab-${closing}`);
-        return detached(`tab-${closing}`, `tab-${closing}`);
+        return this.detach(closing);
       }
       case 'Page.getFrameTree':
         return reply({ frameTree: { frame: { id: target, loaderId: 'L0', url: 'about:blank', securityOrigin: '' } } });
@@ -171,43 +232,197 @@ afterEach(async () => {
 });
 
 async function setup(config: Record<string, unknown> = {}) {
-  const chrome = new FakeChrome();
-  launch.mockImplementation(() => puppeteer.connect({ transport: chrome as never, protocolTimeout: 20_000 }));
+  // 每一代浏览器一个替身，chrome 是最近启动的那个
+  const chromes: FakeChrome[] = [];
+  launch.mockImplementation(({ onTarget }: { onTarget(target: unknown): void }) => {
+    const chrome = new FakeChrome();
+    chromes.push(chrome);
+    const targetFilter = (target: unknown) => {
+      onTarget(target);
+      return true;
+    };
+    return puppeteer.connect({ transport: chrome as never, protocolTimeout: 20_000, targetFilter });
+  });
   app = new App({ logger: silentLogger() });
   provideEvents(app);
   const { service, handlers } = recordTools();
-  const host = app.bind({ provide });
+  const host = app.bind({ provide, events });
   host.provide.use(tools, service);
   panels = pageHost();
   host.provide.use(webuiServer, panels.service);
   host.provide.use(network, { publicProxy: async () => 'stub' } as never);
   await app.plugins.register(browserPlugin, { executablePath: process.execPath, maxPages: 2, ...config });
   await vi.waitFor(() => expect(handlers.has('browser_navigate')).toBe(true));
-  const call = async (name: string, args: Record<string, unknown>) =>
-    JSON.parse(String(await handlers.get(name)!(args, toolContext({ sessionId: 's' })))) as Record<string, unknown>;
-  return { chrome, call };
+  const call = async (name: string, args: Record<string, unknown>, sessionId = 's', signal?: AbortSignal) =>
+    JSON.parse(String(await handlers.get(name)!(args, toolContext({ sessionId, signal })))) as Record<string, unknown>;
+  const navigate = (sessionId?: string, signal?: AbortSignal) =>
+    call('browser_navigate', { url: URL }, sessionId, signal);
+  // 会话 s 已开着一个页面，窗口是 T1
+  const { pageId } = await navigate();
+  return { chromes, chrome: chromes[0], call, navigate, pageId, host };
 }
+
+/** 收到开页命令时先扣住：交回之前浏览器那边的事由用例排，release 之后照常开出 */
+function holdCreate(chrome: FakeChrome) {
+  const held: Array<() => void> = [];
+  const send = chrome.send.bind(chrome);
+  chrome.send = raw => {
+    if (JSON.parse(raw).method === 'Target.createTarget') held.push(() => send(raw));
+    else send(raw);
+  };
+  return { held, release: () => held.shift()!() };
+}
+
+/** 协议替身上几条来回都走完：该关的都已发出关闭命令 */
+const settled = () => new Promise(resolve => setTimeout(resolve, 60));
 
 describe('网页开出的新窗口', () => {
   it('新窗口再开出的窗口也随即关掉，开它们的页面照常可用、不占页数', async () => {
-    const { chrome, call } = await setup();
-    const opener = await call('browser_navigate', { url: URL });
+    const { chrome, call, navigate, pageId } = await setup();
     // 网页里：const w = window.open(''); w.open('').open('')，同一拍里开出三层
-    const first = chrome.open('T1');
-    const second = chrome.open(first);
-    const third = chrome.open(second);
+    const first = chrome.open({ opener: 'T1' });
+    const second = chrome.open({ opener: first });
+    const third = chrome.open({ opener: second });
     await vi.waitFor(() => expect([...chrome.closed].sort()).toEqual([first, second, third]));
-    expect(await call('browser_get_text', { pageId: opener.pageId })).toMatchObject({
-      text: expect.stringContaining('正文'),
-    });
+    expect(await call('browser_get_text', { pageId })).toMatchObject({ text: expect.stringContaining('正文') });
     // 上限是 2：新窗口不占页数，再开一页不关掉最早的那一页；宿主自己开的页面不当成新窗口关
-    expect(await call('browser_navigate', { url: URL })).not.toHaveProperty('closedPageId');
+    expect(await navigate()).not.toHaveProperty('closedPageId');
     expect(await panels.data('browser', 'pages')).toHaveLength(2);
     expect(chrome.closed).toHaveLength(3);
   });
+
+  it('网址还没应答的（或应答是下载、204，一直没有网址）不等它载入就关掉', async () => {
+    const { chrome } = await setup();
+    const popup = chrome.open({ opener: 'T1', url: '' });
+    await vi.waitFor(() => expect(chrome.closed).toEqual([popup]));
+  });
+
+  it('页面关掉的同一刻开出的窗口，报上来时已没有开启者：照样关掉', async () => {
+    const { chrome, call, pageId } = await setup();
+    const send = chrome.send.bind(chrome);
+    let popup = '';
+    // 浏览器收到关闭命令之前，网页的定时器刚开出一个窗口
+    chrome.send = raw => {
+      if (!popup && JSON.parse(raw).method === 'Target.closeTarget') popup = chrome.open({ opener: 'T1' });
+      send(raw);
+    };
+    expect(await call('browser_close_page', { pageId })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(chrome.closed).toEqual(['T1', popup]));
+  });
+
+  it('同一会话同时开几页，途中网页又开出窗口：宿主的页面都留着，只关掉新窗口', async () => {
+    const { chrome, navigate } = await setup({ maxPages: 4 });
+    const { held, release } = holdCreate(chrome);
+    const opening = [navigate(), navigate()];
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    // 新窗口先报上来，这时两页都在开
+    const popup = chrome.open({ opener: 'T1' });
+    await settled();
+    release();
+    await settled();
+    release();
+    for (const page of await Promise.all(opening)) expect(page).toHaveProperty('pageId');
+    await vi.waitFor(() => expect(chrome.closed).toEqual([popup]));
+    await settled();
+    expect(chrome.closed).toEqual([popup]);
+    expect(await panels.data('browser', 'pages')).toHaveLength(3);
+  });
+
+  it('别的会话的页面一直没开好，不耽误关这个会话的新窗口', async () => {
+    const { chrome, navigate } = await setup({ maxPages: 3 });
+    const { held, release } = holdCreate(chrome);
+    const other = navigate('other');
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    const popup = chrome.open({ opener: 'T1' });
+    await vi.waitFor(() => expect(chrome.closed).toEqual([popup]));
+    release();
+    expect(await other).toHaveProperty('pageId');
+    await settled();
+    expect(chrome.closed).toEqual([popup]);
+  });
+
+  it('开页途中调用停下的，迟到的那一页只关一次', async () => {
+    const { chrome, navigate } = await setup();
+    const { held, release } = holdCreate(chrome);
+    const stop = new AbortController();
+    const late = navigate('s', stop.signal);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    stop.abort(new Error('停下'));
+    expect(await late).toHaveProperty('error');
+    release();
+    await vi.waitFor(() => expect(chrome.closed).toEqual(['T2']));
+    await settled();
+    expect(chrome.closed).toEqual(['T2']);
+  });
+
+  it('开页失败、窗口却开出来了的，也关掉', async () => {
+    const { chrome, navigate } = await setup();
+    const send = chrome.send.bind(chrome);
+    chrome.send = raw => {
+      const { id, method, params } = JSON.parse(raw);
+      if (method !== 'Target.createTarget') return send(raw);
+      chrome.open({ context: params.browserContextId });
+      setImmediate(() => chrome.onmessage?.(JSON.stringify({ id, error: { code: -32000, message: '开页失败' } })));
+    };
+    expect(await navigate()).toMatchObject({ error: expect.stringContaining('开页失败') });
+    await vi.waitFor(() => expect(chrome.closed).toEqual(['T2']));
+  });
+
+  it('开页途中会话被删：这次报错，之后同一会话重开的页面不误关、它的新窗口照样关', async () => {
+    const { chrome, navigate, host } = await setup();
+    const { held, release } = holdCreate(chrome);
+    const late = navigate();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await host.events.use.emit('session:deleted', 's');
+    release();
+    expect(await late).toMatchObject({ error: expect.stringContaining('会话已删除') });
+    const again = navigate();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    release();
+    expect(await again).toHaveProperty('pageId');
+    await settled();
+    expect(chrome.closed).not.toContain('T3');
+    const popup = chrome.open({ opener: 'T3' });
+    await vi.waitFor(() => expect(chrome.closed).toContain(popup));
+    expect(chrome.closed).not.toContain('T3');
+  });
+
+  it('浏览器退出、重新启动之后：重开的页面不误关，它的新窗口照样关', async () => {
+    const { chrome, chromes, navigate } = await setup();
+    chrome.exit();
+    expect(await navigate()).toHaveProperty('pageId');
+    expect(chromes).toHaveLength(2);
+    const popup = chromes[1].open({ opener: 'T1', url: '' });
+    await vi.waitFor(() => expect(chromes[1].closed).toEqual([popup]));
+  });
+
+  it('网页预渲染的、嵌着的查看器，以及浏览器自带的那一页，都不动', async () => {
+    const { chrome, call, pageId } = await setup();
+    chrome.attachInside('T1', 'P1', { subtype: 'prerender' });
+    chrome.attachInside('T1', 'V1', { type: 'webview' });
+    chrome.open({ context: '默认的上下文' });
+    await settled();
+    expect(chrome.closed).toEqual([]);
+    expect(await call('browser_get_text', { pageId })).toMatchObject({ text: expect.stringContaining('正文') });
+  });
+
+  it('新窗口刚开出来就自己关掉了的，不出错', async () => {
+    const { chrome, call, pageId } = await setup();
+    // 关它的命令浏览器回「没有这个目标」
+    const send = chrome.send.bind(chrome);
+    chrome.send = raw => {
+      const { id, method } = JSON.parse(raw);
+      if (method !== 'Target.closeTarget') return send(raw);
+      const error = { code: -32602, message: 'No target with given id found' };
+      setImmediate(() => chrome.onmessage?.(JSON.stringify({ id, error })));
+    };
+    chrome.open({ opener: 'T1' });
+    await settled();
+    expect(await call('browser_get_text', { pageId })).toMatchObject({ text: expect.stringContaining('正文') });
+  });
 });
 
-describe('标题与正文在网页里截断', () => {
+describe('标题、正文与链接在网页里截断', () => {
   /** 网页把截断要用到的内建改成交回几百万字 */
   const TAMPER = `
     const huge = 'x'.repeat(5_000_000);
@@ -218,14 +433,14 @@ describe('标题与正文在网页里截断', () => {
   `;
 
   it('网页给出几百万字、改写了内建，宿主收到的仍只有截断后的；按码点截，正文写明总长', async () => {
-    const { chrome, call } = await setup({ maxContentLength: 1000 });
+    const { chrome, call, navigate } = await setup({ maxContentLength: 1000 });
     chrome.tamper = TAMPER;
     // 每个「𠮷」是一个码点、两个码元；头上的「a」让码元位置与码点错开
     const long = `a${'𠮷'.repeat(2_000_000)}`;
     chrome.document = { title: long, body: { innerText: long }, querySelector: () => ({ textContent: long }) };
     const cut = `a${'𠮷'.repeat(999)}\n... [内容已截断，共 2000001 字符]`;
 
-    const opened = await call('browser_navigate', { url: URL });
+    const opened = await navigate();
     expect(opened).toMatchObject({ title: `a${'𠮷'.repeat(299)}`, text: expect.stringContaining(cut) });
     const { pageId } = opened;
     expect(await call('browser_get_text', { pageId })).toMatchObject({ text: expect.stringContaining(cut) });
@@ -236,10 +451,10 @@ describe('标题与正文在网页里截断', () => {
   });
 
   it('码元数超过上限、码点数没超过的正文原样交回；没有正文、找不到元素照旧交回空文本与报错', async () => {
-    const { chrome, call } = await setup({ maxContentLength: 1000 });
+    const { chrome, call, navigate } = await setup({ maxContentLength: 1000 });
     const text = '𠮷'.repeat(1000);
     chrome.document = { title: text, body: { innerText: text }, querySelector: () => null };
-    const { pageId, ...opened } = await call('browser_navigate', { url: URL });
+    const { pageId, ...opened } = await navigate();
     expect(opened.title).toBe('𠮷'.repeat(300));
     expect(opened.text).toContain(text);
     expect(opened.text).not.toContain('内容已截断');
@@ -248,5 +463,34 @@ describe('标题与正文在网页里截断', () => {
     });
     chrome.document = { title: '', body: null, querySelector: () => null };
     expect(await call('browser_get_text', { pageId })).not.toHaveProperty('error');
+  });
+
+  it('链接的地址超过 2000 字只交前 2000 字、写明原来多长，不超过的与 javascript:、data: 照列', async () => {
+    const { chrome, call, pageId } = await setup();
+    chrome.tamper = TAMPER;
+    const head = 'data:text/csv,';
+    const exact = `https://a.invalid/${'x'.repeat(1982)}`;
+    const svg = (href: string) => ({ textContent: '矢量', getAttribute: () => href });
+    const anchors = [
+      new Anchor(head + 'x'.repeat(20_000_000)),
+      new Anchor(exact),
+      new Anchor(`${exact}y`),
+      new Anchor('javascript:void(0)'),
+      new Anchor('data:,ok'),
+      svg('𠮷'.repeat(2000)),
+      svg('𠮷'.repeat(3_000_000)),
+    ];
+    chrome.document = { title: '', body: null, querySelectorAll: () => anchors };
+    const { links } = await call('browser_get_links', { pageId });
+    expect(JSON.parse(String(links).split('\n---\n')[1])).toEqual([
+      { text: '链接', href: `${head}${'x'.repeat(1986)}... [地址已截断、打不开，共 20000014 字符]` },
+      { text: '链接', href: exact },
+      { text: '链接', href: `${exact}... [地址已截断、打不开，共 2001 字符]` },
+      { text: '链接', href: 'javascript:void(0)' },
+      { text: '链接', href: 'data:,ok' },
+      { text: '矢量', href: '𠮷'.repeat(2000) },
+      { text: '矢量', href: `${'𠮷'.repeat(2000)}... [地址已截断、打不开，共 6000000 字符]` },
+    ]);
+    expect(chrome.longestReply).toBeLessThan(20_000);
   });
 });

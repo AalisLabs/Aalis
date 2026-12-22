@@ -1,8 +1,9 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
+import type { Browser } from '../../packages/util-chromium/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -22,6 +23,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
 
+/** 真的浏览器，启动时记下：看它开着哪些窗口 */
+const chrome = vi.hoisted((): { browser?: Browser } => ({}));
 const { lookup } = vi.hoisted(() => ({
   lookup: async (host: string) => {
     throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
@@ -30,13 +33,15 @@ const { lookup } = vi.hoisted(() => ({
 vi.mock('node:dns/promises', () => ({ lookup }));
 
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
-  type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<unknown>;
+  type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<Browser>;
   const actual = await importOriginal<{ launch: Launch; default: Record<string, unknown> }>();
-  const launch: Launch = options =>
-    actual.launch({
+  const launch: Launch = async options => {
+    chrome.browser = await actual.launch({
       ...options,
       args: [...(options?.args ?? []), '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1'],
     });
+    return chrome.browser;
+  };
   return { ...actual, default: { ...actual.default, launch }, launch };
 });
 
@@ -45,6 +50,15 @@ const PAGE = `<!doctype html><title>zz-page</title><body>
 <button id="noopener" onclick="window.open('/landing', '_blank', 'noopener')">noopener</button>
 <a id="blank" href="/landing" target="_blank">blank</a>
 <button id="nested" onclick="const w = window.open(''); w.open('/ping')">nested</button>
+<button id="slow" onclick="window.open('/slow')">slow</button>
+<button id="touched" onclick="const w = window.open('/slow'); w.document.title = 'zz-loading'">touched</button>
+<button id="hang" onclick="window.open('/hang').eval('setInterval(() => fetch(\\'/beat\\'), 100)')">hang</button>
+<button id="empty" onclick="window.open('/empty')">empty</button>
+<a id="file" href="/file" target="_blank">file</a>
+<button id="spam" onclick="setInterval(() => window.open('/ping'), 20)">spam</button>
+<button id="hostile" onclick="for (const name of ['focus', 'matches', 'getRootNode']) HTMLElement.prototype[name] = () => { throw 'x'.repeat(1e6); }">hostile</button>
+<button id="value" onclick="document.title = document.querySelector('#input').value">value</button>
+<button id="csv" onclick="document.querySelector('#blank').href = 'data:text/csv,' + 'x'.repeat(3e6)">csv</button>
 <button id="long" onclick="String.prototype.slice = () => 'x'.repeat(1e6); document.title = '𠮷'.repeat(1e6)">long</button>
 <input id="input" value="zz-old">
 </body>`;
@@ -64,10 +78,16 @@ let app: App;
 const handlers: Record<string, Handler> = {};
 
 beforeAll(async () => {
+  const ping = "<script>setInterval(() => fetch('/beat'), 100)</script>";
   server = createServer((req, res) => {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    // 一直不应答的、没有内容的、交给下载的、4 秒后才应答的
+    if (req.url === '/hang') return;
+    if (req.url === '/empty') return void res.writeHead(204).end();
+    if (req.url === '/file') return void res.writeHead(200, { 'content-disposition': 'attachment' }).end('zz-file');
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (req.url === '/slow') return void setTimeout(() => res.end(ping), 4000);
     if (req.url === '/beat') lastBeat = Date.now();
-    if (req.url === '/ping') return res.end("<script>setInterval(() => fetch('/beat'), 100)</script>");
+    if (req.url === '/ping') return res.end(ping);
     res.end(req.url === '/landing' ? '<title>zz-landing</title>landing' : PAGE);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -89,6 +109,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app.stop();
+  server.closeAllConnections();
   await new Promise<void>(resolve => server.close(() => resolve()));
 }, 30_000);
 
@@ -106,11 +127,100 @@ async function call(tool: string, args: Record<string, unknown>): Promise<Record
   }
 }
 
+/** 这条用例开过的页面，结束时关掉 */
+const pagesOpened: string[] = [];
+afterEach(async () => {
+  for (const pageId of pagesOpened.splice(0)) await call('browser_close_page', { pageId });
+});
 async function openPage(): Promise<string> {
   const out = await call('browser_navigate', { url: `${origin}/` });
   if (out.error) throw new Error(`打开页面失败: ${out.error}`);
+  pagesOpened.push(out.pageId as string);
   return out.pageId as string;
 }
+
+/** 直接问浏览器：开着哪些窗口。没有网址的窗口 puppeteer 不列 */
+async function windows(): Promise<string[]> {
+  const cdp = await chrome.browser!.target().createCDPSession();
+  const { targetInfos } = await cdp.send('Target.getTargets');
+  await cdp.detach();
+  return targetInfos
+    .filter(target => target.type === 'page')
+    .map(target => target.targetId)
+    .sort();
+}
+
+/** 浏览器在 run 期间开出几个窗口 */
+async function openedDuring(run: () => Promise<unknown>): Promise<number> {
+  const cdp = await chrome.browser!.target().createCDPSession();
+  let opened = 0;
+  await cdp.send('Target.setDiscoverTargets', { discover: true });
+  cdp.on('Target.targetCreated', ({ targetInfo }) => {
+    if (targetInfo.type === 'page') opened++;
+  });
+  await run();
+  await cdp.detach();
+  return opened;
+}
+
+/** 新窗口里的脚本不再发请求 */
+const quiet = () => vi.waitFor(() => expect(Date.now() - lastBeat).toBeGreaterThan(1000), { timeout: 5000 });
+
+describe('网页开出的窗口不留着', () => {
+  it.each([
+    '#slow',
+    '#touched',
+    '#hang',
+    '#empty',
+    '#file',
+  ])('%s：新窗口的网址迟迟不应答，或应答的是 204、下载：不等它载入就关掉，原页面照常可用', async selector => {
+    const pageId = await openPage();
+    const before = await windows();
+    const opened = await openedDuring(() => call('browser_click', { pageId, selector }));
+    expect(opened).toBeGreaterThan(0);
+    await vi.waitFor(async () => expect(await windows()).toEqual(before), { timeout: 3000 });
+    await quiet();
+    expect(await call('browser_click', { pageId, selector: '#plain' })).toMatchObject({ title: 'zz-clicked' });
+  }, 60_000);
+
+  it('网页不停开窗：同时开的两页都留着；开窗的页面关掉之后，它开的窗口一个都不留（多轮）', async () => {
+    for (let round = 0; round < 6; round++) {
+      const pageId = await openPage();
+      const before = await windows();
+      const click = call('browser_click', { pageId, selector: '#spam' }).catch(() => {});
+      const pages = await Promise.all([openPage(), openPage()]);
+      expect(await call('browser_close_page', { pageId })).toEqual({ ok: true });
+      await click;
+      // 少了开窗的那一个，多了同时开的两个
+      await vi.waitFor(async () => expect(await windows()).toHaveLength(before.length + 1), { timeout: 10_000 });
+      await quiet();
+      for (const id of pages) {
+        expect(await call('browser_get_text', { pageId: id })).toHaveProperty('text');
+        expect(await call('browser_close_page', { pageId: id })).toEqual({ ok: true });
+      }
+    }
+  }, 180_000);
+});
+
+describe('网页改写了内建', () => {
+  it('输入照常，核对的是选中的元素本身，网页抛的错不进结果', async () => {
+    const pageId = await openPage();
+    await call('browser_click', { pageId, selector: '#hostile' });
+    expect(await call('browser_type', { pageId, selector: '#input', text: 'zz-new' })).toEqual({ ok: true });
+    expect(await call('browser_click', { pageId, selector: '#value' })).toMatchObject({ title: 'zz-new' });
+    expect(await call('browser_type', { pageId, selector: '#plain', text: 'x' })).toEqual({
+      error: '目标元素不可编辑',
+    });
+  }, 60_000);
+
+  it('链接的地址有几百万字：只交前 2000 字、写明原来多长', async () => {
+    const pageId = await openPage();
+    await call('browser_click', { pageId, selector: '#csv' });
+    const links = String((await call('browser_get_links', { pageId })).links);
+    expect(links).toContain('[地址已截断、打不开，共 3000014 字符]');
+    expect(links.length).toBeLessThan(10_000);
+  }, 60_000);
+});
 
 describe('页面被压到后台后的操作按时返回', () => {
   it('页面用 window.open(noopener) 开出新窗口后，再点原页面', async () => {

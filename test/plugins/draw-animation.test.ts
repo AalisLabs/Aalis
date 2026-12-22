@@ -152,6 +152,42 @@ describe('缺省时长（真浏览器）', () => {
       await renderer.dispose();
     }
   }, 60_000);
+
+  const svg = (body: string) => `<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+  const circle = (attrs: string) => `<circle r="9"><animate attributeName="cx" from="0" to="90" ${attrs}/></circle>`;
+  const box = (css: string) =>
+    `<style>@keyframes s{to{transform:rotate(1turn)}}@keyframes v{to{opacity:1}}i{display:block;width:40px;height:40px;background:red;${css}}</style><i></i>`;
+  it.each([
+    [
+      '没写 dur 的 set 生效之后留 1 秒',
+      svg(
+        `${circle('dur="1s"')}<rect width="50" height="50" visibility="hidden"><set attributeName="visibility" to="visible" begin="2.5s" fill="freeze"/></rect>`,
+      ),
+      3500,
+    ],
+    ['写了 repeatDur 的按它', svg(circle('dur="1s" repeatDur="00:05"')), 5000],
+    ['CSS 无限循环、延迟为负的录满一遍', box('animation:s 4s linear -2s infinite'), 4000],
+    ['CSS 时长为零、到点换上的留 1 秒', box('opacity:0;animation:v 0s 2s forwards'), 3000],
+    ['CSS 时长只有 1 毫秒的同样', box('opacity:0;animation:v 1ms 2s forwards'), 3000],
+  ])(
+    '%s，最后的样子录得到',
+    async (_label, source, durationMs) => {
+      const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
+      try {
+        const drawn = await renderer.renderFrames(renderRequest(resolveCanvas(source, 200, caps), 1, caps.maxPixels), {
+          fps: 4,
+          maxDurationMs: 8000,
+          maxFrames: 160,
+          defaultDurationMs: 3000,
+        });
+        expect(drawn.durationMs).toBe(durationMs);
+        expect(Buffer.from(drawn.frames[0]).equals(Buffer.from(drawn.frames.at(-1)!))).toBe(false);
+      } finally {
+        await renderer.dispose();
+      }
+    },
+    60_000,
+  );
 });
 
 describe('draw_animation 工具全流（真运行时：检查帧落盘）', () => {

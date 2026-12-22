@@ -14,7 +14,7 @@
 // - abortable：等浏览器上的活时理会调用方的取消，一取消就不再等，活照常收尾；离线渲染与浏览器工具共用。
 // ============================================================
 
-export type { Browser, BrowserContext, Page } from 'puppeteer';
+export type { Browser, BrowserContext, Page, Target } from 'puppeteer';
 export type { AnimationOptions, FramesResult } from './animation.js';
 export {
   abortable,

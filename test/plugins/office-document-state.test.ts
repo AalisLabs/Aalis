@@ -750,24 +750,11 @@ it('列表只接受 0 到 4 的整数缩进级别，拒绝的项不写入文档'
   expect(doc.match(/<w:ilvl w:val="[04]"/g)).toHaveLength(2);
 });
 
-it('隔了别的内容的有序列表各从 1 起，紧接着添加的接着编号，可以换级别拼出多级列表', async () => {
-  const { run, xml } = await start('doc');
-  const list = (items: string[], level = 0, ordered = true) => run('add_list', { items, level, ordered });
-  await list(['一', '二']);
-  await list(['二之一', '二之二'], 1);
-  await list(['符号'], 2, false);
-  await list(['三']);
-  await run('add_paragraph', { text: '隔一段' });
-  await list(['重新一', '重新二']);
-  await run('add_page_break', {});
-  await list(['符号'], 0, false);
-  await list(['从第二级起'], 1);
-  await run('save', {});
-
+/** 按 Word 的计数规则算文档里每个列表项显示的编号：按编号定义（abstractNum）与级别计数，用到上一级时下面各级重新计 */
+function listNumbers(xml: (name: RegExp) => string): string[] {
   const numbering = xml(/word\/numbering\.xml$/);
-  // Word 按编号定义（abstractNum）与级别计数，用到上一级时下面各级重新计
   const counts = new Map<string, number[]>();
-  const numbers = Array.from(
+  return Array.from(
     xml(/^word\/document\.xml$/).matchAll(/<w:ilvl w:val="(\d)"\/><w:numId w:val="(\d+)"\/>.*?<w:t[^>]*>(.*?)<\/w:t>/g),
     ([, level, numId, text]) => {
       const id = numbering.match(new RegExp(`<w:num [^>]*w:numId="${numId}"[^>]*><w:abstractNumId w:val="(\\d+)"`))![1];
@@ -780,18 +767,91 @@ it('隔了别的内容的有序列表各从 1 起，紧接着添加的接着编�
       return definition.includes('w:val="decimal"') ? `${text} ${count[Number(level)]}` : text;
     },
   );
-  expect(numbers).toEqual([
-    '一 1',
-    '二 2',
-    '二之一 1',
-    '二之二 2',
-    '符号',
-    '三 3',
-    '重新一 1',
-    '重新二 2',
-    '符号',
-    '从第二级起 1',
-  ]);
+}
+
+/** 一次 doc_add_list：级别（负的是符号列表的那一级，如 -1 是第 0 级的符号）与各项；字符串是隔在中间的别的内容，写工具名 */
+type ListStep = readonly [level: number, ...items: string[]] | string;
+const bullet = (level: number) => -1 - level;
+it.each<[string, ListStep[], string[]]>([
+  [
+    '紧接着添加的接着编号；隔了别的内容的各从 1 起',
+    [
+      [0, '一'],
+      [0, '二'],
+      'add_paragraph',
+      [0, '重新一', '重新二'],
+      'add_page_break',
+      [bullet(0), '符号'],
+      [1, '从第二级起'],
+    ],
+    ['一 1', '二 2', '重新一 1', '重新二 2', '符号', '从第二级起 1'],
+  ],
+  [
+    '编号项下面各挂一个编号子列表：子列表各从 1 起，上一级接着编',
+    [
+      [0, '安装'],
+      [1, '下载', '解压'],
+      [0, '配置'],
+      [1, '改端口', '重启'],
+    ],
+    ['安装 1', '下载 1', '解压 2', '配置 2', '改端口 1', '重启 2'],
+  ],
+  [
+    '符号项下面各挂一个编号子列表：子列表各从 1 起',
+    [
+      [bullet(0), '安装'],
+      [1, '下载', '解压'],
+      [bullet(0), '配置'],
+      [1, '改端口', '重启'],
+    ],
+    ['安装', '下载 1', '解压 2', '配置', '改端口 1', '重启 2'],
+  ],
+  [
+    '隔着更深的项，这一级接着编',
+    [
+      [0, '一'],
+      [bullet(1), '符号'],
+      [2, '孙'],
+      [0, '二'],
+    ],
+    ['一 1', '符号', '孙 1', '二 2'],
+  ],
+  [
+    '同一级里隔着符号项，照旧接着编',
+    [
+      [0, '一'],
+      [bullet(0), '符号'],
+      [0, '二'],
+    ],
+    ['一 1', '符号', '二 2'],
+  ],
+  [
+    '三级：只有更深的各级重新编',
+    [
+      [bullet(0), '甲'],
+      [1, '子一'],
+      [2, '孙一', '孙二'],
+      [1, '子二'],
+      [2, '孙三'],
+      [bullet(1), '子符号'],
+      [2, '孙四'],
+      [bullet(0), '乙'],
+      [2, '孙五'],
+      [1, '子三'],
+    ],
+    ['甲', '子一 1', '孙一 1', '孙二 2', '子二 2', '孙三 1', '子符号', '孙四 1', '乙', '孙五 1', '子三 1'],
+  ],
+])('Word 列表的编号：%s', async (_label, steps, expected) => {
+  const { run, xml } = await start('doc');
+  for (const step of steps) {
+    if (typeof step === 'string') await run(step, { text: '隔开' });
+    else {
+      const [level, ...items] = step;
+      await run('add_list', { items, ordered: level >= 0, level: level < 0 ? bullet(level) : level });
+    }
+  }
+  await run('save', {});
+  expect(listNumbers(xml)).toEqual(expected);
 });
 
 it.each([
