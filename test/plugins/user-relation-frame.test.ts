@@ -27,6 +27,7 @@ interface Model {
   pageRank(nodes: Node[], edges: Edge[]): Map<string, number>;
   nodeRadius(score: number, count: number): number;
   edgeWidth(weight: number): number;
+  layoutRounds(count: number): number;
   layout(nodes: Node[], edges: Edge[], spacing: number): Map<string, { x: number; y: number }>;
 }
 interface View {
@@ -103,6 +104,21 @@ describe('中心度、粗细与布局', () => {
     const loose = apart(model.layout([node('a'), node('b')], [], 100));
     expect(loose).toBeGreaterThan(190);
     expect(loose).toBeLessThan(210);
+  });
+
+  it('布局的轮数随节点数减少：1000 个以内 300 轮，6000 个起 50 轮', () => {
+    expect([0, 1, 1000, 1700, 3000, 6000, 10_000].map(model.layoutRounds)).toEqual([300, 300, 300, 177, 100, 50, 50]);
+  });
+
+  it('点多的图照减少后的轮数排：6000 个点排 50 轮，隔着整张图相连的两点走不到一起', () => {
+    // 温度从 k 线性降到 0，50 轮里每个点最多走 25.5k。第 i 个点起初在半径 k/2·√(i+0.5) 处，黄金角转 17 个点差不多是半圈：
+    // 最外面的点与它往前第 17 个隔着原点相对，相距约 77.4k，各走 25.5k 还隔着 26k；排满 300 轮时早已靠拢
+    const k = 100;
+    const nodes = Array.from({ length: 6000 }, (_, i) => node(String(i)));
+    const ends = ['5999', '5982'];
+    const placed = model.layout(nodes, [edge(ends[0], ends[1])], k);
+    const [u, v] = ends.map(id => placed.get(id)) as Array<{ x: number; y: number }>;
+    expect(Math.hypot(u.x - v.x, u.y - v.y)).toBeGreaterThan(26 * k);
   });
 });
 

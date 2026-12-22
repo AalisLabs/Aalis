@@ -1134,6 +1134,30 @@ it('裸事件优先淘汰，即使有归属的事件更久未强化', async () =
   }
 });
 
+it('淘汰分里的证据条数最多按 10 条算：别的都相同时，12 个来源会话的事件不比 10 个的留得久', async () => {
+  const { service, store, app } = await setup();
+  const at = { firstSeenAt: 1, lastReinforcedAt: 1, weight: 0.5 };
+  const p = await service.observePerson('p', 'a');
+  // 淘汰分相同时先删 id 字典序靠前的
+  for (const [id, sessions] of [
+    ['a', 12],
+    ['b', 10],
+  ] as const) {
+    const evidence = Array.from({ length: sessions }, (_, i) => ({
+      sessionId: `s${i}`,
+      messageIds: ['m'],
+      extractedAt: 1,
+    }));
+    const event = { ...at, id, title: id, sessionScope: 'global', lastMentionedAt: 1, mentionCount: 1, evidence };
+    await store.upsertEvent(event);
+    await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: id, role: 'participant' });
+  }
+  await service.evictByQuota({ ...unlimited, maxEvents: 2, targetPct: 0.5, hysteresisPct: 0 });
+  const left = (await service.loadAll()).events.map(e => e.id);
+  await app.stop();
+  expect(left).toEqual(['b']);
+});
+
 it.each(['louvain', 'leiden', 'slpa'] as const)('%s 未删时只查一次孤儿并写回排名与社群', async communityAlgorithm => {
   const { service, app } = await setup();
   const p = await service.observePerson('test', 'a');

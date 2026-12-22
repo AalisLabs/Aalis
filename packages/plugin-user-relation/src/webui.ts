@@ -14,7 +14,7 @@ import { parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { EntityKind, EntityNode, EventCategory, EventNode, PersonNode, RelationEdge } from './types.js';
-import { edgeEndpoints, truncate } from './utils.js';
+import { countEvidence, edgeEndpoints, truncate } from './utils.js';
 
 /** 关系名：存储里的英文键 → 字典里的显示名；推荐词表之外自创的关系原样显示 */
 const RELATION_NAMES: Record<string, string | TextRef> = {
@@ -157,7 +157,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
     }
     const common: InfoItem[] = [
       { label: t('columnSummary'), value: node.summary ?? '', kind: 'long-text' },
-      { label: t('columnEvidenceCount'), value: node.evidence.length },
+      { label: t('columnEvidenceCount'), value: countEvidence(node.evidence) },
       { label: t('columnLastReinforced'), value: node.lastReinforcedAt, kind: 'time' },
     ];
     if ('title' in node) {
@@ -316,7 +316,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
                   sessionScope: e.sessionScope,
                   summary: e.summary ?? '',
                   evidence: previewEvidence(e),
-                  evidenceCount: e.evidence.length,
+                  evidenceCount: countEvidence(e.evidence),
                   lastReinforcedAt: e.lastReinforcedAt,
                 })),
             },
@@ -347,7 +347,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
                   entityKind: ENTITY_KIND_NAMES[e.entityKind],
                   aliases: t('aliasList', { aliases: e.aliases ?? [] }),
                   summary: e.summary ?? '',
-                  evidenceCount: e.evidence.length,
+                  evidenceCount: countEvidence(e.evidence),
                   lastReinforcedAt: e.lastReinforcedAt,
                 })),
             },

@@ -19,7 +19,7 @@ export const stringifyErr = (err: unknown) => (err instanceof Error ? err.messag
 
 export const stringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
 
-const MAX_EVIDENCE_PER_ENTITY = 10; // 单实体保留的 evidence 上限，更早的会被裁掉
+const EVIDENCE_SLOTS = 10; // 每条记录保留证据的名额，见 trimEvidence
 const MAX_ALIASES_PER_ENTITY = 20; // 单实体保留的 aliases 上限，防 prompt 注入塞爆
 
 /**
@@ -336,7 +336,11 @@ export function effectiveWeight(
   return clamp01(Math.max(base * cfg.floor, base * 0.5 ** (days / cfg.halfLifeDays)));
 }
 
-/** 单实体保留最近 N 条 evidence（按 extractedAt DESC 截断 + 同 key 去重）
+/** 证据条数：最多按名额数算，来源会话多、留下的超过名额时，算分与显示不随会话数上涨 */
+export const countEvidence = (list: readonly unknown[]) => Math.min(list.length, EVIDENCE_SLOTS);
+
+/** 每条记录保留的 evidence：同 key 去重，每个来源会话最新的一条都留（按来源会话取图时，别处再提多少次也不挤掉本会话的），
+ *  其余名额按 extractedAt 从新到旧补到 EVIDENCE_SLOTS 条；来源会话比名额多时就有那么多条。按 extractedAt 从新到旧排。
  *  去重双键：
  *    1) `sessionId|sorted(messageIds).join(',')` — 精确判同：同会话同批 messageIds 视为重复。
  *    2) 内容合并：同 sessionId + 同 quote 且 messageIds **存在交集** → 合并为一条
@@ -369,20 +373,22 @@ export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
     if (merged) merged.messageIds = [...ids];
     else arr.push({ ...e, messageIds: [...ids] });
   }
-  // 2) 合并后做 messageIds-key 兜底去重 + 按 extractedAt DESC 截断
+  // 2) 合并后做 messageIds-key 兜底去重，再按名额截断
   const merged: EvidenceRef[] = [...passthrough];
   for (const arr of buckets.values()) merged.push(...arr);
   const sorted = merged.sort((a, b) => b.extractedAt - a.extractedAt);
   const seen = new Set<string>();
-  const out: EvidenceRef[] = [];
+  const unique: EvidenceRef[] = [];
+  const latest = new Map<string, EvidenceRef>();
   for (const e of sorted) {
     const k = evidenceKey(e);
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push(e);
-    if (out.length >= MAX_EVIDENCE_PER_ENTITY) break;
+    unique.push(e);
+    if (!latest.has(e.sessionId)) latest.set(e.sessionId, e);
   }
-  return out;
+  let spare = EVIDENCE_SLOTS - latest.size;
+  return unique.filter(e => latest.get(e.sessionId) === e || spare-- > 0);
 }
 
 /** 两条 evidence 是否识别为「同一条」（来自同会话 + 同批 messageIds）。 */
@@ -1323,7 +1329,7 @@ export function pickCanonicalByMergeScore(
   for (const id of members) {
     const stat = edgeStats.get(id) ?? { weightSum: 0, edgeCount: 0 };
     const node = nodeById.get(id);
-    const evCount = node?.evidence?.length ?? 0;
+    const evCount = countEvidence(node?.evidence ?? []);
     if (stat.weightSum > maxW) maxW = stat.weightSum;
     if (stat.edgeCount > maxE) maxE = stat.edgeCount;
     if (evCount > maxEv) maxEv = evCount;
@@ -1333,7 +1339,7 @@ export function pickCanonicalByMergeScore(
   for (const id of members) {
     const stat = edgeStats.get(id) ?? { weightSum: 0, edgeCount: 0 };
     const node = nodeById.get(id);
-    const evCount = node?.evidence?.length ?? 0;
+    const evCount = countEvidence(node?.evidence ?? []);
     const wN = maxW > 0 ? stat.weightSum / maxW : 0;
     const eN = maxE > 0 ? stat.edgeCount / maxE : 0;
     const vN = maxEv > 0 ? evCount / maxEv : 0;
@@ -1387,35 +1393,42 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 }
 
 /**
- * 字符级 Jaccard：以 Unicode 字符（非字节）建集合，返回 |A∩B| / |A∪B|。
- * 用于无 embedding 服务时的 fallback 文本相似度（对中文友好，比 token 化更稳）。
- * 自动 normalizeName（去空白/小写/全半角合并），空串返回 0。
+ * 事件两两比文本：标题与摘要各按规整后（normalizeName）的字符集合算 Jaccard（|A∩B| / |A∪B|，规整后为空的算 0）。双方都有摘要时
+ * 标题占 0.6、摘要占 0.4，否则只看标题。对中文友好，不靠分词，没有向量时用它。
+ *
+ * 每个事件的规整与字符集合只在这里算一次。eventJaccard(events)(i)(j) 是第 i 与第 j 个的分数：第 i 个的字符记在标记数组上，
+ * 与它比的各个事件只数命中了几个标记
  */
-export function jaccardChars(a: string, b: string): number {
-  const sa = normalizeName(a);
-  const sb = normalizeName(b);
-  if (!sa || !sb) return 0;
-  const setA = new Set(sa);
-  const setB = new Set(sb);
-  let inter = 0;
-  for (const c of setA) if (setB.has(c)) inter++;
-  const uni = setA.size + setB.size - inter;
-  return inter / uni;
-}
-
-/**
- * 标题和摘要分别按归一化后的字符集合算 Jaccard。双方都有摘要时标题占 0.6、摘要占 0.4，否则只看标题。
- */
-export function eventPairJaccard(
-  a: { title: string; summary?: string },
-  b: { title: string; summary?: string },
-): number {
-  const titleJac = jaccardChars(a.title, b.title);
-  const aSum = (a.summary ?? '').trim();
-  const bSum = (b.summary ?? '').trim();
-  if (!aSum || !bSum) return titleJac;
-  const sumJac = jaccardChars(aSum, bSum);
-  return 0.6 * titleJac + 0.4 * sumJac;
+export function eventJaccard(events: ReadonlyArray<{ title: string; summary?: string }>) {
+  const charIds = new Map<string, number>();
+  const charsOf = (text: string) =>
+    Array.from(new Set(normalizeName(text)), char => {
+      const id = charIds.get(char) ?? charIds.size;
+      charIds.set(char, id);
+      return id;
+    });
+  const texts = events.map(({ title, summary }) => ({
+    title: charsOf(title),
+    summary: summary?.trim() ? charsOf(summary) : undefined,
+  }));
+  const against = (chars: number[]) => {
+    const marks = new Uint8Array(charIds.size);
+    for (const id of chars) marks[id] = 1;
+    return (others: number[]) => {
+      let shared = 0;
+      for (const id of others) shared += marks[id];
+      return shared === 0 ? 0 : shared / (chars.length + others.length - shared);
+    };
+  };
+  return (i: number) => {
+    const title = against(texts[i].title);
+    const summary = texts[i].summary && against(texts[i].summary);
+    return (j: number) => {
+      const other = texts[j];
+      const titleScore = title(other.title);
+      return summary && other.summary ? 0.6 * titleScore + 0.4 * summary(other.summary) : titleScore;
+    };
+  };
 }
 
 /**

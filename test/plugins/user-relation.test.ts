@@ -30,9 +30,9 @@ import {
   computePageRank,
   cosineSimilarity,
   edgeEndpoints,
+  eventJaccard,
   indexNodes,
   isEvidenceFullyCovered,
-  jaccardChars,
   normalizeName,
   normalizeRelationType,
   pickCanonicalByMergeScore,
@@ -1020,6 +1020,22 @@ describe('plugin-user-relation: helpers', () => {
     expect(trimmed[0].extractedAt).toBe(140);
   });
 
+  it('截断证据时每个来源会话留最新的一条，其余名额按时间补到 10 条，从新到旧排', () => {
+    const at = (sessionId: string, extractedAt: number) =>
+      ev({ sessionId, extractedAt, messageIds: [`m${extractedAt}`], quote: `${extractedAt}` });
+    const list = [at('a', 1), at('a', 2), at('b', 3), ...Array.from({ length: 12 }, (_, i) => at('c', 10 + i))];
+    expect(trimEvidence(list).map(e => [e.sessionId, e.extractedAt])).toEqual([
+      ...[21, 20, 19, 18, 17, 16, 15, 14].map(time => ['c', time]),
+      ['b', 3],
+      ['a', 2],
+    ]);
+    const many = Array.from({ length: 12 }, (_, i) => [at(`s${i}`, i), at(`s${i}`, 100 + i)]).flat();
+    expect(trimEvidence(many).map(e => e.extractedAt)).toEqual(Array.from({ length: 12 }, (_, i) => 111 - i));
+    // 没有引文、同一批消息的算一条，留较新的
+    const repeated = [1, 2].map(time => ev({ quote: undefined, extractedAt: time }));
+    expect(trimEvidence(repeated).map(e => e.extractedAt)).toEqual([2]);
+  });
+
   it('normalizeRelationType 只做大小写与空白规整，不改词义', () => {
     expect(normalizeRelationType('Best Friend')).toBe('best_friend');
     expect(normalizeRelationType('student')).toBe('student');
@@ -1157,6 +1173,21 @@ describe('plugin-user-relation: pickCanonicalByMergeScore', () => {
       ['B', { weightSum: 0.5, edgeCount: 2 }],
     ]);
     expect(pickCanonicalByMergeScore(members, nodes, stats)).toBe('B');
+  });
+
+  it('证据条数最多按 10 条算：来源会话多、留下 12 条的不比 10 条的占先', () => {
+    const nodes = new Map([
+      ['A', mkNode('A', 10)],
+      ['B', mkNode('B', 12)],
+    ]);
+    expect(pickCanonicalByMergeScore(new Set(['A', 'B']), nodes, new Map())).toBe('A');
+    // 归一用的最大值也是 10：12 条的证据项得满 0.2，抵得过权重少的 0.095；按 12 归一就抵不过
+    nodes.set('A', mkNode('A', 5));
+    const stats = new Map([
+      ['A', { weightSum: 1, edgeCount: 1 }],
+      ['B', { weightSum: 0.81, edgeCount: 1 }],
+    ]);
+    expect(pickCanonicalByMergeScore(new Set(['A', 'B']), nodes, stats)).toBe('B');
   });
 
   it('完全平局：取 id 字典序最小者', () => {
@@ -2618,6 +2649,35 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     });
   });
 
+  it('来源会话多、留下的证据超过 10 条时，条数、热度与删除保护都按 10 条算', async () => {
+    const { service, call } = await graphTools();
+    const from = (sessions: number) =>
+      Array.from({ length: sessions }, (_, i) => ev({ sessionId: `s${i}`, messageIds: [`m${i}`] }));
+    const event = await service.createEvent({ title: '聚餐', sessionScope: 's0', evidence: from(12) });
+    const same = await service.createEvent({ title: '爬山', sessionScope: 's0', evidence: from(10) });
+    expect(event.evidence).toHaveLength(12);
+    expect((await call('search_events')).events.map((e: { evidenceCount: number }) => e.evidenceCount)).toEqual([
+      10, 10,
+    ]);
+    const heats = (await call('gossip')).events.map((e: { heat: number }) => e.heat);
+    expect(heats[0]).toBe(heats[1]);
+    for (const { id } of [event, same]) expect((await call('node_score', { node_id: id })).evidenceCount).toBe(10);
+    await expect(service.deleteNode({ kind: 'event', id: event.id, reason: '更正' })).rejects.toThrow(
+      'evidence 10 ≥ 5',
+    );
+    const entity = await service.createEntity({ name: '餐馆', entityKind: 'place', evidence: from(12) });
+    await expect(service.deleteNode({ kind: 'entity', id: entity.id, reason: '更正' })).rejects.toThrow(
+      'evidence 10 ≥ 5',
+    );
+    const edge = await service.addEventEntityEdge({
+      fromEventId: event.id,
+      toEntityId: entity.id,
+      relationType: 'about',
+      evidence: from(12),
+    });
+    await expect(service.deleteEdgeWithGuard({ edgeId: edge.id, reason: '更正' })).rejects.toThrow('evidence 10 ≥ 5');
+  });
+
   it('纠错理由和合并编号去空白后不能为空，非有限的弱化倍数取默认值', async () => {
     const { service, call } = await graphTools();
     const p = await service.observePerson('p', '1');
@@ -2679,11 +2739,28 @@ describe('plugin-user-relation: event duplicate utils (pure)', () => {
     expect(cosineSimilarity([], [])).toBe(0);
   });
 
-  it('jaccardChars: 完全相同=1，不相交=0，中文相似词高分', () => {
-    expect(jaccardChars('abc', 'abc')).toBeCloseTo(1, 6);
-    expect(jaccardChars('abc', 'xyz')).toBe(0);
-    // {夏,天,炎,热} vs {夏,季,炎,热}：∩=3, ∪=5
-    expect(jaccardChars('夏天炎热', '夏季炎热')).toBeCloseTo(0.6, 6);
+  it('eventJaccard: 按规整后的字符集合算标题，完全相同=1，不相交=0，规整后为空=0', () => {
+    const score = (a: string, b: string) => eventJaccard([{ title: a }, { title: b }])(0)(1);
+    expect(score('abc', '《A B-C》')).toBe(1);
+    expect(score('abc', 'xyz')).toBe(0);
+    // {夏,天,炎,热} vs {夏,季,炎,热}：∩=3, ∪=5；重复的字只算一个
+    expect(score('夏天炎热热', '夏季炎热')).toBe(3 / 5);
+    expect(score('夏季炎热', '夏天炎热热')).toBe(3 / 5);
+    expect(score('《》', '「」')).toBe(0);
+  });
+
+  it('eventJaccard: 双方都有摘要时标题占 0.6、摘要占 0.4，否则只看标题', () => {
+    const against = eventJaccard([
+      { title: '爬山', summary: '周末去' },
+      { title: '爬山', summary: '周末回' },
+      { title: '爬山', summary: ' ' },
+      { title: '爬山', summary: '《》' },
+      { title: '游泳', summary: '周末去' },
+      { title: '爬山' },
+    ]);
+    const scores = [1, 2, 3, 4, 5].map(against(0));
+    expect(scores).toEqual([0.6 + 0.4 * (2 / 4), 1, 0.6, 0.4, 1]);
+    expect(against(5)(0)).toBe(1);
   });
 
   it('computeEventEmbeddingHash: 相同输入相同 hash，不同输入不同 hash，含 summary 差异', () => {
@@ -2892,6 +2969,86 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     const built = vi.spyOn(service, 'scorer');
     expect((await service.findEventDuplicates()).candidates).toHaveLength(3);
     expect(built).toHaveBeenCalledTimes(1);
+  });
+
+  it('事件两两比的是各自的标题：排在前面的与谁都不像时，后面相近的两件照样列出', async () => {
+    const { service, store } = await makeService();
+    const at = { firstSeenAt: 1, lastReinforcedAt: 1, lastMentionedAt: 1, mentionCount: 1, weight: 0.5, evidence: [] };
+    for (const [id, title] of Object.entries({ a: '春季远足', b: '周末爬山', c: '周末爬山去' }))
+      await store.upsertEvent({ ...at, id, title, sessionScope: 's' });
+    const { candidates } = await service.findEventDuplicates();
+    expect(candidates).toEqual([expect.objectContaining({ aId: 'b', bId: 'c', jaccardScore: 4 / 5 })]);
+  });
+
+  /** 记下 info 日志的服务 */
+  async function loggedService() {
+    const info = vi.fn();
+    return { ...(await makeService({ ...silentLogger(), info })), logged: () => info.mock.calls.flat().join('\n') };
+  }
+  const USED_UP = '结构分的扩展次数用完了';
+
+  it('查重时每个事件的标题与摘要各只规整一次，不随事件对数增长', async () => {
+    const { service, logged } = await loggedService();
+    for (let i = 0; i < 12; i++)
+      await service.createEvent({ title: `第${i}场`, summary: `摘要${i}`, sessionScope: 's', evidence: [] });
+    const normalize = vi.spyOn(String.prototype, 'normalize');
+    onTestFinished(() => normalize.mockRestore());
+    await service.findEventDuplicates();
+    expect(normalize).toHaveBeenCalledTimes(24);
+    expect(logged()).not.toContain(USED_UP);
+  });
+
+  it('整次查重的结构分合计用一份扩展上限，用完之后的对只按共同邻居算，日志写明', async () => {
+    const { service, store, logged } = await loggedService();
+    const now = Date.now();
+    const at = { firstSeenAt: now, lastReinforcedAt: now, weight: 0.5, evidence: [] };
+    const events = Array.from({ length: 28 }, (_, i) => String.fromCodePoint(0x4e00 + i));
+    for (const [i, id] of events.entries())
+      await store.upsertEvent({
+        ...at,
+        id,
+        title: `聚餐${id}乙丙`,
+        sessionScope: `s${i % 2}`,
+        lastMentionedAt: now,
+        mentionCount: 1,
+      });
+    for (let p = 0; p < 40; p++) {
+      await service.observePerson('p', String(p));
+      for (const id of events)
+        await store.upsertEdge({
+          ...at,
+          id: `${p}-${id}`,
+          kind: 'person-event',
+          fromPersonId: `p:${p}`,
+          toEventId: id,
+          role: 'participant',
+        });
+    }
+    const scorer = service.scorer.bind(service);
+    const pairs: Array<{ limit?: number; expansions: number; partial: boolean }> = [];
+    vi.spyOn(service, 'scorer').mockImplementation(graph => {
+      const score = scorer(graph);
+      return (from, to, opts) => {
+        const result = score(from, to, opts);
+        pairs.push({ limit: opts.expansionLimit, expansions: result.expansions, partial: result.partial });
+        return result;
+      };
+    });
+    const { candidates } = await service.findEventDuplicates();
+    // 两个会话作用域各 14 件、91 对，合用一份
+    expect(pairs).toHaveLength(182);
+    let left = SCORE_EXPANSION_LIMIT;
+    for (const { limit, expansions } of pairs) {
+      expect(limit).toBe(left);
+      left -= expansions;
+    }
+    expect(left).toBe(0);
+    expect(pairs[0].partial).toBe(false);
+    expect(pairs.at(-1)).toMatchObject({ limit: 0, expansions: 0, partial: true });
+    // 四十个共同参与的人：只按共同邻居算也远过结构分的门槛
+    expect(candidates).toHaveLength(182);
+    expect(Math.min(...candidates.map(c => c.structuralScore))).toBeGreaterThan(0.9);
+    expect(logged()).toContain(USED_UP);
   });
 
   it('sessionScope 隔离：相同 title 跨 scope 不进同一池 → 无候选', async () => {

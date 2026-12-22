@@ -596,6 +596,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-user-relation：图大时查某人某事的份量（`user_relation_node_score`）与找重复事件（`/relation event-duplicates`、开着 `consolidationAutoLink` 的整理）不再长时间占住进程。按默认上限的满图（人物 1500、事件 2500、实体 1500、边 10000）量，查一次份量由约 1.8 秒降到 20 毫秒以内，没配向量模型时找一次重复事件由约 10 秒降到 0.2 秒。找重复事件时结构分合计用一份扩展上限，用完之后的对只按共同邻居算：配了向量模型、相近的事件对很多时，候选可能比原先少，不会多。
+- @aalis/plugin-user-relation：事件、实体与边保留证据时，每个来源会话最新的一条都留，其余名额按时间补到 10 条，来源会话多于 10 个时就有那么多条；证据条数用在算分与显示上照旧最多算 10。原先只留最新的 10 条、不分会话：别处多提几次，本会话提过的那一条就被挤掉，在本会话里问起就说没有。已经挤掉的找不回来，等本会话再提到。
+- @aalis/plugin-user-relation：`/relation cleanup person`、`event`、`entity` 给的 id 不在图里或种类不对时回「未找到」，原先照样回「已删除（级联 0 条边）」。
 - @aalis/plugin-persona：人设卡里 `name`、`description`、`prompt`、`outputFormatPrompt`、`traits`、`outputFormat` 类型写错时，只有写错的那一个字段按没写处理（`outputFormat` 里某一个字段写得不是对象的只去掉这一个），记一条 warn 写明文件与字段名。原先 `traits` 写成一个词、`outputFormat` 里有一个字段后面留空时，用这张卡的会话每一轮都失败，写错的是主卡时人设插件起不来，报错里不写是哪张卡。
 - @aalis/plugin-persona：开着「状态持久化」时，上一轮的状态按会话此刻的输出格式注入：换成没有 `outputFormat` 的卡、或打开「不用结构化输出」之后不注入，换成别的有格式的卡只注入它声明的字段。原先之前那张卡留下的状态每一轮都写进提示词，直到清理或重启。
 - @aalis/plugin-todo-list：任务计划工具关掉之后，`/clear` 与删除会话照样删掉之前留下的待办，`/clear` 的结果里也有这一行。原先不删，界面上照旧显示那份计划。
@@ -794,7 +797,7 @@
 - @aalis/api-gateway（破坏性）：`InboundPhaseData.agent` 改为只读，读取时取当前的 agent 服务（相位之间与中间件等待期间可能换人）；中间件不能再给它赋值，类型检查报错，在默认网关上运行时抛 `TypeError`。
 - @aalis/plugin-session-manager：附件文件名的上限由 209 字节放宽到 250 字节，只给元信息文件名的 `.json` 留出 5 字节，本地存储的临时文件名不带原名、不再另留；原名是 100 个汉字的附件留下 76 个字，原先 62 个。
 - @aalis/plugin-webui-server：换前端的恢复页（`/__clients`）切换失败、回应正文不是 JSON 时（如网络服务入站核对回的 403），原因取正文，去掉首尾空白、只取前 200 个字符；「需要 owner 权限」的提示只在 401（没登录）时出，403 不再出。
-- @aalis/plugin-user-relation：联系评分（`user_relation_score`，以及 `user_relation_recommend_persons` 给候选打分）枚举路径有了扩展次数上限：先算完短的路径，路径太多时停在上限处，分数只算已找到的路径（比算全时低），结果里写明只看了一部分；推荐给全部候选打分合计用一份上限，均分给各个候选。原先深一点的一次评分要把全部路径枚举完，能占住进程十几秒。`RelationService.scoreBetween` 多了选项 `expansionLimit` 与结果 `partial`。
+- @aalis/plugin-user-relation：联系评分（`user_relation_score`，以及 `user_relation_recommend_persons` 给候选打分）枚举路径有了扩展次数上限：先算完短的路径，路径太多时停在上限处，分数只算已找到的路径（比算全时低），结果里写明只看了一部分；推荐给全部候选打分合计用一份上限，均分给各个候选。原先深一点的一次评分要把全部路径枚举完，能占住进程十几秒。`RelationService.scoreBetween` 多了选项 `expansionLimit` 与结果 `partial`、`expansions`（实际扩展了几次）。
 - @aalis/plugin-user-relation（破坏性）：`RelationService.evictByQuota` 的配额去掉 `personSeed`、`entitySeed`、`eventSeed`、`reverseEdgeFactor` 与 `pagerankComponentScale`，PageRank 的种子权固定为人物 2、实体 1.5、事件 1，反向边系数 0.5、按连通分量缩放，与原先不传时相同。
 - @aalis/plugin-user-relation（破坏性）：事件节点去掉 `occurrences`（每次强化追加一个时间戳，没有读取方）：新写的事件不再带它，旧记录里有的读时不看。
 - @aalis/plugin-user-relation（破坏性）：包根导出的 `RelationStore` 构造参数改为记忆服务的选择层（`ServiceSelection<MemoryService>`）与日志器，两项都必填；原先也收业务句柄 `MemoryService`，日志器不给时用 `console`。

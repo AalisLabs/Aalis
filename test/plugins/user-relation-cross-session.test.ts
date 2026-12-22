@@ -31,6 +31,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { SAME_PLATFORM, SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { makeService } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -396,6 +397,26 @@ describe('plugin-user-relation：takenGraph', () => {
       ['e1', 300],
       ['n1', 700],
     ]);
+  });
+
+  it('本会话提过的实体，之后别处再提多少次，本会话照样取得到它与连着它的边', async () => {
+    const { service } = await makeService();
+    const at = (sessionId: string, extractedAt: number) => ({
+      ...ev(sessionId, extractedAt),
+      messageIds: [`m${extractedAt}`],
+    });
+    const person = await service.observePerson('onebot', 'u1');
+    const entity = await service.createEntity({ entityKind: 'work', name: '<游戏>', evidence: [at(G1, 1)] });
+    const like = (evidence: EvidenceRef[]) =>
+      service.addPersonEntityEdge({ fromPersonId: person.id, toEntityId: entity.id, role: 'enthusiast', evidence });
+    await like([at(G1, 1)]);
+    for (let time = 2; time <= 30; time++) {
+      await service.reinforceEntity(entity.id, { evidence: [at(X1, time)] });
+      await like([at(X1, time)]);
+    }
+    const graph = takenGraph(await service.loadAll(), sessionId => sessionId === G1);
+    expect(graph.entities.map(e => e.name)).toEqual(['<游戏>']);
+    expect([graph.edges.length, graph.persons.length]).toEqual([1, 1]);
   });
 
   it('留下的事件、实体与边只带过得了的证据，全都过得了的原样留下', () => {

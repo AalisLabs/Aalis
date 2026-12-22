@@ -29,7 +29,7 @@ interface PairNeighborProfile {
 export interface PairScores {
   /** 余弦相似度，范围为 -1 到 1 */
   cosineScore?: number;
-  /** 事件计分见 eventPairJaccard。实体宽召回的名称与别名集合无交集。 */
+  /** 事件计分见 eventJaccard。实体宽召回的名称与别名集合无交集。 */
   jaccardScore?: number;
   /** 结构相似（Katz + AA 等图相似度融合）0..1 */
   structuralScore?: number;

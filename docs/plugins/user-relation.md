@@ -117,7 +117,7 @@ $$
 \text{ageScore}(n) = \frac{\text{now} - n.\text{lastReinforcedAt}}{\max(\text{effW}(n),\,0.05)\ \cdot\ \max(\text{PR}(n),\,10^{-6})\ \cdot\ \big(1 + \ln(1 + |n.\text{evidence}|)\big)}
 $$
 
-`effW(n)` 是从最近一次强化或调整时的权重和 `lastReinforcedAt` 算出的有效权重。衰减回写不重置节点年龄。关闭衰减时，插件直接使用 `weight`。证据数量只参与加权，不构成豁免。`PR(n)` 为 `computePageRank` 在当前 snapshot 上的个性化 PageRank 值，种子向量按 `kind` 分配，人物、实体、事件依次为 `2`、`1.5`、`1`（重要性 人>物>事 内嵌）。人物按 `(now − lastMentionedAt) / (max(mentionCount, 1) × max(PR, 0.000001))` 降序淘汰。
+`effW(n)` 是从最近一次强化或调整时的权重和 `lastReinforcedAt` 算出的有效权重。衰减回写不重置节点年龄。关闭衰减时，插件直接使用 `weight`。证据数量（最多按 10 条算）只参与加权，不构成豁免。`PR(n)` 为 `computePageRank` 在当前 snapshot 上的个性化 PageRank 值，种子向量按 `kind` 分配，人物、实体、事件依次为 `2`、`1.5`、`1`（重要性 人>物>事 内嵌）。人物按 `(now − lastMentionedAt) / (max(mentionCount, 1) × max(PR, 0.000001))` 降序淘汰。
 
 **事件特有 — naked tier**：
 
@@ -154,7 +154,7 @@ $$
 主要工作：
 1. **遗留边整理**（计入 `eventEdgesNormalized`，只计真有边被并掉的组）：同一人对同一事件、同一实体的角色边按建边规则折叠（见下）；同一 (event, entity) 只保留强度最高的关系（part-of > related > about），其余边的 evidence 并入保留边后删除
 2. **实体层级推断**（`entityHierarchyCandidates` / `entityHierarchyEdgesCreated`）：实体 A 的规范名是 B 的真子串（A 至少 3 个字符，且两者之间尚无 entity-entity 边）时，A 记为 B 的父实体候选。配置了 `consolidationModel` 时经 `inferEntityHierarchy` 核验后建 `part-of` 边（不受 `autoLink` 限制）；未配置时只统计候选
-3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败、输出被截断、缺少判定或判定不合法时，插件跳过这一对，不记否决，下次整理再判。事件核验也遵循这条规则；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；模型调用中止、失败或回空时，下次整理补写。模型等候期间摘要或别名有变化时，插件丢弃这次写出的摘要，保留现有摘要和待重写标记
+3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败、输出被截断、缺少判定或判定不合法时，插件跳过这一对，不记否决，下次整理再判。事件核验也遵循这条规则；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；模型调用中止、失败或回空时，下次整理补写。模型等候期间摘要或别名有变化时，插件丢弃这次写出的摘要，保留现有摘要和待重写标记。找重复事件（`/relation event-duplicates` 同）时，插件把同一会话作用域里的事件两两比标题与摘要，文字或向量相近的再算联系评分；整次的联系评分合计最多扩展 100 万次，用完之后的对只按共同邻居算，评分只低不高，图大、又配了向量模型时可能漏报一部分
 
 角色边的建边规则（建边、整理与合并共用这一条）：同一人对同一事件、同一实体，同一角色只留一条。人与事件里 participant 与 initiator 并存时并入 initiator；witness 只在没有别的角色时保留，否则并入最强的那个（initiator > participant > target > reporter > witness）；initiator、target、reporter 各自保留，可以并存。人与实体只留最强的角色（enthusiast > creator > owner > critic > participant > visitor > mentioned）。被并掉的边的证据转到并入它的那条上，权重按强化累加，不同角色折叠时，保留的角色缺少态度（`sentiment`）才沿用被并角色的态度。同一角色有新的态度时，插件更新态度。建边时连同要写入的角色一起判，写入并到的那条；升到更强的角色时原来那条改成新角色，id 不变。
 
@@ -246,6 +246,8 @@ $$
 
 边的描述最多保留前 40 个码点，超长时在末尾加省略号。同一会话中引文相同的证据按消息编号合并。一条证据同时与多组重合时，插件把这些组并为一条，取全部消息编号和最近的提取时间。
 
+事件、实体与边保留的证据：每个来源会话最新的一条都留，其余名额按提取时间从新到旧补到 10 条，来源会话多于 10 个时就有那么多条。别的会话再提多少次，也不挤掉本会话提过的那一条，按来源会话取图时照样取得到。算分、挑合并后留下的一方与各处显示的证据条数最多按 10 条算。
+
 ---
 
 ## 6. 配置
@@ -317,7 +319,7 @@ $$
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
 - `/relation forget-me`、`/relation compress` 与 `/relation maintain` 从头到尾用开头选中的记忆服务，中途换了记忆服务也不会改到另一份图。
-- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。`cleanup` 的五条（`person`、`event`、`entity`、`orphans`、`all`）删掉的找不回来，执行前要你[当面确认](./plugin-commands.md#意图确认)，别的几条不问。
+- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。`cleanup` 的五条（`person`、`event`、`entity`、`orphans`、`all`）删掉的找不回来，执行前要你[当面确认](./plugin-commands.md#意图确认)，别的几条不问；`person`、`event`、`entity` 给的 id 不在图里或种类不对时回未找到。
 - 无论是否开启 `strictSelfAssertion`，插件都先核对双方身份，在写入关系前补齐人物节点。
 
 ## 7. WebUI 页面
@@ -328,7 +330,7 @@ $$
   - 节点与边取主题的分类色（人物、事件、实体依次第 1 到 3 色，六种边依次第 1 到 6 色），上方的图例只列图里有的类别；
   - 节点大小按 PageRank：边当无向，一个节点把分按相连各边的权重比例分给对端，阻尼 0.85，权重为 0 的边当没有，没有边的节点把分均分给所有节点；从均分开始迭代，各节点变化之和小于 1e-6 或满 100 轮停。半径让面积与分数成正比，分数恰为平均的半径 8，限在 5 到 20；
   - 边的粗细按权重，0 到 1 对应 1 到 4；
-  - 布局是力导向（Fruchterman–Reingold）：理想边长 k 取 `graphSpacing`，斥力 k²/d 只算距离 2k 以内的点对，边的引力 d²/k，向中心的引力 0.05·d；每轮每个点最多移动「温度」那么远，温度从 k 线性降到 0，共 300 轮；起点按黄金角螺旋排开，同样的数据排出同样的图；
+  - 布局是力导向（Fruchterman–Reingold）：理想边长 k 取 `graphSpacing`，斥力 k²/d 只算距离 2k 以内的点对，边的引力 d²/k，向中心的引力 0.05·d；每轮每个点最多移动「温度」那么远，温度从 k 线性降到 0；轮数随节点数减少，1000 个节点以内 300 轮，再多是 300000 除以节点数，最少 50 轮；起点按黄金角螺旋排开，同样的数据排出同样的图；
   - 搜索框打字时，名字含搜索词（不分大小写）的节点亮、其余变暗，回车选中匹配里中心度最高的并移到视野中心；
   - 点节点（或聚焦后按回车、空格）选中：它与邻居亮、其余变暗（两端都亮的边才亮），旁边显示属性与关系，点关系里的对端改选它；Esc、点背景、关闭按钮或再打字取消；
   - 拖动平移、双指缩放，滚轮以指针处为中心缩放，角上有放大、缩小与复位；宽时详情在图的右边，窄时（手机）排在图的下面。

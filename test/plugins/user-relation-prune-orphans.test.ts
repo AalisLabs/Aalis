@@ -240,6 +240,32 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     }
   });
 
+  it('删除人物、事件、实体：不在图里或种类不对的回未找到、什么都不删，在的删掉并写明级联的边数', async () => {
+    const { service, cmd, kept } = await makeGraph();
+    const person = await service.observePerson('onebot', 'u1');
+    await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: kept[0], role: 'participant' });
+    const before = await service.loadAll();
+    const cleanup = async (kind: string, id: string) =>
+      renderIn(await cmd.run(`relation.cleanup.${kind} <id:text>`, id), 'zh-CN');
+    expect(await cleanup('person', 'onebot:404')).toBe('未找到 person：onebot:404');
+    for (const [kind, id] of [
+      ['event', 'zz-none'],
+      ['entity', 'zz-none'],
+      ['event', kept[1]],
+      ['entity', kept[0]],
+      ['event', person.id],
+    ])
+      expect(await cleanup(kind, id)).toBe(`未找到 ${kind}：${id}`);
+    expect(await service.loadAll()).toEqual(before);
+    // 同一个节点同时删两次：核对与删除在同一次写入里，后一次看得到前一次删完了
+    expect(await Promise.all([cleanup('person', person.id), cleanup('person', person.id)])).toEqual([
+      `已删除 person ${person.id}（级联 1 条边）`,
+      `未找到 person：${person.id}`,
+    ]);
+    expect(await cleanup('event', kept[0])).toBe(`已删除 event ${kept[0]}（级联 1 条边）`);
+    expect(await cleanup('entity', kept[3])).toBe(`已删除 entity ${kept[3]}（级联 1 条边）`);
+  });
+
   it('relation.cleanup.orphans 只删真孤儿，不误删挂 event-entity / entity-entity 边的节点', async () => {
     const { service, cmd, kept, orphan } = await makeGraph();
     // 各项计数互不相同：孤立的人物 1、事件 2、实体 3（连同上面的真孤儿），悬空边 4（两端的节点都不存在）

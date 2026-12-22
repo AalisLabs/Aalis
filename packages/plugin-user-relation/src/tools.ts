@@ -39,7 +39,7 @@ import { type RelationService, SCORE_EXPANSION_LIMIT } from './service.js';
 import { t } from './texts.js';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot, ScoreMode } from './types.js';
 import { type EntityKind, EntityKinds } from './types.js';
-import { edgeEndpoints, type NodeKind, withinScope } from './utils.js';
+import { countEvidence, edgeEndpoints, type NodeKind, withinScope } from './utils.js';
 
 /** 读图的工具：取得到的照取（范围内门槛 0），范围外的只给够普通门槛的人，都不确认 */
 const READ_POLICY: OperationPolicy = { level: 'owner', inScope: 0, confirm: false };
@@ -824,7 +824,7 @@ export function registerRelationTools(
       const scored = pool.map(e => {
         const ageDays = Math.max(0, (now - e.lastReinforcedAt) / 86400_000);
         const recency = 0.5 ** (ageDays / 14); // 14 天半衰
-        const heat = e.weight * (1 + Math.log1p(e.evidence.length)) * recency;
+        const heat = e.weight * (1 + Math.log1p(countEvidence(e.evidence))) * recency;
         return { e, heat };
       });
       scored.sort((a, b) => b.heat - a.heat);
@@ -1691,5 +1691,5 @@ function serializeEvent(e: EventNode) {
 }
 
 function serializeEventForSearch(e: EventNode) {
-  return { ...serializeEvent(e), evidenceCount: e.evidence.length };
+  return { ...serializeEvent(e), evidenceCount: countEvidence(e.evidence) };
 }

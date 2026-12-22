@@ -176,6 +176,19 @@ describe('关系图原始数据页', () => {
     ]);
   });
 
+  it('来源会话多、留下的证据超过 10 条时，两页的证据条数都显示 10', async () => {
+    const { pages, service } = await boot();
+    const evidence = Array.from({ length: 12 }, (_, i) => ({ sessionId: `s${i}`, messageIds: ['m'], extractedAt: i }));
+    const event = await service.createEvent({ title: '聚餐', sessionScope: 's0', evidence });
+    await service.createEntity({ name: '餐馆', entityKind: 'place', evidence });
+    for (const table of ['events', 'entities'])
+      expect(await pages.data('user-relation-raw', table)).toContainEqual(
+        expect.objectContaining({ evidenceCount: 10 }),
+      );
+    const detail = await pages.data<{ info: unknown[] }>('user-relation', 'nodeDetail', nodeQuery(event.id));
+    expect(toSource(detail.info)).toContainEqual({ label: '证据数', value: 10 });
+  });
+
   it('不展示种类不在声明中的实体', async () => {
     const { pages, service } = await boot();
     await service.createEntity({ name: '外来实体', entityKind: 'zz-kind' as never, evidence: [] });

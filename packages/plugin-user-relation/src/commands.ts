@@ -42,6 +42,7 @@ import {
   edgeReferences,
   findOrphans,
   hasGraphQuota,
+  type NodeKind,
 } from './utils.js';
 import { ENTITY_KIND_NAMES, edgeRelation } from './webui.js';
 
@@ -187,6 +188,14 @@ export function registerRelationCommands(
     });
 
   // ---- cleanup person/event/entity ----
+  /** 在写入队列里先核节点在且种类对再删：删除本身对不存在的节点什么也不做，不核就会把找不到当成已删除 */
+  const cleanupNode = (kind: NodeKind, id: string, remove: () => Promise<{ deletedEdges: number }>) =>
+    service.withGraph(async () => {
+      if ((await service.findNodeById(id))?.kind !== kind) return t('nodeNotFound', { kind, id });
+      const { deletedEdges } = await remove();
+      return t('nodeDeleted', { kind, id, edges: deletedEdges });
+    }, true);
+
   cmds
     .command('relation.cleanup.person <id:text>', t('cleanupPersonDescription'), {
       policy: { level: 'owner', confirm: true },
@@ -196,8 +205,7 @@ export function registerRelationCommands(
       const id = String(idArg ?? '').trim();
       const person = parseIdentityKey(id);
       if (!person) return t('badPersonId');
-      const r = await service.deletePerson(person.platform, person.userId);
-      return t('nodeDeleted', { kind: 'person', id, edges: r.deletedEdges });
+      return cleanupNode('person', id, () => service.deletePerson(person.platform, person.userId));
     });
 
   // ---- forget-me：用户自助清理自己的节点（「自己」是指令那一轮恰好一个人时的他，注入的指令是建它的人） ----
@@ -225,8 +233,7 @@ export function registerRelationCommands(
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'event' });
-      const r = await service.deleteEvent(id);
-      return t('nodeDeleted', { kind: 'event', id, edges: r.deletedEdges });
+      return cleanupNode('event', id, () => service.deleteEvent(id));
     });
 
   cmds
@@ -236,8 +243,7 @@ export function registerRelationCommands(
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'entity' });
-      const r = await service.deleteEntity(id);
-      return t('nodeDeleted', { kind: 'entity', id, edges: r.deletedEdges });
+      return cleanupNode('entity', id, () => service.deleteEntity(id));
     });
 
   cmds

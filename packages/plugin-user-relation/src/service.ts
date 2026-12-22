@@ -65,13 +65,14 @@ import {
   computePageRank,
   computeSlpa,
   cosineSimilarity,
+  countEvidence,
   type EvictionConfig,
   edgeDedupKey,
   edgeEndpoints,
   edgeReferences,
   effectiveWeight,
   embeddingHashFor,
-  eventPairJaccard,
+  eventJaccard,
   evidenceKey,
   findEdge,
   findOrphans,
@@ -264,6 +265,19 @@ function pathAdjacency(edges: RelationEdge[]) {
   return adj;
 }
 
+/** 节点综合分用的图索引：节点按类别与 id 查，边按两端的 id 查、照图里的次序。只读，同一张图上评多个节点时建一次、共用 */
+function nodeScoreIndex(snapshot: RelationGraphSnapshot) {
+  const edges = new Map<string, RelationEdge[]>();
+  for (const edge of snapshot.edges) {
+    for (const id of edgeEndpoints(edge)) {
+      const list = edges.get(id);
+      if (list) list.push(edge);
+      else edges.set(id, [edge]);
+    }
+  }
+  return { nodes: indexNodes(snapshot), edges };
+}
+
 /** 联系评分用的图索引：节点查找、路径邻接，与算共同邻居用的无向邻居集。只读，同一张图上评多对节点时建一次、共用 */
 function scoreIndex(snapshot: RelationGraphSnapshot) {
   const adj = pathAdjacency(snapshot.edges);
@@ -313,8 +327,8 @@ function pairNeighborsIn(
 
 /**
  * 联系评分（scoreBetween）枚举路径时一次最多扩展几次。路径数随深度指数增长，评分又是同步算的，不设上限时深一点的一次评分
- * 能占住进程十几秒。值按实测定：默认配额满载（人物 1500、事件 2500、实体 1500、边约一万）、活跃度偏斜的图上，一次扩展约
- * 80 纳秒，深度 6 用满上限的一次评分约 90 毫秒
+ * 能占住进程十几秒。推荐与事件查重一次给多对节点评分，整次合计用一份。值按实测定：默认配额满载（人物 1500、事件 2500、实体 1500、
+ * 边约一万）、活跃度偏斜的图上，一次扩展约 80 纳秒，深度 6 用满上限的一次评分约 90 毫秒
  */
 export const SCORE_EXPANSION_LIMIT = 1_000_000;
 
@@ -1460,7 +1474,7 @@ export class RelationService {
     const ageScore = (n: EventNode | EntityNode): number => {
       // 权重从最近一次强化或调整起衰减，分母随之减小，老节点更早进入淘汰候选。
       // evidence count 作为软加权：证据越多越不易淘汰，但不是硬豁免。
-      const evBoost = 1 + Math.log1p(n.evidence.length);
+      const evBoost = 1 + Math.log1p(countEvidence(n.evidence));
       const w = Math.max(effectiveWeight(n.weight, n.lastReinforcedAt, now, decayCfg, n.decayBase), 0.05);
       const p = Math.max(pr.get(n.id)!, 1e-6);
       return (now - n.lastReinforcedAt) / (w * p * evBoost);
@@ -1820,6 +1834,8 @@ export class RelationService {
       backwardKatzScore: number;
       topPaths: TopPath[];
       commonNeighbors: CommonNeighbor[];
+      /** 实际扩展了几次，不超过 expansionLimit */
+      expansions: number;
       /** 扩展到上限停下了：没看全的是停下那一层及更长的路径，分数只算已找到的，比看全时低 */
       partial: boolean;
     } => {
@@ -1844,6 +1860,7 @@ export class RelationService {
         backwardKatzScore: 0,
         topPaths: [] as TopPath[],
         commonNeighbors: pair.commonNeighbors,
+        expansions: 0,
         partial: false,
       });
 
@@ -1961,6 +1978,7 @@ export class RelationService {
         backwardKatzScore: backwardKatz,
         topPaths,
         commonNeighbors,
+        expansions,
         partial,
       };
     };
@@ -2457,7 +2475,8 @@ export class RelationService {
           return cache.get(id)!;
         };
       }
-      const scoreOf = cacheById(id => this._computeSingleNodeScore(id, snapshot)?.compositeScore ?? 0);
+      const nodeIndex = nodeScoreIndex(snapshot);
+      const scoreOf = cacheById(id => this._computeSingleNodeScore(id, nodeIndex)?.compositeScore ?? 0);
       const neighborsOf = cacheById(id => this._computeNeighborProfile(id, snapshot, snapshotNodes()));
 
       // 优先核验至少一端重要的候选，同分按 pairKey 字典序。
@@ -3080,11 +3099,15 @@ export class RelationService {
 
     type Candidate = EventPairScores & { a: EventNode; b: EventNode };
     const candidates: Candidate[] = [];
-    // 结构分在同一张图上逐对算，图索引建一次、各对共用
+    // 结构分在同一张图上逐对算，图索引建一次、各对共用。整次合计用一份扩展上限，总耗时不随对数累加：没用完时每对都看全，
+    // 用完之后的对只按共同邻居算，分数只低不高，候选只少不多
     const structural = this.scorer(graph);
+    let expansionLimit = SCORE_EXPANSION_LIMIT;
 
     for (const [scope, list] of pools.entries()) {
+      const jaccard = eventJaccard(list);
       for (let i = 0; i + 1 < list.length; i++) {
+        const jaccardWith = jaccard(i);
         for (let j = i + 1; j < list.length; j++) {
           const a = list[i];
           const b = list[j];
@@ -3095,11 +3118,16 @@ export class RelationService {
           if (cosA && cosB && cosA.length === cosB.length) {
             cosineScore = cosineSimilarity(cosA, cosB);
           }
-          const jaccardScore = eventPairJaccard(a, b);
+          const jaccardScore = jaccardWith(j);
           // 结构相似（Katz + AA）：可能较慢，仅在文本相似度已经达到门槛时才算
           // 预过滤：cosineScore >= 0.5 或 jaccard >= 0.3 才值得算 struct
           const preTextual = (cosineScore ?? 0) >= 0.5 || jaccardScore >= 0.3;
-          const structuralScore = preTextual ? structural(a.id, b.id, { maxDepth: 3, topPaths: 1 }).score : 0;
+          let structuralScore = 0;
+          if (preTextual) {
+            const r = structural(a.id, b.id, { maxDepth: 3, topPaths: 1, expansionLimit });
+            structuralScore = r.score;
+            expansionLimit -= r.expansions;
+          }
           const fusedScore = cosineScore === null ? null : 0.7 * cosineScore + 0.3 * structuralScore;
           const isCandidate =
             (fusedScore !== null && fusedScore >= fusedThreshold) ||
@@ -3118,7 +3146,7 @@ export class RelationService {
       return sy - sx;
     });
     logger.info(
-      `[user-relation] consolidate event 候选生成完成：events=${snapshot.events.length}，candidates=${candidates.length}`,
+      `[user-relation] consolidate event 候选生成完成：events=${snapshot.events.length}，candidates=${candidates.length}${expansionLimit > 0 ? '' : '（结构分的扩展次数用完了，之后的对只按共同邻居算）'}`,
     );
 
     const report: EventDuplicateCandidate[] = [];
@@ -3502,7 +3530,7 @@ export class RelationService {
     if (opts.kind === 'event') {
       const node = await this.store.getEvent(opts.id);
       if (!node) throw new Error(`deleteNode: event ${opts.id} 不存在`);
-      this._assertNodeDeletable(node.weight, node.evidence.length, node.title);
+      this._assertNodeDeletable(node.weight, countEvidence(node.evidence), node.title);
       const { deletedEdges } = await this.store.deleteEventCascade(opts.id);
       this.logger.warn(
         `[user-relation][AUDIT] deleteNode event id=${opts.id} title="${node.title}" by=${by} reason="${reason}" edges=${deletedEdges}`,
@@ -3511,7 +3539,7 @@ export class RelationService {
     }
     const node = await this.store.getEntity(opts.id);
     if (!node) throw new Error(`deleteNode: entity ${opts.id} 不存在`);
-    this._assertNodeDeletable(node.weight, node.evidence.length, node.name);
+    this._assertNodeDeletable(node.weight, countEvidence(node.evidence), node.name);
     const { deletedEdges } = await this.store.deleteEntityCascade(opts.id);
     this.logger.warn(
       `[user-relation][AUDIT] deleteNode entity id=${opts.id} name="${node.name}" by=${by} reason="${reason}" edges=${deletedEdges}`,
@@ -3533,8 +3561,8 @@ export class RelationService {
   }
 
   private assertEdgeEvidence(edge: RelationEdge) {
-    if (edge.evidence.length >= 5)
-      throw new Error(`边 evidence ${edge.evidence.length} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
+    const count = countEvidence(edge.evidence);
+    if (count >= 5) throw new Error(`边 evidence ${count} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
   }
 
   /**
@@ -3729,11 +3757,12 @@ export class RelationService {
         percentileInGlobal: number;
       })
     | null {
-    const target = this._computeSingleNodeScore(nodeId, snap);
+    const index = nodeScoreIndex(snap);
+    const target = this._computeSingleNodeScore(nodeId, index);
     if (!target) return null;
 
     // 全图排名：对每个节点算一次 compositeScore 并按 kind/全局排序。
-    const allScores = this._scoreAllNodes(snap);
+    const allScores = this._scoreAllNodes(snap, index);
     allScores.sort((a, b) => b.score - a.score);
     const sameKind = allScores.filter(s => s.kind === target.kind);
     const rankK = sameKind.findIndex(s => s.id === nodeId) + 1;
@@ -3758,10 +3787,11 @@ export class RelationService {
    * 内部：对全图每个节点（人 / 事件 / 实体）各算一次 compositeScore（不含排名）。
    * computeNodeScore 用全图得分计算排名和百分位。
    */
-  _scoreAllNodes(snap: RelationGraphSnapshot) {
+  _scoreAllNodes(snap: RelationGraphSnapshot, index: ReturnType<typeof nodeScoreIndex>) {
     const all: Array<{ id: string; kind: NodeKind; score: number }> = [];
     const add = (nodes: { id: string }[], kind: NodeKind) => {
-      for (const { id } of nodes) all.push({ id, kind, score: this._computeSingleNodeScore(id, snap)!.compositeScore });
+      for (const { id } of nodes)
+        all.push({ id, kind, score: this._computeSingleNodeScore(id, index)!.compositeScore });
     };
     add(snap.persons, 'person');
     add(snap.events, 'event');
@@ -3772,7 +3802,7 @@ export class RelationService {
   /**
    * 内部：单节点综合分计算（不含排名）。computeNodeScore、_scoreAllNodes 与 consolidate 宽召回复用。
    */
-  _computeSingleNodeScore(nodeId: string, snap: RelationGraphSnapshot): NodeScore | null {
+  _computeSingleNodeScore(nodeId: string, { nodes, edges }: ReturnType<typeof nodeScoreIndex>): NodeScore | null {
     let kind: NodeKind;
     let name: string;
     let evidenceCount: number;
@@ -3780,7 +3810,7 @@ export class RelationService {
     let pagerank: number;
     let pagerankAt: number;
 
-    const person = snap.persons.find(p => p.id === nodeId);
+    const person = nodes.person.get(nodeId);
     if (person) {
       kind = 'person';
       name = person.displayName ?? person.id;
@@ -3789,12 +3819,12 @@ export class RelationService {
       pagerank = person.lastPageRank ?? 0;
       pagerankAt = person.lastPageRankAt ?? 0;
     } else {
-      const event = snap.events.find(e => e.id === nodeId);
-      const node = event ?? snap.entities.find(e => e.id === nodeId);
+      const event = nodes.event.get(nodeId);
+      const node = event ?? nodes.entity.get(nodeId);
       if (!node) return null;
       kind = event ? 'event' : 'entity';
       name = nodeName(node);
-      evidenceCount = node.evidence.length;
+      evidenceCount = countEvidence(node.evidence);
       lastReinforcedAt = node.lastReinforcedAt;
       pagerank = node.lastPageRank ?? 0;
       pagerankAt = node.lastPageRankAt ?? 0;
@@ -3807,7 +3837,7 @@ export class RelationService {
     let sumIncomingEdgeWeight = 0;
     let inEdgeCount = 0;
 
-    for (const e of snap.edges) {
+    for (const e of edges.get(nodeId) ?? []) {
       const ends = getEdgeOtherEnd(e, nodeId);
       if (!ends) continue;
       const { otherId, otherKind, isIncoming } = ends;

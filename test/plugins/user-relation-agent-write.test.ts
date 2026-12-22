@@ -328,6 +328,62 @@ describe('user-relation: computeNodeScore', () => {
     // 从未跑过 PR job → pagerankFresh=false
     expect(s?.pagerankFresh).toBe(false);
   });
+
+  it('相关的人、事件、实体按节点数计，入边权只取指向它的边，自环不算', async () => {
+    const { service } = await makeService();
+    const a = await service.observePerson('p', 'a');
+    const b = await service.observePerson('p', 'b');
+    const shared = { sessionScope: 'sessA', evidence: [ev()] };
+    const event = await service.createEvent({ title: '聚餐', ...shared });
+    const cause = await service.createEvent({ title: '生日', ...shared });
+    const place = await service.createEntity({ name: '餐馆', entityKind: 'place', evidence: [ev()] });
+    const toEventId = event.id;
+    // 甲对这件事有两种角色：两条边，算一个人
+    await service.addPersonEventEdge({ fromPersonId: a.id, toEventId, role: 'initiator', weight: 0.5 });
+    await service.addPersonEventEdge({ fromPersonId: a.id, toEventId, role: 'target', weight: 0.3 });
+    await service.addPersonEventEdge({ fromPersonId: b.id, toEventId, role: 'participant', weight: 0.4 });
+    await service.addEventEntityEdge({
+      fromEventId: toEventId,
+      toEntityId: place.id,
+      relationType: 'about',
+      weight: 0.9,
+    });
+    const why = await service.addEventEventEdge({
+      fromEventId: cause.id,
+      toEventId,
+      relationType: 'caused-by',
+      weight: 0.2,
+    });
+    const graph = await service.loadAll();
+    graph.edges.push({ ...why, id: 'loop', fromEventId: toEventId, weight: 1 } as (typeof graph.edges)[number]);
+    const score = (id: string) => service.computeNodeScore(id, graph);
+    expect(score(toEventId)).toMatchObject({
+      relatedPeople: 2,
+      relatedEvents: 1,
+      relatedEntities: 1,
+      maxIncomingEdgeWeight: 0.5,
+      avgIncomingEdgeWeight: 0.35,
+    });
+    expect(score(place.id)).toMatchObject({ relatedPeople: 0, relatedEvents: 1, maxIncomingEdgeWeight: 0.9 });
+    expect(score(a.id)).toMatchObject({ relatedPeople: 0, relatedEvents: 1, maxIncomingEdgeWeight: 0 });
+  });
+
+  it('算排名时读图的次数不随节点数增长', async () => {
+    const { service } = await makeService();
+    const readsWith = async (people: number) => {
+      for (let i = 0; i < people; i++) await service.observePerson('p', String(i));
+      let reads = 0;
+      const graph = new Proxy(await service.loadAll(), {
+        get(target, key) {
+          reads++;
+          return Reflect.get(target, key);
+        },
+      });
+      expect(service.computeNodeScore('p:0', graph)?.rankInGlobal).toMatch(new RegExp(`/${people}$`));
+      return reads;
+    };
+    expect(await readsWith(20)).toBe(await readsWith(40));
+  });
 });
 
 describe('user-relation: computeDirectionalDegree', () => {

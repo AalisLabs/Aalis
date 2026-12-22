@@ -45,8 +45,8 @@ export const nodeRadius = (score, count) => Math.min(20, Math.max(5, 8 * Math.sq
 /** 边的粗细：权重 0 到 1 对应 1 到 4 */
 export const edgeWidth = weight => 1 + 3 * weight;
 
-/** 布局的轮数：温度在这些轮里从 k 线性降到 0 */
-const ROUNDS = 300;
+/** 布局的轮数：随节点数减少，1000 个以内 300 轮，6000 个起 50 轮，大图也在两秒内排完 */
+export const layoutRounds = count => Math.max(50, Math.min(300, Math.ceil(300_000 / count)));
 /** 向原点的引力系数 */
 const GRAVITY = 0.05;
 /** 起点的螺旋每个点转过的角：黄金角 */
@@ -55,7 +55,7 @@ const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 /**
  * 力导向布局（Fruchterman–Reingold，斥力按网格截断）：k 为理想边长（插件配置的疏密）。斥力 k²/d 只算距离 2k 以内的点对
  * （按边长 2k 的网格找邻近的点），边的引力 d²/k，向原点的引力 GRAVITY·d；每轮每个点按合力的方向最多移动「温度」那么远，
- * 温度从 k 线性降到 0，共 ROUNDS 轮。起点按黄金角螺旋排开（第 i 个点在半径 k/2·√(i+0.5) 处），同样的输入排出同样的结果。
+ * 温度从 k 线性降到 0，共 layoutRounds(节点数) 轮。起点按黄金角螺旋排开（第 i 个点在半径 k/2·√(i+0.5) 处），同样的输入排出同样的结果。
  * 回 id → { x, y }
  */
 export function layout(nodes, edges, k) {
@@ -71,7 +71,8 @@ export function layout(nodes, edges, k) {
   }
   const reach = 2 * k;
   const cellOf = (gx, gy) => `${gx},${gy}`;
-  for (let round = 0; round < ROUNDS; round++) {
+  const rounds = layoutRounds(n);
+  for (let round = 0; round < rounds; round++) {
     const dx = new Float64Array(n);
     const dy = new Float64Array(n);
     const cells = new Map();
@@ -110,7 +111,7 @@ export function layout(nodes, edges, k) {
       dx[b] += ux * pull;
       dy[b] += uy * pull;
     }
-    const temperature = k * (1 - round / ROUNDS);
+    const temperature = k * (1 - round / rounds);
     for (let i = 0; i < n; i++) {
       const fx = dx[i] - GRAVITY * x[i];
       const fy = dy[i] - GRAVITY * y[i];
