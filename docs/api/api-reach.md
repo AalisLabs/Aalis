@@ -1,8 +1,8 @@
 # api-reach — 触及契约
 
-**包名**: `@aalis/api-reach`  
-**源码**: `packages/api-reach/src/index.ts`  
-**实现**: 纯函数与类型，`reach` 服务由 [`@aalis/plugin-reach`](../plugins/plugin-reach.md) 提供；凭据只由它构造
+**包名**：`@aalis/api-reach`  
+**源码**：`packages/api-reach/src/index.ts`  
+**实现**：纯函数与类型，`reach` 服务由 [`@aalis/plugin-reach`](../plugins/plugin-reach.md) 提供；凭据只由它构造
 
 ## 概述
 

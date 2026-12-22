@@ -1,8 +1,8 @@
 # api-hooks — 钩子契约
 
-**包名**: `@aalis/api-hooks`  
-**源码**: `packages/api-hooks/src/index.ts`  
-**实现**: `@aalis/plugin-hooks`
+**包名**：`@aalis/api-hooks`  
+**源码**：`packages/api-hooks/src/index.ts`  
+**实现**：`@aalis/plugin-hooks`
 
 ## 概述
 

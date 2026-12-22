@@ -2,14 +2,14 @@
 
 ## 1. 定位
 
-`cron-engine` 是 Aalis 的**共享定时引擎原语**：把「cron 表达式 / 别名 / `@every` 间隔」解析为统一的订阅协议，所有周期型触发器（scheduler 任务、workflow 的 cron/interval 触发器）都挂接到它共享的一条整分钟 tick 上，而不是各自 `setInterval`。
+`cron-engine` 是 Aalis 的**共享定时引擎原语**：把「cron 表达式 / 别名 / `@every` 间隔」解析为统一的订阅协议，所有周期型触发器（scheduler 任务、工作流的 cron/interval 触发器）都挂接到它共享的一条整分钟 tick 上，而不是各自 `setInterval`。
 
 - 服务注册名：`'cron-engine'`（描述符 `cronEngine`，消费方经 `cronEngine.use` 调用；`packages/api-cron-engine/src/index.ts`）。
 - 契约包：`@aalis/api-cron-engine`（订阅协议：接口 + 描述符 `cronEngine`）。
 - 表达式算法：`@aalis/util-cron`（无状态纯函数，零依赖，与 Aalis 无关，可单独用）。
 - 参考实现：`@aalis/plugin-cron-engine`（`packages/plugin-cron-engine/src/index.ts`）。
 
-它**只负责定时与触发**，不负责任务定义、持久化、权限或执行——那些属于上层（scheduler / workflow）。失败的 handler 仅记日志，不影响其他订阅者（`packages/plugin-cron-engine/src/index.ts`）。
+它**只负责定时与触发**，不负责任务定义、持久化、权限或执行——那些属于上层（scheduler / 工作流）。失败的 handler 仅记日志，不影响其他订阅者（`packages/plugin-cron-engine/src/index.ts`）。
 
 ## 2. 契约
 
@@ -59,7 +59,7 @@ export type ValidateResult =
 
 ### 2.3 无状态纯函数（`@aalis/util-cron`，可独立 import，不必经服务）
 
-表达式的解析与匹配是 POSIX cron 标准算法，与 Aalis 无关，故落在 util 层而非契约包——契约包只管订阅协议。scheduler / workflow / cron-engine 在编译期直接 import 它们做预处理与校验。下表函数与常量均定义在 `packages/util-cron/src/index.ts`：
+表达式的解析与匹配是 POSIX cron 标准算法，与 Aalis 无关，故落在 util 层而非契约包——契约包只管订阅协议。scheduler / 工作流 / cron-engine 在编译期直接 import 它们做预处理与校验。下表函数与常量均定义在 `packages/util-cron/src/index.ts`：
 
 | 函数 | 签名 | 用途 |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ export type ValidateResult =
 | `parseEverySeconds` | `(input: string) => number` | 把 `@every 30s/5m/2h` 解析为秒；不识别返回 0 |
 | `validateCronExpr` | `(input) => ValidateResult` | 见 §2.2 |
 | `MAX_INTERVAL_SECONDS` | `number`（2147483） | 间隔的上限（秒）：`setInterval` 能排的最长延时折成的整秒数 |
-| `validateIntervalSeconds` | `(seconds: unknown) => TextRef \| null` | 间隔秒数要是大于 0、不超过上限的数，不通过时给原因；`@every` 与 scheduler 的固定间隔、workflow 的 `interval` 触发器同一条 |
+| `validateIntervalSeconds` | `(seconds: unknown) => TextRef \| null` | 间隔秒数要是大于 0、不超过上限的数，不通过时给原因；`@every` 与 scheduler 的固定间隔、工作流的 `interval` 触发器同一条 |
 
 支持的表达式：5 字段标准 cron、别名 `@hourly` `@daily` `@midnight` `@weekly` `@monthly` `@yearly` `@annually`、以及间隔 `@every Ns`/`Nm`/`Nh`。
 
@@ -168,20 +168,20 @@ export default definePlugin({
 
 ## 5. 标准消费方式
 
-1. 在 `uses required` 声明 `'cron-engine'`，让运行时保证服务就绪后才 `apply`（scheduler / workflow 的 `uses required`）。
+1. 在 `uses required` 声明 `'cron-engine'`，让运行时保证服务就绪后才 `apply`（scheduler / 工作流的 `uses required`）。
 2. 经业务句柄 `cronEngine.use` 调用。句柄是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
-3. 创建前先 `validate` 或捕获 `subscribe` 的抛错——参考实现两个消费方都用 `try/catch` 包住 subscribe 并 `logger.warn`，避免一条坏表达式中断整批注册（scheduler `initJob`、workflow `triggers.ts`）。
-4. 保存好 `subscribe` 返回的 dispose，在任务删除/禁用/插件卸载时调用（scheduler 存 `rt.cronDispose`、workflow 存 `cronDisposers` Map）。
+3. 创建前先 `validate` 或捕获 `subscribe` 的抛错——参考实现两个消费方都用 `try/catch` 包住 subscribe 并 `logger.warn`，避免一条坏表达式中断整批注册（scheduler `initJob`、工作流 `triggers.ts`）。
+4. 保存好 `subscribe` 返回的 dispose，在任务删除/停用/插件卸载时调用（scheduler 存 `rt.cronDispose`、工作流存 `cronDisposers` Map）。
 5. 可选依赖：若你的插件在没有 cron-engine 时仍能降级运行，则不要放进 `required`，改为运行时先看 `cronEngine.present` 再调用。
 
-`@every Ns` 与 5 字段 cron 都可直接交给 `subscribe`——无需自己预 normalize（scheduler `initJob` 注释）。`interval` 语义统一委托 `@every Ns` 表达式，不必再自行 `setInterval`（workflow `triggers.ts` 注释）。
+`@every Ns` 与 5 字段 cron 都可直接交给 `subscribe`——无需自己预 normalize（scheduler `initJob` 注释）。`interval` 语义统一委托 `@every Ns` 表达式，不必再自行 `setInterval`（工作流 `triggers.ts` 注释）。
 
 ## 6. 能力 / 风险 → 影响
 
 `cron-engine` 本身**不触及 authority、storage、网络**——它只回调 handler。安全责任完全落在 handler 内部和上层：
 
-- **触发没有人类调用者**。cron/interval/event 触发器没有触发人，workflow 以定义者作调用者，没有定义者的按匿名，**只能跑 0 级、不要确认的工具**，杜绝借他人 workflow 提权（见 [plugin-subagent](../plugins/plugin-subagent.md#定义者与运行身份)）。你的 handler 若要执行带风险的动作，必须自己经 [authority](../concepts/security-model.md) 闸，且不能假冒 owner 身份。
-- **handler 隔离**：provider 保证单个 handler 抛错不波及其他订阅者，但 handler 自身**不得阻塞**——它跑在共享 tick 上，长任务应 `void`/fire-and-forget（scheduler 与 workflow 都是异步 fire，不阻塞 tick）。
+- **触发没有人类调用者**。cron/interval/event 触发器没有触发人，工作流以定义者作调用者，没有定义者的按匿名，**只能跑 0 级、不要确认的工具**，杜绝借他人工作流提权（见 [plugin-subagent](../plugins/plugin-subagent.md#定义者与运行身份)）。你的 handler 若要执行带风险的动作，必须自己经 [authority](../concepts/security-model.md) 闸，且不能假冒 owner 身份。
+- **handler 隔离**：provider 保证单个 handler 抛错不波及其他订阅者，但 handler 自身**不得阻塞**——它跑在共享 tick 上，长任务应 `void`/fire-and-forget（scheduler 与工作流都是异步 fire，不阻塞 tick）。
 - **工具的门槛与确认**属于上层工具调用，不在本服务范畴；定时只是触发器。
 
 ## 7. 边界情形与注意事项
@@ -191,7 +191,7 @@ export default definePlugin({
 - **墙钟回拨按当前时刻重锚**：若 tick 发现当前整分钟早于已求值过的最后一分钟（NTP 校正 / 手动改表），引擎 warn 一条「检测到墙钟回拨，按当前时刻重锚，回拨跨过的分钟不补跑」并把锚点退到当前分钟的前一分钟——当前这一分钟照常求值一次，回拨跨过的分钟不做补跑（也不会因锚点停在未来而静默停摆）；注意墙钟重新走过那段时间时命中的分钟会再触发一次，引擎不对此去重。
 - **`@every` 不参与 cron 匹配也不认时区**：`matchesCron`/`normalizeCronExpr` 对 `@every` 直接放过/原样返回（`packages/util-cron/src/index.ts`），间隔从注册时刻起算、`timeZone` 对它无意义。
 - **`nextFireTime` 有上限**：引擎按指定时区查找。当前小时、日、月或星期不匹配时，引擎跳到下一个当地整点。若期间有夏令时切换使当地日期或小时提前变化，引擎逐分钟检查这段时间。cron 在 `lookaheadMinutes`（默认 366×24×60 ≈ 一年零一天）内没命中就返回 `null`，极稀疏的表达式（如 `2/30` 月）可能落空。
-- **进程内、非持久化**：所有订阅都是内存 timer，进程重启即丢；持久化任务定义、重启恢复属上层（scheduler/workflow 各自落盘后重新 `subscribe`）。**进程停机期间错过的触发不会补跑**（回补只覆盖进程活着但 tick 晚到的情形，且上限 5 分钟）。
+- **进程内、非持久化**：所有订阅都是内存 timer，进程重启即丢；持久化任务定义、重启恢复属上层（scheduler/工作流各自落盘后重新 `subscribe`）。**进程停机期间错过的触发不会补跑**（回补只覆盖进程活着但 tick 晚到的情形，且上限 5 分钟）。
 - **`day` 与 `weekday` 取交集而非并集**：`matchesCron` 用 `&&` 串联五个字段（`packages/util-cron/src/index.ts`），与 Vixie cron「日/周谁限定取并集」的传统行为**不同**——同时写日和周会变成「既是某日又是某周几」才触发。
 - **字段越界被静默夹取**：`parseCronField` 把范围夹到 `[min,max]`（`packages/util-cron/src/index.ts`），如分钟字段 `1-100` 不会塞入 60-99；但**整字段解析为空集**会在 `validate` 阶段被拒，不会生成死任务。
 - **午夜的小时数**：`dateFieldsInTimeZone` 使用 `hourCycle: 'h23'`，午夜为 0。其他提供者也应按 0 到 23 点匹配。
@@ -199,5 +199,5 @@ export default definePlugin({
 ## 8. 交叉链接
 
 - 概念：[service-model](../concepts/service-model.md)（DI 按名选择 / priority / entryId）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（触发身份与 authority）。
-- 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)、[api/api-events](../api/api-events.md)（workflow 的 `event` 触发器经 `events.use.on` 订阅）。
+- 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)、[api/api-events](../api/api-events.md)（工作流的 `event` 触发器经 `events.use.on` 订阅）。
 - 服务：[services/tools](./tools.md)（被触发的执行单元）、上层的 scheduler 与 subagent（工作流）插件即本服务的两个标准消费方。

@@ -1,7 +1,7 @@
 # plugin-maimai — 舞萌 DX 查分
 
-**包名**: `@aalis/plugin-maimai`  
-**源码**: `packages/plugin-maimai/src/index.ts`
+**包名**：`@aalis/plugin-maimai`  
+**源码**：`packages/plugin-maimai/src/index.ts`
 
 ## 概述
 

@@ -82,17 +82,17 @@ npm start
 
 `npm start` 的终端只显示日志，启动日志、报错都在这里；聊天在 WebUI 里。脚手架生成的项目含 WebUI 服务时，你也能在项目目录另开一个终端，运行 `npm run aalis`，用[终端客户端](./terminal.md)聊天。
 
-### 浏览器：WebUI 需要 token
+### 浏览器：WebUI 需要登录口令
 
-WebUI 默认监听 `http://127.0.0.1:3000`，并且**需要 token 登录**。完整的一键登录链接写在文件 `data/state/webui/access.txt` 里；默认的 `tokenMode: persist` 另把 token 本身存在 `data/state/webui/token`。
+WebUI 默认监听 `http://127.0.0.1:3000`，并且**需要用登录口令登录**。完整的一键登录链接写在文件 `data/state/webui/access.txt` 里；默认的 `tokenMode: persist` 另把登录口令本身存在 `data/state/webui/token`。
 
-启动日志出于安全**不打印 token 本身**——它只给出 `access.txt` 的绝对路径（「访问凭据已写入: …」那行）。
+启动日志出于安全**不打印登录口令本身**——它只给出 `access.txt` 的绝对路径（「登录口令已写入: …」那行）。
 
-首次启动时默认会自动用带 token 的链接打开浏览器（`autoOpen`）；之后沿用同一个 token，浏览器里的登录仍然有效；开了 `autoOpen` 的，每次启动仍会打开一次。SSH / 容器 / 远程访问时把它关掉，手工复制链接即可。
+首次启动时默认会自动用带登录口令的链接打开浏览器（`autoOpen`）；之后沿用同一个登录口令，浏览器里的登录仍然有效；开了 `autoOpen` 的，每次启动仍会打开一次。SSH / 容器 / 远程访问时把它关掉，手工复制链接即可。
 
-> **持有 token 的人等同 owner**。把 `host` 改成 `0.0.0.0` 对外暴露之前，先读 [plugin-webui-server 的「登录身份与权限」](../plugins/plugin-webui-server.md)。
+> **持有登录口令的人等同 owner**。把 `host` 改成 `0.0.0.0` 对外暴露之前，先读 [plugin-webui-server 的「登录身份与权限」](../plugins/plugin-webui-server.md)。
 
-打不开（端口被占）、找不到 token 时见[安装与启动排障](./troubleshooting.md)。
+打不开（端口被占）、找不到登录口令时见[安装与启动排障](./troubleshooting.md)。
 
 ## 开始使用与需要处理
 

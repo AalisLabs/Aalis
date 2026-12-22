@@ -1,6 +1,6 @@
 # 宿主的装配
 
-**包名**: `@aalis/core`  
+**包名**：`@aalis/core`  
 **源码**：`packages/core/src/host.ts`
 
 ## 概述

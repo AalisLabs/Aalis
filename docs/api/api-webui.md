@@ -1,8 +1,8 @@
 # api-webui — WebUI 服务、页面与管理面契约
 
-**包名**: `@aalis/api-webui`  
-**源码**: `packages/api-webui/src/index.ts`（服务、登记门面、「需要处理」、管理面推送）、`packages/api-webui/src/page.ts`（页面与提示）、`packages/api-webui/src/frame.ts`（插件前端的消息通道）、`packages/api-webui/frame/`（插件前端的助手与样式基线，浏览器里运行）、`packages/api-webui/src/rest.ts`（管理面 REST）、`packages/api-webui/src/theme.ts`（主题）  
-**实现**: `@aalis/plugin-webui-server`（+ `@aalis/plugin-webui-client` 提供前端）
+**包名**：`@aalis/api-webui`  
+**源码**：`packages/api-webui/src/index.ts`（服务、登记门面、「需要处理」、管理面推送）、`packages/api-webui/src/page.ts`（页面与提示）、`packages/api-webui/src/frame.ts`（插件前端的消息通道）、`packages/api-webui/frame/`（插件前端的助手与样式基线，浏览器里运行）、`packages/api-webui/src/rest.ts`（管理面 REST）、`packages/api-webui/src/theme.ts`（主题）  
+**实现**：`@aalis/plugin-webui-server`（+ `@aalis/plugin-webui-client` 提供前端）
 
 ## 概述
 
@@ -548,7 +548,7 @@ type LayoutOperation =
 
 ## 管理面推送（/admin）
 
-会话之外的推送走 WebUI 的 WebSocket 端点 `/admin`，与会话协议的 `/session`（见 [api-session-protocol](./api-session-protocol.md)）分开，校验相同：浏览器发起的握手要与 WebUI 同源，跨源回 403；升级请求带登录 cookie，没登录或 token 不对回 401（详见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「WebSocket」一节）。浏览器对同一主机的 HTTP/1.1 连接数有上限（约 6 条，所有标签页共用），WebSocket 不占这个上限，开多少个标签页 REST 请求都不会因此排队。
+会话之外的推送走 WebUI 的 WebSocket 端点 `/admin`，与会话协议的 `/session`（见 [api-session-protocol](./api-session-protocol.md)）分开，校验相同：浏览器发起的握手要与 WebUI 同源，跨源回 403；升级请求带登录 cookie，没登录或登录口令不对回 401（详见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「WebSocket」一节）。浏览器对同一主机的 HTTP/1.1 连接数有上限（约 6 条，所有标签页共用），WebSocket 不占这个上限，开多少个标签页 REST 请求都不会因此排队。
 
 每个文本帧是一个 JSON 对象，`type` 区分种类。本包只给类型，前端导入类型即可，服务端不校验自己发出的帧：
 
@@ -629,7 +629,7 @@ interface MessageResponse extends OkResponse { message: string }
 
 | 路由 | 请求 | 返回 |
 |---|---|---|
-| `POST /api/auth/login` | `{ token }` | `{ ok: true }`，设登录 cookie；token 不对回 401，同一来源地址失败过多回 429 |
+| `POST /api/auth/login` | `{ token }` | `{ ok: true }`，设登录 cookie；登录口令不对回 401，同一来源地址失败过多回 429 |
 | `GET /api/auth/status` | — | `{ authed }` |
 | `POST /api/auth/logout` | — | `OkResponse`，清掉登录 cookie |
 | `GET /api/auth/login.js` | — | 登录页的脚本 |
@@ -655,7 +655,7 @@ interface FixedTokenRequest { token: string }
 |---|---|---|
 | `GET /api/plugins` | — | `PluginListResponse` |
 | `PUT /api/plugins/:name/config` | `{ config }`，部分更新：提交的顶层键整键替换，值为 `null` 的视为删除 | `PluginConfigResponse` |
-| `POST /api/plugins/:name/enable` · `/disable` · `/reload` | — | `MessageResponse` |
+| `POST /api/plugins/:name/enable`、`/disable`、`/reload` | — | `MessageResponse` |
 | `POST /api/plugins/scan` | — | `{ ok: true, message, loaded }`：重新扫描插件目录，`loaded` 是新加载的插件 |
 | `POST /api/plugins/:name/instances` | `{ suffix, config? }` | `{ ok: true, message, instanceId, ignored }` |
 | `DELETE /api/plugins/:instanceId/instance` | — | `MessageResponse` |
@@ -900,7 +900,7 @@ interface DependencyNode {
 
 | 路由 | 说明 |
 |---|---|
-| `GET /__clients` · `GET /__clients.js` | 换前端的恢复页与它的脚本：任何前端卡住时都能在这里切回 |
+| `GET /__clients`、`GET /__clients.js` | 换前端的恢复页与它的脚本：任何前端卡住时都能在这里切回 |
 | `GET /{*path}` | 其余 GET：活跃前端的 `index.html`，前端自己的路由由它接手；`/assets/` 下没有的文件回 404，还没有前端时回 404 与 `ErrorResponse` |
 
 这几条带文档级 CSP；活跃前端的静态文件（`index.html` 旁的脚本、样式与图片）在它们之前按文件路径给出。

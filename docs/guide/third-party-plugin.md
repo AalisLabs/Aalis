@@ -196,12 +196,12 @@ apply({ lifecycle }) {
 
 `onDispose` 执行时本激活对外的登记已经撤回，它 required 的服务都还在：停下在手的活、把数据交给 required 的下层并等它确认，也放在这里。关闭的先后只看 required：提供者等 required 它所发布服务的插件关完才开始关（按服务名，同名的几家提供者都等）；optional 依赖可能早已下线，没有依赖关系的插件同时关，required 互相等的几个一起开始关、清理时对方的服务已不在。`App.stop()` 进入停机态，把在跑的插件都定下要关。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住的定义见 [内核语义契约](../design/kernel-contract.md) 的规则 5）与它一起被定下要关、先关完，它们清理时提供者仍在。
 
-## 5. 工具 / 命令 / WebUI 扩展点
+## 5. 工具 / 指令 / WebUI 扩展点
 
 | 想做的事 | 用什么 |
 |----------|--------|
 | 注册 AI 可调用的工具 | `uses: { tools }`，`tools.use.register(...)`（`@aalis/api-tools` 的描述符） |
-| 注册斜杠命令 | `uses: { commands }`，`commands.use.command(...)`（`@aalis/api-commands`） |
+| 注册斜杠指令 | `uses: { commands }`，`commands.use.command(...)`（`@aalis/api-commands`） |
 | 自定义 WebUI 页面与提示 | `uses: { webui: optional(webuiServer) }`，`webui.use.definePage` / `notify`（`@aalis/api-webui`）。「页面」按位置列出全部已登记页面。页面默认声明式，需要自绘时用插件前端。能放在哪见 [插件作者指南](../plugin-author-guide.md#ui-placement) |
 | 在每条输入送进模型之前加工它 | `uses: { hooks }`，`hooks.use.middleware('agent:input:before', …)`（键的类型来自 `@aalis/api-agent`） |
 | 监听事件 | `uses: { events }`，`events.use.on(…)`（`@aalis/api-events` 的描述符） |
@@ -334,7 +334,7 @@ pnpm 可以直接引用根依赖的范围：
 | 多 entry 注册 | `plugin-llm-ollama`、`plugin-llm-openai`（每 model） |
 | 跨 entry helper | `api-llm` (`resolveLLMModel`)、`api-platform` (`resolvePlatformBySession`) |
 | 工具注入 | `plugin-todo-list`, `plugin-tool-search` |
-| 命令注入 | `plugin-commands` |
+| 指令注入 | `plugin-commands` |
 | WebUI 页面与提示 | `plugin-scheduler`（新建与编辑是带输入的动作）、`plugin-file-reader`（会话面板）、`plugin-doctor`（运行后发出或撤回提示） |
 | `follow` | `plugin-session-manager`（`memory.follow` 会话表跟随记忆后端换人）、`plugin-subagent`（`sessionManager.follow` 按选中的会话管理排子代理的到期定时器） |
 

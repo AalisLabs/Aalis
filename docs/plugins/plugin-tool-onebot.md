@@ -1,7 +1,7 @@
 # plugin-tool-onebot — OneBot 群管/账号/历史工具
 
-**包名**: `@aalis/plugin-tool-onebot`
-**源码**: [packages/plugin-tool-onebot/src/index.ts](https://github.com/AalisLabs/Aalis/blob/main/packages/plugin-tool-onebot/src/index.ts)
+**包名**：`@aalis/plugin-tool-onebot`
+**源码**：[packages/plugin-tool-onebot/src/index.ts](https://github.com/AalisLabs/Aalis/blob/main/packages/plugin-tool-onebot/src/index.ts)
 
 ## 概述
 
@@ -37,7 +37,7 @@ export default definePlugin({
 解析优先级：
 
 1. 显式传入的 `group_id` / `user_id` / `self_id`
-2. 回退到当前会话的 OneBot 上下文：会话管理里记下的这个会话的账号与聊天窗口（如果当前会话恰好是 onebot 群/私聊）。子任务会话不算 OneBot 会话，账号不从根会话推。会话管理不在时判不出当前会话是哪个群或私聊，要用它的工具报错时写明没有会话管理服务
+2. 回退到当前会话的 OneBot 上下文：会话管理里记下的这个会话的账号与聊天窗口（如果当前会话恰好是 onebot 群/私聊）。子会话不算 OneBot 会话，账号不从根会话推。会话管理不在时判不出当前会话是哪个群或私聊，要用它的工具报错时写明没有会话管理服务
 3. 都没有时，`self_id` 取各 OneBot 实例的已知账号（不论在不在线）：恰好一个就用它；没有则报错；多于一个时报错，列出各账号与连接状态，要求用 `self_id` 写明。
 
 这意味着 LLM 不需要切到目标群的会话再调工具——一次性把目标 ID 传进来即可。
@@ -49,7 +49,7 @@ export default definePlugin({
 - **读别的会话的东西**（`touches: ['session:read']`）：`onebot_get_session_history`、`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file` 交目标会话的读的判定。目标在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级）、不确认，否则按普通门槛（只有 owner）、要确认，门槛不够与要确认的出卡（见[安全模型](../concepts/security-model.md)的「对别的会话做事」）。
 - **撤回自己的消息**（`onebot_recall_self`，`touches: ['session:read', 'session:operate']`）：交目标会话的读与操作两项判定（回执里带着她在那里说的话），两行都是 0 级，范围内不确认，范围外要确认。
 - **按群号或 QQ 号查资料**（`touches: ['session:read']`）：`onebot_get_group_info`、`onebot_get_group_member_info`、`onebot_get_group_member_list`、`onebot_get_self_mute_status`、`onebot_get_group_honor_info`、`onebot_get_group_shut_list`、`onebot_get_group_join_requests`、`onebot_get_stranger_info` 与 `onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级，范围内不确认，范围外要确认；范围外那一行 owner 可以在权限页单独调高。
-- **按群号或 QQ 号对窗口做事**（`touches: ['session:operate']`）：按目标窗口交操作的判定。这个会话所在的窗口（同一个群或私聊，不比机器人账号；子任务按它的根会话算）在范围内；别处在范围外，从私聊、网页会话里写明群号的也算别处。
+- **按群号或 QQ 号对窗口做事**（`touches: ['session:operate']`）：按目标窗口交操作的判定。这个会话所在的窗口（同一个群或私聊，不比机器人账号；子会话按它的根会话算）在范围内；别处在范围外，从私聊、网页会话里写明群号的也算别处。
   - 群管九个（`onebot_group_ban`、`onebot_group_whole_ban`、`onebot_group_kick`、`onebot_leave_group`、`onebot_set_group_card`、`onebot_set_group_name`、`onebot_set_group_special_title`、`onebot_set_group_admin`、`onebot_approve_join_request`）：这个会话所在的群 0 级、不确认；别的群 2 级、要确认。
   - 发、删群公告（`onebot_send_group_notice`、`onebot_delete_group_notice`）：范围内 0 级、不确认，范围外 1 级、要确认。
   - 群打卡、戳一戳、发合并转发（`onebot_send_group_sign`、`onebot_poke`、`onebot_send_forward_msg`）：两行都是 0 级，范围内不确认，范围外要确认；范围外那一行 owner 可以在权限页单独调高。

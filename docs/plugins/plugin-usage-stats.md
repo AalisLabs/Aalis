@@ -1,8 +1,8 @@
 # plugin-usage-stats — 用量统计
 
-**包名**: `@aalis/plugin-usage-stats`  
-**源码**: `packages/plugin-usage-stats/src/index.ts`  
-**子系统**: llm
+**包名**：`@aalis/plugin-usage-stats`  
+**源码**：`packages/plugin-usage-stats/src/index.ts`  
+**子系统**：llm
 
 ## 概述
 

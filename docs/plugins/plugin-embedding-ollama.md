@@ -1,7 +1,7 @@
 # plugin-embedding-ollama — Ollama 嵌入服务
 
-**包名**: `@aalis/plugin-embedding-ollama`  
-**源码**: `packages/plugin-embedding-ollama/src/index.ts`
+**包名**：`@aalis/plugin-embedding-ollama`  
+**源码**：`packages/plugin-embedding-ollama/src/index.ts`
 
 ## 概述
 

@@ -1,8 +1,8 @@
 # plugin-sandbox-os — 系统沙箱
 
-**包名**: `@aalis/plugin-sandbox-os`  
-**契约**: `@aalis/api-sandbox`（[sandbox 服务](../services/sandbox.md)）  
-**源码**: `packages/plugin-sandbox-os/src/index.ts`（规则的生成 `seatbelt.ts`）
+**包名**：`@aalis/plugin-sandbox-os`  
+**契约**：`@aalis/api-sandbox`（[sandbox 服务](../services/sandbox.md)）  
+**源码**：`packages/plugin-sandbox-os/src/index.ts`（规则的生成 `seatbelt.ts`）
 
 ## 概述
 

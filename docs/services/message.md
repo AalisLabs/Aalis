@@ -2,13 +2,13 @@
 
 > **这不是一个 DI 服务。** `@aalis/schema-message` 是**纯契约包**——只导出消息载体类型、`WellKnownRole`/`WellKnownKinds`、`prepareLLMMessages`、附件占位符文法、发送者标识工具，外加经 declaration merging 注入的几个事件。**没有任何插件用 `provide.use(message, …)` 注册运行时服务，也没有 `caps.message.use`**。
 >
-> 包元数据也证明这一点：`packages/schema-message/package.json` **没有** `aalis.service` 字段，keyword 是 `aalis-schema`（不是 `aalis-plugin`，不会被当作插件加载）。第三方作者**不是"实现/消费 message 服务"**，而是 **import 这些类型/函数**来写自己的 LLM provider / 适配器 / 读历史的插件。
+> 包元数据也证明这一点：`packages/schema-message/package.json` **没有** `aalis.service` 字段，keyword 是 `aalis-schema`（不是 `aalis-plugin`，不会被当作插件加载）。第三方作者**不是「实现/消费 message 服务」**，而是 **import 这些类型/函数**来写自己的 LLM provider / 适配器 / 读历史的插件。
 
 ## 本页用途
 
 完整语义（`role × kind` 正交模型、强制出口 `prepareLLMMessages`、附件 `[图片 | ref:…]` 文法、`<at id="X">` @提及约定、流式分段、`people` 这一轮的人、边界与注意事项）**均在概念文档中完整阐述**：
 
-> **→ [`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)**（写 LLM provider 或写"会发消息/会读历史"插件前必读）
+> **→ [`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)**（写 LLM provider 或写「会发消息/会读历史」插件前必读）
 
 本页仅提供**导出符号速查表**，按文件归档；每项标注真实 `file:line`，语义细节见概念文档对应小节。
 
@@ -100,7 +100,7 @@
 
 ## 谁 import 它（典型消费点，全部 file:line 实测）
 
-不是"消费 message 服务"，而是 import 上面这些符号。代表性站点：
+不是「消费 message 服务」，而是 import 上面这些符号。代表性站点：
 
 - **LLM provider 出口必调 `prepareLLMMessages`**：`util-openai-compat/src/client.ts`（plugin-llm-openai 与 plugin-llm-deepseek 共用）、`plugin-llm-ollama/src/index.ts`、`plugin-llm-anthropic/src/index.ts`。
 - **`CONTROL_KINDS` 过滤**（消费方职责）：`plugin-agent/src/index.ts`。

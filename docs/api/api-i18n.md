@@ -1,8 +1,8 @@
 # api-i18n — 多语言契约
 
-**包名**: `@aalis/api-i18n`  
-**源码**: `packages/api-i18n/src/index.ts`  
-**实现**: [@aalis/plugin-i18n](../plugins/plugin-i18n.md)
+**包名**：`@aalis/api-i18n`  
+**源码**：`packages/api-i18n/src/index.ts`  
+**实现**：[@aalis/plugin-i18n](../plugins/plugin-i18n.md)
 
 ## 概述
 

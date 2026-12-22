@@ -1,7 +1,7 @@
 # plugin-llm-ollama — Ollama 本地模型 LLM
 
-**包名**: `@aalis/plugin-llm-ollama`  
-**源码**: `packages/plugin-llm-ollama/src/index.ts`
+**包名**：`@aalis/plugin-llm-ollama`  
+**源码**：`packages/plugin-llm-ollama/src/index.ts`
 
 ## 概述
 

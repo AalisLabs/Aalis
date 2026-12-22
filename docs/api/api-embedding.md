@@ -1,8 +1,8 @@
 # api-embedding — 文本向量化契约
 
-**包名**: `@aalis/api-embedding`  
-**源码**: `packages/api-embedding/src/index.ts`  
-**实现**: `@aalis/plugin-embedding-openai`, `@aalis/plugin-embedding-ollama`
+**包名**：`@aalis/api-embedding`  
+**源码**：`packages/api-embedding/src/index.ts`  
+**实现**：`@aalis/plugin-embedding-openai`, `@aalis/plugin-embedding-ollama`
 
 ## 概述
 

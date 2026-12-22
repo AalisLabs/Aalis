@@ -1,7 +1,7 @@
 # plugin-okx-trading — OKX 交易所接口
 
-**包名**: `@aalis/plugin-okx-trading`  
-**源码**: `packages/plugin-okx-trading/src/index.ts`
+**包名**：`@aalis/plugin-okx-trading`  
+**源码**：`packages/plugin-okx-trading/src/index.ts`
 
 ## 概述
 
@@ -65,13 +65,13 @@ okx_place_algo_order   okx_cancel_algo_order   okx_transfer
 
 工具通过 `tools` 服务注册到 `okx` 分组（label「OKX 交易」），门槛在注册处按名单统一给出：
 
-- **行情** (`registerMarketTools`): 查询交易对行情、K线、深度
-- **指标** (`registerRubikTools`): Rubik 大数据指标
-- **账户** (`registerAccountTools`): 查询余额、持仓、账户信息、账单（带分页）
-- **订单查询** (`registerOrderQueryTools`): 历史 / 当前订单、成交明细（带分页）
-- **下单** (`registerTradeTools`): 现货/合约下单、撤单、改单、批量、平仓、杠杆/仓位/保证金设置，以及订单详情、近 3 个月成交明细查询 —— 需 `enableTrading` 且实盘安全闸放行
-- **策略** (`registerAlgoTools`): 止盈止损（含 oco）/ 计划委托的下单、撤单与查询 —— 需 `enableAlgo` 且实盘安全闸放行
-- **资金** (`registerTransferTools`): 资金账户划转，以及划转状态、资金账单、充值地址、充提记录查询 —— 需 `enableTransfer` 且实盘安全闸放行
+- **行情** (`registerMarketTools`)：查询交易对行情、K线、深度
+- **指标** (`registerRubikTools`)：Rubik 大数据指标
+- **账户** (`registerAccountTools`)：查询余额、持仓、账户信息、账单（带分页）
+- **订单查询** (`registerOrderQueryTools`)：历史 / 当前订单、成交明细（带分页）
+- **下单** (`registerTradeTools`)：现货/合约下单、撤单、改单、批量、平仓、杠杆/仓位/保证金设置，以及订单详情、近 3 个月成交明细查询 —— 需 `enableTrading` 且实盘安全闸放行
+- **策略** (`registerAlgoTools`)：止盈止损（含 oco）/ 计划委托的下单、撤单与查询 —— 需 `enableAlgo` 且实盘安全闸放行
+- **资金** (`registerTransferTools`)：资金账户划转，以及划转状态、资金账单、充值地址、充提记录查询 —— 需 `enableTransfer` 且实盘安全闸放行
 
 各组内的查询工具随所在组一起受开关和实盘安全闸控制。
 

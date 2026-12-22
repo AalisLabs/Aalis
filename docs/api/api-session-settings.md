@@ -1,8 +1,8 @@
 # api-session-settings — 会话设置契约
 
-**包名**: `@aalis/api-session-settings`  
-**源码**: `packages/api-session-settings/src/index.ts`  
-**实现**: `@aalis/plugin-session-settings`
+**包名**：`@aalis/api-session-settings`  
+**源码**：`packages/api-session-settings/src/index.ts`  
+**实现**：`@aalis/plugin-session-settings`
 
 ## 概述
 
@@ -160,7 +160,7 @@ interface SessionFieldReader<S> {
 - `appliesIn(spec, kind)`：这一项适用于这种会话（`appliesTo` 不写即适用全部）。
 - `sessionFieldLevel(spec)`：这一项的门槛，即声明的 `minLevel`，没写即 `'owner'`（只有 owner）；写设置的裁决与权限页的显示都按它。
 - `layerLabel(name)`：层表里这一层的称呼（文字对象）。
-- `describeLayer(layer)`：日志里点名一层的写法，如「平台类型档 onebot · group」。
+- `describeLayer(layer)`：日志里点名一层的写法，如「平台类型档 onebot（group）」。
 - `SETTINGS_ABSENT`：会话设置不在时的说法（文字对象）；会话协议的设置方法回 unsupported 时用它。
 - `SessionSettingsError`、`isSessionSettingsError(err)`（按 name 判定，进程里装了两份本包也认得）、`sessionSettingsError(text)`（带给人看的原因）。
 - 事件 `'session-settings:changed'`（不带参数）：宿主文档以外的设置变了（场所与会话记录上的值、字段登记增减、会话增删）。宿主文档的变化另由 `host-config` 服务的 `watch` 通知。

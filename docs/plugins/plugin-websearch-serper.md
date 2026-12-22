@@ -1,7 +1,7 @@
 # plugin-websearch-serper — Web 搜索
 
-**包名**: `@aalis/plugin-websearch-serper`  
-**源码**: `packages/plugin-websearch-serper/src/index.ts`
+**包名**：`@aalis/plugin-websearch-serper`  
+**源码**：`packages/plugin-websearch-serper/src/index.ts`
 
 ## 概述
 
@@ -43,7 +43,7 @@ export default definePlugin({
 
 ### `web_search`
 
-参数: `{ query: string, numResults?: number }`
+参数：`{ query: string, numResults?: number }`
 
 `numResults` 缺省取 `defaultNumResults`，并限定在 1-10 之间。
 
@@ -53,7 +53,7 @@ export default definePlugin({
 
 ### `search_images`
 
-参数: `{ query: string, numResults?: number }`
+参数：`{ query: string, numResults?: number }`
 
 `numResults` 的缺省值与取值范围同 `web_search`。
 

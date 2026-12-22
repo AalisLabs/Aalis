@@ -14,9 +14,9 @@ Aalis「万物皆插件」：适配器、模型、存储、工具、前端全部
 - **工具与 MCP**：AI 可调用工具（浏览器 / 搜索 / 执行命令 / 数学 / 文件 / office…）与 MCP 互操作（client / server）。
 - **存储与媒体**：本地存储、会话检查点、多模态媒体识别、绘图。
 - **权限与确认**：等级与权限组、触及凭据、IM 里的聊天审批。
-- **调度、网关与运维**：定时任务、消息网关与流控、命令。
+- **调度、网关与运维**：定时任务、消息网关与流控、指令。
 - **作品发布**：把本机文件夹里的静态网页发到网上（会话工具与 WebUI 页面，默认要 owner 批准），以及 Cloudflare Pages 目的地。
 - **多语言**：`i18n` 服务的默认提供者，按读者的语言显示插件给人看的文字，收语言包，「翻译」页看各字典的齐全度。
 - **前端 WebUI**：管理界面服务端与客户端（AGPL 层）。
 
-> 其它入口：[服务契约层](../services/README.md) · [API 契约](../api/README.md) · [脚手架上手](../guide/scaffolding.md) · [概念层](../concepts/README.md)
+> 其它入口：[服务契约层](../services/README.md)、[API 契约](../api/README.md)、[脚手架上手](../guide/scaffolding.md)、[概念层](../concepts/README.md)

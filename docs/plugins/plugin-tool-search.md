@@ -1,7 +1,7 @@
 # plugin-tool-search — 工具搜索层
 
-**包名**: `@aalis/plugin-tool-search`  
-**源码**: `packages/plugin-tool-search/src/index.ts`
+**包名**：`@aalis/plugin-tool-search`  
+**源码**：`packages/plugin-tool-search/src/index.ts`
 
 ## 概述
 
@@ -39,11 +39,11 @@ export default definePlugin({
 
 通过 `agent:llm:before` 中间件整体替换 `data.tools`（每轮迭代都会重新计算，结果与其它 handler 的顺序无关）：
 
-1. **检查阈值**: 如果本轮请求中的工具数（不含搜索与调用入口）≤ `maxDirectTools`，跳过搜索层，原样传递所有工具
-2. **应用直出名单**: `alwaysDirectTools` 中的工具与登记时声明了 `direct` 的工具（见 [api-tools](../api/api-tools.md#registeredtool-结构)）只要出现在本轮工具列表里，就保留完整定义；名单中未注册或当前不可用的工具名会记录一次警告日志
-3. **替换工具列表**: 默认保留 `search_tools`、`dispatch_tool` 与直出工具。关闭 `stableDispatch` 时保留搜索、直出和已发现工具
-4. **追踪已发现工具**: 从消息历史中提取已发现工具（`search_tools` 结果中返回过的工具，以及实际调用过且收到了结果的工具），并入会话级的已发现工具集（进程内存，按最近使用保留最多 `maxDiscoveredKeep` 个，上下文裁剪后仍保留；上限防止长会话里已发现工具无限增多，使搜索层失去精简工具列表的作用）
-5. **能力目录（`showToolNames`）**: 在 `search_tools` 描述中概括本轮已过滤的工具。目录优先使用工具分组的名称和说明，每组最多展示 3 个工具名示例及总数；没有可用分组元数据时用工具的短摘要。目录最多 3200 字符，超出时提示用空查询分页。目录不含参数定义，调用前仍须搜索。
+1. **检查阈值**：如果本轮请求中的工具数（不含搜索与调用入口）≤ `maxDirectTools`，跳过搜索层，原样传递所有工具
+2. **应用直出名单**：`alwaysDirectTools` 中的工具与登记时声明了 `direct` 的工具（见 [api-tools](../api/api-tools.md#registeredtool-结构)）只要出现在本轮工具列表里，就保留完整定义；名单中未注册或当前不可用的工具名会记录一次警告日志
+3. **替换工具列表**：默认保留 `search_tools`、`dispatch_tool` 与直出工具。关闭 `stableDispatch` 时保留搜索、直出和已发现工具
+4. **追踪已发现工具**：从消息历史中提取已发现工具（`search_tools` 结果中返回过的工具，以及实际调用过且收到了结果的工具），并入会话级的已发现工具集（进程内存，按最近使用保留最多 `maxDiscoveredKeep` 个，上下文裁剪后仍保留；上限防止长会话里已发现工具无限增多，使搜索层失去精简工具列表的作用）
+5. **能力目录（`showToolNames`）**：在 `search_tools` 描述中概括本轮已过滤的工具。目录优先使用工具分组的名称和说明，每组最多展示 3 个工具名示例及总数；没有可用分组元数据时用工具的短摘要。目录最多 3200 字符，超出时提示用空查询分页。目录不含参数定义，调用前仍须搜索。
 
 另注册 `memory:clear` 中间件：清理类型为空或包含 `context` 时，清空对应会话（scope 为 `all` 时清空全部）的已发现工具集，其它类型的清理不动它。已发现的工具也是会话状态（`checkpoint:state`，见 [plugin-checkpoint](./plugin-checkpoint.md#会话状态)），回滚对话时换成那一轮开始时的。
 
@@ -64,6 +64,6 @@ plugins:
 
 登记时声明 `lookup`（见 [api-tools](../api/api-tools.md#registeredtool-结构)）：它只为找工具、本身不做事，工作台会把查找记录收进回合的处理过程，展开可以查看。
 
-参数: `{ query: string; limit?: number; offset?: number }`。`query` 为空字符串时匹配全部工具；有效的正数 `limit` 可缩小单次结果数，正小数至少取 1，超过正的 `maxSearchResults` 时按宿主上限截断。无效、非有限或非正的 `limit` 使用宿主默认值；`maxSearchResults: 0` 时宿主不设上限。`offset` 用于翻页。
+参数：`{ query: string; limit?: number; offset?: number }`。`query` 为空字符串时匹配全部工具；有效的正数 `limit` 可缩小单次结果数，正小数至少取 1，超过正的 `maxSearchResults` 时按宿主上限截断。无效、非有限或非正的 `limit` 使用宿主默认值；`maxSearchResults: 0` 时宿主不设上限。`offset` 用于翻页。
 
 按空白切分关键词，不区分大小写。搜索只考虑调用时这个会话选的工具（分组与单个工具的开关，见 [api-tools](../api/api-tools.md#会话选的工具)）与启用分组的说明；每个关键词取命中的最具体一档：精确工具名、工具名前缀、名称包含、工具自己的描述、所在分组的名字与说明（分组说明是同组工具共用的，排在工具自己的描述之后），整条按各关键词得分之和排序，多命中一个关键词的排前面，同分保留工具表里的次序。返回 JSON：`found`（匹配总数）、`tools`（含 name、description、parameters 完整定义）、同组其它工具名 `related`、以及 `hint`；还有下一页时 `hint` 开头写还有几个没给、下一页的 `offset`，`offset` 超出匹配数时照实说。返回的工具会记入已发现集。默认模式下，重复搜索只列出已知工具的名称和说明，精确搜索工具名可以重新取得参数定义。调用时仍按真实工具检查会话权限与审批。分组目录与搜索均不能让没选上的工具变成可调用工具。

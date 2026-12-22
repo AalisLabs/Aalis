@@ -1,7 +1,7 @@
 # plugin-tool-system — 系统工具集
 
-**包名**: `@aalis/plugin-tool-system`  
-**源码**: `packages/plugin-tool-system/src/index.ts`
+**包名**：`@aalis/plugin-tool-system`  
+**源码**：`packages/plugin-tool-system/src/index.ts`
 
 ## 概述
 
@@ -57,7 +57,7 @@ export default definePlugin({
 
 一次调用先经[触及服务](plugin-reach.md)按这次调用签发凭据（`reach` 必需：没有判定就不碰本机），要碰的全部目标一起交凭据的 `require` 判（读的交读，改的交读与写，移动的两端与删除按整个换掉判；移动两端在一次判定里，要问时只出一张卡），判定经调用上下文的 `approveFor` 交给权限守卫：档位许可的（判定放行的）在范围内、按范围内门槛，要问的由守卫出卡，拒的回原因。判过之后经存储的本机文件视图（`StorageService.local`，见 [api-storage](../api/api-storage.md#本机文件视图)）读写，视图每次操作按凭据再核一次。列目录、目录树与搜索不带出读不得的（读写都要批的 `.env` 等，显示隐藏文件时一样）。
 
-- `cd`：按读那个目录交判定，目标得是目录，过了写会话的当前目录。会话不在会话表里时（MCP 服务端、编排的工具节点）写不了，报错。
+- `cd`：按读那个目录交判定，目标得是目录，过了写会话的当前目录。会话不在会话表里时（MCP 服务端、工作流的工具节点）写不了，报错。
 - `cwd`：回当前目录与场所的主目录；没有本地效果的会话回错误。
 - `exec`：在当前目录里执行，参数 `cwd` 同样收绝对路径或相对当前目录的路径；没有本地效果的会话不执行。在哪跑按会话的档位，经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand`：只读、隔离、工作区档在沙箱里，全机档在本机；沙箱不在或不能用时，每条命令都要问「在沙箱外执行」，批了在本机跑。声明 `sandboxed`：调用可以在 `_approval` 的 `request` 里申请出沙箱（在本机执行，读、写沙箱外的路径，联网，见 [api-tools](../api/api-tools.md#申请参数)），只管这一条命令，随命令一起问。门槛与文件工具相同（普通门槛只有 owner，档位许可的按范围内门槛 0：只读、隔离、工作区档在沙箱里跑，全机档在本机跑），不声明确认；环境取触及凭据给的（见 [plugin-reach](./plugin-reach.md#子进程环境)）。隔离档里的命令照触及的上限跑（时长、每个进程的 CPU、文件夹与单个文件的大小，见 [sandbox 服务](../services/sandbox.md)），自己不设超时。
 - `env_get`：读本进程的环境变量，里面有密钥，读之前按读环境变量交判定，与读那些读写都要批的路径一样：全机档放行，其余档要问，关闭档拒。
@@ -83,7 +83,7 @@ export default definePlugin({
 
 shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`，工作目录在 `cwd`，退出码在结果的 `exitCode`，不为 0 时工具卡记为失败、写明退出码），`file_edit`、`file_write`、`file_append` 声明改文件类展示（路径在 `path`；`file_edit` 删的一侧是 `oldText`、加的一侧是 `newText`，另两个只有加的一侧 `content`；起始行在结果的 `editedLines.start`、`writtenLines.start`，`file_write` 的结果写明写进的行 `writtenLines: { start: 1, count }`，行数的算法同 `file_edit` 的 `editedLines`，`file_append` 不写），会话的工具卡与审批卡据此显示命令或差异，见 [api-tools](../api/api-tools.md#展示种类)。
 
-`exec` 声明可转后台（`background`，让出时限用执行器的默认 30 秒），等多久交给 [plugin-tools](plugin-tools.md) 的执行器：在前台等满让出时限还没结束，执行器把这次调用登记成后台任务、先回给模型，命令照常运行，正常结束时向发起它的会话发结束通知；模型可以用执行器补的 `waitSeconds` 改前台等多久，用 `runInBackground` 立即转后台。查看输出、等待与停止用执行器的后台任务工具（`background_list`、`background_output`、`background_wait`、`background_stop`）。参数里没有超时，没有「到时就杀」；不在对话回合里的调用（编排的工具节点、mcp-server）到让出时限还没结束，由执行器中止并回报已有输出。
+`exec` 声明可转后台（`background`，让出时限用执行器的默认 30 秒），等多久交给 [plugin-tools](plugin-tools.md) 的执行器：在前台等满让出时限还没结束，执行器把这次调用登记成后台任务、先回给模型，命令照常运行，正常结束时向发起它的会话发结束通知；模型可以用执行器补的 `waitSeconds` 改前台等多久，用 `runInBackground` 立即转后台。查看输出、等待与停止用执行器的后台任务工具（`background_list`、`background_output`、`background_wait`、`background_stop`）。参数里没有超时，没有「到时就杀」；不在对话回合里的调用（工作流的工具节点、mcp-server）到让出时限还没结束，由执行器中止并回报已有输出。
 
 命令要按前台写法给出，不要再加 `&` 或 `nohup`：命令自己放到后台的子进程在 shell 退出之后不受管理，无法停止，也没有结束通知。长驻进程（开发服务器、文件监视）正常运行时不会结束，也就没有结束通知，是否就绪看它的输出。
 
@@ -107,7 +107,7 @@ shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`�
 
 `http_request` 的请求正文有两个参数，只给一个：`body` 是字符串，原样发出，不补任何请求头（fetch 按字符串给 `text/plain;charset=UTF-8`）；`json` 是对象，按 `JSON.stringify` 发出，请求头里没写 `Content-Type`（不分大小写）时补 `application/json`；给的不是对象（字符串、数组、`null`）报错，字符串正文用 `body`。两个都给的报错。响应正文是不是文本按内容判：按服务端声明的 charset（`Content-Type` 的 `charset` 参数，没声明的与认不出的按 UTF-8）解得开、不含 NUL 字节的给出正文（服务端声明的类型不常见也照样给），否则（二进制，或编码与声明的不符）只给「不是 <编码> 文本」与字节数、声明的 `Content-Type`；声明是 `application/json` 的正文美化后给出。`Content-Length` 超过 `http.maxResponseSize` 的不读，取消响应体，不占着连接；`http_download` 上游回错误状态时同样取消。`http_request` 交回 `status`（状态码）、`head`（状态说明与响应头，按 JSON 写）与 `body`（正文），超过上限不读的交回 `status`、`error` 与 `head`：状态说明、响应头与正文都由对方服务器写，`head` 与 `body` 各按不可信内容包好（见 [plugin-tools](plugin-tools.md#抓取外部内容的工具套不可信数据边界)）。方法不是 GET、HEAD、OPTIONS 时，请求可能已经发出而没拿到完整应答的（到时、被停、连接中途断开、读应答时出错、应答超过上限），`error` 后面加「（对方可能已经执行，先查再决定要不要重发）」；出口拒绝、域名解析不了、连接没建立成、参数不对的没有发出，不加；分不清的按可能已经发出。
 
-两个工具取的网址来自模型或用户，经 [network 服务](../services/network.md)当不可信网址取：按网络出口的出口策略判目标（默认只放行公网地址），走本插件实例的出口。目标被拒时工具回 `error`，写「请求失败: 」或「下载失败: 」加网络服务的报错，如「请求失败: 拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」
+两个工具取的网址来自模型或用户，经 [network 服务](../services/network.md)当不可信网址取：按网络出口的出口策略判目标（默认只放行公网地址），走本插件实例的出口。目标被拒时工具回 `error`，写「请求失败：」或「下载失败：」加网络服务的报错，如「请求失败：拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」
 
 `http_download` 的保存路径用绝对路径或相对当前目录的路径，下载之前按写与联网交触及的判定（声明 `touches: ['local:write', 'local:network']`），过了经存储的本机文件视图写（进检查点），回写入的真实路径；只限 owner、不声明确认，问不问只看档位与判定（工作区档存在围栏内的不问，存到围栏外与受保护的路径要批；会话的联网设置关着时要批）。它声明可转后台：下载只认执行器给这次调用的中止信号，参数里没有超时，等多久同样由执行器的让出时限管；中止时下载停住、不写盘。`http.defaultTimeout` 只给 `http_request`：它另接执行器给这次调用的中止信号（随回合中止），与超时谁先到按谁停。
 

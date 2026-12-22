@@ -4,7 +4,7 @@
 
 ## 定位
 
-消息路由不在 core 里。`plugin-gateway` 提供 `gateway` 服务，在 `inbound:message` 事件上按 `INBOUND_PHASE_ORDER` 顺序串行调度四个**命名生命周期相位**，并暴露 `dispatchOutbound()` 接口运行 `outbound:dispatch` 钩子链。所有"对消息流的横切关注"——命令拦截、流控、触发策略、脱敏、限速、审计——都应通过相位中间件参与。
+消息路由不在 core 里。`plugin-gateway` 提供 `gateway` 服务，在 `inbound:message` 事件上按 `INBOUND_PHASE_ORDER` 顺序串行调度四个**命名生命周期相位**，并暴露 `dispatchOutbound()` 接口运行 `outbound:dispatch` 钩子链。所有「对消息流的横切关注」——指令拦截、流控、触发策略、脱敏、限速、审计——都应通过相位中间件参与。
 
 ## 插件声明
 
@@ -38,7 +38,7 @@ export default definePlugin({
 
 会话管理在场时，网关收到消息就记下会话代号（api-session-manager 的 `generationOf`），再等会话管理收录这条入站（`recordInbound`）：适配器经 `openRoom` 找或建的新房间等建档落定（记录落盘、建档通知与窗口的场所记录），按调用方给的 id 建档的会话正在删除时等删除做完，建档已落定的房间不等；收录交回 `false` 的（带着删过的 id，是删除之前的一代；建档没能落盘）放掉，不进相位、不回「没有 agent 服务」的那句提示；入站管道里的读取方看到的都是建档落定、带聊天窗口的会话，第一条消息就按这个房间取平台类型档与场所的设置。网关在每个相位开始前、交给 agent 的 `arrive` 之前与 `inbound:dispatch` 的默认动作交给 agent 之前再取一次：变了的是会话删除开始之前收到的那一代，放掉，不再跑之后的相位（触发判定与流控会按删掉的会话 id 建状态、排定时器、影子归档），不交给 agent、不回「没有 agent 服务」的那句提示；收到时或这次取时会话管理不在（如它重载的空档）的不比，照常往下走。再对没有 `source` 的入站按这个平台适配器的类型声明算一次聊天窗口，写进 `InboundPhaseData.chat`（平台服务缺席时按没声明类型算：`private` 与不带类型名的按一对一，其余按多方），回复策略三个插件按它的多方标记判生效范围；带 `source` 的内部注入不给。
 
-入站消息按下表顺序执行；任一相位中某个 handler 不调用 `next()` 即视为"已处理"，整个管道立即停止（不再进入后续相位）。
+入站消息按下表顺序执行；任一相位中某个 handler 不调用 `next()` 即视为「已处理」，整个管道立即停止（不再进入后续相位）。
 
 | 相位（钩子键） | 数据 | 占据者 | 默认动作 |
 |---|---|---|---|
@@ -66,7 +66,7 @@ export default definePlugin({
 受众只有 owner 的会话跳过 `inbound:trigger` 与 `inbound:flow`，`inbound:command` 之后直接进 `inbound:dispatch`。判据是会话的房间类别（api-session-manager 的 `roomClass`，子会话取根会话的）为 `owner-only`：
 
 - 跳过：WebUI 与终端建的会话（不论在哪个工作区，含项目会话）、owner 已登记的 IM 身份的一对一私聊，以及它们的子会话；
-- 照常走全部相位：群与别人的私聊（含 owner 从 WebUI 往里插话）、`internal` 会话（`mcp-server`、编排与定时任务的会话、按 ID 建档的会话）。
+- 照常走全部相位：群与别人的私聊（含 owner 从 WebUI 往里插话）、`internal` 会话（`mcp-server`、工作流与定时任务的会话、按 ID 建档的会话）。
 
 受众只有 owner 时没有「要不要开口」的问题，也没有刷屏要限：触发判定、禁言关键词与自禁言、触发插件的计数与闲置话题、禁言期的吞噬、冷却与限速对这些会话一律不起作用，与触发插件和流控的生效范围无关。跳过的是整个相位：挂在这两个相位上的中间件（触发插件、流控与第三方的）都收不到这些消息，触发插件与流控不需要知道这件事；审计、脱敏等要覆盖这些会话的中间件挂 `inbound:command`（全部入站）或 `inbound:dispatch`（交给 agent 的入站）。跳过触发后消息不带 `triggerType`，agent 按直接对话处理。出站不变：生效范围覆盖到这些会话时（如 owner 的 IM 私聊在一对一房间或全部房间的生效范围里）流控照样记回复冷却，只是它们的入站不经流控，记了也不起作用。
 

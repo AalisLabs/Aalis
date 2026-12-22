@@ -71,7 +71,7 @@ export interface WebuiClientProvider {
 
 | 插件 | 页面 |
 | --- | --- |
-| `plugin-scheduler` | 计划任务 |
+| `plugin-scheduler` | 定时任务 |
 | `plugin-authority` | 权限（设置） |
 | `plugin-skills` | 技能（设置） |
 | `plugin-doctor` | 诊断，另按每次运行的结果发出或撤回提示 |
@@ -139,7 +139,7 @@ export default definePlugin({
 
 ### 鉴权：所有需登录 REST 路由 = owner-only
 
-单 owner 终态下「持 token ⟺ `webui:console` ⟺ owner」。认证中间件（`packages/plugin-webui-server/src/auth.ts`）拦下没登录的请求（API 回 401），放行的就是 owner，各路由不另复核身份，**没有 per-route 档位裁决**。
+单 owner 终态下「持登录口令 ⟺ `webui:console` ⟺ owner」。认证中间件（`packages/plugin-webui-server/src/auth.ts`）拦下没登录的请求（API 回 401），放行的就是 owner，各路由不另复核身份，**没有 per-route 档位裁决**。
 
 - 数据源与处理函数只有 owner 能调用，由 webui-server 的登录认证保证，收到的 `ctx.caller` 即 owner 身份，处理函数不另核调用者；在线用户能进 WebUI 时，契约会另给按调用者身份裁剪的办法。`write` 与 `destructive` 的动作每次调用 webui-server 记一行 info 日志。
 - 工具的审批经 `/session` 连接（会话协议的 `approval/*`）送达与应答，webui-server 登记 `webui` 审批面；指令的意图确认是同一会话里的一问一答，不经 webui-server。鉴权双轴见 `docs/plugins/plugin-authority.md`、`docs/concepts/security-model.md`。

@@ -1,7 +1,7 @@
 # plugin-mcp-server — MCP 协议服务端桥
 
-**包名**: `@aalis/plugin-mcp-server`
-**源码**: `packages/plugin-mcp-server/src/index.ts`
+**包名**：`@aalis/plugin-mcp-server`
+**源码**：`packages/plugin-mcp-server/src/index.ts`
 
 ## 概述
 
@@ -48,7 +48,7 @@ plugins:
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `port` | number | `7861` | 监听端口：必须 1-65535；非法值会报错不启动。要暂停服务请在「插件列表」里禁用本插件。 |
+| `port` | number | `7861` | 监听端口：必须 1-65535；非法值会报错不启动。要暂停服务请在「插件列表」里停用本插件。 |
 | `bind` | string | `'127.0.0.1'` | 监听地址。本机回环以外的地址要先在网络服务的「入站」里打开「允许监听本机以外的地址」 |
 | `token` | string（密钥，必填） | 无 | 访问令牌：外部 MCP 客户端要在请求头带上 `Authorization: Bearer <令牌>`。至少 32 个可见 ASCII 字符、不含空白，可用 `openssl rand -hex 32` 生成 |
 | `toolGroups` | multiselect | `[]` | 允许的工具分组：分组名的字符串数组；空列表或 `['*']` = 暴露所有分组的工具（仍受「最高暴露门槛」约束）。非数组或含对象、布尔成员时拒绝激活；数字成员转换为字符串分组名，仍按白名单匹配。`null` 按缺省空数组处理。 |
@@ -58,7 +58,7 @@ plugins:
 
 ## 安全边界
 
-- **`ListTools` 与 `CallTool` 共用同一个暴露判定**（处处可见 + 门槛不高于 `maxLevel` + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露: <工具名>`。登记时没写分组的工具在 `other`（其他）分组里；只为找工具的（`search_tools`）没有分组，toolGroups 列了具体的分组时不会暴露。MCP 的调用不在任何项目工作区里，只限某个场所的工具不暴露。暴露面只由这里的配置管，不看哪个会话的工具分组与单个工具的开关；要在所有入口都禁掉一个工具，用权限插件的全局禁用（`deniedCapabilities`）。工具名写露出的：同名的几条里排在后面的写 `名字_hash`（见 [api-tools](../api/api-tools.md#同名场所与让位)），调用按露出的名字或这个写法都认。
+- **`ListTools` 与 `CallTool` 共用同一个暴露判定**（处处可见 + 门槛不高于 `maxLevel` + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露：<工具名>`。登记时没写分组的工具在 `other`（其他）分组里；只为找工具的（`search_tools`）没有分组，toolGroups 列了具体的分组时不会暴露。MCP 的调用不在任何项目工作区里，只限某个场所的工具不暴露。暴露面只由这里的配置管，不看哪个会话的工具分组与单个工具的开关；要在所有入口都禁掉一个工具，用权限插件的全局禁用（`deniedCapabilities`）。工具名写露出的：同名的几条里排在后面的写 `名字_hash`（见 [api-tools](../api/api-tools.md#同名场所与让位)），调用按露出的名字或这个写法都认。
 - 工具执行仍经 `ToolService.execute`。若加载了 [plugin-authority](plugin-authority.md)，其注入的 ExecutionGuard（权限守卫）同样生效：MCP 调用以 platform `mcp`、userId `mcp-client` 身份参与等级裁决，因此暴露了的工具门槛高于这个身份的等级时仍被拒；这些调用不在由入站消息驱动的回合里，出不了审批卡：要确认的直接被拒。
 - 每个请求都要带 `Authorization: Bearer <token>`，否则回 401，带 `WWW-Authenticate: Bearer`（令牌不对时加 `error="invalid_token"`），不建会话，也不挤掉已经连上的客户端。这是静态 Bearer 令牌，不是 MCP 规范的 OAuth 授权：只会走 OAuth、配不了请求头的客户端连不上，会以 OAuth 发现或注册失败报错。
 - 令牌之前，主机名与来源先由网络服务在入站时核对，不过的不交给本插件，带着对的令牌也一样：`Host` 的主机名要是 IP 地址、`localhost`、监听地址或网络服务「入站」的主机白名单里的一项，否则回 421；带 `Origin` 的改状态请求（`POST /messages`）要与 `Host` 同源，否则回 403；两种回应的正文是纯文本。MCP 客户端不带 `Origin`，按 IP 或 `localhost` 连照常；经域名或反向代理连时，把主机名加进主机白名单。
@@ -95,7 +95,7 @@ MCP 协议不传 session / user 概念，server 每次调用注入合成 `ToolCa
 
 - `@modelcontextprotocol/sdk` ^1.29.0
 - uses required: `tools`
-- uses optional: `paths`（`@aalis/api-host-paths`）：自报的服务端名字是 `<应用名>-mcp-server`（宿主不提供时应用名是 `aalis`）
+- uses optional：`paths`（`@aalis/api-host-paths`）：自报的服务端名字是 `<应用名>-mcp-server`（宿主不提供时应用名是 `aalis`）
 
 ## 已知限制
 

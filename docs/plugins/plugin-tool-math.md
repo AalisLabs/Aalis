@@ -1,7 +1,7 @@
 # plugin-tool-math — 数学计算工具集
 
-**包名**: `@aalis/plugin-tool-math`  
-**源码**: `packages/plugin-tool-math/src/index.ts`
+**包名**：`@aalis/plugin-tool-math`  
+**源码**：`packages/plugin-tool-math/src/index.ts`
 
 ## 概述
 

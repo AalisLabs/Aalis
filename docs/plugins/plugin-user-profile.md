@@ -1,13 +1,13 @@
 # plugin-user-profile — 用户事实档案
 
-**包名**: `@aalis/plugin-user-profile`  
-**源码**: `packages/plugin-user-profile/src/index.ts`
+**包名**：`@aalis/plugin-user-profile`  
+**源码**：`packages/plugin-user-profile/src/index.ts`
 
 ## 概述
 
-通过 LLM 从对话中提取关于用户的长期事实（喜好、经历、关系、近况），按 `platform:userId` 落库到 memory metadata 的 `user:profile` namespace，并在 LLM 调用前以 system 消息的形式注入当前轮上下文（见下文 `turn-context` 槽）。`plugin-message-archive` 落库入站消息后发出 `inbound:message:archived` 事件，本插件据此按会话和用户计数（驱动事实提取），并累加旁观关系增量（`relationIncrementWitness` 为 0 时不加分，互动次数与最近互动时戳照记），一句话只计一次（存档每条入站记录只发一次，一到就记下的那一条在它补成最终的样子时发）；`agent:input:before` 中间件（每条输入一次）在触发回复时按 triggerType 叠加 direct / immediate / interval 增量。插件停用或停机时等在途的档案编辑、事实提取和全局清空完成。档案编辑包括旁观计数、回复触发的关系分更新、页面和命令发起的删除。停用完成后，这些操作不会再写入。档案注入经 `agent:prompt` 贡献点的 `turn-context` 槽，落在对话历史之后，顺序为主发言者档案、其他参与者摘要：这一轮里点名她的输入（真人输入的 triggerType 为 direct、immediate 或没经触发判定；带来源的注入不算）的发言者都是主发言者，各给完整档案（按输入先后）；没有点名的输入时（插话、空闲开话题）没有主发言者，在场的人一律给摘要。另注册 `user_profile_lookup` 工具（按 `user_key`，或按 `platform` 加 `user_id` 查一个用户的档案）与 `profile` 一组命令，装了 webui-server 时提供「用户档案」页（见下文），并登记清理类型 `user-profile`、参与统一的 `memory:clear`：仅在 scope 为 all 时清空全部档案；会话级清理不动档案，显式选了 `user-profile` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清（不带类型的会话级清理与删除会话不出这一行）。
+通过 LLM 从对话中提取关于用户的长期事实（喜好、经历、关系、近况），按 `platform:userId` 落库到 memory metadata 的 `user:profile` namespace，并在 LLM 调用前以 system 消息的形式注入当前轮上下文（见下文 `turn-context` 槽）。`plugin-message-archive` 落库入站消息后发出 `inbound:message:archived` 事件，本插件据此按会话和用户计数（驱动事实提取），并累加旁观关系增量（`relationIncrementWitness` 为 0 时不加分，互动次数与最近互动时戳照记），一句话只计一次（存档每条入站记录只发一次，一到就记下的那一条在它补成最终的样子时发）；`agent:input:before` 中间件（每条输入一次）在触发回复时按 triggerType 叠加 direct / immediate / interval 增量。插件停用或停机时等在途的档案编辑、事实提取和全局清空完成。档案编辑包括旁观计数、回复触发的关系分更新、页面和指令发起的删除。停用完成后，这些操作不会再写入。档案注入经 `agent:prompt` 贡献点的 `turn-context` 槽，落在对话历史之后，顺序为主发言者档案、其他参与者摘要：这一轮里点名她的输入（真人输入的 triggerType 为 direct、immediate 或没经触发判定；带来源的注入不算）的发言者都是主发言者，各给完整档案（按输入先后）；没有点名的输入时（插话、空闲开话题）没有主发言者，在场的人一律给摘要。另注册 `user_profile_lookup` 工具（按 `user_key`，或按 `platform` 加 `user_id` 查一个用户的档案）与 `profile` 一组指令，装了 webui-server 时提供「用户档案」页（见下文），并登记清理类型 `user-profile`、参与统一的 `memory:clear`：仅在 scope 为 all 时清空全部档案；会话级清理不动档案，显式选了 `user-profile` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清（不带类型的会话级清理与删除会话不出这一行）。
 
-不带 `userId` 的入站消息（如宿主通知）与带来源的注入（子任务的任务消息、好友申请与入群申请通知、定时任务等，它们不是这个账号说的话）不计数，也不写档案、不改关系分。用户事实提取只读对话（`isDialogue`，见 [schema-message](../api/schema-message.md#发言与对话的判据)）：真人发言、她看得见的回复与平台通知；指令类消息、工具记录、事件标记与带来源的消息不是谁在说话，不作为抽取语料，也不占前后文的条数。本插件没有按会话收窄的范围字段：发言者与其他参与者的事实照常跨会话注入，这些事实可能抽自别的会话（包括私聊）。
+不带 `userId` 的入站消息（如宿主通知）与带来源的注入（子代理的任务消息、好友申请与入群申请通知、定时任务等，它们不是这个账号说的话）不计数，也不写档案、不改关系分。用户事实提取只读对话（`isDialogue`，见 [schema-message](../api/schema-message.md#发言与对话的判据)）：真人发言、她看得见的回复与平台通知；指令类消息、工具记录、事件标记与带来源的消息不是谁在说话，不作为抽取语料，也不占前后文的条数。本插件没有按会话收窄的范围字段：发言者与其他参与者的事实照常跨会话注入，这些事实可能抽自别的会话（包括私聊）。
 
 提取时新增、改写与删除事实一律要附原话（`sourceQuote`），提取输出的 `remove` 是 `[{ id, sourceQuote }]`：按行拆开，每行规整后要落在目标用户自己写的某一条话里（存档另记的发言人的话 `SpokenContent`，没记时就是归档正文本身；被引用的原文、识图、语音转写、视频描述、文件正文与合并转发都不在里面），任一片段找不到整条丢弃并记 warn。原话与他的话同样规整：NFKC（全角与半角归成同一个字）、小写，去掉 Unicode 标点、空白与不显示的字符，符号照留；规整后不含字母或数字的行（全是标点、符号或表情）不算片段，一个片段都没有的按没给原话，同样丢弃并记 warn。别人一句「他不喜欢猫了」删不掉他的事实；只给 id 的删除不执行。模型会凭空编事实，也会把别人的话、图上的字记到他头上，核对原话挡的是这两种。不设字数下限：接在问句后面的「是的」是合法的原话；也不核对事实能不能从原话推出来：每次提取要多一次调用。给提取模型看的会话历史照旧是归档正文（引用、附件描述与转发都在，供消歧），她的回复取可见正文，不带结构化输出的整串 JSON 信封。提取提示里对她的称呼取人设名（按触发提取的会话取一次 `getPersonaName`），人设服务缺席或卡没取名时用「机器人」。提取与它的重试不另设输出上限，用模型自己的（模型服务给的输出上限）：会思考的模型把思考也算在上限里，思考用多少由模型定，另设的小上限会被思考用光、正文为空。
 
@@ -82,7 +82,7 @@ export default definePlugin({
 - 记忆服务契约：[api/api-memory.md](../api/api-memory.md)
 - LLM 服务契约：[api/api-llm.md](../api/api-llm.md)
 - 工具服务契约：[api/api-tools.md](../api/api-tools.md)
-- 命令服务契约：[api/api-commands.md](../api/api-commands.md)
+- 指令服务契约：[api/api-commands.md](../api/api-commands.md)
 - 关系图：[user-relation.md](./user-relation.md)
 - 入站消息归档（`inbound:message:archived` 事件来源）：[plugin-message-archive.md](./plugin-message-archive.md)
 - 页面契约（「用户档案」页）：[api/api-webui.md](../api/api-webui.md)

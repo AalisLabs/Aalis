@@ -1,13 +1,13 @@
 # commands 服务
 
-斜杠指令（`/command`）的注册与分发。第三方插件用它把斜杠命令挂进所有平台共享的入站管道。
+斜杠指令（`/command`）的注册与分发。第三方插件用它把斜杠指令挂进所有平台共享的入站管道。
 
 - **服务注册名**：描述符 `commands`（`name: 'commands'`），绑定接口 `BoundCommands`。
 - **契约包**：`@aalis/api-commands`（类型 + 按激活绑定的 `command` builder）。
 - **参考实现**：`@aalis/plugin-commands`，核心类是 `CommandRegistry`。
 - **内核视角文档**：`docs/plugins/plugin-commands.md`。
 
-> 绝大多数插件作者只需要登记命令。登记一律走 `commands.use.command(...)`，详见第 4 节。第 3 节只为想替换整个指令引擎的高级作者准备。
+> 绝大多数插件作者只需要登记指令。登记一律走 `commands.use.command(...)`，详见第 4 节。第 3 节只为想替换整个指令引擎的高级作者准备。
 
 ---
 
@@ -53,7 +53,7 @@ export default definePlugin({
 
 ---
 
-## 4. 标准消费方式：登记命令
+## 4. 标准消费方式：登记指令
 
 ```ts
 import { commands } from '@aalis/api-commands';
@@ -128,7 +128,7 @@ option syntax 速查：
 commands.use.command('weather.reset', '清空天气缓存', { policy: { level: 2, confirm: true } }).action(async () => '已清空');
 // 只有 owner，执行前核对
 commands.use.command('weather.purge', '删除全部天气数据', { policy: { level: 'owner', confirm: true } }).action(async () => '已删除');
-// 抬门槛、不要确认；子命令（weather.admin.*）写得更低也按这一层的门槛
+// 抬门槛、不要确认；子指令（weather.admin.*）写得更低也按这一层的门槛
 commands.use.command('weather.admin', '天气管理', { policy: { level: 2, confirm: false } });
 ```
 
@@ -138,13 +138,13 @@ handler 内对外抓取须走网络服务的 `fetchUntrusted`；文件读写走 
 
 ## 6. 边界与注意事项
 
-1. **没有守卫时 fail-closed**：`plugin-authority` 未加载时，等同所有人都是默认等级、没人能确认——门槛高于默认等级或要确认的命令一律拒绝并提示缺少权限插件，其余照常执行。
-2. **守卫随 follow 重挂期间存在窗口**：守卫由 plugin-authority 经 `commands.follow` 注入，与命令执行独立；provider 换人瞬间新实例尚未注入守卫，这段时间内需要鉴权或确认的命令按上一条被拒。
-3. **同名命令分层覆盖**：不同激活登记同名命令时，plugin-commands 记一条 warn、各占一层，原名执行位次靠前那层的实现（宿主的根最前，插件按实例 id 的码元序，不看登记的先后），安全轴取各层里最严的；被压住的层以 `名字_hash`（alias）露出，按它执行那一层、权限取那一层与祖先的，两层的 alias 撞上时只找得到靠上的那层（见 [api-commands 的「同名」](../api/api-commands.md#同名)）。生效的那层撤回后下一层顶上。同一激活再登记同名命令是替换：先撤回自己原来那层。第三方应加领域前缀。
+1. **没有守卫时 fail-closed**：`plugin-authority` 未加载时，等同所有人都是默认等级、没人能确认——门槛高于默认等级或要确认的指令一律拒绝并提示缺少权限插件，其余照常执行。
+2. **守卫随 follow 重挂期间存在窗口**：守卫由 plugin-authority 经 `commands.follow` 注入，与指令执行独立；provider 换人瞬间新实例尚未注入守卫，这段时间内需要鉴权或确认的指令按上一条被拒。
+3. **同名指令分层覆盖**：不同激活登记同名指令时，plugin-commands 记一条 warn、各占一层，原名执行位次靠前那层的实现（宿主的根最前，插件按实例 id 的码元序，不看登记的先后），安全轴取各层里最严的；被压住的层以 `名字_hash`（alias）露出，按它执行那一层、权限取那一层与祖先的，两层的 alias 撞上时只找得到靠上的那层（见 [api-commands 的「同名」](../api/api-commands.md#同名)）。生效的那层撤回后下一层顶上。同一激活再登记同名指令是替换：先撤回自己原来那层。第三方应加领域前缀。
 4. **位置参数都是 `unknown`**。
 5. **`text` 类型贪婪**，必须放在最后。
 6. **纯关键词模式（prefix=''）需命中首段**。
-7. **命令命中即终止入站管道**；带前缀却无人注册会放行到下游，带 `source` 又没声明 `ownerApproved` 的注入不解析、同样放行。
+7. **指令命中即终止入站管道**；带前缀却无人注册会放行到下游，带 `source` 又没声明 `ownerApproved` 的注入不解析、同样放行。
 
 ---
 

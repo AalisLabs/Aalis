@@ -1,7 +1,7 @@
 # plugin-custom-skills — 用户技能
 
-**包名**: `@aalis/plugin-custom-skills`  
-**源码**: `packages/plugin-custom-skills/src/index.ts`
+**包名**：`@aalis/plugin-custom-skills`  
+**源码**：`packages/plugin-custom-skills/src/index.ts`
 
 ## 概述
 

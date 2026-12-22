@@ -1,8 +1,8 @@
 # plugin-i18n — 多语言
 
-**包名**: `@aalis/plugin-i18n`  
-**源码**: `packages/plugin-i18n/src/index.ts`、`packages/plugin-i18n/src/translation.ts`（「翻译」页）  
-**契约**: [@aalis/api-i18n](../api/api-i18n.md)
+**包名**：`@aalis/plugin-i18n`  
+**源码**：`packages/plugin-i18n/src/index.ts`、`packages/plugin-i18n/src/translation.ts`（「翻译」页）  
+**契约**：[@aalis/api-i18n](../api/api-i18n.md)
 
 ## 概述
 
@@ -61,7 +61,7 @@ export default definePlugin({
 ## 语言链
 
 - `{ host: true }` 读者取全局层。
-- 会话读者按根会话：子会话（子任务）跟根会话。根是房间的按会话设置解析房间的 `language`（全局层、平台档、平台类型档、场所与本会话，见 [plugin-session-settings](./plugin-session-settings.md#解析时取哪几层)）；根是 owner 会话（WebUI 与终端的会话）的这一项不适用，与 `{ host: true }` 一样只取全局层。会话不在会话表里时按会话 id 与入口平台解析。会话设置不在时只取本插件配置里的值。
+- 会话读者按根会话：子会话跟根会话。根是房间的按会话设置解析房间的 `language`（全局层、平台档、平台类型档、场所与本会话，见 [plugin-session-settings](./plugin-session-settings.md#解析时取哪几层)）；根是 owner 会话（WebUI 与终端的会话）的这一项不适用，与 `{ host: true }` 一样只取全局层。会话不在会话表里时按会话 id 与入口平台解析。会话设置不在时只取本插件配置里的值。
 - 整条列表经 `normalizeLanguages` 规范化、去重（只看前 32 项，至多 8 种）；规范化后一种都没有时是 `['en']`。
 - 按链选哪种语言见 [schema-i18n 的「语言链与渲染」](../api/schema-i18n.md#语言链与渲染)。日期与时间一律按服务进程的时区。
 

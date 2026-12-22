@@ -1,7 +1,7 @@
 # plugin-memory-history — 跨会话历史上下文
 
-**包名**: `@aalis/plugin-memory-history`  
-**源码**: `packages/plugin-memory-history/src/index.ts`
+**包名**：`@aalis/plugin-memory-history`  
+**源码**：`packages/plugin-memory-history/src/index.ts`
 
 ## 概述
 

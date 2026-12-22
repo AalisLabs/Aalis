@@ -1,8 +1,8 @@
 # schema-i18n — 给人看的文字对象
 
-**包名**: `@aalis/schema-i18n`  
-**源码**: `packages/schema-i18n/src/`  
-**实现**: 库，没有服务
+**包名**：`@aalis/schema-i18n`  
+**源码**：`packages/schema-i18n/src/`  
+**实现**：库，没有服务
 
 ## 概述
 

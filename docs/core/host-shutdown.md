@@ -1,8 +1,8 @@
 # 宿主关机契约
 
-**包名**: `@aalis/core`  
+**包名**：`@aalis/core`  
 **源码**：`packages/core/src/host-shutdown-contract.ts`  
-**实现**: 宿主交来停完之后怎样结束运行，本包的 `createHost` 受理请求（见 [宿主的装配](host.md)）
+**实现**：宿主交来停完之后怎样结束运行，本包的 `createHost` 受理请求（见 [宿主的装配](host.md)）
 
 ## 概述
 

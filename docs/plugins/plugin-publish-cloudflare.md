@@ -1,7 +1,7 @@
 # plugin-publish-cloudflare — Cloudflare Pages 发布
 
-**包名**: `@aalis/plugin-publish-cloudflare`  
-**源码**: `packages/plugin-publish-cloudflare/src/index.ts`
+**包名**：`@aalis/plugin-publish-cloudflare`  
+**源码**：`packages/plugin-publish-cloudflare/src/index.ts`
 
 ## 概述
 

@@ -104,6 +104,6 @@ return commandResult(
 
 ---
 
-- 契约：[api-reach](../api/api-reach.md)（沙箱策略、凭据）· [process 服务](./process.md)（进程句柄与中止）
+- 契约：[api-reach](../api/api-reach.md)（沙箱策略、凭据）、[process 服务](./process.md)（进程句柄与中止）
 - 参考实现：[`plugin-sandbox-os`](../plugins/plugin-sandbox-os.md)
 - [安全模型](../concepts/security-model.md)

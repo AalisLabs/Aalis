@@ -1,7 +1,7 @@
 # plugin-memory-mongodb — MongoDB 记忆存储
 
-**包名**: `@aalis/plugin-memory-mongodb`  
-**源码**: `packages/plugin-memory-mongodb/src/index.ts`
+**包名**：`@aalis/plugin-memory-mongodb`  
+**源码**：`packages/plugin-memory-mongodb/src/index.ts`
 
 ## 概述
 

@@ -141,7 +141,7 @@ function describeUnmet(unmet: UnmetDependencies): TextRef;
 
 | 角色 | 包 | 关键点 |
 | --- | --- | --- |
-| Provider（唯一） | `@aalis/plugin-doctor` | `provide.use(doctor, registry)`；内置 `env.node` / `env.platform` / `plugins.status` / `services.preferences` / `config.secrets`；挂 `/doctor` 命令与 WebUI 页面 |
+| Provider（唯一） | `@aalis/plugin-doctor` | `provide.use(doctor, registry)`；内置 `env.node` / `env.platform` / `plugins.status` / `services.preferences` / `config.secrets`；挂 `/doctor` 指令与 WebUI 页面 |
 | Consumer（注册检查项） | `@aalis/plugin-storage-local` | `doctor.use.registerCheck({ id: 'storage.roots', ... })` |
 
 内置检查项与第三方检查项走的是同一条 `registerCheck` 路径，在 `listChecks()` 和报告里一视同仁，第三方贡献者并非二等公民。
@@ -305,16 +305,16 @@ import type {} from '@aalis/api-doctor';   // 仅引入事件类型增强
 events.use.on('doctor:updated', () => refresh());
 ```
 
-报告有两个入口。聊天里走 `/doctor` 命令（聊天平台、WebUI 与终端客户端一样，需要等级 2，见第 6 节），输出经 `formatReport` 按 level 分组排版，是各端通用的纯文本（不带加粗等格式记号）；WebUI 走插件详情里的诊断页（`key: 'doctor'`）：「立即运行」、上次运行的时间与通过、警告、错误数，以及结果表（级别、类别、检查项、说明、详情）。
+报告有两个入口。聊天里走 `/doctor` 指令（聊天平台、WebUI 与终端客户端一样，需要等级 2，见第 6 节），输出经 `formatReport` 按 level 分组排版，是各端通用的纯文本（不带加粗等格式记号）；WebUI 走插件详情里的诊断页（`key: 'doctor'`）：「立即运行」、上次运行的时间与通过、警告、错误数，以及结果表（级别、类别、检查项、说明、详情）。
 
-每次运行之后（不论从命令、诊断页还是别的插件触发），诊断页重取；结果里有错误或警告时发一条提示（有错误时是「出错」，只有警告时是「需要处理」），标题写明几项（如「诊断有 1 项错误、2 项警告」），跳到诊断页；全部通过后撤回。
+每次运行之后（不论从指令、诊断页还是别的插件触发），诊断页重取；结果里有错误或警告时发一条提示（有错误时是「出错」，只有警告时是「需要处理」），标题写明几项（如「诊断有 1 项错误、2 项警告」），跳到诊断页；全部通过后撤回。
 
 ---
 
 ## 6. 能力 / 风险 → 影响
 
 ::: warning 检查项不是隔离沙箱
-`run` 在注册方的闭包里执行，能力等于注册插件所能做的一切，doctor 不会替你降权。`runChecks` 由 `/doctor` 命令或 WebUI 触发，本质是「以触发者身份跑一遍所有已注册探测」。因此不要在 `run` 里做带副作用或危险的操作，它应当是只读探测。storage 的 `storage.roots` 检查只写一个临时探针文件、随即删除，这是探测可写性的克制做法。
+`run` 在注册方的闭包里执行，能力等于注册插件所能做的一切，doctor 不会替你降权。`runChecks` 由 `/doctor` 指令或 WebUI 触发，本质是「以触发者身份跑一遍所有已注册探测」。因此不要在 `run` 里做带副作用或危险的操作，它应当是只读探测。storage 的 `storage.roots` 检查只写一个临时探针文件、随即删除，这是探测可写性的克制做法。
 :::
 
 - `/doctor` 声明 `{ level: 2, confirm: false }`：需要等级 2，不需要确认；owner 不受等级限制（WebUI 的 `console` 身份即 owner，终端客户端经 WebUI 连进来，也是它）。未装或未启用 `@aalis/plugin-authority` 时指令没有执行守卫，门槛高于默认等级的指令一律被拒，`/doctor` 对 owner 也不可用，WebUI 的诊断页不受影响。报告里有存储根的宿主路径和插件的报错原文，报错原文里可能有内网地址与端口，因此默认等级（0）的用户不能运行。门槛可在 WebUI 设置里的权限页按能力键 `command:doctor` 调整（配置项 `authorityOverrides`，见 [plugin-authority](../plugins/plugin-authority.md)）：只让 owner 使用时，把普通门槛设成 `owner`；要让某些用户使用，给他们等级 2，或调低门槛。
@@ -326,7 +326,7 @@ events.use.on('doctor:updated', () => refresh());
 
 ## 7. 边界与注意事项
 
-- 没有内置定时 / 自动运行。doctor 不自调度，只在 `/doctor` 命令、WebUI 的「立即运行」按钮、或你显式调用 `runChecks()` 时才跑。需要周期体检得自己接 scheduler。
+- 没有内置定时 / 自动运行。doctor 不自调度，只在 `/doctor` 指令、WebUI 的「立即运行」按钮、或你显式调用 `runChecks()` 时才跑。需要周期体检得自己接 scheduler。
 - `getLastReport()` 在从未运行时返回 `undefined`，而不是空报告，consumer 必须判空。官方诊断页在这种情况下写「尚未运行」。
 - 同 `id` 静默覆盖。两个插件用同一 `id` 注册时后者赢、前者被踢，仅打一条 debug 日志。务必用领域前缀避免撞车。
 - `run` 没有超时保护。`runChecks` 会顺序 `await` 每个 spec，一个慢检查会拖慢整份报告，也没有取消机制。你应当在 `run` 内部自带超时或 `AbortController`。

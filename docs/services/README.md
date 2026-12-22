@@ -59,4 +59,4 @@
 |---|---|
 | [webui](webui.md) | WebUI 扩展 API：注册页面/面板、市场、配置表单（SchemaField）。AGPL 层。 |
 
-> 其它入口：[概念层](../concepts/README.md) · [工具库（utils）](../utils/README.md) · [脚手架上手](../guide/scaffolding.md) · [插件作者隐式契约指南](../plugin-author-guide.md)
+> 其它入口：[概念层](../concepts/README.md)、[工具库（utils）](../utils/README.md)、[脚手架上手](../guide/scaffolding.md)、[插件作者隐式契约指南](../plugin-author-guide.md)

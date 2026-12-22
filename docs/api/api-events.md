@@ -1,8 +1,8 @@
 # api-events — 事件契约
 
-**包名**: `@aalis/api-events`  
-**源码**: `packages/api-events/src/index.ts`  
-**实现**: `@aalis/plugin-events`
+**包名**：`@aalis/api-events`  
+**源码**：`packages/api-events/src/index.ts`  
+**实现**：`@aalis/plugin-events`
 
 ## 概述
 
@@ -91,7 +91,7 @@ events.use.on(`myplugin:channel:${channelId}`, async msg => { /* msg: ChannelMes
 
 `EventArgs<E>` 取事件 `E` 的参数元组，写泛型辅助函数时用它，不直接写 `EventMap[E]`。
 
-声明的事件，除了 plugin-subagent 拒绝表里的，都能被编排的 `event` 触发器当成触发源：事件参数插值进编排的节点，按编排定义者的身份运行。拒绝表只在 plugin-subagent 里，只列第一方声明的事件（见 [plugin-subagent](../plugins/plugin-subagent.md#触发器)）：第三方插件声明的事件，负载里带会话内容（会话 id、平台、正文等）的也会被当成触发源，声明它的插件拦不住。所以第三方插件声明事件时，请在说明里写明负载里有什么，由定义编排的人自己判断能不能订阅。
+声明的事件，除了 plugin-subagent 拒绝表里的，都能被工作流的 `event` 触发器当成触发源：事件参数插值进工作流的节点，按工作流定义者的身份运行。拒绝表只在 plugin-subagent 里，只列第一方声明的事件（见 [plugin-subagent](../plugins/plugin-subagent.md#触发器)）：第三方插件声明的事件，负载里带会话内容（会话 id、平台、正文等）的也会被当成触发源，声明它的插件拦不住。所以第三方插件声明事件时，请在说明里写明负载里有什么，由定义工作流的人自己判断能不能订阅。
 
 ## 典型用法
 

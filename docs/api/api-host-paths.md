@@ -1,8 +1,8 @@
 # api-host-paths — 宿主路径契约
 
-**包名**: `@aalis/api-host-paths`  
-**源码**: `packages/api-host-paths/src/index.ts`  
-**实现**: 宿主提供（Node 宿主为 `@aalis/runtime` 的 `start`）
+**包名**：`@aalis/api-host-paths`  
+**源码**：`packages/api-host-paths/src/index.ts`  
+**实现**：宿主提供（Node 宿主为 `@aalis/runtime` 的 `start`）
 
 ## 概述
 

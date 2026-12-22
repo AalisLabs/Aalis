@@ -1,7 +1,7 @@
 # plugin-embedding-openai — OpenAI 嵌入服务
 
-**包名**: `@aalis/plugin-embedding-openai`  
-**源码**: `packages/plugin-embedding-openai/src/index.ts`
+**包名**：`@aalis/plugin-embedding-openai`  
+**源码**：`packages/plugin-embedding-openai/src/index.ts`
 
 ## 概述
 

@@ -1,7 +1,7 @@
 # plugin-contributions — 贡献点登记表
 
-**包名**: `@aalis/plugin-contributions`  
-**源码**: `packages/plugin-contributions/src/index.ts`
+**包名**：`@aalis/plugin-contributions`  
+**源码**：`packages/plugin-contributions/src/index.ts`
 
 ## 概述
 

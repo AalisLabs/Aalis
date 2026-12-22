@@ -1,12 +1,12 @@
 # plugin-todo-list — 任务计划
 
-**包名**: `@aalis/plugin-todo-list`  
-**源码**: `packages/plugin-todo-list/src/index.ts`  
-**契约**: [api-todo-list](../api/api-todo-list.md)（服务描述符 `todoList`、`TodoItem`、`todo:updated` 事件）
+**包名**：`@aalis/plugin-todo-list`  
+**源码**：`packages/plugin-todo-list/src/index.ts`  
+**契约**：[api-todo-list](../api/api-todo-list.md)（服务描述符 `todoList`、`TodoItem`、`todo:updated` 事件）
 
 ## 概述
 
-会话级待办事项管理工具，AI 在执行复杂任务时可创建和跟踪任务列表。配合子任务使用时，工具描述要求父会话把「创建子任务」「等待子任务完成」「整合结果」列为计划步骤，避免遗漏等待或丢失结果。
+会话级待办事项管理工具，AI 在执行复杂任务时可创建和跟踪任务列表。配合子代理使用时，工具描述要求父会话把「创建子代理」「等待子代理完成」「整合结果」列为计划步骤，避免遗漏等待或丢失结果。
 
 待办经 memory 服务的 metadata 接口持久化（namespace `todo-list`，key 为会话 ID）。memory 是必需依赖：没有可用的 memory 后端时本插件不运行，不会只存在内存里照样回成功、重载之后清单就没了。
 

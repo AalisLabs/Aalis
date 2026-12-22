@@ -1,7 +1,7 @@
 # plugin-storage-local — 存储服务本地实现
 
-**包名**: `@aalis/plugin-storage-local`  
-**源码**: `packages/plugin-storage-local/src/index.ts`
+**包名**：`@aalis/plugin-storage-local`  
+**源码**：`packages/plugin-storage-local/src/index.ts`
 
 ## 概述
 

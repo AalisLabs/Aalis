@@ -1,7 +1,7 @@
 # plugin-memory-sqlite — SQLite 记忆存储
 
-**包名**: `@aalis/plugin-memory-sqlite`  
-**源码**: `packages/plugin-memory-sqlite/src/index.ts`
+**包名**：`@aalis/plugin-memory-sqlite`  
+**源码**：`packages/plugin-memory-sqlite/src/index.ts`
 
 ## 概述
 
@@ -31,7 +31,7 @@ export default definePlugin({
 });
 ```
 
-注册优先级: **10**（高于 `plugin-memory-mongodb` 的 5、`plugin-memory-files` 的 1 和 `plugin-memory-inmemory` 的 -100；通过 `servicePreferences` 显式指定偏好时不按优先级选择）
+注册优先级：**10**（高于 `plugin-memory-mongodb` 的 5、`plugin-memory-files` 的 1 和 `plugin-memory-inmemory` 的 -100；通过 `servicePreferences` 显式指定偏好时不按优先级选择）
 
 ## 配置
 
@@ -58,5 +58,5 @@ export default definePlugin({
 - 开库后设 WAL 日志模式与 NORMAL 同步级别：读写互不阻塞；NORMAL 只在检查点时刷盘，系统崩溃或断电可能丢掉最后几次提交，库文件不会损坏。遇锁（别的进程正在写这个库）最多等 5 秒
 - `commitMetadata`、`appendEntries`、`deleteMessagesByTimestamps` 与 `archiveSpan` 各在一个事务里执行，中途出错整批回滚
 - `getHistory()`（默认 50 条，传 `Infinity` 取全部）只取未归档消息，正序返回最近 N 条对话消息与夹在其间的事件标记（标记不占条数：先找到第 N+1 新的那条对话消息，再取它之后的全部）；`countHistory()` 同样只数对话消息；`archiveSpan()` 在一个事务里先选出最早的若干条未归档消息（带核对时先交给核对），再把其中调用方没列出位置的标记为归档，不做物理删除
-- `/clear` 经命令插件调用 `clearSession()`（删除该会话全部消息，含归档）；`/clear all` 调用 `clearAll()`，只清空 `messages` 表。两者均仅在清理类型为空或包含 `context` 时执行。`metadata` 表不经这两个方法清理，各命名空间由归属插件在 `memory:clear` 中间件里自行删除（见 [plugin-commands](./plugin-commands.md) 的「`/clear` 类型」一节）
+- `/clear` 经指令插件调用 `clearSession()`（删除该会话全部消息，含归档）；`/clear all` 调用 `clearAll()`，只清空 `messages` 表。两者均仅在清理类型为空或包含 `context` 时执行。`metadata` 表不经这两个方法清理，各命名空间由归属插件在 `memory:clear` 中间件里自行删除（见 [plugin-commands](./plugin-commands.md) 的「`/clear` 类型」一节）
 - dispose 时关闭数据库连接；激活时开库之后的任何一步失败（撞库、设 WAL、建表等），也先关掉刚打开的连接再报错

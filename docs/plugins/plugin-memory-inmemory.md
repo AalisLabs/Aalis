@@ -1,7 +1,7 @@
 # plugin-memory-inmemory — 内存记忆
 
-**包名**: `@aalis/plugin-memory-inmemory`  
-**源码**: `packages/plugin-memory-inmemory/src/index.ts`
+**包名**：`@aalis/plugin-memory-inmemory`  
+**源码**：`packages/plugin-memory-inmemory/src/index.ts`
 
 ## 概述
 

@@ -1,7 +1,7 @@
 # plugin-file-reader — 文件读取
 
-**包名**: `@aalis/plugin-file-reader`  
-**源码**: `packages/plugin-file-reader/src/index.ts`
+**包名**：`@aalis/plugin-file-reader`  
+**源码**：`packages/plugin-file-reader/src/index.ts`
 
 ## 概述
 

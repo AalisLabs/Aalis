@@ -1,7 +1,7 @@
 # 终端客户端
 
-**包名**: `@aalis/cli`  
-**源码**: `packages/cli/src/`，命令 `aalis`（`bin.ts`）；仓库里的部署另有入口：仓库根的 `src/cli.ts`
+**包名**：`@aalis/cli`  
+**源码**：`packages/cli/src/`，命令 `aalis`（`bin.ts`）；仓库里的部署另有入口：仓库根的 `src/cli.ts`
 
 ## 概述
 

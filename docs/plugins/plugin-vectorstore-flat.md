@@ -1,7 +1,7 @@
 # plugin-vectorstore-flat — 平面文件向量存储
 
-**包名**: `@aalis/plugin-vectorstore-flat`  
-**源码**: `packages/plugin-vectorstore-flat/src/index.ts`
+**包名**：`@aalis/plugin-vectorstore-flat`  
+**源码**：`packages/plugin-vectorstore-flat/src/index.ts`
 
 ## 概述
 
@@ -24,13 +24,13 @@ export default definePlugin({
 });
 ```
 
-向量全部存在 storage 上的 `vectors.json` 里，没有 storage 既读不出也写不进，故 storage 是必需依赖。本插件关完之前它必需的 storage 不会开始关，因此 `onDispose` 里 `await store.save()` 时 storage 仍在。单独禁用或热重载 storage 而没有别的 storage 提供者时，本插件随之被定下要关、先关完，保存同样成立。落盘由调用方调用 `save()` 触发（见 api-vectorstore 契约），dispose 时的保存是最后一次冲刷。
+向量全部存在 storage 上的 `vectors.json` 里，没有 storage 既读不出也写不进，故 storage 是必需依赖。本插件关完之前它必需的 storage 不会开始关，因此 `onDispose` 里 `await store.save()` 时 storage 仍在。单独停用或热重载 storage 而没有别的 storage 提供者时，本插件随之被定下要关、先关完，保存同样成立。落盘由调用方调用 `save()` 触发（见 api-vectorstore 契约），dispose 时的保存是最后一次冲刷。
 
 ## 配置
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `path` | string | `'data:/vectorstore'` | 存储目录：JSON 向量文件存储目录（storage URI）。也兼容旧格式 “data/vectorstore”。 |
+| `path` | string | `'data:/vectorstore'` | 存储目录：JSON 向量文件存储目录（storage URI）。也兼容旧格式「data/vectorstore」。 |
 
 ## 特性
 

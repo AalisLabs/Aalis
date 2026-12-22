@@ -302,7 +302,7 @@ export function registerMarketTools(reg: RegFn): void {
           properties: {
             instId: { type: 'string', description: '产品 ID' },
             bar: { type: 'string', description: 'K 线周期：1m/5m/15m/30m/1H/4H/1D/1W/1M' },
-            limit: { type: 'number', description: '数据条数,最大 100' },
+            limit: { type: 'number', description: '数据条数，最大 100' },
             after: { type: 'string', description: '时间戳（ms），获取此时间之前的数据' },
           },
           required: ['instId'],

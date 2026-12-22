@@ -1,8 +1,8 @@
 # api-session-manager — 会话、场所与树形管理契约
 
-**包名**: `@aalis/api-session-manager`  
-**源码**: `packages/api-session-manager/src/index.ts`  
-**实现**: `@aalis/plugin-session-manager`
+**包名**：`@aalis/api-session-manager`  
+**源码**：`packages/api-session-manager/src/index.ts`  
+**实现**：`@aalis/plugin-session-manager`
 
 ## 概述
 
@@ -55,7 +55,7 @@ interface SessionInfo {
 function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdAt'>): string | TextRef;
 ```
 
-有 `name` 时就是它；没取名时根会话是「会话 <建档时间>」（简短的日期时间，带年份），子会话是「子任务 <建档时间>」（简短的时间）。默认名是本包字典里的文字对象，不落盘，显示时按读者的语言生成，时间按服务进程的时区；交给模型的取它的 `source`。标题另算，读者按「标题，没有时用 `sessionLabel`」取。场所同理经 `placeLabel`，没有名字的默认工作区显示「默认工作区」（见下文「场所与工作区」）。
+有 `name` 时就是它；没取名时根会话是「会话 <建档时间>」（简短的日期时间，带年份），子会话是「子会话 <建档时间>」（简短的时间）。默认名是本包字典里的文字对象，不落盘，显示时按读者的语言生成，时间按服务进程的时区；交给模型的取它的 `source`。标题另算，读者按「标题，没有时用 `sessionLabel`」取。场所同理经 `placeLabel`，没有名字的默认工作区显示「默认工作区」（见下文「场所与工作区」）。
 
 会话种类是会话列表的分区、会话设置字段的 `appliesTo` 与会话协议的 `SessionSummary.kind` 共同的来源。它与审批无关：出不出审批卡按这一轮从哪里来（人亲手发起的才出），不按会话种类。
 
@@ -70,7 +70,7 @@ function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdA
 
 `createSession`、`createChildSession`、`ensureSession` 的会话字段参数里带上这几项一律丢弃。`kind` 由 session-manager 按 `parentId` 与出生平台推出，新建、建档与加载时覆盖写入，调用方传的值与存储里的旧值都不采信；参数类型里同样没有它们，也没有下面四个由 session-manager 写入的字段。
 
-房间类别 `roomClass(info, lookup, isOwner)` 是按这些字段判「受众里有谁」的纯函数，子会话取根会话的；它用在按受众定的行为上（网关的结构性放行、摘要模板、检查点的默认范围、发送者前缀、上传的文件内不内联等）：有出生平台的，聊天窗口为多方的是 `room`，一对一而对端是 owner 身份的是 `owner-only`（`isOwner` 由调用方传入），其余一对一是 `room`，只认多方标记、不认类型名；没有出生平台、带创建来源的是 `owner-only`；其余（不在会话表里的、按 ID 建档的、`mcp-server`、编排与定时任务的会话）一律 `internal`。
+房间类别 `roomClass(info, lookup, isOwner)` 是按这些字段判「受众里有谁」的纯函数，子会话取根会话的；它用在按受众定的行为上（网关的结构性放行、摘要模板、检查点的默认范围、发送者前缀、上传的文件内不内联等）：有出生平台的，聊天窗口为多方的是 `room`，一对一而对端是 owner 身份的是 `owner-only`（`isOwner` 由调用方传入），其余一对一是 `room`，只认多方标记、不认类型名；没有出生平台、带创建来源的是 `owner-only`；其余（不在会话表里的、按 ID 建档的、`mcp-server`、工作流与定时任务的会话）一律 `internal`。
 
 `originChatOf(sessionId, sessionManager)` 取会话所在的聊天窗口，即根会话建档时记下的 `originChat`（子会话取根会话的）；会话管理缺席、会话不在表里或根会话没有聊天窗口时为 `undefined`。判是不是多方读它的 `multiParty`。
 
@@ -99,7 +99,7 @@ function roomKey(address: RoomAddress): string;
 - `lastTurn`：每一轮结束时写入这一轮的结局（取值同 `agent:turn:after` 的 `outcome`；消息被拦下、没有结局的一轮记为 `silent`）与结束时间；结局为 `error` 或 `interrupted` 时带 `agent:turn:after` 给的一句原因（`error`，最多留 200 字，空串当作没给），其余结局不带。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`，由这一轮的输入经 api-authority 的 `originTurnOf` 拼出：平台、发言者、这一轮的人、来源与发起它的那一轮；没有的项不写），续做的一轮据此按这一轮算；下一轮结束时整个换掉。别的回合还在跑时同样写入，随 `session:updated` 推出并落盘；读回时形状不对的整个 `lastTurn` 丢掉并告警。被停下、被打断的会话收口为 `completed`，从 `lastTurn.outcome` 为 `aborted`、`interrupted` 看出。
 - `tokens`：按 `@aalis/api-llm` 的 `llm:usage` 累加这个会话自己的输入与输出 token（对话、摘要、识图、转写的调用都带会话 id），不含子会话。只记已有的会话，不为用量建会话；不改 `updatedAt`，记了就发 `session:updated`；随会话落盘，删除会话时一并清掉。
 
-`status` 的变化：回合开始时翻 `active`；会话里最后一轮结束时，仍为 `active` 的会话（根会话与子会话一样）按这一轮的结局收口，结局为 `error` 的收口为 `error`，其余（含被停下、被打断、消息被拦下、没有结局的一轮）为 `completed`。子会话以回复完成时，plugin-subagent 在回合结束之前先以回复为结果调 `completeSession`。种类 `owner` 只表示「没有出生平台」，包括 `mcp-server`、编排的锚会话与定时任务指定的目标会话，不代表 owner 本人在场。
+`status` 的变化：回合开始时翻 `active`；会话里最后一轮结束时，仍为 `active` 的会话（根会话与子会话一样）按这一轮的结局收口，结局为 `error` 的收口为 `error`，其余（含被停下、被打断、消息被拦下、没有结局的一轮）为 `completed`。子会话以回复完成时，plugin-subagent 在回合结束之前先以回复为结果调 `completeSession`。种类 `owner` 只表示「没有出生平台」，包括 `mcp-server`、工作流的锚会话与定时任务指定的目标会话，不代表 owner 本人在场。
 
 收录与空记录：
 
@@ -179,7 +179,7 @@ function placeLabel(place: Pick<PlaceInfo, 'name'>): string | TextRef;
 `placeOf(sessionId)` 按根会话取第一条：
 
 1. 有出生平台的为窗口，owner 自己的 IM 私聊也一样：键由 api-gateway 的 `windowKey` 拼出，不含机器人账号，同一个群里两个账号的会话是同一个窗口。聊天窗口缺失（读表时类型不对被去掉）或目标为空的坏数据同样为窗口，键里缺的段按空串拼，日志点名一次，不落进默认工作区：owner 给工作区设的值不会套到房间上。
-2. 没有出生平台的按根会话记下的工作区：有值的为 `workspace:<id>`；没有的为默认工作区——WebUI 与终端在默认工作区建的会话、没有发起会话的内部会话（`mcp-server`、编排、定时任务）、按 ID 建档（不带来源字段）的会话，以及会话表里没有的 ID。记下的工作区没有记录（坏数据）时按默认工作区，日志点名。
+2. 没有出生平台的按根会话记下的工作区：有值的为 `workspace:<id>`；没有的为默认工作区——WebUI 与终端在默认工作区建的会话、没有发起会话的内部会话（`mcp-server`、工作流、定时任务）、按 ID 建档（不带来源字段）的会话，以及会话表里没有的 ID。记下的工作区没有记录（坏数据）时按默认工作区，日志点名。
 
 场所记录 `{ key, kind, name?, root?, metadata?, extraRoots?, createdAt, updatedAt }` 存在记忆后端元数据的 `places` 命名空间，与会话表一同跟随选中的记忆后端加载与写回。`listPlaces()` 列出全部场所记录（默认工作区在前，其余按键排）；`updatePlace(key, { metadata })` 合并式改 `metadata`（顶层键整键替换），没有这个键的记录时抛错。默认工作区的记录在激活时补上；窗口的记录在 IM 房间建档（`openRoom`）时建，显示名取群名或对方昵称，随出生平台的入站更新，这之前写附加目录的先建上（显示名先用场所键）；删除会话不删场所，同一窗口换了会话照样取到它的数据（如场所层的设置）。窗口场所不提供删除。
 

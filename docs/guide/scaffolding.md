@@ -177,7 +177,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 - 设了 `OLLAMA_HOST` 时，两个 Ollama 插件写上 `baseUrl`。
 - 这批插件里有 `@aalis/plugin-i18n` 时写它的 `language`：Aalis 的语言列表，交互模式最后一问排，给了 `--lang` 时按它写，都没有时按默认顺序：识别到的系统语言（有插件提供时，写成提供它的那种，`zh-TW` 写 `zh-CN`）、安装界面的语言、其余（一起装了语言包时，它的语言排第一），如中文系统写 `language: ["zh-CN", "en"]`，别的系统写 `["en", "zh-CN"]`。列表只在这时写定一次，Aalis 运行时不看系统语言，之后要改在设置里改。`bare` 档不写。
 
-不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话只开默认开的几组：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、编排与定时任务这类内部会话只有查看与收发会话里的文件与媒体、查长期记忆的工具和没写分组的工具，没有 `system`、`skills`、`scheduler`、`subagent` 等组的。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`；列出的就是全部，默认开的几组要留着的也写上。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些等级够得着的工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
+不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话只开默认开的几组：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、工作流与定时任务这类内部会话只有查看与收发会话里的文件与媒体、查长期记忆的工具和没写分组的工具，没有 `system`、`skills`、`scheduler`、`subagent` 等组的。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`；列出的就是全部，默认开的几组要留着的也写上。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些等级够得着的工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
 
 首次启动时 runtime 会把每个已装插件 `configSchema` 的默认值同步写回该文件（`config-sync`），几行的初始配置会展开成全量键值——这是预期行为，之后可直接在文件里改任意项；WebUI 配置页与文件双向同步。
 
@@ -225,7 +225,7 @@ npm run build
 | 原文语言 | 系统语言（中文或英文，认不出时英文） | 只收 `zh-CN` 与 `en`。生成的字典按它写原文、另一种语言写译文；源码注释、README、给模型的工具说明与结果、日志、示例数据与配置默认值也按它写 |
 | 显示名 | 由包名推导 | 去掉 `plugin-` 前缀、连字符转空格、首字母大写；写进字典的原文，另一种语言的译文照抄并标待翻译 |
 | 注册 AI 工具？ | **是** | 生成 `uses: { tools: optional(tools) }` 与 `tools.use.register` 示例 |
-| 注册斜杠命令？ | 否 | 生成 `uses: { commands: optional(commands) }` 与 `commands.use.command` 示例 |
+| 注册斜杠指令？ | 否 | 生成 `uses: { commands: optional(commands) }` 与 `commands.use.command` 示例 |
 | 提供 WebUI 页面？ | 否 | 生成 `uses: { webui: optional(webuiServer) }` 与 `webui.use.definePage` 示例 |
 | 页面用自带前端？ | 否 | 只在上一问选了「是」时问。选了就把页面写成插件前端：另生成 `webui/` 里的静态网页，见下文「页面用自带前端」 |
 | 声明可按会话设的配置项？ | 否 | 生成一个写了 `session` 的配置字段、`uses` 里的 `sessionFields`、`document` 与 `config`，见下文「可按会话设的配置项」 |
@@ -424,7 +424,7 @@ const page = webui.use.definePage({
 
 ## 从脚手架到能用的插件
 
-`create-aalis-plugin` 生成的骨架能加载、会打印日志，并按选项登记工具/命令/页面。让别的插件能用你这个能力需要两步。
+`create-aalis-plugin` 生成的骨架能加载、会打印日志，并按选项登记工具/指令/页面。让别的插件能用你这个能力需要两步。
 
 ### 1. 提供一个服务
 

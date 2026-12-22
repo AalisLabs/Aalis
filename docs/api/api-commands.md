@@ -1,8 +1,8 @@
 # api-commands — 斜杠指令系统契约
 
-**包名**: `@aalis/api-commands`  
-**源码**: `packages/api-commands/src/index.ts`  
-**实现**: `@aalis/plugin-commands`
+**包名**：`@aalis/api-commands`  
+**源码**：`packages/api-commands/src/index.ts`  
+**实现**：`@aalis/plugin-commands`
 
 ## 概述
 

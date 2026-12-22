@@ -51,7 +51,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                    平台层 (Platform Layer)                    │
-│   WebUI (Express+WS+React)  ·  OneBot v11/v12               │
+│   WebUI (Express+WS+React)、OneBot v11/v12                  │
 ├──────────────────────────────────────────────────────────────┤
 │                  网关入站相位 (Gateway Phases)               │
 │   confirm → command → trigger → flow → dispatch              │
@@ -59,23 +59,23 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 │   flow 节流硬闸：禁言/冷却/限速                              │
 ├──────────────────────────────────────────────────────────────┤
 │                    任务编排层 (Task Layer)                    │
-│   SessionManager: 会话树 · 子任务并行 · 平台配置继承     │
-│   Scheduler: Cron 定时任务 · 主动执行                      │
-│   TodoList: 任务跟踪 · 子任务协调                          │
+│   SessionManager：会话树、子代理并行、平台配置继承       │
+│   Scheduler：Cron 定时任务、主动执行                       │
+│   TodoList：任务跟踪、子代理协调                           │
 ├──────────────────────────────────────────────────────────────┤
 │                    对话编排层 (Agent Layer)                    │
-│   DefaultAgent: 消息构建 → LLM 调用 → 工具循环 → 上下文裁剪   │
+│   DefaultAgent：消息构建 → LLM 调用 → 工具循环 → 上下文裁剪   │
 ├──────────────────────────────────────────────────────────────┤
 │                    服务层 (Service Layer)                      │
-│   LLM · Memory · Embedding · VectorStore · Persona · Tools   │
-│   Skills · ImageRecognition · WebSearch · Office              │
-│   Events · Hooks · Contributions（事件、钩子与贡献点）        │
+│   LLM、Memory、Embedding、VectorStore、Persona、Tools        │
+│   Skills、ImageRecognition、WebSearch、Office                 │
+│   Events、Hooks、Contributions（事件、钩子与贡献点）          │
 │        接口由 api-* 提供，实现可多提供者并存                  │
 ├──────────────────────────────────────────────────────────────┤
 │                    核心框架层 (Core Layer)                     │
-│   @aalis/core：App · config / logger · 宿主的装配 createHost   │
-│   @aalis/kernel：definePlugin / defineService · PluginManager  │
-│   ServiceContainer · 内置能力描述符                            │
+│   @aalis/core：App、config / logger、宿主的装配 createHost     │
+│   @aalis/kernel：definePlugin / defineService、PluginManager   │
+│   ServiceContainer、内置能力描述符                             │
 │   DisposableChain（清理链，不导出）                            │
 │   扩展点：PluginMeta                                           │
 │   （业务接口均在 api-*，类型随描述符走）                       │
@@ -245,7 +245,7 @@ const reply = await llm.use.chat({ messages }); // 业务句柄：每次调用�
 同一服务可有多个提供者。挑选规则为 **本插件偏好 > 全局偏好 > 优先级 > 位次**，细则见 [选择层与业务层](core/context.md#选择层与业务层)。
 
 ```
-llm 服务:
+llm 服务：
   [0] plugin-llm-deepseek (priority=10)   ← 没有偏好时 use 打到这一家
   [1] plugin-llm-openai   (priority=0)
 ```
@@ -356,7 +356,7 @@ defaultAction()        ← 所有 handler 通过后执行
 | `outbound:dispatch` | `{ message, metadata }` | 出站主管道；默认动作是 `emit('outbound:message')`，handler 可脱敏 / 限速 / 审计。 |
 | `agent:input:before` | `{ message, signal }` | 每条输入至多一次，修改/丢掉收到的消息（图像识别、文件提取）；`signal` 在 agent 停下时断开 |
 | `agent:turn:before` | `{ turnId, sessionId, inputs }` | 一轮开出时，`next` 之后是这一轮的全部，第一步是开轮这一批的逐条处理（会话状态、检查点、人设身份）；`turnId` 是 agent 在回合开始时生成的回合 id |
-| `agent:turn:after` | `{ inputs, reply, outcome, error?, sessionId, turnId }` | agent 回复周期完成后（摘要触发、子任务完成检测、会话记下这一轮的结局） |
+| `agent:turn:after` | `{ inputs, reply, outcome, error?, sessionId, turnId }` | agent 回复周期完成后（摘要触发、子代理完成检测、会话记下这一轮的结局） |
 | `agent:llm:before` | `{ messages, tools, sessionId }` | 修改发给 LLM 的消息列表和工具（记忆注入、技能注入、工具搜索替换） |
 | `agent:llm:after` | `{ response, messages }` | 处理 LLM 返回的响应 |
 | `agent:tool:before` | `{ name, args, toolCallContext }` | 修改工具调用参数 |
@@ -399,11 +399,11 @@ owner        → ∞（靠 owners 列表归属，不在等级轴上，永不能�
 每个操作     → 一个门槛（权限声明的普通门槛：整数，或 'owner' 即只有 owner；没写声明的只有 owner、要确认）
 权限组       → 一组放行条目（authorityGroups：tool:… / command:… 可带通配，tool-group:<分组名>）
 
-门槛（先命中的算）:
+门槛（先命中的算）：
   1. authorityOverrides[capability].level  ← owner 逐条改成整数或 'owner'
   2. 插件声明的普通门槛                     ← 声明了 touches 的工具交来的判定全部在范围内、又有范围内门槛（inScope）时，两步都改取它
 
-裁决（首个命中赢）:
+裁决（首个命中赢）：
   1. deniedCapabilities glob 全局硬禁 → 拒（压过一切，含 owner；配置总闸，非 per-user）
   2. 封禁（level < 0）                → 拒（负数门槛、权限组都不放行）
   3. level >= 门槛                    → 放行（owner 的等级是 ∞，在这一步放行）
@@ -432,8 +432,8 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
        ├─ 指令：在同一会话里问发出者本人，只认他的下一条消息（y、yes 或批准词确认，其余取消，超时取消）
        └─ 工具：出审批卡（approvals）
             ├─ 人亲手发起的一轮（含它的续做，不论是谁的、在哪个会话）→ 推给能批这一张的在场 WebUI 与终端、发起它的聊天窗口，够这次门槛的人批准才执行；判定要问的只有 owner 能批
-            ├─ 子任务里 → 不出卡，审批服务当场按拒绝结算
-            └─ 其余（发起它的那一轮不是人亲手的，如定时任务、编排与它们派的子任务）→ 立即拒绝，不推给任何面
+            ├─ 子会话里 → 不出卡，审批服务当场按拒绝结算
+            └─ 其余（发起它的那一轮不是人亲手的，如定时任务、工作流与它们派的子代理）→ 立即拒绝，不推给任何面
 ```
 
 审批的在场、排队、时限与审计见 [api-approval](api/api-approval.md)。
@@ -446,15 +446,15 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
 裁剪预算 = contextLength × trimThresholdRatio - maxTokens - 512(安全余量)，下限 1024
 单位 = ⌈裁剪预算 / 4⌉；历史可用量 = 裁剪预算 - 头部 - 单位（本轮固定留一个单位）
 
-裁剪步骤（第 1 步每次都做，之后仍超预算才往下走，任一步之后回到预算内即停）:
-  1. 历史成段丢弃: 超出可用量时（不看本轮多大）丢到累计第一次达到 k 个单位的那一条，切在工具调用组中间时整组丢
-  2. 裁本轮追加的: 截短过长工具输出、精简思考内容、较早的工具调用组压成摘要（历史里的与最后一组不动）
-  3. 本轮超过一个单位仍超时: 历史接着按单位丢，丢到下一个单位整数倍或丢完
+裁剪步骤（第 1 步每次都做，之后仍超预算才往下走，任一步之后回到预算内即停）：
+  1. 历史成段丢弃：超出可用量时（不看本轮多大）丢到累计第一次达到 k 个单位的那一条，切在工具调用组中间时整组丢
+  2. 裁本轮追加的：截短过长工具输出、精简思考内容、较早的工具调用组压成摘要（历史里的与最后一组不动）
+  3. 本轮超过一个单位仍超时：历史接着按单位丢，丢到下一个单位整数倍或丢完
   4. 注入的系统消息合计超过模型窗口的 memoryTokenBudget（比例）时按比例缩减，仍超时删除
-  5. 最后手段: 截短最后一组里过长的工具结果与它的思考内容
+  5. 最后手段：截短最后一组里过长的工具结果与它的思考内容
 
-始终不动: 首条系统消息、本轮的输入
-不删不压、只在第 5 步截短: 最后一组工具调用、末条消息（格式重试的反馈）
+始终不动：首条系统消息、本轮的输入
+不删不压、只在第 5 步截短：最后一组工具调用、末条消息（格式重试的反馈）
 
 切点只由头部与历史定，两次丢弃之间发给模型的开头逐字不变，服务商的前缀缓存照常命中；第 3、4 步会改开头。
 走过第 4 步且删掉 ≥6 条消息时，在本轮最后一条输入之后注入一条继续执行的系统提示。
@@ -488,7 +488,7 @@ agent:prompt 贡献 (context 槽):
   2. embedding.embed(query)
   3. vectorstore.search(queryVector, topK*4)  ← 粗召回
   4. 阈值过滤 + 跨会话模式过滤
-  5. 时间加权重排:
+  5. 时间加权重排：
      finalScore = (1-timeWeight) * semanticScore + timeWeight * recencyScore
      recencyScore = exp(-0.1 * daysSince)
   6. 取前 topK，扩展上下文窗口并去重

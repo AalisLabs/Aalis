@@ -1,8 +1,8 @@
 # api-llm — 大语言模型服务契约
 
-**包名**: `@aalis/api-llm`  
-**源码**: `packages/api-llm/src/index.ts`  
-**实现**: `@aalis/plugin-llm-openai`, `@aalis/plugin-llm-ollama`, `@aalis/plugin-llm-deepseek`, `@aalis/plugin-llm-anthropic`, `@aalis/plugin-llm-openai-account`
+**包名**：`@aalis/api-llm`  
+**源码**：`packages/api-llm/src/index.ts`  
+**实现**：`@aalis/plugin-llm-openai`, `@aalis/plugin-llm-ollama`, `@aalis/plugin-llm-deepseek`, `@aalis/plugin-llm-anthropic`, `@aalis/plugin-llm-openai-account`
 
 ## 概述
 
@@ -168,7 +168,7 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
 
 - 服务商登记模型时套上 `metered(retrying(handle, events.use, lifecycle.use.signal), events.use)`，未使用它的调用不进用量统计和会话累计。`chat` 返回用量时记账，最终抛出 `ChatFailureWithUsage` 时也按所带用量记账并抛出原始错误。`chatStream` 在流结束、中止或失败时按最后报告的用量记账。用量带 `attempts` 时逐次各发一条、记在那次的模型下，外层的不另记；没有时发一条，记在登记的模型下。没有用量时不记账。事件发出后不等监听器。
 - **调用方：** `caller` 由 `llm` 的绑定接口按调用方这次激活填上，调用方自己填的不算。
-- **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子任务」；压缩服务的摘要是「摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」。
+- **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子代理」；压缩服务的摘要是「摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」。
 
 **余额查询：** 服务商有余额接口时在模型上实现 `balance`，同一 provider 下所有 model entries 共享同一份，按 `providerId` 找任一 entry 调一次即可。返回一个币种一项；查不到（不可达、超时、认证失败、回应认不出）时抛错，消息带原因。
 

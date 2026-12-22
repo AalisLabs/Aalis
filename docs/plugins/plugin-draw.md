@@ -1,7 +1,7 @@
 # plugin-draw — 让纯文本模型画图
 
-**包名**: `@aalis/plugin-draw`  
-**源码**: `packages/plugin-draw/src/index.ts`
+**包名**：`@aalis/plugin-draw`  
+**源码**：`packages/plugin-draw/src/index.ts`
 
 ## 概述
 

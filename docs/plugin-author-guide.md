@@ -86,7 +86,7 @@ sessionManager.follow(sm => {
 - 拒绝被隔离并报告，不证明旧资源已释放。旧清理永不落定会阻塞交接。
 - 提供者开始关时同样先跑这次清理，等它落定才做自己的清理（required 与 optional 的跟随都等）。清理要自己停下这次挂载上的工作，不要等本插件的 `lifecycle.use.signal`：换人时它不会断；本插件被定下要关、还在等 required 它的插件关完时也还没断，而那些插件可能正等着这次清理。
 
-往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
+往 hub 登记（工具 / 指令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
 关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [内核语义契约](design/kernel-contract.md) 的规则 5）；你以 optional 声明它、它之外还有站得住的别家，或经 `list()` 条目用到它，它照样先走：之后经 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
 
@@ -108,7 +108,7 @@ export default definePlugin({
 
 声明后宿主按配置文档里的 `name:suffix` 段给同一份定义登记多个实例（典型用例：多个 LLM provider 配多套 API key）。需要保证：
 
-- `apply` 内**不直接注册全局命令**（会重复注册），改为通过 `commands` 服务路由，handler 内根据 `lifecycle.use.id` 区分实例
+- `apply` 内**不直接注册全局指令**（会重复注册），改为通过 `commands` 服务路由，handler 内根据 `lifecycle.use.id` 区分实例
 - 如果提供服务，所有实例提供的服务**同名**，下游各按 priority + preference 选中其中一家（域能力另由 `*-api` helper 按实例/句柄元数据过滤）；服务实例之间互不串扰
 - `displayName` 内最好包含配置区分信息（`` displayName: `OpenAI / ${cfg.model}` ``）让 WebUI 能区分
 

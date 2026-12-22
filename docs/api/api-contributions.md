@@ -1,8 +1,8 @@
 # api-contributions — 贡献点契约
 
-**包名**: `@aalis/api-contributions`  
-**源码**: `packages/api-contributions/src/index.ts`  
-**实现**: `@aalis/plugin-contributions`
+**包名**：`@aalis/api-contributions`  
+**源码**：`packages/api-contributions/src/index.ts`  
+**实现**：`@aalis/plugin-contributions`
 
 ## 概述
 

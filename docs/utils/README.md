@@ -12,8 +12,8 @@
 | [util-content-dirs](util-content-dirs.md) | 本机内容目录（插件包里与项目 `.aalis/` 下，不在存储根里）：`listFolders`/`listFiles`/`readWithin`（按真实路径限在根内读）/`followDir`（跟着目录的变动重读：递归监听，挂不上的按快照比对，读串行）/`removeWithin`/`moveWithin`/`projectDirs`（按工作区列表取各项目里的目录）。消费者：skills、custom-skills、custom-tools。 |
 | [util-openai-compat](util-openai-compat.md) | OpenAI 兼容的对话模型客户端：`provideModels` 在插件的 `apply` 里发现模型、逐个登记 `llm` 条目，请求、流式解析、报错与模型发现两家共用一份，服务之间的写法差异由插件经 `Dialect` 给出。消费者：llm-openai、llm-deepseek。 |
 | [text-normalize](text-normalize.md) | 净化 LLM 助手输出：`fixGfmTables`（渲染端修 GFM 表格，只改显示）/`stripLeakedSpecialTokens`（拿到完整回复的一方剥泄漏的特殊 token）。 |
-| `util-cron`（无单独页面） | Cron 表达式解析与匹配（POSIX 5 字段 + `@` 别名 + `@every` 间隔）：`validateCronExpr`/`matchesCron`/`parseEverySeconds` 等。消费者：cron-engine、scheduler、workflow；`api-cron-engine` 只转发其类型。 |
+| `util-cron`（无单独页面） | Cron 表达式解析与匹配（POSIX 5 字段 + `@` 别名 + `@every` 间隔）：`validateCronExpr`/`matchesCron`/`parseEverySeconds` 等。消费者：cron-engine、scheduler、工作流；`api-cron-engine` 只转发其类型。 |
 | `util-dep-spec`（无单独页面） | npm 依赖声明的来源分档、semver 版本序比较与版本号的成熟度：`classifyDepSpec`/`isRegistryDep`/`compareVersions`/`isUpgrade`/`versionMaturity`。消费者：package-manager、webui-server 的市场路由、create-aalis。 |
-| [util-write-chain](util-write-chain.md) | 整份写盘的写链：`createWriteChain({ write, onError })` 交回 `request`（一次一个，写着时再要的并成一次，快照在开始写时取）/`refuse`（读不懂原文件时拒写）/`refused`/`flushed`（拆卸时等写完，不抛）；写失败交给 `onError`，之后照常写。消费者：scheduler、subagent 的编排、authority、flow-control、tools、media 的描述缓存、vectorstore-flat。 |
+| [util-write-chain](util-write-chain.md) | 整份写盘的写链：`createWriteChain({ write, onError })` 交回 `request`（一次一个，写着时再要的并成一次，快照在开始写时取）/`refuse`（读不懂原文件时拒写）/`refused`/`flushed`（拆卸时等写完，不抛）；写失败交给 `onError`，之后照常写。消费者：scheduler、subagent 的工作流、authority、flow-control、tools、media 的描述缓存、vectorstore-flat。 |
 
-> 其它入口：[概念层](../concepts/README.md) · [服务契约层](../services/README.md) · [脚手架上手](../guide/scaffolding.md) · [插件作者隐式契约指南](../plugin-author-guide.md)
+> 其它入口：[概念层](../concepts/README.md)、[服务契约层](../services/README.md)、[脚手架上手](../guide/scaffolding.md)、[插件作者隐式契约指南](../plugin-author-guide.md)

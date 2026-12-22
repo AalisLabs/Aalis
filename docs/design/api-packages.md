@@ -18,7 +18,7 @@
 flowchart TB
   impl["<b>实现包</b>（runtime + business logic）<br/>plugin-llm-deepseek / plugin-llm-openai / plugin-llm-ollama<br/>plugin-memory-sqlite / plugin-memory-mongodb / …<br/>plugin-tools / plugin-commands / plugin-gateway / …"]
   api["<b>api 包</b>（types + 服务描述符 + 钩子/事件增强 + 领域 helper）<br/>api-events / api-hooks / api-contributions<br/>api-llm / api-memory / api-storage<br/>api-embedding / api-vectorstore<br/>api-tools / api-commands / api-gateway<br/>api-webui / api-authority / api-agent"]
-  core["<b>@aalis/core</b>（runtime infra + 描述符 + 扩展点）<br/>App · definePlugin / defineService<br/>内置服务 lifecycle / logger / config / provide / services<br/>插件编排 · Logger · ……<br/> <br/><b>扩展点</b>（由契约包 declaration merging 注入）<br/>· PluginMeta（插件定义的元数据字段）<br/>服务类型随描述符走"]
+  core["<b>@aalis/core</b>（runtime infra + 描述符 + 扩展点）<br/>App、definePlugin / defineService<br/>内置服务 lifecycle / logger / config / provide / services<br/>插件编排、Logger、……<br/> <br/><b>扩展点</b>（由契约包 declaration merging 注入）<br/>PluginMeta（插件定义的元数据字段）<br/>服务类型随描述符走"]
   impl -->|imports types| api
   api -->|imports types + augments| core
 ```
@@ -146,7 +146,7 @@ await entry?.use.chat({ messages });
 - 该领域要 **导出服务描述符**或 **augment** `EventMap`（`@aalis/api-events`）、`HookContextMap`（`@aalis/api-hooks`）、`ContributionPointMap`（`@aalis/api-contributions`）（或定义自己的能力枚举 + helper）
 - 该领域类型被 **>3 个其他插件**直接 import
 
-只有一个实现且无类型外溢的“叶子插件”（如 plugin-image-sender 内部）不需要 api 包。
+只有一个实现且无类型外溢的「叶子插件」（如 plugin-image-sender 内部）不需要 api 包。
 
 ## 包该多厚：三类判据
 
@@ -258,7 +258,7 @@ export function resolveMyService(
 
 ### 提供一种可登记的能力
 
-工具、命令、页面这类"登记进某个服务、由它派活"的能力，由契约包、枢纽服务、按激活绑定的业务层组成；范本、与原语的共同契约及允许的差异见
+工具、指令、页面这类「登记进某个服务、由它派活」的能力，由契约包、枢纽服务、按激活绑定的业务层组成；范本、与原语的共同契约及允许的差异见
 [枢纽服务](./hub-services.md)。
 
 ## CI 校验

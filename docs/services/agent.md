@@ -115,7 +115,7 @@ export default definePlugin({
 });
 ```
 
-default agent 用整个 service 注册（不是 per-entry）。自定义 `handleMessage` 必须在一轮开始时生成 `turnId` 并在上述钩子与事件里带上，归档输入时把回合交给 `archiveIncoming`，并把交回的那一条记在这一轮输入的 `archived` 上（连对话回滚按回合 id 与各条输入的 `archived` 认这一轮的输入，都没有的话删不掉它们），在 `agent:turn:after` 之前写这一轮的回合记录（`TurnRecord`，见 [api-agent](../api/api-agent.md#落库与外发的约定)；不写的话会话服务的历史里没有这一轮的结局），必须在四条终态路径都发 `agent:turn:after`，结局为 `error` 时在 `error` 里给一句原因。漏发的话，workflow 的 agent 节点认不到结局、在指令落定时按没开轮失败，子任务不会回报父会话，出错的一轮收口为 completed 而不是 error，`lastReplyAt` 不更新，`lastTurn` 记为 silent，会话服务按 silent 收尾；不给原因的话，会话的 `lastTurn` 没有原因，界面上出错的会话写不出原因。
+default agent 用整个 service 注册（不是 per-entry）。自定义 `handleMessage` 必须在一轮开始时生成 `turnId` 并在上述钩子与事件里带上，归档输入时把回合交给 `archiveIncoming`，并把交回的那一条记在这一轮输入的 `archived` 上（连对话回滚按回合 id 与各条输入的 `archived` 认这一轮的输入，都没有的话删不掉它们），在 `agent:turn:after` 之前写这一轮的回合记录（`TurnRecord`，见 [api-agent](../api/api-agent.md#落库与外发的约定)；不写的话会话服务的历史里没有这一轮的结局），必须在四条终态路径都发 `agent:turn:after`，结局为 `error` 时在 `error` 里给一句原因。漏发的话，工作流的 agent 节点认不到结局、在指令落定时按没开轮失败，子代理不会回报父会话，出错的一轮收口为 completed 而不是 error，`lastReplyAt` 不更新，`lastTurn` 记为 silent，会话服务按 silent 收尾；不给原因的话，会话的 `lastTurn` 没有原因，界面上出错的会话写不出原因。
 
 ## 5. 标准消费方式
 
@@ -151,7 +151,7 @@ export default definePlugin({
 
 ## 6. 能力 / 风险 → 影响
 
-**ToolCallContext 的这一轮的人**：agent 构造工具上下文时用 api-authority 的 `originTurnOf(这一轮的输入)` 拼会话、`platform`、`userId`、`people` 与 `inbound`：`people` 是这一轮的人（不带等级，权限服务判时现查），`platform`/`userId` 保持会话语义。默认实现还传入 `selection`（这个会话选的工具，执行时过同一道闸）、`acceptsImages`（这一轮的模型在模型服务登记了视觉能力时为 `true`；为 `false` 时工具结果里的图不挂到 tool 消息上，模型只读文字结果；media 不在时当轮附件里的图也不交，正文里的图片占位照旧）、`contextWindow`（这一轮的模型的 `contextLength`）、回合 `signal`（守卫等审批期间被 abort 的工具不再执行），以及 `turnId` 与每次调用各自的 `callId`；`inbound` 是本回合的 `source`、发起它的那一轮 `fromTurn` 与入站消息的平台消息 id `messageId`。自定义 provider 必须保留这一轮的人的语义（同样用 `originTurnOf` 拼），否则系统触发的工具会以错误的人执权。续做（如后台任务结束通知开的一轮）的消息不带发言者与 `people`，`userId` 取发起它的那一轮的发言者、这一轮的人取那一轮的，执行守卫按那一轮判这一轮的类别；归档与提示词钩子仍按消息本身的 `userId`（没有）。子任务插件在入站回合里派出的任务消息同样不带 `people`，这一轮的人取派它的那次调用那一轮的，执行守卫同样按派它的那一轮判类别，`userId` 是消息本身的 `parent:<父会话 id>`。
+**ToolCallContext 的这一轮的人**：agent 构造工具上下文时用 api-authority 的 `originTurnOf(这一轮的输入)` 拼会话、`platform`、`userId`、`people` 与 `inbound`：`people` 是这一轮的人（不带等级，权限服务判时现查），`platform`/`userId` 保持会话语义。默认实现还传入 `selection`（这个会话选的工具，执行时过同一道闸）、`acceptsImages`（这一轮的模型在模型服务登记了视觉能力时为 `true`；为 `false` 时工具结果里的图不挂到 tool 消息上，模型只读文字结果；media 不在时当轮附件里的图也不交，正文里的图片占位照旧）、`contextWindow`（这一轮的模型的 `contextLength`）、回合 `signal`（守卫等审批期间被 abort 的工具不再执行），以及 `turnId` 与每次调用各自的 `callId`；`inbound` 是本回合的 `source`、发起它的那一轮 `fromTurn` 与入站消息的平台消息 id `messageId`。自定义 provider 必须保留这一轮的人的语义（同样用 `originTurnOf` 拼），否则系统触发的工具会以错误的人执权。续做（如后台任务结束通知开的一轮）的消息不带发言者与 `people`，`userId` 取发起它的那一轮的发言者、这一轮的人取那一轮的，执行守卫按那一轮判这一轮的类别；归档与提示词钩子仍按消息本身的 `userId`（没有）。子代理插件在入站回合里派出的任务消息同样不带 `people`，这一轮的人取派它的那次调用那一轮的，执行守卫同样按派它的那一轮判类别，`userId` 是消息本身的 `parent:<父会话 id>`。
 
 **新消息怎么处理（通道层）**：默认不打断在跑的一轮：真人消息叠进由真人消息开的那一轮或排在它之后，带来源的注入各自成一轮；会话的「新消息进来的方式」可以改成结束后追加或打断。规则见 [plugin-agent](../plugins/plugin-agent.md) 的「新消息怎么处理」。
 

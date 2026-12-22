@@ -1,12 +1,12 @@
 # api-tools — 工具系统契约
 
-**包名**: `@aalis/api-tools`  
-**源码**: `packages/api-tools/src/index.ts`  
-**实现**: `@aalis/plugin-tools`（`tools` 服务本体）；`@aalis/plugin-tool-system` 等 `plugin-tool-*` 是往里注册工具组的生产方
+**包名**：`@aalis/api-tools`  
+**源码**：`packages/api-tools/src/index.ts`  
+**实现**：`@aalis/plugin-tools`（`tools` 服务本体）；`@aalis/plugin-tool-system` 等 `plugin-tool-*` 是往里注册工具组的生产方
 
 ## 概述
 
-定义 AI 工具系统的全部"非实现"契约：
+定义 AI 工具系统的全部「非实现」契约：
 
 - 工具数据结构（`RegisteredTool` / `ToolGroupInfo` / `ToolSummary`），可转后台的执行器参数名判据 `takenBackgroundParams`
 - 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的人
@@ -49,7 +49,7 @@ interface ToolService {
 - `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；给了 `selection` 只列选上的（见下文「会话选的工具」），不给只列默认开的分组（`byDefault`）里的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
 - 两条同名登记的 alias 相同（两个 source 的 hash 撞上）时，按这个写法只找得到其中一条：执行先按露出的名字找，再按 alias 找，两条都以 alias 露出时找到排在前面的那条。执行器告警点名两方。
 
-`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）带这一轮的人，不换成批的人。
+`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子代理、定时任务的创建者）带这一轮的人，不换成批的人。
 
 ## RegisteredTool 结构
 
@@ -96,7 +96,7 @@ interface RegisteredTool {
 
 - 发给模型的参数表多两项：`runInBackground`（布尔，立即转后台）与 `waitSeconds`（前台最多等多少秒）。执行时这两项先取出，再做参数校验、过守卫、交给工具；审批事实与工具拿到的参数里都没有它们。参数表里已有同名项的工具当作没声明，执行器记一条警告，工具照常登记。`takenBackgroundParams(parameters)` 回参数表里已有的这两项的名字，执行器按它判断；桥接远端工具的插件据此不声明，等多久照远端调用自己的超时。
 - 过了守卫之后先在前台等让出时限：`waitSeconds`，缺省取 `yieldSeconds`，再缺省是 30 秒；上限取执行器的配置。在前台时回合被停下（停止键、禁言、停机等）一并中止它。声明了 `touches` 的，处理函数交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
-- 到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（见下文「后台任务登记」），先回给模型任务 id、已有输出的末尾与一句「已转到后台，结束时会通知你；不必等它，可以先回复」；此后回合怎样都不动它，结束时通知发起它的会话。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`，如 workflow 的工具节点、mcp-server）没有可以通知的对话：带 `runInBackground` 直接回错，到让出时限还没结束就中止并回报已有输出。
+- 到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（见下文「后台任务登记」），先回给模型任务 id、已有输出的末尾与一句「已转到后台，结束时会通知你；不必等它，可以先回复」；此后回合怎样都不动它，结束时通知发起它的会话。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`，如工作流的工具节点、mcp-server）没有可以通知的对话：带 `runInBackground` 直接回错，到让出时限还没结束就中止并回报已有输出。
 - 同一会话里对话回合中在跑的可转后台调用有上限（前台与后台一起数），满了时新的调用在过守卫之前就被拒绝。不在对话回合里的调用不会转后台，不占名额。
 - 在前台等着的对话回合里的调用可以由人手动转到后台（后台任务登记的 `moveToBackground`，见下文），不等满让出时限，结果与到时转后台相同；守卫还没回来的同带 `runInBackground` 的，判定过了才转。`getAll` 的结果对执行器当作可转后台的登记（声明了 `background`、参数表里没有那两项）带 `background: true`，会话服务据此给在前台跑的工具卡标出可以转后台。
 
@@ -158,9 +158,9 @@ interface ToolCallContext {
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 ```
 
-`people` 是这一轮的人，与 `platform`、`userId` 解耦，不带等级。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时拼；叠进来的人从下一批起带上，已执行的不追溯。执行守卫每次判时按名单里各人此刻的等级与权限组裁决（参考实现见 [plugin-authority](../plugins/plugin-authority.md#一轮的人)）。不在入站回合里的调用方填它代谁执行的名单：编排填运行身份的名单，mcp-server 填 `[{ platform: 'mcp', userId: 'mcp-client' }]`，没有人的填空列表。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
+`people` 是这一轮的人，与 `platform`、`userId` 解耦，不带等级。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时拼；叠进来的人从下一批起带上，已执行的不追溯。执行守卫每次判时按名单里各人此刻的等级与权限组裁决（参考实现见 [plugin-authority](../plugins/plugin-authority.md#一轮的人)）。不在入站回合里的调用方填它代谁执行的名单：工作流填运行身份的名单，mcp-server 填 `[{ platform: 'mcp', userId: 'mcp-client' }]`，没有人的填空列表。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
-`approveFor(judgments)` 给声明了 `touches` 的工具用：处理函数在做之前调一次，交这次要碰的全部目标各自的判定（api-authority 的 `Judgment`：别的会话的由会话管理的 `accessOf` 给，本机的由触及凭据给；没有要判的目标的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时等同人人都是默认等级、没人能确认：判定里有拒的照样回第一个拒的原因；有对这一轮的人在范围外的（api-authority 的 `withinScope`）或要问的（带 `ask`）一律拒绝，原因写明需要权限插件，它们要人批；其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在做之前调它。第一方声明了的有：碰本机的文件、命令、下载、办公、技能与用户工具编写、编排定义与 MCP 开关的工具（交触及的判定）；读别的会话的工具，如 `session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`send_attachment`、`analyze_image`、`read_uploaded_file`，以及按条过滤的 `recent_messages`、`memory_recall` 与关系图读图的工具（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）；操作别的会话的工具，如 OneBot 按群号或 QQ 号对窗口做事的工具与 `scheduler_create_job`；删、停、恢复定时任务（交任务的判定）。各工具碰哪些范围见它所在插件的文档。直接调处理函数的调用方要给一份。
+`approveFor(judgments)` 给声明了 `touches` 的工具用：处理函数在做之前调一次，交这次要碰的全部目标各自的判定（api-authority 的 `Judgment`：别的会话的由会话管理的 `accessOf` 给，本机的由触及凭据给；没有要判的目标的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（工作流、mcp-server）同样经守卫。守卫不在时等同人人都是默认等级、没人能确认：判定里有拒的照样回第一个拒的原因；有对这一轮的人在范围外的（api-authority 的 `withinScope`）或要问的（带 `ask`）一律拒绝，原因写明需要权限插件，它们要人批；其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在做之前调它。第一方声明了的有：碰本机的文件、命令、下载、办公、技能与用户工具编写、工作流定义与 MCP 开关的工具（交触及的判定）；读别的会话的工具，如 `session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`send_attachment`、`analyze_image`、`read_uploaded_file`，以及按条过滤的 `recent_messages`、`memory_recall` 与关系图读图的工具（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）；操作别的会话的工具，如 OneBot 按群号或 QQ 号对窗口做事的工具与 `scheduler_create_job`；删、停、恢复定时任务（交任务的判定）。各工具碰哪些范围见它所在插件的文档。直接调处理函数的调用方要给一份。
 
 `signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。所属插件关闭时，它的清理等它在跑的处理函数落定之后才开始：处理函数要随这个信号停下，不要等要所属插件关完才落定的事（如改所属插件自己的配置并等它重载完），否则关闭一直等它。
 
@@ -169,16 +169,16 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 `inbound` 用来正向判断「这次调用来自由入站消息驱动的 agent 回合」：
 
 - 只有 plugin-agent 的工具循环填写它，`source` 取那条入站消息的 `IncomingMessage.source`：真人消息为 `undefined`，定时任务、闲置触发、宿主通知等内部注入为注入方标识。
-- workflow 的 tool 节点、mcp-server 等自己构造上下文的调用方不填，`inbound` 缺省。
+- 工作流的 tool 节点、mcp-server 等自己构造上下文的调用方不填，`inbound` 缺省。
 - 需要「真人当面发起」判据的工具，应把 `inbound` 缺省当作不满足，并拒绝 `inbound.source` 非空的调用。只看这一轮的人分不出来：定时任务注入的回合的人是建它那一轮的人。
 
 `inbound.messageId` 是这一轮最近一条输入的平台消息 id（`IncomingMessage.messageId`，平台适配器填写，没有的不带）。转到后台的调用结束时，执行器把它写进结束通知的 `hostNotice.replyTo`，她回复通知时引用这条消息。
 
 `turnId` 与 `callId` 同样只由 agent 工具循环填写，与 `inbound` 同时出现。`turnId` 是所在回合的 id（见 [api-agent](./api-agent.md#回合-id)）；`callId` 由 agent 为每次调用生成、全局唯一（模型生成参数时报过进度的，用那时随进度推出的那一个），不取模型给的 tool call id——模型给的 id 不保证唯一，例如有的 provider 用毫秒时间戳加序号拼出来，并发的两轮会撞上。
 
-`acceptsImages` 是这次调用的主模型能不能亲眼看图。第一方 agent 按模型服务给这个模型登记的能力填：端点报告了视觉能力，或在模型服务的「单模型能力覆盖」（`modelCapabilities`）里写了 `vision`；第三方 agent 要按同一事实填。为 `false` 时能出图的工具退回文字结果（浏览器截图回 `ref` 与说明，`analyze_image` 按看图方式交识图模型的描述或回看不了的原因），调用方也不把结果里的 `images` 交给模型：工具不守约照样回了图，第一方 agent 只把文字结果交给模型。缺省为 `false`：mcp-server、workflow 等只读 `content` 的调用方拿不到图。
+`acceptsImages` 是这次调用的主模型能不能亲眼看图。第一方 agent 按模型服务给这个模型登记的能力填：端点报告了视觉能力，或在模型服务的「单模型能力覆盖」（`modelCapabilities`）里写了 `vision`；第三方 agent 要按同一事实填。为 `false` 时能出图的工具退回文字结果（浏览器截图回 `ref` 与说明，`analyze_image` 按看图方式交识图模型的描述或回看不了的原因），调用方也不把结果里的 `images` 交给模型：工具不守约照样回了图，第一方 agent 只把文字结果交给模型。缺省为 `false`：mcp-server、工作流等只读 `content` 的调用方拿不到图。
 
-`contextWindow` 是这次调用的主模型的上下文窗口（token，模型服务登记的 `contextLength`），按窗口比例定量的工具据它算（如技能插件的已加载技能总量上限）。第一方 agent 的工具循环填；mcp-server、workflow 等不在模型回合里的调用方没有。
+`contextWindow` 是这次调用的主模型的上下文窗口（token，模型服务登记的 `contextLength`），按窗口比例定量的工具据它算（如技能插件的已加载技能总量上限）。第一方 agent 的工具循环填；mcp-server、工作流等不在模型回合里的调用方没有。
 
 ## 会话选的工具
 
@@ -199,7 +199,7 @@ interface ToolService {
 
 一条登记选上与否：开关里有它的 alias 按那一项，否则有它的原名按那一项（`on` 选上，`off` 不选）；都没有时按分组：命中 `groups` 里的一个（或 `groups` 有 `'*'`）时选上。开关越过分组：单独开的工具分组没开也选上，单独关的工具分组开着也不选。登记时没写分组的归进 `other`（其他），由工具服务自己登记，和别的分组一样开关。两种工具没有分组，随别的工具一起给，自己也认开关：声明了 `lookup` 的（没写分组时）在选上的里有别的工具时给，四个后台任务工具在选上的里有可转后台的时给。
 
-分组与开关是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups` 与 `toolSwitches`（分组没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话开默认开的几组；开关默认是空表），提供者经 `selectionOf` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它取给模型的清单，并填进 `ToolCallContext.selection`：`execute` 在调用方给了 `selection` 时只执行选上的，没选上的与不存在的回同一句「未找到」；不给时不过这道闸（mcp-server、编排的 tool 节点）。两项放在一个对象里一起交：只传分组的调用方会漏掉开关，单独关掉的工具就又够得着了。
+分组与开关是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups` 与 `toolSwitches`（分组没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话开默认开的几组；开关默认是空表），提供者经 `selectionOf` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它取给模型的清单，并填进 `ToolCallContext.selection`：`execute` 在调用方给了 `selection` 时只执行选上的，没选上的与不存在的回同一句「未找到」；不给时不过这道闸（mcp-server、工作流的 tool 节点）。两项放在一个对象里一起交：只传分组的调用方会漏掉开关，单独关掉的工具就又够得着了。
 
 分组经 `registerGroup` 登记：
 

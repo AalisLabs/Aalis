@@ -1,7 +1,7 @@
 # plugin-commands — 指令系统
 
-**包名**: `@aalis/plugin-commands`  
-**源码**: `packages/plugin-commands/src/index.ts`
+**包名**：`@aalis/plugin-commands`  
+**源码**：`packages/plugin-commands/src/index.ts`
 
 ## 概述
 
@@ -61,7 +61,7 @@ export default definePlugin({
 
 ## 帮助
 
-`/help` 概览、`/help <指令>`、`<指令> -h`（或 `--help`）、裸敲分组（如 `/relation`）与参数写错时附的用法，都只列调用者能用的指令。判据与执行同一份：有 plugin-authority 时按它的 `authorize`（等级、权限组、`authorityOverrides` 与 `deniedCapabilities` 一并生效，确认不算），没有或停用时按下文的 fail-closed。用不了的指令在帮助里当作不存在：`/help <它>` 与指令不存在时回同一句「没有指令 …」；`<它> -h` 与裸敲子指令都用不了的分组回的也是这一句（不存在的指令后面写 `-h` 不算指令，消息交给后续处理，指令系统不回话），子指令都用不了的分组不列；概览里不提还有多少条看不到。直接执行用不了的指令时，拒绝提示照旧点名指令（「权限不足："command:shutdown" 只限 owner」）。指令自己在运行时另设的限制不算在内，如 `/mode <档位>` 写档位另按会话设置这一项的门槛（只有 owner）判：1 级成员的帮助里列着 `/mode`，改档位时才被拒。
+`/help` 概览、`/help <指令>`、`<指令> -h`（或 `--help`）、裸敲分组（如 `/relation`）与参数写错时附的用法，都只列调用者能用的指令。判据与执行同一份：有 plugin-authority 时按它的 `authorize`（等级、权限组、`authorityOverrides` 与 `deniedCapabilities` 一并生效，确认不算），没有或停用时按下文的 fail-closed。用不了的指令在帮助里当作不存在：`/help <它>` 与指令不存在时回同一句「没有指令 …」；`<它> -h` 与裸敲子指令都用不了的分组回的也是这一句（不存在的指令后面写 `-h` 不算指令，消息交给后续处理，指令系统不回话），子指令都用不了的分组不列；概览里不提还有多少条看不到。直接执行用不了的指令时，拒绝提示照旧点名指令（「权限不足：「command:shutdown」只限 owner」）。指令自己在运行时另设的限制不算在内，如 `/mode <档位>` 写档位另按会话设置这一项的门槛（只有 owner）判：1 级成员的帮助里列着 `/mode`，改档位时才被拒。
 
 同名指令被压住的层以 alias 另列一行（见 [api-commands 的「同名」](../api/api-commands.md#同名)），说明照它这一层的，看不看得见按它这一层的权限判（`authorize` 带上 alias）。两层的 alias 相同（两个登记方的 hash 撞上）时按它只找得到靠上的那层，这个 alias 只列一行、照靠上的那层写。
 

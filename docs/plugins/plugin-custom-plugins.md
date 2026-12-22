@@ -1,8 +1,8 @@
 # plugin-custom-plugins — 数据目录里的插件
 
-**包名**: `@aalis/plugin-custom-plugins`  
-**源码**: `packages/plugin-custom-plugins/src/index.ts`  
-**契约**: [插件来源契约](../core/plugin-source.md)（`@aalis/core`）
+**包名**：`@aalis/plugin-custom-plugins`  
+**源码**：`packages/plugin-custom-plugins/src/index.ts`  
+**契约**：[插件来源契约](../core/plugin-source.md)（`@aalis/core`）
 
 ## 概述
 

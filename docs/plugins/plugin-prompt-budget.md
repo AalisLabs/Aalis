@@ -1,12 +1,12 @@
 # plugin-prompt-budget — Prompt 预算自检（AI 内省）
 
-**包名**: `@aalis/plugin-prompt-budget`  
-**源码**: `packages/plugin-prompt-budget/src/index.ts`  
-**子系统**: agent
+**包名**：`@aalis/plugin-prompt-budget`  
+**源码**：`packages/plugin-prompt-budget/src/index.ts`  
+**子系统**：agent
 
 ## 设计动机
 
-`plugin-agent` 已 emit `token:usage` 事件（含 11 桶 breakdown 与给界面画的分项 `parts`），WebUI 经 `plugin-session-server` 的用量条目画出拆分表。但 **AI 自己在工具循环里跑时看不到 WebUI**，怀疑"是不是 prompt 太大了"的时候没有内省路径。
+`plugin-agent` 已 emit `token:usage` 事件（含 11 桶 breakdown 与给界面画的分项 `parts`），WebUI 经 `plugin-session-server` 的用量条目画出拆分表。但 **AI 自己在工具循环里跑时看不到 WebUI**，怀疑「是不是 prompt 太大了」的时候没有内省路径。
 
 本插件提供一个**主动 query** 工具：让模型在 tool loop 中直接查到自己最近一次 LLM 调用的预算消耗，决定是否减少 tool 输出 / 调整策略（历史压缩不由模型发起，见下）。
 
@@ -95,7 +95,7 @@ export default definePlugin({
 
 阈值与 `plugin-agent` 内的节流 logger 一致，便于 WebUI 日志、AI 自检、人类观察对齐口径。
 
-advice 文案不写压缩阈值数字、也不承诺"压缩一定会发生"：自动压缩线是 [plugin-memory-summary](./plugin-memory-summary.md) 可按会话设的「自动压缩线」，各层可以设成不同的值，没装该插件时就没有自动压缩。对模型只讲它自己能做的事——减少后续工具输出体量。
+advice 文案不写压缩阈值数字、也不承诺「压缩一定会发生」：自动压缩线是 [plugin-memory-summary](./plugin-memory-summary.md) 可按会话设的「自动压缩线」，各层可以设成不同的值，没装该插件时就没有自动压缩。对模型只讲它自己能做的事——减少后续工具输出体量。
 
 ## 与其他模块的关系
 

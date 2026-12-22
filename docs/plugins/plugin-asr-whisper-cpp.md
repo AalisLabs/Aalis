@@ -1,7 +1,7 @@
 # plugin-asr-whisper-cpp — 本地 whisper.cpp 语音识别
 
-**包名**: `@aalis/plugin-asr-whisper-cpp`  
-**源码**: `packages/plugin-asr-whisper-cpp/src/index.ts`
+**包名**：`@aalis/plugin-asr-whisper-cpp`  
+**源码**：`packages/plugin-asr-whisper-cpp/src/index.ts`
 
 ## 概述
 

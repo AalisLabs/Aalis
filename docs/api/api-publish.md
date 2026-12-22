@@ -1,8 +1,8 @@
 # api-publish — 作品发布契约
 
-**包名**: `@aalis/api-publish`  
-**源码**: `packages/api-publish/src/index.ts`  
-**实现**: `@aalis/plugin-publish-cloudflare`（Cloudflare Pages 目的地）；使用方 `@aalis/plugin-publish-review`
+**包名**：`@aalis/api-publish`  
+**源码**：`packages/api-publish/src/index.ts`  
+**实现**：`@aalis/plugin-publish-cloudflare`（Cloudflare Pages 目的地）；使用方 `@aalis/plugin-publish-review`
 
 ## 概述
 

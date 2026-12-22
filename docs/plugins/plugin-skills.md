@@ -1,7 +1,7 @@
 # plugin-skills — 技能注册表
 
-**包名**: `@aalis/plugin-skills`  
-**源码**: `packages/plugin-skills/src/index.ts`
+**包名**：`@aalis/plugin-skills`  
+**源码**：`packages/plugin-skills/src/index.ts`
 
 ## 概述
 

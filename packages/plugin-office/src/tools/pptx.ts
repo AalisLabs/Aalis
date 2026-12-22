@@ -371,7 +371,7 @@ export function registerPptTools(
           pptx.defineSlideMaster({ title, background, objects });
           masterNames.add(title);
         }
-        templateInfo = `已应用模板「${template}」（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色：${tpl.colors.primary}, 文字色：${tpl.colors.text}, 背景色：${tpl.colors.background}`;
+        templateInfo = `已应用模板「${template}」（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色：${tpl.colors.primary}，文字色：${tpl.colors.text}，背景色：${tpl.colors.background}`;
       }
 
       const state: PptState = { pptx, slides: [], masterNames, slideW, slideH };

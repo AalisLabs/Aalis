@@ -1,8 +1,8 @@
 # api-vectorstore — 向量数据库契约
 
-**包名**: `@aalis/api-vectorstore`  
-**源码**: `packages/api-vectorstore/src/index.ts`  
-**实现**: `@aalis/plugin-vectorstore-flat`, `@aalis/plugin-vectorstore-lancedb`
+**包名**：`@aalis/api-vectorstore`  
+**源码**：`packages/api-vectorstore/src/index.ts`  
+**实现**：`@aalis/plugin-vectorstore-flat`, `@aalis/plugin-vectorstore-lancedb`
 
 ## 概述
 

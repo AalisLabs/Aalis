@@ -1,7 +1,7 @@
 # plugin-publish-review — 发布审核
 
-**包名**: `@aalis/plugin-publish-review`  
-**源码**: `packages/plugin-publish-review/src/index.ts`
+**包名**：`@aalis/plugin-publish-review`  
+**源码**：`packages/plugin-publish-review/src/index.ts`
 
 ## 概述
 

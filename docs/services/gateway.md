@@ -260,7 +260,7 @@ export default definePlugin({
 
 平台适配器是「适配器如何插入」的答案。它不实现 `gateway`、不调它的接口，只提供 `platform`，与事件总线交互；交出的入站只有 gateway 收，把 `gateway` 写进 `uses` 声明成必需，网关不在时适配器跟着停下，不让入站没人收：
 
-- **入站**：经会话管理按地址找或建会话、等它落定，再把平台原始消息映射成带这个会话 id 的 `IncomingMessage`，`events.use.emit('inbound:message', msg)`；取会话的做法、哪些放掉与 `sessionManager` 要声明成必需见 [platform 的会话 ID 约定](platform.md#会话-id-约定)。gateway 会自动接管相位链；适配器**不要**自己做命令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
+- **入站**：经会话管理按地址找或建会话、等它落定，再把平台原始消息映射成带这个会话 id 的 `IncomingMessage`，`events.use.emit('inbound:message', msg)`；取会话的做法、哪些放掉与 `sessionManager` 要声明成必需见 [platform 的会话 ID 约定](platform.md#会话-id-约定)。gateway 会自动接管相位链；适配器**不要**自己做指令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
 - **出站**：`events.use.on('outbound:message', msg)`，按会话记下的地址（api-session-manager 的 `roomAddressOf`）认领属于自己平台的消息再发送，平台适配器的 `canHandle` 用同一个判定（`packages/plugin-adapter-onebot/src/index.ts`）。
 
 ```ts
@@ -303,10 +303,10 @@ export default definePlugin({
 
 - **出站的约定**：发出方经 `dispatchOutbound()` 发出站消息，走 `outbound:dispatch` 钩子链（脱敏、限速、审计等中间件挂在这里），默认动作 emit `outbound:message`；平台适配器监听 `outbound:message` 接收最终发送指令（它是链尾）。以网关为可选依赖的发出方在网关不在时直接 emit `outbound:message`（见 §6 的回退），这条路不经钩子链（`packages/api-gateway/src/index.ts`）。
 - **COMMAND 相位与在跑的一轮**：`inbound:command` 排在最前。指令意图确认的回复（发出者本人在同一会话的下一条消息）在这里命中即被吞掉、不进入后续相位，**不会**被当成输入插进这个会话在跑的一轮（`packages/plugin-commands/src/index.ts`）。若你新增相位插在 COMMAND 之前并 swallow 消息，会破坏这一语义。人在回路确认机制本身见 `concepts/security-model.md` 与 `plugins/plugin-authority.md`。
-- **代谁执行用 `people` 而非 `userId`**：系统侧触发器（scheduler / workflow 等）投递的 `IncomingMessage` 应填 `people: [{ platform, userId }, …]`，表示「AI 代谁执行」，没有人的写 `[]`；agent 拼工具调用上下文的这一轮的人时优先用 `people`，权限服务按名单里各人此刻的等级裁决，避免提权（`packages/schema-message/src/index.ts`）。`people` 不能由 LLM 在工具入参里自由指定。
-- **`source` 标识系统侧注入**：闲置触发、定时任务、workflow 等触发器投递的消息必须设置 `IncomingMessage.source`；平台适配器投递真人消息**不得**设置。带 `source` 的消息被视为内部注入：不经触发策略（不计数、不改写 `triggerType`），不过回复后冷却，不过指令解析（声明了 `ownerApproved` 的除外，见 [注入的文字不执行指令](../concepts/security-model.md#注入的文字不执行指令)），禁言与限速照常生效；受众只有 owner 的会话除外，它们跳过整个流控相位（plugin-gateway 的[结构性放行](../plugins/plugin-gateway.md#结构性放行)）。带 `source` 的输入在 agent 里各自成一轮，不与别的输入叠加，注入方的来源应当标识发送方（`packages/schema-message/src/index.ts`）。
+- **代谁执行用 `people` 而非 `userId`**：系统侧触发器（scheduler / 工作流等）投递的 `IncomingMessage` 应填 `people: [{ platform, userId }, …]`，表示「AI 代谁执行」，没有人的写 `[]`；agent 拼工具调用上下文的这一轮的人时优先用 `people`，权限服务按名单里各人此刻的等级裁决，避免提权（`packages/schema-message/src/index.ts`）。`people` 不能由 LLM 在工具入参里自由指定。
+- **`source` 标识系统侧注入**：闲置触发、定时任务、工作流等触发器投递的消息必须设置 `IncomingMessage.source`；平台适配器投递真人消息**不得**设置。带 `source` 的消息被视为内部注入：不经触发策略（不计数、不改写 `triggerType`），不过回复后冷却，不过指令解析（声明了 `ownerApproved` 的除外，见 [注入的文字不执行指令](../concepts/security-model.md#注入的文字不执行指令)），禁言与限速照常生效；受众只有 owner 的会话除外，它们跳过整个流控相位（plugin-gateway 的[结构性放行](../plugins/plugin-gateway.md#结构性放行)）。带 `source` 的输入在 agent 里各自成一轮，不与别的输入叠加，注入方的来源应当标识发送方（`packages/schema-message/src/index.ts`）。
 - **到达序号**：每条入站在所有相位之前打一个这次运行内递增的到达序号（`IncomingMessage.arrival`，网关重载后从头计），被指令相位吞掉的也有。它只用于日志关联：触发插件的判定行、流控与网关的吞噬行、网关排进会话的队与判完了等前面的话两行、media 识图结束与识别失败的告警行、agent 每条输入的去向与回合结束行都带 `#序号`。网关的两行是 debug：等收录之前排进会话的队时一行（`排进会话的队 #序号: session=…`，不带相位）；判完之后前面还有没判完的、真的要等时一行（`[inbound:dispatch] 判完了，等前面的话 #序号: session=…`），不用等的不记。不落库、不进模型。
-- **`ingressMessage` 在这条输入落定时返回**：注入方（编排的 agent 节点、子任务的追问）据此知道它没开轮：返回时还没认到这一轮的结局，就是在相位里被挡下或被放掉。
+- **`ingressMessage` 在这条输入落定时返回**：注入方（工作流的 agent 节点、子代理的追问）据此知道它没开轮：返回时还没认到这一轮的结局，就是在相位里被挡下或被放掉。
 - gateway 自身不碰 storage / 网络出口；附件落盘、经 SSRF 守卫取网址（网络服务的 `fetchUntrusted`）等是适配器与 media 层的事，见 `concepts/storage-uri-grammar.md` / `concepts/security-model.md`。
 
 ## 8. 边界与注意事项

@@ -1,7 +1,7 @@
 # plugin-memory-vector — 语义记忆
 
-**包名**: `@aalis/plugin-memory-vector`  
-**源码**: `packages/plugin-memory-vector/src/index.ts`
+**包名**：`@aalis/plugin-memory-vector`  
+**源码**：`packages/plugin-memory-vector/src/index.ts`
 
 ## 概述
 
@@ -51,7 +51,7 @@ export default definePlugin({
 | `indexing.concurrency` | number | `10` | 同时进行的后台收录任务上限。正小数向上取整，0 或负数不限制。建议 2 到 10。 |
 | `indexing.maxQueueSize` | number | `500` | 同时排队等候收录的位置数上限，不含在途任务。队满时暂停读取历史，有空位后继续，不丢消息。正小数向上取整，0 或负数不限制。 |
 | `recallRoles` | select | `'all'` | 召回角色范围：AI 自己过去的回复是否作为命中参与召回。「只召回对方」只让对方的消息作为命中，命中前后扩展出的消息不过滤；不论哪档，召回的 AI 回复都标明是 AI 自己说的。 |
-| `crossSessionRecall` | boolean | `true` | 开启时，被动召回与 `memory_recall` 按会话读取规则逐条筛选其他会话的命中。关闭时只召回同一棵会话树中的记忆（本会话、父会话、它们派出的子任务）。会话管理不在时只召回本会话的记忆。按会话设置（见「跨会话召回」）。 |
+| `crossSessionRecall` | boolean | `true` | 开启时，被动召回与 `memory_recall` 按会话读取规则逐条筛选其他会话的命中。关闭时只召回同一棵会话树中的记忆（本会话、父会话、它们派出的子会话）。会话管理不在时只召回本会话的记忆。按会话设置（见「跨会话召回」）。 |
 
 `contextExpand.window` 必须是非负整数（schema 的 `min: 0`、`integer: true`）；显式给出无效类型、负数或小数时插件激活失败，报「配置项 contextExpand.window 小于下限 0」或「期望整数」，WebUI 保存时就拦下，不会带默认扩展窗口继续检索。扩展带出的相邻消息含 user、assistant、notice 与 tool 各种角色（细节见「工作原理」）。
 
@@ -69,13 +69,13 @@ export default definePlugin({
      向量元数据中的 `role` 区分对方发言与 assistant 回复。
    - 同一位置按先后依次收录。插件先算完这一组的向量。向量库支持按条件删除时，插件按会话和时间戳删除一次，再按历史顺序逐条写入。
      改写后正文为空时直接删除该位置的向量。向量化失败时保留已有向量并记一条 warn。
-2. **语义检索**: 经 `agent:prompt` 贡献点（turn-context 锚位），组装请求时：
+2. **语义检索**：经 `agent:prompt` 贡献点（turn-context 锚位），组装请求时：
    - 检索词取这一轮各条输入归档的正文（与入库时同一份正文，带发送者前缀与附件描述）按先后相接，embed 为查询向量；
      相接之后超过 4000 字时从最早的一条丢起；这一轮的输入都没有归档（没装存档插件、空闲开话题）时不检索
    - 从 vectorstore 检索 topK×4 候选（`recallRoles: others-only` 时 ×8，补偿角色过滤损耗），按所在会话（见「跨会话召回」）、embedding 模型（见下节）
      与 minScore 过滤后时间衰减加权重排。跨会话召回开着时先取全库最近的这些候选，别的会话的逐条按读别的会话的规则判，只留取得到的，
-     取不到的会话的向量占多数时召回会少于 topK，甚至为零；关着时本会话树里的每个会话（本会话、父会话、各级子任务）各检索一次，带上 `filter: { sessionId: 那个会话 }`，由存储只在它的
-     向量里找，别的会话的向量再多也不占候选；一次召回的检索次数就是树里的会话数，本插件不设上限（子任务闲置到期由
+     取不到的会话的向量占多数时召回会少于 topK，甚至为零；关着时本会话树里的每个会话（本会话、父会话、各级子会话）各检索一次，带上 `filter: { sessionId: 那个会话 }`，由存储只在它的
+     向量里找，别的会话的向量再多也不占候选；一次召回的检索次数就是树里的会话数，本插件不设上限（子会话闲置到期由
      [plugin-subagent](./plugin-subagent.md) 删掉）。
      这一轮各条输入的发言者本人发言或被 @ 的命中按 `search.userPriorityBoost` 加权：人按平台与账号认，被 @ 的账号按那条消息的
      平台算，没记平台的向量不加权。
@@ -99,7 +99,7 @@ export default definePlugin({
      都没有时不写。身份已在标签里，对方发言的正文按存档记下的 `SenderLabel` 去掉归档文本的发送者前缀，没记的不去，
      正文自己以 `[..]: ` 开头的照原样
    - 角色过滤见上面的 `recallRoles`；存量未打 role 的旧向量按对方对待
-3. **主动召回**: 注册 `memory_recall` 工具（分组 `memory`，显示名「长期记忆」，默认开），按任意 query 检索，与被动注入共用同一检索排序
+3. **主动召回**：注册 `memory_recall` 工具（分组 `memory`，显示名「长期记忆」，默认开），按任意 query 检索，与被动注入共用同一检索排序
    （候选放大、所在会话、模型过滤、角色过滤、minScore、时间衰减、同用户加权）与扩窗取数；同用户加权的
    用户是调用的物理发言者（`ToolCallContext` 的 `platform` 与 `userId`），这一轮几个人说话时没有 `userId`、不加权。`scope` 传 `session` 时只在本会话树里找，
    与跨会话召回关着时一样，传 `all` 或不传按这个会话的跨会话召回，会话管理不在时也只在本会话里找；结果里的 `scope` 是实际用的那一个。`scope` 与 `contextWindow` / `crossSession`
@@ -115,7 +115,7 @@ export default definePlugin({
 `crossSessionRecall` 是按会话字段（会话设置的高级区，[api-session-settings](../api/api-session-settings.md)，只有 owner 能改）：能按平台档、平台类型档、场所与本会话分别设，被动召回与 `memory_recall` 都按调用所在会话的生效值，每次检索现读。某一层填错的值按关着处理，不回落到更宽的层。它只管用不用跨会话召回；能取哪些会话，被动召回看会话管理的「自动带进来的会话」，`memory_recall` 看「能读到的会话」（[plugin-session-manager](./plugin-session-manager.md#配置)），本插件不设自己的范围。
 
 - **开着**（默认）：命中按所在的会话取会话管理读的判定（[session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)，契约的 `accessOf`），判不出来历的去掉。被动召回是自动发生的，不带这一轮的人：只留被动的取法能取的（`passive`：同一棵会话树里的，与当前会话的「自动带进来的会话」勾了它的「平台:类型」的），与跨会话历史的被动注入同一判法；「自动带进来的会话」缺省是全部，带所有平台的群、一对一窗口（别人的私聊、owner 与她的私聊）与 owner 在 WebUI、终端上的会话（`webui:private`），QQ 群里的一轮也会召回 owner 网页对话里的记忆；只勾群的类型（如 `onebot:group`）时只带群。会话表里没有或判不出窗口的会话都不带。`memory_recall` 是有人要的：在范围内的（判定的 `inRange`）留下，范围外的只在这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）时留，权限服务不在时去掉。去掉的都不占 `topK` 名额。会话按会话记录判，不按向量记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮按群取。
-- **关着**：插件从会话表取同一棵会话树里的会话，只召回它们的记忆：本会话、父会话和它们派出的子任务。`memory_recall` 传 `scope: 'all'` 也不能扩大范围。
+- **关着**：插件从会话表取同一棵会话树里的会话，只召回它们的记忆：本会话、父会话和它们派出的子会话。`memory_recall` 传 `scope: 'all'` 也不能扩大范围。
 - 会话管理不在时，这个会话不论开着关着都只检索本会话的记忆，`memory_recall` 结果里的 `scope` 是 `session`；它上线之后，下一次召回照会话的设置来。
 - 同用户加权只管排序，不放宽能取的会话：取不到的会话里本人说的照样不召回。
 
@@ -147,9 +147,9 @@ export default definePlugin({
 
 ## 依赖
 
-- **vectorstore**: 向量存储服务（如 plugin-vectorstore-flat 或 plugin-vectorstore-lancedb）
-- **embedding**: 文本嵌入服务（如 plugin-embedding-ollama 或 plugin-embedding-openai）
-- **memory**（可选）: 消息存储服务，三个用途：`readEntries` 用于命中点的上下文情景扩展，缺失时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待；记忆元数据存放收录进度与重做位置，`readEntries` 读取待收录消息（见「停下与崩溃之后追上」），缺失时暂停收录。该服务在调用点惰性查询，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
-- **session-manager**（可选）: 别的会话的命中按它读的判定逐条判（经 `accessOf`），本会话树按它的会话表认，都在调用点现取；缺失时只检索本会话的记忆。启动时补收也读它列出的全部会话，缺失时只补收记过进度的会话
-- **platform**（可选）: 召回片段的位置写类型的显示名，取平台声明里的 `label`（原文）；缺失或没声明显示名时写类型名
-- **session-settings**（必需）: 按会话读 `crossSessionRecall`（见「跨会话召回」）。不在时本插件停下：只读得到全局层会绕过某个会话关掉的跨会话召回
+- **vectorstore**：向量存储服务（如 plugin-vectorstore-flat 或 plugin-vectorstore-lancedb）
+- **embedding**：文本嵌入服务（如 plugin-embedding-ollama 或 plugin-embedding-openai）
+- **memory**（可选）：消息存储服务，三个用途：`readEntries` 用于命中点的上下文情景扩展，缺失时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待；记忆元数据存放收录进度与重做位置，`readEntries` 读取待收录消息（见「停下与崩溃之后追上」），缺失时暂停收录。该服务在调用点惰性查询，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
+- **session-manager**（可选）：别的会话的命中按它读的判定逐条判（经 `accessOf`），本会话树按它的会话表认，都在调用点现取；缺失时只检索本会话的记忆。启动时补收也读它列出的全部会话，缺失时只补收记过进度的会话
+- **platform**（可选）：召回片段的位置写类型的显示名，取平台声明里的 `label`（原文）；缺失或没声明显示名时写类型名
+- **session-settings**（必需）：按会话读 `crossSessionRecall`（见「跨会话召回」）。不在时本插件停下：只读得到全局层会绕过某个会话关掉的跨会话召回

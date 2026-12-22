@@ -1,7 +1,7 @@
 # plugin-vectorstore-lancedb — LanceDB 向量存储
 
-**包名**: `@aalis/plugin-vectorstore-lancedb`  
-**源码**: `packages/plugin-vectorstore-lancedb/src/index.ts`
+**包名**：`@aalis/plugin-vectorstore-lancedb`  
+**源码**：`packages/plugin-vectorstore-lancedb/src/index.ts`
 
 ## 概述
 
@@ -27,9 +27,9 @@ export default definePlugin({
 });
 ```
 
-运行时经 `storage.use.resolveLocalPath(uri, 'write')` 把 `path` 解析为本地目录，没有 storage 连库都无法打开，故 storage 是必需依赖；还要求该 URI 所在的存储根可写、存储提供者支持解析本地路径。声明 `required` 换来关停次序：消费者先关、提供者后关；`app.stop()` 与单独禁用、热重载唯一的 storage 提供者时都成立。
+运行时经 `storage.use.resolveLocalPath(uri, 'write')` 把 `path` 解析为本地目录，没有 storage 连库都无法打开，故 storage 是必需依赖；还要求该 URI 所在的存储根可写、存储提供者支持解析本地路径。声明 `required` 换来关停次序：消费者先关、提供者后关；`app.stop()` 与单独停用、热重载唯一的 storage 提供者时都成立。
 
-注册优先级: **10**（高于 plugin-vectorstore-flat）
+注册优先级：**10**（高于 plugin-vectorstore-flat）
 
 ## 配置
 

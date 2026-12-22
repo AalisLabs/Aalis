@@ -1,8 +1,8 @@
 # api-todo-list — 待办契约
 
-**包名**: `@aalis/api-todo-list`  
-**源码**: `packages/api-todo-list/src/index.ts`  
-**实现**: `@aalis/plugin-todo-list`
+**包名**：`@aalis/api-todo-list`  
+**源码**：`packages/api-todo-list/src/index.ts`  
+**实现**：`@aalis/plugin-todo-list`
 
 ## 概述
 

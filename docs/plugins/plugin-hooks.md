@@ -1,7 +1,7 @@
 # plugin-hooks — 钩子登记表
 
-**包名**: `@aalis/plugin-hooks`  
-**源码**: `packages/plugin-hooks/src/index.ts`
+**包名**：`@aalis/plugin-hooks`  
+**源码**：`packages/plugin-hooks/src/index.ts`
 
 ## 概述
 

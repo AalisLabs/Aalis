@@ -1,7 +1,7 @@
 # plugin-message-archive — 消息归档
 
-**包名**: `@aalis/plugin-message-archive`  
-**源码**: `packages/plugin-message-archive/src/index.ts`
+**包名**：`@aalis/plugin-message-archive`  
+**源码**：`packages/plugin-message-archive/src/index.ts`
 
 ## 概述
 

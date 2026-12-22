@@ -1,12 +1,12 @@
 # api-agent — Agent 编排服务契约
 
-**包名**: `@aalis/api-agent`  
-**源码**: `packages/api-agent/src/index.ts`  
-**实现**: `@aalis/plugin-agent`
+**包名**：`@aalis/api-agent`  
+**源码**：`packages/api-agent/src/index.ts`  
+**实现**：`@aalis/plugin-agent`
 
 ## 概述
 
-定义对话编排服务 `AgentService`、描述符 `agent`，以及一组 `agent:*` 钩子与 `agent:prompt` 贡献点。Agent 负责接收用户消息后完成"组装系统提示 → 加载历史 → 调用 LLM → 执行工具循环 → 发出回复"的完整流程。
+定义对话编排服务 `AgentService`、描述符 `agent`，以及一组 `agent:*` 钩子与 `agent:prompt` 贡献点。Agent 负责接收用户消息后完成「组装系统提示 → 加载历史 → 调用 LLM → 执行工具循环 → 发出回复」的完整流程。
 
 ## 服务接口
 

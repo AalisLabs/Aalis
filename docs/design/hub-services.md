@@ -1,8 +1,8 @@
 # 枢纽服务：第三方能力的登记契约
 
-core 只有一种原语：服务。事件、钩子、贡献点、工具、命令、页面、诊断检查这类"登记进某个服务、由它派活"的能力都不是 core 原语，
+core 只有一种原语：服务。事件、钩子、贡献点、工具、指令、页面、诊断检查这类「登记进某个服务、由它派活」的能力都不是 core 原语，
 它们由三件套组成：契约包导出描述符与登记项类型，枢纽服务持有登记本并派活，描述符的 `bind` 用 `BindingPort` 把登记绑到调用方这次激活的生命周期上。
-插件经 `uses` 拿到选择层，登记方法在业务层上（`caps.xxx.use.register(...)`），core 不认识"工具""命令"是什么。
+插件经 `uses` 拿到选择层，登记方法在业务层上（`caps.xxx.use.register(...)`），core 不认识「工具」「指令」是什么。
 
 这页给出三件套的范本，然后逐条列出这类登记与服务原语共享哪些保证、允许哪些差异、各由哪个测试钉住。
 消费侧的 `follow` / `registrar` 语义见 [插件定义与能力](../core/context.md)；关闭的先后见同页生命周期节。
@@ -93,7 +93,7 @@ export default definePlugin({
 `registrar` 已给出：同名替换后旧退订闭包失效、不复活；提供者换人对同一激活是整体重挂（被动注册表走 overlap：立即在新提供者挂上，旧异步撤回后台落定，关闭会等）；被定下要关之后的登记被拒收、不进枢纽，同一次激活只记一条 warn。`@aalis/api-tools` 的 `tools` 描述符是这个形状的现行实现；`@aalis/api-hooks` 的 `hooks`、`@aalis/api-contributions` 的 `contributions` 也按这个形状实现。
 
 这个范本的前提是枢纽的 `register` 与退订闭包**同步且不抛错**。`register` 在批量重挂中途抛错，跟随只记 warn、订阅保持，
-但抛错前已登记的条目若没有句柄可撤，提供者换人时可能留在旧枢纽里；"整体重挂"的保证只对不抛错的枢纽成立。单条 `register` 对调用方抛错时，归属表里不留半条——同键替换失败时旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活。
+但抛错前已登记的条目若没有句柄可撤，提供者换人时可能留在旧枢纽里；「整体重挂」的保证只对不抛错的枢纽成立。单条 `register` 对调用方抛错时，归属表里不留半条——同键替换失败时旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活。
 
 退订是异步的枢纽（摘登记要等远端确认）不能照抄这个范本：批量撤回要用 `Promise.allSettled` 合并等待（`Promise.all` 一项拒绝就提前落定，
 其余撤回还没完成，清理段就开始了）；同步抛错的退订要转成拒绝，否则后面的条目不再撤回。`registrar` 会把异步清理记在这次激活名下，关闭等到、拒绝被接住。
@@ -109,11 +109,11 @@ export default definePlugin({
 | 撤回钥匙 | 这次激活的资源身份：core 发、经资源口的 `identity` 交给 binder、拆卸时自己收；同 id 的两次激活互不误清 | 条目引用（退订闭包）；逻辑 id 只给枢纽自己的展示 / `pluginName` | `test/kernel/owner-identity.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
 | 异步撤回 | 无，同步摘除 | cleanup 可返回 promise；关闭等它落地（含手动退订、换人时发起还没落定的），拒绝记 warn | `test/kernel/follow-async-cleanup.test.ts` |
 | 被定下要关之后登记 | 拒收，同一次激活只记一条 warn | `registrar.add` / `follow` 同口径 | `test/kernel/post-dispose-policy.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
-| 同键重复 | `provide` 同名多提供者并存 | 由能力自定并写进契约包：贡献点同局部 id 替换；事件监听与钩子中间件并存；工具与分组同一激活同名替换（helper 层）、不同激活的同名并存且位次靠前的生效（枢纽层）；命令同一激活同名替换、不同激活分层；页面并存 | `test/plugins/plugin-contributions.test.ts`、`test/plugins/hooks-lifecycle.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
+| 同键重复 | `provide` 同名多提供者并存 | 由能力自定并写进契约包：贡献点同局部 id 替换；事件监听与钩子中间件并存；工具与分组同一激活同名替换（helper 层）、不同激活的同名并存且位次靠前的生效（枢纽层）；指令同一激活同名替换、不同激活分层；页面并存 | `test/plugins/plugin-contributions.test.ts`、`test/plugins/hooks-lifecycle.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
 | 提供者换人 | 不适用 | `registrar`：立即在新提供者重挂，旧撤回可重叠（钩子登记带位次与登记序，重挂后链序不变）；`follow`：先跑上次 cleanup、等落定再挂新选中的那一家 | `test/kernel/binding-hardening.test.ts`、`test/plugins/hooks-provider-switch.test.ts` |
 | 退订闭包幂等 | 是 | 是 | 同上 |
 
-差异都来自"登记本在谁手里"：原语的登记本在 core，钥匙是这次激活的资源身份（插件写不出，只能从资源口的 `identity` 拿）；枢纽的登记本在服务，注册那一侧是 `svc.register(x, port.id)`（按位次排的枢纽另带 `port.seat`），展示用同一把逻辑 id。同键政策不统一是刻意的：工具与命令同名时分层、位次靠前的生效、撤回后复位，页面天然可以并存。
+差异都来自「登记本在谁手里」：原语的登记本在 core，钥匙是这次激活的资源身份（插件写不出，只能从资源口的 `identity` 拿）；枢纽的登记本在服务，注册那一侧是 `svc.register(x, port.id)`（按位次排的枢纽另带 `port.seat`），展示用同一把逻辑 id。同键政策不统一是刻意的：工具与指令同名时分层、位次靠前的生效、撤回后复位，页面天然可以并存。
 
 ## 不承诺的边界
 

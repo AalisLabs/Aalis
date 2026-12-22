@@ -1,8 +1,8 @@
 # 插件来源契约
 
-**包名**: `@aalis/core`  
+**包名**：`@aalis/core`  
 **源码**：`packages/core/src/plugin-source-contract.ts`  
-**实现**: 本包的 `createHost` 在根上提供，发现与导入经宿主交来的加载器做（见 [宿主的装配](host.md)）
+**实现**：本包的 `createHost` 在根上提供，发现与导入经宿主交来的加载器做（见 [宿主的装配](host.md)）
 
 ## 概述
 

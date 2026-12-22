@@ -1,7 +1,7 @@
 # plugin-tool-session — 会话工具
 
-**包名**: `@aalis/plugin-tool-session`  
-**源码**: `packages/plugin-tool-session/src/index.ts`
+**包名**：`@aalis/plugin-tool-session`  
+**源码**：`packages/plugin-tool-session/src/index.ts`
 
 ## 概述
 

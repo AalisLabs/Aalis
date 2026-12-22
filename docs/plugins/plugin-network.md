@@ -1,7 +1,7 @@
 # plugin-network — 网络出口
 
-**包名**: `@aalis/plugin-network`
-**源码**: `packages/plugin-network/src/index.ts`
+**包名**：`@aalis/plugin-network`
+**源码**：`packages/plugin-network/src/index.ts`
 
 ## 概述
 

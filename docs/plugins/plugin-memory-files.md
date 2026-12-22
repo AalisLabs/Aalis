@@ -1,7 +1,7 @@
 # plugin-memory-files — 文件记忆
 
-**包名**: `@aalis/plugin-memory-files`  
-**源码**: `packages/plugin-memory-files/src/index.ts`
+**包名**：`@aalis/plugin-memory-files`  
+**源码**：`packages/plugin-memory-files/src/index.ts`
 
 ## 概述
 
@@ -24,7 +24,7 @@ export default definePlugin({
 });
 ```
 
-注册优先级: **1**（低于 `plugin-memory-sqlite` 的 10 与 `plugin-memory-mongodb` 的 5，高于 `plugin-memory-inmemory` 的 -100；通过 `servicePreferences` 显式指定偏好时不按优先级选择）。记忆后端同一时间只启用一个，换后端的做法见[记忆的使用指南](../guide/memory.md#换后端与数据)；与 sqlite 同时启用时默认选用 sqlite，只用本插件的把 `@aalis/plugin-memory-sqlite` 写进 `disabledPlugins`。本插件不分实例，只能启用一个。
+注册优先级：**1**（低于 `plugin-memory-sqlite` 的 10 与 `plugin-memory-mongodb` 的 5，高于 `plugin-memory-inmemory` 的 -100；通过 `servicePreferences` 显式指定偏好时不按优先级选择）。记忆后端同一时间只启用一个，换后端的做法见[记忆的使用指南](../guide/memory.md#换后端与数据)；与 sqlite 同时启用时默认选用 sqlite，只用本插件的把 `@aalis/plugin-memory-sqlite` 写进 `disabledPlugins`。本插件不分实例，只能启用一个。
 
 ## 配置
 

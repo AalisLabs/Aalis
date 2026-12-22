@@ -93,7 +93,7 @@ export default definePlugin({
 });
 ```
 
-登记型能力（工具、命令、页面）不要手写 `follow`：契约包描述符用 `BindingPort.registrar` 造业务层的登记方法，`tools.use.register` / `commands.use.command` / `webui.use.definePage` 已包含「同键替换、提供者换人整体重挂、被定下要关之后拒收」。
+登记型能力（工具、指令、页面）不要手写 `follow`：契约包描述符用 `BindingPort.registrar` 造业务层的登记方法，`tools.use.register` / `commands.use.command` / `webui.use.definePage` 已包含「同键替换、提供者换人整体重挂、被定下要关之后拒收」。
 
 ## 多提供者与按条目调度
 
@@ -156,7 +156,7 @@ required 互相等时的处理见 [插件定义与能力](../core/context.md)。
 | 可选依赖选不到就当没有 | `x.present ? x.use : undefined` | 不要接住 `ServiceUnavailableError` 当判空 |
 | 一段操作固定同一家 | `x.list().find(p => p.selected)?.use`（钉在那一条登记上） | 不要存 `x.use` 当固定：它随选择换人 |
 | 把有状态资源挂到会换人的提供者上 | `x.follow(attach)`，attach 同步返回 cleanup | 不要 `async` attach；不要拿 `watch` 自己跟随 |
-| 往 hub 登记工具 / 命令 / 页面 | 业务层的登记方法（`tools.use.register` / `commands.use.command` / `webui.use.definePage`） | 不要拿 `services.use.get` 查到的原始实例直接登记（会丢掉换人重挂） |
+| 往 hub 登记工具 / 指令 / 页面 | 业务层的登记方法（`tools.use.register` / `commands.use.command` / `webui.use.definePage`） | 不要拿 `services.use.get` 查到的原始实例直接登记（会丢掉换人重挂） |
 | 按模型或条目调度 | `x.list().find(p => p.id === id)?.use`、`*-api` 的 `resolveXxx` helper | 不要自己重抄聚合逻辑 |
 | 清理资源（连接、定时器、外部句柄） | `lifecycle.use.onDispose`，交接在手数据也放这里 | 不要在这个回调里 await 管理动作：对自己必需的提供者（直接必需或隔着别的插件）必然互等，对别的插件也可能互等 |
 | 动态按名查找（无依赖边） | `services.use.get` / `services.use.all` | 不要指望关停期一定还能拿到 |

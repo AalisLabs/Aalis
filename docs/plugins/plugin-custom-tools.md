@@ -1,7 +1,7 @@
 # plugin-custom-tools — 用户工具
 
-**包名**: `@aalis/plugin-custom-tools`  
-**源码**: `packages/plugin-custom-tools/src/index.ts`
+**包名**：`@aalis/plugin-custom-tools`  
+**源码**：`packages/plugin-custom-tools/src/index.ts`
 
 ## 概述
 

@@ -1,8 +1,8 @@
 # api-authority — 权限校验与执行守卫契约
 
-**包名**: `@aalis/api-authority`  
-**源码**: `packages/api-authority/src/index.ts`  
-**实现**: `@aalis/plugin-authority`
+**包名**：`@aalis/api-authority`  
+**源码**：`packages/api-authority/src/index.ts`  
+**实现**：`@aalis/plugin-authority`
 
 描述符 `authority`（`name: 'authority'`），不给 bind，业务层就是 `AuthorityService` 形状的活句柄（`caps.authority.use`）。
 
@@ -26,7 +26,7 @@
 ## 关键类型
 
 ```ts
-type CapabilityId = string;                          // 例: "tool:file_write" / "command:shutdown"
+type CapabilityId = string;                          // 例："tool:file_write" / "command:shutdown"
 type Threshold = number | 'owner';                   // 门槛：等级（整数），或只有 owner
 
 interface OperationPolicy {
@@ -55,7 +55,7 @@ interface ExecutionGuardContext {
   skipConfirm?: boolean;             // 受信系统源（scheduler）：硬禁、封禁与门槛照判；门槛够了、这一轮的人都是 owner 的账号时跳过确认
   turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）；审批随回合结束撤销
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
-  inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
+  inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（工作流节点、mcp-server 等）
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认；守卫交来的 signal 断开时在等的确认作废、resolve false，交来时已断开的不问
   signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具与指令撤回登记等）：等审批期间断开，审批即撤销；等发出者确认期间断开，在等的确认作废
   reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
@@ -86,7 +86,7 @@ interface ScopeContribution {
 
 interface InboundTurn {
   source?: string;                   // 同 IncomingMessage.source：真人消息为 undefined
-  fromTurn?: FromTurn;               // 同 IncomingMessage.fromTurn：续做与子任务都带着发起它的那一轮，与它同一类别（类型见 schema-message）
+  fromTurn?: FromTurn;               // 同 IncomingMessage.fromTurn：续做与子代理都带着发起它的那一轮，与它同一类别（类型见 schema-message）
   messageId?: string;                // 这一轮最近一条输入的平台消息 id，后台任务的结束通知据它引用这条消息
 }
 
@@ -149,13 +149,13 @@ interface AuthorityService {
 }
 ```
 
-`OriginTurn` 是一轮的事实，取执行守卫上下文的四项加物理发言者 `userId`：判发起类别只用 `people` 与 `inbound`，`sessionId`、`platform`、`userId` 是这一轮的事实，给工具调用上下文、触及与子任务用。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
+`OriginTurn` 是一轮的事实，取执行守卫上下文的四项加物理发言者 `userId`：判发起类别只用 `people` 与 `inbound`，`sessionId`、`platform`、`userId` 是这一轮的事实，给工具调用上下文、触及与子代理用。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
 
 ```ts
-type OriginKind = 'hand' | 'autonomous'; // 人亲手发来的一轮（含它的续做与派出的子任务），或其余
+type OriginKind = 'hand' | 'autonomous'; // 人亲手发来的一轮（含它的续做与派出的子代理），或其余
 type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'people' | 'inbound'> & { userId?: string };
 
-// 一条输入的人：带发起它的那一轮的（续做与子任务）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是
+// 一条输入的人：带发起它的那一轮的（续做与子代理）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是
 // 发言者（插话不带名单，就是发言者），没有发言者的是空名单
 function peopleOf(message: IncomingMessage): TurnPeople;
 

@@ -1,8 +1,8 @@
 # api-skills — 技能契约
 
-**包名**: `@aalis/api-skills`  
-**源码**: `packages/api-skills/src/index.ts`  
-**实现**: `@aalis/plugin-skills`（注册表）；来源见「贡献点」一节
+**包名**：`@aalis/api-skills`  
+**源码**：`packages/api-skills/src/index.ts`  
+**实现**：`@aalis/plugin-skills`（注册表）；来源见「贡献点」一节
 
 ## 概述
 

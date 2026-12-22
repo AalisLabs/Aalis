@@ -12,4 +12,4 @@
 | [security-model](security-model.md) | 一个实例一个 owner 的威胁模型：门槛按人、档位按会话、受保护的路径与留下的风险；authority 数字双轴（等级 + 确认）；网络服务的 `fetchUntrusted` 作为 SSRF 防护出口；系统沙箱的边界；`readExternalFile` confused-deputy 面。插件作者的安全清单。 |
 | [message-llm-pipeline](message-llm-pipeline.md) | 一条聊天消息如何流向 LLM：role × kind 正交、出口必调 `prepareLLMMessages`、attachment-ref 占位符、`<at id="X">` 提及文法。写 LLM provider 或发消息的插件必读。 |
 
-> 其它入口：[插件作者隐式契约指南](../plugin-author-guide.md) · [服务契约层](../services/README.md) · [工具库（utils）](../utils/README.md) · [脚手架上手](../guide/scaffolding.md)
+> 其它入口：[插件作者隐式契约指南](../plugin-author-guide.md)、[服务契约层](../services/README.md)、[工具库（utils）](../utils/README.md)、[脚手架上手](../guide/scaffolding.md)

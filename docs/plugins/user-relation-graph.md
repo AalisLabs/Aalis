@@ -1,7 +1,7 @@
-# 关系图 · 字段含义速查
+# 关系图：字段含义速查
 
 > 关系图（plugin-user-relation 的数据，插件详情里的「人物关系图」与「关系图原始数据」两页显示）所用字段与
-> 中文术语对照。命令 `/relation compress | maintain` 触发的压缩 / 体检
+> 中文术语对照。指令 `/relation compress | maintain` 触发的压缩 / 体检
 > 也使用同一套语义。
 
 ## 三类节点
@@ -10,7 +10,7 @@
 |--------|------|------------------|------|
 | person | 人物 | 第 1 色 | observePerson（按 platform+userId upsert） |
 | event  | 事件 | 第 2 色 | LLM 提取的对话事件 |
-| entity | 物（topic/place/thing/work） | 第 3 色 | LLM 提取的"被讨论的客体" |
+| entity | 物（topic/place/thing/work） | 第 3 色 | LLM 提取的「被讨论的客体」 |
 
 ## 六类边
 
@@ -39,7 +39,7 @@
 
 | token        | 中文 |
 |--------------|------|
-| `enthusiast` | 深度行为性卷入（≠ 单句"喜欢"） |
+| `enthusiast` | 深度行为性卷入（≠ 单句「喜欢」） |
 | `participant`| 参与 / 使用 |
 | `owner`      | 拥有 |
 | `creator`    | 创作者 |
@@ -47,7 +47,7 @@
 | `visitor`    | 到访（适用于 place） |
 | `mentioned`  | 仅被提及，态度不明（搭配 `sentiment`） |
 
-> 单句态度声明（"我喜欢 X"）不在关系图记录，归 plugin-user-profile 画像层。
+> 单句态度声明（「我喜欢 X」）不在关系图记录，归 plugin-user-profile 画像层。
 
 ### `relation` 字段（仅人 → 人）
 
@@ -68,7 +68,7 @@
 
 ### `sentiment` 字段（可附加在任意角色边上）
 
-`positive` 积极 · `negative` 消极 · `neutral` 中性 · `mixed` 复杂。
+`positive` 积极、`negative` 消极、`neutral` 中性、`mixed` 复杂。
 
 ### `hierarchy` 字段（仅人 → 人，与 `directed` 正交）
 

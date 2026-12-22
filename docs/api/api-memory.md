@@ -1,12 +1,12 @@
 # api-memory — 对话历史与元数据存储契约
 
-**包名**: `@aalis/api-memory`  
-**源码**: `packages/api-memory/src/index.ts`  
-**实现**: `@aalis/plugin-memory-inmemory`, `@aalis/plugin-memory-sqlite`, `@aalis/plugin-memory-mongodb`, `@aalis/plugin-memory-files`
+**包名**：`@aalis/api-memory`  
+**源码**：`packages/api-memory/src/index.ts`  
+**实现**：`@aalis/plugin-memory-inmemory`, `@aalis/plugin-memory-sqlite`, `@aalis/plugin-memory-mongodb`, `@aalis/plugin-memory-files`
 
 ## 概述
 
-`MemoryService` 是 Agent 的"长期记忆"——保存每轮 Message、按 sessionId 检索历史、提供结构化元数据 K/V 存储。可以同时装载多个实现，但每个消费方的 `memory` 只选中一家；语义检索由 `plugin-memory-vector` 经 vectorstore 另行提供，不是 `MemoryService` 的实现。描述符 `memory` 不给 bind，业务层就是 `MemoryService` 形状的活句柄（`caps.memory.use`），选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
+`MemoryService` 是 Agent 的「长期记忆」——保存每轮 Message、按 sessionId 检索历史、提供结构化元数据 K/V 存储。可以同时装载多个实现，但每个消费方的 `memory` 只选中一家；语义检索由 `plugin-memory-vector` 经 vectorstore 另行提供，不是 `MemoryService` 的实现。描述符 `memory` 不给 bind，业务层就是 `MemoryService` 形状的活句柄（`caps.memory.use`），选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
 
 ## 核心方法
 
@@ -192,7 +192,7 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 'memory:clear-type': ClearTypeContribution; // { id: string; label: string | TextRef }
 ```
 
-`plugin-memory-summary` / `plugin-memory-vector` 等通过订阅此钩子统一参与"清空对话"操作。
+`plugin-memory-summary` / `plugin-memory-vector` 等通过订阅此钩子统一参与「清空对话」操作。
 
 清消息历史的发起方（第一方是 `/clear` 与会话管理删会话）经 agent 的 `AgentService.clearing`（[api-agent](./api-agent.md)）跑整条链：先停下并按住这些会话再清，期间到的输入清完再处理；直接跑这条链的，期间到的输入照常开轮、回了话又被清掉。清空之后要连带做事的中间件在 `next()` 之后用 `historyCleared(data)` 判：这次清了消息历史（没指定类型或类型含 `context`），且结果里消息历史的各行（`type` 为 `context`）都清成了；消息历史没清成就不动。会话管理据此删掉被清空会话的子会话。`clearAll` 只清消息与归档、不清元数据：在元数据里存了数据的插件，要挂这个中间件按 `scope` 与 `types` 清理自己的命名空间。结果行的 `type` 是这一行所属的清理类型。处理某个清理类型的插件经贡献点 `memory:clear-type` 登记它（`id` 是类型名，即 `/clear -t` 的写法与结果行的 `type`；`label` 是显示名，可以是文字对象），并在各行标注它，成败都标：`/clear` 只认登记了的类型，帮助按登记表列出（同一类型几家登记时显示名取收集次序里第一家的），并据结果行判断显式指定的类型有没有处理者，不标注会被回执误报为「没有已启用的插件处理」。`context` 只标在清消息历史的那一行上，成败都标（`historyCleared` 按它判）；随消息历史一起清的别的数据不标。只在清理全部会话时清的数据（跨会话的，如用户档案、关系图），由处理它的插件在会话级清理、`types` 显式含它时自己推一行未清理的结果（`success: false`，写明是跨会话数据）；不带类型的会话级清理（含删除会话）不推。结果行的 `message` 给人看，要自己写明成败：`/clear` 每行原样列出，不按 `success` 另加标记。
 
@@ -212,7 +212,7 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 - `memory:messages-rewritten`：某会话已落库的消息正文被改写（`updateMessageContent`，或 `replaceMessageAt` 按时间戳换），由改写的一方在改写成功后发，`messages` 是改写后的整条（时间戳不变）。第一方的发出方有两个：message-archive 给她发出的网址图片与视频补上识图描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)），media 的 `update_image_description` 写回描述。message-archive 把一到就记的入站补成最终的样子不发它，发的是 `inbound:message:archived`。建派生索引的下游按会话与时间戳换掉旧条目：plugin-memory-vector 删掉旧条目，删到了才按改写后的正文重收录。
 - `history:changed`：会话历史发生结构性变化（回滚删了这一轮的对话，message-archive 补记进了漏掉的消息），会话服务据此通知订阅的客户端重新取快照。
 
-三个事件的负载都带会话 id，不能当编排的触发源。
+三个事件的负载都带会话 id，不能当工作流的触发源。
 
 ## 实现者
 
