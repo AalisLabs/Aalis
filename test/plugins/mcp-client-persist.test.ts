@@ -10,6 +10,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { passingReach } from '../fixtures/reach.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // mcp_set_server_enabled 改的是 mcp-client 自己的配置：reload 换配置只改运行态并重启本插件，
@@ -257,6 +258,45 @@ describe('mcp-client 自服务开关落盘', () => {
     });
     expect(await disable('c')).toEqual({ error: '没有 id="c" 的 server，请先用 mcp_list_servers 查看' });
     expect((store.getPluginConfig(NAME) as Servers).servers.map(s => s.id)).toEqual(['a']);
+  });
+
+  it('先开关一台引起重载时，另一台的判定还没回来：回工具已撤回登记、没有改；重载之后再调一次就改成', async () => {
+    const mk = (id: string) => ({ id, command: 'aalis-test-missing-mcp-command', enabled: true });
+    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [mk('a'), mk('b')] } } });
+    apps.push(app);
+    const registry = makeToolRegistry(silent);
+    const late = deferred();
+    let signal: AbortSignal | undefined;
+    registry.setExecutionGuard(async ({ args, signal: given }) => {
+      if (args?.id === 'b' && !signal) {
+        signal = given;
+        await late.promise;
+      }
+      return { ok: true };
+    });
+    app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
+    passReach(app);
+    await registerFromDoc(app, store, mcpClient);
+    await pluginsSettled(app);
+    const disable = async (id: string) => {
+      const args = { id, enabled: false };
+      const { content } = await registry.execute('mcp_set_server_enabled', args, toolRequest({ sessionId: 't' }));
+      return JSON.parse(content);
+    };
+    const enabled = () => (store.getPluginConfig(NAME) as Servers).servers.map(s => s.enabled);
+
+    const [first, second] = [disable('a'), disable('b')];
+    expect(await first).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    late.resolve();
+    expect(await second).toEqual({
+      error: '工具 mcp_set_server_enabled 已撤回登记（所属插件停用或重载），未执行',
+    });
+    await pluginsSettled(app);
+    expect(enabled()).toEqual([false, true]);
+    expect(await disable('b')).toMatchObject({ ok: true });
+    expect(enabled()).toEqual([false, false]);
   });
 
   it('没改成的按失败回：宿主不受理重载时配置文档不变，配置文档里已经没有这个 server 时写明', async () => {

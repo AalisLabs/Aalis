@@ -72,11 +72,12 @@ describe('exec 的输出口', () => {
 });
 
 describe('exec 的标准输入', () => {
-  // 一直等输入的命令由时限停掉，结果带 aborted
+  // 一直等输入的命令由时限停掉，结果带 aborted。搜索程序不给路径时，标准输入是管道就搜它、是空设备才搜当前目录
   it.skipIf(!posix).each([
     ['cat; echo done', { exitCode: 0, stdout: 'done\n', stderr: '' }],
     ['grep zz', { exitCode: 1, stdout: '', stderr: '' }],
-  ])('起完就关：读标准输入的命令（%s）当即读到头、自己结束', async (command, result) => {
+    ['[ -p /dev/stdin ] || [ -S /dev/stdin ]; echo $?', { exitCode: 0, stdout: '1\n', stderr: '' }],
+  ])('没有标准输入：读它的命令（%s）当即读到头、自己结束，也不当成有一路输入', async (command, result) => {
     expect(await register().run(command, AbortSignal.timeout(3000))).toEqual(result);
   });
 });

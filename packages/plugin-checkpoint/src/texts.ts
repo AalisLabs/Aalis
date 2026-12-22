@@ -9,7 +9,7 @@ const SOURCE = {
   maxFileSizeLabel: '单文件大小上限（字节）',
   maxFileSizeDescription: '超过此大小的文件不做内容快照，只记为跳过。',
   keepSessionsLabel: '保留的会话数',
-  keepSessionsDescription: '最多保留多少个会话的检查点，每次提交回合后超出的删去最早的。设为 0 不限。',
+  keepSessionsDescription: '最多保留多少个会话的检查点，每次提交回合后超出的，删去最近一次提交最早的。设为 0 不限。',
   keepTurnsLabel: '每个会话保留的回合数',
   keepTurnsDescription:
     '每个会话最多保留这么多轮的检查点，超出时删去最早的几轮（连同备份），只能回滚最近这么多轮；只有对话的回合也算一轮。设为 0 不限。',

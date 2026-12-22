@@ -1,4 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ExecResult, processService, type SpawnHandle } from '../../packages/api-process/src/index.js';
@@ -160,22 +162,22 @@ describe('process-local 子进程生命周期', () => {
     expect(await waitGone(marker, 500)).toBe(true);
   });
 
-  // required 用 process 服务的插件整个关完，本插件才开始关：它们先在自己的清理里按自己的方式停下子进程（这里是发退出命令、
+  // required 用 process 服务的插件整个关完，本插件才开始关：它们先在自己的清理里按自己的方式停下子进程（这里是放一个它等着的文件、
   // 等它自己退出），本插件的清理之后才收剩下的
   it.skipIf(!posix)(
     '停机：required 用 process 服务的插件先在自己的清理里按自己的方式停下子进程，本插件之后才收剩下的',
     async () => {
       const app = new App({ logger: silentLogger() });
+      const dir = mkdtempSync(join(tmpdir(), 'zz-quit-'));
+      const quit = join(dir, 'quit');
       let ended: Promise<ExecResult> | undefined;
       const consumer = definePlugin({
         name: 'zz-quit-consumer',
         uses: { lifecycle, proc: processService },
         apply({ lifecycle, proc }) {
-          const handle = proc.use.spawn('sh', ['-c', 'read line; exit 0']);
-          handle.stdin?.on('error', () => {});
-          const exited = handle.wait();
+          const exited = proc.use.spawn('sh', ['-c', `until [ -e '${quit}' ]; do sleep 0.05; done`]).wait();
           lifecycle.use.onDispose(async () => {
-            handle.stdin?.end('quit\n');
+            writeFileSync(quit, '');
             await exited;
           });
           ended = exited;
@@ -185,6 +187,7 @@ describe('process-local 子进程生命周期', () => {
       await app.plugins.register(consumer);
       await app.stop();
       expect(await ended).toMatchObject({ code: 0, signal: null });
+      rmSync(dir, { recursive: true });
     },
   );
 

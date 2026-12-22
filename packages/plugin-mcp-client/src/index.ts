@@ -495,8 +495,8 @@ function registeredNames(serverId: string, originals: readonly string[]): Map<st
 }
 
 /**
- * 把 MCP 的 inputSchema 规范化为 Aalis ToolDefinition 所需的 OpenAI parameters 形状。顶层一定是 object：SDK 列工具时核过，
- * 不是的整次报错。只带 properties、required、additionalProperties 与 properties 里的 $ref 指着的 $defs、definitions；顶层的
+ * 把 MCP 的 inputSchema 规范化为 Aalis ToolDefinition 所需的 OpenAI parameters 形状。顶层一定是 object：SDK 取每一页时核过，
+ * 有一个不是，那一页整个报错。只带 properties、required、additionalProperties 与 properties 里的 $ref 指着的 $defs、definitions；顶层的
  * oneOf、anyOf、allOf 等不带：有的模型服务不收，带上会让整份请求被拒
  */
 function normalizeParameters(schema: Record<string, unknown> | undefined): ToolDefinition['function']['parameters'] {

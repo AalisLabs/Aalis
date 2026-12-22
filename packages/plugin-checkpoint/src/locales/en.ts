@@ -9,7 +9,7 @@ export default defineLocale<Source>()({
   maxFileSizeDescription: 'Files larger than this get no content snapshot and are only recorded as skipped.',
   keepSessionsLabel: 'Sessions to keep',
   keepSessionsDescription:
-    'At most this many sessions keep checkpoints; after each turn is committed, the oldest beyond this are deleted. 0 means no limit.',
+    'At most this many sessions keep checkpoints; after each turn is committed, those beyond this whose latest commit is oldest are deleted. 0 means no limit.',
   keepTurnsLabel: 'Turns to keep per session',
   keepTurnsDescription:
     'At most this many turns of checkpoints are kept per session; beyond it the oldest turns are deleted (with their backups), so only the most recent turns can be rewound. A turn that only talked still counts. 0 means no limit.',

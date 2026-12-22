@@ -277,6 +277,20 @@ describe('checkpoint：没做成的改动撤回它的记录', () => {
     expect(disk.get('/w/d/x.txt')).toBe('x0');
   });
 
+  it('改 d/x 与移走 d 都没做成、先后撤回：之后再改 d/x 的照第一次改动记，回滚得回去', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/d/x.txt', 'x0');
+    await svc.runTurn('t1', 's1', async () => {
+      const write = await svc.beforeMutate('/w/d/x.txt', 'write', { ...files });
+      const move = await svc.beforeMutate('/w/d', 'rename', { ...files }, '/w/e');
+      write?.();
+      move?.();
+      await files.writeFile('/w/d/x.txt', 'x1');
+    });
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/d/x.txt'] });
+    expect(disk.get('/w/d/x.txt')).toBe('x0');
+  });
+
   it('同一轮里这之后同一路径上又有写入的不撤：那次按去重没有另记，靠的就是这一条', async () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'old');

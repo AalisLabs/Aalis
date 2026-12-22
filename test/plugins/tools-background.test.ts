@@ -863,7 +863,10 @@ describe('停止、撤回、停用与会话删除', () => {
     off();
     expect(w.guarded[0].signal?.aborted).toBe(true);
     approve();
-    await result;
+    expect(parse(await result)).toEqual({
+      ok: false,
+      reason: '工具 zz_plain 已撤回登记（所属插件停用或重载），未执行',
+    });
   });
 
   // 守卫可能等一道审批，这时登记工具的插件被停用或重启：批下来时旧登记的处理函数是旧实例的闭包，状态已作废；
@@ -895,16 +898,15 @@ describe('停止、撤回、停用与会话删除', () => {
     });
     w.slow();
     approve();
-    expect((await Promise.all(results)).map(parse)).toEqual([
-      { error: '调用已中止，未执行' },
-      { error: '调用已中止，未执行' },
-    ]);
+    expect((await Promise.all(results)).map(parse)).toEqual(
+      ['zz_plain', 'zz_slow'].map(name => ({ error: `工具 ${name} 已撤回登记（所属插件停用或重载），未执行` })),
+    );
     expect(ran).toEqual([]);
     expect(w.runs).toEqual([]);
   });
 
   // 守卫照信号撤掉审批、回拒绝时，结局仍按撤回认：拒绝是撤回引出的，不是这次调用被拒
-  it('等审批时工具撤回登记，守卫因信号断开而拒绝的，回「调用已中止，未执行」', async () => {
+  it('等审批时工具撤回登记，守卫因信号断开而拒绝的，照样回撤回登记、未执行', async () => {
     let approve = () => {};
     const approval = new Promise<null>(resolve => {
       approve = () => resolve(null);
@@ -921,7 +923,7 @@ describe('停止、撤回、停用与会话删除', () => {
     await flush();
     off();
     approve();
-    expect(parse(await result)).toEqual({ error: '调用已中止，未执行' });
+    expect(parse(await result)).toEqual({ error: '工具 zz_plain 已撤回登记（所属插件停用或重载），未执行' });
   });
 
   it('可转后台的调用等审批时会话名下的事被叫停：交给守卫的信号随之断开，未决的审批撤销，批下来也不执行；叫停等守卫回来', async () => {

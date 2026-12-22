@@ -36,6 +36,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { fullCredential, reachOf, USER } from '../fixtures/reach.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -703,7 +704,7 @@ describe('checkpoint × storage (真 fs)', () => {
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    '只读目录里写、删、移、删空目录都没做成：不留记录；之后做成的照第一次改动记',
+    '只读目录里写、删、移、删空目录、建目录都没做成：不留记录；之后做成的照第一次改动记',
     async () => {
       const dir = join(ws, 'ro');
       const [kept, gone, moved, empty] = ['kept.txt', 'gone.txt', 'moved.txt', 'empty'].map(name => join(dir, name));
@@ -714,6 +715,7 @@ describe('checkpoint × storage (真 fs)', () => {
         () => files.delete(gone),
         () => files.move(moved, join(ws, 'to.txt')),
         () => files.rmdir(empty),
+        () => files.mkdir(join(dir, 'made', 'in')),
       ];
       await runTurn('s-ro', async () => {
         await files.mkdir(empty);
@@ -732,6 +734,8 @@ describe('checkpoint × storage (真 fs)', () => {
         ['write', kept],
         ['delete', gone],
         ['rename', moved],
+        ['mkdir', join(dir, 'made')],
+        ['mkdir', join(dir, 'made', 'in')],
       ]);
       expect(await svc.rollback('s-ro', 'turn-s-ro', 'code', credential)).toMatchObject({ ok: true, errors: [] });
       expect(readdirSync(dir).sort()).toEqual(['gone.txt', 'kept.txt', 'moved.txt']);
@@ -815,12 +819,12 @@ describe('checkpoint × storage (真 fs)', () => {
     },
   );
 
-  /** 另起一个只留 keepSessions 个会话的服务，记忆替身另给 memory；变了的会话按发出的先后记进 changed */
-  async function keepingService(keepSessions: number, memory: Record<string, unknown> = {}) {
+  /** 另起一个只留 keepSessions 个会话的服务，记忆替身另给 memory，存储缺省用真的；变了的会话按发出的先后记进 changed */
+  async function keepingService(keepSessions: number, memory: Record<string, unknown> = {}, store = storage) {
     const keeping = new CheckpointServiceImpl(
       parseServiceConfig({ rootDir: 'data:/keep', keepSessions }),
       silentLogger(),
-      storage,
+      store,
       () => [],
     );
     const changed: Array<string | undefined> = [];
@@ -918,6 +922,81 @@ describe('checkpoint × storage (真 fs)', () => {
     await chat('c');
     expect(readdirSync(root).sort()).toEqual(['c', 'long']);
     expect(await keeping.rollback('long', 't-long', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(target, 'utf-8')).toBe('ORIGINAL');
+  });
+
+  /** 只定先后的存储：arm 之后第 nth 次列 long 这个会话的目录，列完先做 step 再交回 */
+  function listingLong(nth: number, step: () => Promise<void>) {
+    let left = Number.POSITIVE_INFINITY;
+    const store = new Proxy(storage, {
+      get: (target, key) =>
+        key !== 'list'
+          ? Reflect.get(target, key)
+          : async (uri: string) => {
+              const result = await target.list(uri);
+              if (uri.endsWith('/keep/long') && --left === 0) await step();
+              return result;
+            },
+    });
+    const arm = () => {
+      left = nth;
+    };
+    return { store, arm };
+  }
+
+  it.each([
+    ['排先后时', 1],
+    ['轮到它时', 2],
+  ])('会话淘汰%s列过它的目录、那一轮才提交完的：不按列到的旧时间删它，照样回滚得回去', async (_label, nth) => {
+    const listed = deferred();
+    const committed = deferred();
+    const { store, arm } = listingLong(nth, async () => {
+      listed.resolve();
+      await committed.promise;
+    });
+    const { keeping, root, chat, changed } = await keepingService(1, {}, store);
+    const target = join(ws, 'a.txt');
+    writeFileSync(target, 'ORIGINAL');
+    let other: Promise<void> | undefined;
+    await keeping.runTurn('t-long', 'long', async () => {
+      await keeping.beforeMutate(target, 'write', files);
+      writeFileSync(target, 'CHANGED');
+      for (const dir of [join(root, 'long', 't-long'), join(root, 'long')]) utimesSync(dir, 1, 1);
+      arm();
+      other = chat('b');
+      // 轮到它时看见它还在跑就不再列
+      await Promise.race([listed.promise, other]);
+    });
+    committed.resolve();
+    await other;
+    await vi.waitFor(() => expect(changed).toContain('long'));
+    expect(await keeping.rollback('long', 't-long', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(target, 'utf-8')).toBe('ORIGINAL');
+  });
+
+  it('会话淘汰轮到一个闲着的会话、列它的目录时它开始了新的一轮：不删它，新的一轮照样回滚得回去', async () => {
+    const target = join(ws, 'a.txt');
+    writeFileSync(target, 'ORIGINAL');
+    const done = deferred();
+    let turn: Promise<void> | undefined;
+    const { store, arm } = listingLong(2, async () => {
+      const changed = deferred();
+      turn = keeping.runTurn('t-new', 'long', async () => {
+        await keeping.beforeMutate(target, 'write', files);
+        writeFileSync(target, 'CHANGED');
+        changed.resolve();
+        await done.promise;
+      });
+      await changed.promise;
+    });
+    const { keeping, root, chat } = await keepingService(1, {}, store);
+    await chat('long');
+    for (const dir of [join(root, 'long', 't-long'), join(root, 'long')]) utimesSync(dir, 1, 1);
+    arm();
+    await chat('b');
+    done.resolve();
+    await turn;
+    expect(await keeping.rollback('long', 't-new', 'code', credential)).toMatchObject({ ok: true, errors: [] });
     expect(readFileSync(target, 'utf-8')).toBe('ORIGINAL');
   });
 

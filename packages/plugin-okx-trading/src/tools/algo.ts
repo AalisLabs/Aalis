@@ -88,7 +88,7 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
           type: 'object',
           properties: {
             ordType: { type: 'string', description: '策略类型：conditional / oco / trigger' },
-            instType: { type: 'string', description: '产品类型' },
+            instType: { type: 'string', description: '产品类型：SPOT / MARGIN / SWAP / FUTURES' },
             instId: { type: 'string', description: '产品 ID' },
           },
           required: ['ordType'],
@@ -125,7 +125,7 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
               description: '状态：effective(已触发生效) / canceled(已撤销) / order_failed(委托失败)',
             },
             algoId: { type: 'string', description: '策略订单 ID' },
-            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
+            instType: { type: 'string', description: '产品类型：SPOT / MARGIN / SWAP / FUTURES' },
             instId: { type: 'string', description: '产品 ID' },
             limit: {
               type: 'number',

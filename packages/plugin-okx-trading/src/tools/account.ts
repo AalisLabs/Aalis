@@ -36,7 +36,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION / MARGIN' },
+            instType: { type: 'string', description: '产品类型：MARGIN / SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '可选，特定产品 ID' },
           },
           additionalProperties: false,
@@ -127,7 +127,8 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
       type: 'function',
       function: {
         name: 'okx_get_max_size',
-        description: '查询某个产品最大可交易数量（考虑余额、杠杆、保证金等），下单前推荐先查询',
+        description:
+          '查询某个产品最大可交易数量（考虑余额、杠杆、保证金等），下单前推荐先查询。合约与期权按张；现货与杠杆的 maxBuy 是交易货币的数量、maxSell 是计价货币的数量（账户是合约模式时，全仓杠杆的两个都是交易货币的数量），与下单的 sz 单位不同时先换算',
         parameters: {
           type: 'object',
           properties: {
@@ -155,7 +156,8 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
       type: 'function',
       function: {
         name: 'okx_get_max_avail_size',
-        description: '查询某个产品最大可用余额（可开仓量）',
+        description:
+          '查询某个产品最大可用余额（可开仓量）。现货的 availBuy 是计价货币的数量、availSell 是交易货币的数量',
         parameters: {
           type: 'object',
           properties: {
@@ -279,8 +281,8 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
-            instId: { type: 'string', description: '可选，查询特定产品费率' },
+            instType: { type: 'string', description: '产品类型：SPOT / MARGIN / SWAP / FUTURES / OPTION' },
+            instId: { type: 'string', description: '可选，查询特定产品费率，只用于 SPOT 与 MARGIN' },
           },
           required: ['instType'],
           additionalProperties: false,

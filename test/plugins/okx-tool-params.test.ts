@@ -78,6 +78,28 @@ describe('接口要的参数', () => {
     expect(propertiesOf('okx_get_instruments').instFamily.description).toContain('OPTION');
   });
 
+  it('查期权的持仓总量：交易品种 instFamily 在参数表里，带进请求', async () => {
+    await call('okx_get_open_interest', { instType: 'OPTION', instFamily: 'BTC-USD' });
+
+    expect(Object.fromEntries(requests[0].url.searchParams)).toEqual({ instType: 'OPTION', instFamily: 'BTC-USD' });
+    expect(propertiesOf('okx_get_open_interest').instFamily.description).toContain('OPTION');
+  });
+
+  it('查指数行情：instId 与 quoteCcy 都没给时不发请求，回要给哪个；给一个就带进请求', async () => {
+    const { error } = await call('okx_get_index_tickers', {});
+    expect(error).toContain('instId');
+    expect(error).toContain('quoteCcy');
+    expect(requests).toEqual([]);
+
+    await call('okx_get_index_tickers', { quoteCcy: 'USDT' });
+    expect(Object.fromEntries(requests[0].url.searchParams)).toEqual({ quoteCcy: 'USDT' });
+  });
+
+  it('近 3 个月的成交明细请求 fills-history', async () => {
+    await call('okx_get_fills_archive', { instType: 'SPOT' });
+    expect(requests[0].url.pathname).toBe('/api/v5/trade/fills-history');
+  });
+
   it('批量下单每个元素的参数与单笔下单相同，tgtCcy 带进请求', async () => {
     const single = propertiesOf('okx_place_order');
     const each = propertiesOf('okx_batch_place_orders').orders.items?.properties ?? {};
@@ -107,6 +129,12 @@ describe('单位与取值的说明', () => {
     const types = '1=划转 2=交易 3=交割 4=自动换币 5=强平 6=保证金划转 7=扣息 8=资金费';
     expect(propertiesOf('okx_get_bills').type.description).toContain(types);
     expect(propertiesOf('okx_get_bills_archive').type.description).toContain(types);
+  });
+
+  it('产品类型只写接口收的几种：持仓没有现货，策略委托没有期权', () => {
+    expect(propertiesOf('okx_get_positions').instType.description).toBe('产品类型：MARGIN / SWAP / FUTURES / OPTION');
+    for (const name of ['okx_get_pending_algo_orders', 'okx_get_algo_order_history'])
+      expect(propertiesOf(name).instType.description).toBe('产品类型：SPOT / MARGIN / SWAP / FUTURES');
   });
 
   it('主动买卖量的产品类型是 SPOT 与 CONTRACTS', () => {

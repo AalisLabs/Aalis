@@ -42,7 +42,7 @@ interface SpawnOptions {
 }
 ```
 
-`env` 的语义是**替换**：给了就是子进程的完整环境（传白名单即只给白名单），不给时继承宿主环境；要在宿主环境上加几项，调用方自己展开 `{ ...process.env, ...extra }`。第三方实现须遵守替换语义。`maxBuffer` 缺省由实现给安全默认（本地实现 = 10MB）。
+`env` 的语义是**替换**：给了就是子进程的完整环境（传白名单即只给白名单），不给时继承宿主环境；要在宿主环境上加几项，调用方自己展开 `{ ...process.env, ...extra }`。第三方实现须遵守替换语义。`input` 是标准输入要写入的内容，写完就关；不给时标准输入接空设备：读它的命令当即读到头，看标准输入是不是管道来定读哪里的程序（如不给路径的搜索程序）也不当成有一路输入。要边跑边往里写的，不经本服务。`maxBuffer` 缺省由实现给安全默认（本地实现 = 10MB）。
 
 `signal` 是中止信号，语义由契约规定，提供方必须遵守（忽略它的实现不合约，调用方的中止会静默失效）：
 
@@ -65,7 +65,6 @@ interface ExecResult {
 
 interface SpawnHandle {
   pid: number | undefined;
-  stdin: Writable | null;
   stdout: Readable | null;
   stderr: Readable | null;
   wait(): Promise<ExecResult>;

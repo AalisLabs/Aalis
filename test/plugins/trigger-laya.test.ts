@@ -1366,7 +1366,6 @@ describe('plugin-trigger-laya：托管侧车', () => {
         children.push(child);
         return {
           pid: 4242,
-          stdin: null,
           stdout,
           stderr: new PassThrough(),
           wait: () => done.promise,

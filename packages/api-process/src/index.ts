@@ -5,7 +5,7 @@
 // 使其他业务插件无需直接 import node:child_process / node:os / node:fs。
 // ============================================================
 
-import type { Readable, Writable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import type { StorageService } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
 
@@ -18,7 +18,7 @@ export interface SpawnOptions {
   env?: Record<string, string | undefined>;
   /** 超时（毫秒）；到时杀子进程 */
   timeout?: number;
-  /** 标准输入要写入的内容 */
+  /** 标准输入要写入的内容，写完就关；不给时接空设备：读它当即读到头，看标准输入是不是管道来定读哪里的程序也不当成有一路输入 */
   input?: string | Uint8Array;
   /**
    * 将子进程与父进程解耦（使其可独立于父进程生存）。
@@ -26,7 +26,7 @@ export interface SpawnOptions {
    */
   detached?: boolean;
   /**
-   * stdio 重定向策略；默认 'pipe'（stdin/stdout/stderr 均为 pipe）。
+   * stdio 重定向策略；默认 'pipe'（stdout 与 stderr 为 pipe，stdin 给了 input 才是）。
    * 'ignore' 可与 detached 携手实现 fire-and-forget（例如启动浏览器）。
    */
   stdio?: 'pipe' | 'ignore' | 'inherit';
@@ -63,7 +63,6 @@ export interface ExecResult {
 
 export interface SpawnHandle {
   pid: number | undefined;
-  stdin: Writable | null;
   stdout: Readable | null;
   stderr: Readable | null;
   /** 等待子进程结束 */

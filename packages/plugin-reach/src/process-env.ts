@@ -217,7 +217,6 @@ export function workspaceEnvs(deps: {
           [deps.userHome, dir].map(cwd =>
             loginShellEnv(async (cmd, args) => {
               const shell = await deps.sandbox.use.spawn({ cmd, args, cwd, credential, signal });
-              shell.stdin?.end();
               const { code, stdout, stderr } = await shell.wait();
               if (code !== 0) throw new Error(`${cmd} 没有正常退出（${code ?? '被停下'}）：${stderr.trim()}`);
               return stdout;

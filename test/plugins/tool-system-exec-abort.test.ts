@@ -120,7 +120,7 @@ describe('exec 接住中止（POSIX，真实进程）', () => {
     const ac = new AbortController();
     ac.abort();
     const res = await within(call(exec, { command: `touch '${marker}'` }, ac.signal), 3000);
-    expect(res).toMatchObject({ aborted: true });
+    expect(res).toEqual({ aborted: true, message: '命令已中止，未执行', exitCode: -1 });
     expect(pids).toEqual([]);
     await sleep(300);
     expect(existsSync(marker)).toBe(false);
@@ -132,7 +132,6 @@ function fakeProcess(wait: () => Promise<ExecResult>): ProcessService {
   return {
     spawn: () => ({
       pid: undefined,
-      stdin: null,
       stdout: null,
       stderr: null,
       wait,
@@ -184,7 +183,6 @@ describe('exec 的声明', () => {
         spawned.push(opts);
         return {
           pid: undefined,
-          stdin: null,
           stdout: null,
           stderr: null,
           wait: async () => ({ code: 0, signal: null, stdout: '', stderr: '' }),

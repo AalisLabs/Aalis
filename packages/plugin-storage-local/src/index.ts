@@ -849,12 +849,16 @@ class LocalView implements LocalFiles {
       throw new TextError(t('localWriteRefused', { path: target }));
   }
 
-  /** 建目录连同还不在的上级：要新建的每一级从上往下先交检查点，回滚时空了才删 */
+  /** 建目录连同还不在的上级：要新建的每一级从上往下先交检查点，回滚时空了才删；没建成时还不在的各级撤回记录 */
   private async makeDir(dir: string): Promise<void> {
     const missing: string[] = [];
     for (let at = dir; !(await lstatOf(at)); at = dirname(at)) missing.unshift(at);
-    for (const path of missing) await this.snapshot(path, 'mkdir');
-    await mkdir(noFollow(dir), { recursive: true });
+    const levels: Array<{ path: string; withdraw?: () => void }> = [];
+    for (const path of missing) levels.push({ path, withdraw: await this.snapshot(path, 'mkdir') });
+    await mkdir(noFollow(dir), { recursive: true }).catch(async err => {
+      for (const { path, withdraw } of levels) if (!(await lstatOf(path))) withdraw?.();
+      throw err;
+    });
   }
 
   /**

@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ExecResult, SpawnHandle } from '../../packages/api-process/src/index.js';
 import { commandResult } from '../../packages/api-sandbox/src/index.js';
-import type { StorageService } from '../../packages/api-storage/src/index.js';
-import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 跑命令收结果的共用一步：stdout 与 stderr 各自超过上限字节时截断，末尾写明上限；恰好等于上限的原样给。
-// 起了就关命令的标准输入，launch 里先写的照写完。中止、被信号结束、起命令前抛出的写法与没写输入的由 exec 的用例守着
+// 还没起就中止的写明没有执行。中止在跑的、被信号结束、起命令前抛出的写法由 exec 的用例守着
 // ════════════════════════════════════════════════════════════
 
 const exited = (result: Partial<ExecResult>) =>
@@ -25,21 +23,24 @@ describe('commandResult 的截断', () => {
   });
 });
 
-describe('commandResult 的标准输入', () => {
-  it.skipIf(process.platform === 'win32')('launch 里往标准输入写的照写完再关，命令读得到全部', async () => {
-    const text = 'x'.repeat(1024 * 1024);
-    const reply = JSON.parse(
-      await commandResult(
-        async () => {
-          const child = new LocalProcessService({} as StorageService).spawn('/bin/sh', ['-c', 'wc -c | tr -d " "'], {
-            signal: AbortSignal.timeout(3000),
-          });
-          child.stdin?.write(text);
-          return child;
-        },
-        { maxOutputSize: 1024 },
-      ),
-    );
-    expect(reply).toEqual({ exitCode: 0, stdout: `${text.length}\n`, stderr: '' });
+describe('commandResult 还没起命令就中止', () => {
+  const failed = async (error: (signal: AbortSignal) => unknown) => {
+    const ac = new AbortController();
+    ac.abort();
+    const launch = () => Promise.reject(error(ac.signal));
+    return JSON.parse(await commandResult(launch, { signal: ac.signal, maxOutputSize: 6 }));
+  };
+
+  it('等判定时中止：照判定回的原因写，工具撤回登记与回合停下分得开', async () => {
+    const reason = '工具 zz 已撤回登记（所属插件停用或重载），未执行';
+    expect(await failed(() => new Error(reason))).toEqual({ aborted: true, message: reason, exitCode: -1 });
+  });
+
+  it('起进程时中止：抛出的是信号的原因，写明没有执行', async () => {
+    expect(await failed(signal => signal.reason)).toEqual({
+      aborted: true,
+      message: '命令已中止，未执行',
+      exitCode: -1,
+    });
   });
 });

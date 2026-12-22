@@ -253,6 +253,7 @@ export function registerMarketTools(reg: RegFn): void {
           properties: {
             instType: { type: 'string', description: '产品类型：SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '可选，特定产品' },
+            instFamily: { type: 'string', description: '交易品种，如 BTC-USD；instType 为 OPTION 时必填' },
           },
           required: ['instType'],
           additionalProperties: false,
@@ -261,7 +262,11 @@ export function registerMarketTools(reg: RegFn): void {
     },
     handler: async (args, client) => {
       try {
-        const r = await client.getOpenInterest(args.instType as string, args.instId as string | undefined);
+        const r = await client.getOpenInterest(
+          args.instType as string,
+          args.instId as string | undefined,
+          args.instFamily as string | undefined,
+        );
         return JSON.stringify(truncate(r.data));
       } catch (e) {
         return errJson(e);
@@ -336,7 +341,7 @@ export function registerMarketTools(reg: RegFn): void {
       type: 'function',
       function: {
         name: 'okx_get_index_tickers',
-        description: '获取指数行情（综合多交易所价格的指数价格），可用于跨所套利分析',
+        description: '获取指数行情（综合多交易所价格的指数价格），可用于跨所套利分析。instId 与 quoteCcy 必须给一个',
         parameters: {
           type: 'object',
           properties: {
@@ -348,6 +353,7 @@ export function registerMarketTools(reg: RegFn): void {
       },
     },
     handler: async (args, client) => {
+      if (!args.instId && !args.quoteCcy) return errJson('instId 与 quoteCcy 必须给一个，这次没有查询');
       try {
         const r = await client.getIndexTickers(args.instId as string | undefined, args.quoteCcy as string | undefined);
         return JSON.stringify(truncate(r.data, 30));

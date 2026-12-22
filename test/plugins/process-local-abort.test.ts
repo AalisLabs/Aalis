@@ -212,7 +212,6 @@ describe('process-local 中止信号（Windows 分支，替身子进程）', () 
     const spawned: Array<{ cmd: string; args: string[] }> = [];
     const child = Object.assign(new EventEmitter(), {
       pid,
-      stdin: null,
       stdout: null,
       stderr: null,
       kill: vi.fn(() => true),

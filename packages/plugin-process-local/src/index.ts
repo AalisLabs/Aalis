@@ -236,7 +236,7 @@ export class LocalProcessService implements ProcessService {
     const child = nodeSpawn(cmd, [...args], {
       cwd: opts.cwd,
       env: (opts.env ?? process.env) as NodeJS.ProcessEnv,
-      stdio: stdioMode === 'pipe' ? ['pipe', 'pipe', 'pipe'] : stdioMode,
+      stdio: stdioMode === 'pipe' ? [opts.input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] : stdioMode,
       // POSIX 一律 detached：让子进程自成进程组组长，超时/停机才能对整组发信号（见 killGroup）。
       // opts.detached 的 fire-and-forget 语义仍由调用方的 stdio:'ignore' + unref() 兑现。
       detached: isWindows ? opts.detached === true : true,
@@ -278,7 +278,6 @@ export class LocalProcessService implements ProcessService {
     });
     const handle: SpawnHandle = {
       pid: child.pid,
-      stdin: child.stdin,
       stdout: child.stdout,
       stderr: child.stderr,
       // POSIX 打整个进程组（孙进程同死）；Windows 无此语义，维持只打子进程本身。

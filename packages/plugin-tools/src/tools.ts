@@ -656,7 +656,8 @@ export class ToolRegistry implements ToolService {
         const verdict = await this.guard(entry, toolArgs, { ...callCtx, signal: guarded }, approval);
         // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
         // 它；同名的新登记也不接手，审批按的是这个登记的声明
-        if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
+        if (withdrawn.aborted) return failure(notRun(withdrawn));
+        if (call?.controller.signal.aborted) return failure('调用已中止，未执行');
         if (!verdict.ok) return failure(toSource(verdict.reason));
       }
 
@@ -695,7 +696,7 @@ export class ToolRegistry implements ToolService {
 
   /**
    * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；approval 是调用里写的申请。拒绝时回原因（交给模型，
-   * 取原文）。守卫可能等过一轮审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
+   * 取原文）。守卫可能等过一轮审批：期间这条登记已撤回，或回合已被停下（停止键、禁言、停机等）的，不再执行
    */
   private async guard(
     entry: Entry,
@@ -706,7 +707,8 @@ export class ToolRegistry implements ToolService {
   ): Promise<Verdict> {
     const { tool } = entry;
     const toolName = tool.definition.function.name;
-    const aborted: Verdict = { ok: false, reason: TURN_STOPPED };
+    const withdrawn = entry.withdrawn.signal;
+    const aborted = (): Verdict => ({ ok: false, reason: withdrawn.aborted ? notRun(withdrawn) : TURN_STOPPED });
     if (!this._guard) {
       // 判不出来历的拒与权限无关，没有守卫照样拒
       const refused = judgments?.find(judgment => !judgment.ok);
@@ -721,7 +723,7 @@ export class ToolRegistry implements ToolService {
         this.logger.warn(refusal);
         return { ok: false, reason: refusal };
       }
-      return callCtx.signal?.aborted ? aborted : { ok: true };
+      return callCtx.signal?.aborted ? aborted() : { ok: true };
     }
     const verdict = await this._guard({
       name: toolName,
@@ -745,7 +747,7 @@ export class ToolRegistry implements ToolService {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
     }
-    return callCtx.signal?.aborted ? aborted : verdict;
+    return callCtx.signal?.aborted ? aborted() : verdict;
   }
 
   /** 交给这条登记的处理函数跑（见 handle），记进它在跑的调用、落定时移出：撤回登记等它们落定 */
@@ -790,6 +792,10 @@ export class ToolRegistry implements ToolService {
 }
 
 const failure = (message: string): ToolExecutionResult => ({ content: JSON.stringify({ error: message }) });
+
+/** 还没交给处理函数、登记就撤回了的调用回给模型的话；中止原因写着是哪个工具 */
+const notRun = (withdrawn: AbortSignal): string =>
+  `${(withdrawn.reason as Error).message}（所属插件停用或重载），未执行`;
 
 /**
  * 取出申请参数并核对写法：回剩下的参数与写了的申请（原因去掉首尾空白，空的算没写；出沙箱的申请只有起命令的工具收），写法不对

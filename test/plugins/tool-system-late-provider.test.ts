@@ -34,7 +34,6 @@ const fakeStorage = (size: number) => ({
 const fakeProcess = (out: string) => ({
   spawn: () => ({
     pid: 1,
-    stdin: null,
     stdout: null,
     stderr: null,
     wait: async () => ({ code: 0, signal: null, stdout: out, stderr: '' }) satisfies ExecResult,

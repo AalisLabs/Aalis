@@ -73,7 +73,6 @@ function fakeProcess() {
       children.push(child);
       const handle: SpawnHandle = {
         pid: 4242,
-        stdin: null,
         stdout: child.stdout,
         stderr: child.stderr,
         wait: () => done.promise,

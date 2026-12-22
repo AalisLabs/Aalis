@@ -421,6 +421,24 @@ describe('本机文件视图', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '建目录没建成：还不在的各级撤回检查点的记录，已经在了的照留',
+    async () => {
+      const levels = [join(project, 'a'), join(project, 'a', 'b'), join(project, 'a', 'b', 'c')];
+      // 三级都交过快照之后、落盘之前，最上面一级出现了，而且只读
+      duringSnapshot = () => {
+        if (mutations.length === 3) mkdirSync(levels[0], { mode: 0o555 });
+      };
+      try {
+        await expect(storage.local!(credentialOf('isolated')).mkdir(levels[2])).rejects.toThrow('EACCES');
+      } finally {
+        chmodSync(levels[0], 0o755);
+      }
+      expect(mutations).toEqual(levels.map(path => [path, 'mkdir']));
+      expect(withdrawn).toEqual(levels.slice(1).map(path => [path, 'mkdir']));
+    },
+  );
+
   it('名字有 250 字节的已有文件写得了：临时文件名不随原名变长', async () => {
     const long = join(project, `${'a'.repeat(246)}.txt`);
     writeFileSync(long, 'old');

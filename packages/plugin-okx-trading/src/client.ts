@@ -352,7 +352,7 @@ export class OkxClient {
 
   /** 查询成交明细（近 3 月） */
   async getFillsArchive(instType: string, instId?: string, limit?: number) {
-    return this.request('GET', '/api/v5/trade/fills-archive', {
+    return this.request('GET', '/api/v5/trade/fills-history', {
       instType,
       instId,
       limit: limit ? String(limit) : undefined,
@@ -445,7 +445,7 @@ export class OkxClient {
     return this.request('GET', '/api/v5/market/trades', { instId, limit: limit ? String(limit) : undefined });
   }
 
-  /** 获取指数行情 */
+  /** 获取指数行情（instId 与 quoteCcy 必须给一个） */
   async getIndexTickers(instId?: string, quoteCcy?: string) {
     return this.request('GET', '/api/v5/market/index-tickers', { instId, quoteCcy });
   }
@@ -503,9 +503,9 @@ export class OkxClient {
     return this.request('GET', '/api/v5/public/price-limit', { instId });
   }
 
-  /** 获取持仓总量 */
-  async getOpenInterest(instType: string, instId?: string) {
-    return this.request('GET', '/api/v5/public/open-interest', { instType, instId });
+  /** 获取持仓总量（instType 为 OPTION 时必须给 instFamily） */
+  async getOpenInterest(instType: string, instId?: string, instFamily?: string) {
+    return this.request('GET', '/api/v5/public/open-interest', { instType, instId, instFamily });
   }
 
   // ========== 资金 ==========

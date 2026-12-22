@@ -338,15 +338,16 @@ export class CheckpointServiceImpl implements CheckpointService {
       for (const p of rec.snapshotted) if (p === path || p.startsWith(under)) forgotten.push(p);
       for (const p of forgotten) rec.snapshotted.delete(p);
     } else rec.snapshotted.add(path);
-    // 记下这一条，交回撤回它的：去掉这一条，去重的记录还原成这次之前的样子。这之后同一路径上又有改动的不撤：那次按去重可能没有
-    // 另记，靠的就是这一条
+    // 记下这一条，交回撤回它的：去掉这一条，去重的记录还原成这次之前的样子（期间那一条也撤回了的不还原，之后在它上面的写入要
+    // 重新备份）。这之后同一路径上又有改动的不撤：那次按去重可能没有另记，靠的就是这一条
     const note = (entry?: CheckpointFileRecord) => {
       if (entry) rec.files.push(entry);
       return () => {
         if (rec.views.get(path) !== files) return;
         if (entry) rec.files.splice(rec.files.indexOf(entry), 1);
         rec.snapshotted.delete(path);
-        for (const p of forgotten) rec.snapshotted.add(p);
+        const kept = new Set(rec.files.map(file => file.path));
+        for (const p of forgotten) if (kept.has(p)) rec.snapshotted.add(p);
       };
     };
     // rename 不能因去重被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时补记一条不带 blob 的 rename（内容已由更早的条目备份，
@@ -1113,18 +1114,22 @@ export class CheckpointServiceImpl implements CheckpointService {
 
     // 淘汰最近一次提交最早的。会话目录的修改时间只在新增回合时变，按它排的话，开得早、刚跑完的一轮会当成最旧：取回合目录里
     // 最晚的修改时间，提交写清单时会变。备份还要用的会话不淘汰：有回合在跑、在提交或在回滚的，与刚提交的这一个（修改时间可能与
-    // 别的会话相同）。删前一个时也会有会话用起来，逐个删之前现看
-    const lastUsed = new Map<StorageEntry, number>();
-    for (const item of sessions) {
+    // 别的会话相同）。列目录与删前一个时也会有会话用起来、提交完，逐个删之前现看：在用的，与重取的修改时间比排的时候晚的，都不删
+    const lastUse = async (item: StorageEntry): Promise<number> => {
       const { entries } = await this.storage.list(item.uri).catch(() => ({ entries: [] }));
-      lastUsed.set(item, Math.max(...[item, ...entries].map(entry => Date.parse(entry.mtime))));
-    }
+      return Math.max(...[item, ...entries].map(entry => Date.parse(entry.mtime)));
+    };
+    const inUse = ({ name }: StorageEntry): boolean =>
+      [sessionId, ...this.live().map(m => m.sessionId), ...this.rangeRewinding].some(
+        id => encodeSegment(id) === name,
+      ) || [...this.rewinding].some(dir => dir.startsWith(`${joinUri(this.cfg.rootUri, name)}/`));
+    const lastUsed = new Map<StorageEntry, number>();
+    for (const item of sessions) lastUsed.set(item, await lastUse(item));
     sessions.sort((a, b) => lastUsed.get(b)! - lastUsed.get(a)!);
     let evicted = false;
     for (const item of sessions.slice(this.cfg.keepSessions)) {
-      const inUse = [sessionId, ...this.live().map(m => m.sessionId), ...this.rangeRewinding].map(encodeSegment);
-      if (inUse.includes(item.name)) continue;
-      if ([...this.rewinding].some(dir => dir.startsWith(`${joinUri(this.cfg.rootUri, item.name)}/`))) continue;
+      // 重取的前后各看一次：重取之前在用的可能在重取时提交完，重取时用起来的修改时间还没变
+      if (inUse(item) || (await lastUse(item)) > lastUsed.get(item)! || inUse(item)) continue;
       evicted = true;
       try {
         await this.storage.delete(item.uri);

@@ -55,7 +55,6 @@ function fakeProcess(behaviour: Behaviour = { wait: async () => EXITED }) {
       behaviour.spawn?.(opts);
       return {
         pid: undefined,
-        stdin: null,
         stdout: null,
         stderr: null,
         wait: () => behaviour.wait(opts),
