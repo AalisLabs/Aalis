@@ -15,7 +15,7 @@ export interface VectorStoreService {
   /** 添加一条向量及其元数据 */
   add(vector: number[], metadata: Record<string, unknown>): Promise<void>;
   /**
-   * 搜索最近邻，返回 [分数, 元数据][]。给了 filter 时只在 metadata 各字段都等于给定值的向量里找，匹配规则与 deleteByFilter
+   * 搜索最近邻，按分数从高到低返回。给了 filter 时只在 metadata 各字段都等于给定值的向量里找，匹配规则与 deleteByFilter
    * 相同；没给或给空对象时在全部向量里找
    */
   search(queryVector: number[], topK: number, filter?: Record<string, unknown>): Promise<VectorSearchResult[]>;

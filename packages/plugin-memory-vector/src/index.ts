@@ -462,7 +462,9 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 检索并排序：search 与所在会话 → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序。
+   * 检索并排序：search 与所在会话 → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序取前 topK 名。
+   * present 里的向量（`<会话>|<时间戳>`，按条列出）当作库里没有：每次检索按它们的条数多取，去掉之后仍只留最近的 topK 乘以倍数那么多条
+   * 候选。加权能把不那么像的提到前面，候选多了，名次就跟着上文的长短变。
    * 所在会话：给了 keep（跨会话召回开着）时先取全库最近的，逐条按会话管理给的取用判定（accessOf）由 keep 定留不留；没给时只留
    * 本会话树，树里每个会话各找一次，由存储只在它的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时树里的
    * 照样召回到。检索次数是树里的会话数，没有上限（子会话闲置到期由子代理插件删掉）。
@@ -474,8 +476,10 @@ async function run(caps: Caps): Promise<void> {
    */
   async function rankCandidates(
     query: string,
-    candidateCount: number,
+    topK: number,
     scope: {
+      storeSize: number;
+      present: readonly string[];
       curSessionId: string;
       keep: ((take: AccessVerdict) => boolean) | undefined;
       speakers: readonly UserIdentity[];
@@ -483,23 +487,25 @@ async function run(caps: Caps): Promise<void> {
       mem: MemoryService | undefined;
     },
   ): Promise<RankedHit[]> {
-    const { curSessionId, keep, signal, mem } = scope;
+    const { storeSize, present, curSessionId, keep, signal, mem } = scope;
     const provider = pinned(embedding);
     const { modelId: queryModelId } = provider;
     const queryVec = await provider.embed(query, { signal });
     signal?.throwIfAborted();
     const sessionOf = (c: VectorSearchResult) => c.metadata.sessionId as string;
+    const candidateCount = topK * candidateOversample;
+    const excluded = new Set(present);
+    const nearest = async (filter?: Record<string, unknown>) =>
+      (await vectorstore.use.search(queryVec, Math.min(candidateCount + present.length, storeSize), filter))
+        .filter(({ metadata }) => !excluded.has(`${metadata.sessionId}|${metadata.timestamp}`))
+        .slice(0, candidateCount);
     let candidates: VectorSearchResult[];
     if (keep) {
-      candidates = (await vectorstore.use.search(queryVec, candidateCount)).filter(c =>
-        keep(accessOf(sessionManager, curSessionId, sessionOf(c), 'read')),
-      );
+      candidates = (await nearest()).filter(c => keep(accessOf(sessionManager, curSessionId, sessionOf(c), 'read')));
     } else {
       // 存储不认 filter 时每次交回的都是全库最近的，各次只收那个会话自己的
       const found = await Promise.all(
-        treeOf(curSessionId).map(async id =>
-          (await vectorstore.use.search(queryVec, candidateCount, { sessionId: id })).filter(c => sessionOf(c) === id),
-        ),
+        treeOf(curSessionId).map(async id => (await nearest({ sessionId: id })).filter(c => sessionOf(c) === id)),
       );
       candidates = found.flat();
     }
@@ -539,8 +545,7 @@ async function run(caps: Caps): Promise<void> {
           '不再需要时可用指令 clear all -t vector 清空向量库，由新消息重建。',
       );
     }
-    ranked.sort((a, b) => b.finalScore - a.finalScore);
-    return ranked;
+    return ranked.sort((a, b) => b.finalScore - a.finalScore).slice(0, topK);
   }
 
   /**
@@ -884,15 +889,15 @@ async function run(caps: Caps): Promise<void> {
         if (storeSize === 0 || cfg.search.topK === 0) return null;
 
         // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
-        // 输入带时间标注、回复取可见正文，与记下的正文对不上）。候选按它们的条数多取、先去掉再取前 topK 名：它们不占候选，也不占名额
-        const present = [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].filter(
-          ts => ts !== undefined,
+        // 输入带时间标注、回复取可见正文，与记下的正文对不上）
+        const present = [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].flatMap(ts =>
+          ts === undefined ? [] : [`${curSessionId}|${ts}`],
         );
-        const excluded = new Set(present.map(ts => `${curSessionId}|${ts}`));
-        const candidateCount = Math.min(cfg.search.topK * candidateOversample + present.length, storeSize);
 
         // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在会话管理的「自动带进来的会话」里）
-        const ranked = await rankCandidates(query, candidateCount, {
+        const topResults = await rankCandidates(query, cfg.search.topK, {
+          storeSize,
+          present,
           mem,
           signal: data.signal,
           curSessionId,
@@ -900,10 +905,6 @@ async function run(caps: Caps): Promise<void> {
           speakers,
         });
         data.signal?.throwIfAborted();
-
-        const topResults = ranked
-          .filter(({ metadata }) => !excluded.has(`${metadata.sessionId}|${metadata.timestamp}`))
-          .slice(0, cfg.search.topK);
         if (topResults.length === 0) return null;
 
         // 命中点 + 上下文窗口扩展（合并区间，去重）
@@ -923,7 +924,7 @@ async function run(caps: Caps): Promise<void> {
           for (const { pivot } of pivots.values()) {
             for (const i of windowIndices(sorted, pivot, W, true)) {
               const m = sorted[i];
-              if (excluded.has(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
+              if (present.includes(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
               indices.add(i);
             }
           }
@@ -1080,7 +1081,9 @@ async function run(caps: Caps): Promise<void> {
 
         // 与被动注入同一排序：对调用者本人相关的命中同样加权。调用者是物理发言者，这一轮几个人说话时没有，不加权（被动注入按各条
         // 输入的发言者加权）
-        const ranked = await rankCandidates(query, Math.min(requestedTopK * candidateOversample, storeSize), {
+        const top = await rankCandidates(query, requestedTopK, {
+          storeSize,
+          present: [],
           mem,
           signal: callCtx.signal,
           curSessionId,
@@ -1089,7 +1092,6 @@ async function run(caps: Caps): Promise<void> {
         });
 
         callCtx.signal?.throwIfAborted();
-        const top = ranked.slice(0, requestedTopK);
         if (top.length === 0) return empty();
 
         // 为每个命中按 sessionId 取 ±W 条相邻消息（情景扩展）

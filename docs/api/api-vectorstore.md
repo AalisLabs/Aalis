@@ -26,7 +26,7 @@ interface VectorStoreService {
 }
 ```
 
-`search` 给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。实现方要认这个参数，调用方靠它收窄检索的范围。
+`search` 给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找，结果按分数从高到低。实现方要认这个参数，调用方靠它收窄检索的范围。
 
 ## 典型用法
 
