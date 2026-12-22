@@ -413,7 +413,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 
 - **工具**：碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），做之前把判定经 `approveFor` 交给
   权限守卫。判不出来历的拒、不出卡；要碰的全部在范围内（判定的 `inRange`）时按范围内门槛与 `confirm`，否则按普通门槛、一律要
-  确认。读的工具范围内门槛是：`session_get_history`、
+  确认。读的工具范围内门槛是：`session_get_history`、`session_read_message`、
   `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
   `analyze_image`、`transcribe_audio`、`read_uploaded_file` 0 级；普通门槛都只有 owner。`prompt_budget_info` 两行都是 0 级：给的只是 token 用量，没有正文。按地址查资料与操作窗口的 onebot

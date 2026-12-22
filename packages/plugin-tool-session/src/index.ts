@@ -1,12 +1,14 @@
+import { estimateTextTokens } from '@aalis/api-llm';
 import { memory, visibleText } from '@aalis/api-memory';
 import { type SessionHistoryReadResult, type SessionHistoryService, sessionHistory } from '@aalis/api-session-history';
 import { accessOf, sessionManager } from '@aalis/api-session-manager';
-import { tools } from '@aalis/api-tools';
+import { type ToolCallContext, tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, formatTimeLabel, type Message } from '@aalis/schema-message';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
 // ===== 插件元数据与能力声明 =====
@@ -47,7 +49,7 @@ const uses = {
 };
 type Caps = BoundOf<typeof uses>;
 type HistoryCaps = Pick<Caps, 'memory' | 'logger' | 'sessionManager'>;
-type HistoryToolCaps = Pick<Caps, 'tools' | 'logger'>;
+type HistoryToolCaps = Pick<Caps, 'tools' | 'logger' | 'memory' | 'sessionManager'>;
 
 type PluginConfig = ConfigOf<typeof configSchema>;
 
@@ -132,14 +134,17 @@ const isSaid = (message: Message) => !CONTROL_KINDS.includes(message.kind ?? '')
 
 function formatHistoryMessage(message: Message, index: number, perMessageMaxChars: number): Record<string, unknown> {
   const text = visibleText(message);
-  const content =
-    perMessageMaxChars > 0 && text.length > perMessageMaxChars
-      ? `${text.slice(0, perMessageMaxChars)}…[已截断，还剩 ${text.length - perMessageMaxChars} 个字符未展示]`
-      : text;
+  const cut = perMessageMaxChars > 0 && text.length > perMessageMaxChars;
   return {
     index,
     role: message.role,
-    content,
+    // 长的带毫秒时刻与全文几个字，截断了的另写给到第几个字：session_read_message 凭它们接着取。结果太长时截掉的是尾部：时刻与全文
+    // 几个字排在正文前面，给到第几个字排在后面，看得到它的，正文也都看到了
+    ...(cut || text.length > READ_DEFAULT_CHARS ? { at: message.timestamp, total: text.length } : {}),
+    content: cut
+      ? `${text.slice(0, perMessageMaxChars)}…[已截断，还剩 ${text.length - perMessageMaxChars} 个字符未展示]`
+      : text,
+    ...(cut ? { to: perMessageMaxChars } : {}),
     timestamp: typeof message.timestamp === 'number' ? formatTimeLabel(message.timestamp, Date.now()) : null,
     name: message.name ?? null,
     metadata: message.metadata ?? undefined,
@@ -220,8 +225,65 @@ function createSessionHistoryService(
   };
 }
 
+/** 一次至多取这么多个字，与没写时取的 */
+const READ_MAX_CHARS = 10_000;
+const READ_DEFAULT_CHARS = 4000;
+
+/**
+ * 按字数取一条消息的可见正文里的一段（含归档的）：at 是它的毫秒时刻，同一毫秒有几条时取最长的；跳过前 from 个字，取至多
+ * length 个，代理对不拆开。整个结果不超过调用方给模型的上限（resultMaxTokens）：超过的会从尾部截掉，模型看到的就到不了 to
+ */
+async function readMessage(
+  { memory, sessionManager }: Pick<HistoryToolCaps, 'memory' | 'sessionManager'>,
+  { sessionId, at, ...span }: ReadArgs,
+  callCtx: ToolCallContext,
+): Promise<Record<string, unknown>> {
+  if (!memory.present) return { error: '没有记忆服务' };
+  const target = sessionId?.trim() || callCtx.sessionId;
+  const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
+  if (!verdict.ok) return { error: toSource(verdict.reason) };
+  const [message] = (await memory.use.getMessagesBySessionRange(target, at, at))
+    .filter(isSaid)
+    .sort((a, b) => visibleText(b).length - visibleText(a).length);
+  if (!message) return { error: `会话 ${target} 里没有时刻是 ${at} 的消息：at 照摘要或历史里给的写` };
+  const text = visibleText(message);
+  const from = truncateChars(text, Math.max(0, span.from ?? 0)).length;
+  // 至少两个字：一个代理对放得下，接着取总能往前走
+  const length = Math.min(READ_MAX_CHARS, Math.max(2, span.length ?? READ_DEFAULT_CHARS));
+  if (from >= text.length) return { error: `这条消息只有 ${text.length} 个字，前 ${from} 个之后没有了` };
+  const part = (chars: number) => {
+    const content = truncateChars(text.slice(from), chars);
+    return {
+      ok: true,
+      sessionId: target,
+      role: message.role,
+      ...(message.name === undefined ? {} : { name: message.name }),
+      timestamp: formatTimeLabel(at, Date.now()),
+      total: text.length,
+      from,
+      content,
+      // 排在正文后面，同 formatHistoryMessage
+      to: from + content.length,
+    };
+  };
+  let fits = 2;
+  for (let most = length; fits < most; ) {
+    const chars = Math.ceil((fits + most) / 2);
+    if (estimateTextTokens(JSON.stringify(part(chars))) <= (callCtx.resultMaxTokens ?? Infinity)) fits = chars;
+    else most = chars - 1;
+  }
+  return part(fits);
+}
+
+interface ReadArgs {
+  sessionId?: string;
+  at: number;
+  from?: number;
+  length?: number;
+}
+
 function registerSessionHistoryTools(
-  { tools, logger }: HistoryToolCaps,
+  { tools, logger, ...caps }: HistoryToolCaps,
   historyService: SessionHistoryService,
   cfg: PluginConfig,
 ): void {
@@ -309,6 +371,34 @@ function registerSessionHistoryTools(
       const from = fromTs > 0 ? formatTimeLabel(fromTs, now) : undefined;
       return JSON.stringify({ ...result, range: { from, to: formatTimeLabel(toTs, now) } });
     },
+  });
+
+  tools.use.register({
+    groups: ['session-history'],
+    definition: {
+      type: 'function',
+      function: {
+        name: 'session_read_message',
+        description:
+          '按字数取一条消息里的一段：一条消息很长，摘要只写了开头，或 session_get_history 把它截断了时，用它接着看后面的。' +
+          '结果的 total 是全文几个字，to 是取到第几个字，比 total 小就是后面还有，from 写 to 接着取。没看全又没看到 to 的，那一段从它的开头重取。',
+        parameters: {
+          type: 'object',
+          properties: {
+            sessionId: { type: 'string', description: '消息所在会话的 ID，不写是本会话' },
+            at: { type: 'integer', description: '那条消息的毫秒时刻，照摘要或 session_get_history 里那条的 at 写' },
+            from: { type: 'integer', description: '前面几个字不要，默认 0' },
+            length: { type: 'integer', description: `取几个字，默认 ${READ_DEFAULT_CHARS}，最多 ${READ_MAX_CHARS}` },
+          },
+          required: ['at'],
+          additionalProperties: false,
+        },
+      },
+    },
+    // 与 session_get_history 读的是同样的东西
+    policy: { level: 'owner', inScope: 1, confirm: false },
+    touches: ['session:read'],
+    handler: async (args, callCtx) => JSON.stringify(await readMessage(caps, args as unknown as ReadArgs, callCtx)),
   });
 
   logger.use.info('会话历史读取工具已注册');

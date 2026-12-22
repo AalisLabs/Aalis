@@ -6,7 +6,7 @@ import { todoList } from '../../packages/api-todo-list/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
-import type { Message } from '../../packages/schema-message/src/index.js';
+import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import {
   BASE_TIMESTAMP,
@@ -202,10 +202,70 @@ describe('plugin-memory-summary: 单位与编号', () => {
     const cap = Math.min(budgetOf(llm.requests[0]), Math.floor(estimateTextTokens(conversation) * 0.1));
     expect(systemOf(llm.requests[0])).toContain(`其中保留的原文合计不超过 ${cap} tokens`);
     expect(await shapes(memory)).toEqual(['user:后一问', MARKER]);
+    // 摘要的记录写明这一条一共多长、读到哪里；后来的压缩照留
+    const read = conversation.length - userLine('').length;
+    const clipped = [{ at: BASE_TIMESTAMP, chars: String(long.content).length, read }];
+    expect(await memory.getMetadata('summary', 's')).toMatchObject({ clipped });
 
     await compression.compress('s', { reason: 'manual' });
     expect(conversationOf(llm.requests[1])).toContain(userLine('后一问'));
     expect(await shapes(memory)).toEqual([MARKER]);
+    expect(await memory.getMetadata('summary', 's')).toMatchObject({ clipped });
+  });
+
+  it('太长的是工具调用、话本身读全了：不记', async () => {
+    const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    const toolCalls = Array.from({ length: 30 }, (_, i) => ({
+      id: `c${i}`,
+      type: 'function' as const,
+      function: { name: 'write', arguments: '甲'.repeat(2000) },
+    }));
+    await seed(memory, [
+      { role: 'assistant', content: '我来写', toolCalls },
+      ...toolCalls.map((call): Message => ({ role: 'tool', toolCallId: call.id, content: '好' })),
+      user('后一问'),
+    ]);
+    await compression.compress('s', { reason: 'manual' });
+    expect(conversationOf(llm.requests[0])).toContain('我来写');
+    expect(conversationOf(llm.requests[0])).not.toContain('后一问');
+    expect((await memory.getMetadata('summary', 's'))?.clipped).toBeUndefined();
+  });
+
+  it('存着的摘要里读了开头的那几条不是列表：按摘要坏了报错，不拿它压', async () => {
+    const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {});
+    await memory.saveMetadata('summary', 's', { summary: SUMMARY, clipped: 'zz' });
+    await seed(memory, [user('问')]);
+    await compression.compress('s', { reason: 'manual' }).catch(() => {});
+    expect(llm.requests).toEqual([]);
+  });
+
+  it('只读了开头的各条记最近十条；都装得下时不记；她的结构化回复在文字稿里是整串 JSON，读到哪里对不上，按没读算', async () => {
+    const { memory, compression } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    const recorded = async () => (await memory.getMetadata('summary', 's'))?.clipped;
+    await seed(memory, [user('短')]);
+    await compression.compress('s', { reason: 'manual' });
+    expect(await recorded()).toBeUndefined();
+
+    const old = Array.from({ length: 10 }, (_, i) => ({ at: i, chars: 9000, read: 10 }));
+    await memory.saveMetadata('summary', 's', { summary: SUMMARY, clipped: old });
+    const visible = '"乙"'.repeat(1000);
+    await memory.saveMessage('s', {
+      role: 'assistant',
+      content: JSON.stringify({ reply: visible }),
+      timestamp: BASE_TIMESTAMP + 60_000,
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: visible },
+    });
+    await compression.compress('s', { reason: 'manual' });
+    expect(await recorded()).toEqual([
+      ...old.slice(1),
+      { at: BASE_TIMESTAMP + 60_000, chars: visible.length, read: 0 },
+    ]);
   });
 
   it('输出上限是物理上限、不随预算变，容量按请求里的输出上限算：装不下的长消息截下的恰是容量减一（每个单位另算一个换行）', async () => {

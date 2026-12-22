@@ -3928,6 +3928,9 @@ importers:
 
   packages/plugin-tool-session:
     dependencies:
+      '@aalis/api-llm':
+        specifier: workspace:>=0.15.0 <1.0.0
+        version: link:../api-llm
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
@@ -3949,6 +3952,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
+      '@aalis/util-text-normalize':
+        specifier: workspace:>=0.6.0 <1.0.0
+        version: link:../util-text-normalize
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*

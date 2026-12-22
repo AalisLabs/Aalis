@@ -145,6 +145,7 @@ interface ToolCallContext {
   selection?: ToolSelection;                        // 这个会话选给模型的工具（分组与单个工具的开关）
   acceptsImages?: boolean;                          // 这次调用的主模型能亲眼看图
   contextWindow?: number;                           // 这次调用的主模型的上下文窗口（token）
+  resultMaxTokens?: number;                         // 这次调用的结果至多交给模型这么多 token，超过的从尾部截掉
   signal?: AbortSignal;                             // 调用方回合的中止信号
   inbound?: InboundTurn;                            // 调用所在的入站回合（source、发起它的那一轮 fromTurn、入站消息 id messageId；类型见 api-authority），只由 agent 工具循环填写
   turnId?: string;                                  // 调用所在回合的 id，只由 agent 工具循环填写
@@ -179,6 +180,8 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 `acceptsImages` 是这次调用的主模型能不能亲眼看图。第一方 agent 按模型服务给这个模型登记的能力填：端点报告了视觉能力，或在模型服务的「单模型能力覆盖」（`modelCapabilities`）里写了 `vision`；第三方 agent 要按同一事实填。为 `false` 时能出图的工具退回文字结果（浏览器截图回 `ref` 与说明，`analyze_image` 按看图方式交识图模型的描述或回看不了的原因），调用方也不把结果里的 `images` 交给模型：工具不守约照样回了图，第一方 agent 只把文字结果交给模型。缺省为 `false`：mcp-server、工作流等只读 `content` 的调用方拿不到图。
 
 `contextWindow` 是这次调用的主模型的上下文窗口（token，模型服务登记的 `contextLength`），按窗口比例定量的工具据它算（如技能插件的已加载技能总量上限）。第一方 agent 的工具循环填；mcp-server、工作流等不在模型回合里的调用方没有。
+
+`resultMaxTokens` 是这次调用的结果至多交给模型的 token 数，按 api-llm 的 `estimateTextTokens` 估，超过的调用方从尾部截掉。一段一段给内容、结果里写明给到哪里的工具要据它定一段多长：结果被截短的话，写明的位置就比模型看到的靠后，照着接着取会漏掉中间。第一方 agent 的工具循环填（窗口乘 `toolResultMaxRatio`）；不截的调用方没有。
 
 ## 会话选的工具
 

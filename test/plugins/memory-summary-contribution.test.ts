@@ -105,6 +105,34 @@ describe('plugin-memory-summary: agent:prompt 贡献', () => {
     expect(messages).toHaveLength(5);
   });
 
+  it('记着只读了开头的消息：写明各是哪一条、多长、读到哪里；这一轮有按字数取消息的工具时写上怎么取，没有时不提它', async () => {
+    const { assembly, memory } = await setup();
+    const at = new Date(2001, 0, 2, 3, 4).getTime();
+    await memory.saveMetadata(SUMMARY_NAMESPACE, 's-a', {
+      summary: 'SUM-BODY',
+      updatedAt: FIXED_TS,
+      clipped: [
+        { at, chars: 25_000, read: 6200 },
+        { at: at + 60_000, chars: 9000, read: 0 },
+      ],
+    });
+    const blockWith = async (tools: string[]) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(assembly, { messages, sessionId: 's-a', tools }, []);
+      return String(findSummaryBlock(messages)?.content);
+    };
+
+    const able = await blockWith(['session_read_message']);
+    expect(able).toContain('SUM-BODY');
+    expect(able).toContain(`- 2001/1/2 03:04：共 25000 个字，进了摘要的是前 6200 个字；{"at":${at},"from":6200}`);
+    expect(able).toContain(`- 2001/1/2 03:05：共 9000 个字，进了摘要的只有开头；{"at":${at + 60_000},"from":0}`);
+    expect(able).toContain('session_read_message');
+
+    const unable = await blockWith(['load_skill']);
+    expect(unable).toContain('- 2001/1/2 03:04：共 25000 个字，进了摘要的是前 6200 个字\n');
+    expect(unable).not.toContain('session_read_message');
+  });
+
   it('摘要为空串 → 不注入', async () => {
     const { assembly, memory } = await setup();
     await seedSummary(memory, 's-a', '');

@@ -32,7 +32,7 @@ export interface SessionHistoryService {
 
 `callCtx` 的会话是取的一方，会话管理给的取用判定经 `callCtx.approveFor` 交出（每次调用一次），调它的工具在 `touches` 里写 `session:read`（见 [api-tools](../api/api-tools.md#toolcallcontext)）；不放行时回 `{ error: 原因 }`。
 
-返回类型 `SessionHistoryReadResult`（`index.ts`）是判别联合：成功为 `{ ok: true; sessionId; count; limit; includeArchived; range?; truncated?; omittedNonConversation?; messages }`（`omittedNonConversation`：条数模式返回不满 `limit` 条时，读到的记录里略去的事件标记条数；`messages` 每条的 `content` 是可见正文，`timestamp` 是服务进程时区的本地时间，同年写 `M/D HH:mm`，跨年带年份，没有时刻的为 `null`），失败为 `{ error: string }`——**没有 `ok: false` 形态，错误分支只有 `error` 字段**，消费方用 `'error' in result` 判别。
+返回类型 `SessionHistoryReadResult`（`index.ts`）是判别联合：成功为 `{ ok: true; sessionId; count; limit; includeArchived; range?; truncated?; omittedNonConversation?; messages }`（`omittedNonConversation`：条数模式返回不满 `limit` 条时，读到的记录里略去的事件标记条数；`messages` 每条的 `content` 是可见正文，`timestamp` 是服务进程时区的本地时间，同年写 `M/D HH:mm`，跨年带年份，没有时刻的为 `null`；长的与截断了的另带 `at`、`total`，截断了的还带 `to`，见 [plugin-tool-session](../plugins/plugin-tool-session.md)），失败为 `{ error: string }`——**没有 `ok: false` 形态，错误分支只有 `error` 字段**，消费方用 `'error' in result` 判别。
 
 契约导出描述符 `sessionHistory = defineService<SessionHistoryService>('session-history')`（`index.ts`），消费方把描述符写进 `uses` 即得类型，`sessionHistory.use` 无需手写泛型。
 
@@ -45,7 +45,7 @@ const historyService = createSessionHistoryService(caps, cfg);
 caps.provide.use(sessionHistory, historyService, { label: '会话历史读取' });
 ```
 
-它还注册了 LLM 工具 `session_get_history`（`index.ts`，handler 转调 `historyService.getHistory`）。
+它还注册了 LLM 工具 `session_get_history`（`index.ts`，handler 转调 `historyService.getHistory`）与 `session_read_message`（按字数取一条消息里的一段，直接读记忆、不经本服务，判定同样按读交出）。
 
 **消费点**：
 - `@aalis/plugin-tool-onebot`：平台专属工具 `onebot_get_session_history` 把群号或 QQ 号拼成会话 id，转调本服务（`packages/plugin-tool-onebot/src/index.ts`）。这是**最完整的「写 provider 之外的消费」范例**。

@@ -154,7 +154,7 @@ definePlugin({
 
 ## 工具调用上下文
 
-工具循环每批工具构造 `ToolCallContext` 时，会话、`platform`、`userId`、`people` 与 `inbound` 取 api-authority 的 `originTurnOf`（这一轮此刻已送进模型的输入）：`inbound` 为 `{ source, fromTurn, messageId }`，真人消息的 `source` 为 `undefined`，内部注入为注入方标识；续做带着发起它的那一轮（`fromTurn`）；`messageId` 是这一轮最近一条输入的平台消息 id，转到后台的调用结束时，结束通知据它引用这条消息。全仓只有这里填写它，工具据此正向判断「这次调用来自由入站消息驱动的回合」，执行守卫据此判发起回合的类别（见 [api-tools](../api/api-tools.md) 与 [plugin-authority](./plugin-authority.md)）。这一轮的人 `people` 按 `originTurnOf` 拼（规则见 [api-authority](../api/api-authority.md)）。`contextWindow` 是这一轮的模型的 `contextLength`。`userId` 是各条输入的物理发言者相同时的那一位，不同时没有；续做的通知不带它，取发起它的那一轮的发言者，这一轮的人同样取那一轮的。存档不保存 `fromTurn`。提示词贡献的 `inputs` 与回合钩子共享同一份输入，贡献可以从 `inputs[i].message.fromTurn` 读到发起轮。
+工具循环每批工具构造 `ToolCallContext` 时，会话、`platform`、`userId`、`people` 与 `inbound` 取 api-authority 的 `originTurnOf`（这一轮此刻已送进模型的输入）：`inbound` 为 `{ source, fromTurn, messageId }`，真人消息的 `source` 为 `undefined`，内部注入为注入方标识；续做带着发起它的那一轮（`fromTurn`）；`messageId` 是这一轮最近一条输入的平台消息 id，转到后台的调用结束时，结束通知据它引用这条消息。全仓只有这里填写它，工具据此正向判断「这次调用来自由入站消息驱动的回合」，执行守卫据此判发起回合的类别（见 [api-tools](../api/api-tools.md) 与 [plugin-authority](./plugin-authority.md)）。这一轮的人 `people` 按 `originTurnOf` 拼（规则见 [api-authority](../api/api-authority.md)）。`contextWindow` 是这一轮的模型的 `contextLength`，`resultMaxTokens` 是它乘 `toolResultMaxRatio`（单条结果至多这么多，超过的截掉）。`userId` 是各条输入的物理发言者相同时的那一位，不同时没有；续做的通知不带它，取发起它的那一轮的发言者，这一轮的人同样取那一轮的。存档不保存 `fromTurn`。提示词贡献的 `inputs` 与回合钩子共享同一份输入，贡献可以从 `inputs[i].message.fromTurn` 读到发起轮。
 
 ## 上下文裁剪算法
 

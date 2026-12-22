@@ -232,7 +232,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
 
   it('读历史的两个 1 级；取消息与附件、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
     const found = {
-      ...pick(await policiesOf(sessionTools), ['session_get_history']),
+      ...pick(await policiesOf(sessionTools), ['session_get_history', 'session_read_message']),
       ...pick(await policiesOf(toolOnebot, {}, onebotOnline), ONEBOT_TAKE),
       ...pick(await policiesOf(memoryHistory, {}, memoryAndModel), ['recent_messages']),
       ...pick(await policiesOf(memoryVector, {}, vectorBackends), ['memory_recall']),
@@ -240,6 +240,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     };
     expect(Object.fromEntries(Object.entries(found).map(([name, p]) => [name, [p.level, p.inScope]]))).toEqual({
       session_get_history: ['owner', 1],
+      session_read_message: ['owner', 1],
       onebot_get_session_history: ['owner', 1],
       onebot_get_msg: ['owner', 0],
       onebot_download_attachment: ['owner', 0],
@@ -304,7 +305,11 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     };
     const image = 'data:image/png;base64,AAAA';
     const guarded = [
-      ...(await guardedOf(sessionTools, { session_get_history: { sessionId: 'zz-other' } }, memoryAndModel)),
+      ...(await guardedOf(
+        sessionTools,
+        { session_get_history: { sessionId: 'zz-other' }, session_read_message: { sessionId: 'zz-other', at: 1 } },
+        memoryAndModel,
+      )),
       ...(await guardedOf(
         toolOnebot,
         {
@@ -499,7 +504,7 @@ describe('声明了 touches 的工具', () => {
         workflow_remove: write,
       },
       mcpClient: { mcp_set_server_enabled: write },
-      sessionTools: { session_get_history: session },
+      sessionTools: { session_get_history: session, session_read_message: session },
       toolOnebot: {
         onebot_download_group_file: session,
         onebot_get_essence_msg_list: session,
