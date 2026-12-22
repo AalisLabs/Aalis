@@ -104,10 +104,10 @@ export interface ProcessService {
   /**
    * 读取 OS 任意本地路径的文件（绕过 storage root 沙箱）。
    *
-   * 仅限于手上拿到“外部推来的本地路径”场景（如 OneBot daemon 推送的附件路径、
+   * 仅限于手上拿到「外部推来的本地路径」场景（如 OneBot daemon 推送的附件路径、
    * 用户选择的外部文件拖拽等），不是 storage 的替代品。
-   * storage 负责“在声明的 root 内读写”（受沙箱约束），
-   * 本接口负责“OS 直通读外部路径”（调用方自行保证安全性）。
+   * storage 负责「在声明的 root 内读写」（受沙箱约束），
+   * 本接口负责「OS 直通读外部路径」（调用方自行保证安全性）。
    * path 可以是本地绝对路径或 file:// URI。
    */
   readExternalFile(path: string, maxBytes?: number): Promise<Uint8Array>;

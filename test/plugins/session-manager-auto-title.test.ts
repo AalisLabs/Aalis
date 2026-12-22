@@ -129,7 +129,7 @@ describe('自动标题按创建来源', () => {
     const group = 'onebot:10000:group:20001';
     const owner = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
     await sm.updateSessionTitle(owner.id, '<已有标题>');
-    const child = await sm.createChildSession(owner.id, { name: '<子任务>' });
+    const child = await sm.createChildSession(owner.id, { name: '<子会话>' });
     await sm.ensureSession('<按 id 建档>', {});
     const emit = (sessionId: string, platform: string) => say(sessionId, '帮我算下装修预算', platform);
 

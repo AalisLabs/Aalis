@@ -173,7 +173,7 @@ function registerImageSender(caps: Caps): void {
     try {
       head = await storage.readFileRange(uri, 0, FILE_HEAD_BYTES);
     } catch (err) {
-      if (isStorageNotFound(err)) return `存储资源不存在: ${uri}`;
+      if (isStorageNotFound(err)) return `存储资源不存在：${uri}`;
       throw err;
     }
     return headRejection(head, kind);
@@ -197,7 +197,7 @@ function registerImageSender(caps: Caps): void {
         function: {
           name: 'preview_image',
           description:
-            '在真正发送前，先让自己"看见"候选图片的实际内容（vision 模型识别）。' +
+            '在真正发送前，先让自己「看见」候选图片的实际内容（vision 模型识别）。' +
             '适用场景：search_images 返回了若干 URL，但标题常常误导/含糊，' +
             '你想从中挑出最符合语境的一张再 send_attachment 发出。' +
             '本工具不发送任何消息，只返回每张图的描述。',
@@ -211,7 +211,7 @@ function registerImageSender(caps: Caps): void {
               },
               hint: {
                 type: 'string',
-                description: '可选：给 vision 模型的关注点提示（例如"这张图里有猫吗"）。',
+                description: '可选：给 vision 模型的关注点提示（例如「这张图里有猫吗」）。',
               },
             },
             required: ['urls'],
@@ -275,11 +275,11 @@ function registerImageSender(caps: Caps): void {
         name: 'send_attachment',
         description:
           '主动向当前会话发送一个附件（图片 / 语音 / 视频 / 文件，仅附件本身，不带文字）。\n' +
-          '使用场景：用户请求"发个表情包"、"发刚才那张图/那段语音给我"、"在网上找张猫的图"、"把做好的网页发给我"等。\n' +
+          '使用场景：用户请求「发个表情包」、「发刚才那张图/那段语音给我」、「在网上找张猫的图」、「把做好的网页发给我」等。\n' +
           'kind 必填，指定附件类型；来源三选一：\n' +
           '  - url：网络资源 URL（http/https）。\n' +
           '  - ref：会话里的附件引用：工具结果里的 ref，或历史消息里 [图片/音频/视频/文件: ... | ref:xxx] 中完整的 xxx，\n' +
-          '    用于"把之前那条附件重发/转发回去"。\n' +
+          '    用于「把之前那条附件重发/转发回去」。\n' +
           '  - path：本机文件：绝对路径，或相对当前目录的路径。\n' +
           'ref 能指向本会话收到或产生的附件；别的会话的附件按这个会话能读到的会话与这一轮的人判。\n' +
           '建议流程（图片）：search_images 拿候选 URL →（有 preview_image 时可先看清内容）→ send_attachment 选其一发出。\n' +

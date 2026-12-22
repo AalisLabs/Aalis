@@ -181,7 +181,7 @@ it('读出来的正文标成外部数据，来源写文件名；名字、类型�
   );
   const out = await handlers.get('read_uploaded_file')!({ ref }, toolContext({ sessionId }));
   expect(out).toBe(
-    `文件: sample.txt\n类型: 文本\n大小: 0.0 KB\n\n${wrapUntrustedContent(text, '上传的文件 sample.txt')}`,
+    `文件：sample.txt\n类型：文本\n大小：0.0 KB\n\n${wrapUntrustedContent(text, '上传的文件 sample.txt')}`,
   );
 });
 it('存储文件达到字节上限仍可读取，超过上限时预检拒绝打开读流', async () => {

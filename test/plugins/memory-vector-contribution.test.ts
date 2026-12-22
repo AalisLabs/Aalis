@@ -629,7 +629,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(block).toContain('标注 Assistant：你自己');
   });
 
-  it('索引侧：带 source 的内部注入（代发任务、定时任务、编排、子任务、平台事件合成的通知）不入向量库', async () => {
+  it('索引侧：带 source 的内部注入（代发任务、定时任务、工作流、子代理、平台事件合成的通知）不入向量库', async () => {
     const { host, store } = await setup({ withMemory: true });
     // 存档把入站的 source 记在归档消息的元数据里（schema-message 的 Source），收录按归档消息判
     const emitArchived = (incoming: IncomingMessage) =>
@@ -654,11 +654,11 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
       source: 'third-party:x',
       triggerType: 'proactive',
     });
-    // 各注入方的真实形态：只认 source 有无，不认来源名字；子任务与好友申请还带着账号，同样不收
+    // 各注入方的真实形态：只认 source 有无，不认来源名字；子代理与好友申请还带着账号，同样不收
     await emitArchived({ content: '定时任务内容', sessionId: 's3', platform: 'onebot', source: 'scheduler' });
-    await emitArchived({ content: 'workflow 派发文本', sessionId: 's4', platform: 'onebot', source: 'workflow:wf1' });
+    await emitArchived({ content: '工作流派发文本', sessionId: 's4', platform: 'onebot', source: 'workflow:wf1' });
     await emitArchived({
-      content: '子任务追问',
+      content: '子代理追问',
       sessionId: 's5',
       platform: 'internal',
       userId: 'parent:p1',

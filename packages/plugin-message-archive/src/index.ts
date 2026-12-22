@@ -487,7 +487,7 @@ function createArchiveService(
     const mentions = extractMentions(working.content);
     if (mentions.length > 0) meta[WellKnownMetadataKeys.Mentions] = mentions;
 
-    // proactive 代发任务（如 workflow agent 节点）：作为 notice 角色 + kind='cross-session-delegation' 落盘，
+    // proactive 代发任务（如工作流的 agent 节点）：作为 notice 角色 + kind='cross-session-delegation' 落盘，
     // 与 plugin-agent 的 buildMessages 保持一致，避免目标会话下次回看历史时
     // 把派发任务误读为「曾经有用户说过这个」。
     //

@@ -10,7 +10,7 @@ import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, viewOf } from './backgroun
 type Tool = Omit<RegisteredTool, 'pluginName'>;
 
 const error = (message: string) => JSON.stringify({ error: message });
-const missing = (id: unknown) => error(`后台任务 "${String(id)}" 不存在`);
+const missing = (id: unknown) => error(`后台任务「${String(id)}」不存在`);
 
 /** 任务连同结束时工具的结果；调用方能看图时带上结果里的图 */
 function withResults(

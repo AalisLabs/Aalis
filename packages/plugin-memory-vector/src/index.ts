@@ -465,7 +465,7 @@ async function run(caps: Caps): Promise<void> {
    * 检索并排序：search 与所在会话 → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序。
    * 所在会话：给了 keep（跨会话召回开着）时先取全库最近的，逐条按会话管理给的取用判定（accessOf）由 keep 定留不留；没给时只留
    * 本会话树，树里每个会话各找一次，由存储只在它的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时树里的
-   * 照样召回到。检索次数是树里的会话数，没有上限（子任务闲置到期由子代理插件删掉）。
+   * 照样召回到。检索次数是树里的会话数，没有上限（子会话闲置到期由子代理插件删掉）。
    * 同模型：queryModelId 取自算查询向量的那个提供者；声明了时只留同模型的向量（存量向量按存量标记
    * 认定模型），未声明时不按模型过滤。
    * 准入：others-only 档过滤 AI 自身发言；存量旧向量无 role 字段，不等于 'assistant'，按对方对待。
@@ -992,7 +992,7 @@ async function run(caps: Caps): Promise<void> {
               type: 'string',
               enum: ['session', 'all'],
               description:
-                'session=只在当前会话、它的父会话和它们派出的子任务里找；all=也找别的会话里取得到的（默认）。' +
+                'session=只在当前会话、它的父会话和它们派出的子会话里找；all=也找别的会话里取得到的（默认）。' +
                 '这个会话关了跨会话召回时只能是 session。',
             },
             contextWindow: {
@@ -1006,7 +1006,7 @@ async function run(caps: Caps): Promise<void> {
               type: 'boolean',
               description:
                 '命中消息来自其他会话时，是否对那个会话也取上下文。' +
-                `默认沿用插件配置（当前=${cfg.contextExpand.crossSession}）；若插件已禁用则本参数传 true 也无效。`,
+                `默认沿用插件配置（当前=${cfg.contextExpand.crossSession}）；若插件已停用则本参数传 true 也无效。`,
             },
           },
           required: ['query'],
@@ -1138,7 +1138,7 @@ async function run(caps: Caps): Promise<void> {
         if (callCtx.signal?.aborted) return JSON.stringify({ error: '调用已中止' });
         const msg = err instanceof Error ? err.message : String(err);
         logger.use.warn(`memory_recall 失败: ${msg}`);
-        return JSON.stringify({ error: `检索失败: ${msg}` });
+        return JSON.stringify({ error: `检索失败：${msg}` });
       }
     },
   });

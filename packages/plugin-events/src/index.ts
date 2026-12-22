@@ -54,7 +54,7 @@ export class Bus implements EventBus {
       } catch (error) {
         // 事件是通知多方：一个监听器失败不连带其他监听器，也不传给发射方
         try {
-          this.logger?.warn(`事件 "${event}" 的监听器抛错（已隔离，来自 ${entry.contextId}）:`, error);
+          this.logger?.warn(`事件「${event}」的监听器抛错（已隔离，来自 ${entry.contextId}）:`, error);
         } catch {
           // 记录失败不影响派发
         }

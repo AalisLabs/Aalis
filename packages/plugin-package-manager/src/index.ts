@@ -136,7 +136,7 @@ type ServiceRegistry = Parameters<typeof servicesBySeat>[0];
  * 正在关（还没定下来，关完可能再起，与在激活同样对待），或 pending 而只是在等（按 api-doctor 的共享判据不缺什么，它要的在启动，
  * 启动后就提供）时，它声明的服务都算；disabled、error、pending 而缺服务与在运行却没登记的，它声明的不算。别的提供者只算此刻
  * 登记着的（宿主的根或别的插件实例，替代得是确定的）。两边的登记都只认 core 的 `liveSeats` 给的登记方，与判缺同一条：
- * 正在关、条目还没撤回的不算。已禁用（disabled / disposed）的依赖者不算，正在关的照算。纯函数，便于单测。
+ * 正在关、条目还没撤回的不算。已停用（disabled / disposed）的依赖者不算，正在关的照算。纯函数，便于单测。
  */
 export function findServiceDependents(
   targetName: string,
@@ -752,7 +752,7 @@ export function createPackageManager(
       registryUrl = runNpm(['config', 'get', 'registry'], deps.projectRoot()).then(({ stdout: out }) => {
         const url = out.trim().replace(/\/+$/, '');
         if (!/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url)) {
-          throw new Error(`npm config get registry 的输出不是 http(s) 地址: ${JSON.stringify(out.trim())}`);
+          throw new Error(`npm config get registry 的输出不是 http(s) 地址：${JSON.stringify(out.trim())}`);
         }
         return url;
       });
@@ -1471,7 +1471,7 @@ export function createPackageManager(
     const held = heldByHost(pluginName);
 
     // ── 闸三：服务依赖者 ──
-    // 某服务没有别的插件正在提供时，卸掉它的提供者会打断 required 该服务的插件（已禁用的不算）。
+    // 某服务没有别的插件正在提供时，卸掉它的提供者会打断 required 该服务的插件（已停用的不算）。
     // 与市场卸载前的预警同一份判定（serviceDependents）。
     const dependents = dependentsOf(pluginName, held);
     if (dependents.length > 0) {

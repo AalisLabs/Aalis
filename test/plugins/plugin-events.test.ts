@@ -133,8 +133,8 @@ describe('监听器之间互相隔离', () => {
     await expect(bus.emit('e')).resolves.toBeUndefined();
     expect(order).toEqual(['a', 'b', 'c']);
     expect(warns).toEqual([
-      ['事件 "e" 的监听器抛错（已隔离，来自 plugin-a）:', boomA],
-      ['事件 "e" 的监听器抛错（已隔离，来自 plugin-b）:', boomB],
+      ['事件「e」的监听器抛错（已隔离，来自 plugin-a）:', boomA],
+      ['事件「e」的监听器抛错（已隔离，来自 plugin-b）:', boomB],
     ]);
   });
 

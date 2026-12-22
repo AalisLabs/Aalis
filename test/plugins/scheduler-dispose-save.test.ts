@@ -93,8 +93,8 @@ it('scheduler 重启之后拿着旧服务对象新建与修改：拒收，旧实
 
   // 已过期的一次性任务：收下的话旧实例下一轮定时器就执行
   const late = { ...job('zz-late'), runAt: new Date(Date.now() - 1000).toISOString() };
-  expect(() => old.addJob(late)).toThrow('计划任务服务已关闭，任务 zz-late 没有收下');
-  expect(() => old.setJob(late)).toThrow('计划任务服务已关闭，任务 zz-late 没有收下');
+  expect(() => old.addJob(late)).toThrow('定时任务服务已关闭，任务 zz-late 没有收下');
+  expect(() => old.setJob(late)).toThrow('定时任务服务已关闭，任务 zz-late 没有收下');
   await new Promise(r => setTimeout(r, 20));
 
   expect(started, '旧实例执行了拒收的任务').toEqual([]);
@@ -133,11 +133,11 @@ describe('动态一次性任务执行途中', () => {
     return { ...s, started, delivering, release };
   }
 
-  it('重载本插件：只执行一次，执行中仍列在计划任务页，新实例的文件不被旧实例盖掉', async () => {
+  it('重载本插件：只执行一次，执行中仍列在定时任务页，新实例的文件不被旧实例盖掉', async () => {
     const s = await boot();
     s.svcOf().addJob({ ...job('zz-once'), runAt: new Date(Date.now() - 1000).toISOString() });
     await s.delivering.promise;
-    expect(s.svcOf().getJobs(), '执行中在计划任务页上显示为在跑').toMatchObject([{ name: 'zz-once', running: true }]);
+    expect(s.svcOf().getJobs(), '执行中在定时任务页上显示为在跑').toMatchObject([{ name: 'zz-once', running: true }]);
 
     let done = false;
     const reloading = Promise.resolve(s.app.plugins.reload(schedulerPlugin.name)).then(() => {

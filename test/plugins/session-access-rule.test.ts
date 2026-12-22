@@ -38,7 +38,7 @@ const W2 = 'session-web00002';
 const W3 = 'session-web00003';
 /** G1 所在窗口里的另一段会话（不同一棵树） */
 const G1B = 'session-g1second';
-/** G1 里派出的子任务 */
+/** G1 里派出的子会话 */
 const CHILD = 'session-child001';
 /** 升级前只记了出生平台、没有聊天窗口的私聊记录 */
 const OLD = 'onebot:10000:private:30003';
@@ -46,7 +46,7 @@ const OLD = 'onebot:10000:private:30003';
 const UNFILED = 'session-unfiled1';
 /** 在空记录下开的子会话 */
 const UNFILED_CHILD = 'session-unfchild';
-/** 不在会话表里：会话表没有的群、编排的一次性会话 */
+/** 不在会话表里：会话表没有的群、工作流的一次性会话 */
 const MISSING = 'onebot:10000:group:29999';
 const WORKFLOW = 'workflow::run1::node1';
 
@@ -265,7 +265,7 @@ const ROWS: Record<string, Row> = {
     global: { passiveScope: [] },
     expected: IN,
   },
-  '自动带进来的按父会话取：群里派出的子任务读别人的私聊，G1 一项不勾时不取': {
+  '自动带进来的按父会话取：群里派出的子会话读别人的私聊，G1 一项不勾时不取': {
     current: CHILD,
     target: PB,
     writes: [atG1('passiveScope', [])],
@@ -327,7 +327,7 @@ const ROWS: Record<string, Row> = {
     action: 'operate',
     expected: { inRange: true, passive: false },
   },
-  '子会话判地址按根会话的窗口：群里派出的子任务操作父群的窗口在范围内': {
+  '子会话判地址按根会话的窗口：群里派出的子会话操作父群的窗口在范围内': {
     current: CHILD,
     target: G1_WINDOW,
     action: 'operate',

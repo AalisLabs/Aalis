@@ -167,7 +167,7 @@ export class LanceDBVectorStore implements VectorStoreService {
       return t;
     }
     const t = await this.db.createTable(this.tableName, [firstRecord]);
-    this.logger?.info(`LanceDB 表 "${this.tableName}" 已创建`);
+    this.logger?.info(`LanceDB 表「${this.tableName}」已创建`);
     return t;
   }
 

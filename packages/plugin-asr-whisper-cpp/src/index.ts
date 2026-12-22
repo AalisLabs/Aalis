@@ -130,7 +130,7 @@ async function materializeAudio(
     const local = await storage.resolveLocalPath?.(data, 'read');
     if (local) return { path: local, cleanup: async () => {} };
   }
-  throw new Error(`不支持的附件来源: ${data.slice(0, 32)}`);
+  throw new Error(`不支持的附件来源：${data.slice(0, 32)}`);
 }
 
 /** 用 ffmpeg 把任意音频转成 whisper 需要的 16kHz mono wav，写到 outLocal。中止时抛中止原因，不按转码失败报 */
@@ -150,7 +150,7 @@ async function toWav16k(
     })
     .catch((err: Error & { result?: { stderr: string } }) => {
       signal.throwIfAborted();
-      throw new Error(`ffmpeg 转码失败: ${(err.result?.stderr ?? err.message).slice(-200)}`);
+      throw new Error(`ffmpeg 转码失败：${(err.result?.stderr ?? err.message).slice(-200)}`);
     });
 }
 
@@ -214,7 +214,7 @@ function buildAsrService(
           .catch((err: Error & { result?: { stderr: string } }) => {
             // 中止不是识别失败：抛中止原因
             signal.throwIfAborted();
-            throw new Error(`whisper-cli 失败: ${(err.result?.stderr ?? err.message).slice(-200)}`);
+            throw new Error(`whisper-cli 失败：${(err.result?.stderr ?? err.message).slice(-200)}`);
           });
         // whisper-cli 在 wav 旁生成 <wav>.txt（即 work 目录内）；读不到时回退 stdout
         let text = '';

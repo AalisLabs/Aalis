@@ -1,5 +1,5 @@
 // ============================================================
-// 编排的定义与运行记录：工作流 = 触发器 + 节点（deps 连成的有向无环图）。节点按 deps 分层并行执行，任一节点失败整次运行失败；
+// 工作流的定义与运行记录：工作流 = 触发器 + 节点（deps 连成的有向无环图）。节点按 deps 分层并行执行，任一节点失败整次运行失败；
 // 节点写了 out 的，结果存进 outputs，供下游的 {{outputs.<out>}} 插值
 // ============================================================
 
@@ -15,7 +15,7 @@ export type TriggerSpec =
   | { type: 'manual' };
 
 interface BaseNodeSpec {
-  /** 节点 id（在这个编排里唯一） */
+  /** 节点 id（在这个工作流里唯一） */
   id: string;
   /** 上游节点的 id；不写即根节点 */
   deps?: string[];
@@ -23,7 +23,7 @@ interface BaseNodeSpec {
   out?: string;
 }
 
-/** 在编排的锚会话里调一个工具；参数里的字符串插值 */
+/** 在工作流的锚会话里调一个工具；参数里的字符串插值 */
 export interface ToolNodeSpec extends BaseNodeSpec {
   type: 'tool';
   tool: string;
@@ -43,7 +43,7 @@ export interface WaitNodeSpec extends BaseNodeSpec {
 }
 
 /**
- * 把指令交给一个子代理或已有会话、等它那一轮的回复，回复是节点的结果。没写 sessionId 时在编排的锚会话下建一个节点子代理；
+ * 把指令交给一个子代理或已有会话、等它那一轮的回复，回复是节点的结果。没写 sessionId 时在工作流的锚会话下建一个节点子代理；
  * 写了时送进那个会话（插值），指向发起这次运行的会话时立即失败
  */
 export interface AgentNodeSpec extends BaseNodeSpec {
@@ -60,7 +60,7 @@ export interface AgentNodeSpec extends BaseNodeSpec {
 export type NodeSpec = ToolNodeSpec | SendMessageNodeSpec | WaitNodeSpec | AgentNodeSpec;
 
 export interface WorkflowDef {
-  /** 编排 id：新定义文件的文件名 */
+  /** 工作流 id：新定义文件的文件名 */
   id: string;
   name?: string;
   description?: string;

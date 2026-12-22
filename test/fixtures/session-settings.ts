@@ -288,7 +288,7 @@ export function recordingLogger(warns: string[], scope = ''): Logger {
 }
 
 /**
- * 启动一个装好会话管理与会话设置的宿主，插件一律按文档登记（配置与禁用标记取自文档）：doc 是宿主配置文档；adapters 各由一个
+ * 启动一个装好会话管理与会话设置的宿主，插件一律按文档登记（配置与停用标记取自文档）：doc 是宿主配置文档；adapters 各由一个
  * 插件提供，插件名为 zz-adapter-<平台>-<序号>；stored 与 places 预置会话表与场所记录，rooms 另预置房间（旧写法 id → 名字，见 rooms
  * 测试件的 seedRooms）；owners 给出时由一个替身 authority
  * 认定这些身份是 owner；models 是 llm 服务的模型（[provider, model]）；save 接宿主配置的落盘；settings 为 false 时不装会话设置；

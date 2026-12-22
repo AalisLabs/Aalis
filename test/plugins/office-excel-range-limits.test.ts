@@ -87,14 +87,14 @@ describe('Excel 区域工具限规模', () => {
   )('%s：超出 Excel 行列上限的地址 %s 报错', async (name, range, extra) => {
     const { tool, docId } = await workbook();
     await expect(callWithin(1000, tool(name), { docId, range, ...extra })).rejects.toThrow(
-      /^单元格地址超出 Excel 的范围（行 1–1048576，列 A–XFD）: /,
+      /^单元格地址超出 Excel 的范围（行 1–1048576，列 A–XFD）：/,
     );
   });
 
   it.each(RANGE_TOOLS)('%s：多于一个冒号的区域（A1:B2:C3）报错，工作表不动', async (name, extra) => {
     const { tool, docId, sheet } = await workbook();
     await expect(callWithin(1000, tool(name), { docId, range: 'A1:B2:C3', ...extra })).rejects.toThrow(
-      '无效的区域: A1:B2:C3',
+      '无效的区域：A1:B2:C3',
     );
     expect(sheet().getCell('A1').isMerged).toBe(false);
     expect(sheet().getCell('A1').font).toBeUndefined();
@@ -147,7 +147,7 @@ describe('Excel 区域工具限规模', () => {
     const list = { type: 'list', values: ['a', 'b'] };
     for (const range of ['XFD1', 'XFC2:XFD3', 'A4:XFD4']) {
       await expect(callWithin(1000, tool('excel_set_validation'), { docId, range, ...list })).rejects.toThrow(
-        `数据验证的区域超出可设的范围（列 A–XFC）: ${range}`,
+        `数据验证的区域超出可设的范围（列 A–XFC）：${range}`,
       );
     }
     for (const address of ['XFD1', 'XFC2', 'A4']) expect(sheet().getCell(address).dataValidation).toBeUndefined();
@@ -192,7 +192,7 @@ describe('Excel 打开的工作簿合计限规模', () => {
     expect(sheet().getCell('VD62').value).toEqual({ formula: '1+1' });
     for (const cell of ['A0', 'A1048577', 'XFE1']) {
       await expect(callWithin(1000, tool('excel_set_formula'), { docId, cell, formula: '1+1' })).rejects.toThrow(
-        /^单元格地址超出 Excel 的范围（行 1–1048576，列 A–XFD）: /,
+        /^单元格地址超出 Excel 的范围（行 1–1048576，列 A–XFD）：/,
       );
     }
   });

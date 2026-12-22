@@ -3,7 +3,7 @@ import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  hostPath: '这里要写 storage URI（<根名>:/<路径>，如 {example}），不能写本机路径 "{path}"',
+  hostPath: '这里要写 storage URI（<根名>:/<路径>，如 {example}），不能写本机路径「{path}」',
 } as const;
 export type Source = typeof SOURCE;
 

@@ -299,7 +299,7 @@ export interface IncomingMessage {
    * - 'immediate' 被点名：群聊中被 @/名字主动触发，或指令接着走的那条（私聊里也是）（userId 是主发言者）
    * - 'interval'  群聊中没点名、因消息频率/活跃度被挑中（提示词按无明确主发言者写；这一轮的人照旧是发言者）
    * - 'idle'      空闲自动触发（无 userId / 无主发言者）；存档不落档，agent 以 system 指令块交给模型
-   * - 'proactive' 系统代发给 agent 的任务指令，如 workflow 的 agent 节点（content 是任务描述而非用户消息）
+   * - 'proactive' 系统代发给 agent 的任务指令，如工作流的 agent 节点（content 是任务描述而非用户消息）
    * 未设置时下游插件按 'direct' 兼容处理。
    */
   triggerType?: 'direct' | 'immediate' | 'interval' | 'idle' | 'proactive';
@@ -310,15 +310,15 @@ export interface IncomingMessage {
    * 代谁执行（与 platform/userId 解耦）：注入方写的这一轮的人，平台与账号（账号不为空串），不带等级。取这条输入的人时优先于
    * 发言者（api-authority 的 peopleOf），权限服务每次判时按名单里各人此刻的等级与权限组裁决。
    * - platform/userId 是消息的物理来源（路由与发言者），写归档、做用户档案与关系；
-   * - 定时任务、编排等注入方在建立时记下那一轮的人，触发时写在这里；不由模型在工具参数里指定，免得提权；
+   * - 定时任务、工作流等注入方在建立时记下那一轮的人，触发时写在这里；不由模型在工具参数里指定，免得提权；
    * - 不给时这条输入的人是发言者（没有发言者的没有人）；给空列表即没有人：权限服务按 0 级裁决、永不视为 owner，不延续某次调用
    *   的宿主通知等没有人的注入写空列表。
    * 带 {@link IncomingMessage.fromTurn} 的消息不设此字段，这条输入的人取它的 people。
    */
   people?: ReadonlyArray<{ platform: string; userId: string }>;
   /**
-   * 发起它的那一轮：续做（如后台任务的结束通知）与子任务（任务消息与追问）的消息带着发起它的那次调用所在那一轮的事实，权限服务
-   * 按那一轮判续做与子任务这一轮的类别，这条输入的人取它的 people（agent 经 api-authority 的 originTurnOf 拼工具调用上下文）。
+   * 发起它的那一轮：续做（如后台任务的结束通知）与子代理（任务消息与追问）的消息带着发起它的那次调用所在那一轮的事实，权限服务
+   * 按那一轮判续做与子代理这一轮的类别，这条输入的人取它的 people（agent 经 api-authority 的 originTurnOf 拼工具调用上下文）。
    * 只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`），只在那次调用在入站回合里时填，不由模型给。
    * 提示词贡献的 inputs 与回合钩子共享这条消息，可以读到 fromTurn。存档不保存此字段。
    */
@@ -461,7 +461,7 @@ export function recordedStamps(
 
 /**
  * 这条输入点名了她：真人输入（不带 source）的触发类型为 direct 或 immediate，没有触发类型的（没经触发判定）按 direct 算。带来源的
- * 注入（定时任务、编排、各种通知）不是谁在跟她说话，不算点名。焦点指引、排着开的一轮的说明、档案与关系子图都按它判
+ * 注入（定时任务、工作流、各种通知）不是谁在跟她说话，不算点名。焦点指引、排着开的一轮的说明、档案与关系子图都按它判
  */
 export function wasAddressed({
   source,
@@ -513,7 +513,7 @@ export type OutboundDeliveryResult =
 /**
  * 发起方等待传输确认的上限。适配器自身的发送可能更久（如 OneBot 先下载附件落盘、再逐条发出，下载与每条的回执各等 30 秒），
  * 超过上限时发起方应报「未确认、请勿重发」而不是失败；上限只为不带回合中止信号的调用方
- * （MCP 服务端、workflow）不至于一等两三分钟。
+ * （MCP 服务端、工作流）不至于一等两三分钟。
  */
 export const DELIVERY_WAIT_MS = 90_000;
 
@@ -717,7 +717,7 @@ declare module '@aalis/api-events' {
  * 已知的 Message.kind 语义常量。第三方插件可使用新值；本表仅作为框架内的契约。
  *
  * - `EventMarker`：纯 UI/控制标记（如对话压缩分隔条、不是她回复的出站文字）。LLM 出口与抽取均应排除。
- * - `CrossSessionDelegation`：代发任务——triggerType 为 proactive 的入站消息（如 workflow 的 agent 节点）归档时标的 kind。
+ * - `CrossSessionDelegation`：代发任务——triggerType 为 proactive 的入站消息（如工作流的 agent 节点）归档时标的 kind。
  * - `OutboundImage`：发出的图片占位（content 为 attachment ref 标签，记法见 {@link outboundMediaMessage}）。
  * - `OutboundAudio`：发出的音频占位。
  * - `OutboundVideo`：发出的视频占位。
@@ -992,7 +992,7 @@ export const DIRECTIVE_KINDS: ReadonlyArray<string> = [
 
 /**
  * 会话历史里的一条是不是真人的发言：入站记成的 user（平台事件合成的入站也是），且不带来源（元数据的 Source）。带来源的是
- * 子任务、工作流、定时任务、好友与入群申请这类内部注入，注入方不是谁在会话里说话。存档按入站的 `source` 记 Source，
+ * 子代理、工作流、定时任务、好友与入群申请这类内部注入，注入方不是谁在会话里说话。存档按入站的 `source` 记 Source，
  * 与按入站判的一方（`!incoming.source`）是同一个判据
  */
 export function isPersonSpeech(message: Message): boolean {

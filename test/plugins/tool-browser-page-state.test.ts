@@ -431,9 +431,9 @@ it('读取元素优先用可见文字，SVG 取文本内容，缺失时才报未
   expect(await read('text')).toContain('销售额');
   expect(await read('p')).toContain('可见');
   expect(await read('g')).not.toContain('未找到元素');
-  expect(await call('get_text', { pageId, selector: '#missing' })).toEqual({ error: '未找到元素: #missing' });
-  document.body.innerHTML = '<svg><text id="missing">未找到元素: #missing</text></svg>';
-  expect(await read('#missing')).toContain('未找到元素: #missing');
+  expect(await call('get_text', { pageId, selector: '#missing' })).toEqual({ error: '未找到元素：#missing' });
+  document.body.innerHTML = '<svg><text id="missing">未找到元素：#missing</text></svg>';
+  expect(await read('#missing')).toContain('未找到元素：#missing');
 });
 
 it.each([
@@ -519,7 +519,7 @@ it.each(['甲', '甲乙'])('输入「%s」期间焦点移走时，余下的字�
 
 it('输入框不存在时返回选择器，不向页面发键', async () => {
   const { type, inputs, pressed } = await setup();
-  expect(await type('#missing')).toEqual({ error: '未找到元素: #missing' });
+  expect(await type('#missing')).toEqual({ error: '未找到元素：#missing' });
   expect(inputs).toEqual({});
   expect(pressed).toEqual([]);
 });

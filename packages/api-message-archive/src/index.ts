@@ -160,7 +160,7 @@ export interface SpeakerDeps {
 /**
  * 入站消息归档文本的说话人，交给 schema-message 的 buildIncomingContent 加前缀；存档、触发判定与 agent 的兜底正文都按它，
  * 判定方看到的当前消息与存档逐字一致。依次：
- * 1. 带 source 的（子任务、定时任务、编排、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
+ * 1. 带 source 的（子代理、定时任务、工作流、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
  * 2. 根会话的受众只有 owner（api-session-manager 的 roomClass 为 owner-only）时不给；
  * 3. 从别的平台往房间里插话（入口平台不是根会话的出生平台）、发言者是 owner 时，给 owner 在
  *    出生平台登记的账号，没登记时给这条消息自己的身份；

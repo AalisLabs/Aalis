@@ -18,8 +18,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 不带 alias 的 authorize 问的是「这个名字」：这个名字此刻登记着的每一条各按自己的 alias 判（带 hash 的覆盖、组条目、禁用规则与
-// 不带 hash 的写法），全部过了才算过。权限页写的都是带 hash 的写法，范围外记录的裁决与编排节点送进已有会话前的判定不带 alias，
-// 照这样判才认得到页上的改动。下面的调用照搬 memory-vector 与 subagent 编排里的写法。
+// 不带 hash 的写法），全部过了才算过。权限页写的都是带 hash 的写法，范围外记录的裁决与工作流节点送进已有会话前的判定不带 alias，
+// 照这样判才认得到页上的改动。下面的调用照搬 memory-vector 与 subagent 工作流里的写法。
 // ════════════════════════════════════════════════════════════
 
 const onebot = (id: string) => ({ platform: 'onebot', userId: id });
@@ -52,7 +52,7 @@ describe('只有一条登记：与带上它的 alias 判的相同，页上的改
     expect(m.authorize([onebot('u1')], { capability: 'tool:memory_recall', level: 'owner' })).toBeNull();
   });
 
-  it('页上把 session_send 的普通门槛调到 2：编排节点按改过的门槛判', () => {
+  it('页上把 session_send 的普通门槛调到 2：工作流节点按改过的门槛判', () => {
     const m = manager({ authorityOverrides: { [sendAlias]: { level: 2 } } }, send);
     m.setUserLevel(onebot('u2'), 2);
     expect(

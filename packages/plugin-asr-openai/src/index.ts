@@ -99,7 +99,7 @@ async function attachmentBytes(
   if (data.startsWith('file://') || data.startsWith('/')) return proc.readExternalFile(data);
   if (isWebUrl(data)) return downloadAudio(network, data, signal);
   if (isStorageUri(data)) return (await storage.readFile(data)) as Uint8Array;
-  throw new Error(`不支持的附件来源: ${data.slice(0, 32)}`);
+  throw new Error(`不支持的附件来源：${data.slice(0, 32)}`);
 }
 
 /** 上传给接口的文件：文件名 `audio.<判定出的扩展名>`，类型取判定结果；接口不接受的格式报错 */
@@ -179,7 +179,7 @@ function buildAsrService(
       if (!resp.ok) {
         const text = await resp.text().catch(() => '');
         // 上游可能回整页 HTML 错误页：报错只带前 200 个字
-        throw new Error(`Whisper API 失败 ${resp.status}: ${text.slice(0, 200)}`);
+        throw new Error(`Whisper API 失败 ${resp.status}：${text.slice(0, 200)}`);
       }
       const data = (await resp.json()) as {
         text: string;

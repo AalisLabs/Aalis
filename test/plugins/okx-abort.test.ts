@@ -159,7 +159,7 @@ describe('改变状态的请求没拿到确切结果', () => {
     const body = JSON.stringify({ code: '51000', msg: 'Parameter sz error', data: [] });
     const { call } = await boot({}, async () => new Response(body));
     expect(errorOf(await call('okx_place_order', ORDER, new AbortController().signal))).toBe(
-      'OKX API 错误 [51000]: Parameter sz error',
+      'OKX API 错误 [51000]：Parameter sz error',
     );
   });
 

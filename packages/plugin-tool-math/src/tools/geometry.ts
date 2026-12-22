@@ -15,7 +15,7 @@ export function registerGeometryTools(tools: BoundTools): void {
       function: {
         name: 'math_geometry',
         description:
-          '几何计算工具。支持: distance(两点距离)、midpoint(中点)、triangle_area(三角形面积)、circle(圆的面积/周长)、rectangle(矩形面积/周长)、sphere(球体积/表面积)、cylinder(圆柱体积/表面积)、cone(圆锥体积/表面积)、polygon_area(多边形面积-Shoelace公式)、angle_between_vectors(向量夹角)、line_intersection(两直线交点)、point_to_line_distance(点到直线距离)',
+          '几何计算工具。支持：distance(两点距离)、midpoint(中点)、triangle_area(三角形面积)、circle(圆的面积/周长)、rectangle(矩形面积/周长)、sphere(球体积/表面积)、cylinder(圆柱体积/表面积)、cone(圆锥体积/表面积)、polygon_area(多边形面积-Shoelace公式)、angle_between_vectors(向量夹角)、line_intersection(两直线交点)、point_to_line_distance(点到直线距离)',
         parameters: {
           type: 'object',
           properties: {
@@ -228,7 +228,7 @@ export function registerGeometryTools(tools: BoundTools): void {
         }
 
         default:
-          return JSON.stringify({ error: `未知操作: ${op}` });
+          return JSON.stringify({ error: `未知操作：${op}` });
       }
     }),
   });

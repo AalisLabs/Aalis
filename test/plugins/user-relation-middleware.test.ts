@@ -232,9 +232,9 @@ describe('plugin-user-relation: middleware', () => {
     expect(
       String(content)
         .split('\n')
-        .find(line => line.includes('参与者:'))
+        .find(line => line.includes('参与者：'))
         ?.trim(),
-    ).toBe('└ 参与者: u3(participant), u2(participant)');
+    ).toBe('└ 参与者：u3(participant), u2(participant)');
   });
 
   it('一轮两条点名的输入：两位的子图合在一块里，各人的小节标题注明是谁', async () => {
@@ -317,7 +317,7 @@ describe('plugin-user-relation: middleware', () => {
     ).toBe(present);
   });
 
-  it('实体别名 → 注入显示「（别名: …）」', async () => {
+  it('实体别名 → 注入显示「（别名：…）」', async () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
     const ent = await service.createEntity({
@@ -339,7 +339,7 @@ describe('plugin-user-relation: middleware', () => {
     });
     const injected = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/user-relation'));
     const content = typeof injected?.content === 'string' ? injected.content : '';
-    expect(content).toContain('别名:');
+    expect(content).toContain('别名：');
     expect(content).toContain('Civ6');
   });
 

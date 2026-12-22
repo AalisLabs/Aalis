@@ -275,7 +275,7 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
       '共 1 条匹配（关键词：星4）',
       '',
       '#14 《星4》  by undefined',
-      '  分类：X | BPM: null | 版本：21000',
+      '  分类：X | BPM：null | 版本：21000',
     ];
     expect(await tool('maimai_search_song', { keyword: '星4' })).toBe(songs.join('\n'));
     expect(await command('maimai.song', ['星4'], ['zh-CN'])).toBe(songs.join('\n'));

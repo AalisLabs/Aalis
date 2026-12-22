@@ -12,7 +12,7 @@ const SOURCE = {
   sourceLanguagePrompt: '原文语言（zh-CN 或 en）',
   displayNamePrompt: '显示名',
   toolPrompt: '注册 AI 工具？',
-  commandPrompt: '注册斜杠命令？',
+  commandPrompt: '注册斜杠指令？',
   pagePrompt: '提供 WebUI 页面？',
   framePrompt: '页面用自带前端？',
   sessionSettingPrompt: '声明可按会话设的配置项？',

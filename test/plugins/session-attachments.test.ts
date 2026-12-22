@@ -534,7 +534,7 @@ describe('说明', () => {
 
   it('群改名（场所改名）：群与它的子会话的说明都改写', async () => {
     const { attachments, files, sm } = await boot({ rooms: { [GROUP]: '<旧群名>' } });
-    const child = await sm.createChildSession(GROUP, { name: '<子任务>' });
+    const child = await sm.createChildSession(GROUP, { name: '<子会话>' });
     await attachments.write(GROUP, { kind: 'image', bytes: PNG }, { from: 'onebot' });
     await attachments.write(child.id, { kind: 'image', bytes: PNG }, { from: 'onebot' });
     expect(readmeOf(files, GROUP)).toContain('场所：<旧群名>（聊天窗口）');

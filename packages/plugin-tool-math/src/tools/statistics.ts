@@ -21,7 +21,7 @@ export function registerStatisticsTools(tools: BoundTools): void {
       function: {
         name: 'math_statistics',
         description:
-          '对数值数组执行统计分析。支持的操作: summary(综合统计)、mean(均值)、median(中位数)、mode(众数)、variance(方差)、stdev(标准差)、percentile(百分位数)、correlation(皮尔逊相关系数)、linear_regression(线性回归)、zscore(Z分数标准化)、describe(描述性统计)',
+          '对数值数组执行统计分析。支持的操作：summary(综合统计)、mean(均值)、median(中位数)、mode(众数)、variance(方差)、stdev(标准差)、percentile(百分位数)、correlation(皮尔逊相关系数)、linear_regression(线性回归)、zscore(Z分数标准化)、describe(描述性统计)',
         parameters: {
           type: 'object',
           properties: {

@@ -17,7 +17,7 @@ function checks(webui: BoundWebui) {
   // 动作的输入按声明的字段推出；行动作收到 rowKey，页面动作收不到；数据源按组件种类给返回形状
   webui.definePage({
     key: 'jobs',
-    title: '计划任务',
+    title: '定时任务',
     actions: {
       pause: {
         label: '暂停',

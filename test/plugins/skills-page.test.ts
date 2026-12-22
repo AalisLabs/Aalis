@@ -224,7 +224,7 @@ describe('技能的设置页', () => {
     const reply = await pages.act('skills', 'promoteSkill', { rowKey: proj });
     expect(toSource(reply)).toEqual({
       status: 500,
-      body: { error: `提升技能 zz-proj 失败: EACCES: permission denied, rename '${proj}'` },
+      body: { error: `提升技能 zz-proj 失败：EACCES: permission denied, rename '${proj}'` },
     });
     expect((await pages.data<Array<{ dir: string }>>('skills', 'skills')).map(row => row.dir)).toContain(proj);
   });
@@ -243,12 +243,12 @@ describe('技能的设置页按读者的语言', () => {
     en: {
       files: 'Scripts 1 / References 1 / Assets 2',
       assets: 'a.json, b.json',
-      deleteFailed: 'Failed to delete the skill directory',
+      deleteFailed: (path: string) => `Failed to delete the skill directory ${path}: EACCES`,
     },
     'zh-CN': {
       files: '脚本 1 / 引用 1 / 资源 2',
       assets: 'a.json、b.json',
-      deleteFailed: '删除技能目录失败',
+      deleteFailed: (path: string) => `删除技能目录失败 ${path}：EACCES`,
     },
   };
 
@@ -262,8 +262,6 @@ describe('技能的设置页按读者的语言', () => {
     const detail = await pages.data<Array<{ value: string }>>('skills', 'skill', { rowKey: demo });
     expect(renderIn(detail.at(-1)?.value, language), '详情末项是资源').toBe(expected.assets);
     const failed = await pages.act('skills', 'deleteSkill', { rowKey: demo });
-    expect(renderIn((failed.body as { error: string }).error, language)).toContain(
-      `${expected.deleteFailed} ${demo}: EACCES`,
-    );
+    expect(renderIn((failed.body as { error: string }).error, language)).toContain(expected.deleteFailed(demo));
   });
 });

@@ -26,7 +26,7 @@ export interface IdleCaps {
 }
 
 const DEFAULT_PROMPT =
-  '当前会话已长时间无消息，请根据人设主动开启一个轻松的话题或问候。不要提及"系统提示"或表明你是被触发发言的。';
+  '当前会话已长时间无消息，请根据人设主动开启一个轻松的话题或问候。不要提及「系统提示」或表明你是被触发发言的。';
 
 function buildIdleMessage(sessionId: string, platform: string, prompt: string): IncomingMessage {
   return {

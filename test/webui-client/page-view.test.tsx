@@ -61,7 +61,7 @@ const SUMMARY = [
   { label: '最近一次', value: '周报' },
 ];
 
-/** 计划任务页的 REST：页面表、布局记录、各组件的数据；extra 覆盖或补充 */
+/** 定时任务页的 REST：页面表、布局记录、各组件的数据；extra 覆盖或补充 */
 function jobsRest(extra: FakeRest = {}): FakeRest {
   return {
     '/api/pages': { pages: [JOBS, RELATIONS, SETTINGS_PAGE] },

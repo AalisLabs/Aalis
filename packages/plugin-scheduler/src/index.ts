@@ -50,7 +50,7 @@ interface SchedulerJobConfig {
   /**
    * 代谁执行：建任务那一轮的人，每项写 `平台:账号`（按第一个冒号拆，平台与账号都不为空），与 `platform` 解耦。触发时拆回
    * 身份交给消息的 `people`，那一轮的等级与权限组按名单里各人触发那一刻的现查。
-   * - 计划任务页新建：取页面调用者；模型调用工具创建：取这次调用那一轮的人，没有人时是空列表
+   * - 定时任务页新建：取页面调用者；模型调用工具创建：取这次调用那一轮的人，没有人时是空列表
    * - 静态 yaml jobs：不写为 `['webui:console']`（owner，因为编辑配置文件本身就是 owner 行为），写 `[]` 即匿名；有一项写错
    *   是配置错误，这条任务不载入
    * - 持久化文件里没有或写坏的：按匿名载入（带启动 warning，便于审计）
@@ -61,7 +61,7 @@ interface SchedulerJobConfig {
   /** 发送给 Agent 的消息内容 */
   content: string;
   /**
-   * 内容是 people 亲手写下的：到点的消息声明 ownerApproved，里面的指令照常解析。配置文件里的任务与计划任务页交来的都算；模型
+   * 内容是 people 亲手写下的：到点的消息声明 ownerApproved，里面的指令照常解析。配置文件里的任务与定时任务页交来的都算；模型
    * 写的不算，不给即不算，指令只当普通消息交给她
    */
   ownerApproved?: boolean;
@@ -339,7 +339,7 @@ function scheduleInput(input: Pick<JobInput, 'cron' | 'interval' | 'delaySeconds
   return { runAt: runAt!.trim() };
 }
 
-/** 单个会话最多几个计划任务（防资源耗尽）；编辑已有任务不计入 */
+/** 单个会话最多几个定时任务（防资源耗尽）；编辑已有任务不计入 */
 const MAX_JOBS_PER_SESSION = 20;
 
 // ──────────── 插件入口 ────────────
@@ -354,7 +354,7 @@ const uses = {
    * 它下线时随之停下、重新上线后重新读回
    */
   storage,
-  /** 计划任务页的登记口；无 WebUI 时调度照常运行 */
+  /** 定时任务页的登记口；无 WebUI 时调度照常运行 */
   webui: optional(webuiServer),
   /**
    * 认调用所在的会话是不是子会话（在子会话里建任务要写明目标），问目标会话删过没有（见 targetDeleted）；没有会话管理就没有子会话，
@@ -436,7 +436,7 @@ async function run(caps: Caps): Promise<void> {
     onError: err => logger.use.warn(`持久化任务失败: ${err}`),
   });
   /**
-   * 拒写期间新建或改动的任务只在内存、重启即失：回执末尾如实注明（AI 工具与计划任务页同一附注，工具取原文），
+   * 拒写期间新建或改动的任务只在内存、重启即失：回执末尾如实注明（AI 工具与定时任务页同一附注，工具取原文），
    * 文件正常时没有
    */
   const persistNote = (): TextRef | undefined => (writes.refused ? t('notPersisted', { uri: persistUri }) : undefined);
@@ -453,7 +453,7 @@ async function run(caps: Caps): Promise<void> {
    */
   const onceFired = persisted.onceFired;
 
-  // ── 计划任务页：动作是本次激活的闭包，直接操作本插件自己的调度表；登记随激活撤回 ──
+  // ── 定时任务页：动作是本次激活的闭包，直接操作本插件自己的调度表；登记随激活撤回 ──
 
   /**
    * 新建与编辑共用：调度方式恰好一个（四者是互不相容的定时语义，多填时取哪个都是猜），与 scheduler_create_job
@@ -678,7 +678,7 @@ async function run(caps: Caps): Promise<void> {
         if (!hasPeople) {
           // 没有名单或写坏的一律降为**匿名**（空名单），绝不补 owner：此处补 owner 即等于给它开一条提权通道。
           // 「创建者未知」不等于「创建者是 owner」。
-          logger.use.warn(`持久化任务 "${j.name}" 没有执行身份（people）或写坏了，已按匿名（最低权限）运行`);
+          logger.use.warn(`持久化任务「${j.name}」没有执行身份（people）或写坏了，已按匿名（最低权限）运行`);
         }
         return {
           name: j.name,
@@ -751,7 +751,7 @@ async function run(caps: Caps): Promise<void> {
     if (lastTrigger != null && due - lastTrigger < cfg.limits.minIntervalMinutes * 60_000) {
       // 积压的触发也已到点，此刻都在限频期内，不能留到下一轮结束再投。
       rt.pendingTicks = 0;
-      logger.use.warn(`任务 "${jobName}" 距上次投递不足 ${cfg.limits.minIntervalMinutes} 分钟，跳过本次投递`);
+      logger.use.warn(`任务「${jobName}」距上次投递不足 ${cfg.limits.minIntervalMinutes} 分钟，跳过本次投递`);
       return false;
     }
 
@@ -841,7 +841,7 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 初始化所有任务 ──
 
-  /** 不会运行的任务的提示与原因（计划任务页的状态与 scheduler_list_jobs 也看它） */
+  /** 不会运行的任务的提示与原因（定时任务页的状态与 scheduler_list_jobs 也看它） */
   type Unscheduled = { notice: NoticeHandle; reason: string | TextRef };
   /** cron 订阅不上、固定间隔无效，永远不会运行的任务各一条提示：任务重排或删掉时撤回 */
   const unscheduled = new Map<string, Unscheduled>();
@@ -908,7 +908,7 @@ async function run(caps: Caps): Promise<void> {
     } else dropDeleted([rt]);
     return true;
   }
-  /** 发「没有排上」的提示：配置文件里的任务写去配置里改，别的写去计划任务页编辑，带出原因 */
+  /** 发「没有排上」的提示：配置文件里的任务写去配置里改，别的写去定时任务页编辑，带出原因 */
   function markUnscheduled(name: string, reason: string | TextRef): void {
     const fromConfig = configJobNames.has(name);
     unscheduled.set(name, {
@@ -952,7 +952,7 @@ async function run(caps: Caps): Promise<void> {
 
     // 一次性任务不支持暂停。存档里带 paused 时告警并按未暂停处理。
     if (!problem && jobCfg.runAt && jobCfg.paused) {
-      logger.use.warn(`任务 "${jobCfg.name}" 是一次性任务却带 paused，暂停对其无可用语义；已按未暂停处理`);
+      logger.use.warn(`任务「${jobCfg.name}」是一次性任务却带 paused，暂停对其无可用语义；已按未暂停处理`);
       jobCfg.paused = false;
     }
 
@@ -1069,7 +1069,7 @@ async function run(caps: Caps): Promise<void> {
     configJobNames.add(job.name);
     if (job.people !== undefined && parsePeople(job.people) === undefined) {
       // 写错了一项：写执行身份通常是为了降权，补成 owner 与作者意图相反，丢掉这一项又可能把名单变成别人，所以这条不载入
-      logger.use.error(`任务 "${job.name}" 的 people 有一项不是「平台:账号」（平台与账号都不能空）；这条任务没有载入`);
+      logger.use.error(`任务「${job.name}」的 people 有一项不是「平台:账号」（平台与账号都不能空）；这条任务没有载入`);
       webui.use.notify({
         id: `unscheduled:${job.name}`,
         level: 'error',
@@ -1084,9 +1084,9 @@ async function run(caps: Caps): Promise<void> {
     // 本次运行不安排。改了 runAt 的对不上记录，算新的一次
     const settled = !!job.runAt && job.enabled && (writes.refused || onceFired.get(job.name) === job.runAt);
     if (settled && writes.refused) {
-      logger.use.warn(`一次性任务 "${job.name}" 执行过没有无从判断（持久化文件读不出），本次运行不安排`);
+      logger.use.warn(`一次性任务「${job.name}」执行过没有无从判断（持久化文件读不出），本次运行不安排`);
     } else if (settled) {
-      logger.use.info(`一次性任务 "${job.name}"（runAt: ${job.runAt}）已执行过，不再执行`);
+      logger.use.info(`一次性任务「${job.name}」（runAt: ${job.runAt}）已执行过，不再执行`);
     }
     initJob(settled ? { ...resolved, enabled: false } : resolved);
   }
@@ -1306,9 +1306,9 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'scheduler_create_job',
         description:
-          '创建一个新的定时/周期/一次性自主行动计划。务必按"用户意图"选择参数：\n' +
+          '创建一个新的定时/周期/一次性自主行动计划。务必按「用户意图」选择参数：\n' +
           '  - interval=N → 每 N 秒重复执行（循环任务，不会自动停）；\n' +
-          '  - delaySeconds=N → N 秒后执行一次后自动停止（"X 分钟后提醒我"用这个）；\n' +
+          '  - delaySeconds=N → N 秒后执行一次后自动停止（「X 分钟后提醒我」用这个）；\n' +
           '  - runAt="2026-05-19T15:46:44+08:00" → 指定 ISO 时间执行一次后停止；\n' +
           `  - cron="0 9 * * *" → 按 cron 周期重复（每天 9 点之类），时刻按服务所在的时区（${Intl.DateTimeFormat().resolvedOptions().timeZone}）算。\n` +
           '四者互斥、必须恰好提供一个。不传 sessionId 和 platform 时，默认使用当前会话。',
@@ -1322,12 +1322,12 @@ async function run(caps: Caps): Promise<void> {
             },
             interval: {
               type: 'number',
-              description: '固定间隔秒数，到点重复触发（循环任务，永不停）。要"X 秒后只提醒一次"请用 delaySeconds。',
+              description: '固定间隔秒数，到点重复触发（循环任务，永不停）。要「X 秒后只提醒一次」请用 delaySeconds。',
             },
             delaySeconds: {
               type: 'number',
               description:
-                '相对延迟秒数：从现在起 N 秒后执行一次，执行后自动停止。最适合"X 分钟/秒后提醒我"这类自然语言诉求。',
+                '相对延迟秒数：从现在起 N 秒后执行一次，执行后自动停止。最适合「X 分钟/秒后提醒我」这类自然语言诉求。',
             },
             runAt: {
               type: 'string',
@@ -1335,7 +1335,7 @@ async function run(caps: Caps): Promise<void> {
             },
             sessionId: {
               type: 'string',
-              description: '任务消息发往的会话 ID。不传则默认使用当前会话（子任务里必须传）。',
+              description: '任务消息发往的会话 ID。不传则默认使用当前会话（子会话里必须传）。',
             },
             platform: { type: 'string', description: '目标平台标识。不传则默认使用当前平台。' },
             content: { type: 'string', description: '届时发送给自己的指令/提示内容' },
@@ -1366,14 +1366,14 @@ async function run(caps: Caps): Promise<void> {
         const root = rootSessionOf(here, id => sessionManager.use.getSession(id));
         const candidate = root ? `；要发回根会话，sessionId 写 "${root.id}"` : '';
         return JSON.stringify({
-          error: `在子任务里建定时任务必须写明目标会话 sessionId：子任务的会话删掉时，指着它的定时任务随之删掉${candidate}`,
+          error: `在子会话里建定时任务必须写明目标会话 sessionId：子会话删掉时，指着它的定时任务随之删掉${candidate}`,
         });
       }
       const sessionId = target || callCtx.sessionId;
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'operate')]);
       if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       // 安全关键：执行身份强制取这次调用那一轮的人（工具调用上下文的 people），不从 args 读取：即使 LLM 在 prompt 中尝试
-      // 伪造身份也会被忽略。代人执行的回合（如子任务链、workflow 或定时任务驱动的）就是被代的人；没有人的一轮建的任务按
+      // 伪造身份也会被忽略。代人执行的回合（如子代理链、工作流或定时任务驱动的）就是被代的人；没有人的一轮建的任务按
       // 匿名运行，实现权限的自然传递与不可提升
       const job: JobConfig = {
         name,
@@ -1387,7 +1387,7 @@ async function run(caps: Caps): Promise<void> {
       const existing = runtimes.get(job.name);
       if (existing) {
         const busy = runningOneShot(existing);
-        return JSON.stringify({ error: busy ? toSource(busy) : `任务 "${job.name}" 已存在` });
+        return JSON.stringify({ error: busy ? toSource(busy) : `任务「${job.name}」已存在` });
       }
       if (!isOwner(callCtx.people)) {
         const over = overLimit(job, callCtx.people);
@@ -1407,7 +1407,7 @@ async function run(caps: Caps): Promise<void> {
       const note = persistNote();
       return JSON.stringify({
         ok: true,
-        message: `任务 "${job.name}" 已创建 (${scheduleDesc})，目标会话: ${job.sessionId} (${job.platform})${note ? `；${toSource(note)}` : ''}`,
+        message: `任务「${job.name}」已创建 (${scheduleDesc})，目标会话：${job.sessionId} (${job.platform})${note ? `；${toSource(note)}` : ''}`,
       });
     },
   });
@@ -1419,7 +1419,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'scheduler_list_jobs',
         description:
-          '列出计划任务及其状态，支持按名称关键词、启用状态过滤与分页。任务多时务必使用 keyword 或翻页（offset+limit）避免返回过多数据。翻页：下次调用传 offset = 上次 offset + limit，直到返回的 has_more=false。没排上、不会运行的任务带 unscheduled，写明原因。',
+          '列出定时任务及其状态，支持按名称关键词、启用状态过滤与分页。任务多时务必使用 keyword 或翻页（offset+limit）避免返回过多数据。翻页：下次调用传 offset = 上次 offset + limit，直到返回的 has_more=false。没排上、不会运行的任务带 unscheduled，写明原因。',
         parameters: {
           type: 'object',
           properties: {
@@ -1525,14 +1525,14 @@ async function run(caps: Caps): Promise<void> {
     });
   }
 
-  registerOperation('scheduler_remove_job', 'delete', '删除一个计划任务。', service.removeJob);
+  registerOperation('scheduler_remove_job', 'delete', '删除一个定时任务。', service.removeJob);
   registerOperation(
     'scheduler_pause_job',
     'pause',
-    '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能用本工具暂停：要改时间就先用 scheduler_remove_job 删掉，再用 scheduler_create_job 按新时间建；不要了就删除。',
+    '暂停一个正在运行的定时任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能用本工具暂停：要改时间就先用 scheduler_remove_job 删掉，再用 scheduler_create_job 按新时间建；不要了就删除。',
     service.pauseJob,
   );
-  registerOperation('scheduler_resume_job', 'resume', '恢复一个已暂停的计划任务。', service.resumeJob);
+  registerOperation('scheduler_resume_job', 'resume', '恢复一个已暂停的定时任务。', service.resumeJob);
 
   // ── 清理 ──
 
@@ -1549,7 +1549,7 @@ async function run(caps: Caps): Promise<void> {
     await writes.flushed();
   });
 
-  logger.use.info(`计划任务调度器已启动 (${runtimes.size} 个任务)`);
+  logger.use.info(`定时任务调度器已启动 (${runtimes.size} 个任务)`);
 }
 
 // ──────────── 辅助函数 ────────────

@@ -17,9 +17,9 @@ import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 开门（登记前端、listen）在本插件激活时就做，不等别的插件：一个插件初始化一直不结束时管理界面照样连得上。实例在读令牌期间
-// 被关掉（reload、disable）的不再登记与监听，接手的新实例 listen 不撞 EADDRINUSE，禁用之后端口不再应答。
-// 用一个读得慢的 storage 让实例停在读令牌上，再关掉它。实例在等监听开好期间被关掉的，醒来不再写访问凭据，开好的监听随即关掉。
+// 开门（登记前端、listen）在本插件激活时就做，不等别的插件：一个插件初始化一直不结束时管理界面照样连得上。实例在读登录口令期间
+// 被关掉（reload、disable）的不再登记与监听，接手的新实例 listen 不撞 EADDRINUSE，停用之后端口不再应答。
+// 用一个读得慢的 storage 让实例停在读登录口令上，再关掉它。实例在等监听开好期间被关掉的，醒来不再写 access.txt，开好的监听随即关掉。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -96,7 +96,7 @@ describe('webui-server：开门的时机', () => {
     expect(said.filter(m => m.startsWith('WebUI 已启动'))).toHaveLength(1);
   });
 
-  it('读令牌期间被重载：被关掉的那次醒来不登记前端、不监听，接手的那次照常监听，没有 EADDRINUSE；禁用后端口不再应答', async () => {
+  it('读登录口令期间被重载：被关掉的那次醒来不登记前端、不监听，接手的那次照常监听，没有 EADDRINUSE；停用后端口不再应答', async () => {
     const port = await freePort();
     const reading = deferred();
     const release = deferred();
@@ -131,7 +131,7 @@ describe('webui-server：开门的时机', () => {
     expect(await answers(port)).toBe(false);
   });
 
-  it('读令牌期间被停用：醒来不登记前端、不监听', async () => {
+  it('读登录口令期间被停用：醒来不登记前端、不监听', async () => {
     const port = await freePort();
     const reading = deferred();
     const release = deferred();
@@ -157,7 +157,7 @@ describe('webui-server：开门的时机', () => {
     expect(said.filter(m => m.includes('正在关，不再收新的登记'))).toEqual([]);
   });
 
-  it('等监听开好期间被停用：醒来不写访问凭据，开好的监听随即关掉', async () => {
+  it('等监听开好期间被停用：醒来不写 access.txt，开好的监听随即关掉', async () => {
     const port = await freePort();
     const listening = deferred();
     const release = deferred();
@@ -181,6 +181,6 @@ describe('webui-server：开门的时机', () => {
     await Promise.all([serving, disabling]);
     await sleep(50);
     expect(await answers(port)).toBe(false);
-    expect(said.filter(m => m.includes('访问凭据已写入'))).toEqual([]);
+    expect(said.filter(m => m.includes('登录口令已写入'))).toEqual([]);
   });
 });

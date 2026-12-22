@@ -295,7 +295,7 @@ export default defineLocale<Source>()({
   duplicatesCounted:
     'Candidate pairs: {candidates, number}, model passed {verified, number}, model rejected {rejected, number}, cache hits {cacheHits, number}',
   duplicatesHead: '--- Candidate details (first 20) ---',
-  duplicateLine: '  · [{scope}] {a} ↔ {b}  {scores}  {verdict}',
+  duplicateLine: '  - [{scope}] {a} ↔ {b}  {scores}  {verdict}',
   verdictCached: '[cached] {reason}',
   verdictPassed: '[passed] {reason}',
   verdictRejected: '[rejected] {reason}',

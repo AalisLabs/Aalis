@@ -326,7 +326,7 @@ export function registerPptTools(
           '创建一个新的 PowerPoint 演示文稿，返回 docId。',
           `可通过 template 参数选择预设模板（如 ${templateNames.join('/')}），模板会自动注册母版页。`,
           '使用模板后，添加幻灯片时用 masterName 引用母版：title（封面）、content（内容）、section（分节）、end（结束）。',
-          '该 docId 全局共享，子任务直接用任务指令里给的 docId，不另建。',
+          '该 docId 全局共享，子代理直接用任务指令里给的 docId，不另建。',
         ].join('\n'),
         parameters: {
           type: 'object',
@@ -371,7 +371,7 @@ export function registerPptTools(
           pptx.defineSlideMaster({ title, background, objects });
           masterNames.add(title);
         }
-        templateInfo = `已应用模板 "${template}"（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
+        templateInfo = `已应用模板「${template}」（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色：${tpl.colors.primary}, 文字色：${tpl.colors.text}, 背景色：${tpl.colors.background}`;
       }
 
       const state: PptState = { pptx, slides: [], masterNames, slideW, slideH };
@@ -399,10 +399,10 @@ export function registerPptTools(
           '向 PPT 添加新幻灯片。返回幻灯片编号（从 1 开始）。',
           '支持 count 参数一次性批量添加多张幻灯片。',
           '',
-          '【子任务协作模式】如果计划将文稿分给多个子任务并行编辑：',
+          '【子代理协作模式】如果计划将文稿分给多个子代理并行编辑：',
           '1. 先在主会话中用 count 参数一次性预创建所有幻灯片',
-          '2. 将具体的幻灯片编号范围分配给各子任务（如"负责幻灯片 1-3"）',
-          '3. 子任务不应调用 ppt_add_slide，只操作已分配的幻灯片编号',
+          '2. 将具体的幻灯片编号范围分配给各子代理（如「负责幻灯片 1-3」）',
+          '3. 子代理不应调用 ppt_add_slide，只操作已分配的幻灯片编号',
           '这样可避免并发添加导致的页面顺序混乱。',
         ].join('\n'),
         parameters: {
@@ -419,7 +419,7 @@ export function registerPptTools(
             },
             count: {
               type: 'integer',
-              description: '批量添加的幻灯片数量（1 到 50 的整数，默认 1）。用于子任务协作前预创建所有页面。',
+              description: '批量添加的幻灯片数量（1 到 50 的整数，默认 1）。用于子代理协作前预创建所有页面。',
             },
           },
           required: ['docId'],
@@ -432,7 +432,8 @@ export function registerPptTools(
       const { docId, count = 1, masterName, background } = args as SlideArgs;
       const state = requireState(docId);
       if (count < 1 || count > 50) throw new Error('幻灯片数量必须是 1 到 50 的整数');
-      if (masterName !== undefined && !state.masterNames.has(masterName)) throw new Error(`未定义母版 "${masterName}"`);
+      if (masterName !== undefined && !state.masterNames.has(masterName))
+        throw new Error(`未定义母版「${masterName}」`);
       const opts = masterName === undefined ? {} : { masterName: xmlAttribute(masterName) };
 
       const added: number[] = [];
@@ -892,7 +893,7 @@ export function registerPptTools(
       const { docId, name, background, objects } = args as MasterArgs;
       const state = requireState(docId);
       // 库按名称取最先定义的那一个，重名的后一份用不上
-      if (state.masterNames.has(name)) throw new Error(`母版 "${name}" 已定义，请换一个名称`);
+      if (state.masterNames.has(name)) throw new Error(`母版「${name}」已定义，请换一个名称`);
       const masterObjects: PptxGenJS.SlideMasterProps['objects'] = [];
       if (objects) {
         for (const obj of objects) {
@@ -929,7 +930,7 @@ export function registerPptTools(
 
       return JSON.stringify({
         success: true,
-        message: `母版 "${name}" 已定义。添加幻灯片时可通过 masterName 参数引用。`,
+        message: `母版「${name}」已定义。添加幻灯片时可通过 masterName 参数引用。`,
       });
     },
   });
@@ -940,7 +941,7 @@ export function registerPptTools(
       type: 'function',
       function: {
         name: 'ppt_save',
-        description: '保存 PPT 演示文稿到文件并释放文档会话。在子任务里不调用，由派发方在全部子任务完成后保存。',
+        description: '保存 PPT 演示文稿到文件并释放文档会话。在子代理里不调用，由派发方在全部子代理完成后保存。',
         parameters: saveParameters(),
       },
     },
@@ -959,7 +960,7 @@ export function registerPptTools(
         path,
         slides: slideCount,
         size: buffer.length,
-        message: `PPT 已保存: ${path}`,
+        message: `PPT 已保存：${path}`,
       });
     },
   });

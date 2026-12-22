@@ -15,7 +15,7 @@ const PACKAGES = join(__dirname, '../../packages');
 const ALLOWED = new Map<string, string>([
   ['schema-message/index.ts', '契约：IncomingMessage.fromTurn 与它的类型 FromTurn'],
   ['api-authority/index.ts', '契约与拼装：入站回合（InboundTurn）带着它，originTurnOf 由它给发言者与这一轮的人'],
-  ['plugin-authority/authority-model.ts', '判定：续做与子任务的类别随发起它的那一轮，等级按这次调用那一轮的人现查'],
+  ['plugin-authority/authority-model.ts', '判定：续做与子代理的类别随发起它的那一轮，等级按这次调用那一轮的人现查'],
   [
     'plugin-session-manager/index.ts',
     '记录：被打断的那一轮的事实（含它自己的发起它的那一轮）记进会话的 lastTurn.origin，供「继续」带回、校验读回的形状',

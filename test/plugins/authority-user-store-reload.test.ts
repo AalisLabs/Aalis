@@ -335,7 +335,7 @@ describe('UserStore 载入手改坏了的记录', () => {
     return { m, disk, warnings };
   }
   const dropped = (key: string, field: string) =>
-    `users.json 里 "${key}" 的 ${field} 写得不对，写坏的部分不载入，下次保存时不写回`;
+    `users.json 里「${key}」的 ${field} 写得不对，写坏的部分不载入，下次保存时不写回`;
 
   it('写坏的项丢弃：不是整数的等级（含写成字符串的封禁）、不是非空字符串的备注与组名、不认的字段，每项记一条 warn；什么都不剩的记录不载入，下次保存时都不写回', async () => {
     const { m, disk, warnings } = await load({
@@ -383,13 +383,13 @@ describe('UserStore 载入手改坏了的记录', () => {
       { userId: 'e', level: 0, groups: ['ops'] },
     ]);
     expect(warnings).toEqual(
-      ['a', 'b', 'c'].map(id => `users.json 里 "onebot:${id}" 的记录不是对象，不载入，下次保存时不写回`),
+      ['a', 'b', 'c'].map(id => `users.json 里「onebot:${id}」的记录不是对象，不载入，下次保存时不写回`),
     );
   });
 
   it('拆不出「平台:用户 ID」的键（没有冒号、平台为空）不载入，各记一条 warn；别的照常载入、按第一个冒号拆', async () => {
     const { m, warnings } = await load({ zz: { level: 3 }, ':123': { level: 2 }, 'onebot:a:b': { level: 1 } });
     expect(m.listUsers().map(u => [u.platform, u.userId, u.level])).toEqual([['onebot', 'a:b', 1]]);
-    expect(warnings).toEqual([expect.stringContaining('"zz"'), expect.stringContaining('":123"')]);
+    expect(warnings).toEqual([expect.stringContaining('「zz」'), expect.stringContaining('「:123」')]);
   });
 });

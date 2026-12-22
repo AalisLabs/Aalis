@@ -286,7 +286,7 @@ it('没有 process 服务时 PDF 读不出，写明要启用它', async () => {
   const read = await uploaded(numberedPages(1), { withProcess: false });
 
   await expect(read()).rejects.toThrow(
-    '读不出 zz.pdf 的内容：PDF 解析需要 process 服务，请启用 @aalis/plugin-process-local',
+    '读不出 zz.pdf 的内容：没有进程服务，解析不了 PDF，请启用 @aalis/plugin-process-local',
   );
 });
 
@@ -337,7 +337,7 @@ describe('read_uploaded_file 按取出的内容给 PDF 把关', () => {
   it('取出的文字超过 10 MiB、没超 maxFileSizeMB：照常交回', async () => {
     const read = await uploaded(flatePdf(16));
 
-    const length = Number((await read()).match(/原始长度: (\d+) 字符/)?.[1]);
+    const length = Number((await read()).match(/原始长度：(\d+) 字符/)?.[1]);
     expect(length).toBeGreaterThan(10 * 2 ** 20);
     expect(children.ended.map(({ code }) => code)).toEqual([0]);
   });
@@ -517,7 +517,7 @@ describe('read_uploaded_file 在子进程里解析 DOCX', () => {
     const read = await uploaded(minimalDocx(['zz-正文']), { name: 'zz.docx', withProcess: false });
 
     await expect(read()).rejects.toThrow(
-      '读不出 zz.docx 的内容：DOCX 解析需要 process 服务，请启用 @aalis/plugin-process-local',
+      '读不出 zz.docx 的内容：没有进程服务，解析不了 DOCX，请启用 @aalis/plugin-process-local',
     );
   });
 });

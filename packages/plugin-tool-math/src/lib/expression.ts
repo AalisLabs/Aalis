@@ -194,7 +194,7 @@ function tokenize(expr: string): Token[] {
         while (i < len && /[0-9]/.test(expr[i])) num += expr[i++];
       }
       const val = Number(num);
-      if (!Number.isFinite(val)) throw new Error(`无效数字: ${num}`);
+      if (!Number.isFinite(val)) throw new Error(`无效数字：${num}`);
       tokens.push({ type: 'number', value: num, num: val });
       continue;
     }
@@ -230,7 +230,7 @@ function tokenize(expr: string): Token[] {
       continue;
     }
 
-    throw new Error(`未知字符: '${ch}' (位置 ${i})`);
+    throw new Error(`未知字符：'${ch}' (位置 ${i})`);
   }
 
   tokens.push({ type: 'eof', value: '' });
@@ -348,7 +348,7 @@ class Parser {
       const bound = this.vars.get(name);
       if (bound !== undefined) return bound;
       if (Object.hasOwn(CONSTANTS, name)) return CONSTANTS[name];
-      throw new Error(`未知标识符: '${name}'`);
+      throw new Error(`未知标识符：'${name}'`);
     }
 
     // 括号表达式
@@ -359,7 +359,7 @@ class Parser {
       return val;
     }
 
-    throw new Error(`意外的 token: ${tok.type}(${tok.value})`);
+    throw new Error(`意外的 token：${tok.type}(${tok.value})`);
   }
 
   private callFunction(name: string, args: number[]): number {
@@ -379,7 +379,7 @@ class Parser {
       return FUNCTIONS_2[name](args[0], args[1]);
     }
 
-    throw new Error(`未知函数: '${name}'`);
+    throw new Error(`未知函数：'${name}'`);
   }
 }
 
@@ -401,7 +401,7 @@ export function compileExpression(expression: string, varNames: readonly string[
     // 确保整个表达式已消费
     const remaining = parser.current();
     if (remaining.type !== 'eof') {
-      throw new Error(`表达式末尾有多余内容: '${remaining.value}'`);
+      throw new Error(`表达式末尾有多余内容：'${remaining.value}'`);
     }
 
     if (!Number.isFinite(result)) throw new Error('计算结果不是有限数');

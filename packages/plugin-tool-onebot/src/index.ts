@@ -198,7 +198,7 @@ function trimArg(value: unknown) {
 
 /**
  * 本次调用用哪个机器人账号：写明的 self_id；否则当前 OneBot 会话的账号；都没有时汇总各 OneBot 实例的已知账号（不论在不在线），
- * 恰好一个才用它，多个时报错列出账号、要求写明。子任务会话不算 OneBot 会话，账号不从根会话推
+ * 恰好一个才用它，多个时报错列出账号、要求写明。子会话不算 OneBot 会话，账号不从根会话推
  */
 function resolveAccount(caps: TargetCaps, callCtx: ToolCallContext, args: Record<string, unknown>, needRoom = false) {
   const fromArgs = trimArg(args.self_id);
@@ -324,7 +324,7 @@ function accountInstance(platform: PlatformRef, selfId: string): PlatformAdapter
   if (knownAccount) return knownAccount;
   const known = onebot.map(({ use, id }) => {
     const connections = use.getConnections().map(c => `${c.selfId ?? '?'}(${c.status})`);
-    return `${id}: ${connections.join('、') || '无连接'}`;
+    return `${id}：${connections.join('、') || '无连接'}`;
   });
   throw new Error(`没有 OneBot 实例认得账号 ${selfId}${known.length > 0 ? `（已知连接：${known.join('；')}）` : ''}`);
 }
@@ -613,7 +613,7 @@ function formatForwardMessage(nodes: ForwardNode[], total: number, images: Map<s
     return `${index + 1}. ${prefix}: ${content || '[空消息]'}`;
   });
 
-  const header = `合并转发共 ${total} 条${total > nodes.length ? `，以下显示前 ${nodes.length} 条` : ''}:`;
+  const header = `合并转发共 ${total} 条${total > nodes.length ? `，以下显示前 ${nodes.length} 条` : ''}：`;
   return `${header}\n${lines.join('\n')}`;
 }
 
@@ -949,7 +949,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         user_id: Number(args.user_id),
         card: args.card,
       });
-      return `已设置 ${args.user_id} 的群名片为: ${args.card || '(空)'}`;
+      return `已设置 ${args.user_id} 的群名片为：${args.card || '(空)'}`;
     },
   });
 
@@ -977,7 +977,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         group_id: Number(groupId),
         group_name: args.group_name,
       });
-      return `已将群 ${groupId} 的名称修改为: ${args.group_name}`;
+      return `已将群 ${groupId} 的名称修改为：${args.group_name}`;
     },
   });
 
@@ -1008,7 +1008,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         special_title: args.special_title,
         duration: -1,
       });
-      return `已设置 ${args.user_id} 的专属头衔为: ${args.special_title || '(空)'}`;
+      return `已设置 ${args.user_id} 的专属头衔为：${args.special_title || '(空)'}`;
     },
   });
 
@@ -1143,7 +1143,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           await callAction(platform, selfId, 'delete_msg', { message_id: oneBotMessageId(t.messageId) });
           recalled.push(label);
         } catch (err) {
-          failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+          failed.push(`${label}：${err instanceof Error ? err.message : String(err)}`);
         }
         if (callCtx.signal?.aborted) break;
       }
@@ -1490,7 +1490,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       try {
         info = await getGroupMemberInfo(platform, selfId, groupId, selfId);
       } catch (err) {
-        throw new Error(`查询失败: ${err instanceof Error ? err.message : String(err)}`);
+        throw new Error(`查询失败：${err instanceof Error ? err.message : String(err)}`);
       }
       if (!info) throw new Error('无法获取群成员信息');
       const ts = muteExpiry(info.shut_up_timestamp);
@@ -1516,7 +1516,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         name: 'onebot_list_self_mutes',
         description:
           '列出机器人自身当前被禁言的所有群（基于已收到的禁言事件 + 启动后从 shut_up_timestamp 恢复的状态快照）。' +
-          '可在任何会话（包括私聊）调用，用于自查"我目前在哪些群里被禁言、还剩多久"。' +
+          '可在任何会话（包括私聊）调用，用于自查「我目前在哪些群里被禁言、还剩多久」。' +
           '支持 limit/offset 翻页（最近会过期的在最前）。' +
           '注意：未收到事件且未触发过的群可能不在列表中，最权威的方式仍是 onebot_get_self_mute_status(group_id)。',
         parameters: {
@@ -1935,7 +1935,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       function: {
         name: 'onebot_get_group_list',
         description:
-          '获取机器人加入的所有群列表（OneBot v11: get_group_list）。' +
+          '获取机器人加入的所有群列表（OneBot v11：get_group_list）。' +
           '支持按群名/群号关键词搜索、分页返回。' +
           '可在任何会话调用（包括私聊），用于查询「我在哪些群」。' +
           '翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
@@ -1973,7 +1973,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       function: {
         name: 'onebot_get_friend_list',
         description:
-          '获取机器人的好友列表（OneBot v11: get_friend_list）。' +
+          '获取机器人的好友列表（OneBot v11：get_friend_list）。' +
           '支持按昵称/备注/QQ号关键词搜索、分页返回。' +
           '翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
         parameters: {
@@ -2009,7 +2009,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       function: {
         name: 'onebot_get_stranger_info',
         description:
-          '查询任意 QQ 号的公开资料（OneBot v11: get_stranger_info）。' +
+          '查询任意 QQ 号的公开资料（OneBot v11：get_stranger_info）。' +
           '不需要对方是好友或同群。常用于私聊会话或跨群查人。',
         parameters: {
           type: 'object',
@@ -2427,7 +2427,7 @@ function registerSessionHistoryTools(
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         logger.use.warn(`onebot_get_session_history 失败 (${sessionId}): ${message}`);
-        throw new Error(`读取 OneBot 会话历史失败: ${message}`);
+        throw new Error(`读取 OneBot 会话历史失败：${message}`);
       }
       if ('error' in result) throw new Error(result.error);
       return JSON.stringify({

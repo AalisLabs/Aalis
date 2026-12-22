@@ -69,7 +69,7 @@ describe('mcp-client 桥进来的工具交回的图', () => {
     const out = await shot.handler({}, toolContext({ sessionId: 's', acceptsImages: true }));
     expect(typeof out).toBe('string');
     expect(JSON.parse(out as string)).toEqual({
-      error: 'MCP 工具返回错误:\n截好了\n[image]\n[image]\n[image]\n[image]\n[resource]',
+      error: 'MCP 工具返回错误：\n截好了\n[image]\n[image]\n[image]\n[image]\n[resource]',
     });
   });
 });

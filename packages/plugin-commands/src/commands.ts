@@ -31,7 +31,7 @@ import { brief, type Entry, type Localize, renderDetail, renderOverview } from '
 import { t } from './texts.js';
 
 // ============================================================================
-// 命令注册表（链式 builder）
+// 指令注册表（链式 builder）
 //
 // 契约见 @aalis/api-commands
 //
@@ -294,7 +294,7 @@ export class CommandRegistry implements CommandService {
     const { tokens } = tokenize(body, this.windows);
     const head = tokens[0];
     if (!head) return null;
-    // 无前缀模式下，只有命中已知命令首段才认为是命令
+    // 无前缀模式下，只有命中已知指令首段才认为是指令
     if (!this.prefix && !this.find(head)) return null;
     return { name: head, args: tokens.slice(1), raw: trimmed };
   }
@@ -732,7 +732,7 @@ export class CommandRegistry implements CommandService {
 
       return { positionals, options };
     } catch (err) {
-      // 取值解析错误（数字非法 / choices 越界）→ 返回给人看的报错，而非抛出冒泡到命令管道。
+      // 取值解析错误（数字非法 / choices 越界）→ 返回给人看的报错，而非抛出冒泡到指令管道。
       return this.withUsage(textOf(err), cmd, caller);
     }
   }
@@ -841,7 +841,7 @@ function tokenize(
 }
 
 /**
- * 解析命令名字符串：
+ * 解析指令名字符串：
  *   'memory.clear.all <key:string> [value:text]'
  *   →  name = 'memory.clear.all'
  *      positionalArgs = [{name:'key', type:'string', required:true}, {name:'value', type:'text', required:false}]
@@ -853,15 +853,15 @@ function parseCommandName(raw: string): { name: string; positionalArgs: Position
   const positionalArgs: PositionalArgSpec[] = [];
   for (const part of parts.slice(1)) {
     const m = part.match(/^([<[])([a-z][a-z0-9-]*)(?::([a-z]+))?([>\]])$/i);
-    if (!m) throw new Error(`无法解析位置参数: "${part}"，期望 <name:type> 或 [name:type]`);
+    if (!m) throw new Error(`无法解析位置参数：「${part}」，期望 <name:type> 或 [name:type]`);
     const required = m[1] === '<';
     const argName = m[2];
     const type = (m[3] ?? 'string') as PositionalArgType;
     if (m[1] === '<' ? m[4] !== '>' : m[4] !== ']') {
-      throw new Error(`位置参数括号不匹配: "${part}"`);
+      throw new Error(`位置参数括号不匹配：「${part}」`);
     }
-    if (!isPositionalType(type)) throw new Error(`未知位置参数类型: "${type}"`);
-    if (positionalArgs.at(-1)?.type === 'raw') throw new Error(`raw 参数只能写在最后: "${trimmed}"`);
+    if (!isPositionalType(type)) throw new Error(`未知位置参数类型：「${type}」`);
+    if (positionalArgs.at(-1)?.type === 'raw') throw new Error(`raw 参数只能写在最后：「${trimmed}」`);
     positionalArgs.push({ name: argName, type, required });
   }
   return { name, positionalArgs };
@@ -878,7 +878,7 @@ function validateName(name: string): void {
 
 function validateNameSegment(seg: string): void {
   if (!NAME_SEGMENT_RE.test(seg)) {
-    throw new Error(`非法命令名段: "${seg}"。期望小写字母开头，仅含 [a-z0-9-]`);
+    throw new Error(`非法指令名段：「${seg}」。期望小写字母开头，仅含 [a-z0-9-]`);
   }
 }
 
@@ -917,11 +917,11 @@ function parseOptionSyntax(name: string, syntax: string, opts?: OptionRegisterOp
         valueName = m[2];
         const declared = (m[3] ?? 'string').toLowerCase();
         if (declared !== 'string' && declared !== 'number' && declared !== 'boolean' && declared !== 'string[]') {
-          throw new Error(`未知选项值类型: "${declared}"`);
+          throw new Error(`未知选项值类型：「${declared}」`);
         }
         type = declared as OptionValueType;
         if (m[1] === '<' ? m[4] !== '>' : m[4] !== ']') {
-          throw new Error(`选项值括号不匹配: "${p}"`);
+          throw new Error(`选项值括号不匹配：「${p}」`);
         }
       }
     }

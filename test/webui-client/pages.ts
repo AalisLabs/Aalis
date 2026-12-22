@@ -14,7 +14,7 @@ import type { FakeRequest } from './harness.js';
 
 // 页面用例的页面表、布局记录与取数路径。页面声明是界面从 GET /api/pages 拿到的样子（函数已去掉）
 
-/** 计划任务页：带实例后缀（多实例插件），最外层一块概况、一张带详情的表与一组页面动作 */
+/** 定时任务页：带实例后缀（多实例插件），最外层一块概况、一张带详情的表与一组页面动作 */
 export const JOBS: DeclarativePageView = {
   instance: 'zz-jobs:night',
   key: 'jobs',

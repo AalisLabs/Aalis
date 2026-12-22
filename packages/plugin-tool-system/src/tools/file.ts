@@ -1185,19 +1185,19 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             ? undefined
             : next.slow
               ? `${slowAdvice(`停在 ${next.file} 的第 ${next.line} 行`)}同一个正则要接着搜，${resume}。` +
-                '**不要根据本次结果断言"找不到"。**'
+                '**不要根据本次结果断言「找不到」。**'
               : '搜索因预算（maxResults 或 maxSearchBytes）耗尽而中断。请采取以下任一行动再查：' +
                 `(1) ${resume}；` +
                 '(2) 用更精确的 path 缩小扫描范围；' +
                 '(3) 传 exclude 缩小文件集（传了就替换默认集，默认集含 node_modules/dist/.git/build/coverage 等，要留着须一并列上）；' +
                 '(4) 用 include 限定文件类型（如 ["**/*.ts","**/*.md"]）；' +
                 '(5) 提高 maxResults / maxSearchBytes。' +
-                '**不要根据本次结果断言"找不到"——它可能只是被预算截断了。**';
+                '**不要根据本次结果断言「找不到」——它可能只是被预算截断了。**';
           const cutNote = cut && cutAdvice(`${cut.file} 的第 ${cut.line} 行`, maxSearchBytes);
           const skipAdvice =
             skippedFiles > 0
               ? `有 ${skippedFiles} 个文件未能读取（权限或读取错误）被跳过，其内容未参与匹配。` +
-                '**不要根据本次结果断言"找不到"。**'
+                '**不要根据本次结果断言「找不到」。**'
               : undefined;
           const advice = [budgetAdvice, cutNote, skipAdvice].filter(Boolean).join(' ') || undefined;
 
@@ -1234,7 +1234,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
               ? `${slowAdvice(`停在第 ${result.nextStartLine} 行`)}同一个正则要接着搜，用 nextStartLine 继续。`
               : '文件搜索因预算耗尽而中断。可提高 maxSearchBytes / maxResults，或用 nextStartLine 继续。') +
             (result.cutLine !== undefined ? cutAdvice(`第 ${result.cutLine} 行`, maxSearchBytes) : '') +
-            '**不要据此断言"没有更多匹配"。**'
+            '**不要据此断言「没有更多匹配」。**'
           : undefined;
         return JSON.stringify({
           path: info.path,
@@ -1264,7 +1264,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_tree',
         description:
-          '递归显示本机目录树。配合 pattern 参数可筛选目录名和文件名（支持 glob: *.ts, *scheduler* 等）。' +
+          '递归显示本机目录树。配合 pattern 参数可筛选目录名和文件名（支持 glob：*.ts, *scheduler* 等）。' +
           '默认排除 node_modules / dist / build / .git / coverage 等噪声目录；传 `exclude` 覆盖默认，或传 `exclude: []` 关闭全部默认（如需查看 node_modules 时）。' +
           '注意：pattern 匹配的是文件/目录名，而非文件内容。',
         parameters: {
@@ -1275,7 +1275,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             showHidden: { type: 'boolean', description: '是否显示隐藏文件（默认 false）' },
             pattern: {
               type: 'string',
-              description: '文件与目录名过滤模式（简单 glob: *.ts, *scheduler* 等）。匹配的是文件/目录名，非文件内容。',
+              description: '文件与目录名过滤模式（简单 glob：*.ts, *scheduler* 等）。匹配的是文件/目录名，非文件内容。',
             },
             exclude: {
               type: 'array',

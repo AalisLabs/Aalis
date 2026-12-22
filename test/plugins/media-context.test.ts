@@ -43,7 +43,7 @@ describe('识图的最近前文', () => {
       message,
       4,
     );
-    const context = text.slice(text.indexOf('最近前文:\n') + '最近前文:\n'.length).split('\n');
+    const context = text.slice(text.indexOf('最近前文：\n') + '最近前文：\n'.length).split('\n');
     expect(context).toEqual(['user: <一>', 'assistant: 二 正文', 'user: ', 'user: <四>']);
   });
 
@@ -75,7 +75,7 @@ describe('识图的最近前文', () => {
       { sessionId: 'onebot:10000:private:1', platform: 'onebot', content: '<这一条>', recordedAt: 3000 },
       4,
     );
-    const context = text.slice(text.indexOf('最近前文:\n') + '最近前文:\n'.length).split('\n');
+    const context = text.slice(text.indexOf('最近前文：\n') + '最近前文：\n'.length).split('\n');
     expect(context).toEqual(['user: <问>', 'assistant: <答>', 'user: <又问>']);
   });
 
@@ -92,7 +92,7 @@ describe('识图的最近前文', () => {
       { sessionId: 's', platform: 'p', content: '' },
       4,
     );
-    expect(text).toBe('最近前文:\nuser: <问>\nassistant: <她说的话>');
+    expect(text).toBe('最近前文：\nuser: <问>\nassistant: <她说的话>');
   });
 
   it('太长的消息截断时不把一个表情切成半个', async () => {
@@ -101,6 +101,6 @@ describe('识图的最近前文', () => {
       { sessionId: 's', platform: 'p', content: `${'字'.repeat(499)}😀尾` },
       0,
     );
-    expect(text).toBe(`当前消息: ${'字'.repeat(499)}...`);
+    expect(text).toBe(`当前消息：${'字'.repeat(499)}...`);
   });
 });

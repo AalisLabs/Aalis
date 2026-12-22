@@ -229,7 +229,7 @@ describe('写：按档位', () => {
         ['本应用的配置：主配置', write(PATHS.config), NONE, G, G, G, A],
         ['本应用的数据：secrets.yaml', write(PATHS.secrets), NONE, R, R, R, A],
         ['本应用的日志', write(`${PATHS.logs}/latest.log`), NONE, G, G, G, A],
-        ['self 下的编排定义：只有写要批', write(`${PATHS.self}/workflow/daily.yaml`), NONE, G, G, G, A],
+        ['self 下的工作流定义：只有写要批', write(`${PATHS.self}/workflow/daily.yaml`), NONE, G, G, G, A],
         ['本应用的数据：数据目录里布局以外的', write(`${PATHS.data}/zz-other/x`), NONE, R, R, R, A],
         ['本应用的程序：安装集的依赖', write('/opt/aalis/node_modules/x/index.js'), NONE, G, G, G, A],
         ['本应用的程序：安装集的构建产物', write('/opt/aalis/packages/core/dist/index.js'), NONE, G, G, G, A],

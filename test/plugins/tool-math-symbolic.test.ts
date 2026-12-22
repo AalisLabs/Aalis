@@ -129,10 +129,10 @@ describe('math_symbolic 交回的结果', () => {
     ],
     [{ operation: 'simplify', expression: '   ' }, { error: 'expression 不能为空' }],
     [{ operation: 'derivative', expression: 'x^2' }, { error: 'derivative 操作必须提供 variable' }],
-    [{ operation: 'simplify', expression: '2x +* 3' }, { error: '符号计算失败: Value expected (char 5)' }],
+    [{ operation: 'simplify', expression: '2x +* 3' }, { error: '符号计算失败：Value expected (char 5)' }],
     [{ operation: 'substitute', expression: 'x + 1' }, { error: 'substitute 需要 scope 提供变量赋值' }],
-    [{ operation: 'evaluate', expression: 'x + 1', scope: { x: '1/0' } }, { error: 'scope.x 求值非有限数: Infinity' }],
-    [{ operation: 'evaluate', expression: '1/0\n2' }, { error: '符号计算失败: 求值结果不是有限数' }],
+    [{ operation: 'evaluate', expression: 'x + 1', scope: { x: '1/0' } }, { error: 'scope.x 求值非有限数：Infinity' }],
+    [{ operation: 'evaluate', expression: '1/0\n2' }, { error: '符号计算失败：求值结果不是有限数' }],
     [
       { operation: 'evaluate', expression: '1\n2' },
       { expression: '1\n2', scope: {}, value: '[1, 2]' },
@@ -153,7 +153,7 @@ describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
 
   it('算不完的输入交回超时', async () => {
     expect(await callWithin(LIMIT, tool, unfinishable)).toEqual({
-      error: '符号计算失败: 计算超时（超过 2 秒），请简化表达式',
+      error: '符号计算失败：计算超时（超过 2 秒），请简化表达式',
     });
   });
 
@@ -176,7 +176,7 @@ describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
   // 子进程的老生代上限 256 MiB：这个矩阵开始算后零点几秒就撑满，远在 2 秒之前
   it('算出的数据撑满子进程的内存上限：子进程中止，交回内存或时间超限，不是开始算后的超时', async () => {
     expect(await callWithin(LIMIT, tool, { operation: 'evaluate', expression: 'ones(15000, 15000)' })).toEqual({
-      error: '符号计算失败: 计算占用的内存或时间超过上限，请简化表达式',
+      error: '符号计算失败：计算占用的内存或时间超过上限，请简化表达式',
     });
   });
 
@@ -197,7 +197,7 @@ describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
     try {
       expect(await callWithin(LIMIT, tool, { operation: 'evaluate', expression })).toEqual({
         error: expect.stringMatching(
-          /^符号计算失败: (计算占用的内存或时间超过上限|计算超时（超过 2 秒）)，请简化表达式$/,
+          /^符号计算失败：(计算占用的内存或时间超过上限|计算超时（超过 2 秒）)，请简化表达式$/,
         ),
       });
     } finally {
@@ -229,13 +229,13 @@ describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
   it('结果超过 10 MiB 时交回错误，不交回截掉一截的结果', async () => {
     const scope = Object.fromEntries(Array.from({ length: 4e5 }, (_, i) => [`v${i}`, 0.12345678901234568]));
     expect(await callWithin(LIMIT, tool, { operation: 'evaluate', expression: '1', scope })).toEqual({
-      error: '符号计算失败: 结果超过 10 MiB，请缩小规模',
+      error: '符号计算失败：结果超过 10 MiB，请缩小规模',
     });
   });
 
   it('没有 process 服务时交回要启用它的原因', async () => {
     expect(await callWithin(LIMIT, registered(false).tool, { operation: 'evaluate', expression: '1+2' })).toEqual({
-      error: '符号计算失败: 符号计算需要 process 服务，请启用 @aalis/plugin-process-local',
+      error: '符号计算失败：没有进程服务，算不了，请启用 @aalis/plugin-process-local',
     });
   });
 
@@ -255,7 +255,7 @@ describe('math_symbolic 在有时限与内存上限的子进程里算', () => {
   // 每个子进程的堆上限 256 MiB、时限 10 秒，模型一轮并行调几次时同时起几个就占几倍：同一时刻至多起一个，后来的按先后排队。
   // 排队的那次在调用里同步排上，不用等
   describe('同一时刻至多一个子进程，后来的按先后排队', () => {
-    const timedOut = { error: '符号计算失败: 计算超时（超过 2 秒），请简化表达式' };
+    const timedOut = { error: '符号计算失败：计算超时（超过 2 秒），请简化表达式' };
     const evaluate = (expression: string) => ({ operation: 'evaluate', expression });
 
     it('并行的几次调用：子进程一个接一个起，各次照常算出', async () => {

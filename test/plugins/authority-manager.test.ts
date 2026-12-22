@@ -163,7 +163,7 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
       noFileStorage,
     );
     const denied = m.authorize([onebot('1')], { capability: 'tool:weather', level: 0 }) as TextRef;
-    expect(denied.source).toBe('权限不足："tool:weather" 只限 owner');
+    expect(denied.source).toBe('权限不足：「tool:weather」只限 owner');
     expect(resolveText(denied, ['en'])).toBe('Insufficient permission: “tool:weather” is owner-only');
   });
 

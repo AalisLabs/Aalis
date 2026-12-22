@@ -70,12 +70,12 @@ it('IEEE 754 的负一', async () => {
 });
 it('原型上的名字（toString、constructor 等）不算表里的常量、函数、单位与代入的变量', async () => {
   for (const name of ['toString', 'constructor', '__proto__']) {
-    expect((await calculate('eval', { expression: name })).error).toBe(`未知标识符: '${name}'`);
-    expect((await calculate('eval', { expression: `${name}(1)` })).error).toBe(`未知函数: '${name}'`);
+    expect((await calculate('eval', { expression: name })).error).toBe(`未知标识符：'${name}'`);
+    expect((await calculate('eval', { expression: `${name}(1)` })).error).toBe(`未知函数：'${name}'`);
   }
   for (const unit of ['toString', 'constructor']) {
-    expect((await calculate('unit_convert', { value: 1, from: unit, to: 'm' })).error).toBe(`未知单位: ${unit}`);
-    expect((await calculate('unit_convert', { value: 1, from: 'm', to: unit })).error).toBe(`未知单位: ${unit}`);
+    expect((await calculate('unit_convert', { value: 1, from: unit, to: 'm' })).error).toBe(`未知单位：${unit}`);
+    expect((await calculate('unit_convert', { value: 1, from: 'm', to: unit })).error).toBe(`未知单位：${unit}`);
   }
   const substituted = await calculate('symbolic', {
     operation: 'substitute',

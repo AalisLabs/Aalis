@@ -6,7 +6,7 @@ import { BLOCKED_EVENT_TRIGGERS } from '../../packages/plugin-subagent/src/workf
 import { compilerOptions, ROOT, sourceFiles } from '../helpers/package-program.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排的 event 触发器按定义者的身份运行，事件参数作为运行变量插值进 tool 节点的参数、agent 节点的指令与 send-message 的正文：
+// 工作流的 event 触发器按定义者的身份运行，事件参数作为运行变量插值进 tool 节点的参数、agent 节点的指令与 send-message 的正文：
 // 负载带会话内容（会话 id、平台、正文等）的事件不能当触发源，内容里不可信的部分会以定义者的身份下达，转发到别的会话又是跨会话
 // 外泄，单是会话 id 也让订阅者看出别人的私聊在活动。第一方声明的每个事件（packages/*/src 里经 declaration merging 并入
 // EventMap 的条目）都要表态：不可作触发源的在子代理插件的 BLOCKED_EVENT_TRIGGERS 里，可作触发源的在下面的
@@ -76,7 +76,7 @@ function declaredEvents(): { names: Set<string>; withSession: Set<string>; unrec
   return { names, withSession, unrecognized };
 }
 
-describe('事件能不能当编排的触发源', () => {
+describe('事件能不能当工作流的触发源', () => {
   const { names: declared, withSession, unrecognized } = declaredEvents();
 
   it('每个条目都认得出名字', () => {

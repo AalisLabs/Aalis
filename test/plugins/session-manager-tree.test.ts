@@ -291,10 +291,10 @@ it('更新会话合并元数据，改标题也通知并更新时间，必需记�
   await sm.updateSessionTitle('s', '标题');
   expect(sm.getSession('s')?.title).toBe('标题');
   expect(updates).toEqual(['s', 's']);
-  await expect(sm.updateSession('missing', {})).rejects.toThrow('会话不存在: missing');
-  await expect(sm.updateSessionTitle('missing', '标题')).rejects.toThrow('会话不存在: missing');
-  await expect(sm.completeSession('missing')).rejects.toThrow('会话不存在: missing');
-  await expect(sm.setCurrentDir('missing', '/sample')).rejects.toThrow('会话不存在: missing');
+  await expect(sm.updateSession('missing', {})).rejects.toThrow('会话不存在：missing');
+  await expect(sm.updateSessionTitle('missing', '标题')).rejects.toThrow('会话不存在：missing');
+  await expect(sm.completeSession('missing')).rejects.toThrow('会话不存在：missing');
+  await expect(sm.setCurrentDir('missing', '/sample')).rejects.toThrow('会话不存在：missing');
 });
 
 it('冷启动只去掉类型不对的元数据、任务指令和结果，更新后不把坏值写回', async () => {

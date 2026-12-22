@@ -264,7 +264,7 @@ describe('工作流：once 记录读不出时不安排 once', () => {
     for (const plugin of [storageLocalPlugin, cronEnginePlugin, subagentPlugin]) await app.plugins.register(plugin, {});
     expect(app.plugins.getPlugin('@aalis/plugin-subagent')?.state).toBe('active');
     expect(warns.filter(line => line.includes('加载运行历史失败'))).toHaveLength(1);
-    expect(warns.filter(line => line.includes('加载 workflow 文件 broken.yaml 失败'))).toHaveLength(1);
+    expect(warns.filter(line => line.includes('加载工作流文件 broken.yaml 失败'))).toHaveLength(1);
   });
 
   it('没有载入的定义文件一份一条「需要处理」，写明文件与原因；载入了的没有', async () => {
@@ -293,11 +293,11 @@ nodes: [{ id: a, type: wait, seconds: 0${rest} }]
     });
     expect(notices().sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual([
       invalid('broken.yaml', ''),
-      invalid('dep.yml', '节点 "a" 引用未知 dep "nope"'),
+      invalid('dep.yml', '节点「a」引用未知 dep「nope」'),
       invalid('path.yaml', 'id 不能为空，也不能带 /、\\ 与 NUL："../notes"'),
-      invalid('same-1.yaml', '多个定义文件声明了同一编排：same'),
-      invalid('same-2.yaml', '多个定义文件声明了同一编排：same'),
-      invalid('same-3.yaml', '多个定义文件声明了同一编排：same'),
+      invalid('same-1.yaml', '多个定义文件声明了同一工作流：same'),
+      invalid('same-2.yaml', '多个定义文件声明了同一工作流：same'),
+      invalid('same-3.yaml', '多个定义文件声明了同一工作流：same'),
       invalid('shape.yaml', '定义不合法：缺少必填字段或字段类型不符'),
     ]);
     const shown = pages.notices().find(n => n.id === 'invalid-workflow:dep.yml');

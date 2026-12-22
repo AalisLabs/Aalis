@@ -19,7 +19,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 合成回合（scheduler / workflow / idle）不经适配器，消息上没有 sessionType，
 // persona 的群聊段（会话类型、群号、身份判定规则）曾因此整段缺席：LLM 不知道自己在群里。
 // 会话类型与群聊段只取根会话记下的聊天窗口（房间建档时记下的类型名、多方标记与目标），不看消息上的类型名，
-// 只用于提示词、不回写消息（这时入站相位已执行完毕，回写只会让它随归档写进消息元数据）。子任务取根会话的出生平台与聊天窗口。
+// 只用于提示词、不回写消息（这时入站相位已执行完毕，回写只会让它随归档写进消息元数据）。子会话取根会话的出生平台与聊天窗口。
 // 真 agent:turn:before 钩子驱动（生产路径），在钩子链内读易变上下文。
 // ════════════════════════════════════════════════════════════
 
@@ -128,12 +128,12 @@ describe('persona 合成回合的会话类型取会话记下的聊天窗口', ()
     }
   });
 
-  it('子任务会话（无 sessionType）：出生平台与聊天窗口都取根会话的', async () => {
+  it('子会话（无 sessionType）：出生平台与聊天窗口都取根会话的', async () => {
     await boot();
     const sm = host.sessionManager.use;
     // 形状同送进子代理的任务消息：不带发言者，平台取发起工具调用的那一轮
     const subtaskPrompt = async (parentId: string) => {
-      const child = await sm.createChildSession(parentId, { name: '<子任务>' });
+      const child = await sm.createChildSession(parentId, { name: '<子会话>' });
       return (await volatileFor({ content: 'x', sessionId: child.id, platform: 'internal' })).prompt;
     };
     const inGroup = await subtaskPrompt(GROUP);

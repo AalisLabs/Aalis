@@ -285,7 +285,7 @@ describe('/session 接上真的会话服务', () => {
 });
 
 describe('/session 的传输', () => {
-  it('升级请求：没有 token 或 token 不对回 401，不透露有哪些路径；认证之后只认 WebUI 自己的几个端点，别的路径回 404', async () => {
+  it('升级请求：没有口令或口令不对回 401，不透露有哪些路径；认证之后只认 WebUI 自己的几个端点，别的路径回 404', async () => {
     const { port } = await startWithStub();
     const status = async (path: string, cookie?: string) =>
       (await upgrade(port, path, cookie ? { cookie } : {}, rawSockets)).status;

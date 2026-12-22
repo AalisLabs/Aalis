@@ -149,7 +149,7 @@ describe('toStorageUri（配置路径归一）', () => {
     const error = thrown as Error;
     expect(error.name).toBe('ConfigError');
     expect(error.stack).toBeUndefined();
-    expect(error.message).toBe(`这里要写 storage URI（<根名>:/<路径>，如 ${example}），不能写本机路径 "${input}"`);
+    expect(error.message).toBe(`这里要写 storage URI（<根名>:/<路径>，如 ${example}），不能写本机路径「${input}」`);
     expect(resolveText(textOf(error) as TextRef, ['en'])).toBe(
       `Enter a storage URI here (<root>:/<path>, e.g. ${example}), not a local path “${input}”`,
     );

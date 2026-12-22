@@ -150,10 +150,10 @@ function registerCommands({
   // 注册服务
   provide.use(commandsService, registry);
 
-  // ===== inbound:command 相位：命令命中则执行并中断后续相位 =====
+  // ===== inbound:command 相位：指令命中则执行并中断后续相位 =====
   //
-  // 命令拦截只在 inbound:command 命名相位做，适配器不内联拦截，
-  // 所有平台共享同一套命令解析路径。
+  // 指令拦截只在 inbound:command 命名相位做，适配器不内联拦截，
+  // 所有平台共享同一套指令解析路径。
   // plugin-gateway 的 INBOUND_PHASE_ORDER 把本相位放在 trigger / flow 之前。
   //
   // 只有人亲手写的文字才执行指令。真人入站（平台适配器、WebUI、终端）不带 source，照常解析；带 source 的注入不论
@@ -260,7 +260,7 @@ function registerCommands({
       pending.settle(YES.test(text) || answerWordOf(text) !== undefined);
       return;
     }
-    // 带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与命令解析
+    // 带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与指令解析
     if (!content || (injected && !message.ownerApproved)) return next();
 
     const parsed = registry.parseCommand(text);
@@ -314,7 +314,7 @@ function registerCommands({
     } finally {
       finish();
     }
-    // 命令命中：不调用 next() —— 整个入站管道立即停止（不再进入 trigger/flow/dispatch）
+    // 指令命中：不调用 next() —— 整个入站管道立即停止（不再进入 trigger/flow/dispatch）
     if (!continues(result)) return;
     // 排队的这一条已经经 preceding 在会话的先后里定了位置、不记进聊天记录：再往下走，它之后到的话会先于它记下
     if (queued) {
@@ -479,7 +479,7 @@ function registerCommands({
 
   commands.use
     // 清空**当前会话**的记忆；确认挡住提示词注入触发的误清（需真人回一句）。例外：执行身份都是 owner 的账号的定时任务里的指令
-    // 免确认（skipConfirm）。经指令解析的定时任务只有内容由人写下的（配置文件里的、计划任务页保存的）；模型经 scheduler_create_job
+    // 免确认（skipConfirm）。经指令解析的定时任务只有内容由人写下的（配置文件里的、定时任务页保存的）；模型经 scheduler_create_job
     // 建的不声明 ownerApproved，到点的 /clear 当普通消息交给她、不执行（安全模型「注入的文字不执行指令」）
     .command('clear', t('clearDescription'), { policy: { level: 1, confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)

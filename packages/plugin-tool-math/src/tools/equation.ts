@@ -9,7 +9,7 @@ export function registerEquationTools(tools: BoundTools): void {
       function: {
         name: 'math_equation',
         description:
-          '方程求解工具。支持: linear(一元一次 ax+b=0)、quadratic(一元二次 ax²+bx+c=0)、cubic(一元三次)、system_linear(线性方程组-高斯消元)、proportion(比例 a:b=c:x)',
+          '方程求解工具。支持：linear(一元一次 ax+b=0)、quadratic(一元二次 ax²+bx+c=0)、cubic(一元三次)、system_linear(线性方程组-高斯消元)、proportion(比例 a:b=c:x)',
         parameters: {
           type: 'object',
           properties: {

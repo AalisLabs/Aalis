@@ -428,7 +428,7 @@ async function run(caps: Caps): Promise<void> {
     signal: AbortSignal | undefined,
   ): Promise<T | { unreadable: string }> {
     const proc = caps.processService;
-    if (!proc.present) return { unreadable: `${format} 解析需要 process 服务，请启用 @aalis/plugin-process-local` };
+    if (!proc.present) return { unreadable: `没有进程服务，解析不了 ${format}，请启用 @aalis/plugin-process-local` };
     const stop = signal ? AbortSignal.any([signal, lifecycle.use.signal]) : lifecycle.use.signal;
     const tooLarge = { unreadable: `${format} 解压后超过大小限制 (> ${readLimit})` };
     const before = parsed;
@@ -574,7 +574,7 @@ async function run(caps: Caps): Promise<void> {
           '当用户上传文件并提到需要分析/阅读/总结文件内容时调用此工具。' +
           '参数 ref 是文件的附件地址：附件描述 [文件: 文件名 | ref:xxx]、文件清单或历史里的 ref。' +
           '本会话收到的能读；别的会话的按这个会话能读到的会话与这一轮的人判。' +
-          '注意：若附件描述中已经直接给出"--- 文件内容 ---"全文，则不需要再调用本工具——你已经看到全文。',
+          '注意：若附件描述中已经直接给出「--- 文件内容 ---」全文，则不需要再调用本工具——你已经看到全文。',
         parameters: {
           type: 'object',
           properties: {
@@ -626,9 +626,9 @@ async function run(caps: Caps): Promise<void> {
       const text = truncateChars(
         extraction.text,
         maxLength,
-        `\n\n... [文本已截断，原始长度: ${extraction.text.length} 字符；可通过 maxLength 参数请求更多]`,
+        `\n\n... [文本已截断，原始长度：${extraction.text.length} 字符；可通过 maxLength 参数请求更多]`,
       );
-      return `文件: ${name}\n类型: ${formatName(file.format)}\n大小: ${kilobytes(file.size)} KB\n\n${wrapUntrustedContent(text, `上传的文件 ${name}`)}`;
+      return `文件：${name}\n类型：${formatName(file.format)}\n大小：${kilobytes(file.size)} KB\n\n${wrapUntrustedContent(text, `上传的文件 ${name}`)}`;
     },
   });
 
@@ -650,9 +650,9 @@ async function run(caps: Caps): Promise<void> {
       if (files.length === 0) return '当前没有已上传的文件。';
       const lines = files.map(
         file =>
-          `- ${nameOf(file)} (ref: ${file.uri}, 类型: ${formatName(file.format)}, 大小: ${kilobytes(file.size)} KB, 上传于 ${uploadedAt(file)})`,
+          `- ${nameOf(file)} (ref: ${file.uri}, 类型：${formatName(file.format)}, 大小：${kilobytes(file.size)} KB, 上传于 ${uploadedAt(file)})`,
       );
-      return `已上传的文件 (${files.length} 个):\n${lines.join('\n')}`;
+      return `已上传的文件 (${files.length} 个)：\n${lines.join('\n')}`;
     },
     policy: { level: 0, confirm: false },
     groups: ['received-files'],
@@ -684,7 +684,7 @@ async function run(caps: Caps): Promise<void> {
       const file = await ownFile(callCtx.sessionId, ref);
       if (!file) throw new Error(`文件不存在或已被删除 (${ref})`);
       await deleteFile(callCtx.sessionId, file);
-      return `已删除文件: ${nameOf(file)} (ref: ${file.uri})`;
+      return `已删除文件：${nameOf(file)} (ref: ${file.uri})`;
     },
     policy: { level: 2, confirm: false },
     groups: ['file-reader'],

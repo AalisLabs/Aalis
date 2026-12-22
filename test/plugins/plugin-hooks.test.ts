@@ -116,7 +116,7 @@ describe('HookRegistry：同一个中间件里 next() 只能调一次', () => {
     const reached = await reg.run('zz:once', {}, async () => void trail.push('默认动作'));
     expect(reached).toBe(true);
     expect(trail).toEqual(['下游', '默认动作']);
-    expect((second as Error).message).toBe('钩子 zz:once: handler(来自 ctx-twice) 重复调用 next()');
+    expect((second as Error).message).toBe('钩子 zz:once：handler(来自 ctx-twice) 重复调用 next()');
   });
 
   it('下游抛错之后再调一次：抛错，不越过抛错的那个接着往下走', async () => {
@@ -155,7 +155,7 @@ describe('HookRegistry：同一个中间件里 next() 只能调一次', () => {
       '',
     );
     await expect(reg.run('zz:once', {}, async () => void trail.push('默认动作'))).rejects.toThrow(
-      '钩子 zz:once: handler(来自 ctx-retry) 重复调用 next()',
+      '钩子 zz:once：handler(来自 ctx-retry) 重复调用 next()',
     );
     expect(trail).toEqual([]);
   });
@@ -264,7 +264,7 @@ describe('HookRegistry：同一个中间件里 next() 只能调一次', () => {
       '',
     );
     expect(await reg.run('zz:once', {})).toBe(true);
-    expect((second as Error).message).toBe('钩子 zz:once: handler(来自 ctx-twice) 重复调用 next()');
+    expect((second as Error).message).toBe('钩子 zz:once：handler(来自 ctx-twice) 重复调用 next()');
   });
 
   it('只调一次时交回的是链自己的 Promise：await next() 不多绕微任务', async () => {

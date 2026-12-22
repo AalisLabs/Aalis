@@ -21,7 +21,7 @@ const SOURCE = {
   rootExists: '根目录已存在，无需创建',
   deleteRoot: '不能删除根目录',
   badPath: '路径不合法',
-  otherRoot: 'URI 根 "{root}" 不是存储根 {name}（不能跨根移动）',
+  otherRoot: 'URI 根「{root}」不是存储根 {name}（不能跨根移动）',
   readOnly: '存储根 {name} 只读',
   symlink: '不允许写入符号链接',
   notAbsolute: '本机路径要写绝对路径：{path}',

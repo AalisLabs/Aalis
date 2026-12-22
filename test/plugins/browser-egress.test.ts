@@ -143,7 +143,7 @@ describe('tool-browser 的连接经它的出口', () => {
   it('取不到本机代理（本实例的出口没有定义）时不启动浏览器，报网络服务的原话', async () => {
     const { navigate } = await start({ executablePath: process.execPath }, undefined, 'zz-missing');
     expect((await navigate()).error).toBe(
-      `浏览器启动失败: 插件实例 ${browserPlugin.name} 的出口 zz-missing 没有定义，它的出站连接一律拒绝。`,
+      `浏览器启动失败：插件实例 ${browserPlugin.name} 的出口 zz-missing 没有定义，它的出站连接一律拒绝。`,
     );
     expect(fake.launch).not.toHaveBeenCalled();
   });

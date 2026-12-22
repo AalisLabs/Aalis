@@ -85,7 +85,7 @@ class OpenAIEmbeddingService implements EmbeddingService {
       signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal]),
     });
     if (!res.ok) {
-      throw new Error(`OpenAI embedding 请求失败: ${res.status} ${res.statusText}`);
+      throw new Error(`OpenAI embedding 请求失败：${res.status} ${res.statusText}`);
     }
     const data = (await res.json()) as { data: { embedding: number[] }[] };
     return data.data[0].embedding;

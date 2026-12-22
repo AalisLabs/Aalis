@@ -135,7 +135,7 @@ export interface ChatModelRequest {
    * 这个判断只有调用方做得了，provider 无从区分两种语义。
    */
   requireImages?: boolean;
-  /** 这次调用做什么用，记账用：给人看的短语，如「对话」「摘要」「识图」「子任务」。调用方填，可以缺 */
+  /** 这次调用做什么用，记账用：给人看的短语，如「对话」「摘要」「识图」「子代理」。调用方填，可以缺 */
   purpose?: string;
   /** 这次调用所在的会话，记账用。调用方填，可以缺 */
   sessionId?: string;

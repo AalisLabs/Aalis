@@ -58,7 +58,7 @@ const target = definePlugin({
 });
 const off = definePlugin({ name: 'off', apply() {} });
 
-describe('停机中的启用、禁用、改配置', () => {
+describe('停机中的启用、停用、改配置', () => {
   it('插件还在注册表里：回 409，说明被拒、配置未更改，文档与文件都不动', async () => {
     const w = world({
       logLevel: 'error',

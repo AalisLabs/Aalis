@@ -169,7 +169,7 @@ describe('工作流运行的错误原因', () => {
     });
     setLanguage(['zh-CN']);
     expect(await request('actions/runWorkflow', 'POST', { rowKey: 'zz-manual' })).toEqual({
-      error: '运行没有成功（失败）：节点 "a" 失败：没有工具服务',
+      error: '运行没有成功（失败）：节点「a」失败：没有工具服务',
     });
   });
 });

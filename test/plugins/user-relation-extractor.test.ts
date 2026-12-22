@@ -1436,7 +1436,7 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
     return app.bind({ messageArchive }).messageArchive.use;
   }
 
-  it('子任务会话里累计到阈值条任务消息：不计数、不提取，不建出 parent:<父会话> 这个「人」', async () => {
+  it('子会话里累计到阈值条任务消息：不计数、不提取，不建出 parent:<父会话> 这个「人」', async () => {
     // 任务消息之间夹着一句带消息 id 的真人发言：任务消息若计了数，这一批的窗口里就有可提取的话、会调模型；
     // 模型的输出里有发任务的这个「人」
     const parent = `parent:${PARENT}`;

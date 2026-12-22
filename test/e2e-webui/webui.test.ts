@@ -67,7 +67,7 @@ vi.mock('node:os', async original => {
 // ════════════════════════════════════════════════════════════
 // WebUI 端到端：构建前端，启动最少插件组合的运行时（create-aalis 的 minimal 档，加内存记忆、假模型与 webui-server，
 // 不装计划、检查点、摘要），在真的 Chromium 里按桌面与手机两种宽度走主流程；按宽度变的排版（房间表、声明式页面与
-// 会话面板的容器查询）只有真的排版才验得了，也在这里核。声明式页面用一个探针插件登记，另装迁移过来的计划任务与工作流看
+// 会话面板的容器查询）只有真的排版才验得了，也在这里核。声明式页面用一个探针插件登记，另装迁移过来的定时任务与工作流看
 // 真实插件的页面。插件前端用脚手架生成的插件，加一个在临时目录里搭的测试插件（会话面板，与隔离的各项核查）。
 // 浏览器经一个可以切断的中转连到 webui-server，断线重连靠它模拟。假模型按这一轮的
 // 最后一条消息回话，流式回复逐块慢慢出；需要批准的是一个声明了命令展示的探针工具，可转后台的是另一个测试插件登记的命令工具
@@ -655,7 +655,7 @@ async function startStack(
 
 type Stack = Awaited<ReturnType<typeof startStack>>;
 
-/** 按 token 登录、在这个运行时上打开 path（见 openWebui） */
+/** 按口令登录、在这个运行时上打开 path（见 openWebui） */
 const openPage = (stack: Stack, viewport: Viewport, path?: string) =>
   openWebui(e2e.browser, stack.origin, viewport, cleanups, path);
 /** 会话头部的「后台 N」 */
@@ -1545,7 +1545,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是页面、运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子任务展开', async () => {
+  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是页面、运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子会话展开', async () => {
     const stack = await startStack({ 你好: '好的。' });
     const { page, problems } = await openPage(stack, viewport);
     await networkIdle(page, { idleTime: 300 });
@@ -2333,10 +2333,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('计划任务：「新建」是带输入的动作，保存后经 page.invalidate 出现在表里；「编辑」按这一行预填；「删除」先确认', async () => {
+  it('定时任务：「新建」是带输入的动作，保存后经 page.invalidate 出现在表里；「编辑」按这一行预填；「删除」先确认', async () => {
     const stack = await startStack({}, [cronEnginePlugin, schedulerPlugin]);
     const { page, problems } = await openPage(stack, viewport, pagePath(schedulerPlugin.name, 'scheduler'));
-    await page.waitForSelector(text('还没有计划任务'));
+    await page.waitForSelector(text('还没有定时任务'));
 
     await page.locator(`main ${aria('新建', 'button')}`).click();
     await fill(page, '新建', {
@@ -2365,11 +2365,11 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(`tbody tr ${aria('更多', 'button')}`).click();
     await page.locator(aria('删除', 'menuitem')).click();
     const confirm = await page.waitForSelector(aria('删除？', 'dialog'));
-    expect(await confirm?.evaluate(element => element.textContent)).toContain('删除这个计划任务？');
+    expect(await confirm?.evaluate(element => element.textContent)).toContain('删除这个定时任务？');
     await untilArmed();
     await page.locator(`${aria('删除？', 'dialog')} ${aria('删除', 'button')}`).click();
     await toastSays(page, '已删除 早报');
-    await page.waitForSelector(text('还没有计划任务'));
+    await page.waitForSelector(text('还没有定时任务'));
     expect(problems).toEqual([]);
   }, 60_000);
 
@@ -3959,7 +3959,7 @@ describe('控件与文字的比例', () => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、房间里的撤回通知（带「查看原消息」）、计划任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
+  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、房间里的撤回通知（带「查看原消息」）、定时任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
     const stack = await startStack(
       {},
       [cronEnginePlugin, schedulerPlugin, await scaffolded(), framesPlugin(), groupedTools],
@@ -4019,8 +4019,8 @@ describe('控件与文字的比例', () => {
     await audit('房间里的撤回通知');
 
     await page.goto(`${stack.origin}${pagePath(schedulerPlugin.name, 'scheduler')}`);
-    await page.waitForSelector(text('还没有计划任务'));
-    await audit('计划任务');
+    await page.waitForSelector(text('还没有定时任务'));
+    await audit('定时任务');
 
     await page.goto(`${stack.origin}${pagePath(SCAFFOLD, SCAFFOLD)}`);
     const frame = await frameIn(page);
@@ -4082,7 +4082,7 @@ describe('控件与文字的比例', () => {
       会话默认的一层: [],
       房间表: [],
       房间里的撤回通知: [],
-      计划任务: [],
+      定时任务: [],
       插件前端: [],
       插件前端的确认框: [],
       插件前端的外链确认框: [],

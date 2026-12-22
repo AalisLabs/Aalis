@@ -376,7 +376,7 @@ const methodSamples: MethodSamples = {
               { target: { layer: { scope: 'platformType', platform: 'onebot', type: 'group' } }, value: 15 },
               { target: { sessionId: 'session-1', title: '会话' }, value: 40 },
               {
-                target: { sessionId: 'task-1', title: '子任务', parent: { sessionId: 'session-1', title: '会话' } },
+                target: { sessionId: 'task-1', title: '子会话', parent: { sessionId: 'session-1', title: '会话' } },
                 value: 5,
               },
             ],

@@ -157,13 +157,13 @@ describe('房间记下接管它的适配器实例：建档时解析，没记下�
   };
   const stored = (info: SessionInfo) => ({ [info.id]: info as unknown as Record<string, unknown> });
 
-  it('找或建的房间各记各的实例；认不出的、owner 面会话与子任务不记', async () => {
+  it('找或建的房间各记各的实例；认不出的、owner 面会话与子会话不记', async () => {
     const { sm, inbound } = await setup([], { instances: true });
     const instanceOf = (id: string) => sm.getSession(id)?.originInstance;
 
     const dmB = sm.openRoom({ ...ROOM_PRIVATE, selfId: '20000' }).id;
     const groupB = sm.openRoom({ ...ROOM_GROUP, selfId: '20000' }).id;
-    const child = await sm.createChildSession(groupB, { name: '<子任务>' });
+    const child = await sm.createChildSession(groupB, { name: '<子会话>' });
     const unknown = sm.openRoom({ ...ROOM_GROUP, selfId: '30000' }).id;
     const group = sm.openRoom(ROOM_GROUP).id;
     // WebUI 建的会话：webui 适配器认领它，但它不是房间
@@ -172,7 +172,7 @@ describe('房间记下接管它的适配器实例：建档时解析，没记下�
     await settle();
     expect(instanceOf(dmB)).toBe('onebot-b');
     expect(instanceOf(groupB)).toBe('onebot-b');
-    expect(instanceOf(child.id), '子任务挂在父会话下').toBeUndefined();
+    expect(instanceOf(child.id), '子会话挂在父会话下').toBeUndefined();
     expect(instanceOf(unknown), '没有适配器认领').toBeUndefined();
     expect(instanceOf(group)).toBe('onebot-a');
     expect(sm.getSession(owner)).toBeDefined();

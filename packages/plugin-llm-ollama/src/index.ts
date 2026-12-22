@@ -890,12 +890,12 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     const mapped = detected?.length ? mapOllamaCapabilities(detected) : undefined;
     const capabilities = resolveCapabilities(modelCapabilities.get(modelId), providerCapabilities, mapped);
     if (capabilities.length === 0) {
-      logger.use.debug(`跳过 model entry "${modelId}": /api/show 未报告对话能力(embedding 等非对话模型)`);
+      logger.use.debug(`跳过 model entry「${modelId}」: /api/show 未报告对话能力(embedding 等非对话模型)`);
       return false;
     }
     if (mapped && !mapped.includes(ToolCalling) && !capabilities.includes(ToolCalling)) {
       logger.use.info(
-        `模型 "${modelId}" 的端点报告它不会用工具，对话代理不给它工具；要强制给，在单模型能力覆盖里写 tool_calling`,
+        `模型「${modelId}」的端点报告它不会用工具，对话代理不给它工具；要强制给，在单模型能力覆盖里写 tool_calling`,
       );
     }
     const handle = new ModelHandle(

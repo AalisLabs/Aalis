@@ -578,7 +578,7 @@ export class Account {
       throw new Error(`OpenID 配置 ${config.status}`);
     }
     const endpoint = text(record(await config.json()).revocation_endpoint);
-    if (!endpoint?.startsWith(`${AUTH}/`)) throw new Error(`OpenID 配置里的吊销地址不在登录服务上: ${endpoint}`);
+    if (!endpoint?.startsWith(`${AUTH}/`)) throw new Error(`OpenID 配置里的吊销地址不在登录服务上：${endpoint}`);
     const res = await this.deps.network.fetchFixed(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },

@@ -874,7 +874,7 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 有出生平台的房间还没记下接管它的适配器实例时，解析并记下，会话列表按它分组；已记下的不改，子任务与 owner 面
+   * 有出生平台的房间还没记下接管它的适配器实例时，解析并记下，会话列表按它分组；已记下的不改，子会话与 owner 面
    * 会话不记。openRoom 建档落定时解析一次；当时没有适配器认领（适配器没装好、连接还没上来、账号暂时不属于任何实例）的
    * 房间与读表读进来的旧房间，由之后的真人入站调它补记。解析期间会话被删除或换表的不再写回，同一条记录的解析不并发。不会拒绝。
    */
@@ -1026,7 +1026,7 @@ class SessionManager implements SessionManagerService {
 
   private requireSession(id: string): SessionInfo {
     const session = this.sessions.get(id);
-    if (!session) throw new Error(`会话不存在: ${id}`);
+    if (!session) throw new Error(`会话不存在：${id}`);
     return session;
   }
 
@@ -1246,7 +1246,7 @@ class SessionManager implements SessionManagerService {
   // ---- 树形操作 ----
 
   async createChildSession(parentId: string, opts?: Omit<NewSessionFields, 'parentId'>): Promise<SessionInfo> {
-    // 带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上：先按 id 兜底建档再挂子会话，否则派子代理
+    // 带 source 的注入回合（定时任务、工作流）可能落在还没建档的会话上：先按 id 兜底建档再挂子会话，否则派子代理
     // 在这些会话里必败。兜底建档的会话没有来源字段、创建来源与名字；父会话的 id 删过的，兜底建档抛错，子会话不建
     if (!this.sessions.has(parentId)) {
       const parent = await this.ensureSession(parentId);
@@ -1550,7 +1550,7 @@ class SessionManager implements SessionManagerService {
    *
    * 回合结束时的收口（{@link endTurn}）在这之前：agent 必需本插件，停机或单独停下本插件时 agent 先关完，停下的那一轮先经钩子
    * 记下结局。这里收的是回合钩子没收口的 active：没装 agent、或回合不经 agent 收尾时的；装了 agent 也有：建会话不给状态时
-   * 一建就是 active（createChildSession 建的子任务即是），首轮还没开始就停机的由这里收成 completed。
+   * 一建就是 active（createChildSession 建的子会话即是），首轮还没开始就停机的由这里收成 completed。
    */
   async shutdown(): Promise<void> {
     while (this.removals.size) await Promise.allSettled(this.removals);

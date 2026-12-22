@@ -169,7 +169,7 @@ export class FlatVectorStore implements VectorStoreService {
 
 // storage 声明为 required 而非 optional：向量全部存在 storage 上的 vectors.json 里，没有 storage
 // 连冷启动读取都做不到，更不可能落盘。required 挣到关停次序——消费者先关、提供者后关：app.stop() 与
-// 单独禁用、热重载唯一的 storage 提供者时都成立，onDispose 的落盘写得进去。
+// 单独停用、热重载唯一的 storage 提供者时都成立，onDispose 的落盘写得进去。
 // webui 是 optional：数据文件读不懂时发「需要处理」，不在时只记日志。
 const uses = { storage, provide, config, logger, lifecycle, webui: optional(webuiServer) };
 
@@ -182,7 +182,7 @@ export default definePlugin({
   async apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
 
-    // toStorageUri 兼容旧格式 “data/vectorstore”
+    // toStorageUri 兼容旧格式「data/vectorstore」
     const dirUri = toStorageUri(cfg.path);
     const dataUri = dirUri.endsWith('/') ? `${dirUri}vectors.json` : `${dirUri}/vectors.json`;
     const store = new FlatVectorStore(caps.storage.use, dataUri, caps.logger.use);

@@ -42,7 +42,7 @@ const waitUntil = async (pred: () => boolean, timeoutMs = 3000): Promise<boolean
   return pred();
 };
 
-describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
+describe('工作流的 once 触发器只触发一次（真 fs 持久化）', () => {
   let base: string;
   let apps: App[];
 
@@ -54,7 +54,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    // 写与删编排定义要交判定：放行一切的替身
+    // 写与删工作流定义要交判定：放行一切的替身
     app.bind({ provide }).provide.use(reach, passingReach);
     // 运行历史落在私有目录（数据目录的 state/plugins/subagent/），定义目录在内容目录
     await app.plugins.register(storageLocalPlugin);
@@ -105,7 +105,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
   /** 运行历史文件里的 once 记录 */
   const readLedger = (): Record<string, number> => readRuns().onceFired ?? {};
 
-  /** 等运行历史文件里出现该 workflow 的 once 记录（落盘是异步串行链） */
+  /** 等运行历史文件里出现该工作流的 once 记录（落盘是异步串行链） */
   const waitLedger = (id: string) => waitUntil(() => typeof readLedger()[id] === 'number');
 
   beforeEach(() => {
@@ -121,7 +121,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('同一 workflow 注册两次，只跑一次', async () => {
+  it('同一工作流注册两次，只跑一次', async () => {
     const { define } = await boot();
     const def = pastOnce('zz-once-twice');
 
@@ -218,7 +218,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
       expect(await waitLedger(id)).toBe(true);
       chmodSync(defsDir(), 0o555);
 
-      const failed = { error: expect.stringContaining(`删除 workflow 文件 ${id}.yaml 失败`) };
+      const failed = { error: expect.stringContaining(`删除工作流文件 ${id}.yaml 失败`) };
       expect(await first.remove(id)).toEqual(failed);
       expect(await first.listed(), '文件还在，定义不得从列表消失').toContain(id);
       // 只在内存里的定义没有文件会被重新载入：定义目录只读也照常删除

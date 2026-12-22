@@ -214,7 +214,7 @@ function createSessionHistoryService(
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         logger.use.warn(`session-history 读取失败 (${targetSessionId}): ${message}`);
-        return { error: `读取会话历史失败: ${message}` };
+        return { error: `读取会话历史失败：${message}` };
       }
     },
   };

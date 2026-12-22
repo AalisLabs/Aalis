@@ -399,7 +399,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
         '用户档案',
         '系统诊断',
         '翻译',
-        '计划任务',
+        '定时任务',
       ].sort(),
     );
     expect(problems).toEqual([]);

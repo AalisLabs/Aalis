@@ -60,7 +60,7 @@ describe('会话种类字段', () => {
       'owner',
       'room',
     ]);
-    expect((await sm.createChildSession(room.id, { name: '子任务' })).kind).toBe('task');
+    expect((await sm.createChildSession(room.id, { name: '子会话' })).kind).toBe('task');
   });
 
   it('加载时不采信存储值：按父会话与出生平台重算', async () => {
@@ -79,7 +79,7 @@ describe('会话种类字段', () => {
   it('调用方传的种类被忽略', async () => {
     const { sm } = await setup();
     const root = await sm.createSession({ name: '新会话', kind: 'task' } as never);
-    const child = await sm.createChildSession(root.id, { name: '子任务', kind: 'room' } as never);
+    const child = await sm.createChildSession(root.id, { name: '子会话', kind: 'room' } as never);
 
     expect(root.kind).toBe('owner');
     expect(child.kind).toBe('task');

@@ -134,7 +134,7 @@ describe('按会话过滤技能', () => {
     const web = await sm.createSession({}, { createdFrom: 'webui' });
     expect(await listed(web.id, 'webui')).toEqual([]);
     expect((await call('load_skill', { name: 'alpha' }, web.id, 'webui')).error).toBe(
-      'skill "alpha" 不在这个会话启用的技能里',
+      'skill「alpha」不在这个会话启用的技能里',
     );
     expect(await discovery(web.id, 'webui')).toBeUndefined();
   });
@@ -150,7 +150,7 @@ describe('按会话过滤技能', () => {
 
     expect(await listed(group, 'onebot')).toEqual(['alpha']);
     expect((await call('load_skill', { name: 'beta' }, group, 'onebot')).error).toBe(
-      'skill "beta" 不在这个会话启用的技能里',
+      'skill「beta」不在这个会话启用的技能里',
     );
     expect(
       String((await discovery(group, 'onebot'))?.content)

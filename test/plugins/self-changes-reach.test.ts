@@ -23,7 +23,7 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 改本应用自己的几样经判定：编排定义的写与删按写定义文件的真实路径判（在内容目录里，整个内容目录在只有写要批的路径里），开关 MCP 服务器按写
+// 改本应用自己的几样经判定：工作流定义的写与删按写定义文件的真实路径判（在内容目录里，整个内容目录在只有写要批的路径里），开关 MCP 服务器按写
 // 主配置文件判（也在只有写要批的路径里）。写技能的判定见 custom-skills 的用例。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
 // 操作系统用户的主目录都在一个临时目录里；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
@@ -67,7 +67,7 @@ afterEach(async () => {
 
 type Spec = Omit<RegisteredTool, 'pluginName'>;
 
-/** 起触及、子代理（含编排）与 MCP 客户端（配一个停用的服务器）；登记一个项目工作区并在里面建一个 owner 的会话 */
+/** 起触及、子代理（含工作流）与 MCP 客户端（配一个停用的服务器）；登记一个项目工作区并在里面建一个 owner 的会话 */
 async function start() {
   const { app, host, paths, store } = await startReach(dirs);
   apps.push(app);
@@ -122,7 +122,7 @@ async function start() {
   };
 }
 
-describe('编排定义的写与删', () => {
+describe('工作流定义的写与删', () => {
   it('声明碰本机的写，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档改要批、要问，没批不定义、不删，批了照做；全机档不问；关闭档拒', async () => {
     const { paths, registered, call, cards, lastAsks, tier, grantAll } = await start();
     for (const name of ['workflow_define', 'workflow_remove']) {
@@ -155,7 +155,7 @@ describe('编排定义的写与删', () => {
     expect(await ids()).toEqual([]);
   });
 
-  it('不存在的编排不交判定', async () => {
+  it('不存在的工作流不交判定', async () => {
     const { call, cards } = await start();
     expect(await call('workflow_remove', { id: 'zz-none' })).toEqual({ error: '工作流不存在' });
     expect(cards).toEqual([]);
@@ -185,7 +185,7 @@ describe('开关 MCP 服务器', () => {
     const before = cards.length;
     expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toEqual({
       ok: true,
-      message: '无变化：server "zz" 当前 enabled=true',
+      message: '无变化：server「zz」当前 enabled=true',
     });
     expect(cards.length).toBe(before);
   });

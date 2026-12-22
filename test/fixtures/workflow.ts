@@ -22,7 +22,7 @@ export async function registerWorkflowDependencies(app: App, pages: PageHost, ba
 
 export async function registerWorkflow(app: App, pages: PageHost, base: string): Promise<void> {
   await registerWorkflowDependencies(app, pages, base);
-  // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
+  // 写与删工作流定义要交判定：放行一切、照常经执行守卫的替身
   app.bind({ provide }).provide.use(reach, passingReach);
   await app.plugins.register(subagentPlugin, {});
 }

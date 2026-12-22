@@ -125,7 +125,7 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
 
   it.each(OWNER_ONLY)('2 级成员敲 $line：经权限守卫被拒，点名只限 owner', async ({ line, name }) => {
     const { run, requested } = await boot();
-    expect(await run(MEMBER, line)).toBe(`权限不足："command:${name}" 只限 owner`);
+    expect(await run(MEMBER, line)).toBe(`权限不足：「command:${name}」只限 owner`);
     expect(requested).toEqual([]);
   });
 

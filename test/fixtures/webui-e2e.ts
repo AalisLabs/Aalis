@@ -40,7 +40,7 @@ import { seedRooms } from './rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 端到端的共用部分：构建前端、启动浏览器、启动最少插件组合的运行时（create-aalis 的 minimal 档，加内存记忆、
-// 给定的模型与 webui-server）、按 token 登录打开页面。各个端到端文件自己写场景与探针插件。
+// 给定的模型与 webui-server）、按口令登录打开页面。各个端到端文件自己写场景与探针插件。
 // ════════════════════════════════════════════════════════════
 
 const CLIENT = join(import.meta.dirname, '../../packages/plugin-webui-client');
@@ -258,7 +258,7 @@ export async function webuiStack(options: {
 const pendingRequests = new WeakMap<Page, Set<HTTPRequest>>();
 
 /**
- * 开一个新的浏览器上下文（各用例的存储互不相通），按 token 登录后打开 origin 上的 path。页面里的未捕获异常、
+ * 开一个新的浏览器上下文（各用例的存储互不相通），按口令登录后打开 origin 上的 path。页面里的未捕获异常、
  * CSP 拦下的加载与回 4xx、5xx 的请求都记进 problems，用例结束时应为空。回错误码的请求要等浏览器补齐响应的附加信息
  * 才记下，可能晚于页面里的请求结束：断言具体的错误请求时用 vi.waitFor 等它出现
  */

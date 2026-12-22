@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、删会话时列出的会话名下定时任务的称呼、配置项与配置报错，计划任务页
+// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、删会话时列出的会话名下定时任务的称呼、配置项与配置报错，定时任务页
 // 的文字、调度与状态两列、动作回执与报错（服务拒收的原因同 scheduler_create_job 等工具共用，工具取原文），「最近结果」一列，
 // 持久化文件读不出、任务排不上、目标会话已删除与执行身份写错的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job
 // 共用，工具取原文）
@@ -9,7 +9,7 @@ const SOURCE = {
   displayName: '定时任务',
   holdingsLabel: '定时任务',
   groupSummary: '创建、查看和取消定时/周期性自主行动计划',
-  jobsLabel: '计划任务列表',
+  jobsLabel: '定时任务列表',
   jobsDescription:
     '配置定时/周期性任务，让 AI 主动执行计划。每条任务只填 Cron 表达式、固定间隔、一次性运行时间中的一项。',
   jobNameLabel: '任务名称',
@@ -18,7 +18,7 @@ const SOURCE = {
   intervalLabel: '固定间隔（秒）',
   intervalDescription: '每隔 N 秒执行一次。',
   runAtLabel: '一次性运行时间',
-  runAtDescription: 'ISO 字符串；执行一次后自动禁用。',
+  runAtDescription: 'ISO 字符串；执行一次后自动停用。',
   sessionIdLabel: '目标会话 ID',
   sessionIdDescription:
     '任务消息发往的会话 ID。发往群或私聊时从会话列表取它的 ID（聊天平台的会话 ID 由系统给，不按群号拼）；也可以自定义（如 scheduler::daily）。',
@@ -63,7 +63,7 @@ const SOURCE = {
   contentEmpty: '消息内容不能为空',
   duplicateName: '已有同名任务 {name}，改它用「编辑」',
   tooManyJobs: '本会话定时任务数已达上限 {max, number}，请先删除部分任务再新建',
-  pageTitle: '计划任务',
+  pageTitle: '定时任务',
   create: '新建',
   name: '名称',
   nameDescription: '任务的唯一标识',
@@ -88,10 +88,10 @@ const SOURCE = {
   resume: '恢复',
   resumed: '已恢复 {name}',
   delete: '删除',
-  deleteConfirm: '删除这个计划任务？',
+  deleteConfirm: '删除这个定时任务？',
   deleted: '已删除 {name}',
   configRestored: '该任务写在插件配置里，重载本插件后按配置恢复。要一直停用，请修改配置。',
-  noJobs: '还没有计划任务',
+  noJobs: '还没有定时任务',
   schedule: '调度',
   target: '目标会话',
   status: '状态',
@@ -102,29 +102,29 @@ const SOURCE = {
   everySeconds: '每 {seconds} 秒',
   oneShot: '一次性 {at}',
   unset: '未设置',
-  statusDisabled: '禁用',
+  statusDisabled: '停用',
   statusRunning: '执行中',
   statusUnscheduled: '没排上',
   statusReady: '就绪',
   targetDeleted: '目标会话已删除',
   jobHandedOver: '已交出',
   badShape: '持久化任务文件的结构不对：要是对象，jobs 是任务数组，onceFired 是任务名到运行时间的对象',
-  loadFailedTitle: '计划任务文件 {uri} 读不出来，里面的任务没有加载',
+  loadFailedTitle: '定时任务文件 {uri} 读不出来，里面的任务没有加载',
   loadFailedReading:
     '确认配置项 persistPath 的根名写对、这个文件能读取，然后重载本插件。修好之前新建与改动的任务只在本次运行生效，配置里的一次性任务不运行。原因：{error}',
   loadFailedContent:
     '修好这个文件后重载本插件；不要里面的任务与执行记录就把它移走再重载，配置里过了时间的一次性任务会再执行一次。修好之前新建与改动的任务只在本次运行生效，配置里的一次性任务不运行。原因：{error}',
-  unscheduledTitle: '计划任务「{name}」没有排上，不会运行',
+  unscheduledTitle: '定时任务「{name}」没有排上，不会运行',
   unscheduledInConfig: '在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：{error}',
-  unscheduledOnPage: '在计划任务页编辑这个任务，改正它的调度方式后保存。原因：{error}',
-  targetDeletedTitle: '计划任务「{name}」的目标会话已删除，不会运行',
+  unscheduledOnPage: '在定时任务页编辑这个任务，改正它的调度方式后保存。原因：{error}',
+  targetDeletedTitle: '定时任务「{name}」的目标会话已删除，不会运行',
   targetDeletedDetail: '会话 {sessionId} 已删除，不会再回来。在配置文件里改这个任务的目标会话，保存后生效。',
   duplicateStatic: 'jobs[{index}] 的任务「{name}」与前面的任务重名，没有载入',
-  badPeopleTitle: '计划任务「{name}」没有载入：执行身份写错了',
+  badPeopleTitle: '定时任务「{name}」没有载入：执行身份写错了',
   badPeopleDetail:
     '在配置文件里把这个任务的 people 每项写成「平台:用户 ID」（平台与用户 ID 都不能空），或删掉 people（以 owner 身份运行），保存后生效。',
-  fromConfig: '任务 "{name}" 来自配置文件，要改去配置文件里改',
-  disposed: '计划任务服务已关闭，任务 {name} 没有收下',
+  fromConfig: '任务「{name}」来自配置文件，要改去配置文件里改',
+  disposed: '定时任务服务已关闭，任务 {name} 没有收下',
   targetRetired: '会话 {sessionId} 已删除，不会再回来：换一个目标会话',
   jobSaved: '已保存任务 {name}',
   notPersisted: '仅本次运行生效，未写入 {uri}：它读不出来，处理办法见「需要处理」里的提示',

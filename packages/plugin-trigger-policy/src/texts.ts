@@ -10,7 +10,8 @@ const SOURCE = {
   intervalDynamic: 'dynamic (仅按评分阈值)',
   intervalBoth: 'both (任一满足)',
   triggerOnAtLabel: '检测 @ 提及',
-  triggerOnAtDescription: '@ 自己算"被点名"（戳一戳、名字同理）：点名直接开口，回合记为 immediate，点名者即授权主体。',
+  triggerOnAtDescription:
+    '@ 自己算「被点名」（戳一戳、名字同理）：点名直接开口，回合记为 immediate，点名者即授权主体。',
   triggerOnPokeLabel: '戳一戳直触发',
   triggerOnPokeDescription: '戳一戳等注意力动作视同 @ 即时触发；关闭后此类动作落回正常意愿评估，不强制回复。',
   triggerNamesLabel: '触发名别名（逗号或换行分隔）',

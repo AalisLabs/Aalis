@@ -40,13 +40,13 @@ it.each([
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'ok' }]);
 });
 
-it('定义工具对解析失败的 YAML 返回解析原因，未登记编排', async () => {
+it('定义工具对解析失败的 YAML 返回解析原因，未登记工作流', async () => {
   const { call } = await setup();
-  expect((await call('workflow_define', { yaml: 'id: [' })).error).toMatch(/^YAML 解析失败: .+/);
+  expect((await call('workflow_define', { yaml: 'id: [' })).error).toMatch(/^YAML 解析失败：.+/);
   expect((await call('workflow_list')).workflows).toEqual([]);
 });
 
-it('同一毫秒并行新建的无 id 编排各有自己的文件，重载后都能找到', async () => {
+it('同一毫秒并行新建的无 id 工作流各有自己的文件，重载后都能找到', async () => {
   const { h, call } = await setup();
   vi.useFakeTimers({ toFake: ['Date'] });
   const saved = await Promise.all(
@@ -163,7 +163,7 @@ it('原文件移走后并发补写与同路径新建，只有先提交的定义�
   }
 });
 
-it.each([true, false])('同一编排依次保存和删除，文件、列表与定时触发一致，先保存为 %s', async saveFirst => {
+it.each([true, false])('同一工作流依次保存和删除，文件、列表与定时触发一致，先保存为 %s', async saveFirst => {
   const { h, call } = await setup({ files: { 'workflows/sample.yaml': yaml('sample') } });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   const trigger = `type: once, runAt: "${new Date(Date.now() + 1000).toISOString()}"`;
@@ -265,7 +265,7 @@ it('降低 maxRuns 重载时，读回的历史应遵守新条数上限', async (
   expect(stored.runs).toEqual(runs.slice(-10));
 });
 
-it('编排定义不能把负等待和负超时当成可以执行的时限', async () => {
+it('工作流定义不能把负等待和负超时当成可以执行的时限', async () => {
   const { call } = await setup();
   const invalid = ['type: wait, seconds: -10', 'type: agent, instruction: 工作, timeoutSeconds: -1'];
   for (const item of invalid) {

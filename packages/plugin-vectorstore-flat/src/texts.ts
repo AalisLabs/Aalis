@@ -5,7 +5,7 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: 'Flat 向量库',
   pathLabel: '存储目录',
-  pathDescription: 'JSON 向量文件存储目录（storage URI）。也兼容旧格式 “data/vectorstore”。',
+  pathDescription: 'JSON 向量文件存储目录（storage URI）。也兼容旧格式「data/vectorstore」。',
   badShape: '向量库文件的内容不是数组',
   loadFailedTitle: '向量库文件 {uri} 读不出来，里面的内容没有加载',
   loadFailedReading:

@@ -341,7 +341,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         name: 'skill_create',
         description:
           '新建一个用户技能（技能文件夹里的 SKILL.md 与附属文件）。会话在项目工作区里时落这个项目的 .aalis/skills，别的落全局；' +
-          '落下之后会与看得见它的会话里的同名技能撞上时报错。name 与 description 必填；description 应包含"何时使用"，模型按它' +
+          '落下之后会与看得见它的会话里的同名技能撞上时报错。name 与 description 必填；description 应包含「何时使用」，模型按它' +
           '判断要不要加载这个技能。可选 files 一次写入 scripts/、references/、assets/ 等附属文件。下一回合生效。',
         parameters: {
           type: 'object',
@@ -368,7 +368,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const target = targetOf(callCtx.sessionId);
       const dir = join(target.dir, folderOf(name));
       await writeSkill(callCtx, { ...fields, description: summary }, { dir, name, place: target.place });
-      return json({ ok: true, message: `技能 "${name}" 已创建在 ${dir}，${NEXT_TURN}` });
+      return json({ ok: true, message: `技能「${name}」已创建在 ${dir}，${NEXT_TURN}` });
     },
   });
 
@@ -427,7 +427,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       await write(callCtx, [{ effect: 'write', path: dir, whole: true }], async view => {
         await currentSkill(found.info);
         await view.delete(dir).catch((err: unknown) => {
-          throw new Error(`删除技能目录失败 ${dir}: ${errorText(err)}`);
+          throw new Error(`删除技能目录失败 ${dir}：${errorText(err)}`);
         });
       });
       return json({ ok: true, message: `已删除，${NEXT_TURN}` });
@@ -498,7 +498,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           if ((await view.stat(path)).isDirectory) throw new Error('不能把目录当作附属文件删除');
           await view.delete(path);
         } catch (err) {
-          if (!isNotFound(err)) throw new Error(`删除附属文件失败 ${rel}: ${errorText(err)}`);
+          if (!isNotFound(err)) throw new Error(`删除附属文件失败 ${rel}：${errorText(err)}`);
           absent = true;
         }
       });
@@ -532,7 +532,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         { effect: 'write', path: to, whole: true },
       ];
       await write(callCtx, ends, view => promote(info, to, () => view.move(info.dir, to)));
-      return json({ ok: true, message: `技能 "${info.name}" 已挪到 ${to}，${NEXT_TURN}` });
+      return json({ ok: true, message: `技能「${info.name}」已挪到 ${to}，${NEXT_TURN}` });
     },
   });
 }

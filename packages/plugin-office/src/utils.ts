@@ -83,7 +83,7 @@ export async function loadImage(
     ? await downloadImage(local, network, source, ctx)
     : await readLocal(local, ctx, source);
   const format = detectMediaFormat(buffer.subarray(0, FILE_HEAD_BYTES));
-  if (format?.kind !== 'image') throw new Error(`不是图片: ${source}`);
+  if (format?.kind !== 'image') throw new Error(`不是图片：${source}`);
   return { buffer, format };
 }
 
@@ -107,12 +107,12 @@ async function downloadImage(
   if (!resp.ok) {
     // 响应体不读也要取消，释放底层连接
     await resp.body?.cancel().catch(() => {});
-    throw new Error(`图片下载失败: ${resp.status} ${source}`);
+    throw new Error(`图片下载失败：${resp.status} ${source}`);
   }
   const declared = Number(resp.headers.get('content-length'));
   if (declared > DOWNLOAD_MAX_BYTES) {
     await resp.body?.cancel().catch(() => {});
-    throw new Error(`图片过大 (${declared} > ${DOWNLOAD_MAX_BYTES}): ${source}`);
+    throw new Error(`图片过大 (${declared} > ${DOWNLOAD_MAX_BYTES})：${source}`);
   }
   if (!resp.body) throw new Error(`图片下载失败：上游无响应体 ${source}`);
   const reader = resp.body.getReader();
@@ -124,7 +124,7 @@ async function downloadImage(
     received += value.byteLength;
     if (received > DOWNLOAD_MAX_BYTES) {
       await reader.cancel().catch(() => {});
-      throw new Error(`图片过大 (流式累计 > ${DOWNLOAD_MAX_BYTES}): ${source}`);
+      throw new Error(`图片过大 (流式累计 > ${DOWNLOAD_MAX_BYTES})：${source}`);
     }
     chunks.push(Buffer.from(value));
   }
@@ -138,6 +138,6 @@ async function readLocal(local: OfficeLocal, ctx: ToolCallContext, source: strin
   const call = await localCall(local, ctx);
   const path = call.credential.at(source);
   const bytes = await readLocalFileWithin(await call.open([{ effect: 'read', path }]), path, LOCAL_MAX_BYTES);
-  if (typeof bytes === 'number') throw new Error(`图片过大 (至少 ${bytes} > ${LOCAL_MAX_BYTES}): ${source}`);
+  if (typeof bytes === 'number') throw new Error(`图片过大 (至少 ${bytes} > ${LOCAL_MAX_BYTES})：${source}`);
   return bytes;
 }

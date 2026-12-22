@@ -942,7 +942,7 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
   });
 
   it.each([
-    [undefined, `读不到根 package.json: ${ROOT}/package.json`],
+    [undefined, `读不到根 package.json：${ROOT}/package.json`],
     ['{ 不是 JSON', '以下包不在根依赖中'],
   ])('update：根 package.json 为 %j 时不跑 npm，写明原因', async (text, reason) => {
     const h = makeHarness({ text: text === undefined ? {} : { [`${ROOT}/package.json`]: text } });
@@ -1925,7 +1925,7 @@ describe('uninstall', () => {
     const r = await pm.uninstall('@scope/foo');
     expect(r.ok).toBe(false);
     expect(toSource(r.message)).toContain('@scope/agent');
-    expect(toSource(r.message), '已禁用的依赖方不算，停用它们即可放行').toContain(
+    expect(toSource(r.message), '已停用的依赖方不算，停用它们即可放行').toContain(
       '请先停用它们，或启用 / 安装替代提供者',
     );
     expect(h.execCalls.some(c => c.cmd === 'npm')).toBe(false);
@@ -2310,7 +2310,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     expect(store.getPluginConfig(TARGET)).toEqual({ slot: 'main', apiKey: { $secret: 'own' } });
     expect(store.getPluginConfig(`${TARGET}:one`)).toEqual({ slot: 'one', token: { $secret: 'shared' } });
     expect(store.getPluginConfig(`${TARGET}:two`)).toEqual({ slot: 'two' });
-    expect(store.isPluginDisabled(`${TARGET}:one`), '后缀禁用标记应随包卸掉').toBe(false);
+    expect(store.isPluginDisabled(`${TARGET}:one`), '后缀停用标记应随包卸掉').toBe(false);
     expect(savedSecrets, '密钥一个不删').toEqual([]);
     expect(host.services.use.get(tag), '枢纽上该包提供的服务应全部消失').toBeUndefined();
   });
@@ -2719,7 +2719,7 @@ describe('registry()：安装实际使用的 npm 源', () => {
 
   it.each(['undefined', 'https://example.invalid:bad/'])('安装源 %s 无效时拒绝并说明，下次重新查询', async url => {
     const { pm, calls } = withNpmConfig([`${url}\n`, 'https://registry.npmjs.org']);
-    await expect(pm.registry()).rejects.toThrow(`npm config get registry 的输出不是 http(s) 地址: "${url}"`);
+    await expect(pm.registry()).rejects.toThrow(`npm config get registry 的输出不是 http(s) 地址："${url}"`);
     expect(await pm.registry()).toBe('https://registry.npmjs.org');
     expect(calls).toHaveLength(2);
   });

@@ -56,7 +56,7 @@ export async function installBundledChrome(run: (request: ChromeInstallRun) => P
     const rel = relative(staging, out);
     const [browser, version, ...exe] = rel.split(sep);
     if (isAbsolute(rel) || browser === '..' || exe.length === 0) {
-      throw new Error(`下载 Chrome 的命令行交回的可执行文件不在临时目录里: ${out}`);
+      throw new Error(`下载 Chrome 的命令行交回的可执行文件不在临时目录里：${out}`);
     }
     const root = join(cacheDir, browser);
     await mkdir(root, { recursive: true });

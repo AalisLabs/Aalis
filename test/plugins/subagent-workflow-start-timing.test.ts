@@ -108,7 +108,7 @@ async function boot(files: MemoryFiles, slow = false) {
     define: async (d: WorkflowDef) =>
       expect(await call('workflow_define', { yaml: JSON.stringify(d), persist: false })).toMatchObject({ ok: true }),
     runs,
-    /** 跑过的编排 id，按 id 排 */
+    /** 跑过的工作流 id，按 id 排 */
     ran: async () => (await runs()).map(run => run.workflowId).sort(),
     /** 运行历史文件里的 once 记录（还没落盘视为空） */
     onceFired: (): Record<string, number> => JSON.parse(String(files.get(RUNS) ?? '{}')).onceFired ?? {},
@@ -158,7 +158,7 @@ describe('工作流：定时与事件触发不等别的插件', () => {
     expect(await booted.ran()).toEqual(['zz-back']);
   });
 
-  it('载入和保存的 cron 各校验一次，覆盖后每个编排只按当前的触发器触发', async () => {
+  it('载入和保存的 cron 各校验一次，覆盖后每个工作流只按当前的触发器触发', async () => {
     const booted = await boot(
       dir(
         def('zz-later', { type: 'once', runAt: '2099-01-01T00:00:00.000Z' }),

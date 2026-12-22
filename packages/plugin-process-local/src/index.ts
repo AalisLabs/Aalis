@@ -358,7 +358,7 @@ export class LocalProcessService implements ProcessService {
     const res = await handle.wait();
     if (res.code !== 0) {
       const err = new Error(
-        `execFile ${cmd} 退出码 ${res.code ?? 'null'}${res.signal ? ` (signal ${res.signal})` : ''}: ${res.stderr.slice(0, 200)}`,
+        `execFile ${cmd} 退出码 ${res.code ?? 'null'}${res.signal ? ` (signal ${res.signal})` : ''}：${res.stderr.slice(0, 200)}`,
       ) as Error & { result?: ExecResult };
       err.result = res;
       throw err;
@@ -379,7 +379,7 @@ export class LocalProcessService implements ProcessService {
     if (maxBytes !== undefined && Number.isFinite(maxBytes)) {
       const st = await fsStat(realPath);
       if (st.size > maxBytes) {
-        throw new Error(`外部文件超过上限: ${st.size} > ${maxBytes}`);
+        throw new Error(`外部文件超过上限：${st.size} > ${maxBytes}`);
       }
     }
     return fsReadFile(realPath);

@@ -240,7 +240,7 @@ export async function callPlatformAction(
   const adapter = (await resolvePlatformBySession(source, sessionId))?.use;
   if (!adapter) throw unroutable(sessionId);
   if (typeof adapter.callAction !== 'function') {
-    throw new Error(`platform adapter "${adapter.adapterName}" 不支持 callAction`);
+    throw new Error(`platform adapter「${adapter.adapterName}」不支持 callAction`);
   }
   return adapter.callAction(sessionId, action, params);
 }

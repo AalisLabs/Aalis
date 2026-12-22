@@ -145,7 +145,7 @@ describe('浏览器本身启动失败', () => {
     try {
       fake.launch.mockRejectedValueOnce(new Error('zz-launch 失败'));
       const out = await navigate(handlers);
-      expect(out.error).toBe('浏览器启动失败: zz-launch 失败');
+      expect(out.error).toBe('浏览器启动失败：zz-launch 失败');
     } finally {
       await app.stop();
     }

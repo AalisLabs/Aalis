@@ -16,7 +16,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // - 群管九个、日常互动三个（群打卡、戳一戳、发合并转发）与发删群公告按操作判：本会话所在的窗口在范围内，别的群与私聊在范围外；
 // - 查资料的九个按读判，范围随取的一方的「能读到的会话」；
 // - 撤回自己的消息交目标会话的读与操作两项（撤回的回执里带着她在那里说的话）；
-// - 当前会话不在会话表里（编排的运行）时，聊天地址按范围外判，不拒；
+// - 当前会话不在会话表里（工作流的运行）时，聊天地址按范围外判，不拒；
 // - 不放行时报判定的原因，不发出任何平台动作。
 // 起真的会话管理与 OneBot 工具，工具表是只记处理函数的桩，平台是认一个账号、记下动作名（处理加群申请也算）的替身；approveFor 记下
 // 交来的判定。
@@ -201,7 +201,7 @@ describe('按读判', () => {
   });
 });
 
-it('当前会话不在会话表里（编排的运行）：聊天地址按范围外判，照常发出动作', async () => {
+it('当前会话不在会话表里（工作流的运行）：聊天地址按范围外判，照常发出动作', async () => {
   const { call, judged, actions } = await setup({ sessionId: 'zz-run' });
   await call('onebot_get_group_info', { group_id: '20001', self_id: SELF });
   await call('onebot_group_whole_ban', { group_id: '20001', self_id: SELF, enable: true });

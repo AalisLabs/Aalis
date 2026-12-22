@@ -60,7 +60,7 @@ const ARGS = { command: 'rm -rf build', _approval: { reason: REASON } };
 const NOT_HAND = '这一轮不是人亲手发起的，出不了审批卡';
 const BOUNDARY_DENY = '这个会话要人批时直接拒绝';
 const NO_REASON = '调用里要写原因才能出审批卡';
-const SUBTASK = '子任务里不出审批卡';
+const SUBTASK = '子会话里不出审批卡';
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -310,7 +310,7 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     expect(out).not.toContain('owner');
   });
 
-  it('owner 与群成员派的子任务：不出卡，当场拒，模型收到子任务里不出卡、交回主会话；不推给任何面，不执行', async () => {
+  it('owner 与群成员派的子代理：不出卡，当场拒，模型收到子会话里不出卡、交回主会话；不推给任何面，不执行', async () => {
     const s = await setup();
     const sm = s.host.sessionManager.use;
     const mineChild = (await sm.createChildSession(MINE, { name: '整理资料' })).id;
@@ -461,9 +461,9 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
       { sessionId: MINE, platform: 'webui', people: [OWNER], inbound: { source: 'scheduler' } },
       NOT_HAND,
     ],
-    ['owner 建的定时任务那一轮派的子任务', subtask(`${MINE}::abcd1234`, SCHEDULED), NOT_HAND],
+    ['owner 建的定时任务那一轮派的子代理', subtask(`${MINE}::abcd1234`, SCHEDULED), NOT_HAND],
     [
-      '没带发起它的那一轮的子任务（编排的工具节点、mcp-server 派的）',
+      '没带发起它的那一轮的子代理（工作流的工具节点、mcp-server 派的）',
       {
         sessionId: `${MINE}::abcd1234`,
         platform: 'webui',
@@ -472,7 +472,7 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
       },
       NOT_HAND,
     ],
-    ['匿名编排的工具节点', { sessionId: 'workflow::daily', platform: 'workflow', people: [] }, NOT_HAND],
+    ['匿名工作流的工具节点', { sessionId: 'workflow::daily', platform: 'workflow', people: [] }, NOT_HAND],
     ['物理发言者是 owner、名单为空的一轮', { ...hand(MINE, OWNER), people: [] }, NOT_HAND],
     [
       '没有人的一轮（空名单）：她自己开口，不出卡',
@@ -579,7 +579,7 @@ describe('免确认：够门槛的直接做，不够门槛的直接拒、不出�
     expect(s.pushed()).toEqual([]);
   });
 
-  it('子任务里开了免确认：要确认的工具照样直接执行，不出卡', async () => {
+  it('子会话里开了免确认：要确认的工具照样直接执行，不出卡', async () => {
     const s = await setup({ boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true } });
     const child = (await s.host.sessionManager.use.createChildSession(MINE, { name: '整理资料' })).id;
     expect((await s.call(subtask(child, handTurn(OWNER)), undefined, { command: 'ls' }).result).content).toBe('ran');

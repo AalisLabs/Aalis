@@ -319,12 +319,12 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     ],
     [
       '把发出者封禁',
-      '权限不足："command:probe" 需等级 0（当前 -1）',
+      '权限不足：「command:probe」需等级 0（当前 -1）',
       (s: Setup) => s.manager().setUserLevel(MEMBER, -1),
     ],
     [
       '把这条指令的门槛调到发出者够不着',
-      '权限不足："command:probe" 需等级 1（当前 0）',
+      '权限不足：「command:probe」需等级 1（当前 0）',
       (s: Setup) => s.config.set('authorityOverrides', { 'command:probe': { level: 1 } }),
     ],
   ])('等确认时 owner %s：这一问当即作废，回此刻重判的拒绝语；之后回的 y 是普通消息，不执行', async (_label, reason, act) => {

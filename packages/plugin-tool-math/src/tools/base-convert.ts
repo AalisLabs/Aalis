@@ -10,7 +10,7 @@ export function registerBaseConvertTools(tools: BoundTools): void {
       function: {
         name: 'math_base_convert',
         description:
-          '数制转换与位运算工具。支持: convert(任意进制转换 2-36)、to_all(一次输出二/八/十/十六进制)、bitwise(位运算 AND/OR/XOR/NOT/SHL/SHR)、float_analyze(IEEE 754 浮点数分析)',
+          '数制转换与位运算工具。支持：convert(任意进制转换 2-36)、to_all(一次输出二/八/十/十六进制)、bitwise(位运算 AND/OR/XOR/NOT/SHL/SHR)、float_analyze(IEEE 754 浮点数分析)',
         parameters: {
           type: 'object',
           properties: {

@@ -24,14 +24,14 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 跨会话召回（crossSessionRecall，可按会话设）：开着时被动召回与 memory_recall 里别的会话的命中逐条按取别的会话的规则判
-// （被动召回只留被动的取法能取的，不看在不在范围内；memory_recall 留在范围内的，范围外的只在权限服务按工具的普通门槛放行时留），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
+// （被动召回只留被动的取法能取的，不看在不在范围内；memory_recall 留在范围内的，范围外的只在权限服务按工具的普通门槛放行时留），关着只召回本会话树（本会话、它的父会话与派出的子会话）。哪一层填错时按关着。
 // 同用户加权只管排序：这一轮发言者说的或 @ 到他的命中按系数加权，不放宽能取的会话。
 // 会话管理的替身按下面的表给判定：本会话树里的在范围内、被动的取法能取，别的照 VERDICTS，没列的判不出。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
 const CUR = 'onebot:10000:group:20001';
-/** 群一派出的子任务 */
+/** 群一派出的子会话 */
 const TASK = 'task-20001-1';
 const OTHER = 'onebot:10000:group:20002';
 const PRIV = 'onebot:10000:private:30001';
@@ -63,7 +63,7 @@ const hit = (score: number, sessionId: string, content: string, userId?: string)
 /** 各会话一条，分数按先后递减 */
 const library = () => [
   hit(0.95, CUR, '<本群记忆>'),
-  hit(0.94, TASK, '<子任务记忆>'),
+  hit(0.94, TASK, '<子会话记忆>'),
   hit(0.93, OTHER, '<别的群记忆>'),
   hit(0.92, PRIV, '<私聊记忆>'),
   hit(0.91, WEB, '<owner 会话记忆>'),
@@ -169,7 +169,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
   it('开着（默认）：被动召回逐条按取别的会话的规则判，只留被动的取法能取的（范围外的私聊照留），被动的取法不取的与判不出的不留', async () => {
     const { passive } = await setup();
     const text = await passive();
-    for (const kept of ['<本群记忆>', '<子任务记忆>', '<别的群记忆>', '<私聊记忆>']) expect(text).toContain(kept);
+    for (const kept of ['<本群记忆>', '<子会话记忆>', '<别的群记忆>', '<私聊记忆>']) expect(text).toContain(kept);
     expect(text).not.toContain('<owner 会话记忆>');
     expect(text).not.toContain('<判不出记忆>');
   });
@@ -178,7 +178,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
     const { recall } = await setup();
     const member = await recall({}, CUR, '30002');
     expect(member.scope).toBe('all');
-    for (const kept of ['<本群记忆>', '<子任务记忆>', '<别的群记忆>']) expect(member.texts).toContain(kept);
+    for (const kept of ['<本群记忆>', '<子会话记忆>', '<别的群记忆>']) expect(member.texts).toContain(kept);
     for (const dropped of ['<私聊记忆>', '<owner 会话记忆>', '<判不出记忆>']) {
       expect(member.texts).not.toContain(dropped);
     }
@@ -201,13 +201,13 @@ describe('plugin-memory-vector：跨会话召回', () => {
     }
   });
 
-  it('关掉只召回本会话树：本会话、父会话与子任务的留，取用规则放行的别的会话也不留；memory_recall 传 all 也放不宽', async () => {
+  it('关掉只召回本会话树：本会话、父会话与子会话的留，取用规则放行的别的会话也不留；memory_recall 传 all 也放不宽', async () => {
     const off = { crossSessionRecall: false };
     const { passive, recall } = await setup({ sessions: { [CUR]: off, [TASK]: off } });
     for (const sessionId of [CUR, TASK]) {
       const text = await passive(sessionId);
       expect(text, sessionId).toContain('<本群记忆>');
-      expect(text, sessionId).toContain('<子任务记忆>');
+      expect(text, sessionId).toContain('<子会话记忆>');
       expect(text, sessionId).not.toContain('<别的群记忆>');
       expect(text, sessionId).not.toContain('<私聊记忆>');
     }
@@ -216,7 +216,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
       expect(out.scope, `scope=${scope}`).toBe('session');
       // 树里每个会话各找一次，一条命中只出自它所在会话的那次
       expect(out.texts.split('<本群记忆>').length - 1, `scope=${scope}`).toBe(1);
-      expect(out.texts, `scope=${scope}`).toContain('<子任务记忆>');
+      expect(out.texts, `scope=${scope}`).toContain('<子会话记忆>');
       expect(out.texts, `scope=${scope}`).not.toContain('<别的群记忆>');
       expect(out.texts, `scope=${scope}`).not.toContain('<私聊记忆>');
     }
@@ -246,7 +246,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
   it('插件配置是全局层：插件配置关着时只召回本会话树，某个会话打开时照规则召回', async () => {
     const { passive } = await setup({ global: false, sessions: { [OTHER]: { crossSessionRecall: true } } });
     const atCur = await passive(CUR);
-    expect(atCur).toContain('<子任务记忆>');
+    expect(atCur).toContain('<子会话记忆>');
     expect(atCur).not.toContain('<别的群记忆>');
     const atOther = await passive(OTHER);
     expect(atOther).toContain('<私聊记忆>');
@@ -265,7 +265,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
     expect((await atSession.recall({ scope: 'all' })).scope).toBe('session');
     const atGlobal = await setup({ global: 'everything' });
     const text = await atGlobal.passive();
-    expect(text).toContain('<子任务记忆>');
+    expect(text).toContain('<子会话记忆>');
     expect(text).not.toContain('<别的群记忆>');
   });
 
@@ -274,7 +274,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
     const out = await recall({ scope: 'session' });
     expect(out.scope).toBe('session');
     expect(out.texts).toContain('<本群记忆>');
-    expect(out.texts).toContain('<子任务记忆>');
+    expect(out.texts).toContain('<子会话记忆>');
     expect(out.texts).not.toContain('<别的群记忆>');
   });
 

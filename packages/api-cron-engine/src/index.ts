@@ -1,6 +1,6 @@
 // ===== Cron 引擎服务契约 =====
 //
-// 定时任务、编排等插件共享的 cron 解析与订阅协议。
+// 定时任务、工作流等插件共享的 cron 解析与订阅协议。
 
 import { defineService } from '@aalis/core';
 import type { ValidateResult } from '@aalis/util-cron';

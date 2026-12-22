@@ -26,7 +26,7 @@ export function registerCalculusTools(tools: BoundTools): void {
       function: {
         name: 'math_calculus',
         description:
-          '数值微积分工具。支持: derivative(数值导数)、integral(数值定积分-Simpson法)、find_root(方程求根-牛顿法/二分法，区间内函数要连续)、limit_sequence(数列极限近似)。表达式中用 x 表示自变量，支持与 math_eval 相同的函数和运算符。',
+          '数值微积分工具。支持：derivative(数值导数)、integral(数值定积分-Simpson法)、find_root(方程求根-牛顿法/二分法，区间内函数要连续)、limit_sequence(数列极限近似)。表达式中用 x 表示自变量，支持与 math_eval 相同的函数和运算符。',
         parameters: {
           type: 'object',
           properties: {
@@ -40,7 +40,7 @@ export function registerCalculusTools(tools: BoundTools): void {
             a: { type: 'number', description: '积分下限 / 二分法左端点' },
             b: { type: 'number', description: '积分上限 / 二分法右端点' },
             n: { type: 'integer', description: '积分分段数 (默认 1000，最大 1000000) / 数列项数 (默认 100)' },
-            method: { type: 'string', description: '求根方法: newton(默认) / bisection' },
+            method: { type: 'string', description: '求根方法：newton(默认) / bisection' },
             order: { type: 'integer', description: '导数阶数 (1 或 2，默认 1)' },
           },
           required: ['operation', 'expression'],

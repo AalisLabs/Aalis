@@ -100,7 +100,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-subagent/src/workflow/index.ts': {
     kinds: ['reach', 'fs'],
-    why: 'workflow_define、workflow_remove 写、删编排定义之前按定义文件的真实路径交判定；resolveLocalPath 取那个路径',
+    why: 'workflow_define、workflow_remove 写、删工作流定义之前按定义文件的真实路径交判定；resolveLocalPath 取那个路径',
   },
   'plugin-tool-browser/src/index.ts': {
     kinds: ['process'],

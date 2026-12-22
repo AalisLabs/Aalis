@@ -14,7 +14,7 @@ import { holdStep } from '../helpers/hold-step.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排定义的当场校验。
+// 工作流定义的当场校验。
 // 一、新定义的 id 是新定义文件的文件名（<id>.yaml），只收各种文字的字母（含组合符号）、数字、下划线与连字符，不收看不见的
 //    韩文填充字母：带 ../ 的 id 把写与删引到定义目录之外。新定义不合规的报错、不保存；要写的 <id>.yaml
 //    已经存在、存的是另一个 id 的定义（另一条定义的文件，或不分大小写与字形的卷上另一个 id 的文件）的同样拒收。定义目录里的定义
@@ -107,7 +107,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe('编排标识、文件占用与输出名', () => {
+describe('工作流标识、文件占用与输出名', () => {
   it('不合规的 id：workflow_define 与工作流页都报错，不写文件', async () => {
     await boot();
     expect(await tool('workflow_define', { yaml: yamlOf('../notes') })).toEqual({ error: badId('../notes') });
@@ -211,7 +211,7 @@ describe('编排标识、文件占用与输出名', () => {
     expect(await listed()).toMatchObject([{ id: 'first', enabled }]);
   });
 
-  it('替换定义省略标识时按实际文件名认归属，删除原编排不能删掉它', async () => {
+  it('替换定义省略标识时按实际文件名认归属，删除原工作流不能删掉它', async () => {
     const path = join(defsDir(), 'other.yml');
     writeFileSync(path, yamlOf('first'));
     await boot();
@@ -305,7 +305,7 @@ describe('编排标识、文件占用与输出名', () => {
     expect(await listed()).toEqual([]);
   });
 
-  it('同一编排的 out 重名时拒绝载入和保存，错误指出重复的名字', async () => {
+  it('同一工作流的 out 重名时拒绝载入和保存，错误指出重复的名字', async () => {
     const yaml = (id: string) => `id: ${id}
 trigger: {type: manual}
 nodes:
@@ -383,7 +383,7 @@ describe('写错的触发器当场拒收', () => {
   it('cron、interval、once 写错：workflow_define 与工作流页都报原因，不保存；写对的照收', async () => {
     await boot();
     const bad: Array<[string, string, string]> = [
-      ['cron 字段越界', '  type: cron\n  expr: "61 * * * *"', 'cron 第 1 字段非法（解析为空）："61"'],
+      ['cron 字段越界', '  type: cron\n  expr: "61 * * * *"', 'cron 第 1 字段非法（解析为空）：「61」'],
       ['cron 没写表达式', '  type: cron', '表达式为空'],
       ['interval 写成字符串', '  type: interval\n  seconds: abc', badInterval('abc')],
       ['interval 是负数', '  type: interval\n  seconds: -5', badInterval('-5')],
@@ -438,7 +438,7 @@ describe('写错的触发器当场拒收', () => {
     writeFileSync(join(defsDir(), 'zz-cron.yaml'), yamlOf('zz-cron', '  type: cron\n  expr: "61 * * * *"'));
     await boot();
     const unavailable = {
-      status: { text: '触发源不可用：cron 第 1 字段非法（解析为空）："61"', state: 'attention' },
+      status: { text: '触发源不可用：cron 第 1 字段非法（解析为空）：「61」', state: 'attention' },
       enabled: false,
       disabled: false,
     };
@@ -488,7 +488,7 @@ describe('节点的等待与时限', () => {
   it('wait 的 seconds、agent 的 timeoutSeconds 超过上限：当场拒收、不保存；上限本身照收', async () => {
     await boot();
     const tooLong = (node: string, type: string, field: string) =>
-      `节点 "${node}"(${type}) 的 ${field} 不能超过 2,147,483 秒（约 24.8 天）：2592000`;
+      `节点「${node}」(${type}) 的 ${field} 不能超过 2,147,483 秒（约 24.8 天）：2592000`;
     const withNodes = (nodes: string) => `id: zz-long\ntrigger:\n  type: manual\nnodes:\n${nodes}`;
     const wait = (seconds: number) => `  - id: w\n    type: wait\n    seconds: ${seconds}\n`;
     const agent = (timeoutSeconds: number) =>

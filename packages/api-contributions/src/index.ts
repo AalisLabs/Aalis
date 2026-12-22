@@ -46,7 +46,7 @@ export interface ContributionRegistry {
 /** 空 id 会静默同键碰撞；含 '/' 的局部 id 可构造出与他人相同的全局键。门面与提供者共用这一道校验。 */
 export function assertContributionId(point: string, id: unknown): asserts id is string {
   if (typeof id !== 'string' || !id || id.includes('/')) {
-    throw new TypeError(`贡献点 "${point}" 的 spec.id 必须非空且不含 '/'（得到 "${String(id)}"）`);
+    throw new TypeError(`贡献点「${point}」的 spec.id 必须非空且不含 '/'（得到「${String(id)}」）`);
   }
 }
 

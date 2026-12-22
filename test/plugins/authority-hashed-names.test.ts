@@ -316,7 +316,7 @@ describe('指令', () => {
         each => String(each.capability).startsWith('command:'),
       );
     // 0 级的人：原名取两层里最严的，栈顶那层的 alias 只按它自己那层
-    expect(await run('status')).toBe('权限不足："command:status" 只限 owner');
+    expect(await run('status')).toBe('权限不足：「command:status」只限 owner');
     expect(await run(STATUS_A)).toBe(`来自 ${A}`);
     const paths = `/status：只有 owner，要确认；/${STATUS_A}：0`;
     expect(await row(A)).toMatchObject({ declared: paths, effective: paths });

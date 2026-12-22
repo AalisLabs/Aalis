@@ -11,7 +11,7 @@ export function registerRubikTools(reg: RegFn): void {
           type: 'object',
           properties: {
             ccy: { type: 'string', description: '币种，如 BTC' },
-            period: { type: 'string', description: '时间周期: 5m / 1H / 1D' },
+            period: { type: 'string', description: '时间周期：5m / 1H / 1D' },
           },
           required: ['ccy'],
           additionalProperties: false,
@@ -38,7 +38,7 @@ export function registerRubikTools(reg: RegFn): void {
           type: 'object',
           properties: {
             ccy: { type: 'string', description: '币种' },
-            period: { type: 'string', description: '时间周期: 5m / 1H / 1D' },
+            period: { type: 'string', description: '时间周期：5m / 1H / 1D' },
           },
           required: ['ccy'],
           additionalProperties: false,
@@ -65,8 +65,8 @@ export function registerRubikTools(reg: RegFn): void {
           type: 'object',
           properties: {
             ccy: { type: 'string', description: '币种' },
-            instType: { type: 'string', description: '产品类型: SPOT / FUTURES' },
-            period: { type: 'string', description: '时间周期: 5m / 1H / 1D' },
+            instType: { type: 'string', description: '产品类型：SPOT / FUTURES' },
+            period: { type: 'string', description: '时间周期：5m / 1H / 1D' },
           },
           required: ['ccy', 'instType'],
           additionalProperties: false,

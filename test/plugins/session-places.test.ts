@@ -104,7 +104,7 @@ describe('placeOf', () => {
     'session-proj': record('session-proj', { createdFrom: 'webui', workspace: 'w1' }),
     'session-gone': record('session-gone', { createdFrom: 'webui', workspace: 'gone' }),
     'mcp-server': record('mcp-server'),
-    'workflow::<编排>': record('workflow::<编排>'),
+    'workflow::<工作流>': record('workflow::<工作流>'),
     'scheduler::<任务>': record('scheduler::<任务>'),
     'onebot:10000:group:20009': record('onebot:10000:group:20009'),
     [`${GROUP}::a`]: record(`${GROUP}::a`, { parentId: GROUP }),
@@ -123,7 +123,7 @@ describe('placeOf', () => {
     ['终端会话', 'cli-default', DEFAULT],
     ['项目会话', 'session-proj', { kind: 'workspace', key: 'workspace:w1' }],
     ['mcp-server', 'mcp-server', DEFAULT],
-    ['编排', 'workflow::<编排>', DEFAULT],
+    ['工作流', 'workflow::<工作流>', DEFAULT],
     ['定时任务', 'scheduler::<任务>', DEFAULT],
     ['按 id 兜底建档的房间', 'onebot:10000:group:20009', DEFAULT],
     ['群的子会话', `${GROUP}::a`, { kind: 'window', key: WINDOW }],
@@ -596,7 +596,7 @@ describe('工作区', () => {
     const removing = sm.removeWorkspace('w7');
     await hold.entered;
     await sm.deleteSession('zz-second');
-    await sm.createChildSession('zz-second', { name: '<子任务>' });
+    await sm.createChildSession('zz-second', { name: '<子会话>' });
     expect(sm.placeOf('zz-second')).toEqual(DEFAULT);
     hold.release();
     await removing;

@@ -39,12 +39,12 @@ export async function buildIncomingImageContext(
   const lines: string[] = [];
 
   if (msg.content) {
-    lines.push(`当前消息: ${compactText(msg.content)}`);
+    lines.push(`当前消息：${compactText(msg.content)}`);
   }
 
   if (msg.replyTo?.content) {
     const tag = msg.replyTo.nickname || msg.replyTo.userId || 'reply';
-    lines.push(`引用消息(${tag}): ${compactText(msg.replyTo.content)}`);
+    lines.push(`引用消息(${tag})：${compactText(msg.replyTo.content)}`);
   }
 
   if (beforeLimit > 0 && msg.sessionId) {
@@ -57,7 +57,7 @@ export async function buildIncomingImageContext(
           keep: isChat,
         });
         if (history.length > 0) {
-          lines.push(`最近前文:\n${history.map(m => `${m.role}: ${compactText(visibleText(m), 220)}`).join('\n')}`);
+          lines.push(`最近前文：\n${history.map(m => `${m.role}: ${compactText(visibleText(m), 220)}`).join('\n')}`);
         }
       }
     } catch (err) {

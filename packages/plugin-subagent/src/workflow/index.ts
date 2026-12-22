@@ -1,6 +1,6 @@
 // ============================================================
 // 工作流：定义（内容目录 workflows/）、触发器、按 deps 分层执行、运行历史（私有目录）、工作流页与 workflow 分组的工具。碰会话的
-// 节点经 Nodes 做：每个编排一个锚会话（根会话），agent 节点没写 sessionId 时在它下面建节点子代理，tool 节点在它里面调工具；写了
+// 节点经 Nodes 做：每个工作流一个锚会话（根会话），agent 节点没写 sessionId 时在它下面建节点子代理，tool 节点在它里面调工具；写了
 // sessionId 的 agent 节点与 send-message 节点送进已有会话，运行身份要够 session_send 的门槛
 // ============================================================
 
@@ -96,7 +96,7 @@ const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | '
   interrupted: { text: t('statusInterrupted'), state: 'inactive' },
 };
 
-/** 本插件的两个入口（AI 工具、工作流页）经它操作编排：它们认证得出调用者，定义时记下定义者 */
+/** 本插件的两个入口（AI 工具、工作流页）经它操作工作流：它们认证得出调用者，定义时记下定义者 */
 interface Workflows {
   list(): LoadedDef[];
   get(id: string): LoadedDef;
@@ -149,7 +149,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     { once: true },
   );
-  /** 拆卸等在跑的编排和定义文件的保存、删除全部落定 */
+  /** 拆卸等在跑的工作流和定义文件的保存、删除全部落定 */
   const running = new Set<Promise<unknown>>();
   /** 节点子代理用完预算的运行 */
   const spent = new Set<string>();
@@ -184,8 +184,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   /**
    * 运行身份（一份名单）：调用者名单是 owner（每个人都是 owner 的账号）时取定义者（空名单即匿名），否则取调用者。两者都是
-   * owner 才按 owner 跑，有一方不是 owner 就由那一方定：owner 调用别人定义或覆盖过的编排按那些人此刻的等级执行，免确认也只对
-   * owner 生效，借别人的编排提不了权
+   * owner 才按 owner 跑，有一方不是 owner 就由那一方定：owner 调用别人定义或覆盖过的工作流按那些人此刻的等级执行，免确认也只对
+   * owner 生效，借别人的工作流提不了权
    */
   function runIdentity(invoker: TurnPeople, definer: TurnPeople): TurnPeople {
     if (caps.authority.present) return caps.authority.use.meetsLevel(invoker, 'owner') ? definer : invoker;
@@ -197,7 +197,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   }
 
   /**
-   * 节点的执行：发件方一律是编排的锚会话，名单是运行身份，不在入站回合里。callerSession 是发起这次运行的会话（经 workflow_run 调用
+   * 节点的执行：发件方一律是工作流的锚会话，名单是运行身份，不在入站回合里。callerSession 是发起这次运行的会话（经 workflow_run 调用
    * 时有），它所在的一轮在等这次运行，指向它的 agent 节点立即失败
    */
   function runnerOf(
@@ -214,7 +214,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       return { sessionId, people };
     };
     /**
-     * 送进已有会话之前：运行身份要够 session_send 的门槛（owner 改过的按改过的）。不问确认：节点是自主的一轮，出不了卡，编排的定义
+     * 送进已有会话之前：运行身份要够 session_send 的门槛（owner 改过的按改过的）。不问确认：节点是自主的一轮，出不了卡，工作流的定义
      * 与这次启动已经过 owner 确认；运行不在任何会话里，别的会话按范围外算，门槛就是它的普通门槛
      */
     const mayDrive = (sessionId: string) => {
@@ -400,8 +400,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     }
   }
 
-  // 文件名可以与编排 id 不同，所有定义共用一条队列，轮到时才核对文件归属。要 owner 批的判定在进队之前做完，等卡时不挡别的
-  // 编排的改动；轮到时核对批过的仍是要写的文件
+  // 文件名可以与工作流 id 不同，所有定义共用一条队列，轮到时才核对文件归属。要 owner 批的判定在进队之前做完，等卡时不挡别的
+  // 工作流的改动；轮到时核对批过的仍是要写的文件
   let edits = Promise.resolve();
   function edit<T>(signal: AbortSignal | undefined, change: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const either = AbortSignal.any([lifecycle.use.signal, ...(signal ? [signal] : [])]);
@@ -421,7 +421,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     });
   }
 
-  /** 写或删这个编排的定义文件之前交判定，交回判过的文件（相对内容目录） */
+  /** 写或删这个工作流的定义文件之前交判定，交回判过的文件（相对内容目录） */
   async function requireWrite(id: string, callCtx: ToolCallContext) {
     const file = loader.pathOf(id);
     const path = await storage.content.resolveLocalPath(file, 'write');
@@ -431,7 +431,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     return file;
   }
 
-  /** 轮到时这个编排的定义文件已不是批过的那个（等确认期间删了又建）时不写 */
+  /** 轮到时这个工作流的定义文件已不是批过的那个（等确认期间删了又建）时不写 */
   function assertApproved(id: string, approved: string | undefined) {
     const file = loader.pathOf(id);
     if (approved !== undefined && file !== approved)
@@ -451,7 +451,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     loader.putMemory(def, definer, persist);
     triggers.register(def, 'saved');
     page.invalidate();
-    logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
+    logger.info(`工作流已定义: ${def.id} (持久化=${persist})`);
   }
 
   const workflows: Workflows = {
@@ -484,7 +484,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     async remove(id, callCtx) {
       let approved: string | undefined;
       if (callCtx) {
-        // 不存在的编排不交判定
+        // 不存在的工作流不交判定
         if (!loader.get(id)) return false;
         approved = await requireWrite(id, callCtx);
       }
@@ -494,7 +494,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         assertApproved(id, approved);
         // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
         if (callCtx && nodes.workflowPath(callCtx.sessionId).at(-1) === id)
-          throw new Error('不能在编排自己的会话里删除该编排');
+          throw new Error('不能在工作流自己的会话里删除该工作流');
         signal.throwIfAborted();
         await track(loader.removeDef(id, signal));
         lifecycle.use.signal.throwIfAborted();
@@ -508,7 +508,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     async run(id, vars, source, caller) {
       const ancestors = caller.sessionId === undefined ? [] : nodes.workflowPath(caller.sessionId);
-      if (ancestors.includes(id)) throw new Error(`不能递归运行编排 ${id}，当前调用链已包含该编排`);
+      if (ancestors.includes(id)) throw new Error(`不能递归运行工作流 ${id}，当前调用链已包含该工作流`);
       const def = loader.get(id);
       return track(execute(id, vars, source, caller, ancestors, def && triggers.ranManually(def)));
     },
@@ -535,7 +535,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     await runStore.flushed();
   }, '等在飞的运行收尾、定义文件与运行历史写完');
 
-  logger.info(`${loaded.length} 个编排已加载`);
+  logger.info(`${loaded.length} 个工作流已加载`);
 
   return {
     overBudget(runId: string): void {
@@ -751,7 +751,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
   tools.registerGroup({ name: 'workflow', label: t('workflowGroupLabel'), summary, description: summary.source });
 
   tools.register({
-    // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与派子代理同一规则，
+    // 定义、跑、删工作流：工作流存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与派子代理同一规则，
     // 只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
     policy: { level: 'owner', confirm: true },
     touches: ['local:write'],
@@ -765,12 +765,12 @@ function registerTools(caps: Caps, workflows: Workflows): void {
           ' 节点支持类型 tool / send-message / wait / agent；deps 形成 DAG；同一工作流内 out 不能重名；字符串值支持 {{vars.X}} 与 {{outputs.Y}} 插值。' +
           ' agent 节点（instruction 必填，可选 subagent/sessionId/timeoutSeconds）把指令交出去并等那一轮的回复：没写 sessionId 时' +
           '在这个工作流的锚会话下建一个子代理（类型取 subagent，不填为 general），写了时送进那个会话；' +
-          '回复经 out 存入 outputs 供下游插值——用 deps + agent 节点即可表达"分解→依赖→串/并行→管道→聚合"的确定性多智能体编排。' +
+          '回复经 out 存入 outputs 供下游插值——用 deps + agent 节点即可表达「分解→依赖→串/并行→管道→聚合」的确定性多智能体编排。' +
           ' once 触发器的 runAt 写带时区的完整 ISO 8601 时间（如 2026-05-19T15:46:44+08:00），一生只触发一次：同 id 覆盖不会重新触发，要再执行一次请先 workflow_remove 再定义，或直接 workflow_run。',
         parameters: {
           type: 'object',
           properties: {
-            yaml: { type: 'string', description: '完整的 workflow YAML 文本' },
+            yaml: { type: 'string', description: '完整的工作流 YAML 文本' },
             persist: { type: 'boolean', description: '是否写入磁盘（默认 true）' },
           },
           required: ['yaml'],
@@ -780,7 +780,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     handler: async (args, callCtx) => {
       const { yaml, persist = true } = args as { yaml: string; persist?: boolean };
       const { def, error } = parseDefinition(yaml);
-      if (error !== undefined) return JSON.stringify({ error: `YAML 解析失败: ${toSource(error)}` });
+      if (error !== undefined) return JSON.stringify({ error: `YAML 解析失败：${toSource(error)}` });
       if (!def) return JSON.stringify({ error: toSource(t('badDefinition')) });
       await workflows.define(def, persist, callCtx.people, callCtx);
       const note = onceSkippedNote(def, persist, workflows.onceLedgerReadable(), ' workflow_run ');

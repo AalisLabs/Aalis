@@ -139,7 +139,7 @@ describe('office loadImage：远程图片下载', () => {
       },
     });
     const notFound = { fetchUntrusted: async () => new Response(body, { status: 404 }) };
-    await expect(loadImage(netOnly, notFound, `${base}/missing.png`, CTX)).rejects.toThrow('图片下载失败: 404');
+    await expect(loadImage(netOnly, notFound, `${base}/missing.png`, CTX)).rejects.toThrow('图片下载失败：404');
     expect(cancelled, '没读的响应体没有取消').toBe(true);
   });
 });

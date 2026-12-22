@@ -97,7 +97,7 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
 }
 
 describe('search_tools 可用能力目录', () => {
-  it('只概括本轮已启用分组，组描述和组内工具名帮助发现能力，禁用组不泄漏', async () => {
+  it('只概括本轮已启用分组，组描述和组内工具名帮助发现能力，停用组不泄漏', async () => {
     const h = await world();
     const definitions = await h.visible(['canvas']);
     const catalog = definitions[0].function.description;
@@ -116,7 +116,7 @@ describe('search_tools 可用能力目录', () => {
     const h = await world();
     expect((await h.search('结清账单', ['*'])).related).toBeUndefined();
     expect((await h.search('提交制作任务', ['*'])).related).toBe(
-      '同组相关工具: read_note, canvas_status, bridge。如需使用，请先用 search_tools 激活。',
+      '同组相关工具：read_note, canvas_status, bridge。如需使用，请先用 search_tools 激活。',
     );
   });
 

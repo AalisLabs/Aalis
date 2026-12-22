@@ -14,7 +14,7 @@ import { t } from './texts.js';
 
 /**
  * 会话种类：task 为子会话；room 为有出生平台的根会话（IM 房间，含 owner 自己的私聊）；其余为 owner
- * （owner 在 WebUI 与终端的会话，以及 `mcp-server`、编排的锚会话等没有出生平台的根会话）。
+ * （owner 在 WebUI 与终端的会话，以及 `mcp-server`、工作流的锚会话等没有出生平台的根会话）。
  * 会话列表的分区、设置项的 appliesTo 与会话协议的会话种类都按它。与审批无关：出不出审批卡按这一轮从哪里来，
  * 不按会话种类
  */
@@ -202,7 +202,7 @@ export interface SessionInfo {
 }
 
 /**
- * 会话的显示名称：没取名时根会话为「会话 <建档时间>」、子会话为「子任务 <建档时间>」（文字对象，按读者语言显示；
+ * 会话的显示名称：没取名时根会话为「会话 <建档时间>」、子会话为「子会话 <建档时间>」（文字对象，按读者语言显示；
  * 交给模型的取它的 source）。标题另算，读者按「标题，没有时用它」取
  */
 export function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdAt'>): string | TextRef {
@@ -269,7 +269,7 @@ export type RoomClass = 'owner-only' | 'room' | 'internal';
 /**
  * 按会话字段判房间类别，子会话取根会话的：有出生平台的，聊天窗口为多方的是 room，一对一而对端是 owner 身份的是
  * owner-only，其余一对一是 room（只认多方标记，不认类型名）；没有出生平台、带创建来源的是 owner-only；其余（不在会话表里的、
- * 按 id 建档的、MCP 服务端、编排与定时任务的会话）一律 internal，失败关闭。isOwner 由调用方传入（如 authority 的 owner 判定）
+ * 按 id 建档的、MCP 服务端、工作流与定时任务的会话）一律 internal，失败关闭。isOwner 由调用方传入（如 authority 的 owner 判定）
  */
 export function roomClass(
   info: SessionInfo | undefined,

@@ -75,7 +75,7 @@ describe('plugin-user-relation: pruneOrphans 收敛性', () => {
 
 // ════════════════════════════════════════════════════════════
 // /relation orphans 与 cleanup orphans 与 pruneOrphans 同口径：6 种边都算引用。
-// 命令侧曾自带一份只认 4 种边的判定，只挂 event-entity / entity-entity 边的节点
+// 指令侧曾自带一份只认 4 种边的判定，只挂 event-entity / entity-entity 边的节点
 // 被列成孤儿，cleanup orphans 随即把它们连同边一起物理删除。
 // ════════════════════════════════════════════════════════════
 

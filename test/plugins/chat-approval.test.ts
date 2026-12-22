@@ -46,7 +46,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 聊天审批：IM 的聊天窗口作审批面，群与私聊同一条规则：这个窗口发起的审批直接发在这个窗口里，不看那里有谁、
-// 谁最近说过话，不转到别的窗口；子任务里不出卡。回复「同意」（或「这一轮都同意」）即批：引用审批消息的批那一张；不引用的批这个
+// 谁最近说过话，不转到别的窗口；子会话里不出卡。回复「同意」（或「这一轮都同意」）即批：引用审批消息的批那一张；不引用的批这个
 // 窗口里在等的那张，私聊里直接回就算，群里要 @ 她；能不能批按回复的人核，回复不交给 agent。别的话不截下，照常交给这一轮；卡在等时
 // 交给她的别的话由审批服务按拒绝结算。真实的网关、会话管理、权限与会话服务，一个记录
 // 出站的假平台适配器（每条出站回一个平台消息 id，可选改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面
@@ -74,7 +74,7 @@ const REASON = '<原因>';
 const WAIT_MS = 30_000;
 const MINUTE = 60_000;
 
-/** 子任务那一轮的入站回合：派它的那一轮的人是 owner */
+/** 子代理那一轮的入站回合：派它的那一轮的人是 owner */
 const DISPATCHED: ToolCallRequest['inbound'] = {
   source: 'subtask',
   fromTurn: { platform: 'onebot', people: [OWNER_QQ] },
@@ -355,7 +355,7 @@ async function setup({
       });
     return Object.assign(box, { result });
   };
-  /** 在 parent 下建一个名为 name 的子任务，交回它的会话 id */
+  /** 在 parent 下建一个名为 name 的子会话，交回它的会话 id */
   const subtask = async (parent: string, name: string) =>
     (await host.sessionManager.use.createChildSession(parent, { name })).id;
   /** 发出的审批消息，不论发在哪个窗口 */
@@ -520,12 +520,12 @@ describe('推送：发在发起它的窗口里', () => {
     ]);
   });
 
-  it('群里派的子任务里发起需要 owner 确认的工具：不出卡，群里与子会话都不发审批消息，模型收到子任务里不出卡；群里主会话发起的照常发', async () => {
+  it('群里派的子代理发起需要 owner 确认的工具：不出卡，群里与子会话都不发审批消息，模型收到子会话里不出卡；群里主会话发起的照常发', async () => {
     const s = await setup();
     await s.say('帮我清一下', group());
     const child = await s.subtask(GROUP, '整理资料');
     const r = s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
-    expect(await r.result).toContain('子任务里不出审批卡');
+    expect(await r.result).toContain('子会话里不出审批卡');
     expect(s.requests()).toEqual([]);
     expect(s.runs()).toBe(0);
 

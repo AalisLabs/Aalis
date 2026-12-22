@@ -23,12 +23,12 @@ import { passingReach } from '../fixtures/reach.js';
 import { registerWorkflowDependencies } from '../fixtures/workflow.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排的运行身份（一份名单）取定义者与调用者里不全是 owner 的一方：调用者名单全是 owner 的账号时取定义者，否则取调用者。
+// 工作流的运行身份（一份名单）取定义者与调用者里不全是 owner 的一方：调用者名单全是 owner 的账号时取定义者，否则取调用者。
 // 定义者由本插件的入口记下（workflow_define 取这次调用那一轮的人，工作流页取登录的 owner）；覆盖即换成覆盖者，记在运行历史
 // 文件的记录里、连同定义文件文本的哈希；定时与事件触发以定义者作调用者，工作流页「立即运行」的调用者是登录的 owner。手写的、
 // 文件被改过的、记录读不出的没有定义者，按匿名（空名单）。权限服务不在时判不出 owner，调用者与定义者两份名单不是逐项相同的按
 // 匿名。
-// 真 storage-local、会话管理（tool 节点在编排的锚会话里调）、真工具注册表与权限插件：zz_whoami 记下每次执行时的名单；
+// 真 storage-local、会话管理（tool 节点在工作流的锚会话里调）、真工具注册表与权限插件：zz_whoami 记下每次执行时的名单；
 // zz_owner_only 的门槛只有 owner，运行身份不全是 owner 的被拒。workflow_define、workflow_run、workflow_remove 只有 owner、要确认（与别的替 owner 做事的操作同一规则），
 // 覆盖里关掉了它们的确认：owner 的一轮定义、调用与删除不问；别人的一轮门槛不够，没有审批服务时做不了。要审批的用例另装审批
 // 替身：记下请求，一律由 OWNER 批准，几个人的一轮经它批过之后调用者就是这几个人。
@@ -132,7 +132,7 @@ async function boot({
       return 'ok';
     },
   });
-  // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
+  // 写与删工作流定义要交判定：放行一切、照常经执行守卫的替身
   app.bind({ provide }).provide.use(reach, passingReach);
   await app.plugins.register(subagentPlugin, {});
   for (const p of [
@@ -210,7 +210,7 @@ nodes:
   }
 });
 
-describe('编排的运行身份：定义者与调用者里不全是 owner 的一方', () => {
+describe('工作流的运行身份：定义者与调用者里不全是 owner 的一方', () => {
   it('定义者后来不是 owner 了：owner 经 workflow_run 调用按他执行，只有 owner 的一步被拒', async () => {
     const first = await boot({ owners: [OWNER, MEMBER] });
     expect((await first.tool('workflow_define', { yaml: MANUAL }, OWNER)).ok).toBe(true);
@@ -236,7 +236,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
   it.each([
     ['workflow_define 定义、事件触发', 'tool', 'event', OWNER],
     ['工作流页定义、事件触发', 'page', 'event', CONSOLE],
-  ] as const)('owner 定义的编排由触发器触发（%s）：按定义者执行，只有 owner 的一步照常', async (_label, via, _fire, definer) => {
+  ] as const)('owner 定义的工作流由触发器触发（%s）：按定义者执行，只有 owner 的一步照常', async (_label, via, _fire, definer) => {
     const s = await boot();
     if (via === 'tool') await s.tool('workflow_define', { yaml: ON_PING }, OWNER);
     else await s.act('defineWorkflow', { input: { yaml: ON_PING } });
@@ -257,7 +257,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
     expect(ownerOnlyRuns).toBe(1);
   });
 
-  it('权限服务不在时判不出 owner：「立即运行」成员定义的编排按匿名', async () => {
+  it('权限服务不在时判不出 owner：「立即运行」成员定义的工作流按匿名', async () => {
     const s = await boot({ owners: [OWNER, MEMBER] });
     await s.tool('workflow_define', { yaml: MANUAL }, MEMBER);
     expect(await s.app.plugins.disable(authorityPlugin.name)).toBe(true);
@@ -265,7 +265,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
     expect(actors).toEqual([[]]);
   });
 
-  it('权限服务不在时，同一身份定义又调用的编排按这个身份执行', async () => {
+  it('权限服务不在时，同一身份定义又调用的工作流按这个身份执行', async () => {
     const s = await boot();
     await s.act('defineWorkflow', { input: { yaml: MANUAL } });
     expect(await s.app.plugins.disable(authorityPlugin.name)).toBe(true);
@@ -409,7 +409,7 @@ describe('定义者记录', () => {
   });
 });
 
-describe('定义编排要 owner 审批', () => {
+describe('定义工作流要 owner 审批', () => {
   it('确认没关、没有审批服务时拒绝、不保存', async () => {
     const s = await boot({ authorityOverrides: {} });
     const result = await s.tool('workflow_define', { yaml: MANUAL }, OWNER);
@@ -418,7 +418,7 @@ describe('定义编排要 owner 审批', () => {
     expect(existsSync(defFile())).toBe(false);
   });
 
-  it('owner 批了才保存：审批里是编排原文，只有 owner 能批', async () => {
+  it('owner 批了才保存：审批里是工作流原文，只有 owner 能批', async () => {
     const requests: ApprovalRequest[] = [];
     const s = await boot({ approvals: requests, authorityOverrides: {} });
     expect((await s.tool('workflow_define', { yaml: MANUAL, _approval: { reason: '<原因>' } }, OWNER)).ok).toBe(true);
@@ -448,7 +448,7 @@ describe('运行历史要 2 级', () => {
     const s = await boot();
     await s.tool('workflow_define', { yaml: MANUAL }, OWNER);
     await s.tool('workflow_run', { id: ID }, OWNER);
-    expect((await s.tool('workflow_get_runs', {}, MEMBER)).error).toContain('"tool:workflow_get_runs" 需等级 2');
+    expect((await s.tool('workflow_get_runs', {}, MEMBER)).error).toContain('「tool:workflow_get_runs」需等级 2');
     expect((await s.tool('workflow_get_runs', {}, OWNER)).runs).toHaveLength(1);
   });
 });

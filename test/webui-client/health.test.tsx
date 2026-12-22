@@ -329,10 +329,10 @@ describe('正在运行', () => {
   ];
   const CHILDREN: Record<string, SessionSummary[]> = {
     r1: [
-      summary('c1', { title: '子任务一', kind: 'task', parentId: 'r1', running: true, childCount: 1 }),
-      summary('c2', { title: '做完的子任务', kind: 'task', parentId: 'r1', lastTurn: ENDED }),
+      summary('c1', { title: '子会话一', kind: 'task', parentId: 'r1', running: true, childCount: 1 }),
+      summary('c2', { title: '做完的子会话', kind: 'task', parentId: 'r1', lastTurn: ENDED }),
     ],
-    c1: [summary('g1', { title: '孙任务', kind: 'task', parentId: 'c1', background: 1, lastTurn: ENDED })],
+    c1: [summary('g1', { title: '孙会话', kind: 'task', parentId: 'c1', background: 1, lastTurn: ENDED })],
   };
   const TASKS = [
     backgroundTask('t-root', { sessionId: 'r1', display: { kind: 'command', command: 'npm run dev' } }),
@@ -352,7 +352,7 @@ describe('正在运行', () => {
     app = await renderApp('/health', handlers(), rest());
     const main = within(screen.getByRole('main'));
     const running = await main.findByRole('list', { name: '正在运行' });
-    await within(running).findByText('孙任务');
+    await within(running).findByText('孙会话');
     const sessions = within(running).getAllByRole('link', { name: /整理周报|归档的会话/ });
     expect(sessions.map(link => link.getAttribute('href'))).toEqual(['/s/r1/background', '/s/r2/background']);
     expect(sessions[0].textContent).toContain('后台 2');
@@ -362,11 +362,11 @@ describe('正在运行', () => {
     const r1 = sessions[0].closest('li') as HTMLElement;
     expect(within(r1).getByText('npm run dev')).toBeTruthy();
     const child = within(r1)
-      .getByRole('link', { name: /子任务一/ })
+      .getByRole('link', { name: /子会话一/ })
       .closest('li') as HTMLElement;
-    expect(within(child).getByRole('link', { name: /孙任务/ })).toBeTruthy();
+    expect(within(child).getByRole('link', { name: /孙会话/ })).toBeTruthy();
     expect(within(child).getByText('analyze_image')).toBeTruthy();
-    expect(within(r1).queryByText('做完的子任务')).toBeNull();
+    expect(within(r1).queryByText('做完的子会话')).toBeNull();
     expect(within(r1).queryByText('pdf_convert')).toBeNull();
     const r2 = sessions[1].closest('li') as HTMLElement;
     expect(within(r2).getByText('http_download')).toBeTruthy();
@@ -387,7 +387,7 @@ describe('正在运行', () => {
     const main = within(screen.getByRole('main'));
     fireEvent.click(await main.findByRole('button', { name: '停止「npm run dev」' }));
     await vi.waitFor(() => expect(requests('background/stop')).toEqual([{ taskId: 't-root' }]));
-    fireEvent.click(main.getByRole('button', { name: '停止「子任务一」' }));
+    fireEvent.click(main.getByRole('button', { name: '停止「子会话一」' }));
     await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 'c1' }]));
     fireEvent.click(main.getByRole('button', { name: '全部停止「归档的会话」' }));
     await vi.waitFor(() => expect(requests('background/stopAll')).toEqual([{ sessionId: 'c1' }, { sessionId: 'r2' }]));

@@ -270,7 +270,7 @@ describe('身份', () => {
     expect(sent()[0].fromTurn).toEqual({ platform: 'onebot', people: [], source: 'idle-trigger' });
   });
 
-  it('不在入站回合里发的（编排的工具节点、MCP 服务端）：不带 fromTurn，写这次调用的名单，空名单也写', async () => {
+  it('不在入站回合里发的（工作流的工具节点、MCP 服务端）：不带 fromTurn，写这次调用的名单，空名单也写', async () => {
     const { send, sent } = await setup();
     await send({ to: ROOM_B }, CTX);
     await send({ to: ROOM_B }, { sessionId: ROOM });

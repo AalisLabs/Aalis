@@ -224,15 +224,15 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       try {
         const { prompt: customPrompt, task, context: extraContext } = args;
         const hint = [
-          task ? `用户需求: ${task}` : '',
-          customPrompt ? `分析提示词: ${customPrompt}` : '',
-          extraContext ? `补充上下文: ${extraContext}` : '',
+          task ? `用户需求：${task}` : '',
+          customPrompt ? `分析提示词：${customPrompt}` : '',
+          extraContext ? `补充上下文：${extraContext}` : '',
         ]
           .filter(Boolean)
           .join('\n');
 
         // 按这个会话的看图方式（主模型能不能看图是这次调用的 acceptsImages，agent 按模型登记的能力填；只读 content 的
-        // mcp-server / workflow 不给，按看不了算）：交原图时图片随工具结果交出（规范化 + 动图抽帧与当轮附件同一出口），不经识图
+        // mcp-server / 工作流不给，按看不了算）：交原图时图片随工具结果交出（规范化 + 动图抽帧与当轮附件同一出口），不经识图
         // 模型；交描述时由识图模型出文字；看不了时回原因，不读图
         const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
         if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });

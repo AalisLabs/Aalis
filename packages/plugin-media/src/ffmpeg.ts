@@ -28,7 +28,7 @@ export function staticImageSource(
     validate?.(bytes, format.format);
     return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
   }
-  if (isWebUrl(data)) throw new Error(`网址没取到图片的字节，这张不交给模型: ${data}`);
+  if (isWebUrl(data)) throw new Error(`网址没取到图片的字节，这张不交给模型：${data}`);
   throw new Error('认不出格式或未读到图片，这张不交给模型');
 }
 

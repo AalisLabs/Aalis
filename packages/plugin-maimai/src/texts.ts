@@ -58,7 +58,7 @@ const SOURCE = {
   noSong: '未找到匹配「{keyword}」的曲目',
   songsHead: '共 {count, number} 条匹配（关键词：{keyword}）',
   songTitle: '#{id} 《{title}》  by {artist}',
-  songInfo: '  分类：{genre} | BPM: {bpm} | 版本：{version}',
+  songInfo: '  分类：{genre} | BPM：{bpm} | 版本：{version}',
   songAliases: '  别名：{aliases}',
   songAliasesMore: '  别名：{aliases} ...(+{more})',
   badFriendCode: '请提供有效的好友码（数字）',

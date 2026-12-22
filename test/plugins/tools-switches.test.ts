@@ -11,7 +11,7 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // 单个工具的开关：按会话字段 toolSwitches（键写原名管所有同名的登记，写 alias 只管那一条，两条都写了时 alias 的为准；值 on 或
 // off），与工具分组合成会话选的工具（ToolSelection）。一条登记选上与否：开关里有它的 alias 按 alias 那一项，否则有原名按原名
 // 那一项，都没有按分组。列举面（清单、摘要）、执行面与近似名建议同一判据；四个后台任务工具也认开关。调用方不给 selection 时
-// 只列默认开的分组里的工具，执行不过这道闸（MCP 服务端与编排的 tool 节点）。
+// 只列默认开的分组里的工具，执行不过这道闸（MCP 服务端与工作流的 tool 节点）。
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
@@ -59,7 +59,7 @@ describe('一条登记选上与否', () => {
     expect(listed(selection)).toEqual({ definitions: ['zz_plain'], summaries: ['zz_plain'] });
     const closed = await registry.execute('zz_grouped', {}, call(selection));
     const missing = await registry.execute('zz_missing', {}, call(selection));
-    expect(JSON.parse(closed.content).error).toContain('工具 "zz_grouped" 未找到');
+    expect(JSON.parse(closed.content).error).toContain('工具「zz_grouped」未找到');
     expect(closed.content).toBe(missing.content.replace('zz_missing', 'zz_grouped'));
   });
 

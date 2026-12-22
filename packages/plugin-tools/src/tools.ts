@@ -289,12 +289,12 @@ export class ToolRegistry implements ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void | Promise<void> {
     const name = tool.definition.function.name;
     if (this.taskTools.has(name)) {
-      this.logger.warn(`工具名 "${name}" 留给后台任务工具，${contextId} 的这个登记已忽略`);
+      this.logger.warn(`工具名「${name}」留给后台任务工具，${contextId} 的这个登记已忽略`);
       return () => {};
     }
     // 申请参数是执行器的：调用里的这一项一律取走，工具自己的同名参数永远收不到，登记不生效。提示随这个登记撤回而撤
     if (APPROVAL_PARAM in tool.definition.function.parameters.properties) {
-      this.logger.warn(`工具 "${name}" 的参数表里有保留参数 ${APPROVAL_PARAM}，${contextId} 的这个登记没有生效`);
+      this.logger.warn(`工具「${name}」的参数表里有保留参数 ${APPROVAL_PARAM}，${contextId} 的这个登记没有生效`);
       const notice = this.notify({
         id: `reserved-param:${contextId}:${name}`,
         level: 'error',
@@ -316,7 +316,7 @@ export class ToolRegistry implements ToolService {
     const twin = this.tools.named(name).find(row => row.value.alias === entry.alias);
     if (twin && (twin.value.tool.pluginName !== contextId || twin.place !== place)) {
       this.logger.warn(
-        `工具 "${name}" 的两条登记写法相同（${entry.alias}）：${twin.value.tool.pluginName} 与 ${contextId}，按这个写法只找得到其中一条`,
+        `工具「${name}」的两条登记写法相同（${entry.alias}）：${twin.value.tool.pluginName} 与 ${contextId}，按这个写法只找得到其中一条`,
       );
     }
     const off = this.tools.add({ name, place, yields, seat, value: entry });
@@ -384,7 +384,7 @@ export class ToolRegistry implements ToolService {
       const { pluginName, place } = entry.tool;
       const name = entry.definition.function.name;
       this.logger.warn(
-        `工具 "${name}" 重名：${winner.tool.pluginName} 的那条用原名，${pluginName} 的那条${place === undefined ? '' : `（只在 ${place}）`}以 ${entry.alias} 露出`,
+        `工具「${name}」重名：${winner.tool.pluginName} 的那条用原名，${pluginName} 的那条${place === undefined ? '' : `（只在 ${place}）`}以 ${entry.alias} 露出`,
       );
       const notice = this.notify({
         id: `shadowed:${pluginName}:${name}:${place ?? ''}`,
@@ -417,7 +417,7 @@ export class ToolRegistry implements ToolService {
         : {};
     let yieldSeconds: number | undefined;
     const taken = tool.background ? takenBackgroundParams(fn.parameters) : [];
-    if (taken.length > 0) this.logger.warn(`工具 "${fn.name}" 的参数表里已有 ${taken.join('、')}，当作不可转后台`);
+    if (taken.length > 0) this.logger.warn(`工具「${fn.name}」的参数表里已有 ${taken.join('、')}，当作不可转后台`);
     else if (tool.background) {
       yieldSeconds = tool.background.yieldSeconds ?? DEFAULT_YIELD_SECONDS;
       const max = this.tasks.limits.maxWaitSeconds;
@@ -587,7 +587,7 @@ export class ToolRegistry implements ToolService {
   ): Promise<ToolExecutionResult> {
     // 执行闸：只认选上的，与列举面同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信）；
     // 门槛低的工具在多人平台上不被够得着，靠的就是「没选上故不可达」，单独关掉的工具也靠它。没选上的与不存在的同一句「未找到」，
-    // 不向闸外的调用者确认该工具存在。调用方没给 selection 的不过这道闸：mcp-server 与编排的 tool 节点各自另有暴露面控制。
+    // 不向闸外的调用者确认该工具存在。调用方没给 selection 的不过这道闸：mcp-server 与工作流的 tool 节点各自另有暴露面控制。
     // 按露出的名字找，再按 alias 找：alias 永远指那一条，用着原名的那条也认
     const reachable = this.chosen(this.visible(callCtx.sessionId), callCtx.selection);
     const entry = (reachable.find(e => e.exposed === toolName) ?? reachable.find(e => e.entry.alias === toolName))
@@ -597,7 +597,7 @@ export class ToolRegistry implements ToolService {
       // 让模型本轮直接纠正调用，而不是再花一轮 search_tools 找正确名字。
       const suggestions = this.suggestToolNames(toolName, reachable);
       const hint = suggestions.length > 0 ? `，你是否想用：${suggestions.join(' / ')}` : '';
-      return failure(`工具 "${toolName}" 未找到${hint}`);
+      return failure(`工具「${toolName}」未找到${hint}`);
     }
     const { tool } = entry;
 
@@ -709,7 +709,7 @@ export class ToolRegistry implements ToolService {
         judgment => judgment.ok && (!withinScope(callCtx.people, judgment) || judgment.ask !== undefined),
       );
       if (needsAuthority(policyOf(tool)) || unapproved) {
-        const refusal = `工具 "${toolName}" 需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;
+        const refusal = `工具「${toolName}」需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;
         this.logger.warn(refusal);
         return { ok: false, reason: refusal };
       }
@@ -860,10 +860,10 @@ function mismatches(schema: unknown, value: unknown, at: string): string[] {
   if (!isRecord(schema)) return [];
   const hint = value === null ? '；不用的可选参数不要写' : '';
   const words = [schema.type].flat();
-  if (!words.some(word => TYPES.get(word)?.(value) ?? true)) return [`参数 "${at}" 要是 ${words.join(' 或 ')}${hint}`];
+  if (!words.some(word => TYPES.get(word)?.(value) ?? true)) return [`参数「${at}」要是 ${words.join(' 或 ')}${hint}`];
   const options: unknown = schema.enum;
   if (Array.isArray(options) && !options.some(option => option === value || (option && typeof option === 'object'))) {
-    return [`参数 "${at}" 只能是 ${options.map(option => JSON.stringify(option)).join('、')}${hint}`];
+    return [`参数「${at}」只能是 ${options.map(option => JSON.stringify(option)).join('、')}${hint}`];
   }
   if (Array.isArray(value)) {
     for (const [i, item] of value.entries()) {
@@ -878,7 +878,7 @@ function mismatches(schema: unknown, value: unknown, at: string): string[] {
   const given = new Map(Object.entries(value).filter(([, item]) => item !== undefined));
   const missing = Array.isArray(required) ? required.filter(key => !given.has(key)) : [];
   return [
-    ...missing.map(key => `缺少必填参数 "${nameOf(key)}"`),
+    ...missing.map(key => `缺少必填参数「${nameOf(key)}」`),
     ...(isRecord(properties) ? Object.entries(properties) : []).flatMap(([key, item]) =>
       given.has(key) ? mismatches(item, given.get(key), nameOf(key)) : [],
     ),
@@ -896,8 +896,8 @@ function validateToolArgs(toolName: string, definition: ToolDefinition, args: Re
     const extraKeys = Object.keys(args).filter(k => !knownKeys.includes(k));
     if (extraKeys.length > 0) {
       errors.push(
-        `包含未知参数 ${extraKeys.map(k => `"${k}"`).join(', ')}。` +
-          `工具 ${toolName} 支持的参数: ${knownKeys.map(k => `"${k}"`).join(', ')}`,
+        `包含未知参数${extraKeys.map(k => `「${k}」`).join('、')}。` +
+          `工具 ${toolName} 支持的参数：${knownKeys.map(k => `「${k}」`).join('、')}`,
       );
     }
   }

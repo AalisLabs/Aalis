@@ -34,7 +34,7 @@ const FOREIGN_GROUP = 'acmechat:7:group:8';
 const WEBUI = 'webui-1';
 /** 第三方单人客户端（登记名不是 webui、cli）建的会话 */
 const CLIENT = 'acme-1';
-/** 群里派出的子任务 */
+/** 群里派出的子代理 */
 const CHILD = 'session-0000abcd';
 
 const ownerFace = (id: string, createdFrom: string) => ({
@@ -128,7 +128,7 @@ describe('存档正文的发送者前缀', () => {
     expect(await archive(fromWebui(WEBUI))).toBe('你好');
   });
 
-  it('IM 房间里派出的子任务：任务正文不带 [parent:…]', async () => {
+  it('IM 房间里派出的子代理：任务正文不带 [parent:…]', async () => {
     const archive = await archiver();
     const task = said(CHILD, {
       content: '查一下天气',
@@ -151,7 +151,7 @@ describe('存档正文的发送者前缀', () => {
     expect(await archive(request)).toBe('[系统通知] 用户 30009 向我发出了好友申请。');
   });
 
-  it('编排发进群的消息不带前缀，带 owner 运行身份的也不带 owner 的账号', async () => {
+  it('工作流发进群的消息不带前缀，带 owner 运行身份的也不带 owner 的账号', async () => {
     const archive = await archiver();
     const workflow = said(GROUP, { content: '日报', platform: 'internal', source: 'workflow:wf' });
     expect(await archive(workflow)).toBe('日报');

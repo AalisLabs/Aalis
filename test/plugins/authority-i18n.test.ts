@@ -43,7 +43,7 @@ const USER = 'zz-user';
 const OWNER = 'zz-owner';
 /** 预置在会话表里的房间（记齐了来源字段）：经网关的原生入站会执行整条相位链，房间不由入站建 */
 const ROOMS = [1, 2, 3, 4, 5, 6].map(n => `${CHAT}:bot:group:${n}`);
-const DENIED = '权限不足："command:zz-admin" 需等级 2（当前 0）';
+const DENIED = '权限不足：「command:zz-admin」需等级 2（当前 0）';
 /** 门槛 2 的指令与工具：未登记的用户是默认等级 0 */
 const LEVEL_2 = { level: 2, confirm: false } as const;
 
@@ -146,9 +146,9 @@ describe('/authority 与 /level 的回复', () => {
     'zh-CN': [
       '已把 zz-chat:zz-user 的等级设为 1',
       '等级必须是整数',
-      '您的等级：1',
+      '你的等级：1',
       'zz-chat:zz-other 的等级：0',
-      '您（owner，等级 ∞，拥有全部权限）',
+      '你（owner，等级 ∞，拥有全部权限）',
       'zz-chat:zz-owner（owner，等级 ∞，拥有全部权限）',
     ],
   };

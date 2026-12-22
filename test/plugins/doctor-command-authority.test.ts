@@ -68,7 +68,7 @@ describe('/doctor 需要等级 2', () => {
       ['lv1', 1],
     ] as const) {
       const out = toSource(await (commands as CommandRegistry).run('doctor', input(userId)));
-      expect(out, `等级 ${level} 跑到了 /doctor`).toContain(`权限不足："command:doctor" 需等级 2（当前 ${level}）`);
+      expect(out, `等级 ${level} 跑到了 /doctor`).toContain(`权限不足：「command:doctor」需等级 2（当前 ${level}）`);
       expect(out).not.toContain('汇总');
     }
   });

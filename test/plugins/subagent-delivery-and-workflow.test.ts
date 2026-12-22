@@ -143,7 +143,7 @@ it('两个文件声明同一标识，前者图有误也不能加载后者', asyn
   expect((await call('workflow_list')).workflows).toEqual([]);
 });
 
-it('字符串 false 不得打开一次性定时编排', async () => {
+it('字符串 false 不得打开一次性定时工作流', async () => {
   const { call, h } = await setup({
     files: {
       'workflows/a.yaml': `id: sample\nenabled: "false"\ntrigger: {type: once, runAt: "2000-01-01T00:00:00Z"}\nnodes: [{${wait}}]`,
@@ -189,7 +189,7 @@ nodes:
   expect(JSON.parse(h.storedRuns()).runs[0].nodes).toMatchObject([{ output: `${prefix}…` }, { output: '结束' }]);
 });
 
-it('编排发给不存在的会话应失败', async () => {
+it('工作流发给不存在的会话应失败', async () => {
   const { call, h } = await setup({ plugins: [authority] });
   const yaml = manual('id: step, type: send-message, sessionId: missing, content: 追问');
   expect((await call('workflow_define', { yaml, persist: false })).ok).toBe(true);
@@ -199,7 +199,7 @@ it('编排发给不存在的会话应失败', async () => {
   expect(run.nodes[0].error).toContain('目标会话不存在');
 });
 
-it('编排不能在并发已满的树里再启动空闲的子代理', async () => {
+it('工作流不能在并发已满的树里再启动空闲的子代理', async () => {
   const { call, h, child, root } = await setup({ plugins: [authority], config: { maxConcurrent: 1 } });
   const other = await h.sm.createChildSession(root.id, { name: '另一个' });
   const yaml = manual(`id: step, type: send-message, sessionId: "${other.id}", content: 追问`);
@@ -480,7 +480,7 @@ async function turnAgent(h: SubagentHub, model: StepModel) {
   return runtime;
 }
 
-it('普通会话或未建档的调用方与编排同名时仍能启动编排', async () => {
+it('普通会话或未建档的调用方与工作流同名时仍能启动工作流', async () => {
   const { h, call, ctx } = await setup();
   for (const id of [ctx.sessionId, 'internal']) {
     expect((await call('workflow_define', { yaml: manual(wait, id) })).ok).toBe(true);
@@ -503,7 +503,7 @@ it('锚会话重入被拒绝不消耗定时机会，到点仍能执行一次', a
   expect((await call('workflow_get_runs')).runs).toMatchObject([{ status: 'success', triggerSource: `once:${runAt}` }]);
 });
 
-it('编排的下级会话不能触发所属编排，也不能经另一编排的工具节点绕回', async () => {
+it('工作流的下级会话不能触发所属工作流，也不能经另一工作流的工具节点绕回', async () => {
   const { h, call, ctx } = await setup();
   const child = await h.sm.createChildSession(await sampleAnchorId(h), { name: '节点' });
   const leaf = await h.sm.createChildSession(child.id, { name: '下级' });
@@ -520,7 +520,7 @@ it('编排的下级会话不能触发所属编排，也不能经另一编排的�
 it.each([
   'type: agent, instruction: 取数',
   'type: tool, tool: subagent_create, args: {task: 取数}',
-])('嵌套编排通过 %s 派出的子代理不能重入上游编排', async node => {
+])('嵌套工作流通过 %s 派出的子代理不能重入上游工作流', async node => {
   const { h, call, ctx } = await setup();
   const first = manual('id: n, type: tool, tool: workflow_run, args: {id: other}');
   const second = manual(`id: n, ${node}`, 'other');
@@ -534,7 +534,7 @@ it.each([
   await expect(h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId })).rejects.toThrow('递归');
 });
 
-it.each([false, true])('节点子会话调用删除所属编排时不能等待自己结束，同时有外部删除为 %s', async external => {
+it.each([false, true])('节点子会话调用删除所属工作流时不能等待自己结束，同时有外部删除为 %s', async external => {
   const release = deferred();
   const { h, call } = await setup({
     withoutAgent: true,
@@ -560,7 +560,7 @@ it.each([false, true])('节点子会话调用删除所属编排时不能等待�
   const removal = external && call('workflow_remove', { id: 'sample' });
   let ended = false;
   const pending = runtime
-    .handleMessage({ sessionId: node.id, platform: 'webui', userId: 'console', content: '删除本编排' })
+    .handleMessage({ sessionId: node.id, platform: 'webui', userId: 'console', content: '删除本工作流' })
     .then(() => {
       ended = true;
     });
@@ -628,7 +628,7 @@ it('查询运行历史拒绝非有限的条数', async () => {
   expect((await call('workflow_get_runs', { limit: NaN })).error).toBeTruthy();
 });
 
-it('定义、节点或触发器字段类型不符时不登记编排', async () => {
+it('定义、节点或触发器字段类型不符时不登记工作流', async () => {
   const { call } = await setup();
   const def = { id: 'sample', trigger: { type: 'manual' }, nodes: [{ id: 'w', type: 'wait', seconds: 0 }] };
   for (const fields of [
@@ -687,7 +687,7 @@ it('判定拒绝的覆盖和删除不改文件或定义', async () => {
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample', name: 'sample' }]);
 });
 
-it('删除不存在的编排不交判定，回没有删', async () => {
+it('删除不存在的工作流不交判定，回没有删', async () => {
   let asked = 0;
   const { call } = await setup({
     reach: reachWith(async () => {
@@ -733,7 +733,7 @@ it.each([true, false])('中止排队的保存和删除时立即退出，轮到�
   expect(h.files.get('self:/subagent/workflows/sample.yaml')).not.toContain('后写');
 });
 
-it('保存、页面停用和其他编排的删除依次执行，停用取最新定义', async () => {
+it('保存、页面停用和其他工作流的删除依次执行，停用取最新定义', async () => {
   const entered = deferred(),
     release = deferred();
   const { h, call } = await setup({ files: { 'workflows/other.yaml': manual(wait, 'other') } });
@@ -779,7 +779,7 @@ it('保存、页面停用和其他编排的删除依次执行，停用取最新�
 it.each([
   'workflow_define',
   'workflow_remove',
-])('%s 的审批卡没答时，页面上别的编排照常停用、启用、新建与删除', async tool => {
+])('%s 的审批卡没答时，页面上别的工作流照常停用、启用、新建与删除', async tool => {
   const asked = deferred(),
     answer = deferred();
   const { h, call } = await setup({
@@ -822,7 +822,7 @@ it.each([
 it.each([
   'workflow_define',
   'workflow_remove',
-])('%s 等确认期间这个编排换了定义文件：批过之后不写批的文件以外的文件', async tool => {
+])('%s 等确认期间这个工作流换了定义文件：批过之后不写批的文件以外的文件', async tool => {
   const asked = deferred(),
     answer = deferred();
   const { h, call } = await setup({
@@ -844,7 +844,7 @@ it.each([
       tool === 'workflow_remove' ? { id: 'flow' } : { yaml: `${manual(wait, 'flow')}\nname: 改过` },
     );
     await asked.promise;
-    // 等卡期间 owner 在页面上删掉它、再新建同 id 的一份：这个编排的定义文件换成了 flow.yaml
+    // 等卡期间 owner 在页面上删掉它、再新建同 id 的一份：这个工作流的定义文件换成了 flow.yaml
     expect((await pages.act('workflows', 'removeWorkflow', { rowKey: 'flow' })).status).toBe(200);
     expect((await pages.act('workflows', 'defineWorkflow', { input: { yaml: manual(wait, 'flow') } })).status).toBe(
       200,
@@ -852,7 +852,7 @@ it.each([
     const created = h.files.get('self:/subagent/workflows/flow.yaml');
     answer.resolve();
     await expect(pending).rejects.toThrow(
-      '等确认期间编排 flow 的定义文件由 workflows/my-flow.yaml 换成了 workflows/flow.yaml，没有改动；要改请重新调用',
+      '等确认期间工作流 flow 的定义文件由 workflows/my-flow.yaml 换成了 workflows/flow.yaml，没有改动；要改请重新调用',
     );
     expect(h.files.get('self:/subagent/workflows/flow.yaml')).toBe(created);
     expect(h.files.has('self:/subagent/workflows/my-flow.yaml')).toBe(false);
@@ -1064,7 +1064,7 @@ it.each([
   expect(h.order).toEqual([]);
 });
 
-it('编排的工具节点派出的任务不收回复，等待回复的节点收回结果', async () => {
+it('工作流的工具节点派出的任务不收回复，等待回复的节点收回结果', async () => {
   const { h, call } = await setup();
   const info = vi.fn();
   h.app.logger.child = () => ({ ...silentLogger(), info });
@@ -1319,7 +1319,7 @@ it('子会话在建档期间被删除时不派任务，下一次派发能复用�
   const id = await created.promise;
   await h.sm.deleteSession(id);
   release.resolve();
-  expect(await building).toEqual({ error: `子代理不存在: ${id}` });
+  expect(await building).toEqual({ error: `子代理不存在：${id}` });
   const next = await call('subagent_create', args);
   expect(next).toMatchObject({ status: 'active', name: args.name });
   expect(h.delivered.map(item => item.message.sessionId)).toEqual([next.id]);

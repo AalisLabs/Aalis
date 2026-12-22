@@ -88,7 +88,7 @@ const REMOVED: Array<[string, string]> = [
   ['process_kill', 'plugin-tool-system 的后台进程工具，由执行器的后台任务工具 background_stop 取代'],
   ['exec-bg:', '后台命令结束通知的来源前缀，由后台任务结束通知的 bg: 取代'],
   ["'exec-background'", '后台命令结束通知的种类，由后台任务结束通知的 background-task 取代'],
-  ['ChildSessions', '左栏会话行上的子任务展开：左栏只列根会话，子会话在会话面板的「后台」标签里按会话树列出'],
+  ['ChildSessions', '左栏会话行上的子会话展开：左栏只列根会话，子会话在会话面板的「后台」标签里按会话树列出'],
   ['getTree', '会话管理服务的整棵会话树接口：没有调用方，会话树按 parentId 经 getChildren 逐层取'],
   ['SessionTreeNode', '会话管理服务的整棵会话树接口'],
   ['FileReaderService', 'plugin-file-reader 的 file-reader 服务：没有消费方，描述符又定义在实现包里'],
@@ -182,7 +182,7 @@ const REMOVED: Array<[string, string]> = [
   ['MEMORY_RECALL_SCOPE_SETTING', '共享的记忆召回范围设置项，各记忆插件改用自己的范围字段'],
   ['memoryRecallScope', '共享的记忆召回范围设置项，各记忆插件改用自己的范围字段'],
   ['MemoryRecallScope', '共享的记忆召回范围的取值类型'],
-  ['defaultProvider', '子任务插件的模型提供者配置，由可按会话覆盖的「子任务模型」取代'],
+  ['defaultProvider', '子代理插件的模型提供者配置，由可按会话覆盖的「子代理模型」取代'],
   ['summaryModelMode', '记忆摘要的「摘要模型来源」开关，模型改在插件的服务偏好里设'],
   ['gateway-scopes', 'WebUI 宿主按类型名拼回复策略作用域的可选项来源，作用域由「生效范围」字段取代'],
   ['getPersonaSkills', '人设卡上的技能名单，由技能插件可按会话覆盖的「启用的技能」取代'],
@@ -234,8 +234,8 @@ const REMOVED: Array<[string, string]> = [
   ['callerUserId', '后台任务结束通知上那次调用的发言者，由续做带着的发起它的那一轮 fromTurn 取代'],
   ['owner-chain', '发起类别「owner 链的延续」：续做与它延续的那一轮同一类别'],
   ['noticeCallers', 'agent 让发起它的人说话就停下续做的那套：新消息怎么对待在跑的一轮归通道层'],
-  ['lastPrincipal', '触及服务记的父会话最近一次签发凭据那一轮的主体：子任务改随派它的那一轮'],
-  ['spawnedBy', '触及服务记的子会话由哪一轮派出：子任务改随任务消息带着的那一轮'],
+  ['lastPrincipal', '触及服务记的父会话最近一次签发凭据那一轮的主体：子代理改随派它的那一轮'],
+  ['spawnedBy', '触及服务记的子会话由哪一轮派出：子代理改随任务消息带着的那一轮'],
   ['markTainted', '触及服务记会话的污点：经工具读进来的内容不算污染，权限不按上下文里出现过谁收紧'],
   ['provenanceOf', '触及服务查白纸的来源记录，随污点删掉'],
   ['ProvenanceRecord', '白纸来源记录的一条，随污点删掉'],
@@ -256,8 +256,8 @@ const REMOVED: Array<[string, string]> = [
   ['GIT_CONFIG_ENV', '沙箱环境整组去掉登录环境里的 git 命令行配置：原有的照留，注入的接在后面编号'],
   ['laneKey', 'agent 按会话加来源分道、同一道的新消息中止旧回合：每个会话同一时刻最多一轮，新消息怎么进归通道层'],
   ['archiveIncomingMessageInOrder', 'agent 按道串行的入站归档队列：输入改在进入一轮时归档'],
-  ['settledBySubtask', 'WebUI 工具卡上子任务的审批不转交的结算原因：子任务里的审批与主会话同一规则'],
-  ['不上浮', '子任务里的审批一律拒：子任务与续做一样随发起它的那一轮，推送按根会话'],
+  ['settledBySubtask', 'WebUI 工具卡上子会话的审批不转交的结算原因：子会话里的审批与主会话同一规则'],
+  ['不上浮', '子会话里的审批一律拒：子代理与续做一样随发起它的那一轮，推送按根会话'],
   ['normalizeAssistantContent', 'agent 剥标记连同修表格分隔行：agent 不改写表格分隔行，WebUI 渲染时修'],
   ['CONTENT_FILTER_PATTERNS', '模型插件按响应体里的关键词把 400 改说成内容审查：报错照上游原话'],
   ['parseApiError', '模型插件按响应体里的关键词把 400 改说成内容审查：报错照上游原话'],
@@ -377,11 +377,11 @@ const REMOVED: Array<[string, string]> = [
   ['stage.paper', '宿主路径的舞台 stage（白纸、公开作品与草稿三个目录），随白纸与作品发布移出主仓'],
   ['stage.public', '宿主路径的舞台 stage（白纸、公开作品与草稿三个目录），随白纸与作品发布移出主仓'],
   ['stage.drafts', '宿主路径的舞台 stage（白纸、公开作品与草稿三个目录），随白纸与作品发布移出主仓'],
-  // 数据目录的 self 合成一个目录：storage-local 的人设卡、技能、编排定义三个内部根合成一个 self 根，插件经 api-storage 的
+  // 数据目录的 self 合成一个目录：storage-local 的人设卡、技能、工作流定义三个内部根合成一个 self 根，插件经 api-storage 的
   // content 取 self:/<目录名>/
   ['personas:/', '人设卡的内部根 personas，并进 self 根（人设的目录是 content 的 self:/persona/）'],
   ['skills:/', '技能的内部根 skills，并进 self 根（用户技能的目录是 content 的 self:/custom-skills/）'],
-  ['workflows:/', '编排定义的内部根 workflows，并进 self 根'],
+  ['workflows:/', '工作流定义的内部根 workflows，并进 self 根'],
   ['self.personas', 'HostPaths.self 下按用途分开的三个目录，合成一个 self'],
   ['self.skills', 'HostPaths.self 下按用途分开的三个目录，合成一个 self'],
   ['self.workflows', 'HostPaths.self 下按用途分开的三个目录，合成一个 self'],
@@ -617,10 +617,10 @@ const REMOVED: Array<[string, string]> = [
   ['report_to_parent', '子会话回复后合成的回报调用：结果在交回时就以通知送到父会话'],
   ['_tokenContributions', '人设消息上记子任务附加段长度的元数据：子会话的提示词按贡献点拼，用量按注入者记'],
   ['partSubtask', '用量拆分表的子任务一项：子任务插件已删，没有产出方'],
-  // 工作流并进子代理插件：没有编排服务，定义与运行历史的位置固定
+  // 工作流并进子代理插件：没有工作流服务，定义与运行历史的位置固定
   ['plugin-workflow', '工作流插件，并进子代理插件 plugin-subagent'],
-  ['api-workflow', '工作流的契约包：定义与运行记录的类型挪进子代理插件内部，没有别的插件调编排服务'],
-  ['WorkflowService', '编排服务：只有子代理插件自己的工具与工作流页操作编排'],
+  ['api-workflow', '工作流的契约包：定义与运行记录的类型挪进子代理插件内部，没有别的插件调工作流服务'],
+  ['WorkflowService', '工作流服务：只有子代理插件自己的工具与工作流页操作工作流'],
   // 数据目录里的插件与用户技能、用户写的文件工具同一类，包名统一成 plugin-custom-*
   ['plugin-plugins', '数据目录里的插件，改名 plugin-custom-plugins'],
   // 会话选的工具由分组与单个工具的开关合成（api-tools 的 ToolSelection），只传分组的旧写法会漏掉开关
@@ -661,11 +661,11 @@ const REMOVED_EVENTS: Array<[string, string]> = [
   ['plugins:changed', '插件状态变更，由 plugins 服务的 watch 取代'],
   ['plugin:loaded', '插件激活，没有替代'],
   ['plugin:unloaded', '插件卸载，没有替代'],
-  ['trigger:fired', '定时任务执行时广播的通用触发事件：第一方没有订阅者，编排有自己的定时与事件触发器'],
-  ['workflow:run:start', '编排运行开始：运行的起止看运行历史与工作流页'],
-  ['workflow:run:done', '编排运行成功：运行的起止看运行历史与工作流页'],
-  ['workflow:run:error', '编排运行失败或取消：运行的起止看运行历史与工作流页'],
-  ['workflow:node:done', '编排的一个节点结束：节点的结果看运行历史'],
+  ['trigger:fired', '定时任务执行时广播的通用触发事件：第一方没有订阅者，工作流有自己的定时与事件触发器'],
+  ['workflow:run:start', '工作流运行开始：运行的起止看运行历史与工作流页'],
+  ['workflow:run:done', '工作流运行成功：运行的起止看运行历史与工作流页'],
+  ['workflow:run:error', '工作流运行失败或取消：运行的起止看运行历史与工作流页'],
+  ['workflow:node:done', '工作流的一个节点结束：节点的结果看运行历史'],
 ];
 
 /**
@@ -776,7 +776,7 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
     '用量拆分的子任务桶（TokenUsageBreakdown.subtask）：唯一的产出方子任务插件已删',
   ]),
   // 常见的词，只在子代理插件里查：工作流的定义与运行历史的位置固定，工具在不在由分组管
-  ['plugin-subagent', 'defsDir', '编排定义目录的配置：定义固定在内容目录 self:/subagent/workflows/'],
+  ['plugin-subagent', 'defsDir', '工作流定义目录的配置：定义固定在内容目录 self:/subagent/workflows/'],
   ['plugin-subagent', 'runsFile', '运行历史文件的配置：运行历史固定在私有目录 pluginData:/subagent/workflow-runs.json'],
   ['plugin-subagent', 'enableTools', '登记工作流工具的开关：工具在不在由 workflow 分组管'],
   ['plugin-maimai', 'formatHelp', '手写的 /maimai 帮助，由指令系统生成的用法取代（查询目标与条数是带说明的位置参数）'],

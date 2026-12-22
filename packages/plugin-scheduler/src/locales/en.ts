@@ -99,7 +99,7 @@ export default defineLocale<Source>()({
   deleteConfirm: 'Delete this scheduled task?',
   deleted: 'Deleted {name}',
   configRestored:
-    'This job is defined in the plugin configuration. Reloading this plugin restores the configured settings. Edit the configuration to keep the job disabled.',
+    'This task is defined in the plugin configuration. Reloading this plugin restores the configured settings. Edit the configuration to keep the task disabled.',
   noJobs: 'No scheduled tasks yet',
   schedule: 'Schedule',
   target: 'Target session',

@@ -65,7 +65,7 @@ export type StorageWatchListener = (event: StorageWatchEvent) => void;
 /** 写文件的选项 */
 export interface StorageWriteOptions {
   /**
-   * 内容是凭据（访问 token 一类）：只给运行 Aalis 的系统用户读写。本地提供者以 0600 建文件，覆写已有文件时一并收紧，
+   * 内容是凭据（登录口令一类）：只给运行 Aalis 的系统用户读写。本地提供者以 0600 建文件，覆写已有文件时一并收紧，
    * 内容从不以更宽的权限落盘；做不到的提供者应拒写，不得照常写成别人读得到的文件
    */
   secret?: boolean;
@@ -240,7 +240,7 @@ export function storageRootOf(value: string): StorageRoot | undefined {
   return (STORAGE_ROOTS as readonly string[]).includes(root) ? (root as StorageRoot) : undefined;
 }
 
-/** 文件不签发界面下载句柄的根：data 里有 WebUI 的 token 与审计，pluginData 是各插件的私有目录，logs 里写着聊天内容与调用记录 */
+/** 文件不签发界面下载句柄的根：data 里有 WebUI 的登录口令与审计，pluginData 是各插件的私有目录，logs 里写着聊天内容与调用记录 */
 const UNSIGNED_ROOTS: ReadonlySet<StorageRoot> = new Set(['data', 'pluginData', 'logs']);
 
 /** 能不能给这个存储地址签发界面下载用的句柄：根在表里，且不是上面三个。会话条目与页面单元格的文件句柄共用这一条 */
@@ -303,7 +303,7 @@ function normalizeSegments(input: readonly string[]): string[] {
 export function parseStorageUri(uri: string): ParsedStorageUri {
   const idx = uri.indexOf(':/');
   if (idx <= 0) {
-    throw new Error(`存储 URI 不合法: "${uri}"（应为 <根名>:/<相对路径>，例如 workspace:/notes/a.md）`);
+    throw new Error(`存储 URI 不合法：「${uri}」（应为 <根名>:/<相对路径>，例如 workspace:/notes/a.md）`);
   }
   return { root: uri.slice(0, idx), segments: normalizeSegments(uri.slice(idx + 2).split('/')) };
 }
@@ -332,7 +332,7 @@ export interface BoundStorage extends StorageMethods {
   /** 私有目录 `pluginData:/<目录名>/`：插件自己的运行数据。依赖名叫 pluginData 的根 */
   readonly own: PluginDirStorage;
   /**
-   * 内容目录 `self:/<目录名>/`：存下来就会自己生效、owner 与她都会读改的内容（人设、技能、用户工具、子代理类型与编排定义）。
+   * 内容目录 `self:/<目录名>/`：存下来就会自己生效、owner 与她都会读改的内容（人设、技能、用户工具、子代理类型与工作流定义）。
    * 依赖名叫 self 的根，就像 own 依赖 pluginData
    */
   readonly content: PluginDirStorage;
@@ -344,19 +344,19 @@ function pluginDirName(moduleName: string): string {
   const name = (scoped ? scoped[2] : moduleName).replace(/^plugin-/, '');
   const dir = !scoped || scoped[1] === 'aalis' ? name : `${scoped[1]}+${name}`;
   if (!name || name === '.' || name === '..' || /[/\\]/.test(dir)) {
-    throw new Error(`插件名 "${moduleName}" 取不出目录名（要是单段、不是 . 或 ..）`);
+    throw new Error(`插件名「${moduleName}」取不出目录名（要是单段、不是 . 或 ..）`);
   }
   return dir;
 }
 
 /** 根 root 下插件目录 dir 里的相对路径 → 完整存储地址；越不出目录 */
 function pluginDirUri(root: string, dir: string, path: string): string {
-  if (isHostAbsolutePath(path) || STORAGE_URI_RE.test(path)) throw new Error(`插件目录只收相对路径: ${path}`);
+  if (isHostAbsolutePath(path) || STORAGE_URI_RE.test(path)) throw new Error(`插件目录只收相对路径：${path}`);
   const segments: string[] = [];
   for (const segment of path.split(/[\\/]/)) {
     if (!segment || segment === '.') continue;
     if (segment !== '..') segments.push(segment);
-    else if (segments.pop() === undefined) throw new Error(`路径越出插件的 ${root}:/${dir}/: ${path}`);
+    else if (segments.pop() === undefined) throw new Error(`路径越出插件的 ${root}:/${dir}/：${path}`);
   }
   return `${root}:/${[dir, ...segments].join('/')}`;
 }

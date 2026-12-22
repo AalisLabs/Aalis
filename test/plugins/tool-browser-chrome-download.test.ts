@@ -176,7 +176,7 @@ describe('自动下载自带的 Chrome', () => {
     const { navigate } = await start(proc.service);
     // 装自带的帮不上忙：启动的是配置里的那个
     expect((await navigate()).error).toBe(
-      `浏览器启动失败: puppeteer 配置里的可执行文件不在（${fake.cache.configured}；PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 executablePath）`,
+      `浏览器启动失败：puppeteer 配置里的可执行文件不在（${fake.cache.configured}；PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 executablePath）`,
     );
     expect(proc.spawn).not.toHaveBeenCalled();
     expect(fake.launch).not.toHaveBeenCalled();
@@ -202,7 +202,7 @@ describe('自动下载自带的 Chrome', () => {
     });
     const { navigate } = await start(proc.service);
     expect((await navigate()).error).toBe(
-      `浏览器启动失败: 自带的 chrome 没装（应在 ${fake.cache.exe}），安装：${INSTALL_CHROME}`,
+      `浏览器启动失败：自带的 chrome 没装（应在 ${fake.cache.exe}），安装：${INSTALL_CHROME}`,
     );
     expect(proc.spawn).not.toHaveBeenCalled();
     expect(fake.launch).not.toHaveBeenCalled();
@@ -217,7 +217,7 @@ describe('自动下载自带的 Chrome', () => {
     const { navigate } = await start(proc.service, { sandbox: true });
     const { error } = await navigate();
     expect(error).toBe(
-      `浏览器启动失败: puppeteer 配置里的可执行文件（${fake.cache.configured}）是默认浏览器 firefox 的，这里只启动 Chrome：` +
+      `浏览器启动失败：puppeteer 配置里的可执行文件（${fake.cache.configured}）是默认浏览器 firefox 的，这里只启动 Chrome：` +
         '在插件配置里给 Chrome 的 executablePath，或去掉 puppeteer 配置里的可执行文件（PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 ' +
         'executablePath）后重新启动本应用（应用内的重启沿用原来的环境变量），改用自带的 Chrome',
     );

@@ -13,7 +13,7 @@
 // 落后超过 MAX_CATCHUP_MINUTES 分钟时只回补最近这几分钟，其余分钟明确跳过并 warn 一次
 // ——合盖一夜醒来不该把几百分钟的任务一次性全轰出去。
 //
-// 由 scheduler / workflow 等上层插件在 uses 里声明 cronEngine 后调用 subscribe()。
+// 由 scheduler / 工作流等上层插件在 uses 里声明 cronEngine 后调用 subscribe()。
 // ============================================================
 
 import { type CronEngine, type CronSubscribeOptions, cronEngine, type ValidateResult } from '@aalis/api-cron-engine';

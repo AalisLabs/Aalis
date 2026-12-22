@@ -23,7 +23,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 后台任务的中断原因是宿主写的文字对象（plugin-tools 的字典），经会话协议的后台任务推送按全局默认层的语言渲染：en 拿英文，
+// 后台任务的被打断的原因是宿主写的文字对象（plugin-tools 的字典），经会话协议的后台任务推送按全局默认层的语言渲染：en 拿英文，
 // zh-CN 拿原文，i18n 缺席时一律原文。工具注册表、会话管理、会话设置与会话服务都是真的，i18n 是真的 plugin-i18n。
 // ════════════════════════════════════════════════════════════
 
@@ -36,7 +36,7 @@ afterEach(async () => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-/** 全局语言（plugin-i18n 的配置段）是 language；返回后台任务推送里中断原因的取法 */
+/** 全局语言（plugin-i18n 的配置段）是 language；返回后台任务推送里被打断的原因的取法 */
 async function setup({ withI18n = true, language }: { withI18n?: boolean; language: string[] }) {
   const { app } = hostedApp(i18nSection(language));
   apps.push(app);
@@ -93,7 +93,7 @@ async function setup({ withI18n = true, language }: { withI18n?: boolean; langua
   };
 }
 
-describe('后台任务推送里的中断原因按全局默认层的语言渲染', () => {
+describe('后台任务推送里的被打断的原因按全局默认层的语言渲染', () => {
   it.each([
     ['en', `Tool ${BG} was unregistered`],
     ['zh-CN', `工具 ${BG} 已撤回登记`],

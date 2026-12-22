@@ -162,7 +162,7 @@ describe('commands 门面 — hot-forward + 换人重挂', () => {
     await app.stop();
   });
 
-  it('commands 换人：新提供者上线后命令带全部 option/action 自动重挂', async () => {
+  it('commands 换人：新提供者上线后指令带全部 option/action 自动重挂', async () => {
     const app = newApp();
     const host = app.bind({ provide });
     const a = makeCommandService();

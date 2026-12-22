@@ -335,7 +335,7 @@ describe('会话列表', () => {
     expect(row('出错没原因').textContent).toContain('出错');
     expect(row('断了').textContent).toContain('处理消息的插件停下了');
     expect(row('断了').querySelector('.status-text')?.getAttribute('data-state')).toBe('attention');
-    expect(within(left()).queryAllByRole('button', { name: /子任务|子会话/ })).toEqual([]);
+    expect(within(left()).queryAllByRole('button', { name: /子会话/ })).toEqual([]);
     expect(listRequests().filter(p => p.parentId !== undefined)).toEqual([]);
   });
 

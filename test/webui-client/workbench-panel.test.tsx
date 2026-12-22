@@ -623,14 +623,14 @@ describe('右侧面板与会话头', () => {
     expect(panel().getByText(/层表没取到/).textContent).toContain('<层表坏了>');
   });
 
-  it('模型哪一层都没设时，设置写「跟随服务偏好（此刻：<此刻在用的模型>）」，输入框旁只写此刻的值、点开顶上写值从哪来；子任务模型没设时写它的「没设时」', async () => {
+  it('模型哪一层都没设时，设置写「跟随服务偏好（此刻：<此刻在用的模型>）」，输入框旁只写此刻的值、点开顶上写值从哪来；子代理模型没设时写它的「没设时」', async () => {
     const model = row('llm', {
       field: { type: 'llm-ref', label: '模型', session: { preference: 'llm', unset: '跟随服务偏好' } },
       prominence: 'composer',
       actual: { value: { provider: 'zz-llm', model: 'zz-chat' }, label: 'zz-chat' },
     });
     const subtask = row('model', {
-      field: { type: 'llm-ref', label: '子任务模型', session: { unset: '不另指定（与本会话相同）' } },
+      field: { type: 'llm-ref', label: '子代理模型', session: { unset: '不另指定（与本会话相同）' } },
       plugin: '@aalis/plugin-subagent',
     });
     app = await renderApp('/s/s1/settings', {
@@ -642,7 +642,7 @@ describe('右侧面板与会话头', () => {
     expect(box.textContent).toBe('zz-chat');
     fireEvent.click(box);
     expect(popupNote()).toBe('此刻 zz-chat，没设，跟随服务偏好');
-    expect(settingRow('子任务模型').getByText('不另指定（与本会话相同）')).toBeTruthy();
+    expect(settingRow('子代理模型').getByText('不另指定（与本会话相同）')).toBeTruthy();
   });
 
   it('输入框旁设了的项点开顶上写来自哪一层；没设、只有可选项标的默认那一项时写那一项', async () => {

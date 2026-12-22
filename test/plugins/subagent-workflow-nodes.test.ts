@@ -14,7 +14,7 @@ import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 工作流在子代理插件里：定义写在内容目录 self:/subagent/workflows/，运行历史在私有目录 pluginData:/subagent/workflow-runs.json。
-// 每个编排一个锚会话（根会话，记录上记着编排 id，按标记找，删了再建，编排删掉时连同它删）：agent 节点没写 sessionId 时在锚会话下
+// 每个工作流一个锚会话（根会话，记录上记着工作流 id，按标记找，删了再建，工作流删掉时连同它删）：agent 节点没写 sessionId 时在锚会话下
 // 建节点子代理（类型取节点的 subagent，名字「<节点 id>-<序号>」，记录上记运行 id），送达指令、等那一轮的回复；tool 节点在锚会话里
 // 调，名单是运行身份，不带入站回合与工具分组。锚会话不跑回合：结果不注入，空闲通知订不了。锚会话的树满时 agent 节点按先后等名额；一次运行的节点子代理连同下面各级算一份预算，用完
 // 时运行按取消收尾。节点超时与运行取消时停下节点开的那一轮。写了 sessionId 的 agent 节点与 send-message 节点驱动已有会话，运行
@@ -39,7 +39,7 @@ const turnOf = (who: { platform: string; userId: string }) => ({
 
 const CODER = typeFile(['description: <写代码的>', 'groups: [web, browser]'], '<写代码的提示词>');
 
-/** 编排 zz-flow：手动触发，节点照写 */
+/** 工作流 zz-flow：手动触发，节点照写 */
 const flow = (...nodes: string[]) =>
   ['id: zz-flow', 'name: <流程>', 'trigger:', '  type: manual', 'nodes:', ...nodes].join('\n');
 const agentNode = (id: string, extra: string[] = []) =>
@@ -132,7 +132,7 @@ describe('锚会话与节点子代理', () => {
     );
   });
 
-  it('同一编排的几次运行共用一个锚会话，序号接着排；锚会话删了下次再建；编排删掉时连同锚会话与节点子代理删掉', async () => {
+  it('同一工作流的几次运行共用一个锚会话，序号接着排；锚会话删了下次再建；工作流删掉时连同锚会话与节点子代理删掉', async () => {
     const { hub, define, run, anchorOf } = await setup();
     await define(flow(agentNode('a')));
     for (let i = 0; i < 2; i++) {
@@ -161,7 +161,7 @@ describe('锚会话与节点子代理', () => {
     expect(hub.sm.getSession(child.id)).toBeUndefined();
   });
 
-  it('激活时删掉指向已不存在的编排的锚会话', async () => {
+  it('激活时删掉指向已不存在的工作流的锚会话', async () => {
     const { hub, anchorOf } = await setup();
     await hub.sm.createSession({ name: 'zz-gone', metadata: { subagent: { workflow: 'zz-gone' } } });
     await hub.app.plugins.reload(subagent.name);
@@ -195,7 +195,7 @@ describe('锚会话与节点子代理', () => {
     await new Promise(resolve => setImmediate(resolve));
     expect(hub.notices.filter(message => message.sessionId === anchor.id)).toEqual([]);
     expect(await hub.call('session_notify_idle', { to: child.id }, { sessionId: anchor.id, people: [OWNER] })).toEqual({
-      error: '编排的锚会话不收空闲通知',
+      error: '工作流的锚会话不收空闲通知',
     });
   });
 
@@ -532,7 +532,7 @@ describe('写了 sessionId 的节点驱动已有会话', () => {
     await vi.waitFor(() => expect(hub.sm.getChildren(anchorOf()!.id)).toEqual([]));
   });
 
-  it('编排不能指名把消息送进锚会话', async () => {
+  it('工作流不能指名把消息送进锚会话', async () => {
     const { hub, define, run } = await withAuthority();
     const anchor = await hub.sm.createSession({ name: '另一项', metadata: { subagent: { workflow: 'other' } } });
     await define(flow(sendRoom.replace(ROOM, anchor.id)));

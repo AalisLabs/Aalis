@@ -1,5 +1,5 @@
 // ============================================================
-// 编排定义的载入与写回：激活时扫描内容目录 self:/subagent/workflows/，写入或删除前核对文件归属
+// 工作流定义的载入与写回：激活时扫描内容目录 self:/subagent/workflows/，写入或删除前核对文件归属
 // ============================================================
 
 import type { TurnPeople } from '@aalis/api-authority';
@@ -97,7 +97,7 @@ export class WorkflowLoader {
 
   /** 这个文件没有载入：记日志并发「需要处理」（只记日志用户看不到） */
   private reject(path: string, err: unknown): void {
-    this.logger.warn(`加载 workflow 文件 ${fileOf(path)} 失败: ${err}`);
+    this.logger.warn(`加载工作流文件 ${fileOf(path)} 失败: ${err}`);
     this.notices.set(
       path,
       this.webui.notify({
@@ -178,7 +178,7 @@ export class WorkflowLoader {
         }
         const def = fileDef(raw, fallbackId);
         this.putMemory(def, definerOf(def.id, await sha256(text)), true);
-        this.logger.info(`已加载 workflow: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
+        this.logger.info(`已加载工作流: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
       } catch (err) {
         complete = false;
         this.reject(path, err);

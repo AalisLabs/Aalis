@@ -24,10 +24,10 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 计划任务页：新建与编辑是带输入的动作（编辑是行动作，按这一行预填），暂停与恢复按行状态显示。
+// 定时任务页：新建与编辑是带输入的动作（编辑是行动作，按这一行预填），暂停与恢复按行状态显示。
 // 新建的调度方式与 scheduler_create_job 工具路径同一套判据：
-//   • 只填「X 秒后执行一次」→ 换算成 runAt = now + N 秒；
-//   • 勾「暂停」→ 任务落地即 paused；一次性任务不能暂停；四种调度方式恰好填一个。
+//   - 只填「X 秒后执行一次」→ 换算成 runAt = now + N 秒；
+//   - 勾「暂停」→ 任务落地即 paused；一次性任务不能暂停；四种调度方式恰好填一个。
 // 「立即执行」找不到任务回错误（以前裸布尔值 false 也被当成功）。任务增删、执行与启停都推 invalidate。
 // 真插件 + webui-server 的真实登记表，动作经闸门调用。
 // ════════════════════════════════════════════════════════════
@@ -151,7 +151,7 @@ it('存档与配置重名或多条同名时逐条告警，只加载第一条动�
         expect.stringContaining('「fixed」'),
       ]);
       expect(infos).toContain('已加载 1 个持久化任务');
-      expect(infos).toContain('计划任务调度器已启动 (2 个任务)');
+      expect(infos).toContain('定时任务调度器已启动 (2 个任务)');
       expect(jobs().map(j => j.content)).toEqual(['config', 'first']);
       svc()!.addJob({ ...job, name: 'new', content: 'added' });
       await app.plugins.reload(schedulerPlugin.name);
@@ -168,12 +168,12 @@ it('存档与配置重名或多条同名时逐条告警，只加载第一条动�
   );
 });
 
-describe('计划任务页的登记', () => {
+describe('定时任务页的登记', () => {
   it('过登记门槛；表格每行带显示列、预填编辑用的原值与按行状态显示动作的布尔字段', async () => {
     await withScheduler(async ({ pages, create }) => {
       expect(pages.logs).toEqual([]);
       expect(toSource(pages.view('scheduler'))).toMatchObject({
-        title: '计划任务',
+        title: '定时任务',
         placement: 'plugin',
         icon: 'clock',
       });
@@ -197,7 +197,7 @@ describe('计划任务页的登记', () => {
     });
   });
 
-  it('暂停、禁用与配置文件里的任务：状态弱化，暂停只对就绪的周期任务出现，配置文件里的任务不能编辑', async () => {
+  it('暂停、停用与配置文件里的任务：状态弱化，暂停只对就绪的周期任务出现，配置文件里的任务不能编辑', async () => {
     await withScheduler(
       async ({ pages, create }) => {
         await create({ ...base, interval: 60, paused: true });
@@ -278,7 +278,7 @@ describe('新建', () => {
       );
       expect(resolveText(error, ['zh-CN'])).toBe('非法 cron 表达式（需 5 字段或别名）：every five minutes');
       expect(await createByTool({ name: 'k', cron: '61 * * * *', content: 'x' })).toEqual({
-        error: 'cron 第 1 字段非法（解析为空）："61"',
+        error: 'cron 第 1 字段非法（解析为空）：「61」',
       });
       expect(jobs()).toEqual([]);
       expect(files.has('data:/scheduler-jobs.json')).toBe(false);
@@ -385,7 +385,7 @@ describe('新建', () => {
         );
         expect(await createByTool({ name: 'k', interval: 60, content: 'x' })).toEqual({
           ok: true,
-          message: `任务 "k" 已创建 (每 60s 重复)，目标会话: internal (internal)；${note}`,
+          message: `任务「k」已创建 (每 60s 重复)，目标会话：internal (internal)；${note}`,
         });
         expect(
           jobs().find(j => j.name === 'j'),
@@ -719,7 +719,7 @@ describe('读不出来与没排上的提示', () => {
             instance,
             id: 'jobs-load',
             level: 'error',
-            title: '计划任务文件 data:/scheduler-jobs.json 读不出来，里面的任务没有加载',
+            title: '定时任务文件 data:/scheduler-jobs.json 读不出来，里面的任务没有加载',
             detail:
               '修好这个文件后重载本插件；不要里面的任务与执行记录就把它移走再重载，配置里过了时间的一次性任务会再执行一次。' +
               '修好之前新建与改动的任务只在本次运行生效，配置里的一次性任务不运行。' +
@@ -739,7 +739,7 @@ describe('读不出来与没排上的提示', () => {
             instance,
             id: 'jobs-load',
             level: 'error',
-            title: '计划任务文件 dat:/scheduler-jobs.json 读不出来，里面的任务没有加载',
+            title: '定时任务文件 dat:/scheduler-jobs.json 读不出来，里面的任务没有加载',
             detail:
               '确认配置项 persistPath 的根名写对、这个文件能读取，然后重载本插件。' +
               '修好之前新建与改动的任务只在本次运行生效，配置里的一次性任务不运行。原因：未知存储根: dat（已注册根: data）',
@@ -750,7 +750,7 @@ describe('读不出来与没排上的提示', () => {
     );
   });
 
-  it('存量文件里的任务 cron 无效：发提示去计划任务页改；改对后撤回，删掉也撤回', async () => {
+  it('存量文件里的任务 cron 无效：发提示去定时任务页改；改对后撤回，删掉也撤回', async () => {
     await withScheduler(
       async ({ pages }) => {
         expect(toSource(pages.notices())).toEqual([
@@ -758,8 +758,8 @@ describe('读不出来与没排上的提示', () => {
             instance,
             id: 'unscheduled:bad',
             level: 'error',
-            title: '计划任务「bad」没有排上，不会运行',
-            detail: expect.stringMatching(/^在计划任务页编辑这个任务，改正它的调度方式后保存。原因：\S/),
+            title: '定时任务「bad」没有排上，不会运行',
+            detail: expect.stringMatching(/^在定时任务页编辑这个任务，改正它的调度方式后保存。原因：\S/),
             open: { page: 'scheduler' },
           },
           expect.objectContaining({ id: 'unscheduled:worse' }),
@@ -785,7 +785,7 @@ describe('读不出来与没排上的提示', () => {
             instance,
             id: 'unscheduled:static',
             level: 'error',
-            title: '计划任务「static」没有排上，不会运行',
+            title: '定时任务「static」没有排上，不会运行',
             detail: expect.stringMatching(/^在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：\S/),
             open: 'config',
           },
@@ -796,7 +796,7 @@ describe('读不出来与没排上的提示', () => {
   });
 
   // 时区无效时估算下次执行（nextFireTime）同步抛错：曾从激活里冒出去，整个插件无法启动、提示也发不出
-  it('配置文件里的任务 timeZone 无效：插件照常激活、发提示，禁用的同类任务不能恢复，其余任务照常', async () => {
+  it('配置文件里的任务 timeZone 无效：插件照常激活、发提示，停用的同类任务不能恢复，其余任务照常', async () => {
     const job = {
       cron: '0 9 * * *',
       timeZone: 'Mars/Olympus',
@@ -812,7 +812,7 @@ describe('读不出来与没排上的提示', () => {
             instance,
             id: 'unscheduled:tz',
             level: 'error',
-            title: '计划任务「tz」没有排上，不会运行',
+            title: '定时任务「tz」没有排上，不会运行',
             detail: '在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：非法时区：Mars/Olympus',
             open: 'config',
           },
@@ -823,7 +823,7 @@ describe('读不出来与没排上的提示', () => {
         );
         const rows = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
         expect(toSource(rows.find(row => row.name === 'tz-off'))).toMatchObject({
-          status: { text: '禁用', state: 'inactive' },
+          status: { text: '停用', state: 'inactive' },
           resumable: false,
           enabled: false,
         });
@@ -865,7 +865,7 @@ describe('固定间隔的上下限', () => {
     }
   }
 
-  it('经服务新建与修改、计划任务页与 scheduler_create_job：不是大于 0 的数或超过上限（含 @every）当场拒收，不入表、不落盘；上限本身照收', async () => {
+  it('经服务新建与修改、定时任务页与 scheduler_create_job：不是大于 0 的数或超过上限（含 @every）当场拒收，不入表、不落盘；上限本身照收', async () => {
     await withFakeIntervals(async ({ svc, create, createByTool, jobs, files, pages }, started) => {
       const service = svc();
       if (!service) throw new Error('scheduler 服务未提供');
@@ -892,7 +892,7 @@ describe('固定间隔的上下限', () => {
     });
   });
 
-  it('不到 5 秒的间隔（含 @every）：经服务新建与修改、计划任务页与 scheduler_create_job 一律拒收，配置文件与存量文件里的不排、发提示；5 秒照收', async () => {
+  it('不到 5 秒的间隔（含 @every）：经服务新建与修改、定时任务页与 scheduler_create_job 一律拒收，配置文件与存量文件里的不排、发提示；5 秒照收', async () => {
     const tooShort = '固定间隔不能小于 5 秒（防高频任务耗尽资源）';
     const task = { sessionId: 'internal', platform: 'internal', content: 'x' };
     await withFakeIntervals(
@@ -911,7 +911,7 @@ describe('固定间隔的上下限', () => {
         expect(toSource(pages.notices()).map(n => [n.id, n.detail])).toEqual([
           ['unscheduled:static', `在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：${tooShort}`],
           ['unscheduled:static-every', `在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：${tooShort}`],
-          ['unscheduled:stored', `在计划任务页编辑这个任务，改正它的调度方式后保存。原因：${tooShort}`],
+          ['unscheduled:stored', `在定时任务页编辑这个任务，改正它的调度方式后保存。原因：${tooShort}`],
         ]);
         expect(jobs().map(j => [j.name, j.nextRun])).toEqual([
           ['static', 0],
@@ -950,7 +950,7 @@ describe('固定间隔的上下限', () => {
             instance: '@aalis/plugin-scheduler',
             id: 'unscheduled:static',
             level: 'error',
-            title: '计划任务「static」没有排上，不会运行',
+            title: '定时任务「static」没有排上，不会运行',
             detail: `在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：${reason('2592000')}`,
             open: 'config',
           },
@@ -959,8 +959,8 @@ describe('固定间隔的上下限', () => {
             instance: '@aalis/plugin-scheduler',
             id: 'unscheduled:stored',
             level: 'error',
-            title: '计划任务「stored」没有排上，不会运行',
-            detail: `在计划任务页编辑这个任务，改正它的调度方式后保存。原因：${reason('2592000')}`,
+            title: '定时任务「stored」没有排上，不会运行',
+            detail: `在定时任务页编辑这个任务，改正它的调度方式后保存。原因：${reason('2592000')}`,
             open: { page: 'scheduler' },
           },
         ]);
@@ -986,7 +986,7 @@ describe('固定间隔的上下限', () => {
   });
 });
 
-describe('计划任务给人看的出口按读者的语言', () => {
+describe('定时任务给人看的出口按读者的语言', () => {
   /** cron-engine 拒收时区的配置任务，与一个能立即执行的固定间隔任务 */
   const jobs = [
     {
@@ -1009,7 +1009,7 @@ describe('计划任务给人看的出口按读者的语言', () => {
       'One of cron, fixed interval, one-time run at and run once after X seconds must be filled in',
     ],
     'zh-CN': [
-      '计划任务「tz」没有排上，不会运行',
+      '定时任务「tz」没有排上，不会运行',
       '在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：非法时区：Mars/Olympus',
       '没排上',
       '已执行 every',

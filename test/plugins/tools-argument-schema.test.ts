@@ -63,32 +63,32 @@ describe('参数对着参数表核类型', () => {
     ['null', null, 0],
   ])('%s：合得上的放行，别的拒绝，不代为转换', async (type, good, bad) => {
     expect(await one({ type }, good)).toBe('ok');
-    expect(await one({ type }, bad)).toBe(`参数 "x" 要是 ${type}`);
+    expect(await one({ type }, bad)).toBe(`参数「x」要是 ${type}`);
   });
 
   it('type 是几个类型时合得上一个就放行', async () => {
     const schema = { type: ['string', 'null'] };
     expect(await one(schema, 'a')).toBe('ok');
     expect(await one(schema, null)).toBe('ok');
-    expect(await one(schema, 5)).toBe('参数 "x" 要是 string 或 null');
+    expect(await one(schema, 5)).toBe('参数「x」要是 string 或 null');
   });
 
   it('参数表没写收 null 的，写成 null 拒绝，并说不用的可选参数不要写', async () => {
-    expect(await one({ type: 'string' }, null)).toBe('参数 "x" 要是 string；不用的可选参数不要写');
-    expect(await one({ enum: ['a'] }, null)).toBe('参数 "x" 只能是 "a"；不用的可选参数不要写');
+    expect(await one({ type: 'string' }, null)).toBe('参数「x」要是 string；不用的可选参数不要写');
+    expect(await one({ enum: ['a'] }, null)).toBe('参数「x」只能是 "a"；不用的可选参数不要写');
   });
 
   it('enum 只收列出的值', async () => {
     const schema = { type: 'string', enum: ['a', 'b'] };
     expect(await one(schema, 'b')).toBe('ok');
-    expect(await one(schema, 'c')).toBe('参数 "x" 只能是 "a"、"b"');
+    expect(await one(schema, 'c')).toBe('参数「x」只能是 "a"、"b"');
     expect(await one({ enum: [1, null] }, null)).toBe('ok');
   });
 
   it('数组逐项核，报第一个合不上的', async () => {
     const schema = { type: 'array', items: { type: 'array', items: { type: 'number' } } };
     expect(await one(schema, [[1], [2, 3]])).toBe('ok');
-    expect(await one(schema, [[1], [2, '3', '4'], '5'])).toBe('参数 "x[1][1]" 要是 number');
+    expect(await one(schema, [[1], [2, '3', '4'], '5'])).toBe('参数「x[1][1]」要是 number');
   });
 
   it('嵌套对象核各层的 properties 与 required，没写进参数表的键不管', async () => {
@@ -97,7 +97,7 @@ describe('参数对着参数表核类型', () => {
       items: { type: 'object', properties: { id: { type: 'string' }, n: { type: 'integer' } }, required: ['id'] },
     };
     expect(await one(schema, [{ id: 'a', other: 1 }])).toBe('ok');
-    expect(await one(schema, [{ id: 'a' }, { n: '1' }])).toBe('缺少必填参数 "x[1].id"；参数 "x[1].n" 要是 integer');
+    expect(await one(schema, [{ id: 'a' }, { n: '1' }])).toBe('缺少必填参数「x[1].id」；参数「x[1].n」要是 integer');
   });
 
   it('几处出入一次说全', async () => {
@@ -107,8 +107,8 @@ describe('参数对着参数表核类型', () => {
       additionalProperties: false,
     });
     expect(await call({ a: 1, b: 'x', d: 1 })).toBe(
-      '缺少必填参数 "c"；参数 "a" 要是 string；参数 "b" 要是 number；' +
-        '包含未知参数 "d"。工具 probe 支持的参数: "a", "b", "c"',
+      '缺少必填参数「c」；参数「a」要是 string；参数「b」要是 number；' +
+        '包含未知参数「d」。工具 probe 支持的参数：「a」、「b」、「c」',
     );
   });
 
@@ -140,7 +140,7 @@ describe('参数对着参数表核类型', () => {
   it('值是 undefined 的当没写', async () => {
     const { call } = await tool({ properties: { a: { type: 'string' }, b: { type: 'string' } }, required: ['a'] });
     expect(await call({ a: 'x', b: undefined })).toBe('ok');
-    expect(await call({ a: undefined })).toBe('缺少必填参数 "a"');
+    expect(await call({ a: undefined })).toBe('缺少必填参数「a」');
   });
 
   it('合不上的在过守卫之前拒绝，处理函数收不到', async () => {
@@ -148,7 +148,7 @@ describe('参数对着参数表核类型', () => {
       { properties: { a: { type: 'number' } } },
       { level: 2, confirm: true },
     );
-    expect(await call({ a: '5' })).toBe('参数 "a" 要是 number');
+    expect(await call({ a: '5' })).toBe('参数「a」要是 number');
     expect(judged()).toBe(0);
     expect(received).toEqual([]);
     expect(await call({ a: 5 })).toBe('ok');

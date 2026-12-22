@@ -33,7 +33,7 @@ export function registerMatrixTools(tools: BoundTools): void {
       function: {
         name: 'math_matrix',
         description:
-          '矩阵和线性代数运算。矩阵以二维数组表示，如 [[1,2],[3,4]]。支持: add(加)、subtract(减)、multiply(乘)、scalar_multiply(数乘)、transpose(转置)、determinant(行列式)、inverse(逆矩阵)、trace(迹)、rank(秩)、identity(单位矩阵)、dot_product(向量点积)、cross_product(向量叉积)、norm(向量范数)',
+          '矩阵和线性代数运算。矩阵以二维数组表示，如 [[1,2],[3,4]]。支持：add(加)、subtract(减)、multiply(乘)、scalar_multiply(数乘)、transpose(转置)、determinant(行列式)、inverse(逆矩阵)、trace(迹)、rank(秩)、identity(单位矩阵)、dot_product(向量点积)、cross_product(向量叉积)、norm(向量范数)',
         parameters: {
           type: 'object',
           properties: {
@@ -96,7 +96,7 @@ export function registerMatrixTools(tools: BoundTools): void {
           }
           if (m[0].length !== m2.length) {
             return JSON.stringify({
-              error: `矩阵维度不兼容: ${m.length}×${m[0].length} × ${m2.length}×${m2[0].length}`,
+              error: `矩阵维度不兼容：${m.length}×${m[0].length} × ${m2.length}×${m2[0].length}`,
             });
           }
           return resultJson({ result: matmul(m, m2) });

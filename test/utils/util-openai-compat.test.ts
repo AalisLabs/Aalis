@@ -718,7 +718,7 @@ describe('登记', () => {
     const { entries, logs } = await start({}, { customModels: 'zz-think, zz-mine' });
     expect(entries().map(e => e.instance.id)).toEqual(['zz-think', 'zz-mine']);
     expect(logs.filter(l => l.level === 'warn').map(l => l.message)).toEqual([
-      '自定义模型 "zz-think" 与自动发现的模型重复，请在配置中去重',
+      '自定义模型「zz-think」与自动发现的模型重复，请在配置中去重',
     ]);
   });
 

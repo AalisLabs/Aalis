@@ -787,7 +787,7 @@ export function registerMarketplaceRoutes(
     });
   });
 
-  // 全量更新预览从安装集枚举；市场检索只覆盖当前查询与页，不能用来算“全部”。
+  // 全量更新预览从安装集枚举；市场检索只覆盖当前查询与页，不能用来算「全部」。
   route(expressApp, 'GET /api/marketplace/updates', async (req, res) => {
     const gone = clientGone(res);
     const appDir = appDirOr503(res);
@@ -833,7 +833,7 @@ export function registerMarketplaceRoutes(
       }
       candidates.push({ name, from: meta.version, category });
     }
-    // 单包 packument 能区分“该渠道没有版本”与源故障；并发由市场查询共用入口限制。
+    // 单包 packument 能区分「该渠道没有版本」与源故障；并发由市场查询共用入口限制。
     const latest = await mapMarketplace(candidates, gone, async ({ name }) => {
       try {
         const packument = await fetchPackageDoc(caps.network, source.base, name, gone);

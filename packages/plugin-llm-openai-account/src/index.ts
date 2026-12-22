@@ -32,7 +32,7 @@ const configSchema = defineConfig({
 
 const { Chat, ToolCalling, Streaming, Vision, Thinking } = LLMCapabilities;
 
-/** 推理档位只收由浅到深的这几种；列表里别的档（如自动派子任务、长时间工作）不是深浅，不收 */
+/** 推理档位只收由浅到深的这几种；列表里别的档（如自动派子代理、长时间工作）不是深浅，不收 */
 const DEPTH_LEVELS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 interface ModelInfo {

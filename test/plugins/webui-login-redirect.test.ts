@@ -11,7 +11,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
-// 一键登录（`?token=`）去掉地址里的 token 时 302 的去处一律是本服务自己的路径。请求行里的路径以两个斜杠、斜杠加反斜杠开头
+// 一键登录（`?token=`）去掉地址里的口令时 302 的去处一律是本服务自己的路径。请求行里的路径以两个斜杠、斜杠加反斜杠开头
 // 时（`//evil.example/`、`/\evil.example/`），原样写进 Location 会被浏览器当成协议相对的地址、跳到别的站点：从聊天软件或邮件里
 // 点开这样的链接（Sec-Fetch-Site 为 none），带着有效 cookie 的不比对口令就走到这一步，口令对的同样会跳。
 // 真的 webui-server 与网络服务，监听本机回环、端口 0；用 node:http 原样发请求行，路径不经 URL 规范化。
@@ -38,7 +38,7 @@ async function start() {
     () => {
       const text = String(files.get('data:/webui/access.txt') ?? '');
       const url = /^URL: (.+)$/m.exec(text)?.[1];
-      const token = /^Token: (.+)$/m.exec(text)?.[1];
+      const token = /^登录口令：(.+)$/m.exec(text)?.[1];
       if (!url || !token) throw new Error('access.txt 还没写');
       return { url, token };
     },
@@ -63,7 +63,7 @@ function rawGet(port: number, path: string, headers: Record<string, string>) {
   });
 }
 
-describe('一键登录去掉 token 后跳回本服务自己的路径', () => {
+describe('一键登录去掉口令后跳回本服务自己的路径', () => {
   it.each([
     ['两个斜杠', '//evil.example/'],
     ['斜杠加反斜杠', '/\\evil.example/'],
@@ -81,7 +81,7 @@ describe('一键登录去掉 token 后跳回本服务自己的路径', () => {
     expect(viaToken.setCookie?.split(';')[0]).toBe(webuiCookie(port, token));
   });
 
-  it('正常的路径照旧：302 到同一路径，只去掉 token', async () => {
+  it('正常的路径照旧：302 到同一路径，只去掉口令', async () => {
     const { port, token } = await start();
     const root = await rawGet(port, `/?token=${token}`, {});
     expect([root.status, root.location]).toEqual([302, '/']);

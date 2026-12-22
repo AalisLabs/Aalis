@@ -363,7 +363,7 @@ describe('同名技能', () => {
     expect(s.service.find('same', 's-p')?.source).toBe('zz-user/skills');
     const name = s.service.list()[1].exposed;
     expect((await s.call('load_skill', { name }, 's-p')).ok).toBe(true);
-    expect((await s.activated('s-p')).join('\n')).toContain(`已激活: ${name} ═══\n项目正文`);
+    expect((await s.activated('s-p')).join('\n')).toContain(`已激活：${name} ═══\n项目正文`);
   });
 
   it('enabledSkills 写原名管所有同名的，写 alias 只管那一个；下拉的可选项每条登记一项，值是 alias', async () => {

@@ -298,7 +298,7 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
       });
     }
     const text = await inject();
-    expect(text).toMatch(/所属跨会话话题: <跨群话题>；兄弟会话事件: <群二分支>$/m);
+    expect(text).toMatch(/所属跨会话话题：<跨群话题>；兄弟会话事件：<群二分支>$/m);
     for (const hidden of ['<别处话题>', '<别的平台分支>', '<挂得不明的分支>']) expect(text).not.toContain(hidden);
   });
 

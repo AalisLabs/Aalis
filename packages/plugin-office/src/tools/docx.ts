@@ -175,7 +175,7 @@ export function registerDocxTools(
       function: {
         name: 'doc_create',
         description:
-          '创建一个新的 Word 文档会话，返回 docId 用于后续操作。该 docId 全局共享，子任务直接用任务指令里给的 docId，不另建。\n' +
+          '创建一个新的 Word 文档会话，返回 docId 用于后续操作。该 docId 全局共享，子代理直接用任务指令里给的 docId，不另建。\n' +
           '【排版建议】中文文档强烈建议传 preset="chinese-report"（自动应用：微软雅黑、12pt、1.5 倍行距、首行缩进 2 字符、段后 6pt）。' +
           '不设 preset 时 Word 会用 Times New Roman + Calibri 默认，中文混排显示不佳。',
         parameters: {
@@ -260,7 +260,7 @@ export function registerDocxTools(
         }),
       });
       state.sections.push(para);
-      return JSON.stringify({ success: true, message: `标题已添加: "${text}"` });
+      return JSON.stringify({ success: true, message: `标题已添加：「${text}」` });
     },
   });
 
@@ -608,7 +608,7 @@ export function registerDocxTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            title: { type: 'string', description: '目录标题，默认"目录"' },
+            title: { type: 'string', description: '目录标题，默认「目录」' },
             maxLevel: { type: 'integer', description: '最大标题级别 1-6，默认 3' },
           },
           required: ['docId'],
@@ -725,7 +725,7 @@ export function registerDocxTools(
       type: 'function',
       function: {
         name: 'doc_save',
-        description: '保存 Word 文档到文件并释放文档会话。在子任务里不调用，由派发方在全部子任务完成后保存。',
+        description: '保存 Word 文档到文件并释放文档会话。在子代理里不调用，由派发方在全部子代理完成后保存。',
         parameters: saveParameters(),
       },
     },
@@ -792,7 +792,7 @@ export function registerDocxTools(
       const buffer = await Packer.toBuffer(doc);
       const path = await saveLocal(local, callCtx, session, buffer, filename);
       sessions.remove(docId);
-      return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存: ${path}` });
+      return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存：${path}` });
     },
   });
 }

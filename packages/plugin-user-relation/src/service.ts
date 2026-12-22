@@ -2310,7 +2310,7 @@ export class RelationService {
           aliasCandidates.push({
             aId: a.id,
             bId: b.id,
-            reason: `name/aliases 完全等价于 "${norm}"`,
+            reason: `name/aliases 完全等价于「${norm}」`,
           });
           // 没有整理模型时只记候选、不改图：名字相同不等于同一对象，要经模型核验才合并
           if (!opts.autoLink || !llmModel) continue;
@@ -3030,7 +3030,7 @@ export class RelationService {
             if (r.aliasDeleted) {
               crossScopeMerged++;
               logger.info(
-                `[user-relation] consolidate cross-scope 同名合并：${ev.id}(scope=${ev.sessionScope}) → ${hub.id}(global) "${hub.title}"`,
+                `[user-relation] consolidate cross-scope 同名合并：${ev.id}(scope=${ev.sessionScope}) → ${hub.id}(global)「${hub.title}」`,
               );
             }
           });
@@ -3522,12 +3522,12 @@ export class RelationService {
   private _assertNodeDeletable(weight: number, evidenceCount: number, nameForErr: string): void {
     if (weight >= 0.8) {
       throw new Error(
-        `节点 "${nameForErr}" 权重 ${weight.toFixed(2)} ≥ 0.8（强节点保护）。请先通过 correctEdge 或多次 cleanup 自然淡化，或由 owner 用指令 relation cleanup 删。`,
+        `节点「${nameForErr}」权重 ${weight.toFixed(2)} ≥ 0.8（强节点保护）。请先通过 correctEdge 或多次 cleanup 自然淡化，或由 owner 用指令 relation cleanup 删。`,
       );
     }
     if (evidenceCount >= 5) {
       throw new Error(
-        `节点 "${nameForErr}" evidence ${evidenceCount} ≥ 5（强节点保护）。证据充足的节点不允许 agent 直接删除。`,
+        `节点「${nameForErr}」evidence ${evidenceCount} ≥ 5（强节点保护）。证据充足的节点不允许 agent 直接删除。`,
       );
     }
   }
@@ -3686,13 +3686,13 @@ export class RelationService {
     const node = await this.store.getEntity(opts.entityId);
     if (!node) throw new Error(`splitAlias: entity ${opts.entityId} 不存在`);
     if (aliasName === node.name.trim()) {
-      throw new Error(`splitAlias: aliasName "${aliasName}" 与 entity.name 相同；如需改名请用 renameNode`);
+      throw new Error(`splitAlias: aliasName「${aliasName}」与 entity.name 相同；如需改名请用 renameNode`);
     }
     const current = node.aliases ?? [];
     const target = current.find(a => a.trim() === aliasName);
     if (!target) {
       throw new Error(
-        `splitAlias: aliasName "${aliasName}" 不在 entity "${node.name}" 的 aliases 中（现有：${current.join(', ') || '无'}）`,
+        `splitAlias: aliasName「${aliasName}」不在 entity「${node.name}」的 aliases 中（现有：${current.join(', ') || '无'}）`,
       );
     }
     const remaining = current.filter(a => a !== target);

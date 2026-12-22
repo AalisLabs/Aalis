@@ -65,7 +65,7 @@ const PLUGINS = [
     requiredServices: ['zz-model'],
     lacking: [MODEL_FAILED],
   }),
-  plugin('zz-jobs:night', { displayName: '计划任务', reusable: true }),
+  plugin('zz-jobs:night', { displayName: '定时任务', reusable: true }),
   plugin('zz-auth', { displayName: '权限' }),
 ];
 
@@ -143,7 +143,7 @@ describe('首页摘要', () => {
         tone: '需要处理',
         action: ['去处理 模型服务', '/plugins/zz-model'],
       },
-      { text: '3 个任务没跑计划任务（night）', tone: '需要处理', action: ['打开计划', '/p/zz-jobs%3Anight/jobs'] },
+      { text: '3 个任务没跑定时任务（night）', tone: '需要处理', action: ['打开计划', '/p/zz-jobs%3Anight/jobs'] },
       {
         text: '规则文件读不出权限：第 3 行格式不对',
         tone: '出错',
@@ -167,7 +167,7 @@ describe('首页摘要', () => {
         action: ['Resolve 模型服务', '/plugins/zz-model'],
       },
       {
-        text: '3 个任务没跑计划任务 (night)',
+        text: '3 个任务没跑定时任务 (night)',
         tone: 'Needs attention',
         action: ['Open 计划', '/p/zz-jobs%3Anight/jobs'],
       },

@@ -75,7 +75,7 @@ async function buildWithTimeout(
   } catch (err) {
     if (controller.signal.aborted) {
       timedOut?.add(key);
-      logger.warn(`agent:prompt 贡献 "${key}" 构建超过 ${timeoutMs}ms，已取消，本轮缺席（下一轮重试）`);
+      logger.warn(`agent:prompt 贡献「${key}」构建超过 ${timeoutMs}ms，已取消，本轮缺席（下一轮重试）`);
       return null;
     }
     throw err;
@@ -227,7 +227,7 @@ export async function assemblePromptContributions(
           return blocks.length > 0 ? { key, spec, blocks } : null;
         } catch (err) {
           opts.signal?.throwIfAborted();
-          caps.logger.use.warn(`agent:prompt 贡献 "${key}" 构建失败（本次缺席）:`, err);
+          caps.logger.use.warn(`agent:prompt 贡献「${key}」构建失败（本次缺席）:`, err);
           return null;
         }
       }),
@@ -247,7 +247,7 @@ export async function assemblePromptContributions(
     if (rank?.spec !== spec) continue;
     const insertAt = placeOf(rank, messages, ranks, data.history);
     if (insertAt < 0) {
-      caps.logger.use.debug(`agent:prompt 锚位 "${spec.anchor}" 本轮无落点，弃置贡献 "${key}"`);
+      caps.logger.use.debug(`agent:prompt 锚位「${spec.anchor}」本轮无落点，弃置贡献「${key}」`);
       continue;
     }
     messages.splice(

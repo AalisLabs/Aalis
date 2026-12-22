@@ -283,7 +283,7 @@ class PersonaServiceImpl implements PersonaService {
       prompt += `${effectiveCard.description}\n\n`;
     }
     if (effectiveCard.traits && effectiveCard.traits.length > 0) {
-      prompt += `性格特点: ${effectiveCard.traits.join('、')}\n\n`;
+      prompt += `性格特点：${effectiveCard.traits.join('、')}\n\n`;
     }
     prompt += effectiveCard.prompt;
 
@@ -619,9 +619,9 @@ async function run(caps: Caps): Promise<void> {
       prompt: '请友好、专业地与用户交流。',
     };
     if (found === INVALID) {
-      logger.use.warn(`角色卡 "${DEFAULT_PERSONA}" 存在但解析失败（原因见上条告警），暂用内置默认角色`);
+      logger.use.warn(`角色卡「${DEFAULT_PERSONA}」存在但解析失败（原因见上条告警），暂用内置默认角色`);
     } else {
-      logger.use.info(`未找到角色卡 "${DEFAULT_PERSONA}"，使用内置默认角色`);
+      logger.use.info(`未找到角色卡「${DEFAULT_PERSONA}」，使用内置默认角色`);
     }
   }
 
@@ -744,7 +744,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 跟踪当前会话信息（始终启用）：一轮开始时把身份装进 AsyncLocalStorage 的异步上下文，
   // 穿透 await 不串、并发会话各自隔离——杜绝跨会话身份泄漏进他人 LLM 提示。
-  // 会话事实（平台、自身账号、会话类型与群号）按根会话记下的来源字段取（房间里的子任务也在房间的平台、账号与聊天窗口上）；
+  // 会话事实（平台、自身账号、会话类型与群号）按根会话记下的来源字段取（房间里的子会话也在房间的平台、账号与聊天窗口上）；
   // 从 WebUI 往群里插话时回复发进群里。没有出生平台的会话按开轮那条输入的平台；没有聊天窗口的（WebUI、终端，或没装会话管理）
   // 不写会话类型与群信息，不看消息上的类型名。说话人事实（发送者 ID、昵称、群身份与头衔）取自开轮的输入，只在它们的说话人
   // 相同时写：几个人的话一起开的一轮没有单一的当前发送者。
@@ -835,7 +835,7 @@ async function run(caps: Caps): Promise<void> {
       const reply = parsed[outputFormat.replyField];
       if (typeof reply !== 'string') {
         throw new Error(
-          `JSON 合法但找不到回复字段 "${outputFormat.replyField}"（实际字段: ${Object.keys(parsed).join(',')}）`,
+          `JSON 合法但找不到回复字段「${outputFormat.replyField}」（实际字段：${Object.keys(parsed).join(',')}）`,
         );
       }
 
@@ -865,8 +865,8 @@ async function run(caps: Caps): Promise<void> {
       }
       if (missing.length > 0 || typeMismatch.length > 0) {
         const parts: string[] = [];
-        if (missing.length > 0) parts.push(`缺失字段: ${missing.join(',')}`);
-        if (typeMismatch.length > 0) parts.push(`类型错误: ${typeMismatch.join(',')}`);
+        if (missing.length > 0) parts.push(`缺失字段：${missing.join(',')}`);
+        if (typeMismatch.length > 0) parts.push(`类型错误：${typeMismatch.join(',')}`);
         throw new Error(parts.join('; '));
       }
 

@@ -15,7 +15,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 她的回复落库时记下的自身账号随窗口：子会话没有窗口，取根会话的。多账号时，在后上线的账号所在的群里建的子任务，
+// 她的回复落库时记下的自身账号随窗口：子会话没有窗口，取根会话的。多账号时，在后上线的账号所在的群里建的子会话，
 // 回复记的是这个账号。适配器桩按会话 id 里的账号给身份，别的会话一律给先上线的账号，用来看出取的不是它。
 // ════════════════════════════════════════════════════════════
 
@@ -46,7 +46,7 @@ afterEach(async () => {
 });
 
 describe('回复记下的自身账号随窗口', () => {
-  it('多账号时群里建的子任务：回复记的是群所在的账号', async () => {
+  it('多账号时群里建的子会话：回复记的是群所在的账号', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
@@ -61,7 +61,7 @@ describe('回复记下的自身账号随窗口', () => {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
     const host = app.bind({ agent: agentService, memory, sessionManager });
-    const child = await host.sessionManager.use.createChildSession(ROOM, { name: '<子任务>' });
+    const child = await host.sessionManager.use.createChildSession(ROOM, { name: '<子会话>' });
 
     await host.agent.use.handleMessage({
       content: '<任务>',

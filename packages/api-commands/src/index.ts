@@ -3,7 +3,7 @@
 // 本包提供斜杠指令系统的全部"非实现"契约。
 //
 // 核心理念：
-// - 单一 Command 类型，命令层级用 name 的点路径表达（'memory.clear.all'）
+// - 单一 Command 类型，指令层级用 name 的点路径表达（'memory.clear.all'）
 // - Builder API：commands.command(name).option().action()（`commands` 为本包导出的服务描述符，经 uses 声明）
 // - inline DSL 声明位置参数：'memory.set <key:string> [value:text]'
 // - 位置参数作为 handler 形参传入：(argv, key, value) => ...
@@ -53,7 +53,7 @@ export interface CommandContinuation {
 }
 
 /**
- * 命令执行函数。返回的回复可以是字符串，也可以是文字对象（按这条指令所在会话的语言显示）；要这条消息接着往下走的交回
+ * 指令执行函数。返回的回复可以是字符串，也可以是文字对象（按这条指令所在会话的语言显示）；要这条消息接着往下走的交回
  * {@link CommandContinuation}。
  * @param argv 会话上下文 + 解析后的选项
  * @param positionals 按 inline DSL 顺序解析出的位置参数
@@ -109,7 +109,7 @@ export interface OptionSpec {
   choices?: () => readonly OptionChoice[];
 }
 
-// ===== 命令元数据 =====
+// ===== 指令元数据 =====
 
 /** 指令的权限声明：门槛与要不要确认（指令没有范围内门槛） */
 export type CommandPolicy = Omit<OperationPolicy, 'inScope'>;
@@ -133,7 +133,7 @@ export interface CommandMeta {
 }
 
 /**
- * 已注册命令（运行期完整态）。同名的几层按位次叠放，栈顶那层用原名；每一层另有一个只指它的写法 alias：api-authority 的
+ * 已注册指令（运行期完整态）。同名的几层按位次叠放，栈顶那层用原名；每一层另有一个只指它的写法 alias：api-authority 的
  * `hashedName(完整点路径名, 这一层的登记方实例 id)`，点路径的 hash 落在末段（`/session set_3fa2c41d`）。被压住的层以 alias 露出：
  * 能敲、帮助里另列一行；按 alias 敲的就是那一层，不再往下找子指令。两层的 alias 相同（两个登记方的 hash 撞上）时，按这个写法
  * 只找得到其中靠上的那层，清单与帮助里这个 alias 只出一行、是靠上的那层；登记时告警点名两方
@@ -147,7 +147,7 @@ export interface Command {
   exposed: string;
   /** 注册插件名 */
   pluginName: string;
-  /** 说明；自动分组节点为派生的「… 命令组」 */
+  /** 说明；自动分组节点为派生的「… 指令组」 */
   description: string | TextRef;
   /** 生效的权限声明（按露出的写法执行时的，见 {@link CommandMeta.policy}）；owner 在权限配置里改的不在这里 */
   policy: CommandPolicy;
@@ -217,7 +217,7 @@ export interface CommandService {
   prefix: string;
 
   /**
-   * 启动 builder 注册一个命令。
+   * 启动 builder 注册一个指令。
    * @param name 完整点路径名，可含 inline DSL：`'memory.set <key:string> [value:text]'`
    * @param description 说明：字符串，或本包字典的文字对象（按读者的语言显示）。第一句（按句子切分，分号与换行另算句末）
    *   是 /help 概览与子指令列表里的摘要，写成一句短话（显示宽度 48 列以内，中日韩文字记 2 列，过长会被截断），细节写在后面。

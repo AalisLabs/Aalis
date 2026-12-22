@@ -147,7 +147,7 @@ function compute(args: {
           }
           const evaluated = math.evaluate(String(v));
           if (!Number.isFinite(evaluated)) {
-            return JSON.stringify({ error: `scope.${k} 求值非有限数: ${evaluated}` });
+            return JSON.stringify({ error: `scope.${k} 求值非有限数：${evaluated}` });
           }
           numericScope[k] = evaluated;
         }
@@ -171,7 +171,7 @@ function compute(args: {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return JSON.stringify({ error: `符号计算失败: ${message}` });
+    return JSON.stringify({ error: `符号计算失败：${message}` });
   }
 }
 
@@ -183,6 +183,6 @@ let out: string;
 try {
   out = runInNewContext('compute(args)', { compute, args }, { timeout: TIME_LIMIT_MS });
 } catch {
-  out = JSON.stringify({ error: `符号计算失败: 计算超时（超过 ${TIME_LIMIT_MS / 1000} 秒），请简化表达式` });
+  out = JSON.stringify({ error: `符号计算失败：计算超时（超过 ${TIME_LIMIT_MS / 1000} 秒），请简化表达式` });
 }
 process.stdout.write(out);

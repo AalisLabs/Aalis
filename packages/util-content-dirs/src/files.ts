@@ -60,9 +60,10 @@ export function checkRelPath(rel: string): string {
 export function checkExactRelPath(rel: string): string {
   if (!rel) throw new Error('相对路径不能为空');
   if (rel.includes('\\') || rel.includes('\0')) throw new Error('相对路径不能含反斜杠或空字符');
-  if (rel.startsWith('/') || /^[a-zA-Z]:/.test(rel)) throw new Error(`要给相对路径: ${rel}`);
+  if (rel.startsWith('/') || /^[a-zA-Z]:/.test(rel)) throw new Error(`要给相对路径：${rel}`);
   for (const segment of rel.split('/')) {
-    if (segment === '' || segment === '.' || segment === '..') throw new Error(`相对路径含非法段 "${segment}": ${rel}`);
+    if (segment === '' || segment === '.' || segment === '..')
+      throw new Error(`相对路径含非法段「${segment}」：${rel}`);
   }
   return rel;
 }

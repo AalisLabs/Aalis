@@ -158,7 +158,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
       }) as IncomingMessage;
     await s.processMessage(voice('听这个'));
     await s.processMessage(voice(''));
-    expect(seen.map(input => input.context)).toEqual(['当前消息: 听这个', undefined]);
+    expect(seen.map(input => input.context)).toEqual(['当前消息：听这个', undefined]);
   });
 });
 

@@ -4,7 +4,7 @@
 // 导出运行时描述符 `flowControl`（defineService）与类型。下游消费者
 // （平台 adapter、触发插件等）应当 `import { flowControl } from
 // '@aalis/api-flow-control'` 写入 uses，而不是依赖某个具体实现：
-// 实现包可被替换、可被禁用。
+// 实现包可被替换、可被停用。
 //
 // FlowControlService 是会话级节流硬闸，只管"能不能说"，不管"要不要说"：
 //   - 禁言（禁言关键词或平台禁言事件写入，落盘，重启后恢复）

@@ -11,13 +11,13 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID，如 BTC-USDT' },
-            tdMode: { type: 'string', description: '交易模式: cash(现货) / cross(全仓) / isolated(逐仓)' },
-            side: { type: 'string', description: '方向: buy / sell' },
-            ordType: { type: 'string', description: '订单类型: market(市价) / limit(限价) / post_only / fok / ioc' },
+            tdMode: { type: 'string', description: '交易模式：cash(现货) / cross(全仓) / isolated(逐仓)' },
+            side: { type: 'string', description: '方向：buy / sell' },
+            ordType: { type: 'string', description: '订单类型：market(市价) / limit(限价) / post_only / fok / ioc' },
             sz: { type: 'string', description: '数量' },
             px: { type: 'string', description: '价格（限价单必填）' },
-            posSide: { type: 'string', description: '持仓方向: long / short / net（双向持仓时需指定）' },
-            tgtCcy: { type: 'string', description: '市价单的计量单位: base_ccy(交易货币) / quote_ccy(计价货币)' },
+            posSide: { type: 'string', description: '持仓方向：long / short / net（双向持仓时需指定）' },
+            tgtCcy: { type: 'string', description: '市价单的计量单位：base_ccy(交易货币) / quote_ccy(计价货币)' },
           },
           required: ['instId', 'tdMode', 'side', 'ordType', 'sz'],
           additionalProperties: false,
@@ -122,8 +122,8 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           properties: {
             instId: { type: 'string', description: '产品 ID' },
             lever: { type: 'string', description: '杠杆倍数' },
-            mgnMode: { type: 'string', description: '保证金模式: cross / isolated' },
-            posSide: { type: 'string', description: '持仓方向 (双向持仓时需要): long / short' },
+            mgnMode: { type: 'string', description: '保证金模式：cross / isolated' },
+            posSide: { type: 'string', description: '持仓方向 (双向持仓时需要)：long / short' },
           },
           required: ['instId', 'lever', 'mgnMode'],
           additionalProperties: false,
@@ -153,7 +153,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
         description: `设置持仓模式 (${modeLabel})。long_short_mode=双向持仓, net_mode=单向持仓`,
         parameters: {
           type: 'object',
-          properties: { posMode: { type: 'string', description: '持仓模式: long_short_mode / net_mode' } },
+          properties: { posMode: { type: 'string', description: '持仓模式：long_short_mode / net_mode' } },
           required: ['posMode'],
           additionalProperties: false,
         },
@@ -179,8 +179,8 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            posSide: { type: 'string', description: '持仓方向: long / short / net' },
-            type: { type: 'string', description: '调整类型: add(增加) / reduce(减少)' },
+            posSide: { type: 'string', description: '持仓方向：long / short / net' },
+            type: { type: 'string', description: '调整类型：add(增加) / reduce(减少)' },
             amt: { type: 'string', description: '调整数量' },
           },
           required: ['instId', 'posSide', 'type', 'amt'],
@@ -306,8 +306,8 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            mgnMode: { type: 'string', description: '保证金模式: cross / isolated' },
-            posSide: { type: 'string', description: '持仓方向（双向持仓时必填）: long / short' },
+            mgnMode: { type: 'string', description: '保证金模式：cross / isolated' },
+            posSide: { type: 'string', description: '持仓方向（双向持仓时必填）：long / short' },
           },
           required: ['instId', 'mgnMode'],
           additionalProperties: false,
@@ -369,7 +369,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型: SPOT / SWAP / FUTURES / OPTION' },
+            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '产品 ID' },
             limit: {
               type: 'number',

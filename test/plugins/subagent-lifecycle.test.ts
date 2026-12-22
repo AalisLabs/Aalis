@@ -58,7 +58,7 @@ it.each(['轮中', '轮前'])('插件在第二轮的%s停用，重新启用后�
   });
 });
 
-it('同一毫秒启动的编排按启动先后倒序列出，限取一条时取后启动的', async () => {
+it('同一毫秒启动的工作流按启动先后倒序列出，限取一条时取后启动的', async () => {
   const s = await setup();
   await s.define(yaml());
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -179,7 +179,7 @@ it('定义里同时有无效节点和重复编号时先报节点不合法', asyn
   }
 });
 
-it('合规的 constructor 编排应能挂 once 触发器', async () => {
+it('合规的 constructor 工作流应能挂 once 触发器', async () => {
   const s = await setup();
   const out = await s.call('workflow_define', { yaml: yaml([wait], once, 'constructor') });
   expect(hub.files.has('self:/subagent/workflows/constructor.yaml')).toBe(true);
@@ -227,7 +227,7 @@ it.each([
   expect(await s.history()).toHaveLength(0);
 });
 
-it('删除编排后未结束的运行不能重建孤儿锚会话', async () => {
+it('删除工作流后未结束的运行不能重建孤儿锚会话', async () => {
   const s = await setup();
   await s.define(
     yaml([
@@ -385,7 +385,7 @@ it('运行或节点的字段无效时只跳过这一条记录', async () => {
   expect((await s.history()).map((r: { runId: string }) => r.runId)).toEqual(['cancelled', 'r']);
 });
 
-it('多个文件声明同一编排时不加载，删除回不存在，重新定义返回错误', async () => {
+it('多个文件声明同一工作流时不加载，删除回不存在，重新定义返回错误', async () => {
   const s = await setup({
     files: { 'workflows/f.yaml': yaml(), 'workflows/other.yml': yaml(), 'workflows/third.yaml': yaml() },
   });

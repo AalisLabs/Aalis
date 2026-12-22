@@ -28,8 +28,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排写了 sessionId 的 agent 节点经网关送达（真的网关、流控、agent 与子代理插件，模型是能阻塞某一次调用的替身）：节点的指令在
-// 目标会话里排在在跑的一轮之后单独成一轮，节点按送达认出它开的那一轮，不认同一会话里别的回合；同一编排两次运行的同名节点各认
+// 工作流写了 sessionId 的 agent 节点经网关送达（真的网关、流控、agent 与子代理插件，模型是能阻塞某一次调用的替身）：节点的指令在
+// 目标会话里排在在跑的一轮之后单独成一轮，节点按送达认出它开的那一轮，不认同一会话里别的回合；同一工作流两次运行的同名节点各认
 // 各的。指向调用这次运行的会话（那一轮在等这次运行）、指令在网关相位被吞或被放掉没开轮时立即失败，不等满节点超时。
 // 权限服务与触及判定是一律放行的替身，工具经放行一切的执行守卫调：这里只看接线，不看权限。
 // ════════════════════════════════════════════════════════════
@@ -116,7 +116,7 @@ async function boot() {
   return { host, model, define, run, outputOf, human };
 }
 
-describe('编排的 agent 节点经网关送达', () => {
+describe('工作流的 agent 节点经网关送达', () => {
   it('指向一个有真人回合在跑的会话：排在它之后，捕获的是节点自己那一轮', async () => {
     const s = await boot();
     await s.define('zz-busy');
@@ -135,7 +135,7 @@ describe('编排的 agent 节点经网关送达', () => {
     await expect.poll(() => s.outputOf(result.runId)).toBe('回2');
   });
 
-  it('同一编排两次运行的同名节点各认各的', async () => {
+  it('同一工作流两次运行的同名节点各认各的', async () => {
     const s = await boot();
     await s.define('zz-twice');
     const results = await Promise.all([s.run(), s.run()]);

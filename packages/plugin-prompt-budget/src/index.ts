@@ -64,7 +64,7 @@ function registerBudgetTool({ tools, events, lifecycle, logger, sessionManager }
         name: 'prompt_budget_info',
         description:
           '查询当前 session 最近一次 LLM 调用的 prompt token 预算消耗。' +
-          '当你怀疑"system prompt 过大""上下文快满了"或想验证压缩 / 工具裁剪是否生效时使用。' +
+          '当你怀疑「system prompt 过大」「上下文快满了」或想验证压缩 / 工具裁剪是否生效时使用。' +
           '返回 11 桶 breakdown（system / persona / memorySummary / memoryVector / skills / ' +
           'platform / systemOther / history / toolResults / toolDefs / reservedForReply）' +
           '及 used / contextWindow / usageRatio。' +

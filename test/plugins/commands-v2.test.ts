@@ -81,7 +81,7 @@ async function withCmdApp(
 }
 
 describe('commands v2 — 链式 builder', () => {
-  it('注册顶层命令并执行', async () => {
+  it('注册顶层指令并执行', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('hello', '打招呼').action(async () => 'hi');
     expect(toSource(await r.run('hello', input([])))).toBe('hi');
@@ -166,7 +166,7 @@ describe('commands v2 — 链式 builder', () => {
     expect(toSource(await r.run('tag', input(['-t', 'a', '-t', 'b,c'])))).toBe(JSON.stringify(['a', 'b', 'c']));
   });
 
-  it('dot-path 子命令最长前缀解析 + 自动分组', async () => {
+  it('dot-path 子指令最长前缀解析 + 自动分组', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('profile.clear', '清除自己档案').action(async () => 'cleared');
     r.command('profile.clear.nuke', '清空所有', { policy: { level: 'owner', confirm: false } }).action(
@@ -239,12 +239,12 @@ describe('commands v2 — 链式 builder', () => {
     expect(toSource(await r.run('shutdown', input([])))).toBe('权限不足');
   });
 
-  it('未注册命令返回未知指令提示', async () => {
+  it('未注册指令返回未知指令提示', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     expect(toSource(await r.run('nope', input([])))).toMatch(/未知指令/);
   });
 
-  it('命令名段校验：非法段抛错', () => {
+  it('指令名段校验：非法段抛错', () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     expect(() => r.command('Bad', '')).toThrow();
     expect(() => r.command('a.B', '')).toThrow();
@@ -576,7 +576,7 @@ describe('同名指令（声明栈）', () => {
     const grp = find(r, 'grp');
     expect(grp, '子指令还在，父节点该退回自动分组').toBeDefined();
     expect(grp?.isGroup).toBe(true);
-    expect(toSource(grp?.description)).toBe('grp 命令组');
+    expect(toSource(grp?.description)).toBe('grp 指令组');
   });
 });
 

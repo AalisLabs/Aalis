@@ -9,7 +9,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ToolService.execute 的结果形态：handler 返回字符串或 {content, images}，execute 一律归一为
 // ToolExecutionResult；错误路径（未找到 / 参数校验 / 抛错）同样是 {content: JSON 错误}，
-// 调用方（agent / mcp-server / workflow）不必再区分。
+// 调用方（agent / mcp-server / 工作流）不必再区分。
 
 /** 测试工具的权限声明：人人可调、不要确认 */
 const OPEN = { level: 0, confirm: false } as const;

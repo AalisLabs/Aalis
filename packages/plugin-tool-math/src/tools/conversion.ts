@@ -174,7 +174,7 @@ const CATEGORIES: Record<string, UnitCategory> = {
 export function registerConversionTools(tools: BoundTools): void {
   // 构建分类列表供 description
   const categoryList = Object.entries(CATEGORIES)
-    .map(([key, cat]) => `${key}(${cat.label}): ${Object.keys(cat.units).join(', ')}`)
+    .map(([key, cat]) => `${key}(${cat.label})：${Object.keys(cat.units).join(', ')}`)
     .join('\n');
 
   tools.register({
@@ -182,7 +182,7 @@ export function registerConversionTools(tools: BoundTools): void {
       type: 'function',
       function: {
         name: 'math_unit_convert',
-        description: `单位换算工具。支持温度特殊转换(C/F/K)和以下线性单位:\n${categoryList}`,
+        description: `单位换算工具。支持温度特殊转换(C/F/K)和以下线性单位：\n${categoryList}`,
         parameters: {
           type: 'object',
           properties: {
@@ -210,10 +210,10 @@ export function registerConversionTools(tools: BoundTools): void {
         const fromCat = findCategory(from);
         const toCat = findCategory(to);
 
-        if (!fromCat) return JSON.stringify({ error: `未知单位: ${from}` });
-        if (!toCat) return JSON.stringify({ error: `未知单位: ${to}` });
+        if (!fromCat) return JSON.stringify({ error: `未知单位：${from}` });
+        if (!toCat) return JSON.stringify({ error: `未知单位：${to}` });
         if (fromCat !== toCat) {
-          return JSON.stringify({ error: `单位不兼容: ${from}(${fromCat.label}) 和 ${to}(${toCat.label})` });
+          return JSON.stringify({ error: `单位不兼容：${from}(${fromCat.label}) 和 ${to}(${toCat.label})` });
         }
 
         const result = value * (fromCat.units[from].factor / toCat.units[to].factor);

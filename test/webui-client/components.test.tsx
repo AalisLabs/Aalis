@@ -576,7 +576,7 @@ describe('List', () => {
     render(
       <MemoryRouter>
         <List label="我的">
-          <ListItem to="/s/a" title="整理周报" detail="等你批准 · 执行命令" meta="10:12" marker="attention" current />
+          <ListItem to="/s/a" title="整理周报" detail="等你批准：执行命令" meta="10:12" marker="attention" current />
           <ListItem
             to="/s/b"
             title="读书会"
@@ -608,7 +608,7 @@ describe('List', () => {
             action={<IconButton icon={CircleStop} label="停止「父会话」" onClick={stop} />}
           >
             <List label="下一层">
-              <ListItem to="/s/c" title="子任务一" />
+              <ListItem to="/s/c" title="子会话一" />
             </List>
           </ListItem>
         </List>
@@ -619,7 +619,7 @@ describe('List', () => {
     fireEvent.click(screen.getByRole('button', { name: '停止「父会话」' }));
     expect(stop).toHaveBeenCalledOnce();
     const parent = link.closest('li') as HTMLElement;
-    expect(within(within(parent).getByRole('list', { name: '下一层' })).getByRole('link').textContent).toBe('子任务一');
+    expect(within(within(parent).getByRole('list', { name: '下一层' })).getByRole('link').textContent).toBe('子会话一');
   });
 });
 

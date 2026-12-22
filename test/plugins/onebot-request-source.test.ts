@@ -74,7 +74,7 @@ describe('plugin-adapter-onebot：请求事件的系统通知', () => {
       [`onebot:${SELF}:group:20001`, 'group', 'onebot-request'],
     ]);
     expect(inbound.map(m => m.content)).toEqual([
-      '[系统通知] 用户 30001 向我发出了好友申请，验证信息："你好"。请决定是否同意，调用 onebot_handle_friend_request 工具处理（user_id="30001"）。',
+      '[系统通知] 用户 30001 向我发出了好友申请，验证信息：「你好」。请决定是否同意，调用 onebot_handle_friend_request 工具处理（user_id="30001"）。',
       '[系统通知] 用户 30002 邀请我加入群 20002。请决定是否接受邀请，调用 onebot_handle_group_invite 工具处理（user_id="30002", group_id="20002"）。',
       '[系统通知] 用户 30003 申请加入群 20001。请决定是否同意，调用 onebot_approve_join_request 工具处理（user_id="30003", group_id="20001"）。',
     ]);

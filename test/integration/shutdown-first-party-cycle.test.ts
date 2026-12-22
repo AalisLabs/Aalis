@@ -153,7 +153,7 @@ describe('标准第一方组合的关停', () => {
     await app.plugins.register(sessionManagerPlugin, {});
     await pluginsSettled(app);
     const host = app.bind({ agent: agentService, sessionManager });
-    const { id } = await host.sessionManager.use.createSession({ name: '子任务' });
+    const { id } = await host.sessionManager.use.createSession({ name: '子会话' });
     const turn = host.agent.use.handleMessage({
       content: '一',
       sessionId: id,

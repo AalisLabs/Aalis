@@ -243,7 +243,7 @@ describe('pdf_convert 起转换', () => {
       register(fakeProcess('missing').proc).handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' })),
     ).rejects.toThrow(/PDF 转换失败.*ENOENT/);
     await expect(register().handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }))).rejects.toThrow(
-      'process 服务',
+      '没有进程服务，转换不了 PDF，请启用 @aalis/plugin-process-local',
     );
   });
 

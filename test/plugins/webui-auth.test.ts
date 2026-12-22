@@ -14,14 +14,14 @@ import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// webui-server auth — 单 token（单 owner）
+// webui-server auth — 单口令（单 owner）
 //
-// 认证挂到一个按登记先后分派的假 app 上（只认方法与完整路径），用最小 req/res mock 走登录/识别/注销流程、token 比较、
+// 认证挂到一个按登记先后分派的假 app 上（只认方法与完整路径），用最小 req/res mock 走登录/识别/注销流程、口令比较、
 // 登录失败限速，不启动 HTTP 服务器。没有 i18n：登录页与回应里的文字是原文（按读者语言的见 webui-i18n.test.ts）。
-// 主机名与来源的核对在网络服务的入站里（见 network-serve.test.ts）。固定 token 的长度在插件激活时校验。
+// 主机名与来源的核对在网络服务的入站里（见 network-serve.test.ts）。固定口令的长度在插件激活时校验。
 // ════════════════════════════════════════════════════════════
 
-// 定时安全比较的调用记下来，核对 token 比较走的是它、比的是等长的摘要；判定仍由原函数做
+// 定时安全比较的调用记下来，核对口令比较走的是它、比的是等长的摘要；判定仍由原函数做
 vi.mock('node:crypto', async importOriginal => {
   const actual = await importOriginal<typeof import('node:crypto')>();
   return { ...actual, timingSafeEqual: vi.fn(actual.timingSafeEqual) };
@@ -153,8 +153,8 @@ async function run(
   return { res, nexted };
 }
 
-describe('单 token 登录', () => {
-  it('token 登录：带上登录 cookie，带着它的请求放行', async () => {
+describe('单口令登录', () => {
+  it('口令登录：带上登录 cookie，带着它的请求放行', async () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
     expect(res.statusCode).toBe(200);
@@ -173,13 +173,13 @@ describe('单 token 登录', () => {
     expect(auth.authed({ headers: { cookie } })).toBe(true);
   });
 
-  it('错误 token → 401', async () => {
+  it('错误口令 → 401', async () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: 'nope' } }));
     expect(res.statusCode).toBe(401);
   });
 
-  it('?token= 命中 → 设 cookie 并 302 到同一路径，只去掉 token，其余查询串照留', async () => {
+  it('?token= 命中 → 设 cookie 并 302 到同一路径，只去掉口令，其余查询串照留', async () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/', query: { token: TOKEN } }));
     expect(res.redirectTo).toBe('/');
@@ -275,8 +275,8 @@ describe('同名的几个 cookie', () => {
   });
 });
 
-describe('token 比较', () => {
-  it('cookie、?token= 与登录三处都以等长的摘要做定时安全比较：正确、错误、长度不同的 token 判定照旧', async () => {
+describe('口令比较', () => {
+  it('cookie、?token= 与登录三处都以等长的摘要做定时安全比较：正确、错误、长度不同的口令判定照旧', async () => {
     const compare = vi.mocked(timingSafeEqual);
     const lengths = new Set<number>();
     for (const [given, ok] of [
@@ -292,7 +292,7 @@ describe('token 比较', () => {
       expect(viaQuery.res.redirectTo === '/').toBe(ok);
       const viaLogin = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: given } }));
       expect(viaLogin.res.statusCode).toBe(ok ? 200 : 401);
-      // 每处一次比较，两边等长，且长度与给的 token 无关：比较的耗时不透露 token 的长度
+      // 每处一次比较，两边等长，且长度与给的口令无关：比较的耗时不透露口令的长度
       expect(compare).toHaveBeenCalledTimes(3);
       for (const [a, b] of compare.mock.calls) {
         expect(a.byteLength).toBe(b.byteLength);
@@ -313,7 +313,7 @@ describe('登录失败限速', () => {
   const viaQuery = (auth: ReturnType<typeof makeAuth>, token: string, address?: string) =>
     run(auth, makeReq({ path: '/', query: { token }, address }));
 
-  it('同一地址失败满 10 次后，登录与 ?token= 都回 429，正确的 token 也不收；本机回环同样计数，别的地址不受影响', async () => {
+  it('同一地址失败满 10 次后，登录与 ?token= 都回 429，正确的口令也不收；本机回环同样计数，别的地址不受影响', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
     const auth = makeAuth();
     for (let i = 0; i < 5; i++) expect((await login(auth, 'wrong')).res.statusCode).toBe(401);
@@ -362,14 +362,14 @@ describe('登录失败限速', () => {
     expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
   });
 
-  it('登录接口给的 token 不是字符串：回 401，照样计失败', async () => {
+  it('登录接口给的口令不是字符串：回 401，照样计失败', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
     const auth = makeAuth();
     for (let i = 0; i < 10; i++) expect((await login(auth, 123 as never)).res.statusCode).toBe(401);
     expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
   });
 
-  it('地址里的 token 为空：按没带 token 往下走，不比对、不计失败', async () => {
+  it('地址里的口令为空：按没带口令往下走，不比对、不计失败', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
     const auth = makeAuth();
     for (let i = 0; i < 10; i++) {
@@ -379,19 +379,19 @@ describe('登录失败限速', () => {
     expect((await login(auth, TOKEN)).res.statusCode).toBe(200);
   });
 
-  it('别的站点打开的 ?token= 不比对、不计失败；之后正确的 token 照常登录', async () => {
+  it('别的站点打开的 ?token= 不比对、不计失败；之后正确的口令照常登录', async () => {
     const auth = makeAuth();
     for (const site of ['cross-site', 'same-site']) {
       for (let i = 0; i < 10; i++) {
         const r = await run(auth, makeReq({ path: '/', query: { token: 'x' }, headers: { 'sec-fetch-site': site } }));
         expect(r.res.statusCode, site).toBe(401);
-        expect(r.res.htmlBody, site).toContain('访问 token');
+        expect(r.res.htmlBody, site).toContain('登录口令');
       }
       const r = await run(auth, makeReq({ path: '/', query: { token: TOKEN }, headers: { 'sec-fetch-site': site } }));
-      expect(r.res.redirectTo, `${site} 带着正确的 token 也不设 cookie`).toBeUndefined();
+      expect(r.res.redirectTo, `${site} 带着正确的口令也不设 cookie`).toBeUndefined();
       expect(extractCookie(r.res, COOKIE_NAME)).toBeUndefined();
     }
-    // 已登录的页面被同站的别的网页（同一主机别的端口）带着乱写的 token 打开：照常放行。跨站的不带 cookie，见「跨站的请求」
+    // 已登录的页面被同站的别的网页（同一主机别的端口）带着乱写的口令打开：照常放行。跨站的不带 cookie，见「跨站的请求」
     const authed = await run(
       auth,
       makeReq({
@@ -415,7 +415,7 @@ describe('登录失败限速', () => {
   describe('带着有效 cookie 打开的 ?token=（书签、地址栏历史里的一键登录链接）', () => {
     const cookie = `${COOKIE_NAME}=${TOKEN}`;
 
-    it('URL 里的 token 不对也不回登录页：按已登录处理，302 到同一路径，只去掉 token，其余查询串照留', async () => {
+    it('URL 里的口令不对也不回登录页：按已登录处理，302 到同一路径，只去掉口令，其余查询串照留', async () => {
       const auth = makeAuth();
       const r = await run(
         auth,
@@ -425,7 +425,7 @@ describe('登录失败限速', () => {
       expect(r.res.redirectTo).toBe('/health/logs?level=error');
     });
 
-    it('不计失败：连着 10 次带不对的 token，之后不带 cookie 的正确登录照常成功', async () => {
+    it('不计失败：连着 10 次带不对的口令，之后不带 cookie 的正确登录照常成功', async () => {
       vi.useFakeTimers({ toFake: ['performance'] });
       const auth = makeAuth();
       for (let i = 0; i < 10; i++) await run(auth, makeReq({ path: '/', query: { token: 'stale' }, cookie }));
@@ -442,7 +442,7 @@ describe('登录失败限速', () => {
       expect(r.res.redirectTo).toBe('/');
     });
 
-    it('cookie 认的不是当前 token（口令换过）的照旧比对：对的登录、设上新 cookie，不对的回登录页并计数', async () => {
+    it('cookie 认的不是当前口令（口令换过）的照旧比对：对的登录、设上新 cookie，不对的回登录页并计数', async () => {
       vi.useFakeTimers({ toFake: ['performance'] });
       const auth = makeAuth();
       const stale = `${COOKIE_NAME}=old-token`;
@@ -475,14 +475,14 @@ describe('登录失败限速', () => {
 });
 
 describe('未认证拦截', () => {
-  it('API 请求 401 JSON；GET 页面返回登录页（仅 token 表单）', async () => {
+  it('API 请求 401 JSON；GET 页面返回登录页（仅口令表单）', async () => {
     const auth = makeAuth();
     const api = await run(auth, makeReq({ path: '/api/plugins' }));
     expect(api.res.statusCode).toBe(401);
     expect(api.nexted).toBe(false);
     const page = await run(auth, makeReq({ path: '/' }));
     expect(page.res.statusCode).toBe(401);
-    expect(page.res.htmlBody).toContain('访问 token');
+    expect(page.res.htmlBody).toContain('登录口令');
     expect(page.res.htmlBody).not.toContain('用户名');
     // 文档级 CSP 只许同源脚本：登录页不带内联脚本，脚本另由不需登录的同源地址给出
     expect(page.res.htmlBody).toMatch(/<script src="\/api\/auth\/login\.js"><\/script>/);
@@ -492,12 +492,12 @@ describe('未认证拦截', () => {
     expect(script.res.htmlBody).toContain('/api/auth/login');
   });
 
-  it('登录页写明 token 在哪：启动日志不打印 token，只给 access.txt 的位置；fixed 模式是配置项 fixedToken，值在 secrets.yaml 里', async () => {
+  it('登录页写明口令在哪：启动日志不打印口令，只给 access.txt 的位置；fixed 模式是配置项 fixedToken，值在 secrets.yaml 里', async () => {
     const page = await run(makeAuth(), makeReq({ path: '/' }));
     const hint = page.res.htmlBody?.match(/<h1>Aalis WebUI<\/h1>\s*<p>([^<]*)<\/p>/)?.[1];
     expect(hint).toBe(
-      '访问 token 在数据目录的 state/webui/access.txt 里，完整路径见启动日志「访问凭据已写入」那行；' +
-        '用固定 Token 时，值存在数据目录的 secrets.yaml 里。',
+      '登录口令在数据目录的 state/webui/access.txt 里，完整路径见启动日志「登录口令已写入」那行；' +
+        '用固定口令时，值存在数据目录的 secrets.yaml 里。',
     );
   });
 
@@ -523,7 +523,7 @@ describe('未认证拦截', () => {
     expect(new Set([...style.matchAll(/border-radius:([^;}]+)/g)].map(m => m[1]))).toEqual(new Set(['4px']));
   });
 
-  it('status 端点：匿名 authed=false；token 登录后 authed=true', async () => {
+  it('status 端点：匿名 authed=false；口令登录后 authed=true', async () => {
     const auth = makeAuth();
     const anon = await run(auth, makeReq({ path: '/api/auth/status' }));
     expect(anon.res.jsonBody).toEqual({ authed: false });
@@ -534,7 +534,7 @@ describe('未认证拦截', () => {
   });
 });
 
-describe('固定 token 的长度', () => {
+describe('固定口令的长度', () => {
   const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
   const apps: App[] = [];
   afterEach(async () => {
@@ -560,7 +560,7 @@ describe('固定 token 的长度', () => {
     return app.plugins.getPlugin(webuiServer.name);
   }
 
-  it('fixed 模式的 token 去掉首尾空白后不足 32 个字符：激活失败并写明原因', async () => {
+  it('fixed 模式的口令去掉首尾空白后不足 32 个字符：激活失败并写明原因', async () => {
     const short = await activate(`  ${'k'.repeat(31)}  `);
     expect(short?.state).toBe('error');
     expect(summarizeError(short?.failure)).toContain('fixedToken');

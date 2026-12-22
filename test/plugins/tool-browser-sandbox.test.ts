@@ -121,7 +121,7 @@ describe('Chromium 沙箱', () => {
     const call = await navigate({ sandbox: true });
     fake.launch.mockRejectedValueOnce(new Error('No usable sandbox!（模拟）'));
     const failed = await call();
-    expect(failed.error).toContain('浏览器启动失败: No usable sandbox!（模拟）');
+    expect(failed.error).toContain('浏览器启动失败：No usable sandbox!（模拟）');
     expect(failed.error).toContain('可在浏览器工具的配置里关掉「Chromium 沙箱」（sandbox）');
     expect(noSandboxFlags()).toEqual([[false, false]]);
 
@@ -136,7 +136,7 @@ describe('Chromium 沙箱', () => {
     const call = await navigate({ sandbox: true, executablePath: '' });
     const failed = await call();
     // 下载要经 process 服务跑命令行，这里没有提供
-    expect(failed.error).toContain('浏览器启动失败: 服务 "process" 不可用');
+    expect(failed.error).toContain('浏览器启动失败：服务 "process" 不可用');
     expect(failed.error).not.toContain('沙箱');
     expect(fake.launch).not.toHaveBeenCalled();
   });
@@ -145,7 +145,7 @@ describe('Chromium 沙箱', () => {
     const call = await navigate();
     fake.launch.mockRejectedValueOnce(new Error('zz-launch 失败'));
     const failed = await call();
-    expect(failed.error).toContain('浏览器启动失败: zz-launch 失败');
+    expect(failed.error).toContain('浏览器启动失败：zz-launch 失败');
     expect(failed.error).not.toContain('沙箱');
   });
 });

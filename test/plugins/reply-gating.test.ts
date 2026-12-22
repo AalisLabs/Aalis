@@ -58,7 +58,7 @@ const privateMsg = (userId: string, content: string): IncomingMessage => ({
   nickname: '网友',
 });
 
-/** 与编排写了 sessionId 的 agent 节点投递的消息同形：带 source、triggerType 为 proactive、无 sessionType */
+/** 与工作流写了 sessionId 的 agent 节点投递的消息同形：带 source、triggerType 为 proactive、无 sessionType */
 const agentNode = (sessionId: string, content: string, platform = 'onebot'): IncomingMessage => ({
   content,
   sessionId,
@@ -301,7 +301,7 @@ describe('缺陷3 禁言期间 idle 不开口', () => {
 // 缺陷 4：内部注入双计 + 预设冷却
 // 旧代码：跨会话委派经 onebot.checkAndRecordProactiveSend 放行时就调 recordReply（计 1 次限速 + 设冷却），
 // 目标会话真实回复时 outbound 再 recordReply 一次 → 同一次委派计 2 次；且回复落地前的冷却
-// 把目标群的真人消息吞掉。委派工具已删除，这里用 workflow agent 节点的注入守住同一不变量：
+// 把目标群的真人消息吞掉。委派工具已删除，这里用工作流的 agent 节点的注入守住同一不变量：
 // 注入本身不计数，只有目标会话的真实回复计一次。
 // ────────────────────────────────────────────────────────────
 describe('缺陷4 内部注入不双计、不预设冷却', () => {
@@ -676,7 +676,7 @@ describe('冷却与限速', () => {
     }
   });
 
-  it('回复计数：子任务会话不按父会话的聊天窗口判，不计', async () => {
+  it('回复计数：子会话不按父会话的聊天窗口判，不计', async () => {
     const h = await setup({ flow: { cooldownSeconds: 30 }, rooms: [sid('20001')] });
     const sub = `${sid('20001')}::abcd1234`;
     await h.reply(sub);
@@ -787,14 +787,14 @@ describe('冷却与限速', () => {
     expect(h.contents()).toEqual(['第一条']);
   });
 
-  it('非 agent 出站（命令回复）不设冷却', async () => {
+  it('非 agent 出站（指令回复）不设冷却', async () => {
     const h = await setup({ trigger: { intervalMode: 'fixed', fixedInterval: 1 } });
     const G = '20001';
     const gw = h.app.bind({ gateway }).gateway.use;
 
-    await gw.dispatchOutbound({ content: '命令结果', sessionId: sid(G), platform: 'onebot', source: 'command' });
-    await h.send(groupMsg(G, '命令后的普通消息'));
-    expect(h.contents()).toContain('命令后的普通消息');
+    await gw.dispatchOutbound({ content: '指令结果', sessionId: sid(G), platform: 'onebot', source: 'command' });
+    await h.send(groupMsg(G, '指令后的普通消息'));
+    expect(h.contents()).toContain('指令后的普通消息');
 
     // 对照：agent 回复后同样的消息被冷却吞掉
     await h.reply(sid(G));
@@ -857,12 +857,12 @@ describe('冷却与限速', () => {
 });
 
 // ────────────────────────────────────────────────────────────
-// 内部注入：带 source 的消息（闲置触发、定时任务、workflow）不经触发策略，
+// 内部注入：带 source 的消息（闲置触发、定时任务、工作流）不经触发策略，
 // flow 相位对它不查回复后冷却，禁言与限速照常。网关不给它们聊天窗口，flow 判生效范围时与回复计数同一口径：
 // 先用流控状态里记下的平台与多方标记，没有再取会话管理记下的出生平台与聊天窗口。真人消息由适配器投递，不设 source。
 // ────────────────────────────────────────────────────────────
 describe('内部注入（带 source）', () => {
-  /** 与定时任务、编排的节点投递的消息同形：无 sessionType */
+  /** 与定时任务、工作流的节点投递的消息同形：无 sessionType */
   const scheduled = (sessionId: string, content: string): IncomingMessage => ({
     content,
     sessionId,
@@ -876,7 +876,7 @@ describe('内部注入（带 source）', () => {
     source: 'workflow:wf-1',
   });
 
-  it('trigger 生效范围为全部房间时，定时任务、workflow 通知与 agent 节点消息不计数、不被吞，agent 节点的 triggerType 保持 proactive', async () => {
+  it('trigger 生效范围为全部房间时，定时任务、工作流通知与 agent 节点消息不计数、不被吞，agent 节点的 triggerType 保持 proactive', async () => {
     const h = await setup({ trigger: { audience: 'all', intervalMode: 'fixed', fixedInterval: 5 } });
     const G = '20001';
 

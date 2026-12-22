@@ -51,7 +51,7 @@ async function setup(see: () => string | Promise<string>) {
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const base = { sessionId: 's', platform: 'onebot', content: '' };
 
-it('禁用视频识别时，入站、主动描述和出站存档都不读取视频，出站只留引用', async () => {
+it('停用视频识别时，入站、主动描述和出站存档都不读取视频，出站只留引用', async () => {
   const see = vi.fn(() => '看见画面');
   const { service, host, history } = await setup(see);
   const fetchUntrusted = vi.fn(async () => new Response(new Uint8Array(512)));

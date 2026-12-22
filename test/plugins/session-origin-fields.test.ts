@@ -249,12 +249,12 @@ describe('来源字段只存不推', () => {
     expect(sm.getSession(GROUP)?.originChat).toBeUndefined();
   });
 
-  it('按 id 建档（/session.set、子任务兜底建档）不带来源字段；子会话不带，按根会话取', async () => {
+  it('按 id 建档（/session.set、子会话兜底建档）不带来源字段；子会话不带，按根会话取', async () => {
     const { sm } = await setup();
     await sm.ensureSession(PRIVATE, { name: '<显示名>' });
     const group = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
-    const child = await sm.createChildSession(group.id, { name: '<子任务>' });
-    const fallback = await sm.createChildSession('onebot:10000:group:20002', { name: '<子任务>' });
+    const child = await sm.createChildSession(group.id, { name: '<子会话>' });
+    const fallback = await sm.createChildSession('onebot:10000:group:20002', { name: '<子会话>' });
 
     expect(sm.getSession(PRIVATE)?.originPlatform).toBeUndefined();
     expect(sm.getSession('onebot:10000:group:20002')?.originChat).toBeUndefined();
@@ -270,7 +270,7 @@ describe('来源字段只存不推', () => {
     const { id: group } = first.sm.openRoom({ platform: 'onebot', selfId: '1', type: 'group', targetId: '20001' });
     const { workspace } = first.sm.addWorkspace('/x');
     const work = await first.sm.createSession({ name: '<工作>' }, { createdFrom: 'webui', workspace: workspace.id });
-    const child = await first.sm.createChildSession(work.id, { name: '<子任务>' });
+    const child = await first.sm.createChildSession(work.id, { name: '<子会话>' });
     await first.sm.setCurrentDir(child.id, '/x/sub');
     await first.sm.setExtraRoots(first.sm.placeOf(work.id), ['/y']);
     await first.sm.setExtraRoots(first.sm.placeOf(group), ['/g']);
@@ -358,7 +358,7 @@ describe('roomClass：按会话字段判受众里有谁', () => {
   const table = new Map<string, SessionInfo>(
     [
       session('mcp-server'),
-      session('workflow::<编排>'),
+      session('workflow::<工作流>'),
       session(GROUP, { kind: 'room' }), // 定时任务的目标、兜底建档的会话：按 id 建档，没有来源字段
       session('session-webui', { createdFrom: 'webui' }),
       session('cli-default', { createdFrom: 'cli' }),
@@ -384,7 +384,7 @@ describe('roomClass：按会话字段判受众里有谁', () => {
   it.each<[string, RoomClass]>([
     ['不在会话表里的 id', 'internal'],
     ['mcp-server', 'internal'],
-    ['workflow::<编排>', 'internal'],
+    ['workflow::<工作流>', 'internal'],
     [GROUP, 'internal'],
     ['session-webui', 'owner-only'],
     ['cli-default', 'owner-only'],
@@ -443,7 +443,7 @@ describe('创建来源与来源字段不收调用方传值', () => {
 
     const root = await sm.createSession({ name: '<新会话>', ...smuggled } as never);
     const ensured = await sm.ensureSession('<固定 id>', { name: '<会话>', ...smuggled } as never);
-    const child = await sm.createChildSession(root.id, { name: '<子任务>', ...smuggled } as never);
+    const child = await sm.createChildSession(root.id, { name: '<子会话>', ...smuggled } as never);
 
     for (const info of [root, ensured, child]) expect(fields(info)).toEqual({});
   });
@@ -481,9 +481,9 @@ describe('附加目录与当前目录', () => {
     const work = await project(sm);
     expect(work).not.toHaveProperty('currentDir');
     await sm.setCurrentDir(work.id, '/x/a');
-    const child = await sm.createChildSession(work.id, { name: '<子任务>' });
+    const child = await sm.createChildSession(work.id, { name: '<子会话>' });
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
-    const plainChild = await sm.createChildSession(plain.id, { name: '<子任务>' });
+    const plainChild = await sm.createChildSession(plain.id, { name: '<子会话>' });
 
     expect(sm.getSession(work.id)?.currentDir).toBe('/x/a');
     expect(child.currentDir).toBe('/x/a');
@@ -496,8 +496,8 @@ describe('附加目录与当前目录', () => {
     const { sm } = await setup();
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
     await sm.setCurrentDir(plain.id, '/x');
-    const child = await sm.createChildSession(plain.id, { name: '<子任务>' });
-    const grandchild = await sm.createChildSession(child.id, { name: '<孙任务>' });
+    const child = await sm.createChildSession(plain.id, { name: '<子会话>' });
+    const grandchild = await sm.createChildSession(child.id, { name: '<孙会话>' });
 
     await sm.setCurrentDir(child.id, '/x/sub');
     expect(sm.getSession(plain.id)?.currentDir).toBe('/x');
@@ -523,7 +523,7 @@ describe('附加目录与当前目录', () => {
     const { app, sm } = await setup();
     const one = await sm.createSession({ name: '<一>' }, { createdFrom: 'webui' });
     const two = await sm.createSession({ name: '<二>' }, { createdFrom: 'webui' });
-    const child = await sm.createChildSession(one.id, { name: '<子任务>' });
+    const child = await sm.createChildSession(one.id, { name: '<子会话>' });
     const work = await project(sm);
     const { id: group } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
     await sm.roomSettled(group);
@@ -546,7 +546,7 @@ describe('附加目录与当前目录', () => {
     const updated: string[] = [];
     app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));
     const work = await project(sm);
-    const child = await sm.createChildSession(work.id, { name: '<子任务>' });
+    const child = await sm.createChildSession(work.id, { name: '<子会话>' });
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
     updated.length = 0;
 

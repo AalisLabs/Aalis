@@ -47,7 +47,7 @@ afterEach(async () => {
 });
 
 /**
- * 一个实例的根：内存 storage、假 cron-engine（tick 调一遍当前的订阅）、计划任务页的登记表与定时任务另要的服务，agent 为假时
+ * 一个实例的根：内存 storage、假 cron-engine（tick 调一遍当前的订阅）、定时任务页的登记表与定时任务另要的服务，agent 为假时
  * 不给 agent。delivered 是投递出的消息内容（按次）
  */
 async function root(mem: ReturnType<typeof memoryStorage>, { agent = true } = {}) {
@@ -173,7 +173,7 @@ describe('scheduler：到点执行不等别的插件', () => {
     expect(booted.subscriptions()).toBe(1);
   });
 
-  it('本插件停用之后不再执行任何任务，不留定时器与 cron 订阅，计划任务页不再重取，持久化文件不动', async () => {
+  it('本插件停用之后不再执行任何任务，不留定时器与 cron 订阅，定时任务页不再重取，持久化文件不动', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const mem = memoryStorage();
     const booted = await boot(mem, [job('c', { cron: '* * * * *' }), job('i', { interval: 5 })]);

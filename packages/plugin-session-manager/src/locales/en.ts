@@ -5,7 +5,7 @@ export default defineLocale<Source>()({
   displayName: 'Session management',
   scopeReadLabel: 'Read other sessions',
   scopeReadRule:
-    'When reading chat history, memories, the relation graph or attachments from other sessions: the session tree this session is in (the subtasks it dispatched and the session that dispatched it included) and sessions in the same place (the same chat window, or the same workspace in the web UI or terminal) are always within scope; in other places, group windows and other multi-party windows follow which types of which platforms are ticked in “Readable sessions”, while one-to-one private windows and the owner’s web UI and terminal sessions are outside scope',
+    'When reading chat history, memories, the relation graph or attachments from other sessions: the session tree this session is in (the child sessions it dispatched and the session that dispatched it included) and sessions in the same place (the same chat window, or the same workspace in the web UI or terminal) are always within scope; in other places, group windows and other multi-party windows follow which types of which platforms are ticked in “Readable sessions”, while one-to-one private windows and the owner’s web UI and terminal sessions are outside scope',
   scopeOperateLabel: 'Act on other sessions',
   scopeOperateRule:
     'The session tree this session is in and sessions in the same place (the same chat window, or the same workspace in the web UI or terminal) are within scope; everything else is outside scope',

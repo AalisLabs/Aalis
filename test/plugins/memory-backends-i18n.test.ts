@@ -190,12 +190,12 @@ describe('Ollama 嵌入的诊断项：包装句按读者的语言，上游原话
     {
       mode: 'missing' as const,
       en: `Ollama embedding request failed (/api/embeddings): 404 Not Found — model "zz" not found, try pulling it first\n${FIX.en}`,
-      zh: `Ollama embedding 请求失败 (/api/embeddings): 404 Not Found —— model "zz" not found, try pulling it first\n${FIX.zh}`,
+      zh: `Ollama embedding 请求失败 (/api/embeddings)：404 Not Found —— model "zz" not found, try pulling it first\n${FIX.zh}`,
     },
     {
       mode: 'bare' as const,
       en: `Ollama embedding request failed (/api/embeddings): 404 Not Found\n${FIX.en}`,
-      zh: `Ollama embedding 请求失败 (/api/embeddings): 404 Not Found\n${FIX.zh}`,
+      zh: `Ollama embedding 请求失败 (/api/embeddings)：404 Not Found\n${FIX.zh}`,
     },
   ])('$mode', async ({ mode, en, zh }) => {
     const result = await check(mode);

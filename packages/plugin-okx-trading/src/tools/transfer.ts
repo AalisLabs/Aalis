@@ -6,14 +6,14 @@ export function registerTransferTools(reg: RegFn, pageLimit: PageLimitCfg): void
       type: 'function',
       function: {
         name: 'okx_transfer',
-        description: '资金划转。from/to 账户类型编号: 6=资金账户, 18=交易账户',
+        description: '资金划转。from/to 账户类型编号：6=资金账户, 18=交易账户',
         parameters: {
           type: 'object',
           properties: {
             ccy: { type: 'string', description: '币种' },
             amt: { type: 'string', description: '数量' },
-            from: { type: 'string', description: '转出账户: 6(资金) / 18(交易)' },
-            to: { type: 'string', description: '转入账户: 6(资金) / 18(交易)' },
+            from: { type: 'string', description: '转出账户：6(资金) / 18(交易)' },
+            to: { type: 'string', description: '转入账户：6(资金) / 18(交易)' },
           },
           required: ['ccy', 'amt', 'from', 'to'],
           additionalProperties: false,

@@ -30,7 +30,7 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 子代理插件的测试台：真的会话管理与会话设置（startSettings）装上子代理插件。
-// - zz-tools 是工具服务的替身：记下登记的工具（含权限声明），按名字调处理器，经它执行的（编排的 tool 节点）记在 executed 里；
+// - zz-tools 是工具服务的替身：记下登记的工具（含权限声明），按名字调处理器，经它执行的（工作流的 tool 节点）记在 executed 里；
 //   与工具插件一样声明按会话字段「工具分组」（enabledToolGroups，没设时全开）与「单个工具的开关」（toolSwitches），会话选的工具
 //   按它们读；getAll 只列 listed 给的登记；
 // - zz-agent 是 agent 的替身：与 agent 一样声明 SCHEMA 那几项，assignModel 经自己的读取器写本会话层（可让它抛错），记下 abort，

@@ -1167,10 +1167,10 @@ describe('主目录、附加目录与档位', () => {
   });
 });
 
-describe('子任务', () => {
+describe('子代理', () => {
   /**
-   * 父会话的一轮派出子任务：发出 source 为 subtask、发言者记作父会话、带着派它的那一轮的任务消息；
-   * 返回 agent 由这条消息拼出的子任务回合
+   * 父会话的一轮派出子代理：发出 source 为 subtask、发言者记作父会话、带着派它的那一轮的任务消息；
+   * 返回 agent 由这条消息拼出的子代理回合
    */
   const dispatch = async (
     host: Awaited<ReturnType<typeof start>>['host'],
@@ -1192,7 +1192,7 @@ describe('子任务', () => {
   /** owner 在 WebUI 亲手那一轮 */
   const OWNER_HAND: FromTurn = { platform: 'webui', userId: 'console', people: [OWNER_TURN] };
 
-  it('子任务与父会话同一个主目录，写自己的临时区；子任务里转后台的调用的续做一样', async () => {
+  it('子会话与父会话同一个主目录，写自己的临时区；子会话里转后台的调用的续做一样', async () => {
     const { host, paths, sm, svc, webui } = await start();
     const child = (await sm.createChildSession(webui, {})).id;
     const turn = await dispatch(host, child, webui, { fromTurn: OWNER_HAND });

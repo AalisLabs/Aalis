@@ -89,7 +89,7 @@ const rows: Array<[string, Template, (sm: SessionManagerService) => Promise<stri
   ['owner 的 IM 私聊', '工作', async () => OWNER_DM],
   ['WebUI 的根会话', '工作', async sm => (await sm.createSession({ name: '本机会话' }, { createdFrom: 'webui' })).id],
   ['mcp-server（内部会话）', '工作', async sm => (await sm.ensureSession('mcp-server')).id],
-  ['群里派出的子会话', '工作', async sm => (await sm.createChildSession(GROUP, { name: '子任务' })).id],
+  ['群里派出的子会话', '工作', async sm => (await sm.createChildSession(GROUP, { name: '子会话' })).id],
 ];
 
 describe('plugin-memory-summary: 按房间类别选摘要模板', () => {

@@ -203,6 +203,6 @@ describe('/diff 要问时当面问发指令的 owner', () => {
   it('门槛只有 owner：别人发的由权限守卫拒，不经判定', async () => {
     const s = await boot();
     await s.say('/diff', MEMBER);
-    expect(s.replies()).toEqual(['权限不足："command:diff" 只限 owner']);
+    expect(s.replies()).toEqual(['权限不足：「command:diff」只限 owner']);
   });
 });

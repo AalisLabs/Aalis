@@ -270,7 +270,7 @@ describe('checkpoint：原文件读取失败不得当成「本回合新建」', 
     ).toBe(true);
   });
 
-  it('真·新建的文件仍记 write-new，回滚照常删除', async () => {
+  it('真的新建的文件仍记 write-new，回滚照常删除', async () => {
     const { svc, disk, files } = makeService();
 
     await svc.runTurn('turn-sess-b', 'sess-b', async () => {

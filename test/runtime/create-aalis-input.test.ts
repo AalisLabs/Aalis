@@ -98,7 +98,7 @@ describe('parseYesNo（create-aalis-plugin 的 askYesNo 核心；修「No 默认
     expect(parseYesNo('  ', false)).toBe(false);
   });
 
-  it('默认为 false（如「注册斜杠命令？」）时，输入 y/yes 必须能开启', () => {
+  it('默认为 false（如「注册斜杠指令？」）时，输入 y/yes 必须能开启', () => {
     expect(parseYesNo('y', false)).toBe(true);
     expect(parseYesNo('yes', false)).toBe(true);
     expect(parseYesNo('Y', false)).toBe(true);

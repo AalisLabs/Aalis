@@ -212,7 +212,7 @@ describe('监听器抛错', () => {
     );
     await expect(app.bind({ events }).events.use.emit('zz:named', 'x')).resolves.toBeUndefined();
     expect(trail).toEqual(['after:x']);
-    expect(warns).toEqual([['事件 "zz:named" 的监听器抛错（已隔离，来自 thrower）:', boom]]);
+    expect(warns).toEqual([['事件「zz:named」的监听器抛错（已隔离，来自 thrower）:', boom]]);
   });
 });
 

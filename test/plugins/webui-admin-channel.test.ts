@@ -92,7 +92,7 @@ async function openAdmin(port: number) {
 }
 
 describe('/admin 管理面推送', () => {
-  it('升级请求：没有 token 或 token 不对回 401，带 token 的接受', async () => {
+  it('升级请求：没有口令或口令不对回 401，带口令的接受', async () => {
     const port = await start(quietApp());
     expect((await upgrade(port, '/admin', {}, rawSockets)).status).toBe(401);
     expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, 'wrong') }, rawSockets)).status).toBe(401);

@@ -718,14 +718,14 @@ async function run(caps: Caps): Promise<void> {
   /** 激活块：技能正文加附属资源清单 */
   function activationText({ info, skill }: Row): string {
     const resourceLines: string[] = [];
-    if (skill.scripts.length > 0) resourceLines.push(`- scripts/: ${skill.scripts.join(', ')}（可用 exec 执行）`);
+    if (skill.scripts.length > 0) resourceLines.push(`- scripts/：${skill.scripts.join(', ')}（可用 exec 执行）`);
     if (skill.references.length > 0)
-      resourceLines.push(`- references/: ${skill.references.join(', ')}（按需读取该文件获取详细参考）`);
-    if (skill.assets.length > 0) resourceLines.push(`- assets/: ${skill.assets.join(', ')}（模板/资源）`);
-    if (skill.other.length) resourceLines.push(`- 附属文件: ${skill.other.join(', ')}`);
+      resourceLines.push(`- references/：${skill.references.join(', ')}（按需读取该文件获取详细参考）`);
+    if (skill.assets.length > 0) resourceLines.push(`- assets/：${skill.assets.join(', ')}（模板/资源）`);
+    if (skill.other.length) resourceLines.push(`- 附属文件：${skill.other.join(', ')}`);
     const resources =
       resourceLines.length > 0 ? `\n\n附属资源（位于 ${skill.dir}）：\n${resourceLines.join('\n')}` : '';
-    return `═══ Skill 已激活: ${info.exposed} ═══\n${skill.body}${resources}\n═════════════════════════════`;
+    return `═══ Skill 已激活：${info.exposed} ═══\n${skill.body}${resources}\n═════════════════════════════`;
   }
   /** 激活块估算的 token：按登记记下，露出名变化后重新估算 */
   const activationTokens = new WeakMap<Row, number>();
@@ -987,9 +987,9 @@ async function run(caps: Caps): Promise<void> {
       if (!name) return JSON.stringify({ error: 'name 不能为空' });
       const { sessionId, platform } = callCtx;
       const row = find(name, sessionId);
-      if (!row) return JSON.stringify({ error: `skill "${name}" 不存在` });
+      if (!row) return JSON.stringify({ error: `skill「${name}」不存在` });
       if (!enabledFor(sessionId, platform)(row)) {
-        return JSON.stringify({ error: `skill "${name}" 不在这个会话启用的技能里` });
+        return JSON.stringify({ error: `skill「${name}」不在这个会话启用的技能里` });
       }
       const { skill } = row;
       // 有这次调用的模型窗口时按它的上限：单个就超了的不加载，加上之后超了的从最久没用的起卸
@@ -997,7 +997,7 @@ async function run(caps: Caps): Promise<void> {
       if (contextWindow !== undefined && tokensOf(row) > capOf(contextWindow)) {
         return JSON.stringify({
           error:
-            `skill "${name}" 的正文约 ${tokensOf(row)} token，超过这个会话已加载技能的总量上限 ` +
+            `skill「${name}」的正文约 ${tokensOf(row)} token，超过这个会话已加载技能的总量上限 ` +
             `${capOf(contextWindow)} token（这次所用模型窗口的 ${config.loadedMaxRatio}），加载不了。` +
             '可以把细节拆进 references/ 按需读取，让正文变短。',
         });
@@ -1006,7 +1006,7 @@ async function run(caps: Caps): Promise<void> {
       return JSON.stringify({
         ok: true,
         message:
-          `skill "${name}" 已激活，详细指令将在下一次模型调用时注入上下文。` +
+          `skill「${name}」已激活，详细指令将在下一次模型调用时注入上下文。` +
           (unloadedNames.length > 0
             ? `已加载的技能合计超过上限，卸下了最久没用的：${unloadedNames.join('、')}；要用时再调用 load_skill。`
             : ''),

@@ -52,7 +52,7 @@ const configSchema = defineConfig({
     required: true,
     secret: true,
     onInvalid: 'error',
-    // 持有令牌就能调暴露的工具，防猜靠令牌够长：32 个字符起，与 webui-server 的固定 token 同一下限；要放进请求头，只收可见 ASCII
+    // 持有令牌就能调暴露的工具，防猜靠令牌够长：32 个字符起，与 webui-server 的固定口令同一下限；要放进请求头，只收可见 ASCII
     validate: value => (/^[\x21-\x7E]{32,}$/.test(String(value)) ? undefined : t('tokenInvalid')),
   },
   toolGroups: {
@@ -264,7 +264,7 @@ export function buildMcpServer(
     const meta = all.find(t => t.exposed === toolName) ?? all.find(t => t.alias === toolName);
     if (!meta || !isExposed(meta)) {
       return {
-        content: [{ type: 'text', text: `工具不可用或未暴露: ${toolName}` }],
+        content: [{ type: 'text', text: `工具不可用或未暴露：${toolName}` }],
         isError: true,
       };
     }
@@ -281,7 +281,7 @@ export function buildMcpServer(
       return { content: [{ type: 'text', text: result.content }] };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { content: [{ type: 'text', text: `执行失败: ${msg}` }], isError: true };
+      return { content: [{ type: 'text', text: `执行失败：${msg}` }], isError: true };
     }
   });
 

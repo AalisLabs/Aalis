@@ -144,8 +144,8 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 手里没有聊天窗口时用的平台与多方标记：先取会话记下的出生平台与聊天窗口，会话管理缺席或没有记录时用状态里记下的（真人消息
-   * 经过本相位时按网关算的窗口记下）。入站带 source 的内部注入（定时任务、workflow、闲置注入等合成回合）与出站回复计数都走
-   * 这里，同一口径；结果只进本插件的状态、不回写消息。没有聊天窗口的会话（WebUI、终端、子任务）不是房间，不在任何生效范围里
+   * 经过本相位时按网关算的窗口记下）。入站带 source 的内部注入（定时任务、工作流、闲置注入等合成回合）与出站回复计数都走
+   * 这里，同一口径；结果只进本插件的状态、不回写消息。没有聊天窗口的会话（WebUI、终端、子会话）不是房间，不在任何生效范围里
    */
   function knownWindow(sessionId: string, platform: string | undefined): { platform: string; multiParty?: boolean } {
     const session = caps.sessionManager.present ? caps.sessionManager.use.getSession(sessionId) : undefined;
@@ -254,7 +254,7 @@ async function run(caps: Caps): Promise<void> {
 
     getOrCreate(sessionId, window.platform, window.multiParty);
 
-    // immediate（@/戳一戳/名字）穿透冷却与限速。内部注入（带 source：闲置触发、定时任务、workflow）
+    // immediate（@/戳一戳/名字）穿透冷却与限速。内部注入（带 source：闲置触发、定时任务、工作流）
     // 不过冷却——定时提醒等不该被回复后冷却静默吞掉——但仍受限速约束（防刷屏护栏）。
     if (message.triggerType !== 'immediate') {
       if (!message.source && service.isCoolingDown(sessionId)) {
@@ -275,7 +275,7 @@ async function run(caps: Caps): Promise<void> {
   // 内部注入同一口径（knownWindow）
   events.use.on('outbound:message', (msg: OutgoingMessage) => {
     if (!msg.sessionId) return;
-    // 宿主通知的固定正文代替了 Agent 转述，同样占用回复额度；普通命令/系统提示不计。
+    // 宿主通知的固定正文代替了 Agent 转述，同样占用回复额度；普通指令/系统提示不计。
     if (msg.source !== 'agent' && !(msg.source === 'system' && msg.hostNotice)) return;
     const window = knownWindow(msg.sessionId, msg.platform);
     if (!inAudience(msg.sessionId, window)) return;

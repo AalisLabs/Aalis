@@ -10,7 +10,7 @@ import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排的引擎：定义校验、插值与按 deps 分层调度。碰会话的节点交给调用方给的 NodeRunner，这里用替身记下它收到的参数
+// 工作流的引擎：定义校验、插值与按 deps 分层调度。碰会话的节点交给调用方给的 NodeRunner，这里用替身记下它收到的参数
 // ════════════════════════════════════════════════════════════
 
 /** 执行节点的替身：tool 节点按 toolFn 回，agent 节点按 agentFn 回；收到的参数记在 calls 里 */
@@ -111,18 +111,18 @@ describe('workflow validateGraph', () => {
       nodes: [node as WorkflowDef['nodes'][number]],
     });
     expect(validateGraph(wrap(null))).not.toBeNull();
-    expect(toSource(validateGraph(wrap({ id: { toString: 23 }, type: 'tool' })))).toBe('节点 "?"(tool) 缺少 id 字段');
-    expect(toSource(validateGraph(wrap({ id: 'a', type: { toString: 23 } })))).toBe('节点 "a" 类型未知：?');
+    expect(toSource(validateGraph(wrap({ id: { toString: 23 }, type: 'tool' })))).toBe('节点「?」(tool) 缺少 id 字段');
+    expect(toSource(validateGraph(wrap({ id: 'a', type: { toString: 23 } })))).toBe('节点「a」类型未知：?');
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'agent' })))).toMatch(/instruction/);
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'tool' })))).toMatch(/tool/);
     const missingContent = validateGraph(wrap({ id: 'a', type: 'send-message', sessionId: 's' }));
-    expect(toSource(missingContent)).toBe('节点 "a"(send-message) 缺少 content 字段');
+    expect(toSource(missingContent)).toBe('节点「a」(send-message) 缺少 content 字段');
     expect(resolveText(missingContent!, ['en'])).toBe('Node “a” (send-message) is missing the content field');
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'send-message', content: 'x' })))).toMatch(/sessionId/);
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'wait' })))).toMatch(/seconds/);
     const unknownType = validateGraph(wrap({ id: 'a', type: 'mystery' }));
     expect(unknownType).toMatchObject({ i18n: '@aalis/plugin-subagent', key: 'unknownNodeType' });
-    expect(toSource(unknownType)).toBe('节点 "a" 类型未知：mystery');
+    expect(toSource(unknownType)).toBe('节点「a」类型未知：mystery');
     // 合法 agent 节点通过
     expect(validateGraph(wrap({ id: 'a', type: 'agent', instruction: '干活' }))).toBeNull();
   });
@@ -214,8 +214,8 @@ describe('workflow runDag', () => {
   });
 });
 
-describe('workflow agent 节点', () => {
-  it('回复经 out 入 outputs，下游 agent 经 deps 接收上游结果（编排管道）；送达的会话记在节点上', async () => {
+describe('工作流的 agent 节点', () => {
+  it('回复经 out 入 outputs，下游 agent 经 deps 接收上游结果（工作流管道）；送达的会话记在节点上', async () => {
     const { runner, calls } = stubRunner(undefined, instruction => {
       if (instruction.includes('请分解')) return '子任务结果X';
       if (instruction.includes('子任务结果X')) return '聚合完成';

@@ -414,7 +414,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     await app.plugins.register(plugin, config);
 
     const error = summarizeError(app.plugins.getPlugin(plugin.name)?.failure);
-    expect(error).toContain('响应不是 JSON: <html> <head><title>portal</title></head> </html>');
+    expect(error).toContain('响应不是 JSON：<html> <head><title>portal</title></head> </html>');
     expect(error, '错误信息带着响应体里的换行').not.toMatch(/[\r\n]/);
     expect(errors, `应只有一条激活失败日志: ${JSON.stringify(errors)}`).toHaveLength(1);
     expect(errors[0], '激活失败日志带着响应体里的换行').not.toMatch(/[\r\n]/);

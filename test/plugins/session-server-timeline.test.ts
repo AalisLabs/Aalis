@@ -1418,7 +1418,7 @@ describe('条目', () => {
     const retried = openTurn(ROOM);
     await retried.text('第一版');
     await retried.replyCheck();
-    await retried.stream({ rejected: '缺失字段: mood' });
+    await retried.stream({ rejected: '缺失字段：mood' });
     await retried.text('第二版');
     await retried.replyCheck();
     await retried.reply('第二版');
@@ -1440,7 +1440,7 @@ describe('条目', () => {
     await vi.waitFor(() => {
       const messages = c.timeline(ROOM, room).filter(i => i.kind === 'agent-message');
       expect(messages.map(m => [m.text, m.kind === 'agent-message' && m.undelivered?.reason])).toEqual([
-        ['第一版', '没有发出：缺失字段: mood'],
+        ['第一版', '没有发出：缺失字段：mood'],
         ['第二版', expect.stringContaining('群已解散')],
         ['第一版不合格', '没有发出：JSON 解析失败'],
         ['想说又没说', expect.stringContaining('静默')],
@@ -1576,7 +1576,7 @@ describe('条目', () => {
 
   it('房间的子会话没有窗口：她在里面说的话不交给平台，都不标「未发出」，重新订阅后历史里一样；房间本身照旧标', async () => {
     const { server, sm, openTurn } = await setup();
-    const task = await sm.createChildSession(ROOM, { name: '<子任务>' });
+    const task = await sm.createChildSession(ROOM, { name: '<子会话>' });
     const c = client(server());
     await c.init();
     const room = await c.subscribe(ROOM);
@@ -4966,7 +4966,7 @@ describe('历史', () => {
         segments: [
           { type: 'reasoning_text', content: '想一想' },
           { type: 'text', content: '第一版' },
-          { type: 'rejected', reason: { i18n: 'zz-test', key: 'missing', source: '缺失字段: mood' } },
+          { type: 'rejected', reason: { i18n: 'zz-test', key: 'missing', source: '缺失字段：mood' } },
           { type: 'text', content: '第二版' },
         ],
       });
@@ -4976,7 +4976,7 @@ describe('历史', () => {
     const said = (items: SessionItem[]) =>
       items.flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.undelivered?.reason]] : []));
     expect(said((await c.call('session/history', { sessionId: ROOM })).items)).toEqual([
-      ['第一版', '没有发出：缺失字段: mood'],
+      ['第一版', '没有发出：缺失字段：mood'],
       ['第二版', undefined],
     ]);
     expect(said((await c.call('session/history', { sessionId: mine.id })).items)).toEqual([
@@ -5298,7 +5298,7 @@ describe('历史', () => {
     });
   });
 
-  it('历史里元数据记着停止时还没结束的调用落成 aborted；没有结果的调用（重启或中断）同样，不算失败', async () => {
+  it('历史里元数据记着停止时还没结束的调用落成 aborted；没有结果的调用（重启或被打断）同样，不算失败', async () => {
     const { server, sm, archive } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const save = (m: Message) => archive.saveMessage(s.id, m);

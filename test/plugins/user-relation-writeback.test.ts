@@ -1264,7 +1264,7 @@ it('社群查询跳过排名损坏的成员并按键告警', async () => {
   await app.stop();
 });
 
-it.each(['还没开馆', '尚未开馆'])('模型返回“%s”时摘要已更新，保留新摘要和待重写标记', async content => {
+it.each(['还没开馆', '尚未开馆'])('模型返回「%s」时摘要已更新，保留新摘要和待重写标记', async content => {
   const { app, service, store } = await setup();
   const ent = await service.createEntity({
     name: '图书馆',

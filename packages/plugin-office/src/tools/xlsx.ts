@@ -39,11 +39,11 @@ const MAX_OPEN_CELLS = 1_000_000;
 /** 解析单元格地址 "A1" → { row: 1, col: 1 }，认绝对引用的 $（"$A$1"），行列须在 Excel 的上限内 */
 function parseAddr(addr: string): { row: number; col: number } {
   const m = addr.match(/^\$?([A-Za-z]+)\$?(\d+)$/);
-  if (!m) throw new Error(`无效的单元格地址: ${addr}`);
+  if (!m) throw new Error(`无效的单元格地址：${addr}`);
   const col = colToNum(m[1]);
   const row = parseInt(m[2], 10);
   if (row < 1 || row > MAX_ROW || col > MAX_COL) {
-    throw new Error(`单元格地址超出 Excel 的范围（行 1–${MAX_ROW}，列 A–XFD）: ${addr}`);
+    throw new Error(`单元格地址超出 Excel 的范围（行 1–${MAX_ROW}，列 A–XFD）：${addr}`);
   }
   return { col, row };
 }
@@ -51,7 +51,7 @@ function parseAddr(addr: string): { row: number; col: number } {
 /** 区域可以只写一格。条件格式只记录区域，校验两端地址即可。 */
 function rangeEnds(range: string) {
   const [first, last, ...extra] = range.split(':');
-  if (extra.length > 0) throw new Error(`无效的区域: ${range}`);
+  if (extra.length > 0) throw new Error(`无效的区域：${range}`);
   const a = parseAddr(first);
   return { a, b: last === undefined ? a : parseAddr(last) };
 }
@@ -76,7 +76,7 @@ function parseRange(
   }
   // 保存时向右合并数据验证需要读下一列，XFD 右边没有列。
   if (use === 'validation' && end.col === MAX_COL)
-    throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）: ${range}`);
+    throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）：${range}`);
   checkOpenCells(books, ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
   return { start, end };
 }
@@ -141,7 +141,7 @@ const COLOR_FORMAT = '十六进制 RRGGBB（如 "4472C4"）或带透明度的 AA
  */
 function argb(color: string): string {
   const hex = /^#?([0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1].toUpperCase();
-  if (!hex) throw new Error(`颜色要写成${COLOR_FORMAT}: ${color}`);
+  if (!hex) throw new Error(`颜色要写成${COLOR_FORMAT}：${color}`);
   return hex.length === 6 ? `FF${hex}` : hex;
 }
 
@@ -161,7 +161,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     const { docId, sheet } = args as { docId: string; sheet?: string };
     const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
     const ws = sheet ? wb.getWorksheet(xmlText(sheet)) : wb.worksheets[0];
-    if (!ws) throw new Error(showName ? `工作表不存在: ${sheet}` : '工作表不存在');
+    if (!ws) throw new Error(showName ? `工作表不存在：${sheet}` : '工作表不存在');
     return ws;
   }
   // ---- excel_create ----
@@ -171,7 +171,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       function: {
         name: 'excel_create',
         description:
-          '创建一个新的 Excel 工作簿会话，返回 docId。默认创建一个空 Sheet。该 docId 全局共享，子任务直接用任务指令里给的 docId，不另建。',
+          '创建一个新的 Excel 工作簿会话，返回 docId。默认创建一个空 Sheet。该 docId 全局共享，子代理直接用任务指令里给的 docId，不另建。',
         parameters: {
           type: 'object',
           properties: {
@@ -224,7 +224,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const opts: Partial<ExcelJS.AddWorksheetOptions> = {};
       if (tabColor) opts.properties = { tabColor: { argb: argb(tabColor) } };
       const sheet = wb.addWorksheet(worksheetName(name), opts);
-      return JSON.stringify({ success: true, message: `工作表 "${sheet.name}" 已添加` });
+      return JSON.stringify({ success: true, message: `工作表「${sheet.name}」已添加` });
     },
   });
 
@@ -320,7 +320,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const range = args.range as string;
       const { start, end } = parseRange(openBooks(), ws, range, 'merge');
       ws.mergeCells(start.row, start.col, end.row, end.col);
-      return JSON.stringify({ success: true, message: `已合并: ${range}` });
+      return JSON.stringify({ success: true, message: `已合并：${range}` });
     },
   });
 
@@ -354,7 +354,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       if (address) throw new Error(`不能写入合并区域的非首格：${address}`);
       checkOpenCells(openBooks(), ws, row, [col]);
       ws.getCell(row, col).value = { formula: body } as ExcelJS.CellFormulaValue;
-      return JSON.stringify({ success: true, message: `公式已设置: ${cell} = ${formula}` });
+      return JSON.stringify({ success: true, message: `公式已设置：${cell} = ${formula}` });
     },
   });
 
@@ -551,7 +551,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         cell.dataValidation = rule;
       });
 
-      return JSON.stringify({ success: true, message: `数据验证已设置: ${range} (${type})` });
+      return JSON.stringify({ success: true, message: `数据验证已设置：${range} (${type})` });
     },
   });
 
@@ -643,7 +643,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         ],
       });
 
-      return JSON.stringify({ success: true, message: `条件格式已设置: ${range}` });
+      return JSON.stringify({ success: true, message: `条件格式已设置：${range}` });
     },
   });
 
@@ -653,7 +653,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       type: 'function',
       function: {
         name: 'excel_save',
-        description: '保存 Excel 工作簿到文件并释放文档会话。在子任务里不调用，由派发方在全部子任务完成后保存。',
+        description: '保存 Excel 工作簿到文件并释放文档会话。在子代理里不调用，由派发方在全部子代理完成后保存。',
         parameters: saveParameters(),
       },
     },
@@ -670,7 +670,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         success: true,
         path,
         size: buffer.byteLength,
-        message: `Excel 已保存: ${path}`,
+        message: `Excel 已保存：${path}`,
       });
     },
   });

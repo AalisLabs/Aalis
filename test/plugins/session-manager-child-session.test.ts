@@ -8,7 +8,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 背景：带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上，createChildSession 原本对未建档的父
+// 背景：带 source 的注入回合（定时任务、工作流）可能落在还没建档的会话上，createChildSession 原本对未建档的父
 // 直接抛「父会话不存在」，在这些会话里派子代理必败。
 // 契约：父档缺失时先 ensureSession 兜底建档，再挂子会话。
 
@@ -37,7 +37,7 @@ describe('createChildSession：父会话未建档时兜底建档', () => {
     const { app, sm } = await setup();
     const parentId = 'onebot:bot:group:g1';
 
-    const child = await sm.createChildSession(parentId, { name: '子任务 A', inputContext: '去查个东西' });
+    const child = await sm.createChildSession(parentId, { name: '子会话 A', inputContext: '去查个东西' });
 
     expect(child.parentId).toBe(parentId);
     // 父档被兜底建出来，且 children 已挂上（否则 getChildren 看不到）
@@ -55,7 +55,7 @@ describe('createChildSession：父会话未建档时兜底建档', () => {
       { createdFrom: 'webui' },
     );
 
-    const child = await sm.createChildSession(parentId, { name: '子任务 B', metadata: { note: '<子会话的>' } });
+    const child = await sm.createChildSession(parentId, { name: '子会话 B', metadata: { note: '<子会话的>' } });
 
     const parent = sm.getSession(parentId);
     expect(parent?.name).toBe('<父会话>');

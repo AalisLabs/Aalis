@@ -143,7 +143,7 @@ describe('plugin-mcp-server toolGroups', () => {
       execute.mockClear();
       const denied = await client.callTool({ name: 'secret_tool', arguments: {} });
       expect(denied.isError).toBe(true);
-      expect(denied.content).toEqual([{ type: 'text', text: '工具不可用或未暴露: secret_tool' }]);
+      expect(denied.content).toEqual([{ type: 'text', text: '工具不可用或未暴露：secret_tool' }]);
       expect(execute).not.toHaveBeenCalled();
     } finally {
       await client.close();

@@ -73,7 +73,7 @@ describe('mcp-client 自服务开关落盘', () => {
     );
     expect(JSON.parse(out.content)).toEqual({
       ok: true,
-      message: '已将 server "a" 设置为 enabled=true，插件正在重载、重载后生效',
+      message: '已将 server「a」设置为 enabled=true，插件正在重载、重载后生效',
     });
     await pluginsSettled(app);
 
@@ -110,7 +110,7 @@ describe('mcp-client 自服务开关落盘', () => {
       { id: '7', enabled: true },
       toolRequest({ sessionId: 't' }),
     );
-    expect(JSON.parse(out.content).message).toContain('已将 server "7" 设置为 enabled=true');
+    expect(JSON.parse(out.content).message).toContain('已将 server「7」设置为 enabled=true');
     await pluginsSettled(app);
     expect((store.getPluginConfig(NAME) as { servers: unknown[] }).servers[0]).toEqual({ ...server, enabled: true });
   });
@@ -173,7 +173,7 @@ describe('mcp-client 自服务开关落盘', () => {
     expect(JSON.parse(out.content)).toEqual({
       ok: true,
       message:
-        '已将 server "a" 设置为 enabled=true（插件正在重载、重载后生效）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
+        '已将 server「a」设置为 enabled=true（插件正在重载、重载后生效）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
         '为免覆盖已拒绝本次保存。配置文件里仍是原值，重启或配置重新载入后可能回退',
     });
   });
@@ -214,11 +214,11 @@ describe('mcp-client 自服务开关落盘', () => {
     };
 
     expect(await disable()).toBe(
-      '已将 server "a" 设置为 enabled=false（运行态已是这个值，不用重载）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
+      '已将 server「a」设置为 enabled=false（运行态已是这个值，不用重载）；写入配置文件失败：配置文件有尚未生效的外部修改，' +
         '为免覆盖已拒绝本次保存。配置文件里仍是原值，重启或配置重新载入后可能回退',
     );
     refuse = false;
-    expect(await disable()).toBe('已将 server "a" 设置为 enabled=false，运行态已是这个值，不用重载');
+    expect(await disable()).toBe('已将 server「a」设置为 enabled=false，运行态已是这个值，不用重载');
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     expect(stateNotices).toBe(0);
   });

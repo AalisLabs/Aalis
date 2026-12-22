@@ -7,8 +7,8 @@ import { type FromTurn, type IncomingMessage, onePerson } from '../../packages/s
 // ════════════════════════════════════════════════════════════
 // 发起回合的类别：按这一轮从哪里来判，不看会话类型与受众，也不判是不是 owner。
 // - 人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话）为 hand，不论在哪个会话、是谁；
-// - 子任务与续做一样随发起它的那一轮（fromTurn）：与它同一类别；
-// - 其余注入（含没带发起它的那一轮的子任务）与不在入站回合里的调用为 autonomous：按这一轮的人判会把 owner 建的定时任务当成
+// - 子代理与续做一样随发起它的那一轮（fromTurn）：与它同一类别；
+// - 其余注入（含没带发起它的那一轮的子代理）与不在入站回合里的调用为 autonomous：按这一轮的人判会把 owner 建的定时任务当成
 //   owner 亲手；
 // - 没有人的一轮（空名单）是她自己开口，也是 autonomous。
 // 是不是 owner 由用到类别的地方（审批服务等）按身份判，所以类别对 owner 与群成员一样。
@@ -38,7 +38,7 @@ const resumed = (sessionId: string, from: FromTurn): OriginTurn => ({
   inbound: { source: 'bg:bg_x_1', fromTurn: from },
 });
 
-/** 子任务回合：发言者记作父会话，这一轮的人取派它的那一轮的 */
+/** 子代理回合：发言者记作父会话，这一轮的人取派它的那一轮的 */
 const subtaskOf = (parent: string, from: FromTurn): OriginTurn => ({
   sessionId: `${parent}::abcd1234`,
   platform: from.platform,
@@ -47,7 +47,7 @@ const subtaskOf = (parent: string, from: FromTurn): OriginTurn => ({
   inbound: { source: 'subtask', fromTurn: from },
 });
 
-/** 子任务那一轮的事实：派它的是 from 那一轮 */
+/** 子代理那一轮的事实：派它的是 from 那一轮 */
 const subtaskFacts = (parent: string, from: FromTurn): FromTurn => ({
   platform: from.platform,
   userId: `parent:${parent}`,
@@ -96,7 +96,7 @@ const rows: Array<[string, OriginTurn, OriginKind]> = [
     'autonomous',
   ],
   [
-    '编排的工具节点：不在入站回合里',
+    '工作流的工具节点：不在入站回合里',
     { sessionId: 'workflow::daily', platform: 'workflow', people: [OWNER] },
     'autonomous',
   ],
@@ -111,11 +111,11 @@ const rows: Array<[string, OriginTurn, OriginKind]> = [
     }),
     'autonomous',
   ],
-  ['子任务：派自 owner 亲手那一轮', subtaskOf(WEBUI, handTurn(OWNER)), 'hand'],
-  ['子任务：派自群成员那一轮', subtaskOf(GROUP, handTurn(MEMBER)), 'hand'],
-  ['子任务：派自定时任务那一轮（这一轮的人是 owner）', subtaskOf(WEBUI, SCHEDULED), 'autonomous'],
+  ['子代理：派自 owner 亲手那一轮', subtaskOf(WEBUI, handTurn(OWNER)), 'hand'],
+  ['子代理：派自群成员那一轮', subtaskOf(GROUP, handTurn(MEMBER)), 'hand'],
+  ['子代理：派自定时任务那一轮（这一轮的人是 owner）', subtaskOf(WEBUI, SCHEDULED), 'autonomous'],
   [
-    '没带发起它的那一轮的子任务（编排的工具节点、mcp-server 派的）',
+    '没带发起它的那一轮的子代理（工作流的工具节点、mcp-server 派的）',
     {
       sessionId: CHILD,
       platform: 'webui',
@@ -126,7 +126,7 @@ const rows: Array<[string, OriginTurn, OriginKind]> = [
     'autonomous',
   ],
   [
-    '子任务里转后台的调用的续做：派子任务的是 owner 亲手那一轮',
+    '子会话里转后台的调用的续做：派子会话的是 owner 亲手那一轮',
     resumed(CHILD, subtaskFacts(WEBUI, handTurn(OWNER))),
     'hand',
   ],
@@ -138,7 +138,7 @@ describe('发起回合的类别 originKind', () => {
     expect(originKind(turn)).toBe(kind);
   });
 
-  it('类别只有 hand 与 autonomous 两值：子任务与续做一样随发起它的那一轮，不单设一类（类型层断言，带测试的类型检查守着）', () => {
+  it('类别只有 hand 与 autonomous 两值：子代理与续做一样随发起它的那一轮，不单设一类（类型层断言，带测试的类型检查守着）', () => {
     expectTypeOf<OriginKind>().toEqualTypeOf<'hand' | 'autonomous'>();
   });
 });
@@ -164,7 +164,7 @@ describe('一条输入按说它的人算', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 一轮的人：一条输入的人（peopleOf）是发起它的那一轮的名单（续做与子任务），没有时是它自己带的名单（定时任务等注入方写的），再
+// 一轮的人：一条输入的人（peopleOf）是发起它的那一轮的名单（续做与子代理），没有时是它自己带的名单（定时任务等注入方写的），再
 // 没有时是发言者，没有发言者的是空名单。一轮的人是各条输入的人按先后接起来、平台与账号都相同的只留第一个；有一条输入的人为空时
 // 整轮是空名单。拼的时候不查权限服务、不算等级、不判 owner。物理发言者在各条输入的发言者相同时是他，不同时没有（没有时取发起它
 // 的那一轮的）。
@@ -184,7 +184,7 @@ describe('一轮的人：peopleOf 与 originTurnOf', () => {
     ).toEqual([]);
   });
 
-  it('续做与子任务的人取发起它的那一轮的名单，不取这条的发言者；物理发言者是这条的，没有时（续做的通知）取发起它的那一轮的', () => {
+  it('续做与子代理的人取发起它的那一轮的名单，不取这条的发言者；物理发言者是这条的，没有时（续做的通知）取发起它的那一轮的', () => {
     const notice: IncomingMessage = {
       content: '<通知>',
       sessionId: GROUP,

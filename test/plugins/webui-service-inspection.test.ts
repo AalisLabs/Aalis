@@ -122,7 +122,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       services: { required: Array<{ service: string; providedBy: string | null }> };
       serviceDependents: string[];
     };
-    // 本插件必选的是宿主内置的五项、存储（登录令牌存在里面；这里由宿主登记替身）与网络服务（监听经它开）：事件总线由插件
+    // 本插件必选的是宿主内置的五项、存储（登录口令存在里面；这里由宿主登记替身）与网络服务（监听经它开）：事件总线由插件
     // 提供、可以停用，是可选依赖
     expect(current.services.required).toEqual([
       ...['logger', 'lifecycle', 'config', 'provide', 'services', 'storage'].map(service => ({

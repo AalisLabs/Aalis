@@ -1,7 +1,7 @@
 /**
  * /relation —— 关系图查看、清理与维护指令。
  *
- * 命令清单（默认前缀由 plugin-commands 配置）。标「只有 owner」的门槛只有 owner，其余为 0 级。关系图是各会话共用的，删节点、
+ * 指令清单（默认前缀由 plugin-commands 配置）。标「只有 owner」的门槛只有 owner，其余为 0 级。关系图是各会话共用的，删节点、
  * 整体清理、整理与改写都作用到别的会话；事件查重列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存：
  * - `relation show person|event|entity <id>`：打印目标节点 + 直连边
  * - `relation orphans`：列出"孤立点"（不被任何边引用的 person/event/entity）
@@ -264,7 +264,7 @@ export function registerRelationCommands(
     });
 
   /**
-   * 长任务前的"立即反馈"：推一句给指令所在的会话，让人知道命令已被接到、正在跑（consolidate/compress 在大图上可能跑数秒到
+   * 长任务前的"立即反馈"：推一句给指令所在的会话，让人知道指令已被接到、正在跑（consolidate/compress 在大图上可能跑数秒到
    * 数十秒）。与指令的回复同一条路：经网关出站、标 command，发到这个会话与会话的平台（不是这一轮的人的平台），文字对象由网关
    * 按会话的语言渲染。网关不在时不推；推送失败静默，不等它完成
    */
@@ -276,10 +276,10 @@ export function registerRelationCommands(
   }
 
   /**
-   * 进程内 per-command mutex：避免用户连按两次 /relation maintain 等长任务命令时
+   * 进程内 per-command mutex：避免用户连按两次 /relation maintain 等长任务指令时
    * 后台叠加两份相同写流程（PageRank / consolidate LLM 都很贵且会改图，并发跑会
    * 互相覆盖统计、白白浪费 token）。第二次调用立即返回 ack 文本，不阻塞 commands
-   * 路由。锁的粒度是**命令名**，跨命令仍可并发。
+   * 路由。锁的粒度是**指令名**，跨指令仍可并发。
    */
   const runningCommands = new Map<string, number>(); // commandName → startedAt epoch ms
   function tryAcquireCommand(name: string): { ok: true } | { ok: false; elapsedSec: number } {
@@ -356,7 +356,7 @@ export function registerRelationCommands(
         if (r.aliasCandidates.length > 0) {
           lines.push('', t('aliasCandidatesHead'));
           for (const c of r.aliasCandidates.slice(0, 10)) {
-            lines.push(`  · ${c.aId}  ↔  ${c.bId}  —  ${c.reason}`);
+            lines.push(`  - ${c.aId}  ↔  ${c.bId}  —  ${c.reason}`);
           }
         }
         return textLines(lines);

@@ -75,7 +75,7 @@ export class Registry implements HookRegistry {
             } catch {
               // 上报失败不影响主流程
             }
-            const refused = Promise.reject(new Error(`钩子 ${hook}: handler(来自 ${entry.contextId}) 重复调用 next()`));
+            const refused = Promise.reject(new Error(`钩子 ${hook}：handler(来自 ${entry.contextId}) 重复调用 next()`));
             refused.catch(() => {});
             return refused;
           }

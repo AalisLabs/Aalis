@@ -450,7 +450,7 @@ describe('详情', () => {
         }),
         '/api/plugins/zz-mongo/disable': () => {
           state = 'disabled';
-          return { ok: true, message: '插件 zz-mongo 已禁用' };
+          return { ok: true, message: '插件 zz-mongo 已停用' };
         },
         '/api/plugins/zz-mongo/reload': () => Response.json({ error: '插件 zz-mongo 当前不接受重载' }, { status: 409 }),
         '/api/plugins/zz-mongo/enable': () => {

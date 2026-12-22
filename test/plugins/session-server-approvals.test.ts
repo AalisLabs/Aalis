@@ -867,7 +867,7 @@ describe('排队', () => {
 });
 
 describe('子会话里不出卡', () => {
-  it('群的子会话、WebUI 会话的子会话与子会话的子会话里的请求：当场按拒绝结算，来源 subtask，不推给客户端也不推给聊天窗口；回给模型的话写明子任务里不出卡；审计成对', async () => {
+  it('群的子会话、WebUI 会话的子会话与子会话的子会话里的请求：当场按拒绝结算，来源 subtask，不推给客户端也不推给聊天窗口；回给模型的话写明子会话里不出卡；审计成对', async () => {
     const { sm, mine, windows, connect, request, flush, audit } = await setup({ chat: true });
     const c = await connect();
     const roomChild = (await sm.createChildSession(ROOM, { name: '整理资料' })).id;
@@ -882,7 +882,7 @@ describe('子会话里不出卡', () => {
     for (const r of asked) {
       expect(r.outcome).toMatchObject({ approved: false, source: 'subtask' });
       expect(r.outcome?.approved === false && r.outcome.message).toBe(
-        '需要批准的操作没有执行。原因：子任务里不出审批卡，没有人能在这里批准。能否再申请：不能在子任务里申请；不要换别的办法绕过，把需要批准的事交回主会话，由主会话申请。',
+        '需要批准的操作没有执行。原因：子会话里不出审批卡，没有人能在这里批准。能否再申请：不能在子会话里申请；不要换别的办法绕过，把需要批准的事交回主会话，由主会话申请。',
       );
     }
     expect(pushed(c)).toEqual([]);

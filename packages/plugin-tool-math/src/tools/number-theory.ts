@@ -60,7 +60,7 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
       function: {
         name: 'math_number_theory',
         description:
-          '数论与组合数学工具。支持: gcd(最大公约数)、lcm(最小公倍数)、is_prime(素数判断)、prime_factors(质因数分解)、nth_prime(第n个素数)、primes_in_range(范围内素数)、fibonacci(斐波那契数)、factorial(阶乘)、combination(组合数C(n,k))、permutation(排列数P(n,k))、mod_pow(模幂运算)、mod_inverse(模逆元)、euler_totient(欧拉函数)、is_perfect(完全数判断)、divisors(因数列表)、digital_root(数字根)。lcm、factorial、combination、permutation、fibonacci、mod_pow 的结果是十进制字符串（精确值）；lcm、factorial、combination、permutation 的结果大于 1.7976931348623157e308 时报错（阶乘最大 170!）',
+          '数论与组合数学工具。支持：gcd(最大公约数)、lcm(最小公倍数)、is_prime(素数判断)、prime_factors(质因数分解)、nth_prime(第n个素数)、primes_in_range(范围内素数)、fibonacci(斐波那契数)、factorial(阶乘)、combination(组合数C(n,k))、permutation(排列数P(n,k))、mod_pow(模幂运算)、mod_inverse(模逆元)、euler_totient(欧拉函数)、is_perfect(完全数判断)、divisors(因数列表)、digital_root(数字根)。lcm、factorial、combination、permutation、fibonacci、mod_pow 的结果是十进制字符串（精确值）；lcm、factorial、combination、permutation 的结果大于 1.7976931348623157e308 时报错（阶乘最大 170!）',
         parameters: {
           type: 'object',
           properties: {
@@ -171,7 +171,7 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
         case 'digital_root':
           return JSON.stringify({ n, digitalRoot: digitalRoot(Math.round(n)) });
         default:
-          return JSON.stringify({ error: `未知操作: ${op}` });
+          return JSON.stringify({ error: `未知操作：${op}` });
       }
     }),
   });

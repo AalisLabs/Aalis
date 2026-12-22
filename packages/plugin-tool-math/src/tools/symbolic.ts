@@ -29,7 +29,7 @@ const PROCESS_TIME_LIMIT_MS = 10_000;
 const operations = ['derivative', 'simplify', 'rationalize', 'expand', 'substitute', 'to_latex', 'evaluate'] as const;
 export type SymbolicOperation = (typeof operations)[number];
 
-const failure = (message: string): string => JSON.stringify({ error: `符号计算失败: ${message}` });
+const failure = (message: string): string => JSON.stringify({ error: `符号计算失败：${message}` });
 
 /**
  * 符号计算工具（基于 mathjs）。
@@ -64,7 +64,7 @@ export function registerSymbolicTools(
    * 的不起子进程、在跑的由 process 服务停掉，都以中止原因失败
    */
   async function compute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
-    if (!proc.present) return failure('符号计算需要 process 服务，请启用 @aalis/plugin-process-local');
+    if (!proc.present) return failure('没有进程服务，算不了，请启用 @aalis/plugin-process-local');
     const stop = signal ? AbortSignal.any([signal, lifecycle.signal]) : lifecycle.signal;
     // 进来时已断开的不排队：已断开的信号不再发断开的事件，排上了就要等前面的都了结才失败
     stop.throwIfAborted();
@@ -107,10 +107,10 @@ export function registerSymbolicTools(
       function: {
         name: 'math_symbolic',
         description: [
-          '符号代数工具（mathjs 解析树）。专治"链式法则容易出错、分式通分容易漏负号"等场景。',
-          '操作: derivative(符号求导), simplify(化简), rationalize(分式合并为最简有理式),',
+          '符号代数工具（mathjs 解析树）。专治「链式法则容易出错、分式通分容易漏负号」等场景。',
+          '操作：derivative(符号求导), simplify(化简), rationalize(分式合并为最简有理式),',
           'expand(展开多项式), substitute(变量代入后化简), to_latex(转 LaTeX), evaluate(给定变量值求数值).',
-          '局限: 不支持符号定积分、不支持多元方程 solve、不做极限推理。',
+          '局限：不支持符号定积分、不支持多元方程 solve、不做极限推理。',
         ].join(' '),
         parameters: {
           type: 'object',
@@ -122,7 +122,7 @@ export function registerSymbolicTools(
             },
             expression: {
               type: 'string',
-              description: '数学表达式，例: "x^2 + sin(x*y)"。变量名可任意 (x, y, t, theta...)，函数名同 mathjs。',
+              description: '数学表达式，例："x^2 + sin(x*y)"。变量名可任意 (x, y, t, theta...)，函数名同 mathjs。',
             },
             variable: {
               type: 'string',
@@ -135,7 +135,7 @@ export function registerSymbolicTools(
             scope: {
               type: 'object',
               description:
-                'substitute / evaluate 用：变量赋值表。值可以是数字或字符串表达式 (substitute 时建议传字符串保留符号)。例: {"x": 1, "y": "t+1"}',
+                'substitute / evaluate 用：变量赋值表。值可以是数字或字符串表达式 (substitute 时建议传字符串保留符号)。例：{"x": 1, "y": "t+1"}',
               additionalProperties: true,
             },
           },

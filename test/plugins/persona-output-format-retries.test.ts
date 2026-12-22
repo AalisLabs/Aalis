@@ -80,7 +80,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     await host.hooks.use.run('agent:reply:before', data as never);
 
     expect(data.maxRetries).toBe(0);
-    expect(toSource(data.rejection as TextRef)).toContain('缺失字段: mood');
+    expect(toSource(data.rejection as TextRef)).toContain('缺失字段：mood');
     expect(data.content).toBe('{"message":"你好"}');
   });
 

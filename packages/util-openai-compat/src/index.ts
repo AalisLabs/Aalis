@@ -56,7 +56,7 @@ export function withCustomModels(
   const remoteSet = new Set(remoteIds);
   for (const cm of customModels) {
     if (remoteSet.has(cm)) {
-      logger.warn(`自定义模型 "${cm}" 与自动发现的模型重复，请在配置中去重`);
+      logger.warn(`自定义模型「${cm}」与自动发现的模型重复，请在配置中去重`);
     } else remoteSet.add(cm);
   }
   return remoteSet;

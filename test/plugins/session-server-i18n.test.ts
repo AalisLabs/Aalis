@@ -607,7 +607,7 @@ describe('会话设置与默认名按全局语言渲染', () => {
     expect([session.title, session.place?.name, child.title, child.ancestors?.[0]?.title]).toEqual([
       `Session ${at('en', session.createdAt, 'short')}`,
       'Default workspace',
-      `Subtask ${at('en', child.createdAt)}`,
+      `Child session ${at('en', child.createdAt)}`,
       `Session ${at('en', session.createdAt, 'short')}`,
     ]);
 
@@ -617,7 +617,7 @@ describe('会话设置与默认名按全局语言渲染', () => {
     expect([root?.title, root?.place?.name, sub?.title]).toEqual([
       `会话 ${at('zh-CN', session.createdAt, 'short')}`,
       '默认工作区',
-      `子任务 ${at('zh-CN', child.createdAt)}`,
+      `子会话 ${at('zh-CN', child.createdAt)}`,
     ]);
 
     // 按 id 建档（终端配置的会话、/session.set）同样不起名

@@ -147,9 +147,9 @@ describe('「后台」标签', () => {
   it('子会话按会话树列出，工具调用列这个会话的任务；组头带数目，在跑的在前，结束的收进默认折叠的「已结束」（刚建还没开始的不算），非零退出码标红', async () => {
     const children = {
       s1: [
-        summary('c-run', { title: '子任务一', kind: 'task', parentId: 's1', running: true, childCount: 1 }),
+        summary('c-run', { title: '子会话一', kind: 'task', parentId: 's1', running: true, childCount: 1 }),
         summary('c-done', {
-          title: '做完的子任务',
+          title: '做完的子会话',
           kind: 'task',
           parentId: 's1',
           createdAt: AT,
@@ -157,22 +157,22 @@ describe('「后台」标签', () => {
           tokens: { input: 1000, output: 234 },
         }),
         summary('c-error', {
-          title: '出错的子任务',
+          title: '出错的子会话',
           kind: 'task',
           parentId: 's1',
           error: true,
           reason: '模型服务返回 500',
           lastTurn: { outcome: 'error', endedAt: AT + 2000 },
         }),
-        summary('c-new', { title: '刚建的子任务', kind: 'task', parentId: 's1' }),
+        summary('c-new', { title: '刚建的子会话', kind: 'task', parentId: 's1' }),
         summary('c-stopped', {
-          title: '停掉的子任务',
+          title: '停掉的子会话',
           kind: 'task',
           parentId: 's1',
           lastTurn: { outcome: 'aborted', endedAt: AT + 1000 },
         }),
         summary('c-cut', {
-          title: '断了的子任务',
+          title: '断了的子会话',
           kind: 'task',
           parentId: 's1',
           interrupted: true,
@@ -182,7 +182,7 @@ describe('「后台」标签', () => {
       ],
       'c-run': [
         summary('g', {
-          title: '孙任务',
+          title: '孙会话',
           kind: 'task',
           parentId: 'c-run',
           lastTurn: { outcome: 'replied', endedAt: AT },
@@ -206,25 +206,25 @@ describe('「后台」标签', () => {
     const calls = panel().getByRole('region', { name: '工具调用（4）' });
     expect(sessions.compareDocumentPosition(calls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    const running = await within(sessions).findByRole('link', { name: /子任务一/ });
+    const running = await within(sessions).findByRole('link', { name: /子会话一/ });
     expect(running.textContent).toContain('运行中');
-    expect(await within(rowOf(running)).findByRole('link', { name: /孙任务/ })).toBeTruthy();
+    expect(await within(rowOf(running)).findByRole('link', { name: /孙会话/ })).toBeTruthy();
     // 刚建、还没开始的不算结束，跟在在跑的后面
-    const fresh = within(sessions).getByRole('link', { name: /刚建的子任务/ });
+    const fresh = within(sessions).getByRole('link', { name: /刚建的子会话/ });
     expect(running.compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(sessions).queryByRole('link', { name: /做完的子任务/ })).toBeNull();
+    expect(within(sessions).queryByRole('link', { name: /做完的子会话/ })).toBeNull();
     const endedSessions = within(sessions).getByRole('button', { name: '已结束（4）' });
     expect(endedSessions.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(endedSessions);
-    const done = within(sessions).getByRole('link', { name: /做完的子任务/ });
+    const done = within(sessions).getByRole('link', { name: /做完的子会话/ });
     expect(done.textContent).toContain('完成');
     expect(done.textContent).toContain('2 分 5 秒');
     expect(done.textContent).toContain('1.2k token');
-    const failed = within(sessions).getByRole('link', { name: /出错的子任务/ });
+    const failed = within(sessions).getByRole('link', { name: /出错的子会话/ });
     expect(failed.textContent).toContain('模型服务返回 500');
     expect(failed.querySelector('.status-text')?.getAttribute('data-state')).toBe('error');
-    expect(within(sessions).getByRole('link', { name: /停掉的子任务/ }).textContent).toContain('已停止');
-    const cut = within(sessions).getByRole('link', { name: /断了的子任务/ });
+    expect(within(sessions).getByRole('link', { name: /停掉的子会话/ }).textContent).toContain('已停止');
+    const cut = within(sessions).getByRole('link', { name: /断了的子会话/ });
     expect(cut.textContent).toContain('与模型服务的连接中途断开');
     expect(cut.querySelector('.status-text')?.getAttribute('data-state')).toBe('attention');
 
@@ -332,7 +332,7 @@ describe('「后台」标签', () => {
   });
 
   it('「全部停止」只在有在跑的后台工作时出现，调 background/stopAll；子会话的「停止」停它的回合并对它全部停止，点行打开子会话', async () => {
-    const children = { s1: [summary('c-run', { title: '子任务一', kind: 'task', parentId: 's1', running: true })] };
+    const children = { s1: [summary('c-run', { title: '子会话一', kind: 'task', parentId: 's1', running: true })] };
     app = await renderApp(
       '/s/s1/background',
       handlers({ session: { childCount: 1, background: 2 }, tasks: [DEV], children }),
@@ -340,7 +340,7 @@ describe('「后台」标签', () => {
     fireEvent.click(await panel().findByRole('button', { name: '全部停止' }));
     await vi.waitFor(() => expect(requests('background/stopAll')).toEqual([{ sessionId: 's1' }]));
 
-    fireEvent.click(await panel().findByRole('button', { name: '停止「子任务一」' }));
+    fireEvent.click(await panel().findByRole('button', { name: '停止「子会话一」' }));
     await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 'c-run' }]));
     await vi.waitFor(() =>
       expect(requests('background/stopAll')).toEqual([{ sessionId: 's1' }, { sessionId: 'c-run' }]),
@@ -355,7 +355,7 @@ describe('「后台」标签', () => {
       }),
     );
     expect(panel().queryByRole('button', { name: '全部停止' })).toBeNull();
-    fireEvent.click(panel().getByRole('link', { name: /子任务一/ }));
+    fireEvent.click(panel().getByRole('link', { name: /子会话一/ }));
     expect(app.where()).toBe('/s/c-run');
   });
 
@@ -894,7 +894,7 @@ describe('子会话页', () => {
     app = await renderApp('/s/s1', handlers({ session: { kind: 'task', parentId: 'mid', ancestors } }));
     const title = await main().findByRole('heading', { level: 2, name: /整理周报/ });
     expect(title.textContent).toBe('根会话中间一级整理周报');
-    expect(main().queryByText('子任务')).toBeNull();
+    expect(main().queryByText('子会话')).toBeNull();
     fireEvent.click(within(title).getByRole('link', { name: '中间一级' }));
     expect(app.where()).toBe('/s/mid');
   });
@@ -950,27 +950,27 @@ it('重连时先收到后台任务移除，重取失败也不再提供该任务�
 
 it.each([false, true])('运行状况列出跨归档状态的活动子会话，结束即移除，父会话归档为 %s', async archived => {
   const root = summary('任务来源', { archived, childCount: 1, background: 1 });
-  const child = summary('运行中的子任务', { kind: 'task', archived: true, parentId: root.id, running: true });
+  const child = summary('运行中的子会话', { kind: 'task', archived: true, parentId: root.id, running: true });
   app = await renderApp('/health', {
     'sessions/list': lists(p => (p.parentId === root.id ? (p.archived ? [child] : []) : p.background ? [root] : [])),
   });
   expect(main().getByText('任务来源')).toBeTruthy();
-  expect(main().getByText('运行中的子任务')).toBeTruthy();
+  expect(main().getByText('运行中的子会话')).toBeTruthy();
   const update = (archived: boolean, running = true) =>
     act(() =>
       server().notify('sessions/changed', {
         groups: [],
         workspaces: [],
         removes: [],
-        upserts: [{ ...child, title: '子任务进度', archived, running }],
+        upserts: [{ ...child, title: '子会话进度', archived, running }],
       }),
     );
   update(true);
-  expect(main().getByText('子任务进度')).toBeTruthy();
+  expect(main().getByText('子会话进度')).toBeTruthy();
   update(!archived);
-  expect(main().getAllByText('子任务进度')).toHaveLength(1);
+  expect(main().getAllByText('子会话进度')).toHaveLength(1);
   update(!archived, false);
-  expect(main().queryByText('子任务进度')).toBeNull();
+  expect(main().queryByText('子会话进度')).toBeNull();
 });
 
 it('后台列表重取失败后点重试，等待回执时已移除任务的停止按钮要立即消失', async () => {

@@ -24,7 +24,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
 const CUR = 'onebot:10000:group:20001';
-/** 本会话派出的子任务，与子任务再派出的 */
+/** 本会话派出的子会话，与子会话再派出的 */
 const TASK = 'task-1';
 const NESTED = 'task-1-1';
 const TREE = [
@@ -202,8 +202,8 @@ describe('plugin-memory-vector：只召回本会话树时由存储只在树里�
     expect(await seen()).toEqual(all);
   });
 
-  it('树里的父会话与各级子任务：别的会话的高分向量占满全库最近的那一批，照样各自召回到，每个会话只找一次', async () => {
-    const all = library([hit(0.5, CUR, '<本会话>'), hit(0.49, TASK, '<子任务>'), hit(0.48, NESTED, '<孙任务>')]);
+  it('树里的父会话与各级子会话：别的会话的高分向量占满全库最近的那一批，照样各自召回到，每个会话只找一次', async () => {
+    const all = library([hit(0.5, CUR, '<本会话>'), hit(0.49, TASK, '<子会话>'), hit(0.48, NESTED, '<孙会话>')]);
     for (const sessionId of [CUR, TASK, NESTED]) {
       // topK 是 2：三条里终分最高的两条
       const w = await setup(false, { sessions: TREE, all });
@@ -211,31 +211,31 @@ describe('plugin-memory-vector：只召回本会话树时由存储只在树里�
       const { texts } = await w.recall(undefined, sessionId);
       for (const recalled of [text, texts]) {
         expect(recalled, sessionId).toContain('<本会话>');
-        expect(recalled, sessionId).toContain('<子任务>');
+        expect(recalled, sessionId).toContain('<子会话>');
         expect(recalled, sessionId).not.toContain('别的会话');
       }
       const each = [CUR, TASK, NESTED].map(id => ({ sessionId: id }));
       expect(w.filters, sessionId).toEqual([...each, ...each]);
     }
-    const lone = await setup(false, { sessions: TREE, all: library([hit(0.48, NESTED, '<孙任务>')]) });
-    expect(await lone.passive()).toContain('<孙任务>');
+    const lone = await setup(false, { sessions: TREE, all: library([hit(0.48, NESTED, '<孙会话>')]) });
+    expect(await lone.passive()).toContain('<孙会话>');
   });
 
   it('树里各会话的命中合在一起按终分排，不按会话的先后', async () => {
-    const all = library([hit(0.5, NESTED, '<孙任务>'), hit(0.49, TASK, '<子任务>'), hit(0.48, CUR, '<本会话>')]);
+    const all = library([hit(0.5, NESTED, '<孙会话>'), hit(0.49, TASK, '<子会话>'), hit(0.48, CUR, '<本会话>')]);
     const w = await setup(false, { sessions: TREE, all });
     const { texts } = await w.recall();
-    expect(texts.indexOf('<孙任务>')).toBeGreaterThanOrEqual(0);
-    expect(texts.indexOf('<孙任务>')).toBeLessThan(texts.indexOf('<子任务>'));
+    expect(texts.indexOf('<孙会话>')).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf('<孙会话>')).toBeLessThan(texts.indexOf('<子会话>'));
     expect(texts).not.toContain('<本会话>');
   });
 
   it('存储不认 filter 而树里有几个会话：各条命中只给一遍', async () => {
-    const all = [hit(0.9, CUR, '<本会话>'), hit(0.8, TASK, '<子任务>'), hit(0.7, 'onebot:other:1', '别的会话')];
+    const all = [hit(0.9, CUR, '<本会话>'), hit(0.8, TASK, '<子会话>'), hit(0.7, 'onebot:other:1', '别的会话')];
     const w = await setup(false, { sessions: TREE, honorsFilter: false, all });
     const { texts } = await w.recall();
     expect(texts.split('<本会话>').length - 1).toBe(1);
-    expect(texts.split('<子任务>').length - 1).toBe(1);
+    expect(texts.split('<子会话>').length - 1).toBe(1);
     expect(texts).not.toContain('别的会话');
   });
 });

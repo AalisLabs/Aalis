@@ -28,7 +28,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 工具调用的回合来源（ToolCallContext.inbound）：只由 agent 工具循环填写，source 取本回合入站消息的 source。
 // 需要「真人发起」判据的工具据此正向判断：inbound 存在且 source 为 undefined 才是真人消息驱动的回合；
-// 定时任务等内部注入带着注入方标识；workflow 节点与 mcp-server 自造的上下文没有 inbound。
+// 定时任务等内部注入带着注入方标识；工作流节点与 mcp-server 自造的上下文没有 inbound。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'test:tool-inbound';
@@ -156,7 +156,7 @@ describe('续做：工具调用上下文取发起它的那一轮（通知的 fro
 });
 
 describe('ToolCallContext.inbound：其他调用方不填写', () => {
-  it('workflow 的 tool 节点（由一次带 inbound 的调用触发的 run）：inbound 为 undefined', async () => {
+  it('工作流的 tool 节点（由一次带 inbound 的调用触发的 run）：inbound 为 undefined', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
@@ -164,7 +164,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
     // 工具注册表必需会话设置：替身，各会话没有自己的值
     await app.plugins.register(sessionValuesPlugin({}));
     await app.plugins.register(cronEnginePlugin, {});
-    // tool 节点在编排的锚会话里调：要会话管理
+    // tool 节点在工作流的锚会话里调：要会话管理
     await app.plugins.register(memoryInMemoryPlugin, {});
     await app.plugins.register(sessionManagerPlugin, {});
     const host = app.bind({ tools, provide });

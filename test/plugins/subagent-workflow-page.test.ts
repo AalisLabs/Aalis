@@ -201,7 +201,7 @@ describe('工作流页', () => {
     expect(invalidated(before)).toContainEqual(WHOLE_PAGE);
   });
 
-  it('只在内存里的编排停用、启用只改内存：定义目录里没有它的文件，定义者不写进运行历史文件', async () => {
+  it('只在内存里的工作流停用、启用只改内存：定义目录里没有它的文件，定义者不写进运行历史文件', async () => {
     const { listed } = await boot();
     const define = await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: false } });
     expect(define.status).toBe(200);
@@ -219,7 +219,7 @@ describe('工作流页', () => {
     expect(existsSync(runs) ? readFileSync(runs, 'utf8') : '').not.toContain('zz-memory');
   });
 
-  it('只在内存里的编排停用、启用之后重启：不再载入', async () => {
+  it('只在内存里的工作流停用、启用之后重启：不再载入', async () => {
     await boot();
     await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: false } });
     await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-memory' });
@@ -230,7 +230,7 @@ describe('工作流页', () => {
     expect((await listed()).map(def => def.id)).toEqual(['zz-manual']);
   });
 
-  it('只在内存里的编排再以写入磁盘的定义覆盖：之后的停用改写文件', async () => {
+  it('只在内存里的工作流再以写入磁盘的定义覆盖：之后的停用改写文件', async () => {
     await boot();
     await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: false } });
     await pages.act('workflows', 'defineWorkflow', { input: { yaml: MEMORY_YAML, persist: true } });
@@ -238,7 +238,7 @@ describe('工作流页', () => {
     expect(readFileSync(join(defsDir(), 'zz-memory.yaml'), 'utf8')).toContain('enabled: false');
   });
 
-  it('写过文件的编排又以只在内存里的定义覆盖：停用、启用只改这份覆盖，原文件不变，重启后回到文件里的那一份与它的定义者', async () => {
+  it('写过文件的工作流又以只在内存里的定义覆盖：停用、启用只改这份覆盖，原文件不变，重启后回到文件里的那一份与它的定义者', async () => {
     const { listed } = await boot();
     await pages.act('workflows', 'defineWorkflow', { input: { yaml: MANUAL_YAML, persist: true } });
     const stored = readFileSync(join(defsDir(), 'zz-manual.yaml'), 'utf8');
@@ -255,7 +255,7 @@ describe('工作流页', () => {
     expect(toSource(await pages.data('workflows', 'workflows'))).toMatchObject([{ definedBy: 'webui:console' }]);
   });
 
-  it('同一毫秒从页面新建无 id、无名称的编排，列表用各自的 id 作名称', async () => {
+  it('同一毫秒从页面新建无 id、无名称的工作流，列表用各自的 id 作名称', async () => {
     await boot();
     const yaml = MANUAL_YAML.slice(MANUAL_YAML.indexOf('trigger:'));
     vi.useFakeTimers({ toFake: ['Date'] });

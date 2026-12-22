@@ -1,5 +1,5 @@
 // ============================================================
-// 编排的触发源：cron 与 interval 经定时引擎订阅（cron 按整分钟检查，interval 独立计时），once 用 setTimeout，event 经事件总线订阅
+// 工作流的触发源：cron 与 interval 经定时引擎订阅（cron 按整分钟检查，interval 独立计时），once 用 setTimeout，event 经事件总线订阅
 // ============================================================
 
 import type { CronEngine } from '@aalis/api-cron-engine';
@@ -8,7 +8,7 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
 import type { TriggerSpec, WorkflowDef } from './spec.js';
 
-// event 触发器不订阅的事件：负载带会话内容（会话 id、平台、正文等）。编排按定义者的身份运行，事件参数作为运行变量插值进 tool
+// event 触发器不订阅的事件：负载带会话内容（会话 id、平台、正文等）。工作流按定义者的身份运行，事件参数作为运行变量插值进 tool
 // 节点的参数、agent 节点的指令与 send-message 的正文，内容里不可信的部分就以定义者的身份下达；转发到任意 sessionId，又是跨会话
 // 窃听与外泄的通道，单是会话 id 也让订阅者看出别人的私聊在活动。定义时就拒（index.ts 的 define），已在定义目录里的载入后
 // 不注册。第一方声明的每个事件在这里或 test/architecture/event-trigger-sources.test.ts 的可作触发源表里表态。
@@ -69,7 +69,7 @@ type FireFn = (
  *
  * once 的语义：**一生只触发一次**——触发即记下 firedAt，写进文件之后才运行，此后重启进程、重新注册、
  * 重复 workflow_define 都不再触发；写不进文件的这次不运行，重新注册或下次激活时按从未触发过补触发；只有删除该
- * workflow 才清掉记录（同 id 重建算新工作流）。记录读不出时（onceLedgerReadable 为 false）无从判断是否触发过，本次运行不安排任何 once。
+ * 工作流才清掉记录（同 id 重建算新工作流）。记录读不出时（onceLedgerReadable 为 false）无从判断是否触发过，本次运行不安排任何 once。
  */
 interface OnceLedger {
   onceLedgerReadable(): boolean;
@@ -114,7 +114,7 @@ export class TriggerManager {
     const reason = source === 'loaded' ? this.caps.triggerError(def.trigger) : null;
     if (reason !== null) {
       this.caps.logger.warn(
-        `workflow "${def.id}" 的触发器写错了，不注册、不会触发：${toSource(reason)}；改掉触发器重新保存，或删掉这个定义`,
+        `工作流「${def.id}」的触发器写错了，不注册、不会触发：${toSource(reason)}；改掉触发器重新保存，或删掉这个定义`,
       );
       return;
     }
@@ -130,7 +130,7 @@ export class TriggerManager {
           });
           this.disposers.set(def.id, dispose);
         } catch (err) {
-          this.caps.logger.warn(`workflow ${def.id} ${t.type} 订阅失败: ${err instanceof Error ? err.message : err}`);
+          this.caps.logger.warn(`工作流 ${def.id} ${t.type} 订阅失败: ${err instanceof Error ? err.message : err}`);
         }
         break;
       }
@@ -138,7 +138,7 @@ export class TriggerManager {
         // 记录读不出时「从未触发过」无从判断：宁可这次不触发，也不重放已触发过的一次性工作流
         if (!this.once.onceLedgerReadable()) {
           this.caps.logger.warn(
-            `workflow ${def.id} 的 once 记录读取失败，本次运行不安排触发（避免重放已触发过的一次性工作流）；修复运行历史文件后重启，或用 workflow_run 手动执行`,
+            `工作流 ${def.id} 的 once 记录读取失败，本次运行不安排触发（避免重放已触发过的一次性工作流）；修复运行历史文件后重启，或用 workflow_run 手动执行`,
           );
           break;
         }
@@ -146,7 +146,7 @@ export class TriggerManager {
         const firedAt = this.once.onceFiredAt(def.id);
         if (firedAt !== undefined) {
           this.caps.logger.info(
-            `workflow ${def.id} 的 once 触发器已于 ${new Date(firedAt).toISOString()} 触发过，本次注册跳过（once 一生只触发一次）`,
+            `工作流 ${def.id} 的 once 触发器已于 ${new Date(firedAt).toISOString()} 触发过，本次注册跳过（once 一生只触发一次）`,
           );
           break;
         }

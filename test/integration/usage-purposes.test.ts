@@ -25,8 +25,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 对话、子任务、摘要与识图的模型调用都带上用途与会话，经服务商登记的 metered 模型发出 llm:usage，记进用量账本：
-// agent 的调用在子会话里标为子任务，摘要由压缩服务、识图由媒体识别带上；调用方由 llm 的绑定接口填
+// 对话、子代理、摘要与识图的模型调用都带上用途与会话，经服务商登记的 metered 模型发出 llm:usage，记进用量账本：
+// agent 的调用在子会话里标为子代理，摘要由压缩服务、识图由媒体识别带上；调用方由 llm 的绑定接口填
 // ════════════════════════════════════════════════════════════
 
 const PNG_1PX =
@@ -71,7 +71,7 @@ const MEDIA_CONFIG = {
 } as unknown as MediaConfigResolved;
 
 describe('模型调用的用途与会话', () => {
-  it('对话、子任务、摘要、识图都记进账本，带用途、会话与调用方', async () => {
+  it('对话、子代理、摘要、识图都记进账本，带用途、会话与调用方', async () => {
     const home = mkdtempSync(join(tmpdir(), 'aalis-usage-purposes-'));
     homes.push(home);
     const app = new App({ logger: silentLogger() });
@@ -93,7 +93,7 @@ describe('模型调用的用途与会话', () => {
     const host = app.bind({ agent, sessionManager, compression, memory, llm });
     const sm = host.sessionManager.use;
     const owner = await sm.createSession({ name: '我的会话' });
-    const child = await sm.createChildSession(owner.id, { name: '子任务', inputContext: '查一下' });
+    const child = await sm.createChildSession(owner.id, { name: '子会话', inputContext: '查一下' });
     const message = (sessionId: string): IncomingMessage => ({
       content: '在吗',
       sessionId,
@@ -129,7 +129,7 @@ describe('模型调用的用途与会话', () => {
       new Set(
         [
           { purpose: '对话', sessionId: owner.id, caller: agentPlugin.name, model: 'mock-model' },
-          { purpose: '子任务', sessionId: child.id, caller: agentPlugin.name, model: 'mock-model' },
+          { purpose: '子代理', sessionId: child.id, caller: agentPlugin.name, model: 'mock-model' },
           { purpose: '摘要', sessionId: owner.id, caller: memorySummaryPlugin.name, model: 'mock-model' },
           { purpose: '识图', sessionId: owner.id, caller: 'root', model: 'eyes' },
         ].map(line => JSON.stringify(line)),

@@ -50,7 +50,7 @@ const tool = (name: string, handler: RegisteredTool['handler']): Omit<Registered
   policy: { level: 0, confirm: false },
 });
 
-/** 写与删编排定义交的判定一律放行 */
+/** 写与删工作流定义交的判定一律放行 */
 const allowAll = { forCall: async () => ({ require: async () => ({ allowed: true }) }) } as unknown as ReachService;
 
 async function boot(testTools: Array<Omit<RegisteredTool, 'pluginName'>> = [], reach = allowAll) {
@@ -64,7 +64,7 @@ async function boot(testTools: Array<Omit<RegisteredTool, 'pluginName'>> = [], r
   };
   const run = (id: string): Promise<{ status: string; nodes: Array<{ id: string; status: string; error?: string }> }> =>
     hub.call('workflow_run', { id }, CALLER);
-  /** 运行历史文件里这个编排的那条记录 */
+  /** 运行历史文件里这个工作流的那条记录 */
   const recorded = (workflowId: string): WorkflowRun | undefined =>
     (JSON.parse(String(hub.files.get(RUNS) ?? '{"runs":[]}')) as { runs: WorkflowRun[] }).runs.find(
       r => r.workflowId === workflowId,
@@ -208,7 +208,7 @@ describe('拆卸取消在飞 run', () => {
     await hub.app.plugins.unload(subagent.name);
     expect(await running).toMatchObject({
       status: 'interrupted',
-      error: expect.stringContaining('节点 "a" 失败'),
+      error: expect.stringContaining('节点「a」失败'),
       nodes: [{ status: 'failed' }, { status: 'interrupted' }],
     });
   });
@@ -315,7 +315,7 @@ describe('工作流页的取消运行', () => {
     return async (rowKey?: string) => expect((await act('workflows', 'cancelRun', { rowKey })).status).toBe(200);
   }
 
-  it('取消内层编排后即使工具正常返回，外层调用节点也失败，依赖节点跳过', async () => {
+  it('取消内层工作流后即使工具正常返回，外层调用节点也失败，依赖节点跳过', async () => {
     const gate = holdStep();
     const { hub, define, run, recorded } = await boot([
       tool('zz_check', async () => {
@@ -355,7 +355,7 @@ describe('工作流页的取消运行', () => {
     await expect.poll(() => recorded('zz-wait')?.status).toBe('running');
     await cancel(recorded('zz-wait')?.runId);
     const out = await running;
-    expect(out).toMatchObject({ ok: false, status: 'cancelled', error: expect.stringContaining('节点 "a" 失败') });
+    expect(out).toMatchObject({ ok: false, status: 'cancelled', error: expect.stringContaining('节点「a」失败') });
     expect(out.nodes[0]).toMatchObject({ status: 'failed', error: '运行已取消' });
   });
 });

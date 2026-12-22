@@ -148,7 +148,7 @@ describe('网页搜索的结果压缩：不另设输出上限，截断处标出�
     const { search } = await setup({ ...how, snippet });
     const result = await search();
     expect(result).toContain(snippet);
-    expect(result.match(/\[外部数据 · /g)).toHaveLength(1);
+    expect(result.match(/\[外部数据，来自 /g)).toHaveLength(1);
   });
 
   it('占位符一次换完：搜索词与结果里的 $ 原样留下，搜索词里写的 {results}、结果里写的 {query} 都不被换掉', async () => {
@@ -158,7 +158,7 @@ describe('网页搜索的结果压缩：不另设输出上限，截断处标出�
     await search();
     expect(requests).toHaveLength(1);
     const prompt = requests[0]?.messages[0]?.content ?? '';
-    expect(prompt).toContain(`搜索关键词: ${query}\n`);
+    expect(prompt).toContain(`搜索关键词：${query}\n`);
     expect(prompt.split(snippet)).toHaveLength(2);
   });
 });

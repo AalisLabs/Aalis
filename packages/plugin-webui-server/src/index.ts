@@ -100,8 +100,8 @@ const name = '@aalis/plugin-webui-server';
 const browserOpenedFor = new WeakSet<object>();
 
 /**
- * fixed 模式的 token 最短长度。持有 token 就是 owner，带 cookie 的请求又不限速（见 auth.ts 的登录限速），
- * 防猜靠的是 token 本身够长：32 个十六进制字符是 128 位
+ * fixed 模式的口令最短长度。持有口令就是 owner，带 cookie 的请求又不限速（见 auth.ts 的登录限速），
+ * 防猜靠的是口令本身够长：32 个十六进制字符是 128 位
  */
 const FIXED_TOKEN_MIN_LENGTH = 32;
 
@@ -211,7 +211,7 @@ function localScanDirs(appDir: string | undefined): string[] {
 }
 
 // 被管对象一律 optional：webui 是管理面，任何被管对象缺席都只该让对应页面降级，不该把整个控制台拖进 pending。
-// storage 是必需：登录令牌存在里面，监听、自动打开、写 access.txt 与第一个请求的认证之前都要读回。storage 的提供者重载时
+// storage 是必需：登录口令存在里面，监听、自动打开、写 access.txt 与第一个请求的认证之前都要读回。storage 的提供者重载时
 // 本插件跟着重起，连接全部断开、页面登记表清空（登记门面随后重挂），网页自动重连。
 // events 不能必需：总线由插件提供、可以在管理页停用，required 的话停用它本插件随之下线，停用又已写进配置，只能手改配置文件
 // 救回。监听经归属表登记，总线不在时留着，回来后补挂。
@@ -268,7 +268,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const { events, logger, lifecycle, provide, services } = caps;
   const uiConfig: WebUIConfig = parseConfig(configSchema, caps.config.use, logger.use);
 
-  // 创建 storage gateway；所有文件读写（token、访问凭据、媒体与会话文件）都走这里
+  // 创建 storage gateway；所有文件读写（登录口令、access.txt、媒体与会话文件）都走这里
   const storage = caps.storage.use;
   // 给人看的文字按全局层的语言渲染（localize.ts）：回应、登录页与恢复页、access.txt
   const localizer = createLocalizer(caps.i18n, logger.use);
@@ -277,7 +277,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /** 多语言路由与插件前端的字典要的：i18n、语言包的来源与全局层的语言链 */
   const i18nDeps = { i18n: caps.i18n, contributions: caps.contributions, localizer };
 
-  // ---- Token 解析 ----
+  // ---- 登录口令解析 ----
   // - ephemeral：每次激活随机生成，进程重启、插件重载都换
   // - persist：首次生成后写入 storage data:/webui/token，重启复用（默认）
   // - fixed：使用 fixedToken 配置项，至少 FIXED_TOKEN_MIN_LENGTH 个字符；为空时降级为 persist
@@ -337,7 +337,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
         logger.use.warn(`删运行文件失败: ${(err as Error).message}`);
     }
-  }, '等访问凭据落盘，删运行文件');
+  }, '等登录口令落盘，删运行文件');
 
   /**
    * 写运行文件，交回写下的内容，没写成时为 undefined。按凭据写（0600）：先写随机名的临时文件再改名盖过去，读的一方读不到写了
@@ -363,7 +363,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /** 一键登录的地址：access.txt 与自动打开浏览器都用它 */
   const loginUrl = (url: string) => `${url}?token=${encodeURIComponent(auth.token)}`;
 
-  /** 返回是否真的写成了：调用方据此决定能不能宣称「凭据已写入」。说明行按全局层的语言写 */
+  /** 返回是否真的写成了：调用方据此决定能不能宣称「登录口令已写入」。说明行按全局层的语言写 */
   async function writeAccessFile(url: string): Promise<boolean> {
     const lines = textLines([
       t('accessTitle', { app: names.displayName }),
@@ -371,7 +371,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       t('accessMode', { mode: tokenMode }),
       '',
       `URL: ${url}`,
-      `Token: ${auth.token}`,
+      t('accessLoginToken', { token: auth.token }),
       t('accessLogin', { url: loginUrl(url) }),
       '',
       t('accessHint'),
@@ -387,9 +387,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
   // persist：监听、自动打开、写 access.txt 与第一个请求的认证都用持久化的那份（浏览器里 30 天的 cookie 就是它），这里先读回，
   // 没有就写下这次生成的
-  // token 重新生成后旧页面失效，即使同一 App 已打开过，也要给出新的登录页。
+  // 口令重新生成后旧页面失效，即使同一 App 已打开过，也要给出新的登录页。
   let tokenFresh = fixedToken === '';
-  /** persist 的 token 存进了 storage，重启沿用 */
+  /** persist 的口令存进了 storage，重启沿用 */
   let tokenPersisted = false;
   if (tokenMode === 'persist') {
     const existing = await storage.readFile(tokenFileUri, 'utf-8').then(
@@ -409,7 +409,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
         await storage.writeFile(tokenFileUri, authToken, { secret: true });
         tokenPersisted = true;
       } catch (err) {
-        logger.use.warn(`持久化 token 失败，本次仍可使用但重启会再生成: ${(err as Error).message}`);
+        logger.use.warn(`持久化登录口令失败，本次仍可使用但重启会再生成: ${(err as Error).message}`);
       }
     }
   } else {
@@ -424,8 +424,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       );
     });
   }
-  // 读写 token 期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
-  // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
+  // 读写口令期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
+  // 接手的新实例 listen 报 EADDRINUSE，停用之后端口照样应答
   lifecycle.use.signal.throwIfAborted();
   /** 实际监听的端口，开始监听时取定，之前没有：登录 cookie 的名字并进它（开始监听之后才有请求，认证取它时一定有） */
   let listenPort: number | undefined;
@@ -1284,7 +1284,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     .catch(listenFailed);
   if (!server) return;
   listened = server;
-  // 等监听开好期间本实例可能已被定下要关：不再写访问凭据与运行文件、不再打开浏览器，开好的监听由上面登记的关闭收掉
+  // 等监听开好期间本实例可能已被定下要关：不再写 access.txt 与运行文件、不再打开浏览器，开好的监听由上面登记的关闭收掉
   lifecycle.use.signal.throwIfAborted();
   server.on('error', listenFailed);
   // server.close() 只停止 accept 并关掉此刻闲着的连接；拆卸时还在处理请求的 keep-alive 连接（例如重载自己的那次）
@@ -1310,14 +1310,14 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   }
   const tokenHint =
     tokenMode === 'ephemeral'
-      ? 'token 仅本次启动有效，重启轮换'
+      ? '登录口令仅本次启动有效，重启轮换'
       : tokenMode === 'fixed'
-        ? 'token 来自配置 fixedToken，固定不变'
+        ? '登录口令来自配置 fixedToken，固定不变'
         : tokenPersisted
-          ? 'token 已持久化到 storage data:/webui/token，重启沿用'
-          : 'token 尚未持久化，仅本次启动有效';
-  // 不把 token 打进日志（会落 latest.log / 被 /api/logs/* 回放 / 贴日志求助时外泄）。
-  // 仅打不带 token 的 URL；完整一键登录链接在 access.txt 里（按凭据写，只给本机用户读），写成了下面另记一条
+          ? '登录口令已持久化到 storage data:/webui/token，重启沿用'
+          : '登录口令尚未持久化，仅本次启动有效';
+  // 不把口令打进日志（会落 latest.log / 被 /api/logs/* 回放 / 贴日志求助时外泄）。
+  // 仅打不带口令的 URL；完整一键登录链接在 access.txt 里（按凭据写，只给本机用户读），写成了下面另记一条
   logger.use.info(`首次访问 URL（${tokenHint}）: ${url}`);
   accessWrite = (async () => {
     // 先把文件写出来，再解析它的绝对路径：resolveLocalPath 走 realpath，文件尚未落盘会抛
@@ -1326,8 +1326,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     if (!(await writeAccessFile(url))) {
       // 写失败上面已 warn 过；再打一条「已写入」只会让人去找一个不存在的文件
       logger.use.warn(
-        `访问凭据未能写入 ${accessFileUri}：修好数据目录 state/webui/ 的写权限后重启；` +
-          `或把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 ${FIXED_TOKEN_MIN_LENGTH} 个字符的 token，用它在登录页登录`,
+        `登录口令未能写入 ${accessFileUri}：修好数据目录 state/webui/ 的写权限后重启；` +
+          `或把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 ${FIXED_TOKEN_MIN_LENGTH} 个字符的口令，用它在登录页登录`,
       );
       return;
     }
@@ -1335,9 +1335,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     try {
       absHint = await storage.resolveLocalPath(accessFileUri, 'read');
     } catch (err) {
-      logger.use.debug(`解析访问凭据文件绝对路径失败: ${(err as Error).message}`);
+      logger.use.debug(`解析登录口令文件绝对路径失败: ${(err as Error).message}`);
     }
-    logger.use.info(`访问凭据已写入: ${accessFileUri}（绝对路径: ${absHint}）`);
+    logger.use.info(`登录口令已写入: ${accessFileUri}（绝对路径: ${absHint}）`);
   })();
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
   const host = services.use.get(pluginsService);

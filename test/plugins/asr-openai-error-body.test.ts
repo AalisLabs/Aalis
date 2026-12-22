@@ -35,6 +35,6 @@ it('应答不是 2xx：报错里的响应体截到 200 字', async () => {
   const service = app.bind({ asr }).asr.use;
 
   await expect(service.transcribe({ attachment: AUDIO })).rejects.toThrow(
-    new Error(`Whisper API 失败 502: ${page.slice(0, 200)}`),
+    new Error(`Whisper API 失败 502：${page.slice(0, 200)}`),
   );
 });

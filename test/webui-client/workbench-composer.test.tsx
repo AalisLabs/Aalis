@@ -1079,7 +1079,7 @@ describe('连接与会话切换期间的输入', () => {
     expect(main().getByRole('option').textContent).toContain('/help');
   });
 
-  it('按住回车补全分组，松开前不替用户再选一个子命令', async () => {
+  it('按住回车补全分组，松开前不替用户再选一个子指令', async () => {
     app = await renderApp('/s/s1', {
       ...existing,
       'commands/list': () => ({

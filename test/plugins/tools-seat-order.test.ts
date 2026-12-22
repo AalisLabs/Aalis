@@ -68,7 +68,7 @@ describe('工具表：按登记方的位次排', () => {
     ]);
     expect((await registry.execute('same', {}, call)).content).toBe('来自 a');
     expect(warnings.filter(line => line.includes('same'))).toEqual([
-      `工具 "same" 重名：a 的那条用原名，b 的那条以 ${hashedName('same', 'b')} 露出`,
+      `工具「same」重名：a 的那条用原名，b 的那条以 ${hashedName('same', 'b')} 露出`,
     ]);
     offA();
     expect(registry.getAll().map(t => `${t.exposed}@${t.pluginName}`)).toEqual(['same@b', 'other@b']);
@@ -102,7 +102,7 @@ describe('工具表：按登记方的位次排', () => {
     registry.register(tool('read_file'), 'a', 'a');
     registry.register(tool('send_attachment'), 'b', 'b');
     expect(JSON.parse((await registry.execute('read_fil', {}, call)).content as string)).toEqual({
-      error: '工具 "read_fil" 未找到，你是否想用：read_file',
+      error: '工具「read_fil」未找到，你是否想用：read_file',
     });
   });
 });

@@ -155,8 +155,8 @@ describe('OneBot 多实例：会话按账号路由到所属实例', () => {
     );
 
     expect(error).toContain('999');
-    expect(error).toContain(`${A}: 111(online)`);
-    expect(error).toMatch(new RegExp(`${B}: 222\\(online\\)、333\\((offline|connecting)\\)`));
+    expect(error).toContain(`${A}：111(online)`);
+    expect(error).toMatch(new RegExp(`${B}：222\\(online\\)、333\\((offline|connecting)\\)`));
     expect([...actionsOf('111'), ...actionsOf('222')]).not.toContain('get_group_info');
   });
 

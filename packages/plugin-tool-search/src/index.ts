@@ -88,7 +88,7 @@ function buildSearchToolDef(catalog?: string, stableDispatch = false): ToolDefin
       '\n**严禁**仅凭目录直接调用工具——它们的参数 schema 你并不知道，' +
       '凭名字直接调用会产生参数幻觉、危险副作用或意外失败。' +
       '\n要使用目录中的任何工具，必须先调用 search_tools 拿到完整 parameters 定义后再调用。' +
-      `\n\n当前可用能力目录（仅供搜索参考，禁止直接调用）:\n${catalog}`;
+      `\n\n当前可用能力目录（仅供搜索参考，禁止直接调用）：\n${catalog}`;
   }
 
   return {
@@ -209,14 +209,14 @@ function capabilityCatalog(
 }
 
 /**
- * 从消息历史中提取“已发现”工具名集合
+ * 从消息历史中提取「已发现」工具名集合
  *
  * 两类来源都算已发现（语义：模型已经知道这个工具叫什么并且能调到）：
  *   1. search_tools 调用结果里返回过的工具名
  *   2. assistant.toolCalls 中实际被调用且收到执行结果（即对应 tool 消息存在）的工具名
- *      —— 这覆盖“模型靠工具名清单 hallucinate 直接调出”的情况，避免下轮又只看到 search_tools。
+ *      —— 这覆盖「模型靠工具名清单 hallucinate 直接调出」的情况，避免下轮又只看到 search_tools。
  *
- * 返回值按“最近一次出现的时间正序排列”：调用方可对 size 做 FIFO 截断保留最近 N 个。
+ * 返回值按「最近一次出现的时间正序排列」：调用方可对 size 做 FIFO 截断保留最近 N 个。
  */
 /**
  * 会话级已发现工具注册表。
@@ -283,7 +283,7 @@ export function extractDiscoveredTools(
   // Map 保持插入顺序；重复出现时 delete+set 把它顶到末尾，天然 LRU
   const ordered = new Map<string, true>();
 
-  // 第一遍：识别 search_tools 调用 id 与所有“收到了 tool 响应”的 toolCallId
+  // 第一遍：识别 search_tools 调用 id 与所有「收到了 tool 响应」的 toolCallId
   const searchCallIds = new Set<string>();
   const respondedToolCallIds = new Set<string>();
   for (const msg of messages) {
@@ -380,7 +380,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
   const warnedMissingDirectTools = new Set<string>();
 
   if (!enabled) {
-    logger.use.info('工具搜索层已禁用');
+    logger.use.info('工具搜索层已停用');
     return;
   }
 
@@ -485,7 +485,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       const hasMore = next < allResults.length;
 
       logger.use.debug(
-        `搜索工具 "${query}" → 匹配 ${allResults.length} 条，给出 ${paged.length} 条 (offset=${offset})`,
+        `搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${paged.length} 条 (offset=${offset})`,
       );
 
       return JSON.stringify({
@@ -493,7 +493,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
         tools: toolDetails,
         ...(relatedNames.size > 0
           ? {
-              related: `同组相关工具: ${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
+              related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
             }
           : {}),
         hint:

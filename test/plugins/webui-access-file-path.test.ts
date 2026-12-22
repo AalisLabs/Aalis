@@ -118,11 +118,11 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
     // listen 回调里的日志是异步落的，轮询等它出现
     let line: string | undefined;
     for (let i = 0; i < 100 && !line; i++) {
-      line = lines.find(l => l.includes('访问凭据已写入'));
+      line = lines.find(l => l.includes('登录口令已写入'));
       if (!line) await new Promise(r => setTimeout(r, 20));
     }
 
-    expect(line, '应打出访问凭据行').toBeDefined();
+    expect(line, '应打出登录口令行').toBeDefined();
     expect(line).toContain(`绝对路径: ${ABS}`);
     expect(line, '退化成重复 URI 就是竞态回归了').not.toContain('绝对路径: data:/webui/access.txt');
   });
@@ -143,23 +143,23 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
 
     let failLine: string | undefined;
     for (let i = 0; i < 100 && !failLine; i++) {
-      failLine = lines.find(l => l.includes('访问凭据未能写入'));
+      failLine = lines.find(l => l.includes('登录口令未能写入'));
       if (!failLine) await new Promise(r => setTimeout(r, 20));
     }
 
     expect(failLine, '写失败要明确说没写成，并给出替代办法').toBeDefined();
-    // 每次启动随机的 token 不落在别处：登录页手工粘贴无从粘起，得给能做到的修法
+    // 每次启动随机的口令不落在别处：登录页手工粘贴无从粘起，得给能做到的修法
     expect(failLine).toContain('修好数据目录 state/webui/ 的写权限后重启');
-    expect(failLine).toContain('把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 32 个字符的 token');
+    expect(failLine).toContain('把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 32 个字符的口令');
     expect(
-      lines.some(l => l.includes('访问凭据已写入')),
+      lines.some(l => l.includes('登录口令已写入')),
       '写失败还说「已写入」会让人去找一个不存在的文件',
     ).toBe(false);
   });
 });
 
 // 停机、停用或重载返回之后，本实例自己发起的写盘（没有请求在等它）不能还在途：不然它落在已清理的数据目录里（测试清理临时目录时
-// 报 ENOTEMPTY），或在接手的实例写下 access.txt 之后才落地、把它盖成旧实例的 token
+// 报 ENOTEMPTY），或在接手的实例写下 access.txt 之后才落地、把它盖成旧实例的口令
 describe('停机等本实例自己发起的写盘落定', () => {
   /** 在途的写入停在这里，open() 之后再过 100ms 才落定：stop 不等它的话早已返回 */
   function gate() {
@@ -196,8 +196,8 @@ describe('停机等本实例自己发起的写盘落定', () => {
   });
 });
 
-describe('启动日志里对 token 的说明', () => {
-  it('storage 写不进：不说 token 已持久化、不指向写不出的文件', async () => {
+describe('启动日志里对登录口令的说明', () => {
+  it('storage 写不进：不说登录口令已持久化、不指向写不出的文件', async () => {
     const lines: string[] = [];
     const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
@@ -209,11 +209,11 @@ describe('启动日志里对 token 的说明', () => {
     await waitListening(port);
 
     const first = lines.find(l => l.includes('首次访问 URL'));
-    expect(first).toContain('token 尚未持久化，仅本次启动有效');
+    expect(first).toContain('登录口令尚未持久化，仅本次启动有效');
     expect(first).not.toContain('access.txt');
   });
 
-  it('tokenMode 选了 fixed 而 fixedToken 留空（按 persist 处理）：不说 token 来自配置', async () => {
+  it('tokenMode 选了 fixed 而 fixedToken 留空（按 persist 处理）：不说登录口令来自配置', async () => {
     const lines: string[] = [];
     const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
@@ -225,14 +225,14 @@ describe('启动日志里对 token 的说明', () => {
     await waitListening(port);
 
     const first = lines.find(l => l.includes('首次访问 URL'));
-    expect(first).toContain('token 已持久化到 storage data:/webui/token，重启沿用');
+    expect(first).toContain('登录口令已持久化到 storage data:/webui/token，重启沿用');
     expect(first).not.toContain('fixedToken');
   });
 
   it.each([
-    ['persist 模式', {}, 'token 已持久化到 storage data:/webui/token，重启沿用'],
-    ['ephemeral 模式', { tokenMode: 'ephemeral' }, 'token 仅本次启动有效，重启轮换'],
-    ['fixedToken 有值', { tokenMode: 'fixed', fixedToken: 'k'.repeat(32) }, 'token 来自配置 fixedToken，固定不变'],
+    ['persist 模式', {}, '登录口令已持久化到 storage data:/webui/token，重启沿用'],
+    ['ephemeral 模式', { tokenMode: 'ephemeral' }, '登录口令仅本次启动有效，重启轮换'],
+    ['fixedToken 有值', { tokenMode: 'fixed', fixedToken: 'k'.repeat(32) }, '登录口令来自配置 fixedToken，固定不变'],
   ])('%s：照实说', async (_name, config, said) => {
     const lines: string[] = [];
     const app = new App({ logger: makeCapturingLogger(lines) });

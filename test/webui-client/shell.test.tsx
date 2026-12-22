@@ -558,7 +558,7 @@ describe('搜索', () => {
   const REST = {
     '/api/plugins': {
       plugins: [
-        plugin('zz-jobs:night', { displayName: '计划任务' }),
+        plugin('zz-jobs:night', { displayName: '定时计划' }),
         plugin('zz-auth', { displayName: '权限' }),
         plugin('zz-notes', { displayName: '笔记本', state: 'error', error: '坏了' }),
       ],
@@ -655,12 +655,12 @@ describe('搜索', () => {
     await vi.waitFor(() =>
       expect(groups()).toEqual([
         ['页面', ['计划（night）']],
-        ['插件', ['计划任务（night）']],
+        ['插件', ['定时计划（night）']],
       ]),
     );
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     const active = within(dialog()).getByRole('option', { selected: true });
-    expect(active.textContent).toContain('计划任务');
+    expect(active.textContent).toContain('定时计划');
     expect(input().getAttribute('aria-activedescendant')).toBe(active.id);
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     expect(app.where()).toBe('/plugins/zz-jobs%3Anight');
@@ -693,7 +693,7 @@ describe('搜索', () => {
     type('计划');
     expect(groups()).toEqual([
       ['页面', ['计划（night）']],
-      ['插件', ['计划任务（night）']],
+      ['插件', ['定时计划（night）']],
     ]);
     type('没有这个');
     expect(within(dialog()).getByText('没有找到')).toBeTruthy();

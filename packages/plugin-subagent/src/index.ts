@@ -79,11 +79,11 @@ const uses = {
   logger,
   config,
   /**
-   * 子代理类型在内容目录 types/ 里：激活时读一遍，目录变了重读。编排定义在内容目录 workflows/ 里、运行历史在私有目录里，激活时
+   * 子代理类型在内容目录 types/ 里：激活时读一遍，目录变了重读。工作流定义在内容目录 workflows/ 里、运行历史在私有目录里，激活时
    * 读回
    */
   storage,
-  /** 编排的 cron 与 interval 触发器经它订阅（cron 按整分钟检查，interval 独立计时），cron 表达式经它校验 */
+  /** 工作流的 cron 与 interval 触发器经它订阅（cron 按整分钟检查，interval 独立计时），cron 表达式经它校验 */
   cronEngine,
   services,
   sessionManager: optional(sessionManager),
@@ -104,11 +104,11 @@ const uses = {
   contributions: optional(contributions),
   /** 开始关（信号断开）之后不再做到期销毁、不再挂触发器；清理等正在往下走的到期销毁与在飞的运行收尾 */
   lifecycle,
-  /** 工作流页与类型文件写坏时的「需要处理」；无 WebUI 时编排照常运行，写坏的只记日志 */
+  /** 工作流页与类型文件写坏时的「需要处理」；无 WebUI 时工作流照常运行，写坏的只记日志 */
   webui: optional(webuiServer),
   /** 判调用者是不是 owner 定运行身份，判运行身份够不够送进已有会话；缺席时前者按两份名单比，后者节点失败 */
   authority: optional(authority),
-  /** 写或删编排定义之前按定义文件的路径交判定；缺席时这两个工具不可用 */
+  /** 写或删工作流定义之前按定义文件的路径交判定；缺席时这两个工具不可用 */
   reach: optional(reach),
 };
 export type Caps = BoundOf<typeof uses>;
@@ -123,11 +123,11 @@ export default definePlugin({
     const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
     if (!parsed.enabled) return;
     const limits = { ...parsed, maxWaitMs: parsed.maxWaitMs || configSchema.maxWaitMs.default };
-    // 编排运行的节点子代理用完预算时取消那次运行：运行只在编排读回之后才有
+    // 工作流运行的节点子代理用完预算时取消那次运行：运行只在工作流读回之后才有
     let workflows: { overBudget(runId: string): void } | undefined;
     const fields = caps.sessionSettings.use.fields(configSchema, caps);
     const subagents = registerSubagents(caps, limits, fields, runId => workflows?.overBudget(runId));
-    // 类型扫完第一遍才登记 subagent_create（它的说明里列出各类型）、才读编排（节点按类型建子代理）
+    // 类型扫完第一遍才登记 subagent_create（它的说明里列出各类型）、才读工作流（节点按类型建子代理）
     await watchTypes(caps, types => subagents.setTypes(types));
     const maxRuns = parsed.maxRuns > 0 ? parsed.maxRuns : configSchema.maxRuns.default;
     workflows = await registerWorkflows(caps, maxRuns, subagents.nodes);

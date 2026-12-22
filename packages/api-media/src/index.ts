@@ -96,7 +96,7 @@ export interface MediaService {
 
   /**
    * 主动描述视频。本地视频在 videoUrl 传 file:// 地址。网址有落盘别名时优先读落盘文件，
-   * 读不到时取网址且不缓存结果。有后台识图模型时抽帧，可选音轨转写。禁用视频识别或识别失败时返回空串。
+   * 读不到时取网址且不缓存结果。有后台识图模型时抽帧，可选音轨转写。停用视频识别或识别失败时返回空串。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
 

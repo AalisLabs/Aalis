@@ -45,7 +45,7 @@ const SENTENCES = {
     greetingLabel: '问候语',
     infoLabel: '示例信息',
     removeLabel: '删除',
-    commandDescription: '示例命令',
+    commandDescription: '示例指令',
     loading: '正在加载…',
     emptyList: '列表空了',
     hello: '你好',

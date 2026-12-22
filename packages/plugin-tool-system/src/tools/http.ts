@@ -215,7 +215,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return JSON.stringify({ error: `请求失败: ${message}${sent ? executed : ''}` });
+        return JSON.stringify({ error: `请求失败：${message}${sent ? executed : ''}` });
       }
     },
   });
@@ -262,7 +262,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         if (!response.ok) {
           await response.body?.cancel();
           return JSON.stringify({
-            error: `下载失败: HTTP ${response.status} ${response.statusText}`,
+            error: `下载失败：HTTP ${response.status} ${response.statusText}`,
           });
         }
 
@@ -285,7 +285,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return JSON.stringify({ error: `下载失败: ${message}` });
+        return JSON.stringify({ error: `下载失败：${message}` });
       }
     },
   });

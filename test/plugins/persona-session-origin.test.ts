@@ -283,9 +283,9 @@ describe('persona 会话环境按出生平台', () => {
     expect(prompt).not.toContain(IDENTITY_RULE);
   });
 
-  it('多账号时房间里建的子任务：自身账号取房间所在的账号', async () => {
+  it('多账号时房间里建的子会话：自身账号取房间所在的账号', async () => {
     await boot();
-    const child = await host.sessionManager.use.createChildSession(OTHER_ACCOUNT_GROUP, { name: '<子任务>' });
+    const child = await host.sessionManager.use.createChildSession(OTHER_ACCOUNT_GROUP, { name: '<子会话>' });
     const prompt = await volatileFor({
       content: '<占位>',
       sessionId: child.id,

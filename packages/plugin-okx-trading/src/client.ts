@@ -172,7 +172,7 @@ export class OkxClient {
     if (reply.code !== '0') {
       // 批量操作部分成功：逐项的结果照常交回，报成失败的话模型会整批重下，已经下成的那几单又下一遍
       if (reply.code === '2') return reply;
-      throw new Error(`OKX API 错误 [${reply.code}]: ${reply.msg}${itemResults(reply.data)}`);
+      throw new Error(`OKX API 错误 [${reply.code}]：${reply.msg}${itemResults(reply.data)}`);
     }
     return reply;
   }

@@ -298,7 +298,7 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
       expect.objectContaining({
         id: 'target-deleted:daily',
         level: 'error',
-        title: '计划任务「daily」的目标会话已删除，不会运行',
+        title: '定时任务「daily」的目标会话已删除，不会运行',
         detail: expect.stringContaining(ROOM),
         open: 'config',
       }),
@@ -311,7 +311,7 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
     expect(t.svc().getJobs()).toContainEqual(expect.objectContaining({ name: 'daily', runCount: 0 }));
   });
 
-  it('计划任务页的状态写目标会话已删除，不出下次执行与「暂停」，scheduler_list_jobs 带上原因，停用的不带；找回目标会话后恢复。两次页面都重取', async () => {
+  it('定时任务页的状态写目标会话已删除，不出下次执行与「暂停」，scheduler_list_jobs 带上原因，停用的不带；找回目标会话后恢复。两次页面都重取', async () => {
     const hourly = { cron: undefined, interval: 3600 };
     const t = await boot([fromConfig('hourly', ROOM, hourly), fromConfig('off', ROOM, { ...hourly, enabled: false })]);
     const row = async () => toSource((await t.pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs'))[0]);
@@ -349,7 +349,7 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
     expect(await reasons()).toEqual(scheduled);
   });
 
-  it('在计划任务页删掉这条任务时提示一并撤回', async () => {
+  it('在定时任务页删掉这条任务时提示一并撤回', async () => {
     const t = await boot([fromConfig('daily', ROOM)]);
     await t.sm().deleteSession(ROOM);
     expect(t.pages.notices().map(notice => notice.id)).toEqual(['target-deleted:daily']);
@@ -556,7 +556,7 @@ describe('动态任务到点、立即执行时才问到目标删过：删掉', (
     expect(t.persisted()).toEqual([]);
   });
 
-  it('计划任务页立即执行：不执行，回原因，任务删掉', async () => {
+  it('定时任务页立即执行：不执行，回原因，任务删掉', async () => {
     const t = await boot();
     t.svc().addJob(dynamic('to-room', ROOM));
     await vi.waitFor(() => expect(t.persisted()).toEqual(['to-room']));
@@ -664,7 +664,7 @@ describe('定时任务登记会话名下的事（session:holdings）', () => {
 });
 
 describe('目标会话删过的：新建与修改当场拒收，报出原因', () => {
-  it('服务的 addJob 与 setJob、工具 scheduler_create_job、计划任务页的新建与编辑都拒收，任务表与持久化文件不变', async () => {
+  it('服务的 addJob 与 setJob、工具 scheduler_create_job、定时任务页的新建与编辑都拒收，任务表与持久化文件不变', async () => {
     const t = await boot();
     t.svc().addJob(dynamic('kept', OTHER));
     await vi.waitFor(() => expect(t.persisted()).toEqual(['kept']));

@@ -148,7 +148,7 @@ describe('建子会话与送出任务', () => {
     expect(children()).toEqual([]);
     const { id } = await create();
     vi.spyOn(sm, 'deleteSession').mockRejectedValueOnce('清理失败');
-    expect(await hub.call('subagent_delete', { id }, CTX)).toEqual({ error: '删除失败: 清理失败' });
+    expect(await hub.call('subagent_delete', { id }, CTX)).toEqual({ error: '删除失败：清理失败' });
     expect(children()).toMatchObject([{ id }]);
   });
 

@@ -24,7 +24,7 @@ import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 服务开始监听后，把本机客户端连接要的地址与 Cookie 串写进数据目录 run 目录下的 webui.json，按凭据写（0600）；
-// 关闭时删掉它，已被别的实例换掉的留着。地址里的端口是实际监听的（配成 0 时由系统挑），访问凭据文件与启动日志里的地址
+// 关闭时删掉它，已被别的实例换掉的留着。地址里的端口是实际监听的（配成 0 时由系统挑），access.txt 与启动日志里的地址
 // 与它是同一个；IPv6 地址在地址里带方括号。监听一律在本机回环、端口 0，数据目录是新建的临时目录。
 // ════════════════════════════════════════════════════════════
 
@@ -112,7 +112,7 @@ describe('WebUI 服务的运行文件', () => {
     await openSession(info.url, info.cookie);
   });
 
-  it('端口配 0 时，访问凭据文件与启动日志里的地址同样是实际端口', async () => {
+  it('端口配 0 时，access.txt 与启动日志里的地址同样是实际端口', async () => {
     const { info, files, infos } = await start();
     expect(Number(new URL(info.url).port)).toBeGreaterThan(0);
     await vi.waitFor(() => expect(String(files.get('data:/webui/access.txt'))).toContain(`URL: ${info.url}`), WAIT);
@@ -150,7 +150,7 @@ describe('WebUI 服务的运行文件', () => {
     await vi.waitFor(() => expect(readdirSync(paths.run)).toEqual(['webui.json']), WAIT);
     const access = await vi.waitFor(() => {
       const text = files.get('data:/webui/access.txt');
-      if (text === undefined) throw new Error('访问凭据文件还没写');
+      if (text === undefined) throw new Error('access.txt 还没写');
       return String(text);
     }, WAIT);
     const url = /^URL: (\S+)$/m.exec(access)?.[1];

@@ -163,7 +163,7 @@ export const SessionSummarySchema = z.object({
   parentId: z.string().optional(),
   childCount: z.number().int().nonnegative(),
   /**
-   * 会话种类（api-session-manager 的 sessionKind）：task 是子任务，room 是 IM 房间（有出生平台的根会话，含 owner 自己的私聊），
+   * 会话种类（api-session-manager 的 sessionKind）：task 是子会话，room 是 IM 房间（有出生平台的根会话，含 owner 自己的私聊），
    * owner 是其余（owner 在 WebUI、终端的会话等）。适用于这个会话的设置项按它选
    */
   kind: z.enum(['owner', 'room', 'task']),
@@ -529,7 +529,7 @@ export const OutgoingAttachmentSchema = z.object({
   name: z.string().optional(),
 });
 
-/** 说话的人；source 是内部注入的来源（定时任务、子任务等），真人发言没有 */
+/** 说话的人；source 是内部注入的来源（定时任务、子代理等），真人发言没有 */
 export const SpeakerSchema = z.object({
   platform: z.string(),
   userId: z.string().optional(),
@@ -543,7 +543,7 @@ const ApprovalStateSchema = z.enum(['pending', 'approved', 'denied', 'expired', 
 const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
- * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、子任务里不出卡、超时、
+ * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、子会话里不出卡、超时、
  * 卡在等时来了别的消息、会话的档位、审批设置或权限变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
  * 按「这一轮都批」批准的（点的那一张，与之后因它免卡的调用，来源都是有人应答、应答人是点的人）带 forTurn
  */
@@ -642,7 +642,7 @@ const itemBase = {
  *   结果带 error、或展示里的退出码不为 0 的是 failed。
  *   回合被停止时还没结束的调用（包括生成了还没执行的）是 aborted，停止之后工具照样返回了结果也不改；生成了却没有执行、
  *   回合不是被停止的（达到工具调用上限、回合出错）在回合结束时以 failed 收尾。生成了却没有执行的调用带 notExecuted、没有
- *   result（界面据此写出没有执行）；它们不落库，历史里没有。历史里没有结果的调用（重启或中断）是 aborted。
+ *   result（界面据此写出没有执行）；它们不落库，历史里没有。历史里没有结果的调用（重启或被打断）是 aborted。
  *   这次调用要人批准、审批推给了审批面时带 approvalId，再推一次 item/started；结算后带 approvalId 与 settlement，
  *   再推一次，发起时就结算、没推给审批面的（没人在场等）同样带；没批准的（拒绝、
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、

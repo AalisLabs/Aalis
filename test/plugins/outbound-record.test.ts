@@ -596,7 +596,7 @@ describe('子会话的出站由存档认领', () => {
   const TASK = 'session-0a1b2c3d';
   const task = { ...storedRoom(TASK), originPlatform: undefined, originChat: undefined, parentId: ROOM };
 
-  it('IM 房间里派出的子任务用 send_attachment 发图：存档认领，记进子会话自己的历史，回执 ok', async () => {
+  it('IM 房间里派出的子代理用 send_attachment 发图：存档认领，记进子会话自己的历史，回执 ok', async () => {
     const { history, handlers } = await setup({ sessions: [storedRoom(ROOM), task], files: new Map() });
     const result = JSON.parse(
       await handlers.send_attachment(

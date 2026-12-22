@@ -79,7 +79,7 @@ export function panelBoot(app: App, store: ConfigStore, panel: PluginDefinition)
   };
 }
 
-/** 按文档登记：配置（解析密钥引用后）与禁用标记取自文档，与发现驱动的登记口径相同 */
+/** 按文档登记：配置（解析密钥引用后）与停用标记取自文档，与发现驱动的登记口径相同 */
 export function registerFromDoc(
   app: App,
   store: ConfigStore,

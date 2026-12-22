@@ -187,7 +187,7 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     expect(registry.selectionOf(OTHER_DM, 'onebot').groups).toEqual(BY_DEFAULT);
   });
 
-  it('内部会话（编排、定时任务、mcp-server、按 id 兜底建档的）只开默认的几组', async () => {
+  it('内部会话（工作流、定时任务、mcp-server、按 id 兜底建档的）只开默认的几组', async () => {
     const { sm, registry } = await start();
     for (const id of ['workflow::daily', 'scheduler:zz-job', 'mcp:zz-client', 'zz-unfiled']) {
       await sm.ensureSession(id);

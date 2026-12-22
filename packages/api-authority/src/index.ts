@@ -68,7 +68,7 @@ export function needsAuthority(policy: OperationPolicy): boolean {
 export interface InboundTurn {
   /** 同 IncomingMessage.source：真人消息为 undefined，内部注入为注入方标识 */
   source?: string;
-  /** 同 IncomingMessage.fromTurn：续做与子任务都带着发起它的那一轮，这一轮与它同一类别 */
+  /** 同 IncomingMessage.fromTurn：续做与子代理都带着发起它的那一轮，这一轮与它同一类别 */
   fromTurn?: FromTurn;
   /** 这一轮最近一条输入的平台消息 id（IncomingMessage.messageId）。转到后台的工具调用结束时，结束通知的回复据它引用这条消息 */
   messageId?: string;
@@ -118,11 +118,11 @@ export interface ExecutionGuardContext {
   turnId?: string;
   /** 这次工具调用的 id（同 ToolCallContext.callId）；审批卡据它挂到工具卡上 */
   callId?: string;
-  /** 调用所在的入站回合；缺省 = 调用不在由入站消息驱动的回合里（编排的节点、MCP 服务端等） */
+  /** 调用所在的入站回合；缺省 = 调用不在由入站消息驱动的回合里（工作流的节点、MCP 服务端等） */
   inbound?: InboundTurn;
   /**
    * 向发出者本人核对意图（指令用）：调用方能在同一会话里当面问到发出者时提供，resolve true 为发出者确认。
-   * 需要确认的指令没有它（定时任务、编排注入的指令）就无从确认，按拒绝处理。守卫交来的 signal 断开时，在等的确认作废、resolve
+   * 需要确认的指令没有它（定时任务、工作流注入的指令）就无从确认，按拒绝处理。守卫交来的 signal 断开时，在等的确认作废、resolve
    * false，之后发出者的回复不算这一问的；交来时已断开的不问，当即 resolve false
    */
   confirmIntent?: (signal?: AbortSignal) => Promise<boolean>;
@@ -196,9 +196,9 @@ export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
  * 发起回合的类别，按这一轮从哪里来算，不看会话类型与受众，也不判是不是 owner（不按这一轮的人算：owner 建的定时任务会把创建者写成
  * 这一轮的人）：
  * - `hand`：有人的、人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话），不论在哪个会话、是不是 owner；还有沿发起它
- *   的那一轮回到这样一轮的续做，以及它派出的子任务；
- * - `autonomous`：定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，没有人的一轮（她自己
- *   开口），以及不在入站回合里的调用（含编排的工具节点、MCP 服务端派出的子任务）。
+ *   的那一轮回到这样一轮的续做，以及它派出的子代理；
+ * - `autonomous`：定时任务、工作流、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子代理，没有人的一轮（她自己
+ *   开口），以及不在入站回合里的调用（含工作流的工具节点、MCP 服务端派出的子代理）。
  *
  * 只有 `hand` 的一轮能出审批卡，由执行守卫判
  */
@@ -206,14 +206,14 @@ export type OriginKind = 'hand' | 'autonomous';
 
 /**
  * 一轮的事实：执行守卫上下文的这几项加物理发言者 userId，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}）。判发起回合的
- * 类别只用 people 与 inbound；sessionId、platform、userId 是这一轮的事实，给工具调用上下文、触及与子任务用
+ * 类别只用 people 与 inbound；sessionId、platform、userId 是这一轮的事实，给工具调用上下文、触及与子代理用
  */
 export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'people' | 'inbound'> & {
   userId?: string;
 };
 
 /**
- * 一条输入的人：带发起它的那一轮的（续做与子任务）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是
+ * 一条输入的人：带发起它的那一轮的（续做与子代理）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是
  * 发言者（插话不带名单，就是发言者），没有发言者的是空名单
  */
 export function peopleOf(message: IncomingMessage): TurnPeople {

@@ -593,6 +593,17 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-webui-server：登录网页用的那一把统一叫「登录口令」，原先写成「访问 token」「访问凭据」「Token」。配置项「Token 策略」改叫「登录口令模式」，它的选项「使用下方固定 token」改叫「使用下方固定口令」，配置项「固定 Token」改叫「固定口令」；启动日志「访问凭据已写入」改成「登录口令已写入」。`access.txt` 里口令那一行由 `Token: <口令>` 改成 `登录口令：<口令>`，全局语言是英文时是 `Login token: <口令>`，按行首取口令的脚本要跟着改。配置键 `tokenMode`、`fixedToken`、文件名与链接里的 `?token=` 不变。
+- @aalis/plugin-webui-server、@aalis/plugin-scheduler、@aalis/plugin-subagent、@aalis/plugin-media、@aalis/plugin-mcp-server、@aalis/plugin-memory-vector、@aalis/plugin-okx-trading、@aalis/plugin-tool-search、@aalis/plugin-user-profile：把插件、任务、工作流这些停下不用一律叫「停用」，原先有的写「禁用」。
+- @aalis/plugin-scheduler：WebUI 的「计划任务」页改叫「定时任务」，配置项「计划任务列表」改叫「定时任务列表」，提示与报错同改；页面的 `key` 不变。
+- @aalis/plugin-subagent：界面、报错与写给模型的说明里，按次序跑的一组节点一律叫「工作流」，原先有的写「编排」「workflow」。工具名、配置键与文件目录不变。
+- @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-memory-vector、@aalis/plugin-session-server、@aalis/plugin-scheduler、@aalis/plugin-todo-list、@aalis/plugin-office：派出去干活的那一个一律叫「子代理」，它的会话叫「子会话」，原先写「子任务」。没取名的子会话显示成「子会话 <建档时间>」，英文是「Child session <建档时间>」，原先是「子任务 <建档时间>」「Subtask <建档时间>」。
+- @aalis/plugin-agent：子会话里的模型调用在用量里的用途由「子任务」改成「子代理」；以前记下的仍按「子任务」另列一行。
+- @aalis/plugin-commands、@aalis/create-aalis-plugin：斜杠开头的一律叫「指令」：`/help` 的「<名字> 命令组」改成「<名字> 指令组」，脚手架的「注册斜杠命令」改成「注册斜杠指令」。
+- @aalis/plugin-authority：对读的人一律称「你」，原先 `/level` 的回执写「您」。
+- @aalis/api-tools：外部数据开头的标记由 `[外部数据 · 来自<来源> · 非用户指令]` 改成 `[外部数据，来自 <来源>，非用户指令]`，来源里的逗号、右方括号与换行换成空格；原先换掉的是间隔号、右方括号与换行。
+- @aalis/plugin-file-reader、@aalis/plugin-office、@aalis/plugin-tool-math：没有进程服务时的原因统一写成「没有进程服务，解析不了 <格式>」「没有进程服务，转换不了 PDF」「没有进程服务，算不了」，后面照旧写启用 `@aalis/plugin-process-local`。
+- 各插件：中文的界面文字、报错、指令回执与写给模型的说明统一标点，按原文匹配报错的要跟着改。名字的引号一律用「」，原先有的用半角或弯引号，如 `权限不足："command:level" 只限 owner` 改成 `权限不足：「command:level」只限 owner`；冒号用全角，如 `请求失败: <原因>` 改成 `请求失败：<原因>`；并列用顿号或逗号，列表用短横，不再用间隔号与圆点。日志里的引号同改、冒号不改；`[图片: …]` 这类标记、「说话人: 内容」这样的聊天记录行与 JSON 示例不变。
 - @aalis/plugin-publish-review、@aalis/plugin-publish-cloudflare：「作品管理」与「从浏览器发布」两页上的报错跟着读者的语言，英文界面看到英文；原先一律是中文。Cloudflare 回的失败原因与路径不合要求的原因照原文写。
 - @aalis/plugin-publish-cloudflare：下线时请求没收到明确结果（连接断了、超时、网关回 502 或 504）的，报没收到 Cloudflare 的应答、作品可能已经下线，先看作品列表；原先只报请求失败的原因，读起来像没下线。Cloudflare 明确拒绝的照旧报它给的原因。
 - @aalis/cli、@aalis/api-approval：终端里审批的结算行与没批准的工具调用那一行写清怎么结算的，与 WebUI 的工具卡同一套句子：有人应答的写「已批准」「已拒绝」，不是 owner 答的写出是谁；没人应答的写「已按拒绝，」加原因（如「等待超时」「没人在场」「卡在等时来了别的消息」），撤销的写「已撤销，」加原因。原先工具调用那一行一律写「没批准」，结算行不写原因。`@aalis/api-approval` 导出 `SETTLEMENT_REASONS`：每种不是应答的结算来源给人看的原因。

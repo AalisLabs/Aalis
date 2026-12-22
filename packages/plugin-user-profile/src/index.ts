@@ -175,7 +175,7 @@ interface Fact {
   temporality: FactTemporality;
   /** 首次学习到该事实的时间戳 */
   observedAt: number;
-  /** LLM 提取出的自然语言时间线索，如“最近”“上周”“2026年4月” */
+  /** LLM 提取出的自然语言时间线索，如「最近」「上周」「2026年4月」 */
   timeHint?: string;
   /** 最近一次写入或更新的时间戳 */
   updatedAt: number;
@@ -781,15 +781,15 @@ function registerUserProfile({
       `\`[目标用户 X(uid)]\`、\`[其他用户 Y(uid)]\` 或 \`[${botName}]\`。上下文仅供消歧，` +
       `**只允许根据「目标用户」自己的发言写入事实**，不能根据其他用户、${botName} 的猜测或提问写入事实。` +
       '\n\n你可以执行三种操作（在一次输出里组合）：' +
-      '\n- add: 添加新事实，需指定 text、category、sourceQuote' +
-      '\n- update: 用 id 精确替换某条已知事实，同样需 sourceQuote（优先使用 update 而非 add 来避免重复）' +
-      '\n- remove: 用 id 删除已被目标用户推翻的事实，同样需 sourceQuote（目标用户推翻它的那句原话）' +
+      '\n- add：添加新事实，需指定 text、category、sourceQuote' +
+      '\n- update：用 id 精确替换某条已知事实，同样需 sourceQuote（优先使用 update 而非 add 来避免重复）' +
+      '\n- remove：用 id 删除已被目标用户推翻的事实，同样需 sourceQuote（目标用户推翻它的那句原话）' +
       '\n\n规则：' +
       '\n1. 事实的**主语必须是「目标用户」本人**，不能是 ta 转述、讨论、评价的第三方。' +
       '即使 sourceQuote 出自目标用户原话，也要先在脑中追问：' +
-      '\n   - 这是 ta 在说自己，还是在评价/复述别人？（比如目标用户说"小明会写檄文" → 这是关于小明的，不写）' +
-      '\n   - 是认真陈述，还是反讽/否定/假设/角色扮演？（"我可不喜欢爵士" → 否定，不写；跑团扮演 NPC 的台词 → 不写）' +
-      '\n   - 是一时的心情、感受，还是过几天还成立的事？（"今天好困""刚才被气到了" → 一时的，不写；"这个月在准备考研" → 写）' +
+      '\n   - 这是 ta 在说自己，还是在评价/复述别人？（比如目标用户说「小明会写檄文」 → 这是关于小明的，不写）' +
+      '\n   - 是认真陈述，还是反讽/否定/假设/角色扮演？（「我可不喜欢爵士」 → 否定，不写；跑团扮演 NPC 的台词 → 不写）' +
+      '\n   - 是一时的心情、感受，还是过几天还成立的事？（「今天好困」「刚才被气到了」 → 一时的，不写；「这个月在准备考研」 → 写）' +
       '\n   - 如果原始依据来自「其他用户」的发言，即使在说目标用户，也不允许写入（他人可能记错、说反话）' +
       '\n   **拿不准就不写。profile 漏几条没关系，写错才麻烦。**' +
       `\n   ⚠️ 例外——\`人际关系\` 类：除上述通用规则外，该类还允许记录目标用户**与 ${botName} 之间长期可观察的关系模式**，` +
@@ -798,18 +798,18 @@ function registerUserProfile({
       `（示例 text：「是 ${botName} 的开发维护者」「经常向 ${botName} 提交功能建议」「常帮助测试和排查 ${botName} 的故障」）` +
       `\n   (b) 长期情感模式类：用户对 ${botName} 表现出的**反复出现的态度倾向**（不是单次情绪）` +
       `（示例 text：「常对 ${botName} 表达依赖与喜爱」「习惯把日常烦恼向 ${botName} 倾诉」「喜欢调侃 ${botName}」）` +
-      '\n   ❌ 严禁仅凭单次发言推断情感事实：一次抱怨/一次感谢/一次撒娇都不算"模式"，不写。' +
+      '\n   ❌ 严禁仅凭单次发言推断情感事实：一次抱怨/一次感谢/一次撒娇都不算「模式」，不写。' +
       '必须是已有事实佐证 + 本轮再次出现的同类行为才允许 update 强化，或会话历史多处反复出现才允许 add。' +
       '依据必须是「目标用户」发言中可直接推断的内容，sourceQuote 取目标用户发言原话。' +
       '\n2. **sourceQuote 必须是「目标用户」自己发言中的原话片段**，可以是某一句话的一部分，必须能一字不改在「目标用户」某行的原文中找到；不要采用「其他用户」的原话，不要自己总结改写；' +
       '只算 ta 自己写的字：行首的发送者前缀、行里附带的「[引用 … 的消息: …]」、图片与语音视频的描述、文件内容、合并转发都不算' +
-      '\n3. 在同一 category 下，如果新信息与已有事实在含义上重叠（例如已知"喜欢猫"，新信息"还喜欢狗"），应以 update 改写原 id 为更全面的版本，而不是 add 再加一条' +
-      '\n4. 如果新对话明确推翻或修正了某条已知事实（如已知"在北京工作"，但用户说"我刚搬到上海"），用 update 替换或 remove 删除' +
+      '\n3. 在同一 category 下，如果新信息与已有事实在含义上重叠（例如已知「喜欢猫」，新信息「还喜欢狗」），应以 update 改写原 id 为更全面的版本，而不是 add 再加一条' +
+      '\n4. 如果新对话明确推翻或修正了某条已知事实（如已知「在北京工作」，但用户说「我刚搬到上海」），用 update 替换或 remove 删除' +
       `\n5. 每条 text 用一句简洁的 ${outputLanguageFor(i18n, { host: true }, 'zh-CN')}，不超过 ${cfg.maxFactCharsPerItem} 个字符，不带「用户」「他」等代词，直接陈述事实` +
       '\n6. 如果没有任何更新，或所有候选都拿不准，三个数组都返回空——**保守优先**' +
       `\n7. category 必须是以下之一：${KNOWN_CATEGORIES.join('、')}` +
       '\n8. 每条 add/update 都必须给出 temporality：长期稳定偏好、性格、身份、人际关系用 permanent；过几天还成立的近期状态、正在进行的事、短期计划用 temporary（一时的心情不算，见第 1 条）' +
-      '\n9. 如果对话中出现明确或隐含时间（如“最近”“上周”“今年4月”“昨天”），用 timeHint 记录简短时间线索；没有就省略或用空字符串' +
+      '\n9. 如果对话中出现明确或隐含时间（如「最近」「上周」「今年4月」「昨天」），用 timeHint 记录简短时间线索；没有就省略或用空字符串' +
       '\n\n输出严格的 JSON（不要其他文本）：' +
       '\n{"add": [{"text": "...", "category": "...", "temporality": "permanent|temporary", "timeHint": "...", "sourceQuote": "目标用户发言中的原话片段"}], "update": [{"id": "已知事实的id", "text": "新表述", "category": "...", "temporality": "permanent|temporary", "timeHint": "...", "sourceQuote": "目标用户发言中的原话片段"}], "remove": [{"id": "已知事实的id", "sourceQuote": "目标用户发言中的原话片段"}]}';
 
@@ -1132,7 +1132,7 @@ function registerUserProfile({
   // 注:钩子无优先级机制,同相位 handler 按登记方的位次执行;本 handler 只做副作用
   // (更新关系分数)不改消息,与其它 handler 顺序无关。
   // 关系强度与"是否触发回复"绑定，因此仍走 agent:input:before 中间件。
-  // 只算真人的话，与旁观那一路同一个判据：带来源的注入（子任务的任务消息、好友申请通知等）不是谁在跟她说话，不加
+  // 只算真人的话，与旁观那一路同一个判据：带来源的注入（子代理的任务消息、好友申请通知等）不是谁在跟她说话，不加
   hooks.use.middleware('agent:input:before', async (data, next) => {
     const { userId, platform, triggerType, source } = data.message;
     if (userId && !source) {
@@ -1154,7 +1154,7 @@ function registerUserProfile({
   events.use.on('inbound:message:archived', data => {
     const { sessionId, incoming } = data;
     const { userId, platform, nickname } = incoming;
-    // 带来源的注入不是这个账号说的话：不计旁观、不计提取，也就不为它带的账号（如子任务的 parent:<父会话>）建档
+    // 带来源的注入不是这个账号说的话：不计旁观、不计提取，也就不为它带的账号（如子代理的 parent:<父会话>）建档
     if (!userId || incoming.source) return;
 
     // 旁观档位：每条入站消息都加 witness 增量（默认 0.1），与 agent 是否回复无关。
@@ -1570,7 +1570,7 @@ function registerUserProfile({
     });
 
   logger.use.info(
-    `用户事实档案已启用 (every=${cfg.extractEveryNMessages <= 0 ? '禁用提取' : `${cfg.extractEveryNMessages}msgs`}, context=${cfg.extractionContextMessages}, ` +
+    `用户事实档案已启用 (every=${cfg.extractEveryNMessages <= 0 ? '停用提取' : `${cfg.extractEveryNMessages}msgs`}, context=${cfg.extractionContextMessages}, ` +
       `maxFacts=${cfg.maxFactsPerUser}, ` +
       `namespace=${PROFILE_NS})`,
   );

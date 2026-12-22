@@ -136,7 +136,7 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     const appConfig = overrides({ confirm: false });
     expect((await runTool(L2_CONFIRM, ALICE, { level: 2, appConfig })).ran, '确认的覆盖只对 owner 生效了').toBe(true);
     expect((await runTool(L2_CONFIRM, ALICE, { level: 1, appConfig })).ran, '关掉确认把门槛也放宽了').toBe(false);
-    // toolRequest 不带 inbound：不在由入站消息驱动的回合里（编排的节点、MCP 服务端等）
+    // toolRequest 不带 inbound：不在由入站消息驱动的回合里（工作流的节点、MCP 服务端等）
     const autonomous = await runTool(
       L2_CONFIRM,
       { ...ALICE, people: [{ platform: 'onebot', userId: 'alice' }] },

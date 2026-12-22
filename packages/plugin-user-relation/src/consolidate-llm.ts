@@ -83,7 +83,7 @@ function fmtNeighborProfile(n?: PairNeighborProfile): string {
   const lines: string[] = [];
   lines.push(`邻居：人物 ${n.peopleCount} / 事件 ${n.eventCount} / 实体 ${n.entityCount}`);
   const renderTop = (label: string, list: Array<{ name: string; weight: number }>): string | null =>
-    list.length === 0 ? null : `  ${label}: ${list.map(x => `${x.name}(${x.weight.toFixed(2)})`).join('、')}`;
+    list.length === 0 ? null : `  ${label}：${list.map(x => `${x.name}(${x.weight.toFixed(2)})`).join('、')}`;
   const tp = renderTop('top 人物', n.topPeople);
   const te = renderTop('top 事件', n.topEvents);
   const tn = renderTop('top 实体', n.topEntities);
@@ -95,13 +95,13 @@ function fmtNeighborProfile(n?: PairNeighborProfile): string {
 
 function fmtEvidence(qs?: string[]): string {
   if (!qs || qs.length === 0) return '';
-  return `近期证据片段：\n${qs.map(q => `  · ${q}`).join('\n')}`;
+  return `近期证据片段：\n${qs.map(q => `  - ${q}`).join('\n')}`;
 }
 
 function nodeDetails(node: EntityNode | EventNode, neighbors?: PairNeighborProfile, quotes?: string[]) {
   return [
-    node.aliases?.length ? `别名: ${node.aliases.join(', ')}` : '',
-    node.summary ? `摘要: ${node.summary}` : '',
+    node.aliases?.length ? `别名：${node.aliases.join(', ')}` : '',
+    node.summary ? `摘要：${node.summary}` : '',
     fmtNeighborProfile(neighbors),
     fmtEvidence(quotes),
   ];
@@ -154,29 +154,29 @@ export async function verifyAliasPair(
       content: [
         '判断以下两个实体的关系：',
         '【A】',
-        `名称: ${a.name}`,
-        `类型: ${a.entityKind}`,
+        `名称：${a.name}`,
+        `类型：${a.entityKind}`,
         ...nodeDetails(a, context?.aNeighbors, context?.aEvidenceQuotes),
         '【B】',
-        `名称: ${b.name}`,
-        `类型: ${b.entityKind}`,
+        `名称：${b.name}`,
+        `类型：${b.entityKind}`,
         ...nodeDetails(b, context?.bNeighbors, context?.bEvidenceQuotes),
         fmtScores(context?.scores),
         '判定要点：',
         '- 名称相同未必同一对象（例如同名的不同游戏角色、不同公司同名项目）；',
-        '- 类型不同时仍可能为同一对象——上游抽取可能把同一概念识别为不同 kind（如把游戏卡牌 "X" 既抽成 thing、又把同名概念抽成 topic；把同名作品既抽成 work 又抽成 thing），此时若名称完全相同、证据上下文相互兼容，倾向判 same；',
+        '- 类型不同时仍可能为同一对象——上游抽取可能把同一概念识别为不同 kind（如把游戏卡牌「X」既抽成 thing、又把同名概念抽成 topic；把同名作品既抽成 work 又抽成 thing），此时若名称完全相同、证据上下文相互兼容，倾向判 same；',
         '- 但若类型完全不可调和（如 person vs work / place vs topic）且证据上下文截然不同，应判 different；',
         '- 邻居重叠是强证据：若双方 top 人物/事件/实体出现明显同名重合（即便权重不同），强烈倾向判 same；',
         '- 若两侧的邻居完全没有重叠，且证据片段的上下文话题截然不同，倾向判 different；',
         '- 相似度分数（若提供）：cos/jaccard ≥ 0.85 是强信号，0.6~0.85 中等，< 0.6 仅作辅助；',
-        '- 若证据片段中出现"A 又叫 B / B 即 A / 两者通用"等明示同一性的表达，倾向判 same。',
+        '- 若证据片段中出现「A 又叫 B / B 即 A / 两者通用」等明示同一性的表达，倾向判 same。',
         '**hierarchy 判定要点（关键，避免父概念被并入子概念）**：',
         '- 一方是另一方的「子模式 / 子地图 / 子关卡 / 子版本 / 子系列 / 子章节 / 子组件」，明显是包含关系而非同一对象，应判 hierarchy；',
-        '  · 例：「三角洲行动·绝密航天」(B) part-of「三角洲行动」(A) — A 是母游戏，B 是其中一个模式',
-        '  · 例：「红警 3·起义时刻」(B) part-of「红警 3」(A)',
-        '  · 例：「Honkai: Star Rail·罗浮章节」(B) part-of「Honkai: Star Rail」(A)',
+        '  - 例：「三角洲行动·绝密航天」(B) part-of「三角洲行动」(A) — A 是母游戏，B 是其中一个模式',
+        '  - 例：「红警 3·起义时刻」(B) part-of「红警 3」(A)',
+        '  - 例：「Honkai: Star Rail·罗浮章节」(B) part-of「Honkai: Star Rail」(A)',
         '- 当判 hierarchy 时，必须在 "parent" 字段明确指出哪一方是父（"A" 或 "B"）。父=更宽泛的、被包含的；子=更具体的、包含父名的；',
-        '- 当人们在聊天中把子模式名缩略为父名（如"今晚打三角洲" 实际在玩绝密航天），不要把此当成"别名"——这是缩略指代，子和父仍是不同对象；',
+        '- 当人们在聊天中把子模式名缩略为父名（如「今晚打三角洲」实际在玩绝密航天），不要把此当成「别名」——这是缩略指代，子和父仍是不同对象；',
         '- **类别隶属（is-a）不是 hierarchy**：一方只是另一方类目下的「一个实例 / 一种」——如「滑稽表情包」之于「表情包」、「某长篇小说」之于「书籍」——这是 is-a 不是 part-of（部分-整体），应判 different。part-of 仅限「构成部分」：子模式/子地图/章节/资料片/组件。曾因把 is-a 判成 hierarchy，给泛型类目节点铸出几十条无意义 part-of 星形边；',
         '- 若两者只是松散相关（如同一游戏厂商的不同作品、同一公司的不同产品），既不是 same 也不是 hierarchy，判 different。',
       ]
@@ -198,10 +198,10 @@ export async function verifyAliasPair(
       return { isSame: false, reason, hierarchy: { parentId, childId } };
     }
     if (parsed.verdict === 'different') return { isSame: false, reason };
-    return { isSame: false, failed: true, reason: `LLM verdict 字段非法："${String(parsed.verdict)}"` };
+    return { isSame: false, failed: true, reason: `LLM verdict 字段非法：「${String(parsed.verdict)}」` };
   } catch (err) {
     signal?.throwIfAborted();
-    return { isSame: false, failed: true, reason: `LLM 调用失败: ${stringifyErr(err)}` };
+    return { isSame: false, failed: true, reason: `LLM 调用失败：${stringifyErr(err)}` };
   }
 }
 
@@ -233,12 +233,12 @@ export async function verifyEventPair(
       content: [
         '判断以下两个事件是否为同一事件：',
         '【A】',
-        `标题: ${a.title}`,
-        a.category ? `类别: ${a.category}` : '',
+        `标题：${a.title}`,
+        a.category ? `类别：${a.category}` : '',
         ...nodeDetails(a, context?.aNeighbors, context?.aEvidenceQuotes),
         '【B】',
-        `标题: ${b.title}`,
-        b.category ? `类别: ${b.category}` : '',
+        `标题：${b.title}`,
+        b.category ? `类别：${b.category}` : '',
         ...nodeDetails(b, context?.bNeighbors, context?.bEvidenceQuotes),
         fmtScores(context?.scores),
         '判定要点：',
@@ -261,7 +261,7 @@ export async function verifyEventPair(
     return { isSame: parsed.isSame, reason: typeof parsed.reason === 'string' ? parsed.reason : '' };
   } catch (err) {
     signal?.throwIfAborted();
-    return { isSame: false, failed: true, reason: `LLM 调用失败: ${stringifyErr(err)}` };
+    return { isSame: false, failed: true, reason: `LLM 调用失败：${stringifyErr(err)}` };
   }
 }
 
@@ -289,15 +289,15 @@ export async function rewriteEntitySummary(
     {
       role: 'user' as const,
       content: [
-        `实体名称: ${entity.name}`,
-        `类型: ${entity.entityKind}`,
-        context.aliases.length ? `所有别名: ${context.aliases.join(', ')}` : '',
-        entity.summary ? `当前摘要: ${entity.summary}` : '',
+        `实体名称：${entity.name}`,
+        `类型：${entity.entityKind}`,
+        context.aliases.length ? `所有别名：${context.aliases.join(', ')}` : '',
+        entity.summary ? `当前摘要：${entity.summary}` : '',
         context.recentEvents.length
-          ? `近期相关事件:\n${context.recentEvents.map(e => `- ${e.title}${e.summary ? ` — ${e.summary}` : ''}`).join('\n')}`
+          ? `近期相关事件：\n${context.recentEvents.map(e => `- ${e.title}${e.summary ? ` — ${e.summary}` : ''}`).join('\n')}`
           : '',
         context.relatedPersons.length
-          ? `相关人物: ${context.relatedPersons
+          ? `相关人物：${context.relatedPersons
               .map(p => p.displayName)
               .filter(Boolean)
               .join(', ')}`
@@ -335,14 +335,14 @@ export async function inferEntityHierarchy(
 ): Promise<Array<{ parentId: string; childId: string }>> {
   const candidateLines = candidates.map(
     (c, i) =>
-      `[${i}] 父实体: ${c.parent.name}（${c.parent.entityKind}${c.parent.summary ? `，${c.parent.summary.slice(0, 40)}` : ''}）` +
-      ` ← 子实体候选: ${c.child.name}（${c.child.entityKind}${c.child.summary ? `，${c.child.summary.slice(0, 40)}` : ''}）`,
+      `[${i}] 父实体：${c.parent.name}（${c.parent.entityKind}${c.parent.summary ? `，${c.parent.summary.slice(0, 40)}` : ''}）` +
+      ` ← 子实体候选：${c.child.name}（${c.child.entityKind}${c.child.summary ? `，${c.child.summary.slice(0, 40)}` : ''}）`,
   );
   const prompt = [
     {
       role: 'system' as const,
       content:
-        '你是一个实体层级推断助手。对每对实体，判断"子实体候选"是否确实属于"父实体"（part-of 关系：子是父的具体版本、模式、章节、关卡、地点分支等），而非仅仅名字字符串上包含父的名称。' +
+        '你是一个实体层级推断助手。对每对实体，判断「子实体候选」是否确实属于「父实体」（part-of 关系：子是父的具体版本、模式、章节、关卡、地点分支等），而非仅仅名字字符串上包含父的名称。' +
         '注意区分类别隶属（is-a）：子只是父类目下的一个实例/一种（如「滑稽表情包」之于「表情包」、「某长篇小说」之于「书籍」）不算 part-of，应判 false——part-of 仅限构成部分（部分-整体）。' +
         '只输出 JSON 数组，不要带 markdown 代码块。格式：[{"index":0,"isPartOf":true,"reason":"简短说明"},…]',
     },
@@ -399,9 +399,9 @@ export async function inferMissingParent(
     {
       role: 'user' as const,
       content: [
-        `候选父实体名: ${candidate.parentName}`,
-        `类型: ${candidate.kind}`,
-        `兄弟实体（共 ${candidate.siblings.length} 个）:`,
+        `候选父实体名：${candidate.parentName}`,
+        `类型：${candidate.kind}`,
+        `兄弟实体（共 ${candidate.siblings.length} 个）：`,
         ...siblingLines,
       ].join('\n'),
     },
@@ -423,7 +423,7 @@ export async function inferMissingParent(
     signal?.throwIfAborted();
     const message = stringifyErr(err);
     logger.warn(`[user-relation] inferMissingParent LLM 调用失败: ${message}`);
-    return { accept: false, reason: `LLM 失败: ${message}` };
+    return { accept: false, reason: `LLM 失败：${message}` };
   }
 }
 

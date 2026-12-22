@@ -69,7 +69,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   // office 的必需依赖（触及只要在场：用例不调工具）
   await registerNetwork(app);
   host.provide.use(reach, {} as never);
-  // subagent 的必需依赖（编排的触发器经它订阅；用例不调）
+  // subagent 的必需依赖（工作流的触发器经它订阅；用例不调）
   host.provide.use(cronEngine, {} as never);
   await app.plugins.register(plugin, config);
   await pluginsSettled(app);

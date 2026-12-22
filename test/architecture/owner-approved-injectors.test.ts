@@ -14,7 +14,7 @@ const ALLOWED = new Map<string, string>([
   ['packages/plugin-commands/src/index.ts', '消费方：带 source 的注入只有声明了的才过指令解析'],
   [
     'packages/plugin-scheduler/src/index.ts',
-    '注入方：只有配置文件里的与计划任务页交来的任务声明，内容由 people 里的人写下；模型经工具建的不声明',
+    '注入方：只有配置文件里的与定时任务页交来的任务声明，内容由 people 里的人写下；模型经工具建的不声明',
   ],
 ]);
 

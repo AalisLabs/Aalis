@@ -13,7 +13,7 @@ const logger = silentLogger();
 const noNotices = { notify: () => ({ clear() {} }) };
 
 describe('RunStore.flushed', () => {
-  it('定义者按原样保存与读回名字为 __proto__ 的编排', async () => {
+  it('定义者按原样保存与读回名字为 __proto__ 的工作流', async () => {
     let text = '{}';
     const storage = {
       writeFile: async (_path: string, data: string) => {

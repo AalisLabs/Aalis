@@ -52,7 +52,7 @@ async function bootOnce(listCode: string): Promise<Record<string, number>> {
   return (JSON.parse(store.files.get(RUNS_FILE) as string) as { onceFired: Record<string, number> }).onceFired;
 }
 
-describe('workflow once 记录与定义扫描', () => {
+describe('工作流的 once 记录与定义扫描', () => {
   it('列目录失败（EACCES）那次启动不清掉记录', async () => {
     expect(await bootOnce('EACCES')).toEqual({ 'zz-old': 1 });
   });

@@ -33,7 +33,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型: SPOT / SWAP / FUTURES / OPTION / MARGIN' },
+            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION / MARGIN' },
             instId: { type: 'string', description: '可选，特定产品 ID' },
           },
           additionalProperties: false,
@@ -102,7 +102,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            mgnMode: { type: 'string', description: '保证金模式: cross / isolated' },
+            mgnMode: { type: 'string', description: '保证金模式：cross / isolated' },
           },
           required: ['instId', 'mgnMode'],
           additionalProperties: false,
@@ -129,7 +129,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            tdMode: { type: 'string', description: '交易模式: cash / cross / isolated' },
+            tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
             px: { type: 'string', description: '可选，委托价格（用于计算限价单最大量）' },
           },
           required: ['instId', 'tdMode'],
@@ -157,7 +157,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            tdMode: { type: 'string', description: '交易模式: cash / cross / isolated' },
+            tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
           },
           required: ['instId', 'tdMode'],
           additionalProperties: false,
@@ -204,7 +204,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           properties: {
             instType: { type: 'string', description: '产品类型' },
             ccy: { type: 'string', description: '币种' },
-            type: { type: 'string', description: '账单类型: 1=划转 2=交易 3=交割 4=强平 5=保证金划转 等' },
+            type: { type: 'string', description: '账单类型：1=划转 2=交易 3=交割 4=强平 5=保证金划转 等' },
             limit: {
               type: 'number',
               description: `条数，默认 ${pageLimit.defaultLimit}，最多 ${pageLimit.maxLimit}`,
@@ -276,7 +276,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型: SPOT / SWAP / FUTURES / OPTION' },
+            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '可选，查询特定产品费率' },
           },
           required: ['instType'],

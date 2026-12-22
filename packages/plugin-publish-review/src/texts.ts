@@ -18,7 +18,7 @@ const SOURCE = {
   unpublished: '{name} 已下线，{url} 不再提供',
   publishHelpLabel: '新建与更新',
   publishHelp:
-    '打开本插件的“从浏览器发布”页面，选择目的地、作品名和本机静态网页文件夹。页面会列出文件与当前版本，确认后新建或更新。',
+    '打开本插件的「从浏览器发布」页面，选择目的地、作品名和本机静态网页文件夹。页面会列出文件与当前版本，确认后新建或更新。',
   destinationsLabel: '部署目的地',
   destinationsEmpty: '没有可用的目的地',
   destination: '目的地',

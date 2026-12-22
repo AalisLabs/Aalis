@@ -7,9 +7,9 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 每个 App 首次监听成功都应打开，不能把「token 已持久化」误当成「本次已经开过浏览器」。
-// 同一 App 的普通 reload 不重复打开；ephemeral 换 token 后仍要重新登录。
-// process 用计数替身、storage 用内存表，同一张表跨两次启动模拟磁盘 token。打开的地址与 access.txt 里的一键登录链接是同一个。
+// 每个 App 首次监听成功都应打开，不能把「口令已持久化」误当成「本次已经开过浏览器」。
+// 同一 App 的普通 reload 不重复打开；ephemeral 换口令后仍要重新登录。
+// process 用计数替身、storage 用内存表，同一张表跨两次启动模拟磁盘口令。打开的地址与 access.txt 里的一键登录链接是同一个。
 
 const ACCESS = 'data:/webui/access.txt';
 const apps: App[] = [];
@@ -85,14 +85,14 @@ async function opensOverStartAndBounce(
   return [afterStart, opened.length];
 }
 
-describe('webui-server autoOpen：每次应用启动打开，同 token 热重载不重复', () => {
-  it('persist：首次启动和再次启动各打开一次，reload 读回同一 token 不再打开', async () => {
+describe('webui-server autoOpen：每次应用启动打开，同口令热重载不重复', () => {
+  it('persist：首次启动和再次启动各打开一次，reload 读回同一口令不再打开', async () => {
     const disk = new Map<string, string>();
     expect(await opensOverStartAndBounce('persist', disk)).toEqual([1, 1]);
     expect(await opensOverStartAndBounce('persist', disk), '再次启动').toEqual([1, 1]);
   });
 
-  it('ephemeral：每次激活都换 token、旧页面失效，每次都打开', async () => {
+  it('ephemeral：每次激活都换口令、旧页面失效，每次都打开', async () => {
     expect(await opensOverStartAndBounce('ephemeral', new Map())).toEqual([1, 2]);
   });
 

@@ -99,7 +99,7 @@ describe('工具分组闸在执行面同样生效', () => {
     expect(ran()).toBe(true);
   });
 
-  it('调用方不传 selection（mcp-server / workflow）时行为不变', async () => {
+  it('调用方不传 selection（mcp-server / 工作流）时行为不变', async () => {
     const { reg, ran } = setup();
     await reg.execute('probe_grouped', {}, callCtx() as never);
     expect(ran(), '它们各自另有暴露面控制，不应被这道闸误伤').toBe(true);

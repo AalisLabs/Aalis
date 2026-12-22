@@ -646,7 +646,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const folder = join(target.dir, name);
         await checkClash(name, target);
         await writeTool(callCtx, target, folder, { name, yaml, files });
-        return JSON.stringify({ ok: true, message: `工具 "${name}" 已创建在 ${folder}，${NEXT_TURN}` });
+        return JSON.stringify({ ok: true, message: `工具「${name}」已创建在 ${folder}，${NEXT_TURN}` });
       } catch (err) {
         return JSON.stringify({ error: errorText(err) });
       }
@@ -731,7 +731,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       await checkClash(entry.name, global, target);
       const view = await openLocal(callCtx, ends);
       await promoteTool(level, folder, entry.name, () => view.move(folder, to));
-      return JSON.stringify({ ok: true, message: `工具 "${entry.name}" 已挪到 ${to}，${NEXT_TURN}` });
+      return JSON.stringify({ ok: true, message: `工具「${entry.name}」已挪到 ${to}，${NEXT_TURN}` });
     }),
   });
 

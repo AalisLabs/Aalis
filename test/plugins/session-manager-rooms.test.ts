@@ -142,7 +142,7 @@ describe('findRoom：按记录找', () => {
     expect(sm.findRoom(GROUP)).toBeUndefined();
     const room = sm.openRoom(GROUP);
     expect(await sm.roomSettled(room.id)).toBe(true);
-    await sm.createChildSession(room.id, { name: '<子任务>' });
+    await sm.createChildSession(room.id, { name: '<子会话>' });
     for (const other of [
       { ...GROUP, selfId: '10001' },
       { ...GROUP, type: 'private' },

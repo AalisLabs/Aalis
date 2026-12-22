@@ -29,7 +29,7 @@ export function registerFinancialTools(tools: BoundTools): void {
       function: {
         name: 'math_financial',
         description:
-          '金融数学工具。支持: compound_interest(复利计算)、simple_interest(单利)、loan_payment(贷款月供-等额本息)、loan_payment_principal(等额本金)、present_value(现值)、future_value(终值)、npv(净现值)、irr(内部收益率)、roi(投资回报率)、cagr(年均复合增长率)、break_even(盈亏平衡点)、depreciation(折旧-直线法/双倍余额法)',
+          '金融数学工具。支持：compound_interest(复利计算)、simple_interest(单利)、loan_payment(贷款月供-等额本息)、loan_payment_principal(等额本金)、present_value(现值)、future_value(终值)、npv(净现值)、irr(内部收益率)、roi(投资回报率)、cagr(年均复合增长率)、break_even(盈亏平衡点)、depreciation(折旧-直线法/双倍余额法)',
         parameters: {
           type: 'object',
           properties: {
@@ -280,11 +280,11 @@ export function registerFinancialTools(tools: BoundTools): void {
             return resultJson({ method: '双倍余额递减法', schedule });
           }
 
-          return JSON.stringify({ error: `未知折旧方法: ${method}` });
+          return JSON.stringify({ error: `未知折旧方法：${method}` });
         }
 
         default:
-          return JSON.stringify({ error: `未知操作: ${op}` });
+          return JSON.stringify({ error: `未知操作：${op}` });
       }
     }),
   });

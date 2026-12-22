@@ -274,7 +274,7 @@ async function startOllamaEmbedding({
   // 插件状态是 active，向量记忆则每条消息静默失败。把真实健康状况交给 doctor 上报。
   // doctor 的 runChecks 顺序 await 且不设超时（plugin-doctor/src/index.ts:runChecks），
   // 而 embed 最长要等 (retries + 1) × timeoutMs（默认 60s）。/doctor 正是出问题时才跑的
-  // 命令，不能被一条网络探测阻塞：探测自带上限，取 5s 与配置超时中的小者。
+  // 指令，不能被一条网络探测阻塞：探测自带上限，取 5s 与配置超时中的小者。
   const probeTimeoutMs = Math.min(5_000, timeoutMs);
   // 本插件 reusable=true，可按 `name:suffix` 启动多个实例；doctor 以 spec.id 为键，
   // 同 id 重复注册后者覆盖前者——两个实例共用一个 id 就只有一个的健康度可见，

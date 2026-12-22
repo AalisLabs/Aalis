@@ -36,7 +36,7 @@ describe('OKX 回执里逐项的结果', () => {
     ];
     const client = clientAnswering({ code: '1', msg: 'All operations failed', data });
     await expect(client.batchCancelOrders([{ instId: 'BTC-USDT', ordId: '1' }])).rejects.toThrow(
-      'OKX API 错误 [1]: All operations failed（[51400] Cancellation failed as the order has been filled；[51400] Cancellation failed as the order has been canceled）',
+      'OKX API 错误 [1]：All operations failed（[51400] Cancellation failed as the order has been filled；[51400] Cancellation failed as the order has been canceled）',
     );
   });
 
@@ -45,6 +45,6 @@ describe('OKX 回执里逐项的结果', () => {
     ['各项没有 sCode', [{ ordId: '1' }]],
   ])('没有逐项结果的业务错误（%s）：照旧只报业务码与原话', async (_label, data) => {
     const client = clientAnswering({ code: '51000', msg: 'Parameter sz error', data });
-    await expect(client.placeOrder(ORDER)).rejects.toThrow(/^OKX API 错误 \[51000\]: Parameter sz error$/);
+    await expect(client.placeOrder(ORDER)).rejects.toThrow(/^OKX API 错误 \[51000\]：Parameter sz error$/);
   });
 });

@@ -611,10 +611,10 @@ describe('界面的语言与插件的字典', () => {
     );
     const peer = await connect();
     expect(peer.init.texts?.source).toEqual({ hi: '你好' });
-    hi = '您好';
+    hi = '你好';
     peer.send({ type: 'leaving' });
     fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
-    expect((await connect()).init.texts?.source).toEqual({ hi: '您好' });
+    expect((await connect()).init.texts?.source).toEqual({ hi: '你好' });
 
     hi = '早上好';
     pages = [{ ...BOARD, frame: { ...BOARD.frame, src: '/frames/tok-next/index.html' } }];

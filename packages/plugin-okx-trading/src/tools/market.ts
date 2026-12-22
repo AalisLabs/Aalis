@@ -7,7 +7,7 @@ export function registerMarketTools(reg: RegFn): void {
       function: {
         name: 'okx_get_ticker',
         description:
-          '获取某个交易对的最新行情（最新价、24h 涨跌幅、成交量等）。instId 格式示例: BTC-USDT, ETH-USDT-SWAP',
+          '获取某个交易对的最新行情（最新价、24h 涨跌幅、成交量等）。instId 格式示例：BTC-USDT, ETH-USDT-SWAP',
         parameters: {
           type: 'object',
           properties: { instId: { type: 'string', description: '产品 ID，如 BTC-USDT' } },
@@ -34,7 +34,7 @@ export function registerMarketTools(reg: RegFn): void {
         description: '获取某类产品的全部行情概览。instType: SPOT(现货), SWAP(永续), FUTURES(交割), OPTION(期权)',
         parameters: {
           type: 'object',
-          properties: { instType: { type: 'string', description: '产品类型: SPOT / SWAP / FUTURES / OPTION' } },
+          properties: { instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' } },
           required: ['instType'],
           additionalProperties: false,
         },
@@ -56,7 +56,7 @@ export function registerMarketTools(reg: RegFn): void {
       function: {
         name: 'okx_get_candles',
         description:
-          '获取 K 线数据。bar 可选值: 1m, 5m, 15m, 30m, 1H, 4H, 1D, 1W, 1M 等。返回数组每个元素为 [时间戳, 开, 高, 低, 收, 成交量, ...]',
+          '获取 K 线数据。bar 可选值：1m, 5m, 15m, 30m, 1H, 4H, 1D, 1W, 1M 等。返回数组每个元素为 [时间戳, 开, 高, 低, 收, 成交量, ...]',
         parameters: {
           type: 'object',
           properties: {
@@ -144,7 +144,7 @@ export function registerMarketTools(reg: RegFn): void {
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型: SWAP / FUTURES / OPTION' },
+            instType: { type: 'string', description: '产品类型：SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '可选，特定产品' },
           },
           required: ['instType'],
@@ -246,7 +246,7 @@ export function registerMarketTools(reg: RegFn): void {
         parameters: {
           type: 'object',
           properties: {
-            instType: { type: 'string', description: '产品类型: SWAP / FUTURES / OPTION' },
+            instType: { type: 'string', description: '产品类型：SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '可选，特定产品' },
           },
           required: ['instType'],
@@ -301,7 +301,7 @@ export function registerMarketTools(reg: RegFn): void {
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            bar: { type: 'string', description: 'K 线周期: 1m/5m/15m/30m/1H/4H/1D/1W/1M' },
+            bar: { type: 'string', description: 'K 线周期：1m/5m/15m/30m/1H/4H/1D/1W/1M' },
             limit: { type: 'number', description: '数据条数,最大 100' },
             after: { type: 'string', description: '时间戳（ms），获取此时间之前的数据' },
           },

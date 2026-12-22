@@ -63,7 +63,7 @@ function fieldNotes(ignored: readonly string[], removed: readonly string[] = [])
  * `reconcile` 是落盘被拒后运行态怎样与文件对齐：插件配置、新建的实例与服务偏好随配置文件热重载（reload，文件里没有配置段的
  * 后缀实例会被卸载）；启停只在重启时按文件登记（restart）。被拒的可能是配置文件，也可能是密钥文件，拒写原因里点了名，
  * 这里不指具体哪个文件。
- * `outcome` 是动作之后插件没有落在预期状态的说明（如激活失败转 error、保持禁用）：落盘也失败时放在回执开头，
+ * `outcome` 是动作之后插件没有落在预期状态的说明（如激活失败转 error、保持停用）：落盘也失败时放在回执开头，
  * 两件事一并说明。
  */
 export async function saveAfterApply(
@@ -413,7 +413,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       const doc = docOr503(res);
       if (!doc) return;
 
-      // 只收 CORE_CONFIG_SCHEMA 的键：别的顶层键（插件配置、禁用名单等）各有自己的路由，写在这里的一律拒收
+      // 只收 CORE_CONFIG_SCHEMA 的键：别的顶层键（插件配置、停用名单等）各有自己的路由，写在这里的一律拒收
       const allowed = Object.keys(CORE_CONFIG_SCHEMA);
       const keys = Object.keys(updates);
       const foreign = keys.filter(k => !allowed.includes(k));
@@ -587,7 +587,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     });
   });
 
-  // 禁用插件
+  // 停用插件
   route(expressApp, 'POST /api/plugins/:name/disable', async (req, res) => {
     const pluginName = req.params.name;
     if (pluginName === caps.self) {
@@ -703,7 +703,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const schema = sourceModule.configSchema;
     const issues = validateConfig(schema, submitted).filter(i => i.kind === 'invalid');
     if (issues.length > 0) return res.status(400).json(invalidConfig(issues));
-    // 宿主登记受理了就落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
+    // 宿主登记受理了就落盘，不等它初始化；文档里残留的停用标记照旧生效，以停用态登记
     let result: ApplyPluginConfigResult;
     try {
       result = await doc.applyPluginConfig(instanceId, submitted);
@@ -728,7 +728,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const edit = editServices(res);
     if (!edit) return;
     const { pm, doc } = edit;
-    // 实例删除编排：主实例保护 → 移除配置条目与禁用标记（同名重建时不再以禁用态登记）并落盘 → unload（去掉它之后站不住的插件随它一批关）。
+    // 实例删除编排：主实例保护 → 移除配置条目与停用标记（同名重建时不再以停用态登记）并落盘 → unload（去掉它之后站不住的插件随它一批关）。
     // 与其它管理路由「先生效后落盘」相反：后缀实例由配置段定义，热重载也按文件登记。先卸载后落盘时，卸载途中外部改动
     // 触发的热重载会按仍带配置段的文件把实例重新登记，落盘随后删掉配置段，留下文件里没有的在跑实例
     const { suffix } = parseInstanceId(instanceId);

@@ -277,9 +277,9 @@ describe('下载自带的 Chrome', () => {
     onPlatform('win32');
     state.rmErrors.push(...Array(100).fill('EBUSY'));
     const failing = async () => {
-      throw new Error('下载 Chrome 失败: zz');
+      throw new Error('下载 Chrome 失败：zz');
     };
-    await expect(installBundledChrome(failing)).rejects.toThrow('下载 Chrome 失败: zz');
+    await expect(installBundledChrome(failing)).rejects.toThrow('下载 Chrome 失败：zz');
     expect(state.rms).toBe(1);
   });
 

@@ -17,7 +17,7 @@ import { t } from './texts.js';
  */
 const LOGIN_BODY_LIMIT = '16kb';
 
-/** 同一来源地址在一个窗口内登录失败满这么多次，到窗口结束前它的登录一律回 429（正确的 token 也不收） */
+/** 同一来源地址在一个窗口内登录失败满这么多次，到窗口结束前它的登录一律回 429（正确的口令也不收） */
 const LOGIN_MAX_FAILURES = 10;
 /** 登录失败的计数窗口，从这个地址的第一次失败算起；窗口结束自动解除，计数归零 */
 const LOGIN_FAILURE_WINDOW_MS = 10 * 60 * 1000;
@@ -25,7 +25,7 @@ const LOGIN_FAILURE_WINDOW_MS = 10 * 60 * 1000;
 export const LOGIN_FAILURE_ADDRESSES_MAX = 10_000;
 
 /**
- * token 的定时安全比较：两边先取 SHA-256 摘要再逐字节比，比较耗时与 token 的内容和长度都无关，
+ * 口令的定时安全比较：两边先取 SHA-256 摘要再逐字节比，比较耗时与口令的内容和长度都无关，
  * 逐字节试探与按长度试探都得不到信号。
  */
 function tokenEquals(given: string, expected: string): boolean {
@@ -135,7 +135,7 @@ ${textsBlock(text.script)}
 <script src="${LOGIN_SCRIPT_PATH}"></script></body></html>`;
 }
 
-/** 登录了的调用者：单 token 模式下持 token 就是 owner，身份恒为 `webui:console`。每次给一个新对象，交出去的被改了不影响别处 */
+/** 登录了的调用者：单口令模式下持口令就是 owner，身份恒为 `webui:console`。每次给一个新对象，交出去的被改了不影响别处 */
 export function ownerIdentity(): UserIdentity {
   return { platform: 'webui', userId: 'console' };
 }
@@ -150,26 +150,26 @@ interface AuthSystem {
   gate: express.RequestHandler;
   /** 这个请求（或 WebSocket 的升级请求）此刻登录着没有 */
   authed(req: Pick<IncomingMessage, 'headers'>): boolean;
-  /** 此刻认的 token：只经 setToken 换 */
+  /** 此刻认的口令：只经 setToken 换 */
   readonly token: string;
-  /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端；换了 token 跟着换 */
+  /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端；换了口令跟着换 */
   readonly cookie: string;
-  /** 换 token：之后的请求与升级只认新的，带旧 cookie 的不再算已认证；已建立的连接由调用方断开 */
+  /** 换口令：之后的请求与升级只认新的，带旧 cookie 的不再算已认证；已建立的连接由调用方断开 */
   setToken(next: string): void;
-  /** 给这次回应带上认当前 token 的登录 cookie */
+  /** 给这次回应带上认当前口令的登录 cookie */
   grant(res: express.Response): void;
 }
 
 /**
- * 创建单 token 认证系统（单 owner）。
+ * 创建单口令认证系统（单 owner）。
  *
- * - token 由调用方给出（persist 模式在创建之前已从 storage 读回，见 index.ts 的 token 解析），之后只经 setToken 换
+ * - 口令由调用方给出（persist 模式在创建之前已从 storage 读回，见 index.ts 的口令解析），之后只经 setToken 换
  * - HttpOnly + SameSite=Strict cookie；`?token=` 一键登录；同源 POST /api/auth/login 提交
  * - 请求的主机名与来源已由网络服务在入站时核对（见 @aalis/api-network 的 serve）：DNS 重绑定的网页与跨源的改状态请求到不了
  *   这里，不进登录的比对与计数，带着 cookie 也不放行
  * - `?token=` 与登录接口按来源地址限速：失败计数见 LOGIN_MAX_FAILURES、LOGIN_FAILURE_WINDOW_MS，成功清零。
  *   别的站点打开的 `?token=` 不比对也不计数，免得别人借 owner 的浏览器替 owner 把地址锁住。按 cookie 认证不计数、不受锁定，
- *   带着有效 cookie 打开的 `?token=` 也不比对、不计数、不受锁定：各种模式的 token 都够长（随机生成的 24 字节，固定的至少 32
+ *   带着有效 cookie 打开的 `?token=` 也不比对、不计数、不受锁定：各种模式的口令都够长（随机生成的 24 字节，固定的至少 32
  *   个字符），按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住。
  *   登录接口不看 cookie，带着有效 cookie 提交的照样计数、受锁定
  * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名
@@ -183,7 +183,7 @@ export function createAuthSystem(
   port: () => number,
 ): AuthSystem {
   const tokenCookie = () => `${app.name}_webui_token_${port()}`;
-  const cookieMaxAge = 30 * 24 * 3600; // 30d；token 换了之后无效
+  const cookieMaxAge = 30 * 24 * 3600; // 30d；口令换了之后无效
   let token = initial;
 
   // 登录失败按来源地址计数。本机回环也计数：经同机反向代理来的请求全是回环地址，豁免回环等于不限速；
@@ -214,7 +214,7 @@ export function createAuthSystem(
   }
 
   /**
-   * 按这次给的 token 登录，`?token=` 与登录接口都经它：对的清零这个地址的计数、带上登录 cookie，返回 undefined；被限速的
+   * 按这次给的口令登录，`?token=` 与登录接口都经它：对的清零这个地址的计数、带上登录 cookie，返回 undefined；被限速的
    * （429，带 Retry-After）与不对的（401，计一次失败）写好状态码，返回给人看的说明，wrong 是不对时的那一句
    */
   function signIn(req: express.Request, res: express.Response, given: unknown, wrong: TextRef): TextRef | undefined {
@@ -242,7 +242,7 @@ export function createAuthSystem(
   }
 
   /**
-   * 带着认当前 token 的 cookie（同名的几项里有一项就算），且请求不是跨站的。cookie 是 SameSite=Strict，本不随跨站请求发出，
+   * 带着认当前口令的 cookie（同名的几项里有一项就算），且请求不是跨站的。cookie 是 SameSite=Strict，本不随跨站请求发出，
    * 但 WebKit 上不透明来源的插件前端框架发往宿主的请求照样带着它（Sec-Fetch-Site 为 cross-site）：这里按这个头兑现 cookie 的属性。
    * HTTP 请求与 WebSocket 升级都经这里判
    */
@@ -256,7 +256,7 @@ export function createAuthSystem(
   }
 
   /**
-   * 302 到同一路径，只去掉 token，其余查询串（如日志的筛选）照留。路径开头连着的斜杠与反斜杠并成一个斜杠，去处一律是本服务
+   * 302 到同一路径，只去掉口令，其余查询串（如日志的筛选）照留。路径开头连着的斜杠与反斜杠并成一个斜杠，去处一律是本服务
    * 自己的路径：按 WHATWG URL 标准的解析（relative slash state），http 与 https 下以斜杠或反斜杠开头、第二个字符又是斜杠或
    * 反斜杠的地址是协议相对的，浏览器跳到它写的主机（`//evil.example/`、`/\evil.example/`）。标准另把地址里的制表与换行去掉
    * 再解析，这些字符到不了这里：Node 的 HTTP 解析拒收请求行里带空白与控制字符的
@@ -288,8 +288,8 @@ export function createAuthSystem(
       res.type('application/javascript').send(LOGIN_SCRIPT);
     });
 
-    // ?token= 命中 → 设置 cookie → 去掉地址里的 token。哪些不比对、不计数见 createAuthSystem：别的站点打开的按没带 token 往下走，
-    // 带着有效 cookie 的（书签、地址栏历史里的一键登录链接）只从地址里去掉 token
+    // ?token= 命中 → 设置 cookie → 去掉地址里的口令。哪些不比对、不计数见 createAuthSystem：别的站点打开的按没带口令往下走，
+    // 带着有效 cookie 的（书签、地址栏历史里的一键登录链接）只从地址里去掉口令
     expressApp.use((req, res, next) => {
       const given = req.query.token;
       if (req.method !== 'GET' || typeof given !== 'string' || !given || navigatedFromOtherSite(req)) return next();
@@ -308,7 +308,7 @@ export function createAuthSystem(
       res.json({ authed: authed(req) });
     });
 
-    // 注销：清 token cookie
+    // 注销：清登录 cookie
     route(expressApp, 'POST /api/auth/logout', (_req, res) => {
       res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), '', 0));
       res.json({ ok: true });

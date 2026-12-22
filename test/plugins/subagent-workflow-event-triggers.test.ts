@@ -56,7 +56,7 @@ describe('event 触发器订阅的事件', () => {
     triggers.register(onEvent('inbound:message'));
     expect(subscribed).toEqual([]);
     expect(warnings).toEqual([
-      'workflow "zz-wf" 的触发器写错了，不注册、不会触发：<原因>；改掉触发器重新保存，或删掉这个定义',
+      '工作流「zz-wf」的触发器写错了，不注册、不会触发：<原因>；改掉触发器重新保存，或删掉这个定义',
     ]);
   });
 
@@ -150,7 +150,7 @@ describe('订阅不可作触发源的事件的定义', () => {
     const { listed } = await boot();
     expect((await listed()).map(def => def.id)).toEqual(['zz-wf']);
     expect(warnings).toContainEqual(
-      `workflow "zz-wf" 的触发器写错了，不注册、不会触发：${REFUSED}；改掉触发器重新保存，或删掉这个定义`,
+      `工作流「zz-wf」的触发器写错了，不注册、不会触发：${REFUSED}；改掉触发器重新保存，或删掉这个定义`,
     );
     expect(readFileSync(defFile(), 'utf8')).toBe(BLOCKED_YAML);
     expect(toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-wf' }))).toEqual({

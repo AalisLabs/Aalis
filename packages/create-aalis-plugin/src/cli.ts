@@ -471,7 +471,7 @@ function usesObjectLiteral(core: string[], caps: CapabilityUse[]): string {
 /** 写进生成插件字典的句子（ICU 消息格式），原文与译文各一份，直接写进生成的 texts.ts 与 locales；显示名另由作者填 */
 const TEMPLATE_TEXTS = {
   'zh-CN': {
-    commandDescription: '示例命令',
+    commandDescription: '示例指令',
     commandReply: '你好',
     infoLabel: '示例信息',
     tipLabel: '提示',
@@ -874,7 +874,7 @@ const COPY: Record<Language, Copy> = {
     forModel: '          // 给模型的说明与结果写成字符串，不进字典',
     toolDescription: '示例工具：返回问候语',
     handlerResult: '      // handler 返回 string 即纯文本结果；需要把图交给主模型时返回 { content, images }',
-    registerCommand: '    // 注册斜杠命令：权限声明与工具的一样（没写的只有 owner、要确认），这个示例谁都能用、不确认',
+    registerCommand: '    // 注册斜杠指令：权限声明与工具的一样（没写的只有 owner、要确认），这个示例谁都能用、不确认',
     registerPage: '    // 登记 WebUI 页面：组件、数据源与动作一次给出，出现在本插件详情里；登记随这次激活撤回',
     registerFrame: `    // 登记一个自带前端的 WebUI 页面：webui/ 里的静态网页在宿主画的隔离框架里显示，只能经宿主调这里声明的数据源与
     // 动作。出现在本插件详情里；登记随这次激活撤回`,
@@ -887,7 +887,7 @@ const COPY: Record<Language, Copy> = {
     loaded: '插件已加载',
     capabilities: {
       tool: '注册 AI 工具',
-      command: '注册斜杠命令',
+      command: '注册斜杠指令',
       page: 'WebUI 页面',
       frame: 'WebUI 页面，自带前端（见下文「插件前端」）',
       sessionFields: '按会话读可按会话设的配置项',
@@ -986,7 +986,7 @@ ${
 // reads them through the session settings reader`,
     prominence: `    // prominence is how prominent it is: composer sits next to the input box, common comes first in the settings, advanced goes
     // under Advanced. Without appliesTo it applies to every kind of session; write it only for some, such as appliesTo: ['room']
-    // (owner is the owner's sessions in the WebUI and terminal, room is groups and private chats, task is subtasks)`,
+    // (owner is the owner's sessions in the WebUI and terminal, room is groups and private chats, task is child sessions)`,
     greeting: 'Hello',
     fieldsWithTool: `    // Per-session settings: call fields() once in apply to register them with session settings (withdrawn with this
     // activation, added automatically when session settings comes online later) and get a reader. Session settings is an

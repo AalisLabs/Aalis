@@ -20,8 +20,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话没有窗口：它的 id 由会话管理给，记录里没有出生平台与聊天窗口，平台适配器按记录认领时不认领它，出站不交给平台。
-// 父会话靠子任务的结果与提醒拿到结果，WebUI 经会话服务的时间线看子会话。此前子会话的 id 是「父会话 id::随机串」：群里建的
-// 子任务，她的回复由 onebot 按 id 里的账号认领，目标拆成「群号::随机串」发出。本地启动一个假的 OneBot 实现端。
+// 父会话靠子代理的结果与提醒拿到结果，WebUI 经会话服务的时间线看子会话。此前子会话的 id 是「父会话 id::随机串」：群里建的
+// 子会话，她的回复由 onebot 按 id 里的账号认领，目标拆成「群号::随机串」发出。本地启动一个假的 OneBot 实现端。
 // ════════════════════════════════════════════════════════════
 
 type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
@@ -104,9 +104,9 @@ async function boot() {
 }
 
 describe('子会话的出站不交给平台', () => {
-  it('群里建的子任务：她的回复不交给 onebot，不往群里发；群本身照常发', async () => {
+  it('群里建的子会话：她的回复不交给 onebot，不往群里发；群本身照常发', async () => {
     const t = await boot();
-    const child = await t.sm.createChildSession(GROUP, { name: '<子任务>' });
+    const child = await t.sm.createChildSession(GROUP, { name: '<子会话>' });
 
     expect(await (await t.send(GROUP)).delivery).toEqual({ ok: true });
     expect((await t.send(child.id)).delivery).toBeUndefined();

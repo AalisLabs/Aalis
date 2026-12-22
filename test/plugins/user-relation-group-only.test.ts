@@ -98,11 +98,11 @@ describe('plugin-user-relation：仅在群聊中注入按会话记下的多方�
     { id: CHILD, parentId: GROUP, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 },
   ];
 
-  it('多方房间注入（第三方平台的、owner 从 WebUI 插话的、群里的子任务）：消息不带群号也注入', async () => {
+  it('多方房间注入（第三方平台的、owner 从 WebUI 插话的、群里的子会话）：消息不带群号也注入', async () => {
     const injects = await boot(TABLE);
     expect(await injects(FORUM_ROOM), '第三方平台的多方房间').toBe(true);
     expect(await injects(GROUP, { platform: 'webui', userId: 'console' }), 'owner 从 WebUI 往群房间插话').toBe(true);
-    expect(await injects(CHILD), '群里的子任务').toBe(true);
+    expect(await injects(CHILD), '群里的子会话').toBe(true);
   });
 
   it('一对一窗口与 WebUI 会话不注入：消息带了群号与类型名也不算', async () => {

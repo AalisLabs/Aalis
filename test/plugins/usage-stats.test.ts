@@ -135,7 +135,7 @@ async function seed(stack: Awaited<ReturnType<typeof start>>) {
   await stack.record(OCT_5, {
     provider: 'other-llm',
     model: 'b',
-    purpose: '子任务',
+    purpose: '子代理',
     inputTokens: 300_000,
     cachedTokens: 0,
     outputTokens: 30_000,
@@ -159,7 +159,7 @@ describe('plugin-usage-stats', () => {
       ['对话', 'a'],
       ['摘要', 'a'],
       ['识图', 'b'],
-      ['子任务', 'b'],
+      ['子代理', 'b'],
     ]);
     expect(lines[0]).toEqual({
       at: SEP_28.getTime(),

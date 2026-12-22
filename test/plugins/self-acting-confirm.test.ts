@@ -25,11 +25,11 @@ import { passingReach } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子代理的建、改设置、删，
-// 编排的定义、跑、删（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。停本会话的后台任务 0 级、不确认，谁的一轮都
-// 停得了。只看不改的（等子代理、列会话、列编排、看运行记录、看定时任务）定 2 级、不确认。定时任务的建、停、启、删按目标会话与任务的主人判（见 scheduler-scope.test.ts），
+// 工作流的定义、跑、删（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。停本会话的后台任务 0 级、不确认，谁的一轮都
+// 停得了。只看不改的（等子代理、列会话、列工作流、看运行记录、看定时任务）定 2 级、不确认。定时任务的建、停、启、删按目标会话与任务的主人判（见 scheduler-scope.test.ts），
 // 这里经真守卫核任务的主人那一层：动自己建的范围内 0 级，动别人建的范围外只有 owner、要确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
-// 真工具注册表、权限插件、子代理（含编排）与定时任务插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排
+// 真工具注册表、权限插件、子代理（含工作流）与定时任务插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；工作流
 // 定义的写与删另交判定，触及用放行一切、照常经执行守卫的替身。缺省不装
 // 审批服务，要审批的调用一律被拒、不生效；要出卡的用例另装审批替身：记下请求，一律由 OWNER 批准。
 // ════════════════════════════════════════════════════════════
@@ -40,7 +40,7 @@ const MEMBER = { platform: 'onebot', userId: '30001' };
 const PARENT = 'onebot:parent';
 const CHILD = 'onebot:parent::child';
 const WF = 'zz-wf';
-/** 每个用例开始前已经存着的编排 WF：被拒的调用不能改它、删它、跑它 */
+/** 每个用例开始前已经存着的工作流 WF：被拒的调用不能改它、删它、跑它 */
 const STORED = `id: ${WF}
 name: 原有
 trigger:
@@ -202,7 +202,7 @@ async function boot(
   const running = (taskId: string) =>
     host.backgroundTasks.use.list().find(task => task.id === taskId)?.status === 'running';
   const jobs = () => (host.services.use.get(scheduler) as SchedulerService).getJobs();
-  /** 存着的编排与运行历史，owner 经列编排、看运行记录两个工具读 */
+  /** 存着的工作流与运行历史，owner 经列工作流、看运行记录两个工具读 */
   const workflows = async () =>
     (await call('workflow_list', {}, OWNER)).workflows as Array<{ id: string; nodeCount: number }>;
   const runs = async () => (await call('workflow_get_runs', {}, OWNER)).runs as unknown[];
@@ -214,7 +214,7 @@ async function boot(
 type Booted = Awaited<ReturnType<typeof boot>>;
 
 /**
- * who 调一次 name，被拒、原因含 reason，什么都没做：存着的编排 WF 与 owner 发起的后台任务原样不动，替身没被调用，没有定时任务
+ * who 调一次 name，被拒、原因含 reason，什么都没做：存着的工作流 WF 与 owner 发起的后台任务原样不动，替身没被调用，没有定时任务
  * 与运行
  */
 async function expectRefused(
@@ -266,8 +266,10 @@ describe('owner 的一轮', () => {
 
     await s.call('workflow_define', { yaml: YAML }, OWNER);
     expect((await s.workflows()).map(w => w.nodeCount)).toEqual([1]);
-    expect((await s.call('workflow_run', { id: WF }, OWNER)).status, '编排里的步骤按定义者（owner）跑').toBe('success');
-    expect(s.did.at(-1), '工具节点在编排的锚会话里调').toBe(`anchor ${WF}`);
+    expect((await s.call('workflow_run', { id: WF }, OWNER)).status, '工作流里的步骤按定义者（owner）跑').toBe(
+      'success',
+    );
+    expect(s.did.at(-1), '工具节点在工作流的锚会话里调').toBe(`anchor ${WF}`);
     expect((await s.call('workflow_remove', { id: WF }, OWNER)).ok).toBe(true);
     expect(await s.workflows()).toEqual([]);
   });
@@ -294,7 +296,7 @@ describe('别人的一轮', () => {
   it.each(OWNER_CONFIRM)('2 级群友调 %s：只有 owner，owner 关掉了确认也被拒、不生效', async (name, args) => {
     const s = await boot(CONFIRM_OFF);
     s.setLevel(MEMBER, 2);
-    await expectRefused(s, name, args, MEMBER, `"tool:${name}" ${OWNER_ONLY}`);
+    await expectRefused(s, name, args, MEMBER, `「tool:${name}」${OWNER_ONLY}`);
   });
 });
 
@@ -365,7 +367,7 @@ describe('只看不改的：2 级、不确认', () => {
   it.each(READ_ONLY)('%s：1 级被拒，2 级群友调照常', async (name, args) => {
     const s = await boot();
     s.setLevel(MEMBER, 1);
-    expect(String((await s.call(name, args, MEMBER)).error)).toContain(`"tool:${name}" 需等级 2`);
+    expect(String((await s.call(name, args, MEMBER)).error)).toContain(`「tool:${name}」需等级 2`);
     s.setLevel(MEMBER, 2);
     expect((await s.call(name, args, MEMBER)).error).toBeUndefined();
   });

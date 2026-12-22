@@ -242,7 +242,7 @@ export function registerPdfTools(
         path,
         pages: state.pdfDoc.getPageCount(),
         size: pdfBytes.length,
-        message: `PDF 已保存: ${path}`,
+        message: `PDF 已保存：${path}`,
       });
     },
   });
@@ -274,7 +274,7 @@ export function registerPdfTools(
     sandboxed: true,
     async handler(args, ctx) {
       const { inputPath, outputDir } = args as { inputPath: string; outputDir?: string };
-      if (!proc.present) throw new Error('PDF 转换需要 process 服务，请启用 @aalis/plugin-process-local。');
+      if (!proc.present) throw new Error('没有进程服务，转换不了 PDF，请启用 @aalis/plugin-process-local');
       // 写许可只认批过的路径，输出目录和文件都要随命令一起交判定。
       const credential = await local.reach.forCall(ctx);
       const { sessionTmp } = credential;
@@ -319,11 +319,11 @@ export function registerPdfTools(
           throw new Error('未生成 PDF');
         ctx.signal?.throwIfAborted();
         const pdf = await files.writeFile(join(outDirLocal, targetName), bytes);
-        return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF: ${pdf}` });
+        return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF：${pdf}` });
       } catch (e) {
         if (ctx.signal?.aborted) throw new Error('PDF 转换已中止');
         const detail = e instanceof Error ? e.message : String(e);
-        throw new Error(`PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误: ${detail}`);
+        throw new Error(`PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误：${detail}`);
       } finally {
         // 删不掉临时目录不改这次的结果：PDF 已写好的照回成功，转换失败的照回原因
         await files.delete(staging).catch((e: unknown) => {

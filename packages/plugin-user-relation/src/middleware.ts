@@ -127,11 +127,11 @@ async function buildBlock(
       lines.push('## 最近热点（全局）');
       for (const ev of hotEvents) {
         const sum = ev.summary ? ` — ${truncate(ev.summary, 40)}` : '';
-        lines.push(`- 事件: ${ev.title}${sum}`);
+        lines.push(`- 事件：${ev.title}${sum}`);
       }
       for (const ent of hotEntities) {
         const sum = ent.summary ? ` — ${truncate(ent.summary, 40)}` : '';
-        lines.push(`- 实体: ${ent.name} [${ent.entityKind}]${sum}`);
+        lines.push(`- 实体：${ent.name} [${ent.entityKind}]${sum}`);
       }
     }
   }
@@ -210,7 +210,7 @@ function personSection(
       const category = ev.category ? ` [${ev.category}]` : '';
       const summary = ev.summary ? `：${truncate(ev.summary, 60)}` : '';
       const tierTag = importanceTag(ev.lastPageRank, ev.lastPageRankAt, ev.weight, ev.lastReinforcedAt);
-      const aliasTag = ev.aliases && ev.aliases.length > 0 ? `（别名: ${ev.aliases.slice(0, 2).join('/')}）` : '';
+      const aliasTag = ev.aliases && ev.aliases.length > 0 ? `（别名：${ev.aliases.slice(0, 2).join('/')}）` : '';
       lines.push(`- ${ev.title}${aliasTag}${category}${tierTag} — ${role}${sentiment}${summary}`);
       // 其他参与者
       const others = [...(othersByEventId.get(ev.id)?.values() ?? [])].sort((a, b) => b.weight - a.weight);
@@ -224,7 +224,7 @@ function personSection(
           return `${label}(${e.role}${s ? `,${s}` : ''})`;
         });
         const tail = overflow > 0 ? ` +${overflow} 人` : '';
-        lines.push(`  └ 参与者: ${parts.join(', ')}${tail}`);
+        lines.push(`  └ 参与者：${parts.join(', ')}${tail}`);
       }
       // Hub 事件：该事件 part-of 一个 global hub → 暴露 hub 与其他兄弟子事件
       for (const pe of partOfEdges) {
@@ -235,8 +235,8 @@ function personSection(
           .filter(e => e.toEventId === hub.id && e.fromEventId !== ev.id)
           .slice(0, 3)
           .map(e => eventById.get(e.fromEventId)!.title);
-        const siblingTxt = siblings.length > 0 ? `；兄弟会话事件: ${siblings.join('、')}` : '';
-        lines.push(`  └ 所属跨会话话题: ${hub.title}${siblingTxt}`);
+        const siblingTxt = siblings.length > 0 ? `；兄弟会话事件：${siblings.join('、')}` : '';
+        lines.push(`  └ 所属跨会话话题：${hub.title}${siblingTxt}`);
       }
     }
     lines.push('');
@@ -264,7 +264,7 @@ function personSection(
       const ent = entityById.get(edge.toEntityId)!;
       const s = edge.sentiment ? ` / ${edge.sentiment}` : '';
       const tier = importanceTag(ent.lastPageRank, ent.lastPageRankAt, ent.weight, ent.lastReinforcedAt);
-      const aliasTag = ent.aliases && ent.aliases.length > 0 ? `（别名: ${ent.aliases.slice(0, 2).join('/')}）` : '';
+      const aliasTag = ent.aliases && ent.aliases.length > 0 ? `（别名：${ent.aliases.slice(0, 2).join('/')}）` : '';
       lines.push(`- ${ent.name}${aliasTag} [${ent.entityKind}]${tier} — ${edge.role}${s}`);
     }
     lines.push('');
@@ -301,7 +301,7 @@ function personSection(
           .filter(e => e.fromPersonId === otherId && e.role !== 'mentioned' && selfEntIds.has(e.toEntityId))
           .slice(0, 3)
           .map(e => entityById.get(e.toEntityId)!.name);
-        const sharedTxt = sharedEntities.length > 0 ? `；共同关注: ${sharedEntities.join('、')}` : '';
+        const sharedTxt = sharedEntities.length > 0 ? `；共同关注：${sharedEntities.join('、')}` : '';
         lines.push(`- ${label} 共现 ${v.count} 次（如：${sampleTitles}）${sharedTxt}`);
       }
     }

@@ -77,7 +77,7 @@ function phaseProbe(read: (sessionId: string) => unknown) {
 }
 
 describe('网关等收录', () => {
-  it('新群第一条消息（适配器找或建之后交出）进入指令相位时建档已落定、带聊天窗口；平台档开 system、平台类型档 onebot · group 不开时第一轮拿不到 system', async () => {
+  it('新群第一条消息（适配器找或建之后交出）进入指令相位时建档已落定、带聊天窗口；平台档开 system、平台类型档 onebot（group）不开时第一轮拿不到 system', async () => {
     const tools = fieldsPlugin('zz-tools', SCHEMA);
     const slow = slowAdapter();
     // 网关不等收录的话，指令相位会先于建档落定（所属实例的解析卡在认领上）
@@ -254,7 +254,7 @@ describe('recordInbound', () => {
     const slow = slowAdapter();
     const { sm } = await setup(slow.adapter);
     const parent = await sm.createSession({}, { createdFrom: 'webui' });
-    const child = await sm.createChildSession(parent.id, { name: '<子任务>' });
+    const child = await sm.createChildSession(parent.id, { name: '<子会话>' });
     await sm.recordInbound({ ...fromGroup(child.id), platform: 'webui' });
     expect(slow.counter.claims).toBe(0);
   });

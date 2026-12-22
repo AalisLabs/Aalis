@@ -1227,7 +1227,7 @@ describe('落盘', () => {
     expect(w.tasks.output('bg_old_1')).toEqual({ text: '', end: 0, truncated: false });
   });
 
-  it('宿主写的中断原因是文字对象：落盘，重启读回仍在；交给模型的是原文', async () => {
+  it('宿主写的被打断的原因是文字对象：落盘，重启读回仍在；交给模型的是原文', async () => {
     const w = world();
     const store = memoryStore();
     await w.tasks.restore(ownView(store.service, 'tools'));
@@ -1246,7 +1246,7 @@ describe('落盘', () => {
     ]);
   });
 
-  it('中断原因是文字对象时参数截到 200 字再落盘', async () => {
+  it('被打断的原因是文字对象时参数截到 200 字再落盘', async () => {
     const w = world();
     const store = memoryStore();
     await w.tasks.restore(ownView(store.service, 'tools'));
@@ -1355,7 +1355,7 @@ describe('结束通知', () => {
   const cases: Array<{ name: string; ctx: Partial<ToolCallRequest>; fromTurn: FromTurn }> = [
     { name: 'owner 的 WebUI 回合（这一轮的人是发言者）', ctx: {}, fromTurn: ownerHand },
     {
-      name: '子任务回合（这一轮的人是派它的那一轮的，userId 为 parent:<id>）',
+      name: '子代理回合（这一轮的人是派它的那一轮的，userId 为 parent:<id>）',
       ctx: { userId: `parent:${OTHER}`, people: [owner], inbound: { source: 'subtask' } },
       fromTurn: { platform: 'webui', userId: `parent:${OTHER}`, people: [owner], source: 'subtask' },
     },

@@ -218,7 +218,7 @@ function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): 
     logger.use.warn(
       cfg.confirmRealMoney
         ? '注意：OKX 处于实盘模式，模型可用真实资金下单、撤单、策略委托与资金划转，请确认这是本意。'
-        : 'OKX 处于实盘(demo:false)但未设 confirmRealMoney:true，已禁用交易/策略/划转工具（仅保留查询）。',
+        : 'OKX 处于实盘(demo:false)但未设 confirmRealMoney:true，已停用交易/策略/划转工具（仅保留查询）。',
     );
   }
   if (cfg.enableTrading && tradingArmed) registerTradeTools(reg, modeLabel, pageLimit);

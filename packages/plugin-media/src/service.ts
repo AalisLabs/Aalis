@@ -777,7 +777,7 @@ export class MediaServiceImpl implements MediaService {
             item.cap = 'audio';
             if (text) result.success++;
             else if (waits) unrecognized = true;
-            // 空响应不等于“非语音”：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
+            // 空响应不等于「非语音」：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
             item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
             result.outcomes.set(i, { text: item.description });
           } else if (waits) {

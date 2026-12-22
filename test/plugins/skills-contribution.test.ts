@@ -217,7 +217,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     const block = loaded.find(activationOf('alpha'));
     expect(block).toBeDefined();
     const content = String(block?.content ?? '');
-    expect(content).toContain('Skill 已激活: alpha');
+    expect(content).toContain('Skill 已激活：alpha');
     expect(content).toContain('ALPHA-BODY-步骤一');
 
     // 激活块落 knowledge 槽：在 IDN(identity) 之后、CX(context) 之前
@@ -259,7 +259,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
 
   it('未知技能名 load_skill 报不存在，且不产生激活块', async () => {
     const { assembly, load } = await setup({}, { skills: [ALPHA] });
-    expect((await load('nope', 's-1')).error).toBe('skill "nope" 不存在');
+    expect((await load('nope', 's-1')).error).toBe('skill「nope」不存在');
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
@@ -289,9 +289,9 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
     const content = String(messages.find(activationOf('alpha'))?.content ?? '');
-    expect(content).toContain('scripts/: run.sh（可用 exec 执行）');
-    expect(content).toContain('references/: api.md');
-    expect(content).toContain('assets/: tpl.json');
+    expect(content).toContain('scripts/：run.sh（可用 exec 执行）');
+    expect(content).toContain('references/：api.md');
+    expect(content).toContain('assets/：tpl.json');
     expect(content).toContain('LICENSE.txt');
     expect(content, '位置给真实路径').toContain(`附属资源（位于 ${join(dir, 'alpha')}）`);
   });

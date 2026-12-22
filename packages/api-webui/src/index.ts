@@ -232,7 +232,7 @@ export type AttentionItem =
 
 // ----- 管理面推送 -----
 //
-// 会话之外的推送走 WebUI 的 WebSocket 端点 `/admin`，与会话协议的 `/session` 分开，认证相同（cookie 里的 token）。
+// 会话之外的推送走 WebUI 的 WebSocket 端点 `/admin`，与会话协议的 `/session` 分开，认证相同（cookie 里的登录口令）。
 // 每个文本帧是一个 JSON 对象，`type` 区分种类。服务端不校验自己发出的帧，前端照它实现。
 
 /**

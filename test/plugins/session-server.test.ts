@@ -613,7 +613,7 @@ describe('会话列表', () => {
     const child = await sm.createChildSession(root.id, { name: '子' });
     const grandchild = await sm.createChildSession(child.id, { name: '孙' });
     await openRoom(sm, 'onebot:10000:group:1', '群');
-    const roomChild = await sm.createChildSession(roomOf(sm, 'onebot:10000:group:1'), { name: '群里的子任务' });
+    const roomChild = await sm.createChildSession(roomOf(sm, 'onebot:10000:group:1'), { name: '群里的子会话' });
     const c = client(server());
     await c.init();
 

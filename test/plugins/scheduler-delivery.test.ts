@@ -84,7 +84,7 @@ async function boot(jobs: unknown[] = [], mem = memoryStorage()) {
   return { app, pages, messages, mem, host, service, handlers, createPeriodic, svc: service() };
 }
 
-it('任务里的指令只在内容是人写下的时候执行：配置文件里的、计划任务页建的与改过的声明 ownerApproved，她用工具建的与服务没写明的不声明；重载之后一样', async () => {
+it('任务里的指令只在内容是人写下的时候执行：配置文件里的、定时任务页建的与改过的声明 ownerApproved，她用工具建的与服务没写明的不声明；重载之后一样', async () => {
   const owner = { platform: 'webui', userId: 'console' };
   const { app, pages, host, handlers, service } = await boot([{ ...basic, name: '配置里的', interval: 3600 }]);
   const approved: Record<string, boolean | undefined> = {};
@@ -380,7 +380,7 @@ it('一次性任务投递时存储中已写好执行记录', async () => {
   expect(seen).toEqual([soon]);
 });
 
-it('从未执行过的禁用一次性任务手动执行后不再在表上', async () => {
+it('从未执行过的停用一次性任务手动执行后不再在表上', async () => {
   const { svc, messages } = await boot();
   svc.addJob({ ...basic, runAt: soon, enabled: false });
   await svc.triggerJob('probe');
@@ -431,7 +431,7 @@ it('同时省略任务名与会话时默认会话应使用最终的任务名', a
   expect(job.sessionId).toBe(`scheduler::${job.name}`);
 });
 
-it('禁用着的任务不能在页面报恢复成功后仍没有定时器', async () => {
+it('停用着的任务不能在页面报恢复成功后仍没有定时器', async () => {
   const { svc, pages, messages } = await boot();
   svc.addJob({ ...basic, interval: 5, enabled: false });
   const result = await pages.act('scheduler', 'resumeJob', { rowKey: 'probe' });
@@ -640,7 +640,7 @@ it('存档省略 enabled 时仍按默认启用执行', async () => {
   expect(messages).toEqual(['first']);
 });
 
-it('禁用的固定间隔任务不占用定时器', async () => {
+it('停用的固定间隔任务不占用定时器', async () => {
   const { svc } = await boot();
   const before = vi.getTimerCount();
   svc.addJob({ ...basic, interval: 5, enabled: false });
@@ -719,7 +719,7 @@ it.each([
   expect(edited).toMatchObject({ content: 'second', timeZone, nextRun: control.nextRun });
 });
 
-it('禁用的一次性任务按页面原值编辑只改正文，仍禁用且未暂停', async () => {
+it('停用的一次性任务按页面原值编辑只改正文，仍停用且未暂停', async () => {
   const { pages, svc, messages } = await boot();
   svc.addJob({ ...basic, enabled: false, runAt: soon });
   const [{ runAt, sessionId, platform, enabled, paused }] = await pages.data<Array<Record<string, unknown>>>(
@@ -842,7 +842,7 @@ it('一次性任务即使存档带有周期投递时间也要投递一次并撤�
   expect(JSON.parse(mem.files.get(path)!).jobs).toEqual([]);
 });
 
-it('计划任务页把限频周期任务保存为一次性任务时不写入周期投递时间', async () => {
+it('定时任务页把限频周期任务保存为一次性任务时不写入周期投递时间', async () => {
   const { createPeriodic, svc, mem, pages, messages } = await boot();
   await createPeriodic();
   await svc.triggerJob(basic.name);

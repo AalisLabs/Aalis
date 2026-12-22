@@ -87,9 +87,9 @@ export class DocSessionManager {
   require(id: string, expectedType?: DocType): DocSession {
     const session = this.sessions.get(id);
     if (!session)
-      throw new Error(`文档不存在或已过期（30 分钟未操作或超过 50 份时释放最久未访问的文档）；请重新 create: ${id}`);
+      throw new Error(`文档不存在或已过期（30 分钟未操作或超过 50 份时释放最久未访问的文档）；请重新 create：${id}`);
     if (expectedType && session.type !== expectedType) {
-      throw new Error(`文档类型不匹配: 期望 ${expectedType}，实际 ${session.type}`);
+      throw new Error(`文档类型不匹配：期望 ${expectedType}，实际 ${session.type}`);
     }
     if (session.saving) throw new Error('文档正在保存，不能编辑或重复保存');
     return session;

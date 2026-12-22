@@ -464,7 +464,7 @@ describe('/perm 与 /authority', () => {
     manager.setUserGroups({ platform: 'onebot', userId: '1' }, ['ops', 'search']);
     manager.setUserLevel({ platform: 'onebot', userId: '2' }, 1);
     config.set('authorityGroups', { ops: GROUPS.authorityGroups.ops });
-    expect(await runAs('onebot:1', 'authority')).toBe('您的等级：0\n所属权限组：ops、search（未定义）');
+    expect(await runAs('onebot:1', 'authority')).toBe('你的等级：0\n所属权限组：ops、search（未定义）');
     expect(await runCommand('authority', 'onebot:1')).toBe('onebot:1 的等级：0\n所属权限组：ops、search（未定义）');
     expect(await runCommand('authority', 'onebot:2')).toBe('onebot:2 的等级：1');
   });

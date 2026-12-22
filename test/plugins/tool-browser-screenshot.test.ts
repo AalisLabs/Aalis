@@ -161,7 +161,7 @@ describe('browser_screenshot 的交付形态', () => {
     expect(result.content.length).toBeLessThan(400);
   }, 60_000);
 
-  it('调用方只读 content（mcp-server / workflow）：存成会话附件返回 ref，仍不含 base64', async () => {
+  it('调用方只读 content（mcp-server / 工作流）：存成会话附件返回 ref，仍不含 base64', async () => {
     const pageId = await navigate();
     const raw = (await handlers.browser_screenshot({ pageId }, toolContext({ sessionId: 's' }))) as string;
     const out = JSON.parse(raw);

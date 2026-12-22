@@ -205,12 +205,12 @@ describe('工具的设置页', () => {
     const removed = await pages.act('tools', 'deleteTool', { rowKey: shared });
     expect(toSource(removed)).toEqual({
       status: 500,
-      body: { error: '删除工具文件夹失败 /zz/global/zz_shared: EACCES: permission denied, remove zz_shared' },
+      body: { error: '删除工具文件夹失败 /zz/global/zz_shared：EACCES: permission denied, remove zz_shared' },
     });
     const promoted = await pages.act('tools', 'promoteTool', { rowKey: proj });
     expect(toSource(promoted)).toEqual({
       status: 500,
-      body: { error: '提升工具 zz_proj 失败: EACCES: permission denied, promote zz_proj' },
+      body: { error: '提升工具 zz_proj 失败：EACCES: permission denied, promote zz_proj' },
     });
     expect(await pages.data('tools', 'tools')).toHaveLength(3);
   });

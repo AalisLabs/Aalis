@@ -30,7 +30,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-/** 起调度器，换上假时钟，经计划任务页新建一次性任务 name，runAt 是此刻往后 delay 毫秒；started 收下开始执行的任务名 */
+/** 起调度器，换上假时钟，经定时任务页新建一次性任务 name，runAt 是此刻往后 delay 毫秒；started 收下开始执行的任务名 */
 async function oneShot(name: string, delay: number) {
   const app = new App({ logger: silentLogger() });
   provideEvents(app);
@@ -38,7 +38,7 @@ async function oneShot(name: string, delay: number) {
   host.provide.use(storage, memoryStorage().service as never);
   host.provide.use(cronEngine, cronEngineStub);
   await provideSchedulerDeps(app);
-  // 计划任务页的「新建」经 webui-server 的真实登记表调用
+  // 定时任务页的「新建」经 webui-server 的真实登记表调用
   const pages = pageHost();
   host.provide.use(webuiServer, pages.service);
   await app.plugins.register(toolsPlugin, {});

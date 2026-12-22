@@ -1751,7 +1751,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
       if (!system.includes('实体消歧')) return { content: '' };
       const user = String(request.messages[1]?.content ?? '');
       // 题面里 A、B 的先后由整理定：父是类型为 work 的那一个
-      const parentIsA = user.indexOf('类型: work') < user.indexOf('类型: topic');
+      const parentIsA = user.indexOf('类型：work') < user.indexOf('类型：topic');
       return { content: `{"verdict": "hierarchy", "parent": "${parentIsA ? 'A' : 'B'}", "reason": "子部分"}` };
     });
 
@@ -3132,7 +3132,7 @@ it('随机实体的层级候选与逐对匹配的结果和顺序一致，跳过�
   const actual: string[][] = [];
   const models = stubLLM(async request => {
     for (const match of String(request.messages[1].content).matchAll(
-      /父实体: (.*?)（work） ← 子实体候选: (.*?)（work）/g,
+      /父实体：(.*?)（work） ← 子实体候选：(.*?)（work）/g,
     ))
       actual.push([match[1], match[2]]);
     return { content: '[]' };

@@ -189,10 +189,10 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
       throw error;
     };
     expect(await call('http_request', { url, method: 'post', body: 'x' })).toEqual({
-      error: `请求失败: fetch failed${MAYBE}`,
+      error: `请求失败：fetch failed${MAYBE}`,
     });
     for (const method of [undefined, 'GET', 'HEAD', 'OPTIONS']) {
-      expect(await call('http_request', { url, method })).toEqual({ error: '请求失败: fetch failed' });
+      expect(await call('http_request', { url, method })).toEqual({ error: '请求失败：fetch failed' });
     }
   });
 
@@ -215,7 +215,7 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
       throw error;
     };
     expect(await call('http_request', { url, method: 'POST', body: 'x' })).toEqual({
-      error: `请求失败: ${error.message}`,
+      error: `请求失败：${error.message}`,
     });
   });
 
@@ -226,7 +226,7 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
   ])('参数不对、请求没有开始（%s）：只报失败', async (_label, wrong) => {
     vi.spyOn(net, 'fetchUntrusted').mockImplementation((to, init) => fetch(to, init));
     const out = await call('http_request', { url, method: 'POST', body: 'x', ...wrong });
-    expect(out.error).toMatch(/^请求失败: /);
+    expect(out.error).toMatch(/^请求失败：/);
     expect(out.error).not.toContain('可能已经执行');
   });
 
@@ -239,7 +239,7 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
   it('PUT 发出后到时：写明对方可能已经执行', async () => {
     vi.spyOn(net, 'fetchUntrusted').mockImplementation(silent);
     const out = await call('http_request', { url, method: 'PUT', body: 'x', timeout: 20 });
-    expect(out.error).toMatch(/^请求失败: .*timeout/);
+    expect(out.error).toMatch(/^请求失败：.*timeout/);
     expect(out.error).toContain(MAYBE);
   });
 
@@ -248,7 +248,7 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
     const stop = new AbortController();
     const pending = call('http_request', { url, method: 'DELETE' }, stop.signal);
     stop.abort(new TextError(networkText('localName', { host: 'localhost' })));
-    expect((await pending).error).toMatch(/^请求失败: 拒绝访问本机.*（对方可能已经执行，先查再决定要不要重发）$/);
+    expect((await pending).error).toMatch(/^请求失败：拒绝访问本机.*（对方可能已经执行，先查再决定要不要重发）$/);
   });
 
   it.each<[string, () => Response, string]>([

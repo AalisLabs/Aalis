@@ -1764,7 +1764,7 @@ function runAdapter(caps: Caps): void {
       await sendAction(connectionAs(selfId), 'set_friend_add_request', { flag, approve, remark: remark ?? '' });
       if (pendingFriendRequests.get(key) === flag) pendingFriendRequests.delete(key);
       return approve
-        ? `已同意 ${userId} 的好友申请${remark ? `，备注: ${remark}` : ''}`
+        ? `已同意 ${userId} 的好友申请${remark ? `，备注：${remark}` : ''}`
         : `已拒绝 ${userId} 的好友申请`;
     },
 
@@ -1794,7 +1794,7 @@ function runAdapter(caps: Caps): void {
       if (pendingGroupRequests.get(key) === flag) pendingGroupRequests.delete(key);
       return approve
         ? `已同意 ${userId} 的${typeLabel}（群 ${groupId}）`
-        : `已拒绝 ${userId} 的${typeLabel}（群 ${groupId}）${reason ? `，理由: ${reason}` : ''}`;
+        : `已拒绝 ${userId} 的${typeLabel}（群 ${groupId}）${reason ? `，理由：${reason}` : ''}`;
     },
   } satisfies PlatformAdapter & Record<string, unknown>;
 
@@ -2866,7 +2866,7 @@ function runAdapter(caps: Caps): void {
       // 存储待处理的好友请求 flag
       pendingFriendRequests.set(friendRequestKey(req.selfId, req.userId), req.flag);
 
-      const commentPart = req.comment ? `，验证信息："${escapeMarkup(req.comment)}"` : '';
+      const commentPart = req.comment ? `，验证信息：「${escapeMarkup(req.comment)}」` : '';
       const content = `[系统通知] 用户 ${req.userId} 向我发出了好友申请${commentPart}。请决定是否同意，调用 onebot_handle_friend_request 工具处理（user_id="${req.userId}"）。`;
       const text = req.comment
         ? t('friendRequestWithComment', { user: req.userId, comment: req.comment })
@@ -2877,7 +2877,7 @@ function runAdapter(caps: Caps): void {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
       const groupPart = `群 ${req.groupId}`;
-      const commentPart = req.comment ? `，备注："${escapeMarkup(req.comment)}"` : '';
+      const commentPart = req.comment ? `，备注：「${escapeMarkup(req.comment)}」` : '';
       const said = { user: req.userId, group: req.groupId };
 
       if (req.subType === 'invite') {
@@ -3669,7 +3669,7 @@ function runAdapter(caps: Caps): void {
 
     if (said || delivered.length) {
       // 存档据此把送达的部分记进会话历史：正文只记发出了的各条（去掉的媒体标记、停下之后没发的不记），附件只交成功的快照，
-      // 失败的图片不能写成“已发送”历史。
+      // 失败的图片不能写成「已发送」历史。
       void events.use.emit('outbound:delivered', {
         ...msg,
         delivery: undefined,

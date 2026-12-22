@@ -179,11 +179,11 @@ export const layerLabel = (name: SessionLayerName): TextRef => SESSION_LAYERS.fi
 /** 会话设置不在（插件没装、没启用，或会话管理未启动）时的说法：读取器写不了，协议的设置方法回 unsupported */
 export const SETTINGS_ABSENT = t('settingsAbsent');
 
-/** 日志里点名一层的写法：层的称呼（原文）加选的是哪一份，如「平台类型档 onebot · group」「场所 <场所键>」 */
+/** 日志里点名一层的写法：层的称呼（原文）加选的是哪一份，如「平台类型档 onebot（group）」「场所 <场所键>」 */
 export function describeLayer(layer: SessionSettingsLayer): string {
   const label = toSource(layerLabel(layer.scope));
   if (layer.scope === 'platform') return `${label} ${layer.platform}`;
-  if (layer.scope === 'platformType') return `${label} ${layer.platform} · ${layer.type}`;
+  if (layer.scope === 'platformType') return `${label} ${layer.platform}（${layer.type}）`;
   if (layer.scope === 'place') return `${label} ${layer.key}`;
   return label;
 }

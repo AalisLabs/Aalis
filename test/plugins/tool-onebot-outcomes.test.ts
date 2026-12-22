@@ -270,7 +270,7 @@ describe('失败抛错', () => {
       },
       { getSentMessages: () => [{ messageId: '1', ts: 0, preview: '占位' }] },
     );
-    await expect(call('onebot_recall_self', { self_id: SELF })).rejects.toThrow(/^撤回失败：「占位」: <占位原话>$/);
+    await expect(call('onebot_recall_self', { self_id: SELF })).rejects.toThrow(/^撤回失败：「占位」：<占位原话>$/);
   });
 
   it('合并转发命中适配器缓存、节点超限截断过：结果头一行写明已截断', async () => {
@@ -297,7 +297,7 @@ describe('失败抛错', () => {
     const { call } = await withStub(async action => (action === 'get_forward_msg' ? unexpanded(data) : {}));
     expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发内容为空');
     data = [{ nickname: '甲', content: '消息' }];
-    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条:\n1. 甲: 消息');
+    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条：\n1. 甲: 消息');
     for (data of [null, { zz: 1 }]) {
       await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow('返回格式认不出');
     }
@@ -344,7 +344,7 @@ describe('合并转发里的图：get_image 给的地址原样交给识图', () 
       },
     );
     expect(await call('onebot_get_forward_msg', { id: 'f', limit: 1 })).toBe(
-      '合并转发共 2 条，以下显示前 1 条:\n1. a: [图片: 图述]',
+      '合并转发共 2 条，以下显示前 1 条：\n1. a: [图片: 图述]',
     );
     expect(sources).toEqual(['https://example.invalid/a.png']);
   });
@@ -1049,7 +1049,7 @@ describe('停下之后不再发出变更', () => {
       );
 
       await expect(Promise.resolve(call('onebot_recall_self', { count: 3 }, GROUP, ac.signal))).rejects.toThrow(
-        /^撤回失败：「一」: <delete_msg 的原话>；调用被停下，剩下的 2 条没撤$/,
+        /^撤回失败：「一」：<delete_msg 的原话>；调用被停下，剩下的 2 条没撤$/,
       );
       expect(actions).toEqual(['delete_msg']);
     });

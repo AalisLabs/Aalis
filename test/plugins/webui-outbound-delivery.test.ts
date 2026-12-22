@@ -231,7 +231,7 @@ describe('WebUI outbound delivery confirmation', () => {
     ).toEqual({ ok: false, error: diskFull });
   });
 
-  describe('IM rooms driven from WebUI belong to their own platform; subtasks belong to the archive', () => {
+  describe('IM rooms driven from WebUI belong to their own platform; child sessions belong to the archive', () => {
     const ROOM = 'onebot:123:private:456';
     /** WebUI 的会话：按字段认出，不看 id 的写法 */
     const MINE = 'zz:session-mine';
@@ -262,7 +262,7 @@ describe('WebUI outbound delivery confirmation', () => {
     it.each([
       'session-room-task',
       'session-mine-task',
-    ])('leaves subtask %s to the archive, which records it in the subtask history', async sessionId => {
+    ])('leaves child session %s to the archive, which records it in the child session history', async sessionId => {
       const without = await startWebui({ sessions, noArchive: true });
       expect(await without.send(image(sessionId, 'webui'))).toBeUndefined();
       const { send, saved } = await startWebui({ sessions });

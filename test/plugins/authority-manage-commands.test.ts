@@ -70,16 +70,16 @@ async function boot() {
 describe('/level、/perm 只有这一轮的人全是 owner 才改', () => {
   it('组员（组放行 command:*）敲 /level 给自己设 100 级、敲 /perm 把自己加进 admins：都拒，等级与组不动', async () => {
     const { run, record } = await boot();
-    expect(await run([MEMBER], 'level onebot:30000 100')).toBe('权限不足："command:level" 只限 owner');
-    expect(await run([MEMBER], 'perm onebot:30000 helpers admins')).toBe('权限不足："command:perm" 只限 owner');
+    expect(await run([MEMBER], 'level onebot:30000 100')).toBe('权限不足：「command:level」只限 owner');
+    expect(await run([MEMBER], 'perm onebot:30000 helpers admins')).toBe('权限不足：「command:perm」只限 owner');
     expect(record(MEMBER.userId)).toMatchObject({ level: 0, groups: ['helpers'] });
   });
 
   it('门槛覆盖把 /level 调到 1 级：1 级的人敲 /level 照样拒；owner 与别人同轮敲 /level、/perm 也拒', async () => {
     const { run, record } = await boot();
-    expect(await run([L1], 'level onebot:30001 9')).toBe('权限不足："command:level" 只限 owner');
-    expect(await run([OWNER, MEMBER], 'level onebot:30000 -1')).toBe('权限不足："command:level" 只限 owner');
-    expect(await run([OWNER, MEMBER], 'perm onebot:30000 admins')).toBe('权限不足："command:perm" 只限 owner');
+    expect(await run([L1], 'level onebot:30001 9')).toBe('权限不足：「command:level」只限 owner');
+    expect(await run([OWNER, MEMBER], 'level onebot:30000 -1')).toBe('权限不足：「command:level」只限 owner');
+    expect(await run([OWNER, MEMBER], 'perm onebot:30000 admins')).toBe('权限不足：「command:perm」只限 owner');
     expect(record(L1.userId)?.level).toBe(1);
     expect(record(MEMBER.userId)).toMatchObject({ level: 0, groups: ['helpers'] });
   });

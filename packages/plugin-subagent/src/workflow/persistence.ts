@@ -1,7 +1,7 @@
 // ============================================================
 // 运行历史（追加、按上限滚动）、once 触发记录与定义者记录：私有目录 pluginData:/subagent/workflow-runs.json（位置固定）。
-// 整份重写，经写链一次一个，不互相覆盖。文件形状：{ runs: [...], onceFired: { <编排 id>: <firedAt> },
-// definers: { <编排 id>: { people: ['平台:账号', …], sha256 } } }
+// 整份重写，经写链一次一个，不互相覆盖。文件形状：{ runs: [...], onceFired: { <工作流 id>: <firedAt> },
+// definers: { <工作流 id>: { people: ['平台:账号', …], sha256 } } }
 // ============================================================
 
 import type { TurnPeople, UserIdentity } from '@aalis/api-authority';
@@ -233,7 +233,7 @@ export class RunStore {
     this.writes.request();
   }
 
-  /** 删除 workflow 时一并清掉记录：同 id 重建视为新工作流，可再触发一次 once，也没有原来的定义者 */
+  /** 删除工作流时一并清掉记录：同 id 重建视为新工作流，可再触发一次 once，也没有原来的定义者 */
   forget(workflowId: string): void {
     if (this.onceFiredAt(workflowId) === undefined && this.definers[workflowId] === undefined) return;
     delete this.onceFired[workflowId];

@@ -160,7 +160,7 @@ async function run(caps: Caps): Promise<void> {
       name: `mcp:${spec.id}`,
       label: `MCP / ${spec.id}`,
       summary: t('serverGroupSummary', { id: spec.id }),
-      description: `通过 plugin-mcp-client 桥接的远端 MCP server "${spec.id}"`,
+      description: `通过 plugin-mcp-client 桥接的远端 MCP server「${spec.id}」`,
     });
   }
 
@@ -172,7 +172,7 @@ async function run(caps: Caps): Promise<void> {
         connectServer(caps, spec).catch(err => {
           if (caps.lifecycle.use.signal.aborted) return;
           const reason = err instanceof Error ? err.message : String(err);
-          caps.logger.use.error(`连接 MCP server "${spec.id}" 失败: ${reason}`);
+          caps.logger.use.error(`连接 MCP server「${spec.id}」失败: ${reason}`);
           caps.webui.use.notify({
             id: `connect:${spec.id}`,
             level: 'error',
@@ -274,7 +274,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
 
       const before = (servers[idx] as Record<string, unknown>) ?? {};
       if ((before.enabled !== false) === enabled) {
-        return JSON.stringify({ ok: true, message: `无变化：server "${id}" 当前 enabled=${enabled}` });
+        return JSON.stringify({ ok: true, message: `无变化：server「${id}」当前 enabled=${enabled}` });
       }
       const credential = await caps.reach.use.forCall(callCtx);
       const verdict = await credential.require([{ effect: 'write', path: caps.paths.use.config }], callCtx.approveFor);
@@ -294,11 +294,11 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
         return JSON.stringify({
           ok: true,
           message:
-            `已将 server "${id}" 设置为 enabled=${enabled}（${effect}）；` +
+            `已将 server「${id}」设置为 enabled=${enabled}（${effect}）；` +
             `写入配置文件失败：${err instanceof Error ? err.message : String(err)}。配置文件里仍是原值，重启或配置重新载入后可能回退`,
         });
       }
-      return JSON.stringify({ ok: true, message: `已将 server "${id}" 设置为 enabled=${enabled}，${effect}` });
+      return JSON.stringify({ ok: true, message: `已将 server「${id}」设置为 enabled=${enabled}，${effect}` });
     },
   });
 }
@@ -337,15 +337,15 @@ async function connectServer(caps: Caps, spec: ServerSpec): Promise<void> {
   signal.addEventListener('abort', onAbort, { once: true });
   try {
     await client.connect(transport, { signal: bridge.signal });
-    caps.logger.use.info(`MCP server "${spec.id}" 已连接 (${spec.command} ${spec.args.join(' ')})`);
+    caps.logger.use.info(`MCP server「${spec.id}」已连接 (${spec.command} ${spec.args.join(' ')})`);
 
     // 连接生命周期：激活关闭时关闭。握手跨 await，关闭可能已开始——迟到的清理仍会被执行
     caps.lifecycle.use.onDispose(async () => {
       try {
         await client.close();
-        caps.logger.use.info(`MCP server "${spec.id}" 已关闭`);
+        caps.logger.use.info(`MCP server「${spec.id}」已关闭`);
       } catch (err) {
-        caps.logger.use.debug(`关闭 MCP server "${spec.id}" 抛错（已忽略）:`, err);
+        caps.logger.use.debug(`关闭 MCP server「${spec.id}」抛错（已忽略）:`, err);
       }
     });
 
@@ -410,7 +410,7 @@ export async function bridgeClientToTools(
             err instanceof McpError &&
             (err.code === ErrorCode.RequestTimeout || err.code === ErrorCode.ConnectionClosed);
           const executed = unanswered ? '（可能已经执行，先查再决定要不要重发）' : '';
-          return JSON.stringify({ error: `MCP 调用 ${spec.id}/${t.name} 失败: ${msg}${executed}` });
+          return JSON.stringify({ error: `MCP 调用 ${spec.id}/${t.name} 失败：${msg}${executed}` });
         }
       },
     });
@@ -474,7 +474,7 @@ function formatToolResult(result: unknown, source: string, acceptsImages: boolea
   const body = parts.join('\n');
   // MCP server 可信不等于它回传的内容可信——抓取型 server（fetch/search）的返回体
   // 就是外部内容，同 http_request 一样套不可信边界。错误信息不是抓取内容，不套，按工具报失败的约定放进 error。
-  if (r.isError) return JSON.stringify({ error: `MCP 工具返回错误:\n${body}` });
+  if (r.isError) return JSON.stringify({ error: `MCP 工具返回错误：\n${body}` });
   const content = wrapUntrustedContent(body, `MCP ${source}`);
   return acceptsImages && images.length > 0 ? { content, images } : content;
 }

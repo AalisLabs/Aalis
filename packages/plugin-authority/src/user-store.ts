@@ -210,11 +210,11 @@ export class UserStore {
         for (const [key, record] of Object.entries(data.users)) {
           // 键是外来数据（文件可以手改）：拆不出身份的那条对不上任何人，权限页上也删不掉它
           if (!identityOfKey(key)) {
-            this.logger.warn(`users.json 里的键 "${key}" 不是「平台:用户 ID」，这条记录不载入，下次保存时不写回`);
+            this.logger.warn(`users.json 里的键「${key}」不是「平台:用户 ID」，这条记录不载入，下次保存时不写回`);
             continue;
           }
           if (typeof record !== 'object' || record === null || Array.isArray(record)) {
-            this.logger.warn(`users.json 里 "${key}" 的记录不是对象，不载入，下次保存时不写回`);
+            this.logger.warn(`users.json 里「${key}」的记录不是对象，不载入，下次保存时不写回`);
             continue;
           }
           // 字段同样是外来数据：等级要整数，备注与组名要非空字符串，不合的与不认的不载入
@@ -230,7 +230,7 @@ export class UserStore {
             } else bad.push(field);
           }
           for (const field of bad)
-            this.logger.warn(`users.json 里 "${key}" 的 ${field} 写得不对，写坏的部分不载入，下次保存时不写回`);
+            this.logger.warn(`users.json 里「${key}」的 ${field} 写得不对，写坏的部分不载入，下次保存时不写回`);
           if (hasContent(clean)) next.set(key, clean);
         }
         for (const key of new Set([...dirtyAtStart, ...this.dirtyKeys.keys()])) {

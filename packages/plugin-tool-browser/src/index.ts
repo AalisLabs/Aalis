@@ -166,7 +166,7 @@ function runBrowserTools(caps: Caps): void {
   const opening = new Set<{ owner: string; deleted: boolean; requested: boolean }>();
 
   /**
-   * 页面与登录态归打开它的根会话：子会话取根会话，与它共用。会话管理不在、会话不在会话表里（编排、mcp-server 等）时按调用所在的
+   * 页面与登录态归打开它的根会话：子会话取根会话，与它共用。会话管理不在、会话不在会话表里（工作流、mcp-server 等）时按调用所在的
    * 会话自己算，没有会话的调用为空串，只与同样没有会话的调用共用
    */
   function ownerOf(sessionId: string): string {
@@ -332,7 +332,7 @@ function runBrowserTools(caps: Caps): void {
       logger.debug(`下载 Chrome 的输出:\n${result.stdout}${result.stderr}`);
       if (result.code !== 0) {
         const detail = result.stderr || `退出码 ${result.code}，信号 ${result.signal}`;
-        throw new Error(`下载 Chrome 失败: ${detail.slice(-CLI_STDERR_TAIL)}`);
+        throw new Error(`下载 Chrome 失败：${detail.slice(-CLI_STDERR_TAIL)}`);
       }
       return result.stdout;
     }).catch((err: unknown) => {
@@ -396,7 +396,7 @@ function runBrowserTools(caps: Caps): void {
         config.sandbox && err instanceof ChromiumLaunchError
           ? '；若是沙箱不可用（如 Linux 上以 root 运行、容器里），可在浏览器工具的配置里关掉「Chromium 沙箱」（sandbox）'
           : '';
-      throw new Error(`浏览器启动失败: ${msg}${sandboxHint}`);
+      throw new Error(`浏览器启动失败：${msg}${sandboxHint}`);
     }
   }
 
@@ -689,7 +689,7 @@ function runBrowserTools(caps: Caps): void {
             selector
               ? slot.page.evaluate((sel: string) => {
                   const el = document.querySelector(sel) as HTMLElement | null;
-                  if (!el) throw new Error(`未找到元素: ${sel}`);
+                  if (!el) throw new Error(`未找到元素：${sel}`);
                   return el.innerText ?? el.textContent;
                 }, selector)
               : slot.page.evaluate(bodyText),
@@ -777,7 +777,7 @@ function runBrowserTools(caps: Caps): void {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
           // 页面响应按键时可能把选择器和焦点一起移走，始终核对最初的元素。
           const target = await send('$', () => slot.page.$(selector));
-          if (!target) throw new Error(`未找到元素: ${selector}`);
+          if (!target) throw new Error(`未找到元素：${selector}`);
           const prepare = async (action: 'selectAll' | 'focus' | 'check') => {
             callCtx.signal?.throwIfAborted();
             await target.evaluate((el, mode) => {
@@ -883,7 +883,7 @@ function runBrowserTools(caps: Caps): void {
           );
           callCtx.signal?.throwIfAborted();
           if (deleted) throw new Error('会话已删除');
-          if (!buffer) return JSON.stringify({ error: `未找到元素: ${selector}` });
+          if (!buffer) return JSON.stringify({ error: `未找到元素：${selector}` });
           slot.lastAccess = Date.now();
           const png = Buffer.from(buffer);
           const url = slot.page.url();
@@ -1088,12 +1088,12 @@ function validateUrl(rawUrl: string, config: BrowserConfig): string | null {
   try {
     parsed = new URL(rawUrl);
   } catch {
-    return `URL 格式不合法: ${rawUrl}`;
+    return `URL 格式不合法：${rawUrl}`;
   }
 
   const protocol = parsed.protocol.slice(0, -1);
   if (!config.allowedProtocols.some(allowed => allowed === protocol)) {
-    return `协议 "${protocol}" 不在允许列表 [${config.allowedProtocols.join(', ')}]`;
+    return `协议「${protocol}」不在允许列表 [${config.allowedProtocols.join(', ')}]`;
   }
   return null;
 }

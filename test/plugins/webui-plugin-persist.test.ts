@@ -28,7 +28,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 启停由路由在受理时登记并保存，改配置与新建实例由宿主的 applyPluginConfig 写文档并落盘。
 // 这里用真实 App 与真实路由：按落盘的文档重建 App，状态要与重启前一致。
 // 路由挂在一个插件的激活上（与 webui-server 同样经 uses 取服务）；它经自己的路由停用不了自己，见 webui-plugin-area。
-// 登记一律按文档取配置与禁用标记（与发现驱动的登记同一口径），core 不读文档。
+// 登记一律按文档取配置与停用标记（与发现驱动的登记同一口径），core 不读文档。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -163,7 +163,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     }
   });
 
-  it('禁用、启用、改配置各落盘一次，按落盘文档重建的 App 恢复同一状态', async () => {
+  it('停用、启用、改配置各落盘一次，按落盘文档重建的 App 恢复同一状态', async () => {
     const w = world({ logLevel: 'error', plugins: { target: { v: 1 } } });
     await w.boot(target);
 
@@ -189,7 +189,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect((await restartFrom(w.saved, target))?.config).toEqual({ v: 5 });
   });
 
-  it('PUT 到已禁用的插件：换上新配置、保持禁用，写入文档并落盘，启用时按新配置激活', async () => {
+  it('PUT 到已停用的插件：换上新配置、保持停用，写入文档并落盘，启用时按新配置激活', async () => {
     const w = world({ logLevel: 'error', plugins: { target: { v: 1 } } });
     const applied: unknown[] = [];
     await w.boot(
@@ -208,7 +208,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({
       ok: true,
-      message: '插件 target 配置已更新；插件已禁用，启用时按新配置激活',
+      message: '插件 target 配置已更新；插件已停用，启用时按新配置激活',
       ignored: [],
       removed: [],
     });
@@ -425,14 +425,14 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     });
   });
 
-  it('已在目标态的启停：回执说已启用、已禁用，照样记进文档并落盘', async () => {
+  it('已在目标态的启停：回执说已启用、已停用，照样记进文档并落盘', async () => {
     const w = world({ logLevel: 'error', plugins: { target: { v: 1 }, needy: {} }, disabledPlugins: ['needy'] });
     await w.boot(target, needy);
     expect(await w.enable('target')).toEqual({ status: 200, body: { ok: true, message: '插件 target 已启用' } });
-    expect(await w.disable('needy')).toEqual({ status: 200, body: { ok: true, message: '插件 needy 已禁用' } });
+    expect(await w.disable('needy')).toEqual({ status: 200, body: { ok: true, message: '插件 needy 已停用' } });
     // 没起来的（缺 required 依赖、留在 pending）停用时没有激活要关，受理那一刻就停下了
     expect(await w.enable('needy')).toMatchObject({ status: 200 });
-    expect(await w.disable('needy')).toEqual({ status: 200, body: { ok: true, message: '插件 needy 已禁用' } });
+    expect(await w.disable('needy')).toEqual({ status: 200, body: { ok: true, message: '插件 needy 已停用' } });
     expect(w.saved).toHaveLength(4);
     expect(w.store.isPluginDisabled('needy')).toBe(true);
   });
@@ -451,10 +451,10 @@ describe('管理动作落盘后，重启前后状态一致', () => {
       },
     });
 
-    expect(await w.put('target', { v: 5 })).toEqual(failed('插件已禁用，启用时按新配置激活'));
+    expect(await w.put('target', { v: 5 })).toEqual(failed('插件已停用，启用时按新配置激活'));
     expect(await w.enable('needy')).toEqual(failed('尚未激活：缺少服务 zz-absent（没有已装的插件提供）'));
     expect(await w.createInstance('multi', 'x', { v: 3 })).toEqual(
-      failed('配置文件的 disabledPlugins 里有它，已按禁用态登记，启用后激活'),
+      failed('配置文件的 disabledPlugins 里有它，已按停用态登记，启用后激活'),
     );
   });
 
@@ -471,20 +471,20 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect(w.saved).toHaveLength(0);
   });
 
-  it('建实例沿用文档里残留的禁用标记并写入配置落盘，删实例移除文档键并落盘', async () => {
-    // 文档里残留一条实例的禁用标记（手改配置文件留下的）
+  it('建实例沿用文档里残留的停用标记并写入配置落盘，删实例移除文档键并落盘', async () => {
+    // 文档里残留一条实例的停用标记（手改配置文件留下的）
     const w = world({ logLevel: 'error', plugins: {}, disabledPlugins: ['multi:x'] });
     await w.boot(multi);
 
     const created = await w.createInstance('multi', 'x', { v: 3 });
     expect(created.status).toBe(200);
-    expect(created.body, '回执说明它按禁用态登记，不只说「已创建」').toEqual({
+    expect(created.body, '回执说明它按停用态登记，不只说「已创建」').toEqual({
       ok: true,
       instanceId: 'multi:x',
-      message: '已创建实例 multi:x；配置文件的 disabledPlugins 里有它，已按禁用态登记，启用后激活',
+      message: '已创建实例 multi:x；配置文件的 disabledPlugins 里有它，已按停用态登记，启用后激活',
       ignored: [],
     });
-    expect(w.app.plugins.getPlugin('multi:x')?.state, '残留的禁用标记要随登记生效').toBe('disabled');
+    expect(w.app.plugins.getPlugin('multi:x')?.state, '残留的停用标记要随登记生效').toBe('disabled');
     expect(w.store.getPluginConfig('multi:x')).toEqual({ v: 3 });
     expect(w.saved).toHaveLength(1);
     expect(w.saved[0].plugins['multi:x']).toEqual({ v: 3 });
@@ -532,7 +532,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
   });
 
   it.each([
-    ['disable', '禁用'],
+    ['disable', '停用'],
     ['enable', '启用'],
     ['reload', '重载'],
   ] as const)('后缀实例删除落盘期间拒绝 %s，不再激活或写停用标记', async (action, label) => {
@@ -561,7 +561,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect(w.saved).toHaveLength(1);
   });
 
-  it('停用过的实例删除后同名重建：删除时清掉禁用标记，重建以启用态登记', async () => {
+  it('停用过的实例删除后同名重建：删除时清掉停用标记，重建以启用态登记', async () => {
     const w = world({ logLevel: 'error', plugins: {} });
     await w.boot(multi);
     expect((await w.createInstance('multi', 'x', { v: 3 })).status).toBe(200);
@@ -569,7 +569,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect(w.store.isPluginDisabled('multi:x')).toBe(true);
 
     expect((await w.deleteInstance('multi:x')).status).toBe(200);
-    expect(w.store.isPluginDisabled('multi:x'), '删除实例要一并清掉它的禁用标记').toBe(false);
+    expect(w.store.isPluginDisabled('multi:x'), '删除实例要一并清掉它的停用标记').toBe(false);
 
     const recreated = await w.createInstance('multi', 'x', { v: 4 });
     expect(recreated.body).toMatchObject({ ok: true, instanceId: 'multi:x' });
@@ -658,7 +658,7 @@ describe('管理动作落盘后，重启前后状态一致', () => {
     expect(w.app.plugins.getPlugin(id)?.state).toBe('disabled');
   });
 
-  it.each([{}, { v: 3 }])('删实例被拒回 409、写入失败回 500，都不卸载并还原配置段 %j 与禁用标记', async section => {
+  it.each([{}, { v: 3 }])('删实例被拒回 409、写入失败回 500，都不卸载并还原配置段 %j 与停用标记', async section => {
     const w = world({ logLevel: 'error', plugins: { 'multi:x': section }, disabledPlugins: ['multi:x'] });
     await w.boot(multi);
     await registerFromDoc(w.app, w.store, multi, 'multi:x');

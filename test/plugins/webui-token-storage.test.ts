@@ -14,15 +14,15 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// persist 模式的 token 存在 storage 里：storage 是必需依赖，它不在时本插件不起；起来时先读回持久化的 token（没有就写下这次
+// persist 模式的口令存在 storage 里：storage 是必需依赖，它不在时本插件不起；起来时先读回持久化的口令（没有就写下这次
 // 生成的），再监听、写 access.txt，第一个请求起认的就是它。
-// 真 storage-local，token 落在 data 根（数据目录的 state/）。
-// token 与 access.txt 是凭据：只给本机用户读（0600），已有的 token 文件读回后一并收紧。
+// 真 storage-local，口令落在 data 根（数据目录的 state/）。
+// 口令与 access.txt 是凭据：只给本机用户读（0600），已有的 token 文件读回后一并收紧。
 // ════════════════════════════════════════════════════════════
 
 const PERSISTED = 'zz-persisted-token-placeholder';
 
-describe('webui-server 的 token 与访问凭据文件', () => {
+describe('webui-server 的登录口令与 access.txt', () => {
   let base: string;
   let app: App;
   let port: number;
@@ -35,13 +35,13 @@ describe('webui-server 的 token 与访问凭据文件', () => {
   };
   const accessToken = (): string | undefined => {
     if (!existsSync(accessFile())) return undefined;
-    return /^Token: (.+)$/m.exec(readFileSync(accessFile(), 'utf-8'))?.[1];
+    return /^登录口令：(.+)$/m.exec(readFileSync(accessFile(), 'utf-8'))?.[1];
   };
 
   const storageLocal = () => app.plugins.register(storageLocalPlugin);
   const webui = () => app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
 
-  /** `?token=` 一键登录的状态码：302 = token 被认，401 = 不认 */
+  /** `?token=` 一键登录的状态码：302 = 口令被认，401 = 不认 */
   const loginStatus = async (token: string): Promise<number> =>
     (await fetch(`http://127.0.0.1:${port}/?token=${token}`, { redirect: 'manual' })).status;
   /** 带 cookie 访问任意受保护 API：认证通过时落到 /api 的 404，不通过是 401 */
@@ -89,7 +89,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     await waitUntil(() => isListening(port), 'WebUI 开始监听');
   });
 
-  it('已有持久化 token：沿用它，旧 cookie 与一键登录照常可用', async () => {
+  it('已有持久化口令：沿用它，旧 cookie 与一键登录照常可用', async () => {
     seedToken();
     await storageLocal();
     await webui();
@@ -115,7 +115,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
   it.each([
     ['已有 token 文件（权限 0644）', true],
     ['没有 token 文件', false],
-  ])('token 与 access.txt 写出后只给本机用户读（0600）：%s', async (_label, seeded) => {
+  ])('口令与 access.txt 写出后只给本机用户读（0600）：%s', async (_label, seeded) => {
     if (seeded) {
       seedToken();
       chmodSync(tokenFile(), 0o644);
@@ -129,8 +129,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     expect(mode(accessFile())).toBe(0o600);
   });
 
-  it('读回 token 还没落定时不监听：access.txt 从第一次写起就是持久化 token', async () => {
-    // 假 storage 卡住 token 的读取：不等读回就监听的话，会先用临时 token 写 access.txt、打开浏览器
+  it('读回口令还没落定时不监听：access.txt 从第一次写起就是持久化口令', async () => {
+    // 假 storage 卡住口令的读取：不等读回就监听的话，会先用临时口令写 access.txt、打开浏览器
     let releaseRead = () => {};
     const readGate = new Promise<void>(r => {
       releaseRead = r;
@@ -152,7 +152,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     await waitUntil(() => accessWrites.length > 0, 'listen 写出 access.txt');
     await serving;
 
-    expect(accessWrites.every(w => w.includes(`Token: ${PERSISTED}`))).toBe(true);
+    expect(accessWrites.every(w => w.includes(`登录口令：${PERSISTED}`))).toBe(true);
     expect(await loginStatus(PERSISTED)).toBe(302);
   });
 });

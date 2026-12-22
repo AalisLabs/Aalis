@@ -268,7 +268,7 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     expect(result.content).not.toContain(toolUri(1).split(',')[1]);
   });
 
-  it('自动、调用方不接图（mcp-server / workflow 只读 content）：识图模型出文字，不给空壳', async () => {
+  it('自动、调用方不接图（mcp-server / 工作流只读 content）：识图模型出文字，不给空壳', async () => {
     const { result, calls } = await withTool('auto', false, toolUri(2));
     expect(calls).toHaveLength(1);
     expect(result.images).toBeUndefined();
@@ -293,9 +293,9 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     });
     expect(JSON.parse(result.content).description).toBe(DESCRIBED);
     expect(calls).toHaveLength(1);
-    expect(calls[0].prompt).toContain('用户需求: 看看这题');
-    expect(calls[0].prompt).toContain('分析提示词: 请用 LaTeX 抄录所有公式');
-    expect(calls[0].prompt).toContain('补充上下文: 这是第 3 页');
+    expect(calls[0].prompt).toContain('用户需求：看看这题');
+    expect(calls[0].prompt).toContain('分析提示词：请用 LaTeX 抄录所有公式');
+    expect(calls[0].prompt).toContain('补充上下文：这是第 3 页');
   });
 
   it('auto：按工具上下文的 acceptsImages 判，能看图的直通、不能看图的会话走识别模型', async () => {
@@ -515,7 +515,7 @@ describe('update_image_description：只改调用所在会话', () => {
       { ref: 'attachments:/s/a.png', description: '一只猫', session_id: 'other' },
       call,
     );
-    expect(JSON.parse(refused.content).error).toContain('包含未知参数 "session_id"');
+    expect(JSON.parse(refused.content).error).toContain('包含未知参数「session_id」');
     expect(updates).toEqual([]);
     await registry.execute('update_image_description', { ref: 'attachments:/s/a.png', description: '一只猫' }, call);
     await app.stop();

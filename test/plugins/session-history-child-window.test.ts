@@ -14,7 +14,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 子会话没有窗口：取别的会话的规则按根会话判，群里建的子任务读同平台的私聊与在群里读一样放行（按子会话自己判不出平台，
+// 子会话没有窗口：取别的会话的规则按根会话判，群里建的子会话读同平台的私聊与在群里读一样放行（按子会话自己判不出平台，
 // 会按判不出拒绝），读本群（同一棵会话树）放行。
 // 会话表里预置记齐了来源字段的房间，子会话经真实的会话管理建出。
 // ════════════════════════════════════════════════════════════
@@ -48,7 +48,7 @@ async function setup() {
   return {
     /** 在 parent 下建一个子会话，返回从它里面读 target 的历史的结果 */
     async readFromChild(parent: string, target: string) {
-      const child = await sm.createChildSession(parent, { name: '<子任务>' });
+      const child = await sm.createChildSession(parent, { name: '<子会话>' });
       if (!host.history.present) throw new Error('session-history 不在场');
       return host.history.use.getHistory(
         { sessionId: target },
@@ -59,12 +59,12 @@ async function setup() {
 }
 
 describe('子会话里读历史按根会话判', () => {
-  it('群里建的子任务读同平台的私聊：与在群里读一样放行', async () => {
+  it('群里建的子会话读同平台的私聊：与在群里读一样放行', async () => {
     const t = await setup();
     expect(await t.readFromChild(GROUP, PRIVATE)).toMatchObject({ ok: true, sessionId: PRIVATE });
   });
 
-  it('群里建的子任务读本群：同一棵会话树，放行', async () => {
+  it('群里建的子会话读本群：同一棵会话树，放行', async () => {
     const t = await setup();
     expect(await t.readFromChild(GROUP, GROUP)).toMatchObject({ ok: true, sessionId: GROUP });
   });

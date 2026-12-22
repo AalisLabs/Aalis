@@ -13,7 +13,7 @@ export default defineLocale<Source>()({
   modelUnset: 'Not set (same as this session)',
   idleLabel: 'Delete after idle once returned (hours)',
   idleDescription:
-    'Once a turn of the subagent session ends and no new message arrives for this long, the session is deleted along with its conversation; each new message restarts the clock. 0 deletes it as soon as the result is returned. It is not deleted while background tasks are running',
+    'Once a turn of the child session ends and no new message arrives for this long, the session is deleted along with its conversation; each new message restarts the clock. 0 deletes it as soon as the result is returned. It is not deleted while background tasks are running',
   maxDepthLabel: 'Max subagent levels',
   maxDepthDescription:
     'A subagent dispatched by a root session is on level 1; a subagent on this level cannot dispatch more',

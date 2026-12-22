@@ -11,9 +11,9 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
-            tdMode: { type: 'string', description: '交易模式: cash / cross / isolated' },
-            side: { type: 'string', description: '方向: buy / sell' },
-            ordType: { type: 'string', description: '策略类型: conditional / oco / trigger' },
+            tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
+            side: { type: 'string', description: '方向：buy / sell' },
+            ordType: { type: 'string', description: '策略类型：conditional / oco / trigger' },
             sz: { type: 'string', description: '数量' },
             posSide: { type: 'string', description: '持仓方向' },
             tpTriggerPx: { type: 'string', description: '止盈触发价' },
@@ -87,7 +87,7 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
         parameters: {
           type: 'object',
           properties: {
-            ordType: { type: 'string', description: '策略类型: conditional / oco / trigger' },
+            ordType: { type: 'string', description: '策略类型：conditional / oco / trigger' },
             instType: { type: 'string', description: '产品类型' },
             instId: { type: 'string', description: '产品 ID' },
           },
@@ -119,8 +119,8 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
         parameters: {
           type: 'object',
           properties: {
-            ordType: { type: 'string', description: '订单类型: conditional / oco / trigger' },
-            instType: { type: 'string', description: '产品类型: SPOT / SWAP / FUTURES / OPTION' },
+            ordType: { type: 'string', description: '订单类型：conditional / oco / trigger' },
+            instType: { type: 'string', description: '产品类型：SPOT / SWAP / FUTURES / OPTION' },
             instId: { type: 'string', description: '产品 ID' },
             limit: {
               type: 'number',

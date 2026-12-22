@@ -89,7 +89,7 @@ describe('plugin-memory-vector: memory_recall 遇回合中止', () => {
     const out = JSON.parse(
       await recall({ query: '上次' }, toolContext({ sessionId: 'webui:s1', signal: new AbortController().signal })),
     );
-    expect(out).toEqual({ error: '检索失败: embedding 服务故障' });
+    expect(out).toEqual({ error: '检索失败：embedding 服务故障' });
     expect(recallWarns()).toHaveLength(1);
     await app.stop();
   });

@@ -82,11 +82,11 @@ async function start(config: Record<string, unknown>, doc?: { save?: () => void 
   const run = () =>
     JSON.parse(readFileSync(join(paths?.run ?? '', 'webui.json'), 'utf-8')) as { url: string; cookie: string };
   const access = (line: string) =>
-    new RegExp(`^${line}: (.+)$`, 'm').exec(String(files.get('data:/webui/access.txt')))?.[1];
-  const accessToken = () => access('Token');
+    new RegExp(`^${line}(.+)$`, 'm').exec(String(files.get('data:/webui/access.txt')))?.[1];
+  const accessToken = () => access('登录口令：');
   await vi.waitFor(() => expect(accessToken()).toBeDefined(), WAIT);
   const token = accessToken() as string;
-  const url = paths ? (await vi.waitFor(run, WAIT)).url : (access('URL') as string);
+  const url = paths ? (await vi.waitFor(run, WAIT)).url : (access('URL: ') as string);
   return { app, url, files, stored, run, accessToken, token, warns };
 }
 
@@ -300,7 +300,7 @@ describe('换新', () => {
 
   it('配置是 fixed 而 fixedToken 为空：按 persist，access.txt 的模式一行写 persist，换新存进 token 文件', async () => {
     const { url, files, token } = await start({ tokenMode: 'fixed', fixedToken: '' });
-    const accessMode = () => /^# Token 模式：(.+)$/m.exec(String(files.get('data:/webui/access.txt')))?.[1];
+    const accessMode = () => /^# 登录口令模式：(.+)$/m.exec(String(files.get('data:/webui/access.txt')))?.[1];
     expect((await call(url, 'api/auth/token', token)).body.mode).toBe('persist');
     expect(accessMode()).toBe('persist');
     const { body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
@@ -395,7 +395,7 @@ describe('改成固定', () => {
     expect(await authed(next, NEW_FIXED)).toBe(true);
     expect(await authed(next, token)).toBe(false);
     expect(String(files.get('data:/webui/access.txt'))).toMatch(
-      new RegExp(`^# Token 模式：fixed$[^]*^Token: ${NEW_FIXED}$`, 'm'),
+      new RegExp(`^# 登录口令模式：fixed$[^]*^登录口令：${NEW_FIXED}$`, 'm'),
     );
   });
 

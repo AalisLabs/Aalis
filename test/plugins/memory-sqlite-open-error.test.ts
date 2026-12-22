@@ -103,7 +103,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
 
     expect(entry?.state).toBe('error');
     expect(summarizeError(entry?.failure)).toBe(
-      '这里要写 storage URI（<根名>:/<路径>，如 data:/aalis.db），不能写本机路径 "/private/tmp/x/aalis.db"',
+      '这里要写 storage URI（<根名>:/<路径>，如 data:/aalis.db），不能写本机路径「/private/tmp/x/aalis.db」',
     );
     expect(thrown?.name).toBe('ConfigError');
     expect(thrown?.stack).toBeUndefined();

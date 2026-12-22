@@ -273,7 +273,7 @@ describe('plugin-user-profile: 提取提示', () => {
     await settle(run.chat, 1);
     const system = String(run.requests[0].messages[0].content);
     expect(system).toContain(
-      '\n- remove: 用 id 删除已被目标用户推翻的事实，同样需 sourceQuote（目标用户推翻它的那句原话）\n',
+      '\n- remove：用 id 删除已被目标用户推翻的事实，同样需 sourceQuote（目标用户推翻它的那句原话）\n',
     );
     expect(system).toContain(
       '只算 ta 自己写的字：行首的发送者前缀、行里附带的「[引用 … 的消息: …]」、图片与语音视频的描述、文件内容、合并转发都不算\n',

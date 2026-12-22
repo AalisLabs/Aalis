@@ -187,7 +187,7 @@ async function serperSearch(
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(`Serper API 错误 (${response.status}): ${text}`);
+    throw new Error(`Serper API 错误 (${response.status})：${text}`);
   }
 
   return (await response.json()) as SerperResponse;
@@ -204,7 +204,7 @@ function formatSearchResults(data: SerperResponse): string {
   if (data.knowledgeGraph) {
     const kg = data.knowledgeGraph;
     if (kg.description) {
-      parts.push(`【知识图谱】${kg.title ?? ''}: ${kg.description}`);
+      parts.push(`【知识图谱】${kg.title ?? ''}：${kg.description}`);
     }
   }
 
@@ -256,7 +256,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
   const DEFAULT_COMPRESSION_PROMPT =
     '请根据用户的搜索意图，将以下搜索结果压缩整合为一段简洁、准确、有条理的摘要。' +
     '保留关键事实、数据和来源，去除重复和无关信息。用中文回答。\n\n' +
-    '搜索关键词: {query}\n\n搜索结果:\n{results}';
+    '搜索关键词：{query}\n\n搜索结果：\n{results}';
 
   const pickChatModel = chatModelPicker(llm, () => logger.use.warn('没有可用的对话模型，搜索结果压缩跳过'));
 
@@ -371,14 +371,14 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
       if (rejectReason) {
         logger.use.warn(`搜索被限流: ${rejectReason}`);
         return JSON.stringify({
-          error: `搜索请求被限流: ${rejectReason}`,
+          error: `搜索请求被限流：${rejectReason}`,
           status: limiter.getStatus(),
         });
       }
 
       limiter.acquire();
       try {
-        logger.use.debug(`执行搜索: "${query}" (${numResults} 条结果)`);
+        logger.use.debug(`执行搜索: 「${query}」 (${numResults} 条结果)`);
         const data = await serperSearch(network.use, query, cfg.apiKey, numResults, callCtx.signal);
         let result = formatSearchResults(data);
 
@@ -395,7 +395,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
         callCtx.signal?.throwIfAborted();
         const message = err instanceof Error ? err.message : String(err);
         logger.use.error(`搜索失败: ${message}`);
-        return JSON.stringify({ error: `搜索失败: ${message}` });
+        return JSON.stringify({ error: `搜索失败：${message}` });
       } finally {
         limiter.release();
       }
@@ -412,7 +412,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
         description:
           '搜索互联网图片，返回候选图片 URL 列表。常与 send_attachment 配合：' +
           '先 search_images 拿候选 → 评估缩略图 → 调 send_attachment(kind="image", url) 发出。' +
-          '适用场景：用户要求"发个 xxx 表情包"、"找张 xxx 的图发我"。',
+          '适用场景：用户要求「发个 xxx 表情包」、「找张 xxx 的图发我」。',
         parameters: {
           type: 'object',
           properties: {
@@ -431,7 +431,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
       const query = args.query as string;
       const numResults = Math.min(10, Math.max(1, (args.numResults as number) ?? cfg.defaultNumResults));
       const rejectReason = limiter.check();
-      if (rejectReason) return JSON.stringify({ error: `图片搜索被限流: ${rejectReason}` });
+      if (rejectReason) return JSON.stringify({ error: `图片搜索被限流：${rejectReason}` });
       limiter.acquire();
       try {
         // 与 serperSearch 对齐：挂起期间限流槽不释放，几次就把图片+网页搜索一起锁死；回合中止时同样停下

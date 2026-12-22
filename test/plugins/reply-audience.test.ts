@@ -243,7 +243,7 @@ describe('生效范围', () => {
 });
 
 describe('按会话的参数', () => {
-  it('平台类型档 onebot · private 设的冷却与生效范围对 onebot 的私聊生效，群不受影响', async () => {
+  it('平台类型档 onebot（private）设的冷却与生效范围对 onebot 的私聊生效，群不受影响', async () => {
     const { send, reply, contents } = await setup({
       doc: {
         plugins: {

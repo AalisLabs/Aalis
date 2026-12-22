@@ -89,7 +89,7 @@ describe('mcp-client 桥进来的工具可转后台', () => {
     ac.abort();
     await vi.waitFor(() => expect(held[0].signal.aborted).toBe(true));
     expect(parse(await pending).error).toMatch(
-      /^MCP 调用 remote\/slow 失败: .+（可能已经执行，先查再决定要不要重发）$/,
+      /^MCP 调用 remote\/slow 失败：.+（可能已经执行，先查再决定要不要重发）$/,
     );
   });
 
@@ -100,7 +100,7 @@ describe('mcp-client 桥进来的工具可转后台', () => {
     await vi.waitFor(() => expect(held).toHaveLength(1));
     await server.close();
     expect(parse(await pending).error).toMatch(/Connection closed（可能已经执行，先查再决定要不要重发）$/);
-    expect(parse(await call()).error).toBe('MCP 调用 remote/slow 失败: Not connected');
+    expect(parse(await call()).error).toBe('MCP 调用 remote/slow 失败：Not connected');
   });
 
   it('调用过了 60 秒不被 SDK 截断', async () => {
@@ -155,6 +155,6 @@ describe('mcp-client 桥进来的工具可转后台', () => {
       throw new McpError(ErrorCode.InvalidParams, 'zz-参数不对');
     });
     const { error } = parse(await registered.mcp_remote_slow.handler({}, toolContext({ sessionId: 's' })));
-    expect(error).toMatch(/^MCP 调用 remote\/slow 失败: .*zz-参数不对$/);
+    expect(error).toMatch(/^MCP 调用 remote\/slow 失败：.*zz-参数不对$/);
   });
 });

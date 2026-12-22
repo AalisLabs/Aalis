@@ -378,7 +378,7 @@ describe.each([
     expect((await s.history(where.sessionId)).map(shape)).toEqual(['<甲>', '回1', '<乙>', '<丙>', '回2']);
   });
 
-  it('叠加·第一次调用之前：A 卡在贡献构建里时到的 B（带图）插进第一次调用，图经 media 规范化过，整轮一条回复', async () => {
+  it('叠加，第一次调用之前：A 卡在贡献构建里时到的 B（带图）插进第一次调用，图经 media 规范化过，整轮一条回复', async () => {
     const entered = deferred();
     const build = deferred();
     const s = await boot({
@@ -424,7 +424,7 @@ describe.each([
     expect(s.outbound.map(m => m.content)).toEqual(['回1']);
   });
 
-  it('叠加·工具之后：A 卡在工具里时 A 再发的一条（带文件）插在工具结果之后，过了逐条处理；历史里排在工具调用组之后，组完整', async () => {
+  it('叠加，工具之后：A 卡在工具里时 A 再发的一条（带文件）插在工具结果之后，过了逐条处理；历史里排在工具调用组之后，组完整', async () => {
     const s = await boot({ sessions, decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
     const tool = heldTool();
     s.tool(tool.handler);
@@ -517,7 +517,7 @@ describe('插入与排队', () => {
     expect(text(second[0]), '之后进历史时是同一个标注').toBe(text(first[0]));
   });
 
-  it('注入各自成一轮：真人回合在跑时到的定时任务、宿主通知、编排节点各自在它之后单独一轮；注入回合在跑时到的真人消息排在它之后', async () => {
+  it('注入各自成一轮：真人回合在跑时到的定时任务、宿主通知、工作流节点各自在它之后单独一轮；注入回合在跑时到的真人消息排在它之后', async () => {
     const s = await boot();
     const first = s.model.hold(1);
     const second = s.model.hold(2);
@@ -528,7 +528,7 @@ describe('插入与排队', () => {
       s.agent.handleMessage({ content: '<定时>', sessionId, platform: 'webui', source: 'scheduler' }),
       s.notice(sessionId, '<通知一>', '1'),
       s.agent.handleMessage({
-        content: '<编排>',
+        content: '<工作流>',
         sessionId,
         platform: 'workflow',
         source: 'workflow:zz:a',
@@ -545,7 +545,7 @@ describe('插入与排队', () => {
     await Promise.all([a, ...injected, human]);
 
     expect(s.order).toEqual(
-      ['<甲>', '<定时>', '<通知一>', '<编排>', '<通知二>', '<乙>'].flatMap(input => [`开 ${input}`, `结 ${input}`]),
+      ['<甲>', '<定时>', '<通知一>', '<工作流>', '<通知二>', '<乙>'].flatMap(input => [`开 ${input}`, `结 ${input}`]),
     );
   });
 

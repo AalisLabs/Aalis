@@ -202,7 +202,7 @@ function run(caps: Caps): void {
     // 不是生效的触发插件：什么都不做（不计数、不识别、不归档），交给生效者或往下走
     if (!isActiveTrigger(data, caps.trigger, selfId)) return next();
     const { message, chat } = data;
-    // 内部注入（闲置触发、定时任务、workflow）都带 source（网关不给聊天窗口），跳过策略：不计数、不改 triggerType。
+    // 内部注入（闲置触发、定时任务、工作流）都带 source（网关不给聊天窗口），跳过策略：不计数、不改 triggerType。
     // 真人消息由平台适配器投递，不设 source。从别的平台往房间里插话（owner 从 WebUI 往群里发）同样直接放行
     if (!chat || fromElsewhere(message, caps.sessionManager)) return next();
 

@@ -658,12 +658,12 @@ describe('webui-server 自己的文字按全局层的语言', () => {
     expect(english.headers.get('content-security-policy')).toBe(DOCUMENT_CSP);
     expect(html).toContain('<html lang="en">');
     expect(html).toContain('<button type="submit" id="b">Sign in</button>');
-    expect(textsOf(html)).toEqual({ tokenWrong: 'Incorrect token', networkError: 'Network error' });
+    expect(textsOf(html)).toEqual({ tokenWrong: 'Incorrect login token', networkError: 'Network error' });
     expect(html).not.toContain('<select');
     setLanguage(['zh-CN']);
     const chinese = await (await anonymous()).text();
     expect(chinese).toContain('<html lang="zh-CN">');
-    expect(textsOf(chinese)).toEqual({ tokenWrong: 'token 不正确', networkError: '网络错误' });
+    expect(textsOf(chinese)).toEqual({ tokenWrong: '登录口令不正确', networkError: '网络错误' });
   });
 
   it('前端入口：<html lang> 与界面的语言块（全局层的语言链与服务进程的时区，首帧按它画）按全局层的语言写好，入口文件里写的 lang 换掉；首页与别的地址上的刷新一样', async () => {
@@ -690,7 +690,7 @@ describe('webui-server 自己的文字按全局层的语言', () => {
     const { anonymous } = await setup({ withI18n: false, language: ['en'] });
     const html = await (await anonymous()).text();
     expect(html).toContain('<html lang="zh-CN">');
-    expect(textsOf(html)).toEqual({ tokenWrong: 'token 不正确', networkError: '网络错误' });
+    expect(textsOf(html)).toEqual({ tokenWrong: '登录口令不正确', networkError: '网络错误' });
   });
 
   it('恢复页 /__clients 按全局层的语言输出，带参数的文字留着占位给脚本填，没有语言切换', async () => {
@@ -710,14 +710,15 @@ describe('webui-server 自己的文字按全局层的语言', () => {
   });
 
   it.each([
-    ['en', '# Aalis WebUI access credentials (generated)', 'One-click sign-in: '],
-    ['zh-CN', '# Aalis WebUI 访问凭据（自动生成）', '一键登录：'],
-  ])('access.txt 的说明行按全局层的语言写（%s）', async (language, title, login) => {
+    ['en', '# Aalis WebUI login token (generated)', 'Login token: ', 'One-click sign-in: '],
+    ['zh-CN', '# Aalis WebUI 登录口令（自动生成）', '登录口令：', '一键登录：'],
+  ])('access.txt 的说明行按全局层的语言写（%s）', async (language, title, token, login) => {
     const written = new Map<string, string>();
     const { port } = await setup({ language: [language], written });
     await vi.waitFor(() => expect(written.has('data:/webui/access.txt')).toBe(true));
     const lines = written.get('data:/webui/access.txt')?.split('\n') ?? [];
     expect(lines[0]).toBe(title);
+    expect(lines).toContain(`${token}${TOKEN}`);
     expect(lines).toContain(`${login}http://127.0.0.1:${port}/?token=${TOKEN}`);
   });
 });
@@ -747,7 +748,7 @@ describe('应用名与显示名', () => {
     );
     expect(await (await request('/__clients')).text()).toContain(`<title>切换前端：${SHOWN}</title>`);
     await vi.waitFor(() => expect(written.has('data:/webui/access.txt')).toBe(true));
-    expect(written.get('data:/webui/access.txt')?.split('\n')[0]).toBe('# <甲>$& WebUI 访问凭据（自动生成）');
+    expect(written.get('data:/webui/access.txt')?.split('\n')[0]).toBe('# <甲>$& WebUI 登录口令（自动生成）');
     const signIn = await fetch(`http://127.0.0.1:${port}/?token=${TOKEN}`, { redirect: 'manual' });
     expect(signIn.headers.get('set-cookie')).toMatch(new RegExp(`^zz_webui_token_${port}=`));
   });

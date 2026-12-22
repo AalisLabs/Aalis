@@ -239,8 +239,8 @@ const SOURCE = {
   // /relation 的回复
   emptyId: 'id 不能为空',
   badPersonId: 'person id 应为 platform:userId',
-  nodeNotFound: '未找到 {kind}: {id}',
-  unknownKind: '未知 kind: {kind}（应为 person / event / entity）',
+  nodeNotFound: '未找到 {kind}：{id}',
+  unknownKind: '未知 kind：{kind}（应为 person / event / entity）',
   noOrphans: '无孤立点。',
   orphansTitle: '# 孤立点',
   orphanSection: '## {kind} ({count, number})',
@@ -278,7 +278,7 @@ const SOURCE = {
   duplicatesCounted:
     '候选 {candidates, number} 对，模型通过 {verified, number}，模型否决 {rejected, number}，缓存命中 {cacheHits, number}',
   duplicatesHead: '--- 候选明细（前 20 条）---',
-  duplicateLine: '  · [{scope}] {a} ↔ {b}  {scores}  {verdict}',
+  duplicateLine: '  - [{scope}] {a} ↔ {b}  {scores}  {verdict}',
   verdictCached: '[缓存] {reason}',
   verdictPassed: '[通过] {reason}',
   verdictRejected: '[否决] {reason}',

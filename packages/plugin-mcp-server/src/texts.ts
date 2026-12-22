@@ -5,7 +5,7 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: 'MCP 服务端',
   portLabel: '监听端口',
-  portDescription: '必须 1-65535；非法值会报错不启动。要暂停服务请在「插件列表」里禁用本插件。',
+  portDescription: '必须 1-65535；非法值会报错不启动。要暂停服务请在「插件列表」里停用本插件。',
   bindLabel: '监听地址',
   bindEmpty: 'bind 不能为空',
   tokenLabel: '访问令牌',

@@ -207,7 +207,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     const uri = `${RECEIVED}/config.yaml`;
     expect(await send({ kind: 'file', ref: uri })).toHaveProperty('error');
     expect((await send({ kind: 'file', ref: `${RECEIVED}/missing.txt` })).error).toBe(
-      `存储资源不存在: ${RECEIVED}/missing.txt`,
+      `存储资源不存在：${RECEIVED}/missing.txt`,
     );
     expect(outbound).toHaveLength(0);
   });

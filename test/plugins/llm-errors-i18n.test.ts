@@ -142,7 +142,7 @@ describe('没有可注册的模型：插件失败原因 en 是英文、zh-CN 是
     expect(renderIn(reason, 'en')).toBe(
       `${noModels.en}Model discovery failed for ${url}: the response is not JSON: ${EXCERPT}`,
     );
-    expect(renderIn(reason, 'zh-CN')).toBe(`${noModels.zh}模型发现失败 ${url}: 响应不是 JSON: ${EXCERPT}`);
+    expect(renderIn(reason, 'zh-CN')).toBe(`${noModels.zh}模型发现失败 ${url}：响应不是 JSON：${EXCERPT}`);
   });
 });
 

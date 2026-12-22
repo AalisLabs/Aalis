@@ -16,7 +16,7 @@ const SOURCE = {
   maxFactCharsLabel: '单条事实字符数上限',
   maxFactCharsDescription: '超出会被裁断，避免模型输出长段落代替事实',
   maxOthersLabel: '群聊其他参与者档案上限',
-  maxOthersDescription: '群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示禁用群聊多用户注入',
+  maxOthersDescription: '群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示停用群聊多用户注入',
   maxFactsForOthersLabel: '其他参与者摘要条数上限',
   maxFactsForOthersDescription: '群聊背景参与者每人只显示最近更新的 N 条事实，避免 prompt 过长',
   temporaryMaxAgeLabel: '临时事实保留天数',

@@ -64,7 +64,7 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    // 写与删编排定义要交判定：放行一切的替身
+    // 写与删工作流定义要交判定：放行一切的替身
     app.bind({ provide }).provide.use(reach, passingReach);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
     await app.plugins.register(sessionValuesPlugin({}));

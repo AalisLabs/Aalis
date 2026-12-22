@@ -876,8 +876,8 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
       await fx.upload('s-t', 'a.ts', 'const x = 1;', 'video/mp2t');
       await fx.upload('s-t', 'hello.pdf', textPdf(['Hello']), 'application/pdf');
       const listed = await toolService.execute('list_uploaded_files', {}, toolRequest({ sessionId: 's-t' }));
-      expect(listed.content).toMatch(/- a\.ts \(ref: attachments:\/s-t\/a\.[0-9a-f]{16}\.ts, 类型: 文本,/);
-      expect(listed.content).toMatch(/- hello\.pdf \(ref: attachments:\/s-t\/hello\.[0-9a-f]{16}\.pdf, 类型: PDF,/);
+      expect(listed.content).toMatch(/- a\.ts \(ref: attachments:\/s-t\/a\.[0-9a-f]{16}\.ts, 类型：文本,/);
+      expect(listed.content).toMatch(/- hello\.pdf \(ref: attachments:\/s-t\/hello\.[0-9a-f]{16}\.pdf, 类型：PDF,/);
     } finally {
       await fx.dispose();
     }
@@ -905,7 +905,7 @@ describe('plugin-file-reader: 清单里的上传时间', () => {
       const { ref } = await fx.upload('s-t', 'a.txt', 'x');
       const listed = await toolService.execute('list_uploaded_files', {}, toolRequest({ sessionId: 's-t' }));
       expect(listed.content).toBe(
-        `已上传的文件 (1 个):\n- a.txt (ref: ${ref}, 类型: 文本, 大小: 0.0 KB, 上传于 2026/10/29 18:05:03)`,
+        `已上传的文件 (1 个)：\n- a.txt (ref: ${ref}, 类型：文本, 大小：0.0 KB, 上传于 2026/10/29 18:05:03)`,
       );
       const { injected } = await assemble(fx, { sessionId: 's-t', lastUser: '看看' });
       expect(contentOf(injected)).toContain(`\n- a.txt (ref: ${ref}, 文本, 0.0 KB, 上传于 2026/10/29 18:05:03)`);
@@ -1645,7 +1645,7 @@ describe('plugin-file-reader: 读与删按附件地址', () => {
       expect(stillThere.content).toContain('TOP-SECRET-BODY');
 
       const own = await toolService.execute('delete_uploaded_file', { ref }, toolRequest({ sessionId: A }));
-      expect(own.content).toBe(`已删除文件: secret.txt (ref: ${ref})`);
+      expect(own.content).toBe(`已删除文件：secret.txt (ref: ${ref})`);
       await expect(fx.store.readFile(ref)).rejects.toThrow();
       await expect(fx.store.readFile(`${ref}.json`)).rejects.toThrow();
     } finally {
