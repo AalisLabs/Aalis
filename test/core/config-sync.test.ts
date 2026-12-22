@@ -417,42 +417,44 @@ describe('syncPluginDefaults 政策', () => {
 });
 
 describe('同步途中配置段被删掉的后缀实例：轮到它时不补回', () => {
-  const m = definePlugin({
-    name: 'm',
-    reusable: true,
-    configSchema: { k: { type: 'number', label: 'K', default: 0 } },
-    apply() {},
-  });
-
-  /** 文档里有 m:a（带一个 schema 外的字段）与 m:b 两段。日志的订阅方收到 m:a 裁掉字段的告警时经 host-config 删掉 m:b 的段 */
+  /** 文档里有 m:a 与 m:b 两段。校验 m:a 的配置时，字段自己的校验函数经 host-config 删掉 m:b 的段 */
   function setup() {
     const box: { host?: HostConfig } = {};
-    const logger: Logger = {
-      ...silentLogger(),
-      warn: message => {
-        if (message.includes('m:a 裁掉')) box.host?.removePluginConfig('m:b');
+    const m = definePlugin({
+      name: 'm',
+      reusable: true,
+      configSchema: {
+        k: {
+          type: 'number',
+          label: 'K',
+          default: 0,
+          validate: value => {
+            if (value === 7) box.host?.removePluginConfig('m:b');
+            return undefined;
+          },
+        },
       },
-      child: () => logger,
-    };
-    const { app, store } = hostedApp({ plugins: { m: { k: 1 }, 'm:a': { k: 1, junk: true }, 'm:b': {} } }, { logger });
+      apply() {},
+    });
+    const { app, store } = hostedApp({ plugins: { m: { k: 1 }, 'm:a': { k: 7 }, 'm:b': {} } });
     box.host = app.bind({ hostConfig }).hostConfig.use;
-    return { app, store };
+    return { app, store, m };
   }
 
   it('热重载的同步', async () => {
-    const { app, store } = setup();
+    const { app, store, m } = setup();
     for (const id of ['m', 'm:a', 'm:b']) await registerFromDoc(app, store, m, id);
     syncPluginDefaults(app, store, BLANK, BLANK);
-    expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 1 } });
+    expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 7 } });
     await app.stop();
   });
 
   it('登记前的同步', async () => {
-    const { app, store } = setup();
+    const { app, store, m } = setup();
     const loader = { discover: async () => [{ name: 'm', source: 'memory' }], load: async () => m };
     await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
     expect(app.plugins.getStatus().map(status => status.instanceId)).toEqual(['m', 'm:a']);
-    expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 1 } });
+    expect(store.get('plugins')).toEqual({ m: { k: 1 }, 'm:a': { k: 7 } });
     await app.stop();
   });
 });

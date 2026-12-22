@@ -6,6 +6,7 @@ import { App, definePlugin, hostLogs, provide } from '../../packages/core/src/in
 import { DefaultLogger, formatLogLine, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { fileHostLogs } from '../fixtures/host-logs.js';
 import { deferred } from '../helpers/deferred.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 读日志的宿主服务：订阅先补发订阅之前的最近几条（历史在文件日志里），再接实时，按 seq 递增、不重不漏；订阅归本次激活，
@@ -15,6 +16,7 @@ import { deferred } from '../helpers/deferred.js';
 const dirs: string[] = [];
 const apps: App[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -70,10 +72,11 @@ describe('host-logs：先补发最近的，再接实时', () => {
     release();
     await vi.waitFor(() => expect(seen.at(-1)).toBe(6));
     log.info('实时');
-    expect(seen).toEqual(expected);
+    await vi.waitFor(() => expect(seen).toEqual(expected));
 
     await app.plugins.unload('zz-log-reader');
     log.info('关闭之后');
+    await macrotask();
     expect(seen).toEqual(expected);
   });
 
@@ -92,10 +95,11 @@ describe('host-logs：先补发最近的，再接实时', () => {
       }),
     );
     log.info('实时');
-    expect([first, second]).toEqual([[0], [0]]);
+    await vi.waitFor(() => expect([first, second]).toEqual([[0], [0]]));
 
     await app.plugins.unload('zz-log-reader');
     log.info('关闭之后');
+    await macrotask();
     expect([first, second]).toEqual([[0], [0]]);
   });
 
@@ -166,7 +170,7 @@ describe('host-logs：读历史，与补发途中到的实时记录', () => {
     expect(seen).toEqual([0, 1, 2]);
   });
 
-  it('订阅者在回调里同步记的排在后面照样送到，不挤掉还没送的历史与排着的记录；送完才直通', async () => {
+  it('订阅者在回调里同步记的排在后面照样送到，不挤掉还没送的历史与排着的记录；送完再送此后的', async () => {
     const { log, logs } = direct();
     log.info('历史一');
     log.info('历史二');
@@ -182,8 +186,8 @@ describe('host-logs：读历史，与补发途中到的实时记录', () => {
     log.info('订阅之后、历史送到之前');
     await vi.waitFor(() => expect(seen).toContain(4));
     expect(seen).toEqual([0, 1, 2, 3, 4]);
-    log.info('直通');
-    expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+    log.info('此后');
+    await vi.waitFor(() => expect(seen).toEqual([0, 1, 2, 3, 4, 5]));
   });
 
   it('别的订阅者改不了排着的条目：带历史的订阅照样收到历史一次、实时一次', async () => {
@@ -215,7 +219,7 @@ describe('host-logs：读历史，与补发途中到的实时记录', () => {
     logs.subscribe(entry => void seen.push(entry.message), { history: 1 });
     await vi.waitFor(() => expect(seen).toEqual(['外来']));
     log.info('实时');
-    expect(seen).toEqual(['外来', '实时']);
+    await vi.waitFor(() => expect(seen).toEqual(['外来', '实时']));
   });
 
   it('补发途中退订的，余下的历史与排着的记录都不再送', async () => {
@@ -233,7 +237,20 @@ describe('host-logs：读历史，与补发途中到的实时记录', () => {
     log.info('排着的');
     await vi.waitFor(() => expect(seen).toEqual([0]));
     log.info('退订之后');
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(seen).toEqual([0]);
+  });
+
+  it('记日志的调用离栈上限很近、排微任务时爆栈：丢掉这一条，之后记的照常送到', async () => {
+    const { log, logs } = direct();
+    const seen: string[] = [];
+    logs.subscribe(entry => void seen.push(entry.message));
+    vi.spyOn(globalThis, 'queueMicrotask').mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded');
+    });
+    log.info('没排上的');
+    log.info('之后的');
+    await macrotask();
+    expect(seen).toEqual(['之后的']);
   });
 });

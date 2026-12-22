@@ -472,7 +472,7 @@ describe('createHost：停机', () => {
     'restart',
   ] as const)('点名依赖没满足的那一句引出了 %s（日志的订阅方请求的）：这次启动不算完成，兑现 false', async action => {
     const hub = new LogHub();
-    // 订阅日志、看到点名的那一句就请求结束的插件：订阅不带历史，中枢记下的那一刻当场调它
+    // 订阅日志、看到点名的那一句就请求结束的插件：那一句记下之后的微任务里调它
     const watcher = definePlugin({
       name: 'zz-watcher',
       uses: { logs: hostLogs, shutdown: hostShutdown, restart: hostRestart },
@@ -801,7 +801,8 @@ describe('createHost：日志（host-logs）', () => {
     log.info('历史还没读到');
     release();
     await vi.waitFor(() => expect(seen).toContain(5));
-    log.info('直通');
+    log.info('补发完之后');
+    await tick();
     expect(seen).toEqual([2, 3, 4, 5, 6]);
   });
 
@@ -837,16 +838,139 @@ describe('createHost：日志（host-logs）', () => {
     logs.subscribe(entry => void seen.push(entry.seq), { history: 5 });
     await tick();
     log.info('订阅之后');
+    await tick();
     expect(seen).toEqual([1]);
   });
 
-  it('不带历史的订阅直通中枢：记下的那一刻就送到', () => {
+  it('listener 不在记日志的调用栈上调：下一个微任务里按序送到，回调里再记的排在后面', async () => {
     const { hub, readRecent, log } = recorded();
     const { host } = memoryHost([], { logs: { hub, readRecent } });
     const seen: number[] = [];
-    host.app.bind({ hostLogs }).hostLogs.use.subscribe(entry => void seen.push(entry.seq));
-    log.info('订阅之后');
+    host.app.bind({ hostLogs }).hostLogs.use.subscribe(entry => {
+      seen.push(entry.seq);
+      if (entry.seq === 0) log.info('回调里记的');
+    });
+    const schedule = vi.spyOn(globalThis, 'queueMicrotask');
+    log.info('一');
+    log.info('二');
+    expect(seen).toEqual([]);
+    // 一批只排一次：记日志是热路径
+    expect(schedule).toHaveBeenCalledOnce();
+    schedule.mockRestore();
+    await Promise.resolve();
+    expect(seen).toEqual([0, 1, 2]);
+    log.info('下一批');
+    await Promise.resolve();
+    expect(seen).toEqual([0, 1, 2, 3]);
+  });
+
+  it('退订之后不再调：已记下、还没送的也不送，别的订阅照收', async () => {
+    const { hub, log } = recorded();
+    const { host } = memoryHost([], { logs: { hub } });
+    const logs = host.app.bind({ hostLogs }).hostLogs.use;
+    const seen: string[] = [];
+    const off = logs.subscribe(entry => void seen.push(`甲${entry.seq}`));
+    logs.subscribe(entry => void seen.push(`乙${entry.seq}`));
+    log.info('退订之前');
+    off();
+    log.info('退订之后');
+    await tick();
+    expect(seen).toEqual(['乙0', '乙1']);
+  });
+
+  it('送到一半退订：同一批里余下的不再送', async () => {
+    const { hub, log } = recorded();
+    const { host } = memoryHost([], { logs: { hub } });
+    const seen: number[] = [];
+    const off = host.app.bind({ hostLogs }).hostLogs.use.subscribe(entry => {
+      seen.push(entry.seq);
+      off();
+    });
+    log.info('一');
+    log.info('二');
+    await tick();
     expect(seen).toEqual([0]);
+  });
+
+  it('退订就从平台的中枢上摘掉', () => {
+    const off = vi.fn();
+    const { host } = memoryHost([], { logs: { hub: { onEntry: () => off } } });
+    const unsubscribe = host.app.bind({ hostLogs }).hostLogs.use.subscribe(() => {});
+    expect(off).not.toHaveBeenCalled();
+    unsubscribe();
+    expect(off).toHaveBeenCalledOnce();
+  });
+
+  it('listener 抛错或返回被拒的 Promise：只丢那一次，此后的照送，不变成未处理的拒绝', async () => {
+    const { hub, log } = recorded();
+    const { host } = memoryHost([], { logs: { hub } });
+    const seen: number[] = [];
+    host.app.bind({ hostLogs }).hostLogs.use.subscribe(entry => {
+      seen.push(entry.seq);
+      if (entry.seq === 0) throw new Error('zz-listener');
+      if (entry.seq === 1) return Promise.reject(new Error('zz-listener'));
+    });
+    for (let i = 0; i < 3; i++) log.info(`日志 ${i}`);
+    await tick();
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
+  it('提交的配置 App 不受理、记告警时，订阅日志的插件随即保存：存出去的没有被拒的那一份', async () => {
+    const hub = new LogHub();
+    // 引用的值在密钥存储里放得下，换进配置里更深的位置就过深：App 换配置时记一条告警、不受理
+    let deep: unknown = 'sk-test-009';
+    for (let i = 0; i < 62; i++) deep = [deep];
+    const disk: { plugins?: unknown; secrets: Record<string, unknown> } = { secrets: { k: 'sk-test-000', deep } };
+    const section = { model: 'm1', apiKey: { $secret: 'k' } };
+    const secret = { type: 'string', label: 'K', secret: true } as const;
+    const target = definePlugin({
+      name: 'zz-target',
+      configSchema: {
+        model: { type: 'string', label: 'M' },
+        apiKey: secret,
+        conns: { type: 'array', label: 'C', items: { token: secret } },
+      },
+      apply() {},
+    });
+    let saved = 0;
+    const saver = definePlugin({
+      name: 'zz-saver',
+      uses: { logs: hostLogs, hostConfig },
+      apply({ logs, hostConfig }) {
+        logs.use.subscribe(async entry => {
+          if (!entry.message.includes('新配置无效')) return;
+          await hostConfig.use.save();
+          saved++;
+        });
+      },
+    });
+    const { host } = memoryHost([target, saver], {
+      logger: level => new DefaultLogger('zz', level, hub),
+      logs: { hub },
+      config: {
+        initial: { plugins: { 'zz-target': section } },
+        provider: {
+          save(doc) {
+            disk.plugins = structuredClone(doc.plugins);
+          },
+        },
+        secrets: {
+          values: structuredClone(disk.secrets),
+          provider: {
+            save(values) {
+              disk.secrets = structuredClone(values);
+            },
+          },
+        },
+      },
+    });
+    await host.start();
+    const refused = { model: 'm2', apiKey: 'sk-test-001', conns: [{ token: { $secret: 'deep' } }] };
+    const caps = host.app.bind({ hostConfig }).hostConfig.use;
+    expect(await caps.applyPluginConfig('zz-target', refused)).toEqual({ status: 'refused' });
+    await vi.waitFor(() => expect(saved).toBe(1));
+    expect(disk.plugins).toMatchObject({ 'zz-target': section });
+    expect(disk.secrets.k).toBe('sk-test-000');
   });
 
   it('读历史失败：记一条告警，只送此后的', async () => {
@@ -877,32 +1001,8 @@ describe('createHost：日志（host-logs）', () => {
     );
     await tick();
     log.info('此后');
-    expect(seen).toEqual([1, 2, 3]);
-  });
-
-  it('平台先记进历史、再交中枢分发，回调里再记的那条分发之前就读得到：订阅落在两者之间，这一条只送一遍', async () => {
-    const hub = new LogHub();
-    const kept: LogEntry[] = [];
-    const record = (): void => {
-      const entry: LogEntry = { seq: hub.allocSeq(), timestamp: '', level: 'info', scope: 'zz', message: '' };
-      kept.push(entry);
-      hub.push(entry);
-    };
-    const { host } = memoryHost([], {
-      logs: { hub, readRecent: async (limit, accept) => kept.filter(accept).slice(-limit) },
-    });
-    const logs = host.app.bind({ hostLogs }).hostLogs.use;
-    const seen: number[] = [];
-    logs.subscribe(entry => {
-      if (entry.seq !== 0) return;
-      // 这一条已进历史，排在 0 之后才分发：下面的订阅读历史读得到它，随后实时又收到它
-      record();
-      logs.subscribe(late => void seen.push(late.seq), { history: 2 });
-    });
-    record();
     await tick();
-    record();
-    expect(seen).toEqual([0, 1, 2]);
+    expect(seen).toEqual([1, 2, 3]);
   });
 
   it('插件的订阅归它这一次激活：停用之后不再收到，历史还没读回来就停用的、读回来也不补发', async () => {
@@ -920,10 +1020,12 @@ describe('createHost：日志（host-logs）', () => {
     log.info('之前');
     await host.start();
     log.info('在跑');
+    await tick();
     await host.app.plugins.disable('zz-reader');
     release();
     await tick();
     log.info('之后');
+    await tick();
     expect(seen).toEqual(['实时:在跑']);
   });
 });

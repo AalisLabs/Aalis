@@ -143,27 +143,6 @@ function loaderOf(definitions: PluginDefinition[]): PluginLoader {
   };
 }
 
-/** 日志的订阅方在头一条含 needle 的 level 级日志记下之后，当场提交 config；交回的函数取那次提交 */
-function submitOnLog(
-  w: ReturnType<typeof world>,
-  level: 'info' | 'warn' | 'error',
-  needle: string,
-  config: Record<string, unknown>,
-  instanceId = 'p',
-) {
-  let inner: Promise<unknown> | undefined;
-  let fired = false;
-  const log = w.app.logger[level].bind(w.app.logger);
-  w.app.logger[level] = (msg: string, ...rest: unknown[]) => {
-    log(msg, ...rest);
-    if (fired || !msg.includes(needle)) return;
-    // 里层那一次也可能记同一种日志：只在头一条上提交
-    fired = true;
-    inner = w.host().applyPluginConfig(instanceId, config);
-  };
-  return () => inner;
-}
-
 describe('applyPluginConfig', () => {
   it('密钥字段上的明文：值进密钥存储、文档换成引用、运行态拿到原值；先写密钥再写文档，文档快照里没有原值', async () => {
     const w = world({ plugins: { p: { model: 'm1' } } });
@@ -556,77 +535,99 @@ describe('applyPluginConfig', () => {
     }
   });
 
-  /** 登记好的 p，与一种 App 换配置时拒收的提交：它引用的值在密钥存储里放得下、换进配置里就过深，过得了文档的检查 */
-  async function refusesTooDeep() {
-    let deep: unknown = 'sk-test-009';
-    for (let i = 0; i < 62; i++) deep = [deep];
-    const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'sk-test-000', deep });
-    await registerFromDoc(w.app, w.store, probe('p').definition);
-    const tooDeep = (apiKey: string) => ({ apiKey, conns: [{ url: 'u', token: { $secret: 'deep' } }] });
-    return { w, tooDeep };
-  }
-
-  it('记不受理的告警时日志的订阅方又提交了同一个实例，那一次也不受理：两次都撤销，段与密钥和最初一样', async () => {
-    const { w, tooDeep } = await refusesTooDeep();
-    const inner = submitOnLog(w, 'warn', '新配置无效', tooDeep('sk-test-002'));
-    expect(await w.host().applyPluginConfig('p', tooDeep('sk-test-001'))).toEqual({ status: 'refused' });
-    expect(await inner()).toEqual({ status: 'refused' });
-    expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'k' } });
-    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toEqual({ apiKey: 'sk-test-000' });
-    await w.host().save();
-    expect(w.savedSecrets).toEqual([]);
-  });
-
   it.each([
     ['另一个', 'sk-test-002'],
     ['同一个', 'sk-test-001'],
-  ])('记不受理的告警时日志的订阅方又提交了同一个实例，密钥填的是%s值：撤销不动它写下的段与密钥', async (_label, apiKey) => {
-    const { w, tooDeep } = await refusesTooDeep();
-    const inner = submitOnLog(w, 'warn', '新配置无效', { model: 'm3', apiKey });
-    expect(await w.host().applyPluginConfig('p', tooDeep('sk-test-001'))).toEqual({ status: 'refused' });
-    expect(await inner()).toMatchObject({ status: 'applied', changed: true });
+  ])('登记新的后缀实例时内核读定义的字段、取值又提交了这个实例且先受理，密钥填的是%s值：外层不受理，撤销不动它写下的段与密钥', async (_label, apiKey) => {
+    const w = world({ plugins: { p: {} } });
+    let inner: Promise<unknown> | undefined;
+    let armed = false;
+    const definition = definePlugin({
+      name: 'p',
+      reusable: true,
+      configSchema: SCHEMA,
+      get apply() {
+        if (armed) {
+          armed = false;
+          inner = w.host().applyPluginConfig('p:x', { model: 'm3', apiKey });
+        }
+        return () => {};
+      },
+    });
+    await registerFromDoc(w.app, w.store, definition);
+    armed = true;
+    expect(await w.host().applyPluginConfig('p:x', { model: 'm2', apiKey: 'sk-test-001' })).toEqual({
+      status: 'refused',
+    });
+    expect(await inner).toMatchObject({ status: 'applied', changed: true });
     await pluginsSettled(w.app);
-    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ model: 'm3', apiKey });
-    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm3', apiKey: { $secret: 'k' } });
-    expect(w.savedSecrets.at(-1)).toMatchObject({ k: apiKey });
-    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toEqual({ model: 'm3', apiKey });
+    expect(w.app.plugins.getPlugin('p:x')?.config).toEqual({ model: 'm3', apiKey });
+    expect(w.store.resolvePluginConfig('p:x', SCHEMA).config).toEqual({ model: 'm3', apiKey });
+    expect(w.savedConfigs.at(-1)?.plugins['p:x']).toEqual(w.store.getPluginConfig('p:x'));
+    await w.host().save();
+    expect(Object.values(w.savedSecrets.at(-1) ?? {})).toEqual([apiKey]);
   });
 
-  it('记裁剪告警时日志的订阅方又提交了同一个实例：告警排在写完文档之后，运行态与文档都是后受理的那一份', async () => {
-    const w = world({ plugins: { p: { model: 'm1' } } });
-    await registerFromDoc(w.app, w.store, probe('p').definition);
-    const inner = submitOnLog(w, 'warn', '裁掉', { model: 'm3' });
+  it.each([
+    ['新建的键', {}, {}],
+    ['已有的键', { 'p:x': { apiKey: { $secret: 'k' } } }, { k: 'sk-test-000' }],
+  ])('同上，里层以外层刚写下的那一段为底、原样带着引用，引用的是%s：键与它的新值跟着段留下', async (_label, sections, secrets) => {
+    const w = world({ plugins: { p: {}, ...sections } }, secrets);
+    let inner: Promise<unknown> | undefined;
+    let armed = false;
+    const definition = definePlugin({
+      name: 'p',
+      reusable: true,
+      configSchema: SCHEMA,
+      get apply() {
+        if (armed) {
+          armed = false;
+          inner = w.host().applyPluginConfig('p:x', { ...w.host().getPluginConfig('p:x'), model: 'm3' });
+        }
+        return () => {};
+      },
+    });
+    await registerFromDoc(w.app, w.store, definition);
+    armed = true;
+    expect(await w.host().applyPluginConfig('p:x', { apiKey: 'sk-test-001' })).toEqual({ status: 'refused' });
+    expect(await inner).toMatchObject({ status: 'applied' });
+    await w.host().save();
+    const running = { apiKey: 'sk-test-001', model: 'm3' };
+    expect(w.app.plugins.getPlugin('p:x')?.config).toEqual(running);
+    expect(w.store.resolvePluginConfig('p:x', SCHEMA)).toEqual({ config: running, dangling: [] });
+    expect(Object.values(w.savedSecrets.at(-1) ?? {})).toEqual(['sk-test-001']);
+  });
 
-    const outer = await w.host().applyPluginConfig('p', { model: 'm2', extra: 1 });
-    expect(outer).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: ['extra'] });
-    expect(await inner()).toMatchObject({ status: 'applied', changed: true });
-    await pluginsSettled(w.app);
-    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ model: 'm3' });
-    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm3' });
-    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm3' });
+  it('同上，里外两层都不受理：文档里没有它的段，密钥存储里没有它的键', async () => {
+    const w = world({ plugins: { p: {} } });
+    let inner: Promise<unknown> | undefined;
+    let broken = false;
+    let armed = true;
+    const definition = definePlugin({
+      name: 'p',
+      reusable: true,
+      configSchema: SCHEMA,
+      get apply() {
+        if (!broken) return () => {};
+        if (armed) {
+          armed = false;
+          inner = w.host().applyPluginConfig('p:x', { apiKey: 'sk-test-002' });
+        }
+        return undefined as never;
+      },
+    });
+    await registerFromDoc(w.app, w.store, definition);
+    broken = true;
+    expect(await w.host().applyPluginConfig('p:x', { apiKey: 'sk-test-001' })).toEqual({ status: 'refused' });
+    expect(await inner).toEqual({ status: 'refused' });
+    expect(w.store.getAll().plugins).toEqual({ p: {} });
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([]);
   });
 
   /** 不经 parseConfig 读配置的插件：带着悬空引用也激活得成 */
   const plain = (name: string) => definePlugin({ name, configSchema: SCHEMA, apply() {} });
   const STALE_TOKEN = [{ url: 'u', token: { $secret: 'missing' } }];
-
-  it('记悬空引用时日志的订阅方改了这个实例共用的密钥：这条 error 排在写完文档之后，运行态是密钥存储里的新值', async () => {
-    const shared = { $secret: 'shared' };
-    const w = world(
-      { plugins: { p: { model: 'm1', apiKey: shared, conns: STALE_TOKEN }, q: { apiKey: shared } } },
-      { shared: 'sk-test-000' },
-    );
-    await registerFromDoc(w.app, w.store, plain('q'));
-    await registerFromDoc(w.app, w.store, plain('p'));
-    const inner = submitOnLog(w, 'error', 'missing', { apiKey: 'sk-test-001' }, 'q');
-
-    const outer = await w.host().applyPluginConfig('p', { model: 'm2', apiKey: shared, conns: STALE_TOKEN });
-    expect(outer).toMatchObject({ status: 'applied' });
-    expect(await inner()).toMatchObject({ status: 'applied' });
-    await pluginsSettled(w.app);
-    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toMatchObject({ model: 'm2', apiKey: 'sk-test-001' });
-    expect(w.app.plugins.getPlugin('p')?.config).toMatchObject({ model: 'm2', apiKey: 'sk-test-001' });
-  });
 
   it('带着提交前就有的悬空引用、这次又往共用的键里写了值：悬空引用的 error 只记一条（提交的这个实例不再按文档重载一遍）', async () => {
     const shared = { $secret: 'shared' };
@@ -1206,51 +1207,48 @@ describe('没人引用的密钥', () => {
   });
 });
 
-describe('热重载途中记的日志：都排在写完文档、发出重载之后', () => {
-  /**
-   * p 按 doc 在跑并接上热重载；日志里头一条含 needle 的 level 级日志上，订阅方提交 { model: 'm9' }；
-   * 推一份外部改过的文档，等两边都落定
-   */
-  async function reentered(level: 'info' | 'warn' | 'error', needle: string, pushed: Record<string, unknown>) {
-    const w = world({ plugins: { p: { model: 'm1' } } });
-    await registerFromDoc(w.app, w.store, probe('p').definition);
+describe('校验配置时执行的外来代码：字段自己的校验函数', () => {
+  /** p 的 tone 字段头一次校验 'file' 时，它的校验函数经 host-config 提交 { tone: 'm9' } */
+  function submitsOnValidate(w: ReturnType<typeof world>) {
+    let inner: Promise<unknown> | undefined;
+    const definition = definePlugin({
+      name: 'p',
+      configSchema: {
+        tone: {
+          type: 'string',
+          label: '语气',
+          validate: value => {
+            if (value === 'file') inner ??= w.host().applyPluginConfig('p', { tone: 'm9' });
+            return undefined;
+          },
+        },
+      },
+      apply() {},
+    });
+    return { definition, inner: () => inner };
+  }
+
+  it('热重载同步途中提交了同一个实例：运行态与文档都是它提交的那一份', async () => {
+    const w = world({ plugins: { p: { tone: 'm1' } } });
+    const { definition, inner } = submitsOnValidate(w);
+    await registerFromDoc(w.app, w.store, definition);
     installConfigHotReload(w.app, w.store, { registerConfiguredInstances: async () => {} });
-    const inner = submitOnLog(w, level, needle, { model: 'm9' });
-    w.emit.config?.({ logLevel: 'error', plugins: { p: pushed } });
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { tone: 'file', extra: 1 } } });
     await macrotask();
     expect(await inner()).toMatchObject({ status: 'applied', changed: true });
     await pluginsSettled(w.app);
-    return w;
-  }
-
-  it('记「正在重新加载」时日志的订阅方又提交了同一个实例：运行态与文档都是后受理的那一份', async () => {
-    const w = await reentered('info', '正在重新加载', { model: 'm2' });
-    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
-    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { tone: 'm9' } });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ tone: 'm9' });
   });
 
-  it('记悬空引用时日志的订阅方又提交了同一个实例：运行态与文档都是后受理的那一份', async () => {
-    const w = await reentered('error', 'missing', { model: 'm2', apiKey: { $secret: 'missing' } });
-    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
-    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
-  });
-
-  it('同步记裁剪告警时日志的订阅方又提交了同一个实例：告警排在写完文档之后，运行态与文档都是后受理的那一份', async () => {
-    const w = await reentered('warn', '裁掉', { model: 'm2', extra: 1 });
-    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
-    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
-    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm9' });
-  });
-
-  it('登记时同步记的裁剪告警上，日志的订阅方又提交了同一个实例：那时它已在册，运行态与文档都是提交的那一份', async () => {
-    const w = world({ plugins: { p: { model: 'm2', extra: 1 } } });
-    const inner = submitOnLog(w, 'warn', '裁掉', { model: 'm9' });
-    const loader = loaderOf([probe('p').definition]);
-    await createPluginDiscovery(w.app, loader, w.store, withPluginConfigSync(w.app, w.store)).loadAll();
+  it('登记时提交了同一个实例：校验排在交给 App 之后，那时它已在册，运行态与文档都是提交的那一份', async () => {
+    const w = world({ plugins: { p: { tone: 'file', extra: 1 } } });
+    const { definition, inner } = submitsOnValidate(w);
+    await createPluginDiscovery(w.app, loaderOf([definition]), w.store, withPluginConfigSync(w.app, w.store)).loadAll();
     expect(await inner()).toMatchObject({ status: 'applied', changed: true });
     await pluginsSettled(w.app);
-    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
-    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm9' });
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { tone: 'm9' } });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ tone: 'm9' });
   });
 });
 

@@ -28,7 +28,8 @@ export interface HostLogs {
    */
   recent(limit: number, options?: RecentLogsOptions): Promise<LogEntry[]>;
   /**
-   * 先补发最近的 history 条，再送此后的每一条：按 seq 递增，不重不漏。返回退订。listener 抛错只丢掉这一次，不影响订阅
+   * 先补发最近的 history 条，再送此后的每一条：按 seq 递增，不重不漏。listener 不在记日志的调用栈上调，在之后的微任务里调；
+   * 它抛错只丢掉这一次，不影响订阅。返回退订，退订之后不再调（已记下、还没送的也不送）
    */
   subscribe(listener: (entry: LogEntry) => void, options?: SubscribeLogsOptions): () => void;
 }
