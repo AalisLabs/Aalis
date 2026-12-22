@@ -33,6 +33,8 @@ interface AttachedDirectory {
   readonly dir: string;
   /** 这份定义是不是从这一次接上的目录导入出来的 */
   holds(definition: PluginDefinition): boolean;
+  /** 这份定义是不是从同一个目录先前接上、已撤掉的某一次导入出来的；这一次自己也撤掉之后都不是：那时同一个目录可以又接上了 */
+  supersedes(definition: PluginDefinition): boolean;
   /** 摘掉：之后的发现不再看它、不再从它导入，它的模块解析钩子注销。再调不影响之后接上的同一个目录 */
   detach(): void;
 }
@@ -42,8 +44,10 @@ interface DirectoryPluginLoader extends PluginLoader {
   attach(dir: string, shared: (specifier: string) => boolean): AttachedDirectory;
 }
 
-/** 加载器记的接上的一次 */
-interface Source extends AttachedDirectory {
+/** 加载器记的接上的一次。导入出来的定义还在它就还在，所以只记这两样，接目录的一方交来的东西不经它留下 */
+interface Source {
+  /** 目录的真实路径 */
+  readonly dir: string;
   /** 目录的地址前缀（以 / 结尾） */
   readonly rootUrl: string;
 }
@@ -222,18 +226,21 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
           return result;
         },
       });
-      const source: Source = {
+      const source: Source = { dir, rootUrl };
+      attached.set(dir, source);
+      return {
         dir,
-        rootUrl,
         holds: definition => origin.get(definition)?.source === source,
+        supersedes(definition) {
+          const from = origin.get(definition)?.source;
+          return live(source) && from !== source && from?.dir === dir;
+        },
         detach() {
           if (!live(source)) return;
           attached.delete(dir);
           hooks.deregister();
         },
       };
-      attached.set(dir, source);
-      return source;
     },
   };
 }
@@ -334,7 +341,8 @@ export function directorySync(root: string, actions: DirectorySyncActions): () =
  * - `sync()` 对一遍（{@link directorySync}）：新出现的经驱动的 `rescan` 装载，构建产物变了的经驱动的 `reload` 重新
  *   导入，不在了的把这个名字在册、从这次接上的目录导入的各实例卸下（卸的途中又有这样的实例登记上的接着卸）。第一遍当作
  *   上一遍什么都没有，目录下现有的包都算新出现。各遍依次做，一遍没做完时再调的排在它后面；开始停机之后、`remove()` 之后
- *   调的不对，当场兑现。
+ *   调的不对，当场兑现。先前从同一个目录装载的（那一次接上的已撤掉）还没卸完时，等它们卸完再对：它们还占着名字，对这一次是
+ *   别处来的，不等的话这一遍不动它们，卸完之后也再没有人装载。
  * - `remove()` 当即摘掉目录，卸下调用之后在册的、定义出自这次接上的目录的各实例，等它们都关完：卸完再看，卸的途中又有
  *   这样的实例登记上的接着卸，兑现时注册表里没有这样的实例。摘掉之后发现驱动导入不了它的包，已经导入、还没登记的也不再
  *   登记（加载器的 `stale`），所以不等在途的那一遍：那一遍可能正等着一个初始化不返回的插件。开始停机之后调的不等也不卸，
@@ -353,26 +361,26 @@ export function attachPluginDirectory(
   const directory = loader.attach(dir, shared);
   const settled = (what: string, action: Promise<unknown>): Promise<unknown> =>
     action.catch(err => log.error(`${what}失败:`, err));
-  /** 这个 id 上此刻在册的实例，定义是不是从这次接上的目录导入的；给了 name 的，还要是这个插件的 */
-  const ours = (instanceId: string, name?: string): boolean => {
+  /** 这个 id 上此刻在册的实例，定义是不是 `mine` 认的那些；缺省是从这次接上的目录导入的 */
+  const ours = (instanceId: string, mine = directory.holds): boolean => {
     const definition = app.plugins.getPlugin(instanceId)?.definition;
-    return definition !== undefined && directory.holds(definition) && (name === undefined || definition.name === name);
+    return definition !== undefined && mine(definition);
   };
-  /** 在册的实例里，定义是从这次接上的目录导入的那些；给了 name 的只要这个插件的 */
-  const instances = (name?: string): PluginStatusEntry[] =>
-    app.plugins.getStatus().filter(status => ours(status.instanceId, name));
+  /** 在册的实例里，定义是 `mine` 认的那些 */
+  const instances = (mine?: typeof directory.holds): PluginStatusEntry[] =>
+    app.plugins.getStatus().filter(status => ours(status.instanceId, mine));
   /**
-   * 卸到一个不剩：卸下 `instances(name)` 交回的各实例，卸完再看，卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、
+   * 卸到一个不剩：卸下 `instances(mine)` 交回的各实例，卸完再看，卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、
    * 还没登记）又登记上的接着卸。每一圈先看停机开始了没有：开始之后的卸载一律被拒，那些实例由停机关掉。
    * 逐个发起时再认一遍：前一个实例还在初始化时被卸，它的取消监听就在发起卸载的调用栈里跑，里面可能把后面某个 id 上的
    * 实例卸掉、换成别处登记的，那一个不是这个目录的，不卸
    */
-  const unloadAll = async (what: string, name?: string): Promise<void> => {
+  const unloadAll = async (what: string, mine?: typeof directory.holds): Promise<void> => {
     do {
       if (app.stopping) return;
-      const unloads = instances(name).map(({ instanceId }) => ours(instanceId, name) && app.plugins.unload(instanceId));
+      const unloads = instances(mine).map(({ instanceId }) => ours(instanceId, mine) && app.plugins.unload(instanceId));
       await settled(what, Promise.all(unloads));
-    } while (instances(name).length > 0);
+    } while (instances(mine).length > 0);
   };
   const sync = directorySync(directory.dir, {
     holds(name) {
@@ -387,7 +395,7 @@ export function attachPluginDirectory(
     },
     unload(name) {
       log.info(`${directory.dir} 里已没有插件 "${name}"，卸下`);
-      return unloadAll(`卸下插件 "${name}" `, name);
+      return unloadAll(`卸下插件 "${name}" `, definition => directory.holds(definition) && definition.name === name);
     },
   });
 
@@ -396,7 +404,9 @@ export function attachPluginDirectory(
   return {
     sync() {
       if (removed || app.stopping) return Promise.resolve();
-      last = last.then(() => (removed || app.stopping ? undefined : sync()));
+      last = last
+        .then(() => unloadAll(`卸下先前从 ${directory.dir} 装载的插件`, directory.supersedes))
+        .then(() => (removed || app.stopping ? undefined : sync()));
       return last.then(() => {});
     },
     async remove() {

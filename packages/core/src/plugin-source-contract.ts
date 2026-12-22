@@ -14,14 +14,14 @@ export interface PluginDirectory {
   /**
    * 对一遍：把目录下现在的插件包与上一遍见到的比（第一遍当作上一遍什么都没有），新出现的装载，入口所在目录里的文件或
    * 包清单变了的重新导入（同 {@link PluginSourceService.reload}），不在了的把它在册的各实例卸下；名字被别处来的同名插件
-   * 占着的不动。resolve 时这一遍的动作都已落定，失败的只记日志、不拒绝。各遍依次做；宿主开始停机之后、`remove()` 之后
-   * 调的什么都不做
+   * 占着的不动。resolve 时这一遍的动作都已落定，失败的只记日志、不拒绝。各遍依次做；同一个目录上一次接上的还没撤完的，等它
+   * 撤完再对。宿主开始停机之后、`remove()` 之后调的什么都不做
    */
   sync(): Promise<void>;
   /**
    * 撤掉这个来源：之后的发现不再看这个目录，已经导入、还没登记的不再登记；卸下调用之后在册的、定义出自这次接上的目录的
-   * 各实例，resolve 时注册表里没有这样的实例。宿主开始停机之后调的不等，那些实例由停机关掉。
-   * 由接上它的一方调：插件接的目录，宿主不随插件的关闭替它撤，要撤的在自己的 onDispose 里调
+   * 各实例，resolve 时注册表里没有这样的实例，卸不下的只记日志、不拒绝。宿主开始停机之后调的不等，那些实例由停机关掉。
+   * 插件接的目录归它那一次激活，关闭时自动撤掉，关闭不等那些实例卸完；提前不要的才自己调
    */
   remove(): Promise<void>;
 }
@@ -77,7 +77,37 @@ export interface PluginSourceService {
   addDirectory?(dir: string, options: { shared(specifier: string): boolean }): PluginDirectory;
 }
 
-export const pluginSource = defineService<PluginSourceService>('plugin-source');
+/** 业务层：调用转发给提供者，addDirectory 接上的目录归本次激活，关闭时撤掉 */
+export const pluginSource = defineService<PluginSourceService, PluginSourceService>('plugin-source', port => {
+  let seq = 0;
+  const directories = port.registrar<{ seq: number; attach(provider: PluginSourceService): () => void }>({
+    key: item => `addDirectory#${item.seq}`,
+    register: (provider, item) => item.attach(provider),
+  });
+  const addDirectory: PluginSourceService['addDirectory'] = (dir, options) => {
+    // 本激活已被定下要关的不接，directory 一直没有
+    let directory: PluginDirectory | undefined;
+    const release = directories.add({
+      seq: ++seq,
+      attach(provider) {
+        directory = undefined;
+        const attached = provider.addDirectory?.(dir, options);
+        // 接的途中提供者就换了人的，换上来的那一家先接好了：留着它的
+        directory ??= attached;
+        // 不交回撤完的 Promise：目录里的插件可以提供接目录的插件必需的服务，它要等后者关完才关得了，等它就两边互等
+        return () => void attached?.remove();
+      },
+    });
+    return {
+      sync: async () => directory?.sync(),
+      async remove() {
+        release();
+        await directory?.remove();
+      },
+    };
+  };
+  return Object.create(port.provider, { addDirectory: { get: () => port.provider.addDirectory && addDirectory } });
+});
 
 /**
  * 包清单（package.json）的 `aalis.service.provides` 里的字符串：这个包声明要提供的服务名；没声明或写法不对时为空。

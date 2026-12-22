@@ -13,17 +13,22 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
   App,
   createHost,
   definePlugin,
+  defineService,
   type Logger,
   lifecycle,
   type PluginDefinition,
   type PluginDirectory,
+  type PluginSourceService,
   pluginSource,
+  provide,
   services,
 } from '../../packages/core/src/index.js';
 import {
@@ -609,6 +614,7 @@ describe('接上的目录的句柄', () => {
           return {
             dir,
             holds: definition => held.includes(definition),
+            supersedes: () => false,
             detach: () => void calls.push('detach'),
           };
         },
@@ -679,17 +685,18 @@ describe('接上的目录的句柄', () => {
     expect(instances(app)).toEqual([]);
   });
 
-  it('一个包不在了只卸这个名字的实例，同一个目录装载的别的插件不动', async () => {
+  it('一个包不在了只卸从这个目录装载的、这个名字的实例：同一个目录装载的别的插件、别处来的同名插件都不动', async () => {
     const { app, directory } = await attached([
       definePlugin({ name: 'zz-a', apply() {} }),
       definePlugin({ name: 'zz-b', apply() {} }),
     ]);
+    await app.plugins.register(definePlugin({ name: 'zz-a', reusable: true, apply() {} }), {}, 'zz-a:elsewhere');
     built('a', 'zz-a');
     built('b', 'zz-b');
     await directory.sync();
     rmSync(join(root, 'a'), { recursive: true });
     await directory.sync();
-    expect(instances(app)).toEqual(['zz-b']);
+    expect(instances(app)).toEqual(['zz-b', 'zz-a:elsewhere']);
   });
 
   it('一个动作失败只记下、不拒绝，之后照常对', async () => {
@@ -746,7 +753,7 @@ describe('接上的目录的句柄', () => {
     await stopped;
   });
 
-  it('remove 当即摘掉目录、卸下从它装载的各实例并等它们关完，别处来的不动；之后再调 sync 不对', async () => {
+  it('remove 当即摘掉目录、卸下从它装载的各实例并等它们关完，再调一次的同样等，别处来的不动；之后再调 sync 不对', async () => {
     const closed = deferred();
     const mine = definePlugin({
       name: 'zz-a',
@@ -759,21 +766,19 @@ describe('接上的目录的句柄', () => {
     const { app, calls, directory } = await attached([mine]);
     await app.plugins.register(mine, {}, 'zz-a:second');
     await app.plugins.register(definePlugin({ name: 'zz-other', apply() {} }));
-    let removed = false;
-    const removing = directory.remove().then(() => {
-      removed = true;
-    });
-    expect(calls).toEqual(['detach']);
+    let removed = 0;
+    const removing = [directory.remove(), directory.remove()].map(done => done.then(() => void removed++));
+    expect(calls).toEqual(['detach', 'detach']);
     await macrotask();
     // 在卸，还没关完
     expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
-    expect(removed).toBe(false);
+    expect(removed).toBe(0);
     closed.resolve();
-    await removing;
+    await Promise.all(removing);
     expect(instances(app)).toEqual(['zz-other']);
     built('a', 'zz-a');
     await directory.sync();
-    expect(calls).toEqual(['detach']);
+    expect(calls).toEqual(['detach', 'detach']);
   });
 
   it('remove 时在途的那一遍正等着一个初始化还没返回的插件：把它卸下，那一遍随之落定', async () => {
@@ -795,7 +800,9 @@ describe('接上的目录的句柄', () => {
         },
         reload: async () => true,
       },
-      { attach: dir => ({ dir, holds: definition => held.includes(definition), detach() {} }) },
+      {
+        attach: dir => ({ dir, holds: definition => held.includes(definition), supersedes: () => false, detach() {} }),
+      },
       root,
       { shared: SHARED },
     );
@@ -822,7 +829,7 @@ describe('接上的目录的句柄', () => {
         },
         reload: async () => true,
       },
-      { attach: dir => ({ dir, holds: () => false, detach() {} }) },
+      { attach: dir => ({ dir, holds: () => false, supersedes: () => false, detach() {} }) },
       root,
       { shared: SHARED },
     );
@@ -906,7 +913,7 @@ describe('接上的目录的句柄', () => {
         },
         reload: async () => true,
       },
-      { attach: dir => ({ dir, holds: definition => definition === mine, detach() {} }) },
+      { attach: dir => ({ dir, holds: definition => definition === mine, supersedes: () => false, detach() {} }) },
       root,
       { shared: SHARED },
     );
@@ -916,7 +923,7 @@ describe('接上的目录的句柄', () => {
     expect(instances(app)).toEqual([]);
   });
 
-  it('开始停机之后调的 remove 当场兑现，不去卸从这个目录装载的实例：它们由停机关掉', async () => {
+  it('开始停机之后调的 remove 摘掉目录、当场兑现，不去卸从这个目录装载的实例：它们由停机关掉', async () => {
     const gate = deferred();
     const mine = definePlugin({
       name: 'zz-a',
@@ -925,7 +932,7 @@ describe('接上的目录的句柄', () => {
         lifecycle.use.onDispose(() => gate.promise);
       },
     });
-    const { app, directory } = await attached([mine]);
+    const { app, calls, directory } = await attached([mine]);
     const unload = vi.spyOn(app.plugins, 'unload');
     const stopped = app.stop();
     try {
@@ -935,6 +942,7 @@ describe('接上的目录的句柄', () => {
       });
       await macrotask();
       expect(removed).toBe(true);
+      expect(calls).toEqual(['detach']);
       expect(unload).not.toHaveBeenCalled();
     } finally {
       gate.resolve();
@@ -945,25 +953,29 @@ describe('接上的目录的句柄', () => {
   it.each([
     ['remove 之后', (_app: App, directory: PluginDirectory) => directory.remove()],
     ['开始停机之后', (app: App) => app.stop()],
-  ])('%s调的 sync 当场兑现，不排在卡住的那一遍后面', async (_label, end) => {
+  ])('%s：再调的 sync 当场兑现，先前调的、排在卡住的那一遍后面的轮到时不对', async (_label, end) => {
     const gate = deferred();
     const { app } = await attached();
+    let rescans = 0;
     const directory = attachPluginDirectory(
       {
         app,
         async rescan() {
+          rescans++;
           await gate.promise;
           return [];
         },
         reload: async () => true,
       },
-      { attach: dir => ({ dir, holds: () => false, detach() {} }) },
+      { attach: dir => ({ dir, holds: () => false, supersedes: () => false, detach() {} }) },
       root,
       { shared: SHARED },
     );
     built('a', 'zz-a');
     const stuck = directory.sync();
     await macrotask();
+    const queued = directory.sync();
+    built('b', 'zz-b');
     await end(app, directory);
     let settled = false;
     void directory.sync().then(() => {
@@ -972,7 +984,8 @@ describe('接上的目录的句柄', () => {
     await macrotask();
     expect(settled).toBe(true);
     gate.resolve();
-    await stuck;
+    await Promise.all([stuck, queued]);
+    expect(rescans).toBe(1);
   });
 });
 
@@ -1179,6 +1192,150 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     expect(app.plugins.getStatus().map(status => [status.instanceId, status.state])).toEqual([['zz-b', 'active']]);
   });
 
+  it('撤掉时还排着的一遍：不动后来接上的那一次装载的', async () => {
+    const [scanning, gate] = [deferred(), deferred()];
+    let scans = 0;
+    loader = withPluginDirectories(
+      {
+        async discover() {
+          if (scans++ > 0) return [];
+          scanning.resolve();
+          await gate.promise;
+          return [];
+        },
+        load: async () => null,
+      },
+      root,
+    );
+    discovery = createPluginDiscovery(app, loader, createConfigStore({}), NO_CONFIG_SYNC);
+    plugin('a', { name: 'zz-a' }, bare('zz-a'));
+    const first = attach();
+    const older = [first.sync(), first.sync()];
+    await scanning.promise;
+    await first.remove();
+    await attach().sync();
+    const entry = app.plugins.getPlugin('zz-a');
+    expect(entry?.state).toBe('active');
+    gate.resolve();
+    await Promise.all(older);
+    expect(app.plugins.getPlugin('zz-a')?.definition).toBe(entry?.definition);
+  });
+
+  it('撤掉、卸完之后，导入过的定义还在也不留着接目录时交来的规则', async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    plugin('a', { name: 'zz-a' }, bare('zz-a'));
+    let definition: PluginDefinition | undefined;
+    const used = async (): Promise<WeakRef<object>> => {
+      const shared = () => false;
+      const directory = attachPluginDirectory(
+        { app, rescan: discovery.rescan, reload: discovery.reload },
+        loader,
+        root,
+        { shared },
+      );
+      await directory.sync();
+      definition = app.plugins.getPlugin('zz-a')?.definition;
+      await directory.remove();
+      return new WeakRef(shared);
+    };
+    const shared = await used();
+    await macrotask();
+    gc();
+    expect(definition?.name).toBe('zz-a');
+    expect(shared.deref()).toBeUndefined();
+  });
+
+  /** 名为 zz-a 的插件包，关闭时等全局的 zzCloseGate */
+  const slowToClose = (folder: string): void =>
+    plugin(
+      folder,
+      { name: 'zz-a' },
+      `import { definePlugin, lifecycle } from ${JSON.stringify(join(repoRoot, 'packages/core/src/index.ts'))};
+export default definePlugin({
+  name: 'zz-a',
+  uses: { lifecycle },
+  apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => globalThis.zzCloseGate()),
+});\n`,
+    );
+
+  it('上一次接上的还没卸完时又接上同一个目录：第一遍等它们都卸完再对，中间又接上、撤掉过一次的也等，每次再接都是这样', async () => {
+    let closed = deferred();
+    vi.stubGlobal('zzCloseGate', () => closed.promise);
+    slowToClose('a');
+    let directory = attach();
+    await directory.sync();
+    for (const _ of [1, 2]) {
+      closed = deferred();
+      const old = app.plugins.getPlugin('zz-a')?.definition;
+      const removing = directory.remove();
+      await attach().remove();
+      directory = attach();
+      const syncing = directory.sync();
+      await macrotask();
+      expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
+      closed.resolve();
+      await Promise.all([removing, syncing]);
+      const now = app.plugins.getPlugin('zz-a');
+      expect([now?.state, now?.definition !== old]).toEqual(['active', true]);
+      // 再对一遍，自己装的不当成先前那一次的
+      await directory.sync();
+      expect(app.plugins.getPlugin('zz-a')?.definition).toBe(now?.definition);
+    }
+  });
+
+  it('撤目录时，初始化途中被叫停的插件在取消信号的监听里就接上同一个目录：第一遍照样等旧的卸完再装载', async () => {
+    const [started, initialized] = [deferred(), deferred()];
+    let syncing: Promise<void> | undefined;
+    vi.stubGlobal('zzStarted', () => {
+      started.resolve();
+      return initialized.promise;
+    });
+    vi.stubGlobal('zzAborted', () => {
+      syncing ??= attach().sync();
+    });
+    plugin(
+      'a',
+      { name: 'zz-a' },
+      `import { definePlugin, lifecycle } from ${JSON.stringify(join(repoRoot, 'packages/core/src/index.ts'))};
+export default definePlugin({
+  name: 'zz-a',
+  uses: { lifecycle },
+  apply({ lifecycle }) {
+    lifecycle.use.signal.addEventListener('abort', () => globalThis.zzAborted?.());
+    return globalThis.zzStarted();
+  },
+});\n`,
+    );
+    const first = attach();
+    const initial = first.sync();
+    await started.promise;
+    const old = app.plugins.getPlugin('zz-a')?.definition;
+    const removing = first.remove();
+    expect(syncing).toBeDefined();
+    initialized.resolve();
+    await Promise.all([initial, removing, syncing]);
+    const now = app.plugins.getPlugin('zz-a');
+    expect([now?.state, now?.definition !== old]).toEqual(['active', true]);
+  });
+
+  it('从一个目录装载的还没卸完，不挡住接别的目录的第一遍', async () => {
+    const closed = deferred();
+    vi.stubGlobal('zzCloseGate', () => closed.promise);
+    slowToClose('one/a');
+    plugin('two/b', { name: 'zz-b' }, bare('zz-b'));
+    const one = attach('one');
+    await one.sync();
+    const removing = one.remove();
+    await attach('two').sync();
+    expect(app.plugins.getStatus().map(status => [status.instanceId, status.state])).toEqual([
+      ['zz-a', 'deactivating'],
+      ['zz-b', 'active'],
+    ]);
+    closed.resolve();
+    await removing;
+  });
+
   // 对一遍时看的是排在前面的那一份，它算不出指纹就不热扫描；这里由别处的一次热扫描触发发现
   it('几个文件夹的包同名：读目录时排在前面的那一份占住名字，它入口解不出时后面的也不装，每个后面的记一条 warn 点名它与占住名字的那一个', async () => {
     for (const folder of ['dup-one', 'dup-two', 'dup-three']) mkdirSync(join(root, folder));
@@ -1204,5 +1361,73 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     await directory.sync();
     await directory.sync();
     expect(errors.filter(e => e.includes('"nameless"') && e.includes('没有写 name'))).toHaveLength(1);
+  });
+});
+
+// 插件经 plugin-source 接的目录：加载器是替身，业务层、登记与关闭是真的
+describe('插件接的目录：目录里的插件与接它的那个之间', () => {
+  /** zz-owner 接目录，另声明需要 `uses`；`mine` 是从那个目录装载的 */
+  function owned(mine: PluginDefinition, uses: PluginDefinition['uses'] = {}) {
+    const app = new App({ logger: silentLogger() });
+    let live = false;
+    const loader = {
+      attach(dir: string) {
+        live = true;
+        return {
+          dir,
+          holds: (definition: PluginDefinition) => definition === mine,
+          supersedes: () => false,
+          detach() {
+            live = false;
+          },
+        };
+      },
+    };
+    const driver = { app, rescan: async () => [], reload: async () => false };
+    const source: Partial<PluginSourceService> = {
+      addDirectory: (dir, options) => attachPluginDirectory(driver, loader, dir, options),
+    };
+    const root = app.bind({ provide }).provide.use;
+    root(pluginSource, source as PluginSourceService, { exclusive: true });
+    const definition = definePlugin({
+      name: 'zz-owner',
+      uses: { source: pluginSource, ...uses },
+      apply: ({ source }) => void source.use.addDirectory?.(tmpdir(), { shared: () => true }),
+    });
+    return { app, root, definition, attached: () => live };
+  }
+
+  it('目录里的插件提供接目录的那个必需的服务：后者照常关完，前者随之卸下', async () => {
+    const needed = defineService<object>('zz-needed');
+    const mine = definePlugin({
+      name: 'zz-mine',
+      uses: { provide },
+      apply: ({ provide }) => void provide.use(needed, {}),
+    });
+    const { app, root, definition, attached } = owned(mine, { needed });
+    root(needed, {});
+    await app.plugins.register(definition);
+    await app.plugins.register(mine);
+    expect(attached()).toBe(true);
+    void app.plugins.disable('zz-owner');
+    await macrotask();
+    expect(attached()).toBe(false);
+    expect(app.plugins.getStatus().map(({ instanceId, state }) => [instanceId, state])).toEqual([
+      ['zz-owner', 'disabled'],
+    ]);
+    await app.stop();
+  });
+
+  it('接目录的那个换上自己目录里的定义：随目录一起卸下，换代码有结果', async () => {
+    const mine = definePlugin({ name: 'zz-owner', apply() {} });
+    const { app, definition } = owned(mine);
+    await app.plugins.register(definition);
+    let result: unknown;
+    void Promise.resolve(app.plugins.reload('zz-owner', { definition: mine })).then(done => {
+      result = done;
+    });
+    await macrotask();
+    expect([result, app.plugins.getStatus()]).toEqual([true, []]);
+    await app.stop();
   });
 });

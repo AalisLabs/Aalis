@@ -3,7 +3,7 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, type PluginSourceService, pluginSource, provide } from '../../packages/core/src/index.js';
 import customPluginsPlugin from '../../packages/plugin-custom-plugins/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
-import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,8 +20,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** `removal`：撤掉来源交回的 Promise；`addDirectory` 为 false 时插件来源不能接目录 */
-async function boot(options: { removal?: Promise<void>; addDirectory?: boolean } = {}) {
+/** `addDirectory` 为 false 时插件来源不能接目录。对一遍与撤掉都一直不落定：目录里可以有初始化不返回、关不完的插件 */
+async function boot(options: { addDirectory?: boolean } = {}) {
   const calls: string[] = [];
   const rules: Array<(specifier: string) => boolean> = [];
   const watching = { change: undefined as (() => void) | undefined };
@@ -47,13 +47,11 @@ async function boot(options: { removal?: Promise<void>; addDirectory?: boolean }
     addDirectory: (dir, { shared }) => {
       calls.push(`add ${dir}`);
       rules.push(shared);
-      return {
-        sync: async () => void calls.push('sync'),
-        remove: () => {
-          calls.push('remove');
-          return options.removal ?? Promise.resolve();
-        },
+      const pending = (what: string) => (): Promise<void> => {
+        calls.push(what);
+        return new Promise(() => {});
       };
+      return { sync: pending('sync'), remove: pending('remove') };
     },
   };
   if (options.addDirectory === false) delete source.addDirectory;
@@ -98,23 +96,14 @@ describe('plugin-custom-plugins', () => {
     expect(calls).toEqual(['sync']);
   });
 
-  it('关掉：摘掉监听，排着的那一次作废，撤掉来源并等它撤完', async () => {
-    let release!: () => void;
-    const removal = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const { app, calls, change } = await boot({ removal });
+  it('关掉：来源随之撤掉，排着的那一次作废，摘掉监听；不等目录里的插件关完', async () => {
+    const { app, calls, change } = await boot();
     calls.length = 0;
     vi.useFakeTimers();
     change();
-    const disabled = app.plugins.disable(NAME);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect([...calls].sort()).toEqual(['remove', 'unwatch']);
-    expect(app.plugins.getPlugin(NAME)?.state).toBe('deactivating');
-    release();
-    vi.useRealTimers();
-    await disabled;
-    await macrotask();
+    await app.plugins.disable(NAME);
+    expect(calls).toEqual(['remove', 'unwatch']);
+    expect(vi.getTimerCount()).toBe(0);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('disabled');
   });
 

@@ -184,7 +184,8 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
   });
 
   it('平台给了对应的项才提供 host-logs、host-restart、host-shutdown；加载器能重新导入才有 reload，给了钩子才有 addDirectory', async () => {
-    const directory = { sync: async () => {}, remove: async () => {} };
+    let synced = 0;
+    const directory = { sync: async () => void synced++, remove: async () => {} };
     const attached: unknown[][] = [];
     const loader = { ...tableLoader([provider]), reload: async () => provider };
     const { host } = memoryHost([], {
@@ -206,7 +207,8 @@ describe('createHost：只靠 core 起一个纯内存的宿主', () => {
     const source = host.app.bind({ pluginSource }).pluginSource.use;
     expect(await source.reload?.('zz-provider')).toBe(true);
     const options = { shared: () => true };
-    expect(source.addDirectory?.('/somewhere', options)).toBe(directory);
+    await source.addDirectory?.('/somewhere', options).sync();
+    expect(synced).toBe(1);
     // 钩子拿到的是目录、选项与只有三项的驱动
     const [dir, given, driver] = attached[0] as [string, unknown, PluginSourceDriver];
     expect([dir, given === options, Object.keys(driver).sort(), driver.app === host.app]).toEqual([
