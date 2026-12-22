@@ -24,8 +24,8 @@ describe('检查点按真实路径', () => {
     ]);
     expect(await svc.rollback('s1', turnId, 'code', CREDENTIAL)).toMatchObject({
       ok: true,
-      restored: ['/w/b.txt', '/w/a.txt'],
-      deleted: ['/w/b.txt'],
+      restored: ['/w/a.txt'],
+      deleted: ['/w/c.txt'],
       errors: [],
     });
     expect(opened).toEqual([CREDENTIAL]);
@@ -68,6 +68,7 @@ describe('检查点按真实路径', () => {
     disk.set('/w/a.txt', 'old');
     await svc.runTurn('t1', 's1', async () => {
       await files.writeFile('/w/a.txt', 'new');
+      await files.move('/w/a.txt', '/w/c.txt');
       await files.writeFile('/w/b.txt', 'b');
     });
     const turnId = soleTurnId(disk, 's1');
@@ -77,8 +78,8 @@ describe('检查点按真实路径', () => {
     expect(unopened).toMatchObject({ ok: false, restored: [], deleted: [] });
     const noCredential = '没有写回：没有回滚方的触及凭据';
     expect(reasons(unopened)).toEqual([
-      ['/w/b.txt', noCredential],
       ['/w/a.txt', noCredential],
+      ['/w/b.txt', noCredential],
     ]);
     // 存储的业务层对不支持本机文件视图的提供者：开视图的调用本身抛错
     const local = storage.local;
@@ -89,11 +90,10 @@ describe('检查点按真实路径', () => {
     const notOpened = await svc.rollback('s1', turnId, 'code', CREDENTIAL);
     expect(notOpened).toMatchObject({ ok: false, restored: [], deleted: [] });
     expect(reasons(notOpened)).toEqual([
-      ['/w/b.txt', '存储提供者不支持 local'],
       ['/w/a.txt', '存储提供者不支持 local'],
+      ['/w/b.txt', '存储提供者不支持 local'],
     ]);
-    expect(disk.get('/w/a.txt')).toBe('new');
-    expect(disk.get('/w/b.txt')).toBe('b');
+    expect(['/w/a.txt', '/w/b.txt', '/w/c.txt'].map(path => disk.get(path))).toEqual([undefined, 'b', 'new']);
 
     storage.local = local;
     expect(await svc.rollback('s1', turnId, 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
@@ -101,8 +101,8 @@ describe('检查点按真实路径', () => {
     const undone = await svc.undoRollback('s1', turnId, CREDENTIAL);
     expect(undone).toMatchObject({ ok: false, restored: [], deleted: [] });
     expect(reasons(undone)).toEqual([
-      ['/w/a.txt', '存储提供者不支持 local'],
       ['/w/b.txt', '存储提供者不支持 local'],
+      ['/w/c.txt', '存储提供者不支持 local'],
     ]);
     expect(disk.get('/w/a.txt')).toBe('old');
     expect(disk.has('/w/b.txt')).toBe(false);

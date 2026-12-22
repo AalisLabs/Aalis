@@ -67,7 +67,7 @@ function oneFile(content: string, grown?: number) {
       return stream;
     },
     writeFile: async (path, written) => {
-      state.writes.push(String(written));
+      state.writes.push(String(typeof written === 'function' ? await written(path) : written));
       return path;
     },
   };

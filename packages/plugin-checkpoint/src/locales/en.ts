@@ -31,6 +31,15 @@ export default defineLocale<Source>()({
   notSnapshotSymlink:
     'Not snapshotted (this is a link; once deleted, rewinding does not bring it back, so recreate it by hand if needed)',
   tooLarge: 'File too large ({size} > {max})',
+  movedThenGone: 'It was moved and is no longer there; without a backup it cannot be restored',
+  movedThenChanged: 'It was moved and then changed; without a backup its original content cannot be restored',
+  notSeen: 'It could not be examined when the turn ended; without a backup it may not be in its original state',
+  originTaken: 'Something else is at its original location and was not overwritten',
+  changedInside:
+    'Not moved back, still at {at}: something inside it or inside its original place was changed later or could not be compared',
+  notWritten: 'Not written back: something inside its original place was changed later or could not be compared',
+  parked: 'It couldn’t go back where it was, and the place it was moved from is taken too, so it stays here',
+  behindLink: 'A parent directory was replaced by a link, so nothing was changed through it',
   noCheckpoint: 'The checkpoint does not exist',
   noCredential: 'Not written back: no reach credential from whoever is rewinding',
   deleteMessagesFailed: 'Deleting messages failed: {error}',

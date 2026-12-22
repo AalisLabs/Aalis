@@ -47,7 +47,9 @@ function recordingStorage() {
 }
 
 /** 改动所经的本机文件视图：路径都不存在 */
-const ABSENT = { stat: () => Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })) } as never;
+const ABSENT = {
+  lstat: () => Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+} as never;
 
 /** 跑一轮：这一轮里经本机文件视图改一个文件 */
 function turnsOf(app: App) {
@@ -57,7 +59,7 @@ function turnsOf(app: App) {
       'agent:turn:before',
       { turnId, sessionId: message.sessionId, inputs: [{ message: { content: '', ...message } }] },
       async () => {
-        await host.checkpoint.use.beforeMutate('/w/a.txt', 'write', ABSENT);
+        (await host.checkpoint.use.beforeMutate('/w/a.txt', 'write', ABSENT))?.('done');
       },
     );
 }

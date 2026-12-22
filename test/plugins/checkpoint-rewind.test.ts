@@ -49,8 +49,8 @@ async function turn(
 }
 
 describe('checkpoint 回滚：之后又被改过的不动', () => {
-  it.each(['session', 'all'] as const)('范围撤销仅从磁盘读取，清理 %s 后旧记录不可再用', async scope => {
-    const { svc } = makeCheckpointService();
+  it.each(['session', 'all', 'manifest'] as const)('范围撤销仅从磁盘读取，清理 %s 后旧记录不可再用', async scope => {
+    const { svc, disk } = makeCheckpointService();
     const messages: Message[] = [{ role: 'user', content: 'first', timestamp: 10, metadata: { turnId: 't1' } }];
     svc.setDeps({
       memory: {
@@ -81,7 +81,8 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     const result = await svc.rollbackRange('s', 't1', 'chat', preview.revision);
     expect(result.ok).toBe(true);
     if (scope === 'session') await svc.clearSession('s');
-    else await svc.clearAll();
+    else if (scope === 'all') await svc.clearAll();
+    else expect(disk.delete(`${ROOT}/s/t1/manifest.json`)).toBe(true);
     expect((await svc.undoRange('s', result.rangeId!)).ok).toBe(false);
     expect(messages).toEqual([]);
   });
@@ -192,6 +193,38 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(preview.complete).toBe(true);
   });
 
+  it('这一段里有一轮没有检查点：不能执行，它列在最后', async () => {
+    const { svc } = makeCheckpointService();
+    const messages: Message[] = ['t1', '没有检查点的', 't2'].map((turnId, i) => ({
+      role: 'user',
+      content: turnId,
+      timestamp: 10 * (i + 1),
+      metadata: { turnId },
+    }));
+    svc.setDeps({
+      memory: { use: { getFullHistory: async () => messages, readEntries: readEntriesOf(messages) } } as never,
+      emitMessagesDeleted: () => {},
+      emitMessagesInserted: () => {},
+      emitHistoryChanged: () => {},
+      emitChanged: () => {},
+    });
+    for (const [turnId, timestamp] of [
+      ['t1', 10],
+      ['t2', 30],
+    ] as const) {
+      await svc.runTurn(
+        turnId,
+        's',
+        async () => {},
+        () => [timestamp],
+      );
+    }
+    expect(await svc.previewRange('s', 't1', 'chat')).toMatchObject({
+      turnIds: ['t1', 't2', '没有检查点的'],
+      complete: false,
+    });
+  });
+
   it('目标边界同毫秒含其他回合或无归属消息时拒绝', async () => {
     const { svc } = makeCheckpointService();
     const messages: Message[] = [
@@ -219,7 +252,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect((await svc.previewRange('s', 't1', 'chat')).complete).toBe(false);
   });
 
-  it('撤销同毫秒多条目标消息时逐条恢复', async () => {
+  it('撤销同毫秒多条目标消息时逐条恢复，同时来两次的只做一次', async () => {
     const { svc } = makeCheckpointService();
     const messages: Message[] = [
       { role: 'user', content: 'first', timestamp: 10, metadata: { turnId: 't1' } },
@@ -255,7 +288,10 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(preview.complete).toBe(true);
     const rewound = await svc.rollbackRange('s', 't1', 'chat', preview.revision);
     expect(rewound.ok).toBe(true);
-    expect((await svc.undoRange('s', rewound.rangeId!)).ok).toBe(true);
+    expect(await Promise.all([1, 2].map(() => svc.undoRange('s', rewound.rangeId!)))).toMatchObject([
+      { ok: true, turnIds: ['t1'] },
+      { ok: false, turnIds: [] },
+    ]);
     expect(messages.map(m => m.content)).toEqual(['first', 'second']);
   });
 

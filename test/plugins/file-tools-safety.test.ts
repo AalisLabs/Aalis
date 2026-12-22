@@ -1,5 +1,5 @@
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +12,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 // ════════════════════════════════════════════════════════════
 // file_* 三处「成功回执下的破坏」：
 //
-// 1. 无锁读—改—写：agent 同一轮把 tool call 丢进 Promise.all，两次改同一文件各读到
-//    同一份原文、后写者盖掉前写者，两边都回「成功」——丢一次改动。
+// 1. 同一轮的 tool call 并行发起，两次改同一文件的不丢改动：见 file-tools-reach（起真的本机文件视图）。
 // 2. file_append 把「读原文失败」吞成空串再整篇写回：原文被静默截断成只剩追加部分。
 // 3. file_search 的正则匹配同步回溯，`(a+)+$`、`.*foo.*bar` 在长行上超时与 abort 都打不断，整进程冻死：
 //    匹配要有时限。
@@ -28,7 +27,6 @@ import { localDeps } from '../fixtures/local-deps.js';
  * 在真实文件系统上按绝对路径读写的本机文件视图：只实现 file_* 用到的方法。
  * unreadable / ioFailing 里的路径模拟读失败的两类非 ENOENT 错误（权限不够 / 瞬时 IO 错）；
  * deniedNotFound 里的路径抛带 EACCES code、文案却含 not found 的错误（提供者措辞撞上判据文案）。
- * 不带 exclusive 地写一个在 gates 里的路径时，第一次写等它落定再写；exclusive 的写目标已存在时抛错。
  * 列过的目录按次序记进 listed。
  */
 function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound: Set<string>): Partial<LocalFiles> {
@@ -44,20 +42,9 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
       const st = await stat(path);
       return { path, isDirectory: st.isDirectory(), size: st.size } as LocalStat;
     },
-    writeFile: async (path, data, options) => {
-      if (options?.exclusive) {
-        if (existsSync(path)) throw new Error('目标已存在');
-      } else {
-        const gate = gates.get(path);
-        gates.delete(path);
-        await gate;
-      }
-      await writeFile(path, data);
+    writeFile: async (path, data) => {
+      await writeFile(path, typeof data === 'function' ? await data(path) : data);
       return path;
-    },
-    move: async (from, to) => {
-      await rename(from, to);
-      return { from, to };
     },
     // 读内容都走这个口子（file_read、file_search 与 file_edit、file_append 读原文），「存在但读不出来」在这里抛
     createReadStream: async path => {
@@ -79,7 +66,6 @@ let base: string;
 let unreadable: Set<string>;
 let ioFailing: Set<string>;
 let deniedNotFound: Set<string>;
-let gates: Map<string, Promise<void>>;
 let listed: string[];
 let call: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -88,7 +74,6 @@ beforeEach(() => {
   unreadable = new Set<string>();
   ioFailing = new Set<string>();
   deniedNotFound = new Set<string>();
-  gates = new Map();
   listed = [];
   const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
   const svc = stubBoundTools({
@@ -115,72 +100,6 @@ afterEach(() => {
 });
 
 const diskText = (name: string) => readFileSync(join(base, name), 'utf-8');
-
-describe('改动类工具按路径串行：并发改同一文件不丢改动', () => {
-  it('两次并发 file_edit 同一文件：两处改动都落盘', async () => {
-    writeFileSync(join(base, 'a.ts'), 'head\nAAA\nBBB\ntail\n');
-    const [r1, r2] = await Promise.all([
-      call('file_edit', { path: 'a.ts', oldText: 'AAA', newText: 'A1' }),
-      call('file_edit', { path: 'a.ts', oldText: 'BBB', newText: 'B1' }),
-    ]);
-    expect(r1.error).toBeUndefined();
-    expect(r2.error).toBeUndefined();
-    expect(diskText('a.ts')).toBe('head\nA1\nB1\ntail\n');
-  });
-
-  it('两次并发 file_append 同一文件：两段内容都在，原文不丢', async () => {
-    writeFileSync(join(base, 'log.txt'), 'orig\n');
-    const [r1, r2] = await Promise.all([
-      call('file_append', { path: 'log.txt', content: 'x\n' }),
-      call('file_append', { path: 'log.txt', content: 'y\n' }),
-    ]);
-    expect(r1.error).toBeUndefined();
-    expect(r2.error).toBeUndefined();
-    const text = diskText('log.txt');
-    expect(text.startsWith('orig\n')).toBe(true);
-    expect(text).toContain('x\n');
-    expect(text).toContain('y\n');
-    expect(text.length).toBe('orig\nx\ny\n'.length);
-  });
-
-  it('file_append 与 file_move 并发：移动不落在追加的读与写之间，不留两份', async () => {
-    writeFileSync(join(base, 'm.txt'), 'orig\n');
-    const [r1, r2] = await Promise.all([
-      call('file_append', { path: 'm.txt', content: 'x\n' }),
-      call('file_move', { from: 'm.txt', to: 'n.txt' }),
-    ]);
-    expect(r1.error).toBeUndefined();
-    expect(r2.error).toBeUndefined();
-    expect(existsSync(join(base, 'm.txt'))).toBe(false);
-    expect(diskText('n.txt')).toBe('orig\nx\n');
-  });
-
-  it('file_append 与 file_take 并发写同一个新文件：取文件不落在追加的读与写之间，已存在就不取', async () => {
-    let release!: () => void;
-    gates.set(join(base, 'new.txt'), new Promise<void>(resolve => (release = resolve)));
-    const appended = call('file_append', { path: 'new.txt', content: 'x\n' });
-    const taken = call('file_take', { ref: 'attachments:/s1/r.pdf', path: 'new.txt' });
-    // 追加停在写之前：给取文件时间（不排队的话它这时已经写下，随后被追加盖掉）
-    await Promise.race([taken, new Promise(resolve => setTimeout(resolve, 100))]);
-    release();
-    expect((await appended).error).toBeUndefined();
-    expect((await taken).error).toContain('目标已存在');
-    expect(diskText('new.txt')).toBe('x\n');
-  });
-
-  it('file_edit 与 file_write 并发：write 不落在 edit 的读与写之间', async () => {
-    writeFileSync(join(base, 'b.ts'), 'keep\nOLD\n');
-    const [r1, r2] = await Promise.all([
-      call('file_edit', { path: 'b.ts', oldText: 'OLD', newText: 'NEW' }),
-      call('file_write', { path: 'b.ts', content: 'whole\n' }),
-    ]);
-    expect(r1.error).toBeUndefined();
-    expect(r2.error).toBeUndefined();
-    // 先到先排队：edit 整段走完后 write 才整篇覆盖，落盘就是 write 的内容。
-    // 无闸时 edit 的写会跑在 write 之后，把 write 的内容静默吞掉（两边仍都回成功）。
-    expect(diskText('b.ts')).toBe('whole\n');
-  });
-});
 
 describe('file_search 目录模式：读不出来的文件不得被静默跳过', () => {
   // 跳过此前完全无痕：该文件一行未扫，返回体却照常给 matchCount、truncated 仍为 false，

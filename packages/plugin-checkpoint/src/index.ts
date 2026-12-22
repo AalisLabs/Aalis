@@ -132,7 +132,19 @@ async function run(caps: Caps): Promise<void> {
   contributions.use.contribute('memory:clear-type', { id: 'checkpoint', label: t('clearType') });
   hooks.use.middleware('memory:clear', async (data, next) => {
     if (data.types && !data.types.includes('checkpoint')) {
+      if (!data.types.includes('context')) return next();
+      const target = data.scope === 'all' ? undefined : data.sessionId;
+      // 清历史期间又回滚过的也有记录，清掉之后再删一遍，删不掉的那时报
+      await service.forgetRanges(target).catch(() => {});
       await next();
+      await service.forgetRanges(target).catch(err => {
+        data.results.push({
+          source: 'checkpoint',
+          type: 'checkpoint',
+          success: false,
+          message: t('clearFailed', { error: textOf(err) }),
+        });
+      });
       return;
     }
     try {
@@ -164,8 +176,8 @@ async function run(caps: Caps): Promise<void> {
     await next();
   });
 
-  // 拆卸时提交所有还在跑的回合，避免崩溃/重载时丢失。清理执行时 agent:turn:before 上的中间件已撤回，不再有新的回合进来，
-  // 提交一次就是全部
+  // 拆卸时提交所有还在跑的回合，避免崩溃/重载时丢失。清理执行时 agent:turn:before 上的中间件与本服务已撤回，不再有新的回合与回滚
+  // 进来，做一次就是全部
   lifecycle.use.onDispose(() => service.flushAll());
 
   logger.info(`checkpoint 服务就绪 rootUri=${cfg.rootUri} maxFileSize=${cfg.maxFileSize}`);

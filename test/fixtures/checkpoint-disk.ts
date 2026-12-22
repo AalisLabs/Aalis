@@ -4,7 +4,7 @@ import { expect } from 'vitest';
 import type { CheckpointState } from '../../packages/api-checkpoint/src/index.js';
 import type { ContributionHandle } from '../../packages/api-contributions/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
-import type { LocalStat } from '../../packages/api-storage/src/index.js';
+import type { LocalItem } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
 import { readEntriesOf } from './memory-entries.js';
 
@@ -20,7 +20,7 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
 /**
  * 一份内存「磁盘」+ storage 的假实现，配一个直接构造的 checkpoint 服务。磁盘的键：checkpoint 自己的备份与清单是存储地址，
  * 用户文件是真实路径。存储地址的各方法不快照；`local(credential)` 交出本机文件视图，它的写入、删除与移动复刻 storage-local
- * 的写前快照（每次实际改动前调 beforeMutate），`opened` 记下开视图用的凭据。
+ * 的写前快照（每次实际改动前调 beforeMutate，做完报给它），`opened` 记下开视图用的凭据。
  * `unreadable` 里的路径「存在但读不出来」：读取（含按流读）抛错；`warns` 收集服务记的告警。记忆替身里没有消息：提交时这一轮的
  * 消息时间戳只有 runTurn 的 received 交出的，用例要别的记忆时另调 setDeps。
  * 用例里的会话与回合 id 只用小写字母、数字与 `-`：这样的 id 目录名就是它本身，soleTurnId、manifestOf 与 blobOf 照 id 拼地址。
@@ -51,6 +51,14 @@ export function makeCheckpointService({
     const inside = [...disk.keys()].filter(other => other.startsWith(`${key}/`));
     if (!disk.delete(key) && inside.length === 0) throw Object.assign(new Error(`ENOENT: ${key}`), { code: 'ENOENT' });
     for (const other of inside) disk.delete(other);
+    for (const other of [key, ...inside]) ids.delete(other);
+  };
+  /** 文件的编号，第一次看到时给：移动时跟着走，删掉、经视图写过之后在那里的是另一个 */
+  const ids = new Map<string, string>();
+  const idOf = (path: string) => {
+    const id = ids.get(path) ?? crypto.randomUUID();
+    ids.set(path, id);
+    return id;
   };
   const move = (from: string, to: string) => {
     const cur = disk.get(from);
@@ -58,30 +66,53 @@ export function makeCheckpointService({
     if (disk.has(to)) throw new Error(`目标已存在：${to}`);
     disk.set(to, cur);
     disk.delete(from);
+    ids.set(to, idOf(from));
+    ids.delete(from);
   };
 
-  // storage-local 的写前快照：交出这个视图，原内容经它读；回合外的写入由 checkpoint 跳过
-  const snapshot = (path: string, op: 'write' | 'delete' | 'rename', toPath?: string) =>
-    svc.beforeMutate(path, op, files, toPath);
+  // 照 storage-local：做之前交快照，交出这个视图、原内容经它读，做完报给它；回合外的写入由 checkpoint 跳过
+  const recorded = async (path: string, op: 'write' | 'delete' | 'rename', step: () => void, toPath?: string) => {
+    const report = await svc.beforeMutate(path, op, files, toPath);
+    try {
+      step();
+    } catch (err) {
+      report?.('undone');
+      throw err;
+    }
+    report?.('done');
+  };
 
   const files = {
-    /** 有这个键是文件（权限位一律 644），有以它加 / 开头的键是目录；unreadable 里的照样 stat 得到、读内容抛错 */
-    stat: async (path: string) => {
+    /** 有这个键是文件（权限位一律 644），有以它加 / 开头的键是目录；unreadable 里的照样取得到属性、读内容抛错 */
+    lstat: async (path: string) => {
       const cur = disk.get(path);
-      if (cur !== undefined) return { isDirectory: false, size: Buffer.byteLength(cur), mode: 0o644 } as LocalStat;
-      if ([...disk.keys()].some(key => key.startsWith(`${path}/`))) return { isDirectory: true } as LocalStat;
+      if (cur !== undefined)
+        return {
+          path,
+          id: idOf(path),
+          nlink: 1,
+          birthtime: '',
+          isDirectory: false,
+          size: Buffer.byteLength(cur),
+          mode: 0o644,
+        } as LocalItem;
+      if ([...disk.keys()].some(key => key.startsWith(`${path}/`)))
+        return { path, id: path, birthtime: '', isDirectory: true } as LocalItem;
       throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
     },
     writeFile: async (path: string, data: string | Uint8Array) => {
-      await snapshot(path, 'write');
-      disk.set(path, typeof data === 'string' ? data : Buffer.from(data).toString());
+      await recorded(path, 'write', () => {
+        disk.set(path, typeof data === 'string' ? data : Buffer.from(data).toString());
+        ids.delete(path);
+      });
       return path;
     },
+    /** 内存磁盘没有空目录：文件的上级随它有、随它没 */
+    mkdir: async (path: string) => path,
     readFile: read,
     createReadStream: async (path: string) => Readable.from([await read(path)]),
     delete: async (path: string) => {
-      await snapshot(path, 'delete');
-      remove(path);
+      await recorded(path, 'delete', () => remove(path));
     },
     /** 内存磁盘没有空目录：有这个键是文件，有以它加 / 开头的键是不空的目录，都没有是不存在 */
     rmdir: async (path: string) => {
@@ -93,9 +124,8 @@ export function makeCheckpointService({
       throw Object.assign(new Error(`${code}: ${path}`), { code });
     },
     move: async (from: string, to: string) => {
-      await snapshot(from, 'rename', to);
-      move(from, to);
-      return to;
+      await recorded(from, 'rename', () => move(from, to), to);
+      return { from, to };
     },
   };
 

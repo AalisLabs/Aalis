@@ -247,7 +247,7 @@ root 名不认识时抛「未知存储根」并附存储根列表；在只读的
 ## 7. 边界与注意事项
 
 1. **watch 去抖**：创建、修改与删除报同一种事件。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
-2. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出一个只读者（读法同这个视图，取到的真实路径就是这次要改的路径的不按凭据的读许可，别的照凭据判；写入不在回合里时检查点直接返回，不读原文件；原内容经只读者的 `stat` 与 `createReadStream` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的；改动没做成、确知什么都没动时调它交回的函数撤回这次的记录（目录删到一半的不撤），见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
+2. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出一个只读者（`MutationReader`：`lstat` 与 `createReadStream` 的读法同这个视图，取到的真实路径就是这次要改的路径或在它下面的不按凭据的读许可，别的照凭据判；`lstat` 交回的 `path` 要是磁盘上的写法，`id` 与 `birthtime` 要在改名与移动之后不变，`nlink` 是硬链接的个数；写入不在回合里时检查点直接返回，不读原文件，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，删空目录的 op 是 `rmdir`；同一路径与上下级路径上的改动要一件做完再做下一件，检查点记下的才与磁盘一致；改动做没做成都调一次它交回的函数报结果（`done`、`undone`，目录删到一半的 `partial`；不报的话这一轮收不了尾），见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
 
 ---
 

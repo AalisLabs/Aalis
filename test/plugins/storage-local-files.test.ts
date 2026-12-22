@@ -23,7 +23,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
+import { checkpoint, type MutationOutcome, type MutationReader } from '../../packages/api-checkpoint/src/index.js';
 import {
   type AccessTier,
   type ProtectedLists,
@@ -43,6 +43,7 @@ import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
+import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -69,10 +70,14 @@ let storage: StorageService;
 let mutations: Array<[string, string, string?]>;
 /** 视图撤回了记录的改动：路径、操作 */
 let withdrawn: Array<[string, string]>;
+/** 交了检查点、还没报怎样了的改动数 */
+let unreported: number;
 /** 检查点替身收到的只读者，按收到的先后 */
-let readers: Array<Pick<LocalFiles, 'stat' | 'createReadStream'>>;
+let readers: MutationReader[];
 /** 检查点替身收到改动时另做的一步（判过之后、落盘之前），收操作名 */
 let duringSnapshot: ((op: string) => void) | undefined;
+/** 视图报改动怎样了时另做的一步，收路径 */
+let onReported: ((path: string) => void) | undefined;
 /** 凭据规整要判的路径时另做的一步（取过真实路径之后、判之前），收规整后的路径 */
 let duringJudge: ((path: string) => void) | undefined;
 /**
@@ -81,8 +86,12 @@ let duringJudge: ((path: string) => void) | undefined;
  */
 const fsCalls = vi.hoisted(() => ({
   after: undefined as ((call: 'stat' | 'readdir', path: string) => void) | undefined,
+  /** 取路径本身的信息之前另做的一步（抛错即取不到），收路径 */
+  beforeLstat: undefined as ((path: string) => void) | undefined,
   /** 写文件之前另做的一步（抛错即这次写失败），收路径 */
   beforeWrite: undefined as ((path: string) => void) | undefined,
+  /** 改权限位之前另做的一步（抛错即改不了），收路径 */
+  beforeChmod: undefined as ((path: string) => void) | undefined,
   opened: [] as FileHandle[],
   realpaths: [] as string[],
   stats: { now: 0, max: 0 },
@@ -101,6 +110,10 @@ vi.mock('node:fs/promises', async importOriginal => {
         fsCalls.stats.now--;
       }
     }) as typeof fs.stat,
+    lstat: (async (...args: Parameters<typeof fs.lstat>) => {
+      fsCalls.beforeLstat?.(String(args[0]));
+      return fs.lstat(...args);
+    }) as typeof fs.lstat,
     realpath: (async (...args: Parameters<typeof fs.realpath>) => {
       fsCalls.realpaths.push(String(args[0]));
       return fs.realpath(...args);
@@ -114,6 +127,10 @@ vi.mock('node:fs/promises', async importOriginal => {
       fsCalls.beforeWrite?.(String(args[0]));
       return fs.writeFile(...args);
     }) as typeof fs.writeFile,
+    chmod: (async (...args: Parameters<typeof fs.chmod>) => {
+      fsCalls.beforeChmod?.(String(args[0]));
+      return fs.chmod(...args);
+    }) as typeof fs.chmod,
     open: (async (...args: Parameters<typeof fs.open>) => {
       const handle = await fs.open(...args);
       fsCalls.opened.push(handle);
@@ -145,18 +162,27 @@ beforeEach(async () => {
   });
   mutations = [];
   withdrawn = [];
+  unreported = 0;
   readers = [];
   duringSnapshot = undefined;
+  onReported = undefined;
   duringJudge = undefined;
   fsCalls.after = undefined;
+  fsCalls.beforeLstat = undefined;
   fsCalls.beforeWrite = undefined;
+  fsCalls.beforeChmod = undefined;
   fsCalls.opened = [];
   app.bind({ provide }).provide.use(checkpoint, {
     async beforeMutate(path: string, op: string, reader: (typeof readers)[number], toPath?: string) {
       mutations.push(toPath === undefined ? [path, op] : [path, op, toPath]);
       readers.push(reader);
       duringSnapshot?.(op);
-      return () => void withdrawn.push([path, op]);
+      unreported++;
+      return (outcome: MutationOutcome) => {
+        unreported--;
+        onReported?.(path);
+        if (outcome === 'undone') withdrawn.push([path, op]);
+      };
     },
   } as never);
   await app.plugins.register(storageLocal, {});
@@ -166,6 +192,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.stop();
   rmSync(base, { recursive: true, force: true });
+  expect(unreported, '交了检查点的每一次改动都报了怎样了').toBe(0);
 });
 
 /** 读完一个流 */
@@ -422,20 +449,20 @@ describe('本机文件视图', () => {
   );
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    '建目录没建成：还不在的各级撤回检查点的记录，已经在了的照留',
+    '建目录没建成：没建成的那一级撤回检查点的记录，已经在了的照留，更下面的不交',
     async () => {
       const levels = [join(project, 'a'), join(project, 'a', 'b'), join(project, 'a', 'b', 'c')];
-      // 三级都交过快照之后、落盘之前，最上面一级出现了，而且只读
+      // 最上面一级交过快照之后、落盘之前，它出现了，而且只读
       duringSnapshot = () => {
-        if (mutations.length === 3) mkdirSync(levels[0], { mode: 0o555 });
+        if (mutations.length === 1) mkdirSync(levels[0], { mode: 0o555 });
       };
       try {
         await expect(storage.local!(credentialOf('isolated')).mkdir(levels[2])).rejects.toThrow('EACCES');
       } finally {
         chmodSync(levels[0], 0o755);
       }
-      expect(mutations).toEqual(levels.map(path => [path, 'mkdir']));
-      expect(withdrawn).toEqual(levels.slice(1).map(path => [path, 'mkdir']));
+      expect(mutations).toEqual(levels.slice(0, 2).map(path => [path, 'mkdir']));
+      expect(withdrawn).toEqual([[levels[1], 'mkdir']]);
     },
   );
 
@@ -575,16 +602,15 @@ describe('本机文件视图', () => {
     await files.writeFile(target, 'NEW');
     await files.move(join(project, 'link'), join(project, 'moved'));
     const [written, moved] = readers;
-    expect((await written.stat(target)).size).toBe(3);
+    expect((await written.lstat(target)).size).toBe(3);
     expect(await text(await written.createReadStream(target))).toBe('NEW');
-    for (const [reader, path] of [
-      [moved, join(project, 'moved')],
-      [written, join(outside, 'y.txt')],
-      [written, join(data, 'secrets.yaml')],
-    ] as const) {
-      await expect(reader.stat(path)).rejects.toThrow('不能读');
-      await expect(reader.createReadStream(path)).rejects.toThrow('不能读');
+    for (const path of [join(outside, 'y.txt'), join(data, 'secrets.yaml')]) {
+      await expect(written.lstat(path)).rejects.toThrow('不能读');
+      await expect(written.createReadStream(path)).rejects.toThrow('不能读');
     }
+    // 链接本身是这次改的，指到的那边不是
+    expect((await moved.lstat(join(project, 'moved'))).link).toBe(join(outside, 'y.txt'));
+    await expect(moved.createReadStream(join(project, 'moved'))).rejects.toThrow('不能读');
   });
 
   it('经视图的写入、建目录、移动、删除交检查点，按真实路径；要新建的每一级目录从上往下各交一次；存储地址的写入不交', async () => {
@@ -611,7 +637,184 @@ describe('本机文件视图', () => {
     expect(withdrawn, '做成的不撤回').toEqual([]);
   });
 
-  it('rmdir 只删空目录：不空的、不是目录的抛错且不交检查点，不存在的抛「不存在」；删得了的交检查点同删除', async () => {
+  it('大小写与磁盘上不同的写法：交检查点与交回的都是磁盘上的写法', async ctx => {
+    writeFileSync(join(project, 'A.md'), 'a');
+    if (!existsSync(join(project, 'a.md'))) return ctx.skip(); // 分大小写的卷上是两个文件
+    for (const name of ['B.md', 'C']) mkdirSync(join(project, name));
+    const files = storage.local!(credentialOf('isolated'));
+    expect(await files.writeFile(join(project, 'a.md'), 'x')).toBe(join(project, 'A.md'));
+    expect(await files.move(join(project, 'a.md'), join(project, 'd.md'))).toMatchObject({
+      from: join(project, 'A.md'),
+    });
+    expect(await files.delete(join(project, 'b.md'))).toBe(join(project, 'B.md'));
+    await files.rmdir(join(project, 'c'));
+    expect(mutations.map(([path, op]) => [path, op])).toEqual([
+      [join(project, 'A.md'), 'write'],
+      [join(project, 'A.md'), 'rename'],
+      [join(project, 'B.md'), 'delete'],
+      [join(project, 'C'), 'rmdir'],
+    ]);
+
+    mutations.length = 0;
+    mkdirSync(join(project, 'Kept'));
+    expect(await files.mkdir(join(project, 'kept'))).toBe(join(project, 'Kept'));
+    // 同时用两种写法建同一个上级：建成的是先到的那一种
+    const made = await Promise.all([files.mkdir(join(project, 'Top', 'x')), files.mkdir(join(project, 'TOP', 'y'))]);
+    const top = join(project, readdirSync(project).find(name => name.toLowerCase() === 'top')!);
+    expect(made).toEqual([join(top, 'x'), join(top, 'y')]);
+    expect(mutations.map(([path]) => path)).toEqual(expect.arrayContaining([join(top, 'x'), join(top, 'y')]));
+    writeFileSync(join(project, 'm'), 'm');
+    const [written, moved] = await Promise.all([
+      files.writeFile(join(project, 'Up', 'x'), 'x'),
+      files.move(join(project, 'm'), join(project, 'UP', 'y')),
+    ]);
+    const up = join(project, readdirSync(project).find(name => name.toLowerCase() === 'up')!);
+    expect([written, moved.to]).toEqual([join(up, 'x'), join(up, 'y')]);
+    // 取内容期间命令用另一种写法建了上级
+    const content = async () => {
+      mkdirSync(join(project, 'Late'));
+      return 'x';
+    };
+    expect(await files.writeFile(join(project, 'late', 'x'), content)).toBe(join(project, 'Late', 'x'));
+  });
+
+  it('lstat 看路径本身：链接带着目标，断掉的也取得到；路径是磁盘上的写法；按它自己的路径判许不许读', async ctx => {
+    const files = storage.local!(credentialOf('isolated'));
+    writeFileSync(join(project, 'A.md'), 'aa');
+    writeFileSync(join(outside, 'x.txt'), 'x');
+    symlinkSync(join(outside, 'x.txt'), join(project, 'Link'));
+    symlinkSync('none', join(project, 'broken'));
+    expect(await files.lstat(join(project, 'A.md'))).toMatchObject({ path: join(project, 'A.md'), size: 2 });
+    expect((await files.lstat(join(project, 'A.md'))).link).toBeUndefined();
+    expect((await files.lstat(join(project, 'Link'))).link).toBe(join(outside, 'x.txt'));
+    expect((await files.lstat(join(project, 'broken'))).link).toBe('none');
+    await expect(files.lstat(join(project, 'none'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(files.lstat(join(outside, 'x.txt'))).rejects.toThrow('不能读');
+    if (!existsSync(join(project, 'a.md'))) return ctx.skip(); // 分大小写的卷上没有别的写法
+    for (const name of ['A.md', 'Link'])
+      expect((await files.lstat(join(project, name.toLowerCase()))).path).toBe(join(project, name));
+  });
+
+  it('lstat 的编号：改名、移动、原地改写都不变，换上另一份的是新的', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const idOf = async (name: string) => (await files.lstat(join(project, name))).id;
+    mkdirSync(join(project, 'd'));
+    for (const name of ['a', 'b']) writeFileSync(join(project, name), name);
+    const [dir, a, b] = [await idOf('d'), await idOf('a'), await idOf('b')];
+    expect(new Set([dir, a, b]).size).toBe(3);
+    await files.move(join(project, 'd'), join(project, 'e'));
+    await files.move(join(project, 'a'), join(project, 'e', 'x'));
+    writeFileSync(join(project, 'e', 'x'), '原地改写');
+    expect([await idOf('e'), await idOf('e/x')]).toEqual([dir, a]);
+    await files.writeFile(join(project, 'b'), '换上另一份');
+    expect(await idOf('b')).not.toBe(b);
+  });
+
+  it('lstat 不经任何链接：上级里有链接的（指到别处的、断掉的、指到读不得的）、上级是文件的，都算不存在', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    mkdirSync(join(project, 'real', 'in'), { recursive: true });
+    for (const dir of [join(project, 'real'), join(project, 'real', 'in'), outside]) writeFileSync(join(dir, 'x'), 'x');
+    for (const [name, target] of [
+      ['near', 'real'],
+      ['far', outside],
+      ['broken', 'none'],
+      ['loop', 'loop'],
+    ])
+      symlinkSync(target, join(project, name));
+    for (const path of ['near/x', 'near/in/x', 'far/x', 'broken/x', 'loop/x', 'real/x/y'])
+      await expect(files.lstat(join(project, path)), path).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await files.lstat(join(project, 'real', 'in', 'x'))).size).toBe(1);
+  });
+
+  it('链接旁边有名字折叠后相同的（ı 与 i）：换着大小写取、移、删到的仍是链接，交检查点的是它在磁盘上的写法', async ctx => {
+    const [link, file, upper] = ['alınk', 'alink', 'Alınk'].map(name => join(project, name));
+    symlinkSync(join(outside, 'none'), link);
+    writeFileSync(file, '正文');
+    if (lstatSync(upper, { throwIfNoEntry: false }) === undefined) return ctx.skip(); // 分大小写的卷上没有别的写法
+    const files = storage.local!(credentialOf('isolated'));
+    expect((await files.lstat(upper)).path).toBe(link);
+    expect((await files.move(upper, join(project, 'moved'))).from).toBe(link);
+    symlinkSync(join(outside, 'none'), link);
+    expect(await files.delete(upper)).toBe(link);
+    expect(readdirSync(project).sort()).toEqual(['alink', 'moved']);
+    expect(mutations.map(([path]) => path)).toEqual([link, link]);
+  });
+
+  it('建目录时连根目录都不在（Windows 上没有这个盘符）：报不存在，不会一直往上找', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    let calls = 0;
+    fsCalls.beforeLstat = path => {
+      if (++calls > 100) throw new Error('停不下来');
+      if (project.startsWith(path)) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+    };
+    await expect(files.mkdir(join(project, 'new'))).rejects.toThrow('ENOENT');
+    expect(mutations).toEqual([]);
+  });
+
+  it('建目录：那里是指到目录的链接时算已经在了，交回指到的目录；断掉的链接、文件报已存在', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    mkdirSync(join(project, 'real'));
+    writeFileSync(join(project, 'file'), 'x');
+    for (const [name, target] of [
+      ['link', 'real'],
+      ['broken', 'none'],
+      ['tofile', 'file'],
+    ])
+      symlinkSync(target, join(project, name));
+    expect(await files.mkdir(join(project, 'link'))).toBe(join(project, 'real'));
+    for (const name of ['broken', 'tofile', 'file'])
+      await expect(files.mkdir(join(project, name)), name).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(mutations).toEqual([]);
+  });
+
+  it('建目录给的权限位只用在新建的最后一级，不受 umask 影响；已有的不动', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const modeOf = (name: string) => (statSync(join(project, name)).mode & 0o777).toString(8);
+    await files.mkdir(join(project, 'plain'));
+    await files.mkdir(join(project, 'up', 'shared'), { mode: 0o777 });
+    expect([modeOf('up'), modeOf('up/shared')]).toEqual([modeOf('plain'), '777']);
+    await files.mkdir(join(project, 'up', 'shared'), { mode: 0o700 });
+    expect(modeOf('up/shared')).toBe('777');
+  });
+
+  it('建目录给了权限位的，改好了才报给检查点；改不了的报错，建出来的目录还在，检查点的记录不撤回', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const reported: number[] = [];
+    onReported = path => reported.push(statSync(path).mode & 0o777);
+    await files.mkdir(join(project, 'a'), { mode: 0o700 });
+    expect(reported).toEqual([0o700]);
+    fsCalls.beforeChmod = () => {
+      throw new Error('改不了');
+    };
+    await expect(files.mkdir(join(project, 'b'), { mode: 0o700 })).rejects.toThrow('改不了');
+    expect(readdirSync(project)).toEqual(['a', 'b']);
+    expect(withdrawn).toEqual([]);
+  });
+
+  it('断掉的链接删得掉、移得走', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    for (const name of ['a', 'b']) symlinkSync(join(project, 'none'), join(project, name));
+    await files.delete(join(project, 'a'));
+    await files.move(join(project, 'b'), join(project, 'c'));
+    expect(readdirSync(project)).toEqual(['c']);
+  });
+
+  it('链接与它指的文件名字折叠后相同（分大小写的卷上只差大小写的也是）：删的、移的都是链接本身', async ctx => {
+    // 用磁盘认作两个名字、折叠后相同的 ı 与 i，分不分大小写的卷上都建得出
+    const [link, file] = ['lınk', 'link'].map(name => join(project, name));
+    writeFileSync(file, '正文');
+    if (existsSync(link)) return ctx.skip();
+    const files = storage.local!(credentialOf('isolated'));
+    symlinkSync(file, link);
+    expect(await files.delete(link)).toBe(link);
+    symlinkSync(file, link);
+    await files.move(link, join(project, 'moved'));
+    expect(readdirSync(project).sort()).toEqual(['link', 'moved']);
+    expect(lstatSync(join(project, 'moved')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('正文');
+  });
+
+  it('rmdir 只删空目录：不空的、不是目录的抛错且不交检查点，不存在的抛「不存在」；删得了的交检查点', async () => {
     const files = storage.local!(credentialOf('isolated'));
     mkdirSync(join(project, 'empty'));
     mkdirSync(join(project, 'full'));
@@ -622,7 +825,7 @@ describe('本机文件视图', () => {
     await expect(files.rmdir(join(project, 'none'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(existsSync(join(project, 'empty'))).toBe(false);
     expect(readFileSync(join(project, 'full', 'keep.txt'), 'utf8')).toBe('k');
-    expect(mutations).toEqual([[join(project, 'empty'), 'delete']]);
+    expect(mutations).toEqual([[join(project, 'empty'), 'rmdir']]);
   });
 
   it('文件视图与存储地址的删除删得掉按相对路径建出、合起来超过路径长度上限的目录树，链接只删链接本身', async () => {
@@ -709,14 +912,80 @@ describe('本机文件视图', () => {
     await expect(storage.writeFile('tmp:/../x.txt', 'x')).rejects.toThrow('路径不合法');
   });
 
-  it('stat 带权限位；新建文件可指定权限位，覆写已有文件照旧沿用它的', async () => {
+  it('stat 带权限位；写时可指定权限位，没指定的覆写沿用原文件的', async () => {
     const files = storage.local!(credentialOf('isolated'));
     await files.writeFile(join(project, 'run.sh'), 'x', { mode: 0o700 });
     expect(statSync(join(project, 'run.sh')).mode & 0o777).toBe(0o700);
     expect((await files.stat(join(project, 'run.sh'))).mode).toBe(0o700);
     chmodSync(join(project, 'run.sh'), 0o755);
-    await files.writeFile(join(project, 'run.sh'), 'y', { mode: 0o600 });
+    await files.writeFile(join(project, 'run.sh'), 'y');
     expect(statSync(join(project, 'run.sh')).mode & 0o777).toBe(0o755);
+    await files.writeFile(join(project, 'run.sh'), 'z', { mode: 0o600 });
+    expect(statSync(join(project, 'run.sh')).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('同一路径与上下级路径上的改动一件做完再做下一件', () => {
+  /** 一次写到一半停住的写入：内容要等 release 才交出 */
+  function heldWrite(files: LocalFiles, path: string) {
+    const [asked, content] = [deferred(), deferred<string>()];
+    const written = files.writeFile(path, () => {
+      asked.resolve();
+      return content.promise;
+    });
+    return { asked: asked.promise, written, release: (text: string) => content.resolve(text) };
+  }
+
+  it.each<[string, (files: LocalFiles, at: (rel: string) => string) => Promise<unknown>]>([
+    ['写同一个文件', (files, at) => files.writeFile(at('d/a'), '后写的')],
+    ['经别的写法写同一个文件', (files, at) => files.writeFile(at('link/a'), '后写的')],
+    ['移走它', (files, at) => files.move(at('d/a'), at('b'))],
+    ['移走它的上级', (files, at) => files.move(at('d'), at('e'))],
+    ['移到它的上级里', (files, at) => files.move(at('c'), at('d/a/c')).catch(() => {})],
+    ['删掉它的上级', (files, at) => files.delete(at('d'))],
+    ['删它的上级（空了才删）', (files, at) => files.rmdir(at('d')).catch(() => {})],
+    ['在它下面建目录', (files, at) => files.mkdir(at('d/a/b')).catch(() => {})],
+  ])('%s：等先到的写完', async (_name, later) => {
+    const at = (rel: string) => join(project, rel);
+    mkdirSync(at('d'));
+    writeFileSync(at('c'), 'c');
+    symlinkSync(at('d'), at('link'));
+    // 两个视图各开各的
+    const [first, second] = [1, 2].map(() => storage.local!(credentialOf('workspace')));
+    const held = heldWrite(first, at('d/a'));
+    await held.asked;
+    let done = false;
+    const after = later(second, at).then(() => {
+      done = true;
+    });
+    // 不相干的照样做
+    await second.writeFile(at('other'), 'o');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(done).toBe(false);
+    held.release('先写的');
+    expect(await held.written).toBe(at('d/a'));
+    await after;
+  });
+
+  it('内容给函数的：参数是要写的真实路径，里面按它读得到原文；它抛错时什么都不写、不交检查点，后到的照常做', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const path = join(project, 'a');
+    writeFileSync(path, '原文');
+    symlinkSync(project, join(project, 'link'));
+    await files.writeFile(join(project, 'link/a'), async target => {
+      rmSync(join(project, 'link'));
+      return `${await files.readFile(target, 'utf8')}，加的`;
+    });
+    expect(readFileSync(path, 'utf8')).toBe('原文，加的');
+    mutations.length = 0;
+    const failed = files.writeFile(path, async () => {
+      throw new Error('不改了');
+    });
+    const next = files.move(path, join(project, 'b'));
+    await expect(failed).rejects.toThrow('不改了');
+    await next;
+    expect(readFileSync(join(project, 'b'), 'utf8')).toBe('原文，加的');
+    expect(mutations.map(([, op]) => op)).toEqual(['rename']);
   });
 });
 
@@ -868,7 +1137,7 @@ describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级�
   it('只删空目录：不删链接指向的目录里的同名空目录', async () => {
     mkdirSync(join(sub(), 'e'));
     mkdirSync(join(outside, 'e'));
-    swapWhenSnapshotting('delete');
+    swapWhenSnapshotting('rmdir');
     await expect(storage.local!(credentialOf('isolated')).rmdir(join(sub(), 'e'))).rejects.toThrow();
     expect(existsSync(join(outside, 'e'))).toBe(true);
   });
@@ -882,6 +1151,34 @@ describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级�
     await expect(storage.local!(credentialOf('isolated')).rmdir(join(sub(), 'e'))).rejects.toMatchObject({
       code: 'ELOOP',
     });
+  });
+
+  it.each<[string, string, (files: LocalFiles) => Promise<unknown>]>([
+    ['新写一个文件', 'n', files => files.writeFile(join(sub(), 'n'), 'IN')],
+    ['覆写', 'x', files => files.writeFile(join(sub(), 'x'), 'IN')],
+    ['建目录', 'n', files => files.mkdir(join(sub(), 'n'))],
+    ['建几级目录', join('n', 'm'), files => files.mkdir(join(sub(), 'n', 'm'))],
+    ['移动', '', files => files.move(join(project, 'a'), join(sub(), 'n'))],
+  ])('%s，判的那一刻上级换成了链接：链接指向的目录不动', async (_name, target, change) => {
+    writeFileSync(join(project, 'a'), 'IN');
+    writeFileSync(join(sub(), 'x'), 'IN');
+    writeFileSync(join(outside, 'x'), 'OUTSIDE');
+    // 移动按整个换掉判：取的是上级的真实路径
+    swapWhenJudging(join(sub(), target), sub(), outside);
+    await expect(change(storage.local!(credentialOf('isolated')))).rejects.toThrow();
+    expect(duringJudge).toBeUndefined();
+    expect(readdirSync(outside)).toEqual(['x']);
+    expect(readFileSync(join(outside, 'x'), 'utf8')).toBe('OUTSIDE');
+  });
+
+  it('改一段内容，算内容时上级换成了链接：不写到链接指向的目录里', async () => {
+    writeFileSync(join(sub(), 'x'), 'IN');
+    const edit = async () => {
+      swapForLink(sub(), outside);
+      return 'NEW';
+    };
+    await expect(storage.local!(credentialOf('isolated')).writeFile(join(sub(), 'x'), edit)).rejects.toThrow();
+    expect(readdirSync(outside)).toEqual([]);
   });
 
   it('建目录：不建到链接指向的目录里', async () => {

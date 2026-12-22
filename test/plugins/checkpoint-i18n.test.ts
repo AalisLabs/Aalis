@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +42,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 检查点与本地存储给人看的原因按读者的语言：回滚结果里没回滚成的原因（turn/rewind 的 errors[].reason，会话协议按全局层的
 // 语言）、/clear 清检查点的结果行（网关按房间的语言）。存储的报错两用：经回滚给人看是文字对象，经文件工具给模型的结果是原文。
 // 真的 plugin-storage-local（根在临时目录里）、plugin-checkpoint（每个会话都记、单文件上限 1024 字节）与 plugin-i18n；一轮里
-// 经本机文件视图改文件。回滚那组的记忆是替身，删消息时报错；触及也是替身，回滚时一律签全机档的凭据。
+// 经本机文件视图改文件。回滚那组的记忆是替身，删消息时报错；触及也是替身，回滚时签全机档的凭据，只是读不得 private.txt。
 // ════════════════════════════════════════════════════════════
 
 const CHAT = 'zz-chat';
@@ -107,7 +107,10 @@ describe('回滚结果里的原因按全局层的语言', () => {
       },
     };
     app.bind({ provide }).provide.use(memory, standIn as never);
-    app.bind({ provide }).provide.use(reach, { forCall: async () => fullCredential() } as never);
+    const allows = async (_effect: string, path: string) => path !== join(paths.workspace, 'private.txt');
+    app.bind({ provide }).provide.use(reach, {
+      forCall: async () => Object.create(fullCredential(), { allows: { value: allows } }),
+    } as never);
     const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
       { definition: storageLocalPlugin },
       { definition: checkpointPlugin, config: CHECKPOINT_CONFIG },
@@ -128,29 +131,30 @@ describe('回滚结果里的原因按全局层的语言', () => {
     return { app, paths, c, sessionId, store: host.storage.use };
   }
 
-  const REASONS = {
+  const reasonsIn = (workspace: string) => ({
     en: [
-      'Writing to a symbolic link is not allowed',
       'File too large (2048 > 1024)',
+      `This session can’t read ${join(workspace, 'private.txt')} right now`,
       'The checkpoint does not exist',
       'Deleting messages failed: <删不了>',
     ],
-    'zh-CN': ['不允许写入符号链接', '文件过大 (2048 > 1024)', 'checkpoint 不存在', '删除消息失败：<删不了>'],
-  };
+    'zh-CN': [
+      '文件过大 (2048 > 1024)',
+      `这个会话此刻不能读 ${join(workspace, 'private.txt')}`,
+      'checkpoint 不存在',
+      '删除消息失败：<删不了>',
+    ],
+  });
 
-  it.each(
-    Object.entries(REASONS),
-  )('%s：超过上限没快照的文件、存储报「不允许写入符号链接」、不存在的检查点、连对话回滚时记忆后端删不了消息；写入方存的原因是文字对象', async (language, expected) => {
+  it.each([
+    'en',
+    'zh-CN',
+  ] as const)('%s：超过上限没快照的文件、存储报读不得、不存在的检查点、连对话回滚时记忆后端删不了消息；写入方存的原因是文字对象', async language => {
     const { app, paths, c, sessionId, store } = await setup(language);
     writeFileSync(join(paths.workspace, 'big.bin'), Buffer.alloc(2048));
-    writeFileSync(join(paths.workspace, 'note.txt'), 'orig');
     await turn(app, sessionId, 'zz-turn', async files => {
       await files.writeFile(join(paths.workspace, 'big.bin'), 'x');
-      await files.writeFile(join(paths.workspace, 'note.txt'), 'n');
-      // 这一轮里（如经命令）把改过的文件换成指到工作根外面的链接：结束时的样子就是它，回滚写回它时存储拒绝
-      unlinkSync(join(paths.workspace, 'note.txt'));
-      symlinkSync(join(paths.outside, 'target.txt'), join(paths.workspace, 'note.txt'));
-      writeFileSync(join(paths.outside, 'target.txt'), 'outside');
+      await files.writeFile(join(paths.workspace, 'private.txt'), 'n');
     });
     // 只有消息、没有文件改动的一轮
     await turn(app, sessionId, 'zz-chat', async () => {});
@@ -161,12 +165,12 @@ describe('回滚结果里的原因按全局层的语言', () => {
       ...(await rewind('zz-turn')),
       ...(await rewind('zz-none')),
       ...(await rewind('zz-chat', 'code-and-chat')),
-    ]).toEqual(expected);
+    ]).toEqual(reasonsIn(paths.workspace)[language]);
     const manifests = await store.list('data:/checkpoints');
     const [sessionDir] = manifests.entries.map(e => e.name);
     const manifest = JSON.parse(String(await store.readFile(`data:/checkpoints/${sessionDir}/zz-turn/manifest.json`)));
     const big = join(paths.workspace, 'big.bin');
-    expect(manifest.files.find((f: { path: string }) => f.path === big).skipped).toMatchObject({
+    expect(manifest.items.find((item: { at: string }) => item.at === big).skipped).toMatchObject({
       i18n: '@aalis/plugin-checkpoint',
       key: 'tooLarge',
       params: { size: 2048, max: 1024 },

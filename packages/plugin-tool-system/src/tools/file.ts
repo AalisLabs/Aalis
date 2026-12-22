@@ -52,38 +52,6 @@ function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * 按路径的串行闸。
- *
- * agent 同一轮把所有 tool call 丢进 Promise.all 并行跑，而 file_edit / file_append 是
- * 「读—改—写」：两次改同一文件会各读到同一份原文、后写者盖掉前写者，两边都回「成功」。
- * 所有改动类工具（edit/append/write/take/move/delete）都经此闸，同一路径排队执行。键是接好当前目录的绝对路径：同一批调用改同一个
- * 文件时写法相同，经链接的另一种写法不归同一把锁。
- * 多键（move 的两端）按字典序依次获取，避免两个交叉 move 互等。
- */
-const fileLocks = new Map<string, Promise<void>>();
-
-function withFileLock<T>(paths: readonly string[], fn: () => Promise<T>): Promise<T> {
-  const keys = [...new Set(paths)].sort();
-  const acquire = (i: number): Promise<T> => {
-    if (i >= keys.length) return fn();
-    const key = keys[i];
-    const prev = fileLocks.get(key) ?? Promise.resolve();
-    const run = prev.then(() => acquire(i + 1));
-    // tail 吞掉失败：前一个出错也要放行后来者；只有队尾自己执行完毕才清键，避免 Map 无界增长
-    const tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    fileLocks.set(key, tail);
-    void tail.then(() => {
-      if (fileLocks.get(key) === tail) fileLocks.delete(key);
-    });
-    return run;
-  };
-  return acquire(0);
-}
-
 /** 一次 file_search 里正则匹配的总时长上限（毫秒）：用完就停下，回说明 */
 const MATCH_TIME_MS = 1000;
 /** 一批交给匹配的行数：每批进出一次专用的上下文要几十微秒，按批摊开 */
@@ -641,12 +609,10 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const local = await localCall(config, callCtx);
         const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'write', path }]);
-        return await withFileLock([path], async () => {
-          const written = await files.writeFile(path, content);
-          // 整份内容从第 1 行起；行数的算法同 file_edit 的 editedLines
-          const writtenLines = { start: 1, count: content.split(/\r?\n/).length };
-          return JSON.stringify({ path: written, size, writtenLines, message: '文件写入成功' });
-        });
+        const written = await files.writeFile(path, content);
+        // 整份内容从第 1 行起；行数的算法同 file_edit 的 editedLines
+        const writtenLines = { start: 1, count: content.split(/\r?\n/).length };
+        return JSON.stringify({ path: written, size, writtenLines, message: '文件写入成功' });
       } catch (err) {
         return jsonError(err);
       }
@@ -685,9 +651,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           { effect: 'write', path: from, whole: true },
           { effect: 'write', path: to, whole: true },
         ]);
-        return await withFileLock([from, to], async () => {
-          return JSON.stringify({ ...(await files.move(from, to)), message: '移动成功' });
-        });
+        return JSON.stringify({ ...(await files.move(from, to)), message: '移动成功' });
       } catch (err) {
         return jsonError(err);
       }
@@ -765,47 +729,33 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           { effect: 'write', path },
         ]);
 
-        // 读—改—写全程持路径串行闸：并行的同文件编辑不再各读同一份原文、互相盖掉
-        return await withFileLock([path], async () => {
-          const original = await readOriginal(files, path, config.maxWriteSize);
-          if (original === undefined) {
-            return JSON.stringify({ error: `原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑` });
-          }
+        let editedLines: { start: number; count: number } | undefined;
+        // 读—改—写当一件事做：同一轮的调用并行发起，各读各写的话两次改同一文件会读到同一份原文，后写的盖掉先写的
+        const written = await files.writeFile(path, async target => {
+          const original = await readOriginal(files, target, config.maxWriteSize);
+          if (original === undefined) throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑`);
           // 不是 UTF-8 的原文解码再编码会改坏没动的字节：不改
-          if (!isUtf8(original)) {
-            return JSON.stringify({ error: '文件不是 UTF-8 编码，不能按文本编辑；整份重写用 file_write' });
-          }
+          if (!isUtf8(original)) throw new Error('文件不是 UTF-8 编码，不能按文本编辑；整份重写用 file_write');
           const raw = original.toString('utf-8');
           // 行尾感知定位：只替换命中的那一段，编辑处之外的字节（含混合行尾、孤 \r）原样保留
           const hit = locateEdit(raw, oldText);
-          if (hit.count === 0) {
-            return JSON.stringify({ error: '在文件中未找到 oldText。请确保文本精确匹配（包括空格和缩进）。' });
-          }
-          if (hit.count > 1) {
-            return JSON.stringify({
-              error: 'oldText 在文件中有多处匹配。请提供更多上下文以确保唯一匹配。',
-              matchCount: hit.count,
-            });
-          }
+          if (hit.count === 0) throw new Error('在文件中未找到 oldText。请确保文本精确匹配（包括空格和缩进）。');
+          if (hit.count > 1)
+            throw new Error(`oldText 在文件中有 ${hit.count} 处匹配。请提供更多上下文以确保唯一匹配。`);
           const insert = hit.crlf ? newText.replace(/\r?\n/g, '\r\n') : newText.replace(/\r\n/g, '\n');
           // 用 slice 拼接而非 String.replace：后者把 newText 当替换模式，
           // 其中的 $$ / $& / $` / $' 会被展开成别的内容，改坏文件。
           const newContent = raw.slice(0, hit.index) + insert + raw.slice(hit.index + hit.length);
-          if (Buffer.byteLength(newContent, 'utf-8') > config.maxWriteSize) {
-            return JSON.stringify({ error: `编辑后内容过大，超过限制 ${config.maxWriteSize} 字节` });
-          }
-          const written = await files.writeFile(path, newContent);
-
+          if (Buffer.byteLength(newContent, 'utf-8') > config.maxWriteSize)
+            throw new Error(`编辑后内容过大，超过限制 ${config.maxWriteSize} 字节`);
           // 行号按命中位置直接算：indexOf(newText) 在 newText 于前文出现过时会偏小
-          return JSON.stringify({
-            path: written,
-            message: '编辑成功',
-            editedLines: {
-              start: raw.slice(0, hit.index).split(/\r?\n/).length,
-              count: insert.split(/\r?\n/).length,
-            },
-          });
+          editedLines = {
+            start: raw.slice(0, hit.index).split(/\r?\n/).length,
+            count: insert.split(/\r?\n/).length,
+          };
+          return newContent;
         });
+        return JSON.stringify({ path: written, message: '编辑成功', editedLines });
       } catch (err) {
         return jsonError(err);
       }
@@ -842,30 +792,24 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           { effect: 'write', path },
         ]);
         const appendContent = args.content as string;
-        // 读—改—写全程持路径串行闸，理由同 file_edit
-        return await withFileLock([path], async () => {
+        let size = 0;
+        // 读—改—写当一件事做，理由同 file_edit
+        const written = await files.writeFile(path, async target => {
           // 读原文失败不能吞成空串——整篇写回等于把原文静默截断成只剩新增部分。
           // 只有 not-found 才走「创建」；读原文的其余错误（权限/瞬时 IO）一律原样上报，
           // 宁可这次追加失败，也不拿空串当原文。
-          let existing: Buffer | undefined;
-          try {
-            existing = await readOriginal(files, path, config.maxWriteSize);
-          } catch (err) {
-            if (!isStorageNotFound(err)) return jsonError(err);
-            existing = Buffer.alloc(0);
-          }
-          if (existing === undefined) {
-            return JSON.stringify({ error: `原文过大，超过限制 ${config.maxWriteSize} 字节，不能追加` });
-          }
+          const existing = await readOriginal(files, target, config.maxWriteSize).catch(err => {
+            if (!isStorageNotFound(err)) throw err;
+            return Buffer.alloc(0);
+          });
+          if (existing === undefined) throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能追加`);
           // 按字节接在原文后面：原文是什么编码都原样保留
           const content = Buffer.concat([existing, Buffer.from(appendContent, 'utf-8')]);
-          const size = content.length;
-          if (size > config.maxWriteSize) {
-            return JSON.stringify({ error: `追加后内容过大，超过限制 ${config.maxWriteSize} 字节` });
-          }
-          const written = await files.writeFile(path, content);
-          return JSON.stringify({ path: written, size, message: '内容追加成功' });
+          size = content.length;
+          if (size > config.maxWriteSize) throw new Error(`追加后内容过大，超过限制 ${config.maxWriteSize} 字节`);
+          return content;
         });
+        return JSON.stringify({ path: written, size, message: '内容追加成功' });
       } catch (err) {
         return jsonError(err);
       }
@@ -896,9 +840,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const local = await localCall(config, callCtx);
         const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'write', path, whole: true }]);
-        return await withFileLock([path], async () => {
-          return JSON.stringify({ path: await files.delete(path), message: '删除成功' });
-        });
+        return JSON.stringify({ path: await files.delete(path), message: '删除成功' });
       } catch (err) {
         return jsonError(err);
       }
@@ -1468,10 +1410,8 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
         const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'write', path }]);
         const data = await deps.storage.readFile(uri);
-        return await withFileLock([path], async () => {
-          const written = await files.writeFile(path, data, { exclusive: true });
-          return JSON.stringify({ ok: true, path: written, size: data.length });
-        });
+        const written = await files.writeFile(path, data, { exclusive: true });
+        return JSON.stringify({ ok: true, path: written, size: data.length });
       } catch (err) {
         return jsonError(err);
       }

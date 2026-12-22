@@ -152,6 +152,18 @@ export function fullCredential(): ReachCredential {
   });
 }
 
+/** 只放行 home 的隔离档凭据：别处的写要逐项批，批了写不等于批了读；canonical 缺省把路径原样当真实路径 */
+export function isolatedCredential(home: string, canonical = async (path: string) => path): ReachCredential {
+  return issueCredential(() => reachOf({ tier: 'isolated', home }), {
+    userHome: USER,
+    instancePrefix: 'AALIS_',
+    owner: true,
+    baseEnv: async () => ({}),
+    canonical,
+    noSandbox: () => undefined,
+  });
+}
+
 /**
  * 放行一切的触及服务替身：凭据照真的一样把每个目标交给 approveFor，判定都在范围内、不用问（执行守卫照常按范围内门槛与确认
  * 判）；档位报工作区档、要人批时问、不免确认。只关心工具自身行为、不关心判定的用例拿它

@@ -31,7 +31,7 @@ function memoryFiles(files: Record<string, string>): Partial<LocalFiles> {
   return {
     stat: async path => ({ isDirectory: false, size: Buffer.byteLength(content(path), 'utf-8'), path }) as LocalStat,
     writeFile: async (path, data) => {
-      files[path] = typeof data === 'string' ? data : data.toString('utf-8');
+      files[path] = String(typeof data === 'function' ? await data(path) : data);
       return path;
     },
     createReadStream: async path => Readable.from([Buffer.from(content(path), 'utf-8')]),

@@ -1,45 +1,67 @@
 // ════════════════════════════════════════════════════════════
-// 一个路径的样子：不存在、目录，或文件的大小与内容的 SHA-256。回合结束时（与回滚完时）记下，回滚（与撤销）前比一遍，判它在这之后
-// 被改过没有。
+// 磁盘上的一个路径：那里此刻有什么，与它的样子。回合结束时（与回滚完时）记下样子，回滚（与撤销）前比一遍，判它在这之后被改过没有。
 // ════════════════════════════════════════════════════════════
 
 // biome-ignore lint/style/noRestrictedImports: 文件内容的摘要要按流算：Web Crypto 的 digest 只收整块数据，大文件不能整份读进内存
 import { createHash } from 'node:crypto';
-import { isStorageNotFound, type LocalFiles } from '@aalis/api-storage';
+import { sep } from 'node:path';
+import type { MutationReader } from '@aalis/api-checkpoint';
+import { isStorageNotFound, type LocalFiles, type LocalItem } from '@aalis/api-storage';
 
-export type PathState = { kind: 'absent' } | { kind: 'directory' } | { kind: 'file'; size: number; sha256: string };
+export type Kind = 'file' | 'directory' | 'symlink';
 
-/** 经它读路径：本机文件视图，或存储为一次改动给的只读者 */
-export type StateReader = Pick<LocalFiles, 'stat' | 'createReadStream'>;
+/** 一个路径的样子：不存在、目录的权限位、符号链接的目标，或文件的大小、权限位与内容的 SHA-256 */
+export type PathState =
+  | { kind: 'absent' }
+  | { kind: 'directory'; mode: number }
+  | { kind: 'symlink'; target: string }
+  | { kind: 'file'; size: number; mode: number; sha256: string };
 
-type Shape = { kind: 'absent' } | { kind: 'directory' } | { kind: 'file'; size: number };
+export const kindOf = ({ isDirectory, link }: LocalItem): Kind =>
+  isDirectory ? 'directory' : link === undefined ? 'file' : 'symlink';
 
-async function shapeOf(files: StateReader, path: string): Promise<Shape> {
+/** path 就是 dir，或在它下面（`d` 不含 `dx`） */
+export const isInside = (dir: string, path: string): boolean =>
+  path.startsWith(dir) && (path.length === dir.length || dir.endsWith(sep) || path[dir.length] === sep);
+
+/** path 那里此刻有的，没有的为 undefined（上级里有链接的也是，见 {@link LocalFiles.lstat}）；读不出时抛出 */
+export async function look(files: Pick<LocalFiles, 'lstat'>, path: string): Promise<LocalItem | undefined> {
   try {
-    const stat = await files.stat(path);
-    return stat.isDirectory ? { kind: 'directory' } : { kind: 'file', size: stat.size };
+    return await files.lstat(path);
   } catch (err) {
-    if (isStorageNotFound(err)) return { kind: 'absent' };
+    if (isStorageNotFound(err)) return undefined;
     throw err;
   }
 }
 
-async function sha256(files: StateReader, path: string): Promise<string> {
+/** 前后两次看到的是同一样，没改过。目录的大小与修改时间随里面的变，不比 */
+export const isSame = (was: LocalItem | undefined, now: LocalItem | undefined): boolean =>
+  was?.id === now?.id &&
+  was?.mode === now?.mode &&
+  (now === undefined || now.isDirectory || (was!.size === now.size && was!.mtime === now.mtime));
+
+async function sha256(files: MutationReader, path: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of await files.createReadStream(path)) hash.update(chunk as Uint8Array);
   return hash.digest('hex');
 }
 
-/** path 此刻的样子；读不出时抛出 */
-export async function stateOf(files: StateReader, path: string): Promise<PathState> {
-  const shape = await shapeOf(files, path);
-  return shape.kind === 'file' ? { ...shape, sha256: await sha256(files, path) } : shape;
+/** path 此刻（那里有的是 item）的样子；读不出时抛出 */
+export async function stateOf(files: MutationReader, path: string, item: LocalItem | undefined): Promise<PathState> {
+  if (!item) return { kind: 'absent' };
+  if (item.link !== undefined) return { kind: 'symlink', target: item.link };
+  if (item.isDirectory) return { kind: 'directory', mode: item.mode };
+  return { kind: 'file', size: item.size, mode: item.mode, sha256: await sha256(files, path) };
 }
 
-/** path 此刻与记下的样子相同：没记下的算不同；种类与大小都相同的文件才算摘要。读不出时抛出 */
-export async function unchanged(files: StateReader, path: string, recorded: PathState | undefined): Promise<boolean> {
-  if (recorded === undefined) return false;
-  const shape = await shapeOf(files, path);
-  if (shape.kind !== 'file' || recorded.kind !== 'file') return shape.kind === recorded.kind;
-  return shape.size === recorded.size && (await sha256(files, path)) === recorded.sha256;
+/** path 此刻（那里有的是 item）与记下的样子相同：没记下的算不同，权限位不比；大小相同的文件才算摘要。读不出时抛出 */
+export async function unchanged(
+  files: MutationReader,
+  path: string,
+  item: LocalItem | undefined,
+  recorded: PathState | undefined,
+): Promise<boolean> {
+  if (recorded?.kind !== (item ? kindOf(item) : 'absent')) return false;
+  if (recorded.kind === 'symlink') return recorded.target === item!.link;
+  return recorded.kind !== 'file' || (recorded.size === item!.size && recorded.sha256 === (await sha256(files, path)));
 }

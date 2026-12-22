@@ -91,18 +91,34 @@ export interface LocalStat extends LocalEntry {
   mode: number;
 }
 
+/** 本机文件视图里一个路径本身的信息（{@link LocalFiles.lstat}）：path 是它在磁盘上的写法 */
+export interface LocalItem extends LocalStat {
+  /** 在磁盘上的编号：与 birthtime 一样，改名、移动、原地改写都不变，另写一份再换上去的是新的编号；删掉之后别的可能用上同一个 */
+  id: string;
+  /** 磁盘上有几个名字指着它（硬链接）；目录的这个数各文件系统算法不同，不表示这个 */
+  nlink: number;
+  /** 是符号链接时，它里面写的目标，照原样 */
+  link?: string;
+}
+
 /**
  * 按一张触及凭据开的本机文件视图（文件工具用）。路径一律是绝对路径（相对路径抛错）：读取跟随符号链接取真实路径；写、移动、
  * 删除与建目录取上级目录的真实路径接上最后一段，最后一段是链接时不跟随（移动、删除的是链接本身，写的目标是链接时抛错）。每次
  * 操作按凭据此刻的判定（{@link ReachCredential.allows}）再核一次，不行的抛错：工具在调用之前已经交过判定，这里兜住判定之后
  * 路径换成链接、指到别处的情形；移动的两端与删除按整个换掉判。交回与结果里的路径都是真实路径。
+ * 同一路径与上下级路径上的写入、移动、删除与建目录，不论从哪个视图来，一件做完再做下一件，同时发起的谁先做不定；别的路径上的并行，目录一次建一处。
  * 写入、移动、删除与新建目录之前交检查点快照（在场时），自动建的上级目录要新建的每一级各交一次；交给检查点的只读者读法同这个
- * 视图，真实路径就是这次要改的路径的不按凭据的读许可（批了写、没批读的也备份得上），别的照凭据判
+ * 视图，真实路径是这次要改的路径或在它下面的不按凭据的读许可（批了写、没批读的也备份得上），别的照凭据判
  */
 export interface LocalFiles {
   /** 列目录：读不得的项（读写都要批的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
   list(path: string): Promise<LocalEntry[]>;
   stat(path: string): Promise<LocalStat>;
+  /**
+   * 路径本身，不经任何链接：最后一段是链接时不跟随（指向的不在了的链接也取得到），上级里有链接的（经它到的是别处）算不存在；不存在时抛带
+   * `code: 'ENOENT'` 的错误
+   */
+  lstat(path: string): Promise<LocalItem>;
   /**
    * 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认）；readFile 与 createReadStream 只读普通文件，目录、
    * 命名管道、设备等抛错（命名管道打开时要等写入方，设备读不到头）
@@ -110,20 +126,22 @@ export interface LocalFiles {
   readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
   createReadStream(path: string): Promise<Readable>;
   /**
-   * 自动建上级目录，原子写；交回写入的真实路径。exclusive 为真时目标已存在就抛错、不覆盖（同 move）；mode 是新建文件时的权限位
-   * （低 9 位），覆写已有文件时不用它，照旧沿用原文件的
+   * 自动建上级目录，原子写；交回写入的真实路径。data 给函数时，轮到这次写、判过目标之后才调它取内容，参数是要写的真实路径：读原文、
+   * 改、写回要当一件事做的在它里面按这个路径读（按自己手上的写法读，其间路径上的链接换了指向时读到的是别的文件），读到之后到写完，
+   * 别的改动排在后面；它抛的错原样抛出，什么都不写。它里面不能再经视图改这个路径与它的上下级路径（会等自己）。exclusive 为真时目标
+   * 已存在就抛错、不覆盖（同 move）；mode 是写成的文件的权限位（低 9 位），不给时覆写沿用原文件的，新建按默认
    */
   writeFile(
     path: string,
-    data: string | Buffer,
+    data: string | Buffer | ((target: string) => Promise<string | Buffer>),
     options?: { readonly exclusive?: true; readonly mode?: number },
   ): Promise<string>;
   /**
    * 目标已存在时抛错（大小写不敏感的卷上只改大小写的移动，目标就是源本身，照常改名），自动建目标的上级目录；交回两端的真实路径
    */
   move(from: string, to: string): Promise<{ from: string; to: string }>;
-  /** 递归建，已存在时不做什么；交回真实路径 */
-  mkdir(path: string): Promise<string>;
+  /** 递归建，已存在时（指到目录的链接也算）不做什么；交回真实路径。mode 是新建的最后一级的权限位（低 9 位），不给时按默认 */
+  mkdir(path: string, options?: { readonly mode?: number }): Promise<string>;
   /** 目录连同其下一起删；交回删掉的真实路径 */
   delete(path: string): Promise<string>;
   /** 只删空目录：不存在、不是目录、不空时分别抛 code 为 ENOENT、ENOTDIR、ENOTEMPTY 的错，什么都不动 */

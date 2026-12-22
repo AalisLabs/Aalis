@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, existsSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -304,6 +304,59 @@ describe('一次调用的全部目标一起交判定', () => {
     const result = await call('file_read', { path: 'a.txt' });
     expect(String(result.error)).toContain('没有本地效果');
     expect(cards).toEqual([]);
+  });
+});
+
+describe('一批里同时改同一个文件：读原文、改、写回中间不夹别的改动', () => {
+  it('两次编辑都落盘，两次追加都在、原文不丢', async () => {
+    const { project, call } = await start();
+    const path = join(project, 'a.ts');
+    writeFileSync(path, 'head\nAAA\nBBB\ntail\n');
+    const edited = await Promise.all([
+      call('file_edit', { path, oldText: 'AAA', newText: 'A1' }),
+      call('file_edit', { path, oldText: 'BBB', newText: 'B1' }),
+    ]);
+    expect(edited.map(result => result.error)).toEqual([undefined, undefined]);
+    expect(readFileSync(path, 'utf-8')).toBe('head\nA1\nB1\ntail\n');
+    await Promise.all(['x', 'y'].map(content => call('file_append', { path, content })));
+    expect(['head\nA1\nB1\ntail\nxy', 'head\nA1\nB1\ntail\nyx']).toContain(readFileSync(path, 'utf-8'));
+  });
+
+  it.each<[string, [string, Record<string, unknown>][], string[]]>([
+    [
+      '编辑与整份重写',
+      [
+        ['file_edit', { path: 'a', oldText: '旧', newText: '新' }],
+        ['file_write', { path: 'a', content: '整份' }],
+      ],
+      ['a=整份'],
+    ],
+    [
+      '追加与移走',
+      [
+        ['file_append', { path: 'a', content: '，加的' }],
+        ['file_move', { from: 'a', to: 'b' }],
+      ],
+      ['b=旧，加的', 'a=，加的 b=旧'],
+    ],
+    [
+      '编辑与移走它的目录',
+      [
+        ['file_edit', { path: 'd/a', oldText: '旧', newText: '新' }],
+        ['file_move', { from: 'd', to: 'e' }],
+      ],
+      ['e/a=新', 'e/a=旧'],
+    ],
+  ])('%s：做完的样子同一件接一件做', async (_name, batch, serial) => {
+    const { project, call } = await start();
+    const nested = 'path' in batch[0][1] && batch[0][1].path === 'd/a';
+    for (let i = 0; i < 20; i++) {
+      for (const name of ['a', 'b', 'd', 'e']) rmSync(join(project, name), { recursive: true, force: true });
+      writeFileSync(join(nested ? dir(join(project, 'd')) : project, 'a'), '旧');
+      await Promise.all(batch.map(([name, args]) => call(name, args)));
+      const left = ['a', 'b', 'd/a', 'e/a'].filter(name => existsSync(join(project, name)));
+      expect(serial).toContain(left.map(name => `${name}=${readFileSync(join(project, name), 'utf-8')}`).join(' '));
+    }
   });
 });
 

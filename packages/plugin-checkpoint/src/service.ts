@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { dirname, sep } from 'node:path';
 import type {
   CheckpointChange,
   CheckpointService,
   CheckpointState,
   CheckpointTurn,
+  MutationOutcome,
+  MutationReader,
   RangePreview,
   RangeRollbackResult,
   RollbackResult,
@@ -18,7 +19,7 @@ import {
   isStorageNotFound,
   isStorageUri,
   type LocalFiles,
-  type LocalStat,
+  type LocalItem,
   readLocalFileWithin,
   type StorageEntry,
 } from '@aalis/api-storage';
@@ -27,48 +28,31 @@ import { configError } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf, toSource, withText } from '@aalis/schema-i18n';
 import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
-import { type PathState, type StateReader, stateOf, unchanged } from './path-state.js';
+import { type FileChange, type Item, Ledger } from './ledger.js';
+import { isInside } from './path-state.js';
+import { type Recorded, revert } from './revert.js';
 import { t } from './texts.js';
-
-interface CheckpointFileRecord {
-  /** 真实路径 */
-  path: string;
-  /** write=覆盖已有, write-new=新创建, delete=删除, rename=改名或移动, mkdir=新建的目录（回滚时已空才删） */
-  action: 'write' | 'write-new' | 'delete' | 'rename' | 'mkdir';
-  /** rename 的目标路径（回滚时原路移回）；别的动作没有 */
-  toPath?: string;
-  /** 备份文件名（相对于回合目录） */
-  blob?: string;
-  /** 原文件的权限位（有快照时）：写回删掉或移走的文件时照它新建 */
-  mode?: number;
-  /** 没有备份的原因（过大、读取失败、目录等），这一条不可回滚；回滚时原样放进 RollbackResult.errors */
-  skipped?: TextRef;
-}
-
-/** 回滚要动的各路径（{@link actedOn}）的样子，按路径记；记的时候读不出的没有这一项 */
-type PathStates = Record<string, PathState>;
 
 /** 各贡献方的会话状态（checkpoint:state），按全局键记；没有值的没有这一项 */
 type SessionStates = Record<string, unknown>;
 
 /** 一轮的清单，提交时落盘为回合目录下的 manifest.json */
-export interface TurnManifest {
+export interface TurnManifest extends Recorded {
   /** 回合 id，与 agent 的回合 id 相同 */
   turnId: string;
   sessionId: string;
   startedAt: number;
-  files: CheckpointFileRecord[];
   /**
    * 这一轮对话消息的时间戳（只记属于这一轮的，见 persistTurn），删对话的回滚据此删除消息与向量条目；提交时没取到（抓取被拒、
    * 提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
    */
   messageTimestamps?: number[];
-  /** 这一轮结束时回滚要动的各路径的样子（提交时记下，之前为空），回滚前据此判它们之后被改过没有 */
-  after: PathStates;
+  /** 经视图做的各次改动，按先后；同一样东西只记最早的一次覆写 */
+  files: FileChange[];
   /** 这一轮开始与结束时的会话状态记下了，在回合目录的 states.json 里（{@link TurnStates}）：清单常整批读，状态另放 */
   states?: true;
   /** 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销之后删掉 */
-  undo?: { files: CheckpointFileRecord[]; after: PathStates };
+  undo?: Recorded;
 }
 
 /** 一轮开始与结束时的会话状态 */
@@ -81,46 +65,16 @@ interface TurnStates {
 interface Recording {
   /** 备份所在的目录：一轮是回合目录，撤销记录是回合目录下的 undo */
   dir: string;
-  files: CheckpointFileRecord[];
-  /** 各路径上记下的改动，按先后（移动在两端各有）；没做成、撤回了的拿掉。一个路径算不算备份过由它看出，不另记 */
-  steps: Map<string, Step[]>;
-  /** 排着的最后一次快照：一份记录里一次做一个，后到的等先到的备份完，才看得出靠不靠得上它 */
-  tail: Promise<unknown>;
-  /** 下一次改动的序号 */
-  order: number;
+  ledger: Ledger;
   /** 备份文件计数器 */
   blobIndex: number;
   /** 一轮在结束时关上，撤销记录在回滚完时关上；关上之后的改动不记 */
   open: boolean;
 }
 
-/** 一次改动 */
-interface Step {
-  /** 这一份里的第几次 */
-  order: number;
-  /** 移走、删掉，或移来：这个路径与它下面的路径（`d` 不含 `dx`）上不再是之前备份过的那份 */
-  replaces: boolean;
-  /** 回滚这次改动靠的那一条：为它新记的，或同一路径上之前备份过、不必再备份时的那一条 */
-  entry: CheckpointFileRecord;
-  /** 存储为这次改动给的只读者：记下改完的样子经最近一次的读 */
-  files: StateReader;
-}
+const recording = (dir: string, ledger = new Ledger()): Recording => ({ dir, ledger, blobIndex: 0, open: true });
 
-function recording(dir: string, files: CheckpointFileRecord[]): Recording {
-  return { dir, files, steps: new Map(), tail: Promise.resolve(), order: 0, blobIndex: 0, open: true };
-}
-
-/** 最近一次动到 path 的改动：在它自己上的，或换掉了它哪一级上级的 */
-function lastStep({ steps }: Recording, path: string): Step | undefined {
-  let last = steps.get(path)?.at(-1);
-  for (let dir = dirname(path), below = path; dir !== below; below = dir, dir = dirname(dir)) {
-    const step = steps.get(dir)?.findLast(({ replaces }) => replaces);
-    if (step && !(last && last.order > step.order)) last = step;
-  }
-  return last;
-}
-
-/** 进行中的回合：files 与 manifest.files 是同一个数组 */
+/** 进行中的回合：清单的 files 与 items 就是 ledger 的 */
 interface ActiveTurn extends Recording {
   manifest: TurnManifest;
   /** 这一轮收下的各条输入记在会话历史里的时间戳，提交时取：群里一到就记的输入不带回合 id，按回合 id 认不出 */
@@ -168,9 +122,10 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 落盘（两边在 agent:turn:before 上的中间件谁在外层不定）
    */
   private readonly committing = new Set<TurnManifest>();
-  /** 正在回滚或撤销的回合（按回合目录记）：同一轮同一时刻只跑一个 */
-  private readonly rewinding = new Set<string>();
-  private readonly rangeRewinding = new Set<string>();
+  /** 正在回滚或撤销的，按检查点目录：一轮的，范围的是整个会话的 */
+  private readonly rewinding = new Map<string, Promise<unknown>>();
+  /** 正在删的检查点目录：会话的与一轮的 */
+  private readonly deleting = new Map<string, Promise<unknown>>();
   /** 读失败的告警记录：位置（会话目录或 manifest URI）→ 已告警过的原因 */
   private readonly readFailures = new Map<string, string>();
 
@@ -195,11 +150,16 @@ export class CheckpointServiceImpl implements CheckpointService {
     fn: () => Promise<T>,
     received: () => number[] = () => [],
   ): Promise<T> {
-    const manifest: TurnManifest = { turnId, sessionId, startedAt: Date.now(), files: [], after: {} };
-    const turn: ActiveTurn = { ...recording(this.turnDir(sessionId, turnId), manifest.files), manifest, received };
+    const dir = this.turnDir(sessionId, turnId);
+    const rec = recording(dir);
+    const { files, items } = rec.ledger;
+    const manifest: TurnManifest = { turnId, sessionId, startedAt: Date.now(), files, items, after: {} };
+    const turn: ActiveTurn = { ...rec, manifest, received };
     this.running.set(turnId, turn);
     this.logger.debug(`checkpoint 回合开始 ${sessionId} turn=${turnId}`);
     try {
+      // 不等的话，备份写进正在删的目录，一起没了
+      await Promise.allSettled(touching(this.deleting, dir));
       turn.before = await this.captureStates(sessionId);
       return await this.scope.run(turn, fn);
     } finally {
@@ -215,8 +175,8 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 进程退出前提交所有活跃回合，避免未结束回合丢失。几轮一起提交：每一轮同步进提交途中的表，先提交完的那一轮触发的回收不会把
-   * 还没轮到的当成崩溃留下的删掉
+   * 进程退出前提交所有活跃回合，避免未结束回合丢失；还在做的回滚、撤销与删除等它们做完，不然文件停在一半、撤销记录也没存下。几轮一起
+   * 提交：每一轮同步进提交途中的表，先提交完的那一轮触发的回收不会把还没轮到的当成崩溃留下的删掉
    */
   async flushAll(): Promise<void> {
     const active = [...this.running.values()];
@@ -227,6 +187,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         this.commitTurn(turn).catch(err => this.logger.warn(`flush 回合失败: ${(err as Error).message}`)),
       ),
     );
+    await Promise.allSettled([...this.rewinding.values(), ...this.deleting.values()]);
   }
 
   /** 提交一个回合（{@link persistTurn}），途中记在 {@link committing} 里 */
@@ -240,7 +201,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 落盘一个回合：抓消息时间戳 + 记下回滚要动的各路径此刻的样子 + 落盘 manifest + 触发 GC。无改动则跳过。
+   * 落盘一个回合：抓消息时间戳 + 记下回滚要比的各路径此刻的样子 + 落盘 manifest + 触发 GC。无改动则跳过。
    * 消息只记属于这一轮的：这一轮收下的各条输入（received 交出的，不看时间），与这一轮开始之后（不设上界）元数据的回合 id 是这一轮
    * 的（工具调用组、回复、带回合 id 的出站记录与投递失败记录，经工具发出的也带它；IM 房间以外的会话里的输入与带来源的注入进了这一轮才记，也带）。同一段时间里别的来源的输入
    * 与别的回合的产出不记，回滚时不连带删掉
@@ -272,11 +233,12 @@ export class CheckpointServiceImpl implements CheckpointService {
     } catch (err) {
       this.logger.warn(`抓取本轮消息时间戳失败: ${(err as Error).message}`);
     }
+    // 没做成的这时才从记录里去掉
+    m.after = await this.settle(turn);
     if (m.files.length === 0 && (!m.messageTimestamps || m.messageTimestamps.length === 0)) {
       this.logger.debug(`checkpoint 回合无改动，跳过 ${m.turnId}`);
       return;
     }
-    m.after = await this.statesOf(turn);
     const after = turn.before && (await this.captureStates(m.sessionId));
     if (turn.before && after) {
       const states: TurnStates = { before: turn.before, after };
@@ -337,11 +299,10 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   async beforeMutate(
     path: string,
-    op: 'write' | 'delete' | 'rename' | 'mkdir',
-    files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
+    op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
+    files: MutationReader,
     toPath?: string,
-    symlink?: boolean,
-  ): Promise<(() => void) | undefined> {
+  ): Promise<((outcome: MutationOutcome) => void) | undefined> {
     // 只记进写入所在的那一份记录：异步上下文带着的一轮还没结束、撤销记录所属的回滚还没完才算。回合外的改动（别的插件在后台的
     // 写入）不属于任何一份；回合里发起的异步任务在回合提交之后才写入的仍带着这一轮的上下文，改动也已不属于任何一轮。存储每次
     // 写入都会调到这里，这些写入先在这一步返回
@@ -349,102 +310,29 @@ export class CheckpointServiceImpl implements CheckpointService {
     if (!rec?.open) return;
     // 数据目录的 tmp 下（各会话的临时区）是临时文件：清理不经检查点，记了回滚只会报找不到。移动的一端在它外面就记：移进来的
     // 要能撤掉，移出去的要能移回
-    if (this.inTmp(path) && (toPath === undefined || this.inTmp(toPath))) return;
-    const step = rec.tail.then(() => this.record(rec, path, op, files, toPath, symlink));
-    rec.tail = step.catch(() => {});
-    return step;
-  }
-
-  /** 记下一次改动，交回撤回它的 */
-  private async record(
-    rec: Recording,
-    path: string,
-    op: 'write' | 'delete' | 'rename' | 'mkdir',
-    files: StateReader,
-    toPath: string | undefined,
-    symlink: boolean | undefined,
-  ): Promise<(() => void) | undefined> {
-    if (!rec.open) return;
-    // 同一路径这一轮只备份最早的原内容。被移走、删掉或移来的盖掉之后，这个路径与它下面的路径上的改动照一次新的记（写入不存在的
-    // 路径就是新建），回滚逆序先撤掉它
-    const last = lastStep(rec, path);
-    const backed = last?.replaces ? undefined : last?.entry;
-    let entry = backed;
-    // rename 不能因去重被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时补记一条不带 blob 的 rename（内容已由更早的条目备份，
-    // 不重复备份）：LIFO 回滚先由它把目标移回源端，再由更早的 write/write-new 条目恢复原文或删除
-    if (backed && op === 'rename') entry = { path, action: 'rename', toPath };
-    entry ??= await this.snapshot(rec, path, op, files, toPath, symlink);
-    if (entry !== backed) rec.files.push(entry);
-    const step: Step = { order: rec.order++, replaces: op === 'delete' || op === 'rename', entry, files };
-    const lists = (toPath === undefined ? [path] : [path, toPath]).map(at => {
-      const list = rec.steps.get(at) ?? [];
-      rec.steps.set(at, list);
-      list.push(step);
-      return list;
-    });
-    return () => {
-      for (const list of lists) list.splice(list.indexOf(step), 1);
-      // 同一路径上还有别的改动靠着的那一条留着
-      if (!lists[0].some(other => other.entry === entry)) rec.files.splice(rec.files.indexOf(entry), 1);
-    };
-  }
-
-  /** 改动之前的样子：有内容的备份下来，备份不了的写明原因 */
-  private async snapshot(
-    rec: Recording,
-    path: string,
-    op: 'write' | 'delete' | 'rename' | 'mkdir',
-    files: StateReader,
-    toPath: string | undefined,
-    symlink: boolean | undefined,
-  ): Promise<CheckpointFileRecord> {
-    if (op === 'mkdir') return { path, action: 'mkdir' };
-    // 删除、移动的是链接本身，读到的是它指到的内容：不备份，回滚时删掉的如实报回不去（不写成一份普通文件），移走的照常原路移回
-    if (symlink) return { path, action: op, toPath, skipped: t('notSnapshotSymlink') };
-
-    // 原内容经存储给的只读者读，超过上限的不读内容（data 是大小）；判过大小之后文件变大的，读到超过上限就停下，同样按过大记。
-    // 只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合开始前
-    // 就存在、且没有备份的文件直接删掉（这个路径结束时的样子没变就删），所以读取失败的 write 记成 'write' + skipped，回滚时如实报
-    // 「不可回滚」
-    let original: { stat: LocalStat; data: Buffer | number } | null;
-    try {
-      const stat = await files.stat(path);
-      const max = this.cfg.maxFileSize;
-      original = stat.isDirectory
-        ? null
-        : { stat, data: stat.size > max ? stat.size : await readLocalFileWithin(files, path, max) };
-    } catch (err) {
-      if (!isStorageNotFound(err)) {
-        this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
-        return { path, action: op, toPath, skipped: t('notSnapshotUnreadable') };
-      }
-      original = null;
-    }
-
-    // 情况 1：write 且原文件不存在 → 标记为新创建（回滚时需要删除）；
-    // 情况 2：delete/rename 拿不到内容（目录）→ 仍要记一条：
-    //   否则目录递归删除零记录，UI 却照样渲染「回滚本轮对话（含文件）」并报回滚完成。
-    //   rename 有 toPath 时回滚仍能原路移回；delete 则如实标为不可回滚。
-    if (!original) {
-      return op === 'write'
-        ? { path, action: 'write-new' }
-        : { path, action: op, toPath, skipped: t('notSnapshotDirectory') };
-    }
-    const { stat, data } = original;
-    // 情况 3：过大 → 没读内容，记录为「skipped」
-    if (typeof data === 'number') {
-      return { path, action: op, toPath, skipped: t('tooLarge', { size: data, max: this.cfg.maxFileSize }) };
-    }
-    // 情况 4：正常快照
-    const blobName = `${rec.blobIndex++}.bin`;
-    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blobName}`), data);
-    return { path, action: op, toPath, blob: blobName, mode: stat.mode };
-  }
-
-  /** 在数据目录的 tmp 下（含它本身） */
-  private inTmp(path: string): boolean {
     const { tmpDir } = this.cfg;
-    return path === tmpDir || path.startsWith(tmpDir.endsWith(sep) ? tmpDir : `${tmpDir}${sep}`);
+    if (isInside(tmpDir, path) && (toPath === undefined || isInside(tmpDir, toPath))) return;
+    return rec.ledger.record(files, path, op, toPath, there => this.backUp(rec, op, files, there));
+  }
+
+  /** 备份 there 这个文件此刻的内容，交回写进那一样的；备份不了的写入与删除写明原因 */
+  private async backUp(rec: Recording, op: string, files: MutationReader, there: LocalItem): Promise<Partial<Item>> {
+    const { path, size, mtime } = there;
+    // 移走的没有备份也回得去：原路移回。记下此刻的大小与修改时间，这一轮结束时据此看它移走之后改过没有
+    const without = (skipped: TextRef): Partial<Item> => (op === 'rename' ? { size, mtime } : { skipped });
+    // 原内容经存储给的只读者读，超过上限的不读内容；判过大小之后文件变大的，读到超过上限就停下，同样按过大记
+    const max = this.cfg.maxFileSize;
+    let data: Buffer | number;
+    try {
+      data = size > max ? size : await readLocalFileWithin(files, path, max);
+    } catch (err) {
+      this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
+      return without(t('notSnapshotUnreadable'));
+    }
+    if (typeof data === 'number') return without(t('tooLarge', { size: data, max }));
+    const blob = `${rec.blobIndex++}.bin`;
+    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blob}`), data);
+    return { blob };
   }
 
   // ──────────── 查询 ────────────
@@ -532,12 +420,12 @@ export class CheckpointServiceImpl implements CheckpointService {
     const changes = new Map<string, CheckpointChange>();
     for (const manifest of manifests) {
       const turnDir = this.turnDir(sessionId, manifest.turnId);
-      for (const { path, action, toPath, blob } of manifest.files) {
+      for (const { path, action, toPath, created, blob } of manifest.files) {
         const key = toPath ?? path;
-        // 新建的目录不是文件的改动
-        if (action === 'mkdir' || changes.has(key)) continue;
+        // 建与删的空目录不是文件的改动
+        if (action === 'mkdir' || action === 'rmdir' || changes.has(key)) continue;
         const original = async () => {
-          if (action === 'write-new') return null;
+          if (created) return null;
           if (blob === undefined) return undefined;
           return Buffer.from((await this.storage.readFile(joinUri(turnDir, `blobs/${blob}`))) as Uint8Array);
         };
@@ -565,28 +453,29 @@ export class CheckpointServiceImpl implements CheckpointService {
         boundaryGroup.some(m => m.metadata?.[WellKnownMetadataKeys.TurnId] !== targetTurnId));
     const suffix = history.slice(index);
     const stamps = new Set(suffix.map(m => m.timestamp));
-    const selected = manifests.filter(
-      m => m.messageTimestamps?.some(t => stamps.has(t)) || (m.files.length > 0 && m.startedAt >= target.startedAt),
-    );
-    const byId = new Map(selected.map(m => [m.turnId, m]));
-    const ordered: string[] = [];
-    for (const message of suffix) {
-      const id = message.metadata?.[WellKnownMetadataKeys.TurnId];
-      if (typeof id === 'string' && !ordered.includes(id)) ordered.push(id);
-    }
-    for (const m of selected.sort((a, b) => a.startedAt - b.startedAt || a.turnId.localeCompare(b.turnId))) {
-      if (!ordered.includes(m.turnId)) ordered.push(m.turnId);
+    const selected = manifests
+      .filter(
+        m => m.messageTimestamps?.some(t => stamps.has(t)) || (m.files.length > 0 && m.startedAt >= target.startedAt),
+      )
+      .sort((a, b) => a.startedAt - b.startedAt || a.turnId.localeCompare(b.turnId));
+    /** 有消息在这一段里、却没有检查点的回合 */
+    const missing = new Set<string>();
+    for (const { metadata } of suffix) {
+      const id = metadata?.[WellKnownMetadataKeys.TurnId];
+      if (typeof id === 'string' && !selected.some(m => m.turnId === id)) missing.add(id);
     }
     const complete =
       !ambiguousBoundary &&
       (scope === 'code' || target.states === true) &&
-      ordered.every(id => byId.has(id)) &&
-      selected.every(m => m.messageTimestamps !== undefined && (scope === 'chat' || m.files.every(f => !f.skipped))) &&
+      missing.size === 0 &&
+      selected.every(
+        m => m.messageTimestamps !== undefined && (scope === 'chat' || m.items.every(item => !item.skipped)),
+      ) &&
       !this.live().some(m => m.sessionId === sessionId);
     const revision = await this.historyHash({ targetTurnId, scope, history, manifests });
     return {
       revision,
-      turnIds: ordered,
+      turnIds: [...selected.map(m => m.turnId), ...missing],
       fileCount: new Set(selected.flatMap(m => m.files.map(f => f.toPath ?? f.path))).size,
       messageCount: suffix.length,
       complete,
@@ -600,176 +489,168 @@ export class CheckpointServiceImpl implements CheckpointService {
     expectedRevision: string,
     credential?: ReachCredential,
   ): Promise<RangeRollbackResult> {
-    if (this.rangeRewinding.has(sessionId))
-      return { ...rollbackResult([{ path: '', reason: t('rewinding') }]), turnIds: [] };
-    this.rangeRewinding.add(sessionId);
-    let inProgress: RangeRollbackResult | undefined;
-    try {
-      const preview = await this.previewRange(sessionId, targetTurnId, scope);
-      if (!preview.complete || preview.revision !== expectedRevision)
-        return {
-          ...rollbackResult([{ path: '', reason: t('rangeIncomplete') }]),
+    const busy = { ...rollbackResult([{ path: '', reason: t('rewinding') }]), turnIds: [] };
+    return this.exclusive<RangeRollbackResult>(this.sessionDir(sessionId), busy, async () => {
+      let inProgress: RangeRollbackResult | undefined;
+      try {
+        const preview = await this.previewRange(sessionId, targetTurnId, scope);
+        if (!preview.complete || preview.revision !== expectedRevision)
+          return {
+            ...rollbackResult([{ path: '', reason: t('rangeIncomplete') }]),
+            turnIds: preview.turnIds,
+          };
+        const manifests = await Promise.all(preview.turnIds.map(id => this.getManifest(sessionId, id)));
+        if (manifests.some(m => !m || (scope !== 'chat' && m.undo)))
+          return {
+            ...rollbackResult([{ path: '', reason: t('rangeUnavailable') }]),
+            turnIds: preview.turnIds,
+          };
+        const result: RangeRollbackResult = { ...rollbackResult(), turnIds: preview.turnIds };
+        inProgress = result;
+        const memory = this._memory.use;
+        const history = scope === 'code' ? [] : await memory.getFullHistory(sessionId, Infinity);
+        const target = manifests.find(m => m!.turnId === targetTurnId)!;
+        const start = this.rangeStart(history, targetTurnId, new Set(target.messageTimestamps));
+        const removed = start < 0 ? [] : history.slice(start);
+        // New history invalidates the preview before any file or message mutation.
+        if ((await this.previewRange(sessionId, targetTurnId, scope)).revision !== expectedRevision)
+          return {
+            ...rollbackResult([{ path: '', reason: t('rangePreviewExpired') }]),
+            turnIds: preview.turnIds,
+          };
+        const states = scope === 'code' ? undefined : await this.statesOfTurn(target);
+        const rangeId = crypto.randomUUID();
+        const undo = {
           turnIds: preview.turnIds,
+          fileTurnIds: scope === 'chat' ? [] : manifests.filter(m => m!.files.length > 0).map(m => m!.turnId),
+          messages: removed,
+          ...(states && {
+            remainingHash: await this.historyHash(history.slice(0, start)),
+            states: await this.readStates(sessionId),
+          }),
         };
-      const manifests = await Promise.all(preview.turnIds.map(id => this.getManifest(sessionId, id)));
-      if (manifests.some(m => !m || (scope !== 'chat' && m.undo)))
-        return {
-          ...rollbackResult([{ path: '', reason: t('rangeUnavailable') }]),
-          turnIds: preview.turnIds,
-        };
-      const result: RangeRollbackResult = { ...rollbackResult(), turnIds: preview.turnIds };
-      inProgress = result;
-      const memory = this._memory.use;
-      const history = scope === 'code' ? [] : await memory.getFullHistory(sessionId, Infinity);
-      const target = manifests.find(m => m!.turnId === targetTurnId)!;
-      const start = this.rangeStart(history, targetTurnId, new Set(target.messageTimestamps));
-      const removed = start < 0 ? [] : history.slice(start);
-      // New history invalidates the preview before any file or message mutation.
-      if ((await this.previewRange(sessionId, targetTurnId, scope)).revision !== expectedRevision)
-        return {
-          ...rollbackResult([{ path: '', reason: t('rangePreviewExpired') }]),
-          turnIds: preview.turnIds,
-        };
-      const states = scope === 'code' ? undefined : await this.statesOfTurn(target);
-      const rangeId = crypto.randomUUID();
-      const undo = {
-        turnIds: preview.turnIds,
-        fileTurnIds: scope === 'chat' ? [] : manifests.filter(m => m!.files.length > 0).map(m => m!.turnId),
-        messages: removed,
-        ...(states && {
-          remainingHash: await this.historyHash(history.slice(0, start)),
-          states: await this.readStates(sessionId),
-        }),
-      };
-      // Durable recovery must precede every destructive operation.
-      await this.storage.writeFile(this.rangeUndoUri(sessionId, rangeId), JSON.stringify(undo));
-      result.rangeId = rangeId;
-      if (scope !== 'chat') for (const m of [...manifests].reverse()) await this.rollbackFiles(m!, credential, result);
-      if (states && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
-        if (JSON.stringify(await memory.getFullHistory(sessionId, Infinity)) !== JSON.stringify(history)) {
-          result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
-        } else {
-          const timestamps = removed.map(m => m.timestamp).filter((t): t is number => typeof t === 'number');
-          try {
-            await this.writeStates(sessionId, states.before);
-            result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
-            result.removedMessages = removed;
-            if (result.deletedMessages !== timestamps.length)
-              result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
-            this._emitMessagesDeleted(sessionId, timestamps);
-            this._emitHistoryChanged(sessionId);
-          } catch (err) {
-            result.errors.push({ path: '', reason: textOf(err) });
+        // Durable recovery must precede every destructive operation.
+        await this.storage.writeFile(this.rangeUndoUri(sessionId, rangeId), JSON.stringify(undo));
+        result.rangeId = rangeId;
+        if (scope !== 'chat')
+          for (const m of [...manifests].reverse()) await this.rollbackFiles(m!, credential, result);
+        if (states && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
+          if (JSON.stringify(await memory.getFullHistory(sessionId, Infinity)) !== JSON.stringify(history)) {
+            result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
+          } else {
+            const timestamps = removed.map(m => m.timestamp).filter((t): t is number => typeof t === 'number');
+            try {
+              await this.writeStates(sessionId, states.before);
+              result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
+              result.removedMessages = removed;
+              if (result.deletedMessages !== timestamps.length)
+                result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
+              this._emitMessagesDeleted(sessionId, timestamps);
+              this._emitHistoryChanged(sessionId);
+            } catch (err) {
+              result.errors.push({ path: '', reason: textOf(err) });
+            }
           }
         }
+        result.ok = result.errors.length === 0 && result.conflicts.length === 0;
+        return result;
+      } catch (err) {
+        if (inProgress) {
+          inProgress.errors.push({ path: '', reason: textOf(err) });
+          inProgress.ok = false;
+          return inProgress;
+        }
+        return { ...rollbackResult([{ path: '', reason: textOf(err) }]), turnIds: [] };
       }
-      result.ok = result.errors.length === 0 && result.conflicts.length === 0;
-      return result;
-    } catch (err) {
-      if (inProgress) {
-        inProgress.errors.push({ path: '', reason: textOf(err) });
-        inProgress.ok = false;
-        return inProgress;
-      }
-      return { ...rollbackResult([{ path: '', reason: textOf(err) }]), turnIds: [] };
-    } finally {
-      this.rangeRewinding.delete(sessionId);
-    }
+    });
   }
 
   async undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult> {
-    let record:
-      | {
-          turnIds: string[];
-          fileTurnIds: string[];
-          messages: Message[];
-          remainingHash?: string;
-          states?: SessionStates;
+    const noUndo = { ...rollbackResult([{ path: '', reason: t('noUndo') }]), turnIds: [] };
+    return this.exclusive<RangeRollbackResult>(this.sessionDir(sessionId), noUndo, async () => {
+      const result: RangeRollbackResult = { ...rollbackResult(), turnIds: [] };
+      /** 这次真写下的各条的时间戳 */
+      const inserted: number[] = [];
+      try {
+        const record:
+          | {
+              turnIds: string[];
+              fileTurnIds: string[];
+              messages: Message[];
+              remainingHash?: string;
+              states?: SessionStates;
+            }
+          | undefined = await this.storage
+          .readFile(this.rangeUndoUri(sessionId, rangeId))
+          .then(text => JSON.parse(String(text)))
+          .catch(() => undefined);
+        if (!record || !(await Promise.all(record.turnIds.map(id => this.getManifest(sessionId, id)))).every(Boolean))
+          return noUndo;
+        result.turnIds = record.turnIds;
+        const memory = this._memory.use;
+        if (record.messages.length) {
+          const existing = await memory.getFullHistory(sessionId, Infinity);
+          const removedStamps = new Set(record.messages.map(m => m.timestamp));
+          const originals = new Map<string, number>();
+          for (const m of record.messages) {
+            const key = JSON.stringify(m);
+            originals.set(key, (originals.get(key) ?? 0) + 1);
+          }
+          const hasUnexpected = existing.some(m => {
+            if (!removedStamps.has(m.timestamp)) return false;
+            const key = JSON.stringify(m);
+            const left = originals.get(key) ?? 0;
+            if (left === 0) return true;
+            originals.set(key, left - 1);
+            return false;
+          });
+          if (
+            hasUnexpected ||
+            (await this.historyHash(existing.filter(m => !removedStamps.has(m.timestamp)))) !== record.remainingHash
+          )
+            return {
+              ...rollbackResult([{ path: '', reason: t('rangeUndoUnsafe') }]),
+              turnIds: record.turnIds,
+            };
         }
-      | undefined;
-    try {
-      record = JSON.parse(String(await this.storage.readFile(this.rangeUndoUri(sessionId, rangeId)))) as typeof record;
-    } catch {
-      /* No durable undo record. */
-    }
-    if (
-      !record ||
-      !(await Promise.all(record.turnIds.map(id => this.getManifest(sessionId, id)))).every(Boolean) ||
-      this.rangeRewinding.has(sessionId)
-    )
-      return {
-        ...rollbackResult([{ path: '', reason: t('noUndo') }]),
-        turnIds: [],
-      };
-    this.rangeRewinding.add(sessionId);
-    const result: RangeRollbackResult = { ...rollbackResult(), turnIds: record.turnIds };
-    /** 这次真写下的各条的时间戳 */
-    const inserted: number[] = [];
-    try {
-      const memory = this._memory.use;
-      if (record.messages.length) {
-        const existing = await memory.getFullHistory(sessionId, Infinity);
-        const removedStamps = new Set(record.messages.map(m => m.timestamp));
-        const originals = new Map<string, number>();
-        for (const m of record.messages) {
-          const key = JSON.stringify(m);
-          originals.set(key, (originals.get(key) ?? 0) + 1);
+        for (const id of record.fileTurnIds) {
+          if (!(await this.getManifest(sessionId, id))?.undo) continue;
+          const undone = await this.undoTurn(sessionId, id, credential);
+          result.restored.push(...undone.restored);
+          result.deleted.push(...undone.deleted);
+          result.errors.push(...undone.errors);
+          result.conflicts.push(...undone.conflicts);
         }
-        const hasUnexpected = existing.some(m => {
-          if (!removedStamps.has(m.timestamp)) return false;
-          const key = JSON.stringify(m);
-          const left = originals.get(key) ?? 0;
-          if (left === 0) return true;
-          originals.set(key, left - 1);
-          return false;
-        });
-        if (
-          hasUnexpected ||
-          (await this.historyHash(existing.filter(m => !removedStamps.has(m.timestamp)))) !== record.remainingHash
-        )
-          return {
-            ...rollbackResult([{ path: '', reason: t('rangeUndoUnsafe') }]),
-            turnIds: record.turnIds,
-          };
-      }
-      for (const id of record.fileTurnIds) {
-        if (!(await this.getManifest(sessionId, id))?.undo) continue;
-        const undone = await this.undoRollback(sessionId, id, credential);
-        result.restored.push(...undone.restored);
-        result.deleted.push(...undone.deleted);
-        result.errors.push(...undone.errors);
-        result.conflicts.push(...undone.conflicts);
-      }
-      if (record.messages.length) {
-        const existing = new Map<string, number>();
-        for (const m of await memory.getFullHistory(sessionId, Infinity)) {
-          const key = JSON.stringify(m);
-          existing.set(key, (existing.get(key) ?? 0) + 1);
-        }
-        for (const message of record.messages) {
-          const key = JSON.stringify(message);
-          const left = existing.get(key) ?? 0;
-          if (left > 0) existing.set(key, left - 1);
-          else {
-            await memory.saveMessage(sessionId, message);
-            inserted.push(message.timestamp!);
+        if (record.messages.length) {
+          const existing = new Map<string, number>();
+          for (const m of await memory.getFullHistory(sessionId, Infinity)) {
+            const key = JSON.stringify(m);
+            existing.set(key, (existing.get(key) ?? 0) + 1);
+          }
+          for (const message of record.messages) {
+            const key = JSON.stringify(message);
+            const left = existing.get(key) ?? 0;
+            if (left > 0) existing.set(key, left - 1);
+            else {
+              await memory.saveMessage(sessionId, message);
+              inserted.push(message.timestamp!);
+            }
           }
         }
+        if (record.states) await this.writeStates(sessionId, record.states);
+        if (record.messages.length) this._emitHistoryChanged(sessionId);
+        await this.storage.delete(this.rangeUndoUri(sessionId, rangeId));
+        result.ok = result.errors.length === 0 && result.conflicts.length === 0;
+        return result;
+      } catch (err) {
+        result.errors.push({ path: '', reason: textOf(err) });
+        result.ok = false;
+        return result;
+      } finally {
+        // 中途失败时也报已写下的：重试撤销只写还缺的，不会再报它们
+        if (inserted.length) this._emitMessagesInserted(sessionId, inserted);
       }
-      if (record.states) await this.writeStates(sessionId, record.states);
-      if (record.messages.length) this._emitHistoryChanged(sessionId);
-      await this.storage.delete(this.rangeUndoUri(sessionId, rangeId));
-      result.ok = result.errors.length === 0 && result.conflicts.length === 0;
-      return result;
-    } catch (err) {
-      result.errors.push({ path: '', reason: textOf(err) });
-      result.ok = false;
-      return result;
-    } finally {
-      // 中途失败时也报已写下的：重试撤销只写还缺的，不会再报它们
-      if (inserted.length) this._emitMessagesInserted(sessionId, inserted);
-      this.rangeRewinding.delete(sessionId);
-    }
+    });
   }
 
   private rangeUndoUri(sessionId: string, rangeId: string): string {
@@ -796,7 +677,8 @@ export class CheckpointServiceImpl implements CheckpointService {
     scope: RollbackScope,
     credential?: ReachCredential,
   ): Promise<RollbackResult> {
-    return this.exclusive(sessionId, turnId, async () => {
+    const busy = rollbackResult([{ path: '', reason: t('rewinding') }]);
+    return this.exclusive(this.turnDir(sessionId, turnId), busy, async () => {
       const manifest = await this.getManifest(sessionId, turnId);
       if (!manifest) return rollbackResult([{ path: '', reason: t('noCheckpoint') }]);
       const withFiles = scope !== 'chat';
@@ -811,45 +693,71 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   async undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult> {
-    return this.exclusive(sessionId, turnId, async () => {
-      const manifest = await this.getManifest(sessionId, turnId);
-      if (!manifest?.undo) return rollbackResult([{ path: '', reason: t('noUndo') }]);
-      const undoDir = joinUri(this.turnDir(sessionId, turnId), 'undo');
-      const result = rollbackResult();
-      // 撤销不开记录：没有撤销的撤销
-      await this.revert(manifest.undo, undoDir, credential, result);
-      // 只能撤销一次：比不了、写不成的也不留着重试，重试时撤销过的路径都成了「之后又被改过」
-      delete manifest.undo;
-      try {
-        await this.writeManifest(manifest);
-        this._emitChanged(sessionId);
-        await this.storage.delete(undoDir).catch(err => {
-          if (!isStorageNotFound(err)) {
-            this.logger.warn(`checkpoint 删撤销记录的备份失败 ${undoDir}: ${(err as Error).message}`);
-          }
-        });
-      } catch (err) {
-        result.errors.push({ path: '', reason: t('undoNotCleared', { error: textOf(err) }) });
-      }
-      result.ok = result.errors.length === 0;
-      return result;
-    });
+    const busy = rollbackResult([{ path: '', reason: t('rewinding') }]);
+    return this.exclusive(this.turnDir(sessionId, turnId), busy, () => this.undoTurn(sessionId, turnId, credential));
   }
 
-  /** 同一轮的回滚与撤销同一时刻只跑一个，后到的回错误 */
-  private async exclusive(
-    sessionId: string,
-    turnId: string,
-    fn: () => Promise<RollbackResult>,
-  ): Promise<RollbackResult> {
-    const key = this.turnDir(sessionId, turnId);
-    if (this.rewinding.has(key)) return rollbackResult([{ path: '', reason: t('rewinding') }]);
-    this.rewinding.add(key);
+  private async undoTurn(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult> {
+    const manifest = await this.getManifest(sessionId, turnId);
+    if (!manifest?.undo) return rollbackResult([{ path: '', reason: t('noUndo') }]);
+    const undoDir = joinUri(this.turnDir(sessionId, turnId), 'undo');
+    const result = rollbackResult();
+    // 撤销不开记录：没有撤销的撤销
+    await this.revertFiles(manifest.undo, undoDir, credential, result);
+    // 只能撤销一次：比不了、写不成的也不留着重试，重试时撤销过的路径都成了「之后又被改过」
+    delete manifest.undo;
     try {
-      return await fn();
-    } finally {
-      this.rewinding.delete(key);
+      await this.writeManifest(manifest);
+      this._emitChanged(sessionId);
+      await this.storage.delete(undoDir).catch(err => {
+        if (!isStorageNotFound(err)) {
+          this.logger.warn(`checkpoint 删撤销记录的备份失败 ${undoDir}: ${(err as Error).message}`);
+        }
+      });
+    } catch (err) {
+      result.errors.push({ path: '', reason: t('undoNotCleared', { error: textOf(err) }) });
     }
+    result.ok = result.errors.length === 0;
+    return result;
+  }
+
+  /**
+   * 在检查点目录 dir 上回滚或撤销：牵涉它的同一时刻只跑一个，后到的交回 busy。正在删的等删完，不然备份读到一半没了，撤销记录写进去
+   * 一起被删；之后要删的等这一次做完
+   */
+  private async exclusive<T>(dir: string, busy: T, fn: () => Promise<T>): Promise<T> {
+    if (touching(this.rewinding, dir).length > 0) return busy;
+    const run = Promise.allSettled(touching(this.deleting, dir)).then(fn);
+    this.rewinding.set(dir, run);
+    try {
+      return await run;
+    } finally {
+      this.rewinding.delete(dir);
+    }
+  }
+
+  /**
+   * 删掉检查点目录 dir（给了 remove 的由它删 dir 里要删的），已经不在的算删过了。牵涉它的回滚、撤销与先来的删除先做完：两次删叠在
+   * 一起时，后一次列到的没了，存储报不存在、剩下的不删
+   */
+  private async discard(dir: string, remove = () => this.storage.delete(dir)): Promise<void> {
+    const earlier = [...touching(this.rewinding, dir), ...touching(this.deleting, dir)];
+    const run = Promise.allSettled(earlier)
+      .then(remove)
+      .catch(err => {
+        if (!isStorageNotFound(err)) throw err;
+      });
+    this.deleting.set(dir, run);
+    try {
+      await run;
+    } finally {
+      if (this.deleting.get(dir) === run) this.deleting.delete(dir);
+    }
+  }
+
+  /** dir 正在用着：有回滚、撤销在它上面跑，或正在删 */
+  private busy(dir: string): boolean {
+    return touching(this.rewinding, dir).length > 0 || touching(this.deleting, dir).length > 0;
   }
 
   /**
@@ -862,14 +770,13 @@ export class CheckpointServiceImpl implements CheckpointService {
     result: RollbackResult,
   ): Promise<void> {
     const turnDir = this.turnDir(manifest.sessionId, manifest.turnId);
-    const undo = recording(joinUri(turnDir, 'undo'), []);
+    const undo = recording(joinUri(turnDir, 'undo'), new Ledger(true));
     // 写回按回滚方此刻能改的范围：经它的凭据开本机文件视图，写不了的照实报错，不另开后门
-    await this.scope.run(undo, () =>
-      this.revert({ files: manifest.files, after: manifest.after }, turnDir, credential, result),
-    );
+    await this.scope.run(undo, () => this.revertFiles(manifest, turnDir, credential, result));
     undo.open = false;
-    if (undo.files.length === 0) return;
-    manifest.undo = { files: undo.files, after: await this.statesOf(undo) };
+    const { items } = undo.ledger;
+    if (items.length === 0) return;
+    manifest.undo = { items, after: await this.settle(undo) };
     try {
       await this.writeManifest(manifest);
       this._emitChanged(manifest.sessionId);
@@ -879,12 +786,11 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 按逆序撤掉 files 记下的改动，备份在 dir 下，经 credential 开的本机文件视图比与写回：没给凭据、开不出视图（存储不支持时开视图的
-   * 调用就抛）的，每一条报进 errors，什么都不动。先逐个比要动的路径与 after 记下的样子：之后又被改过的进 conflicts，比不了的原因
-   * 进 errors，牵涉它们的条目都不动
+   * 撤掉一份记录里的改动（{@link revert}），备份在 dir 下，经 credential 开的本机文件视图比与写回：没给凭据、开不出视图（存储不支持时开
+   * 视图的调用就抛）的，每一条报进 errors，什么都不动
    */
-  private async revert(
-    { files, after }: { files: CheckpointFileRecord[]; after: PathStates },
+  private async revertFiles(
+    record: Recorded,
     dir: string,
     credential: ReachCredential | undefined,
     result: RollbackResult,
@@ -897,94 +803,19 @@ export class CheckpointServiceImpl implements CheckpointService {
       reason = textOf(err);
     }
     if (!view) {
-      for (const file of [...files].reverse()) result.errors.push({ path: file.path, reason });
+      for (const { home, at } of record.items) result.errors.push({ path: home ?? at, reason });
       return;
     }
-    const held = new Set<string>();
-    for (const path of actedOn(files)) {
-      try {
-        if (await unchanged(view, path, after[path])) continue;
-        result.conflicts.push(path);
-      } catch (err) {
-        result.errors.push({ path, reason: textOf(err) });
-      }
-      held.add(path);
-    }
-
-    // 逆序撤销（LIFO）：同回合内后发生的改动先回退，否则先前条目的复原会被后来条目再次覆盖。
-    // 例：`move a.txt -> b.txt` 后又改写 b.txt，正序回滚先把 b 移回 a，再把 b 的快照写回，
-    // b.txt 又冒出来；逆序则先把 b 还原成改写前内容，再整体移回 a，磁盘回到回合开始的样子。
-    for (const file of [...files].reverse()) {
-      if (held.has(file.path) || (file.toPath !== undefined && held.has(file.toPath))) continue;
-      try {
-        if (file.action === 'write-new') {
-          // 新创建的文件 → 删除。已不存在即期望状态已达成（本回合新建后又删掉：delete 条目被按路径
-          // 去重吞掉，只剩这条 write-new），不算失败。
-          try {
-            await view.delete(file.path);
-            result.deleted.push(file.path);
-          } catch (delErr) {
-            if (!isStorageNotFound(delErr)) throw delErr;
-          }
-        } else if (file.action === 'rename') {
-          const toPath = file.toPath as string;
-          // 改名/移动 → 优先原路移回：目录与超限大文件也能复原，且不会在目标端留一份重复。
-          // 移不动（目标已被占、移动失败等）才回落到「写回源端 + 删目标」。
-          try {
-            await view.move(toPath, file.path);
-            result.restored.push(file.path);
-          } catch (moveErr) {
-            if (!file.blob) throw moveErr;
-            const data = await this.storage.readFile(joinUri(dir, `blobs/${file.blob}`));
-            await view.writeFile(file.path, data, { mode: file.mode });
-            result.restored.push(file.path);
-            // 源端复原即算成功；删目标是善后动作，单独 try：目标已不在（ENOENT——别处已清）就是期望状态，才忽略；
-            // 其它失败（权限被拒等）如实入 errors，也不谎报 deleted。
-            try {
-              await view.delete(toPath);
-              result.deleted.push(toPath);
-            } catch (delErr) {
-              const reason = textOf(delErr);
-              if (isStorageNotFound(delErr)) {
-                this.logger.debug(`回滚善后：目标 ${toPath} 已不在，跳过删除: ${toSource(reason)}`);
-              } else {
-                result.errors.push({ path: toPath, reason });
-              }
-            }
-          }
-        } else if (file.action === 'mkdir') {
-          // 这一轮建的目录：在它下面建的已先撤掉（逆序），空了才删；不在了、不是目录了、里面还有东西的（不是这一轮留下的，或已另
-          // 报在 errors 里）不动，也不报。删在撤销记录之外：撤销写回文件时存储顺带把父目录建回来
-          await this.scope
-            .exit(() => view.rmdir(file.path))
-            .catch(err => {
-              if (!['ENOENT', 'ENOTDIR', 'ENOTEMPTY'].includes((err as { code?: string }).code ?? '')) throw err;
-            });
-        } else if (file.skipped) {
-          // 跳过快照的，无法恢复
-          result.errors.push({ path: file.path, reason: file.skipped });
-        } else if (file.blob) {
-          const data = await this.storage.readFile(joinUri(dir, `blobs/${file.blob}`));
-          await view.writeFile(file.path, data, { mode: file.mode });
-          result.restored.push(file.path);
-        }
-      } catch (err) {
-        result.errors.push({ path: file.path, reason: textOf(err) });
-      }
-    }
+    const read = async (blob: string) =>
+      Buffer.from((await this.storage.readFile(joinUri(dir, `blobs/${blob}`))) as Uint8Array);
+    await revert(record, view, { read, max: this.cfg.maxFileSize }, result);
   }
 
-  /** 记下 rec 里回滚要动的各路径此刻的样子，经各自最近一次改动时的只读者读；读不出的不记（回滚时按改过处理）并告警 */
-  private async statesOf(rec: Recording): Promise<PathStates> {
-    const states: PathStates = {};
-    for (const path of actedOn(rec.files)) {
-      try {
-        states[path] = await stateOf(rec.steps.get(path)!.at(-1)!.files, path);
-      } catch (err) {
-        this.logger.warn(`checkpoint 记不下 ${path} 此刻的样子: ${(err as Error).message}`);
-      }
-    }
-    return states;
+  /** 收尾一份记录（{@link Ledger.settle}），记不下的告警 */
+  private settle({ ledger }: Recording): Promise<Recorded['after']> {
+    return ledger.settle((path, err) =>
+      this.logger.warn(`checkpoint 记不下 ${path} 此刻的样子: ${(err as Error).message}`),
+    );
   }
 
   private writeManifest(manifest: TurnManifest): Promise<void> {
@@ -1081,14 +912,17 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 都读一遍这个会话的清单（最多 keepTurns + 1 份），GC 在提交后异步跑，不拖回合
    */
   private async gc(sessionId: string): Promise<void> {
+    const sessionDir = this.sessionDir(sessionId);
     let removedTurn = false;
+    // 正在回滚、撤销的留给下一次提交
     const remove = async (dir: StorageEntry) => {
+      const uri = joinUri(sessionDir, dir.name);
+      if (this.busy(uri)) return;
       try {
-        await this.storage.delete(dir.uri);
+        await this.discard(uri);
         removedTurn = true;
       } catch (err) {
-        // 同一会话的几次清理撞在一起时可能删同一个回合，已不在就是删过了
-        if (!isStorageNotFound(err)) this.logger.warn(`GC 删除回合 ${dir.name} 失败: ${(err as Error).message}`);
+        this.logger.warn(`GC 删除回合 ${dir.name} 失败: ${(err as Error).message}`);
       }
     };
     const dirs = await this.turnDirs(sessionId);
@@ -1111,14 +945,13 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     // Undo files contain removed chat text. Drop them when retention has removed
     // any checkpoint they depend on, rather than retaining private history forever.
-    if (removedTurn && !this.rangeRewinding.has(sessionId)) {
+    if (removedTurn) {
       const remaining = new Set((await this.turnDirs(sessionId)).map(d => d.name));
-      const sessionDir = this.sessionDir(sessionId);
       const entries = await this.storage.list(sessionDir).then(
         x => x.entries,
         () => [] as StorageEntry[],
       );
-      for (const entry of entries.filter(e => !e.isDirectory && e.name.startsWith('range-undo-'))) {
+      for (const entry of entries.filter(isRangeUndo)) {
         try {
           const record = JSON.parse(String(await this.storage.readFile(entry.uri))) as { turnIds?: string[] };
           if (record.turnIds?.every(id => remaining.has(encodeSegment(id)))) continue;
@@ -1139,15 +972,15 @@ export class CheckpointServiceImpl implements CheckpointService {
 
     // 淘汰最近一次提交最早的。会话目录的修改时间只在新增回合时变，按它排的话，开得早、刚跑完的一轮会当成最旧：取回合目录里
     // 最晚的修改时间，提交写清单时会变。备份还要用的会话不淘汰：有回合在跑、在提交或在回滚的，与刚提交的这一个（修改时间可能与
-    // 别的会话相同）。列目录与删前一个时也会有会话用起来、提交完，逐个删之前现看：在用的，与重取的修改时间比排的时候晚的，都不删
+    // 别的会话相同）；正在淘汰的不再删一次。列目录与删前一个时也会有会话用起来、提交完，逐个删之前现看：在用的，与重取的修改时间
+    // 比排的时候晚的，都不删
     const lastUse = async (item: StorageEntry): Promise<number> => {
       const { entries } = await this.storage.list(item.uri).catch(() => ({ entries: [] }));
       return Math.max(...[item, ...entries].map(entry => Date.parse(entry.mtime)));
     };
     const inUse = ({ name }: StorageEntry): boolean =>
-      [sessionId, ...this.live().map(m => m.sessionId), ...this.rangeRewinding].some(
-        id => encodeSegment(id) === name,
-      ) || [...this.rewinding].some(dir => dir.startsWith(`${joinUri(this.cfg.rootUri, name)}/`));
+      [sessionId, ...this.live().map(m => m.sessionId)].some(id => encodeSegment(id) === name) ||
+      this.busy(joinUri(this.cfg.rootUri, name));
     const lastUsed = new Map<StorageEntry, number>();
     for (const item of sessions) lastUsed.set(item, await lastUse(item));
     sessions.sort((a, b) => lastUsed.get(b)! - lastUsed.get(a)!);
@@ -1156,11 +989,9 @@ export class CheckpointServiceImpl implements CheckpointService {
       // 重取的前后各看一次：重取之前在用的可能在重取时提交完，重取时用起来的修改时间还没变
       if (inUse(item) || (await lastUse(item)) > lastUsed.get(item)! || inUse(item)) continue;
       evicted = true;
-      try {
-        await this.storage.delete(item.uri);
-      } catch (err) {
-        this.logger.warn(`GC 删除 ${item.name} 失败: ${(err as Error).message}`);
-      }
+      await this.discard(joinUri(this.cfg.rootUri, item.name)).catch(err =>
+        this.logger.warn(`GC 删除 ${item.name} 失败: ${(err as Error).message}`),
+      );
     }
     // 回收按目录删，不把目录名反解回会话 id：按哪个会话都可能变了告知
     if (evicted) this._emitChanged();
@@ -1180,53 +1011,90 @@ export class CheckpointServiceImpl implements CheckpointService {
   // 避免 /clear 与 deleteSession 后 checkpoint 目录泄露。
   /** 清掉这个会话的检查点，交回清掉的回合数；目录不在是没有检查点，别的失败抛出 */
   async clearSession(sessionId: string): Promise<number> {
-    const sessionDir = this.sessionDir(sessionId);
-    try {
-      const listed = await this.storage.list(sessionDir);
-      const count = listed.entries.filter(e => e.isDirectory).length;
-      await this.storage.delete(sessionDir);
+    const count = await this.discardSession(this.sessionDir(sessionId));
+    if (count > 0) {
       this._emitChanged(sessionId);
-      if (count > 0) this.logger.info(`checkpoint 清理 session=${sessionId} 共 ${count} 个 turn`);
-      return count;
-    } catch (err) {
-      if (isStorageNotFound(err)) return 0;
-      throw err;
+      this.logger.info(`checkpoint 清理 session=${sessionId} 共 ${count} 个 turn`);
     }
+    return count;
   }
 
   /**
-   * 清掉全部会话的检查点，交回会话数。一个会话删不掉不拦住别的：删完能删的再抛出，一处原样抛出，几处合成一个挂着给人看的文字的
-   * AggregateError。目录不在是没有检查点，列不出的抛出
+   * 清掉全部会话的检查点，交回会话数。一个要等的（在回滚）、删不掉的不拦住别的。目录不在是没有检查点，列不出的抛出
    */
   async clearAll(): Promise<number> {
-    let sessions: StorageEntry[];
+    const dirs = await this.sessionDirs();
     try {
-      sessions = (await this.storage.list(this.cfg.rootUri)).entries.filter(e => e.isDirectory);
-    } catch (err) {
-      if (isStorageNotFound(err)) return 0;
-      throw err;
-    }
-    const failures: unknown[] = [];
-    for (const item of sessions) {
-      try {
-        await this.storage.delete(item.uri);
-      } catch (err) {
-        this.logger.warn(`checkpoint clearAll 删 ${item.name} 失败: ${(err as Error).message}`);
-        failures.push(err);
+      await this.inEach(dirs, dir => this.discardSession(dir));
+    } finally {
+      if (dirs.length > 0) {
+        this.logger.info(`checkpoint 全量清理：${dirs.length} 个 session`);
+        this._emitChanged();
       }
     }
-    if (sessions.length > 0) {
-      this.logger.info(`checkpoint 全量清理：${sessions.length} 个 session`);
-      this._emitChanged();
-    }
+    return dirs.length;
+  }
+
+  /** 各会话的目录里一起删，都删过了才抛出删不掉的：一处的原样抛出，几处的合成一个挂着给人看的文字的 AggregateError */
+  private async inEach(dirs: string[], remove: (dir: string) => Promise<unknown>): Promise<void> {
+    const failures: unknown[] = [];
+    await Promise.all(
+      dirs.map(dir =>
+        remove(dir).catch(err => {
+          this.logger.warn(`checkpoint 清理 ${dir} 失败: ${(err as Error).message}`);
+          failures.push(err);
+        }),
+      ),
+    );
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
       const text = t('clearAllFailed', { count: failures.length });
       throw withText(new AggregateError(failures, text.source), text);
     }
-    return sessions.length;
+  }
+
+  /** 各会话的检查点目录 */
+  private async sessionDirs(): Promise<string[]> {
+    try {
+      const { entries } = await this.storage.list(this.cfg.rootUri);
+      return entries.filter(e => e.isDirectory).map(e => joinUri(this.cfg.rootUri, e.name));
+    } catch (err) {
+      if (isStorageNotFound(err)) return [];
+      throw err;
+    }
+  }
+
+  /** 删掉一个会话的检查点目录，交回删掉的回合数。它有回合在跑、在提交的，那几轮的备份还要用，只删别的 */
+  private async discardSession(dir: string): Promise<number> {
+    let count = 0;
+    await this.discard(dir, async () => {
+      const { entries } = await this.storage.list(dir);
+      const live = this.live().filter(m => this.sessionDir(m.sessionId) === dir);
+      const gone = entries.filter(({ name }) => !live.some(m => encodeSegment(m.turnId) === name));
+      if (live.length === 0) await this.storage.delete(dir);
+      else await Promise.all(gone.map(({ name }) => this.storage.delete(joinUri(dir, name))));
+      count = gone.filter(e => e.isDirectory).length;
+    });
+    return count;
+  }
+
+  /**
+   * 消息历史要清掉时：回滚到会话末尾的恢复记录里有删掉的原文，等正在做的回滚与撤销做完，删掉这些记录，清掉的不再放得回来。不给会话的是
+   * 全部会话
+   */
+  async forgetRanges(sessionId?: string): Promise<void> {
+    const dirs = sessionId === undefined ? await this.sessionDirs() : [this.sessionDir(sessionId)];
+    await this.inEach(dirs, dir =>
+      this.discard(dir, async () => {
+        const { entries } = await this.storage.list(dir);
+        await Promise.all(entries.filter(isRangeUndo).map(({ name }) => this.storage.delete(joinUri(dir, name))));
+      }),
+    );
   }
 }
+
+/** 会话的检查点目录里，回滚到会话末尾的恢复记录 */
+const isRangeUndo = ({ name, isDirectory }: StorageEntry): boolean => !isDirectory && name.startsWith('range-undo-');
 
 /** 一份回滚结果；带着错误的 ok 为 false */
 function rollbackResult(errors: RollbackResult['errors'] = []): RollbackResult {
@@ -1241,14 +1109,11 @@ function rollbackResult(errors: RollbackResult['errors'] = []): RollbackResult {
   };
 }
 
-/**
- * 回滚要动的路径：新建的、有备份的写入与删除、移动的两端；新建的目录与没有备份的条目不算。去重保序
- */
-function actedOn(files: CheckpointFileRecord[]): string[] {
-  const paths = files.flatMap(f =>
-    f.action === 'rename' ? [f.path, f.toPath as string] : f.action === 'write-new' || f.blob ? [f.path] : [],
-  );
-  return [...new Set(paths)];
+/** 牵涉 dir 的各项：记在它自己上的、装着它的与它里面的 */
+function touching<T>(dirs: ReadonlyMap<string, T>, dir: string): T[] {
+  return [...dirs]
+    .filter(([at]) => `${dir}/`.startsWith(`${at}/`) || at.startsWith(`${dir}/`))
+    .map(([, value]) => value);
 }
 
 function joinUri(base: string, rel: string): string {
