@@ -670,6 +670,70 @@ it('工具结果上限应包含截断说明和参数报错', async () => {
   ).toEqual([true, true]);
 });
 
+it('工具从上下文知道结果至多多少：不超过它的一字不动地交给模型', async () => {
+  const { host, ask, model } = await setup(false, (_r, n) => (n <= 2 ? callTool('query') : { content: '收到' }), {
+    toolResultMaxRatio: 0.03,
+  });
+  host.provide.use(
+    tools,
+    makeToolRegistry(silentLogger(), () => ({ groups: ['other'], switches: {} })),
+  );
+  const given: string[] = [];
+  host.tools.use.register({
+    definition: {
+      type: 'function',
+      function: { name: 'query', description: '查询', parameters: { type: 'object', properties: {} } },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (_args, { resultMaxTokens = 0 }) => {
+      let result = '';
+      while (estimateTextTokens(`${result}文`) <= resultMaxTokens) result += '文';
+      given.push(given.length ? `${result}文` : result);
+      return given.at(-1)!;
+    },
+  });
+  await ask('查询');
+  expect(given[0].length).toBeGreaterThan(50);
+  const results = model.requests[2].messages.filter(m => m.role === 'tool').map(m => m.content);
+  expect(results[0]).toBe(given[0]);
+  expect(results[1]).toContain('工具输出已截断');
+});
+
+it('一轮里模型的上下文长度与推理档位换了（如换了账号）：之后的各次调用按现在的裁剪、限工具结果、带档位', async () => {
+  const { host, ask, model, usage } = await setup(
+    false,
+    (_r, n) => (n <= 2 ? callTool('query') : { content: '收到' }),
+    {
+      toolResultMaxRatio: 0.03,
+      think: 'deep',
+    },
+  );
+  const deep = { levels: [{ id: 'deep', label: '深' }], default: 'deep', background: 'deep' };
+  Object.assign(model, { thinking: deep });
+  host.provide.use(
+    tools,
+    makeToolRegistry(silentLogger(), () => ({ groups: ['other'], switches: {} })),
+  );
+  const limits: Array<number | undefined> = [];
+  host.tools.use.register({
+    definition: {
+      type: 'function',
+      function: { name: 'query', description: '查询', parameters: { type: 'object', properties: {} } },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (_args, { resultMaxTokens }) => {
+      limits.push(resultMaxTokens);
+      Object.assign(model, { contextLength: 3000, thinking: { ...deep, levels: [{ id: 'shallow', label: '浅' }] } });
+      return '结果';
+    },
+  });
+  await ask('查询');
+  expect(model.requests.map(r => r.think)).toEqual(['deep', undefined, undefined]);
+  expect(limits).toEqual([122, 90]);
+  expect(usage.map(u => u.contextWindow)).toEqual([4096, 3000, 3000]);
+  expect(usage[0].tokenBudget - usage[1].tokenBudget).toBe(4096 - 3000);
+});
+
 it('接着委派轮追问，compose 应认出已经存下且出现在请求里的任务', async () => {
   const { host, model } = await setup();
   await host.agent.use.handleMessage({

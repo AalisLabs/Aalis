@@ -374,9 +374,9 @@ async function statusOf(pages: ReturnType<typeof pageHost>): Promise<Record<stri
   );
 }
 
-/** 点「登录」，从页面上的链接取出授权地址 */
-async function signIn(pages: ReturnType<typeof pageHost>): Promise<URL> {
-  const reply = await pages.act(PAGE, 'openaiSignIn');
+/** 点「登录」（action 给 openaiSwitchAccount 时点「换一个账号登录」），从页面上的链接取出授权地址 */
+async function signIn(pages: ReturnType<typeof pageHost>, action = 'openaiSignIn'): Promise<URL> {
+  const reply = await pages.act(PAGE, action);
   expect(reply.status).toBe(200);
   expect(String(plain(replyOf(reply)))).toContain('10 分钟内有效');
   const markdown = String(plain(await pages.data(PAGE, 'openaiSignInLink')));
@@ -659,7 +659,7 @@ describe('请求体', () => {
     await collect(first(handles()), {
       messages: [
         { role: 'user', content: '一' },
-        { role: 'assistant', content: '', replay: { format: 'openai-responses', data: items } },
+        { role: 'assistant', content: '', replay: { format: 'openai-responses:oaiapp_saved', data: items } },
         { role: 'tool', toolCallId: 'call_9', content: '晴' },
         {
           role: 'assistant',
@@ -754,7 +754,7 @@ describe('流式回复', () => {
         reasoningTokens: 2,
       },
       replay: {
-        format: 'openai-responses',
+        format: 'openai-responses:oaiapp_saved',
         data: [
           { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc' },
           { type: 'message', id: 'msg_1', content: [{ type: 'output_text', text: '你好' }] },
@@ -870,7 +870,11 @@ describe('流式回复', () => {
 
     const reply = await first(handles()).chat(ASK);
 
-    expect(reply).toMatchObject({ content: '你好', finishReason: 'stop', replay: { format: 'openai-responses' } });
+    expect(reply).toMatchObject({
+      content: '你好',
+      finishReason: 'stop',
+      replay: { format: 'openai-responses:oaiapp_saved' },
+    });
   });
 
   it('SSE：CRLF 换行照样认，没有 data 行的一段跳过；认不出的一段报错；流在一段中间结束的不算结局，报回复没收完', async () => {
@@ -1546,7 +1550,18 @@ describe('令牌', () => {
     };
   }
 
-  it('对话请求回 401：放掉这个应答，不看到期时刻续一次期，换来的令牌存好之后拿它重发，重发成功就交回', async () => {
+  /** 历史里有一条这个登记的 replay */
+  const kept = { type: 'reasoning', id: 'rs_k', encrypted_content: 'enck' };
+  const REPLAYED: ChatModelRequest = {
+    messages: [
+      ...ASK.messages,
+      { role: 'assistant', content: '好', replay: { format: 'openai-responses:oaiapp_saved', data: [kept] } },
+      ...ASK.messages,
+    ],
+  };
+  const replayedIn = (sent: Sent[]) => responsesOf(sent).map(s => (s.json?.input as unknown[])[1]);
+
+  it('对话请求回 401：放掉这个应答，不看到期时刻续一次期，换来的令牌存好之后拿它重发，重发成功就交回；没换账号，replay 照带', async () => {
     const { handles, sent, state, stored, timeline } = await start({ credentials: signedIn() });
     let cancelled = false;
     state.reply = request =>
@@ -1565,10 +1580,11 @@ describe('令牌', () => {
         : sse(textReply(['好']));
     timeline.length = 0;
 
-    const chunks = await collect(first(handles()), ASK);
+    const chunks = await collect(first(handles()), REPLAYED);
 
     expect(textOf(chunks)).toBe('好');
     expect(cancelled).toBe(true);
+    expect(replayedIn(sent)).toEqual([kept, kept]);
     expect(timeline).toEqual([
       'responses:Bearer at-1',
       'token:refresh_token',
@@ -1640,14 +1656,15 @@ describe('令牌', () => {
     const { handles, sent, state } = await start({ credentials: signedIn() });
     let release = () => {};
     rejectFirstToken(state, new Promise<void>(r => (release = r)));
-    const early = collect(first(handles()), ASK);
+    const early = collect(first(handles()), REPLAYED);
     await vi.waitFor(() => expect(responsesOf(sent)).toHaveLength(1));
     expireSoon();
-    await collect(first(handles()), ASK);
+    await collect(first(handles()), REPLAYED);
 
     release();
 
     expect(textOf(await early)).toBe('好');
+    expect(replayedIn(sent)).toEqual([kept, kept, kept]);
     expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
     expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual([
       'Bearer at-1',
@@ -1909,7 +1926,7 @@ describe('令牌', () => {
     const answered = callback(authorize, { code: 'code-1', state: q.state });
     await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(true));
 
-    const request = collect(first(handles()), ASK);
+    const request = collect(first(handles()), REPLAYED);
     await letOtherSideRun(() => sent.some(s => s.form?.grant_type === 'refresh_token'));
     release();
     await answered;
@@ -1917,6 +1934,7 @@ describe('令牌', () => {
     expect(textOf(await request)).toBe('好');
     expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(false);
     expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-login']);
+    expect(replayedIn(sent)).toEqual([kept]);
     expect(stored().session).toMatchObject({ accessToken: 'at-login', refreshToken: 'rt-login' });
   });
 
@@ -2816,6 +2834,353 @@ describe('账号页', () => {
     await callback(authorize, { code: 'code-2', state: after.state, client_id: 'oaiapp_second' });
 
     expect(stored()).toMatchObject({ clientId: 'oaiapp_first', session: { accessToken: 'at-2' } });
+  });
+
+  /** 换到的另一个账号：令牌端点交回它的令牌，aud 是这次动态注册签发的 client id */
+  const otherAccount = (nonce: string) =>
+    tokenBody({
+      access_token: 'at-other',
+      refresh_token: 'rt-other',
+      id_token: idToken({ aud: 'oaiapp_other', sub: 'user-2', email: 'other@example.com', nonce }),
+    });
+
+  it('换一个账号登录：重新做动态注册，等浏览器回来时原来的账号照常用；登录成功后 client id、邮箱、令牌一起换掉', async () => {
+    const saved = signedIn();
+    const { pages, handles, sent, state, stored, writes } = await start({ credentials: saved });
+
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+
+    const q = Object.fromEntries(authorize.searchParams);
+    expect(q).toMatchObject({
+      client_id: 'dynamic_agent_client',
+      agent_name_hint: 'Aalis',
+      ext_agent_host_id: saved.hostId,
+      code_challenge_method: 'S256',
+    });
+    expect(q.login_hint).toBeUndefined();
+    expect(authorize.href).not.toContain('oaiapp_saved');
+    expect(writes).toEqual([]);
+    expect(await statusOf(pages)).toMatchObject({
+      状态: '已登录',
+      账号: 'owner@example.com',
+      可用模型: ['gpt-a', 'gpt-text'],
+    });
+    await collect(first(handles()), ASK);
+    expect(responsesOf(sent).at(-1)?.headers.get('authorization')).toBe('Bearer at-1');
+
+    state.token = () => Response.json(otherAccount(q.nonce));
+    state.models = () => Response.json({ models: [{ ...MODEL, slug: 'gpt-other' }] });
+    const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+
+    expect(res.status).toBe(200);
+    const exchange = sent.find(s => s.form?.grant_type === 'authorization_code');
+    expect(exchange?.form?.client_id).toBe('oaiapp_other');
+    expect(stored()).toEqual({
+      hostId: saved.hostId,
+      clientId: 'oaiapp_other',
+      email: 'other@example.com',
+      session: { accessToken: 'at-other', refreshToken: 'rt-other', expiresAt: expect.any(Number) },
+    });
+    expect(await statusOf(pages)).toMatchObject({ 状态: '已登录', 账号: 'other@example.com', 可用模型: ['gpt-other'] });
+    expect(await isListening(Number(new URL(q.redirect_uri).port))).toBe(false);
+  });
+
+  /** 请求途中换好账号的几种时刻：第一次请求怎么答，答之前账号与模型列表换到了哪一步 */
+  const switched: Array<[string, number, boolean]> = [
+    ['第一次回 429，等着重发时账号与模型列表都换好了', 429, true],
+    ['第一次回 401，这时账号与模型列表都换好了', 401, true],
+    ['第一次回 429，这时账号换好了、模型列表还没取回来', 429, false],
+    ['第一次回 401，这时账号换好了、模型列表还没取回来', 401, false],
+  ];
+  it.each(switched)('请求途中换了账号（%s）：重发时不带新账号没有的档位', async (_when, status, listed) => {
+    const { app, pages, handles, sent, state } = await start({ credentials: signedIn() });
+    restore.push(skipRetryWaits(app));
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+    const q = Object.fromEntries(authorize.searchParams);
+    let deliver = () => {};
+    state.token = () => Response.json(otherAccount(q.nonce));
+    state.models = () => {
+      const models = Response.json({ models: [{ ...MODEL, supported_reasoning_levels: [{ effort: 'low' }] }] });
+      return listed ? models : new Promise(resolve => (deliver = () => resolve(models)));
+    };
+    let answered: Promise<Response> | undefined;
+    state.reply = async () => {
+      state.reply = () => sse(textReply(['好']));
+      answered = callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+      if (listed) await answered;
+      else await vi.waitFor(() => expect(sent.filter(s => s.url.endsWith('/v1/models'))).toHaveLength(2));
+      return new Response('', { status });
+    };
+
+    await collect(first(handles()), { ...ASK, think: 'xhigh', sessionId: 's' });
+    deliver();
+    await answered;
+
+    // 列表换好之后整段重来的按新账号的默认档；其余的不写档位，由服务端定
+    const effort = status === 429 && listed ? { effort: 'low' } : undefined;
+    expect(responsesOf(sent).map(s => [s.headers.get('authorization'), s.json?.reasoning])).toEqual([
+      ['Bearer at-1', { effort: 'xhigh' }],
+      ['Bearer at-other', effort],
+    ]);
+    await collect(first(handles()), { ...ASK, think: 'low' });
+    expect(responsesOf(sent).at(-1)?.json?.reasoning).toEqual({ effort: 'low' });
+  });
+
+  it('「OpenAI 账号」页上三个按钮依次是登录、换一个账号登录、退出登录', async () => {
+    const { pages } = await start();
+
+    const view = pages.view(PAGE);
+    const [buttons] = (view.content as Array<{ type: string; actions?: string[] }>).filter(c => c.type === 'actions');
+    expect(buttons.actions?.map(name => plain(view.actions?.[name].label))).toEqual([
+      '登录',
+      '换一个账号登录',
+      '退出登录',
+    ]);
+  });
+
+  type Started = Awaited<ReturnType<typeof start>>;
+  /** 换账号没成的各种情形：点「换一个账号登录」之后走到没成为止 */
+  const failures: Array<[string, (started: Started, disk: { full: boolean }) => Promise<unknown>]> = [
+    [
+      '在 OpenAI 那边没有授权',
+      async ({ pages }) => {
+        const authorize = await signIn(pages, 'openaiSwitchAccount');
+        await callback(authorize, { error: 'access_denied', state: authorize.searchParams.get('state') ?? '' });
+      },
+    ],
+    [
+      '换令牌没成',
+      async ({ pages, state }) => {
+        const authorize = await signIn(pages, 'openaiSwitchAccount');
+        state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+        const q = Object.fromEntries(authorize.searchParams);
+        await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+      },
+    ],
+    [
+      '令牌写不进凭据文件',
+      async ({ pages, state }, disk) => {
+        const authorize = await signIn(pages, 'openaiSwitchAccount');
+        const q = Object.fromEntries(authorize.searchParams);
+        state.token = () => Response.json(otherAccount(q.nonce));
+        disk.full = true;
+        const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+        disk.full = false;
+        expect(await res.text()).toContain('存不了 OpenAI 账号的凭据');
+      },
+    ],
+    [
+      '十分钟没登录完',
+      async ({ pages }) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+        await signIn(pages, 'openaiSwitchAccount');
+        vi.advanceTimersByTime(10 * 60_000);
+        vi.useRealTimers();
+      },
+    ],
+    [
+      '还没登录完又点了登录',
+      async ({ pages }) => {
+        await signIn(pages, 'openaiSwitchAccount');
+        await signIn(pages);
+      },
+    ],
+    [
+      '换令牌途中插件停用，之后再启用',
+      async ({ app, pages, sent, state }) => {
+        const authorize = await signIn(pages, 'openaiSwitchAccount');
+        state.token = held;
+        const q = Object.fromEntries(authorize.searchParams);
+        const answered = callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+        await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(true));
+        await app.plugins.disable(account.name);
+        await answered;
+        await app.plugins.enable(account.name);
+      },
+    ],
+  ];
+
+  it.each(failures)('换一个账号登录没成（%s）：原来登录着的一直登录着，模型照用，续期照旧', async (_when, fail) => {
+    const saved = signedIn();
+    const disk = { full: false };
+    const started = await start({ credentials: saved, failWrite: () => disk.full });
+    const { pages, handles, sent, state, stored } = started;
+
+    await fail(started, disk);
+
+    expect(stored()).toEqual(saved);
+    expect(await statusOf(pages)).toMatchObject({
+      状态: '已登录',
+      账号: 'owner@example.com',
+      可用模型: ['gpt-a', 'gpt-text'],
+    });
+    state.token = () => Response.json(tokenBody());
+    expireSoon();
+    expect(textOf(await collect(first(handles()), ASK))).toBe('好');
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token').map(s => s.form)).toMatchObject([
+      { client_id: 'oaiapp_saved', refresh_token: 'rt-1' },
+    ]);
+    expect(stored()).toMatchObject({ clientId: 'oaiapp_saved', email: 'owner@example.com' });
+  });
+
+  it.each(failures)('换一个账号登录没成（%s）：原来退出了的，再点登录照旧用原来的登记', async (_when, fail) => {
+    const saved = { ...signedIn(), session: undefined };
+    const disk = { full: false };
+    const started = await start({ credentials: saved, failWrite: () => disk.full });
+    const { pages, stored } = started;
+
+    await fail(started, disk);
+
+    expect(stored()).toEqual(JSON.parse(JSON.stringify(saved)));
+    const q = Object.fromEntries((await signIn(pages)).searchParams);
+    expect(q).toMatchObject({
+      client_id: 'oaiapp_saved',
+      ext_agent_host_id: saved.hostId,
+      login_hint: 'owner@example.com',
+    });
+    expect(q.agent_name_hint).toBeUndefined();
+  });
+
+  it('等着换一个账号登录时退出登录：回调口关掉，退出的是原来的账号，再点登录照旧用它的登记', async () => {
+    const { pages, sent, stored } = await start({ credentials: signedIn() });
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+
+    await pages.act(PAGE, 'openaiSignOut');
+
+    expect(await isListening(Number(new URL(authorize.searchParams.get('redirect_uri') ?? '').port))).toBe(false);
+    expect(sent.find(s => s.url === 'https://auth.openai.com/oauth/revoke')?.form).toMatchObject({
+      token: 'rt-1',
+      client_id: 'oaiapp_saved',
+    });
+    expect(stored()).toEqual({ ...signedIn(), session: undefined });
+    expect((await signIn(pages)).searchParams.get('client_id')).toBe('oaiapp_saved');
+  });
+
+  it('等着换一个账号登录时原来的账号续了期：照常存下；登录成功后换成新账号的，原来的令牌一个不留', async () => {
+    const { pages, handles, sent, state, stored } = await start({ credentials: signedIn() });
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = request =>
+      Response.json(request.form?.grant_type === 'refresh_token' ? tokenBody() : otherAccount(q.nonce));
+    expireSoon();
+
+    await collect(first(handles()), ASK);
+    expect(stored()).toMatchObject({ clientId: 'oaiapp_saved', session: { refreshToken: 'rt-2' } });
+    await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+
+    expect(stored()).toMatchObject({ clientId: 'oaiapp_other', session: { refreshToken: 'rt-other' } });
+    expect(JSON.stringify(stored())).not.toMatch(/at-1|rt-1|at-2|rt-2|oaiapp_saved|owner@example\.com/);
+    await collect(first(handles()), ASK);
+    expect(responsesOf(sent).at(-1)?.headers.get('authorization')).toBe('Bearer at-other');
+  });
+
+  it('从没登记过的点换一个账号登录：与点登录一样，回调带回的 client id 在换令牌之前存下，没成的再点登录沿用它', async () => {
+    const { pages, state, stored } = await start();
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+    const q = Object.fromEntries(authorize.searchParams);
+    expect(q).toMatchObject({ client_id: 'dynamic_agent_client', agent_name_hint: 'Aalis' });
+    expect(stored()).toEqual({ hostId: q.ext_agent_host_id });
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+    await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_issued' });
+
+    expect(stored()).toEqual({ hostId: q.ext_agent_host_id, clientId: 'oaiapp_issued' });
+    expect((await signIn(pages)).searchParams.get('client_id')).toBe('oaiapp_issued');
+  });
+
+  it('两个账号都有的模型：上下文长度、能力与推理档位就地换成新账号的，先前取的句柄照常能用，登记的先后不变', async () => {
+    const { pages, handles, sent, state } = await start({ credentials: signedIn() });
+    const before = handles();
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () => Response.json(otherAccount(q.nonce));
+    state.models = () =>
+      Response.json({
+        models: [
+          { ...MODEL, slug: 'gpt-other' },
+          MODELS[2],
+          {
+            ...MODEL,
+            context_window: 128000,
+            input_modalities: ['text'],
+            supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }],
+          },
+        ],
+      });
+
+    await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+
+    expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text', 'gpt-other']);
+    expect(first(before).contextLength).toBe(128000);
+    expect(first(before).capabilities).not.toContain('vision');
+    expect(first(before).thinking?.levels.map(level => level.id)).toEqual(['low', 'medium']);
+    await collect(first(before), { ...ASK, think: 'low' });
+    expect(responsesOf(sent)[0].headers.get('authorization')).toBe('Bearer at-other');
+  });
+
+  it('换了账号之后：原来账号的 replay 不带给新账号，那条回复写成文字与函数调用；回 401 时才换到新账号的，重发时同样', async () => {
+    const { handles, sent, state, pages } = await start({ credentials: signedIn() });
+    const call = { id: 'call_9', type: 'function' as const, function: { name: 'weather', arguments: '{}' } };
+    const reasoning = { type: 'reasoning', id: 'rs_9', encrypted_content: 'enc9' };
+    state.reply = () =>
+      sse([
+        {
+          type: 'response.completed',
+          response: {
+            output: [reasoning, { type: 'function_call', call_id: 'call_9', name: 'weather', arguments: '{}' }],
+          },
+        },
+      ]);
+    const done = doneOf(await collect(first(handles()), ASK));
+    const request: ChatModelRequest = {
+      messages: [
+        ...ASK.messages,
+        { role: 'assistant', content: '我查查', toolCalls: [call], replay: done?.replay },
+        { role: 'tool', toolCallId: 'call_9', content: '晴' },
+      ],
+    };
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () => Response.json(otherAccount(q.nonce));
+    // 带着原来账号的令牌发出之后才换好账号，服务端回 401
+    state.reply = async () => {
+      state.reply = () => sse(textReply(['好']));
+      await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+      return new Response('', { status: 401 });
+    };
+
+    await collect(first(handles()), request);
+    await collect(first(handles()), request);
+
+    const rebuilt = [
+      { role: 'assistant', content: '我查查' },
+      { type: 'function_call', call_id: 'call_9', name: 'weather', arguments: '{}' },
+    ];
+    expect(
+      responsesOf(sent)
+        .slice(1)
+        .map(s => [s.headers.get('authorization'), (s.json?.input as unknown[]).slice(1, -1)]),
+    ).toEqual([
+      ['Bearer at-1', done?.replay?.data],
+      ['Bearer at-other', rebuilt],
+      ['Bearer at-other', rebuilt],
+    ]);
+  });
+
+  it('换账号之后那次取不到模型列表：原来的条目留着，经它的刷新拿新账号的令牌再取', async () => {
+    const { pages, handles, sent, state } = await start({ credentials: signedIn() });
+    const authorize = await signIn(pages, 'openaiSwitchAccount');
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () => Response.json(otherAccount(q.nonce));
+    state.models = () => new Response('down', { status: 500 });
+
+    const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+
+    expect(res.status).toBe(200);
+    expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+    state.models = () => Response.json({ models: [MODEL, { ...MODEL, slug: 'gpt-other' }] });
+    expect(await refreshOf(first(handles()))).toEqual({ added: ['gpt-other'], removed: ['gpt-text'], total: 2 });
+    expect(sent.at(-1)?.headers.get('authorization')).toBe('Bearer at-other');
   });
 
   it('连点两次登录：只留后一次的回调口，这台机器的标识只定一个', async () => {

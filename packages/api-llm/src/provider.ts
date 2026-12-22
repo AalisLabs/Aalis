@@ -38,16 +38,19 @@ export function serialRefresh<T>(reload: () => Promise<T>): () => Promise<T> {
   };
 }
 
-/** 每个模型登记一个句柄，同一服务商的句柄共用客户端和刷新方法。 */
+/**
+ * 每个模型登记一个句柄，同一服务商的句柄共用客户端和刷新方法。上下文长度、能力与推理档位不是只读：重取模型列表后变了的由服务商
+ * 就地换成新的，不撤下重登
+ */
 export class ModelHandle implements LLMModel {
   constructor(
     private readonly client: ModelClient,
     readonly id: string,
     readonly providerId: string,
-    readonly contextLength: number,
+    public contextLength: number,
     readonly maxOutputTokens: number | undefined,
-    readonly capabilities: readonly LLMCapability[],
-    readonly thinking: LLMModel['thinking'],
+    public capabilities: readonly LLMCapability[],
+    public thinking: LLMModel['thinking'],
     readonly refresh?: LLMModel['refresh'],
   ) {}
 

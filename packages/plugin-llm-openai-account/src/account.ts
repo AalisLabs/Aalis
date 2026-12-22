@@ -13,7 +13,7 @@ export const RESOURCE = 'https://api.openai.com/v1';
 /** 授予的范围里有它才能花订阅额度 */
 const PLAN_SCOPE = 'chatgpt.tokens.use.direct';
 const SCOPE = `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`;
-/** 第一次登录用它做动态注册，回调带回签发给本机的 client id */
+/** 第一次登录与换账号时用它做动态注册，回调带回签发给本机的 client id */
 const DYNAMIC_CLIENT = 'dynamic_agent_client';
 /** 续期时报这几种错误，长期令牌就用不了了，只能重新登录 */
 const TERMINAL_REFRESH = new Set([
@@ -45,14 +45,20 @@ interface Session {
 }
 
 /**
- * 存在私有目录里的凭据，标成密钥。hostId 是这台机器的标识，第一次登录之前就定下、一直沿用；clientId、email 是这个账号的
- * 登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有
+ * 存在私有目录里的凭据，标成密钥。hostId 是这台机器的标识，第一次登录之前就定下、一直沿用，换账号也不变；clientId、email 是
+ * 这个账号的登记信息，退出登录后留着，下次登录沿用，换账号登录成功时与 session 一起换掉；session 只在登录着时有
  */
 interface Credentials {
   hostId: string;
   clientId?: string;
   email?: string;
   session?: Session;
+}
+
+/** 交给请求的 access token 与它所属的登记：client id 和登录的账号绑在一起，换了账号就是另一个 */
+export interface Grant {
+  token: string;
+  clientId: string;
 }
 
 /** 外来的值按对象读：不是对象时当空对象 */
@@ -160,7 +166,7 @@ interface Pending {
   nonce: string;
   verifier: string;
   redirect: string;
-  /** 已登记的 client id；第一次登录时没有，由回调带回 */
+  /** 沿用的 client id；第一次登录与换账号时没有，由回调带回 */
   clientId?: string;
   server?: Server;
   timer?: ReturnType<typeof setTimeout>;
@@ -204,7 +210,7 @@ export class Account {
   /** 改登录状态的操作排成的队尾 */
   private queue: Promise<unknown> = Promise.resolve();
   /** 排着或在途的续期，按它要换掉的 access token 记：同时要换同一枚的请求共用一次，落定时删掉 */
-  private readonly refreshing = new Map<string, Promise<Session>>();
+  private readonly refreshing = new Map<string, Promise<Grant>>();
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
   /**
@@ -288,39 +294,42 @@ export class Account {
    * 同时要换同一枚的几个请求共用排着或在途的那一次，成没成都交给每个等它的，它落定之前不另排；没登录（含点了退出登录、还没
    * 排到）、登录失效时抛给人看的错。signal 先结束时只是这个请求不再等，按它的原因抛出，续期照旧做完、存好
    */
-  async token(signal?: AbortSignal, rejected?: string): Promise<string> {
-    const session = this.creds?.session;
-    if (!session || this.untilSignOut.signal.aborted) {
+  async token(signal?: AbortSignal, rejected?: string): Promise<Grant> {
+    const { clientId, session } = this.creds ?? {};
+    if (!clientId || !session || this.untilSignOut.signal.aborted) {
       throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     }
     const stale = session.accessToken;
-    if (stale !== rejected && session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return stale;
+    if (stale !== rejected && session.expiresAt - Date.now() > REFRESH_AHEAD_MS) {
+      return { token: stale, clientId };
+    }
     let refreshed = this.refreshing.get(stale);
     if (!refreshed) {
       refreshed = this.exclusive(() => this.refresh(stale)).finally(() => this.refreshing.delete(stale));
       this.refreshing.set(stale, refreshed);
     }
-    return (await (signal ? abortable(refreshed, signal) : refreshed)).accessToken;
+    return signal ? abortable(refreshed, signal) : refreshed;
   }
 
   /**
    * 续期换掉 stale 这一枚并存好；长期令牌用不了了（被拒、被判重用）就清掉登录、抛要重新登录，模型随后撤下。不等撤下：撤下要先
    * 取模型列表，取列表本身可能正等着这次续期
    */
-  private async refresh(stale: string): Promise<Session> {
+  private async refresh(stale: string): Promise<Grant> {
     // 轮到时重读：重新登录了的（现在的已经不是 stale）直接用现在的。排在前面的续期换的是更早的那一枚，换成了或轮到时已被
     // 换掉，都不会把登录判失效
     const creds = this.creds;
     const session = creds?.session;
     if (!creds?.clientId || !session) throw new TextError(t('notSignedIn'));
-    if (session.accessToken !== stale) return session;
+    const { clientId } = creds;
+    if (session.accessToken !== stale) return { token: session.accessToken, clientId };
     // 停下之后不再发起
     this.deps.signal.throwIfAborted();
     let body: Record<string, unknown>;
     try {
       // 不接这次激活的中止信号：服务端收下请求就作废了原来的长期令牌，换来的不能半路丢掉，停下时由 close 等它存好
       body = await this.tokenRequest(
-        { grant_type: 'refresh_token', client_id: creds.clientId, refresh_token: session.refreshToken },
+        { grant_type: 'refresh_token', client_id: clientId, refresh_token: session.refreshToken },
         AbortSignal.timeout(AUTH_TIMEOUT_MS),
       );
     } catch (err) {
@@ -338,7 +347,7 @@ export class Account {
     this.creds = { ...creds, session: next };
     this.deps.invalidatePage();
     await this.save(this.creds);
-    return next;
+    return { token: next.accessToken, clientId };
   }
 
   /**
@@ -370,20 +379,21 @@ export class Account {
 
   /**
    * 点了「登录」：先关掉上一次没完成的，在 127.0.0.1 的空闲端口上开回调口，备好 PKCE、state、nonce 与授权链接，10 分钟没完成
-   * 就关掉。这台机器的标识在第一次登录之前存下；已登记过的沿用 client id、带上次的邮箱，第一次的带应用名做动态注册。排队期间
-   * 点了退出登录的作废，不开回调口
+   * 就关掉。这台机器的标识在第一次登录之前存下；已登记过的沿用 client id、带上次的邮箱，第一次的与换账号的（another）带应用名
+   * 做动态注册。排队期间点了退出登录的作废，不开回调口
    */
-  signIn(): Promise<void> {
+  signIn(another: boolean): Promise<void> {
     const { signOuts } = this;
-    return this.exclusive(() => this.start(signOuts));
+    return this.exclusive(() => this.start(signOuts, another));
   }
 
-  private async start(signOuts: number): Promise<void> {
+  private async start(signOuts: number, another: boolean): Promise<void> {
     if (signOuts !== this.signOuts) throw new TextError(t('callbackStale'));
     this.cancel();
     this.lastError = undefined;
     if (!this.creds) await this.save({ hostId: `urn:uuid:${crypto.randomUUID()}` });
     const creds = this.creds as Credentials;
+    const clientId = another ? undefined : creds.clientId;
     const verifier = randomToken(32);
     const challenge = base64url(
       new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))),
@@ -394,7 +404,7 @@ export class Account {
       nonce: randomToken(16),
       verifier,
       redirect: '',
-      clientId: creds.clientId,
+      clientId,
       answered: false,
       signOuts,
     };
@@ -413,7 +423,7 @@ export class Account {
     const { port } = server.address() as { port: number };
     pending.redirect = `http://127.0.0.1:${port}/auth/callback`;
     const query = new URLSearchParams({
-      client_id: creds.clientId ?? DYNAMIC_CLIENT,
+      client_id: clientId ?? DYNAMIC_CLIENT,
       ext_agent_host_id: creds.hostId,
       response_type: 'code',
       redirect_uri: pending.redirect,
@@ -424,7 +434,7 @@ export class Account {
       code_challenge_method: 'S256',
       code_challenge: challenge,
     });
-    if (!creds.clientId) query.set('agent_name_hint', this.deps.agentName);
+    if (!clientId) query.set('agent_name_hint', this.deps.agentName);
     else if (creds.email) query.set('login_hint', creds.email);
     pending.url = `${AUTH}/api/accounts/authorize?${query}`;
     pending.timer = setTimeout(() => {
@@ -503,7 +513,8 @@ export class Account {
 
   /**
    * 回调带回的授权结果换成令牌，核过 id_token 与授予的范围再存；点登录之后点过退出登录的作废。本机还没有 client id 时，动态注册
-   * 签发的那个在换令牌之前先存下：换令牌没成也留着，再点登录沿用它，不再登记一个应用
+   * 签发的那个在换令牌之前先存下：换令牌没成也留着，再点登录沿用它，不再登记一个应用。已有的（换账号）留到最后一步存下新的才
+   * 换掉，没走到那一步的照旧用原来的
    */
   private async complete(pending: Pending, params: URLSearchParams): Promise<void> {
     if (pending.signOuts !== this.signOuts) throw new TextError(t('callbackStale'));

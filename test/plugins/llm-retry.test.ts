@@ -387,6 +387,55 @@ describe('chatStream 的重试', () => {
   });
 });
 
+describe('重发时的思考档位', () => {
+  const levels = (...ids: string[]) => ({
+    levels: ids.map(id => ({ id, label: id })),
+    default: ids[0],
+    background: ids[0],
+  });
+
+  it.each(['chat', 'chatStream'] as const)('%s：等的时候模型换了档位表，没有原来那一档的不带，有的照带', async way => {
+    vi.useFakeTimers();
+    for (const [now, expected] of [
+      [levels('low'), ['high', undefined]],
+      [levels('low', 'high'), ['high', 'high']],
+      [undefined, ['high', undefined]],
+    ] as const) {
+      const asked: (string | undefined)[] = [];
+      const answer = (request: ChatModelRequest) => {
+        asked.push(request.think);
+        if (asked.length > 1) return;
+        model.thinking = now;
+        throw cut();
+      };
+      const model: { -readonly [K in keyof LLMModel]: LLMModel[K] } = {
+        ...scripted([]).model,
+        thinking: levels('low', 'high'),
+        chat: async request => {
+          answer(request);
+          return { content: '好' };
+        },
+        async *chatStream(request) {
+          answer(request);
+          yield { contentDelta: '好', done: true };
+        },
+      };
+      const wrapped = retrying(model, { emit: async () => {} } as never);
+      const request: ChatModelRequest = { messages: [], think: 'high' };
+      const run =
+        way === 'chat'
+          ? wrapped.chat(request)
+          : (async () => {
+              for await (const _ of wrapped.chatStream!(request)) {
+              }
+            })();
+      await vi.advanceTimersByTimeAsync(DELAYS[0]);
+      await run;
+      expect(asked).toEqual(expected);
+    }
+  });
+});
+
 describe('重试的进度：带会话 id 时每次重发报一步', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

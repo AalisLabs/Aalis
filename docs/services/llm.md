@@ -110,7 +110,7 @@ interface ChatModelRequest {
 | `chat()` | 必须 | 非流式契约 |
 | `chatStream()` | 可选 | 实现了的在 `capabilities` 里写上 `streaming`，agent 据它走流式；没有的 agent 调 `chat`，收齐的回复按一段推（见 §5） |
 | `maxOutputTokens` | 建议 | 否则消费方回退默认值，token 预算估算变粗 |
-| `refresh()` | 可选 | 仅远端动态发现型需要；没有时 webui 的「刷新」按钮照常显示，点击后提示该 provider 不支持运行时刷新 |
+| `refresh()` | 可选 | 仅远端动态发现型需要；按差异增删条目，还在列表里的不撤下重登，要更新上下文长度、能力或推理档位的在句柄上就地换；没有时 webui 的「刷新」按钮照常显示，点击后提示该 provider 不支持运行时刷新 |
 | `balance()` | 可选 | 服务商有余额接口才实现；记账插件的「余额」一页按它出现 |
 
 ### 双源 manifest 必须同步

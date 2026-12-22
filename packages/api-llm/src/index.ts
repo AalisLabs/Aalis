@@ -187,7 +187,8 @@ export interface LLMModel {
    * 让管理面板（webui）触发该 provider 重新探测远端模型列表并 diff 当前已注册 entries。
    *
    * - **远端动态发现型** provider（Ollama / OpenAI）应实现：重新拉取模型列表端点（如 `{baseUrl}/models`）等
-   *   并合并 `customModels`、按 model id 增删 `'llm'` entries。
+   *   并合并 `customModels`、按 model id 增删 `'llm'` entries。还在列表里的不撤下重登（撤下会打断正在
+   *   用它的调用方，重登会改变登记的先后），要更新上下文长度、能力或推理档位的在句柄上就地换。
    * - **静态契约型** provider（如 DeepSeek）可不实现。webui 的"刷新"按钮照常显示，对没有 refresh 的
    *   provider 由 webui-server 返回 404，提示该 provider 不支持运行时刷新。
    * - 同一 provider 下所有 model entries 共享同一份 refresh 闭包；webui 按 provider 的 contextId（即各 entry 的
@@ -237,8 +238,8 @@ declare module '@aalis/api-events' {
 }
 
 /**
- * 换掉 chat 与 chatStream，其余字段与方法照原样转给 model。逐个字段列出，LLMModel 加了字段这里漏写时编译报错
- * （chatStream 要写出来，没有时是 undefined）
+ * 换掉 chat 与 chatStream，其余字段与方法照原样转给 model；重取模型列表时会换的三个字段每次读现值。逐个字段列出，LLMModel 加了
+ * 字段这里漏写时编译报错（chatStream 要写出来，没有时是 undefined）
  */
 function withCalls(model: LLMModel, calls: { chat: LLMModel['chat']; chatStream: LLMModel['chatStream'] }): LLMModel {
   const refresh = model.refresh?.bind(model);
@@ -246,10 +247,16 @@ function withCalls(model: LLMModel, calls: { chat: LLMModel['chat']; chatStream:
   return {
     id: model.id,
     providerId: model.providerId,
-    contextLength: model.contextLength,
+    get contextLength() {
+      return model.contextLength;
+    },
     maxOutputTokens: model.maxOutputTokens,
-    capabilities: model.capabilities,
-    thinking: model.thinking,
+    get capabilities() {
+      return model.capabilities;
+    },
+    get thinking() {
+      return model.thinking;
+    },
     ...calls,
     refresh,
     balance,
@@ -411,15 +418,18 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?
       },
     };
   }
+  /** 重发的请求：等的时候模型的档位表可能换了（如换了账号），原来那一档已经没有的不带，按模型现在的默认档 */
+  const again = (request: ChatModelRequest): ChatModelRequest =>
+    model.thinking?.levels.some(({ id }) => id === request.think) ? request : { ...request, think: undefined };
   const { chatStream } = model;
   async function* stream(request: ChatModelRequest, current: Pick<ChatStreamChunk, 'usage'>) {
     const { done, waitForRetry, resume } = retries(request);
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0, asked = request; ; attempt++, asked = again(request)) {
       current.usage = undefined;
       let yielded = false;
       let pending: ChatStreamChunk | undefined;
       try {
-        for await (const chunk of chatStream!.call(model, request)) {
+        for await (const chunk of chatStream!.call(model, asked)) {
           if (chunk.usage) current.usage = chunk.usage;
           request.signal?.throwIfAborted();
           yielded ||= Boolean(
@@ -466,9 +476,9 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>, stopped?
   return withCalls(model, {
     async chat(request) {
       const { done, waitForRetry, resume } = retries(request);
-      for (let attempt = 0; ; attempt++) {
+      for (let attempt = 0, asked = request; ; attempt++, asked = again(request)) {
         try {
-          const response = await model.chat(request);
+          const response = await model.chat(asked);
           done();
           return response;
         } catch (err) {

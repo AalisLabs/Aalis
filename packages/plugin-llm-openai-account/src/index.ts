@@ -133,13 +133,13 @@ async function apply(caps: Caps): Promise<void> {
     signal,
     Math.min(cfg.timeout * 1000, IDLE_TIMEOUT_MAX_MS),
   );
-  /** 登记着的条目：模型 id → 撤回 */
-  const registered = new Map<string, () => void>();
+  /** 登记着的条目：模型 id → 句柄与撤回 */
+  const registered = new Map<string, { handle: ModelHandle; withdraw: () => void }>();
 
-  /** 账号的模型列表：没登录时为空；取不到（含读到一半断开）、认不出时抛错 */
-  async function fetchModels(): Promise<ModelInfo[]> {
-    if (account.state !== 'signedIn') return [];
-    const token = await account.token();
+  /** 账号的模型列表与取它用的登记（client id）：没登录时列表为空；取不到（含读到一半断开）、认不出时抛错 */
+  async function fetchModels(): Promise<{ models: ModelInfo[]; clientId?: string }> {
+    if (account.state !== 'signedIn') return { models: [] };
+    const { token, clientId } = await account.token();
     const res = await caps.network.use.fetchFixed(`${RESOURCE}/models`, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
@@ -150,29 +150,37 @@ async function apply(caps: Caps): Promise<void> {
     }
     const list = jsonOf(await res.text()).models;
     if (!Array.isArray(list)) throw new TextError(t('modelsMalformed'));
-    return list.flatMap(raw => {
+    const models = list.flatMap(raw => {
       const model = modelOf(raw);
       if (model === undefined) log.warn(`模型 ${String((raw as { slug?: unknown }).slug)} 的上下文长度认不出，不登记`);
       return typeof model === 'object' ? [model] : [];
     });
+    return { models, clientId };
   }
 
   /**
-   * 按账号现在的模型列表增删条目（有增删时账号页重取），交回差异。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表
-   * 失败时抛错、条目原样留着（没登录时列表为空，条目全部撤下）
+   * 按账号现在的模型列表增删条目（有增删时账号页重取），交回差异；还在列表里的不撤，上下文长度、能力与推理档位（换了账号就可能
+   * 不同）就地换成新的。同一时刻只有一次在跑（登录回调与刷新可能同时来）；取列表失败时抛错、条目原样留着（没登录时列表为空，条目
+   * 全部撤下）
    */
   const syncModels: NonNullable<LLMModel['refresh']> = serialRefresh(async () => {
-    const next = await fetchModels();
+    const { models: next, clientId } = await fetchModels();
     signal.throwIfAborted();
-    const ids = new Set(next.map(model => model.id));
-    const removed = [...registered.keys()].filter(id => !ids.has(id));
-    for (const id of removed) {
-      registered.get(id)?.();
+    client.listedFor = clientId;
+    const removed: string[] = [];
+    for (const [id, { withdraw }] of registered) {
+      if (next.some(model => model.id === id)) continue;
+      withdraw();
       registered.delete(id);
+      removed.push(id);
     }
     const added: string[] = [];
     for (const model of next) {
-      if (registered.has(model.id)) continue;
+      const known = registered.get(model.id);
+      if (known) {
+        Object.assign(known.handle, model);
+        continue;
+      }
       // 订阅额度下不发输出上限，模型列表也不报
       const handle = new ModelHandle(
         client,
@@ -188,7 +196,7 @@ async function apply(caps: Caps): Promise<void> {
         label: `OpenAI (ChatGPT) / ${model.id}`,
         entryId: `${instance}/${model.id}`,
       });
-      registered.set(model.id, withdraw);
+      registered.set(model.id, { handle, withdraw });
       added.push(model.id);
     }
     if (added.length || removed.length) {
@@ -208,6 +216,12 @@ async function apply(caps: Caps): Promise<void> {
     log.info('OpenAI 账号还没登录：在 WebUI 插件详情的「OpenAI 账号」页登录');
   }
 
+  const startSignIn = async (another: boolean) => {
+    await account.signIn(another);
+    page?.invalidate();
+    return t('signInStarted', { minutes: LOGIN_WINDOW_MS / 60_000 });
+  };
+
   page = caps.webui.use.definePage({
     key: 'openai-account',
     title: t('displayName'),
@@ -216,11 +230,12 @@ async function apply(caps: Caps): Promise<void> {
       openaiSignIn: {
         label: t('signIn'),
         effect: 'write',
-        async handler() {
-          await account.signIn();
-          page?.invalidate();
-          return t('signInStarted', { minutes: LOGIN_WINDOW_MS / 60_000 });
-        },
+        handler: () => startSignIn(false),
+      },
+      openaiSwitchAccount: {
+        label: t('switchAccount'),
+        effect: 'write',
+        handler: () => startSignIn(true),
       },
       openaiSignOut: {
         label: t('signOut'),
@@ -272,7 +287,7 @@ async function apply(caps: Caps): Promise<void> {
           return links.length ? textLines(links) : t('signInHint');
         },
       },
-      { type: 'actions', actions: ['openaiSignIn', 'openaiSignOut'] },
+      { type: 'actions', actions: ['openaiSignIn', 'openaiSwitchAccount', 'openaiSignOut'] },
     ],
   });
 }

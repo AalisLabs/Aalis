@@ -16,6 +16,7 @@ export default defineLocale<Source>()({
   statusPending: 'Waiting for you to sign in in the browser',
   statusExpired: 'Sign-in expired, sign in again',
   signIn: 'Sign in',
+  switchAccount: 'Sign in with another account',
   signOut: 'Sign out',
   signOutConfirm: "After signing out this account's models can no longer be used, and the refresh token is revoked.",
   signInStarted:
@@ -30,7 +31,7 @@ export default defineLocale<Source>()({
   callbackDone: 'Signed in. You can close this page.',
   callbackFailed: 'Sign-in failed: {reason}',
   callbackStale:
-    'This sign-in link was already used or has expired. Go back to the OpenAI account page and click Sign in again.',
+    'This sign-in link was already used or has expired. Go back to the OpenAI account page and sign in again.',
   callbackNotFound: 'No such address',
   loginDenied: 'Authorization was not granted on the OpenAI side ({error})',
   loginIncomplete: 'The callback is missing the authorization code or the issued client id',

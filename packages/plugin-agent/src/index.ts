@@ -1049,9 +1049,8 @@ class DefaultAgent implements AgentService {
     }
     const llm = resolved.use;
 
+    // 上下文长度与推理档位用时现读：服务商重取模型列表（如换了账号）时就地换成新的
     const maxTokens = getModelMaxOutput(llm);
-    const contextLength = llm.contextLength;
-    const tokenBudget = this.computeTokenBudget(contextLength, maxTokens);
 
     try {
       const { maxToolIterations, historyLimit } = settings;
@@ -1059,8 +1058,8 @@ class DefaultAgent implements AgentService {
       const personaOpts: PersonaSessionOptions = { sessionId, platform };
 
       // 会话的深度思考档位：当前模型有这一档才带上；没设置、模型没有这一档或不能调时不带，由模型服务按它的默认档
-      const level = settings.think;
-      const thinking = llm.thinking?.levels.some(({ id }) => id === level) ? { think: level } : {};
+      const thinking = () =>
+        llm.thinking?.levels.some(({ id }) => id === settings.think) ? { think: settings.think } : {};
 
       // 多方与否取根会话记下的聊天窗口，开轮时取一次：说明文字与焦点指引同一个出处
       const multiParty = originChatOf(sessionId, this.caps.sessionManager)?.multiParty === true;
@@ -1102,7 +1101,7 @@ class DefaultAgent implements AgentService {
             history: built.history,
             sessionId,
             platform,
-            contextWindow: contextLength,
+            contextWindow: llm.contextLength,
           },
           inputs,
           buildOptions,
@@ -1189,7 +1188,8 @@ class DefaultAgent implements AgentService {
       /** 首次调用的硬裁剪从底稿里去掉的历史与工具结果：之后各次调用按底稿估算没裁剪的量时补回 */
       let trimmedFromBase = 0;
       const trimForCall = ({ messages, tools }: { messages: Message[]; tools: ToolDefinition[] }) => {
-        const sent = this.trimMessages(messages, tokenBudget, contextLength, built.history, tools);
+        const budget = this.computeTokenBudget(llm.contextLength, maxTokens);
+        const sent = this.trimMessages(messages, budget, llm.contextLength, built.history, tools);
         if (sent.messages.length < messages.length) {
           this.logger.info(`上下文硬裁剪: session=${sessionId}, ${messages.length} → ${sent.messages.length} 条消息`);
         }
@@ -1218,8 +1218,8 @@ class DefaultAgent implements AgentService {
         sentTools = tools;
         const { messages } = sent;
         // 硬裁剪保留本轮输入和最后一组调用。连这部分也放不下时，停止请求并说明原因。
-        const room = contextLength - inputTokens(sent);
-        if (room < 1) throw new TextError(t('contextFull', { limit: contextLength }));
+        const room = llm.contextLength - inputTokens(sent);
+        if (room < 1) throw new TextError(t('contextFull', { limit: llm.contextLength }));
 
         const requested = Math.min(room, maxTokens);
         const response = await this.consumeStream(
@@ -1231,7 +1231,7 @@ class DefaultAgent implements AgentService {
             toolChoice,
             maxTokens: requested,
             signal,
-            ...thinking,
+            ...thinking(),
           },
           platform,
           reportOnly ? undefined : turnId,
@@ -1241,7 +1241,7 @@ class DefaultAgent implements AgentService {
           sessionId,
           platform,
           turnId,
-          contextWindow: contextLength,
+          contextWindow: llm.contextLength,
           maxTokens: requested,
           ...sent,
           trimmed: turnTrimmed,
@@ -1281,14 +1281,15 @@ class DefaultAgent implements AgentService {
 
       const assistantMetadata = this.buildAssistantMetadata(first, turnId);
 
-      const toolResultMaxTokens = Math.floor(contextLength * this.toolResultMaxRatio);
+      const toolResultMaxTokens = () => Math.floor(llm.contextLength * this.toolResultMaxRatio);
       const limitResult = (result: string, name: string) => {
         const tokens = estimateTextTokens(result);
-        if (tokens <= toolResultMaxTokens) return result;
+        const limit = toolResultMaxTokens();
+        if (tokens <= limit) return result;
         const note = `\n... [工具输出已截断，原始长度 ${result.length} 字符]`;
-        const budget = toolResultMaxTokens - estimateTextTokens(note);
+        const budget = limit - estimateTextTokens(note);
         const keepNote = budget >= 0;
-        const kept = tokenPrefixLength(result, keepNote ? budget : toolResultMaxTokens);
+        const kept = tokenPrefixLength(result, keepNote ? budget : limit);
         this.logger.info(`工具结果过长 (约 ${tokens} token，${result.length} 字符)，截断至 ${kept} 字符: ${name}`);
         return truncateChars(result, kept, keepNote ? note : '');
       };
@@ -1359,7 +1360,8 @@ class DefaultAgent implements AgentService {
           // 回合中止信号：等审批期间这一轮被停下时，还没执行的工具不再执行
           signal,
           turnId,
-          contextWindow: contextLength,
+          contextWindow: llm.contextLength,
+          resultMaxTokens: toolResultMaxTokens(),
         };
 
         // 并行执行所有工具调用（互不依赖的工具无需串行等待）

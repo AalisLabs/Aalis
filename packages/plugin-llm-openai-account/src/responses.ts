@@ -19,13 +19,16 @@ import type { Logger } from '@aalis/core';
 import { TextError, textClauses } from '@aalis/schema-i18n';
 import { type Message, originalFunctionNames, prepareLLMMessages, wireFunctionName } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { type Account, jsonOf, logged, RESOURCE, record } from './account.js';
+import { type Account, type Grant, jsonOf, logged, RESOURCE, record } from './account.js';
 import { t } from './texts.js';
 
 // ===== 线上的约定（Responses API，订阅额度下的限制） =====
 
-/** 本插件写进 replay 的 format：data 是这次回复的输出条目（推理、回答、函数调用），原样带回下一轮 */
-const REPLAY_FORMAT = 'openai-responses';
+/**
+ * 本插件写进 replay 的 format：data 是这次回复的输出条目（推理、回答、函数调用），原样带回下一次请求。带上产生它的登记的 client id：
+ * 推理的加密内容只有原来的账号认得，换了账号的按正文与工具调用写
+ */
+const replayFormat = (clientId: string) => `openai-responses:${clientId}`;
 
 /** 一个输入或输出条目：形状归 OpenAI，本插件只认 type 与用到的几个字段 */
 type Item = Record<string, unknown>;
@@ -109,6 +112,35 @@ const toolOf = (tool: ToolDefinition): Item => ({
   strict: tool.function.strict ?? false,
 });
 
+/**
+ * 一条消息（prepareLLMMessages 之后只有四种角色）写成的输入条目：assistant 带着这个登记（clientId）的 replay 时原样放回它的输出
+ * 条目，否则写正文与函数调用；tool 写成 function_call_output；user 写正文与图（images 是取好的）；后面的 system 写成 developer
+ * （system 角色的条目不收）
+ */
+function itemsOf(m: Message, images: Item[], clientId: string): Item[] {
+  const content = m.content?.trim() ? m.content : '';
+  switch (m.role) {
+    case 'assistant':
+      if (m.replay?.format === replayFormat(clientId)) return m.replay.data as Item[];
+      return [
+        ...(content ? [{ role: 'assistant', content }] : []),
+        ...(m.toolCalls ?? []).map(call => ({
+          type: 'function_call',
+          call_id: call.id,
+          name: wireFunctionName(call.function.name, NAME_LIMIT),
+          arguments: call.function.arguments,
+        })),
+      ];
+    case 'tool':
+      return [{ type: 'function_call_output', call_id: m.toolCallId ?? '', output: m.content ?? '' }];
+    case 'user':
+      if (images.length === 0) return content ? [{ role: 'user', content }] : [];
+      return [{ role: 'user', content: [...(content ? [{ type: 'input_text', text: content }] : []), ...images] }];
+    default:
+      return content ? [{ role: 'developer', content }] : [];
+  }
+}
+
 /** 一次回复的结局：response.completed 或 response.incomplete 带的 response */
 interface Outcome {
   status: 'completed' | 'incomplete';
@@ -117,9 +149,9 @@ interface Outcome {
 
 /**
  * 结局写成 done 那一段：工具调用（original 把名字换回原名）、结束原因、用量与 replay（输出条目原样，为空时不带，调用方按正文
- * 带回）
+ * 带回；clientId 是这次请求所用登记的，见 replayFormat）
  */
-function doneOf({ status, response }: Outcome, original: (wire: string) => string): ChatStreamChunk {
+function doneOf({ status, response }: Outcome, clientId: string, original: (wire: string) => string): ChatStreamChunk {
   const output = Array.isArray(response.output) ? (response.output as unknown[]).map(record) : [];
   const calls = output.filter(item => item.type === 'function_call');
   const reason = record(response.incomplete_details).reason;
@@ -156,13 +188,16 @@ function doneOf({ status, response }: Outcome, original: (wire: string) => strin
             ? 'content_filter'
             : 'other',
     usage: tokens,
-    replay: output.length ? { format: REPLAY_FORMAT, data: output } : undefined,
+    replay: output.length ? { format: replayFormat(clientId), data: output } : undefined,
   };
 }
 
 // ===== 客户端（各模型共用） =====
 
 export class ResponsesClient {
+  /** 现有的模型列表是用哪个登记（client id）取的，档位只对它写（见 body） */
+  listedFor?: string;
+
   constructor(
     private readonly account: Account,
     private readonly network: Network,
@@ -204,34 +239,34 @@ export class ResponsesClient {
       NAME_LIMIT,
       clash => new TextError(t('toolNameClash', { limit: NAME_LIMIT, ...clash })),
     );
-    const body = await this.body(model, request, level);
+    const bodyFor = await this.body(model, request, level);
     this.logger.debug(
-      `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model}, ${(body.input as unknown[]).length} 个输入条目`,
+      `流式请求 OpenAI 账号${level ? ` (推理 ${level})` : ''}: ${model}, ${request.messages.length} 条消息`,
     );
     // 交出一段期间不计时：调用方处理一段的时间不算停顿。退出登录时随之中止
     const untilSignOut = this.account.signal;
     const timer = idleTimeout(this.timeout, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
     let received = false;
-    const send = (token: string) =>
+    const send = ({ token, clientId }: Grant) =>
       this.network.fetchFixed(`${RESOURCE}/responses`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(bodyFor(clientId)),
         signal: timer.signal,
       });
     try {
-      let token = await this.account.token(timer.signal);
-      let res = await send(token);
+      let grant = await this.account.token(timer.signal);
+      let res = await send(grant);
       // 401：放掉这个应答，按这一枚被拒的令牌再要一枚（别的请求已经换掉的直接用现在的，还是它就续期），只重发这一次
       if (res.status === 401) {
         await res.body?.cancel();
-        token = await this.account.token(timer.signal, token);
-        res = await send(token);
+        grant = await this.account.token(timer.signal, grant.token);
+        res = await send(grant);
       }
       received = true;
-      if (!res.ok) throw await httpError(res, token);
+      if (!res.ok) throw await httpError(res, grant.token);
       if (!res.body) throw new TransientError(t('streamInterrupted'));
-      for await (const chunk of this.read(res.body, timer, token, original)) {
+      for await (const chunk of this.read(res.body, timer, grant, original)) {
         timer.pause();
         yield chunk;
         timer.resume();
@@ -251,7 +286,7 @@ export class ResponsesClient {
   private async *read(
     body: ReadableStream<Uint8Array>,
     timer: ReturnType<typeof idleTimeout>,
-    token: string,
+    { token, clientId }: Grant,
     original: (wire: string) => string,
   ): AsyncIterable<ChatStreamChunk> {
     /** 正在生成的函数调用：按输出序号找，值是原名与已收到的参数；序号在交出的工具调用里的位置是加进来的先后 */
@@ -318,7 +353,7 @@ export class ResponsesClient {
     }
     timer.signal.throwIfAborted();
     if (!outcome) throw new TransientError(t('streamInterrupted'));
-    yield doneOf(outcome, original);
+    yield doneOf(outcome, clientId, original);
   }
 
   /** 经同一条流式请求、收齐了交回（订阅额度下只收流式请求） */
@@ -339,14 +374,17 @@ export class ResponsesClient {
   }
 
   /**
-   * 请求体：开头连续的系统消息进 instructions，之后的写成输入条目（见 itemsOf）；requireImages 时整个请求一张图都没留下就抛。
-   * 不发采样参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）
+   * 交回按登记写请求体的函数：历史里的 replay 只带给产生它的登记（见 itemsOf），用哪个登记发要到取得令牌、或回 401 换了令牌才知道，
+   * 图在这之前取好。开头连续的系统消息进 instructions，之后的写成输入条目；requireImages 时整个请求一张图都没留下就抛。不发采样
+   * 参数与输出上限（订阅额度下不收），能推理的模型写档位，推理的加密内容要回来（store: false 下带回下一轮靠它）。
+   * 档位来自发起时的模型列表，发出时已经换了账号的不写（那个账号的列表里可能没有这一档），由服务端定
    */
   private async body(
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<(clientId: string) => Record<string, unknown>> {
+    const { listedFor } = this;
     const prepared = prepareLLMMessages(request.messages);
     let head = 0;
     while (head < prepared.length && prepared[head].role === 'system') head++;
@@ -355,54 +393,24 @@ export class ResponsesClient {
       .map(m => m.content ?? '')
       .filter(content => content.trim())
       .join('\n\n');
-    const input = (await Promise.all(prepared.slice(head).map(m => this.itemsOf(m, request)))).flat();
-    if (
-      request.requireImages &&
-      !input.some(({ content }) => Array.isArray(content) && content.some(part => part.type === 'input_image'))
-    )
+    const rest = prepared.slice(head);
+    const images = await Promise.all(
+      rest.map(m => (m.role === 'user' && m.images?.length ? this.images(m.images, request) : [])),
+    );
+    if (request.requireImages && images.every(kept => kept.length === 0))
       throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
-    return {
+    return clientId => ({
       model,
       ...(instructions ? { instructions } : {}),
-      input,
+      input: rest.flatMap((m, i) => itemsOf(m, images[i], clientId)),
       ...(request.tools?.length
         ? { tools: request.tools.map(toolOf), ...(request.toolChoice && { tool_choice: request.toolChoice }) }
         : {}),
-      ...(level !== undefined ? { reasoning: { effort: level } } : {}),
+      ...(level !== undefined && clientId === listedFor ? { reasoning: { effort: level } } : {}),
       include: ['reasoning.encrypted_content'],
       store: false,
       stream: true,
-    };
-  }
-
-  /**
-   * 一条消息（prepareLLMMessages 之后只有四种角色）写成的输入条目：assistant 带本插件的 replay 时原样放回它的输出条目，否则
-   * 写正文与函数调用；tool 写成 function_call_output；user 写正文与图；后面的 system 写成 developer（system 角色的条目不收）
-   */
-  private async itemsOf(m: Message, request: ChatModelRequest): Promise<Item[]> {
-    const content = m.content?.trim() ? m.content : '';
-    switch (m.role) {
-      case 'assistant':
-        if (m.replay?.format === REPLAY_FORMAT) return m.replay.data as Item[];
-        return [
-          ...(content ? [{ role: 'assistant', content }] : []),
-          ...(m.toolCalls ?? []).map(call => ({
-            type: 'function_call',
-            call_id: call.id,
-            name: wireFunctionName(call.function.name, NAME_LIMIT),
-            arguments: call.function.arguments,
-          })),
-        ];
-      case 'tool':
-        return [{ type: 'function_call_output', call_id: m.toolCallId ?? '', output: m.content ?? '' }];
-      case 'user': {
-        const images = m.images?.length ? await this.images(m.images, request) : [];
-        if (images.length === 0) return content ? [{ role: 'user', content }] : [];
-        return [{ role: 'user', content: [...(content ? [{ type: 'input_text', text: content }] : []), ...images] }];
-      }
-      default:
-        return content ? [{ role: 'developer', content }] : [];
-    }
+    });
   }
 
   /**
