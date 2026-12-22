@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type App,
   ConfigSaveRefusedError,
@@ -22,6 +22,7 @@ import { hostedApp } from '../fixtures/app.js';
 
 const apps: App[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
@@ -74,6 +75,42 @@ describe('ownHostConfig', () => {
     expect(calls).toBe(1);
     off();
     host.setPluginConfig('p', { known: 2 });
+    await Promise.resolve();
+    expect(calls).toBe(1);
+  });
+
+  it('watch：通知途中才登记的，这一轮不调', async () => {
+    const { app } = hostedApp({ plugins: { p: {} } });
+    apps.push(app);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    const calls: string[] = [];
+    let added = false;
+    host.watch(() => {
+      calls.push('先登记的');
+      if (added) return;
+      added = true;
+      host.watch(() => void calls.push('途中登记的'));
+    });
+    host.setPluginConfig('p', { a: 1 });
+    await Promise.resolve();
+    expect(calls).toEqual(['先登记的']);
+    host.setPluginConfig('p', { a: 2 });
+    await Promise.resolve();
+    expect(calls).toEqual(['先登记的', '先登记的', '途中登记的']);
+  });
+
+  it('watch：改动的调用离栈上限很近、排通知时爆栈的，之后的改动照样通知', async () => {
+    const { app } = hostedApp({ plugins: { p: { known: 1 } } });
+    apps.push(app);
+    const { handle } = await reader(app, 'p');
+    let calls = 0;
+    (handle as unknown as OwnHostConfig).watch(() => void calls++);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    vi.spyOn(globalThis, 'queueMicrotask').mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded');
+    });
+    expect(() => host.setPluginConfig('p', { known: 2 })).toThrow(RangeError);
+    host.setPluginConfig('p', { known: 3 });
     await Promise.resolve();
     expect(calls).toBe(1);
   });

@@ -351,11 +351,12 @@ export function createConfigStore(
     },
     changed() {
       if (notifying) return;
-      notifying = true;
       queueMicrotask(() => {
         notifying = false;
         for (const entry of [...subscribers]) if (subscribers.has(entry)) entry.fn();
       });
+      // 排上了才记：离栈上限很近时排微任务自己会抛出，先记的话此后再没有通知
+      notifying = true;
     },
     // 只读自有键：文档里没有的键是 undefined，不是原型链上的 constructor、toString 之类
     get: key => (Object.hasOwn(config, key) ? config[key] : undefined),
