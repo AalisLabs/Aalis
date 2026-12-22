@@ -165,7 +165,7 @@ export default definePlugin({
 
 **新消息怎么处理（通道层）**：默认不打断在跑的一轮：真人消息叠进由真人消息开的那一轮或排在它之后，带来源的注入各自成一轮；会话的「新消息进来的方式」可以改成结束后追加或打断。规则见 [plugin-agent](../plugins/plugin-agent.md) 的「新消息怎么处理」。
 
-**reply:before 重试协议**：钩子判这一版不合格时写 `rejection`（给人看的一句原因）、`retryFeedback`（给模型的反馈）与 `maxRetries`。agent 在时间线里这一版之后记一段 `rejected` 并推一条流式消息；重试次数不到 `maxRetries` 时带上反馈重新请求，到了就把 `content` 置空，这一轮不回复。上游吐空流时同样按此重试，只是没有失败输出可回放，只追加反馈消息。
+**reply:before 重试协议**：钩子判这一版不合格时写 `rejection`（给人看的一句原因）、`retryFeedback`（给模型的反馈）与 `maxRetries`。agent 在时间线里这一版之后记一段 `rejected` 并推一条流式消息；重试次数不到 `maxRetries` 时带上反馈重新请求，到了就丢掉这一版，这一轮不回复。上游吐空流时同样按此重试，只是没有失败输出可回放，只追加反馈消息。
 
 **落库口径**：`content` 是外发内容，`archiveContent` 缺省时等于 LLM 原文、是落库内容，`visibleContent` 缺省时等于 `content`、是可见正文。可见正文与落库内容不同时（如落库的是结构化输出的整串 JSON），agent 把它写进 assistant 消息 metadata 的 `visibleContent` 键（`WellKnownMetadataKeys.VisibleContent`）。
 

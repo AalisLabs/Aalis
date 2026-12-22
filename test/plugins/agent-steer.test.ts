@@ -1070,6 +1070,74 @@ describe('插入与排队', () => {
     expect(second.slice(first.length).map(focusOrShape)).toEqual(['call', 'result', JOINED_NOTE, 'focus', '<乙>']);
   });
 
+  it('贴着输入的提示（turn-hint）按各自那几条输入给：插进来的在它们之前另有一份，只写插进来的；开轮的那份不动，下一次请求以上一次请求为前缀', async () => {
+    const s = await boot({
+      sessions: true,
+      decide: (_r, n) => (n <= 2 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    for (const [id, anchor] of [
+      ['hint', 'turn-hint'],
+      ['context', 'turn-context'],
+    ] as const) {
+      s.host.contributions.use.contribute('agent:prompt', {
+        id,
+        anchor,
+        build: ({ inputs }) => `${id} ${label(inputs)}`,
+      });
+    }
+    const gates = [deferred(), deferred()];
+    const reached = [deferred(), deferred()];
+    let calls = 0;
+    s.tool(async () => {
+      const n = calls++;
+      reached[n].resolve();
+      await gates[n].promise;
+      return '<工具结果>';
+    });
+    // 开轮之后、第一次调用模型之前插进来的一样
+    const opening = deferred();
+    const opened = deferred();
+    s.host.hooks.use.middleware('agent:turn:before', async (_data, next) => {
+      opened.resolve();
+      await opening.promise;
+      await next();
+    });
+    const said = [s.say(GROUP, '<甲>')];
+    await opened.promise;
+    said.push(s.say(GROUP, '<乙>'));
+    await s.untilWaiting(GROUP_ID, 1);
+    opening.resolve();
+    for (const [n, contents] of [['<丙>', '<丁>'], ['<戊>']].entries()) {
+      await reached[n].promise;
+      for (const content of contents) said.push(s.say(GROUP, content));
+      await s.untilWaiting(GROUP_ID, contents.length);
+      gates[n].resolve();
+    }
+    await Promise.all(said);
+
+    const requests = s.model.requests.map(request => request.messages);
+    const hintsOrShape = (m: Message) => (m.metadata?.injector === 'focus-guidance' ? 'focus' : shape(m));
+    expect(requests[0].slice(1).map(hintsOrShape)).toEqual([
+      'focus',
+      'context <甲>',
+      'hint <甲>',
+      '<甲>',
+      JOINED_NOTE,
+      'focus',
+      'hint <乙>',
+      '<乙>',
+    ]);
+    const added = [
+      ['call', 'result', JOINED_NOTE, 'focus', '<丙>', 'hint <丙>+<丁>', '<丁>'],
+      ['call', 'result', JOINED_NOTE, 'focus', 'hint <戊>', '<戊>'],
+    ];
+    for (const [i, expected] of added.entries()) {
+      const [before, after] = [requests[i], requests[i + 1]];
+      expect(after.slice(0, before.length)).toEqual(before);
+      expect(after.slice(before.length).map(hintsOrShape)).toEqual(expected);
+    }
+  });
+
   it('带来源的注入不算点名：群里定时任务开的一轮没有焦点指引', async () => {
     const s = await boot({ sessions: true });
     await s.agent.handleMessage({ content: '<定时>', sessionId: GROUP_ID, platform: 'onebot', source: 'scheduler' });

@@ -1,5 +1,5 @@
 import { oneBotMessageId, parseCqParams } from '@aalis/api-platform';
-import { forwardPlaceholder } from '@aalis/schema-message';
+import { AT_MARKUP, forwardPlaceholder, REPLY_MARKUP } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 
 /** truncateChars 的上限是 UTF-16 码元数，先按码点走到截断位置。 */
@@ -156,6 +156,9 @@ export interface OneBotProtocol {
 
   /** 实现端回「不支持该动作」时的返回码：只有这个码算不支持，适配器据此给失败标 unsupported，别处不认数字 */
   readonly unsupportedRetcode: number;
+
+  /** 往这种窗口发的消息能不能带引用 */
+  canQuote(detailType: string): boolean;
 
   /** 构造发送消息的 action 名称和 params */
   buildSendMessage(params: SendMessageParams): {
@@ -456,7 +459,7 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
   // 匹配新旧两种 at 格式 + face/reply + 媒体标记
   const regex = new RegExp(
-    String.raw`<at(?:\s+self)?(?:\s+id=["']([^"']*)["'])?\s*>([^<]*)<\/at>|<face\s+id=["'][^"']*["']\s*\/>|<reply\s+id=["']([^"']*)["']\s*\/>|<(image|record|video)\s+${MARKER_URL}\s*\/>`,
+    String.raw`${AT_MARKUP}|<face\s+id=["'][^"']*["']\s*\/>|${REPLY_MARKUP}|<(image|record|video)\s+${MARKER_URL}\s*\/>`,
     'g',
   );
 

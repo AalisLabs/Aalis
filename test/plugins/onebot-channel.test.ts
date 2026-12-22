@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, logger, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage, Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { accountsReady, startOneBotServer, until, type WsSocket } from '../fixtures/onebot-ws.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { turnInput } from '../fixtures/turn-input.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -146,7 +149,7 @@ async function boot(opts: { profile: Profile; protocol?: 'v11' | 'v12' }) {
   await registerHubs(app);
   provideGateway(app);
   provideRooms(app);
-  const host = app.bind({ provide, events });
+  const host = app.bind({ provide, events, contributions, logger });
   host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   const inbound: IncomingMessage[] = [];
@@ -166,6 +169,7 @@ async function boot(opts: { profile: Profile; protocol?: 'v11' | 'v12' }) {
     return inbound[inbound.length - 1] as IncomingMessage;
   };
   return {
+    host,
     actions,
     push,
     profiles: () => actions.filter(a => a.action === 'get_guild_service_profile').length,
@@ -195,6 +199,27 @@ async function boot(opts: { profile: Profile; protocol?: 'v11' | 'v12' }) {
     },
   };
 }
+
+describe('频道的平台提示', () => {
+  it.each([
+    ['v11' as const, false],
+    ['v12' as const, true],
+  ])('%s 的频道发不发得出引用：发得出的列引用标记，发不出的只说用 @', async (protocol, quotable) => {
+    const t = await boot({ profile: { tiny_id: SELF_TINY }, protocol });
+    const sessionId = `onebot:${SELF}:channel:${WINDOW}`;
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      { role: 'user', content: '<占位>' },
+    ];
+    await assemblePromptContributions(t.host, { messages, sessionId }, [
+      turnInput({ sessionId, content: '在吗', userId: '700', messageId: `${WINDOW}:5` }),
+    ]);
+    const hint = messages.map(m => String(m.content)).find(content => content.includes("<at id='账号'>名字</at>"));
+    expect(hint).toBeDefined();
+    expect(hint?.includes('引用')).toBe(quotable);
+    expect(hint?.includes(`<reply id='${WINDOW}:5'/>`)).toBe(quotable);
+  });
+});
 
 describe('v11 频道：连上之后', () => {
   it('取自己的频道成员 id，频道消息里提及它的标成自己；消息记成频道窗口，往这个窗口发的走 send_guild_channel_msg，投递结果带字符串消息 id', async () => {

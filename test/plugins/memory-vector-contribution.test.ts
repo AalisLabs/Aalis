@@ -939,16 +939,16 @@ describe('索引侧取存档记下的说话事实', () => {
     expect(store.added[0]).not.toHaveProperty(WellKnownMetadataKeys.SenderLabel);
   });
 
-  it('她的回复里 @全体（<at id="all">）不是账号：assistant 条目与 extractMentions 都不算它', async () => {
-    const reply = '<at id="u2">乙</at> <at id="all">全体成员</at> 开会了';
+  it('她的回复里的 @ 引号单双都认（适配器按两种都发成真的 @）；@全体（id 是 all）不是账号：assistant 条目与 extractMentions 都不算它', async () => {
+    const reply = `<at id="u2">乙</at> <at id='u3'>丙</at> <at id="all">全体成员</at> <at id='all'>全体成员</at> 开会了`;
     const { host, store } = await setup({ withMemory: true });
     await writeArchive(host, {
       sessionId: 's1',
       message: { role: 'assistant', content: reply, timestamp: BASE_TS, metadata: { userId: 'bot1' } },
     });
     await waitForEntries(store.added, 1);
-    expect(store.added.map(m => m.mentions)).toEqual([['u2']]);
-    expect(extractMentions(reply)).toEqual(['u2']);
+    expect(store.added.map(m => m.mentions)).toEqual([['u2', 'u3']]);
+    expect(extractMentions(reply)).toEqual(['u2', 'u3']);
   });
 });
 

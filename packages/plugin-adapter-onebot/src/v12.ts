@@ -35,6 +35,10 @@ export class OneBotV12 implements OneBotProtocol {
   /** v12 规范的 10002 UnsupportedAction */
   readonly unsupportedRetcode = 10002;
 
+  canQuote(): boolean {
+    return true;
+  }
+
   buildSendMessage(params: SendMessageParams): { action: string; params: Record<string, unknown> } {
     const actionParams: Record<string, unknown> = {
       detail_type: params.detailType,

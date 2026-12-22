@@ -48,6 +48,7 @@ import {
   type OutboundDeliveryResult,
   type OutgoingMessage,
   parseAttachmentRefs,
+  REPLY_MARKUP,
   stripSenderPrefix,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -586,6 +587,12 @@ function resolveSplitPatterns(items: readonly string[]): string[] {
 /** 转义正则元字符，用于 lookbehind。 */
 function escapeForRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 一条消息只能引用一条：正文里的引用标记从第二个起各另起一条 */
+function splitQuotes(content: string): string[] {
+  const cuts = [...content.matchAll(new RegExp(REPLY_MARKUP, 'g'))].slice(1).map(mark => mark.index);
+  return cuts.length ? [0, ...cuts].map((from, i) => content.slice(from, cuts[i]).trim()) : [content];
 }
 
 /**
@@ -1433,13 +1440,14 @@ function runAdapter(caps: Caps): void {
   });
 
   /**
-   * 把一段文字切成要发的各条。markup：正文含平台标记，按配置分条、图片单独成条，各条的标记解析成 @、媒体与引用；不设时整段
-   * 作一个文字段原样发出
+   * 把一段文字切成要发的各条。markup：正文含平台标记，按配置分条、一条至多一个引用、图片单独成条，各条的标记解析成 @、媒体与
+   * 引用；不设时整段作一个文字段原样发出
    */
   function toPieces(content: string, markup?: boolean): OutgoingPiece[] {
     if (!markup)
       return content.trim() ? [{ text: content, segments: [{ type: 'text', data: { text: content } }] }] : [];
     return (splitEnabled ? splitMessageByPunctuation(content, splitPatterns) : [content])
+      .flatMap(splitQuotes)
       .flatMap(p => splitImageOut(p))
       .map(text => ({ text, segments: parseContentToSegments(text) }))
       .filter(piece => piece.segments.length > 0);
@@ -1472,12 +1480,13 @@ function runAdapter(caps: Caps): void {
     for (const pending of pieces) {
       const piece = await pending;
       const { text, segments } = piece;
-      // 只有引用的分条留给下一条能发出的文字或媒体，正文末尾的也能跟随后面的附件。
+      // 只有引用的分条留给下一条能发出的文字或媒体，正文末尾的也能跟随后面的附件；下一条自己带着引用时不要它。
       if (!hasContent(piece)) {
-        replies.push(...segments);
+        replies.splice(0, replies.length, ...segments);
         continue;
       }
-      if (replies.length) segments.unshift(...replies.splice(0));
+      const carried = replies.splice(0);
+      if (!segments.some(seg => seg.type === 'reply')) segments.unshift(...carried);
       // 与上一条之间按这一条的字数延迟
       if (texts.length > 0) {
         const delay = Math.min(text.replace(/<[^>]+>/g, '').length * splitDelayPerChar, splitMaxDelay);
@@ -3361,15 +3370,15 @@ function runAdapter(caps: Caps): void {
       const blocks: string[] = [];
 
       // 多方的聊天窗口（群与频道）：按会话记下的类型名查本平台声明的多方标记
-      if (SESSION_TYPES.some(decl => decl.name === address?.type && decl.multiParty)) {
+      if (address && SESSION_TYPES.some(decl => decl.name === address.type && decl.multiParty)) {
         // 措辞不用「以上」——本块落点在检索材料/状态块之后，位置指代会把
         // 非历史的注入材料错误圈进去；按内容指称写成位置无关的表述。
         blocks.push(
           '注意：本轮上下文中的群聊历史记录包含多位群友的发言。' +
             '请留意消息的时间先后顺序，优先关注近期的对话内容和上下文。',
         );
-        // 引用要写的消息 id 正文里没有，在这里列出这一轮各条的：按时间与账号认，群友自己设的名字不进系统消息。示例用单引号，回复
-        // 写在 JSON 里时不用转义
+        // 引用要写的消息 id 正文里没有，在这里列出各条的：按时间与账号认，群友自己设的名字不进系统消息。示例用单引号，回复写在
+        // JSON 里时不用转义。发不出引用的窗口（v11 的频道）只说用 @
         const now = Date.now();
         const quotes = view.inputs.flatMap(({ message: { messageId, userId, recordedAt }, archived }) =>
           messageId && userId
@@ -3379,12 +3388,13 @@ function runAdapter(caps: Caps): void {
             : [],
         );
         if (quotes.length > 0) {
+          const canQuote = findStateBySelfId(address.selfId)?.protocol?.canQuote(address.type) ?? true;
           blocks.push(
             [
-              '有不止一个人在跟你说话时，让群里的人看得出你每句是对谁说的：回某一条，就在那一句的开头写它的引用标记；' +
+              '有不止一个人在跟你说话时，让群里的人看得出你每句是对谁说的：' +
+                (canQuote ? '回某一条，就在那一句的开头写它的引用标记；' : '') +
                 "叫某个人，写 <at id='账号'>名字</at>。同时回几个人的，一人一句，各写各的。只有一个人在跟你说话时不用写。",
-              '这一轮各条的引用标记，按时间与账号认：',
-              ...quotes,
+              ...(canQuote ? ['各条的引用标记，按时间与账号认：', ...quotes] : []),
             ].join('\n'),
           );
         }

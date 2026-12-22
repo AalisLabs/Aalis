@@ -419,6 +419,20 @@ describe('build 超时与取消', () => {
     expect(observedAbort).toBe(true);
   }, 1_000);
 
+  it('只组装一个锚位（only）：别的锚位的不 build', async () => {
+    const h = await boot();
+    const other = vi.fn(() => 'TC');
+    await h.contribute('p-tctx', { id: 'tc', anchor: 'turn-context', build: other });
+    await h.contribute('p-turn', spec('th', 'turn-hint', 'TH'));
+    const messages: Message[] = [
+      { role: 'system', content: '说明', metadata: { injector: 'system-other' } },
+      { role: 'user', content: 'u3' },
+    ];
+    await assemblePromptContributions(h.caps, { messages, sessionId: 's', only: 'turn-hint' }, []);
+    expect(messages.map(m => m.content)).toEqual(['说明', 'TH', 'u3']);
+    expect(other).not.toHaveBeenCalled();
+  });
+
   it('buildTimeoutMs 缺省/0 不设限（慢而有终的 build 正常完成）', async () => {
     const h = await boot();
     await h.contribute('p-a', {

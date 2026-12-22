@@ -38,6 +38,11 @@ export class OneBotV11 implements OneBotProtocol {
   /** v11 规范没定义「不支持该动作」的返回码；NapCat 对未知动作回 1404「不支持的API」，取它。别的实现端用别的码时补在这里 */
   readonly unsupportedRetcode = 1404;
 
+  /** 频道只收文字（见 channelSegments） */
+  canQuote(detailType: string): boolean {
+    return detailType !== 'channel';
+  }
+
   buildSendMessage(params: SendMessageParams): ReturnType<OneBotProtocol['buildSendMessage']> {
     if (params.detailType === 'channel') {
       const [guild_id, channel_id] = params.targetId.split(':');

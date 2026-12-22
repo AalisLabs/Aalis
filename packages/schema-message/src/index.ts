@@ -477,12 +477,13 @@ export function wasAddressed({
 export const AT_SELF_PATTERN = /<at self[\s>][\s\S]*?<\/at>/;
 
 /**
- * 一段文字 @ 了哪些账号：适配器写下的 `<at id="…">` 与 `<at self id="…">` 标记里的账号，按出现先后去重；@全体不是账号，
+ * 一段文字 @ 了哪些账号：`<at id="…">` 与 `<at self id="…">` 标记里的账号，按出现先后去重，引号单双都认（适配器写下的是双引号，
+ * 她的回复里两种都有）；@全体不是账号，
  * 不算：入站写作 `<at>all</at>`（不带 id），她的回复里写作 `<at id="all">`（出站按这个发成 @全体）。文法见
  * {@link AT_SELF_PATTERN}。存档按它从发言人自己写的话里抽，记成元数据的 {@link WellKnownMetadataKeys}.Mentions
  */
 export function extractMentions(text: string): string[] {
-  const ids = Array.from(text.matchAll(/<at(?:\s+self)?\s+id="([^"]+)">/g), match => match[1]);
+  const ids = Array.from(text.matchAll(/<at(?:\s+self)?\s+id=["']([^"']+)["']\s*>/g), match => match[1]);
   return [...new Set(ids.filter(id => id !== 'all'))];
 }
 
@@ -493,6 +494,15 @@ export function extractMentions(text: string): string[] {
 export function readableMentions(text: string): string {
   return text.replace(/<at(?:\s+self)?(?:\s+id="[^"]+")?>([\s\S]*?)<\/at>/g, '@$1');
 }
+
+/**
+ * 她的回复里 @ 的文法（正则的源码）：`<at id="账号">名字</at>`，引号单双都认；没写 id 的，标签内容就是账号；账号是 `all` 的是 @全体。
+ * 两个捕获组依次是 id 与标签内容。平台适配器按它把回复里的 @ 发成真的
+ */
+export const AT_MARKUP = String.raw`<at(?:\s+self)?(?:\s+id=["']([^"']*)["'])?\s*>([^<]*)<\/at>`;
+
+/** 她的回复里引用的文法（正则的源码）：`<reply id="平台消息编号"/>`，引号单双都认；捕获组是编号。平台适配器按它引用那一条 */
+export const REPLY_MARKUP = String.raw`<reply\s+id=["']([^"']*)["']\s*\/>`;
 
 // ----- 出站消息 -----
 

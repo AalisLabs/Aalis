@@ -1177,6 +1177,59 @@ describe('交给她的先后照到的先后', () => {
     expect(mentions(s, 1, '<乙>')).toBe(1);
   });
 
+  /** 正文带「闲」的都判定不回 */
+  const judgeIdle = (s: Awaited<ReturnType<typeof boot>>) =>
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (!message.content.includes('闲')) return next();
+      await archiveSwallowed(message, s.host.messageArchive, silentLogger(), '[判定]');
+    });
+
+  it('设了历史条数上限：开轮时因上限没带的旧话，有人插进来时不补回来', async () => {
+    const s = await boot({
+      whileBusy: 'queue',
+      historyLimit: 4,
+      decide: (_r, n) => (n === 1 || n === 3 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const [one, two] = holdTool(s, 2);
+    const waiting = waitingOf(s);
+    judgeIdle(s);
+    await s.say(ROOM, '<甲>');
+    await one.entered;
+    await s.say(ROOM, '<乙>');
+    await waiting(1);
+    for (let i = 1; i <= 8; i++) await s.say(ROOM, `<闲${i}>`);
+    await noted(s, '<闲8>');
+    one.release();
+    // 第二轮由乙开出：上文按条数线只带最后几句闲话
+    await two.entered;
+    expect(mentions(s, 2, '<闲1>')).toBe(0);
+    expect(mentions(s, 2, '<闲8>')).toBe(1);
+    s.setWhileBusy('join');
+    await s.say(ROOM, '<闲9>');
+    await s.say(ROOM, '<丙>');
+    await waiting(1);
+    two.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(4));
+    expect(appended(s, 3)).toEqual(['call', 'result', DURING, '焦点', '<闲9>', '<丙>']);
+  });
+
+  it('一轮里群里说了很多话：夹在中间的全带上，不受记忆服务范围查询的条数上限管', async () => {
+    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
+    const [tool] = holdTool(s);
+    const waiting = waitingOf(s);
+    judgeIdle(s);
+    await s.say(ROOM, '<甲>');
+    await tool.entered;
+    const talk = Array.from({ length: 505 }, (_, i) => `<闲${i}>`);
+    for (const content of talk) await s.say(ROOM, content);
+    await noted(s, talk.at(-1)!);
+    await s.say(ROOM, '<乙>');
+    await waiting(1);
+    tool.release();
+    await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', ...talk, '<乙>']);
+  });
+
   it('夹在中间、排着等下一轮的话不带：它是下一轮的输入', async () => {
     const s = await boot({
       whileBusy: 'queue',
@@ -1207,9 +1260,8 @@ describe('交给她的先后照到的先后', () => {
     s.host.provide.use(
       memory,
       wrapMemory(inner, {
-        getMessagesBySessionRange: async (id: string, from: number, to: number) => {
-          if (from !== to) throw new Error('读坏了');
-          return inner.getMessagesBySessionRange(id, from, to);
+        readEntries: async () => {
+          throw new Error('读坏了');
         },
       }),
       { priority: 10 },

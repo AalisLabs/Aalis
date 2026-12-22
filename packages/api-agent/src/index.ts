@@ -273,7 +273,8 @@ declare module '@aalis/api-hooks' {
  *   所以三级都在全部历史之后。
  * - `turn-hint`：本轮指令块之前，没有时本轮最后一条 user 消息之前（居 turn-context
  *   之后，贴本轮的输入最近）。仅与当前这一轮相关的即时提示（群聊时间线提醒、
- *   特殊事件说明）。两者都没有时该槽弃置。
+ *   特殊事件说明）。两者都没有时该槽弃置。有输入插进来时，这个锚位的贡献按插进来的那几条另 build 一次，
+ *   落在其中最后一条之前；先前的不动。
  *
  * ## context 与 turn-context 的分界：内容每轮变不变
  *
@@ -300,7 +301,10 @@ export type PromptAnchor = 'identity' | 'knowledge' | 'context' | 'turn-context'
 export interface PromptContributionView {
   readonly sessionId?: string;
   readonly platform?: string;
-  /** 这一轮的输入（与 agent:turn:before 的同一份，已归档的带 archived）；回合外的快照为空 */
+  /**
+   * 这一轮的输入（与 agent:turn:before 的同一份，已归档的带 archived）；`turn-hint` 按插进来的几条另 build 时只有那几条；回合外的
+   * 快照为空
+   */
   readonly inputs: readonly TurnInput[];
   /** 本贡献构建超时或所属回合取消时中止；应传至底层请求，并在异步步骤之间检查。 */
   readonly signal?: AbortSignal;

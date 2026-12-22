@@ -1488,6 +1488,14 @@ it.each([
   expect(messages[0].at(-1)?.data).toEqual({ file: `base64://${PNG_BYTES.toString('base64')}` });
 });
 
+it('图片前面连着写了两个引用：一条消息只引用一条，带离它近的那个', async () => {
+  const { send } = await start();
+  await send('<reply id="122"/><reply id="123"/><image url="https://example.invalid/photo.png"/>', { markup: true });
+  expect(sent('send_group_msg').map(r => r.params.message)).toEqual([
+    [{ type: 'reply', data: { id: 123 } }, expect.objectContaining({ type: 'image' })],
+  ]);
+});
+
 it('图片标记的网址按配对的引号取：双引号里带撇号的、单引号括起的都发成单独一条图片，文字另成一条', async () => {
   const { send } = await start();
   const url = "https://example.invalid/Hell's_Kitchen.png";

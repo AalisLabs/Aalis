@@ -8,6 +8,7 @@
 // 同一全局键的贡献默认不再 build。返回 null 的贡献在下次组装时再试，超时的贡献等到下一回合。
 // 回合中途才交料的贡献（如 load_skill
 // 激活新技能）在下一次调用前增量物化，落在一次组装就会放的位置（placeOf）。
+// 有输入插进来时，turn-hint 锚位的按插进来的几条另组装一份，随它们追加；先前的不动。
 // ============================================================
 
 import type { PromptAnchor, PromptContribution, PromptContributionView } from '@aalis/api-agent';
@@ -185,8 +186,10 @@ export async function assemblePromptContributions(
     dryRun?: boolean;
     /** 这一次调用的模型的上下文窗口（视图的 contextWindow） */
     contextWindow?: number;
+    /** 只组装这一个锚位的 */
+    only?: PromptAnchor;
   },
-  /** 这一轮的输入（视图的 inputs）：不在回合里的估算（token:request 的快照）给空数组 */
+  /** 视图的 inputs：这一轮的输入，途中插进来的单独组装时是那几条；不在回合里的估算（token:request 的快照）给空数组 */
   inputs: PromptContributionView['inputs'],
   opts: BuildOptions = {},
 ): Promise<void> {
@@ -202,7 +205,7 @@ export async function assemblePromptContributions(
   }
   const pending = caps.contributions.use
     .collect('agent:prompt')
-    .filter(e => !opts.timedOut?.has(e.key) && !placed.has(e.key));
+    .filter(e => !opts.timedOut?.has(e.key) && !placed.has(e.key) && (!data.only || e.spec.anchor === data.only));
   if (pending.length === 0) return;
 
   const view: PromptContributionView = {
