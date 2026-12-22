@@ -61,9 +61,10 @@ export async function installBundledChrome(run: (request: ChromeInstallRun) => P
     const root = join(cacheDir, browser);
     await mkdir(root, { recursive: true });
     // 同一缓存可能由多个进程共用。用文件上的写事务互斥，连接关闭或进程退出时自动释放。
-    // 下载在锁外进行，锁内同时保护版本目录和所有版本共用的别名表。
+    // 下载在锁外进行，锁内同时保护版本目录和所有版本共用的别名表。锁文件放在缓存根下，不放进浏览器目录：puppeteer 列已装的
+    // 浏览器时把浏览器目录里的每个名字按「平台-版本」解析，缓存根下只认浏览器的名字。
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-    using lock = new DatabaseSync(join(root, '.aalis-install.lock'));
+    using lock = new DatabaseSync(join(cacheDir, '.aalis-install.lock'));
     const deadline = Date.now() + LOCK_WAIT_MS;
     for (;;) {
       try {

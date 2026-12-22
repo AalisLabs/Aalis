@@ -129,6 +129,31 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
   }, 60_000);
 });
 
+describe('缺省时长（真浏览器）', () => {
+  it('接续的几段 SMIL 动画：录到最晚结束的那一段为止，按前一段结束接上的与有限次的都算进去', async () => {
+    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
+    try {
+      const plan = resolveCanvas(
+        '<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg"><circle cx="30" cy="50" r="16" fill="#f59e0b">' +
+          '<animate id="a" attributeName="cx" begin="0s" dur="0.5s" to="90" fill="freeze"/>' +
+          '<animate id="b" attributeName="cy" begin="a.end" dur="0.5s" to="80" fill="freeze"/>' +
+          '<animate attributeName="r" begin="1s" dur="0.5s" values="16;8;16" repeatCount="2"/>' +
+          '<animate attributeName="opacity" begin="click" dur="9s" to="0"/></circle></svg>',
+        200,
+        caps,
+      );
+      const { durationMs, animationCount } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), {
+        fps: 4,
+        maxDurationMs: 8000,
+        maxFrames: 160,
+      });
+      expect({ durationMs, animationCount }).toEqual({ durationMs: 2000, animationCount: 4 });
+    } finally {
+      await renderer.dispose();
+    }
+  }, 60_000);
+});
+
 describe('draw_animation 工具全流（真运行时：检查帧落盘）', () => {
   it('自转加沿路径、来回播放的动画：结果不带 warnings，check_frames 两张已落盘、GIF 可 stat', async () => {
     const base2 = mkdtempSync(join(tmpdir(), 'aalis-draw-tool-'));

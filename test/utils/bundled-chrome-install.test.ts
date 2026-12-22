@@ -1,4 +1,6 @@
+import { realpathSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -56,6 +58,8 @@ vi.mock('node:fs/promises', async importOriginal => {
 });
 
 const STAGING = '.aalis-chrome-install-';
+/** 锁文件在缓存根下，连接关掉后留着 */
+const LOCK = '.aalis-install.lock';
 const exists = (path: string) =>
   access(path).then(
     () => true,
@@ -100,16 +104,28 @@ function onPlatform(platform: NodeJS.Platform): void {
 }
 
 describe('下载自带的 Chrome', () => {
-  it('装进缓存根下新建的临时目录，装完改名到最终位置，缓存根下只剩浏览器目录', async () => {
+  it('装进缓存根下新建的临时目录，装完改名到最终位置，缓存根下只剩浏览器目录与锁文件', async () => {
     const { cli, run, exe } = setup();
     await installBundledChrome(run);
     expect(await exists(exe)).toBe(true);
     expect(await exists(join(cli.installDir, 'zz-resources.pak'))).toBe(true);
-    expect(await readdir(state.cacheDir)).toEqual(['chrome']);
+    expect((await readdir(state.cacheDir)).sort()).toEqual([LOCK, 'chrome']);
     const { args, env } = cli.runs[0];
     expect(args.slice(1)).toEqual(['browsers', 'install', 'chrome', '--format', '{{path}}']);
     expect(env.PUPPETEER_CACHE_DIR?.startsWith(join(state.cacheDir, STAGING))).toBe(true);
     expect(env.PATH).toBe(process.env.PATH);
+  });
+
+  it('装完留在缓存里的东西不影响 puppeteer 列出、清理已装的浏览器', async () => {
+    const { run } = setup('stable');
+    await installBundledChrome(run);
+    // puppeteer 自己用的那一份 @puppeteer/browsers
+    const puppeteer = realpathSync('packages/util-chromium/node_modules/puppeteer/package.json');
+    const { getInstalledBrowsers } = createRequire(puppeteer)('@puppeteer/browsers') as {
+      getInstalledBrowsers(options: { cacheDir: string }): Promise<Array<{ browser: string; buildId: string }>>;
+    };
+    const installed = await getInstalledBrowsers({ cacheDir: state.cacheDir });
+    expect(installed.map(({ browser, buildId }) => [browser, buildId])).toEqual([['chrome', '1.2.3']]);
   });
 
   it.each([
@@ -144,7 +160,7 @@ describe('下载自带的 Chrome', () => {
     };
     await installBundledChrome(raced);
     expect(await readFile(exe, 'utf8')).toBe('zz-other');
-    expect(await readdir(state.cacheDir)).toEqual(['chrome']);
+    expect((await readdir(state.cacheDir)).sort()).toEqual([LOCK, 'chrome']);
   });
 
   it.each([false, true])('两个实例同时发布同一版本只装一次且保留双方的别名，目标已存在 %s', async installed => {
@@ -175,9 +191,7 @@ describe('下载自带的 Chrome', () => {
 
   it('安装锁一直被占用时，等待最多 15 秒，保留改名和清理的时间', async () => {
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-    const root = join(state.cacheDir, 'chrome');
-    await mkdir(root);
-    using lock = new DatabaseSync(join(root, '.aalis-install.lock'));
+    using lock = new DatabaseSync(join(state.cacheDir, LOCK));
     lock.exec('BEGIN IMMEDIATE');
     vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
     const { run, exe } = setup();
@@ -192,7 +206,7 @@ describe('下载自带的 Chrome', () => {
     await failed;
     expect(Date.now() - start).toBe(15_000);
     expect(await exists(exe)).toBe(false);
-    expect(await readdir(state.cacheDir)).toEqual(['chrome']);
+    expect((await readdir(state.cacheDir)).filter(name => name.startsWith(STAGING))).toEqual([]);
   });
 
   it('版本配成别名：别名并进缓存里的 .metadata，原有的别名与别的字段保留', async () => {
@@ -215,7 +229,7 @@ describe('下载自带的 Chrome', () => {
     const other = `.zz-other-${now - 400_000}-zz`;
     for (const name of [old, fresh, other]) await mkdir(join(state.cacheDir, name, 'chrome'), { recursive: true });
     await installBundledChrome(run);
-    expect((await readdir(state.cacheDir)).sort()).toEqual([fresh, other, 'chrome'].sort());
+    expect((await readdir(state.cacheDir)).sort()).toEqual([fresh, other, LOCK, 'chrome'].sort());
   });
 
   it('过期的临时目录删不掉（崩溃宿主留下的命令行还占着）：留着它，照常装好', async () => {
@@ -225,7 +239,7 @@ describe('下载自带的 Chrome', () => {
     state.rmErrors.push('EBUSY');
     await installBundledChrome(run);
     expect(await exists(exe)).toBe(true);
-    expect((await readdir(state.cacheDir)).sort()).toEqual([old, 'chrome'].sort());
+    expect((await readdir(state.cacheDir)).sort()).toEqual([old, LOCK, 'chrome'].sort());
   });
 
   it('命令行交回的可执行文件不在临时目录里：报错，缓存不动', async () => {
@@ -260,7 +274,7 @@ describe('下载自带的 Chrome', () => {
     }
     await expect(pending).rejects.toThrow('EPERM');
     expect(state.renames).toBe(20);
-    expect(await readdir(state.cacheDir)).toEqual(['chrome']);
+    expect((await readdir(state.cacheDir)).sort()).toEqual([LOCK, 'chrome']);
   });
 
   it('Windows 上删临时目录遇 EBUSY：隔一会儿重试，删掉了照常装好', async () => {
@@ -270,7 +284,7 @@ describe('下载自带的 Chrome', () => {
     await installBundledChrome(run);
     expect(state.rms).toBe(2);
     expect(await exists(exe)).toBe(true);
-    expect(await readdir(state.cacheDir)).toEqual(['chrome']);
+    expect((await readdir(state.cacheDir)).sort()).toEqual([LOCK, 'chrome']);
   });
 
   it('Windows 上没装成（命令行失败、被中止）时删临时目录遇 EBUSY：只删一次，报原来的错误，不拖着重试', async () => {

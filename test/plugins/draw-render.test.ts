@@ -34,7 +34,7 @@ describe('draw 渲染（真浏览器）', () => {
         caps,
       );
       expect([plan.width, plan.height]).toEqual([200, 100]);
-      const png = await renderer.renderPng(renderRequest(plan, 2, caps.maxPixels));
+      const { png } = await renderer.renderPng(renderRequest(plan, 2, caps.maxPixels));
       expect(pngSize(png)).toEqual({ width: 400, height: 200 });
       expect(png.byteLength).toBeGreaterThan(1000);
     } finally {
@@ -50,15 +50,27 @@ describe('draw 渲染（真浏览器）', () => {
         300,
         caps,
       );
-      const size = pngSize(await renderer.renderPng(renderRequest(plan, 1, caps.maxPixels)));
+      const size = pngSize((await renderer.renderPng(renderRequest(plan, 1, caps.maxPixels))).png);
       expect(size.width).toBe(300);
       expect(size.height).toBeGreaterThan(60); // 必然折成多行
 
       const tall = resolveCanvas('<div style="height:5000px;background:#123"></div>', 100, caps);
-      expect(pngSize(await renderer.renderPng(renderRequest(tall, 1, 30_000)))).toEqual({ width: 100, height: 300 });
+      const clipped = await renderer.renderPng(renderRequest(tall, 1, 30_000));
+      expect(pngSize(clipped.png)).toEqual({ width: 100, height: 300 });
+      expect(clipped.clippedFrom).toBe(5000);
+
+      // 标记把画布撑宽：截出的像素仍不超过上限
+      const wide = resolveCanvas(
+        '<style>#aalis-draw{width:3000px !important}</style><div style="height:40px"></div>',
+        100,
+        caps,
+      );
+      const folded = await renderer.renderPng(renderRequest(wide, 1, 30_000));
+      expect(pngSize(folded.png)).toEqual({ width: 3000, height: 10 });
+      expect(folded.clippedFrom).toBe(40);
 
       const empty = resolveCanvas('<div></div>', 100, caps);
-      expect(pngSize(await renderer.renderPng(renderRequest(empty, 1, caps.maxPixels)))).toEqual({
+      expect(pngSize((await renderer.renderPng(renderRequest(empty, 1, caps.maxPixels))).png)).toEqual({
         width: 100,
         height: 16,
       });
@@ -80,7 +92,7 @@ describe('draw 渲染（真浏览器）', () => {
         caps,
       );
       const started = Date.now();
-      const png = await renderer.renderPng(renderRequest(plan, 1, caps.maxPixels));
+      const { png } = await renderer.renderPng(renderRequest(plan, 1, caps.maxPixels));
       expect(pngSize(png)).toEqual({ width: 300, height: 20 });
       // 外联被中止而非等超时：整个流程应在数秒内完成
       expect(Date.now() - started).toBeLessThan(10_000);

@@ -11,18 +11,20 @@ import { recordToolCalls } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 页面自己弹出的东西：自己开出的窗口（window.open、target=_blank）随即关掉，不进页面表、不占页数，记一条 debug 写明是哪个
-// 页面开的，开它的页面照常可用；弹出的 JS 对话框 alert、confirm、prompt 关掉，beforeunload 放行，开着时载入等不到完成；
+// 页面自己弹出的东西：自己开出的窗口（window.open、target=_blank）随即关掉，不进页面表、不占页数，记一条 debug 写明开它的
+// 窗口的地址，开它的页面照常可用；弹出的 JS 对话框 alert、confirm、prompt 关掉，beforeunload 放行，开着时载入等不到完成；
 // 页面触发的下载一律不许，建上下文时就禁掉。puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器：替身页面
-// 记下 popup 与 dialog 的监听，用例照 puppeteer 的做法把新窗口、对话框交给开它的页面；网络服务默认直连，只用来给启动参数里的
-// 本机代理。
+// 记下 dialog 的监听、替身上下文记下 targetcreated 的监听，用例照 puppeteer 的做法把对话框交给弹它的页面、把新窗口交给它所在的
+// 上下文；网络服务默认直连，只用来给启动参数里的本机代理。新窗口再开出的窗口由 tool-browser-cdp.test.ts 用真的 puppeteer 守。
 // ════════════════════════════════════════════════════════════
 
+type FakeTarget = { opener(): { url(): string } | undefined; page(): Promise<{ close(): Promise<void> } | null> };
 type FakeDialog = { type(): string; message(): string; accept(): Promise<void>; dismiss(): Promise<void> };
 
 const fake = vi.hoisted(() => {
-  /** 替身页面登记的 popup 与 dialog 监听，按开页先后 */
-  const popupListeners: Array<(popup: { close(): Promise<void> } | null) => void> = [];
+  /** 替身上下文登记的 targetcreated 监听 */
+  const targetListeners: Array<(target: FakeTarget) => void> = [];
+  /** 替身页面登记的 dialog 监听，按开页先后 */
   const dialogListeners: Array<(dialog: FakeDialog) => void> = [];
   /** 给了时载入期间弹出这种对话框：对话框关掉之前载入不完成，300ms 后报超时（同真浏览器停在对话框上） */
   const onGoto: { dialog?: string } = {};
@@ -33,7 +35,6 @@ const fake = vi.hoisted(() => {
     const newPage = async () => ({
       setDefaultTimeout: () => {},
       on: (event: string, listener: never) => {
-        if (event === 'popup') popupListeners.push(listener);
         if (event === 'dialog') dialogListeners.push(listener);
       },
       goto: () =>
@@ -49,10 +50,11 @@ const fake = vi.hoisted(() => {
             listener({ type: () => type, message: () => `zz-${type}`, accept: close, dismiss: close });
         }),
       url: () => 'http://example.zz-test/',
-      title: async () => 'zz',
-      evaluate: async () => 'zz-body',
       close: pageClose,
-      mainFrame: () => ({}),
+      // 标题与正文在隔离环境里取：取正文的带上限
+      mainFrame: () => ({
+        isolatedRealm: () => ({ evaluate: async (_fn: unknown, max?: number) => (max ? 'zz-body' : 'zz') }),
+      }),
     });
     return {
       connected: true,
@@ -65,11 +67,16 @@ const fake = vi.hoisted(() => {
       close: async () => {},
       createBrowserContext: async (options?: unknown) => {
         contextOptions.push(options);
-        return { newPage };
+        return {
+          newPage,
+          on: (event: string, listener: never) => {
+            if (event === 'targetcreated') targetListeners.push(listener);
+          },
+        };
       },
     };
   });
-  return { launch, popupListeners, dialogListeners, onGoto, contextOptions, pageClose };
+  return { launch, targetListeners, dialogListeners, onGoto, contextOptions, pageClose };
 });
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
   default: { launch: fake.launch, defaultBrowser: 'chrome', configuration: {} },
@@ -83,7 +90,7 @@ const hosts: PageHost[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
   for (const host of hosts.splice(0)) host.dispose();
-  fake.popupListeners.length = 0;
+  fake.targetListeners.length = 0;
   fake.dialogListeners.length = 0;
   fake.contextOptions.length = 0;
   delete fake.onGoto.dialog;
@@ -117,14 +124,22 @@ async function start() {
 }
 
 describe('页面开出的新窗口', () => {
-  it('页面开出的新窗口被关掉、页面表与页数不变；记一条 debug 写明是哪个页面开的，开它的页面照常可用', async () => {
+  it('页面开出的新窗口被关掉、页面表与页数不变；记一条 debug 写明开它的窗口的地址，开它的页面照常可用', async () => {
     const { call, pages, debugs } = await start();
     const opener = (await call('browser_navigate', { url: URL })).pageId as string;
 
     const popup = { close: vi.fn(async () => {}) };
-    for (const listener of fake.popupListeners) listener(popup);
+    const page = vi.fn(async () => popup);
+    for (const listener of fake.targetListeners) {
+      listener({ opener: () => ({ url: () => `${URL}opener?${'x'.repeat(300)}` }), page });
+      // 宿主自己开的页面没有开启者，不动它
+      listener({ opener: () => undefined, page });
+    }
     await vi.waitFor(() => expect(popup.close).toHaveBeenCalledTimes(1));
-    expect(debugs).toContainEqual(expect.stringContaining(opener));
+    expect(page).toHaveBeenCalledTimes(1);
+    const logged = debugs.filter(message => message.includes(`${URL}opener?`));
+    expect(logged).toHaveLength(1);
+    expect(logged[0].length).toBeLessThan(250);
 
     expect((await pages.data<Array<{ id: string }>>('browser', 'pages')).map(row => row.id)).toEqual([opener]);
     expect(await call('browser_get_text', { pageId: opener })).toEqual({ text: expect.stringContaining('zz-body') });

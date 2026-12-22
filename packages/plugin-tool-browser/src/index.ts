@@ -187,7 +187,21 @@ function runBrowserTools(caps: Caps): void {
   function contextOf(b: Browser, owner: string): Promise<BrowserContext> {
     const held = contexts.get(owner);
     if (held) return held;
-    const created = b.createBrowserContext({ downloadBehavior: { policy: 'deny' } });
+    const created = b.createBrowserContext({ downloadBehavior: { policy: 'deny' } }).then(context => {
+      // 网页自己开出的窗口（window.open、target=_blank，连同这样开出的窗口再开的）随即关掉：它们不进页面表，工具取不到也关不掉，
+      // 开着会一直留到浏览器关闭。按开启者认：宿主开的页面没有开启者。不听页面的 popup 事件：新窗口开出来的同一拍里又开窗的，
+      // puppeteer 查监听时还来不及给它挂上
+      context.on('targetcreated', target => {
+        const opener = target.opener();
+        if (!opener) return;
+        logger.debug(`关掉 ${opener.url().slice(0, 200)} 开出的新窗口`);
+        void target
+          .page()
+          .then(page => page?.close())
+          .catch(() => {});
+      });
+      return context;
+    });
     contexts.set(owner, created);
     created.catch(() => {
       if (contexts.get(owner) === created) contexts.delete(owner);
@@ -510,11 +524,6 @@ function runBrowserTools(caps: Caps): void {
       page.setDefaultTimeout(config.defaultTimeout);
       // 随机串而不是递增序号：序号的空档会透露别的会话开过几页
       const newId = `page_${randomUUID().slice(0, 8)}`;
-      // 页面自己开出的窗口（window.open、target=_blank）随即关掉：它们不进页面表，工具取不到也关不掉，开着会一直留到浏览器关闭
-      page.on('popup', popup => {
-        logger.debug(`关掉页面 ${newId} 开出的新窗口`);
-        void popup?.close().catch(() => {});
-      });
       // 页面弹出的对话框（alert、confirm、prompt）关掉，离开页面的确认（beforeunload）放行：对话框开着时页面停在它上面，
       // 载入、取正文与截图都等到超时。对话框的文字是网页写的，不进工具结果，截断后记进调试日志
       page.on('dialog', dialog => {
@@ -563,22 +572,12 @@ function runBrowserTools(caps: Caps): void {
   }
 
   async function refreshTitle(slot: PageSlot, send: Send) {
-    slot.title = Array.from(await send('title', () => slot.page.title()))
-      .slice(0, 300)
-      .join(''); // 截断防超长 <title> 夹带注入
+    slot.title = await send('title', () => isolatedWorld(slot.page).evaluate(clippedTitle));
   }
 
-  const bodyText = () => document.body?.innerText ?? '';
-
-  // ── 截断文本 ──
-
-  function truncate(text: string): string {
-    if (text.length <= config.maxContentLength) return text;
-    let count = 0,
-      end = 0;
-    for (const char of text) if (++count <= config.maxContentLength) end += char.length;
-    return end === text.length ? text : `${text.slice(0, end)}\n... [内容已截断，共 ${count} 字符]`;
-  }
+  /** 元素（没给选择器时是正文）的文字，截断到 maxContentLength */
+  const pageText = (slot: PageSlot, send: Send, selector?: string) =>
+    send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedText, config.maxContentLength, selector));
 
   // ── 注册工具分组 ──
 
@@ -638,14 +637,14 @@ function runBrowserTools(caps: Caps): void {
             }
             await refreshTitle(slot, send);
             browserPage.invalidate();
-            const text = await send('evaluate', () => slot.page.evaluate(bodyText));
+            const text = await pageText(slot, send);
             const url = slot.page.url();
             return JSON.stringify({
               pageId: id,
               closedPageId,
               title: slot.title,
               url,
-              text: wrapUntrustedContent(truncate(text), `网页 ${url}`),
+              text: wrapUntrustedContent(text, `网页 ${url}`),
             });
           },
         );
@@ -685,17 +684,9 @@ function runBrowserTools(caps: Caps): void {
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         return await usePage(pageId, slot, callCtx.signal, async send => {
-          const text = await send('evaluate', () =>
-            selector
-              ? slot.page.evaluate((sel: string) => {
-                  const el = document.querySelector(sel) as HTMLElement | null;
-                  if (!el) throw new Error(`未找到元素：${sel}`);
-                  return el.innerText ?? el.textContent;
-                }, selector)
-              : slot.page.evaluate(bodyText),
-          );
+          const text = await pageText(slot, send, selector);
           slot.lastAccess = Date.now();
-          return JSON.stringify({ text: wrapUntrustedContent(truncate(text), `网页 ${slot.page.url()}`) });
+          return JSON.stringify({ text: wrapUntrustedContent(text, `网页 ${slot.page.url()}`) });
         });
       } catch (err) {
         return failed(err);
@@ -1048,6 +1039,30 @@ function runBrowserTools(caps: Caps): void {
 }
 
 // ──────────── 辅助函数 ────────────
+
+/**
+ * 页面的隔离环境：DOM 与网页共用，String、Array 等内建各有一份，网页改写自己的影响不到。标题与正文在这里面截断之后才交回，
+ * 网页给多长都由渲染它的进程承担，宿主只收截断后的。puppeteer 的 page.title() 就在它里面执行；公开的 evaluate 都在网页自己的
+ * 环境里执行，取它的 isolatedRealm 没有写进公开的类型
+ */
+function isolatedWorld(page: Page): Pick<Page, 'evaluate'> {
+  return (page.mainFrame() as unknown as { isolatedRealm(): Pick<Page, 'evaluate'> }).isolatedRealm();
+}
+
+/** 在页面里执行：标题的前 300 字，防超长 <title> 夹带注入。按码点算，300 个码点至多 600 个码元，不展开整个标题 */
+const clippedTitle = () => Array.from(document.title.slice(0, 600)).slice(0, 300).join('');
+
+/** 在页面里执行：元素（没给选择器时是正文）的文字，超过 max 字（按码点）的截断、写明总长 */
+const clippedText = (max: number, selector?: string) => {
+  const el = selector ? document.querySelector<HTMLElement>(selector) : document.body;
+  if (selector && !el) throw new Error(`未找到元素：${selector}`);
+  const text = el?.innerText ?? el?.textContent ?? '';
+  if (text.length <= max) return text;
+  let count = 0,
+    end = 0;
+  for (const char of text) if (++count <= max) end += char.length;
+  return end === text.length ? text : `${text.slice(0, end)}\n... [内容已截断，共 ${count} 字符]`;
+};
 
 /** 发给页面的一步：调用停下了就不发（抛停下的原因），发出的记下名字 */
 type Send = <R>(name: string, run: () => Promise<R>) => Promise<R>;

@@ -57,6 +57,10 @@ interface WordDocument {
 
 interface DocState {
   sections: SectionChildren[];
+  /** 列表的个数：紧接着添加的列表项算同一个列表，隔了别的内容的另算一个 */
+  lists: number;
+  /** 最近一次添加列表项之后 sections 的长度 */
+  listEnd?: number;
   styles: DocStyles;
 }
 
@@ -138,7 +142,8 @@ function splitTextToRuns(text: string, runOpts: Omit<IRunOptions, 'text' | 'brea
 }
 
 const LIST_LEVELS = 5;
-const listReference = (ordered = false) => (ordered ? 'aalis-ordered-list' : 'aalis-unordered-list');
+/** 列表项的编号定义：无序的共用第 0 份；第 n 个列表里有序的用第 n 份，各级都从 1 起 */
+const listReference = (n: number) => `aalis-list-${n}`;
 type FontDefaults = { defaultFont?: string; defaultFontSize?: number; defaultColor?: string };
 const headingMap: Record<string, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = {
   '1': HeadingLevel.HEADING_1,
@@ -209,6 +214,7 @@ export function registerDocxTools(
       const preset = presetName && DOC_PRESETS[presetName];
       const state: DocState = {
         sections: [],
+        lists: 0,
         styles: {
           defaultFontFamily: defaults.defaultFont || preset?.defaultFontFamily,
           defaultFontSize: defaults.defaultFontSize || preset?.defaultFontSize,
@@ -537,7 +543,8 @@ export function registerDocxTools(
       type: 'function',
       function: {
         name: 'doc_add_list',
-        description: '向 Word 文档添加有序或无序列表。',
+        description:
+          '向 Word 文档添加有序或无序列表。紧接着再添加的列表项算同一个列表、接着编号，换 level 可以拼出多级列表；中间隔了段落、标题等别的内容的，另从 1 编号。',
         parameters: {
           type: 'object',
           properties: {
@@ -556,7 +563,8 @@ export function registerDocxTools(
       const { docId, items, ordered, level = 0 } = args as ListArgs;
       const { state } = documentOf(docId);
       if (level < 0 || level >= LIST_LEVELS) throw new Error(`缩进级别须为 0 到 ${LIST_LEVELS - 1} 的整数`);
-      const reference = listReference(ordered);
+      if (state.listEnd !== state.sections.length) state.lists++;
+      const reference = listReference(ordered ? state.lists : 0);
 
       for (const item of items) {
         state.sections.push(
@@ -569,6 +577,7 @@ export function registerDocxTools(
           }),
         );
       }
+      state.listEnd = state.sections.length;
       return JSON.stringify({ success: true, message: `${ordered ? '有序' : '无序'}列表已添加 (${items.length} 项)` });
     },
   });
@@ -770,12 +779,12 @@ export function registerDocxTools(
         title: title ? xmlText(title) : undefined,
         creator: xmlText(creator || author),
         numbering: {
-          config: [true, false].map(ordered => ({
-            reference: listReference(ordered),
+          config: Array.from({ length: state.lists + 1 }, (_, n) => ({
+            reference: listReference(n),
             levels: Array.from({ length: LIST_LEVELS }, (_, level) => ({
               level,
-              format: ordered ? LevelFormat.DECIMAL : LevelFormat.BULLET,
-              text: ordered ? `%${level + 1}.` : '\u2022',
+              format: n ? LevelFormat.DECIMAL : LevelFormat.BULLET,
+              text: n ? `%${level + 1}.` : '\u2022',
               alignment: AlignmentType.LEFT,
             })),
           })),

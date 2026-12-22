@@ -65,7 +65,7 @@ describe('离线渲染的空闲关停', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(browser.closes, '还在渲染，不关').toBe(0);
     second.load();
-    expect(await second.result).toEqual(new Uint8Array([1]));
+    expect((await second.result).png).toEqual(new Uint8Array([1]));
     await vi.advanceTimersByTimeAsync(999);
     expect(browser.closes).toBe(0);
     await vi.advanceTimersByTimeAsync(1);

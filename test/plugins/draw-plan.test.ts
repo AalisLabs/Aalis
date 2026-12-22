@@ -54,6 +54,17 @@ describe('parseSvgCanvas / resolveCanvas', () => {
     expect(plan.width).toBeLessThanOrEqual(caps.maxWidth);
   });
 
+  it.each([
+    ['0 0 1 3000', 1_000_000, [18, 54_772]],
+    ['0 0 1 5000', 1_000_000, [16, 62_500]],
+    ['0 0 1 10000000', 1_000_000, [16, 62_500]],
+    ['0 0 10000000 1', 7_281, [455, 16]],
+  ])('细长的画布：viewBox="%s" 等比缩小，窄边到下限 16 之后长边按余下的像素收', (viewBox, maxPixels, size) => {
+    const plan = resolveCanvas(`<svg viewBox="${viewBox}"></svg>`, undefined, { ...caps, maxPixels });
+    expect([plan.width, plan.height]).toEqual(size);
+    expect(plan.width * (plan.height as number)).toBeLessThanOrEqual(maxPixels);
+  });
+
   it('根 svg 上的 stroke-width 不当画布宽（\\b 会命中连字符后的 width，实测渲出 16×4800 竖条）', () => {
     const svg = '<svg stroke-width="16" height="600" viewBox="0 0 800 600"><path d="M0 0"/></svg>';
     expect(parseSvgCanvas(svg).width).toBeUndefined();

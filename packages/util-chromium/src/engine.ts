@@ -49,7 +49,8 @@ export interface RenderResource {
 /**
  * 截图范围：
  * - viewport：视口；
- * - element：按选择器量元素的框，限高 maxHeight；视口高随之调到元素下沿（视口即画布）；
+ * - element：按选择器量元素的框，限高 maxHeight；元素比视口宽的，限高按同样的面积折低，截出的像素不超过视口宽 × maxHeight。
+ *   视口高随之调到元素下沿（视口即画布）；
  * - page：整页（文档滚动高），限高 maxHeight，视口不变。
  */
 export type RenderClip =
@@ -65,6 +66,12 @@ export interface RenderRequest {
   viewport: { width: number; height: number; deviceScaleFactor?: number };
   clip: RenderClip;
   signal?: AbortSignal;
+}
+
+export interface RenderedPng {
+  png: Uint8Array;
+  /** 截图范围高过限高、被裁掉一截时，裁之前的高（CSS 像素）；没裁的不给 */
+  clippedFrom?: number;
 }
 
 /**
@@ -85,6 +92,12 @@ interface Box {
   y: number;
   width: number;
   height: number;
+}
+
+/** 量好的截图范围；clippedFrom 见 RenderedPng */
+interface Measured {
+  box: Box;
+  clippedFrom?: number;
 }
 
 function checkRequest(req: RenderRequest): void {
@@ -130,7 +143,12 @@ function route(request: HTTPRequest, resources: ReadonlyMap<string, RenderResour
   request.abort('blockedbyclient').catch(() => {});
 }
 
-const clampHeight = (h: number, max: number): number => Math.max(1, Math.min(Math.ceil(h) || 1, Math.floor(max)));
+/** 限高收过的截图范围：高过 max 的裁到 max，记下原来的高 */
+function clipHeight(box: Box, max: number): Measured {
+  const full = Math.max(1, Math.ceil(box.height));
+  const height = Math.min(full, Math.floor(max));
+  return { box: { ...box, height }, clippedFrom: height < full ? full : undefined };
+}
 
 const NETWORK_ARGS = [
   '--host-resolver-rules=MAP * 127.0.0.1:1',
@@ -176,13 +194,16 @@ export class OfflineRenderer {
   }
 
   /** 渲染一张 PNG。 */
-  renderPng(req: RenderRequest): Promise<Uint8Array> {
-    return this.run(req, (page, box) => this.shot(page, box, 'screenshot'));
+  renderPng(req: RenderRequest): Promise<RenderedPng> {
+    return this.run(req, async (page, { box, clippedFrom }) => ({
+      png: await this.shot(page, box, 'screenshot'),
+      clippedFrom,
+    }));
   }
 
   /** 动画：暂停 SMIL 与 CSS/WAAPI 两套时钟、探测时长、逐帧定格截图。 */
   renderFrames(req: RenderRequest, anim: AnimationOptions): Promise<FramesResult> {
-    return this.run(req, async (page, box) => {
+    return this.run(req, async (page, { box, clippedFrom }) => {
       const probe = (await page.evaluate(PAUSE_AND_PROBE)) as { count: number; durationMs: number };
       const { frameCount, durationMs } = planFrames(probe.durationMs, anim);
       const frames: Uint8Array[] = [];
@@ -190,7 +211,7 @@ export class OfflineRenderer {
         await page.evaluate(seekScript(i / anim.fps));
         frames.push(await this.shot(page, box, `frame ${i}`));
       }
-      return { frames, durationMs, animationCount: probe.count };
+      return { frames, durationMs, animationCount: probe.count, clippedFrom };
     });
   }
 
@@ -200,7 +221,7 @@ export class OfflineRenderer {
     await this.holder.dispose();
   }
 
-  private async run<T>(req: RenderRequest, fn: (page: Page, box: Box) => Promise<T>): Promise<T> {
+  private async run<T>(req: RenderRequest, fn: (page: Page, measured: Measured) => Promise<T>): Promise<T> {
     checkRequest(req);
     return abortable(this.withPage(req, fn), req.signal);
   }
@@ -283,7 +304,7 @@ export class OfflineRenderer {
   }
 
   /** 新建上下文、开页面、加载入口并量好截图范围，执行 fn 后关掉上下文；步骤超时时关掉这一代浏览器。 */
-  private async withPage<T>(req: RenderRequest, fn: (page: Page, box: Box) => Promise<T>): Promise<T> {
+  private async withPage<T>(req: RenderRequest, fn: (page: Page, measured: Measured) => Promise<T>): Promise<T> {
     await this.acquireSlot(req.signal);
     let browser: Browser | null = null;
     let context: BrowserContext | null = null;
@@ -305,8 +326,8 @@ export class OfflineRenderer {
       await page.goto(req.entry, { waitUntil: 'load', timeout: this.stepTimeoutMs });
       // 等字体就绪（外链字体被拦时很快落定并回退系统字体，不会一直阻塞——实测行为）
       await this.withTimeout(page.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true'), 'fonts');
-      const box = await this.measure(page, req);
-      return await fn(page, box);
+      const measured = await this.measure(page, req);
+      return await fn(page, measured);
     } catch (err) {
       if (err instanceof StepTimeoutError && browser) {
         // 关掉这一代，不等关闭落定（dispose 等）：未返回的 CDP 调用随连接断开失败、锁随之释放，同一代里其它在飞的渲染一并
@@ -323,15 +344,15 @@ export class OfflineRenderer {
     }
   }
 
-  private async measure(page: Page, req: RenderRequest): Promise<Box> {
+  private async measure(page: Page, req: RenderRequest): Promise<Measured> {
     const { clip, viewport } = req;
-    if (clip.kind === 'viewport') return { x: 0, y: 0, width: viewport.width, height: viewport.height };
+    if (clip.kind === 'viewport') return { box: { x: 0, y: 0, width: viewport.width, height: viewport.height } };
     if (clip.kind === 'page') {
       const height = await this.withTimeout(
         page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)),
         'measure',
       );
-      return { x: 0, y: 0, width: viewport.width, height: clampHeight(height, clip.maxHeight) };
+      return clipHeight({ x: 0, y: 0, width: viewport.width, height }, clip.maxHeight);
     }
     const rect = await this.withTimeout(
       page.evaluate(selector => {
@@ -341,18 +362,17 @@ export class OfflineRenderer {
       'measure',
     );
     if (!rect) throw new Error(`截图范围的元素不存在：${clip.selector}`);
-    const box = {
-      x: rect.x,
-      y: rect.y,
-      width: Math.max(1, Math.ceil(rect.width)),
-      height: clampHeight(rect.height, clip.maxHeight),
-    };
+    // 限高是按视口宽给的。元素的宽由标记定，标记把它撑得比视口宽时按同样的面积折低限高
+    const area = viewport.width * clip.maxHeight;
+    const width = Math.min(Math.max(1, Math.ceil(rect.width)), area);
+    const measured = clipHeight({ ...rect, width }, Math.min(clip.maxHeight, area / width));
+    const { box } = measured;
     await page.setViewport({
       width: viewport.width,
       height: Math.ceil(box.y + box.height),
       deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
     });
-    return box;
+    return measured;
   }
 
   private shot(page: Page, box: Box, label: string): Promise<Uint8Array> {

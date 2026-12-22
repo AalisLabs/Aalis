@@ -63,7 +63,16 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   const closeContext = vi.fn(async () => {
     open--;
   });
-  const main = {};
+  // 标题与正文在隔离环境里取：在这份 document 上照常执行
+  Object.defineProperty(document.body, 'innerText', { configurable: true, get: () => `正文 ${url}` });
+  const main = {
+    isolatedRealm: () => ({
+      evaluate: async (fn: (...args: unknown[]) => string, ...args: unknown[]) => {
+        document.title = title ?? url;
+        return fn(...args);
+      },
+    }),
+  };
   let navigated: (frame: object) => void;
   let loaded: () => void;
   let title: string | undefined;
@@ -80,9 +89,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       url = u;
     },
     url: () => url,
-    title: async () => title ?? url,
-    evaluate: async (fn: (arg: string | number) => unknown, arg?: string | number) =>
-      arg === undefined ? `正文 ${url}` : fn(arg),
+    evaluate: async (fn: (limit: number) => unknown, limit: number) => fn(limit),
     $: async (selector: string) => {
       focused = selector;
       const root = document.body.firstElementChild?.shadowRoot ?? document;
@@ -123,7 +130,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     open++;
     return { ...page };
   });
-  const createBrowserContext = vi.fn(async () => ({ newPage, close: closeContext }));
+  const createBrowserContext = vi.fn(async () => ({ on: () => {}, newPage, close: closeContext }));
   const browser = {
     connected: true,
     on: () => {},

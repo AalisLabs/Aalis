@@ -269,7 +269,7 @@ describe('带沙箱真实启动（真浏览器）', () => {
   it('渲染成功或抛 RenderUnavailableError，二者之一，并写明是哪一种', async () => {
     const { renderer } = makeRenderer(true);
     const result = await renderer.renderPng(req).then(
-      png => ({ ok: true as const, png }),
+      ({ png }) => ({ ok: true as const, png }),
       (err: unknown) => ({ ok: false as const, err }),
     );
     if (result.ok) {

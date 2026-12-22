@@ -21,6 +21,7 @@ export {
   OfflineRenderer,
   type OfflineRendererOptions,
   type RenderClip,
+  type RenderedPng,
   type RenderRequest,
   type RenderResource,
   RenderUnavailableError,

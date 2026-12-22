@@ -32,8 +32,10 @@ const fake = vi.hoisted(() => {
       on: () => {},
       goto: async () => {},
       url: () => 'http://example.zz-test/',
-      title: async () => 'zz',
-      evaluate: async () => 'zz-body',
+      // 标题与正文在隔离环境里取：取正文的带上限
+      mainFrame: () => ({
+        isolatedRealm: () => ({ evaluate: async (_fn: unknown, max?: number) => (max ? 'zz-body' : 'zz') }),
+      }),
       close: async () => {},
     };
     const browser = {
@@ -45,7 +47,7 @@ const fake = vi.hoisted(() => {
       // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
       process: () => null,
       close: async () => {},
-      createBrowserContext: async () => ({ newPage: async () => page }),
+      createBrowserContext: async () => ({ on: () => {}, newPage: async () => page }),
     };
     browsers.push(browser);
     return browser;

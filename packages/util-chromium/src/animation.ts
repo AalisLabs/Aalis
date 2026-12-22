@@ -24,11 +24,14 @@ export interface FramesResult {
   durationMs: number;
   /** 探测到的动画数（SMIL 元素与 CSS/WAAPI 动画之和）；0 表示文档是静态的 */
   animationCount: number;
+  /** 截图范围高过限高、被裁掉一截时，裁之前的高（CSS 像素）；没裁的不给 */
+  clippedFrom?: number;
 }
 
 /**
- * 暂停两套时钟，顺带数动画数与声明时长：CSS 按 delay + duration × iterations，SMIL 按 getSimpleDuration，
- * 无限循环按单轮计。
+ * 暂停两套时钟，顺带数动画数与声明时长：各动画的开始加单次时长乘次数，取最晚结束的，无限循环按一遍计。CSS 按
+ * delay + duration × iterations；SMIL 按 getStartTime + getSimpleDuration × repeatCount，开始在零之前的（错开相位的循环）从零算起、
+ * 录得满一遍，不会自己开始的（等点击等，getStartTime 抛错）不算。
  */
 export const PAUSE_AND_PROBE = `(() => {
   let count = 0;
@@ -39,8 +42,9 @@ export const PAUSE_AND_PROBE = `(() => {
   for (const el of document.querySelectorAll('svg :is(animate,animateTransform,animateMotion,set)')) {
     count += 1;
     try {
-      const d = el.getSimpleDuration();
-      if (Number.isFinite(d)) max = Math.max(max, d * 1000);
+      const repeat = Number(el.getAttribute('repeatCount'));
+      const passes = repeat > 0 ? repeat : 1;
+      max = Math.max(max, (Math.max(0, el.getStartTime()) + el.getSimpleDuration() * passes) * 1000);
     } catch {}
   }
   for (const a of document.getAnimations()) {

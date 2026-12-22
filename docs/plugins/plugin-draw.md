@@ -50,7 +50,9 @@ export default definePlugin({
 | `animMaxFrames` | number | `160` | 动图帧数上限：时长×帧率超出时按帧数反推有效时长 |
 | `animMaxOutputMB` | number | `9` | GIF 体积上限 (MB)：生成的 GIF 超过这个大小即报错，最大 9 |
 
-`maxPixels` 限的是输出图片的像素数：`draw_image` 按 `scale`（即截图的 `deviceScaleFactor`）截图，画布的 CSS 像素预算为 `maxPixels ÷ scale²`，截出的 PNG 不超过 `maxPixels`；`draw_animation` 按 1 倍截帧，每帧不超过 `maxPixels`。渲染时的内存随它增长，调高前先估算内存。
+`maxPixels` 限的是输出图片的像素数：`draw_image` 按 `scale`（即截图的 `deviceScaleFactor`）截图，画布的 CSS 像素预算为 `maxPixels ÷ scale²`，截出的 PNG 不超过 `maxPixels`；`draw_animation` 按 1 倍截帧，每帧不超过 `maxPixels`。SVG 的画布超出时等比缩小，窄边到了 16 像素还超的，长边按余下的像素收。HTML 的高由内容定，最高到像素预算除以宽（默认配置下宽 800 的静态图是 1250 像素），再往下的裁掉，结果的 `warnings` 写明原来多高、画了多高；标记把画布撑得比给的宽更宽时，限高按同样的像素预算折低。渲染时的内存随它增长，调高前先估算内存。
+
+`draw_animation` 没给 `duration_seconds` 时录到声明的动画里最晚结束的那个为止：各动画的开始时间加单次时长乘次数，无限循环的按一遍算，不会自己开始的（如 `begin="click"`）不算，照旧受 `animMaxDurationSec` 与 `animMaxFrames` 限制。
 
 `executablePath` 留空时读的 puppeteer 配置来自环境变量 `PUPPETEER_EXECUTABLE_PATH` 或 `.puppeteerrc`。
 

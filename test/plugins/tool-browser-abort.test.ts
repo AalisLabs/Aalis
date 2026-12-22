@@ -101,8 +101,13 @@ const fake = vi.hoisted(() => {
       goto: step('goto', null),
       waitForSelector: step('waitForSelector', null),
       url: () => 'http://example.zz-test/',
-      title: step('title', 'zz'),
-      evaluate: step('evaluate', 'zz-body'),
+      // 标题与正文在隔离环境里取：取正文的带上限
+      mainFrame: () => ({
+        isolatedRealm: () => ({
+          evaluate: (_fn: unknown, max?: number) => (max ? step('evaluate', 'zz-body') : step('title', 'zz'))(),
+        }),
+      }),
+      evaluate: step('evaluate', []),
       bringToFront: step('bringToFront', undefined),
       click: step('click', undefined),
       // 输入逐字经键盘发，一个字一步
@@ -167,6 +172,7 @@ const fake = vi.hoisted(() => {
         if (ctl.contextHangs) await new Promise(() => {});
         const context = { shooting: Promise.resolve() };
         return {
+          on: () => {},
           newPage: async () => {
             await ctl.opening;
             return openPage(browser, context);

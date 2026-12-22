@@ -528,7 +528,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         showInputMessage: !!prompt,
         promptTitle: prompt ? '输入提示' : undefined,
         prompt: prompt ? xmlText(prompt) : undefined,
-        showErrorMessage: !!error,
+        // 拦不拦由它定，规范里缺省不拦；没给出错提示时用 Excel 自带的那句
+        showErrorMessage: true,
         errorTitle: error ? '输入错误' : undefined,
         error: error ? xmlText(error) : undefined,
       };

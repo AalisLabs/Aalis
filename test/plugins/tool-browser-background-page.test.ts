@@ -44,6 +44,8 @@ const PAGE = `<!doctype html><title>zz-page</title><body>
 <button id="plain" onclick="document.title = 'zz-clicked'">plain</button>
 <button id="noopener" onclick="window.open('/landing', '_blank', 'noopener')">noopener</button>
 <a id="blank" href="/landing" target="_blank">blank</a>
+<button id="nested" onclick="const w = window.open(''); w.open('/ping')">nested</button>
+<button id="long" onclick="String.prototype.slice = () => 'x'.repeat(1e6); document.title = '𠮷'.repeat(1e6)">long</button>
 <input id="input" value="zz-old">
 </body>`;
 
@@ -53,6 +55,9 @@ const PAGE = `<!doctype html><title>zz-page</title><body>
  */
 const CALL_LIMIT_MS = 20_000;
 
+/** 新窗口载入的 /ping 每 100 毫秒访问一次 /beat：这是最近一次到达的时刻 */
+let lastBeat = 0;
+
 let server: Server;
 let origin: string;
 let app: App;
@@ -61,6 +66,8 @@ const handlers: Record<string, Handler> = {};
 beforeAll(async () => {
   server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    if (req.url === '/beat') lastBeat = Date.now();
+    if (req.url === '/ping') return res.end("<script>setInterval(() => fetch('/beat'), 100)</script>");
     res.end(req.url === '/landing' ? '<title>zz-landing</title>landing' : PAGE);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -126,6 +133,21 @@ describe('页面被压到后台后的操作按时返回', () => {
     expect(await call('browser_type', { pageId, selector: '#input', text: 'zz-new' })).toEqual({ ok: true });
     expect((await call('browser_click', { pageId, selector: '#noopener' })).ok).toBe(true);
     expect(await call('browser_screenshot', { pageId, selector: '#plain' })).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it('新窗口再开出的窗口也关掉：它里面的脚本不再发请求', async () => {
+    const pageId = await openPage();
+    expect((await call('browser_click', { pageId, selector: '#nested' })).ok).toBe(true);
+    await vi.waitFor(() => expect(Date.now() - lastBeat).toBeGreaterThan(1000), { timeout: 10_000 });
+    expect(await call('browser_click', { pageId, selector: '#plain' })).toMatchObject({
+      ok: true,
+      title: 'zz-clicked',
+    });
+  }, 60_000);
+
+  it('网页改写了内建、给出超长标题：标题照旧按码点截到 300 字', async () => {
+    const pageId = await openPage();
+    expect(await call('browser_click', { pageId, selector: '#long' })).toMatchObject({ title: '𠮷'.repeat(300) });
   }, 60_000);
 
   it('两页上的点击并发，多轮都按时返回', async () => {

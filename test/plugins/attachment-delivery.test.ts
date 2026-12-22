@@ -31,7 +31,7 @@ vi.mock('@aalis/util-chromium', async importOriginal => ({
     on() {},
     close: async () => {},
     process: () => null,
-    createBrowserContext: async () => ({ newPage, close: async () => {} }),
+    createBrowserContext: async () => ({ on() {}, newPage, close: async () => {} }),
   }),
 }));
 const apps: App[] = [];
@@ -45,8 +45,7 @@ const page = () => ({
   on() {},
   goto: async () => {},
   url: () => url,
-  title: async () => 'page',
-  evaluate: async () => 'page',
+  mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async () => 'page' }) }),
   close: vi.fn(async () => {}),
   bringToFront: async () => {},
   screenshot: async () => new Uint8Array([1]),
@@ -217,12 +216,12 @@ it('会话内附件的元数据文件本身不是附件', async () => {
   await call('send_attachment', { kind: 'file', ref: uri });
   expect(outgoing).toEqual([uri]);
 });
-it('导航限制标题长度，点击和提交表单后分别刷新页面信息', async () => {
+it('点击和提交表单后分别刷新页面信息', async () => {
   const { call } = await setup(browser);
   let current = url;
   newPage.mockResolvedValueOnce({
     ...page(),
-    title: async () => (current === url ? '标题'.repeat(151) : '表单'),
+    mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async () => (current === url ? '首页' : '表单') }) }),
     url: () => current,
     click: async () => {
       current = `${url}form`;
@@ -237,7 +236,7 @@ it('导航限制标题长度，点击和提交表单后分别刷新页面信息'
     waitForNetworkIdle: async () => {},
   });
   const { pageId, title } = await call('browser_navigate', { url });
-  expect(title).toBe('标题'.repeat(150));
+  expect(title).toBe('首页');
   expect(await call('browser_click', { pageId, selector: 'a' })).toMatchObject({ url: `${url}form`, title: '表单' });
   expect((await call('browser_type', { pageId, selector: 'input', text: 'sample', submit: true })).ok).toBe(true);
   const shot = await call('browser_screenshot', { pageId });

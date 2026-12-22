@@ -59,7 +59,7 @@ const renders = vi.hoisted(() => ({ png: new Uint8Array(0), frames: [] as Uint8A
 vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => ({
   ...(await importOriginal()),
   OfflineRenderer: class {
-    renderPng = async () => renders.png;
+    renderPng = async () => ({ png: renders.png });
     renderFrames = async () => ({ frames: renders.frames, durationMs: 1000, animationCount: 1 });
     dispose = async () => {};
   } as never,

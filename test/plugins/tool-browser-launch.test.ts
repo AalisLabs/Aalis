@@ -44,8 +44,10 @@ const fake = vi.hoisted(() => {
       on: () => {},
       goto,
       url: () => 'http://example.zz-test/',
-      title: async () => 'zz',
-      evaluate: async () => 'zz-body',
+      // 标题与正文在隔离环境里取：取正文的带上限
+      mainFrame: () => ({
+        isolatedRealm: () => ({ evaluate: async (_fn: unknown, max?: number) => (max ? 'zz-body' : 'zz') }),
+      }),
       close: pageClose,
     };
     return {
@@ -62,7 +64,7 @@ const fake = vi.hoisted(() => {
         state.closed = true;
         return closeResult();
       },
-      createBrowserContext: async () => ({ newPage: async () => page }),
+      createBrowserContext: async () => ({ on: () => {}, newPage: async () => page }),
     };
   });
   return { launch, goto, closeResult, pageClose, instances };

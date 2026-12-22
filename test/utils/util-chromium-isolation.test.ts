@@ -206,7 +206,7 @@ describe('宿主文件取不到（真浏览器）', () => {
   });
 
   it('对照：清单里的同一张图会显示成品红（判据本身有效）', async () => {
-    const png = await makeRenderer().renderPng(
+    const { png } = await makeRenderer().renderPng(
       request('<body style="margin:0"><img src="/s.png" width="100" height="60"></body>', [
         ['https://render.invalid/s.png', { body: MAGENTA_PNG, contentType: 'image/png' }],
       ]),
@@ -215,7 +215,7 @@ describe('宿主文件取不到（真浏览器）', () => {
   }, 30_000);
 
   it('file:/// 与 ../ 相对路径引用的宿主文件：截图里没有、拦截记录里没有完成的 file: 请求', async () => {
-    const png = await makeRenderer().renderPng(request(fileDoc));
+    const { png } = await makeRenderer().renderPng(request(fileDoc));
     expect(magentaPixels(png)).toBe(0);
     const finished = probe.requests.filter(r => r.outcome === 'finished').map(r => r.url);
     expect(finished.filter(u => u.startsWith('file:'))).toEqual([]);
@@ -257,7 +257,7 @@ describe('宿主文件取不到（真浏览器）', () => {
 
 describe('脚本与请求拦截（真浏览器）', () => {
   it('<script> 不执行', async () => {
-    const png = await makeRenderer().renderPng(
+    const { png } = await makeRenderer().renderPng(
       request(
         '<body style="margin:0;background:#fff"><script>document.body.style.background="#ff00ff"</script></body>',
       ),
@@ -267,7 +267,7 @@ describe('脚本与请求拦截（真浏览器）', () => {
 
   it('清单外的 http(s) 子资源一律中止，清单里的精确网址被响应，渲染不会一直阻塞', async () => {
     const started = Date.now();
-    const png = await makeRenderer().renderPng(
+    const { png } = await makeRenderer().renderPng(
       request(
         '<style>body{margin:0}#b{width:50px;height:50px;background:url(http://10.0.0.1/bg.png)}</style>' +
           '<div id="b"></div><img src="http://169.254.169.254/latest/meta-data/">' +
@@ -324,7 +324,7 @@ describe('截图范围（真浏览器）', () => {
   const tall = '<body style="margin:0"><div id="c" style="width:120px;height:5000px;background:#123"></div></body>';
 
   it('viewport：视口大小乘缩放倍率', async () => {
-    const png = await makeRenderer().renderPng({
+    const { png } = await makeRenderer().renderPng({
       ...request(tall),
       viewport: { width: 300, height: 200, deviceScaleFactor: 2 },
     });
@@ -338,13 +338,15 @@ describe('截图范围（真浏览器）', () => {
       viewport: { width: 200, height: 100, deviceScaleFactor: 2 },
       clip: { kind: 'element', selector: '#c', maxHeight: 300 },
     });
-    expect(pngSize(capped)).toEqual({ width: 240, height: 600 });
+    expect(pngSize(capped.png)).toEqual({ width: 240, height: 600 });
+    expect(capped.clippedFrom).toBe(5000);
     const short = await r.renderPng({
       ...request('<body style="margin:0"><div id="c" style="width:80px;height:40px"></div></body>'),
       viewport: { width: 200, height: 600 },
       clip: { kind: 'element', selector: '#c', maxHeight: 300 },
     });
-    expect(pngSize(short)).toEqual({ width: 80, height: 40 });
+    expect(pngSize(short.png)).toEqual({ width: 80, height: 40 });
+    expect(short.clippedFrom).toBeUndefined();
     await expect(
       r.renderPng({ ...request(tall), clip: { kind: 'element', selector: '#missing', maxHeight: 300 } }),
     ).rejects.toThrow('#missing');
@@ -357,12 +359,14 @@ describe('截图范围（真浏览器）', () => {
       viewport: { width: 300, height: 200 },
       clip: { kind: 'page', maxHeight: 400 },
     });
-    expect(pngSize(capped)).toEqual({ width: 300, height: 400 });
+    expect(pngSize(capped.png)).toEqual({ width: 300, height: 400 });
+    expect(capped.clippedFrom).toBe(5000);
     const short = await r.renderPng({
       ...request('<body style="margin:0"><div style="height:250px"></div></body>'),
       viewport: { width: 300, height: 200 },
       clip: { kind: 'page', maxHeight: 400 },
     });
-    expect(pngSize(short)).toEqual({ width: 300, height: 250 });
+    expect(pngSize(short.png)).toEqual({ width: 300, height: 250 });
+    expect(short.clippedFrom).toBeUndefined();
   }, 30_000);
 });

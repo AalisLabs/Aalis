@@ -794,6 +794,34 @@ it('单位换算按分类区分质量与长度，未知单位单独报错', asyn
   expect((await convert('m')).error).toMatch(/单位不兼容/);
   expect((await convert('unknown')).error).toMatch(/未知单位/);
 });
+it.each([
+  [1, 'sqft', 'sqin', 144],
+  [1, 'acre', 'sqft', 43_560],
+  [1, 'sqmi', 'acre', 640],
+  [15, 'mu', 'ha', 1],
+  [1, 'lb', 'oz', 16],
+  [1, 'st', 'lb', 14],
+  [1, 'lb', 'kg', 0.453_592_37],
+  [231, 'gal', 'L', 231 * 3.785_411_784],
+  [1, 'gal', 'qt', 4],
+  [1, 'gal', 'pt', 8],
+  [1, 'gal', 'cup', 16],
+  [1, 'gal', 'floz', 128],
+  [1, 'gal', 'tbsp', 256],
+  [1, 'gal', 'tsp', 768],
+  [1, 'knot', 'kmph', 1.852],
+  [1, 'ly', 'au', (299_792_458 * 31_557_600) / 149_597_870_700],
+  [760, 'torr', 'atm', 1],
+  [1, 'mmHg', 'Pa', 13.5951 * 9.806_65],
+  [144, 'psi', 'Pa', ((0.453_592_37 * 9.806_65) / 0.0254 ** 2) * 144],
+  [1, 'eV', 'J', 1.602_176_634e-19],
+  [1, 'BTU', 'J', (4186.8 * 0.453_592_37 * 5) / 9],
+  [1, 'hp', 'W', 550 * 0.3048 * 0.453_592_37 * 9.806_65],
+  [1, 'PS', 'W', 75 * 9.806_65],
+])('单位换算用定义值：%s %s 换成 %s', async (value, from, to, exact) => {
+  const { result } = await calculate('unit_convert', { value, from, to });
+  expect(Math.abs(Number(result) / exact - 1)).toBeLessThan(1e-14);
+});
 it('重复小数的方差为零，标准化、相关系数与回归无定义', async () => {
   const data = [0.1, 0.1, 0.1];
   const other = [1, 2, 3];

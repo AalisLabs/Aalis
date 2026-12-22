@@ -155,6 +155,12 @@ function cssSize(png: Uint8Array, scale: number): { width: number; height: numbe
   return { width: Math.round(view.getUint32(16) / scale), height: Math.round(view.getUint32(20) / scale) };
 }
 
+/** 内容高过上限、被裁掉一截时写进结果的 warnings，让模型缩短或分几张；没裁的为空 */
+const clipWarnings = (height: number, clippedFrom: number | undefined): string[] =>
+  clippedFrom
+    ? [`内容高 ${clippedFrom}px，超过上限，只画了上面 ${height}px，下面的没有画进去。请缩短内容，或分成几张画。`]
+    : [];
+
 /** 插件名：也是产物在会话附件元信息里记的来历 */
 const NAME = '@aalis/plugin-draw';
 
@@ -235,7 +241,7 @@ function registerDraw(caps: Caps): void {
           '图文卡片/表格/排版类 → 写 HTML 片段+内联 CSS（可内嵌 SVG 图形；不要写 <html>/<body> 外壳）。\n' +
           '**硬约束**：渲染页禁用脚本且拦截全部网络请求——<script> 不会执行，外链图片/字体/CSS 一律加载失败，' +
           '资源只能内联（data: URI）；中文与 emoji 直接可用（回落到系统字体栈）。' +
-          '画布定界：SVG 按 viewBox/width 精确定界；HTML 按 width 参数定宽、内容自动量高。',
+          '画布定界：SVG 按 viewBox/width 精确定界；HTML 按 width 参数定宽、内容自动量高，高过上限的部分裁掉，结果的 warnings 里写明。',
         parameters: {
           type: 'object',
           properties: {
@@ -258,10 +264,10 @@ function registerDraw(caps: Caps): void {
         // 用折算后的 CSS 像素预算让设备像素峰值不超过 maxPixels 的既定内存含义
         const cssPixelBudget = Math.floor(cfg.maxPixels / (cfg.scale * cfg.scale));
         const plan = resolveCanvas(source, args.width as number | undefined, { ...cfg, maxPixels: cssPixelBudget });
-        const png = Buffer.from(
-          await renderer.renderPng(renderRequest(plan, cfg.scale, cssPixelBudget, callCtx.signal)),
-        );
+        const r = await renderer.renderPng(renderRequest(plan, cfg.scale, cssPixelBudget, callCtx.signal));
+        const png = Buffer.from(r.png);
         const { width, height } = cssSize(png, cfg.scale);
+        const warnings = clipWarnings(height, r.clippedFrom);
 
         const uri = await land(callCtx.sessionId, png, 'draw');
         logger.info(`draw_image 渲染完成 mode=${plan.mode} ${width}x${height}@${cfg.scale}x → ${uri}`);
@@ -270,6 +276,7 @@ function registerDraw(caps: Caps): void {
           width,
           height,
           mode: plan.mode,
+          ...(warnings.length > 0 ? { warnings } : {}),
           message: '已渲染并落盘。用 send_attachment({ kind: "image", ref }) 发送到聊天。',
         });
       } catch (err) {
@@ -353,10 +360,9 @@ function registerDraw(caps: Caps): void {
           `draw_animation 渲染完成 mode=${plan.mode} ${width}x${height} ${frames.length}帧@${fps}fps ` +
             `${(gif.byteLength / 1024).toFixed(0)}KB anims=${r.animationCount} → ${uri}`,
         );
-        const warnings =
-          r.animationCount === 0
-            ? ['未检测到任何声明式动画——产物是静态画面的重复帧。动画请用 SMIL 或 CSS @keyframes。']
-            : [];
+        const warnings = clipWarnings(height, r.clippedFrom);
+        if (r.animationCount === 0)
+          warnings.push('未检测到任何声明式动画——产物是静态画面的重复帧。动画请用 SMIL 或 CSS @keyframes。');
         return JSON.stringify({
           ref: uri,
           width,

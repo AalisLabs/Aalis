@@ -8,7 +8,8 @@ interface UnitCategory {
   units: Record<string, { factor: number; label: string }>;
 }
 
-// 温度特殊处理，其他线性换算
+// 温度特殊处理，其他线性换算。系数用定义值，写不成有限小数的写成算式：英寸 0.0254 m、磅 0.45359237 kg、标准重力 9.80665 m/s²，
+// 面积、体积、力与功率的英制单位由它们推出
 const CATEGORIES: Record<string, UnitCategory> = {
   length: {
     label: '长度',
@@ -26,7 +27,7 @@ const CATEGORIES: Record<string, UnitCategory> = {
       in: { factor: 0.0254, label: '英寸' },
       nmi: { factor: 1852, label: '海里' },
       au: { factor: 1.495978707e11, label: '天文单位' },
-      ly: { factor: 9.4607e15, label: '光年' },
+      ly: { factor: 299792458 * 31557600, label: '光年' }, // 光速 × 儒略年
       li: { factor: 500, label: '里' },
       zhang: { factor: 10 / 3, label: '丈' },
       chi: { factor: 1 / 3, label: '尺' },
@@ -41,9 +42,9 @@ const CATEGORIES: Record<string, UnitCategory> = {
       g: { factor: 0.001, label: '克' },
       mg: { factor: 1e-6, label: '毫克' },
       ug: { factor: 1e-9, label: '微克' },
-      lb: { factor: 0.453592, label: '磅' },
-      oz: { factor: 0.0283495, label: '盎司' },
-      st: { factor: 6.35029, label: '英石' },
+      lb: { factor: 0.45359237, label: '磅' },
+      oz: { factor: 0.028349523125, label: '盎司' }, // 1/16 磅
+      st: { factor: 6.35029318, label: '英石' }, // 14 磅
       jin: { factor: 0.5, label: '斤' },
       liang: { factor: 0.05, label: '两' },
     },
@@ -56,11 +57,11 @@ const CATEGORIES: Record<string, UnitCategory> = {
       sqm: { factor: 1, label: '平方米' },
       sqcm: { factor: 1e-4, label: '平方厘米' },
       sqmm: { factor: 1e-6, label: '平方毫米' },
-      sqmi: { factor: 2.59e6, label: '平方英里' },
-      acre: { factor: 4046.86, label: '英亩' },
-      sqft: { factor: 0.0929, label: '平方英尺' },
+      sqmi: { factor: 2589988.110336, label: '平方英里' }, // 640 英亩
+      acre: { factor: 4046.8564224, label: '英亩' }, // 43560 平方英尺
+      sqft: { factor: 0.09290304, label: '平方英尺' }, // 0.3048²
       sqin: { factor: 6.4516e-4, label: '平方英寸' },
-      mu: { factor: 666.667, label: '亩' },
+      mu: { factor: 2000 / 3, label: '亩' }, // 1/15 公顷
     },
   },
   volume: {
@@ -69,13 +70,13 @@ const CATEGORIES: Record<string, UnitCategory> = {
       m3: { factor: 1000, label: '立方米' },
       L: { factor: 1, label: '升' },
       mL: { factor: 0.001, label: '毫升' },
-      gal: { factor: 3.78541, label: '美制加仑' },
-      qt: { factor: 0.946353, label: '夸脱' },
-      pt: { factor: 0.473176, label: '品脱' },
-      cup: { factor: 0.236588, label: '杯' },
-      floz: { factor: 0.0295735, label: '液盎司' },
-      tbsp: { factor: 0.0147868, label: '汤匙' },
-      tsp: { factor: 0.00492892, label: '茶匙' },
+      gal: { factor: 3.785411784, label: '美制加仑' }, // 231 立方英寸，以下各量器依次分它
+      qt: { factor: 0.946352946, label: '夸脱' },
+      pt: { factor: 0.473176473, label: '品脱' },
+      cup: { factor: 0.2365882365, label: '杯' },
+      floz: { factor: 0.0295735295625, label: '液盎司' },
+      tbsp: { factor: 0.01478676478125, label: '汤匙' },
+      tsp: { factor: 0.00492892159375, label: '茶匙' },
       cm3: { factor: 0.001, label: '立方厘米' },
     },
   },
@@ -85,7 +86,7 @@ const CATEGORIES: Record<string, UnitCategory> = {
       mps: { factor: 1, label: '米/秒' },
       kmph: { factor: 1 / 3.6, label: '千米/时' },
       mph: { factor: 0.44704, label: '英里/时' },
-      knot: { factor: 0.514444, label: '节' },
+      knot: { factor: 1852 / 3600, label: '节' }, // 海里每小时
       fps: { factor: 0.3048, label: '英尺/秒' },
       mach: { factor: 343, label: '马赫' },
       c: { factor: 299792458, label: '光速' },
@@ -130,9 +131,9 @@ const CATEGORIES: Record<string, UnitCategory> = {
       MPa: { factor: 1e6, label: '兆帕' },
       bar: { factor: 1e5, label: '巴' },
       atm: { factor: 101325, label: '标准大气压' },
-      psi: { factor: 6894.76, label: '磅/平方英寸' },
-      mmHg: { factor: 133.322, label: '毫米汞柱' },
-      torr: { factor: 133.322, label: '托' },
+      psi: { factor: (0.45359237 * 9.80665) / 0.0254 ** 2, label: '磅/平方英寸' },
+      mmHg: { factor: 133.322387415, label: '毫米汞柱' }, // 汞的密度约定为 13595.1 kg/m³
+      torr: { factor: 101325 / 760, label: '托' }, // 1/760 标准大气压
     },
   },
   energy: {
@@ -144,8 +145,8 @@ const CATEGORIES: Record<string, UnitCategory> = {
       kcal: { factor: 4184, label: '千卡' },
       Wh: { factor: 3600, label: '瓦时' },
       kWh: { factor: 3600000, label: '千瓦时' },
-      eV: { factor: 1.602e-19, label: '电子伏' },
-      BTU: { factor: 1055.06, label: '英热单位' },
+      eV: { factor: 1.602176634e-19, label: '电子伏' }, // 2019 年 SI 的基本电荷
+      BTU: { factor: 1055.05585262, label: '英热单位' }, // 国际蒸汽表：比热 4186.8 J/(kg K)，1 磅升 1 华氏度
     },
   },
   power: {
@@ -154,8 +155,8 @@ const CATEGORIES: Record<string, UnitCategory> = {
       W: { factor: 1, label: '瓦' },
       kW: { factor: 1000, label: '千瓦' },
       MW: { factor: 1e6, label: '兆瓦' },
-      hp: { factor: 745.7, label: '马力' },
-      PS: { factor: 735.499, label: '公制马力' },
+      hp: { factor: 550 * 0.3048 * 0.45359237 * 9.80665, label: '马力' }, // 550 英尺磅力每秒
+      PS: { factor: 75 * 9.80665, label: '公制马力' }, // 75 千克力米每秒
     },
   },
   angle: {

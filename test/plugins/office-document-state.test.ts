@@ -271,6 +271,16 @@ it('数值验证保留实际提供的边界', async () => {
     expect(cell('B1').dataValidation).toMatchObject({ operator, formulae });
   }
 });
+it('数据验证没给出错提示时同样拦下不合规的输入，不写提示的文字；给了的照写', async () => {
+  const { run, sheetXml } = await start();
+  await run('set_validation', { range: 'A1', type: 'whole', min: 1, max: 10 });
+  await run('set_validation', { range: 'B1', type: 'list', values: ['甲'], error: '只能选甲' });
+  await run('save', {});
+  const [bare, custom] = sheetXml().match(/<dataValidation .*?>/g)!;
+  for (const rule of [bare, custom]) expect(rule).toContain('showErrorMessage="1"');
+  expect(bare).not.toMatch(/ error(Title)?=/);
+  expect(custom).toContain(' error="只能选甲"');
+});
 
 it.each([0, 16385])('拒绝超出范围的起始列 %s', async startCol => {
   const { run, cell } = await start();
@@ -738,6 +748,50 @@ it('列表只接受 0 到 4 的整数缩进级别，拒绝的项不写入文档'
   expect(plain.match(/w:val="bullet"/g)).toHaveLength(5);
   expect(ordered).toContain('w:val="%5."');
   expect(doc.match(/<w:ilvl w:val="[04]"/g)).toHaveLength(2);
+});
+
+it('隔了别的内容的有序列表各从 1 起，紧接着添加的接着编号，可以换级别拼出多级列表', async () => {
+  const { run, xml } = await start('doc');
+  const list = (items: string[], level = 0, ordered = true) => run('add_list', { items, level, ordered });
+  await list(['一', '二']);
+  await list(['二之一', '二之二'], 1);
+  await list(['符号'], 2, false);
+  await list(['三']);
+  await run('add_paragraph', { text: '隔一段' });
+  await list(['重新一', '重新二']);
+  await run('add_page_break', {});
+  await list(['符号'], 0, false);
+  await list(['从第二级起'], 1);
+  await run('save', {});
+
+  const numbering = xml(/word\/numbering\.xml$/);
+  // Word 按编号定义（abstractNum）与级别计数，用到上一级时下面各级重新计
+  const counts = new Map<string, number[]>();
+  const numbers = Array.from(
+    xml(/^word\/document\.xml$/).matchAll(/<w:ilvl w:val="(\d)"\/><w:numId w:val="(\d+)"\/>.*?<w:t[^>]*>(.*?)<\/w:t>/g),
+    ([, level, numId, text]) => {
+      const id = numbering.match(new RegExp(`<w:num [^>]*w:numId="${numId}"[^>]*><w:abstractNumId w:val="(\\d+)"`))![1];
+      const count = (counts.get(id) ?? []).slice(0, Number(level) + 1);
+      count[Number(level)] = (count[Number(level)] ?? 0) + 1;
+      counts.set(id, count);
+      const definition = numbering.match(
+        new RegExp(`<w:abstractNum [^>]*w:abstractNumId="${id}".*?</w:abstractNum>`),
+      )![0];
+      return definition.includes('w:val="decimal"') ? `${text} ${count[Number(level)]}` : text;
+    },
+  );
+  expect(numbers).toEqual([
+    '一 1',
+    '二 2',
+    '二之一 1',
+    '二之二 2',
+    '符号',
+    '三 3',
+    '重新一 1',
+    '重新二 2',
+    '符号',
+    '从第二级起 1',
+  ]);
 });
 
 it.each([

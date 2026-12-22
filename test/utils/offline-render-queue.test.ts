@@ -108,7 +108,7 @@ it('排队的渲染已取消时立即释放排队项和关联的输入', async (
   const count = (renderer as unknown as { waiters: unknown[] }).waiters.length;
   closed.resolve();
   await first;
-  expect(await next).toHaveLength(1);
+  expect((await next).png).toHaveLength(1);
   await renderer.dispose();
   expect(results.every(r => r.status === 'rejected')).toBe(true);
   expect(count).toBe(1);

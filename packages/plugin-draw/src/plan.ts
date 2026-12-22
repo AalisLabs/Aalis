@@ -110,11 +110,12 @@ export function resolveCanvas(source: string, requestedWidth: number | undefined
       width = clampInt(reqW ?? caps.defaultWidth, 16, caps.maxWidth);
       height = Math.max(16, Math.round(width * aspect));
     }
-    // 总像素收口：等比缩小
+    // 总像素收口：等比缩小；窄边到了下限 16 的，长边按余下的像素再收
     if (width * height > caps.maxPixels) {
       const k = Math.sqrt(caps.maxPixels / (width * height));
       width = Math.max(16, Math.floor(width * k));
-      height = Math.max(16, Math.floor(height * k));
+      height = Math.max(16, Math.min(Math.floor(height * k), Math.floor(caps.maxPixels / width)));
+      width = Math.min(width, Math.floor(caps.maxPixels / height));
     }
   } else {
     width = clampInt(reqW ?? caps.defaultWidth, 16, caps.maxWidth);
