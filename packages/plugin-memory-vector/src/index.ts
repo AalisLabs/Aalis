@@ -757,16 +757,17 @@ async function run(caps: Caps): Promise<void> {
   // === 按时间戳删除向量（供 plugin-checkpoint 回滚整轮对话使用） ===
   events.use.on('memory:messages-deleted', async data => {
     if (!data.sessionId || data.timestamps.length === 0) return;
-    await (progress ?? (await pendingTracker()))?.deleted(data.sessionId, data.timestamps);
+    const writing = await (progress ?? (await pendingTracker()))?.deleted(data.sessionId, data.timestamps);
     const currentStore = pinned(vectorstore);
     if (!currentStore.deleteByFilter) {
       logger.use.warn('当前向量存储不支持按条件删除，跳过 memory:messages-deleted');
       return;
     }
-    // 一次全发给存储，不等前一条删完：撤销回滚随后放回的消息收录时排在它们后面，不会写进去又被删掉
+    // 一次全发给存储，不等前一条删完，正在写向量的那一条等它写完：撤销回滚随后放回的消息收录时排在它们后面，不会写进去又被删掉
     const counts = await Promise.all(
       data.timestamps.map(async ts => {
         try {
+          await writing?.get(ts);
           return await currentStore.deleteByFilter!({ sessionId: data.sessionId, timestamp: ts });
         } catch (err) {
           logger.use.warn(`按时间戳删除向量失败 (ts=${ts}):`, err);

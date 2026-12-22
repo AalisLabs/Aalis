@@ -2108,6 +2108,42 @@ it('回滚的向量还在一条条删时撤销回滚：放回的收录排在删�
 });
 
 it.each([
+  ['不撤销：写完的那一条也删掉', []],
+  ['写完之前撤销：放回的都不被删掉', ['丙', '乙', '甲']],
+])('回滚的几条里有一条正在写向量，别的当场就删；%s', async (_label, back) => {
+  const { start, mem, contents } = await setup();
+  const w = await start({ concurrency: 10 });
+  await w.live(2, '甲');
+  await w.live(3, '乙');
+  const store = w.host.services.use.get(vectorstore) as Required<VectorStoreService>;
+  const { add } = store;
+  const writing = deferred();
+  const written = deferred();
+  vi.spyOn(store, 'add').mockImplementationOnce(async (...args) => {
+    writing.resolve();
+    await written.promise;
+    return add.apply(store, args);
+  });
+  await mem.saveMessage(sessionId, reply(4, '丙'));
+  void w.bus.emit('message-archive:written', { sessionId, message: reply(4, '丙') });
+  await writing.promise;
+
+  const timestamps = [2, 3, 4];
+  await mem.deleteMessagesByTimestamps(sessionId, timestamps);
+  const rolledBack = w.bus.emit('memory:messages-deleted', { sessionId, timestamps });
+  await vi.waitFor(() => expect(contents()).toEqual([]));
+  if (back.length) {
+    for (const [i, text] of ['甲', '乙', '丙'].entries()) await mem.saveMessage(sessionId, reply(i + 2, text));
+    await w.bus.emit('memory:messages-inserted', { sessionId, timestamps });
+    await vi.waitFor(() => expect(contents().sort()).toEqual(['乙', '甲']));
+  }
+  written.resolve();
+  await rolledBack;
+  await vi.waitFor(async () => expect(await mem.listMetadata('memory-vector-rewrites')).toEqual([]));
+  expect(contents().sort()).toEqual(back);
+});
+
+it.each([
   ['新正文', '停用'],
   ['新正文', '清空'],
   ['新正文', '回滚'],

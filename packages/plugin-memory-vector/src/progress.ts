@@ -468,10 +468,12 @@ export function createProgress(deps: ProgressDeps) {
         return redo(s, ts, true);
       }
     }),
+    /** 撤掉这些位置的收录。交回其中正在写向量的各位置写完的时刻：那几条要等写完再删，别的当场就能删 */
     async deleted(id: string, timestamps: number[]) {
       await ready;
+      const writing = new Map<number, Promise<void>>();
       const s = sessions.get(id);
-      if (!s || signal.aborted) return;
+      if (!s || signal.aborted) return writing;
       s.version++;
       const removed = new Set(timestamps);
       for (const ts of removed) {
@@ -481,7 +483,10 @@ export function createProgress(deps: ProgressDeps) {
         s.pending.delete(ts);
       }
       advance(s);
-      await discard(job => job.session === s && removed.has(job.timestamp));
+      const removing = (job: Job) => job.session === s && removed.has(job.timestamp);
+      for (const job of jobs) if (job.writing && removing(job)) writing.set(job.timestamp, job.work!);
+      void discard(removing);
+      return writing;
     },
     async forget(id: string) {
       await ready;
