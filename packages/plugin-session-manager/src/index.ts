@@ -1514,17 +1514,25 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 回合结束：注销这一轮，记下 lastTurn（被拦下、没有结局的一轮记为 silent；原因与这一轮的事实有才写），结局为 replied 的另记下
-   * 她开口的时间。会话里的最后一轮结束时，仍为 active 的会话（根会话与子会话一样）按这一轮的结局收口：出错为 error，其余为 completed
+   * 回合结束：注销这一轮，记下 lastTurn（原因与这一轮的事实有才写），结局为 replied 的另记下她开口的时间。被拦下、没有结局的一轮记为
+   * silent，上一轮被停下、被打断的不改：没做完的活不因为后来一句没开成轮就算完了。会话里的最后一轮结束时，仍为 active 的会话
+   * （根会话与子会话一样）按这一轮的结局收口：出错为 error，其余为 completed
    */
   endTurn(turnId: string): void {
     const turn = this.turns.get(turnId);
     if (!turn) return;
     this.turns.delete(turnId);
-    const { session, outcome = 'silent', error, origin } = turn;
+    const { session, outcome, error, origin } = turn;
     if (!session || this.sessions.get(turn.sessionId) !== session) return;
     const endedAt = Date.now();
-    session.lastTurn = { outcome, endedAt, ...(error !== undefined && { error }), ...(origin && { origin }) };
+    const last = session.lastTurn?.outcome;
+    if (outcome || (last !== 'aborted' && last !== 'interrupted'))
+      session.lastTurn = {
+        outcome: outcome ?? 'silent',
+        endedAt,
+        ...(error !== undefined && { error }),
+        ...(origin && { origin }),
+      };
     if (outcome === 'replied') session.lastReplyAt = endedAt;
     const settle = session.status === 'active' && !this.hasTurnInFlight(session);
     const status = outcome === 'error' ? 'error' : 'completed';

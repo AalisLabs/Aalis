@@ -16,11 +16,11 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 人设插件的四项按会话设置（人设、额外提示、不用结构化输出、客户端渲染 JSON）：字段写在人设插件的 configSchema 上，人设
 // 服务按调用方给的会话（{ sessionId, platform }）经读取器自己解析，不再由调用方传值。客户端渲染 JSON 有三档：按角色卡、开、关。
-// 回复的结构化解析（agent:reply:before）与回复经不经结构化输出同样按会话取。会话的设置由会话设置的替身给。
+// 回复的结构化解析（agent:reply:before）、回复经不经结构化输出与注入哪些上一轮的状态同样按会话取。会话的设置由会话设置的替身给。
 // ════════════════════════════════════════════════════════════
 
-/** 带结构化输出的卡，clientSide 为卡上的「客户端渲染 JSON」 */
-const formatCard = (name: string, clientSide?: boolean): string =>
+/** 带结构化输出的卡，clientSide 为卡上的「客户端渲染 JSON」，states 为回复之外的字段 */
+const formatCard = (name: string, { clientSide, states = [] }: { clientSide?: boolean; states?: string[] } = {}) =>
   [
     `name: ${name}`,
     'description: d',
@@ -30,6 +30,7 @@ const formatCard = (name: string, clientSide?: boolean): string =>
     '  message:',
     '    description: 回复',
     '    reply: true',
+    ...states.flatMap(state => [`  ${state}:`, '    description: d']),
     '',
   ].join('\n');
 
@@ -42,12 +43,14 @@ afterEach(async () => {
   base = undefined;
 });
 
-async function boot(sessions: Record<string, Record<string, unknown>>) {
+async function boot(sessions: Record<string, Record<string, unknown>>, config: Record<string, unknown> = {}) {
   base = mkdtempSync(join(tmpdir(), 'aalis-persona-fields-'));
   const dir = join(base, 'self', 'persona');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'default.yaml'), formatCard('主卡'));
-  writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', true));
+  writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', { clientSide: true }));
+  writeFileSync(join(dir, 'both.yaml'), formatCard('两项状态的卡', { states: ['mood', 'place'] }));
+  writeFileSync(join(dir, 'mood.yaml'), formatCard('一项状态的卡', { states: ['energy', 'mood'] }));
   writeFileSync(join(dir, 'bare.yaml'), ['name: 无格式卡', 'description: d', 'prompt: 无格式卡 正文', ''].join('\n'));
   app = new App({ logger: silentLogger() });
   provideHostPaths(app, base);
@@ -57,7 +60,7 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
     app.plugins.register(storageLocal),
   ]);
   // 存储已发布再登记 persona：它激活完各张卡都已载入
-  await app.plugins.register(personaPlugin, { timeInjection: false });
+  await app.plugins.register(personaPlugin, { timeInjection: false, ...config });
   expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
   const host = app.bind({ services, hooks });
   const svc = host.services.use.get(persona) as PersonaService;
@@ -67,7 +70,17 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
     await host.hooks.use.run('agent:reply:before', data);
     return data;
   };
-  return { svc, reply };
+  /** 在一轮里取易变上下文，回其中「上一轮的状态」的各项，没有这一段时回 undefined */
+  const lastState = async (sessionId: string) => {
+    let text = '';
+    const message = { content: '<话>', sessionId, platform: 'webui' };
+    await host.hooks.use.run('agent:turn:before', { turnId: 't', sessionId, inputs: [{ message }] }, async () => {
+      text = svc.getVolatilePrompt?.({ sessionId, platform: 'webui' }) ?? '';
+    });
+    const section = text.split('# 你上一轮的状态\n')[1];
+    return section?.split('\n').filter(line => /^\w+: /.test(line));
+  };
+  return { svc, reply, lastState };
 }
 
 describe('字段声明', () => {
@@ -144,5 +157,25 @@ describe('人设服务按会话解析', () => {
     expect((await reply('plainCard', json)).content, '按角色卡：卡上没写，取出回复字段').toBe('你好');
     expect((await reply('cardOff', json)).content, '关：取出回复字段').toBe('你好');
     expect((await reply('forcedOn', json)).content, '开：整串 JSON 留给客户端').toBe(json);
+  });
+
+  it('上一轮的状态按会话此刻的输出格式注入：没有格式就不注入，有格式只写它声明的字段；存着的那份不动', async () => {
+    const sessions: Record<string, Record<string, unknown>> = { s: { persona: 'both' } };
+    const { reply, lastState } = await boot(sessions, { statePersistence: true });
+    await reply('s', '{"message":"好","mood":"开心","place":"家里"}');
+    const saved = ['mood: 开心', 'place: 家里'];
+    expect(await lastState('s')).toEqual(saved);
+    expect(await lastState('other'), '别的会话没有').toBeUndefined();
+
+    sessions.s = { persona: 'bare' };
+    expect(await lastState('s'), '卡没有输出格式').toBeUndefined();
+    sessions.s = { persona: 'both', disableOutputFormat: true };
+    expect(await lastState('s'), '不用结构化输出').toBeUndefined();
+    sessions.s = { persona: 'mood' };
+    expect(await lastState('s'), '只写这张卡声明的').toEqual(['mood: 开心']);
+    sessions.s = { persona: 'default' };
+    expect(await lastState('s'), '这张卡一项也没声明').toBeUndefined();
+    sessions.s = { persona: 'both' };
+    expect(await lastState('s')).toEqual(saved);
   });
 });

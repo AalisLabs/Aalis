@@ -569,6 +569,60 @@ it.each([
   }
 });
 
+const groups = row('groups', {
+  field: {
+    type: 'multiselect',
+    label: '分组',
+    options: [
+      { label: '甲', value: 'a' },
+      { label: '乙', value: 'b' },
+      { label: '丙', value: 'c' },
+    ],
+  },
+  effective: ['c'],
+  source: 'place',
+});
+const box = (name: string) => panel().getByRole<HTMLInputElement>('checkbox', { name });
+const checkedGroups = () => ['甲', '乙', '丙'].filter(name => box(name).checked);
+/** 勾上或去掉一项，等写完、控件又能点 */
+async function toggleGroup(name: string) {
+  const was = box(name).checked;
+  fireEvent.click(box(name));
+  await vi.waitFor(() => expect([box(name).checked, box(name).matches(':disabled')]).toEqual([!was, false]));
+}
+/** 开新会话页，点开继承「丙」的多选，改成只勾「甲」 */
+async function chooseOnlyFirst(at: string | string[]) {
+  app = await renderApp(at, handlers({ 'session/config/layer/get': () => ({ items: [groups], platform: 'webui' }) }));
+  fireEvent.click(await panel().findByText('丙'));
+  await toggleGroup('丙');
+  await toggleGroup('甲');
+}
+
+it('多选恢复继承之后再点开：从继承来的值开始，接着勾的一项加在它上面写进新会话', async () => {
+  await chooseOnlyFirst('/');
+  fireEvent.click(panel().getByRole('button', { name: '恢复继承' }));
+  await vi.waitFor(() => expect(panel().queryByRole('checkbox')).toBeNull());
+  fireEvent.click(panel().getByText('丙'));
+  expect(checkedGroups()).toEqual(['丙']);
+  await toggleGroup('乙');
+  sendText('开场');
+  await vi.waitFor(() => expect(requests('turn/send')).toHaveLength(1));
+  expect(requests('session/config/update')).toMatchObject([{ key: 'groups', value: ['c', 'b'] }]);
+});
+
+it.each([
+  ['点「完成」', () => fireEvent.click(panel().getByRole('button', { name: '完成' }))],
+  ['按 Esc ', () => fireEvent.keyDown(box('甲'), { key: 'Escape' })],
+])('多选%s收起，改过的随换了要建的工作区清掉之后再点开：从继承来的值开始', async (_how, close) => {
+  // 不带工作区与带着默认工作区的键取同一份行，改动各记各的
+  await chooseOnlyFirst(['/', at(HOME_WORKSPACE.key)]);
+  close();
+  expect(panel().queryByRole('checkbox')).toBeNull();
+  app?.back();
+  fireEvent.click(await panel().findByText('丙'));
+  expect(checkedGroups()).toEqual(['丙']);
+});
+
 it('默认工作区列表晚到时，创建期间选中的设置在首发前写入', async () => {
   app = await renderApp('/', {
     'session/config/layer/get': () => ({ items: [plainRow()] }),

@@ -32,6 +32,8 @@ interface BackgroundDeps {
   descendantsOf(info: SessionInfo): SessionInfo[];
   /** 这个会话有没有回合在跑 */
   isRunning(sessionId: string): boolean;
+  /** 发 session:stopping，等监听器做完 */
+  stopping(sessionId: string, below: readonly string[]): Promise<void>;
   /** 推给 watch 了后台任务的连接；没有这样的连接时不调 build */
   notify(build: () => SessionNotificationParams<'background/changed'>): void;
   /** 任务进出：所在会话连同各级父会话推摘要 */
@@ -105,8 +107,8 @@ export function createBackground(deps: BackgroundDeps) {
   }
 
   /**
-   * 全部停止：先停各级子会话在跑的回合并放掉它们排着的输入（经 agent 的 abort，只有排着的追问、没有在跑一轮的子会话同样
-   * 放掉；停下的人 by 是发起的连接身份），再停本会话与各级子会话在跑的后台任务、等它们落定。本会话自己的回合不停。子会话有
+   * 全部停止：先发 session:stopping、等监听器做完，停各级子会话在跑的回合并放掉它们排着的输入（经 agent 的 abort，只有排着的
+   * 追问、没有在跑一轮的子会话同样放掉；停下的人 by 是发起的连接身份），再停本会话与各级子会话在跑的后台任务、等它们落定。本会话自己的回合不停。子会话有
    * 回合在跑、agent 却不在时回 unsupported，什么都不停
    */
   async function stopAll(sessionId: string, by: Identity): Promise<void> {
@@ -115,6 +117,10 @@ export function createBackground(deps: BackgroundDeps) {
     if (!deps.agent.present && below.some(info => deps.isRunning(info.id))) {
       throw failure('unsupported', t('noAgentForSubsessions'));
     }
+    await deps.stopping(
+      sessionId,
+      below.map(info => info.id),
+    );
     if (deps.agent.present) {
       for (const info of below) deps.agent.use.abort(info.id, { queued: true, reason: '全部停止', by });
     }

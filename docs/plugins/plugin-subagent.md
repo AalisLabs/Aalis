@@ -23,7 +23,7 @@ export default definePlugin({
     cronEngine,                                   // 工作流的 cron 与 interval 触发器经它订阅、校验
     services,                                     // 识别会话管理实例，重载时沿用同一实例的活动记录
     sessionManager: optional(sessionManager),
-    agent: optional(agent),                       // 给子会话写模型（assignModel）、停下用完预算与被叫停的回合、空闲通知等它的 idle
+    agent: optional(agent),                       // 给子会话写模型（assignModel）、停下用完预算与被叫停的回合、等对方空闲、交结果与空闲通知给子代理时等它的 idle
     sessionSettings: optional(sessionSettings),   // 建子会话时写下父会话此刻的设置、写子会话的工具分组、按这一轮的人改子会话的设置
     gateway: optional(gateway),                   // 任务与传话经它送达；结果与空闲通知也只有它收
     document: optional(ownHostConfig),            // 「子代理模型」的全局层
@@ -123,16 +123,17 @@ model: <提供者实例 id>/<模型 id>  # 可选
 那一轮的结果交给谁：
 
 1. 发件方在等（`session_send` 的 `wait`、`subagent_wait` 等着它）：交给等的那一方，不发通知。
-2. 否则发件会话没有回合在飞：立即注入一条宿主通知。
-3. 发件会话有回合在飞：攒着，那一轮结束时把同一轮派出的合成一条注入；那一轮里经 `subagent_wait` 取走的不再通知。
+2. 否则发件会话没有回合在飞：立即注入一条宿主通知；它是子代理的等 agent 报它空闲（排着的话先跑完）。
+3. 发件会话有回合在飞：攒着，那一轮结束时照第 2 条把同一轮派出的合成一条注入；那一轮里经 `subagent_wait` 取走的不再通知。
+4. 网关、agent 或会话管理不在（如改了配置、正在重载）：攒着，回来时照第 2 条注入；已经注入、在网关里排到时 agent 不在的也放回来攒着。已经交给 agent、排在别的消息后面时它停下的，随排着的一起放掉：写进聊天记录，不再为它另开一轮。
 
 子代理里不是送达开的一轮（后台任务的结束通知开的、有人直接在子代理会话里说话开的）结束时，结果按同一条规则交给它的父会话，身份随那一轮。发件方不在回合里、也没有等待回复时，插件给消息标上 `oneWay: true`，不交回结果。等待回复的工作流节点照常收结果。
 
-通知：`source` 为 `subagent:result`，`hostNotice` 的种类是 `subagent-result`、`id` 是结束这一轮的会话 id（几个合成一条时用逗号连起来），`text` 是给人看的「<名字>这一轮结束了」；`content` 写给模型：「<名字>（\<id>）这一轮回复了：」接回复原文，或静默、被停下、被打断（带原因，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做）、出错（带原因）、没开这一轮、用完预算；交给父会话的另写「你还有 k 个子代理在跑」。`fromTurn` 是发件那一轮；同一轮派出的几份合成一条时，那一轮里派这几份之间可能有别人的话叠了进来，几次调用的名单与发言者不同，`fromTurn` 的人与发言者按把这几份当成同一轮的几条输入拼（api-authority 的 `originTurnOf`：名单取并集，有一次没有人时没有人；发言者几次相同才有），别的照第一份。通知只在内存里攒着，重启或本插件重载时丢掉；发件会话已删的不发。收件子会话自己刚被停下、整组结果都被停下或没开轮时，插件不发通知。`subagent_stop` 还会单独处理子树内的结果。
+通知：`source` 为 `subagent:result`，`hostNotice` 的种类是 `subagent-result`、`id` 是结束这一轮的会话 id（几个合成一条时用逗号连起来），`text` 是给人看的「<名字>这一轮结束了」；`content` 写给模型：「<名字>（\<id>）这一轮回复了：」接回复原文，或静默、被停下、被打断（带原因，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做；交出时它已经又跑起来、又跑过的写明这一点；会话已删的只写明已删）、出错（带原因）、没开这一轮、用完预算；交给父会话的另写「你还有 k 个子代理在跑」。`fromTurn` 是发件那一轮；同一轮派出的几份合成一条时，那一轮里派这几份之间可能有别人的话叠了进来，几次调用的名单与发言者不同，`fromTurn` 的人与发言者按把这几份当成同一轮的几条输入拼（api-authority 的 `originTurnOf`：名单取并集，有一次没有人时没有人；发言者几次相同才有），别的照第一份。通知只在内存里攒着，重启或本插件重载时丢掉；发件会话已删的不发。注入之后排在别的话后面的，开轮时按那时的实情重写：已经被取走、停下、有了更后来的结局的去掉，一份不剩就不开这一轮。被停下、被打断的一份还攒着时，同一个子代理又有了更后来的结局（没开成一轮的不算；交来了，或经 `subagent_wait`、带 `wait` 的 `session_send` 取走了），先前那份不再发；传给别的会话的各件事各交各的。会话自己把一个子代理停下、删掉时，那一支各级还攒着的没做完的结果，不再发给这个会话，也不在那一支里互相发。攒着的全是被停下、没开轮、被打断的结果时，看收件会话自己最近一轮：它是子代理、那一轮被停下或没开成的，不发；那一轮被打断的（根会话一样）先留着，到它下一轮结束时再发，不抢在 owner 点「继续」之前自己跑起来；别的照发。`subagent_stop` 还会单独处理子树内的结果。
 
 ## 等待（`subagent_wait`）
 
-等到每一个都不忙，或等满 `min(timeout_seconds, maxWaitMs)`；`timeout_seconds` 为 0 时不等。调用被中止时回「调用已中止，不再等」。回 `{ allCompleted, timedOut, subagents: [{ id, name, type, status, result, reason, task }] }`：`status` 忙时为 `active`，否则按最近一轮的结局：回复了与没回复的 `completed`、被停下 `stopped`、被打断 `interrupted` 与出错 `error`（这两种 `reason` 带原因），没开这一轮（被别的插件在 `agent:turn:before` 拦下）的 `none`，与通知里写的一致、不沿用上一轮的结果；从没跑过一轮的取会话状态。最近一轮的结局在那一轮收尾时就记下，等待随即返回，不等会话管理那边的收口。已销毁的回「子代理不存在」。只有最近一轮已回复且当前空闲时，插件才交回这一轮的正文。插件重载、宿主重启之后取会话记着的结果。这一轮在插件停用期间结束的，会话没有记下它的结果，回 `status: completed`、`result: null`，在 `reason` 里说明这一轮已结束、没取到正文，并提示用 `session_get_history` 查看子会话记录。其余没有正文的结果也用 `null`。只撤掉这一轮已取走的通知。长等待按同一截止时刻分段计时。
+等到每一个都不忙，或等满 `min(timeout_seconds, maxWaitMs)`；`timeout_seconds` 为 0 时不等。调用被中止时回「调用已中止，不再等」，本插件停用、重载时当场回错误；会话管理停用、重载时同样当场返回，它不在的回错误，已经回来的照下面回，随它打断的那一轮写 `interrupted`。回 `{ allCompleted, timedOut, subagents: [{ id, name, type, status, result, reason, task }] }`：`status` 忙时为 `active`，否则按最近一轮的结局：回复了与没回复的 `completed`、被停下 `stopped`、被打断 `interrupted` 与出错 `error`（这两种 `reason` 带原因），送去的消息没开成一轮（在网关被挡下、被放掉，或开轮时被别的插件拦下、预算已用完）的 `none`，不沿用上一轮的回复；上一轮是被停下或被打断的，之后的消息没开成一轮（包括排在它后面、随它放掉的）仍报 `stopped` 或 `interrupted`，那条消息的下落看它自己的结果通知；从没跑过一轮的取会话状态。最近一轮的结局在那一轮收尾时就记下，等待随即返回，不等会话管理那边的收口。已销毁的回「子代理不存在」。只有最近一轮已回复且当前空闲时，插件才交回这一轮的正文。插件重载、宿主重启之后取会话记着的结果：开轮时被拦下的，会话记成没回复，这时回 `completed`（上一轮被停下、被打断的，会话记着的仍是那一轮，照报）；在网关被挡下、被放掉的不经会话的回合，会话记着的仍是上一轮的，这时回上一轮的结局与正文。这一轮在插件停用期间结束的，会话没有记下它的结果，回 `status: completed`、`result: null`，在 `reason` 里说明这一轮已结束、没取到正文，并提示用 `session_get_history` 查看子会话记录。其余没有正文的结果也用 `null`。只撤掉这一轮已取走的通知。长等待按同一截止时刻分段计时。
 
 ## 会话之间传话
 
@@ -140,7 +141,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 解析出目标后交读与操作两项判定（`approveFor([accessOf(sessionManager, 调用所在会话, 目标, 'read'), accessOf(sessionManager, 调用所在会话, 目标, 'operate')])`，见 [api-session-manager](../api/api-session-manager.md#对别的会话做事)；往对方会话里送消息、在那边开一轮是操作，对方那一轮的回复交回本会话是读，工具声明 `touches: ['session:read', 'session:operate']`）：判不出来历的拒；同一棵会话树（父会话、子代理、兄弟）与同一个场所的在范围内；别的场所的会话操作在范围外，「能读到的会话」里的群也一样。范围内 1 级、不确认；范围外只限 owner、要确认。之后再看网关、传话链与目标是子代理时的预算与并发。
 
-`wait` 为 true 时等对方那一轮的结果作为工具结果回 `{ to, outcome, reply }`（出错与被打断另带 `reason`），等满 `maxWaitMs` 还没结束回 `{ to, timedOut: true, state }`，之后的结果按没人等以通知交回；不带 `wait` 时立即回 `{ sent: true, to }`。发进聊天窗口里的会话时，她在那里的回复照常发进那个窗口，同时交回发件方。
+`wait` 为 true 时等对方那一轮的结果作为工具结果回 `{ to, outcome, reply }`（出错与被打断另带 `reason`），等满 `maxWaitMs` 还没结束回 `{ to, timedOut: true, state }`，之后的结果按没人等以通知交回；等着时本插件停用、重载的当场回错误，对方那一轮照常跑完，结果不再送来；不带 `wait` 时立即回 `{ sent: true, to }`。发进聊天窗口里的会话时，她在那里的回复照常发进那个窗口，同时交回发件方。
 
 传话链：发件那一轮的 `fromTurn` 一层层往里数的层数（人亲手发来的一轮是 0）。送进去的一轮比发件那一轮多一层，结果通知带着发件那一轮，所以一来一回多一层；在同一轮里用 `wait` 等结果不加层。链长达到 `maxHops` 时 `session_send` 与 `subagent_create` 回「传话链已有 N 层，停下等人来」：两个会话互相传话、彼此在范围内或会话开了免确认时没有人拦，会一直跑下去。
 
@@ -148,15 +149,15 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 停下子代理（`subagent_stop`）
 
-停一个直接子代理连同它下面各级：经 agent 的 `abort` 停掉在跑的回合、放掉排着的消息。仍在网关里的送达开轮时立即叫停；刚开轮、还卡在别的插件的开轮钩子里的也停得下。插件同时停掉在跑的后台任务，撤掉它们订的空闲通知，最多等 3 秒。会话与对话记录留着，之后照常能用 `session_send` 叫它接着做。谁的一轮都能停、不确认，与停本会话的后台任务（执行器的 `background_stop`）同一规则，回执因此只有 `{ id, name, status, message }`，不带任务与结果。子树内在途的送达和回合因本次停止而中止或没开轮时，插件不向叫停的会话或子树内任何一级发这份通知，即使收件会话已经空闲或结果晚于停止回执到达。已暂存的正常结果和停止期间交回的正常回复照常通知。3 秒后仍有回合、送达或后台任务在跑时，回执写 `active` 和「还没停下」。后台任务被停下时没有完成通知。有回合或送达在跑而 agent 不在时回错误，什么都不停。
+停一个直接子代理连同它下面各级：经 agent 的 `abort` 停掉在跑的回合、放掉排着的消息。仍在网关里的送达开轮时立即叫停；刚开轮、还卡在别的插件的开轮钩子里的也停得下。插件同时停掉在跑的后台任务，撤掉它们订的空闲通知，最多等 3 秒。会话与对话记录留着，之后照常能用 `session_send` 叫它接着做。谁的一轮都能停、不确认，与停本会话的后台任务（执行器的 `background_stop`）同一规则，回执因此只有 `{ id, name, status, message }`，不带任务与结果。子树内在途的送达和回合因本次停止而中止或没开轮时，插件不向叫停的会话或子树内任何一级发这份通知，即使收件会话已经空闲或结果晚于停止回执到达。已暂存的正常结果和停止期间交回的正常回复照常通知。后台页的「全部停止」（会话管理的 `session:stopping` 事件）停一个会话下面的各级时照同一规则：撤掉它们订的空闲通知，没做完的不再告诉这个会话与它们彼此。3 秒后仍有回合、送达或后台任务在跑时，回执写 `active` 和「还没停下」。后台任务被停下时没有完成通知。有回合或送达在跑而 agent 不在时回错误，什么都不停。
 
 ## 列会话（`session_list`）
 
-列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断、`none` 没开这一轮），没跑过一轮的没有。不带内容。
+列调用所在会话树里的全部会话，加读的判定判得出来历、在范围内（判定的 `inRange`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`，空闲的带 `last`：最近一轮怎么结束的（`completed` 做完、`stopped` 被停下、`error` 出错、`interrupted` 被打断、`none` 没开这一轮，插件重载、宿主重启之后按会话记着的写，见「等待」），没跑过一轮的没有。不带内容。
 
 ## 空闲通知（`session_notify_idle`）
 
-目标按 `session_send` 的写法寻址，过读的判定（工具声明 `touches: ['session:read']`）：判不出来历的拒，同一棵会话树与同一个场所的在范围内，别的场所的按调用所在会话的「能读到的会话」给范围内外（只认群这类多方的，一对一窗口与 owner 的面在范围外）。目标此刻没有回合在飞、也没有发给它还没落定的送达（消息已送出、对方的一轮还没开起来的那段时间算忙）时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（发给它的送达都落定、没有回合在飞之后，agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（\<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。工作流的锚会话不跑回合，在里面调回错误。
+目标按 `session_send` 的写法寻址，过读的判定（工具声明 `touches: ['session:read']`）：判不出来历的拒，同一棵会话树与同一个场所的在范围内，别的场所的按调用所在会话的「能读到的会话」给范围内外（只认群这类多方的，一对一窗口与 owner 的面在范围外）。目标此刻没有回合在飞、也没有发给它还没落定的送达（消息已送出、对方的一轮还没开起来的那段时间算忙）时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（发给它的送达都落定、没有回合在飞之后，agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（\<id>）空闲下来了。」，开轮时对方又在忙的写「空闲下来过，现在又在忙。」，对方正在删的不发，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；对方还没空闲时再订一次，仍是那一份。注入的时机与结果通知相同：订阅的会话自己有回合在飞时等那一轮结束，是子代理的等 agent 报它空闲，网关、agent 或会话管理不在时等它们回来。它是子代理、最近一轮被停下的不注入；最近一轮被打断的（根会话一样）留到它下一轮结束时注入。同时攒着别的子代理做完的结果、反正要为它开一轮的，都随那一轮注入。订阅的会话或目标删了、订阅的会话被停下时撤，已经注入、还排着的一样，开轮时按那时写，撤了的不开这一轮；只在内存里，重启或本插件重载时丢掉。工作流的锚会话不跑回合，在里面调回错误。
 
 ## 子会话不带人设
 
@@ -217,7 +218,7 @@ nodes:
 
 启用的定义 `cron`、`interval`、`once` 写错的，定义时报错、不保存，写明原因：`cron` 的表达式交 `cron-engine` 校验；`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数（超过 2^31-1 毫秒的间隔会溢出成每毫秒触发一次）；`once` 的 `runAt` 解析不了。停用的定义不挂触发器、不校验，启用时再校验。定义目录里已有的照常载入，文件不改；启用着的、触发器写错的（含下面订阅不可作触发源的事件的）不挂触发器，记一条警告。
 
-`event` 触发器不接受负载带会话内容（会话 id、平台、正文等）的事件：消息与回复（`inbound:message`、`inbound:message:archived`、`assistant:message:archived`、`message-archive:written`、`outbound:message`、`outbound:delivered`、`outbound:stream`），工具调用的参数、结果与输出（`tool:execute`、`tool:output`、`background:changed`），审批（`approval:created`、`approval:settled`），附件的识别结果（`media:processed`），待办（`todo:updated`），会话档案（`session:created`、`session:updated`、`session:completed`），会话的活动（`token:usage`、`token:request`、`agent:queue`、`checkpoint:changed`、`llm:usage`、`gateway:phase:done`、`memory:messages-deleted`、`memory:messages-rewritten`、`memory:messages-inserted`、`history:changed`、`session:step`、`session:deleted`）。工作流按定义者的身份运行，事件参数插值进节点时，内容里不可信的部分就以定义者的身份下达，转发到别的会话还会造成跨会话泄露；单是会话 id 也让订阅者看出别人的私聊在活动。定义订阅这些事件的工作流时报错、不保存。这里只列第一方声明的事件；第三方插件声明的事件照常可以订阅，由定义工作流的人按插件的说明自己判断。
+`event` 触发器不接受负载带会话内容（会话 id、平台、正文等）的事件：消息与回复（`inbound:message`、`inbound:message:archived`、`assistant:message:archived`、`message-archive:written`、`outbound:message`、`outbound:delivered`、`outbound:stream`），工具调用的参数、结果与输出（`tool:execute`、`tool:output`、`background:changed`），审批（`approval:created`、`approval:settled`），附件的识别结果（`media:processed`），待办（`todo:updated`），会话档案（`session:created`、`session:updated`、`session:completed`），会话的活动（`token:usage`、`token:request`、`agent:queue`、`checkpoint:changed`、`llm:usage`、`gateway:phase:done`、`memory:messages-deleted`、`memory:messages-rewritten`、`memory:messages-inserted`、`history:changed`、`session:step`、`session:stopping`、`session:deleted`）。工作流按定义者的身份运行，事件参数插值进节点时，内容里不可信的部分就以定义者的身份下达，转发到别的会话还会造成跨会话泄露；单是会话 id 也让订阅者看出别人的私聊在活动。定义订阅这些事件的工作流时报错、不保存。这里只列第一方声明的事件；第三方插件声明的事件照常可以订阅，由定义工作流的人按插件的说明自己判断。
 
 工作流可以订阅 `scheduler:job:start`、`scheduler:job:done`。不写 `filter` 或给空对象时，任一任务的相应事件都会触发工作流。事件参数是任务名字符串，非空的对象过滤器不会匹配。要按时间运行工作流，用工作流自己的 `cron`、`interval` 或 `once`。
 
@@ -238,7 +239,7 @@ nodes:
 
 每个工作流一个锚会话：根会话，经会话管理的 `createSession` 建（没有出生平台与创建来源，场所是默认工作区），`name` 是工作流 id，`title` 是工作流的 `name`（没写时是 id），记录上 `metadata.subagent.workflow` 记工作流 id。第一次要用时建，之后按记录上的标记找，找不到（被删了）就再建。锚会话不跑回合，只当节点的发件方与节点子代理的父会话：交给它的结果通知不注入，只记一条日志；在锚会话里订阅空闲通知（工作流的 `tool` 节点调 `session_notify_idle`）回错误。owner 可以在 WebUI 里改锚会话的设置（档位、工具分组、子代理模型等），之后建的节点子代理随设置写下。删掉工作流时连同它的锚会话与下面的节点子代理一起删；激活时删掉指向已不存在的工作流的锚会话（会话管理那时在才删）。会话管理不在时 `tool`、`send-message`、`agent` 节点失败。
 
-- `agent` 节点没写 `sessionId`：在锚会话下建一个节点子代理，走「建子代理」的同一流程与检查（类型、层数、传话链、预算），名字 `<节点 id>-<序号>`，记录上 `metadata.subagent.run` 记运行 id，任务就是指令。锚会话这棵树里忙的子代理已到 `maxConcurrent` 时排队等名额，同一棵树先到先得，运行被取消时不再等。节点子代理与别的子代理一样闲置满 `idleDeleteHours` 后销毁，节点做了什么在它的会话里。
+- `agent` 节点没写 `sessionId`：在锚会话下建一个节点子代理，走「建子代理」的同一流程与检查（类型、层数、传话链、预算），名字 `<节点 id>-<序号>`，记录上 `metadata.subagent.run` 记运行 id，任务就是指令。锚会话这棵树里忙的子代理已到 `maxConcurrent` 时排队等名额，同一棵树先到先得，运行被取消时不再等，会话管理停用或重载时当场失败。节点子代理与别的子代理一样闲置满 `idleDeleteHours` 后销毁，节点做了什么在它的会话里。
 - `agent` 节点写了 `sessionId`：送进那个已有会话、等那一轮的结果。指向发起这次运行的会话（经 `workflow_run` 调用时，那一轮在等这次运行）时立即失败。
 - `send-message`：送进那个会话，不等。正文写成指令的也不执行。
 - `tool`：在锚会话里调：工具调用上下文的 `sessionId` 是锚会话，`people` 是运行身份，不带 `inbound`，没有会话选的工具（不过分组与开关的闸）；工具的门槛与确认照常按运行身份判，节点出不了审批卡，要确认的被拒（owner 关掉了确认、碰的又都在范围内的，或锚会话开了免确认的除外）。

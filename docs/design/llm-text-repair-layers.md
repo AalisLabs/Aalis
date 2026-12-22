@@ -53,7 +53,7 @@ LLM API 响应存在两类常见的「脏输出」问题，需要在不同的系
 | 函数 | 用途 | 设计约束 |
 |---|---|---|
 | `stripLeakedSpecialTokens` | 剥离 DSML 等泄漏的特殊 token 标记（`[｜\|]+ ... DSML ...` 等） | 不返回 ToolCall[]；不 import 业务类型 |
-| `fixGfmTables` | 修复 GFM 表格分隔行与表头列数不一致 | 跳过代码块，仅修正明确错误 |
+| `fixGfmTables` | 修复 GFM 表格分隔行与表头列数不一致 | 跳过围栏代码块，仅修正明确错误：列数按渲染器的数法，对得上的不改 |
 
 **设计约束**：该包不能依赖 `@aalis/schema-message` 等业务包，以便在 webui 客户端（browser bundle）中也能使用。返回类型只能是 `string` 或 `{ string, boolean }`。
 

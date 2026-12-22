@@ -26,7 +26,7 @@ export default defineLocale<Source>()({
   maxHopsDescription:
     'A message and its result notification count as one hop together. Waiting for the result in the same turn adds no hops. At the limit, sessions stop forwarding messages until a person speaks.',
   resultNotice: '{names, list} finished a turn',
-  idleNotice: '{name} is idle now',
+  idleNotice: '{name} became idle',
   typeInvalidTitle: 'Subagent type {file} was not loaded',
   typeInvalidDetail: 'Fix this file; it is reread automatically once saved. Reason: {reason}',
   typeBadName: 'The name may only contain letters, digits, underscores and hyphens',

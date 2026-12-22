@@ -64,7 +64,6 @@ it('插件停着时开始的一轮，启用后算在跑：不按上一次结束�
       expect(h.sm.getSession(child.id)?.id).toBe(child.id);
     },
   });
-  h.idles.get(child.id)?.();
   await vi.advanceTimersByTimeAsync(hour - 1);
   expect(h.sm.getSession(child.id)?.id).toBe(child.id);
   await vi.advanceTimersByTimeAsync(2);
@@ -79,7 +78,6 @@ it('卸载后不应从旧订阅向会话注入通知', async () => {
       await app.plugins.unload(subagent.name);
     },
   });
-  h.idles.get(child.id)?.();
   await h.tick();
   expect(h.notices.map(m => m.source)).not.toContain('subagent:idle');
 });
@@ -1272,13 +1270,13 @@ it('送达被放掉时，另一个回合仍在跑的子代理继续占名额', a
   });
 });
 
-it('停下一个子代理只撤下这次叫停的结果，先前与其他子代理的中止仍通知', async () => {
+it('停下一个子代理只撤下它没做完的结果，它先前做完的与其他子代理的中止仍通知', async () => {
   const { h, root, call } = await setup();
   const first = await call('subagent_create', { task: '整理' });
   const other = await call('subagent_create', { task: '查找' });
   await h.turn(root.id, 'replied', {
     during: async () => {
-      await h.deliveryTurn('aborted');
+      await h.deliveryTurn('replied', { reply: '做完一件' });
       await call('session_send', { to: first.id, message: '接着做' });
       const stop = call('subagent_stop', { id: first.id });
       await h.tick();

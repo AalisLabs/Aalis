@@ -2274,6 +2274,33 @@ it('多选写到全局，前一次写入成功、会话行还在刷新时，继�
   expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: ['x', 'y'] });
 });
 
+/** 点开「标签」这一行，回勾着的几项 */
+const reopenTags = () => {
+  fireEvent.click(screen.getByText('标签'));
+  return screen.queryAllByRole('checkbox', { checked: true }).map(box => box.parentElement?.textContent);
+};
+
+it('多选写进去了、这一行的新值还在路上时收起再点开：仍从刚保存的值接着勾', async () => {
+  const field = await startGlobalTags([tagA, { value: 'y', label: '乙' }]);
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/update', { items: [{ ...field, effective: ['x'] }] }));
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  expect(reopenTags()).toEqual(['甲']);
+  fireEvent.click(screen.getByRole('checkbox', { name: '乙' }));
+  expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: ['x', 'y'] });
+});
+
+it('多选勾过一项之后恢复默认，这一行的新值还在路上时再点开：不再是恢复之前勾的', async () => {
+  const field = await startGlobalTags([tagA]);
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/update', { items: [{ ...field, effective: ['x'] }] }));
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+  expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: null });
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/update', { items: [{ ...field, effective: [] }] }));
+  expect(reopenTags()).toEqual([]);
+});
+
 it('先后请求打开两个标签，前一个先回来，最终应停在后点的标签', async () => {
   const first = deferred<unknown>();
   const last = deferred<unknown>();

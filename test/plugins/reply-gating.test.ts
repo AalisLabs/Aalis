@@ -2,7 +2,7 @@ import { gateway } from '@aalis/api-gateway';
 import { storage } from '@aalis/api-storage';
 import { App, provide } from '@aalis/core';
 import type { IncomingMessage } from '@aalis/schema-message';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type FlowControlService, flowControl } from '../../packages/api-flow-control/src/index.js';
@@ -1316,6 +1316,61 @@ describe('闲置触发', () => {
     await h.send(groupMsg('20001', '随便聊聊')); // idle 于 t=60s、180s、300s、420s（封顶 2 分钟）
     await advance(7 * 60_000 + 1_000);
     expect(h.idles()).toHaveLength(4);
+  });
+
+  // 计时器的时长超过 2147483647 毫秒（约 24.8 天）时按 1 毫秒算
+  const MONTH = 30 * 24 * 60;
+  const DAYS = 24 * 60 * 60_000;
+
+  it.each<[string, SetupOptions, number]>([
+    [
+      'session 档 fixed，写进插件配置：按默认的 180 分钟',
+      { trigger: sessionIdle('fixed', { idleTriggerMinutes: MONTH }) },
+      180,
+    ],
+    [
+      'session 档 exponential，退避上限写成一个月：上限按默认的一天',
+      { trigger: sessionIdle('exponential', { idleTriggerMinutes: 2 * 24 * 60, idleTriggerMaxMinutes: MONTH }) },
+      1440,
+    ],
+    [
+      'platform 档 fixed：按默认',
+      { trigger: { idleTriggerScope: 'platform', idleTriggerStrategy: 'fixed', idleTriggerMinutes: MONTH } },
+      180,
+    ],
+    ['platform 档 all-quiet：按默认', { trigger: { idleTriggerScope: 'platform', idleTriggerMinutes: MONTH } }, 180],
+    [
+      '只在一个会话上写：按插件配置里的',
+      {
+        trigger: sessionIdle('fixed', { idleTriggerMinutes: 5 }),
+        sessions: { [sid('20001')]: { idleTriggerMinutes: MONTH } },
+      },
+      5,
+    ],
+  ])('闲置分钟写成一个月（超过上限）不会马上开口。%s', async (_name, opts, minutes) => {
+    const h = await setup(opts);
+    await h.send(groupMsg('20001', '随便聊聊'));
+    await advance(1_000);
+    expect(h.idles()).toHaveLength(0);
+    await advance(minutes * 60_000 - 1_001);
+    expect(h.idles()).toHaveLength(0);
+    await advance(2);
+    expect(h.idles()).toHaveLength(1);
+  });
+
+  it.each([
+    0,
+    1 - Number.EPSILON,
+  ])('闲置分钟写成上限 28800（20 天）、开着抖动：等足 18 到 22 天才开口（随机数 %d）', async random => {
+    vi.spyOn(Math, 'random').mockReturnValue(random);
+    onTestFinished(() => void vi.restoreAllMocks());
+    const h = await setup({ trigger: sessionIdle('fixed', { idleTriggerMinutes: 28_800, idleTriggerJitter: true }) });
+    await h.send(groupMsg('20001', '随便聊聊'));
+    const due = (random === 0 ? 18 : 22) * DAYS;
+    await advance(due - 1_000);
+    expect(h.idles()).toHaveLength(0);
+    await advance(2_000);
+    expect(h.idles()).toHaveLength(1);
   });
 
   it('platform 档：agent 真实回复记为活动，下一轮不选刚回复过的会话', async () => {

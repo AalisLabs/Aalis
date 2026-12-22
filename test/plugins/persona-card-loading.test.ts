@@ -9,7 +9,7 @@ import { createBotNames } from '../../packages/api-trigger/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
-import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -187,25 +187,83 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     expect(names(['别名'], { sessionId: 's', platform: 'onebot' })).toEqual(['别名', '小N']);
   });
 
+  /** 收 warn，回各条的正文 */
+  const collectWarnings = () => {
+    const logHub = new LogHub();
+    const warnings: string[] = [];
+    logHub.onEntry(e => void (e.level === 'warn' && warnings.push(e.message)));
+    return { logHub, warnings };
+  };
+
   it('nick_name 写成单个字符串按一个昵称取、不拆成单字；列表各项去空白、滤掉非字符串与空串；留空不告警；其它类型忽略并记 warn', async () => {
     writeCard('default.yaml', 'name: Main\nnick_name: 小明同学\ndescription: m\nprompt: m\n');
     writeCard('b.yaml', "name: Bob\nnick_name: [' 阿B ', '', '  ', 233, 阿波]\ndescription: b\nprompt: b\n");
     writeCard('c.yaml', 'name: Cat\nnick_name: {a: 1}\ndescription: c\nprompt: c\n');
     writeCard('d.yaml', 'name: Dan\nnick_name:\ndescription: d\nprompt: d\n');
-    const logHub = new LogHub();
-    const logs: LogEntry[] = [];
-    logHub.onEntry(e => logs.push(e));
+    const { logHub, warnings } = collectWarnings();
     const svc = await boot(true, { logHub });
     expect(svc.getNickNames?.()).toEqual(['小明同学']);
     expect(svc.getNickNames?.(as('b'))).toEqual(['阿B', '阿波']);
     expect(svc.getNickNames?.(as('c'))).toEqual([]);
     expect(svc.getNickNames?.(as('d')), '留空（null）与不写相同').toEqual([]);
-    const warns = logs.filter(e => e.level === 'warn').map(e => e.message);
-    expect(warns.some(m => m.includes('nick_name 应为字符串列表') && m.includes('c.yaml'))).toBe(true);
+    expect(warnings.some(m => m.includes('nick_name 应为字符串列表') && m.includes('c.yaml'))).toBe(true);
     expect(
-      warns.filter(m => m.includes('nick_name')).every(m => m.includes('c.yaml')),
+      warnings.filter(m => m.includes('nick_name')).every(m => m.includes('c.yaml')),
       '只有 c 卡告警',
     ).toBe(true);
+  });
+
+  it('字段类型写错：只有那几个字段按没写处理，各记一条 warn 写明文件与字段名；留空与不写相同，不告警', async () => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    writeCard(
+      'a.yaml',
+      'name: 1024\ndescription: [d]\nprompt: a 正文\ntraits: 友善\noutputFormat: 回复\nnick_name: [小A]\n',
+    );
+    writeCard('b.yaml', `${formatCard('Bob', 'msg')}outputFormatPrompt: 5\ntraits: [友善, 233]\n`);
+    writeCard('c.yaml', 'name: Cat\nprompt: {p: 1}\noutputFormat: [msg]\n');
+    writeCard('d.yaml', 'name:\ndescription:\nprompt:\ntraits:\noutputFormat:\noutputFormatPrompt:\n');
+    const { logHub, warnings } = collectWarnings();
+    const svc = await boot(true, { logHub });
+
+    expect([svc.getPersonaName(as('a')), svc.getNickNames?.(as('a'))]).toEqual(['', ['小A']]);
+    expect(svc.getSystemPrompt(as('a'))).toBe('a 正文');
+    const promptB = svc.getSystemPrompt(as('b'));
+    expect(promptB).toContain('# 输出格式（必须严格遵守）');
+    expect(promptB).not.toContain('性格特点');
+    expect(svc.getSystemPrompt(as('c'))).toBe('你的名字是 Cat。');
+    expect(svc.getSystemPrompt(as('d'))).toBe('');
+    const ignored = (field: string, expected: string, card: string) =>
+      `角色卡的 ${field} 应为${expected}，已忽略：self:/persona/${card}.yaml`;
+    expect(warnings.sort()).toEqual(
+      [
+        ignored('name', '字符串', 'a'),
+        ignored('description', '字符串', 'a'),
+        ignored('traits', '字符串列表', 'a'),
+        ignored('outputFormat', '对象', 'a'),
+        ignored('traits', '字符串列表', 'b'),
+        ignored('outputFormatPrompt', '字符串', 'b'),
+        ignored('prompt', '字符串', 'c'),
+        ignored('outputFormat', '对象', 'c'),
+      ].sort(),
+    );
+  });
+
+  it('outputFormat 里某一个字段写得不是对象（含留空）：只少这一个字段并告警，主卡与别的卡都照样用', async () => {
+    const card = (name: string) => `${formatCard(name, 'msg')}  mood:\n  place: 所在的地方\n`;
+    writeCard('default.yaml', card('Main'));
+    writeCard('b.yaml', card('Bob'));
+    const { logHub, warnings } = collectWarnings();
+    const svc = await boot(true, { logHub });
+
+    for (const id of ['<没设人设的会话>', 'b']) {
+      const prompt = svc.getSystemPrompt({ sessionId: id });
+      expect(prompt).toContain('{\n  "msg": "..."\n}');
+      expect(await reply(id, '{"msg":"好"}')).toBe('好');
+    }
+    expect(warnings.filter(message => message.includes('/b.yaml'))).toEqual([
+      '角色卡的 outputFormat.mood 应为对象，已忽略：self:/persona/b.yaml',
+      '角色卡的 outputFormat.place 应为对象，已忽略：self:/persona/b.yaml',
+    ]);
   });
 
   it('热改非主卡的 outputFormat：重扫后提示词与回复字段都换成新的', async () => {

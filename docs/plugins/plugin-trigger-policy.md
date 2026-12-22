@@ -129,13 +129,15 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 | `scoreDecayMinutes` | number | `0` | 评分衰减分钟（0=不衰减） |
 | `idleTriggerScope` | select | `'off'` | 闲置触发范围 |
 | `idleTriggerStrategy` | select | `'all-quiet'` | 闲置触发策略（platform 档） |
-| `idleTriggerMinutes` | number | `180` | 闲置触发分钟 |
+| `idleTriggerMinutes` | number | `180` | 闲置触发分钟，最大 28800（20 天） |
 | `idleTriggerStyle` | select | `'exponential'` | 闲置触发风格（session 档） |
-| `idleTriggerMaxMinutes` | number | `1440` | 闲置触发上限分钟 |
+| `idleTriggerMaxMinutes` | number | `1440` | 闲置触发上限分钟（`exponential` 的退避最长到多少），最大 28800（20 天） |
 | `idleTriggerJitter` | boolean | `true` | 闲置触发抖动（±10%，不低于 60 秒） |
 | `idleTriggerPrompt` | string | `''` | 闲置触发系统提示（留空用内置提示） |
 
 除 `idleTriggerStrategy` 外都是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），只适用于房间，只有 owner 能改：全局层是这里的插件配置，另可按平台档、平台类型档、群（场所）与单个会话设，例如只给某个群设别的禁言关键词或固定间隔。每条消息按会话现读，改了不重载插件，下一条消息起生效。会话设置不在场时只取插件配置里的值。
+
+两个闲置分钟的上限来自计时器能表示的最长时长（约 24.8 天），留出了抖动的余量。写得更大时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理，取上面一层的值；在界面上写不进去。
 
 ## 状态清理
 

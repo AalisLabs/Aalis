@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
@@ -14,6 +15,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { startSettings } from '../fixtures/session-settings.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // session_list 列本会话树里的全部会话，加在范围内的别的根会话（owner 列判得出来历的全部；判不出来历的谁都不列），
@@ -126,7 +128,9 @@ describe('session_notify_idle', () => {
   it('对方此刻空闲：回 idle，不订阅', async () => {
     const { hub } = await setup();
     expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ idle: true });
-    expect(hub.idles.size).toBe(0);
+    await hub.turn(ROOM_B, 'replied');
+    await hub.tick();
+    expect(hub.notices).toEqual([]);
   });
 
   it('对方在跑一轮：订阅，空闲时注入一条只说空闲了的通知，身份是订阅那一轮；一次性', async () => {
@@ -138,19 +142,17 @@ describe('session_notify_idle', () => {
       },
     });
     expect(reply).toEqual({ subscribed: true });
-    expect(hub.notices).toEqual([]);
-    hub.idles.get(ROOM_B)?.();
     await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
     expect(hub.notices[0]).toMatchObject({
       sessionId: ROOM,
       platform: 'onebot',
       source: 'subagent:idle',
-      content: `群二（${ROOM_B}）现在空闲。`,
+      content: `群二（${ROOM_B}）空闲下来了。`,
       fromTurn: HAND,
       hostNotice: { kind: 'session-idle', id: ROOM_B },
     });
-    expect(toSource(hub.notices[0].hostNotice?.text)).toBe('群二现在空闲');
-    hub.idles.get(ROOM_B)?.();
+    expect(toSource(hub.notices[0].hostNotice?.text)).toBe('群二空闲下来了');
+    await hub.turn(ROOM_B, 'replied');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices).toHaveLength(1);
   });
@@ -177,7 +179,7 @@ describe('session_notify_idle', () => {
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices, 'agent 还没报空闲就通知了').toEqual([]);
     hub.queuedInputs.delete(ROOM_B);
-    hub.idles.get(ROOM_B)?.();
+    hub.idled(ROOM_B);
     await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
   });
 
@@ -187,12 +189,157 @@ describe('session_notify_idle', () => {
     await hub.turn(ROOM_B, 'replied', {
       during: async () => {
         await hub.call('session_notify_idle', { to: ROOM_B }, { sessionId: child, platform: 'onebot', inbound: {} });
+        await hub.sm.deleteSession(child);
       },
     });
-    await hub.sm.deleteSession(child);
-    hub.idles.get(ROOM_B)?.();
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices).toEqual([]);
+  });
+
+  it.each([
+    ['子代理', '被停下', 'aborted', '不通知'],
+    ['子代理', '回复了', 'replied', '通知'],
+    ['子代理', '被打断', 'interrupted', '留着'],
+    ['根会话', '被停下', 'aborted', '通知'],
+    ['根会话', '被打断', 'interrupted', '留着'],
+  ] as const)('订阅的%s自己那一轮%s，对方先空闲还是后空闲都一样：被停下的子代理不再为它开一轮，被打断的留到下一轮结束，别的等那一轮结束就通知', async (who, _how, outcome, then) => {
+    for (const first of ['对方', '自己']) {
+      const { hub } = await setup();
+      const own = who === '根会话' ? ROOM : (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+      const subscribe = async () => {
+        const ctx = { sessionId: own, platform: 'onebot', inbound: {}, turnId: 'tc' };
+        expect(await hub.call('session_notify_idle', { to: ROOM_B }, ctx)).toEqual({ subscribed: true });
+      };
+      const idleNotices = () => hub.notices.filter(notice => notice.source === 'subagent:idle');
+      const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+      if (first === '对方') {
+        await hub.turn(own, outcome, {
+          during: async () => {
+            await hub.turn(ROOM_B, 'replied', { during: subscribe });
+            await settle();
+            expect(idleNotices(), '自己那一轮还没结束').toEqual([]);
+          },
+        });
+      } else {
+        await hub.turn(ROOM_B, 'replied', { during: () => hub.turn(own, outcome, { during: subscribe }) });
+      }
+      await settle();
+      expect(
+        idleNotices().map(notice => notice.sessionId),
+        `${first}先结束`,
+      ).toEqual(then === '通知' ? [own] : []);
+      await hub.turn(own, 'replied');
+      await settle();
+      expect(idleNotices(), `${first}先结束，下一轮之后`).toHaveLength(then === '不通知' ? 0 : 1);
+    }
+  });
+
+  it('订阅的子代理被停下，手上攒着下一级做完的结果：结果叫它接着做，空闲通知一起交', async () => {
+    const { hub } = await setup();
+    const own = (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+    const nested = (await hub.sm.createChildSession(own, { name: '<下一级>' })).id;
+    await hub.turn(own, 'aborted', {
+      during: async () => {
+        await hub.turn(ROOM_B, 'replied', {
+          during: () =>
+            hub.call('session_notify_idle', { to: ROOM_B }, { sessionId: own, platform: 'onebot', inbound: {} }),
+        });
+        await hub.turn(nested, 'replied');
+        await hub.tick();
+      },
+    });
+    await hub.tick();
+    expect(hub.notices.filter(({ sessionId }) => sessionId === own).map(({ source }) => source)).toEqual([
+      'subagent:result',
+      'subagent:idle',
+    ]);
+  });
+
+  it('订了两个，一个先空闲、又有子代理的结果到了：还在忙的那个等它空闲再说', async () => {
+    const { hub } = await setup();
+    const child = (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+    const subscribe = async (to: string) =>
+      expect(await hub.call('session_notify_idle', { to }, IN_TURN)).toEqual({ subscribed: true });
+    const seen = () => hub.notices.map(({ source, hostNotice }) => `${source} ${hostNotice?.id}`);
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        await subscribe(ROOM_B);
+        await hub.turn(child, 'replied', { during: () => subscribe(child) });
+        await hub.tick();
+        expect(seen()).toEqual([`subagent:result ${child}`, `subagent:idle ${child}`]);
+      },
+    });
+    await hub.tick();
+    expect(seen().at(-1)).toBe(`subagent:idle ${ROOM_B}`);
+    expect(seen()).toHaveLength(3);
+  });
+
+  it('对方正在删、它的一轮随之停下：不发空闲通知', async () => {
+    const { hub } = await setup();
+    const child = (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+    const gate = deferred();
+    hub.app.bind({ contributions }).contributions.use.contribute('session:holdings', {
+      id: 'slow',
+      label: '<停得慢的>',
+      count: () => 0,
+      stop: () => gate.promise,
+    });
+    let deleting: Promise<unknown> | undefined;
+    await hub.turn(child, 'aborted', {
+      during: async () => {
+        expect(await hub.call('session_notify_idle', { to: child }, IN_TURN)).toEqual({ subscribed: true });
+        deleting = hub.sm.deleteSession(child);
+        await hub.tick();
+      },
+    });
+    await hub.tick();
+    gate.resolve();
+    await deleting;
+    expect(hub.notices.filter(({ source }) => source === 'subagent:idle')).toEqual([]);
+  });
+
+  it('订阅的子代理最近一轮没开成：照样通知', async () => {
+    const { hub } = await setup();
+    const own = (await hub.sm.createChildSession(ROOM, { name: '<子代理>' })).id;
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        const ctx = { sessionId: own, platform: 'onebot', inbound: {}, turnId: 'tc' };
+        expect(await hub.call('session_notify_idle', { to: ROOM_B }, ctx)).toEqual({ subscribed: true });
+        await hub.call('session_send', { to: own, message: '<话>' }, IN_TURN);
+        await hub.dropDelivery();
+      },
+    });
+    await hub.tick();
+    expect(hub.notices.filter(({ sessionId }) => sessionId === own).map(({ source }) => source)).toEqual([
+      'subagent:idle',
+    ]);
+  });
+
+  it('对方空闲过一次、通知还没交出时又忙了，这时再订：两次空闲各通知一次', async () => {
+    const { hub } = await setup();
+    const subscribe = async () =>
+      expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
+    await hub.turn(ROOM, 'replied', {
+      during: async () => {
+        for (let i = 0; i < 2; i++) {
+          await hub.turn(ROOM_B, 'replied', { during: subscribe });
+          await hub.tick();
+        }
+      },
+    });
+    await hub.tick();
+    expect(hub.notices.map(({ source }) => source)).toEqual(['subagent:idle', 'subagent:idle']);
+  });
+
+  it('订阅的会话没有回合在飞、只有发给它还没落定的一条：不等它，对方空闲就通知', async () => {
+    const { hub } = await setup();
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
+        await hub.call('session_send', { to: ROOM, message: '<话>' }, { ...IN_TURN, sessionId: ROOM_B });
+      },
+    });
+    await vi.waitFor(() => expect(hub.notices.map(({ source }) => source)).toEqual(['subagent:idle']));
   });
 
   it('agent 不在：对方在跑时回错误', async () => {

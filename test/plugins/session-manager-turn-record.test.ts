@@ -156,6 +156,26 @@ describe('lastTurn：每一轮结束时记下结局与结束时间', () => {
     expect(sm.getSession(session.id)?.lastTurn).toEqual({ outcome: 'silent', endedAt: expect.any(Number) });
   });
 
+  it.each([
+    ['aborted', undefined],
+    ['interrupted', '<断网>'],
+  ] as const)('上一轮以 %s 结束：之后被拦下的一轮不改它，会话照样收口；又跑过一轮才换掉', async (outcome, error) => {
+    const { sm, turn } = await setup();
+    const session = await sm.createSession({ name: '<会话>' });
+    const last = () => sm.getSession(session.id)?.lastTurn;
+
+    await turn(session.id, outcome, error);
+    const halted = structuredClone(last());
+    expect(halted).toMatchObject({ outcome });
+    await sm.updateSession(session.id, { status: 'active' });
+    await turn(session.id);
+    expect(last()).toEqual(halted);
+    expect(sm.getSession(session.id)?.status).toBe('completed');
+
+    await turn(session.id, 'replied');
+    expect(last()).toEqual({ outcome: 'replied', endedAt: expect.any(Number) });
+  });
+
   it('不收调用方传值：建会话与建档时给的 lastTurn、tokens 都不采信', async () => {
     const { sm } = await setup();
     const lastTurn = { outcome: 'error', endedAt: 1, error: '<伪造>' } as const;

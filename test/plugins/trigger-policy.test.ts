@@ -55,6 +55,15 @@ describe('trigger-policy 按会话的参数（全局层）', () => {
     expect(resolveTriggerPolicySettings({ audience: 'everyone' }).audience).toBe('multiParty');
   });
 
+  it('两个闲置分钟最大 28800（20 天），超出时回退默认', () => {
+    const minutes = (value: number) => {
+      const c = resolveTriggerPolicySettings({ idleTriggerMinutes: value, idleTriggerMaxMinutes: value });
+      return [c.idleTriggerMinutes, c.idleTriggerMaxMinutes];
+    };
+    expect(minutes(28_800)).toEqual([28_800, 28_800]);
+    expect(minutes(28_801)).toEqual([180, 1440]);
+  });
+
   it('intervalMode 非法值回退', () => {
     const c = resolveTriggerPolicySettings({ intervalMode: 'bogus' });
     expect(c.intervalMode).toBe(defaultTriggerPolicySettings.intervalMode);

@@ -7,7 +7,7 @@
  * 设计原则：
  * - 纯函数、无副作用；可在 agent 端、webui 端、其它前端复用
  * - 只修复**明确错误**的格式问题；不做风格改写
- * - 跳过代码块（``` 与 inline `）以避免误改示例代码
+ * - 跳过围栏代码块以避免误改示例代码
  *
  * 谁用：fixGfmTables 给渲染端用（只改显示，存下的原文不动）；stripLeakedSpecialTokens 给拿到完整回复的一方用。
  *
@@ -18,15 +18,17 @@
  */
 
 /**
- * 统计 GFM 表格行的列数（兼容有无首尾竖线两种写法）。
+ * 统计 GFM 表格行的列数（兼容有无首尾竖线两种写法），与渲染器同一个数法：转义的竖线不分格，行内代码里没转义的照样分格。
  *
  * 示例：
  * - `| a | b | c |`  → 3
  * - `a | b | c`      → 3
  * - `|:--|:--|`      → 2
+ * - `| a \| b | c |` → 2
  */
 function countGfmCols(line: string): number {
-  const t = line.trim();
+  // 转义的（`\|` 与 `\\`）换成一个普通字再数
+  const t = line.replace(/\\[\\|]/g, 'x').trim();
   const parts = t.split('|');
   const start = parts[0].trim() === '' ? 1 : 0;
   const end = parts[parts.length - 1].trim() === '' ? parts.length - 1 : parts.length;
@@ -53,11 +55,18 @@ function normalizeSepRow(sepLine: string, targetCols: number): string {
 
 /**
  * 判断某行是否符合 GFM 表格的"分隔行"特征
- * （仅由 `|`, `-`, `:`, 空白 组成，且至少含一个 `-`）。
+ * （仅由 `|`, `-`, `:`, 空白 组成，且至少含一个 `-`；`|` 与 `:` 一个也没有的是分隔线或标题的下划线）。
  */
 function isSeparatorRow(line: string): boolean {
-  return /^\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?\s*$/.test(line);
+  return /^(?=.*[|:])\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?\s*$/.test(line);
 }
+
+/** 去掉行首的缩进与列表标记：围栏的开头与表头可以写在列表标记那一行 */
+const unlisted = (line: string) => line.replace(/^(?:[ \t]|[-*+][ \t]|\d+[.)][ \t])*/, '');
+
+/** 围栏的开头；反引号围栏的那一行后面不能再有反引号，否则是行内代码 */
+const FENCE_OPEN = /^(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})\s*$/;
 
 /**
  * 修复 GFM 表格分隔行与表头列数不一致的问题。
@@ -80,37 +89,34 @@ function isSeparatorRow(line: string): boolean {
  * ```
  *
  * 实现要点：
- * - 跳过 ``` fenced code blocks 与 `inline code`，避免误改示例
- * - 仅当上一行包含 `|` 且非空时才认为是表头
- * - 列数双向修复：分隔行多 → 截断；少 → 补 `---`
+ * - 跳过围栏代码块：收尾要与开头同种字符、不短于它，还没闭合的到文末
+ * - 仅当上一行包含 `|` 时才认为是表头；表身里长得像分隔行的一行（用 `-` 占位的）不是分隔行，表身到没有 `|` 的一行为止
+ * - 列数双向修复：分隔行多 → 截断；少 → 补 `---`；行内代码里没转义的竖线算不算列线，两种数法有一种对得上就不动
  */
 export function fixGfmTables(content: string): string {
-  if (!content) return content;
-  // 先按代码区域拆分，奇数索引为代码内容，保持原样
-  const parts = content.split(/(```[\s\S]*?```|`[^`\n]*`)/g);
-  return parts
-    .map((part, i) => {
-      if (i % 2 === 1) return part;
-      const lines = part.split('\n');
-      const out: string[] = [];
-      for (let j = 0; j < lines.length; j++) {
-        const line = lines[j];
-        if (j > 0 && isSeparatorRow(line)) {
-          const prev = lines[j - 1];
-          if (prev.includes('|') && prev.trim()) {
-            const hCols = countGfmCols(prev);
-            const sCols = countGfmCols(line);
-            if (hCols > 0 && sCols > 0 && hCols !== sCols) {
-              out.push(normalizeSepRow(line, hCols));
-              continue;
-            }
-          }
-        }
-        out.push(line);
+  const lines = content.split('\n');
+  /** 所在围栏的开头那一串字符，不在围栏里时为空 */
+  let fence = '';
+  let inTable = false;
+  return lines
+    .map((line, i) => {
+      if (fence) {
+        if (FENCE_CLOSE.exec(line)?.[1].startsWith(fence)) fence = '';
+        return line;
       }
-      return out.join('\n');
+      fence = FENCE_OPEN.exec(unlisted(line))?.[1] ?? '';
+      if (!inTable && isSeparatorRow(line) && lines[i - 1]?.includes('|')) {
+        inTable = true;
+        const header = unlisted(lines[i - 1]);
+        const cols = countGfmCols(header);
+        // 不把行内代码里的竖线算作列线时对得上的也不动：错在那根竖线没转义，照渲染器的数法补列会让表身错位
+        const fits = [cols, countGfmCols(header.replace(/`[^`]*`/g, 'x'))].includes(countGfmCols(line));
+        return cols === 0 || fits ? line : normalizeSepRow(line, cols);
+      }
+      inTable &&= line.includes('|');
+      return line;
     })
-    .join('');
+    .join('\n');
 }
 
 /**

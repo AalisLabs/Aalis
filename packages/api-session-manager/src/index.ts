@@ -186,8 +186,8 @@ export interface SessionInfo {
   /** 她最近一次开口的时间：回合结局为 replied 时由 session-manager 写入。不收调用方传值 */
   lastReplyAt?: number;
   /**
-   * 最近结束的一轮：结局（取值同 api-agent 的 agent:turn:after，被拦下、没有结局的一轮记为 silent）、结束时间，
-   * 结局为 error 或 interrupted 时带 agent 给的一句原因（字符串或文字对象，交给模型的取 source）。结局为 interrupted 时另带
+   * 最近结束的一轮：结局（取值同 api-agent 的 agent:turn:after；被拦下、没有结局的一轮记为 silent，上一轮以 aborted、interrupted
+   * 结束的不改）、结束时间，结局为 error 或 interrupted 时带 agent 给的一句原因（字符串或文字对象，交给模型的取 source）。结局为 interrupted 时另带
    * origin：这一轮的事实（由这一轮的输入经 api-authority 的 originTurnOf 拼出：平台、发言者、人、来源与发起它的那一轮），续做的
    * 一轮据此按这一轮算。每一轮结束时由 session-manager 写入，不收调用方传值
    */
@@ -539,6 +539,11 @@ declare module '@aalis/api-events' {
     /** 会话档案变了；建、删子会话时父会话的子会话列表也变了，父会话随后发一次 */
     'session:updated': [session: SessionInfo];
     'session:completed': [session: SessionInfo];
+    /**
+     * 会话 sessionId 下面的各级子会话（below）要一起停下：停它们的回合之前发，发的一方等监听器做完再停。监听方据此不再把停下的结果
+     * 告诉 sessionId 与它们彼此，免得刚停下又因此开一轮
+     */
+    'session:stopping': [sessionId: string, below: readonly string[]];
     /**
      * 会话已从表里摘掉、登记了的各方已停下它名下的事（见 {@link SessionHoldings}）、它的数据还没清时发：监听方在这里忘掉按会话记的
      * 状态，清理按会话存的东西也可以在这里做。删除等监听器跑完：监听器里等这次删除做完才兑现的东西（如按固定 id 建档的这个会话的

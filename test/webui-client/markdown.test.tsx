@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
+import { fixGfmTables } from '../../packages/util-text-normalize/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // Markdown：不渲染原始 HTML；图片只认媒体地址（/api/media 与存储地址），外站图片显示成链接、不发请求；链接只许 http、https、
@@ -180,6 +181,58 @@ describe('Markdown', () => {
     }
     view = show('    缩进的一行', true);
     expect(view.querySelector('pre, code')).toBeNull();
+  });
+
+  it('随机的合法表格（合不合法由渲染器判）：表格修复一个字也不改，照样显示成表格', () => {
+    // 固定种子（mulberry32）：每次生成同一批
+    let seed = 20261222;
+    const below = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    const pick = <T,>(items: readonly T[]) => items[below(items.length)];
+    const times = <T,>(n: number, make: () => T) => Array.from({ length: n }, make);
+    /** 一格的写法与它占的列数：行内代码里没转义的竖线照样分格 */
+    const cells = [
+      ...['名称', '`k`', '`a \\| b`', 'a \\| b', '\\|', 'x \\\\', '**粗**'].map(text => [text, 1] as const),
+      ['`a|b`', 2] as const,
+    ];
+    /** 分隔行的格，也在表身里当占位；首尾不带竖线的表不用单个的 -，行首的「- 」是列表 */
+    const dashes = ['---', ':-:', '--:', '-'];
+    const table = () => {
+      const header = times(1 + below(4), () => pick(cells));
+      const cols = header.reduce((sum, [, width]) => sum + width, 0);
+      const bare = header.length > 1 && below(3) === 0;
+      const line = (texts: readonly string[]) => (bare ? texts.join(' | ') : `| ${texts.join(' | ')} |`);
+      const body = times(below(5), () =>
+        line(
+          bare || below(2)
+            ? times(1 + below(cols + 1), () => pick(cells)[0])
+            : times(1 + below(cols), () => pick(dashes)),
+        ),
+      ).filter(row => row.includes('|'));
+      const separator = times(cols, () => pick(bare ? dashes.slice(0, 3) : dashes));
+      return { cols, lines: [line(header.map(([text]) => text)), line(separator), ...body] };
+    };
+    /** 表格后面紧跟着的：什么也没有、分隔线、标题、围栏里列数不对的表格 */
+    const after = [
+      [],
+      ['---'],
+      ['## 标题'],
+      ['````md', '```', '| a | b |', '|---|', '````'],
+      ['~~~', '| a |', '|---|---|', '~~~'],
+    ];
+    for (let n = 0; n < 300; n++) {
+      const { cols, lines } = table();
+      const listed = below(4) === 0 ? lines.map((line, i) => (i ? `  ${line}` : `- ${line}`)) : lines;
+      const text = [...listed, ...pick(after)].join('\n');
+      expect(fixGfmTables(text)).toBe(text);
+      const view = render(<Markdown text={text} />);
+      expect(view.container.querySelectorAll('table:first-of-type th').length, text).toBe(cols);
+      view.unmount();
+    }
   });
 
   it('正在输出时 Mermaid 只显示源码、不解析：半截的图不闪错误；输出完才画', async () => {

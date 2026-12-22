@@ -53,8 +53,8 @@ export default definePlugin({
       read: api.get,
       write: (sessionId, value) => saveTodos(caps, sessionId, (value ?? []) as TodoItem[]),
     });
-    if (!cfg.enabled) return;
-    registerTodoTool(caps, api);
+    registerClear(caps, api);
+    if (cfg.enabled) registerTodoTool(caps);
   },
 });
 
@@ -77,8 +77,8 @@ function createTodoList({ events, memory }: Caps): TodoListService {
   };
 }
 
-function registerTodoTool(caps: Caps, api: TodoListService): void {
-  const { tools, events, logger, memory, hooks } = caps;
+function registerTodoTool(caps: Caps): void {
+  const { tools } = caps;
   // 注册工具分组
   tools.use.registerGroup({
     name: 'todo',
@@ -185,8 +185,10 @@ function registerTodoTool(caps: Caps, api: TodoListService): void {
       });
     },
   });
+}
 
-  // 参与 memory:clear：待办属会话级短期上下文，随 context 一起清。删除会话也经这条钩子（会话级、不带类型）
+/** 参与 memory:clear：待办属会话级短期上下文，随 context 一起清。删除会话也经这条钩子（会话级、不带类型） */
+function registerClear({ events, logger, memory, hooks }: Caps, api: TodoListService): void {
   hooks.use.middleware('memory:clear', async (data, next) => {
     if (data.types && !data.types.includes('context')) {
       await next();

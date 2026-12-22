@@ -34,13 +34,13 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 //   与工具插件一样声明按会话字段「工具分组」（enabledToolGroups，没设时全开）与「单个工具的开关」（toolSwitches），会话选的工具
 //   按它们读；getAll 只列 listed 给的登记；
 // - zz-agent 是 agent 的替身：与 agent 一样声明 SCHEMA 那几项，assignModel 经自己的读取器写本会话层（可让它抛错），记下 abort，
-//   idle 在这个会话没有在跑的一轮、也没有用例放进 queuedInputs 的排着的输入时马上落定，有时由用例放行；clearing 直接跑清理；
+//   idle 在这个会话没有在跑的一轮、也没有用例放进 queuedInputs 的排着的输入时落定；clearing 直接跑清理；
 // - zz-gateway 是网关的替身：收下送达，等用例让它落定：执行完它开的那一轮（在送达它的那次调用的异步上下文里跑，与 agent 一样），
 //   或不开轮就落定；
 // - 存储是内存里的（files，按完整地址存），内容目录 self:/subagent/ 下可以预置文件，touch 通知目录变了，holdReads 让列目录列完
 //   之后停住，failList 让列目录抛错，holdWrites 让写文件写进之前停住；本机路径是 /zz-data/<根>/<路径>；
 // - 定时引擎是真的；给了 reach 时由一个插件提供触及服务；
-// - 回合按 agent 的顺序在 agent:turn:before 的 next 里执行完毕、发 agent:turn:after；经事件注入的通知记在 notices 里。
+// - 回合按 agent 的顺序在 agent:turn:before 的 next 里执行完毕、发 agent:turn:after；网关收下的通知记在 notices 里、当场落定。
 // ════════════════════════════════════════════════════════════
 
 export const typeFile = (head: string[], body: string) => ['---', ...head, '---', body, ''].join('\n');
@@ -169,12 +169,18 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const order: string[] = [];
   /** agent 停下回合的调用 */
   const aborted: Array<{ sessionId: string; options?: Record<string, unknown> }> = [];
-  /** 各会话 idle 的放行 */
-  const idles = new Map<string, () => void>();
+  /** 等着各会话空闲的 idle */
+  const idles = new Map<string, Array<() => void>>();
   /** 有一轮在跑的会话 */
   const running = new Set<string>();
-  /** agent 那边还有排着的输入、没开轮的会话（用例加减）：idle 照样等放行 */
+  /** agent 那边还有排着的输入、没开轮的会话（用例加减） */
   const queuedInputs = new Set<string>();
+  /** 会话空闲了：放行等着的 idle */
+  const idled = (sessionId: string) => {
+    if (running.has(sessionId) || queuedInputs.has(sessionId)) return;
+    for (const done of idles.get(sessionId) ?? []) done();
+    idles.delete(sessionId);
+  };
   let agentReader: SessionFieldReader<typeof SCHEMA> | undefined;
   const agentPlugin = definePlugin({
     name: 'zz-agent',
@@ -200,7 +206,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
         async idle(sessionId: string) {
           if (!running.has(sessionId) && !queuedInputs.has(sessionId)) return;
           const done = deferred();
-          idles.set(sessionId, () => done.resolve());
+          idles.set(sessionId, [...(idles.get(sessionId) ?? []), done.resolve]);
           return done.promise;
         },
       } as never);
@@ -218,6 +224,8 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
       return toolsReader;
     },
   };
+  /** 网关收下的结果与空闲通知，当场落定 */
+  const notices: IncomingMessage[] = [];
   /** 网关收下、还没落定的送达：用例交给它这一条怎么落定（跑一轮或直接落定） */
   const ingressed: Array<{ message: IncomingMessage; settle: (run: () => Promise<unknown>) => void }> = [];
   /** 送达的消息，各带送达那一刻读到的会话设置 */
@@ -228,6 +236,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     apply: ({ provide }) => {
       provide.use(gateway, {
         async ingressMessage(message: IncomingMessage) {
+          if (message.hostNotice) return void notices.push(message);
           order.push(`deliver ${message.sessionId}`);
           delivered.push({
             message,
@@ -255,11 +264,6 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     fields: [agentPlugin, toolsPlugin],
   });
   const host = started.app.bind({ hooks, contributions });
-  /** 经事件注入的消息（结果与空闲通知） */
-  const notices: IncomingMessage[] = [];
-  started.host.events.use.on('inbound:message', message => {
-    notices.push(message);
-  });
 
   /** 在 ctx 里调一个工具，回原样的结果文本 */
   const raw = async (name: string, args: Record<string, unknown>, ctx: RequestDraft) => {
@@ -308,6 +312,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
       });
     });
     running.delete(sessionId);
+    idled(sessionId);
     return ran;
   };
 
@@ -378,7 +383,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     fieldsOf,
     order,
     aborted,
-    idles,
+    idled,
     queuedInputs,
     delivered,
     notices,

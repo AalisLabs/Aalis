@@ -253,6 +253,7 @@ async function run(caps: Caps): Promise<void> {
     requireSession: sessions.requireSession,
     descendantsOf: sessions.descendantsOf,
     isRunning,
+    stopping: (sessionId, below) => events.use.emit('session:stopping', sessionId, below),
     notify: build => server.notify('background/changed', build, conn => conn.watchingBackground),
     sessionChanged,
   });

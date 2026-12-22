@@ -119,6 +119,7 @@ interface SessionInfo {
 'session:created':   [session: SessionInfo];
 'session:updated':   [session: SessionInfo];
 'session:completed': [session: SessionInfo];
+'session:stopping':  [sessionId: string, below: readonly string[]];   // 会话下面的各级子会话要一起停下：停它们的回合之前发
 'session:deleted':   [sessionId: string];   // 会话已从表里摘掉、登记了的各方已停下它名下的事、它的数据还没清时发（§2.5）
 ```
 
@@ -680,7 +681,7 @@ onebot 等平台的房间在适配器第一次收到这个窗口的消息或通�
 
 结局为 `replied` 的一轮结束时写入 `lastReplyAt`（她最近开口的时间），别的回合还在跑也照写，随 `session:updated` 推出并落盘；`silent`、`aborted`、`interrupted`、`error` 不改它。
 
-回合开始时记下所属的会话记录，执行中才首次建档的回合在建档时记下。回合结束时，只有这条记录仍在当前表里，服务才更新最近回复时间与 `lastTurn`。后者记录结局、结束时间，结局为 `error` 或 `interrupted` 时另带 `agent:turn:after` 的 `error`（一句原因），其余结局即使带了也不记；消息被拦下、没有结局的一轮记为 `silent`，不沿用上一轮的原因。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`），由 `agent:turn:after` 的 `inputs` 经 api-authority 的 `originTurnOf` 拼出（与 agent 给工具调用上下文拼的同一份），没有的项不写键（存储可能把值为 `undefined` 的键存成 `null`）；发起它的那一轮（`fromTurn`）不进归档，只有这时拿得到。续做的一轮据此按被打断的那一轮算；下一轮结束时 `lastTurn` 整个换掉，`origin` 随之没了。读回时 `origin` 的形状不对（平台不是串、名单里有平台或账号不是非空串的、发言者或来源不是串、发起它的那一轮同样不对）的，整个 `lastTurn` 按可选字段的规则丢掉并告警。别的回合还在跑也照写，随 `session:updated` 推出并落盘。会话状态里没有「已停止」「被打断」：被停下、被打断的一轮收口为 `completed`，看 `lastTurn.outcome` 是不是 `aborted`、`interrupted`。
+回合开始时记下所属的会话记录，执行中才首次建档的回合在建档时记下。回合结束时，只有这条记录仍在当前表里，服务才更新最近回复时间与 `lastTurn`。后者记录结局、结束时间，结局为 `error` 或 `interrupted` 时另带 `agent:turn:after` 的 `error`（一句原因），其余结局即使带了也不记；消息被拦下、没有结局的一轮记为 `silent`，不沿用上一轮的原因；上一轮以 `aborted`、`interrupted` 结束的不改，仍是那一轮的：没做完的活不因为后来一句没开成轮就算完了，被打断的仍能续做。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`），由 `agent:turn:after` 的 `inputs` 经 api-authority 的 `originTurnOf` 拼出（与 agent 给工具调用上下文拼的同一份），没有的项不写键（存储可能把值为 `undefined` 的键存成 `null`）；发起它的那一轮（`fromTurn`）不进归档，只有这时拿得到。续做的一轮据此按被打断的那一轮算；下一轮结束时 `lastTurn` 整个换掉，`origin` 随之没了。读回时 `origin` 的形状不对（平台不是串、名单里有平台或账号不是非空串的、发言者或来源不是串、发起它的那一轮同样不对）的，整个 `lastTurn` 按可选字段的规则丢掉并告警。别的回合还在跑也照写，随 `session:updated` 推出并落盘。会话状态里没有「已停止」「被打断」：被停下、被打断的一轮收口为 `completed`，看 `lastTurn.outcome` 是不是 `aborted`、`interrupted`。
 
 回合之外建档的会话（终端在发出入站之前建的、`/session.set` 在会话表里没有的会话上建的档）状态为 `waiting`：首条消息是被指令相位吞掉的指令时没有回合，指令回复不改状态。回合中建档的（如派子代理时给父会话兜底建档）为 `active`，由这一轮结束时收口。
 

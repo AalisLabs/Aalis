@@ -296,6 +296,31 @@ describe('节点那一轮的结局', () => {
     expect(out.nodes[0].error).toContain('没开轮');
   });
 
+  it('会话管理重载的那一会儿，节点子代理的一轮落定：运行随即收尾，不等到超时', async () => {
+    const { hub, define, run } = await setup();
+    await define(flow(agentNode('a')));
+    const running = run();
+    const { settle } = await hub.pending();
+    await hub.app.plugins.disable('@aalis/plugin-session-manager');
+    settle(async () => {});
+    const out = await Promise.race([running, new Promise(resolve => setTimeout(resolve, 500))]);
+    await hub.app.plugins.enable('@aalis/plugin-session-manager');
+    expect(out).toMatchObject({ status: 'failed' });
+  });
+
+  it('会话管理重载时还排着等名额的节点：当场失败、写明原因，不等到超时', async () => {
+    const { hub, define, run } = await setup({ config: { maxConcurrent: 1 } });
+    await define(flow(agentNode('a'), agentNode('b')));
+    const running = run();
+    const { settle } = await hub.pending();
+    await hub.app.plugins.disable('@aalis/plugin-session-manager');
+    settle(async () => {});
+    const out = await Promise.race([running, new Promise(resolve => setTimeout(resolve, 500))]);
+    await hub.app.plugins.enable('@aalis/plugin-session-manager');
+    expect(out).toMatchObject({ status: 'failed', nodes: [{ id: 'a' }, { id: 'b' }] });
+    expect((out as Awaited<typeof running>).nodes[1].error).toContain('没有会话管理服务');
+  });
+
   it('网关不在：send-message 节点失败，不送', async () => {
     const { hub, define, run } = await setup({
       withoutGateway: true,

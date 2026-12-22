@@ -596,6 +596,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-persona：人设卡里 `name`、`description`、`prompt`、`outputFormatPrompt`、`traits`、`outputFormat` 类型写错时，只有写错的那一个字段按没写处理（`outputFormat` 里某一个字段写得不是对象的只去掉这一个），记一条 warn 写明文件与字段名。原先 `traits` 写成一个词、`outputFormat` 里有一个字段后面留空时，用这张卡的会话每一轮都失败，写错的是主卡时人设插件起不来，报错里不写是哪张卡。
+- @aalis/plugin-persona：开着「状态持久化」时，上一轮的状态按会话此刻的输出格式注入：换成没有 `outputFormat` 的卡、或打开「不用结构化输出」之后不注入，换成别的有格式的卡只注入它声明的字段。原先之前那张卡留下的状态每一轮都写进提示词，直到清理或重启。
+- @aalis/plugin-todo-list：任务计划工具关掉之后，`/clear` 与删除会话照样删掉之前留下的待办，`/clear` 的结果里也有这一行。原先不删，界面上照旧显示那份计划。
+- @aalis/plugin-trigger-policy：`idleTriggerMinutes` 与 `idleTriggerMaxMinutes` 最大 28800（20 天）。超出时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理。原先写到约 25 天以上时，静默之后马上一轮接一轮地主动开口。
+- @aalis/util-text-normalize、@aalis/plugin-webui-client：列数对的表格不再被改坏：表头带行内代码或转义的竖线（`\|`）时照样显示成表格，原先分隔行被改成别的列数，整张表显示成带竖线的纯文字。表身里用 `-` 占位的行、紧跟在表格后面的分隔线、带竖线的标题的下划线、四个以上反引号与 `~~~` 围栏里的内容也不再改。
 - @aalis/plugin-tool-browser：标题与正文在网页的隔离环境里截断之后才交回宿主，截断的口径不变。原先整份取回再截断，网页给出上亿字的标题或正文时，宿主停住几秒、涨几 GB 内存，内存不够时宿主进程退出。
 - @aalis/plugin-draw：内容高过上限、被裁掉一截时，`draw_image` 与 `draw_animation` 结果的 `warnings` 写明原来多高、画了多高，原先照报成功、不提。细长的 SVG，以及标记把画布撑宽的，截出的像素同样不超过 `maxPixels`，原先比例越极端超得越多。`draw_animation` 没给时长时，SMIL 动画算上开始时间与有限的次数，录到最晚结束的为止，原先只取单次时长，晚开始的动画录不到。
 - @aalis/util-chromium（破坏性）：`OfflineRenderer` 的 `renderPng` 改为交回 `{ png, clippedFrom }`，`renderFrames` 的结果同样多一项 `clippedFrom`：截图范围高过 `maxHeight` 被裁掉一截时，是裁之前的高。按元素截的，元素比视口宽时限高按同样的面积折低。
@@ -682,8 +687,9 @@
 - @aalis/cli：一句话已经交给实例、等它回应时断线的，聊天区写「这一行可能已经发出」，重连后看聊天区里有没有它再决定要不要重发，不自动重发；原先写「这一行没有发出」，照着重发会让同一句话进两轮、工具调用也做两遍。还没交给实例就断线的照旧写没有发出。
 - @aalis/plugin-custom-tools：tool.yaml 里两个参数名只差大小写（如 `path` 与 `Path`）的不合法，不登记，「需要处理」与写工具的工具写明是哪两个：Windows 的环境变量名不分大小写，两个 `ARG_` 是同一个。原先照常登记，Windows 上两个参数撞成一个变量。
 - @aalis/plugin-subagent：`once` 编排到点时先把 `firedAt` 写进运行历史文件，写成之后才运行；写不进去的（只读、磁盘满）这次不运行、记一条错误，不自动重试，重新保存这个定义或下次激活时按从未触发过补触发。原先先运行、再写记录，写不进去时每次重启都再补触发一次。
-- @aalis/plugin-subagent：子代理这一轮被别的插件在 `agent:turn:before` 拦下（没开这一轮）时，`subagent_wait` 与 `subagent_stop` 回的状态、`session_list` 的 `last` 是 `none`，与结果通知里写的「没有开这一轮」一致，不沿用上一轮的结果。原先报 `completed`。
-- @aalis/plugin-subagent：`session_notify_idle` 把发给目标、还没落定的送达也算忙：消息已送出、对方的一轮还没开起来时订阅，送达落定、那一轮结束之后才通知。原先这段时间直接回 `idle: true`。
+- @aalis/plugin-subagent、@aalis/plugin-session-manager：子代理没开这一轮（消息在网关被挡下、被放掉，或开轮时被别的插件在 `agent:turn:before` 拦下、预算已用完）时，`subagent_wait` 与 `subagent_stop` 回的状态、`session_list` 的 `last` 是 `none`，不沿用上一轮的回复；上一轮被停下或被打断的，之后的消息没开成一轮（包括随它放掉的）仍报 `stopped` 或 `interrupted`，会话记录的 `lastTurn` 也不改成 `silent`，插件重载、宿主重启之后一样。原先报 `completed`。派它的子代理自己最近一轮也被停下或没开成时，停下与没开轮的结果不交给它，原先为此又开一轮；派它的会话最近一轮被打断的，没做完的结果与空闲通知留到它下一轮结束再交，不抢在 owner 点「继续」之前自己跑起来；还没交出去的「没做完」，同一个子代理又有了更后来的结局的、派它的会话自己把那一支停下或删掉的不再交。
+- @aalis/plugin-subagent：agent、会话管理重载（如改了配置）或网关不在时，子代理的结果与空闲通知攒着，回来再交，已经注入、在网关里排到时 agent 不在的也一样。原先丢掉，agent 重载时另往聊天里发一句「没有 agent 服务」。会话管理重载时工作流节点等着的子代理那一轮落定了，运行随即收尾，排着等名额的节点当场失败，原先等到节点超时；工具节点调的 `subagent_wait` 当场回错误，原先宿主进程随之退出。空闲通知写「空闲下来了」，交出时对方又在忙的写明，原先一律写「现在空闲」。
+- @aalis/plugin-subagent：`session_notify_idle` 把发给目标、还没落定的送达也算忙：消息已送出、对方的一轮还没开起来时订阅，送达落定、那一轮结束之后才通知。原先这段时间直接回 `idle: true`。对方还没空闲时再订一次只通知一次，原先订几次通知几次。
 - @aalis/plugin-custom-skills：`skill_create` 要建的技能文件夹已存在时（里面没有 SKILL.md 的也算，如删技能时留下的附属文件）报错并写明文件夹，什么都不写。原先只在 SKILL.md 已在时报错，没有 SKILL.md 的照样写进去，原有的文件并进新技能。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 查近期消息之前先排除会话管理列得出、按它的判定取不到的会话，它们再活跃也不占取回的条数。原先先取回 `limit` 的十倍（封顶 1000 条）再逐条去掉，取不到的会话占满这一批时，结果会少于上限甚至为空。
 - @aalis/plugin-webui-client：会话连接握手之后、界面挂上之前推来的功能位变化（服务重启后重连、页面重新载入时对话服务或会话设置服务稍后才认出）挂上后照样生效，输入框与设置入口按最新的功能位开；原先一直关着，要等下一次功能位变化或重连。
@@ -979,7 +985,7 @@
 - @aalis/plugin-webui-client：插件配置表在可按会话设置的项旁标明「可按会话设置，改了不重载」。服务偏好下的标记只写「可按会话设置」。
 - @aalis/plugin-webui-server：插件前端能用 WebAssembly 与由 blob 起的 Worker：框架 CSP 的 `script-src` 加 `'wasm-unsafe-eval'`，另加 `worker-src blob:`；`webui/` 里的 `.wasm` 文件取得到，原先按白名单外的扩展名回 404。外站脚本、内联脚本与 `eval` 照旧不执行，Worker 里也一样。
 - @aalis/plugin-tools、@aalis/plugin-subagent：她停自己的东西不用批。`background_stop`（停本会话的后台任务）改为 0 级、不确认，原先 2 级、要确认；新增 `subagent_stop`，停一个直接子代理连同它下面各级在跑的一轮、排着的消息与后台任务，不删会话，0 级、不确认，停出来的结果不再通知。删子代理（`subagent_delete`）照旧要 owner 批。`session_list` 给空闲的子代理带上最近一轮怎么结束的（`last`：`completed`、`stopped`、`error`、`interrupted`）。
-- @aalis/plugin-subagent：整棵子代理一起停下时（界面上的「全部停止」、`subagent_stop`），中间一级不再因为下一级停下的通知又自己开一轮。
+- @aalis/plugin-subagent：整棵子代理一起停下时（界面上的「全部停止」、`subagent_stop`），中间一级不再因为下一级停下的通知又自己开一轮；「全部停止」时中间一级已经答完、闲着等下一级的，照样收到下一级停下的通知、开一轮。
 - @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-sandbox-os：批准读或写一个受保护的目录，连它下面一起放，文件工具与沙箱里的命令一样；下面另有规则管的照样要批，批过读的不连带写、批过写的不连带读。原先受保护的位置只放批过的那一个路径：批了读 `~/.ssh`，列得出它、读不了里面的文件；范围外的写，命令连下面一起放而文件工具只认那一个路径。批过的目标由新加的 `withApproved` 并进触及，存储兜底与沙箱策略都从它取，`SandboxPolicy` 去掉 `readAllow` 与 `writeAllow`：自己写沙箱后端的删掉这两段。
 - @aalis/api-reach（破坏性）、@aalis/plugin-sandbox-os：沙箱里的命令在 `node_modules` 里也写不了受保护的名字（`.git`、`.vscode`、`.husky`、`.env`、`AGENTS.md` 等）。原先放行，为的是装得了自带这些文件的依赖包；可是在 `node_modules` 里摆好、把上级目录改名挪进项目，就不经批准造出了打开项目或跑工具时会执行的文件（Seatbelt 对改名只核两端的路径）。npm 装带这些文件的包时丢掉它们、照常装完，pnpm 报错装不上，要经批准在沙箱外装。`SandboxPolicy` 去掉 `writeExceptions` 与 `locatedDeny`，两张清单里的拒写都在 `writeDeny`：自己写沙箱后端的删掉这两段。
 - @aalis/plugin-sandbox-os：沙箱里的命令看得到受保护位置的属性（有没有、大小、时间），内容照旧读不到、目录照旧列不出：`ls -la` 一个装着受保护目录的目录（如用户主目录、`~/Library`）照常列完。原先它查不到那一项的属性，报「Operation not permitted」、退出码是 1。隔离档另看得到批过写的地方的属性：原先批了写范围外的目录，`rm`、`mv` 照样失败，它们动手之前要先查属性。
@@ -1530,6 +1536,11 @@
 - @aalis/plugin-subagent：会话管理重载、会话表一时读不出时，攒着的子代理结果不丢，读出来之后照交；不在一轮里的 `subagent_wait` 当场返回。
 - @aalis/api-session-manager：新事件 `session:stopping`，一个会话下面的各级子会话要一起停下时，在停它们的回合之前发。
 - @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，轮到它才按那时的实情写：排着的时候已经用 `subagent_wait` 取走的、没做完又被停下或删掉的不再说，一件不剩就不开这一轮，对方又忙起来的照实写。原先照注入时写好的说，取走的结果会再说一遍。
+- @aalis/plugin-subagent：`subagent_wait`、`subagent_stop`、带 `wait` 的 `session_send` 等着时本插件停用或重载（如改了它的配置），当场回错误，写明那一轮的下落；原先一直等着，或拿上一轮的结局、「没有开这一轮」顶替。
+- @aalis/plugin-subagent：整棵子代理一起停下时（界面上的「全部停止」、`subagent_stop`），中间一级不再因为下一级停下的通知、它订过的空闲通知又自己开一轮；「全部停止」时中间一级已经答完、闲着等下一级的，照样收到下一级停下的通知、开一轮。
+- @aalis/plugin-subagent、@aalis/plugin-session-server：子代理一起停下时（界面上的「全部停止」、`subagent_stop`）就此安静：停下的、没做完的不再告诉停它们的那个会话，也不在各级之间说，订过的空闲通知撤掉，哪一级都不为此又开一轮；停下之前做完的照样交。
+- @aalis/api-session-manager：新事件 `session:stopping`，一个会话下面的各级子会话要一起停下时，在停它们的回合之前发。
+- @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，轮到它才按那时的实情写：排着的时候已经用 `subagent_wait` 取走、停下、删掉的不再说，一件不剩就不开这一轮，对方又忙起来的照实写。原先照注入时写好的说，取走的结果会再说一遍。
 - @aalis/plugin-subagent：`subagent_wait`、`subagent_stop`、带 `wait` 的 `session_send` 等着时本插件停用或重载（如改了它的配置），当场回错误，写明那一轮的下落；原先一直等着，或拿上一轮的结局、「没有开这一轮」顶替。
 - @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-sandbox-os：批准读或写一个受保护的目录，连它下面一起放，文件工具与沙箱里的命令一样；下面另有规则管的照样要批，批过读的不连带写、批过写的不连带读。原先受保护的位置只放批过的那一个路径：批了读 `~/.ssh`，列得出它、读不了里面的文件；范围外的写，命令连下面一起放而文件工具只认那一个路径。批过的目标由新加的 `withApproved` 并进触及，存储兜底与沙箱策略都从它取，`SandboxPolicy` 去掉 `readAllow` 与 `writeAllow`：自己写沙箱后端的删掉这两段。
 - @aalis/api-reach（破坏性）、@aalis/plugin-sandbox-os：沙箱里的命令在 `node_modules` 里也写不了受保护的名字（`.git`、`.vscode`、`.husky`、`.env`、`AGENTS.md` 等）。原先放行，为的是装得了自带这些文件的依赖包；可是在 `node_modules` 里摆好、把上级目录改名挪进项目，就不经批准造出了打开项目或跑工具时会执行的文件（Seatbelt 对改名只核两端的路径）。npm 装带这些文件的包时丢掉它们、照常装完，pnpm 报错装不上，要经批准在沙箱外装。`SandboxPolicy` 去掉 `writeExceptions` 与 `locatedDeny`，两张清单里的拒写都在 `writeDeny`：自己写沙箱后端的删掉这两段。

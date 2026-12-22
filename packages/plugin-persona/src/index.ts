@@ -414,17 +414,20 @@ class PersonaServiceImpl implements PersonaService {
       prompt += '短期历史范围：上下文中的历史消息均来自当前会话；跨会话或跨群内容只会以长期记忆片段形式单独标注。\n';
     }
 
-    // 状态持久化注入
-    if (this.statePersistence) {
-      const state = id?.sessionId ? this.sessionStates.get(id.sessionId) : undefined;
-      if (state && Object.keys(state).length > 0) {
+    // 状态持久化注入：按这个会话此刻的输出格式只写它声明的字段，没有格式就不写（存下之后可能换了卡、关了结构化输出）
+    if (this.statePersistence && id?.sessionId) {
+      const fields = this.getOutputFormat(id)?.fields ?? {};
+      const state = Object.entries(this.sessionStates.get(id.sessionId) ?? {}).filter(([k]) =>
+        Object.hasOwn(fields, k),
+      );
+      if (state.length > 0) {
         prompt += '\n\n# 你上一轮的状态\n';
         // 措辞刻意不写「基于此继续」：那会让状态自我强化——被连续戳/at 时，模型顺着
         // 上一轮的叙事往上加码（「又被戳了」→「戳了我半天」→「戳了我十几下」），
         // 回复随之越来越长、越来越爱串前文的梗。状态是参考，不是必须延续的剧情线。
         prompt += '这是你上一轮的状态，仅供参考。若本轮话题已变或与上轮无关，直接重置，不必延续；\n';
         prompt += '尤其不要把「被重复打扰的次数」当成需要递进的叙事——重复的骚扰用一句话打发即可。\n';
-        for (const [k, v] of Object.entries(state)) {
+        for (const [k, v] of state) {
           prompt += `${k}: ${v}\n`;
         }
       }
@@ -464,6 +467,9 @@ class PersonaServiceImpl implements PersonaService {
     return [...this.cardCache.keys()];
   }
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 // ===== 插件入口 =====
 
@@ -517,14 +523,43 @@ async function run(caps: Caps): Promise<void> {
     }
     try {
       const parsed = parseYaml(raw) as unknown;
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new Error('YAML 顶层不是对象');
-      }
-      return asCard(parsed as Record<string, unknown>, uri);
+      if (!isRecord(parsed)) throw new Error('YAML 顶层不是对象');
+      return asCard(parsed, uri);
     } catch (err) {
       logger.use.warn(`角色卡解析失败，已跳过：${uri} —— ${err instanceof Error ? err.message : err}`);
       return INVALID;
     }
+  }
+
+  /** 角色卡的一个字段类型写错了：按没写处理，记一条 warn */
+  function ignoreField(field: string, expected: string, uri: string): undefined {
+    logger.use.warn(`角色卡的 ${field} 应为${expected}，已忽略：${uri}`);
+  }
+
+  /** 角色卡的一个文字字段；留空（null）与不写相同，不告警 */
+  function asText(parsed: Record<string, unknown>, field: keyof PersonaCard, uri: string): string | undefined {
+    const value = parsed[field] ?? undefined;
+    return value === undefined || typeof value === 'string' ? value : ignoreField(field, '字符串', uri);
+  }
+
+  /** 角色卡的 traits；留空与不写相同，不告警 */
+  function asTraits(value: unknown, uri: string): string[] | undefined {
+    if (value === undefined || value === null) return undefined;
+    return Array.isArray(value) && value.every(item => typeof item === 'string')
+      ? value
+      : ignoreField('traits', '字符串列表', uri);
+  }
+
+  /** 角色卡的 outputFormat：留空与不写相同，不告警；里面某一个字段不是对象（含留空）时只去掉这一个 */
+  function asOutputFormat(value: unknown, uri: string): PersonaCard['outputFormat'] {
+    if (value === undefined || value === null) return undefined;
+    if (!isRecord(value)) return ignoreField('outputFormat', '对象', uri);
+    for (const [key, field] of Object.entries(value)) {
+      if (isRecord(field)) continue;
+      ignoreField(`outputFormat.${key}`, '对象', uri);
+      delete value[key];
+    }
+    return value as PersonaCard['outputFormat'];
   }
 
   /**
@@ -535,22 +570,19 @@ async function run(caps: Caps): Promise<void> {
   function asNickNames(value: unknown, uri: string): string[] | undefined {
     if (value === undefined || value === null) return undefined;
     const list = typeof value === 'string' ? [value] : Array.isArray(value) ? (value as unknown[]) : undefined;
-    if (!list) {
-      logger.use.warn(`角色卡的 nick_name 应为字符串列表，已忽略：${uri}`);
-      return undefined;
-    }
+    if (!list) return ignoreField('nick_name', '字符串列表', uri);
     return list.flatMap(n => (typeof n === 'string' && n.trim() ? [n.trim()] : []));
   }
 
-  /** YAML 对象 → PersonaCard（字段口径与角色卡文档一致） */
+  /** YAML 对象 → PersonaCard（字段口径与角色卡文档一致）：类型写错的字段在这里按没写处理，之后各处照类型用 */
   function asCard(parsed: Record<string, unknown>, uri: string): PersonaCard {
     return {
-      name: (parsed.name as string) ?? '',
-      description: (parsed.description as string) ?? '',
-      prompt: (parsed.prompt as string) ?? '',
-      traits: parsed.traits as string[] | undefined,
-      outputFormat: parsed.outputFormat as PersonaCard['outputFormat'] | undefined,
-      outputFormatPrompt: parsed.outputFormatPrompt as string | undefined,
+      name: asText(parsed, 'name', uri) ?? '',
+      description: asText(parsed, 'description', uri) ?? '',
+      prompt: asText(parsed, 'prompt', uri) ?? '',
+      traits: asTraits(parsed.traits, uri),
+      outputFormat: asOutputFormat(parsed.outputFormat, uri),
+      outputFormatPrompt: asText(parsed, 'outputFormatPrompt', uri),
       // 仅接受非负整数（0 = 不重试）；负数/小数/非数字按未设处理，交由解析处取缺省 1
       outputFormatRetries:
         typeof parsed.outputFormatRetries === 'number' &&

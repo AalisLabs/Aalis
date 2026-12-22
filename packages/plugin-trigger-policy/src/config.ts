@@ -6,6 +6,9 @@ import { t } from './texts.js';
 /** 可按会话设的参数：只适用于房间，收在高级里 */
 const ROOM = { appliesTo: ['room'], prominence: 'advanced' } as const;
 
+/** 闲置分钟的上限（20 天）：加上抖动的 10% 仍在计时器能表示的时长（2147483647 毫秒）里，超过时 Node 按 1 毫秒算 */
+const MAX_IDLE_MINUTES = 28_800;
+
 // 生效范围与判定、闲置的参数都可按会话设（平台档、平台类型档、场所、本会话），每条消息按会话现读；
 // 闲置触发策略管的是跨会话选举的整体节奏，只在插件配置里
 export const configSchema = defineConfig({
@@ -93,6 +96,7 @@ export const configSchema = defineConfig({
     type: 'number',
     label: t('idleTriggerMinutesLabel'),
     default: 180,
+    max: MAX_IDLE_MINUTES,
     session: ROOM,
   },
   idleTriggerStyle: {
@@ -109,6 +113,7 @@ export const configSchema = defineConfig({
     type: 'number',
     label: t('idleTriggerMaxMinutesLabel'),
     default: 1440,
+    max: MAX_IDLE_MINUTES,
     session: ROOM,
   },
   idleTriggerJitter: { type: 'boolean', label: t('idleTriggerJitterLabel'), default: true, session: ROOM },

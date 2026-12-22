@@ -96,7 +96,7 @@ function roomKey(address: RoomAddress): string;
 
 - `originInstance`：接管这个房间的适配器的插件实例 id（`contextId`），与 `@aalis/api-platform` 的 `resolvePlatformBySession` 解析到的相同：`openRoom` 建档落定时解析，落盘保存，记下后不再重算。会话列表据此把同一插件的多个实例分组显示；路由不读它，平台动作仍按会话实时路由。还没有适配器认领（适配器没装好、连接还没上来、账号暂时不属于任何实例）的为 undefined，下一条真人入站时重新解析，认领到就补记并发 `session:updated`；同一条记录已有解析在途的不重复解析。没有出生平台的会话不记。
 - `lastReplyAt`：回合结局（`agent:turn:after` 的 `outcome`）为 `replied` 时写入，`silent`、`aborted`、`interrupted`、`error` 不改；同一会话别的回合还在跑时同样写入，随 `session:updated` 推出。
-- `lastTurn`：每一轮结束时写入这一轮的结局（取值同 `agent:turn:after` 的 `outcome`；消息被拦下、没有结局的一轮记为 `silent`）与结束时间；结局为 `error` 或 `interrupted` 时带 `agent:turn:after` 给的一句原因（`error`，最多留 200 字，空串当作没给），其余结局不带。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`，由这一轮的输入经 api-authority 的 `originTurnOf` 拼出：平台、发言者、这一轮的人、来源与发起它的那一轮；没有的项不写），续做的一轮据此按这一轮算；下一轮结束时整个换掉。别的回合还在跑时同样写入，随 `session:updated` 推出并落盘；读回时形状不对的整个 `lastTurn` 丢掉并告警。被停下、被打断的会话收口为 `completed`，从 `lastTurn.outcome` 为 `aborted`、`interrupted` 看出。
+- `lastTurn`：每一轮结束时写入这一轮的结局（取值同 `agent:turn:after` 的 `outcome`；消息被拦下、没有结局的一轮记为 `silent`，上一轮以 `aborted`、`interrupted` 结束的不改，仍是那一轮的）与结束时间；结局为 `error` 或 `interrupted` 时带 `agent:turn:after` 给的一句原因（`error`，最多留 200 字，空串当作没给），其余结局不带。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`，由这一轮的输入经 api-authority 的 `originTurnOf` 拼出：平台、发言者、这一轮的人、来源与发起它的那一轮；没有的项不写），续做的一轮据此按这一轮算；下一轮结束时整个换掉。别的回合还在跑时同样写入，随 `session:updated` 推出并落盘；读回时形状不对的整个 `lastTurn` 丢掉并告警。被停下、被打断的会话收口为 `completed`，从 `lastTurn.outcome` 为 `aborted`、`interrupted` 看出。
 - `tokens`：按 `@aalis/api-llm` 的 `llm:usage` 累加这个会话自己的输入与输出 token（对话、摘要、识图、转写的调用都带会话 id），不含子会话。只记已有的会话，不为用量建会话；不改 `updatedAt`，记了就发 `session:updated`；随会话落盘，删除会话时一并清掉。
 
 `status` 的变化：回合开始时翻 `active`；会话里最后一轮结束时，仍为 `active` 的会话（根会话与子会话一样）按这一轮的结局收口，结局为 `error` 的收口为 `error`，其余（含被停下、被打断、消息被拦下、没有结局的一轮）为 `completed`。子会话以回复完成时，plugin-subagent 在回合结束之前先以回复为结果调 `completeSession`。种类 `owner` 只表示「没有出生平台」，包括 `mcp-server`、工作流的锚会话与定时任务指定的目标会话，不代表 owner 本人在场。
@@ -231,7 +231,7 @@ interface SessionManagerService {
 
 > 完整签名以源码 `index.ts` 为准；上面是消费方最常用的部分。
 
-事件：`session:created`、`session:updated`（建、删子会话时父会话的子会话列表也变了，父会话随后发一次）、`session:completed`、`session:deleted`（会话已从表里摘掉、登记了的各方已停下它名下的事、它的数据还没清时发；监听方在这里忘掉按会话记的状态）。`openRoom` 建的房间的 `session:created` 在落定之内发，删除在自己之内发 `session:deleted`，两者都等监听器跑完：前者的监听器里等这个房间的落定或入站收录、后者的监听器里等按固定 ID 建档的这个会话的入站收录，会与发射方互相等着（见 [api-events](./api-events.md)）。
+事件：`session:created`、`session:updated`（建、删子会话时父会话的子会话列表也变了，父会话随后发一次）、`session:completed`、`session:stopping`（一个会话下面的各级子会话要一起停下：停它们的回合之前发，发的一方等监听器做完再停；监听方据此不再把停下的结果告诉这个会话与它们彼此）、`session:deleted`（会话已从表里摘掉、登记了的各方已停下它名下的事、它的数据还没清时发；监听方在这里忘掉按会话记的状态）。`openRoom` 建的房间的 `session:created` 在落定之内发，删除在自己之内发 `session:deleted`，两者都等监听器跑完：前者的监听器里等这个房间的落定或入站收录、后者的监听器里等按固定 ID 建档的这个会话的入站收录，会与发射方互相等着（见 [api-events](./api-events.md)）。
 
 ## 实现者
 

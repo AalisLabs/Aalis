@@ -439,6 +439,22 @@ describe('background/stopAll', () => {
       [G, { queued: true, reason: '全部停止', by }],
     ]);
   });
+
+  it('停之前发 session:stopping，写明哪个会话、停哪些，等监听器做完才停', async () => {
+    const w = await setup();
+    const { P, C, G } = await w.tree();
+    const c = await connect(w.server());
+    const seen: unknown[] = [];
+    w.host.events.use.on('session:stopping', async (...args) => {
+      await macrotask();
+      seen.push(args, w.aborted.length);
+    });
+    w.openTurn(C);
+    await macrotask();
+    await c.call('background/stopAll', { sessionId: P });
+    expect(seen).toEqual([[P, [C, G]], 0]);
+    expect(w.aborted).toHaveLength(2);
+  });
 });
 
 describe('摘要里的子树字段', () => {

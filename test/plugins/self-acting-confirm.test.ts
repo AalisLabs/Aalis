@@ -148,8 +148,9 @@ async function boot(
     },
   } as never);
   host.provide.use(gateway, {
-    ingressMessage: async (message: { sessionId: string }) => {
-      did.push(`ask ${message.sessionId}`);
+    // 派出去的活；交回来的结果通知不记
+    ingressMessage: async (message: { sessionId: string; hostNotice?: unknown }) => {
+      if (!message.hostNotice) did.push(`ask ${message.sessionId}`);
     },
     dispatchOutbound: async () => {},
   } as never);
