@@ -7,9 +7,9 @@
 HTTP + SSE。Aalis 是常驻进程，stdio 已被日志占用，因此不使用 stdio 传输。
 
 - SSE endpoint: `http://<bind>:<port>/sse`
-- POST messages: `http://<bind>:<port>/messages`
+- POST messages: `http://<bind>:<port>/messages?sessionId=<这条连接的会话>`，整个地址由 SSE 流的第一条消息（`endpoint` 事件）给出
 
-> SSE 同时只支持一个活跃连接（协议标准），带对令牌的新连接会挤掉旧连接。
+> SSE 同时只支持一个活跃连接（协议标准），带对令牌的新连接会挤掉旧连接，旧连接的客户端再发来的请求回 404，不执行。
 
 ## 安全约束
 

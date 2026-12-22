@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type Approval,
@@ -1031,6 +1031,20 @@ describe('结算', () => {
     expect(r.outcome?.approved === false && r.outcome.message).toContain('审批服务已停止');
     const lines = readFileSync(auditFile, 'utf8').split('\n').filter(Boolean);
     expect(lines.map(line => JSON.parse(line).type)).toEqual(['request', 'decision']);
+  });
+
+  it('审计文件末尾留着只写了一半的一行：之后的记录各自成行，不跟着丢', async () => {
+    const { mine, request, flush, auditFile } = await setup();
+    mkdirSync(dirname(auditFile), { recursive: true });
+    writeFileSync(auditFile, '{"type":"request","id":"写了一');
+    request(mine);
+    await flush();
+    vi.useRealTimers();
+    await vi.waitFor(() => {
+      const [half, ...lines] = readFileSync(auditFile, 'utf8').split('\n').filter(Boolean);
+      expect(half).toBe('{"type":"request","id":"写了一');
+      expect(JSON.parse(lines[0]).type).toBe('request');
+    });
   });
 });
 

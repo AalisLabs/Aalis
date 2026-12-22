@@ -34,6 +34,9 @@ export interface ToolFunction {
     properties: Record<string, unknown>;
     required?: string[];
     additionalProperties?: boolean;
+    /** properties 里的 `$ref` 指着的定义，两个键指同一回事：`$defs` 是现行写法，`definitions` 是旧写法 */
+    $defs?: Record<string, unknown>;
+    definitions?: Record<string, unknown>;
   };
 }
 

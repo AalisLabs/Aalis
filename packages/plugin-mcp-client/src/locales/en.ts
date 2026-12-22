@@ -8,7 +8,7 @@ export default defineLocale<Source>()({
     'MCP servers connected over stdio. Each entry needs at least id and command; adjust the security level as needed.',
   idLabel: 'Unique ID',
   idDescription:
-    'Used as the tool namespace; the final tool names look like mcp_<id>_<tool>. Only letters, digits, underscores and hyphens are allowed.',
+    'Used as the tool namespace; the final tool names look like mcp_<id>_<tool>. Prefer only English letters, digits and hyphens; any other character (underscores included) adds a hash to the tool names.',
   commandLabel: 'Executable command',
   commandDescription: 'A command name (such as npx / node / python, looked up in PATH) or an absolute path.',
   argsLabel: 'Command arguments',

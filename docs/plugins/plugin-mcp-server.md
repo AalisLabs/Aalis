@@ -26,9 +26,9 @@ export default definePlugin({
 HTTP + SSE。Aalis 是常驻进程，stdio 已被日志占用，因此不使用 stdio 传输。
 
 - SSE endpoint: `http://<bind>:<port>/sse`
-- POST messages: `http://<bind>:<port>/messages`
+- POST messages: `http://<bind>:<port>/messages?sessionId=<这条连接的会话>`，整个地址由 SSE 流的第一条消息（`endpoint` 事件）给出
 
-> 本插件同一时间只维护一个活跃 SSE 连接：带对令牌的新 `GET /sse` 会关闭旧连接；没有活跃连接时 `POST /messages` 返回 409。
+> 本插件同一时间只维护一个活跃 SSE 连接：带对令牌的新 `GET /sse` 会关闭旧连接；没有活跃连接时 `POST /messages` 返回 409，带的 `sessionId` 不是当前连接的（被挤掉的客户端发来的、没带的）返回 404，都不执行。
 
 监听经网络服务的 `serve` 开（见 [network 服务](../services/network.md)），网络服务是必需依赖，它不在时本插件不起。监听失败时激活失败，插件状态写明原因：端口被占时是系统的报错（如 `EADDRINUSE`）；`bind` 不是本机回环地址、网络服务又没打开「允许监听本机以外的地址」时，是网络服务的原话「监听地址 \<bind> 不是本机回环地址：先在网络出口的「入站」里打开「允许监听本机以外的地址」。」。
 

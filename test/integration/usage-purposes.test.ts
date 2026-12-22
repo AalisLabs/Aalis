@@ -120,7 +120,7 @@ describe('模型调用的用途与会话', () => {
     await app.stop();
 
     const lines = readFileSync(join(home, 'state', 'usage', 'llm-calls.jsonl'), 'utf8')
-      .trimEnd()
+      .trim()
       .split('\n')
       .map(line => JSON.parse(line) as Record<string, unknown>)
       .filter(line => line.purpose !== undefined)

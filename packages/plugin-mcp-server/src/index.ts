@@ -177,6 +177,12 @@ async function run({ tools, logger, lifecycle, config: rawConfig, network, paths
         res.end(JSON.stringify({ error: 'no active SSE session' }));
         return;
       }
+      // 被挤掉的客户端还会按自己那条连接的地址发来：不执行，否则结果写进当前连接的流、发给了别的客户端
+      if (url.searchParams.get('sessionId') !== currentTransport.sessionId) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'session not found' }));
+        return;
+      }
       await currentTransport.handlePostMessage(req, res);
       return;
     }

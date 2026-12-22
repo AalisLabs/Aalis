@@ -251,7 +251,12 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
     // 审计的请求行写的是所用的门槛
-    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    const request = () =>
+      JSON.parse(
+        readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8')
+          .trim()
+          .split('\n')[0],
+      );
     await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ONE} 的门槛是 1` }));
   });
 
@@ -274,7 +279,12 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(s.window.answer(L1, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     expect(s.window.answer(L2, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
-    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    const request = () =>
+      JSON.parse(
+        readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8')
+          .trim()
+          .split('\n')[0],
+      );
     await vi.waitFor(() =>
       expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ROWS} 这次在范围外，范围外一律要确认` }),
     );
@@ -299,7 +309,12 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(card).toMatchObject({ approver: 0 });
     expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
-    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    const request = () =>
+      JSON.parse(
+        readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8')
+          .trim()
+          .split('\n')[0],
+      );
     await vi.waitFor(() =>
       expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_IN_CONFIRM} 声明要确认` }),
     );
@@ -313,7 +328,12 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(card).toMatchObject({ approver: 0 });
     expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
-    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    const request = () =>
+      JSON.parse(
+        readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8')
+          .trim()
+          .split('\n')[0],
+      );
     await vi.waitFor(() =>
       expect(request()).toMatchObject({ type: 'request', rule: `authorityOverrides 把 tool:${TAKE_ROWS} 设为要确认` }),
     );
@@ -360,7 +380,12 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     const result = s.call(L0, TAKE);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
     expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', asks: ['<读围栏外的一项>'] });
-    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    const request = () =>
+      JSON.parse(
+        readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8')
+          .trim()
+          .split('\n')[0],
+      );
     await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: '判定要问：<读围栏外的一项>' }));
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('taken');

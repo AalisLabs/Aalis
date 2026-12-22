@@ -281,7 +281,7 @@ function inOneToOneChat(sessions: Caps['sessionManager'], sessionId: string): bo
  * 根据用户输入和上下文解析要查的目标。
  * 优先级：
  *   1. 显式 friend_code 参数
- *   2. 显式 qq 参数
+ *   2. 显式 qq 参数；两项里写了而都认不出的到此为止，回「请提供有效的好友码」
  *   3. 当前用户已绑定的 friend_code
  *   4. （仅 OneBot 私聊 + 配置允许）以触发者 QQ 查询（可能无对应账号，但让 API 自行判断）
  */
@@ -291,10 +291,15 @@ async function resolveTarget(
   callCtx: { sessionId: string; userId?: string; platform?: string },
   args: { friend_code?: unknown; qq?: unknown },
 ): Promise<ResolveResult> {
+  // 好友码至少三位：一两位的是把条数写在了查询目标的位置上（/maimai recent 20）
   const fc = parseIntStrict(args.friend_code);
-  if (fc) return { friend_code: fc, source: 'arg-friend' };
+  if (fc && fc >= 100) return { friend_code: fc, source: 'arg-friend' };
   const qq = parseIntStrict(args.qq);
   if (qq) return { qq, source: 'arg-qq' };
+  // 写了而认不出的不往下查：查出来的是调用者自己的成绩。空串算没写
+  if ([args.friend_code, args.qq].some(value => String(value ?? '').trim() !== '')) {
+    return { source: 'none', hint: t('badFriendCode') };
+  }
 
   const bound = await getBoundFriendCode(refs.memory, callCtx.platform, callCtx.userId);
   if (bound) return { friend_code: bound, source: 'bound' };
@@ -803,9 +808,7 @@ async function handleUnbind(memory: MemoryRef, callCtx: { userId?: string; platf
 
 // ===== 指令参数解析 =====
 
-/** 查询目标：qq:数字 → qq；三位以上的纯数字 → friend_code；别的不认（按绑定查） */
+/** 查询目标：qq:数字 → qq；别的当好友码，认不认得出由 resolveTarget 定 */
 function parseTarget(target: string | undefined): Record<string, unknown> {
-  if (target && /^qq:\d+$/i.test(target)) return { qq: target.slice(3) };
-  if (target && /^\d{3,}$/.test(target)) return { friend_code: target };
-  return {};
+  return target && /^qq:\d+$/i.test(target) ? { qq: target.slice(3) } : { friend_code: target };
 }

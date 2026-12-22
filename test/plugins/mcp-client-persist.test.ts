@@ -223,6 +223,42 @@ describe('mcp-client 自服务开关落盘', () => {
     expect(stateNotices).toBe(0);
   });
 
+  it('同时开关两台：两台都改成；等判定期间这一条被删掉的回没有这台，不再写回去', async () => {
+    const mk = (id: string) => ({ id, command: 'aalis-test-missing-mcp-command', enabled: true });
+    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [mk('a'), mk('b'), mk('c')] } } });
+    apps.push(app);
+    const registry = makeToolRegistry(silent);
+    registry.setExecutionGuard(async () => ({ ok: true }));
+    app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
+    passReach(app);
+    await registerFromDoc(app, store, mcpClient);
+    await pluginsSettled(app);
+    const disable = async (id: string) => {
+      const args = { id, enabled: false };
+      const { content } = await registry.execute('mcp_set_server_enabled', args, toolRequest({ sessionId: 't' }));
+      return JSON.parse(content);
+    };
+    const enabledOf = ({ servers }: Servers) => Object.fromEntries(servers.map(s => [s.id, s.enabled]));
+
+    expect(await Promise.all([disable('a'), disable('b')])).toEqual([
+      expect.objectContaining({ ok: true }),
+      expect.objectContaining({ ok: true }),
+    ]);
+    await pluginsSettled(app);
+    const expected = { a: false, b: false, c: true };
+    expect(enabledOf(store.getPluginConfig(NAME) as Servers)).toEqual(expected);
+    expect(enabledOf(app.plugins.getPlugin(NAME)?.config as Servers)).toEqual(expected);
+
+    // 判定挂着的时候配置文档里删掉了这一条
+    registry.setExecutionGuard(async () => {
+      store.setPluginConfig(NAME, { servers: [mk('a')] });
+      return { ok: true };
+    });
+    expect(await disable('c')).toEqual({ error: '没有 id="c" 的 server，请先用 mcp_list_servers 查看' });
+    expect((store.getPluginConfig(NAME) as Servers).servers.map(s => s.id)).toEqual(['a']);
+  });
+
   it('没改成的按失败回：宿主不受理重载时配置文档不变，配置文档里已经没有这个 server 时写明', async () => {
     const server = { id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false };
     const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [server] } } });

@@ -32,7 +32,7 @@ import {
   type ServiceSelection,
 } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { textOf } from '@aalis/schema-i18n';
+import { fingerprint, textOf } from '@aalis/schema-i18n';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
@@ -260,28 +260,36 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       const doc = caps.hostConfig.use;
 
       // 以配置文档为底改写：解析后的配置补了默认值、丢了坏值，以它为底会把这些永久写进配置文件；
-      // 文档里的 env 是密钥引用，原样交回即保持原值
-      const current = doc.getPluginConfig(PLUGIN_NAME);
-      const servers = Array.isArray(current.servers) ? [...current.servers] : [];
-      const idx = servers.findIndex(s => {
-        const raw = (s as Record<string, unknown> | null)?.id;
-        // 与解析同一口径：不加引号的数字 id 按字符串认，mcp_list_servers 列出的也是字符串
-        return (
-          (typeof raw === 'string' || (typeof raw === 'number' && Number.isFinite(raw))) && String(raw).trim() === id
-        );
-      });
-      if (idx < 0) return JSON.stringify(missing);
+      // 文档里的 env 是密钥引用，原样交回即保持原值。没有这一条、没有变化时交回的是回执（字符串）
+      const rewrite = (): Record<string, unknown> | string => {
+        const current = doc.getPluginConfig(PLUGIN_NAME);
+        const servers = Array.isArray(current.servers) ? [...current.servers] : [];
+        const idx = servers.findIndex(s => {
+          const raw = (s as Record<string, unknown> | null)?.id;
+          // 与解析同一口径：不加引号的数字 id 按字符串认，mcp_list_servers 列出的也是字符串
+          return (
+            (typeof raw === 'string' || (typeof raw === 'number' && Number.isFinite(raw))) && String(raw).trim() === id
+          );
+        });
+        if (idx < 0) return JSON.stringify(missing);
 
-      const before = (servers[idx] as Record<string, unknown>) ?? {};
-      if ((before.enabled !== false) === enabled) {
-        return JSON.stringify({ ok: true, message: `无变化：server「${id}」当前 enabled=${enabled}` });
-      }
+        const before = (servers[idx] as Record<string, unknown>) ?? {};
+        if ((before.enabled !== false) === enabled) {
+          return JSON.stringify({ ok: true, message: `无变化：server「${id}」当前 enabled=${enabled}` });
+        }
+        servers[idx] = { ...before, enabled };
+        return { ...current, servers };
+      };
+      // 没有这一条、没有变化的不交判定
+      const unchanged = rewrite();
+      if (typeof unchanged === 'string') return unchanged;
       const credential = await caps.reach.use.forCall(callCtx);
       const verdict = await credential.require([{ effect: 'write', path: caps.paths.use.config }], callCtx.approveFor);
       if (!verdict.allowed) return JSON.stringify({ error: verdict.message });
-      servers[idx] = { ...before, enabled };
 
-      const next = { ...current, servers };
+      // 等判定时别的调用可能改过配置文档：重读一遍再改，从读到写文档之间不等待，不会盖掉别人的改动
+      const next = rewrite();
+      if (typeof next === 'string') return next;
       // 运行态、文档与落盘由宿主一步完成：重载本插件受理了就写文档、落盘并返回，不等重载做完（重载要关掉这一次激活，
       // 关闭又等这次调用落定）
       const result = await doc.applyPluginConfig(PLUGIN_NAME, next);
@@ -365,11 +373,32 @@ export async function bridgeClientToTools(
   spec: Pick<ServerSpec, 'id'> & Partial<ServerSpec>,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { tools: mcpTools } = (await client.listTools(undefined, { signal })) as { tools: ToolMeta[] };
-  caps.logger.info(`  发现 ${mcpTools.length} 个工具`);
+  // 照 nextCursor 一页页取到没有为止（空串也是有效的游标）。调用按名字认，同名的是同一个工具，只登记一次
+  const mcpTools = new Map<string, ToolMeta>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  try {
+    do {
+      if (cursor !== undefined) {
+        // 页数由远端说了算，要有个头
+        if (cursors.has(cursor)) throw new Error('交回了用过的游标');
+        cursors.add(cursor);
+        if (cursors.size === MAX_TOOL_PAGES) throw new Error(`超过 ${MAX_TOOL_PAGES} 页`);
+      }
+      const page = await client.listTools(cursor === undefined ? undefined : { cursor }, { signal });
+      for (const tool of page.tools) mcpTools.set(tool.name, tool);
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+  } catch (err) {
+    // 第一页就取不到的算连不上；后面的页取不到时，已取到的照常登记
+    if (cursor === undefined || signal?.aborted) throw err;
+    caps.logger.warn(`MCP server「${spec.id}」的工具表没有取完，只登记已取到的 ${mcpTools.size} 个工具:`, err);
+  }
+  caps.logger.info(`  发现 ${mcpTools.size} 个工具`);
 
-  for (const t of mcpTools) {
-    const toolName = sanitizeToolName(`mcp_${spec.id}_${t.name}`);
+  const toolNames = registeredNames(spec.id, [...mcpTools.keys()]);
+  for (const t of mcpTools.values()) {
+    const toolName = toolNames.get(t.name) as string;
     const parameters = normalizeParameters(t.inputSchema);
     // 远端工具多久结束不可知：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号。参数表里已有执行器
     // 参数名的，执行器不会让出，不声明可转后台，请求超时照 SDK 默认（60 秒）
@@ -419,38 +448,75 @@ export async function bridgeClientToTools(
   }
 }
 
+/** 一台服务器的工具表最多取几页 */
+const MAX_TOOL_PAGES = 100;
+
+/** 工具名最长几个字符（OpenAI 限制） */
+const TOOL_NAME_LIMIT = 64;
+
 /**
  * MCP 工具名可能含 OpenAI tool-name 不允许的字符（如 '/'、'.'），统一映射为下划线。
- * 同时去重多余下划线，截断到 64 字符（OpenAI 限制）。
+ * 同时去重多余下划线，截断到 {@link TOOL_NAME_LIMIT}。
  */
 function sanitizeToolName(raw: string): string {
   let s = raw.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_');
-  if (s.length > 64) s = s.slice(0, 64);
+  if (s.length > TOOL_NAME_LIMIT) s = s.slice(0, TOOL_NAME_LIMIT);
   return s;
 }
 
 /**
- * 把 MCP 的 inputSchema 规范化为 Aalis ToolDefinition 所需的 OpenAI parameters 形状。
- * MCP 通常给完整 JSON Schema，这里只取顶层 type=object 的 properties / required。
+ * 一台服务器的各个工具登记成什么名字：原名到登记的名字，两两不同。转换（{@link sanitizeToolName}）之后同名的几个里，原名按
+ * UTF-16 码元序排最前的用转换后的名字，其余在后面接 `_` 与原名的散列、前面截短到合起来不超过上限；接出来的恰好又有人用时换一个
+ * 散列。先后只看原名，所以同一份工具表不论交来的次序，每次得出的名字都一样；不重名的就是转换后的名字。服务器 id 里有英文字母、数字、
+ * 连字符以外的字符，或太长的，前面带上 id 的散列：几台服务器的 id 转换之后一样，或一台的 id 接上工具名恰好是另一台的 id 接上它的工具名
+ * （`git` 的 `hub_search` 与 `git_hub` 的 `search`）时，各有各的名字
+ */
+function registeredNames(serverId: string, originals: readonly string[]): Map<string, string> {
+  const plain = `mcp_${serverId}_`;
+  const own = !serverId.includes('_') && sanitizeToolName(plain) === plain;
+  const prefix = own ? plain : `mcp_${fingerprint(serverId)}_${serverId}_`;
+  const convert = (original: string) => sanitizeToolName(prefix + original);
+  const sorted = [...originals].sort();
+  // 登记的名字到用它的原名：转换后的名字先全部占好，接散列的不会占掉别人的
+  const owners = new Map<string, string>();
+  for (const original of sorted) if (!owners.has(convert(original))) owners.set(convert(original), original);
+  const names = new Map<string, string>();
+  for (const original of sorted) {
+    const converted = convert(original);
+    let name = converted;
+    // 散列 8 位，连同前面的 `_` 共 9 个字符
+    for (let n = 0; (owners.get(name) ?? original) !== original; n++) {
+      name = `${converted.slice(0, TOOL_NAME_LIMIT - 9)}_${fingerprint(`${original}${n || ''}`)}`;
+    }
+    owners.set(name, original);
+    names.set(original, name);
+  }
+  return names;
+}
+
+/**
+ * 把 MCP 的 inputSchema 规范化为 Aalis ToolDefinition 所需的 OpenAI parameters 形状。顶层一定是 object：SDK 列工具时核过，
+ * 不是的整次报错。只带 properties、required、additionalProperties 与 properties 里的 $ref 指着的 $defs、definitions；顶层的
+ * oneOf、anyOf、allOf 等不带：有的模型服务不收，带上会让整份请求被拒
  */
 function normalizeParameters(schema: Record<string, unknown> | undefined): ToolDefinition['function']['parameters'] {
   if (!schema || typeof schema !== 'object') {
     return { type: 'object', properties: {} };
   }
-  const type = (schema.type as string | undefined) ?? 'object';
-  if (type !== 'object') {
-    // 非 object：包装成 { input: ... }
-    return {
-      type: 'object',
-      properties: { input: schema as Record<string, unknown> },
-      required: ['input'],
-    };
-  }
+  // 空的定义表有的服务器写成 null 或 []，不是映射的不带：模型服务不收
+  const definitionsAt = (key: '$defs' | 'definitions') => {
+    const table = schema[key];
+    return typeof table === 'object' && table !== null && !Array.isArray(table)
+      ? (table as Record<string, unknown>)
+      : undefined;
+  };
   return {
     type: 'object',
     properties: (schema.properties as Record<string, unknown>) ?? {},
     required: Array.isArray(schema.required) ? (schema.required as string[]) : undefined,
     additionalProperties: typeof schema.additionalProperties === 'boolean' ? schema.additionalProperties : undefined,
+    $defs: definitionsAt('$defs'),
+    definitions: definitionsAt('definitions'),
   };
 }
 

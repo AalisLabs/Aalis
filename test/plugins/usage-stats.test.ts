@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type LLMBalance, type LLMModel, type LLMUsageEvent, llm } from '../../packages/api-llm/src/index.js';
@@ -152,7 +152,7 @@ describe('plugin-usage-stats', () => {
     await first.app.stop();
 
     const lines = readFileSync(ledgerOf(home), 'utf8')
-      .trimEnd()
+      .trim()
       .split('\n')
       .map(line => JSON.parse(line));
     expect(lines.map(line => [line.purpose, line.model])).toEqual([
@@ -173,7 +173,7 @@ describe('plugin-usage-stats', () => {
       outputTokens: 100_000,
     });
 
-    writeFileSync(ledgerOf(home), `${readFileSync(ledgerOf(home), 'utf8')}不是 JSON\n{"at":1}\n`);
+    appendFileSync(ledgerOf(home), '\n不是 JSON\n{"at":1}\n');
     const second = await start(home);
     expect(second.warnings).toEqual([expect.stringContaining('2 行')]);
     expect((await second.pages.data<TableRow[]>(PAGE, 'days')).map(row => row.day)).toEqual([
@@ -181,6 +181,41 @@ describe('plugin-usage-stats', () => {
       '2026-10-04',
       '2026-09-28',
     ]);
+  });
+
+  it('账本末尾留着写了一半的一行（磁盘满、断电）：之后记的自成一行，读回时只少那半行；空行不算读不懂', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const home = tempHome();
+    const first = await start(home);
+    await first.record(SEP_28, { model: 'a', inputTokens: 1 });
+    await first.app.stop();
+    appendFileSync(ledgerOf(home), '\n{"at":1,"provider":"fake-llm","mod');
+
+    const second = await start(home);
+    expect(second.warnings).toEqual([expect.stringContaining('有 1 行读不懂')]);
+    await second.record(OCT_4, { model: 'b', inputTokens: 1 });
+    await second.record(OCT_5, { model: 'c', inputTokens: 1 });
+    await second.app.stop();
+
+    const third = await start(home);
+    expect(third.warnings).toEqual([expect.stringContaining('有 1 行读不懂')]);
+    const models = await third.pages.data<TableRow[]>(PAGE, 'models');
+    expect(models.map(row => row.model).sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('换行写在行尾的账本照样读得了，接着往下记也不混行、不告警', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const home = tempHome();
+    mkdirSync(dirname(ledgerOf(home)), { recursive: true });
+    const line = (model: string) => JSON.stringify({ at: 1, provider: 'p', model, inputTokens: 1, outputTokens: 1 });
+    writeFileSync(ledgerOf(home), `${line('a')}\n${line('b')}\n`);
+    const first = await start(home);
+    await first.record(OCT_4, { model: 'c', inputTokens: 1 });
+    await first.app.stop();
+    const second = await start(home);
+    expect([...first.warnings, ...second.warnings]).toEqual([]);
+    const models = await second.pages.data<TableRow[]>(PAGE, 'models');
+    expect(models.map(row => row.model).sort()).toEqual(['a', 'b', 'c']);
   });
 
   it('账本读不出来（不是不存在）时插件无法启动，不会照空账本往下记', async () => {
@@ -244,10 +279,14 @@ describe('plugin-usage-stats', () => {
     const models = await stack.pages.data<TableRow[]>(PAGE, 'models');
     expect(models.map(row => row.cost)).toEqual([7.8, null]);
 
-    const broken = await start(tempHome(), { prices: { a: '2,8' } });
-    await pluginsSettled(broken.app);
-    expect(broken.state()).toBe('error');
-    expect(broken.error()).toContain('单价「a」');
+    // 少写一个价的，空着的一段也算写错，不当成 0；写 0 是收的
+    for (const price of ['2,8', '2,,8', ' , , ', '2, 0.5, ']) {
+      const broken = await start(tempHome(), { prices: { a: price } });
+      await pluginsSettled(broken.app);
+      expect(broken.state(), price).toBe('error');
+      expect(broken.error()).toContain('单价「a」');
+    }
+    expect((await start(tempHome(), { prices: { a: '0, 0, 0' } })).state()).toBe('active');
   });
 
   it('服务商实现了余额查询才有「余额」一页，查不到时写明原因；服务商停了这一页随之消失', async () => {

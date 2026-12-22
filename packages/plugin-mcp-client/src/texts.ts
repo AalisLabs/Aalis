@@ -7,7 +7,8 @@ const SOURCE = {
   serversLabel: 'MCP 服务器列表',
   serversDescription: '通过 stdio 连接的 MCP 服务器。每条目至少需要 id 与 command；安全级别按需调整。',
   idLabel: '唯一 ID',
-  idDescription: '用于工具命名空间，最终工具名形如 mcp_<id>_<tool>。仅允许字母数字与下划线/中划线。',
+  idDescription:
+    '用于工具命名空间，最终工具名形如 mcp_<id>_<tool>。宜只用英文字母、数字与中划线，有别的字符（含下划线）时工具名里会多一段散列。',
   commandLabel: '可执行命令',
   commandDescription: '命令名（如 npx / node / python，按 PATH 查找）或绝对路径。',
   argsLabel: '命令参数',

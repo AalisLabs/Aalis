@@ -109,7 +109,8 @@ function isLedgerLine(value: unknown): value is LedgerLine {
 function parsePrices(prices: Record<string, string>): Map<string, Price> {
   const parsed = new Map<string, Price>();
   for (const [model, text] of Object.entries(prices)) {
-    const values = text.split(',').map(part => Number(part.trim()));
+    // 空的一段算写错：Number('') 是 0，会当成免费
+    const values = text.split(',').map(part => (part.trim() === '' ? Number.NaN : Number(part)));
     if (values.length !== 3 || !values.every(isCount)) {
       throw configError(t('badPrice', { model }));
     }
@@ -190,7 +191,8 @@ async function run(caps: Caps): Promise<void> {
   if (unreadable > 0) logger.use.warn(`用量账本 ${file} 有 ${unreadable} 行读不懂，已跳过`);
   await mkdir(dirname(file), { recursive: true });
 
-  // 一行一行追加，后一行等前一行落定。清理执行时 llm:usage 的监听已撤回，不再有新的追加，等到的就是最后一行
+  // 一行一行追加，后一行等前一行落定。换行写在每条前面：上一条只写了一半（磁盘满、断电）时，这一条照样自成一行。
+  // 清理执行时 llm:usage 的监听已撤回，不再有新的追加，等到的就是最后一行
   let writing = Promise.resolve();
   lifecycle.use.onDispose(() => writing, '用量账本落盘');
 
@@ -371,7 +373,7 @@ async function run(caps: Caps): Promise<void> {
     const line: LedgerLine = { at: Date.now(), ...usage };
     add(line);
     writing = writing
-      .then(() => appendFile(file, `${JSON.stringify(line)}\n`))
+      .then(() => appendFile(file, `\n${JSON.stringify(line)}`))
       .catch(err => logger.use.warn(`用量账本追加失败 (${file}):`, err));
     // 只作废三张表：「余额」不跟着每次调用重查
     for (const component of ['days', 'weeks', 'models']) page.invalidate(component);

@@ -7,6 +7,8 @@
  *   一个 mock ToolService。验证工具名前缀、callTool 链路、错误回传。
  */
 
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import type {
   RegisteredTool,
   ToolCallRequest,
@@ -24,8 +26,12 @@ import { Server as McpSdkServer } from '@modelcontextprotocol/sdk/server/index.j
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'vitest';
 import { hashedName, type OperationPolicy, UNDECLARED_POLICY } from '../../packages/api-authority/src/index.js';
+import { network } from '../../packages/api-network/src/index.js';
+import { tools as toolsService } from '../../packages/api-tools/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import { bridgeClientToTools } from '../../packages/plugin-mcp-client/src/index.js';
-import { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
+import mcpServer, { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
+import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
@@ -361,6 +367,86 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
   });
 });
 
+// 网络服务是替身：接住插件的请求处理函数、不监听端口，请求与响应也是替身
+
+describe('plugin-mcp-server — 请求按带的 sessionId 认是哪条连接的', () => {
+  const TOKEN = 'zz-placeholder-token-0123456789abcdef';
+
+  class FakeResponse extends EventEmitter {
+    status = 0;
+    body = '';
+    headersSent = false;
+    writeHead(status: number) {
+      this.status = status;
+      this.headersSent = true;
+      return this;
+    }
+    write(chunk: string) {
+      this.body += chunk;
+      return true;
+    }
+    end(chunk = '') {
+      this.body += chunk;
+      this.emit('close');
+      return this;
+    }
+  }
+
+  it('被挤掉的客户端按原先的地址发来的、没带 sessionId 的都回 404，不执行；当前连接的照常执行', async () => {
+    let handle!: (req: unknown, res: unknown) => Promise<void>;
+    const app = new App({ logger: makeLogger() });
+    const host = app.bind({ provide });
+    host.provide.use(network, {
+      serve: async (_instanceId: string, _options: unknown, handlers: { request: typeof handle }) => {
+        handle = handlers.request;
+        return { close: (done: () => void) => done(), closeAllConnections() {} };
+      },
+    } as never);
+    const executed: unknown[] = [];
+    host.provide.use(toolsService, {
+      getAll: () => [{ name: 'echo', exposed: 'echo', policy: { level: 0, confirm: false }, groups: ['other'] }],
+      execute: async (_name: string, args: { who: string }) => {
+        executed.push(args.who);
+        return { content: `给 ${args.who}` };
+      },
+    } as never);
+    await app.plugins.register(mcpServer, { token: TOKEN });
+    try {
+      const send = async (method: string, url: string, message?: unknown) => {
+        const text = message === undefined ? '' : JSON.stringify(message);
+        const req = Object.assign(Readable.from(text ? [Buffer.from(text)] : []), {
+          method,
+          url,
+          headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+          socket: {},
+        });
+        const res = new FakeResponse();
+        await handle(req, res);
+        return res;
+      };
+      const call = (id: number, who: string) => ({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name: 'echo', arguments: { who } },
+      });
+      // 各自的地址在流的第一条消息里（endpoint 事件）
+      const addressOf = (stream: FakeResponse) => /data: (\S+)/.exec(stream.body)?.[1] as string;
+      const first = await send('GET', '/sse');
+      const second = await send('GET', '/sse');
+
+      expect((await send('POST', addressOf(first), call(5, '甲'))).status).toBe(404);
+      expect((await send('POST', '/messages', call(6, '没带'))).status).toBe(404);
+      expect((await send('POST', addressOf(second), call(7, '乙'))).status).toBe(202);
+      await expect.poll(() => second.body).toContain('给 乙');
+      expect(executed).toEqual(['乙']);
+      expect(second.body).not.toContain('"id":5');
+    } finally {
+      await app.stop();
+    }
+  });
+});
+
 // ===== Test B：mcp-client 侧 =====
 
 describe('plugin-mcp-client — bridgeClientToTools 把远端 MCP 工具注册到 ToolService', () => {
@@ -464,5 +550,226 @@ describe('plugin-mcp-client — bridgeClientToTools 把远端 MCP 工具注册�
 
     await client.close();
     await server.close();
+  });
+});
+
+describe('plugin-mcp-client — 远端工具表的分页、名字与参数表里的定义', () => {
+  type Page = { tools: Array<{ name: string; inputSchema?: Record<string, unknown> }>; nextCursor?: string };
+
+  /** 远端按 pages 给工具表（键是请求带的游标，第一页是 undefined），调用回自己的原名；桥接进真的工具注册表 */
+  async function bridge(pages: Pick<Map<string | undefined, Page>, 'get'>, id = 'x', signal?: AbortSignal) {
+    const asked: Array<string | undefined> = [];
+    const calls: Array<{ name: string; args: unknown }> = [];
+    const server = new McpSdkServer({ name: 'mock-remote', version: '0.0.1' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async req => {
+      asked.push(req.params?.cursor);
+      const { tools, nextCursor } = pages.get(req.params?.cursor) as Page;
+      return {
+        tools: tools.map(tool => ({ inputSchema: { type: 'object' as const }, ...tool })) as never,
+        nextCursor,
+      };
+    });
+    server.setRequestHandler(CallToolRequestSchema, async req => {
+      calls.push({ name: req.params.name, args: req.params.arguments });
+      return { content: [{ type: 'text', text: `原名 ${req.params.name}` }] };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'aalis-mcp-client', version: '0.0.1' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const warnings: string[] = [];
+    const logger: Logger = { ...makeLogger(), warn: (...args: unknown[]) => void warnings.push(args.join(' ')) };
+    const registry = makeToolRegistry(makeLogger());
+    registry.setExecutionGuard(async () => ({ ok: true }));
+    const names: string[] = [];
+    const tools = stubBoundTools({
+      onRegister: tool => {
+        names.push(tool.definition.function.name);
+        registry.register(tool, '@aalis/plugin-mcp-client', '@aalis/plugin-mcp-client');
+      },
+    });
+    const bridged = bridgeClientToTools({ logger, tools }, client, { id }, signal);
+    if (signal) await bridged.catch(() => {});
+    else await bridged;
+    return { asked, calls, names, registry, warnings };
+  }
+  const onePage = (...tools: Page['tools']) => new Map<string | undefined, Page>([[undefined, { tools }]]);
+  /** 按登记的名字调一次，交回远端收到的原名 */
+  const calledAs = async ({ calls, registry }: Awaited<ReturnType<typeof bridge>>, name: string, args = {}) => {
+    const { content } = await registry.execute(name, args, toolRequest({ sessionId: 's' }));
+    return { content, remote: calls.at(-1) };
+  };
+
+  it('照游标取到没有为止（空串也是游标），各页的工具都登记', async () => {
+    const { asked, names, warnings } = await bridge(
+      new Map<string | undefined, Page>([
+        [undefined, { tools: [{ name: 'first' }], nextCursor: '' }],
+        ['', { tools: [{ name: 'second' }], nextCursor: 'p3' }],
+        ['p3', { tools: [{ name: 'third' }] }],
+      ]),
+    );
+    expect(names).toEqual(['mcp_x_first', 'mcp_x_second', 'mcp_x_third']);
+    expect(asked).toEqual([undefined, '', 'p3']);
+    expect(warnings).toEqual([]);
+  });
+
+  it('后面某一页取不到：停下、记一条 warn 写明原因，已取到的照常登记', async () => {
+    const { asked, names, warnings } = await bridge(
+      new Map<string | undefined, Page>([[undefined, { tools: [{ name: 'first' }], nextCursor: 'p2' }]]),
+    );
+    expect(asked).toEqual([undefined, 'p2']);
+    expect(names).toEqual(['mcp_x_first']);
+    expect(warnings).toEqual([expect.stringMatching(/没有取完.*1 个工具.*tools/)]);
+  });
+
+  it('取后面的页时被中止：一个都不登记，不告警', async () => {
+    const stop = new AbortController();
+    const first: Page = { tools: [{ name: 'first' }], nextCursor: 'p2' };
+    const pages = {
+      get(cursor: string | undefined) {
+        if (cursor === undefined) return first;
+        stop.abort();
+        return { tools: [] };
+      },
+    };
+    const { names, warnings } = await bridge(pages, 'x', stop.signal);
+    expect(names).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('每次都给新的游标：取到 100 页停下、记一条 warn，已取到的照常登记', async () => {
+    const pages = {
+      get: (cursor = '0'): Page => ({ tools: [{ name: `t${cursor}` }], nextCursor: `${Number(cursor) + 1}` }),
+    };
+    const { asked, names, warnings } = await bridge(pages);
+    expect(asked).toHaveLength(100);
+    expect(names).toHaveLength(100);
+    expect(warnings).toEqual([expect.stringMatching(/没有取完.*100 个工具/)]);
+  });
+
+  it('游标与前面给过的重复：停下、记一条 warn，已取到的各登记一次', async () => {
+    const { asked, names, warnings } = await bridge(
+      new Map<string | undefined, Page>([
+        [undefined, { tools: [{ name: 'first' }], nextCursor: 'a' }],
+        ['a', { tools: [{ name: 'second' }], nextCursor: 'b' }],
+        ['b', { tools: [{ name: 'first' }, { name: 'third' }], nextCursor: 'a' }],
+      ]),
+    );
+    expect(asked).toEqual([undefined, 'a', 'b']);
+    expect(names).toEqual(['mcp_x_first', 'mcp_x_second', 'mcp_x_third']);
+    expect(warnings).toEqual([expect.stringContaining('游标')]);
+  });
+
+  it('转换之后同名的几个：名字互不相同、不超过 64 字符，各调到自己那一个；不重名的不受影响', async () => {
+    const long = 'list_organization_projects_environments_deployments_by_status';
+    const originals = [`${long}_and_team`, `${long}_and_region`, `${long}_and_owner`, 'a/b', 'a.b', 'a b', 'solo.one'];
+    const bridged = await bridge(onePage(...originals.map(name => ({ name }))));
+    expect(new Set(bridged.names).size).toBe(originals.length);
+    for (const [i, name] of bridged.names.entries()) {
+      expect(name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+      expect((await calledAs(bridged, name)).remote?.name).toBe(originals[i]);
+    }
+    expect(bridged.names.at(-1)).toBe('mcp_x_solo_one');
+  });
+
+  it('重名的里原名按码元序排最前的用转换后的名字，其余接原名的散列：同一份工具表不论交来的先后，名字都一样', async () => {
+    const named = async (...originals: string[]) => {
+      const { names } = await bridge(onePage(...originals.map(name => ({ name }))));
+      return Object.fromEntries(originals.map((original, i) => [original, names[i]]));
+    };
+    const names = await named('a_b', 'a/b', 'a.b');
+    expect(names).toEqual({
+      'a.b': 'mcp_x_a_b',
+      'a/b': `mcp_x_a_b_${fingerprint('a/b')}`,
+      a_b: `mcp_x_a_b_${fingerprint('a_b')}`,
+    });
+    expect(await named('a.b', 'a_b', 'a/b')).toEqual(names);
+    expect(await named('a/b', 'a.b', 'a_b')).toEqual(names);
+  });
+
+  it('接了散列的名字恰好是另一个工具的名字：那一个不变，接散列的换一个', async () => {
+    const taken = `a_b_${fingerprint('a/b')}`;
+    const { names } = await bridge(onePage({ name: 'a/b' }, { name: 'a.b' }, { name: taken }));
+    expect(names.slice(1)).toEqual(['mcp_x_a_b', `mcp_x_${taken}`]);
+    expect(new Set(names).size).toBe(3);
+  });
+
+  it('重名的两个原名散列撞上：名字照样不同', async () => {
+    const head = 'a'.repeat(60);
+    const [one, other] = [`${head}49147`, `${head}496480`];
+    expect(fingerprint(one)).toBe(fingerprint(other));
+    const { names } = await bridge(onePage({ name: head }, { name: one }, { name: other }));
+    expect(new Set(names).size).toBe(3);
+  });
+
+  it('服务器 id 里有工具名不能用的字符：名字里带上 id 的散列，几台服务器的同名工具名字互不相同', async () => {
+    const named = async (id: string) => (await bridge(onePage({ name: 'search' }), id)).names[0];
+    expect(await named('文件')).toBe(`mcp_${fingerprint('文件')}_search`);
+    expect(await named('my.server')).toBe(`mcp_${fingerprint('my.server')}_my_server_search`);
+    // 太长的截掉的是后面，散列留得下
+    const [one, other] = ['a', 'b'].map(tail => `${'长 id '.repeat(20)}${tail}`);
+    expect(await named(one)).not.toBe(await named(other));
+    // 首尾的下划线与旁边的合成一个，同样分得开
+    expect(new Set([await named('notes'), await named('notes_'), await named('_notes')]).size).toBe(3);
+    // 没有下划线的照原样
+    expect(await named('my-server2')).toBe('mcp_my-server2_search');
+  });
+
+  it('服务器 id 里有下划线：名字里带上 id 的散列，与另一台服务器带下划线的工具名分得开', async () => {
+    const named = async (id: string, tool: string) => (await bridge(onePage({ name: tool }), id)).names[0];
+    expect(await named('git', 'hub_search')).toBe('mcp_git_hub_search');
+    expect(await named('git_hub', 'search')).toBe(`mcp_${fingerprint('git_hub')}_git_hub_search`);
+  });
+
+  it('参数表带上 $defs 与 definitions，指着它们的 $ref 不核、照原样交给远端；顶层别的键不带', async () => {
+    const item = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] };
+    const properties = { item: { $ref: '#/$defs/Item' }, old: { $ref: '#/definitions/Old' } };
+    const bridged = await bridge(
+      onePage(
+        {
+          name: 'create',
+          inputSchema: {
+            type: 'object',
+            properties,
+            required: ['item'],
+            $defs: { Item: item },
+            definitions: { Old: item },
+            oneOf: [{ required: ['item'] }],
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+          },
+        },
+        // 定义表不是映射的（空的写成 null、[] 等）不带
+        { name: 'bare', inputSchema: { type: 'object', $defs: null, definitions: [] } },
+        { name: 'flag', inputSchema: { type: 'object', $defs: true } },
+      ),
+    );
+    const parametersOf = (name: string) =>
+      JSON.parse(
+        JSON.stringify(
+          bridged.registry
+            .getDefinitions({ selection: { groups: ['*'], switches: {} } })
+            .find(d => d.function.name === name)?.function.parameters,
+        ),
+      );
+    const { properties: given, ...rest } = parametersOf('mcp_x_create');
+    expect(given).toMatchObject(properties);
+    expect(rest).toEqual({
+      type: 'object',
+      required: ['item'],
+      $defs: { Item: item },
+      definitions: { Old: item },
+    });
+    for (const name of ['mcp_x_bare', 'mcp_x_flag']) {
+      expect(Object.keys(parametersOf(name))).toEqual(['type', 'properties']);
+    }
+
+    const args = { item: { name: 'n', extra: 1 }, old: 'x' };
+    expect((await calledAs(bridged, 'mcp_x_create', args)).remote).toEqual({ name: 'create', args });
+    // 参数表里直接写着的照旧核
+    expect((await calledAs(bridged, 'mcp_x_create', { old: 'x' })).content).toContain('缺少必填参数「item」');
+  });
+
+  it('有一个工具的参数表顶层不是 object（不合协议）：列工具整个报错，一个都不登记', async () => {
+    const odd = { name: 'odd', inputSchema: { type: 'string' } };
+    await expect(bridge(onePage({ name: 'fine' }, odd))).rejects.toThrow('inputSchema');
   });
 });

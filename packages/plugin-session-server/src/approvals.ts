@@ -210,7 +210,8 @@ export function createApprovals(deps: ApprovalDeps) {
   // 写入排队：请求总在它的决定之前落盘
   let writing: Promise<void> = Promise.resolve();
   function audit(record: Record<string, unknown>): void {
-    const line = `${JSON.stringify(record)}\n`;
+    // 换行写在每条前面：上一条只写了一半（磁盘满、断电）时，这一条照样自成一行
+    const line = `\n${JSON.stringify(record)}`;
     writing = writing
       .then(async () => {
         await mkdir(dirname(deps.auditFile), { recursive: true });

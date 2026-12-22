@@ -27,7 +27,7 @@ Aalis 内部的 `ToolService` 抽象与 MCP 协议是同构的：
 
 ## 工具命名
 
-Client 端工具名采用 `mcp_<server-id>_<tool-name>` 前缀避免冲突；非法字符（`/`、`.`）替换为 `_`；超长截断到 64 字符（OpenAI 限制）。
+Client 端工具名采用 `mcp_<server-id>_<tool-name>` 前缀避免冲突；非法字符（`/`、`.`）替换为 `_`；超长截断到 64 字符（OpenAI 限制）。server-id 里有英文字母、数字、连字符以外的字符（中文、`.`、下划线等）的，前面加上它的散列：`my.server` 的 `search` 是 `mcp_<散列>_my_server_search`。
 
 ## Agent 触发路径
 

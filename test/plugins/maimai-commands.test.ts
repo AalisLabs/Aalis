@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -220,13 +221,16 @@ describe('/maimai 没绑定时按调用者的 QQ 号查', () => {
 describe('/maimai 与工具共用处理函数：指令交出文字对象，工具取它的原文', () => {
   const session = { sessionId: 'onebot:10000:group:20001', platform: 'onebot', userId: '30001' };
 
-  /** 工具与指令都装上：tool 返回工具结果，command 返回指令回复按 languages 渲染的结果 */
-  async function setupBoth() {
+  /** 工具与指令都装上：tool 返回工具结果，command 返回指令回复按 languages 渲染的结果。boundCode 是调用者绑定的好友码 */
+  async function setupBoth(boundCode?: number) {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService, tools });
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    if (boundCode !== undefined) {
+      host.provide.use(memory, { getMetadata: async () => ({ friend_code: boundCode }) } as never);
+    }
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
     await app.plugins.register(sessionValuesPlugin({}));
     await app.plugins.register(toolsPlugin, {});
@@ -255,6 +259,53 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
     expect(await command('maimai.info', ['456'], ['en'])).toBe(
       ['p  (DX Rating: 12345)', 'Friend code: 456', 'Title: zz [Gold]', 'Awakening: 3'].join('\n'),
     );
+  });
+
+  it('写了而认不出的查询目标：回请提供有效的好友码，不拿调用者绑定的顶替，也不去查', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+    });
+    const { tool, command } = await setupBoth(111111);
+    const refused = '请提供有效的好友码（数字）';
+    for (const name of ['maimai_get_player_info', 'maimai_get_b50', 'maimai_get_recents']) {
+      for (const args of [
+        { friend_code: '小明' },
+        { friend_code: '123-456-789' },
+        { friend_code: '20' },
+        { qq: '小明' },
+      ]) {
+        expect(await tool(name, args), `${name} ${JSON.stringify(args)}`).toBe(refused);
+      }
+    }
+    for (const [name, target] of [
+      ['maimai.info', '小明'],
+      ['maimai.b50', 'qq:小明'],
+      ['maimai.b50', 'qq:'],
+      // 只想改条数也要先写查询目标：20 在目标的位置上
+      ['maimai.recent', '20'],
+    ]) {
+      expect(await command(name, [target], ['zh-CN']), `${name} ${target}`).toBe(refused);
+    }
+    expect(urls).toEqual([]);
+  });
+
+  it('没写查询目标（工具写成空串也算）查调用者绑定的；两项里有一项认得出就按它查', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(new URL(url).pathname.replace('/api/v0/maimai/player/', ''));
+      const data = { name: 'p', rating: 1, friend_code: 1 };
+      return new Response(JSON.stringify({ success: true, data }), { status: 200 });
+    });
+    const { tool, command } = await setupBoth(111111);
+    await tool('maimai_get_player_info', {});
+    await tool('maimai_get_player_info', { friend_code: '', qq: ' ' });
+    await command('maimai.info', [], ['zh-CN']);
+    await tool('maimai_get_player_info', { friend_code: '100' });
+    await tool('maimai_get_player_info', { friend_code: '222222', qq: '无' });
+    await tool('maimai_get_player_info', { friend_code: '无', qq: '30002' });
+    expect(urls).toEqual(['111111', '111111', '111111', '100', '222222', 'qq/30002']);
   });
 
   it('查分器缺字段或给 null：照原样写出 undefined、null，不退回模板', async () => {
