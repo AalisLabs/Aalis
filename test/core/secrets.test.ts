@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  carrySecretRefs,
   describeDangling,
   isSecretValue,
   plainSecretPaths,
@@ -186,31 +185,5 @@ describe('referencedKeys 与 plainSecretPaths', () => {
         conns: [{ token: 'a' }, { token: 'b' }, { token: '' }],
       }),
     ).toEqual(['env', 'conns.token']);
-  });
-});
-
-describe('carrySecretRefs', () => {
-  it('文件上换成了非空明文的位置留着原来的引用；换成别的引用、清空、删掉、新加、不再是映射的位置与数组照文件', () => {
-    const base = {
-      a: { apiKey: { $secret: 'k' }, env: { $secret: 'e' }, auth: { token: { $secret: 't' } }, name: 'n' },
-      b: { apiKey: { $secret: 'k' }, conns: [{ token: { $secret: 'c' } }] },
-      c: { apiKey: { $secret: 'gone' } },
-      d: { apiKey: { $secret: 'd' } },
-      f: { auth: { token: { $secret: 't' } } },
-    };
-    const file = {
-      a: { apiKey: 'plain', env: { X: '1' }, auth: { token: 'plain' }, name: 'm' },
-      b: { apiKey: { $secret: 'k2' }, conns: [{ token: 'plain' }] },
-      d: { apiKey: '' },
-      e: { apiKey: 'plain' },
-      f: { auth: 'x' },
-    };
-    expect(carrySecretRefs(base, file)).toEqual({
-      a: { apiKey: { $secret: 'k' }, env: { $secret: 'e' }, auth: { token: { $secret: 't' } }, name: 'm' },
-      b: { apiKey: { $secret: 'k2' }, conns: [{ token: 'plain' }] },
-      d: { apiKey: '' },
-      e: { apiKey: 'plain' },
-      f: { auth: 'x' },
-    });
   });
 });

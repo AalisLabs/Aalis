@@ -54,27 +54,24 @@ export interface SplitSecrets {
  * - 顶层与分组里的字段：写进 `base`（该实例改动前的文档）在同一位置引用的键，键被别处共用时一并改到它们；
  *   那里没有引用、或引用的是危险键名（密钥文件读入时不收，写进去下次读不回来）就取新键。
  * - 数组元素里的字段：一律取新键。元素可能被重排、增删，按下标找到的可能是别的元素的键。
- * 新键是 `<实例 id>.<字段路径>`（数组元素的路径不带下标），`taken` 认为被占用时依次加 `-2`、`-3`。
- * 同一轮里一个键只收一个值：这一次拆分里、或 `earlier`（同一轮里先拆的实例写下的键值）里已经有别处往 `base` 引用的
- * 那个键写了不同的值时，这一处另取新键，不让后写的盖掉先写的。
+ * 新键是 `<实例 id>.<字段路径>`（数组元素的路径不带下标），`taken` 认为这个值不能放进去时依次加 `-2`、`-3`。
+ * 一次拆分里一个键只收一个值：已经有别处往 `base` 引用的那个键写了不同的值时，这一处另取新键，不让后写的盖掉先写的。
  */
 export function splitSecrets(
   schema: ConfigSchema | undefined,
   instanceId: string,
   submitted: Record<string, unknown>,
   base: Record<string, unknown>,
-  taken: (key: string) => boolean,
-  earlier: ReadonlyMap<string, unknown> = new Map(),
+  taken: (key: string, value: unknown) => boolean,
 ): SplitSecrets {
   const writes = new Map<string, unknown>();
   const placed: SplitSecrets['placed'] = [];
   const doc = mapSecretFields(schema, submitted, (value, at) => {
     if (!isSecretValue(value)) return value;
     const held = at.inArray ? undefined : refAt(base, at.keys);
-    const clash =
-      held !== undefined && [writes, earlier].some(w => w.has(held) && !sameConfigValue(w.get(held), value));
+    const clash = held !== undefined && writes.has(held) && !sameConfigValue(writes.get(held), value);
     const key =
-      held === undefined || clash ? freshKey(`${instanceId}.${at.path}`, k => taken(k) || writes.has(k)) : held;
+      held === undefined || clash ? freshKey(`${instanceId}.${at.path}`, k => taken(k, value) || writes.has(k)) : held;
     writes.set(key, value);
     placed.push({ path: at.path, key });
     return { $secret: key };
@@ -84,18 +81,6 @@ export function splitSecrets(
 
 export const isMapping = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/**
- * 配置文件上的内容变成 `file` 之后拆密钥的底（见 {@link splitSecrets} 的 `base`）：照 `file`，其中 `base`（变之前的底）是
- * 引用、`file` 是非空明文的位置留着 `base` 的引用。那处明文移进密钥存储、文件上换回引用之前（同步的落盘没写成时一直留着），
- * 文件再怎么变，它要写进的都是改成明文之前引用的键。换成别的引用、清空、删掉与新加的位置照 `file`；只进映射、不进数组：
- * 数组元素里的密钥一律取新键，用不到底
- */
-export function carrySecretRefs(base: unknown, file: unknown): unknown {
-  if (isSecretRef(base) && isSecretValue(file)) return base;
-  if (!isMapping(base) || !isMapping(file)) return file;
-  return Object.fromEntries(Object.entries(file).map(([key, value]) => [key, carrySecretRefs(base[key], value)]));
-}
 
 export interface ResolvedSecrets {
   config: Record<string, unknown>;

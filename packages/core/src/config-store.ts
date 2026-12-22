@@ -19,17 +19,11 @@ import {
   isSessionField,
   isUnsafeConfigKey,
   ownConfigObject,
+  sameConfigValue,
 } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
-import {
-  carrySecretRefs,
-  type ResolvedSecrets,
-  referencedKeys,
-  resolveSecrets,
-  type SplitSecrets,
-  splitSecrets,
-} from './secrets.js';
+import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
 import { t } from './texts.js';
 
 /** 一个键的说明 */
@@ -130,15 +124,13 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   notesChanged(notes: ConfigNotes): boolean;
   /**
    * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调）；单订阅者，返回退订。`previous` 是替换前内存里的
-   * 文档。`secretBase` 是拆密钥的底（见 splitPluginSecrets 的 `base`）：配置文件上的那一份，其中还留着明文的位置换成它
-   * 改成明文之前的引用（见 secrets.ts 的 carrySecretRefs）。手改是对着文件做的；内存里的文档可以领先于文件，带着这一刻
-   * 作废的改动。
+   * 文档。
    * 配置文件的变更换下文档时，还没写成的密钥一并作废（密钥存储不落盘的宿主照旧留着）。
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份。
    * 哪个文件的变更读进来，之前换掉、删掉引用与 removeSecret 留下的待删记号都作废。
    * 配置不落盘的宿主没有那一份可退，照写入失败时那样：还没写成的密钥里文档还引用着的并进读入的内容、下次保存再写，别的作废
    */
-  watch(onChange: (previous: Readonly<ConfigDocument>, secretBase: Readonly<ConfigDocument>) => void): () => void;
+  watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
   /** 宿主有没有密钥存储：没有时密钥照旧以明文留在文档里，不拆 */
   readonly hasSecretStore: boolean;
   /** 密钥存储落不落盘（它的 provider 给了 save）：不落盘时写进密钥存储的值只在内存里 */
@@ -159,15 +151,13 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
     staged?: ReadonlyMap<string, unknown>,
   ): ResolvedSecrets;
   /**
-   * 提交的配置拆成文档形态（见 secrets.ts 的 splitSecrets）。`base` 是改动前的文档，缺省取该实例当前的文档；
-   * `earlier` 是同一轮里先拆的实例写下的键值。只暂存、不写存储；没有密钥存储时原样返回
+   * 要写进该实例配置段的 `submitted` 拆成文档形态（见 secrets.ts 的 splitSecrets），改动前的文档取该实例当前的这一段。
+   * 只暂存、不写存储；没有密钥存储时原样返回
    */
   splitPluginSecrets(
     instanceId: string,
     schema: ConfigSchema | undefined,
     submitted: Record<string, unknown>,
-    base?: Record<string, unknown>,
-    earlier?: ReadonlyMap<string, unknown>,
   ): SplitSecrets;
   /** 把暂存的写入提交进密钥存储 */
   commitSecrets(writes: ReadonlyMap<string, unknown>): void;
@@ -226,12 +216,6 @@ export function createConfigStore(
   let config = normalize(initial);
   // 配置文件上的那一份（最后读入或写出的）：密钥文件拒写之后按文件核对时，文档退回这一份
   let fileDoc = intoDocument(config);
-  // 拆密钥的底（见 watch）：跟着 fileDoc 走，其中还留着明文的位置留着它改成明文之前的引用（见 carrySecretRefs）
-  let secretBase = fileDoc;
-  const setFileDoc = (doc: ConfigDocument): void => {
-    secretBase = { ...doc, plugins: carrySecretRefs(secretBase.plugins, doc.plugins) as ConfigDocument['plugins'] };
-    fileDoc = doc;
-  };
   const secretProvider = secrets?.provider;
   const secretsLabel = secrets?.label ?? t('secretStore');
   // 密钥文件上的那一份（启动时读入、最后写出或读入的）：主配置按文件换下文档时，values 退回这一份
@@ -316,7 +300,7 @@ export function createConfigStore(
       if (provider?.save) {
         await provider.save(written, notes);
         if (replaced !== epoch) continue;
-        setFileDoc(written);
+        fileDoc = written;
         writtenNotes = JSON.stringify(notes);
       }
       // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
@@ -440,12 +424,14 @@ export function createConfigStore(
       const resolved = resolveSecrets(schema, source, key => (staged?.has(key) ? staged : values).get(key));
       return { ...resolved, config: withoutSessionFields(schema, resolved.config) };
     },
-    splitPluginSecrets(instanceId, schema, submitted, base, earlier) {
+    splitPluginSecrets(instanceId, schema, submitted) {
       if (!secrets) return { doc: submitted, writes: new Map(), placed: [] };
       const inUse = referencedKeys(config.plugins);
       referencedKeys(submitted, inUse);
-      const taken = (key: string): boolean => inUse.has(key) || values.has(key);
-      return splitSecrets(schema, instanceId, submitted, base ?? store.getPluginConfig(instanceId), taken, earlier);
+      // 没人引用、值又相同的键接着用：主配置写不进去、明文一直留在里面时，每次启动与热重载都会再移一遍，另取新键就越积越多
+      const taken = (key: string, value: unknown): boolean =>
+        inUse.has(key) || (values.has(key) && !sameConfigValue(values.get(key), value));
+      return splitSecrets(schema, instanceId, submitted, store.getPluginConfig(instanceId), taken);
     },
     commitSecrets(writes) {
       for (const [key, value] of writes) {
@@ -506,7 +492,7 @@ export function createConfigStore(
         const normalized = normalize(next);
         const doc = intoDocument(normalized);
         config = normalized;
-        setFileDoc(doc);
+        fileDoc = doc;
         replaced++;
         dropped.clear();
         // 还没写进密钥文件的密钥都是随还没落盘的文档改动提交的（密钥先写、写成了才写主配置）：文档按文件换下，它们对应的
@@ -515,7 +501,7 @@ export function createConfigStore(
           pending.clear();
           values = new Map(fileSecrets);
         }
-        onChangeCallback?.(previous, secretBase);
+        onChangeCallback?.(previous);
       });
       const secretsWatch = secretProvider?.watch?.(next => {
         // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
@@ -538,7 +524,7 @@ export function createConfigStore(
             else pending.delete(key);
           }
         }
-        onChangeCallback?.(previous, secretBase);
+        onChangeCallback?.(previous);
       });
       return () => {
         configWatch?.();

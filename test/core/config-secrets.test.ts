@@ -2420,21 +2420,34 @@ describe('登记、同步与热重载', () => {
     expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'p.apiKey' }, model: 'm1' });
   });
 
-  it('运行中把引用改成明文：写进原来那个键（同 WebUI 替换），旧值不留在 secrets.yaml', async () => {
-    const w = world({ plugins: { p: { apiKey: { $secret: 'k' }, model: 'm1' } } }, { k: 'old-PLACEHOLDER' });
+  it.each<[string, unknown]>([
+    ['改成明文', 'new-PLACEHOLDER'],
+    ['写岔了，少写 $', { secret: 'k' }],
+    ['写岔了，多带一个键', { $secret: 'k', note: 1 }],
+    ['写岔了，键名留空', { $secret: '' }],
+  ])('运行中手改把引用%s：值存进新键，原来那个键与共用它的实例不动，改回引用就恢复', async (_label, typed) => {
+    const held = { apiKey: { $secret: 'k' }, model: 'm1' };
+    const w = world({ plugins: { p: held, q: held } }, { k: 'old-PLACEHOLDER' });
     const p = probe('p');
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, NO_CONFIG_SYNC);
+    const q = probe('q');
+    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition, q.definition]), w.store, NO_CONFIG_SYNC);
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
 
-    w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: 'new-PLACEHOLDER', model: 'm1' } } });
-    await new Promise(resolve => setTimeout(resolve, 10));
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { ...held, apiKey: typed }, q: held } });
+    await macrotask();
     await pluginsSettled(w.app);
-    expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'k' }, model: 'm1' });
-    expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER' });
-    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ apiKey: { $secret: 'k' }, model: 'm1' });
-    expect(p.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
-    expect(w.lines).toContain('info 配置同步：已把 p 的 apiKey 移进 密钥存储（键 k）');
+    expect(w.savedSecrets.at(-1)).toEqual({ k: 'old-PLACEHOLDER', 'p.apiKey': typed });
+    expect(w.savedConfigs.at(-1)?.plugins).toEqual({ p: { ...held, apiKey: { $secret: 'p.apiKey' } }, q: held });
+    expect(w.lines).toContain('info 配置同步：已把 p 的 apiKey 移进 密钥存储（键 p.apiKey）');
+    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ ...held, apiKey: typed });
+    expect(q.seen).toHaveLength(1);
+    expect(w.host().unreferencedSecrets()).toEqual([]);
+
+    w.emit.config?.({ logLevel: 'error', plugins: { p: held, q: held } });
+    await macrotask();
+    await pluginsSettled(w.app);
+    expect(p.seen.at(-1)).toEqual({ apiKey: 'old-PLACEHOLDER', model: 'm1' });
   });
 
   it('主实例已卸载、后缀实例还在册：文件里新加的后缀实例在同一轮热重载里补默认值、明文移进密钥存储', async () => {
@@ -2573,42 +2586,6 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     expect(w.savedSecrets.at(-1)).toEqual({ shared: 'c-PLACEHOLDER' });
   });
 
-  it('热重载：手改配置文件把这两处引用各改成不同的明文，同样各拿到各自写的', async () => {
-    const w = sharedByTwoFields();
-    const p = reader('p', TWO);
-    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store, NO_CONFIG_SYNC);
-    await discovery.loadAll();
-    installConfigHotReload(w.app, w.store, discovery);
-    w.emit.config?.({ logLevel: 'error', plugins: { p: { primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' } } });
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await pluginsSettled(w.app);
-    expect(p.seen.at(-1)).toEqual({ primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' });
-    expect(w.store.getPluginConfig('p')).toEqual({ primary: { $secret: 'shared' }, backup: { $secret: 'p.backup' } });
-  });
-
-  it('热重载：两个实例共用一个键，文件里给两边各写了不同的明文：先处理的写进原键，后处理的另取新键', async () => {
-    const w = world(
-      { plugins: { a: { apiKey: { $secret: 'shared' } }, b: { apiKey: { $secret: 'shared' } } } },
-      { shared: 'old-PLACEHOLDER' },
-    );
-    const a = reader('a', ONE);
-    const b = reader('b', ONE);
-    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store, NO_CONFIG_SYNC);
-    await discovery.loadAll();
-    installConfigHotReload(w.app, w.store, discovery);
-    w.emit.config?.({
-      logLevel: 'error',
-      plugins: { a: { apiKey: 'a-PLACEHOLDER' }, b: { apiKey: 'b-PLACEHOLDER' } },
-    });
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await pluginsSettled(w.app);
-    expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'a-PLACEHOLDER' }, { apiKey: 'b-PLACEHOLDER' }]);
-    expect(w.store.get('plugins')).toEqual({
-      a: { apiKey: { $secret: 'shared' } },
-      b: { apiKey: { $secret: 'b.apiKey' } },
-    });
-  });
-
   /** a 引用 k、b 引用 k2，两个实例在跑并接上热重载 */
   async function twoKeys(doc: Partial<ConfigDocument>, secrets: Record<string, unknown>) {
     const w = world(doc, secrets);
@@ -2624,56 +2601,7 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     return { w, a, b, settled };
   }
 
-  it('热重载：内存里的文档领先于配置文件（上一次保存没写成）时，手改的明文写进配置文件上原来引用的键，不写进没写成的那次改动才引用的键', async () => {
-    const { w, a, b, settled } = await twoKeys(
-      { plugins: { a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k2' } } } },
-      { k: 'a-PLACEHOLDER', k2: 'b-PLACEHOLDER' },
-    );
-    // a 改指向 k2：运行态受理、落盘失败，配置文件上 a 引用的还是 k
-    w.failConfigSave.on = true;
-    expect(await w.host().applyPluginConfig('a', { apiKey: { $secret: 'k2' } })).toHaveProperty('saveError');
-    w.failConfigSave.on = false;
-    w.emit.config?.({
-      logLevel: 'error',
-      plugins: { a: { apiKey: 'new-PLACEHOLDER' }, b: { apiKey: { $secret: 'k2' } } },
-    });
-    await settled();
-    expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'new-PLACEHOLDER' }, { apiKey: 'b-PLACEHOLDER' }]);
-    expect(w.store.get('plugins')).toEqual({ a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k2' } } });
-    expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER', k2: 'b-PLACEHOLDER' });
-  });
-
-  it('配置不落盘的宿主：保存不动「配置文件上的那一份」，手改的明文照旧按上一次读到的内容取键', async () => {
-    let emit!: (next: ConfigDocument) => void;
-    const { app, store } = hostedApp(
-      { plugins: { a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k2' } } } },
-      {
-        provider: {
-          watch: cb => {
-            emit = cb;
-            return () => {};
-          },
-        },
-        secrets: { values: { k: 'a-PLACEHOLDER', k2: 'b-PLACEHOLDER' } },
-      },
-    );
-    apps.push(app);
-    const a = reader('a', ONE);
-    const b = reader('b', ONE);
-    const discovery = createPluginDiscovery(app, loaderOf([a.definition, b.definition]), store, NO_CONFIG_SYNC);
-    await discovery.loadAll();
-    installConfigHotReload(app, store, discovery);
-    // a 改指向 k2：只在内存里，这个宿主没有地方写
-    const applied = await app.bind({ hostConfig }).hostConfig.use.applyPluginConfig('a', { apiKey: { $secret: 'k2' } });
-    expect(applied).toMatchObject({ status: 'applied' });
-    emit({ logLevel: 'error', plugins: { a: { apiKey: 'new-PLACEHOLDER' }, b: { apiKey: { $secret: 'k2' } } } });
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await pluginsSettled(app);
-    expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'new-PLACEHOLDER' }, { apiKey: 'b-PLACEHOLDER' }]);
-    expect(store.get('plugins')).toEqual({ a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k2' } } });
-  });
-
-  it('密钥文件拒写之后按文件核对、文档退回配置文件上那一份：那一份里的明文不写进作废的改动才引用的键', async () => {
+  it('密钥文件拒写之后按文件核对、文档退回配置文件上那一份：那一份里的明文再移一遍，作废的改动才引用的键不动', async () => {
     const { w, b, settled } = await twoKeys(
       { plugins: { a: {}, b: { apiKey: { $secret: 'k2' } } } },
       { k2: 'b-PLACEHOLDER' },
@@ -2697,77 +2625,32 @@ describe('同一轮里几处往同一个键写不同的值', () => {
     expect(w.savedSecrets.at(-1)).toEqual({ k2: 'b-PLACEHOLDER', 'a.apiKey': 'new-PLACEHOLDER' });
   });
 
-  describe('a 的引用先换成了 b 的键 k2，之后手改成明文：写进 k2，不写进更早引用的 k', () => {
-    const start = () =>
-      twoKeys(
-        { plugins: { a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k2' } } } },
-        { k: 'a-PLACEHOLDER', k2: 'b-PLACEHOLDER' },
-      );
-    const afterPlain = async ({ w, a, b, settled }: Awaited<ReturnType<typeof start>>) => {
-      w.emit.config?.({
-        logLevel: 'error',
-        plugins: { a: { apiKey: 'new-PLACEHOLDER' }, b: { apiKey: { $secret: 'k2' } } },
-      });
-      await settled();
-      expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'new-PLACEHOLDER' }, { apiKey: 'new-PLACEHOLDER' }]);
-      expect(w.store.get('plugins')).toEqual({ a: { apiKey: { $secret: 'k2' } }, b: { apiKey: { $secret: 'k2' } } });
-    };
-
-    it('换键的是手改', async () => {
-      const ctx = await start();
-      ctx.w.emit.config?.({
-        logLevel: 'error',
-        plugins: { a: { apiKey: { $secret: 'k2' } }, b: { apiKey: { $secret: 'k2' } } },
-      });
-      await ctx.settled();
-      await afterPlain(ctx);
-    });
-
-    it('换键的是宿主落了盘的写入', async () => {
-      const ctx = await start();
-      expect(await ctx.w.host().applyPluginConfig('a', { apiKey: { $secret: 'k2' } })).toMatchObject({
-        status: 'applied',
-      });
-      await ctx.settled();
-      await afterPlain(ctx);
-    });
-  });
-
-  /** a、b 共用 k；手改把 a 的引用换成明文 */
-  const sharedByTwo = () =>
-    twoKeys(
-      { plugins: { a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k' } } } },
-      { k: 'old-PLACEHOLDER' },
-    );
-  const plainInA = (logLevel: string): ConfigDocument => ({
-    logLevel,
-    plugins: { a: { apiKey: 'new-PLACEHOLDER' }, b: { apiKey: { $secret: 'k' } } },
-  });
-
-  it('密钥文件拒写之后按文件核对：配置文件上留着的明文仍写进它改成明文之前引用的键，共用这个键的实例一并换上', async () => {
-    const { w, a, b, settled } = await sharedByTwo();
-    // 两个文件先后被改，主配置的变更先读进来：同步把明文写进 k，写密钥文件时被拒
-    w.failSecretsSave.times = 1;
-    w.emit.config?.(plainInA('error'));
+  it.each<[string, (w: ReturnType<typeof world>) => void]>([
+    [
+      '密钥文件',
+      w => {
+        w.failSecretsSave.times = 1;
+        w.failSecretsSave.refused = false;
+      },
+    ],
+    [
+      '主配置',
+      w => {
+        w.failConfigSave.on = true;
+      },
+    ],
+  ])('同步落盘时%s写失败、配置文件上留着明文：主配置再被改时再移一遍，还是同一个键', async (_label, fail) => {
+    const { w, a, settled } = await twoKeys({ plugins: { a: {}, b: {} } }, { other: 'o-PLACEHOLDER' });
+    const typed = (logLevel: string) => ({ logLevel, plugins: { a: { apiKey: 'new-PLACEHOLDER' }, b: {} } });
+    fail(w);
+    w.emit.config?.(typed('error'));
     await settled();
-    w.emit.secrets?.({ k: 'old-PLACEHOLDER', other: 'o-PLACEHOLDER' });
+    w.failConfigSave.on = false;
+    w.emit.config?.(typed('warn'));
     await settled();
-    expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'new-PLACEHOLDER' }, { apiKey: 'new-PLACEHOLDER' }]);
-    expect(w.store.get('plugins')).toEqual({ a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k' } } });
-    expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER', other: 'o-PLACEHOLDER' });
-  });
-
-  it('同步落盘时密钥文件写失败、配置文件上留着明文：主配置再被改时，那处明文仍写进它改成明文之前引用的键', async () => {
-    const { w, a, b, settled } = await sharedByTwo();
-    w.failSecretsSave.times = 1;
-    w.failSecretsSave.refused = false;
-    w.emit.config?.(plainInA('error'));
-    await settled();
-    w.emit.config?.(plainInA('warn'));
-    await settled();
-    expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'new-PLACEHOLDER' }, { apiKey: 'new-PLACEHOLDER' }]);
-    expect(w.store.get('plugins')).toEqual({ a: { apiKey: { $secret: 'k' } }, b: { apiKey: { $secret: 'k' } } });
-    expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER' });
+    expect(a.seen.at(-1)).toEqual({ apiKey: 'new-PLACEHOLDER' });
+    expect(w.savedConfigs.at(-1)?.plugins).toEqual({ a: { apiKey: { $secret: 'a.apiKey' } }, b: {} });
+    expect(w.savedSecrets.at(-1)).toEqual({ other: 'o-PLACEHOLDER', 'a.apiKey': 'new-PLACEHOLDER' });
   });
 });
 
@@ -2814,6 +2697,35 @@ describe('新键名与没有密钥存储的宿主', () => {
     expect(store.resolvePluginConfig('p', SCHEMA, { apiKey: { $secret: 'p.apiKey' } }).config.apiKey).toBe(
       'old-PLACEHOLDER',
     );
+  });
+
+  it('主配置只读、里面留着明文：重启之后再移一遍，用上次那几个键，密钥文件不多出键', async () => {
+    const conns = [
+      { url: 'a', token: 'same-PLACEHOLDER' },
+      { url: 'b', token: 'same-PLACEHOLDER' },
+    ];
+    const start = async (secrets: Record<string, unknown>) => {
+      const w = world({ plugins: { p: { apiKey: 'k-PLACEHOLDER', conns } } }, secrets);
+      w.failConfigSave.on = true;
+      const discovery = createPluginDiscovery(
+        w.app,
+        loaderOf([probe('p').definition]),
+        w.store,
+        withPluginConfigSync(w.app, w.store),
+      );
+      await discovery.loadAll();
+      await macrotask();
+      return w;
+    };
+    const first = (await start({})).savedSecrets.at(-1) ?? {};
+    expect(first).toEqual({
+      'p.apiKey': 'k-PLACEHOLDER',
+      'p.conns.token': 'same-PLACEHOLDER',
+      'p.conns.token-2': 'same-PLACEHOLDER',
+    });
+    const again = await start(first);
+    expect(again.savedSecrets.at(-1)).toEqual(first);
+    expect(again.host().unreferencedSecrets()).toEqual([]);
   });
 
   it.each([
