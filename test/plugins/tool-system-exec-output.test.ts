@@ -44,10 +44,10 @@ function register() {
   );
   if (!exec) throw new Error('exec 没有登记');
   const written: string[] = [];
-  const run = async (command: string) => {
+  const run = async (command: string, signal?: AbortSignal) => {
     const out = await exec?.(
       { command },
-      toolContext({ sessionId: 's-exec', output: text => void written.push(text) }),
+      toolContext({ sessionId: 's-exec', output: text => void written.push(text), signal }),
     );
     return JSON.parse(typeof out === 'string' ? out : String(out?.content)) as Record<string, unknown>;
   };
@@ -68,5 +68,15 @@ describe('exec 的输出口', () => {
     // 「好」的 UTF-8 是 e5 a5 bd，前两个字节先写，停一下再写最后一个
     await run("printf '\\345\\245'; sleep 0.2; printf '\\275'");
     expect(written.join('')).toBe('好');
+  });
+});
+
+describe('exec 的标准输入', () => {
+  // 一直等输入的命令由时限停掉，结果带 aborted
+  it.skipIf(!posix).each([
+    ['cat; echo done', { exitCode: 0, stdout: 'done\n', stderr: '' }],
+    ['grep zz', { exitCode: 1, stdout: '', stderr: '' }],
+  ])('起完就关：读标准输入的命令（%s）当即读到头、自己结束', async (command, result) => {
+    expect(await register().run(command, AbortSignal.timeout(3000))).toEqual(result);
   });
 });

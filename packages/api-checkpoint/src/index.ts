@@ -82,6 +82,9 @@ export interface CheckpointService {
    * op='rename' 时必给 toPath：改动后的目标路径，回滚时据它把文件原路移回；别的 op 不给。
    * symlink 为 true：path 此刻是符号链接，删除、移动的是链接本身（经 files 读到的是它指到的内容）。这时不备份内容：删掉的回滚
    * 不恢复、计入 errors，移走的回滚时原路移回。没给时按经 files 读到的记。
+   * 交回撤回这次记录的函数：op 没做成、确知 path 与 toPath 都没动过时，视图调它一次，这一轮就当没有过这次改动（回滚不碰、
+   * changes 不列，之后在同一路径上的改动照没有过它记）；可能已经动了一部分的（目录删到一半）不调。没留记录的（不在一轮里、不记
+   * 的路径、已快照过的写入与新建目录）为 undefined。
    */
   beforeMutate(
     path: string,
@@ -89,7 +92,7 @@ export interface CheckpointService {
     files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
     toPath?: string,
     symlink?: boolean,
-  ): Promise<void>;
+  ): Promise<(() => void) | undefined>;
   /**
    * 回滚某回合；回合 id 与 agent 的回合 id 相同。回滚文件（恢复、删除、移回）时，这一轮结束之后又被改过的路径（不分是谁改的）
    * 不动、列进 conflicts；经这张凭据开的本机文件视图比与写回，按凭据此刻的判定：写不了、读不出的如实报进 errors。没给凭据、

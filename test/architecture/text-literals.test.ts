@@ -62,11 +62,6 @@ const POSITION_ALLOWLIST: readonly (Position & { reason: string })[] = [
     reason: '删除会话时的清理结果只进日志（属显示但不翻）',
   },
   {
-    file: 'packages/plugin-tools/src/tools.ts',
-    literal: "'回合已中止，未执行'",
-    reason: '执行守卫的拒绝语在工具路径只给模型（交工具结果前取原文），与「调用已中止，未执行」同类，不进字典',
-  },
-  {
     file: 'packages/plugin-webui-client/src/frame/FramePage.tsx',
     literal: `\`插件前端「\${page.title}」（\${page.instance}）：\${STOPPED[why.reason].source}\``,
     reason: '插件前端被停止显示的告警只进浏览器控制台，日志照原文（属显示但不翻）',

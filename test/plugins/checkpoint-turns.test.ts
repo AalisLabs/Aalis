@@ -86,13 +86,13 @@ describe('checkpoint 能回滚的回合', () => {
     const changed = withDeps(svc);
     await svc.runTurn('t1', 's1', () => files.writeFile('/w/a.txt', 'a'));
     await vi.waitFor(() => expect(changed).toEqual(['s1']));
-    // 列目录交回会话目录的修改时间：s1 旧、s2 新；读不出属性的不列（同本机存储）
+    // 列目录交回修改时间：s1 旧、s2 新；读不出属性的不列（同本机存储）
     const list = storage.list;
     storage.list = async (uri: string) => {
       const listed = await list(uri);
       const entries = listed.entries
         .filter(entry => !unreadable.has(entry.uri))
-        .map(entry => ({ ...entry, mtime: new Date(entry.uri.endsWith('/s1') ? 1000 : 2000).toISOString() }));
+        .map(entry => ({ ...entry, mtime: new Date(entry.uri.includes('/s1') ? 1000 : 2000).toISOString() }));
       return { ...listed, entries };
     };
     await svc.runTurn('t2', 's2', () => files.writeFile('/w/b.txt', 'b'));
@@ -103,5 +103,20 @@ describe('checkpoint 能回滚的回合', () => {
     await svc.runTurn('t3', 's3', () => files.writeFile('/w/c.txt', 'c'));
     await vi.waitFor(() => expect(changed).toEqual(['s1', undefined, 's2', 's3']));
     expect(await svc.turns('s2'), '读不出修改时间的不淘汰').toHaveLength(1);
+  });
+
+  it('刚提交的会话与别的会话修改时间相同，也不淘汰它', async () => {
+    const { svc, storage, files } = makeCheckpointService({ keepSessions: 1 });
+    const changed = withDeps(svc);
+    const list = storage.list;
+    storage.list = async (uri: string) => {
+      const { entries } = await list(uri);
+      return { entries: entries.map(entry => ({ ...entry, mtime: new Date(1000).toISOString() })) };
+    };
+    await svc.runTurn('t1', 's1', () => files.writeFile('/w/a.txt', 'a'));
+    await vi.waitFor(() => expect(changed).toEqual(['s1']));
+    await svc.runTurn('t2', 's2', () => files.writeFile('/w/b.txt', 'b'));
+    await vi.waitFor(() => expect(changed.at(-1)).toBe('s2'));
+    expect(await svc.turns('s2')).toHaveLength(1);
   });
 });

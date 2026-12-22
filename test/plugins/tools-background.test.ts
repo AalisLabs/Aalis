@@ -1103,6 +1103,27 @@ describe('可转后台的、声明了 touches 的调用：取用判定交完、�
     finish.open();
   });
 
+  it('调用到执行器之前这一轮已经停下的：不调处理函数、不转后台，回的与没声明 touches 与 background 的工具一样，占的位置让出', async () => {
+    const w = world({ maxPerSession: 1 });
+    let ran = 0;
+    const handler = async () => {
+      ran++;
+      return 'zz-ran';
+    };
+    takeTool(w, handler);
+    w.plain('zz_plain', handler);
+    for (const args of [{}, { runInBackground: true }]) {
+      const { ctx, abort } = turn();
+      abort();
+      const result = await w.registry.execute('zz_bg_take', args, ctx);
+      expect(parse(result)).toEqual({ error: '回合已中止，未执行' });
+      expect(result).toEqual(await w.registry.execute('zz_plain', {}, ctx));
+    }
+    expect(ran).toBe(0);
+    expect(w.tasks.list()).toEqual([]);
+    expect((await w.registry.execute('zz_bg_take', {}, turn().ctx)).content).toBe('zz-ran');
+  });
+
   it('要求立即转后台的也等判定：守卫批了之后才转后台', async () => {
     const approval = gate();
     const w = world({ guard: onTake(approval.opened.then(() => null)) });

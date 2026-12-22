@@ -1,7 +1,7 @@
 // 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
-import { constants, watch } from 'node:fs';
+import { constants, existsSync, watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
 import { lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
@@ -69,9 +69,11 @@ export function checkExactRelPath(rel: string): string {
 }
 
 /**
- * macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP。别的系统上只靠 O_NOFOLLOW 不跟随最后一段
+ * macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP。别的系统，与内核不认它的 macOS（15.1 及以前，带上
+ * 它一律报不存在，载入时探一次）上只靠 O_NOFOLLOW 不跟随最后一段
  */
-const noFollow = (path: string) => (process.platform === 'darwin' ? `/.nofollow${path}` : path);
+const NOFOLLOW = process.platform === 'darwin' && existsSync('/.nofollow/') ? '/.nofollow' : '';
+const noFollow = (path: string) => `${NOFOLLOW}${path}`;
 
 /**
  * 读根下一个文件的文本（UTF-8）：相对路径先校验，取真实路径，落在根的真实路径之外的（经符号链接指出去的）抛错；

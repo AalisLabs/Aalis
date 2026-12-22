@@ -42,6 +42,9 @@ interface BackgroundLimits {
 /** 两项上限的缺省，插件配置的默认值取这里 */
 export const DEFAULT_LIMITS: BackgroundLimits = { maxWaitSeconds: 600, maxPerSession: 4 };
 
+/** 不替停下的回合执行时回给模型的话：守卫放行之后与 {@link BackgroundTasks.run} 开始之前共用 */
+export const TURN_STOPPED = '回合已中止，未执行';
+
 /** 每次调用的输出缓冲只留末尾这么多字；一次调用推给界面的总量也不超过它 */
 const OUTPUT_LIMIT = 64 * 1024;
 /** 转后台时回给模型的已有输出的末尾 */
@@ -454,10 +457,15 @@ export class BackgroundTasks implements BackgroundTaskService {
    * 中止它。到时没结束、要求立即转后台或手动要求转（moveToBackground，在这之前要求的到这里当场转）：对话回合里的调用登记成后台
    * 任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；不在对话回合里的（没有可通知的对话）中止并回报已有输出。声明了
    * touches 的，处理函数交判定、守卫回来之前（守卫可能在等人批，等待随这次调用中止撤销）不转后台，要求立即转的与手动要求转的
-   * 也一样，让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台等处理函数回
+   * 也一样，让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台等处理函数回。这一轮
+   * 在这之前已经停下的不调处理函数，回的话同守卫的：声明了 touches 的这时还没过守卫
    */
   async run(call: Call, spec: RunSpec): Promise<ToolExecutionResult> {
     const { ctx } = spec;
+    if (ctx.signal?.aborted) {
+      this.release(call);
+      return this.yielded(call, { error: TURN_STOPPED });
+    }
     const { signal } = call.controller;
     const onTurnAbort = () => call.controller.abort(ctx.signal?.reason);
     ctx.signal?.addEventListener('abort', onTurnAbort, { once: true });

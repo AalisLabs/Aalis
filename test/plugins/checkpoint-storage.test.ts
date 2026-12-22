@@ -223,6 +223,31 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(existsSync(join(ws, 'out.md'))).toBe(false);
   });
 
+  it('批了写、没批读的文件按另一种大小写给出：照样备份得上、记得下回合结束时的样子，回滚恢复原样', async ctx => {
+    writeFileSync(join(ws, 'README.md'), 'ORIGINAL');
+    const typed = join(ws, 'readme.MD');
+    if (!existsSync(typed)) return ctx.skip(); // 分大小写的卷上是两个文件
+    const fence = join(base, 'fence');
+    mkdirSync(fence);
+    const isolated = issueCredential(() => reachOf({ tier: 'isolated', home: fence }), {
+      userHome: USER,
+      instancePrefix: 'AALIS_',
+      owner: true,
+      baseEnv: async () => ({}),
+      canonical: async path => path,
+      noSandbox: () => undefined,
+    });
+    await isolated.require([{ effect: 'write', path: typed }], async () => ({ ok: true }));
+    expect(await isolated.allows('read', join(ws, 'README.md'))).toBe(false);
+
+    const turnId = await runTurn('s-case', async () => {
+      await storage.local(isolated).writeFile(typed, 'NEW');
+    });
+    const result = await svc.rollback('s-case', turnId, 'code', credential);
+    expect(result).toMatchObject({ ok: true, restored: [typed], errors: [], conflicts: [] });
+    expect(readFileSync(typed, 'utf-8')).toBe('ORIGINAL');
+  });
+
   it('move 回滚：源端复原且目标被清掉，不留重复文件', async () => {
     writeFileSync(join(ws, 'a.txt'), 'hello');
 
@@ -630,6 +655,111 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(readFileSync(join(ws, 'd', 'inside.txt'), 'utf-8')).toBe('keep');
   });
 
+  /** 这一轮记下的各条改动：动作与路径 */
+  const recordedIn = async (sessionId: string) =>
+    (await svc.getManifest(sessionId, `turn-${sessionId}`))?.files.map(f => [f.action, f.path]);
+
+  it('排他写没占住目标：这一轮没写成，不留记录，回滚不删别人写成的那个文件', async () => {
+    const target = join(ws, 'same.txt');
+    const { beforeMutate } = CheckpointServiceImpl.prototype;
+    // 查过目标不在之后、占住之前，别人把它建了出来
+    const spy = vi.spyOn(CheckpointServiceImpl.prototype, 'beforeMutate').mockImplementation(async function (
+      this: CheckpointServiceImpl,
+      ...args
+    ) {
+      const withdraw = await beforeMutate.apply(this, args);
+      writeFileSync(target, 'other');
+      return withdraw;
+    });
+    await runTurn('s-lost', async () => {
+      await expect(files.writeFile(target, 'mine', { exclusive: true })).rejects.toThrow(/已存在/);
+      spy.mockRestore();
+      await files.writeFile(join(ws, 'mine.txt'), 'x');
+    });
+    expect(await recordedIn('s-lost')).toEqual([['write-new', join(ws, 'mine.txt')]]);
+    expect(await svc.rollback('s-lost', 'turn-s-lost', 'code', credential)).toMatchObject({
+      ok: true,
+      deleted: [join(ws, 'mine.txt')],
+    });
+    expect(readFileSync(target, 'utf-8')).toBe('other');
+  });
+
+  it('目录移进它自己里面：移不成，不留移动的记录；顺带建的上级目录照记，之前记过的路径照旧只记最早的一次', async () => {
+    const dir = join(ws, 'd');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'x.txt'), 'x0');
+    await runTurn('s-self', async () => {
+      await files.writeFile(join(dir, 'x.txt'), 'x1');
+      await expect(files.move(dir, join(dir, 'in', 'd'))).rejects.toThrow('EINVAL');
+      await files.writeFile(join(dir, 'x.txt'), 'x2');
+    });
+    expect(await recordedIn('s-self')).toEqual([
+      ['write', join(dir, 'x.txt')],
+      ['mkdir', join(dir, 'in')],
+    ]);
+    expect(await svc.rollback('s-self', 'turn-s-self', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readdirSync(ws, { recursive: true }).map(String).sort()).toEqual(['d', join('d', 'x.txt')]);
+    expect(readFileSync(join(dir, 'x.txt'), 'utf-8')).toBe('x0');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '只读目录里写、删、移、删空目录都没做成：不留记录；之后做成的照第一次改动记',
+    async () => {
+      const dir = join(ws, 'ro');
+      const [kept, gone, moved, empty] = ['kept.txt', 'gone.txt', 'moved.txt', 'empty'].map(name => join(dir, name));
+      mkdirSync(dir);
+      for (const path of [kept, gone, moved]) writeFileSync(path, 'old');
+      const change = [
+        () => files.writeFile(kept, 'new'),
+        () => files.delete(gone),
+        () => files.move(moved, join(ws, 'to.txt')),
+        () => files.rmdir(empty),
+      ];
+      await runTurn('s-ro', async () => {
+        await files.mkdir(empty);
+        chmodSync(dir, 0o555);
+        try {
+          for (const act of change) await expect(act()).rejects.toThrow('EACCES');
+          expect((await svc.changes('s-ro')).map(({ path }) => path)).toEqual([]);
+        } finally {
+          chmodSync(dir, 0o755);
+        }
+        for (const act of change) await act();
+      });
+      // 这一轮自己建的空目录再删掉，按去重不另记
+      expect(await recordedIn('s-ro')).toEqual([
+        ['mkdir', empty],
+        ['write', kept],
+        ['delete', gone],
+        ['rename', moved],
+      ]);
+      expect(await svc.rollback('s-ro', 'turn-s-ro', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+      expect(readdirSync(dir).sort()).toEqual(['gone.txt', 'kept.txt', 'moved.txt']);
+      for (const path of [kept, gone, moved]) expect(readFileSync(path, 'utf-8')).toBe('old');
+      expect(existsSync(join(ws, 'to.txt'))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '目录删到一半失败：已经删掉一部分，记录照留，回滚如实报失败',
+    async () => {
+      const dir = join(ws, 'half');
+      mkdirSync(join(dir, 'locked'), { recursive: true });
+      writeFileSync(join(dir, 'a.txt'), 'a');
+      writeFileSync(join(dir, 'locked', 'b.txt'), 'b');
+      chmodSync(join(dir, 'locked'), 0o555);
+      try {
+        await runTurn('s-half', async () => {
+          await expect(files.delete(dir)).rejects.toThrow();
+        });
+      } finally {
+        chmodSync(join(dir, 'locked'), 0o755);
+      }
+      expect(await recordedIn('s-half')).toEqual([['delete', dir]]);
+      expect((await svc.rollback('s-half', 'turn-s-half', 'code', credential)).errors.map(e => e.path)).toEqual([dir]);
+    },
+  );
+
   // 回合目录只读：里面的清单与备份删不掉
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '清检查点删不掉的如实报：memory:clear 的结果行报清空失败；全部清掉时先删完能删的，删不掉的一起报，列不出会话的也报；检查点目录还没建不算失败',
@@ -685,21 +815,114 @@ describe('checkpoint × storage (真 fs)', () => {
     },
   );
 
-  it('会话目录超出 keepSessions 时，按会话目录的修改时间淘汰最旧的', async () => {
+  /** 另起一个只留 keepSessions 个会话的服务，记忆替身另给 memory；变了的会话按发出的先后记进 changed */
+  async function keepingService(keepSessions: number, memory: Record<string, unknown> = {}) {
     const keeping = new CheckpointServiceImpl(
-      parseServiceConfig({ rootDir: 'data:/keep', keepSessions: 2 }),
+      parseServiceConfig({ rootDir: 'data:/keep', keepSessions }),
       silentLogger(),
       storage,
       () => [],
     );
+    const changed: Array<string | undefined> = [];
     keeping.setDeps({
-      memory: { use: { readEntries: readEntriesOf([]) } } as never,
+      memory: { use: { readEntries: readEntriesOf([]), ...memory } } as never,
       emitMessagesDeleted: () => {},
       emitMessagesInserted: () => {},
       emitHistoryChanged: () => {},
-      emitChanged: () => {},
+      emitChanged: sessionId => void changed.push(sessionId),
     });
     const root = join(await storage.resolveLocalPath('data:/'), 'keep');
+    /** 这个会话跑一轮只有对话的，等到提交之后的回收跑完 */
+    const chat = async (sessionId: string) => {
+      const seen = changed.filter(id => id === sessionId).length;
+      await keeping.runTurn(
+        `t-${sessionId}`,
+        sessionId,
+        async () => {},
+        () => [1],
+      );
+      await vi.waitFor(() => expect(changed.filter(id => id === sessionId)).toHaveLength(seen + 1));
+    };
+    return { keeping, root, chat, changed };
+  }
+
+  it('会话淘汰不删还有回合在跑的会话：跑了很久、排到最旧的那一轮结束之后照样回滚得回去', async () => {
+    const { keeping, root, chat, changed } = await keepingService(1);
+    const target = join(ws, 'a.txt');
+    writeFileSync(target, 'ORIGINAL');
+    await keeping.runTurn('t-long', 'long', async () => {
+      await keeping.beforeMutate(target, 'write', files);
+      writeFileSync(target, 'CHANGED');
+      utimesSync(join(root, 'long'), 1, 1);
+      // 这一轮还在跑，期间别的会话陆续提交：没有可淘汰的不告知，淘汰了闲着的那个才告知
+      await chat('a');
+      expect(changed).toEqual(['a']);
+      await chat('b');
+      expect(readdirSync(root).sort()).toEqual(['b', 'long']);
+      expect(changed).toEqual(['a', undefined, 'b']);
+    });
+    // 它自己提交之后的回收同样不删它
+    await vi.waitFor(() => expect(changed.at(-1)).toBe('long'));
+    expect(await keeping.rollback('long', 't-long', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(target, 'utf-8')).toBe('ORIGINAL');
+  });
+
+  it.each<[string, (svc: CheckpointServiceImpl) => Promise<unknown>]>([
+    ['回合在提交', keeping => keeping.runTurn('t-old', 'old', async () => {})],
+    ['在回滚一轮', keeping => keeping.rollback('old', 't-old', 'chat')],
+    ['在范围回滚', keeping => keeping.rollbackRange('old', 't-old', 'chat', 'r')],
+  ])('会话淘汰不删%s的会话，闲着的照常淘汰；做完之后它也照常淘汰', async (_label, start) => {
+    let open = () => {};
+    const gate = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    /** 记忆替身：读 old 这个会话的都停在闸上 */
+    const held = async (sessionId: string) => {
+      if (sessionId === 'old' && holding) await gate;
+      return [];
+    };
+    let holding = false;
+    const { keeping, root, chat } = await keepingService(1, {
+      readEntries: held,
+      getMessagesBySessionRange: held,
+      getFullHistory: held,
+      deleteMessagesByTimestamps: async () => 0,
+    });
+    await chat('old');
+    utimesSync(join(root, 'old'), 1, 1);
+    holding = true;
+    const working = start(keeping);
+    await chat('idle');
+    await chat('a');
+    expect(readdirSync(root).sort()).toEqual(['a', 'old']);
+    open();
+    await working;
+    await chat('b');
+    expect(readdirSync(root).sort()).toEqual(['b']);
+  });
+
+  it('会话淘汰按最近一次提交：开得早、跑了很久才结束的一轮，不被别的会话的下一次提交挤掉', async () => {
+    const { keeping, root, chat, changed } = await keepingService(2);
+    const target = join(ws, 'a.txt');
+    writeFileSync(target, 'ORIGINAL');
+    await keeping.runTurn('t-long', 'long', async () => {
+      await keeping.beforeMutate(target, 'write', files);
+      writeFileSync(target, 'CHANGED');
+      await chat('a');
+      await chat('b');
+      utimesSync(join(root, 'long'), 1, 1);
+      for (const dir of [join(root, 'a'), join(root, 'a', 't-a')]) utimesSync(dir, 2, 2);
+      for (const dir of [join(root, 'b'), join(root, 'b', 't-b')]) utimesSync(dir, 3, 3);
+    });
+    await vi.waitFor(() => expect(changed.at(-1)).toBe('long'));
+    await chat('c');
+    expect(readdirSync(root).sort()).toEqual(['c', 'long']);
+    expect(await keeping.rollback('long', 't-long', 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(target, 'utf-8')).toBe('ORIGINAL');
+  });
+
+  it('会话目录超出 keepSessions 时，淘汰最近一次提交最早的', async () => {
+    const { keeping, root } = await keepingService(2);
     for (const [sessionId, seconds] of [
       ['s1', 5],
       ['s2', 1],
@@ -709,7 +932,7 @@ describe('checkpoint × storage (真 fs)', () => {
         `data:/keep/${sessionId}/t/manifest.json`,
         JSON.stringify({ turnId: 't', sessionId, startedAt: 1, files: [], after: {} }),
       );
-      utimesSync(join(root, sessionId), seconds, seconds);
+      for (const dir of [join(root, sessionId), join(root, sessionId, 't')]) utimesSync(dir, seconds, seconds);
     }
     // 只有对话的一轮也提交，提交之后回收
     await keeping.runTurn(

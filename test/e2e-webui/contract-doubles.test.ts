@@ -93,7 +93,7 @@ function doubles() {
         }
       });
       provide.use(checkpoint, {
-        beforeMutate: async () => {},
+        beforeMutate: async () => undefined,
         turns: async sessionId =>
           (settled.get(sessionId) ?? []).map(turnId => ({ turnId, files: true, chat: true, undo: false })),
         rollback: async (_sessionId, turnId) => {

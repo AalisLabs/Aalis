@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { type BigIntStats, constants, createReadStream, watch as fsWatch, type Stats, statSync } from 'node:fs';
+import {
+  type BigIntStats,
+  constants,
+  createReadStream,
+  existsSync,
+  watch as fsWatch,
+  type Stats,
+  statSync,
+} from 'node:fs';
 import {
   chmod,
   type FileHandle,
@@ -20,7 +28,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
-import { foldPath, isReachCredential, type ReachCredential } from '@aalis/api-reach';
+import { foldPath, foldsCase, isReachCredential, type ReachCredential } from '@aalis/api-reach';
 import {
   type LocalEntry,
   type LocalFiles,
@@ -602,9 +610,14 @@ async function lstatOf(path: string): Promise<Stats | undefined> {
 /**
  * 判过的本机路径照这个写法交给系统调用。macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP（作用在最后
  * 一项本身的调用，如 lstat、rename、unlink、rmdir，对最后一项是链接本身照常），判过之后哪一级被沙箱里的命令换成链接也跟不过去。
- * 别的系统上没有沙箱，命令逐条批了在本机跑，没有能在判过之后换链接的命令，原样交
+ * 别的系统上没有沙箱，命令逐条批了在本机跑，没有能在判过之后换链接的命令，原样交。内核不认这段前缀的 macOS（15.1 及以前，带上
+ * 它一律报不存在，载入时探一次）同样原样交：判过之后路径上哪一级被换成链接时跟得过去
  */
-const noFollow = (path: string) => (process.platform === 'darwin' ? `/.nofollow${path}` : path);
+const NOFOLLOW = process.platform === 'darwin' && existsSync('/.nofollow/') ? '/.nofollow' : '';
+const noFollow = (path: string) => `${NOFOLLOW}${path}`;
+
+/** 两个真实路径是同一个：取真实路径交回磁盘上的写法，要改的路径是调用方给的写法，在不分大小写的平台上折叠后比 */
+const samePath = (a: string, b: string) => (foldsCase(process.platform) ? foldPath(a) === foldPath(b) : a === b);
 
 /** 本机文件视图只读普通文件：目录报不能读取目录，命名管道、设备等报不是普通文件 */
 function regularFile(s: Stats): void {
@@ -725,14 +738,21 @@ class LocalView implements LocalFiles {
     if (existing && options?.exclusive) throw new TextError(t('targetExists'));
     // 先建目录再快照文件：清单里目录排在文件之前，回滚逆序先删文件、再删空了的目录
     await this.makeDir(dirname(target));
-    await this.snapshot(target, 'write');
+    const withdraw = await this.snapshot(target, 'write');
     // 排他写同移动先以独占方式占住目标：查过之后才出现的占不住，报目标已存在、不盖掉；改名原子地换掉占位，写不成时删掉占位
-    if (options?.exclusive) await occupy(target, false);
+    if (options?.exclusive) {
+      await occupy(target, false).catch(err => {
+        withdraw?.();
+        throw err;
+      });
+    }
     try {
       // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644；新建时用调用方给的（检查点恢复删掉的文件）
       await atomicWrite(noFollow(target), data, existing ? existing.mode & 0o777 : options?.mode);
     } catch (err) {
-      if (options?.exclusive) await unlink(noFollow(target)).catch(() => {});
+      // 占位删不掉的，这次新建的空文件还在，记录照留
+      if (options?.exclusive) await unlink(noFollow(target)).then(withdraw, () => {});
+      else withdraw?.();
       throw err;
     }
     this.logger.info(`storage.local.write ${target} size=${Buffer.byteLength(data)}`);
@@ -760,8 +780,9 @@ class LocalView implements LocalFiles {
     // 先以独占方式占住目标（源是目录建空目录，否则建空文件）再交快照：快照读源文件期间别人在目标位置建出的东西不会被改名盖掉。
     // 目标已在（早就在的与查过之后才出现的）就占不住，报目标已存在，这时还没有记下这次移动
     if (!recase) await occupy(target, moving.isDirectory());
+    let withdraw: (() => void) | undefined;
     try {
-      await this.snapshot(source, 'rename', target, moving.isSymbolicLink());
+      withdraw = await this.snapshot(source, 'rename', target, moving.isSymbolicLink());
       // Windows 上改名换不掉已有的目录：先删目录占位，从这里到改名之间别人在目标位置建出的东西让改名失败
       if (!recase && moving.isDirectory() && process.platform === 'win32') await rmdir(noFollow(target));
       // 空目录与文件的占位由改名原子地换掉
@@ -769,6 +790,7 @@ class LocalView implements LocalFiles {
     } catch (err) {
       // 删掉自己的占位；删不掉的（目录里被放进了东西）留着，报原来的错
       if (!recase) await (moving.isDirectory() ? rmdir : unlink)(noFollow(target)).catch(() => {});
+      withdraw?.();
       throw err;
     }
     this.logger.info(`storage.local.move ${source} -> ${target}`);
@@ -787,8 +809,12 @@ class LocalView implements LocalFiles {
     const target = await landing(path);
     const s = await lstat(target);
     await this.permit(target, true);
-    await this.snapshot(target, 'delete', undefined, s.isSymbolicLink());
-    await removeTree(noFollow(target));
+    const withdraw = await this.snapshot(target, 'delete', undefined, s.isSymbolicLink());
+    await removeTree(noFollow(target)).catch(err => {
+      // 目录可能已经删掉一部分，记录照留
+      if (!s.isDirectory()) withdraw?.();
+      throw err;
+    });
     this.logger.info(`storage.local.delete ${target}`);
     return target;
   }
@@ -800,15 +826,18 @@ class LocalView implements LocalFiles {
     if (!s.isDirectory()) throw Object.assign(new TextError(t('notDirectory')), { code: 'ENOTDIR' });
     if ((await readdir(noFollow(target))).length > 0)
       throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
-    await this.snapshot(target, 'delete');
-    await rmdir(noFollow(target));
+    const withdraw = await this.snapshot(target, 'delete');
+    await rmdir(noFollow(target)).catch(err => {
+      withdraw?.();
+      throw err;
+    });
     this.logger.info(`storage.local.rmdir ${target}`);
   }
 
   /** 读的路径：跟随链接取真实路径，凭据此刻许读；真实路径在 changing（这次要改的路径）里的不判 */
   private async readable(path: string, changing: readonly string[] = []): Promise<string> {
     const real = await realpath(absolute(path));
-    if (!changing.includes(real) && !(await this.credential.allows('read', real)))
+    if (!changing.some(target => samePath(target, real)) && !(await this.credential.allows('read', real)))
       throw new TextError(t('localReadRefused', { path: real }));
     return real;
   }
@@ -829,18 +858,19 @@ class LocalView implements LocalFiles {
 
   /**
    * 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断。原内容与回合结束时的样子经
-   * {@link readerFor} 读；删除、移动的是链接本身时 symlink 为 true（读的是链接指到的内容）
+   * {@link readerFor} 读；删除、移动的是链接本身时 symlink 为 true（读的是链接指到的内容）。交回撤回这次记录的函数（没留记录
+   * 时没有），改动没做成、什么都没动时调它
    */
   private async snapshot(
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir',
     toPath?: string,
     symlink?: boolean,
-  ): Promise<void> {
+  ): Promise<(() => void) | undefined> {
     // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
     // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
     const reader = this.readerFor(toPath === undefined ? [path] : [path, toPath]);
-    await this.services.get(checkpoint)?.beforeMutate(path, op, reader, toPath, symlink);
+    return this.services.get(checkpoint)?.beforeMutate(path, op, reader, toPath, symlink);
   }
 
   /**

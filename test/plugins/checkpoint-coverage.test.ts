@@ -56,7 +56,9 @@ function turnsOf(app: App) {
     host.hooks.use.run(
       'agent:turn:before',
       { turnId, sessionId: message.sessionId, inputs: [{ message: { content: '', ...message } }] },
-      () => host.checkpoint.use.beforeMutate('/w/a.txt', 'write', ABSENT),
+      async () => {
+        await host.checkpoint.use.beforeMutate('/w/a.txt', 'write', ABSENT);
+      },
     );
 }
 

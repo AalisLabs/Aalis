@@ -6,6 +6,7 @@
 import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { isIP, type LookupFunction } from 'node:net';
+import type { FetchUntrustedError } from '@aalis/api-network';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { Agent, type Dispatcher } from 'undici';
 import { bareHost, type CidrLists, inCidrs, nonPublicKind } from './addresses.js';
@@ -160,18 +161,28 @@ export class Untrusted {
     const signal = init.signal ?? undefined;
     let current = new URL(url);
     let request = init;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const dispatcher = await this.#hop(current, egress, signal);
-      // dispatcher 是 Node 自带 fetch 认的扩展字段，DOM 的 RequestInit 里没有，带它的选项按 RequestInit 断言
-      const res = await fetch(current.href, { ...request, redirect: 'manual', dispatcher } as RequestInit);
-      const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
-      if (location === null) return res;
-      await res.body?.cancel(); // 跳转的正文不读：取消掉，不占着连接
-      const next = new URL(location, current);
-      request = redirectInit(request, res.status, current, next);
-      current = next;
+    let answered = false;
+    try {
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const dispatcher = await this.#hop(current, egress, signal);
+        // dispatcher 是 Node 自带 fetch 认的扩展字段，DOM 的 RequestInit 里没有，带它的选项按 RequestInit 断言
+        const res = await fetch(current.href, { ...request, redirect: 'manual', dispatcher } as RequestInit);
+        answered = true;
+        const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
+        if (location === null) return res;
+        await res.body?.cancel(); // 跳转的正文不读：取消掉，不占着连接
+        const next = new URL(location, current);
+        request = redirectInit(request, res.status, current, next);
+        current = next;
+      }
+      throw new TextError(t('tooManyRedirects', { max: String(MAX_REDIRECTS) }));
+    } catch (err) {
+      // 中止原因是调用方的对象，不往上写：调用方自己知道停了
+      if (answered && !signal?.aborted) {
+        Object.assign(err as Error, { requestSent: true } satisfies Partial<FetchUntrustedError>);
+      }
+      throw err;
     }
-    throw new TextError(t('tooManyRedirects', { max: String(MAX_REDIRECTS) }));
   }
 
   async close(): Promise<void> {

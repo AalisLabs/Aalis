@@ -30,7 +30,15 @@ import {
 import type { Notice, NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, toSource } from '@aalis/schema-i18n';
-import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, errorIn, inTurn, isRecord, type Plan } from './background.js';
+import {
+  type BackgroundTasks,
+  DEFAULT_YIELD_SECONDS,
+  errorIn,
+  inTurn,
+  isRecord,
+  type Plan,
+  TURN_STOPPED,
+} from './background.js';
 import { backgroundTaskTools } from './background-tools.js';
 import { t } from './texts.js';
 
@@ -698,7 +706,7 @@ export class ToolRegistry implements ToolService {
   ): Promise<Verdict> {
     const { tool } = entry;
     const toolName = tool.definition.function.name;
-    const aborted: Verdict = { ok: false, reason: '回合已中止，未执行' };
+    const aborted: Verdict = { ok: false, reason: TURN_STOPPED };
     if (!this._guard) {
       // 判不出来历的拒与权限无关，没有守卫照样拒
       const refused = judgments?.find(judgment => !judgment.ok);

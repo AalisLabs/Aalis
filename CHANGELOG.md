@@ -1,5 +1,8 @@
 # Changelog
 
+- @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/plugin-storage-local：没做成的改动不进检查点。`beforeMutate` 交回撤回这次记录的函数（没留记录时为 `undefined`），本机文件视图在改动没做成、什么都没动时调它：没占住目标的排他写、失败的写入与移动、删不掉的单个文件与空目录；自定义存储后端要照改。原先记录留在这一轮里，如把目录移进它自己里面失败之后，回滚这一轮报错。
+- @aalis/plugin-checkpoint：按 `keepSessions` 淘汰会话时，跳过有回合在跑、在提交或在回滚的会话与刚提交的这一个。原先一轮跑得久、期间别的会话提交得多时（如一轮里派出很多子代理），这一轮的备份被连同会话目录删掉，改过的文件回滚不了。淘汰按最近一次提交的先后，原先按会话目录的修改时间，开得早、跑得久的一轮刚结束就排在最旧。备份写不进（如磁盘满）的那次改动不做，同一轮里再改同一个文件时照样备份；原先不再备份，回滚报成功而文件停在新内容。
+- @aalis/api-sandbox、@aalis/plugin-tool-system、@aalis/plugin-custom-tools：`exec` 与用户工具的命令起来之后标准输入就关上，读标准输入的命令（没写文件的 `cat`、`grep`，等人输入的脚本）当即读到头；原先一直等着没有人会写的输入，自己结束不了。标准输入一关就退出的监视命令，要用它自己一直跑的选项。
 - create-aalis-plugin：生成的插件里 `@aalis/core` 的 peer 范围写 `>=<源上的最新版> <1.0.0`，与别的 `@aalis` 依赖一致。原先写死 `>=0.21.0 <1.0.0`，这个范围不收预发布版，npm 上 core 的最新版是预发布版时，生成的插件装进项目报依赖冲突。
 - @aalis/plugin-media、@aalis/plugin-trigger-laya：`vision.recognizeOnArrival` 的界面名由「接触到图片立即识别」改成「生成图片描述」（英文由 Recognize images on arrival 改成 Generate image descriptions），说明写明它是图片描述的总开关、视频的画面不归它管；plugin-trigger-laya 诊断里指向它的那一句同改，另写上「后台识图」关着、「看图方式」是「不识别」这两种原因。配置键不变。
 - @aalis/plugin-session-server：读历史时往前找页里各轮的开头有上限，最多读到页尾之前 8 × (limit + 1) 条（缺省一页时 808 条）。会话的第一轮在最新一页里，或很少开口的群里上一轮在几千条群聊之前时，打开会话与往前翻页不再读完整份存档；一轮的开头在上限之前时，这一轮拆在两页里。等送达回执的回合在读到的范围里找不到记录时留在快照里，不当作已回滚。
@@ -653,7 +656,7 @@
 - @aalis/plugin-scheduler、@aalis/plugin-tools、@aalis/plugin-subagent、@aalis/plugin-prompt-budget：交给模型的时刻写服务所在时区的「月/日 时:分」，跨年的带年份，与消息上的时间标注同一写法：`scheduler_create_job` 的回执，`scheduler_list_jobs`、后台任务的几个工具、`workflow_get_runs` 与 `prompt_budget_info` 的结果；原先写 UTC 的 ISO 时间。`runAt` 的写法不变，照旧写带时区的完整 ISO 8601 时间，`workflow_define` 的说明随之写明。`scheduler_create_job` 的说明写明 cron 按服务所在时区算，并给出是哪个时区。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-mcp-client、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-tool-onebot（破坏性）：工具没做成的一律交回带 `error` 的 JSON，工具卡与后台任务据此记为失败。`custom_tool_*`、`skill_*` 找不到目标时原先回 `{ ok: false, message }`；`mcp_set_server_enabled` 原先不论成败都回一句文字，改成时与没有变化时现在回 `{ ok: true, message }`；`update_image_description` 找不到这张图时原先回一句文字，描述本来就是这样的现在单独说明、不算失败；`preview_image` 一张都没看成时原先仍回 `ok: true`，现在 `error` 里逐张写原因，看成一部分的照旧。`onebot_list_self_mutes` 结果里的 `hasMore` 改名 `has_more`，与别的 OneBot 工具一致。
 - @aalis/plugin-media、@aalis/plugin-skills、@aalis/plugin-custom-skills（破坏性）：工具参数统一叫法：`update_image_description` 的 `image_ref` 改名 `ref`；`skill_list_files`、`skill_read_file`、`skill_add_file`、`skill_remove_file` 的 `skill` 改名 `name`，前两个结果里的 `skill` 同样改名 `name`。
-- @aalis/plugin-tool-system、@aalis/plugin-mcp-client：改对方状态的请求可能已经发出而没等到应答时，报错写明可能已经执行，先查再决定要不要重发：`http_request` 的方法不是 GET、HEAD、OPTIONS，到时、被停、连接中途断开、读应答时出错或应答超过上限；MCP 工具的调用被中止、到时或等的时候连接断了。没有发出就失败的（出口拒绝、域名解析不了、连接没建立成）照旧。原先只写失败的原因，照着再调一次会做成两份。
+- @aalis/plugin-tool-system、@aalis/plugin-mcp-client：改对方状态的请求可能已经发出而没等到应答时，报错写明可能已经执行，先查再决定要不要重发：`http_request` 的方法不是 GET、HEAD、OPTIONS，到时、被停、连接中途断开、对方答了跳转而下一跳没去成、读应答时出错或应答超过上限；MCP 工具的调用被中止、到时或等的时候连接断了。没有发出就失败的（第一跳就被出口拒绝、域名解析不了、连接没建立成）照旧。原先只写失败的原因，照着再调一次会做成两份。
 - @aalis/plugin-adapter-onebot：QQ 附件没存下时说出原因：按需取回的报错分成下载失败与超过上限两句，下载失败的带出网络服务拒绝的原话、对方回的状态码等；收到的附件自动保存没成的每个记一条 warn，写明种类与原因。原先按需取回只写「附件下载失败，或超过按需取回上限」，自动保存的除语音转码外什么都不记。
 - @aalis/plugin-file-reader：`read_uploaded_file` 读出的正文按不可信内容标注，来源写「上传的文件」与文件名，原先不标。
 - @aalis/plugin-adapter-onebot：禁言通知给模型的解禁时刻写本机时间，写法与消息的时间标注一样，原先是协调世界时的 ISO 时刻。
@@ -1033,7 +1036,7 @@
 - @aalis/plugin-webui-server：带着有效 cookie 打开一键登录链接（`?token=`，书签、地址栏历史里留着的）按已登录处理：URL 里的 token 不比对、不计失败、不看锁定，302 到同一路径去掉它。原先照样比对：口令不对时回登录页并计一次失败，来源地址被锁时回 429，已登录的人被挡在外面，自己刷新几次还会把来源地址锁 10 分钟。
 - @aalis/plugin-webui-server：没登录的请求不读、不解析请求体，直接按认证回 401（GET 页面回登录页）；登录接口自带上限 16 KB 的解析，超过的回 413。原先所有请求的请求体（至多 10 MB）先整段读进内存、同步解析，之后才判登录：没登录的人发大请求体就能让进程停在解析上，请求体不是 JSON 的回 400 而不是 401。
 - @aalis/plugin-webui-server：换新口令与改成固定排进同一条队，上一次做完、回执写好才开始下一次；排在改成固定之后的换新，轮到时已是 `fixed` 模式，回 409。原先改成固定不排队：`persist` 模式下换新正在写 token 文件时改成固定，换新接着跑会把认证改回随机口令，按已是 `fixed` 的模式写 `access.txt` 与回执，重载做完之前改成固定的那个页面的 cookie 不被认。
-- @aalis/plugin-storage-local、@aalis/plugin-reach：macOS 上本机文件视图的读写、列目录、移动、删除与建目录，以及读项目指令文件，判过之后的系统调用不跟随路径上任何一级的符号链接：判过之后有一级被换成链接时报错，不读写链接指到的地方。原先照路径再解析一次，判与用之间换成的链接会被跟过去。
+- @aalis/plugin-storage-local、@aalis/plugin-reach：macOS 上本机文件视图的读写、列目录、移动、删除与建目录，以及读项目指令文件，判过之后的系统调用不跟随路径上任何一级的符号链接：判过之后有一级被换成链接时报错，不读写链接指到的地方。原先照路径再解析一次，判与用之间换成的链接会被跟过去；15.1 及以前的 macOS 内核没有这个能力，在那里仍是这样。
 - @aalis/plugin-reach：沙箱里 npm 用户配置的副本，认证键照 npm 读配置的规则认，带引号、带转义、带行内注释写的同样去掉，原先这几种写法照留。副本的独占创建与改名都不跟随路径上的符号链接，本会话临时区或它的上级被换成链接时报错、不往别处写；原先只在写之前看一次临时区本身是不是目录。
 - @aalis/api-reach、@aalis/plugin-sandbox-os：整个换掉一个路径的判定与沙箱规则同样算锚在目录上的正则（`{ under, rest }`）：装着它的那个目录与上级、正则开头整段的几级（如源码形态的 `packages`、`packages/<包>`，同一部署下其他实例数据目录所在的部署目录与上级，不叫 `.git` 的 git 目录的上级）整个换掉要问，沙箱里这几级不能改名、删除、新建，里面照写。原先只算以具体路径为根的规则。`SandboxPolicy.writeDeny` 连同这几级一起给出，沙箱翻译器只照策略翻。
 - @aalis/api-reach、@aalis/plugin-reach、@aalis/plugin-sandbox-os：macOS 上命令在沙箱里跑的档位读写不了终端设备（别的终端 `/dev/ttys*`、旧式伪终端的从端 `/dev/tty[p-w]*` 与主端 `/dev/pty[p-w]*`、`/dev/ptmx`、控制终端 `/dev/tty`、控制台 `/dev/console`）：沙箱里拒（`SandboxPolicy` 新加的 `alwaysDeny`，排在读写各段之后，什么都放不回），判定直接拒（`ReachDecision` 新加的规则 `terminal-device`），不可申请。原先隔离档经放读的 `/dev`、只读与工作区档经整机可读，沙箱里的命令读得走别的终端里敲的字（含关了回显输入的口令）。`/dev/null`、`/dev/urandom` 等命令要用的设备照常。
@@ -2759,7 +2762,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 网络出口
 
-- 新包 @aalis/api-network：`network` 服务描述符与契约 `Network`。两道出站门：`fetchFixed` 连本实例配置里写的固定服务，`fetchUntrusted` 取模型、用户或外来消息给的网址、按出口策略判目标；给自带网络栈的库、只认代理参数的驱动与子进程的连法：`agentFor`、`routeFor`、`childEnv`；只放行公网地址的本机代理：`publicProxy`，给浏览器与沙箱里的命令用；先核对主机名与来源的监听：`serve`（类型 `ServeOptions`、`ServeHandlers`）。调用方的插件实例 id 由 bind 填上。
+- 新包 @aalis/api-network：`network` 服务描述符与契约 `Network`。两道出站门：`fetchFixed` 连本实例配置里写的固定服务，`fetchUntrusted` 取模型、用户或外来消息给的网址、按出口策略判目标，跳转之后才失败的错误带 `requestSent`（`FetchUntrustedError`）；给自带网络栈的库、只认代理参数的驱动与子进程的连法：`agentFor`、`routeFor`、`childEnv`；只放行公网地址的本机代理：`publicProxy`，给浏览器与沙箱里的命令用；先核对主机名与来源的监听：`serve`（类型 `ServeOptions`、`ServeHandlers`）。调用方的插件实例 id 由 bind 填上。
 - 新包 @aalis/plugin-network：网络服务的实现。具名出口（HTTP 代理）与默认出口（初始直连），按插件实例指定出口；连本机回环的一律直连；出口策略（只放行公网地址、另外拒绝的网段、只允许的端口、不判地址的主机）在这里配，写错一项时取不可信网址一律拒绝。本机代理每个出口一个，在 127.0.0.1 的随机端口上，只收 CONNECT 与绝对地址形式的 http 请求，按出口策略判目标、按调用方的出口转出，不认证。入站（主机白名单、允许监听本机以外的地址，默认关）在这里配：监听地址不是本机回环又没打开开关的拒绝、不监听；每个请求先核对主机名（IP 地址、localhost、监听地址或主机白名单里的，不是的回 421）与来源（改状态的请求与升级请求带了 Origin 的要与 Host 同源，不是的回 403）。环境变量里的代理设置不起作用，启动日志写明。独占登记，不能开第二个实例。
 - @aalis/api-process：新增 `withoutProxyVariables(env)`，去掉代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`），交回新对象。
 - create-aalis：`minimal` 起各档多装 `@aalis/plugin-network`。

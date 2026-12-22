@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TurnManifest } from '../../packages/plugin-checkpoint/src/service.js';
 import { defineTexts } from '../../packages/schema-i18n/src/index.js';
 import {
   CREDENTIAL,
   makeCheckpointService as makeService,
+  manifestOf,
   CHECKPOINT_ROOT as ROOT,
   soleTurnId,
+  TMP_DIR,
 } from '../fixtures/checkpoint-disk.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -217,6 +219,105 @@ describe('checkpoint：清单里没有备份的原因', () => {
     expect((await svc.rollback('sess-a', 'turn-a', 'code', CREDENTIAL)).errors).toEqual([
       { path: '/w/big.bin', reason },
     ]);
+  });
+});
+
+describe('checkpoint：没做成的改动撤回它的记录', () => {
+  type Change = [op: 'write' | 'delete' | 'rename' | 'mkdir', path: string, toPath?: string, symlink?: boolean];
+
+  it.each<[string, Change]>([
+    ['新建文件', ['write', '/w/new.txt']],
+    ['改写有备份的文件', ['write', '/w/a.txt']],
+    ['改写超过大小上限的文件', ['write', '/w/big.bin']],
+    ['改写读不出的文件', ['write', '/w/locked.txt']],
+    ['删文件', ['delete', '/w/a.txt']],
+    ['删链接', ['delete', '/w/a.txt', undefined, true]],
+    ['删目录', ['delete', '/w/dir']],
+    ['移走', ['rename', '/w/a.txt', '/w/b.txt']],
+    ['新建目录', ['mkdir', '/w/made']],
+  ])('%s：清单里没有它，之后在同一路径上的照第一次改动记', async (_label, [op, path, toPath, symlink]) => {
+    const { svc, disk, files, unreadable } = makeService();
+    disk.set('/w/a.txt', 'a');
+    disk.set('/w/big.bin', 'x'.repeat(1024 * 1024 + 1));
+    disk.set('/w/locked.txt', 'l');
+    disk.set('/w/dir/x.txt', 'x');
+    unreadable.add('/w/locked.txt');
+    const change = () => svc.beforeMutate(path, op, { ...files }, toPath, symlink);
+    await svc.runTurn('t1', 's1', async () => {
+      const withdraw = await change();
+      // 撤回之前这一轮里别的改动照留（有改动才落盘清单）
+      await files.writeFile('/w/other.txt', 'o');
+      withdraw?.();
+    });
+    expect(manifestOf(disk, 's1', 't1')?.files.map(file => file.path)).toEqual(['/w/other.txt']);
+    await svc.runTurn('t2', 's1', async () => {
+      (await change())?.();
+      await change();
+    });
+    expect(manifestOf(disk, 's1', 't2')?.files.map(file => file.path)).toEqual([path]);
+  });
+
+  it.each<Change>([
+    ['rename', '/w/d', '/w/e'],
+    ['delete', '/w/d'],
+    ['rename', '/w/d/x.txt', '/w/e.txt'],
+    ['delete', '/w/d/x.txt'],
+  ])('撤回没做成的 %s %s：它清掉的去重记录还原，之前记过的路径照旧只记最早的一次', async (op, path, toPath) => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/d/x.txt', 'x0');
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile('/w/d/x.txt', 'x1');
+      (await svc.beforeMutate(path, op, { ...files }, toPath))?.();
+      await files.writeFile('/w/d/x.txt', 'x2');
+    });
+    expect(manifestOf(disk, 's1', 't1')?.files.map(file => [file.action, file.path])).toEqual([
+      ['write', '/w/d/x.txt'],
+    ]);
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(disk.get('/w/d/x.txt')).toBe('x0');
+  });
+
+  it('同一轮里这之后同一路径上又有写入的不撤：那次按去重没有另记，靠的就是这一条', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/a.txt', 'old');
+    await svc.runTurn('t1', 's1', async () => {
+      const withdraw = await svc.beforeMutate('/w/a.txt', 'write', { ...files });
+      await files.writeFile('/w/a.txt', 'new');
+      withdraw?.();
+    });
+    expect((await svc.changes('s1')).map(({ path, action }) => [path, action])).toEqual([['/w/a.txt', 'write']]);
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
+    expect(disk.get('/w/a.txt')).toBe('old');
+  });
+
+  it('没留记录的没有可撤回的：不在任何一轮里、数据目录的 tmp 下、已记过的写入与新建目录', async () => {
+    const { svc, files } = makeService();
+    expect(await svc.beforeMutate('/w/a.txt', 'write', files)).toBeUndefined();
+    await svc.runTurn('t1', 's1', async () => {
+      expect(await svc.beforeMutate(`${TMP_DIR}/a.txt`, 'write', files)).toBeUndefined();
+      for (const [op, path] of [
+        ['write', '/w/a.txt'],
+        ['mkdir', '/w/d'],
+      ] as const) {
+        expect(await svc.beforeMutate(path, op, files)).toBeTypeOf('function');
+        expect(await svc.beforeMutate(path, op, files)).toBeUndefined();
+      }
+    });
+  });
+});
+
+describe('checkpoint：备份写不进', () => {
+  it('这次改动不做；同一轮里再改同一个文件时照样备份，回滚恢复原样', async () => {
+    const { svc, storage, disk, files } = makeService();
+    disk.set('/w/a.txt', '原文');
+    await svc.runTurn('t1', 's1', async () => {
+      vi.spyOn(storage, 'writeFile').mockRejectedValueOnce(new Error('ENOSPC: no space left'));
+      await expect(files.writeFile('/w/a.txt', '第一次')).rejects.toThrow('ENOSPC');
+      expect(disk.get('/w/a.txt')).toBe('原文');
+      await files.writeFile('/w/a.txt', '第二次');
+    });
+    expect(await svc.rollback('s1', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(disk.get('/w/a.txt')).toBe('原文');
   });
 });
 

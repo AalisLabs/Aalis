@@ -67,6 +67,8 @@ let lists: ProtectedLists;
 let storage: StorageService;
 /** 检查点替身收到的改动：路径、操作、移动的目标 */
 let mutations: Array<[string, string, string?]>;
+/** 视图撤回了记录的改动：路径、操作 */
+let withdrawn: Array<[string, string]>;
 /** 检查点替身收到的只读者，按收到的先后 */
 let readers: Array<Pick<LocalFiles, 'stat' | 'createReadStream'>>;
 /** 检查点替身收到改动时另做的一步（判过之后、落盘之前），收操作名 */
@@ -142,6 +144,7 @@ beforeEach(async () => {
     codeDirs: [join(plugins, 'zz-ext')],
   });
   mutations = [];
+  withdrawn = [];
   readers = [];
   duringSnapshot = undefined;
   duringJudge = undefined;
@@ -153,6 +156,7 @@ beforeEach(async () => {
       mutations.push(toPath === undefined ? [path, op] : [path, op, toPath]);
       readers.push(reader);
       duringSnapshot?.(op);
+      return () => void withdrawn.push([path, op]);
     },
   } as never);
   await app.plugins.register(storageLocal, {});
@@ -382,6 +386,7 @@ describe('本机文件视图', () => {
     await expect(files.writeFile(target, 'mine', { exclusive: true })).rejects.toThrow(/已存在/);
     expect(readFileSync(target, 'utf8')).toBe('other');
     expect(readFileSync(join(project, 'old.md'), 'utf8')).toBe('old');
+    expect(withdrawn).toEqual([[target, 'write']]);
   });
 
   it('写不成时：排他写不留下目标；覆写已有文件的，原文件不动', async () => {
@@ -394,7 +399,27 @@ describe('本机文件视图', () => {
     await expect(files.writeFile(join(project, 'old.md'), 'x')).rejects.toThrow('写不进');
     expect(readdirSync(project).sort()).toEqual(['old.md']);
     expect(readFileSync(join(project, 'old.md'), 'utf8')).toBe('old');
+    expect(withdrawn).toEqual([
+      [join(project, 'new.md'), 'write'],
+      [join(project, 'old.md'), 'write'],
+    ]);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '排他写没写成、占位也删不掉：建出来的空文件还在，检查点的记录不撤回',
+    async () => {
+      const files = storage.local!(credentialOf('isolated'));
+      // 占住目标之后、写临时文件之前，这个目录变成只读
+      fsCalls.beforeWrite = () => chmodSync(project, 0o555);
+      try {
+        await expect(files.writeFile(join(project, 'new.md'), 'x', { exclusive: true })).rejects.toThrow('EACCES');
+      } finally {
+        chmodSync(project, 0o755);
+      }
+      expect(readdirSync(project)).toEqual(['new.md']);
+      expect(withdrawn).toEqual([]);
+    },
+  );
 
   it('名字有 250 字节的已有文件写得了：临时文件名不随原名变长', async () => {
     const long = join(project, `${'a'.repeat(246)}.txt`);
@@ -466,6 +491,7 @@ describe('本机文件视图', () => {
     await expect(files.move(join(project, 's'), join(project, 't'))).rejects.toThrow();
     expect(readFileSync(join(project, 't', 'y'), 'utf8')).toBe('other');
     expect(readFileSync(join(project, 's', 'x'), 'utf8')).toBe('S');
+    expect(withdrawn).toEqual([[join(project, 's'), 'rename']]);
   });
 
   it.skipIf(!caseInsensitive)(
@@ -564,6 +590,7 @@ describe('本机文件视图', () => {
       [join(project, 'd', 'b.md'), 'rename', join(project, 'm', 'b.md')],
       [join(project, 'd'), 'delete'],
     ]);
+    expect(withdrawn, '做成的不撤回').toEqual([]);
   });
 
   it('rmdir 只删空目录：不空的、不是目录的抛错且不交检查点，不存在的抛「不存在」；删得了的交检查点同删除', async () => {

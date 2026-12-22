@@ -74,6 +74,8 @@ type NetworkProvider = {
 
 跳转时取消这一跳的正文，下一跳按 fetch 规范改写：301、302 的 POST 与 303 的非 GET、HEAD 改成不带正文的 GET，去掉描述正文的头；跳到别的源时去掉 `authorization`、`cookie`、`proxy-authorization`。超过 5 跳抛错。
 
+已有一跳拿到了应答、在那之后才失败的（下一跳判不过、解析不了、连不上，跳转的地址写坏，超过 5 跳），抛出的错误带 `requestSent: true`（`FetchUntrustedError`）：请求已经发出过，改对方状态的，对方可能已经执行。没有这一项的是第一跳失败，发没发出看错误本身；`init.signal` 断开的以中止原因拒绝，同样没有。
+
 出口策略写错一项时，`fetchUntrusted` 与 `publicProxy` 一律抛那句报错（点出写错的那项），直到改对；`fetchFixed` 与别的方法不受影响。
 
 ### 2.4 给自带网络栈的库与子进程

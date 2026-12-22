@@ -3,6 +3,8 @@
 // 主目录与附加目录所在仓库的 git 目录；另建围栏里宿主要建的目录。从围栏的根推出来的（git 目录、要建的目录）读写盘都不跟随链接
 // ============================================================
 
+// biome-ignore lint/style/noRestrictedImports: 载入时探内核认不认 /.nofollow 前缀，要同步取
+import { existsSync } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录与附加目录往上读 .git、建窗口的文件夹与本会话临时区，这些路径不在存储根里
 import { constants, lstat, mkdir, open, readdir, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -47,12 +49,15 @@ export const DATA_VOLUME = '/System/Volumes/Data';
  * macOS 内核认的前缀：`/.nofollow/<路径>` 是「解析 <路径> 时不跟随符号链接」，与 <路径> 是同一个目录，取真实路径原样留着它
  */
 const NOFOLLOW = '/.nofollow';
+/** 内核认 {@link NOFOLLOW}，载入时探一次：15.1 及以前的 macOS 不认，带上它一律报不存在 */
+const knowsNoFollow = process.platform === 'darwin' && existsSync(`${NOFOLLOW}/`);
 
 /**
  * 判过的路径照这个写法交给系统调用：macOS 上带 {@link NOFOLLOW} 前缀，路径上任何一级是符号链接时调用报 ELOOP（作用在最后一项本身
- * 的调用对它照常），判过之后被沙箱里的命令换成的链接跟不过去。别的系统上没有沙箱，没有能在判过之后换链接的命令，原样交
+ * 的调用对它照常），判过之后被沙箱里的命令换成的链接跟不过去。别的系统上没有沙箱，没有能在判过之后换链接的命令，原样交。内核不认
+ * 这段前缀的 macOS 上同样原样交：判过之后路径上哪一级被换成链接时跟得过去
  */
-export const noFollow = (path: string) => (process.platform === 'darwin' ? `${NOFOLLOW}${path}` : path);
+export const noFollow = (path: string) => (knowsNoFollow ? `${NOFOLLOW}${path}` : path);
 
 /**
  * 规整后的真实路径：符号链接解开。macOS 上同一个目录另有不经符号链接的写法，取真实路径不会换回来，这里换：

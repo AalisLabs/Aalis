@@ -161,7 +161,8 @@ function writeOutput(child: SpawnHandle, output: (text: string) => void): void {
 
 /**
  * 跑一条命令、收它的结果，交回给模型的 JSON 文本。launch 起命令（含它之前的取目录、交判定）；它抛出的（判定不准、起进程失败、
- * 已中止时起进程）回 `{ error, exitCode: -1 }`，已中止的回 `{ aborted: true, message, exitCode: -1 }`。起了的输出边跑边写进
+ * 已中止时起进程）回 `{ error, exitCode: -1 }`，已中止的回 `{ aborted: true, message, exitCode: -1 }`。起了就关命令的标准输入：
+ * 没有人往里写，读它的命令当即读到头、不一直等着；launch 里先写的照写完再关。起了的输出边跑边写进
  * output（给了的话），结束后回 `{ exitCode, stdout, stderr }`，两路各自超过 maxOutputSize 字节截断（用的是进程服务 wait()
  * 有上限的累积，不另累加）。signal 断开时：被信号结束的另带 `aborted: true` 与「命令已中止」，中止前已正常退出（含孙进程占着
  * 管道的收尾窗口）或 Windows 下强制结束（signal 可能为 null）的按实际退出回报、另带「调用已中止」：这条结果随工具调用落库，
@@ -177,6 +178,7 @@ export async function commandResult(
 ): Promise<string> {
   try {
     const child = await launch();
+    child.stdin?.end();
     // wait() 与输出转写在同一拍挂上监听，开头的输出两边都收得到
     const exited = child.wait();
     if (output) writeOutput(child, output);

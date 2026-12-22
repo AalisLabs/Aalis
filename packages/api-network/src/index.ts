@@ -37,6 +37,14 @@ export interface ServeHandlers {
   upgrade?(req: IncomingMessage, socket: Duplex, head: Buffer): void;
 }
 
+/**
+ * fetchUntrusted 拒绝时的错误。requestSent 为 true 是已有一跳拿到了应答（跳转）、在那之后才失败：请求已经发出过，对方可能已经
+ * 执行。没有这一项的是第一跳失败，发没发出看错误本身；init.signal 断开的以中止原因拒绝，同样没有
+ */
+export interface FetchUntrustedError extends Error {
+  readonly requestSent?: true;
+}
+
 /** 业务层：除 serve 外，每个方法都按调用方这个插件实例的出口 */
 export interface Network {
   /**
@@ -48,6 +56,7 @@ export interface Network {
    * 取不可信的网址（模型、用户或外来消息给的）：只收 http 与 https；按出口策略判端口与地址，不是公网单播的地址拒绝，一个域名
    * 解析出的地址里有一个被拒就整个拒。直连时连接只用判过的那一次解析；经代理时先在本机解析并判，解析不出就拒，再交给代理。
    * 跳转手动跟随，每一跳重判，至多 5 跳，跨源不带凭据头。init 的正文要可重放：307、308 跟随时原样重发。
+   * 失败时抛 {@link FetchUntrustedError}。
    */
   fetchUntrusted(url: string, init?: RequestInit): Promise<Response>;
   /** 给认 http.Agent 的库（如 WebSocket 客户端的握手）连 url 用的连接池，口径同 fetchFixed */

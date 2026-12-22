@@ -317,7 +317,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
     toPath?: string,
     symlink?: boolean,
-  ): Promise<void> {
+  ): Promise<(() => void) | undefined> {
     // 只记进写入所在的那一份记录：异步上下文带着的一轮还没结束、撤销记录所属的回滚还没完才算。回合外的改动（别的插件在后台的
     // 写入）不属于任何一份；回合里发起的异步任务在回合提交之后才写入的仍带着这一轮的上下文，改动也已不属于任何一轮。存储每次
     // 写入都会调到这里，这些写入先在这一步返回
@@ -332,25 +332,32 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 这一轮开始时的那份，之后在它们上面的写入照一次新的改动记（写入不存在的路径就是新建），回滚逆序先撤掉它。移动的目标不算
     // 记过：移来之后改写目标，目标另记一条带备份的写入，回滚先写回再移回
     const recorded = rec.snapshotted.has(path);
+    const forgotten: string[] = [];
     if (op === 'rename' || op === 'delete') {
       const under = `${path}${sep}`;
-      for (const p of rec.snapshotted) if (p === path || p.startsWith(under)) rec.snapshotted.delete(p);
+      for (const p of rec.snapshotted) if (p === path || p.startsWith(under)) forgotten.push(p);
+      for (const p of forgotten) rec.snapshotted.delete(p);
     } else rec.snapshotted.add(path);
+    // 记下这一条，交回撤回它的：去掉这一条，去重的记录还原成这次之前的样子。这之后同一路径上又有改动的不撤：那次按去重可能没有
+    // 另记，靠的就是这一条
+    const note = (entry?: CheckpointFileRecord) => {
+      if (entry) rec.files.push(entry);
+      return () => {
+        if (rec.views.get(path) !== files) return;
+        if (entry) rec.files.splice(rec.files.indexOf(entry), 1);
+        rec.snapshotted.delete(path);
+        for (const p of forgotten) rec.snapshotted.add(p);
+      };
+    };
     // rename 不能因去重被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时补记一条不带 blob 的 rename（内容已由更早的条目备份，
     // 不重复备份）：LIFO 回滚先由它把目标移回源端，再由更早的 write/write-new 条目恢复原文或删除
     if (recorded) {
-      if (op === 'rename') rec.files.push({ path, action: 'rename', toPath });
-      return;
+      if (op === 'rename') return note({ path, action: 'rename', toPath });
+      return op === 'delete' ? note() : undefined;
     }
-    if (op === 'mkdir') {
-      rec.files.push({ path, action: 'mkdir' });
-      return;
-    }
+    if (op === 'mkdir') return note({ path, action: 'mkdir' });
     // 删除、移动的是链接本身，读到的是它指到的内容：不备份，回滚时删掉的如实报回不去（不写成一份普通文件），移走的照常原路移回
-    if (symlink) {
-      rec.files.push({ path, action: op, toPath, skipped: t('notSnapshotSymlink') });
-      return;
-    }
+    if (symlink) return note({ path, action: op, toPath, skipped: t('notSnapshotSymlink') });
 
     // 原内容经存储给的只读者读，超过上限的不读内容（data 是大小）；判过大小之后文件变大的，读到超过上限就停下，同样按过大记。
     // 只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合开始前
@@ -366,8 +373,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     } catch (err) {
       if (!isStorageNotFound(err)) {
         this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
-        rec.files.push({ path, action: op, toPath, skipped: t('notSnapshotUnreadable') });
-        return;
+        return note({ path, action: op, toPath, skipped: t('notSnapshotUnreadable') });
       }
       original = null;
     }
@@ -377,28 +383,30 @@ export class CheckpointServiceImpl implements CheckpointService {
     //   否则目录递归删除零记录，UI 却照样渲染「回滚本轮对话（含文件）」并报回滚完成。
     //   rename 有 toPath 时回滚仍能原路移回；delete 则如实标为不可回滚。
     if (!original) {
-      rec.files.push(
+      return note(
         op === 'write'
           ? { path, action: 'write-new' }
           : { path, action: op, toPath, skipped: t('notSnapshotDirectory') },
       );
-      return;
     }
     const { stat, data } = original;
     // 情况 3：过大 → 没读内容，记录为「skipped」
     if (typeof data === 'number') {
-      rec.files.push({
+      return note({
         path,
         action: op,
         toPath,
         skipped: t('tooLarge', { size: data, max: this.cfg.maxFileSize }),
       });
-      return;
     }
     // 情况 4：正常快照
     const blobName = `${rec.blobIndex++}.bin`;
-    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blobName}`), data);
-    rec.files.push({
+    await this.storage.writeFile(joinUri(rec.dir, `blobs/${blobName}`), data).catch(err => {
+      // 没备份上，这次改动也就不做：去重的记录还原，同一轮里再改这个路径时照样备份
+      note()();
+      throw err;
+    });
+    return note({
       path,
       action: op,
       toPath,
@@ -1043,8 +1051,8 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 提交回合后清理这个会话：没有清单的回合目录（进程崩溃或被杀时在跑的回合只落下了备份）删掉，清单读不出的留着排查；超出
-   * keepTurns 的最旧回合连同备份删掉。会话目录超出 keepSessions 时删最旧的会话。每次提交都读一遍这个会话的清单（最多
-   * keepTurns + 1 份），GC 在提交后异步跑，不拖回合
+   * keepTurns 的最旧回合连同备份删掉。会话目录超出 keepSessions 时删最旧的会话，备份还要用的跳过。每次提交
+   * 都读一遍这个会话的清单（最多 keepTurns + 1 份），GC 在提交后异步跑，不拖回合
    */
   private async gc(sessionId: string): Promise<void> {
     let removedTurn = false;
@@ -1103,10 +1111,21 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     if (sessions.length <= this.cfg.keepSessions) return;
 
-    // 按会话目录的修改时间排序，淘汰最旧的
-    sessions.sort((a, b) => Date.parse(b.mtime) - Date.parse(a.mtime));
-    const toDelete = sessions.slice(this.cfg.keepSessions);
-    for (const item of toDelete) {
+    // 淘汰最近一次提交最早的。会话目录的修改时间只在新增回合时变，按它排的话，开得早、刚跑完的一轮会当成最旧：取回合目录里
+    // 最晚的修改时间，提交写清单时会变。备份还要用的会话不淘汰：有回合在跑、在提交或在回滚的，与刚提交的这一个（修改时间可能与
+    // 别的会话相同）。删前一个时也会有会话用起来，逐个删之前现看
+    const lastUsed = new Map<StorageEntry, number>();
+    for (const item of sessions) {
+      const { entries } = await this.storage.list(item.uri).catch(() => ({ entries: [] }));
+      lastUsed.set(item, Math.max(...[item, ...entries].map(entry => Date.parse(entry.mtime))));
+    }
+    sessions.sort((a, b) => lastUsed.get(b)! - lastUsed.get(a)!);
+    let evicted = false;
+    for (const item of sessions.slice(this.cfg.keepSessions)) {
+      const inUse = [sessionId, ...this.live().map(m => m.sessionId), ...this.rangeRewinding].map(encodeSegment);
+      if (inUse.includes(item.name)) continue;
+      if ([...this.rewinding].some(dir => dir.startsWith(`${joinUri(this.cfg.rootUri, item.name)}/`))) continue;
+      evicted = true;
       try {
         await this.storage.delete(item.uri);
       } catch (err) {
@@ -1114,7 +1133,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       }
     }
     // 回收按目录删，不把目录名反解回会话 id：按哪个会话都可能变了告知
-    if (toDelete.length > 0) this._emitChanged();
+    if (evicted) this._emitChanged();
   }
 
   /** 会话的检查点目录 */
