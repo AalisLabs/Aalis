@@ -159,6 +159,11 @@ interface PersonaCard {
 
 // ===== 实现 =====
 
+/** 一个会话存着的上一轮状态：回复字段之外的各项 */
+interface KeptState {
+  state: Record<string, unknown>;
+}
+
 class PersonaServiceImpl implements PersonaService {
   private card: PersonaCard;
   private _outputFormat?: OutputFormat;
@@ -169,8 +174,8 @@ class PersonaServiceImpl implements PersonaService {
   /** 按卡对象缓存的 OutputFormat：卡被重扫换成新对象后旧缓存自然失效，同名的两张卡也互不串用 */
   private formatCache = new WeakMap<PersonaCard, OutputFormat | null>();
 
-  /** 每个 session 的持久化状态 */
-  private sessionStates = new Map<string, Record<string, unknown>>();
+  /** 各会话存着的状态。解开回复的函数拿着取它那一刻的一份往里存：途中清空去掉了这一份，之后存进去的不再是这个会话的状态 */
+  private sessionStates = new Map<string, KeptState>();
   /** 当前处理消息的会话身份（按异步上下文隔离，杜绝并发会话间串档）。 */
   private identityStore = new AsyncLocalStorage<PersonaIdentity>();
 
@@ -408,7 +413,7 @@ class PersonaServiceImpl implements PersonaService {
     // 状态持久化注入：按这个会话此刻的输出格式只写它声明的字段，没有格式就不写（存下之后可能换了卡、关了结构化输出）
     if (this.statePersistence && id?.sessionId) {
       const fields = this.getOutputFormat(id)?.fields ?? {};
-      const state = Object.entries(this.sessionStates.get(id.sessionId) ?? {}).filter(([k]) =>
+      const state = Object.entries(this.sessionStates.get(id.sessionId)?.state ?? {}).filter(([k]) =>
         Object.hasOwn(fields, k),
       );
       if (state.length > 0) {
@@ -450,18 +455,24 @@ class PersonaServiceImpl implements PersonaService {
     const format = this.getOutputFormat(options);
     if (!format) return undefined;
     const clientRendered = this.isClientSideJsonRendering(options);
-    return content => this.readReply(content, format, clientRendered, options?.sessionId);
+    const sessionId = options?.sessionId;
+    let kept: KeptState | undefined;
+    if (this.statePersistence && sessionId) {
+      kept = this.sessionStates.get(sessionId) ?? { state: {} };
+      this.sessionStates.set(sessionId, kept);
+    }
+    return content => this.readReply(content, format, clientRendered, kept);
   }
 
   /**
-   * 解开一版回复：解析、严格核对字段。合格的存下上一轮状态，交出回复字段；不合格的给原因、反馈与允许的重试次数，重试还是丢掉由
-   * agent 按名额定
+   * 解开一版回复：解析、严格核对字段。合格的把状态存进 kept（没有时不存），交出回复字段；不合格的给原因、反馈与允许的重试次数，
+   * 重试还是丢掉由 agent 按名额定
    */
   private readReply(
     content: string,
     format: OutputFormat,
     clientRendered: boolean,
-    sessionId: string | undefined,
+    kept: KeptState | undefined,
   ): ReplyReading {
     const jsonStr = extractJsonCandidate(content);
     const { parsed, repairsApplied } = tryParseJsonObject(jsonStr);
@@ -520,7 +531,7 @@ class PersonaServiceImpl implements PersonaService {
       this.log.debug(
         `outputFormat 解码成功 [${fieldSummary}] → ${format.replyField}: ${reply.slice(0, 100) || '(空，静默)'}`,
       );
-      if (this.statePersistence && sessionId) this.saveState(sessionId, parsed, format);
+      if (kept) this.saveState(kept, parsed, format);
       // 可见正文单独交给 agent 落库：客户端渲染模式下交给前端的仍是整串 JSON
       return {
         content: clientRendered ? content : reply,
@@ -551,7 +562,7 @@ class PersonaServiceImpl implements PersonaService {
   }
 
   /** 存下非回复字段，按声明的类型转换 */
-  private saveState(sessionId: string, parsed: Record<string, unknown>, format: OutputFormat): void {
+  private saveState(kept: KeptState, parsed: Record<string, unknown>, format: OutputFormat): void {
     const state: Record<string, unknown> = {};
     for (const key of Object.keys(format.fields)) {
       if (key !== format.replyField && parsed[key] !== undefined) {
@@ -570,8 +581,8 @@ class PersonaServiceImpl implements PersonaService {
       }
     }
     if (Object.keys(state).length > 0) {
-      this.sessionStates.set(sessionId, state);
-      this.log.debug(`状态已持久化 (session=${sessionId}): ${JSON.stringify(state)}`);
+      kept.state = state;
+      this.log.debug(`这一轮的状态: ${JSON.stringify(state)}`);
     }
   }
 

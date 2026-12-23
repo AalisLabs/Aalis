@@ -84,7 +84,18 @@ async function boot(sessions: Record<string, Record<string, unknown>>, config: R
     const section = text.split('# 你上一轮的状态\n')[1];
     return section?.split('\n').filter(line => /^\w+: /.test(line));
   };
-  return { svc, reply, inTurn, lastState };
+  /** 清 persona 类型的状态（`/clear -t persona`），不给会话即全部会话 */
+  const clear = async (sessionId?: string) => {
+    const data: HookContextMap['memory:clear'] = {
+      scope: sessionId === undefined ? 'all' : 'session',
+      types: ['persona'],
+      sessionId,
+      results: [],
+    };
+    await host.hooks.use.run('memory:clear', data, async () => {});
+    expect(data.results).toMatchObject([{ type: 'persona', success: true }]);
+  };
+  return { svc, reply, inTurn, lastState, clear };
 }
 
 describe('字段声明', () => {
@@ -203,5 +214,41 @@ describe('人设服务按会话解析', () => {
     expect(await lastState('s'), '这张卡一项也没声明').toBeUndefined();
     sessions.s = { persona: 'both' };
     expect(await lastState('s')).toEqual(saved);
+  });
+});
+
+describe('清空角色状态', () => {
+  const said = (mood: string) => JSON.stringify({ message: '好', mood, place: '家里' });
+
+  it.each([
+    ['这个会话的', 's'],
+    ['全部会话的', undefined],
+  ])('一轮进行中清%s：这一轮收尾时交出的状态不再存，下一轮的照常存', async (_, target) => {
+    const { svc, reply, lastState, clear } = await boot({ s: { persona: 'both' } }, { statePersistence: true });
+    await reply('s', said('开心'));
+    const running = svc.getReplyReader?.({ sessionId: 's' });
+    await clear(target);
+    expect((await reply('s', said('生气'), running)).content, '回复照常解开').toBe('好');
+    expect(await lastState('s')).toBeUndefined();
+
+    await reply('s', said('平静'));
+    expect(await lastState('s')).toEqual(['mood: 平静', 'place: 家里']);
+  });
+
+  it('还没存过状态的会话，第一轮进行中清：这一轮的状态同样不存', async () => {
+    const { svc, reply, lastState, clear } = await boot({ s: { persona: 'both' } }, { statePersistence: true });
+    const running = svc.getReplyReader?.({ sessionId: 's' });
+    await clear('s');
+    await reply('s', said('生气'), running);
+    expect(await lastState('s')).toBeUndefined();
+  });
+
+  it('清别的会话不影响这一轮：几版回复都存，留最后一版的', async () => {
+    const { svc, reply, lastState, clear } = await boot({ s: { persona: 'both' } }, { statePersistence: true });
+    const running = svc.getReplyReader?.({ sessionId: 's' });
+    await reply('s', said('开心'), running);
+    await clear('other');
+    await reply('s', said('生气'), running);
+    expect(await lastState('s')).toEqual(['mood: 生气', 'place: 家里']);
   });
 });
