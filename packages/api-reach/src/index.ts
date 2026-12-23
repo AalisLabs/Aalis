@@ -461,15 +461,19 @@ const BY_ID_ROOTS = ['/.vol', '/.resolve'];
  * 依据是 macOS 的 /dev 下终端设备的全部写法：新式伪终端的从端 ttys 加编号（经 ptmx 分配），旧式伪终端是内核静态建好的 128 对，
  * 从端 tty、主端 pty 各接字母 p 到 w 与一位十六进制数；ptmx 分配新的伪终端；tty 是进程的控制终端；console 是控制台。串口
  * （tty.*、cu.*）不是终端，不在里面；命令要用的 /dev/null、/dev/zero、/dev/random、/dev/urandom、/dev/fd 与 /dev/std* 也不在。
- * 判定与沙箱策略（alwaysDeny）用这同一份
+ * 判定（{@link judgeReach}）与沙箱策略（alwaysDeny）用这同一份
  */
 const TERMINAL_DEVICES: PathRule = {
   pattern: '^/dev/(ttys[0-9]+|tty[p-w][0-9a-f]|pty[p-w][0-9a-f]|ptmx|tty|console)$',
 };
 
-/** 读写一律拒的：macOS 上的终端设备，别的系统上没有 */
-const alwaysDenied = (platform: NodeJS.Platform): readonly PathRule[] =>
-  platform === 'darwin' ? [TERMINAL_DEVICES] : [];
+/**
+ * 整份换掉一个文件时，新内容先写进同目录下这样命名的临时文件，再改名换上。macOS 上沙箱里的命令碰不得它：给它另起了名字的，换上去
+ * 之后经那个名字照样改得动受保护的文件。Linux 的沙箱管不到命令跑着时新出现的路径，拦不住
+ */
+export const stagedName = (): string => `.aalis-${crypto.randomUUID()}.tmp`;
+// macOS 沙箱的正则不认 {36} 这种次数的写法
+const STAGED: PathRule = { pattern: '/\\.aalis-[0-9a-f-]+\\.tmp$' };
 
 /**
  * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，两张清单也不拦；其余按属性：
@@ -492,7 +496,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   const replaces = (rules: readonly PathRule[], path: string) => rules.some(rule => holds(rule, path, lists.platform));
   if ('path' in request && lists.platform === 'darwin' && BY_ID_ROOTS.some(root => within(root, request.path)))
     return { verdict: 'deny', rule: 'by-id-path' };
-  if ('path' in request && listed(alwaysDenied(lists.platform), request.path))
+  if ('path' in request && lists.platform === 'darwin' && listed([TERMINAL_DEVICES], request.path))
     return { verdict: 'deny', rule: 'terminal-device' };
   switch (request.effect) {
     case 'read': {
@@ -583,7 +587,10 @@ export interface SandboxPolicy {
    * 处的规则，具体的几级只列在可写的根里的）。依赖包里同名的不放：改名只核两端的路径，放了就能在那里摆好、把上级目录改名挪到别处
    */
   readonly writeDeny: readonly PathRule[];
-  /** 排在读写各段之后、读写一律拒的：macOS 上的终端设备，与判定直接拒的是同一份；别的系统上为空 */
+  /**
+   * 排在读写各段之后、读写一律拒的：macOS 上的终端设备（与判定直接拒的是同一份）与整份写的临时文件（{@link stagedName}）；别的系统
+   * 上为空
+   */
   readonly alwaysDeny: readonly PathRule[];
   /**
    * 命令联网：off 不联网；联网时出网只连得上本机 proxyPort 上的公网代理，直连别处、连本机别的端口都拒。两种都不管命令自己起的
@@ -621,7 +628,7 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
     readDeny: reading.lists.guardReadWrite,
     write: writing.writable,
     writeDeny: [...writeGuards, ...holdersIn(writeGuards, writing.writable, reach.lists.platform)],
-    alwaysDeny: alwaysDenied(reach.lists.platform),
+    alwaysDeny: reach.lists.platform === 'darwin' ? [TERMINAL_DEVICES, STAGED] : [],
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
   };

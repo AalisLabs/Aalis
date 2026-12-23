@@ -27,10 +27,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import {
   type AccessTier,
+  matchesRule,
   type ProtectedLists,
   type ReachCredential,
   type ReachInput,
   resolveReach,
+  sandboxPolicyOf,
 } from '../../packages/api-reach/src/index.js';
 import {
   type LocalFiles,
@@ -45,7 +47,7 @@ import type { ReachPaths } from '../../packages/plugin-reach/src/guards.js';
 import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { allows, LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
+import { allows, LIMITS, listsOf, reachOf, storageDirsIn } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -417,6 +419,18 @@ describe('本机文件视图', () => {
     expect(readFileSync(target, 'utf8')).toBe('other');
     expect(readFileSync(join(project, 'old.md'), 'utf8')).toBe('old');
     expect(withdrawn).toEqual([[target, 'write']]);
+  });
+
+  it('整份写先写的临时文件，macOS 的沙箱策略里一律拒：沙箱里的命令给它另起不了名字', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const staged: string[] = [];
+    fsCalls.beforeWrite = path => staged.push(path.replace('/.nofollow', ''));
+    await files.writeFile(join(project, 'new.md'), 'x');
+    expect(staged.map(path => join(path, '..'))).toEqual([project]);
+    const { alwaysDeny } = sandboxPolicyOf(
+      reachOf({ home: project, lists: { platform: 'darwin', guardReadWrite: [], guardWrite: [] } }),
+    );
+    expect(alwaysDeny.some(rule => matchesRule(rule, staged[0], 'darwin'))).toBe(true);
   });
 
   it('写不成时：排他写不留下目标；覆写已有文件的，原文件不动', async () => {

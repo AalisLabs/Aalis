@@ -6,7 +6,7 @@ import { createConnection, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type SandboxPolicy, sandboxPolicyOf } from '../../packages/api-reach/src/index.js';
+import { type SandboxPolicy, sandboxPolicyOf, stagedName } from '../../packages/api-reach/src/index.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
 import { reachOf } from '../fixtures/reach.js';
 
@@ -149,6 +149,24 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(reads(p, blocked)).toBe(false);
     expect(writes(p, blocked)).toBe(false);
     expect(writes(p, join(W, 'other'))).toBe(true);
+  });
+
+  it('文件工具整份写时用的临时文件：读不到、写不进，也另起不了名字（换上去之后经那个名字就改得动受保护的文件）', () => {
+    const lists = { platform: 'darwin' as const, guardReadWrite: [], guardWrite: [] };
+    const p = sandboxPolicyOf(reachOf({ home: W, lists }));
+    const staged = join(W, stagedName());
+    writeFileSync(staged, 'new');
+    expect(writes(p, join(W, 'plain'))).toBe(true);
+    expect([reads(p, staged), writes(p, staged)]).toEqual([false, false]);
+    run(
+      p,
+      `ln '${staged}' '${W}/mine'; mv '${staged}' '${W}/moved'; ln -s '${staged}' '${W}/link'; echo x > '${W}/link'`,
+    );
+    expect([existsSync(join(W, 'mine')), existsSync(join(W, 'moved')), readFileSync(staged, 'utf-8')]).toEqual([
+      false,
+      false,
+      'new',
+    ]);
   });
 
   it('整个换掉就换掉了写成具体位置的拒写的目录（策略给出的）：不能改名、删除、新建，里面照常；挪走、改、挪回改不了受保护的', () => {

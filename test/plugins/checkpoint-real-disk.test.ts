@@ -4112,7 +4112,8 @@ describe('命令把没有备份的挪到记着别的的地方：各回各的，�
     await disk.turn(body);
     const done = disk.tree();
     const { errors, ...rest } = await disk.rollback();
-    expect(errors).toEqual([expect.stringMatching(/^\.[-\w]+\.tmp$/)]);
+    // 挪开的地方用的是文件工具的临时文件名：macOS 上沙箱里的命令碰不得
+    expect(errors).toEqual([expect.stringMatching(/^\.aalis-[-\w]+\.tmp$/)]);
     const named = Object.entries(rest.tree).map(([path, content]) => [path.replace(errors[0], 'T'), content]);
     expect({ ...rest, tree: Object.fromEntries(named) }).toEqual({ tree, conflicts: [] });
     expect(await disk.undo()).toEqual({ tree: done, errors: [], conflicts: [] });

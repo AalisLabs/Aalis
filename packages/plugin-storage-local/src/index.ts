@@ -21,7 +21,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
-import { foldPath, foldsCase, isReachCredential, type ReachCredential } from '@aalis/api-reach';
+import { foldPath, foldsCase, isReachCredential, type ReachCredential, stagedName } from '@aalis/api-reach';
 import {
   type LocalEntry,
   type LocalFiles,
@@ -562,8 +562,8 @@ async function removeTree(top: string): Promise<void> {
 
 /** 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处 */
 async function atomicWrite(abs: string, data: string | Buffer, mode: number | undefined): Promise<void> {
-  // 随机名避免并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）；不带原名，原名放得下临时名就放得下
-  const tmp = join(dirname(abs), `.${randomBytes(8).toString('hex')}.tmp`);
+  // 随机名避免并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）；不带原名，原名再长也放得下
+  const tmp = join(dirname(abs), stagedName());
   try {
     await writeFile(tmp, data, { mode });
     if (mode !== undefined) await chmod(tmp, mode).catch(() => {});

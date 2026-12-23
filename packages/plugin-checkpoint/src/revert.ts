@@ -11,6 +11,7 @@
 
 import { basename, dirname, join } from 'node:path';
 import type { RollbackResult } from '@aalis/api-checkpoint';
+import { stagedName } from '@aalis/api-reach';
 import type { LocalFiles, LocalItem } from '@aalis/api-storage';
 import { sameText, TextError, textOf } from '@aalis/schema-i18n';
 import { type Item, isEmptied, type PathStates, placesOf } from './ledger.js';
@@ -230,7 +231,7 @@ export async function revert(
     if (!waits || held(item.at) || late(item.at, await look(view, item.at))) return goHome(item);
     parked.set(item, item.at);
     const outer = isInside(item.at, place) ? item.at : place;
-    await move(item.at, join(dirname(outer), `.${crypto.randomUUID()}.tmp`));
+    await move(item.at, join(dirname(outer), stagedName()));
   };
   /**
    * 让出 item 的原处，盘上的写法是 place：占着它的、连它一起装着的原有的让开，新建的目录搬空删掉，命令放的删掉（有得备份的：不超过上限的

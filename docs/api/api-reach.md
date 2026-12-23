@@ -158,6 +158,7 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 function foldsCase(platform: NodeJS.Platform): boolean; // macOS 与 Windows 为真：比路径不分大小写，先折叠
 function foldPath(path: string): string;   // 按不分大小写的文件系统认作同名的规则折叠
 function ancestorsOf(path: string): string[]; // 各级上级，由近到远；不含它自己与根目录
+function stagedName(): string;             // 整份写的临时文件的名字：先写它再改名换上，macOS 上沙箱里的命令碰不得它
 ```
 
 两张清单由触及服务的提供者按部署算好交来（参考实现的内置类别与写法见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)）。`byName` 标按名字匹配写的规则（正则，不指具体位置，如任何目录下的 `.env*`）：只管匹配上的路径。没有这一项的是写成具体位置的：整个换掉装着它的那几级也要问（见上文「解析与判定」），沙箱里那几级不能改名、删除、新建（见「沙箱策略」的 `writeDeny`）。判定按 JS 正则比（macOS 与 Windows 上不分大小写，点号也中换行），沙箱的生成器把同一条原样交给系统，两边意思要相同：只用两边都认的写法（参考实现收的子集见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)；`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同）。要锚在某个目录上的正则用 `under` 加 `rest` 给（`rest` 以 `^` 开头；余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
@@ -178,7 +179,7 @@ interface SandboxPolicy {
   readDeny: readonly PathRule[];        // 读写都要批的：拒读内容、拒列目录，属性照旧看得到
   write: readonly string[];             // 可写的根，含这条命令批过的写
   writeDeny: readonly PathRule[];       // 两张清单里的都拒写，连同装着写成具体位置的那些的那几级
-  alwaysDeny: readonly PathRule[];      // 排在读写各段之后、读写一律拒：macOS 上的终端设备（判定的 terminal-device 同一份），别的系统上为空
+  alwaysDeny: readonly PathRule[];      // 排在读写各段之后、读写一律拒：macOS 上的终端设备（判定的 terminal-device 同一份）与整份写的临时文件，别的系统上为空
   network: 'off' | { proxyPort: number }; // 联网时出网只连得上本机 proxyPort 上的公网代理
   unixSockets: readonly string[];       // 可连的 unix socket 所在目录：围栏各根（workRoots）与本会话临时区
 }
