@@ -65,8 +65,8 @@
   --dialog-form-w: 35rem;
   --toast-w: 22.5rem;
 
-  /* 当前区域的底色：吸顶的表头、分组头要盖住滚过去的内容。侧栏与右侧面板里改成 --color-bg-side */
-  --surface: var(--color-bg);
+  /* 卡片（代码块、工具卡的细节、自己的气泡、审批卡）的填充色下面垫的底：平时不垫，铺着壁纸时外壳换成实底 */
+  --card-base: transparent;
 
   --shadow-1: 0 0.25rem 0.75rem var(--color-shadow), 0 0 0 1px var(--color-border);
   --shadow-2: 0 1rem 2.5rem var(--color-shadow), 0 0 0 1px var(--color-border);

@@ -14,7 +14,7 @@ import {
   useState,
 } from 'react';
 import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router';
-import { useMediaQuery } from '../appearance';
+import { useAppearance, useMediaQuery } from '../appearance';
 import { Badge } from '../components/Badge';
 import { appDisplayName } from '../connection';
 import { isPageEscape, shortcutLabel, shortcutOf } from '../keys';
@@ -24,6 +24,7 @@ import { pageAt, paths, routes } from '../routes';
 import { useMine } from '../sessions/mine';
 import { readStored, writeStored } from '../storage';
 import { t } from '../texts';
+import { sideVeil, WALLPAPER_VEILS } from '../wallpaper';
 import { ConnectionBar } from './ConnectionBar';
 import { entryName, HOST_ENTRIES, type HostArea, useEntryCounts } from './entries';
 import { QuickSwitch } from './QuickSwitch';
@@ -156,6 +157,7 @@ export function Shell() {
   );
   const toggle = useCallback((side: Side) => change(side, open => !open), [change]);
 
+  const { wallpaper } = useAppearance();
   const widths = useMemo(
     () => ({
       left: layout.left.width ?? WIDTHS.left.initial,
@@ -251,6 +253,9 @@ export function Shell() {
             '--left-min': `${WIDTHS.left.min}rem`,
             '--right-w': `${widths.right}rem`,
             '--right-min': `${WIDTHS.right.min}rem`,
+            '--wallpaper': wallpaper.url && `url("${wallpaper.url}")`,
+            '--wallpaper-veil': `${WALLPAPER_VEILS[wallpaper.level]}%`,
+            '--wallpaper-side-veil': `${sideVeil(wallpaper.level)}%`,
           } as CSSProperties
         }
       >
@@ -458,8 +463,14 @@ export function Left({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-export function Main({ children }: { children: ReactNode }) {
-  return <main className="shell-main">{children}</main>;
+/** 主区。wallpaper：设了壁纸时，打开着这一页就铺在外壳各栏的后面 */
+export function Main({ wallpaper, children }: { wallpaper?: boolean; children: ReactNode }) {
+  const { url } = useAppearance().wallpaper;
+  return (
+    <main className="shell-main" data-wallpaper={(wallpaper && url !== undefined) || undefined}>
+      {children}
+    </main>
+  );
 }
 
 /** 右侧面板，只跟着会话出现 */

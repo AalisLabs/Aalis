@@ -159,7 +159,7 @@ const NewSessionPage = memo(function NewSessionPage({
   const tab = place === undefined ? <WorkspaceError /> : <SessionSettings settings={settings} newIn={place} />;
   return (
     <>
-      <Main>
+      <Main wallpaper>
         <Panel
           title={title}
           back={paths.home}
@@ -439,7 +439,7 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
 
   return (
     <>
-      <Main>
+      <Main wallpaper>
         <Panel
           title={summary && <SessionTitle summary={summary} />}
           // 子会话的标题前已写着各级父会话，不另写场所

@@ -21,6 +21,18 @@
   overflow-wrap: anywhere;
 }
 
+/* 壁纸的样图，照主区的画法：一行字放在正中，四周露出图 */
+.settings-wallpaper {
+  --tint: color-mix(in srgb, var(--color-bg) var(--wallpaper-veil), transparent);
+  display: grid;
+  place-items: center;
+  max-width: 25rem;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: linear-gradient(var(--tint), var(--tint)), var(--wallpaper) center / cover;
+}
+
 /* 名字一列、控件一列；窄时控件换到下一行 */
 .settings-field {
   display: flex;

@@ -6,6 +6,8 @@
   border-radius: var(--radius-md);
   color: var(--color-text);
   background: var(--color-surface-raised);
+  /* 对话框自己是实底，里面的卡片不随所在的栏另垫 */
+  --card-base: transparent;
   box-shadow: var(--shadow-2);
 }
 

@@ -35,9 +35,10 @@ import { text, tr } from './language';
 import { isRecord, useJson } from './rest';
 import { readStored, writeStored } from './storage';
 import { t } from './texts';
+import { useWallpaper, type WallpaperControl } from './wallpaper';
 
-// 外观：主题的选择、导入的主题与插件经贡献点提供的主题，以及界面大小。选择、界面大小与导入的主题存本浏览器（首帧主题脚本
-// 读 appearance）；插件提供的主题取自 GET /api/themes，插件启停、每次管理连接建立后重取。正在用的主题不在了（导入的移除、
+// 外观：主题的选择、导入的主题与插件经贡献点提供的主题，界面大小，以及壁纸（wallpaper.ts）。选择、界面大小与导入的主题存本
+// 浏览器（首帧主题脚本读 appearance）；插件提供的主题取自 GET /api/themes，插件启停、每次管理连接建立后重取。正在用的主题不在了（导入的移除、
 // 插件停用）时用同深浅的偏中性，回来了就回到它。内置主题的颜色在页面头部的规则里，只换 data-theme；导入与插件提供的另把
 // 令牌逐个写进根元素的内联样式，首帧脚本照存着的令牌做同样的事
 
@@ -187,6 +188,7 @@ interface Appearance {
   chooseSize(size: Size): void;
   importTheme(file: File): Promise<ImportResult>;
   removeImported(id: string): void;
+  wallpaper: WallpaperControl;
 }
 
 const Context = createContext<Appearance | undefined>(undefined);
@@ -212,6 +214,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const plugin = useJson('/api/themes', parsePluginThemes, version);
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
+  const wallpaper = useWallpaper();
 
   useAdminRefresh('plugins.changed', refetch);
 
@@ -308,8 +311,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       chooseSize,
       importTheme,
       removeImported,
+      wallpaper,
     }),
-    [themes, choice, shown, plugin.error, size, importTheme, removeImported],
+    [themes, choice, shown, plugin.error, size, importTheme, removeImported, wallpaper],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

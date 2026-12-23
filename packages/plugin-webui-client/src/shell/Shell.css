@@ -20,7 +20,36 @@
   flex-direction: column;
   width: var(--rail-w);
   border-right: 1px solid var(--color-border);
-  background: var(--color-bg-rail);
+}
+
+/* 各栏：自己的底色（--ground）、铺壁纸时盖多厚（--veil）、画出来的底（--surface，栏里吸顶的表头也画它） */
+.shell-rail,
+.shell-left,
+.shell-main,
+.shell-right {
+  --ground: var(--color-bg-side);
+  --veil: var(--wallpaper-side-veil);
+  --surface: var(--ground);
+  background: var(--surface);
+}
+
+.shell-rail {
+  --ground: var(--color-bg-rail);
+}
+
+.shell-main {
+  --ground: var(--color-bg);
+  --veil: var(--wallpaper-veil);
+}
+
+/*
+ * 铺壁纸：各栏各画同一张图、盖自己的底色。图按窗口铺（fixed），各栏接起来是一张；盖在主区上的抽屉、盖住滚过去的内容的表头也画着
+ * 这张图，不露出底下的字。卡片垫实底：填充色是半透明的，图再从它下面透上来，代码的注释这类浅字就看不清
+ */
+.shell:has(.shell-main[data-wallpaper]) :is(.shell-rail, .shell-left, .shell-main, .shell-right) {
+  --tint: color-mix(in srgb, var(--ground) var(--veil), transparent);
+  --surface: linear-gradient(var(--tint), var(--tint)), var(--wallpaper) center / cover fixed var(--ground);
+  --card-base: var(--ground);
 }
 
 /* 「会话」占一个头部的高度，头部的下边线就是它与固定的页面之间的那条细线 */
@@ -118,10 +147,8 @@
 /* 两侧的栏宽与下限写在外壳上；窗口变窄、主区不到最小宽度时，两侧按栏宽的比例收，收到下限为止 */
 .shell-left,
 .shell-right {
-  --surface: var(--color-bg-side);
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-side);
 }
 
 .shell-left:focus-visible,

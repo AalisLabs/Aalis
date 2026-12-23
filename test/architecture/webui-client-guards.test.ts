@@ -465,7 +465,7 @@ describe('WebUI 客户端的写法', () => {
     const allowed = new Set([STORAGE_MODULE, THEME_SCRIPT]);
     const hits = findNodes(
       SCRIPTS.filter(file => !allowed.has(rel(file))),
-      node => ts.isIdentifier(node) && (node.text === 'localStorage' || node.text === 'sessionStorage'),
+      node => ts.isIdentifier(node) && ['localStorage', 'sessionStorage', 'indexedDB'].includes(node.text),
     );
     expect(hits).toEqual([]);
   });

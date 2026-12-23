@@ -18,11 +18,12 @@ import { useHost, usePlugins } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { useScrollToHash } from '../routes';
 import { t } from '../texts';
+import type { WallpaperLevel } from '../wallpaper';
 import { hostTabTitle } from '../workbench/panel-tabs';
 import { rawJsonOpen, setRawJsonOpen } from '../workbench/raw-json';
 
-// 设置的「外观」：主题的选择（跟随系统时深浅各选一个），界面大小，主题文件的导出与导入，回复的原始 JSON 默认展不展开，
-// 快捷栏（图标栏上固定的页面）与会话面板标签的顺序与开关。主题的选择、界面大小与原始 JSON 存本浏览器；快捷栏与面板标签是
+// 设置的「外观」：主题的选择（跟随系统时深浅各选一个），壁纸，界面大小，主题文件的导出与导入，回复的原始 JSON 默认展不展开，
+// 快捷栏（图标栏上固定的页面）与会话面板标签的顺序与开关。主题的选择、壁纸、界面大小与原始 JSON 存本浏览器；快捷栏与面板标签是
 // 布局记录，跟着 owner 走
 
 const KINDS: Record<ThemeKind, TextRef> = { dark: t('themeDark'), light: t('themeLight') };
@@ -33,10 +34,17 @@ const SIZE_NAMES: Record<Size, TextRef> = {
   'x-large': t('sizeXLarge'),
 };
 
+const LEVEL_NAMES: Record<WallpaperLevel, TextRef> = {
+  faint: t('wallpaperFaint'),
+  medium: t('wallpaperMedium'),
+  strong: t('wallpaperStrong'),
+};
+
 export function AppearanceSection() {
   return (
     <div className="page-screen settings-screen">
       <Themes />
+      <WallpaperChoice />
       <InterfaceSize />
       <ThemeFiles />
       <Conversation />
@@ -111,6 +119,72 @@ function Themes() {
       <p className="settings-note">{tr('themeStoredNote')}</p>
       {pluginError && (
         <FetchError what={tr('pluginThemes')} error={pluginError} retry={retryPluginThemes} inline source={host} />
+      )}
+    </Block>
+  );
+}
+
+function WallpaperChoice() {
+  const { url, level, reading, unreadable, unsaved, chooseLevel, choose, remove } = useAppearance().wallpaper;
+  const input = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLButtonElement>(null);
+  const levelId = useId();
+  return (
+    <Block title={tr('wallpaper')}>
+      <p className="settings-note">{tr('wallpaperNote')}</p>
+      {url && (
+        <>
+          <p className="settings-wallpaper">{tr('wallpaperSample')}</p>
+          <div className="settings-field">
+            <label htmlFor={levelId}>{tr('wallpaperLevel')}</label>
+            <Select
+              id={levelId}
+              value={level}
+              options={Object.entries(LEVEL_NAMES).map(([value, name]) => ({ value, label: text(name) }))}
+              onChange={value => chooseLevel(value as WallpaperLevel)}
+            />
+          </div>
+        </>
+      )}
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        hidden
+        aria-label={tr('wallpaperChoose')}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) choose(file);
+        }}
+      />
+      <div className="settings-actions">
+        <Button ref={picker} busy={reading} onClick={() => input.current?.click()}>
+          {tr('wallpaperChoose')}
+        </Button>
+        {url && (
+          <Button
+            variant="text"
+            danger
+            disabled={reading}
+            onClick={() => {
+              picker.current?.focus();
+              remove();
+            }}
+          >
+            {tr('wallpaperRemove')}
+          </Button>
+        )}
+      </div>
+      {unreadable && (
+        <p className="settings-result" role="alert">
+          {tr('wallpaperUnreadable')}
+        </p>
+      )}
+      {unsaved && (
+        <p className="settings-result" role="alert">
+          {tr('wallpaperUnsaved')}
+        </p>
       )}
     </Block>
   );

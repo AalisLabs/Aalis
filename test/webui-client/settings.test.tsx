@@ -11,9 +11,13 @@ import {
   THEME_FILE_FORMAT,
   THEME_FILE_VERSION,
   type ThemeFile,
+  type ThemeKind,
+  type ThemeToken,
+  themeContrastIssues,
 } from '../../packages/api-webui/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
-import { resolveText } from '../../packages/schema-i18n/src/index.js';
+import { sideVeil, WALLPAPER_VEILS, type WallpaperLevel } from '../../packages/plugin-webui-client/src/wallpaper.js';
+import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -47,7 +51,7 @@ import { dataPath, hostTab, hostTabs, layoutStore, NOTES, pageTab, refOf, SETTIN
 //   再改这一层的项；层的称呼与继承先后取自会话服务给的层表，行与会话设置同一套组件；全局层写作者默认、按钮叫「恢复默认」；
 //   会话服务不在、功能位 settings 为假时整个分区不出现；
 // - 插件分区从目录与地址都能进入，手动刷新让页面重取；
-// - 外观：主题选择（跟随系统时深浅各选一个）、导入与导出、插件经贡献点提供的主题，快捷栏与会话面板标签的排序与开关；
+// - 外观：主题选择（跟随系统时深浅各选一个）、导入与导出、插件经贡献点提供的主题，壁纸，快捷栏与会话面板标签的排序与开关；
 // - 系统：宿主配置（来源与生效时机，要重启的键保存后出「重启以生效」）、服务偏好（全局偏好，模型服务照常一行）与数据目录。
 // ════════════════════════════════════════════════════════════
 
@@ -56,12 +60,19 @@ let viewport: ReturnType<typeof stubViewport>;
 
 setupDialogs();
 beforeAll(() => {
-  // jsdom 的 Blob 没有 text()：按浏览器的行为用 FileReader 补上
+  // jsdom 的 Blob 没有 text() 与 arrayBuffer()：按浏览器的行为用 FileReader 补上
   Blob.prototype.text ??= function (this: Blob) {
     return new Promise<string>(resolve => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
       reader.readAsText(this);
+    });
+  };
+  Blob.prototype.arrayBuffer ??= function (this: Blob) {
+    return new Promise<ArrayBuffer>(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(this);
     });
   };
 });
@@ -818,6 +829,405 @@ describe('外观', () => {
     app = await renderApp('/settings/appearance', {}, settingsRest());
     expect((await section().findByRole('combobox', { name: '界面大小' })).textContent).toBe('标准');
     expect(document.documentElement.dataset.size).toBe('standard');
+  });
+
+  describe('壁纸', () => {
+    /** 外壳上写着的图与盖的底色；没设壁纸时是空的 */
+    const wallpaper = () => {
+      const { style } = document.querySelector('.shell') as HTMLElement;
+      const image = style.getPropertyValue('--wallpaper');
+      return image ? [image, ...['', 'side-'].map(at => style.getPropertyValue(`--wallpaper-${at}veil`))] : [];
+    };
+    const UNSAVED = '没有存下：浏览器的存储不可用或满了。这一页先照着用，重新打开或换了界面语言之后变回原来的样子';
+    const UNREADABLE = '没有换：浏览器认不出这个文件里的图片';
+    const alerts = () =>
+      section()
+        .queryAllByRole('alert')
+        .map(alert => alert.textContent);
+    /** 主区盖的与两侧盖的 */
+    const veil = (percent: number, side: number) => [`${percent}%`, `${side}%`];
+    let decoded = 0;
+    /** jsdom 不解码图片：按文件内容定认不认得出 */
+    function stubDecode() {
+      const made = stubObjectURLs();
+      decoded = 0;
+      HTMLImageElement.prototype.decode = async function (this: HTMLImageElement) {
+        const text = await made.get(this.getAttribute('src') ?? '')?.text();
+        decoded++;
+        if (!text?.startsWith('图')) throw new DOMException('The source image cannot be decoded.', 'EncodingError');
+      };
+      onTestFinished(() => {
+        Reflect.deleteProperty(HTMLImageElement.prototype, 'decode');
+      });
+      return made;
+    }
+    /** 选一个文件，等它解码完 */
+    async function pick(content: string, start?: Promise<void>) {
+      const file = new File([content], 'a.png');
+      const bytes = await file.arrayBuffer();
+      file.arrayBuffer = () => (start ?? Promise.resolve()).then(() => bytes);
+      const input = section().getByLabelText('选择图片');
+      if (start) return void fireEvent.change(input, { target: { files: [file] } });
+      const before = decoded;
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [file] } });
+        await vi.waitFor(() => expect(decoded).toBe(before + 1));
+      });
+    }
+    const sample = () => section().queryByText('对话里的字这样显示');
+
+    it('选了图片就出样图与显露程度；换主题时图不变；移除后撤掉，不留下图片地址', async () => {
+      const made = stubDecode();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      expect(wallpaper()).toEqual([]);
+      expect(sample()).toBeNull();
+      expect(section().queryByRole('combobox', { name: '显露程度' })).toBeNull();
+
+      await pick('图一');
+      const [first] = [...made.keys()];
+      expect(wallpaper()).toEqual([`url("${first}")`, ...veil(85, 92.5)]);
+      expect(sample()?.className).toBe('settings-wallpaper');
+      expect(picker('显露程度').textContent).toBe('适中');
+      expect(optionsOf(picker('显露程度'))).toEqual(['淡', '适中', '明显']);
+
+      choose(picker('显露程度'), '明显');
+      expect(wallpaper()).toEqual([`url("${first}")`, ...veil(75, 87.5)]);
+      choose(picker('显露程度'), '淡');
+      expect(wallpaper()).toEqual([`url("${first}")`, ...veil(92, 96)]);
+      choose(picker('深色用'), '品牌柔和深色');
+      expect(wallpaper()).toEqual([`url("${first}")`, ...veil(92, 96)]);
+      // 图表与插件页面看根元素的样式认主题：壁纸不写在那里，免得它们当成换了主题
+      expect(document.documentElement.getAttribute('style') ?? '').not.toContain('wallpaper');
+
+      await pick('图二');
+      const [second, ...rest] = [...made.keys()];
+      expect(rest).toEqual([]);
+      expect(await made.get(second)?.text()).toBe('图二');
+      expect(wallpaper()).toEqual([`url("${second}")`, ...veil(92, 96)]);
+
+      fireEvent.click(section().getByRole('button', { name: '移除壁纸' }));
+      expect(wallpaper()).toEqual([]);
+      expect([...made.keys()]).toEqual([]);
+      expect(sample()).toBeNull();
+      expect(document.activeElement).toBe(section().getByRole('button', { name: '选择图片' }));
+    });
+
+    it('浏览器认不出的文件不换：写明原因，正在用的留着；再选认得出的或移除，原因收起', async () => {
+      const made = stubDecode();
+      await stubDatabase(new Map())();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('图一');
+      const before = wallpaper();
+      await pick('不认识');
+      expect(section().getByRole('alert').textContent).toBe('没有换：浏览器认不出这个文件里的图片');
+      expect(wallpaper()).toEqual(before);
+      expect(made.size).toBe(1);
+      await pick('图二');
+      expect(section().queryByRole('alert')).toBeNull();
+      expect(await made.get(wallpaper()[0]?.slice(5, -2))?.text()).toBe('图二');
+      await pick('不认识');
+      fireEvent.click(section().getByRole('button', { name: '移除壁纸' }));
+      await vi.waitFor(() => expect(section().queryByRole('alert')).toBeNull());
+    });
+
+    it('没存下时照常生效、写明没存下，下次打开是原来存着的；存储不可用时同样写明', async () => {
+      const made = stubDecode();
+      const quota = { full: false };
+      const records = new Map<string, unknown>();
+      await stubDatabase(records, quota)();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      const laid = () => made.get(wallpaper()[0]?.slice(5, -2))?.text();
+      await pick('图一');
+      expect(section().queryByRole('alert')).toBeNull();
+      quota.full = true;
+      await pick('图二');
+      expect((await section().findByRole('alert')).textContent).toBe(UNSAVED);
+      expect(await laid()).toBe('图二');
+      app.close();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await vi.waitFor(() => expect(wallpaper()).not.toEqual([]));
+      expect(await laid()).toBe('图一');
+      fireEvent.click(section().getByRole('button', { name: '移除壁纸' }));
+      expect((await section().findByRole('alert')).textContent).toBe(UNSAVED);
+      expect(wallpaper()).toEqual([]);
+
+      vi.stubGlobal('indexedDB', undefined);
+      await pick('图三');
+      await vi.waitFor(() => expect(section().getByRole('alert').textContent).toBe(UNSAVED));
+      expect(await laid()).toBe('图三');
+    });
+
+    it('没存下写的是铺着的这一张：离开设置页再回来、再选一个认不出的文件都还写着，换上存得下的一张就收起', async () => {
+      stubDecode();
+      const state = { full: true };
+      await stubDatabase(new Map(), state)();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('图一');
+      await vi.waitFor(() => expect(alerts()).toEqual([UNSAVED]));
+      fireEvent.click(directory().getByRole('link', { name: '系统' }));
+      fireEvent.click(directory().getByRole('link', { name: '外观' }));
+      expect(alerts()).toEqual([UNSAVED]);
+      await pick('不认识');
+      expect(alerts()).toEqual([UNREADABLE, UNSAVED]);
+      state.full = false;
+      await pick('图二');
+      expect(alerts()).toEqual([]);
+    });
+
+    it('还在存的时候：提示先收起，离开设置页再回来照样写得出没存下；期间选了认不出的文件，原因不被上一张存成的结果盖掉', async () => {
+      stubDecode();
+      const gate = deferred();
+      const state = { full: true, gate: gate.promise };
+      await stubDatabase(new Map(), state)();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('不认识');
+      expect(alerts()).toEqual([UNREADABLE]);
+      await pick('图一');
+      expect(alerts()).toEqual([]);
+      fireEvent.click(directory().getByRole('link', { name: '系统' }));
+      await act(async () => gate.resolve());
+      fireEvent.click(directory().getByRole('link', { name: '外观' }));
+      await vi.waitFor(() => expect(alerts()).toEqual([UNSAVED]));
+
+      const slow = deferred();
+      Object.assign(state, { full: false, gate: slow.promise });
+      await pick('图二');
+      await pick('不认识');
+      expect(alerts()).toEqual([UNREADABLE]);
+      await act(async () => slow.resolve());
+      await act(async () => {});
+      expect(alerts()).toEqual([UNREADABLE]);
+    });
+
+    it('先换的一张后存完、没存下，不写到后换的一张上', async () => {
+      stubDecode();
+      const first = deferred();
+      const state = { full: true, gate: first.promise as Promise<void> | undefined };
+      await stubDatabase(new Map(), state)();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('图一');
+      await act(async () => {});
+      state.gate = undefined;
+      fireEvent.click(section().getByRole('button', { name: '移除壁纸' }));
+      state.full = false;
+      await act(async () => {});
+      await pick('图二');
+      state.full = true;
+      await act(async () => first.resolve());
+      await act(async () => {});
+      expect(alerts()).toEqual([]);
+    });
+
+    it('存着的图取回之前选了一个认不出的文件：取回之后照样铺上存着的', async () => {
+      const made = stubDecode();
+      const release = stubDatabase(new Map([['wallpaper', new Blob(['图一'])]]));
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('不认识');
+      await release();
+      expect(await made.get(wallpaper()[0]?.slice(5, -2))?.text()).toBe('图一');
+      expect(alerts()).toEqual([UNREADABLE]);
+    });
+
+    it('取图、读图还没完界面就关了：迟到的不建图片地址，也不存', async () => {
+      const made = stubDecode();
+      const records = new Map<string, unknown>([['wallpaper', new Blob(['图一'])]]);
+      const stored = [...records.values()];
+      const release = stubDatabase(records);
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      const slow = deferred();
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('图二', slow.promise);
+      app.close();
+      await release();
+      slow.resolve();
+      await vi.waitFor(() => expect(decoded).toBe(1));
+      await act(async () => {});
+      expect([...made.keys()]).toEqual([]);
+      expect([...records.values()]).toEqual(stored);
+    });
+
+    it('改显露程度不动存着的图：别的标签页刚换上的不写回旧的，移除了的不存回来', async () => {
+      stubDecode();
+      const records = new Map<string, unknown>([['wallpaper', new Blob(['图一'])]]);
+      await stubDatabase(records)();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('combobox', { name: '显露程度' });
+      const other = new Blob(['图二']);
+      records.set('wallpaper', other);
+      choose(picker('显露程度'), '淡');
+      await act(async () => {});
+      expect(records.get('wallpaper')).toBe(other);
+      records.clear();
+      choose(picker('显露程度'), '明显');
+      await act(async () => {});
+      expect(records.size).toBe(0);
+    });
+
+    it('读图期间两个按钮不可用、显露程度照样能改；这时离开设置页，读完照样换上', async () => {
+      const made = stubDecode();
+      app = await renderApp('/settings/appearance', {}, settingsRest());
+      await section().findByRole('button', { name: '选择图片' });
+      await pick('图一');
+      const slow = deferred();
+      await pick('图二', slow.promise);
+      const buttons = () =>
+        ['选择图片', '移除壁纸'].map(name => section().getByRole<HTMLButtonElement>('button', { name }).disabled);
+      expect(buttons()).toEqual([true, true]);
+      choose(picker('显露程度'), '明显');
+      fireEvent.click(directory().getByRole('link', { name: '系统' }));
+      expect(section().queryByRole('button', { name: '选择图片' })).toBeNull();
+      await act(async () => {
+        slow.resolve();
+        await vi.waitFor(() => expect(decoded).toBe(2));
+      });
+      fireEvent.click(directory().getByRole('link', { name: '外观' }));
+      expect(await made.get(wallpaper()[0]?.slice(5, -2))?.text()).toBe('图二');
+      expect(wallpaper().slice(1)).toEqual(veil(75, 87.5));
+      expect(buttons()).toEqual([false, false]);
+    });
+
+    /** 浏览器的图片存储，存着 records；release 之后才打得开。full 时改动照配额不足那样整个撤回，gate 放行之后改动才落定 */
+    function stubDatabase(
+      records: Map<string, unknown>,
+      state: { full: boolean; gate?: Promise<void> } = { full: false },
+    ) {
+      const opened = deferred();
+      const transaction = () => {
+        const writes: Array<() => void> = [];
+        const current: Record<string, unknown> = {
+          error: null,
+          objectStore: () => ({
+            get: (key: string) => ({ result: records.get(key) }),
+            put: (value: unknown, key: string) => ({ result: key, _: writes.push(() => records.set(key, value)) }),
+            delete: (key: string) => ({ result: undefined, _: writes.push(() => records.delete(key)) }),
+          }),
+        };
+        void opened.promise.then(async () => {
+          if (writes.length > 0 && state.gate) await state.gate;
+          const full = state.full && writes.length > 0;
+          if (full) current.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+          else for (const write of writes) write();
+          (current[full ? 'onabort' : 'oncomplete'] as () => void)();
+        });
+        return current;
+      };
+      vi.stubGlobal('indexedDB', {
+        open() {
+          const opening = { result: { transaction, close() {} }, onsuccess: () => {} };
+          void opened.promise.then(() => opening.onsuccess());
+          return opening;
+        },
+      });
+      return async () => {
+        await act(async () => opened.resolve());
+        // 开库与取记录各落定一次
+        await act(async () => {});
+      };
+    }
+
+    it('选的图与显露程度存下来：重开页面照旧铺着，移除后重开就没有了；会话区的主区铺，设置的主区不铺', async () => {
+      const made = stubDecode();
+      const records = new Map<string, unknown>();
+      await stubDatabase(records)();
+      const reopen = async (path: string) => {
+        app?.close();
+        app = await renderApp(path, {}, settingsRest());
+        await act(async () => {});
+        await act(async () => {});
+      };
+      await reopen('/settings/appearance');
+      await pick('图一');
+      choose(picker('显露程度'), '明显');
+      expect(screen.getByRole('main').hasAttribute('data-wallpaper')).toBe(false);
+
+      await reopen('/');
+      expect(screen.getByRole('main').hasAttribute('data-wallpaper')).toBe(true);
+      expect(await made.get(wallpaper()[0]?.slice(5, -2))?.text()).toBe('图一');
+      expect(wallpaper().slice(1)).toEqual(veil(75, 87.5));
+
+      await reopen('/settings/appearance');
+      fireEvent.click(section().getByRole('button', { name: '移除壁纸' }));
+      await act(async () => {});
+      await reopen('/');
+      expect(wallpaper()).toEqual([]);
+      expect(records.size).toBe(0);
+    });
+
+    it('存着的图打开页面后铺上，显露程度照存着的，认不出的按适中；存着的不是图片时不铺', async () => {
+      const made = stubDecode();
+      for (const [record, level, expected] of [
+        [new Blob(['图']), 'faint', veil(92, 96)],
+        [new Blob(['图']), 'toString', veil(85, 92.5)],
+        [new Blob(['图']), undefined, veil(85, 92.5)],
+        ['图', 'faint', undefined],
+        [undefined, 'faint', undefined],
+      ] as const) {
+        localStorage.setItem('aalis.wallpaperLevel', JSON.stringify(level) ?? '');
+        const release = stubDatabase(new Map([['wallpaper', record]]));
+        app = await renderApp('/settings/appearance', {}, settingsRest());
+        await section().findByRole('button', { name: '选择图片' });
+        expect(wallpaper()).toEqual([]);
+        await release();
+        expect(wallpaper()).toEqual(expected ? [`url("${[...made.keys()][0]}")`, ...expected] : []);
+        app.close();
+      }
+    });
+
+    it('存着的图取回之前已经换过、移除过：以后来的为准', async () => {
+      const made = stubDecode();
+      for (const remove of [false, true]) {
+        const release = stubDatabase(new Map([['wallpaper', new Blob(['旧图'])]]));
+        app = await renderApp('/settings/appearance', {}, settingsRest());
+        await section().findByRole('button', { name: '选择图片' });
+        await pick('图一');
+        if (remove) fireEvent.click(section().getByRole('button', { name: '移除壁纸' }));
+        await release();
+        const [image, ...veils] = wallpaper();
+        expect([await made.get(image?.slice(5, -2))?.text(), ...veils]).toEqual(
+          remove ? [undefined] : ['图一', ...veil(85, 92.5)],
+        );
+        app.close();
+      }
+    });
+
+    it('对比度按最不利的图算（纯黑、纯白）：主区与两侧的正文每一档都够，适中另保住次要字，淡另保住弱化字，主区的链接与状态字', () => {
+      const kept: Record<WallpaperLevel, string[]> = {
+        strong: ['正文 / 主区', '正文 / 侧栏里的选中行'],
+        medium: ['次要字 / 主区', '次要字 / 侧栏', '次要字 / 图标栏'],
+        faint: ['弱化字 / 主区', '弱化字 / 侧栏', '链接 / 主区', '危险字 / 主区', '警告字 / 主区', '成功字 / 主区'],
+      };
+      kept.medium.push(...kept.strong);
+      kept.faint.push(...kept.medium);
+      const failing = Object.entries(BUILTIN_THEMES).flatMap(([name, { kind, colors }]) =>
+        (Object.keys(WALLPAPER_VEILS) as WallpaperLevel[]).flatMap(level =>
+          [0, 255].flatMap(pixel => {
+            const under = (token: ThemeToken, percent: number) => {
+              const channels = [1, 3, 5].map(at => Number.parseInt(colors[token].slice(at, at + 2), 16));
+              return `rgb(${channels.map(channel => (channel * percent + pixel * (100 - percent)) / 100).join(' ')})`;
+            };
+            const issues = themeContrastIssues({
+              name,
+              kind: kind as ThemeKind,
+              colors: {
+                ...colors,
+                '--color-bg': under('--color-bg', WALLPAPER_VEILS[level]),
+                '--color-bg-side': under('--color-bg-side', sideVeil(level)),
+                '--color-bg-rail': under('--color-bg-rail', sideVeil(level)),
+              },
+            }).map(issue => toSource(issue.pair));
+            return kept[level].filter(pair => issues.includes(pair)).map(pair => `${name} ${level} ${pixel} ${pair}`);
+          }),
+        ),
+      );
+      expect(failing).toEqual([]);
+    });
   });
 
   it('对话：「默认展开原始 JSON」默认关，开关都存进本浏览器，再打开时照存着的', async () => {

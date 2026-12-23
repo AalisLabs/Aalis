@@ -14,15 +14,8 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
-import { type FrameClient, type PageHandle, type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
-import {
-  type ConfigDocument,
-  config,
-  definePlugin,
-  hostConfig,
-  logger,
-  type PluginDefinition,
-} from '../../packages/core/src/index.js';
+import { BUILTIN_THEMES, DEFAULT_THEMES, type FrameClient, type PageHandle, type TableRow, type ThemeToken, webuiServer } from '../../packages/api-webui/src/index.js';
+import { config, type ConfigDocument, definePlugin, hostConfig, logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import { generate } from '../../packages/create-aalis-plugin/src/cli.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
@@ -4212,6 +4205,10 @@ describe('控件与文字的比例', () => {
   }, 60_000);
 });
 
+/** 左半纯红、右半纯蓝的图 */
+const RED_AND_BLUE =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><rect width="800" height="1000" fill="#f00"/><rect x="800" width="800" height="1000" fill="#00f"/></svg>';
+
 describe('文档与主题', () => {
   it('在 /s/:id 上刷新能加载；缺失的静态资源回 404', async () => {
     const stack = await startStack({ 你好: '好的。' });
@@ -4253,7 +4250,9 @@ describe('文档与主题', () => {
         colors: { '--color-bg': '#101418', '--color-text': '#eef2f6' },
       }),
     );
-    const input = (await page.waitForSelector('main input[type="file"]')) as ElementHandle<HTMLInputElement>;
+    const input = (await page.waitForSelector(
+      'main input[aria-label="导入主题文件"]',
+    )) as ElementHandle<HTMLInputElement>;
     await input.uploadFile(file);
     await page.waitForSelector(`main [role="status"] ${text('已导入「夜读」')}`);
     await page.locator(aria('深色用', 'combobox')).click();
@@ -4289,6 +4288,165 @@ describe('文档与主题', () => {
     ]);
     expect(problems).toEqual([]);
   }, 60_000);
+
+  it.each(Object.entries(VIEWPORTS))(
+    '壁纸（%s）：各栏后面接成一张图，两侧的盖得更厚，盖的底色随深浅换；代码块垫实底；别的页面不铺；刷新后还在，移除后不再回来；没存下时照样铺上、写明',
+    async (width, viewport) => {
+      const stack = await startStack({ 你好: '好的。\n\n```ts\n// 注释\n```' });
+      const { page, problems } = await openPage(stack, viewport, '/settings/appearance');
+      const { newSession, send } = onViewport(width === 'phone');
+      const scheme = (value: 'dark' | 'light') => page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]);
+      await scheme('dark');
+      /** 一处靠左或靠右的边缘、竖直方向正中的一点：两种宽度下都没有字 */
+      const ground = async (selector: string, edge: 'left' | 'right'): Promise<number[]> => {
+        const point = await page.$eval(
+          selector,
+          (area, edge) => {
+            const { left, right, top, height } = area.getBoundingClientRect();
+            return { x: edge === 'left' ? left + 4 : right - 6, y: top + height / 2 };
+          },
+          edge,
+        );
+        const shot = await page.screenshot({ clip: { ...point, width: 1, height: 1 }, encoding: 'base64' });
+        return page.evaluate(async source => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${source}`;
+          await image.decode();
+          const context = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D;
+          context.drawImage(image, 0, 0);
+          return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        }, shot);
+      };
+      const RED = [255, 0, 0];
+      const BLUE = [0, 0, 255];
+      type Ground = [selector: string, edge: 'left' | 'right', token: ThemeToken, shown: number, image: number[]];
+      /** 主题的一种底色上透出这么多图 */
+      const expectGrounds = async (kind: 'dark' | 'light', ...grounds: Ground[]) => {
+        const { colors } = BUILTIN_THEMES[DEFAULT_THEMES[kind]];
+        await vi.waitFor(async () => {
+          for (const [selector, edge, token, shown, image] of grounds) {
+            const wanted = [1, 3, 5].map(
+              (at, i) => Number.parseInt(colors[token].slice(at, at + 2), 16) * (1 - shown) + image[i] * shown,
+            );
+            const found = await ground(selector, edge);
+            expect(
+              found.every((channel, i) => Math.abs(channel - wanted[i]) <= 2),
+              `${kind} ${selector} ${edge}：${found} 应为 ${wanted}`,
+            ).toBe(true);
+          }
+        });
+      };
+      /** 会话与新会话页：主区透出这么多，图标栏、左栏与右侧面板透出一半；图左半红右半蓝，按整个窗口铺一张 */
+      const expectColumns = (kind: 'dark' | 'light', shown: number) =>
+        width === 'phone'
+          ? expectGrounds(
+              kind,
+              ['.shell-main', 'left', '--color-bg', shown, RED],
+              ['.shell-main', 'right', '--color-bg', shown, BLUE],
+            )
+          : expectGrounds(
+              kind,
+              ['.shell-rail', 'left', '--color-bg-rail', shown / 2, RED],
+              ['.shell-left', 'left', '--color-bg-side', shown / 2, RED],
+              ['.shell-main', 'left', '--color-bg', shown, RED],
+              ['.shell-main', 'right', '--color-bg', shown, BLUE],
+              ['.shell-right', 'left', '--color-bg-side', shown / 2, BLUE],
+            );
+
+      const dir = mkdtempSync(join(tmpdir(), 'aalis-e2e-wallpaper-'));
+      cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+      const file = join(dir, '红蓝.svg');
+      writeFileSync(file, RED_AND_BLUE);
+      const choosing = () =>
+        page.waitForSelector('main input[aria-label="选择图片"]') as Promise<ElementHandle<HTMLInputElement>>;
+      await choosing().then(input => input.uploadFile(file));
+      await page.waitForSelector(text('对话里的字这样显示'));
+      await expectGrounds(
+        'dark',
+        ['.shell-main', 'left', '--color-bg', 0, RED],
+        ...(width === 'phone' ? [] : ([['.shell-left', 'left', '--color-bg-side', 0, RED]] satisfies Ground[])),
+      );
+      // 图片存进浏览器之后与选的那个文件无关
+      rmSync(file);
+
+      await page.goto(`${stack.origin}/`);
+      await newSession(page);
+      await expectColumns('dark', 0.15);
+      await send(page, '你好');
+      await page.waitForSelector(text('好的。'));
+      await expectColumns('dark', 0.15);
+      await page.reload();
+      await page.waitForSelector(text('好的。'));
+      await expectColumns('dark', 0.15);
+      await scheme('light');
+      await expectColumns('light', 0.15);
+
+      const session = page.url();
+      await page.goto(`${stack.origin}/settings/appearance`);
+      await page.locator(aria('显露程度', 'combobox')).click();
+      await page.locator(aria('明显', 'option')).click();
+      await page.goto(session);
+      await page.waitForSelector(text('好的。'));
+      await expectColumns('light', 0.25);
+      const codeOverWallpaper = await ground('.markdown-code', 'right');
+      const codeInDialog = await page.$eval('.markdown-code', block => {
+        const dialog = block.closest('main')?.appendChild(document.createElement('dialog')) as HTMLDialogElement;
+        dialog.className = 'dialog';
+        return getComputedStyle(dialog.appendChild(block.cloneNode(true)) as Element).backgroundColor;
+      });
+      expect(codeInDialog, '对话框自己是实底，里面的代码块不另垫').toBe('rgba(0, 0, 0, 0)');
+      const { '--color-bg': paper } = BUILTIN_THEMES[DEFAULT_THEMES.light].colors;
+      /** 这一处最底下的实底：图有透明处时露出的也是它，不是底下的字 */
+      const backing = (selector: string) =>
+        page.$$eval(selector, areas => areas.map(area => getComputedStyle(area).backgroundColor));
+      const solid = (color: string) =>
+        `rgb(${[1, 3, 5].map(at => Number.parseInt(color.slice(at, at + 2), 16)).join(', ')})`;
+      await page.$eval('.markdown-code', block => {
+        for (const name of ['tool-details', 'approval']) {
+          const card = document.createElement('div');
+          card.className = name;
+          block.after(card);
+        }
+      });
+      for (const card of ['.message[data-from="user"]', '.tool-details', '.approval']) {
+        expect(await backing(card), `${card} 垫实底`).toEqual([solid(paper)]);
+      }
+      if (width === 'desktop') {
+        await page.setViewport({ width: 1100, height: 800 });
+        await page.goto(`${session}/settings`);
+        await expectGrounds('light', ['.shell-right', 'left', '--color-bg-side', 0.125, BLUE]);
+        expect(await backing('.shell-right'), '盖在主区上的面板垫实底').toEqual([
+          solid(BUILTIN_THEMES[DEFAULT_THEMES.light].colors['--color-bg-side']),
+        ]);
+        await page.setViewport(viewport);
+      }
+
+      await page.goto(`${stack.origin}/settings/appearance`);
+      await page.locator(aria('移除壁纸', 'button')).click();
+      await page.waitForSelector(text('对话里的字这样显示'), { hidden: true });
+      await page.goto(session);
+      await page.waitForSelector(text('好的。'));
+      await expectColumns('light', 0);
+      expect(codeOverWallpaper, '代码块的底与没有壁纸时一样').toEqual(await ground('.markdown-code', 'right'));
+
+      // 写入中止（存储满了时浏览器就是这样撤回的）：照样铺上，写明没存下
+      await page.goto(`${stack.origin}/settings/appearance`);
+      await page.evaluate(() => {
+        const { put } = IDBObjectStore.prototype;
+        IDBObjectStore.prototype.put = function (...args) {
+          const request = put.apply(this, args);
+          this.transaction.abort();
+          return request;
+        };
+      });
+      writeFileSync(file, RED_AND_BLUE);
+      await choosing().then(input => input.uploadFile(file));
+      await page.waitForSelector(`main [role="alert"]${text('没有存下')}`);
+      await page.waitForSelector(text('对话里的字这样显示'));
+      expect(problems).toEqual([]);
+    },
+    90_000,
+  );
 
   it('跟随系统：系统切换深浅时页面跟着换主题；刷新时第一帧就是选定的主题', async () => {
     const stack = await startStack();

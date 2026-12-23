@@ -978,6 +978,7 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-webui-client：设置的「外观」里可以选一张图当壁纸，铺在会话与新会话页的文字后面，上面盖一层主题的底色，两侧盖得更厚，显露程度分淡、适中、明显三档。与主题分开，换主题时图不变；图存在本浏览器里，别的设备上另选。
 - @aalis/plugin-webui-client：会话列表里工作区组与房间组的开合记在本浏览器，刷新页面、离开会话区再回来都照上次的；原先每次回到默认（工作区展开、房间折叠）。
 - @aalis/plugin-webui-client：回滚按钮出现时，这一轮的回复不再变窄，提问的位置也不动：回复占满对话的整个宽度，按钮占提问右边一直留着的位置；原先按钮一出现，整轮的文字窄一列、重新折行。引用块与前后文字隔开同样的距离，原先紧贴上面一段。表格里的数字与词不从中间折开，放不下时表格在自己的框里横向滚动；原先手机上「26%」拆成两行。
 - @aalis/plugin-webui-client：处理过程的摘要只写有的：没有思考时不写「0 次思考」，没有工具调用时不写「0 次工具调用」。
