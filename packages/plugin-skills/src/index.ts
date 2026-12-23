@@ -36,7 +36,7 @@ import { t } from './texts.js';
 //   - SKILL.md（必需）：YAML frontmatter（name, description, license?）+ Markdown 正文
 //   - scripts/、references/、assets/（可选）：脚本、参考文档、模板与资源
 // 本插件只读不写：每次读都同步取一次贡献（撤掉的来源它的技能当场不再出现，新出现的来源排一次扫描）；每个目录先挂监听再扫，
-// 变了只重读这一个目录；挂不上监听的目录每回合开始时比对快照，同时再试一次挂监听。同名规则见 api-skills。
+// 变了只重读这一个目录；每回合开始时再比对一次快照，监听没挂上的重新挂。同名规则见 api-skills。
 //
 // 渐进披露三阶段：
 //   1. Discovery: 提示词里列出这个会话能用的技能，每个一行「露出的名字：描述」；只在会话看得见 load_skill 时列
@@ -73,6 +73,7 @@ interface DirRead {
 
 /** 一个来源的一个技能目录：上一版读成的与跟着它的读 */
 interface DirState {
+  /** 上一次读之前来源的 revision */
   revision?: number;
   readonly place?: string;
   /** 上一次读成的；读目录失败时不换 */
@@ -256,12 +257,13 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 接上一个目录：跟着它读（挂不上监听的每回合开始时比对、再试挂监听），读成的整体换掉这个目录的技能。
+   * 接上一个目录：跟着它读（每回合开始时再比对一次），读成的整体换掉这个目录的技能。
    * 处处可见的目录登记成给命令只读的根。只在某个场所可见的不登记：登记的根不分场所，登记了别的场所的隔离档会话也读得到；
    * 项目的 .aalis/skills 本来就在那个项目的会话的围栏里
    */
-  function attachDir(dir: string, place: string | undefined): DirState {
+  function attachDir(dir: string, place: string | undefined, revision: number | undefined): DirState {
     const state: DirState = {
+      revision,
       ...(place === undefined ? { unshare: caps.reach.use.shareReadRoot(dir) } : { place }),
       last: { skills: [], invalid: new Map() },
       follower: followDir(dir, {
@@ -276,7 +278,7 @@ async function run(caps: Caps): Promise<void> {
           logger.warn(
             kind === 'read'
               ? `读技能目录失败，保留上一版的技能 ${dir}：${errorText(err)}`
-              : `技能目录的监听出错，改成每回合比对 ${dir}：${errorText(err)}`,
+              : `技能目录的监听出错，下一回合重新挂 ${dir}：${errorText(err)}`,
           ),
       }),
     };
@@ -300,7 +302,7 @@ async function run(caps: Caps): Promise<void> {
     const next = new Map<string, DirState>();
     for (const { dir, place } of given) {
       const key = `${dir}\u0000${place ?? ''}`;
-      next.set(key, source.dirs.get(key) ?? next.get(key) ?? attachDir(dir, place));
+      next.set(key, source.dirs.get(key) ?? next.get(key) ?? attachDir(dir, place, source.spec.revision));
     }
     for (const [key, state] of source.dirs) if (!next.has(key)) detachDir(state);
     const moved = [...next.keys()].join('\n') !== [...source.dirs.keys()].join('\n');
@@ -927,7 +929,7 @@ async function run(caps: Caps): Promise<void> {
   };
   provide.use(skills, service);
 
-  // 回合开始：重取各来源的目录；这个会话看得见、处于比对状态的目录比对一次；等这个会话看得见的目录读完，新出现的来源与目录
+  // 回合开始：重取各来源的目录；这个会话看得见的目录比对一次；等这个会话看得见的目录读完，新出现的来源与目录
   // 在这一回合就有
   hooks.use.middleware('agent:turn:before', async (data, next) => {
     const place = placeOf(data.sessionId);

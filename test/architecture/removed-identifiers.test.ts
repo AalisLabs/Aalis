@@ -391,7 +391,7 @@ const REMOVED: Array<[string, string]> = [
   ['triggersEnabled', 'plugin-skills 按触发词自动加载技能的开关：技能只由模型调 load_skill 加载'],
   ['hasTriggers', 'list_skills 结果里的有无触发词：技能的触发词已删'],
   // 技能注册表只管登记与注入：写技能的工具搬进用户技能的来源插件，注册表不再有写入与重扫
-  ['skill_rescan', '手动重扫技能目录的工具：每个目录有监听，挂不上的每回合比对'],
+  ['skill_rescan', '手动重扫技能目录的工具：每个目录有监听，每回合再比对一次'],
   ['createSkill', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
   ['updateSkill', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
   ['addSkillFile', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
@@ -715,7 +715,7 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['api-reach', '@aalis/api-host-paths', '触及契约对宿主路径的依赖：清单由触及插件按部署算'],
   ['plugin-reach', 'landing', '配置项 landing（落点）：改为只有写要批的路径 guardWrite'],
   // 常见的词，只在技能注册表里查
-  ['plugin-skills', 'rescan', '手动重扫：每个目录有监听，挂不上的每回合比对'],
+  ['plugin-skills', 'rescan', '手动重扫：每个目录有监听，每回合再比对一次'],
   ['plugin-skills', 'listSkillFiles', '服务方法：列附属文件归 skill_list_files'],
   ['plugin-skills', 'readSkillFile', '服务方法：读附属文件归 skill_read_file'],
   ['plugin-skills', 'SkillFileInput', '写技能的附属文件的类型：写技能的工具在用户技能的来源插件里'],

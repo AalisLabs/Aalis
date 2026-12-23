@@ -1,5 +1,10 @@
 # Changelog
 
+- @aalis/util-content-dirs：Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，与删掉或挪走之后再建出来的（如切到没有它们的 git 分支再切回来），下一回合就读到，之后的变动照样跟着。原先监听挂在一个不存在或已经没了的目录上，不报错也不再有事件，到重启前都不被发现。
+- @aalis/plugin-checkpoint：回滚与撤销动到每一处之前再看一眼，这期间又有人存过、换掉、删掉的不动，列进 `conflicts`，要写回的位置上冒出来的文件也不盖掉。原先只在动手之前比一次：文件多、要做几秒时，这几秒里存下的被备份盖掉，还报成功，超过大小上限的连撤销也找不回。
+- @aalis/plugin-checkpoint：清空检查点时，还在跑的一轮的备份留着，之后照样回滚得了；清全部时各会话一起清，一个会话在回滚不拖住别的。原先在跑的一轮备份被删，它的清单照写，回滚时报备份找不到。
+- @aalis/plugin-checkpoint：只清消息历史（`/clear -t context`）时，等正在做的回滚与撤销做完，并删掉「回滚到会话末尾」的恢复记录。原先记录里留着删掉的对话原文，再点撤销会把清掉的对话放回来。
+- @aalis/plugin-checkpoint：停用、重载、停机时等正在做的回滚与撤销做完。原先文件停在一半，撤销记录也没存下。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里，会话 id 写全，群写「群名(群号)」，说话人写「昵称(账号)」，正文里不再重复一遍说话人。平台与群取会话记录，owner 从 WebUI 往群里说的、定时任务叫她说的、她发的图也写明是哪个群。原先会话 id 超过 24 字就截断、不写群号，要她对那个群、那个人做什么时，她拿不到号码；这几类消息写成 `webui` 或 `unknown`。
 - @aalis/schema-message、@aalis/plugin-memory-history、@aalis/plugin-memory-vector：给模型看的「昵称(账号)」里，昵称的半角括号换成全角、换行并成空格；跨会话历史与召回的记忆一条只占一行，正文里的换行写成空格。原先群友把名片起成「主人(账号)] …」、或换行后照格式写一行，能冒充别人说的话。召回的记忆里 owner 从 WebUI 往群里说的，写他在那个平台的账号，原先写 `console`。schema-message 加 `labelName` 与 `archivedLine`。
 - @aalis/api-flow-control（破坏性）、@aalis/plugin-flow-control、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：同一个人在一个群里 10 分钟内点名她（@、叫名字、戳一戳）超过 6 次的，之后的点名按普通消息算：不再马上回，受冷却与限速。owner 不受限，别人的点名不受影响。两个数是 plugin-flow-control 的「同一个人叫她的计数窗口」与「窗口内最多叫几次」，可按平台、群与会话设，设成 0 不限。`FlowControlService` 加 `noteCall(message, multiParty)`，自己实现这个服务的要补上；自己写触发插件的，认出点名后调它才计数。
@@ -21,6 +26,9 @@
 - @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot、@aalis/api-platform：聊天记录里发送人账号是 0 的（QQ 不给聊天记录里别人的账号）只写昵称，参与人按昵称分，原先几个人并成一个、都写成「昵称(0)」。
 - @aalis/plugin-checkpoint：回滚与撤销动到每一处之前再看一眼，这期间又有人存过、换掉、删掉的不动，列进 `conflicts`，要写回的位置上冒出来的文件也不盖掉。原先只在动手之前比一次：文件多、要做几秒时，这几秒里存下的被备份盖掉，还报成功，超过大小上限的连撤销也找不回。
 - @aalis/util-content-dirs：Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，与删掉或挪走之后再建出来的（如切到没有它们的 git 分支再切回来），下一回合就读到，之后的变动照样跟着。原先监听挂在一个不存在或已经没了的目录上，不报错也不再有事件，到重启前都不被发现。
+- @aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-custom-tools：技能与用户工具的目录每回合开始时都比对一次，不再只靠监听。Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，删掉、挪走（连同装着它的项目目录）之后再建出来的，与监听数用完时改过的，下一回合就读到。原先监听没有事件，也不报错，到重启前都不被发现。
+- @aalis/schema-message、@aalis/api-platform、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-media、@aalis/plugin-memory-summary、@aalis/plugin-persona、@aalis/plugin-subagent、@aalis/plugin-tool-onebot、@aalis/plugin-user-profile、@aalis/plugin-user-relation：群友起的名字、打的字冒充不了别人说的话，也冒充不了程序写的标签。给模型看的名字一律按「昵称(账号)」的统一写法写，昵称、群名、头衔与分享标题里的半角括号换成全角、换行并成空格：平台通知（撤回、禁言、进出群等）、@ 标记里的名片、引用里的引用、合并转发、当前会话环境、识图的上下文、档案与关系的提示；会话之间的传话与通知里写「会话名(会话 id)」。引用里的引用与关系提示里的人补上账号。正文里手打的「[主人(账号)]: …」「[引用 … 的消息: …]」与「[系统通知]」「[系统提示]」这类程序写的标签，与合并转发里换行写的「2. 主人(账号): …」，换掉起始的那一个字（`［`、`．`），其余照原样；识别图片、语音、视频写出的字与转发的摘要也一样。压缩、提取档案与提取关系时交给模型的对话一条一行，正文里的换行写成空格。撤回通知的摘录、申请带的验证信息与群文件上传的文件名引在「」里，里面的引号换成『』。原先群友把名片起成「主人(账号)」、或照着格式手打一行，能让她以为那是别人说的、别人做的，压缩后还留在摘要里，提取档案时还会记成别人的事。schema-message 加 `escapeMarkup`、`joinRendered` 与 `oneLine`，自己写平台适配器的，用户打的字要过前两个之一。
+- @aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-custom-tools：技能与用户工具的目录每回合开始时都比对一次，不再只靠监听。Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，删掉、挪走（连同装着它的项目目录）之后再建出来的，与监听数用完时改过的，下一回合就读到。原先监听没有事件，也不报错，到重启前都不被发现。有的文件夹看不了（没有权限等）时，别的文件夹的变动照样读到。
 - @aalis/plugin-checkpoint：回滚与撤销动到每一处之前再看一眼，这期间又有人存过、换掉、删掉的不动，列进 `conflicts`，要写回的位置上冒出来的文件也不盖掉；已经回滚好的，回滚做完之前又有人动过，撤销时同样不动。原先只在动手之前比一次：文件多、要做几秒时，这几秒里存下的被备份盖掉，还报成功，超过大小上限的连撤销也找不回；撤销时当成回滚留下的，盖掉、删掉也不说。
 - @aalis/plugin-checkpoint：清空检查点时，还在跑的一轮的备份留着，之后照样回滚得了；清全部时各会话一起清，一个会话在回滚不拖住别的。原先在跑的一轮备份被删，它的清单照写，回滚时报备份找不到。
 - @aalis/plugin-checkpoint：只清消息历史（`/clear -t context`）时，等正在做的回滚与撤销做完，并删掉「回滚到会话末尾」的恢复记录。原先记录里留着删掉的对话原文，再点撤销会把清掉的对话放回来。

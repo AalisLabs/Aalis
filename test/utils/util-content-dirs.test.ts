@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import {
   appendFileSync,
   closeSync,
@@ -7,8 +8,10 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +19,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { snapshot, watchDir } from '../../packages/util-content-dirs/src/files.js';
 import {
   checkRelPath,
+  type DirFollower,
+  followDir,
+  listFolders,
   moveWithin,
   readWithin,
   removeWithin,
@@ -30,7 +36,19 @@ import { within } from '../helpers/settling.js';
 const hooks = vi.hoisted(() => ({
   beforeOpen: undefined as (() => void) | undefined,
   afterStat: undefined as (() => void) | undefined,
+  /** 给了时，监听挂上了、一个事件都不来（Linux 上监听数用完时就是这样，不报错），记下挂过的 */
+  deaf: undefined as undefined | (EventEmitter & { closed?: true })[],
 }));
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  const watch = (...args: Parameters<typeof fs.watch>) => {
+    if (!hooks.deaf) return fs.watch(...args);
+    const watcher = Object.assign(new EventEmitter(), { close: () => Object.assign(watcher, { closed: true }) });
+    hooks.deaf.push(watcher);
+    return watcher;
+  };
+  return { ...fs, watch };
+});
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -53,6 +71,7 @@ const temps: string[] = [];
 afterEach(() => {
   hooks.beforeOpen = undefined;
   hooks.afterStat = undefined;
+  hooks.deaf = undefined;
   removeTemp(temps);
 });
 
@@ -181,6 +200,10 @@ it('目录快照默认只跟踪入口文件，附属文件变化不触发工具�
   const before = await snapshot(root, 'tool.yaml');
   writeFileSync(join(dir, '说明.txt'), '说明');
   expect(await snapshot(root, 'tool.yaml')).toBe(before);
+  mkdirSync(join(root, 'b'));
+  const empty = await snapshot(root, 'tool.yaml');
+  renameSync(join(root, 'b'), join(root, 'c'));
+  expect(await snapshot(root, 'tool.yaml')).not.toBe(empty);
 });
 
 describe('moveWithin', () => {
@@ -216,7 +239,7 @@ describe('splitFrontmatter', () => {
 });
 
 describe('watchDir', () => {
-  it('一阵变动静下来才通知一次；关掉之后不再通知；目录不存在时挂不上', async () => {
+  it('一阵变动静下来才通知一次；关掉之后不再通知', async () => {
     const dir = temp();
     let calls = 0;
     const close = watchDir(
@@ -228,16 +251,159 @@ describe('watchDir', () => {
     for (let i = 0; i < 5; i++) writeFileSync(join(dir, `f${i}.txt`), String(i));
     await new Promise(resolve => setTimeout(resolve, 1000));
     expect(calls).toBe(1);
+    // 关的时候还没静下来的也不通知
+    writeFileSync(join(dir, 'before.txt'), 'x');
+    await new Promise(resolve => setTimeout(resolve, 150));
     close();
     writeFileSync(join(dir, 'after.txt'), 'x');
     await new Promise(resolve => setTimeout(resolve, 500));
     expect(calls).toBe(1);
-    expect(() =>
-      watchDir(
-        join(dir, 'none'),
-        () => {},
-        () => {},
-      ),
-    ).toThrow();
+  });
+});
+
+it('监听出错：关掉它、交给 onError', () => {
+  hooks.deaf = [];
+  const errors: unknown[] = [];
+  watchDir(
+    temp(),
+    () => {},
+    err => errors.push(err),
+  );
+  const failure = new Error('句柄用完');
+  hooks.deaf[0].emit('error', failure);
+  expect([errors, hooks.deaf[0].closed]).toEqual([[failure], true]);
+});
+
+describe('followDir', () => {
+  /** 跟着 <临时目录>/followed，读出各文件夹里 F 的内容 */
+  async function following() {
+    const dir = join(temp(), 'followed');
+    const put = (content: string) => {
+      mkdirSync(join(dir, 'one'), { recursive: true });
+      writeFileSync(join(dir, 'one', 'F'), content);
+      // 内容不同的，快照也一样
+      utimesSync(join(dir, 'one', 'F'), 1_000_000, 1_000_000);
+    };
+    const seen: string[][] = [];
+    const errors: string[] = [];
+    const follower = followDir(dir, {
+      file: 'F',
+      read: async () => (await listFolders(dir)).map(folder => readFileSync(join(folder, 'F'), 'utf-8')),
+      apply: found => void seen.push(found),
+      onError: kind => void errors.push(kind),
+    });
+    follows.push(follower);
+    await follower.ready;
+    return { dir, put, follower, errors, latest: () => seen.at(-1), reads: () => seen.length };
+  }
+  const follows: DirFollower[] = [];
+  afterEach(() => {
+    for (const each of follows.splice(0)) each.close();
+  });
+
+  it.each<[string, string, (undefined | true)[], (dir: string, put: (content: string) => void) => void]>([
+    ['改了内容', '乙乙', [undefined], (_dir, put) => put('乙乙')],
+    [
+      '整个挪走，那里又建了一个，快照也一样',
+      '乙',
+      [true, undefined],
+      (dir, put) => {
+        renameSync(dir, `${dir}-old`);
+        put('乙');
+      },
+    ],
+  ])('监听挂着却不来事件，%s：下一次比对时读到，监听挂在此刻的那个目录上；关掉之后不再挂', async (_what, found, closed, act) => {
+    hooks.deaf = [];
+    const { dir, put, follower, latest } = await following();
+    put('甲');
+    await follower.settle();
+    expect(latest()).toEqual(['甲']);
+    act(dir, put);
+    await follower.settle();
+    expect(latest()).toEqual([found]);
+    expect(hooks.deaf.map(each => each.closed)).toEqual(closed);
+    follower.close();
+    renameSync(dir, `${dir}-gone`);
+    put('丙');
+    await follower.settle();
+    expect(hooks.deaf.map(each => each.closed)).toEqual(closed.map(() => true));
+  });
+
+  it('目录还不存在：不挂监听', async () => {
+    hooks.deaf = [];
+    const { follower } = await following();
+    await follower.settle();
+    expect(hooks.deaf).toEqual([]);
+  });
+
+  it('有的文件夹看不了：别的变了照样重读，没有变动时比对多少次都不重读', async () => {
+    hooks.deaf = [];
+    const dir = temp();
+    for (const name of ['bad1', 'bad2', 'bad3']) {
+      mkdirSync(join(dir, name));
+      // 绕圈的链接：不是不存在，也看不了
+      symlinkSync('F', join(dir, name, 'F'));
+    }
+    let reads = 0;
+    const follower = followDir(dir, { file: 'F', read: async () => ++reads, apply() {}, onError() {} });
+    follows.push(follower);
+    await follower.ready;
+    for (let i = 0; i < 20; i++) await follower.settle();
+    expect(reads).toBe(1);
+    mkdirSync(join(dir, 'one'));
+    await follower.settle();
+    expect(reads).toBe(2);
+  });
+
+  it('没有变动时，比对多少次都不重读', async () => {
+    const { put, follower, reads } = await following();
+    put('甲');
+    await follower.settle();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const before = reads();
+    for (let i = 0; i < 3; i++) await follower.settle();
+    expect(reads()).toBe(before);
+  });
+
+  it('装着它的目录挪走，那里又建了一个：之后的变动照样跟着，挪走的那一个里再变的不管', async () => {
+    const { dir, put, follower, latest } = await following();
+    put('甲');
+    await follower.settle();
+    renameSync(join(dir, '..'), `${join(dir, '..')}-old`);
+    temps.push(`${join(dir, '..')}-old`);
+    put('乙乙');
+    await follower.settle();
+    expect(latest()).toEqual(['乙乙']);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    put('丙');
+    await vi.waitFor(() => expect(latest()).toEqual(['丙']), 3000);
+  });
+
+  it('跟着的目录删掉、过后又建出来：先读成没有，建出来的在下一次比对时读到，之后的变动照样跟着', async () => {
+    const { dir, put, follower, errors, latest } = await following();
+    put('甲');
+    await follower.settle();
+    expect(latest()).toEqual(['甲']);
+    rmSync(dir, { recursive: true });
+    await vi.waitFor(() => expect(latest()).toEqual([]), 3000);
+    put('乙');
+    await follower.settle();
+    expect(latest()).toEqual(['乙']);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    writeFileSync(join(dir, 'one', 'F'), '丙');
+    await vi.waitFor(() => expect(latest()).toEqual(['丙']), 3000);
+    expect(errors).toEqual([]);
+  });
+
+  it('挂上监听之后变过，再删掉、换成与挂上时快照一样的：照读到的换上', async () => {
+    const { dir, put, follower, latest } = await following();
+    put('甲');
+    await follower.settle();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    put('乙');
+    await vi.waitFor(() => expect(latest()).toEqual(['乙']), 3000);
+    rmSync(dir, { recursive: true });
+    put('丁');
+    await vi.waitFor(() => expect(latest()).toEqual(['丁']), 3000);
   });
 });

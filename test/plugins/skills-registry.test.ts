@@ -33,7 +33,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 技能注册表：技能经贡献点 skills:source 由来源交来，注册表只管读目录、跟着变动重读、按同名规则算露出的名字与注入。
 // - 插件交包里的目录，停用后它的技能当场不再出现；限场所的技能只在场所是它的会话里；
 // - 同名时让位的、位次在后的以名字加短 hash 露出，两种写法都能加载，排前的撤掉后回原名；enabledSkills 两种写法都认；
-// - 每个目录先挂监听再扫，变了只重读这一个；挂不上的每回合比对，目录建出来后读到并改挂监听；读目录失败保留上一版；
+// - 每个目录先挂监听再扫，变了只重读这一个；每回合再比对一次，目录建出来后读到并挂上监听；读目录失败保留上一版；
 // - 每回合重取各来源的目录；设置页列全部登记、标来源，来源给了删除的行才有删除；处处可见的目录登记成给命令只读的根。
 // 监听换成替身（记下挂在哪些目录上，用例手动发变动；refuse 里的目录挂不上）；读目录记次数、可以停住；目录是临时目录里的
 // 真实文件。
@@ -396,7 +396,7 @@ describe('同名技能', () => {
 });
 
 describe('目录变动', () => {
-  it('监听着的目录变了：下一回合清单就变；挂不上监听的目录每回合比对，建出来后读到并改挂监听', async () => {
+  it('监听着的目录变了：下一回合清单就变；还不存在的目录，建出来后下一回合读到并挂上监听', async () => {
     const pack = temp();
     const later = join(temp(), 'not-yet');
     writeSkill(pack, 'zz-one');
@@ -415,7 +415,7 @@ describe('目录变动', () => {
     expect([...watched.keys()].sort()).toEqual([pack, later].sort());
   });
 
-  it('监听报错的目录改成每回合比对', async () => {
+  it('监听报错的目录：之后的变动下一回合照样读到，监听重新挂上', async () => {
     const pack = temp();
     writeSkill(pack, 'zz-one');
     const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
@@ -425,6 +425,7 @@ describe('目录变动', () => {
     writeSkill(pack, 'zz-two', {}, {});
     await turn(s.hooks, 's-1');
     expect(s.names()).toEqual(['zz-one', 'zz-two']);
+    expect(reads.opened).toEqual([pack, pack]);
   });
 
   it('挂不上监听的目录：没变时回合开始不重读，SKILL.md 改了就重读', async () => {

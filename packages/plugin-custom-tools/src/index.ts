@@ -6,7 +6,7 @@
 // 工具注册表登记（让位，项目的限场所，分组 custom-tools，带上文件夹：工具页上的删除与项目的提升交到这里）；不合法的不登记，
 // 发「需要处理」写明文件与原因。跑起来与 exec 同：经 prepareCommand 交判定，在沙箱里或本机起 /bin/sh -c <command>（Windows 为
 // cmd /c），工作目录是会话的当前目录；参数不拼进命令行，只经环境变量 ARG_<参数名> 交给命令，TOOL_DIR 是工具文件夹。每一级
-// 跟着目录读（挂不上监听的每回合开始时比对），粒度是工具文件夹：tool.yaml 没变的不重登（重登会中止在跑的调用）。「工具编写」组
+// 跟着目录读（监听着，每回合开始时再比对一次），粒度是工具文件夹：tool.yaml 没变的不重登（重登会中止在跑的调用）。「工具编写」组
 // 的五个工具写这两级，判定与写法同用户技能。
 // ============================================================
 
@@ -368,7 +368,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return { dir: folder, remove, promote };
   }
 
-  /** 接上一级目录：跟着它读（挂不上监听的每回合开始时比对、再试挂监听） */
+  /** 接上一级目录：跟着它读（每回合开始时再比对一次） */
   function attachLevel(dir: string, place: string | undefined): Level {
     const level: Level = {
       dir,
@@ -383,7 +383,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           logger.warn(
             kind === 'read'
               ? `读用户工具目录失败，保留上一版的工具 ${dir}：${errorText(err)}`
-              : `用户工具目录的监听出错，改成每回合比对 ${dir}：${errorText(err)}`,
+              : `用户工具目录的监听出错，下一回合重新挂 ${dir}：${errorText(err)}`,
           ),
       }),
     };
@@ -417,7 +417,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   });
   await Promise.all([global, ...projectLevels.values()].map(level => level.follower.ready));
 
-  // 回合开始：对一遍项目；这个会话看得见的各级比对一次（挂着监听的等读着的读完），新登记的项目在这一回合就有
+  // 回合开始：对一遍项目；这个会话看得见的各级比对一次，新登记的项目在这一回合就有
   caps.hooks.use.middleware('agent:turn:before', async (data, next) => {
     const project = projectOf(data.sessionId);
     await Promise.all([global.follower.settle(), project?.follower.settle()]);

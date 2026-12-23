@@ -1,7 +1,7 @@
 // 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
-import { constants, existsSync, watch } from 'node:fs';
+import { constants, existsSync, statSync, watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
 import { lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
@@ -103,9 +103,15 @@ export async function readWithin(root: string, rel: string, maxBytes?: number): 
   }
 }
 
+/** 目录此刻是哪一个：删掉、挪走之后又建的是另一个（编号会重用，带上建立时间）；没有的为空串，别的看不了的抛出 */
+export function identityOf(dir: string): string {
+  const s = statSync(dir, { throwIfNoEntry: false });
+  return s ? `${s.dev} ${s.ino} ${s.birthtimeMs}` : '';
+}
+
 /**
- * 递归监听目录，变动静下 300 毫秒才调一次 onChange；监听出错时关掉并交给 onError，之后不再调。挂不上（目录不存在、
- * 系统不支持递归监听、句柄用完）时抛错。交回关掉监听
+ * 递归监听目录，变动静下 300 毫秒才调一次 onChange；监听出错时关掉并交给 onError，之后不再调。挂不上时抛错，Linux 上目录不存在、监听数
+ * 用完时不一定抛，只是没有事件；目录删掉、挪走之后那里又建了的，也不一定有事件。交回关掉监听
  */
 export function watchDir(dir: string, onChange: () => void, onError: (err: unknown) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -125,18 +131,18 @@ export function watchDir(dir: string, onChange: () => void, onError: (err: unkno
 }
 
 /**
- * 目录此刻的样子，给监听挂不上的调用方比对：各真实子目录名，与其下 file 的修改时间、大小。includeFiles 开启时还比对附属文件名。目录不存在时为空串，别的读错抛出
+ * 目录此刻的样子，给调用方比对：各真实子目录名，与其下 file 的修改时间、大小，看不了的记错误码。includeFiles 开启时还比对附属文件名。
+ * 目录不存在时为空串，列不出来的抛出
  */
 export async function snapshot(dir: string, file: string, includeFiles = false): Promise<string> {
-  const parts: string[] = [];
-  for (const folder of await listFolders(dir)) {
-    const s = await stat(join(folder, file)).catch((err: unknown) => {
-      if (isNotFound(err)) return undefined;
-      throw err;
-    });
-    if (s && includeFiles) parts.push(JSON.stringify(await listFiles(folder)));
-    parts.push(s ? `${basename(folder)}\0${s.mtimeMs}\0${s.size}` : basename(folder));
-  }
+  const parts = await Promise.all(
+    (await listFolders(dir)).map(async folder => {
+      const s = await stat(join(folder, file)).catch((err: NodeJS.ErrnoException) => err);
+      if (s instanceof Error) return `${basename(folder)}\0${s.code}`;
+      const files = includeFiles ? JSON.stringify(await listFiles(folder)) : '';
+      return `${basename(folder)}\0${s.mtimeMs}\0${s.size}\0${files}`;
+    }),
+  );
   return parts.join('\n');
 }
 

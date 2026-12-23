@@ -603,7 +603,14 @@ describe('目录变动', () => {
 
   it('挂得上监听的各级：取消登记的项目与停用时关掉监听', async () => {
     watching.on = true;
-    const { app, sessions, placeOf, turn: again } = await start();
+    const {
+      app,
+      sessions,
+      placeOf,
+      turn: again,
+    } = await start({
+      seed: at => [at.p, at.q].forEach(level => void dir(level)),
+    });
     // 全局与 p、q 两个项目各挂一个
     expect(watching).toMatchObject({ opened: 3, closed: 0 });
     await app
@@ -741,13 +748,13 @@ describe('写工具的工具', () => {
     expect(result).toEqual({ error: '工具定义已变化，请重新查看' });
   });
 
-  it('监听尚未通知时，查看工具也按字节限制本次读到的定义', async () => {
+  it.each([
+    ['正好到上限的', 'a', { yaml: `${'字'.repeat(33)}a` }],
+    ['超出一个字节的', 'ab', { error: expect.stringContaining('101B > 100B') }],
+  ])('监听尚未通知时，查看工具也按字节限制本次读到的定义：%s', async (_which, tail, shows) => {
     const { path, shown } = await setupShow(100);
-    const text = `${'字'.repeat(33)}a`;
-    writeFileSync(path, text);
-    expect((await shown()).yaml).toBe(text);
-    writeFileSync(path, `${text}b`);
-    expect((await shown()).error).toContain('101B > 100B');
+    writeFileSync(path, '字'.repeat(33) + tail);
+    expect(await shown()).toMatchObject(shows);
   });
 
   it('查看定义时累计多个读取分块的字节数', async () => {
