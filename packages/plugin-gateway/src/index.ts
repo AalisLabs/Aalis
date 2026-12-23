@@ -9,7 +9,16 @@ import { messageArchive } from '@aalis/api-message-archive';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, definePlugin, logger, optional, pluginsService, provide, services } from '@aalis/core';
+import {
+  type BoundOf,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  pluginsService,
+  provide,
+  services,
+} from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import {
   arrivalTag,
@@ -22,7 +31,7 @@ import { t } from './texts.js';
 
 // ----- 入口 -----
 
-// gateway 不强依赖 agent —— 没有 agent 时仍可处理出站、运行钩子链。
+// gateway 不强依赖 agent —— 没有 agent 时仍可处理出站、运行钩子链；宿主注入的话（带 source）留到它回来，本插件停下时放掉。
 // 会话管理在场时入站相位之前先等它收录这条消息的会话（它说不往下交的放掉），每个前置相位之前与交给 agent 之前按它给的代号认出删除
 // 之前的一代；会话管理与 authority 还用来判房间类别（结构性放行），authority 缺席时没有人是 owner。没有 source 的入站按这个平台
 // 适配器的类型声明算聊天窗口（data.chat），平台服务缺席时按没声明类型算。
@@ -31,6 +40,7 @@ import { t } from './texts.js';
 const uses = {
   events,
   hooks,
+  lifecycle,
   logger,
   provide,
   services,
@@ -78,6 +88,7 @@ export default definePlugin({
 function runGateway({
   events,
   hooks,
+  lifecycle,
   logger,
   provide,
   services,
@@ -140,6 +151,41 @@ function runGateway({
         judged();
       },
     };
+  }
+
+  /** agent 不在时留着的注入，go 让它接着交 */
+  const held: Array<{ readonly message: IncomingMessage; go(): void }> = [];
+  /** 放行全部留着的，按到达的先后：agent 停下时交回来的到得早，却可能晚一步才留下 */
+  const resume = () => {
+    for (const { go } of held.splice(0).sort((a, b) => a.message.arrival! - b.message.arrival!)) go();
+  };
+  agent.follow(resume);
+  lifecycle.use.onDispose(resume, '放掉等 agent 回来的注入');
+
+  /**
+   * 把一条交给 agent，等它落定。agent 不在时，人说的话回兜底的那句；宿主注入的（带 source，如提醒、任务结束的通知、别的会话传的话）
+   * 没有谁会再说一遍，留到 agent 回来再交，它停下时还没进一轮、交回来的一样。不设时限：按时会来的不会在 agent 停着时越攒越多（定时
+   * 任务随它停下，工作流的节点当场失败，闲置触发等上一条落定才有下一条），留着的是已到点的提醒、做完的结果、好友申请这类，晚到也要到。
+   * 期间会话删过的（superseded）不交，本插件开始关了的放掉
+   */
+  async function handOver(message: IncomingMessage, superseded: () => boolean): Promise<void> {
+    while (!superseded()) {
+      if (agent.present) {
+        if ((await agent.use.handleMessage(message)) !== 'returned') return;
+      } else if (!message.source) {
+        return replyUnavailable(message);
+      } else if (lifecycle.use.signal.aborted) {
+        logger.use.warn(
+          `网关停下了，agent 还没回来，放掉一条注入${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
+        );
+        return;
+      } else {
+        logger.use.info(
+          `agent 不在，留着这条注入等它回来${arrivalTag(message)}: session=${message.sessionId} source=${message.source}`,
+        );
+        await new Promise<void>(go => held.push({ message, go }));
+      }
+    }
   }
 
   /** agent 不可用：给出兜底回复 */
@@ -269,11 +315,11 @@ function runGateway({
       // 终相：dispatch —— 默认动作为调用 agent
       const t0 = performance.now();
       const reachedEnd = await hooks.use.run(INBOUND_PHASE.DISPATCH, data, async () => {
-        if (stale(INBOUND_PHASE.DISPATCH)) return;
-        // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回
-        const handled = data.agent?.handleMessage(data.message);
+        // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回。留着等 agent
+        // 的也算，后到的不等它
+        const handled = handOver(data.message, () => stale(INBOUND_PHASE.DISPATCH));
         hand();
-        await (handled ?? replyUnavailable(data.message));
+        await handled;
       });
       phaseDone(INBOUND_PHASE.DISPATCH, reachedEnd, t0);
     } catch (err) {

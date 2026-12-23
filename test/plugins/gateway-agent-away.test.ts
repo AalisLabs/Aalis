@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
+import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { storedRoom } from '../fixtures/rooms.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+// ════════════════════════════════════════════════════════════
+// 宿主注入的话（带 source）没有谁会再说一遍：派发时 agent 不在的、它停下时还没进一轮交回来的，网关留着，agent 回来时按到达的先后
+// 再交；期间会话删过的不交，网关自己停下时放掉。留着的不挡后到的。人说的话照旧当场回一句「没有 agent 服务」。
+// ════════════════════════════════════════════════════════════
+
+const ROOM = 'onebot:10000:group:20001';
+
+const apps: App[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+async function setup() {
+  const app = new App({ logger: silentLogger() });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, events, hooks, gateway });
+  let generation = 0;
+  host.provide.use(sessionManager, {
+    ...sessionTableManager([storedRoom(ROOM)]),
+    recordInbound: async () => true,
+    generationOf: () => generation,
+  } as never);
+  await app.plugins.register(gatewayPlugin);
+  /** 各家 agent 收到的，按先后；写成「名字:正文」 */
+  const calls: string[] = [];
+  /** 让一家 agent 上线，返回它的下线。take 是它怎么了结一条，不给时当场落定 */
+  const agentUp = (name = '她', take: (content: string) => Promise<'returned' | undefined> = async () => undefined) =>
+    host.provide.use(agent, {
+      arrive: async () => {},
+      handleMessage: ({ content }: IncomingMessage) => {
+        calls.push(`${name}:${content}`);
+        return take(content);
+      },
+    } as never);
+  const replies: string[] = [];
+  host.events.use.on('outbound:message', msg => void replies.push(msg.content));
+  /** 注入一条，交回它落没落定 */
+  const inject = (content: string) => {
+    const state = { settled: false };
+    void host.gateway.use
+      .ingressMessage({ sessionId: ROOM, platform: 'onebot', content, source: 'scheduler' })
+      .then(() => (state.settled = true));
+    return state;
+  };
+  const say = (content: string) =>
+    host.gateway.use.ingressMessage({ sessionId: ROOM, platform: 'onebot', userId: '30001', content });
+  return { app, host, calls, replies, agentUp, inject, say, retire: () => void generation++ };
+}
+
+describe('宿主注入的话到时 agent 不在', () => {
+  it('留着，不往会话里发「没有 agent 服务」；它回来时按到达的先后交，交出的各自落定', async () => {
+    const s = await setup();
+    const states = [s.inject('<提醒一>'), s.inject('<提醒二>')];
+    await tick();
+    expect(states.map(({ settled }) => settled)).toEqual([false, false]);
+    s.agentUp();
+    await vi.waitFor(() => expect(states.map(({ settled }) => settled)).toEqual([true, true]));
+    expect(s.calls).toEqual(['她:<提醒一>', '她:<提醒二>']);
+    expect(s.replies).toEqual([]);
+  });
+
+  it('留着的不挡后到的：人接着说的话当场回「没有 agent 服务」', async () => {
+    const s = await setup();
+    s.inject('<提醒>');
+    await s.say('<在吗>');
+    expect(s.replies).toEqual([expect.stringContaining('没有 agent 服务')]);
+  });
+
+  it('期间会话删了：回来也不交', async () => {
+    const s = await setup();
+    const state = s.inject('<提醒>');
+    await tick();
+    s.retire();
+    s.agentUp();
+    await vi.waitFor(() => expect(state.settled).toBe(true));
+    expect(s.calls).toEqual([]);
+  });
+
+  it.each(['在等的时候', '之后才到派发的'])('网关停用，%s：放掉，注入方等的 Promise 落定', async when => {
+    const s = await setup();
+    const gate = deferred();
+    if (when === '之后才到派发的')
+      s.host.hooks.use.middleware('inbound:trigger', async (_data, next) => {
+        await gate.promise;
+        await next();
+      });
+    const state = s.inject('<提醒>');
+    await tick();
+    await s.app.plugins.disable(gatewayPlugin.name);
+    gate.resolve();
+    await vi.waitFor(() => expect(state.settled).toBe(true));
+    s.agentUp();
+    await tick();
+    expect(s.calls).toEqual([]);
+  });
+});
+
+describe('agent 停下时把还没进一轮的注入交回来', () => {
+  it('它回来时再交，排在它停着时才到的前面', async () => {
+    const s = await setup();
+    const stopped = deferred();
+    const down = s.agentUp('她', async () => {
+      await stopped.promise;
+      return 'returned';
+    });
+    s.inject('<先到>');
+    await tick();
+    down();
+    s.inject('<后到>');
+    await tick();
+    stopped.resolve();
+    await tick();
+    s.agentUp('重载后的她');
+    await vi.waitFor(() => expect(s.calls).toHaveLength(3));
+    expect(s.calls).toEqual(['她:<先到>', '重载后的她:<先到>', '重载后的她:<后到>']);
+  });
+
+  it('交回来之前已经有别家接手：当场交给它', async () => {
+    const s = await setup();
+    const stopped = deferred();
+    const down = s.agentUp('她', async () => {
+      await stopped.promise;
+      return 'returned';
+    });
+    const state = s.inject('<提醒>');
+    await tick();
+    down();
+    s.agentUp('别家');
+    await tick();
+    stopped.resolve();
+    await vi.waitFor(() => expect(state.settled).toBe(true));
+    expect(s.calls).toEqual(['她:<提醒>', '别家:<提醒>']);
+  });
+});

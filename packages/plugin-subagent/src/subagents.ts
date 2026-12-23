@@ -4,7 +4,6 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { type OriginTurn, originTurnOf, type TurnPeople } from '@aalis/api-authority';
-import { INBOUND_PHASE } from '@aalis/api-gateway';
 import type { ModelRef } from '@aalis/api-llm';
 import {
   accessOf,
@@ -103,7 +102,7 @@ export interface Nodes {
   settle(delivery: Delivery, signal: AbortSignal): Promise<TurnResult | undefined>;
 }
 
-/** 等着交给一个会话的一件事：交到它的 agent 手里才算交出，via 是正带着它往那里去的通知 */
+/** 等着交给一个会话的一件事：带着它的通知开了轮才算交出，via 是正带着它往那里去的通知 */
 interface Due {
   via?: IncomingMessage;
 }
@@ -147,6 +146,8 @@ const IDLE_NOTICE = 'session-idle';
 const NOT_FOUND = '子代理不存在';
 const NO_SESSIONS = '没有会话管理服务，请启用 @aalis/plugin-session-manager';
 const NO_GATEWAY = '没有消息网关，发不出，请启用 @aalis/plugin-gateway';
+/** 工作流的节点在 agent 不在时当场失败，不让网关留着：工作流按时触发，agent 停用期间的各次会攒着，等它回来一起跑 */
+const NO_AGENT = '没有 agent 服务，节点交出的话没人接，请启用 @aalis/plugin-agent';
 const CLOSED = '子代理插件停下了（停用或在重载），不再等';
 const CLOSED_WAITING = `${CLOSED}；对方那一轮照常跑完，结果不再送来，用 session_get_history 看它的会话`;
 /** 停子代理最多等它停下多久，与执行器的 background_stop 相同 */
@@ -423,9 +424,12 @@ export function registerSubagents(
 
   /** 通知里随它说的几件事变的两样 */
   type Wording = Pick<IncomingMessage, 'content' | 'hostNotice'>;
-  /** 注入了的通知：把它说的几件事放回去；按还攒着的几件重写它，一件不剩时交出 false */
-  const notices = new WeakMap<IncomingMessage, { putBack(): void; reword(): boolean }>();
-  /** 经网关注入一条通知，说的是 from 里的 items，由 word 写：这一条落定就从 from 里删掉，除非放回去了 */
+  /** 注入了的通知 */
+  const notices = new WeakSet<IncomingMessage>();
+  /**
+   * 经网关注入一条通知，说的是 from 里的 items，由 word 写：这一条落定就从 from 里删掉，除非开轮时又放回去了（见 reword）。agent
+   * 不在、停下时由网关留着它再交
+   */
   function inject<T extends Due>(
     sm: SessionManagerService,
     envelope: Omit<IncomingMessage, keyof Wording>,
@@ -435,28 +439,31 @@ export function registerSubagents(
   ): void {
     const message: IncomingMessage = { ...envelope, ...word(sm, items) };
     for (const item of items) item.via = message;
-    notices.set(message, {
-      putBack() {
-        for (const item of items) item.via = undefined;
-      },
-      reword() {
-        if (tracked) dropDeleting(tracked);
-        const left = items.filter(item => from.has(item));
-        if (left.length && tracked) Object.assign(message, word(tracked, left)); // 会话管理这时撤下了的照原来写的
-        return left.length > 0;
-      },
-    });
+    notices.add(message);
     gateway.use
       .ingressMessage(message)
       .catch(err => logger.use.warn(`通知注入失败 (${message.sessionId}):`, err))
       .finally(() => drop(from, item => item.via === message));
   }
-  // 通知在网关里排到时 agent 不在（在重载）：放回去，它回来再交；交给网关的话只会往聊天里回一句「没有 agent 服务」
-  hooks.use.middleware(INBOUND_PHASE.DISPATCH, async ({ message, agent: taker }, next) => {
-    const notice = notices.get(message);
-    if (taker || !notice) await next();
-    else notice.putBack();
-  });
+
+  /**
+   * 通知开轮时按这时还攒着的几件重写它，交出开不开这一轮：排着的时候它说的可能已被取走、停下或删掉，对方也可能又跑了起来。一件不剩的
+   * 不开；前面那一轮被打断、剩下的又都没做完的放回去，也不开（见 paused）
+   */
+  function reword(message: IncomingMessage): boolean {
+    const sm = tracked;
+    if (sm) dropDeleting(sm);
+    const results = [...held].filter(item => item.via === message);
+    const idle = [...idleWatch].filter(watch => watch.via === message);
+    if (paused(sm?.getSession(message.sessionId), results)) {
+      for (const item of [...results, ...idle]) item.via = undefined;
+      return false;
+    }
+    // 会话管理这时撤下了的照原来写的
+    if (sm && results.length) Object.assign(message, wordResults(sm, results));
+    if (sm && idle.length) Object.assign(message, wordIdle(sm, idle));
+    return results.length + idle.length > 0;
+  }
 
   /** 结果通知怎么写：一组结果合成一条；交给父会话的另写它还有几个子代理在跑 */
   function wordResults(sm: SessionManagerService, group: readonly Handoff[]): Wording {
@@ -602,9 +609,17 @@ export function registerSubagents(
     }
   }
 
+  /** 做完了：被停下、被打断、没开成的不算 */
+  const finished = ({ result }: Handoff) => !halted(result) && result.outcome !== 'none';
   /**
-   * 交出攒给 to 的：同一轮派出的合成一条。有做完的就交；全是没做完的结果与空闲通知时看它自己最近一轮：被打断的先留着，到它下一轮
-   * 结束再交，不抢在 owner 叫它接着做之前自己跑起来；子会话被停下、没开成的不要了，没开成的仍收空闲通知
+   * target 最近一轮被打断了，要交给它的结果又都没做完：连同空闲通知先留着，到它下一轮结束再交，不抢在 owner 叫它接着做之前自己跑起来
+   */
+  const paused = (target: SessionInfo | undefined, results: readonly Handoff[]) =>
+    target !== undefined && lastTurnOf(target)?.outcome === 'interrupted' && !results.some(finished);
+
+  /**
+   * 交出攒给 to 的：同一轮派出的合成一条。有做完的就交；全是没做完的结果与空闲通知时看它自己最近一轮：被打断的先留着（见 paused），
+   * 子会话被停下、没开成的不要了，没开成的仍收空闲通知
    */
   function hand(to: string): void {
     const sm = tracked;
@@ -616,10 +631,9 @@ export function registerSubagents(
     dropDeleting(sm);
     const items = [...held].filter(item => item.to === to && !item.via);
     const idle = [...idleWatch].filter(watch => watch.idle && watch.subscriber === to && !watch.via);
+    if (paused(target, items)) return;
     const last = lastTurnOf(target);
-    const wakes =
-      items.some(({ result }) => !halted(result) && result.outcome !== 'none') || (idle.length > 0 && !halted(last));
-    if (!wakes && last?.outcome === 'interrupted') return;
+    const wakes = items.some(finished) || (idle.length > 0 && !halted(last));
     if (!wakes && target.parentId !== undefined && last && wasStopped(last)) {
       for (const item of items) held.delete(item);
       for (const watch of idle) idleWatch.delete(watch);
@@ -723,8 +737,8 @@ export function registerSubagents(
   hooks.use.middleware('agent:turn:before', async (data, next) => {
     const { sessionId, turnId } = data;
     const early = unseen.get(sessionId);
-    // 通知排着的时候，它说的可能已被取走、停下或删掉，对方也可能又跑了起来：开轮时按还攒着的重写，一件不剩就不开
-    if (notices.get(data.inputs[0].message)?.reword() === false) return early?.release();
+    const [{ message }] = data.inputs;
+    if (notices.has(message) && !reword(message)) return early?.release();
     const store = scope.getStore();
     const delivery = store && !store.done && store.to === sessionId && !store.turnId ? store : undefined;
     if (delivery) {
@@ -920,6 +934,7 @@ export function registerSubagents(
     // 任务只有网关收：它不在时消息没人收，建了的子代理一直在等
     const noGateway = '没有消息网关，任务发不出，不能派子代理，请启用 @aalis/plugin-gateway';
     if (!gateway.present) return noGateway;
+    if (request.run !== undefined && !agent.present) return NO_AGENT;
     const parentId = caller.sessionId;
     const at = { platform: caller.platform };
     const model = type.model ?? fields.get(parentId, at).model;
@@ -1666,6 +1681,7 @@ export function registerSubagents(
     send(caller, to, content, waiting) {
       if (!sessionManager.present) return NO_SESSIONS;
       if (!gateway.present) return NO_GATEWAY;
+      if (!agent.present) return NO_AGENT;
       const sm = sessionManager.use;
       const refusal = messageRefusal(sm, sm.getSession(to));
       if (refusal) return refusal;

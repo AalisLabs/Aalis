@@ -44,9 +44,13 @@ export interface AgentService {
    * 被按住（清消息历史、删会话）时让出，按住期间到的放开之后按调用的先后交进。网关据此调了就让同一会话后到的往下交。进了自己的通道
    * 时在消息上标交接完的时刻（schema-message 的 handedOver）。入口记下这个会话的代号
    * （api-session-manager 的 generationOf），交给自己的通道之前（按住期间等着的放开之后）再取一次，变了的是会话删除之前的一代：
-   * 放掉、不归档
+   * 放掉、不归档。
+   *
+   * 自己停下（停机、重载、停用）时还没进一轮的宿主注入（带 source）交回 'returned'：没有谁会再说一遍，由网关等 agent 回来再交
+   * 同一条。交回之前照到的样子记进聊天记录（消息存档的 recordArrival，同一到就记的话），再交时补那一条；没有再交的（停机）照样留在
+   * 历史里。人说的话照旧归档、不开轮
    */
-  handleMessage(message: IncomingMessage): Promise<void>;
+  handleMessage(message: IncomingMessage): Promise<'returned' | undefined>;
   /**
    * 一条入站消息到了：网关在指令相位之后、判定要不要回之前交来，等它返回再往下走。群里（有聊天窗口的会话）不带来源的话在这里
    * 记进聊天记录（消息存档的 recordArrival，记下的时间戳写在消息的 recordedAt 上），之后这条输入在哪一步落定都只补那一条、不另记

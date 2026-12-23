@@ -489,6 +489,37 @@ describe('通知已经注入、排在别的话后面：开轮时按那时还攒�
     expect(await finish()).toEqual([]);
   });
 
+  it('那句话的一轮随 agent 重载被打断：做完的结果回来之后照样说', async () => {
+    const { h } = await queued(h => h.send(ROOM, h.child, '<短活>'));
+    await h.reload(agentPlugin.name);
+    await vi.waitFor(() => expect(h.turnsOf(ROOM)).toEqual(['人 replied', '人 interrupted', RESULT]));
+    expect(h.textsOf(ROOM)[2]).toContain('<回复>');
+  });
+
+  it.each([
+    ['没做完的结果', RESULT],
+    ['空闲通知', IDLE],
+  ])('那句话的一轮随 agent 重载被打断：%s先留着，叫它接着做、那一轮结束时再说', async (what, turn) => {
+    const { h } = await queued(async h => {
+      if (what === '没做完的结果') {
+        await h.send(ROOM, h.child, '<甲的活>');
+        await h.running(h.child);
+        h.host.agent.use.abort(h.child, { reason: '停止键' });
+      } else {
+        h.say(ROOM_B, '<甲的活>');
+        await h.running(ROOM_B);
+        await h.subscribe(ROOM, ROOM_B);
+        h.release('<甲的活>');
+      }
+      await h.quiet();
+    });
+    await h.reload(agentPlugin.name);
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual(['人 replied', '人 interrupted']);
+    h.say(ROOM, '<接着做>');
+    await vi.waitFor(() => expect(h.turnsOf(ROOM)).toEqual(['人 replied', '人 interrupted', '人 replied', turn]));
+  });
+
   it('几份合成的一条只取走了其中一份：只说剩下的', async () => {
     let other = '';
     const { h, finish } = await queued(async h => {
@@ -1014,6 +1045,7 @@ it.each([
   await h.quiet();
   expect(h.turnsOf(ROOM)).toEqual(others);
   expect(h.outbound, '没开的那一轮不往聊天里报错').toEqual(others.map(() => '<回复>'));
+  expect(h.hub.warns.filter(line => !line.includes('saveMessage'))).toEqual([]);
   closing.resolve();
   await deleted;
 });

@@ -14,6 +14,7 @@ export default definePlugin({
   uses: {
     events,
     hooks,
+    lifecycle,
     logger,
     provide,
     services,
@@ -45,7 +46,7 @@ export default definePlugin({
 | `inbound:command` | `InboundPhaseData` | plugin-authority（吞掉被封禁的人的话）；plugin-chat-approval（回审批的消息）；plugin-commands；plugin-session-server（叫到她的别的话把在等的审批卡按拒绝结算） | （无）|
 | `inbound:trigger` | `InboundPhaseData` | 生效的触发插件（如 plugin-trigger-policy） | （无）|
 | `inbound:flow` | `InboundPhaseData` | plugin-flow-control；plugin-session-server（同上，群里没 @ 她的） | （无）|
-| `inbound:dispatch` | `InboundPhaseData` | — | `agent.handleMessage(message)`；agent 缺失时回复「没有 agent 服务」的提示；会话删除之前的一代放掉 |
+| `inbound:dispatch` | `InboundPhaseData` | — | `agent.handleMessage(message)`；agent 不在时人说的话回「没有 agent 服务」的提示，带 `source` 的注入留到它回来（见下文「agent 不在时」）；会话删除之前的一代放掉 |
 
 `inbound:command` 排在最前：指令意图确认的回复（发出者本人对确认提示的下一条消息）在这里命中后被吞掉，不进入后续相位，也就不会被当成输入插进 agent 在跑的一轮。
 
@@ -58,6 +59,18 @@ export default definePlugin({
 `InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; readonly agent: AgentService | undefined; chat?: ChatScope; preceding(): Promise<boolean> }`
 
 各相位读取 `agent` 时取当前服务。等待期间服务换人，网关把消息交给派发时的提供者。
+
+### agent 不在时
+
+agent 停用、重载或随它依赖的服务重启时，轮到交给它的一条分两种：
+
+- 人说的话：往会话里回一句「没有 agent 服务」。
+- 带 `source` 的内部注入（到点的提醒、后台任务与子代理的结束通知、别的会话传来的话、闲置开口、好友与入群申请）：网关留着，不往会话里说话，agent 回来时按到达的先后交给它。已经交给 agent、它停下时还没进一轮的（`handleMessage` 返回 `'returned'`）同样留着再交。
+
+留着的算已经判完，不挡这个会话后来的话。`ingressMessage` 到它落定才返回，留着的期间不返回。留着的只在内存里，不设时限；下面几种放掉、不再交，`ingressMessage` 随之返回：
+
+- 留着的期间会话删过：agent 回来时按会话代号认出来，不交。
+- 本插件停下（停用、重载、停机）：当场放掉，记一条告警。
 
 同一相位内多个 handler 按 **登记方的位次**（插件按实例 id，同一插件按登记先后）执行 Koa 风格洋葱模型，无优先级数字。
 

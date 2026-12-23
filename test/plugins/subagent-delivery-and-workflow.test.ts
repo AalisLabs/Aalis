@@ -608,7 +608,7 @@ it('不收回复的 send-message 不能向模型承诺交回发件会话', async
   expect((await call('workflow_run', { id: 'sample' })).status).toBe('success');
   const { message, settle } = await h.pending();
   const ended = deferred();
-  settle(() => runtime.handleMessage(message).then(ended.resolve, ended.reject));
+  settle(() => runtime.handleMessage(message).then(() => ended.resolve(), ended.reject));
   await ended.promise;
   await h.tick();
   expect(h.notices).toHaveLength(0);

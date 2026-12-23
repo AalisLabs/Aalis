@@ -324,7 +324,7 @@ const discards = [
 ] as const;
 
 /** handleMessage 的结局：返回了为 ok，抛错时是错误消息 */
-const outcomeOf = (handled: Promise<void>) =>
+const outcomeOf = (handled: Promise<unknown>) =>
   handled.then(
     () => 'ok',
     (error: Error) => error.message,
@@ -1610,7 +1610,7 @@ describe('能停下一轮的', () => {
       if (data.message.content === '<迟>') data.message = { ...data.message, _attachmentDescriptions: ['<迟的描述>'] };
       await next();
     });
-    let late: Promise<void> | undefined;
+    let late: Promise<unknown> | undefined;
     // 停机一开始 agent 就撤下服务，经服务找它的调用方这时找不到它；之前取到它的实例的照样交得进来
     const pinned = s.host.services.use.get(agentService);
     s.host.hooks.use.middleware('agent:turn:after', async (data, next) => {
@@ -2404,7 +2404,9 @@ describe('通道队列', () => {
     const opened: string[] = [];
     const watch = (placed: ReturnType<typeof place>) => {
       if ('ready' in placed)
-        void placed.ready.then(turn => turn && opened.push(label(turn.batch.map(message => ({ message })))));
+        void placed.ready.then(turn => {
+          if (typeof turn === 'object') opened.push(label(turn.batch.map(message => ({ message }))));
+        });
     };
     watch(place(queues, input('<通知>', { source: 'bg:1' })));
     queues.drain(first.turn);

@@ -116,7 +116,7 @@ async function setup({
   /** 叫停之后不肯停的会话：它们的回合照跑，idle 一直不落定 */
   const stubborn = new Set<string>();
   const agentDouble: AgentService = {
-    handleMessage: async () => {},
+    handleMessage: async () => undefined,
     arrive: async () => undefined,
     assignModel: async () => {},
     followUp: async () => ({ content: '' }),

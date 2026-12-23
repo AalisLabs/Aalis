@@ -43,6 +43,7 @@
 - @aalis/plugin-tool-browser：`browser_get_links` 没把链接列全时，结果带 `total` 写明一共有几个；链接文字超过 100 字被截断的写明已截断。原先都不提，默认只列前 50 个，模型会当成全部。
 - @aalis/plugin-tool-browser：`browser_get_links` 给的 SVG 链接，相对地址按网页的地址补全，可以直接交给 `browser_navigate`。原先是属性里的原文（如 `/old`），拿去打开报「URL 格式不合法」。
 - @aalis/plugin-tool-browser：`browser_screenshot` 整页与按元素的截图最多 1600 万像素（视口宽 1280 时高 12500 像素），超过的只截上面一截，结果的 `warnings` 写明原来多大、截到哪。原先没有上限，很长的网页会截出一张极大的图。
+- @aalis/api-agent（破坏性）、@aalis/api-gateway、@aalis/plugin-gateway、@aalis/plugin-agent、@aalis/plugin-subagent：agent 重载或停用时，到点的提醒、后台任务的结束通知、别的会话传来的话、闲置开口、好友与入群申请不再丢掉：网关留到 agent 回来，按到达的先后再交；已经排在 agent 那里、还没轮到的一样。人说的话照旧回一句「没有 agent 服务」。原先这段时间到的不进历史、不重发，一次性提醒已经记成执行过、再也不来，群里还冒出一句「没有 agent 服务」；排着的只写进历史，她不再为它开一轮。工作流的 agent 节点与 send-message 节点在 agent 不在时当场失败、写明原因，原先 send-message 节点报成功，话没送到。`AgentService.handleMessage` 改为返回 `Promise<'returned' | undefined>`，自己停下时还没进一轮的宿主注入交回 `'returned'`；自己实现这个服务的要改返回类型。
 - @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client（破坏性）：图片代理 `GET /api/proxy/image` 只答应前端代码发的请求，要带请求头 `x-aalis-image-proxy`（契约里的 `IMAGE_PROXY_HEADER`），不带的回 403。原先地址写在哪里浏览器都照着去取，带着登录 cookie：内容里的一个地址、同一台机器别的端口上的网页，看一眼就让服务端替写的人发请求。自带前端的 WebUI 里，附件的外站图片改为进了视野由代码取回来再显示；第三方前端把这个地址直接写进 `<img>` 的要照改。
 - @aalis/plugin-webui-client：Mermaid 图在一个看不见的框架里画，画好的当一张图片显示。原先画好的图直接插进页面，而图的源码来自模型与房间里的人：图自带的样式能铺满整个界面、画出假的登录页，图里写的图片代理地址不用点就让服务端替它去取外站，图上的相对地址也能点、外链在本标签页打开。图里的文字因此不能选中，图上的链接点不了（正文里的照旧），带图片的图画不出，写明原因并显示源码。
 - @aalis/util-chromium：动图录到停在最后样子的动画结束时，帧数上限去掉的正好是结束那一刻的一帧的，末一帧挪到那一刻，最后的样子录得到。原先少了它也不提：缺省的上限下，8 秒、`fps` 20 的逐字出现看不到最后一个字，结果照写 8 秒。

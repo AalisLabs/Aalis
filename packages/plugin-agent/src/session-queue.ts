@@ -25,8 +25,12 @@ interface Entry {
   message: IncomingMessage;
   /** 入队序号：批内与插入都按它排 */
   readonly seq: number;
-  /** 轮到它开轮时交出那一轮；它所在的一轮结束、或它被放掉、撤出时交出 undefined */
-  wake?: (turn: Turn | undefined) => void;
+  /** 交给通道时的那一条：agent 停下时交回给网关的是它（见 returned） */
+  readonly incoming: IncomingMessage;
+  /** 轮到它开轮时交出那一轮；agent 停下时交回的交出 returned；它所在的一轮结束、或它被放掉、撤出时交出 undefined */
+  wake?: (outcome: Turn | 'returned' | undefined) => void;
+  /** agent 停下时放掉的宿主注入：不当作放掉归档，交回给网关，等 agent 回来再交 */
+  returned?: boolean;
   /** 开始它的逐条处理：还没开始、也没作废时才有 */
   start?: () => void;
   /** 逐条处理的结局：留下为真，被丢掉、出错或作废为假；还没有结局时没有 */
@@ -94,7 +98,7 @@ interface Channel {
 /** 一条输入交给通道之后去哪：开轮、待插入、排队，或放掉（已关闭时，要归档） */
 type Placement =
   | { route: 'open'; turn: Turn }
-  | { route: 'join' | 'queue'; ready: Promise<Turn | undefined> }
+  | { route: 'join' | 'queue'; ready: Promise<Turn | 'returned' | undefined> }
   | { route: 'drop' };
 
 const bySeq = (a: Entry, b: Entry) => a.seq - b.seq;
@@ -147,7 +151,8 @@ export class SessionQueues {
    * 注入在它之后；不然先开的是注入那一轮，而它不被打断），这一轮还停得下的先停下它（同 {@link stop}，停下它的人按这条输入的人算：
    * 恰好一个人时是他，几个人或没有人时不记）。queue 与 interrupt 只对这一轮开出之后才到的话起作用：这一轮开出之前就到了
    * agent（{@link arrived}）、交进通道晚的（在触发判定里、排在同一个会话前一条后面等过的），不是这一轮开出之后才说的话，照 join 走；
-   * 没经 arrived 的当作刚到。其余排队。待插入与排队的 ready 在它所在的一轮结束、或被放掉、撤出时交出 undefined，轮到它开轮时交出那一轮
+   * 没经 arrived 的当作刚到。其余排队。待插入与排队的 ready 在它所在的一轮结束、或被放掉、撤出时交出 undefined，轮到它开轮时交出那一轮，
+   * agent 停下时交回给网关的（宿主注入）交出 returned
    */
   place(
     message: IncomingMessage,
@@ -158,7 +163,7 @@ export class SessionQueues {
     const channel = this.#channelOf(message.sessionId);
     let conclude!: () => void;
     const prepared = new Promise<void>(resolve => (conclude = resolve));
-    const entry: Entry = { message, seq: ++this.#seq, prepared, conclude };
+    const entry: Entry = { message, incoming: message, seq: ++this.#seq, prepared, conclude };
     entry.start = () => {
       entry.start = undefined;
       prepare().then(
@@ -168,7 +173,7 @@ export class SessionQueues {
     };
     const { running } = channel;
     if (!running) return { route: 'open', turn: this.#open(channel, [entry], false) };
-    const ready = new Promise<Turn | undefined>(resolve => (entry.wake = resolve));
+    const ready = new Promise<Turn | 'returned' | undefined>(resolve => (entry.wake = resolve));
     entry.start();
     const human = running.turn.human && !message.source;
     const arrival = (message as IncomingMessage & Record<symbol, number | undefined>)[this.#arrival];
@@ -254,7 +259,8 @@ export class SessionQueues {
    * 停下这个会话在跑的一轮（turnId 给了而对不上时什么也不停）：它不再收输入，待插入的转为排队、之后到的排队，开下一轮；queued
    * 为真时连同排队与待插入的一起放掉。archive 为假时不等逐条处理：这一轮与放掉的输入（这一次与之前放掉、agent 还没归档的）
    * 当场作废（这一轮记下 discarded），不归档，还在做的处理完结果不用；agent 已经开始逐条归档的（开轮这一批开始归档之后、插入点
-   * 取走的）不收回，照样归档完。by 是停下它的人；interrupted 为真时这一轮记成被打断（agent 停下时）。返回是否停下了在跑的一轮
+   * 取走的）不收回，照样归档完。by 是停下它的人；interrupted 为真时（agent 停下时）这一轮记成被打断，这一次放掉的宿主注入改为交回
+   * 给网关。返回是否停下了在跑的一轮
    */
   stop(
     sessionId: string,
@@ -271,7 +277,9 @@ export class SessionQueues {
     }
     const drop = queued && channel && channel.queue.length + channel.joining.length > 0;
     if (drop) {
-      channel.dropped.push(...[...channel.queue.splice(0), ...channel.joining.splice(0)].sort(bySeq));
+      const dropped = [...channel.queue.splice(0), ...channel.joining.splice(0)].sort(bySeq);
+      if (interrupted) for (const entry of dropped) entry.returned = entry.incoming.source !== undefined;
+      channel.dropped.push(...dropped);
     }
     if (running) this.close(running.turn);
     if (drop) this.#report(sessionId, channel);
@@ -304,19 +312,24 @@ export class SessionQueues {
   /**
    * 这一轮收尾：不再收输入、不再停得下。返回这期间放掉的（按先后），各带 prepared：agent 轮到这一条时调它，它的逐条处理有了结局时
    * 交出处理后的那一条（被丢掉、出错或作废的交出 undefined，不归档）。agent 归档完调它的 settle；这之前它还算放掉的，不归档的停止
-   * 照样作废它（已经开始写的照样写完）。处理期间又放掉的下一次再取，取空了再 {@link release}
+   * 照样作废它（已经开始写的照样写完）。要交回给网关的（宿主注入）returned 是交进通道时的那一条，由 agent 照到的样子记下。处理期间
+   * 又放掉的下一次再取，取空了再 {@link release}
    */
-  drain(
-    turn: Turn,
-  ): Array<{ message: IncomingMessage; prepared: () => Promise<IncomingMessage | undefined>; settle: () => void }> {
+  drain(turn: Turn): Array<{
+    message: IncomingMessage;
+    returned?: IncomingMessage;
+    prepared: () => Promise<IncomingMessage | undefined>;
+    settle: () => void;
+  }> {
     const channel = this.#close(turn, true);
     if (!channel) return [];
     return channel.dropped.map(entry => ({
       message: entry.message,
+      returned: entry.returned ? entry.incoming : undefined,
       prepared: () => entry.prepared.then(() => (entry.kept ? entry.message : undefined)),
       settle: () => {
         channel.dropped.shift();
-        entry.wake!(undefined);
+        entry.wake!(entry.returned ? 'returned' : undefined);
       },
     }));
   }
@@ -373,7 +386,10 @@ export class SessionQueues {
     return Promise.all(sessionIds.map(sessionId => this.settled(sessionId))).then(() => undefined);
   }
 
-  /** 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（都归档），等它们与还按着的清理都落定 */
+  /**
+   * 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（人说的归档，宿主注入的交回给网关），等它们与
+   * 还按着的清理都落定
+   */
   async shutdown(): Promise<void> {
     this.#closed = true;
     const stopping = this.stopAll(this.sessions(), { archive: true, reason: '停机', interrupted: true });

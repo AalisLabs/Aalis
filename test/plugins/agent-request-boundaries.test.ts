@@ -383,7 +383,7 @@ it('清理向量记忆期间开轮，清完才返回的回复不能让追问带�
     build: () => '待清的记忆',
   });
   const held = model.hold(1);
-  let turn!: Promise<void>;
+  let turn!: Promise<unknown>;
   await host.hooks.use.run(
     'memory:clear',
     { scope: 'session', sessionId, types: ['vector'], results: [] },

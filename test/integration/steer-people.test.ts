@@ -289,7 +289,7 @@ describe('派生的一轮', () => {
     }
     // 结束通知经网关进 agent：这里替网关转交
     const notices: IncomingMessage[] = [];
-    const continued: Array<Promise<void>> = [];
+    const continued: Array<Promise<unknown>> = [];
     host.events.use.on('inbound:message', message => {
       notices.push(message);
       continued.push(s.host.agent.use.handleMessage(message));

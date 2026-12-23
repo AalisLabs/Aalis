@@ -335,6 +335,25 @@ describe('节点那一轮的结局', () => {
     expect(out.nodes[0].error).toContain('没有消息网关');
     expect(hub.delivered).toEqual([]);
   });
+
+  // agent 停用期间按时触发的各次不攒在网关里
+  it.each([
+    ['send-message 节点', ['  - id: s', '    type: send-message', `    sessionId: '${ROOM}'`, '    content: <消息>']],
+    ['发进已有会话的 agent 节点', [agentNode('a', [`sessionId: '${ROOM}'`])]],
+    ['建子代理的 agent 节点', [agentNode('a')]],
+  ])('agent 不在：%s当场失败、写明原因，不送', async (_what, node) => {
+    const { hub, define, run, anchorOf } = await setup({
+      withoutAgent: true,
+      doc: { owners: [OWNER] },
+      plugins: [authorityPlugin],
+    });
+    await define(flow(node.join('\n')));
+    const out = await run();
+    expect(out.status).toBe('failed');
+    expect(out.nodes[0].error).toMatch(/^没有 agent 服务，.+请启用 @aalis\/plugin-agent$/);
+    expect(hub.delivered).toEqual([]);
+    expect(hub.sm.getChildren(anchorOf()!.id)).toEqual([]);
+  });
 });
 
 describe('停下节点开的那一轮', () => {
