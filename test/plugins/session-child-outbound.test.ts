@@ -63,11 +63,9 @@ async function boot() {
         server.close(() => resolve());
       }),
   );
-  const actions: string[] = [];
   server.on('connection', ws => {
     ws.on('message', raw => {
-      const req = JSON.parse(raw.toString()) as { echo?: string; action: string };
-      actions.push(req.action);
+      const req = JSON.parse(raw.toString()) as { echo?: string };
       if (req.echo) ws.send(JSON.stringify({ status: 'ok', retcode: 0, data: { user_id: SELF }, echo: req.echo }));
     });
   });
@@ -89,7 +87,7 @@ async function boot() {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await until(() => actions.includes('get_login_info'));
+  await until(() => host.platform.use.getConnections().some(({ detail }) => detail?.accountConfirmed === true));
 
   return {
     sm: host.sessionManager.use,
