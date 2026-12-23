@@ -89,9 +89,16 @@ export interface ChromiumLaunchOptions {
 const NO_SANDBOX_ARGS = ['--no-sandbox', '--disable-setuid-sandbox'];
 
 /**
+ * 启动失败时，报错里带的浏览器错误输出的上限（字）。经管道连接时 puppeteer 只报连接断了，起来了又当即退出的原因（缺动态库、沙箱
+ * 不可用、Linux 上系统把格式不对的文件交给 sh 去跑）只写在那里。取开头：致命错误那一行之后跟着整份调用栈与寄存器
+ */
+const MAX_STDERR = 2000;
+
+/**
  * Chromium 本身启动失败：交给 puppeteer 启动之后出的错（带沙箱时沙箱不可用、握手出错，消息是 puppeteer 的原话），或启动后
- * 没开出第一个页面（写明随即退出或到了时限）。还没交给 puppeteer 就失败的（ChromiumSetupError）、puppeteer 加载失败、配置
- * 用不了（PuppeteerConfigError）不是它：沙箱不可用只落在这一类，调用方据此只在它上面提沙箱
+ * 没开出第一个页面（写明随即退出或到了时限）；浏览器自己退出了的，消息后面接上退出码或信号，往错误输出里写了东西的也接上（见
+ * MAX_STDERR）。还没交给 puppeteer 就失败的（ChromiumSetupError）、puppeteer 加载失败、配置用不了（PuppeteerConfigError）
+ * 不是它：沙箱不可用只落在这一类，调用方据此只在它上面提沙箱
  */
 export class ChromiumLaunchError extends Error {
   override name = 'ChromiumLaunchError';
@@ -126,6 +133,7 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
   /** puppeteer 起的浏览器进程。系统起不来的没有进程号，原因在它的 error 事件里（spawnError），或由 spawn 当场抛出 */
   let child: BrowserProcess | undefined;
   let spawnError: Error | undefined;
+  let stderr = '';
   const unspawned = () => child !== undefined && child.pid === undefined;
   // 启动途中停下经同一个取消信号强杀；启动完成时摘掉，之后只由 closeChromium 与 limitMessageSize 断开它。系统起不来的没有要杀的：
   // spawn 当场抛出时，puppeteer 收到断开照样去取还没有的进程的进程号，成为未捕获异常
@@ -196,6 +204,13 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
         started.on('error', err => {
           spawnError = err;
         });
+        // 交来时标准流还没建
+        started.once('spawn', () => {
+          // 监听留到浏览器退出，够写报错的就不再收
+          started.stderr?.on('data', (chunk: Buffer) => {
+            if (stderr.length < MAX_STDERR) stderr += chunk;
+          });
+        });
       },
     );
     limitMessageSize(browser, killSwitch, opts.logger);
@@ -208,7 +223,8 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
     return browser;
   } catch (err) {
     // 启动途中失败时浏览器进程可能还在（如握手超时，puppeteer 发出关闭命令、还在等它退出；第一个页面没等到）：先强杀再删。
-    // 进程还在时删，它接着写可能把目录再建出来，Windows 上它占着的文件删不掉
+    // 进程还在时删，它接着写可能把目录再建出来，Windows 上它占着的文件删不掉。这时管道已经关了的是它自己没了，退出码、信号是它的
+    const died = !unspawned() && child?.stdio[4]?.destroyed;
     kill();
     if (userDataDir) await removeProfile(userDataDir, opts.logger);
     // 调用方停下了：以停下的原因失败，不报成启动失败
@@ -217,12 +233,17 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
       const cause = (spawnError ?? err) as NodeJS.ErrnoException;
       throw new ChromiumSetupError(
         `系统起不来浏览器的可执行文件（spawn ${child?.spawnfile} ${cause.code ?? cause.message}）。EACCES 是给了目录或没有执行权限的` +
-          '文件（macOS 上要写到 .app 里面的可执行文件）；ENOENT 是文件在，它要的解释器或动态加载器不在（如在 Alpine 上启动 glibc 的 ' +
-          'Chrome）；ENOEXEC、Unknown system error 是文件不是这台机器能执行的格式（没下载完，或是别的架构的）',
+          '文件（macOS 上要写到 .app 里面的可执行文件）；ENOENT 在 Windows 上是给了目录，在别的系统上是文件在，它要的解释器或动态' +
+          '加载器不在（如在 Alpine 上启动 glibc 的 Chrome）；ENOEXEC、EFTYPE、Unknown system error 是文件不是这台机器能执行的格式' +
+          '（没下载完，或是别的架构的）',
         { cause },
       );
     }
-    const message = errorText(err);
+    const exit = died ? (child?.exitCode ?? child?.signalCode) : undefined;
+    const output = stderr.slice(0, MAX_STDERR).trim();
+    let message = errorText(err);
+    if (exit != null) message += `；浏览器进程已退出（${typeof exit === 'number' ? '退出码' : '信号'} ${exit}）`;
+    if (output) message += `；浏览器的错误输出：${output}`;
     // 交给 puppeteer 之前出的错（可执行文件不在、求路径出错、建不了用户数据目录）与沙箱无关，Chromium 还没启动
     throw handedOver
       ? new ChromiumLaunchError(message, { cause: err })

@@ -28,7 +28,8 @@ import { chromiumProfiles } from '../helpers/chromium-profiles.js';
 //   puppeteer 配置里的，写明是哪一处给的路径；没给路径、自带的 Chrome 没装，写明没装、该在哪、安装命令。没给路径时求自带 Chrome 的
 //   路径，puppeteer 在那一步抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样抛 ChromiumSetupError、消息是它的原话；
 //   建不了用户数据目录、写不进去也是。文件在、系统起不来的同样抛它，不成为未捕获异常（宿主遇到未捕获异常就退出）。
-// - 交给 puppeteer 之后启动失败：抛 ChromiumLaunchError、消息是它的原话，系统临时目录里不留用户数据目录。
+// - 交给 puppeteer 之后启动失败：抛 ChromiumLaunchError、消息是它的原话，后面接上浏览器进程的退出码或信号与它的错误输出（有的话），
+//   系统临时目录里不留用户数据目录。
 // 「带沙箱启动失败」由外包的 launch 模拟：参数里没有 --no-sandbox 就抛错。
 // ════════════════════════════════════════════════════════════
 
@@ -178,12 +179,17 @@ describe('启动失败', () => {
   });
   afterEach(() => restore());
 
-  const launchFails = (executablePath: string | undefined, headless: boolean | 'shell' = true, sandbox = false) =>
+  const launchFails = (
+    executablePath: string | undefined,
+    headless: boolean | 'shell' = true,
+    sandbox = false,
+    protocolTimeout = 0,
+  ) =>
     launchChromium({
       headless,
       executablePath,
       args: [],
-      protocolTimeout: 0,
+      protocolTimeout,
       sandbox,
       logger: { warn() {} },
     }).then(
@@ -335,6 +341,44 @@ describe('启动失败', () => {
     expect(failure).toMatchObject({ code: 'ENOENT' });
     expect((await launching).message).toContain(`spawn ${root} EACCES`);
     expect(hasSubscribers('child_process')).toBe(false);
+  });
+
+  // Linux 上格式不对的（没下载完、别的架构）由系统改交给 sh 跑，缺动态库的由加载器报：进程起得来、又当即退出，原因只写在它的错误输出里。
+  // 被系统按签名杀掉的（macOS）、缺 DLL 的（Windows）什么都不写，只有信号或退出码
+  it.skipIf(process.platform === 'win32').each([
+    [
+      '写了原因的',
+      'printf \'chrome: 1: Syntax error: "(" unexpected\\n\' >&2; exit 2',
+      '；浏览器进程已退出（退出码 2）；浏览器的错误输出：chrome: 1: Syntax error: "(" unexpected',
+    ],
+    // 致命错误那一行之后常跟着整份调用栈与寄存器
+    [
+      '写了很长的，只接开头 2000 字',
+      "echo 'FATAL: No usable sandbox!' >&2; i=0; while [ $i -lt 5000 ]; do echo '#0 0x55d0' >&2; i=$((i+1)); done; exit 1",
+      `；浏览器进程已退出（退出码 1）；浏览器的错误输出：${`FATAL: No usable sandbox!\n${'#0 0x55d0\n'.repeat(500)}`.slice(0, 2000).trim()}`,
+    ],
+    ['什么都没写的', 'exit 0', '；浏览器进程已退出（退出码 0）'],
+    ['被系统杀掉的', 'kill -9 $$', '；浏览器进程已退出（信号 SIGKILL）'],
+  ])(
+    '可执行文件起来了又当即退出：抛 ChromiumLaunchError，puppeteer 的原话后面接上怎样退出的与它自己的错误输出（%s）',
+    async (_label, script, rest) => {
+      const path = join(root, 'chrome');
+      writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      const err = await launchFails(path, true, true);
+      expect(err).toBeInstanceOf(ChromiumLaunchError);
+      expect((err.cause as Error).message).not.toBe('');
+      expect(err.message).toBe(`${(err.cause as Error).message}${rest}`);
+      expect(readdirSync(profiles)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('一直不握手、到时限被强杀的：不说它自己退出了', async () => {
+    const path = join(root, 'chrome');
+    writeFileSync(path, '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+    const err = await launchFails(path, true, true, 300);
+    expect(err).toBeInstanceOf(ChromiumLaunchError);
+    expect(err.message).toBe((err.cause as Error).message);
+    expect(err.message).toContain('timed out');
   });
 
   it('交给 puppeteer 之后启动失败（带沙箱、沙箱不可用）：抛 ChromiumLaunchError，消息是 puppeteer 的原话，不在系统临时目录留下用户数据目录', async () => {

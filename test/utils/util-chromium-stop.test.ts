@@ -666,7 +666,7 @@ createReadStream('', { fd: 3 }).on('data', chunk => {
 
     const err = await within(failed, 5000);
     expect(err).toBeInstanceOf(ChromiumLaunchError);
-    expect(err.message).toBe('浏览器启动后随即退出，没有打开第一个页面');
+    expect(err.message).toBe('浏览器启动后随即退出，没有打开第一个页面；浏览器进程已退出（信号 SIGKILL）');
     expect(readdirSync(profiles)).toEqual([]);
   }, 15_000);
 
