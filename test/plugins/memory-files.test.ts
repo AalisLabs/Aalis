@@ -569,6 +569,11 @@ describe('消息文件', () => {
     await expect(mem.getFullHistory('s')).rejects.toThrow(named);
     await expect(mem.getMessagesBySessionRange('s', 0, 9999)).rejects.toThrow(named);
     await expect(mem.replaceMessageAt('s', 1000, '新', {})).rejects.toThrow(named);
+    // 几个会话一起搜时同样报错，不当作那个会话里没有；只搜别的会话照常
+    await mem.saveMessage('t', msg('m1', 1000));
+    const search = (sessionIds: string[]) => mem.searchMessages({ sessionIds, text: 'm', limit: 9 });
+    await expect(search(['s', 't'])).rejects.toThrow(named);
+    expect(await search(['t'])).toMatchObject([{ sessionId: 't', message: { content: 'm1' } }]);
     expect(contents(await mem.getHistory('s'))).toEqual(['m0']);
     expect(await mem.countHistory('s')).toBe(1);
   });

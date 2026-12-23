@@ -3,6 +3,7 @@ import {
   type HistoryEntry,
   last,
   type MemoryService,
+  type MessageSearchQuery,
   type MetadataEntry,
   type MetadataOp,
   memory,
@@ -10,6 +11,7 @@ import {
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
   replaceLiteral,
+  searchMatcher,
   storedEntries,
   storedMessage,
   storedValue,
@@ -37,6 +39,12 @@ function lowerBound(history: StoredEntry[], timestamp: number, exclusive = false
     else hi = mid;
   }
   return lo;
+}
+
+/** 几个会话的消息合起来最近的 limit 条，按时间升序，同毫秒按写入序 */
+function newest(found: { sessionId: string; entry: StoredEntry }[], limit: number): RecentMessageRecord[] {
+  found.sort(({ entry: a }, { entry: b }) => a.message.timestamp - b.message.timestamp || a.order - b.order);
+  return structuredClone(last(found, limit).map(({ sessionId, entry }) => ({ sessionId, message: entry.message })));
 }
 
 class InMemoryFallbackService implements MemoryService {
@@ -197,8 +205,20 @@ class InMemoryFallbackService implements MemoryService {
         all.push({ sessionId, entry });
       }
     }
-    all.sort(({ entry: a }, { entry: b }) => a.message.timestamp - b.message.timestamp || a.order - b.order);
-    return structuredClone(last(all, limit).map(({ sessionId, entry }) => ({ sessionId, message: entry.message })));
+    return newest(all, limit);
+  }
+
+  async searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]> {
+    const { sessionIds, sinceTs = -Infinity, untilTs = Infinity, limit } = query;
+    const matches = searchMatcher(query);
+    const found = [...new Set(sessionIds)].flatMap(sessionId => {
+      const history = this.sessions.get(sessionId) ?? [];
+      return history
+        .slice(lowerBound(history, sinceTs), lowerBound(history, untilTs, true))
+        .filter(({ message }) => matches(message))
+        .map(entry => ({ sessionId, entry }));
+    });
+    return newest(found, limit);
   }
 
   // ----- 结构化元数据存储 -----

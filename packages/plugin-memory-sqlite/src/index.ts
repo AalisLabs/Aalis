@@ -4,9 +4,11 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import {
   type ArchiveVerifier,
   type HistoryEntry,
+  inJson,
   isRecord,
   isStoredMessage,
   type MemoryService,
+  type MessageSearchQuery,
   type MetadataEntry,
   type MetadataOp,
   memory,
@@ -14,6 +16,7 @@ import {
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
   replaceLiteral,
+  searchMatcher,
   storedEntries,
   storedMessage,
   storedValue,
@@ -23,7 +26,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 /** 配置的 path 归一为 storage URI；留空按实例派生：主实例 data:/aalis.db，`name:b` 实例 data:/aalis-b.db */
@@ -334,6 +337,49 @@ export class SQLiteMemoryService implements MemoryService {
     }
     sql += ' ORDER BY timestamp DESC, id DESC LIMIT ?';
     const rows = this.db.prepare(sql).all(...params, Math.min(query.limit, this.crossSessionMaxLimit)) as Array<
+      Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { sessionId: string }
+    >;
+    return rows.reverse().map(row => ({ sessionId: row.sessionId, message: SQLiteMemoryService.rowToMessage(row) }));
+  }
+
+  async searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]> {
+    const { text, roles, speaker, sinceTs = -Infinity, untilTs = Infinity } = query;
+    const matches = searchMatcher(query);
+    const columns = MESSAGE_COLUMNS.split(', ');
+    this.db.function('message_matches', { varargs: true }, (...values) => {
+      const row = Object.fromEntries(columns.map((column, i) => [column, values[i]]));
+      return Number(
+        matches(SQLiteMemoryService.rowToMessage(row as Parameters<typeof SQLiteMemoryService.rowToMessage>[0])),
+      );
+    });
+    // 先在库里粗筛，过了的才由 message_matches 认：它要把一行整个解析出来。CASE 定住这个先后，用 AND 连着时谁先算由 SQLite 定
+    let rough = 'TRUE';
+    const params: SQLInputValue[] = [JSON.stringify(query.sessionIds), sinceTs, untilTs, ...CONTROL_KINDS];
+    if (roles) {
+      rough += ' AND role IN (SELECT value FROM json_each(?))';
+      params.push(JSON.stringify(roles));
+    }
+    if (speaker !== undefined) {
+      rough += ` AND (json_extract(metadata, '$.${WellKnownMetadataKeys.UserId}') = ?
+                 OR instr(json_extract(metadata, '$.${WellKnownMetadataKeys.SenderLabel}'), ?) > 0)`;
+      params.push(speaker, speaker);
+    }
+    if (text !== undefined) {
+      // instr 按字面找；lower 只改英文字母。可见正文同 visibleText，工具调用的参数是串在 JSON 里的 JSON 串，取出来按各种写法找
+      rough += ` AND (instr(lower(coalesce(json_extract(metadata, '$.${WellKnownMetadataKeys.VisibleContent}'), content)), lower(?)) > 0
+                 OR EXISTS (SELECT 1 FROM json_each(toolCalls) AS call, json_each(?) AS form
+                            WHERE instr(lower(json_extract(call.value, '$.function.arguments')), lower(form.value)) > 0))`;
+      params.push(text, JSON.stringify(inJson(text)));
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT sessionId, ${MESSAGE_COLUMNS}
+         FROM messages
+         WHERE sessionId IN (SELECT value FROM json_each(?)) AND timestamp BETWEEN ? AND ? AND ${SAID}
+           AND CASE WHEN ${rough} THEN message_matches(${MESSAGE_COLUMNS}) END
+         ORDER BY timestamp DESC, id DESC LIMIT ?`,
+      )
+      .all(...params, sqlLimit(query.limit)) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { sessionId: string }
     >;
     return rows.reverse().map(row => ({ sessionId: row.sessionId, message: SQLiteMemoryService.rowToMessage(row) }));

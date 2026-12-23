@@ -1,14 +1,18 @@
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import {
   type ArchiveVerifier,
+  escapeRegExp,
   type HistoryEntry,
+  inJson,
   type MemoryService,
+  type MessageSearchQuery,
   type MetadataEntry,
   type MetadataOp,
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
   replaceLiteral,
+  searchMatcher,
   storedMessage,
   storedValue,
 } from '@aalis/api-memory';
@@ -27,8 +31,8 @@ import {
 } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
-import { type Collection, type Db, type FindCursor, MongoClient } from 'mongodb';
+import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { type Collection, type Db, type FindCursor, MongoClient, type ObjectId } from 'mongodb';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -135,6 +139,9 @@ async function limited<T>(cursor: FindCursor<T>, limit: number): Promise<T[]> {
 
 /** 对话消息：kind 不属于 CONTROL_KINDS（没有 kind 的也算，$nin 不排除缺这个字段的文档） */
 const SAID = { kind: { $nin: [...CONTROL_KINDS] } };
+
+/** searchMessages 一次取这么多条来认 */
+const SEARCH_BATCH = 500;
 
 /** @internal 只为测试导出：以替身集合直接构造（经 apply 会连真实的 mongod），不是公开 API */
 /** 元数据条目的 data 读得出：是对象（不是 null、数组与别的值） */
@@ -301,6 +308,56 @@ export class MongoMemoryService implements MemoryService {
     }));
   }
 
+  async searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]> {
+    const { text, roles, speaker, sinceTs = -Infinity, untilTs = Infinity, limit } = query;
+    const all: Record<string, unknown>[] = [
+      { sessionId: { $in: query.sessionIds }, timestamp: { $gte: sinceTs, $lte: untilTs }, ...SAID },
+    ];
+    if (roles) all.push({ role: { $in: roles } });
+    if (speaker !== undefined) {
+      const label = { $regex: escapeRegExp(speaker) };
+      all.push({
+        $or: [
+          { [`metadata.${WellKnownMetadataKeys.UserId}`]: speaker },
+          { [`metadata.${WellKnownMetadataKeys.SenderLabel}`]: label },
+        ],
+      });
+    }
+    if (text !== undefined) {
+      const having = (written: string) => ({ $regex: escapeRegExp(written), $options: 'i' });
+      // 可见正文同 visibleText
+      const visible = `metadata.${WellKnownMetadataKeys.VisibleContent}`;
+      all.push({
+        $or: [
+          { [visible]: having(text) },
+          { [visible]: null, content: having(text) },
+          ...inJson(text).map(written => ({ 'toolCalls.function.arguments': having(written) })),
+        ],
+      });
+    }
+    // 先在库里粗筛、只排编号（服务端的内存排序有上限，全文一起排会超；timestamp 是排序键，投影里要留着），再从新到旧一批批取来认，
+    // 够 limit 条就停。_id 次键：同毫秒的按写入序
+    const newestFirst = { timestamp: -1, _id: -1 } as const;
+    const hits = await this.collection
+      .find({ $and: all })
+      .sort(newestFirst)
+      .project<{ _id: ObjectId }>({ _id: 1, timestamp: 1 })
+      .toArray();
+    const matches = searchMatcher(query);
+    const found: RecentMessageRecord[] = [];
+    for (let i = 0; i < hits.length && found.length < limit; i += SEARCH_BATCH) {
+      const ids = hits.slice(i, i + SEARCH_BATCH).map(({ _id }) => _id);
+      for (const doc of await this.collection
+        .find({ _id: { $in: ids } })
+        .sort(newestFirst)
+        .toArray()) {
+        const message = this.docToMessage(doc);
+        if (matches(message)) found.push({ sessionId: doc.sessionId, message });
+      }
+    }
+    return found.slice(0, limit).reverse();
+  }
+
   async archiveSpan(
     sessionId: string,
     { count, keep }: { count: number; keep: readonly number[] },
@@ -406,9 +463,7 @@ export class MongoMemoryService implements MemoryService {
     const [from, to] = storedValue([oldText, newText]);
     // 找到最近含 oldText 的消息
     const docs = await limited(
-      this.collection
-        .find({ sessionId, content: { $regex: from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') } })
-        .sort({ timestamp: -1 }),
+      this.collection.find({ sessionId, content: { $regex: escapeRegExp(from) } }).sort({ timestamp: -1 }),
       recentLimit,
     );
     if (docs.length === 0) return 0;

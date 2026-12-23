@@ -22,6 +22,7 @@ interface MemoryService {
   countHistory(sessionId: string): Promise<number>;
   getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Promise<Message[]>;
   getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
+  searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]>;
 
   saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void>;
   getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined>;
@@ -42,6 +43,16 @@ interface MemoryService {
 }
 
 interface HistoryEntry { message: Message; archived: boolean }
+interface MessageSearchQuery {
+  sessionIds: readonly string[];
+  text?: string;
+  roles?: ReadonlyArray<Message['role']>;
+  speaker?: string;
+  sinceTs?: number;
+  untilTs?: number;
+  accept?: (message: Message) => boolean;
+  limit: number;
+}
 type MetadataOp =
   | { op: 'put'; namespace: string; key: string; data: Record<string, unknown>; updatedAt?: number }
   | { op: 'del'; namespace: string; key: string };
@@ -57,10 +68,15 @@ type MetadataOp =
   - `updateMessageContent` 按字面替换，匹配串为空时在首尾和 Unicode 码点之间插入，不拆开代理对。改写已有消息的 `replaceMessageAt`（正文与元数据）、`updateMessageContent`（要换的与换成的文字）照同一规则存。单个值的规则是导出的 `storedValue(value)`，交出的是拷贝，不可序列化的（循环引用、BigInt）抛错。
   - 元数据的 `data`（`saveMetadata`、`commitMetadata`）照 `storedValue` 的规则存，四家读回的一样；有不可序列化的值时抛错，`commitMetadata` 整批不生效。
 
-- **带条数的读法**（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（跨会话查询照样收窄到后端配置的上限）。
+- **带条数的读法**（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions`、`searchMessages` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（`getRecentMessagesAcrossSessions` 照样收窄到后端配置的上限）。
 - **`getHistory`**：最近 `limit` 条活跃（未归档）对话消息，按时间升序（同毫秒按写入序）。条数只数对话消息：schema-message 的 `CONTROL_KINDS`（回合记录、压缩分隔线这类事件标记）不发给模型，不占条数。读出的是第 `limit + 1` 新的那条对话消息之后的全部活跃消息，夹在其间的标记一并带回；对话消息不超过 `limit` 条时是全部活跃消息。
 - **`countHistory`**：活跃对话消息的条数，与 `getHistory` 按条数读同一口径（`getHistory(sessionId, Infinity)` 里不属于 `CONTROL_KINDS` 的条数）。
 - **`getFullHistory`**：含已归档的完整历史，给界面画：最近 `limit` 条，事件标记也占条数。
+- **`searchMessages`**：按字、按人、按时间搜消息，给了的几项都要对上；含归档的，不含事件标记，取最近 `limit` 条，按时间升序交回，同毫秒的先后每次一样（接着往前取的一方靠它不重不漏），同一会话里按写入序。只在 `sessionIds` 里搜（空数组时什么都搜不到），能搜哪些会话由调用方先定。没有索引，每次现扫一遍，这些会话里的记录越多越慢；SQLite 是同步的，扫的时候宿主停着。
+  - `text`（不是空串，调用方保证）按字面找，只有英文字母不分大小写，找可见正文（`visibleText`）与工具调用的参数。整个落在发送者前缀（元数据的 `SenderLabel`）里的不算，不然搜一个人的名字时他说的每一句都算。参数存的是模型给的 JSON 串，按 `text` 写进 JSON 串的样子找：引号、反斜杠、换行转义过，非 ASCII 的字与 `&`、`<`、`>` 照写的与写成 `\uXXXX` 的都算（导出的 `inJson(text)` 给出这几种写法），不从一个转义序列的中间算起（`\nowner` 里没有 `now`）。导出的 `textFinder(text, skip?)` 交回头一处在哪。
+  - `speaker` 只要这个账号的人说的：元数据的 `UserId` 是它，或发送者标签写着它（从别的平台往房间里说的，两者不同）；带来源的（`isPersonSpeech` 不认的）不是谁说的，不算。`roles` 只要这些角色的。`sinceTs`、`untilTs` 两头都含。
+  - `accept` 是调用方另加的判断：对得上别的几项的再问它，不认的不占 `limit`。
+  - 会话与时间之外的几项，各家后端都由导出的 `searchMatcher(query)` 定。经查询语言筛的后端先在库里粗筛，只许多给、不许漏，再逐条过它；要找的字写进别的引擎的正则时用导出的 `escapeRegExp(text)` 转义。
 - **`archiveSpan`**：把最早的 `count` 条活跃消息（顺序与 `getHistory` 相同：时间，同毫秒按写入序）标为归档，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。`count` 与 `keep` 按位置数，事件标记也占位置（与按条数读不同），即 `getHistory(sessionId, Infinity)` 里的位置。
   - `count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。`keep` 里落在这一段之外的下标不起作用，重复的下标与一个相同。
   - 位置按后端选中的活跃历史算。调用方依赖先前的快照时，传入同步的 `verify`。后端在写入前把选中的这一段交给它核对，包含 `keep` 的位置。核对抛错时后端不归档，原样抛出。之后追加的新消息在这一段之外，不受影响。
@@ -123,7 +139,7 @@ type CopyMemoryResult =
 
 ## 跨会话取料的范围
 
-读别的会话的东西（跨会话历史的被动注入与 `recent_messages`、向量记忆的被动召回与 `memory_recall` 的命中、关系图的注入、工具与查看指令、读会话历史的工具、按消息 id 取消息）只有一条规则，在会话管理（[api-session-manager](./api-session-manager.md#对别的会话做事) 的 `canAccess`，消费方经 `accessOf` 按读调）：给出在不在范围内与被动的取法能不能取（同一棵会话树与同一个场所的在范围内）；「能读到的会话」（`readScope`）与「自动带进来的会话」（`passiveScope`）是 [plugin-session-manager](../plugins/plugin-session-manager.md#配置) 的按会话字段，各是一组「平台:类型」，缺省都是全部，只有 owner 能改。三种被动注入只取被动的取法能取的（同一棵会话树里的，与当前会话的「自动带进来的会话」勾了的；缺省全部，含别人的私聊与 owner 在网页、终端上的会话；关系图的注入按每个事件、实体与关系的证据记的来源会话判，见 [plugin-user-relation](../plugins/user-relation.md)）；`recent_messages`、`memory_recall` 与关系图的工具由参数 `sessions` 写明搜哪些会话，不写按在范围内的，关系图的查看指令只取范围内的、全图只给 owner；点名的会话与读会话历史、按消息 id 取消息的工具一样，把判定交给权限守卫，按它定门槛。用不用某种取法各有按会话的开关：跨会话历史的被动注入是 [plugin-memory-history](../plugins/plugin-memory-history.md) 的 `injectEnabled`，向量记忆的跨会话召回是 [plugin-memory-vector](../plugins/plugin-memory-vector.md) 的 `crossSessionRecall`（关着只召回本会话树），关系图的注入是 [plugin-user-relation](../plugins/user-relation.md) 的 `agentInjection`，工具按工具分组。
+读别的会话的东西（跨会话历史的被动注入与 `recent_messages`、搜原话的 `session_search_messages`、向量记忆的被动召回与 `memory_recall` 的命中、关系图的注入、工具与查看指令、读会话历史的工具、按消息 id 取消息）只有一条规则，在会话管理（[api-session-manager](./api-session-manager.md#对别的会话做事) 的 `canAccess`，消费方经 `accessOf` 按读调）：给出在不在范围内与被动的取法能不能取（同一棵会话树与同一个场所的在范围内）；「能读到的会话」（`readScope`）与「自动带进来的会话」（`passiveScope`）是 [plugin-session-manager](../plugins/plugin-session-manager.md#配置) 的按会话字段，各是一组「平台:类型」，缺省都是全部，只有 owner 能改。三种被动注入只取被动的取法能取的（同一棵会话树里的，与当前会话的「自动带进来的会话」勾了的；缺省全部，含别人的私聊与 owner 在网页、终端上的会话；关系图的注入按每个事件、实体与关系的证据记的来源会话判，见 [plugin-user-relation](../plugins/user-relation.md)）；`recent_messages`、`session_search_messages`、`memory_recall` 与关系图的工具由参数 `sessions` 写明搜哪些会话，不写按在范围内的，关系图的查看指令只取范围内的、全图只给 owner；点名的会话与读会话历史、按消息 id 取消息的工具一样，把判定交给权限守卫，按它定门槛。用不用某种取法各有按会话的开关：跨会话历史的被动注入是 [plugin-memory-history](../plugins/plugin-memory-history.md) 的 `injectEnabled`，向量记忆的跨会话召回是 [plugin-memory-vector](../plugins/plugin-memory-vector.md) 的 `crossSessionRecall`（关着只召回本会话树），关系图的注入是 [plugin-user-relation](../plugins/user-relation.md) 的 `agentInjection`，工具按工具分组。
 
 这些开关与字段都标 `onInvalid: 'error'`：某一层填错的值原样交给插件，插件按最窄处理（开关按关着），不回落到更宽的层。后装的记忆插件按它自己的作者默认取，已经设好的收窄管不到它，要另外设。
 

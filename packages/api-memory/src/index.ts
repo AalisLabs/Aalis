@@ -4,7 +4,14 @@ import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 
 import type { HookContextMap } from '@aalis/api-hooks'; // 也是 declaration merging 的锚点（下方 HookContextMap 增强）
 import { defineService, type Logger } from '@aalis/core';
 import { isTextRef, type TextRef } from '@aalis/schema-i18n';
-import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import {
+  CONTROL_KINDS,
+  isPersonSpeech,
+  type Message,
+  stripSenderPrefix,
+  type ToolCall,
+  WellKnownMetadataKeys,
+} from '@aalis/schema-message';
 
 /** 优先使用消息的可见正文，避免把结构化回复的外层字段当作正文。 */
 export function visibleText(m: Message): string {
@@ -37,6 +44,99 @@ export interface RecentMessagesAcrossSessionsQuery {
    * 典型用法：`excludeKinds: ['event-marker', 'cross-session-delegation']` 屏蔽控制类与委派类。
    */
   excludeKinds?: string[];
+}
+
+/** 按字、按人、按时间搜消息（searchMessages）：给了的几项都要对上 */
+export interface MessageSearchQuery {
+  /** 只在这些会话里搜，空数组时什么都搜不到 */
+  sessionIds: readonly string[];
+  /** 含这段文字（不是空串，调用方保证），怎样算含见 {@link textFinder} */
+  text?: string;
+  /** 只要这些角色的消息 */
+  roles?: ReadonlyArray<Message['role']>;
+  /**
+   * 只要这个账号的人说的（isPersonSpeech）：元数据的 UserId 是它，或发送者标签写着它。两者不同的是从别的平台往房间里说的：标签写他在
+   * 房间那个平台的账号
+   */
+  speaker?: string;
+  /** 时间戳（毫秒）的下界与上界，两头都含 */
+  sinceTs?: number;
+  untilTs?: number;
+  /** 调用方另加的判断：对得上别的几项的再问它，交回 false 的不算，不占 limit */
+  accept?: (message: Message) => boolean;
+  /** 多于这么多条时取最近的，照带条数的读法 */
+  limit: number;
+}
+
+/** 正则里的记号转义成它们自己：交给别的正则引擎时用它，RegExp 的 source 会把行分隔符改写成 \u2028，PCRE 不认 */
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 按字面找 text 的正则写法，只有英文字母不分大小写（i 标志还会认全角字母、带变音符的字母等）；带 u 标志用，半个代理对对不上整个的 */
+const literal = (text: string) => escapeRegExp(text).replace(/[a-z]/gi, c => `[${c.toLowerCase()}${c.toUpperCase()}]`);
+
+/**
+ * 接在 (要找的字) 后面：它的开头不在 JSON 串的一个转义序列中间（\n 的 n、\u8bed 的几位）。连着的反斜杠两个两个成对，单出来的那个
+ * 起一个转义序列。写在后面是对上了字才往前看，长的参数里找不到时不变慢
+ */
+const NOT_INSIDE_ESCAPE = String.raw`(?<!(?<!\\)(?:\\\\)*\\(?:u[\da-fA-F]{0,3})?\1)`;
+
+/**
+ * text 在 JSON 串里的几种写法（不含两头的引号）：非 ASCII 的字有的照写、有的写成 \uXXXX；& < > 与两个行分隔符也有的写成 \uXXXX
+ * （Go 的缺省写法）
+ */
+export function inJson(text: string): string[] {
+  const coded = (written: string, chars: RegExp) =>
+    written.replace(chars, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const plain = JSON.stringify(text).slice(1, -1);
+  const forms = [plain, coded(plain, /[&<>\u2028\u2029]/g)];
+  return [...new Set([...forms, ...forms.map(form => coded(form, /[^\x20-\x7e]/g))])];
+}
+
+/**
+ * 在一条消息里找 text（不是空串）的头一处，没有时回 undefined。按字面找连着的一段，只有英文字母不分大小写。先找可见正文
+ * （{@link visibleText}），整个落在发送者前缀里的不算：不然搜一个人的名字时他说的每一句都算。再找工具调用的参数，skip 认的调用
+ * 除外：参数存的是模型给的 JSON 串，按 {@link inJson} 的写法找，不从一个转义序列的中间算起（\nowner 里没有 now）。交回的 at 是在
+ * 正文或那次调用（call）的参数里的第几个字
+ */
+export function textFinder(text: string, skip?: (call: ToolCall) => boolean) {
+  const said = new RegExp(literal(text), 'u');
+  const passed = new RegExp(`(${inJson(text).map(literal).join('|')})${NOT_INSIDE_ESCAPE}`, 'u');
+  return (message: Message): { at: number; call?: ToolCall } | undefined => {
+    const visible = visibleText(message);
+    const label = message.metadata?.[WellKnownMetadataKeys.SenderLabel];
+    const own = stripSenderPrefix(visible, typeof label === 'string' ? label : undefined);
+    // 命中的末尾要过了前缀：从前缀末尾往前退 text 的长度减 1 起找
+    const from = Math.max(0, visible.length - own.length - text.length + 1);
+    const at = visible.slice(from).search(said);
+    if (at >= 0) return { at: from + at };
+    for (const call of message.toolCalls ?? []) {
+      if (skip?.(call)) continue;
+      const at = call.function.arguments.search(passed);
+      if (at >= 0) return { at, call };
+    }
+  };
+}
+
+/**
+ * 一条消息合不合 query 里会话与时间之外的几项，事件标记不合。各家后端都由它定：经查询语言筛的后端先在库里粗筛（只许多给，不许漏），
+ * 再逐条过它，别另写一份判法
+ */
+export function searchMatcher({ text, roles, speaker, accept }: MessageSearchQuery): (message: Message) => boolean {
+  const find = text === undefined ? undefined : textFinder(text);
+  const saidBy = (message: Message) => {
+    const { [WellKnownMetadataKeys.UserId]: userId, [WellKnownMetadataKeys.SenderLabel]: label } =
+      message.metadata ?? {};
+    return (
+      isPersonSpeech(message) &&
+      (userId === speaker || label === speaker || (typeof label === 'string' && label.endsWith(`(${speaker})`)))
+    );
+  };
+  return message =>
+    !CONTROL_KINDS.includes(message.kind ?? '') &&
+    (!roles || roles.includes(message.role)) &&
+    (speaker === undefined || saidBy(message)) &&
+    (!find || find(message) !== undefined) &&
+    (!accept || accept(message));
 }
 
 /** 跨会话查询结果条目 */
@@ -164,9 +264,9 @@ export function storedMessage(message: Message): Message & { timestamp: number }
 }
 
 /**
- * 带条数的读法（getHistory、getFullHistory 的 limit，getRecentMessagesAcrossSessions 的 query.limit，updateMessageContent
- * 的 recentLimit）一个规则：条数是非负整数或 Infinity（调用方保证），为 0 时返回空（updateMessageContent 一条都不改），
- * 为 Infinity 时返回全部（跨会话查询照样收窄到后端配置的上限）
+ * 带条数的读法（getHistory、getFullHistory 的 limit，getRecentMessagesAcrossSessions、searchMessages 的 query.limit，
+ * updateMessageContent 的 recentLimit）一个规则：条数是非负整数或 Infinity（调用方保证），为 0 时返回空（updateMessageContent 一条都不改），
+ * 为 Infinity 时返回全部（getRecentMessagesAcrossSessions 照样收窄到后端配置的上限）
  */
 export interface MemoryService {
   /**
@@ -237,6 +337,12 @@ export interface MemoryService {
    * - 返回结果中每条带 `sessionId`，调用方可据此区分来源
    */
   getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
+
+  /**
+   * 按字、按人、按时间搜消息：合 query 的对话消息（含归档，不含 CONTROL_KINDS）里最近 limit 条，按时间升序。同毫秒的先后每次
+   * 一样（接着往前取的一方靠它不重不漏），同一会话里按写入序。能搜哪些会话由调用方先定，写进 query.sessionIds
+   */
+  searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]>;
 
   // ═══════════════════════════════════════════════════════════════════════
   // 结构化元数据存储

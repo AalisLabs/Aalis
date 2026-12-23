@@ -21,9 +21,12 @@ type Update = { $set: Record<string, unknown> };
  */
 const stored = <T extends object>(doc: T): T => BSON.deserialize(BSON.serialize(doc, { ignoreUndefined: false })) as T;
 
-/** 文档里 a.b 这样的路径上的值 */
+/** 文档里 a.b 这样的路径上的值；路上是数组的取各元素的值，合成一个数组 */
 const at = (doc: Doc, path: string): unknown =>
-  path.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown> | null | undefined)?.[k], doc);
+  path.split('.').reduce<unknown>((v, k) => {
+    const step = (parent: unknown) => (parent as Record<string, unknown> | null | undefined)?.[k];
+    return Array.isArray(v) ? v.map(step) : step(v);
+  }, doc);
 
 /** 排序与比较用的次序：没有的与 null 最小，其余按 < 比（替身只遇到数与字符串） */
 function order(a: unknown, b: unknown): number {
@@ -32,16 +35,18 @@ function order(a: unknown, b: unknown): number {
 }
 
 /**
- * 替身认得的条件：相等（null 也认没有这个字段的）、$or、$ne、$in、$nin、$gt、$gte、$lt、$lte、$regex；键可以是 a.b 这样的路径。
- * 别的写法抛错，不默默当作满足
+ * 替身认得的条件：相等（null 也认没有这个字段的）、$and、$or、$ne、$in、$nin、$gt、$gte、$lt、$lte、$regex（可带 $options，值是
+ * 数组时有一个元素合就算；写了 \u 的抛错，服务端的正则不认它）；键可以是 a.b 这样的路径。别的写法抛错，不默默当作满足
  */
 function matches(doc: Doc, filter: Filter): boolean {
   return Object.entries(filter).every(([key, cond]) => {
+    if (key === '$and') return (cond as Filter[]).every(branch => matches(doc, branch));
     if (key === '$or') return (cond as Filter[]).some(branch => matches(doc, branch));
     const value = at(doc, key);
     if (cond === null) return value == null;
     if (typeof cond !== 'object' || Array.isArray(cond)) return value === cond;
-    return Object.entries(cond).every(([op, arg]) => {
+    const { $options, ...ops } = cond as Record<string, unknown>;
+    return Object.entries(ops).every(([op, arg]) => {
       const has = value !== undefined && value !== null;
       if (op === '$ne') return arg === null ? has : value !== arg;
       if (op === '$in') return (arg as unknown[]).some(a => (a === null ? !has : value === a));
@@ -50,7 +55,11 @@ function matches(doc: Doc, filter: Filter): boolean {
       if (op === '$gte') return has && order(value, arg) >= 0;
       if (op === '$lt') return has && order(value, arg) < 0;
       if (op === '$lte') return has && order(value, arg) <= 0;
-      if (op === '$regex') return typeof value === 'string' && new RegExp(arg as string).test(value);
+      if (op === '$regex') {
+        if (/(?<!\\)(?:\\\\)*\\u/.test(arg as string)) throw new Error('Regular expression is invalid: \\u');
+        const pattern = new RegExp(arg as string, $options as string | undefined);
+        return [value].flat().some(v => typeof v === 'string' && pattern.test(v));
+      }
       throw new Error(`替身不认 ${op}`);
     });
   });

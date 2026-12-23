@@ -8,11 +8,13 @@ import {
   isStoredMessage,
   last,
   type MemoryService,
+  type MessageSearchQuery,
   type MetadataOp,
   memory,
   queryLimit,
   type RecentMessagesAcrossSessionsQuery,
   replaceLiteral,
+  searchMatcher,
   storedEntries,
   storedMessage,
   storedValue,
@@ -952,6 +954,32 @@ class FilesMemoryService implements MemoryService {
         .sort((a, b) => b.message.timestamp - a.message.timestamp)
         .slice(0, limit)
         .reverse();
+    });
+  }
+
+  searchMessages(query: MessageSearchQuery) {
+    return this.track(async () => {
+      const { sessionIds, sinceTs = -Infinity, untilTs = Infinity, limit } = query;
+      const matches = searchMatcher(query);
+      const found: { sessionId: string; message: Stored }[] = [];
+      // 一个个会话搜，不同时打开许多文件；按 id 排，不同会话同毫秒的先后才每次一样
+      for (const sessionId of [...new Set(sessionIds)].sort()) {
+        const messages = await this.queued(sessionId, async session => {
+          // 两个文件各从末尾往前找够 limit 条就停，同 updateMessageContent
+          const scan = async (index: LineIndex) => {
+            const range = { from: index.search(sinceTs), chunk: SCAN_CHUNK, limit };
+            const hits = await scanBack(index, range, matches, row => !row.control && row.ts <= untilTs);
+            return hits.map(({ message }) => message).reverse();
+          };
+          const archived = await scan(await this.archive(sessionId, session));
+          return merge(archived, await scan(await this.active(sessionId, session)), m => m.timestamp);
+        });
+        found.push(...last(messages, limit).map(message => ({ sessionId, message })));
+      }
+      return last(
+        found.sort((a, b) => a.message.timestamp - b.message.timestamp),
+        limit,
+      );
     });
   }
 

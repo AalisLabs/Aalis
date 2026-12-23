@@ -30,7 +30,7 @@ archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] },
 
 `getHistory` 的语义由参考实现确立：只返回 `archived=0` 的消息，按 `timestamp, id` 升序输出；默认 `limit=50`。条数只数对话消息：schema-message 的 `CONTROL_KINDS`（回合记录、压缩分隔线这类事件标记）不占条数，读出的是第 `limit + 1` 新的那条对话消息之后的全部活跃消息，夹在其间的标记一并带回，对话消息不超过 `limit` 条时是全部活跃消息。`countHistory` 同一口径。
 
-带条数的读法（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（跨会话查询照样收窄到 `crossSessionMaxLimit`）。MongoDB 的 `limit(0)` 表示不限条数、SQLite 的 `LIMIT` 绑不了 `Infinity`，自写后端透传条数之前要先处理这两个值。
+带条数的读法（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions`、`searchMessages` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（`getRecentMessagesAcrossSessions` 照样收窄到 `crossSessionMaxLimit`）。MongoDB 的 `limit(0)` 表示不限条数、SQLite 的 `LIMIT` 绑不了 `Infinity`，自写后端透传条数之前要先处理这两个值。
 
 `archiveSpan` 按与 `getHistory` 相同的顺序（时间，同毫秒按写入序）把最早的 `count` 条活跃消息标为 `archived`，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里，不做物理删除；`count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档，大于活跃条数时这一段就是全部活跃消息，`keep` 里落在段外的下标不起作用、重复的与一个相同。位置按调用这一刻的活跃历史算，之后追加的新消息在段外。给了 `verify` 的，后端选定这一段之后、归档之前把选定的各条同步交给它，它抛错就一条都不归档；核对与归档用同一组记录。原子性按后端分档：sqlite 与 inmemory 全成或全不成，mongodb 是一次 `updateMany`、不是事务。
 
@@ -49,6 +49,9 @@ getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number): Prom
 getRecentMessagesAcrossSessions(
   query: RecentMessagesAcrossSessionsQuery,
 ): Promise<RecentMessageRecord[]>;
+
+// 按字、按人、按时间搜原话：只在 query.sessionIds 里搜，含归档，取最近 limit 条、升序交回
+searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]>;
 
 // 结构化元数据（namespace 隔离，(namespace,key) 唯一）—— 摘要等场景的旁路存储
 saveMetadata(namespace, key, data): Promise<void>;
@@ -136,11 +139,20 @@ DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs
 ### 可编译最小骨架
 
 ```ts
-import { last, memory, replaceLiteral, storedEntries, storedMessage, storedValue } from '@aalis/api-memory';
+import {
+  last,
+  memory,
+  replaceLiteral,
+  searchMatcher,
+  storedEntries,
+  storedMessage,
+  storedValue,
+} from '@aalis/api-memory';
 import type {
   ArchiveVerifier,
   HistoryEntry,
   MemoryService,
+  MessageSearchQuery,
   MetadataEntry,
   MetadataOp,
   RecentMessageRecord,
@@ -233,6 +245,17 @@ class MyMemoryService implements MemoryService {
         ({ message: m }) =>
           m.timestamp >= sinceTs && roles.includes(m.role) && !(m.kind !== undefined && excludeKinds.includes(m.kind)),
       )
+      .sort((a, b) => a.message.timestamp - b.message.timestamp);
+    return structuredClone(last(found, limit));
+  }
+  async searchMessages(query: MessageSearchQuery): Promise<RecentMessageRecord[]> {
+    const { sessionIds, sinceTs = -Infinity, untilTs = Infinity, limit } = query;
+    // 会话与时间之外的几项由契约包的 searchMatcher 判。会话按 id 排，不同会话同毫秒的先后才每次一样
+    const matches = searchMatcher(query);
+    const found = [...new Set(sessionIds)]
+      .sort()
+      .flatMap(sessionId => this.entries(sessionId).map(({ message }) => ({ sessionId, message })))
+      .filter(({ message: m }) => m.timestamp >= sinceTs && m.timestamp <= untilTs && matches(m))
       .sort((a, b) => a.message.timestamp - b.message.timestamp);
     return structuredClone(last(found, limit));
   }
@@ -358,7 +381,7 @@ export default definePlugin({
 
 ## 6. 能力 / 风险 → 影响
 
-- **本服务不做 authority 鉴权**。memory 是内部基础设施服务，调用方拿到引用即可读写任意 `sessionId` 的全部消息；没有门槛分级，也没有逐调用确认。跨会话隔离完全依赖调用方传入正确的 `sessionId`，以及 `getRecentMessagesAcrossSessions` 的 `excludeSessionIds` 过滤。**provider 不得自行添加额外鉴权门**，否则会破坏 agent 流水线。authority 模型见 `docs/plugins/plugin-authority.md` 与 `docs/concepts/security-model.md`。
+- **本服务不做 authority 鉴权**。memory 是内部基础设施服务，调用方拿到引用即可读写任意 `sessionId` 的全部消息；没有门槛分级，也没有逐调用确认。跨会话隔离完全依赖调用方传入正确的 `sessionId`，以及 `getRecentMessagesAcrossSessions` 的 `excludeSessionIds`、`searchMessages` 的 `sessionIds` 过滤。**provider 不得自行添加额外鉴权门**，否则会破坏 agent 流水线。authority 模型见 `docs/plugins/plugin-authority.md` 与 `docs/concepts/security-model.md`。
 - **持久化要走 storage 契约**。sqlite 后端不直接拼接文件系统路径，而是用 `caps.storage.use.resolveLocalPath(uri, 'write')` 解析 `'<root>:/path'`（默认 `data:/aalis.db`）。storage 不是沙箱（见 `docs/concepts/storage-uri-grammar.md`），但通过它可以拿到框架统一的根隔离与路径解析；自写 provider 落盘时应沿用这种方式，而不是裸用 `fs`。
 - **删除与改写要广播**。实现 `deleteMessagesByTimestamps` 的 provider，删除后下游（向量库、前端）靠 `memory:messages-deleted` / `history:changed` 事件同步；`updateMessageContent`、`replaceMessageAt` 改写之后靠 `memory:messages-rewritten`；把消息按原来的时间写进历史之后靠 `memory:messages-inserted`。emit 事件是**动手的消费方**（删除是 checkpoint，改写是 message-archive 与 media，插入是 checkpoint 与 message-archive）的责任，不是 memory 服务自身。
 - **PII 注意**。消息原文（含用户昵称、平台 ID 等）会原样落库。示例代码一律用占位符，不要在 configSchema、默认值或日志里硬编码真实账号信息。
