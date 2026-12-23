@@ -86,7 +86,8 @@ class Session {
 interface Job {
   session: Session;
   timestamp: number;
-  rewrite?: { key: string; insert: boolean; saved?: Promise<boolean> };
+  /** 重做记录，saved 交回写进没有。随这一笔做完或撤销删掉 */
+  rewrite?: { key: string; insert: boolean; saved: Promise<boolean> };
   /** 失败留着的，这次运行里已经再试过 */
   retried?: boolean;
   controller?: AbortController;
@@ -163,7 +164,10 @@ export function createProgress(deps: ProgressDeps) {
   }
   signal.addEventListener('abort', () => wake?.(), { once: true });
 
-  async function removeRewrite(rewrite: NonNullable<Job['rewrite']>) {
+  async function removeRewrite(job: Job) {
+    const { rewrite } = job;
+    if (!rewrite) return;
+    job.rewrite = undefined;
     await rewrite.saved;
     try {
       await mem.deleteMetadata(REWRITES, rewrite.key);
@@ -181,15 +185,23 @@ export function createProgress(deps: ProgressDeps) {
     advance(s);
   }
 
-  // 失败的留下重做记录，下次启动照它补。另留一项在 jobs 里，清理时连记录一起撤掉。记录写不进时不算落定，照旧挡住进度。
+  // 重做记录上次没写进的再写一次。当场接在上次后面，随后来删的等得到它
+  function rerecord({ session: s, timestamp, rewrite }: Job) {
+    if (!rewrite) return;
+    const { key, insert, saved } = rewrite;
+    rewrite.saved = saved.then(ok => ok || saveRewrite(s, timestamp, insert, key).saved);
+    return rewrite.saved;
+  }
+
+  // 失败的留下重做记录，下次启动照它补。另留一项在 jobs 里，清理时连记录一起撤掉。记录写不进时，平常收录的不算落定，照旧挡住
+  // 进度；改写的挡不住，这时与停下时各再写一次。
   // 又有收录成功之后再试仍失败的，是这一条自己的问题，这次运行里不再试。
   async function keep({ session: s, timestamp, rewrite, retried }: Job) {
     const job: Job = { session: s, timestamp, rewrite: rewrite ?? saveRewrite(s, timestamp, true) };
     jobs.add(job);
-    if (!rewrite) {
-      if (await job.rewrite!.saved) settle(s, timestamp);
-      else job.rewrite = undefined;
-    }
+    if (rewrite) void rerecord(job);
+    else if (await job.rewrite!.saved) settle(s, timestamp);
+    else job.rewrite = undefined;
     if (!retried && jobs.has(job)) failed.add(job);
   }
 
@@ -200,7 +212,7 @@ export function createProgress(deps: ProgressDeps) {
     let active = AbortSignal.any([signal, job.controller.signal]);
     let lost = false;
     try {
-      if (rewrite?.saved) await rewrite.saved;
+      if (rewrite) await rewrite.saved;
       // 重读这一组期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
       let stored: HistoryEntry[];
       do {
@@ -267,7 +279,7 @@ export function createProgress(deps: ProgressDeps) {
       if (!active.aborted) {
         // 不支持按条件删除时不做单点重做，失败的照样越过。
         if (lost && replace) await keep(job);
-        else if (rewrite) await removeRewrite(rewrite);
+        else if (rewrite) await removeRewrite(job);
         else settle(s, timestamp);
       }
     }
@@ -361,7 +373,7 @@ export function createProgress(deps: ProgressDeps) {
         jobs.delete(job);
         if (indexing.get(key) === work) indexing.delete(key);
       }
-      if (job.rewrite) writes.push(removeRewrite(job.rewrite));
+      if (job.rewrite) writes.push(removeRewrite(job));
     }
     drain();
     await Promise.all(writes);
@@ -445,7 +457,11 @@ export function createProgress(deps: ProgressDeps) {
       const { sessionId, timestamp, insert } = data;
       if (signal.aborted) return;
       if (typeof sessionId === 'string' && isTimestamp(timestamp))
-        void enqueue({ session: session(sessionId), timestamp, rewrite: { key, insert: insert === true } });
+        void enqueue({
+          session: session(sessionId),
+          timestamp,
+          rewrite: { key, insert: insert === true, saved: Promise.resolve(true) },
+        });
     }
   }
   const ready = load().catch(err => logger.warn('读向量收录进度或改写位置失败:', err));
@@ -596,8 +612,10 @@ export function createProgress(deps: ProgressDeps) {
       }
     },
     async stop() {
-      const writes = Array.from(jobs, job => (job.writing || deps.signal.aborted) && job.work);
+      const undone = [...jobs];
+      const writes = undone.map(job => (job.writing || deps.signal.aborted) && job.work);
       await Promise.all([...writes, ...Array.from(sessions.values(), s => s.writing)]);
+      await Promise.all(undone.map(rerecord));
     },
   };
 }

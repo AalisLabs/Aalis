@@ -687,6 +687,135 @@ it('失败时重做记录也写不进，这次运行里又写得进了：补收�
   expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 3 });
 });
 
+/** 重做记录写不进（记忆后端的盘满了），交回恢复 */
+function rejectRewrites(mem: MemoryService) {
+  const save = mem.saveMetadata.bind(mem);
+  const spy = vi.spyOn(mem, 'saveMetadata').mockImplementation(async (ns, ...rest) => {
+    if (ns === REWRITES) throw new Error('磁盘已满');
+    return save(ns, ...rest);
+  });
+  return () => spy.mockRestore();
+}
+
+it.each([
+  { fails: '嵌入失败', opts: { reject: (text: string) => text === '改写后' }, left: ['原文'] },
+  { fails: '旧向量删掉之后新的写不进', opts: { fail: true }, left: [] },
+])('改写时$fails、重做记录也写不进：恢复之后停下，下次启动照样补上', async ({ opts: broken, left }) => {
+  const { start, mem, contents } = await setup();
+  const opts = {};
+  const w = await start(opts);
+  await w.live(2, '原文');
+  Object.assign(opts, broken);
+  const recover = rejectRewrites(mem);
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await flush();
+  expect(contents()).toEqual(left);
+  recover();
+  await w.stop();
+  expect(contents()).toEqual(left);
+
+  await start();
+  await flush();
+  expect(contents()).toEqual(['改写后']);
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('改写通知到时重做记录写不进，嵌入失败时已经写得进：当场记下，不等停下；之后补上时一并删掉', async () => {
+  const { start, mem, hold, contents } = await setup();
+  const w = await start();
+  await w.live(2, '原文');
+  const request = hold();
+  vi.spyOn(w.host.services.use.get(embedding)!, 'embed').mockImplementationOnce(async () => {
+    await request.wait();
+    throw new Error('嵌入失败');
+  });
+  const recover = rejectRewrites(mem);
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await flush();
+  recover();
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+  request.release();
+  await flush();
+  expect((await mem.listMetadata(REWRITES)).map(({ data }) => data)).toEqual([{ sessionId, timestamp: 2 }]);
+  await w.live(3, '又收得进了');
+  await flush();
+  expect(contents()).toEqual(['又收得进了', '改写后']);
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('重做记录写进了的改写，嵌入一直失败：停下、重启与再停下都不重写那份记录', async () => {
+  const { start, mem } = await setup();
+  let down = false;
+  const w = await start({ reject: () => down });
+  await w.live(2, '原文');
+  down = true;
+  const save = vi.spyOn(mem, 'saveMetadata');
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await flush();
+  await w.stop();
+  const again = await start({ reject: () => true });
+  await again.stop();
+  expect(save.mock.calls.filter(([ns]) => ns === REWRITES)).toHaveLength(1);
+});
+
+it.each(['在途', '排着'])('%s的改写重做记录没写进：停下时再写一次，下次启动照样补上', async state => {
+  const { start, mem, contents } = await setup();
+  const w = await start({ block: state === '在途' ? '改写后' : '占着' });
+  await w.live(2, '原文');
+  if (state === '排着') await w.live(3, '占着');
+  const recover = rejectRewrites(mem);
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await flush();
+  recover();
+  await w.stop();
+  expect(contents()).toEqual(['原文']);
+
+  await start();
+  await flush();
+  expect(contents()).toContain('改写后');
+  expect(contents()).not.toContain('原文');
+});
+
+it('重做记录没写进的改写在停下期间写完：不再留重做记录', async () => {
+  const { start, mem, hold, contents } = await setup();
+  const writing = hold();
+  const w = await start();
+  await w.live(2, '原文');
+  await w.stop();
+  const slow = await start({ writing });
+  const recover = rejectRewrites(mem);
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await slow.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await writing.entered;
+  recover();
+  const stopped = slow.stop();
+  await flush();
+  writing.release();
+  await stopped;
+  expect(contents()).toEqual(['改写后']);
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
+it('重做记录没写进的改写失败后被回滚：停下时不再记', async () => {
+  const { start, mem } = await setup();
+  let down = false;
+  const w = await start({ reject: () => down });
+  await w.live(2, '原文');
+  down = true;
+  const recover = rejectRewrites(mem);
+  await mem.replaceMessageAt(sessionId, 2, '改写后', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '改写后')] });
+  await flush();
+  recover();
+  await w.rollback(2);
+  await w.stop();
+  expect(await mem.listMetadata(REWRITES)).toEqual([]);
+});
+
 it('先到的改写写进度较慢，后到的正文仍最后落定', async () => {
   const { start, mem, hold, contents } = await setup();
   const w = await start();
