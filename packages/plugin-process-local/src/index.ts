@@ -248,6 +248,7 @@ export class LocalProcessService implements ProcessService {
       detached: isWindows ? opts.detached === true : true,
       // Windows 上宿主没有控制台时，每起一条命令系统会弹一个控制台窗口。显式 detached 的本来就没有，它开的可能是要给人看的窗口（浏览器）
       windowsHide: opts.detached !== true,
+      windowsVerbatimArguments: opts.verbatim === true,
     });
     // 中止管这个子进程的整个进程组：登记了的撤登记时才摘监听（POSIX 等组空，Windows 在退出时），直接子进程先退出、`cmd &` 留下的
     // 后台进程还在时，中止照样整组停（组号要等组空才会被复用，这之前负 pid 只指向这个组；组空到撤登记至多隔一次 sweep，与停机收组
