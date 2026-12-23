@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type App, services } from '../../packages/core/src/index.js';
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/index.js';
+import { ref } from '../fixtures/service-ref.js';
 import { makeService } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -660,5 +662,80 @@ describe('user-relation: 全图读次数', () => {
     // mergeAlias 已级联删除别名节点，mergeNodes 无需再次读图删除。
     expect(reads()).toBeLessThanOrEqual(5);
     expect(await service.getEntity(e2.id), 'alias 必须真的被删掉').toBeUndefined();
+  });
+
+  /** 每个前缀下建 size 个同类实体；模型对共同父实体的回话由 answer 给，别的问法都判否 */
+  async function families(prefixes: string[], size: number, answer: (parentName: string) => object) {
+    const ctx = await makeService();
+    for (const prefix of prefixes)
+      for (let i = 0; i < size; i++)
+        await ctx.service.createEntity({ name: `${prefix}${'甲乙丙丁戊'[i]}`, entityKind: 'work', evidence: [ev()] });
+    const asked: string[] = [];
+    const chat = async ({ messages }: ChatModelRequest) => {
+      const parent = /^候选父实体名：(.+)$/m.exec(String(messages.at(-1)?.content))?.[1];
+      if (!parent) return { content: '[]' };
+      asked.push(parent);
+      return { content: JSON.stringify({ reason: '占位', ...answer(parent) }) };
+    };
+    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    const consolidate = () =>
+      ctx.service.consolidate({
+        autoLink: true,
+        llm: { models: ref([{ contextId: 'stub/c', instance }]), modelRef: {} },
+        lowScoreThreshold: 2,
+      });
+    return { ...ctx, asked, consolidate };
+  }
+
+  it('整理没有模型时只读两次图：开头一次，折叠在写入队列里一次', async () => {
+    const { app, service } = await families(['三角洲', '方舟行'], 2, () => ({}));
+    const reads = countGraphReads(app);
+    const result = await service.consolidate({ autoLink: true });
+    expect(result.lateralParentCandidates).toBe(2);
+    expect(reads()).toBe(2);
+  });
+
+  it('推断共同父实体：判否的簇不读图，判是的每簇只读一次，读几次与簇里几个成员无关', async () => {
+    const readsWith = async (prefixes: string[], size: number, accept: boolean) => {
+      const { app, asked, consolidate } = await families(prefixes, size, () => ({ accept }));
+      const reads = countGraphReads(app);
+      const result = await consolidate();
+      expect(new Set(asked)).toEqual(new Set(prefixes));
+      expect(result.lateralEdgesCreated).toBe(accept ? prefixes.length * size : 0);
+      return reads();
+    };
+    const one = await readsWith(['三角洲'], 2, false);
+    expect(await readsWith(['三角洲', '方舟行', '星海图'], 2, false)).toBe(one);
+    expect(await readsWith(['三角洲', '方舟行', '星海图'], 2, true)).toBe(one + 3);
+    expect(await readsWith(['三角洲', '方舟行', '星海图'], 5, true)).toBe(one + 3);
+  });
+
+  it('推断共同父实体：前一簇建出的父实体正是后一簇的前缀时，后一簇不再问', async () => {
+    const other: Record<string, string> = { 三角洲: '方舟行', 方舟行: '三角洲' };
+    const { service, asked, consolidate } = await families(['三角洲', '方舟行'], 2, parent => ({
+      accept: true,
+      suggestedName: other[parent],
+    }));
+    const result = await consolidate();
+    expect(asked).toHaveLength(1);
+    expect(result).toMatchObject({ lateralParentCandidates: 2, lateralParentsCreated: 1, lateralEdgesCreated: 2 });
+    const created = (await service.loadAll()).entities.filter(entity => entity.name === other[asked[0]]);
+    expect(created).toHaveLength(1);
+  });
+
+  it('推断共同父实体：等模型期间别处建了同名的父实体，挂到它下面，不另建', async () => {
+    const { service, consolidate } = await families(['三角洲'], 2, () => {
+      created = service.createEntity({ name: '三角洲', entityKind: 'work', evidence: [ev()] });
+      return { accept: true };
+    });
+    let created: ReturnType<typeof service.createEntity> | undefined;
+    expect(await consolidate()).toMatchObject({ lateralParentsCreated: 0, lateralEdgesCreated: 2 });
+    const graph = await service.loadAll();
+    expect(graph.entities).toHaveLength(3);
+    const toEntityId = (await created)?.id;
+    expect(graph.edges).toMatchObject([
+      { relationType: 'part-of', toEntityId },
+      { relationType: 'part-of', toEntityId },
+    ]);
   });
 });

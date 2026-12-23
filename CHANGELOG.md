@@ -32,6 +32,7 @@
 - @aalis/util-file-signature、@aalis/plugin-session-manager、@aalis/plugin-file-reader：ZIP 按末尾的中央目录认是不是 DOCX。原先在整份字节里找，不压缩的压缩包里装着一份 DOCX 时，压缩包被存成 `.docx`、按文档去读。截断了、末尾没有目录的 DOCX 现在读不出的原因写「不是 UTF-8 文本，也不是 PDF 或完整的 DOCX」，原先写「DOCX 解析失败」。
 - @aalis/plugin-office：PowerPoint 工具的颜色参数收十六进制的 `RRGGBB` 与简写的 `RGB`（可带 `#`，写成六位），别的写法报错、不改文稿。原先 `white`、`#FFF`、`rgb(255,0,0)` 这类写法一律变成黑色，工具照样回成功，深色底上的字看不见。
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
+- @aalis/plugin-user-relation：整理关系图时各步共用一份图，改过图或等过模型的一步之后才重读，读之前让出；推断共同父实体时判否的一簇不再读图，判是的一簇只读一次。原先每簇读一遍整图，判是的另按成员数各读一遍：接近默认上限的图上，这一步一口气占住进程约 5 秒，别的会话的收发跟着停。
 - @aalis/plugin-user-relation：几个会话的提取先后写完、都看到图超过配额时，提取之后的整理与淘汰只跑一份，没跑完时后写完的不再起。原先各自起一次，同一批候选各问一遍模型。
 - @aalis/plugin-user-relation（破坏性）：清理指令、`/relation forget-me` 与原始数据页删节点走同一个方法 `RelationService.removeNode(kind, id)`：核到这种节点再删，交回名字与删掉几条边，没有时交回 `undefined`。它取代 `deletePerson`、`deleteEvent`、`deleteEntity` 与 `findNodeById`。
 - @aalis/plugin-okx-trading（破坏性）：单向持仓的永续与交割合约上，止盈止损单（`okx_place_algo_order` 的 `conditional` 与 `oco`）没写 `reduceOnly` 时按只减仓发，拿它们开仓要写 `reduceOnly: false`。原先参数表里没有这个参数，OKX 默认不是只减仓：仓位先平掉了、止损单还挂着，触发时照原数量反向开出一个新仓。另收 `cxlOnClosePos`（仓位全部平掉时撤掉这张单）；`okx_place_order` 与 `okx_batch_place_orders` 也收 `reduceOnly`，不写时照旧。

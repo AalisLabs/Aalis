@@ -760,9 +760,10 @@ export class RelationService {
       EntityNode,
       'id' | 'firstSeenAt' | 'lastReinforcedAt' | 'weight' | 'decayBase' | 'lastMentionedAt' | 'mentionCount'
     >,
+    graph?: RelationGraphSnapshot,
   ): Promise<EntityNode> {
     const now = Date.now();
-    const dup = await this.findEntityByKindAndName(input.entityKind, input.name);
+    const dup = await this.findEntityByKindAndName(input.entityKind, input.name, graph);
     if (dup) {
       const merged: EntityNode = {
         ...dup,
@@ -858,11 +859,15 @@ export class RelationService {
    * 按 (entityKind, normalized name) 精确匹配查找已有实体；用于 createEntity 入口去重。
    * 要求 kind 一致且只比对 name（不看 aliases），避免「同名不同类」误合并（如游戏《北京》vs 地点北京）。
    */
-  async findEntityByKindAndName(kind: EntityNode['entityKind'], name: string): Promise<EntityNode | undefined> {
+  async findEntityByKindAndName(
+    kind: EntityNode['entityKind'],
+    name: string,
+    graph?: RelationGraphSnapshot,
+  ): Promise<EntityNode | undefined> {
     const target = normalizeName(name);
     if (!target) return undefined;
-    const snap = await this.store.loadAll();
-    return snap.entities.find(e => e.entityKind === kind && normalizeName(e.name) === target);
+    const { entities } = graph ?? (await this.store.loadAll());
+    return entities.find(e => e.entityKind === kind && normalizeName(e.name) === target);
   }
 
   // ----- Edge: person → entity -----
@@ -1048,21 +1053,30 @@ export class RelationService {
   // ----- Edge: entity → entity -----
 
   @graphWrite
-  async addEntityEntityEdge(input: {
-    fromEntityId: string;
-    toEntityId: string;
-    relationType: string;
-    directed?: boolean;
-    weight?: number;
-    description?: string;
-    evidence?: EvidenceRef[];
-  }): Promise<EntityEntityEdge> {
+  async addEntityEntityEdge(
+    input: {
+      fromEntityId: string;
+      toEntityId: string;
+      relationType: string;
+      directed?: boolean;
+      weight?: number;
+      description?: string;
+      evidence?: EvidenceRef[];
+    },
+    graph?: RelationGraphSnapshot,
+  ): Promise<EntityEntityEdge> {
     if (input.fromEntityId === input.toEntityId) {
       throw new Error('addEntityEntityEdge: 不允许实体自环');
     }
     const normalizedType = normalizeRelationType(input.relationType, '-');
     const directed = input.directed ?? isDirectedEntityEntityRelation(normalizedType);
-    const existing = await this.findEntityEntityEdge(input.fromEntityId, input.toEntityId, normalizedType, directed);
+    const existing = await this.findEntityEntityEdge(
+      input.fromEntityId,
+      input.toEntityId,
+      normalizedType,
+      directed,
+      graph,
+    );
     if (existing) return this.updateRelation(existing, input);
     return this.insertEntityEdge({ ...input, relationType: normalizedType, directed });
   }
@@ -2216,6 +2230,12 @@ export class RelationService {
       summariesRewritten?: number;
     }
   > {
+    // 满图读一次占住进程 0.1 到 0.5 秒：各步共用一份，改过图或等过模型的一步之后才重读，读之前先让出
+    const breathe = timeSlice(this.signal);
+    const reread = async () => {
+      await breathe();
+      return this.store.loadAll();
+    };
     const snapshot = await this.store.loadAll();
     const hierarchyEdges = (graph: RelationGraphSnapshot, aId: string, bId: string) =>
       graph.edges.filter(
@@ -2437,7 +2457,6 @@ export class RelationService {
         // 向量只对生成它的名称、类别和摘要有效。
         return hashOf(left) === embedCache.get(a.id)!.hash && hashOf(right) === embedCache.get(b.id)!.hash;
       };
-      const breathe = timeSlice(this.signal);
       const collect = async (list: EntityNode[], crossKind: boolean) => {
         const threshold = crossKind ? 0.9 : 0.86;
         for (let i = 0; i + 1 < list.length; i++) {
@@ -2604,13 +2623,14 @@ export class RelationService {
     }
 
     // 角色边和事件实体边在同一轮写入中读取、折叠，防止删除或合并插入读写之间。
-    const summaryModel = await this.withGraph(async () => {
-      if (this.cleared) return;
-      const normSnapshot = await this.store.loadAll();
+    await breathe();
+    let graph = await this.withGraph(async () => {
+      const graph = await this.store.loadAll();
+      if (this.cleared) return graph;
 
       // ─── (3)(3b) 角色边遗留数据整理：同一人对同一事件（实体）的几条按建边规则折叠（foldRoleEdges），只计真有边被并掉的组
       const roleLinks = new Map<string, RoleEdge[]>();
-      for (const e of normSnapshot.edges) {
+      for (const e of graph.edges) {
         if (e.kind !== 'person-event' && e.kind !== 'person-entity') continue;
         const k = edgeEndpoints(e).join('|');
         if (!roleLinks.has(k)) roleLinks.set(k, []);
@@ -2626,7 +2646,7 @@ export class RelationService {
 
       // 同一事件和实体间按关系强度、权重选一条，保留全部证据与最大权重。
       const eePairs = new Map<string, EventEntityEdge[]>();
-      for (const e of normSnapshot.edges) {
+      for (const e of graph.edges) {
         if (e.kind !== 'event-entity') continue;
         const k = `${e.fromEventId}|${e.toEntityId}`;
         if (!eePairs.has(k)) eePairs.set(k, []);
@@ -2664,21 +2684,21 @@ export class RelationService {
         eventEdgesNormalized++;
       }
 
-      if (llmModel && normSnapshot.entities.some(e => e.summaryStale)) return llmModel;
+      return graph;
     }, true);
 
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
-    if (summaryModel) {
-      const after = await this.store.loadAll();
-      const { person: personById, event: eventById, entity: entityById } = indexNodes(after);
-      for (const ent of after.entities) {
+    if (llmModel && graph.entities.some(e => e.summaryStale)) {
+      graph = await reread();
+      const { person: personById, event: eventById, entity: entityById } = indexNodes(graph);
+      for (const ent of graph.entities) {
         if (!ent.summaryStale) continue;
         const canonicalId = ent.id;
         // 收集别名（含 is-alias-of 关联实体的 name 与 aliases）
         const aliasSet = new Set<string>(ent.aliases ?? []);
         const recentEvents: Array<Pick<EventNode, 'title' | 'summary'>> = [];
         const relatedPersons: PersonNode[] = [];
-        for (const e of after.edges) {
+        for (const e of graph.edges) {
           if (e.kind === 'entity-entity' && e.relationType === 'is-alias-of') {
             const other =
               e.fromEntityId === canonicalId
@@ -2701,7 +2721,7 @@ export class RelationService {
         recentEvents.sort((a, b) => (b.summary ? 1 : 0) - (a.summary ? 1 : 0));
         const newSummary = await rewriteEntitySummary(
           this.logger,
-          summaryModel,
+          llmModel,
           ent,
           {
             aliases: [...aliasSet].filter(a => a && a !== ent.name).slice(0, 10),
@@ -2719,13 +2739,13 @@ export class RelationService {
           summariesRewritten++;
         }
       }
+      graph = await reread();
     }
 
     // ─── (3d) 实体层级推断：名称包含关系 → 候选 entity-entity[part-of] 边
     //   规则：normName(A) 是 normName(B) 的真子串，A.length >= 3，B > A → A 是 B 的父实体候选。
     //   有 LLM 时：批量发给 inferEntityHierarchy 核验后建边；没有时只统计候选、不建边（名字包含不等于从属）。
     {
-      const afterSnapshot = await this.store.loadAll();
       const hierarchyCandidates: Array<{ parent: EntityNode; child: EntityNode }> = [];
       const connectedPairs = (graph: RelationGraphSnapshot) => {
         const connected = new Set<string>();
@@ -2734,18 +2754,18 @@ export class RelationService {
         }
         return connected;
       };
-      const connected = connectedPairs(afterSnapshot);
+      const connected = connectedPairs(graph);
       const names = new Map<string, string>();
-      for (const e of afterSnapshot.entities) {
+      for (const e of graph.entities) {
         const name = normalizeName(e.name);
         if (name.length >= 3) names.set(e.id, name);
       }
       let longest = 0;
       for (const name of names.values()) longest = Math.max(longest, name.length);
-      for (const parent of afterSnapshot.entities) {
+      for (const parent of graph.entities) {
         const name = names.get(parent.id);
         if (!name || name.length === longest) continue;
-        for (const child of afterSnapshot.entities) {
+        for (const child of graph.entities) {
           const childName = names.get(child.id);
           if (
             childName &&
@@ -2764,7 +2784,7 @@ export class RelationService {
         if (results.length)
           await this.withCurrentGraph(async live => {
             const connected = connectedPairs(live);
-            const before = indexEntities(afterSnapshot);
+            const before = indexEntities(graph);
             const current = indexEntities(live);
             for (const { parentId, childId } of results) {
               if (
@@ -2783,6 +2803,7 @@ export class RelationService {
               entityHierarchyEdgesCreated++;
             }
           });
+        graph = await reread();
       }
     }
 
@@ -2801,16 +2822,15 @@ export class RelationService {
     let lateralEdgesCreated = 0;
     if (opts.autoLink) {
       const minLcpLen = 3;
-      const afterSnap = await this.store.loadAll();
       // 已经有 entity-entity[part-of] 出边的子实体 id 集合
       const hasParent = new Set<string>();
-      for (const e of afterSnap.edges) {
+      for (const e of graph.edges) {
         if (e.kind === 'entity-entity' && e.relationType === 'part-of') {
           hasParent.add(e.fromEntityId);
         }
       }
       const byKind = new Map<string, EntityNode[]>();
-      for (const e of afterSnap.entities) {
+      for (const e of graph.entities) {
         if (hasParent.has(e.id)) continue;
         const k = e.entityKind;
         if (!byKind.has(k)) byKind.set(k, []);
@@ -2847,10 +2867,10 @@ export class RelationService {
 
       if (llmModel) {
         for (const { kind, cluster } of clusters) {
+          await breathe();
           const entityKind = kind as EntityNode['entityKind'];
-          // 父名若已作为同 kind 实体存在则跳过（交给 (3d)）
-          const existingParent = await this.findEntityByKindAndName(entityKind, cluster.lcp);
-          if (existingParent) continue;
+          // 父名若已作为同 kind 实体存在则跳过（交给 (3d)）；这一步建的随时补进 graph，等模型期间别处建的到落笔时再认
+          if (await this.findEntityByKindAndName(entityKind, cluster.lcp, graph)) continue;
           const verdict = await inferMissingParent(
             this.logger,
             llmModel,
@@ -2863,29 +2883,38 @@ export class RelationService {
             );
             continue;
           }
-          await this.withUnchangedNames(cluster.members, async () => {
+          await this.withCurrentGraph(async live => {
+            const current = indexEntities(live);
+            if (!cluster.members.every(member => sameName(member, current.get(member.id)))) return;
             const finalName = verdict.suggestedName ?? cluster.lcp;
             // 再次按 finalName 检查（LLM 可能修正成已有名）
-            const dup = await this.findEntityByKindAndName(entityKind, finalName);
+            const dup = await this.findEntityByKindAndName(entityKind, finalName, live);
             const parentEntity =
               dup ??
-              (await this.createEntity({
-                name: finalName,
-                entityKind,
-                evidence: [],
-                summary: `consolidate 侧向推断：根据 ${cluster.members.length} 个子实体共同前缀建立。`,
-              }));
+              (await this.createEntity(
+                {
+                  name: finalName,
+                  entityKind,
+                  evidence: [],
+                  summary: `consolidate 侧向推断：根据 ${cluster.members.length} 个子实体共同前缀建立。`,
+                },
+                live,
+              ));
             if (!dup) lateralParentsCreated++;
+            graph.entities.push(parentEntity);
             for (const child of cluster.members) {
               if (child.id === parentEntity.id) continue;
-              await this.addEntityEntityEdge({
-                fromEntityId: child.id,
-                toEntityId: parentEntity.id,
-                relationType: 'part-of',
-                directed: true,
-                weight: 0.7,
-                evidence: [],
-              });
+              await this.addEntityEntityEdge(
+                {
+                  fromEntityId: child.id,
+                  toEntityId: parentEntity.id,
+                  relationType: 'part-of',
+                  directed: true,
+                  weight: 0.7,
+                  evidence: [],
+                },
+                live,
+              );
               lateralEdgesCreated++;
             }
           });
@@ -2896,6 +2925,7 @@ export class RelationService {
     let eventDuplicateCandidates = 0;
     let eventDuplicatesMerged = 0;
     if (opts.autoLink && llmModel) {
+      await breathe();
       const r = await this._consolidateEventDuplicates({
         llmModel,
         embedding,

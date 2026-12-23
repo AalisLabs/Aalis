@@ -1,8 +1,8 @@
 import { stat } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
-import type { LLMModel } from '../../packages/api-llm/src/index.js';
+import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { provide, services } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
@@ -134,13 +134,17 @@ describe('两两比的循环按时让出事件循环', () => {
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => setImmediate(run)) as never);
   };
 
-  /** 跑 work，数期间事件循环转了几圈；onTurn 在第一圈时跑 */
-  async function turnsDuring<T>(work: () => Promise<T>, onTurn?: () => unknown) {
+  /** 跑 work，数期间事件循环转了几圈；onTurn 在 ready 之后的第一圈时跑一次 */
+  async function turnsDuring<T>(work: () => Promise<T>, onTurn?: () => unknown, ready = () => true) {
     let turns = 0;
     let running = true;
     const tick = () => {
       if (!running) return;
-      if (++turns === 1) onTurn?.();
+      turns++;
+      if (onTurn && ready()) {
+        onTurn();
+        onTurn = undefined;
+      }
       setImmediate(tick);
     };
     setImmediate(tick);
@@ -204,6 +208,45 @@ describe('两两比的循环按时让出事件循环', () => {
     clock(50);
     // 同类里 15 对，每对之前让出一圈
     expect((await run()).turns).toBeGreaterThanOrEqual(15);
+  });
+
+  it.each([
+    ['没有共享前缀的', []],
+    ['三簇共享前缀的', ['三角洲东', '三角洲西', '方舟行一', '方舟行二', '星海图上', '星海图下']],
+  ])('整理各步读图之前、共同父实体各簇之间都让出（%s）', async (_, siblings) => {
+    const { store, service } = await setup();
+    // 一个待重写摘要的、一对名字包含的、一场活动：每一步都走到，都不合并、不建边
+    for (const [i, name] of ['甲', '山海经', '图山海经', ...siblings].entries())
+      await store.upsertEntity({ ...at, id: `e${i}`, name, entityKind: 'topic', summaryStale: i === 0 || undefined });
+    await store.upsertEvent({ ...at, id: 'v', title: '周末爬山', sessionScope: 's' });
+    let turn = 0;
+    const count = () => {
+      turn++;
+      timer = setImmediate(count);
+    };
+    let timer = setImmediate(count);
+    onTestFinished(() => clearImmediate(timer));
+    /** 各次读图、各次问共同父实体时事件循环转到第几圈 */
+    const reads: number[] = [];
+    const asked: number[] = [];
+    const loadAll = store.loadAll.bind(store);
+    vi.spyOn(store, 'loadAll').mockImplementation(() => {
+      reads.push(turn);
+      return loadAll();
+    });
+    const chat = async ({ messages }: ChatModelRequest) => {
+      if (String(messages[1].content).startsWith('候选父实体名')) asked.push(turn);
+      return { content: '[]' };
+    };
+    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
+    clock(50);
+    await service.consolidate({ autoLink: true, llm, lowScoreThreshold: 2 });
+    // 开头、折叠、重写摘要前后、层级推断之后、事件查重
+    expect(reads).toHaveLength(6);
+    expect(new Set(reads).size).toBe(6);
+    expect(asked).toHaveLength(siblings.length / 2);
+    expect(new Set(asked).size).toBe(asked.length);
   });
 
   it('停用（中止信号断开）后停在让出处，抛中止原因，不再问模型、不改图', async () => {
@@ -333,10 +376,13 @@ describe('两两比的循环按时让出事件循环', () => {
         else await store.upsertEntity({ ...at, id: `n${i}`, name, entityKind: 'topic' });
       const { chat, llm } = agreeing();
       clock(50);
+      // 实体两两比用开头读到的图，事件用开头、折叠之后它自己读的第三份
+      const reads = vi.spyOn(store, 'loadAll');
       let renamed: Promise<unknown> | undefined;
       const { result } = await turnsDuring(
         () => service.consolidate({ autoLink: true, llm, lowScoreThreshold: 0 }),
         () => (renamed = service.renameNode({ kind, id: 'n1', newName: '围棋比赛' })),
+        () => reads.mock.calls.length >= (kind === 'event' ? 3 : 1),
       );
       await renamed;
       expect(chat).toHaveBeenCalled();

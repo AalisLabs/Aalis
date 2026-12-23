@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LLMModel } from '../../packages/api-llm/src/index.js';
+import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
@@ -363,6 +363,36 @@ describe('user-relation reinforceEntity 身份锁', () => {
     expect(after?.name).toBe('三角洲行动');
     expect(after?.evidence).toHaveLength(2);
   });
+});
+
+it('整理各步看得到前一步改的：重写摘要按折叠后的边，推断层级按新摘要，挂上父实体的不再推断共同父实体', async () => {
+  const { store, service } = await makeService();
+  const [parent] = await Promise.all(
+    ['三角洲', '三角洲甲', '三角洲乙'].map(name =>
+      service.createEntity({ name, entityKind: 'work', evidence: [ev()] }),
+    ),
+  );
+  await store.upsertEntity({ ...parent, summary: '旧摘要', summaryStale: true });
+  const event = await service.createEvent({ title: '开服', sessionScope: 'global', evidence: [ev()] });
+  for (const relationType of ['about', 'uses'])
+    await service.addEventEntityEdge({ fromEventId: event.id, toEntityId: parent.id, relationType });
+  const asked: string[] = [];
+  const chat = async ({ messages }: ChatModelRequest) => {
+    const prompt = String(messages[1].content);
+    asked.push(prompt);
+    if (prompt.startsWith('实体名称')) return { content: '新摘要' };
+    return { content: JSON.stringify([0, 1].map(index => ({ index, isPartOf: true }))) };
+  };
+  const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+  const result = await service.consolidate({
+    autoLink: true,
+    llm: { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} },
+    lowScoreThreshold: 2,
+  });
+  expect(asked).toHaveLength(2);
+  expect(asked[0].match(/- 开服/g)).toHaveLength(1);
+  expect(asked[1]).toContain('三角洲（work，新摘要）');
+  expect(result).toMatchObject({ entityHierarchyEdgesCreated: 2, lateralParentCandidates: 0 });
 });
 
 describe('user-relation reinforceEvent 认事件', () => {
