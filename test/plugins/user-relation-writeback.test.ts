@@ -162,7 +162,7 @@ it.each(['改名', '同键重建', '清空后恢复'])('核验期间%s的事件�
   await entered.promise;
   if (action === '改名') await service.renameNode({ kind: 'event', id: a.id, newName: '游泳比赛' });
   else if (action === '同键重建') {
-    await service.deleteEvent(a.id);
+    await service.removeNode('event', a.id);
     await store.upsertEvent({ ...a, firstSeenAt: a.firstSeenAt + 1 });
   } else {
     await service.clearAll(silentLogger());
@@ -247,7 +247,7 @@ it.each([
           relationType: 'part-of',
           evidence: evidence(1),
         });
-      else if (change === '删除端点') await service.deleteEntity(b.id);
+      else if (change === '删除端点') await service.removeNode('entity', b.id);
       else await service.renameNode({ kind: 'entity', id: b.id, newName: '茶园西区' });
       return { content: '{"verdict":"same"}' };
     }),
@@ -349,7 +349,7 @@ it.each([
         weight: 0.2,
       });
     } else if (change.startsWith('删除')) {
-      await service.deleteEntity(change === '删除父实体' ? parent.id : child.id);
+      await service.removeNode('entity', change === '删除父实体' ? parent.id : child.id);
     } else if (change !== '名称不变') {
       await service.renameNode({
         kind: 'entity',
@@ -374,7 +374,7 @@ it.each([
 
 it.each(['same', 'different', 'hierarchy'])('核验期间删除节点，迟到的 %s 不能留下悬空边或否决缓存', async verdict => {
   const { app, service, mem, a, reply, done } = await pair();
-  await service.deleteEntity(a.id);
+  await service.removeNode('entity', a.id);
   reply.resolve({ content: JSON.stringify({ verdict, parent: 'B' }) });
   await done;
   const keys = await mem.listMetadataKeys('user-relation');
@@ -644,7 +644,7 @@ it('整理同端点边期间删除事件，整理不能把边写回', async () =
       throw new Error('未清理重复边便结束整理');
     }),
   ]);
-  const deleting = service.deleteEvent(e.id);
+  const deleting = service.removeNode('event', e.id);
   await new Promise(resolve => setImmediate(resolve));
   resume.resolve();
   await Promise.all([work, deleting]);
@@ -1264,7 +1264,7 @@ it.each([true, false])('推断共同父实体时核对所有兄弟仍在，期�
   );
   const result = await service.consolidate(
     consolidationOptions(async () => {
-      if (removed) await service.deleteEntity(children[0].id);
+      if (removed) await service.removeNode('entity', children[0].id);
       return { content: JSON.stringify({ accept: true }) };
     }),
   );
@@ -1476,7 +1476,7 @@ it.each(['清空', '重建'] as const)('读图后%s人物时淘汰不能删除�
   vi.spyOn(store, 'loadAll').mockImplementationOnce(async (...args) => {
     const snapshot = await load(...args);
     if (action === '清空') await service.clearAll(silentLogger());
-    else await other.deletePerson('p', 'a');
+    else await other.removeNode('person', 'p:a');
     await other.observePerson('p', 'a', '重建甲');
     await other.observePerson('p', 'b', '重建乙');
     await other.addPersonPersonEdge({ ...base, evidence: evidence(1) });

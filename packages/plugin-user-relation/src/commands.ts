@@ -188,14 +188,8 @@ export function registerRelationCommands(
     });
 
   // ---- cleanup person/event/entity ----
-  /**
-   * 在写入队列里先核节点在且种类对再删，不在或种类不对时不删、交回 undefined：删除本身对不存在的节点什么也不做，不核就会把找
-   * 不到当成已删除
-   */
-  const removeNode = (kind: NodeKind, id: string, remove: () => Promise<{ deletedEdges: number }>) =>
-    service.withGraph(async () => ((await service.findNodeById(id))?.kind === kind ? await remove() : undefined), true);
-  const cleanupNode = async (kind: NodeKind, id: string, remove: () => Promise<{ deletedEdges: number }>) => {
-    const removed = await removeNode(kind, id, remove);
+  const cleanupNode = async (kind: NodeKind, id: string) => {
+    const removed = await service.removeNode(kind, id);
     return removed ? t('nodeDeleted', { kind, id, edges: removed.deletedEdges }) : t('nodeNotFound', { kind, id });
   };
 
@@ -206,9 +200,8 @@ export function registerRelationCommands(
     .argument('id', 'platform:userId')
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
-      const person = parseIdentityKey(id);
-      if (!person) return t('badPersonId');
-      return cleanupNode('person', id, () => service.deletePerson(person.platform, person.userId));
+      if (!parseIdentityKey(id)) return t('badPersonId');
+      return cleanupNode('person', id);
     });
 
   // ---- forget-me：用户自助清理自己的节点（「自己」是指令那一轮恰好一个人时的他，注入的指令是建它的人） ----
@@ -220,9 +213,8 @@ export function registerRelationCommands(
     .action(async argv => {
       const me = onePerson(argv.session.people);
       if (!me) return t('noIdentity');
-      const { platform, userId } = me;
-      const id = identityKey(platform, userId);
-      const removed = await removeNode('person', id, () => service.deletePerson(platform, userId));
+      const id = identityKey(me.platform, me.userId);
+      const removed = await service.removeNode('person', id);
       return removed ? t('selfDeleted', { id, edges: removed.deletedEdges }) : t('notInGraph', { id });
     });
 
@@ -233,7 +225,7 @@ export function registerRelationCommands(
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'event' });
-      return cleanupNode('event', id, () => service.deleteEvent(id));
+      return cleanupNode('event', id);
     });
 
   cmds
@@ -243,7 +235,7 @@ export function registerRelationCommands(
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'entity' });
-      return cleanupNode('entity', id, () => service.deleteEntity(id));
+      return cleanupNode('entity', id);
     });
 
   cmds

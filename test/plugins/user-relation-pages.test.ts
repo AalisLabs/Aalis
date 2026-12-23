@@ -211,6 +211,11 @@ describe('关系图原始数据页', () => {
     expect((await service.loadAll()).edges).toEqual([]);
     const gone = await pages.act('user-relation-raw', 'deleteEvent', { rowKey: event.id });
     expect(toSource(gone)).toEqual({ status: 500, body: { error: '没有这个事件' } });
+    const place = await service.createEntity({ name: '山', entityKind: 'place', evidence: [] });
+    expect(toSource(await pages.act('user-relation-raw', 'deleteEntity', { rowKey: place.id }))).toEqual({
+      status: 200,
+      body: { message: '已删除 山 及其相关的边' },
+    });
     expect(toSource(await pages.act('user-relation-raw', 'deletePerson', { rowKey: alice.id }))).toEqual({
       status: 200,
       body: { message: '已删除 Alice 及其相关的边' },
@@ -275,15 +280,16 @@ it('原始数据页核对人物后切换记忆库，只删核对过的人物和�
 });
 
 it('原始数据页核对后到达的同账号写入排在删除之后', async () => {
-  const { pages, service, alice } = await boot();
-  const find = service.findNodeById.bind(service);
+  const { host, pages, service, alice } = await boot();
+  const mem = host.services.use.get(memory)!;
+  const get = mem.getMetadata.bind(mem);
   const read = deferred(),
     release = deferred();
-  vi.spyOn(service, 'findNodeById').mockImplementationOnce(async id => {
-    const node = await find(id);
+  vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async (...args) => {
+    const result = await get(...args);
     read.resolve();
     await release.promise;
-    return node;
+    return result;
   });
   const removal = pages.act('user-relation-raw', 'deletePerson', { rowKey: alice.id });
   await read.promise;

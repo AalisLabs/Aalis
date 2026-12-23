@@ -585,47 +585,52 @@ describe('user-relation: 首次建边默认权按 role/relationType 区分', () 
   });
 });
 
-describe('user-relation: findNodeById（节点存在性统一查找）', () => {
-  it('person 全格式 `<platform>:<userId>` 命中', async () => {
+describe('user-relation: removeNode（清理指令与原始数据页删节点）', () => {
+  /** 人物、事件、实体各一个，两两连着边 */
+  async function trio() {
     const { service } = await makeService();
-    await service.observePerson('onebot', '12345', '阿巴');
-    const r = await service.findNodeById('onebot:12345');
-    expect(r).toEqual({ kind: 'person', name: '阿巴' });
+    const person = await service.observePerson('onebot', '10000', '阿巴');
+    const event = await service.createEvent({ title: '会议', sessionScope: 'sessA', evidence: [ev()] });
+    const entity = await service.createEntity({ name: '咖啡', entityKind: 'thing', evidence: [ev()] });
+    await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: event.id, role: 'participant' });
+    await service.addPersonEntityEdge({ fromPersonId: person.id, toEntityId: entity.id, role: 'mentioned' });
+    await service.addEventEntityEdge({ fromEventId: event.id, toEntityId: entity.id, relationType: 'about' });
+    return { service, ids: { person: person.id, event: event.id, entity: entity.id } };
+  }
+
+  it.each([
+    ['person', '阿巴'],
+    ['event', '会议'],
+    ['entity', '咖啡'],
+  ] as const)('%s：连同它的边删掉，交回名字与边数，再删交回 undefined', async (kind, name) => {
+    const { service, ids } = await trio();
+    expect(await service.removeNode(kind, ids[kind])).toEqual({ name, deletedEdges: 2 });
+    const left = await service.loadAll();
+    expect([...left.persons, ...left.events, ...left.entities].map(node => node.id)).toEqual(
+      Object.values(ids).filter(id => id !== ids[kind]),
+    );
+    expect(left.edges).toHaveLength(1);
+    expect(await service.removeNode(kind, ids[kind])).toBeUndefined();
   });
 
-  it('裸 userId 不命中（LLM 常犯：忘加 platform 前缀）', async () => {
-    const { service } = await makeService();
-    await service.observePerson('onebot', '12345', '阿巴');
-    expect(await service.findNodeById('12345')).toBeNull();
-  });
-
-  it('event UUID 命中', async () => {
-    const { service } = await makeService();
-    const e = await service.createEvent({ title: '会议', sessionScope: 'sessA', evidence: [ev()] });
-    const r = await service.findNodeById(e.id);
-    expect(r).toEqual({ kind: 'event', name: '会议' });
-  });
-
-  it('entity UUID 命中', async () => {
-    const { service } = await makeService();
-    const ent = await service.createEntity({ name: '咖啡', entityKind: 'thing', evidence: [ev()] });
-    const r = await service.findNodeById(ent.id);
-    expect(r).toEqual({ kind: 'entity', name: '咖啡' });
-  });
-
-  it('未知 UUID 返回 null', async () => {
-    const { service } = await makeService();
-    expect(await service.findNodeById('00000000-0000-0000-0000-000000000000')).toBeNull();
-  });
-
-  it('未知 platform:userId 返回 null', async () => {
-    const { service } = await makeService();
-    expect(await service.findNodeById('onebot:nope')).toBeNull();
-  });
-
-  it('空串返回 null', async () => {
-    const { service } = await makeService();
-    expect(await service.findNodeById('')).toBeNull();
+  it('种类不对、图里没有、没写平台、空串都不删', async () => {
+    const { service, ids } = await trio();
+    const before = await service.loadAll();
+    for (const [kind, id] of [
+      ['person', ids.event],
+      ['event', ids.entity],
+      ['entity', ids.event],
+      ['event', ids.person],
+      ['entity', ids.person],
+      ['person', 'onebot:20001'],
+      ['person', '10000'],
+      ['event', '00000000-0000-0000-0000-000000000000'],
+      ['person', ''],
+      ['event', ''],
+      ['entity', ''],
+    ] as const)
+      expect(await service.removeNode(kind, id), `${kind} ${id}`).toBeUndefined();
+    expect(await service.loadAll()).toEqual(before);
   });
 });
 
@@ -654,6 +659,6 @@ describe('user-relation: 全图读次数', () => {
     await service.mergeNodes({ kind: 'entity', canonicalId: e1.id, aliasIds: [e2.id], reason: 't' });
     // mergeAlias 已级联删除别名节点，mergeNodes 无需再次读图删除。
     expect(reads()).toBeLessThanOrEqual(5);
-    expect(await service.findNodeById(e2.id), 'alias 必须真的被删掉').toBeNull();
+    expect(await service.getEntity(e2.id), 'alias 必须真的被删掉').toBeUndefined();
   });
 });

@@ -190,7 +190,7 @@ describe('整理判成层级与遗留数据整理（重复铸边回归）', () =
       await service.addEntityEntityEdge({ fromEntityId: from.id, toEntityId: to.id, relationType });
     }
     const chat = async () => {
-      if (state === '核验期间删掉了一端') await service.deleteEntity(c.id);
+      if (state === '核验期间删掉了一端') await service.removeNode('entity', c.id);
       return { content: '{"verdict": "hierarchy", "parent": "A", "reason": "子部分"}' };
     };
     const r = await service.consolidate({
@@ -287,7 +287,7 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
       role: 'enthusiast',
       evidence: [ev()],
     });
-    await service.deleteEntity(dead.id);
+    await service.removeNode('entity', dead.id);
     const edgesBefore = (await store.loadAll()).edges;
 
     for (const [aliasId, canonicalId] of [

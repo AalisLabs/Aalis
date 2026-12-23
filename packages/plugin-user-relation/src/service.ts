@@ -626,28 +626,25 @@ export class RelationService {
     });
   }
 
-  @graphWrite
-  deletePerson(platform: string, userId: string) {
-    return this.store.deletePersonCascade(platform, userId);
-  }
-
   /**
-   * 统一节点查找入口：给定任意节点 ID（person `<platform>:<userId>` 或 event/entity UUID）
-   * 返回 { kind, name }；不存在返回 null。供管理页删除前核节点在且种类对。
+   * 清理指令与原始数据页删一个节点，连同它的边：在写入队列里核到这种节点再删，交回它的名字与删掉几条边；没有这个节点、种类不对时
+   * 不删，交回 undefined。删除本身对不存在的节点什么也不做，不核就会把找不到当成已删除
    */
-  async findNodeById(id: string): Promise<{ kind: 'person' | 'event' | 'entity'; name: string } | null> {
-    if (!id) return null;
-    const person = parseIdentityKey(id);
-    if (person) {
-      const p = await this.store.getPerson(person.platform, person.userId);
-      if (p) return { kind: 'person', name: p.displayName ?? p.id };
-      return null;
+  @graphWrite
+  async removeNode(kind: NodeKind, id: string): Promise<{ name: string; deletedEdges: number } | undefined> {
+    if (kind === 'person') {
+      const key = parseIdentityKey(id);
+      const person = key && (await this.store.getPerson(key.platform, key.userId));
+      if (!person) return undefined;
+      const { deletedEdges } = await this.store.deletePersonCascade(person.platform, person.userId);
+      return { name: person.displayName ?? person.id, deletedEdges };
     }
-    const ev = await this.store.getEvent(id);
-    if (ev) return { kind: 'event', name: ev.title };
-    const ent = await this.store.getEntity(id);
-    if (ent) return { kind: 'entity', name: ent.name };
-    return null;
+    if (kind === 'event') {
+      const event = await this.store.getEvent(id);
+      return event && { name: event.title, ...(await this.store.deleteEventCascade(id)) };
+    }
+    const entity = await this.store.getEntity(id);
+    return entity && { name: entity.name, ...(await this.store.deleteEntityCascade(id)) };
   }
 
   // ----- Event -----
@@ -749,11 +746,6 @@ export class RelationService {
 
   getEvent(eventId: string) {
     return this.store.getEvent(eventId);
-  }
-
-  @graphWrite
-  deleteEvent(eventId: string) {
-    return this.store.deleteEventCascade(eventId);
   }
 
   // ----- Entity -----
@@ -860,11 +852,6 @@ export class RelationService {
 
   getEntity(entityId: string) {
     return this.store.getEntity(entityId);
-  }
-
-  @graphWrite
-  deleteEntity(entityId: string) {
-    return this.store.deleteEntityCascade(entityId);
   }
 
   /**

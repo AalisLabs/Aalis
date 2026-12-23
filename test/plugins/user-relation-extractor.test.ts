@@ -1122,7 +1122,7 @@ describe('plugin-user-relation: extractor 复用已有实体的编号', () => {
       summary: '浙北的山',
       evidence: [],
     });
-    await service.deleteEntity(created.id);
+    await service.removeNode('entity', created.id);
     const before = { ...created, id: 'zz-moganshan' };
     await store.upsertEntity(before);
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '其实是天目山', 'Alice'));
@@ -1161,7 +1161,7 @@ describe('plugin-user-relation: extractor 复用已有事件的编号', () => {
       sessionScope: 'sess1',
       evidence: [],
     });
-    await service.deleteEvent(created.id);
+    await service.removeNode('event', created.id);
     const before = { ...created, id: 'zz-quarrel' };
     await store.upsertEvent(before);
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '大刘把钱还了，俩人又好了', 'Alice'));
@@ -1810,7 +1810,7 @@ describe('plugin-user-relation: 提取写上的名字与时间（nicknameSeenAt�
     删过: async (ctx: Started) => {
       await ctx.service.observePerson('onebot', 'a', '原名');
       await ctx.service.syncDisplayName('onebot', 'a', '原名', 40);
-      await ctx.service.deletePerson('onebot', 'a');
+      await ctx.service.removeNode('person', 'onebot:a');
     },
   };
   /** 这批里他改过昵称 */

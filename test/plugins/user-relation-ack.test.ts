@@ -113,11 +113,10 @@ function world({
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
-  const deletePerson = vi.fn(async (_platform: string, _userId: string) => ({ deletedEdges: 0 }));
+  const removeNode = vi.fn<RelationService['removeNode']>(async (_kind, id) => ({ name: id, deletedEdges: 0 }));
   const service = {
     withGraph: (work: () => Promise<unknown>) => work(),
-    findNodeById: async (id: string) => (id === 'onebot:30001' ? { kind: 'person', name: id } : null),
-    deletePerson,
+    removeNode,
     rewriteWeights: async () => ({ events: 1, entities: 2, edges: 3 }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
@@ -166,7 +165,7 @@ function world({
   };
   /** 交给网关的各句立即反馈，按会话的语言渲染（网关出站时做的那一步） */
   const acks = () => sent.map(({ text }) => render(text));
-  return { logs, acks, run, registry, deletePerson, service };
+  return { logs, acks, run, registry, removeNode, service };
 }
 
 /** 桩的 rewriteWeights 写回 1 个事件、2 个实体、3 条边时的回复 */
@@ -503,10 +502,31 @@ it.each([
   expect(left).toEqual([0, 1]);
 });
 
+describe('/relation cleanup', () => {
+  it('三种节点各按自己的种类删，回执写级联删掉几条边；没有这个节点的回未找到；人物 id 写岔的不去删', async () => {
+    const { run, removeNode } = world();
+    removeNode.mockImplementation(async (_kind, id) =>
+      id.endsWith('gone') ? undefined : { name: id, deletedEdges: 2 },
+    );
+    const cleanup = (kind: string, id: string) => run(GROUP, 'onebot', 'cleanup', kind, id);
+    expect(await cleanup('person', 'onebot:20001')).toBe('已删除 person onebot:20001（级联 2 条边）');
+    expect(await cleanup('event', 'e1')).toBe('已删除 event e1（级联 2 条边）');
+    expect(await cleanup('entity', 'n1')).toBe('已删除 entity n1（级联 2 条边）');
+    expect(await cleanup('person', 'onebot:gone')).toBe('未找到 person：onebot:gone');
+    expect(await cleanup('person', '20001')).toBe('person id 应为 platform:userId');
+    expect(removeNode.mock.calls).toEqual([
+      ['person', 'onebot:20001'],
+      ['event', 'e1'],
+      ['entity', 'n1'],
+      ['person', 'onebot:gone'],
+    ]);
+  });
+});
+
 describe('/relation forget-me', () => {
   it('定时任务注入的（没有物理发言者）按这一轮的人认：删的是建任务的人的人物节点', async () => {
     const who = { platform: 'onebot', userId: '30001' };
-    const { registry, deletePerson } = world();
+    const { registry, removeNode } = world();
     await registry.run('relation', {
       sessionId: GROUP,
       platform: 'onebot',
@@ -514,6 +534,6 @@ describe('/relation forget-me', () => {
       args: ['forget-me'],
       raw: '',
     });
-    expect(deletePerson.mock.calls).toEqual([['onebot', '30001']]);
+    expect(removeNode.mock.calls).toEqual([['person', 'onebot:30001']]);
   });
 });

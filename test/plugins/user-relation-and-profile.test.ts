@@ -123,7 +123,7 @@ it('衰减与单节点删除并发不能复活节点', async () => {
   }
   const last = (await service.loadAll()).events.at(-1);
   if (!last) throw new Error('未创建事件');
-  await Promise.all([service.rewriteWeights({ halfLifeDays: 30, floor: 0.3 }), service.deleteEvent(last.id)]);
+  await Promise.all([service.rewriteWeights({ halfLifeDays: 30, floor: 0.3 }), service.removeNode('event', last.id)]);
   expect(await service.getEvent(last.id)).toBeUndefined();
   const { events } = await service.loadAll();
   expect(events).toHaveLength(7);
@@ -136,7 +136,7 @@ it('合并时主节点先被删，不能连别名节点一起丢掉', async () =
     b = await create('别名');
   const [merged] = await Promise.all([
     service.mergeNodes({ kind: 'entity', canonicalId: a.id, aliasIds: [b.id], reason: '同一物品' }),
-    service.deleteEntity(a.id),
+    service.removeNode('entity', a.id),
   ]);
   expect({ merged: merged.mergedAliasIds, alias: (await service.getEntity(b.id))?.name }).toEqual({
     merged: [],
@@ -149,7 +149,7 @@ const edge = { personPlatform: 'p', personUserId: 'u', eventRefKey: 'e', role: '
 const event = { refKey: 'e', title: '测试事件' };
 it('提取期间同一账号重新建档，迟到的人际边不能写入新档', async () => {
   const { service, store, extract } = await setup(async () => {
-    await service.deletePerson('p', 'v');
+    await service.removeNode('person', 'p:v');
     expect(await store.getPerson('p', 'v')).toBeUndefined();
     const fresh = await service.observePerson('p', 'v', '新档');
     expect(fresh.firstSeenAt).toBeGreaterThan(1);
@@ -735,9 +735,9 @@ it('提取项为 null 时按整批格式错误处理，重取有效内容后再�
 
 it('提取等待模型时删除了目标，迟到的引用不能重建人物、事件和实体', async () => {
   const { service, extract } = await setup(async () => {
-    await service.deletePerson('p', 'u');
-    await service.deleteEvent(ev.id);
-    await service.deleteEntity(obj.id);
+    await service.removeNode('person', 'p:u');
+    await service.removeNode('event', ev.id);
+    await service.removeNode('entity', obj.id);
     return {
       persons: [person],
       events: [{ ...event, existingEventId: ev.id }],
@@ -754,7 +754,7 @@ it('提取等待模型时删除了目标，迟到的引用不能重建人物、�
 
 it('已删除的人物是唯一端点时，迟到的提取不留下孤立的新事件', async () => {
   const { service, extract } = await setup(async () => {
-    await service.deletePerson('p', 'u');
+    await service.removeNode('person', 'p:u');
     return { persons: [person], events: [event], personEventEdges: [edge] };
   });
   await service.observePerson('p', 'u');

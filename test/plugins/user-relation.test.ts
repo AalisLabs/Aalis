@@ -898,8 +898,8 @@ describe('plugin-user-relation: cascade delete', () => {
       role: 'witness',
     });
 
-    const result = await service.deletePerson('onebot', 'a');
-    expect(result.deletedEdges).toBe(2);
+    const result = await service.removeNode('person', 'onebot:a');
+    expect(result?.deletedEdges).toBe(2);
 
     const snapshot = await store.loadAll();
     expect(snapshot.persons.find(p => p.id === 'onebot:a')).toBeUndefined();
@@ -930,8 +930,8 @@ describe('plugin-user-relation: cascade delete', () => {
       relationType: 'friend',
     });
 
-    const result = await service.deleteEvent(event.id);
-    expect(result.deletedEdges).toBe(2);
+    const result = await service.removeNode('event', event.id);
+    expect(result?.deletedEdges).toBe(2);
 
     const snapshot = await store.loadAll();
     expect(snapshot.events).toHaveLength(0);

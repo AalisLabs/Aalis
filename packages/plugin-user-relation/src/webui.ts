@@ -10,11 +10,10 @@
 import type { BoundWebui, InfoItem, TableRow } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
-import { parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { EntityKind, EntityNode, EventCategory, EventNode, PersonNode, RelationEdge } from './types.js';
-import { countEvidence, edgeEndpoints, truncate } from './utils.js';
+import { countEvidence, edgeEndpoints, type NodeKind, truncate } from './utils.js';
 
 /** 关系名：存储里的英文键 → 字典里的显示名；推荐词表之外自创的关系原样显示 */
 const RELATION_NAMES: Record<string, string | TextRef> = {
@@ -92,7 +91,7 @@ function previewEvidence(item: RelationEdge | EventNode | EntityNode): string | 
 const personLabel = (person: PersonNode) => person.displayName?.trim() || person.userId;
 
 /** 删除动作核对的种类：找不到时的报错 */
-const NO_SUCH: Record<'person' | 'event' | 'entity', TextRef> = {
+const NO_SUCH: Record<NodeKind, TextRef> = {
   person: t('noSuchPerson'),
   event: t('noSuchEvent'),
   entity: t('noSuchEntity'),
@@ -209,17 +208,12 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
     },
   });
 
-  /** 删除前先核节点在且种类对：删除本身对不存在的节点什么也不做，不核就会把找不到当成成功 */
-  async function removeNode(id: string, kind: 'person' | 'event' | 'entity', remove: () => Promise<unknown>) {
-    const found = await service.withGraph(async () => {
-      const node = await service.findNodeById(id);
-      if (node?.kind !== kind) throw new TextError(NO_SUCH[kind]);
-      await remove();
-      return node;
-    }, true);
+  async function removeNode(kind: NodeKind, id: string) {
+    const removed = await service.removeNode(kind, id);
+    if (!removed) throw new TextError(NO_SUCH[kind]);
     rawPage.invalidate();
     graphPage.invalidate();
-    return t('nodeRemoved', { name: found.name });
+    return t('nodeRemoved', { name: removed.name });
   }
 
   const byRecent = <T extends { lastReinforcedAt: number }>(a: T, b: T) => b.lastReinforcedAt - a.lastReinforcedAt;
@@ -233,27 +227,21 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
         effect: 'destructive',
         confirm: t('deletePersonConfirm'),
         row: true,
-        handler({ rowKey }) {
-          // removeNode 先认出这是图里的人物才删：人物 id 带冒号，拆得开
-          return removeNode(rowKey, 'person', () => {
-            const { platform, userId } = parseIdentityKey(rowKey)!;
-            return service.deletePerson(platform, userId);
-          });
-        },
+        handler: ({ rowKey }) => removeNode('person', rowKey),
       },
       deleteEvent: {
         label: t('deleteLabel'),
         effect: 'destructive',
         confirm: t('deleteEventConfirm'),
         row: true,
-        handler: ({ rowKey }) => removeNode(rowKey, 'event', () => service.deleteEvent(rowKey)),
+        handler: ({ rowKey }) => removeNode('event', rowKey),
       },
       deleteEntity: {
         label: t('deleteLabel'),
         effect: 'destructive',
         confirm: t('deleteEntityConfirm'),
         row: true,
-        handler: ({ rowKey }) => removeNode(rowKey, 'entity', () => service.deleteEntity(rowKey)),
+        handler: ({ rowKey }) => removeNode('entity', rowKey),
       },
     },
     content: {
