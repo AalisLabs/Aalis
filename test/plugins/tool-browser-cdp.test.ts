@@ -644,4 +644,15 @@ describe('标题、正文与链接在网页里截断', () => {
     ]);
     expect(chrome.longestReply).toBeLessThan(20_000);
   });
+
+  it('一个链接的文字长过数组的上限，只截它自己，别的链接照列', async () => {
+    const { chrome, call, pageId } = await setup();
+    const anchors = [new Anchor(URL, 'x'.repeat(1.4e8)), new Anchor(URL, '短的')];
+    chrome.document = { title: '', body: null, querySelectorAll: () => anchors };
+    const { links } = await call('browser_get_links', { pageId });
+    expect(JSON.parse(String(links).split('\n---\n')[1])).toEqual([
+      { text: 'x'.repeat(100), href: URL },
+      { text: '短的', href: URL },
+    ]);
+  });
 });

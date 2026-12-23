@@ -332,7 +332,7 @@ function runBrowserTools(caps: Caps): void {
           [...pages].map(([id, slot]) => ({
             id,
             title: slot.title || t('untitled'),
-            url: slot.page.url(),
+            url: listedUrl(slot.page.url()),
             lastAccess: slot.lastAccess,
           })),
       },
@@ -666,7 +666,7 @@ function runBrowserTools(caps: Caps): void {
             await refreshTitle(slot, send);
             browserPage.invalidate();
             const text = await pageText(slot, send);
-            const url = slot.page.url();
+            const url = pageUrl(slot.page);
             return JSON.stringify({
               pageId: id,
               closedPageId,
@@ -756,7 +756,7 @@ function runBrowserTools(caps: Caps): void {
           await refreshTitle(slot, send);
           slot.lastAccess = Date.now();
           browserPage.invalidate();
-          return JSON.stringify({ ok: true, url: slot.page.url(), title: slot.title });
+          return JSON.stringify({ ok: true, url: pageUrl(slot.page), title: slot.title });
         });
       } catch (err) {
         return failed(err);
@@ -911,7 +911,7 @@ function runBrowserTools(caps: Caps): void {
           if (!buffer) return JSON.stringify({ error: `未找到元素：${selector}` });
           slot.lastAccess = Date.now();
           const png = Buffer.from(buffer);
-          const url = slot.page.url();
+          const url = pageUrl(slot.page);
           // 交付形态（定死）：base64 绝不进 content——整张 PNG 的 base64 有几十万字符，
           // 模型看不到图，还会灌满上下文并落进历史。所以一律先存成调用所在会话的附件拿 URI，
           // 存成功时 content 带 ref；调用方接得住图（agent 工具循环）时再把图随结果附上，
@@ -980,7 +980,8 @@ function runBrowserTools(caps: Caps): void {
         if (limit < 0 || limit > MAX_LINKS)
           return JSON.stringify({ error: `链接数量上限须为 0 到 ${MAX_LINKS} 的整数` });
         return await usePage(pageId, slot, callCtx.signal, async send => {
-          const links = await send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedLinks, limit));
+          const found = await send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedLinks, limit));
+          const links = found.map(({ text, href, length }) => ({ text, href: markedUrl(href, length) }));
           slot.lastAccess = Date.now();
           return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`) });
         });
@@ -1088,9 +1089,19 @@ const clippedText = (max: number, selector?: string) => {
 /** browser_get_links 一次最多取几个链接 */
 const MAX_LINKS = 1000;
 
+/** 网页给的地址最多留 2000 字：head 是留下的，length 是原来多长，截断了的写明 */
+const markedUrl = (head: string, length: number) =>
+  head.length === length ? head : `${head}... [地址已截断、打不开，共 ${length} 字符]`;
+
+/** 页面当前的地址，网页自己能改成几百万字（history.pushState） */
+const pageUrl = (page: Page) => markedUrl(page.url().slice(0, 2000), page.url().length);
+
+/** 「浏览器」页列出的地址，同样最多 2000 字；给人看的，不带写给模型的说明 */
+const listedUrl = (url: string) => (url.length > 2000 ? `${url.slice(0, 2000)}…` : url);
+
 /**
- * 在页面里执行：前 max 个有地址的链接的文字（前 100 字）与地址，地址超过 2000 字的截断、写明原来多长。旧式 SVG 链接的地址在
- * XLink 命名空间的 href 上，按属性名写的选择器选不中它，所以先取全部 a 再筛
+ * 在页面里执行：前 max 个有地址的链接的文字（前 100 字）与地址的前 2000 字、原来多长。旧式 SVG 链接的地址在 XLink 命名空间的
+ * href 上，按属性名写的选择器选不中它，所以先取全部 a 再筛。都先按码元粗截再按码点数：一个码点至多两个码元，不展开整段
  */
 const clippedLinks = (max: number) => {
   const xlink = 'http://www.w3.org/1999/xlink';
@@ -1101,13 +1112,11 @@ const clippedLinks = (max: number) => {
       const html = a instanceof HTMLAnchorElement;
       const text = html ? a.innerText : a.textContent;
       const href = html ? a.href : (a.getAttribute('href') ?? a.getAttributeNS(xlink, 'href')!);
-      const cut = Array.from(href.slice(0, 4000)).slice(0, 2000).join('');
-      return {
-        text: Array.from((text ?? '').trim())
-          .slice(0, 100)
-          .join(''),
-        href: cut.length === href.length ? href : `${cut}... [地址已截断、打不开，共 ${href.length} 字符]`,
-      };
+      const head = (whole: string, max: number) =>
+        Array.from(whole.slice(0, max * 2))
+          .slice(0, max)
+          .join('');
+      return { text: head((text ?? '').trim(), 100), href: head(href, 2000), length: href.length };
     });
 };
 

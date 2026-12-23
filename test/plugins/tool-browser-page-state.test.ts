@@ -99,6 +99,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     },
     url: () => url,
     async bringToFront() {},
+    click: async () => {},
     waitForSelector: async () => {
       throw new Error('等待超时');
     },
@@ -197,6 +198,22 @@ it('网页自行跳转后，正文来源应是当前地址', async () => {
   const { text } = await call('get_text', { pageId });
   expect(text).toContain(`正文 ${b}`);
   expect(text).not.toContain(a);
+});
+it('网页把自己的地址改得很长：各处只给前 2000 字，工具的结果写明原来多长，「浏览器」页以省略号收尾', async () => {
+  const { navigate, call, pageId, resume } = await setup();
+  const exact = b.padEnd(2000, 'x');
+  const cut = `${exact}... [地址已截断、打不开，共 2000001 字符]`;
+  resume.resolve();
+  for (const [to, shown, listed] of [
+    [exact.padEnd(2_000_001, 'y'), cut, `${exact}…`],
+    [exact, exact, exact],
+  ]) {
+    navigate(to);
+    expect(await panels.data('browser', 'pages')).toMatchObject([{ url: listed }]);
+    expect(await call('screenshot', { pageId })).toMatchObject({ url: shown });
+    expect(await call('click', { pageId, selector: 'a' })).toMatchObject({ url: shown });
+    expect(await call('navigate', { pageId, url: to })).toMatchObject({ url: shown });
+  }
 });
 it('导航完成后等选择器超时，读取的正文仍标注跳转地址', async () => {
   const { call, pageId } = await setup();
