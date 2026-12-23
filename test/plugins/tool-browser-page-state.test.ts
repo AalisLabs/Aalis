@@ -396,7 +396,17 @@ it('标题和链接文字按码点保留完整的边界字符', async () => {
   link.href = b;
   link.innerText = `${'x'.repeat(99)}𠀀字`;
   document.body.append(link);
-  expect((await call('get_links', { pageId })).links).toContain(`"text":"${'x'.repeat(99)}𠀀"`);
+  const list = async () => (await call('get_links', { pageId })).links;
+  expect(await list()).toContain(`"text":"${'x'.repeat(99)}𠀀... [文字已截断]"`);
+  link.innerText = `${'x'.repeat(99)}𠀀`;
+  expect(await list()).toContain(`"text":"${'x'.repeat(99)}𠀀"`);
+});
+it('链接没列全的写明一共几个有地址的，列全的不写', async () => {
+  const { call, pageId } = await setup();
+  document.body.innerHTML = `<a>无</a>${'<svg><a href="/x"/></svg>'.repeat(3)}`;
+  expect(await call('get_links', { pageId, limit: 2 })).toHaveProperty('total', 3);
+  expect(await call('get_links', { pageId, limit: 0 })).toHaveProperty('total', 3);
+  expect(await call('get_links', { pageId, limit: 3 })).not.toHaveProperty('total');
 });
 it('链接数量上限最多 1000，超过的报错', async () => {
   const { call, pageId } = await setup();

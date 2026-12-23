@@ -651,7 +651,7 @@ describe('标题、正文与链接在网页里截断', () => {
     chrome.document = { title: '', body: null, querySelectorAll: () => anchors };
     const { links } = await call('browser_get_links', { pageId });
     expect(JSON.parse(String(links).split('\n---\n')[1])).toEqual([
-      { text: 'x'.repeat(100), href: URL },
+      { text: `${'x'.repeat(100)}... [文字已截断]`, href: URL },
       { text: '短的', href: URL },
     ]);
   });

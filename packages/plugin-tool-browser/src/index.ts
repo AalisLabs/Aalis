@@ -988,7 +988,8 @@ function runBrowserTools(caps: Caps): void {
       type: 'function',
       function: {
         name: 'browser_get_links',
-        description: '获取当前页面上的所有链接（a 标签），返回 href 和文本。',
+        description:
+          '获取当前页面上的链接（a 标签），返回 href 和文本。没列全时 total 写明一共有几个，要看后面的把 limit 调大。',
         parameters: {
           type: 'object',
           properties: {
@@ -1008,9 +1009,12 @@ function runBrowserTools(caps: Caps): void {
           return JSON.stringify({ error: `链接数量上限须为 0 到 ${MAX_LINKS} 的整数` });
         return await usePage(pageId, slot, callCtx.signal, async send => {
           const found = await send('evaluate', () => isolatedWorld(slot.page).evaluate(clippedLinks, limit));
-          const links = found.map(({ text, href, length }) => ({ text, href: markedUrl(href, length) }));
+          const links = found.links.map(({ text, href, length }) => ({ text, href: markedUrl(href, length) }));
           slot.lastAccess = Date.now();
-          return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`) });
+          return JSON.stringify({
+            total: found.total > links.length ? found.total : undefined,
+            links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`),
+          });
         });
       } catch (err) {
         return failed(err);
@@ -1141,8 +1145,9 @@ const pageUrl = (page: Page) => markedUrl(page.url().slice(0, 2000), page.url().
 const listedUrl = (url: string) => (url.length > 2000 ? `${url.slice(0, 2000)}…` : url);
 
 /**
- * 在页面里执行：前 max 个有地址的链接的文字（前 100 字）与地址的前 2000 字、原来多长。旧式 SVG 链接的地址在 XLink 命名空间的
- * href 上，按属性名写的选择器选不中它，所以先取全部 a 再筛。都先按码元粗截再按码点数：一个码点至多两个码元，不展开整段
+ * 在页面里执行：一共几个有地址的链接，前 max 个的文字（前 100 字，截断了的写明）与地址的前 2000 字、原来多长。旧式 SVG 链接的
+ * 地址在 XLink 命名空间的 href 上，按属性名写的选择器选不中它，所以先取全部 a 再筛。都先按码元粗截再按码点数：一个码点至多两个
+ * 码元，不展开整段
  */
 const clippedLinks = (max: number) => {
   const xlink = 'http://www.w3.org/1999/xlink';
@@ -1154,19 +1159,27 @@ const clippedLinks = (max: number) => {
       return href;
     }
   };
-  return Array.from(document.querySelectorAll<Element>('a'))
-    .filter(a => a.hasAttribute('href') || a.hasAttributeNS(xlink, 'href'))
-    .slice(0, max)
-    .map(a => {
+  const all = Array.from(document.querySelectorAll<Element>('a')).filter(
+    a => a.hasAttribute('href') || a.hasAttributeNS(xlink, 'href'),
+  );
+  return {
+    total: all.length,
+    links: all.slice(0, max).map(a => {
       const html = a instanceof HTMLAnchorElement;
-      const text = html ? a.innerText : a.textContent;
+      const whole = ((html ? a.innerText : a.textContent) ?? '').trim();
       const href = html ? a.href : full(a.getAttribute('href') ?? a.getAttributeNS(xlink, 'href')!);
-      const head = (whole: string, max: number) =>
-        Array.from(whole.slice(0, max * 2))
+      const head = (value: string, max: number) =>
+        Array.from(value.slice(0, max * 2))
           .slice(0, max)
           .join('');
-      return { text: head((text ?? '').trim(), 100), href: head(href, 2000), length: href.length };
-    });
+      const text = head(whole, 100);
+      return {
+        text: text.length === whole.length ? text : `${text}... [文字已截断]`,
+        href: head(href, 2000),
+        length: href.length,
+      };
+    }),
+  };
 };
 
 /** 发给页面的一步：调用停下了就不发（抛停下的原因），发出的记下名字 */
