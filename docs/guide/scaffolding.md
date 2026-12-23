@@ -247,6 +247,7 @@ npm run build
 
 `--yes` / `-y` 跳过全部，取上表默认（即只生成 tool 扩展点，原文语言取终端的显示语言）。yes/no 输入兼容 `y/yes/true/1` 与 `n/no/false/0`。
 
+<a id="放进数据目录不装进项目"></a>
 ### 放进数据目录，不装进项目
 
 插件也可以直接生成在数据目录的 `self/custom-plugins/` 下，不写进项目的依赖。装着 [`@aalis/plugin-custom-plugins`](../plugins/plugin-custom-plugins.md) 时（`npm create aalis` 的 standard 及以上各档已包含）它监听这个目录：构建出入口后自动装载，再构建时重新导入，删掉文件夹时卸下。
@@ -272,7 +273,7 @@ my-plugin/
 ├── src/locales/en.ts   # 另一种语言的译文（原文是英文时为 zh-CN.ts）
 ├── test/texts.test.js  # 字典自检（checkTexts），npm test 先构建再跑它
 ├── webui/              # 只在页面用自带前端时生成：index.html 与 main.js
-└── README.md           # 构建、装进 Aalis 项目的办法、多语言与已选扩展点清单
+└── README.md           # 开头给使用者看（待你填写），后面「开发」一节写构建、装进 Aalis 项目的办法、多语言与已选扩展点清单
 ```
 
 ### 生成的 `package.json` 约定
@@ -390,7 +391,7 @@ export default defineLocale<Source>()({
 
 选了 command 时追加 `import { commands } from '@aalis/api-commands'`、`uses` 里 `commands: optional(commands)`，以及 `commands.use.command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } }).action(async () => t('commandReply'))`（示例指令谁都能用、不确认；没写声明的只有 owner、要确认）。选了 webui 时追加 `webuiServer` 与一段 `webui.use.definePage`：一个键值组件，数据源直接写在声明里（页面与动作一次给出，不是静态字段），用户从「页面」或插件详情里打开它。描述符来自各自的 `*-api` 包，**不**来自 core。各扩展点一览见 [第三方插件开发者指南](./third-party-plugin.md) 第 5 节。
 
-脚手架同时生成 README，其中写明构建命令、装进 Aalis 项目的三种办法、「多语言」一节（字典与译文在哪、改了跑 `npm test`、文档站上[多语言指南](./i18n.md)的地址），以及入口与 `src/index.ts` 一致的 `uses`。
+脚手架同时生成 README。插件市场与插件详情页显示的就是它，读的人是使用者：标题是显示名，接着是写明它让使用者能做什么的提示，与「要先准备什么」「怎么用」「要注意」三节的提示（要填什么、要另外装什么、数据发到哪个外部服务等），发布前换成正文，没有内容的小节删掉。「怎么用」按勾选的功能给提示：工具写对她说什么会用到它，指令写有哪几条，页面写叫什么、能做什么，可按会话设的配置项写哪些设置常改；一项都没勾时没有这一节。提示之后有一句怎么装，写着这个包的名字，留着就行。开发说明在后面单独一节「开发」，其中写明构建命令、装进 Aalis 项目的三种办法、「多语言」一节（字典与译文在哪、改了跑 `npm test`、文档站上[多语言指南](./i18n.md)的地址），以及入口与 `src/index.ts` 一致的 `uses`。
 
 ### 可按会话设的配置项
 
@@ -433,7 +434,7 @@ const page = webui.use.definePage({
 - `webui/index.html`：入口，引用宿主提供的样式基线 `/frames/_base/frame.css`，颜色跟随宿主的主题；不写死 `lang` 与文字，标题是显示名；
 - `webui/main.js`：从 `/frames/_base/frame.js` 导入助手，`connect()` 握手后取数据源 `items` 列出条目，每条一个删除按钮调动作 `remove`（宿主先弹确认框，框里列出这一条），插件 `invalidate` 之后重取。按钮、加载中与空列表的文字在握手之后经 `frame.t` 写入，键与服务端同一份 `src/texts.ts`，按宿主界面的语言显示，助手按选中的语言设 `<html lang>`（见 [api-webui 的「助手」](../api/api-webui.md#助手)）。两种原文语言共用这一份脚本，注释是英文。
 
-`package.json` 的 `files` 带上 `webui`，README 多一节「插件前端」，写明框架里能做什么、不能做什么。宿主从 `frame.module`（`import.meta.url`）往上取最近一个带 `name` 的 `package.json`（只写 `type` 的跳过），它的 `name` 要等于插件名，那一层就是包根，只托管它下面的 `webui/`；不符就拒绝登记。
+`package.json` 的 `files` 带上 `webui`，README 的「开发」里多一节「插件前端」，写明框架里能做什么、不能做什么。宿主从 `frame.module`（`import.meta.url`）往上取最近一个带 `name` 的 `package.json`（只写 `type` 的跳过），它的 `name` 要等于插件名，那一层就是包根，只托管它下面的 `webui/`；不符就拒绝登记。
 
 ---
 

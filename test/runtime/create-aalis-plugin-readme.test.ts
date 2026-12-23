@@ -153,7 +153,7 @@ describe('create-aalis-plugin README 与 index 同源', () => {
     expect(readFileSync(join(dir, 'webui/main.js'), 'utf-8')).toContain(
       "import { connect } from '/frames/_base/frame.js';",
     );
-    expect(renderReadme(a)).toContain('## 插件前端');
+    expect(renderReadme(a)).toContain('\n### 插件前端\n');
 
     const { default: plugin } = (await import(join(dir, 'src/index.ts'))) as { default: core.PluginDefinition };
     const pages: FramePageDefinition[] = [];
@@ -222,6 +222,89 @@ describe('create-aalis-plugin README 与 index 同源', () => {
     expect(readFileSync(join(dir, 'webui/index.html'), 'utf-8')).toContain(
       '<title>&lt;b&gt;看板&lt;/b&gt; &amp; &quot;计数&quot;</title>',
     );
+  });
+
+  it.each([
+    [
+      'zh-CN',
+      ['要先准备什么', '怎么用', '要注意', '开发'],
+      '写明它让使用者能做什么',
+      '安装：在 WebUI 的插件市场里搜 `aalis-plugin-demo`，点「安装」。',
+    ],
+    [
+      'en',
+      ['Before you start', 'How to use it', 'Good to know', 'Development'],
+      'what the plugin lets its users do',
+      'To install it, search for `aalis-plugin-demo` in the plugin market of the WebUI and choose Install.',
+    ],
+  ] as const)('README 开头给使用者看（%s）：标题是显示名，接着是要作者写明的几处与怎么装；构建与源码都在最后的「开发」一节里', (sourceLanguage, sections, prompt, install) => {
+    const a = {
+      ...answers({ tool: true, command: true, webui: 'frame', sessionSetting: true }),
+      displayName: 'Demo board',
+      sourceLanguage,
+    };
+    const readme = renderReadme(a);
+    expect(readme.match(/^##? .+$/gm)).toEqual(['# Demo board', ...sections.map(section => `## ${section}`)]);
+    const [forUsers, forDevelopers] = readme.split(`\n## ${sections.at(-1)}\n`);
+    expect(forUsers).toContain(prompt);
+    expect(forUsers.trimEnd().split('\n\n').at(-1)).toBe(install);
+    for (const internal of ['npm', 'definePlugin', '@aalis/']) expect(forUsers).not.toContain(internal);
+    expect(forDevelopers.match(/^### .+$/gm)).toHaveLength(5);
+    for (const kept of ['npm run build', 'npm install --install-links', `npm install ${a.packageName}`, 'npm test']) {
+      expect(forDevelopers).toContain(kept);
+    }
+  });
+
+  it.each([
+    [
+      'zh-CN',
+      '怎么用',
+      {
+        tool: '写明对她说什么',
+        command: '写明有哪些指令',
+        webui: '写明页面叫什么',
+        sessionSetting: '写明哪些设置常改',
+      },
+    ],
+    [
+      'en',
+      'How to use it',
+      {
+        tool: 'Say what to ask for',
+        command: 'List the commands',
+        webui: 'Say what the page is called',
+        sessionSetting: 'Say which settings people change often',
+      },
+    ],
+  ] as const)('「怎么用」只提示勾选了的功能（%s），一项都没勾时没有这一节', (sourceLanguage, section, prompts) => {
+    const none = { tool: false, command: false, webui: false, sessionSetting: false } as const;
+    const usage = (features: Parameters<typeof answers>[0]) =>
+      renderReadme({ ...answers(features), sourceLanguage })
+        .split(`\n## ${section}\n`)[1]
+        ?.split('\n## ')[0];
+    // 每段一条提示：按段认出是哪项功能的
+    const prompted = (text = '') =>
+      text
+        .trim()
+        .split('\n\n')
+        .map(paragraph => Object.entries(prompts).find(([, prompt]) => paragraph.includes(prompt))?.[0]);
+    expect(usage(none)).toBeUndefined();
+    for (const key of ['tool', 'command', 'sessionSetting'] as const) {
+      expect(prompted(usage({ ...none, [key]: true }))).toEqual([key]);
+    }
+    for (const webui of ['declarative', 'frame'] as const)
+      expect(prompted(usage({ ...none, webui }))).toEqual(['webui']);
+    expect(prompted(usage({ tool: true, command: true, webui: 'frame', sessionSetting: true }))).toEqual(
+      Object.keys(prompts),
+    );
+  });
+
+  it.each(['zh-CN', 'en'] as const)('每种勾选组合的段落之间都正好空一行（%s）', sourceLanguage => {
+    for (const features of COMBOS) {
+      const readme = renderReadme({ ...answers(features), sourceLanguage });
+      expect(readme, JSON.stringify(features)).not.toContain('\n\n\n');
+      expect(readme, JSON.stringify(features)).toMatch(/\n\n(请打开|Open) `src\/index\.ts`/);
+    }
   });
 
   it('每种勾选组合：README 列出的 uses 键 == index 的 uses 键', () => {
