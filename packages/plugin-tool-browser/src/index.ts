@@ -29,6 +29,7 @@ import {
   type Page,
   type Target,
 } from '@aalis/util-chromium';
+import { newRequests } from './new-requests.js';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -743,8 +744,9 @@ function runBrowserTools(caps: Caps): void {
         return await usePage(pageId, slot, callCtx.signal, async send => {
           // 页面自己开出的窗口或标签页会把它压到后台，后台页不执行渲染，puppeteer 的点击等它进入视口会一直阻塞
           await send('bringToFront', () => slot.page.bringToFront());
+          using requests = newRequests(slot.page);
           await send('click', () => slot.page.click(selector));
-          await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
+          await send('waitForNetworkIdle', () => requests.quiet());
           await refreshTitle(slot, send);
           slot.lastAccess = Date.now();
           browserPage.invalidate();
@@ -831,8 +833,9 @@ function runBrowserTools(caps: Caps): void {
             });
             if (submit) {
               await prepare('check');
+              using requests = newRequests(slot.page);
               await send('press', () => slot.page.keyboard.press('Enter'));
-              await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
+              await send('waitForNetworkIdle', () => requests.quiet());
               await refreshTitle(slot, send);
               browserPage.invalidate();
             }

@@ -8,7 +8,7 @@
 
 - `sandbox` 为真时带 Chromium 沙箱启动，启动失败就报错，不回落到不带沙箱；为假时以 `--no-sandbox --disable-setuid-sandbox` 启动。交给 puppeteer 启动之后失败的抛 `ChromiumLaunchError`（消息是 puppeteer 的原话，或写明启动后没开出第一个页面）；还没交给它就失败的（要启动的可执行文件不在、求自带的路径出错、建不了用户数据目录）与系统起不来这个文件的抛 `ChromiumSetupError`；puppeteer 加载失败原样抛出、配置用不了抛 `PuppeteerConfigError`（见「只启动 Chrome」一条）。沙箱不可用只落在 `ChromiumLaunchError` 上，调用方据此只在它上面提沙箱。
 - 带 `--disable-dev-shm-usage`：共享内存改用临时目录，容器里的 `/dev/shm` 常常很小。
-- 不预加载：启动前在用户数据目录里把 Chrome 的「预加载网页」设成不预加载，并带 `--disable-features=Prerender2` 启动，网页配的预加载规则（speculation rules）不起作用。headless shell 不读那项设置，靠启动参数不在后台先开好页面，先取回来的请求照发。预加载时，点进浏览器先开好的页面后 puppeteer 的 `page.url()` 停在原来的网址；先取回来的请求 puppeteer 一直当没收完，等网络空闲都等满时限。
+- 不预加载：启动前在用户数据目录里把 Chrome 的「预加载网页」设成不预加载，并带 `--disable-features=Prerender2` 启动，网页配的预加载规则（speculation rules）不起作用。headless shell 不读那项设置，靠启动参数不在后台先开好页面，先取回来的请求照发。预加载时，点进浏览器先开好的页面后 puppeteer 的 `page.url()` 停在原来的网址。
 - SIGINT、SIGTERM、SIGHUP 不交给 puppeteer 处理，浏览器由调用方的生命周期关。
 - 经管道连接：宿主不经停机退出（崩溃、被 SIGKILL、未捕获异常）时管道由系统关掉，浏览器随之退出。
 - 浏览器写回来的一条消息上限 256 MiB（同 puppeteer 经 WebSocket 连接时的上限）：还没收完就超过的，强杀这个浏览器，经 `logger` 记一条告警，对使用方来说同浏览器自己断开一样。网页往控制台输出的内容整条写回来，多长由网页定，一条超过 Node 的字符串上限（约 5.37 亿字）时 puppeteer 转换出错、宿主进程随之退出，所以在那之前收住。握手完成之后开始算。

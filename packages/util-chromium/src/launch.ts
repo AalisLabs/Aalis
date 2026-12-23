@@ -5,9 +5,9 @@
 // - 沙箱：sandbox 为真时不带 --no-sandbox 启动，启动失败就直接报错、不回落；为假时带 --no-sandbox --disable-setuid-sandbox 启动。
 // - --disable-dev-shm-usage：共享内存改用临时目录，容器里的 /dev/shm 常只有 64MB，渲染大页面时会让渲染进程崩溃。
 // - 不预加载：网页能让浏览器把它链接的页面先取回来，甚至在后台先开好（speculation rules）。点进先开好的页面时标签页换到另一个
-//   目标上，puppeteer 的 page.url() 停在原来的网址，也不报跳转；先取回来的请求 puppeteer 一直当没收完，之后等网络空闲都等满时限。
-//   所以启动前在用户数据目录里把 Chrome 的「预加载网页」设成不预加载。headless shell 不读这一项，企业策略也盖得过它，所以在后台
-//   先开好的那一种另用启动参数关掉（--disable-features=Prerender2）。
+//   目标上，puppeteer 的 page.url() 停在原来的网址，也不报跳转。所以启动前在用户数据目录里把 Chrome 的「预加载网页」设成不
+//   预加载。headless shell 不读这一项，企业策略也盖得过它，所以在后台先开好的那一种另用启动参数关掉
+//   （--disable-features=Prerender2）。
 // - 信号：puppeteer 默认在 SIGINT 时先杀浏览器、再 process.exit(130)，宿主的优雅停机无法执行完毕；SIGTERM、SIGHUP 时另行
 //   关浏览器，挂着 SIGHUP 监听还让宿主在终端关闭后不退出。三种信号都不交给它，浏览器由调用方的生命周期关。
 // - 经管道连接：宿主不经停机退出（崩溃、被 SIGKILL、未捕获异常）时管道由系统关掉，浏览器随之退出；崩溃与 SIGKILL 时

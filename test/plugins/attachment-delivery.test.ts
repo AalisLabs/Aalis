@@ -51,6 +51,8 @@ const page = () => ({
   setDefaultTimeout() {},
   target: () => ({}),
   on() {},
+  off() {},
+  isClosed: () => false,
   goto: async () => {},
   url: () => url,
   mainFrame: isolated(async () => 'page'),
@@ -243,7 +245,6 @@ it('点击和提交表单后分别刷新页面信息', async () => {
         if (key === 'Enter') current = `${url}results`;
       },
     },
-    waitForNetworkIdle: async () => {},
   });
   const { pageId, title } = await call('browser_navigate', { url });
   expect(title).toBe('首页');
@@ -312,7 +313,6 @@ it('清空输入栏后提交空串，不能提交原来的值', async () => {
         if (key === 'Backspace' && selected) value = '';
       },
     },
-    waitForNetworkIdle: async () => {},
   });
   const { pageId } = await call('browser_navigate', { url });
   expect((await call('browser_type', { pageId, selector: 'input', text: '', clear: true, submit: true })).ok).toBe(

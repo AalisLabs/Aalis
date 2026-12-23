@@ -17,6 +17,7 @@ import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
+import { settledFlag } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const launch = vi.hoisted(() => vi.fn());
@@ -83,17 +84,14 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       }),
     }),
   };
-  let navigated: (frame: object) => void;
-  let loaded: () => void;
+  const listeners = new Map<string, (arg?: object) => void>();
+  const emit = (event: string, arg?: object) => listeners.get(event)!(arg);
   let title: string | undefined;
-  let closed: () => void;
   const page = {
     mainFrame: () => main,
-    on: (event: string, listener: (frame?: object) => void) => {
-      if (event === 'framenavigated') navigated = listener;
-      if (event === 'domcontentloaded') loaded = listener;
-      if (event === 'close') closed = listener;
-    },
+    on: (event: string, listener: (arg?: object) => void) => void listeners.set(event, listener),
+    off: () => {},
+    isClosed: () => false,
     setDefaultTimeout: () => {},
     target: () => ({}),
     goto: async (u: string) => {
@@ -104,7 +102,6 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     waitForSelector: async () => {
       throw new Error('等待超时');
     },
-    waitForNetworkIdle: async () => {},
     keyboard: {
       type: async (char: string) => {
         inputs[focused] = (inputs[focused] ?? '') + char;
@@ -151,6 +148,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     attachments,
     pageId,
     call,
+    emit,
     pressed,
     inputs,
     evaluate,
@@ -161,18 +159,18 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     createBrowserContext,
     closeWindow: () => {
       open--;
-      closed();
+      emit('close');
     },
     closeContext,
     browser,
     handlers,
     navigate: (to: string) => {
       url = to;
-      navigated(main);
+      emit('framenavigated', main);
     },
     load: (text: string) => {
       title = text;
-      loaded();
+      emit('domcontentloaded');
     },
     capture,
     resume,
@@ -528,6 +526,20 @@ it('只提交不输入文字时也先聚焦指定输入框', async () => {
   expect(await call('type', { pageId, selector: 'input', text: '', clear: false, submit: true })).toEqual({ ok: true });
   expect(document.activeElement).toBe(document.querySelector('input'));
   expect(pressed).toEqual(['Enter']);
+});
+
+it('按回车提交后，等它引出的请求有了应答再交回', async () => {
+  const { pageId, call, emit, pressed } = await setup();
+  document.body.innerHTML = '<input>';
+  const submitting = call('type', { pageId, selector: 'input', text: '', clear: false, submit: true });
+  const done = settledFlag(submitting);
+  await vi.waitFor(() => expect(pressed).toEqual(['Enter']));
+  const request = { resourceType: () => 'document' };
+  emit('request', request);
+  await new Promise(resolve => setTimeout(resolve, 800));
+  expect(done()).toBe(false);
+  emit('response', { request: () => request });
+  expect(await submitting).toEqual({ ok: true });
 });
 
 it('影子树中的输入框按所在根节点确认焦点', async () => {

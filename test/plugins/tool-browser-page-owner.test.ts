@@ -50,6 +50,8 @@ const fake = vi.hoisted(() => {
       setDefaultTimeout: () => {},
       target: () => ({}),
       on: () => {},
+      off: () => {},
+      isClosed: () => false,
       goto: state.goto,
       url: () => 'http://example.zz-test/',
       // 标题、正文与链接在隔离环境里取：取正文与链接的带上限
@@ -69,7 +71,6 @@ const fake = vi.hoisted(() => {
         touched('screenshot');
         return Buffer.from('zz-png');
       },
-      waitForNetworkIdle: async () => {},
       browser: () => ({}),
       close: async () => {
         state.closed = true;

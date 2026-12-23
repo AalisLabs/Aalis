@@ -7,6 +7,7 @@ import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import puppeteer from '../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
+import type { Browser } from '../../packages/util-chromium/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
@@ -115,6 +116,33 @@ class FakeChrome {
   /** 窗口 tab 里的网页带出另一个页面类目标，同在一个标签页下面：嵌着的查看器（webview） */
   attachInside(tab: string, id: string, info: { type: string }) {
     this.attachPage(id, tab, { url: 'https://inside.invalid/', browserContextId: this.windows.get(tab), ...info });
+  }
+
+  /** 窗口 id 里的网页发出一个请求；type 是协议里的类型，浏览器替网页提前取的是 Prefetch */
+  request(id: string, requestId: string, type = 'Fetch') {
+    const url = `https://a.invalid/${requestId}`;
+    this.emit({
+      sessionId: `page-${id}`,
+      method: 'Network.requestWillBeSent',
+      params: {
+        requestId,
+        loaderId: 'L1',
+        frameId: id,
+        documentURL: URL,
+        type,
+        request: { url, method: 'GET', headers: {} },
+      },
+    });
+  }
+
+  /** 那个请求有了应答，正文还在传 */
+  respond(id: string, requestId: string) {
+    const response = { url: `https://a.invalid/${requestId}`, status: 200, headers: {} };
+    this.emit({
+      sessionId: `page-${id}`,
+      method: 'Network.responseReceived',
+      params: { requestId, loaderId: 'L1', frameId: id, type: 'Fetch', hasExtraInfo: false, response },
+    });
   }
 
   /** 窗口关掉了 */
@@ -423,6 +451,51 @@ describe('网页开出的新窗口', () => {
     chrome.open({ opener: 'T1' });
     await settled();
     expect(await call('browser_get_text', { pageId })).toMatchObject({ text: expect.stringContaining('正文') });
+  });
+});
+
+describe('点击之后等网络空闲', () => {
+  /** 会话 s 的那一页；替身不作答取元素与鼠标的命令，点击换成 run */
+  async function clicking(run: (chrome: FakeChrome) => void) {
+    const opened = await setup();
+    const browser = (await launch.mock.results.at(-1)!.value) as Browser;
+    const page = await browser
+      .targets()
+      .find(target => target.type() === 'page')!
+      .page();
+    vi.spyOn(page!, 'click').mockImplementation(async () => run(opened.chrome));
+    const click = async () => {
+      const from = Date.now();
+      expect(await opened.call('browser_click', { pageId: opened.pageId, selector: '#a' })).toMatchObject({ ok: true });
+      return Date.now() - from;
+    };
+    return { ...opened, click };
+  }
+
+  it('点击之前就没应答的请求（上一页、拿掉的子框架留下的）不等，之后的每次都一样', async () => {
+    const { chrome, click } = await clicking(() => {});
+    chrome.request('T1', 'left-over');
+    await settled();
+    expect(await click()).toBeLessThan(2000);
+    expect(await click()).toBeLessThan(2000);
+  }, 15_000);
+
+  it('点击引得浏览器替网页提前取的不等：同样等不到回音', async () => {
+    const { click } = await clicking(chrome => chrome.request('T1', 'early', 'Prefetch'));
+    expect(await click()).toBeLessThan(2000);
+  });
+
+  it('点击引出的请求照旧等到应答', async () => {
+    let answered = false;
+    const { click } = await clicking(chrome => {
+      chrome.request('T1', 'new');
+      setTimeout(() => {
+        answered = true;
+        chrome.respond('T1', 'new');
+      }, 800);
+    });
+    expect(await click()).toBeLessThan(3000);
+    expect(answered).toBe(true);
   });
 });
 

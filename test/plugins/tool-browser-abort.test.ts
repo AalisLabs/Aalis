@@ -194,6 +194,13 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
   default: { launch: fake.launch, defaultBrowser: 'chrome', configuration: {} },
   launch: fake.launch,
 }));
+// 点击与按回车之后等网络空闲算发给页面的一步，同别的步骤一样卡住、放行；它数哪些请求由 tool-browser-new-requests.test.ts 守
+vi.mock('../../packages/plugin-tool-browser/src/new-requests.js', () => ({
+  newRequests: (page: { waitForNetworkIdle(): Promise<void> }) => ({
+    quiet: page.waitForNetworkIdle,
+    [Symbol.dispose]() {},
+  }),
+}));
 
 const URL = 'http://example.zz-test/';
 

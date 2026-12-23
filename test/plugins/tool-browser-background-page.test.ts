@@ -18,7 +18,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 每次工具调用都与时限赛跑：阻塞时以超时失败，而不是让测试一直等下去。
 //
 // 不外发：浏览器的连接全部经网络服务的本机代理（直连出口，只放行公网地址，本机 http 服务所在的 127.0.0.1 设为不判地址的
-// 主机），代理的域名解析由 DNS 替身作答、一律失败；Chrome 自己解析的主机另映射到本机没有服务的端口。
+// 主机），代理的域名解析由 DNS 替身作答、一律失败，只有当另一个站点用的 localhost 解析到 127.0.0.1；Chrome 自己解析的主机
+// 另映射到本机没有服务的端口。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -27,6 +28,7 @@ type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<
 const chrome = vi.hoisted((): { browser?: Browser } => ({}));
 const { lookup } = vi.hoisted(() => ({
   lookup: async (host: string) => {
+    if (host === 'localhost') return [{ address: '127.0.0.1', family: 4 }];
     throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
   },
 }));
@@ -74,6 +76,12 @@ const PAGES: Record<string, string> = {
   '/prefetch': preloading('prefetch'),
   '/svg': `<!doctype html><title>zz-svg</title><a>none</a><svg viewBox="0 0 90 90"><a><text y="20">none</text></a>
 <a xlink:href="/old"><text y="40">old</text></a><a href="/new" xlink:href="/other"><text y="60">new</text></a></svg><a href="/landing">html</a>`,
+  // 网页自己与它嵌的另一个站点的网页各有一个请求一直不应答
+  '/pending': `<!doctype html><title>zz-pending</title><button id="plain" onclick="document.title = 'zz-clicked'">plain</button>
+<button id="drop" onclick="document.querySelector('iframe').remove()">drop</button><a id="leave">leave</a><iframe></iframe>
+<script>fetch('/hang'); const other = 'http://localhost:' + location.port;
+document.querySelector('#leave').href = other + '/'; document.querySelector('iframe').src = other + '/hanging';</script>`,
+  '/hanging': "<script>fetch('/hang')</script>",
   // 一个控制字符在消息里写成六个，这一条约 2.8 亿字节
   '/flood': `<!doctype html><title>zz-flood</title><script>console.log('\\u0001'.repeat(4.6e7))</script>`,
 };
@@ -120,7 +128,7 @@ beforeAll(async () => {
     },
     registerGroup: () => () => {},
   } as never);
-  await registerNetwork(app, { policy: { trustedHosts: ['127.0.0.1'] } });
+  await registerNetwork(app, { policy: { trustedHosts: ['127.0.0.1', 'localhost'] } });
   await app.plugins.register(browserPlugin, { headless: true, defaultTimeout: 15_000 });
   await pluginsSettled(app);
 }, 60_000);
@@ -233,6 +241,19 @@ describe('网页给链接配了预加载规则', () => {
       text: expect.stringContaining(`${origin}/next`),
     });
     expect(preloads).toEqual([]);
+  }, 60_000);
+});
+
+describe('页面上留下没应答的请求', () => {
+  it.each([
+    ['#leave', '换到另一个站点'],
+    ['#drop', '拿掉嵌着的另一个站点的网页'],
+  ])('%s：%s之后，每次点击不等满网络空闲的 5 秒', async selector => {
+    const pageId = await openPage('/pending');
+    await call('browser_click', { pageId, selector });
+    const from = Date.now();
+    expect(await call('browser_click', { pageId, selector: '#plain' })).toMatchObject({ title: 'zz-clicked' });
+    expect(Date.now() - from).toBeLessThan(4500);
   }, 60_000);
 });
 
