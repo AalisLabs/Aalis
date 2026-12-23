@@ -128,6 +128,14 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
     expect(cancelled).toBe(true);
   });
 
+  it('http_request 用 HEAD 查一个超过上限的文件：没有正文，照常交回状态与响应头', async () => {
+    const length = String(MAX * 2);
+    net.respond = () => new Response(null, { headers: { 'content-length': length } });
+    const out = await call('http_request', { url: 'https://example.invalid/a.zip', method: 'HEAD' });
+    expect(out).toMatchObject({ status: 200, head: expect.stringContaining(`"content-length":"${length}"`) });
+    expect(out.error).toBeUndefined();
+  });
+
   it('http_download：上游回错误状态时取消响应体', async () => {
     let cancelled = false;
     net.respond = () =>

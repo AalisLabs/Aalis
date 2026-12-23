@@ -173,9 +173,9 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         const contentType = response.headers.get('content-type') || '';
         const contentLength = parseInt(response.headers.get('content-length') || '0', 10);
 
-        // 检查响应大小：超限的不读，取消响应体，不占着连接
-        if (contentLength > config.maxResponseSize) {
-          await response.body?.cancel();
+        // 检查响应大小：超限的不读，取消响应体，不占着连接。没有正文的（HEAD 与 304 的应答）报的是对应 GET 的长度，不算超限
+        if (response.body && contentLength > config.maxResponseSize) {
+          await response.body.cancel();
           return JSON.stringify({
             status: response.status,
             error: `响应体过大 (${contentLength} 字节)，超过限制 ${config.maxResponseSize} 字节${executed}`,
