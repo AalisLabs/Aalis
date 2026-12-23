@@ -1018,7 +1018,7 @@ describe('交给她的先后照到的先后', () => {
     });
     return (count: number) => vi.waitFor(() => expect(waiting).toBe(count));
   };
-  /** 第 n 次请求比上一次多出来的各条：工具组写 call、result，焦点指引写「焦点」，别的系统消息写正文，其余取尖括号记号 */
+  /** 第 n 次请求比上一次多出来的各条：工具组写 call、result，对谁说的写「对谁说」，别的系统消息写正文，其余取尖括号记号 */
   const appended = (s: Awaited<ReturnType<typeof boot>>, n: number) => {
     const before = s.model.requests[n - 1].messages;
     const after = s.model.requests[n].messages;
@@ -1026,7 +1026,7 @@ describe('交给她的先后照到的先后', () => {
     return after.slice(before.length).map(m => {
       if (m.toolCalls?.length) return 'call';
       if (m.role === 'tool') return 'result';
-      if (m.metadata?.injector === 'focus-guidance') return '焦点';
+      if (m.metadata?.injector === 'aim-guidance') return '对谁说';
       return m.role === 'system' ? m.content : String(m.content).match(/<[^<>]+>/)?.[0];
     });
   };
@@ -1069,7 +1069,7 @@ describe('交给她的先后照到的先后', () => {
       'call',
       'result',
       DURING,
-      '焦点',
+      '对谁说',
       '<闲话一>',
       '<撤回>',
       '<乙>',
@@ -1090,7 +1090,7 @@ describe('交给她的先后照到的先后', () => {
       'call',
       'result',
       DURING,
-      '焦点',
+      '对谁说',
       '<之后的>',
       '<闲话三>',
       '<丁>',
@@ -1129,7 +1129,7 @@ describe('交给她的先后照到的先后', () => {
     await waiting(1);
     tool.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
-    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', '<判得慢的>', '<乙>']);
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '对谁说', '<判得慢的>', '<乙>']);
     await vi.waitFor(() => expect(counts).toHaveLength(2));
     // 甲与读上文时已记下的三句；加工具调用与结果
     expect(counts).toEqual([4, 6]);
@@ -1210,7 +1210,7 @@ describe('交给她的先后照到的先后', () => {
     await waiting(1);
     two.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(4));
-    expect(appended(s, 3)).toEqual(['call', 'result', DURING, '焦点', '<闲9>', '<丙>']);
+    expect(appended(s, 3)).toEqual(['call', 'result', DURING, '对谁说', '<闲9>', '<丙>']);
   });
 
   it('一轮里群里说了很多话：夹在中间的全带上，不受记忆服务范围查询的条数上限管', async () => {
@@ -1227,7 +1227,7 @@ describe('交给她的先后照到的先后', () => {
     await waiting(1);
     tool.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
-    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', ...talk, '<乙>']);
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '对谁说', ...talk, '<乙>']);
   });
 
   it('夹在中间、排着等下一轮的话不带：它是下一轮的输入', async () => {
@@ -1246,7 +1246,7 @@ describe('交给她的先后照到的先后', () => {
     await waiting(2);
     tool.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(3));
-    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', '<丙>']);
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '对谁说', '<丙>']);
     expect(lastInput(s, 2)).toContain('<乙>');
   });
 
@@ -1276,7 +1276,7 @@ describe('交给她的先后照到的先后', () => {
     await waiting(1);
     tool.release();
     await vi.waitFor(() => expect(s.model.requests).toHaveLength(2));
-    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '焦点', '<乙>']);
+    expect(appended(s, 1)).toEqual(['call', 'result', DURING, '对谁说', '<乙>']);
     expect(warnings).toContainEqual(expect.stringContaining('读坏了'));
   });
 

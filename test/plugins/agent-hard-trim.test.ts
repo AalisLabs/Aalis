@@ -357,7 +357,7 @@ describe('先丢历史，头部的注入块不缩', () => {
     await s.seed(TEN);
     await s.say('<问末>');
 
-    // 头部约 1350，历史可用 2560 − 1350 − 640 = 570；十条历史约 1530，超出约 960，丢两个单位（1280）：丢到第九条为止
+    // 头部约 1480，历史可用 2560 − 1480 − 640 = 440；十条历史约 1530，超出约 1090，丢两个单位（1280）：丢到第九条为止
     const [request] = s.model.requests;
     expect(request.messages.filter(m => m.content === head)).toHaveLength(1);
     expect(turnShape(request)).toEqual(['<答5>', '<问末>']);
@@ -365,7 +365,7 @@ describe('先丢历史，头部的注入块不缩', () => {
 
   it('本轮超过一个单位：按单位丢过之后仍超，历史接着丢到回到预算内，头部块照样不缩', async () => {
     const s = await boot();
-    const head = '摘'.repeat(700);
+    const head = '摘'.repeat(610);
     s.headBlock(head);
     await s.seed(TEN);
     await s.say(body('<问末>', 3920));
@@ -382,7 +382,7 @@ describe('先丢历史，头部的注入块不缩', () => {
     await s.seed(TEN);
     await s.say(body('<问末>', 1200));
 
-    // 头部约 2250，历史可用为负，十条全丢；本轮约 350，仍超预算，注入块按额度 1024 缩：头部块缩到一半左右，不是每条最少的 200 字
+    // 头部约 2380，历史可用为负，十条全丢；本轮约 350，仍超预算，注入块按额度 1024 缩：头部块缩到一半左右，不是每条最少的 200 字
     const [request] = s.model.requests;
     expect(turnShape(request)).toEqual(['<问末>']);
     const block = request.messages.find(m => typeof m.content === 'string' && m.content.startsWith('摘'));
@@ -393,7 +393,7 @@ describe('先丢历史，头部的注入块不缩', () => {
 
 it('切点落在工具调用组中间：组首连同组里剩下的结果一起丢，不截短、不压成摘要', async () => {
   const s = await boot();
-  // 历史约 1970：问一约 60、调用约 30、两个结果各约 900、之后三条约 80。本轮约 600，合计超过预算；历史可用约 1620，丢一个单位
+  // 历史约 1970：问一约 60、调用约 30、两个结果各约 900、之后三条约 80。本轮约 600，合计超过预算；历史可用约 1490，丢一个单位
   // （640），累计在第一个结果处达到
   await s.seed([
     user('<问1>', 175),
@@ -410,11 +410,11 @@ it('切点落在工具调用组中间：组首连同组里剩下的结果一起�
 it('本轮较早的过长工具结果照旧截短，最后一组与历史里的工具结果不动', async () => {
   const s = await boot((_r, n) => (n <= 3 ? callTool(PROBE, {}, `call-${n}`) : { content: '<答>' }));
   s.tool(async () => body('<结果>', 2100));
-  const old = body('<旧结果>', 2100);
+  const old = body('<旧结果>', 1650);
   await s.seed([user('<问1>'), ...group('h', [old]), reply('<答1>')]);
   await s.say('<问2>');
 
-  // 历史约 660，没超出历史可用；第四次调用带着三组各约 640 的工具调用，超过预算，截短本轮第一组的结果即回到预算内
+  // 历史约 530，没超出历史可用；第四次调用带着三组各约 640 的工具调用，超过预算，截短本轮第一组的结果即回到预算内
   expect(s.model.requests).toHaveLength(4);
   const results = s.model.requests[3].messages.filter(m => m.role === 'tool').map(m => m.content);
   expect(results).toHaveLength(4);
@@ -447,7 +447,7 @@ describe('切点只由头部与历史定', () => {
     await s.seed([...TEN, user('<问6>', 500), reply('<答6>', 500)]);
     for (const k of [1, 2, 3]) await s.say(`<问末${k}>`);
 
-    // 十二条历史约 1840，可用 2560 − 300 − 640 = 1620，超出不到一个单位：丢到累计达到 640 的那一条（第五条）
+    // 十二条历史约 1840，可用 2560 − 430 − 640 = 1490，超出不到一个单位：丢到累计达到 640 的那一条（第五条）
     expect(s.model.requests.map(request => turnShape(request)[0])).toEqual(['<答3>', '<答3>', '<答3>']);
     expect(s.usages.map(usage => usage.trimmed)).toEqual([true, true, true]);
   });
@@ -493,7 +493,7 @@ describe('切点只由头部与历史定', () => {
     ]);
     await s.say(body('<问末>', 1400));
 
-    // 头部只有系统提示，可用 1620；历史约 1930，超出约 310，丢一个单位：投递失败的记录、问一与答一
+    // 头部只有系统提示，可用 1490；历史约 1930，超出约 440，丢一个单位：投递失败的记录、问一与答一
     expect(turnShape(s.model.requests[0])[0]).toBe('<问2>');
   });
 
@@ -526,8 +526,8 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
   });
 
   it.each([
-    [1300, 1],
-    [1500, 2],
+    [850, 1],
+    [1050, 2],
   ])('历史填充 %i 字符时保留历史推理和工具组，较早的调用压成 %i 组摘要，最后一组推理不动', async (pad, count) => {
     const thought = (n: number) => `<想${n}> ${'q'.repeat(1400)}`;
     const s = await boot((_r, n) =>
@@ -557,7 +557,7 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
     await s.seed(TEN);
     await s.notice('<通知>');
 
-    // 头部约 2700：十条历史全丢，仍超预算，注入块按额度缩；删了十条，加继续提示
+    // 头部约 2830：十条历史全丢，仍超预算，注入块按额度缩；删了十条，加继续提示
     const [request] = s.model.requests;
     const at = request.messages.findIndex(m => m.metadata?.injector === 'host-notice');
     expect(at).toBeGreaterThan(0);

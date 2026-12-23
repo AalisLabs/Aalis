@@ -31,7 +31,7 @@ import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-m
 import { type PersonaService, type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
 import {
-  originChatOf,
+  fromElsewhere,
   rootSessionOf,
   sessionKind,
   sessionManager as sessionManagerService,
@@ -87,11 +87,12 @@ import {
   settledBefore,
   WellKnownKinds,
   WellKnownMetadataKeys,
-  wasAddressed,
 } from '@aalis/schema-message';
 import { stripLeakedSpecialTokens, truncateChars } from '@aalis/util-text-normalize';
 import {
-  buildFocusGuidance,
+  aimGuidance,
+  aimOf,
+  DOING_CONVENTIONS,
   describeLLMFailure,
   estimateTokens,
   estimateToolTokens,
@@ -106,7 +107,7 @@ import {
   stoppedNote,
   tokenPrefixLength,
 } from './helpers.js';
-import { assemblePromptContributions, isDirective, VOLATILE_INJECTOR } from './prompt-assembly.js';
+import { AIM_INJECTOR, assemblePromptContributions, isDirective, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
 import { t } from './texts.js';
 
@@ -1064,8 +1065,8 @@ class DefaultAgent implements AgentService {
       const thinking = () =>
         llm.thinking?.levels.some(({ id }) => id === settings.think) ? { think: settings.think } : {};
 
-      // 多方与否取根会话记下的聊天窗口，开轮时取一次：说明文字与焦点指引同一个出处
-      const multiParty = originChatOf(sessionId, this.caps.sessionManager)?.multiParty === true;
+      // 多方与否取这个会话记下的聊天窗口（子会话没有窗口），开轮时取一次：开轮时与插进来时写「对谁说的」同一个出处
+      const multiParty = this.caps.sessionManager.use.getSession(sessionId)?.originChat?.multiParty === true;
       // 组装前取得这一代的存放位置。清理、压缩或删除撤下它后，在途回复只能写回已脱离的对象。
       const slot = this.requestSlot(sessionId);
       const built = await this.buildMessages(
@@ -1159,9 +1160,8 @@ class DefaultAgent implements AgentService {
           }
           inputs.push(...joined);
           const added = [joinedNote()];
-          // 多方房间里插进被点名的：在它们之前另加一块列出至今被点名的各条，不改前面那块
-          const focus = multiParty && joined.some(input => wasAddressed(input.message)) ? this.focusOf(inputs) : null;
-          if (focus) added.push(focus);
+          const aims = multiParty ? this.aimsOf(joined) : null;
+          if (aims) added.push(aims);
           // 读上文时已经记下的已计入这一轮开头的历史条数
           const count = (at: number | undefined) => {
             if (at === undefined || at > built.readThrough) historyMessages++;
@@ -1741,7 +1741,7 @@ class DefaultAgent implements AgentService {
    * 跳过这一轮各条输入的归档与截断点 cut 之后一到就记下、还没判完的各条（见 modelHistory）。historyMessages 是会话活跃历史里对话
    * 消息的条数（事件标记不算；含已归档的这一轮的输入与没发给模型的部分），与之后的清洗、裁剪无关；history 是发出的历史那一段的消息
    * 对象，硬裁剪按它认出历史；readThrough 是已计数历史的末尾时间戳（含跳过的），unsettled 是其中还没判完、跳过了的。历史之后依次是易变块、
-   * 由排着的真人消息开的一轮的说明、多方房间里有被点名的输入时的焦点指引、各条输入。acceptsImages 是这一轮的主模型能不能看图，
+   * 由排着的真人消息开的一轮的说明、多方房间里各条输入对谁说的、各条输入。acceptsImages 是这一轮的主模型能不能看图，
    * media 缺席时由它定当轮的图交不交；model 是这一轮的主模型的 id，写进系统提示
    */
   private async buildMessages(
@@ -1841,14 +1841,12 @@ class DefaultAgent implements AgentService {
       messages.push({ role: 'system', content: volatileCtx, metadata: { injector: VOLATILE_INJECTOR } });
     }
 
-    // 由排着的真人消息开、上一轮也跑了的一轮：说明它们是那一轮进行期间到的；多方房间里全是没点名她的插话时，没有要接的可以不说话
-    if (turn.queued && turn.human) {
-      messages.push(queuedNote(multiParty && !inputs.some(input => wasAddressed(input.message))));
-    }
+    // 由排着的真人消息开、上一轮也跑了的一轮：说明它们是那一轮进行期间到的
+    if (turn.queued && turn.human) messages.push(queuedNote());
 
-    // 群聊焦点指引：多方房间里有被点名的输入时，紧贴在这一轮的输入之前，逐条列出被点名的那几条
-    const focus = multiParty ? this.focusOf(inputs) : null;
-    if (focus) messages.push(focus);
+    // 多方房间里，紧贴在这一轮的输入之前逐条写明对谁说的
+    const aims = multiParty ? this.aimsOf(inputs) : null;
+    if (aims) messages.push(aims);
 
     for (const input of inputs) messages.push(await this.inputMessage(input, acceptsImages));
 
@@ -1930,15 +1928,20 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 这一轮被点名的输入的焦点指引：按时间与发送者账号逐条列出（名字由各条正文的发送者前缀给，群友自己设的名字不进系统消息）；
-   * 没有被点名的为 null
+   * 几条输入各是对谁说的（见 aimOf）：按正文前面标的时间与发送者账号（见 inputMessage）逐条列出，群友自己设的名字不进系统消息。
+   * 从别的平台发进房间的（owner 从 WebUI 往群里发）群里的人看不到，是对她说的；带来源的注入不是谁说的话，不列
    */
-  private focusOf(inputs: readonly TurnInput[]): Message | null {
-    return buildFocusGuidance(
+  private aimsOf(inputs: readonly TurnInput[]): Message | null {
+    const now = Date.now();
+    return aimGuidance(
       inputs.flatMap(({ message, archived }) => {
-        if (!wasAddressed(message)) return [];
-        const time = formatTimeLabel(archived?.timestamp ?? Date.now(), Date.now());
-        return [message.userId ? `(${time}) ${message.userId}` : `(${time})`];
+        if (message.source) return [];
+        const time = `(${formatTimeLabel(archived?.timestamp ?? message.recordedAt ?? now, now)})`;
+        const account = this.speakerOf(message)?.userId;
+        return {
+          who: account ? `${time} ${account}` : time,
+          aim: fromElsewhere(message, this.caps.sessionManager) ? 'you' : aimOf(message),
+        };
       }),
     );
   }
@@ -1957,7 +1960,9 @@ class DefaultAgent implements AgentService {
     // 人设服务对子会话给空串：空的段不占位
     const persona = this.caps.persona.present ? this.caps.persona.use.getSystemPrompt(personaOpts) : '';
     const current = `【当前模型】\n生成你这一轮回复的模型是 ${model}；被问到你是什么模型时以此为准。`;
-    const content = [persona, this.systemPrompt, INPUT_CONVENTIONS, current].filter(Boolean).join('\n\n');
+    const content = [persona, this.systemPrompt, INPUT_CONVENTIONS, DOING_CONVENTIONS, current]
+      .filter(Boolean)
+      .join('\n\n');
     return { role: 'system', content, metadata: { injector: 'persona' } };
   }
 
@@ -2315,7 +2320,8 @@ class DefaultAgent implements AgentService {
       const ratio = allowance / total;
       for (const i of injected) {
         const m = result[i];
-        if (!m.content || m.content.length <= 200) continue;
+        // 「对谁说的」逐条对着后面的输入，截掉一半会让后几条没有着落：不截，仍放不下时整块去掉
+        if (!m.content || m.content.length <= 200 || m.metadata?.injector === AIM_INJECTOR) continue;
         const targetLen = Math.max(200, Math.floor(m.content.length * ratio));
         const shorter = { ...m, content: truncateChars(m.content, targetLen, '\n... [内容已缩减]') };
         estimated -= estimateMsgTokens(m) - estimateMsgTokens(shorter);

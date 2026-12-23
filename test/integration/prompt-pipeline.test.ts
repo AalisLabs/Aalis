@@ -271,7 +271,7 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
   };
 }
 
-/** 会话表里这是群：没点名她的插话，这一轮没有焦点指引，布局只看贡献块 */
+/** 会话表里这是群：这一轮的输入之前写明对谁说的（aim-guidance） */
 const incoming = (content: string): IncomingMessage => ({
   content,
   sessionId: SESSION,
@@ -324,6 +324,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
         'knowledge-probe',
         'memory-summary',
         'memory-history',
+        'aim-guidance',
         'turn-hint-probe',
         'user',
       ]);
@@ -404,6 +405,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
         'midturn-probe',
         'memory-summary',
         'memory-history',
+        'aim-guidance',
         'turn-hint-probe',
         'user',
         'assistant',
@@ -444,6 +446,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
         'user',
         'assistant',
         'memory-history',
+        'aim-guidance',
         'turn-hint-probe',
         'user',
       ]);
@@ -455,7 +458,7 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
       expect(firstNonSystem).toBe(4);
       expect(String(sent[4].content)).toContain('第一句');
       expect(String(sent[5].content)).toContain('REPLY-1');
-      expect(String(sent[8].content)).toContain('第二句');
+      expect(String(sent[9].content)).toContain('第二句');
       // 每轮组装一次 → identity 探针共两次
       expect(stack.views).toHaveLength(2);
     } finally {

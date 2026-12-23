@@ -230,7 +230,7 @@ it('用户正文以当前时间标签开头时历史重发仍与首次相同', a
   expect(first[1]).toBe(first[0]);
 });
 
-it.each(['system-other', 'focus-guidance'])('空历史时知识块排在本轮易变说明 %s 之前', async injector => {
+it.each(['system-other', 'aim-guidance'])('空历史时知识块排在本轮易变说明 %s 之前', async injector => {
   const s = await boot();
   s.contributions.use.contribute('agent:prompt', { id: 'knowledge', anchor: 'knowledge', build: () => '知识块' });
   await s.a.handleMessage(

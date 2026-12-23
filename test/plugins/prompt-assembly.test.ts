@@ -94,7 +94,7 @@ describe('assemblePromptContributions', () => {
     expect(layouts[1]).toEqual(layouts[0]);
   });
 
-  it('turn-context 三级落点：proactive 任务块前 > 易变块前 > 最后 user 前 > 落尾', async () => {
+  it('turn-context 落在历史之后、这一轮的各块之前：指令块、附件说明、易变块、对谁说的与输入，都没有时落尾', async () => {
     // proactive 轮：历史里有旧 user 消息、没有当前 user 消息。
     // 若按「最后一条 user」定位，材料会 splice 进历史内部——既割裂转录，
     // 又在 append-only 区制造新的缓存断点（实测抓到过的回归）。
@@ -118,8 +118,7 @@ describe('assemblePromptContributions', () => {
         '[跨会话委派] 任务',
       ]);
     }
-    // 普通轮有易变块：材料落其前——历史/当前轮的分界线，focus 与 turn-hint
-    // 保持先行语邻接，不被整批材料隔断
+    // 普通轮：材料落在历史与当前轮的分界线上，这一轮的各块与 turn-hint 保持先行语邻接，不被整批材料隔断
     {
       const h = await boot();
       await h.contribute('p-tctx', spec('tc', 'turn-context', 'TC'));
@@ -128,8 +127,9 @@ describe('assemblePromptContributions', () => {
         { role: 'system', content: 'persona' },
         { role: 'user', content: 'u1' },
         { role: 'assistant', content: 'a1' },
+        { role: 'system', content: '附件的说明', metadata: { injector: 'system-other' } },
         { role: 'system', content: '当前时间…', metadata: { injector: 'persona-volatile' } },
-        { role: 'system', content: '【当前焦点】', metadata: { injector: 'focus-guidance' } },
+        { role: 'system', content: '【对谁说的】', metadata: { injector: 'aim-guidance' } },
         { role: 'user', content: 'u2' },
       ];
       await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
@@ -138,11 +138,25 @@ describe('assemblePromptContributions', () => {
         'u1',
         'a1',
         'TC',
+        '附件的说明',
         '当前时间…',
-        '【当前焦点】',
+        '【对谁说的】',
         'TH',
         'u2',
       ]);
+    }
+    // 易变块、说明与对谁说的，哪一样排在最前都一样
+    for (const injector of ['persona-volatile', 'system-other', 'aim-guidance']) {
+      const h = await boot();
+      await h.contribute('p-tctx', spec('tc', 'turn-context', 'TC'));
+      const messages: Message[] = [
+        { role: 'system', content: 'persona' },
+        { role: 'assistant', content: 'a1' },
+        { role: 'system', content: injector, metadata: { injector } },
+        { role: 'user', content: 'u2' },
+      ];
+      await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
+      expect(messages.map(m => String(m.content))).toEqual(['persona', 'a1', 'TC', injector, 'u2']);
     }
     // 全列表无 user（空历史特殊形状）：落尾，材料仍可用
     {

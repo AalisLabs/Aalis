@@ -29,11 +29,12 @@ export interface PromptAssemblyCaps {
   logger: ServiceSelection<Logger>;
 }
 
-/**
- * 易变块（时间/会话环境/上一轮状态）的 injector 标识——buildMessages 注入、
- * 本组装器给 turn-context 定位用。两处同包，此常量是唯一事实来源。
- */
+/** 易变块（时间、会话环境、上一轮状态）的 injector 标识 */
 export const VOLATILE_INJECTOR = 'persona-volatile';
+/** 「对谁说的」那一块的 injector 标识 */
+export const AIM_INJECTOR = 'aim-guidance';
+/** agent 自己写在这一轮输入之前的各块（指令块另按 isDirective 认） */
+const TURN_INJECTORS: readonly unknown[] = [VOLATILE_INJECTOR, 'system-other', AIM_INJECTOR];
 
 interface BuildOptions {
   /** 单个 build 的等待上限（毫秒），缺省或 0 不设限。 */
@@ -97,39 +98,29 @@ export function isDirective(m: Message): boolean {
 
 /** 各锚位在 messages 中的插入位置；返回 -1 = 本轮弃置该槽 */
 function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], history: ReadonlySet<Message>): number {
+  /** 这一轮自己的：输入、指令块与 agent 写在它们之前的各块。历史里的 user 不是这一轮的输入，块不插进历史 */
+  const ofTurn = (m: Message) =>
+    !history.has(m) && (m.role !== 'system' || isDirective(m) || TURN_INJECTORS.includes(m.metadata?.injector));
   switch (anchor) {
     case 'identity':
       return messages.findIndex(m => m.role === 'system') + 1;
     case 'knowledge':
     case 'context': {
-      // 头部 system 区末尾：第一条历史、非 system 或本轮块（易变块、指令块）之前，历史为空时
-      // 也落在本轮诸块之前。两个锚位落在同一处，knowledge 排在 context 之前由 placeOf 保证：
+      // 头部 system 区末尾：历史与这一轮的各块之前。两个锚位落在同一处，knowledge 排在 context 之前由 placeOf 保证：
       // 这一锚位还没有块时排在已落位的后面锚位的块之前。
-      const idx = messages.findIndex(
-        m =>
-          m.role !== 'system' ||
-          history.has(m) ||
-          m.metadata?.injector === VOLATILE_INJECTOR ||
-          m.metadata?.injector === 'system-other' ||
-          m.metadata?.injector === 'focus-guidance' ||
-          isDirective(m),
-      );
+      const idx = messages.findIndex(m => history.has(m) || ofTurn(m));
       return idx === -1 ? messages.length : idx;
     }
-    case 'turn-context':
+    case 'turn-context': {
+      // 历史之后、这一轮的各块之前；回合外的快照没有这一轮的，落尾
+      const idx = messages.findIndex(ofTurn);
+      return idx === -1 ? messages.length : idx;
+    }
     case 'turn-hint': {
-      // 本轮材料在易变块前，提示紧贴输入。没有当前 user 的指令轮要贴指令；历史里的 user 不是这一轮的输入
-      // （回合外的快照没有输入），不作落点，块不插进历史。
-      if (anchor === 'turn-context') {
-        const volatileIdx = messages.findIndex(m => m.metadata?.injector === VOLATILE_INJECTOR);
-        if (volatileIdx >= 0) return volatileIdx;
-      }
+      // 紧贴输入：没有当前 user 的指令轮贴指令
       const directive = messages.findIndex(isDirective);
       if (directive >= 0) return directive;
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'user' && !history.has(messages[i])) return i;
-      }
-      return anchor === 'turn-context' ? messages.length : -1;
+      return messages.findLastIndex(m => m.role === 'user' && !history.has(m));
     }
   }
 }

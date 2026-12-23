@@ -1,5 +1,12 @@
 # Changelog
 
+- @aalis/plugin-agent：多方房间里，这一轮的每条输入前写明是对谁说的：@ 她、引用她的话、戳她的写「对你说」，叫到名字的写「提到你」，@ 或引用别人的写「对别人说」，都没有的写「没写对谁说」；怎么回按各种分开交代，对她说的先看前面在聊什么、顺着往下说，另几种可以接一句也可以不说，回谁就对着谁说。原先只列出「触发你回应的焦点消息」，触发了回复与对她说的是同一回事：有人 @ 她时，她常撇开正在聊的另起话头、从头再讲或改用第三人称；群友之间的话被频率挑中时，她当成在问她。
+- @aalis/plugin-agent：系统提示加一段做事约定：答应了的事这一轮就用工具做完再回话，缺账号、群号、会话先用工具查，没做成照实说。系统提示因此多约 130 token。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里，会话 id 写全，说话人写「昵称(账号)」。原先会话 id 超过 24 字就截断、不写账号，要她对那个群、那个人做什么时，她拿不到号码。
+- @aalis/api-flow-control（破坏性）、@aalis/plugin-flow-control、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：同一个人在一个群里 10 分钟内点名她（@、叫名字、戳一戳）超过 6 次的，之后的点名按普通消息算：不再马上回，受冷却与限速。owner 不受限，别人的点名不受影响。两个数是 plugin-flow-control 的「同一个人叫她的计数窗口」与「窗口内最多叫几次」，可按平台、群与会话设，设成 0 不限。`FlowControlService` 加 `noteCall(message, multiParty)`，自己实现这个服务的要补上；自己写触发插件的，认出点名后调它才计数。
+- @aalis/plugin-authority：被封禁的人（等级为负）说的话她一概不理，群里、私聊里都一样：不开轮，不计进触发的计数，也碰不到禁言关键词，话照样记进聊天记录。他发的指令照旧回一句被拒的原因。原先封禁只拦操作，@ 她照样回。
+- @aalis/plugin-agent：多方房间里，这一轮的每条输入前写明是对谁说的：@ 她、引用她的话、戳她的写「对你说」，叫到名字的写「提到你」，@ 或引用别人的写「对别人说」，都没有的写「没写对谁说」；怎么回按各种分开交代，对她说的先看前面在聊什么、顺着往下说，另几种可以接一句也可以不说，回谁就对着谁说；叫到她的另写怎么应对一直叫她、逗她或刷屏的人：像真人那样，可以越回越短、说一句别闹或者不理，闹得过分的用群管理的工具禁言他一会儿。原先只列出「触发你回应的焦点消息」，触发了回复与对她说的是同一回事：有人 @ 她时，她常撇开正在聊的另起话头、从头再讲或改用第三人称；群友之间的话被频率挑中时，她当成在问她。
+- @aalis/plugin-agent：系统提示加一段做事约定：答应了的事这一轮就用工具做完，要等后台或子代理的先说在做什么，缺账号、群号、会话先用工具查，没做成照实说。系统提示因此多约 130 token。
 - @aalis/plugin-tool-onebot、@aalis/plugin-adapter-onebot、@aalis/api-platform：新工具 `onebot_forward_single_msg` 把一条已有的消息原样转发到群或私聊，聊天记录里的发送人、图片与条数照原来的，调实现端的 `forward_group_single_msg`、`forward_friend_single_msg`。原先只能用 `onebot_send_forward_msg` 自己写一份，每条的发送人都是她。适配器记下带着每份聊天记录的是哪条消息。转出的那条，实现端给了消息编号时也能用 `onebot_recall_self` 撤回；她最近发出的那条没有消息编号的（实现端没给，如发出的文件与 NapCat 转发的；或还没等到实现端确认、可能已经发出），工具报这条撤不了、写明更早一条能撤的，原先会撤掉它之前的一条。最近的几条从这次调用开始的一刻往回数，等批期间与同一批里别的工具发出的不算，原先会撤掉它们。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot、@aalis/api-platform：聊天记录里发送人账号是 0 的（QQ 不给聊天记录里别人的账号）写「昵称(账号未知)」，参与人按昵称分，原先几个人并成一个、都写成「昵称(0)」。昵称里的半角括号换成全角、换行并成空格，起名冒充不了别的发送人。
 - @aalis/api-session-manager、@aalis/plugin-memory-history、@aalis/plugin-memory-vector（破坏性）、@aalis/plugin-user-relation、@aalis/plugin-session-manager：一次搜很多会话的工具（`recent_messages`、`memory_recall` 与关系图读图的 17 个工具）加参数 `sessions` 写明搜哪些会话：`auto`（不写就按它）是能读到的，`current` 是本会话，也可以写「平台:类型」、会话 id 或 `*`；点到能读到的之外的要批，批了才搜。原先 owner 自己的一轮不用批、也不写明，就搜得到范围外的私聊与网页会话。`memory_recall` 的 `scope` 去掉，`session` 改写 `["current"]`、`all` 改写 `["auto"]` 或不写，写了参数表里没有的参数报错；结果里的 `scope` 改成 `sessions`。能读到哪几类会话、哪几类在范围外，写进选了这些工具的会话的提示词。

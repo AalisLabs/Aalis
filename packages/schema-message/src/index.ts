@@ -466,7 +466,7 @@ export function recordedStamps(
 
 /**
  * 这条输入点名了她：真人输入（不带 source）的触发类型为 direct 或 immediate，没有触发类型的（没经触发判定）按 direct 算。带来源的
- * 注入（定时任务、工作流、各种通知）不是谁在跟她说话，不算点名。焦点指引、排着开的一轮的说明、档案与关系子图都按它判
+ * 注入（定时任务、工作流、各种通知）不是谁在跟她说话，不算点名。档案与关系子图按它判
  */
 export function wasAddressed({
   source,
@@ -480,6 +480,15 @@ export function wasAddressed({
  * docs/concepts/message-llm-pipeline.md
  */
 export const AT_SELF_PATTERN = /<at self[\s>][\s\S]*?<\/at>/;
+
+/** 这句话写明了是对她说的：@ 了她，或引用了她的话；触发判定没让她回的也算 */
+export function saidToSelf({
+  content,
+  replyTo,
+  selfId,
+}: Pick<IncomingMessage, 'content' | 'replyTo' | 'selfId'>): boolean {
+  return AT_SELF_PATTERN.test(content) || (replyTo?.userId !== undefined && replyTo.userId === selfId);
+}
 
 /**
  * 一段文字 @ 了哪些账号：`<at id="…">` 与 `<at self id="…">` 标记里的账号，按出现先后去重，引号单双都认（适配器写下的是双引号，

@@ -67,7 +67,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const PROBE = 'zz_steer_probe';
 const QUEUED_NOTE = '下面几条是你上一轮进行期间到的';
 const JOINED_NOTE = '下面几条是你这一轮进行期间到的。';
-const QUIET_NOTE = '没有需要接的可以不说话';
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 /** 没有停下的人时停下标记的那一句 */
 const STOPPED_NOTE = '就被停下了';
@@ -374,7 +373,7 @@ describe.each([
     const second = s.model.requests[1].messages;
     const note = second.findIndex(m => m.role === 'system' && text(m).includes(QUEUED_NOTE));
     expect(note, '由排着的真人消息开的一轮写明它们是上一轮进行期间到的').toBeGreaterThan(0);
-    const inputs = second.slice(note + 1).filter(m => m.metadata?.injector !== 'focus-guidance');
+    const inputs = second.slice(note + 1).filter(m => m.metadata?.injector !== 'aim-guidance');
     expect(inputs.map(shape)).toEqual(['<乙>', '<丙>']);
     expect((await s.history(where.sessionId)).map(shape)).toEqual(['<甲>', '回1', '<乙>', '<丙>', '回2']);
   });
@@ -499,8 +498,8 @@ describe('插入与排队', () => {
     expect(s.model.requests[0].messages.filter(m => m.role !== 'system').map(shape)).toEqual(['<甲>', '<答>', '<乙>']);
   });
 
-  it('时间标注取归档时刻：归档之后过了一分钟才组装，标注仍写归档那一分钟，下一轮历史里同一条的标注不变', async () => {
-    const s = await boot();
+  it('时间标注取归档时刻：归档之后过了一分钟才组装，标注与「对谁说的」里都写归档那一分钟，下一轮历史里同一条的标注不变', async () => {
+    const s = await boot({ sessions: true });
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 24, 10, 0, 30) });
     let archived = false;
     tapMemory(s, async message => {
@@ -509,12 +508,14 @@ describe('插入与排队', () => {
       archived = true;
       vi.setSystemTime(Date.now() + 61_000);
     });
-    await s.say(WEBUI, '<甲>');
-    await s.say(WEBUI, '<乙>');
+    await s.say(GROUP, '<甲>');
+    await s.say(GROUP, '<乙>');
     vi.useRealTimers();
 
     const [first, second] = s.model.requests.map(request => request.messages.filter(m => m.role === 'user'));
     expect(text(first[0])).toContain('(10/24 10:00) ');
+    const aims = s.model.requests[0].messages.find(m => m.metadata?.injector === 'aim-guidance');
+    expect(text(aims!)).toContain('\n- (10/24 10:00) 30001：');
     expect(text(second[0]), '之后进历史时是同一个标注').toBe(text(first[0]));
   });
 
@@ -978,55 +979,35 @@ describe('插入与排队', () => {
     expect(inputs).toEqual(['<甲>', '<乙>', '<丙>']);
   });
 
-  it('说明文字：多方房间里一批全是没点名的插话时，末尾写可以不说话；私聊与批里有点名的不写', async () => {
-    const s = await boot({ sessions: true });
-    /** 在这个会话里开一轮、停在模型调用里，这期间到的几条（发送者与触发方式）排着，回第二次请求里的说明 */
-    const noteOf = async (where: Where, later: Array<Partial<IncomingMessage>>) => {
-      const n = s.model.requests.length;
-      const held = s.model.hold(n + 1);
-      const a = s.say(where, '<开>', { triggerType: 'direct' });
-      await held.entered;
-      const rest = later.map((extra, i) => s.say(where, `<后${i}>`, extra));
-      await settle();
-      held.release();
-      await Promise.all([a, ...rest]);
-      return s.model.requests[n + 1].messages.find(m => m.role === 'system' && text(m).includes(QUEUED_NOTE));
-    };
-    const interval = (userId: string) => ({ userId, triggerType: 'interval' as const });
+  /** 「对谁说的」里的各条：发送者账号与对谁说 */
+  const aimsIn = (messages: Message[]) =>
+    messages
+      .filter(m => m.metadata?.injector === 'aim-guidance')
+      .map(m => [...text(m).matchAll(/^- \(.+?\) (\S+)：(.+)$/gm)].map(([, who, aim]) => `${who} ${aim}`));
 
-    const group = await noteOf(GROUP, [interval('30002'), interval('30003')]);
-    expect(text(group as Message)).toContain(QUIET_NOTE);
-    const mixed = await noteOf(GROUP, [interval('30002'), { userId: '30003', triggerType: 'direct' }]);
-    expect(text(mixed as Message)).not.toContain(QUIET_NOTE);
-    const priv = await noteOf(
-      { sessionId: 'onebot:10000:private:30001', platform: 'onebot', userId: '30001', sessionType: 'private' },
-      [interval('30001')],
-    );
-    expect(text(priv as Message)).toContain(QUEUED_NOTE);
-    expect(text(priv as Message)).not.toContain(QUIET_NOTE);
-  });
-
-  it('说明文字按这一批处理完留下的算：多方房间里点名她的那条在逐条处理里被丢掉，剩下全是没点名的插话，末尾写可以不说话', async () => {
+  it('排着的一起开下一轮时，对谁说的按这一批处理完留下的逐条写：叫了她名字的那条在逐条处理里被丢掉的不列', async () => {
     const s = await boot({ sessions: true });
     const gate = failingInput(s, '<丢>', 'drop');
     const held = s.model.hold(1);
-    const a = s.say(GROUP, '<开>', { triggerType: 'direct' });
+    const a = s.say(GROUP, '<开>', { triggerType: 'immediate' });
     await held.entered;
-    const dropped = s.say(GROUP, '<丢>', { userId: '30002', triggerType: 'direct' });
+    const dropped = s.say(GROUP, '<丢>', { userId: '30002', triggerType: 'immediate' });
     await gate.reached;
-    const kept = s.say(GROUP, '<留>', { userId: '30003', triggerType: 'interval' });
+    const kept = [
+      s.say(GROUP, '<留>', { userId: '30003', triggerType: 'interval' }),
+      s.say(GROUP, '<at id="30001">甲</at><留>', { userId: '30004', triggerType: 'interval' }),
+    ];
     await settle();
     held.release();
-    // 下一轮开出时点名她的那条还在处理，开轮的一批是两条
+    // 下一轮开出时叫了她的那条还在处理，开轮的一批是三条
     await vi.waitFor(() => expect(s.turns).toHaveLength(2));
     gate.release();
-    await Promise.all([a, dropped, kept]);
-    expect(s.outcomes().at(-1)).toEqual(['<留>', 'replied']);
-    const note = s.model.requests[1].messages.find(m => m.role === 'system' && text(m).includes(QUEUED_NOTE));
-    expect(text(note as Message)).toContain(QUIET_NOTE);
+    await Promise.all([a, dropped, ...kept]);
+    expect(aimsIn(s.model.requests[0].messages)).toEqual([['30001 提到你']]);
+    expect(aimsIn(s.model.requests[1].messages)).toEqual([['30003 没写对谁说', '30004 对别人说']]);
   });
 
-  it('焦点指引：多方按根会话记下的，owner 从 WebUI 往群里发的话开的一轮、之后插进群友点名的话时，焦点指引列出那条点名', async () => {
+  it('多方按会话记下的：owner 从 WebUI 往群里发的话开的一轮，之后插进来的另列一块，只列插进来的；群友自己设的名字不写', async () => {
     const s = await boot({
       sessions: true,
       decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
@@ -1035,21 +1016,37 @@ describe('插入与排队', () => {
     s.tool(tool.handler);
     const a = s.say({ sessionId: GROUP_ID, platform: 'webui', userId: 'console' }, '<甲>');
     await tool.entered;
-    const b = s.say(GROUP, '<乙>', { userId: '30002', nickname: '<小明>', triggerType: 'direct' });
+    const b = s.say(GROUP, '<乙>', { userId: '30002', nickname: '<小明>', triggerType: 'immediate' });
     await settle();
     tool.release();
     await Promise.all([a, b]);
 
-    const focusOf = (messages: Message[]) => messages.filter(m => m.metadata?.injector === 'focus-guidance').map(text);
     const [first, second] = s.model.requests.map(request => request.messages);
-    expect(focusOf(first), '没经触发判定的按点名算').toEqual([expect.stringContaining('console')]);
-    const latest = focusOf(second).at(-1);
-    expect(latest).toContain('console');
-    expect(latest).toContain('30002');
-    expect(latest, '焦点指引是系统消息，不放群友自己设的名字').not.toContain('<小明>');
+    expect(aimsIn(first)).toEqual([['console 对你说']]);
+    expect(aimsIn(second)).toEqual([['console 对你说'], ['30002 提到你']]);
+    expect(
+      second
+        .filter(m => m.metadata?.injector === 'aim-guidance')
+        .map(text)
+        .join(),
+    ).not.toContain('<小明>');
   });
 
-  it('多方房间里插进点名的输入：焦点指引不改旧的那块，在说明与插进来的之间另加一块，下一次请求以上一次请求为前缀', async () => {
+  it('一对一的会话里插进来的不写对谁说的', async () => {
+    const s = await boot({ decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }) });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const a = s.say(WEBUI, '<甲>');
+    await tool.entered;
+    const b = s.say(WEBUI, '<乙>');
+    await settle();
+    tool.release();
+    await Promise.all([a, b]);
+    expect(s.model.requests[1].messages.slice(-1).map(shape)).toEqual(['<乙>']);
+    expect(aimsIn(s.model.requests[1].messages)).toEqual([]);
+  });
+
+  it('多方房间里插进来的：对谁说的不改旧的那块，在说明与插进来的之间另加一块，下一次请求以上一次请求为前缀', async () => {
     const s = await boot({
       sessions: true,
       decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
@@ -1064,10 +1061,10 @@ describe('插入与排队', () => {
     await Promise.all([a, b]);
 
     const [first, second] = s.model.requests.map(request => request.messages);
-    expect(first.some(m => m.metadata?.injector === 'focus-guidance')).toBe(true);
+    expect(first.some(m => m.metadata?.injector === 'aim-guidance')).toBe(true);
     expect(second.slice(0, first.length)).toEqual(first);
-    const focusOrShape = (m: Message) => (m.metadata?.injector === 'focus-guidance' ? 'focus' : shape(m));
-    expect(second.slice(first.length).map(focusOrShape)).toEqual(['call', 'result', JOINED_NOTE, 'focus', '<乙>']);
+    const aimOrShape = (m: Message) => (m.metadata?.injector === 'aim-guidance' ? 'aim' : shape(m));
+    expect(second.slice(first.length).map(aimOrShape)).toEqual(['call', 'result', JOINED_NOTE, 'aim', '<乙>']);
   });
 
   it('贴着输入的提示（turn-hint）按各自那几条输入给：插进来的在它们之前另有一份，只写插进来的；开轮的那份不动，下一次请求以上一次请求为前缀', async () => {
@@ -1116,20 +1113,20 @@ describe('插入与排队', () => {
     await Promise.all(said);
 
     const requests = s.model.requests.map(request => request.messages);
-    const hintsOrShape = (m: Message) => (m.metadata?.injector === 'focus-guidance' ? 'focus' : shape(m));
+    const hintsOrShape = (m: Message) => (m.metadata?.injector === 'aim-guidance' ? 'aim' : shape(m));
     expect(requests[0].slice(1).map(hintsOrShape)).toEqual([
-      'focus',
       'context <甲>',
+      'aim',
       'hint <甲>',
       '<甲>',
       JOINED_NOTE,
-      'focus',
+      'aim',
       'hint <乙>',
       '<乙>',
     ]);
     const added = [
-      ['call', 'result', JOINED_NOTE, 'focus', '<丙>', 'hint <丙>+<丁>', '<丁>'],
-      ['call', 'result', JOINED_NOTE, 'focus', 'hint <戊>', '<戊>'],
+      ['call', 'result', JOINED_NOTE, 'aim', '<丙>', 'hint <丙>+<丁>', '<丁>'],
+      ['call', 'result', JOINED_NOTE, 'aim', 'hint <戊>', '<戊>'],
     ];
     for (const [i, expected] of added.entries()) {
       const [before, after] = [requests[i], requests[i + 1]];
@@ -1138,12 +1135,12 @@ describe('插入与排队', () => {
     }
   });
 
-  it('带来源的注入不算点名：群里定时任务开的一轮没有焦点指引', async () => {
+  it('带来源的注入不是谁说的话：群里定时任务开的一轮不写对谁说的', async () => {
     const s = await boot({ sessions: true });
     await s.agent.handleMessage({ content: '<定时>', sessionId: GROUP_ID, platform: 'onebot', source: 'scheduler' });
 
     expect(s.outcomes()).toEqual([['<定时>', 'replied']]);
-    expect(s.model.requests[0].messages.some(m => m.metadata?.injector === 'focus-guidance')).toBe(false);
+    expect(s.model.requests[0].messages.some(m => m.metadata?.injector === 'aim-guidance')).toBe(false);
   });
 });
 

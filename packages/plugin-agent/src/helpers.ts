@@ -13,12 +13,16 @@ import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message, ToolCall } from '@aalis/schema-message';
 import {
   CONTROL_KINDS,
+  extractMentions,
   formatAttachmentRef,
   parseAttachmentRefs,
+  saidToSelf,
   WellKnownKinds,
   WellKnownMetadataKeys,
+  WellKnownNoticeTypes,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
+import { AIM_INJECTOR } from './prompt-assembly.js';
 import { t } from './texts.js';
 
 /** 提醒模型区分当前用户的请求和引用的材料。 */
@@ -34,45 +38,80 @@ export const INPUT_CONVENTIONS = [
 ].join('\n');
 
 /**
- * 群聊焦点指引 —— 多方房间里这一轮有被点名的输入时注入，紧贴在这一轮的输入之前，按时间与发送者账号逐条列出被点名的那几条；
- * 插进被点名的输入时在它们之前另加一块，不改前面那块。
- *
- * 背景痛点：群里多人陈述某事件 E，A 突然 @bot「你怎么看 E」。bot 看到的 messages 是
- * 「B 长篇陈述 → C 长篇陈述 → D 长篇陈述 → A 简短@」，注意力容易被最显眼的陈述吸走，
- * 把陈述者本人当成评价主体，而不是被陈述的事件 E 本身。
- *
- * 解决：插一条焦点指引，明确哪几条是焦点（按时间与发送者标注认，正文里不另加标记：之后它们进历史时正文不变），并指引 LLM 区分
- *   - 评价对象（被引用 / 被讨论的事件 E）
- *   - 引用者（发言者本人）
- *
- * focus 是被点名的各条的「(时间) 发送者账号」；没有被点名的（interval/idle/proactive 没有清晰诉求主体，强加焦点反而会误导）
- * 返回 null
+ * 答应了的事要真的做。人设写得像在聊天时，她容易只应一声：没有查缺的账号、群号就放下，下一轮也没有谁提醒她还欠着
  */
-export function buildFocusGuidance(focus: readonly string[]): Message | null {
-  if (focus.length === 0) return null;
+export const DOING_CONVENTIONS = [
+  '【做事约定】',
+  '- 答应了别人的事，这一轮就用工具做完，不要只答应；要等后台或子代理的，先说在做什么。',
+  '- 缺账号、群号、会话的，先用工具查，查不到再问。',
+  '- 做不了、没做成的，照实说卡在哪里。',
+].join('\n');
+
+/** 多方房间里的一条输入看得出是对谁说的 */
+type Aim = 'you' | 'named' | 'others' | 'unsaid';
+
+/**
+ * 一条群里的话对谁说的，只认看得见的：@ 她、引用她的话、戳她的是对她说；触发插件按名字认出的点名（immediate，没有前面几样）只是
+ * 提到她；@ 或引用别人的是对别人说；其余没写。触发没触发回复是另一回事，两样都不代表对她说
+ */
+export function aimOf(message: IncomingMessage): Aim {
+  const { content, noticeType, noticeTargetIsSelf, replyTo, userId, triggerType } = message;
+  if (noticeType === WellKnownNoticeTypes.Poke) return noticeTargetIsSelf === false ? 'others' : 'you';
+  if (saidToSelf(message)) return 'you';
+  if (triggerType === 'immediate') return 'named';
+  const quoted = replyTo?.userId;
+  const others = extractMentions(content).length > 0 || (quoted !== undefined && quoted !== userId);
+  return others ? 'others' : 'unsaid';
+}
+
+const AIM_LABELS: Record<Aim, string> = {
+  you: '对你说',
+  named: '提到你',
+  others: '对别人说',
+  unsaid: '没写对谁说',
+};
+
+/**
+ * 多方房间里这几条输入对谁说的，紧贴在它们之前，按时间与发送者账号逐条列出（正文里不另加标记：之后它们进历史时正文不变），再写各种
+ * 怎么回，只写用得上的。叫到她的另写怎么应对一直叫她、逗她的人：程序不自动禁言，由她自己看着办。末一段管两样常见的错：改用第三人称
+ * 讲对方；群里多人说一件事、有人 @ 她「你怎么看」时，把说这话的人当成评价的对象，而不是那件事。没有要列的为 null
+ */
+export function aimGuidance(inputs: readonly { who: string; aim: Aim }[]): Message | null {
+  if (inputs.length === 0) return null;
+  const has = (...aims: Aim[]) => inputs.some(({ aim }) => aims.includes(aim));
   return {
     role: 'system',
     content: [
-      '【当前焦点】',
-      '触发你本轮回应的「焦点消息」是下面这几条（按时间与发送者标注认）：',
-      ...focus.map(line => `- ${line}`),
-      '回应前请先识别它们的核心诉求类型：评价某事 / 回答提问 / 吐槽附和 / 闲聊回应。',
-      '若焦点消息中通过引用、转发、@他人提及、或文字指向了一个被讨论的对象（事件、作品、',
-      '行为、观点），你的回应应当针对「被指向的对象」，而不是把「陈述者本人」当成评价主体。',
-      '群里其他成员的长篇陈述只是背景上下文，不是焦点。',
+      '【对谁说的】',
+      '下面这几条各是对谁说的（按时间与发送者标注认）：',
+      ...inputs.map(({ who, aim }) => `- ${who}：${AIM_LABELS[aim]}`),
+      ...(has('you')
+        ? [
+            '「对你说」的一般要回。它多半接着群里正在聊的事：先看前面几条在说什么，顺着往下说；说过的不要从头再讲，也不要撇开正在聊的另起话头。',
+          ]
+        : []),
+      ...(has('named')
+        ? [
+            '「提到你」的多半写了你的名字，先看内容：在叫你、要你做事的，顺着前面在说的回；只是说起你的，可以接一句，也可以不说。',
+          ]
+        : []),
+      ...(has('you', 'named')
+        ? [
+            '同一个人反复叫你、逗你或刷屏的，像真人那样应对：可以越回越短、说一句别闹，或者不理；在正经聊的照常回。劝了不听、闹得过分的，有群管理的工具就禁言他一会儿。',
+          ]
+        : []),
+      ...(has('others', 'unsaid') ? ['「对别人说」与「没写对谁说」的，不要当成在问你，可以接一句，也可以不说。'] : []),
+      '回谁的话就对着谁说，不要改用第三人称讲对方。话里引用、转发、@ 别人或用文字指向一件事的，回应那件事，不要把说这话的人当成评价的对象。',
     ].join('\n'),
-    metadata: { injector: 'focus-guidance' },
+    metadata: { injector: AIM_INJECTOR },
   };
 }
 
-/**
- * 由排着的真人消息开的一轮的说明：它们是上一轮进行期间到的。quiet 为真时（多方房间里这一批全是没点名她的插话）另说没有
- * 需要接的可以不说话；私聊、工作会话与批里有点名的照常回
- */
-export function queuedNote(quiet: boolean): Message {
+/** 由排着的真人消息开的一轮的说明：它们是上一轮进行期间到的 */
+export function queuedNote(): Message {
   return {
     role: 'system',
-    content: `下面几条是你上一轮进行期间到的。${quiet ? '没有需要接的可以不说话。' : ''}`,
+    content: '下面几条是你上一轮进行期间到的。',
     metadata: { injector: 'system-other' },
   };
 }

@@ -158,6 +158,10 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     await agent.handleMessage({ content: '你好', sessionId: 'test:bare', platform: 'test', userId: 'u1' });
     const system = String(recorder.at(-1)?.messages[0].content);
     expect(system.startsWith('【输入约定】')).toBe(true);
+    expect(system).toContain('\n\n【做事约定】\n- 答应了别人的事，这一轮就用工具做完');
+    expect(system).toContain('要等后台或子代理的，先说在做什么');
+    expect(system).toContain('先用工具查，查不到再问');
+    expect(system).toContain('没做成的，照实说');
     expect(system.endsWith('生成你这一轮回复的模型是 mock-model；被问到你是什么模型时以此为准。')).toBe(true);
   });
 

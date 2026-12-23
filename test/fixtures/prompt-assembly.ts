@@ -2,7 +2,7 @@ import { assemblePromptContributions as assemble } from '../../packages/plugin-a
 
 type Args = Parameters<typeof assemble>;
 
-/** 直接组装贡献：不单独标记历史消息；tools 是这一轮给模型的工具名，不给时有各贡献点名叫她调的那两个 */
+/** 直接组装贡献：最后一条是这一轮的，它之前的对话（system 以外的）算历史；tools 是这一轮给模型的工具名，不给时有各贡献点名叫她调的那两个 */
 export function assemblePromptContributions(
   caps: Args[0],
   {
@@ -16,5 +16,10 @@ export function assemblePromptContributions(
     type: 'function' as const,
     function: { name, description: '', parameters: { type: 'object' as const, properties: {} } },
   }));
-  return assemble(caps, { ...data, history: new Set(), tools: definitions }, inputs, opts);
+  return assemble(
+    caps,
+    { ...data, history: new Set(data.messages.slice(0, -1).filter(m => m.role !== 'system')), tools: definitions },
+    inputs,
+    opts,
+  );
 }

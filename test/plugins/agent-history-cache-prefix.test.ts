@@ -281,7 +281,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
     conversation.push({ turn, body });
     return sse({ content: `回答 ${turn} ${'y'.repeat(200)}` });
   }) as typeof fetch;
-  // 窗口 4096、输出上限 1024：裁剪预算 2560，单位 640；每轮一问一答约 140，系统提示约 300，第 17 轮起超预算
+  // 窗口 4096、输出上限 1024：裁剪预算 2560，单位 640；每轮一问一答约 140，系统提示约 430，第 16 轮起超预算
   await app.plugins.register(openaiPlugin, {
     apiKey: 'zz-key',
     baseUrl: 'https://llm.invalid/v1',
