@@ -230,6 +230,7 @@ export function registerPdfTools(
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
+    inOrder: true,
     async handler(args, callCtx) {
       const { docId, filename } = args as { docId: string; filename?: string };
       using session = sessions.beginSave(docId, 'pdf');

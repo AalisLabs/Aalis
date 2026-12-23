@@ -769,6 +769,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     // 只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
     policy: { level: 'owner', confirm: true },
     touches: ['local:write'],
+    inOrder: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -922,6 +923,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
   tools.register({
     policy: { level: 'owner', confirm: true },
     touches: ['local:write'],
+    inOrder: true,
     groups: ['workflow'],
     definition: {
       type: 'function',

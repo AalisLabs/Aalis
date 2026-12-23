@@ -1372,7 +1372,9 @@ class DefaultAgent implements AgentService {
           resultMaxTokens: toolResultMaxTokens(),
         };
 
-        // 并行执行所有工具调用（互不依赖的工具无需串行等待）
+        /** 前面几次都交给工具服务了（或没交成）的时刻 */
+        let handedOver = Promise.resolve();
+        // 各次调用并行，按叫的先后交给工具服务：它据此把其中改文件的一件一件做，而执行前的钩子各要多久不一定
         const parallelResults = await Promise.all(
           parsedCalls.map(async (parsed, position) => {
             const { toolCall } = parsed;
@@ -1424,6 +1426,11 @@ class DefaultAgent implements AgentService {
             // 整批照常落定、结果都落库，兄弟工具已发生的副作用不会因连坐而从历史里消失。
             // executeDone 区分失败发生在执行前还是执行后——后者须明说「已执行」，免得模型重做有副作用的操作。
             let executeDone = false;
+            const earlier = handedOver;
+            let handOver = () => {};
+            handedOver = new Promise(resolve => {
+              handOver = resolve;
+            });
             try {
               await this.caps.hooks.use.run('agent:tool:before', toolBeforeData);
 
@@ -1433,9 +1440,12 @@ class DefaultAgent implements AgentService {
               toolT0 = Date.now();
 
               this.logger.debug(`工具执行: ${toolBeforeData.name} 参数=${formatToolArgsForLog(toolBeforeData.args)}`);
-              const executed: ToolExecutionResult = await (this.caps.tools.present
+              await earlier;
+              const running: Promise<ToolExecutionResult> = this.caps.tools.present
                 ? this.caps.tools.use.execute(toolBeforeData.name, toolBeforeData.args, callCtx)
-                : Promise.resolve({ content: JSON.stringify({ error: '没有工具服务，请启用 @aalis/plugin-tools' }) }));
+                : Promise.resolve({ content: JSON.stringify({ error: '没有工具服务，请启用 @aalis/plugin-tools' }) });
+              handOver();
+              const executed = await running;
               executeDone = true;
               // 工具交给主模型看的图：主模型能看图时才随本回合的 tool 消息走（出口由 prepareLLMMessages 编码），
               // 不能看时工具硬塞的也不交，模型只读文字结果；不进钩子/事件/时间线（那些面都是文本），
@@ -1477,6 +1487,8 @@ class DefaultAgent implements AgentService {
               if (toolT0 === undefined) await announce('start', toolBeforeData.name, toolBeforeData.args);
               await announce('end', toolBeforeData.name, toolBeforeData.args, result);
               return outcome(toolBeforeData, result, failedAt);
+            } finally {
+              void earlier.then(handOver);
             }
           }),
         );

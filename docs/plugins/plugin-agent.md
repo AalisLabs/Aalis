@@ -108,7 +108,7 @@ definePlugin({
    - `agent:llm:after` — 处理 LLM 响应
    - 工具调用循环（最多会话设置 `maxToolIterations` 次，没设时不限）：
      - 这次回复作为 assistant 消息交给下一次请求，模型服务随回复交了 `replay`（要原样带回的数据，见 [schema-message](../api/schema-message.md#概述)）的一并带上；落库的那条不带：每轮的易变块不落库，上一轮回复里带签名的思考块到下一轮总对不上
-     - `agent:tool:before` → 执行工具 → `agent:tool:after`（中间件写进 `metadata` 的键随这次工具结果落库）
+     - `agent:tool:before` → 执行工具 → `agent:tool:after`（中间件写进 `metadata` 的键随这次工具结果落库）。一步里的几次调用并行，按模型叫的先后交给工具服务：后叫的等先叫的跑完 `agent:tool:before`、交出去了再交，工具服务据此按先后做其中改本机文件的几次（见 [api-tools](../api/api-tools.md#按叫的先后做)）
      - 参数不是合法的 JSON 对象（坏 JSON，或顶层是 `null`、数组、原始值）时不执行，把错误作为这次调用的结果回给模型重新生成，错误里最多带原文的前 200 字，整条结果仍受 `toolResultMaxRatio` 限制；写进本回合消息与存档的那次调用的 `arguments` 换成 `{}`，坏 JSON 不随 assistant 消息落库、下一轮不会被原样发回模型服务；空串按无参处理、原样保留
      - 每次调用都发一对 `tool:execute`（开始与结束）：没有执行就失败的（参数不合法、`agent:tool:before` 出错）同样发，结束带回给模型的错误，会话里的工具卡据此收尾
      - 工具返回的图片只随紧接着的一次模型请求发出。之后的工具调用、格式重试和追问保留工具结果的文字。

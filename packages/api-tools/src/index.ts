@@ -127,7 +127,8 @@ export interface ToolCallContext {
   /**
    * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.touches} 的工具用：处理函数在取之前调一次，交这次要取的全部
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
-   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
+   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。声明了 {@link RegisteredTool.inOrder} 的过了还要等
+   * 轮到它
    */
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
   /**
@@ -247,6 +248,12 @@ export interface RegisteredTool {
    * 之前不转后台（要求立即转的也一样）
    */
   touches?: readonly [string, ...string[]];
+  /**
+   * 同一回合里声明了它的几次按交来的先后做，效果与一次一次叫一样（模型常在同一步里先写后追加、先写后编辑同一个文件）。改本机文件的
+   * 工具声明它，连同 {@link touches}：判定照旧当场交守卫，几张审批卡一起出，过了之后 {@link ToolCallContext.approveFor} 等先交来的
+   * 都返回（没批的、出错的也算，转后台的到转的那一刻）再放行。改完就重载自己所属插件的不要声明：排在后面的几次会随撤回登记而不执行
+   */
+  inOrder?: true;
   /**
    * 起命令的工具：命令按会话的档位进沙箱，调用可以在 `_approval` 的 `request` 里申请出沙箱（{@link SandboxEscape}）。执行器给它的
    * `_approval` 补上 `request`，核对写法后经 {@link ToolCallContext.escape} 交给处理函数；处理函数连同命令交判定，一般也声明
@@ -375,7 +382,8 @@ export interface ToolService {
   aliasesOf(name: string): string[];
 
   /**
-   * 在调用所在会话的场所看得见的登记里按露出的名字或 alias 找到那一条再执行（不在会话表里的会话按默认工作区，只看得见处处可见的）
+   * 在调用所在会话的场所看得见的登记里按露出的名字或 alias 找到那一条再执行（不在会话表里的会话按默认工作区，只看得见处处可见的）。
+   * 模型在同一步里叫的几次可以同时交来，按叫的先后调它：声明了 {@link RegisteredTool.inOrder} 的按这个先后做
    */
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 

@@ -594,6 +594,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
+    inOrder: true,
     display: {
       kind: 'file-change',
       fields: { path: 'path', added: 'content' },
@@ -641,6 +642,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
+    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -677,6 +679,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
+    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -712,6 +715,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read', 'local:write'],
+    inOrder: true,
     display: {
       kind: 'file-change',
       fields: { path: 'path', removed: 'oldText', added: 'newText' },
@@ -730,7 +734,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         ]);
 
         let editedLines: { start: number; count: number } | undefined;
-        // 读—改—写当一件事做：同一轮的调用并行发起，各读各写的话两次改同一文件会读到同一份原文，后写的盖掉先写的
+        // 读—改—写当一件事做：别的会话可能同时在改同一个文件，各读各写的话会读到同一份原文，后写的盖掉先写的
         const written = await files.writeFile(path, async target => {
           const original = await readOriginal(files, target, config.maxWriteSize);
           if (original === undefined) throw new Error(`原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑`);
@@ -782,6 +786,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:read', 'local:write'],
+    inOrder: true,
     display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
     handler: async (args, callCtx) => {
       try {
@@ -835,6 +840,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     touches: ['local:write'],
+    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
@@ -1385,6 +1391,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
     },
     policy: LOCAL_POLICY,
     touches: ['session:read', 'local:write'],
+    inOrder: true,
     handler: async (args, callCtx) => {
       try {
         // 先过附件判据：只认会话附件目录里的。别的会话的在范围内或这一轮是 owner 才取，取时按普通门槛（不算在范围内），

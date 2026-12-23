@@ -327,8 +327,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const authoring = {
     policy: { level: 'owner', confirm: false },
     touches: ['local:write'],
+    inOrder: true,
     groups: [GROUP],
-  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'groups'>;
+  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'inOrder' | 'groups'>;
 
   const summary = t('groupSummary');
   caps.tools.use.registerGroup({ name: GROUP, label: t('groupLabel'), summary, description: summary.source });

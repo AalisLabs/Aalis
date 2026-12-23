@@ -277,15 +277,15 @@ export function errorIn(content: string): string | undefined {
   }
 }
 
-/** 等 promise 落定，最多等 ms，中止信号到达即返回 */
-function within(promise: Promise<unknown>, ms: number, signal?: AbortSignal): Promise<void> {
+/** 等 promise 落定，最多等 ms（不给时不限），中止信号到达即返回 */
+export function within(promise: Promise<unknown>, ms: number | undefined, signal?: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     const done = () => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', done);
       resolve();
     };
-    const timer = setTimeout(done, ms);
+    const timer = ms === undefined ? undefined : setTimeout(done, ms);
     signal?.addEventListener('abort', done, { once: true });
     if (signal?.aborted) done();
     void promise.then(done);

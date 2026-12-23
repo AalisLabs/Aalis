@@ -5,6 +5,7 @@ import {
   UNDECLARED_POLICY,
 } from '../../packages/api-authority/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
+import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import customSkills from '../../packages/plugin-custom-skills/src/index.js';
 import customTools from '../../packages/plugin-custom-tools/src/index.js';
@@ -562,5 +563,26 @@ describe('声明了 touches 的工具', () => {
       },
       promptBudget: { prompt_budget_info: session },
     });
+  });
+
+  it('改本机文件的（碰本机的写、不起命令）声明按叫的先后做；开关 MCP 服务器改的是自己的配置、改完就重载，不声明', async () => {
+    const changing: Omit<RegisteredTool, 'pluginName'>[] = [];
+    const boot = async (definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) => {
+      const { registered } = await plugins.boot(definition, config, around);
+      expect(registered.filter(tool => tool.inOrder && !tool.touches?.includes('local:write'))).toEqual([]);
+      changing.push(
+        ...registered.filter(tool => tool.touches?.includes('local:write') && !tool.touches.includes('local:exec')),
+      );
+    };
+    await boot(toolSystem);
+    await boot(office);
+    await boot(customSkills, {}, withSkills);
+    await boot(customTools, {}, withLocalContent);
+    await boot(subagent);
+    await boot(mcpClient, MCP_CONFIG);
+    expect(changing.length).toBeGreaterThan(20);
+    expect(changing.filter(tool => !tool.inOrder).map(tool => tool.definition.function.name)).toEqual([
+      'mcp_set_server_enabled',
+    ]);
   });
 });

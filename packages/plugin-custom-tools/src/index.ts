@@ -605,8 +605,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const authoring = {
     policy: { level: 'owner', confirm: false },
     touches: ['local:write'],
+    inOrder: true,
     groups: [AUTHORING_GROUP],
-  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'groups'>;
+  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'inOrder' | 'groups'>;
 
   caps.tools.use.registerGroup({
     name: AUTHORING_GROUP,
@@ -736,8 +737,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   });
 
   caps.tools.use.register({
-    ...authoring,
+    policy: authoring.policy,
     touches: ['local:read'],
+    groups: authoring.groups,
     definition: {
       type: 'function',
       function: {

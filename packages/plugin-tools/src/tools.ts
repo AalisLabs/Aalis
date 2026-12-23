@@ -38,6 +38,7 @@ import {
   isRecord,
   type Plan,
   TURN_STOPPED,
+  within,
 } from './background.js';
 import { backgroundTaskTools } from './background-tools.js';
 import { t } from './texts.js';
@@ -244,6 +245,8 @@ export class ToolRegistry implements ToolService {
   private readonly shadowed = new Map<Entry, { winner: Entry; notice: NoticeHandle }>();
   private logger: Logger;
   private readonly tasks: BackgroundTasks;
+  /** 回合 id → 这一回合交来的、声明了 inOrder 的调用都返回的时刻；都返回了的不留 */
+  private readonly ordered = new Map<string, Promise<unknown>>();
   private _guard?: ExecutionGuard;
 
   constructor(
@@ -669,26 +672,40 @@ export class ToolRegistry implements ToolService {
           `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
         );
       }
+      // 声明了 inOrder 的排在这一回合先交来的后面：它们都声明了 touches，从进来到这里没有等待，记下的先后就是交来的先后
+      const turnId = tool.inOrder ? callCtx.turnId : undefined;
+      const earlier = turnId === undefined ? undefined : this.ordered.get(turnId);
+      const judge = (ctx: ToolCallRequest, judgments: readonly Judgment[]) =>
+        this.guard(entry, toolArgs, ctx, approval, judgments, earlier);
+      let result: Promise<ToolExecutionResult>;
       if (!call) {
         // 处理函数与取用判定收到的信号与守卫的同一份：这条登记撤回时在跑的普通调用随之中止
         const running: ToolCallRequest = { ...callCtx, signal };
-        return this.invoke(entry, toolArgs, {
+        result = this.invoke(entry, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: judgments => this.guard(entry, toolArgs, running, approval, judgments),
+          approveFor: judgments => judge(running, judgments),
           ...escaping,
         });
+      } else {
+        handedOver = true;
+        result = this.tasks.run(call, {
+          tool: toolName,
+          args: callArgs,
+          ctx: callCtx,
+          display: tool.display,
+          awaitsJudgment: tool.touches !== undefined,
+          approve: judge,
+          invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
+        });
       }
-      handedOver = true;
-      return this.tasks.run(call, {
-        tool: toolName,
-        args: callArgs,
-        ctx: callCtx,
-        display: tool.display,
-        awaitsJudgment: tool.touches !== undefined,
-        approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
-        invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
-      });
+      if (turnId !== undefined) {
+        const returned = Promise.allSettled([earlier, result]).then(() => {
+          if (this.ordered.get(turnId) === returned) this.ordered.delete(turnId);
+        });
+        this.ordered.set(turnId, returned);
+      }
+      return result;
     } finally {
       if (call && !handedOver) this.tasks.release(call);
     }
@@ -696,7 +713,8 @@ export class ToolRegistry implements ToolService {
 
   /**
    * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；approval 是调用里写的申请。拒绝时回原因（交给模型，
-   * 取原文）。守卫可能等过一轮审批：期间这条登记已撤回，或回合已被停下（停止键、禁言、停机等）的，不再执行
+   * 取原文）。守卫可能等过一轮审批：期间这条登记已撤回，或回合已被停下（停止键、禁言、停机等）的，不再执行。earlier 是同一回合里
+   * 先交来的、声明了 inOrder 的调用都返回的时刻：过了判定再等它，几次调用的审批卡照样一起出，哪一次没批也不挡后面的
    */
   private async guard(
     entry: Entry,
@@ -704,11 +722,16 @@ export class ToolRegistry implements ToolService {
     callCtx: ToolCallRequest,
     approval: Approval,
     judgments?: readonly Judgment[],
+    earlier?: Promise<unknown>,
   ): Promise<Verdict> {
     const { tool } = entry;
     const toolName = tool.definition.function.name;
     const withdrawn = entry.withdrawn.signal;
     const aborted = (): Verdict => ({ ok: false, reason: withdrawn.aborted ? notRun(withdrawn) : TURN_STOPPED });
+    const passed = async (): Promise<Verdict> => {
+      if (earlier) await within(earlier, undefined, callCtx.signal);
+      return callCtx.signal?.aborted ? aborted() : { ok: true };
+    };
     if (!this._guard) {
       // 判不出来历的拒与权限无关，没有守卫照样拒
       const refused = judgments?.find(judgment => !judgment.ok);
@@ -723,7 +746,7 @@ export class ToolRegistry implements ToolService {
         this.logger.warn(refusal);
         return { ok: false, reason: refusal };
       }
-      return callCtx.signal?.aborted ? aborted() : { ok: true };
+      return passed();
     }
     const verdict = await this._guard({
       name: toolName,
@@ -749,7 +772,7 @@ export class ToolRegistry implements ToolService {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
     }
-    return callCtx.signal?.aborted ? aborted() : verdict;
+    return passed();
   }
 
   /** 交给这条登记的处理函数跑（见 handle），记进它在跑的调用、落定时移出：撤回登记等它们落定 */
