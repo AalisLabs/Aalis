@@ -8,7 +8,7 @@ import type { TurnPeople } from '@aalis/api-authority';
 import { exitCodeOf, type ToolCallContext, toolFailed } from '@aalis/api-tools';
 import { type BoundWebui, markdownCode } from '@aalis/api-webui';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
-import { formatTimeLabel, identityKey } from '@aalis/schema-message';
+import { formatTimeLabel, identityKey, parseTime } from '@aalis/schema-message';
 import { validateIntervalSeconds } from '@aalis/util-cron';
 import { parse, stringify } from 'yaml';
 import type { Caps } from '../index.js';
@@ -376,7 +376,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   /**
    * 触发器写错的原因。启用的定义给得出原因的，定义时拒收，从定义目录载入的不注册触发器（见 TriggerManager.register）。cron 交
    * 定时引擎校验；interval 与定时任务的固定间隔同一条（大于 0、不超过定时器能排的上限，超过的溢出成每毫秒触发）；once 的 runAt
-   * 要能解析；event 不能订阅不可作触发源的事件
+   * 要写明年月日，没写年份的会被读成 2001 年、当成已经过了；event 不能订阅不可作触发源的事件
    */
   function triggerError(trigger: TriggerSpec): string | TextRef | null {
     switch (trigger.type) {
@@ -389,7 +389,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       case 'interval':
         return validateIntervalSeconds(triggerValue(trigger.seconds));
       case 'once':
-        return typeof trigger.runAt === 'string' && Number.isFinite(Date.parse(trigger.runAt))
+        return typeof trigger.runAt === 'string' && parseTime(trigger.runAt) !== undefined
           ? null
           : t('badRunAt', { runAt: triggerValue(trigger.runAt) });
       case 'event':
@@ -780,7 +780,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
           ' agent 节点（instruction 必填，可选 subagent/sessionId/timeoutSeconds）把指令交出去并等那一轮的回复：没写 sessionId 时' +
           '在这个工作流的锚会话下建一个子代理（类型取 subagent，不填为 general），写了时送进那个会话；' +
           '回复经 out 存入 outputs 供下游插值——用 deps + agent 节点即可表达「分解→依赖→串/并行→管道→聚合」的确定性多智能体编排。' +
-          ' once 触发器的 runAt 写带时区的完整 ISO 8601 时间（如 2026-05-19T15:46:44+08:00），一生只触发一次：同 id 覆盖不会重新触发，要再执行一次请先 workflow_remove 再定义，或直接 workflow_run。',
+          ' once 触发器的 runAt 写带时区的完整 ISO 8601 时间（如 2026-05-19T15:46:44+08:00），没写年份的不收，一生只触发一次：同 id 覆盖不会重新触发，要再执行一次请先 workflow_remove 再定义，或直接 workflow_run。',
         parameters: {
           type: 'object',
           properties: {

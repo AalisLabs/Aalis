@@ -6,6 +6,7 @@ import type { CronEngine } from '@aalis/api-cron-engine';
 import type { Events } from '@aalis/api-events';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
+import { parseTime } from '@aalis/schema-message';
 import type { TriggerSpec, WorkflowDef } from './spec.js';
 
 // event 触发器不订阅的事件：负载带会话内容（会话 id、平台、正文等）。工作流按定义者的身份运行，事件参数作为运行变量插值进 tool
@@ -152,7 +153,8 @@ export class TriggerManager {
           );
           break;
         }
-        const targetMs = Date.parse(t.runAt);
+        // 读不成的登记前已按写错拦下（见 triggerError）
+        const targetMs = parseTime(t.runAt)!;
         // runAt 已过的排 0ms，下一轮定时器就补触发（负数延迟会引来运行时告警）；与远期的同记在 onceTimers，
         // unregister / dispose 一并撤掉。
         // 远期 runAt 分段重排：setTimeout 的 delay 超过 2^31-1ms（约 24.8 天）会溢出成立即触发，把"一个月后跑"变成

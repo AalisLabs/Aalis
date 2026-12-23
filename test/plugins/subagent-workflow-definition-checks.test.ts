@@ -21,7 +21,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //    按文件载入，只拒空 id 与带 / \ NUL 的；改写与删除对的都是载入时的文件，不按 id 拼路径；删除只对已载入的定义动存储，
 //    别的 id 回 false、不碰文件。
 // 二、启用的定义触发器写错的当场拒收、不保存：cron 交 cron-engine 校验；interval 的 seconds 要是大于 0、不超过上限（约 24.8 天）
-//    的数，超过的交给 setInterval 会溢出成每毫秒触发；once 的 runAt 要能解析。停用的不注册触发器，不校验它，启用时再校验。
+//    的数，超过的交给 setInterval 会溢出成每毫秒触发；once 的 runAt 要写明年月日。停用的不注册触发器，不校验它，启用时再校验。
 //    定义目录里触发器写错的照常载入，按同一条规则不注册、不触发（间隔超上限、是负数、是 0、写成字符串的都一样），工作流页上
 //    写触发源不可用与原因。
 // 三、wait 节点的 seconds 与 agent 节点的 timeoutSeconds 同样交给定时器，不超过同一个上限，超过的报错、不保存。
@@ -388,7 +388,13 @@ describe('写错的触发器当场拒收', () => {
       ['interval 写成字符串', '  type: interval\n  seconds: abc', badInterval('abc')],
       ['interval 是负数', '  type: interval\n  seconds: -5', badInterval('-5')],
       ['interval 超过上限', '  type: interval\n  seconds: 2592000', badInterval('2592000')],
-      ['once 解析不了', '  type: once\n  runAt: 明天', 'once 触发器的 runAt 不是能解析的时间：明天'],
+      ['once 解析不了', '  type: once\n  runAt: 明天', 'once 触发器的 runAt 不是写明年月日的时间：明天'],
+      ['once 没写年份', '  type: once\n  runAt: 12/31 18:00', 'once 触发器的 runAt 不是写明年月日的时间：12/31 18:00'],
+      [
+        'once 写了没有的那一天',
+        '  type: once\n  runAt: "2027-02-30T09:00:00+08:00"',
+        'once 触发器的 runAt 不是写明年月日的时间：2027-02-30T09:00:00+08:00',
+      ],
     ];
     for (const [label, trigger, error] of bad) {
       expect(await tool('workflow_define', { yaml: yamlOf('zz-bad', trigger) }), label).toEqual({ error });
@@ -480,6 +486,26 @@ describe('写错的触发器当场拒收', () => {
   it('定义目录里间隔写成字符串的 interval：照常载入，不注册、不触发', async () => {
     const started = await startedWithin(61_000, [['zz-str', '"60"']]);
     expect(started, '注册了的话按 60 秒一次触发').toEqual([]);
+  });
+
+  it('定义目录里 runAt 没写年份的 once：照常载入，不触发、不记成触发过，工作流页写明原因', async () => {
+    writeFileSync(join(defsDir(), 'zz-new-year.yaml'), yamlOf('zz-new-year', '  type: once\n  runAt: 12/31 18:00'));
+    writeFileSync(join(defsDir(), 'zz-past.yaml'), yamlOf('zz-past', '  type: once\n  runAt: 2020/12/31 18:00'));
+    await boot();
+    // 写明年份、已过的补触发一次；没写年份的被读成 2001 年的话，会在它之前触发
+    await expect.poll(runs).toMatchObject([{ workflowId: 'zz-past', status: 'success' }]);
+    expect(toSource(await pages.data('workflows', 'workflows'))).toContainEqual(
+      expect.objectContaining({
+        id: 'zz-new-year',
+        status: {
+          text: '触发源不可用：once 触发器的 runAt 不是写明年月日的时间：12/31 18:00',
+          state: 'attention',
+        },
+      }),
+    );
+    await app.stop();
+    const history = JSON.parse(readFileSync(join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json'), 'utf-8'));
+    expect(Object.keys(history.onceFired)).toEqual(['zz-past']);
   });
 });
 

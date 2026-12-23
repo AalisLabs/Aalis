@@ -289,6 +289,7 @@ describe('once 触发器的定时（假时钟）', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it('runAt = +30 天：推进 25 天不触发不记录，到点才触发一次', () => {
@@ -318,6 +319,18 @@ describe('once 触发器的定时（假时钟）', () => {
     vi.advanceTimersByTime(5 * DAY);
     expect(fired).toEqual(['zz-once-far']);
     tm.dispose();
+  });
+
+  it('runAt 只写日期：到进程时区那天的零点触发，不按 UTC', () => {
+    vi.stubEnv('TZ', 'Asia/Shanghai');
+    vi.setSystemTime(new Date(2026, 11, 30, 20, 0));
+    const fired: string[] = [];
+    const tm = onceManager(fired, new Map());
+    tm.register({ ...pastOnce('zz-once-day'), trigger: { type: 'once', runAt: '2026-12-31' } });
+    vi.advanceTimersByTime(4 * 3_600_000 - 1);
+    expect(fired).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(fired).toEqual(['zz-once-day']);
   });
 
   it('没到点时手动执行、记录没写成：到点照常触发', async () => {
