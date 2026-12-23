@@ -30,6 +30,10 @@ const WHITELIST = new Map<string, string>([
   // spawn：契约、实现方、以及寿命由外部决定的进程
   ['spawn api-process/index.ts', '契约声明，无实现'],
   ['spawn api-sandbox/index.ts', '起的进程句柄交回调用方，随调用方给的中止信号停'],
+  ['spawn plugin-sandbox-os/linux.ts', '沙箱里的转发起的命令，随沙箱停'],
+  ['spawn plugin-sandbox-os/located.ts', '起的进程句柄交回调用方，随调用方给的与本插件的中止信号停'],
+  ['spawn plugin-sandbox-os/gate.ts', '挂好、核对之前停住的当场杀掉；放行的句柄交回调用方，随它给的中止信号停'],
+  ['spawn plugin-sandbox-os/windows.ts', '问各个卷挂在哪与起组件，都随调用方给的与本插件的中止信号停'],
   ['spawn plugin-process-local/index.ts', 'ProcessService 实现方，timeout 的武装逻辑在此'],
   ['spawn runtime/restart.ts', '进程自重生与回滚安装：寿命由用户/外部决定，不设超时'],
   [

@@ -63,7 +63,7 @@ export function withDisk(fs: typeof Fs): typeof Fs {
   };
   return {
     ...fs,
-    ...Object.fromEntries(['stat', 'statfs', 'realpath', 'open', 'readdir'].map(name => [name, wrap(name)])),
+    ...Object.fromEntries(['stat', 'statfs', 'realpath', 'open', 'readdir', 'access'].map(name => [name, wrap(name)])),
     ...Object.fromEntries(['lstat', 'readlink'].map(name => [name, wrap(name, true)])),
   } as typeof Fs;
 }

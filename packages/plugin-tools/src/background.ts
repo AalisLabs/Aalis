@@ -224,7 +224,7 @@ interface RunSpec {
   /** 工具声明了 touches：处理函数交判定之前不转后台 */
   awaitsJudgment: boolean;
   /** 取用判定（ToolCallContext.approveFor），按交来的上下文经守卫判 */
-  approve(ctx: ToolCallRequest, judgments: readonly Judgment[]): Promise<Verdict>;
+  approve(ctx: ToolCallRequest, judgments: readonly Judgment[], reason?: string): Promise<Verdict>;
   /** 带上这次调用的中止信号、输出口与取用判定跑工具；不拒绝 */
   invoke(ctx: ToolCallContext): Promise<ToolExecutionResult>;
 }
@@ -563,8 +563,8 @@ export class BackgroundTasks implements BackgroundTaskService {
       ...own,
       output: text => this.write(call, ctx, text),
       ...(callId !== undefined && { keep: () => this.keep(ctx.sessionId, callId, call.output.full) }),
-      approveFor: judgments => {
-        const verdict = spec.approve(own, judgments);
+      approveFor: (judgments, reason) => {
+        const verdict = spec.approve(own, judgments, reason);
         judged(
           verdict.then(
             ({ ok }) => ok,

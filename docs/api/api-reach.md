@@ -181,10 +181,12 @@ interface SandboxPolicy {
   readWithin?: readonly string[];       // 有这一项时读默认拒、只放它列的根（系统目录与工具链目录由生成器另放）；没有时默认可读
   readDeny: readonly PathRule[];        // 读写都要批的：拒读内容、拒列目录，属性照旧看得到
   write: readonly string[];             // 可写的根，含这条命令批过的写
+  approvedWrite: readonly string[];     // write 里这条命令批过的：还没有的，命令要建得出它；会话自己的根不在盘上的，不为它放开别处
   writeDeny: readonly PathRule[];       // 两张清单里的都拒写，连同装着写成具体位置的那些的那几级
   alwaysDeny: readonly PathRule[];      // 排在读写各段之后、读写一律拒：macOS 上的终端设备（判定的 terminal-device 同一份）与整份写的临时文件，别的系统上为空
   network: 'off' | { proxyPort: number }; // 联网时出网只连得上本机 proxyPort 上的公网代理
   unixSockets: readonly string[];       // 可连的 unix socket 所在目录：围栏各根（workRoots）与本会话临时区
+  dirs: readonly string[];              // 会话的主目录与附加目录，不论写不写得：要在盘上找出规则中了哪些的沙箱，每次都到这里面现找
 }
 
 // 把批过的读（或写）并进触及，交回并过的一份；存储兜底与沙箱策略都从这里取
@@ -195,13 +197,15 @@ function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean
 
 各段的先后（后面的压过前面的），沙箱的生成器照这个顺序翻译：
 
-- 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒。拒的是读内容与列目录，属性照旧看得到：列它的上级（`ls -la`）要查它的属性，查不到就报错退出；
+- 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒。拒的是读内容与列目录，属性照旧看得到（按位置换上替身的沙箱，文件看得到大小、改动时间与执行位，目录里面的不一定看得到）：列它的上级（`ls -la`）要查它的属性，查不到就报错退出；
 - 写：默认拒 → `write` 放 → `writeDeny` 拒；
 - 最后 `alwaysDeny` 读写一律拒，前面放的（含生成器另放的系统目录）都放不回。
 
-`writeDeny` 里装着各条写成具体位置的规则的那几级（与判定里整个换掉要问的同一组位置）各是一条只中那一处的规则（`{ under: 那一级, rest: '^$' }`），拒写它就是它本身不能改名、删除、新建，里面照写；具体的几级（具体路径的上级，目录加余下一截的那个目录与它的上级）只列在 `write` 的根里、不在那条规则的例外里的，根外本来写不了。依赖包里与受保护的同名的文件（如 `node_modules/<包>/.vscode`）同样写不了：Seatbelt 对改名只核两端的路径，放行了就能在 `node_modules` 里摆好、把上级目录改名挪进项目。npm 装带这种文件的包时丢掉这几个文件，pnpm 报错装不上，要经批准在沙箱外装。
+当场拦不住新建的沙箱（如 Linux 与 Windows 上的），受保护的位置命令新建得出，跑着时读写得了自己建的，结束后才处理，留着、问还是改名见 [plugin-sandbox-os](../plugins/plugin-sandbox-os.md)；本页别处写的沙箱里读不了、写不了，都带着这个例外。
 
-只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`commandOnline` 判这条命令该不该联网：命令在沙箱里跑，且触及的 `network` 为真或这条命令批过联网；只看许不许。该联网且触及的 `proxy` 给得出端口时 `network` 是 `{ proxyPort }`：出网只连得上本机这个端口上的公网代理，直连远端、连本机别的端口都拒，代理再按网络服务的规则只放行公网（见 [network 服务](../services/network.md)第 2.5 节）；不该联网或给不出代理时是 `off`。两种都不管命令自己起的服务：联网时能监听、应答，不联网时监听不了。`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
+`writeDeny` 里装着各条写成具体位置的规则的那几级（与判定里整个换掉要问的同一组位置）各是一条只中那一处的规则（`{ under: 那一级, rest: '^$' }`），拒写它就是它本身不能改名、删除、新建，里面照写；具体的几级（具体路径的上级，目录加余下一截的那个目录与它的上级）只列在 `write` 的根里、不在那条规则的例外里的，根外本来写不了。依赖包里与受保护的同名的文件（如 `node_modules/<包>/.vscode`）同样写不了：Seatbelt 对改名只核两端的路径，放行了就能在 `node_modules` 里摆好、把上级目录改名挪进项目。装带这种文件的包会怎样见 [plugin-reach](../plugins/plugin-reach.md#受保护的路径)。
+
+只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`commandOnline` 判这条命令该不该联网：命令在沙箱里跑，且触及的 `network` 为真或这条命令批过联网；只看许不许。该联网且触及的 `proxy` 给得出端口时 `network` 是 `{ proxyPort }`：出网只连得上本机这个端口上的公网代理，直连远端、连本机别的端口都拒，代理再按网络服务的规则只放行公网（见 [network 服务](../services/network.md)第 2.5 节）；不该联网或给不出代理时是 `off`。命令自己起的服务能不能监听、谁连得上由沙箱定，见 [plugin-sandbox-os](../plugins/plugin-sandbox-os.md#各系统不一样的地方)。`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
 
 ### 批过的目标
 
@@ -229,7 +233,7 @@ interface ReachCredential {
   at(input: string | undefined): string; // 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的就是 cwd
   require(                                                    // 一起判这次调用要碰的全部目标
     requests: readonly ReachRequest[],
-    approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
+    approve?: (judgments: readonly Judgment[], reason?: string) => Promise<Verdict>, // 工具传调用上下文的 approveFor
   ): Promise<ReachVerdict>;
   permitted(effect: 'read' | 'write', path: string, whole?: true): // 存储兜底，含这次调用批过的一次性目标；不许的交回 undefined
     Promise<{ readonly path: string; wrote(from?: string): void } | undefined>; // 判的那个真实路径，与许写的写完之后要调的
@@ -250,7 +254,7 @@ function isReachCredential(value: unknown): value is ReachCredential;
 - `permitted` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：先把这次调用批过的目标并进触及（见「批过的目标」），放行的交回 `path`（判的那个真实路径）与 `wrote`，要问的与拒的交回 `undefined`。路径在的盘没有回话（如断开的网络盘）时抛错，消息是原因，`require` 也一样：要在一个目录里起进程的，起之前先经它判一次。要碰就按 `path` 碰：交进来的那个写法，上级可能在判的那一刻是指到别处的链接、判完又换了回来。
 - `permitted` 许写的，碰完（成没成都算）调交回的 `wrote`；移成了的先调移到的那一端，带上原来在哪（移走的那一端的 `path`）。触及在许写时告诉沙箱、这时撤回：这中间起的命令，结束后也认得出那一处不是它建的（见 [sandbox 服务](../services/sandbox.md) 的 `expectWrite`）。不调的话，之后的命令建这个路径也不问。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径；终端设备写明命令在沙箱里跑的档位读写不了。
-- `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（在用户主目录下取；工作区的会话在沙箱里跑的命令，另按场所的目录取，认得到项目里按目录选的工具链），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。
+- `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（在用户主目录下取；工作区的会话在沙箱里跑的命令，另按场所的目录取，认得到项目里按目录选的工具链），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`；命令在沙箱里有自己的回环地址的系统上另写 `NO_PROXY`）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。
 - `networkUnavailable`：按此刻的触及与这次调用批过的目标现算：沙箱里的命令该联网（`commandOnline`）而触及的 `proxy` 给不出端口时是它的原因，这时命令按断网起，起命令的把它写进回给模型的结果（[sandbox 服务](../services/sandbox.md) 的 `prepareCommand`）；不该联网、有代理或命令不在沙箱里跑时没有。
 

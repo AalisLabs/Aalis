@@ -11,10 +11,12 @@
 | [util-chromium](util-chromium.md) | 启动 Chromium：`launchChromium` 是浏览器工具与绘图共用的启动器（沙箱开关、信号与管道只写一处）；`BrowserHolder` 是两边共用的浏览器换代管理（单飞启动、判活、停用后拒起、换代与清理）；`OfflineRenderer` 是离线渲染，调用方拥有 renderer，并在退出时等待 `dispose()`。消费者：tool-browser、draw。 |
 | [util-content-dirs](util-content-dirs.md) | 本机内容目录（插件包里与项目 `.aalis/` 下，不在存储根里）：`listFolders`/`listFiles`/`readWithin`（按真实路径限在根内读）/`followDir`（跟着目录的变动重读：递归监听，没有事件的由调用方每回合按快照比对一次，读串行）/`removeWithin`/`moveWithin`/`projectDirs`（按工作区列表取各项目里的目录）。消费者：skills、custom-skills、custom-tools。 |
 | `util-net-address`（无单独页面） | 网络地址的写法与判定，只按字面与数值判，不解析域名：`loopbackListen`（监听地址是不是本机回环）/`isLoopbackHost`（目标主机是不是本机回环）/`nonPublicKind`（不是公网单播的地址属于哪一类）/`parseCidr`、`cidrLists`、`inCidrs`（网段的写法与命中）/`bareHost`、`hostKey`（主机名换成比对用的写法）。消费者：plugin-network、create-aalis 的模板包。 |
+| [util-nofollow](util-nofollow.md) | 按判过的真实路径碰本机文件，判过之后路径上哪一级被换成链接都不跟过去：`inDir`（在一个目录里做一件事）/`atEntry`（对一项本身做一件事）/`removeTree`（删一棵目录树）。macOS 与 Linux 上有效，别的系统照路径交。消费者：storage-local、reach、util-content-dirs、sandbox-os、session-server、memory-files。 |
 | [util-openai-compat](util-openai-compat.md) | OpenAI 兼容的对话模型客户端：`provideModels` 在插件的 `apply` 里发现模型、逐个登记 `llm` 条目，请求、流式解析、报错与模型发现两家共用一份，服务之间的写法差异由插件经 `Dialect` 给出。消费者：llm-openai、llm-deepseek；llm-ollama 与 llm-openai-account 用其中管取不到模型列表的一份，image-generation 用其中认额度用完的一份。 |
 | [text-normalize](text-normalize.md) | 净化 LLM 助手输出：`stripLeakedSpecialTokens`（拿到完整回复的一方剥泄漏的特殊 token）。 |
 | `util-cron`（无单独页面） | Cron 表达式解析与匹配（POSIX 5 字段 + `@` 别名 + `@every` 间隔）：`validateCronExpr`/`matchesCron`/`parseEverySeconds` 等。消费者：cron-engine、scheduler、工作流；`api-cron-engine` 只转发其类型。 |
 | `util-dep-spec`（无单独页面） | npm 依赖声明的来源分档、semver 版本序比较与版本号的成熟度：`classifyDepSpec`/`isRegistryDep`/`compareVersions`/`isUpgrade`/`versionMaturity`。消费者：package-manager、webui-server 的市场路由、create-aalis。 |
+| `util-sandbox-windows`（无单独页面） | 带上微软的 MXC 组件，给出它的启动程序在哪：`launcherPath`。组件约 125 MB，只有 Windows 用得上：本包写明只支持 Windows，用它的包写进 `optionalDependencies`，别的系统上安装时整个跳过。消费者：sandbox-os。 |
 | [util-write-chain](util-write-chain.md) | 整份写盘的写链：`createWriteChain({ write, onError })` 交回 `request`（一次一个，写着时再要的并成一次，快照在开始写时取）/`refuse`（读不懂原文件时拒写）/`refused`/`flushed`（拆卸时等写完，不抛）；写失败交给 `onError`，之后照常写。消费者：scheduler、subagent 的工作流、authority、flow-control、tools、media 的描述缓存、vectorstore-flat。 |
 | [util-yaml](util-yaml.md) | 解析可能是别人写的 YAML：`parseYaml`（只收普通的键值，会把进程占住的写法先拦下，写坏的写明第几行第几列）/`MAX_YAML_CHARS`（解析之前按它拦长短）/`splitFrontmatter`（拆开带文件头的文本）。消费者：api-skills、custom-skills、custom-tools、subagent。 |
 

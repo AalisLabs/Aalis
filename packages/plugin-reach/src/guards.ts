@@ -137,6 +137,29 @@ const LINUX_BROWSERS = [
   '.var/app/com.microsoft.Edge',
 ];
 
+const WINDOWS_BROWSERS = [
+  'AppData/Local/Google/Chrome',
+  'AppData/Local/Google/Chrome Beta',
+  'AppData/Local/Google/Chrome Dev',
+  'AppData/Local/Google/Chrome SxS',
+  'AppData/Local/Chromium',
+  'AppData/Local/BraveSoftware',
+  'AppData/Local/Microsoft/Edge',
+  'AppData/Local/Microsoft/Edge Beta',
+  'AppData/Local/Microsoft/Edge Dev',
+  'AppData/Local/Microsoft/Edge SxS',
+  'AppData/Local/Vivaldi',
+  'AppData/Roaming/Mozilla',
+  'AppData/Roaming/Opera Software',
+  // 应用商店装的，目录名是包名加发布者的标识，各台机器一样
+  'AppData/Local/Packages/Mozilla.Firefox_n80bbvh6b1yt2',
+  'AppData/Local/Packages/TheBrowserCompany.Arc_ttt1ap7aakyb4',
+];
+
+/** 三个系统各写各的：macOS、Windows，其余按 Linux 的 */
+const bySystem = <T>(ctx: GuardContext, each: { mac: T; windows: T; linux: T }): T =>
+  ctx.platform === 'darwin' ? each.mac : ctx.platform === 'win32' ? each.windows : each.linux;
+
 /** 内置类别，按配置界面列出的先后 */
 const CATEGORIES: readonly Category[] = [
   {
@@ -182,6 +205,17 @@ const CATEGORIES: readonly Category[] = [
         '.local/share/uv/credentials',
         '.lmstudio/credentials',
       ),
+      // Windows 上这几样工具把凭据存在 AppData 里；沙箱不在 AppData 里按名字找，npm 的全局配置在这里写成具体位置
+      ...(ctx.platform === 'win32'
+        ? inHome(
+            ctx,
+            '_netrc',
+            'AppData/Roaming/GitHub CLI',
+            'AppData/Roaming/gnupg',
+            'AppData/Roaming/uv/data/credentials',
+            'AppData/Roaming/npm/etc/npmrc',
+          )
+        : []),
       // 同上，工具装在哪不一定：npm 的全局配置（可以存令牌，在 Node 安装目录的 etc 下）与 Anaconda 的上报令牌
       { pattern: '/etc/(npmrc|aau_token)$', byName: true },
     ],
@@ -191,8 +225,20 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardReadWrite',
     label: t('guardKeychain'),
     description: t('guardKeychainNote'),
-    platforms: ['darwin'],
-    rules: ctx => inHome(ctx, 'Library/Keychains'),
+    platforms: ['darwin', 'win32'],
+    // Windows 上是凭据管理器与保险库的存处，和解开它们的密钥
+    rules: ctx =>
+      ctx.platform === 'darwin'
+        ? inHome(ctx, 'Library/Keychains')
+        : inHome(
+            ctx,
+            'AppData/Roaming/Microsoft/Credentials',
+            'AppData/Roaming/Microsoft/Vault',
+            'AppData/Roaming/Microsoft/Protect',
+            'AppData/Roaming/Microsoft/Crypto',
+            'AppData/Local/Microsoft/Credentials',
+            'AppData/Local/Microsoft/Vault',
+          ),
   },
   {
     name: '@env',
@@ -217,8 +263,8 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardReadWrite',
     label: t('guardBrowsers'),
     description: t('guardBrowsersNote'),
-    platforms: ['darwin', 'linux'],
-    rules: ctx => inHome(ctx, ...(ctx.platform === 'darwin' ? MAC_BROWSERS : LINUX_BROWSERS)),
+    rules: ctx =>
+      inHome(ctx, ...bySystem(ctx, { mac: MAC_BROWSERS, windows: WINDOWS_BROWSERS, linux: LINUX_BROWSERS })),
   },
   {
     name: '@other-apps',
@@ -270,8 +316,8 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardWrite',
     label: t('guardShell'),
     description: t('guardShellNote'),
-    rules: ctx =>
-      inHome(
+    rules: ctx => [
+      ...inHome(
         ctx,
         '.profile',
         '.bashrc',
@@ -293,17 +339,24 @@ const CATEGORIES: readonly Category[] = [
         '.gitconfig',
         '.config/git',
       ),
+      // PowerShell 的 profile 在文档目录里，文档目录常被挪到同步盘下，按名字认
+      ...(ctx.platform === 'win32' ? byName('(Windows)?PowerShell/([^/]*_)?profile\\.ps1$', ctx.paths.data) : []),
+    ],
   },
   {
     name: '@autostart',
     list: 'guardWrite',
     label: t('guardAutostart'),
     description: t('guardAutostartNote'),
-    platforms: ['darwin', 'linux'],
     rules: ctx =>
-      ctx.platform === 'darwin'
-        ? inHome(ctx, 'Library/LaunchAgents')
-        : inHome(ctx, '.config/systemd/user', '.config/autostart'),
+      inHome(
+        ctx,
+        ...bySystem(ctx, {
+          mac: ['Library/LaunchAgents'],
+          windows: ['AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup'],
+          linux: ['.config/systemd/user', '.config/autostart'],
+        }),
+      ),
   },
   {
     name: '@project-config',

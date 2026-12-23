@@ -46,7 +46,7 @@ const SOURCE = {
   networkOff: '关',
   limitSecondsLabel: '隔离档：单条命令的时长上限（秒）',
   limitSecondsDescription:
-    '隔离档里一条命令从起到停最多多少秒，转到后台的接着算，最大 2147483；到时停下命令的进程组，命令自己脱离进程组的后代不在组里，停不掉',
+    '隔离档里一条命令从起到停最多多少秒，转到后台的接着算，最大 2147483；到时停下命令的进程组。macOS 上命令自己脱离进程组的后代不在组里，停不掉',
   limitCpuLabel: '隔离档：每个进程的 CPU 上限（秒）',
   limitCpuDescription: '隔离档里命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限',
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
@@ -61,18 +61,19 @@ const SOURCE = {
   instructionFileBadName: '项目指令文件名：只写文件名，不带目录：{entry}',
   guardReadWriteLabel: '读写都要批的路径',
   guardReadWriteDescription:
-    "全机档之外读或写这些位置要申请、owner 批，沙箱里的命令读写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能读写，如去掉「本应用的数据与密钥」，她在沙箱里能读密钥、改自己的权限状态。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 \\.secret$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
+    "全机档之外读或写这些位置要申请、owner 批，沙箱里的命令读写不了（Linux 与 Windows 上新建得出，之后的命令照样读不到）。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能读写，如去掉「本应用的数据与密钥」，她在沙箱里能读密钥、改自己的权限状态。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径（Windows 上写 D:\\… 或 D:/…），self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 \\.secret$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
   guardWriteLabel: '只有写要批的路径',
   guardWriteDescription:
-    "存下来就会被自动执行或生效的地方。全机档之外写这些位置要申请、owner 批，沙箱里的命令写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能改：去掉「本应用的配置与日志」，她在沙箱里能改配置文件，包括这两项清单本身；去掉「本应用的程序」，她能改自己运行的代码，下次启动生效。会话的目录所在仓库的 git 目录另按仓库保护，去掉「git 仓库的钩子与配置」也照旧。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 Makefile$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
+    "存下来就会被自动执行或生效的地方。全机档之外写这些位置要申请、owner 批，沙箱里的命令写不了（Linux 与 Windows 上新建得出，命令结束后问留不留）。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在全机档之外也不问就能改：去掉「本应用的配置与日志」，她在沙箱里能改配置文件，包括这两项清单本身；去掉「本应用的程序」，她能改自己运行的代码，下次启动生效。会话的目录所在仓库的 git 目录另按仓库保护，去掉「git 仓库的钩子与配置」也照旧。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径（Windows 上写 D:\\… 或 D:/…），self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 Makefile$；正则只用这些写法，判定与沙箱的意思才一样：字母、数字与符号（元字符要它本身就在前面加反斜杠），方括号（只含 ASCII 字符与 0-9、a-z、A-Z 之内的范围），点号与取反的方括号后面接 * 或 +，圆括号分组、|、$ 与跟在后面的 *、+、?（非 ASCII 的字后面不接），\\d、\\w 这类、'{n}' 计数、(? 开头的分组与 ^ 不收。写成具体位置的，装着它的各级目录改名、删掉也要批",
   guardHostData: '本应用的数据与密钥',
   guardHostDataNote:
     '数据目录里除默认工作区、self、日志与主配置以外的全部：secrets.yaml、插件状态、缓存、运行中的文件、临时区、聊天窗口的文件夹（本会话所在窗口的除外）、会话附件；同一部署下别的实例的数据目录',
   guardCredentials: '凭据',
   guardCredentialsNote:
-    '~/.ssh、~/.aws、~/.config/gh、~/.gnupg、~/.npmrc、~/.netrc、~/.git-credentials、~/.docker/config.json、~/.kube/config、~/.cargo/credentials.toml、~/.cargo/credentials、~/.gem/credentials、~/.local/share/uv/credentials、~/.lmstudio/credentials，以及各处 etc 目录下的 npmrc 与 aau_token',
-  guardKeychain: '钥匙串',
-  guardKeychainNote: '~/Library/Keychains',
+    '~/.ssh、~/.aws、~/.config/gh、~/.gnupg、~/.npmrc、~/.netrc、~/.git-credentials、~/.docker/config.json、~/.kube/config、~/.cargo/credentials.toml、~/.cargo/credentials、~/.gem/credentials、~/.local/share/uv/credentials、~/.lmstudio/credentials，以及各处 etc 目录下的 npmrc 与 aau_token；Windows 上另有 ~/_netrc 与 ~/AppData/Roaming 下 GitHub CLI、gnupg、uv、npm 的凭据',
+  guardKeychain: '钥匙串与系统的凭据库',
+  guardKeychainNote:
+    'macOS 上是 ~/Library/Keychains，Windows 上是 ~/AppData 里系统存凭据、保险库与密钥的目录（Microsoft 下的 Credentials、Vault、Protect、Crypto）',
   guardEnv: '.env 文件',
   guardEnvNote: '各处名字以 .env 开头的文件与目录，.env.example、.env.sample、.env.template 除外',
   guardProcessEnv: '进程的环境变量',
@@ -94,10 +95,10 @@ const SOURCE = {
     '各处的 .git 与裸仓库 .bare、<名字>.git 本身与它们里面的钩子、配置、子模块与 worktree 的管理目录，下一次 git 操作时执行',
   guardShell: 'shell 与登录配置',
   guardShellNote:
-    '各 shell 的 rc 与 profile 文件、~/.config/fish、~/.ssh、~/.gitconfig、~/.config/git，下一次登录时执行',
+    '各 shell 的 rc 与 profile 文件、~/.config/fish、~/.ssh、~/.gitconfig、~/.config/git，下一次登录时执行；Windows 上另有 PowerShell 的 profile',
   guardAutostart: '开机自启',
   guardAutostartNote:
-    '登录时自动运行的项：macOS 上是 ~/Library/LaunchAgents，Linux 上是 ~/.config/systemd/user 与 ~/.config/autostart',
+    '登录时自动运行的项：macOS 上是 ~/Library/LaunchAgents，Linux 上是 ~/.config/systemd/user 与 ~/.config/autostart，Windows 上是开始菜单里的启动文件夹',
   guardProjectConfig: '项目里会自动执行的配置',
   guardProjectConfigNote:
     '.envrc、.vscode 里的 tasks.json 与 settings.json、*.code-workspace、.husky、.pre-commit-config.yaml，以及别的代理与编辑器的可执行配置（.claude、.cursor、.codex 里的与 .mcp.json），打开项目、跑工具时执行',

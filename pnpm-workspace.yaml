@@ -2,3 +2,6 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: false
+# 一百多兆，只有 Windows 上的沙箱用得上，仓里不装；用户在 Windows 上经 @aalis/util-sandbox-windows 装到
+ignoredOptionalDependencies:
+  - '@microsoft/mxc-sdk'

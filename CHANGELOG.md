@@ -334,10 +334,25 @@
 - @aalis/plugin-session-server、@aalis/api-session-protocol：聊天平台的房间里，她的话在界面上把 @ 写成「@名字」，把引用写成一行块引用「引用 昵称：那句话的开头」，找不到被引的那条（含引用她自己的话）时写「引用了一条找不到的消息」；流式期间仍是原文，存档与发往平台的不变。原先原样显示 `<at id="…">…</at>` 与 `<reply id="…"/>`。
 - @aalis/plugin-webui-server：删留下的配置段或删实例时落盘失败，等保存期间这个实例的段又被写进来的，不再拿删之前的段盖掉，停用标记照删之前的放回；删留下的段时，等保存期间扫描装上了它的插件的，段与停用标记都不写回，文档与按没有这一段登记、在跑的插件一致，期间对它的停用不会被盖成启用。
 - @aalis/api-reach、@aalis/plugin-storage-local：macOS 与 Windows 上比路径按文件系统认作同名的规则折叠：`ſ` 与 `s`、开尔文符号与 `k`、`ﬁ` 与 `fi`、`ß` 与 `ss`、组合与分解写法都算同一个名字，受保护的路径与控制文件换这些写法也拦得住，原先只比大小写，这些写法绕得过去；同一目录里名字只差这些写法的移动照常改名，原先报目标已存在。折叠由 api-reach 导出为 `foldPath`。
-- @aalis/api-reach：导出 `ancestorsOf`（一个路径的各级上级，不含它自己与根目录）与 `foldsCase`（这个平台比路径时折不折叠）。`LocalReach` 的类型写明 `readRoots` 只有读限在围栏内的档位有，且必有。
+- @aalis/api-reach：导出 `ancestorsOf`（一个路径的各级上级，不含它自己与根目录）与 `foldsCase`（这个平台比路径时折不折叠）、`matching`（一批规则编成一个判断，同逐条 `matchesRule`，判很多路径时用）与 `sourceOf`（规则去掉例外后的正则源码）。`LocalReach` 的类型写明 `readRoots` 只有读限在围栏内的档位有，且必有。
 - @aalis/plugin-reach（破坏性）：macOS 与 Windows 上，受保护的路径里自己加的按名字匹配的项，与它折叠后的写法（不分大小写地比）逐字对不上时报错，写明折叠后的写法，如含 `ß`、`ſ`、`ﬁ`、开尔文符号或分解写法的，`Straße` 要写成 `strasse`；对得上的项，原写法与折叠写法的路径都命中。原先这样的项只命中写法相同的路径，文件系统认作同名的别的写法绕得过去。
+- @aalis/plugin-sandbox-os、@aalis/api-sandbox、@aalis/plugin-tool-system：Linux 上有沙箱了，用 bubblewrap（要自己装，Ubuntu 24.04 起另要管理员加一条放行，见 plugin-sandbox-os 的文档）。装上之后，只读、隔离、工作区三档的命令在沙箱里跑，不再每条都要批。与 macOS 不同的几处：命令新建受保护的文件（`.envrc`、`.vscode`、`.git/hooks` 这类）当场拦不住，命令结束后出审批卡问留不留，不留的改名成 `<原名>.blocked`，新建的 `.env` 不问、留着（是链接、目录或另有别的名字的照样问），之后的命令读不到；批准写的范围外的已有文件只能原地改写，不能改名换掉；命令起的服务只有它自己连得上，开发服务器要申请在本机执行；命令结束时它留在后台的进程一并停掉；读写都要批的位置要连读一起申请写；装着受保护文件的目录在沙箱里改不了名，里面别的文件也不能用 `git mv` 挪到这个目录之外（先 `mv` 再 `git add`）。`SandboxCommand` 加可选的 `approveCreated`，事后才查得出新建的沙箱用它问，与命令一结束就调的 `ended`，`prepareCommand` 都已填好；`SandboxService` 加可选的 `expectWrite`，触及在文件工具按判定写之前告诉它，文件工具写的不算在跑的命令新建的。
+- @aalis/plugin-sandbox-os、新包 @aalis/util-sandbox-windows：Windows 上有沙箱了，用微软的 MXC 组件（要 Windows 11 24H2 起、装了 2026 年 10 月起的系统更新，在登录着的桌面里跑，约 125 MB，随沙箱插件装上，别的系统上安装时跳过）。只读、隔离、工作区三档的命令在沙箱里跑，不再每条都要批；系统不够新、组件没装上的照旧每条都要批。命令新建受保护的文件同 Linux 一样结束后问。这个组件每次运行都会向微软上报运行状态，关不掉，说明见 plugin-sandbox-os 的文档与 README；不想上报的停用沙箱插件。
+- @aalis/plugin-reach：Windows 上受保护的路径补上各程序存在 `AppData` 里的：读写都要批的，凭据一类加 `~/_netrc` 与 GitHub CLI、gnupg、uv、npm 的，另加系统的凭据库（`@keychain`，这一类改名叫「钥匙串与系统的凭据库」）与浏览器资料（`@browsers`）；只有写要批的，加启动文件夹（`@autostart`）与 PowerShell 的 profile（在 `@shell` 里）。原先 Windows 上这几处读写不用批。
+- @aalis/api-sandbox、@aalis/plugin-reach、@aalis/plugin-tool-system：`SandboxCommand` 加可选的 `readOnly`，命令只看不写，可写的只剩本会话临时区。取项目的终端环境时起的登录 shell 与 `/diff` 跑的 git 用它：启动脚本执行的项目文件写不了项目，原先写得了。
+- @aalis/api-reach：`SandboxPolicy` 加 `approvedWrite`（这条命令批过写的）与 `dirs`（会话的主目录与附加目录，只读档也列）；`ReachCredential` 的 `permitted` 许写时另交回 `wrote`，自己做本机存储的写完后调它，移动时移到的那一端带上原来在哪。
+- @aalis/api-tools、@aalis/api-reach、@aalis/plugin-tools：`approveFor` 与凭据的 `require` 交给 `approve` 的判定可以另带一句写在审批卡上的原因，模型没在调用里写原因的用它。
 - @aalis/api-approval（破坏性）、@aalis/plugin-session-server：回合正常结束时，还没结的审批不再撤掉，只随发起方的中止信号撤。原先转到后台的调用做到一半要人批，模型先回完了话，卡就没了，点批准回「这个审批已经结算」。撤销的原因改写成「发起它的调用已停下」，原先写「回合已结束」，后台的调用单独停下时也这样写。
+- @aalis/plugin-office：`pdf_convert` 在 Linux 的沙箱里跑时另申请写 `/var/tmp`，按档位要批：LibreOffice 启动时要在那里建一个 socket。转换成功而命令有错误输出的，结果带 `stderr`：沙箱改了哪些文件的名、没联网写在那里。
+- @aalis/plugin-sandbox-os：启动时的探测另读一处该拒的，读得到就报不能用；起不来的原因写上启动器报的第一行。
+- @aalis/plugin-sandbox-os：隔离档里，`PATH` 的一项经过符号链接的（nvm、mise 各版本旁边的 `current` 这类），里面的命令找得到，原先报 command not found。
+- @aalis/api-process、@aalis/plugin-process-local：`spawn` 加可选的 `pipes`，在标准输入输出之外另开几条管道，从子进程的 3 号描述符起；句柄的 `pipes` 是父进程这一头，没要的是空数组。自己实现 `SpawnHandle` 的要补上它。
+- @aalis/api-sandbox：命令带上限时（隔离档）在 `/bin/sh` 是 dash 的系统（Debian、Ubuntu）上跑得起来，原先一条 `ulimit` 里写两项，dash 不收，每条命令都退出 2。单个文件的上限在 Linux 上按 512 字节一块算，原先按 1024 算，实际只有写的一半。
+- @aalis/plugin-tool-system、@aalis/api-process、@aalis/plugin-process-local、@aalis/api-sandbox：Windows 上 `exec` 把命令原样交给 `cmd`，输出按 UTF-8 出。原先命令里带引号的执行不了（报不是内部或外部命令），`cmd` 自己的中文提示是乱码；多行的只执行第一行、太长的什么都不执行，退出码都是 0，现在这两种不执行、写明怎么办，工作目录写成 `\\` 开头的网络位置的同样（会话的目录选在映射的网络盘符上时，存的也是这种写法）：`cmd` 进不去，会改到系统目录里执行。Python 的输出不看代码页，另给 `PYTHONIOENCODING=utf-8`。代码页换成 UTF-8 之后，按系统编码存、里面有中文的批处理要先 `chcp` 换回去再执行，`findstr`、`sort`、`more` 认不出中文、`find` 从管道里读很短的一行时偶尔漏掉（用 PowerShell 的），`exec` 的说明里都写给了模型。`SpawnOptions`、`SandboxCommand` 加可选的 `verbatim`：参数原样接成命令行；api-sandbox 另导出 `shellCommand`（把一条要在某个目录里执行的命令交给系统的 shell）与 `overlayEnv`（基础环境叠上命令另加的，Windows 上不分大小写）。
+- @aalis/api-sandbox、@aalis/plugin-process-local（破坏性）：Windows 上命令里的程序名不再先从工作目录里找，当前目录里的程序与批处理要写 `.\build.bat`。原先工作目录里有同名的（`git.bat`、`cmd.exe`）时执行的是它，在本机执行的命令也是。
+- @aalis/plugin-custom-tools：Windows 上用户工具的命令与 `exec` 同一种写法交给 `cmd`：原先 `command` 里带引号的执行不了，几行的只执行第一行、退出码还是 0。
 - @aalis/plugin-storage-local、@aalis/util-nofollow：Windows 上整份写时目标正被别的程序开着、换不上去的（命令跑着时沙箱开着受保护的文件就是这样），改成原地写，这时不是原子的，写到一半出错会留下半份，原先报没有权限；装着 unix socket 文件的目录删得掉，原先报错。
+- @aalis/plugin-reach：Windows 上子进程用 Aalis 自己的环境，不再每分钟告警一次「没取到 login shell 环境」。别人的一轮与隔离档里留下系统自己设的几项（`SystemRoot`、`Path` 等），原先都去掉了，多数程序起不来；临时目录与隔离档的主目录另写 `TEMP`、`TMP`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`。终端交来的环境快照里写作 `Path` 的也按 `PATH` 取得到。
 - 新包 @aalis/util-nofollow，@aalis/plugin-storage-local、@aalis/plugin-reach、@aalis/util-content-dirs、@aalis/plugin-skills、@aalis/plugin-sandbox-os：Linux 上文件工具与沙箱里的命令同时动一处、判过之后路径上有一级被命令换成链接时，文件工具不跟过去，与 macOS 一致。这类路径上的报错写原来的路径，原先在 macOS 上带着 `/.nofollow` 前缀。界面上删除、提升项目里的技能与工具，她列、读技能的附属文件，同样不跟过去，原先在 macOS 上也会碰到链接指到的那一份；删到一半失败的，报错写明里面的可能已经删掉一部分。删目录改成边走边删：里面有删不掉的（如读不得的目录）就停下，已经删掉的回不来，报错写明里面的可能已经删掉一部分；原先遇到读不得的目录，一项都不删就报错。
 - @aalis/plugin-reach：`~/.npmrc`、`~/.zshrc` 这类受保护的文件经几层链接才走到时，途经的每个链接自己也受保护，换掉、删掉要批；沙箱里 npm 用的配置副本照启动时走到的那个文件抄。原先中间那个链接在项目里时，沙箱里的命令把它换成指到别处的，下一条命令拿到的副本里就有那个文件的内容。`~/.npmrc` 在运行中换成链接的要重启才认，这之前沙箱里的命令报错写明原因。
 - @aalis/plugin-reach：项目里受保护的文件或目录自己是链接时，指到的地方照样受保护，文件工具与沙箱里的命令都一样：`AGENTS.md` 链接到 `CLAUDE.md`、`.git/hooks/pre-commit` 链接到 `scripts/check.sh` 的，写指到的那一份要批；`.env` 链接到 `config/prod` 的，读写都要批。原先只护着链接，直接读写指到的那一份不用批。看的是主目录与附加目录自己这一层、往下到会话当前目录的各层、git 的钩子，以及 `.husky`、`.claude` 这类受保护的目录里面；更深的别的目录里的链接不算。
@@ -2015,10 +2030,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 沙箱按触及凭据起命令，改名 sandbox
 
-沙箱的契约与后端改名，形状换成按触及凭据起命令：隔离到哪一步只由触及按会话的档位生成，沙箱照着翻成系统的规则。这一版只有 macOS 的后端。
+沙箱的契约与后端改名，形状换成按触及凭据起命令：隔离到哪一步只由触及按会话的档位生成，沙箱照着翻成系统的规则。
 
 - @aalis/api-sandbox（新包，取代 @aalis/api-code-sandbox）：服务名 `sandbox`。`SandboxService` 有 `status`（能用，或不能用的原因）与 `spawn({ cmd, args, cwd, credential, signal })`：策略取凭据的 `sandboxPolicy()`、环境取 `processEnv('sandbox')`，回进程服务的进程句柄。删除 `CodeSandboxService`、`SandboxRunRequest`、契约自带的 `SandboxPolicy`（策略在 @aalis/api-reach）与 `run`、`available`、`backend`。
-- @aalis/plugin-sandbox-os（新包，取代 @aalis/plugin-code-sandbox-os）：按 @aalis/api-reach 的沙箱策略生成 `sandbox-exec` 的规则：读可限在根里（另放系统目录与按 PATH 推出的工具链目录），拒读清单、落点与宿主控制面按规则拒，拒写规则的根在可写范围里时它的各级上级不能改名、删除；联网可关，开时拒连本机端口；unix socket 只放给的目录；系统服务只给证书校验、用户名、系统日志与网络配置几样。Linux 的 bubblewrap 后端去掉，别的系统上服务照样提供、状态为不能用。去掉诊断项 `code-sandbox.backend`，不再依赖 @aalis/api-doctor。
+- @aalis/plugin-sandbox-os（新包，取代 @aalis/plugin-code-sandbox-os）：按 @aalis/api-reach 的沙箱策略生成 `sandbox-exec` 的规则：读可限在根里（另放系统目录与按 PATH 推出的工具链目录），拒读清单、落点与宿主控制面按规则拒，拒写规则的根在可写范围里时它的各级上级不能改名、删除；联网可关，开时拒连本机端口；unix socket 只放给的目录；系统服务只给证书校验、用户名、系统日志与网络配置几样。没有沙箱的系统上服务照样提供、状态为不能用。去掉诊断项 `code-sandbox.backend`，不再依赖 @aalis/api-doctor。
 - @aalis/api-reach：路径规则的 `rest` 要以 `^` 开头（沙箱的生成器据此翻成锚在目录上的正则），现有清单都是。
 - create-aalis：standard 与 full 档带上 @aalis/plugin-sandbox-os。脚手架从检索结果中剔除系统沙箱包。
 - 只改注释：@aalis/plugin-tool-system。

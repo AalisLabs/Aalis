@@ -157,6 +157,18 @@ describe('工作区档', () => {
     expect(canWrite(policy, '/u/code/proj/lib')).toBe(true);
   });
 
+  it('Windows 上写成反斜杠的条目：装着它的各级目录同样写不了，盘根不算', () => {
+    const lists = {
+      platform: 'win32' as const,
+      guardReadWrite: [{ path: 'D:\\p\\a\\b\\key' }],
+      guardWrite: [{ under: 'D:\\p\\app', rest: '^/dist(/|$)' }],
+    };
+    const { writeDeny } = sandboxPolicyOf(reachOf({ home: 'D:\\', lists }));
+    const denied = (path: string) => writeDeny.some(rule => matchesRule(rule, path, 'win32'));
+    expect(['D:/p/a/b', 'D:/p/a', 'D:/p/app', 'D:/p'].filter(path => !denied(path))).toEqual([]);
+    expect(['D:/', 'D:/p/a/b/x', 'D:/p/x'].filter(denied)).toEqual([]);
+  });
+
   it('git 目录不叫 .git 时按这份触及的 git 目录拒写钩子与配置，它里面的 HEAD 照常可写', () => {
     const bare = sandboxPolicyOf(reachOf({ home: '/u/code/proj-wt', gitDirs: ['/u/code/proj.git'] }));
     expect(canWrite(bare, '/u/code/proj.git/hooks/pre-commit')).toBe(false);
@@ -236,6 +248,7 @@ describe('只读档', () => {
     expect(policy.network).toBe('off');
     expect(policy.write).toEqual([SESSION_TMP]);
     expect(policy.unixSockets).toEqual([SESSION_TMP]);
+    expect(policy.dirs).toEqual(['/u/code/proj', '/u/extra']);
     expect(canWrite(policy, '/u/code/proj/src/a.ts')).toBe(false);
   });
 });
@@ -245,7 +258,8 @@ describe('这条命令批过的目标', () => {
   const read = (path: string): ReachRequest => ({ effect: 'read', path });
 
   it('范围外写的路径并进可写的根：其下照写，其下两张清单里的照样拒写', () => {
-    const policy = sandboxPolicyOf(reachOf(PROJECT), [write('/u/elsewhere/repo'), write('/opt')]);
+    const policy = sandboxPolicyOf(reachOf(PROJECT), [read('/u/x'), write('/u/elsewhere/repo'), write('/opt')]);
+    expect(policy.approvedWrite).toEqual(['/u/elsewhere/repo', '/opt']);
     expect(canWrite(policy, '/u/elsewhere/repo')).toBe(true);
     expect(canWrite(policy, '/u/elsewhere/repo/a.txt')).toBe(true);
     expect(canWrite(policy, '/opt/x')).toBe(true);

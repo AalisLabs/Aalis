@@ -161,6 +161,23 @@ describe('调用里的 `_approval`', () => {
   });
 });
 
+describe('处理函数交判定时带的原因', () => {
+  it.each([
+    ['直接跑', {}],
+    ['可转后台的', { background: {} }],
+  ])('%s：调用里没写原因的交给守卫用它，写了的用写的', async (_name, extra) => {
+    const s = setup();
+    s.register('t_touches', {
+      touches: ['local:write'],
+      ...extra,
+      handler: async (_args, ctx) => String((await ctx.approveFor([{ ok: true, inRange: true }], '跑完才查出')).ok),
+    });
+    for (const given of [{}, { _approval: { reason: '要它' } }])
+      expect((await s.run('t_touches', given)).content).toBe('true');
+    expect(s.guarded.map(({ reason }) => reason)).toEqual(['跑完才查出', '要它']);
+  });
+});
+
 describe('参数表里自己有 `_approval` 的工具', () => {
   it('登记不生效：告警，「需要处理」里列出一条错误（按登记方与工具名），撤回这个登记时撤掉', async () => {
     const s = setup();

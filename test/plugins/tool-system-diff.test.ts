@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
+import type { SpawnHandle } from '../../packages/api-process/src/index.js';
+import { type SandboxCommand, sandbox } from '../../packages/api-sandbox/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -74,6 +76,18 @@ async function start() {
     value: string,
     target: Parameters<typeof bound.sessionSettings.use.update>[0] = { sessionId: session },
   ) => bound.sessionSettings.use.update(target, { plugin: reachPlugin.name, key: 'tier', value });
+  /** 提供一个能用的沙箱，记下交给它的命令，一条都不真的跑 */
+  const boxed = () => {
+    const given: SandboxCommand[] = [];
+    bound.provide.use(sandbox, {
+      status: { available: true },
+      spawn: async command => {
+        given.push(command);
+        return { wait: async () => ({ code: 0, signal: null, stdout: '', stderr: '' }) } as SpawnHandle;
+      },
+    });
+    return given;
+  };
   const cd = (path: string) => host.sessionManager.use.setCurrentDir(session, path);
   const diff = async () =>
     String(
@@ -87,7 +101,7 @@ async function start() {
         }),
       ),
     );
-  return { proj, env, tier, cd, diff };
+  return { proj, env, tier, boxed, cd, diff };
 }
 
 /** 建仓库：a.txt 提交过，暂存了一处改动、工作区里又改了一处，b.txt 没跟踪 */
@@ -201,13 +215,11 @@ describe('/diff', () => {
   it('不是 git 仓库：照 git 的输出回，后面两段不跑', async () => {
     const s = await start();
     await s.tier('full');
-    expect(await s.diff()).toBe(
-      [
-        `git 工作树：${s.proj}`,
-        '$ git status --short',
-        'fatal: not a git repository (or any of the parent directories): .git',
-      ].join('\n'),
-    );
+    const [where, ran, said, ...rest] = (await s.diff()).split('\n');
+    expect([where, ran]).toEqual([`git 工作树：${s.proj}`, '$ git status --short']);
+    expect(said).toMatch(/^fatal: not a git repository/);
+    // 临时目录单独挂载时 git 另说一句在哪里停下
+    expect(rest.join('\n')).toMatch(/^(Stopping at filesystem boundary .*)?$/);
   });
 
   it('起不了 git（命令的 PATH 里没有它）：写明', async () => {
@@ -226,6 +238,14 @@ describe('/diff', () => {
     const reply = await s.diff();
     expect(reply).toContain('没有本地效果');
     expect(reply).not.toContain('$ git');
+  });
+
+  it('在沙箱里跑：这几条只看不写', async () => {
+    const s = await start();
+    await s.tier('workspace');
+    const given = s.boxed();
+    await s.diff();
+    expect(given.map(({ cmd, readOnly }) => [cmd, readOnly])).toEqual(new Array(3).fill(['git', true]));
   });
 
   it('判定要问（没有可用的沙箱、要在本机执行），问不到人：拒，git 不跑', async () => {

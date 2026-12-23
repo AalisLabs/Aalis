@@ -1856,12 +1856,6 @@ describe('本会话临时区', () => {
     };
     const dir = tmpOf('session-deep-tree');
     const segment = 'a'.repeat(20);
-    mkdirSync(dir, { recursive: true });
-    // 60 层每层 20 个字符，合计超过 macOS 的 1024：最深处的文件是新的，各层目录改成 8 天前（按相对路径改）
-    execFileSync('/bin/sh', [
-      '-c',
-      `cd '${dir}' && i=0; while [ $i -lt 60 ]; do mkdir ${segment} && cd ${segment} || exit 1; i=$((i+1)); done; echo x > leaf; while [ $i -gt 0 ]; do cd .. && touch -t 202001010000 ${segment}; i=$((i-1)); done`,
-    ]);
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     // 每段 30 层、每层 20 个字符，从最深的一段起接到上一段下面，合计超过这个系统的上限（macOS 1024，Linux 4096）：最深处的文件是
     // 新的，各层目录改成 8 天前

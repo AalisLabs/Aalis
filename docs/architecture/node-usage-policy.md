@@ -72,7 +72,7 @@
 |  |  | `plugin-usage-stats/src/index.ts` | `appendFile` / `mkdir` / `createReadStream` 追加与按行读回用量账本：只追加的记录，存储服务没有追加写与按行读 |
 |  |  | `cli` | 读数据目录 `run/webui.json`：终端客户端不在实例的进程里，没有存储服务可用 |
 |  |  | `plugin-reach` | 宿主路径的真实路径（安装集、用户主目录、守护进程的入口、链接装进来的包、清单里各规则的根）、按 `.git` 找仓库的 git 目录、工作区的会话里逐层找与读项目指令文件与它们引用的文件、本会话临时区（0700、清扫）、沙箱用的 npm 配置副本、隔离档上限要量的文件夹大小与项数（按 lstat 不跟随链接合计，目录按句柄逐批读）：这些路径不在存储根内，临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后存储服务的宿主路径根要经触及凭据，而凭据正是本插件签发的 |
-|  |  | `plugin-sandbox-os` | `realpath` 取命令 PATH 各项的真实路径，推出读限在根里时另放的工具链目录：这些路径不在存储根里 |
+|  |  | `plugin-sandbox-os` | `realpath` 取命令 PATH 各项的真实路径，推出读限在根里时另放的工具链目录；Linux 与 Windows 上另用 `lstat` / `lstatSync` / `stat` / `statfs` / `access` / `readdir` / `readlink` / `readFile` / `open` 找出、核对每条命令要盖住、要绑的路径（Windows 上命令跑着时还开着其中几处，让装着它们的目录改不了名），`lstatSync` / `readlinkSync` / `renameSync` / `statSync` / `symlinkSync` / `chmod` 把命令没经批准新建、换掉的受保护文件挪开、换回（带 Sync 的在一拍里做完，文件工具的写插不进中间），`mkdir` / `open` / `rename` / `rm` / `rmdir` 建删转发用的 socket 与替身的目录：这些路径不在存储根里 |
 |  |  | `util-content-dirs` | 列、读、递归监听、删与挪插件包里与项目 `.aalis/` 下的内容目录（技能目录）：这些目录不在存储根里，存储的监听只认存储地址；看人配置的目录在的盘回不回话（`lstat` / `readlink` / `statfs`） |
 |  |  | `util-nofollow` | `open` / `readlinkSync` / `closeSync` / `existsSync`：Linux 上打开判过的目录、核对、经句柄进去；`lstat` / `open` / `readdir` / `rename` / `rmdir` / `unlink`：打开要读的文件、删一棵目录树，途中不跟随链接。调用方要碰的是不在存储根里的真实路径 |
 | `node:child_process` | 走 `@aalis/api-process`（`spawn`/`execFile`） | `plugin-process-local` | ProcessService 的当前实现 |
@@ -82,13 +82,13 @@
 |  |  | `plugin-mcp-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与回应：监听由网络服务开 |
 | `node:net` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：认 IP 字面量（`isIP`），本机代理直连判过的目标（`connect`） |
 |  |  | `util-net-address` | 按字面与数值判地址：网段、公网单播、本机回环（`BlockList` / `isIP`） |
+|  |  | `plugin-sandbox-os` | Linux 上沙箱有自己的网络，在宿主上开一个 unix socket 把公网代理的端口转进去（`createServer` / `connect`）；Windows 上每条命令开一个只用一次的命名管道，把请求交给沙箱组件（`createServer`）：都不出站，也不开网络端口 |
 | `node:os` | 走 `system_info` 工具聚合返回 | `plugin-tool-system/src/tools/system.ts` | 该工具的本意就是暴露系统信息 |
 |  |  | `plugin-reach` | `homedir` / `userInfo`：受保护的路径按用户主目录生成，子进程环境取 owner 的 login shell |
-|  |  | `plugin-sandbox-os` | `homedir`：推工具链目录时不把用户主目录整个放出来 |
+|  |  | `plugin-sandbox-os` | `homedir`：推工具链目录时不把用户主目录整个放出来；Linux 与 Windows 上在主目录里找按名字保护的文件 |
 |  |  | `plugin-session-server/src/dirs.ts` | `homedir`：列本机文件夹时不给路径就从用户主目录列起 |
 | `node:sqlite` | 消息与元数据走 `@aalis/api-memory`（`memory` 服务） | `plugin-memory-sqlite/src/index.ts` | `MemoryService` 的 SQLite 实现 |
 | `node:crypto` | 推荐 Web Crypto（`crypto.subtle.digest` / `crypto.randomUUID` / `crypto.getRandomValues`） | `plugin-tool-browser` | `createHash` 取截图 PNG 内容的 sha256 作文件名 |
-|  |  | `plugin-storage-local` | `randomBytes` 生成原子写临时文件名里的随机段 |
 |  |  | `runtime/src/yaml-file.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
 |  |  | `plugin-session-server/src/approvals.ts` | `createHash` 同步算审批的内容哈希 |
 |  |  | `plugin-checkpoint/src/path-state.ts` | `createHash` 按流算回合结束时文件内容的摘要 |
@@ -195,8 +195,8 @@
 
 ### 系统沙箱
 
-- **`plugin-sandbox-os`** — `node:fs/promises`（`realpath`）+ `node:os`（`homedir`）
-  读限在根里的沙箱要另放命令运行要用的工具链目录：按命令环境的 PATH 各项取真实路径推出，PATH 里的目录不在存储根里；推的时候不把用户主目录或它的上级整个放出来，要知道主目录在哪。起沙箱进程经 `ProcessService.spawn`。
+- **`plugin-sandbox-os`** — `node:fs`（`lstatSync` / `readlinkSync` / `renameSync` / `statSync` / `symlinkSync`）+ `node:fs/promises`（`access` / `chmod` / `lstat` / `mkdir` / `open` / `readdir` / `readFile` / `readlink` / `realpath` / `rename` / `rm` / `rmdir` / `stat` / `statfs`）+ `node:net`（`createServer` / `connect`）+ `node:os`（`homedir` / `release` / `tmpdir`）
+  读限在根里的沙箱要另放命令运行要用的工具链目录：按命令环境的 PATH 各项取真实路径推出，PATH 里的目录不在存储根里；推的时候不把用户主目录或它的上级整个放出来，要知道主目录在哪。Linux 与 Windows 的沙箱按路径拦，每条命令前后在盘上找受保护的文件（主目录里的也找），命令没经批准新建的改名挪开；Linux 上公网代理经一个 unix socket 转进沙箱自己的网络，Windows 上请求经命名管道交给沙箱组件。起沙箱进程经 `ProcessService.spawn`。
 
 ### 内容目录
 

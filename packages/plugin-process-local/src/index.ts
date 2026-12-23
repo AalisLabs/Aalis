@@ -6,6 +6,7 @@ import { type ChildProcess, spawn as nodeSpawn } from 'node:child_process';
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { isAbsolute } from 'node:path';
+import type { Duplex } from 'node:stream';
 import type { ExecResult, ProcessService, SpawnHandle, SpawnOptions, TempDirHandle } from '@aalis/api-process';
 import { makeTempDirViaStorage, processService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
@@ -34,6 +35,8 @@ export const ABORT_KILL_GRACE_MS = 2000;
 const GROUP_SWEEP_MS = 1000;
 
 const isWindows = process.platform === 'win32';
+// 起不带目录的程序名时，Node 照本进程的环境定从不从子进程的工作目录里先找
+if (isWindows) process.env.NoDefaultCurrentDirectoryInExePath = '1';
 
 /**
  * 看门进程的脚本（POSIX）：从 stdin 一行一条收进程组的登记（+组号）与撤销（-组号）。宿主不论怎么退出（崩溃、被 SIGKILL、
@@ -236,7 +239,10 @@ export class LocalProcessService implements ProcessService {
     const child = nodeSpawn(cmd, [...args], {
       cwd: opts.cwd,
       env: (opts.env ?? process.env) as NodeJS.ProcessEnv,
-      stdio: stdioMode === 'pipe' ? [opts.input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] : stdioMode,
+      stdio:
+        stdioMode === 'pipe'
+          ? [opts.input == null ? 'ignore' : 'pipe', 'pipe', 'pipe', ...new Array<'pipe'>(opts.pipes ?? 0).fill('pipe')]
+          : stdioMode,
       // POSIX 一律 detached：让子进程自成进程组组长，超时/停机才能对整组发信号（见 killGroup）。
       // opts.detached 的 fire-and-forget 语义仍由调用方的 stdio:'ignore' + unref() 兑现。
       detached: isWindows ? opts.detached === true : true,
@@ -288,6 +294,7 @@ export class LocalProcessService implements ProcessService {
       pid: child.pid,
       stdout: child.stdout,
       stderr: child.stderr,
+      pipes: (child.stdio?.slice(3) ?? []) as Duplex[],
       // POSIX 打整个进程组（孙进程同死）；Windows 无此语义，维持只打子进程本身。
       kill: signal => (isWindows ? child.kill(signal) : killGroup(child, signal)),
       unref: () => {

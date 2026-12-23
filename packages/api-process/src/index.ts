@@ -5,7 +5,7 @@
 // 使其他业务插件无需直接 import node:child_process / node:os / node:fs。
 // ============================================================
 
-import type { Readable } from 'node:stream';
+import type { Duplex, Readable } from 'node:stream';
 import type { StorageService } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
 
@@ -16,6 +16,11 @@ export interface SpawnOptions {
    * 不给时继承宿主环境。要在宿主环境上加几项，调用方自己展开 `{ ...process.env, ...extra }`。实现方须遵守替换语义。
    */
   env?: Record<string, string | undefined>;
+  /**
+   * 参数原样用空格接成命令行，不加引号也不转义；只在 Windows 上有意义。`cmd /c` 后面的整条命令要这样交：缺省的转义是给一般程序的，
+   * cmd 认不得
+   */
+  verbatim?: boolean;
   /** 超时（毫秒）；到时杀子进程 */
   timeout?: number;
   /** 标准输入要写入的内容，写完就关；不给时接空设备：读它当即读到头，看标准输入是不是管道来定读哪里的程序也不当成有一路输入 */
@@ -30,6 +35,8 @@ export interface SpawnOptions {
    * 'ignore' 可与 detached 携手实现 fire-and-forget（例如启动浏览器）。
    */
   stdio?: 'pipe' | 'ignore' | 'inherit';
+  /** 标准的三路之外另开几条双向管道，子进程里是从 3 起的文件描述符；这一头在句柄的 pipes 里。stdio 不是 'pipe' 时不开 */
+  pipes?: number;
   /**
    * wait() 累计缓冲（stdout+stderr 合计）字节上限；超出即停止累积（丢弃后续输出并标 `truncated`），
    * **不杀子进程**——终止交给 timeout / 调用方，后台长跑进程（dev server / `--watch`）不应被误杀。
@@ -65,6 +72,8 @@ export interface SpawnHandle {
   pid: number | undefined;
   stdout: Readable | null;
   stderr: Readable | null;
+  /** {@link SpawnOptions.pipes} 开的各条，按描述符的先后；没开的是空的。调用方自己监听它们的 'error' */
+  pipes: readonly Duplex[];
   /**
    * 等待子进程结束，结束了才调的随即落定；没起起来的（如没有这个命令）以原因拒绝，没人等的不出错。要它的输出就起了之后马上调
    * （或自己读 stdout、stderr）：退出时还没人读过的输出已经丢了。兑现时，它写出的都已经送到此前挂在 stdout、stderr 上的监听；

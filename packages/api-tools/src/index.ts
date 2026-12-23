@@ -133,9 +133,10 @@ export interface ToolCallContext {
   /**
    * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.touches} 的工具用：处理函数在取之前调一次，交这次要取的全部
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
-   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
+   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。reason 是模型在调用之前料不到、没在调用里写原因的
+   * 事（如命令跑完才查出新建了受保护的文件）写在卡上的原因；调用里写了的用它写的
    */
-  approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
+  approveFor(judgments: readonly Judgment[], reason?: string): Promise<Verdict>;
   /**
    * 这次调用写的出沙箱申请（`_approval` 的 `request`），执行器核对写法后给，只给声明了 {@link RegisteredTool.sandboxed} 的工具；
    * 没写的没有

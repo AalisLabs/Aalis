@@ -10,6 +10,7 @@ import { textPdf } from '../fixtures/file-heads.js';
 import { NO_SANDBOX } from '../fixtures/local-deps.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { onPlatform } from '../helpers/on-platform.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -19,6 +20,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 声明可转后台：转换只认执行器给这次调用的中止信号，不另设超时；中止时回「已中止」；失败一律以 error 报出。进程服务、沙箱、
 // 触及与存储都是替身，不启动 LibreOffice。
 // ════════════════════════════════════════════════════════════
+
+const allow = (path: string) => ({ path, wrote: () => {} });
 
 /**
  * 触及与存储的替身（当前目录 /w，本会话临时区 /t）：凭据在 exec 给的地方执行，记下每次交来的判定目标，verdict 决定准不准；
@@ -40,7 +43,7 @@ function localDouble(
       return verdict;
     },
     processEnv: async () => ({ ZZ_ENV: '1' }),
-    permitted: async (_: string, path: string) => path,
+    permitted: async (_: string, path: string) => allow(path),
   };
   const files = {
     stat: async (path: string) => ({ path: `/real${path}`, isDirectory: false }),
@@ -69,9 +72,9 @@ function localDouble(
 
 /**
  * 替身进程服务：记下 spawn 的命令与选项；hang 时一直不结束，中止后按中止契约以终止信号结束；missing 是起不来（命令不在）；
- * fail 非零退出、错误输出与标准输出都有内容，quiet 非零退出、只有标准输出有内容
+ * fail 非零退出、错误输出与标准输出都有内容，quiet 非零退出、只有标准输出有内容；stderr 是转换成了、中止了时的错误输出
  */
-function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'quiet' | 'missing') {
+function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'quiet' | 'missing', stderr = '') {
   const outputs = new Map<string, Buffer>();
   const calls: Array<{ cmd: string; args: readonly string[]; opts?: SpawnOptions }> = [];
   const result = (over: Partial<ExecResult>): ExecResult => ({
@@ -88,7 +91,7 @@ function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'qu
       if (mode === 'ok' || mode === 'empty') {
         const { name } = parsePath(args[args.length - 1]);
         outputs.set(join(outputDir(args), `${name}.pdf`), mode === 'empty' ? Buffer.alloc(0) : textPdf(['sample']));
-        done = Promise.resolve(result({}));
+        done = Promise.resolve(result({ stderr }));
       } else if (mode === 'unreadable') {
         done = Promise.resolve(result({ stderr: 'Source file could not be loaded' }));
       } else if (mode === 'fail') {
@@ -99,7 +102,7 @@ function fakeProcess(mode: 'ok' | 'empty' | 'unreadable' | 'hang' | 'fail' | 'qu
         done = Promise.reject(new Error('spawn soffice ENOENT'));
       } else {
         done = new Promise(settle =>
-          opts?.signal?.addEventListener('abort', () => settle(result({ code: null, signal: 'SIGTERM' }))),
+          opts?.signal?.addEventListener('abort', () => settle(result({ code: null, signal: 'SIGTERM', stderr }))),
         );
       }
       return { wait: () => done } as unknown as SpawnHandle;
@@ -159,7 +162,10 @@ describe('pdf_convert 起转换', () => {
     ]);
   });
 
-  it('沙箱档、沙箱能用：经沙箱起，命令带上凭据；出沙箱的申请随判定一起交', async () => {
+  it.each([
+    ['linux', [{ effect: 'write', path: '/var/tmp' }]],
+    ['darwin', []],
+  ] as const)('沙箱档、沙箱能用：经沙箱起，命令带上凭据；出沙箱的申请随判定一起交；LibreOffice 启动要写的 /var/tmp 只在 Linux 上另申请（%s）', async (os, socketDir) => {
     const { local, requests, credential, outputs } = localDouble({ allowed: true }, 'sandbox');
     const spawned: SandboxCommand[] = [];
     const sandbox = {
@@ -172,11 +178,14 @@ describe('pdf_convert 起转换', () => {
     } as SandboxService;
     const { proc, calls } = fakeProcess('ok');
     const convert = register(proc, local, { present: true, use: sandbox });
-    const ctx = { ...toolContext({ sessionId: 's' }), escape: { network: true as const } };
-    expect(parse(await convert.handler({ inputPath: 'a.docx' }, ctx))).toMatchObject({ path: '/real/w/a.pdf' });
+    const ctx = { ...toolContext({ sessionId: 's' }), escape: { network: true as const, write: ['/zz'] } };
+    const out = await onPlatform(os, () => convert.handler({ inputPath: 'a.docx' }, ctx));
+    expect(parse(out)).toMatchObject({ path: '/real/w/a.pdf' });
     expect(requests).toEqual([
       [
         { effect: 'exec', host: false },
+        { effect: 'write', path: '/zz' },
+        ...socketDir,
         { effect: 'network' },
         { effect: 'read', path: '/w/a.docx' },
         { effect: 'write', path: '/w' },
@@ -191,6 +200,8 @@ describe('pdf_convert 起转换', () => {
         cwd: '/real/w',
         credential,
         signal: undefined,
+        approveCreated: expect.any(Function),
+        ended: expect.any(Function),
       },
     ]);
   });
@@ -234,6 +245,27 @@ describe('pdf_convert 起转换', () => {
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     ac.abort();
     await expect(pending).rejects.toThrow('PDF 转换已中止');
+  });
+
+  it('命令的错误输出（沙箱在里面写明改了哪些文件的名、没联网）交回：转换成了、没有产物、中止了的都带，没有的不带', async () => {
+    const ctx = toolContext({ sessionId: 's' });
+    const converted = async (stderr: string) => {
+      const { proc, outputs } = fakeProcess('ok', stderr);
+      return parse(
+        await register(proc, localDouble(undefined, undefined, outputs).local).handler({ inputPath: 'a.docx' }, ctx),
+      );
+    };
+    expect(await converted('zz-说明\n')).toMatchObject({ success: true, stderr: 'zz-说明' });
+    expect(await converted('')).not.toHaveProperty('stderr');
+    await expect(register(fakeProcess('unreadable').proc).handler({ inputPath: 'a.docx' }, ctx)).rejects.toThrow(
+      /PDF 转换失败.*：Source file could not be loaded$/,
+    );
+    const { proc, calls } = fakeProcess('hang', 'zz-说明');
+    const ac = new AbortController();
+    const pending = register(proc).handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's', signal: ac.signal }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    ac.abort();
+    await expect(pending).rejects.toThrow('PDF 转换已中止：zz-说明');
   });
 
   it('失败以错误报出：非零退出（带上它的错误输出）、起不来、没有进程服务', async () => {

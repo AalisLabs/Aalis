@@ -65,6 +65,13 @@ const MAC: Deployment = {
   form: 'source',
   codeDirs: [],
 };
+const WINDOWS: Deployment = {
+  paths: reachPaths('C:/Users/u/.aalis', 'C:/aalis'),
+  userHome: 'C:/Users/u',
+  platform: 'win32',
+  form: 'source',
+  codeDirs: [],
+};
 const LINUX: Deployment = { paths: PATHS, userHome: USER, platform: 'linux', form: 'source', codeDirs: [] };
 
 describe('内置类别', () => {
@@ -87,11 +94,10 @@ describe('内置类别', () => {
       '@process-env',
       '@browsers',
     ]);
-    expect(names('guardReadWrite', 'win32')).toEqual(['@aalis-data', '@credentials', '@env']);
+    expect(names('guardReadWrite', 'win32')).toEqual(['@aalis-data', '@credentials', '@keychain', '@env', '@browsers']);
     const write = ['@aalis-config', '@aalis-program', '@self', '@git', '@shell', '@autostart', '@project-config'];
-    expect(names('guardWrite', 'darwin')).toEqual([...write, '@instructions']);
-    expect(names('guardWrite', 'linux')).toEqual([...write, '@instructions']);
-    expect(names('guardWrite', 'win32')).toEqual([...write.filter(name => name !== '@autostart'), '@instructions']);
+    for (const platform of ['darwin', 'linux', 'win32'] as const)
+      expect(names('guardWrite', platform), platform).toEqual([...write, '@instructions']);
     for (const list of ['guardReadWrite', 'guardWrite'] as const)
       for (const platform of ['darwin', 'linux', 'win32'] as const) {
         const field = guardField(list, platform);
@@ -277,6 +283,56 @@ describe('内置类别', () => {
       ['/u/.config/other/x', false],
     ]);
     expectHits('guardWrite', [['/Users/u/Library/LaunchAgents/x.plist', true]], await listsOf(MAC));
+  });
+
+  it('Windows：工具存在 AppData 里的凭据、系统的凭据库与浏览器资料读写都要批，同目录下别的不算', async () => {
+    expectHits(
+      'guardReadWrite',
+      [
+        ['C:/Users/u/_netrc', true],
+        ['C:/Users/u/AppData/Roaming/GitHub CLI/hosts.yml', true],
+        ['C:/Users/u/AppData/Roaming/gnupg/pubring.kbx', true],
+        ['C:/Users/u/AppData/Roaming/uv/data/credentials/credentials.toml', true],
+        ['C:/Users/u/AppData/Roaming/uv/data/python/x', false],
+        ['C:/Users/u/AppData/Roaming/npm/etc/npmrc', true],
+        ['C:/Users/u/AppData/Roaming/npm/node_modules/zz/index.js', false],
+        ['C:/Users/u/AppData/Roaming/Microsoft/Credentials/x', true],
+        ['C:/Users/u/AppData/Roaming/Microsoft/Vault/x', true],
+        ['C:/Users/u/AppData/Roaming/Microsoft/Protect/x', true],
+        ['C:/Users/u/AppData/Roaming/Microsoft/Crypto/x', true],
+        ['C:/Users/u/AppData/Local/Microsoft/Credentials/x', true],
+        ['C:/Users/u/AppData/Local/Microsoft/Vault/x', true],
+        ['C:/Users/u/AppData/Local/Microsoft/WindowsApps/python.exe', false],
+        ['C:/Users/u/AppData/Local/Google/Chrome/User Data/Default/Network/Cookies', true],
+        ['C:/Users/u/AppData/Local/Google/Chrome Beta/User Data', true],
+        // 单用户安装的命令行工具放在旁边
+        ['C:/Users/u/AppData/Local/Google/Cloud SDK/google-cloud-sdk/bin/gcloud.cmd', false],
+        ['C:/Users/u/AppData/Local/Microsoft/Edge/User Data/Default/Login Data', true],
+        ['C:/Users/u/AppData/Local/Microsoft/Edge SxS/User Data/Local State', true],
+        ['C:/Users/u/AppData/Roaming/Mozilla/Firefox/Profiles/x/logins.json', true],
+        ['C:/Users/u/AppData/Local/Packages/Mozilla.Firefox_n80bbvh6b1yt2/LocalCache/x', true],
+        ['C:/Users/u/AppData/Local/Packages/sandbox.zz/AC/Temp/x', false],
+        ['C:/Users/u/AppData/Local/Temp/x', false],
+      ],
+      await listsOf(WINDOWS),
+    );
+  });
+
+  it('Windows：启动文件夹与 PowerShell 的 profile 改了要批，文档目录挪到别处的也认得', async () => {
+    expectHits(
+      'guardWrite',
+      [
+        ['C:/Users/u/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.cmd', true],
+        ['C:/Users/u/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/x.lnk', false],
+        ['C:/Users/u/Documents/PowerShell/Microsoft.PowerShell_profile.ps1', true],
+        ['C:/Users/u/Documents/WindowsPowerShell/profile.ps1', true],
+        ['C:/Users/u/OneDrive/Documents/PowerShell/Microsoft.VSCode_profile.ps1', true],
+        ['C:/Users/u/Documents/PowerShell/Scripts/x.ps1', false],
+        ['C:/Users/u/code/profile.ps1', false],
+        ['C:/Users/u/.bashrc', true],
+      ],
+      await listsOf(WINDOWS),
+    );
   });
 
   it('项目里会被工具自动执行的配置与项目指令', () => {

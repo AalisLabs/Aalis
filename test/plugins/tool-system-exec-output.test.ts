@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool, ToolCallContext } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
@@ -9,10 +10,11 @@ import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps, NO_SANDBOX } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { onPlatform } from '../helpers/on-platform.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// exec 的输出边跑边写：stdout 与 stderr 按到达顺序写进执行器给这次调用的输出口（ToolCallContext.output），
+// exec 给模型的说明按系统写；输出边跑边写：stdout 与 stderr 按到达顺序写进执行器给这次调用的输出口（ToolCallContext.output），
 // 推给界面、留进后台任务的输出缓冲都由执行器做。工具结果照旧在命令结束后一次给出。启动真实进程，只在 POSIX 跑。
 // ════════════════════════════════════════════════════════════
 
@@ -53,6 +55,30 @@ function register() {
   };
   return { run, written };
 }
+
+describe('exec 给模型的说明', () => {
+  it('沙箱里与本机不同的几处，Linux 与 Windows 各写自己的，macOS 上不写', async () => {
+    const said = (platform: NodeJS.Platform) =>
+      onPlatform(platform, () => {
+        const onRegister = vi.fn<(tool: RegisteredTool) => void>();
+        registerShellTools(stubBoundTools({ onRegister }), {
+          ...localDeps(dir),
+          logger: silentLogger(),
+          proc: {} as ProcessService,
+          sandbox: NO_SANDBOX,
+          maxOutputSize: 65536,
+        });
+        return onRegister.mock.calls[0][0].definition.function.description;
+      });
+    const all = [await said('linux'), await said('win32'), await said('darwin')];
+    const on = (part: string) => all.map(each => each.includes(part));
+    expect(on('原地改写')).toEqual([true, true, false]);
+    for (const part of ['沙箱里起的服务只有这条命令自己连得上', '先 mv 再 git add'])
+      expect([part, on(part)]).toEqual([part, [true, false, false]]);
+    for (const part of ['沙箱里起的服务本机的浏览器打不开', '沙箱里建不了目录联接与硬链接', '沙箱里没有 Git Bash'])
+      expect([part, on(part)]).toEqual([part, [false, true, false]]);
+  });
+});
 
 describe('exec 的输出口', () => {
   it.skipIf(!posix)('stdout 与 stderr 按到达顺序写进输出口，分几次写，不是结束时一次给；结果照旧', async () => {

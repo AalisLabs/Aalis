@@ -106,13 +106,13 @@ definePlugin({
 
 档位哪一层都没设时按会话的受众（会话管理的房间类别，子会话取根会话的）：受众里有别人的会话（群、对端不是 owner 的私聊）是隔离档，别的（owner 的会话与私聊、内部会话）是工作区档。权限服务不在时认不出 owner，私聊都按受众里有别人。这个值也交给会话设置当档位的实际值：会话的设置行上写出此刻在用的档位，建子会话时子会话照抄它、之后固定。在场所里新建的根会话（新会话页，会话还没建）由会话协议的客户端建、只有 owner 在，行上写工作区档。
 
-联网管命令在沙箱里跑的档位里，沙箱里的命令、往文档里插网址图片与按网址下载（交 `{ effect: 'network' }` 判定的）不另申请时联不联网：按档位时只读档与隔离档关、工作区档开，全机档的命令在本机跑、判定一律放行，不归它管；不联网时单条命令要联网可以申请，批了只放这一条，插图与下载照「要人批时」问或拒。联网时命令出网只连得上网络服务的公网代理（代理变量指向它），只通公网：连不上本机的服务与内网（例外照网络服务的出口策略：「不判地址的主机」`trustedHosts` 里的照样连得上，关掉「只放行公网地址」`blockPrivate: false` 时本机与内网地址也放行，见 [network 服务](../services/network.md)第 2.5 节），不走 HTTP 代理的程序（ssh、多数数据库客户端、ping）连不上；命令要连本机自己起的服务，要申请在本机执行。别的访问网址的工具与模型等联网的服务不看它（安全上的后果见 [security-model](../concepts/security-model.md) 的「留下的风险」）。
+联网管命令在沙箱里跑的档位里，沙箱里的命令、往文档里插网址图片与按网址下载（交 `{ effect: 'network' }` 判定的）不另申请时联不联网：按档位时只读档与隔离档关、工作区档开，全机档的命令在本机跑、判定一律放行，不归它管；不联网时单条命令要联网可以申请，批了只放这一条，插图与下载照「要人批时」问或拒。联网时命令出网只连得上网络服务的公网代理（代理变量指向它），只通公网：连不上本机的服务与内网（例外照网络服务的出口策略：「不判地址的主机」`trustedHosts` 里的照样连得上，关掉「只放行公网地址」`blockPrivate: false` 时本机与内网地址也放行，见 [network 服务](../services/network.md)第 2.5 节；Linux 上回环地址是沙箱自己的一份，放行了也连不到沙箱外），不走 HTTP 代理的程序（ssh、多数数据库客户端、ping）连不上；命令要连本机自己起的服务，要申请在本机执行。别的访问网址的工具与模型等联网的服务不看它（安全上的后果见 [security-model](../concepts/security-model.md) 的「留下的风险」）。
 
 隔离档里命令的上限是插件配置，不按会话覆盖（见 [api-reach](../api/api-reach.md) 的「解析与判定」与 [sandbox 服务](../services/sandbox.md)）。四项改了当场生效，不重启插件：下一次工具调用起的命令按新的，已经在跑的照原来的：
 
 | 项 | 缺省 | 说明 |
 |---|---|---|
-| `limitSeconds` | `1800` | 一条命令从起到停最多多少秒，转到后台的接着算。最大 2147483（计时器能表示的最长时限），超出时告警并回落默认；到时停下命令的进程组，命令自己脱离进程组的后代不在组里，停不掉（见 [security-model](../concepts/security-model.md) 的「留下的风险」） |
+| `limitSeconds` | `1800` | 一条命令从起来到停下最多多少秒，转到后台的接着算，沙箱起它之前找路径的时间不算。最大 2147483（计时器能表示的最长时限），超出时告警并回落默认；到时停下命令的进程组。macOS 上命令自己脱离进程组的后代不在组里，停不掉（见 [security-model](../concepts/security-model.md) 的「留下的风险」） |
 | `limitCpuSeconds` | `600` | 命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限 |
 | `limitFolderMegabytes` | `1024` | 聊天窗口的文件夹与本会话临时区合计最多多少 MB，按文件实际占用的空间算（含 macOS 上的资源派生；工作区的会话只量本会话临时区，附加目录不量）：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件） |
 | `limitFolderEntries` | `50000` | 同样这几处下合计最多多少项，文件、目录与别的项各算一个：每条命令起之前与大小一起量，超了不执行。量的开销随项数涨，空文件不计大小，这一项给它定了界 |
@@ -127,18 +127,18 @@ definePlugin({
 
 ### 受保护的路径
 
-插件配置 `guardReadWrite`（读写都要批的路径）与 `guardWrite`（只有写要批的路径），都不按会话覆盖。全机档之外读或写前一项里的、写后一项里的要申请、owner 批（判定要问，原因 `guard-read-write`、`guard-write`）；命令在沙箱里跑的档位里，沙箱读写不了前一项、写不了后一项。判定与沙箱用同一份。改了配置插件重新激活，按新的算。
+插件配置 `guardReadWrite`（读写都要批的路径）与 `guardWrite`（只有写要批的路径），都不按会话覆盖。全机档之外读或写前一项里的、写后一项里的要申请、owner 批（判定要问，原因 `guard-read-write`、`guard-write`）；命令在沙箱里跑的档位里，沙箱读写不了前一项、写不了后一项（Linux 与 Windows 上命令新建的当场拦不住，见 [plugin-sandbox-os](plugin-sandbox-os.md#规则怎么翻linux)）。判定与沙箱用同一份。改了配置插件重新激活，按新的算。
 
 每项是一列勾选：前面是内置的几类，各带一行说明，默认全勾；配置里只存勾着的类别的名字（`@` 打头），包含哪些路径在激活时按这次的部署现算，以后的版本往某一类里加路径，勾着它的自动带上。某类在这个系统上没有条目时不列出。去掉勾的类别照样列在勾选项里，配置界面上有逐项撤销与恢复默认。自己加的接在末尾，按先后认：
 
 | 写法 | 含义 |
 |---|---|
 | `~/` 开头 | 用户主目录下的这一处与它下面的全部 |
-| 绝对路径 | 这一处与它下面的全部 |
+| 绝对路径（Windows 上写 `D:\…` 或 `D:/…`） | 这一处与它下面的全部 |
 | 存储地址（如 `self:/`） | 存储的这个根下的这一处与它下面的全部；根的位置激活时向存储要 |
 | 其余 | 正则，整条接在路径里的斜杠后面匹配（对路径里任一层起的那一截），如 `\.secret$`、`Makefile$`。只收判定与沙箱意思相同的写法（见下）。数据目录自己所在的路径不算：数据目录里只看它下面的那一截（实例数据目录自己叫 `.aalis` 时，它里面的不因此都算，默认工作区里项目的 `.aalis/` 照样算）。macOS 与 Windows 上路径先按文件系统的规则折叠再比（见 [api-reach](../api/api-reach.md#两张清单) 的 `foldPath`），项要与它折叠后的写法逐字对得上才收，对法与判定时相同、不分大小写，所以 `SSH` 照收；对不上的（如含 `ß`、`ſ`、`ﬁ`、开尔文符号、分解写法）报错，写明折叠后的写法，如 `Straße` 要写成 `strasse` |
 
-写成具体位置的（前三种写法，与内置类别里的具体路径、锚在某个目录上的正则）：装着它的各级目录整个换掉（改名、删除、移走）也要批，免得在别处摆好整棵子树再改名到位（改名只核源与目标两条路径，不核被搬动目录里的子孙）。锚在目录上的正则，装着它的是那个目录与上级，加上正则开头整段的几级（如源码形态的 `packages` 与 `packages/<包>`）。沙箱里这几级不能改名、删除、新建（具体的目录只管在可写的根里的），里面照写。按名字写的（正则，内置类别里的同样）只管匹配上的路径，要连装着它的目录一起护着，把目录也写进正则（如内置的 `\.(vscode|claude|cursor|codex)$`）。`node_modules` 里依赖包自带的同名文件沙箱里同样写不了：npm 装这种包时丢掉这几个文件，pnpm 报错装不上，要经批准在沙箱外装。
+写成具体位置的（前三种写法，与内置类别里的具体路径、锚在某个目录上的正则）：装着它的各级目录整个换掉（改名、删除、移走）也要批，免得在别处摆好整棵子树再改名到位（改名只核源与目标两条路径，不核被搬动目录里的子孙）。锚在目录上的正则，装着它的是那个目录与上级，加上正则开头整段的几级（如源码形态的 `packages` 与 `packages/<包>`）。沙箱里这几级不能改名、删除、新建（具体的目录只管在可写的根里的；Windows 上里面没有受保护的文件的删得掉，如还没构建的 `packages/<包>`），里面照写。按名字写的（正则，内置类别里的同样）只管匹配上的路径，要连装着它的目录一起护着，把目录也写进正则（如内置的 `\.vscode$`）。`node_modules` 里依赖包自带的同名文件同样受保护：macOS 上 npm 装这种包时丢掉这几个文件，pnpm 报错装不上，要经批准在沙箱外装；Linux 与 Windows 上装得上，命令结束后问留不留。
 
 正则判定按 JS 的写法（macOS 上不分大小写，点号也中换行）比，沙箱把同一条原样交给 Seatbelt，有的写法两边意思不同，规则在沙箱里悄悄不中。只收两边意思相同的写法（逐种用 `sandbox-exec` 核过）：
 
@@ -156,11 +156,11 @@ definePlugin({
 | 名字 | 类别 | 包含 | 系统 |
 |---|---|---|---|
 | `@aalis-data` | 本应用的数据与密钥 | 数据目录里除默认工作区（`workspace/`）、`self/`、日志与主配置以外的全部：`secrets.yaml`、插件状态、缓存、`run`、临时区（包括别的会话的；本会话临时区由触及按会话放回）、聊天窗口的文件夹（`places/`，按会话补上：放窗口文件夹的目录按激活时取的真实路径整个算，本会话的主目录除外，即窗口的会话自己的窗口文件夹）、会话附件；`secrets.yaml` 与布局里的这几处各以自己为根另列一条，链接到别处时按真实路径补上。另有同一部署下其他实例的数据目录（部署目录下的 `data/` 与 `data-*/` 中本实例以外的；用 `--data` 放在别处的实例与别的部署目录里的实例覆盖不到）。去掉它，她在沙箱里能读密钥、改自己的权限状态；目录校验照旧按数据目录的布局拒（见下文「目录校验」） | 全部 |
-| `@credentials` | 凭据 | `~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config`、cargo 的发布令牌（`~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`）、RubyGems 的发布令牌 `~/.gem/credentials`、uv 的凭据库 `~/.local/share/uv/credentials`、LM Studio 的 `~/.lmstudio/credentials`，以及各处 `etc/` 下的 `npmrc`（npm 的全局配置，在 Node 的安装目录里，可以存令牌）与 `aau_token`（Anaconda 的令牌）。所在目录的 `bin` 在 PATH 里时这些工具的目录是沙箱放读的工具链目录，这几份照样拒；npm 读不到全局配置时照没有它跑，写在那里的 registry 不生效 | 全部 |
-| `@keychain` | 钥匙串 | `~/Library/Keychains` | macOS |
+| `@credentials` | 凭据 | `~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config`、cargo 的发布令牌（`~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`）、RubyGems 的发布令牌 `~/.gem/credentials`、uv 的凭据库 `~/.local/share/uv/credentials`、LM Studio 的 `~/.lmstudio/credentials`，以及各处 `etc/` 下的 `npmrc`（npm 的全局配置，在 Node 的安装目录里，可以存令牌）与 `aau_token`（Anaconda 的令牌）。所在目录的 `bin` 在 PATH 里时这些工具的目录是沙箱放读的工具链目录，这几份照样拒；npm 读不到全局配置时照没有它跑，写在那里的 registry 不生效。Windows 上另有 `~/_netrc` 与 `~/AppData/Roaming` 下的 `GitHub CLI`、`gnupg`、`uv/data/credentials`、`npm/etc/npmrc` | 全部 |
+| `@keychain` | 钥匙串与系统的凭据库 | macOS 上是 `~/Library/Keychains`，Windows 上是 `~/AppData/Roaming/Microsoft` 下的 `Credentials`、`Vault`、`Protect`、`Crypto` 与 `~/AppData/Local/Microsoft` 下的 `Credentials`、`Vault` | macOS、Windows |
 | `@env` | .env 文件 | 任何目录下的 `.env*`（名为 `.env*` 的目录整棵都算），豁免 `.env.example`、`.env.sample`、`.env.template`；默认工作区等放行的地方里的照样拦 | 全部 |
 | `@process-env` | 进程的环境变量 | `/proc` 下各进程与各线程的 `environ`（`/proc/<进程号>/environ`、`/proc/<进程号>/task/<线程号>/environ`），与读环境变量同一个判法：守护进程自己的环境变量里有密钥。`/proc/self`、`/proc/thread-self` 是链接，按真实路径落在这两种写法上 | Linux |
-| `@browsers` | 浏览器资料 | 常见浏览器的配置与数据目录（macOS 上 Edge 的 Beta、Dev、Canary 各有独立目录，Linux 含 Snap 与 Flatpak 装的） | macOS、Linux |
+| `@browsers` | 浏览器资料 | 常见浏览器的配置与数据目录（Edge 的 Beta、Dev、Canary 各有独立目录，Linux 含 Snap 与 Flatpak 装的，Windows 含应用商店装的 Firefox 与 Arc） | 全部 |
 | `@other-apps` | 别的应用的数据 | `~/Library/Containers`、`~/Library/Group Containers`：沙箱里的应用存数据的地方 | macOS |
 
 只有写要批的路径的内置类别：
@@ -171,8 +171,8 @@ definePlugin({
 | `@aalis-program` | 本应用的程序 | 守护进程加载的代码：安装集的 `node_modules`、`dist`，源码形态下各包的 `dist` 与 `node_modules`，安装集以外加载的插件包与往上各级的 `node_modules`；npm 形态下另有入口文件与安装集的 `package.json`（见下文「清单」）。源码本身不在内。去掉它，她能改自己运行的代码，下次启动生效 | 全部 |
 | `@self` | 她自己的人设、技能与插件 | `self:/` 整个：人设、技能等存下来就会自己生效的内容，以及 `self/custom-plugins/` 里她写的插件（宿主当代码装载；在里面建指向外面的符号链接同样是写这里，链到外面的包宿主不装） | 全部 |
 | `@git` | git 仓库的钩子与配置 | 按名字认的 git 目录本身与它里面写了就会被执行或读作配置的地方（api-reach 的 `GIT_DIR_LANDING`：钩子、配置、`commondir`、整棵 `modules/**`、`worktrees` 的两级目录等），下一次 git 操作时执行。认三种名字：`.git`（目录形式的，与子模块工作树里文件形式的），与裸仓库的两种约定名字 `.bare`（worktree 布局里与各工作树并列的那个）和 `<名字>.git`（`git clone --bare` 克隆出的）；名字只是相近的（`.github`、`.gitignore` 这类）不算，别的名字的裸仓库认不出。叫 `<名字>.git` 的工作树里，顶层的 `config`、`hooks/`、`modules/` 这些同样算；叫 `.bare`、`<名字>.git` 的目录与 `.git` 一样不能登记成项目工作区或附加目录。会话的主目录或附加目录是子模块时，`modules/**` 里它自己的 git 目录只拦它的这些地方。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。会话的主目录与附加目录所在仓库的 git 目录另由触及按仓库补上（含不叫 `.git` 的、认不出是 git 目录的、往上找到的 `.git` 文件或链接本身与伪装裸仓库的 `HEAD`，见上文「仓库的 git 目录」与 [api-reach](../api/api-reach.md#解析与判定)），去掉这一类也照旧 | 全部 |
-| `@shell` | shell 与登录配置 | 各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`，下一次登录时执行 | 全部 |
-| `@autostart` | 开机自启 | macOS 上是 `~/Library/LaunchAgents`，Linux 上是 `~/.config/systemd/user` 与 `~/.config/autostart` | macOS、Linux |
+| `@shell` | shell 与登录配置 | 各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`，下一次登录时执行。Windows 上另有 PowerShell 的 profile：各处 `PowerShell`、`WindowsPowerShell` 目录下的 `profile.ps1` 与 `*_profile.ps1`（文档目录常被挪到同步盘下，按名字认） | 全部 |
+| `@autostart` | 开机自启 | macOS 上是 `~/Library/LaunchAgents`，Linux 上是 `~/.config/systemd/user` 与 `~/.config/autostart`，Windows 上是 `~/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup` | 全部 |
 | `@project-config` | 项目里会自动执行的配置 | `.envrc`、`.vscode/tasks.json`、`.vscode/settings.json`、`*.code-workspace`、`.husky/**`、`.pre-commit-config.yaml`，以及其他代理与编辑器的可执行配置（`.claude/settings.json`、`.claude/settings.local.json`、`.mcp.json`、`.cursor/` 下的 `hooks.json` 等五个、`.codex/` 下的 `config.toml`、`rules/` 与 hooks），打开项目、跑工具时执行；装着它们的 `.vscode`、`.claude`、`.cursor`、`.codex` 本身也算 | 全部 |
 | `@instructions` | 项目指令 | `AALIS.md`、`AGENTS.md`（会读进她的提示词，见「项目指令」）与项目级 `.aalis/` | 全部 |
 
@@ -299,17 +299,19 @@ definePlugin({
 凭据的 `processEnv(mode)` 是子进程环境的唯一来源，工具只转交。
 
 - **来源**：客户端报过环境快照的（`reportEnv`，按根会话存在内存，新的替换旧的，根会话删除时清掉），这棵会话树里用快照，不起 login shell；没报过的用 owner 的 login shell（`SHELL`，没有时取操作系统账户登记的）取完整环境（交互式登录 shell，`-i -l -c`，限时 10 秒），缓存在内存、不落盘；取到一次就一直用，同时来的调用共用一次取。这一份在用户主目录下、沙箱外取：场所的主目录（聊天窗口的文件夹、工作区与项目的目录）沙箱里可写，交互式 shell 的提示符与钩子会读、执行当前目录里的文件。取不到（没有 shell、超时、失败、没有进程服务）时用守护进程的环境并记一条告警，1 分钟内沿用，之后的调用再取一次。同时来的调用共用的这一次取不随哪一次调用停下，接本插件这次激活的中止信号：停用、停机时 login shell 随之停下（按进程组），在等它的调用以中止原因拒绝，不按取不到告警。
-- **工作区的会话跟着目录走**：owner 自己的一轮、命令在沙箱里跑、没报过快照的工作区会话，login shell 另在沙箱里跑两次，一次在用户主目录下、一次在场所的目录下，后一次比前一次改了的变量照样改到上面那一份：项目里按目录选工具链的设置（`.nvmrc` 这类，由 owner 的启动脚本去认）在她跑的命令里生效。项目里的文件被这个 login shell 执行时也在沙箱里，读写不到沙箱外，这次调用批过的目标它也用不上。每个会话第一次在沙箱里跑命令时取一次，项目的设置改了，新开的会话认得到；取不到时用上面那一份，1 分钟后再取。批准在沙箱外执行的命令、聊天窗口的会话、隔离档与没有可用的沙箱时不另取。
+- **Windows**：没有登录 shell 这一说，用守护进程自己的环境；下一条的跟着目录走也没有，项目里的 `.nvmrc` 这类不认。不带登录环境时，除下面那几项，另留系统自己设的（`SystemRoot`、`ComSpec`、`PATHEXT`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`ProgramFiles` 这类，变量名不分大小写）。
+- **工作区的会话跟着目录走**：owner 自己的一轮、命令在沙箱里跑、没报过快照的工作区会话，login shell 另在沙箱里跑两次，一次在用户主目录下、一次在场所的目录下，后一次比前一次改了的变量照样改到上面那一份：项目里按目录选工具链的设置（`.nvmrc` 这类，由 owner 的启动脚本去认）在她跑的命令里生效。项目里的文件被这个 login shell 执行时也在沙箱里，可写的只有本会话临时区，项目自己也写不了，这次调用批过的目标它用不上。每个会话第一次在沙箱里跑命令时取一次，项目的设置改了，新开的会话认得到；取不到时用上面那一份，1 分钟后再取。批准在沙箱外执行的命令、聊天窗口的会话、隔离档与没有可用的沙箱时不另取。
 - **按这一轮是谁与档位**：owner 自己的一轮（这一轮的人都是 owner 的账号，经权限服务的 `meetsLevel` 认）拿到登录环境，不按名字或值猜凭据：命令能看到你登录环境里的所有变量，令牌、密码、带密码的网址都在内，密钥不靠在出口过滤，靠只给 owner。别人的一轮，以及读限在围栏内的档位（隔离）在沙箱里，不带登录环境，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项。权限服务不在（没装、还没到位、已经停了）时一律按不是 owner。
 - **宿主执行**（`host`）：上一条给的那份，不另注入。
 - **沙箱内**（`sandbox`）：
   - 上一条给的那份；HOME 是 owner 的，读限在围栏内的档位改指本会话临时区（沙箱里读不到用户主目录，随 HOME 走的配置与缓存一起过去）。
   - 去掉三样：本实例的变量（应用名的前缀开头的，`envPrefix(name)`，缺省 `AALIS_*`）是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放；代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`）指向登录环境里的代理，沙箱里连不上。
-  - 这条命令的沙箱策略联网时，注入 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy`，都是公网代理的地址（`http://127.0.0.1:<端口>`），另写 `NODE_USE_ENV_PROXY=1`（Node 自带的 fetch 与 http 才认代理变量），即 `@aalis/api-process` 的 `proxyVariables`；不写 `NO_PROXY`：本机本来就连不上。
-  - 注入 `TMPDIR`：本会话临时区。
-  - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`，是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，键照 npm 读配置的规则认（带引号的、带转义的、带行内注释的同样去掉）；留下的行里网址内嵌的账号密码（`https://user:pass@host` 里 `//` 之后到 `@` 的一截，proxy、registry 等的值里会有）也去掉，网址其余照留；注释不带（npm 不读，注释掉的认证行照样是凭据）：整行注释（开头空白之后是 `#` 或 `;`）、空行与 npm 认不出的行（开头就是等号这类）不写，节名、键或值里第一个没转义的 `#` 或 `;` 起是行内注释（整段用引号括起的不算），这个符号留着、之后的不写（连它去掉，剩下的可能被读成引号括起的值或节名），键里有注释的连等号之后的值一起不写；镜像源与作用域注册表照留（`~/.npmrc` 读写都要批，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。用户主目录的 `.npmrc` 是链接时跟过去读（取真实路径后不跟随、不阻塞地打开）；它不是普通文件（命名管道、设备等）或超过 1 MiB 时不读，起命令报错写明原因。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，都不跟随路径上的符号链接：原处不是普通文件的（沙箱里的命令把 `npmrc` 换成了链接、目录等，目录改名盖不掉），先把它本身原样改名挪到本会话临时区里的随机名下再盖，挪开的随临时区一起清扫：不当场删，里面建出超过路径长度上限的树、权限为 0 的目录也挡不住；把临时区或它的上级换成链接，这一步报错、不往别处写。副本放不上去（报错）时删掉它，不留在临时区里。npm 的环境变量不分大小写，同名的旧值先去掉。
+  - 这条命令的沙箱策略联网时，注入 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy`，都是公网代理的地址（`http://127.0.0.1:<端口>`），另写 `NODE_USE_ENV_PROXY=1`（Node 自带的 fetch 与 http 才认代理变量），即 `@aalis/api-process` 的 `proxyVariables`。Linux 上另写 `NO_PROXY` 与 `no_proxy`（`localhost,127.0.0.1,::1`）：那里的命令有自己的回环地址，自己起的服务连得上；别的系统上不写，本机别的端口本来就连不上。
+  - 注入 `TMPDIR`：本会话临时区。Linux 上 `XDG_RUNTIME_DIR` 也指向它：登录环境里的在 `/run` 下，沙箱里进不去。
+  - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`（Windows 上它正被同时跑着的别的命令占着、换不掉时，是旁边另写的一份），是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，键照 npm 读配置的规则认（带引号的、带转义的、带行内注释的同样去掉）；留下的行里网址内嵌的账号密码（`https://user:pass@host` 里 `//` 之后到 `@` 的一截，proxy、registry 等的值里会有）也去掉，网址其余照留；注释不带（npm 不读，注释掉的认证行照样是凭据）：整行注释（开头空白之后是 `#` 或 `;`）、空行与 npm 认不出的行（开头就是等号这类）不写，节名、键或值里第一个没转义的 `#` 或 `;` 起是行内注释（整段用引号括起的不算），这个符号留着、之后的不写（连它去掉，剩下的可能被读成引号括起的值或节名），键里有注释的连等号之后的值一起不写；镜像源与作用域注册表照留（`~/.npmrc` 读写都要批，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。用户主目录的 `.npmrc` 是链接时，读激活时走到的那个文件（不跟随、不阻塞地打开），之后途经的链接改了指向不跟过去；它自己或上级目录在激活之后换成了链接、不是普通文件（命名管道、设备等）或超过 1 MiB 时不读，起命令报错写明原因。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，都不跟随路径上的符号链接：原处不是普通文件的（沙箱里的命令把 `npmrc` 换成了链接、目录等，目录改名盖不掉），先把它本身原样改名挪到本会话临时区里的随机名下再盖，挪开的随临时区一起清扫：不当场删，里面建出超过路径长度上限的树、权限为 0 的目录也挡不住；把临时区或它的上级换成链接，这一步报错、不往别处写。副本放不上去（报错）时删掉它，不留在临时区里。npm 的环境变量不分大小写，同名的旧值先去掉。
   - 注入 `npm_config_nodedir`：这份环境的 PATH 上第一个 `node` 所在的安装，带头文件（`include/node/node.h`）时才给。
+  - Windows 上另把 `TEMP`、`TMP` 指向本会话临时区，读限在围栏内的档位的 `USERPROFILE`、`APPDATA`、`LOCALAPPDATA` 也是。
   - 注入 `PUPPETEER_CACHE_DIR`（本会话临时区下的 `puppeteer`）与 `npm_config_side_effects_cache=false`（沙箱里构建出的产物不进 pnpm 的共享缓存）。
-  - 经 `GIT_CONFIG_COUNT` 与 `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` 注入，接在登录环境原有的那组后面编号（原有的与 `GIT_CONFIG_PARAMETERS` 照留）：`github.com`、`gitlab.com` 的 SSH 地址拉取时改走 HTTPS（`insteadOf`，沙箱里没有 SSH 凭据），推送仍是 SSH（`pushInsteadOf`），要宿主执行。
+  - 经 `GIT_CONFIG_COUNT` 与 `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` 注入，接在登录环境原有的那组后面编号（原有的与 `GIT_CONFIG_PARAMETERS` 照留）：`github.com`、`gitlab.com` 的 SSH 地址拉取时改走 HTTPS（`insteadOf`，沙箱里没有 SSH 凭据），推送仍是 SSH（`pushInsteadOf`），要宿主执行。Linux 上另写 `core.checkStat=minimal` 与 `core.trustctime=false`：盖住的文件换成了大小与改动时间相同的替身，git 只按这几样认文件变没变，提交着的 `.env` 这类不当成改过的；`gc.autoDetach=false`：git 自己起的整理在前台做完，放到后台的会随命令结束被停掉。
 
 此刻没有本地效果的凭据调 `processEnv` 抛错。

@@ -8,6 +8,7 @@ export function handleOf(wait: () => Promise<ExecResult>): SpawnHandle {
     pid: undefined,
     stdout,
     stderr,
+    pipes: [],
     wait: async () => {
       const result = await wait();
       stdout.emit('data', Buffer.from(result.stdout));

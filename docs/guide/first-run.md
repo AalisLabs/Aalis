@@ -72,6 +72,8 @@ plugins:
 - macOS 与 Linux：用 nvm 管理 Node 的，执行 `nvm install 24`，再执行 `nvm alias default 24`，之后新开的终端也默认使用 Node 24；也可以从 [Node.js 官网](https://nodejs.org) 下载 24 的安装包安装。
 - Windows：从 Node.js 官网下载 24 的安装包安装，或用 nvm-windows 装上 24 并切换过去。
 
+> Windows 上，她跑命令用的系统沙箱是微软的 MXC 组件，会向微软上报运行状态，报什么、怎么不用它见 [plugin-sandbox-os](../plugins/plugin-sandbox-os.md#windows-上会向微软上报运行状态)。
+
 ## 启动
 
 ```bash

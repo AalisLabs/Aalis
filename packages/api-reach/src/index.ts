@@ -175,6 +175,8 @@ const keyOf = (path: string, platform: NodeJS.Platform) =>
  * 上面这些。不看平台，要不要折叠由调用方按平台定（{@link foldsCase}）
  */
 export function foldPath(path: string): string {
+  // 只有 ASCII 可见字符的（多数路径）只差大小写，照下面算也是这个结果：找受保护的文件时一个主目录要折叠几十万次
+  if (/^[ -~]*$/.test(path)) return path.toLowerCase();
   return path.normalize('NFD').toLowerCase().toUpperCase().toLowerCase().normalize('NFC');
 }
 
@@ -260,7 +262,7 @@ function holds(rule: PathRule, path: string, platform: NodeJS.Platform): boolean
   return 'under' in rule && leadingRests(rule.rest).some(rest => hit({ under: rule.under, rest }, path, platform));
 }
 
-/** path 的各级上级，由近到远；不含它自己与根目录 */
+/** path（分隔符是斜杠）的各级上级，由近到远；不含它自己与根目录 */
 export function ancestorsOf(path: string): string[] {
   const out: string[] = [];
   for (let at = path.lastIndexOf('/'); at > 0; at = path.lastIndexOf('/', at - 1)) out.push(path.slice(0, at));
@@ -277,7 +279,8 @@ function holdersIn(rules: readonly PathRule[], write: readonly string[], platfor
   const add = (holder: PathRule) => holders.set(JSON.stringify(holder), holder);
   for (const rule of rules) {
     if (rule.byName || 'pattern' in rule) continue;
-    const dirs = 'path' in rule ? ancestorsOf(rule.path) : [rule.under, ...ancestorsOf(rule.under)];
+    const at = slash('path' in rule ? rule.path : rule.under, platform);
+    const dirs = 'path' in rule ? ancestorsOf(at) : [at, ...ancestorsOf(at)];
     for (const dir of dirs)
       if (write.some(root => hit({ path: root }, dir, platform)) && !excepted(rule, dir, platform))
         add({ under: dir, rest: '^$' });
@@ -351,6 +354,8 @@ interface LocalReachBase {
   readonly onBoundary: BoundaryPolicy;
   /** 场所的主目录 */
   readonly home: string;
+  /** 场所的主目录与附加目录，不论这一档写不写得 */
+  readonly dirs: readonly string[];
   readonly sessionTmp: string;
   /** 围栏：场所的主目录与附加可写目录。写不限在围栏内的档位为空 */
   readonly workRoots: readonly string[];
@@ -433,6 +438,7 @@ export function resolveReach(input: ReachInput): Reach {
   const local: LocalReachBase = {
     onBoundary: input.onBoundary,
     home,
+    dirs: fence,
     sessionTmp: input.sessionTmp,
     workRoots,
     writable,
@@ -615,6 +621,8 @@ export interface SandboxPolicy {
   readonly readDeny: readonly PathRule[];
   /** 可写的根，含这条命令批过的写 */
   readonly write: readonly string[];
+  /** write 里这条命令批过的：还没有的，命令要建得出它。会话自己的根不在盘上的，不为它放开别处 */
+  readonly approvedWrite: readonly string[];
   /**
    * 两张清单里的都拒写，本会话临时区与这条命令批过的写在例外里；另有整个换掉就换掉了写成具体位置的那些管的一截的位置（只中那一
    * 处的规则，具体的几级只列在可写的根里的）。依赖包里同名的不放：改名只核两端的路径，放了就能在那里摆好、把上级目录改名挪到别处
@@ -626,8 +634,8 @@ export interface SandboxPolicy {
    */
   readonly alwaysDeny: readonly PathRule[];
   /**
-   * 命令联网：off 不联网；联网时出网只连得上本机 proxyPort 上的公网代理，直连别处、连本机别的端口都拒。两种都不管命令自己起的
-   * 服务：联网时能监听、应答，不联网时监听不了
+   * 命令联网：off 不联网；联网时出网只连得上本机 proxyPort 上的公网代理，直连别处、连本机别的端口都拒。命令自己起的服务能不能
+   * 监听、谁连得上由沙箱定
    */
   readonly network: 'off' | { readonly proxyPort: number };
   /**
@@ -635,6 +643,8 @@ export interface SandboxPolicy {
    * 无关
    */
   readonly unixSockets: readonly string[];
+  /** 会话的主目录与附加目录，不论写不写得：要在盘上找出各条规则中了哪些的沙箱，每次都到这里面现找 */
+  readonly dirs: readonly string[];
 }
 
 /**
@@ -660,10 +670,12 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
     ...(reading.readRoots && { readWithin: reading.readRoots }),
     readDeny: reading.lists.guardReadWrite,
     write: writing.writable,
+    approvedWrite: writing.writable.slice(reach.writable.length),
     writeDeny: [...writeGuards, ...holdersIn(writeGuards, writing.writable, reach.lists.platform)],
     alwaysDeny: reach.lists.platform === 'darwin' ? [TERMINAL_DEVICES, STAGED] : [],
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
+    dirs: reach.dirs,
   };
 }
 
@@ -717,7 +729,7 @@ export interface ReachCredential {
    */
   require(
     requests: readonly ReachRequest[],
-    approve?: (judgments: readonly Judgment[]) => Promise<Verdict>,
+    approve?: (judgments: readonly Judgment[], reason?: string) => Promise<Verdict>,
   ): Promise<ReachVerdict>;
   /**
    * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整（whole 的同样只取上级的真实路径）；whole 同 {@link ReachRequest}

@@ -74,6 +74,7 @@ function fakeProcess() {
         pid: 4242,
         stdout: child.stdout,
         stderr: child.stderr,
+        pipes: [],
         wait: () => done.promise,
         kill: signal => {
           child.signals.push(signal ?? 'SIGTERM');

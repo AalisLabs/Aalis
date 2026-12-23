@@ -66,7 +66,7 @@ export function registerDiffCommand(
       const transcript: string[] = [];
       try {
         for (const [label, args] of STEPS) {
-          const result = await (await start({ cmd: 'git', args, cwd: dir })).wait();
+          const result = await (await start({ cmd: 'git', args, cwd: dir, readOnly: true })).wait();
           transcript.push(`$ ${label}`, ...linesIn(result.stdout), ...linesIn(result.stderr));
           // 失败的照它的输出回（如不是 git 仓库），后面的不再跑
           if (result.code !== 0) break;

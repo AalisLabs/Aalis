@@ -112,7 +112,7 @@ const SANDBOXED_APPROVAL_SCHEMA = {
     request: {
       type: 'object',
       description:
-        '命令确实要读写沙箱外的路径、联网或在本机执行时写（沙箱里被拒会报 Operation not permitted 等），只管这一条命令、要 owner 批：host 为在本机执行（连本机自己起的服务与内网也申请它：沙箱里的命令联网也只通公网）；read、write 为要读、要写的路径（绝对路径，或相对当前目录的路径）；network 为联网。只写要的几项，不用出沙箱的不写',
+        '命令确实要读写沙箱外的路径、联网或在本机执行时写（沙箱里被拒会报 Operation not permitted、Permission denied、Read-only file system 等），只管这一条命令、要 owner 批：host 为在本机执行（连本机自己起的服务与内网也申请它：沙箱里的命令联网也只通公网）；read、write 为要读、要写的路径（绝对路径，或相对当前目录的路径）；network 为联网。只写要的几项，不用出沙箱的不写',
       properties: {
         host: { type: 'boolean' },
         read: { type: 'array', items: { type: 'string' } },
@@ -758,7 +758,7 @@ export class ToolRegistry implements ToolService {
         return this.invoke(entry, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: judgments => this.guard(entry, toolArgs, running, approval, judgments),
+          approveFor: (judgments, reason) => this.guard(entry, toolArgs, running, approval, judgments, reason),
           ...given,
         });
       }
@@ -769,7 +769,7 @@ export class ToolRegistry implements ToolService {
         ctx: callCtx,
         display: tool.display,
         awaitsJudgment: tool.touches !== undefined,
-        approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
+        approve: (ctx, judgments, reason) => this.guard(entry, toolArgs, ctx, approval, judgments, reason),
         invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...given }),
       });
     } finally {
@@ -783,15 +783,17 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；approval 是调用里写的申请。拒绝时回原因（交给模型，
+   * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；approval 是调用里写的申请，没写原因的用 fallback
+   *（见 ToolCallContext.approveFor）。拒绝时回原因（交给模型，
    * 取原文）。守卫可能等过一轮审批：期间这条登记已撤回，或回合已被停下（停止键、禁言、停机等）的，不再执行
    */
   private async guard(
     entry: Entry,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
-    approval: Approval,
+    { given, reason }: Approval,
     judgments?: readonly Judgment[],
+    fallback?: string,
   ): Promise<Verdict> {
     const { tool } = entry;
     const toolName = tool.definition.function.name;
@@ -827,8 +829,8 @@ export class ToolRegistry implements ToolService {
       callId: callCtx.callId,
       inbound: callCtx.inbound,
       signal: callCtx.signal,
-      ...(approval.reason !== undefined && { reason: approval.reason }),
-      given: approval.given,
+      reason: reason ?? fallback,
+      given,
       ...(judgments && { judgments }),
     });
     // 撤回先认：守卫因此撤掉审批的拒绝不算这次调用的结局

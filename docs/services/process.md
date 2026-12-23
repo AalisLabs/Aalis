@@ -33,16 +33,18 @@ interface ProcessService {
 interface SpawnOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
+  verbatim?: boolean;
   timeout?: number;
   input?: string | Uint8Array;
   detached?: boolean;
   stdio?: 'pipe' | 'ignore' | 'inherit';
+  pipes?: number;
   maxBuffer?: number;
   signal?: AbortSignal;
 }
 ```
 
-`env` 的语义是**替换**：给了就是子进程的完整环境（传白名单即只给白名单），不给时继承宿主环境；要在宿主环境上加几项，调用方自己展开 `{ ...process.env, ...extra }`。第三方实现须遵守替换语义。`input` 是标准输入要写入的内容，写完就关；不给时标准输入接空设备：读它的命令当即读到头，看标准输入是不是管道来定读哪里的程序（如不给路径的搜索程序）也不当成有一路输入。要边跑边往里写的，不经本服务。`maxBuffer` 缺省由实现给安全默认（本地实现 = 10MB）。
+`env` 的语义是**替换**：给了就是子进程的完整环境（传白名单即只给白名单），不给时继承宿主环境；要在宿主环境上加几项，调用方自己展开 `{ ...process.env, ...extra }`。第三方实现须遵守替换语义。@aalis/plugin-process-local 在 Windows 上载入时给宿主自己的环境设上 `NoDefaultCurrentDirectoryInExePath`，之后起不带目录的程序名（`git`、`cmd.exe`）只从 `PATH` 与系统目录里找，不先找子进程的工作目录。`verbatim` 只在 Windows 上有意义：参数原样用空格接成命令行，不加引号也不转义，`cmd /c` 后面的整条命令要这样交。`input` 是标准输入要写入的内容，写完就关；不给时标准输入接空设备：读它的命令当即读到头，看标准输入是不是管道来定读哪里的程序（如不给路径的搜索程序）也不当成有一路输入。要边跑边往里写的，不经本服务。`pipes` 是标准的三路之外另开几条双向管道，子进程里是从 3 起的文件描述符，这一头是句柄的 `pipes`，按描述符的先后，调用方自己监听它们的 `error`；`stdio` 不是 `'pipe'` 时不开。`maxBuffer` 缺省由实现给安全默认（本地实现 = 10MB）。
 
 `signal` 是中止信号，语义由契约规定，提供方必须遵守（忽略它的实现不合约，调用方的中止会静默失效）：
 
@@ -67,6 +69,7 @@ interface SpawnHandle {
   pid: number | undefined;
   stdout: Readable | null;
   stderr: Readable | null;
+  pipes: readonly Duplex[];
   wait(): Promise<ExecResult>;
   kill(signal?: NodeJS.Signals): boolean;
   unref(): void;

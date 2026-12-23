@@ -12,7 +12,7 @@
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "系统沙箱：按触及给的策略在 macOS 的 sandbox-exec 里跑命令",
+  "description": "系统沙箱：按触及给的策略在操作系统的隔离里跑命令（macOS 的 sandbox-exec，Linux 的 bubblewrap，Windows 的 MXC）",
   "displayName": "系统沙箱",
   "type": "module",
   "keywords": [
@@ -33,7 +33,11 @@
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-sandbox": "workspace:>=0.1.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
-    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/util-nofollow": "workspace:>=0.1.0 <1.0.0"
+  },
+  "optionalDependencies": {
+    "@aalis/util-sandbox-windows": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

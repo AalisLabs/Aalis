@@ -16,7 +16,7 @@ import type {} from '@aalis/api-agent'; // declaration merging 激活点（agent
 import { hooks } from '@aalis/api-hooks';
 import { processService } from '@aalis/api-process';
 import { type ReachRequest, reach } from '@aalis/api-reach';
-import { commandResult, prepareCommand, sandbox } from '@aalis/api-sandbox';
+import { commandResult, prepareCommand, sandbox, shellCommand } from '@aalis/api-sandbox';
 import { sessionManager } from '@aalis/api-session-manager';
 import { type LocalFiles, localCall, readLocalFileWithin, storage } from '@aalis/api-storage';
 import { APPROVAL_PARAM, type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
@@ -272,24 +272,19 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       commandResult(
         async () => {
           const credential = await caps.reach.use.forCall(callCtx);
+          const shell = shellCommand(def.command, credential.at(undefined));
           const start = await prepareCommand(
             { sandbox: caps.sandbox, proc: caps.process.use },
             { credential, approve: callCtx.approveFor, escape: callCtx.escape },
           );
           // 没给的参数写成不设：基础环境（终端交来的快照、登录环境）里同名的变量冒充不了这次的参数
-          const env: Record<string, string | undefined> = { TOOL_DIR: folder };
+          const env: Record<string, string | undefined> = { ...shell.env, TOOL_DIR: folder };
           for (const key of Object.keys(def.declaration.parameters.properties)) {
             const value = args[key];
             env[`ARG_${key}`] =
               value === undefined ? undefined : typeof value === 'string' ? value : JSON.stringify(value);
           }
-          return start({
-            cmd: isWin ? 'cmd' : '/bin/sh',
-            args: [isWin ? '/c' : '-c', def.command],
-            cwd: credential.at(undefined),
-            env,
-            signal: callCtx.signal,
-          });
+          return start({ ...shell, env, signal: callCtx.signal });
         },
         { ...callCtx, maxOutputSize: cfg.maxOutputSize },
       );

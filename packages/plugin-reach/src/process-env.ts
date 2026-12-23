@@ -2,7 +2,7 @@
 // 子进程环境：owner 的 login shell 环境，沙箱内另去掉两样并注入沙箱要的几项
 //
 // 环境用 owner 的 login shell 在用户主目录下取一次，缓存在内存，不落盘；取不到时用守护进程的环境，1 分钟后再取（一次超时不能让
-// 之后一直用守护进程的环境）。工作区的会话在沙箱里跑的命令，另在沙箱里、场所的目录下取：认得到项目里按目录选工具链的设置。
+// 之后一直用守护进程的环境）。Windows 没有 login shell，用守护进程的环境。工作区的会话在沙箱里跑的命令，另在沙箱里、场所的目录下取：认得到项目里按目录选工具链的设置。
 // owner 自己的一轮拿到登录环境，不按名字或值猜凭据：密钥不靠出口过滤，靠只给 owner。别人的一轮与读限在围栏内的档位只留找命令
 // 与用户名的几项（basicEnv）。沙箱里另去掉本实例自己的变量、ssh-agent 的 socket 与代理变量一族，临时目录指向本会话临时区，git 的
 // 命令行配置接上沙箱要的几项，npm 的用户配置换成去掉认证键的副本，联网时代理变量指向公网代理。
@@ -28,11 +28,34 @@ const isWindows = () => process.platform === 'win32';
 /** 不带登录环境时留下的几项：找命令、主目录、用户名、shell、临时目录与语言（LC_ 开头的同样留） */
 const BASIC = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG']);
 
-/** 登录环境里只留 BASIC 的几项：owner 导出的别的变量（令牌、连接串这类）不给 */
-export const basicEnv = (login: Readonly<Env>): Env =>
-  Object.fromEntries(Object.entries(login).filter(([name]) => BASIC.has(name) || name.startsWith('LC_')));
+/** Windows 上留下的（那里变量名不分大小写）：再加上系统自己设的各目录，少了 SystemRoot 许多程序起不来 */
+const BASIC_WINDOWS = new Set([
+  ...BASIC,
+  ...[
+    'PATHEXT',
+    'COMSPEC',
+    'SYSTEMROOT',
+    'SYSTEMDRIVE',
+    'WINDIR',
+    'OS',
+    'PROCESSOR_ARCHITECTURE',
+    'NUMBER_OF_PROCESSORS',
+  ],
+  ...['USERNAME', 'USERDOMAIN', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'],
+  ...['PROGRAMDATA', 'ALLUSERSPROFILE', 'PUBLIC', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432'],
+  ...['COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432'],
+]);
 
-/** 取环境的时限：rc 文件卡住（等输入、连网）时按取不到处理 */
+/** 登录环境里只留名单上的几项：owner 导出的别的变量（令牌、连接串这类）不给 */
+export const basicEnv = (login: Readonly<Env>): Env => {
+  const [names, fold] = isWindows()
+    ? [BASIC_WINDOWS, (name: string) => name.toUpperCase()]
+    : [BASIC, (name: string) => name];
+  const kept = (name: string) => names.has(name) || name.startsWith('LC_');
+  return Object.fromEntries(Object.entries(login).filter(([name]) => kept(fold(name))));
+};
+
+/** login shell 起来之后给出环境的时限：rc 文件卡住（等输入、连网）时按取不到处理 */
 const CAPTURE_TIMEOUT_MS = 10_000;
 /** 取不到时这么久之后再取 */
 const RETRY_AFTER_MS = 60_000;
@@ -117,6 +140,9 @@ function npmReads(line: string): string | undefined {
 /** SSH 地址的拉取改走 HTTPS（沙箱里没有 SSH 凭据），推送仍是 SSH（沙箱里推不了，要宿主执行） */
 const HTTPS_HOSTS = ['github.com', 'gitlab.com'];
 
+/** 本机的回环地址，不经代理 */
+const LOOPBACK = 'localhost,127.0.0.1,::1';
+
 /** 用 owner 的 login shell 取一次环境：run 按给的命令与参数起它，交回标准输出 */
 async function loginShellEnv(run: (shell: string, args: string[]) => Promise<string>): Promise<Env> {
   const shell = process.env.SHELL || userInfo().shell;
@@ -161,8 +187,14 @@ function reuse(
   return entry;
 }
 
+/** 一个进程自己的环境。Windows 上系统写作 Path，展开成普通对象后按 PATH 取不到，换成这个写法 */
+export const envOf = (given: Readonly<Env>): Env =>
+  Object.fromEntries(
+    Object.entries(given).map(([name, value]) => [isWindows() && name.toUpperCase() === 'PATH' ? 'PATH' : name, value]),
+  );
+
 /** 守护进程自己的环境：起 login shell 的环境，取不到时也用它 */
-const daemonEnv = () => ({ ...process.env }) as Env;
+const daemonEnv = (): Env => envOf(process.env as Env);
 
 /**
  * owner 的登录环境：login shell 在用户主目录下、沙箱外跑。不在场所的目录（窗口的文件夹、工作区与项目的目录）下跑：那里沙箱里
@@ -174,6 +206,7 @@ export function loginEnvs(deps: {
   logger: Logger;
   signal: AbortSignal;
 }) {
+  if (isWindows()) return async (): Promise<Env> => daemonEnv();
   let cached: Captured | undefined;
   const capture = () =>
     loginShellEnv(async (shell, args) => {
@@ -202,7 +235,7 @@ export type ShellCredential = (env: Env) => Promise<ReachCredential>;
 /**
  * 工作区会话的登录环境：认得到项目里按目录选工具链的设置。login shell 在沙箱里跑，在用户主目录下与场所的目录（dir）下各一次，
  * 后一次比前一次改了什么，照样改到 login（沙箱外取的登录环境）上：启动脚本在沙箱里取不到的东西两次都没有，不算改动。场所的
- * 目录沙箱里写得进，里面的文件被 login shell 执行的也只在沙箱里跑。每个会话取一次：新开的会话认得到改过的项目设置，取到的值里
+ * 目录里的文件沙箱里的命令改得了，被 login shell 执行的只在沙箱里跑，也写不了场所的目录。每个会话取一次：新开的会话认得到改过的项目设置，取到的值里
  * 带着的本会话临时区也不会串到别的会话
  */
 export function workspaceEnvs(deps: {
@@ -213,17 +246,23 @@ export function workspaceEnvs(deps: {
 }) {
   const sessions = new Map<string, Captured>();
   return {
-    get(sessionId: string, dir: string, login: Readonly<Env>, shellCredential: ShellCredential): Promise<Env> {
+    async get(sessionId: string, dir: string, login: Readonly<Env>, shellCredential: ShellCredential): Promise<Env> {
+      if (isWindows()) return login;
       const capture = async () => {
         // 在断开的网络盘上的目录里起进程，主线程停在那里
         await diskAnswers(dir);
         const credential = await shellCredential(daemonEnv());
-        const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(CAPTURE_TIMEOUT_MS)]);
         const [home, here] = await Promise.all(
           [deps.userHome, dir].map(cwd =>
             loginShellEnv(async (cmd, args) => {
-              const shell = await deps.sandbox.use.spawn({ cmd, args, cwd, credential, signal });
-              const { code, stdout, stderr } = await shell.wait();
+              // 只取环境：它执行的启动脚本里可以有项目的文件，不让它们往项目里写
+              const late = new AbortController();
+              const signal = AbortSignal.any([deps.signal, late.signal]);
+              const command = { cmd, args, cwd, credential, signal, readOnly: true } as const;
+              const shell = await deps.sandbox.use.spawn(command);
+              // 起来之后才计时：沙箱起它之前要先找路径，主目录大时头一次要十几秒
+              const timer = setTimeout(() => late.abort(), CAPTURE_TIMEOUT_MS);
+              const { code, stdout, stderr } = await shell.wait().finally(() => clearTimeout(timer));
               if (code !== 0) throw new Error(`${cmd} 没有正常退出（${code ?? '被停下'}）：${stderr.trim()}`);
               return stdout;
             }),
@@ -255,7 +294,10 @@ export function workspaceEnvs(deps: {
  * 不上），注入临时目录（本会话临时区）、npm 的用户配置（userNpmrc 去掉认证键、注释与网址里账号密码的副本，写在本会话临时区）、本机
  * Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走
  * HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的
- * 代理变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）；不写 NO_PROXY：本机别的端口沙箱里本来就连不上
+ * 代理变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）。
+ * Linux 上另有几处不同：命令有自己的回环地址，写 NO_PROXY，自己起的服务自己连得上（别的系统上本机别的端口本来就连不上，不写）；盖住的
+ * 文件换上的替身只有大小、改动时间与执行位同原来的一样，git 只按这几样认文件变没变；XDG_RUNTIME_DIR 也指向本会话临时区，git 自己起的
+ * 整理放在前台做完
  */
 export async function sandboxEnv(
   given: Readonly<Env>,
@@ -287,7 +329,6 @@ export async function sandboxEnv(
   // 临时区里的随机名下，随临时区一起清扫：不当场删，沙箱里的命令在里面建出超过路径长度上限的树、权限为 0 的目录也挡不住。
   // 副本放不上去时删掉，不留在临时区里。npm 按回车或换行分行；副本只写 npm 读得到的（见 npmReads），注释对 npm 不起作用，注释
   // 掉的认证行照样是凭据
-  const staging = join(sessionTmp, `.npmrc-${crypto.randomUUID()}`);
   const kept = owned.split(/[\r\n]+/).flatMap(line => {
     const read = npmReads(line);
     return read === undefined || NPMRC_SECRET.test(npmrcKey(read)) ? [] : [read.replace(URL_USERINFO, '$1')];
@@ -318,27 +359,41 @@ export async function sandboxEnv(
     }
   });
   const nodeDir = await nodeDirOf(env.PATH);
+  const linux = process.platform === 'linux';
   const injected: Env = {
     TMPDIR: sessionTmp,
     ...(homeInTmp && { HOME: sessionTmp }),
+    // 登录环境里的在 /run 下，沙箱里盖住了
+    ...(linux && { XDG_RUNTIME_DIR: sessionTmp }),
+    ...(isWindows() && { TEMP: sessionTmp, TMP: sessionTmp }),
+    ...(isWindows() && homeInTmp && { USERPROFILE: sessionTmp, APPDATA: sessionTmp, LOCALAPPDATA: sessionTmp }),
     npm_config_userconfig: npmrc,
     npm_config_side_effects_cache: 'false',
     PUPPETEER_CACHE_DIR: join(sessionTmp, 'puppeteer'),
     ...(nodeDir ? { npm_config_nodedir: nodeDir } : {}),
     ...(proxy && proxyVariables(proxy)),
+    ...(proxy && linux && { NO_PROXY: LOOPBACK, no_proxy: LOOPBACK }),
   };
-  // npm 的环境变量不分大小写：同名的旧值去掉，免得两份打架
+  // npm 的环境变量、Windows 上的所有变量不分大小写：同名的旧值去掉，免得两份打架
   for (const name of Object.keys(env)) {
     if (Object.keys(injected).some(key => key.toLowerCase() === name.toLowerCase())) delete env[name];
   }
-  const git = HTTPS_HOSTS.flatMap(
-    (host): Array<[string, string]> => [
+  const git = [
+    ...HTTPS_HOSTS.flatMap(host => [
       [`url.https://${host}/.insteadOf`, `git@${host}:`],
       [`url.https://${host}/.insteadOf`, `ssh://git@${host}/`],
       [`url.git@${host}:.pushInsteadOf`, `git@${host}:`],
       [`url.ssh://git@${host}/.pushInsteadOf`, `ssh://git@${host}/`],
-    ],
-  );
+    ]),
+    ...(linux
+      ? [
+          ['core.checkStat', 'minimal'],
+          ['core.trustctime', 'false'],
+          // 放到后台的整理随命令结束被停掉，每次都从头来，还留下 gc.pid，让沙箱外的 git gc 以为有一个在跑
+          ['gc.autoDetach', 'false'],
+        ]
+      : []),
+  ];
   // git 的命令行配置只有一组连续编号：沙箱要的几项接在登录环境原有的那组后面重新编号，原有的照留（计数不是数字时 git 本就
   // 读不了那组，从 0 编号）
   const base = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? '') ? Number(env.GIT_CONFIG_COUNT) : 0;

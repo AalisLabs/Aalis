@@ -284,12 +284,15 @@ export function registerPdfTools(
       const outDir = outputDir ? credential.at(outputDir) : dirname(input);
       const pdfName = (path: string) => `${parse(path).name}.pdf`;
       const targetName = pdfName(input);
+      // LibreOffice 启动时要在 /tmp 或 /var/tmp 里建一个 socket，不看 TMPDIR；Linux 的沙箱里两处都写不进，起不来。macOS 的沙箱里批了写
+      // 也建不出 socket（它另有一份许建的目录），不申请
+      const socketDir = process.platform === 'linux' ? ['/var/tmp'] : [];
       const start = await prepareCommand(
         { sandbox, proc: proc.use },
         {
           credential,
           approve: ctx.approveFor,
-          escape: ctx.escape,
+          escape: { ...ctx.escape, write: [...(ctx.escape?.write ?? []), ...socketDir] },
           requests: [
             { effect: 'read', path: input },
             { effect: 'write', path: outDir },
@@ -303,6 +306,8 @@ export function registerPdfTools(
       // 每次转换独用一个临时目录。进程以零退出也可能没有产物，不能把目标位置的同名文件当成本次结果。
       const staging = await files.mkdir(join(sessionTmp, `pdf-${crypto.randomUUID()}`));
       const profile = `-env:UserInstallation=${pathToFileURL(join(staging, 'profile')).href}`;
+      // 命令的错误输出，转换成了也交回：沙箱在里面写明改了哪些文件的名、没联网
+      let said = '';
 
       try {
         const child = await start({
@@ -312,19 +317,28 @@ export function registerPdfTools(
           signal: ctx.signal,
         });
         const result = await child.wait();
+        said = result.stderr.trim();
         if (result.code !== 0) {
-          throw new Error(`退出码 ${result.code ?? result.signal}：${result.stderr.trim() || result.stdout.trim()}`);
+          said ||= result.stdout.trim();
+          throw new Error(`退出码 ${result.code ?? result.signal}`);
         }
         const bytes = await files.readFile(join(staging, pdfName(inputLocal)));
         if (typeof bytes === 'string' || detectDocumentFormat(bytes.subarray(0, 5)) !== 'PDF')
           throw new Error('未生成 PDF');
         ctx.signal?.throwIfAborted();
         const pdf = await files.writeFile(join(outDirLocal, targetName), bytes);
-        return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF：${pdf}` });
+        return JSON.stringify({
+          success: true,
+          path: pdf,
+          message: `已转换为 PDF：${pdf}`,
+          ...(said && { stderr: said }),
+        });
       } catch (e) {
-        if (ctx.signal?.aborted) throw new Error('PDF 转换已中止');
         const detail = e instanceof Error ? e.message : String(e);
-        throw new Error(`PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误：${detail}`);
+        const why = ctx.signal?.aborted
+          ? 'PDF 转换已中止'
+          : `PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误：${detail}`;
+        throw new Error(said ? `${why}：${said}` : why);
       } finally {
         // 删不掉临时目录不改这次的结果：PDF 已写好的照回成功，转换失败的照回原因
         await files.delete(staging).catch((e: unknown) => {

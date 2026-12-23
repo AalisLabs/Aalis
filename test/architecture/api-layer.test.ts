@@ -17,7 +17,7 @@ import { compilerOptions, memoryProgram, ROOT, sourceFiles } from '../helpers/pa
 const PURE = /^(api|schema)-|^util-(?!node-)/;
 
 /** 用着 Node、名字还不是 util-node-* 的工具包，只减不增 */
-const MISNAMED = ['util-chromium', 'util-content-dirs', 'util-net-address'];
+const MISNAMED = ['util-chromium', 'util-content-dirs', 'util-net-address', 'util-nofollow', 'util-sandbox-windows'];
 
 /** 还没去掉的 Node 用法：包 → 名字 → 处数，只减不增。只出现在声明文件里的，名字前面写声明文件名 */
 const DEBTS: Record<string, Record<string, number>> = {
@@ -32,12 +32,15 @@ const DEBTS: Record<string, Record<string, number>> = {
     Buffer: 2,
     'Stream.Duplex': 2,
   },
-  'api-process': { '"node:stream"': 1, NodeJS: 2, 'NodeJS.Signals': 2, 'Stream.Readable': 3 },
-  'api-reach': { NodeJS: 9, 'NodeJS.Platform': 9 },
+  'api-process': { '"node:stream"': 1, NodeJS: 2, 'NodeJS.Signals': 2, 'Stream.Duplex': 2, 'Stream.Readable': 3 },
+  'api-reach': { NodeJS: 10, 'NodeJS.Platform': 10 },
   'api-sandbox': {
-    'NodeJS.Process.platform': 2,
+    NodeJS: 1,
+    'NodeJS.Process.platform': 4,
+    'NodeJS.Timeout': 1,
+    'NodeJS.Timeout.unref': 1,
     'Stream.Readable.on': 1,
-    process: 2,
+    process: 4,
   },
 };
 

@@ -59,11 +59,11 @@ jobs:
         run: pnpm exec puppeteer browsers install chrome
 
       # 绘图测试要 ffmpeg；页面布局测试要页面字体表里的 Noto Sans CJK；
-      # Ubuntu 23.10 起 AppArmor 不许非特权用户命名空间，Chrome 带沙箱无法启动
+      # 沙箱测试要 bubblewrap，起不来就报错，不跳过；Ubuntu 23.10 起 AppArmor 不许非特权用户命名空间，它与 Chrome 的沙箱都起不来
       - name: System dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          sudo apt-get install -y ffmpeg fonts-noto-cjk bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Build (produce dist for runtime imports)

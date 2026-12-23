@@ -97,7 +97,7 @@ describe('上限：这一档有没有本地效果', () => {
     expect(exec).toEqual(['none', 'sandbox', 'sandbox', 'sandbox', 'host']);
     expect(reachOf(PROJECT)).toMatchObject({ home: '/u/code/proj', traits: TIER_TRAITS.workspace });
     expect(reachOf()).toMatchObject({ home: PATHS.workspace });
-    const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'writable', 'network'];
+    const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'dirs', 'writable', 'network'];
     expect(Object.keys(reachOf(PROJECT)).sort()).toEqual([...keys, 'proxy', 'lists'].sort());
   });
 

@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { PromptContribution } from '../../packages/api-agent/src/index.js';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import { sandbox } from '../../packages/api-sandbox/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -230,6 +231,53 @@ describe('相对路径、真实路径与声明', () => {
 });
 
 describe('一次调用的全部目标一起交判定', () => {
+  it('准了写的，动手之前逐个告诉沙箱（移动的两端都是），写完再说一声，没写成的也说，移成了的移到的那一端先说、说从哪里移来；没准的与只读的不告诉；不收的沙箱照常写', async () => {
+    const { bound, project, call, grantAll } = await start();
+    const told: Array<[path: string, there: boolean]> = [];
+    const wrote: Array<[path: string, there: boolean, from?: string]> = [];
+    const status = { available: true } as const;
+    const spawn = () => Promise.reject(new Error('用例里不起命令'));
+    const withdraw = bound.provide.use(sandbox, {
+      status,
+      spawn,
+      expectWrite: path => {
+        told.push([path, existsSync(path)]);
+        return from => wrote.push([path, existsSync(path), from]);
+      },
+    });
+    const [envrc, moved] = [join(project, '.envrc'), join(project, 'a.txt')];
+    await call('file_write', { path: envrc, content: 'x' });
+    expect([existsSync(envrc), told]).toEqual([false, []]);
+    grantAll();
+    await call('file_write', { path: envrc, content: 'x' });
+    expect([told, wrote]).toEqual([[[envrc, false]], [[envrc, true, undefined]]]);
+    told.length = 0;
+    wrote.length = 0;
+    await call('file_read', { path: envrc });
+    expect(told).toEqual([]);
+    await call('file_move', { from: envrc, to: moved });
+    expect(told).toEqual(
+      expect.arrayContaining([
+        [envrc, true],
+        [moved, false],
+      ]),
+    );
+    expect(wrote).toEqual([
+      [moved, true, envrc],
+      [envrc, false, undefined],
+    ]);
+    // 目标已经在：移不过去
+    await call('file_write', { path: envrc, content: 'z' });
+    told.length = 0;
+    wrote.length = 0;
+    await call('file_move', { from: envrc, to: moved });
+    expect([told.length, wrote.map(([, , from]) => from)]).toEqual([2, [undefined, undefined]]);
+    withdraw();
+    bound.provide.use(sandbox, { status, spawn });
+    await call('file_write', { path: envrc, content: 'y' });
+    expect(readFileSync(envrc, 'utf-8')).toBe('y');
+  });
+
   it('隔离档里碰项目外：读的问读，改的问读与写，移动两端一张卡；批了就做', async () => {
     const { outside, tier, asks, cards, call, grantAll } = await start();
     await tier('isolated');

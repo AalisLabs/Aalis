@@ -63,7 +63,7 @@ import {
   realRootsOf,
 } from './host-dirs.js';
 import { type InstructionFile, instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
-import { type Env, loginEnvs, type ShellCredential, workspaceEnvs } from './process-env.js';
+import { type Env, envOf, loginEnvs, type ShellCredential, workspaceEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sessionTmpUri, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
 import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js';
@@ -561,7 +561,7 @@ async function run(caps: Caps): Promise<void> {
     },
     reportEnv(sessionId, env) {
       const root = rootSessionOf(sm.getSession(sessionId), lookup);
-      if (root) snapshots.set(root.id, env);
+      if (root) snapshots.set(root.id, envOf(env));
     },
     boundaryOf(sessionId, platform) {
       const { tier, onBoundary, noConfirm } = valuesOf(sessionId, { platform });

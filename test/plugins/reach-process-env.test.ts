@@ -236,8 +236,8 @@ describe('取 login shell 的环境', () => {
 });
 
 describe('工作区会话的终端环境：在沙箱里、场所的目录下另取', () => {
-  /** 一家不加限制的沙箱：照 cwd 与凭据给的环境起命令，记下每条命令 */
-  function provideSandbox(app: App): SandboxCommand[] {
+  /** 一家不加限制的沙箱：先等 ready，再照 cwd 与凭据给的环境起命令，记下每条命令 */
+  function provideSandbox(app: App, ready?: () => Promise<unknown>): SandboxCommand[] {
     const commands: SandboxCommand[] = [];
     const host = app.bind({ provide, processService });
     host.provide.use(sandbox, {
@@ -245,6 +245,7 @@ describe('工作区会话的终端环境：在沙箱里、场所的目录下另�
       spawn: async command => {
         commands.push(command);
         const env = await command.credential.processEnv('sandbox');
+        await ready?.();
         return host.processService.use.spawn(command.cmd, command.args, {
           cwd: command.cwd,
           env,
@@ -267,11 +268,11 @@ describe('工作区会话的终端环境：在沙箱里、场所的目录下另�
     return root;
   }
 
-  async function startProject(logger?: Logger) {
-    process.env.SHELL = fakeShell();
+  async function startProject(logger?: Logger, ready?: () => Promise<unknown>) {
+    process.env.SHELL = fakeShell({ hangWhile: '.zz-hang' });
     const root = project('v1');
     const started = await start(logger);
-    const commands = provideSandbox(started.app);
+    const commands = provideSandbox(started.app, ready);
     const session = await projectSession(started.sm, root);
     const env = async (mode: 'sandbox' | 'host', id = session) =>
       (await started.svc.forCall(ownerTurn(id))).processEnv(mode);
@@ -288,17 +289,29 @@ describe('工作区会话的终端环境：在沙箱里、场所的目录下另�
       GITHUB_TOKEN: 'zz-placeholder',
       npm_config_nodedir: prefix,
       TMPDIR: sessionTmpIn(dirs.data, session),
-      GIT_CONFIG_COUNT: '8',
+      GIT_CONFIG_COUNT: process.platform === 'linux' ? '11' : '8',
     });
     expect(sandboxed.PATH.split(':')[0]).toBe(join(prefix, 'bin'));
     for (const gone of ['DB_PASS', 'ZZ_DAEMON_ONLY', ...Object.keys(RC_DROPPED)])
       expect(sandboxed, gone).not.toHaveProperty(gone);
     expect(commands.map(each => [each.cmd, each.cwd])).toEqual([dirs.user, root].map(cwd => [process.env.SHELL, cwd]));
+    expect(commands.map(each => each.readOnly)).toEqual([true, true]);
 
     const host = await env('host');
     expect(host).not.toHaveProperty('ZZ_VERSION');
     expect(host).toMatchObject({ ...RC_KEPT, ...RC_DROPPED, ZZ_DAEMON_ONLY: '1' });
     expect(shellCalls().sort()).toEqual([root, dirs.user, dirs.user].sort());
+  });
+
+  it('Linux 上沙箱里的 git：认文件变没变只看大小与改动时间（盖住的文件换成了替身），整理不放到后台', async () => {
+    const { env } = await startProject();
+    const sandboxed = await onPlatform('linux', () => env('sandbox'));
+    const own = [8, 9, 10].map(i => [sandboxed[`GIT_CONFIG_KEY_${i}`], sandboxed[`GIT_CONFIG_VALUE_${i}`]]);
+    expect(own).toEqual([
+      ['core.checkStat', 'minimal'],
+      ['core.trustctime', 'false'],
+      ['gc.autoDetach', 'false'],
+    ]);
   });
 
   it('起终端的环境是沙箱里的那一份，策略不带这次调用批过的目标', async () => {
@@ -355,6 +368,27 @@ describe('工作区会话的终端环境：在沙箱里、场所的目录下另�
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 61_000);
     expect(await env('sandbox')).toMatchObject({ ZZ_VERSION: 'v1' });
+  });
+
+  it('10 秒的时限从沙箱把 login shell 起起来之后算：沙箱自己起得慢的照样取得到，起来之后卡住的停下、按取不到处理', async () => {
+    const ready = vi.fn(async (): Promise<unknown> => undefined);
+    const { sm, root, env } = await startProject(undefined, ready);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let slow: Promise<unknown> | undefined;
+    ready.mockImplementation(() => (slow ??= vi.advanceTimersByTimeAsync(30_000)));
+    expect(await env('sandbox')).toMatchObject({ ZZ_VERSION: 'v1' });
+
+    ready.mockReset();
+    const hang = join(root, '.zz-hang');
+    writeFileSync(hang, '');
+    const stuck = env('sandbox', await projectSession(sm, root));
+    await expect.poll(() => readFileSync(`${hang}.pid`, 'utf8')).toMatch(/^\d+\n$/);
+    const pid = Number(readFileSync(`${hang}.pid`, 'utf8'));
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(alive(pid)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect.poll(() => alive(pid)).toBe(false);
+    expect(await stuck).not.toHaveProperty('ZZ_VERSION');
   });
 
   it('不另取的：别人的一轮、隔离档、命令在本机跑的档位、客户端报了快照的、聊天窗口的会话', async () => {
@@ -489,6 +523,12 @@ describe('客户端报的环境快照', () => {
     expect(existsSync(log), '没起 login shell').toBe(false);
   });
 
+  it('Windows 的客户端报的写作 Path：按 PATH 取得到', async () => {
+    const { svc, webui } = await start();
+    await onPlatform('win32', () => svc.reportEnv(webui, { Path: 'C:\\zz\\bin' }));
+    expect(await (await svc.forCall(ownerTurn(webui))).processEnv('host')).toEqual({ PATH: 'C:\\zz\\bin' });
+  });
+
   it('新报的替换旧的', async () => {
     process.env.SHELL = fakeShell();
     const { svc, webui } = await start();
@@ -578,7 +618,7 @@ describe('沙箱内的环境', () => {
     ]);
     expect(first).toEqual(extraheader);
     expect(injected).toContainEqual(['url.https://github.com/.insteadOf', 'git@github.com:']);
-    expect(injected.every(([key, value]) => key?.startsWith('url.') && value)).toBe(true);
+    expect(injected.every(([key, value]) => key && value)).toBe(true);
     expect(env.GIT_CONFIG_PARAMETERS).toBe(parameters);
   });
 
@@ -591,7 +631,7 @@ describe('沙箱内的环境', () => {
       env[`GIT_CONFIG_VALUE_${i}`],
     ]);
     expect(pairs[0]).toEqual(['url.https://github.com/.insteadOf', 'git@github.com:']);
-    expect(pairs.every(([key, value]) => key?.startsWith('url.') && value)).toBe(true);
+    expect(pairs.every(([key, value]) => key && value)).toBe(true);
   });
 });
 
@@ -655,11 +695,36 @@ describe('沙箱内的代理变量', () => {
     return { cred: await svc.forCall(ownerTurn(webui)), proxy };
   }
 
-  it('联网时去掉登录环境里的代理变量一族，写上指向网络服务公网代理的（大小写两种与 npm 的，不写 NO_PROXY）；本机执行照旧带登录环境里的', async () => {
+  it('联网时去掉登录环境里的代理变量一族，写上指向网络服务公网代理的（大小写两种与 npm 的）；本机执行照旧带登录环境里的', async () => {
     const { cred, proxy } = await networked('on');
     expect(proxy).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-    expect(differing(await cred.processEnv('sandbox'), each(WRITTEN, proxy))).toEqual([]);
+    const env = await onPlatform('darwin', () => cred.processEnv('sandbox'));
+    expect(differing(env, each(WRITTEN, proxy))).toEqual([]);
     expect(differing(await cred.processEnv('host'), each(FAMILY, LOGIN_PROXY))).toEqual([]);
+  });
+
+  it('Linux 上命令有自己的回环地址：联网时回环地址不经代理；断网的不写', async () => {
+    const env = async (network: 'on' | 'off') => {
+      const { cred, proxy } = await networked(network);
+      return { env: await onPlatform('linux', () => cred.processEnv('sandbox')), proxy };
+    };
+    const online = await env('on');
+    const local = each(['NO_PROXY', 'no_proxy'], 'localhost,127.0.0.1,::1');
+    expect(differing(online.env, { ...each(WRITTEN, online.proxy), ...local })).toEqual([]);
+    expect(differing((await env('off')).env, {})).toEqual([]);
+  });
+
+  it('Linux 上 XDG_RUNTIME_DIR 指向本会话临时区：登录环境里的在 /run 下，沙箱里盖住了；别的系统上与本机执行的照旧', async () => {
+    const { svc, webui } = await start();
+    svc.reportEnv(webui, { PATH: '/usr/bin', XDG_RUNTIME_DIR: '/run/user/1000' });
+    const cred = await svc.forCall(ownerTurn(webui));
+    const given = async (platform: NodeJS.Platform, mode: 'sandbox' | 'host') =>
+      (await onPlatform(platform, () => cred.processEnv(mode))).XDG_RUNTIME_DIR;
+    expect(await given('linux', 'sandbox')).toBe(cred.sessionTmp);
+    expect([await given('linux', 'host'), await given('darwin', 'sandbox')]).toEqual([
+      '/run/user/1000',
+      '/run/user/1000',
+    ]);
   });
 
   it('断网时登录环境里的代理变量一族同样去掉，不写公网代理的', async () => {
@@ -852,7 +917,6 @@ describe('沙箱环境的 npm 配置副本', () => {
       npmrcIn(tmp);
       expect(readdirSync(movedAside(tmp))).toEqual([segment]);
     } finally {
-      // 按整条路径递归删不掉这样的树：系统的 rm 逐层进去删
       execFileSync('/bin/rm', ['-rf', tmp]);
     }
   });

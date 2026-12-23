@@ -36,6 +36,7 @@ import {
 import { turn } from '../fixtures/skill-dirs.js';
 import { handleOf } from '../fixtures/spawn-handle.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { onPlatform } from '../helpers/on-platform.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
@@ -524,6 +525,28 @@ describe('跑用户工具', () => {
     expect(readFileSync(out, 'utf-8')).toBe('<没设>');
     await call('zz_echo', { text: '' }, sessions.p, placeOf(sessions.p));
     expect(readFileSync(out, 'utf-8')).toBe('');
+  });
+
+  it('Windows 上与 exec 同一种写法交给 cmd：引号原样，几行的不执行', async () => {
+    const { call, sessions, spawned } = await start({
+      seed: at => {
+        writeTool(at.global, 'zz_quoted', echo('zz_quoted', { command: 'node "%TOOL_DIR%\\run.mjs"' }));
+        writeTool(at.global, 'zz_lines', echo('zz_lines', { command: 'echo a\necho b' }));
+      },
+      withSandbox: true,
+    });
+    const onWindows = (name: string) => onPlatform('win32', () => call(name, {}, sessions.p));
+    expect(await onWindows('zz_quoted')).toMatchObject({ exitCode: 0 });
+    expect(spawned[0]).toMatchObject({
+      cmd: 'cmd.exe',
+      env: {
+        EXEC_COMMAND: 'cmd.exe /d /s /c "node "%TOOL_DIR%\\run.mjs""',
+        TOOL_DIR: expect.stringContaining('zz_quoted'),
+      },
+      verbatim: true,
+    });
+    expect(await onWindows('zz_lines')).toMatchObject({ error: expect.stringContaining('只执行一行') });
+    expect(spawned).toHaveLength(1);
   });
 
   it('没有沙箱：按「在沙箱外执行」交判定，没批不起；批了在本机起，命令从环境变量取参数', async () => {

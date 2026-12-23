@@ -54,10 +54,12 @@ afterEach(() => {
 const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
   readDeny: [],
   write: [W],
+  approvedWrite: [],
   writeDeny: [],
   alwaysDeny: [],
   network: 'off',
   unixSockets: [],
+  dirs: [W],
   ...over,
 });
 

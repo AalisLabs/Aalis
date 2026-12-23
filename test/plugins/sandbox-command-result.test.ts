@@ -140,10 +140,11 @@ describe('commandResult 放不下时给开头与末尾', () => {
                 present: true,
                 use: {
                   status: { available: true },
-                  spawn: async ({ signal }: { signal?: AbortSignal }) => {
-                    await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }));
-                    return exited({ stdout, stderr });
-                  },
+                  spawn: async ({ signal }: { signal?: AbortSignal }) =>
+                    handleOf(async () => {
+                      await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }));
+                      return { code: 0, signal: null, stdout, stderr };
+                    }),
                 },
               } as never,
             },
@@ -167,7 +168,7 @@ describe('commandResult 放不下时给开头与末尾', () => {
   });
 });
 
-describe('commandResult 还没起命令就中止', () => {
+describe('commandResult 没有执行的：只有 error，没有退出码', () => {
   const failed = async (error: (signal: AbortSignal) => unknown) => {
     const ac = new AbortController();
     ac.abort();
@@ -175,16 +176,17 @@ describe('commandResult 还没起命令就中止', () => {
     return JSON.parse(await commandResult(launch, { signal: ac.signal, maxOutputSize: 6 }));
   };
 
+  it('判定不准、起进程失败', async () => {
+    const launch = () => Promise.reject(new Error('没有批准'));
+    expect(JSON.parse(await commandResult(launch, { maxOutputSize: 6 }))).toEqual({ error: '没有批准' });
+  });
+
   it('等判定时中止：照判定回的原因写，工具撤回登记与回合停下分得开', async () => {
     const reason = '工具 zz 已撤回登记（所属插件停用或重载），未执行';
-    expect(await failed(() => new Error(reason))).toEqual({ aborted: true, message: reason, exitCode: -1 });
+    expect(await failed(() => new Error(reason))).toEqual({ error: reason });
   });
 
   it('起进程时中止：抛出的是信号的原因，写明没有执行', async () => {
-    expect(await failed(signal => signal.reason)).toEqual({
-      aborted: true,
-      message: '命令已中止，未执行',
-      exitCode: -1,
-    });
+    expect(await failed(signal => signal.reason)).toEqual({ error: '命令已中止，未执行' });
   });
 });

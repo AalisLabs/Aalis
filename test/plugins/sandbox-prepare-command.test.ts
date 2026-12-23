@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,8 @@ import {
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { SandboxEscape } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
-import { textLines } from '../../packages/schema-i18n/src/index.js';
+import { textLines, toSource } from '../../packages/schema-i18n/src/index.js';
+import { onPlatform } from '../helpers/on-platform.js';
 import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
@@ -43,9 +45,12 @@ function fakes(opts: {
 }) {
   const order: string[] = [];
   const judged: ReachRequest[][] = [];
-  const approvers: unknown[] = [];
-  /** 凭据此刻在哪执行：用例改它模拟中途换档 */
-  const state: { exec: ReachCredential['exec'] } = { exec: opts.exec };
+  const approvers: Array<Parameters<ReachCredential['require']>[1]> = [];
+  /** 凭据此刻在哪执行、准不准：用例改它们模拟中途换档与后一次判定 */
+  const state: { exec: ReachCredential['exec']; allowed: boolean } = {
+    exec: opts.exec,
+    allowed: opts.allowed !== false,
+  };
   const fake = {
     get exec() {
       return state.exec;
@@ -53,11 +58,11 @@ function fakes(opts: {
     limits: opts.limits,
     networkUnavailable: opts.networkUnavailable,
     at: (input: string) => resolve('/zz/w', input),
-    async require(requests: readonly ReachRequest[], approve?: unknown) {
+    async require(requests: readonly ReachRequest[], approve?: Parameters<ReachCredential['require']>[1]) {
       order.push('require');
       judged.push([...requests]);
       approvers.push(approve);
-      return opts.allowed === false ? { allowed: false, message: '<不准的原因>' } : { allowed: true };
+      return state.allowed ? { allowed: true } : { allowed: false, message: '<不准的原因>' };
     },
     permitted: async () => undefined,
     async processEnv(mode: 'sandbox' | 'host') {
@@ -95,6 +100,8 @@ function fakes(opts: {
 const approve = async () => ({ ok: true as const });
 const signal = new AbortController().signal;
 const COMMAND = { cmd: '/bin/sh', args: ['-c', 'true'], cwd: '/zz/w', signal };
+/** 经沙箱起时由 prepareCommand 填的 */
+const FILLED = { approveCreated: expect.any(Function), ended: expect.any(Function) };
 /** 工具自己要碰的目标 */
 const OWN: ReachRequest[] = [{ effect: 'read', path: '/zz/in.docx' }];
 /** 申请出沙箱的读写与联网，路径一条相对、一条绝对 */
@@ -123,7 +130,7 @@ describe('prepareCommand：先交判定，准了再起', () => {
     expect(f.order).toEqual(['require']);
     expect(await start(COMMAND)).toBe(HANDLE);
     expect(f.order).toEqual(['require', 'sandbox']);
-    expect(f.sandboxCalls).toEqual([{ ...COMMAND, credential: f.credential }]);
+    expect(f.sandboxCalls).toEqual([{ ...COMMAND, credential: f.credential, ...FILLED }]);
   });
 
   it.each([
@@ -169,26 +176,30 @@ describe('prepareCommand：先交判定，准了再起', () => {
     });
     const boxed = fakes({ exec: 'sandbox', sandbox: { available: true } });
     await (await prepareCommand(boxed.services, { credential: boxed.credential }))({ ...COMMAND, env });
-    expect(boxed.sandboxCalls).toStrictEqual([{ ...COMMAND, env, credential: boxed.credential }]);
+    expect(boxed.sandboxCalls).toStrictEqual([{ ...COMMAND, env, credential: boxed.credential, ...FILLED }]);
   });
 
   it('本机一路按平台认同名：Windows 上不分大小写，宿主环境里只差大小写的变量让给命令另加的；别的系统上两个都留着', async () => {
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
     const base = { ARG_TEXT: '<旧值>', Arg_Note: '<旧值>', ZZ_KEEP: '2' };
     const env = { ARG_text: '新的', ARG_note: undefined };
-    try {
-      for (const [value, expected] of [
-        ['win32', { ZZ_KEEP: '2', ...env }],
-        ['linux', { ...base, ...env }],
-      ] as const) {
-        Object.defineProperty(process, 'platform', { ...platform, value });
-        const host = fakes({ exec: 'host', env: base });
-        await (await prepareCommand(host.services, { credential: host.credential }))({ ...COMMAND, env });
-        expect(host.procCalls[0].opts.env).toStrictEqual(expected);
-      }
-    } finally {
-      Object.defineProperty(process, 'platform', platform);
+    for (const [value, expected] of [
+      ['win32', { ZZ_KEEP: '2', ...env }],
+      ['linux', { ...base, ...env }],
+    ] as const) {
+      const host = fakes({ exec: 'host', env: base });
+      await onPlatform(value, async () =>
+        (await prepareCommand(host.services, { credential: host.credential }))({ ...COMMAND, env }),
+      );
+      expect(host.procCalls[0].opts.env).toStrictEqual(expected);
     }
+  });
+
+  it('参数原样接成命令行的要求随命令交给沙箱，也交给进程服务', async () => {
+    const boxed = fakes({ exec: 'sandbox', sandbox: { available: true } });
+    const host = fakes({ exec: 'host' });
+    for (const { services, credential } of [boxed, host])
+      await (await prepareCommand(services, { credential }))({ ...COMMAND, verbatim: true });
+    expect([boxed.sandboxCalls[0].verbatim, host.procCalls[0].opts.verbatim]).toEqual([true, true]);
   });
 
   it('沙箱里的命令该联网却没有公网代理：照起，结果的错误输出末尾写明没联网的原因；在本机起的不写', async () => {
@@ -204,6 +215,47 @@ describe('prepareCommand：先交判定，准了再起', () => {
     });
     const hosted = fakes({ exec: 'sandbox', networkUnavailable: '<没有代理的原因>' });
     expect(await (await prepareCommand(hosted.services, { credential: hosted.credential }))(COMMAND)).toBe(HANDLE);
+  });
+
+  it('沙箱事后问新建的受保护文件留不留：按申请写这些路径本身交判定（是链接的不按指到的地方），准不准照它回；卡上写明已经在了，说明只写一遍，附上写在卡上的原因；没有审批的照样交', async () => {
+    const paths = ['/zz/w/.envrc', '/zz/w/.vscode'];
+    const requests = paths.map(path => ({ effect: 'write', path, whole: true }));
+    for (const allowed of [true, false]) {
+      const f = fakes({ exec: 'sandbox', sandbox: { available: true } });
+      const given: unknown[] = [];
+      const start = await prepareCommand(f.services, {
+        credential: f.credential,
+        approve: async (judgments, reason) => {
+          given.push(toSource([...judgments]), reason);
+          return { ok: true };
+        },
+      });
+      await start(COMMAND);
+      f.state.allowed = allowed;
+      expect(await f.sandboxCalls[0].approveCreated?.(paths)).toBe(allowed);
+      expect(f.judged[1]).toEqual(requests);
+      await f.approvers[1]?.([
+        { ok: true, inRange: true },
+        { ok: true, inRange: false, ask: '写 /zz/w/.envrc：<原因>' },
+        { ok: true, inRange: false, ask: '写 /zz/w/.vscode：<原因>' },
+      ]);
+      expect(given).toEqual([
+        [
+          { ok: true, inRange: true },
+          {
+            ok: true,
+            inRange: false,
+            ask: '命令跑着的时候它们新出现、换掉或删掉了（也可能是别的程序做的），准了就照现在的样子留着；不准的，新出现的改名挪开，换掉、删掉的链接建回来。写 /zz/w/.envrc：<原因>',
+          },
+          { ok: true, inRange: false, ask: '写 /zz/w/.vscode：<原因>' },
+        ],
+        '命令结束后才查得出：这个系统上的沙箱当场拦不住新建',
+      ]);
+    }
+    const bare = fakes({ exec: 'sandbox', sandbox: { available: true } });
+    await (await prepareCommand(bare.services, { credential: bare.credential }))(COMMAND);
+    await bare.sandboxCalls[0].approveCreated?.(paths);
+    expect(bare.approvers).toEqual([undefined, undefined]);
   });
 
   it('没有申请、没有工具自己的目标：只交命令本身', async () => {
@@ -260,11 +312,13 @@ describe.skipIf(process.platform === 'win32')(
   '命令的上限：凭据带上限时，起命令加时长上限、每个进程的 CPU 秒数与单个文件的大小',
   () => {
     const LIMITS: CommandLimits = { seconds: 60, cpuSeconds: 7, bytes: 1024 * 9 + 100, entries: 50_000, folders: [] };
+    /** sh 的 ulimit -f 一块多大：macOS 上 1024 字节，别的系统上 512 字节。LIMITS.bytes 取整后都是 9 KB */
+    const BLOCKS = process.platform === 'darwin' ? 9 : 18;
 
     it.each([
       ['本机', { exec: 'host' as const }],
       ['沙箱里', { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus }],
-    ])('%s：经 sh 先设 ulimit（CPU 秒数；文件大小按 1024 字节一块取整）再换成命令；中止信号换成带时长上限的', async (_label, opts) => {
+    ])('%s：经 sh 先设 ulimit（CPU 秒数；文件大小按本系统的 sh 一块多大取整）再换成命令；中止信号换成带时长上限的', async (_label, opts) => {
       const f = fakes({ ...opts, limits: LIMITS });
       const start = await prepareCommand(f.services, { credential: f.credential });
       await start(COMMAND);
@@ -272,7 +326,7 @@ describe.skipIf(process.platform === 'win32')(
       expect([command.cmd, ...command.args]).toEqual([
         '/bin/sh',
         '-c',
-        'ulimit -t 7 -f 9 && exec "$0" "$@"',
+        `ulimit -t 7 && ulimit -f ${BLOCKS} && exec "$0" "$@"`,
         '/bin/sh',
         '-c',
         'true',
@@ -280,6 +334,42 @@ describe.skipIf(process.platform === 'win32')(
       const passed = 'opts' in command ? command.opts.signal : command.signal;
       expect(passed).toBeInstanceOf(AbortSignal);
       expect(passed).not.toBe(signal);
+    });
+
+    it.each([
+      ['命令结束之后沙箱查新建的文件、等人回的时间不算进时长上限', true, ''],
+      ['还没说命令结束的照算', false, expect.stringContaining('超过单条命令的时长上限 1 秒')],
+    ])('%s', async (_name, ends, stderr) => {
+      const f = fakes({ exec: 'sandbox', sandbox: { available: true }, limits: { ...LIMITS, seconds: 1 } });
+      f.services.sandbox.use = {
+        status: { available: true },
+        spawn: async command =>
+          ({
+            wait: async () => {
+              if (ends) command.ended?.();
+              await new Promise(done => setTimeout(done, 1500));
+              return { code: 0, signal: null, stdout: '', stderr: '' };
+            },
+          }) as unknown as SpawnHandle,
+      };
+      const handle = await (await prepareCommand(f.services, { credential: f.credential }))(COMMAND);
+      expect((await handle.wait()).stderr).toEqual(stderr);
+    });
+
+    it('沙箱起命令之前找路径花的时间不算进时长上限', async () => {
+      const f = fakes({ exec: 'sandbox', sandbox: { available: true }, limits: { ...LIMITS, seconds: 1 } });
+      f.services.sandbox.use = {
+        status: { available: true },
+        spawn: async command => {
+          await new Promise(done => setTimeout(done, 1200));
+          command.signal?.throwIfAborted();
+          return {
+            wait: async () => ({ code: 0, signal: null, stdout: 'ran', stderr: '' }),
+          } as unknown as SpawnHandle;
+        },
+      };
+      const handle = await (await prepareCommand(f.services, { credential: f.credential }))(COMMAND);
+      expect(await handle.wait()).toMatchObject({ stdout: 'ran', stderr: '' });
     });
 
     describe('真跑', () => {
@@ -348,12 +438,21 @@ describe.skipIf(process.platform === 'win32')(
         expect(alive(background)).toBe(true);
       });
 
+      it.runIf(existsSync('/bin/dash'))('sh 是 dash 的系统（Debian、Ubuntu）上也设得上', async () => {
+        const f = fakes({ exec: 'host', limits: LIMITS });
+        await (await prepareCommand(f.services, { credential: f.credential }))(COMMAND);
+        const { cmd, args } = f.procCalls[0];
+        expect(cmd).toBe('/bin/sh');
+        const out = spawnSync('/bin/dash', [...args.slice(0, 2), '/bin/sh', '-c', 'echo ran'], { encoding: 'utf-8' });
+        expect([out.stdout, out.stderr]).toEqual(['ran\n', '']);
+      });
+
       it('ulimit 在命令里生效：CPU 秒数与文件块数照上限，写超过单个文件上限的文件写不成', async () => {
-        expect((await run(LIMITS, 'ulimit -t; ulimit -f')).stdout).toBe('7\n9\n');
+        expect((await run(LIMITS, 'ulimit -t; ulimit -f')).stdout).toBe(`7\n${BLOCKS}\n`);
         const file = join(dir, 'big');
         const wrote = await run(LIMITS, `head -c 20000 /dev/zero > ${file}`);
         expect(wrote.code !== 0 || wrote.signal !== null).toBe(true);
-        expect(statSync(file).size).toBeLessThanOrEqual(1024 * 9);
+        expect(statSync(file).size).toBe(1024 * 9);
       });
     });
   },

@@ -11,7 +11,7 @@
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
 // ============================================================
 
-import { ancestorsOf, type PathMatcher, type PathRule, type SandboxPolicy } from '@aalis/api-reach';
+import { ancestorsOf, type PathMatcher, type PathRule, type SandboxPolicy, sourceOf } from '@aalis/api-reach';
 
 /**
  * 读限在根里时也放的系统目录：shell、系统自带的命令与库、证书与时区，以及 /private/var/select（/bin/sh 选用哪个 shell、
@@ -58,13 +58,8 @@ const DEVICES = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/dtracehelper',
 /** 规则里的字符串：反斜杠与引号转义 */
 const quote = (text: string) => `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function filter(matcher: PathMatcher): string {
-  if ('path' in matcher) return `(subpath ${quote(matcher.path)})`;
-  if ('pattern' in matcher) return `(regex ${quote(matcher.pattern)})`;
-  return `(regex ${quote(`^${escapeRegex(matcher.under)}${matcher.rest.slice(1)}`)})`;
-}
+const filter = (matcher: PathMatcher): string =>
+  'path' in matcher ? `(subpath ${quote(matcher.path)})` : `(regex ${quote(sourceOf(matcher))})`;
 
 function ruleFilter(rule: PathRule): string {
   const own = filter(rule);

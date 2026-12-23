@@ -3398,6 +3398,9 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
+      '@aalis/util-nofollow':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-nofollow
     devDependencies:
       '@aalis/api-webui':
         specifier: workspace:*
@@ -3411,6 +3414,10 @@ importers:
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
+    optionalDependencies:
+      '@aalis/util-sandbox-windows':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-sandbox-windows
 
   packages/plugin-scheduler:
     dependencies:
@@ -5041,6 +5048,15 @@ importers:
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/util-sandbox-windows:
+    devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -9128,6 +9144,9 @@ packages:
 
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
+
+ignoredOptionalDependencies:
+  - '@microsoft/mxc-sdk'
 
 snapshots:
 

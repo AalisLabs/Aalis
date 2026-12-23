@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Judgment, withinScope } from '../../packages/api-authority/src/index.js';
+import { type Judgment, type Verdict, withinScope } from '../../packages/api-authority/src/index.js';
 import type { ToolCallContext } from '../../packages/api-tools/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -36,6 +36,8 @@ const TAKE_PLAIN = 'zz_take_plain_probe';
 const TAKE_ONE = 'zz_take_one_probe';
 /** 声明了 touches、可转后台的：普通门槛只有 owner，范围内门槛 0 */
 const TAKE_BG = 'zz_take_bg_probe';
+/** 同 TAKE_BG，做完之后另交一次要问的判定（沙箱里的命令新建了受保护的文件时这样问） */
+const TAKE_TWICE = 'zz_take_twice_probe';
 /** 声明了 touches 的：范围内 0 级不确认、范围外 2 级的，与范围内 0 级要确认、范围外只有 owner 的 */
 const TAKE_ROWS = 'zz_take_rows_probe';
 const TAKE_IN_CONFIRM = 'zz_take_in_confirm_probe';
@@ -60,6 +62,8 @@ async function setup(config: Record<string, unknown> = {}) {
   const seen: ToolCallContext[] = [];
   /** 取用探针交的判定，用例改它 */
   let judgments: readonly Judgment[] = [];
+  /** 做完之后另交的那一次怎样判的 */
+  const kept: Verdict[] = [];
   const probe = (name: string, extra: Record<string, unknown>, handler?: (ctx: ToolCallContext) => Promise<string>) =>
     host.tools.use.register({
       ...extra,
@@ -88,6 +92,15 @@ async function setup(config: Record<string, unknown> = {}) {
   probe(TAKE_PLAIN, { policy: { level: 1, confirm: false }, touches: READ }, take);
   probe(TAKE_ONE, { policy: { level: 'owner', inScope: 1, confirm: false }, touches: READ }, take);
   probe(TAKE_BG, { policy: { level: 'owner', inScope: 0, confirm: false }, touches: READ, background: {} }, take);
+  probe(
+    TAKE_TWICE,
+    { policy: { level: 'owner', inScope: 0, confirm: false }, touches: READ, background: {} },
+    async ctx => {
+      await take(ctx);
+      kept.push(await ctx.approveFor([{ ok: true, inRange: true, ask: '<留下新建的一项>' }], '<做完才知道要问>'));
+      return 'done';
+    },
+  );
   probe(TAKE_ROWS, { policy: { level: 2, inScope: 0, confirm: false }, touches: READ }, take);
   probe(TAKE_IN_CONFIRM, { policy: { level: 'owner', inScope: 0, confirm: true }, touches: READ }, take);
 
@@ -110,6 +123,7 @@ async function setup(config: Record<string, unknown> = {}) {
     ...s,
     call,
     seen,
+    kept,
     notices,
     answerOnWebui,
     setJudgments(next: readonly Judgment[]) {
@@ -372,6 +386,21 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', reason: '<原因>' });
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('taken');
+  });
+
+  it('做完之后另问的一张，等着时调用转到了后台、这一轮正常结束：卡照样等着，批了就算', async () => {
+    const s = await setup();
+    s.setJudgments([IN_RANGE]);
+    const turnId = 'turn-1';
+    const origin = { sessionId: ROOM, platform: 'onebot', people: [OWNER_QQ], turnId };
+    const result = await s.execute(TAKE_TWICE, { waitSeconds: 0.1 }, origin);
+    expect(JSON.parse(result)).toMatchObject({ status: 'running' });
+    const [card] = s.webuiCards();
+    const message = { content: '<提问>', sessionId: ROOM, ...OWNER_QQ };
+    const ended = { inputs: [{ message }], reply: '好', outcome: 'replied', sessionId: ROOM, turnId } as const;
+    await s.host.hooks.use.run('agent:turn:after', ended);
+    await s.answerOnWebui(card, 'approve');
+    await vi.waitFor(() => expect(s.kept).toEqual([{ ok: true }]));
   });
 
   it('判定里有要问的（碰本机）：要 owner 确认，只有 owner 能批，卡上列出申请的项，审计写判定要问', async () => {
