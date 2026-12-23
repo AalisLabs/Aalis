@@ -15,7 +15,7 @@ import {
 // WebUI 的写法守卫：
 // - 兼容与写法（客户端）：颜色只来自主题令牌，组件 CSS 不写 px（线宽 1px、2px 除外），字号与时长只引用令牌，内联 style 只设 CSS 变量，
 //   不用原生对话框与 window.open，浏览器存储只经存储模块（首帧主题脚本除外），不写死主机与端口（认本机网址的模块写回环
-//   地址，是唯一的例外），dangerouslySetInnerHTML 只许出现在白名单里的文件；发布的 dist 已经打好，package.json 不写
+//   地址，是唯一的例外），不用 dangerouslySetInnerHTML；发布的 dist 已经打好，package.json 不写
 //   dependencies，打包用的库都在 devDependencies，装进项目时不再跟着装一遍；
 // - 客户端只认契约不认插件：不出现插件包名，引的 @aalis 包都是 MIT 许可（第三方前端照着同样的包就能实现），不依赖对话代理的
 //   契约（用量分项名由条目给出），字符串字面量（正则字面量按词拆开）不等于任何插件登记的页面键、动作名、数据源名、设置键或工具名。
@@ -25,7 +25,7 @@ import {
 //   字符串字面量与正则字面量里的词（协议另加字段名）不是别的插件登记的工具名、设置键、字段名、页面键、动作名或数据源名。
 //   契约包里出现的词与字段声明的可选项来源不查，这份排除表从契约包的源码算出；
 // - 工具名静态收集，运行时才有、收不到的列进看不见的工具名，与收集结果逐条相等；
-// - 插件前端：iframe、postMessage 与 MessageChannel 只出现在框架模块里，客户端与服务端都不出现 allow-same-origin。
+// - 插件前端：iframe、postMessage 与 MessageChannel 只出现在框架模块里（画 Mermaid 图的框架不画在界面上，不在此列），客户端与服务端都不出现 allow-same-origin。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -43,8 +43,6 @@ const THEME_SCRIPT = 'public/theme.js';
 const LOOPBACK_MODULE = 'src/background/loopback.ts';
 /** 回环地址的写法 */
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1'];
-/** 可以用 dangerouslySetInnerHTML 的文件：只给 Mermaid 渲染组件（输出经严格安全级别） */
-const DANGEROUS_HTML_FILES = new Set<string>(['src/markdown/Mermaid.tsx']);
 /** 插件前端的框架模块：唯一画 iframe、收发框架消息的地方 */
 const FRAME_MODULE = 'src/frame/';
 
@@ -481,13 +479,12 @@ describe('WebUI 客户端的写法', () => {
     expect(LOOPBACK_HOSTS.filter(host => !module.includes(host))).toEqual([]);
   });
 
-  it('dangerouslySetInnerHTML 只出现在白名单里的文件，白名单的文件都在', () => {
+  it('不用 dangerouslySetInnerHTML', () => {
     const hits = findNodes(
-      SCRIPTS.filter(file => !DANGEROUS_HTML_FILES.has(rel(file))),
+      SCRIPTS,
       node => ts.isJsxAttribute(node) && node.name.getText() === 'dangerouslySetInnerHTML',
     );
     expect(hits).toEqual([]);
-    for (const file of DANGEROUS_HTML_FILES) expect(existsSync(join(CLIENT, file)), file).toBe(true);
   });
 });
 

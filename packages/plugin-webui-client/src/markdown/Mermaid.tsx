@@ -1,8 +1,14 @@
+/// <reference types="vite/client" />
 import { createContext, memo, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { tr } from '../language';
+// 单独打包、只要地址的脚本，Vite 只有给 Worker 的这一种写法
+import frameScript from './mermaid-frame?worker&url';
 
-// Mermaid 图：用到时才加载。图的源码来自模型与工具输出，不可信，用严格安全级别（内置的净化、不绑定点击回调）；
-// 颜色每次渲染时从当前主题的令牌取，换主题后重画。所在的消息还在输出时源码没写完，只显示源码，输出完再画
+// Mermaid 图：用到时才加载。图的源码来自模型与工具输出，不可信，能自带样式、链接与图片地址，所以不进页面：
+// - 在一个看不见的框架里画（要真的排版才量得出尺寸），Mermaid 也在框架里跑：图的样式只管得到框架里；框架的内容策略只放行
+//   前端自己的脚本与内联的样式，图片节点与样式里写的地址都不取。
+// - 画好的 SVG 当一张图片显示：浏览器里当图片的 SVG 不跑脚本、不取外面的东西，链接点不了，样式出不了这张图。
+// 颜色与字体每次渲染时从当前主题取，换主题后重画。所在的消息还在输出时源码没写完，只显示源码，输出完再画
 
 /** 所在的消息正在输出 */
 export const Streaming = createContext(false);
@@ -13,16 +19,27 @@ interface MermaidApi {
   render(id: string, source: string): Promise<{ svg: string }>;
 }
 
-/** 加载中或已加载的那一块；取不到时清掉，下一次画图重新加载 */
+const FRAME_POLICY = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'";
+
+/** 装着的画图框架；脚本取不到时撤掉，下一次画图重新加载 */
 let loading: Promise<MermaidApi> | undefined;
 const load = () => {
-  loading ??= import('mermaid').then(
-    module => module.default as unknown as MermaidApi,
-    (error: unknown) => {
+  loading ??= new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.className = 'mermaid-frame';
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${FRAME_POLICY}"><script type="module" src="${frameScript}"></script>`;
+    frame.onload = () => {
+      const { mermaid } = frame.contentWindow as Window & { mermaid?: MermaidApi };
+      if (mermaid) {
+        resolve(mermaid);
+        return;
+      }
+      frame.remove();
       loading = undefined;
-      throw error;
-    },
-  );
+      reject(new Error(tr('mermaidNotLoaded')));
+    };
+    document.body.append(frame);
+  });
   return loading;
 };
 
@@ -62,51 +79,64 @@ function useTheme(): string {
   );
 }
 
-let counter = 0;
+/** 画一张图，回图片的地址 */
+async function draw(chart: string): Promise<string> {
+  const mermaid = await load();
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    // 标签是装在量好的框里的 HTML：图片里排字的倍率与框架里不同，字宽差一点时不裁掉
+    themeCSS: 'foreignObject { overflow: visible }',
+    theme: 'base',
+    themeVariables: themeVariables(),
+    fontFamily: getComputedStyle(document.body).fontFamily,
+  });
+  await mermaid.parse(chart);
+  // Mermaid 一张一张地画，开画时先清掉同一个 id 上次画坏留下的
+  const { svg } = await mermaid.render('chart', chart);
+  return imageUrl(svg);
+}
 
-/** 渲染失败时 Mermaid 挂在 body 下的临时节点 */
-function removeLeftovers(id: string): void {
-  for (const leftover of document.querySelectorAll(`body > #${id}, body > #d${id}`)) leftover.remove();
+/** 画好的 SVG 写成能单独当图片的 data: 地址 */
+function imageUrl(html: string): string {
+  const svg = new DOMParser().parseFromString(html, 'text/html').querySelector('svg') as SVGSVGElement;
+  // 图自己写的宽是 100%，当图片时没有外面可比：按画布的大小给
+  const [, , width, height] = (svg.getAttribute('viewBox') ?? '').split(' ');
+  svg.setAttribute('width', width);
+  svg.setAttribute('height', height);
+  // HTML 标签上写着的 xmlns 解析后是普通属性，写成 XML 时会与元素自己的重一份，整张图就读不出
+  for (const element of svg.querySelectorAll('[xmlns]')) element.removeAttribute('xmlns');
+  return `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
 }
 
 export const Mermaid = memo(function Mermaid({ chart }: { chart: string }) {
   const theme = useTheme();
   const streaming = useContext(Streaming);
-  const [result, setResult] = useState<{ svg: string } | { error: string }>();
+  const [result, setResult] = useState<{ url: string } | { error: string }>();
 
   useEffect(() => {
     if (streaming) return;
     let stale = false;
-    const id = `mermaid-${++counter}`;
-    load()
-      .then(async mermaid => {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme: 'base',
-          themeVariables: themeVariables(),
-          fontFamily: 'inherit',
-        });
-        await mermaid.parse(chart);
-        return mermaid.render(id, chart);
-      })
-      .then(
-        ({ svg }) => {
-          if (!stale) setResult({ svg });
-        },
-        (error: unknown) => {
-          removeLeftovers(id);
-          if (!stale) setResult({ error: error instanceof Error ? error.message : String(error) });
-        },
-      );
+    draw(chart).then(
+      url => {
+        if (!stale) setResult({ url });
+      },
+      (error: Error) => {
+        if (!stale) setResult({ error: error.message });
+      },
+    );
     return () => {
       stale = true;
     };
   }, [chart, theme, streaming]);
 
-  if (result && 'svg' in result) {
-    // Mermaid 在严格安全级别下经内置的净化输出 SVG
-    return <div className="markdown-mermaid" dangerouslySetInnerHTML={{ __html: result.svg }} />;
+  if (result && 'url' in result) {
+    return (
+      <div className="markdown-mermaid">
+        {/* 替代文字是源码：图里的字都在里面 */}
+        <img src={result.url} alt={chart} onError={() => setResult({ error: tr('mermaidUnreadable') })} />
+      </div>
+    );
   }
   return (
     <div className="markdown-mermaid">

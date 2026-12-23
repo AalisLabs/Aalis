@@ -39,6 +39,7 @@ import {
   turn,
   userMessage,
 } from './items.js';
+import { serveMermaid } from './mermaid-frame.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话工作台的时间线：条目按种类渲染（提问与随附的转发、回复与模型角标、未发出、思考、工具卡、通知与「继续」、回合的结局写在这一轮最后一段、
@@ -48,12 +49,12 @@ import {
 // 完成未读的清除，会话被删掉时回首页，Esc 停止，订阅失败的错误态，附件
 // ════════════════════════════════════════════════════════════
 
-const mermaid = vi.hoisted(() => ({
+const mermaid = {
   initialize: vi.fn(),
   parse: vi.fn(async () => true),
-  render: vi.fn(async () => ({ svg: '<svg data-testid="chart"></svg>' })),
-}));
-vi.mock('../../packages/plugin-webui-client/node_modules/mermaid', () => ({ default: mermaid }));
+  render: vi.fn(async () => ({ svg: '<svg></svg>' })),
+};
+serveMermaid(frame => Object.assign(frame, { mermaid }));
 
 let app: Harness | undefined;
 
@@ -313,7 +314,7 @@ describe('时间线', () => {
     await act(() => new Promise(resolve => setTimeout(resolve, 0)));
     expect(mermaid.parse).not.toHaveBeenCalled();
     act(() => push('completed', agentMessage('a1', '```mermaid\ngraph TD; A-->B\n```')));
-    expect(await log.findByTestId('chart')).toBeTruthy();
+    expect(await log.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
   });
 
   it('工具卡按 display 渲染：命令与工作目录、改文件的差异，没声明的走通用卡并逐字列出参数（一项一行，字符串按原文换行，同审批卡）；失败写在行上', async () => {

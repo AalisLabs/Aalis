@@ -126,9 +126,19 @@
   background: linear-gradient(var(--color-fill-1), var(--color-fill-1)) var(--card-base);
 }
 
-.markdown-mermaid svg {
-  max-width: 100%;
+.markdown-mermaid img {
   height: auto;
+  border-radius: 0;
+}
+
+/* 画图的框架：看不见，但要排版，宽同视口（甘特图按它排） */
+.mermaid-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  visibility: hidden;
 }
 
 .markdown-mermaid-error {

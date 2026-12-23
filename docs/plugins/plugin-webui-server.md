@@ -155,7 +155,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 ```
 
 - 脚本只许同源：本插件直出的登录页与恢复页不内联脚本，脚本分别由 `GET /api/auth/login.js`（不需登录）与 `GET /__clients.js` 给出。
-- 样式放开内联：Mermaid 的输出带内联样式。
+- 样式放开内联：Mermaid 画图时带内联样式，画图的框架沿用这份策略（见 [plugin-webui-client](./plugin-webui-client.md) 的「Markdown」）。
 - 图片只认同源、`blob:` 与 `data:`：外站图片不加载，前端把它们显示成链接。
 - 不许被别的页面嵌入（`frame-ancestors 'none'`）。
 - `/api/media` 另设更严的 `sandbox; default-src 'none'`；`/frames/` 下插件前端的文件另设框架 CSP，见下文「插件前端」。

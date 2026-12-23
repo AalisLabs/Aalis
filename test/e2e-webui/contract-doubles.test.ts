@@ -67,11 +67,23 @@ npm test
 
 最后一段。`;
 
-/** 假模型：没带工具定义的辅助调用回固定标题；「排版」回排版用的回复，别的叫发起审批的测试工具，工具返回之后照结果收尾 */
+/** 画图用的回复：几种排法不同的图，思维导图另要画布量字 */
+const CHARTS = '画图';
+const CHARTS_REPLY = [
+  'flowchart LR\n  收到消息 --> 判断{要不要回} -->|要| 回复\n  判断 -->|不要| 记下来',
+  'sequenceDiagram\n  主人->>她: 帮我查一下\n  她-->>主人: 查到了',
+  'gantt\n  dateFormat YYYY-MM-DD\n  section 准备\n  写方案 :a, 2026-01-01, 3d\n  核对 :after a, 2d',
+  'mindmap\n  root((周报))\n    [方]\n    (圆角)\n    {{六角}}\n    )云(\n    默认',
+]
+  .map(chart => `\`\`\`mermaid\n${chart}\n\`\`\``)
+  .join('\n\n');
+
+/** 假模型：没带工具定义的辅助调用回固定标题；「排版」与「画图」回各自的回复，别的叫发起审批的测试工具，工具返回之后照结果收尾 */
 function script(request: ChatModelRequest): ChatResponse {
   if (!request.tools) return { content: '替身会话' };
   const last = request.messages.at(-1);
   if (last?.role === 'user' && String(last.content).includes(LAYOUT)) return { content: LAYOUT_REPLY };
+  if (last?.role === 'user' && String(last.content).includes(CHARTS)) return { content: CHARTS_REPLY };
   if (last?.role === 'tool') return { content: last.content === '已发布' ? '发布好了。' : '没有发布。' };
   return {
     content: null,
@@ -390,6 +402,44 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       };
     });
     expect(measured).toEqual({ above: 12, below: 12, beside: true, inside: true, broken: [], squeezed: false });
+    expect(problems).toEqual([]);
+  }, 90_000);
+
+  it('画图：画图的框架在页面的内容策略下装得起来，几种图都画出来当图片显示，思维导图里的字在正中', async () => {
+    const stack = await startDoubles();
+    const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups);
+    await newSession(page);
+    await send(page, CHARTS);
+    await page.waitForFunction(() => document.querySelectorAll('.markdown-mermaid img').length === 4);
+    const drawn = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLImageElement>('.markdown-mermaid img')].map(image => ({
+        shown: image.complete && image.naturalWidth > 100 && image.naturalHeight > 50,
+        fits: image.getBoundingClientRect().width <= (image.closest('.markdown') as Element).clientWidth,
+      })),
+    );
+    expect(drawn).toEqual(Array(4).fill({ shown: true, fits: true }));
+    // 思维导图各种形状里的字都在正中：图片里的量不到，把它放进页面里量
+    const offCenter = await page.evaluate(() => {
+      const src = [...document.querySelectorAll<HTMLImageElement>('.markdown-mermaid img')].at(-1)?.src ?? '';
+      const parsed = new DOMParser().parseFromString(
+        decodeURIComponent(src.slice(src.indexOf(',') + 1)),
+        'image/svg+xml',
+      );
+      const svg = document.body.appendChild(parsed.documentElement);
+      const middle = (item: Element | Range) => {
+        const { left, right } = item.getBoundingClientRect();
+        return (left + right) / 2;
+      };
+      const nodes = [...svg.querySelectorAll('.mindmap-node')].map(node => {
+        const text = document.createRange();
+        text.selectNodeContents(node.querySelector('foreignObject p') as Element);
+        const shape = node.querySelector('circle, rect[width], polygon, path') as Element;
+        return { name: node.textContent, off: Math.abs(middle(text) - middle(shape)) };
+      });
+      svg.remove();
+      return { count: nodes.length, off: nodes.filter(node => node.off > 2) };
+    });
+    expect(offCenter).toEqual({ count: 6, off: [] });
     expect(problems).toEqual([]);
   }, 90_000);
 });

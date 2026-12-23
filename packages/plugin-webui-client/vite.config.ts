@@ -44,6 +44,8 @@ function bundledTexts(): Plugin {
 
 export default defineConfig({
   plugins: [react(), builtinThemes(), bundledTexts()],
+  // 画图的框架里跑的脚本（src/markdown/mermaid-frame.ts）按 ES 模块打包，各种图的代码分开、用到才取
+  worker: { format: 'es' },
   server: {
     proxy: {
       '/session': {

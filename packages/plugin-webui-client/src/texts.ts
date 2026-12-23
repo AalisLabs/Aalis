@@ -355,6 +355,8 @@ const SOURCE = {
   entryWithCount: '{name}，{count, number} 项需要处理',
   copyCode: '复制代码',
   mermaidFailed: '图没能画出来：{error}',
+  mermaidNotLoaded: '画图的脚本没取到',
+  mermaidUnreadable: '浏览器显示不了画好的图',
   frameTimeout: '页面没有响应',
   frameLeft: '这个页面离开了宿主给它的地址，已停止显示',
   frameFlood: '这个页面发了太多消息，已停止显示',

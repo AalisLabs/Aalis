@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
 import { type Harness, main, renderApp, setupDesktop, setupDialogs } from './harness.js';
+import { serveMermaid } from './mermaid-frame.js';
 import { data, dataPath, JOBS, layoutStore, refOf } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
@@ -15,21 +16,15 @@ vi.mock('../../packages/plugin-webui-client/src/pages/IconByName', () => {
   throw new TypeError('Failed to fetch dynamically imported module: /assets/IconByName-old.js');
 });
 
-const mermaid = vi.hoisted(() => ({
-  /** 还要失败几次 */
-  failures: 0,
-  api: {
+/** 画图的脚本取得到 */
+let served = true;
+serveMermaid(frame => {
+  const mermaid = {
     initialize: () => {},
     parse: async () => true,
-    render: async () => ({ svg: '<svg data-testid="chart"><text>图</text></svg>' }),
-  },
-}));
-vi.mock('../../packages/plugin-webui-client/node_modules/mermaid', () => {
-  if (mermaid.failures > 0) {
-    mermaid.failures -= 1;
-    throw new TypeError('Failed to fetch dynamically imported module: /assets/mermaid-old.js');
-  }
-  return { default: mermaid.api };
+    render: async () => ({ svg: '<svg><text>图</text></svg>' }),
+  };
+  if (served) Object.assign(frame, { mermaid });
 });
 
 let app: Harness | undefined;
@@ -91,11 +86,13 @@ describe('页面图标的对照表取不到', () => {
 });
 
 it('Mermaid 那一块第一次没取到：这张图写明没画出来，下一张图重新加载、照常画出', async () => {
-  mermaid.failures = 1;
+  served = false;
   render(<Markdown text={'```mermaid\ngraph TD; A-->B\n```'} />);
-  await vi.waitFor(() => expect(document.querySelector('.markdown-mermaid-error')).toBeTruthy());
+  expect(await screen.findByText('图没能画出来：画图的脚本没取到')).toBeTruthy();
+  expect(document.querySelector('iframe')).toBeNull();
   cleanup();
 
+  served = true;
   render(<Markdown text={'```mermaid\ngraph TD; C-->D\n```'} />);
-  expect(await screen.findByTestId('chart')).toBeTruthy();
+  expect(await screen.findByRole('img', { name: 'graph TD; C-->D' })).toBeTruthy();
 });

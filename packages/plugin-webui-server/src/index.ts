@@ -434,8 +434,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const expressApp = express();
   // 回应里的文字按全局层的语言渲染：中间件最早挂上，之后的路由与中间件回的 JSON 都经过它
   expressApp.use(localizer.middleware);
-  // 文档级 CSP：脚本只许同源，样式放开内联（Mermaid 的输出带内联样式），图片只认同源与本地生成的；不许被别的页面嵌入。
-  // 每个响应都带上，前端的 HTML、登录页与恢复页都在其中；媒体路由另设更严的沙箱，插件前端的文件另设框架 CSP
+  // 文档级 CSP：脚本只许同源，样式放开内联（Mermaid 画图时带内联样式，画图的框架沿用这份策略），图片只认同源与本地生成的；
+  // 不许被别的页面嵌入。每个响应都带上，前端的 HTML、登录页与恢复页都在其中；媒体路由另设更严的沙箱，插件前端的文件另设框架 CSP
   expressApp.use((_req, res, next) => {
     res.setHeader('Content-Security-Policy', DOCUMENT_CSP);
     next();

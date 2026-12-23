@@ -5,19 +5,21 @@ import { drawMarks } from '../../packages/plugin-session-server/src/marks.js';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import { Markdown } from '../../packages/plugin-webui-client/src/markdown/Markdown.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { stream } from '../helpers/interleave.js';
+import { serveMermaid } from './mermaid-frame.js';
 
 // ════════════════════════════════════════════════════════════
 // Markdown：不渲染原始 HTML；图片只认媒体地址（/api/media 与存储地址），外站图片显示成链接、不发请求；链接只许 http、https、
 // mailto；公式渲染不信任输入；代码块按语法色令牌高亮，剪贴板不可用时没有复制按钮；Mermaid 用严格安全级别；plain 只认段落与列表
 // ════════════════════════════════════════════════════════════
 
-const mermaid = vi.hoisted(() => ({
+const mermaid = {
   initialize: vi.fn(),
   parse: vi.fn(async () => true),
-  render: vi.fn(async () => ({ svg: '<svg data-testid="chart"><text>图</text></svg>' })),
-}));
-vi.mock('../../packages/plugin-webui-client/node_modules/mermaid', () => ({ default: mermaid }));
+  render: vi.fn(async () => ({ svg: '<svg><text>图</text></svg>' })),
+};
+serveMermaid(frame => Object.assign(frame, { mermaid }));
 
 afterEach(() => {
   cleanup();
@@ -161,9 +163,9 @@ describe('Markdown', () => {
     expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy();
   });
 
-  it('Mermaid 用严格安全级别，颜色取自主题令牌，渲染出的图挂进页面；渲染失败时显示原文与原因', async () => {
+  it('Mermaid 用严格安全级别，颜色取自主题令牌，画好的当图片显示；渲染失败时显示原文与原因', async () => {
     show('```mermaid\ngraph TD; A-->B\n```');
-    expect(await screen.findByTestId('chart')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
     const [config] = mermaid.initialize.mock.calls.at(-1) as [Record<string, unknown>];
     expect(config).toMatchObject({ securityLevel: 'strict', theme: 'base' });
     expect(config.themeVariables).toBeTypeOf('object');
@@ -370,7 +372,21 @@ describe('Markdown', () => {
 
     mermaid.parse.mockResolvedValue(true);
     rerender(<Markdown text={'```mermaid\ngraph TD; A-->B\n```'} />);
-    expect(await screen.findByTestId('chart')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: 'graph TD; A-->B' })).toBeTruthy();
+  });
+
+  it.each(['画好了', '画坏了'])('画到一半又接着输出：旧的%s也不换上', async how => {
+    const drawing = deferred<{ svg: string }>();
+    mermaid.render.mockClear();
+    mermaid.render.mockReturnValueOnce(drawing.promise);
+    const { rerender } = render(<Markdown text={'```mermaid\ngraph TD; A-->B\n```'} />);
+    await vi.waitFor(() => expect(mermaid.render).toHaveBeenCalled());
+    rerender(<Markdown text={'```mermaid\ngraph TD; A-->B-->'} streaming />);
+    if (how === '画好了') drawing.resolve({ svg: '<svg></svg>' });
+    else drawing.reject(new Error('旧的'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(/图没能画出来/)).toBeNull();
   });
 });
 
