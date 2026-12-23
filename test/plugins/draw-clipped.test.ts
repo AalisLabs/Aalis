@@ -86,7 +86,7 @@ it('draw_animation：没给时长、又有自动时长没算上的动画时写�
   fake.png = sizedPng(800, 100);
   fake.inexactCount = 2;
   const { warnings } = await draw();
-  expect(warnings).toEqual([expect.stringMatching(/2 个.*duration_seconds/)]);
+  expect(warnings).toEqual([expect.stringMatching(/2 个.*录了 1 秒.*duration_seconds/)]);
   // 给得不对的（0、负数）照没给算
   expect((await draw({ duration_seconds: 0 })).warnings).toEqual(warnings);
   const given = await draw({ duration_seconds: 4 });

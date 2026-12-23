@@ -227,7 +227,7 @@ describe('给的时长正好到没有单次时长的换上那一刻（真浏览�
 });
 
 describe('自动时长没算上的 SMIL 动画（真浏览器）', () => {
-  it('写了 end 的与列了几个开始时刻的另外数出来，不会自己开始的不算', async () => {
+  it('写了 end、max，列了几个开始时刻，或接在 endEvent 后面的另外数出来，不会自己开始的不算', async () => {
     const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
     const animate = (attrs: string) =>
       `<circle r="9"><animate attributeName="cx" from="0" to="90" dur="1s" ${attrs}/></circle>`;
@@ -235,9 +235,11 @@ describe('自动时长没算上的 SMIL 动画（真浏览器）', () => {
       const plan = resolveCanvas(
         `<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">${[
           'repeatCount="indefinite" end="50s"',
+          'repeatCount="indefinite" max="50s"',
           'begin="0s;30s"',
           'begin="click" end="50s"',
-          'begin="0.5s"',
+          'begin="0.5s" id="a"',
+          'begin="a.endEvent"',
         ]
           .map(animate)
           .join('')}</svg>`,
@@ -249,7 +251,23 @@ describe('自动时长没算上的 SMIL 动画（真浏览器）', () => {
         maxDurationMs: 8000,
         maxFrames: 160,
       });
-      expect(drawn).toEqual({ durationMs: 1500, animationCount: 4, inexactCount: 2 });
+      expect(drawn).toEqual({ durationMs: 1500, animationCount: 6, inexactCount: 4 });
+    } finally {
+      await renderer.dispose();
+    }
+  }, 60_000);
+
+  it('接在 endEvent 后面的，给了时长就录得到', async () => {
+    const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
+    try {
+      const source = svg(
+        '<circle r="9"><animate id="a" attributeName="cx" from="0" to="90" dur="1s"/>' +
+          '<animate attributeName="cy" from="0" to="90" begin="a.endEvent" dur="1s"/></circle>',
+      );
+      const plan = resolveCanvas(source, 200, caps);
+      const limits = { fps: 4, maxDurationMs: 8000, maxFrames: 160, durationMs: 2000 };
+      const { frames } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), limits);
+      expect(Buffer.from(frames[6]).equals(Buffer.from(frames[7]))).toBe(false);
     } finally {
       await renderer.dispose();
     }

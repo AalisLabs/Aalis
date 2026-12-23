@@ -311,7 +311,8 @@ function registerDraw(caps: Caps): void {
             width: { type: 'number', description: '画布宽 px（可选，动图建议 ≤600 控制体积）' },
             duration_seconds: {
               type: 'number',
-              description: '动画时长秒（可选；缺省自动探测声明时长，SMIL 写了 end 或几个开始时刻的探测不准，要给）',
+              description:
+                '动画时长秒（可选；缺省自动探测声明时长，SMIL 写了 end、min、max、几个开始时刻或接在 endEvent 后面的探测不准，要给）',
             },
             fps: { type: 'number', description: '帧率（可选，默认 15，上限 25）' },
           },
@@ -373,7 +374,7 @@ function registerDraw(caps: Caps): void {
           );
         if (durationMs === undefined && r.inexactCount > 0)
           warnings.push(
-            `有 ${r.inexactCount} 个 SMIL 动画写了 end 或几个开始时刻，自动时长没算上这些，录下的 ${r.durationMs / 1000} 秒可能短了或长了。要录全请给 duration_seconds。`,
+            `有 ${r.inexactCount} 个 SMIL 动画写了 end、min、max、几个开始时刻，或接在 endEvent 这类事件后面，自动时长没算上这些，录了 ${r.durationMs / 1000} 秒。与动画真正的长短对不上时，给 duration_seconds 重画。`,
           );
         return JSON.stringify({
           ref: uri,

@@ -91,8 +91,18 @@ it.each([
 it.each([
   ['写了 end', [smil('dur="1s" repeatCount="indefinite" end="5s"', 0), smil('end="3s"', 0, 'set')], 2],
   ['列了几个开始时刻', [smil('begin="0s;3s" dur="1s"', 0), smil('begin="0s; b.end" dur="1s"', 0)], 2],
+  ['写了 min、max', [smil('dur="1s" min="5s"', 0), smil('dur="10s" max="2s"', 0)], 2],
+  [
+    '接在别的动画的事件后面，事件发出之前没有开始时刻',
+    ['a.endEvent', 'a.beginEvent+1s', 'a.repeatEvent', 'a.repeat(2)'].map(begin => smil(`begin="${begin}" dur="1s"`)),
+    4,
+  ],
   ['只有一个开始时刻、end 是空的，不算', [smil('begin="1s;" end="" dur="1s"', 1)], 0],
-  ['不会自己开始的（等点击）不算', [smil('begin="click" end="5s" dur="1s"')], 0],
+  [
+    '不会自己开始的（等点击）不算',
+    ['click', 'a.click', ''].map(begin => smil(`begin="${begin}" end="5s" dur="1s"`)),
+    0,
+  ],
 ])('时长没算上的 SMIL 动画另外数出来：%s', (_label, animations, inexactCount) => {
   expect(probe(animations)).toMatchObject({ count: animations.length, inexactCount });
 });
