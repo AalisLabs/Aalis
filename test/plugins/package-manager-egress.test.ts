@@ -33,9 +33,6 @@ async function npmEnvUnder(networkConfig: Record<string, unknown>) {
       calls.push({ cmd, env: opts?.env });
       return { stdout: 'https://registry.example.invalid/\n', stderr: '', code: 0 };
     },
-    readExternalFile: async () => {
-      throw new Error('ENOENT');
-    },
   });
   provideHostPaths(app, '/zz-pm-egress');
   await registerNetwork(app, networkConfig);

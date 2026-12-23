@@ -65,6 +65,7 @@
 |  |  | `plugin-tool-browser` | 判断自带的 Chrome 是否已下载（包资产管理） |
 |  |  | `plugin-memory-sqlite/src/index.ts` | `statSync` 取数据库文件的设备号与 inode，判断两个实例是否打开了同一个库 |
 |  |  | `plugin-memory-files/src/index.ts` | `open` / `readFile` / `writeFile` / `rename` / `readdir` / `rm` / `mkdir` / `stat` / `truncate` 读写记忆的消息与元数据文件：新消息与归档追加在文件末尾，消息按位置读要的几行，按 inode、大小与修改时间核文件变了没有，改动先写临时文件再换上，存储服务没有这些 |
+|  |  | `plugin-package-manager/src/index.ts` | `readFile` / `writeFile` / `copyFile` / `stat` / `realpath` / `readlink` / `chmod` / `link` / `rename` / `rm` / `access` 在宿主的安装集里做目录锁（进程退出时用同步的 `readFileSync` / `rmSync` 删）、`package.json` 与锁文件的快照和还原、复制更新预检的副本，Windows 上另外找 npm 的入口脚本：这些路径不在存储根里，存储服务没有硬链接与权限位 |
 |  |  | `plugin-session-server/src/approvals.ts` | `appendFile` / `mkdir` 追加审批审计：只追加的记录，存储服务没有追加写 |
 |  |  | `plugin-session-server/src/dirs.ts` | `realpath` / `readdir` 列本机文件夹给界面逐层选工作区的目录：要列的是本机任意文件夹，不在存储根里 |
 |  |  | `plugin-usage-stats/src/index.ts` | `appendFile` / `mkdir` / `createReadStream` 追加与按行读回用量账本：只追加的记录，存储服务没有追加写与按行读 |
@@ -155,6 +156,11 @@
 
 - **`plugin-memory-sqlite/src/index.ts`** — `node:fs`（`statSync`）+ `node:sqlite`（`DatabaseSync`）
   数据库用 Node 自带的 `node:sqlite`，经 `process.getBuiltinModule` 取得：插件源码也在 vitest 里加载，而 vitest 解析不了静态的 `import 'node:sqlite'`。`node:sqlite` 不在受限清单里，不需要 lint 例外。它直接打开 `resolveLocalPath` 给出的本地文件，取这个文件的身份与开库属于同一层。开库后用 `statSync` 取设备号与 inode，按文件身份判断两个实例是否打开了同一个库：大小写不敏感的卷上只差大小写的两个路径、指向同一文件的硬链接，按路径字符串比较都认不出来。没有为此给 `StorageService` 增加文件身份字段，因为目前只有这一个消费者。这个文件不在 `overrides[1]` 里整条关掉 `noRestrictedImports`：`biome.json` 为它单独写了一段 override，`node:fs` 用 `allowImportNames` 只放行 `statSync`，其余受限的 `node:*` 照常报错。biome 的 override 会整体替换规则选项，这段 override 因此重抄了 `overrides[0]` 的全部路径，改 `overrides[0]` 时要一并改它。
+
+### 包管理
+
+- **`plugin-package-manager/src/index.ts`** — `node:fs`（`readFileSync` / `rmSync`）+ `node:fs/promises`（`readFile` / `writeFile` / `copyFile` / `stat` / `realpath` / `readlink` / `chmod` / `link` / `rename` / `rm` / `access`）
+  插件市场装、卸、更新时在宿主的安装集（`host-paths` 的 `app`）里做的文件操作。目录锁先独占写一个候选文件，再用硬链接独占发布，锁里记着本进程的 pid 命名空间（`/proc/self/ns/pid` 指向的名字）；宿主受理重启后锁留到进程退出，`exit` 事件里只跑得了同步的函数，所以那时用 `readFileSync`、`rmSync` 核对并删掉它；`package.json` 与锁文件的快照保留原始字节、权限位与符号链接指向的真实路径，还原时先写同目录的临时文件再改名换上；更新预检把这几份文件复制进临时目录。Windows 上另外在 Node 所在的目录与 `PATH` 里找 npm 的入口脚本。安装集不在任何存储根里，`StorageService` 也没有硬链接与权限位。npm 本身仍经 `ProcessService.execFile` 启动。只在这个文件里，用行内的 `biome-ignore` 写明理由，不整包放开。
 
 ### 会话服务
 

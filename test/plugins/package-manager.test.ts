@@ -8,11 +8,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import * as nodeFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -40,6 +43,7 @@ import packageManagerPlugin, {
   findUnmetPeers,
   hasWorkspaceProtocol,
   nonMarketKind,
+  npmCommand,
   type PackageManagerDeps,
   stripVersion,
   validatePackageSpec,
@@ -50,7 +54,7 @@ import { isTextRef, resolveText, type TextRef, toSource } from '../../packages/s
 import { hostedApp, NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { fileBytes, isMarketTempCommand, isStat, marketFileCommand } from '../fixtures/package-manager.js';
+import { diskFiles, type FileTable, fsError, memoryFs, type ProjectFs } from '../fixtures/package-manager.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -62,7 +66,7 @@ type ExecResult = Awaited<ReturnType<ProcessService['execFile']>>;
 // ════════════════════════════════════════════════════════════
 // package-manager — install/uninstall 集成测试（mock process 服务）
 //
-// 通过 process 服务的替身操作安装目录。
+// npm 是 process 服务的替身；安装目录多数用例放在内存里，生产接线与要看真文件的用例放在临时目录里。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = '/abs';
@@ -111,15 +115,27 @@ function usePlugins(deps: PackageManagerDeps, plugins: Snap[], host: readonly st
 
 type Reinstall = 'fail' | 'noop';
 
-function testFile(files: ReadonlyMap<string, string>, path: string) {
-  if (files.has(path)) return;
-  throw Object.assign(new Error('test: 不存在'), { result: { stdout: '', stderr: '', code: 1, signal: null } });
-}
-
 interface Harness {
   deps: PackageManagerDeps;
   files: Map<string, string>;
+  /** 起过的 npm（读开机标识的 sysctl 不记） */
   execCalls: Array<{ cmd: string; args: string[]; env?: Record<string, string | undefined> }>;
+  /** 会改文件的几步与起过的 npm，按先后一行一条：`函数名 路径…`；目录锁的几步不记 */
+  steps: string[];
+}
+
+/** 会改文件的几个函数先经 before 再照 fs 做：before 记下或拦下它（抛错即这一步失败），shown 是参数里的路径，chmod 另有权限位 */
+function tapWrites(fs: ProjectFs, before: (name: string, shown: string[]) => void): ProjectFs {
+  const tapped: Record<string, unknown> = { ...fs };
+  for (const name of ['chmod', 'copyFile', 'link', 'rename', 'rm', 'writeFile'] as const) {
+    const real = fs[name] as (...args: unknown[]) => Promise<unknown>;
+    tapped[name] = async (...args: unknown[]) => {
+      if (name === 'chmod') before(name, [args[0] as string, (args[1] as number).toString(8)]);
+      else before(name, args.slice(0, ['copyFile', 'link', 'rename'].includes(name) ? 2 : 1) as string[]);
+      return real(...args);
+    };
+  }
+  return tapped as unknown as ProjectFs;
 }
 
 /**
@@ -131,9 +147,9 @@ function makeHarness(
   opts: {
     /** `npm view <spec> keywords --json` 的原样输出（装前类型闸读它）；缺省为插件关键词。 */
     viewOut?: string;
-    /** 临时文件与目录锁命令、test 和 npm view 由替身优先处理，其余命令按名称匹配。 */
+    /** 让这一步失败：`npm`（装前查类型的 npm view 除外），或会改文件的函数名（目录锁的几步除外）。 */
     failOn?: string;
-    /** failOn 命中时的 stderr；缺省为「<cmd> 模拟失败」。 */
+    /** failOn 是 npm 时的 stderr；缺省为「npm 模拟失败」。 */
     failStderr?: string;
     reinstall?: Reinstall;
     /** `npm view` 失败时的 stderr（装前类型闸连不上源）；不给则照 viewOut 应答。 */
@@ -150,24 +166,19 @@ function makeHarness(
   } = {},
 ): Harness {
   const execCalls: Harness['execCalls'] = [];
+  const steps: Harness['steps'] = [];
   const files = new Map([
     ...Object.entries(opts.json ?? {}).map(([key, value]) => [key, JSON.stringify(value)] as const),
     ...Object.entries(opts.text ?? {}),
   ]);
   const proc = {
-    readExternalFile: async (path: string) => fileBytes(files.get(path)),
     // 预检在副本目录里跑，避免 --dry-run 污染 live tree 的 hidden lockfile
     makeTempDir: vi.fn(async () => ({ path: '/tmp/fake-preflight', cleanup: async () => {} })),
     execFile: vi.fn(
-      async (
-        cmd: string,
-        args: readonly string[],
-        o?: { env?: Record<string, string>; input?: string | Uint8Array },
-      ): Promise<ExecResult> => {
-        if (isMarketTempCommand(cmd, args))
-          return { stdout: marketFileCommand(files, cmd, args, o?.input), stderr: '', code: 0, signal: null };
+      async (cmd: string, args: readonly string[], o?: { env?: Record<string, string> }): Promise<ExecResult> => {
+        if (cmd === '/usr/sbin/sysctl') return { stdout: '', stderr: '', code: 0, signal: null };
         execCalls.push({ cmd, args: [...args], env: o?.env });
-        if (cmd === 'test') testFile(files, args[1]);
+        steps.push([cmd, ...args].join(' '));
         if (cmd === 'npm' && args[0] === 'view') {
           if (opts.failView !== undefined) {
             const err = new Error('npm view 失败') as Error & { result?: ExecResult };
@@ -208,6 +219,13 @@ function makeHarness(
 
   const loaded = (name: string) => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name);
   const deps: PackageManagerDeps = {
+    fs: tapWrites(memoryFs(files), (name, shown) => {
+      if (shown[0].includes('.aalis-package-manager.lock')) return;
+      steps.push([name, ...shown].join(' '));
+      if (name === opts.failOn) throw new Error(`${name} 失败`);
+    }),
+    platform: process.platform,
+    execPath: process.execPath,
     proc,
     log: {
       info: () => {},
@@ -219,7 +237,6 @@ function makeHarness(
     signal: new AbortController().signal,
     npmEnv: () => ({ ZZ_NPM_ENV: 'from-network' }),
     projectRoot: () => ROOT,
-    readText: async abs => files.get(abs),
     rescanPlugins: async () => opts.rescan ?? ['@scope/foo'],
     definition: () => undefined,
     // 默认认为目标已就位（多数用例走成功路径）；需要测失败态的用例显式传 registered: []
@@ -236,8 +253,9 @@ function makeHarness(
     restartApp: vi.fn(r => {
       opts.restarts?.push(r);
     }),
+    removeAtExit: vi.fn(),
   };
-  return { deps, files, execCalls };
+  return { deps, files, execCalls, steps };
 }
 
 it('给已在运行的插件安装：只能重装运行中的那一版（激活时记下的，主实例与具名实例共用）；别的版本与不写版本的在动盘之前拒绝，写明换版本在市场里更新', async () => {
@@ -806,6 +824,9 @@ const NETWORK_DOWN = [
 const NETWORK_FIX = '检查网络与代理后重试；默认源不通时在终端执行 npm config set registry <源地址> 换一个源';
 const NETWORK_REASON = `连不上 npm 源（ENOTFOUND）：${NETWORK_FIX}`;
 
+const LOCKED_REASON =
+  '换不了（EBUSY）：它正被占用，或者运行本应用的用户没有权限改。Windows 上多半是本应用自己加载着它：先停下本应用，打开终端，在安装目录里用 npm 装或卸，再启动；还不行就看杀毒软件或别的程序是不是占着它';
+
 describe('npm 失败的回执：写认出的原因与修法，整段输出进日志', () => {
   const rootPkg = `${ROOT}/package.json`;
 
@@ -814,6 +835,17 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     [
       'npm error code EACCES\nnpm error syscall mkdir\nnpm error path /abs/node_modules/foo',
       '没有写入权限（EACCES）：把项目目录与 npm 的缓存目录（npm config get cache 查看）改回运行本应用的用户所有后重试，不要用 sudo',
+    ],
+    [
+      // Windows 上要换的 .node 文件正被运行中的实例加载着；npm 在这几行之后还会建议以管理员身份重试
+      'npm error code EPERM\nnpm error syscall unlink\nnpm error path C:\\a b\\node_modules\\puppeteer\nnpm error If you believe this might be a permissions issue',
+      `C:\\a b\\node_modules\\puppeteer ${LOCKED_REASON.replace('EBUSY', 'EPERM')}`,
+    ],
+    ['npm error code EBUSY\nnpm error syscall rename', `安装目录里有一个文件 ${LOCKED_REASON}`],
+    [
+      // 没装成、收尾时删不掉临时目录的告警里也有 EPERM，原因不在它
+      'npm error code E404\nnpm warn cleanup [Error: EPERM: operation not permitted, rmdir]',
+      '源上没有这个包或这个版本（E404）：核对包名与版本；用的是镜像源时它可能还没同步，稍后重试',
     ],
     [
       'npm error code EBADPLATFORM\nnpm error notsup Unsupported platform for @lancedb/lancedb-darwin-x64@0.27.1: wanted {"os":"darwin","cpu":"x64"}',
@@ -834,6 +866,10 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     [
       'npm error path /abs/node_modules/zz-native-addon\nnpm error command failed\nnpm error gyp ERR! stack Error: not found: make',
       '原生模块 zz-native-addon 编译失败：本机缺 C/C++ 编译工具。macOS 执行 xcode-select --install；Linux 装 build-essential 与 python3；Windows 装 Visual Studio 的「使用 C++ 的桌面开发」，装好后重试',
+    ],
+    [
+      'npm error path C:\\Users\\First Last\\aalis\\node_modules\\@scope\\native\nnpm error command failed\nnpm error gyp ERR! find VS',
+      '原生模块 @scope/native 编译失败：本机缺 C/C++ 编译工具。macOS 执行 xcode-select --install；Linux 装 build-essential 与 python3；Windows 装 Visual Studio 的「使用 C++ 的桌面开发」，装好后重试',
     ],
     [
       'npm error command failed\nnpm error gyp ERR! stack Error: not found: make',
@@ -988,7 +1024,10 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
       return execFile(cmd, args, o);
     }) as never;
     const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.0.1' }]);
-    expect(toSource(r)).toEqual({ ok: false, message: `安装失败（工程未重启，可重试）：${NETWORK_REASON}` });
+    expect(toSource(r)).toEqual({
+      ok: false,
+      message: `安装失败（工程未重启，按原因处理后可以重试）：${NETWORK_REASON}`,
+    });
     expect(h.deps.restartApp).not.toHaveBeenCalled();
   });
 
@@ -1002,7 +1041,7 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
       'update 的安装',
       '--save',
       10,
-      '安装失败（工程未重启，可重试）：',
+      '安装失败（工程未重启，按原因处理后可以重试）：',
       pm => pm.update([{ name: 'foo', version: '1.0.1' }]),
     ],
   ])('%s：npm 到了时限还没做完 → 回执写等了几分钟、已停下与连不上源的修法，不拿它的告警当原因；退出码与信号进日志', async (_where, arg, minutes, prefix, run) => {
@@ -1152,15 +1191,18 @@ describe('update — 流程', () => {
       ...extra,
     });
 
-  it('预检检查文件时发生 I/O 错误则停止，不在副本上继续解析', async () => {
+  it.each([
+    ['锁文件报 I/O 错误', lockPath, 'EIO'],
+    ['package.json 没了', rootPkgPath, 'ENOENT'],
+  ])('预检复制文件出错（%s）：停止，不在副本上继续解析', async (_, path, code) => {
     const { deps, execCalls } = okHarness();
-    const execute = deps.proc.execFile;
-    deps.proc.execFile = async (cmd, args, opts) => {
-      if (cmd === 'test') throw new Error('EIO');
-      return execute(cmd, args, opts);
+    const { copyFile } = deps.fs;
+    deps.fs.copyFile = async (from, to) => {
+      if (from === path) throw fsError(code);
+      await copyFile(from, to);
     };
     const result = await createPackageManager(deps).update([{ name: '@aalis/core', version: '0.9.1' }]);
-    expect(toSource(result.message)).toContain('EIO');
+    expect(toSource(result.message)).toContain(code);
     expect(execCalls.some(c => c.cmd === 'npm')).toBe(false);
   });
 
@@ -1181,15 +1223,10 @@ describe('update — 流程', () => {
     expect(npm[0].args).toContain('--dry-run'); // 先预检
     expect(npm[1].args).toContain('--save');
     expect(npm[1].args).not.toContain('--dry-run'); // 再真装
-    expect(
-      h.execCalls
-        .slice(0, h.execCalls.indexOf(npm[0]))
-        .filter(c => c.cmd === 'cp')
-        .map(c => c.args),
-    ).toEqual([
-      [rootPkgPath, '/tmp/fake-preflight/package.json'],
-      [lockPath, '/tmp/fake-preflight/package-lock.json'],
-      [shrinkwrap, '/tmp/fake-preflight/npm-shrinkwrap.json'],
+    expect(h.steps.slice(0, h.steps.indexOf(['npm', ...npm[0].args].join(' ')))).toEqual([
+      `copyFile ${rootPkgPath} /tmp/fake-preflight/package.json`,
+      `copyFile ${lockPath} /tmp/fake-preflight/package-lock.json`,
+      `copyFile ${shrinkwrap} /tmp/fake-preflight/npm-shrinkwrap.json`,
     ]);
     // --strict-peer-deps 已删：实测在副本里带不带都 exit 0，留着只会让人误以为有额外保障
     for (const call of npm) expect(call.args).not.toContain('--strict-peer-deps');
@@ -1240,7 +1277,9 @@ describe('update — 流程', () => {
     });
     const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.1.0' }]);
     expect(r.ok).toBe(true);
-    expect(h.execCalls.filter(c => c.cmd === 'cp').map(c => c.args[0])).toEqual([rootPkgPath]);
+    expect([...h.files.keys()].filter(path => path.startsWith('/tmp/fake-preflight/'))).toEqual([
+      '/tmp/fake-preflight/package.json',
+    ]);
     const lock = restarts[0].restore.find(f => f.path === lockPath);
     // 留着这个 npm 新建的 lockfile 会让 postRestore 判定 up-to-date，把回滚变成谎话
     expect(lock?.deleteIfEmpty).toBe(true);
@@ -1299,10 +1338,20 @@ describe('update — 流程', () => {
 
   describe('只换了点名的、经插件来源加载的插件包时原地重载，不重启', () => {
     const PLUGIN = '@zz/plugin-x';
+    /** 已装的树（npm 的隐藏锁）每次现取自 tree，undefined 为读不到 */
+    const readTreeFrom = (h: Harness, tree: () => string | undefined) => {
+      const { readFile } = h.deps.fs;
+      h.deps.fs.readFile = (async (path: string) => {
+        if (path !== `${ROOT}/node_modules/.package-lock.json`) return readFile(path);
+        const text = tree();
+        if (text === undefined) throw fsError('ENOENT', path);
+        return Buffer.from(text);
+      }) as typeof readFile;
+    };
     /**
      * 更新 PLUGIN 1.0.0 → 1.1.0。已装的树（node_modules/.package-lock.json）在真装（不带 --dry-run 的 npm install）之前是
      * before、之后是 after，undefined 为读不到；reload 是插件来源这一次重载的结果，loadFailure 是它记下的导入没成的原因。
-     * failOn 照 makeHarness 让这个命令失败，reinstall 指定回滚安装的异常结果
+     * failOn 照 makeHarness 让这一步失败，reinstall 指定回滚安装的异常结果
      */
     const run = async (
       opts: {
@@ -1341,9 +1390,7 @@ describe('update — 流程', () => {
             ]),
           ),
         });
-      const read = h.deps.readText;
-      h.deps.readText = async abs =>
-        abs === `${ROOT}/node_modules/.package-lock.json` ? treeOf(installed() ? after : before) : read(abs);
+      readTreeFrom(h, () => treeOf(installed() ? after : before));
       let definition = {};
       h.deps.definition = () => definition;
       h.deps.reloadPlugin = vi.fn(async () => {
@@ -1357,21 +1404,19 @@ describe('update — 流程', () => {
       const r = await manager.update([{ name: PLUGIN, version: '1.1.0' }]);
       return { r, h, manager, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
     };
-    /** 真装（不带 --dry-run 的第一次 npm install）之后发出的命令 */
+    /** 真装（不带 --dry-run 的第一次 npm install）之后做的几步 */
     const afterInstall = (h: Harness) =>
-      h.execCalls
-        .slice(
-          h.execCalls.findIndex(c => c.cmd === 'npm' && c.args[0] === 'install' && !c.args.includes('--dry-run')) + 1,
-        )
-        .map(c => [c.cmd, ...c.args].join(' ').replace(/(\.aalis-restore)\.[\da-f-]+/g, '$1'));
-    const restoreCommands = [
-      `tee ${rootPkgPath}.aalis-restore`,
-      `chmod 644 ${rootPkgPath}.aalis-restore`,
-      `mv -f ${rootPkgPath}.aalis-restore ${rootPkgPath}`,
-      `tee ${lockPath}.aalis-restore`,
-      `chmod 644 ${lockPath}.aalis-restore`,
-      `mv -f ${lockPath}.aalis-restore ${lockPath}`,
-      `rm -f ${shrinkwrap}`,
+      h.steps
+        .slice(h.steps.findIndex(step => step.startsWith('npm install') && !step.includes('--dry-run')) + 1)
+        .map(step => step.replace(/(\.aalis-restore)\.[\da-f-]+/g, '$1'));
+    const restoreSteps = [
+      `writeFile ${rootPkgPath}.aalis-restore`,
+      `chmod ${rootPkgPath}.aalis-restore 644`,
+      `rename ${rootPkgPath}.aalis-restore ${rootPkgPath}`,
+      `writeFile ${lockPath}.aalis-restore`,
+      `chmod ${lockPath}.aalis-restore 644`,
+      `rename ${lockPath}.aalis-restore ${lockPath}`,
+      `rm ${shrinkwrap}`,
     ];
 
     it('只更新经插件来源加载的目标时原地重载，之后运行中的按换上的版本算：盘上再换了版也只放行重装它', async () => {
@@ -1587,14 +1632,11 @@ describe('update — 流程', () => {
         message: `${PLUGIN} 的新版没有加载上（SyntaxError: Unexpected token），已装回更新前的版本，这次没有更新任何包`,
       });
       // 先把两份文件还原到更新前，再钉回旧版装一遍：与重启时交给宿主的回滚凭据同一份
-      expect(afterInstall(h)).toEqual([
-        ...restoreCommands,
-        `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund`,
-      ]);
+      expect(afterInstall(h)).toEqual([...restoreSteps, `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund`]);
     });
 
     it('装回时文件没还原成：不跑钉回旧版的安装、不重启，回执写哪份没还原与之后怎样装回', async () => {
-      const { r, h, restarted } = await run({ reload: false, loadFailure: 'boom', failOn: 'mv' });
+      const { r, h, restarted } = await run({ reload: false, loadFailure: 'boom', failOn: 'rename' });
       expect(restarted).not.toHaveBeenCalled();
       expect(afterInstall(h).some(c => c.startsWith('npm'))).toBe(false);
       expect(toSource(r)).toEqual({
@@ -1602,7 +1644,7 @@ describe('update — 流程', () => {
         restarting: false,
         message:
           `${PLUGIN} 的新版没有加载上（boom），装回更新前的版本没做完：这些文件没能还原，需要手动恢复：` +
-          `${rootPkgPath}（mv 失败）、${lockPath}（mv 失败）；恢复之后在安装目录执行 ` +
+          `${rootPkgPath}（rename 失败）、${lockPath}（rename 失败）；恢复之后在安装目录执行 ` +
           `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund 装回旧版`,
       });
     });
@@ -1637,13 +1679,7 @@ describe('update — 流程', () => {
           JSON.stringify({
             packages: { [`node_modules/${PLUGIN}`]: { version: a }, [`node_modules/${OTHER}`]: { version: b } },
           });
-        const read = h.deps.readText;
-        h.deps.readText = async abs =>
-          abs === `${ROOT}/node_modules/.package-lock.json`
-            ? installed()
-              ? tree('1.1.0', '2.1.0')
-              : tree('1.0.0', '2.0.0')
-            : read(abs);
+        readTreeFrom(h, () => (installed() ? tree('1.1.0', '2.1.0') : tree('1.0.0', '2.0.0')));
         h.deps.reloadPlugin = vi.fn(async name => name === PLUGIN);
         h.deps.loadFailure = name => (name === OTHER ? 'boom' : undefined);
         if (restartApp) h.deps.restartApp = vi.fn(restartApp);
@@ -1659,7 +1695,7 @@ describe('update — 流程', () => {
         const { r, h, pm } = await both();
         expect(h.deps.reloadPlugin).toHaveBeenCalledTimes(2);
         expect(afterInstall(h)).toEqual([
-          ...restoreCommands,
+          ...restoreSteps,
           `npm install ${PLUGIN}@1.0.0 ${OTHER}@2.0.0 --no-save --no-audit --no-fund`,
         ]);
         expect(vi.mocked(h.deps.restartApp).mock.calls).toEqual([[]]);
@@ -1673,7 +1709,7 @@ describe('update — 流程', () => {
       });
 
       it('装回没做完：不重启，回执另写已换上新代码的要在装回之后重启才换回', async () => {
-        const { r, h } = await both(undefined, 'mv');
+        const { r, h } = await both(undefined, 'rename');
         expect(h.deps.restartApp).not.toHaveBeenCalled();
         expect(toSource(r)).toMatchObject({ ok: false, restarting: false });
         expect(toSource(r.message)).toMatch(
@@ -1824,8 +1860,8 @@ describe('uninstall', () => {
     expect(npm[0].args[0]).toBe('uninstall');
     expect(npm[0].args).toContain('@scope/foo');
     expect(
-      h.execCalls.filter(call => call.cmd === 'rm'),
-      '不再 rm -rf 任何目录——那条路径能删掉用户自己的源码',
+      h.steps.filter(step => step.startsWith('rm ')),
+      '不删任何目录——那条路径能删掉用户自己的源码',
     ).toHaveLength(0);
     expect(h.deps.unloadPlugin).toHaveBeenCalledWith('@scope/foo');
     // 与在终端里 npm uninstall 一致：配置段与密钥留着，只清停用标记
@@ -2140,26 +2176,17 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
     // package-manager 自己按真实形态装载，它 provide 出来的 contextId 就是包名。
     // **不能**另注册一个同名桩——那会占住解析结果，拿不到真服务。
     // 闸的顺序是「先读 package.json 判类型、再查撤销通道」，所以得让这几个包可解析——
-    // 注入一个只回 package.json 的假 process 服务（它们在真实部署里本就装着）。
-    const CHANNEL_PKGS: Record<string, string> = {
-      '@aalis/plugin-webui-client': JSON.stringify({ keywords: ['aalis', 'aalis-interface'] }),
-      '@aalis/plugin-webui-server': JSON.stringify({ keywords: ['aalis', 'aalis-plugin'] }),
-      '@aalis/plugin-package-manager': JSON.stringify({ keywords: ['aalis', 'aalis-plugin'] }),
-    };
-    app.bind({ provide }).provide.use(defineService<object>('process'), {
-      readExternalFile: async (abs: string) => {
-        const hit = Object.keys(CHANNEL_PKGS).find(n => abs.includes(n));
-        if (!hit) throw new Error('ENOENT');
-        return new TextEncoder().encode(CHANNEL_PKGS[hit]);
-      },
-      execFile: async (cmd: string, args: string[]) => ({
-        stdout: cmd === 'mktemp' ? args[0] : '',
-        stderr: '',
-        code: 0,
-      }),
-    });
-    // 安装集只用来拼路径，读写都走上面的假 process 服务
-    return { app, svc: await activateMarket(app, '/fake-app') };
+    // 安装集里放上它们的 package.json（它们在真实部署里本就装着）。
+    const root = installDir();
+    for (const [name, keyword] of [
+      ['@aalis/plugin-webui-client', 'aalis-interface'],
+      ['@aalis/plugin-webui-server', 'aalis-plugin'],
+      ['@aalis/plugin-package-manager', 'aalis-plugin'],
+    ]) {
+      diskFiles.set(`${root}/node_modules/${name}/package.json`, JSON.stringify({ keywords: ['aalis', keyword] }));
+    }
+    app.bind({ provide }).provide.use(defineService<object>('process'), diskProcess(root));
+    return { app, svc: await activateMarket(app, root) };
   }
 
   it('卸载三个撤销通道之一 → 被闸拦下（scoped 包名不得被切分）', async () => {
@@ -2193,16 +2220,20 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
 // 经 App 装载市场，核对插件就位状态与卸载时撤掉的全部实例。
 // ════════════════════════════════════════════════════════════
 
-async function singlePackage(app: App, root: string, name: string, meta: { keywords?: string[]; version?: string }) {
-  const host = app.bind({ provide });
-  host.provide.use(
-    defineService<object>('process'),
-    mockProcess({
-      [`${root}/package.json`]: JSON.stringify({ dependencies: { [name]: '^1.0.0' } }),
-      [`${root}/node_modules/${name}/package.json`]: JSON.stringify({ name, ...meta }),
-    }),
-  );
-  return activateMarket(app, root);
+/** 新建的安装目录（真实路径：回滚凭据里记的是它）；用例做完删掉 */
+function installDir(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-pm-install-')));
+  installDirs.push(root);
+  return root;
+}
+
+/** 只装着 name 这一个包的安装目录，并装载市场 */
+async function singlePackage(app: App, name: string, meta: { keywords?: string[]; version?: string }) {
+  const root = installDir();
+  diskFiles.set(`${root}/package.json`, JSON.stringify({ dependencies: { [name]: '^1.0.0' } }));
+  diskFiles.set(`${root}/node_modules/${name}/package.json`, JSON.stringify({ name, ...meta }));
+  app.bind({ provide }).provide.use(defineService<object>('process'), diskProcess(root));
+  return { root, svc: await activateMarket(app, root) };
 }
 
 async function activateMarket(app: App, root: string, setup?: (app: App) => void) {
@@ -2233,29 +2264,41 @@ function writePlugin(proj: string, dependencies: Record<string, string>, pkg: st
 }
 
 const productionApps: App[] = [];
+const installDirs: string[] = [];
 afterEach(async () => {
   for (const app of productionApps.splice(0)) await app.stop().catch(() => {});
+  for (const dir of installDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/** 在 proj 这个真目录里装卸的 npm 替身：装写明版本的包时把它的包清单改成这一版，卸时从根依赖里去掉；读开机标识的 sysctl 照跑 */
 function diskProcess(proj: string, npmCalls?: string[][]) {
   return {
-    readExternalFile: async (abs: string) => readFileSync(abs),
-    execFile: async (cmd: string, args: readonly string[], opts?: { input?: Uint8Array | string }) => {
-      if (cmd !== 'npm')
-        return {
-          stdout: execFileSync(cmd, args, { cwd: proj, input: opts?.input, encoding: 'utf8' }),
-          stderr: '',
-          code: 0,
-        };
+    execFile: async (cmd: string, args: readonly string[]) => {
+      if (cmd !== 'npm') return { stdout: execFileSync(cmd, args, { encoding: 'utf8' }), stderr: '', code: 0 };
       npmCalls?.push([...args]);
-      if (args[0] === 'uninstall') {
-        const path = join(proj, 'package.json');
-        const pkg = JSON.parse(readFileSync(path, 'utf8'));
-        delete pkg.dependencies[args[1]];
-        writeFileSync(path, JSON.stringify(pkg));
+      const edit = (
+        path: string,
+        change: (json: { version?: string; dependencies: Record<string, string> }) => void,
+      ) => {
+        const json = JSON.parse(readFileSync(path, 'utf8'));
+        change(json);
+        writeFileSync(path, JSON.stringify(json));
+      };
+      if (args[0] === 'install' && !args.includes('--dry-run')) {
+        const name = stripVersion(args[1]);
+        const version = args[1].slice(name.length + 1);
+        if (version)
+          edit(join(proj, 'node_modules', name, 'package.json'), json => {
+            json.version = version;
+          });
       }
+      if (args[0] === 'uninstall')
+        edit(join(proj, 'package.json'), json => {
+          delete json.dependencies[args[1]];
+        });
       return { stdout: args[0] === 'view' ? '["aalis-plugin"]' : '', stderr: '', code: 0 };
     },
+    makeTempDir: async () => ({ path: installDir(), cleanup: async () => undefined }),
   };
 }
 
@@ -2272,29 +2315,6 @@ function provideLoadedSource(app: App, declared: Record<string, string[]> = {}) 
   });
 }
 
-function mockProcess(files: Record<string, string>) {
-  return {
-    readExternalFile: async (abs: string) => {
-      return fileBytes(files[abs]);
-    },
-    execFile: async (cmd: string, args: readonly string[]) => {
-      if (cmd === 'npm' && args[0] === 'install' && !args.includes('--dry-run')) {
-        const name = stripVersion(args[1]);
-        const path = Object.keys(files).find(key => key.endsWith(`/node_modules/${name}/package.json`))!;
-        files[path] = JSON.stringify({ ...JSON.parse(files[path]), version: args[1].slice(name.length + 1) });
-      }
-      if (cmd === 'npm' && args[0] === 'uninstall') {
-        const root = Object.keys(files).find(key => key.endsWith('/package.json') && !key.includes('/node_modules/'))!;
-        const pkg = JSON.parse(files[root]);
-        delete pkg.dependencies[args[1]];
-        files[root] = JSON.stringify(pkg);
-      }
-      return { stdout: marketFileCommand(undefined, cmd, args), stderr: '', code: 0 };
-    },
-    makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
-  };
-}
-
 describe('生产接线：装卸按插件名（即包名），卸载清理全部实例', () => {
   /**
    * 被卸的包有三个实例（主与两个后缀）：主实例的配置段引用一个只有它用的密钥，后缀 one 引用一个别的插件也在用的，
@@ -2302,7 +2322,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
    */
   async function bootReuser({ failConfigSave = false, disabled = true } = {}) {
     const TARGET = 'audit-pm-reuser';
-    const PAGE = '/abs-pm-reuser';
     const tag = defineService<{ id: string }>('audit-pm-tag');
     const savedSecrets: Record<string, unknown>[] = [];
     const { app, store } = hostedApp(
@@ -2343,7 +2362,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await pluginsSettled(app);
     provideLoadedSource(app);
 
-    const svc = await singlePackage(app, PAGE, TARGET, { keywords: ['aalis', 'aalis-plugin'] });
+    const { svc } = await singlePackage(app, TARGET, { keywords: ['aalis', 'aalis-plugin'] });
     expect(app.plugins.getPlugin('@aalis/plugin-package-manager')?.state).toBe('active');
     expect(app.plugins.getStatus().filter(p => p.name === TARGET)).toHaveLength(3);
     const instances = () =>
@@ -2402,7 +2421,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
   it('服务依赖者闸读运行时注册表：卸掉唯一提供者被拒，提供者保持运行', async () => {
     const PROVIDER = 'audit-pm-provider';
     const CONSUMER = 'audit-pm-consumer';
-    const PAGE = '/abs-pm-dependents';
     const dep = defineService<object>('audit-pm-dep');
     const { app } = hostedApp();
     productionApps.push(app);
@@ -2421,7 +2439,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await pluginsSettled(app);
     provideLoadedSource(app);
 
-    const svc = await singlePackage(app, PAGE, PROVIDER, { keywords: ['aalis', 'aalis-plugin'] });
+    const { svc } = await singlePackage(app, PROVIDER, { keywords: ['aalis', 'aalis-plugin'] });
 
     expect(svc.serviceDependents(PROVIDER)).toEqual([CONSUMER]);
     const r = await svc.uninstall(PROVIDER);
@@ -2434,7 +2452,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const UPSTREAM = 'audit-pm-slow-upstream';
     const PROVIDER = 'audit-pm-waiting-provider';
     const CONSUMER = 'audit-pm-waiting-consumer';
-    const PAGE = '/abs-pm-waiting';
     const upstream = defineService<object>('audit-pm-upstream');
     const dep = defineService<object>('audit-pm-waiting-dep');
     const entered = deferred<void>();
@@ -2453,7 +2470,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
     await app.plugins.register(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
     provideLoadedSource(app, { [PROVIDER]: [dep.name], [UPSTREAM]: [upstream.name] });
-    const svc = await singlePackage(app, PAGE, PROVIDER, { keywords: ['aalis', 'aalis-plugin'] });
+    const { svc } = await singlePackage(app, PROVIDER, { keywords: ['aalis', 'aalis-plugin'] });
 
     // 上游的激活停在闸上，放行之后才提供服务
     const registering = app.plugins.register(
@@ -2605,36 +2622,23 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
   it.each([true, false])('宿主没有配置文档时卸载回执说明配置与密钥未处理，要求删除 %s', async removeConfig => {
     const app = new App({ logger: silentLogger() });
     productionApps.push(app);
-    const svc = await singlePackage(app, ROOT, 'foo', { keywords: ['aalis-plugin'] });
+    const { svc } = await singlePackage(app, 'foo', { keywords: ['aalis-plugin'] });
     const result = await svc.uninstall('foo', { removeConfig });
     expect(toSource(result)).toEqual({ ok: true, message: '插件 foo 已卸载。没有配置文档服务，未处理配置与密钥。' });
   });
 
-  it('PATH 里排前面的 stat 是 GNU 的（不认 BSD 的 -f）时，快照照常取到权限，装包照常进行', async () => {
+  it('清单读到之后、取权限之前被删掉：停止安装，不当成原本就没有（还原时会把它删掉）', async () => {
     const { deps, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
-    const execute = deps.proc.execFile;
-    deps.proc.execFile = async (cmd, args, options) => {
-      if (cmd !== 'stat') return execute(cmd, args, options);
-      if (args.includes('-c') && args.includes('%a')) return { code: 0, stdout: '644\n', stderr: '', signal: null };
-      // GNU stat 把 -f 当成「显示文件系统」，把 %Lp 当成文件名
-      const stderr = "stat: cannot read file system information for '%Lp': No such file or directory";
-      throw Object.assign(new Error(stderr), { result: { code: 1, stdout: '', stderr, signal: null } });
+    deps.fs.stat = async path => {
+      throw fsError('ENOENT', String(path));
     };
     const result = await createPackageManager(deps).install('demo');
-    expect(toSource(result.message)).not.toContain('回滚快照');
-    expect(execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install')).toBe(true);
-  });
-
-  it.each(['', '888', '10000'])('快照读到无效的权限 %j 时停止安装并指出文件和 stat 输出', async mode => {
-    const { deps, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
-    const execute = deps.proc.execFile;
-    deps.proc.execFile = async (cmd, args, options) =>
-      isStat(cmd) ? { code: 0, stdout: mode, stderr: '', signal: null } : execute(cmd, args, options);
-    const result = await createPackageManager(deps).install('demo');
     expect(result.ok).toBe(false);
-    expect(toSource(result.message)).toBe(`没有改动，无法保存 ${ROOT}/package.json 的回滚快照，原因是 stat: ${mode}`);
+    expect(toSource(result.message)).toBe(
+      `没有改动，无法保存 ${ROOT}/package.json 的回滚快照，原因是 ENOENT: ${ROOT}/package.json`,
+    );
     expect(isTextRef(result.message) && resolveText(result.message, ['en'])).toBe(
-      `No changes made. Could not save a rollback snapshot of ${ROOT}/package.json because of stat: ${mode}`,
+      `No changes made. Could not save a rollback snapshot of ${ROOT}/package.json because of ENOENT: ${ROOT}/package.json`,
     );
     expect(execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install')).toBe(false);
   });
@@ -2653,10 +2657,10 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }
       const { deps } = makeHarness();
       deps.projectRoot = () => root;
+      deps.fs = nodeFs;
       const disk = diskProcess(root);
       const modesDuringInstall: number[] = [];
-      deps.proc.readExternalFile = disk.readExternalFile;
-      deps.proc.execFile = async (cmd, args, opts) => {
+      deps.proc.execFile = async (cmd, args) => {
         if (cmd === 'npm' && args[0] === 'install') {
           for (const { path } of files) {
             writeFileSync(path, '{}');
@@ -2664,7 +2668,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
             modesDuringInstall.push(statSync(path).mode & 0o777);
           }
         }
-        return { ...(await disk.execFile(cmd, args, opts)), signal: null };
+        return { ...(await disk.execFile(cmd, args)), signal: null };
       };
       const result = await createPackageManager(deps).install('demo');
       expect(result.ok).toBe(false);
@@ -2683,10 +2687,9 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
   });
 
   it('宿主不提供重启服务：更新装完，回执写明原因，包管理照常可用', async () => {
-    const ROOT_DIR = '/abs-pm-norestart';
     const { app } = hostedApp();
     productionApps.push(app);
-    const svc = await singlePackage(app, ROOT_DIR, 'foo', { version: '1.0.0' });
+    const { svc } = await singlePackage(app, 'foo', { version: '1.0.0' });
     const r = await svc.update([{ name: 'foo', version: '1.0.1' }]);
     expect(toSource(r)).toEqual({
       ok: true,
@@ -2697,22 +2700,39 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     expect(toSource((await svc.update([{ name: 'foo', version: '1.0.1' }])).message)).not.toContain('正在进行中');
   });
 
-  it('宿主提供重启服务：更新装完后请它重启一次，带上回滚凭据（来由、要还原的文件、还原后的安装命令）', async () => {
-    const ROOT_DIR = '/abs-pm-restart';
+  it('宿主提供重启服务：更新装完后请它重启一次，带上回滚凭据（来由、要还原的文件、还原后的安装命令），目录锁留到本进程退出时删，已经换成别人的不删', async () => {
+    const before = process.listeners('exit');
     const { app } = hostedApp();
     productionApps.push(app);
     const host = app.bind({ provide });
     const asked: Array<{ rollback?: RestartRollback } | undefined> = [];
     host.provide.use(hostRestart, { restart: opts => void asked.push(opts) }, { exclusive: true });
-    const svc = await singlePackage(app, ROOT_DIR, 'foo', { version: '1.0.0' });
+    const { root, svc } = await singlePackage(app, 'foo', { version: '1.0.0' });
     const r = await svc.update([{ name: 'foo', version: '1.0.1' }]);
     expect(r.ok).toBe(true);
     expect(r.restarting).toBe(true);
     expect(asked).toHaveLength(1);
     const rollback = asked[0]?.rollback;
     expect(rollback?.reason).toBe('marketplace-update:foo@1.0.1');
-    expect(rollback?.restore.map(file => file.path)).toContain(`${ROOT_DIR}/package.json`);
-    expect(rollback?.postRestore).toMatchObject({ cmd: 'npm', cwd: ROOT_DIR });
+    expect(rollback?.restore.map(file => file.path)).toContain(`${root}/package.json`);
+    expect(rollback?.postRestore).toMatchObject({ cmd: 'npm', cwd: root });
+    const lock = `${root}/.aalis-package-manager.lock`;
+    expect(diskFiles.get(lock)).toBe(ownLock());
+    const added = process.listeners('exit').filter(hook => !before.includes(hook));
+    expect(added).toHaveLength(1);
+    process.off('exit', added[0]);
+    const exit = () => added[0](0);
+    diskFiles.set(lock, '别的实例的');
+    exit();
+    expect(diskFiles.get(lock)).toBe('别的实例的');
+    // 读不到的照删
+    for (const mode of [0o600, 0]) {
+      diskFiles.set(lock, ownLock());
+      chmodSync(lock, mode);
+      exit();
+      expect(diskFiles.has(lock)).toBe(false);
+    }
+    expect(exit).not.toThrow();
   });
 });
 
@@ -2764,10 +2784,11 @@ describe('registry()：安装实际使用的 npm 源', () => {
       () => 'resolved',
       () => 'rejected',
     );
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
     activation.abort();
     expect(await Promise.race([first, new Promise(r => setTimeout(() => r('2 秒后仍在跑'), 2000))])).toBe('rejected');
     expect(seen).toEqual([activation.signal]);
-    void pm.registry().catch(() => {});
+    await pm.registry().catch(() => {});
     expect(seen, '没有缓存被中止的那次：再查一遍').toHaveLength(2);
   });
 
@@ -2784,7 +2805,8 @@ describe('registry()：安装实际使用的 npm 源', () => {
 //
 // npm 替身：会改安装树的那几条（install、uninstall，不带 --dry-run）先把 package.json 与锁文件改掉，再挂起到交给它的中止
 // 信号断开；断开后过 exitMs 毫秒才以非零退出，退出前可以再写一遍 package.json（lateWrite）。点名的一条命令可以同样挂起
-// （hangOn，整行比对），会改安装树的那几条也可以照常执行完毕（npmSucceeds）。tee、mv、rm 作用于同一张文件表，每一步记进 log 核对次序；每条命令按整行记进 commands
+// （hangOn，整行比对），会改安装树的那几条也可以照常执行完毕（npmSucceeds）。还原写的是同一张文件表，每一步记进 log 核对次序；每条
+// npm 按整行记进 commands，会改安装树的那几条启动时的两份文件记进 atStart
 // ════════════════════════════════════════════════════════════
 
 const PKG_BEFORE = '{"dependencies":{"foo":"^1.0.0"}}';
@@ -2797,23 +2819,24 @@ function interruptibleNpm(
   root: string,
   opts: {
     lock?: boolean;
-    lockReadError?: Error;
     exitMs?: number;
     lateWrite?: boolean;
     hangOn?: string;
     npmSucceeds?: boolean;
-    failMv?: string;
   } = {},
+  files: FileTable = new Map(),
 ) {
   const pkgPath = `${root}/package.json`;
   const lockPath = `${root}/package-lock.json`;
-  const files = new Map<string, string>([
-    [pkgPath, PKG_BEFORE],
-    [`${root}/node_modules/foo/package.json`, '{"name":"foo","version":"1.0.0","keywords":["aalis","aalis-plugin"]}'],
-  ]);
+  files.set(pkgPath, PKG_BEFORE);
+  files.set(
+    `${root}/node_modules/foo/package.json`,
+    '{"name":"foo","version":"1.0.0","keywords":["aalis","aalis-plugin"]}',
+  );
   if (opts.lock !== false) files.set(lockPath, LOCK_BEFORE);
   const log: string[] = [];
   const commands: string[] = [];
+  const atStart: Array<Array<string | undefined>> = [];
   const signals: Array<AbortSignal | undefined> = [];
   const ok = (stdout = ''): ExecResult => ({ stdout, stderr: '', code: 0, signal: null });
   /** 挂起到 signal 断开，断开后过 exitMs 毫秒以非零退出（先跑 beforeExit）；没给 signal 就一直挂起 */
@@ -2830,17 +2853,11 @@ function interruptibleNpm(
       );
     });
   const proc = {
-    readExternalFile: async (abs: string) => {
-      if (abs === lockPath && opts.lockReadError) throw opts.lockReadError;
-      return fileBytes(files.get(abs));
-    },
     makeTempDir: async () => ({ path: '/tmp/fake-pm', uri: 'tmp:/fake-pm', cleanup: async () => {} }),
-    execFile: async (
-      cmd: string,
-      args: readonly string[],
-      o: { signal?: AbortSignal; input?: string | Uint8Array } = {},
-    ): Promise<ExecResult> => {
-      if (isMarketTempCommand(cmd, args)) return ok(marketFileCommand(files, cmd, args, o.input));
+    execFile: async (cmd: string, args: readonly string[], o: { signal?: AbortSignal } = {}): Promise<ExecResult> => {
+      if (cmd === '/usr/sbin/sysctl') return ok();
+      // 同 process 服务的约定：启动时信号已断开就不启动
+      o.signal?.throwIfAborted();
       const line = [cmd, ...args].join(' ');
       commands.push(line);
       if (line === opts.hangOn) {
@@ -2849,7 +2866,7 @@ function interruptibleNpm(
       }
       if (cmd === 'npm' && args[0] === 'view') return ok('["aalis","aalis-plugin"]');
       if (cmd === 'npm' && (args[0] === 'install' || args[0] === 'uninstall') && !args.includes('--dry-run')) {
-        o.signal?.throwIfAborted();
+        atStart.push([files.get(pkgPath), files.get(lockPath)]);
         signals.push(o.signal);
         log.push(`npm ${args[0]} ${args[1]}`);
         files.set(lockPath, 'npm 改过的锁文件');
@@ -2867,46 +2884,47 @@ function interruptibleNpm(
           log.push('npm 退出');
         });
       }
-      if (cmd === 'tee') {
-        marketFileCommand(files, cmd, args, o.input);
-        return ok();
-      }
-      if (cmd === 'mv') {
-        const [, from = '', to = ''] = args;
-        if (to === opts.failMv) throw new Error(`mv: ${to}: Permission denied`);
-        files.set(to, files.get(from) ?? '');
-        files.delete(from);
-        log.push(`还原 ${to}`);
-        return ok();
-      }
-      if (cmd === 'rm') {
-        const target = args[args.length - 1] ?? '';
-        if (files.delete(target)) log.push(`删掉 ${target}`);
-        return ok();
-      }
-      if (cmd === 'test') testFile(files, args[1]);
-      return ok(); // cp、chmod、在的文件的 test、npm 的预检与 config
+      return ok(); // npm 的预检与 config
     },
   };
-  return { proc: proc as unknown as ProcessService, files, log, commands, signals, pkgPath, lockPath };
+  return { proc: proc as unknown as ProcessService, files, log, commands, atStart, signals, pkgPath, lockPath };
 }
 
 describe('停用、重启与停机时打断在途的 npm（中止信号接本插件这次激活）', () => {
-  /** 本插件这次激活的中止信号由用例手动断开；readText 读同一张文件表 */
-  function pmWith(fake: ReturnType<typeof interruptibleNpm>, overrides: Partial<PackageManagerDeps> = {}) {
+  type FakeNpm = ReturnType<typeof interruptibleNpm>;
+  /** 本插件这次激活的中止信号由用例手动断开；读写的是替身那张内存里的文件表，换上与删掉的记进它的 log（目录锁的不记） */
+  function pmWith(
+    fake: FakeNpm,
+    overrides: Partial<PackageManagerDeps> = {},
+    { lockReadError, failRename }: { lockReadError?: Error; failRename?: string } = {},
+  ) {
     const activation = new AbortController();
     const h = makeHarness();
+    const memory = memoryFs(fake.files);
+    const fs = tapWrites(memory, (name, [path, to]) => {
+      if (path.includes('.aalis-package-manager.lock')) return;
+      if (name === 'rename') {
+        if (to === failRename) throw fsError('EACCES', to);
+        fake.log.push(`还原 ${to}`);
+      }
+      if (name === 'rm' && fake.files.has(path)) fake.log.push(`删掉 ${path}`);
+    });
+    if (lockReadError)
+      fs.readFile = (async (path: string) => {
+        if (path === fake.lockPath) throw lockReadError;
+        return memory.readFile(path);
+      }) as ProjectFs['readFile'];
     const deps: PackageManagerDeps = {
       ...h.deps,
+      fs,
       proc: fake.proc,
-      readText: async abs => fake.files.get(abs),
       signal: activation.signal,
       ...overrides,
     } as PackageManagerDeps;
     return { pm: createPackageManager(deps), deps, signal: activation.signal, abort: () => activation.abort() };
   }
   /** 等替身里启动了 n 条会改安装树的 npm */
-  const npmRuns = async (fake: ReturnType<typeof interruptibleNpm>, n: number) =>
+  const npmRuns = async (fake: FakeNpm, n: number) =>
     vi.waitFor(() => expect(fake.log.filter(line => line.startsWith('npm ') && line !== 'npm 退出')).toHaveLength(n));
   /** 2 秒还没落定就算阻塞：改前 npm 拿不到中止信号，会一直跑下去 */
   const settleWithin = <T>(work: false | Promise<T>) =>
@@ -2916,8 +2934,8 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     ['普通错误', new Error('EACCES')],
     ['含错误码', Object.assign(new Error('EACCES'), { code: 'EACCES' })],
   ] as const)('安装时锁文件读取失败（%s），保留原文件并说明原因，不启动安装', async (_, lockReadError) => {
-    const fake = interruptibleNpm(ROOT, { lockReadError });
-    const { pm } = pmWith(fake);
+    const fake = interruptibleNpm(ROOT);
+    const { pm } = pmWith(fake, {}, { lockReadError });
     const result = await settleWithin(pm.install('bar'));
     expect(fake.log).toEqual([]);
     expect(toSource(result)).toEqual({
@@ -2929,19 +2947,19 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
 
   it('等待锁文件快照时中止，不启动安装', async () => {
     const fake = interruptibleNpm(ROOT);
-    const { pm, abort } = pmWith(fake);
-    const read = fake.proc.readExternalFile;
-    fake.proc.readExternalFile = async path => {
+    const { pm, deps, abort } = pmWith(fake);
+    const { readFile } = deps.fs;
+    deps.fs.readFile = (async (path: string) => {
       if (path === fake.lockPath) abort();
-      return read(path);
-    };
+      return readFile(path);
+    }) as typeof readFile;
     expect(toSource(await pm.install('bar'))).toEqual({ ok: false, message: '已中止，没有改动' });
     expect(fake.log).toEqual([]);
   });
 
   it('更新时锁文件读取失败，回执写明没有改动，不启动正式安装', async () => {
-    const fake = interruptibleNpm(ROOT, { lockReadError: new Error('EACCES') });
-    const { pm } = pmWith(fake);
+    const fake = interruptibleNpm(ROOT);
+    const { pm } = pmWith(fake, {}, { lockReadError: new Error('EACCES') });
     const result = await settleWithin(pm.update([{ name: 'foo', version: '1.0.1' }]).catch(err => `拒绝: ${err}`));
     expect(toSource(result)).toEqual({
       ok: false,
@@ -3027,21 +3045,35 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     expect(fake.files.get(fake.pkgPath)).toBe(PKG_BEFORE);
   });
 
-  // 中止之后 test 读不出「有没有这个文件」：报成没有的话预检会接着往下跑
-  it.each([
-    ['模拟安装的 npm', 'npm install foo@1.0.1 --dry-run --no-audit --no-fund'],
-    ['复制 package.json 的 cp', `cp ${ROOT}/package.json /tmp/fake-pm/package.json`],
-    ['查有没有锁文件的 test', `test -f ${ROOT}/package-lock.json`],
-    ['复制锁文件的 cp', `cp ${ROOT}/package-lock.json /tmp/fake-pm/package-lock.json`],
-  ])('更新的预检里%s 接中止信号：中止即回已中止、没有改动，之后不再跑别的命令', async (_, line) => {
+  it('更新的预检里模拟安装的 npm 接中止信号：中止即回已中止、没有改动，之后不再跑别的命令', async () => {
+    const line = 'npm install foo@1.0.1 --dry-run --no-audit --no-fund';
     const fake = interruptibleNpm(ROOT, { hangOn: line });
-    const { pm, abort } = pmWith(fake);
+    const errors: string[] = [];
+    const { pm, abort } = pmWith(fake, { log: { info() {}, warn() {}, error: msg => void errors.push(msg) } });
     const updating = pm.update([{ name: 'foo', version: '1.0.1' }]);
     await vi.waitFor(() => expect(fake.signals).toHaveLength(1));
     abort();
     expect(toSource(await settleWithin(updating))).toEqual({ ok: false, message: '已中止，没有改动' });
     expect(fake.log).toEqual([]);
-    expect(fake.commands.at(-1)).toBe(line);
+    expect(fake.commands).toEqual([line]);
+    expect(errors, '中止不是 npm 失败，不记失败').toEqual([]);
+  });
+
+  it.each([
+    'package.json',
+    'package-lock.json',
+  ])('更新的预检正复制 %s 时中止：回已中止、没有改动，不启动 npm', async file => {
+    const fake = interruptibleNpm(ROOT);
+    const { pm, deps, abort } = pmWith(fake);
+    const { copyFile } = deps.fs;
+    deps.fs.copyFile = async (from, to) => {
+      if (from === `${ROOT}/${file}`) abort();
+      await copyFile(from, to);
+    };
+    const updating = pm.update([{ name: 'foo', version: '1.0.1' }]);
+    expect(toSource(await settleWithin(updating))).toEqual({ ok: false, message: '已中止，没有改动' });
+    expect(fake.log).toEqual([]);
+    expect(fake.commands).toEqual([]);
   });
 
   it('本激活已开始关闭：新来的操作回执包管理正在停用，不跑 npm', async () => {
@@ -3060,22 +3092,26 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
   });
 
   it('还原本身失败：回执照实写哪份没还原、原因，日志同样写明', async () => {
-    const fake = interruptibleNpm(ROOT, { failMv: `${ROOT}/package-lock.json` });
+    const fake = interruptibleNpm(ROOT);
     const warned: string[] = [];
     const h = makeHarness();
-    const { pm, abort } = pmWith(fake, { log: { ...h.deps.log, warn: msg => void warned.push(msg) } });
+    const { pm, abort } = pmWith(
+      fake,
+      { log: { ...h.deps.log, warn: msg => void warned.push(msg) } },
+      { failRename: fake.lockPath },
+    );
     const installing = pm.install('bar');
     await npmRuns(fake, 1);
     abort();
     expect(toSource(await settleWithin(installing))).toEqual({
       ok: false,
       message:
-        `已中止，但这些文件没能还原到操作前，需要手动恢复：${ROOT}/package-lock.json（mv: ${ROOT}/package-lock.json: ` +
-        'Permission denied）；node_modules 可能与 package.json、锁文件不一致，恢复之后在安装目录执行 npm install 即可对齐',
+        `已中止，但这些文件没能还原到操作前，需要手动恢复：${ROOT}/package-lock.json（EACCES: ${ROOT}/package-lock.json）；` +
+        'node_modules 可能与 package.json、锁文件不一致，恢复之后在安装目录执行 npm install 即可对齐',
     });
     expect(fake.files.get(fake.pkgPath)).toBe(PKG_BEFORE);
     expect(
-      [...fake.files.keys()].some(path => path.includes('.aalis-restore')),
+      [...(fake.files as Map<string, string>).keys()].some(path => path.includes('.aalis-restore')),
       '没换上的临时文件删掉',
     ).toBe(false);
     expect(warned.join('\n')).toContain(`${ROOT}/package-lock.json`);
@@ -3171,39 +3207,37 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
 
   describe('生产接线（App 真装载本插件）', () => {
     const PM = '@aalis/plugin-package-manager';
-    const ROOT_DIR = '/abs-pm-abort';
 
-    async function bootPm(fake: ReturnType<typeof interruptibleNpm>, setup?: (app: App) => void) {
+    /** npm 替身改的是新建的安装目录里的真文件，生产接线读写的也是它们 */
+    async function bootPm(opts: Parameters<typeof interruptibleNpm>[1], setup?: (app: App) => void) {
       const { app } = hostedApp();
       productionApps.push(app);
+      const root = installDir();
+      const fake = interruptibleNpm(root, opts, diskFiles);
       app.bind({ provide }).provide.use(defineService<object>('process'), fake.proc);
-      await activateMarket(app, ROOT_DIR, setup);
-      return { app, svc: () => marketService(app) };
+      await activateMarket(app, root, setup);
+      return { app, fake, svc: () => marketService(app) };
     }
 
     // npm 200ms 才退：重启等旧实例关完（清理里等 npm 退出、两份文件还原）才启动新实例
     it('安装在途时 reload 本插件：新实例的第一次 npm 晚于旧实例把两份文件还原完', async () => {
-      const fake = interruptibleNpm(ROOT_DIR, { exitMs: 200 });
-      const { app, svc } = await bootPm(fake);
+      const { app, fake, svc } = await bootPm({ exitMs: 200 });
       const first = svc().install('bar');
       await npmRuns(fake, 1);
       await app.plugins.reload(PM);
       await vi.waitFor(() => expect(app.plugins.getPlugin(PM)?.state).toBe('active'), { timeout: 3000 });
       void svc().install('baz');
       await npmRuns(fake, 2);
-      expect(fake.log).toEqual([
-        'npm install bar',
-        'npm 退出',
-        `还原 ${fake.pkgPath}`,
-        `还原 ${fake.lockPath}`,
-        'npm install baz',
+      expect(fake.log).toEqual(['npm install bar', 'npm 退出', 'npm install baz']);
+      expect(fake.atStart, '第二次启动时两份文件已是操作前的样子').toEqual([
+        [PKG_BEFORE, LOCK_BEFORE],
+        [PKG_BEFORE, LOCK_BEFORE],
       ]);
       expect(toSource(await first)).toEqual({ ok: false, message: STOPPED });
     });
 
     // 本插件的清理等本操作落定（onDispose），rescan 等新插件这一次初始化落定、没有上限：本插件开始关时本操作就不等 rescan 了
     it('npm 已执行完毕、rescan 正等新插件初始化时 reload 本插件：重启不等新插件落定，回执写尚未激活', async () => {
-      const fake = interruptibleNpm(ROOT_DIR, { npmSucceeds: true });
       const gate = deferred();
       const applying = deferred();
       // 新装的包登记之后激活得慢；rescan 同宿主的做法，等它这一次初始化落定才返回
@@ -3214,7 +3248,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
           await gate.promise;
         },
       });
-      const { app, svc } = await bootPm(fake, host =>
+      const { app, svc } = await bootPm({ npmSucceeds: true }, host =>
         host.bind({ provide }).provide.use(pluginSource, {
           rescan: async () => {
             await host.plugins.register(slow);
@@ -3238,8 +3272,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     });
 
     it('安装在途时 app.stop()：npm 被打断，stop 兑现时两份文件已还原', async () => {
-      const fake = interruptibleNpm(ROOT_DIR);
-      const { app, svc } = await bootPm(fake);
+      const { app, fake, svc } = await bootPm({});
       const installing = svc().install('bar');
       await npmRuns(fake, 1);
       await app.stop();
@@ -3271,66 +3304,87 @@ it('停用时等待安装源查询退出', async () => {
   expect(await stopped).toBe(true);
 });
 
+/** 锁被占着时的回执：写明锁在哪、留下来的怎样解开 */
+const busyMessage = (lock: string) =>
+  `另一个实例正在改这个安装目录，稍后再试。确认没有别的实例在跑时，锁是上次留下的：删掉 ${lock} 再试`;
+
 it('安装目录的锁拒绝另一个实例并在进程退出后回收', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'aalis-pm-lock-'));
   const lock = join(dir, '.aalis-package-manager.lock');
   const gate = deferred();
   const entered = deferred();
   const queries: string[] = [];
+  /** npm 以外起过的命令 */
+  const launched = new Set<string>();
   function instance(afterLink?: () => void) {
     const { deps } = makeHarness();
     deps.projectRoot = () => dir;
-    deps.readText = async path => (existsSync(path) ? readFileSync(path, 'utf8') : undefined);
+    deps.fs = {
+      ...nodeFs,
+      link: async (from, to) => {
+        await nodeFs.link(from, to);
+        if (to === `${lock}.reclaim`) afterLink?.();
+      },
+    };
     const execute = deps.proc.execFile;
-    deps.proc.readExternalFile = async path => readFileSync(path);
     deps.proc.execFile = async (cmd, args, o) => {
-      if (cmd === 'npm') {
-        if (args[0] === 'view') queries.push(args[1]);
-        entered.resolve();
-        await gate.promise;
-        return execute(cmd, args, o);
+      if (cmd !== 'npm') {
+        launched.add(cmd);
+        return { stdout: execFileSync(cmd, args, { encoding: 'utf8' }), stderr: '', code: 0, signal: null };
       }
-      const stdout = execFileSync(cmd, args, { cwd: dir, input: o?.input, encoding: 'utf8', stdio: 'pipe' });
-      if (cmd === 'ln' && args[1] === `${lock}.reclaim`) afterLink?.();
-      return {
-        stdout,
-        stderr: '',
-        code: 0,
-        signal: null,
-      };
+      if (args[0] === 'view') queries.push(args[1]);
+      entered.resolve();
+      await gate.promise;
+      return execute(cmd, args, o);
     };
     return createPackageManager(deps);
   }
   try {
     const first = instance().install('foo');
     await entered.promise;
-    const owner = existsSync(lock) ? readFileSync(lock, 'utf8').trim() : '';
+    const owner = existsSync(lock) ? readFileSync(lock, 'utf8') : '';
+    const mode = statSync(lock).mode & 0o777;
     const other = instance().install('bar');
     const busy = await Promise.race([other, new Promise<undefined>(resolve => setTimeout(resolve, 500))]);
+    const kept = existsSync(lock);
     gate.resolve();
     await Promise.all([first, other]);
-    expect(owner).toBe(`${process.pid} ${performance.timeOrigin} ${bootId()}`);
-    expect(toSource(busy)).toEqual({ ok: false, message: '另一个实例正在改这个安装目录，稍后再试' });
+    expect(owner).toBe(ownLock());
+    expect(mode).toBe(0o600);
+    expect(toSource(busy)).toEqual({ ok: false, message: busyMessage(lock) });
+    expect(kept).toBe(true);
     expect(readdirSync(dir)).toEqual([]);
     writeFileSync(lock, `${process.pid} ${performance.timeOrigin - 1}`);
     await instance().install('reused');
     expect(queries).toEqual(['foo', 'reused']);
     expect(existsSync(lock)).toBe(false);
-    writeFileSync(lock, 'invalid');
-    expect(toSource((await instance().install('foo')).message)).toContain('ln');
-    expect(readFileSync(lock, 'utf8')).toBe('invalid');
+    // 没有进程号的不是活着的持锁者写的（断电时内容没落盘，留下空文件）
+    for (const broken of ['', 'invalid']) {
+      writeFileSync(lock, broken);
+      await instance().install('broken');
+      expect(existsSync(lock)).toBe(false);
+    }
+    expect(queries).toEqual(['foo', 'reused', 'broken', 'broken']);
+    // 锁在而读不到：不当成留下的，也不把系统的报错原样交出去
+    symlinkSync(join(dir, 'gone'), lock);
+    expect(toSource((await instance().install('foo')).message)).toBe(busyMessage(lock));
+    rmSync(lock);
     const child = spawnSync(process.execPath, ['-e', '']);
     const alive = `${process.ppid} ${performance.timeOrigin}`;
     const exited = `${child.pid} ${performance.timeOrigin - 1}`;
-    writeFileSync(lock, alive);
-    expect(toSource((await instance().install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    // 1 号进程是别的用户的，给它发信号会被拒：照样算还在
+    for (const held of [alive, '1 1']) {
+      writeFileSync(lock, held);
+      expect(toSource((await instance().install('foo')).message)).toBe(busyMessage(lock));
+    }
+    expect([...launched]).toEqual(process.platform === 'darwin' ? ['/usr/sbin/sysctl'] : []);
     writeFileSync(lock, exited);
     writeFileSync(`${lock}.reclaim`, alive);
-    expect(toSource((await instance().install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(toSource((await instance().install('foo')).message)).toBe(busyMessage(lock));
     expect(readFileSync(lock, 'utf8')).toBe(exited);
     rmSync(`${lock}.reclaim`);
     const lost = instance(() => writeFileSync(lock, alive));
-    expect(toSource((await lost.install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(toSource((await lost.install('foo')).message)).toBe(busyMessage(lock));
     expect(readFileSync(lock, 'utf8')).toBe(alive);
     expect(readdirSync(dir)).toEqual(['.aalis-package-manager.lock']);
     writeFileSync(lock, exited);
@@ -3352,6 +3406,101 @@ function bootId(): string {
     : execFileSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' }).trim();
 }
 
+/** 本进程写下的目录锁：进程号、启动时间、开机标识、pid 命名空间 */
+function ownLock(): string {
+  const ns = process.platform === 'linux' ? readlinkSync('/proc/self/ns/pid') : '';
+  return `${process.pid} ${performance.timeOrigin} ${bootId()} ${ns}`;
+}
+
+describe('目录锁记着 pid 命名空间（Linux 上一个容器一个）', () => {
+  const LOCK = `${ROOT}/.aalis-package-manager.lock`;
+  const HERE = { '/proc/sys/kernel/random/boot_id': 'boot\n', '/proc/self/ns/pid': 'pid:[1]' };
+  const exited = spawnSync(process.execPath, ['-e', '']).pid;
+  /** 锁里写着 held 时装一次；during 是查包时盘上那把锁的内容 */
+  async function install(held: string, here: Record<string, string> = HERE) {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: {} }, text: { ...here, [LOCK]: held } });
+    h.deps.platform = 'linux';
+    const execute = h.deps.proc.execFile;
+    let during: string | undefined;
+    h.deps.proc.execFile = (cmd, args, o) => {
+      during ??= h.files.get(LOCK);
+      return execute(cmd, args, o);
+    };
+    const { message } = await createPackageManager(h.deps).install('foo');
+    return { message: toSource(message), during, left: h.files.get(LOCK) };
+  }
+
+  it.each([
+    ['在这边没有进程', exited],
+    ['与本进程相同', process.pid],
+  ])('锁是另一个容器里写下的，进程号%s：判不了持锁的还在不在，不收走', async (_, pid) => {
+    const held = `${pid} 1 boot pid:[2]`;
+    expect(await install(held)).toEqual({ message: busyMessage(LOCK), during: undefined, left: held });
+  });
+
+  it.each([
+    ['命名空间相同', 'boot pid:[1]', HERE],
+    ['电脑重启过', 'before pid:[2]', HERE],
+    ['锁里没记命名空间', 'boot', HERE],
+    ['读不到本次的命名空间', 'boot pid:[2]', { '/proc/sys/kernel/random/boot_id': 'boot\n' }],
+  ])('%s：进程号没有进程的收走', async (_, marks, here) => {
+    const { during, left } = await install(`${exited} 1 ${marks}`, here);
+    expect(during).toBe(
+      `${process.pid} ${performance.timeOrigin} boot ${'/proc/self/ns/pid' in here ? 'pid:[1]' : ''}`,
+    );
+    expect(left).toBeUndefined();
+  });
+});
+
+describe('放开目录锁', () => {
+  const LOCK = `${ROOT}/.aalis-package-manager.lock`;
+
+  it('装的途中锁被人手动删掉、又给别的实例拿到：不删别人的', async () => {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const execute = h.deps.proc.execFile;
+    h.deps.proc.execFile = (cmd, args, o) => {
+      if (args[0] === 'install') h.files.set(LOCK, '别的实例的');
+      return execute(cmd, args, o);
+    };
+    expect((await createPackageManager(h.deps).install('foo')).ok).toBe(true);
+    expect(h.files.get(LOCK)).toBe('别的实例的');
+  });
+
+  it('锁读不到（描述符用完、被别的程序独占）照样删：留下的话，本进程以后每次都当成自己还在装', async () => {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const { readFile } = h.deps.fs;
+    h.deps.fs.readFile = (async (path: string) => {
+      if (path === LOCK) throw fsError('EMFILE', LOCK);
+      return readFile(path);
+    }) as ProjectFs['readFile'];
+    expect((await createPackageManager(h.deps).install('foo')).ok).toBe(true);
+    expect(h.files.has(LOCK)).toBe(false);
+  });
+
+  it('包装上了而锁删不掉：照实回装上了，记一条写明是哪个文件', async () => {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const { rm } = h.deps.fs;
+    const warn = vi.spyOn(h.deps.log, 'warn');
+    h.deps.fs.rm = async (path, o) => {
+      if (path === LOCK) throw fsError('EIO', LOCK);
+      return rm(path, o);
+    };
+    expect((await createPackageManager(h.deps).install('foo')).ok).toBe(true);
+    expect(warn.mock.calls).toEqual([[`目录锁没有删掉（EIO: ${LOCK}）`]]);
+  });
+
+  it('宿主受理重启之后不放开，留到本进程退出时删；没有重启的当场放开', async () => {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: { dependencies: { foo: '1.0.0' } } } });
+    h.files.set(`${ROOT}/node_modules/foo/package.json`, '{"name":"foo","version":"1.0.0"}');
+    const pm = createPackageManager(h.deps);
+    expect((await pm.install('@scope/foo')).ok).toBe(true);
+    expect(h.files.has(LOCK)).toBe(false);
+    expect(h.deps.removeAtExit).not.toHaveBeenCalled();
+    expect(await pm.update([{ name: 'foo', version: '1.0.1' }])).toMatchObject({ ok: true, restarting: true });
+    expect(vi.mocked(h.deps.removeAtExit).mock.calls).toEqual([[LOCK, h.files.get(LOCK)]]);
+  });
+});
+
 it('锁里的开机标识与本次不同（重启过）时回收，进程号被别的活进程占着也一样；同一次开机里活着的进程持锁、读不到本次的开机标识时不回收，本进程持锁时也不回收', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'aalis-pm-boot-'));
   const lock = join(dir, '.aalis-package-manager.lock');
@@ -3363,18 +3512,21 @@ it('锁里的开机标识与本次不同（重启过）时回收，进程号被�
   const install = (bootReadable = true) => {
     const { deps } = makeHarness();
     deps.projectRoot = () => dir;
-    deps.readText = async path =>
-      existsSync(path) && (bootReadable || !path.endsWith('boot_id')) ? readFileSync(path, 'utf8') : undefined;
-    deps.proc.readExternalFile = async path => readFileSync(path);
+    deps.fs = {
+      ...nodeFs,
+      readFile: (async (path: string) => {
+        if (!bootReadable && path.endsWith('boot_id')) throw fsError('ENOENT', path);
+        return nodeFs.readFile(path);
+      }) as ProjectFs['readFile'],
+    };
     const execute = deps.proc.execFile;
     deps.proc.execFile = async (cmd, args, o) => {
       if (cmd === 'npm') {
         if (args[0] === 'view') queries.push(args[1]);
         return execute(cmd, args, o);
       }
-      if (cmd === '/usr/sbin/sysctl' && !bootReadable) throw new Error('sysctl');
-      const stdout = execFileSync(cmd, args, { cwd: dir, env, input: o?.input, encoding: 'utf8', stdio: 'pipe' });
-      return { stdout, stderr: '', code: 0, signal: null };
+      if (!bootReadable) throw new Error('sysctl');
+      return { stdout: execFileSync(cmd, args, { env, encoding: 'utf8' }), stderr: '', code: 0, signal: null };
     };
     return createPackageManager(deps).install('foo');
   };
@@ -3382,11 +3534,11 @@ it('锁里的开机标识与本次不同（重启过）时回收，进程号被�
     // 进程号是一个活着的别的进程（父进程），启动时间早于本进程
     const held = (boot: string) => `${process.ppid} ${performance.timeOrigin - 1} ${boot}`;
     writeFileSync(lock, held(bootId()));
-    expect(toSource((await install()).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(toSource((await install()).message)).toBe(busyMessage(lock));
     writeFileSync(lock, held(`${bootId()}-before`));
-    expect(toSource((await install(false)).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(toSource((await install(false)).message)).toBe(busyMessage(lock));
     writeFileSync(lock, `${process.pid} ${performance.timeOrigin} ${bootId()}`);
-    expect(toSource((await install(false)).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(toSource((await install(false)).message)).toBe(busyMessage(lock));
     expect(queries).toEqual([]);
     writeFileSync(lock, held(`${bootId()}-before`));
     await install();
@@ -3398,28 +3550,395 @@ it('锁里的开机标识与本次不同（重启过）时回收，进程号被�
   }
 });
 
-it('创建临时文件返回了目录外的路径时不写入也不删除', async () => {
+it.each([
+  ['晚于锁里记的，是用了这个进程号的别的进程：回收', 60_000, true],
+  ['早于锁里记的，是持锁的那个：不回收', -60, false],
+  ['问不到：当成还在', undefined, false],
+] as const)('Windows 上锁里的进程号有进程在用时看它什么时候起的，%s', async (_, after, reclaimed) => {
+  const dir = installDir();
+  const lock = join(dir, '.aalis-package-manager.lock');
   const { deps } = makeHarness();
-  const exec = vi.fn(async () => ({
-    code: 0,
-    stdout: `${ROOT}/.aalis-package-manager.lock.x/other`,
-    stderr: '',
-    signal: null,
-  }));
-  deps.proc.execFile = exec;
-  expect(toSource((await createPackageManager(deps).install('foo')).message)).toContain('mktemp');
-  expect(exec).toHaveBeenCalledTimes(1);
+  const origin = performance.timeOrigin - 1000;
+  const asked: string[] = [];
+  const viewed: string[] = [];
+  Object.assign(deps, {
+    fs: nodeFs,
+    platform: 'win32',
+    execPath: join(dir, 'node.exe'),
+    projectRoot: () => dir,
+  });
+  diskFiles.set(join(dir, 'node_modules/npm/bin/npm-cli.js'), '');
+  const execute = deps.proc.execFile;
+  deps.proc.execFile = async (cmd, args, o) => {
+    if (!cmd.endsWith('\\powershell.exe')) {
+      if (args[1] === 'view') viewed.push(args[2]);
+      return execute('npm', args.slice(1), o);
+    }
+    asked.push(args.at(-1)!);
+    if (after === undefined) throw new Error('拒绝访问');
+    return { stdout: `${Math.round(origin + after)}\r\n`, stderr: '', code: 0, signal: null };
+  };
+  writeFileSync(lock, `${process.ppid} ${origin} `);
+  const { message } = await createPackageManager(deps).install('foo');
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toContain(`ProcessId=${process.ppid}`);
+  expect(viewed).toEqual(reclaimed ? ['foo'] : []);
+  if (!reclaimed) expect(toSource(message)).toBe(busyMessage(lock));
+  expect(existsSync(lock)).toBe(!reclaimed);
 });
 
 it('取安装目录锁时停用则释放锁，不查询包也不安装', async () => {
-  const { deps, execCalls } = makeHarness();
+  const { deps, files, execCalls } = makeHarness();
   const controller = new AbortController();
   deps.signal = controller.signal;
-  const execute = deps.proc.execFile;
-  deps.proc.execFile = async (cmd, args, opts) => {
-    if (cmd === 'ln') controller.abort();
-    return execute(cmd, args, opts);
+  const { link } = deps.fs;
+  deps.fs.link = async (from, to) => {
+    controller.abort();
+    await link(from, to);
   };
   expect((await createPackageManager(deps).install('foo')).ok).toBe(false);
   expect(execCalls).toEqual([]);
+  expect([...files.keys()]).toEqual([]);
+});
+
+describe('起 npm：Windows 上用当前的 Node 跑 npm 自己的入口脚本，不经 cmd', () => {
+  const NODE = 'C:\\Program Files\\nodejs\\node.exe';
+  const NPM_CLI = 'node_modules/npm/bin/npm-cli.js';
+  /** Windows 上的依赖：npm 的入口脚本放在 dirs 这几个目录里，其余照 h 的 */
+  function onWindows(h: Harness, dirs = ['C:\\Program Files\\nodejs'], env: Record<string, string> = {}) {
+    for (const dir of dirs) h.files.set(`${dir}/${NPM_CLI}`, '');
+    Object.assign(h.deps, { platform: 'win32', execPath: NODE, npmEnv: () => env });
+    return h.deps;
+  }
+  /** cmd 会重新解释的字符都带上 */
+  const ODD_ARGS = ['install', 'foo@1.0.0 & calc', 'a^b', '%PATH%', 'x y', '"quoted"', 'C:\\dir\\', '', '--save'];
+
+  it('起的是 Node 加入口脚本，参数逐个原样', async () => {
+    const deps = onWindows(makeHarness());
+    expect(await npmCommand(ODD_ARGS, deps)).toEqual({
+      cmd: NODE,
+      args: [`C:\\Program Files\\nodejs/${NPM_CLI}`, ...ODD_ARGS],
+    });
+  });
+
+  it('真起一遍：入口脚本收到的参数逐个原样', async () => {
+    const dir = installDir();
+    diskFiles.set(`${dir}/${NPM_CLI}`, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))');
+    const { deps } = makeHarness();
+    Object.assign(deps, { fs: nodeFs, platform: 'win32', npmEnv: () => ({ PATH: dir }) });
+    const { cmd, args } = await npmCommand(ODD_ARGS, deps);
+    const { stdout } = await new LocalProcessService({} as never).execFile(cmd, args);
+    expect(JSON.parse(stdout)).toEqual(ODD_ARGS);
+  });
+
+  it.each(['PATH', 'Path'])('Node 旁边没有时按 %s 里的先后取第一个有的，空项不当成目录', async name => {
+    const deps = onWindows(makeHarness(), ['', 'D:\\second', 'D:\\third'], {
+      [name]: 'D:\\first;;D:\\second;D:\\third;',
+    });
+    expect((await npmCommand(['view'], deps)).args).toEqual([`D:\\second/${NPM_CLI}`, 'view']);
+  });
+
+  it('Node 旁边的先于 PATH 里的', async () => {
+    const deps = onWindows(makeHarness(), ['C:\\Program Files\\nodejs', 'D:\\npm'], { PATH: 'D:\\npm' });
+    expect((await npmCommand([], deps)).args).toEqual([`C:\\Program Files\\nodejs/${NPM_CLI}`]);
+  });
+
+  it('环境里有大写的 NPM_CONFIG_LEGACY_PEER_DEPS=true：交给 npm 的仍只有 false（Windows 上只差大小写的变量只留一个，留的是大写）', async () => {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const deps = onWindows(h, undefined, { Path: 'C:\\x', NPM_CONFIG_LEGACY_PEER_DEPS: 'true' });
+    const envs: Record<string, string | undefined>[] = [];
+    const run = deps.proc.execFile;
+    deps.proc.execFile = (_cmd, args, o) => {
+      if (args[1] === 'install') envs.push(o!.env!);
+      return run('npm', args.slice(1), o);
+    };
+    await createPackageManager(deps).install('foo');
+    expect(envs).toEqual([{ Path: 'C:\\x', npm_config_legacy_peer_deps: 'false' }]);
+  });
+
+  it('PATH 里读不了的目录跳过，接着看下一个', async () => {
+    const deps = onWindows(makeHarness(), ['D:\\good'], { PATH: 'Z:\\gone;D:\\good' });
+    const { access } = deps.fs;
+    deps.fs.access = async path => {
+      if (String(path).startsWith('Z:')) throw fsError('EACCES', String(path));
+      await access(path);
+    };
+    expect((await npmCommand([], deps)).args).toEqual([`D:\\good/${NPM_CLI}`]);
+  });
+
+  it('别的平台照旧起 npm', async () => {
+    const { deps } = makeHarness();
+    for (const platform of ['darwin', 'linux'] as const)
+      expect(await npmCommand(['view'], { ...deps, platform })).toEqual({ cmd: 'npm', args: ['view'] });
+  });
+
+  it('到处都没有：装、卸、更新与查安装源都写明找不到 npm 与怎样修，不当成 npm 自己的报错；目录锁照常放开', async () => {
+    const h = makeHarness({
+      registered: [],
+      text: {
+        [`${ROOT}/package.json`]: '{"dependencies":{"foo":"^1.0.0"}}',
+        [`${ROOT}/node_modules/foo/package.json`]: '{"name":"foo","version":"1.0.0","keywords":["aalis-plugin"]}',
+      },
+    });
+    const pm = createPackageManager(onWindows(h, [], { PATH: 'D:\\bin' }));
+    const zh =
+      '找不到 npm：当前的 Node 所在的目录（C:\\Program Files\\nodejs）与 PATH 的各个目录里都没有 ' +
+      'node_modules\\npm\\bin\\npm-cli.js。装上带 npm 的 Node.js，或把 npm 所在的目录加进 PATH，再重新启动本应用';
+    const en =
+      'npm was not found: neither the directory of the running Node (C:\\Program Files\\nodejs) nor any directory in PATH has ' +
+      'node_modules\\npm\\bin\\npm-cli.js. Install Node.js with npm included, or add the directory that holds npm to PATH, then relaunch this application';
+    const installed = await pm.install('bar');
+    expect(toSource(installed)).toEqual({ ok: false, message: zh });
+    expect(isTextRef(installed.message) && resolveText(installed.message, ['en'])).toBe(en);
+    expect(toSource(await pm.uninstall('foo'))).toEqual({ ok: false, message: zh });
+    expect(toSource(await pm.update([{ name: 'foo', version: '1.0.1' }]))).toEqual({
+      ok: false,
+      message: `依赖预检没跑成：${zh}`,
+    });
+    await expect(pm.registry()).rejects.toThrow(zh);
+    expect(h.execCalls).toEqual([]);
+    expect([...h.files.keys()].filter(path => path.includes('.lock'))).toEqual([]);
+  });
+
+  it('找不到之后装上了：下一次照常找到，不记着上次没有', async () => {
+    const h = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const deps = onWindows(h, []);
+    const run = deps.proc.execFile;
+    deps.proc.execFile = (cmd, args, o) => run(cmd === NODE ? 'npm' : cmd, cmd === NODE ? args.slice(1) : args, o);
+    const pm = createPackageManager(deps);
+    expect((await pm.install('foo')).ok).toBe(false);
+    onWindows(h);
+    expect((await pm.install('foo')).ok).toBe(true);
+  });
+
+  /** 在 Windows 上把 foo 从 1.0.0 更新到 1.1.0；交回直接起的命令 */
+  async function updateOnWindows(setup: (deps: PackageManagerDeps) => void = () => {}) {
+    const h = makeHarness({
+      registered: ['foo'],
+      text: {
+        [`${ROOT}/package.json`]: '{"dependencies":{"foo":"^1.0.0"}}',
+        [`${ROOT}/node_modules/foo/package.json`]: '{"name":"foo","version":"1.0.0"}',
+      },
+    });
+    const deps = onWindows(h);
+    const launched: string[][] = [];
+    const run = deps.proc.execFile;
+    deps.proc.execFile = async (cmd, args, o) => {
+      launched.push([cmd, args[0]]);
+      return run('npm', args.slice(1), o);
+    };
+    setup(deps);
+    return { result: await createPackageManager(deps).update([{ name: 'foo', version: '1.1.0' }]), deps, launched };
+  }
+  const CLI = `C:\\Program Files\\nodejs/${NPM_CLI}`;
+
+  it('交给宿主的回滚命令是 Node 加入口脚本：宿主直接起它，不经 cmd', async () => {
+    const { result, deps, launched } = await updateOnWindows();
+    expect(result).toMatchObject({ ok: true, restarting: true });
+    expect(new Set(launched.map(line => line.join(' ')))).toEqual(new Set([`${NODE} ${CLI}`]));
+    expect(vi.mocked(deps.restartApp).mock.calls[0][0]?.postRestore).toEqual({
+      cmd: NODE,
+      args: [CLI, 'install', 'foo@1.0.0', '--no-save', '--no-audit', '--no-fund'],
+      cwd: ROOT,
+    });
+  });
+
+  it('给人看的手动命令照旧写 npm install，不写 Node 与入口脚本的路径', async () => {
+    const { result } = await updateOnWindows(deps => {
+      const tree = '{"packages":{"node_modules/foo":{"version":"1.0.0"}}}';
+      const { readFile, rename } = deps.fs;
+      deps.fs.readFile = (async (path: string) =>
+        path.endsWith('.package-lock.json') ? Buffer.from(tree) : readFile(path)) as typeof readFile;
+      deps.fs.rename = async (from, to) => {
+        if (to === `${ROOT}/package.json`) throw fsError('EIO', to);
+        await rename(from, to);
+      };
+      deps.reloadPlugin = async () => false;
+      deps.loadFailure = () => 'boom';
+    });
+    expect(result.ok).toBe(false);
+    expect(toSource(result.message)).toContain(
+      '在安装目录执行 npm install foo@1.0.0 --no-save --no-audit --no-fund 装回旧版',
+    );
+  });
+});
+
+it.each([
+  'darwin',
+  'linux',
+  'win32',
+] as const)('%s：装、卸、更新、还原各走一遍，起的外部命令只有 npm 与 macOS 上读开机标识的 sysctl', async platform => {
+  const root = installDir();
+  const projectFiles = () => ['package.json', 'package-lock.json'].map(file => diskFiles.get(`${root}/${file}`));
+  diskFiles.set(`${root}/package.json`, '{"dependencies":{"foo":"^1.0.0"}}');
+  diskFiles.set(`${root}/package-lock.json`, '{"lockfileVersion":3}');
+  diskFiles.set(
+    `${root}/node_modules/foo/package.json`,
+    '{"name":"foo","version":"1.0.0","keywords":["aalis","aalis-plugin"]}',
+  );
+  const nodeDir = installDir();
+  diskFiles.set(`${nodeDir}/node_modules/npm/bin/npm-cli.js`, '');
+  const { deps } = makeHarness({ registered: ['foo'] });
+  const npm = diskProcess(root);
+  const launched = new Set<string>();
+  Object.assign(deps, {
+    fs: nodeFs,
+    platform,
+    projectRoot: () => root,
+    npmEnv: () => ({ PATH: nodeDir }),
+    proc: {
+      makeTempDir: npm.makeTempDir,
+      execFile: async (cmd: string, args: readonly string[]) => {
+        launched.add(cmd);
+        if (cmd === '/usr/sbin/sysctl') return { stdout: 'boot', stderr: '', code: 0, signal: null };
+        const line = platform === 'win32' ? args.slice(1) : args;
+        // 装 bad 时改了两份文件再失败
+        if (line[0] === 'install' && line[1] === 'bad') {
+          for (const file of ['package.json', 'package-lock.json']) writeFileSync(join(root, file), 'npm 写到一半');
+          throw new Error('npm 失败');
+        }
+        return npm.execFile('npm', line);
+      },
+    },
+  });
+  const pm = createPackageManager(deps);
+  const before = projectFiles();
+  expect((await pm.install('foo@1.0.0')).ok).toBe(true);
+  expect((await pm.install('bad')).ok).toBe(false);
+  expect(projectFiles()).toEqual(before);
+  deps.restartApp = () => {
+    throw new Error('不能重启');
+  };
+  expect((await pm.update([{ name: 'foo', version: '1.0.1' }])).ok).toBe(true);
+  expect((await pm.uninstall('foo')).ok).toBe(true);
+  expect([...launched].sort()).toEqual(
+    { darwin: ['/usr/sbin/sysctl', 'npm'], linux: ['npm'], win32: [process.execPath] }[platform],
+  );
+  expect(readdirSync(root).sort()).toEqual(['node_modules', 'package-lock.json', 'package.json']);
+});
+
+describe('Windows 上文件被别的进程短暂占着', () => {
+  const MANIFEST = `${ROOT}/package.json`;
+  const LOCK = `${ROOT}/.aalis-package-manager.lock`;
+  /** 装 foo 时 npm 改了 package.json 再失败，要还原；fail 决定改名与删除这一次抛什么 */
+  function restoring(platform: NodeJS.Platform, fail: (name: string, path: string) => string | undefined) {
+    const before = '{"dependencies":{}}';
+    const { deps, files } = makeHarness({ text: { [MANIFEST]: before } });
+    files.set('/node/node_modules/npm/bin/npm-cli.js', '');
+    const tried: string[] = [];
+    Object.assign(deps, {
+      platform,
+      npmEnv: () => ({ PATH: '/node' }),
+      fs: tapWrites(memoryFs(files), (name, shown) => {
+        if (name !== 'rename' && name !== 'rm') return;
+        const target = shown.at(-1)!;
+        const code = fail(name, target);
+        tried.push(`${name} ${target}`);
+        if (code) throw fsError(code, target);
+      }),
+    });
+    deps.proc.execFile = async (_cmd, args) => {
+      if (args.includes('view')) return { stdout: '["aalis-plugin"]', stderr: '', code: 0, signal: null };
+      if (args.includes('install')) {
+        files.set(MANIFEST, 'npm 写到一半');
+        throw new Error('npm 失败');
+      }
+      return { stdout: '', stderr: '', code: 0, signal: null };
+    };
+    const pm = createPackageManager(deps);
+    const running = pm.install('foo');
+    return { before, files, tried, pm, running, count: (step: string) => tried.filter(line => line === step).length };
+  }
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('还原时改名报 %s：隔一会儿再试，换上了就算还原成', async code => {
+    let left = 2;
+    const { before, files, running, count } = restoring('win32', (name, path) =>
+      name === 'rename' && path === MANIFEST && left-- > 0 ? code : undefined,
+    );
+    expect(toSource((await running).message)).not.toContain('还原失败');
+    expect(files.get(MANIFEST)).toBe(before);
+    expect(count(`rename ${MANIFEST}`)).toBe(3);
+  });
+
+  it('放开目录锁时删除被占着：隔一会儿再试。锁留下的话，本进程以后每次都当成自己还在装', async () => {
+    let left = 2;
+    const { files, running, pm, count } = restoring('win32', (name, path) =>
+      name === 'rm' && path === LOCK && left-- > 0 ? 'EBUSY' : undefined,
+    );
+    expect(toSource((await running).message)).toContain('npm 出错：npm 失败');
+    expect(count(`rm ${LOCK}`)).toBe(3);
+    expect(files.has(LOCK)).toBe(false);
+    expect(toSource((await pm.install('foo')).message)).toContain('npm 出错：npm 失败');
+  });
+
+  it('一直占着：试 10 次、不到 5 秒就不再试，回执写哪份没还原，临时文件删掉', async () => {
+    vi.useFakeTimers();
+    try {
+      const { files, running, count } = restoring('win32', (name, path) =>
+        name === 'rename' && path === MANIFEST ? 'EBUSY' : undefined,
+      );
+      const started = Date.now();
+      await vi.runAllTimersAsync();
+      const result = await running;
+      expect(toSource(result.message)).toContain(`${MANIFEST}（EBUSY: ${MANIFEST}）`);
+      expect([...files.keys()].filter(path => path.includes('.aalis-restore'))).toEqual([]);
+      expect(count(`rename ${MANIFEST}`)).toBe(10);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['别的平台上这几种错误不会自己消失', 'linux', 'EACCES'],
+    ['Windows 上别的错误', 'win32', 'ENOSPC'],
+  ] as const)('%s：不重试', async (_, platform, code) => {
+    const { running, count } = restoring(platform, (name, path) =>
+      name === 'rename' && path === MANIFEST ? code : undefined,
+    );
+    expect(toSource((await running).message)).toContain(`${MANIFEST}（${code}: ${MANIFEST}）`);
+    expect(count(`rename ${MANIFEST}`)).toBe(1);
+  });
+
+  it('回收留下的锁时改名被占着：隔一会儿再试，照样拿到', async () => {
+    const exited = spawnSync(process.execPath, ['-e', '']);
+    let left = 1;
+    const tried: string[] = [];
+    const h = makeHarness({ json: { [MANIFEST]: {} } });
+    h.files.set(LOCK, `${exited.pid} 1`);
+    const run = h.deps.proc.execFile;
+    Object.assign(h.deps, {
+      platform: 'win32',
+      npmEnv: () => ({ PATH: '/node' }),
+      fs: tapWrites(memoryFs(h.files), (name, shown) => {
+        if (name !== 'rename' || shown[1] !== LOCK) return;
+        tried.push(shown[0]);
+        if (left-- > 0) throw fsError('EPERM', LOCK);
+      }),
+    });
+    h.files.set('/node/node_modules/npm/bin/npm-cli.js', '');
+    h.deps.proc.execFile = (_cmd, args, o) => run('npm', args.slice(1), o);
+    expect((await createPackageManager(h.deps).install('foo')).ok).toBe(true);
+    expect(tried).toEqual([`${LOCK}.reclaim`, `${LOCK}.reclaim`]);
+  });
+});
+
+it('锁建不出来（如文件系统不支持硬链接）而目录里没有锁：回执写原因，不说有别的实例', async () => {
+  const { deps, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+  deps.fs.link = async (_from, to) => {
+    throw fsError('ENOTSUP', String(to));
+  };
+  expect(toSource((await createPackageManager(deps).install('foo')).message)).toContain('ENOTSUP');
+  expect(execCalls).toEqual([]);
+});
+
+it('候选文件独占创建：名字撞上已有的文件时不当成自己的，也不装包', async () => {
+  const { deps, files, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+  const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
+  try {
+    files.set(`${ROOT}/.aalis-package-manager.lock.${crypto.randomUUID()}`, 'taken');
+    expect(toSource((await createPackageManager(deps).install('foo')).message)).toContain('EEXIST');
+    expect(execCalls).toEqual([]);
+  } finally {
+    uuid.mockRestore();
+  }
 });

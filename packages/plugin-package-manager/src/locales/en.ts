@@ -9,6 +9,9 @@ export default defineLocale<Source>()({
   noTargets: 'No update targets given',
   duplicateTarget: 'The same package was given more than once: {name}',
   npmDisk: 'Not enough disk space (ENOSPC): free some space and retry',
+  npmFileLocked:
+    '{path} could not be replaced ({code}): it is in use, or the user running this application may not change it. On Windows, most likely this application itself has it loaded: stop the application, open a terminal, install or uninstall with npm in the installation directory, then start it again. If that does not help, check whether antivirus software or another program is holding it',
+  npmSomeFile: 'A file in the installation directory',
   npmPermission:
     'No write permission (EACCES): give the project directory and the npm cache directory (see npm config get cache) back to the user running this application, then retry; do not use sudo',
   npmPlatform:
@@ -28,6 +31,8 @@ export default defineLocale<Source>()({
   npmTimedOut: 'Not finished after {minutes} minutes, so it was stopped: {fix}',
   npmNetworkFix:
     'check the network and proxy and retry; if the default registry is unreachable, run npm config set registry <registry URL> in a terminal to switch',
+  npmNotFound:
+    'npm was not found: neither the directory of the running Node ({dir}) nor any directory in PATH has node_modules\\npm\\bin\\npm-cli.js. Install Node.js with npm included, or add the directory that holds npm to PATH, then relaunch this application',
   npmOther:
     'npm failed: {error}. The full output is in the logs; see https://aalis.acenyan.com/guide/troubleshooting for common causes and fixes',
   needsPeer: '{dependent} needs {peer}',
@@ -43,7 +48,8 @@ export default defineLocale<Source>()({
   npmRestoreFailed: '{reason}. Restore these files manually because rollback failed: {items, list}',
   restoreFailedItem: '{path} ({error})',
   uninstallClosing: '{target} is still shutting down after the last uninstall. Try installing it again later.',
-  directoryBusy: 'Another instance is changing this installation directory. Try again later.',
+  directoryBusy:
+    'Another instance is changing this installation directory. Try again later. If no other instance is running, the lock was left over: delete {path} and try again.',
   snapshotUnreadable: 'No changes made. Could not save a rollback snapshot of {path} because of {error}',
   installMismatch: 'Could not confirm that {spec} is installed and listed as a root dependency.',
   updateMismatch: 'Could not confirm that {name} is at version {version}. No restart was requested.',
@@ -79,7 +85,7 @@ export default defineLocale<Source>()({
   preflightRejected:
     'The dependency dry run did not pass; no files were changed. If it is a peer version requirement, select the depended-on packages too and retry.',
   preflightFailed: 'The dependency dry run could not run: {error}',
-  installFailedRetry: 'Installation failed (the project was not restarted; you can retry): {error}',
+  installFailedRetry: 'Installation failed (the project was not restarted; deal with the cause, then retry): {error}',
   updated: 'Updated {specs, list}; restarting…',
   updatedReloaded: 'Updated {specs, list}; the new code is in use without a restart',
   updatedRestartUnavailable:

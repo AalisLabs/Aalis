@@ -11,8 +11,7 @@ it('宿主不提供 host-paths 时不激活，不回落到工作目录操作包'
   const app = new App({ logger: silentLogger() });
   const caps = app.bind({ provide, services });
   const execFile = vi.fn();
-  const readExternalFile = vi.fn();
-  caps.provide.use(defineService<object>('process'), { execFile, readExternalFile });
+  caps.provide.use(defineService<object>('process'), { execFile });
   try {
     await registerNetwork(app);
     await app.plugins.register(plugin);
@@ -20,7 +19,6 @@ it('宿主不提供 host-paths 时不激活，不回落到工作目录操作包'
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('pending');
     expect(caps.services.use.get(packageManager)).toBeUndefined();
     expect(execFile).not.toHaveBeenCalled();
-    expect(readExternalFile).not.toHaveBeenCalled();
   } finally {
     await app.stop();
   }

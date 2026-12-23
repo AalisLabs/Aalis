@@ -94,6 +94,10 @@ const SOURCE = {
   permissionFix: '  不要用 sudo 重试：把项目目录与 npm 的缓存目录（npm config get cache 查看）改回当前用户所有，',
   permissionExample:
     '  例如 sudo chown -R "$(whoami)" <目录>；报的是全局目录时，用 nvm 装的 Node，或 npm config set prefix ~/.npm-global。',
+  fileLockedReason: '{path} 换不了（{code}）：它正被别的程序占用，或者当前用户没有权限改。',
+  someFile: '有一个文件',
+  fileLockedFix:
+    '  关掉占着它的程序再重试；Windows 上常是杀毒软件正在扫刚下载的文件，或编辑器、另一个终端开着这个目录。',
   platformReason: '依赖 {pkg} 不支持这台机器的系统或 CPU 架构（EBADPLATFORM）。',
   platformFix: '  加 --advanced 重新生成，换掉用到它的插件（npm ls {pkg} 查是哪个）。',
   platformReasonUnknown: '有一个依赖不支持这台机器的系统或 CPU 架构（EBADPLATFORM）。',

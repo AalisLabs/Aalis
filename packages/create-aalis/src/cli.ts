@@ -583,6 +583,14 @@ const INSTALL_FAILURES: Array<{
     explain: () => [t('permissionReason'), t('permissionFix'), t('permissionExample')],
   },
   {
+    // 只认失败码：别的原因没装成时，npm 收尾的告警里也会有 EPERM
+    match: /^npm (?:error|ERR!) code (EPERM|EBUSY)$/m,
+    explain: (stderr, [, code]) => {
+      const path = /^npm (?:error|ERR!) path (.+)$/m.exec(stderr)?.[1];
+      return [t('fileLockedReason', { code, path: path ?? t('someFile') }), t('fileLockedFix')];
+    },
+  },
+  {
     match: /\bEBADPLATFORM\b/,
     explain: stderr => {
       const pkg = /Unsupported platform for (\S+?)@\d/.exec(stderr)?.[1];
@@ -602,7 +610,10 @@ const INSTALL_FAILURES: Array<{
   {
     match: /^npm (?:error|ERR!) .*(?:gyp ERR!|node-gyp|prebuild-install)/m,
     explain: stderr => {
-      const pkg = /^npm (?:error|ERR!) path \S*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m.exec(stderr)?.[1];
+      // Windows 上作用域与名字之间是反斜杠，npm 的命令不认
+      const pkg = /^npm (?:error|ERR!) path .*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m
+        .exec(stderr)?.[1]
+        .replace('\\', '/');
       if (!pkg) return [t('nativeReasonUnknown'), t('nativeTools'), t('nativeReplaceUnknown')];
       return [t('nativeReason', { pkg }), t('nativeTools'), t('nativeReplace', { pkg })];
     },

@@ -1,41 +1,74 @@
-/** 进程替身读文件时按文件系统的错误码区分缺失。 */
-export function fileBytes(text: string | undefined): Uint8Array {
-  if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-  return Buffer.from(text);
+import { Buffer } from 'node:buffer';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { PackageManagerDeps } from '../../packages/plugin-package-manager/src/index.js';
+
+/** 包管理读写文件用的那几个 node:fs/promises 函数 */
+export type ProjectFs = PackageManagerDeps['fs'];
+
+/** 带错误码的文件错误，message 的写法同 Node：错误码在最前 */
+export function fsError(code: string, path = ''): Error {
+  return Object.assign(new Error(`${code}: ${path}`), { code });
 }
 
-/** 市场取权限位的 stat：macOS 上是系统自带的那个 */
-export const isStat = (cmd: string) => cmd === 'stat' || cmd === '/usr/bin/stat';
-
-/** 快照、临时文件与目录锁用的命令；读开机标识的 sysctl 在替身里读不到，锁里不记这一项 */
-export function isMarketTempCommand(cmd: string, args: readonly string[]): boolean {
-  return (
-    isStat(cmd) ||
-    ['realpath', 'mktemp', '/usr/sbin/sysctl'].includes(cmd) ||
-    args.some(a => a.includes('.aalis-package-manager.lock'))
-  );
+/** 一张文件表：绝对路径 → 文本。内存里的就是 Map */
+export interface FileTable {
+  get(path: string): string | undefined;
+  has(path: string): boolean;
+  set(path: string, text: string): unknown;
+  delete(path: string): boolean;
 }
 
-/** 模拟市场的文件命令，未提供内存文件表时只返回命令输出。 */
-export function marketFileCommand(
-  files: Map<string, string> | undefined,
-  cmd: string,
-  [source, target]: readonly string[],
-  input?: string | Uint8Array,
-) {
-  if (cmd === 'realpath') return source;
-  if (isStat(cmd)) return '644';
-  if (!files) return cmd === 'mktemp' ? source : '';
-  if (cmd === 'mktemp') {
-    const path = source.replace(/X+$/, crypto.randomUUID());
-    files.set(path, '');
-    return path;
-  }
-  if (cmd === 'tee') files.set(source, Buffer.from(input!).toString());
-  if (cmd === 'ln') {
-    if (files.has(target)) throw new Error('EEXIST');
-    files.set(target, files.get(source)!);
-  }
-  if (cmd === 'rm') files.delete(target);
-  return '';
+/** 内存里的文件：内容在 files 里（绝对路径 → 文本），权限位都是 644；没有这个文件与独占创建撞上已有的，错误码同真的 */
+export function memoryFs(files: FileTable): ProjectFs {
+  const read = (path: string) => {
+    const text = files.get(path);
+    if (text === undefined) throw fsError('ENOENT', path);
+    return text;
+  };
+  const create = (path: string, text: string) => {
+    if (files.has(path)) throw fsError('EEXIST', path);
+    files.set(path, text);
+  };
+  return {
+    access: async (path: string) => void read(path),
+    chmod: async (path: string) => void read(path),
+    copyFile: async (from: string, to: string) => void files.set(to, read(from)),
+    link: async (from: string, to: string) => create(to, read(from)),
+    readFile: async (path: string) => Buffer.from(read(path)),
+    readlink: async (path: string) => read(path),
+    realpath: async (path: string) => {
+      read(path);
+      return path;
+    },
+    rename: async (from: string, to: string) => {
+      files.set(to, read(from));
+      files.delete(from);
+    },
+    rm: async (path: string) => void files.delete(path),
+    stat: async (path: string) => {
+      read(path);
+      return { mode: 0o100644 };
+    },
+    writeFile: async (path: string, content: string | Uint8Array, { flag }: { flag?: string } = {}) => {
+      const text = Buffer.from(content as Uint8Array).toString();
+      if (flag === 'wx') create(path, text);
+      else files.set(path, text);
+    },
+  } as unknown as ProjectFs;
 }
+
+/** 真文件当文件表用：生产接线读写的是真文件系统 */
+export const diskFiles: FileTable = {
+  get: path => (existsSync(path) ? readFileSync(path, 'utf8') : undefined),
+  has: path => existsSync(path),
+  set: (path, text) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  },
+  delete: path => {
+    const had = existsSync(path);
+    rmSync(path, { force: true });
+    return had;
+  },
+};

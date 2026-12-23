@@ -10,6 +10,9 @@ const SOURCE = {
   noTargets: '未指定更新目标',
   duplicateTarget: '同一包被指定了多次：{name}',
   npmDisk: '磁盘空间不够（ENOSPC）：腾出空间后重试',
+  npmFileLocked:
+    '{path} 换不了（{code}）：它正被占用，或者运行本应用的用户没有权限改。Windows 上多半是本应用自己加载着它：先停下本应用，打开终端，在安装目录里用 npm 装或卸，再启动；还不行就看杀毒软件或别的程序是不是占着它',
+  npmSomeFile: '安装目录里有一个文件',
   npmPermission:
     '没有写入权限（EACCES）：把项目目录与 npm 的缓存目录（npm config get cache 查看）改回运行本应用的用户所有后重试，不要用 sudo',
   npmPlatform: '依赖 {pkg} 不支持这台机器的系统或 CPU 架构（EBADPLATFORM），这个插件在这里无法安装',
@@ -25,6 +28,8 @@ const SOURCE = {
   npmNetwork: '连不上 npm 源（{code}）：{fix}',
   npmTimedOut: '等了 {minutes} 分钟还没做完，已停下：{fix}',
   npmNetworkFix: '检查网络与代理后重试；默认源不通时在终端执行 npm config set registry <源地址> 换一个源',
+  npmNotFound:
+    '找不到 npm：当前的 Node 所在的目录（{dir}）与 PATH 的各个目录里都没有 node_modules\\npm\\bin\\npm-cli.js。装上带 npm 的 Node.js，或把 npm 所在的目录加进 PATH，再重新启动本应用',
   npmOther: 'npm 出错：{error}。完整输出在日志里，常见原因与修法见 https://aalis.acenyan.com/guide/troubleshooting',
   needsPeer: '{dependent} 需要 {peer}',
   busy: '有包管理操作正在进行中（{operation}），请稍候重试',
@@ -38,7 +43,7 @@ const SOURCE = {
   npmRestoreFailed: '{reason}。这些文件还原失败，请手动恢复：{items, list}',
   restoreFailedItem: '{path}（{error}）',
   uninstallClosing: '{target} 上一次卸载的实例还没关完，请稍后再装',
-  directoryBusy: '另一个实例正在改这个安装目录，稍后再试',
+  directoryBusy: '另一个实例正在改这个安装目录，稍后再试。确认没有别的实例在跑时，锁是上次留下的：删掉 {path} 再试',
   snapshotUnreadable: '没有改动，无法保存 {path} 的回滚快照，原因是 {error}',
   installMismatch: '安装结果不符，未能确认 {spec} 已装入安装目录并写入根依赖',
   updateMismatch: '更新结果不符，未能确认 {name} 已装到 {version}，未重启',
@@ -68,7 +73,7 @@ const SOURCE = {
   notUpgrade: '以下目标版本不高于本地已装版本（或本地版本号读不到），更新会变成降级，已拒绝：{items, list}',
   preflightRejected: '依赖预检未通过，未改动任何文件。若是 peer 版本要求，请把被依赖方一并勾选后重试。',
   preflightFailed: '依赖预检没跑成：{error}',
-  installFailedRetry: '安装失败（工程未重启，可重试）：{error}',
+  installFailedRetry: '安装失败（工程未重启，按原因处理后可以重试）：{error}',
   updated: '已更新 {specs, list}，正在重启…',
   updatedReloaded: '已更新 {specs, list}，已换上新代码，不用重启',
   updatedRestartUnavailable: '已更新 {specs, list}，但应用无法自己重启（{error}），手动重启后生效',

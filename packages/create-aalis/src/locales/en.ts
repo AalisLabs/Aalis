@@ -105,6 +105,11 @@ export default defineLocale<Source>()({
     '  Do not retry with sudo: give the project directory and the npm cache directory (see npm config get cache) back to the current user,',
   permissionExample:
     '  for example sudo chown -R "$(whoami)" <directory>; if it reports a global directory, use Node installed with nvm, or npm config set prefix ~/.npm-global.',
+  fileLockedReason:
+    '{path} could not be replaced ({code}): another program is using it, or the current user may not change it.',
+  someFile: 'A file',
+  fileLockedFix:
+    '  Close the program that is holding it, then retry; on Windows this is often antivirus software scanning the files just downloaded, or an editor or another terminal with this directory open.',
   platformReason:
     'The dependency {pkg} does not support the operating system or CPU architecture of this machine (EBADPLATFORM).',
   platformFix: '  Generate again with --advanced and replace the plugin that uses it (npm ls {pkg} shows which).',

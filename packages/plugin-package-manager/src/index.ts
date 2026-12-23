@@ -1,3 +1,8 @@
+// biome-ignore lint/style/noRestrictedImports: 进程退出时只跑得了同步的函数：退出时删目录锁
+import { readFileSync, rmSync } from 'node:fs';
+// biome-ignore lint/style/noRestrictedImports: 宿主的安装集不在存储根里：目录锁要硬链接与改名，package.json 与锁文件的快照和还原要原始字节、权限位与真实路径
+import * as nodeFs from 'node:fs/promises';
+import { win32 } from 'node:path';
 import { failureText, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { hostPaths } from '@aalis/api-host-paths';
 import { network } from '@aalis/api-network';
@@ -28,13 +33,13 @@ import {
   type RestartRollback,
   services,
 } from '@aalis/core';
-import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { isTextError, TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import { t } from './texts.js';
 
 // ===== 实现 =====
 
-/** 短命令（cp、npm view 等）的超时。 */
+/** 短命令（npm view、npm config 等）的超时。 */
 const QUICK_TIMEOUT_MS = 120_000;
 /**
  * 安装类命令的超时。`npm install` 要装全依赖树并跑依赖的安装脚本（比如 plugin-tool-browser
@@ -52,44 +57,18 @@ const PROJECT_FILES = [MANIFEST, 'package-lock.json', 'npm-shrinkwrap.json'];
  */
 const STRICT_PEERS_ENV = { npm_config_legacy_peer_deps: 'false' };
 
-/** 命令到了时限还没做完、被停下；message 与别的失败一样是整段输出 */
+/** 候选文件与还原用的临时文件：独占创建，换上之前只有自己能读写 */
+const EXCLUSIVE = { flag: 'wx', mode: 0o600 } as const;
+/** Windows 上改名、删除遇占用时的尝试次数上限，间隔逐次加 100 毫秒，合计 4.5 秒：停机时也要还原完，而停机默认只等 30 秒 */
+const LOCKED_ATTEMPTS = 10;
+
+/** npm 到了时限还没做完、被停下；message 与别的失败一样是整段输出 */
 class TimedOut extends Error {
   constructor(
     output: string,
     readonly minutes: number,
   ) {
     super(output);
-  }
-}
-
-/**
- * npm 的诊断写在 stderr。未指定环境时继承宿主。失败时退出码与信号写在 stderr 之后的最后一行：被信号终止时 stderr 里常常只有
- * 告警、没有 npm error 行，这时回执取的是最后一行（见 describeNpmFailure）。到了 timeout 被停下的抛 {@link TimedOut}
- */
-async function execProc(
-  proc: ProcessService,
-  cmd: string,
-  args: string[],
-  cwd: string,
-  timeout: number = QUICK_TIMEOUT_MS,
-  env: Record<string, string | undefined> | undefined,
-  signal: AbortSignal,
-): Promise<{ stdout: string; stderr: string }> {
-  // 进程服务到点只管停，不说是它停的。这里同长、先起算的计时先到点：命令失败时它已到点，就是到了时限被停下的
-  const deadline = AbortSignal.timeout(timeout);
-  try {
-    return await proc.execFile(cmd, args, {
-      cwd,
-      timeout,
-      signal,
-      ...(env ? { env } : {}),
-    });
-  } catch (err) {
-    const { result, message } = err as { result?: ExecResult } & Error;
-    const output = result?.stderr
-      ? `${result.stderr.trimEnd()}\n退出码 ${result.code}${result.signal ? ` (signal ${result.signal})` : ''}`
-      : message;
-    throw deadline.aborted ? new TimedOut(output, timeout / 60_000) : new Error(output);
   }
 }
 
@@ -222,6 +201,31 @@ export function validatePackageSpec(spec: string): TextRef | undefined {
   return valid ? undefined : t('badName', { name: JSON.stringify(spec) });
 }
 
+/**
+ * 起 npm 的命令。Windows 上的 npm 是 npm.cmd：不经 cmd 起不来，经 cmd 起又会把参数里的 `&`、`^`、`%` 重新解释一遍。所以直接用
+ * 当前的 Node 跑 npm 自己的入口脚本，参数逐个原样交到。官方安装包与各版本管理器都把 npm 放在 Node 旁边的 node_modules 里：先看
+ * Node 所在的目录，再按先后看 PATH 里的各目录，取第一个有的。交给宿主的回滚命令也由这里给，宿主同样不经 cmd 起它
+ */
+export async function npmCommand(
+  args: string[],
+  { fs, platform, execPath, npmEnv }: Pick<PackageManagerDeps, 'fs' | 'platform' | 'execPath' | 'npmEnv'>,
+): Promise<{ cmd: string; args: string[] }> {
+  if (platform !== 'win32') return { cmd: 'npm', args };
+  const nodeDir = win32.dirname(execPath);
+  // Windows 的环境变量名不分大小写；PATH 里的空项（多出来的分号）不是目录
+  const path = Object.entries(npmEnv()).find(([name]) => name.toUpperCase() === 'PATH')?.[1] ?? '';
+  for (const dir of [nodeDir, ...path.split(';').filter(Boolean)]) {
+    const cli = `${dir}/node_modules/npm/bin/npm-cli.js`;
+    try {
+      await fs.access(cli);
+      return { cmd: execPath, args: [cli, ...args] };
+    } catch {
+      // PATH 里的目录可能已不在、读不了：接着看下一个
+    }
+  }
+  throw new TextError(t('npmNotFound', { dir: nodeDir }));
+}
+
 // ===== 插件入口 =====
 
 const uses = {
@@ -243,25 +247,17 @@ type Caps = BoundOf<typeof uses>;
 
 async function createService(caps: Caps): Promise<PackageManagerService> {
   const log = caps.logger.use;
-  const proc = caps.proc.use;
 
   const { ready, settled, ...service } = createPackageManager({
-    proc,
+    fs: nodeFs,
+    platform: process.platform,
+    execPath: process.execPath,
+    proc: caps.proc.use,
     log: log,
     signal: caps.lifecycle.use.signal,
     npmEnv: () => caps.network.use.childEnv(process.env),
     // 装到宿主的安装集：与插件加载器读的是同一份 package.json，否则装了永远不加载
     projectRoot: () => caps.paths.use.app,
-    // 经 process 服务的 readExternalFile 读，而非 node:fs：目标（项目根 package.json、
-    // lockfile、node_modules/<pkg>/package.json）在 storage 沙盒之外，而 readExternalFile
-    // 正是文档给这一场景指定的「OS 直通读外部路径」通道——本插件也不在 biome 的 node:* 例外清单里。
-    readText: async absPath => {
-      try {
-        return new TextDecoder().decode(await proc.readExternalFile(absPath));
-      } catch {
-        return undefined;
-      }
-    },
     // 宿主不提供插件来源（打包宿主）时视同本次没有新插件
     rescanPlugins: async () => (await (caps.source.present ? caps.source.use.rescan() : undefined)) ?? [],
     definition: name => caps.plugins.use.getPlugin(name)?.definition,
@@ -277,6 +273,21 @@ async function createService(caps: Caps): Promise<PackageManagerService> {
     declaredProvides: name => (caps.source.present ? caps.source.use.declaredProvides(name) : undefined) ?? [],
     // 重启，带回滚凭据时由宿主在「新实例 ready 前夭折」时消费——触发者与执行者同为宿主进程，全程内存不落盘。
     restartApp: rollback => caps.restart.use.restart({ rollback }),
+    removeAtExit: (path, content) => {
+      process.once('exit', () => {
+        let owner = content;
+        try {
+          owner = readFileSync(path, 'utf8');
+        } catch {
+          // 读不到的照删，同 release
+        }
+        try {
+          if (owner === content) rmSync(path);
+        } catch {
+          // 已经不在；或删不掉，留给下一次按进程号回收
+        }
+      });
+    },
     // 市场依赖的前端、服务端和装卸服务各取 inspect 返回的首个提供者。contextId 是完整包名，保留作用域。
     recoveryChannelProviders: () => [
       ...new Set(
@@ -318,7 +329,25 @@ async function createService(caps: Caps): Promise<PackageManagerService> {
 
 /** install/uninstall 的显式依赖（从服务选择解耦，便于集成测试） */
 export interface PackageManagerDeps {
-  proc: ProcessService;
+  /** 安装集在存储根之外，直接用 node:fs/promises 读写 */
+  fs: Pick<
+    typeof nodeFs,
+    | 'access'
+    | 'chmod'
+    | 'copyFile'
+    | 'link'
+    | 'readFile'
+    | 'readlink'
+    | 'realpath'
+    | 'rename'
+    | 'rm'
+    | 'stat'
+    | 'writeFile'
+  >;
+  /** 操作系统（`process.platform`）与当前 Node 的可执行文件（`process.execPath`）：Windows 上起 npm 的办法不同，见 {@link npmCommand} */
+  platform: NodeJS.Platform;
+  execPath: string;
+  proc: Pick<ProcessService, 'execFile' | 'makeTempDir'>;
   log: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
   /**
    * 本插件这次激活的中止信号：停用、重启与停机时断开，交给 npm，打断在途的操作。断开之后不再受理新操作
@@ -330,8 +359,6 @@ export interface PackageManagerDeps {
   npmEnv(): Record<string, string | undefined>;
   /** 安装集目录的绝对路径（宿主 host-paths 的 `app`）：根 package.json 读取、npm 的 cwd。 */
   projectRoot(): string;
-  /** 读文本文件；不存在或读失败返回 undefined。注入以便单测。 */
-  readText(absPath: string): Promise<string | undefined>;
   /** 让宿主重新发现插件（插件来源的 `rescan`）：返回时新登记的各自这一次初始化已落定，缺 required 服务的留在 pending */
   rescanPlugins(): Promise<string[]>;
   /**
@@ -380,6 +407,17 @@ export interface PackageManagerDeps {
    * 重启进程，带回滚凭据时一并交付（新实例启动失败时由宿主消费）。宿主不提供重启（host-restart 缺席）或应用已开始停机时同步抛错。
    */
   restartApp(rollback?: RestartRollback): void;
+  /** 本进程退出时删掉 path，那时内容仍是 content 才删 */
+  removeAtExit(path: string, content: string): void;
+}
+
+/** 读文本文件；不存在或读失败为 undefined */
+async function readText(fs: PackageManagerDeps['fs'], path: string): Promise<string | undefined> {
+  try {
+    return new TextDecoder().decode(await fs.readFile(path));
+  } catch {
+    return undefined;
+  }
 }
 
 /** 解析 JSON 文本；没有文本或解析失败为 undefined */
@@ -409,9 +447,9 @@ export function stripVersion(spec: string): string {
  * 文件不存在（pnpm/yarn 装的工程，它们不写这个文件）或坏 JSON 时返回空 Map，调用方退化为
  * 「只钉被点名的包」——不如全树精确，但不会更糟。
  */
-async function readInstalledTree(deps: Pick<PackageManagerDeps, 'readText'>, root: string, dependencies: Set<string>) {
+async function readInstalledTree(fs: PackageManagerDeps['fs'], root: string, dependencies: Set<string>) {
   const out = new Map<string, string>();
-  const text = await deps.readText(`${root}/node_modules/.package-lock.json`);
+  const text = await readText(fs, `${root}/node_modules/.package-lock.json`);
   if (text === undefined) return out;
   try {
     const parsed = JSON.parse(text);
@@ -501,6 +539,14 @@ const NPM_FAILURES: Array<{
   { match: /\bENOSPC\b/, describe: () => t('npmDisk') },
   { match: /\bEACCES\b/, describe: () => t('npmPermission') },
   {
+    // 只认失败码：别的原因没装成时，npm 收尾的告警里也会有 EPERM
+    match: /^npm (?:error|ERR!) code (EPERM|EBUSY)$/m,
+    describe: (output, [, code]) => {
+      const path = /^npm (?:error|ERR!) path (.+)$/m.exec(output)?.[1];
+      return t('npmFileLocked', { code, path: path ?? t('npmSomeFile') });
+    },
+  },
+  {
     match: /\bEBADPLATFORM\b/,
     describe: output => {
       const pkg = /Unsupported platform for (\S+?)@\d/.exec(output)?.[1];
@@ -518,7 +564,9 @@ const NPM_FAILURES: Array<{
   {
     match: /^npm (?:error|ERR!) .*(?:gyp ERR!|node-gyp|prebuild-install)/m,
     describe: output => {
-      const pkg = /^npm (?:error|ERR!) path \S*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m.exec(output)?.[1];
+      const pkg = /^npm (?:error|ERR!) path .*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m
+        .exec(output)?.[1]
+        .replace('\\', '/');
       return pkg === undefined ? t('npmNativeUnknown') : t('npmNative', { pkg });
     },
   },
@@ -584,17 +632,17 @@ export function findUnmetPeers(output: string, targetNames: readonly string[]): 
   return [...out.values()];
 }
 
-type Snapshot = Array<{ path: string; content: Uint8Array; mode: string } | { path: string; content: undefined }>;
+type Snapshot = Array<{ path: string; content: Uint8Array; mode: number } | { path: string; content: undefined }>;
 const runningVersions = new WeakMap<object, string | null>();
 
 /**
- * 包管理服务经 process 服务访问项目安装目录，能力组装见 createService。
+ * 包管理服务的主体，能力组装见 createService。
  * 插件能绕过 HTTP 路由直接调用本服务，装卸与更新的校验和互斥锁都放在服务层。
  */
 export function createPackageManager(
   deps: PackageManagerDeps,
 ): PackageManagerService & { ready: Promise<unknown>; settled(): Promise<void> } {
-  const { proc, log, signal } = deps;
+  const { fs, proc, log, signal } = deps;
 
   /**
    * 当前占用的操作描述；`null` = 空闲。
@@ -634,21 +682,33 @@ export function createPackageManager(
     }
   }
 
-  /** 临时文件和目标放在同一目录，mktemp 独占创建，只有创建成功后才能写入或清理。 */
-  async function temporary(path: string) {
-    const { stdout } = await proc.execFile('mktemp', [`${path}.XXXXXXXX`], { timeout: 10_000 });
-    const file = stdout.trimEnd();
-    if (!file.startsWith(`${path}.`) || file.slice(path.length + 1).includes('/')) throw new Error(`mktemp: ${path}`);
-    return file;
+  /**
+   * 改名换上与删除。Windows 上杀毒软件会短暂占着刚写的文件，另一个实例也可能正读着目录锁，这两步报 EPERM、EACCES 或 EBUSY：
+   * 隔一会儿再试，有次数上限。别的平台上这几种错误不会自己消失，不重试
+   */
+  async function whileLocked(op: () => Promise<void>): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await op();
+      } catch (err) {
+        const { code } = err as NodeJS.ErrnoException;
+        const locked = deps.platform === 'win32' && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY');
+        if (!locked || attempt >= LOCKED_ATTEMPTS) throw err;
+        await new Promise(resolve => setTimeout(resolve, attempt * 100));
+      }
+    }
   }
 
-  const removeFile = (path: string) => proc.execFile('rm', ['-f', path], { timeout: 10_000 });
+  const removeFile = (path: string) => whileLocked(() => fs.rm(path, { force: true }));
+
+  /** 与 path 同一个目录、带随机后缀的名字：写好之后硬链接或改名成 path，要在同一个文件系统里 */
+  const temporary = (path: string) => `${path}.${crypto.randomUUID()}`;
 
   /** 本次开机的标识：Linux 的 boot_id、macOS 的 kern.bootsessionuuid；别的平台与读不到时为空串，回收时只看进程号 */
   async function readBootId(): Promise<string> {
     try {
-      if (process.platform === 'linux') return (await deps.readText('/proc/sys/kernel/random/boot_id'))?.trim() ?? '';
-      if (process.platform === 'darwin') {
+      if (deps.platform === 'linux') return (await readText(fs, '/proc/sys/kernel/random/boot_id'))?.trim() ?? '';
+      if (deps.platform === 'darwin') {
         const { stdout } = await proc.execFile('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { timeout: 10_000 });
         return stdout.trim();
       }
@@ -658,37 +718,73 @@ export function createPackageManager(
     return '';
   }
 
+  /** 本进程的 pid 命名空间：Linux 上一个容器一个；读不到（别的平台没有它）时为空串 */
+  const readPidNamespace = () => fs.readlink('/proc/self/ns/pid').catch(() => '');
+
   const lockOwner = `${process.pid} ${performance.timeOrigin}`;
   /**
-   * ln 独占发布锁，锁的内容是进程号、启动时间与本次开机的标识（boot）。回收时先独占回收权再复核持锁者，避免两个回收者先后删掉对方
-   * 刚拿到的锁。本进程持锁只按进程号与启动时间认：开机标识可能这次读到、下次读不到。开机标识与本次不同的锁是重启之前留下的：持锁
-   * 进程已经不在，锁里的进程号可能被别的活进程占着，不看它
+   * 进程号 pid 上跑着的是不是 origin（毫秒时间戳）那时起的持锁进程。Windows 没有开机标识，留下的锁里那个进程号会给别的进程用：
+   * 起得比锁里记的晚的不是它（进程先起、再记下启动时间，两者按同一个钟）。问不到时当成是
    */
-  async function acquire(path: string, candidate: string, boot: string): Promise<boolean> {
+  async function holds(pid: number, origin: number): Promise<boolean> {
     try {
-      await proc.execFile('ln', [candidate, path], { timeout: 10_000 });
+      process.kill(pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    }
+    if (deps.platform !== 'win32') return true;
+    try {
+      const { stdout } = await proc.execFile(
+        `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `([DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate).ToUnixTimeMilliseconds()`,
+        ],
+        { timeout: 10_000 },
+      );
+      return !(Number(stdout) > origin);
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * 用硬链接独占发布锁：锁一出现内容就是完整的。内容 mine 是进程号、启动时间、本次开机的标识与 pid 命名空间，读不到的那一项空着。
+   * 回收时先独占回收权再复核持锁者，避免两个回收者先后删掉对方刚拿到的锁。本进程持锁只按进程号与启动时间认：别的两项可能这次读到、
+   * 下次读不到。开机标识与本次不同的锁是重启之前留下的：持锁进程已经不在，锁里的进程号可能被别的活进程占着，不看它。同一次开机里
+   * 命名空间与本次不同的是另一个容器写下的：它的进程号在这边对不上，判不了还在不在，当成在。没有进程号的（断电时内容没落盘，留下
+   * 空文件）同样是留下的
+   */
+  async function acquire(path: string, candidate: string, mine: string): Promise<boolean> {
+    try {
+      await fs.link(candidate, path);
       return true;
     } catch (err) {
-      const owner = await deps.readText(path);
-      const [pidText, origin, ownerBoot = ''] = owner?.split(' ') ?? [];
+      const owner = await readText(fs, path);
+      if (owner === undefined) {
+        // 锁在而读不到：对方正好放开，或没有权限读
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw err;
+      }
+      const [pidText, origin, ownerBoot, ownerNamespace] = owner.split(' ');
       if (`${pidText} ${origin}` === lockOwner) return false;
       const pid = Number(pidText);
-      if (!Number.isSafeInteger(pid) || pid <= 0) throw err;
-      const rebooted = ownerBoot !== '' && boot !== '' && ownerBoot !== boot;
-      if (pid !== process.pid && !rebooted) {
-        try {
-          process.kill(pid, 0);
-          return false;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
-        }
-      }
+      const [, , boot, namespace] = mine.split(' ');
+      // 有一边没记的不比
+      const differs = (a: string | undefined, b: string) => !!a && !!b && a !== b;
+      const rebooted = differs(ownerBoot, boot);
+      const elsewhere = differs(ownerNamespace, namespace);
+      const named = Number.isSafeInteger(pid) && pid > 0;
+      if (named && !rebooted && (elsewhere || (pid !== process.pid && (await holds(pid, Number(origin))))))
+        return false;
       const reclaim = `${path}.reclaim`;
-      if (!(await acquire(reclaim, candidate, boot))) return false;
+      if (!(await acquire(reclaim, candidate, mine))) return false;
       let moved = false;
       try {
-        if ((await deps.readText(path)) !== owner) return false;
-        await proc.execFile('mv', ['-f', reclaim, path], { timeout: 10_000 });
+        if ((await readText(fs, path)) !== owner) return false;
+        await whileLocked(() => fs.rename(reclaim, path));
         moved = true;
         return true;
       } finally {
@@ -699,22 +795,34 @@ export function createPackageManager(
 
   async function withDirectoryLock<T extends Pick<InstallResult, 'ok' | 'message'>>(run: () => Promise<T>): Promise<T> {
     const path = `${deps.projectRoot()}/.aalis-package-manager.lock`;
+    const mine = `${lockOwner} ${await readBootId()} ${await readPidNamespace()}`;
     let locked = false;
     try {
-      const candidate = await temporary(path);
+      const candidate = temporary(path);
       try {
-        const boot = await readBootId();
-        await proc.execFile('tee', [candidate], { input: `${lockOwner} ${boot}`, timeout: 10_000 });
-        locked = await acquire(path, candidate, boot);
+        await fs.writeFile(candidate, mine, EXCLUSIVE);
+        locked = await acquire(path, candidate, mine);
       } finally {
         await removeFile(candidate);
       }
-      if (!locked) return { ok: false, message: t('directoryBusy') } as T;
+      if (!locked) return { ok: false, message: t('directoryBusy', { path }) } as T;
       if (signal.aborted) return { ok: false, message: t('abortedNoChange') } as T;
       return await run();
     } finally {
-      // 宿主受理后仍可能回滚，等持锁进程退出后由下一位回收。
-      if (locked && !terminal) await removeFile(path);
+      if (locked) await release(path, mine);
+    }
+  }
+
+  /**
+   * 放开目录锁：读到了又不是本进程那份的不删，它已被人手动删掉、又给别的实例拿到；读不到的照删，留下的话本进程之后每次都当成自己还在
+   * 装。宿主受理重启后仍可能回滚，留到本进程退出时才删。删不掉只记一条：包已经装卸完，回执照实说
+   */
+  async function release(path: string, mine: string): Promise<void> {
+    if (terminal) return deps.removeAtExit(path, mine);
+    try {
+      if (((await readText(fs, path)) ?? mine) === mine) await removeFile(path);
+    } catch (err) {
+      log.warn(`目录锁没有删掉（${err instanceof Error ? err.message : String(err)}）`);
     }
   }
 
@@ -736,14 +844,38 @@ export function createPackageManager(
     }
   }
 
-  /** 起一条 npm：环境是 npmEnv 给的，extraEnv 叠在上面。起 npm 的每一处都经这里 */
-  function runNpm(
+  /**
+   * 起一条 npm：环境是 npmEnv 给的，extraEnv（名字全小写）叠在上面，换掉只差大小写的同名变量：npm 认自己的变量不分大小写，而
+   * Windows 上起子进程时这样的几个只留一个。起 npm 的每一处都经这里。npm 的诊断写在 stderr。失败时退出码与信号写在
+   * stderr 之后的最后一行：被信号终止时 stderr 里常常只有告警、没有 npm error 行，这时回执取的是最后一行（见
+   * describeNpmFailure）。到了 timeout 被停下的抛 {@link TimedOut}
+   */
+  async function runNpm(
     args: string[],
     cwd: string,
-    timeout?: number,
-    extraEnv?: Record<string, string>,
+    timeout: number = QUICK_TIMEOUT_MS,
+    extraEnv: Record<string, string> = {},
   ): Promise<{ stdout: string; stderr: string }> {
-    return execProc(proc, 'npm', args, cwd, timeout, { ...deps.npmEnv(), ...extraEnv }, signal);
+    const command = await npmCommand(args, deps);
+    const env = Object.fromEntries(
+      Object.entries(deps.npmEnv()).filter(([name]) => !Object.hasOwn(extraEnv, name.toLowerCase())),
+    );
+    // 进程服务到点只管停，不说是它停的。这里同长、先起算的计时先到点：命令失败时它已到点，就是到了时限被停下的
+    const deadline = AbortSignal.timeout(timeout);
+    try {
+      return await proc.execFile(command.cmd, command.args, {
+        cwd,
+        timeout,
+        signal,
+        env: { ...env, ...extraEnv },
+      });
+    } catch (err) {
+      const { result, message } = err as { result?: ExecResult } & Error;
+      const output = result?.stderr
+        ? `${result.stderr.trimEnd()}\n退出码 ${result.code}${result.signal ? ` (signal ${result.signal})` : ''}`
+        : message;
+      throw deadline.aborted ? new TimedOut(output, timeout / 60_000) : new Error(output);
+    }
   }
 
   /** 跑一条 npm 命令：失败时整段输出记进日志，抛出的错误只带 {@link npmFailure} 给的原因与修法 */
@@ -756,8 +888,8 @@ export function createPackageManager(
     try {
       return (await runNpm(args, cwd, timeout, extraEnv)).stdout;
     } catch (err) {
-      // 随本激活关闭被中止的不算失败：调用方按中止回执
-      if (signal.aborted) throw err;
+      // 随本激活关闭被中止的不算失败：调用方按中止回执。没起 npm 就报的（找不到它）原因已经写明
+      if (signal.aborted || isTextError(err)) throw err;
       const output = err instanceof Error ? err.message : String(err);
       log.error(`npm ${args.join(' ')} 失败: ${output}`);
       throw new TextError(npmFailure(err, output));
@@ -783,22 +915,9 @@ export function createPackageManager(
     return registryUrl;
   }
 
-  /**
-   * 路径存在性：`test -f <abs>`（不存在 → exit 1 → 抛 → false）。绝对路径，cwd 无关。被本激活中止时照抛，不读成「没有」
-   */
-  async function fileExists(absPath: string): Promise<boolean> {
-    try {
-      await proc.execFile('test', ['-f', absPath], { cwd: deps.projectRoot(), timeout: 10_000, signal });
-      return true;
-    } catch (err) {
-      if (signal.aborted || (err as { result?: ExecResult }).result?.code !== 1) throw err;
-      return false;
-    }
-  }
-
   /** 读 JSON；不存在或解析失败一律 undefined（调用方按「读不到」处理，不区分原因）。 */
   async function readJson(absPath: string): Promise<Record<string, unknown> | undefined> {
-    return parseJson(await deps.readText(absPath));
+    return parseJson(await readText(fs, absPath));
   }
 
   async function rootHas(root: string, target: string): Promise<boolean | undefined> {
@@ -829,14 +948,11 @@ export function createPackageManager(
    */
   async function snapshotProject(root: string): Promise<Snapshot | TextRef> {
     const files: Snapshot = [];
-    // macOS 用系统自带的 BSD stat：PATH 里排前面的可能是 GNU 的（Homebrew 的 coreutils、Nix），不认 -f。别的平台用 PATH 里的：
-    // GNU 与 busybox 的都认 -c，而 /usr/bin/stat 不一定有（NixOS 没有）
-    const [stat, ...format] = process.platform === 'darwin' ? ['/usr/bin/stat', '-f', '%Lp'] : ['stat', '-c', '%a'];
     for (const file of PROJECT_FILES) {
       const path = `${root}/${file}`;
       let content: Uint8Array;
       try {
-        content = await proc.readExternalFile(path);
+        content = await fs.readFile(path);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return snapshotUnreadable(path, err);
         files.push({ path, content: undefined });
@@ -844,11 +960,8 @@ export function createPackageManager(
       }
       try {
         // 跟随符号链接，权限和内容取自同一个文件。
-        const { stdout } = await proc.execFile(stat, ['-L', ...format, path], { timeout: 10_000 });
-        const mode = stdout.trim();
-        if (!/^[0-7]{1,4}$/.test(mode)) return snapshotUnreadable(path, `stat: ${mode}`);
-        const { stdout: target } = await proc.execFile('realpath', [path], { timeout: 10_000 });
-        files.push({ path: target.replace(/\n$/, ''), content, mode });
+        const { mode } = await fs.stat(path);
+        files.push({ path: await fs.realpath(path), content, mode: mode & 0o7777 });
       } catch (err) {
         return snapshotUnreadable(path, err);
       }
@@ -857,21 +970,21 @@ export function createPackageManager(
   }
 
   /**
-   * 把 snapshot 写回（npm 已退出，不会在写回之后再写一遍）。经 process 服务：先 tee 到临时文件再 mv 换上，写到一半出错时
-   * 目标仍是 npm 留下的那份、不是半截。这几条命令不接中止信号：写回本身就是中止之后的收尾。返回没还原成的那几份与原因
+   * 把 snapshot 写回（npm 已退出，不会在写回之后再写一遍）：先写临时文件再改名换上，写到一半出错时目标仍是 npm 留下的那份、
+   * 不是半截。不看中止信号：写回本身就是中止之后的收尾。返回没还原成的那几份与原因
    */
-  async function restoreProject(snapshot: Snapshot, root: string): Promise<TextRef[]> {
+  async function restoreProject(snapshot: Snapshot): Promise<TextRef[]> {
     const failed: TextRef[] = [];
     for (const file of snapshot) {
       const { path, content } = file;
       try {
         if (content === undefined) await removeFile(path);
         else {
-          const tmp = await temporary(`${path}.aalis-restore`);
+          const tmp = temporary(`${path}.aalis-restore`);
           try {
-            await proc.execFile('tee', [tmp], { cwd: root, timeout: 10_000, input: content });
-            await proc.execFile('chmod', [file.mode, tmp], { cwd: root, timeout: 10_000 });
-            await proc.execFile('mv', ['-f', tmp, path], { cwd: root, timeout: 10_000 });
+            await fs.writeFile(tmp, content, EXCLUSIVE);
+            await fs.chmod(tmp, file.mode);
+            await whileLocked(() => fs.rename(tmp, path));
           } catch (err) {
             await removeFile(tmp);
             throw err;
@@ -884,8 +997,8 @@ export function createPackageManager(
     return failed;
   }
 
-  async function mismatch(snapshot: Snapshot, root: string, reason: TextRef) {
-    const failed = await restoreProject(snapshot, root);
+  async function mismatch(snapshot: Snapshot, reason: TextRef) {
+    const failed = await restoreProject(snapshot);
     return { ok: false, message: failed.length ? t('npmRestoreFailed', { reason, items: failed }) : reason };
   }
 
@@ -905,7 +1018,7 @@ export function createPackageManager(
       return undefined;
     } catch (err) {
       const aborted = signal.aborted;
-      const failed = await restoreProject(snapshot, root);
+      const failed = await restoreProject(snapshot);
       if (!aborted) {
         if (!failed.length) throw err;
         throw new TextError(t('npmRestoreFailed', { reason: textOf(err), items: failed }));
@@ -1083,7 +1196,7 @@ export function createPackageManager(
       nonMarketKind(meta.keywords) ||
       !(await rootHas(root, target))
     )
-      return mismatch(snapshot, root, t('installMismatch', { spec: npmPkg }));
+      return mismatch(snapshot, t('installMismatch', { spec: npmPkg }));
     return settleInstall(target, meta);
   }
 
@@ -1111,9 +1224,11 @@ export function createPackageManager(
     try {
       // 直接复制必需的清单和已有的锁文件，保留原始字节。
       for (const file of PROJECT_FILES) {
-        const source = `${root}/${file}`;
-        if (file === MANIFEST || (await fileExists(source)))
-          await execProc(proc, 'cp', [source, `${tmp.path}/${file}`], tmp.path, QUICK_TIMEOUT_MS, undefined, signal);
+        try {
+          await fs.copyFile(`${root}/${file}`, `${tmp.path}/${file}`);
+        } catch (err) {
+          if (file === MANIFEST || (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
       }
       let output: { stdout: string; stderr: string };
       try {
@@ -1124,7 +1239,7 @@ export function createPackageManager(
           STRICT_PEERS_ENV,
         );
       } catch (err) {
-        if (signal.aborted) throw err;
+        if (signal.aborted || isTextError(err)) throw err;
         const raw = err instanceof Error ? err.message : String(err);
         if (NPM_PEER_FAILURE.test(raw)) return extractPeerConflicts(raw);
         log.error(`更新预检失败: ${raw}`);
@@ -1148,7 +1263,7 @@ export function createPackageManager(
 
     const root = deps.projectRoot();
     const rootPkgPath = `${root}/package.json`;
-    const rootPkgText = await deps.readText(rootPkgPath);
+    const rootPkgText = await readText(fs, rootPkgPath);
     if (rootPkgText === undefined) return { ok: false, message: t('noRootPackage', { path: rootPkgPath }) };
     const rootPkg = parseJson(rootPkgText);
     if (hasWorkspaceProtocol(rootPkg)) return { ok: false, message: t('workspaceUpdate') };
@@ -1221,7 +1336,7 @@ export function createPackageManager(
     // 更新把 api 拉到 0.10.0，回滚把插件退回 old，而 0.10.0 仍满足 `>=0.9.0`。若崩溃本来
     // 就是这次 api 升级引起的，回滚等于没做，进程 crash loop 而用户被告知已回滚。
     const beforeDeps = new Set<string>();
-    const treeBefore = await readInstalledTree(deps, root, beforeDeps);
+    const treeBefore = await readInstalledTree(fs, root, beforeDeps);
 
     // ── 提交 ──
     // 预检在副本里做，live tree 此刻**未被任何 dry-run 触碰**，可以直接装。
@@ -1234,12 +1349,12 @@ export function createPackageManager(
 
     for (const { name, version } of targets) {
       const problem = await installedMismatch(root, name, version);
-      if (problem) return mismatch(snapshot, root, problem);
+      if (problem) return mismatch(snapshot, problem);
     }
 
     const named = new Set(targets.map(target => target.name));
     const afterDeps = new Set<string>();
-    const treeAfter = await readInstalledTree(deps, root, afterDeps);
+    const treeAfter = await readInstalledTree(fs, root, afterDeps);
     const dependencies = [...new Set([...beforeDeps, ...afterDeps])];
     const alsoChanged = [...treeBefore].filter(([path, before]) => {
       if (named.has(path.split('/node_modules/')[0])) return false;
@@ -1272,11 +1387,12 @@ export function createPackageManager(
     const pinned = [...installedVersions, ...alsoChanged.filter(([path]) => !path.includes('/node_modules/'))].map(
       ([name, version]) => `${name}@${version}`,
     );
-    const rollback = {
+    const reinstall = ['install', ...pinned, '--no-save', '--no-audit', '--no-fund'];
+    const rollback: RestartRollback = {
       reason: `marketplace-update:${specs.join(',')}`,
       restore,
-      postRestore: { cmd: 'npm', args: ['install', ...pinned, '--no-save', '--no-audit', '--no-fund'], cwd: root },
-    } satisfies RestartRollback;
+      postRestore: { ...(await npmCommand(reinstall, deps)), cwd: root },
+    };
 
     // ── 原地重载 ──
     // 依赖检查通过且目标都是经插件来源加载的插件时，逐个换上新代码。其他包换版或装前装后有一棵树读不到时重启。
@@ -1309,7 +1425,8 @@ export function createPackageManager(
           reason,
           targets.slice(0, swapped).map(target => target.name),
           snapshot,
-          rollback.postRestore,
+          root,
+          reinstall,
           installedVersions,
         );
       }
@@ -1358,14 +1475,15 @@ export function createPackageManager(
     name: string,
     reason: string | TextRef,
     swapped: string[],
-    restore: Snapshot,
-    postRestore: NonNullable<RestartRollback['postRestore']>,
+    snapshot: Snapshot,
+    root: string,
+    reinstall: string[],
     installedVersions: ReadonlyMap<string, string>,
   ): Promise<UpdateResult> {
     log.warn(`更新途中 ${name} 的新代码没导入成（${toSource(reason)}），装回更新前的版本`);
-    const command = [postRestore.cmd, ...postRestore.args].join(' ');
+    const command = ['npm', ...reinstall].join(' ');
     let unfinished: TextRef | undefined;
-    const failed = await restoreProject(restore, postRestore.cwd);
+    const failed = await restoreProject(snapshot);
     if (failed.length > 0) {
       unfinished = t('importRestoreFailed', {
         name,
@@ -1375,9 +1493,9 @@ export function createPackageManager(
       });
     } else {
       try {
-        await npm(postRestore.args, postRestore.cwd, INSTALL_TIMEOUT_MS);
+        await npm(reinstall, root, INSTALL_TIMEOUT_MS);
         for (const [pkg, version] of installedVersions) {
-          const problem = await installedMismatch(postRestore.cwd, pkg, version);
+          const problem = await installedMismatch(root, pkg, version);
           if (problem) throw new TextError(problem);
         }
       } catch (err) {
@@ -1503,7 +1621,7 @@ export function createPackageManager(
     const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
     if (stopped) return { ok: false, message: stopped };
     if ((await rootHas(root, pluginName)) !== false)
-      return mismatch(snapshot, root, t('uninstallMismatch', { name: pluginName }));
+      return mismatch(snapshot, t('uninstallMismatch', { name: pluginName }));
     // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
     // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
     const instanceIds = held ? [] : instanceIdsFor(pluginName);

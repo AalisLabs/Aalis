@@ -1,4 +1,8 @@
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile, rename } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, it, onTestFinished, vi } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
@@ -8,9 +12,18 @@ import pm from '../../packages/plugin-package-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { fileBytes, marketFileCommand } from '../fixtures/package-manager.js';
+import { diskFiles, type FileTable } from '../fixtures/package-manager.js';
 
-const root = '/fixture';
+// 读与改名照真的做，只在外面包一层，记下读到的包清单、让还原在点名的文件上失败
+vi.mock('node:fs/promises', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, readFile: vi.fn(fs.readFile), rename: vi.fn(fs.rename) };
+});
+const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+
+// 安装目录是真目录，每个用例从头摆一遍；realpath 之后的路径与还原时写的一致
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-pm-lifecycle-')));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 const pkg = `${root}/package.json`;
 const lock = `${root}/package-lock.json`;
 const shrinkwrap = `${root}/npm-shrinkwrap.json`;
@@ -19,28 +32,29 @@ const plugin = '@aalis/plugin-process-local';
 const manifest = `${root}/node_modules/${plugin}/package.json`;
 const tree = (version: string) => JSON.stringify({ packages: { [`node_modules/${plugin}`]: { version } } });
 const versionOf = (version: string) => JSON.stringify({ name: plugin, version, keywords: ['aalis-plugin'] });
-const projectFiles = (files: Map<string, string>) => [files.get(pkg), files.get(lock)];
+const projectFiles = (files: FileTable) => [files.get(pkg), files.get(lock)];
 
-function upgrade(files: Map<string, string>) {
+function upgrade(files: FileTable) {
   files.set(hidden, tree('1.0.1'));
   files.set(manifest, versionOf('1.0.1'));
 }
 
-function failAfterWrite(files: Map<string, string>) {
+function failAfterWrite(files: FileTable) {
   files.set(pkg, 'partial');
   files.set(lock, 'partial');
   throw new Error('ENOSPC');
 }
 
 async function boot(
-  change: (files: Map<string, string>) => void,
+  change: (files: FileTable) => void,
   {
     failRestore,
     shared,
     missingAtActivation,
   }: {
     failRestore?: string;
-    shared?: Map<string, string>;
+    /** 接着用前一个实例的安装目录，不从头摆 */
+    shared?: boolean;
     missingAtActivation?: boolean;
   } = {},
 ) {
@@ -51,40 +65,44 @@ async function boot(
     disabledPlugins: [another, `${other}:inactive`],
   });
   onTestFinished(() => app.stop());
-  const files =
-    shared ??
-    new Map([
-      [pkg, JSON.stringify({ dependencies: { [plugin]: '^1.0.0', [other]: '^1.0.0' } })],
-      [lock, tree('1.0.0')],
-      [hidden, tree('1.0.0')],
-      [manifest, versionOf('1.0.0')],
-      [
-        `${root}/node_modules/${other}/package.json`,
-        JSON.stringify({ name: other, version: '1.0.0', keywords: ['aalis-plugin'] }),
-      ],
-    ]);
+  const files = diskFiles;
+  if (!shared) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root);
+    files.set(pkg, JSON.stringify({ dependencies: { [plugin]: '^1.0.0', [other]: '^1.0.0' } }));
+    files.set(lock, tree('1.0.0'));
+    files.set(hidden, tree('1.0.0'));
+    files.set(manifest, versionOf('1.0.0'));
+    files.set(
+      `${root}/node_modules/${other}/package.json`,
+      JSON.stringify({ name: other, version: '1.0.0', keywords: ['aalis-plugin'] }),
+    );
+  }
   const host = app.bind({ provide, services });
   const restart = vi.fn();
   host.provide.use(network, { childEnv: () => ({}) } as never);
   host.provide.use(hostRestart, { restart });
   provideHostPaths(app, root);
   const versions: string[] = [];
-  const reads: (string | undefined)[] = [];
+  /** 读 manifest 读到的内容，按先后 */
+  const reads: string[] = [];
+  vi.mocked(readFile).mockImplementation((async (path: string) => {
+    const bytes = await actual.readFile(path);
+    if (path === manifest) reads.push(bytes.toString());
+    return bytes;
+  }) as typeof readFile);
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (to === failRestore) throw new Error('EACCES');
+    await actual.rename(from, to);
+  });
   const proc = {
-    makeTempDir: async () => ({ path: '/fake', cleanup: async () => {} }),
-    readExternalFile: async (path: string) => {
-      const track = path === manifest;
-      if (track) await new Promise(resolve => setImmediate(resolve));
-      const text = files.get(path);
-      if (track) reads.push(text);
-      return fileBytes(text);
+    makeTempDir: async () => {
+      const path = mkdtempSync(join(tmpdir(), 'aalis-pm-preflight-'));
+      return { path, cleanup: async () => rmSync(path, { recursive: true, force: true }) };
     },
-    execFile: async (cmd: string, args: string[], opts: { input?: string | Uint8Array }) => {
+    execFile: async (cmd: string, args: string[]) => {
       if (cmd === 'npm' && ['install', 'uninstall'].includes(args[0]) && !args.includes('--dry-run')) change(files);
-      if (cmd === 'npm' && args[0] === 'view') return { code: 0, stdout: '["aalis-plugin"]', stderr: '' };
-      if (cmd === 'mv' && args[2] === failRestore) throw new Error('EACCES');
-      if (cmd === 'mv') files.set(args[2], files.get(args[1])!);
-      return { code: 0, stdout: marketFileCommand(files, cmd, args, opts?.input), stderr: '' };
+      return { code: 0, stdout: args[0] === 'view' ? '["aalis-plugin"]' : '', stderr: '' };
     },
   };
   const discovery = createPluginDiscovery(
@@ -112,7 +130,7 @@ async function boot(
   await app.plugins.register(pm);
   const manager = host.services.use.get(packageManager);
   if (!manager) throw new Error('包管理没激活');
-  return { app, manager, files, restart, versions, store, other, another, proc, reads };
+  return { app, manager, files, restart, versions, store, other, another, reads };
 }
 
 it('更新唯一的 process 提供者不能和包管理器互等', async () => {
@@ -268,12 +286,12 @@ it('安装失败时逐字节恢复带 BOM 的文件，不碰用户的同名备�
   expect(files.get(pkg)).toBe(before);
 });
 
-it('交给宿主的回滚凭据保留锁文件的 BOM', async () => {
+it('package.json 与锁文件带 BOM 时照常更新，交给宿主的回滚凭据保留 BOM', async () => {
   const { manager, files, restart } = await boot(upgrade);
-  const before = `\ufeff${files.get(lock)}`;
-  files.set(lock, before);
+  const before = [pkg, lock].map(path => ({ path, content: `\ufeff${files.get(path)}` }));
+  for (const { path, content } of before) files.set(path, content);
   expect((await manager.update([{ name: plugin, version: '1.0.1' }])).ok).toBe(true);
-  expect(restart.mock.calls[0][0].rollback.restore).toContainEqual({ path: lock, content: before });
+  expect(restart.mock.calls[0][0].rollback.restore).toEqual(expect.arrayContaining(before));
 });
 
 it.each([null, [], { dependencies: [] }, { dependencies: null }])('卸载后根清单结构无效时保留配置 %j', async data => {
@@ -293,9 +311,8 @@ it.each(['', 1])('安装时版本字段无效不报成功 %j', async version => 
 });
 
 it('宿主无法无损接收回滚内容时停止更新', async () => {
-  const { manager, proc, versions, files } = await boot(upgrade);
-  const read = proc.readExternalFile;
-  proc.readExternalFile = async path => (path === lock ? Buffer.from([0xff]) : read(path));
+  const { manager, versions, files } = await boot(upgrade);
+  writeFileSync(lock, Buffer.from([0xff]));
   const result = await manager.update([{ name: plugin, version: '1.0.1' }]);
   expect(result.ok).toBe(false);
   expect(toSource(result.message)).toContain(`无法保存 ${lock} 的回滚快照`);
@@ -329,7 +346,7 @@ it('激活时清单缺失，认不出运行中的版本，安装一律拒绝', a
 
 it('共享安装目录时，盘上已被换成新版，各实例仍按自身激活时的运行版本拒绝安装', async () => {
   const a = await boot(upgrade);
-  const b = await boot(upgrade, { shared: a.files });
+  const b = await boot(upgrade, { shared: true });
   upgrade(a.files);
   for (const { manager, versions } of [a, b]) {
     const result = await manager.install(`${plugin}@1.0.1`);
@@ -341,7 +358,7 @@ it('共享安装目录时，盘上已被换成新版，各实例仍按自身激�
 
 it('宿主受理重启后，其他实例不能改动仍可回滚的安装目录', async () => {
   const a = await boot(upgrade);
-  const b = await boot(files => files.set(pkg, '{}'), { shared: a.files });
+  const b = await boot(files => files.set(pkg, '{}'), { shared: true });
   expect(await a.manager.update([{ name: plugin, version: '1.0.1' }])).toMatchObject({ ok: true, restarting: true });
   expect(a.restart.mock.calls[0][0].rollback.restore).toContainEqual({
     path: shrinkwrap,

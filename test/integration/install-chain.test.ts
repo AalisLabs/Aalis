@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -54,7 +55,6 @@ function isolateNpm(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 isolateNpm(process.env);
 
 interface ExecOpts {
-  input?: string | Uint8Array;
   cwd?: string;
   timeout?: number;
   env?: Record<string, string | undefined>;
@@ -64,14 +64,12 @@ interface ExecOpts {
 const realProc = {
   async execFile(cmd: string, args: readonly string[], opts?: ExecOpts) {
     try {
-      const child = pexec(cmd, [...args], {
+      const { stdout, stderr } = await pexec(cmd, [...args], {
         cwd: opts?.cwd,
         timeout: opts?.timeout,
         env: { ...process.env, ...opts?.env },
         maxBuffer: 32 * 1024 * 1024,
       });
-      child.child.stdin?.end(opts?.input);
-      const { stdout, stderr } = await child;
       return { stdout, stderr, code: 0 };
     } catch (e) {
       const err = new Error((e as Error).message) as Error & { result?: unknown };
@@ -79,9 +77,6 @@ const realProc = {
       err.result = { stdout: ex.stdout ?? '', stderr: ex.stderr ?? '', code: ex.code ?? 1 };
       throw err;
     }
-  },
-  async readExternalFile(p: string) {
-    return new Uint8Array(readFileSync(p));
   },
   /** 预检要在项目副本里跑（不碰 live tree），这里给真实临时目录。 */
   async makeTempDir(prefix: string) {
@@ -91,36 +86,41 @@ const realProc = {
 } as unknown as PackageManagerDeps['proc'];
 
 // 安装用例用普通包验证 npm 对项目的实际改动。装前查询与装后读取都为目标包补上相同的市场关键词。
-function withMarketKeywords(name: string, keywords: string[]): PackageManagerDeps['proc'] {
+function withMarketKeywords(name: string, keywords: string[]): Pick<PackageManagerDeps, 'fs' | 'proc'> {
   return {
-    ...realProc,
-    readExternalFile: async (path: string) => {
-      const bytes = await realProc.readExternalFile(path);
-      if (!path.endsWith(`/node_modules/${name}/package.json`)) return bytes;
-      return Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(bytes).toString()), keywords }));
+    fs: {
+      ...fs,
+      readFile: (async (path: string) => {
+        const bytes = await fs.readFile(path);
+        if (!path.endsWith(`/node_modules/${name}/package.json`)) return bytes;
+        return Buffer.from(JSON.stringify({ ...JSON.parse(bytes.toString()), keywords }));
+      }) as typeof fs.readFile,
     },
-    execFile: (cmd: string, args: readonly string[], opts?: ExecOpts) =>
-      cmd === 'npm' && args[0] === 'view'
-        ? Promise.resolve({ stdout: JSON.stringify(keywords), stderr: '', code: 0 })
-        : realProc.execFile(cmd, args, opts),
-  } as PackageManagerDeps['proc'];
+    proc: {
+      ...realProc,
+      execFile: (cmd: string, args: readonly string[], opts?: ExecOpts) =>
+        args.includes('view')
+          ? Promise.resolve({ stdout: JSON.stringify(keywords), stderr: '', code: 0 })
+          : realProc.execFile(cmd, args, opts),
+    } as PackageManagerDeps['proc'],
+  };
 }
 
-function makePm(projectRoot: string, restarts: unknown[] = [], proc: PackageManagerDeps['proc'] = realProc) {
+function makePm(
+  projectRoot: string,
+  restarts: unknown[] = [],
+  { fs: files = fs, proc = realProc }: Partial<PackageManagerDeps> = {},
+) {
   return createPackageManager({
+    fs: files,
+    platform: process.platform,
+    execPath: process.execPath,
     proc,
     log: { info: () => {}, warn: () => {}, error: () => {} },
     signal: new AbortController().signal,
     // 网络服务直连时给的就是去掉代理变量的宿主环境；process.env 已隔离过，没有代理变量
     npmEnv: () => process.env,
     projectRoot: () => projectRoot,
-    readText: async p => {
-      try {
-        return Buffer.from(await proc.readExternalFile(p)).toString();
-      } catch {
-        return undefined;
-      }
-    },
     rescanPlugins: async () => [],
     definition: () => undefined,
     loaded: () => false,
@@ -133,6 +133,7 @@ function makePm(projectRoot: string, restarts: unknown[] = [], proc: PackageMana
     recoveryChannelProviders: () => [],
     cleanupConfig: async () => undefined,
     reloadPlugin: async () => false,
+    removeAtExit: () => {},
     restartApp: r => {
       restarts.push(r);
     },
@@ -443,13 +444,14 @@ describe('安装链（真实 npm）', () => {
       // 要数调用次数：护栏失效时，装前类型闸（npm view）或 npm 自己对 workspace: 的报错同样让安装失败，
       // 也不会留下 node_modules，只看 ok 或产物分辨不出护栏是否生效。
       const npmCalls: string[][] = [];
-      const pm = makePm(p, [], {
+      const proc = {
         ...realProc,
         execFile: (cmd: string, args: readonly string[], opts?: ExecOpts) => {
-          if (cmd === 'npm') npmCalls.push([...args]);
+          if (!cmd.endsWith('sysctl')) npmCalls.push([...args]);
           return realProc.execFile(cmd, args, opts);
         },
-      } as PackageManagerDeps['proc']);
+      } as PackageManagerDeps['proc'];
+      const pm = makePm(p, [], { proc });
       expect((await pm.install('is-odd')).ok).toBe(false);
       expect(npmCalls, '安装被护栏拦在任何 npm 调用之前').toEqual([]);
       const upd = await pm.update([{ name: 'is-odd', version: '3.0.1' }]);

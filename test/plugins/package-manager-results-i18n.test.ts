@@ -10,7 +10,7 @@ import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { fileBytes, marketFileCommand } from '../fixtures/package-manager.js';
+import { memoryFs } from '../fixtures/package-manager.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -97,17 +97,18 @@ describe('包管理结果按全局层的语言', () => {
 
 describe('包管理自己的失败原因按全局层的语言', () => {
   const ROOT = '/zz-root';
-  /** 子进程替身：npm 按 npm(args) 回 stdout 与 stderr，fail 时以非零退出抛出；其余命令照常成功 */
+  /** 子进程替身：npm 按 npm(args) 回 stdout 与 stderr，fail 时以非零退出抛出 */
   type Npm = (args: readonly string[]) => { stdout?: string; stderr?: string; fail?: boolean };
   /** 真的包管理：文件按 files 读（绝对路径 → JSON），npm 走替身 */
   const real = (npm: Npm, files: Record<string, unknown>, deps: Partial<PackageManagerDeps> = {}) =>
     createPackageManager({
+      fs: memoryFs(new Map(Object.entries(files).map(([path, json]) => [path, JSON.stringify(json)]))),
+      platform: 'linux',
+      execPath: process.execPath,
       proc: {
-        readExternalFile: async (path: string) => fileBytes(JSON.stringify(files[path])),
         makeTempDir: async () => ({ path: '/zz-preflight', cleanup: async () => {} }),
-        execFile: async (cmd: string, args: readonly string[]) => {
-          if (cmd === 'test') throw Object.assign(new Error('test: exit 1'), { result: { code: 1 } });
-          const out = cmd === 'npm' ? npm(args) : { stdout: marketFileCommand(undefined, cmd, args) };
+        execFile: async (_cmd: string, args: readonly string[]) => {
+          const out = npm(args);
           const result = { stdout: out.stdout ?? '', stderr: out.stderr ?? '', code: out.fail ? 1 : 0 };
           if (out.fail) throw Object.assign(new Error('npm exit 1'), { result });
           return result;
@@ -117,7 +118,6 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       signal: new AbortController().signal,
       npmEnv: () => ({}),
       projectRoot: () => ROOT,
-      readText: async path => (path in files ? JSON.stringify(files[path]) : undefined),
       rescanPlugins: async () => [],
       definition: () => undefined,
       loaded: () => false,
@@ -131,6 +131,7 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       cleanupConfig: async () => undefined,
       reloadPlugin: async () => false,
       restartApp: () => {},
+      removeAtExit: () => {},
       ...deps,
     });
   const PLUGIN = { keywords: ['aalis', 'aalis-plugin'] };

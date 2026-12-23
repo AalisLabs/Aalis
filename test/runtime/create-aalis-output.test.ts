@@ -292,6 +292,26 @@ describe('npm install 失败的修法', () => {
       '连不上 npm 源（ECONNRESET）',
     ],
     [
+      'native',
+      [
+        'npm error code 1',
+        'npm error path C:\\Users\\First Last\\my-bot\\node_modules\\@scope\\some-native',
+        'npm error command failed',
+        'npm error gyp ERR! find VS',
+      ].join('\n'),
+      '原生模块 @scope/some-native 编译失败',
+    ],
+    [
+      'fileLocked',
+      [
+        'npm error code EPERM',
+        'npm error syscall rename',
+        'npm error path C:\\Users\\First Last\\my-bot\\node_modules\\some-native',
+      ].join('\n'),
+      'C:\\Users\\First Last\\my-bot\\node_modules\\some-native 换不了（EPERM）',
+    ],
+    ['fileLocked', 'npm error code EBUSY\nnpm error syscall rmdir', '有一个文件 换不了（EBUSY）'],
+    [
       'platform',
       'npm error code EBADPLATFORM\nnpm error notsup Unsupported platform for @lancedb/lancedb-darwin-arm64@0.27.1: wanted {"os":"darwin","cpu":"arm64"} (current: {"os":"darwin","cpu":"x64"})',
       '@lancedb/lancedb-darwin-arm64',

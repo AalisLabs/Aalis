@@ -116,6 +116,10 @@
 - @aalis/plugin-message-archive、@aalis/api-message-archive：群里的话还在判要不要回，这时别处敲了 `/clear all`，判下来不回的不再写回刚清空的历史。`archiveIncoming` 收到一到就记过、那一条已被删掉、又没给回合的，交回 `undefined`、不另记，自己实现这个服务的照做。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。
 - @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：去掉 `SessionManagerService.generationOf`。会话删没删过用 `isRetired(sessionId)` 问，按会话表此刻的样子答。
+- @aalis/plugin-package-manager：Windows 上能在插件市场里装、卸、更新插件。npm 由当前的 Node 直接运行它的入口脚本，不经 cmd；依次在 Node 所在的目录与 `PATH` 里找它，都没有时回执写明原因与修法。安装目录里的文件操作由 Node 自己做，不再启动 `mktemp`、`ln`、`mv`、`stat` 这些外部命令，macOS 与 Linux 上同样如此。原先 Windows 上每次都报 `spawn mktemp ENOENT`。要换的文件正被占用（`EPERM`、`EBUSY`）时，回执写明是哪个文件、怎样停下再装。
+- @aalis/plugin-package-manager：目录锁留下来之后，进程号已给别的进程用的（Windows 上）、内容是空的（断电时没落盘）也能回收；被占着时的回执写明锁文件的路径与怎样手动解开。原先这两种情形下市场再也装不了、卸不了，要自己找到并删掉锁文件。更新之后要重启的，锁在进程退出时就删掉，不再留到下一次。Linux 上锁另记 pid 命名空间，同一次开机里的两个容器（如 Docker 的）共用一个安装目录时，不再把另一个容器里正在装的实例的锁收走。包装卸完而锁删不掉的，回执照实写装卸好了，原先报失败。
+- @aalis/plugin-package-manager：环境里有大写的 `NPM_CONFIG_LEGACY_PEER_DEPS` 时，Windows 上照样按 peer 依赖核对；安装目录的路径带空格时，原生模块编译失败的回执写得出是哪个包。
+- create-aalis：装依赖时要换的文件正被占用（`EPERM`、`EBUSY`）的，写明是哪个文件、怎样修；项目路径带空格时，原生模块编译失败写得出是哪个包。
 - @aalis/plugin-webui-client、@aalis/plugin-webui-server、@aalis/api-webui：插件市场的「详情」显示包里的 README，没装的也看得到：对话框放宽，版本下拉下面分「说明」与「版本与依赖」两个标签，说明随所选的版本换，多长都只在标签页里滚动。插件详情加一块「说明」，缺省收起，展开时读本机装着的这份。看不到说明时写明为什么：包里没有、README 里没有能显示的、插件不在安装目录里、安装源上没有这个包、查不到安装源、下载超时或中断。市场检索与查版本超时时也写明源没有在时限内答完，原先原样给出英文报错；查版本时安装源上没有这个包、查不到安装源、源回的是哪个错误码也写明，原先都写成暂时读不到。替代文字只有空白的外站图片显示成网址，聊天里也是，原先看不见。插件作者把装之前要让人知道的事写在 README 里。加 `GET /api/marketplace/readme`。
 - @aalis/plugin-package-manager：查不到安装源时，市场里只写认出的原因与修法，整段输出进日志；原先带着 npm 的多行原文。
 - @aalis/plugin-webui-client：文字里嵌套得太深（如几千个 `>`）、Markdown 解析不了的，照原文显示。原先整个界面变成空白。
