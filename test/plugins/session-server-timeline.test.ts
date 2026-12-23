@@ -6011,7 +6011,7 @@ describe('回合控制', () => {
       },
       dropped() {},
     };
-    const handlers = createTurnControl({
+    const { handlers } = createTurnControl({
       requireSession: () => ({ id: 'r' }),
       gateway: { present: true },
       signal: stop.signal,

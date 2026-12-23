@@ -268,7 +268,7 @@ async function run(caps: Caps): Promise<void> {
     {
       ...sessions.handlers,
       ...timeline.handlers,
-      ...control,
+      ...control.handlers,
       ...changes,
       ...background.handlers,
       ...approvalHandlers,
@@ -487,10 +487,11 @@ async function run(caps: Caps): Promise<void> {
   // 取消信号在开始关的那一刻断开，先于对外登记的撤回：这时结算没结的审批，还挂着的审批面上拿到过卡的客户端收得到结算
   // （必需审批服务的插件已先关完、它登记的审批面已摘掉；可选地用它的不排先后）；之后的请求直接拒绝
   signal.addEventListener('abort', () => approval.close());
-  // 对外登记撤回之后断开现有连接：客户端重连时接到新的提供者。停用完成之前把审计和已读记录写完
+  // 对外登记撤回之后断开现有连接：客户端重连时接到新的提供者。停用完成之前把审计和已读记录写完；在做的回滚与撤销等它们做完：
+  // 写回每个文件都按凭据现判，判要用会话管理，本插件关完它才开始关
   lifecycle.use.onDispose(async () => {
     background.dispose();
     server.disconnectAll('会话服务已停止');
-    await Promise.all([approval.flushed(), seen.flushed()]);
-  }, '断开会话连接、写完审计和已读记录');
+    await Promise.all([approval.flushed(), seen.flushed(), control.rewound()]);
+  }, '断开会话连接、写完审计和已读记录、等回滚做完');
 }

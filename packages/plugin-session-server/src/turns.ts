@@ -63,9 +63,7 @@ interface TurnControlDeps {
   ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined;
 }
 
-export function createTurnControl(
-  deps: TurnControlDeps,
-): Pick<
+type TurnHandlers = Pick<
   MethodHandlers,
   | 'turn/send'
   | 'turn/continue'
@@ -77,7 +75,10 @@ export function createTurnControl(
   | 'turn/rewind/undo'
   | 'plan/clear'
   | 'commands/list'
-> {
+>;
+
+/** rewound 等在做的回滚与撤销都做完 */
+export function createTurnControl(deps: TurnControlDeps): { handlers: TurnHandlers; rewound(): Promise<unknown> } {
   const { events, requireSession } = deps;
 
   /**
@@ -104,10 +105,11 @@ export function createTurnControl(
 
   /** 各会话在途的发送的队尾 */
   const sending: Tails = new Map();
-  const rangeBusy = new Set<string>();
+  /** 各会话在做的回滚、撤销与范围回滚的预览 */
+  const rewinding = new Map<string, Promise<unknown>>();
   const compressing = new Set<string>();
-  const ensureNotRangeBusy = (sessionId: string) => {
-    if (rangeBusy.has(sessionId)) throw failure('conflict', t('rangeBusy'));
+  const ensureNotRewinding = (sessionId: string) => {
+    if (rewinding.has(sessionId)) throw failure('conflict', t('rangeBusy'));
   };
 
   /**
@@ -126,7 +128,7 @@ export function createTurnControl(
     { sessionId, content, attachments = [], answering }: SessionMethodParams<'turn/send'>,
   ) {
     requireSession(sessionId);
-    ensureNotRangeBusy(sessionId);
+    ensureNotRewinding(sessionId);
     if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
     // 解码器会跳过非法字符。逐份回编码核对字符、长度和填充，整批通过后才开始存。
     const files = attachments.map(({ data, name }) => {
@@ -142,7 +144,7 @@ export function createTurnControl(
       const landed = await Promise.all(files.map(file => inboundAttachment(upload.store, sessionId, file)));
       return async () => {
         deps.signal.throwIfAborted();
-        ensureNotRangeBusy(sessionId);
+        ensureNotRewinding(sessionId);
         if (decision && answering) {
           respondOn(conn.attendance, { ...answering, decision });
           upload.dropped();
@@ -174,10 +176,10 @@ export function createTurnControl(
    * 不等续的那一轮跑完。交出之后网关报的错只记告警（请求已经回了）
    */
   function resume(sessionId: string) {
-    ensureNotRangeBusy(sessionId);
+    ensureNotRewinding(sessionId);
     return inOrder(sending, sessionId, async () => async () => {
       deps.signal.throwIfAborted();
-      ensureNotRangeBusy(sessionId);
+      ensureNotRewinding(sessionId);
       const { lastTurn } = requireSession(sessionId);
       if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
       const origin = lastTurn?.outcome === 'interrupted' ? lastTurn.origin : undefined;
@@ -217,22 +219,23 @@ export function createTurnControl(
         sending.has(sessionId) ||
         resuming.has(sessionId) ||
         compressing.has(sessionId) ||
-        rangeBusy.has(sessionId)
+        rewinding.has(sessionId)
       )
         throw failure('conflict', t('rangeWait'));
     } else {
-      ensureNotRangeBusy(sessionId);
+      ensureNotRewinding(sessionId);
       requireSession(sessionId);
     }
-    rangeBusy.add(sessionId);
+    const work = run();
+    rewinding.set(sessionId, work);
     try {
-      return await run();
+      return await work;
     } finally {
-      rangeBusy.delete(sessionId);
+      rewinding.delete(sessionId);
     }
   }
 
-  return {
+  const handlers: TurnHandlers = {
     'turn/send': async ({ sessionId, content, attachments, answering }, conn) => {
       await send(conn, { sessionId, content: content.trim(), attachments, answering });
       return {};
@@ -259,7 +262,7 @@ export function createTurnControl(
     },
     'session/compress': async ({ sessionId }) => {
       requireSession(sessionId);
-      ensureNotRangeBusy(sessionId);
+      ensureNotRewinding(sessionId);
       if (compressing.has(sessionId)) throw failure('conflict', t('compressBusy'));
       if (!deps.compression.present) throw failure('unsupported', t('noCompression'));
       const compression = deps.compression.use;
@@ -323,4 +326,5 @@ export function createTurnControl(
       };
     },
   };
+  return { handlers, rewound: () => Promise.allSettled(rewinding.values()) };
 }
