@@ -3,15 +3,16 @@ import { connect } from '/frames/_base/frame.js';
 const frame = await connect();
 for (const node of document.querySelectorAll('[data-t]')) node.textContent = frame.t(node.dataset.t);
 const $ = id => document.getElementById(id);
-const MAX_FILES = 200,
-  MAX_BYTES = 25 * 1024 * 1024,
-  CHUNK = 384 * 1024;
+const CHUNK = 384 * 1024;
 let choices = [],
   selected = [],
+  // 选好的文件服务端核过、都收
+  accepted = false,
   current = null,
   uploadId = null,
   busy = false,
   inspection = 0,
+  checking = 0,
   cancelled = false;
 function status(value) {
   $('status').textContent = value;
@@ -22,11 +23,11 @@ function errorOf(error) {
 function disable(value) {
   busy = value;
   for (const id of ['destination', 'name', 'folder']) $(id).disabled = value;
-  $('publish').disabled = value || !selected.length || !current;
+  $('upload').disabled = value || !accepted || !current;
   $('cancel').disabled = !value || cancelled;
 }
 function name() {
-  return $('name').value.trim();
+  return $('name').value;
 }
 function destination() {
   return choices.find(item => item.id === $('destination').value);
@@ -44,14 +45,14 @@ async function refresh() {
     }),
   );
   if (choices.some(item => item.id === old)) $('destination').value = old;
-  await inspect();
+  await Promise.all([inspect(), checkFiles()]);
 }
 async function inspect() {
   const request = ++inspection;
   current = null;
   const target = destination(),
     workName = name();
-  if (target && /^[a-z0-9](?:[a-z0-9-]{0,26}[a-z0-9])?$/.test(workName)) {
+  if (target && $('name').checkValidity()) {
     const result = await frame.data('current', { destination: target.id, name: workName });
     if (request !== inspection || target.id !== $('destination').value || workName !== name()) return;
     current = result;
@@ -61,36 +62,17 @@ async function inspect() {
   } else $('mode').textContent = frame.t('modeIncomplete');
   disable(busy);
 }
-function inspectFiles() {
+function sizes() {
+  return Object.fromEntries(selected.map(({ file, path }) => [path, file.size]));
+}
+function selectFiles() {
   const all = [...$('folder').files];
   const root = all[0]?.webkitRelativePath.split('/')[0];
   selected = all
     .map(file => ({ file, path: file.webkitRelativePath.slice(root.length + 1) }))
-    .filter(item => item.path && !item.path.split('/').some(part => part.startsWith('.')));
+    .filter(item => !item.path.split('/').some(part => part.startsWith('.')));
   const total = selected.reduce((sum, item) => sum + item.file.size, 0);
-  const allowed = /\.(?:html?|css|m?js|png|jpe?g|gif|webp|avif|svg|ico)$/i;
-  const invalid = selected.filter(
-    item =>
-      !allowed.test(item.path) ||
-      !item.path.split('/').every(part => /^[A-Za-z0-9._-]+$/.test(part) && part !== '.' && part !== '..'),
-  );
-  const names = selected.map(item => item.path);
-  const problem = invalid.length
-    ? frame.t('unsupportedFiles', { files: invalid.map(item => item.path) })
-    : names.length !== new Set(names).size
-      ? frame.t('duplicateFiles')
-      : !names.includes('index.html')
-        ? frame.t('missingIndex')
-        : selected.length > MAX_FILES
-          ? frame.t('tooManyFiles', { max: MAX_FILES })
-          : total > MAX_BYTES
-            ? frame.t('tooLarge', { max: MAX_BYTES / 1024 / 1024 })
-            : '';
-  $('summary').textContent = frame.t('summary', {
-    count: selected.length,
-    size: (total / 1024 / 1024).toFixed(2),
-    problem,
-  });
+  $('summary').textContent = frame.t('draftSize', { count: selected.length, size: Math.ceil(total / 1024) });
   $('files').replaceChildren(
     ...selected.map(item => {
       const li = document.createElement('li');
@@ -98,7 +80,20 @@ function inspectFiles() {
       return li;
     }),
   );
-  if (problem) selected = [];
+  return checkFiles();
+}
+// 收哪些由服务端按选中的目的地判，换了文件夹或目的地都再问一次
+async function checkFiles() {
+  const request = ++checking;
+  accepted = false;
+  $('problems').textContent = '';
+  disable(busy);
+  const target = destination();
+  if (!target || !selected.length) return;
+  const problems = await frame.action('check', { destination: target.id, files: sizes() });
+  if (request !== checking) return;
+  $('problems').textContent = problems ?? '';
+  accepted = !problems;
   disable(busy);
 }
 function base64(bytes) {
@@ -112,50 +107,26 @@ function cancel() {
   $('cancel').disabled = true;
   status(frame.t('cancelling'));
 }
-async function publish() {
-  if (busy || !current || !selected.length) return;
-  const target = destination(),
-    workName = name();
-  const files = selected;
-  const seen = current;
+async function upload() {
   cancelled = false;
   disable(true);
   try {
-    const fresh = await frame.data('current', { destination: target.id, name: workName });
-    if (cancelled) throw new Error(frame.t('cancelled'));
-    if (fresh.identity !== seen.identity || (fresh.work?.version ?? null) !== (seen.work?.version ?? null))
-      throw new Error(frame.t('targetChanged'));
-    uploadId = await frame.action('begin', {
-      destination: target.id,
-      identity: fresh.identity,
-      name: workName,
-      version: fresh.work?.version ?? '',
-    });
-    const id = uploadId;
+    const id = await frame.action('begin', { destination: destination().id, name: name(), files: sizes() });
+    uploadId = id;
     let done = 0;
-    for (const { file, path } of files) {
-      if (cancelled) throw new Error(frame.t('cancelled'));
-      if (file.size === 0) await frame.action('empty', { uploadId: id, path });
+    for (const { file, path } of selected) {
       for (let offset = 0; offset < file.size; offset += CHUNK) {
         if (cancelled) throw new Error(frame.t('cancelled'));
         const bytes = new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer());
         await frame.action('append', { uploadId: id, path, offset, data: base64(bytes) });
       }
       done++;
-      status(frame.t('sent', { done, total: files.length }));
+      status(frame.t('sent', { done, total: selected.length }));
     }
     if (cancelled) throw new Error(frame.t('cancelled'));
     $('cancel').disabled = true;
-    const result = await frame.action('publish', {
-      uploadId: id,
-      destination: target.id,
-      identity: fresh.identity,
-      name: workName,
-      version: fresh.work?.version ?? '',
-    });
+    status(await frame.action('finish', { uploadId: id }));
     uploadId = null;
-    status(result);
-    await inspect();
   } catch (error) {
     if (uploadId) {
       const id = uploadId;
@@ -168,10 +139,13 @@ async function publish() {
     disable(false);
   }
 }
-$('destination').addEventListener('change', () => inspect().catch(errorOf));
-$('name').addEventListener('change', () => inspect().catch(errorOf));
-$('folder').addEventListener('change', inspectFiles);
-$('publish').addEventListener('click', publish);
+$('destination').addEventListener('change', () => Promise.all([inspect(), checkFiles()]).catch(errorOf));
+$('name').addEventListener('change', () => {
+  $('name').value = name().trim();
+  inspect().catch(errorOf);
+});
+$('folder').addEventListener('change', () => selectFiles().catch(errorOf));
+$('upload').addEventListener('click', upload);
 $('cancel').addEventListener('click', cancel);
 frame.onInvalidate(() => refresh().catch(errorOf));
 refresh().catch(errorOf);

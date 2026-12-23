@@ -3,6 +3,7 @@ import type {
   DeclarativePageView,
   PageActionResponse,
   PageView,
+  WebpageOpenResponse,
   WebUIService,
 } from '../../packages/api-webui/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
@@ -97,6 +98,13 @@ export function pageHost(opts: PageHostOptions = {}) {
     /** 调一个动作，原样回状态码与回包 */
     act: (pageKey: string, action: string, body: Record<string, unknown> = {}): Promise<Reply<PageActionResponse>> =>
       registry.act(registered(pageKey).instance, pageKey, action, body, CTX, 'test'),
+    /** 点开一个网页组件，交回按路径取文件的函数：同宿主的托管地址，关掉、再点开、页面撤回之后什么都取不到 */
+    async webpage(pageKey: string, componentId: string, body: Record<string, unknown> = {}) {
+      const reply = await registry.openWebpage(registered(pageKey).instance, pageKey, componentId, body, CTX);
+      if (reply.status !== 200) throw new Error(`${reply.status} ${JSON.stringify(reply.body)}`);
+      const { token } = reply.body as WebpageOpenResponse;
+      return (path: string) => registry.webpageFile(token, path);
+    },
     /** 这个会话适用的会话面板页面的 key */
     async panels(sessionId: string): Promise<string[]> {
       const reply = await registry.panelPages(sessionId);

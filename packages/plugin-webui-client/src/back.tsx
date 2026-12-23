@@ -20,6 +20,7 @@ export function useStillHere() {
 }
 
 const PreviousPath = createContext<() => string | undefined>(() => undefined);
+const ForgetPrevious = createContext<() => void>(() => {});
 
 export function HistoryTrail({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -49,12 +50,24 @@ export function HistoryTrail({ children }: { children: ReactNode }) {
   }, [location, type]);
 
   const previous = useCallback(() => trail.current.entries[trail.current.at - 1]?.path, []);
+  const forget = useCallback(() => {
+    const { entries, at } = trail.current;
+    trail.current = { entries: entries.slice(at, at + 1), at: 0 };
+  }, []);
   return (
     <CurrentLocation.Provider value={current}>
-      <PreviousPath.Provider value={previous}>{children}</PreviousPath.Provider>
+      <PreviousPath.Provider value={previous}>
+        <ForgetPrevious.Provider value={forget}>{children}</ForgetPrevious.Provider>
+      </PreviousPath.Provider>
     </CurrentLocation.Provider>
   );
 }
+
+/**
+ * 页面上画了会自己跳转的框架时调：框架里点一次链接，浏览器的历史也多一条，后退先退它。从当前这条重新记，回上一层就换掉
+ * 当前这条
+ */
+export const useForgetPrevious = () => useContext(ForgetPrevious);
 
 /** 回到上一层的地址 to */
 export function useBack(): (to: string) => void {

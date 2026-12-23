@@ -6,7 +6,7 @@
 // ErrorResponse。WebSocket 端点 /session（会话协议，见 api-session-protocol）与 /admin（管理面推送，见 index.ts）不在这里。
 // 服务端按这里的类型约束自己的回应，测试核对实际的回应与它对得上。
 //
-// 不要登录的只有 /api/auth/ 下的四条与 /frames/ 下的文件；其余要登录（cookie），没登录的 /api/ 请求回 401，页面回登录页。
+// 不要登录的只有 /api/auth/ 下的四条与 /frames/、/webpages/ 下的文件；其余要登录（cookie），没登录的 /api/ 请求回 401，页面回登录页。
 // 改状态的请求（非 GET）另校验来源：带 Origin 的要与本服务同源。登记表里没有的 /api/ 路径回 404 与 ErrorResponse。
 //
 // 回应里给人看的文字按全局层的语言（读者是 owner 自己，不看浏览器的语言），日期与时间按服务进程的时区。这里的回应类型
@@ -347,6 +347,12 @@ export interface PageActionResponse {
   message?: string | TextRef;
 }
 
+/** 点开的网页：src 是框架的地址 `/webpages/<token>/index.html`，token 用来关掉它 */
+export interface WebpageOpenResponse {
+  token: string;
+  src: string;
+}
+
 // ----- 市场 -----
 
 /**
@@ -558,6 +564,13 @@ export interface WebuiRestRoutes {
     response: PageDataResponse | FrameDataResponse;
   };
   'POST /api/pages/:instance/:pageKey/actions/:action': { body: PageActionRequest; response: PageActionResponse };
+  /** 点开一个网页组件：发一个随机地址，这个组件上一次的随即失效 */
+  'POST /api/pages/:instance/:pageKey/webpages/:componentId': {
+    body: Pick<PageDataQuery, 'sessionId' | 'rowKey'>;
+    response: WebpageOpenResponse;
+  };
+  /** 关掉点开的网页，地址失效；已经失效的照样回 ok */
+  'DELETE /api/webpages/:token': { response: OkResponse };
   'GET /api/layout': { response: LayoutRecords };
   'POST /api/layout': { body: LayoutOperation; response: LayoutRecords };
 
@@ -627,6 +640,19 @@ interface FrameFileHeaders {
   'cache-control': 'no-cache';
 }
 
+/** 网页组件的文件：不可信，CSP 不许联网；CSP 管不到的 WebRTC、预连接与重定向由 connection-allowlist 管（浏览器认得它时） */
+interface WebpageFileHeaders {
+  'content-type': string;
+  'content-length': `${number}`;
+  'content-security-policy': `sandbox allow-scripts; default-src 'none'; ${string}`;
+  'connection-allowlist': '(response-origin)';
+  'x-dns-prefetch-control': 'off';
+  'x-content-type-options': 'nosniff';
+  'referrer-policy': 'no-referrer';
+  'access-control-allow-origin': '*';
+  'cache-control': 'no-store';
+}
+
 /** WebUI 自己的页面与脚本：带文档级 CSP */
 interface DocumentHeaders<T extends string> {
   'content-type': `${T}; charset=utf-8`;
@@ -677,6 +703,8 @@ export interface WebuiFileRoutes {
   'GET /frames/_base/frame.css': { headers: FrameFileHeaders };
   /** 助手导入的 schema-i18n（随 api-webui 带的一份构建产物） */
   'GET /frames/_base/schema-i18n/{*path}': { headers: FrameFileHeaders };
+  /** 网页组件的文件：token 取自点开时的回应；只收 GET 与 HEAD，单独在标签页里打开的回 404 */
+  'GET /webpages/:token/{*path}': { headers: WebpageFileHeaders };
   /** 换前端的恢复页：任何前端卡住时都能在这里切回 */
   'GET /__clients': { headers: DocumentHeaders<'text/html'> };
   'GET /__clients.js': { headers: DocumentHeaders<'application/javascript'> };

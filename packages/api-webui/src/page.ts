@@ -2,7 +2,7 @@
 //
 // 页面默认声明式，需要自绘时用插件前端。声明式页面只交声明：组件与它们的数据源、动作与它们的处理函数在 definePage 里
 // 一次给出，返回形状按组件种类推出；样式、窄屏变形、确认框与输入表单都由宿主统一画。组件只有表格、键值、文字、
-// 按钮组四样，另有标签页这一种排法。插件前端是插件包里的一份静态网页，在宿主画的隔离框架里运行，只放在插件页面与
+// 按钮组、网页五样，另有标签页这一种排法。插件前端是插件包里的一份静态网页，在宿主画的隔离框架里运行，只放在插件页面与
 // 会话面板，经消息通道调这一页声明过的数据源与动作（frame.ts）。
 // 界面经 REST 取页面的声明（函数去掉，见 PageView）、取数、调动作；路由与返回形状见 rest.ts。
 // 给人看的文字（标题、标签、说明、单元格、结果与提示）可以交 schema-i18n 的文字对象，webui-server 按读者语言渲染后再发；
@@ -167,11 +167,34 @@ export interface ActionsDefinition<A extends string> extends ComponentBase {
   actions: A[];
 }
 
+/** 网页组件的一个文件 */
+export interface WebpageFile {
+  bytes: Uint8Array;
+  /** 写进 Content-Type，浏览器不另猜 */
+  type: string;
+}
+
+/**
+ * 网页：一组别人写的静态文件，给 owner 看它长什么样，一律当不可信。owner 点开才画，宿主画进隔离的框架：沙箱值是插件前端的
+ * 同一份（FRAME_SANDBOX），没有消息通道，拿不到登录状态，不许联网，内联的脚本与样式照跑。点开时宿主给这个组件发一个随机地址，
+ * 从根上的 index.html 看起，相对引用都在这个地址下；关掉、再点开（含换一行）、页面撤回后地址失效
+ */
+export interface WebpageDefinition<X> extends ComponentBase {
+  type: 'webpage';
+  id: string;
+  /**
+   * 取一个文件：path 是相对根的路径（不带开头的斜杠，以斜杠结尾的已补上 index.html），由网页写出，不可信；没有这个文件时交回
+   * undefined
+   */
+  file(args: X & { path: string }): WebpageFile | undefined | Promise<WebpageFile | undefined>;
+}
+
 export type ComponentDefinition<A extends string, X, D> =
   | TableDefinition<A, X, D>
   | InfoDefinition<X>
   | MarkdownDefinition<X>
-  | ActionsDefinition<A>;
+  | ActionsDefinition<A>
+  | WebpageDefinition<X>;
 
 /** 详情里的组件 */
 export type DetailComponentDefinition<A extends string, C> = ComponentDefinition<A, DetailDataArgs<C>, never>;

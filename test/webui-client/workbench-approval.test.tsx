@@ -50,7 +50,7 @@ describe('审批卡', () => {
   it('同一调用的下一张审批仍展示作品网址、文件与批准按钮', async () => {
     const row = toolCall('p1', 'site_publish', {
       status: 'running',
-      args: { path: 'demo', name: 'demo' },
+      args: { draft: '0123456789ab' },
       approvalId: 'a1',
     });
     const fields = {

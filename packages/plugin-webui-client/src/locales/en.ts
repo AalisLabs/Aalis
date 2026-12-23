@@ -372,6 +372,11 @@ export default defineLocale<Source>()({
   frameNeedsHostName: 'Plugin frontends can only be shown when the interface is accessed by host name or IPv4 address',
   frameProtocolMismatch: 'This page uses frontend protocol {page}; the interface supports {host}',
   frameTexts: 'Plugin frontend dictionary',
+  webpageOpen: 'Open page',
+  webpageClose: 'Close page',
+  webpageNote:
+    'Runs in an isolated frame with no network access: content from other sites is not shown, and forms and pop-ups do not work',
+  webpageNeedsHostName: 'Pages can only be opened when the interface is accessed by host name or IPv4 address',
   reloadPage: 'Reload',
   loading: 'Loading',
   openExternalLink: 'Open the external link?',

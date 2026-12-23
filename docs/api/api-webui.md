@@ -156,7 +156,7 @@ interface DeclarativePageDefinition<P, S, A> {
 
 ### 组件
 
-一个组件一件事，共四样：
+一个组件一件事，共五样：
 
 | 组件 | 数据源返回 | 说明 |
 |---|---|---|
@@ -164,9 +164,10 @@ interface DeclarativePageDefinition<P, S, A> {
 | `info` | `InfoItem[]` | 键值：`{ label, value, kind? }`，数字用等宽数字；`kind` 同单元格的显示种类，不收 `image`、`file` |
 | `markdown` | `string` | 只读文字。不渲染原始 HTML，图片只认 `/api/media` 地址，外站图片显示成链接，链接只许 http、https、mailto。要原样显示 YAML、JSON 这类原文，用 `markdownCode(text, language?)` 包成代码块：围栏比原文里最长的一串反引号多一个，原文不会把代码块提前收尾 |
 | `actions` | 不取数 | 一组按钮，每个按钮对应一个动作 |
+| `webpage` | 不取数，按路径给文件 | 一组别人写的静态文件，给 owner 看它长什么样，如一份待发布的网页。owner 点开才画进隔离的框架，文件向插件的 `file({ path, ctx })` 要（放在详情里时另带 `rowKey`），一律当不可信，见下文「网页组件的托管与隔离」 |
 
 - 每个组件可带 `label`（小标题）与 `description`（一句说明）。
-- 有数据源的组件带 `id`，在页面内唯一（跨标签与详情也算）：取数与 `invalidate` 都按它。
+- 有数据源的组件与 `webpage` 带 `id`，在页面内唯一（跨标签与详情也算）：取数、`invalidate` 与点开网页都按它。
 - **详情：** 选中一行后显示的组件，宽时在右边、窄时进下一级。详情里的数据源收到选中行的 `rowKey`（`{ rowKey, ctx }`），插件按它重新查；详情里的 `actions` 组件放行动作，作用于选中的那一行。详情里的组件不再带详情，也不放标签页。动作不再返回对象当详情弹窗，看详情只有这一条路。
 
 **单元格的显示种类**（列的 `kind`，封闭集合，不写为 `text`）：
@@ -239,6 +240,40 @@ webui-server 登记时整份核一遍，不过就不登记并记一条错误日�
 ### 窄宽度
 
 宿主统一变形，插件不写任何窄屏专用的东西：表格只显示标了 `primary` 的列，动作收进「更多」；带详情的表格变成两级，先列表、点进去看详情；标签页横向滚动；表单变成单列。手机上确认框、选择器与动作的输入表单从底部弹出。
+
+### 网页组件的托管与隔离
+
+`webpage` 组件画的是别人写的网页，插件只交文件，托管与隔离都由宿主做：
+
+```ts
+interface WebpageDefinition {
+  type: 'webpage';
+  id: string;
+  file(args: { path: string; rowKey?: string; ctx }): WebpageFile | undefined | Promise<WebpageFile | undefined>;
+}
+interface WebpageFile {
+  bytes: Uint8Array;
+  type: string; // 原样写进 Content-Type
+}
+```
+
+- **点开与关掉：** owner 点「打开网页」时，界面调 `POST /api/pages/:instance/:pageKey/webpages/:componentId`，宿主给这个组件发一个随机地址 `/webpages/<token>/`（`token` 是 128 位，base64url），从根上的 `index.html` 看起。每个组件同时只有一个地址：再点开一次（含换一行）、点「关闭网页」或离开（`DELETE /api/webpages/:token`）、页面撤回或重新登记后，旧地址都回 404。
+- **取文件：** `GET /webpages/:token/<路径>` 不看 cookie，凭 `token` 认：框架是不透明来源，它的请求带不了登录状态，`token` 只出现在要登录的回应里。`path` 是解码后相对根的路径，以 `/` 结尾的已补上 `index.html`；它由网页写出，插件按自己手里的文件逐字找，不拿去拼本机路径。插件回 `undefined` 时回 404，抛错时回 500 并记一条告警。只收 `GET` 与 `HEAD`；不发 3xx；单独在标签页里打开的（`Sec-Fetch-Dest: document`）回 404。
+- **iframe：** `sandbox` 的值与插件前端相同（`FRAME_SANDBOX`，`'allow-scripts'`），没有消息通道，宿主也不给它任何能力。网页读不到 cookie 与浏览器存储，碰不到宿主页面，开不了弹窗与原生对话框，不能提交表单、下载与跳转顶层页面。
+- **CSP**，`<Host>` 是请求的 Host 去掉默认端口，与插件前端的那一份各写各的：
+
+  ```text
+  sandbox allow-scripts; default-src 'none'; script-src <Host>/webpages/<token>/ 'unsafe-inline' 'unsafe-eval'; style-src <Host>/webpages/<token>/ 'unsafe-inline'; img-src <Host>/webpages/<token>/ data: blob:; font-src data:; media-src data: blob:; connect-src <Host>/webpages/<token>/; form-action 'none'; frame-ancestors <Host>
+  ```
+
+  内联的脚本与样式照跑（单文件网页靠它），取用只到这个地址下的文件与网页自带的 `data:`、`blob:`：外站的图片、脚本、样式、字体、音视频与各种请求都不通，网页里再嵌的网页不显示。框架自己跳去外站由宿主页面的 CSP 挡（`default-src 'self'` 管到框架的每一次跳转）。
+- **其他响应头：** `Connection-Allowlist: (response-origin)`（管 CSP 管不到的 WebRTC 与预连接，认得它的浏览器才起作用）、`X-DNS-Prefetch-Control: off`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Access-Control-Allow-Origin: *`（不透明来源的模块脚本取自己目录下的文件也走 CORS）、`Cache-Control: no-store`。
+- **看到的与放到网上的差别：**
+  - 以 `/` 开头的引用打不开（网页不在站点的根上），相对引用打得开；路径逐字找，不补扩展名：`href="about"` 在会补成 `about.html` 的站点上打得开，这里打不开。
+  - 外站的资源不显示；用不了 `localStorage`、表单提交、弹窗与 Worker。
+  - 自己目录下的图片对网页也算跨源：不带 `crossorigin` 的，画进 canvas 之后读不回像素，也当不了 WebGL 贴图。
+- **残余：** 浏览器不认得 `Connection-Allowlist` 时，网页里的脚本能经 WebRTC 或预连接让外站知道有人在看，带不出登录状态与宿主页面上的东西。经 http 访问的非本机地址，浏览器不带 `Sec-Fetch-Dest`，拿到地址的人把它单独打开时能看到这份网页，它照样是不透明来源、不许联网，但能跳去外站。网页里的脚本认得出自己是不是画在这里（看地址与来源），可以在这里显示一个样子、放到网上再换一个样子；给的字节是同一份。
+- 只收主机名或 IPv4 地址加可选端口的 Host，与插件前端相同：以 IPv6 字面地址打开 WebUI 时看不了网页组件。
 
 ## 插件前端
 
@@ -609,7 +644,7 @@ admin.send(JSON.stringify({ type: 'log.subscribe', filter: { level: 'warn' } } s
 webui-server 的全部 HTTP 路由，第三方前端照它实现；路由表与请求、回应的类型在 `packages/api-webui/src/rest.ts`，另有前端要照着写的两个名字：图片代理的请求头 `IMAGE_PROXY_HEADER` 与页面里放初始语言的元素 id `PAGE_LANGUAGE_ID`。先标 experimental，终端客户端接入后只做加法。WebSocket 端点不在这里：`/session` 见 [api-session-protocol](./api-session-protocol.md)，`/admin` 见上文「管理面推送」。
 
 - **路由表**：`WebuiRestRoutes` 是回 JSON 的路由，每项写 `query`（查询参数）、`body`（请求体）与 2xx 时的 `response`；`WebuiFileRoutes` 是回文件或页面的路由，写请求与 2xx 时的响应头（小写，不含 `Date`、`ETag` 这类传输层的头）。键是「方法 路径」，路径照 webui-server 登记的写法：`:name` 是一段路径参数，要 `encodeURIComponent`（实例 id 可能带 `@`、`/` 与 `:`）；`{*path}` 是其后的任意多段。`WebuiRestResponse<K>` 取一条 JSON 路由的回应。
-- **登录**：不要登录的只有 `/api/auth/` 下的四条与 `/frames/` 下的文件。其余的带登录 cookie，没登录的 `/api/` 请求回 401，页面回登录页。
+- **登录**：不要登录的只有 `/api/auth/` 下的四条与 `/frames/`、`/webpages/` 下的文件。其余的带登录 cookie，没登录的 `/api/` 请求回 401，页面回登录页。
 - **来源**：改状态的请求（非 GET）带 `Origin` 时要与本服务同源，否则回 403（见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「主机名与来源核对」）。
 - **失败**：一律回 4xx 或 5xx 与 `ErrorResponse`。路由表里没有的 `/api/` 路径回 404。请求体不是 JSON 或太大、路径参数解不开时回 4xx，处理时出错回 500，`error` 只写一句说明，不带堆栈，原因记在服务端日志里。
 - **对得上**：webui-server 的路由一律按这张表登记，回 JSON 的处理函数只能回表里的回应或 `ErrorResponse`；路由都经按表登记的入口（`test/architecture/webui-routes.test.ts`）；启动时实际登记的路由与表逐条对上，每条路由的实际回应与类型对得上（`test/plugins/webui-rest-contract.test.ts`）。
@@ -796,6 +831,8 @@ interface OptionDetail {
 | `GET /api/pages/:instance/:pageKey/texts` | — | `FrameTexts`：这一页所属插件的字典（`texts`，schema-i18n 的目录条目，插件没有字典时为 `null`）与语言包按全局层的语言链给它补的译文（`packs`），原样交出、不渲染；插件前端的宿主随 `init` 交给框架。页面不在回 404 |
 | `GET /api/pages/:instance/:pageKey/data/:componentId` | 查询参数 `PageDataQuery` | `PageDataResponse`（声明式页面，按组件种类见 `PageDataByType`）或 `FrameDataResponse`（插件前端的数据源，`componentId` 是数据源名，`data` 是数据源返回的值） |
 | `POST /api/pages/:instance/:pageKey/actions/:action` | `PageActionRequest` | `{ message? }` |
+| `POST /api/pages/:instance/:pageKey/webpages/:componentId` | `Pick<PageDataQuery, 'sessionId' \| 'rowKey'>` | `WebpageOpenResponse`（`{ token, src }`）：点开一个网页组件，`src` 是框架的地址 |
+| `DELETE /api/webpages/:token` | — | `{ ok: true }`：关掉点开的网页；已经失效的照样回 `ok` |
 | `GET /api/layout` | — | `LayoutRecords` |
 | `POST /api/layout` | `LayoutOperation` | 改后的 `LayoutRecords` |
 
@@ -812,7 +849,7 @@ interface PageActionRequest {
 }
 ```
 
-两条路由只收用得上的键，多出或缺了都拒收，见上文「页面的调用与布局」；布局记录的操作见那一节的「布局记录」。
+取数、动作与点开网页这三条路由只收用得上的键，多出或缺了都拒收，见上文「页面的调用与布局」；布局记录的操作见那一节的「布局记录」。
 
 ### 市场
 
@@ -879,6 +916,14 @@ interface DependencyGraphResponse {
 | `GET /frames/_base/schema-i18n/{*path}` | 助手导入的 schema-i18n（随本包带的构建产物） |
 
 只收 GET 与 HEAD，别的方法回 405；不要登录。响应头与框架 CSP 见上文「托管与隔离」。
+
+### 网页组件的文件
+
+| 路由 | 说明 |
+|---|---|
+| `GET /webpages/:token/{*path}` | 点开的那个网页组件的文件，`token` 取自点开时的回应 |
+
+只收 GET 与 HEAD；不要登录。响应头与 CSP 见上文「网页组件的托管与隔离」。
 
 ### 前端托管
 

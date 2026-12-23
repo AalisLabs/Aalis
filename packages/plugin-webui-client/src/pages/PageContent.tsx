@@ -10,8 +10,10 @@ import { IconButton } from '../components/IconButton';
 import { Menu } from '../components/Menu';
 import { Table, type TableColumn } from '../components/Table';
 import { Tabs } from '../components/Tabs';
+import { Webpage } from '../frame/Webpage';
 import { tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
+import { pageBase } from '../rest';
 import { Cell, cellText, fractionDigits, sortValue } from './cells';
 import { type ActionTarget, useActions, usePageData, usePageScope } from './scope';
 import './pages.css';
@@ -57,6 +59,7 @@ function Block({ component, target }: { component: Localized<ComponentView>; tar
   if (component.type === 'table') body = <TableBlock component={component} target={target} />;
   else if (component.type === 'info') body = <InfoBlock component={component} target={target} />;
   else if (component.type === 'markdown') body = <MarkdownBlock component={component} target={target} />;
+  else if (component.type === 'webpage') body = <WebpageBlock component={component} target={target} />;
   else body = <ActionsBlock component={component} target={target} />;
   return (
     <div className="page-block">
@@ -278,7 +281,7 @@ function RowActions({ entries, target }: { entries: readonly RowAction[]; target
   );
 }
 
-// ----- 键值、文字与按钮组 -----
+// ----- 键值、文字、网页与按钮组 -----
 
 function InfoBlock({ component, target }: { component: Of<'info'>; target?: ActionTarget }) {
   const { value: items, error, retry } = usePageData<'info'>(component.id, target?.rowKey);
@@ -306,6 +309,18 @@ function MarkdownBlock({ component, target }: { component: Of<'markdown'>; targe
     <div className="page-markdown">
       <Markdown text={text} />
     </div>
+  );
+}
+
+function WebpageBlock({ component, target }: { component: Of<'webpage'>; target?: ActionTarget }) {
+  const { page, sessionId } = usePageScope();
+  return (
+    <Webpage
+      path={`${pageBase(page)}/webpages/${encodeURIComponent(component.id)}`}
+      target={{ sessionId, rowKey: target?.rowKey }}
+      title={component.label ?? page.title}
+      source={page.instance}
+    />
   );
 }
 

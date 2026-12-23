@@ -238,6 +238,7 @@ function probe(home: string) {
             data: () => [{ name: 'a', file: 'tmp:/zz.txt' }],
           },
           { type: 'actions', actions: ['touch'] },
+          { type: 'webpage', id: 'site', file: () => ({ bytes: Buffer.from('<p>'), type: 'text/html' }) },
         ],
       });
       webui.use.definePage({
@@ -542,6 +543,13 @@ describe('管理面 REST 的回应与契约', () => {
     await file('GET /frames/_base/frame.js', '/frames/_base/frame.js', false);
     await file('GET /frames/_base/frame.css', '/frames/_base/frame.css', false);
     await file('GET /frames/_base/schema-i18n/{*path}', '/frames/_base/schema-i18n/index.js', false);
+    const { token, src } = await ok(
+      'POST /api/pages/:instance/:pageKey/webpages/:componentId',
+      `/api/pages/${PROBE}/board/webpages/site`,
+      {},
+    );
+    await file('GET /webpages/:token/{*path}', src as string, false);
+    await ok('DELETE /api/webpages/:token', `/api/webpages/${token}`);
     await file('GET /__clients', '/__clients');
     await file('GET /__clients.js', '/__clients.js');
     await file('GET /{*path}', '/s/zz');

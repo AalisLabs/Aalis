@@ -24,16 +24,23 @@ import {
   type PageComponentDefinition,
   type PageContext,
   type PagePlacement,
+  type WebpageDefinition,
 } from '@aalis/api-webui';
 import { isTextRef } from '@aalis/schema-i18n';
 import { isRecord } from './is-record.js';
 
 /** 有数据源的组件 */
-export type SourceComponent = Exclude<PageComponentDefinition<string, PageContext>, { type: 'actions' }>;
+export type SourceComponent = Exclude<PageComponentDefinition<string, PageContext>, { type: 'actions' | 'webpage' }>;
 
 /** 数据源：详情里的另收 rowKey */
 export interface CheckedSource {
   component: SourceComponent;
+  inDetail: boolean;
+}
+
+/** 网页组件：详情里的另收 rowKey */
+interface CheckedWebpage {
+  component: WebpageDefinition<{ ctx: PageContext; rowKey?: string }>;
   inDetail: boolean;
 }
 
@@ -56,7 +63,7 @@ export interface CheckedFrame {
 }
 
 export type CheckedPage = { placement: PagePlacement; actions: Map<string, CheckedAction> } & (
-  | { kind: 'declarative'; sources: Map<string, CheckedSource> }
+  | { kind: 'declarative'; sources: Map<string, CheckedSource>; webpages: Map<string, CheckedWebpage> }
   | { kind: 'frame'; frame: CheckedFrame; sources: Map<string, CheckedFrameSource> }
 );
 
@@ -85,6 +92,7 @@ const COMPONENT_KEYS: Record<string, string[]> = {
   info: [...COMMON_KEYS, 'id', 'data'],
   markdown: [...COMMON_KEYS, 'id', 'data'],
   actions: [...COMMON_KEYS, 'actions'],
+  webpage: [...COMMON_KEYS, 'id', 'file'],
 };
 
 /** 标识：非空字符串 */
@@ -220,6 +228,7 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
   if (page.sources !== undefined) fail('sources', '只给插件前端（写了 frame 的页面）');
 
   const sources = new Map<string, CheckedSource>();
+  const webpages = new Map<string, CheckedWebpage>();
   const referenced = (name: unknown, path: string, row: boolean) => {
     const action = typeof name === 'string' ? actions.get(name) : undefined;
     if (!action) fail(path, `引用的动作 ${String(name)} 没有声明`);
@@ -237,7 +246,10 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
     if (!isRecord(value)) return fail(path, '组件要是对象');
     const allowed = COMPONENT_KEYS[value.type as string];
     if (!allowed)
-      return fail(`${path}.type`, `不认识的组件 ${String(value.type)}（只有 table、info、markdown、actions）`);
+      return fail(
+        `${path}.type`,
+        `不认识的组件 ${String(value.type)}（只有 ${Object.keys(COMPONENT_KEYS).join('、')}）`,
+      );
     strict(value, allowed, path);
     optionalText(value.label, `${path}.label`);
     optionalText(value.description, `${path}.description`);
@@ -247,9 +259,12 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
       return;
     }
     if (!isName(value.id)) fail(`${path}.id`, '要是非空字符串');
-    else if (sources.has(value.id)) fail(`${path}.id`, `组件 id ${value.id} 重复`);
-    else sources.set(value.id, { component: value as unknown as SourceComponent, inDetail });
-    if (typeof value.data !== 'function') fail(`${path}.data`, '要是函数');
+    else if (sources.has(value.id) || webpages.has(value.id)) fail(`${path}.id`, `组件 id ${value.id} 重复`);
+    else if (value.type === 'webpage') {
+      webpages.set(value.id, { component: value as unknown as CheckedWebpage['component'], inDetail });
+    } else sources.set(value.id, { component: value as unknown as SourceComponent, inDetail });
+    const provider = value.type === 'webpage' ? 'file' : 'data';
+    if (typeof value[provider] !== 'function') fail(`${path}.${provider}`, '要是函数');
     if (value.type === 'table') {
       if (!isName(value.rowKey)) fail(`${path}.rowKey`, '要是非空字符串');
       optionalText(value.empty, `${path}.empty`);
@@ -328,7 +343,7 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
 
   return problems.length > 0
     ? { ok: false, problems }
-    : { ok: true, page: { kind: 'declarative', placement, actions, sources } };
+    : { ok: true, page: { kind: 'declarative', placement, actions, sources, webpages } };
 }
 
 /**

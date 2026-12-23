@@ -158,7 +158,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 - 样式放开内联：Mermaid 画图时带内联样式，画图的框架沿用这份策略（见 [plugin-webui-client](./plugin-webui-client.md) 的「Markdown」）。
 - 图片只认同源、`blob:` 与 `data:`：外站图片不加载，前端把它们显示成链接。
 - 不许被别的页面嵌入（`frame-ancestors 'none'`）。
-- `/api/media` 另设更严的 `sandbox; default-src 'none'`；`/frames/` 下插件前端的文件另设框架 CSP，见下文「插件前端」。
+- `/api/media` 另设更严的 `sandbox; default-src 'none'`；`/frames/` 下插件前端的文件另设框架 CSP，见下文「插件前端」；`/webpages/` 下网页组件的文件另设不许联网的一份，见下文「网页组件」。没写 `frame-src`，框架按 `default-src` 只到得了本服务，框架自己跳去外站也在此列。
 
 ### Cookie
 
@@ -194,6 +194,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/pages`、`/api/session-pages` | GET | 登记着的页面（声明式页面的声明去掉函数，插件前端页面只有框架地址、申请的能力与 actions；都带上实例与位置）/ 这个会话（`?sessionId=`）适用的会话面板页面。见下文「声明式页面」「插件前端」 |
 | `/api/pages/:instance/:pageKey/texts` | GET | 这一页所属插件的字典（服务进程目录里 ns 为插件名的条目）与语言包按全局层的语言链给它补的译文，原样交出、不渲染；插件前端的宿主随 `init` 交给框架。页面不在回 404 |
 | `/api/pages/:instance/:pageKey/data/:componentId`、`/api/pages/:instance/:pageKey/actions/:action` | GET、POST | 页面组件或插件前端数据源的数据 / 页面动作，经服务端闸门调用，见下文「声明式页面」「插件前端」 |
+| `/api/pages/:instance/:pageKey/webpages/:componentId`、`/api/webpages/:token` | POST、DELETE | 点开一个网页组件，发一个随机地址 / 关掉它，见下文「网页组件」 |
 | `/api/page-file` | GET | 页面单元格里的文件按句柄下载（`?handle=<文件单元格的 handle>`），句柄由本插件签发；下发方式与错误同 `/api/session-file` |
 | `/api/layout` | GET、POST | owner 的布局记录（图标栏上固定的页面、会话面板的标签）/ 按一个操作改它，见下文「布局记录」 |
 | `/api/attention` | GET | 「需要处理」：`{ items: AttentionItem[] }`，插件故障（失败、缺服务与配置里有不合法的值的实例，只在等别的插件启动的不算）在前，其后是插件的提示，每项计 1。见下文「需要处理」 |
@@ -216,7 +217,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/media` | GET | 聊天里的图片、视频、音频按存储地址取（`?uri=attachments:/<会话目录>/x.<内容哈希>.png` 这类）：按文件头判定类型，只提供 PNG、JPEG、GIF、WebP、MP4、WebM 与 MP3、WAV、OGG、M4A，其余（含 HTML、SVG、JSON）回 415；响应带 `nosniff` 与 `sandbox` CSP。文件不存在回 404；其余读不出的（含存储拒绝的越界路径）回 500 并记告警。客户端把消息与会话历史里的存储地址换成这条路由 |
 | `/api/session-file` | GET | 会话条目里的文件按句柄下载（`?sessionId=<会话>&handle=<附件的 src>`）。句柄由会话服务签发，先经 `sessionProtocol.resolveFile` 核验，再按核验出的存储地址读出，一律以 `application/octet-stream`、`Content-Disposition: attachment`（文件名取句柄里的名字，`filename*` 按 RFC 8187 编码，另带 ASCII 的 `filename` 退路）与 `nosniff` 下发。句柄核验不过（伪造、改动过、别的会话的、会话服务重启之前签发的，或会话服务不在）回 403，文件已不在回 404，其余读不出的回 500 并记告警。这条路由不接受存储地址，哪些文件不签发见 [plugin-session-server](./plugin-session-server.md#文件句柄) |
 
-`/frames/:token/*` 与 `/frames/_base/*`（GET、HEAD）托管插件前端的文件与宿主给框架的公用文件，不要登录，见下文「插件前端」。
+`/frames/:token/*` 与 `/frames/_base/*`（GET、HEAD）托管插件前端的文件与宿主给框架的公用文件，不要登录，见下文「插件前端」。`/webpages/:token/*`（GET、HEAD）托管点开的网页组件的文件，不要登录，见下文「网页组件」。
 
 core 的插件管理动作与 `services.use.prefer` 只改运行态；启停、删除实例与服务偏好要跨重启保留，由对应路由另经 `host-config` 写配置文档并落盘；改插件配置与新建实例经 `host-config` 的 `applyPluginConfig`，运行态、文档、密钥与落盘一步完成。宿主未提供 `host-config` 时，读写配置文档的路由（`/api/config`、`PUT /api/plugins/:name/config`、启停、实例增删）与服务偏好的设置 / 清除路由返回 503。运行态已改、随后落盘被拒（如配置文件有尚未生效的外部修改）时，启停、改插件配置、新建实例与服务偏好路由返回 409 与 `{ error, applied: true }`：改动已在运行态生效，但没有写入配置文件。修好被拒写的文件后，插件配置随热重载回到文件里的值，新建而未写入文件的实例随热重载卸载；服务偏好随热重载按文件核对，启停在重启时以文件为准。修好文件的方式不限，原样改回也会触发这次核对。落盘因其它原因失败（如没有写权限、磁盘写满）时，这些路由返回 500 与 `{ error, applied: true }`：文件没有变化，也不会触发重载，改动保留在配置文档里，下一次保存成功时一并写入。这两种情形下，插件在动作之后没有进入预期状态（激活失败、在等依赖或保持停用）时，`error` 开头先说明这一点。删除实例先落盘、后卸载：后缀实例由配置段定义，热重载也按文件登记，先卸载后落盘时卸载途中的热重载会按仍带配置段的文件把实例重新登记。落盘被拒返回 409、其它失败返回 500，实例不删除，文档里的配置段与停用标记还原。全局配置（`PUT /api/config`）落盘失败时撤回文档里的改动，被拒返回 409、其它失败返回 500：撤回后 `logLevel` 回到修改前。删除实例、删留下的段与全局配置落盘失败时，放回的是改动之前记下的值（删除时保存期间配置段又被写进来的，留着新写的段）：落盘的那一小段时间里别处改了同一实例的启停或同一个全局字段（网页上点启停、手改配置文件后的热重载、卸载插件包时清理它的配置），放回会把那次改动盖掉，配置文档与运行态对不上，下一次保存把放回的值写进文件；碰上时按想要的状态再改一次即可。
 
@@ -308,6 +309,13 @@ socket.onmessage = event => {
 - **单元格里的图片与文件**：图片列的存储地址换成 `/api/media?uri=…`；文件列换成本插件签发的句柄（`page-files.ts`），经 `/api/page-file` 下载。句柄是「载荷.签名」：载荷是存储地址与文件名，签名是每次激活随机生成的密钥对载荷的 HMAC-SHA256，本插件重载后旧句柄失效，界面重新取数就拿到新的。哪些文件不签发按存储根判，与会话条目的句柄同一条规则（api-storage 的 `canIssueFileHandle`）：`data`、`pluginData`、`logs` 三类根里的不签发，只给名字；会话附件（`attachments` 根）照签，不按会话判。会话条目的句柄由会话服务签发、绑定会话；页面的文件不属于哪个会话，会话服务也可能没启用，所以页面的句柄由本插件另设签发器。
 - **会话面板**：`GET /api/session-pages` 按会话一次算完，`applies` 并行地问，抛错、超过 2 秒或没回布尔值按不适用处理，记一条告警。全部判定结束后，服务端只列出仍在登记的那份页面，期间撤回或同名替换的页面不沿用判定结果。
 - **invalidate**：按实例、页面、组件与会话合并，同一组一秒内最多推一次 `page.invalidate`；本插件卸载时清掉合并窗口。
+
+### 网页组件
+
+`webpage` 组件画的是插件交来的、别人写的静态网页，一律当不可信；契约、响应头与隔离见 [api-webui 的「网页组件的托管与隔离」](../api/api-webui.md#网页组件的托管与隔离)。
+
+- **点开与关掉**（`pages.ts`）：点开过与取数同一道闸门（组件要声明过，`rowKey` 只给详情里的，`sessionId` 只给会话面板），随机发一个 128 位的 `token`（base64url），连同取文件的函数记在页面的登记条目里，每个组件至多一个：再点开就换掉，页面撤回时随条目一起没了，所以不另设时限与上限。
+- **托管**（`routes/webpages.ts`）：`GET /webpages/:token/<路径>` 注册在认证之前，按 `token` 找到组件，把解码后的相对路径交给插件的 `file`，不碰磁盘。方法与 Host 的核对和插件前端同一段代码；`token` 不认、插件回 `undefined`、单独在标签页里打开的（`Sec-Fetch-Dest: document`）一律 404，插件抛错回 500，记告警「页面 \<key>（<实例>）的网页 <组件> 的文件 <路径> 没取到：<原因>」。
 
 ### 插件前端
 

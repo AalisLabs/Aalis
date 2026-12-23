@@ -13,6 +13,9 @@
 // 插件前端页面登记时另从声明页面的模块往上找插件包根，核 webui/ 目录与入口文件，随机一个 token 记进登记条目：
 // /frames/<token>/ 只托管这一次登记的 webui/（routes/frames.ts），页面撤回或重新登记后旧的 token 就找不到了。
 // 它的数据源按名字分派，输入以 JSON 放在查询参数里，按声明的字段核；返回值要能转成 JSON。
+//
+// 网页组件由 owner 点开：随机一个 token 连同那一行与会话记进登记条目，每个组件至多一个，再点开就换掉。/webpages/<token>/
+// 凭它按路径向插件要文件（routes/webpages.ts），关掉、换掉、页面撤回后旧的 token 就找不到了。
 // ============================================================
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -39,6 +42,8 @@ import type {
   PanelSession,
   SessionPageContext,
   TableRow,
+  WebpageFile,
+  WebpageOpenResponse,
   WebuiAdminEvent,
 } from '@aalis/api-webui';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -101,7 +106,15 @@ interface PageEntry {
   checked: CheckedPage;
   /** 插件前端页面的托管：webui/ 的 realpath、这次登记的 token，与界面拿到的框架地址和能力 */
   frame?: { dir: string; token: string; view: FramePageView['frame'] };
+  /** 点开着的网页组件：组件 id 到这一次的 token 与向插件要文件的函数 */
+  opened: Map<string, { token: string; file(path: string): Promise<WebpageFile | undefined> }>;
 }
+
+/** 组件的数据源与取文件的函数收到的参数：详情里的另带 rowKey */
+type ComponentArgs = { ctx: PageContext | SessionPageContext; rowKey?: string };
+
+/** 托管地址里的随机段：128 位 */
+const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
 
 /** 标识（rowKey、会话 id）：非空字符串 */
 const isName = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -204,6 +217,19 @@ export function createPageRegistry(deps: PageRegistryDeps) {
     if (entry.checked.placement !== 'session') return ctx;
     const session = sessionOf(requiredName(sessionId, 'sessionId'));
     return { ...ctx, sessionId: session.id };
+  }
+
+  /** 组件的参数：只收 sessionId（会话面板）与 rowKey（详情里的组件），多出或缺了都拒收 */
+  function argsOf(
+    entry: PageEntry,
+    inDetail: boolean,
+    given: Record<string, unknown>,
+    base: PageContext,
+  ): ComponentArgs {
+    onlyKeys(given, [...(entry.checked.placement === 'session' ? ['sessionId'] : []), ...(inDetail ? ['rowKey'] : [])]);
+    const rowKey = inDetail ? requiredName(given.rowKey, 'rowKey') : undefined;
+    const ctx = contextOf(entry, given.sessionId, base);
+    return rowKey === undefined ? { ctx } : { ctx, rowKey };
   }
 
   function sessionOf(sessionId: string) {
@@ -396,12 +422,12 @@ export function createPageRegistry(deps: PageRegistryDeps) {
       const result = checkPage(definition);
       if (!result.ok) return refuse(result.problems);
       const key = keyOf(instance, definition.key);
-      const entry: PageEntry = { instance, definition, checked: result.page };
+      const entry: PageEntry = { instance, definition, checked: result.page, opened: new Map() };
       if (result.page.kind === 'frame') {
         const { entry: path, host } = result.page.frame;
         const hosted = frameDirOf(result.page.frame, instance);
         if ('problem' in hosted) return refuse([hosted.problem]);
-        const token = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
+        const token = randomToken();
         const src = `/frames/${token}/${path.split('/').map(encodeURIComponent).join('/')}`;
         entry.frame = { dir: hosted.dir, token, view: { src, host } };
       }
@@ -521,14 +547,7 @@ export function createPageRegistry(deps: PageRegistryDeps) {
         }
         const source = checked.sources.get(componentId);
         if (!source) throw new Refusal(404, t('noComponent', { page: pageKey, component: componentId }));
-        onlyKeys(query, [
-          ...(entry.checked.placement === 'session' ? ['sessionId'] : []),
-          ...(source.inDetail ? ['rowKey'] : []),
-        ]);
-        const rowKey = source.inDetail ? requiredName(query.rowKey, 'rowKey') : undefined;
-        const ctx = contextOf(entry, query.sessionId, base);
-        // 详情里的数据源另收 rowKey
-        const args = rowKey === undefined ? { ctx } : { ctx, rowKey };
+        const args = argsOf(entry, source.inDetail, query, base);
         const fetched = await logged(`页面 ${pageKey}（${instance}）的数据源 ${componentId} 没取到`, () =>
           source.component.data(args),
         );
@@ -570,6 +589,45 @@ export function createPageRegistry(deps: PageRegistryDeps) {
         }
         return { status: 200, body: result === undefined ? {} : { message: result } };
       }),
+
+    /** 点开一个网页组件：发新的 token，这个组件上一次的随即失效 */
+    openWebpage: (
+      instance: string,
+      pageKey: string,
+      componentId: string,
+      body: unknown,
+      base: PageContext,
+    ): Promise<Reply<WebpageOpenResponse>> =>
+      guarded(async () => {
+        const entry = entryOf(instance, pageKey);
+        const { checked } = entry;
+        const webpage = checked.kind === 'declarative' ? checked.webpages.get(componentId) : undefined;
+        if (!webpage) throw new Refusal(404, t('noComponent', { page: pageKey, component: componentId }));
+        if (!isRecord(body)) throw new Refusal(400, t('requestNotObject'));
+        const args = argsOf(entry, webpage.inDetail, body, base);
+        const token = randomToken();
+        entry.opened.set(componentId, {
+          token,
+          file: path =>
+            logged(`页面 ${pageKey}（${instance}）的网页 ${componentId} 的文件 ${path} 没取到`, () =>
+              webpage.component.file({ ...args, path }),
+            ),
+        });
+        return { status: 200, body: { token, src: `/webpages/${token}/index.html` } };
+      }),
+
+    /** 关掉点开的网页：token 不再认；已经失效的不做什么 */
+    closeWebpage(token: string): void {
+      for (const { opened } of pages.values())
+        for (const [componentId, open] of opened) if (open.token === token) opened.delete(componentId);
+    },
+
+    /** 点开着的网页的一个文件；token 不认、插件没有这个文件时回 undefined */
+    webpageFile: async (token: string, path: string): Promise<WebpageFile | undefined> =>
+      [...pages.values()]
+        .flatMap(({ opened }) => [...opened.values()])
+        .find(open => open.token === token)
+        ?.file(path),
 
     /** 停用时清掉合并窗口的计时器 */
     dispose(): void {

@@ -67,21 +67,22 @@ function memorySite() {
 }
 
 const page = (text: string) => ['file_write', { path: 'index.html', content: text }] as const;
-const site = { path: '.', name: 'zz-work' };
+const prepare = ['site_prepare', { path: '.', name: 'zz-work' }] as const;
+/** 发前面备好的最后一份稿子 */
+const publish = [
+  'site_publish',
+  (done: readonly Record<string, unknown>[]) => ({
+    name: 'zz-work',
+    draft: done.findLast(({ draft }) => draft)?.draft,
+  }),
+] as const;
+const unpublish = ['site_unpublish', { name: 'zz-work' }] as const;
 
-it('下线作品再按同名发：在线的是新发的那一件', async () => {
+it('下线作品再按同名备稿、发布：在线的是新发的那一件', async () => {
   const { works, plugin } = memorySite();
   const { results } = await playSteps(
     dirs,
-    [
-      [page('旧的')],
-      [['site_publish', site]],
-      [page('新的')],
-      [
-        ['site_unpublish', { name: 'zz-work' }],
-        ['site_publish', site],
-      ],
-    ],
+    [[page('旧的')], [prepare], [publish], [page('新的')], [unpublish, prepare], [publish]],
     { plugins: [plugin, publishReviewPlugin, toolSystemPlugin], guard: late('site_unpublish') },
   );
   expect(errorsIn(results)).toEqual([]);
@@ -89,43 +90,29 @@ it('下线作品再按同名发：在线的是新发的那一件', async () => {
 });
 
 it.each([
-  ['site_publish', [], '1'],
-  ['site_update', [[['site_publish', site]]], '2'],
-] as const)('改了网页再用 %s 发：发出去的是改过的', async (tool, before, version) => {
+  ['新建', [], '1'],
+  ['更新', [[prepare], [publish]], '2'],
+] as const)('改了网页再备稿，%s：发出去的是改过的', async (_, before, version) => {
   const { works, plugin } = memorySite();
-  const { results } = await playSteps(
-    dirs,
-    [...before, [page('改过的'), [tool, { ...site, ...(tool === 'site_update' && { expectedVersion: '1' }) }]]],
-    {
-      plugins: [plugin, publishReviewPlugin, toolSystemPlugin],
-      seed: work => writeFileSync(join(work, 'index.html'), '改之前的'),
-      guard: late('file_write'),
-    },
-  );
+  const { results } = await playSteps(dirs, [...before, [page('改过的'), prepare], [publish]], {
+    plugins: [plugin, publishReviewPlugin, toolSystemPlugin],
+    seed: work => writeFileSync(join(work, 'index.html'), '改之前的'),
+    guard: late('file_write'),
+  });
   expect(errorsIn(results)).toEqual([]);
   expect(works.get('zz-work')).toMatchObject({ version, page: '改过的' });
 });
 
 it.each([
-  ['site_publish', []],
-  ['site_update', [[['site_publish', site]]]],
-] as const)('用 %s 发出去再下线：在线的没有了', async (tool, before) => {
+  ['新建', []],
+  ['更新', [[prepare], [publish]]],
+] as const)('发出去（%s）再下线：在线的没有了', async (_, before) => {
   const { works, plugin } = memorySite();
-  const { results } = await playSteps(
-    dirs,
-    [
-      ...before,
-      [
-        [tool, { ...site, ...(tool === 'site_update' && { expectedVersion: '1' }) }],
-        ['site_unpublish', { name: 'zz-work' }],
-      ],
-    ],
-    {
-      plugins: [plugin, publishReviewPlugin],
-      seed: work => writeFileSync(join(work, 'index.html'), '页面'),
-      guard: async () => ({ ok: true }),
-    },
-  );
+  const { results } = await playSteps(dirs, [...before, [prepare], [publish, unpublish]], {
+    plugins: [plugin, publishReviewPlugin],
+    seed: work => writeFileSync(join(work, 'index.html'), '页面'),
+    guard: late('site_publish'),
+  });
   expect(errorsIn(results)).toEqual([]);
   expect([...works.values()]).toEqual([]);
 });

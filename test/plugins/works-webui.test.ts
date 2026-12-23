@@ -61,6 +61,10 @@ function fixture() {
     () => [entry],
     () => [],
     takeDown,
+    // 待发布的稿子见 works-drafts.test.ts
+    {} as never,
+    undefined as never,
+    undefined as never,
   );
   if (!page) throw new Error('page not registered');
   return {

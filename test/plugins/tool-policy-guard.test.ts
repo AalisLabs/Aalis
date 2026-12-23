@@ -283,15 +283,15 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('发布审核：列目的地、列作品、看作品 0 级、不碰范围；新建与更新读本机，两行门槛都只有 owner；下线按作品的主人，范围内 0 级；都不确认', async () => {
+  it('发布审核：列目的地、列作品、看作品 0 级、不碰范围；备稿读本机、与文件工具读文件同一档；发布与下线按作品的主人，发布两行门槛都只有 owner、下线范围内 0 级；都不确认', async () => {
     const { registered } = await plugins.boot(publishReview, {}, worksHost);
     expect(registered.map(tool => [tool.definition.function.name, tool.policy, tool.touches])).toEqual([
       ['site_destinations', { level: 0, confirm: false }, undefined],
       ['site_list', { level: 0, confirm: false }, undefined],
       ['site_get', { level: 0, confirm: false }, undefined],
       ['site_unpublish', { level: 'owner', inScope: 0, confirm: false }, ['work:operate']],
-      ['site_publish', { level: 'owner', confirm: false }, ['local:read']],
-      ['site_update', { level: 'owner', confirm: false }, ['local:read', 'work:operate']],
+      ['site_prepare', { level: 'owner', inScope: 0, confirm: false }, ['local:read']],
+      ['site_publish', { level: 'owner', confirm: false }, ['work:operate']],
     ]);
   });
 
@@ -595,9 +595,9 @@ describe('声明了 touches 的工具', () => {
       memoryVector: { memory_recall: session },
       fileReader: { read_uploaded_file: session },
       publishReview: {
-        site_publish: read,
+        site_prepare: read,
+        site_publish: ['work:operate'],
         site_unpublish: ['work:operate'],
-        site_update: ['local:read', 'work:operate'],
       },
       scheduler: {
         scheduler_create_job: operate,

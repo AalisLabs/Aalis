@@ -76,6 +76,16 @@ export function registerPageRoutes(
     );
   });
 
+  route(expressApp, 'POST /api/pages/:instance/:pageKey/webpages/:componentId', async (req, res) => {
+    const { instance, pageKey, componentId } = req.params;
+    reply(res, await registry.openWebpage(instance, pageKey, componentId, req.body, { caller: ownerIdentity() }));
+  });
+
+  route(expressApp, 'DELETE /api/webpages/:token', (req, res) => {
+    registry.closeWebpage(req.params.token);
+    res.json({ ok: true });
+  });
+
   route(expressApp, 'GET /api/layout', async (_req, res) => {
     try {
       res.json(await layout.read());

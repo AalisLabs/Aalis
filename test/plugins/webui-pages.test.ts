@@ -285,7 +285,7 @@ describe('页面表', () => {
       ['panel', true],
     ]);
     expect(logs.filter(l => l.startsWith('error'))).toEqual([
-      `error 页面 old（${OWNER}）没过登记校验，未登记：refresh：不认识的字段；content[0].type：不认识的组件 stat（只有 table、info、markdown、actions）`,
+      `error 页面 old（${OWNER}）没过登记校验，未登记：refresh：不认识的字段；content[0].type：不认识的组件 stat（只有 table、info、markdown、actions、webpage）`,
     ]);
   });
 

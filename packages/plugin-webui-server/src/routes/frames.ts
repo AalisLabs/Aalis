@@ -70,24 +70,36 @@ function decoded(path: string): string | undefined {
   }
 }
 
+/**
+ * 不透明来源的框架取文件的请求（插件前端与网页组件共用）：只收 GET 与 HEAD，Host 要写得进 CSP，不合的当场回 405、400 并
+ * 交回 undefined。交回写进 CSP 的主机与解开的路径
+ */
+export function hostedRequest(
+  req: express.Request,
+  res: express.Response,
+): { host: string; path: string | undefined } | undefined {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD');
+    res.status(405).end();
+    return undefined;
+  }
+  const given = req.headers.host ?? '';
+  if (!HOST.test(given)) {
+    res.status(400).end();
+    return undefined;
+  }
+  // 代理转来的 Host 可能写成 x:443，经 TLS 终结的代理还可能写成 x:80，原样写进 CSP 会与页面的端口对不上
+  return { host: given.replace(/:(?:80|443)$/, ''), path: decoded(req.path) };
+}
+
 /** dirOf 按 token 取插件前端的 webui/ 目录（realpath），没有这个 token 时回 undefined */
 export function registerFrameRoutes(expressApp: express.Express, dirOf: (token: string) => string | undefined): void {
   expressApp.use('/frames/:token', (req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.setHeader('Allow', 'GET, HEAD');
-      res.status(405).end();
-      return;
-    }
-    const given = req.headers.host ?? '';
-    if (!HOST.test(given)) {
-      res.status(400).end();
-      return;
-    }
-    // 代理转来的 Host 可能写成 x:443，经 TLS 终结的代理还可能写成 x:80，原样写进 CSP 会与页面的端口对不上
-    const host = given.replace(/:(?:80|443)$/, '');
+    const hosted = hostedRequest(req, res);
+    if (!hosted) return;
+    const { host, path } = hosted;
     const { token } = req.params;
     const dir = token === BASE ? BASE_DIR : dirOf(token);
-    const path = decoded(req.path);
     if (!dir || !path || !EXTENSIONS.has(extname(path).toLowerCase()) || !realWithin(dir, path)) {
       res.status(404).end();
       return;
@@ -108,7 +120,8 @@ export function registerFrameRoutes(expressApp: express.Express, dirOf: (token: 
     })(req, res, () => res.status(404).end());
   });
   // token 段的 %xx 解不开时，路由在解参数这一步就抛错、走不到上面；默认的错误处理会回堆栈，这里一律回 404。
-  // 紧跟在挂载之后，前面只有渲染中间件（只包 res.json，不抛错）与加 CSP 的中间件，接到的错误只会来自这里
+  // 紧跟在挂载之后，前面只有渲染中间件（只包 res.json，不抛错）、加 CSP 的中间件与网页组件的挂载（webpages.ts，只在解参数时
+  // 抛错），接到的错误只会来自这两处挂载
   expressApp.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(404).end();
   });

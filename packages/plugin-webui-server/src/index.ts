@@ -88,6 +88,7 @@ import { registerMediaRoutes } from './routes/media.js';
 import { registerPageRoutes } from './routes/pages.js';
 import { registerPluginRoutes, reportSaveFailure, saveAfterApply } from './routes/plugins.js';
 import { registerProxyRoutes } from './routes/proxy.js';
+import { registerWebpageRoutes } from './routes/webpages.js';
 import { acceptSessionSocket, SESSION_PATH } from './session-transport.js';
 import { t } from './texts.js';
 import { createWsHeartbeat } from './ws-heartbeat.js';
@@ -111,7 +112,7 @@ const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))
 /** 扫描发现、由本插件代登记的前端的优先级：低于插件主动提供的（缺省 0），主动覆盖默认胜出 */
 const DISCOVERED_CLIENT_PRIORITY = -1;
 
-/** 文档级 CSP */
+/** 文档级 CSP。框架没有单独写，落到 default-src：只到得了本服务，网页组件的框架自己跳去外站靠它挡 */
 const DOCUMENT_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -435,12 +436,14 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 回应里的文字按全局层的语言渲染：中间件最早挂上，之后的路由与中间件回的 JSON 都经过它
   expressApp.use(localizer.middleware);
   // 文档级 CSP：脚本只许同源，样式放开内联（Mermaid 画图时带内联样式，画图的框架沿用这份策略），图片只认同源与本地生成的；
-  // 不许被别的页面嵌入。每个响应都带上，前端的 HTML、登录页与恢复页都在其中；媒体路由另设更严的沙箱，插件前端的文件另设框架 CSP
+  // 不许被别的页面嵌入。每个响应都带上，前端的 HTML、登录页与恢复页都在其中；媒体路由另设更严的沙箱，插件前端与网页组件的文件
+  // 各设自己的 CSP
   expressApp.use((_req, res, next) => {
     res.setHeader('Content-Security-Policy', DOCUMENT_CSP);
     next();
   });
-  // 插件前端的文件：注册在认证之前，凭页面登记时的 token 取，不看 cookie
+  // 网页组件与插件前端的文件：注册在认证之前，凭点开时、页面登记时的 token 取，不看 cookie
+  registerWebpageRoutes(expressApp, (token, path) => pages.webpageFile(token, path));
   registerFrameRoutes(expressApp, token => pages.frameDir(token));
   auth.install(expressApp);
   // 请求体解析在认证之后：没登录的请求不读、不解析请求体。解析完再过一次访问闸：等请求体可能要几分钟，期间口令可能已换，放行时

@@ -3579,6 +3579,87 @@ describe('插件前端的隔离', () => {
   }, 60_000);
 });
 
+describe('网页组件的隔离', () => {
+  const NAME = 'zz-webpage';
+
+  it('别人写的网页：自己目录下的样式、图与内联脚本都成；取外站的东西、自己跳去外站、点外链都到不了，外站一次都没收到；关详情一次就关上', async () => {
+    const site = await externalSite();
+    const files: Record<string, [type: string, content: string]> = {
+      'index.html': [
+        'text/html; charset=utf-8',
+        `<!doctype html><link rel="stylesheet" href="look.css"><p>样子</p><a id="sub" href="sub/">子页</a>
+        <a id="out" href="${site.origin}/link">外链</a><img src="${site.origin}/image">
+        <script>fetch('${site.origin}/fetch').catch(() => { document.title = '取不到'; });</script>`,
+      ],
+      'sub/index.html': ['text/html; charset=utf-8', '<p>子页</p>'],
+      'look.css': ['text/css', 'p { color: rgb(1, 2, 3) }'],
+    };
+    const plugin = definePlugin({
+      name: NAME,
+      displayName: '书架',
+      uses: { webui: webuiServer },
+      apply({ webui }) {
+        webui.use.definePage({
+          key: 'shelf',
+          title: '书架',
+          content: [
+            {
+              type: 'table',
+              id: 'list',
+              rowKey: 'name',
+              columns: [{ key: 'name', label: '名称' }],
+              data: () => [{ name: '甲' }],
+              detail: [
+                {
+                  type: 'webpage',
+                  id: 'look',
+                  label: '样子',
+                  file({ path }) {
+                    const file = files[path];
+                    return file && { type: file[0], bytes: Buffer.from(file[1]) };
+                  },
+                },
+              ],
+            },
+          ],
+        });
+      },
+    });
+    const stack = await startStack({}, [plugin]);
+    const { page, problems } = await openPage(stack, VIEWPORTS.desktop, pagePath(NAME, 'shelf'));
+    const show = async () => {
+      await page.locator(aria('甲', 'link')).click();
+      await page.locator(aria('打开网页', 'button')).click();
+      const frame = await (await page.waitForSelector('iframe'))?.contentFrame();
+      if (!frame) throw new Error('没有画出框架');
+      await frame.waitForFunction(() => document.title === '取不到');
+      return frame;
+    };
+    const leave = async () => {
+      await page.locator(aria('关闭详情', 'button')).click();
+      await page.waitForFunction(() => !document.querySelector('iframe'));
+    };
+    const frame = await show();
+    expect(await frame.$eval('p', element => getComputedStyle(element).color)).toBe('rgb(1, 2, 3)');
+    // 框架里的跳转也占一条历史：关详情照样一次关上
+    await frame.click('#sub');
+    await frame.waitForFunction(() => document.body.textContent?.trim() === '子页');
+    await leave();
+    for (const go of [
+      (inside: typeof frame) => inside.click('#out'),
+      (inside: typeof frame) => inside.evaluate(url => location.assign(url), `${site.origin}/location`),
+    ]) {
+      const blocked = problems.filter(problem => problem.includes('frame-src')).length;
+      await go(await show());
+      await vi.waitFor(() =>
+        expect(problems.filter(problem => problem.includes('frame-src')).length).toBeGreaterThan(blocked),
+      );
+      await leave();
+    }
+    expect(['/image', '/fetch', '/link', '/location'].map(path => site.hits(path))).toEqual([0, 0, 0, 0]);
+  }, 60_000);
+});
+
 describe('顶部横线与两侧分隔', () => {
   const wide: Viewport = { width: 1440, height: 900 };
   const ALL = ['.shell-rail', '.shell-left', '.shell-main', '.shell-right'];

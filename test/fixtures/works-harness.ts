@@ -16,17 +16,20 @@ import { type WorksSite, worksSite } from '../../packages/api-publish/src/index.
 import { type ReachRequest, reach } from '../../packages/api-reach/src/index.js';
 import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import sitePlugin from '../../packages/plugin-publish-cloudflare/src/index.js';
 import reviewPlugin from '../../packages/plugin-publish-review/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { type FakePages, startFakePages } from './fake-pages.js';
+import { type MemoryFiles, memoryStorage } from './memory-files.js';
+import { type PageHost, pageHost } from './page-host.js';
 
 // ════════════════════════════════════════════════════════════
 // 起作品站与发布审核两个插件：作品站连本机的 Pages 替身，网络服务直接用 fetch；工具表记下登记，处理函数直接调，approveFor
-// 是替身（记下判定，按 approveFor 给结局）；触及、本机文件视图与存储是替身。会话的当前目录与触及的范围都是临时目录下的
-// project（越界的读要问，boundary 为 deny 时直接拒；asked 里的路径在范围内也要问；不给批准函数时有要问的就拒）；本机文件视图读真实的文件；存储只有插件私有
-// 目录要用的读与写，内容在 stored 里。owner 是 webui 的 console。
+// 是替身（记下判定，按 approveFor 给结局）；触及、本机文件视图与存储是替身，页面登记在真实的登记表里（见 page-host.ts）。
+// 会话的当前目录与触及的范围都是临时目录下的 project（越界的读要问，boundary 为 deny 时直接拒；asked 里的路径在范围内也要问；
+// 不给批准函数时有要问的就拒）；本机文件视图读真实的文件；插件私有目录的内容在 stored 里。owner 是 webui 的 console。
 // ════════════════════════════════════════════════════════════
 
 export const OWNER = { platform: 'webui', userId: 'console' } as const;
@@ -64,7 +67,7 @@ export interface Harness {
   readonly root: string;
   readonly project: string;
   /** 调用所在回合的中止信号 */
-  readonly turn: AbortController;
+  turn: AbortController;
   /** 交给 approveFor 的判定 */
   readonly judged: Judgment[][];
   /** 插件的日志 */
@@ -75,7 +78,11 @@ export interface Harness {
   readonly required: string[][];
   onRequire: (paths: readonly string[]) => void;
   /** 存储里的文件：地址 → 内容 */
-  readonly stored: Map<string, string>;
+  readonly stored: MemoryFiles;
+  /** 每次写存储之前调；抛错就是没写成 */
+  onStore: (uri: string) => void | Promise<void>;
+  /** 作品管理页与浏览器上传页 */
+  readonly pages: PageHost;
   /** approveFor 的结局；缺省都准 */
   approveFor: (judgments: readonly Judgment[]) => Verdict;
   /** 越界的读：问，还是直接拒 */
@@ -84,10 +91,12 @@ export interface Harness {
   readonly asked: Set<string>;
   /** 在临时目录下写一个文件（连同上级） */
   write(path: string, content: string | Uint8Array): string;
-  /** 调发布工具，交回解析过的结果 */
-  publish(args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** 备一份稿子，备成了就发，交回发布的结果；没备成时交回备稿的结果 */
+  publish(args: Record<string, unknown>, people?: readonly UserIdentity[]): Promise<Record<string, unknown>>;
   /** 调一个工具；people 是这一轮的人，缺省是 owner */
   call(name: string, args: Record<string, unknown>, people?: readonly UserIdentity[]): Promise<Record<string, unknown>>;
+  /** 停用发布审核插件再起，私有目录的内容照旧 */
+  restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -114,21 +123,18 @@ export async function startHarness(): Promise<Harness> {
     fetchFixed: (_caller: string, url: string, init?: RequestInit) => fetch(url, init),
   } as never);
   const listed: string[] = [];
-  const stored = new Map<string, string>();
+  const stored: MemoryFiles = new Map();
+  const memory = memoryStorage(stored);
   host.provide.use(storage, {
-    local: () => fsView(listed),
-    async readFile(uri: string) {
-      const content = stored.get(uri);
-      if (content === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-      return content;
+    ...memory,
+    local: () => fsView(listed) as LocalFiles,
+    async writeFile(uri, data) {
+      await h.onStore(uri);
+      await memory.writeFile(uri, data);
     },
-    async writeFile(uri: string, data: string | Buffer) {
-      stored.set(uri, String(data));
-    },
-    async delete(uri: string) {
-      if (!stored.delete(uri)) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-    },
-  } as never);
+  });
+  const pages = pageHost();
+  host.provide.use(webuiServer, pages.service);
 
   const h: Harness = {
     fake,
@@ -142,6 +148,8 @@ export async function startHarness(): Promise<Harness> {
     required: [],
     onRequire: () => {},
     stored,
+    onStore: () => {},
+    pages,
     approveFor: () => ({ ok: true }),
     boundary: 'ask',
     asked: new Set(),
@@ -151,8 +159,9 @@ export async function startHarness(): Promise<Harness> {
       writeFileSync(file, content);
       return file;
     },
-    publish(args) {
-      return h.call('site_publish', args);
+    async publish(args, people) {
+      const prepared = await h.call('site_prepare', args, people);
+      return prepared.error ? prepared : h.call('site_publish', { name: args.name, draft: prepared.draft }, people);
     },
     async call(name, args, people = [OWNER]) {
       const tool = registered.get(name);
@@ -174,8 +183,12 @@ export async function startHarness(): Promise<Harness> {
         .catch((err: Error) => JSON.stringify({ error: err.message }));
       return JSON.parse(typeof result === 'string' ? result : result.content);
     },
+    async restart() {
+      await app.plugins.reload(reviewPlugin.name);
+    },
     async stop() {
       await app.stop();
+      pages.dispose();
       await fake.close();
       rmSync(root, { recursive: true, force: true });
     },

@@ -24,6 +24,7 @@ li {
 button {
   margin-right: 0.5rem;
 }
+#problems,
 #status {
   white-space: pre-wrap;
 }

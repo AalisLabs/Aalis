@@ -96,7 +96,7 @@ describe('页面登记的质量门槛', () => {
       'content.tabs[0].content：要是非空的组件数组',
     ]);
     expect(problems({ content: { tabs: [{ key: 'a', title: 'A', content: [{ type: 'tabs', items: [] }] }] } })).toEqual(
-      ['content.tabs[0].content[0].type：不认识的组件 tabs（只有 table、info、markdown、actions）'],
+      ['content.tabs[0].content[0].type：不认识的组件 tabs（只有 table、info、markdown、actions、webpage）'],
     );
   });
 
@@ -182,9 +182,9 @@ describe('页面登记的质量门槛', () => {
       'content[0].searchable：不认识的字段',
       'content[0].refresh：不认识的字段',
       'content[0].columns[0].method：不认识的字段',
-      'content[1].type：不认识的组件 stat（只有 table、info、markdown、actions）',
-      'content[2].type：不认识的组件 form（只有 table、info、markdown、actions）',
-      'content[3].type：不认识的组件 graph（只有 table、info、markdown、actions）',
+      'content[1].type：不认识的组件 stat（只有 table、info、markdown、actions、webpage）',
+      'content[2].type：不认识的组件 form（只有 table、info、markdown、actions、webpage）',
+      'content[3].type：不认识的组件 graph（只有 table、info、markdown、actions、webpage）',
     ]);
   });
 

@@ -65,8 +65,9 @@ const send =
 
 export const postJson = send('POST');
 export const putJson = send('PUT');
-export const deleteJson = <K extends Route<'DELETE'>>(path: string) =>
-  request(path, { method: 'DELETE' }) as Promise<WebuiRestResponse<K>>;
+/** keepalive：离开页面时发的，页面关掉之后请求照样发完 */
+export const deleteJson = <K extends Route<'DELETE'>>(path: string, init?: Pick<RequestInit, 'keepalive'>) =>
+  request(path, { method: 'DELETE', ...init }) as Promise<WebuiRestResponse<K>>;
 
 /**
  * 在组件里取 path：管理连接建立或 version 变了重取，旧的请求作废。重取时与重取失败时都留着上一次的结果（失败另给 error），

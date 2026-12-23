@@ -198,6 +198,7 @@ const REMOVED: Array<[string, string]> = [
   ['rewindCheckFailed', '回滚对话框查不到这一轮跑没跑命令时的提示'],
   ['alsoChangedBy', '回滚时列出同一会话里别的回合也改过的文件：改为这一轮之后又被改过的文件不覆盖、列进 conflicts'],
   ['rewindAlsoChanged', 'WebUI 提示之后的回合也改过的文件一并撤掉了：改为列出之后又被改过、没有动的文件'],
+  ['site_update', '发布审核更新已发作品的工具，由 site_publish 按备稿时的线上版本新建或更新取代'],
   ['rollbackWithChat', '连对话回滚的单独方法：并进 rollback 的 scope'],
   ['RollbackWithChatResult', '连对话回滚的单独结果：并进 RollbackResult'],
   ['chatDeleted', '连对话回滚的结果里消息删没删成：失败时 errors 里有原因'],

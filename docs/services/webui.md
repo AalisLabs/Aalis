@@ -50,7 +50,7 @@ export interface WebuiClientProvider {
 
 ### 声明式页面（`packages/api-webui/src/page.ts`）
 
-一个页面 = key、标题、lucide 图标名、位置（插件详情、设置的一节、会话面板）、内容（组件数组或标签页）与动作。组件只有四样：`table`、`info`、`markdown`、`actions`；表格可带详情。数据源与处理函数写在声明里，返回形状按组件种类推出；动作带 `effect`（`read`、`write`、`destructive`）、可选的 `input`（一组 schema-config 字段）与 `row`（行动作）。登记时 webui-server 按质量门槛校验，数据源与动作经服务端闸门调用。详见 [api-webui](../api/api-webui.md#声明式页面)。
+一个页面 = key、标题、lucide 图标名、位置（插件详情、设置的一节、会话面板）、内容（组件数组或标签页）与动作。组件只有五样：`table`、`info`、`markdown`、`actions` 与 `webpage`（别人写的一组静态网页，点开后画进不许联网的隔离框架）；表格可带详情。数据源与处理函数写在声明里，返回形状按组件种类推出；动作带 `effect`（`read`、`write`、`destructive`）、可选的 `input`（一组 schema-config 字段）与 `row`（行动作）。登记时 webui-server 按质量门槛校验，数据源与动作经服务端闸门调用。详见 [api-webui](../api/api-webui.md#声明式页面)。
 
 声明式表达不了的页面用插件前端：`definePage` 写 `frame`（不写 `content`），插件包的 `webui/` 里放一份静态网页，webui-server 在 `/frames/` 下托管，宿主画进与宿主页面不同源的 iframe；它只能经消息通道调这一页声明过的数据源（`sources`）与动作，位置只有插件详情与会话面板。详见 [api-webui](../api/api-webui.md#插件前端)。
 

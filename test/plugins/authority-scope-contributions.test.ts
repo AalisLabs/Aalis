@@ -148,7 +148,7 @@ describe('范围的说明', () => {
     });
   });
 
-  it('发布审核交操作作品，固定、不随设置变：更新与下线按作品的主人判', async () => {
+  it('发布审核交操作作品，固定、不随设置变：新建按备稿的人，更新与下线按作品的主人判', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
@@ -162,7 +162,7 @@ describe('范围的说明', () => {
       '@aalis/plugin-publish-review/work:operate': {
         id: 'work:operate',
         label: '操作作品',
-        rule: '新建作品的那一轮的人都是它的主人，这一轮的人都在其中才算范围内；夹着别人的、没有人新建的、新建之后在别处改过的算范围外',
+        rule: '新建作品时备稿的那一轮的人都是它的主人。新建按备稿的人、更新与下线按作品的主人：这一轮的人都在其中才算范围内；夹着别人的、没有主人的、发出之后在别处改过的算范围外',
       },
     });
   });
