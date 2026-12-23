@@ -380,7 +380,7 @@ export default defineLocale<Source>()({
   exitCode: 'Exit code {code}',
   running: 'Running',
   error: 'Error',
-  waitingApproval: 'Awaiting your approval',
+  waitingApproval: 'Needs approval',
   done: 'Done',
   stop: 'Stop',
   rename: 'Rename',

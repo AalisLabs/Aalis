@@ -9,7 +9,8 @@ import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { Menu } from '../components/Menu';
-import { useFeatures } from '../connection';
+import { StatusText } from '../components/StatusText';
+import { useConnection, useFeatures } from '../connection';
 import { AttentionSummary } from '../health/AttentionList';
 import { GetStarted } from '../health/GetStarted';
 import { shortcutLabel } from '../keys';
@@ -20,6 +21,7 @@ import { addressOf, groupFromParams, inGroup, paths, type RoomGroupAddress, rout
 import { entryName, HOST_ENTRIES, useEntryCounts } from '../shell/entries';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
 import { Left, useNewSessionPath, usePhone, useShell } from '../shell/Shell';
+import { readStored, writeStored } from '../storage';
 import { useSessionActions } from './actions';
 import { type DateRange, dateLabel, talkedAt, useArchiveDates, yearMonthLabel } from './archive';
 import { useSessionList } from './live-list';
@@ -31,10 +33,12 @@ import { useWorkspaceActions, workspaceHints, workspaceLabel } from './workspace
 import './SessionList.css';
 
 // 左栏的会话列表：只列根会话。「工作区」在上，一个工作区一组（默认工作区在最上），组默认展开；房间按适配器实例分组，组默认
-// 折叠；底部是默认折叠的「已归档」，按最后一次对话的日子分组、不再按地点分，底下的「全部归档」进归档页
+// 折叠，这两种组的开合记在本浏览器；底部是默认折叠的「已归档」，按最后一次对话的日子分组、不再按地点分，底下的「全部归档」进归档页
 // （表格，可按地点筛）。子会话不在这里展开，在会话面板的「后台」标签里按会话树列出；有后台工作的行写「后台 N」。
 // 手机上它是第一层，没有图标栏，「开始使用」（没有能对话的模型时）、「需要处理」的摘要、宿主的入口（运行状况带数）与固定的页面列在会话上面
 
+/** 浏览器存储里的键：开合与默认不同的组 */
+const TOGGLED_GROUPS = 'toggledGroups';
 /** 组内露出近这么久她开过口的房间，其余收进「其余 N 个」 */
 const RECENT_REPLY_MS = 7 * 24 * 60 * 60_000;
 /** 已归档的一组里一次多显示这么多个 */
@@ -150,6 +154,23 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
   );
 }
 
+/** 与默认不同的组：工作区的场所键，或房间组的地址 */
+function toggledGroups(): unknown[] {
+  const stored = readStored(TOGGLED_GROUPS);
+  return Array.isArray(stored) ? stored : [];
+}
+
+/** 一组展开着没有，与开合它的动作：默认按 initial，开合记在本浏览器 */
+function useGroupOpen(key: string, initial: boolean) {
+  const [toggled, setToggled] = useState(() => toggledGroups().includes(key));
+  const toggle = () => {
+    const others = toggledGroups().filter(other => other !== key);
+    writeStored(TOGGLED_GROUPS, toggled ? others : [...others, key]);
+    setToggled(!toggled);
+  };
+  return [initial !== toggled, toggle] as const;
+}
+
 /**
  * 「工作区」一块：一个工作区一组，默认工作区在最上，其后按服务端给的先后；组里是场所是它的会话，没有场所的（空记录）归默认
  * 工作区。标题行右侧是新建工作区，触及服务在（功能位 workspaces）才有。新建、目录与取消登记的对话框不在这里（见
@@ -183,7 +204,7 @@ function Workspaces({ sessions, workspaces }: { sessions: SessionSummary[]; work
 /**
  * 一个工作区的一组：组头是折叠开关（名字、同名时的区分段 hint 与没归档的根会话数写在一行里；宽度不够时先不写会话数，
  * 名字与区分段平分宽度、各自省尾巴（短的那个不到一半时整段留着），见 SessionList.css；项目工作区悬停写登记的目录）、在这个工作区里新建会话；
- * 「更多」里是目录（这一组带目录时，即触及服务在时）与项目工作区的取消登记，两样都没有时不画；加号、「更多」与组里列表的读屏名用 label（同名的带着区分段），折叠开关的读屏名取自它的内容（名字、区分段与会话数）。组默认展开，折叠记在左栏里（左栏卸下、离开会话区再回来就回到展开）
+ * 「更多」里是目录（这一组带目录时，即触及服务在时）与项目工作区的取消登记，两样都没有时不画；加号、「更多」与组里列表的读屏名用 label（同名的带着区分段），折叠开关的读屏名取自它的内容（名字、区分段与会话数）。组默认展开
  */
 function WorkspaceItem({
   workspace,
@@ -200,7 +221,7 @@ function WorkspaceItem({
   onDirs(): void;
   onRemove(): void;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, toggle] = useGroupOpen(workspace.key, true);
   const navigate = useNavigate();
   const newSessionPath = useNewSessionPath();
   const { name, root, dirs } = workspace;
@@ -212,7 +233,7 @@ function WorkspaceItem({
   return (
     <div>
       <div className="section-heading session-group-header">
-        <Disclosure expanded={open} title={root} onToggle={() => setOpen(!open)}>
+        <Disclosure expanded={open} title={root} onToggle={toggle}>
           <Folder aria-hidden />
           <span className="workspace-heading">
             <span className="workspace-name">
@@ -244,17 +265,17 @@ function WorkspaceItem({
 }
 
 function RoomGroupItem({ group }: { group: RoomGroup }) {
-  const [expanded, setExpanded] = useState(false);
+  const address = addressOf(group);
+  const [expanded, toggle] = useGroupOpen(JSON.stringify(address), false);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [params] = useSearchParams();
-  const address = addressOf(group);
   const shown = pathname === routes.rooms ? groupFromParams(params) : undefined;
   const tableOpen = shown !== undefined && inGroup(shown, address);
   return (
     <div>
       <div className="section-heading session-group-header">
-        <Disclosure expanded={expanded} onToggle={() => setExpanded(!expanded)}>
+        <Disclosure expanded={expanded} onToggle={toggle}>
           <MessagesSquare aria-hidden />
           <span className="session-group-label">{group.label}</span>
           <span className="session-group-count">{tr('roomCount', { count: group.rooms })}</span>
@@ -412,19 +433,23 @@ function ArchivedSessions({ label, range: { from, to } }: { label: string; range
 
 /**
  * 会话的一行：整行可点，「更多」收改名、归档、删除（已归档的是恢复、删除）。
- * 房间以外的是双行，状态句在第二行；房间是单行，不正常时状态代替时间写在右侧。最要紧的状态之外有后台工作时写「后台 N」。
+ * 房间以外的是双行，状态句在第二行；房间是单行，不正常时状态代替时间写在右侧。有审批等着批时写「等你批准」，不看别的状态；
+ * 最要紧的状态之外有后台工作时写「后台 N」。
  * 时间写最后活动，已归档的写最后一次对话（归档按它分组）
  */
 function SessionRow({ session, account }: { session: SessionSummary; account?: boolean }) {
   const actions = useSessionActions();
   const current = useParams().sessionId === session.id;
+  const { approvals } = useConnection();
+  const awaiting = [...approvals.values()].some(approval => approval.sessionId === session.id);
   const status = statusOf(session);
-  const said =
-    status === 'unread' || status === undefined ? (
-      session.background > 0 && <BackgroundStatus count={session.background} />
-    ) : (
-      <SessionStatus session={session} status={status} />
-    );
+  const said = awaiting ? (
+    <StatusText state="attention">{tr('waitingApproval')}</StatusText>
+  ) : status === 'unread' || status === undefined ? (
+    session.background > 0 && <BackgroundStatus count={session.background} />
+  ) : (
+    <SessionStatus session={session} status={status} />
+  );
   const at = session.archived ? talkedAt(session) : session.updatedAt;
   const time = sessionTime(at);
   const room = session.kind === 'room';

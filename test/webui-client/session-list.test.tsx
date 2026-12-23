@@ -29,11 +29,11 @@ import {
   TODAY,
   workspace,
 } from './harness.js';
-import { snapshot, turn, userMessage } from './items.js';
+import { approval, snapshot, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话列表：「工作区」在上，一个工作区一组，组里是场所是它的会话；房间按适配器实例分组；状态与排序、行首标记，有未结审批的
-// 不标、不靠前；房间组默认折叠，组内只露出出错、被打断、运行中、有后台工作与近 7 天她开过口的房间；归档区；只列根会话，
+// 会话列表：「工作区」在上，一个工作区一组，组里是场所是它的会话；房间按适配器实例分组；状态与排序、行首标记，有审批等着批的
+// 写「等你批准」、位置不变；两种组的开合记在本浏览器，房间组默认折叠，组内只露出出错、被打断、运行中、有后台工作与近 7 天她开过口的房间；归档区；只列根会话，
 // 行上写「后台 N」与出错原因；行的「更多」，删除与取消登记的确认框列出会一起停掉的；推送即时更新；断线重连后重取；翻页取全；
 // 新建工作区（逐层选本机文件夹）与取消登记，在工作区里新建会话
 // ════════════════════════════════════════════════════════════
@@ -102,6 +102,46 @@ describe('会话列表', () => {
     expect(listRequests()[0]).toEqual({ section: 'owner', limit: 200 });
   });
 
+  it('有审批等着批的会话：推来就把「运行中」写成「等你批准」，完成未读的也写，位置不变；结算后写回原来的，别的会话不受影响', async () => {
+    const mine = [
+      summary('error', { title: '出了错', error: true }),
+      summary('unread', { title: '有回复', unread: true, running: true }),
+      summary('running', { title: '在跑', running: true, updatedAt: NOW - 1000 }),
+      summary('other', { title: '另一个', running: true, updatedAt: NOW - 2000 }),
+    ];
+    const rooms = [room('r1', 'im-a', { title: '示例群', running: true })];
+    app = await renderApp('/', {
+      'sessions/list': lists(p => (p.section === 'owner' ? mine : rooms), [group('im-a', { label: 'QQ 主号' })]),
+    });
+    const list = await within(section('工作区')).findByRole('list', { name: '默认工作区' });
+    fireEvent.click(await within(left()).findByRole('button', { name: /^QQ 主号/ }));
+    await within(left()).findByRole('link', { name: /示例群/ });
+    const said = () =>
+      ['出了错', '有回复', '在跑', '另一个', '示例群'].map(title => {
+        const words = within(left()).getByRole('link', { name: new RegExp(title) }).textContent ?? '';
+        return ['等你批准', '运行中', '出错'].filter(word => words.includes(word)).join();
+      });
+    expect(said()).toEqual(['出错', '', '运行中', '运行中', '运行中']);
+    const waiting = ['unread', 'running', 'r1'];
+    for (const sessionId of waiting)
+      act(() => server().notify('approval/requested', { approval: approval(`ap-${sessionId}`, { sessionId }) }));
+    expect(said()).toEqual(['出错', '等你批准', '等你批准', '运行中', '等你批准']);
+    for (const words of within(left()).getAllByText('等你批准'))
+      expect(words.closest('.status-text')?.getAttribute('data-state')).toBe('attention');
+    expect(titles(list)).toEqual(['出了错', '有回复', '在跑', '另一个']);
+
+    for (const sessionId of waiting)
+      act(() =>
+        server().notify('approval/settled', {
+          approvalId: `ap-${sessionId}`,
+          state: 'expired',
+          source: 'timeout',
+          at: NOW,
+        }),
+      );
+    expect(said()).toEqual(['出错', '', '运行中', '运行中', '运行中']);
+  });
+
   it('房间按适配器实例分组：组头写通用图标、组名与房间数；组默认折叠，点开才取组里的房间', async () => {
     const groups = [group('im-a', { label: 'QQ 主号', rooms: 3 }), group('im-b', { label: 'QQ 小号', rooms: 4 })];
     const rooms = [room('r1', 'im-a', { title: '示例群 A', lastReplyAt: NOW - DAY, updatedAt: NOW - DAY })];
@@ -131,6 +171,48 @@ describe('会话列表', () => {
     expect(within(rooms_).queryByRole('link', { name: /示例群 A/ })).toBeNull();
     fireEvent.click(alt);
     await vi.waitFor(() => expect(listRequests().some(p => p.instance === 'im-b')).toBe(true));
+  });
+
+  it('房间组展开、工作区组折叠之后记在本浏览器：离开会话区再回来、重开页面都照上次的，别的组不受影响；点回默认的样子也记得；存坏了按默认', async () => {
+    localStorage.setItem('aalis.toggledGroups', '{"im-a":true}');
+    const handlers = {
+      'sessions/list': lists(
+        p => (p.section === 'owner' ? [summary('a')] : [room('r1', 'im-a', { title: '示例群 A', lastReplyAt: NOW })]),
+        [group('im-a', { label: 'QQ 主号' }), group('im-b', { label: 'QQ 小号' })],
+      ),
+    };
+    const toggle = (name: RegExp) => within(left()).findByRole('button', { name });
+    const states = async () =>
+      Promise.all(
+        [/^默认工作区/, /^QQ 主号/, /^QQ 小号/].map(async name => (await toggle(name)).getAttribute('aria-expanded')),
+      );
+    app = await renderApp('/', handlers);
+    expect(await states()).toEqual(['true', 'false', 'false']);
+    fireEvent.click(await toggle(/^默认工作区/));
+    fireEvent.click(await toggle(/^QQ 主号/));
+    expect(await states()).toEqual(['false', 'true', 'false']);
+
+    const area = (name: string) =>
+      within(screen.getByRole('navigation', { name: '图标栏' })).getByRole('link', { name });
+    fireEvent.click(area('插件'));
+    await vi.waitFor(() => expect(screen.queryByRole('navigation', { name: '会话' })).toBeNull());
+    fireEvent.click(area('会话'));
+    expect(await states()).toEqual(['false', 'true', 'false']);
+
+    app.close();
+    app = await renderApp('/', handlers);
+    expect(await states()).toEqual(['false', 'true', 'false']);
+    await within(left()).findByRole('link', { name: /示例群 A/ });
+
+    for (const [name, expected] of [
+      [/^默认工作区/, ['true', 'true', 'false']],
+      [/^QQ 主号/, ['true', 'false', 'false']],
+    ] as const) {
+      fireEvent.click(await toggle(name));
+      app.close();
+      app = await renderApp('/', handlers);
+      expect(await states()).toEqual(expected);
+    }
   });
 
   it('组内只露出出错、被打断、运行中与近 7 天她开过口的房间，其余收在「其余 N 个」里；多账号时标出账号', async () => {

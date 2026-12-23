@@ -750,7 +750,7 @@ describe('审批卡', () => {
     );
     const log = within(await main().findByRole('region', { name: 'Conversation' }));
     const approvalCard = within(screen.getByRole('region', { name: 'Approval' }));
-    expect(log.getByRole('button', { name: /Run npm run lint/ }).textContent).toContain('Awaiting your approval');
+    expect(log.getByRole('button', { name: /Run npm run lint/ }).textContent).toContain('Needs approval');
     expect(approvalCard.getByRole('region', { name: 'Approval details' }).tabIndex).toBe(0);
     expect(approvalCard.getByText('Wants to run a command: exec')).toBeTruthy();
     expect(approvalCard.getAllByRole('button').map(button => button.textContent)).toEqual([
