@@ -67,11 +67,14 @@ function vectorKey(kind: 'entity' | 'event', nodeId: string): string {
 }
 /**
  * mergeReject 持久化缓存的 key：把两端 id 排序，得到对称稳定键。
- * 用于 consolidate LLM 否决合并的去重缓存：双方的名称与证据都没变时，下次整理不再问模型。衰减回写不影响否决记录。
+ * 用于 consolidate LLM 判否的去重缓存：双方的名称与证据都没变时，下次整理不再问模型。衰减回写不影响否决记录。
+ *
+ * 「是不是同一个」与「是不是从属」（partOf）各记各的：不从属的两个仍可能是同一个，共用一条会让别名核验不再问。
  */
-const mergeRejectKey = (aId: string, bId: string) => MERGE_REJECT_PREFIX + pairKeyOf(aId, bId);
+const mergeRejectKey = (aId: string, bId: string, partOf: boolean) =>
+  `${MERGE_REJECT_PREFIX}${pairKeyOf(aId, bId)}${partOf ? '|part-of' : ''}`;
 
-/** consolidate LLM 否决合并的缓存记录。 */
+/** consolidate LLM 判否（不是同一个，或不从属）的缓存记录。 */
 export interface MergeRejectRecord {
   /** 排序后的较小 id */
   aId: string;
@@ -83,8 +86,8 @@ export interface MergeRejectRecord {
   reason: string;
   /** 决策时间戳 */
   decidedAt: number;
-  /** 决策来源：strict-equiv（严格等价路径）/ wide-recall（宽召回路径） */
-  decidedBy: 'strict-equiv' | 'wide-recall';
+  /** 决策来源：strict-equiv（严格等价路径）/ wide-recall（宽召回路径）/ hierarchy（层级推断判了不从属） */
+  decidedBy: 'strict-equiv' | 'wide-recall' | 'hierarchy';
   /** 决策时节点的种类（entity / event），主要为调试用 */
   kind: 'entity' | 'event';
 }
@@ -349,23 +352,23 @@ export class RelationStore {
     await this.remove(RELATION_NAMESPACE, edgeKey(edgeId));
   }
 
-  // ----- MergeReject 缓存（consolidate LLM 否决合并的持久化去重） -----
+  // ----- MergeReject 缓存（consolidate LLM 判否的持久化去重） -----
 
-  async getMergeReject(aId: string, bId: string): Promise<MergeRejectRecord | undefined> {
-    const data = await this.memory.getMetadata(RELATION_NAMESPACE, mergeRejectKey(aId, bId));
+  async getMergeReject(aId: string, bId: string, partOf = false): Promise<MergeRejectRecord | undefined> {
+    const data = await this.memory.getMetadata(RELATION_NAMESPACE, mergeRejectKey(aId, bId, partOf));
     return data as MergeRejectRecord | undefined;
   }
 
   async saveMergeReject(record: MergeRejectRecord): Promise<void> {
     await this.put(
       RELATION_NAMESPACE,
-      mergeRejectKey(record.aId, record.bId),
+      mergeRejectKey(record.aId, record.bId, record.decidedBy === 'hierarchy'),
       record as unknown as Record<string, unknown>,
     );
   }
 
   async deleteMergeReject(aId: string, bId: string): Promise<void> {
-    await this.remove(RELATION_NAMESPACE, mergeRejectKey(aId, bId));
+    await this.remove(RELATION_NAMESPACE, mergeRejectKey(aId, bId, false));
   }
 
   /** 当某个节点被合并/删除时，清理所有涉及它的 MergeReject 缓存（旧 id 不再有效）。 */

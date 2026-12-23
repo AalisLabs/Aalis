@@ -320,16 +320,22 @@ export async function rewriteEntitySummary(
 }
 
 /**
+ * 层级推断一次至多问几对。每对的答复连 20 字的理由约 42 token，40 对约 1700：各模型插件输出上限的缺省值里最小的是 4096，
+ * 理由写到两倍长也答得完。
+ */
+export const HIERARCHY_BATCH = 40;
+
+/**
  * (C) 推断实体父子层级：给定一批「名称上有包含关系」的实体对，让 LLM 确认是否真实存在 part-of 关系。
- * 输入：候选列表，每项 {parent, child}（parent 名称是 child 名称的子串）。
- * 只返回模型明确确认的父子编号，顺序与候选一致。
+ * 输入：候选列表，每项 {parent, child}（parent 名称是 child 名称的子串），至多 HIERARCHY_BATCH 对。
+ * 只返回模型写明了是或否的各对，顺序与候选一致；没答的、判定不合法的与调用失败的不返回，算没有判过。
  */
 export async function inferEntityHierarchy(
   logger: Logger,
   model: LLMModel,
   candidates: Array<{ parent: EntityNode; child: EntityNode }>,
   signal?: AbortSignal,
-): Promise<Array<{ parentId: string; childId: string }>> {
+): Promise<Array<{ parent: EntityNode; child: EntityNode; isPartOf: boolean; reason: string }>> {
   const candidateLines = candidates.map(
     (c, i) =>
       `[${i}] 父实体：${c.parent.name}（${c.parent.entityKind}${c.parent.summary ? `，${c.parent.summary.slice(0, 40)}` : ''}）` +
@@ -341,7 +347,7 @@ export async function inferEntityHierarchy(
       content:
         '你是一个实体层级推断助手。对每对实体，判断「子实体候选」是否确实属于「父实体」（part-of 关系：子是父的具体版本、模式、章节、关卡、地点分支等），而非仅仅名字字符串上包含父的名称。' +
         '注意区分类别隶属（is-a）：子只是父类目下的一个实例/一种（如「滑稽表情包」之于「表情包」、「某长篇小说」之于「书籍」）不算 part-of，应判 false——part-of 仅限构成部分（部分-整体）。' +
-        '只输出 JSON 数组，不要带 markdown 代码块。格式：[{"index":0,"isPartOf":true,"reason":"简短说明"},…]',
+        '只输出 JSON 数组，不要带 markdown 代码块。格式：[{"index":0,"isPartOf":true,"reason":"20 字以内的说明"},…]',
     },
     {
       role: 'user' as const,
@@ -350,14 +356,17 @@ export async function inferEntityHierarchy(
   ];
   try {
     const raw = await chatText(model, prompt, 0, signal);
-    const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown }> | undefined;
+    const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown; reason?: unknown }> | undefined;
     if (!Array.isArray(parsed)) {
       logger.warn('[user-relation] inferEntityHierarchy: LLM 输出无法解析为数组');
       return [];
     }
-    return candidates.flatMap((c, i) =>
-      parsed.find(x => x.index === i)?.isPartOf === true ? [{ parentId: c.parent.id, childId: c.child.id }] : [],
-    );
+    return candidates.flatMap((c, i) => {
+      const { isPartOf, reason } = parsed.find(x => x.index === i) ?? {};
+      return typeof isPartOf === 'boolean'
+        ? [{ ...c, isPartOf, reason: typeof reason === 'string' ? reason : '' }]
+        : [];
+    });
   } catch (err) {
     signal?.throwIfAborted();
     logger.warn(`[user-relation] inferEntityHierarchy LLM 调用失败: ${stringifyErr(err)}`);

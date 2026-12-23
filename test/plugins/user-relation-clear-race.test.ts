@@ -265,12 +265,12 @@ describe('user-relation: 整理与事件查重途中清空了关系图：照常�
     );
     const store = new RelationStore(fixedRef(wrapped), silentLogger());
     let late = 0;
-    /** 两个星图、方舟与方舟行动是同一个，标题相同的事件也是（标题写「不同」的除外），别的都不是；父实体都判是 */
+    /** 两个星图、方舟与方舟行动是同一个，标题相同的事件也是（标题写「不同」的除外），别的都不是；层级一对判是、一对判否，父实体都判是 */
     const answer = (prompt: string) => {
       if (clearing) late++;
       if (prompt.startsWith('实体名称')) return '新摘要';
       if (prompt.startsWith('候选父实体名')) return '{"accept":true}';
-      if (/^请判断以下 \d/.test(prompt)) return '[{"index":0,"isPartOf":true}]';
+      if (/^请判断以下 \d/.test(prompt)) return '[{"index":0,"isPartOf":true},{"index":1,"isPartOf":false}]';
       if (prompt.startsWith('判断以下两个事件')) return JSON.stringify({ isSame: !prompt.includes('标题：不同') });
       const [a, b] = [...prompt.matchAll(/^名称：(星图|方舟|.*)/gm)].map(([, name]) => name);
       return JSON.stringify({ verdict: a === b ? 'same' : 'different' });
@@ -287,7 +287,18 @@ describe('user-relation: 整理与事件查重途中清空了关系图：照常�
     const service = new RelationService(store, logger, embedding);
 
     await service.observePerson('onebot', '10000');
-    const names = ['星图', '星图', '方舟', '方舟行动', '山海经', '图山海经', '三角洲东', '三角洲西', '海岛'];
+    const names = [
+      '星图',
+      '星图',
+      '方舟',
+      '方舟行动',
+      '山海经',
+      '图山海经',
+      '三角洲东',
+      '三角洲西',
+      '海岛',
+      '山海经注',
+    ];
     for (const [i, name] of names.entries())
       await store.upsertEntity({ ...at, id: `n${i}`, name, entityKind: 'work', summaryStale: i === 8 || undefined });
     const titles = ['周末爬山', '周末爬山', '聚餐', '聚餐', '不同的事', '不同的事'];
@@ -316,7 +327,7 @@ describe('user-relation: 整理与事件查重途中清空了关系图：照常�
   ])('%s：每一次存储操作的前后各清空一次', async (name, work) => {
     const { count: total, left } = await clearedAt(0, false, work);
     // 整理的每一步都走到：并掉两个实体，另建一个父实体，并掉两个事件
-    expect(left).toMatchObject(name === '整理' ? { entities: 8, events: 4 } : { entities: 9, events: 6 });
+    expect(left).toMatchObject(name === '整理' ? { entities: 9, events: 4 } : { entities: 10, events: 6 });
     const wrong: unknown[] = [];
     for (let clearAt = 1; clearAt <= total; clearAt++)
       for (const after of [false, true]) {

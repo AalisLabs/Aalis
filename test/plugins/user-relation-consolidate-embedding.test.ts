@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { provide, services } from '../../packages/core/src/index.js';
+import { HIERARCHY_BATCH } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { makeStore } from '../fixtures/user-relation.js';
@@ -247,6 +248,30 @@ describe('两两比的循环按时让出事件循环', () => {
     expect(new Set(reads).size).toBe(6);
     expect(asked).toHaveLength(siblings.length / 2);
     expect(new Set(asked).size).toBe(asked.length);
+  });
+
+  it('层级推断：查各对判没判过否时让出，两批之间也让出', async () => {
+    const { store, service } = await setup();
+    const count = HIERARCHY_BATCH * 2;
+    for (let i = 0; i <= count; i++)
+      await store.upsertEntity({ ...at, id: `e${i}`, name: i ? `山海经${100 + i}` : '山海经', entityKind: 'topic' });
+    let asked = 0;
+    /** 问了几批之后事件循环转过 */
+    const turned = new Set<number>();
+    const chat = async () => {
+      asked++;
+      setImmediate(() => turned.add(asked));
+      return { content: JSON.stringify(Array.from({ length: count }, (_, index) => ({ index, isPartOf: false }))) };
+    };
+    const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
+    const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
+    clock(50);
+    await service.consolidate({ llm });
+    expect(asked).toBe(2);
+    expect(turned).toContain(1);
+    // 都判过否：只逐对查，每对之前让出一圈
+    expect((await turnsDuring(() => service.consolidate({ llm }))).turns).toBeGreaterThanOrEqual(count);
+    expect(asked).toBe(2);
   });
 
   it('停用（中止信号断开）后停在让出处，抛中止原因，不再问模型、不改图', async () => {

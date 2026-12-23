@@ -20,6 +20,7 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { getSenderLabel, identityKey, parseIdentityKey } from '@aalis/schema-message';
 
 import {
+  HIERARCHY_BATCH,
   inferEntityHierarchy,
   inferMissingParent,
   type PairScores,
@@ -2744,7 +2745,8 @@ export class RelationService {
 
     // ─── (3d) 实体层级推断：名称包含关系 → 候选 entity-entity[part-of] 边
     //   规则：normName(A) 是 normName(B) 的真子串，A.length >= 3，B > A → A 是 B 的父实体候选。
-    //   有 LLM 时：批量发给 inferEntityHierarchy 核验后建边；没有时只统计候选、不建边（名字包含不等于从属）。
+    //   有 LLM 时：分批发给 inferEntityHierarchy，每批判完就落笔，判是的建边、判否的记进否决缓存；一批没判成的下次整理再问。
+    //   没有时只统计候选、不建边（名字包含不等于从属）。
     {
       const hierarchyCandidates: Array<{ parent: EntityNode; child: EntityNode }> = [];
       const connectedPairs = (graph: RelationGraphSnapshot) => {
@@ -2778,24 +2780,42 @@ export class RelationService {
       }
       entityHierarchyCandidates = hierarchyCandidates.length;
 
-      if (hierarchyCandidates.length > 0 && llmModel && !this.cleared) {
-        // LLM 核验：批量确认
-        const results = await inferEntityHierarchy(this.logger, llmModel, hierarchyCandidates, this.signal);
-        if (results.length)
+      if (llmModel) {
+        // 判过不从属、两端的名称与证据都没变的不再问
+        const unjudged: typeof hierarchyCandidates = [];
+        for (const { parent, child } of hierarchyCandidates) {
+          await breathe();
+          const cached = await this.store.getMergeReject(parent.id, child.id, true);
+          if (!cached || !matchesEvidence(cached, rejectionEvidence(parent, child))) unjudged.push({ parent, child });
+        }
+        for (let i = 0; i < unjudged.length; i += HIERARCHY_BATCH) {
+          await breathe();
+          if (this.cleared) break;
+          const batch = unjudged.slice(i, i + HIERARCHY_BATCH);
+          const judged = await inferEntityHierarchy(this.logger, llmModel, batch, this.signal);
+          if (judged.length === 0) continue;
           await this.withCurrentGraph(async live => {
             const connected = connectedPairs(live);
-            const before = indexEntities(graph);
             const current = indexEntities(live);
-            for (const { parentId, childId } of results) {
+            for (const { parent, child, isPartOf, reason } of judged) {
               if (
-                connected.has(pairKeyOf(parentId, childId)) ||
-                !sameName(before.get(parentId)!, current.get(parentId)) ||
-                !sameName(before.get(childId)!, current.get(childId))
+                connected.has(pairKeyOf(parent.id, child.id)) ||
+                !sameName(parent, current.get(parent.id)) ||
+                !sameName(child, current.get(child.id))
               )
                 continue;
+              if (!isPartOf) {
+                await this.saveRejection({
+                  ...rejectionEvidence(parent, child),
+                  reason,
+                  decidedBy: 'hierarchy',
+                  kind: 'entity',
+                });
+                continue;
+              }
               await this.insertEntityEdge({
-                fromEntityId: childId,
-                toEntityId: parentId,
+                fromEntityId: child.id,
+                toEntityId: parent.id,
                 relationType: 'part-of',
                 directed: true,
                 weight: 0.7,
@@ -2803,7 +2823,8 @@ export class RelationService {
               entityHierarchyEdgesCreated++;
             }
           });
-        graph = await reread();
+        }
+        if (unjudged.length > 0) graph = await reread();
       }
     }
 

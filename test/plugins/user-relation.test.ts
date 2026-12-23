@@ -1978,7 +1978,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     expect(wide.flatMap(c => [c.aId, c.bId]).sort()).toEqual([left.id, right.id, other.id, other.id].sort());
   });
 
-  it('层级推断只返回模型明确确认的父子编号，按候选顺序排列', async () => {
+  it('层级推断只返回模型写明是或否的各对，按候选顺序排列', async () => {
     const { service } = await makeService();
     const create = (name: string) => service.createEntity({ name, entityKind: 'work', evidence: [] });
     const parent = await create('项目');
@@ -1988,9 +1988,13 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const infer = (reply: string | StubChat) => inferEntityHierarchy(silentLogger(), stubLLM(reply).use, pairs);
     expect(
       await infer(
-        '[{"index":3,"isPartOf":true},{"index":1,"isPartOf":false},{"index":0,"isPartOf":true},{"index":2,"isPartOf":"true"}]',
+        '[{"index":3,"isPartOf":true,"reason":7},{"index":1,"isPartOf":false,"reason":"只是同名"},{"index":0,"isPartOf":true},{"index":2,"isPartOf":"true"}]',
       ),
-    ).toEqual([0, 3].map(i => ({ parentId: parent.id, childId: pairs[i].child.id })));
+    ).toEqual([
+      { ...pairs[0], isPartOf: true, reason: '' },
+      { ...pairs[1], isPartOf: false, reason: '只是同名' },
+      { ...pairs[3], isPartOf: true, reason: '' },
+    ]);
     expect(await infer('{}')).toEqual([]);
     expect(
       await infer(async () => {
