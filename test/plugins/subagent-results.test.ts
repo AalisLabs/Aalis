@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { originTurnOf, type TurnPeople } from '../../packages/api-authority/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
@@ -215,6 +216,20 @@ describe('结果通知', () => {
 
   it.each<[string, (hub: SubagentHub, id: string) => Promise<unknown>]>([
     ['在网关被挡下、被放掉', hub => hub.dropDelivery()],
+    [
+      '在网关被挡下、被放掉，之后本插件重载过',
+      async hub => {
+        await hub.dropDelivery();
+        await hub.app.plugins.reload('@aalis/plugin-subagent');
+      },
+    ],
+    [
+      '在网关被挡下、被放掉，在这之前本插件重载过',
+      async hub => {
+        await hub.app.plugins.reload('@aalis/plugin-subagent');
+        await hub.dropDelivery();
+      },
+    ],
     [
       '开轮时预算用完',
       async (hub, id) => {
@@ -529,7 +544,7 @@ describe('结果通知', () => {
     expect(hub.notices.map(({ sessionId, hostNotice }) => [sessionId, hostNotice?.id])).toEqual([[child, nested]]);
   });
 
-  it('等着派它的子代理空闲时本插件重载：结果丢掉', async () => {
+  it('等着派它的子代理空闲时本插件重载：它空闲了照样交，交一次', async () => {
     const { hub, create } = await setup();
     const child = await create();
     const nested = (await hub.sm.createChildSession(child, { name: '<下一级>' })).id;
@@ -538,10 +553,189 @@ describe('结果通知', () => {
     hub.queuedInputs.add(child);
     await hub.turn(nested, 'replied');
     await hub.app.plugins.reload('@aalis/plugin-subagent');
+    await hub.tick();
+    expect(hub.notices).toEqual([]);
     hub.queuedInputs.delete(child);
     hub.idled(child);
     await hub.tick();
+    expect(hub.notices.map(({ sessionId, hostNotice }) => [sessionId, hostNotice?.id])).toEqual([[child, nested]]);
+  });
+
+  it('任务还排在网关里时本插件重载：派它的会话订的空闲通知不提前来，做完之后结果与空闲通知各来一次', async () => {
+    const { hub, create } = await setup();
+    const id = await create();
+    const ctx = { ...CTX, inbound: {}, turnId: 'tp' };
+    expect(await hub.call('session_notify_idle', { to: id }, ctx)).toEqual({ subscribed: true });
+    await hub.app.plugins.reload('@aalis/plugin-subagent');
+    await hub.tick();
     expect(hub.notices).toEqual([]);
+    await hub.deliveryTurn('replied');
+    await hub.tick();
+    expect(hub.notices.map(({ hostNotice }) => [hostNotice?.kind, hostNotice?.id]).sort()).toEqual([
+      ['session-idle', id],
+      ['subagent-result', id],
+    ]);
+  });
+
+  it.each([
+    '重载之后',
+    '停着的时候',
+  ])('子会话还没建好时本插件停下，%s建好：任务照样送出，算它在忙，结果交一次', async when => {
+    const { hub, create } = await setup();
+    const built = deferred();
+    const sm = hub.host.services.use.get(sessionManager)!;
+    const build = sm.createChildSession.bind(sm);
+    vi.spyOn(sm, 'createChildSession').mockImplementation(async (...args) => {
+      const child = await build(...args);
+      await built.promise;
+      return child;
+    });
+    const creating = create();
+    await hub.tick();
+    await hub.app.plugins.disable('@aalis/plugin-subagent');
+    if (when === '重载之后') await hub.app.plugins.enable('@aalis/plugin-subagent');
+    built.resolve();
+    const id = await creating;
+    if (when === '停着的时候') await hub.app.plugins.enable('@aalis/plugin-subagent');
+    expect(await hub.call('session_notify_idle', { to: id }, { ...CTX, inbound: {} })).toEqual({ subscribed: true });
+    await hub.deliveryTurn('replied');
+    await hub.tick();
+    expect(hub.notices.map(({ hostNotice }) => hostNotice?.kind).sort()).toEqual(['session-idle', 'subagent-result']);
+  });
+
+  it.each([
+    ['做完了', 'replied', ['这一轮回复了']],
+    ['再启用之后叫停的', 'aborted', []],
+  ] as const)('停用期间人在子代理的会话里开的一轮，再启用之后才结束，%s：做完的交给派它的会话、不把它自己算进还在跑的，叫停的不交', async (_what, outcome, told) => {
+    const { hub, create } = await setup();
+    const id = await create();
+    await hub.deliveryTurn('replied');
+    hub.notices.length = 0;
+    await hub.app.plugins.disable('@aalis/plugin-subagent');
+    await hub.turn(id, outcome, {
+      during: async () => {
+        await hub.app.plugins.enable('@aalis/plugin-subagent');
+        if (outcome === 'aborted') await hub.host.events.use.emit('session:stopping', ROOM, [id]);
+      },
+    });
+    await hub.tick();
+    expect(hub.notices.map(({ content }) => content.match(/\)(.{6})/)?.[1])).toEqual(told);
+    for (const { content } of hub.notices) expect(content).toContain('你还有 0 个子代理在跑');
+  });
+
+  it('派它的子代理自己被停下过，它派的下一级在停用期间结束：再启用之后仍告诉它，写明没看到怎样结束', async () => {
+    const { hub, create } = await setup();
+    const child = await create();
+    let nested = '';
+    await hub.deliveryTurn('aborted', {
+      during: async turnId => {
+        const ctx = { ...CTX, sessionId: child, inbound: {}, turnId };
+        nested = (await hub.call('subagent_create', { task: '<任务>' }, ctx)).id;
+      },
+    });
+    hub.notices.length = 0;
+    await hub.deliveryTurn('replied', { during: async () => hub.app.plugins.disable('@aalis/plugin-subagent') });
+    await hub.app.plugins.enable('@aalis/plugin-subagent');
+    await hub.tick();
+    expect(hub.notices.map(({ sessionId }) => sessionId)).toEqual([child]);
+    expect(hub.notices[0].content).toContain(`general-1(${nested})这一轮怎样结束的没看到`);
+  });
+
+  it('派它的会话与子代理都被打断，子代理那一轮打断时本插件停着：再启用之后先留着，到它下一轮结束时再说', async () => {
+    const { hub, create, parentTurn } = await setup();
+    await hub.turn(ROOM, 'interrupted', { during: turnId => create(turnId) });
+    await hub.deliveryTurn('interrupted', { during: async () => hub.app.plugins.disable('@aalis/plugin-subagent') });
+    await hub.app.plugins.enable('@aalis/plugin-subagent');
+    await hub.tick();
+    expect(hub.notices).toEqual([]);
+    await parentTurn(async () => {});
+    await hub.tick();
+    expect(hub.notices).toHaveLength(1);
+    expect(hub.notices[0].content).toContain('这一轮怎样结束的没看到');
+  });
+
+  it('停用期间结束的一轮，收尾时本插件又启用了：写明没看到怎样结束，subagent_wait 不拿上一轮的回复顶替', async () => {
+    const { hub, create, wait } = await setup();
+    let slow = false;
+    await hub.app.plugins.register(
+      definePlugin({
+        name: 'zz-tail',
+        uses: { hooks },
+        apply({ hooks }) {
+          hooks.use.middleware('agent:turn:before', async (_data, next) => {
+            await next();
+            if (slow) await hub.app.plugins.enable('@aalis/plugin-subagent');
+          });
+        },
+      }),
+    );
+    const id = await create();
+    await hub.deliveryTurn('replied', { reply: '<上一轮的结果>' });
+    await hub.call('session_send', { to: id, message: '<追问>' }, { ...CTX, inbound: {}, turnId: 'tp' });
+    hub.notices.length = 0;
+    slow = true;
+    await hub.deliveryTurn('replied', { during: async () => hub.app.plugins.disable('@aalis/plugin-subagent') });
+    expect(hub.notices).toHaveLength(1);
+    expect(hub.notices[0].content).toContain(`general-1(${id})这一轮怎样结束的没看到`);
+    expect((await wait({ ids: [id] })).subagents[0]).toMatchObject({ status: 'completed', result: null });
+  });
+
+  it('本插件重载过、之后会话管理也重载过：subagent_wait 取走的不再说一遍', async () => {
+    const { hub, create, wait, parentTurn } = await setup();
+    const id = await create();
+    await hub.deliveryTurn('replied');
+    await hub.app.plugins.reload('@aalis/plugin-subagent');
+    hub.notices.length = 0;
+    await parentTurn(async turnId => {
+      await hub.call('session_send', { to: id, message: '<追问>' }, { ...CTX, inbound: {}, turnId });
+      await hub.deliveryTurn('replied', { reply: '<后来的结果>' });
+      await hub.app.plugins.reload('@aalis/plugin-session-manager');
+      expect((await wait({ ids: [id] })).subagents[0]).toMatchObject({ status: 'completed', result: '<后来的结果>' });
+    });
+    await hub.tick();
+    expect(hub.notices).toEqual([]);
+  });
+
+  it('派它的会话删过、又重新说话：之后派的活与订的空闲通知照样交', async () => {
+    const { hub, create } = await setup();
+    await hub.sm.deleteSession(ROOM);
+    await hub.sm.ensureSession(ROOM, { name: '群' });
+    const id = await create();
+    expect(await hub.call('session_notify_idle', { to: id }, { ...CTX, inbound: {} })).toEqual({ subscribed: true });
+    await hub.deliveryTurn('replied');
+    await hub.tick();
+    expect(hub.notices.map(({ hostNotice }) => hostNotice?.kind).sort()).toEqual(['session-idle', 'subagent-result']);
+  });
+
+  it('会话管理停着时任务被放掉：它回来之后写明没有开这一轮', async () => {
+    const { hub, create } = await setup();
+    const id = await create();
+    await hub.app.plugins.disable('@aalis/plugin-session-manager');
+    await hub.dropDelivery();
+    await hub.app.plugins.enable('@aalis/plugin-session-manager');
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+    expect(hub.notices[0].content).toContain(`general-1(${id})没有开这一轮`);
+  });
+
+  it.each([
+    '停用之前叫停的',
+    '没叫停的',
+  ])('停用期间停下的一轮，%s：再启用之后，叫停过的不说，没叫停的写明没看到怎样结束', async when => {
+    const { hub, create } = await setup();
+    const id = await create();
+    await hub.deliveryTurn('aborted', {
+      during: async () => {
+        if (when === '停用之前叫停的') await hub.host.events.use.emit('session:stopping', ROOM, [id]);
+        await hub.app.plugins.disable('@aalis/plugin-subagent');
+      },
+    });
+    await hub.app.plugins.enable('@aalis/plugin-subagent');
+    await hub.tick();
+    if (when === '停用之前叫停的') expect(hub.notices).toEqual([]);
+    else {
+      expect(hub.notices).toHaveLength(1);
+      expect(hub.notices[0].content).toContain(`general-1(${id})这一轮怎样结束的没看到`);
+    }
   });
 
   it('自己被停下了的，攒着的一组里有做完的：整组照常交，停下的也写在里面', async () => {

@@ -342,6 +342,21 @@ describe('session_notify_idle', () => {
     await vi.waitFor(() => expect(hub.notices.map(({ source }) => source)).toEqual(['subagent:idle']));
   });
 
+  it('对方空闲时网关不在：攒着，回来再通知', async () => {
+    const { hub } = await setup();
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ subscribed: true });
+        await hub.app.plugins.disable('zz-gateway');
+      },
+    });
+    await hub.tick();
+    expect(hub.notices).toEqual([]);
+    await hub.app.plugins.enable('zz-gateway');
+    await hub.tick();
+    expect(hub.notices.map(({ source }) => source)).toEqual(['subagent:idle']);
+  });
+
   it('agent 不在：对方在跑时回错误', async () => {
     const { hub } = await setup({ withoutAgent: true });
     let reply: { error?: string } | undefined;

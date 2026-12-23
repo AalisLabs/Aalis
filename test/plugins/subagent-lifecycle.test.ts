@@ -30,13 +30,18 @@ async function setup(opts: SubagentHubOptions = {}) {
   return { parent, call, create, check, define, run, history };
 }
 
-it('等待优先给出本轮回复，插件重载后按会话记录取结果', async () => {
+it('等待优先给出本轮回复，插件重载过一样；插件停用期间又跑过一轮的，按会话记录取结果', async () => {
   const s = await setup();
   const id = await s.create();
   await hub.deliveryTurn('replied', { reply: ' 本轮回复 ' });
   await hub.sm.completeSession(id, '会话结果');
   expect((await s.check(id)).result).toBe('本轮回复');
   await hub.app.plugins.reload('@aalis/plugin-subagent');
+  expect((await s.check(id)).result).toBe('本轮回复');
+  await hub.app.plugins.disable('@aalis/plugin-subagent');
+  await hub.turn(id, 'replied');
+  await hub.sm.completeSession(id, '会话结果');
+  await hub.app.plugins.enable('@aalis/plugin-subagent');
   expect(await s.check(id)).toMatchObject({ status: 'completed', result: '会话结果' });
 });
 
