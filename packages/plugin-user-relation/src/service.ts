@@ -190,8 +190,8 @@ function sameName<T extends EventNode | EntityNode>(expected: T, live: T | undef
 }
 
 function evidenceHash(node: EntityNode | EventNode) {
-  // 衰减不影响证据。证据满额后替换一条仍要重新核验。
-  return hash64x2(JSON.stringify(node.evidence.map(e => [evidenceKey(e), e.quote])));
+  // 名称也算：核验的是当时的名称，改名之后旧的否决不再适用。衰减不影响证据。证据满额后替换一条仍要重新核验。
+  return hash64x2(JSON.stringify([nodeName(node), node.evidence.map(e => [evidenceKey(e), e.quote])]));
 }
 
 function rejectionEvidence(a: EntityNode | EventNode, b: EntityNode | EventNode) {

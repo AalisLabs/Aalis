@@ -67,9 +67,7 @@ function vectorKey(kind: 'entity' | 'event', nodeId: string): string {
 }
 /**
  * mergeReject 持久化缓存的 key：把两端 id 排序，得到对称稳定键。
- * 用于 consolidate LLM 否决合并的去重缓存——下次 maintain 时若双方"真新关系"指标未变即可跳过 LLM。
- *
- * 证据摘要参与失效判断，衰减回写不影响否决记录。
+ * 用于 consolidate LLM 否决合并的去重缓存：双方的名称与证据都没变时，下次整理不再问模型。衰减回写不影响否决记录。
  */
 const mergeRejectKey = (aId: string, bId: string) => MERGE_REJECT_PREFIX + pairKeyOf(aId, bId);
 

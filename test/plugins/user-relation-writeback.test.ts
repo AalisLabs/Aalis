@@ -393,6 +393,27 @@ it.each([
   await app.stop();
   expect(cached).toMatchObject({ kind: 'entity', reason, decidedAt: expect.any(Number) });
 });
+it.each(['entity', 'event'] as const)('判否的一对 %s 没变时不再问，改了名的重新核验', async kind => {
+  const { app, service } = await setup();
+  const create = (name: string) =>
+    kind === 'entity'
+      ? service.createEntity({ name, aliases: ['共名'], entityKind: 'thing', evidence: evidence(1) })
+      : service.createEvent({ title: name, sessionScope: 'global', evidence: evidence(1) });
+  await create('夏天炎热');
+  const { id } = await create('夏季炎热');
+  const chat = vi.fn(async () => ({ content: '{"verdict":"different","isSame":false}' }));
+  const options = consolidationOptions(chat);
+  const asked: number[] = [];
+  for (const newName of [undefined, undefined, '夏日炎热', undefined]) {
+    if (newName) await service.renameNode({ kind, id, newName });
+    chat.mockClear();
+    await service.consolidate(options);
+    asked.push(chat.mock.calls.length);
+  }
+  await app.stop();
+  expect(asked).toEqual([1, 0, 1, 0]);
+});
+
 it.each(['{"verdict":"same"}', '{"verdict":'])('核验输出被截断 %s 不能真合并或永久否决', async content => {
   const { app, service, store, a, b, reply, done } = await pair();
   reply.resolve({ content, finishReason: 'length' });
