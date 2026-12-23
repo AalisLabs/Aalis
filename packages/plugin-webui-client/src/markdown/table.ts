@@ -34,6 +34,9 @@ const mend = (separator: string, count: number) => {
   return `${separator.replace(/\S.*/s, old => '|'.padEnd(old.length))}\n${cells.join('|')}`;
 };
 
+/** 表身里像分隔行的一行真是分隔行。每格只有一个 `-` 的不是，那是占位的 */
+const isRule = (separator: string) => /--|:/.test(separator);
+
 /** 前面紧接着的是表格的一行 */
 const isBody = ({ events }: TokenizeContext): boolean => {
   const last = events.findLast(([, { type }]) => type !== 'lineEnding' && type !== 'linePrefix');
@@ -55,8 +58,9 @@ export const isRow = (page: Page, self: TokenizeContext, at: number, inside: num
 export interface Row {
   /** 下一行从哪里起 */
   under: number;
-  /** 有几格，与末尾的空格子不算时有几格；没有竖线的、正在输出还没写完的是 0 */
+  /** 有几格。没有竖线的、正在输出还没写完的是 0 */
   cols: number;
+  /** 末尾的空格子不算，有几格。正在输出还没写完的是 0；只有横线的里面没有内容，也是 0 */
   filled: number;
   /** 下一行是对得上它的分隔行，它是另一张的表头：那一张有几列 */
   heads: number;
@@ -104,9 +108,8 @@ export function tables(page: Page): Disguise {
     return {
       under,
       cols: isCounted ? countCols(line) : 0,
-      filled: isCounted ? filled(line) : 0,
-      // 每格只有一个 `-` 的不是分隔行：那是表身里占位的
-      heads: /--|:/.test(separator) ? right : 0,
+      filled: isCounted && !SEPARATOR.test(line) ? filled(line) : 0,
+      heads: isRule(separator) ? right : 0,
       written: isCounted && !right && SEPARATOR.test(separator) ? marksOf(separator).length : undefined,
     };
   };
