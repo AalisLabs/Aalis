@@ -1,0 +1,27 @@
+services:
+  aalis:
+    image: ghcr.io/aalislabs/aalis:latest
+    restart: unless-stopped
+    stop_grace_period: 1m
+    ports:
+      # 只给这台机器访问
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - aalis:/srv/aalis-bot
+    environment:
+      # 定时任务与日志按这个时区算
+      TZ: Asia/Shanghai
+      # 只在第一次启动建项目时用，写法同 npm create aalis 的参数
+      AALIS_CREATE_ARGS: --lang zh-CN,en
+    extra_hosts:
+      # 容器里用 host.docker.internal 连这台机器上的服务，如 Ollama
+      - "host.docker.internal:host-gateway"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # 日志写满一定大小就轮换，Docker 缺省的那种一直涨
+    logging:
+      driver: local
+
+volumes:
+  aalis:

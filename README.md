@@ -70,6 +70,8 @@ npm start
 
 建项目时会问：对话模型用哪家（DeepSeek、OpenAI、Claude，或本机的 Ollama）、接哪些平台（WebUI、OneBot），以及要不要长期语义记忆。本机在跑 Ollama 时默认用它，不需要任何 API key；选了别家的，启动后在 WebUI 里填 key。
 
+不想装 Node 的，可以[用 Docker 运行](docs/guide/docker.md)。
+
 启动后会自动用带登录口令的链接打开浏览器。WebUI 默认在 `http://127.0.0.1:3000`，登录链接也写在 `data/state/webui/access.txt` 里。还没有能用的对话模型时，首页上方的「开始使用」会列出缺什么，带你去填 key 或装一个模型插件；之后在聊天页发出第一条消息就行。
 
 接 QQ：用 NapCat 这类 OneBot 实现端登录机器人的 QQ 号，在它那边开一个正向 WebSocket（NapCat 里叫「WebSocket 服务器」），把地址填进 OneBot 适配器的连接设置（建项目时没选 OneBot 的，先在插件市场装上）；再到设置的「权限」页，把你自己的 QQ 号（平台写 `onebot`）加成 owner。

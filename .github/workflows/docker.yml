@@ -1,0 +1,47 @@
+name: Docker image
+
+# 镜像只带 Node、系统工具与入口脚本，不带 Aalis：随版本标签重出一次，把基础镜像的安全更新带上。
+# 第一次推到 GHCR 的包缺省是私有的，要到包的设置里改成公开，别人才拉得到。
+# 一次推的标签超过三个时 GitHub 不触发：版本标签另外推，或手动运行
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+*', 'v[0-9]+.[0-9]+.[0-9]+*']
+  workflow_dispatch:
+
+jobs:
+  image:
+    name: build + push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      # 入口脚本用 create-aalis@latest 建项目，所以镜像的 latest 要与 npm 的 latest 是同一版
+      - name: Check create-aalis@latest
+        run: |
+          ours=$(node -p "require('./packages/create-aalis/package.json').version")
+          latest=$(npm view create-aalis@latest version)
+          if [ "$latest" != "$ours" ]; then
+            echo "::error::npm 上的 create-aalis@latest 是 ${latest}，仓里是 ${ours}。入口脚本用 create-aalis@latest 建项目，两边是同一版才推镜像：先发 npm，再重新运行；候选版不挂 latest 时不出镜像"
+            exit 1
+          fi
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # arm64 的那一份靠模拟构建
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: docker
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/aalislabs/aalis:latest
