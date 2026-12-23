@@ -414,6 +414,17 @@ describe('单独回滚过的一轮，它建过、删过、移走过的目录里�
     expect(await disk.rollbackTurn('t2')).toEqual({ tree: start, ...none });
   });
 
+  it('时钟往回拨过之后，目录改名的一轮单独回滚，下一轮在改过的名下新建，再单独回滚：新建的删掉，原来的不动', async () => {
+    disk.put('d/x', '原有的');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    await disk.svc.runTurn('t0', '另一个会话', () => disk.files.write('w', 'w'));
+    clock.mockRestore();
+    await disk.chat('t1', () => disk.files.move('d', 'e'));
+    await disk.rollbackTurn('t1');
+    await disk.chat('t2', () => disk.files.write('e/x', '新建的'));
+    expect(await disk.rollbackTurn('t2')).toEqual({ tree: { 'd/': null, 'd/x': '原有的', w: 'w' }, ...none });
+  });
+
   it('删掉一个目录里的空目录，再与另一个目录互换名字，下一轮在原处又建了写进去，两轮先后单独回滚：同第一轮之前一样', async () => {
     mkdirSync(disk.at('p/k'), { recursive: true });
     disk.put('q/y', 'y');

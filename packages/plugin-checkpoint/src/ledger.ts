@@ -42,8 +42,15 @@ export interface Item {
   skipped?: TextRef;
 }
 
-/** 一次改动，给列出改过的路径用 */
+/** 一次改动之前新存下的备份：那一份文件的编号、大小、权限位与修改时间，与备份文件名（相对于回合目录） */
+export interface Saved extends Pick<LocalItem, 'id' | 'size' | 'mode' | 'mtime'> {
+  blob: string;
+}
+
+/** 一次改动，给列出改过的路径与旧版本用 */
 export interface FileChange {
+  /** 改动的时刻（{@link stamp}） */
+  at: number;
   /** 真实路径 */
   path: string;
   /** write 是覆盖已有的，write-new 是新建，delete 是删除，rename 是改名或移动，mkdir 是新建目录，rmdir 是删空目录 */
@@ -54,6 +61,17 @@ export interface FileChange {
   created?: true;
   /** 动的那一样的备份 */
   blob?: string;
+  /** 这一次改动新存下的备份；这一轮存过它的、存不下的没有 */
+  saved?: Saved;
+  /** 移动时另写了一份换上的各个文件，按原来的编号记换上的（见 {@link RenewedFile}） */
+  renewed?: Record<string, string>;
+}
+
+let latest = 0;
+/** 此刻（毫秒），一个进程里一次比一次晚：各份记录的改动合在一起按它排，同一毫秒里做的、时钟往回拨过的也分得出先后 */
+function stamp(): number {
+  latest = Math.max(Date.now(), latest + 1);
+  return latest;
 }
 
 /** 回滚要比的各路径（{@link placesOf}）的样子，按路径记；记的时候读不出的没有这一项 */
@@ -325,7 +343,8 @@ export class Ledger {
 
   /**
    * 记下经视图对 path 做的一次改动，做之前调（toPath 是移动到的），原内容经 files 读，backUp 备份 path 那里的文件、交回写进那一条的。
-   * 有先后关系的改动一件做完再记下一件。交回的函数报这次改动怎样了，收尾等它
+   * 有先后关系的改动一件做完再记下一件。交回的函数报这次改动怎样了，收尾等它。keep 为真时 path 那里现在的文件一定交给 backUp，这一轮
+   * 备份过它的也一样：回滚照旧用最早的，这一份给列旧版本用
    */
   record(
     files: MutationReader,
@@ -333,9 +352,10 @@ export class Ledger {
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
     toPath: string | undefined,
     backUp: (there: LocalItem) => Promise<Partial<Item>>,
+    keep = false,
   ): Promise<NonNullable<Awaited<ReturnType<MutationRecorder>>>> {
     return this.inTurn(async () => {
-      const { spot, withdraw } = await this.note(files, path, op, toPath, backUp);
+      const { spot, change, withdraw } = await this.note(files, path, op, toPath, backUp, keep);
       let settled!: () => void;
       const done = new Promise<void>(resolve => {
         settled = resolve;
@@ -345,6 +365,8 @@ export class Ledger {
         if (outcome !== 'done') withdraw(outcome === 'partial');
         else {
           this.renew(renewed);
+          if (change && renewed.length > 0)
+            change.renewed = Object.fromEntries(renewed.map(({ was, now }) => [was, now.id]));
           if (this.ours) void this.inTurn(() => this.keep(files, path, op, toPath));
           if (spot?.item.kind === 'file' && (op === 'write' || op === 'rename')) {
             const { item, left } = spot;
@@ -408,14 +430,15 @@ export class Ledger {
     return !outer || outer.now !== undefined;
   }
 
-  /** 做 {@link record} 的记下，交回动的是哪一样，与撤回这次记录的函数，partial 是只动了一部分 */
+  /** 做 {@link record} 的记下，交回动的是哪一样、列进 files 的那一项，与撤回这次记录的函数，partial 是只动了一部分 */
   private async note(
     files: MutationReader,
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
     toPath: string | undefined,
     backUp: (there: LocalItem) => Promise<Partial<Item>>,
-  ): Promise<{ spot?: Spot; withdraw(partial: boolean): void }> {
+    keep: boolean,
+  ): Promise<{ spot?: Spot; change?: FileChange; withdraw(partial: boolean): void }> {
     // 移进自己里面的做不成
     if (toPath !== undefined && isInside(path, toPath)) return { withdraw() {} };
     this.latest = { files, nth: (this.latest?.nth ?? 0) + 1 };
@@ -429,9 +452,22 @@ export class Ledger {
     let spot = await this.holder(from, there ? kindOf(there) : op === 'mkdir' ? 'directory' : undefined, from.known);
     // 移到的地方此刻至多有存储放的占位，记着在那里的早不在了。只改大小写的，那里就是它自己
     if (to) await this.holder(to, undefined, spot);
+    const stored = keep && there ? await backUp(there) : undefined;
+    /** 列进 files 的一项，fresh 是这一次新存下的备份 */
+    const changeOf = ({ created, blob }: Item, fresh: string | undefined): FileChange => {
+      const action = op === 'write' && !there ? 'write-new' : op;
+      const change: FileChange = { at: stamp(), path, action, toPath, created, blob };
+      if (!there || fresh === undefined) return change;
+      const { id, size, mode, mtime } = there;
+      return { ...change, saved: { id, size, mode, mtime, blob: fresh } };
+    };
     // 记过它原样的，再写不另记：只备份最早的原内容
-    if (spot && (op === 'write' || op === 'mkdir') && (spot.item.created || spot.item.blob !== undefined))
-      return { spot, withdraw() {} };
+    if (spot && (op === 'write' || op === 'mkdir') && (spot.item.created || spot.item.blob !== undefined)) {
+      if (!stored) return { spot, withdraw() {} };
+      const change = changeOf(spot.item, stored.blob);
+      this.files.push(change);
+      return { spot, withdraw: () => this.files.splice(this.files.indexOf(change), 1) };
+    }
 
     const known = spot !== undefined;
     spot ??= {
@@ -444,7 +480,7 @@ export class Ledger {
     };
     const { item } = spot;
     const saved = there && !item.created && item.blob === undefined && !item.skipped;
-    const added = saved ? await this.save(item, there, op, backUp) : {};
+    const added = saved ? await this.save(item, there, op, stored ? async () => stored : backUp) : {};
     const lost = op === 'delete' ? await this.inside(path, from, spot) : [];
 
     const undo: Array<() => void> = [];
@@ -496,13 +532,8 @@ export class Ledger {
     // 写过的换了一份，删掉的空目录没了，有备份的与新建的不用认，都不记
     const unsure = op !== 'write' && op !== 'rmdir' && item.blob === undefined && !item.created;
     track(spot, unsure ? there : undefined);
-    push(this.files, {
-      path,
-      action: op === 'write' && !there ? 'write-new' : op,
-      toPath,
-      created: item.created,
-      blob: item.blob,
-    });
+    const change = changeOf(item, stored?.blob ?? added.blob);
+    push(this.files, change);
     if (to) {
       put(spot, to);
       touch(target);
@@ -522,7 +553,7 @@ export class Ledger {
           this.track(each, disk);
         }
     };
-    return { spot, withdraw };
+    return { spot, change, withdraw };
   }
 
   /** 第一次动一样原有的、命令放的之前，记下它的原样 */
@@ -702,12 +733,13 @@ export class Ledger {
   }
 
   /**
-   * 收尾：等记下了的改动都做完，看每样东西此刻还在不在记着的地方，交回回滚要动的各处的样子。读不出的交给 unreadable，样子里没有它；
-   * ours 的，做完之后又有别的动过、弄没的，样子里也没有：回滚时都按改过处理。已经在原处、没有备份的不比样子，记下原因
+   * 收尾：等记下了的改动都做完，看每样东西此刻还在不在记着的地方，交回看之前的时刻与回滚要动的各处的样子。读不出的交给 unreadable，
+   * 样子里没有它；ours 的，做完之后又有别的动过、弄没的，样子里也没有：回滚时都按改过处理。已经在原处、没有备份的不比样子，记下原因
    */
-  settle(unreadable: (path: string, err: unknown) => void): Promise<PathStates> {
+  settle(unreadable: (path: string, err: unknown) => void): Promise<{ settledAt: number; after: PathStates }> {
     return this.inTurn(async () => {
       await Promise.all(this.doing);
+      const settledAt = Date.now();
       const taken = new Map<string, { now: LocalItem | undefined; state: PathState }>();
       /** path 这一趟看到的样子，上一趟看到的就是它的不再读 */
       const take = async (path: string): Promise<PathState> => {
@@ -750,15 +782,15 @@ export class Ledger {
           item.skipped = t('notSeen');
         }
       }
-      const states: PathStates = {};
+      const after: PathStates = {};
       for (const path of placesOf(this.items)) {
         try {
-          if (await this.asLeft(path)) states[path] = await take(path);
+          if (await this.asLeft(path)) after[path] = await take(path);
         } catch (err) {
           unreadable(path, err);
         }
       }
-      return states;
+      return { settledAt, after };
     });
   }
 

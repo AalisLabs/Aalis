@@ -5,9 +5,11 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { memory } from '@aalis/api-memory';
+import { reach } from '@aalis/api-reach';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
+import { tools, withToolGroups } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
@@ -16,6 +18,7 @@ import { recordedStamps } from '@aalis/schema-message';
 import { configSchema } from './config.js';
 import { CheckpointServiceImpl, normalizeConfig } from './service.js';
 import { t } from './texts.js';
+import { registerVersionTools } from './tools.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-checkpoint — 文件操作快照与回滚（契约见 @aalis/api-checkpoint）
@@ -30,7 +33,7 @@ const uses = {
    */
   storage,
   /**
-   * 提交一轮时取这一轮消息的时间戳写进清单，删对话的回滚按它删消息。
+   * 提交一轮时取这一轮消息的时间戳写进清单，删对话的回滚按它删消息，列旧版本时按它取那一轮说的话。
    *
    * 声明成 required 同时决定关闭的先后：本插件关完 memory 才开始关，单独停用或重载唯一的 memory 提供者时本插件也随之先关，
    * 拆卸时提交还在跑的回合取得到消息时间戳。
@@ -38,7 +41,10 @@ const uses = {
   memory,
   /** 登记 /clear 的 checkpoint 类型，收各插件交来的会话状态（checkpoint:state） */
   contributions: optional(contributions),
-  /** 判会话的受众（房间类别，子会话取根会话的）：coverage 为按受众时用；会话管理缺席时判不出，不记 */
+  /**
+   * 判会话的受众（房间类别，子会话取根会话的）：coverage 为按受众时用；会话管理缺席时判不出，不记。另判别的会话留下的旧版本能不能用：
+   * 缺席时只有本会话的能用
+   */
   sessionManager: optional(sessionManager),
   /** 房间类别里谁是 owner；缺席时没有人是 owner */
   authority: optional(authority),
@@ -46,6 +52,10 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
+  /** 登记看旧版本与恢复文件的工具，不在激活闸里：工具服务上线后自动补挂 */
+  tools: optional(tools),
+  /** 两个工具的调用按它签发的凭据交判定；缺席时回错误，不碰文件 */
+  reach: optional(reach),
   events,
   hooks,
   lifecycle,
@@ -128,6 +138,27 @@ async function run(caps: Caps): Promise<void> {
     } else {
       await next();
     }
+  });
+
+  // ──────────── 看旧版本与恢复文件 ────────────
+  // 与文件工具在同一个分组，不随文件工具的开关关掉。分组由 plugin-tool-system 登记
+  registerVersionTools(withToolGroups(caps.tools.use, ['system']), {
+    service,
+    local: { reach: caps.reach.use, storage: gateway },
+    memory,
+    sessionManager,
+  });
+  // 工具多时她只看得到一部分，看不到这两个会凭上下文重写。看会话选的工具，不看这一次给模型的：别的搜到了才给
+  contributions.use.contribute('agent:prompt', {
+    id: 'restore-file',
+    anchor: 'knowledge',
+    build({ sessionId, platform, tools: offered }) {
+      if (!sessionId || offered.size === 0 || !caps.tools.present) return null;
+      const registry = caps.tools.use;
+      const selected = registry.getSummaries({ selection: registry.selectionOf(sessionId, platform), sessionId });
+      if (!selected.some(({ name }) => name === 'file_restore')) return null;
+      return '要把文件改回以前的样子，或找回删掉、改坏的内容：先用 file_versions 看旧版本，再用 file_restore 恢复；不要凭上下文重写一份当作恢复。';
+    },
   });
 
   // ──────────── 参与统一的 memory:clear ────────────

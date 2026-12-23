@@ -7,6 +7,7 @@ import {
 import { worksSite } from '../../packages/api-publish/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import checkpoint from '../../packages/plugin-checkpoint/src/index.js';
 import customSkills from '../../packages/plugin-custom-skills/src/index.js';
 import customTools from '../../packages/plugin-custom-tools/src/index.js';
 import fileReader from '../../packages/plugin-file-reader/src/index.js';
@@ -55,6 +56,14 @@ const worksHost: Around = {
   },
 };
 
+/** 检查点要的：记忆，与给得出本机路径的存储 */
+const checkpointHost: Around = {
+  async before(app) {
+    await memoryAndModel.before?.(app);
+    await withLocalContent.before?.(app);
+  },
+};
+
 /** 只启动这一个插件，交出它登记的工具名到声明 */
 async function policiesOf(definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) {
   const registry = await plugins.boot(definition, config, around);
@@ -75,7 +84,7 @@ function pick(all: Map<string, OperationPolicy>, names: readonly string[]) {
 const MCP_CONFIG = { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] };
 
 describe('碰本机的第一方工具：普通门槛只有 owner', () => {
-  it('读写文件、cd、跑命令、office 的读写、发文件、看图与转写另有范围内门槛 0，都不声明确认', async () => {
+  it('读写文件、看旧版本与恢复、cd、跑命令、office 的读写、发文件、看图与转写另有范围内门槛 0，都不声明确认', async () => {
     const system = await policiesOf(toolSystem);
     const found = {
       ...pick(system, [
@@ -102,6 +111,7 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
         'ppt_save',
         'excel_save',
       ]),
+      ...pick(await policiesOf(checkpoint, {}, checkpointHost), ['file_versions', 'file_restore']),
       ...pick(await policiesOf(imageSender), ['send_attachment']),
       ...pick(await policiesOf(media), ['analyze_image', 'transcribe_audio']),
     };
@@ -452,6 +462,7 @@ describe('声明了 touches 的工具', () => {
     expect({
       system: await touchesOf(toolSystem),
       office: await touchesOf(office),
+      checkpoint: await touchesOf(checkpoint, {}, checkpointHost),
       imageSender: await touchesOf(imageSender),
       media: await touchesOf(media),
       skills: await touchesOf(skills),
@@ -494,6 +505,10 @@ describe('声明了 touches 的工具', () => {
         pdf_save: write,
         ppt_add_image: readNetwork,
         ppt_save: write,
+      },
+      checkpoint: {
+        file_restore: ['local:read', 'local:write', 'session:read'],
+        file_versions: ['local:read', 'session:read'],
       },
       imageSender: { send_attachment: attachment },
       media: { analyze_image: attachment, transcribe_audio: attachment },
@@ -594,6 +609,7 @@ describe('声明了 touches 的工具', () => {
       );
     };
     await boot(toolSystem);
+    await boot(checkpoint, {}, checkpointHost);
     await boot(customSkills, {}, withSkills);
     await boot(customTools, {}, withLocalContent);
     await boot(subagent);

@@ -416,7 +416,8 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
   确认。读的工具范围内门槛是：`session_get_history`、`session_read_message`、
   `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
-  `analyze_image`、`transcribe_audio`、`read_uploaded_file` 0 级；普通门槛都只有 owner。`prompt_budget_info` 两行都是 0 级：给的只是 token 用量，没有正文。按地址查资料与操作窗口的 onebot
+  `analyze_image`、`transcribe_audio`、`read_uploaded_file`、`file_versions`、`file_restore` 0 级；普通门槛都只有 owner。后两个用别的会话
+  留下的旧版本时，会话的判定与旧版本当时所在路径的判定一起交、一张卡，在范围外的要 owner 批：旧内容里可能有后来删掉的密钥。`prompt_budget_info` 两行都是 0 级：给的只是 token 用量，没有正文。按地址查资料与操作窗口的 onebot
   工具见上文「官方插件里刻意设成 0 级的那些」，定时任务与传话见下文「替 owner 在后台继续做的工具」。门槛不够的与要确认的照轴 B 的
   条件出卡，由够这次门槛的人批。范围外的不是拒：够普通门槛的人批了就做，owner 自己的一轮也要确认。
 - **一次搜很多会话的工具**：`recent_messages`、`session_search_messages`、`memory_recall` 与关系图读图的 17 个工具由参数 `sessions` 写明搜哪些会话：`auto`

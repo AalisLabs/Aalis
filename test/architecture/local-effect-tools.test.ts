@@ -30,6 +30,18 @@ const PATTERNS: Record<Kind, RegExp> = {
 
 /** 命中的文件（相对 packages/）：命中的几类与理由 */
 const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
+  'plugin-checkpoint/src/index.ts': {
+    kinds: ['fs'],
+    why: 'resolveLocalPath 取数据目录 tmp 的真实路径，它下面的改动不记',
+  },
+  'plugin-checkpoint/src/service.ts': {
+    kinds: ['fs'],
+    why: '网页的回滚与撤销按回滚方交来的触及凭据开本机文件视图写回，不是模型调的工具；file_restore 的写入用工具那边交过判定的凭据开视图',
+  },
+  'plugin-checkpoint/src/tools.ts': {
+    kinds: ['reach'],
+    why: 'file_versions、file_restore 经 localCall 交判定：列出按给的路径读；看内容、恢复按旧版本当时的路径读、按读留下它的会话，恢复另加读与写要写的路径',
+  },
   'plugin-custom-skills/src/index.ts': {
     kinds: ['reach', 'fs'],
     why: '写技能的工具经 localCall 按要写的每个文件（删除、提升按整个文件夹）交判定，过了经本机文件视图写；resolveLocalPath 取全局技能目录的本机路径，交给技能注册表',

@@ -115,6 +115,7 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
 
   return {
     storage,
+    svc,
     credential,
     /** 检查点记的告警 */
     warnings,

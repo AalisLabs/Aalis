@@ -40,7 +40,7 @@ function makeService(files: Record<string, string | Error>, turns: string[], lis
 
 const manifestUri = (turnId: string) => `${ROOT}/s1/${turnId}/manifest.json`;
 const manifest = (turnId: string) =>
-  JSON.stringify({ turnId, sessionId: 's1', startedAt: 1, endedAt: 2, files: [], messageTimestamps: [] });
+  JSON.stringify({ turnId, sessionId: 's1', startedAt: 1, endedAt: 2, settledAt: 2, files: [], messageTimestamps: [] });
 
 describe('checkpoint 读取失败的留痕', () => {
   it('manifest 不存在：返回 null，不告警', async () => {

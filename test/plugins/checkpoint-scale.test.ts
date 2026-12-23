@@ -132,7 +132,7 @@ it.each(shapes)('%s：个数到 8 倍，耗时远不到 64 倍', async (_, prepa
     const was = [...each.disk.keys()].sort();
     const start = performance.now();
     for (const path of each.paths) await act(each, path);
-    const after = await each.ledger.settle((path, err) => expect.fail(`${path}: ${err}`));
+    const { after } = await each.ledger.settle((path, err) => expect.fail(`${path}: ${err}`));
     const result = {
       ok: true,
       restored: [],

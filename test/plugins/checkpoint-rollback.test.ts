@@ -230,7 +230,7 @@ describe('checkpoint：清单里没有备份的原因', () => {
       turnId: 'turn-a',
       sessionId: 'sess-a',
       startedAt: 1,
-      files: [{ path: '/w/big.bin', action: 'write' }],
+      files: [{ at: 1, path: '/w/big.bin', action: 'write' }],
       items: [{ kind: 'file', home: '/w/big.bin', at: '/w/big.bin', skipped: reason }],
       after: {},
     };

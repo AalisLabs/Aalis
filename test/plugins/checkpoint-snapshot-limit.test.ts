@@ -63,7 +63,7 @@ it('判过大小之后原文件变大：读到超过 maxFileSize 就停下、关
   });
 
   const { files = [], items = [] } = (await svc.getManifest('s', 't1')) ?? {};
-  expect(files).toEqual([{ path: '/w/big.log', action: 'write' }]);
+  expect(files).toEqual([{ at: expect.any(Number), path: '/w/big.log', action: 'write' }]);
   const [item] = items;
   expect(item.blob).toBeUndefined();
   const size = item.skipped?.params?.size as number;

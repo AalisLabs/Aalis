@@ -68,7 +68,7 @@ export default definePlugin({
 
 ## 工具组
 
-本插件只向 tools 服务注册**一个**工具分组 `system`（标签「系统工具」），下面四类工具全部落在这一个分组里：
+本插件只向 tools 服务注册**一个**工具分组 `system`（标签「系统工具」），下面四类工具全部落在这一个分组里（看旧版本与恢复文件的 `file_versions`、`file_restore` 由 [plugin-checkpoint](./plugin-checkpoint.md#看旧版本与恢复) 登记，也在这个分组里）：
 
 | 源码模块 | 工具 | 配置开关 |
 |---|---|---|
@@ -77,7 +77,7 @@ export default definePlugin({
 | system | 系统信息查询 | `system.enabled` |
 | http | HTTP 请求 | `http.enabled` |
 
-> **shell / file / system / http 是配置开关与源码模块名，不是分组名。** 平台档的 `enabledToolGroups` 只认 `system` 这一个组名：写 `['file']` 匹配不到本插件的任何工具（静默、无告警）；写 `['system']` 则一次放开 exec、file_write、http_request 等全部工具。要按类收窄，用上表的配置开关关掉整类，而不是在平台档里按模块名列。
+> **shell / file / system / http 是配置开关与源码模块名，不是分组名。** 平台档的 `enabledToolGroups` 只认 `system` 这一个组名：写 `['file']` 匹配不到本插件的任何工具（静默、无告警）；写 `['system']` 则一次放开 exec、file_write、http_request 等全部工具。要按类收窄，用上表的配置开关关掉整类，而不是在平台档里按模块名列；`file_versions` 与 `file_restore` 由 plugin-checkpoint 登记，不随 `file.enabled` 关掉。
 
 ## shell 工具：exec 的停止与转后台
 

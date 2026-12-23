@@ -151,7 +151,9 @@ describe('checkpoint × storage (真 fs)', () => {
     const turnId = await runTurn('s26', async () => {
       await files.delete(join(ws, 'current'));
     });
-    expect((await svc.getManifest('s26', turnId))?.files).toEqual([{ path: join(ws, 'current'), action: 'delete' }]);
+    expect((await svc.getManifest('s26', turnId))?.files).toEqual([
+      { at: expect.any(Number), path: join(ws, 'current'), action: 'delete' },
+    ]);
 
     expect(await svc.rollback('s26', turnId, 'code', credential)).toMatchObject({
       ok: false,

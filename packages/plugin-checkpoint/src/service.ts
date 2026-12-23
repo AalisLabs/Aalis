@@ -29,9 +29,18 @@ import { TextError, type TextRef, textOf, toSource, withText } from '@aalis/sche
 import { type Message, type TurnRecord, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
 import { afterRollbacks, type FileChange, type Item, Ledger } from './ledger.js';
-import { isInside } from './path-state.js';
+import { isInside, look } from './path-state.js';
 import { type Recorded, revert } from './revert.js';
 import { t } from './texts.js';
+import {
+  assertListed,
+  type Backup,
+  type Change,
+  type ChangeRecord,
+  isChanged,
+  lineage,
+  NO_VERSION,
+} from './versions.js';
 
 /** 各贡献方的会话状态（checkpoint:state），按全局键记；没有值的没有这一项 */
 type SessionStates = Record<string, unknown>;
@@ -49,8 +58,10 @@ export interface TurnManifest extends Recorded {
    * 提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
    */
   messageTimestamps?: number[];
-  /** 经视图做的各次改动，按先后；同一样东西只记最早的一次覆写 */
+  /** 经视图做的各次改动，按先后；同一样东西只记最早的一次覆写，恢复旧版本的另记（每次都新存一份备份） */
   files: FileChange[];
+  /** 收尾时看 after 的样子之前的时刻；还没收尾的没有 */
+  settledAt?: number;
   /** 这一轮开始与结束时的会话状态记下了，在回合目录的 states.json 里（{@link TurnStates}）：清单常整批读，状态另放 */
   states?: true;
   /** 检查点在这一轮途中停下（停用、重载、停机），只记到那时；那之后还有没有没记下的见 {@link CheckpointServiceImpl.missed} */
@@ -59,7 +70,7 @@ export interface TurnManifest extends Recorded {
    * 上一次回滚记下的撤销：回滚对文件做的改动与回滚完时的样子，备份在回合目录的 undo/blobs/ 下；撤销完删掉，有几处没撤销成时留着那几处。
    * partial 是这一轮的文件有的回滚了、有的没有，rolledAt 是回滚完的时刻
    */
-  undo?: Recorded & { rolledAt: number; partial?: true };
+  undo?: Recorded & { files: FileChange[]; rolledAt: number; partial?: true };
 }
 
 /** 一轮开始与结束时的会话状态 */
@@ -227,7 +238,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       this.logger.warn(`抓取本轮消息时间戳失败: ${(err as Error).message}`);
     }
     // 没做成的这时才从记录里去掉
-    m.after = await this.settle(turn);
+    Object.assign(m, await this.settle(turn));
     if (m.files.length === 0 && (!m.messageTimestamps || m.messageTimestamps.length === 0)) {
       this.logger.debug(`checkpoint 回合无改动，跳过 ${m.turnId}`);
       return;
@@ -365,19 +376,31 @@ export class CheckpointServiceImpl implements CheckpointService {
     const { path, size, mtime } = there;
     // 移走的没有备份也回得去：原路移回。记下此刻的大小与修改时间，这一轮结束时据此看它移走之后改过没有
     const without = (skipped: TextRef): Partial<Item> => (op === 'rename' ? { size, mtime } : { skipped });
-    // 原内容经存储给的只读者读，超过上限的不读内容；判过大小之后文件变大的，读到超过上限就停下，同样按过大记
-    const max = this.cfg.maxFileSize;
     let data: Buffer | number;
     try {
-      data = size > max ? size : await readLocalFileWithin(files, path, max);
+      data = await this.load(files, there);
     } catch (err) {
       this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
       return without(t('notSnapshotUnreadable'));
     }
-    if (typeof data === 'number') return without(t('tooLarge', { size: data, max }));
+    if (typeof data === 'number') return without(t('tooLarge', { size: data, max: this.cfg.maxFileSize }));
+    return { blob: await this.store(rec, data) };
+  }
+
+  /**
+   * there 这个文件此刻的内容，经存储给的只读者读。超过上限的不读内容，交回大小；判过大小之后文件变大的，读到超过上限就停下，同样交回
+   * 大小
+   */
+  private async load(files: MutationReader, { path, size }: LocalItem): Promise<Buffer | number> {
+    const max = this.cfg.maxFileSize;
+    return size > max ? size : readLocalFileWithin(files, path, max);
+  }
+
+  /** data 存成 rec 的一份备份，交回文件名 */
+  private async store(rec: Recording, data: Buffer): Promise<string> {
     const blob = `${rec.blobIndex++}.bin`;
     await this.storage.writeFile(joinUri(rec.dir, `blobs/${blob}`), data);
-    return { blob };
+    return blob;
   }
 
   // ──────────── 查询 ────────────
@@ -400,19 +423,23 @@ export class CheckpointServiceImpl implements CheckpointService {
     return [...[...this.running.values()].map(turn => turn.manifest), ...this.committing];
   }
 
-  /** 某会话已提交回合的清单，读不出来的回合跳过（并留痕） */
-  private async manifests(sessionId: string): Promise<TurnManifest[]> {
+  /** 某会话已提交回合的清单，读不出来的回合跳过（并留痕）；没有收尾时刻的是旧格式的，同样跳过，由 {@link gc} 按保留数清掉 */
+  private manifests(sessionId: string): Promise<TurnManifest[]> {
+    return this.manifestsIn(this.sessionDir(sessionId));
+  }
+
+  /** 会话目录 sessionDir 下的 {@link manifests} */
+  private async manifestsIn(sessionDir: string): Promise<TurnManifest[]> {
     const manifests: TurnManifest[] = [];
-    for (const dir of await this.turnDirs(sessionId)) {
+    for (const dir of await this.turnDirs(sessionDir)) {
       const manifest = await this.readManifest(joinUri(dir.uri, 'manifest.json'));
-      if (manifest) manifests.push(manifest);
+      if (manifest?.settledAt !== undefined) manifests.push(manifest);
     }
     return manifests;
   }
 
-  /** 某会话目录下的各回合目录（按地址读，不把目录名当回合 id 再编一遍）；列不出来的当作没有 */
-  private async turnDirs(sessionId: string): Promise<StorageEntry[]> {
-    const sessionDir = this.sessionDir(sessionId);
+  /** 会话目录 sessionDir 下的各回合目录（按地址读，不把目录名当回合 id 再编一遍）；列不出来的当作没有 */
+  private async turnDirs(sessionDir: string): Promise<StorageEntry[]> {
     try {
       const listed = await this.storage.list(sessionDir);
       this.readFailures.delete(sessionDir);
@@ -479,6 +506,117 @@ export class CheckpointServiceImpl implements CheckpointService {
       }
     }
     return [...changes.values()];
+  }
+
+  // ──────────── 旧版本 ────────────
+
+  /**
+   * 全部会话留着的各份记录里的改动，按先后：各轮的（含还在跑的与提交途中的），与回滚过、还没撤销的那次回滚做的。每次从清单现读，各会话
+   * 一起读
+   */
+  async history(): Promise<Change[]> {
+    const committed = await Promise.all((await this.sessionDirs()).map(dir => this.manifestsIn(dir)));
+    const turns = new Map([...committed.flat(), ...this.live()].map(m => [m.turnId, m]));
+    const records = [...turns.values()].flatMap(({ turnId: id, sessionId, undo, ...turn }): ChangeRecord[] => {
+      const dir = this.turnDir(sessionId, id);
+      const messages = turn.messageTimestamps ?? this.running.get(id)?.received() ?? [];
+      const own = { ...turn, id, sessionId, dir, messages };
+      if (!undo) return [own];
+      const undone = { id: `${id}/undo`, sessionId, dir: joinUri(dir, 'undo'), messages: [], settledAt: undo.rolledAt };
+      return [own, { ...undo, ...undone }];
+    });
+    return records.flatMap(record => record.files.map(change => ({ ...change, record }))).sort((a, b) => a.at - b.at);
+  }
+
+  /** 一份旧版本的内容；清理掉了的、读不出的抛错，会回给模型：存储的报错里有备份在数据目录里的位置，只写进日志 */
+  async read({ record, saved }: Backup): Promise<Buffer> {
+    try {
+      return (await this.storage.readFile(joinUri(record.dir, `blobs/${saved.blob}`))) as Buffer;
+    } catch (err) {
+      if (isStorageNotFound(err)) throw new Error(NO_VERSION);
+      this.logger.warn(`checkpoint 读不出一份旧版本: ${(err as Error).message}`);
+      throw new Error('这一份旧版本的备份读不出，原因在日志里');
+    }
+  }
+
+  /**
+   * 恢复 path（真实路径）之前，现在的内容没有地方存：此刻不在记着的一轮里，或在临时目录下。restore 是没有恢复时回给模型的话，none 是这个
+   * 文件没有旧版本时的原因，与它无关的没有。存得下的交回 undefined
+   */
+  unsavable(path: string): { restore: string; none?: string } | undefined {
+    const turn = scope.getStore();
+    if (!turn) {
+      const none = '这个会话不留备份';
+      const where = '请对方到网页或私聊里说，或让 owner 在设置里打开「记检查点的会话」';
+      return { restore: notRestored(`${none}，恢复前的内容存不下。${where}`), none: `${none}（群聊默认不留）` };
+    }
+    if (turn.phase !== 'open') {
+      return {
+        restore: notRestored('这一轮的备份已经收尾（这一轮结束了，或检查点途中停用、重载过），恢复前的内容存不下'),
+      };
+    }
+    const none = '临时目录下的文件不留备份';
+    return isInside(this.cfg.tmpDir, path) ? { restore: notRestored(none), none } : undefined;
+  }
+
+  /** 恢复 path 之前：现在的内容有地方存的，交回正在记的这一轮；没有的抛错（{@link unsavable}） */
+  savable(path: string): ActiveTurn {
+    const unsavable = this.unsavable(path);
+    if (unsavable) throw new Error(unsavable.restore);
+    return scope.getStore()!;
+  }
+
+  /**
+   * 把 path 恢复成 version：在这一轮里经 credential 开的本机文件视图写一次，内容与权限位都照那一份。写之前现在的内容一定先存下。存不下的，
+   * 与 version 不是这个路径的旧版本的，抛错、什么都不写；内容与权限位本来就一样的也不写。交回真实路径、写了没有、现在的内容存成了哪一份
+   * （原来没有文件的没有），与它和最近一次记下的改动之后是不是不一样
+   */
+  async restore(
+    credential: ReachCredential,
+    path: string,
+    version: Backup,
+  ): Promise<{ path: string; written: boolean; before?: { version: string; size: number }; changed: boolean }> {
+    const { mode } = version.saved;
+    let target = path;
+    let same = false;
+    let changed = false;
+    let before: { version: string; size: number } | undefined;
+    // 直接交给视图，不靠它到服务表里找检查点：停用、重载时登记先撤，之后的写入没有谁来存。看过还没收尾就当即排进这一轮的记录，中间不等
+    // 别的：排进去了的，收尾时等它写完
+    const view = this.storage.local(credential, async (at, op, files, toPath) => {
+      const turn = this.savable(at);
+      const refuse = (why: string): never => {
+        throw new Error(notRestored(`现在的内容${why}`));
+      };
+      const keep = async (there: LocalItem) => {
+        const data = await this.load(files, there).catch(err => refuse(`读不出（${(err as Error).message}），存不下`));
+        if (typeof data === 'number') {
+          const limits = `${sizeText(data)}，上限 ${sizeText(this.cfg.maxFileSize)}`;
+          return refuse(`太大（${limits}），存不下。要恢复，先用 file_move 把现在这份挪开，再恢复`);
+        }
+        const blob = await this.store(turn, data).catch(err => refuse(`没存下（${(err as Error).message}）`));
+        before = { version: `${turn.manifest.turnId}/${blob}`, size: data.length };
+        return { blob };
+      };
+      return turn.ledger.record(files, at, op, toPath, keep, true);
+    });
+    // 轮到这次写时才比：同一批里先做的改动已经记下，不会当成人改的
+    const content = async (at: string) => {
+      target = at;
+      this.savable(at);
+      const known = lineage(await this.history(), at);
+      assertListed(known, version);
+      const data = await this.read(version);
+      const now = await look(view, at);
+      same = now?.mode === mode && now.size === data.length && data.equals((await view.readFile(at)) as Buffer);
+      if (same) throw new Error('现在就是这一份');
+      changed = await isChanged(view, at, now, known.after);
+      return data;
+    };
+    await view.writeFile(path, content, { mode }).catch(err => {
+      if (!same) throw err;
+    });
+    return { path: target, written: !same, before, changed };
   }
 
   // ──────────── 回滚 ────────────
@@ -846,10 +984,11 @@ export class CheckpointServiceImpl implements CheckpointService {
       .sort((a, b) => a.startedAt - b.startedAt);
     const record = afterRollbacks(manifest, earlier);
     await this.revertFiles(record, turnDir, credential, result, this.recordInto(undo));
-    const { items } = undo.ledger;
+    const { files, items } = undo.ledger;
     if (items.length === 0) return;
     const partial = result.errors.length + result.conflicts.length > told;
-    manifest.undo = { items, after: await this.settle(undo), rolledAt: Date.now(), ...(partial && { partial }) };
+    const { settledAt: rolledAt, after } = await this.settle(undo);
+    manifest.undo = { files, items, after, rolledAt, ...(partial && { partial }) };
     try {
       await this.writeManifest(manifest);
       this._emitChanged(manifest.sessionId);
@@ -887,7 +1026,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /** 收尾一份记录（{@link Ledger.settle}），记不下的告警 */
-  private settle({ ledger }: Recording): Promise<Recorded['after']> {
+  private settle({ ledger }: Recording): ReturnType<Ledger['settle']> {
     return ledger.settle((path, err) =>
       this.logger.warn(`checkpoint 记不下 ${path} 此刻的样子: ${(err as Error).message}`),
     );
@@ -1019,7 +1158,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         this.logger.warn(`GC 删除回合 ${dir.name} 失败: ${(err as Error).message}`);
       }
     };
-    const dirs = await this.turnDirs(sessionId);
+    const dirs = await this.turnDirs(sessionDir);
     // 在跑的与提交途中的回合还没有清单，不删。列出之后再看这两张表：列出时已有目录、此刻又不在表里的回合已经提交完，清单在就读得到
     const live = new Set(this.live().map(m => encodeSegment(m.turnId)));
     const committed: Array<{ dir: StorageEntry; startedAt: number }> = [];
@@ -1040,7 +1179,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     // Undo files contain removed chat text. Drop them when retention has removed
     // any checkpoint they depend on, rather than retaining private history forever.
     if (removedTurn) {
-      const remaining = new Set((await this.turnDirs(sessionId)).map(d => d.name));
+      const remaining = new Set((await this.turnDirs(sessionDir)).map(d => d.name));
       const entries = await this.storage.list(sessionDir).then(
         x => x.entries,
         () => [] as StorageEntry[],
@@ -1191,6 +1330,13 @@ export class CheckpointServiceImpl implements CheckpointService {
 type Stamped = Message & { timestamp: number };
 const isStamped = (message: Message): message is Stamped => typeof message.timestamp === 'number';
 const stampOf = ({ timestamp }: Stamped) => timestamp;
+
+/** 没有恢复时回给模型的话 */
+const notRestored = (why: string) => `没有恢复，文件没动：${why}`;
+
+/** 字节数写成给人看的 */
+const sizeText = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${+(bytes / 1024).toFixed(1)} KB` : `${+(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 /** 会话的检查点目录里，回滚到会话末尾的恢复记录 */
 const isRangeUndo = ({ name, isDirectory }: StorageEntry): boolean => !isDirectory && name.startsWith('range-undo-');
