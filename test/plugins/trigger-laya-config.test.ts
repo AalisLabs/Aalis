@@ -43,6 +43,13 @@ describe('trigger-laya 配置解析', () => {
     });
   });
 
+  it('别名与禁言关键词的全角逗号、顿号也算分隔', () => {
+    expect(readConfig({ triggerNames: '小艾，艾艾、阿艾', muteKeywords: '闭嘴， 安静、停,别说' })).toMatchObject({
+      triggerNames: ['小艾', '艾艾', '阿艾'],
+      muteKeywords: ['闭嘴', '安静', '停', '别说'],
+    });
+  });
+
   it.each([0, -3, 2.5])('历史行数 %j 不是正整数时用默认的 80 行，写一条告警', historyRows => {
     const warnings: string[] = [];
     expect(

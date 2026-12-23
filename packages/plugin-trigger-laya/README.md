@@ -111,8 +111,8 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 | `threshold` | number | 留空 | 开口阈值，`logit ≥ 阈值` 即开口，可按会话设；没设用侧车返回的模型阈值（随模型版本给出） |
 | `triggerOnAt` | boolean | `true` | @ 自己算点名 |
 | `triggerOnPoke` | boolean | `true` | 戳一戳算点名 |
-| `triggerNames` | string | `''` | 点名别名（逗号或换行分隔），在用的人设按本会话取的名字与昵称自动合并；同一份名字表作为 `selfNames` 发给侧车 |
-| `muteKeywords` | string | `''` | 禁言关键词（逗号或换行分隔） |
+| `triggerNames` | string | `''` | 点名别名（逗号、顿号或换行分隔），在用的人设按本会话取的名字与昵称自动合并；同一份名字表作为 `selfNames` 发给侧车 |
+| `muteKeywords` | string | `''` | 禁言关键词（逗号、顿号或换行分隔） |
 | `muteTimeSeconds` | number | `60` | 禁言关键词命中时长（秒），不小于 1 |
 | `endpoint` | string | `'http://127.0.0.1:17878'` | 侧车 HTTP 地址；声明 `format: 'base-url'`，不是 http 或 https 的完整地址、带查询串或片段（`?` 或 `#` 之后的部分：插件在它后面拼路径）或带用户名或密码时由配置校验报错，激活时拒绝，不连接侧车 |
 | `externalSidecar` | boolean | `false` | 侧车由外部启动（系统服务或手动启动的）：打开后本插件不启动侧车进程，只按 `endpoint` 连接；关着时由本插件启动并托管侧车 |

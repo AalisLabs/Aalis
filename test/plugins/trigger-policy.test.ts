@@ -50,6 +50,15 @@ describe('trigger-policy 按会话的参数（全局层）', () => {
     expect(c.muteKeywords).toEqual(['闭嘴', '别说话']);
   });
 
+  it('别名与禁言关键词的全角逗号、顿号也算分隔', () => {
+    expect(
+      resolveTriggerPolicySettings({ triggerNames: '小艾，艾艾、阿艾', muteKeywords: '闭嘴， 安静、停,别说' }),
+    ).toMatchObject({
+      triggerNames: ['小艾', '艾艾', '阿艾'],
+      muteKeywords: ['闭嘴', '安静', '停', '别说'],
+    });
+  });
+
   it('生效范围默认只管多方房间；不认识的取值回退默认', () => {
     expect(resolveTriggerPolicySettings({}).audience).toBe('multiParty');
     expect(resolveTriggerPolicySettings({ audience: 'everyone' }).audience).toBe('multiParty');

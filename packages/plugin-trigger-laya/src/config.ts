@@ -84,7 +84,7 @@ type LayaConfig = Omit<ParsedConfig, 'triggerNames' | 'muteKeywords'> & {
 
 function splitNames(value: string): string[] {
   return value
-    .split(/[,\r\n]+/)
+    .split(/[,，、\r\n]+/)
     .map(s => s.trim())
     .filter(Boolean);
 }
