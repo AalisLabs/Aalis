@@ -1266,8 +1266,8 @@ describe('出错', () => {
     }
   });
 
-  it('流里报服务端出错或一时不可用（response.failed）：可以重发', async () => {
-    for (const code of ['server_error', 'subscription_sharing_usage_unavailable']) {
+  it('流里报服务端出错、一时不可用或限速（response.failed）：可以重发', async () => {
+    for (const code of ['server_error', 'subscription_sharing_usage_unavailable', 'rate_limit_exceeded']) {
       const { app, handles, state } = await start({ credentials: signedIn() });
       restore.push(skipRetryWaits(app));
       let calls = 0;

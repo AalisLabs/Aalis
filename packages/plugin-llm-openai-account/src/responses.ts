@@ -43,8 +43,12 @@ const NAME_LIMIT = 64;
 const USAGE_LIMIT = 'subscription_sharing_usage_limit_exceeded';
 /** ChatGPT 设置里查看与管理订阅用量的一页：额度用完的报错与账号页的链接都指向它 */
 export const USAGE_PAGE = 'https://chatgpt.com/settings/usage';
-/** 这两种是服务端一时不可用，可以重发：应答是 503，按状态码就认得出；回复途中报在流里时按它认 */
-const TRANSIENT_CODES = new Set(['subscription_sharing_usage_unavailable', 'subscription_sharing_user_unavailable']);
+/** 流里报的这几种可以重发：前两种是服务端一时不可用，后一种是限速。应答不是 2xx 时按状态码（503、429）认 */
+const TRANSIENT_CODES = new Set([
+  'subscription_sharing_usage_unavailable',
+  'subscription_sharing_user_unavailable',
+  'rate_limit_exceeded',
+]);
 
 const { bodyExcerpt } = responseErrors(truncateChars);
 
