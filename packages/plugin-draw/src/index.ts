@@ -367,6 +367,10 @@ function registerDraw(caps: Caps): void {
         const warnings = clipWarnings(height, r.clippedFrom);
         if (r.animationCount === 0)
           warnings.push('未检测到任何声明式动画——产物是静态画面的重复帧。动画请用 SMIL 或 CSS @keyframes。');
+        if (r.truncatedFrom)
+          warnings.push(
+            `动画长 ${r.truncatedFrom / 1000} 秒，超过上限（${cfg.animMaxDurationSec} 秒、${cfg.animMaxFrames} 帧），只录了前 ${r.durationMs / 1000} 秒。请缩短动画，帧数超了的也可以降低 fps。`,
+          );
         if (durationMs === undefined && r.inexactCount > 0)
           warnings.push(
             `有 ${r.inexactCount} 个 SMIL 动画写了 end 或几个开始时刻，自动时长没算上这些，录下的 ${r.durationMs / 1000} 秒可能短了或长了。要录全请给 duration_seconds。`,

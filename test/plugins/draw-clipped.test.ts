@@ -13,6 +13,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 画出来的与标记里写的对不上时，绘图工具的结果在 warnings 里写明：
 // - 内容高过上限、被裁掉一截时，两个工具都写明裁到多高、原来多高；
+// - 动图被时长或帧数的上限截短时，写明原来多长、录了多长；
 // - 动图没给时长、又有自动时长没算上的动画时，写明有几个、要录全就给时长。
 // 都没有的不带 warnings。离线渲染与 ffmpeg 是替身，裁没裁、有几个没算上由离线渲染交回，它自己怎么裁、怎么数见
 // test/utils/offline-render-clip.test.ts 与 chromium-animation.test.ts。
@@ -22,6 +23,7 @@ const fake = vi.hoisted(() => ({
   png: new Uint8Array(0),
   clippedFrom: undefined as number | undefined,
   inexactCount: 0,
+  truncatedFrom: undefined as number | undefined,
 }));
 vi.mock(import('../../packages/util-chromium/src/index.js'), async importOriginal => ({
   ...(await importOriginal()),
@@ -32,6 +34,7 @@ vi.mock(import('../../packages/util-chromium/src/index.js'), async importOrigina
       durationMs,
       animationCount: 1,
       inexactCount: fake.inexactCount,
+      truncatedFrom: fake.truncatedFrom,
       clippedFrom: fake.clippedFrom,
     });
     dispose = async () => {};
@@ -89,4 +92,16 @@ it('draw_animation：没给时长、又有自动时长没算上的动画时写�
   const given = await draw({ duration_seconds: 4 });
   expect(given).toMatchObject({ duration_seconds: 4 });
   expect(given).not.toHaveProperty('warnings');
+  fake.inexactCount = 0;
+});
+
+it('draw_animation：被上限截短的写明原来多长、录了多长、上限是多少，给没给时长都写', async () => {
+  const draw = await setup('draw_animation');
+  fake.png = sizedPng(800, 100);
+  fake.truncatedFrom = 12_000;
+  const short = [expect.stringMatching(/12 秒.*8 秒、160 帧.*前 1 秒/)];
+  expect((await draw()).warnings).toEqual(short);
+  expect((await draw({ duration_seconds: 1 })).warnings).toEqual(short);
+  fake.truncatedFrom = undefined;
+  expect(await draw()).not.toHaveProperty('warnings');
 });

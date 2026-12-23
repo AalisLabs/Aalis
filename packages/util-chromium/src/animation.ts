@@ -22,6 +22,8 @@ export interface FramesResult {
   frames: Uint8Array[];
   /** 实际覆盖的时长（帧数受 maxFrames 收口时按帧数反推） */
   durationMs: number;
+  /** 被 maxDurationMs 或 maxFrames 截短时，截短之前的时长（调用方指定的，或探测到的）；没截短的不给 */
+  truncatedFrom?: number;
   /** 探测到的动画数（SMIL 元素与 CSS/WAAPI 动画之和）；0 表示文档是静态的 */
   animationCount: number;
   /** 其中写了 end 或列了几个开始时刻的 SMIL 动画数：探测时长时没算上这两样，它们演完的时间可能与探测的不同 */
@@ -111,10 +113,10 @@ export function seekScript(t: number): string {
 export function planFrames(
   probe: Pick<Probe, 'durationMs' | 'settledMs'>,
   anim: AnimationOptions,
-): { frameCount: number; durationMs: number } {
+): { frameCount: number; durationMs: number; truncatedFrom?: number } {
   if (!(anim.fps > 0)) throw new TypeError(`fps 必须大于 0：${anim.fps}`);
-  let durationMs = anim.durationMs ?? (probe.durationMs || (anim.defaultDurationMs ?? 0));
-  durationMs = Math.min(durationMs, anim.maxDurationMs);
+  const wanted = anim.durationMs ?? (probe.durationMs || (anim.defaultDurationMs ?? 0));
+  let durationMs = Math.min(wanted, anim.maxDurationMs);
   const settled = probe.settledMs.reduce((last, at) => (at <= durationMs ? Math.max(last, at) : last), 0);
   const ending = Math.ceil((settled * anim.fps) / 1000) + 1;
   let frameCount = Math.max(2, Math.round((durationMs / 1000) * anim.fps), ending);
@@ -122,5 +124,7 @@ export function planFrames(
     frameCount = anim.maxFrames;
     durationMs = Math.round((frameCount / anim.fps) * 1000);
   }
-  return { frameCount, durationMs };
+  // 照缺省时长录的没有动画，不算截短
+  const cut = durationMs < (anim.durationMs ?? probe.durationMs);
+  return { frameCount, durationMs, truncatedFrom: cut ? wanted : undefined };
 }

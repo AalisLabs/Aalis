@@ -170,6 +170,16 @@ describe('录几帧，每秒 15 帧', () => {
 
   it('帧数受上限收口时按帧数算时长', () => {
     expect(frames([css(2000)], undefined, { maxFrames: 30 })).toEqual({ frameCount: 30, durationMs: 2000 });
-    expect(frames([css(4000)], undefined, { maxFrames: 30 })).toEqual({ frameCount: 30, durationMs: 2000 });
+    expect(frames([css(4000)], undefined, { maxFrames: 30 })).toMatchObject({ frameCount: 30, durationMs: 2000 });
+  });
+
+  it.each<[string, object[], number | undefined, object, number | undefined]>([
+    ['声明的超过时长上限', [css(8001)], undefined, {}, 8001],
+    ['给的超过时长上限', [css(1000)], 12_000, {}, 12_000],
+    ['超过帧数上限', [css(4000)], undefined, { maxFrames: 30 }, 4000],
+    ['正好到两个上限的不算', [css(8000, infinite)], undefined, { maxFrames: 120 }, undefined],
+    ['没有动画、照缺省时长录的不算', [], undefined, { defaultDurationMs: 9000 }, undefined],
+  ])('被上限截短的带上原来的时长：%s', (_label, animations, durationMs, limits, truncatedFrom) => {
+    expect(frames(animations, durationMs, limits).truncatedFrom).toBe(truncatedFrom);
   });
 });

@@ -76,9 +76,11 @@ describe('离线渲染的截图范围', () => {
     expect(fake.clips).toEqual(Array.from({ length: 3 }, () => ({ x: 0, y: 0, ...size })));
   });
 
-  it('动画的个数、时长与没算上的个数照探测到的交回', async () => {
+  it('动画的个数、时长与没算上的个数照探测到的交回，被上限截短的带上原来的时长', async () => {
     const { renderer, req } = request({ kind: 'viewport' }, undefined);
     const { frames: _, ...drawn } = await renderer.renderFrames(req, { fps: 4, maxFrames: 9, maxDurationMs: 1000 });
     expect(drawn).toEqual({ animationCount: 3, durationMs: 500, inexactCount: 2 });
+    const cut = await renderer.renderFrames(req, { fps: 4, maxFrames: 9, maxDurationMs: 400 });
+    expect(cut).toMatchObject({ durationMs: 400, truncatedFrom: 500 });
   });
 });
