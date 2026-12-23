@@ -43,6 +43,9 @@
 - @aalis/plugin-tool-browser：`browser_get_links` 没把链接列全时，结果带 `total` 写明一共有几个；链接文字超过 100 字被截断的写明已截断。原先都不提，默认只列前 50 个，模型会当成全部。
 - @aalis/plugin-tool-browser：`browser_get_links` 给的 SVG 链接，相对地址按网页的地址补全，可以直接交给 `browser_navigate`。原先是属性里的原文（如 `/old`），拿去打开报「URL 格式不合法」。
 - @aalis/plugin-tool-browser：`browser_screenshot` 整页与按元素的截图最多 1600 万像素（视口宽 1280 时高 12500 像素），超过的只截上面一截，结果的 `warnings` 写明原来多大、截到哪。原先没有上限，很长的网页会截出一张极大的图。
+- @aalis/api-network：加 `readCapped(response, maxBytes)`，边读边计地读完应答的正文，超过上限就断开、交回 `undefined`，没有正文时是零字节。取图片给服务商、收发附件、语音识别、文件读取、识图、Office 插图与 `http_request`、`http_download` 的下载都改用它。
+- @aalis/api-llm、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-tool-system：下载超过上限或对方回错误状态时，断开正文失败（对方的流已经坏了）的，照样报超限或状态码。原先报的是断开时的那句错，看不出是文件太大还是取不到。
+- @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp：下载语音时对方回错误状态的，断开不再读。原先不断开，对方一直发时连接占到 15 秒的时限。
 - @aalis/plugin-webui-client：正在输出的跨行公式只画写完的几行，写完一行多画一行，后面几行里的环境（如第二个矩阵）、花括号与 `\left` 写到收尾再一起画；头一行没写完时照原文显示。原先每来几个字就重画，LaTeX 写到一半排不出来，一块公式在画好的样子与源码之间来回换好几次；「人均 $$ 左右」后面一行的公式或行内代码写到一半时，中间的正文也不再闪成公式。
 - @aalis/plugin-webui-client：一段 Markdown 渲染出错时，这一段照原文显示，别处照常。原先整个网页变空白，如她的回复里有嵌套两千层左右的列表时；它留在历史里，这个会话每次打开都是空白。
 - @aalis/plugin-webui-client：正在输出的表格，分隔行的列数对不上表头时，显示成表格之后不再退回带竖线的文字又变回来：分隔行比表头少的，写完放不进分隔行的一行才显示成表格，原先分隔行写了一格就显示，第一行写得短就退回文字；修好的一张后面不空行接着更宽的一张时，前一张不再在更宽的那一行写完时退回。

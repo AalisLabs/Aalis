@@ -7,7 +7,8 @@
 // 按本插件实例的出口连出去。
 // ============================================================
 
-import { Buffer } from 'node:buffer';
+import type { Buffer } from 'node:buffer';
+import { readCapped } from '@aalis/api-network';
 import { getMediaRuntime } from './runtime.js';
 
 /** 单次下载上限，避免 LLM 触发把巨型文件灌进显存；也是直通给主模型的每张图的上限。 */
@@ -16,7 +17,11 @@ export const DOWNLOAD_LIMIT = `${DEFAULT_MAX_BYTES / 1024 / 1024} MiB`;
 /** 上游连接 + 完整下载总超时。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-export class DownloadTooLarge extends Error {}
+export class DownloadTooLarge extends Error {
+  constructor() {
+    super(`资源过大，超过网址下载上限 ${DOWNLOAD_LIMIT}`);
+  }
+}
 
 /**
  * 按出口策略取网址、带体积上限和超时的 HTTP(S) 下载。
@@ -25,12 +30,6 @@ export class DownloadTooLarge extends Error {}
 export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promise<Buffer> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), DEFAULT_TIMEOUT_MS);
-  function checkSize(bytes: number) {
-    if (bytes > DEFAULT_MAX_BYTES) {
-      ac.abort();
-      throw new DownloadTooLarge(`资源过大，超过网址下载上限 ${DOWNLOAD_LIMIT}`);
-    }
-  }
   try {
     // fetchUntrusted 内含协议/host/逐跳重定向校验（SSRF），杜绝 30x 跳内网。
     const res = await getMediaRuntime().network.fetchUntrusted(url, {
@@ -45,20 +44,14 @@ export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promis
       throw new Error(`上游返回 ${res.status}`);
     }
     const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared)) checkSize(declared);
-    if (!res.body) throw new Error('上游无响应体');
-
-    const reader = res.body.getReader();
-    const chunks: Buffer[] = [];
-    let received = 0;
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      received += value.byteLength;
-      checkSize(received);
-      chunks.push(Buffer.from(value));
+    if (Number.isFinite(declared) && declared > DEFAULT_MAX_BYTES) {
+      ac.abort();
+      throw new DownloadTooLarge();
     }
-    return Buffer.concat(chunks);
+    if (!res.body) throw new Error('上游无响应体');
+    const bytes = await readCapped(res, DEFAULT_MAX_BYTES);
+    if (!bytes) throw new DownloadTooLarge();
+    return bytes;
   } finally {
     clearTimeout(timer);
   }

@@ -146,7 +146,7 @@ export async function downloadForInline(
   // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
   const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
   if (!res.ok) {
-    await res.body?.cancel();
+    await res.body?.cancel().catch(() => {});
     throw new Error(`download failed (${res.status}): ${data}`);
   }
   // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。

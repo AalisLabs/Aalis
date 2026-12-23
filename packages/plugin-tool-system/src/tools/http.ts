@@ -6,7 +6,7 @@
  * - http_download: 下载文件存到本机（经触及判定）
  */
 
-import type { FetchUntrustedError, Network } from '@aalis/api-network';
+import { type FetchUntrustedError, type Network, readCapped } from '@aalis/api-network';
 import { localCall } from '@aalis/api-storage';
 import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
 import { isTextError } from '@aalis/schema-i18n';
@@ -18,25 +18,6 @@ interface HttpConfig extends LocalDeps {
   maxResponseSize: number;
   /** 两个工具取的网址来自模型或用户：经网络服务当不可信网址取 */
   network: Pick<Network, 'fetchUntrusted'>;
-}
-
-/** 流式读取响应体，累计超过 maxBytes 立即中止并抛错——防无 Content-Length 时全量缓冲耗尽内存。 */
-async function readBodyCapped(response: Response, maxBytes: number): Promise<Buffer> {
-  if (!response.body) return Buffer.from(await response.arrayBuffer());
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error(`响应体过大，超过限制 ${maxBytes} 字节`);
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
 }
 
 /** 这种编码的严格解码器（解不开就抛错）；TextDecoder 不认的编码名为 undefined */
@@ -175,7 +156,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
 
         // 检查响应大小：超限的不读，取消响应体，不占着连接。没有正文的（HEAD 与 304 的应答）报的是对应 GET 的长度，不算超限
         if (response.body && contentLength > config.maxResponseSize) {
-          await response.body.cancel();
+          await response.body.cancel().catch(() => {});
           return JSON.stringify({
             status: response.status,
             error: `响应体过大 (${contentLength} 字节)，超过限制 ${config.maxResponseSize} 字节${executed}`,
@@ -184,7 +165,8 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         }
 
         // 流式读取并设上限：无 Content-Length 时也不会全量缓冲耗尽内存
-        const bodyBuf = await readBodyCapped(response, config.maxResponseSize);
+        const bodyBuf = await readCapped(response, config.maxResponseSize);
+        if (!bodyBuf) throw new Error(`响应体过大，超过限制 ${config.maxResponseSize} 字节`);
         // 是不是文本按内容判（服务端声明的类型是标签）：按声明的编码解不开的（二进制，或编码与声明的不符）只返回元信息；
         // 声明是 JSON 的美化
         const { text, encoding } = decodeBody(bodyBuf, contentType);
@@ -261,7 +243,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
 
         // 不下的响应体一律取消，不占着连接
         if (!response.ok) {
-          await response.body?.cancel();
+          await response.body?.cancel().catch(() => {});
           return JSON.stringify({
             error: `下载失败：HTTP ${response.status} ${response.statusText}`,
           });
@@ -269,14 +251,15 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
 
         const contentLength = Number(response.headers.get('content-length') || 0);
         if (contentLength > config.maxResponseSize) {
-          await response.body?.cancel();
+          await response.body?.cancel().catch(() => {});
           return JSON.stringify({
             error: `下载内容过大 (${contentLength} 字节)，超过限制 ${config.maxResponseSize} 字节`,
           });
         }
 
-        // 流式读取并设上限：无 Content-Length 时也不会全量缓冲耗尽内存（超限即中止抛错）
-        const buffer = await readBodyCapped(response, config.maxResponseSize);
+        // 流式读取并设上限：无 Content-Length 时也不会全量缓冲耗尽内存
+        const buffer = await readCapped(response, config.maxResponseSize);
+        if (!buffer) throw new Error(`响应体过大，超过限制 ${config.maxResponseSize} 字节`);
 
         return JSON.stringify({
           path: await files.writeFile(path, buffer),

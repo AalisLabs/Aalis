@@ -4,6 +4,7 @@
 // 任何需要调用或实现 LLM 服务的插件都应从本包导入相关类型。
 
 import type { Events } from '@aalis/api-events';
+import { readCapped } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { ProviderEntry, ServiceSelection } from '@aalis/core';
 import { defineService } from '@aalis/core';
@@ -570,37 +571,18 @@ export async function fetchImageAsDataUrl(
     signal: AbortSignal.any([AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS), signal]),
   });
   if (!res.ok) {
-    await res.body?.cancel();
+    await res.body?.cancel().catch(() => {});
     throw new TextError(t('imageStatus', { status: res.status }));
   }
-  const chunks = await readCapped(res);
-  if (!chunks) throw new TextError(t('imageTooLarge', { max: IMAGE_MAX_BYTES }));
-  const bytes = Buffer.concat(chunks);
+  if (Number(res.headers.get('content-length')) > IMAGE_MAX_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new TextError(t('imageTooLarge', { max: IMAGE_MAX_BYTES }));
+  }
+  const bytes = await readCapped(res, IMAGE_MAX_BYTES);
+  if (!bytes) throw new TextError(t('imageTooLarge', { max: IMAGE_MAX_BYTES }));
   if (!bytes.length) throw new TextError(t('imageEmpty'));
   const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
   return `data:${type.startsWith('image/') ? type : 'image/png'};base64,${bytes.toString('base64')}`;
-}
-
-/** 边读边计地读完应答正文，超过 IMAGE_MAX_BYTES 时断开、交回 undefined；Content-Length 先报超限的不读 */
-async function readCapped(res: Response): Promise<Uint8Array[] | undefined> {
-  if (Number(res.headers.get('content-length')) > IMAGE_MAX_BYTES) {
-    await res.body?.cancel();
-    return undefined;
-  }
-  if (!res.body) return [];
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return chunks;
-    received += value.byteLength;
-    if (received > IMAGE_MAX_BYTES) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(value);
-  }
 }
 
 // ----- 深度思考的档位 -----

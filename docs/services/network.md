@@ -61,6 +61,8 @@ type NetworkProvider = {
 
 `fetchUntrusted` 的 `init` 正文要可重放（字符串、`ArrayBuffer`、视图、`Blob`、`URLSearchParams`、`FormData`）：307、308 跟随时原样重发。
 
+两道 fetch 都不限正文的体积，下载方用契约包导出的 `readCapped(response, maxBytes)` 读：边读边计，读完交回字节（`Buffer`），没有正文时是零字节；超过上限就断开，交回 `undefined`，断开失败（对方的流已经坏了）也一样；读的途中出错的原样抛出。它不看 `Content-Length` 与状态码：先报超限的不读、错误状态怎么报由下载方定，不读的正文要取消（`response.body?.cancel()`），不让它占着连接。
+
 ### 2.3 `fetchUntrusted` 的判定次序
 
 每一跳都按这个次序判，有一步不过就抛错（报错写明哪一步、哪个主机与地址），不连：
@@ -150,11 +152,12 @@ export default definePlugin({
 ## 5. 标准消费方式
 
 ```ts
-import { network } from '@aalis/api-network';
+import { network, readCapped } from '@aalis/api-network';
 
 // uses: { network }
 const res = await network.use.fetchFixed(`${baseUrl}/models`, { signal });
 const page = await network.use.fetchUntrusted(urlFromModel, { signal });
+const bytes = await readCapped(page, 20 * 1024 * 1024); // 超过上限时是 undefined
 const socket = new WebSocket(url, { agent: network.use.agentFor(url) }); // 认 http.Agent 的 WebSocket 客户端库
 const env = network.use.childEnv(process.env);
 const proxy = await network.use.publicProxy(); // 交给浏览器的代理参数、沙箱里命令的 HTTP_PROXY

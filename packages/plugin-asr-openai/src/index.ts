@@ -7,7 +7,7 @@
 
 import { Buffer } from 'node:buffer';
 import { type ASRService, asr, type TranscribeInput, type TranscribeResult } from '@aalis/api-asr';
-import { type Network, network } from '@aalis/api-network';
+import { type Network, network, readCapped } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService, storage as storageService } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
@@ -71,20 +71,9 @@ async function downloadAudio(network: Network, url: string, signal: AbortSignal)
     throw new Error(`音频过大 (${declared} > ${DOWNLOAD_MAX_BYTES})`);
   }
   if (!resp.body) throw new Error('下载失败：上游无响应体');
-  const reader = resp.body.getReader();
-  const chunks: Buffer[] = [];
-  let received = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    received += value.byteLength;
-    if (received > DOWNLOAD_MAX_BYTES) {
-      await reader.cancel().catch(() => {});
-      throw new Error(`音频过大 (流式累计 > ${DOWNLOAD_MAX_BYTES})`);
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
+  const bytes = await readCapped(resp, DOWNLOAD_MAX_BYTES);
+  if (!bytes) throw new Error(`音频过大 (流式累计 > ${DOWNLOAD_MAX_BYTES})`);
+  return bytes;
 }
 
 /** 附件的字节：base64 data URL、file:// 与本机绝对路径、网址、存储地址四种来源；网址的下载随 signal 停下 */

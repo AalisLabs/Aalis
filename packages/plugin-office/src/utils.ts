@@ -1,4 +1,4 @@
-import type { Network } from '@aalis/api-network';
+import { type Network, readCapped } from '@aalis/api-network';
 import type { ReachCredential, ReachService } from '@aalis/api-reach';
 import { type BoundStorage, isWebUrl, localCall, readLocalFileWithin } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
@@ -125,20 +125,9 @@ async function downloadImage(
     throw new Error(`图片过大 (${declared} > ${DOWNLOAD_MAX_BYTES})：${source}`);
   }
   if (!resp.body) throw new Error(`图片下载失败：上游无响应体 ${source}`);
-  const reader = resp.body.getReader();
-  const chunks: Buffer[] = [];
-  let received = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    received += value.byteLength;
-    if (received > DOWNLOAD_MAX_BYTES) {
-      await reader.cancel().catch(() => {});
-      throw new Error(`图片过大 (流式累计 > ${DOWNLOAD_MAX_BYTES})：${source}`);
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
+  const bytes = await readCapped(resp, DOWNLOAD_MAX_BYTES);
+  if (!bytes) throw new Error(`图片过大 (流式累计 > ${DOWNLOAD_MAX_BYTES})：${source}`);
+  return bytes;
 }
 
 /** 本机图片与 plugin-image-sender 发本机文件同口径：最多读 100 MiB，超了读到上限就停 */

@@ -16,7 +16,7 @@
 
 import { Buffer } from 'node:buffer';
 import { type AttachmentInput, inlineBase64 } from '@aalis/api-media';
-import type { Network } from '@aalis/api-network';
+import { type Network, readCapped } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
@@ -34,31 +34,17 @@ export const warnNotStored =
   (reason: TextRef): void =>
     logger.warn(`OneBot 收到的${ATTACHMENT_LABELS[kind]}没有存下: ${toSource(reason)}`);
 
-/**
- * 流式读取成功响应的响应体并限额：Content-Length 头超限即拒；流式累计超 maxBytes 即 abort 返回 null。
- * 避免无 Content-Length 时全量缓冲耗尽内存（体积上限留在下载消费方，网络服务只判目标）。
- */
+/** 读成功响应的正文并限额：Content-Length 先报超过 maxBytes 的不读，没报的边读边计；超限时断开，返回 null */
 export async function readBodyCapped(res: Response, maxBytes: number): Promise<Buffer<ArrayBuffer> | null> {
   const len = Number(res.headers.get('content-length'));
   if (len > maxBytes) {
-    await res.body?.getReader().cancel();
+    await res.body
+      ?.getReader()
+      .cancel()
+      .catch(() => {});
     return null;
   }
-  if (!res.body) return Buffer.alloc(0);
-  const reader = res.body.getReader();
-  const chunks: Buffer[] = [];
-  let received = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    received += value.byteLength;
-    if (received > maxBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
+  return (await readCapped(res, maxBytes)) ?? null;
 }
 
 /** 从 URL / data: URI / file:// / storage URI 取到 Buffer。量得出超过 maxBytes 的不读，返回 null；取不到时抛错。 */
@@ -91,7 +77,7 @@ async function loadAttachmentBuffer(
       signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
     });
     if (!res.ok) {
-      await res.body?.cancel();
+      await res.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
     }
     return await readBodyCapped(res, maxBytes);

@@ -15,7 +15,7 @@ import {
   sessionAttachmentsUri,
 } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
-import { network } from '@aalis/api-network';
+import { network, readCapped } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl, readLocalFileWithin, storage } from '@aalis/api-storage';
@@ -350,29 +350,16 @@ async function run(caps: Caps): Promise<void> {
     const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
     const response = await caps.network.use.fetchUntrusted(url, { signal: AbortSignal.any([timeout, signal]) });
     if (!response.ok) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => {});
       throw new Error(`下载失败：HTTP ${response.status}`);
     }
     const declared = Number(response.headers.get('content-length'));
     if (declared > maxFileSize) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => {});
       return { tooLarge: declared };
     }
-    if (!response.body) return { bytes: Buffer.alloc(0) };
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      received += value.byteLength;
-      if (received > maxFileSize) {
-        await reader.cancel();
-        return { tooLarge: undefined };
-      }
-      chunks.push(value);
-    }
-    return { bytes: Buffer.concat(chunks) };
+    const bytes = await readCapped(response, maxFileSize);
+    return bytes ? { bytes } : { tooLarge: undefined };
   }
 
   // ===== 文本提取 =====

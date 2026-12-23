@@ -9,7 +9,7 @@
  * 连接器，不读环境变量里的代理设置。实例的出口没有定义时，它的出站连接一律拒绝。
  */
 
-import type { Buffer } from 'node:buffer';
+import { Buffer } from 'node:buffer';
 import type { Agent, IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { defineService } from '@aalis/core';
@@ -95,3 +95,25 @@ export const network = defineService<NetworkProvider, Network>('network', port =
   publicProxy: () => port.provider.publicProxy(port.id),
   serve: (options, handlers) => port.provider.serve(port.id, options, handlers),
 }));
+
+/**
+ * 边读边计地读完应答的正文，交回字节，没有正文时是零字节；超过 maxBytes 就断开，交回 undefined。两道 fetch 都不限正文的体积，
+ * 下载方用它限。断开失败（对方的流已经坏了）不抛，照样交回 undefined：超限的结论不因此改变。读的途中出错的原样抛出。
+ * 不看 Content-Length，也不看状态码
+ */
+export async function readCapped(response: Response, maxBytes: number): Promise<Buffer<ArrayBuffer> | undefined> {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+}
