@@ -1,4 +1,4 @@
-import { oneBotMessageId, parseCqParams } from '@aalis/api-platform';
+import { flashCardText, oneBotMessageId, parseCqParams } from '@aalis/api-platform';
 import {
   AT_MARKUP,
   escapeMarkup,
@@ -269,6 +269,8 @@ export function segmentsToText(
           const kind = seg.type === 'record' || seg.type === 'voice' ? 'audio' : seg.type;
           return media?.(seg) ?? `[${ATTACHMENT_LABELS[kind]}]`;
         }
+        case 'flash_file':
+          return flashCardText(seg.data);
         case 'share':
           return `[分享: ${escapeMarkup(labelName(String(seg.data.title ?? '')))}]`;
         case 'json':

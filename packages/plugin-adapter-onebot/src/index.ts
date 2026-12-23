@@ -29,6 +29,7 @@ import {
   platform,
   type SessionTypeDecl,
   segmentSource,
+  sizeText,
 } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
 import {
@@ -78,6 +79,7 @@ import {
   materializeAttachments,
   type StreamUpload,
 } from './attachments.js';
+import { FLASH_ACTIONS, type FlashCall, flashIn, flashUrl, listFlash } from './flash.js';
 import { normalizeForwardNodes } from './forward.js';
 import {
   createConcurrencyLimited,
@@ -342,8 +344,10 @@ interface ConnectionState {
   selfNickname?: string;
   /** 自己的频道成员 id（v11 的频道扩展，经 get_guild_service_profile 取）：频道消息里的提及按它认 */
   selfTinyId?: string;
-  /** 这条连接上换过几次号（见 takeAccount）：换号之前发出的请求回来时按它认出过时 */
+  /** 这条连接断开与换号（见 takeAccount）各加一：在那之前发出的请求回来时按它认出过时 */
   accountEpoch: number;
+  /** 最近一次换号之后的 accountEpoch，没换过是 0：过时的是因为换了号还是断开过，按它说（见 leftReason） */
+  switchedAt: number;
   protocol?: OneBotProtocol;
   /** 协议设成自动、探测没得出结果时发的提示，探出之后撤回 */
   protocolNotice?: NoticeHandle;
@@ -358,7 +362,7 @@ interface ConnectionState {
       resolve: (data: unknown) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
-      /** 查资料的请求发出时这条连接换过几次号：停用时不等回执，回执到时换过号的不收（见 sendAction） */
+      /** 查资料的请求发起时的 accountEpoch：停用时不等回执，回执到时换过号的不收（见 sendAction） */
       epoch?: number;
     }
   >;
@@ -389,7 +393,7 @@ interface ConnectionState {
   backfilling?: Promise<void>;
 }
 
-/** 收件时（或补存档开始时）的连接与它换过几次号：交之前的查询按它发，之后换了号的不再经这条连接（见 sendAction） */
+/** 收件时（或补存档开始时）的连接与它那时的 accountEpoch：交之前的查询按它发，之后断开过或换了号的不再发（见 sendAction） */
 interface ReceivedOn {
   state: ConnectionState;
   epoch: number;
@@ -543,6 +547,7 @@ const CHANNEL_PROFILE = 'get_guild_service_profile';
 
 // ===== 重连配置 =====
 const RECONNECT_INTERVAL = 5000;
+/** 等回执的时限：要长于实现端自己等的，按链接列闪传的文件它最多等 20 秒 */
 const ACTION_TIMEOUT = 30000;
 const HEARTBEAT_INTERVAL = 30000;
 const HEARTBEAT_TIMEOUT = 10000;
@@ -551,6 +556,11 @@ const CONNECT_TIMEOUT = 15000;
 const REJECTED_BODY_LIMIT = 4096;
 /** 私聊「正在输入」的重发间隔：实现端显示一次只亮约 2 秒 */
 const TYPING_INTERVAL = 1000;
+
+/** 收到闪传时正文里至多列几个文件：实现端一页 18 个，列满一页就不再翻，交出这条消息只多等一次应答 */
+const FLASH_LISTED = 18;
+/** 收到闪传时为列里面的文件最多等多久：这条消息与同一会话后到的都等着它。取回时不受它管，照 ACTION_TIMEOUT 等 */
+const FLASH_LIST_WAIT = 10_000;
 
 // ===== 补存档 =====
 /** 每次向实现端要的历史条数 */
@@ -613,11 +623,15 @@ function expiring<V>(ttl: number) {
   };
 }
 
+/** epoch 过时的原因：在它之后换过号，还是只断开过 */
+const leftReason = (state: ConnectionState, epoch: number) =>
+  t(state.switchedAt > epoch ? 'accountSwitched' : 'connectionDropped');
+
 /** 账号即使换走又换回，原调用也不能再使用这条连接。 */
 function accountGuard(state: ConnectionState) {
   const epoch = state.accountEpoch;
   return () => {
-    if (state.accountEpoch !== epoch) throw new TextError(t('accountSwitched'));
+    if (state.accountEpoch !== epoch) throw new TextError(leftReason(state, epoch));
   };
 }
 
@@ -1352,6 +1366,14 @@ function runAdapter(caps: Caps): void {
         logger.use.debug(`引用消息中的合并转发展开失败: ${err}`);
       }
 
+      // 3. 闪传只写消息号，不去列里面的文件：列一次最多等 FLASH_LIST_WAIT，这条消息与同一会话后到的都得跟着等
+      if (flashIn(segments)) {
+        const why = FLASH_ACTIONS.some(action => on.state.unsupported.has(action))
+          ? `没有列出来：${toSource(t('flashUnsupported'))}`
+          : '没有列，要看时用 onebot_download_attachment 取';
+        content += `\n[闪传里的文件（msg=${messageId}）${why}]`;
+      }
+
       const nestedReplyId = replyIdOf(segments, version);
       if (nestedReplyId) {
         const nested = await fetchReplyMessage(on, version, event, nestedReplyId, sessionId, store, seen);
@@ -1426,9 +1448,9 @@ function runAdapter(caps: Caps): void {
   // ----- Action 发送 -----
 
   /**
-   * 向实现端发一个动作，等它的回执。给了 epoch（发起时这条连接换过几次号）的是查资料的请求（见 {@link ask}）：停用时不等回执、以
-   * 中止原因落定（停用之后再发的直接拒绝），排着的入站才能在关闭时交完；这条连接在发出之前或回执到之前换了号的，按换了号拒绝，
-   * 不用新账号查到的东西。发送类的不给：已经发出去的照旧等回执、超时或连接关闭
+   * 向实现端发一个动作，等它的回执。给了 epoch（发起时的 accountEpoch）的是查资料的请求（见 {@link ask}）：停用时不等回执、以
+   * 中止原因落定（停用之后再发的直接拒绝），排着的入站才能在关闭时交完；这条连接在发出之前断开过或换了号的、回执到之前换了号的
+   * 都拒绝，不用新账号查到的东西。发送类的不给：已经发出去的照旧等回执、超时或连接关闭
    */
   function sendAction(
     state: ConnectionState,
@@ -1442,7 +1464,7 @@ function runAdapter(caps: Caps): void {
         return;
       }
       if (epoch !== undefined && state.accountEpoch !== epoch) {
-        reject(new TextError(t('accountSwitched')));
+        reject(new TextError(leftReason(state, epoch)));
         return;
       }
       if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
@@ -1551,8 +1573,8 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 逐条发出，一条没发成就停，后面的不发：交回实现端给出的各条消息 id（按发送顺序，没给的不算）、已发出的各条发出的正文（见
-   * sentText，按发送顺序，条数即已发出的条数）与停下那一条的错误。不重试：没等到回执的那条实现端可能已经发出，重发会在群里出现两遍。连接不可用时在发第一条之前抛错；之后这条连接换了号
-   * 的，停在没发的那一条。replyTo 是被引用的平台消息 id，只加在第一条前。还在下载的媒体逐条等，空分条和只有引用的分条不计条数。
+   * sentText，按发送顺序，条数即已发出的条数）与停下那一条的错误。不重试：没等到回执的那条实现端可能已经发出，重发会在群里出现两遍。连接不可用时在发第一条之前抛错；之后这条连接断开过
+   * 或换了号的，停在没发的那一条。replyTo 是被引用的平台消息 id，只加在第一条前。还在下载的媒体逐条等，空分条和只有引用的分条不计条数。
    */
   async function sendPieces(
     sessionId: string,
@@ -1585,10 +1607,10 @@ function runAdapter(caps: Caps): void {
           await new Promise(r => setTimeout(r, delay));
         }
       }
-      // 等这一条（下载、分条延迟）期间这条连接换了号的，剩下的不经它发：实现端会按新号发出去
+      // 等这一条（下载、分条延迟）期间这条连接断开过或换了号的，剩下的不经它发：实现端登录的可能已是别的账号
       if (state.accountEpoch !== epoch) {
         const failure = new TextError(
-          t('connectionDownBecause', { selfId: address.selfId ?? '?', reason: t('accountSwitched') }),
+          t('connectionDownBecause', { selfId: address.selfId ?? '?', reason: leftReason(state, epoch) }),
         );
         return { messageIds, texts, failure };
       }
@@ -1704,12 +1726,15 @@ function runAdapter(caps: Caps): void {
     return data;
   }
 
-  /** 按需取回消息附件或群文件。换出地址后、写入前都检查中止，内联来源和迟到的下载结果也不能在停下后写入。 */
+  /**
+   * 按需取回消息附件、群文件或闪传里的文件。换出地址后、写入前都检查中止，内联来源和迟到的下载结果也不能在停下后写入。给了 size 的
+   * 下到的字节数要与它相同
+   */
   async function storeFetched(
     sessionId: string,
     kind: MessageAttachment['kind'],
     name: string | undefined,
-    { url, error }: { url: string; error?: Error },
+    { url, error, size }: { url: string; error?: Error; size?: number },
     signal?: AbortSignal,
   ): Promise<string> {
     const stop = signal ? AbortSignal.any([lifecycle.use.signal, signal]) : lifecycle.use.signal;
@@ -1724,6 +1749,8 @@ function runAdapter(caps: Caps): void {
       name,
       input => {
         stop.throwIfAborted();
+        const got = input.bytes.byteLength;
+        if (size !== undefined && got !== size) throw new TextError(t('flashSizeMismatch', { got, size }));
         return sessionFiles.write(sessionId, input, { from: PLATFORM });
       },
       fetchMaxBytes,
@@ -1734,6 +1761,54 @@ function runAdapter(caps: Caps): void {
     );
     if (!ref) throw error;
     return ref;
+  }
+
+  /**
+   * 经给的连接发闪传的动作：停用时不等回执，之后换了号的不再经它发（见 sendAction），报换了号。实现端没有这个动作的报它还不支持
+   * 闪传，这条连接上不再发；没等到应答的（停用、断线、超时）只报没等到：两个动作都是查询，再做一次不碍事。signal 中止之后不再发
+   */
+  function flashCall({ state, epoch }: ReceivedOn, signal?: AbortSignal): FlashCall {
+    return async (action, params) => {
+      signal?.throwIfAborted();
+      if (!state.unsupported.has(action)) {
+        try {
+          return await sendOptional(state, action, params, epoch);
+        } catch (err) {
+          if (state.switchedAt > epoch) throw new TextError(t('accountSwitched'));
+          if (!(err instanceof OneBotActionError)) throw new TextError(t('flashNoReply'));
+          if (!err.unsupported) throw err;
+        }
+      }
+      throw new TextError(t('flashUnsupported'));
+    };
+  }
+
+  /**
+   * 收到的消息里的闪传有哪些文件，写成接在正文后面的一行：序号（接在这条消息的附件后面数，取回时照它取）、名字与大小。列不出的
+   * 写明原因，等满 FLASH_LIST_WAIT 的写还没列出来，消息照常交出。没有闪传的没有
+   */
+  async function flashListing(on: ReceivedOn, event: NormalizedMessageEvent): Promise<string | undefined> {
+    const flash = flashIn(event.message);
+    if (!flash) return undefined;
+    const from = event.messageId === undefined ? '' : `（msg=${event.messageId}）`;
+    const late = AbortSignal.timeout(FLASH_LIST_WAIT);
+    try {
+      const { files, more } = await Promise.race([
+        listFlash(flashCall(on, late), flash, FLASH_LISTED),
+        new Promise<never>((_, reject) => late.addEventListener('abort', () => reject(late.reason))),
+      ]);
+      if (files.length === 0) return `[闪传里没有列出文件${from}]`;
+      const first = (event.attachments?.length ?? 0) + 1;
+      const items = files.map(
+        ({ id, name, size }, i) =>
+          `${first + i}. ${quoted(escapeMarkup(name))}（${sizeText(size)}${id ? '' : '，QQ 没给下载，取不了'}）`,
+      );
+      if (more) items.push('后面还有，没有列全');
+      return `[闪传里的文件${from}，数字是取回时的序号：${items.join('；')}]`;
+    } catch (err) {
+      if (late.aborted) return `[闪传里的文件${from}还没列出来，要看时用 onebot_download_attachment 取]`;
+      return `[闪传里的文件${from}没有列出来：${escapeMarkup(toSource(textOf(err)))}]`;
+    }
   }
 
   // ----- PlatformAdapter 实现 -----
@@ -1821,7 +1896,10 @@ function runAdapter(caps: Caps): void {
       return address ? sentTracker.recent(address, performance.now()) : [];
     },
 
-    /** 非标准扩展：从已经过取用判定的 get_msg 原始应答里按收件顺序取一个附件，index 从 0 起。 */
+    /**
+     * 非标准扩展：从已经过取用判定的 get_msg 原始应答里按收件顺序取一个附件，index 从 0 起。消息里有闪传时，闪传里的文件接在附件
+     * 后面数（同 flashListing 写的序号）
+     */
     async fetchMessageAttachment(
       selfId: string,
       sessionId: string,
@@ -1831,6 +1909,19 @@ function runAdapter(caps: Caps): void {
     ) {
       const state = connectionAs(selfId);
       const event = state.protocol.parseMessageEvent(message, selfId);
+      const own = event?.attachments?.length ?? 0;
+      const flash = event && flashIn(event.message);
+      if (flash && index >= own) {
+        const call = flashCall({ state, epoch: state.accountEpoch }, signal);
+        const { files } = await listFlash(call, flash, index - own + 1);
+        const file = files[index - own];
+        if (!file) throw new TextError(t('flashOutOfRange', { count: own + files.length }));
+        const { id, name, size } = file;
+        if (!id) throw new TextError(t('flashNotGiven', { name: quoted(escapeMarkup(name)) }));
+        if (size > fetchMaxBytes) throw new TextError(t('attachmentTooLarge', { max: fetchMaxBytes }));
+        const ref = await storeFetched(sessionId, 'file', name, { url: await flashUrl(call, id), size }, signal);
+        return { ref, kind: 'file' as const, name };
+      }
       if (!event?.attachments) throw new TextError(t('noMessageAttachments'));
       const att = event.attachments[index];
       if (!att) throw new TextError(t('attachmentOutOfRange', { count: event.attachments.length }));
@@ -1903,6 +1994,7 @@ function runAdapter(caps: Caps): void {
       selfId: connConfig.selfId,
       accountConfirmed: false,
       accountEpoch: 0,
+      switchedAt: 0,
       lastPong: 0,
       pendingActions: new Map(),
       unsupported: new Set(),
@@ -2211,6 +2303,7 @@ function runAdapter(caps: Caps): void {
     state.selfId = id;
     state.accountConfirmed = true;
     if (switched) {
+      state.switchedAt = state.accountEpoch;
       state.backfillPaused = undefined;
       state.backfillOnlineSeen = false;
       logger.use.info(`OneBot 同一条连接换了账号: ${previous} → ${id}`);
@@ -2782,6 +2875,7 @@ function runAdapter(caps: Caps): void {
    *  - 来源见 segmentSource 与 attachmentSource。没有来源的不落盘，附件照留、data 为空。来源取不到（如过期了）的按落盘失败。
    *  - 落盘了的按段写成 [xxx | ref:attachments:/...]、重新渲染正文，交出的附件 data 用存储地址（下游按本地文件读取，避免远程
    *    URL 反复下载与 QQ 鉴权过期）；落盘失败的正文里写占位 [图片]/[语音]/...，data 退回原 URL，下游各自尝试。
+   *  - 闪传里的文件不下载，只列在正文后面（见 flashListing），取用时经 fetchMessageAttachment。
    */
   async function landAttachments(
     on: ReceivedOn,
@@ -2790,6 +2884,7 @@ function runAdapter(caps: Caps): void {
     store: StoreAttachment,
   ): Promise<Pick<IncomingMessage, 'content' | 'attachments'>> {
     const atts = event.attachments ?? [];
+    const listing = flashListing(on, event);
     const localPaths: (string | null)[] = await Promise.all(
       atts.map(async att => {
         try {
@@ -2833,7 +2928,8 @@ function runAdapter(caps: Caps): void {
       refs.size > 0
         ? segmentsToText(event.message, event.mentionSelfId, namesIn(groupId), seg => refs.get(seg))
         : event.text;
-    return { content, attachments };
+    const listed = await listing;
+    return { content: listed ? `${content}\n${listed}` : content, attachments };
   }
 
   /** 各会话入站的队尾 */

@@ -1,7 +1,7 @@
 // 本插件自己的原文字典：显示名与配置项，平台通知、补存档补到上限的通知、请求事件合成的入站与戳一戳、群文件上传转成的入站给人看
 // 的那句（写给模型的正文另带 [notice/…]、处理办法与工具用法），三个平台类型的显示名，/clear 清理转发原文的回执，
 // 摘要模型在长度上限处停下时合并转发摘要末尾的标记，投递失败的原因（两用：时间线与历史按读者的语言，发附件的工具取原文
-// 给模型），换不出文件下载地址、取不回群文件的原因，与协议设成自动、探测没得出结果时「需要处理」里的提示
+// 给模型），换不出文件下载地址、取不回群文件与闪传里的文件的原因，与协议设成自动、探测没得出结果时「需要处理」里的提示
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -149,6 +149,7 @@ const SOURCE = {
   connectionStatus: '状态={status}',
   accountUnconfirmed: '实现端还没在这次连接上报出这个账号',
   accountSwitched: '这条连接已换成别的账号',
+  connectionDropped: '这条连接断开过',
   v12NoFile: 'OneBot v12 连接不支持文件附件',
   typeNoFile: '会话类型 {type} 不支持文件附件',
   // 文件地址与按需取回附件的报错
@@ -161,6 +162,14 @@ const SOURCE = {
   audioTranscodeFailed: '语音转码失败',
   attachmentNotFetched: '附件下载失败：{error}',
   attachmentTooLarge: '附件超过单文件上限 {max, number} 字节',
+  // 闪传里的文件列不出、取不回的原因
+  flashUnsupported: '这个 OneBot 实现端还不支持闪传，看不到里面的文件，也取不下来',
+  flashNoReply: '没等到实现端的应答（连接断了、适配器停下了，或等得太久），之后可以再取',
+  flashUnrecognized: '实现端的 {action} 交回的内容认不出',
+  flashOutOfRange: '附件序号超出范围，这条消息列得出 {count, number} 个附件（含闪传里的文件）',
+  flashNotGiven: 'QQ 没给{name}的下载，取不了',
+  flashSizeMismatch:
+    '下到 {got, number} 字节，闪传里列的是 {size, number} 字节，没有存：没下全，或链接过期、给回的是报错页',
   notSentFrom: '从第 {from} 条起没发出',
   unconfirmedMessage: '消息（第 {n} 条）',
   unconfirmedFile: '文件 {name}',

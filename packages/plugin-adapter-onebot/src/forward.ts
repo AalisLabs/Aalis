@@ -133,8 +133,15 @@ function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaColle
       case 'at':
       case 'mention':
       case 'mention_all':
-        parts.push(stripNul(segmentsToText([{ type: seg.type, data }])));
+      case 'flash_file': {
+        // 先剥再转义：转义之后才剥的话，隔着 NUL 的标记剥完就拼起来了
+        const clean = Object.entries(data).map(([key, value]) => [
+          key,
+          typeof value === 'string' ? stripNul(value) : value,
+        ]);
+        parts.push(segmentsToText([{ type: seg.type, data: Object.fromEntries(clean) }]));
         break;
+      }
       case 'face':
         parts.push(`[表情:${stripNul(String(data.id ?? ''))}]`);
         break;

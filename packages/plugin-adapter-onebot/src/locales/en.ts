@@ -153,6 +153,7 @@ export default defineLocale<Source>()({
   connectionStatus: 'status={status}',
   accountUnconfirmed: 'the OneBot implementation has not reported this account on the current connection',
   accountSwitched: 'this connection has switched to another account',
+  connectionDropped: 'this connection was dropped',
   v12NoFile: 'OneBot v12 connections do not support file attachments',
   typeNoFile: 'Session type {type} does not support file attachments',
   unsupportedAction: 'The OneBot implementation does not support {action}',
@@ -164,6 +165,16 @@ export default defineLocale<Source>()({
   audioTranscodeFailed: 'Audio transcoding failed',
   attachmentNotFetched: 'The attachment could not be downloaded: {error}',
   attachmentTooLarge: 'The attachment exceeds the limit of {max, number} bytes per file',
+  flashUnsupported:
+    'This OneBot implementation does not support Flash Transfer yet, so the files in it can be neither listed nor fetched',
+  flashNoReply:
+    'No reply from the OneBot implementation (the connection dropped, the adapter stopped, or it took too long). It can be fetched again later',
+  flashUnrecognized: 'What {action} of the OneBot implementation returned was not recognized',
+  flashOutOfRange:
+    'Attachment index out of range. The number of attachments that could be listed, Flash Transfer files included, is {count, number}.',
+  flashNotGiven: 'QQ gave no download for {name}, so it cannot be fetched',
+  flashSizeMismatch:
+    'Got {got, number} bytes while the Flash Transfer lists {size, number}, so it was not stored: the download is incomplete, or the link has expired and an error page came back',
   notSentFrom: 'Not sent from message {from} onward',
   unconfirmedMessage: 'message {n}',
   unconfirmedFile: 'file {name}',

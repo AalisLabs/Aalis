@@ -78,7 +78,12 @@ async function start(
               : { message_id: actions.length },
     );
   const warnings: string[] = [];
-  const logger = { ...silentLogger(), warn: (...args: unknown[]) => void warnings.push(args.join(' ')) };
+  const debugs: string[] = [];
+  const logger = {
+    ...silentLogger(),
+    warn: (...args: unknown[]) => void warnings.push(args.join(' ')),
+    debug: (...args: unknown[]) => void debugs.push(args.join(' ')),
+  };
   logger.child = () => logger;
   app = new App({ logger });
   await registerHubs(app);
@@ -144,7 +149,21 @@ async function start(
   const adapter = () => host.platform.list().find(p => p.use.platform === 'onebot')!.use;
   const rows = () => host.memory.use.getFullHistory(room, Infinity);
   const ids = async () => (await rows()).map(m => m.metadata?.messageId);
-  return { inbox, delivered, send, files, store, host, rows, ids, adapter, warnings, attachments, fetchUntrusted };
+  return {
+    inbox,
+    delivered,
+    send,
+    files,
+    store,
+    host,
+    rows,
+    ids,
+    adapter,
+    warnings,
+    debugs,
+    attachments,
+    fetchUntrusted,
+  };
 }
 async function recorder(sessionId = room, context: Partial<ToolCallContext> = {}) {
   const { service, handlers } = recordTools();
@@ -153,6 +172,57 @@ async function recorder(sessionId = room, context: Partial<ToolCallContext> = {}
   return (name: string, args: Frame = {}) =>
     handlers.get(name)!(args, { ...toolContext({ sessionId, platform: 'onebot' }), ...context });
 }
+
+describe('中途断线与换号分开说', () => {
+  /** 正在给的这一次应答收下之后，当即断开或换号 */
+  const afterAnswer = (happen: () => unknown) => queueMicrotask(() => queueMicrotask(happen));
+  const drop = () => wire.emit('close');
+  const report = (self_id: number) => push(incoming(2, { self_id, message: ' ' }));
+  const swap = () => report(20000);
+
+  it.each([
+    ['断线', drop, '这条连接断开过'],
+    ['换号', swap, '这条连接已换成别的账号'],
+  ])('分条发送途中%s：剩下的不再发，原因说准', async (_what, happen, why) => {
+    const answer = (action: string) => {
+      if (action === 'send_group_msg') afterAnswer(happen);
+      return undefined;
+    };
+    const { send } = await start(undefined, answer, { split: true });
+    // 早先换走又换回来过的，不算这一次的原因
+    swap();
+    report(10000);
+    const delivery = await send('这是第一句，长一些。这是第二句，长一些。', true);
+    expect(sentAs()).toHaveLength(1);
+    expect(JSON.stringify(delivery)).toContain(`OneBot 连接不可用：selfId=10000 (${why})`);
+  });
+
+  it.each([
+    ['断线', drop, '这条连接断开过'],
+    ['换号', swap, '这条连接已换成别的账号'],
+  ])('查待处理的申请之后%s：不发审批，原因说准', async (_what, happen, why) => {
+    const { adapter } = await start(undefined, action => {
+      if (action !== 'get_group_system_msg') return undefined;
+      afterAnswer(happen);
+      return ok({ join_requests: [{ group_id: 20001, requester_uin: 30001, flag: 'f' }], invited_requests: [] });
+    });
+    const { handleGroupRequest } = adapter() as unknown as Record<string, (...args: unknown[]) => Promise<string>>;
+    await expect(handleGroupRequest('10000', 'add', '30001', '20001', true)).rejects.toThrow(why);
+    expect(actions.map(a => a.action)).not.toContain('set_group_add_request');
+  });
+
+  it.each([
+    ['断线', drop, '这条连接断开过'],
+    ['换号', swap, '这条连接已换成别的账号'],
+  ])('收到语音、还没去换地址就%s：不再去换，日志里的原因说准', async (_what, happen, why) => {
+    const { inbox, debugs } = await start();
+    push(incoming(3, { message: [{ type: 'record', data: { file: 'a.amr', url: 'https://example.invalid/a.amr' } }] }));
+    happen();
+    await vi.waitFor(() => expect(inbox).toHaveLength(1));
+    expect(actions.map(a => a.action)).not.toContain('get_record');
+    expect(debugs.find(line => line.includes('get_record'))).toContain(why);
+  });
+});
 
 describe('账号归属：实现端报出账号的证据都经同一个入口认', () => {
   it('换号后的第一条消息正文为空，也按新号认：之后往原账号的群发的不经这条连接', async () => {
@@ -257,6 +327,18 @@ describe('补存档', () => {
   it('别的群的同号记录不截断本群的历史', async () => {
     const { ids } = await start([incoming(1), incoming(2), incoming(1, { group_id: 20002 }), incoming(3)]);
     expect(await ids()).toEqual(['1', '2', '3']);
+  });
+
+  it('补回的闪传同实时收到的一样列出里面的文件', async () => {
+    const card = [{ type: 'flash_file', data: { fileset_id: 'set', name: '照片', file_size: '3', expire_time: '0' } }];
+    const { rows } = await start([incoming(1), incoming(2, { message: card })], action =>
+      action === 'get_flash_file_list'
+        ? ok({ fileset_id: 'set', files: [{ file_id: 'f', file_name: 'a.txt', file_size: 3 }], next_cursor: '' })
+        : undefined,
+    );
+    expect((await rows()).at(-1)?.content).toContain(
+      '[闪传: 「照片」，共 3 B]\n[闪传里的文件（msg=2），数字是取回时的序号：1. 「a.txt」（3 B）]',
+    );
   });
 
   it('发送时间晚于此刻的历史记录不补', async () => {

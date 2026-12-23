@@ -249,10 +249,12 @@ export async function callPlatformAction(
 export const platform = defineService<PlatformAdapter>('platform');
 
 export {
+  flashCardText,
   forwardSender,
   forwardSenderId,
   oneBotMessageId,
   parseCqParams,
   participantsForModel,
   segmentSource,
+  sizeText,
 } from './onebot.js';

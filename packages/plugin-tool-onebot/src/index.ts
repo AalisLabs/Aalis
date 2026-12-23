@@ -1,5 +1,6 @@
 import { type AttachmentKind, media } from '@aalis/api-media';
 import {
+  flashCardText,
   forwardSender,
   forwardSenderId,
   getPlatformAdapters,
@@ -670,6 +671,8 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
           return '[语音]';
         case 'video':
           return '[视频]';
+        case 'flash_file':
+          return flashCardText(data);
         case 'share':
           return `[分享:${escapeMarkup(labelName(String(data.title ?? '')))}]`;
         case 'json':
@@ -1680,6 +1683,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         name: 'onebot_download_attachment',
         description:
           '把一条消息里的图片、语音、视频或文件取成这个会话的附件，交回附件地址 ref。到达时太大没存下（历史里只有占位或网址，没有 attachments:/ 地址）或地址过期时用。' +
+          'QQ 闪传里的文件到达时不下载，要看时也用它取，index 写正文里列出的序号；没列的（如引用里的），接在那条消息的附件后面数。' +
           '之后用 read_uploaded_file 读文档、analyze_image 看图，或用 file_take 取进本机目录。message_id 从历史消息或事件里取。能取哪些会话按会话管理的跨会话规则。',
         parameters: messageParams({ index: { type: 'number', description: '第几个附件，从 1 起，默认 1' } }),
       },

@@ -1,4 +1,6 @@
-import { labelName } from '@aalis/schema-message';
+import { toSource } from '@aalis/schema-i18n';
+import { escapeMarkup, formatTimeLabel, labelName, quoted } from '@aalis/schema-message';
+import { t } from './texts.js';
 
 /** 实现端接受数字消息号，不能无损转换的保留原串。 */
 export function oneBotMessageId(id: string): number | string {
@@ -61,4 +63,28 @@ export function participantsForModel({
   unlisted?: number;
 }): string {
   return [...participants, ...(unlisted ? [`...(+${unlisted} 人未列出)`] : [])].join(', ');
+}
+
+/** 字节数写成带单位的（如 35.2 MB） */
+export const sizeText = (size: number): string => toSource(t('fileSize', { size }));
+
+/** 写成字符串的非负整数；别的没有 */
+function count(value: unknown): number | undefined {
+  const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : undefined;
+  return Number.isSafeInteger(number) ? number : undefined;
+}
+
+/**
+ * QQ 闪传的卡片段（flash_file）给模型看的写法：叫什么、整个文件集多大、哪天到期。实现端没给的、认不出的不写；到期时刻为 0 是不知道，
+ * 大到成不了日期的也不写。名字是发的人起的，引在「」里
+ */
+export function flashCardText({ name, file_size, expire_time }: Record<string, unknown>): string {
+  const size = count(file_size);
+  const expiresAt = new Date((count(expire_time) ?? 0) * 1000).getTime();
+  const facts = [
+    typeof name === 'string' && name ? quoted(escapeMarkup(name)) : '',
+    size === undefined ? '' : `共 ${sizeText(size)}`,
+    expiresAt ? `${formatTimeLabel(expiresAt, Date.now())} 到期` : '',
+  ].filter(Boolean);
+  return facts.length > 0 ? `[闪传: ${facts.join('，')}]` : '[闪传]';
 }
