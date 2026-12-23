@@ -445,12 +445,20 @@ function TurnEntries({
       const key = `process/${run[0].itemId}`;
       const open = props.fold.isOpen(key);
       const thoughts = run.filter(item => item.kind === 'reasoning').length;
+      const calls = run.length - thoughts;
       const failures = run.filter(item => item.kind === 'tool-call' && item.status === 'failed').length;
       parts.push(
         <div key={key} className="tool-group">
           <Disclosure expanded={open} onToggle={() => props.fold.toggle(key)}>
-            {tr('turnProcess', { thoughts, calls: run.length - thoughts })}
-            {failures > 0 && <span className="process-failures">{tr('processFailures', { count: failures })}</span>}
+            <span>
+              {tr('turnProcess', {
+                parts: [
+                  ...(thoughts > 0 ? [t('processThoughts', { count: thoughts })] : []),
+                  ...(calls > 0 ? [t('processCalls', { count: calls })] : []),
+                ],
+              })}
+              {failures > 0 && <span className="process-failures">{tr('processFailures', { count: failures })}</span>}
+            </span>
           </Disclosure>
           {open && processEntries(run, props)}
         </div>,

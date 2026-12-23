@@ -535,8 +535,9 @@ export default defineLocale<Source>()({
   callsMixed: 'Called {count, plural, one {# tool} other {# tools}}: {kinds, list}',
   callsCommands: 'Ran {count, plural, one {# command} other {# commands}}',
   callsFileChanges: 'Made {count, plural, one {# file change} other {# file changes}}',
-  turnProcess:
-    'Activity: {thoughts, plural, one {# reasoning step} other {# reasoning steps}}, {calls, plural, one {# tool call} other {# tool calls}}',
+  processThoughts: '{count, plural, one {# reasoning step} other {# reasoning steps}}',
+  processCalls: '{count, plural, one {# tool call} other {# tool calls}}',
+  turnProcess: 'Activity: {parts, list}',
   processFailures: ', {count, plural, one {# failure} other {# failures}}',
   callsTools: 'Called {count, plural, one {# tool} other {# tools}}',
   conversation: 'Conversation',

@@ -2136,6 +2136,91 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.getByRole('button', { name: /调用 search_tools.*失败/ })).toBeTruthy();
   });
 
+  it.each([
+    ['房间里提问不带回合 id，回复自成一段', { kind: 'room', section: 'rooms' }, [userMessage('u1', '问')]],
+    [
+      '房间里先找工具再回复，找工具的那一步这一轮结束才占一行',
+      { kind: 'room', section: 'rooms' },
+      [userMessage('u1', '问'), toolCall('l1', 'search_tools', { lookup: true })],
+    ],
+    [
+      '自己的会话里指令的回复把一轮隔成两段',
+      {},
+      [
+        userMessage('u1', '问', { turnId: 't1', entry: 'opened' }),
+        agentMessage('a0', '先看一下。'),
+        notice('n1', '状态：正常', { topic: 'command-reply' }),
+      ],
+    ],
+  ] as const)('一段里没有提问时，回复的右端一直给回滚留着位置，回滚出现前后它占的列不变：%s', async (_name, session, before) => {
+    applyClientStyles('workbench/Timeline.css');
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([...before, agentMessage('a1', '一段回复'), turn('t1')], { session: { ...session, running: true } }),
+    });
+    const log = within(await timeline());
+    const column = () => getComputedStyle(log.getByText('一段回复').closest('.message') as Element).gridColumn;
+    // 右端那一列一直空着，按钮出现时不压住字
+    expect(column()).toBe('1');
+    act(() => {
+      push('completed', turn('t1', { outcome: 'replied' }));
+      push('completed', rewind([{ turnId: 't1' }]));
+      server().notify('sessions/changed', { upserts: [summary('s1', { ...session, running: false })], removes: [] });
+    });
+    await vi.waitFor(() => expect(document.querySelector('.turn-rewind')).toBeTruthy());
+    expect(column()).toBe('1');
+  });
+
+  it.each([
+    ['自己的会话里，后面的提问靠右，右端也留着', {}, ['1', '1 / -1', '1', '1 / -1']],
+    ['房间里的提问靠左，后面的占满', { kind: 'room', section: 'rooms' }, ['1', '1 / -1', '1 / -1', '1 / -1']],
+  ] as const)('提问之后的回复占满整行：%s', async (_name, session, columns) => {
+    applyClientStyles('workbench/Timeline.css');
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot(
+          [
+            userMessage('u1', '问一', { turnId: 't1', entry: 'opened' }),
+            agentMessage('a1', '答一'),
+            userMessage('u2', '问二', { turnId: 't1' }),
+            agentMessage('a2', '答二'),
+            turn('t1'),
+          ],
+          { session: { ...session, running: true } },
+        ),
+    });
+    const log = within(await timeline());
+    const columnOf = (content: string) =>
+      getComputedStyle(log.getByText(content).closest('.message') as Element).gridColumn;
+    expect(['问一', '答一', '问二', '答二'].map(columnOf)).toEqual(columns);
+  });
+
+  it('处理过程的摘要只写有的：没有思考时不写「0 次思考」，没有工具调用时不写「0 次工具调用」，失败数紧跟在后面', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          turn('t1', { outcome: 'replied' }),
+          command('c1', 'ls', { batch: 'b1' }),
+          command('c2', 'pwd', { batch: 'b2', status: 'failed' }),
+          agentMessage('a1', '一'),
+          turn('t2', { outcome: 'replied' }),
+          reasoning('r1', '想一想', { turnId: 't2' }),
+          reasoning('r2', '想一想', { turnId: 't2' }),
+          agentMessage('a2', '二', { turnId: 't2' }),
+          turn('t3', { outcome: 'replied' }),
+          reasoning('r3', '想一想', { turnId: 't3' }),
+          command('c3', 'ls', { turnId: 't3', batch: 'b3' }),
+          agentMessage('a3', '三', { turnId: 't3' }),
+        ]),
+    });
+    const log = within(await timeline());
+    expect(log.getAllByRole('button', { name: /^处理过程/ }).map(button => button.textContent)).toEqual([
+      '处理过程：2 次工具调用，1 次失败',
+      '处理过程：2 次思考',
+      '处理过程：1 次思考、1 次工具调用',
+    ]);
+  });
+
   it('被别人的话隔出来的找工具记录可按原顺序展开', async () => {
     const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
     app = await renderApp('/s/s1', {

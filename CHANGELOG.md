@@ -980,6 +980,7 @@
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
 - @aalis/plugin-webui-client：会话列表里工作区组与房间组的开合记在本浏览器，刷新页面、离开会话区再回来都照上次的；原先每次回到默认（工作区展开、房间折叠）。
 - @aalis/plugin-webui-client：回滚按钮出现时，这一轮的回复不再变窄，提问的位置也不动：回复占满对话的整个宽度，按钮占提问右边一直留着的位置；原先按钮一出现，整轮的文字窄一列、重新折行。引用块与前后文字隔开同样的距离，原先紧贴上面一段。表格里的数字与词不从中间折开，放不下时表格在自己的框里横向滚动；原先手机上「26%」拆成两行。
+- @aalis/plugin-webui-client：处理过程的摘要只写有的：没有思考时不写「0 次思考」，没有工具调用时不写「0 次工具调用」。
 - @aalis/util-chromium、@aalis/plugin-tool-browser、@aalis/plugin-draw：浏览器写回来的一条消息超过 256 MiB 时，强杀这个浏览器、记一条告警，下次用到时重新启动。原先网页往控制台输出一条超过 5 亿字的内容，宿主进程就退出。
 - @aalis/util-chromium、@aalis/plugin-tool-browser：浏览器不再替网页预加载它链接的页面；用 headless shell 时只不在后台先开好，先取回来的请求照发。原先网页配了预加载规则（speculation rules）时，点进浏览器先开好的页面，之后的结果里写的来源仍是原来的网址；点过这种链接之后，在这一页上每次点击都等满 5 秒。
 - @aalis/plugin-memory-vector：回滚删消息时，别的消息的向量当场就删，只有正在写的那一条等它写完再删。原先整批都等：这期间撤销回滚的，放回的消息刚收录就被迟到的删除带走，之后不补收（平面向量库数据多、写盘慢时碰得到）。
