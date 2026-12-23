@@ -47,7 +47,7 @@ interface ConfigDocument {
 }
 ```
 
-> 模型说明见 [权限系统](../plugins/plugin-authority)。`owners` 等 authority 字段在 `@aalis/core` 的
+> 模型说明见 [权限系统](../plugins/plugin-authority.md)。`owners` 等 authority 字段在 `@aalis/core` 的
 > `ConfigDocument` 里不显式声明（文档契约不知晓权限语义），由 `api-authority` 经
 > `declare module '@aalis/core'` 注入；不装 authority 插件时这些字段无意义。
 

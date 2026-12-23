@@ -14,6 +14,7 @@
 | [vectorstore](vectorstore.md) | 向量库 add/search/deleteByFilter；维度不匹配处理；flat 与 lancedb 的 score 均为余弦相似度、跨后端量纲对齐（边界处微小浮点漂移）。 |
 | [embedding](embedding.md) | 文本 → 向量 provider。 |
 | [process](process.md) | 子进程执行 + `readExternalFile`；输出缓冲须有界；**非沙箱**。参考实现 process-local。 |
+| [network](network.md) | 插件的出站连接：按插件实例选直连或代理，拦下不可信目标指向的本机与内网地址；插件开的 HTTP 监听也经它。参考实现 plugin-network。 |
 | [sandbox](sandbox.md) | 系统沙箱：按触及凭据起命令，策略与环境都由触及给；这一版只有 macOS 的实现 plugin-sandbox-os。 |
 
 ## 消息与平台

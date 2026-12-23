@@ -50,7 +50,7 @@ export default definePlugin({
 | `splitMessage.delayPerChar` | number | `50` | 每字延迟 (ms)：按下一条消息的字数计算延迟，单位毫秒/字 |
 | `splitMessage.maxDelay` | number | `3000` | 最大延迟 (ms)：分条消息之间的最大延迟上限（毫秒） |
 | `splitMessage.patterns` | multiselect | `["。","！","？",".","!","?","\\n"]` | 切割模式：在匹配到这些字符串的位置之后切分。多字符的项（如 ". "）要整段匹配到才切。支持转义：\n 换行，\t 制表符，\r 回车，\\ 反斜杠。 |
-| `forward` | object | — | 合并转发处理：收到 &lt;forward&gt; 消息时如何展开、是否调用图像识别、是否调用模型生成摘要 |
+| `forward` | object | — | 合并转发处理：收到 &lt;forward&gt; 消息时如何展开、是否调用模型生成摘要。里面的图、语音与视频存成这个会话的附件，图按多模态媒体识别的看图设置在后台识别 |
 | `forward.enabled` | boolean | `true` | 启用自动展开：关闭后保留原始占位符，由模型自行决定是否调工具读取。 |
 | `forward.maxDepth` | number | `3` | 嵌套深度上限：递归展开嵌套合并转发的最大层数（顶层=1）。 |
 | `forward.maxNodesPerLevel` | number | `30` | 单层节点上限：每层最多展开多少条节点。超过部分会被截断。 |

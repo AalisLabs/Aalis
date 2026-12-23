@@ -90,7 +90,7 @@ export default definePlugin({
 |---|---|---|
 | `>= 0.85` | CRITICAL | 上下文几乎用尽。建议：清理 toolResults / 缩减 system prompt。历史压缩不由模型发起，由记忆压缩插件按阈值自动触发、WebUI 亦可手动；你能做的是减少后续工具输出体量。 |
 | `>= 0.70` | WARN | 上下文压力较高。历史压缩不由模型发起，由记忆压缩插件按阈值自动触发、WebUI 亦可手动；你能做的是减少后续工具输出体量。 |
-| `>= 0.50` | INFO | （健康范围） |
+| `>= 0.50` | INFO | 预算健康，无需干预。 |
 | `< 0.50` | OK | 预算健康，无需干预。 |
 
 阈值与 `plugin-agent` 内的节流 logger 一致，便于 WebUI 日志、AI 自检、人类观察对齐口径。
@@ -100,10 +100,10 @@ advice 文案不写压缩阈值数字、也不承诺「压缩一定会发生」�
 ## 与其他模块的关系
 
 ```
-plugin-agent                             plugin-webui-server
+plugin-agent                             plugin-session-server
    │                                          ▲
    │ emit('token:usage', snapshot)            │
-   │           ┌──────────────────────────────┘ 推 WebSocket
+   │           ┌──────────────────────────────┘ 用量条目，WebUI 画出来
    ▼           │
  [event bus]  ─┼─→ plugin-prompt-budget  ──→ 工具 prompt_budget_info
                │                              （AI 自查）

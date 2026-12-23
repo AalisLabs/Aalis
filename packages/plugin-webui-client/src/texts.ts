@@ -168,7 +168,8 @@ const SOURCE = {
   marketConfirmUpdateAll: '确认更新全部',
   marketUpdateAllSummary: '当前渠道：{channel}，共 {count, number} 项。以下是完整更新目标：',
   marketNoUpdates: '当前渠道没有可更新项',
-  marketUpdateCoreNote: '所选含内核或工具链：更新后整个应用重启，新版本启动失败会自动回滚。',
+  marketUpdateCoreNote:
+    '所选含内核或工具链：更新后整个应用重启，新版本启动失败会自动回滚（做成系统服务的、在容器里运行的不会，要手动装回旧版）。',
   marketUpdateNote:
     '所选的一起预检、一起安装；装完只改了所选的插件时原地换上新代码，否则重启一次。有一项的依赖对不上就整批不动，把它要的包一并勾上再试。',
   marketEmpty: '市场里没有包',

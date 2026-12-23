@@ -170,7 +170,7 @@ export default defineLocale<Source>()({
   marketUpdateAllSummary: 'Current channel: {channel}; {count, number} updates. Complete target list:',
   marketNoUpdates: 'No updates on this channel',
   marketUpdateCoreNote:
-    'The selection includes the core or the toolchain: the whole app restarts after the update and rolls back automatically if the new version fails to start.',
+    'The selection includes the core or the toolchain: the whole app restarts after the update and rolls back automatically if the new version fails to start (not when Aalis runs as a system service or in a container; reinstall the old version by hand there).',
   marketUpdateNote:
     'The selection is checked and installed together; if only the selected plugins changed, their new code is loaded in place, otherwise the app restarts once. If the dependencies of any item don’t match, nothing changes — also select the packages it needs and try again.',
   marketEmpty: 'The market has no packages',
