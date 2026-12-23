@@ -16,7 +16,7 @@
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { ReachCredential } from '@aalis/api-reach';
-import type { LocalFiles } from '@aalis/api-storage';
+import type { MutationRecorder } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
@@ -44,14 +44,6 @@ declare module '@aalis/api-contributions' {
   }
 }
 
-/** 存储为一次改动给检查点的只读者：读法同它的本机文件视图，只是这次要改的路径与它下面的不按凭据的读许可 */
-export type MutationReader = Pick<LocalFiles, 'lstat' | 'createReadStream'>;
-
-/**
- * 一次记下了的改动怎样了：done 做完了；undone 没做成，什么都没动过；partial 没做成，可能已经动了一部分（目录删到一半）
- */
-export type MutationOutcome = 'done' | 'undone' | 'partial';
-
 export interface CheckpointService {
   /**
    * 范围回滚的预览：会话历史里从目标回合的第一条消息起到末尾的这一段，与它牵涉的回合（这一段里的消息所属的，与目标回合开始之后
@@ -73,34 +65,26 @@ export interface CheckpointService {
     credential?: ReachCredential,
   ): Promise<RangeRollbackResult>;
   /**
-   * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：删掉的消息照原样（时间戳与内容）放回，会话状态写回回滚之前的值，
-   * 回滚过的文件按 {@link undoRollback} 撤销。撤销完删掉恢复记录，只能撤销一次。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复
-   * 记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）时什么都不做，结果里只有一条整轮的错误
+   * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：先把删掉的消息照原样（时间戳与内容）放回，把会话状态写回回滚之前的值，再把
+   * 这次回滚了文件的回合按 {@link undoRollback} 撤销，做到这里就删掉恢复记录，文件没做成的按那一轮再撤销。消息、状态放不回的不动文件，恢复
+   * 记录留着，可以再撤销。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）
+   * 时什么都不做，结果里只有一条整轮的错误
    */
   undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
   /**
-   * 本机文件视图即将改动 path（真实路径）时调用，是 op 执行前的一次性快照机会。改动记进调用所在的那一轮：
+   * 本机文件视图即将改动 path（真实路径）时调用（{@link MutationRecorder}），是 op 执行前的一次性快照机会。改动记进调用所在的那一轮：
    * 同一会话里同时有几轮在跑时，按写入发生在哪一轮的异步上下文里归属，不在任何一轮里的改动不记。
    * 同一个文件只备份最早的原始内容：记过它原样的（这一轮新建的、备份过的），再写不另记，移走、删掉的沿用那份备份。它移走、删掉，或从
    * 文件换成了目录（反过来也一样）之后，那个路径上再有的是另一样，照新的记（写入不存在的路径就是新建）。
    * 记下的先后要就是做的先后：同一路径与上下级路径上的改动，视图做完一次、报过了再交下一次。
-   * op='mkdir' 是视图要新建这个目录（此刻不存在）：自动建的上级目录要新建的每一级各调一次、从上往下，回滚时目录已空才删；
-   * op='rmdir' 是删一个空目录，回滚时建回来。
-   * files 是存储为这次改动给的只读者（见 {@link MutationReader}），原内容经它读：先看大小与权限位，超过大小上限的不读内容；这一轮结束时
-   * 也经它按流读改过的路径，记下回滚前要比的样子。
-   * op='rename' 时必给 toPath：改动后的目标路径，别的 op 不给。
+   * 新建的目录回滚时已空才删，删掉的空目录回滚时建回来。
+   * 原内容经 files 读：先看大小与权限位，超过大小上限的不读内容；这一轮结束时也经它按流读改过的路径，记下回滚前要比的样子。
    * 目录（删除连同其下）与符号链接（动的是链接本身）不备份内容：删掉的回滚不恢复、计入 errors；移走的回滚时移回，回不到原样的（移走之后
    * 没了、改过，原处又有了盖不得的）计入 errors。
-   * 交回报这次改动怎样了的函数（{@link MutationOutcome}），op 做没做成都要调它一次：这一轮收尾时等各件都报过了，才看各处的样子。报
-   * undone 的，这一轮就当没有过这次改动（回滚不碰、changes 不列，之后在同一路径上的改动照没有过它记）；报 partial 的记录照留，还在的
-   * 照样撤。不记的（不在一轮里、不记的路径）为 undefined。
+   * 这一轮收尾时等各件都报过怎样了，才看各处的样子。报 undone 的，这一轮就当没有过这次改动（回滚不碰、changes 不列，之后在同一路径上的
+   * 改动照没有过它记）；报 partial 的记录照留，还在的照样撤。不记的（不在一轮里、不记的路径）为 undefined
    */
-  beforeMutate(
-    path: string,
-    op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
-    files: MutationReader,
-    toPath?: string,
-  ): Promise<((outcome: MutationOutcome) => void) | undefined>;
+  beforeMutate: MutationRecorder;
   /**
    * 回滚某回合；回合 id 与 agent 的回合 id 相同。回滚文件（恢复、删除、移回）时，要动的路径里这一轮结束之后又被改过的（不分是谁
    * 改的）不动、列进 conflicts，目录或文件因此没回去的计入 errors，别的路径照样撤；只是跟着移走的目录搬过去的、之后放进它或新建的
@@ -115,8 +99,8 @@ export interface CheckpointService {
     credential?: ReachCredential,
   ): Promise<RollbackResult>;
   /**
-   * 撤销这一轮上一次回滚对文件做的改动，只能撤销一次；上一次回滚之后又被改过的路径不动、列进 conflicts，凭据同 {@link rollback}。
-   * 删掉的消息不恢复
+   * 撤销这一轮上一次回滚对文件做的改动；写不成、比不了的（进 errors）留着，可以再撤销一次。上一次回滚之后又被改过的路径不动、列进
+   * conflicts，凭据同 {@link rollback}。删掉的消息不恢复
    */
   undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /**
@@ -142,9 +126,9 @@ export interface RangePreview {
   /** 这一段的消息条数 */
   messageCount: number;
   /**
-   * 能执行：牵涉的回合都有检查点，记下了这一轮的消息（回滚文件的另要没有跳过备份的条目；东西还在、只是原处又有了
-   * 别的不算，执行时放不回去的如实报进 errors，对话不删）；这个会话没有回合在跑；这一段开头那一毫秒只有目标回合的消息。删对话的另要
-   * 目标回合开始时的会话状态都记下了
+   * 能执行：牵涉的回合都有检查点，记下了这一轮的消息（回滚文件的另要没有跳过备份的条目、没有记不下的改动，单独回滚过的都做成了；东西还在、
+   * 只是原处又有了别的不算，执行时放不回去的如实报进 errors，对话不删）；这个会话没有回合在跑；这一段开头那一毫秒只有目标回合的消息。
+   * 删对话的另要目标回合开始时的会话状态都记下了
    */
   complete: boolean;
 }

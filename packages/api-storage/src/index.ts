@@ -107,8 +107,7 @@ export interface LocalItem extends LocalStat {
  * 操作按凭据此刻的判定（{@link ReachCredential.allows}）再核一次，不行的抛错：工具在调用之前已经交过判定，这里兜住判定之后
  * 路径换成链接、指到别处的情形；移动的两端与删除按整个换掉判。交回与结果里的路径都是真实路径。
  * 同一路径与上下级路径上的写入、移动、删除与建目录，不论从哪个视图来，一件做完再做下一件，同时发起的谁先做不定；别的路径上的并行，目录一次建一处。
- * 写入、移动、删除与新建目录之前交检查点快照（在场时），自动建的上级目录要新建的每一级各交一次；交给检查点的只读者读法同这个
- * 视图，真实路径是这次要改的路径或在它下面的不按凭据的读许可（批了写、没批读的也备份得上），别的照凭据判
+ * 写入、移动、删除与新建目录之前先交给记录方（{@link MutationRecorder}）
  */
 export interface LocalFiles {
   /** 列目录：读不得的项（读写都要批的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
@@ -147,6 +146,26 @@ export interface LocalFiles {
   /** 只删空目录：不存在、不是目录、不空时分别抛 code 为 ENOENT、ENOTDIR、ENOTEMPTY 的错，什么都不动 */
   rmdir(path: string): Promise<void>;
 }
+
+/** 视图为一次改动给记录方的只读者：读法同这个视图，只是这次要改的路径与它下面的不按凭据的读许可（批了写、没批读的也备份得上） */
+export type MutationReader = Pick<LocalFiles, 'lstat' | 'createReadStream'>;
+
+/**
+ * 一次记下了的改动怎样了：done 做完了；undone 没做成，什么都没动过；partial 没做成，可能已经动了一部分（目录删到一半）
+ */
+export type MutationOutcome = 'done' | 'undone' | 'partial';
+
+/**
+ * 记录本机文件视图的改动：视图每次改动之前调一次，等它备份完再动手。path 是要改的真实路径，toPath 是移动到的，原内容经 files 读；
+ * mkdir 是新建一个目录（自动建的上级逐级各调一次、从上往下），rmdir 是删一个空目录。交回的函数报这次改动怎样了，做没做成视图都调它一次，
+ * 等它完了才算这次改动做完；不记的为 undefined
+ */
+export type MutationRecorder = (
+  path: string,
+  op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
+  files: MutationReader,
+  toPath?: string,
+) => Promise<((outcome: MutationOutcome) => Promise<void>) | undefined>;
 
 /**
  * StorageService 的职责定位：
@@ -203,9 +222,10 @@ export interface StorageService {
    */
   watch?(uri: string, listener: StorageWatchListener): StorageUnwatch;
   /**
-   * 按一张触及凭据开一份本机文件视图；不带品牌符号的（不是触及插件签发的）抛错。存储地址的各方法不经它，也不交检查点
+   * 按一张触及凭据开一份本机文件视图；不带品牌符号的（不是触及插件签发的）抛错。这个视图的改动交给 record 记，不给时交给此刻在场的
+   * 检查点。存储地址的各方法不经它，也不记
    */
-  local?(credential: ReachCredential): LocalFiles;
+  local?(credential: ReachCredential, record?: MutationRecorder): LocalFiles;
 }
 
 import { defineService } from '@aalis/core';
@@ -410,7 +430,7 @@ export const storage = defineService<StorageService, BoundStorage>('storage', po
     resolveLocalPath: (uri, access) => supported('resolveLocalPath')(uri, access),
     readFileRange: (uri, start, end) => supported('readFileRange')(uri, start, end),
     watch: (uri, listener) => supported('watch')(uri, listener),
-    local: credential => supported('local')(credential),
+    local: (credential, record) => supported('local')(credential, record),
   };
   const methods: StorageMethods = Object.assign(Object.create(provider) as StorageMethods, extra);
   const dir = pluginDirName(parseInstanceId(port.id).moduleName);

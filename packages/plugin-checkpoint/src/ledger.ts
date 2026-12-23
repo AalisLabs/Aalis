@@ -12,11 +12,10 @@
 // ════════════════════════════════════════════════════════════
 
 import { basename, dirname, join, parse, sep } from 'node:path';
-import type { MutationOutcome, MutationReader } from '@aalis/api-checkpoint';
 import { foldPath } from '@aalis/api-reach';
-import type { LocalItem } from '@aalis/api-storage';
+import type { LocalItem, MutationOutcome, MutationReader } from '@aalis/api-storage';
 import type { TextRef } from '@aalis/schema-i18n';
-import { isInside, isSame, type Kind, kindOf, look, type PathState, stateOf } from './path-state.js';
+import { isInside, isSame, type Kind, kindOf, look, onDisk, type PathState, stateOf } from './path-state.js';
 import { PathTree } from './path-tree.js';
 import { t } from './texts.js';
 
@@ -32,6 +31,8 @@ export interface Item {
   gone?: true;
   /** 改动之前的内容的备份文件名（相对于回合目录）。新建的、不是文件的没有 */
   blob?: string;
+  /** 经视图最后一次写它、移它之后，命令又换过、改过它：里面的不是经视图写的 */
+  foreign?: true;
   /** 第一次动它之前的权限位 */
   mode?: number;
   /** 没有备份就移走的文件那时的大小与修改时间 */
@@ -120,6 +121,8 @@ interface Spot extends Place {
   item: Item;
   /** 没有备份的、还在的，动它之前在磁盘上的：靠它认 */
   disk?: LocalItem;
+  /** 新建的与有备份的文件，经视图最后一次动它之后在磁盘上的 */
+  left?: LocalItem;
   /** 记在它里面的，按折叠后的 rest */
   inside: PathTree<Spot>;
   /** 第一次动它的那次改动撤回了，不再记着 */
@@ -234,6 +237,11 @@ export class Ledger {
     return this.look(path).catch(() => undefined);
   }
 
+  /** path 在盘上此刻的写法 */
+  private onDisk(path: string): Promise<string> {
+    return onDisk(path, at => this.look(at));
+  }
+
   /** before 里折叠后与 path 相同的各种写法 */
   private spelled(path: string) {
     const key = folded(path);
@@ -252,17 +260,21 @@ export class Ledger {
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
     toPath: string | undefined,
     backUp: (there: LocalItem) => Promise<Partial<Item>>,
-  ): Promise<(outcome: MutationOutcome) => void> {
+  ): Promise<(outcome: MutationOutcome) => Promise<void>> {
     return this.inTurn(async () => {
-      const withdraw = await this.note(files, path, op, toPath, backUp);
+      const { spot, withdraw } = await this.note(files, path, op, toPath, backUp);
       let settled!: () => void;
       const done = new Promise<void>(resolve => {
         settled = resolve;
       });
       this.doing.add(done);
-      return outcome => {
+      return async outcome => {
         if (outcome !== 'done') withdraw(outcome === 'partial');
-        else if (this.ours) void this.inTurn(() => this.keep(files, path, op, toPath));
+        else {
+          if (this.ours) void this.inTurn(() => this.keep(files, path, op, toPath));
+          if (spot?.item.kind === 'file' && (op === 'write' || op === 'rename'))
+            spot.left = await look(files, toPath ?? path).catch(() => undefined);
+        }
         this.doing.delete(done);
         settled();
       };
@@ -280,7 +292,9 @@ export class Ledger {
       this.left.add(folded(one.path), one);
     };
     if (path !== to) {
-      inside(to).forEach(drop);
+      // 换了写法的上级里删掉、移走过的，也不再作数
+      for (const each of this.left.under(folded(to)))
+        if (isInside(to, each.path) || isInside(to, await this.onDisk(each.path))) drop(each);
       for (const each of inside(path)) {
         drop(each);
         put({ path: to + each.path.slice(path.length), now: each.now });
@@ -297,27 +311,24 @@ export class Ledger {
     const here = this.left.at(folded(at));
     const own = here.find(each => each.path === at);
     if (own) return isSame(own.now, now);
-    for (const each of here) {
-      // 名字的写法不同，盘上是同一处
-      if (now && dirname(each.path) === dirname(at) && (await this.glance(each.path))?.id === now.id) return false;
-    }
-    // 装着它的删掉、移走了，那里也就没有。写法不同的可能是另一个目录
+    if (!now) return true;
+    for (const each of here) if ((await this.onDisk(each.path)) === at) return false;
+    // 装着它的删掉、移走了，那里也就没有
     const outer = this.left.over(folded(at)).at(-1);
-    const gone = outer && isInside(outer.path, at) && this.left.at(folded(outer.path)).every(each => !each.now);
-    return !(gone && now);
+    const gone = outer && this.left.at(folded(outer.path)).every(each => !each.now);
+    return !(gone && isInside(await this.onDisk(outer.path), at));
   }
 
-  /** 做 {@link record} 的记下，交回撤回这次记录的函数，partial 是只动了一部分 */
-
+  /** 做 {@link record} 的记下，交回动的是哪一样，与撤回这次记录的函数，partial 是只动了一部分 */
   private async note(
     files: MutationReader,
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
     toPath: string | undefined,
     backUp: (there: LocalItem) => Promise<Partial<Item>>,
-  ): Promise<(partial: boolean) => void> {
+  ): Promise<{ spot?: Spot; withdraw(partial: boolean): void }> {
     // 移进自己里面的做不成
-    if (toPath !== undefined && isInside(path, toPath)) return () => {};
+    if (toPath !== undefined && isInside(path, toPath)) return { withdraw() {} };
     this.latest = { files, nth: (this.latest?.nth ?? 0) + 1 };
     for (const at of toPath === undefined ? [path] : [path, toPath]) this.readers.set(folded(at), this.latest);
     const from = await this.see(path);
@@ -331,7 +342,7 @@ export class Ledger {
     if (to) await this.holder(to, undefined, spot);
     // 记过它原样的，再写不另记：只备份最早的原内容
     if (spot && (op === 'write' || op === 'mkdir') && (spot.item.created || spot.item.blob !== undefined))
-      return () => {};
+      return { spot, withdraw() {} };
 
     const known = spot !== undefined;
     spot ??= {
@@ -412,7 +423,7 @@ export class Ledger {
     if (op === 'rmdir') set(item, { gone: true });
     for (const each of lost) track(each, undefined);
 
-    return partial => {
+    const withdraw = (partial: boolean) => {
       if (!partial) while (undo.length > 0) undo.pop()!();
       // 剩下的还在，回合结束时再看哪些没了
       else
@@ -422,6 +433,7 @@ export class Ledger {
           this.track(each, disk);
         }
     };
+    return { spot, withdraw };
   }
 
   /** 第一次动一样原有的、命令放的之前，记下它的原样 */
@@ -602,7 +614,7 @@ export class Ledger {
 
   /**
    * 收尾：等记下了的改动都做完，看每样东西此刻还在不在记着的地方，交回回滚要动的各处的样子。读不出的交给 unreadable，样子里没有它；
-   * ours 的，做完之后又有别的动过的，样子里也没有：回滚时都按改过处理。已经在原处、没有备份的不比样子，记下原因
+   * ours 的，做完之后又有别的动过、弄没的，样子里也没有：回滚时都按改过处理。已经在原处、没有备份的不比样子，记下原因
    */
   settle(unreadable: (path: string, err: unknown) => void): Promise<PathStates> {
     return this.inTurn(async () => {
@@ -626,15 +638,20 @@ export class Ledger {
         away = await this.survey();
         if (await this.agrees(seen)) break;
       }
-      for (const spot of away) this.lose(spot);
+      const lose = (spot: Spot) => {
+        if (!this.ours) this.lose(spot);
+      };
+      away.forEach(lose);
       for (const spot of this.spots) {
-        const { item } = spot;
+        const { item, left } = spot;
         const { home, at, gone, kind, blob, size } = item;
+        const there = left && !gone && (await this.glance(at));
+        if (there && !isSame(left, there)) item.foreign = true;
         if (gone || home === undefined || item.skipped) continue;
         try {
           const now = await this.look(at);
           // 到最后一趟还在变的
-          if (!now) this.lose(spot);
+          if (!now) lose(spot);
           else if ((size !== undefined || kind === 'directory') && altered(item, now))
             item.skipped = t('movedThenChanged');
         } catch (err) {

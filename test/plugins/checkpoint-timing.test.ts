@@ -15,14 +15,15 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
-import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
+import { Ledger } from '../../packages/plugin-checkpoint/src/ledger.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { CREDENTIAL, makeCheckpointService } from '../fixtures/checkpoint-disk.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -39,32 +40,23 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 afterEach(() => vi.restoreAllMocks());
 
-const { beforeMutate } = CheckpointServiceImpl.prototype;
-/** 检查点记下每一次改动之后、改动做之前调 after，给它改的路径 */
+const { record } = Ledger.prototype;
+/** 记下每一次改动之后、改动做之前调 after，给它改的路径 */
 const onRecorded = (after: (path: string) => unknown) =>
-  vi.spyOn(CheckpointServiceImpl.prototype, 'beforeMutate').mockImplementation(async function (
-    this: CheckpointServiceImpl,
-    ...args
-  ) {
-    const report = await beforeMutate.apply(this, args);
-    await after(args[0]);
+  vi.spyOn(Ledger.prototype, 'record').mockImplementation(async function (this: Ledger, ...args) {
+    const report = await record.apply(this, args);
+    await after(args[1]);
     return report;
   });
 
 /** 每一次改动做完、报给检查点之后调 after，给它做的是哪种改动、改动之后在的路径 */
 const onDone = (after: (op: string, path: string) => void) =>
-  vi.spyOn(CheckpointServiceImpl.prototype, 'beforeMutate').mockImplementation(async function (
-    this: CheckpointServiceImpl,
-    ...args
-  ) {
-    const report = await beforeMutate.apply(this, args);
-    return (
-      report &&
-      (outcome => {
-        report(outcome);
-        after(args[1], args[3] ?? args[0]);
-      })
-    );
+  vi.spyOn(Ledger.prototype, 'record').mockImplementation(async function (this: Ledger, ...args) {
+    const report = await record.apply(this, args);
+    return async outcome => {
+      await report(outcome);
+      after(args[2], args[3] ?? args[1]);
+    };
   });
 
 describe('真磁盘', () => {
@@ -243,6 +235,66 @@ describe('真磁盘', () => {
       errors: [],
       conflicts: ['b'],
     });
+  });
+
+  it.each([
+    [
+      '移回来的文件，主人在整次回滚做完之前删掉了：撤销时列进改过的，它回滚之前在的地方按备份写回',
+      () => files().move('b', 'c'),
+      { c: 'b0' },
+    ],
+    ['写回来的文件，主人在整次回滚做完之前删掉了：撤销时不写出来，列进改过的', () => files().delete('b'), {}],
+    ['改回去的文件，主人在整次回滚做完之前删掉了：撤销时不写出来，列进改过的', () => files().write('b', 'b1'), {}],
+  ])('%s', async (_what, change, after) => {
+    for (const name of ['a', 'b']) disk.put(name, `${name}0`);
+    await disk.turn(async () => {
+      await change();
+      await files().write('a', 'a1');
+    });
+    expect(await rollbackWhile(() => rmSync(disk.at('b')), 'a')).toEqual({
+      tree: { a: 'a0' },
+      errors: [],
+      conflicts: [],
+    });
+    expect(await disk.undo()).toEqual({ tree: { a: 'a1', ...after }, errors: [], conflicts: ['b'] });
+  });
+
+  it.each<[string, string, Tree, () => Promise<unknown>, Tree]>([
+    [
+      '放过移走的文件的新目录删掉了',
+      'rmdir',
+      { f: 'f0' },
+      async () => {
+        await files().mkdir('n');
+        await files().move('f', 'n/f');
+      },
+      { f: 'f0' },
+    ],
+    [
+      '目录移回去了，里面的还没写回',
+      'rename',
+      { 'm/f': 'f0' },
+      async () => {
+        await files().move('m', 'n');
+        await files().write('n/f', 'f1');
+      },
+      { 'm/': null, 'm/f': 'f0' },
+    ],
+  ])('%s，主人在整次回滚做完之前另建了一个只差大小写的，里面放了同名的文件：撤销时不动它', async (_what, when, before, change, after) => {
+    for (const [path, content] of Object.entries(before)) disk.put(path, content!);
+    const same = existsSync(disk.at(Object.keys(before)[0].toUpperCase()));
+    await disk.turn(change);
+    onDone(op => {
+      if (op === when) disk.put('N/F', '主人放的');
+    });
+    const mine = { 'N/': null, 'N/F': '主人放的' };
+    expect(await disk.rollback()).toEqual({ tree: { ...mine, ...after }, errors: [], conflicts: [] });
+    vi.restoreAllMocks();
+    const undone = await disk.undo();
+    expect(undone.tree).toMatchObject(mine);
+    // 分大小写的盘上是不相干的另一个目录，照样撤得成
+    if (same) expect(undone).toMatchObject({ tree: { ...mine, ...after }, errors: [] });
+    if (same) expect(undone.conflicts.sort()).toEqual(['n', 'n/f']);
   });
 
   it('存的内容超过备份的上限：撤销之后还在', async () => {
@@ -559,7 +611,8 @@ describe('整个插件', () => {
     await app.plugins.register(memoryInMemoryPlugin);
     await app.plugins.register(sessionSettingsPlugin, {});
     await pluginsSettled(app);
-    const host = app.bind({ checkpoint, hooks, memory, storage });
+    const host = app.bind({ checkpoint, hooks, memory, services, storage });
+    const store = host.services.use.get(memory) as MemoryService;
     const view = host.storage.use.local(fullCredential());
     const turn = async (sessionId: string, turnId: string, said: string, body: () => Promise<unknown>) => {
       const inputs = [{ message: { platform: 'webui', content: said, sessionId } }];
@@ -599,7 +652,18 @@ describe('整个插件', () => {
         if (item.isDirectory()) return at === work ? [] : having(text, at);
         return readFileSync(at, 'utf-8').includes(text) ? [at] : [];
       });
-    return { base, work, stop, host, view, turn, clear, clearHistory, rewound, having };
+    /** 之后放回消息时停在存之前：到了那里、放行 */
+    const holdSaving = () => {
+      const held = [deferred(), deferred()] as const;
+      const saveMessage = store.saveMessage.bind(store);
+      vi.spyOn(store, 'saveMessage').mockImplementation(async (...args) => {
+        held[0].resolve();
+        await held[1].promise;
+        return saveMessage(...args);
+      });
+      return held;
+    };
+    return { base, work, stop, host, view, turn, clear, clearHistory, rewound, having, holdSaving };
   }
 
   it.each<[string, string | undefined, number]>([
@@ -660,13 +724,9 @@ describe('整个插件', () => {
   });
 
   it('撤销回滚到会话末尾做到一半时只清消息历史：等撤销做完再清，清掉的不又放回来', async () => {
-    const { host, clearHistory, rewound } = await boot();
+    const { host, clearHistory, rewound, holdSaving } = await boot();
     const rangeId = await rewound('s', '一句话');
-    const [inside, go] = [deferred(), deferred()];
-    onRecorded(() => {
-      inside.resolve();
-      return go.promise;
-    });
+    const [inside, go] = holdSaving();
     const undoing = host.checkpoint.use.undoRange('s', rangeId, fullCredential());
     await inside.promise;
     const cleared = clearHistory('s');
@@ -676,17 +736,13 @@ describe('整个插件', () => {
   });
 
   it('清全部消息历史，一个会话的恢复记录删不掉、另一个会话的撤销还在做：照样等撤销做完再清', async () => {
-    const { host, clearHistory, rewound, having } = await boot();
+    const { host, clearHistory, rewound, having, holdSaving } = await boot();
     const rangeId = await rewound('s', '一句<秘密>');
     await rewound('other', '另一句');
     const locked = dirname(having('另一句')[0]);
     chmodSync(locked, 0o500);
     cleanups.push(() => chmodSync(locked, 0o700));
-    const [inside, go] = [deferred(), deferred()];
-    onRecorded(() => {
-      inside.resolve();
-      return go.promise;
-    });
+    const [inside, go] = holdSaving();
     const undoing = host.checkpoint.use.undoRange('s', rangeId, fullCredential());
     await inside.promise;
     const cleared = clearHistory();
@@ -697,7 +753,10 @@ describe('整个插件', () => {
     expect([await host.memory.use.getFullHistory('s', Infinity), having('<秘密>')]).toEqual([[], []]);
   });
 
-  it.each(['一轮的', '到会话末尾的'])('停用时一次%s回滚还在做：做完、撤销记录存下才停', async which => {
+  it.each([
+    '一轮的',
+    '到会话末尾的',
+  ])('停用时一次%s回滚还在做：文件做完、撤销记录存下才停，对话不动、写明', async which => {
     const { work, stop, host, view, turn, having } = await boot();
     const paths = Array.from({ length: 40 }, (_, i) => join(work, `f${i}`));
     for (const path of paths) writeFileSync(path, '原样');
@@ -716,7 +775,9 @@ describe('整个插件', () => {
     await started.promise;
     await stop();
     expect(paths.filter(path => readFileSync(path, 'utf-8') !== '原样')).toEqual([]);
-    expect(await back).toMatchObject({ errors: [], conflicts: [], deletedMessages: 1 });
+    const { errors, ...rest } = await back;
+    expect(rest).toMatchObject({ conflicts: [], deletedMessages: 0 });
+    expect(toSource(errors)).toEqual([{ path: '', reason: '检查点正在关闭，对话没有回滚' }]);
     expect(having('"undo"')).toHaveLength(1);
   });
 });

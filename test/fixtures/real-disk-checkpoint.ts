@@ -64,6 +64,7 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
     { ...silentLogger(), warn: (text: string) => warnings.push(text) } as never,
     storage,
     () => [],
+    new AbortController().signal,
   );
   const history: Message[] = [];
   svc.setDeps({
@@ -71,6 +72,10 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
       use: {
         readEntries: readEntriesOf(history),
         getFullHistory: async () => [...history],
+        saveMessage: async (_: string, message: Message) => {
+          history.push(message);
+          history.sort((a, b) => (a.timestamp as number) - (b.timestamp as number));
+        },
         deleteMessagesByTimestamps: async (_: string, stamps: number[]) => {
           const kept = history.filter(message => !stamps.includes(message.timestamp as number));
           return history.splice(0, history.length, ...kept).length - kept.length;
@@ -159,6 +164,14 @@ export async function realDiskCheckpoint(tier: 'full' | 'isolated' = 'full') {
       range = rangeId ?? '';
       return { complete, ...outcome(ranged), messages: history.map(message => message.content) };
     },
+    /** 从 turnId 这一轮回滚到会话末尾会怎样：能不能执行，要回滚几个文件 */
+    async previewFrom(turnId: string, scope: RollbackScope) {
+      const { complete, fileCount } = await svc.previewRange('chat', turnId, scope);
+      return { complete, fileCount };
+    },
+    /** 单独回滚、撤销 chat 里的一轮的文件 */
+    rollbackTurn: async (turnId: string) => outcome(await svc.rollback('chat', turnId, 'code', credential)),
+    undoTurn: async (turnId: string) => outcome(await svc.undoRollback('chat', turnId, credential)),
     /** 撤销最近一次回滚到会话末尾 */
     undoFrom: async () => outcome(await svc.undoRange('chat', range, credential)),
     /** 最近的一轮记下了改动 */

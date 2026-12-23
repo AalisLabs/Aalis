@@ -23,7 +23,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkpoint, type MutationOutcome, type MutationReader } from '../../packages/api-checkpoint/src/index.js';
+import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import {
   type AccessTier,
   type ProtectedLists,
@@ -33,6 +33,8 @@ import {
 } from '../../packages/api-reach/src/index.js';
 import {
   type LocalFiles,
+  type MutationOutcome,
+  type MutationReader,
   type StorageService,
   storage as storageService,
 } from '../../packages/api-storage/src/index.js';

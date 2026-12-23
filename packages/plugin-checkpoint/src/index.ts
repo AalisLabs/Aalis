@@ -74,8 +74,12 @@ async function run(caps: Caps): Promise<void> {
     await gateway.resolveLocalPath('tmp:/'),
   );
 
-  const service = new CheckpointServiceImpl(cfg, logger, gateway, () =>
-    contributions.present ? contributions.use.collect('checkpoint:state') : [],
+  const service = new CheckpointServiceImpl(
+    cfg,
+    logger,
+    gateway,
+    () => (contributions.present ? contributions.use.collect('checkpoint:state') : []),
+    lifecycle.use.signal,
   );
   provide.use(checkpoint, service);
 

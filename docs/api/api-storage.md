@@ -55,7 +55,7 @@ interface StorageService {
   delete(uri: string): Promise<void>;
   resolveLocalPath?(uri: string, access?: 'read' | 'write'): Promise<string>;
   watch?(uri: string, listener: StorageWatchListener): StorageUnwatch;
-  local?(credential: ReachCredential): LocalFiles; // 见下文「本机文件视图」
+  local?(credential: ReachCredential, record?: MutationRecorder): LocalFiles; // 见下文「本机文件视图」
 }
 ```
 
@@ -96,7 +96,7 @@ interface LocalFiles {
 - 写入、建目录与删除交回那个真实路径，移动交回两端的真实路径；写入自动建上级目录、原子写，权限位用 `options.mode`（低 9 位），不给时覆写沿用原文件的、新建按默认；`exclusive` 为真时目标已存在就抛错、不覆盖；移动的目标已存在时抛错，大小写不敏感的卷上只改大小写的移动（目标就是源本身）照常改名。`mkdir` 递归建，已在的（指到目录的链接也算）不动；`options.mode`（低 9 位）是新建的最后一级的权限位，不给时按默认。
 - `delete` 把目录连同其下一起删；`rmdir` 只删空目录，不存在、不是目录、不空时分别抛 `code` 为 `ENOENT`、`ENOTDIR`、`ENOTEMPTY` 的错，什么都不动。
 - 同一路径与上下级路径上的写入、移动、删除与建目录，不论从哪个视图来，一件做完再做下一件，别的路径上的并行（目录一次建一处）；同时发起的几件谁先做不定，要分先后的等前一件交回再发起。读原文、改、写回要当一件事做的，`writeFile` 的 `data` 给函数：轮到这次写、判过目标之后才调它取内容，参数是要写的真实路径，在里面按它读原文（按自己手上的写法读，其间路径上的链接换了指向时读到的是别的文件），读到之后到写完，别的改动排在后面；它抛的错原样抛出，什么都不写。它里面不能再经视图改这个路径与它的上下级路径（会等自己）。
-- 写入、移动、删除与新建目录之前交检查点快照（[api-checkpoint](./api-checkpoint.md)，在场时），路径是真实路径：写入、移动顺带建的上级目录与 `mkdir` 要新建的每一级各交一次（op 为 `mkdir`，从上往下）；每次改动做没做成都报给检查点，没做成、什么都没动的不进它的记录。原内容与回合结束时的样子由检查点经存储给的只读者读：读法同这个视图的 `lstat` 与 `createReadStream`，真实路径就是这次要改的路径或在它下面的不按凭据的读许可（批了写、没批读的也备份得上），经链接指到别处的与别的路径照凭据判。存储地址的各方法不交检查点。
+- 写入、移动、删除与新建目录之前交给记录方（`MutationRecorder`）：`local(credential, record)` 给了 `record` 的交给它，没给的交给此刻在场的检查点（[api-checkpoint](./api-checkpoint.md)），检查点不在的不记。路径是真实路径：写入、移动顺带建的上级目录与 `mkdir` 要新建的每一级各交一次（op 为 `mkdir`，从上往下）；每次改动怎样了都报给它、等它完：`done` 做完了，`undone` 没做成、什么都没动，`partial` 没做成、可能已经动了一部分（目录删到一半）。原内容与之后的样子由它经存储给的只读者（`MutationReader`）读：读法同这个视图的 `lstat` 与 `createReadStream`，真实路径就是这次要改的路径或在它下面的不按凭据的读许可（批了写、没批读的也备份得上），经链接指到别处的与别的路径照凭据判。存储地址的各方法不交。
 
 `readLocalFileWithin(files, path, limit)` 经本机文件视图读一个文件，最多读进 `limit` 个字节：从同一个读流读，读到超过 `limit` 就停下、关掉读流，交回已读到的字节数（大于 `limit`）；没超过的交回整份内容（`Buffer`）。先按 `stat` 判过大小再读的调用方用它兜住判过之后文件变大的情形。
 

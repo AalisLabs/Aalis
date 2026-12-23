@@ -38,6 +38,8 @@ export default defineLocale<Source>()({
   changedInside:
     'Not moved back, still at {at}: something inside it or inside its original place was changed later or could not be compared',
   notWritten: 'Not written back: something inside its original place was changed later or could not be compared',
+  foreignLarge:
+    'A command replaced or changed it, and it is too large to back up, so it was neither overwritten nor deleted',
   parked: 'It couldn’t go back where it was, and the place it was moved from is taken too, so it stays here',
   behindLink: 'A parent directory was replaced by a link, so nothing was changed through it',
   noCheckpoint: 'The checkpoint does not exist',
@@ -47,14 +49,17 @@ export default defineLocale<Source>()({
     "This turn's messages were not captured when it was committed; the conversation was not rolled back",
   alreadyRewound: "This turn's files have already been rewound; undo the last rewind first",
   rewinding: 'This turn is already being rewound or undone',
+  missedFiles:
+    'The checkpoint plugin was reloaded during this turn; files changed after that were not recorded and were not rewound',
   noUndo: 'There is no rewind to undo',
   undoNotSaved: 'The files were rewound, but the undo record was not saved, so this rewind cannot be undone: {error}',
   undoNotCleared: 'The rewind was undone, but its undo record was not removed from the manifest: {error}',
+  chatNotRewound: 'The checkpoint plugin is shutting down; the conversation was not rewound',
   stateNotRestored: "This conversation's state, such as its summary and to-do list, could not be written back: {error}",
+  stateGone: 'the plugin that keeps this state was disabled',
   rangeTargetIncomplete: 'The target turn has no complete checkpoint',
   rangeTargetGone: 'The target input is no longer in history',
   rangeIncomplete: 'The range checkpoint is incomplete, or the preview has expired',
-  rangeUnavailable: 'The range checkpoint is unavailable, or its files were already rewound',
   rangePreviewExpired: 'The range preview has expired',
   rangeHistoryChanged: 'History changed during the range rewind',
   rangeUndoUnsafe: 'Rewound history has changed; undo would be unsafe',

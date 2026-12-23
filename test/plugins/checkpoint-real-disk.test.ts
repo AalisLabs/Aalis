@@ -16,8 +16,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MutationReader, RollbackResult } from '../../packages/api-checkpoint/src/index.js';
+import type { RollbackResult } from '../../packages/api-checkpoint/src/index.js';
+import type { MutationReader } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { Ledger } from '../../packages/plugin-checkpoint/src/ledger.js';
 import { revert } from '../../packages/plugin-checkpoint/src/revert.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
 import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
@@ -74,16 +76,10 @@ async function restored(body: () => Promise<unknown>, about?: () => string) {
 
 /** 跑 body，其间检查点读磁盘经 change 换过几样的只读者 */
 async function reading(change: (files: MutationReader) => Partial<MutationReader>, body: () => Promise<unknown>) {
-  const { beforeMutate } = CheckpointServiceImpl.prototype;
-  const spy = vi.spyOn(CheckpointServiceImpl.prototype, 'beforeMutate').mockImplementation(function (
-    this: CheckpointServiceImpl,
-    path,
-    op,
-    files,
-    toPath,
-  ) {
+  const { record } = Ledger.prototype;
+  const spy = vi.spyOn(Ledger.prototype, 'record').mockImplementation(function (this: Ledger, files, ...rest) {
     const { lstat, createReadStream } = files;
-    return beforeMutate.call(this, path, op, { lstat, createReadStream, ...change(files) }, toPath);
+    return record.call(this, { lstat, createReadStream, ...change(files) }, ...rest);
   });
   try {
     await body();
@@ -3404,7 +3400,7 @@ describe('收尾看磁盘的每一次之前，后台的命令动一步', () => {
     expect(await disk.rollback()).toEqual({ tree: start, errors: [], conflicts: [] });
   });
 
-  it('没有移走过东西的一轮：改一个文件只看它自己，收尾时每个只读一遍', async () => {
+  it('没有移走过东西的一轮：改一个文件只看它自己，改之前、改完各一次，收尾时每个只读一遍', async () => {
     putAll(Object.fromEntries(many.map(path => [`a/b/c/${path}`, path])));
     let looks = 0;
     let reads = 0;
@@ -3422,7 +3418,7 @@ describe('收尾看磁盘的每一次之前，后台的命令动一步', () => {
       () =>
         disk.turn(async () => {
           for (const path of many) await disk.files.write(`a/b/c/${path}`, '改过');
-          expect(looks).toBe(many.length);
+          expect(looks).toBe(many.length * 2);
           reads = 0;
         }),
     );
@@ -4520,26 +4516,29 @@ describe('命令把没有备份的挪到记着别的的地方：各回各的，�
     expect(looks[1]).toBe(looks[0]);
   });
 
-  // 有的文件系统把删掉的一样的编号马上给下一个新建的。本机的卷不这样，交给检查点的编号换一下
+  // 有的文件系统把删掉的一样的编号马上给下一个新建的。本机的卷不这样，交给检查点的编号换一下。建立时间也由用例给：临时目录所在的卷
+  // 可能不记它（内存盘），记的也可能走得慢，挨着建的两个是同一刻
   const idOf = (path: string) => {
     const { dev, ino } = lstatSync(disk.at(path));
     return `${dev}:${ino}`;
   };
-  /** 跑一轮 body，numbers 里的编号交给检查点时换成对应的 */
-  const renumbered = (numbers: Map<string, string>, birthtime: string | undefined, body: () => Promise<unknown>) =>
+  /** 跑一轮 body，numbers 里的编号交给检查点时换成对应的，用上旧编号的那一个建得晚。born：卷上记不记建立时间 */
+  const renumbered = (numbers: Map<string, string>, born: boolean, body: () => Promise<unknown>) =>
     reading(
       files => ({
         lstat: async at => {
           const item = await files.lstat(at);
-          return { ...item, id: numbers.get(item.id) ?? item.id, birthtime: birthtime ?? item.birthtime };
+          const was = numbers.get(item.id);
+          return { ...item, id: was ?? item.id, birthtime: born && was ? '2' : '1' };
         },
       }),
       () => disk.turn(body),
     );
 
-  it.each<[string, Record<string, string>, string, () => void, [string, string], Tree, string?]>([
+  it.each<[string, boolean, Record<string, string>, string, () => void, [string, string], Tree]>([
     [
       '文件',
+      true,
       { big: BIG, config: 'c0' },
       'config',
       () => {
@@ -4551,6 +4550,7 @@ describe('命令把没有备份的挪到记着别的的地方：各回各的，�
     ],
     [
       '目录',
+      true,
       { 'big/x': 'x0' },
       'cache',
       () => disk.put('cache/y', 'y0'),
@@ -4559,21 +4559,20 @@ describe('命令把没有备份的挪到记着别的的地方：各回各的，�
     ],
     [
       '卷上不记建立时间，种类不同',
+      false,
       { 'big/x': 'x0' },
       'config',
       () => disk.put('config', '命令写的'),
       ['config', '改过'],
       { config: '命令写的' },
-      '0',
     ],
-  ])('命令删掉移走的，新建的用上了它的编号：不当成它（%s）', async (_name, start, made, make, change, tree, birthtime) => {
+  ])('命令删掉移走的，新建的用上了它的编号：不当成它（%s）', async (_name, born, start, made, make, change, tree) => {
     putAll(start);
     const numbers = new Map<string, string>();
-    await renumbered(numbers, birthtime, async () => {
+    await renumbered(numbers, born, async () => {
       await move('big', 'old');
       const was = idOf('old');
       command.rm('old');
-      await new Promise(resolve => setTimeout(resolve, 5));
       make();
       numbers.set(idOf(made), was);
       await write(...change);
@@ -4584,7 +4583,7 @@ describe('命令把没有备份的挪到记着别的的地方：各回各的，�
   it('空目录经视图删掉，命令新建的用上了它的编号（卷上不记建立时间）：不当成它，各回各的', async () => {
     mkdirSync(disk.at('empty'));
     const numbers = new Map<string, string>();
-    await renumbered(numbers, '0', async () => {
+    await renumbered(numbers, false, async () => {
       const was = idOf('empty');
       await disk.files.rmdir('empty');
       disk.put('n/y', 'y0');
@@ -4651,7 +4650,10 @@ describe('没有备份的大文件，命令锁上它的上级目录，收尾时�
     const reasons = ['这一轮结束时看不了它，没有备份，不知道是不是原样'];
     expect(await locked(body)).toEqual({ errors: ['p/big'], conflicts: [], reasons });
     expect(disk.tree()['p/big']).toBe(`${BIG}，命令加的`);
-    expect(disk.warnings).toEqual([expect.stringContaining(`记不下 ${disk.at('p/big')} 此刻的样子`)]);
+    expect(disk.warnings).toEqual([
+      expect.stringContaining(`记不下 ${disk.at('p/big')} 此刻的样子`),
+      expect.stringMatching(/回滚或撤销没做全.*p\/big 这一轮结束时看不了它/),
+    ]);
   });
 
   it('改过的：写明的是没有备份的原因', async () => {

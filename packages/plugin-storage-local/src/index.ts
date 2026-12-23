@@ -26,7 +26,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { checkpoint, type MutationOutcome, type MutationReader } from '@aalis/api-checkpoint';
+import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { foldPath, foldsCase, isReachCredential, type ReachCredential } from '@aalis/api-reach';
@@ -35,6 +35,9 @@ import {
   type LocalFiles,
   type LocalItem,
   type LocalStat,
+  type MutationOutcome,
+  type MutationReader,
+  type MutationRecorder,
   STORAGE_ROOTS,
   type StorageEntry,
   type StorageListResult,
@@ -754,7 +757,7 @@ class LocalView implements LocalFiles {
   constructor(
     private readonly credential: ReachCredential,
     private readonly logger: Logger,
-    private readonly services: Services,
+    private readonly record: MutationRecorder,
   ) {}
 
   async list(path: string): Promise<LocalEntry[]> {
@@ -1000,8 +1003,8 @@ class LocalView implements LocalFiles {
   }
 
   /**
-   * 对 path 做一次改动（step），做之前交检查点快照、做完报给它：懒解析 checkpoint 服务，写入是否处在回合里、要不要快照由它判断，原内容与
-   * 回合结束时的样子经 {@link readerFor} 读。step 没做成时怎样了由 failed 说，不给的是什么都没动
+   * 对 path 做一次改动（step），做之前交给记录方、做完报给它，原内容与之后的样子它经 {@link readerFor} 读。step 没做成时怎样了由 failed 说，
+   * 不给的是什么都没动
    */
   private async recorded(
     op: 'write' | 'delete' | 'rename' | 'mkdir' | 'rmdir',
@@ -1012,10 +1015,8 @@ class LocalView implements LocalFiles {
       failed = () => 'undone',
     }: { toPath?: string; failed?: () => MutationOutcome | Promise<MutationOutcome> } = {},
   ): Promise<void> {
-    // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
-    // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
     const reader = this.readerFor(toPath === undefined ? [path] : [path, toPath]);
-    const report = await this.services.get(checkpoint)?.beforeMutate(path, op, reader, toPath);
+    const report = await this.record(path, op, reader, toPath);
     let outcome: MutationOutcome = 'done';
     try {
       await step();
@@ -1023,12 +1024,12 @@ class LocalView implements LocalFiles {
       outcome = await failed();
       throw err;
     } finally {
-      report?.(outcome);
+      await report?.(outcome);
     }
   }
 
   /**
-   * 交给检查点的只读者：读法同这个视图的 lstat 与 createReadStream，真实路径是 paths（这次要改的路径）之一或在它下面的不按凭据的读
+   * 交给记录方的只读者：读法同这个视图的 lstat 与 createReadStream，真实路径是 paths（这次要改的路径）之一或在它下面的不按凭据的读
    * 许可：批了写、没批读的路径也备份得上，随目录移走的文件回合结束时也读得到。经链接指到别处的与别的路径照凭据判，借它读不到凭据读不得的
    */
   private readerFor(paths: readonly string[]): MutationReader {
@@ -1099,10 +1100,16 @@ class LocalStorage implements StorageService {
   watch(uri: string, listener: StorageWatchListener) {
     return this.route(uri).watch(uri, listener);
   }
-  local(credential: ReachCredential): LocalFiles {
+  local(credential: ReachCredential, record: MutationRecorder = this.checkpointed): LocalFiles {
     if (!isReachCredential(credential)) throw new TextError(t('noCredential'));
-    return new LocalView(credential, this.logger, this.services);
+    return new LocalView(credential, this.logger, record);
   }
+  /**
+   * 交给此刻在场的检查点，不在的不记。动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖；动态查到的不算声明依赖，与
+   * 这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）
+   */
+  private readonly checkpointed: MutationRecorder = async (...change) =>
+    this.services.get(checkpoint)?.beforeMutate(...change);
 }
 
 /** 建各根的目录、取真实路径；建不出来的抛错，存储随之不登记 */

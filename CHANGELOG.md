@@ -108,7 +108,10 @@
 - @aalis/plugin-checkpoint：回滚与撤销动到每一处之前再看一眼，这期间又有人存过、换掉、删掉的不动，列进 `conflicts`，要写回的位置上冒出来的文件也不盖掉；已经回滚好的，回滚做完之前又有人动过，撤销时同样不动。原先只在动手之前比一次：文件多、要做几秒时，这几秒里存下的被备份盖掉，还报成功，超过大小上限的连撤销也找不回；撤销时当成回滚留下的，盖掉、删掉也不说。
 - @aalis/plugin-checkpoint：清空检查点时，还在跑的一轮的备份留着，之后照样回滚得了；清全部时各会话一起清，一个会话在回滚不拖住别的。原先在跑的一轮备份被删，它的清单照写，回滚时报备份找不到。
 - @aalis/plugin-checkpoint：只清消息历史（`/clear -t context`）时，等正在做的回滚与撤销做完，并删掉「回滚到会话末尾」的恢复记录。原先记录里留着删掉的对话原文，再点撤销会把清掉的对话放回来。
-- @aalis/plugin-checkpoint、@aalis/plugin-session-server：停用、重载、停机时等正在做的回滚与撤销做完。原先文件停在一半，撤销记录也没存下。
+- @aalis/plugin-checkpoint、@aalis/plugin-session-server、@aalis/plugin-storage-local、@aalis/plugin-reach：停用、重载、停机时等正在做的回滚与撤销把文件做完，撤销记录照样存下，写回的档位照停下之前最后读到的判；对话与待办、摘要这类状态这时不动，结果与日志里写明，之后可以再单独回滚对话。原先文件停在一半，撤销记录没存下，对话却删了，状态没有回去。
+- @aalis/plugin-checkpoint：撤销时有写不成的（没有权限、磁盘满等），修好之后可以再撤销一次。原先撤销记录连同备份都删了，没撤成的再也回不去。从某一轮回滚到会话末尾时，这一段里单独回滚过文件的一轮不再拦着，不重复动它的文件；撤销时先放回对话与状态，再动文件，放不回的什么文件都不动。
+- @aalis/plugin-checkpoint：命令换上的、改大到超过备份上限的文件，回滚时不盖掉也不删，报进错误；原先盖掉了，撤销也找不回。一轮途中检查点插件停用、重载过，之后又改了文件的，回滚时写明有没记下的改动，也不能从这一轮回滚到会话末尾；原先不说，还报成功。
+- @aalis/api-storage、@aalis/api-checkpoint（破坏性）：`MutationReader`、`MutationOutcome` 从 api-checkpoint 挪到 api-storage，另加 `MutationRecorder`。本机文件视图 `local(credential, record?)` 给了 `record` 的，改动交给它记，不交给在场的检查点；`beforeMutate` 交回的函数改成异步的，视图等它完了才算这次改动做完。自定义存储后端要照改。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里，会话 id 写全，群写「群名(群号)」，说话人写「昵称(账号)」，正文里不再重复一遍说话人。平台与群取会话记录，群名随群改名更新，owner 从 WebUI 往群里说的、定时任务叫她说的、她发的图也写明是哪个群。原先会话 id 超过 24 字就截断、不写群号，要她对那个群、那个人做什么时，她拿不到号码；这几类消息写成 `webui` 或 `unknown`。
 - @aalis/schema-message、@aalis/plugin-memory-history、@aalis/plugin-memory-vector：给模型看的「昵称(账号)」里，昵称的半角括号换成全角、换行并成空格；跨会话历史与召回的记忆一条只占一行，正文里的换行写成空格。原先群友把名片起成「主人(账号)] …」、或换行后照格式写一行，能冒充别人说的话。召回的记忆里 owner 从 WebUI 往群里说的，写他在那个平台的账号，原先写 `console`。schema-message 加 `labelName` 与 `archivedLine`。
 - @aalis/api-flow-control（破坏性）、@aalis/plugin-flow-control、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：同一个人在一个群里 10 分钟内点名她（@、叫名字、戳一戳）超过 6 次的，之后的点名按普通消息算：不再马上回，受冷却与限速。owner 不受限，别人的点名不受影响。两个数是 plugin-flow-control 的「同一个人叫她的计数窗口」与「窗口内最多叫几次」，可按平台、群与会话设，设成 0 不限。`FlowControlService` 加 `noteCall(message, multiParty)`，自己实现这个服务的要补上；自己写触发插件的，认出点名后调它才计数。

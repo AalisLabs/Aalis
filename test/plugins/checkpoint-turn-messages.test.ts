@@ -513,7 +513,7 @@ describe('记忆的提供者自己撤回登记', () => {
     expect(await written()).toBe(false);
   });
 
-  it('连对话回滚途中撤回：文件照样回滚完，删不了消息报在结果里，不抛', async () => {
+  it('连对话回滚途中撤回，检查点跟着停用：文件照样回滚完，消息没删报在结果里，不抛', async () => {
     const { host, credential, turn, written, withdraw } = await world();
     await turn(Promise.resolve()).done;
     expect(await written()).toBe(true);
@@ -522,7 +522,7 @@ describe('记忆的提供者自己撤回登记', () => {
     withdraw();
     const result = await rolling;
     expect(result).toMatchObject({ ok: false, deletedMessages: 0 });
-    expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('删除消息失败') }]);
+    expect(toSource(result.errors)).toEqual([{ path: '', reason: '检查点正在关闭，对话没有回滚' }]);
     expect(await written()).toBe(false);
   });
 });

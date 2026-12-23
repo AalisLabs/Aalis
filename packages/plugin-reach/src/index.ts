@@ -434,7 +434,7 @@ async function run(caps: Caps): Promise<void> {
     // 签发时在会话表里的会话，之后它或它的根会话删掉了：按会话的设置跟着没了，档位会按查不到的会话落回工作区档。与签发时找不到
     // 根会话的同样按没有本地效果
     const listed = lookup(sessionId) !== undefined;
-    return () =>
+    const now = (): Reach =>
       listed && !rootSessionOf(lookup(sessionId), lookup)
         ? NO_LOCAL_EFFECT
         : resolveReach({
@@ -449,6 +449,14 @@ async function run(caps: Caps): Promise<void> {
             limits,
             lists: sessionLists,
           });
+    // 存着档位的、判 owner 的先停了（停机、重载），此刻读到的是缺省值，不是主人设的：照最后一次读得到时的
+    const asked = caps.authority.present;
+    let last = now();
+    return () => {
+      if (caps.sessionManager.present && caps.sessionSettings.present && (caps.authority.present || !asked))
+        last = now();
+      return last;
+    };
   }
 
   const service: ReachService = {

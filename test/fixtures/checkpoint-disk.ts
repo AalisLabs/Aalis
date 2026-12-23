@@ -1,10 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { expect } from 'vitest';
 import type { CheckpointState } from '../../packages/api-checkpoint/src/index.js';
 import type { ContributionHandle } from '../../packages/api-contributions/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
-import type { LocalItem } from '../../packages/api-storage/src/index.js';
+import type { LocalItem, MutationRecorder } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
 import { readEntriesOf } from './memory-entries.js';
 
@@ -20,7 +21,8 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
 /**
  * 一份内存「磁盘」+ storage 的假实现，配一个直接构造的 checkpoint 服务。磁盘的键：checkpoint 自己的备份与清单是存储地址，
  * 用户文件是真实路径。存储地址的各方法不快照；`local(credential)` 交出本机文件视图，它的写入、删除与移动复刻 storage-local
- * 的写前快照（每次实际改动前调 beforeMutate，做完报给它），`opened` 记下开视图用的凭据。
+ * 的写前快照（每次实际改动前调 beforeMutate，做完报给它），`local(credential, record)` 交出的改动前调的是 record，两者的方法都经
+ * `files`，换掉它的方法两边都换。`opened` 记下开视图用的凭据。
  * `unreadable` 里的路径「存在但读不出来」：读取（含按流读）抛错；`warns` 收集服务记的告警。记忆替身里没有消息：提交时这一轮的
  * 消息时间戳只有 runTurn 的 received 交出的，用例要别的记忆时另调 setDeps。
  * 用例里的会话与回合 id 只用小写字母、数字与 `-`：这样的 id 目录名就是它本身，soleTurnId、manifestOf 与 blobOf 照 id 拼地址。
@@ -70,16 +72,20 @@ export function makeCheckpointService({
     ids.delete(from);
   };
 
+  /** 这一次调用改动前要调的，用掉就清：用例在换掉的方法里另做的改动不算它的 */
+  const calling = new AsyncLocalStorage<{ record?: MutationRecorder }>();
   // 照 storage-local：做之前交快照，交出这个视图、原内容经它读，做完报给它；回合外的写入由 checkpoint 跳过
   const recorded = async (path: string, op: 'write' | 'delete' | 'rename', step: () => void, toPath?: string) => {
-    const report = await svc.beforeMutate(path, op, files, toPath);
+    const call = calling.getStore();
+    const report = await (call?.record?.(path, op, files, toPath) ?? svc.beforeMutate(path, op, files, toPath));
+    if (call) call.record = undefined;
     try {
       step();
     } catch (err) {
-      report?.('undone');
+      await report?.('undone');
       throw err;
     }
-    report?.('done');
+    await report?.('done');
   };
 
   const files = {
@@ -158,16 +164,22 @@ export function makeCheckpointService({
       if ([...disk.keys()].some(key => key.startsWith(`${uri}/`))) return { isDirectory: true, size: 0, mtime };
       throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     },
-    local: (credential: ReachCredential) => {
+    local: (credential: ReachCredential, record?: MutationRecorder) => {
       opened.push(credential);
-      return files;
+      if (!record) return files;
+      return new Proxy(files, {
+        get:
+          (_, method: keyof typeof files) =>
+          (...args: unknown[]) =>
+            calling.run({ record }, () => (files[method] as (...args: unknown[]) => unknown)(...args)),
+      });
     },
   };
 
   const warns: string[] = [];
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
   const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions, keepTurns };
-  svc = new CheckpointServiceImpl(cfg, logger as never, storage as never, () => states);
+  svc = new CheckpointServiceImpl(cfg, logger as never, storage as never, () => states, new AbortController().signal);
   svc.setDeps({
     memory: { use: { readEntries: readEntriesOf([]) } } as never,
     emitMessagesDeleted() {},

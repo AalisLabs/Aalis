@@ -18,10 +18,15 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkpoint, type MutationReader } from '../../packages/api-checkpoint/src/index.js';
+import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { type Hooks, hooks as hooksCap } from '../../packages/api-hooks/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
-import { type BoundStorage, type LocalFiles, storage as storageService } from '../../packages/api-storage/src/index.js';
+import {
+  type BoundStorage,
+  type LocalFiles,
+  type MutationReader,
+  storage as storageService,
+} from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { configSchema } from '../../packages/plugin-checkpoint/src/config.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
@@ -615,6 +620,7 @@ describe('checkpoint × storage (真 fs)', () => {
       logger as never,
       faulty,
       () => [],
+      new AbortController().signal,
     );
 
     const result = await faultySvc.rollback('s9', turnId, 'code', credential);
@@ -838,6 +844,7 @@ describe('checkpoint × storage (真 fs)', () => {
       silentLogger(),
       store,
       () => [],
+      new AbortController().signal,
     );
     const changed: Array<string | undefined> = [];
     keeping.setDeps({

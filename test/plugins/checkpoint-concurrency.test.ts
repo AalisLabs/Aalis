@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blobOf, makeCheckpointService as makeService } from '../fixtures/checkpoint-disk.js';
+import { blobOf, makeCheckpointService as makeService, manifestOf } from '../fixtures/checkpoint-disk.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -80,7 +80,7 @@ describe('checkpoint 并发回合按写入时所在的回合归属', () => {
     expect([...disk.keys()].filter(k => k.startsWith('ws:/checkpoints/s/t1/blobs/'))).toEqual([]);
   });
 
-  it('停用时提交了的回合还在跑：之后这一轮里的写入不记录', async () => {
+  it('停用时提交了的回合还在跑：之后这一轮里的写入不记录，清单写明有没记下的', async () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/late.txt', 'orig'); // 覆盖已有文件：记录的话会多出一份备份
     const proceed = deferred();
@@ -95,7 +95,7 @@ describe('checkpoint 并发回合按写入时所在的回合归属', () => {
     proceed.resolve();
     await running;
 
-    expect(disk.get('ws:/checkpoints/s/t1/manifest.json')).toBe(committed);
+    expect(manifestOf(disk, 's', 't1')).toEqual({ ...JSON.parse(committed!), missed: true });
     expect((await svc.getManifest('s', 't1'))?.files.map(f => f.path)).toEqual(['/w/a.txt']);
     expect([...disk.keys()].filter(k => k.startsWith('ws:/checkpoints/s/t1/blobs/'))).toEqual([]);
   });

@@ -4,9 +4,8 @@
 
 // biome-ignore lint/style/noRestrictedImports: 文件内容的摘要要按流算：Web Crypto 的 digest 只收整块数据，大文件不能整份读进内存
 import { createHash } from 'node:crypto';
-import { sep } from 'node:path';
-import type { MutationReader } from '@aalis/api-checkpoint';
-import { isStorageNotFound, type LocalFiles, type LocalItem } from '@aalis/api-storage';
+import { basename, dirname, join, sep } from 'node:path';
+import { isStorageNotFound, type LocalFiles, type LocalItem, type MutationReader } from '@aalis/api-storage';
 
 export type Kind = 'file' | 'directory' | 'symlink';
 
@@ -32,6 +31,13 @@ export async function look(files: Pick<LocalFiles, 'lstat'>, path: string): Prom
     if (isStorageNotFound(err)) return undefined;
     throw err;
   }
+}
+
+/** path 在盘上此刻的写法，see 看一处；那里没有、看不了的，从最近的看得到的一级上级算 */
+export async function onDisk(path: string, see: (at: string) => Promise<LocalItem | undefined>): Promise<string> {
+  const there = await see(path).catch(() => undefined);
+  if (there || dirname(path) === path) return there?.path ?? path;
+  return join(await onDisk(dirname(path), see), basename(path));
 }
 
 /** 前后两次看到的是同一样，没改过。目录的大小与修改时间随里面的变，不比 */
