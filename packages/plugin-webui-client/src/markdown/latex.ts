@@ -81,7 +81,7 @@ export function mathAndTables(this: unknown, { streaming }: { streaming: boolean
     });
     const tree = parser(page.source);
     // 表身到哪里为止由解析器定，读完才知道修得对不对：修错了的记下不修，再读一遍
-    const wrong = page.mended.flatMap(wrongIn);
+    const wrong = page.mended.flatMap(rows => wrongIn(rows, page.streaming));
     for (const separator of wrong) refused.add(separator);
     return wrong.length ? parse(owners, refused) : tree;
   };

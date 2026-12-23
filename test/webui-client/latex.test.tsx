@@ -664,9 +664,9 @@ it('程序内部用的字、行分隔符与 NUL 写在原文里照样显示', ()
 });
 
 it('解析的遍数不随公式的个数涨：没有代码、链接的只一遍，有的两遍', () => {
-  const passes = (text: string): number => {
+  const passes = (text: string, streaming = false): number => {
     parses.count = 0;
-    look(text);
+    look(text, streaming);
     return parses.count;
   };
   const steps = Array.from({ length: 30 }, (_, n) => `\n\n    第 ${n} 步：\\[\nx = 1\n\ny = ${n}\n\\]`).join('');
@@ -680,6 +680,8 @@ it('解析的遍数不随公式的个数涨：没有代码、链接的只一遍�
   // 不空行接着写的几张也是，后面的在前一张退成文字之后才露出来
   const next = '| a | b |\n|---|---|---|\n| 1 | 2 | 3 |\n| c | d | e |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |';
   expect(passes(next)).toBe(2);
+  // 正在输出，紧跟在一行文字后面，每一行后面都隔着分隔行
+  expect(passes(`如下：\n| a | b | c |\n${'|---|---|\n| 1 | 2 | 3 |\n'.repeat(20)}`, true)).toBe(1);
 });
 
 describe('表格的一行与紧接着表格的公式', () => {

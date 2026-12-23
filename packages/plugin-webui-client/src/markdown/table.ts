@@ -61,7 +61,7 @@ export interface Row {
   under: number;
   /** 有几格。没有竖线的、正在输出还没写完的是 0 */
   cols: number;
-  /** 末尾的空格子不算，有几格。只有横线的里面没有内容，是 0；正在输出还没写完的，也是 0 */
+  /** 末尾的空格子不算，有几格。只有横线的里面没有内容，是 0；正在输出、还看不出下一行是不是分隔行的，可能是另一张的表头，也是 0 */
   filled: number;
   /** 下一行是占位的，不是分隔行 */
   isAboveFiller: boolean;
@@ -84,8 +84,10 @@ const isNext = (table: Row[], { heads }: Row, n = table.length): boolean => {
  * 第 n 行起的一张照表头修，修错了：表身的宽度说明错的是表头。
  * - 表头比分隔行多、表身每一行都放得进分隔行那么多列：多出来的竖线在表头的某一格里、没有转义，照它补列会让表身错位；
  * - 表身有放不进表头的（末尾的空格子不算）：表头漏了一格，照它修成表格的话，表身多出来的格子不显示
+ *
+ * 表头比分隔行多、正在输出时，写到放不进分隔行的一行才算修对：先当成修对的话，下一行可能又要改回来
  */
-const isWrong = (rows: Row[], n: number): boolean => {
+const isWrong = (rows: Row[], n: number, streaming: boolean): boolean => {
   const { cols, written } = rows[n];
   if (written === undefined) return false;
   // 表身里的一张，下一行是它的分隔行
@@ -94,17 +96,17 @@ const isWrong = (rows: Row[], n: number): boolean => {
   for (let k = 1; k < table.length && !isNext(table, table[k], k); k++) {
     [width, most] = [Math.max(width, table[k].cols), Math.max(most, table[k].filled)];
   }
-  return most > cols || (cols > written && width > 0 && width <= written);
+  return most > cols || (cols > written && (streaming || width > 0) && width <= written);
 };
 
 /**
  * 一张修了的表格修错了的话，要不修的各分隔行从哪里起：它自己的，与它退成文字之后露出来的：占位的，又写了一遍的，与表身里的另几张里也修
  * 错了的
  */
-export const wrongIn = (rows: Row[]): number[] => {
+export const wrongIn = (rows: Row[], streaming: boolean): number[] => {
   const isAgain = ({ heads }: Row) => heads > 0 && heads !== rows[0].cols;
-  return isWrong(rows, 0)
-    ? rows.flatMap((row, n) => (row.isAboveFiller || isAgain(row) || isWrong(rows, n) ? [row.under] : []))
+  return isWrong(rows, 0, streaming)
+    ? rows.flatMap((row, n) => (row.isAboveFiller || isAgain(row) || isWrong(rows, n, streaming) ? [row.under] : []))
     : [];
 };
 
@@ -124,10 +126,11 @@ export function tables(page: Page): Disguise {
     const separator = lineAt(page.source, under);
     const right = matching(line, separator);
     const isCounted = line.includes('|') && (!page.streaming || under <= page.source.length);
+    const isPending = page.streaming && /^[ \t>|:-]*$/.test(page.source.slice(under));
     return {
       under,
       cols: isCounted ? countCols(line) : 0,
-      filled: isCounted && !SEPARATOR.test(line) ? filled(line) : 0,
+      filled: isPending || SEPARATOR.test(line) ? 0 : filled(line),
       isAboveFiller: SEPARATOR.test(separator) && !isRule(separator),
       heads: isRule(separator) ? right : 0,
       written: isCounted && !right && SEPARATOR.test(separator) ? marksOf(separator).length : undefined,
@@ -161,13 +164,16 @@ export function tables(page: Page): Disguise {
         return undefined;
       }
       table = [row];
-      page.mended.push(table);
+      // 试探能不能打断一段文字的，读完分隔行就停，没有表身可比
+      if (!this.interrupt) page.mended.push(table);
       return line;
     },
     apart: next => {
       if (!table) return false;
       quoteNext(page, next);
-      return isNext(table, rowOf(next, read(page, next, inside)));
+      const row = rowOf(next, read(page, next, inside));
+      // 正在输出的，那一条分隔行写完一行才算
+      return isNext(table, row) && (!page.streaming || page.source.includes('\n', row.under));
     },
   };
 }
