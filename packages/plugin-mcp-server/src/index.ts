@@ -17,7 +17,13 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { network } from '@aalis/api-network';
-import { type ToolCallRequest, type ToolService, tools as toolsService } from '@aalis/api-tools';
+import {
+  exitCodeOf,
+  type ToolCallRequest,
+  type ToolService,
+  toolFailed,
+  tools as toolsService,
+} from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
@@ -282,9 +288,13 @@ export function buildMcpServer(
     const callCtx: ToolCallRequest = { sessionId: 'mcp-server', ...client, people: [client], signal: extra.signal };
 
     try {
-      const result = await tools.execute(toolName, args, callCtx);
-      // MCP 侧只透传文本：工具交给主模型看的图（images）是 agent 回合内的载荷，不在此暴露
-      return { content: [{ type: 'text', text: result.content }] };
+      const { content } = await tools.execute(toolName, args, callCtx);
+      // MCP 侧只透传文本：工具交给主模型看的图（images）是 agent 回合内的载荷，不在此暴露。执行器把抛错与拒绝写成带 error 的
+      // 结果，不抛出：失败与否看结果
+      return {
+        content: [{ type: 'text', text: content }],
+        isError: toolFailed(content, exitCodeOf(meta.display, content)),
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: 'text', text: `执行失败：${msg}` }], isError: true };

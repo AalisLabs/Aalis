@@ -184,6 +184,54 @@ describe('plugin-mcp-server — 同名与限场所的工具', () => {
   });
 });
 
+describe('plugin-mcp-server — 工具失败时告诉客户端', () => {
+  it.each<[string, Pick<RegisteredTool, 'handler' | 'display'>, string, boolean]>([
+    [
+      '抛错',
+      {
+        handler: async () => {
+          throw new Error('文件不存在');
+        },
+      },
+      '{"error":"文件不存在"}',
+      true,
+    ],
+    ['回带 error 的结果', { handler: async () => '{"error":"没有权限"}' }, '{"error":"没有权限"}', true],
+    [
+      '命令退出码不为 0',
+      {
+        handler: async () => '{"exitCode":2}',
+        display: { kind: 'command', command: 'command', result: { exitCode: 'exitCode' } },
+      },
+      '{"exitCode":2}',
+      true,
+    ],
+    ['做成了', { handler: async () => '{"ok":true}' }, '{"ok":true}', false],
+  ])('工具%s：正文照交，isError 照实填', async (_, tool, text, isError) => {
+    const registry = makeToolRegistry(makeLogger());
+    registry.register(
+      {
+        definition: {
+          type: 'function',
+          function: { name: 'zz_probe', description: '探针', parameters: { type: 'object', properties: {} } },
+        },
+        policy: { level: 0, confirm: false },
+        ...tool,
+      },
+      'zz-a',
+      'zz-a',
+    );
+    const server = buildMcpServer(registry, { toolGroups: [], maxLevel: 0 }, 'aalis');
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const result = await client.callTool({ name: 'zz_probe', arguments: {} });
+    expect(result).toMatchObject({ content: [{ type: 'text', text }], isError });
+    await client.close();
+    await server.close();
+  });
+});
+
 describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 Aalis 工具', () => {
   async function setup(opts: { maxLevel?: number } = {}) {
     const tools = new FakeToolService();
