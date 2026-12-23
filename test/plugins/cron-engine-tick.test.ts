@@ -295,13 +295,15 @@ it.each(['0 0 2 * *', '0 0 * 2 *', '0 0 * * 5'])('当地零点的日期、月份
   });
 });
 
-it('带时区的年度任务在 100 毫秒内找到下一年元旦', async () => {
+it('带时区的年度任务找下一年元旦时，共用一个时区格式器、每小时只换算头尾两次', async () => {
   await withEngine(T0, ({ engine }) => {
+    const converted = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
     const from = new Date('2025-12-31T16:00:00Z');
-    const start = performance.now();
-    const next = engine.nextFireTime('@yearly', from, undefined, { timeZone: 'Asia/Shanghai' });
-    const elapsed = performance.now() - start;
-    expect(next).toBe(Date.parse('2026-12-31T16:00:00Z'));
-    expect(elapsed).toBeLessThanOrEqual(100);
+    expect(engine.nextFireTime('@yearly', from, undefined, { timeZone: 'Asia/Shanghai' })).toBe(
+      Date.parse('2026-12-31T16:00:00Z'),
+    );
+    expect(new Set(converted.mock.contexts).size).toBe(1);
+    // 逐分钟找要换算 525,600 次。from 所在的那一小时（元旦零点）日期与小时都对，逐分钟看
+    expect(converted.mock.calls.length).toBeLessThanOrEqual(365 * 24 * 2 + 60);
   });
-}, 60000);
+});

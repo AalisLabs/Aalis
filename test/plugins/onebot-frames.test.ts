@@ -1106,8 +1106,10 @@ describe('QQ 工具经适配器', () => {
     answer = undefined;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
+      const earlier = actions.length;
       const pending = again();
-      for (let i = 0; i < 20; i++) await drain();
+      // 文件先存成会话附件，内容散列在线程池里算，机器忙时几轮事件循环等不到
+      await vi.waitFor(() => expect(actions.slice(earlier).map(a => a.action)).toContain(action));
       const before = actions.filter(a => a.action === 'delete_msg').length;
       // 还在等应答的，与等满时限没等到的
       await expect(Promise.resolve(call('onebot_recall_self'))).rejects.toThrow('没有它的消息编号，撤不了');
@@ -1213,8 +1215,7 @@ describe('QQ 工具经适配器', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const pending = Promise.resolve(call('onebot_forward_single_msg', { message_id: '7' })).catch(() => {});
-      for (let i = 0; i < 20; i++) await drain();
-      expect(actions.at(-1)?.action).toBe('forward_group_single_msg');
+      await vi.waitFor(() => expect(actions.at(-1)?.action).toBe('forward_group_single_msg'));
       await send('后发出的');
       await vi.advanceTimersByTimeAsync(31_000);
       await pending;
