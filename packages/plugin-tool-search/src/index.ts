@@ -235,7 +235,7 @@ export class DiscoveredToolsRegistry {
     private maxSessions = 500,
   ) {}
 
-  /** 并入一轮提取结果,返回该会话当前完整发现集(名字按最近使用排序的 LRU) */
+  /** 把 names 排到最近的一端，返回该会话当前完整的发现集；超出上限的从最久没用的去掉 */
   absorb(sessionId: string, names: Iterable<string>): Set<string> {
     let reg = this.sessions.get(sessionId);
     if (!reg) {
@@ -521,6 +521,13 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
     },
   });
 
+  // 调用过的算最近用过；经固定入口调的，这里给的已是真名
+  hooks.use.middleware('agent:tool:after', async (data, next) => {
+    if (data.name !== SEARCH_TOOL_NAME && data.name !== DISPATCH_TOOL_NAME)
+      discoveredRegistry.absorb(data.toolCallContext.sessionId, [data.name]);
+    await next();
+  });
+
   // 注册 agent:llm:before 钩子 —— 整体替换 data.tools(agent 每轮迭代会重置
   // tools 为原始全量后重跑本钩子,过滤幂等重算,与其它 handler 顺序无关)
   hooks.use.middleware('agent:llm:before', async (data, next) => {
@@ -535,11 +542,13 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       return;
     }
 
-    // 从消息历史提取已发现的工具,并入会话级注册表(裁剪摧毁消息证据后仍记得)
-    const discovered = discoveredRegistry.absorb(
-      data.sessionId ?? 'default',
-      extractDiscoveredTools(data.messages, maxDiscoveredKeep),
-    );
+    // 从消息历史提取已发现的工具，并入会话级注册表（裁剪摧毁消息证据后仍记得）。先后以给出、调用那一刻记下的为准，历史里认出的只补
+    // 还没有的（重启之后集是空的），排在旧的一端：给出时被截断的结果在历史里认不出，照历史重排会把刚给出的排成最旧的、当即挤掉
+    const sessionId = data.sessionId ?? 'default';
+    const discovered = discoveredRegistry.absorb(sessionId, [
+      ...extractDiscoveredTools(data.messages, maxDiscoveredKeep),
+      ...discoveredRegistry.peek(sessionId),
+    ]);
 
     // 本轮工具已由 agent 按会话选的工具过滤；摘要只取说明、分组与 direct，给模型的以 allDefs 为准。
     const otherToolNames = allDefs
