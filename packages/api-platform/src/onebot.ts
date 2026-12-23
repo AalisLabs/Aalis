@@ -1,3 +1,5 @@
+import { labelName } from '@aalis/schema-message';
+
 /** 实现端接受数字消息号，不能无损转换的保留原串。 */
 export function oneBotMessageId(id: string): number | string {
   const n = Number(id);
@@ -42,13 +44,12 @@ export function forwardSenderId(...given: unknown[]): string | undefined {
 }
 
 /**
- * 合并转发里一个发送人给模型看的写法：昵称(账号)，没给账号的写 昵称(账号未知)；没给昵称、拿账号当名字的只写一遍。昵称是本人随意起
- * 的，冒充不了别人：它里面的半角括号换成全角（一行里头一对半角括号写的总是账号），换行与连着的空白并成一个空格（做不出另一行）
+ * 合并转发里一个发送人给模型看的写法：昵称(账号)，没给账号的写 昵称(账号未知)；没给昵称、拿账号当名字的只写一遍。昵称按 labelName
+ * 写，半角括号里的总是账号
  */
 export function forwardSender(name: string, userId: string | undefined): string {
   if (name === userId) return name;
-  const plain = name.replace(/\s+/g, ' ').replaceAll('(', '（').replaceAll(')', '）');
-  return `${plain}(${userId ?? '账号未知'})`;
+  return `${labelName(name)}(${userId ?? '账号未知'})`;
 }
 
 /** 参与人给模型看的写法：前 8 个用「, 」连起来，有没列出的人时末尾接人数 */

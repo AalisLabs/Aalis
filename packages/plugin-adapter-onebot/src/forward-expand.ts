@@ -8,14 +8,14 @@ import { participantsForModel } from '@aalis/api-platform';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
+import { escapeMarkup, type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
 import { cacheOneAttachment, type StoreAttachment, warnNotStored } from './attachment-cache.js';
 import type { ExpandedForward, ForwardMediaTask, ResolvedForwardMedia } from './forward.js';
 import { collectInlineIds, expandForward, forwardedChat } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
 import { t } from './texts.js';
 import type { OneBotMessageSegment } from './types.js';
-import { collectForwardSegments, escapeMarkup, truncateCodePoints } from './types.js';
+import { collectForwardSegments, truncateCodePoints } from './types.js';
 
 /**
  * 合并转发摘要默认 system prompt，language 是输出语言（outputLanguageFor 给的语言名）。

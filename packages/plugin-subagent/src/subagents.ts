@@ -17,7 +17,7 @@ import {
 import type { SessionAt } from '@aalis/api-session-settings';
 import type { ToolCallContext } from '@aalis/api-tools';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
-import type { FromTurn, IncomingMessage, TurnRecord } from '@aalis/schema-message';
+import { type FromTurn, getSenderLabel, type IncomingMessage, type TurnRecord } from '@aalis/schema-message';
 import type { Caps } from './index.js';
 import { t } from './texts.js';
 import { GENERAL, type SubagentType } from './types.js';
@@ -457,7 +457,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const name = record ? nameOf(record) : session;
       names.push(name);
       if (record?.parentId === to) hasChild = true;
-      const head = `${name}（${session}）`;
+      const head = getSenderLabel(name, session);
       if (wasStopped(result) && record && spent(branchOf(sm, record).unit)) return `${head}用完预算，已停下。`;
       switch (result.outcome) {
         case 'replied':
@@ -622,8 +622,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   /** 空闲通知怎么写 */
   function wordIdle(sm: SessionManagerService, [{ target }]: readonly IdleWatch[]): Wording {
     const name = nameOf(sm.getSession(target)!);
+    const label = getSenderLabel(name, target);
     return {
-      content: busy(target) ? `${name}（${target}）空闲下来过，现在又在忙。` : `${name}（${target}）空闲下来了。`,
+      content: busy(target) ? `${label}空闲下来过，现在又在忙。` : `${label}空闲下来了。`,
       hostNotice: { kind: IDLE_NOTICE, id: target, text: t('idleNotice', { name }) },
     };
   }
@@ -634,7 +635,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
    */
   function deliver(target: string, content: string, source: string, callCtx: Caller, waiting: boolean): Delivery {
     const sender = sessionManager.use.getSession(callCtx.sessionId);
-    const label = sender ? `${nameOf(sender)}（${sender.id}）` : callCtx.sessionId;
+    const label = sender ? getSenderLabel(nameOf(sender), sender.id) : callCtx.sessionId;
     const report = callCtx.turnId && returnTo(target, callCtx.sessionId, turnFacts(callCtx), callCtx.turnId);
     const message: IncomingMessage = {
       content: `来自 ${label}：${content}`,

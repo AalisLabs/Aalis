@@ -18,7 +18,15 @@ import { type MemoryService, readSince, visibleText } from '@aalis/api-memory';
 import type { PersonaService } from '@aalis/api-persona';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import type { Message } from '@aalis/schema-message';
-import { identityKey, isDialogue, isPersonSpeech, WellKnownMetadataKeys } from '@aalis/schema-message';
+import {
+  getSenderLabel,
+  identityKey,
+  isDialogue,
+  isPersonSpeech,
+  labelName,
+  oneLine,
+  WellKnownMetadataKeys,
+} from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import type { RelationService } from './service.js';
 import type {
@@ -1053,16 +1061,16 @@ function renderHistoryForLLM(history: Message[], botName: string): string {
   const lines: string[] = [];
   for (const m of history) {
     const { userId, nickname } = senderOf(m);
-    let sender: string;
+    let sender: string | undefined;
     if (m.role === 'assistant') {
-      sender = userId ? `${nickname ?? botName}(${userId})` : botName;
+      sender = userId ? getSenderLabel(nickname ?? botName, userId) : botName;
     } else if (m.role === 'notice') {
       sender = '系统通知';
     } else {
-      sender = `${nickname ?? '匿名'}(${userId ?? '?'})`;
+      sender = getSenderLabel(nickname ?? '匿名', userId ?? '?');
     }
     const mid = metaString(m, WellKnownMetadataKeys.MessageId) ?? '-';
-    lines.push(`[${mid}] (${sender}) ${visibleText(m).replace(/\n+/g, ' ').slice(0, 400)}`);
+    lines.push(`[${mid}] (${sender}) ${oneLine(visibleText(m)).slice(0, 400)}`);
   }
   return lines.join('\n');
 }
@@ -1143,7 +1151,7 @@ function buildExtractionPrompt(
   const entList = renderEntityCandidates(candidateEntities);
   const senderList = senders.size
     ? [...senders.values()]
-        .map(v => `- platform=${v.platform ?? '?'} userId=${v.userId} nickname=${v.nickname ?? ''}`)
+        .map(v => `- platform=${v.platform ?? '?'} userId=${v.userId} nickname=${labelName(v.nickname ?? '')}`)
         .join('\n')
     : '（窗口内未出现可识别的入站用户）';
   const neighborBlock = renderSenderNeighbors(senderNeighbors);
@@ -1403,7 +1411,7 @@ function collectSenders(userMsgs: Message[]): Senders {
  *   ## Alice (onebot:1234567)
  *     event[eid] 开黑《三角洲》  role=participant w=0.3
  *     entity[entid] 三角洲 (work)  role=enthusiast w=0.7
- *     person→Bob(onebot) "friend" w=1.0
+ *     person→Bob(onebot:2345678) "friend" w=1.0
  * 没邻居的发言人/新人不渲染。
  */
 function renderSenderNeighbors(neighbors: SenderNeighborhood[]): string {
@@ -1411,7 +1419,7 @@ function renderSenderNeighbors(neighbors: SenderNeighborhood[]): string {
   const blocks: string[] = [];
   for (const n of neighbors) {
     const lines: string[] = [];
-    lines.push(`## ${n.nickname ?? '匿名'} (${n.personId})`);
+    lines.push(`## ${labelName(n.nickname ?? '匿名')} (${n.personId})`);
     for (const e of n.edges) {
       const w = e.weight.toFixed(1);
       if (e.kind === 'person-event') {
@@ -1426,7 +1434,7 @@ function renderSenderNeighbors(neighbors: SenderNeighborhood[]): string {
         const otherId = e.fromPersonId === n.personId ? e.toPersonId : e.fromPersonId;
         const other = n.personById.get(otherId);
         const dir = e.fromPersonId === n.personId ? '→' : '←';
-        lines.push(`  person${dir}${other?.displayName ?? otherId} "${e.relationType}" w=${w}`);
+        lines.push(`  person${dir}${getSenderLabel(other?.displayName, otherId)} "${e.relationType}" w=${w}`);
       }
     }
     blocks.push(lines.join('\n'));

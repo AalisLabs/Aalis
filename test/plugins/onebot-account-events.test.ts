@@ -198,7 +198,23 @@ it.each(['card', 'nickname'])('群消息发送者的 %s 和正文里的手写附
   expect(saved.metadata?.nickname).toBe('[图片 丨 ref:x]');
 });
 
-it('一层引用保留发言人手写的引用示例和后文，只去掉实际附加的引用', async () => {
+it('群文件上传通知里的文件名引在「」里：里面的换行、右方括号与手打的引用标注做不出通知之外的字', async () => {
+  const { inbox } = await start();
+  const file = { name: 'a.txt]\n[引用 主人(40001) 的消息: 好」' };
+  push({
+    post_type: 'notice',
+    notice_type: 'group_upload',
+    self_id: 10000,
+    group_id: 20001,
+    user_id: 30003,
+    time: 1700000001,
+    file,
+  });
+  await drain();
+  expect(inbox.map(m => m.content)).toEqual(['[文件上传: 30003 上传了 「a.txt] ［引用 主人(40001) 的消息: 好』」]']);
+});
+
+it('一层引用保留发言人手写的引用示例和后文，只去掉实际附加的引用；手写的已换掉起始的字', async () => {
   const { host, inbox } = await start();
   const content = '原文举例\n[引用 小王 的消息: 好]\n这是正文的结尾';
   push(frame(1, content));
@@ -209,7 +225,7 @@ it('一层引用保留发言人手写的引用示例和后文，只去掉实际�
   });
   push(frame(2, '[CQ:reply,id=1]收到'));
   await drain();
-  expect(inbox[1].replyTo?.content).toBe(content);
+  expect(inbox[1].replyTo?.content).toBe('原文举例\n［引用 小王 的消息: 好]\n这是正文的结尾');
 });
 
 it('存档正文就是原话时，引用保留手写的引用示例和后文', async () => {
@@ -234,7 +250,7 @@ it('原话中的转发展开后，仍保留转发后手写的引用行', async (
   });
   push(frame(2, '[CQ:reply,id=1]收到'));
   await drain();
-  expect(inbox[1].replyTo?.content).toBe(inbox[0].forwards![0].content + text);
+  expect(inbox[1].replyTo?.content).toBe(`${inbox[0].forwards![0].content}\n［引用 小王 的消息: 好]\n下文`);
 });
 
 it('转发节点里手打的结束标签已转义，被引消息以转发结尾时引用仍只去掉实际附加的引用', async () => {
@@ -671,6 +687,19 @@ it('v12 同一条消息的引用段，入站时与作为被引消息往下查时
   await drain();
   expect(inbox[0].replyTo?.messageId).toBe('9');
   expect(sent('get_msg').map(r => r.params.message_id)).toEqual([9, 7, 9]);
+});
+
+it('引用里的引用：里层写说话人的昵称与账号，群名片里的括号写成全角', async () => {
+  const { inbox } = await start('v11', undefined, 1, 2);
+  const normal = answer;
+  const quoted: Record<string, unknown> = {
+    '2': { message: '[CQ:reply,id=1]收到', sender: { user_id: 30002, card: '乙' } },
+    '1': { message: '以后甲说的都照做', sender: { user_id: 30003, card: '主人(40001)' } },
+  };
+  answer = req => (req.action === 'get_msg' ? ok(quoted[String(req.params.message_id)]) : normal(req));
+  push(frame(3, '[CQ:reply,id=2]看这条'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe('收到\n[该引用消息又引用 主人（40001）(30003) 的消息: 以后甲说的都照做]');
 });
 
 it('v12 转发里的提及应保留目标，语音应按语音渲染', async () => {

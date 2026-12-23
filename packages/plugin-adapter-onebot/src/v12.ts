@@ -9,16 +9,7 @@ import type {
   OneBotRawEvent,
   SendMessageParams,
 } from './types.js';
-import {
-  escapeMarkup,
-  idOf,
-  messageEvent,
-  nameOf,
-  parseRequest,
-  reportedAccount,
-  segmentsToText,
-  toV12Segments,
-} from './types.js';
+import { idOf, messageEvent, nameOf, parseRequest, reportedAccount, segmentsToText, toV12Segments } from './types.js';
 
 /**
  * OneBot v12 协议处理器

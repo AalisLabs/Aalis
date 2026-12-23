@@ -22,7 +22,7 @@ import {
 } from '@aalis/core';
 import { defineConfig, parseConfig, type SessionFieldsOf } from '@aalis/schema-config';
 import { textOf, toSource } from '@aalis/schema-i18n';
-import { oneSpeaker } from '@aalis/schema-message';
+import { getSenderLabel, labelName, oneSpeaker } from '@aalis/schema-message';
 import { extractJsonCandidate, tryParseJsonObject } from '@aalis/util-json-repair';
 import { parse as parseYaml } from 'yaml';
 import { t } from './texts.js';
@@ -366,13 +366,11 @@ class PersonaServiceImpl implements PersonaService {
       if (id.platform) {
         prompt += `当前平台：${id.platform}\n`;
       }
-      if (id.selfId || id.selfNickname) {
-        const selfLabel = id.selfNickname ? `${id.selfNickname}${id.selfId ? `（${id.selfId}）` : ''}` : id.selfId;
-        prompt += `你在当前平台的账号：${selfLabel}\n`;
-      }
+      const self = getSenderLabel(id.selfNickname, id.selfId);
+      if (self) prompt += `你在当前平台的账号：${self}\n`;
       if (id.sessionType) prompt += `会话类型：${id.sessionType}\n`;
       if (id.multiParty) {
-        if (id.groupName) prompt += `群名称：${id.groupName}\n`;
+        if (id.groupName) prompt += `群名称：${labelName(id.groupName)}\n`;
         if (id.groupId) prompt += `群号：${id.groupId}\n`;
         // 自身群身份（关键：避免 LLM 误以为自己是普通群员）
         if (id.selfRole) {
@@ -380,7 +378,7 @@ class PersonaServiceImpl implements PersonaService {
           prompt += `你在该群的身份：${roleLabel}\n`;
         }
         if (id.selfTitle) {
-          prompt += `你在该群的专属头衔：${id.selfTitle}\n`;
+          prompt += `你在该群的专属头衔：${labelName(id.selfTitle)}\n`;
         }
       }
       if (id.entryPlatform) {
@@ -390,14 +388,14 @@ class PersonaServiceImpl implements PersonaService {
         prompt += `当前消息发送者 ID：${id.userId}\n`;
       }
       if (id.nickname) {
-        prompt += `当前消息发送者昵称：${id.nickname}\n`;
+        prompt += `当前消息发送者昵称：${labelName(id.nickname)}\n`;
       }
       if (id.senderRole) {
         const senderRoleLabel = id.senderRole === 'owner' ? '群主' : id.senderRole === 'admin' ? '管理员' : '普通成员';
         prompt += `当前消息发送者群身份：${senderRoleLabel}\n`;
       }
       if (id.senderTitle) {
-        prompt += `当前消息发送者群头衔：${id.senderTitle}\n`;
+        prompt += `当前消息发送者群头衔：${labelName(id.senderTitle)}\n`;
       }
       if (id.multiParty) {
         // 防误认：群名片可被改成「群主」等字样，曾导致把普通成员当群主。

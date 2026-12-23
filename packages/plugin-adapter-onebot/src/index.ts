@@ -39,15 +39,18 @@ import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/sc
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
   ATTACHMENT_REF_KINDS,
+  escapeMarkup,
   type ForwardedChat,
   formatAttachmentRef,
   formatTimeLabel,
+  getSenderLabel,
   type IncomingMessage,
   type Message,
   type MessageAttachment,
   type OutboundDeliveryResult,
   type OutgoingMessage,
   parseAttachmentRefs,
+  quoted,
   REPLY_MARKUP,
   stripSenderPrefix,
   WellKnownKinds,
@@ -91,7 +94,6 @@ import type {
 } from './types.js';
 import {
   ATTACHMENT_LABELS,
-  escapeMarkup,
   hasContent,
   idOf,
   isGroupInviteCard,
@@ -431,9 +433,9 @@ function formatRecallClock(ts: number, now: number): string {
   return sameDay ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
 
-/** 通知里的人：查到昵称写「昵称(id)」，没有写 id，都没有写 fallback（给模型的正文取它的原文） */
+/** 通知里的人：标签同别处说话人的（{@link getSenderLabel}），昵称与账号都没有写 fallback（给模型的正文取它的原文） */
 function who(nick: string | undefined, id: string | undefined, fallback: TextRef): string | TextRef {
-  return nick ? `${nick}(${id})` : (id ?? fallback);
+  return getSenderLabel(nick, id) ?? fallback;
 }
 
 /**
@@ -458,9 +460,8 @@ export function buildRecallNoticeContent(opts: {
   if (original?.content) {
     const bare = stripSenderPrefix(original.content, original.senderLabel).replace(/\s+/g, ' ').trim();
     if (bare) {
-      const excerpt = truncateChars(bare, 60, '…');
       const clock = original.timestamp ? formatRecallClock(original.timestamp, Date.now()) : '';
-      detail = `（${clock ? `${clock} 发送` : '原文'}：「${excerpt}」）`;
+      detail = `（${clock ? `${clock} 发送` : '原文'}：${quoted(truncateChars(bare, 60, '…'))}）`;
     }
   }
   const head = isGroup
@@ -1306,7 +1307,7 @@ function runAdapter(caps: Caps): void {
       if (nestedReplyId) {
         const nested = await fetchReplyMessage(on, version, event, nestedReplyId, sessionId, store, seen);
         if (nested?.content) {
-          const nestedLabel = nested.nickname || nested.userId || '?';
+          const nestedLabel = getSenderLabel(nested.nickname, nested.userId) ?? '?';
           content += `\n[该引用消息又引用 ${nestedLabel} 的消息: ${nested.content}]`;
         }
       }
@@ -2896,7 +2897,7 @@ function runAdapter(caps: Caps): void {
       // 存储待处理的好友请求 flag
       pendingFriendRequests.set(friendRequestKey(req.selfId, req.userId), req.flag);
 
-      const commentPart = req.comment ? `，验证信息：「${escapeMarkup(req.comment)}」` : '';
+      const commentPart = req.comment ? `，验证信息：${quoted(escapeMarkup(req.comment))}` : '';
       const content = `[系统通知] 用户 ${req.userId} 向我发出了好友申请${commentPart}。请决定是否同意，调用 onebot_handle_friend_request 工具处理（user_id="${req.userId}"）。`;
       const text = req.comment
         ? t('friendRequestWithComment', { user: req.userId, comment: req.comment })
@@ -2907,7 +2908,7 @@ function runAdapter(caps: Caps): void {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
       const groupPart = `群 ${req.groupId}`;
-      const commentPart = req.comment ? `，备注：「${escapeMarkup(req.comment)}」` : '';
+      const commentPart = req.comment ? `，备注：${quoted(escapeMarkup(req.comment))}` : '';
       const said = { user: req.userId, group: req.groupId };
 
       if (req.subType === 'invite') {
@@ -3070,7 +3071,7 @@ function runAdapter(caps: Caps): void {
         const opNick = isGroup ? await resolveNickname(on, operatorId, notice.groupId) : undefined;
         const user = who(userNick, notice.userId, t('someoneSubject'));
         const userLabel = toSource(user);
-        const opLabel = opNick ? `${opNick}(${operatorId})` : operatorId;
+        const opLabel = getSenderLabel(opNick, operatorId);
         // 反查与入档排在这个会话先收到的入站交出之后。被撤回的那条刚交出、还没入档时反查不到，照没有原文写
         return async () => {
           // 反查被撤回的归档原文：入站消息归档时带 metadata.messageId（archive:meta.messageId）。
@@ -3218,7 +3219,7 @@ function runAdapter(caps: Caps): void {
       const sessionId = roomOf(selfId, { sessionType: 'group', groupId });
       const fileName = notice.data?.fileName;
       const name = fileName == null ? undefined : String(fileName);
-      const content = `[文件上传: ${notice.userId} 上传了 ${name === undefined ? '未知文件' : escapeMarkup(name)}]`;
+      const content = `[文件上传: ${notice.userId} 上传了 ${name === undefined ? '未知文件' : quoted(escapeMarkup(name))}]`;
       const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: notice.userId });
 
       deliverInOrder(

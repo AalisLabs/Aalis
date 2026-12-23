@@ -10,7 +10,13 @@
 
 import { type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { type IncomingMessage, isPersonSpeech, isVisibleReply, type Message } from '@aalis/schema-message';
+import {
+  getSenderLabel,
+  type IncomingMessage,
+  isPersonSpeech,
+  isVisibleReply,
+  type Message,
+} from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 
 /** 构造上下文用到的能力：读历史的 memory（可缺席），以及记降级原因的 logger */
@@ -43,7 +49,7 @@ export async function buildIncomingImageContext(
   }
 
   if (msg.replyTo?.content) {
-    const tag = msg.replyTo.nickname || msg.replyTo.userId || 'reply';
+    const tag = getSenderLabel(msg.replyTo.nickname, msg.replyTo.userId) ?? 'reply';
     lines.push(`引用消息(${tag})：${compactText(msg.replyTo.content)}`);
   }
 

@@ -189,14 +189,14 @@ describe('plugin-memory-summary: 单位与编号', () => {
       { summaryBudgetRatio: 0.1 },
     );
     await memory.saveMetadata('summary', 's', { summary: SUMMARY });
-    const long = user(`长消息${'甲'.repeat(3000)}完`);
+    const long = user(`长消息\n${'甲'.repeat(3000)}完`);
     await seed(memory, [long, user('后一问')]);
 
     await compression.compress('s', { reason: 'manual' });
 
     expect(llm.requests).toHaveLength(1);
     const conversation = conversationOf(llm.requests[0]);
-    expect(conversation.startsWith(userLine('长消息甲'))).toBe(true);
+    expect(conversation.startsWith(userLine('长消息 甲'))).toBe(true);
     expect(conversation).not.toContain('完');
     expect(conversation).not.toContain('后一问');
     const cap = Math.min(budgetOf(llm.requests[0]), Math.floor(estimateTextTokens(conversation) * 0.1));

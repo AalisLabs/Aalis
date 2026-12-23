@@ -18,19 +18,21 @@ import { forwardSender, forwardSenderId, participantsForModel, segmentSource } f
 
 import {
   ATTACHMENT_REF_KINDS,
+  escapeMarkup,
   type ForwardedChat,
   type ForwardFacts,
   formatAttachmentRef,
+  joinRendered,
+  labelName,
+  type RenderedPart,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import type { OneBotMessageSegment, RenderedPart } from './types.js';
+import type { OneBotMessageSegment } from './types.js';
 import {
   ATTACHMENT_LABELS,
   collectForwardSegments,
-  escapeMarkup,
   getForwardNodes,
   idOf,
-  joinRendered,
   parseCqMessageToSegments,
   segmentsToText,
 } from './types.js';
@@ -157,7 +159,7 @@ function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaColle
         parts.push(collect('video', segmentSource(data.url)));
         break;
       case 'share':
-        parts.push(`[分享:${escapeMarkup(stripNul(String(data.title ?? '')))}]`);
+        parts.push(`[分享:${escapeMarkup(labelName(stripNul(String(data.title ?? ''))))}]`);
         break;
       case 'json':
         parts.push('[JSON卡片]');
@@ -219,7 +221,7 @@ function extractNodeMeta(item: unknown): NodeMeta {
 
   const id = forwardSenderId(data.user_id, data.uin, sender?.user_id);
   const userId = id && stripNul(id);
-  const nickname = escapeMarkup(stripNul(String(data.nickname ?? sender?.nickname ?? data.name ?? userId ?? '匿名')));
+  const nickname = stripNul(String(data.nickname ?? sender?.nickname ?? data.name ?? userId ?? '匿名'));
   return { nickname, userId, segments };
 }
 
@@ -297,7 +299,7 @@ export async function expandForward(
 
     for (let i = 0; i < slice.length; i++) {
       const meta = extractNodeMeta(slice[i]);
-      const sender = forwardSender(meta.nickname, meta.userId);
+      const sender = escapeMarkup(forwardSender(meta.nickname, meta.userId));
       participants.set(meta.userId ?? sender, sender);
 
       const rendered = renderNodeContent(meta.segments, collect);

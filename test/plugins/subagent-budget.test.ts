@@ -49,7 +49,7 @@ describe('token 预算', () => {
 
     await hub.deliveryTurn('aborted');
     await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
-    expect(hub.notices[0].content.split('\n')[0]).toBe(`general-1（${unit}）用完预算，已停下。`);
+    expect(hub.notices[0].content.split('\n')[0]).toBe(`general-1(${unit})用完预算，已停下。`);
   });
 
   it('父会话自己的 token 不算进子代理的单位', async () => {
@@ -124,7 +124,7 @@ describe('用完之后谁能开轮', () => {
     await hub.deliveryTurn('aborted', { during: () => hub.usage(grandchild, 10) });
     await vi.waitFor(() => expect(hub.notices.filter(notice => notice.sessionId === unit)).toHaveLength(1));
     const [notice] = hub.notices.filter(each => each.sessionId === unit);
-    expect(notice.content.split('\n')[0]).toBe(`general-1（${grandchild}）用完预算，已停下。`);
+    expect(notice.content.split('\n')[0]).toBe(`general-1(${grandchild})用完预算，已停下。`);
     expect(await hub.turn(unit, 'replied', { message: notice })).toBe(false);
   });
 });

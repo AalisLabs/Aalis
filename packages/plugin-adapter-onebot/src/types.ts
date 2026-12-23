@@ -1,5 +1,13 @@
 import { oneBotMessageId, parseCqParams } from '@aalis/api-platform';
-import { AT_MARKUP, forwardPlaceholder, REPLY_MARKUP } from '@aalis/schema-message';
+import {
+  AT_MARKUP,
+  escapeMarkup,
+  forwardPlaceholder,
+  joinRendered,
+  labelName,
+  REPLY_MARKUP,
+  type RenderedPart,
+} from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 
 /** truncateChars 的上限是 UTF-16 码元数，先按码点走到截断位置。 */
@@ -216,43 +224,6 @@ export function nameOf(...candidates: unknown[]): string | undefined {
 }
 
 /**
- * 能拼成标记的起始字符与它的全角替身：at 与转发标记开头、结束标签（`</at>`、`</forward>`，读的一方按它们认标记到哪里为止）的
- * `<`，附件引用里 `| ref:` 的 `|`（与 formatAttachmentRef 净化描述同一个换法）
- */
-const MARKUP_STARTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/<(?=\/?(?:at|forward)[\s>])/g, '＜'],
-  [/\|(?= ref:)/g, '丨'],
-];
-
-/**
- * 用户写的字（文字段、昵称、分享标题，通知里的文件名与验证信息）写进正文前过这张表：读的一方（@ 判定、存档的 Mentions、附件
- * 引用、归档文本把转发占位换回展开）只认适配器按消息段写下的标记，手打的因此不算标记。只换起始字符，其余照原样
- */
-export function escapeMarkup(text: string): string {
-  return MARKUP_STARTS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
-}
-
-/** 逐段渲染出的一段：适配器写下的照原样，文字段里用户写的字记成 { user }，由 {@link joinRendered} 连成串再转义 */
-export type RenderedPart = string | { user: string };
-
-/**
- * 拼出正文：相邻的用户文字（中间只隔着渲染成空串的段时也算相邻）先连成一串再过 escapeMarkup。按单段转义的话，分在两个文字段里
- * 的半个标记各自看不出来，拼起来就是真标记
- */
-export function joinRendered(parts: RenderedPart[]): string {
-  let out = '';
-  let run = '';
-  for (const part of parts) {
-    if (typeof part !== 'string') run += part.user;
-    else if (part) {
-      out += escapeMarkup(run) + part;
-      run = '';
-    }
-  }
-  return out + escapeMarkup(run);
-}
-
-/**
  * 将 OneBot 消息段数组转换为富文本（含 XML 标记），供 LLM 消费。
  * @param segments 消息段数组
  * @param selfId 机器人自身 ID，用于标记 <at self>
@@ -275,7 +246,7 @@ export function segmentsToText(
           const uid = idOf(seg.type === 'at' ? seg.data.qq : seg.data.user_id);
           if (!uid) return '';
           if (seg.type === 'at' && uid === 'all') return '<at>all</at>';
-          const nick = escapeMarkup(nicknameMap?.get(uid) ?? uid);
+          const nick = escapeMarkup(labelName(nicknameMap?.get(uid) ?? uid));
           const selfAttr = selfId && uid === selfId ? ' self' : '';
           return `<at${selfAttr} id="${uid}">${nick}</at>`;
         }
@@ -299,7 +270,7 @@ export function segmentsToText(
           return media?.(seg) ?? `[${ATTACHMENT_LABELS[kind]}]`;
         }
         case 'share':
-          return `[分享: ${escapeMarkup(String(seg.data.title ?? ''))}]`;
+          return `[分享: ${escapeMarkup(labelName(String(seg.data.title ?? '')))}]`;
         case 'json':
           return '[JSON卡片]';
         case 'xml':

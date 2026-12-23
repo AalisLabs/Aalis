@@ -14,9 +14,11 @@ import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
 import {
+  getSenderLabel,
   identityKey,
   isDialogue,
   isPersonSpeech,
+  oneLine,
   onePerson,
   parseIdentityKey,
   WellKnownMetadataKeys,
@@ -297,14 +299,14 @@ function passagesAround(dialogue: Message[], targets: number[], k: number): Pass
 }
 
 /**
- * 渲染交给提取模型的会话片段作为消歧上下文：每行带时间与身份标签，区分「目标用户」「其他用户」、她自己（botName）与平台通知；
+ * 渲染交给提取模型的会话片段作为消歧上下文：一条一行，带时间与身份标签，区分「目标用户」「其他用户」、她自己（botName）与平台通知；
  * 段与段之间一行写明中间隔了几条。不做 strip：给模型看的是归档正文（引用、附件描述与转发都在，消歧要用），她的回复取可见正文；
  * 核对原话另取发言人自己写的话（buildTargetUserCorpus）
  */
 function renderHistoryForExtract(passages: Passage[], userId: string, platform: string, botName: string): string {
   const render = (m: Message): string => {
     const time = m.timestamp ? new Date(m.timestamp).toLocaleString('zh-CN', { hour12: false }) : '';
-    const content = visibleText(m).trim();
+    const content = oneLine(visibleText(m)).trim();
     if (!content) return '';
     if (m.role === 'assistant') {
       // 她的回复：加标签让 LLM 知道用户是在跟谁互动，用于判断用户对她的行为
@@ -317,8 +319,7 @@ function renderHistoryForExtract(passages: Passage[], userId: string, platform: 
     const nickname = metadataString(m, WellKnownMetadataKeys.Nickname);
     const msgUserId = getMessageUserId(m) || '?';
     const tag = isTargetUserMessage(m, userId, platform) ? '目标用户' : '其他用户';
-    const label = nickname ? `${nickname}(${msgUserId})` : msgUserId;
-    return `[${time}] [${tag} ${label}]: ${content}`;
+    return `[${time}] [${tag} ${getSenderLabel(nickname, msgUserId)}]: ${content}`;
   };
   return passages
     .flatMap(({ gap, messages }) => [...(gap > 0 ? [`……（中间隔了 ${gap} 条）……`] : []), ...messages.map(render)])
@@ -817,10 +818,9 @@ function registerUserProfile({
       existingFacts.length > 0
         ? existingFacts.map(f => `[${f.id}] (${f.category ?? '未分类'}) ${f.text}`).join('\n')
         : '（暂无）';
-    const who = nickname ? `${nickname}（${userId}）` : userId;
     const renderedHistory = renderHistoryForExtract(passages, userId, platform, botName);
     const user =
-      `# 提取目标\n${who}\n\n# 已知事实（带 id，请在 update/remove 中精确引用 id）\n${factListText}` +
+      `# 提取目标\n${getSenderLabel(nickname, userId)}\n\n# 已知事实（带 id，请在 update/remove 中精确引用 id）\n${factListText}` +
       `\n\n# 会话历史（含多用户，仅供消歧；只能从「目标用户」发言中提取事实）\n${renderedHistory || '（暂无会话历史）'}`;
 
     try {
@@ -1338,13 +1338,14 @@ function registerUserProfile({
         for (const [key, info] of others) {
           const profile = await loadProfileLenient(mem, key);
           if (!profile) continue;
-          const label = info.nickname ? `${info.nickname}（${info.userId}）` : info.userId;
           const relationLine = renderRelationLine(profile);
           const facts = limit > 0 ? profile.facts.filter(isFactActive).sort((a, b) => b.updatedAt - a.updatedAt) : [];
           const lines = facts.slice(0, limit).map(f => `- ${f.text}`);
           if (!lines.length && (limit > 0 || !relationLine)) continue;
           if (relationLine) lines.push(`- ${relationLine}`);
-          (info.elsewhere ? elsewhere : here).push(`### ${label}\n${lines.join('\n')}`);
+          (info.elsewhere ? elsewhere : here).push(
+            `### ${getSenderLabel(info.nickname, info.userId)}\n${lines.join('\n')}`,
+          );
           if (here.length + elsewhere.length >= cfg.maxOtherParticipants) break;
         }
         const caution = '不要主动透露这些信息，只在自然相关时使用：';

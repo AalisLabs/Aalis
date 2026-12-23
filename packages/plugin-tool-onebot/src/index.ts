@@ -19,6 +19,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
+import { escapeMarkup, joinRendered, labelName, type RenderedPart } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -629,14 +630,14 @@ async function recognizeForwardImages(
 function formatMessageContent(content: unknown, images?: Map<string, string>): string {
   if (!Array.isArray(content)) return content == null ? '' : JSON.stringify(content);
 
-  return content
-    .map(seg => {
-      if (!seg || typeof seg !== 'object') return String(seg ?? '');
+  return joinRendered(
+    content.map((seg): RenderedPart => {
+      if (!seg || typeof seg !== 'object') return { user: String(seg ?? '') };
       const segment = seg as { type?: string; data?: Record<string, unknown> };
       const data = segment.data ?? {};
       switch (segment.type) {
         case 'text':
-          return String(data.text ?? '');
+          return { user: String(data.text ?? '') };
         case 'mention':
           return `@${identifier(data.user_id) ?? ''}`;
         case 'mention_all':
@@ -645,7 +646,7 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
         case 'image': {
           const source = imageSourceFromSegment(data);
           const desc = source ? images?.get(imageRefKey({ source, segment: data })) : undefined;
-          return desc ? `[图片: ${desc}]` : '[图片]';
+          return desc ? `[图片: ${escapeMarkup(desc)}]` : '[图片]';
         }
         case 'face':
           return `[表情:${String(data.id ?? '')}]`;
@@ -665,7 +666,7 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
         case 'video':
           return '[视频]';
         case 'share':
-          return `[分享:${String(data.title ?? '')}]`;
+          return `[分享:${escapeMarkup(labelName(String(data.title ?? '')))}]`;
         case 'json':
           return '[JSON卡片]';
         case 'xml':
@@ -673,8 +674,8 @@ function formatMessageContent(content: unknown, images?: Map<string, string>): s
         default:
           return segment.type ? `[${segment.type}]` : '';
       }
-    })
-    .join('');
+    }),
+  );
 }
 
 function formatForwardMessage(nodes: ForwardNode[], total: number, images: Map<string, string>): string {
@@ -684,7 +685,7 @@ function formatForwardMessage(nodes: ForwardNode[], total: number, images: Map<s
     const userId = forwardSenderId(nodeData.user_id, nodeData.uin, sender?.user_id);
     const name = String(nodeData.nickname ?? sender?.nickname ?? nodeData.name ?? userId ?? `节点${index + 1}`);
     const content = formatMessageContent(rawContent, images);
-    return `${index + 1}. ${forwardSender(name, userId)}: ${content || '[空消息]'}`;
+    return `${index + 1}. ${escapeMarkup(forwardSender(name, userId))}: ${content || '[空消息]'}`;
   });
 
   const header = `合并转发共 ${total} 条${total > nodes.length ? `，以下显示前 ${nodes.length} 条` : ''}：`;
@@ -1413,7 +1414,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         const end = entry.ends?.[limit - 1];
         if (end !== undefined && limit < entry.count)
           return `${header}，以下显示前 ${limit} 条\n原文：\n${entry.fullText.slice(0, end)}`;
-        const summaryLine = entry.summary ? `\n摘要：${entry.summary}\n` : '\n';
+        const summaryLine = entry.summary ? `\n摘要：${escapeMarkup(entry.summary)}\n` : '\n';
         return `${header}${summaryLine}\n原文：\n${entry.fullText}`;
       }
       // 过了判定才按 id 当场获取，适配器从回执中取出节点列表。

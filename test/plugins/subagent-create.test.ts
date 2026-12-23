@@ -45,7 +45,7 @@ describe('建子会话与送出任务', () => {
     expect(hub.delivered).toEqual([
       {
         message: {
-          content: `来自 群（${ROOM}）：<任务>`,
+          content: `来自 群(${ROOM})：<任务>`,
           sessionId: created.id,
           platform: 'onebot',
           source: 'subagent:task',

@@ -96,7 +96,7 @@ describe('结果通知', () => {
     });
     expect(notice.fromTurn).toEqual(HAND);
     expect(notice.userId).toBeUndefined();
-    expect(notice.content).toBe(`general-1（${id}）这一轮回复了：\n<子代理的结果>\n\n你还有 0 个子代理在跑。`);
+    expect(notice.content).toBe(`general-1(${id})这一轮回复了：\n<子代理的结果>\n\n你还有 0 个子代理在跑。`);
     expect(toSource(notice.hostNotice?.text)).toContain('general-1');
   });
 
@@ -114,8 +114,8 @@ describe('结果通知', () => {
     expect(notice.hostNotice?.id).toBe(ids.join(','));
     expect(notice.content).toBe(
       [
-        `general-1（${ids[0]}）这一轮回复了：\n<一的结果>`,
-        `general-2（${ids[1]}）这一轮没有回复。`,
+        `general-1(${ids[0]})这一轮回复了：\n<一的结果>`,
+        `general-2(${ids[1]})这一轮没有回复。`,
         '你还有 0 个子代理在跑。',
       ].join('\n\n'),
     );
@@ -300,10 +300,10 @@ describe('结果通知', () => {
     await hub.dropDelivery();
     await vi.waitFor(() => expect(hub.notices).toHaveLength(4));
     expect(hub.notices.map(notice => notice.content.split('\n')[0])).toEqual([
-      `general-1（${errored}）这一轮出错：<原因>`,
-      `general-2（${aborted}）这一轮被停下了。`,
-      `general-3（${interrupted}）这一轮被打断了（<断网>），没做完。要不要接着做由 owner 在它的会话里点「继续」决定，不要自己叫它接着做。`,
-      `general-4（${dropped}）没有开这一轮：消息在网关被挡下、被放掉，或会话已删。`,
+      `general-1(${errored})这一轮出错：<原因>`,
+      `general-2(${aborted})这一轮被停下了。`,
+      `general-3(${interrupted})这一轮被打断了（<断网>），没做完。要不要接着做由 owner 在它的会话里点「继续」决定，不要自己叫它接着做。`,
+      `general-4(${dropped})没有开这一轮：消息在网关被挡下、被放掉，或会话已删。`,
     ]);
   });
 
@@ -498,7 +498,7 @@ describe('结果通知', () => {
       await sent;
     });
     await hub.tick();
-    expect(hub.notices.map(({ content }) => content.match(/）(.{6})/)?.[1])).toEqual(said);
+    expect(hub.notices.map(({ content }) => content.match(/\)(.{6})/)?.[1])).toEqual(said);
   });
 
   it('网关不在时攒着，回来再交', async () => {
@@ -636,7 +636,7 @@ describe('结果通知', () => {
     await runtime.handleMessage({ sessionId: child.id, platform: 'webui', userId: 'console', content: '<继续>' });
 
     await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
-    expect(hub.notices[0].content).toContain(`（${child.id}）这一轮回复了：\n<回复>`);
+    expect(hub.notices[0].content).toContain(`(${child.id})这一轮回复了：\n<回复>`);
     expect((await wait({ ids: [child.id], timeout_seconds: 0 })).subagents[0]).toMatchObject({
       status: 'completed',
       result: '<回复>',
@@ -651,8 +651,19 @@ describe('结果通知', () => {
       await hub.deliveryTurn();
       await hub.sm.deleteSession(id);
     });
-    expect(hub.notices[0].content).toContain(`${id}（${id}）`);
-    expect(toSource(hub.notices[0].hostNotice?.text)).toContain(id);
+    expect(hub.notices[0].content).toContain(`general-1(${id})`);
+    expect(toSource(hub.notices[0].hostNotice?.text)).toContain('general-1');
+  });
+
+  it('派出去之后改了名：通知按现在的名字写', async () => {
+    const { hub, create, parentTurn } = await setup();
+    await parentTurn(async turnId => {
+      const id = await create(turnId);
+      await hub.deliveryTurn();
+      await hub.sm.updateSession(id, { name: '<新名字>' });
+    });
+    expect(hub.notices[0].content).toContain('<新名字>');
+    expect(hub.notices[0].content).not.toContain('general-1');
   });
 
   it('派它的会话已删：结果不通知', async () => {

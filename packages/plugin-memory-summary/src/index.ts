@@ -40,6 +40,7 @@ import {
   formatTimeLabel,
   groupToolCalls,
   modelContent,
+  oneLine,
   settledBefore,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -160,7 +161,7 @@ function buildUnits(snapshot: Message[], from: number, now: number) {
     const names = new Map(messages[0].toolCalls?.map(tc => [tc.id, tc.function.name]));
     return {
       at,
-      text: messages.map(m => formatMsgForSummary(m, names, now)).join('\n'),
+      text: messages.map(m => oneLine(formatMsgForSummary(m, names, now))).join('\n'),
       cost: messages.reduce((sum, m) => sum + estimateMsgTokens(m), 0),
       whole: shape === 'complete' || shape === 'single',
     };
@@ -173,7 +174,7 @@ function buildUnits(snapshot: Message[], from: number, now: number) {
  * JSON）时对不上，按一个字没读算
  */
 function clippedOf(m: Message, text: string, end: number): Clipped | undefined {
-  const body = visibleText(m);
+  const body = oneLine(visibleText(m));
   const start = text.indexOf(body);
   const read = start < 0 ? 0 : Math.max(0, end - start);
   return read < body.length ? { at: m.timestamp!, chars: body.length, read } : undefined;

@@ -122,7 +122,7 @@ describe('锚会话与节点子代理', () => {
     expect(await hub.typePrompt(child.id)).toBe('<写代码的提示词>');
     expect(hub.delivered[0].message).toMatchObject({
       sessionId: child.id,
-      content: `来自 zz-flow（${anchor?.id}）：<指令>`,
+      content: `来自 zz-flow(${anchor?.id})：<指令>`,
       source: 'subagent:task',
       triggerType: 'proactive',
       people: [OWNER],

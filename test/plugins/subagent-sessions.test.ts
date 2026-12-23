@@ -147,7 +147,7 @@ describe('session_notify_idle', () => {
       sessionId: ROOM,
       platform: 'onebot',
       source: 'subagent:idle',
-      content: `群二（${ROOM_B}）空闲下来了。`,
+      content: `群二(${ROOM_B})空闲下来了。`,
       fromTurn: HAND,
       hostNotice: { kind: 'session-idle', id: ROOM_B },
     });

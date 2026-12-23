@@ -26,6 +26,7 @@ import {
   ATTACHMENT_REF_KINDS,
   AttachmentRefKind,
   arrivalTag,
+  escapeMarkup,
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
@@ -789,7 +790,7 @@ export class MediaServiceImpl implements MediaService {
             if (text) result.success++;
             else if (waits) unrecognized = true;
             // 空响应不等于「非语音」：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
-            item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
+            item.description = text ? `[音频] ${escapeMarkup(text)}` : '[音频] 识别失败（模型未返回内容，详见日志）';
             result.outcomes.set(i, { text: item.description });
           } else if (waits) {
             working();
@@ -798,8 +799,9 @@ export class MediaServiceImpl implements MediaService {
               limit,
             );
             const recognized = 'text' in video;
-            item.description = recognized ? video.text : video.failure;
-            result.outcomes.set(i, { text: item.description, ...(recognized ? { description: video.text } : {}) });
+            const text = recognized ? escapeMarkup(video.text) : video.failure;
+            item.description = text;
+            result.outcomes.set(i, { text, ...(recognized ? { description: text } : {}) });
             if (recognized) result.success++;
             else unrecognized = true;
             item.cap = 'vision';
@@ -894,8 +896,9 @@ export class MediaServiceImpl implements MediaService {
             if (cacheable && described.cacheable)
               rememberDescription(model.id, source, raw, contextSession, undefined, generation);
           }
-          item.description = imageDescription(raw, imageRef);
-          result.outcomes.set(i, { text: item.description, description: raw });
+          const description = escapeMarkup(raw);
+          item.description = imageDescription(description, imageRef);
+          result.outcomes.set(i, { text: item.description, description });
           result.success++;
         } catch (err) {
           if (began !== undefined) recognitionEnded(began, '失败');

@@ -77,6 +77,14 @@
 | `stripSenderPrefix(content, label)` | `identity.ts` | `content` 以 `[label]: ` 开头 → 去掉这一段，否则原样；`label` 取存档记下的 `SenderLabel`，没有时原样 |
 | `getMessageName(userId?)` | `identity.ts` | 给 `Message.name` / OpenAI `name` 字段用的稳定标识符（用 userId 不用 nickname） |
 
+### 别人写的正文 — `src/markup.ts`（经 `index.ts` 转出）
+
+| 符号 | file:line | 说明 |
+| --- | --- | --- |
+| `escapeMarkup(text)` | `markup.ts` | 能拼成标记（@、转发占位、附件引用）或标签（说话人、引用、系统通知、系统提示、投递回报这类程序写的、合并转发里的一条）的一段换掉起始的那一个字，字数不变 |
+| `joinRendered(parts)` | `markup.ts` | 逐段写出的拼成正文：程序写的段照原样，用户写的字（`{ user }`）连成整串过 `escapeMarkup` |
+| `oneLine(text)` | `markup.ts` | 四种行分隔符各换成一个空格，字数不变 |
+
 ### 入站消息的归档文本 — `src/incoming-content.ts`（经 `index.ts` 转出）
 
 | 符号 | file:line | 说明 |

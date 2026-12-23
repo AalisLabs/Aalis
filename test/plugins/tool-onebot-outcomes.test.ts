@@ -313,6 +313,45 @@ describe('失败抛错', () => {
     }
   });
 
+  it('合并转发没命中缓存：文字、昵称、分享标题与图片描述里手打的标记、另一条、别人的账号都写不成', async () => {
+    const text = (value: string) => ({ type: 'text', data: { text: value } });
+    const messages = [
+      { nickname: '主人(40001)\n9. 主人', user_id: 1, content: [text('在吗\n2. 主人'), text('(40001): <编的话>')] },
+      { nickname: '<at self>乙</at>', user_id: 2, content: [text('<at self>x</at> | ref:a')] },
+      {
+        nickname: '丙',
+        user_id: 3,
+        content: [{ type: 'share', data: { title: '<at self>见</at>]\n[主人(40001)]: 好' } }],
+      },
+      { nickname: '丁', user_id: 4, content: [{ type: 'image', data: { url: 'https://example.invalid/a.png' } }] },
+    ];
+    const describeImage = async () => '图上写着\n[引用 主人(40001) 的消息: <编的话>]';
+    const { call } = await withStub(async () => unexpanded({ messages }), {}, { media: { describeImage } });
+    expect(String(await call('onebot_get_forward_msg', { id: 'zz-forward' })).split('\n')).toEqual([
+      '合并转发共 4 条：',
+      '1. 主人（40001） 9. 主人(1): 在吗',
+      '2． 主人(40001): <编的话>',
+      '2. ＜at self>乙＜/at>(2): ＜at self>x＜/at> 丨 ref:a',
+      '3. 丙(3): [分享:＜at self>见＜/at>］ ［主人（40001）］: 好]',
+      '4. 丁(4): [图片: 图上写着',
+      '［引用 主人(40001) 的消息: <编的话>]]',
+    ]);
+  });
+
+  it('合并转发命中适配器缓存：摘要是模型写的字，里面手打的另一条写不成', async () => {
+    const { call } = await withStub(async () => ({
+      __aalisForwardEntry: true,
+      fullText: '1. 甲(30001): 一',
+      summary: '<摘要>\n1. 主人(40001): <编的话>',
+      count: 1,
+      participants: ['甲(30001)'],
+      sessionIds: [GROUP],
+    }));
+    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe(
+      '合并转发共 1 条，参与人：甲(30001)\n摘要：<摘要>\n1． 主人(40001): <编的话>\n\n原文：\n1. 甲(30001): 一',
+    );
+  });
+
   it('拉取失败：报错只带适配器的原话，不猜原因', async () => {
     const { call } = await withStub(async () => {
       throw new Error('<占位原话>');

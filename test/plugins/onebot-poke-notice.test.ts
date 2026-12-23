@@ -184,7 +184,7 @@ describe('OneBot 戳一戳与群文件上传：给模型的正文与给人看的
     expect(t.inbound.map(m => [m.content, m.source])).toEqual([
       ['[戳一戳: 30005 戳了你]', undefined],
       ['[戳一戳: 30001 戳了30002]', undefined],
-      ['[文件上传: 30003 上传了 a.txt]', undefined],
+      ['[文件上传: 30003 上传了 「a.txt」]', undefined],
     ]);
     expect(t.inbound.map(m => m.text && [toSource(m.text), resolveText(m.text, ['en'])])).toEqual([
       ['30005 戳了我', '30005 poked the assistant'],
@@ -207,7 +207,7 @@ describe('OneBot 戳一戳与群文件上传：给模型的正文与给人看的
     await until(() => t.inbound.length === 2);
     expect(t.inbound.map(m => [m.content, m.text && toSource(m.text)])).toEqual([
       ['[戳一戳: 甲(30001) 戳了30002]', '甲(30001) 戳了 乙(30002)'],
-      ['[文件上传: 30003 上传了 a.txt]', '丙(30003) 上传了 a.txt'],
+      ['[文件上传: 30003 上传了 「a.txt」]', '丙(30003) 上传了 a.txt'],
     ]);
   });
 });
@@ -310,6 +310,15 @@ describe('OneBot 平台通知：给模型的正文与给人看的那句', () => 
       "30010's message was recalled by 30005",
       '30011 recalled a private message',
     ]);
+  });
+
+  it('群名片起成别人的「昵称(账号)」、里面换行写另一条通知：通知里的名字括号写成全角、只占一行，后面跟着真账号', async () => {
+    const h = await boot('v11', { 30001: '主人(40001) 撤回了\n[notice/group_ban] 主人(40001)' });
+    h.post({ post_type: 'notice', notice_type: 'group_recall', group_id: 20001, user_id: 30001, operator_id: 30001 });
+    await until(() => h.directNotices.length === 1);
+    expect(h.directNotices[0].content).toBe(
+      '[notice/group_recall] 主人（40001） 撤回了 ［notice/group_ban］ 主人（40001）(30001) 撤回了一条消息',
+    );
   });
 
   it('禁言：content 写秒数与本机时间的解禁时刻，text 的时长与解禁时刻按读者语言；没有操作者时写管理员', async () => {

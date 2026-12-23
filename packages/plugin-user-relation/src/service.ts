@@ -17,7 +17,7 @@ import type { EmbeddingService } from '@aalis/api-embedding';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
 import type { MemoryService, MetadataEntry } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { identityKey, parseIdentityKey } from '@aalis/schema-message';
+import { getSenderLabel, identityKey, parseIdentityKey } from '@aalis/schema-message';
 
 import {
   inferEntityHierarchy,
@@ -2690,7 +2690,7 @@ export class RelationService {
         // 收集别名（含 is-alias-of 关联实体的 name 与 aliases）
         const aliasSet = new Set<string>(ent.aliases ?? []);
         const recentEvents: Array<Pick<EventNode, 'title' | 'summary'>> = [];
-        const relatedPersons: Array<Pick<PersonNode, 'displayName'>> = [];
+        const relatedPersons: PersonNode[] = [];
         for (const e of after.edges) {
           if (e.kind === 'entity-entity' && e.relationType === 'is-alias-of') {
             const other =
@@ -2708,7 +2708,7 @@ export class RelationService {
             if (ev) recentEvents.push({ title: ev.title, summary: ev.summary });
           } else if (e.kind === 'person-entity' && e.toEntityId === canonicalId) {
             const p = personById.get(e.fromPersonId);
-            if (p?.displayName) relatedPersons.push({ displayName: p.displayName });
+            if (p?.displayName) relatedPersons.push(p);
           }
         }
         recentEvents.sort((a, b) => (b.summary ? 1 : 0) - (a.summary ? 1 : 0));
@@ -3927,7 +3927,7 @@ export class RelationService {
    * - weight 取节点对之间所有边的 weight 之和（同一人可同时是事件的 initiator 和 reporter）
    * - 排序：weight 倒序；同权按 name 升序保证可复现
    * - 名字截断到 24 字以控制 prompt 体积
-   * - 邻居列表中，人物缺少名字时显示编号，事件和实体缺少名字时跳过
+   * - 邻居列表中，人物写成「名字(账号)」，缺少名字时显示编号；事件和实体缺少名字时跳过
    */
   _computeNeighborProfile(nodeId: string, snap: RelationGraphSnapshot, nodes: ReturnType<typeof indexNodes>) {
     const { person: personById, event: eventById, entity: entityById } = nodes;
@@ -3946,7 +3946,7 @@ export class RelationService {
       bucket.set(otherId, (bucket.get(otherId) ?? 0) + w);
     }
 
-    const trim = (s: string): string => (s.length > 24 ? `${s.slice(0, 23)}…` : s);
+    const trim = (s: string | undefined) => (s && s.length > 24 ? `${s.slice(0, 23)}…` : s);
     const toTopK = (
       agg: Map<string, number>,
       nameOf: (id: string) => string | undefined,
@@ -3955,7 +3955,7 @@ export class RelationService {
       for (const [id, w] of agg.entries()) {
         const n = nameOf(id);
         if (!n) continue;
-        arr.push({ name: trim(n), weight: Number(w.toFixed(2)) });
+        arr.push({ name: n, weight: Number(w.toFixed(2)) });
       }
       arr.sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.name.localeCompare(b.name)));
       return arr.slice(0, 5);
@@ -3965,9 +3965,12 @@ export class RelationService {
       peopleCount: peopleAgg.size,
       eventCount: eventAgg.size,
       entityCount: entityAgg.size,
-      topPeople: toTopK(peopleAgg, id => personById.get(id)?.displayName ?? id),
-      topEvents: toTopK(eventAgg, id => eventById.get(id)?.title),
-      topEntities: toTopK(entityAgg, id => entityById.get(id)?.name),
+      topPeople: toTopK(peopleAgg, id => {
+        const person = personById.get(id);
+        return getSenderLabel(trim(person?.displayName), person?.userId) ?? id;
+      }),
+      topEvents: toTopK(eventAgg, id => trim(eventById.get(id)?.title)),
+      topEntities: toTopK(entityAgg, id => trim(entityById.get(id)?.name)),
     };
   }
 

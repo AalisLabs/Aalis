@@ -5,7 +5,7 @@
 
 import { type ChatModelRequest, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
-
+import { getSenderLabel } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode } from './types.js';
 import { stringifyErr } from './utils.js';
 
@@ -276,7 +276,7 @@ export async function rewriteEntitySummary(
   context: {
     aliases: string[];
     recentEvents: Array<Pick<EventNode, 'title' | 'summary'>>;
-    relatedPersons: Array<Pick<PersonNode, 'displayName'>>;
+    relatedPersons: Array<Pick<PersonNode, 'displayName' | 'userId'>>;
   },
   signal?: AbortSignal,
 ): Promise<string | undefined> {
@@ -297,10 +297,7 @@ export async function rewriteEntitySummary(
           ? `近期相关事件：\n${context.recentEvents.map(e => `- ${e.title}${e.summary ? ` — ${e.summary}` : ''}`).join('\n')}`
           : '',
         context.relatedPersons.length
-          ? `相关人物：${context.relatedPersons
-              .map(p => p.displayName)
-              .filter(Boolean)
-              .join(', ')}`
+          ? `相关人物：${context.relatedPersons.map(p => getSenderLabel(p.displayName, p.userId)).join(', ')}`
           : '',
       ]
         .filter(Boolean)

@@ -17,7 +17,7 @@
 import type { PromptContributionView } from '@aalis/api-agent';
 import type { Contributions } from '@aalis/api-contributions';
 import type { ServiceSelection } from '@aalis/core';
-import { identityKey, parseIdentityKey, wasAddressed } from '@aalis/schema-message';
+import { getSenderLabel, identityKey, parseIdentityKey, wasAddressed } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import type {
   EventEventEdge,
@@ -310,7 +310,13 @@ function personSection(
   // ---- 同社群活跃成员 ----
   if (community.peers.length > 0) {
     lines.push(heading('同社群活跃成员'));
-    lines.push(`- 共 ${community.communitySize} 人：${community.peers.map(p => p.displayName).join('、')}`);
+    const peers = community.peers.map(({ id }) =>
+      displayLabel(
+        graph.persons.find(p => p.id === id),
+        id,
+      ),
+    );
+    lines.push(`- 共 ${community.communitySize} 人：${peers.join('、')}`);
   }
 
   return lines;
@@ -323,10 +329,7 @@ function formatDirection(edge: PersonPersonEdge, self: string): string {
 }
 
 function displayLabel(person: PersonNode | undefined, fallbackId: string): string {
-  const base = person?.displayName
-    ? `${person.displayName}(${person.userId})`
-    : (parseIdentityKey(fallbackId)?.userId ?? fallbackId);
-  return base;
+  return getSenderLabel(person?.displayName, person?.userId) ?? parseIdentityKey(fallbackId)?.userId ?? fallbackId;
 }
 
 /** 注入只标核心与活跃，直接用图上的排名、权重和活跃时间，避免逐个节点扫描全图。 */

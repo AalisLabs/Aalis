@@ -31,6 +31,7 @@ import type { TextRef } from '@aalis/schema-i18n';
 import { toWellFormedText } from '@aalis/util-text-normalize';
 import { ATTACHMENT_REF_KINDS, formatAttachmentRef } from './attachment-ref.js';
 import { getSenderLabel, stripSenderPrefix } from './identity.js';
+import { MESSAGE_TAGS } from './markup.js';
 
 // ----- LLM 协议层消息类型 -----
 
@@ -1060,8 +1061,8 @@ export function isDialogue(message: Message): boolean {
 }
 
 const KIND_PREFIX = new Map<string, string>([
-  [WellKnownKinds.CrossSessionDelegation, '[跨会话委派]'],
-  [WellKnownKinds.HostNotice, '[宿主通知]'],
+  [WellKnownKinds.CrossSessionDelegation, MESSAGE_TAGS.delegation],
+  [WellKnownKinds.HostNotice, MESSAGE_TAGS.hostNotice],
 ]);
 
 /**
@@ -1125,7 +1126,7 @@ export function prepareLLMMessages<T extends Pick<Message, 'role' | 'content' | 
 /** 单条消息的协议归一：自定义 role 转译 + 可读前缀 + 良构 UTF-16。 */
 function normalizeForLLM<T extends Pick<Message, 'role' | 'content' | 'kind'>>(m: T): T {
   const llmRole = toLLMRole(m.role);
-  const prefix = KIND_PREFIX.get(m.kind ?? '') ?? (m.role === 'notice' ? '[系统通知]' : undefined);
+  const prefix = KIND_PREFIX.get(m.kind ?? '') ?? (m.role === 'notice' ? MESSAGE_TAGS.notice : undefined);
   const needsRoleRewrite = llmRole !== m.role;
   // 边界硬保证：所有发往 LLM 的 string content 先规整成良构 UTF-16（孤代理→�）。杜绝孤代理经
   // JSON.stringify 编成 `\ud83d`（半个代理对）被严格 JSON 解析器（如 DeepSeek 服务端）拒收、
@@ -1186,5 +1187,7 @@ export {
 } from './identity.js';
 // ----- 入站消息的归档文本（归档与触发判定共用） -----
 export { buildIncomingContent, forwardPlaceholder, withForwards } from './incoming-content.js';
+// ----- 别人写的正文怎么写进给模型看的文字 -----
+export { escapeMarkup, joinRendered, oneLine, type RenderedPart } from './markup.js';
 // ----- 历史里的工具调用组（读历史的各方共用） -----
 export { groupToolCalls, type MessageUnit } from './tool-call-groups.js';

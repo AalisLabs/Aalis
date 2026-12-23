@@ -966,18 +966,30 @@ describe('plugin-user-relation: snapshot + neighborhood', () => {
   });
 });
 
-it('核验用的邻居只列权重最高的五个，总数照实', async () => {
+it('核验用的邻居只列权重最高的五个，总数照实；人物带账号，名字截到 24 字、里面的括号写成全角', async () => {
   const { service } = await makeService();
-  const { id } = await service.createEvent({ title: '聚会', sessionScope: 'global', evidence: [] });
+  const long = '长'.repeat(30);
+  const { id } = await service.createEvent({ title: long, sessionScope: 'global', evidence: [] });
+  const place = await service.createEntity({ name: long, entityKind: 'topic', evidence: [] });
+  await service.addEventEntityEdge({ fromEventId: id, toEntityId: place.id, relationType: 'about' });
   for (let i = 0; i < 6; i++) {
-    const person = await service.observePerson('onebot', `u${i}`, `人${i}`);
+    const name = i === 5 ? `主人(40001)${'长'.repeat(20)}` : `人${i}`;
+    const person = await service.observePerson('onebot', `u${i}`, name);
     const weight = (i + 1) / 10;
     await service.addPersonEventEdge({ fromPersonId: person.id, toEventId: id, role: 'participant', weight });
   }
   const graph = await service.loadAll();
-  const { peopleCount, topPeople } = service._computeNeighborProfile(id, graph, indexNodes(graph));
+  const { peopleCount, topPeople, topEntities } = service._computeNeighborProfile(id, graph, indexNodes(graph));
+  const { topEvents } = service._computeNeighborProfile(place.id, graph, indexNodes(graph));
   expect(peopleCount).toBe(6);
-  expect(topPeople.map(p => p.name)).toEqual(['人5', '人4', '人3', '人2', '人1']);
+  expect(topPeople.map(p => p.name)).toEqual([
+    `主人（40001）${'长'.repeat(14)}…(u5)`,
+    '人4(u4)',
+    '人3(u3)',
+    '人2(u2)',
+    '人1(u1)',
+  ]);
+  for (const [{ name }] of [topEvents, topEntities]) expect(name).toBe(`${'长'.repeat(23)}…`);
 });
 
 describe('plugin-user-relation: helpers', () => {

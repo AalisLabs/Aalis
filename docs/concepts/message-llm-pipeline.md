@@ -195,13 +195,23 @@ OneBot 适配器把平台消息段渲染为含 XML 标记的富文本交给 LLM�
 case 'at': {
   const qq = String(seg.data.qq ?? '');
   if (qq === 'all') return '<at>all</at>';
-  const nick = escapeMarkup(nicknameMap?.get(qq) ?? qq);
+  const nick = escapeMarkup(labelName(nicknameMap?.get(qq) ?? qq));
   const selfAttr = selfId && qq === selfId ? ' self' : '';
   return `<at${selfAttr} id="${qq}">${nick}</at>`;
 }
 ```
 
-用户写的字（文字段、昵称、分享标题，相邻的文字段连成一串）与模型写的字（识别出的图片描述、合并转发的摘要）写进正文前过 `escapeMarkup`：`<at`、`<forward` 开头的 `<` 与 `</at>`、`</forward>` 的 `<` 换成全角 `＜`，`| ref:` 里的 `|` 换成 `丨`。群友手打的 `<at self>`、`<at id="…">`、`<forward id="…">`、`</forward>` 与 `[图片 | ref:…]` 因此不算标记，读的一方见到的标记都是适配器按消息段写下的。
+用户写的字（文字段、昵称、分享标题）与模型写的字（识别出的图片描述、合并转发的摘要）写进正文前过 `schema-message` 的 `escapeMarkup`，能拼成标记或标签的一段换掉起始的那一个字，其余照原样、字数不变：
+
+| 写成这样的 | 换掉的字 |
+| --- | --- |
+| `<at`、`<forward`、`</at>`、`</forward>` | `<` 换成 `＜` |
+| `\| ref:` | `\|` 换成 `丨` |
+| `[引用 …`、`[该引用消息又引用 …`、`[系统通知]`、`[宿主通知]`、`[跨会话委派…`、`[系统提示]`、`[已停下]`、`[被打断]`、`[投递回报]`、`[notice/…` | `[` 换成 `［` |
+| `[…(…)]:`：方括号里以圆括号结尾、后面是半角或全角冒号，在正文哪里都算（说话人标签的样子）；没有昵称的人的标签只有账号，方括号里只有五位以上数字的同样 | `[` 换成 `［` |
+| 行首的 `2. …(…):`（合并转发里一条的样子），与只有五位以上数字的 `2. 30001:` | `.` 换成 `．` |
+
+群友手打的 `<at self>`、`<at id="…">`、`<forward id="…">`、`</forward>` 与 `[图片 | ref:…]` 因此不算标记，读的一方见到的标记都是适配器按消息段写下的；手打的「谁说的」「引用了谁」「系统通知」也与程序写的不同，模型分得出。一条消息的文字段用 `joinRendered` 连成整串再换，拆在几个文字段里、拆在 @ 两边的也认得出。名片、分享标题这类名字先过 `labelName`（见 §6），再转义。
 
 字符串消息格式（`message` 为含 `[CQ:…]` 码的字符串）在 OneBot v11 入站时先被 `parseCqMessageToSegments()` 规范化成消息段，再走上面这条同一路径——CQ 码不会流进下游文本。合并转发内的节点 content 若为 CQ 串，同样归一到这套文法。
 
@@ -236,17 +246,19 @@ export const AT_SELF_PATTERN = /<at self[\s>][\s\S]*?<\/at>/;
 她的回复里的 @（`<at id="QQ">昵称</at>`）与引用（`<reply id="平台消息编号"/>`）按 `schema-message` 导出的 `AT_MARKUP`、`REPLY_MARKUP` 认：适配器把它们发成平台的 @ 与引用，会话服务把房间里她的话写成给界面看的样子（见[会话服务的「提及与引用」](../plugins/plugin-session-server.md#提及与引用)）。
 
 ::: warning 写新平台适配器时必须遵循这套文法
-要让 @提及在归档、向量记忆、触发判定里都生效，你产出的入站文本必须遵循：@提及用 `<at id="X">显示名</at>`、机器人自身用 `<at self id="X">`、@全体用 `<at>all</at>`。用户打的字里能拼成这些标记的起始字符要换掉（OneBot 换成全角，见上），否则手打的标记会被当成真的。这是事实标准而非编译期契约，没有类型会替你兜底，写错只会静默断链。
+要让 @提及在归档、向量记忆、触发判定里都生效，你产出的入站文本必须遵循：@提及用 `<at id="X">显示名</at>`、机器人自身用 `<at self id="X">`、@全体用 `<at>all</at>`。用户打的字与名字要过 `escapeMarkup`（逐段拼的用 `joinRendered`，见上），否则手打的标记、标签会被当成真的。这是事实标准而非编译期契约，没有类型会替你兜底，写错只会静默断链。
 :::
 
 ---
 
 ## 6. 身份标识工具
 
-`@aalis/schema-message` 提供三个跨插件统一的发送者标识函数：
+`@aalis/schema-message` 提供几个跨插件统一的标识函数，给模型看的文字里写人、写别人说的话都用它们：
 
 - `getSenderLabel(nickname?, userId?)`：两者都有时返回 `昵称(ID)`；只有一个时取其一；都没有时返回 `undefined`。昵称里的半角括号换成全角、换行并成空格，半角括号里的总是账号。
+- `labelName(name)`：只写名字时用（群名、头衔、分享标题），换法同上。会话写成 `会话名(会话 id)`，用 `getSenderLabel`。
 - `prefixSender(content, nickname?, userId?)`：有标签时返回 `[label]: content`，否则原样返回。
+- `oneLine(text)`：一段文字里排着几个人的话时，每条正文先过它，换行各换成一个空格，换行之后的半截成不了另一条。
 - `getMessageName(userId?)`：返回适合 `Message.name` / OpenAI `name` 字段的安全标识符，用稳定的 userId 而非可变的 nickname。
 
 `Message.name` 最终透传给 OpenAI 协议的 `name` 字段。群聊里多个用户混在同一个 `user` role 时，靠 `prefixSender` 在 content 内标注发言者，靠 `name` 给协议层身份。

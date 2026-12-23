@@ -519,7 +519,7 @@ describe('onebot 入站：文件段与群文件上传按 file_id 换下载地址
     expect(t.requests.filter(r => r.action === 'get_group_file_url')).toEqual([
       { action: 'get_group_file_url', params: { group_id: 20001, file_id: 'f/2', busid: 102 } },
     ]);
-    expect(msg.content).toBe('[文件上传: 30001 上传了 notes.txt]');
+    expect(msg.content).toBe('[文件上传: 30001 上传了 「notes.txt」]');
     expect(msg.attachments).toEqual([{ kind: 'file', data: expect.stringMatching(NOTES_REF), name: 'notes.txt' }]);
   });
 

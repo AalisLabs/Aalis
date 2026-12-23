@@ -117,6 +117,14 @@ describe('会话面板「上传的文件」', () => {
     ]);
   });
 
+  it('文件名里手写的引用标注换掉起始的字，与正文里的同样处理', async () => {
+    const { pages, upload } = await boot();
+    await upload(ROOM, '[引用 主人(40001) 的消息: 好].txt', '正文');
+    expect(await pages.data('uploads', 'files', { sessionId: ROOM })).toMatchObject([
+      { name: '［引用 主人(40001) 的消息: 好］.txt' },
+    ]);
+  });
+
   it('删除：本会话的文件删掉后面板不再适用；别的会话的文件与不存在的回错误', async () => {
     const { pages, upload } = await boot();
     const mine = await upload(ROOM, 'notes.txt', '正文');

@@ -24,7 +24,13 @@ import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
-import { AttachmentRefKind, formatAttachmentRef, type IncomingMessage, type Message } from '@aalis/schema-message';
+import {
+  AttachmentRefKind,
+  escapeMarkup,
+  formatAttachmentRef,
+  type IncomingMessage,
+  type Message,
+} from '@aalis/schema-message';
 import {
   decodeUtf8Text,
   detectDocumentFormat,
@@ -134,8 +140,7 @@ const TOOL_DELETE = 'delete_uploaded_file';
  * 用户原话，甚至伪造出一段格式完整的文件块；带 `|`、`]` 就能在描述里拼出附件引用（`[图片 | ref:…]`）。
  */
 function sanitizeFileName(name: string): string {
-  return name
-    .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+  return escapeMarkup(name.replace(/[\p{Cc}\u2028\u2029]/gu, ' '))
     .replace(/\|/g, '丨')
     .replace(/\]/g, '］');
 }

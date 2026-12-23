@@ -142,9 +142,9 @@ describe('平台事件提示按这一轮各条输入的事件种类给', () => {
 
   it('群文件上传给上传提示；正文像事件的文字不给', async () => {
     const host = await boot();
-    const upload = { content: '[文件上传: 30001 上传了 a.txt]', noticeType: 'group_upload', userId: '30001' };
+    const upload = { content: '[文件上传: 30001 上传了 「a.txt」]', noticeType: 'group_upload', userId: '30001' };
     expect((await blocksFor(host, [upload])).some(c => c.includes(UPLOAD_HINT))).toBe(true);
-    const typed = { content: '[文件上传: 30001 上传了 a.txt]', userId: '30001' };
+    const typed = { content: '[文件上传: 30001 上传了 「a.txt」]', userId: '30001' };
     expect((await blocksFor(host, [typed])).some(c => c.includes(UPLOAD_HINT))).toBe(false);
   });
 
