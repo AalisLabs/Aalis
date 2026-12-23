@@ -46,7 +46,7 @@ export default definePlugin({
 - 字段、分组与数组的 `label`、`description` 和选项的 `label` 可以写字符串，也可以写 `@aalis/schema-i18n` 的文字对象（插件自己原文字典里的 `t('…')`），渲染宿主按读者语言渲染。`default` 是取值，不是文字；须是纯数据（见 `cloneConfigValue`），不是的在 `defaultsFrom` 与 `parseConfig` 拷它时抛错。
 - `validateConfig` 的每条问题带 `code`（`SchemaIssueCode`，含义见 [parseConfig 的处置](#parseconfig-的处置)里的表）与原因的文字对象 `text`；`message` 是它的原文，日志用。
 - `configError(message)` 收字符串或文字对象，收文字对象时挂上它（name 仍是 `ConfigError`），WebUI 按读者语言显示失败原因；`missingConfigError` 的说法本身是文字对象，`note` 同样可以是文字对象。
-- 本包自己的字典（ns `@aalis/schema-config`）收核心配置表单（`CORE_CONFIG_SCHEMA`）、校验原因与配置错误的说法。
+- 本包自己的字典（ns `@aalis/schema-config`）收校验原因与配置错误的说法。
 
 ## 字段类型
 

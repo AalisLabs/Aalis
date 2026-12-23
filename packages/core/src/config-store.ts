@@ -12,7 +12,6 @@
 
 import type { PreferenceScope, Services } from '@aalis/kernel';
 import {
-  CORE_CONFIG_SCHEMA,
   type ConfigSchema,
   cloneConfigValue,
   defaultsFrom,
@@ -22,6 +21,7 @@ import {
   sameConfigValue,
 } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
+import { CORE_CONFIG_SCHEMA } from './core-config.js';
 import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
 import {
   isSecretValue,

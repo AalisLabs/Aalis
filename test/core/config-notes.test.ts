@@ -83,6 +83,7 @@ describe('宿主的键', () => {
       'pluginServicePreferences',
     ]);
     expect(at(notes, 'logLevel')?.lines).toEqual(['日志等级：日志输出等级']);
+    expect(at(notes, 'stopTimeoutSeconds')?.lines[0]).toMatch(/^停机等待上限（秒）：停机或重启时等插件关完的最长时间/);
     expect(at(notes, 'disabledPlugins')?.lines).toEqual(['停用的插件：列在这里的实例登记但不激活']);
   });
 

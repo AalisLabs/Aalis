@@ -196,7 +196,7 @@ plugins:
 
 ## 核心配置字段
 
-> 表单描述（`CORE_CONFIG_SCHEMA`）与全部表单词汇一同存放于 `@aalis/schema-config`；core 不持有 schema。
+> 表单描述是 `@aalis/core` 导出的 `CORE_CONFIG_SCHEMA`，改了要重启才生效的键是 `CORE_RESTART_KEYS`；表单词汇（字段类型、判定规则）在 `@aalis/schema-config`。
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|

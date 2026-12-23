@@ -8,10 +8,9 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // 负向探针由正向夹具追加错误行而成：正向夹具零错即「去掉错误就能编过」，防恒真。
 // ════════════════════════════════════════════════════════════
 
-const GOOD = `import { config, definePlugin, logger } from '@aalis/core';
+const GOOD = `import { CORE_CONFIG_SCHEMA, config, definePlugin, logger } from '@aalis/core';
 import type { ModelRef } from '@aalis/api-llm';
 import {
-  CORE_CONFIG_SCHEMA,
   type ConfigOf,
   type ConfigSchema,
   type SchemaField,

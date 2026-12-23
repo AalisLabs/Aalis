@@ -39,6 +39,11 @@ export default defineLocale<Source>()({
     'uses.{key} of plugin "{plugin}" is not a service descriptor (it must come from defineService). When two copies of @aalis/kernel are installed, descriptors made by the other copy are rejected too; see https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
   applyNotFunction: 'apply of plugin "{plugin}" must be a function',
   activationClosing: 'Activation "{instance}" is closing',
+  logLevelLabel: 'Log level',
+  logLevelDescription: 'Log output level',
+  stopTimeoutSecondsLabel: 'Shutdown wait limit (seconds)',
+  stopTimeoutSecondsDescription:
+    'How long a shutdown or restart waits for plugins to finish closing. When the limit is reached, the plugins still closing are logged and the process exits; 0 waits without a limit',
   noteLabeled: '{label}: {description}',
   noteHinted: '{note} ({hints, list})',
   hintRequired: 'required',

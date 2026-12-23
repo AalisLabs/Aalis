@@ -1,8 +1,12 @@
 import type { Logger } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { ConfigSaveRefusedError, type HostConfig } from '../../packages/core/src/index.js';
+import {
+  CORE_CONFIG_SCHEMA,
+  CORE_RESTART_KEYS,
+  ConfigSaveRefusedError,
+  type HostConfig,
+} from '../../packages/core/src/index.js';
 import { registerPluginRoutes, saveAfterApply } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import { CORE_CONFIG_SCHEMA, CORE_RESTART_KEYS } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
@@ -169,7 +173,7 @@ describe('PUT /api/config 要不要重启', () => {
     expect((r.body as { restartNeeded: boolean }).restartNeeded).toBe(false);
   });
 
-  it('要重启才生效的键取自 schema-config 的 CORE_RESTART_KEYS：换掉那一份的内容，GET 与 PUT 的回执跟着变', async () => {
+  it('要重启才生效的键取自 core 的 CORE_RESTART_KEYS：换掉那一份的内容，GET 与 PUT 的回执跟着变', async () => {
     const keys = CORE_RESTART_KEYS as string[];
     const saved = keys.splice(0, keys.length);
     try {

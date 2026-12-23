@@ -20,6 +20,7 @@ export {
   type SecretStoreInit,
 } from './config-store.js';
 export type { ConfigSyncOptions } from './config-sync.js';
+export { CORE_CONFIG_SCHEMA, CORE_RESTART_KEYS } from './core-config.js';
 export {
   createHost,
   type Host,

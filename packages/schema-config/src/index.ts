@@ -376,42 +376,6 @@ export type SessionFieldsOf<S extends ConfigSchema> = Flatten<
 >;
 
 /**
- * 宿主配置里核心键（logLevel、stopTimeoutSeconds）的表单描述。
- *
- * core 自身不持有任何 schema——这份呈现层描述由本包代管，
- * 渲染宿主（webui-server 设置页）从这里取。
- */
-export const CORE_CONFIG_SCHEMA: ConfigSchema = {
-  logLevel: {
-    type: 'select',
-    label: t('logLevelLabel'),
-    description: t('logLevelDescription'),
-    default: 'info',
-    options: [
-      { label: 'debug', value: 'debug' },
-      { label: 'info', value: 'info' },
-      { label: 'warn', value: 'warn' },
-      { label: 'error', value: 'error' },
-    ],
-  },
-  stopTimeoutSeconds: {
-    type: 'number',
-    label: t('stopTimeoutSecondsLabel'),
-    description: t('stopTimeoutSecondsDescription'),
-    default: 30,
-    min: 0,
-    // 宿主用定时器计时：定时器最长 2^31−1 毫秒，更长的时长会被它当成 1 毫秒
-    max: 2147483,
-  },
-};
-
-/**
- * 宿主配置里只在启动时读、改了要重启才生效的核心键：WebUI 设置页据此标「重启后生效」。
- * 宿主的装配（`@aalis/core` 的 createHost）改了哪些键只在启动时读，同步改这一份
- */
-export const CORE_RESTART_KEYS: readonly string[] = ['logLevel'];
-
-/**
  * 取值是任意文字的内置类型：只有它们能用 `''` 表示「没填」。select 的取值限在选项里，`''` 不是它的取值，
  * 呈现方会把它当成选项外的值列出来
  */

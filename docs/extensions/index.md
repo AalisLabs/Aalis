@@ -129,7 +129,7 @@
 业务字段由 `-api` 包通过 declaration merging 注入。`App` 不持配置文档。
 
 **位置**：`packages/core/src/host-config-contract.ts`（`interface ConfigDocument`；增广写 `declare module '@aalis/core'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
-`packages/schema-config/src/index.ts`，那是宿主侧的渲染词汇，与本接口是两件事。
+`packages/core/src/core-config.ts`，只描述宿主自己的核心键，与本接口是两件事。
 
 **扩展者**：
 

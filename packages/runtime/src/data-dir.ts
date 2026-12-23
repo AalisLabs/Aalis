@@ -13,7 +13,8 @@ import {
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, normalize, resolve } from 'node:path';
 import { DATA_DIR_NAME, envPrefix, type HostPaths } from '@aalis/api-host-paths';
-import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
+import { CORE_CONFIG_SCHEMA } from '@aalis/core';
+import { defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 
 // ============================================================

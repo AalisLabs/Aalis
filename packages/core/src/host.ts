@@ -7,7 +7,7 @@
 // ============================================================
 
 import { type PluginStatusEntry, provide, type ServiceInfo, services } from '@aalis/kernel';
-import { CORE_CONFIG_SCHEMA, defaultsFrom, readFieldValue, type SchemaField } from '@aalis/schema-config';
+import { defaultsFrom, readFieldValue, type SchemaField } from '@aalis/schema-config';
 import type { Logger, LogLevel } from '@aalis/schema-log';
 import { App } from './app.js';
 import { type ConfigProvider, createConfigStore, type SecretStoreInit } from './config-store.js';
@@ -17,6 +17,7 @@ import {
   installConfigHotReload,
   withPluginConfigSync,
 } from './config-sync.js';
+import { CORE_CONFIG_SCHEMA } from './core-config.js';
 import { installHostConfig } from './host-config.js';
 import type { ConfigDocument } from './host-config-contract.js';
 import { createHostLogs, type HostLogSource } from './host-logs.js';
@@ -144,7 +145,7 @@ export function createHost(platform: HostPlatform): Host {
     warn(`配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`);
     return fallback;
   };
-  // logLevel 只在启动时读、改了要重启，它在 schema-config 的 CORE_RESTART_KEYS 里：改成热生效或新加启动时才读的键，同步改那一份。
+  // logLevel 只在启动时读、改了要重启，它在 core-config.ts 的 CORE_RESTART_KEYS 里：改成热生效或新加启动时才读的键，同步改那一份。
   // 它写错的那条告警要记在 App 的日志器上，而日志器读到它才建：先存着，建好再记
   const invalid: string[] = [];
   const app = new App({ logger: platform.logger(coreValue('logLevel', line => invalid.push(line)) as LogLevel) });

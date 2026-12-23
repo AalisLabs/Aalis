@@ -1,5 +1,5 @@
 // 本包自己的原文字典：经 WebUI 显示的配置文档的报错、落盘失败的说法、插件包没加载上的原因（经包管理的回执显示）、
-// 密钥引用的说明、写进配置文件的说明，以及内核抛的错误。日志取原文
+// 密钥引用的说明、核心配置表单、写进配置文件的说明，以及内核抛的错误。日志取原文
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -41,6 +41,12 @@ const SOURCE = {
     '插件 "{plugin}" 的 uses.{key} 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/kernel 时另一份造的也不收，排查见 https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
   applyNotFunction: '插件 "{plugin}" 的 apply 必须是函数',
   activationClosing: '激活 "{instance}" 正在关',
+  // 核心配置表单（见 core-config.ts）
+  logLevelLabel: '日志等级',
+  logLevelDescription: '日志输出等级',
+  stopTimeoutSecondsLabel: '停机等待上限（秒）',
+  stopTimeoutSecondsDescription:
+    '停机或重启时等插件关完的最长时间。到时还没关完的不再等，把还在关的插件记进日志后退出；0 表示一直等',
   // 写进配置文件的说明（见 config-notes.ts）
   noteLabeled: '{label}：{description}',
   noteHinted: '{note}（{hints, list}）',

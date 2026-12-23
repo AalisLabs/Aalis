@@ -5,6 +5,8 @@ import type { ToolService } from '@aalis/api-tools';
 import type { ErrorResponse, PluginListItem } from '@aalis/api-webui';
 import {
   type ApplyPluginConfigResult,
+  CORE_CONFIG_SCHEMA,
+  CORE_RESTART_KEYS,
   type HostConfig,
   type HostRestart,
   isConfigSaveRefused,
@@ -19,8 +21,6 @@ import {
   saveFailureText,
 } from '@aalis/core';
 import {
-  CORE_CONFIG_SCHEMA,
-  CORE_RESTART_KEYS,
   defaultsFrom,
   isSecretRef,
   mapSecretFields,

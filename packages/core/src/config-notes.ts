@@ -1,13 +1,8 @@
-import {
-  CORE_CONFIG_SCHEMA,
-  type ConfigSchema,
-  isPreferenceField,
-  type SchemaArray,
-  type SchemaField,
-} from '@aalis/schema-config';
+import { type ConfigSchema, isPreferenceField, type SchemaArray, type SchemaField } from '@aalis/schema-config';
 import { type Localized, localize, resolveSource, type TextRef } from '@aalis/schema-i18n';
 import type { App } from './app.js';
 import type { ConfigNotes, ConfigStore, KeyNote } from './config-store.js';
+import { CORE_CONFIG_SCHEMA } from './core-config.js';
 import { type HostConfigKeyNote, hostConfigNotes } from './host-config-contract.js';
 import { definitionOf } from './plugin-discovery.js';
 import { isMapping } from './secrets.js';
