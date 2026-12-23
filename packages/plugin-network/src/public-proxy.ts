@@ -10,7 +10,7 @@ import { type AddressInfo, connect, type LookupFunction, type Socket } from 'nod
 import { pipeline } from 'node:stream';
 import type { Logger } from '@aalis/core';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { bareHost } from './addresses.js';
+import { bareHost } from '@aalis/util-net-address';
 import { type Egress, type Egresses, tunnel } from './egress.js';
 import { replyAndClose } from './reply.js';
 import { t } from './texts.js';

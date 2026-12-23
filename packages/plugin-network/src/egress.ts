@@ -12,8 +12,8 @@ import { type ConnectionOptions, connect as tlsConnect } from 'node:tls';
 import type { FetchError, Route } from '@aalis/api-network';
 import { proxyVariables, withoutProxyVariables } from '@aalis/api-process';
 import { TextError, textOf } from '@aalis/schema-i18n';
+import { bareHost, isLoopbackHost } from '@aalis/util-net-address';
 import { Agent, type Dispatcher, Pool, ProxyAgent } from 'undici';
-import { bareHost, isLoopbackHost } from './addresses.js';
 import { t } from './texts.js';
 
 /** 配置里写对了的一个代理出口：地址已核过是 http://主机:端口 */

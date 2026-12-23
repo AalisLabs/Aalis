@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { cidrLists, inCidrs, nonPublicKind, parseCidr } from '../../packages/plugin-network/src/addresses.js';
+import {
+  cidrLists,
+  inCidrs,
+  loopbackListen,
+  nonPublicKind,
+  parseCidr,
+} from '../../packages/util-net-address/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 网络服务判地址用的表与网段：不是公网单播的地址按数值认（非规范写法、带 zone id 的照认），IPv4 映射与 NAT64 写法按内嵌的
+// 判地址用的表与网段：不是公网单播的地址按数值认（非规范写法、带 zone id 的照认），IPv4 映射与 NAT64 写法按内嵌的
 // IPv4 判；另外拒绝的网段按族分表，IPv6 网段不管 IPv4 地址；写错的网段认不出。每个网段一个样本，边界两侧各一个
 // ════════════════════════════════════════════════════════════
+
+describe('监听地址是不是本机回环', () => {
+  it('回环的 IP 地址与 localhost 算，大小写与方括号不论；别的地址与名字都不算', () => {
+    for (const host of ['127.0.0.1', '127.255.0.9', '::1', '[::1]', '::ffff:127.0.0.1', 'localhost', 'LOCALHOST']) {
+      expect(loopbackListen(host), host).toBe(true);
+    }
+    for (const host of ['0.0.0.0', '::', '192.0.2.1', '::ffff:192.0.2.1', 'app.localhost', 'bot.example', '']) {
+      expect(loopbackListen(host), host).toBe(false);
+    }
+  });
+});
 
 describe('不是公网单播的地址', () => {
   it('IPv4：私网、回环、链路本地、元数据、CGNAT、协议段与文档段；198.18.0.0/15 单列为基准测试段；不是 IP 的按不是公网', () => {

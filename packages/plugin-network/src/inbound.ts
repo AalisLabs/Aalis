@@ -8,7 +8,7 @@ import { isIP } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { ServeHandlers, ServeOptions } from '@aalis/api-network';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
-import { bareHost, isLoopbackHost } from './addresses.js';
+import { bareHost, loopbackListen } from '@aalis/util-net-address';
 import { replyAndClose } from './reply.js';
 import { t } from './texts.js';
 
@@ -25,15 +25,6 @@ function hostnameOf(host: string): string | undefined {
  */
 export function isHostName(entry: string): boolean {
   return !/[/\\?#@*]/.test(entry) && hostnameOf(entry.trim()) !== undefined;
-}
-
-/**
- * 监听地址是不是本机回环：回环的 IP 地址（127.0.0.0/8、::1 与它们的映射写法）或 localhost。别的名字（含 *.localhost）监听时
- * 要解析，解析到哪里由解析服务定，不算
- */
-function loopbackListen(host: string): boolean {
-  const bare = bareHost(host);
-  return bare === 'localhost' || (isIP(bare) !== 0 && isLoopbackHost(bare));
 }
 
 /** 不改状态的请求方法：不核来源 */

@@ -1,5 +1,7 @@
 // ============================================================
-// 地址的写法与判定：网段、公网单播、回环，都只按字面与数值判，不解析域名
+// @aalis/util-net-address — 网络地址的写法与判定：网段、公网单播、回环，都只按字面与数值判，不解析域名
+//
+// 只用 node:net，没有依赖。
 // ============================================================
 
 import { BlockList, isIP } from 'node:net';
@@ -134,6 +136,15 @@ export function isLoopbackHost(hostname: string): boolean {
   const groups = v6Groups(host);
   const mapped = groups[5] === 0xffff ? embeddedV4(groups) : null;
   return mapped !== null ? LOOPBACK.ipv4.check(mapped, 'ipv4') : LOOPBACK.ipv6.check(v6Text(host), 'ipv6');
+}
+
+/**
+ * 监听地址是不是本机回环：回环的 IP 地址（127.0.0.0/8、::1 与它们的映射写法）或 localhost。别的名字（含 *.localhost）监听时
+ * 要解析，解析到哪里由解析服务定，不算
+ */
+export function loopbackListen(host: string): boolean {
+  const bare = bareHost(host);
+  return bare === 'localhost' || (isIP(bare) !== 0 && isLoopbackHost(bare));
 }
 
 /**

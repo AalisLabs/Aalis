@@ -77,7 +77,8 @@
 |  |  | `api-network`（仅 `node:http`） | 契约里的类型：`agentFor` 交回的 `http.Agent`，`serve` 的 `Server`、请求与回应 |
 |  |  | `plugin-webui-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与返回的 `Server`：监听由网络服务开 |
 |  |  | `plugin-mcp-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与回应：监听由网络服务开 |
-| `node:net` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：判地址（`BlockList` / `isIP`），本机代理直连判过的目标（`connect`） |
+| `node:net` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：认 IP 字面量（`isIP`），本机代理直连判过的目标（`connect`） |
+|  |  | `util-net-address` | 按字面与数值判地址：网段、公网单播、本机回环（`BlockList` / `isIP`） |
 | `node:os` | 走 `system_info` 工具聚合返回 | `plugin-tool-system/src/tools/system.ts` | 该工具的本意就是暴露系统信息 |
 |  |  | `plugin-reach` | `homedir` / `userInfo`：受保护的路径按用户主目录生成，子进程环境取 owner 的 login shell |
 |  |  | `plugin-sandbox-os` | `homedir`：推工具链目录时不把用户主目录整个放出来 |
@@ -106,8 +107,11 @@
 - **`plugin-process-local`** — `node:child_process`（`spawn`）+ `node:fs/promises`（`readFile`）
   `ProcessService` 的当前实现：负责 `spawn`/`execFile`/`makeTempDir`/`readExternalFile`。`readExternalFile` 用于 OneBot 实现端动作的应答这类场景，源端给的是 OS 直读路径（如 `/tmp/xxx.jpg`），不属于任何 storage 根，所以刻意绕过 storage 沙箱直接 `fs.readFile`；该方法不受沙箱约束，调用方自行保证路径安全。
 
-- **`plugin-network`** — `node:http`（`request` / `Agent` / `createServer`）+ `node:https`（`Agent`）+ `node:tls`（`connect`）+ `node:dns/promises`（`lookup`）+ `node:net`（`BlockList` / `isIP` / `connect`）
-  网络服务（`@aalis/api-network`）的实现。`agentFor` 交给认 `http.Agent` 的库的连接池：经代理出口时每个连接先用 `node:http` 的 `request` 向代理发 `CONNECT` 建隧道，安全连接在隧道上用 `node:tls` 做 TLS。取不可信网址时先用 `node:dns/promises` 解析、按 `BlockList` 判地址。fetch 的连接器（直连与 HTTP 代理）来自 `undici`。只放行公网地址的本机代理用 `createServer` 在 `127.0.0.1` 上听，判过的目标直连时用 `node:net` 的 `connect`（连接时的解析再判一遍），经代理出口时同样建 `CONNECT` 隧道。`serve` 用 `createServer` 替调用方开监听，先核对主机名与来源再交给调用方的处理函数。
+- **`plugin-network`** — `node:http`（`request` / `Agent` / `createServer`）+ `node:https`（`Agent`）+ `node:tls`（`connect`）+ `node:dns/promises`（`lookup`）+ `node:net`（`isIP` / `connect`）
+  网络服务（`@aalis/api-network`）的实现。`agentFor` 交给认 `http.Agent` 的库的连接池：经代理出口时每个连接先用 `node:http` 的 `request` 向代理发 `CONNECT` 建隧道，安全连接在隧道上用 `node:tls` 做 TLS。取不可信网址时先用 `node:dns/promises` 解析、按 `@aalis/util-net-address` 判地址。fetch 的连接器（直连与 HTTP 代理）来自 `undici`。只放行公网地址的本机代理用 `createServer` 在 `127.0.0.1` 上听，判过的目标直连时用 `node:net` 的 `connect`（连接时的解析再判一遍），经代理出口时同样建 `CONNECT` 隧道。`serve` 用 `createServer` 替调用方开监听，先核对主机名与来源再交给调用方的处理函数。
+
+- **`util-net-address`** — `node:net`（`BlockList` / `isIP`）
+  按字面与数值判地址：网段、公网单播、本机回环。只算不连，不碰网络。
 
 - **`api-network`** — `node:http`（仅类型 `Agent`、`Server`、`IncomingMessage`、`ServerResponse`）
   契约里 `agentFor` 的返回类型与 `serve` 的参数、返回类型。
