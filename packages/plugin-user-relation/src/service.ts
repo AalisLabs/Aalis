@@ -935,6 +935,33 @@ export class RelationService {
     for (const e of kept) if (!stored.includes(e)) await this.store.upsertEdge(e);
   }
 
+  /**
+   * 同一事件对同一实体的几条关系折成一条：留关系最强的（part-of > related > about，别的都更弱），一样强的留权重大的；证据都并进来，
+   * 权重取几条里最大的。整理与合并共用。交回并掉的边，一组一个数组
+   */
+  private async foldEventEntityEdges(edges: Iterable<RelationEdge>): Promise<EventEntityEdge[][]> {
+    const links = new Map<string, EventEntityEdge[]>();
+    for (const e of edges) {
+      if (e.kind !== 'event-entity') continue;
+      const k = `${e.fromEventId}|${e.toEntityId}`;
+      if (!links.has(k)) links.set(k, []);
+      links.get(k)!.push(e);
+    }
+    const strength = (e: EventEntityEdge) => ['about', 'related', 'part-of'].indexOf(e.relationType);
+    const folded: EventEntityEdge[][] = [];
+    for (const link of links.values()) {
+      if (link.length < 2) continue;
+      const [keep, ...absorbed] = link.sort((a, b) => strength(b) - strength(a) || b.weight - a.weight);
+      const evidence = trimEvidence(link.flatMap(e => e.evidence));
+      const weight = Math.max(...link.map(e => e.weight));
+      for (const e of absorbed) await this.store.deleteEdge(e.id);
+      if (!isDeepStrictEqual(evidence, keep.evidence) || weight !== keep.weight)
+        await this.store.upsertEdge({ ...keep, evidence, weight, ...restartDecay() });
+      folded.push(absorbed);
+    }
+    return folded;
+  }
+
   private async updateRelation<E extends Exclude<RelationEdge, RoleEdge>>(
     existing: E,
     input: EdgeObservation,
@@ -2656,45 +2683,7 @@ export class RelationService {
         eventEdgesNormalized++;
       }
 
-      // 同一事件和实体间按关系强度、权重选一条，保留全部证据与最大权重。
-      const eePairs = new Map<string, EventEntityEdge[]>();
-      for (const e of graph.edges) {
-        if (e.kind !== 'event-entity') continue;
-        const k = `${e.fromEventId}|${e.toEntityId}`;
-        if (!eePairs.has(k)) eePairs.set(k, []);
-        eePairs.get(k)!.push(e);
-      }
-      const eeStrength = new Map([
-        ['part-of', 3],
-        ['related', 2],
-        ['about', 1],
-      ]);
-      for (const [, list] of eePairs.entries()) {
-        if (list.length < 2) continue;
-        // 选 keep：先按强度降序，强度相同按 weight 降序
-        list.sort((a, b) => {
-          const sa = eeStrength.get(a.relationType) ?? 0;
-          const sb = eeStrength.get(b.relationType) ?? 0;
-          if (sa !== sb) return sb - sa;
-          return b.weight - a.weight;
-        });
-        const keep = list[0];
-        const evidence = trimEvidence(list.flatMap(e => e.evidence));
-        let maxWeight = keep.weight;
-        for (const dup of list.slice(1)) {
-          maxWeight = Math.max(maxWeight, dup.weight);
-          await this.store.deleteEdge(dup.id);
-        }
-        if (!isDeepStrictEqual(evidence, keep.evidence) || maxWeight !== keep.weight) {
-          await this.store.upsertEdge({
-            ...keep,
-            evidence,
-            weight: maxWeight,
-            ...restartDecay(),
-          });
-        }
-        eventEdgesNormalized++;
-      }
+      eventEdgesNormalized += (await this.foldEventEntityEdges(graph.edges)).length;
     });
 
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
@@ -3496,7 +3485,8 @@ export class RelationService {
     /** 同一人从 alias 改指到 canonical 的角色边，等改指完与他在 canonical 上已有的一起折叠 */
     const movedRoles = new Map<string, RoleEdge[]>();
 
-    let edgesRewritten = 0;
+    /** 改指到 canonical 后留着的边 */
+    const rewrittenIds = new Set<string>();
     let edgesMerged = 0;
     let edgesDeleted = 0;
 
@@ -3541,8 +3531,15 @@ export class RelationService {
       } else {
         await this.store.upsertEdge(rewritten);
         byKey.set(newKey, rewritten);
-        edgesRewritten++;
+        rewrittenIds.add(e.id);
       }
+    }
+
+    // 改指之后同一事件对同一实体可以有几种关系，与整理同一折法
+    const onCanonical = [...byKey.values()].filter(e => edgeReferences(e, canonicalId, opts.kind));
+    for (const e of (await this.foldEventEntityEdges(onCanonical)).flat()) {
+      rewrittenIds.delete(e.id);
+      edgesMerged++;
     }
 
     // 角色边按建边规则折叠：同角色的并成一条，不能并存的并入该并入的角色，被并的证据转过去
@@ -3550,7 +3547,7 @@ export class RelationService {
       const stored = storedRoles.get(personId) ?? [];
       const { kept, absorbed } = foldRoleEdges([...stored, ...moved]);
       await this.writeRoleFold(stored, kept, absorbed);
-      edgesRewritten += moved.filter(e => !absorbed.includes(e)).length;
+      for (const e of moved) if (!absorbed.includes(e)) rewrittenIds.add(e.id);
       edgesMerged += absorbed.length;
     }
 
@@ -3568,7 +3565,7 @@ export class RelationService {
       await this.store.upsertEvent({ ...canonical, aliases, evidence });
       await this.store.deleteEventCascade(aliasId);
     }
-    return { edgesRewritten, edgesMerged, edgesDeleted, aliasDeleted: true };
+    return { edgesRewritten: rewrittenIds.size, edgesMerged, edgesDeleted, aliasDeleted: true };
   }
 
   // ============================================================
