@@ -213,6 +213,16 @@ describe('账号归属：实现端报出账号的证据都经同一个入口认'
     expect(await ids()).toEqual(['1', '3']);
   });
 
+  it('补存档认写成字符串的发送时间，不能换算成整数毫秒的不收', async () => {
+    const { ids } = await start([
+      incoming(1),
+      incoming(2, { time: '1700000002' }),
+      incoming(3, { time: 1700000003.00001 }),
+      incoming(4, { time: 1e14 }),
+    ]);
+    expect(await ids()).toEqual(['1', '2']);
+  });
+
   it.each(
     [0, '0', undefined, null, false, ' ', [], '未知'].map(timestamp => ({ timestamp })),
   )('换号回来后按到期时间 $timestamp 核实禁言，缺失或无效时保留本地禁言', async ({ timestamp }) => {
@@ -351,9 +361,9 @@ describe('补存档', () => {
     expect(n).toBe(2);
   });
 
-  it('存档里这个会话一条入站都没有、她的记录有好几页：往前读到头就停，读的条数逐次加倍，不向实现端取历史', async () => {
+  it('存档里这个会话一条入站都没有、她的记录有好几页：往前读到头就停，读的条数逐次加倍', async () => {
     let n = 0;
-    const t = await start([incoming(1), incoming(2)], action => {
+    const t = await start([incoming(1)], action => {
       if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
     });
     await t.host.memory.use.clearSession(room);
@@ -370,7 +380,6 @@ describe('补存档', () => {
     await vi.waitFor(() => expect(reads).toHaveLength(3));
     for (let i = 0; i < 10; i++) await drain();
     expect(reads).toEqual([500, 1000, 2000]);
-    expect(n).toBe(1);
   });
 
   it('落盘期间实时收到的两条之间隔着她几百条记录：补进的消息照样按实现端的先后排在它们之间', async () => {
@@ -401,7 +410,7 @@ describe('补存档', () => {
     expect(await inboundIds(t)).toEqual(['1', '2', '3', '4', '5', '6']);
   });
 
-  it('补完了的会话下次断开之前实时收到的照常算停止点', async () => {
+  it('补完了的会话下次断开之后只取到补完时的点为止', async () => {
     // 实现端每页只给起点之前的一条：停在哪一条看翻了几页
     let pages = 0;
     const history = [incoming(1), incoming(2)];
@@ -421,8 +430,8 @@ describe('补存档', () => {
     await drain();
     // 实时收到的 3 按此刻记，补进的 4 按发送时间记，先后不比
     expect((await ids()).sort()).toEqual(['1', '2', '3', '4']);
-    // 第一遍取 2、1 两页；第二遍取 4，再取 3 就停
-    expect(pages).toBe(4);
+    // 第一遍取 2、1 两页，点挪到 2；第二遍取 4、3，取到 2 就停
+    expect(pages).toBe(5);
   });
 });
 

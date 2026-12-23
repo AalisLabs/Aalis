@@ -166,8 +166,9 @@ function runGateway({
    *   4. inbound:dispatch — 默认动作：调用 agent.handleMessage（plugin-gateway 提供）
    *
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
-   * 指令相位放行、会话代号没变时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
-   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
+   * 指令相位放行、会话没删过时，等在清的消息历史清完，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
+   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）；那时 agent 不在、派发时它回来了的，派发之前补交一次。在指令相位里处理掉的
+   * 标上 takenAsCommand。
    * 等收录之前按会话排队，没收录的在收尾时交出位置。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
    * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令经 preceding 等前面的都判完、agent 那里这个会话也空了再执行。
    * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
@@ -242,6 +243,7 @@ function runGateway({
         const reachedEnd = await hooks.use.run(phase, data);
         phaseDone(phase, reachedEnd, t0);
         if (!reachedEnd) {
+          if (phase === INBOUND_PHASE.COMMAND) message.takenAsCommand = true;
           logger.use.debug(
             `[${phase}] 消息被 swallow${arrivalTag(message)}，未触达 agent: session=${message.sessionId} platform=${message.platform} source=${message.source ?? 'platform'}`,
           );

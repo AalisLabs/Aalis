@@ -118,8 +118,8 @@ export default defineLocale<Source>()({
   pokedOther: '{user} poked {target}',
   uploaded: '{user} uploaded {file}',
   reacted: "{user} reacted to the assistant's message with emoji {emoji}",
-  backfillTruncated:
-    'More than {limit, number} messages were missed here while offline; the earlier ones were not filled in',
+  backfillTruncated: 'More than {limit, number} messages were missed here; the earlier ones were not filled in',
+  backfillOverflowed: 'Some earlier messages here may have been missed and were not filled in',
   unknownFile: 'an unknown file',
   typeGroup: 'Group chat',
   typePrivate: 'Private chat',

@@ -568,7 +568,7 @@ describe('onebot 连上之后补存档', () => {
     expect(history[at].timestamp).toBe((T + 31) * 1000);
     expect(history[at]).toMatchObject({
       kind: 'backfill',
-      content: '[notice/backfill/truncated] 离线期间这里的消息超过 100 条，更早的没有补上',
+      content: '[notice/backfill/truncated] 这里漏收的消息超过 100 条，更早的没有补上',
       metadata: {
         subType: 'truncated',
         [WellKnownMetadataKeys.Platform]: 'onebot',

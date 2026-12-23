@@ -216,6 +216,31 @@ describe('补记漏掉的入站消息', () => {
     expect(inserted).toEqual([{ sessionId: ROOM, timestamps: [100] }]);
   });
 
+  it('写进了的在交来的那条消息上写下时间戳；写到一半出错时，没写进的不写', async () => {
+    const { store, host, backfill, history } = await setup();
+    host.provide.use(
+      memory,
+      wrapMemory(store, {
+        async saveMessage(...args: Parameters<typeof store.saveMessage>) {
+          if (args[1].metadata?.[WellKnownMetadataKeys.MessageId] === 'm3') throw new Error('盘满了');
+          return store.saveMessage(...args);
+        },
+      }),
+      { priority: 100 },
+    );
+    const messages = ['m1', 'm2', 'm3', 'm4'].map(id => incoming('来信', id));
+    const notice = { noticeType: 'backfill', content: '更早的没有补上' };
+    await expect(
+      backfill(
+        messages.map(message => ({ message, at: 1000 })),
+        notice,
+      ),
+    ).rejects.toThrow('盘满了');
+    // 通知占着 1000
+    expect((await history()).map(m => m.timestamp)).toEqual([1000, 1001, 1002]);
+    expect(messages.map(m => m.recordedAt)).toEqual([1001, 1002, undefined, undefined]);
+  });
+
   it('给了通知时记在补进的最早一条之前，记法同平台通知入档，不带补记的标记', async () => {
     const { archive, backfill, history } = await setup();
     await backfill(

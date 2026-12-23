@@ -236,9 +236,20 @@ export interface IncomingMessage {
    */
   arrival?: number;
   /**
+   * 收到的时刻（Date.now()）：网关打到达序号时一起写。等过前面的指令、等过清空才记进历史的，消息存档也按它给时间戳；没一到就记的
+   * 输入以它为位置（见 {@link placeOf}）。不进模型；没经网关进来的没有
+   */
+  receivedAt?: number;
+  /**
+   * 在指令相位里处理掉了（指令、审批的应答、意图确认的回复），不往下走，不进会话历史：网关写。收件的平台适配器据此认得它收到过，补漏收的
+   * 消息时不再补成一条记录。不落库、不进模型
+   */
+  takenAsCommand?: true;
+  /**
    * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读历史的一方按它认出这一轮的输入
    * （见 {@link recordedStamps}），agent 据它确定截断点（见 {@link placeOf}）。不落库、
-   * 不进模型；没一到就记的没有。存档补记的各条（api-message-archive 的 backfillIncoming）交给识别的那一份同样带着写下的时间戳
+   * 不进模型；没一到就记的没有。存档补记的各条（api-message-archive 的 backfillIncoming）写进之后同样写上，
+   * 交给识别的那一份也带着
    */
   recordedAt?: number;
   /**

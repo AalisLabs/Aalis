@@ -103,7 +103,7 @@ export interface MessageArchiveService {
   /** 平台 notice/事件入档（系统级条目，不会触发 agent 响应） */
   archiveNotice?(options: ArchiveNoticeOptions): Promise<Message | null>;
   /**
-   * 补记会话 sessionId 里漏掉的入站消息（如平台适配器连上之后取回的、断开期间的消息）：各条按它的发送时间 at（毫秒）插进会话历史
+   * 补记会话 sessionId 里漏掉的入站消息（如平台适配器从平台取回的、断开期间或收到了却没能记下的）：各条按它的发送时间 at（毫秒）插进会话历史
    * 里它该在的位置，正文与元数据同 archiveIncoming 记的新一条（不记回合），另带 Backfilled（schema-message）。不发
    * message-archive:written 与 inbound:message:archived（它们的监听方把收到的当成刚到的消息），写进了至少一条时各发一次
    * memory:messages-inserted（带真写下的各条的时间戳）与 history:changed（api-memory），读历史的一方据此补上、重新取。给了 notice（如补到了上限、更早的没有补上）时在补进的最早一条之前记
@@ -112,7 +112,8 @@ export interface MessageArchiveService {
    * 带附件的写进之后在后台交给媒体服务识别（api-media 的 processMessage；交给它的消息带着写下的时间戳 recordedAt，识别读的前文
    * 截到这一条之前），识别落定之后按时间戳把那一条补成带描述的样子（记忆的 replaceMessageAt），改到了发 memory:messages-rewritten，
    * 那一条已不在的不补。补记的各条不论在哪个会话，一条识别落定了才开始下一条：补回来的可能有几百条，不一下子都开始识别。兑现不等
-   * 识别。后续写入失败时，存档为已写入的部分通知历史变化并安排补描述，再把错误交回调用方。
+   * 识别。写进了的，在交来的那条 message 的 recordedAt 上写下它的时间戳。后续写入失败时，存档为已写入的部分通知历史变化并安排补描述，
+   * 再把错误交回调用方，没有 recordedAt 的就是没写进的。
    *
    * 调用方交来的 at 不晚于此刻。
    * 时间戳照用 at，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒，直到不撞；同一毫秒的几条按交来的先后排（先交来的在前，通知

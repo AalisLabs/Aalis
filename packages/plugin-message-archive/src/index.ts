@@ -742,13 +742,14 @@ function createArchiveService(
 
     async backfillIncoming(sessionId, entries, notice): Promise<void> {
       // 要记的内容在调用时取走：写下的那一条（时间戳先取发送时间，写时错开），带附件的另留一份交给识别：附件是这时的拷贝，描述位
-      // 照交来的样子，与实时那条路交给识别的一样
-      const rows: Array<Snapshot & { incoming?: IncomingMessage }> = entries.map(({ message, at }) => {
-        const { working, message: entry } = entryOf(message, { backfilled: true });
+      // 照交来的样子，与实时那条路交给识别的一样。source 是交来的那条，写进之后在它上面写时间戳
+      type Row = Snapshot & { source?: IncomingMessage; incoming?: IncomingMessage };
+      const rows: Row[] = entries.map(({ message: source, at }) => {
+        const { working, message } = entryOf(source, { backfilled: true });
         const incoming = working.attachments?.length
-          ? { ...message, sessionId, attachments: working.attachments }
+          ? { ...source, sessionId, attachments: working.attachments }
           : undefined;
-        return { recorded: { ...entry, timestamp: at }, incoming, before: working._attachmentDescriptions };
+        return { recorded: { ...message, timestamp: at }, source, incoming, before: working._attachmentDescriptions };
       });
       if (rows.length === 0) return;
       const head = notice && noticeEntry(notice);
@@ -763,7 +764,7 @@ function createArchiveService(
           if (retired(sessionId)) return;
           const store = memory.list()[0]?.use ?? memory.use;
           // 按交来的先后写：同一毫秒的几条，先交来的占住那一毫秒，后交来的往后错开
-          for (const { recorded, incoming } of rows) {
+          for (const { recorded, source, incoming } of rows) {
             while (
               pending.has(slot(sessionId, recorded.timestamp)) ||
               (await store.getMessagesBySessionRange(sessionId, recorded.timestamp, recorded.timestamp)).length > 0
@@ -772,6 +773,7 @@ function createArchiveService(
             if (retired(sessionId)) return;
             await store.saveMessage(sessionId, recorded);
             written++;
+            if (source) source.recordedAt = recorded.timestamp;
             if (incoming) pending.set(slot(sessionId, recorded.timestamp), { store });
             clocks.set(sessionId, Math.max(clocks.get(sessionId) ?? 0, recorded.timestamp));
           }

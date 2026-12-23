@@ -1304,6 +1304,22 @@ it('补记的转发保留占位，收件会话能按外层与内层的编号当�
   });
 });
 
+it('一批补到一半，后面一句写不进历史：写进去了的那条带的转发取得到原文，没写进的那条带的还取不到', async () => {
+  const s = await boot();
+  const call = await recordTools(s.app);
+  const store = s.app.bind({ services }).services.use.get(memory) as MemoryService;
+  const save = store.saveMessage.bind(store);
+  vi.spyOn(store, 'saveMessage').mockImplementation(async (id, message) => {
+    if (message.metadata?.messageId === '3') throw new Error('盘满了');
+    return save(id, message);
+  });
+  await s.login([raw(1), raw(2, forward([outer])), raw(3, [{ type: 'forward', data: { id: 'g' } }])]);
+  expect(await s.ids()).toEqual(['1', '2']);
+  replies.set('get_forward_msg', { messages: [{ content: '转发的原文' }] });
+  expect(await call('onebot_get_forward_msg', { id: 'f' }, room)).toContain('转发的原文');
+  await expect(call('onebot_get_forward_msg', { id: 'g' }, room)).rejects.toThrow();
+});
+
 it('工具即时读取 content 节点列表和内层转发，保留 v12 提及与语音', async () => {
   const s = await boot('v12', [], '10000', undefined, false);
   const call = await recordTools(s.app);

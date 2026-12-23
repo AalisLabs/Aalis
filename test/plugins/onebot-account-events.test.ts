@@ -622,6 +622,8 @@ it('只有正文被拒、文件上传成功，留给下一轮的投递回报要�
 });
 
 it('一页中的空条目、缺段数据与空正文各告警一次，前后合法消息都补入会话', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1700000001000);
   const { host, rooms, rows, history, warn } = await start();
   rooms.push(room);
   await host.messageArchive.use.archiveIncoming({
@@ -1119,7 +1121,7 @@ it('第一条正文被拒后，回报标明剩下的正文和附件', async () =
 });
 
 it.each(['补记中', '补完后'])('%s入档的实时消息在这遍结束后可作下一遍停止点', async when => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   vi.setSystemTime(1700000003000);
   const { rooms, host, inbox, rows, history } = await start();
   rooms.push(room);
@@ -1144,7 +1146,8 @@ it.each(['补记中', '补完后'])('%s入档的实时消息在这遍结束后�
   await host.messageArchive.use.archiveIncoming(inbox[0]);
   if (when === '补记中') await finish();
   answer = normal;
-  vi.setSystemTime(1700000004000);
+  // 停止点在下一次写盘时挪过去
+  await vi.advanceTimersByTimeAsync(5000);
   history.push(frame(1), frame(2), frame(3), frame(4));
   beat(false);
   beat(true);
