@@ -516,6 +516,24 @@ describe('登记模型', () => {
     }
   });
 
+  it('取模型列表回 401：按这一枚被拒的令牌续一次期，拿换来的再取一次就登记', async () => {
+    const { handles, sent } = await start({
+      credentials: signedIn(),
+      answers: state => {
+        const { models } = state;
+        state.models = request =>
+          request.headers.get('authorization') === 'Bearer at-1' ? new Response('', { status: 401 }) : models(request);
+      },
+    });
+
+    expect(sent.filter(s => s.url.endsWith('/v1/models')).map(s => s.headers.get('authorization'))).toEqual([
+      'Bearer at-1',
+      'Bearer at-2',
+    ]);
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+  });
+
   it('起来途中取模型列表时插件停用：这次激活按中止结束，不记取不到列表的告警', async () => {
     const { app, logs } = await start({
       credentials: signedIn(),

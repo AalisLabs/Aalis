@@ -86,6 +86,25 @@ async function httpError(res: Response, token: string): Promise<Error> {
   return new TextError(textClauses([t('apiError', { status: res.status }), upstream]));
 }
 
+/**
+ * 拿账号的令牌发一次请求，交回应答与发它的令牌。回 401 时放掉这个应答，按这一枚被拒的令牌再要一枚（别的请求已经换掉的直接用现在
+ * 的，还是它就续期），只重发这一次。signal 先结束时不再等令牌
+ */
+export async function sendAs(
+  account: Account,
+  signal: AbortSignal,
+  send: (grant: Grant) => Promise<Response>,
+): Promise<{ res: Response; grant: Grant }> {
+  let grant = await account.token(signal);
+  let res = await send(grant);
+  if (res.status === 401) {
+    await res.body?.cancel();
+    grant = await account.token(signal, grant.token);
+    res = await send(grant);
+  }
+  return { res, grant };
+}
+
 /** 应答正文按 SSE 读成一个个事件：data 行拼起来按 JSON 解析，解析不了的报认不出；流在一段中间结束的，这段不算（SSE 的规定） */
 async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncIterable<Record<string, unknown>> {
   let data: string[] = [];
@@ -251,22 +270,15 @@ export class ResponsesClient {
     const untilSignOut = this.account.signal;
     const timer = idleTimeout(this.timeout, requestSignal(request, AbortSignal.any([this.activation, untilSignOut])));
     let received = false;
-    const send = ({ token, clientId }: Grant) =>
-      this.network.fetchFixed(`${RESOURCE}/responses`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(bodyFor(clientId)),
-        signal: timer.signal,
-      });
     try {
-      let grant = await this.account.token(timer.signal);
-      let res = await send(grant);
-      // 401：放掉这个应答，按这一枚被拒的令牌再要一枚（别的请求已经换掉的直接用现在的，还是它就续期），只重发这一次
-      if (res.status === 401) {
-        await res.body?.cancel();
-        grant = await this.account.token(timer.signal, grant.token);
-        res = await send(grant);
-      }
+      const { res, grant } = await sendAs(this.account, timer.signal, ({ token, clientId }) =>
+        this.network.fetchFixed(`${RESOURCE}/responses`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(bodyFor(clientId)),
+          signal: timer.signal,
+        }),
+      );
       received = true;
       if (!res.ok) throw await httpError(res, grant.token);
       if (!res.body) throw new TransientError(t('streamInterrupted'));

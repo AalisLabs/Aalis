@@ -21,7 +21,7 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provid
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textLines } from '@aalis/schema-i18n';
 import { Account, jsonOf, LOGIN_WINDOW_MS, RESOURCE, record } from './account.js';
-import { ResponsesClient, USAGE_PAGE } from './responses.js';
+import { ResponsesClient, sendAs, USAGE_PAGE } from './responses.js';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -139,11 +139,12 @@ async function apply(caps: Caps): Promise<void> {
   /** 账号的模型列表与取它用的登记（client id）：没登录时列表为空；取不到（含读到一半断开）、认不出时抛错 */
   async function fetchModels(): Promise<{ models: ModelInfo[]; clientId?: string }> {
     if (account.state !== 'signedIn') return { models: [] };
-    const { token, clientId } = await account.token();
-    const res = await caps.network.use.fetchFixed(`${RESOURCE}/models`, {
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
-    });
+    const { res, grant } = await sendAs(account, signal, ({ token }) =>
+      caps.network.use.fetchFixed(`${RESOURCE}/models`, {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
+      }),
+    );
     if (!res.ok) {
       await res.body?.cancel();
       throw new TextError(t('modelsFailed', { status: res.status }));
@@ -155,7 +156,7 @@ async function apply(caps: Caps): Promise<void> {
       if (model === undefined) log.warn(`模型 ${String((raw as { slug?: unknown }).slug)} 的上下文长度认不出，不登记`);
       return typeof model === 'object' ? [model] : [];
     });
-    return { models, clientId };
+    return { models, clientId: grant.clientId };
   }
 
   /**
