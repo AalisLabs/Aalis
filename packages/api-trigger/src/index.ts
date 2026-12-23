@@ -68,16 +68,16 @@ export function isActiveTrigger(
 
 // ----- 禁言关键词与点名 -----
 
-/**
- * 正文是否包含任一禁言关键词。戳一戳通知恒不命中：它的正文是适配器合成的文案（内嵌戳者昵称），
- * 与名字检测同理不当发言评估。
- */
+/** 发言人亲手写的字：正文里还有适配器写的（名片、文件名等）时由适配器另给，见 IncomingMessage.said */
+const saidIn = (message: Pick<IncomingMessage, 'content' | 'said'>): string => message.said ?? message.content;
+
+/** 发言人亲手写的字里是否包含任一禁言关键词 */
 export function hitsMuteKeyword(
-  message: Pick<IncomingMessage, 'content' | 'noticeType'>,
+  message: Pick<IncomingMessage, 'content' | 'said'>,
   keywords: readonly string[],
 ): boolean {
-  if (message.noticeType === WellKnownNoticeTypes.Poke) return false;
-  return keywords.some(kw => message.content.includes(kw));
+  const said = saidIn(message);
+  return keywords.some(kw => said.includes(kw));
 }
 
 /** 点名识别的开关（触发插件的配置里都有这两项；名字表由 createBotNames 取） */
@@ -133,20 +133,21 @@ export function createBotNames(
 }
 
 /**
- * 是否被点名。戳一戳按适配器标记的目标与 triggerOnPoke 判定，**不做** @ 与名字检测：它的正文是合成文案，内嵌戳者昵称，昵称含
- * bot 名会被名字检测误判成提及——关掉 triggerOnPoke 后用户改个名就能让开关对自己失效。
+ * 是否被点名。戳一戳按适配器标记的目标与 triggerOnPoke 判定，不看正文。
  * 其余消息看 triggerOnAt 的 @ 自己（正文里任一处的 AT_SELF_PATTERN 标记：OneBot 的 CQ 码已由适配器入站规范化成它，
- * 别的平台适配器要支持 @ 判定，同样写这个标记），以及名字检测（names 里任一个出现在正文里即命中，names 通常取自 createBotNames）。
+ * 别的平台适配器要支持 @ 判定，同样写这个标记），以及名字检测（names 里任一个出现在发言人亲手写的字里即命中，names 通常取自
+ * createBotNames）。
  */
 export function isAddressed(
-  message: Pick<IncomingMessage, 'content' | 'noticeType' | 'noticeTargetIsSelf'>,
+  message: Pick<IncomingMessage, 'content' | 'said' | 'noticeType' | 'noticeTargetIsSelf'>,
   names: readonly string[],
   opts: AddressOptions,
 ): boolean {
   if (message.noticeType === WellKnownNoticeTypes.Poke)
     return opts.triggerOnPoke && message.noticeTargetIsSelf !== false;
   if (opts.triggerOnAt && AT_SELF_PATTERN.test(message.content)) return true;
-  return names.some(name => name && message.content.includes(name));
+  const said = saidIn(message);
+  return names.some(name => name && said.includes(name));
 }
 
 // ----- 放行与吞掉 -----

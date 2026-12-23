@@ -671,6 +671,9 @@
 - @aalis/util-chromium：`launchChromium` 多一个可选的 `onTarget`，浏览器里每出现一个目标就交给它一次，不等目标有网址。
 - @aalis/util-chromium（破坏性）：`OfflineRenderer` 的 `renderPng` 改为交回 `{ png, clippedFrom }`，`renderFrames` 的结果同样多一项 `clippedFrom`：截图范围高过 `maxHeight` 被裁掉一截时，是裁之前的高。按元素截的，元素比视口宽时限高按同样的面积折低。
 - @aalis/plugin-office：Word 里隔了段落、标题等别的内容的有序列表各从 1 编号，原先整份文档的有序列表接着往下编；紧接着添加的列表项照旧接着编号，换 `level` 可以拼出多级列表。
+- @aalis/api-trigger、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：@ 了别人、那个人的名片里含她的名字时，不再当成在叫她；关掉「检测 @ 提及」之后，@ 她的那条也不再因为标记里写着她的名字算点名。
+- @aalis/api-trigger、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：@ 了别人、那个人的名片里含她的名字时，不再当成在叫她；关掉「检测 @ 提及」之后，@ 她的那条也不再因为标记里写着她的名字算点名。禁言关键词同样不看被 @ 的人的名片，原先 @ 一个名片里含关键词的人，她就在这个群里禁言一段时间。
+- @aalis/schema-message、@aalis/api-trigger、@aalis/plugin-adapter-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：叫没叫她的名字、有没有禁言关键词，只看发言人亲手写的字。原先被 @ 的人的名片、文件名、分享标题里含她的名字就算在叫她，含禁言关键词的她就在这个群里禁言一段时间；有人上传文件、给她的消息贴表情也一样。关掉「检测 @ 提及」之后，@ 她的那条也不再因为标记里写着她的名字算点名。`IncomingMessage` 加 `said`：自己写平台适配器、往 `content` 里写了名片与附件引用这类不是发言人写的字的，要给它。
 - @aalis/plugin-trigger-policy：`idleTriggerMinutes` 与 `idleTriggerMaxMinutes` 最大 28800（20 天），`idleTriggerMaxMinutes`、`muteTimeSeconds`、`fixedInterval` 与 `activityDecayMinutes` 不小于 1。超出时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理。原先两个闲置分钟写到约 24.8 天以上时，计时当即到点：静默之后一轮接一轮地主动开口，`platform` 档按默认的 `all-quiet` 策略时不开口、只是空转；`idleTriggerStyle` 为 `exponential` 时，`idleTriggerMaxMinutes` 写 0 或负数的一分钟开口一次，再关掉 `idleTriggerJitter` 的一轮接一轮不停；`fixedInterval` 写 0 或负数时每条都回（`intervalMode` 为 `dynamic`、`activityScoreUpper` 又大于 1 的除外）；`activityDecayMinutes` 写负数时活跃指数的阈值越涨越高，`intervalMode` 为 `dynamic` 时不点名的开口比正常时少，冷清的会话里不再开口。`idleTriggerMinutes` 写成不到 1 的小数按 1 分钟算，写 0 与负数照旧不排。
 - @aalis/plugin-trigger-policy：闲置触发改了设置随即按新值重排，`session` 与 `platform` 两档都是；按会话、按场所改的同样算。原先要等按旧值排好的那一次到点：改短了最久约 24.8 天不起作用，关掉之后还会开口一次。
 - @aalis/plugin-webui-client：列数对的表格不再被改坏：表头带行内代码、转义的竖线（`\|`）或带竖线的公式（如 `\(P(A|B)\)`）时照样显示成表格，原先分隔行被改成别的列数，整张表显示成带竖线的纯文字；表头某一格里有没转义的竖线、表身照分隔行的列数写时，分隔行同样不再改成别的列数，原先补出一列，表身错位。表身有放不进表头的格子的不再改，原先照表头修，多出来的格子不显示。列表与引用里的表格，分隔行的列数对不上表头时同样修好，原先不修。表身里用 `-` 占位的行、紧跟在表格后面的分隔线、带竖线的标题的下划线也不再改。分隔行多打一根竖线（`|---|---||`）的也修好。
@@ -892,7 +895,7 @@
 - @aalis/plugin-memory-vector：`memory_recall` 裁决范围外的命中时带上工具分组，所属权限组写了 `tool-group:memory` 的人与写了 `tool:memory_recall` 的一样拿得到范围外的记忆。
 - @aalis/plugin-llm-ollama：历史里工具调用的参数解析不了或不是 JSON 对象（`null`、数组、字符串、数）时，交给 Ollama 的参数是空对象。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama：上游在整段应答里给出 `error` 时报「<服务商> 在应答里报错」，在流式帧里给出的报「<服务商> 在应答流里报错」；整段应答包括非流式请求、Ollama 带音频的请求，以及兼容端点对流式请求回的整段 JSON。
-- @aalis/plugin-adapter-onebot：OneBot 12 的私聊消息删除通知（`detail_type` 为 `private_message_delete`）与 v11 的好友撤回一样入档：在对端账号的私聊会话里记一条撤回通知，找到被撤回的原文时附上摘录、指回那一条，原先这件通知被丢掉。群友手打的转发结束标签 `</forward>` 与 `<forward` 一样换成全角开头，她看到的正文与 WebUI 里显示成 `＜/forward>`。
+- @aalis/plugin-adapter-onebot：OneBot 12 的私聊消息删除通知（`detail_type` 为 `private_message_delete`）与 v11 的好友撤回一样入档：在对端账号的私聊会话里记一条撤回通知，找到被撤回的原文时附上摘录、指回那一条，原先这件通知被丢掉。群友手打的与名片里的结束标签 `</forward>`、`</at>` 和 `<forward` 一样换成全角开头，她看到的正文与 WebUI 里显示成 `＜/forward>`、`＜/at>`。
 - @aalis/api-media（破坏性）：`MediaService` 去掉 `listProcessors`；删 `MediaProcessor`、`DescribeInput`、`DescribeResult`、`TranscribeInput` 与 `TranscribeResult`：处理器只在媒体服务的提供方内部用（`registerProcessor` 已删，别的插件交不进来）。
 - @aalis/api-message-archive（破坏性）：`archiveIncoming` 直接交回记下的那一条 `Message`（删掉 `ArchiveIncomingResult`），记下的正文读它的 `content`。
 - @aalis/plugin-agent：回复以工具调用结束却没带调用时，时间线与流式消息里记的没发出的原因写「回复以工具调用结束，却没带调用」，原先写成「格式重试的回复带有工具调用」。

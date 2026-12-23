@@ -70,6 +70,7 @@ const agentNode = (sessionId: string, content: string, platform = 'onebot'): Inc
 /** 与 onebot 适配器合成的群聊戳一戳同形：昵称内嵌在 content 里，用户可控 */
 const pokeMsg = (groupId: string, nickname: string, userId = '30001'): IncomingMessage => ({
   ...groupMsg(groupId, `[戳一戳: ${nickname}(${userId}) 戳了你]`, userId),
+  said: '',
   nickname,
   noticeType: 'poke',
 });

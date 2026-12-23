@@ -4,6 +4,7 @@ import type {
   NormalizedMetaEvent,
   NormalizedNoticeEvent,
   NormalizedRequestEvent,
+  OneBotMessageSegment,
   OneBotProtocol,
   OneBotRawEvent,
   SendMessageParams,
@@ -100,12 +101,12 @@ export class OneBotV12 implements OneBotProtocol {
   ): NormalizedMessageEvent | null {
     const selfId = this.selfOf(raw) ?? fallbackSelfId;
     if (detailType === undefined) return null;
-    const message = Array.isArray(raw.message) ? raw.message : [];
-    // 优先使用消息段生成富文本，回退到 alt_message（它是用户的字，与文字段同样转义）
-    const text =
-      message.length > 0
-        ? segmentsToText(message, selfId, nicknameMap)
-        : escapeMarkup((raw.alt_message as string) ?? '');
+    // 没有消息段时退回 alt_message：它是用户的字，当成一个文字段
+    const message: OneBotMessageSegment[] =
+      Array.isArray(raw.message) && raw.message.length > 0
+        ? raw.message
+        : [{ type: 'text', data: { text: raw.alt_message } }];
+    const text = segmentsToText(message, selfId, nicknameMap);
 
     if (!text.trim()) return null;
 

@@ -184,6 +184,11 @@ export interface FromTurn {
 
 export interface IncomingMessage {
   content: string;
+  /**
+   * content 里发言人亲手写的字：名字检测与禁言关键词只看它。适配器往 content 里写了别的（被 @ 的人的名片、附件引用与文件名、
+   * 分享标题，或整条是平台事件合成的）就要给，一个字都没写的给空串；没给时 content 整个都是他写的
+   */
+  said?: string;
   sessionId: string;
   platform: string;
   userId?: string;
@@ -275,7 +280,7 @@ export interface IncomingMessage {
    * 位置写 {@link forwardPlaceholder}(id)（转发 id 不含双引号；用户手打的同样写法先转义，同 {@link AT_SELF_PATTERN}），给模型的
    * 展开写在 content、给界面的事实写在 facts；适配器必须在 content 里写占位，漏写的展开不进归档文本。归档文本
    * （{@link buildIncomingContent}）把占位换回展开，模型看到的与展开写在正文里一样；发言人的话（content、存档的 SpokenContent）、
-   * 点名、禁言关键词与 @ 的账号只看 content；存档另记成 {@link WellKnownMetadataKeys}.Forwards。别的平台有转发照这条接：渲染成
+   * 点名、禁言关键词与 @ 的账号都不看展开；存档另记成 {@link WellKnownMetadataKeys}.Forwards。别的平台有转发照这条接：渲染成
    * 占位、展开放这里、转义手打的写法；存档、会话服务、WebUI、点名与画像都不认平台
    */
   forwards?: ForwardedChat[];

@@ -15,6 +15,7 @@
 ```ts
 interface IncomingMessage {
   content: string;                     // 正文；随消息转发来的聊天记录在这里只留占位，展开在 forwards
+  said?: string;                       // content 里发言人亲手写的字，名字检测与禁言关键词只看它；适配器往 content 里写了别的（名片、附件引用与文件名、分享标题，或整条是平台事件合成的）就要给，一个字都没写的给空串；没给时 content 整个都是他写的
   sessionId: string;
   platform: string;
   userId?: string;
@@ -315,7 +316,7 @@ interface ArchivedAttachment {
 
 **局限：**
 
-- 适配器把附件的占位写进入站消息的 `content` 时（OneBot 把图片写成 `[图片 | ref:…]`），`SpokenContent` 照样带着它：契约里发言人写的话与附件的占位分不开，界面上提问正文里多一段占位文字，下面再出这张图。要分开得由适配器另给不含占位的发言文字，契约现在没有这一项。
+- 适配器把附件的占位写进入站消息的 `content` 时（OneBot 把图片写成 `[图片 | ref:…]`），`SpokenContent` 照样带着它：契约里发言人写的话与附件的占位分不开，界面上提问正文里多一段占位文字，下面再出这张图。`said` 连 @ 也去掉了，不能拿来显示。
 
 ## kind 常量
 

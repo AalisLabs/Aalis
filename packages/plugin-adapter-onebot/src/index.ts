@@ -101,6 +101,7 @@ import {
   normalizeOneBotMessage,
   parseContentToSegments,
   replyIdOf,
+  saidIn,
   segmentsToText,
   senderId,
   sentText,
@@ -2818,6 +2819,7 @@ function runAdapter(caps: Caps): void {
         return async () => {
           const message: IncomingMessage = {
             content: landed.content,
+            said: saidIn(event.message),
             sessionId,
             platform: 'onebot',
             selfId: event.selfId,
@@ -2958,6 +2960,7 @@ function runAdapter(caps: Caps): void {
         return () =>
           events.use.emit('inbound:message', {
             content: `[戳一戳: ${escapeMarkup(toSource(user))} 戳了${target}]`,
+            said: '',
             text: targetIsBot
               ? t('poked', { user })
               : t('pokedOther', { user, target: who(targetNick, notice.targetId, t('someone')) }),
@@ -3247,6 +3250,7 @@ function runAdapter(caps: Caps): void {
           return async () => {
             const message: IncomingMessage = {
               content,
+              said: '',
               text: t('uploaded', {
                 user: who(nick, notice.userId, t('someoneSubject')),
                 file: name ?? t('unknownFile'),
@@ -3271,7 +3275,7 @@ function runAdapter(caps: Caps): void {
     }
 
     // 表情回应：别人给她发过的消息贴上表情时转成 inbound:message，给人看的那句与不带 source 同戳一戳；正文里的人只写账号，
-    // 昵称放 nickname（正文要过点名与禁言关键词的判定）。她自己贴的是工具回显，取消贴的不说，这两种不去取那条消息
+    // 昵称放 nickname。她自己贴的是工具回显，取消贴的不说，这两种不去取那条消息
     if (notice.noticeType === 'group_msg_emoji_like') {
       const { selfId, userId, groupId } = notice;
       const messageId = notice.data?.messageId as string | undefined;
@@ -3286,6 +3290,7 @@ function runAdapter(caps: Caps): void {
         return () =>
           events.use.emit('inbound:message', {
             content: `[表情回应: ${userId} 给你的消息贴了 ${emojis}（msg=${messageId}）]`,
+            said: '',
             text: t('reacted', { user: who(nick, userId, t('someoneSubject')), emoji: emojiIds.join(' ') }),
             sessionId,
             platform: 'onebot',

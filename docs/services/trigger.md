@@ -28,9 +28,9 @@ export const trigger = defineService<TriggerService>('trigger');
 | 函数 | 作用 |
 |---|---|
 | `isActiveTrigger(phase, trigger, selfId)` | 这次入站是否由 `selfId`（触发插件登记 trigger 时的条目 id，缺省即它的实例 id `caps.lifecycle.use.id`）判定。trigger 选中那一条的 id 每次入站只取一次，以这次的相位数据为键记在进程内全部 api-trigger 副本共用的表里（见 §5） |
-| `hitsMuteKeyword(message, keywords)` | 正文是否包含任一禁言关键词；戳一戳通知恒不命中（正文是合成文案，内嵌戳者昵称） |
+| `hitsMuteKeyword(message, keywords)` | 发言人亲手写的字（`IncomingMessage.said`，没给时是 `content`）是否包含任一禁言关键词 |
 | `createBotNames(persona, logger, tag)` | 建一个名字表，返回 `(triggerNames, message) => string[]`（`persona` 只用 `present` 与 `use`）：每次调用按 `message` 的会话现取别名与在用的人设（`persona.use`，按触发插件自己的服务偏好选出）的名字、昵称的并集，去重、去空，别名在前。人设按会话取，与 agent 同一取法：这条消息的 `{ sessionId, platform }` 交给它的 `getPersonaName` / `getNickNames`，人设服务按这个会话的「人设」取卡。读名字抛错时名字表只剩别名，记一条 warn，同一原因只记一次（读成功一次后再出错会再记）。触发插件激活时建一个 |
-| `isAddressed(message, names, opts)` | 是否被点名：戳一戳只看 `triggerOnPoke`，不做 @ 与名字检测；其余消息看 `triggerOnAt` 的 `<at self>` 与名字检测（`names` 里任一个出现在正文里即命中，`names` 通常取自 `createBotNames`） |
+| `isAddressed(message, names, opts)` | 是否被点名：戳一戳只看 `triggerOnPoke`，不做 @ 与名字检测；其余消息看 `triggerOnAt` 的 `<at self>` 与名字检测（`names` 里任一个出现在发言人亲手写的字里即命中，`names` 通常取自 `createBotNames`） |
 | `markTriggered(message, addressed)` | 放行收尾：点名写 `triggerType = 'immediate'`，否则 `'interval'`；不动这一轮的人，被频率挑中的话照旧按说它的人算 |
 | `archiveSwallowed(message, archive, logger, tag)` | 吞掉前影子归档，不等附件识别（识别落定之后由存档补上描述）；先看 `archive.present`，message-archive 缺席时跳过，失败记 warn |
 

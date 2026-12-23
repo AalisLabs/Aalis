@@ -216,11 +216,11 @@ export function nameOf(...candidates: unknown[]): string | undefined {
 }
 
 /**
- * 能拼成标记的起始字符与它的全角替身：at 与转发标记开头的 `<`，转发结束标签 `</forward>` 的 `<`（引用回查按它对齐展开的
- * 结束处），附件引用里 `| ref:` 的 `|`（与 formatAttachmentRef 净化描述同一个换法）
+ * 能拼成标记的起始字符与它的全角替身：at 与转发标记开头、结束标签（`</at>`、`</forward>`，读的一方按它们认标记到哪里为止）的
+ * `<`，附件引用里 `| ref:` 的 `|`（与 formatAttachmentRef 净化描述同一个换法）
  */
 const MARKUP_STARTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/<(?=(?:at|forward)[\s>]|\/forward>)/g, '＜'],
+  [/<(?=\/?(?:at|forward)[\s>])/g, '＜'],
   [/\|(?= ref:)/g, '丨'],
 ];
 
@@ -312,6 +312,11 @@ export function segmentsToText(
       }
     }),
   );
+}
+
+/** 消息段里发言人亲手写的字：只取文字段，段与段之间用换行隔开 */
+export function saidIn(segments: OneBotMessageSegment[]): string {
+  return segments.flatMap(seg => (seg.type === 'text' ? [String(seg.data.text ?? '')] : [])).join('\n');
 }
 
 /** 入群邀请卡片的应用名（群分享卡片是 com.tencent.troopsharecard，不算） */

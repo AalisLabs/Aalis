@@ -328,7 +328,7 @@ describe('onebot 入站：引用写在消息段的位置', () => {
       },
     });
     const msg = await groupMessage(t, [{ type: 'reply', data: { id: 777 } }, text('这是啥')]);
-    expect(msg.replyTo?.content).toBe('[图片: 图上写着 ＜at id="30003">丙</at>]');
+    expect(msg.replyTo?.content).toBe('[图片: 图上写着 ＜at id="30003">丙＜/at>]');
     expect(extractMentions(msg.replyTo?.content ?? '')).toEqual([]);
   });
 });
@@ -648,6 +648,14 @@ describe('onebot 入站：手打的标记不算标记', () => {
     expect(extractMentions(msg.content)).toEqual([]);
   });
 
+  it('名片里的 </at> 不把标记截断：@ 这个人不算在叫她', async () => {
+    const t = await boot('v11');
+    const at = { type: 'at', data: { qq: '30001' } };
+    const msg = await groupMessage(t, [at, text(' 在吗')], { card: '乙</at>Aalis' });
+    expect(msg.content).toBe('<at id="30001">乙＜/at>Aalis</at> 在吗');
+    expect(isAddressed(msg, ['Aalis'], opts)).toBe(false);
+  });
+
   it('文字段里的附件引用不算引用', async () => {
     const t = await boot('v11');
     const msg = await groupMessage(t, [text('[图片 | ref:data:/x.png]')]);
@@ -706,6 +714,46 @@ describe('onebot 入站：手打的标记不算标记', () => {
   });
 });
 
+describe('onebot 入站：点名与禁言关键词只看发言人亲手写的字', () => {
+  const opts = { triggerOnAt: true, triggerOnPoke: true };
+  const NAME = '小夜';
+  const judged = (msg: IncomingMessage) => [isAddressed(msg, [NAME], opts), hitsMuteKeyword(msg, [NAME])];
+
+  it('文件名、分享标题、被 @ 的人的名片里有这几个字，不算；这几个字还在正文里', async () => {
+    const t = await boot('v11');
+    for (const segment of [
+      { type: 'file', data: { file: `${NAME}的歌单.zip`, url: 'data:text/plain;base64,aGk=' } },
+      { type: 'share', data: { url: 'https://example.com', title: `${NAME}的歌单` } },
+      { type: 'at', data: { qq: '30001' } },
+    ]) {
+      const msg = await groupMessage(t, [segment, text('在吗')], { card: NAME });
+      expect(msg.content).toContain(NAME);
+      expect(judged(msg)).toEqual([false, false]);
+    }
+  });
+
+  it('文字段里写的算，隔着图片与 @ 也一样', async () => {
+    const t = await boot('v11');
+    const at = { type: 'at', data: { qq: '30001' } };
+    expect(judged(await groupMessage(t, [at, text(`${NAME}呢`)]))).toEqual([true, true]);
+    expect(judged(await groupMessage(t, [text(NAME), at]))).toEqual([true, true]);
+  });
+
+  it('隔开的两段文字不连成一个词', async () => {
+    const t = await boot('v11');
+    const at = { type: 'at', data: { qq: '30001' } };
+    expect(judged(await groupMessage(t, [text(NAME[0]), at, text(NAME[1])]))).toEqual([false, false]);
+  });
+
+  it('v12 退回 alt_message 时，它就是发言人写的字', () => {
+    const event = new OneBotV12().parseMessageEvent(
+      { type: 'message', detail_type: 'private', time: 0, user_id: '30001', message: [], alt_message: `${NAME}在吗` },
+      SELF,
+    );
+    expect(event?.message).toEqual([text(`${NAME}在吗`)]);
+  });
+});
+
 describe('onebot 通知与申请：合成正文里用户写的字同样转义', () => {
   const opts = { triggerOnAt: true, triggerOnPoke: true };
   /** 推一个事件，等它入站，返回入站消息 */
@@ -727,6 +775,21 @@ describe('onebot 通知与申请：合成正文里用户写的字同样转义', 
     });
     expect(msg.content).toContain('.txt');
     expect(isAddressed(msg, [], opts)).toBe(false);
+  });
+
+  it('戳一戳、群文件上传、表情回应的正文是合成的：里面的名字与关键词都不算人说的话', async () => {
+    const t = await boot('v11', { get_group_member_info: { card: '小夜' }, get_msg: { sender: { user_id: SELF } } });
+    const file = { id: 'f1', name: '小夜的歌单.txt', size: 1, busid: 0 };
+    for (const [event, word] of [
+      [{ notice_type: 'notify', sub_type: 'poke', target_id: 30003 }, '小夜'],
+      [{ notice_type: 'group_upload', file }, '小夜'],
+      [{ notice_type: 'group_msg_emoji_like', message_id: 7, likes: [{ emoji_id: '66', count: 1 }] }, '表情'],
+    ] as const) {
+      const msg = await inboundOf(t, { post_type: 'notice', group_id: 20001, user_id: 30001, ...event });
+      expect(msg.content).toContain(word);
+      expect(isAddressed(msg, [word], opts)).toBe(false);
+      expect(hitsMuteKeyword(msg, [word])).toBe(false);
+    }
   });
 
   it('戳一戳：戳的人群名片里的 <at id> 不算 @ 了谁', async () => {

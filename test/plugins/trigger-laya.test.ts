@@ -583,7 +583,7 @@ describe('plugin-trigger-laya：判定各步骤', () => {
     expect(sidecar.requests).toHaveLength(0);
 
     flow.muted.clear();
-    await send(groupMsg('[戳一戳: 闭嘴(30001) 戳了你]', { noticeType: 'poke' }));
+    await send(groupMsg('[戳一戳: 闭嘴(30001) 戳了你]', { said: '', noticeType: 'poke' }));
     expect(flow.setMuted).toHaveLength(1);
     expect(sidecar.requests).toHaveLength(1);
   });

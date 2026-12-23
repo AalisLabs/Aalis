@@ -157,7 +157,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     ];
     const [first, second] = (await expandForward('F1', nodes, { ...baseOpts, resolveMedia })).fullText.split('\n');
     expect(first).toMatch(
-      /^1\. 甲\(1\): \[图片: 图上写着 ＜at self>x<\/at> 丨 ］ \| ref:attachments:\/s\/image-1\.png\]/,
+      /^1\. 甲\(1\): \[图片: 图上写着 ＜at self>x＜\/at> 丨 ］ \| ref:attachments:\/s\/image-1\.png\]/,
     );
     expect(first).toContain('[图片 | ref:attachments:/s/image-2.png][音频: 你好 | ref:attachments:/s/audio-3.amr]');
     expect(second).toBe('2. 乙(2): [图片: 没落盘]');

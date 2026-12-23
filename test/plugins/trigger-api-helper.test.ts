@@ -68,6 +68,18 @@ describe('isAddressed：名字', () => {
     expect(isAddressed(text('随便聊聊'), ['阿狸', 'Aalis'], opts())).toBe(false);
     expect(isAddressed(text('hello'), [''], opts())).toBe(false);
   });
+
+  it('给了 said 就只看它：正文里适配器写的名片、文件名含她的名字，不算；发言人亲手写的照样算', () => {
+    const content = '<at id="30002">瞳雨（Aalisの可爱版）</at> 你怎么陨落了[文件 | ref:attachments:/s/Aalis.zip]';
+    expect(isAddressed({ content, said: '你怎么陨落了' }, ['Aalis'], opts())).toBe(false);
+    expect(isAddressed({ content, said: '' }, ['Aalis'], opts())).toBe(false);
+    expect(isAddressed({ content, said: '你认 Aalis 当爸爸了啊' }, ['Aalis'], opts())).toBe(true);
+  });
+
+  it('triggerOnAt 关闭时，@ 她的标记里写着她的名字也不算', () => {
+    const message = { content: '<at self id="1">Aalis</at> hi', said: 'hi' };
+    expect(isAddressed(message, ['Aalis'], opts({ triggerOnAt: false }))).toBe(false);
+  });
 });
 
 describe('createBotNames', () => {
@@ -178,8 +190,11 @@ describe('hitsMuteKeyword', () => {
     expect(hitsMuteKeyword(text('hello world'), ['x'])).toBe(false);
     expect(hitsMuteKeyword(text('please stop'), [])).toBe(false);
   });
-  it('戳一戳恒不命中（合成文案内嵌戳者昵称）', () => {
-    expect(hitsMuteKeyword(poke('[戳一戳: 闭嘴(12345) 戳了你]'), ['闭嘴'])).toBe(false);
+  it('给了 said 就只看它：适配器写进正文的不算，合成的通知（said 是空串）恒不命中', () => {
+    const content = '<at id="30002">安静的美男子</at> 在吗';
+    expect(hitsMuteKeyword({ content, said: '在吗' }, ['安静'])).toBe(false);
+    expect(hitsMuteKeyword({ content, said: '让她安静' }, ['安静'])).toBe(true);
+    expect(hitsMuteKeyword({ content: '[戳一戳: 安静(12345) 戳了你]', said: '' }, ['安静'])).toBe(false);
   });
 });
 
