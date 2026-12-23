@@ -345,7 +345,8 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
 
 /**
  * 可以原样重发的模型请求失败：连接没建立或中途断开、按停顿计的时限到了、服务端 5xx。服务商把底层错误换成给人看的说明时报成它，
- * {@link retrying} 只认它；别的失败（4xx、应答不合形状、调用方中止、服务商已停用）不报成它
+ * {@link retrying} 只认它；别的失败（4xx、应答不合形状、调用方中止、服务商已停用）不报成它。取模型列表时同样这几种失败与 429 也
+ * 报成它，服务商据此在后台再取
  */
 export class TransientError extends TextError {
   override name = 'TransientError';
@@ -360,7 +361,7 @@ export function isTransient(error: unknown): boolean {
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
 
 /** 等 ms 毫秒或等到任一信号中止，重发前由调用处检查是哪一个 */
-function backOff(ms: number, ...signals: Array<AbortSignal | undefined>): Promise<void> {
+export function backOff(ms: number, ...signals: Array<AbortSignal | undefined>): Promise<void> {
   const signal = AbortSignal.any(signals.filter(each => each !== undefined));
   return new Promise(resolve => {
     if (signal.aborted) return resolve();

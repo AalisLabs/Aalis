@@ -2,7 +2,6 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-  withCause: '{error} ← {detail}',
   hintAuth: 'invalid key or no permission',
   hintPayment: 'insufficient balance or payment required',
   hintNotFound: 'wrong model or address',

@@ -1,9 +1,8 @@
-// 本包自己的原文字典：给人看的报错（经 agent 进会话、作插件失败原因）。provider 是服务的叫法，由使用方给
+// 本包自己的原文字典：给人看的报错（经 agent 进会话、作插件失败原因）与没取到模型列表的提示。provider 是服务的叫法，由使用方给
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  withCause: '{error} ← {detail}',
   hintAuth: '密钥无效或没有权限',
   hintPayment: '余额不足或需要付费',
   hintNotFound: '模型或地址不对',
@@ -34,6 +33,9 @@ const SOURCE = {
   noModelsDiscoveryFailed:
     '取不到模型列表，没有可注册的模型：检查 apiKey、baseUrl 与网络后重载本插件，或在 customModels 里写明要用的模型。原因：{error}',
   noModels: '已连接 {baseUrl}，但未发现任何可用模型；可在 customModels 里写明要用的模型',
+  modelListMissing: '还没取到模型列表',
+  modelListReloading: '插件会在后台再取，取到就能用。原因：{error}',
+  modelListStopped: '不再自动取，按原因处理后重载本插件。原因：{error}',
   refreshNoModels: '已连接 {baseUrl}，但模型列表是空的，已登记的模型条目保留；远端有了模型之后再刷新',
 } as const;
 export type Source = typeof SOURCE;

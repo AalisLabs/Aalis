@@ -1,7 +1,9 @@
+import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { i18n, localizeFor } from '@aalis/api-i18n';
 import {
+  describeError,
   IDLE_TIMEOUT_MAX_MS,
   LLMCapabilities,
   type LLMCapability,
@@ -9,9 +11,11 @@ import {
   llm,
   ModelHandle,
   metered,
+  networkFailure,
   retrying,
   serialRefresh,
   type ThinkingLevels,
+  TransientError,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import { network } from '@aalis/api-network';
@@ -20,8 +24,9 @@ import { type PageHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textLines } from '@aalis/schema-i18n';
+import { modelListKeeper } from '@aalis/util-openai-compat';
 import { Account, jsonOf, LOGIN_WINDOW_MS, RESOURCE, record } from './account.js';
-import { ResponsesClient, sendAs, USAGE_PAGE } from './responses.js';
+import { httpError, ResponsesClient, sendAs, USAGE_PAGE } from './responses.js';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -84,6 +89,7 @@ const uses = {
   events,
   network,
   storage,
+  doctor: optional(doctor),
   webui: optional(webuiServer),
   i18n: optional(i18n),
   paths: optional(hostPaths),
@@ -113,11 +119,9 @@ async function apply(caps: Caps): Promise<void> {
     agentName: (caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES).displayName,
     render: text =>
       localizeFor(caps.i18n, text, { host: true }, { onError: err => log.warn('登录回调页的文字渲染失败:', err) }),
-    // 登录状态变了：按账号现在的列表更新模型条目、账号页重取；更新没成只记 warn，登录状态照样算数
+    // 登录状态变了：按账号现在的列表更新模型条目、账号页重取；更新没成时登录状态照样算数
     async changed() {
-      await syncModels().catch(err => {
-        if (!signal.aborted) log.warn('登录状态变了，更新模型条目没成:', err);
-      });
+      await updateModels();
       page?.invalidate();
     },
     invalidatePage: () => page?.invalidate(),
@@ -136,27 +140,35 @@ async function apply(caps: Caps): Promise<void> {
   /** 登记着的条目：模型 id → 句柄与撤回 */
   const registered = new Map<string, { handle: ModelHandle; withdraw: () => void }>();
 
-  /** 账号的模型列表与取它用的登记（client id）：没登录时列表为空；取不到（含读到一半断开）、认不出时抛错 */
+  /** 取一次账号的模型列表，交回应答正文与取它用的登记（client id）；没收全应答的（含读到一半断开）报可以再取的错 */
+  async function requestModels(): Promise<{ raw: string; clientId: string }> {
+    try {
+      const { res, grant } = await sendAs(account, signal, ({ token }) =>
+        caps.network.use.fetchFixed(`${RESOURCE}/models`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
+        }),
+      );
+      if (!res.ok) throw await httpError(res, grant.token);
+      return { raw: await res.text(), clientId: grant.clientId };
+    } catch (err) {
+      if (!networkFailure(err)) throw err;
+      throw new TransientError(t('modelsInterrupted', { error: describeError(err) }));
+    }
+  }
+
+  /** 账号的模型列表与取它用的登记（client id）：没登录时列表为空；取不到、认不出时抛错 */
   async function fetchModels(): Promise<{ models: ModelInfo[]; clientId?: string }> {
     if (account.state !== 'signedIn') return { models: [] };
-    const { res, grant } = await sendAs(account, signal, ({ token }) =>
-      caps.network.use.fetchFixed(`${RESOURCE}/models`, {
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
-      }),
-    );
-    if (!res.ok) {
-      await res.body?.cancel();
-      throw new TextError(t('modelsFailed', { status: res.status }));
-    }
-    const list = jsonOf(await res.text()).models;
+    const { raw, clientId } = await requestModels();
+    const list = jsonOf(raw).models;
     if (!Array.isArray(list)) throw new TextError(t('modelsMalformed'));
     const models = list.flatMap(raw => {
       const model = modelOf(raw);
       if (model === undefined) log.warn(`模型 ${String((raw as { slug?: unknown }).slug)} 的上下文长度认不出，不登记`);
       return typeof model === 'object' ? [model] : [];
     });
-    return { models, clientId: grant.clientId };
+    return { models, clientId };
   }
 
   /**
@@ -207,12 +219,19 @@ async function apply(caps: Caps): Promise<void> {
     return { added, removed, total: registered.size };
   });
 
+  const settled = modelListKeeper(caps, syncModels, () => registered.size > 0);
+  /** 更新模型条目：没更新成的记 warn，临时失败的在后台再取，一个条目都没有时另发提示。停用或停机时什么都不报 */
+  const updateModels = () =>
+    syncModels().then(
+      () => settled(),
+      err => {
+        if (!signal.aborted) settled(err);
+      },
+    );
+
   if (account.state === 'signedIn') {
-    // 取不到列表时先不登记，插件照常运行：一个条目都没有就没有条目的刷新可用，要重载插件或在账号页重新登录才再取
-    await syncModels().catch(err => {
-      signal.throwIfAborted();
-      log.warn('取不到 OpenAI 账号的模型列表，先不登记模型:', err);
-    });
+    await updateModels();
+    signal.throwIfAborted();
   } else {
     log.info('OpenAI 账号还没登录：在 WebUI 插件详情的「OpenAI 账号」页登录');
   }
@@ -269,7 +288,9 @@ async function apply(caps: Caps): Promise<void> {
             ...(account.email ? [{ label: t('labelAccount'), value: account.email }] : []),
             ...(state === 'signedIn'
               ? [
-                  { label: t('labelModels'), value: [...registered.keys()], kind: 'code' as const },
+                  registered.size
+                    ? { label: t('labelModels'), value: [...registered.keys()], kind: 'code' as const }
+                    : { label: t('labelModels'), value: t('modelsNone') },
                   { label: t('labelExpires'), value: account.expiresAt, kind: 'time' as const },
                 ]
               : []),

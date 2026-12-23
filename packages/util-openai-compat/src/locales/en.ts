@@ -2,7 +2,6 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-  withCause: '{error} ← {detail}',
   hintAuth: 'invalid key or no permission',
   hintPayment: 'insufficient balance or payment required',
   hintNotFound: 'wrong model or address',
@@ -34,6 +33,10 @@ export default defineLocale<Source>()({
   noModelsDiscoveryFailed:
     'Could not get the model list, so there are no models to register: check apiKey, baseUrl and the network, then reload this plugin, or list the models to use in customModels. Reason: {error}',
   noModels: 'Connected to {baseUrl} but found no available models; you can list the models to use in customModels',
+  modelListMissing: 'The model list has not been fetched yet',
+  modelListReloading:
+    'The plugin keeps trying in the background, and the models work once it gets the list. Reason: {error}',
+  modelListStopped: 'No more automatic tries: fix the cause, then reload this plugin. Reason: {error}',
   refreshNoModels:
     'Connected to {baseUrl} but the model list is empty, so the registered model entries are kept; refresh again once the endpoint has models',
 });

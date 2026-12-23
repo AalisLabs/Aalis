@@ -2,6 +2,7 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
+  withCause: '{error} ← {detail}',
   incompleteStream: 'The model response stream is incomplete or missing its end marker',
   levelOff: 'Off',
   levelOn: 'On',

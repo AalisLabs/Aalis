@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { doctor } from '../../packages/api-doctor/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type ChatStreamChunk, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
-import { App, definePlugin, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { App, definePlugin, lifecycle, logger, optional, provide, services } from '../../packages/core/src/index.js';
 import { fingerprint, textLines } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import {
@@ -116,7 +118,7 @@ async function start(dialect: Partial<Dialect> = {}, config: Partial<CompatConfi
   apps.push(app);
   const plugin = definePlugin({
     name: 'zz-compat',
-    uses: { logger, lifecycle, provide, events, network },
+    uses: { logger, lifecycle, provide, events, network, doctor: optional(doctor), webui: optional(webuiServer) },
     apply: caps => provideModels(caps, { ...CONFIG, ...config }, { ...DIALECT, ...dialect }),
   });
   await app.plugins.register(plugin);

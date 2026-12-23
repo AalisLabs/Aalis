@@ -1,7 +1,8 @@
+import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { network } from '@aalis/api-network';
-import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
+import { webuiServer } from '@aalis/api-webui';
+import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { type APIUsage, type Dialect, provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 import { stripLeakedSpecialTokens } from '@aalis/util-text-normalize';
@@ -171,7 +172,16 @@ interface DeepSeekUsage extends APIUsage {
 
 // ===== 插件定义 =====
 
-const uses = { config, logger, lifecycle, provide, events, network };
+const uses = {
+  config,
+  logger,
+  lifecycle,
+  provide,
+  events,
+  network,
+  doctor: optional(doctor),
+  webui: optional(webuiServer),
+};
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({

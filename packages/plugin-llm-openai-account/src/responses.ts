@@ -70,7 +70,7 @@ function failedError(raw: unknown, token: string): Error {
  * 不是 2xx 的应答写成要抛的错：额度用完、401、403 报给人看的错并写明怎么办，429 与 5xx 可以重发；token 是这次请求的
  * access token
  */
-async function httpError(res: Response, token: string): Promise<Error> {
+export async function httpError(res: Response, token: string): Promise<Error> {
   const raw = await res.text().catch(() => '');
   const body = jsonOf(raw);
   const error = record(body.error);

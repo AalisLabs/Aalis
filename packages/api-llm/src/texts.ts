@@ -1,9 +1,10 @@
 // 本包自己的原文字典：思考档位的通用名字，提供者思考档位配置的错误，请求带了模型没有的思考档位时的报错，模型引用不合形状
-// 时的原因，取不到网址形式的图片时的原因，瞬时失败重试时报的进度
+// 时的原因，取不到网址形式的图片时的原因，瞬时失败重试时报的进度，报错带上底层原因的写法
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
+  withCause: '{error} ← {detail}',
   incompleteStream: '模型应答流缺少结束标记或数据不完整',
   levelOff: '关',
   levelOn: '开',

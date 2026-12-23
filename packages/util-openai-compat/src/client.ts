@@ -4,6 +4,7 @@ import {
   acceptToolId,
   compatUsage,
   copyToolCall,
+  describeError,
   fetchImageAsDataUrl,
   firstChoice,
   hasResponseError,
@@ -107,7 +108,7 @@ export interface Dialect {
 
 // ===== 错误解析 =====
 
-const { bodyExcerpt, upstreamMessage, describeError, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
+const { bodyExcerpt, upstreamMessage, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
 
 // ===== 线上格式 =====
 

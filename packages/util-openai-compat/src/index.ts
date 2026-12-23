@@ -1,7 +1,10 @@
 // OpenAI 兼容的对话模型：按配置发现模型、逐个登记成 llm 服务条目。两家模型插件共用，各自的差异经 Dialect 交进来
+import type { BoundDoctor } from '@aalis/api-doctor';
 import type { events } from '@aalis/api-events';
 import type { LLMCapability } from '@aalis/api-llm';
 import {
+  backOff,
+  isTransient,
   LLMCapabilities,
   llm,
   ModelHandle,
@@ -14,9 +17,10 @@ import {
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { network } from '@aalis/api-network';
+import type { BoundWebui } from '@aalis/api-webui';
 import type { BoundOf, Logger, lifecycle, logger, provide } from '@aalis/core';
 import { configError, missingConfigError } from '@aalis/schema-config';
-import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import { CompatClient, type CompatConfig, type Dialect } from './client.js';
 import { t } from './texts.js';
 
@@ -68,15 +72,88 @@ type Caps = BoundOf<{
   provide: typeof provide;
   events: typeof events;
   network: typeof network;
-}>;
+}> & {
+  /** 诊断与 WebUI 都声明成可选的：不在时登记的先记着，上线后补上 */
+  doctor: { readonly use: Pick<BoundDoctor, 'registerCheck'> };
+  webui: { readonly use: Pick<BoundWebui, 'notify'> };
+};
+
+/**
+ * 取不到模型列表时的再取与提示，一个插件实例一份。load 重取一次列表、按它登记模型；hasModels 答现在有没有登记着的模型。交回的
+ * 函数由使用方每次自己取完之后调，没取到的带上报错：
+ *
+ * - 没取到时记一条 warn；是临时失败（{@link isTransient}）的在后台再取，每次先等 2、4、8 秒这样翻倍、至多 60 秒，照旧是临时失败的
+ *   不再记。取到了或成了别的失败就停下，后一种再记一条 warn。同一时刻只有一处在等。停用或停机时随激活中止；
+ * - 没取到、一个模型都没登记着时在 WebUI 发提示，诊断报告里同样有一项，写明原因与还会不会再取；取到了或已有模型时撤回。
+ */
+export function modelListKeeper(
+  { logger, lifecycle, doctor, webui }: Pick<Caps, 'logger' | 'lifecycle' | 'doctor' | 'webui'>,
+  load: () => Promise<unknown>,
+  hasModels: () => boolean,
+): (failure?: unknown) => void {
+  const { signal, id: instance } = lifecycle.use;
+  let withdraw = () => {};
+  let reloading = false;
+
+  function show(failure: unknown) {
+    if (failure === undefined || hasModels()) return withdraw();
+    const title = t('modelListMissing');
+    const detail = t(isTransient(failure) ? 'modelListReloading' : 'modelListStopped', { error: textOf(failure) });
+    const notice = webui.use.notify({ id: 'model-list', level: 'error', title, detail });
+    const check = { id: `llm.model-list.${instance}`, category: 'service' } as const;
+    const dispose = doctor.use.registerCheck({
+      ...check,
+      run: () => ({ ...check, level: 'error', message: title, detail }),
+    });
+    withdraw = () => {
+      notice.clear();
+      dispose();
+    };
+  }
+
+  // 只留消息：报错里已带原因，交给 logger 会按因果链把原因再记一遍
+  function warn(failure: unknown) {
+    const kept = hasModels() ? '，先用已登记的模型' : '';
+    const next = isTransient(failure) ? '，在后台再取' : '';
+    logger.use.warn(`取不到模型列表${kept}${next}：${toSource(textOf(failure))}`);
+  }
+
+  async function reload(): Promise<void> {
+    let delay = 2_000;
+    let failure: unknown;
+    do {
+      await backOff(delay, signal);
+      if (signal.aborted) return;
+      failure = await load().then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+      if (signal.aborted) return;
+      show(failure);
+      delay = Math.min(delay * 2, 60_000);
+    } while (isTransient(failure));
+    if (failure !== undefined) warn(failure);
+  }
+
+  return failure => {
+    show(failure);
+    if (failure === undefined) return;
+    warn(failure);
+    if (reloading || !isTransient(failure)) return;
+    reloading = true;
+    void reload().finally(() => {
+      reloading = false;
+    });
+  };
+}
 
 /**
  * 在使用方插件的 apply 里调：校验配置，发现远端模型并上 customModels，每个模型登记一个 llm 条目（`<实例 id>/<模型 id>`），
- * 套上 metered 与 retrying。停用或停机时中止模型发现（中止即抛出）；发现失败按未发现远端模型继续，customModels 照常登记；
- * 关闭模型发现时只登记 customModels。一个模型都没有时抛配置错误
+ * 套上 metered 与 retrying。停用或停机时中止模型发现（中止即抛出）；发现失败按未发现远端模型继续，customModels 照常登记，临时
+ * 失败的在后台再取（见 {@link modelListKeeper}）；关闭模型发现时只登记 customModels。一个模型都没有、又不是临时失败时抛配置错误
  */
 export async function provideModels(
-  { logger, lifecycle, provide, events, network }: Caps,
+  { logger, lifecycle, provide, events, network, doctor, webui }: Caps,
   config: CompatConfig,
   dialect: Dialect,
 ): Promise<void> {
@@ -104,8 +181,9 @@ export async function provideModels(
   // 已登记的条目：modelId → 撤回（provide 的返回值）
   const registered = new Map<string, () => void>();
 
+  const load = serialRefresh(refreshModels);
   // 没开或关闭了模型发现时不提供 refresh：没有可重新发现的列表
-  const refresh = dialect.refreshable && config.discoverModels ? serialRefresh(refreshModels) : undefined;
+  const refresh = dialect.refreshable && config.discoverModels ? load : undefined;
 
   function registerOne(modelId: string): void {
     const capabilities = new Set([
@@ -128,47 +206,47 @@ export async function provideModels(
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });
-    if (refresh) registered.set(modelId, dispose);
+    registered.set(modelId, dispose);
   }
 
-  // 初次登记。发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
-  let discoveryError: string | TextRef | undefined;
+  // 初次登记
+  let failure: unknown;
   const remoteIds = config.discoverModels
     ? await client.fetchRemoteModelIds().catch((err: unknown) => {
-        discoveryError = textOf(err);
+        failure = err;
         return [];
       })
     : [];
   lifecycle.use.signal.throwIfAborted();
   const initialIds = withCustomModels(remoteIds, customModels, logger.use);
-  // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
+  // 一个模型都没有、又不会在后台再取时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
-  if (initialIds.size === 0) {
+  if (initialIds.size === 0 && !isTransient(failure)) {
     throw configError(
-      discoveryError
-        ? t('noModelsDiscoveryFailed', { error: discoveryError })
-        : t('noModels', { baseUrl: config.baseUrl }),
+      failure ? t('noModelsDiscoveryFailed', { error: textOf(failure) }) : t('noModels', { baseUrl: config.baseUrl }),
     );
   }
-  if (discoveryError) logger.use.warn(`启动时只注册 customModels 里的模型；${toSource(discoveryError)}`);
   for (const modelId of initialIds) registerOne(modelId);
+  if (failure) modelListKeeper({ logger, lifecycle, doctor, webui }, load, () => registered.size > 0)(failure);
   logger.use.info(
     !config.discoverModels
       ? `未开启模型发现: ${config.baseUrl}，注册 customModels 里的 ${initialIds.size} 个 model entry`
-      : discoveryError
+      : failure
         ? `模型发现失败: ${config.baseUrl}，注册 customModels 里的 ${initialIds.size} 个 model entry`
         : `已连接: ${config.baseUrl}，注册 ${initialIds.size} 个 model entry`,
   );
 
   /**
-   * 重新发现并按差异增删条目（WebUI 触发）。与初次登记一样随停用或停机中止：中止即抛出，不再增删条目。
-   * 发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的条目全部注销。一个模型都没有时也抛出、
-   * 不增删条目：与初次登记的规则一致，条目撤光了 refresh 也随之没了，远端有了模型也刷不回来
+   * 重新发现并按差异增删条目（WebUI 触发，或启动时临时没取到、后台再取）。与初次登记一样随停用或停机中止：中止即抛出，不再增删
+   * 条目。发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的条目全部注销。一个模型都没有时也抛出、不增删
+   * 条目：与初次登记的规则一致，条目撤光了 refresh 也随之没了，远端有了模型也刷不回来
    */
   async function refreshModels() {
     const next = withCustomModels(await client.fetchRemoteModelIds(), customModels, logger.use);
     lifecycle.use.signal.throwIfAborted();
-    if (next.size === 0) throw new TextError(t('refreshNoModels', { baseUrl: config.baseUrl }));
+    if (next.size === 0) {
+      throw new TextError(t(registered.size ? 'refreshNoModels' : 'noModels', { baseUrl: config.baseUrl }));
+    }
     const added: string[] = [];
     const removed: string[] = [];
     for (const id of next) {

@@ -17,6 +17,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pageHost, replyOf } from '../fixtures/page-host.js';
 import { isListening } from '../helpers/net.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 import { skipRetryWaits } from '../helpers/retries.js';
 
 // ════════════════════════════════════════════════════════════
@@ -497,45 +498,210 @@ describe('登记模型', () => {
     ]);
   });
 
-  it('取模型列表失败（非 2xx、认不出、读到一半断开）：插件照常运行，不登记，告警写明原因', async () => {
-    const cases: Array<[() => Response, string]> = [
-      [() => new Response('down', { status: 500 }), '取账号的模型列表失败（500）'],
-      [() => Response.json({ data: [] }), '账号的模型列表认不出'],
-      [() => new Response('<html>'), '账号的模型列表认不出'],
-      [broken, 'terminated'],
-    ];
-    for (const [models, reason] of cases) {
-      const { app, handles, logs } = await start({
+  describe('取不到模型列表', () => {
+    /** 假的 setTimeout：后台再取的等待由 pass 推过去，推完让只等内存里应答的工作做完 */
+    const fakeWaits = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    async function pass(ms: number) {
+      await vi.advanceTimersByTimeAsync(ms);
+      for (let i = 0; i < 20; i++) await macrotask();
+    }
+    const noticesOf = (pages: ReturnType<typeof pageHost>) =>
+      pages.notices().map(({ title, detail }) => ({ title: plain(title), detail: plain(detail) }));
+    const listsOf = (sent: Sent[]) => sent.filter(s => s.url.endsWith('/v1/models'));
+    const warnsOf = (logs: Array<{ level: string; message: string }>) =>
+      logs.filter(log => log.level === 'warn').map(log => log.message);
+    const NONE = '没有。没取到列表的原因在「需要处理」里';
+
+    it.each<[string, () => Response, string]>([
+      ['5xx', () => new Response('down', { status: 500 }), 'OpenAI 服务出错（500）；上游说明：down'],
+      ['429', () => new Response('slow down', { status: 429 }), '请求太频繁（429）'],
+      ['读到一半断开', broken, '没收全 OpenAI 的应答：terminated'],
+      [
+        '连不上',
+        () => {
+          throw new TypeError('fetch failed', { cause: new Error('connect ETIMEDOUT 192.0.2.1:443') });
+        },
+        '没收全 OpenAI 的应答：fetch failed ← connect ETIMEDOUT 192.0.2.1:443',
+      ],
+    ])('启动时%s：插件照常运行、发提示说在后台再取，隔 2 秒再取到就登记、撤回提示，只记一条告警', async (_, models, reason) => {
+      fakeWaits();
+      const { app, handles, logs, pages, sent, state } = await start({
         credentials: signedIn(),
         answers: state => (state.models = models),
       });
 
       expect(app.plugins.getPlugin(account.name)?.state).toBe('active');
       expect(handles()).toEqual([]);
-      expect(logs.some(log => log.level === 'warn' && log.message.includes(reason))).toBe(true);
-    }
-  });
+      expect(noticesOf(pages)).toEqual([
+        {
+          title: '还没取到模型列表',
+          detail: expect.stringContaining(`插件会在后台再取，取到就能用。原因：`),
+        },
+      ]);
+      expect(noticesOf(pages)[0].detail).toContain(reason);
+      expect((await statusOf(pages)).可用模型).toBe(NONE);
+      expect(warnsOf(logs)).toEqual([expect.stringContaining(reason)]);
 
-  it('取模型列表回 401：按这一枚被拒的令牌续一次期，拿换来的再取一次就登记', async () => {
-    const { handles, sent } = await start({
-      credentials: signedIn(),
-      answers: state => {
-        const { models } = state;
-        state.models = request =>
-          request.headers.get('authorization') === 'Bearer at-1' ? new Response('', { status: 401 }) : models(request);
-      },
+      await pass(2_000);
+      expect(listsOf(sent)).toHaveLength(2);
+      expect(warnsOf(logs)).toHaveLength(1);
+      state.models = () => Response.json({ models: [MODEL] });
+      await pass(4_000);
+      expect(handles().map(h => h.id)).toEqual(['gpt-a']);
+      expect(noticesOf(pages)).toEqual([]);
+      expect((await statusOf(pages)).可用模型).toEqual(['gpt-a']);
+      await pass(600_000);
+      expect(listsOf(sent)).toHaveLength(3);
+      expect(warnsOf(logs)).toHaveLength(1);
     });
 
-    expect(sent.filter(s => s.url.endsWith('/v1/models')).map(s => s.headers.get('authorization'))).toEqual([
-      'Bearer at-1',
-      'Bearer at-2',
-    ]);
-    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
-    expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+    it.each<[string, () => Response, string]>([
+      ['回 403', () => new Response('no', { status: 403 }), 'OpenAI 拒绝了请求（403）'],
+      ['形状不对', () => Response.json({ data: [] }), '账号的模型列表认不出'],
+      ['不是 JSON', () => new Response('<html>'), '账号的模型列表认不出'],
+    ])('启动时%s：插件照常运行，提示说不再自动取，不在后台再取', async (_, models, reason) => {
+      fakeWaits();
+      const { app, handles, logs, pages, sent } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = models),
+      });
+
+      expect(app.plugins.getPlugin(account.name)?.state).toBe('active');
+      expect(handles()).toEqual([]);
+      expect(noticesOf(pages)).toEqual([
+        { title: '还没取到模型列表', detail: expect.stringMatching(/^不再自动取，按原因处理后重载本插件。原因：/) },
+      ]);
+      expect(noticesOf(pages)[0].detail).toContain(reason);
+      expect(warnsOf(logs)).toEqual([expect.stringContaining(reason)]);
+      await pass(600_000);
+      expect(listsOf(sent)).toHaveLength(1);
+    });
+
+    it('回 401：按这一枚被拒的令牌续一次期，拿换来的再取一次就登记，不发提示', async () => {
+      const { handles, logs, pages, sent } = await start({
+        credentials: signedIn(),
+        answers: state => {
+          const { models } = state;
+          state.models = request =>
+            request.headers.get('authorization') === 'Bearer at-1'
+              ? new Response('', { status: 401 })
+              : models(request);
+        },
+      });
+
+      expect(listsOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-1', 'Bearer at-2']);
+      expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+      expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+      expect(noticesOf(pages)).toEqual([]);
+      expect(warnsOf(logs).filter(message => message.includes('取不到模型列表'))).toEqual([]);
+    });
+
+    it('续期之后仍是 401：不再续，提示去重新登录，不在后台再取', async () => {
+      fakeWaits();
+      const { pages, sent } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = () => new Response('', { status: 401 })),
+      });
+
+      expect(noticesOf(pages)[0].detail).toContain('登录凭据没被接受（401）：去「OpenAI 账号」页重新登录');
+      await pass(600_000);
+      expect(listsOf(sent)).toHaveLength(2);
+      expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    });
+
+    it('启动时没取到、再取到之后退出，重新登录好时又取不到：登录照样算数，又在后台再取，取到时登记', async () => {
+      fakeWaits();
+      const { handles, pages, state } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = () => new Response('down', { status: 503 })),
+      });
+      state.models = () => Response.json({ models: [MODEL] });
+      await pass(2_000);
+      expect(handles().map(h => h.id)).toEqual(['gpt-a']);
+      await pages.act(PAGE, 'openaiSignOut');
+      expect(handles()).toEqual([]);
+
+      const authorize = await signIn(pages);
+      const q = Object.fromEntries(authorize.searchParams);
+      state.token = () =>
+        Response.json(
+          tokenBody({
+            id_token: idToken({ iss: 'https://auth.openai.com', aud: 'oaiapp_saved', sub: 'user-1', nonce: q.nonce }),
+          }),
+        );
+      state.models = () => new Response('down', { status: 503 });
+      const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_saved' });
+
+      expect(res.status).toBe(200);
+      expect((await statusOf(pages)).状态).toBe('已登录');
+      expect(noticesOf(pages)).toHaveLength(1);
+      state.models = () => Response.json({ models: [MODEL] });
+      await pass(2_000);
+      expect(handles().map(h => h.id)).toEqual(['gpt-a']);
+      expect(noticesOf(pages)).toEqual([]);
+    });
+
+    it('等着再取时换账号、又取不到：只有一处在等，取到就停', async () => {
+      fakeWaits();
+      const { handles, pages, sent, state } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = () => new Response('down', { status: 503 })),
+      });
+      const authorize = await signIn(pages, 'openaiSwitchAccount');
+      const q = Object.fromEntries(authorize.searchParams);
+      state.token = () =>
+        Response.json(
+          tokenBody({
+            id_token: idToken({ iss: 'https://auth.openai.com', aud: 'oaiapp_other', sub: 'user-2', nonce: q.nonce }),
+          }),
+        );
+      await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_other' });
+      expect(listsOf(sent)).toHaveLength(2);
+
+      await pass(2_000);
+      expect(listsOf(sent)).toHaveLength(3);
+      state.models = () => Response.json({ models: [MODEL] });
+      await pass(4_000);
+      expect(listsOf(sent)).toHaveLength(4);
+      expect(handles().map(h => h.id)).toEqual(['gpt-a']);
+      await pass(600_000);
+      expect(listsOf(sent)).toHaveLength(4);
+    });
+
+    it('等着再取时退出登录：提示撤回，不再拿令牌取列表', async () => {
+      fakeWaits();
+      const { handles, pages, sent } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = () => new Response('down', { status: 503 })),
+      });
+      expect((await pages.act(PAGE, 'openaiSignOut')).status).toBe(200);
+
+      expect(noticesOf(pages)).toEqual([]);
+      await pass(600_000);
+      expect(listsOf(sent)).toHaveLength(1);
+      expect(handles()).toEqual([]);
+    });
+
+    it('等着再取时停用：不留定时器，不再取，提示随之撤下', async () => {
+      fakeWaits();
+      const { app, pages, sent } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = () => new Response('down', { status: 503 })),
+      });
+      // 先让网页那边合并推送的短定时器走完，留下的只有再取的等待
+      await pass(1_000);
+      expect(vi.getTimerCount()).toBe(1);
+      await app.plugins.disable(account.name);
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(noticesOf(pages)).toEqual([]);
+      await pass(600_000);
+      expect(listsOf(sent)).toHaveLength(1);
+    });
   });
 
-  it('起来途中取模型列表时插件停用：这次激活按中止结束，不记取不到列表的告警', async () => {
-    const { app, logs } = await start({
+  it('起来途中取模型列表时插件停用：这次激活按中止结束，不记告警，也不登记账号页', async () => {
+    const { app, logs, pages } = await start({
       credentials: signedIn(),
       answers: state => {
         state.models = request => {
@@ -547,7 +713,8 @@ describe('登记模型', () => {
     });
 
     await vi.waitFor(() => expect(app.plugins.getPlugin(account.name)?.state).toBe('disabled'));
-    expect(logs.filter(log => log.message.includes('取不到 OpenAI 账号的模型列表'))).toEqual([]);
+    expect(logs.filter(log => log.level === 'warn' || log.level === 'error')).toEqual([]);
+    expect(pages.pages()).toEqual([]);
   });
 
   it('WebUI 不在：插件照常起来、已登录的照常登记模型；WebUI 之后上线时「OpenAI 账号」页随之出现', async () => {
@@ -3196,6 +3363,7 @@ describe('账号页', () => {
 
     expect(res.status).toBe(200);
     expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+    expect(pages.notices()).toEqual([]);
     state.models = () => Response.json({ models: [MODEL, { ...MODEL, slug: 'gpt-other' }] });
     expect(await refreshOf(first(handles()))).toEqual({ added: ['gpt-other'], removed: ['gpt-text'], total: 2 });
     expect(sent.at(-1)?.headers.get('authorization')).toBe('Bearer at-other');

@@ -2143,12 +2143,18 @@ importers:
 
   packages/plugin-llm-deepseek:
     dependencies:
+      '@aalis/api-doctor':
+        specifier: workspace:>=0.11.1 <1.0.0
+        version: link:../api-doctor
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
+      '@aalis/api-webui':
+        specifier: workspace:>=0.15.1 <1.0.0
+        version: link:../api-webui
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -2162,9 +2168,6 @@ importers:
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
-      '@aalis/api-webui':
-        specifier: workspace:*
-        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2177,6 +2180,9 @@ importers:
 
   packages/plugin-llm-ollama:
     dependencies:
+      '@aalis/api-doctor':
+        specifier: workspace:>=0.11.1 <1.0.0
+        version: link:../api-doctor
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -2189,6 +2195,9 @@ importers:
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
+      '@aalis/api-webui':
+        specifier: workspace:>=0.15.1 <1.0.0
+        version: link:../api-webui
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -2208,9 +2217,6 @@ importers:
       '@aalis/api-tools':
         specifier: workspace:*
         version: link:../api-tools
-      '@aalis/api-webui':
-        specifier: workspace:*
-        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2223,12 +2229,18 @@ importers:
 
   packages/plugin-llm-openai:
     dependencies:
+      '@aalis/api-doctor':
+        specifier: workspace:>=0.11.1 <1.0.0
+        version: link:../api-doctor
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
+      '@aalis/api-webui':
+        specifier: workspace:>=0.15.1 <1.0.0
+        version: link:../api-webui
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -2239,9 +2251,6 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-openai-compat
     devDependencies:
-      '@aalis/api-webui':
-        specifier: workspace:*
-        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2254,6 +2263,9 @@ importers:
 
   packages/plugin-llm-openai-account:
     dependencies:
+      '@aalis/api-doctor':
+        specifier: workspace:>=0.11.1 <1.0.0
+        version: link:../api-doctor
       '@aalis/api-events':
         specifier: workspace:>=0.1.1 <1.0.0
         version: link:../api-events
@@ -2284,6 +2296,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
+      '@aalis/util-openai-compat':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-openai-compat
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
@@ -4823,6 +4838,9 @@ importers:
 
   packages/util-openai-compat:
     dependencies:
+      '@aalis/api-doctor':
+        specifier: workspace:>=0.11.1 <1.0.0
+        version: link:../api-doctor
       '@aalis/api-events':
         specifier: workspace:>=0.1.1 <1.0.0
         version: link:../api-events
@@ -4832,6 +4850,9 @@ importers:
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
+      '@aalis/api-webui':
+        specifier: workspace:>=0.15.1 <1.0.0
+        version: link:../api-webui
       '@aalis/schema-config':
         specifier: workspace:>=0.17.1 <1.0.0
         version: link:../schema-config

@@ -32,13 +32,14 @@
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0",
+    "@aalis/api-doctor": "workspace:>=0.11.1 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/util-openai-compat": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
-    "@aalis/api-webui": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
@@ -57,6 +58,10 @@
         "logger",
         "network",
         "provide"
+      ],
+      "optional": [
+        "doctor",
+        "webui-server"
       ]
     }
   }

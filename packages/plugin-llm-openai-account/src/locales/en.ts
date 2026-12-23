@@ -47,8 +47,9 @@ export default defineLocale<Source>()({
   notSignedIn: 'The OpenAI account is not signed in: sign in on the OpenAI account page under the plugin in the WebUI',
   loginExpired:
     'The OpenAI account sign-in expired: sign in again on the OpenAI account page under the plugin in the WebUI',
-  modelsFailed: "Failed to fetch the account's model list ({status})",
+  modelsInterrupted: 'The response from OpenAI is incomplete: {error}',
   modelsMalformed: "The account's model list is not recognized",
+  modelsNone: 'None. If the list could not be fetched, the reason is under “Needs attention”',
   usageLimit: 'The ChatGPT plan usage limit is reached: check {url} and use it again once usage is available',
   notEligible: 'This account or workspace cannot use plan usage for models',
   authRejected: 'The sign-in credentials were not accepted (401): sign in again on the OpenAI account page',

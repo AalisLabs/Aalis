@@ -8,6 +8,7 @@ import {
   type LLMCapability,
   type LLMModel,
   requestedThinking,
+  TransientError,
   tokenUsage,
 } from './index.js';
 import { t } from './texts.js';
@@ -220,21 +221,22 @@ export function responseErrors(truncate: (body: string, max: number, suffix: str
 interface ProviderTexts {
   (key: 'discoveryNotJson' | 'discoveryNotList', params: { excerpt: string }): TextRef;
   (key: 'discoveryFailed', params: { url: string; error: string | TextRef }): TextRef;
-  (key: 'withCause', params: { error: string | TextRef; detail: string }): TextRef;
   (key: 'seeLogs' | NonNullable<ReturnType<typeof statusHint>>): TextRef;
   (key: 'apiError', params: { provider: string; status: number }): TextRef;
   (key: 'apiErrorHint', params: { provider: string; status: number; hint: TextRef }): TextRef;
   (key: 'upstreamMessage', params: { message: string }): TextRef;
 }
 
+/** 报错连同底层原因写成一句：fetch 连不上时消息固定，原因（拒绝连接、DNS、TLS）在 cause 上 */
+export function describeError(err: unknown): string | TextRef {
+  const cause = err instanceof Error ? err.cause : undefined;
+  const reasons: unknown[] = cause instanceof AggregateError ? cause.errors : cause instanceof Error ? [cause] : [];
+  const detail = reasons.map(e => (e instanceof Error ? e.message : String(e))).join('; ');
+  return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
+}
+
 export function providerHttp(t: ProviderTexts, truncate: Parameters<typeof responseErrors>[0]) {
   const { bodyExcerpt, upstreamMessage } = responseErrors(truncate);
-  function describeError(err: unknown) {
-    const cause = err instanceof Error ? err.cause : undefined;
-    const reasons: unknown[] = cause instanceof AggregateError ? cause.errors : cause instanceof Error ? [cause] : [];
-    const detail = reasons.map(e => (e instanceof Error ? e.message : String(e))).join('; ');
-    return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
-  }
   /** 只在带思考字段的请求收到 400 或 422 时附加档位提示。响应体摘录由调用方记入日志。 */
   function httpErrorMessage(provider: string, status: number, body: string, thinkingRejected?: TextRef) {
     const key = statusHint(status);
@@ -246,6 +248,7 @@ export function providerHttp(t: ProviderTexts, truncate: Parameters<typeof respo
       ...(thinkingRejected && (status === 400 || status === 422) ? [thinkingRejected] : []),
     ]);
   }
+  /** 取模型列表里的模型名。连不上、超时、读到一半断开、429 与 5xx 报 {@link TransientError}，过一会儿再取可能就有 */
   async function discoverIds(
     url: string,
     activation: AbortSignal,
@@ -253,10 +256,12 @@ export function providerHttp(t: ProviderTexts, truncate: Parameters<typeof respo
     listKey: 'data' | 'models',
     nameKey: 'id' | 'name',
   ): Promise<string[]> {
+    let transient = false;
     try {
       // 连接器不设等响应头的时限，激活时也要限制等待时间。
       const res = await fetchList(AbortSignal.any([AbortSignal.timeout(10_000), activation]));
       if (!res.ok) {
+        transient = res.status === 429 || res.status >= 500;
         const body = await res.text().catch(() => '');
         throw new Error(`HTTP ${res.status} ${res.statusText} - ${bodyExcerpt(body)}`);
       }
@@ -275,10 +280,11 @@ export function providerHttp(t: ProviderTexts, truncate: Parameters<typeof respo
       return list.map(m => m[nameKey]);
     } catch (err) {
       activation.throwIfAborted();
-      throw new TextError(t('discoveryFailed', { url, error: describeError(err) }), { cause: err });
+      const Failure = transient || networkFailure(err) ? TransientError : TextError;
+      throw new Failure(t('discoveryFailed', { url, error: describeError(err) }), { cause: err });
     }
   }
-  return { bodyExcerpt, upstreamMessage, describeError, httpErrorMessage, discoverIds };
+  return { bodyExcerpt, upstreamMessage, httpErrorMessage, discoverIds };
 }
 
 export function requestSignal(request: ChatModelRequest, activation: AbortSignal) {

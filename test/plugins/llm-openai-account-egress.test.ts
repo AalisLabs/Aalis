@@ -58,6 +58,8 @@ async function start(egressUrl: string, expiresIn: number) {
 }
 
 it('取模型列表、用授权码换令牌、退出时取吊销地址、续期都经它的出口', async () => {
+  // 模型列表取不到，后台再取的等待不走：再取不混进下面数的请求
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const egress = await fakeEgress();
   cleanups.push(egress.close);
   // access 还有一小时：启动时直接取模型列表

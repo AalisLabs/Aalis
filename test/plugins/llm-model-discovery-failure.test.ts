@@ -15,7 +15,8 @@ import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 // - 启动时按未发现远端模型继续（customModels 照常注册），但要记一条 warn 并带上真实原因，不带堆栈。fetch
 //   网络失败的消息固定是「fetch failed」，原因（拒绝连接、DNS、TLS）在 cause 上，只拼 message 就丢了。
 // - 一个模型都没有（发现失败且没配 customModels，或已连接但列表为空）时实例转 error，错误信息写明原因；
-//   插件不抛的话实例照常转 active，却什么都不提供。Ollama 的模型都是非对话模型（如只装了嵌入模型）、一个都没注册时同理。
+//   插件不抛的话实例照常转 active，却什么都不提供。临时失败（连不上、超时、429、5xx）的除外：插件照常激活、在后台再取，
+//   见 llm-model-discovery-retry.test.ts。Ollama 的模型都是非对话模型（如只装了嵌入模型）、一个都没注册时同理。
 // - WebUI 触发的刷新要报错并保留已注册条目。按空列表处理会把自动发现的条目全部注销，路由还回成功。
 // - 启动时发现失败后，注册结果那行日志不能再说「已连接」。
 // - 关闭 discoverModels（网关不提供模型列表）时不发发现请求、不记 warn，只注册 customModels，也不提供刷新；
@@ -40,6 +41,7 @@ type Mode =
   | 'empty'
   | 'brokenBody'
   | 'http500'
+  | 'http404'
   | 'refused'
   | 'refusedBoth'
   | 'notList'
@@ -85,6 +87,7 @@ function stubFetch(
         return new Response(body, { status: 503 });
       }
       if (state.mode === 'http500') return new Response('upstream down', { status: 500 });
+      if (state.mode === 'http404') return new Response('no such route', { status: 404 });
       if (state.mode === 'empty') return Response.json(u.endsWith('/api/tags') ? { models: [] } : { data: [] });
       if (state.mode === 'notList') return Response.json({ error: { message: 'quota exceeded' } });
       if (state.mode === 'longNotList') return Response.json({ error: { message: 'x'.repeat(5_000) } });
@@ -177,8 +180,7 @@ const withoutCustom = startupCases.map(({ config: { customModels: _, ...config }
 describe('没有可注册的模型：实例转 error，错误信息写明原因', () => {
   it.each(
     withoutCustom.flatMap(c => [
-      { ...c, mode: 'http500' as const, reason: 'HTTP 500' },
-      { ...c, mode: 'refused' as const, reason: 'ECONNREFUSED' },
+      { ...c, mode: 'http404' as const, reason: 'HTTP 404' },
       { ...c, mode: 'empty' as const, reason: '未发现任何可用模型' },
     ]),
   )('$name / $mode', async ({ plugin, config, mode, reason }) => {

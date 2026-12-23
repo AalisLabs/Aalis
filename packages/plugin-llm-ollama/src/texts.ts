@@ -3,7 +3,6 @@ import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  withCause: '{error} ← {detail}',
   hintAuth: '密钥无效或没有权限',
   hintPayment: '余额不足或需要付费',
   hintNotFound: '模型或地址不对',

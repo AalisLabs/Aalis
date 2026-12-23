@@ -1,3 +1,4 @@
+import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import type { ChatModelRequest, ChatResponse, ChatStreamChunk, LLMCapability } from '@aalis/api-llm';
 import {
@@ -5,6 +6,7 @@ import {
   acceptToolId,
   compatUsage,
   copyToolCall,
+  describeError,
   fetchImageAsDataUrl,
   firstChoice,
   hasResponseError,
@@ -15,6 +17,7 @@ import {
   incompleteStream,
   isNonBlank,
   isResponseObject,
+  isTransient,
   LLMCapabilities,
   llm,
   ModelHandle,
@@ -41,17 +44,17 @@ import {
 import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
 import type { ToolDefinition } from '@aalis/api-tools';
-import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
+import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { prepareLLMMessages } from '@aalis/schema-message';
-import { withCustomModels } from '@aalis/util-openai-compat';
+import { modelListKeeper, withCustomModels } from '@aalis/util-openai-compat';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
-const { bodyExcerpt, upstreamMessage, describeError, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
+const { bodyExcerpt, upstreamMessage, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
 
 const configSchema = defineConfig({
   baseUrl: {
@@ -849,6 +852,8 @@ const uses = {
   events,
   network,
   proc: optional(processService),
+  doctor: optional(doctor),
+  webui: optional(webuiServer),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -862,7 +867,17 @@ export default definePlugin({
   apply: start,
 });
 
-async function start({ config, logger, lifecycle, provide, events, network, proc }: Caps): Promise<void> {
+async function start({
+  config,
+  logger,
+  lifecycle,
+  provide,
+  events,
+  network,
+  proc,
+  doctor,
+  webui,
+}: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
@@ -880,12 +895,14 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
-  const registered = new Map<string, () => void>();
+  /** 登记着的条目；probed 是 /api/show 答过它的能力，没答过的按默认能力登记，重新发现时再探测 */
+  const registered = new Map<string, { handle: ModelHandle; withdraw: () => void; probed: boolean }>();
 
+  const load = serialRefresh(refreshModels);
   // 关闭模型发现时没有可重新发现的列表，故不提供 refresh。
-  const refresh = cfg.discoverModels ? serialRefresh(refreshModels) : undefined;
+  const refresh = cfg.discoverModels ? load : undefined;
 
-  /** 登记一个 model entry；被跳过时返回 false */
+  /** 登记一个 model entry，已登记的就地换成这次的能力；没有对话能力的跳过，返回 false */
   function registerOne(modelId: string, detected: string[] | null): boolean {
     const mapped = detected?.length ? mapOllamaCapabilities(detected) : undefined;
     const capabilities = resolveCapabilities(modelCapabilities.get(modelId), providerCapabilities, mapped);
@@ -898,6 +915,13 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
         `模型「${modelId}」的端点报告它不会用工具，对话代理不给它工具；要强制给，在单模型能力覆盖里写 tool_calling`,
       );
     }
+    const levels = capabilities.includes(Thinking) ? thinking : undefined;
+    const known = registered.get(modelId);
+    if (known) {
+      Object.assign(known.handle, { capabilities, thinking: levels });
+      known.probed = Boolean(mapped);
+      return true;
+    }
     const handle = new ModelHandle(
       client,
       modelId,
@@ -905,80 +929,85 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       cfg.contextLength,
       cfg.maxTokens,
       capabilities,
-      capabilities.includes(Thinking) ? thinking : undefined,
+      levels,
       refresh,
     );
-    const dispose = provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
+    const withdraw = provide.use(llm, metered(retrying(handle, events.use, lifecycle.use.signal), events.use), {
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });
-    registered.set(modelId, dispose);
+    registered.set(modelId, { handle, withdraw, probed: Boolean(mapped) });
     return true;
   }
 
   // 初次注册。停用或停机时中止探测：模型发现中止即抛出，能力探测把中止吞成空结果，所以每次 await 之后自己查。
-  // 模型发现失败按未发现远端模型继续，customModels 照常注册；关闭模型发现时只注册 customModels。
-  // 发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
-  let discoveryError: string | TextRef | undefined;
+  // 模型发现失败按未发现远端模型继续，customModels 照常注册，临时失败的在后台再取；关闭模型发现时只注册 customModels
+  let failure: unknown;
   const remoteIds = cfg.discoverModels
     ? await client.fetchRemoteModelIds().catch((err: unknown) => {
-        discoveryError = textOf(err);
+        failure = err;
         return [];
       })
     : [];
   lifecycle.use.signal.throwIfAborted();
   const initialIds = [...withCustomModels(remoteIds, customModels, logger.use)];
-  // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
+  // 一个模型都没有、又不会在后台再取时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
-  if (initialIds.length === 0) {
+  if (initialIds.length === 0 && !isTransient(failure)) {
     throw configError(
-      discoveryError
-        ? t('noModelsDiscoveryFailed', { error: discoveryError })
-        : t('noModels', { baseUrl: cfg.baseUrl }),
+      failure ? t('noModelsDiscoveryFailed', { error: textOf(failure) }) : t('noModels', { baseUrl: cfg.baseUrl }),
     );
   }
-  if (discoveryError) logger.use.warn(`启动时只注册 customModels 里的模型；${toSource(discoveryError)}`);
   // 并行探测能力，按模型列表的顺序登记，保持服务优先级稳定。
   const detectedCaps = await Promise.all(initialIds.map(id => client.fetchModelCapabilities(id)));
   lifecycle.use.signal.throwIfAborted();
   for (let i = 0; i < initialIds.length; i++) registerOne(initialIds[i], detectedCaps[i]);
   // 模型都被当作非对话模型跳过（如只装了嵌入模型）时同样抛配置错误。只有 /api/show 答复过才会跳过，所以是已连接
-  if (registered.size === 0) {
+  if (registered.size === 0 && !isTransient(failure)) {
     throw configError(t('noChatModels', { baseUrl: cfg.baseUrl, models: initialIds.join(', ') }));
   }
+  if (failure) modelListKeeper({ logger, lifecycle, doctor, webui }, load, () => registered.size > 0)(failure);
   logger.use.info(
     !cfg.discoverModels
       ? `Ollama 未开启模型发现: ${cfg.baseUrl}，注册 customModels 里的 ${registered.size} 个 model entry`
-      : discoveryError
+      : failure
         ? `Ollama 模型发现失败: ${cfg.baseUrl}，注册 customModels 里的 ${registered.size} 个 model entry`
         : `Ollama 已连接: ${cfg.baseUrl}，注册 ${registered.size} 个 model entry`,
   );
 
   /**
-   * 重新发现并按差异增删条目（WebUI 触发，无需重启插件）。与初次注册一样随停用或停机中止：每次 await 之后自己查，
-   * 中止即抛出，不再增删条目。模型发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的
-   * 条目全部注销。新列表里一个对话模型都没有（含列表为空）时也抛出、不增删条目：与初次注册的规则一致，条目撤光了 refresh
-   * 也随之没了，装了模型也刷不回来
+   * 重新发现并按差异增删条目（WebUI 触发，或启动时临时没取到、后台再取），能力还没探测到的条目一并再探测。与初次注册一样随
+   * 停用或停机中止：每次 await 之后自己查，中止即抛出，不再增删条目。模型发现失败同样抛出（WebUI 据此报错）、不增删条目：按空
+   * 列表处理会把自动发现的条目全部注销。新列表里一个对话模型都没有（含列表为空）时也抛出、不增删条目：与初次注册的规则一致，条目
+   * 撤光了 refresh 也随之没了，装了模型也刷不回来
    */
   async function refreshModels(): Promise<{ added: string[]; removed: string[]; total: number }> {
     const next = withCustomModels(await client.fetchRemoteModelIds(), customModels, logger.use);
     lifecycle.use.signal.throwIfAborted();
-    const fresh = [...next].filter(id => !registered.has(id));
+    const fresh = [...next].filter(id => !registered.get(id)?.probed);
     const added: string[] = [];
     const removed: string[] = [];
-    // 新模型的能力并行探测（与初次注册一致），再按发现顺序登记
+    // 能力并行探测（与初次注册一致），再按发现顺序登记；探测出没有对话能力的从 next 里去掉
     const detectedCaps = await Promise.all(fresh.map(id => client.fetchModelCapabilities(id)));
     lifecycle.use.signal.throwIfAborted();
     for (let i = 0; i < fresh.length; i++) {
-      if (registerOne(fresh[i], detectedCaps[i])) added.push(fresh[i]);
+      const known = registered.has(fresh[i]);
+      if (!registerOne(fresh[i], detectedCaps[i])) next.delete(fresh[i]);
+      else if (!known) added.push(fresh[i]);
     }
     // 条目没有一个在新列表里，就是新列表里没有对话模型。新登记的条目都在新列表里，所以在这里抛出时没有登记过新条目，条目不增不删
     if (![...registered.keys()].some(id => next.has(id))) {
-      throw new TextError(t('refreshNoModels', { baseUrl: cfg.baseUrl }));
+      throw new TextError(
+        registered.size
+          ? t('refreshNoModels', { baseUrl: cfg.baseUrl })
+          : fresh.length
+            ? t('noChatModels', { baseUrl: cfg.baseUrl, models: fresh.join(', ') })
+            : t('noModels', { baseUrl: cfg.baseUrl }),
+      );
     }
-    for (const [id, dispose] of registered) {
+    for (const [id, { withdraw }] of registered) {
       if (!next.has(id)) {
-        dispose();
+        withdraw();
         registered.delete(id);
         removed.push(id);
       }
