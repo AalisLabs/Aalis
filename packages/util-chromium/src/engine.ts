@@ -196,6 +196,7 @@ export class OfflineRenderer {
       launch: () => this.launch(),
       signal: this.stopping.signal,
       stoppedMessage: '离线渲染已停用',
+      lostMessage: '浏览器已断开，下次渲染时重新启动',
       logger: opts.logger,
     });
   }
@@ -314,6 +315,7 @@ export class OfflineRenderer {
   private async withPage<T>(req: RenderRequest, fn: (page: Page, measured: Measured) => Promise<T>): Promise<T> {
     await this.acquireSlot(req.signal);
     let browser: Browser | null = null;
+    let lost: AbortSignal | undefined;
     let context: BrowserContext | null = null;
     // 取消时关掉上下文，未返回的 CDP 调用随之失败
     const stop = () => {
@@ -323,9 +325,10 @@ export class OfflineRenderer {
     try {
       req.signal?.throwIfAborted();
       browser = await this.holder.get();
+      lost = this.holder.lost;
       context = await browser.createBrowserContext();
       req.signal?.throwIfAborted();
-      const page = await context.newPage();
+      const page = await abortable(context.newPage(), lost);
       await page.setJavaScriptEnabled(false);
       await page.setRequestInterception(true);
       page.on('request', request => route(request, req.resources));
@@ -343,6 +346,8 @@ export class OfflineRenderer {
         // 这一代浏览器已在关，上下文随之关掉，不另等关上下文（浏览器本身卡住时它一直不返回）
         context = null;
       }
+      // 浏览器断开时各步报的是 puppeteer 的原话（Target closed 之类），看不出是断开了
+      lost?.throwIfAborted();
       throw err;
     } finally {
       req.signal?.removeEventListener('abort', stop);

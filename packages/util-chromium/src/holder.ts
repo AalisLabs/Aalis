@@ -26,6 +26,8 @@ export interface BrowserHolderOptions {
   signal: AbortSignal;
   /** 停用之后取用时报的错的消息 */
   stoppedMessage: string;
+  /** 浏览器断开时，经 lost 在等的一方报的错的消息；停用时关掉的报 stoppedMessage */
+  lostMessage: string;
   /** 清掉挂在上一代上的东西（页面表等）：当前这一代被换下时与新的一代开始启动之前各调一次 */
   onRetire?: () => void;
   /** 浏览器自己断开时记一条告警 */
@@ -35,6 +37,7 @@ export interface BrowserHolderOptions {
 export class BrowserHolder {
   private browser: Browser | null = null;
   private launching: Promise<Browser> | null = null;
+  private gone = new AbortController();
   /** 这里发起、还没落定的关浏览器（换代、启动完成时已停用、清理）：dispose 等它们落定 */
   private readonly closing = new Set<Promise<void>>();
 
@@ -43,6 +46,14 @@ export class BrowserHolder {
   /** 手上的这一代；没有（还没启动、已被换下、在启动）时为 null */
   get current(): Browser | null {
     return this.browser;
+  }
+
+  /**
+   * 手上这一代的断开（崩溃、被杀、换代时关掉）。puppeteer 有的等待不听浏览器断开：开页时等新页报上来的要等满 30 秒，关页时等
+   * 页面脱离的一直不落定。在等的一方把等待经它套上 abortable，浏览器断开时当场失败。get 交出浏览器时取，换代之后是新一代的
+   */
+  get lost(): AbortSignal {
+    return this.gone.signal;
   }
 
   /** 取浏览器：手上的这一代连着就交出它，否则启动新的一代（并发的取用共用同一次启动）；停用之后报停用 */
@@ -86,7 +97,11 @@ export class BrowserHolder {
       throw new Error(this.opts.stoppedMessage);
     }
     this.browser = browser;
+    const gone = new AbortController();
+    this.gone = gone;
     browser.on('disconnected', () => {
+      const { signal, stoppedMessage, lostMessage } = this.opts;
+      gone.abort(new Error(signal.aborted ? stoppedMessage : lostMessage));
       if (this.retire(browser)) this.opts.logger.warn('浏览器断开，关闭这一代浏览器，下次调用时重新启动');
     });
     return browser;

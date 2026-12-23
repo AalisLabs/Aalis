@@ -236,7 +236,7 @@ function runBrowserTools(caps: Caps): void {
     const slot = pages.get(id);
     if (!slot) return false;
     forgetPage(id);
-    await slot.page.close();
+    await abortable(slot.page.close(), holder.lost);
     occupied.delete(slot);
     return true;
   }
@@ -244,7 +244,7 @@ function runBrowserTools(caps: Caps): void {
   /**
    * 同一页的调用按顺序执行，避免聚焦与逐字输入之间被另一次操作切走焦点。
    * 调用停下时立即返回，只有最后一个使用者停下才关页。在途步骤可能仍在执行，
-   * 所以下一次操作等 work 落定。每一步经 send 检查中止信号并记下已发出的步骤。
+   * 所以下一次操作等 work 落定。每一步经 send 检查中止信号并记下已发出的步骤。浏览器断开时同样立即返回，报断开。
    */
   async function usePage<T>(
     id: string,
@@ -275,7 +275,8 @@ function runBrowserTools(caps: Caps): void {
         () => {},
         () => {},
       );
-      return await abortable(pending, signal);
+      // 页面表里的都在手上这一代浏览器上：换代时表已清空
+      return await abortable(abortable(pending, holder.lost), signal);
     } catch (err) {
       // 页面关没关按交回这一刻的页面表算：同一信号一起停下的几次调用，最后一次停下时关页，这时都已关
       if (signal?.aborted && steps.length)
@@ -376,6 +377,7 @@ function runBrowserTools(caps: Caps): void {
     launch: launchBrowser,
     signal: lifecycle.use.signal,
     stoppedMessage: '浏览器工具已停用',
+    lostMessage: '浏览器已断开，全部页面随之关闭、登录态清空；需重新 browser_navigate 打开页面',
     // 换代时页面表与各会话的上下文一起清：否则列出的是已经不存在的死页面，开页也会落到旧浏览器的上下文上
     onRetire: () => {
       pages.clear();
@@ -514,10 +516,11 @@ function runBrowserTools(caps: Caps): void {
 
       // 共用的启动与上下文只停止等待、不打断：启动归插件的生命周期管，同时在等的别的调用还要用它们
       const b = await abortable(holder.get(), signal);
+      const { lost } = holder;
       // 会话已删除就不再为它建上下文
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
-      const context = await abortable(contextOf(b, pending.owner), signal);
+      const context = await abortable(abortable(contextOf(b, pending.owner), lost), signal);
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       const opened = context.newPage({ type: 'window' }).then(page => {
         hosted.add(page.target());
@@ -526,19 +529,22 @@ function runBrowserTools(caps: Caps): void {
       pending.context = context;
       pending.opened = opened;
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
-      let page: Page;
+      let page: Page | undefined;
       try {
-        page = await abortable(opened, signal);
+        page = await abortable(abortable(opened, lost), signal);
         if (holder.current !== b) throw new Error('开页失败，浏览器已换代');
       } catch (err) {
-        closingLate = true;
-        void opened
-          .then(
-            late => late.close(),
+        // 停下时还没开好的、开好时浏览器已换代的，关掉这一页才还名额，浏览器断开了随即还；开页自己失败的没有页面要关
+        if (signal?.aborted || page) {
+          closingLate = true;
+          const lateClosed = opened.then(
+            late => late.close().catch(err => logger.warn('关闭迟到的页面失败', err)),
             () => {},
-          )
-          .catch(err => logger.warn('关闭迟到的页面失败', err))
-          .finally(() => opening.delete(pending));
+          );
+          void abortable(lateClosed, lost)
+            .catch(() => {})
+            .finally(() => opening.delete(pending));
+        }
         throw err;
       }
       // 开页途中会话被删：删除时已关掉它的上下文，这一页随之关闭，不登记
