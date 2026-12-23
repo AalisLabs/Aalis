@@ -93,6 +93,16 @@ describe.each([
     expect(w.called).toEqual(['zz_a', 'zz_a']);
   });
 
+  it('一页给的不超过记得住的个数（maxSearchResults 不限时）：给出的都用得上，其余写明从哪里接着取', async () => {
+    const w = await world(stable, ['zz_a', 'zz_b', 'zz_c'], { maxDiscoveredKeep: 2, maxSearchResults: 0 });
+    const requests = await w.say(w.search('zz_'), w.call('zz_a'), w.call('zz_b'));
+    const page = JSON.parse(String(requests[1].messages.at(-1)?.content));
+    expect(page.tools.map((tool: { name: string }) => tool.name)).toEqual(['zz_a', 'zz_b']);
+    expect(page.hint).toContain('还有 1 个没给：用 offset=2 查看下一页');
+    if (!stable) expect(shown(requests[1])).toEqual(['zz_a', 'zz_b']);
+    expect(w.called).toEqual(['zz_a', 'zz_b']);
+  });
+
   it('重启之后从历史里认出最近的几个', async () => {
     const w = await world(stable, ['zz_a', 'zz_b', 'zz_c'], { maxDiscoveredKeep: 2 });
     await w.say(w.search('zz_a'), w.search('zz_b'), w.search('zz_c'));

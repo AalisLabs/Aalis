@@ -30,10 +30,10 @@ export default definePlugin({
 | `enabled` | boolean | `true` | 启用工具搜索层：关闭后所有工具将直接发送给模型，不经过搜索层 |
 | `showToolNames` | boolean | `true` | 展示可用能力目录：开启后在 search_tools 的说明里列出本轮可用的能力目录，用前仍要搜索；关闭后模型要先搜索才能发现工具。 |
 | `maxDirectTools` | number | `5` | 直传阈值：当注册的工具总数不超过此值时，跳过搜索层，直接将全部工具发送给模型 |
-| `maxSearchResults` | 非负整数 | `5` | 宿主设置的单次搜索硬上限，模型的 `limit` 只能缩小它；0 表示宿主主动不限制 |
+| `maxSearchResults` | 非负整数 | `5` | 宿主设置的单次搜索硬上限，模型的 `limit` 只能缩小它；0 表示不另设。不论怎么设，一次都不超过 `maxDiscoveredKeep` 个 |
 | `alwaysDirectTools` | multiselect | `[]` | 直出工具名单：即使启用工具搜索层，也始终直接暴露这些工具的完整定义。填写工具名，如 web_search。 |
 | `stableDispatch` | boolean | `true` | 搜索结果在对话末尾提供工具定义。关闭后，后续请求直接携带已发现工具的定义。 |
-| `maxDiscoveredKeep` | number | `20` | 已发现工具队列上限：从消息历史推断出的已发现工具最多保留几个，按最近使用保留，0 为不限。 |
+| `maxDiscoveredKeep` | number | `20` | 已发现工具队列上限：已发现的工具最多记住几个，留最近给出或调用过的，0 为不限。 |
 
 ## 工作原理
 
@@ -64,6 +64,6 @@ plugins:
 
 登记时声明 `lookup`（见 [api-tools](../api/api-tools.md#registeredtool-结构)）：它只为找工具、本身不做事，工作台会把查找记录收进回合的处理过程，展开可以查看。
 
-参数：`{ query: string; limit?: number; offset?: number }`。`query` 为空字符串时匹配全部工具；有效的正数 `limit` 可缩小单次结果数，正小数至少取 1，超过正的 `maxSearchResults` 时按宿主上限截断。无效、非有限或非正的 `limit` 使用宿主默认值；`maxSearchResults: 0` 时宿主不设上限。`offset` 用于翻页。结果放不进单条工具结果的上限（见 [api-tools](../api/api-tools.md) 的 `resultMaxTokens`）时少给几个，至少给一个，没给的不算已发现，照 `hint` 写的 `offset` 接着取。
+参数：`{ query: string; limit?: number; offset?: number }`。`query` 为空字符串时匹配全部工具；有效的正数 `limit` 可缩小单次结果数，正小数至少取 1，超过正的 `maxSearchResults` 时按宿主上限截断。无效、非有限或非正的 `limit` 使用宿主默认值；`maxSearchResults: 0` 时只按 `maxDiscoveredKeep` 收住：给得比记得住的多，前面的当即被后面的挤掉。`offset` 用于翻页。结果放不进单条工具结果的上限（见 [api-tools](../api/api-tools.md) 的 `resultMaxTokens`）时少给几个，至少给一个，没给的不算已发现，照 `hint` 写的 `offset` 接着取。
 
 按空白切分关键词，不区分大小写。搜索只考虑调用时这个会话选的工具（分组与单个工具的开关，见 [api-tools](../api/api-tools.md#会话选的工具)）与启用分组的说明；每个关键词取命中的最具体一档：精确工具名、工具名前缀、名称包含、工具自己的描述、所在分组的名字与说明（分组说明是同组工具共用的，排在工具自己的描述之后），整条按各关键词得分之和排序，多命中一个关键词的排前面，同分保留工具表里的次序。返回 JSON：`found`（匹配总数）、`hint`、`tools`（含 name、description、parameters 完整定义）与同组其它工具名 `related`；`hint` 排在工具前面，一个工具自己就超过单条结果的上限、尾部被截掉时照样看得到；还有下一页时 `hint` 开头写还有几个没给、下一页的 `offset`，`offset` 超出匹配数时照实说。返回的工具给出时就记入已发现集，不靠从结果里再认，结果的尾部被截掉也一样。默认模式下，重复搜索只列出已知工具的名称和说明，精确搜索工具名可以重新取得参数定义。调用时仍按真实工具检查会话权限与审批。分组目录与搜索均不能让没选上的工具变成可调用工具。

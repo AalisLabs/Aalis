@@ -12,13 +12,14 @@ export default defineLocale<Source>()({
   maxDirectToolsDescription:
     'When the total number of registered tools does not exceed this value, the search layer is skipped and all tools are sent to the model directly',
   maxSearchResultsLabel: 'Max search results',
-  maxSearchResultsDescription: 'Maximum number of tools returned per search; 0 means no limit',
+  maxSearchResultsDescription:
+    'Maximum number of tools returned per search; 0 sets no separate limit. Never more than the discovered tool queue limit',
   alwaysDirectToolsLabel: 'Always-direct tools',
   alwaysDirectToolsDescription:
     'Even with the tool search layer on, the full definitions of these tools are always exposed directly. Enter tool names, such as web_search.',
   maxDiscoveredKeepLabel: 'Discovered tool queue limit',
   maxDiscoveredKeepDescription:
-    'How many discovered tools inferred from the message history are kept, most recently used first; 0 = no limit.',
+    'How many discovered tools are remembered, keeping the ones most recently returned or called; 0 = no limit.',
   stableDispatchLabel: 'Stable tool dispatch',
   stableDispatchDescription:
     'Call discovered tools through a fixed dispatch_tool entry to keep the top-level tool definitions stable.',

@@ -33,7 +33,14 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
   // 工具注册表必需会话设置：替身，各会话没有自己的值
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(toolsPlugin);
-  await app.plugins.register(toolSearch, { maxDirectTools: 1, showToolNames, maxSearchResults, stableDispatch: false });
+  // 记住的个数不设上限：这里看的是搜索自己的分页
+  await app.plugins.register(toolSearch, {
+    maxDirectTools: 1,
+    showToolNames,
+    maxSearchResults,
+    maxDiscoveredKeep: 0,
+    stableDispatch: false,
+  });
   const host = app.bind({ hooks, tools });
   const service = host.tools.use;
   if (firstGroupTools > 0) {
