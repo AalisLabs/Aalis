@@ -752,27 +752,41 @@ async function run(caps: Caps): Promise<void> {
     return [...(sessionLoaded.get(sessionId) ?? [])].flatMap(alias => usable.get(alias) ?? []);
   }
 
-  /** 已加载技能按最久没用的在前排列。返回窗口能容纳的后缀起点，零表示全部保留，未指定窗口时也返回零。 */
-  function firstKept(loaded: Row[], contextWindow: number | undefined): number {
-    if (contextWindow === undefined) return 0;
-    const cap = capOf(contextWindow);
-    let total = 0;
-    let from = loaded.length;
-    while (from > 0) {
-      total += tokensOf(loaded[from - 1]);
-      if (total > cap) break;
-      from--;
-    }
-    return from;
+  /** 单个就超过这个窗口的上限的：写明超了多少、怎么办。放得下的、没给窗口的为 undefined */
+  function overCap(row: Row, contextWindow: number | undefined): string | undefined {
+    if (contextWindow === undefined || tokensOf(row) <= capOf(contextWindow)) return undefined;
+    return (
+      `skill「${row.info.exposed}」的正文约 ${tokensOf(row)} token，超过这个会话已加载技能的总量上限 ` +
+      `${capOf(contextWindow)} token（这次所用模型窗口的 ${config.loadedMaxRatio}），加载不了。` +
+      '可以把细节拆进 references/ 按需读取，让正文变短。'
+    );
   }
 
-  /** load_skill 与 /skills 共用，交回卸下的技能，最久没用的排在前面。 */
+  /** 已加载的（最久没用的在前）里窗口放得下的：从最近用过的往前数，单个就超了的跳过，合计超了就停。没给窗口时是全部 */
+  function fitting(loaded: Row[], contextWindow: number | undefined): Set<Row> {
+    if (contextWindow === undefined) return new Set(loaded);
+    const kept = new Set<Row>();
+    let left = capOf(contextWindow);
+    for (const row of loaded.toReversed()) {
+      if (overCap(row, contextWindow)) continue;
+      left -= tokensOf(row);
+      if (left < 0) break;
+      kept.add(row);
+    }
+    return kept;
+  }
+
+  /**
+   * load_skill 与 /skills 共用，交回合计超了卸下的技能，最久没用的排在前面。单个就超了的不占合计，不卸：正文的位置已写明放不下，
+   * 换成窗口大的模型时照常生效
+   */
   function activate(row: Row, sessionId: string, platform: string | undefined, contextWindow?: number): Row[] {
     touch(sessionId, row.info.alias);
     contributeActivation(row.info.alias);
     if (contextWindow === undefined) return [];
     const loaded = loadedUsable(sessionId, platform);
-    const unloaded = loaded.slice(0, firstKept(loaded, contextWindow));
+    const kept = fitting(loaded, contextWindow);
+    const unloaded = loaded.filter(each => !kept.has(each) && !overCap(each, contextWindow));
     for (const each of unloaded) sessionLoaded.get(sessionId)?.delete(each.info.alias);
     if (unloaded.length) releaseUnused();
     return unloaded;
@@ -814,7 +828,7 @@ async function run(caps: Caps): Promise<void> {
     }
   }
   // 组装器每次组装新建一份消息快照，同一次组装的各条 build 拿到同一个数组：按它取，每次组装只筛选、按窗口裁剪一次。
-  const perPrompt = new WeakMap<PromptContributionView['messages'], Map<string, Row>>();
+  const perPrompt = new WeakMap<PromptContributionView['messages'], Map<string, string>>();
   function contributeActivation(alias: string): void {
     if (activations.has(alias)) return;
     // 局部键不能带斜杠，先转义百分号以保持一一对应。
@@ -824,16 +838,25 @@ async function run(caps: Caps): Promise<void> {
       anchor: 'knowledge',
       rebuildEachCall: true,
       build(view) {
-        // 只放这个会话能用的，按这次调用的窗口只放最近用过、放得下的几个
+        // 只放这个会话能用的，按这次调用的窗口只放最近用过、放得下的几个；没放的（加载时没有窗口可比，或换了窗口小的模型）写明
+        // 是哪一种：指令已经回了「已加载」，不说的话谁也不知道它没生效
         if (!view.sessionId) return null;
-        let kept = perPrompt.get(view.messages);
-        if (!kept) {
+        let blocks = perPrompt.get(view.messages);
+        if (!blocks) {
           const loaded = loadedUsable(view.sessionId, view.platform);
-          kept = new Map(loaded.slice(firstKept(loaded, view.contextWindow)).map(row => [row.info.alias, row]));
-          perPrompt.set(view.messages, kept);
+          const kept = fitting(loaded, view.contextWindow);
+          blocks = new Map(
+            loaded.map(row => [
+              row.info.alias,
+              kept.has(row)
+                ? activationText(row)
+                : (overCap(row, view.contextWindow) ??
+                  `skill「${row.info.exposed}」这次没有放进来：已加载的技能合计超过总量上限，先放了最近用过的。要用它时再调用 load_skill。`),
+            ]),
+          );
+          perPrompt.set(view.messages, blocks);
         }
-        const row = kept.get(alias);
-        return row ? activationText(row) : null;
+        return blocks.get(alias) ?? null;
       },
     });
     activations.set(alias, release);
@@ -995,15 +1018,9 @@ async function run(caps: Caps): Promise<void> {
       }
       const { skill } = row;
       // 有这次调用的模型窗口时按它的上限：单个就超了的不加载，加上之后超了的从最久没用的起卸
-      const contextWindow = callCtx.contextWindow;
-      if (contextWindow !== undefined && tokensOf(row) > capOf(contextWindow)) {
-        return JSON.stringify({
-          error:
-            `skill「${name}」的正文约 ${tokensOf(row)} token，超过这个会话已加载技能的总量上限 ` +
-            `${capOf(contextWindow)} token（这次所用模型窗口的 ${config.loadedMaxRatio}），加载不了。` +
-            '可以把细节拆进 references/ 按需读取，让正文变短。',
-        });
-      }
+      const { contextWindow } = callCtx;
+      const tooLong = overCap(row, contextWindow);
+      if (tooLong) return JSON.stringify({ error: tooLong });
       const unloadedNames = activate(row, sessionId, platform, contextWindow).map(each => each.info.exposed);
       return JSON.stringify({
         ok: true,

@@ -130,13 +130,15 @@ const isDiscovery = (m: Message): boolean => String(m.metadata?.injector ?? '').
 const aliasOf = (name: string) => hashedName(name, 'zz-pack/skills');
 const activationOf = (skillName: string) => (m: Message) =>
   String(m.metadata?.injector ?? '').endsWith(`/skills-activation:${aliasOf(skillName)}`);
-/** 这个会话按 contextWindow 组装出的激活块是哪几个技能的（局部 id 去掉 alias 末尾的短 hash） */
+/** 这个会话按 contextWindow 组装出的激活块是哪几个技能的（局部 id 去掉 alias 末尾的短 hash），没放进来只留一句说明的不算 */
 async function injected(assembly: PromptAssemblyCaps, sessionId: string, contextWindow?: number) {
   const messages = baseMessages();
   await assemblePromptContributions(assembly, { messages, sessionId, contextWindow }, []);
   return messages.flatMap(m => {
     const at = String(m.metadata?.injector ?? '').indexOf('/skills-activation:');
-    return at < 0 ? [] : [String(m.metadata?.injector).slice(at + '/skills-activation:'.length, -9)];
+    return at < 0 || !String(m.content).includes('Skill 已激活')
+      ? []
+      : [String(m.metadata?.injector).slice(at + '/skills-activation:'.length, -9)];
   });
 }
 
@@ -535,6 +537,44 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
     expect(await s.shown('s-1', 10_000)).toEqual(['b', 'c']);
     expect(await s.shown('s-1', 5_000)).toEqual(['c']);
     expect(await s.shown('s-1', 20_000)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('合计超了没放进去的：正文的位置写明这次没放、怎么要回来，她再加载一次就换成它', async () => {
+    const s = await capSetup();
+    const block = async (name: string) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(s.assembly, { messages, sessionId: 's-1', contextWindow: 10_000 }, []);
+      return String(messages.find(m => String(m.content).includes(`「${name}」`))?.content ?? '');
+    };
+    for (const name of ['a', 'b', 'c']) await s.loadWithoutWindow(name, 's-1');
+    expect(await block('a')).toMatch(/「a」这次没有放进来.*合计超过.*load_skill/);
+    expect(await block('a')).not.toContain('xxx');
+    expect((await s.load('a')).unloaded).toEqual(['b']);
+    expect(await s.shown('s-1', 10_000)).toEqual(['a', 'c']);
+    expect(await block('a')).toBe('');
+  });
+
+  it('加载时没给窗口、单个就超了的（/skills 名字）：正文的位置写明放不下，别的照放', async () => {
+    const s = await capSetup();
+    const blocks = async (contextWindow?: number) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(s.assembly, { messages, sessionId: 's-1', contextWindow }, []);
+      return (name: string) => String(messages.find(activationOf(name))?.content ?? '');
+    };
+    for (const name of ['a', 'big', 'b']) await s.loadWithoutWindow(name, 's-1');
+    const small = await blocks(10_000);
+    expect([small('a'), small('b')]).toEqual([expect.stringContaining('xxx'), expect.stringContaining('xxx')]);
+    expect(small('big')).toMatch(/「big」的正文约 \d+ token，超过.*加载不了/);
+    expect(small('big')).not.toContain('xxx');
+    expect((await blocks(100_000))('big')).toContain('xxx');
+
+    // 之后她自己再加载一个：合计没超，一个都不卸，放不下的那个照旧写明；换成窗口大的模型时它照常生效
+    expect(await s.load('b')).toMatchObject({ ok: true, message: expect.not.stringContaining('卸下') });
+    expect((await s.load('b')).unloaded).toBeUndefined();
+    const later = await blocks(10_000);
+    expect([later('a'), later('b')]).toEqual([expect.stringContaining('xxx'), expect.stringContaining('xxx')]);
+    expect(later('big')).toMatch(/加载不了/);
+    expect((await blocks(100_000))('big')).toContain('xxx');
   });
 
   it('/clear 与删除会话（memory:clear，不带类型或类型含 context）清空这个会话的记录，只清摘要时不动', async () => {
