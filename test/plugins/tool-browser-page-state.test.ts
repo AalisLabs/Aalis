@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
@@ -30,6 +30,8 @@ const a = 'https://a.invalid/',
   b = 'https://b.invalid/';
 const twoInputs = '<input id="a"><input id="b">';
 let app: App, panels: PageHost;
+/** 按选择器截图时元素的框 */
+let elementBox: { width: number; height: number } | null = null;
 afterEach(async () => {
   document.body.replaceChildren();
   await app.stop();
@@ -57,6 +59,8 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   );
   const dispose = vi.fn(async () => {});
   const releaseDocument = vi.fn();
+  /** 截图收到的选项 */
+  const shots: object[] = [];
   const capture = deferred<boolean>(),
     resume = deferred();
   const close = vi.fn(async () => {
@@ -99,6 +103,15 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     },
     url: () => url,
     async bringToFront() {},
+    $: async (selector: string) =>
+      document.querySelector(selector) && {
+        boundingBox: async () => elementBox,
+        screenshot: async (options: object) => {
+          shots.push(options);
+          return png();
+        },
+        dispose: async () => {},
+      },
     click: async () => {},
     waitForSelector: async () => {
       throw new Error('等待超时');
@@ -122,8 +135,9 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     },
     close,
     browser: () => browser,
-    screenshot: async ({ fullPage }: { fullPage: boolean }) => {
-      capture.resolve(fullPage);
+    screenshot: async (options: { fullPage: boolean }) => {
+      shots.push(options);
+      capture.resolve(options.fullPage);
       await resume.promise;
       return png();
     },
@@ -173,6 +187,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       title = text;
       emit('domcontentloaded');
     },
+    shots,
     capture,
     resume,
     close,
@@ -390,6 +405,53 @@ it.each([true, false])('截图返回捕获时的地址和图片，仅存入附�
   const text = JSON.parse(await screenshot({ pageId }, toolContext({ sessionId: 's' })));
   if (storage) expect(text).toMatchObject({ ok: true, url: b, ref: meta.ref });
   else expect(text).toEqual({ error: '截图落盘失败，且调用方接不住图片' });
+});
+describe('截图任一边最多 8000 像素、一共最多 1600 万', () => {
+  const clip = { x: 0, y: 0, width: 1280, height: 8000 };
+  const warnings = [expect.stringMatching(/1280×8001 .*1280×8000 /)];
+
+  it.each([
+    ['正好到上限的照整页截', true, 8000, { fullPage: true }, undefined],
+    ['超过的只截左上一块，写明原来多大、截了多大', true, 8001, { clip }, warnings],
+    ['只截视口的不管整页多长', false, 8001, { fullPage: false }, undefined],
+  ])('整页：%s', async (_label, fullPage, scrollHeight, options, warnings) => {
+    const { call, pageId, resume, shots } = await setup();
+    Object.defineProperty(document, 'documentElement', {
+      configurable: true,
+      value: { scrollWidth: 1280, scrollHeight },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(document, 'documentElement'));
+    resume.resolve();
+    const shot = await call('screenshot', { pageId, fullPage });
+    expect(shots).toEqual([{ ...options, encoding: 'binary' }]);
+    expect(shot.ok).toBe(true);
+    expect(shot.warnings).toEqual(warnings);
+  });
+
+  it.each([
+    ['正好到上限的整个截', { width: 1280, height: 8000 }, {}, undefined],
+    ['超过的只截左上一块', { width: 1280, height: 8001 }, { clip }, warnings],
+    [
+      '太宽的只截左边',
+      { width: 9000, height: 9.5 },
+      { clip: { ...clip, width: 8000, height: 9.5 } },
+      [expect.any(String)],
+    ],
+    [
+      '两边都不到 8000、一共超过的',
+      { width: 4000, height: 4001 },
+      { clip: { ...clip, width: 4000, height: 4000 } },
+      [expect.any(String)],
+    ],
+    ['看不见的交给 puppeteer 报错', null, {}, undefined],
+  ])('按元素：%s', async (_label, box, options, warnings) => {
+    const { call, pageId, shots } = await setup();
+    document.body.innerHTML = '<p></p>';
+    elementBox = box;
+    const shot = await call('screenshot', { pageId, selector: 'p' });
+    expect(shots).toEqual([{ ...options, encoding: 'binary' }]);
+    expect(shot.warnings).toEqual(warnings);
+  });
 });
 it.each([false, true])('删除会话后上下文关闭完成才释放页数名额，删除发生在开页途中 %s', async openingPage => {
   const { call, pageId, host, closeContext, count, newPage } = await setup();

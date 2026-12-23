@@ -176,7 +176,7 @@ it('截图写附件时停下应立即交回已发出的步骤', async () => {
 it('导航等待与按元素截图应释放元素句柄', async () => {
   const { call } = await setup(browser);
   const dispose = vi.fn(async () => {});
-  const el = { dispose, screenshot: page().screenshot };
+  const el = { dispose, boundingBox: async () => null, screenshot: page().screenshot };
   newPage.mockResolvedValueOnce({ ...page(), waitForSelector: async () => el, $: async () => el });
   const { pageId } = await call('browser_navigate', { url, waitFor: 'div' });
   expect((await call('browser_screenshot', { pageId, selector: 'div' })).ok).toBe(true);
@@ -362,6 +362,7 @@ it('找不到截图目标时不产生附件，截图抛错也释放元素', asyn
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
         dispose,
+        boundingBox: async () => null,
         screenshot: async () => {
           throw new Error('目标已移除');
         },

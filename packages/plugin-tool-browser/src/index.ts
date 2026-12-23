@@ -871,7 +871,10 @@ function runBrowserTools(caps: Caps): void {
           type: 'object',
           properties: {
             pageId: { type: 'string', description: '页面 ID' },
-            fullPage: { type: 'boolean', description: '是否截取整个页面（默认 false，仅视口）' },
+            fullPage: {
+              type: 'boolean',
+              description: '是否截取整个页面（默认 false，仅视口）。太大的只截左上一块，结果的 warnings 里写明',
+            },
             selector: { type: 'string', description: '仅截取指定元素（可选）' },
           },
           required: ['pageId'],
@@ -882,6 +885,19 @@ function runBrowserTools(caps: Caps): void {
       const { pageId, selector, fullPage = false } = args as { pageId: string; selector?: string; fullPage?: boolean };
       const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
+      const warnings: string[] = [];
+      /** 超过上限的，交回只截左上一块的范围、写进 warnings；没超过的不给范围，照原样截 */
+      const limited = (size: { width: number; height: number } | null) => {
+        if (!size) return undefined;
+        const width = Math.min(size.width, MAX_SHOT_SIDE);
+        const height = Math.min(size.height, MAX_SHOT_SIDE, Math.floor(MAX_SHOT_PIXELS / width));
+        if (width === size.width && height === size.height) return undefined;
+        const shown = (w: number, h: number) => `${Math.round(w)}×${Math.round(h)}`;
+        warnings.push(
+          `要截的有 ${shown(size.width, size.height)} 像素，超过上限，只截了左上 ${shown(width, height)} 的一块。要看别的，用 selector 截其中一块。`,
+        );
+        return { x: 0, y: 0, width, height };
+      };
       // 子会话共享根会话的页面，截图却写进调用所在会话。任一方删除都不再写入。
       let deleted = false;
       const unsubscribe = caps.events.use.on('session:deleted', id => {
@@ -895,12 +911,17 @@ function runBrowserTools(caps: Caps): void {
             (async () => {
               await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click：按选择器截图同样先等元素进入视口
               if (!selector) {
-                return send('screenshot', () => slot.page.screenshot({ fullPage, encoding: 'binary' }));
+                return send('screenshot', async () => {
+                  const clip = fullPage ? limited(await isolatedWorld(slot.page).evaluate(pageSize)) : undefined;
+                  return slot.page.screenshot(clip ? { clip, encoding: 'binary' } : { fullPage, encoding: 'binary' });
+                });
               }
               const el = await send('$', () => slot.page.$(selector));
               if (!el) return null;
               try {
-                return await send('screenshot', () => el.screenshot({ encoding: 'binary' }));
+                return await send('screenshot', async () =>
+                  el.screenshot({ clip: limited(await el.boundingBox()), encoding: 'binary' }),
+                );
               } finally {
                 await el.dispose();
               }
@@ -927,7 +948,13 @@ function runBrowserTools(caps: Caps): void {
           } catch (err) {
             logger.warn(`截图落盘失败: ${errorText(err)}`);
           }
-          const meta = { ok: true, url, size: png.length, ref: storedUri };
+          const meta = {
+            ok: true,
+            url,
+            size: png.length,
+            ref: storedUri,
+            warnings: warnings.length > 0 ? warnings : undefined,
+          };
           if (!callCtx.acceptsImages) {
             if (!storedUri) return JSON.stringify({ error: '截图落盘失败，且调用方接不住图片' });
             return JSON.stringify({
@@ -1085,6 +1112,20 @@ const clippedText = (max: number, selector?: string) => {
   for (const char of text) if (++count <= max) end += char.length;
   return end === text.length ? text : `${text.slice(0, end)}\n... [内容已截断，共 ${count} 字符]`;
 };
+
+/**
+ * 整页与按元素的截图最多多少像素。整张图经浏览器写回宿主、转成附件，网页要多高有多高，不设上限的话一张就占掉几百 MB 内存，
+ * 写回来的一条超过启动器的上限时整个浏览器被关掉
+ */
+const MAX_SHOT_PIXELS = 16_000_000;
+/** 任一边最多多少像素：再长的图媒体插件不交给模型，截出来她看不到 */
+const MAX_SHOT_SIDE = 8000;
+
+/** 在页面里执行：整页的大小，取法同 puppeteer 的整页截图 */
+const pageSize = () => ({
+  width: document.documentElement.scrollWidth,
+  height: document.documentElement.scrollHeight,
+});
 
 /** browser_get_links 一次最多取几个链接 */
 const MAX_LINKS = 1000;

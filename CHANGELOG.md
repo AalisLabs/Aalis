@@ -34,6 +34,16 @@
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
 - @aalis/plugin-adapter-onebot：宿主重启或适配器重载之后，补存档不再把执行过的指令、审批的应答与回滚掉的话当成漏收的补进历史。适配器给每个群与私聊在记忆元数据里记着最后收到的一条的消息号与发送时间（namespace `onebot:received`），取到它就停，随清空历史与删会话去掉；离线时漏收的、收到了却没能记进历史的照补。只敲过指令的群也认得出从哪接，离线时漏收的同样补得回来。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-image-sender：实现端回返回码 1504（TeaHare 用它说「可能已经发出去了，说不准」）的发消息、转发与传文件按结果未知处理，与超时、回执前断线同一种：不当成没发出，聊天记录写明是哪一条，撤回记录里占着位置，不会撤到它之前的一条。原先按确定没发成记，她再发一遍，群里出现两句一样的。结果未知时给她的话由「不要重发」改成「先查聊天记录再决定要不要重发」，工具转发的报错同样写明。
+- @aalis/plugin-tool-browser：`browser_screenshot` 整页与按元素的截图最多 1600 万像素（视口宽 1280 时高 12500 像素），超过的只截上面一截，结果的 `warnings` 写明原来多大、截到哪。原先没有上限，很长的网页会截出一张极大的图。
+- @aalis/util-chromium：动图录到停在最后样子的动画结束时，帧数上限去掉的正好是结束那一刻的一帧的，末一帧挪到那一刻，最后的样子录得到。原先少了它也不提：缺省的上限下，8 秒、`fps` 20 的逐字出现看不到最后一个字，结果照写 8 秒。
+- @aalis/plugin-office：`doc_add_list` 的列表逐级缩进：第 0 级的编号或符号在左边界，每深一级往右两个五号字宽，换行的文字与首行对齐。原先各级都贴着左边界，多级列表看不出层次，换行的文字回到编号下面。
+- @aalis/util-chromium：浏览器起来了又当即退出时，启动失败的报错接上退出码或信号，与它自己的错误输出（开头，最多 2000 字）。原先只有「Target closed」一句，Linux 上缺动态库、沙箱不可用、文件格式不对（系统改由 `sh` 去跑），macOS 上签名坏了被系统杀掉，都看不出原因。系统起不来可执行文件时，报错里对错误码的解释补上 Windows 的：`ENOENT` 是给了目录，`EFTYPE` 是格式不对。
+- @aalis/plugin-draw、@aalis/util-chromium：SMIL 动画写了 `min`、`max`，或接在别的动画的事件后面（`begin="a.endEvent"`）的，自动时长同样没算上，`draw_animation` 的 `warnings` 也提。原先不提，动图短了或长了看不出。这条提醒改成写明录了几秒，与动画真正的长短对不上时再重画：首尾相接的循环录下的正好是一圈，不必照提醒重画。
+- @aalis/plugin-draw、@aalis/util-chromium：给 `draw_animation` 的 `duration_seconds` 正好到时长为零的 CSS 动画（`0s 2s forwards`）或没写 `dur` 的 `<set>` 换上那一刻时，换上之后的样子录得到。原先差一帧，逐字出现这类写法里最后一个字看不到。
+- @aalis/plugin-draw、@aalis/util-chromium：动图被时长或帧数的上限截短时，`draw_animation` 结果的 `warnings` 写明原来多长、录了多长。原先照报成功、不提。`renderFrames` 的结果多一项 `truncatedFrom`，是截短之前的时长。
+- @aalis/plugin-tool-browser：`browser_get_links` 没把链接列全时，结果带 `total` 写明一共有几个；链接文字超过 100 字被截断的写明已截断。原先都不提，默认只列前 50 个，模型会当成全部。
+- @aalis/plugin-tool-browser：`browser_get_links` 给的 SVG 链接，相对地址按网页的地址补全，可以直接交给 `browser_navigate`。原先是属性里的原文（如 `/old`），拿去打开报「URL 格式不合法」。
+- @aalis/plugin-tool-browser：`browser_screenshot` 整页与按元素的截图任一边最多 8000 像素、一共最多 1600 万像素，超过的只截左上一块，结果的 `warnings` 写明原来多大、截了多大。原先没有上限，很长的网页会截出一张极大的图，任一边超过 8000 像素的她看不到。
 - @aalis/plugin-tool-browser：结果与「浏览器」页里网页自己的地址最多 2000 字，更长的截断，结果里写明原来多长。原先网页把自己的地址改成几百万字时整条交回，排在正文前面，留给模型的就全是地址。`browser_get_links` 遇到一个文字上亿字的链接时，只截它自己，原先整次报错、别的链接也取不到。
 - @aalis/util-chromium（破坏性）、@aalis/plugin-tool-browser：浏览器崩溃或被杀时，在等的调用当场报「浏览器已断开」。原先正在关页的一直不返回，关的是停下之后迟到的页面时，它占的页数一直不还；点击、提交之后等网络空闲的再等到 5 秒；正在开页的等满 30 秒才报超时，这期间占着页数，离线渲染的占着并发槽；别的时刻当场报错，但写的是 puppeteer 的原话，看不出是浏览器没了。`BrowserHolder` 加 `lost`（手上这一代的断开信号），构造时要给 `lostMessage`。
 - @aalis/plugin-tool-browser：点击与按回车提交之后，只等这一次操作引出的请求。原先开页以来没应答的都等：上一页或拿掉的子框架留下一个没应答的请求，浏览器不再报它的结果，这一页之后每次点击、提交都等满 5 秒，直到关页。

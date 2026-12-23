@@ -81,6 +81,7 @@ const PAGES: Record<string, string> = {
 <button id="drop" onclick="document.querySelector('iframe').remove()">drop</button><a id="leave">leave</a><iframe></iframe>
 <script>fetch('/hang'); const other = 'http://localhost:' + location.port;
 document.querySelector('#leave').href = other + '/'; document.querySelector('iframe').src = other + '/hanging';</script>`,
+  '/long': '<!doctype html><title>zz-long</title><body style="margin:0;height:20000px">long</body>',
   '/hanging': "<script>fetch('/hang')</script>",
   // 一个控制字符在消息里写成六个，这一条约 2.8 亿字节
   '/flood': `<!doctype html><title>zz-flood</title><script>console.log('\\u0001'.repeat(4.6e7))</script>`,
@@ -254,6 +255,17 @@ describe('页面上留下没应答的请求', () => {
     const from = Date.now();
     expect(await call('browser_click', { pageId, selector: '#plain' })).toMatchObject({ title: 'zz-clicked' });
     expect(Date.now() - from).toBeLessThan(4500);
+  }, 60_000);
+});
+
+describe('很长的网页', () => {
+  it.each([[{ fullPage: true }], [{ selector: 'body' }]])('按 %o 截图：只截左上一块，写明原来多大', async args => {
+    const pageId = await openPage('/long');
+    const context = toolContext({ sessionId: 's', acceptsImages: true });
+    const shot = (await handlers.browser_screenshot({ pageId, ...args }, context)) as ToolExecutionResult;
+    const png = Buffer.from(shot.images![0].split(',')[1], 'base64');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 8000]);
+    expect(JSON.parse(shot.content).warnings).toEqual([expect.stringMatching(/1280×20000 .*1280×8000 /)]);
   }, 60_000);
 });
 

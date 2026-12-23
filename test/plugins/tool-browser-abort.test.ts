@@ -122,7 +122,7 @@ const fake = vi.hoisted(() => {
       // 输入逐字经键盘发，一个字一步
       keyboard,
       waitForNetworkIdle: step('waitForNetworkIdle', undefined),
-      $: step('$', { screenshot, dispose: async () => {} }),
+      $: step('$', { boundingBox: async () => null, screenshot, dispose: async () => {} }),
       screenshot,
       browser: () => browser,
       close: async () => {
