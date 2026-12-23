@@ -64,6 +64,6 @@ plugins:
 
 登记时声明 `lookup`（见 [api-tools](../api/api-tools.md#registeredtool-结构)）：它只为找工具、本身不做事，工作台会把查找记录收进回合的处理过程，展开可以查看。
 
-参数：`{ query: string; limit?: number; offset?: number }`。`query` 为空字符串时匹配全部工具；有效的正数 `limit` 可缩小单次结果数，正小数至少取 1，超过正的 `maxSearchResults` 时按宿主上限截断。无效、非有限或非正的 `limit` 使用宿主默认值；`maxSearchResults: 0` 时宿主不设上限。`offset` 用于翻页。
+参数：`{ query: string; limit?: number; offset?: number }`。`query` 为空字符串时匹配全部工具；有效的正数 `limit` 可缩小单次结果数，正小数至少取 1，超过正的 `maxSearchResults` 时按宿主上限截断。无效、非有限或非正的 `limit` 使用宿主默认值；`maxSearchResults: 0` 时宿主不设上限。`offset` 用于翻页。结果放不进单条工具结果的上限（见 [api-tools](../api/api-tools.md) 的 `resultMaxTokens`）时少给几个，至少给一个，没给的不算已发现，照 `hint` 写的 `offset` 接着取。
 
 按空白切分关键词，不区分大小写。搜索只考虑调用时这个会话选的工具（分组与单个工具的开关，见 [api-tools](../api/api-tools.md#会话选的工具)）与启用分组的说明；每个关键词取命中的最具体一档：精确工具名、工具名前缀、名称包含、工具自己的描述、所在分组的名字与说明（分组说明是同组工具共用的，排在工具自己的描述之后），整条按各关键词得分之和排序，多命中一个关键词的排前面，同分保留工具表里的次序。返回 JSON：`found`（匹配总数）、`tools`（含 name、description、parameters 完整定义）、同组其它工具名 `related`、以及 `hint`；还有下一页时 `hint` 开头写还有几个没给、下一页的 `offset`，`offset` 超出匹配数时照实说。返回的工具会记入已发现集。默认模式下，重复搜索只列出已知工具的名称和说明，精确搜索工具名可以重新取得参数定义。调用时仍按真实工具检查会话权限与审批。分组目录与搜索均不能让没选上的工具变成可调用工具。

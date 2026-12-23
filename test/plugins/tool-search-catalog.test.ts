@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type {} from '../../packages/api-agent/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
+import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -81,11 +82,16 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
     await host.hooks.use.run('agent:llm:before', data, async () => {});
     return data.tools;
   }
-  async function search(query: string, groups: string[], options: { limit?: number; offset?: number } = {}) {
+  async function search(
+    query: string,
+    groups: string[],
+    options: { limit?: number; offset?: number } = {},
+    resultMaxTokens?: number,
+  ) {
     const response = await service.execute(
       'search_tools',
       { query, ...options },
-      toolRequest({ sessionId: 'room-1', selection: { groups, switches: {} } }),
+      toolRequest({ sessionId: 'room-1', selection: { groups, switches: {} }, resultMaxTokens }),
     );
     return JSON.parse(response.content) as Record<string, unknown> & {
       tools: Array<{ name: string }>;
@@ -200,6 +206,33 @@ describe('search_tools 可用能力目录', () => {
     expect(beyond.tools).toEqual([]);
     expect(beyond.hint).not.toContain('未找到匹配的工具');
     expect(beyond.hint).toContain('offset 超出匹配数 23');
+  });
+
+  it('一页放不进单条结果的上限时少给几个，照 hint 写的位置接着取，一个不漏', async () => {
+    const h = await world(true, 23, 0);
+    const whole = await h.search('bulk_operation', ['bulk']);
+    expect(whole.tools).toHaveLength(23);
+    const tokens = estimateTextTokens(JSON.stringify(whole));
+    // 几个正好放得下就给几个，不少给
+    for (let limit = 1; limit <= 23; limit++) {
+      const page = await h.search('bulk_operation', ['bulk'], { limit });
+      const bound = estimateTextTokens(JSON.stringify(page));
+      expect(await h.search('bulk_operation', ['bulk'], {}, bound)).toEqual(page);
+    }
+    for (const bound of [Math.ceil(tokens / 2), 1]) {
+      const got: unknown[] = [];
+      for (let more = true; more; ) {
+        const page = await h.search('bulk_operation', ['bulk'], { offset: got.length }, bound);
+        // 一个也放不下时照给一个，接着取总能往前走
+        if (bound > 1) expect(estimateTextTokens(JSON.stringify(page))).toBeLessThanOrEqual(bound);
+        else expect(page.tools).toHaveLength(1);
+        got.push(...page.tools);
+        more = got.length < page.found;
+        if (more) expect(page.hint).toContain(`还有 ${23 - got.length} 个没给：用 offset=${got.length} 查看下一页`);
+        else expect(page.hint).not.toContain('offset');
+      }
+      expect(got).toEqual(whole.tools);
+    }
   });
 
   it('登记时声明 direct 的工具不折进搜索：在本轮工具里就带完整定义直接给，分组没开的照旧不给', async () => {

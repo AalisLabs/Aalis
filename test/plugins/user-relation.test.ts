@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
-import type { LLMModel } from '../../packages/api-llm/src/index.js';
+import { estimateTextTokens, type LLMModel } from '../../packages/api-llm/src/index.js';
 import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import { inferEntityHierarchy } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
@@ -2621,10 +2621,10 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     } as unknown as BoundTools;
     return {
       tools,
-      async call(name: string, args: Record<string, unknown> = {}) {
+      async call(name: string, args: Record<string, unknown> = {}, resultMaxTokens?: number) {
         const handler = handlers.get(`user_relation_${name}`);
         if (!handler) throw new Error(`工具未注册：${name}`);
-        return JSON.parse(String(await handler(args, toolContext({ sessionId: 's' }))));
+        return JSON.parse(String(await handler(args, toolContext({ sessionId: 's', resultMaxTokens }))));
       },
     };
   }
@@ -2841,11 +2841,79 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     const first = await page(0);
     expect(first.communitySize).toBe(22);
     expect(first.peers).toHaveLength(20);
-    expect(first.pagination).toMatchObject({ total: 21, hasMore: true });
+    expect(first.pagination).toMatchObject({ total: 21, hasMore: true, hint: expect.stringContaining('或加大 limit') });
     const last = await page(20);
     expect(last.peers).toMatchObject([{ id: 'p:21' }]);
     expect(last.pagination).toMatchObject({ total: 21, hasMore: false });
-    expect((await page(21)).pagination).toMatchObject({ hint: expect.stringContaining('最大可用 offset=20') });
+    expect((await page(21)).pagination).toMatchObject({
+      returned: 0,
+      hint: expect.stringContaining('最大可用 offset=20'),
+    });
+  });
+
+  it.each([
+    ['search_persons', 'persons', {}],
+    ['search_entities', 'entities', {}],
+    ['search_events', 'events', {}],
+    ['list_edges', 'edges', {}],
+    ['timeline', 'items', { node_id: 'onebot:0' }],
+    ['recommend_persons', 'recommendations', { node_id: 'onebot:0' }],
+    ['gossip', 'events', {}],
+    ['shared', 'shared', { a_id: 'onebot:0', b_id: 'onebot:1' }],
+    ['community_peers', 'peers', { person_id: 'onebot:0' }],
+  ])('%s 一页放不进单条结果的上限时少给几条，照写明的位置接着取，拼起来与放得下时一条不差', async (name, list, args) => {
+    const graph = crowd(16, 16);
+    for (const person of graph.persons)
+      Object.assign(person, { communityId: 'c', displayName: `<占位称呼${person.id}>` });
+    graph.entities = graph.events.map(({ title, sessionScope, ...node }, i) => ({
+      ...node,
+      id: `en${i}`,
+      name: `<占位实体${i}>`,
+      summary: '一段占位的摘要。'.repeat(i),
+      entityKind: 'thing',
+    }));
+    const { call } = await graphTools(graph);
+    const page = { ...args, limit: 100 };
+    const tokens = (out: unknown) => estimateTextTokens(JSON.stringify(out, null, 2));
+    const whole = await call(name, page);
+    expect(whole[list].length).toBeGreaterThan(9);
+    expect(whole.pagination.hasMore).toBe(false);
+    // 正好放得下就不少给
+    expect(await call(name, page, tokens(whole))).toEqual(whole);
+    for (const bound of [Math.ceil(tokens(whole) / 3), 1]) {
+      const got: unknown[] = [];
+      let more: { offset?: number } | undefined = {};
+      while (more) {
+        const out = await call(name, { ...page, ...more }, bound);
+        const { pagination } = out;
+        // 一条也放不下时照给一条，接着取总能往前走
+        if (bound > 1) expect(tokens(out)).toBeLessThanOrEqual(bound);
+        else expect(out[list]).toHaveLength(1);
+        expect(pagination).toMatchObject({ limit: whole.pagination.limit, returned: out[list].length });
+        got.push(...out[list]);
+        more = pagination.hasMore ? { offset: pagination.nextOffset } : undefined;
+        if (more) {
+          expect(pagination.nextOffset).toBe(got.length);
+          expect(pagination.hint).toContain(`传 offset=${got.length} 翻页`);
+          expect(pagination.hint).toContain('加大 limit 也不会多给');
+        }
+      }
+      expect(got).toEqual(whole[list]);
+    }
+  });
+
+  it('上限一点一点放宽时，一页给的条数一条一条加上去，放得下的都给', async () => {
+    const graph = crowd(7, 1);
+    // 一条比翻页说明长，多给一条总比少给一条占得多
+    for (const person of graph.persons) person.displayName = '占位称呼'.repeat(20);
+    const { call } = await graphTools(graph);
+    const whole = estimateTextTokens(JSON.stringify(await call('search_persons'), null, 2));
+    const counts: number[] = [];
+    for (let bound = 1; bound <= whole; bound++) {
+      const { persons } = await call('search_persons', {}, bound);
+      if (persons.length !== counts.at(-1)) counts.push(persons.length);
+    }
+    expect(counts).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('社群算法可覆盖配置，只有有限正数才指定分辨率', async () => {

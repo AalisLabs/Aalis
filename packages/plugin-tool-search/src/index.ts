@@ -2,6 +2,7 @@ import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging �
 import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
 import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
+import { estimateTextTokens } from '@aalis/api-llm';
 import type {} from '@aalis/api-memory'; // declaration merging：memory:clear 钩子类型
 import type { ToolCallContext, ToolDefinition, ToolGroupInfo, ToolSummary } from '@aalis/api-tools';
 import { tools } from '@aalis/api-tools';
@@ -447,7 +448,6 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       const enabled = callCtx.selection?.groups ?? [];
       const groups = service.getGroups().filter(group => enabled.includes('*') || enabled.includes(group.name));
       const allResults = searchTools(summaries, query, groups);
-      const paged = allResults.slice(offset, offset + effectiveLimit);
       // 搜索结果直接包含完整参数定义（parameters schema），配合 getDefinitions 提供
 
       // 获取完整工具定义（含 parameters schema），构建查找表
@@ -455,57 +455,69 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
       const defMap = new Map(defs.map(d => [d.function.name, d]));
 
       const alreadyDiscovered = stableDispatch ? discoveredRegistry.peek(callCtx.sessionId) : new Set<string>();
-      const toolDetails = paged.map(t => {
-        const def = defMap.get(t.name);
-        // 精确点名可按需重取 schema：历史裁剪后模型可能记得名称却忘了参数。
-        const fresh = !alreadyDiscovered.has(t.name) || query.trim().toLowerCase() === t.name.toLowerCase();
-        return {
-          name: t.name,
-          description: t.description,
-          ...(!stableDispatch || fresh ? { parameters: def?.function.parameters } : {}),
-        };
-      });
+      const most = allResults.slice(offset, offset + effectiveLimit).length;
+      const page = (count: number) => {
+        const next = offset + count;
+        const paged = allResults.slice(offset, next);
+        const toolDetails = paged.map(t => {
+          const def = defMap.get(t.name);
+          // 精确点名可按需重取 schema：历史裁剪后模型可能记得名称却忘了参数。
+          const fresh = !alreadyDiscovered.has(t.name) || query.trim().toLowerCase() === t.name.toLowerCase();
+          return {
+            name: t.name,
+            description: t.description,
+            ...(!stableDispatch || fresh ? { parameters: def?.function.parameters } : {}),
+          };
+        });
+
+        // 收集搜索结果所在分组中未包含的其他工具，作为关联提示
+        const resultNames = new Set(paged.map(r => r.name));
+        const relatedNames = new Set<string>();
+        for (const r of paged) {
+          for (const s of summaries) {
+            if (resultNames.has(s.name) || s.name === SEARCH_TOOL_NAME) continue;
+            if (s.groups.some(g => r.groups.includes(g))) relatedNames.add(s.name);
+          }
+        }
+
+        return JSON.stringify({
+          found: allResults.length,
+          tools: toolDetails,
+          ...(relatedNames.size > 0
+            ? {
+                related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
+              }
+            : {}),
+          hint:
+            count > 0
+              ? (next < allResults.length
+                  ? `还有 ${allResults.length - next} 个没给：用 offset=${next} 查看下一页。`
+                  : '') +
+                (stableDispatch
+                  ? '给出的工具可通过 dispatch_tool 调用，name 填准确工具名，args 按参数定义填写。这不代表同组或相关工具已发现。'
+                  : '给出的工具已激活，参数定义在结果里，调用它们不必再为拿参数搜索。这并不代表同组工具都已激活，也不代表相关或类似的工具都已激活，对于其他工具你仍然需要使用 search_tools 激活。')
+              : allResults.length > 0
+                ? `offset 超出匹配数 ${allResults.length}。`
+                : '未找到匹配的工具，请尝试其他关键词。',
+        });
+      };
+
+      // 整个结果不超过调用方给模型的上限（resultMaxTokens）：超过的会从尾部截掉，模型看不到排在后面的工具，也看不到怎样接着取。
+      // 先看整页放不放得下；放不下时少给几个，一个也放不下时给一个，接着取总能往前走
+      let fits = Math.min(1, most);
+      for (let upper = most, count = most; fits < upper; count = Math.ceil((fits + upper) / 2)) {
+        if (estimateTextTokens(page(count)) <= (callCtx.resultMaxTokens ?? Infinity)) fits = count;
+        else upper = count - 1;
+      }
+
       if (stableDispatch)
         discoveredRegistry.absorb(
           callCtx.sessionId,
-          paged.map(tool => tool.name),
+          allResults.slice(offset, offset + fits).map(tool => tool.name),
         );
+      logger.use.debug(`搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${fits} 条 (offset=${offset})`);
 
-      // 收集搜索结果所在分组中未包含的其他工具，作为关联提示
-      const resultNames = new Set(paged.map(r => r.name));
-      const relatedNames = new Set<string>();
-      for (const r of paged) {
-        for (const s of summaries) {
-          if (resultNames.has(s.name) || s.name === SEARCH_TOOL_NAME) continue;
-          if (s.groups.some(g => r.groups.includes(g))) relatedNames.add(s.name);
-        }
-      }
-
-      const next = offset + paged.length;
-      const hasMore = next < allResults.length;
-
-      logger.use.debug(
-        `搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${paged.length} 条 (offset=${offset})`,
-      );
-
-      return JSON.stringify({
-        found: allResults.length,
-        tools: toolDetails,
-        ...(relatedNames.size > 0
-          ? {
-              related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
-            }
-          : {}),
-        hint:
-          paged.length > 0
-            ? (hasMore ? `还有 ${allResults.length - next} 个没给：用 offset=${next} 查看下一页。` : '') +
-              (stableDispatch
-                ? '给出的工具可通过 dispatch_tool 调用，name 填准确工具名，args 按参数定义填写。这不代表同组或相关工具已发现。'
-                : '给出的工具已激活，参数定义在结果里，调用它们不必再为拿参数搜索。这并不代表同组工具都已激活，也不代表相关或类似的工具都已激活，对于其他工具你仍然需要使用 search_tools 激活。')
-            : allResults.length > 0
-              ? `offset 超出匹配数 ${allResults.length}。`
-              : '未找到匹配的工具，请尝试其他关键词。',
-      });
+      return page(fits);
     },
   });
 

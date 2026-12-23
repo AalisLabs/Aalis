@@ -31,6 +31,7 @@
  */
 
 import type { OperationPolicy } from '@aalis/api-authority';
+import { estimateTextTokens } from '@aalis/api-llm';
 import { SESSIONS_PARAM, type SessionManagerService, sessionsToSearch } from '@aalis/api-session-manager';
 import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -95,7 +96,13 @@ export function registerRelationTools(
     handler,
   }: {
     definition: ToolDefinition;
-    handler: (args: Record<string, unknown>, graph: RelationGraphSnapshot, sessionScope?: string) => Promise<string>;
+    /** maxTokens：调用方至多把结果的这么多 token 交给模型，分页的工具据它定一页几条 */
+    handler: (
+      args: Record<string, unknown>,
+      graph: RelationGraphSnapshot,
+      sessionScope: string | undefined,
+      maxTokens: number,
+    ) => Promise<string>;
   }) => {
     const { parameters } = definition.function;
     return tools.register({
@@ -118,7 +125,12 @@ export function registerRelationTools(
         const verdict = await callCtx.approveFor(search.judgments);
         if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
         const graph = await service.loadAll();
-        return handler(args, search.all ? graph : takenFor(graph, search.includes), scope);
+        return handler(
+          args,
+          search.all ? graph : takenFor(graph, search.includes),
+          scope,
+          callCtx.resultMaxTokens ?? Number.POSITIVE_INFINITY,
+        );
       },
     });
   };
@@ -454,7 +466,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph) => {
+    handler: async (args, graph, _scope, maxTokens) => {
       const { keyword, platform, offset, limit } = args as PageArgs & { keyword?: string; platform?: string };
       // service 层拉满池子（硬上限），handler 再分页。这样 pagination.total 反映实际池子大小。
       const pool = service.searchPersons({
@@ -463,8 +475,10 @@ export function registerRelationTools(
         limit: hardLimit,
         graph,
       });
-      const { items, pagination } = paginate(pool, offset, limit, defaultLimit, hardLimit, '人');
-      return JSON.stringify({ pagination, persons: items.map(serializePerson) }, null, 2);
+      return pageOf(pool, { offset, limit, maxTokens }, [defaultLimit, hardLimit], '人', (items, pagination) => ({
+        pagination,
+        persons: items.map(serializePerson),
+      }));
     },
   });
 
@@ -491,7 +505,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph) => {
+    handler: async (args, graph, _scope, maxTokens) => {
       const { keyword, kind, offset, limit } = args as PageArgs & { keyword?: string; kind?: EntityKind };
       const pool = service.searchEntities({
         keyword,
@@ -499,8 +513,10 @@ export function registerRelationTools(
         limit: hardLimit,
         graph,
       });
-      const { items, pagination } = paginate(pool, offset, limit, defaultLimit, hardLimit, '实体');
-      return JSON.stringify({ pagination, entities: items.map(serializeEntity) }, null, 2);
+      return pageOf(pool, { offset, limit, maxTokens }, [defaultLimit, hardLimit], '实体', (items, pagination) => ({
+        pagination,
+        entities: items.map(serializeEntity),
+      }));
     },
   });
 
@@ -527,7 +543,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph, sessionScope) => {
+    handler: async (args, graph, sessionScope, maxTokens) => {
       const { keyword, days, offset, limit } = args as PageArgs & { keyword?: string; days?: number };
       const pool = service.searchEvents({
         keyword,
@@ -536,8 +552,10 @@ export function registerRelationTools(
         limit: hardLimit,
         graph,
       });
-      const { items, pagination } = paginate(pool, offset, limit, defaultLimit, hardLimit, '事件');
-      return JSON.stringify({ pagination, events: items.map(serializeEventForSearch) }, null, 2);
+      return pageOf(pool, { offset, limit, maxTokens }, [defaultLimit, hardLimit], '事件', (items, pagination) => ({
+        pagination,
+        events: items.map(serializeEventForSearch),
+      }));
     },
   });
 
@@ -591,7 +609,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph) => {
+    handler: async (args, graph, _scope, maxTokens) => {
       const { kinds, relation_types, roles, node_id, from_id, to_id, days, offset, limit } = args as PageArgs & {
         kinds?: RelationEdge['kind'][];
         relation_types?: string[];
@@ -612,8 +630,11 @@ export function registerRelationTools(
         limit: hardLimit * 2,
         graph,
       });
-      const { items, pagination } = paginate(pool, offset, limit, defaultLimit * 2, hardLimit * 2, '边');
-      return JSON.stringify({ pagination, edges: items.map(serializeEdge) }, null, 2);
+      const page = { offset, limit, maxTokens };
+      return pageOf(pool, page, [defaultLimit * 2, hardLimit * 2], '边', (items, pagination) => ({
+        pagination,
+        edges: items.map(serializeEdge),
+      }));
     },
   });
 
@@ -645,7 +666,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph, sessionScope) => {
+    handler: async (args, graph, sessionScope, maxTokens) => {
       const { node_id, days, offset, limit } = args as PageArgs & { node_id: string; days?: number };
       const nodeId = node_id.trim();
       const err = validateNodeId(graph, nodeId, 'node_id');
@@ -657,18 +678,11 @@ export function registerRelationTools(
         limit: hardLimit * 2,
         graph,
       });
-      const { items, pagination } = paginate(pool, offset, limit, defaultLimit * 2, hardLimit * 2, '事件');
-      return JSON.stringify(
-        {
-          pagination,
-          items: items.map(it => ({
-            event: serializeEventForSearch(it.event),
-            viaEdge: serializeEdge(it.viaEdge),
-          })),
-        },
-        null,
-        2,
-      );
+      const page = { offset, limit, maxTokens };
+      return pageOf(pool, page, [defaultLimit * 2, hardLimit * 2], '事件', (items, pagination) => ({
+        pagination,
+        items: items.map(it => ({ event: serializeEventForSearch(it.event), viaEdge: serializeEdge(it.viaEdge) })),
+      }));
     },
   });
 
@@ -705,7 +719,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph, scope) => {
+    handler: async (args, graph, scope, maxTokens) => {
       const { node_id, candidate_pool, max_depth, offset, limit } = args as PageArgs & {
         node_id: string;
         candidate_pool?: number;
@@ -775,19 +789,14 @@ export function registerRelationTools(
         });
       }
       scored.sort((a, b) => b.score - a.score);
-      const { items: top, pagination } = paginate(scored, offset, limit, 5, 15, '推荐');
-      return JSON.stringify(
-        {
-          from_id: nodeId,
-          session_scope: scope ?? null,
-          pagination,
-          candidates_considered: candidates.length,
-          recommendations: top,
-          ...(partial ? { note: toSource(t('recommendPartial')) } : {}),
-        },
-        null,
-        2,
-      );
+      return pageOf(scored, { offset, limit, maxTokens }, [5, 15], '推荐', (top, pagination) => ({
+        from_id: nodeId,
+        session_scope: scope ?? null,
+        pagination,
+        candidates_considered: candidates.length,
+        recommendations: top,
+        ...(partial ? { note: toSource(t('recommendPartial')) } : {}),
+      }));
     },
   });
 
@@ -816,7 +825,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph, scope) => {
+    handler: async (args, graph, scope, maxTokens) => {
       const { days: requested, offset, limit } = args as PageArgs & { days?: number };
       const days = requested !== undefined && requested >= 0 ? requested : 7;
       const pool = service.searchEvents({
@@ -833,17 +842,12 @@ export function registerRelationTools(
         return { e, heat };
       });
       scored.sort((a, b) => b.heat - a.heat);
-      const { items: top, pagination } = paginate(scored, offset, limit, 8, 30, '事件');
-      return JSON.stringify(
-        {
-          session_scope: scope ?? null,
-          days,
-          pagination,
-          events: top.map(s => ({ ...serializeEventForSearch(s.e), heat: Number(s.heat.toFixed(3)) })),
-        },
-        null,
-        2,
-      );
+      return pageOf(scored, { offset, limit, maxTokens }, [8, 30], '事件', (top, pagination) => ({
+        session_scope: scope ?? null,
+        days,
+        pagination,
+        events: top.map(s => ({ ...serializeEventForSearch(s.e), heat: Number(s.heat.toFixed(3)) })),
+      }));
     },
   });
 
@@ -875,7 +879,7 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph) => {
+    handler: async (args, graph, _scope, maxTokens) => {
       const { a_id, b_id, kind, offset, limit } = args as PageArgs & {
         a_id: string;
         b_id: string;
@@ -890,17 +894,12 @@ export function registerRelationTools(
         if (kind === 'entity') return 'entityKind' in c.node;
         return !('platform' in c.node) && !('entityKind' in c.node);
       });
-      const { items: top, pagination } = paginate(filtered, offset, limit, 10, 30, '共同邻居');
-      return JSON.stringify(
-        {
-          a_id: a,
-          b_id: b,
-          pagination,
-          shared: top.map(serializeNeighbor),
-        },
-        null,
-        2,
-      );
+      return pageOf(filtered, { offset, limit, maxTokens }, [10, 30], '共同邻居', (top, pagination) => ({
+        a_id: a,
+        b_id: b,
+        pagination,
+        shared: top.map(serializeNeighbor),
+      }));
     },
   });
 
@@ -932,14 +931,17 @@ export function registerRelationTools(
         },
       },
     },
-    handler: async (args, graph) => {
+    handler: async (args, graph, _scope, maxTokens) => {
       const { person_id, offset, limit } = args as PageArgs & { person_id: string };
       const id = person_id.trim();
       const err = validateNodeId(graph, id, 'person_id');
       if (err) return err;
       const r = service.getCommunityPeers(id, graph, graph.persons.length);
-      const { items: peers, pagination } = paginate(r.peers, offset, limit, 5, 20, '同社群成员');
-      return JSON.stringify({ ...r, pagination, peers }, null, 2);
+      return pageOf(r.peers, { offset, limit, maxTokens }, [5, 20], '同社群成员', (peers, pagination) => ({
+        ...r,
+        pagination,
+        peers,
+      }));
     },
   });
 
@@ -1522,14 +1524,7 @@ function clampNum(raw: number | undefined, fallback: number, min: number, max: n
   return Math.max(min, Math.min(max, Math.round(v)));
 }
 
-/**
- * 通用分页：把任意数组按 offset/limit 切片，并附加 pagination 元信息 + 给 LLM 的操作提示。
- *
- * 使用约定：
- * - 工具 schema 里 limit/offset 都是可选；默认 limit 由调用方传入；硬上限 hardMaxLimit 防止 LLM 一次拉满爆 token。
- * - 返回的 pagination.hint 以中文给 LLM 写明"还有几条 / 怎么翻页 / 怎么一次多拿"。
- * - 注意：分页发生在 service 计算完成之后，total 为截断后的工具可见池大小，不一定是全库总数。
- */
+/** 一页的位置与条数，和给模型看的翻页说明 */
 interface PaginationMeta {
   offset: number;
   limit: number;
@@ -1539,43 +1534,63 @@ interface PaginationMeta {
   nextOffset?: number;
   hint: string;
 }
-function paginate<T>(
+
+/**
+ * 通用分页：把 items 按 offset/limit 切一页，连同 pagination 元信息经 render 写成结果，交回给模型的文字。
+ *
+ * - 工具 schema 里 limit/offset 都是可选；没写 limit 时取 defaultLimit，最多 hardMaxLimit，防止 LLM 一次拉满爆 token。
+ * - 整个结果不超过 maxTokens：超过的会从尾部截掉，模型看到的就到不了 nextOffset。放不下时少给几条，一条也放不下时给一条，接着取总能
+ *   往前走。
+ * - 返回的 pagination.hint 以中文给 LLM 写明"还有几条 / 怎么翻页 / 怎么一次多拿"。
+ * - 注意：分页发生在 service 计算完成之后，total 为截断后的工具可见池大小，不一定是全库总数。
+ */
+function pageOf<T>(
   items: T[],
-  rawOffset: number | undefined,
-  rawLimit: number | undefined,
-  defaultLimit: number,
-  hardMaxLimit: number,
+  { offset, limit, maxTokens }: PageArgs & { maxTokens: number },
+  [defaultLimit, hardMaxLimit]: [number, number],
   label: string,
-): { items: T[]; pagination: PaginationMeta } {
-  const off = clampNum(rawOffset, 0, 0, Number.MAX_SAFE_INTEGER);
-  const lim = clampNum(rawLimit, defaultLimit, 1, hardMaxLimit);
+  render: (items: T[], pagination: PaginationMeta) => object,
+): string {
+  const off = clampNum(offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const lim = clampNum(limit, defaultLimit, 1, hardMaxLimit);
   const total = items.length;
-  const sliced = items.slice(off, off + lim);
-  const hasMore = off + sliced.length < total;
-  const remaining = total - off - sliced.length;
-  let hint: string;
-  if (total === 0) {
-    hint = `${label} 共 0 条。`;
-  } else if (off >= total) {
-    hint = `${label} 共 ${total} 条，offset=${off} 已越界（最大可用 offset=${total - 1}）。`;
-  } else if (hasMore) {
-    hint = `已返回 ${label} 第 ${off + 1}-${off + sliced.length} 条（共 ${total}）；还有 ${remaining} 条未返回。如需更多，传 offset=${off + sliced.length} 翻页，或加大 limit（硬上限 ${hardMaxLimit}）。`;
-  } else {
-    hint =
-      off === 0
-        ? `已返回 ${label} 全部 ${total} 条。`
-        : `已返回 ${label} 第 ${off + 1}-${off + sliced.length} 条（共 ${total}，至此结束）。`;
-  }
-  const meta: PaginationMeta = {
-    offset: off,
-    limit: lim,
-    total,
-    returned: sliced.length,
-    hasMore,
-    ...(hasMore ? { nextOffset: off + sliced.length } : {}),
-    hint,
+  const most = items.slice(off, off + lim).length;
+  const page = (count: number) => {
+    const next = off + count;
+    const hasMore = next < total;
+    let hint: string;
+    if (total === 0) {
+      hint = `${label} 共 0 条。`;
+    } else if (off >= total) {
+      hint = `${label} 共 ${total} 条，offset=${off} 已越界（最大可用 offset=${total - 1}）。`;
+    } else if (hasMore) {
+      const wider =
+        count < most ? '一页放不下更多，加大 limit 也不会多给。' : `或加大 limit（硬上限 ${hardMaxLimit}）。`;
+      hint = `已返回 ${label} 第 ${off + 1}-${next} 条（共 ${total}）；还有 ${total - next} 条未返回。如需更多，传 offset=${next} 翻页，${wider}`;
+    } else {
+      hint =
+        off === 0
+          ? `已返回 ${label} 全部 ${total} 条。`
+          : `已返回 ${label} 第 ${off + 1}-${next} 条（共 ${total}，至此结束）。`;
+    }
+    const pagination: PaginationMeta = {
+      offset: off,
+      limit: lim,
+      total,
+      returned: count,
+      hasMore,
+      ...(hasMore ? { nextOffset: next } : {}),
+      hint,
+    };
+    return JSON.stringify(render(items.slice(off, next), pagination), null, 2);
   };
-  return { items: sliced, pagination: meta };
+  // 先看整页放不放得下
+  let fits = Math.min(1, most);
+  for (let upper = most, count = most; fits < upper; count = Math.ceil((fits + upper) / 2)) {
+    if (estimateTextTokens(page(count)) <= maxTokens) fits = count;
+    else upper = count - 1;
+  }
+  return page(fits);
 }
 
 /**

@@ -187,4 +187,44 @@ describe('stable tool dispatch', () => {
     ).rejects.toThrow('尚未在此会话发现');
     expect(calls).toBe(1);
   });
+
+  it('一页放不进单条结果的上限时，只有给出的工具算已发现，没给的到下一页连同参数定义给出', async () => {
+    const app = new App({ logger: silentLogger() });
+    apps.push(app);
+    await registerHubs(app);
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin);
+    await app.plugins.register(toolSearch, { maxDirectTools: 1 });
+    const { hooks: hub, tools: service } = app.bind({ hooks, tools });
+    for (const name of ['safe_one', 'safe_two'])
+      service.use.register({
+        definition: {
+          type: 'function',
+          function: { name, description: name, parameters: { type: 'object', properties: {} } },
+        },
+        policy: { level: 0, confirm: false },
+        handler: async () => name,
+      });
+    const context = toolRequest({ sessionId: 'one', selection: { groups: ['*'], switches: {} }, resultMaxTokens: 1 });
+    const search = async (offset: number) => {
+      const { content } = await service.use.execute('search_tools', { query: 'safe', offset }, context);
+      return JSON.parse(content).tools as Array<{ name: string; parameters?: unknown }>;
+    };
+    const dispatch = (name: string) =>
+      hub.use.run(
+        'agent:tool:before',
+        { name: 'dispatch_tool', args: { name, args: {} }, toolCallContext: context },
+        async () => {},
+      );
+
+    const [given, ...more] = await search(0);
+    expect(more).toEqual([]);
+    const rest = given.name === 'safe_one' ? 'safe_two' : 'safe_one';
+    await dispatch(given.name);
+    await expect(dispatch(rest)).rejects.toThrow('尚未在此会话发现');
+    expect(await search(1)).toEqual([
+      { name: rest, description: rest, parameters: { type: 'object', properties: {} } },
+    ]);
+    await dispatch(rest);
+  });
 });
