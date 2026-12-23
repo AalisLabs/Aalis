@@ -1386,6 +1386,39 @@ describe('回滚回到这一轮之前，撤销回到回滚之前', () => {
       });
     });
 
+    it.each<[string, Record<string, string>, () => Promise<unknown>]>([
+      [
+        '改过一个，另一个在原处新建',
+        { 'd/kapı': 'a0', 'd/kapi': 'b0' },
+        async () => {
+          await disk.files.move('d', 'e');
+          await disk.files.write('e/kapi', 'b1');
+          await disk.files.write('d/kapı', '新建的');
+        },
+      ],
+      [
+        '一个是移来的目录，另一个移走、在原处新建',
+        { 'g/y': 'y0', 'kapi/x': 'x0' },
+        async () => {
+          await disk.files.move('g', 'kapı');
+          await disk.files.move('kapi', 'e');
+          await disk.files.write('kapi/x', '新建的');
+        },
+      ],
+      [
+        '一个是移进去的目录，另一个随上级移走、在原处新建',
+        { 'g/y': 'y0', 'd/kapi/x': 'x0' },
+        async () => {
+          await disk.files.move('d', 'e');
+          await disk.files.write('d/kapi/x', '新建的');
+          await disk.files.move('g', 'e/kapı');
+        },
+      ],
+    ])('移走的目录回来，盖住新建过的同名的：%s', async (_name, before, body) => {
+      putAll(before);
+      await restored(body);
+    });
+
     it('改过一个，命令删掉它之后新建另一个', async () => {
       disk.put(dotless, 'a0');
       await restored(async () => {

@@ -179,7 +179,9 @@ export function makeCheckpointService({
   const warns: string[] = [];
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
   const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions, keepTurns };
-  svc = new CheckpointServiceImpl(cfg, logger as never, storage as never, () => states, new AbortController().signal);
+  /** 同真的登记表：每次交出此刻登记着的，之后停用的不从里面去掉 */
+  const collect = () => [...states];
+  svc = new CheckpointServiceImpl(cfg, logger as never, storage as never, collect, new AbortController().signal);
   svc.setDeps({
     memory: { use: { readEntries: readEntriesOf([]) } } as never,
     emitMessagesDeleted() {},

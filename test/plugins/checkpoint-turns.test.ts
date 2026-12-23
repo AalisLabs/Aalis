@@ -5,7 +5,8 @@ import { readEntriesOf } from '../fixtures/memory-entries.js';
 
 // ════════════════════════════════════════════════════════════
 // 这个会话能回滚的回合（turns）：有清单的回合，新到旧，各写改没改文件、记没记下对话、文件回滚过还没撤销；它变了就发
-// checkpoint:changed：提交（回收跑完之后）、回滚了文件、撤销、清掉一个会话带会话 id，全清与淘汰别的会话不带。
+// checkpoint:changed：提交（回收跑完之后）、停用过之后这一轮又改了文件、回滚了文件、撤销、清掉一个会话带会话 id，全清与淘汰别的会话
+// 不带。
 // ════════════════════════════════════════════════════════════
 
 type Service = ReturnType<typeof makeCheckpointService>['svc'];
@@ -79,6 +80,32 @@ describe('checkpoint 能回滚的回合', () => {
     await vi.waitFor(() => expect(changed).toHaveLength(5));
     await svc.clearAll();
     expect(changed).toEqual(['s', 's', 's', 's', 's2', undefined]);
+  });
+
+  it('只有对话时检查点停用过，之后这一轮又改了几次文件：列成改过文件，checkpoint:changed 再发一次', async () => {
+    const { svc, files } = makeCheckpointService();
+    const changed = withDeps(svc);
+    const turn = { turnId: 't1', chat: true, undo: false };
+    const run = async () => {
+      await svc.flushAll();
+      await vi.waitFor(() => expect(changed).toEqual(['s']));
+      expect(await svc.turns('s')).toEqual([{ ...turn, files: false }]);
+      await files.writeFile('/w/a.txt', 'a');
+      await files.writeFile('/w/b.txt', 'b');
+    };
+    await svc.runTurn('t1', 's', run, () => [10]);
+    expect(changed).toEqual(['s', 's']);
+    expect(await svc.turns('s')).toEqual([{ ...turn, files: true }]);
+  });
+
+  it('还什么都没有时检查点停用过，之后这一轮才改文件：照样改得了，没有它的检查点', async () => {
+    const { svc, disk, files } = makeCheckpointService();
+    const changed = withDeps(svc);
+    await svc.runTurn('t1', 's', async () => {
+      await svc.flushAll();
+      await files.writeFile('/w/a.txt', 'a');
+    });
+    expect([disk.get('/w/a.txt'), await svc.turns('s'), changed]).toEqual(['a', [], []]);
   });
 
   it('提交时淘汰了别的会话：另发一次不带会话的；会话目录都读不出、没淘汰成的不发', async () => {

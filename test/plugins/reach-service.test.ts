@@ -251,6 +251,31 @@ describe('上限：不看这一轮是谁', () => {
     }
   });
 
+  it.each([
+    ['会话管理', '@aalis/plugin-session-manager'],
+    ['会话设置', '@aalis/plugin-session-settings'],
+    ['权限', '@aalis/plugin-authority'],
+  ])('签发之后停用了%s（停机时它们先停）：这张凭据照停用之前的档位判，不落到缺省的', async (_what, plugin) => {
+    const { app, svc, webui } = await start();
+    const notes = join(dirs.user, 'notes.md');
+    const settings = app.bind({ sessionSettings }).sessionSettings.use;
+    await settings.update({ sessionId: webui }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'isolated' });
+    // 没设档位的，认得出是 owner 的私聊才是工作区档
+    const [unset, isolated] = [await svc.forCall(ownerTurn(OWNER_DM)), await svc.forCall(ownerTurn(webui))];
+    await app.plugins.disable(plugin);
+    expect([await allows(unset, 'read', notes), await allows(isolated, 'read', notes)]).toEqual([true, false]);
+  });
+
+  it('没有权限插件时，签发之后改了档位：这张凭据照样跟着变', async () => {
+    const { app, svc, webui } = await start({ authority: false });
+    const notes = join(dirs.user, 'notes.md');
+    const cred = await svc.forCall(ownerTurn(webui));
+    expect(await allows(cred, 'read', notes)).toBe(true);
+    const settings = app.bind({ sessionSettings }).sessionSettings.use;
+    await settings.update({ sessionId: webui }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'isolated' });
+    expect(await allows(cred, 'read', notes)).toBe(false);
+  });
+
   it('签发时就不在会话表里的会话（外部客户端经 MCP 调工具用的会话 id 这类）：之后的判定照旧按没设档位的缺省，不当成删掉了', async () => {
     const { svc } = await start();
     const cred = await svc.forCall(ownerTurn('zz-unlisted'));

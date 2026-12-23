@@ -588,6 +588,17 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(disk.has('/w/n.txt')).toBe(false);
   });
 
+  it('因此没动的写进日志：停机时做完的，发起的一方收不到结果；都做成了的不写', async () => {
+    const { svc, disk, files, warns } = makeCheckpointService();
+    for (const name of ['a', 'b']) disk.set(`/w/${name}`, '原样');
+    for (const name of ['a', 'b']) await turn(svc, 's', `t-${name}`, () => files.writeFile(`/w/${name}`, '改过'));
+    await svc.rollback('s', 't-a', 'code', CREDENTIAL);
+    expect(warns).toEqual([]);
+    disk.set('/w/b', '主人存的');
+    await svc.rollback('s', 't-b', 'code', CREDENTIAL);
+    expect(warns).toEqual([expect.stringMatching(/没做全 .*\/t-b: \/w\/b 之后又被改过，没有动$/)]);
+  });
+
   it('本轮新建、之后又被改过的不删；本轮删掉、之后原处又有了文件的不写回', async () => {
     const { svc, disk, files } = makeCheckpointService();
     disk.set('/w/d.txt', 'd0');
@@ -749,6 +760,24 @@ describe('checkpoint 撤销回滚', () => {
     expect(disk.get('/w/a.txt')).toBe('a0');
     expect(await svc.rollback('s', 't1', 'chat', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
     expect(await svc.undoRollback('s', 't1', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
+  });
+
+  it('撤销时没给凭据：每一条都报错、文件不动，之后带凭据再撤销照样做得成', async () => {
+    const { svc, disk, files } = makeCheckpointService();
+    for (const name of ['a', 'b']) disk.set(`/w/${name}`, '原样');
+    await turn(svc, 's', 't1', async () => {
+      for (const name of ['a', 'b']) await files.writeFile(`/w/${name}`, '改过');
+    });
+    await svc.rollback('s', 't1', 'code', CREDENTIAL);
+
+    const reason = t('noCredential');
+    expect((await svc.undoRollback('s', 't1')).errors).toEqual([
+      { path: '/w/a', reason },
+      { path: '/w/b', reason },
+    ]);
+    expect([disk.get('/w/a'), disk.get('/w/b')]).toEqual(['原样', '原样']);
+    expect(await svc.undoRollback('s', 't1', CREDENTIAL)).toMatchObject({ ok: true, conflicts: [] });
+    expect([disk.get('/w/a'), disk.get('/w/b')]).toEqual(['改过', '改过']);
   });
 
   it('没有可以撤销的回滚：没回滚过、撤销过的再撤销都报错', async () => {

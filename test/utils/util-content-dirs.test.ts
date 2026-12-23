@@ -336,7 +336,7 @@ describe('followDir', () => {
     expect(hooks.deaf).toEqual([]);
   });
 
-  it('有的文件夹看不了：别的变了照样重读，没有变动时比对多少次都不重读', async () => {
+  it('有的文件夹看不了：别的变了、看不了的变成没有了，照样重读，没有变动时比对多少次都不重读', async () => {
     hooks.deaf = [];
     const dir = temp();
     for (const name of ['bad1', 'bad2', 'bad3']) {
@@ -353,6 +353,9 @@ describe('followDir', () => {
     mkdirSync(join(dir, 'one'));
     await follower.settle();
     expect(reads).toBe(2);
+    rmSync(join(dir, 'bad1', 'F'));
+    await follower.settle();
+    expect(reads).toBe(3);
   });
 
   it('没有变动时，比对多少次都不重读', async () => {

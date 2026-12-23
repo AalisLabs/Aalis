@@ -297,6 +297,70 @@ describe('真磁盘', () => {
     if (same) expect(undone.conflicts.sort()).toEqual(['n', 'n/f']);
   });
 
+  it.each<[string, string, Tree]>([
+    ['删掉了新建的文件，主人马上在那里放了一个', 'delete', { 'n/': null, 'n/f': '主人放的' }],
+    ['删掉了新建的目录，主人马上在那里放了一个文件', 'rmdir', { n: '主人放的' }],
+  ])('%s：撤销时不动它', async (_what, when, after) => {
+    await disk.turn(() => files().write('n/f', '她建的'));
+    const spy = onDone(op => {
+      if (op !== when) return;
+      spy.mockRestore();
+      disk.put(Object.keys(after).at(-1)!, '主人放的');
+    });
+    expect(await disk.rollback()).toEqual({ tree: after, errors: [], conflicts: [] });
+    expect((await disk.undo()).tree).toEqual(after);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    '刚移回的目录一时看不了，主人这时换上了自己的：撤销时不动它，列进改过的',
+    async () => {
+      disk.put('d/e/f', 'f0');
+      disk.put('z', 'z0');
+      await disk.turn(async () => {
+        await files().move('d/e', 'e');
+        await files().write('z', 'z1');
+      });
+      const steps = [
+        () => chmodSync(disk.at('d'), 0),
+        () => {
+          chmodSync(disk.at('d'), 0o755);
+          rmSync(disk.at('d/e'), { recursive: true });
+          disk.put('d/e/g', '主人放的');
+        },
+      ];
+      onDone(() => steps.shift()!());
+      const mine = { 'd/': null, 'd/e/': null, 'd/e/g': '主人放的' };
+      expect(await disk.rollback()).toEqual({ tree: { ...mine, z: 'z0' }, errors: [], conflicts: [] });
+      expect(await disk.undo()).toEqual({ tree: { ...mine, z: 'z1' }, errors: [], conflicts: ['d/e'] });
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    '回滚时让过路、又放回原来停的地方的目录，主人在里面移走了的那一层放了文件：撤销时不动它',
+    async () => {
+      for (const [path, content] of Object.entries({ 'k/a/f': 'f0', 'h/g': 'g0', 'q/x': 'x0' }))
+        disk.put(path, content);
+      await disk.turn(async () => {
+        await files().move('k/a', 't');
+        await files().move('h', 'k/a');
+        await files().move('t', 'h');
+        await files().move('q', 'h/q');
+        await files().write('h/q/x', 'x1');
+        await files().mkdir('n');
+      });
+      // k 写不了：两个目录都换不回去
+      chmodSync(disk.at('k'), 0o555);
+      const { tree, ...rest } = await rollbackWhile(() => disk.put('h/q/x', '主人放的'), 'n');
+      chmodSync(disk.at('k'), 0o755);
+      const mine = { 'h/': null, 'h/f': 'f0', 'h/q/': null, 'h/q/x': '主人放的' };
+      expect(tree).toEqual({ ...mine, 'k/': null, 'k/a/': null, 'k/a/g': 'g0', 'q/': null, 'q/x': 'x0' });
+      expect(rest).toEqual({ errors: ['h', 'k/a'], conflicts: [] });
+      const undone = await disk.undo();
+      expect(undone.tree).toMatchObject(mine);
+      expect(undone.conflicts).toEqual(['h/q', 'h/q/x']);
+    },
+  );
+
   it('存的内容超过备份的上限：撤销之后还在', async () => {
     disk.put('a', 'a0');
     disk.put('b', 'b0');
@@ -407,6 +471,40 @@ describe('真磁盘', () => {
       () => rmSync(disk.at('b')),
       { c: 'b0' },
       ['b'],
+    ],
+    // 名字折叠后相同、盘上是两样的（kapı 与 kapi），只有动了的那一样不动
+    [
+      '写回的文件存了一次，之后写回的另一个只差写法',
+      { kapı: 'a0', kapi: 'b0' },
+      async () => {
+        await files().write('kapı', 'a1');
+        await files().write('kapi', 'b1');
+      },
+      () => disk.put('kapı', '主人存的'),
+      { kapı: '主人存的', kapi: 'b1' },
+      ['kapı'],
+    ],
+    [
+      '写回的文件存了一次，之后移走的另一个目录只差写法',
+      { 'kapı/x': 'x0', 'e/y': 'y0' },
+      async () => {
+        await files().write('kapı/x', 'x1');
+        await files().move('e', 'kapi');
+      },
+      () => disk.put('kapı/x', '主人存的'),
+      { 'kapı/': null, 'kapı/x': '主人存的', 'kapi/': null, 'kapi/y': 'y0' },
+      ['kapı/x'],
+    ],
+    [
+      '删掉的文件那里放了一个，之后移回来的另一个目录只差写法',
+      { 'kapı/k': 'k0', 'kapi/y': 'y0' },
+      async () => {
+        await files().write('kapı/x', '她建的');
+        await files().move('kapi', 'e');
+      },
+      () => disk.put('kapı/x', '主人放的'),
+      { 'kapı/': null, 'kapı/k': 'k0', 'kapı/x': '主人放的', 'e/': null, 'e/y': 'y0' },
+      ['kapı/x'],
     ],
   ])('主人在回滚途中动了已经回滚好的：%s，撤销时不动它，列进改过的', async (_what, before, change, touch, after, conflicts, errors = []) => {
     disk.put('z', 'z0');

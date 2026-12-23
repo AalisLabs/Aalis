@@ -129,6 +129,15 @@ it('会话自己设了完全放行，改的文件在项目外：回滚与撤销�
   expect(without('改过')).toBe(0);
 });
 
+it('会话自己设了完全放行，改的文件在项目外：回滚做到一半时单独停用会话设置，照样做完', async () => {
+  const { app, c, without, code } = await changedTurn({ tier: 'full', outside: true });
+  const back = send(c, 'turn/rewind', code);
+  await halfway(without, '原样');
+  await app.plugins.disable('@aalis/plugin-session-settings');
+  await back;
+  expect(without('原样')).toBe(0);
+});
+
 it('会话设成了只读（缺省的写得了项目）：回滚读清单时停机，一个文件都不写，没写成的进日志', async () => {
   const { app, c, without, code, lines, paths } = await changedTurn({ tier: 'readonly' });
   const begun = deferred();

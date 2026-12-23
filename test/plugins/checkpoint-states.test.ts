@@ -74,7 +74,20 @@ function world(...specs: Array<Partial<CheckpointState> & { id: string }>) {
     log.length = 0;
     return env.svc.rollbackRange('s', turnId, 'chat', revision, CREDENTIAL);
   }
-  return { ...env, log, handles, messages, states: made.map(m => m.values), turn, rewindRange };
+  /** 下一次回滚动手之后、读这一轮记下的状态时，各项都停用；交回的函数再启用它们 */
+  function stopMidway(then = () => {}) {
+    const stopped: typeof handles = [];
+    const { readFile } = env.storage;
+    env.storage.readFile = async uri => {
+      if (uri.endsWith('/states.json')) {
+        stopped.push(...handles.splice(0));
+        then();
+      }
+      return readFile(uri);
+    };
+    return () => void handles.push(...stopped);
+  }
+  return { ...env, log, handles, messages, states: made.map(m => m.values), turn, rewindRange, stopMidway };
 }
 
 describe('范围回滚', () => {
@@ -118,6 +131,18 @@ describe('范围回滚', () => {
 
     await svc.undoRange('s', result.rangeId!, CREDENTIAL);
     expect(todo.get('s')).toEqual(['乙']);
+  });
+
+  it('动手之后有一项停用了：报错、不删消息；启用之后撤销，它还是回滚之前的值', async () => {
+    const { states, turn, rewindRange, stopMidway, messages, svc } = world({ id: 'todo' });
+    await turn(1, () => void states[0].set('s', ['甲']));
+    await turn(2, () => void states[0].set('s', ['乙']));
+    const enable = stopMidway();
+    const result = await rewindRange('t2');
+    expect(result).toMatchObject({ ok: false, deletedMessages: 0 });
+    enable();
+    expect((await svc.undoRange('s', result.rangeId!, CREDENTIAL)).ok).toBe(true);
+    expect([states[0].get('s'), messages.length]).toEqual([['乙'], 2]);
   });
 
   it('只回代码的不碰会话状态；回合开始时有一项读不出的告警，之后不能从它范围回滚对话，代码照常能回', async () => {
@@ -193,6 +218,17 @@ describe('只回滚一轮', () => {
     log.length = 0;
     expect((await svc.rollback('s', 't1', 'chat')).ok).toBe(true);
     expect(log).toEqual(['changed 写回 0', 'summary 写回 0', '删 10']);
+  });
+
+  it('动手之后有一项停用了，再读已经没有值：报错、不删消息，不当成之后又变过的跳过', async () => {
+    const { states, turn, svc, stopMidway, messages, log } = world({ id: 'todo' });
+    await turn(1, () => void states[0].set('s', ['甲']));
+    stopMidway(() => states[0].clear());
+    const { errors } = await svc.rollback('s', 't1', 'chat');
+    expect(toSource(errors)).toEqual([
+      { path: '', reason: expect.stringContaining('这类状态没能写回：交这项状态的插件停用了') },
+    ]);
+    expect([messages.length, log]).toEqual([1, []]);
   });
 
   it('写不回时不删消息', async () => {
