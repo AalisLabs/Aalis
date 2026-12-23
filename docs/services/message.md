@@ -71,7 +71,8 @@
 
 | 符号 | file:line | 说明 |
 | --- | --- | --- |
-| `getSenderLabel(nickname?, userId?)` | `identity.ts` | 两者都有 → `昵称(ID)`；否则取其一；都无 → `undefined` |
+| `getSenderLabel(nickname?, userId?)` | `identity.ts` | 两者都有 → `昵称(ID)`；否则取其一；都无 → `undefined`；昵称按 `labelName` 写 |
+| `labelName(name)` | `identity.ts` | 别人起的名字写进标签：半角括号换成全角、换行与连着的空白并成一个空格 |
 | `prefixSender(content, nickname?, userId?)` | `identity.ts` | 有标签 → `[label]: content`，否则原样 |
 | `stripSenderPrefix(content, label)` | `identity.ts` | `content` 以 `[label]: ` 开头 → 去掉这一段，否则原样；`label` 取存档记下的 `SenderLabel`，没有时原样 |
 | `getMessageName(userId?)` | `identity.ts` | 给 `Message.name` / OpenAI `name` 字段用的稳定标识符（用 userId 不用 nickname） |

@@ -245,7 +245,7 @@ export const AT_SELF_PATTERN = /<at self[\s>][\s\S]*?<\/at>/;
 
 `@aalis/schema-message` 提供三个跨插件统一的发送者标识函数：
 
-- `getSenderLabel(nickname?, userId?)`：两者都有时返回 `昵称(ID)`；只有一个时取其一；都没有时返回 `undefined`。
+- `getSenderLabel(nickname?, userId?)`：两者都有时返回 `昵称(ID)`；只有一个时取其一；都没有时返回 `undefined`。昵称里的半角括号换成全角、换行并成空格，半角括号里的总是账号。
 - `prefixSender(content, nickname?, userId?)`：有标签时返回 `[label]: content`，否则原样返回。
 - `getMessageName(userId?)`：返回适合 `Message.name` / OpenAI `name` 字段的安全标识符，用稳定的 userId 而非可变的 nickname。
 

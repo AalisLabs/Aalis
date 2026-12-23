@@ -21,14 +21,21 @@ import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型
 import type { OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { memory, type RecentMessageRecord, visibleText } from '@aalis/api-memory';
-import { accessOf, SESSIONS_PARAM, sessionManager, sessionsToSearch } from '@aalis/api-session-manager';
+import {
+  accessOf,
+  rootSessionOf,
+  SESSIONS_PARAM,
+  type SessionManagerService,
+  sessionManager,
+  sessionsToSearch,
+} from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, logger, optional, ownHostConfig } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
-import { DIRECTIVE_KINDS, formatTimeLabel, isDialogue, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { archivedLine, DIRECTIVE_KINDS, formatTimeLabel, getSenderLabel, isDialogue } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 // ===== 配置 schema =====
@@ -102,31 +109,32 @@ interface QueryOptions {
   withCurrent?: boolean;
 }
 
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' && v ? v : undefined;
-}
-
-function shortSession(sessionId: string): string {
-  const max = 24;
-  if (sessionId.length <= max) return sessionId;
-  return `${sessionId.slice(0, max - 3)}...`;
-}
-
-function formatRecords(records: RecentMessageRecord[]): string {
+/**
+ * 一行一条。会话 id、群号与说话人的账号写全：她要对那个会话、那个群、那个人做什么，靠的是它们。在哪儿说的取会话记录上的平台
+ * 与多方的聊天窗口，不看消息自己记着的：owner 从 WebUI 往群里说的、定时任务叫她说的没有群号，从群里发起的私聊反倒带着群号
+ */
+function formatRecords(records: RecentMessageRecord[], sessions: SessionManagerService | undefined): string {
   const now = Date.now();
+  const lookup = (id: string) => sessions?.getSession(id);
+  /** 群改了名，场所记录跟着改，会话自己的名字不改。没有群名的，场所记录上写的是键 */
+  const groupName = (id: string) => {
+    const place = sessions?.getPlace(sessions.placeOf(id).key);
+    return place?.name === place?.key ? undefined : place?.name;
+  };
   return records
     .map(({ sessionId, message }) => {
-      const meta = message.metadata ?? {};
-      const platform = asString(meta[WellKnownMetadataKeys.Platform]) ?? 'unknown';
-      const senderName = asString(meta[WellKnownMetadataKeys.Nickname]);
-      const groupName = asString(meta[WellKnownMetadataKeys.GroupName]);
-      const group = groupName ? `@${groupName}` : '';
+      const session = lookup(sessionId);
+      const root = rootSessionOf(session, lookup);
+      const platform = root?.originPlatform ?? root?.createdFrom ?? 'unknown';
+      const chat = session?.originChat;
+      const group = chat?.multiParty ? `@${getSenderLabel(groupName(sessionId), chat.targetId)}` : '';
+      const { speaker, line } = archivedLine(message.metadata, visibleText(message));
       // notice 作为独立角色渲染为 [Notice]，后面不跟 sender（由 content 本身描述事件）
       const notice = message.role === 'notice';
       const role = notice ? 'Notice' : message.role === 'assistant' ? 'Assistant' : 'User';
-      const sender = !notice && senderName ? `/${senderName}` : '';
+      const sender = !notice && speaker ? `/${speaker}` : '';
       const at = message.timestamp ? formatTimeLabel(message.timestamp, now) : '时间不明';
-      return `[${at}][${platform}/${shortSession(sessionId)}${group}][${role}${sender}] ${visibleText(message)}`;
+      return `[${at}][${platform}/${sessionId}${group}][${role}${sender}] ${line}`;
     })
     .join('\n');
 }
@@ -159,6 +167,8 @@ export default definePlugin({
     const { memory, config, logger, contributions, tools, sessionManager } = caps;
     const cfg = parseConfig(configSchema, config.use, logger.use);
     const fields = caps.sessionFields.use.fields(configSchema, caps);
+    const format = (records: RecentMessageRecord[]) =>
+      formatRecords(records, sessionManager.present ? sessionManager.use : undefined);
 
     logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
 
@@ -240,7 +250,7 @@ export default definePlugin({
           logger.use.debug(`memory-history: 未找到可注入的跨会话消息 (session=${view.sessionId})`);
           return null;
         }
-        const block = `${cfg.headerText}\n\n${formatRecords(records)}\n\n（以上为参考片段结束；请按当前 system 提示的输出格式作答。）`;
+        const block = `${cfg.headerText}\n\n${format(records)}\n\n（以上为参考片段结束；请按当前 system 提示的输出格式作答。）`;
         logger.use.debug(
           `memory-history: 已注入 ${records.length} 条跨会话消息 (sessions=${new Set(records.map(r => r.sessionId)).size}, bytes=${block.length})`,
         );
@@ -264,7 +274,7 @@ export default definePlugin({
         function: {
           name: TOOL_NAME,
           description:
-            '查询别的会话的近期消息，可用于了解最近的对话动态。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
+            '查询别的会话的近期消息，可用于了解最近的对话动态。返回按时间升序排列的消息片段，每条格式为 [time][platform/session@群名(群号)][role/昵称(账号)] content，不是群的没有 @ 那一段。',
           parameters: {
             type: 'object',
             properties: {
@@ -298,7 +308,7 @@ export default definePlugin({
           ...opts,
           withCurrent: sessions?.includes('current'),
         });
-        return records.length === 0 ? '（搜的这些会话最近没有消息）' : formatRecords(records);
+        return records.length === 0 ? '（搜的这些会话最近没有消息）' : format(records);
       },
     });
   },

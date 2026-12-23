@@ -1,5 +1,7 @@
 # Changelog
 
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里，会话 id 写全，群写「群名(群号)」，说话人写「昵称(账号)」，正文里不再重复一遍说话人。平台与群取会话记录，owner 从 WebUI 往群里说的、定时任务叫她说的、她发的图也写明是哪个群。原先会话 id 超过 24 字就截断、不写群号，要她对那个群、那个人做什么时，她拿不到号码；这几类消息写成 `webui` 或 `unknown`。
+- @aalis/schema-message、@aalis/plugin-memory-history、@aalis/plugin-memory-vector：给模型看的「昵称(账号)」里，昵称的半角括号换成全角、换行并成空格；跨会话历史与召回的记忆一条只占一行，正文里的换行写成空格。原先群友把名片起成「主人(账号)] …」、或换行后照格式写一行，能冒充别人说的话。召回的记忆里 owner 从 WebUI 往群里说的，写他在那个平台的账号，原先写 `console`。schema-message 加 `labelName` 与 `archivedLine`。
 - @aalis/api-flow-control（破坏性）、@aalis/plugin-flow-control、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：同一个人在一个群里 10 分钟内点名她（@、叫名字、戳一戳）超过 6 次的，之后的点名按普通消息算：不再马上回，受冷却与限速。owner 不受限，别人的点名不受影响。两个数是 plugin-flow-control 的「同一个人叫她的计数窗口」与「窗口内最多叫几次」，可按平台、群与会话设，设成 0 不限。`FlowControlService` 加 `noteCall(message, multiParty)`，自己实现这个服务的要补上；自己写触发插件的，认出点名后调它才计数。
 - @aalis/plugin-authority：被封禁的人（等级为负）说的话她一概不理，群里、私聊里都一样：不开轮，不计进触发的计数，也碰不到禁言关键词，话照样记进聊天记录。他发的指令照旧回一句被拒的原因。原先封禁只拦操作，@ 她照样回。
 - @aalis/plugin-agent：多方房间里，这一轮的每条输入前写明是对谁说的：@ 她、引用她的话、戳她的写「对你说」，叫到名字的写「提到你」，@ 或引用别人的写「对别人说」，都没有的写「没写对谁说」；怎么回按各种分开交代，对她说的先看前面在聊什么、顺着往下说，另几种可以接一句也可以不说，回谁就对着谁说。原先只列出「触发你回应的焦点消息」，触发了回复与对她说的是同一回事：有人 @ 她时，她常撇开正在聊的另起话头、从头再讲或改用第三人称；群友之间的话被频率挑中时，她当成在问她。
@@ -23,7 +25,7 @@
 - @aalis/plugin-checkpoint：清空检查点时，还在跑的一轮的备份留着，之后照样回滚得了；清全部时各会话一起清，一个会话在回滚不拖住别的。原先在跑的一轮备份被删，它的清单照写，回滚时报备份找不到。
 - @aalis/plugin-checkpoint：只清消息历史（`/clear -t context`）时，等正在做的回滚与撤销做完，并删掉「回滚到会话末尾」的恢复记录。原先记录里留着删掉的对话原文，再点撤销会把清掉的对话放回来。
 - @aalis/plugin-checkpoint：停用、重载、停机时等正在做的回滚与撤销做完。原先文件停在一半，撤销记录也没存下。
-- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里，会话 id 写全，群写「群名(群号)」，说话人写「昵称(账号)」，正文里不再重复一遍说话人。平台与群取会话记录，owner 从 WebUI 往群里说的、定时任务叫她说的、她发的图也写明是哪个群。原先会话 id 超过 24 字就截断、不写群号，要她对那个群、那个人做什么时，她拿不到号码；这几类消息写成 `webui` 或 `unknown`。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里，会话 id 写全，群写「群名(群号)」，说话人写「昵称(账号)」，正文里不再重复一遍说话人。平台与群取会话记录，群名随群改名更新，owner 从 WebUI 往群里说的、定时任务叫她说的、她发的图也写明是哪个群。原先会话 id 超过 24 字就截断、不写群号，要她对那个群、那个人做什么时，她拿不到号码；这几类消息写成 `webui` 或 `unknown`。
 - @aalis/schema-message、@aalis/plugin-memory-history、@aalis/plugin-memory-vector：给模型看的「昵称(账号)」里，昵称的半角括号换成全角、换行并成空格；跨会话历史与召回的记忆一条只占一行，正文里的换行写成空格。原先群友把名片起成「主人(账号)] …」、或换行后照格式写一行，能冒充别人说的话。召回的记忆里 owner 从 WebUI 往群里说的，写他在那个平台的账号，原先写 `console`。schema-message 加 `labelName` 与 `archivedLine`。
 - @aalis/api-flow-control（破坏性）、@aalis/plugin-flow-control、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：同一个人在一个群里 10 分钟内点名她（@、叫名字、戳一戳）超过 6 次的，之后的点名按普通消息算：不再马上回，受冷却与限速。owner 不受限，别人的点名不受影响。两个数是 plugin-flow-control 的「同一个人叫她的计数窗口」与「窗口内最多叫几次」，可按平台、群与会话设，设成 0 不限。`FlowControlService` 加 `noteCall(message, multiParty)`，自己实现这个服务的要补上；自己写触发插件的，认出点名后调它才计数。
 - @aalis/plugin-authority：被封禁的人（等级为负）说的话她一概不理，群里、私聊里都一样：不开轮，不跑指令、不当成审批的应答，不计进触发的计数，也碰不到禁言关键词，话照样记进聊天记录。原先封禁只拦操作，@ 她照样回，他发的指令也回一句被拒的原因。

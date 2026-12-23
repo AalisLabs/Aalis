@@ -18,16 +18,17 @@ import { textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 import {
   afterCut,
+  archivedLine,
   CONTROL_KINDS,
   DIRECTIVE_KINDS,
   extractMentions,
   isPersonSpeech,
   isVisibleReply,
+  labelName,
   placeOf,
   prefixSender,
   recordedStamps,
   settledBefore,
-  stripSenderPrefix,
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -216,7 +217,6 @@ function renderMessage(m: Message, max: number, typeLabel: (platform: string, ty
   const ts = m.timestamp ?? 0;
   const date = new Date(ts).toLocaleString('zh-CN');
 
-  const userId = (meta[WellKnownMetadataKeys.UserId] as string | undefined) ?? m.name ?? '';
   const nickname = meta[WellKnownMetadataKeys.Nickname] as string | undefined;
   const groupName = meta[WellKnownMetadataKeys.GroupName] as string | undefined;
   const platformName = (meta[WellKnownMetadataKeys.Platform] as string | undefined) ?? '';
@@ -225,31 +225,28 @@ function renderMessage(m: Message, max: number, typeLabel: (platform: string, ty
   // 位置描述：优先群名、其次会话类型的显示名
   let where = '';
   if (groupName) {
-    where = `群「${groupName}」/`;
+    where = `群「${labelName(groupName)}」/`;
   } else if (sessionType) {
     where = `${typeLabel(platformName, sessionType)}/`;
   }
   // 平台前缀
   const platformPrefix = platformName ? `${platformName}/` : '';
 
+  // 正文前面的发送者前缀去掉：标签里已经写了是谁
+  const { speaker, line } = archivedLine(meta, visibleText(m));
   let who: string;
-  let cleanContent = visibleText(m);
   if (m.role === 'assistant') {
-    who = `Assistant：你自己${nickname ? `(${nickname})` : ''}`;
+    who = `Assistant：你自己${nickname ? `(${labelName(nickname)})` : ''}`;
   } else if (m.role === 'notice') {
     who = 'Notice';
   } else if (m.role === 'tool') {
     who = 'Tool：工具结果';
   } else {
-    who = nickname ? `${nickname}${userId ? `(${userId})` : ''}` : userId;
-    // 去掉存档给入站 user 消息烘进的发送者前缀（tag 已表达身份，避免双重前缀）：按存档记下的标签去，
-    // 正文自己以 [..]: 开头的不动
-    const label = meta[WellKnownMetadataKeys.SenderLabel];
-    cleanContent = stripSenderPrefix(cleanContent, typeof label === 'string' ? label : undefined);
+    who = speaker ?? '';
   }
   const tag = `[${platformPrefix}${where}${who}${who ? ' ' : ''}@ ${date}]`;
 
-  return `${tag} ${truncate(cleanContent, max)}`;
+  return `${tag} ${truncate(line, max)}`;
 }
 
 function indexedContent(m: Message) {

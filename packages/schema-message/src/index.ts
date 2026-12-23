@@ -30,6 +30,7 @@ import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 
 import type { TextRef } from '@aalis/schema-i18n';
 import { toWellFormedText } from '@aalis/util-text-normalize';
 import { ATTACHMENT_REF_KINDS, formatAttachmentRef } from './attachment-ref.js';
+import { getSenderLabel, stripSenderPrefix } from './identity.js';
 
 // ----- LLM 协议层消息类型 -----
 
@@ -882,7 +883,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  * - `Forwards`：提问随附的转发（{@link ArchivedForward} 的数组：入站消息 forwards 的 id 与事实，不存展开），存档在有时写；
  *   会话服务据此把转发画成单独的块。
  * - `SenderLabel`：归档文本发送者前缀里的标签（字符串，{@link getSenderLabel} 的写法），存档只在加了前缀时写。把归档文本重排给
- *   模型或界面看的一方（向量记忆的召回片段、撤回通知的摘录、引用反查）按它用 {@link stripSenderPrefix} 去掉这一层，没有这个键
+ *   模型或界面看的一方（向量记忆的召回片段、跨会话历史、撤回通知的摘录、引用反查）按它用 {@link stripSenderPrefix} 或 {@link archivedLine} 去掉这一层，没有这个键
  *   的不去。
  * - `Mentions`：提问里发言人自己写的话 @ 了哪些账号（字符串数组，{@link extractMentions} 从入站消息的 `content` 抽，引用、
  *   附件描述与转发里的不算），存档在有时写；向量记忆据此给被 @ 的人加权，关系图的提取据此认被 @ 的人。
@@ -1140,6 +1141,28 @@ function normalizeForLLM<T extends Pick<Message, 'role' | 'content' | 'kind'>>(m
   return { ...m, role: llmRole, content: newContent } as T;
 }
 
+/**
+ * 把归档的一条排成一行给模型看：speaker 是说话人的标签（存档写进正文前缀的那个，没有时按元数据的昵称与账号写），line 是 text 去掉
+ * 那层前缀、换行写成空格：几条各占一行排在一起时，换行之后的半截会被当成另一条
+ */
+export function archivedLine(
+  metadata: Message['metadata'],
+  text: string,
+): { speaker: string | undefined; line: string } {
+  const read = (key: string) => {
+    const value = metadata?.[key];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const label = read(WellKnownMetadataKeys.SenderLabel);
+  return {
+    speaker: label ?? getSenderLabel(read(WellKnownMetadataKeys.Nickname), read(WellKnownMetadataKeys.UserId)),
+    line: stripSenderPrefix(text, label)
+      .split(/[\n\r\u2028\u2029]+/)
+      .map(part => part.trim())
+      .join(' '),
+  };
+}
+
 export {
   ATTACHMENT_REF_KINDS,
   type AttachmentRef,
@@ -1155,6 +1178,7 @@ export {
   getMessageName,
   getSenderLabel,
   identityKey,
+  labelName,
   parseIdentityKey,
   prefixSender,
   sameIdentity,

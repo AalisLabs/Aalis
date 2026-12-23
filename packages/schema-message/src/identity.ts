@@ -27,16 +27,29 @@ export function sameIdentity(
   return a.platform === b.platform && a.userId === b.userId;
 }
 
+const FULLWIDTH: Record<string, string> = { '(': '（', ')': '）', '[': '［', ']': '］' };
+
+/**
+ * 别人起的名字（昵称、群名）写进给模型看的标签里：半角的圆括号与方括号换成全角、换行与连着的空白并成一个空格。标签外面用的是这两样，
+ * 起什么名字都做不出别人的标签或另一行
+ */
+export function labelName(name: string): string {
+  return name
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[()[\]]/g, mark => FULLWIDTH[mark]);
+}
+
 /**
  * 获取消息发送者的显示标签。
- * 同时展示 nickname 和 userId 帮助 LLM 关联身份。
+ * 同时展示 nickname 和 userId 帮助 LLM 关联身份；昵称按 {@link labelName} 写，半角括号里的总是账号。
  * - 两者都有时返回 `昵称(ID)`
  * - 只有 nickname 返回 nickname
  * - 只有 userId 返回 userId
  * - 都无返回 undefined
  */
 export function getSenderLabel(nickname?: string, userId?: string): string | undefined {
-  const nick = nickname?.trim();
+  const nick = nickname && labelName(nickname);
   if (nick && userId) return `${nick}(${userId})`;
   return nick || userId || undefined;
 }
