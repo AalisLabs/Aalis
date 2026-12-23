@@ -1,4 +1,4 @@
-import { isSecretRef, type SecretRef, type WireConfigSchema } from '@aalis/schema-config';
+import { isLiveEntry, isSecretRef, type SecretRef, type WireConfigSchema } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -209,9 +209,9 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting, affe
     }
   }
   const { count: changes, keys: changedKeys, groups } = changesOf(schema, base, draft);
-  /** 改了这个顶层键，保存时会不会重载插件：可按会话设置的不会；启动失败时改什么都会；停用着的不会 */
+  /** 改了这个顶层键，保存时会不会重载插件：可按会话设置的与写着 live 的不会；启动失败、还在启动时改什么都会；停用着的不会 */
   const reloads = (key: string) =>
-    row.state !== 'disabled' && (row.error !== undefined || !isSessionEntry(schema[key]));
+    row.state !== 'disabled' && (row.error !== undefined || row.state === 'activating' || !isLiveEntry(schema[key]));
   const reloading = [...changedKeys].some(reloads);
   /** 可选项依赖同一 schema 里另一项的（session.dependsOn）：那一项由服务偏好承担时取这个实例此刻选中的那一家，其余取草稿 */
   const dependencyOf = (field: SchemaField): string | undefined => {

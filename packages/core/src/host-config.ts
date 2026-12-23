@@ -117,9 +117,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     const entry = app.plugins.getPlugin(instanceId);
     // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
     if (entry && awaitsUnload(store, instanceId)) return { status: 'refused' };
-    // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后站不住的插件），只写文档与
-    // 落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，照旧走 reload
-    const reloaded = !entry || entry.state === 'error' || !sameConfigValue(resolved, entry.config);
     // 先写文档与密钥（补进默认值之后过深的在这里抛出，什么都还没动），再交给内核，内核不受理就撤销，与 App 换运行态配置的
     // 次序相同。内核受理重载时当场叫停在跑的那一次激活，它的取消监听就在这个调用栈里跑，可以再提交这个实例、改它共用的密钥、
     // 删掉它的段：文档那时已是这一份，它们都以此为底，后写的留下，这里回来之后不再写。登记同样如此：登记之后的热重载看到的
@@ -127,6 +124,13 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     const before = sectionOf(instanceId);
     const undo = store.submitPluginConfig(instanceId, doc, writes);
     const changed = !sameConfigValue(before, sectionOf(instanceId));
+    // 解析出的配置与运行态相同（只改了当场生效的条目时也是）：不重建（reload 会连带重启去掉它之后站不住的插件），只写文档与
+    // 落盘，pending 与正在关的实例同样不碰。还没起来的除外，同 reloadFromDocument；启动失败的靠原样保存也重试
+    const reloaded =
+      !entry ||
+      !sameConfigValue(resolved, entry.config) ||
+      entry.failure !== undefined ||
+      (changed && entry.state === 'activating');
     // 受理了就落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置。没登记的后缀实例按同模块的定义登记，
     // 文档里的停用标记照旧生效
     const accepted =

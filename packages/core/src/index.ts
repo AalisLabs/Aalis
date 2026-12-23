@@ -33,6 +33,7 @@ export type { HostLogSource } from './host-logs.js';
 export * from './host-logs-contract.js';
 export * from './host-restart-contract.js';
 export * from './host-shutdown-contract.js';
+export { liveConfig } from './live-config.js';
 export { liveSeats } from './live-seats.js';
 export { moduleDefinitionOf, type PluginDescriptor, type PluginLoader } from './plugin-discovery.js';
 export * from './plugin-source-contract.js';

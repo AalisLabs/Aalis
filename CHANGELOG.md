@@ -10,6 +10,8 @@
 
 ## 未发布
 
+- @aalis/schema-config、@aalis/core：配置的顶层条目（字段、分组、数组）可以写 `live: true`，改了当场生效、不重载插件，插件用 @aalis/core 的 `liveConfig(schema, caps)` 现读。`parseConfig` 与 `ConfigOf` 不含这类条目；宿主提供配置文档时，运行态配置（`caps.config`、`getPlugin(id).config`）里也没有。写了 `session` 的字段本来就不重载，不用再写。schema-config 另新增 `isLiveEntry`、`withoutLiveEntries`、`liveConfigReader` 与类型 `LiveConfigOf`。写法见 [改了当场生效的配置](docs/core/config.md#改了当场生效的配置)。
+- @aalis/core：插件正在启动，或启动失败、回滚还没做完时，手改配置文件或经 `applyPluginConfig` 改了它的配置都按新值重来，改的只是可按会话覆盖的字段、或密钥换指到值相同的另一个键也一样。原先运行态比不出变化时不重来：手改的一律如此，`applyPluginConfig` 只在回滚做完、显示 `error` 之后才重试。
 - @aalis/schema-config（破坏性）、@aalis/core：宿主核心配置键的表单描述 `CORE_CONFIG_SCHEMA` 与要重启才生效的键 `CORE_RESTART_KEYS` 改由 @aalis/core 导出，@aalis/schema-config 不再导出；内容不变，改从 `@aalis/core` 引。两个键的四句说明随之归到字典 ns `@aalis/core`，给它们写了译文的语言包把 ns 从 `@aalis/schema-config` 改过去。
 - @aalis/runtime：macOS 与 Linux 上，停机、重启或出了致命错误时还有文件读写不返回的（断开的网络盘、没有写端的命名管道），再等 1 秒就带着原来的退出码退出；读写线程全被这样的读写占满、日志也写不出去时，另等 5 秒，最后几条日志不在文件里。数据目录本身就在断开的盘上的，等盘接回来才退。原先进程一直不退，以服务运行时重启之后没有新的起来。
 - @aalis/runtime：手改 `aalis.config.yaml` 与 `secrets.yaml` 不再漏掉：改成每 0.3 秒看一次文件有没有变，不靠系统的文件事件。原先 macOS 上正好有插件重载、别的监听挂上或撤掉的那一刻改的，与放在网络盘、容器挂载目录里收不到事件的，要再改一次或重启才生效，之前界面上的保存一直被拒。

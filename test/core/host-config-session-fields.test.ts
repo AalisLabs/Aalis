@@ -29,7 +29,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 宿主配置与可按会话覆盖的字段（config-store、host-config、config-sync）
 //
 // 顶层带 session 的字段不进运行态：resolvePluginConfig 剥掉它们，登记、热重载与 applyPluginConfig 拿到的都是剥掉之后的配置，
-// 只改这类字段时实例不重载。宿主文档在内存里确实变了时通知 host-config 的 watch：下一个微任务里调，期间的多次合并成一次。
+// 只改这类字段时起来了的实例不重载。宿主文档在内存里确实变了时通知 host-config 的 watch：下一个微任务里调，期间的多次合并成一次。
 // ════════════════════════════════════════════════════════════
 
 const field = (extra: Record<string, unknown>) => ({ label: 'F', ...extra }) as SchemaField;
@@ -90,15 +90,9 @@ describe('运行态不含带标记的字段', () => {
   });
 });
 
-describe('applyPluginConfig：只改带标记字段时不重载', () => {
-  it.each([
-    'active',
-    'pending',
-    'activating',
-  ] as const)('%s 态：回 reloaded: false、不调 reload，文档照写', async state => {
+describe('applyPluginConfig：只改带标记字段', () => {
+  it.each(['active', 'pending'] as const)('%s 态：回 reloaded: false、不调 reload，文档照写', async state => {
     const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
-    const hold = deferred();
-    const entered = deferred();
     const definition =
       state === 'pending'
         ? definePlugin({
@@ -107,14 +101,8 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
             uses: { missing: defineService<object>('hcs-missing') },
             apply() {},
           })
-        : probe('p', async () => {
-            if (state !== 'activating') return;
-            entered.resolve();
-            await hold.promise;
-          }).definition;
-    const registering = registerFromDoc(w.app, w.store, definition);
-    if (state === 'activating') await entered.promise;
-    else await registering;
+        : probe('p').definition;
+    await registerFromDoc(w.app, w.store, definition);
     expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe(state);
     const update = vi.spyOn(w.app.plugins, 'reload');
 
@@ -123,8 +111,28 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     expect(update).not.toHaveBeenCalled();
     expect(w.store.getPluginConfig('p')).toEqual({ known: 1, mood: 'stormy' });
     expect(w.app.plugins.getPlugin('p')?.config).toEqual({ known: 1 });
+  });
+
+  it('正在启动：原样再存不打断它，改了就叫停、重来一次（在跑的那一次可能是按旧值走的）', async () => {
+    const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
+    const [entered, hold] = [deferred(), deferred()];
+    const p = probe('p', () => {
+      entered.resolve();
+      return hold.promise;
+    });
+    const registering = registerFromDoc(w.app, w.store, p.definition);
+    await entered.promise;
+    expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe('activating');
+
+    const same = await w.host.applyPluginConfig('p', { known: 1, mood: 'sunny' });
+    expect(same).toMatchObject({ reloaded: false, changed: false });
+    const edited = await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' });
+    expect(edited).toMatchObject({ reloaded: true, changed: true });
     hold.resolve();
     await registering;
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')?.state).toBe('active');
+    expect(p.seen).toHaveLength(2);
   });
 
   it('error 态照旧走 reload 重试激活', async () => {

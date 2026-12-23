@@ -52,6 +52,11 @@ function closingWithoutSection(
   );
 }
 
+/** 这个实例的配置段与 `previous`（热重载前内存里的文档）里的相同 */
+function sameSection(store: ConfigStore, previous: Readonly<ConfigDocument>, instanceId: string): boolean {
+  return sameConfigValue(previous.plugins[instanceId], store.getAll().plugins[instanceId]);
+}
+
 export interface ConfigSyncOptions {
   /**
    * 是否按 configSchema 裁剪未知字段（默认 `true`），配置同步与 host-config 的 applyPluginConfig 同一政策。
@@ -78,16 +83,13 @@ export function syncPluginDefaults(
   opts?: ConfigSyncOptions,
 ): string[] {
   const round = newRound();
-  const sectionIn = (doc: Readonly<ConfigDocument>, id: string) =>
-    Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
   for (const { instanceId: id } of app.plugins.getStatus()) {
     const definition = app.plugins.getPlugin(id)?.definition;
     if (!definition || awaitsUnload(store, id) || closingWithoutSection(app, store, previous, id)) continue;
     const synced = syncPluginConfig(store, definition, id, opts);
     keep(app, store, round, id, synced);
     const same =
-      sameConfigValue(sectionIn(previous, id), sectionIn(store.getAll(), id)) &&
-      (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
+      sameSection(store, previous, id) && (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
     if (!same) warnConfigProblems(app, store, definition, id);
   }
   saveRound(app, store, round);
@@ -160,9 +162,9 @@ export async function handleConfigChanged(
 
       // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；停用插件只换配置、状态不变，这里都不必再补发。
       // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
-      /** 配置与运行态不同的：换配置、记日志；相同的不动 */
-      const swap = (id: string): unknown =>
-        closingWithoutSection(app, store, previous, id) || reloadFromDocument(app, store, id, '配置已变更');
+      /** 配置与运行态不同的，或 `edited` 而还没起来的（见 {@link reloadFromDocument}）：换配置、记日志；别的不动 */
+      const swap = (id: string, edited = false): unknown =>
+        closingWithoutSection(app, store, previous, id) || reloadFromDocument(app, store, id, '配置已变更', edited);
       // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
       // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
       // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停。
@@ -172,7 +174,8 @@ export async function handleConfigChanged(
       const was = new Set(previous.disabledPlugins);
       const actions = app.plugins.getStatus().map(({ instanceId: id }) => (): unknown => {
         const off = store.isPluginDisabled(id);
-        if (off === was.has(id)) return swap(id);
+        // 只有这里带上「配置段改过」：下面两支里它是停着的，停下之后那一步等到时它若又被启用，起的已是改过的配置
+        if (off === was.has(id)) return swap(id, !sameSection(store, previous, id));
         return off
           ? Promise.resolve(app.plugins.disable(id)).then(() => swap(id))
           : Promise.resolve(swap(id)).then(() => store.isPluginDisabled(id) || app.plugins.enable(id));
@@ -227,19 +230,23 @@ export function installConfigHotReload(
 /**
  * 按文档重新解析一个已登记实例的配置，与运行态不同就交给 reload 换上（停用态只换配置、保持停用），返回 reload 的结果；
  * 相同、或它是等着卸载的后缀实例时不重载，返回 undefined。悬空引用记 error，换了的按那时的状态记一行（`change` 是起因，
- * 如「配置已变更」）。热重载与改了共用密钥之后的重载共用；不在这里 await，没有改动时调用方一路同步走完
+ * 如「配置已变更」）。热重载与改了共用密钥之后的重载共用；不在这里 await，没有改动时调用方一路同步走完。
+ * `edited` 是它的配置段这一次改过：还没起来的（正在启动，或启动失败、回滚没做完的也算）因此重来，改的全是不进运行态的
+ * 条目、与运行态相同时也一样：那一次可能是按旧值走的，之后没有别的事会让它按新值再起
  */
 export function reloadFromDocument(
   app: App,
   store: ConfigStore,
   instanceId: string,
   change: string,
+  edited = false,
 ): false | Promise<true> | undefined {
   const entry = app.plugins.getPlugin(instanceId);
   if (!entry || awaitsUnload(store, instanceId)) return undefined;
   // 拿解析后的配置与运行态比：文档里是引用、运行态是原值，直接比永远不等
   const { config, dangling } = store.resolvePluginConfig(instanceId, entry.definition.configSchema);
-  const changed = !sameConfigValue(config, entry.config);
+  const changed =
+    !sameConfigValue(config, entry.config) || (edited && (entry.state === 'activating' || entry.failure !== undefined));
   const reloading = changed ? app.plugins.reload(instanceId, { config }) : undefined;
   if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling, store.secretsLabel).source);
   // 内核没受理的（实例正在卸载、新配置无效）不说正在重新加载

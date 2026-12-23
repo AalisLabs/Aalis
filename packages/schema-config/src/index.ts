@@ -238,10 +238,13 @@ export function mapSecretFields(
   return visit(isRecord(schema) ? schema : {}, config, [], false);
 }
 
+/** 分组与数组元素里的字段：live 只能写在顶层条目上，写在这里编译报错 */
+type NestedField = SchemaField & { live?: never };
+
 export interface SchemaGroup {
   label?: string | TextRef;
   description?: string | TextRef;
-  fields: Record<string, SchemaField>;
+  fields: Record<string, NestedField>;
 }
 
 /** 数组 Schema：对象数组，每个元素用 items 描述其字段结构 */
@@ -250,7 +253,7 @@ export interface SchemaArray {
   label: string | TextRef;
   description?: string | TextRef;
   /** 数组每个元素的字段定义 */
-  items: Record<string, SchemaField>;
+  items: Record<string, NestedField>;
   /** 与 {@link SchemaField} 的 default 同一要求：须是纯数据 */
   default?: unknown[];
   /** 遇到非对象元素或元素内不可恢复的字段时拒绝整个数组；默认只丢弃该元素。 */
@@ -258,7 +261,17 @@ export interface SchemaArray {
 }
 
 /** 配置 Schema：顶层 key 可以是字段、分组或数组 */
-export type ConfigSchema = Record<string, SchemaField | SchemaGroup | SchemaArray>;
+export type ConfigSchema = Record<
+  string,
+  (SchemaField | SchemaGroup | SchemaArray) & {
+    /**
+     * 改了当场生效，不重载插件：宿主不把它交给插件的运行态配置，插件经 {@link liveConfigReader} 用时现读。分组与数组整块算。
+     * 可按会话覆盖的字段（{@link SchemaField.session}）本来就不重载，两个都写时按可按会话覆盖的算。
+     * 条目里不能有让读取抛错的写法：`secret`、`onInvalid: 'error'`，以及数组元素之外没有默认值的 `required`
+     */
+    live?: true;
+  }
+>;
 
 /** 经 JSON 下发的字段：去掉函数成员，session 原样保留 */
 export type WireSchemaField = Omit<SchemaField, 'validate' | 'fromText' | 'toText'>;
@@ -282,6 +295,21 @@ export function isSessionField(entry: unknown): entry is SchemaField & { session
 /** 顶层条目是不是全局层由服务偏好承担的会话字段（{@link SessionFieldSpec.preference}）：它的值不写在插件的配置段里 */
 export function isPreferenceField(entry: unknown): boolean {
   return isSessionField(entry) && entry.session.preference !== undefined;
+}
+
+/** 顶层条目改了是不是当场生效、不重载插件：写了 live，或是可按会话覆盖的字段 */
+export function isLiveEntry(entry: unknown): boolean {
+  return isSessionField(entry) || (isRecord(entry) && entry.live === true);
+}
+
+/** 去掉 schema 里改了当场生效的条目（{@link isLiveEntry}）的键，交回浅拷贝：运行态配置与 parseConfig 都不含它们 */
+export function withoutLiveEntries(
+  schema: ConfigSchema | undefined,
+  config: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const out = { ...config };
+  for (const [key, entry] of Object.entries(schema ?? {})) if (isLiveEntry(entry)) delete out[key];
+  return out;
 }
 
 /**
@@ -314,6 +342,12 @@ type SessionKeys<S> = {
       : never;
 }[keyof S];
 
+/** 写了 live 的顶层条目的键；同时带 session 的归 {@link SessionKeys} */
+type LiveKeys<S> = Exclude<
+  { [K in keyof S]: Declares<S[K], 'live'> extends true ? K : never }[keyof S],
+  SessionKeys<S>
+>;
+
 /** allowCustom 不是字面量 false 时按可能允许算：宽类型总是安全的 */
 type AllowsCustom<E> = E extends { allowCustom: infer A } ? (true extends A ? true : false) : false;
 
@@ -343,7 +377,7 @@ type EntryValue<E> = E extends { fields: infer F extends ConfigSchema }
     ? EntriesOf<I>[]
     : FieldValue<E>;
 
-/** 各条目解析出的值：分组与数组元素也用它，带 session 的字段只在顶层由 ConfigOf 排除 */
+/** 各条目解析出的值：分组与数组元素也用它，带 session 与写了 live 的只在顶层由 ConfigOf 排除 */
 type EntriesOf<S> = Flatten<
   { -readonly [K in keyof S as IsPresent<S[K]> extends true ? K : never]: EntryValue<S[K]> } & {
     -readonly [K in keyof S as IsPresent<S[K]> extends true ? never : K]?: EntryValue<S[K]>;
@@ -356,9 +390,12 @@ type EntriesOf<S> = Flatten<
  * - 字段取 {@link SchemaFieldTypes} 里登记的取值类型；select / multiselect 见该注册表的说明
  * - 有 default 或 `required: true` 的字段必定存在，其余为可选（parseConfig 省略未配置的键）
  * - 分组推为嵌套对象，总是存在；数组推为元素类型的数组，元素按同一规则推导
- * - 带 session 的顶层字段不在其中（parseConfig 不交出），见 {@link SessionFieldsOf}
+ * - 带 session 的顶层字段与写了 live 的顶层条目不在其中（parseConfig 不交出），见 {@link SessionFieldsOf} 与 {@link LiveConfigOf}
  */
-export type ConfigOf<S extends ConfigSchema> = EntriesOf<Omit<S, SessionKeys<S>>>;
+export type ConfigOf<S extends ConfigSchema> = EntriesOf<Omit<S, SessionKeys<S> | LiveKeys<S>>>;
+
+/** 从 schema 推导写了 live 的顶层条目用时读到的值（{@link liveConfigReader}），推导规则同 {@link ConfigOf}；带 session 的不在其中 */
+export type LiveConfigOf<S extends ConfigSchema> = EntriesOf<Pick<S, LiveKeys<S>>>;
 
 /** 带 session 的字段经会话设置读到的值：严格字段的坏值原样交出、不往下回落，所以是 unknown */
 type SessionValue<E> = E extends { onInvalid: 'error' } ? unknown : FieldValue<E>;
@@ -503,11 +540,11 @@ export function isBuiltinFieldType(type: string): boolean {
  *
  * 定位与边界：
  * - **只读**：不转换、不回填、不裁剪——回填是 defaultsFrom，裁剪是 removeExtraFields，取值是 parseConfig。
- *   逐字段判定与 parseConfig 共用同一份：这里报 invalid 的值，parseConfig 会回落、忽略或拒绝（带 session 的顶层字段除外，
- *   parseConfig 不交出它）。
+ *   逐字段判定与 parseConfig 共用同一份：这里报 invalid 的值，parseConfig 会回落、忽略或拒绝（改了当场生效的顶层条目除外，
+ *   parseConfig 不交出它，见 {@link isLiveEntry}）。
  *   校验器出错的最大代价必须始终是"少一条警告"，因此它对畸形 schema 不抛错。
  * - **只解释本包的词汇**：type/required、约束键、影响取值的 dynamicOptions/allowCustom、secret 与字段自己的 validate；
- *   宿主经 declaration merging 注入的呈现属性一概不解读。带 session 的字段照常校验（它的全局层就在配置文档里）。
+ *   宿主经 declaration merging 注入的呈现属性一概不解读。带 session 与写了 live 的照常校验（它们的值就在配置文档里）。
  * - **校验的是文档**：`secret` 字段上的 {@link SecretRef} 算合法（值在宿主的密钥存储里），不查引用的键在不在。
  * - **标量宽容**：期望字符串的位置（string/textarea、list 元素、map 值、选项比较）接受有限数字；
  *   期望数字的位置接受去掉首尾空白后能完整解析为有限数的字符串。boolean 不做转换。
@@ -543,7 +580,8 @@ export function validateConfig(schema: ConfigSchema | undefined, config: Record<
  *   默认有 default 回落并告警；无 default 且 required 不可恢复；否则省略并告警。
  *   `onInvalid: 'error'` 的字段遇到显式无效值或坏集合成员时，即使有 default 也不可恢复。
  * - **外来类型**：除 `''` 外照 cloneConfigValue 的规则拷一份交出，只过字段的 validate。
- * - **带 session 的顶层字段**：不交出、不补 default，配置里有这个键也不告警（插件经会话设置的读取器读）。
+ * - **带 session 的顶层字段与写了 live 的顶层条目**：不交出、不补 default，配置里有这个键也不告警（前者插件经会话设置的读取器读，
+ *   后者经 {@link liveConfigReader} 读）。
  * - **密钥字段**：宿主交给插件之前已把引用解析成原值；`secret` 字段上仍是 {@link SecretRef}，说明引用的键在
  *   宿主的密钥存储里没有值，一律不可恢复（不回落 default，数组元素里的也不只丢这一条），消息点名键名。owner 写了引用，
  *   引用落空就是配置错误，回落默认值会悄悄连上别的东西（例如默认的本机数据库）。
@@ -562,19 +600,58 @@ export function parseConfig<S extends ConfigSchema>(
   logger?: { warn(message: string): void },
 ): ConfigOf<S> {
   const warn = (message: string) => logger?.warn(message);
+  const entries = withoutLiveEntries(schema, schema);
   let source: Record<string, unknown> = {};
-  if (isRecord(raw)) source = raw;
+  if (isRecord(raw)) source = withoutLiveEntries(schema, raw);
   else if (raw !== undefined && raw !== null) {
-    if (hasStrictField(schema, true)) throw configError(t('notObject'));
+    if (hasStrictField(entries)) throw configError(t('notObject'));
     warn(`配置整体期望对象，得到 ${describeType(raw)}，已忽略`);
   }
   try {
-    return parseEntries(schema, source, '', warn) as ConfigOf<S>;
+    return parseEntries(entries, source, '', warn) as ConfigOf<S>;
   } catch (err) {
     if (!(err instanceof UnrecoverableField)) throw err;
     throw err.missing
       ? missingConfigError(err.path)
       : configError(t('invalid', { path: err.path, reason: err.reason }));
+  }
+}
+
+/**
+ * 造一个读取函数：每次调用从传入的配置里解析写了 live 的顶层条目，返回 {@link LiveConfigOf} 类型的新对象。带 session 的字段
+ * 不交出，别的键不看也不告警；缺失与无效的处置同 {@link parseConfig}。
+ *
+ * 读取不抛错：条目里有会让它抛错的写法时，造读取函数这一步就抛 TypeError 点名是哪一项（见 {@link ConfigSchema} 的 live）。
+ * 插件一般经 `@aalis/core` 的 `liveConfig` 用它，那里定好了从哪里读
+ */
+export function liveConfigReader<S extends ConfigSchema>(
+  schema: S,
+): (raw: Readonly<Record<string, unknown>>, logger?: { warn(message: string): void }) => LiveConfigOf<S> {
+  // 每次读时现取：schema 可以在运行时改写（见 defineConfig），换掉的条目要与宿主的校验判得一样
+  const liveEntries = () =>
+    Object.fromEntries(Object.entries(schema).filter(([, entry]) => isLiveEntry(entry) && !isSessionField(entry)));
+  assertNeverThrows(liveEntries(), '', false);
+  return (raw, logger) => {
+    const live = liveEntries();
+    // 只挑 live 条目的键：别的键不在这份 schema 里，整份交进去会逐个告警
+    const source = Object.fromEntries(Object.entries(raw).filter(([key]) => Object.hasOwn(live, key)));
+    return parseEntries(live, source, '', message => logger?.warn(message)) as LiveConfigOf<S>;
+  };
+}
+
+/** live 条目里让解析抛错的写法；数组元素缺了必填只丢那一条，不算 */
+function assertNeverThrows(schema: ConfigSchema, prefix: string, inItems: boolean): void {
+  for (const [key, entry] of Object.entries(schema)) {
+    const path = prefix + key;
+    if ('fields' in entry) {
+      assertNeverThrows(entry.fields, `${path}.`, inItems);
+      continue;
+    }
+    if (entry.type === 'array') assertNeverThrows(entry.items, `${path}.`, true);
+    const { secret, required, onInvalid, default: fallback } = entry as SchemaField;
+    if (secret === true || onInvalid === 'error' || (required === true && fallback === undefined && !inItems)) {
+      throw new TypeError(`live 条目 ${path}：不能写 secret、onInvalid: 'error' 或没有默认值的 required`);
+    }
   }
 }
 
@@ -976,14 +1053,11 @@ class UnrecoverableField extends Error {
   }
 }
 
-/**
- * 只在祖先值显式无效时检查；缺省的容器仍按字段原有的缺省规则解析。`top` 表示查的是整份配置：顶层带 session 的字段
- * parseConfig 不解析，不算
- */
-function hasStrictField(schema: unknown, top = false): boolean {
+/** 只在祖先值显式无效时检查；缺省的容器仍按字段原有的缺省规则解析 */
+function hasStrictField(schema: unknown): boolean {
   if (!isRecord(schema)) return false;
   return Object.values(schema).some(entry => {
-    if (!isRecord(entry) || (top && isSessionField(entry))) return false;
+    if (!isRecord(entry)) return false;
     if (entry.onInvalid === 'error') return true;
     if ('fields' in entry) return hasStrictField(entry.fields);
     if (entry.type === 'array') return hasStrictField(entry.items);
@@ -997,8 +1071,6 @@ function parseEntries(schema: unknown, source: Record<string, unknown>, prefix: 
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(entries)) {
     if (!isRecord(entry) || isUnsafeConfigKey(key)) continue;
-    // 顶层（prefix 为空）带 session 的字段不交出：插件经会话设置的读取器读它。键仍在 schema 里，配置里有它也不告警
-    if (prefix === '' && isSessionField(entry)) continue;
     const path = prefix + key;
     // 只认自有属性：`toString` 这类键不能从原型上读到值
     const value = Object.hasOwn(source, key) ? source[key] : undefined;

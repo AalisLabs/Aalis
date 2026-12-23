@@ -96,7 +96,8 @@ export interface HostConfig {
    */
   getPluginConfig<T extends Record<string, unknown> = Record<string, unknown>>(instanceId: string): T;
   /**
-   * 只写文档、不改运行态。只收文档形态：config 须为纯对象（null、数组、标量抛错）；宿主有密钥存储、且查得到实例的 schema 时，
+   * 只写文档、不改运行态；改了当场生效的条目（configSchema 顶层写了 `session` 或 `live` 的）插件用时从文档现读，写进来当场就
+   * 生效。只收文档形态：config 须为纯对象（null、数组、标量抛错）；宿主有密钥存储、且查得到实例的 schema 时，
    * 密钥字段上的非空明文（例如把 `caps.config` 原样写回）抛错，不让原值进文档。存的是 config 的复制品。改配置要连运行态一起
    * 生效用 {@link HostConfig.applyPluginConfig}
    */
@@ -112,11 +113,11 @@ export interface HostConfig {
    *   写进这个键，其余各新建键），没有引用时新建键，数组元素里的字段一律新建键；
    *   `''`、空 map、空 list 不是密钥值，原样写进文档。
    *
-   * 运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载、新的后缀实例登记被拒、填进密钥的原值之后嵌套过深）时
+   * 运行态不受理（停机中、等着卸载的后缀实例、要换配置或重试而实例正在卸载、新的后缀实例登记被拒、填进密钥的原值之后嵌套过深）时
    * 返回 `refused`，文档与密钥都与提交之前相同。重载与登记受理了就落盘并返回，不等它们做完：返回时实例可能还在关或还在初始化，结果看插件状态。
-   * 受理后返回 `applied`：`reloaded` 为 false 表示解析出的配置与运行态相同、实例不在 error 态，没有重启（带标记的字段不进
-   * 运行态，只改它们时不重启）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径
-   * （分组里的写成 `组.键`），宿主另记一条告警；
+   * 受理后返回 `applied`：`reloaded` 为 false 表示解析出的配置与运行态相同，没有重启（当场生效的条目不进运行态，只改它们时
+   * 不重启）；启动失败的（`failure` 有值）总是重启，正在启动的改了什么都重启。`changed` 是这个实例在文档里的那一段变没变；
+   * `trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；
    * `saveError` 是落盘失败（拒写用 {@link isConfigSaveRefused} 判定），此时改动已在运行态与文档里生效，只是没写进配置文件
    * （密钥先写，新填的值可能已经写进密钥存储）。
    * 文档先于运行态写下：重载叫停的那次激活在取消时读到的已是这一份，它又提交同一个实例的，以这一份为底，以后写的为准。
@@ -125,8 +126,8 @@ export interface HostConfig {
    */
   applyPluginConfig(instanceId: string, submitted: Record<string, unknown>): Promise<ApplyPluginConfigResult>;
   /**
-   * 删掉实例的配置段，只改文档；它去掉了最后一处引用的密钥，落盘之后由宿主从密钥存储里一并删掉。删掉之前配置源的外部修改
-   * 读了进来的留着，由 {@link HostConfig.unreferencedSecrets} 列出
+   * 删掉实例的配置段，只改文档（写了 `live` 的条目当场就读到默认值）；它去掉了最后一处引用的密钥，落盘之后由宿主从密钥存储里
+   * 一并删掉。删掉之前配置源的外部修改读了进来的留着，由 {@link HostConfig.unreferencedSecrets} 列出
    */
   removePluginConfig(instanceId: string): void;
   /** 密钥存储里没有被任何配置段引用的键，只有键名；宿主没有密钥存储时为空 */

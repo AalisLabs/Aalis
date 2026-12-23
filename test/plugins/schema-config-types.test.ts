@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 
 // ════════════════════════════════════════════════════════════
-// defineConfig 的 const 推导、ConfigOf 推出的配置值类型、带 session 字段的 SessionFieldsOf 与线上类型。
+// defineConfig 的 const 推导、ConfigOf 推出的配置值类型、带 session 字段的 SessionFieldsOf、写了 live 的条目的 LiveConfigOf
+// 与线上类型。
 //
 // 负向用例不能放进 test/（test-types 绊线要求零错），故写到临时目录、spawn tsc、断言错误落点。
 // 负向探针由正向夹具追加错误行而成：正向夹具零错即「去掉错误就能编过」，防恒真。
@@ -13,6 +14,7 @@ import type { ModelRef } from '@aalis/api-llm';
 import {
   type ConfigOf,
   type ConfigSchema,
+  type LiveConfigOf,
   type SchemaField,
   type SessionFieldSpec,
   type SessionFieldsOf,
@@ -20,6 +22,7 @@ import {
   type WireSchemaField,
   defineConfig,
   isSessionField,
+  liveConfigReader,
   parseConfig,
 } from '@aalis/schema-config';
 
@@ -112,6 +115,14 @@ const configSchema = defineConfig({
     fromText: (text: string) => ({ provider: text, model: text }),
     toText: (value: unknown) => String(value),
   },
+  // 写了 live 的顶层条目不在 ConfigOf 里（写成 undefined 的不算写，按条件写的算）；同时带 session 的按带 session 算
+  batch: { type: 'number', label: '每批', live: undefined },
+  limit: { type: 'number', label: '上限', default: 500, live: true },
+  pace: { type: 'number', label: '间隔', default: 1, live: LEVELS.length > 1 ? true : undefined },
+  hint: { type: 'string', label: '提示', live: true },
+  quiet: { label: '安静时段', live: true, fields: { on: { type: 'boolean', label: '开', default: false } } },
+  names: { type: 'array', label: '名单', live: true, items: { id: { type: 'string', label: 'ID', required: true } } },
+  tone: { type: 'string', label: '语气', default: '', session: {}, live: true },
 });
 
 type Config = ConfigOf<typeof configSchema>;
@@ -141,6 +152,7 @@ assertType<
       llm?: ModelRef | undefined;
       jobs?: { name?: string | undefined }[] | undefined;
       memo?: string | undefined;
+      batch?: number | undefined;
     }
   >
 >();
@@ -153,6 +165,7 @@ assertType<
     {
       toolGroups: string[];
       scope: unknown;
+      tone: string;
       effort?: 'low' | 'high' | undefined;
       depth?: unknown;
       chat?: ModelRef | undefined;
@@ -160,6 +173,16 @@ assertType<
   >
 >();
 declare const fields: Fields;
+
+// 写了 live 的条目用时读到的值
+const readLive = liveConfigReader(configSchema);
+assertType<
+  Equal<
+    LiveConfigOf<typeof configSchema>,
+    { limit: number; pace: number; quiet: { on: boolean }; hint?: string | undefined; names?: { id: string }[] | undefined }
+  >
+>();
+assertType<Equal<ReturnType<typeof readLive>, LiveConfigOf<typeof configSchema>>>();
 
 // 经 JSON 下发的 schema：插件声明的 schema 可以直接给出去，session 留在线上类型里
 const wire: WireConfigSchema = configSchema;
@@ -189,8 +212,8 @@ export default definePlugin({
 });
 
 // 运行时改写 options（WebUI 读的是这个活对象）：经 ConfigSchema / SchemaField 类型的引用
-const live: ConfigSchema = configSchema;
-const group = live.audio;
+const mutable: ConfigSchema = configSchema;
+const group = mutable.audio;
 if (group && 'fields' in group && group.fields.prefer) {
   group.fields.prefer.options = [{ label: '自动', value: '' }, ...['whisper'].map(p => ({ label: p, value: p }))];
 }
@@ -208,6 +231,10 @@ const BAD_LINES = [
   "configSchema.audio.fields.prefer.options = [{ label: 'y', value: 'other' }]; // BAD-READONLY",
   "defineConfig({ x: { type: 'nope', label: 'X' } }); // BAD-TYPE",
   'parseConfig(configSchema, {}).effort; // BAD-CONFIG-SESSION',
+  'parseConfig(configSchema, {}).limit; // BAD-CONFIG-LIVE',
+  "defineConfig({ g: { label: 'G', fields: { x: { type: 'string', label: 'X', live: true } } } }); // BAD-LIVE-GROUP",
+  "defineConfig({ a: { type: 'array', label: 'A', items: { x: { type: 'string', label: 'X', live: true } } } }); // BAD-LIVE-ITEM",
+  "defineConfig({ x: { type: 'string', label: 'X', live: false } }); // BAD-LIVE-FALSE",
   'const effort: string = fields.effort; // BAD-FIELD-OPTIONAL',
   'const scope: string = fields.scope; // BAD-STRICT',
   'wireField.validate; // BAD-WIRE',
@@ -218,13 +245,13 @@ function lineOf(source: string, marker: string): number {
   return source.split('\n').findIndex(l => l.includes(marker)) + 1;
 }
 
-describe('defineConfig / ConfigOf / SessionFieldsOf 类型', () => {
-  it('正向：字面量保留、ConfigOf 推导（不含带 session 的顶层字段）、SessionFieldsOf 只含它们、可赋给 ConfigSchema、PluginMeta.configSchema 与 WireConfigSchema、经宽类型引用改写 options、isSessionField 收窄', () => {
+describe('defineConfig / ConfigOf / SessionFieldsOf / LiveConfigOf 类型', () => {
+  it('正向：字面量保留、ConfigOf 推导（不含带 session 与写了 live 的顶层条目）、SessionFieldsOf 只含前者、LiveConfigOf 只含后者、可赋给 ConfigSchema、PluginMeta.configSchema 与 WireConfigSchema、经宽类型引用改写 options、isSessionField 收窄', () => {
     const errs = runTscProbe(GOOD);
     expect(errs, `合法声明必须放行，实际：${errs.join('\n') || '（零错误）'}`).toEqual([]);
   });
 
-  it('负向：选项外的字面量、未判空的可选字段、直接改写推出的只读属性、未登记的字段类型、插件配置里读带 session 的键、没有 default 的会话字段当必有、严格会话字段当具体类型、线上字段读函数成员各报一条', () => {
+  it('负向：选项外的字面量、未判空的可选字段、直接改写推出的只读属性、未登记的字段类型、插件配置里读带 session 与写了 live 的键、分组与数组元素里写 live、live 写 false、没有 default 的会话字段当必有、严格会话字段当具体类型、线上字段读函数成员各报一条', () => {
     const errs = runTscProbe(BAD);
     expect(errs, `应恰好 ${BAD_LINES.length} 条错误，实际：\n${errs.join('\n')}`).toHaveLength(BAD_LINES.length);
     const markers = [
@@ -233,6 +260,10 @@ describe('defineConfig / ConfigOf / SessionFieldsOf 类型', () => {
       'BAD-READONLY',
       'BAD-TYPE',
       'BAD-CONFIG-SESSION',
+      'BAD-CONFIG-LIVE',
+      'BAD-LIVE-GROUP',
+      'BAD-LIVE-ITEM',
+      'BAD-LIVE-FALSE',
       'BAD-FIELD-OPTIONAL',
       'BAD-STRICT',
       'BAD-WIRE',

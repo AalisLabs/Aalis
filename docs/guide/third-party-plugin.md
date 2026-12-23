@@ -183,6 +183,8 @@ export default definePlugin({
 
 WebUI 会自动根据 schema 渲染配置表单。
 
+改一项配置，插件默认重载。只在用的时候读的条目（条数上限、超时这类）可以写 `live: true`，改了当场生效、不重载，插件用 `liveConfig` 现读，写法与限制见 [改了当场生效的配置](../core/config.md#改了当场生效的配置)。
+
 ## 4. 生命周期
 
 `provide.use()` 与 `events.use.on` 返回退订；经业务层登记方法的登记随激活撤回，**插件本身无需再退订这些**。需要做副作用清理（关闭 socket、清空 interval）时：

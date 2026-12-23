@@ -60,7 +60,7 @@ interface HostConfig {
   getPluginConfig<T extends Record<string, unknown> = Record<string, unknown>>(instanceId: string): T;
   setPluginConfig(instanceId: string, config: Record<string, unknown>): void;
   applyPluginConfig(instanceId: string, submitted: Record<string, unknown>): Promise<ApplyPluginConfigResult>;
-  removePluginConfig(instanceId: string): void; // 只改文档；去掉了最后一处引用的密钥落盘后由宿主一并删掉，删掉之前有外部修改读进来的留着
+  removePluginConfig(instanceId: string): void; // 只改文档（写了 live 的条目当场就读到默认值）；去掉了最后一处引用的密钥落盘后由宿主一并删掉，删掉之前有外部修改读进来的留着
   unreferencedSecrets(): string[]; // 密钥存储里没有被任何配置段引用的键，只有键名
   removeSecret(key: string): void; // 删一个没有被引用的键，落盘后生效
   danglingSecrets(): Array<{ instanceId: string; refs: Array<{ path: string; key: string }> }>; // 悬空的密钥引用
@@ -84,7 +84,7 @@ type ApplyPluginConfigResult =
 - 读法（`get`、`getAll`、`getPluginConfig`、`getServicePreferences`）返回复制品，写方法存的也是入参的复制品：之后改这些对象都不影响文档，要改经写方法写回。
 - 写方法（`set`、`setPluginConfig`、`applyPluginConfig`）只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。里面有别的值（`Date`、类实例、函数、`NaN` 等）或放进文档后嵌套超过 64 层（从文档的根数起，一个纯对象或普通数组算一层：`set` 写的值从第 2 层起，插件配置段从第 3 层起）时抛错（`applyPluginConfig` 是返回被拒的 Promise），文档与运行态不动。对象里值是 `undefined` 的键当作没写；`set(key, undefined)` 即从文档里删掉这个键；`set` 不写名叫 `__proto__`、`constructor`、`prototype` 的顶层键。
 - `setPluginConfig` 与 `applyPluginConfig` 收到的配置须是纯对象，`null`、数组、标量抛错，文档与运行态不动。
-- `setPluginConfig` 只写文档、不改运行态，只收文档形态：宿主有密钥存储、且查得到该实例的 schema 时，密钥字段上的非空明文（例如把 `config` 服务给的运行态原样写回）抛错，不让原值进文档。
+- `setPluginConfig` 只写文档、不改运行态；[改了当场生效的配置](config.md#改了当场生效的配置)插件用时从文档现读，写进来当场就生效。只收文档形态：宿主有密钥存储、且查得到该实例的 schema 时，密钥字段上的非空明文（例如把 `config` 服务给的运行态原样写回）抛错，不让原值进文档。
 - `applyPluginConfig` 改一个实例的配置并让它生效，见下文[改插件配置](#改插件配置)。
 - `unreferencedSecrets` 列出密钥存储里没有被任何配置段引用的键，只有键名、不带值；没登记的实例留下的配置段里的引用照算，宿主没有密钥存储时为空。`removeSecret` 删其中一个：`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，删掉之前读进来外部修改的也留着；键不在 `unreferencedSecrets()` 里（不在密钥存储里，或还被引用）时抛错。
 - `danglingSecrets` 列出引用的键在密钥存储里没有值（不在里面，或值是空的）的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。这样的引用宿主原样交给插件：经 `parseConfig` 读到它的插件激活失败，或只停用要它的那一项；不经它的照常激活、拿到的是引用对象。诊断插件的检查 `config.secrets` 读它。
@@ -99,7 +99,7 @@ type ApplyPluginConfigResult =
 
 1. 按宿主的配置政策规范化 `submitted`：补上 `configSchema` 派生的默认值，宿主裁剪时删掉 schema 外字段，与宿主加载插件时同步配置同一政策（Node 宿主取 `start({ configSync })` 的 `trimUnknownFields`，缺省裁剪）；
 2. 按实例的 schema 把密钥字段上的新值拆出来，换成引用，提交密钥、写文档；
-3. 已登记的实例经 `reload(id, { config })` 换上解析后的配置（解析结果与运行态相同、实例不在 `error` 态时不重启）；没登记的后缀实例按同模块已登记的定义登记（模块须声明 `reusable`）。不受理时撤销第 2 步写下的；
+3. 已登记的实例经 `reload(id, { config })` 换上解析后的配置（解析结果与运行态相同时不重启，还没起来的除外，见下面的返回值）；没登记的后缀实例按同模块已登记的定义登记（模块须声明 `reusable`）。不受理时撤销第 2 步写下的；
 4. 受理了（或不用重启）就往下走，不等它们做完；文档里引用了被改动的键的其他实例，按新值重新加载，同样不等；
 5. 落盘（先密钥、后文档）。
 
@@ -113,7 +113,7 @@ type ApplyPluginConfigResult =
 
 新键是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标，被占用时依次加 `-2`、`-3`。宿主没有密钥存储时不拆，值原样进文档。本次提交新引入的悬空引用（键在密钥存储里没有值，也不是这次写入的）被拒绝：抛错，运行态与文档都不动；提交前就悬空、原样带回的不拦。
 
-返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载、新的后缀实例登记被拒，或填进密钥的原值之后嵌套过深）时为 `{ status: 'refused' }`，文档与密钥都与提交之前相同。受理后为 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进配置文件（密钥先写，新填的值可能已经写进密钥存储）。文档先于运行态写下：重载叫停的那次激活在取消时读到的已是这一份，它又提交同一个实例的，以这一份为底，以后写的为准。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
+返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置或重试而实例正在卸载、新的后缀实例登记被拒，或填进密钥的原值之后嵌套过深）时为 `{ status: 'refused' }`，文档与密钥都与提交之前相同。受理后为 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同，没有重启（[改了当场生效的配置](config.md#改了当场生效的配置)不进运行态，只改它们时不重启）；还没起来的除外：启动失败的（`failure` 有值，回滚还没做完、仍显示 `deactivating` 的也算）原样再存也重启，正在启动的改了什么都重启，因为那一次可能是按旧值走的；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进配置文件（密钥先写，新填的值可能已经写进密钥存储）。文档先于运行态写下：重载叫停的那次激活在取消时读到的已是这一份，它又提交同一个实例的，以这一份为底，以后写的为准。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
 
 ## 变化通知
 
@@ -194,6 +194,7 @@ async function disablePersistently(id: string): Promise<boolean> {
 | plugin-session-server（只读窄面） | 文档变了时推 `session/config/changed` | 不推 |
 | plugin-trigger-policy（只读窄面） | 文档变了时按新的全局层重排平台级空闲触发 | 不随文档重排 |
 | 按会话读字段的插件（agent、reach、会话管理等，声明 `document: optional(ownHostConfig)`） | 交给会话设置的读取器，取可按会话覆盖的字段的全局层 | 全局值取运行态配置里的同名键 |
+| 用时现读配置的插件（调 `liveConfig` 的，声明 `document: optional(ownHostConfig)`） | 交给 `liveConfig`，取写了 `live` 的条目 | 取运行态配置里的同名键 |
 
 ## 相关
 

@@ -15,10 +15,10 @@ import {
   type ConfigSchema,
   cloneConfigValue,
   defaultsFrom,
-  isSessionField,
   isUnsafeConfigKey,
   ownConfigObject,
   sameConfigValue,
+  withoutLiveEntries,
 } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { CORE_CONFIG_SCHEMA } from './core-config.js';
@@ -158,8 +158,9 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   readonly header: string | TextRef | undefined;
   /**
    * 文档形态解析成运行态：`doc` 缺省取该实例在文档里的配置；`staged` 是还没提交的写入，优先于存储。
-   * 悬空的引用原样留着并列在 dangling 里。顶层带标记的字段（schema 里写了 `session`，判定见 isSessionField）不进运行态：
-   * 插件经会话设置的读取器读它们，登记、热重载与 applyPluginConfig 比较的都是去掉它们之后的配置，只改它们不重载插件
+   * 悬空的引用原样留着并列在 dangling 里。改了当场生效的顶层条目（可按会话覆盖的字段与写了 `live` 的，判定见
+   * schema-config 的 isLiveEntry）不进运行态：插件用时从文档现读，登记、热重载与 applyPluginConfig 比较的都是去掉它们之后的
+   * 配置，只改它们不重载插件
    */
   resolvePluginConfig(
     instanceId: string,
@@ -452,7 +453,7 @@ export function createConfigStore(
     resolvePluginConfig(instanceId, schema, doc, staged) {
       const source = doc ?? store.getPluginConfig(instanceId);
       const resolved = resolveSecrets(schema, source, key => (staged?.has(key) ? staged : values).get(key));
-      return { ...resolved, config: withoutSessionFields(schema, resolved.config) };
+      return { ...resolved, config: withoutLiveEntries(schema, resolved.config) };
     },
     splitPluginSecrets(instanceId, schema, submitted) {
       if (!secrets) return { doc: submitted, writes: new Map(), placed: [] };
@@ -599,16 +600,6 @@ export function applyServicePreferences(
 }
 
 // ----- helpers -----
-
-/** 去掉顶层带标记的字段（运行态不含它们） */
-function withoutSessionFields(
-  schema: ConfigSchema | undefined,
-  config: Record<string, unknown>,
-): Record<string, unknown> {
-  const out = { ...config };
-  for (const [key, entry] of Object.entries(schema ?? {})) if (isSessionField(entry)) delete out[key];
-  return out;
-}
 
 /**
  * 文档里的插件配置：plugins 与其中每一段都须是映射。留空（null）读入即 {}，与整份文件为空同一规则；

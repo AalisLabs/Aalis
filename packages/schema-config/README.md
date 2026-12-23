@@ -38,7 +38,7 @@ export default definePlugin({
 ```
 
 - **`defineConfig(schema)`**：运行时原样返回传入的对象（不冻结、不加任何属性，WebUI 读的就是这个活对象），类型层保留字面量，返回值可直接放进 `definePlugin({ configSchema })`。不要给变量标 `ConfigSchema` 类型注解，注解会把字面量拓宽掉，`ConfigOf` 只能推出宽类型。推出的类型里各属性只读、`options` 是字面量元组；需要在运行时改写 schema（如按已注册的服务补全选项）时，经 `ConfigSchema` 或 `SchemaField` 类型的引用改写。
-- **`ConfigOf<S>`**：从 schema 推导配置值类型。字段取 `SchemaFieldTypes` 里登记的取值类型（见下表）；select / multiselect 有静态 `options`、没有 `dynamicOptions` 且 `allowCustom` 不为 `true` 时收窄为选项值的字面量联合，数字选项对应数字字面量。有 `default` 或 `required: true` 的字段必定存在，其余为可选；分组推为嵌套对象，总是存在；数组推为元素类型的数组，元素按同一规则推导。带 `session` 的顶层字段不在其中（见下文「可按会话覆盖的字段」）。
+- **`ConfigOf<S>`**：从 schema 推导配置值类型。字段取 `SchemaFieldTypes` 里登记的取值类型（见下表）；select / multiselect 有静态 `options`、没有 `dynamicOptions` 且 `allowCustom` 不为 `true` 时收窄为选项值的字面量联合，数字选项对应数字字面量。有 `default` 或 `required: true` 的字段必定存在，其余为可选；分组推为嵌套对象，总是存在；数组推为元素类型的数组，元素按同一规则推导。带 `session` 的顶层字段与写了 `live` 的顶层条目不在其中（见下文「可按会话覆盖的字段」与「改了当场生效的条目」）。
 - **`parseConfig(schema, raw, logger?)`**：按 schema 解析插件拿到的配置，返回 `ConfigOf` 类型的新对象，不改入参。之后的夹紧、跨字段约束等核对作用于返回值。
 
 ## 给人看的文字
@@ -82,6 +82,16 @@ export default definePlugin({
 - **`SessionFieldsOf<S>`**：这类字段经读取器读到的值。取值类型同 `ConfigOf`，`onInvalid: 'error'` 的为 `unknown`（坏值原样交出，由插件核）；有 `default` 的必定存在，没有的为可选。
 - **`validateConfig`、`defaultsFrom`、`removeExtraFields`** 照常把它当 schema 字段：它的全局层就是配置文档里的值，作者默认照常写进文档。
 - **`readFieldValue(field, value)`**：单个值的判定，与 `validateConfig` 同一套：合法给 `{ value }`（换算后的取值；没配置的给 `undefined`），不合法给 `{ invalid }`（集合里有坏元素也算）。不回落 `default`、不抛错、不拷贝。判的是取值，不是文档写法：密钥字段上的引用 `validateConfig` 放行，这里判为不合法。
+
+## 改了当场生效的条目（`live`）
+
+顶层条目（字段、分组、数组，后两种整块算）写了 `live: true`，改它不重载插件：宿主不把它交给插件的运行态配置，插件用时现读。插件一般用 `@aalis/core` 的 `liveConfig`，写法与该守的规矩见 [运行态与配置文档](https://github.com/AalisLabs/Aalis/blob/main/docs/core/config.md#改了当场生效的配置)。写在分组或数组元素里的字段上编译报错。
+
+- **`isLiveEntry(entry)`**：一个顶层条目改了是不是当场生效：写了 `live`，或是可按会话覆盖的字段（它本来就不重载）。
+- **`withoutLiveEntries(schema, config)`**：去掉这些条目的键，交回浅拷贝。宿主用它得到运行态配置。
+- **`parseConfig`** 不交出它们、不补 `default`，配置里有这些键也不告警；`ConfigOf` 同样不含。`validateConfig`、`defaultsFrom`、`removeExtraFields` 照常把它们当 schema 条目。
+- **`liveConfigReader(schema)`**：造读取函数 `(raw, logger?) => LiveConfigOf<S>`，每次调用从 `raw` 里解析写了 `live` 的条目（可按会话覆盖的不交出），缺失与无效的处置同 `parseConfig`，别的键不看也不告警。读取不抛错：条目里有 `secret`、`onInvalid: 'error'`，或数组元素之外没有默认值的 `required`，造读取函数时抛 `TypeError` 点名。
+- **`LiveConfigOf<S>`**：读到的值的类型，推导规则同 `ConfigOf`。
 
 ## 密钥字段（`secret`）
 
