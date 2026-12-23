@@ -200,7 +200,7 @@ describe('OneBot 戳一戳与群文件上传：给模型的正文与给人看的
     t.post({ ...upload, user_id: 30003, file: { name: 'b.txt' } });
     // 同一个会话里收到的按先后交：别人传的那条交出时前面那件已落定
     await until(() => t.inbound.length > 0);
-    expect(t.inbound.map(m => m.content)).toEqual(['[文件上传: 30003 上传了 b.txt]']);
+    expect(t.inbound.map(m => m.content)).toEqual(['[文件上传: 30003 上传了 「b.txt」]']);
     expect(t.actions).not.toContain('get_group_file_url');
   });
 

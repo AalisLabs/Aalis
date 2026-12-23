@@ -383,7 +383,9 @@ function registerImageSender(caps: Caps): void {
         if (!result) return JSON.stringify({ error: '附件仍在发送，结果未确认，请勿重发' });
         if (!result.ok) {
           return JSON.stringify({
-            error: result.unconfirmed ? '附件发送结果未知（可能已经送达），请勿重发' : toSource(result.error),
+            error: result.unconfirmed
+              ? '附件发送结果未知（可能已经送达），先不要重发，对方说没收到再发'
+              : toSource(result.error),
           });
         }
 

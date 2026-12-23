@@ -374,12 +374,22 @@ interface ReceivedOn {
 }
 
 /**
- * action 的三种结局之一：已经发给实现端、没等到回执（超时，或在飞时连接关闭、适配器停止）。实现端可能已经执行，结果未知，
- * 不能当作没发出，也不能重发
+ * TeaHare 的返回码：发消息、转发或传文件写出去之后断线或没等到结果，可能已经发出去了，它说不准，之后也不补报（确定没发成的回 100）
+ */
+const RETCODE_UNCERTAIN = 1504;
+
+/**
+ * action 的三种结局之一：已经发给实现端，没等到回执（超时，或在飞时连接关闭、适配器停止），或实现端回说它不确定
+ * （RETCODE_UNCERTAIN）。实现端可能已经执行，结果未知，不能当作没发出，适配器不重发
  */
 class ActionUnconfirmedError extends Error {
   constructor(action: string, why: string) {
-    super(`OneBot action ${action} 没等到回执（${why}），结果未知，可能已经执行`);
+    // 协议里查询类的动作都以 get_ 开头（v11 的扩展有写成 _get_ 的），什么都不改
+    super(
+      /^_?get_/.test(action)
+        ? `OneBot action ${action} 没拿到结果（${why}）；这是查询，可以再查`
+        : `OneBot action ${action} 结果未知（${why}），可能已经执行；先不要重做，查实际情况或问过对方再定`,
+    );
   }
 }
 
@@ -1393,7 +1403,7 @@ function runAdapter(caps: Caps): void {
       const echo = nextEcho();
       const timer = setTimeout(() => {
         state.pendingActions.delete(echo);
-        reject(new ActionUnconfirmedError(action, `${ACTION_TIMEOUT / 1000} 秒超时`));
+        reject(new ActionUnconfirmedError(action, `${ACTION_TIMEOUT / 1000} 秒没等到回执`));
       }, ACTION_TIMEOUT);
 
       state.pendingActions.set(echo, { action, resolve, reject, timer, epoch });
@@ -1976,9 +1986,13 @@ function runAdapter(caps: Caps): void {
             } else if ((status === 'ok' && retcode === 0) || (status === 'async' && retcode === 1)) {
               pending.resolve(resp.data);
             } else if (status === 'failed' && typeof retcode === 'number' && retcode !== 0) {
-              const unsupported = retcode === state.protocol?.unsupportedRetcode;
               const detail = nameOf(resp.message, resp.wording);
-              pending.reject(new OneBotActionError(pending.action, retcode, unsupported, detail));
+              const unsupported = retcode === state.protocol?.unsupportedRetcode;
+              pending.reject(
+                retcode === RETCODE_UNCERTAIN
+                  ? new ActionUnconfirmedError(pending.action, `实现端不确定做成没有${detail ? `：${detail}` : ''}`)
+                  : new OneBotActionError(pending.action, retcode, unsupported, detail),
+              );
             } else {
               const field = (value: unknown) => (typeof value === 'string' ? value : inspect(value));
               const reason = t('receiptUnrecognized', {
@@ -3508,7 +3522,7 @@ function runAdapter(caps: Caps): void {
     if (failed.size) content += `未送达的${[...failed].join('、')}。如确有必要可补发或改用文字说明。`;
     const pending = unconfirmed.map(toSource);
     if (pending.length) {
-      content += `这些已发出但没等到确认，结果未知，可能已经送达；不要重发，以免出现两份：${pending.join('、')}。`;
+      content += `这些已发出但没等到确认，结果未知，可能已经送达；先不要重发，以免出现两份，对方说没收到再发：${pending.join('、')}。`;
     }
     const note: Message = {
       role: 'system',

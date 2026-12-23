@@ -163,7 +163,7 @@ const SOURCE = {
   notSentFrom: '从第 {from} 条起没发出',
   unconfirmedMessage: '消息（第 {n} 条）',
   unconfirmedFile: '文件 {name}',
-  unconfirmed: '已发出但没等到确认，结果未知，可能已经送达，不要重发：{items, list}',
+  unconfirmed: '已发出但没等到确认，结果未知，可能已经送达，先不要重发，对方说没收到再发：{items, list}',
   nothingToSend: '没有可发送的内容',
   protocolUndetectedTitle: 'OneBot 连接 {url} 认不出协议版本',
   protocolUndetectedDetail:

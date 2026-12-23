@@ -305,7 +305,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     const out = await send({ kind: 'image', ref: 'attachments:/s/cat.png' });
     expect(out.ok).toBeUndefined();
     expect(out.error).toContain('可能已经送达');
-    expect(out.error).toContain('请勿重发');
+    expect(out.error).toContain('先不要重发，对方说没收到再发');
     expect(outbound).toHaveLength(1);
   });
 });

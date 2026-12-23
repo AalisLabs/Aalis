@@ -15,6 +15,7 @@ import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -1108,6 +1109,89 @@ describe('QQ 工具经适配器', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /** 实现端说不准发没发出去：写出之后断线或等回执超时 */
+  const uncertain = { status: 'failed', retcode: 1504, message: '<占位原话>', data: null };
+
+  it.each([
+    ['一句话', 'send_group_msg', { content: '说不准的' }, '消息（第 1 条）'],
+    [
+      '一个文件',
+      'upload_group_file',
+      { content: '', attachments: [{ kind: 'file', name: 'a.txt', data: 'data:/a.txt' }] },
+      '文件 a.txt',
+    ],
+  ] satisfies Array<
+    [string, string, Pick<OutgoingMessage, 'content' | 'attachments'>, string]
+  >)('实现端回 1504（%s）：按结果未知记，请她先不要重发，不说没送达，不自动重发，撤回记录里占着位置', async (_what, action, message, item) => {
+    const { host, files, rows, adapter } = await start(undefined, a => (a === action ? uncertain : undefined));
+    files.set('data:/a.txt', Buffer.from('abc'));
+    const sent: OutgoingMessage = { platform: 'onebot', sessionId: room, source: 'agent', ...message };
+    await host.events.use.emit('outbound:message', sent);
+    const reason = `已发出但没等到确认，结果未知，可能已经送达，先不要重发，对方说没收到再发：${item}`;
+    const result = await sent.delivery;
+    expect(result).toMatchObject({ ok: false, unconfirmed: true });
+    expect(result?.ok === false && toSource(result.error)).toBe(reason);
+    expect(actions.filter(a => a.action === action)).toHaveLength(1);
+    const [note] = (await rows()).filter(m => m.kind === WellKnownKinds.OutboundDeliveryFailed);
+    expect(note.metadata?.unconfirmed).toEqual([item]);
+    expect(note.content).toContain('先不要重发，以免出现两份，对方说没收到再发');
+    expect(note.content).not.toContain('未送达');
+    const records = adapter() as unknown as { getSentMessages(session: string): unknown[] };
+    expect(records.getSentMessages(room)).toMatchObject([{ messageId: '' }]);
+  });
+
+  it.each([
+    ['send_group_forward_msg', 'onebot_send_forward_msg', { messages: [{ content: '占位' }] }, room],
+    ['forward_group_single_msg', 'onebot_forward_single_msg', { message_id: '7' }, room],
+    [
+      'forward_friend_single_msg',
+      'onebot_forward_single_msg',
+      { message_id: '7', user_id: '30001' },
+      'onebot:10000:private:30001',
+    ],
+  ])('工具转发时实现端回 1504（%s）：报结果未知、请她先不要重做，不说失败，撤回记录里占着位置', async (action, tool, args, target) => {
+    const { adapter } = await start(undefined, a => {
+      if (a === 'get_msg') return ok({ message_type: 'group', group_id: 20001, sender: { user_id: 30001 } });
+      return a === action ? uncertain : undefined;
+    });
+    const call = await recorder();
+    await expect(Promise.resolve(call(tool, args))).rejects.toThrow(
+      `OneBot action ${action} 结果未知（实现端不确定做成没有：<占位原话>），可能已经执行；先不要重做，查实际情况或问过对方再定`,
+    );
+    expect(actions.filter(a => a.action === action)).toHaveLength(1);
+    const records = adapter() as unknown as { getSentMessages(session: string): unknown[] };
+    expect(records.getSentMessages(target)).toMatchObject([{ messageId: '' }]);
+  });
+
+  // 查询什么都没改，再查一次就是；禁言之前要查对方的身份，查不到时禁言没有发出
+  it.each([
+    ['查群成员', 'onebot_get_group_member_list', 'get_group_member_list', {}],
+    ['查群公告', 'onebot_get_group_notice', '_get_group_notice', {}],
+    ['禁言之前查对方的身份', 'onebot_group_ban', 'get_group_member_info', { user_id: '30002', duration: 60 }],
+  ])('查询没等到回执：写明可以再查，不说可能已经执行（%s）', async (_what, tool, action, args) => {
+    await start(undefined, (a, params) =>
+      a === 'get_group_member_info' && String(params.user_id) === '10000' ? ok({ role: 'admin' }) : undefined,
+    );
+    const usual = reply;
+    reply = (a, params) => (a === action && String(params.user_id) !== '10000' ? undefined : usual(a, params));
+    const call = await recorder();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let said: string;
+    try {
+      const pending = Promise.resolve()
+        .then(() => call(tool, args))
+        .then(String, String);
+      await vi.waitFor(() => expect(actions.at(-1)?.action).toBe(action));
+      await vi.advanceTimersByTimeAsync(31_000);
+      said = await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(said).toContain(`OneBot action ${action} 没拿到结果（30 秒没等到回执）；这是查询，可以再查`);
+    expect(said).not.toMatch(/已经执行|不要重做/);
+    expect(actions.map(a => a.action)).not.toContain('set_group_ban');
   });
 
   it('先发出的那条后有结果：仍按发出的先后，撤回最近一条撤的是后发出的', async () => {

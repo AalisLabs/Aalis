@@ -675,7 +675,7 @@ describe('onebot 出站：文件附件', () => {
     expect(t.warns.some(w => w.includes('v12'))).toBe(true);
   });
 
-  it('上传超时：报结果未知、不要重发，不说未能送达', async () => {
+  it('上传超时：报结果未知、请她先不要重发，不说未能送达', async () => {
     const t = await boot({ replyToSend: 'hold', files: { 'data:/out/a.html': HTML } });
     // 只伪造计时器、且随真实时间推进：until() 的轮询照常，再一次性跳过 action 的 30 秒上限
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
@@ -691,7 +691,9 @@ describe('onebot 出站：文件附件', () => {
       await vi.advanceTimersByTimeAsync(30_000);
       const result = await msg.delivery;
       expect(result, '只有上传超时：结构化地标为结果未知').toMatchObject({ ok: false, unconfirmed: true });
-      expect(reasonOf(result)).toBe('已发出但没等到确认，结果未知，可能已经送达，不要重发：文件 a.html');
+      expect(reasonOf(result)).toBe(
+        '已发出但没等到确认，结果未知，可能已经送达，先不要重发，对方说没收到再发：文件 a.html',
+      );
       await until(() => t.failureNotes().length > 0);
       const note = String(t.failureNotes()[0].message.content);
       expect(note).toContain('可能已经送达');
@@ -723,7 +725,9 @@ describe('onebot 出站：文件附件', () => {
       await vi.advanceTimersByTimeAsync(30_000);
       const result = await msg.delivery;
       expect(result).toMatchObject({ ok: false, unconfirmed: true });
-      expect(reasonOf(result)).toContain('已发出但没等到确认，结果未知，可能已经送达，不要重发：文件 a.html');
+      expect(reasonOf(result)).toContain(
+        '已发出但没等到确认，结果未知，可能已经送达，先不要重发，对方说没收到再发：文件 a.html',
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -879,10 +883,10 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       expect(textSends(t), '第三条不再发').toHaveLength(2);
       expect(result).toMatchObject({ ok: false, sentPieces: 1, unconfirmed: true });
       expect(reasonOf(result)).toBe(
-        '从第 3 条起没发出；已发出但没等到确认，结果未知，可能已经送达，不要重发：消息（第 2 条）',
+        '从第 3 条起没发出；已发出但没等到确认，结果未知，可能已经送达，先不要重发，对方说没收到再发：消息（第 2 条）',
       );
       expect(result?.ok === false && renderIn(result.error, 'en')).toBe(
-        'Not sent from message 3 onward; Sent but not confirmed (the result is unknown and it may already have been delivered, so do not resend): message 2',
+        'Not sent from message 3 onward; Sent but not confirmed (the result is unknown and it may already have been delivered, so do not resend unless they say it did not arrive): message 2',
       );
       const { live, history } = await undeliveredReasons(t, msg);
       expect(live).toMatch(/^只发出了前 1 条：/);
@@ -919,7 +923,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       expect(note).toContain('前 1 条已经发出');
       expect(note).toContain('不要整条重发');
       expect(note).toContain('未送达的文件：a.html');
-      expect(note).toContain('结果未知，可能已经送达；不要重发，以免出现两份：消息（第 2 条）');
+      expect(note).toContain('结果未知，可能已经送达；先不要重发，以免出现两份，对方说没收到再发：消息（第 2 条）');
       expect(note).not.toContain('未送达的正文');
     } finally {
       vi.useRealTimers();
@@ -1527,7 +1531,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
       const result = await resultPromise;
       expect(result).not.toHaveProperty('ok');
       expect(String(result.error)).toContain('可能已经送达');
-      expect(String(result.error)).toContain('请勿重发');
+      expect(String(result.error)).toContain('先不要重发，对方说没收到再发');
       expect(imageOnWire(t.sent()), '不重发').toHaveLength(1);
     } finally {
       vi.useRealTimers();

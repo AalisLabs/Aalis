@@ -168,7 +168,7 @@ export default defineLocale<Source>()({
   unconfirmedMessage: 'message {n}',
   unconfirmedFile: 'file {name}',
   unconfirmed:
-    'Sent but not confirmed (the result is unknown and it may already have been delivered, so do not resend): {items, list}',
+    'Sent but not confirmed (the result is unknown and it may already have been delivered, so do not resend unless they say it did not arrive): {items, list}',
   nothingToSend: 'There is nothing to send',
   protocolUndetectedTitle: 'The OneBot connection {url} cannot tell its protocol version',
   protocolUndetectedDetail:
