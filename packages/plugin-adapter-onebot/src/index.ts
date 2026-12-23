@@ -3213,9 +3213,11 @@ function runAdapter(caps: Caps): void {
     }
 
     // 群文件上传 → 转化为 inbound:message；给人看的那句与不带 source 同戳一戳。上传的文件收成这条通知的附件：下载地址经
-    // get_group_file_url 换（receivedFileUrl），与收到的文件段同一条路存成会话附件；换不出、存不下的附件照留，同文件段
+    // get_group_file_url 换（receivedFileUrl），与收到的文件段同一条路存成会话附件；换不出、存不下的附件照留，同文件段。她自己传的
+    // 实现端同样推，是工具回显，不收
     if (notice.noticeType === 'group_upload' && notice.groupId) {
       const { selfId, groupId } = notice;
+      if (notice.userId === selfId) return;
       const sessionId = roomOf(selfId, { sessionType: 'group', groupId });
       const fileName = notice.data?.fileName;
       const name = fileName == null ? undefined : String(fileName);

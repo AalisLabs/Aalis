@@ -193,6 +193,17 @@ describe('OneBot 戳一戳与群文件上传：给模型的正文与给人看的
     ]);
   });
 
+  it('她自己传的群文件不进会话，也不去取下载地址', async () => {
+    const t = await boot('v11');
+    const upload = { post_type: 'notice', notice_type: 'group_upload', group_id: 20001 };
+    t.post({ ...upload, user_id: Number(SELF), file: { id: '/a', name: 'a.txt', busid: 102 } });
+    t.post({ ...upload, user_id: 30003, file: { name: 'b.txt' } });
+    // 同一个会话里收到的按先后交：别人传的那条交出时前面那件已落定
+    await until(() => t.inbound.length > 0);
+    expect(t.inbound.map(m => m.content)).toEqual(['[文件上传: 30003 上传了 b.txt]']);
+    expect(t.actions).not.toContain('get_group_file_url');
+  });
+
   it('查得到昵称：给人看的那句里的人一律写「昵称(id)」，content 里只有戳人的一方带昵称', async () => {
     const t = await boot('v11', { 30001: '甲', 30002: '乙', 30003: '丙' });
     t.poke(30001, 30002, 20001);
