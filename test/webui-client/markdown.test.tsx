@@ -217,6 +217,26 @@ describe('Markdown', () => {
     expect(view.querySelector('pre, code')).toBeNull();
   });
 
+  it('渲染出错的一段照原文显示，别的照常；来了新的文字再试', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const two = (text: string) => (
+      <>
+        <Markdown text={text} streaming />
+        <Markdown text="**别的**" />
+      </>
+    );
+    // 嵌套几千层的引用，渲染器的递归用光调用栈
+    const deep = `甲\n${'> '.repeat(5000)}`;
+    const { container, rerender } = render(two(deep));
+    const shown = () => [...container.querySelectorAll('.markdown')].map(each => each.innerHTML);
+    const source = `<p class="markdown-source">${deep.replaceAll('>', '&gt;')}</p>`;
+    expect(shown()).toEqual([source, '<p><strong>别的</strong></p>']);
+    rerender(two('**好了**'));
+    expect(shown()[0]).toBe('<p><strong>好了</strong></p>');
+    rerender(two(deep));
+    expect(shown()[0]).toBe(source);
+  });
+
   /** 一格的写法与它占的列数：行内代码里没转义的竖线照样分格 */
   const CELLS: Array<readonly [string, number]> = [
     ...['名称', '`k`', '`a \\| b`', 'a \\| b', '\\|', 'x \\\\', '**粗**'].map(text => [text, 1] as const),
@@ -576,7 +596,7 @@ describe('分隔行的列数与表头对不上', () => {
     const lines = ['|---|', '|---|---|', '  |---|---|', '|---|---|---|', '| 甲 |', '| 乙 | 丙 |', '丁 | 戊 | 己', '庚'];
     for (let n = 0; n < 1500; n++) {
       const text = Array.from({ length: 2 + int(6) }, () => pick(lines)).join('\n');
-      expect(() => show(text), text).not.toThrow();
+      expect(show(text).querySelector('.markdown-source'), text).toBeNull();
       cleanup();
     }
   });

@@ -1,5 +1,5 @@
 import 'katex/dist/katex.min.css';
-import { memo, type ReactNode } from 'react';
+import { Component, memo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps, type Options, type UrlTransform } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -150,19 +150,45 @@ interface MarkdownProps {
   plain?: boolean;
 }
 
+interface SourceProps {
+  text: string;
+  children: ReactNode;
+}
+interface SourceState {
+  /** 出错的是这一次的 children */
+  children?: ReactNode;
+  failed?: boolean;
+}
+
+/** 渲染出错（如嵌套几千层的列表用光调用栈）时照原文显示：没有它，一段出错整个界面都卸掉。文字变了，children 是新的，再试一次 */
+class SourceOnError extends Component<SourceProps, SourceState> {
+  state: SourceState = {};
+  static getDerivedStateFromProps({ children }: SourceProps, state: SourceState): SourceState | null {
+    return children === state.children ? null : { children, failed: false };
+  }
+  static getDerivedStateFromError(): SourceState {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <p className="markdown-source">{this.props.text}</p> : this.props.children;
+  }
+}
+
 /** 一段 Markdown：字号与行高跟着外面 */
 export const Markdown = memo(function Markdown({ text, streaming = false, plain = false }: MarkdownProps) {
   return (
     <div className="markdown">
       <Streaming.Provider value={streaming}>
-        <ReactMarkdown
-          remarkPlugins={plain ? PLAIN_REMARK_PLUGINS : remarkPlugins(streaming)}
-          rehypePlugins={plain ? [] : REHYPE_PLUGINS}
-          components={COMPONENTS}
-          urlTransform={urlTransform}
-        >
-          {text}
-        </ReactMarkdown>
+        <SourceOnError text={text}>
+          <ReactMarkdown
+            remarkPlugins={plain ? PLAIN_REMARK_PLUGINS : remarkPlugins(streaming)}
+            rehypePlugins={plain ? [] : REHYPE_PLUGINS}
+            components={COMPONENTS}
+            urlTransform={urlTransform}
+          >
+            {text}
+          </ReactMarkdown>
+        </SourceOnError>
       </Streaming.Provider>
     </div>
   );
