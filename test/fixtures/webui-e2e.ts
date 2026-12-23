@@ -25,12 +25,12 @@ import {
   pluginSource,
   provide,
 } from '../../packages/core/src/index.js';
-import { MINIMAL_BASE } from '../../packages/create-aalis/src/cli.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { DefaultLogger } from '../../packages/schema-log/src/index.js';
+import { MINIMAL_BASE } from '../../packages/template/src/plugins.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { hostedApp } from './app.js';

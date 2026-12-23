@@ -122,6 +122,7 @@ pnpm aalis        # 另开一个终端：用终端客户端和她聊天
 | `packages/schema-*`、`packages/util-*` | 共用的数据格式与工具函数 |
 | `packages/cli` | 终端客户端 |
 | `packages/create-aalis`、`packages/create-aalis-plugin` | 建项目与建插件的脚手架 |
+| `packages/template` | 建项目的模板：`create-aalis` 运行时从 npm 下载它 |
 | `src/` | 在仓库里起实例与终端客户端的入口 |
 | `docs/` | 文档站源码 |
 | `test/` | 测试 |

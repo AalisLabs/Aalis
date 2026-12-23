@@ -3,7 +3,7 @@
 > 受众：第一次接触 Aalis，想**搭建一个可运行的机器人实例**，或**编写一个可安装的插件**的人。
 > 本文讲两个脚手架各自的用途、运行哪条命令、问什么、生成了什么、有哪些约定、下一步往哪走。
 >
-> 相关源码：`packages/create-aalis/src/cli.ts`（建项目）、`packages/create-aalis-plugin/src/cli.ts`（建插件）。
+> 相关源码：`packages/create-aalis/src/cli.ts`（建项目）、`packages/template/src/`（建项目的模板：各问的选项、装哪些插件、生成的文件）、`packages/create-aalis-plugin/src/cli.ts`（建插件）。
 > 两个脚手架都用 `@aalis/schema-i18n` 提供终端文字的字典。项目脚手架还用 `@aalis/util-dep-spec` 比较依赖版本。
 
 ---
@@ -49,8 +49,11 @@ npm create aalis@latest my-bot -- --tier minimal --no-install
 # 指定 Aalis 的语言列表（安装界面也按它显示），不问两步语言
 npm create aalis@latest my-bot -- --yes --lang zh-CN,en
 
-# 各包装 beta、rc 与正式版里最新的
+# 模板与各包装 beta、rc 与正式版里最新的
 npm create aalis@latest my-bot -- --yes --channel beta
+
+# 服务器与容器：WebUI 监听给的地址，启动时不打开浏览器
+npm create aalis@latest my-bot -- --yes --webui-host 0.0.0.0
 ```
 
 > 注意 `--` 分隔符：`npm create` 后给脚手架的 flag 必须放在 `--` 之后，否则会被 npm 自身解析、传不到脚手架。
@@ -67,11 +70,11 @@ npm start
 
 ### 交互式提问
 
-没有 `--yes` / `--tier` 且终端是 TTY 时逐项提问（非 TTY 环境提前退出，写明改用 `--yes` 或 `--tier` 的写法）。输入有误时，脚手架说明原因后重问。两问之间和等待插件目录时也能按 `Ctrl+C` 取消创建。
+没有 `--yes` / `--tier` 且终端是 TTY 时逐项提问（非 TTY 环境提前退出，写明改用 `--yes` 或 `--tier` 的写法）。输入有误时，脚手架说明原因后重问。两问之间、下载模板包与等待插件目录时也能按 `Ctrl+C` 取消创建。
 
 终端里的文字有中文与英文两种。脚手架一开头识别一次系统语言（Node 的 Intl 默认 locale，跟 `LANG`），没给 `--lang` 时第一问是**安装界面的语言**：只在中文、英文里选，识别结果预选，回车即可；识别到的是别的语言或认不出时预选英文。之后的提问与提示按选的语言显示，生成的 README、配置里的注释、`package.json` 的描述与入口的注释也按它写。
 
-接着默认流程问四件事：
+接着默认流程问四件事，第一件之后先[下载模板包](#下载模板包)：
 
 1. **项目目录名**：默认 `my-aalis-bot`，必须是合法 npm 包名（全小写、无空格、不以 `.`/`_` 开头等）。目录已存在且非空时退出，加 `--force` 覆盖写入（对着已有项目会把配置与密钥文件写回初始，见下表）。
 2. **对话模型**（单选）：DeepSeek、OpenAI、Claude、Ollama（本机运行，零 key）。探到本机的 Ollama 时默认 Ollama，否则默认 DeepSeek。多装几个对话模型以后在插件市场装。
@@ -93,9 +96,19 @@ npm start
 | `bare` | 只装 `@aalis/core` + `@aalis/runtime`（完全自定义起点） |
 | `minimal` | 最简对话实例：事件、钩子、贡献点、多语言、本地存储与进程、网络出口、网关、指令、流控、agent、工具、提示词预算、权限、会话管理、会话设置、会话服务（会话协议与审批）、消息归档、跨会话历史（`MINIMAL_BASE`），加所选的对话模型、平台与记忆后端 |
 | `standard` | 默认流程装的就是这一档：minimal 加人设系统、记忆摘要、用户事实档案、人物关系图、文件读取、系统工具、触及（给本地工具签发读写与执行的凭据）、OS 沙箱（隔离执行的后端）、搜索工具（工具多时按需检索）、多模态媒体识别、定时任务与 Cron 调度引擎、触发策略、任务计划、回滚检查点、技能系统、用户技能（数据目录与项目里的技能，带写技能的工具）、用户工具（数据目录与项目里 tool.yaml 写的命令工具，带写工具的工具）、数据目录插件（`@aalis/plugin-custom-plugins`）、子代理与工作流、会话工具、系统诊断、MCP 客户端、聊天审批（`STANDARD_EXTRA`；聊天审批在没选 IM 平台时不接入），语义记忆按那一问装。不含联网搜索，需要时在插件市场装 |
-| `full` | 实时查 npm 上全部已发布的官方插件（含联网搜索）；脚手架按不同包名计数。检索失败、响应损坏，或未达到源声明的总数就遇到没有新包名的一页时，脚手架使用内置的离线清单。`--registry` 指向的源不支持检索、查回 0 个官方插件时（镜像源多是这样），只装 standard 档的插件与各问的全部选项，并提示加 `--registry https://registry.npmjs.org` 重试。没有 LanceDB 预编译件的平台不装 LanceDB |
+| `full` | 实时查 npm 上全部已发布的官方插件（含联网搜索）；脚手架按不同包名计数。检索失败、响应损坏，或未达到源声明的总数就遇到没有新包名的一页时，脚手架使用模板包里的离线清单。`--registry` 指向的源不支持检索、查回 0 个官方插件时（镜像源多是这样），只装 standard 档的插件与各问的全部选项，并提示加 `--registry https://registry.npmjs.org` 重试。没有 LanceDB 预编译件的平台不装 LanceDB |
 
 `minimal` 起各档都包含 `@aalis/plugin-events`、`@aalis/plugin-hooks` 与 `@aalis/plugin-contributions`：事件、钩子与贡献点由这三个插件提供，网关、agent、指令等都依赖它们，缺了会停在 pending。`bare` 档不含，在其上自行加装这类插件时要一并装上。`full` 档要下载浏览器（浏览器工具与绘图插件），装得慢，也更可能遇到下载失败，见[安装与启动排障](./troubleshooting.md#下载浏览器失败)。
+
+### 下载模板包
+
+有哪些选项、默认答案是什么、装哪些插件、生成哪些文件，都在模板包 `@aalis/template` 里，它随框架发版。脚手架问完项目目录名、核过目录之后，从源上下载它，读进来之后照它往下问；给了 `--yes` 或 `--tier` 时一开头就下载。下载用 npm 装进系统的临时目录，不跑安装脚本，读完、失败或取消时都删掉这个目录（删不掉的由系统清理，不影响结果）；这期间按 `Ctrl+C`、进程被停掉（`SIGTERM`）或终端关掉都算取消，以退出码 130 结束。
+
+- 从哪个源取：给了 `--registry` 的用它；没给时脚手架不替 npm 指定源，npm 照你自己的配置取，环境变量 `NPM_CONFIG_REGISTRY`、`.npmrc` 里的源都算。用户级或全局的 npm 配置里给 `@aalis` 单独设了源（`@aalis:registry`）的，给没给 `--registry` 都从那个源装。
+- 装哪一版：不给 `--channel` 时是 `latest` 标签指的那一版，给了时按各包同一套取法（见下文「生成了什么（项目布局）」里的依赖版本），标签向 `--registry` 的源查，没给时向环境变量 `npm_config_registry` 里的源查（大小写都认，`npm create` 会把 `.npmrc` 里的源写进它），再没有时向官方源查。没按渠道定下版本时用 `latest`，并在终端里说明。
+- 取不到时显示 npm 的报错，写明是哪一类原因与怎么重试，以退出码 1 结束，不生成项目。连不上源时隔 1 秒、5 秒各再试一次，断网时几秒就报出来；源收下请求却不回应时，每次等 30 秒。npm 从启动到退出最多 2 分钟（查标签另有 8 秒的时限，不算在内），到时停掉它，写明 2 分钟内没有下载完与怎么重试，同样以退出码 1 结束。脚手架不带备用的旧模板：连不上源时建不了项目，可以加 `--registry <源地址>` 换一个。
+- 装上了却读不进来的（包里缺入口文件、语法不对、它引的依赖不在），写明原因与怎么重试，同样以退出码 1 结束，不生成项目。
+- 源上的模板比脚手架认得的格式新，写明改用 `npm create aalis@latest`；模板要的 Node.js 版本比当前的高，写明需要的版本。两种都不生成项目。
 
 ### 探测本机的 Ollama
 
@@ -114,13 +127,14 @@ npm start
 | `--tier <档>` | 按这一档的默认装，不提问；`bare` / `minimal` / `standard` / `full` | — |
 | `--no-install` | 跳过自动 `npm install` | 默认会装 |
 | `--force` | 目标目录非空时也覆盖写入：生成的文件全部写回初始内容，对着已有项目时 `data/aalis.config.yaml` 回到初始配置、`data/secrets.yaml` 清空，已填的密钥会丢 | 默认报错退出 |
-| `--registry <url>` | 查插件目录、语言包与版本用的 npm 源 | `https://registry.npmjs.org` |
-| `--channel <档>` | 各包另装成熟度不低于这一档的预发布版：`rc`、`beta` 或 `alpha`（不分大小写；alpha < beta < rc < 正式版），取法见下文「生成了什么（项目布局）」里的依赖版本；别的值退出并写明可选的几个。交互模式不问渠道 | 装各包默认标签（`latest`）上的版本 |
+| `--registry <url>` | 下载模板包，查插件目录、语言包与版本用的 npm 源：写 `http` 或 `https` 的完整网址（如 `https://registry.npmmirror.com`），写成别的（如少了协议），下载模板包之前就退出并写明写法；带了用户名或口令的同样退出，私有源的令牌写进 `.npmrc` | 模板包用你的 npm 配置里的源，其余用 `https://registry.npmjs.org` |
+| `--channel <档>` | 模板包与各包另装成熟度不低于这一档的预发布版：`rc`、`beta` 或 `alpha`（不分大小写；alpha < beta < rc < 正式版），取法见下文「生成了什么（项目布局）」里的依赖版本；别的值退出并写明可选的几个。交互模式不问渠道 | 模板包与各包都装默认标签（`latest`）上的版本 |
+| `--webui-host <地址>` | WebUI 服务的监听地址，给服务器与容器用：写主机名或 IP，照原样写进配置，生成的 README 里也写这个地址（通配地址写成 `127.0.0.1`），同时关掉启动时自动打开浏览器；不是本机回环地址（`127.0.0.1` 这类回环 IP、`::1`、`localhost`）时另打开网络服务的「允许监听本机以外的地址」，否则 WebUI 不会监听它。带了端口、方括号或协议的，下载模板包之前就退出并写明写法；要装的插件里没有 WebUI 服务时退出并写明，不生成项目 | 不写，WebUI 只在本机访问（`127.0.0.1`） |
 | `--lang <列表>` | Aalis 的语言列表，逗号分隔，每项是语言标签（如 `zh-CN`、`en`），不合法时退出并写明是哪一项。按给的顺序写进 plugin-i18n 的配置（`zh_CN` 这类写法收下，写成 `zh-CN`）；安装界面按列表的先后在中文、英文里选（列表之后再看系统语言），选法同 [schema-i18n 的「语言链与渲染」](../api/schema-i18n.md#语言链与渲染)：先找语言与文字都相同的，再找语言相同的，如 `zh-TW,en` 选英文；都对不上时用英文。给了它交互模式也不问两步语言；`bare` 档没有 plugin-i18n，只用来定安装界面的语言 | 按系统语言：安装界面识别，中文系统列表写 `zh-CN`、`en`，别的写 `en`、`zh-CN` |
 
-> `--registry` 只影响脚手架查 `aalis-plugin` 目录、语言包与版本号；生成项目里 `npm install` 仍用你自己的 npm 配置（二者解耦）。
+> `--registry` 只影响脚手架下载模板包，查 `aalis-plugin` 目录、语言包与版本号；生成项目里 `npm install` 仍用你自己的 npm 配置（二者解耦）。
 
-`--tier`、`--registry`、`--channel` 与 `--lang` 用空格或等号接取值都认（`--tier minimal`、`--tier=minimal`）；同一个写了多次时取命令行里最后一次。
+`--tier`、`--registry`、`--channel`、`--webui-host` 与 `--lang` 用空格或等号接取值都认（`--tier minimal`、`--tier=minimal`）；同一个写了多次时取命令行里最后一次。
 
 ### 安装失败时
 
@@ -175,6 +189,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 - 要密钥的插件（DeepSeek、OpenAI、Claude、OpenAI Embedding，以及 `full` 档的联网搜索）写一个空的 `apiKey: ""`，让改配置文件的人看得到填在哪。空串不算填了：DeepSeek、Claude、OpenAI Embedding 与联网搜索激活失败，在 WebUI 标「待配置」；OpenAI 对话模型的 apiKey 只在连官方地址时必填，显示为「失败」加原因，按钮「去处理」（见[第一次运行](./first-run.md)）。填了值的在启动时移进 `secrets.yaml`。
 - 设了 `OLLAMA_HOST` 时，两个 Ollama 插件写上 `baseUrl`。
+- 给了 `--webui-host` 时，`@aalis/plugin-webui-server` 写上 `host`（给的地址）与 `autoOpen: false`；地址不是本机回环的，`@aalis/plugin-network` 写上 `inbound.listenBeyondLoopback: true`。别人能连上之后，持有登录口令的人等同 owner：对外开放之前先读[登录身份与权限](../plugins/plugin-webui-server.md#登录身份与权限)。用域名访问的，把域名加进网络服务的主机白名单（`inbound.allowedHosts`）。
 - 这批插件里有 `@aalis/plugin-i18n` 时写它的 `language`：Aalis 的语言列表，交互模式最后一问排，给了 `--lang` 时按它写，都没有时按默认顺序：识别到的系统语言（有插件提供时，写成提供它的那种，`zh-TW` 写 `zh-CN`）、安装界面的语言、其余（一起装了语言包时，它的语言排第一），如中文系统写 `language: ["zh-CN", "en"]`，别的系统写 `["en", "zh-CN"]`。列表只在这时写定一次，Aalis 运行时不看系统语言，之后要改在设置里改。`bare` 档不写。
 
 不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话只开默认开的几组：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、工作流与定时任务这类内部会话只有查看与收发会话里的文件与媒体、查长期记忆的工具和没写分组的工具，没有 `system`、`skills`、`scheduler`、`subagent` 等组的。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`；列出的就是全部，默认开的几组要留着的也写上。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些等级够得着的工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
@@ -213,7 +228,7 @@ npm install
 npm run build
 ```
 
-生成时脚手架向 npm 源查依赖的最新版本（`{源}/{包}/latest`），默认官方源，`--registry <源地址>` 指定其他源。依赖范围的上界是 `1.0.0`，脚手架要求源返回有效的 `0.x` 版本号。查不到就退出，写明是哪个包查不到、检查网络或用 `--registry` 指定能访问的源，不生成任何文件。目标目录已存在时同样退出，写明换一个插件名或先移走这个目录。
+生成时脚手架向 npm 源查依赖的最新版本（`{源}/{包}/latest`），默认官方源，`--registry <源地址>` 指定其他源：写 `http` 或 `https` 的完整网址，写成别的、或带了用户名或口令时，查版本之前就退出并写明写法。依赖范围的上界是 `1.0.0`，脚手架要求源返回有效的 `0.x` 版本号。查不到就退出，写明是哪个包查不到、检查网络或用 `--registry` 指定能访问的源，不生成任何文件。目标目录已存在时同样退出，写明换一个插件名或先移走这个目录。
 
 ### 交互式提问与默认值
 

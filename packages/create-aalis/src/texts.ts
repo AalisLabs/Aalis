@@ -1,4 +1,4 @@
-// 脚手架自己的原文字典：终端里显示的句子（提问、选项、提示与报错）。生成的文件不经这里，按安装界面的语言写在 cli.ts 的 COPY 里
+// 脚手架自己的原文字典：终端里显示的句子（提问、选项、提示与报错）。生成的文件不经这里，按安装界面的语言写在模板包 files.ts 的 COPY 里
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -9,27 +9,14 @@ const SOURCE = {
   dirNotEmpty: '目录已存在且非空：{dir}（加 --force 覆盖写入）',
   advancedHint: '默认装常用的一套。要选模板档、记忆后端、embedding 或向量库，加 --advanced 重新运行。',
   tierTitle: '模板档',
-  tierBare: 'bare：只装 core 与 runtime（完全自定义的起点）',
-  tierMinimal: 'minimal：最简对话实例（网关、Agent、权限、会话、对话模型、平台与记忆后端）',
-  tierStandard: 'standard：常用的一套（minimal 加人设、记忆增强、工具、调度、技能、诊断等，可选语义记忆）',
-  tierFull: 'full：全部已发布的官方插件（实时查 npm，含联网搜索）',
   ollamaFound: '探到 Ollama（{base}），零 key 可用。',
   ollamaFoundNoChat: '探到 Ollama（{base}），零 key 可用；里面还没有对话模型，启动前先 ollama pull 一个对话模型。',
   chatTitle: '对话模型',
-  localNoKey: '{name}（本机运行，零 key）',
   platformsTitle: '接入平台（可多选）',
-  platformWebui: 'WebUI 管理界面',
-  platformOnebot: 'OneBot（QQ 等）',
   memoryTitle: '记忆后端',
-  memorySqlite: 'SQLite（本地文件，推荐）',
-  memoryInMemory: '内存（重启丢失）',
-  memoryMongodb: 'MongoDB（需外部服务）',
-  memoryFiles: '明文文件（能直接打开、搜索与手改）',
   semanticQuestion: '要长期语义记忆吗？按意思找回很久以前聊过的内容，需要一个 embedding 模型',
   embeddingTitle: 'Embedding 提供者',
   vectorstoreTitle: '向量库',
-  vectorstoreFlat: 'Flat（内置，零依赖）',
-  vectorstoreLancedb: 'LanceDB（高性能）',
   languagesTitle: 'Aalis 的语言列表（排在前面的先用，缺译文时依次用后面的）',
   languageChain: 'Aalis 的语言列表：{chain}。就按这个顺序吗？',
   packTitle: '找到提供 {name}（{tag}）的语言包，要一起装吗',
@@ -62,20 +49,35 @@ const SOURCE = {
   nameLeadingDot: '名称不能以 . 或 _ 开头。',
   nameChars: '名称只能含小写字母、数字、- . _，且以字母或数字开头（如 my-bot）。',
   badProjectName: '非法项目名「{name}」：{error}',
-  unknownTier: '未知模板档「{tier}」，请输入 bare / minimal / standard / full。',
+  unknownTier: '未知模板档「{tier}」，请输入 {tiers}。',
+  noWebui: '--webui-host 定的是 WebUI 服务的监听地址，要装的插件里却没有它。去掉这个参数，或选上 WebUI。',
+  badWebuiHost:
+    '--webui-host 的值「{host}」不是主机名或 IP 地址：写成 0.0.0.0、:: 或 bot.example 这样，不带协议、端口与方括号',
+  badRegistry:
+    '--registry 的值「{registry}」不是源的地址：写成 https://registry.npmmirror.com 这样，以 http:// 或 https:// 开头的完整网址',
+  registryCredentials:
+    '--registry 的地址里不要带用户名和口令：写成 https://registry.example.com 这样，私有源的令牌写进 .npmrc',
   unknownChannel: '未知渠道「{channel}」，请输入 rc / beta / alpha。',
   nodeTooOld: 'Aalis 需要 Node.js {need} 起，当前是 {current}。',
   upgradeNode: '升级方法见 {url}',
   badOllamaHost:
     'OLLAMA_HOST 的值「{value}」不是有效的地址：写成 主机:端口（如 127.0.0.1:11434）或完整地址（如 http://主机:端口）',
-  pullChat: 'ollama pull <对话模型名>    # 先下载一个对话模型',
-  pullEmbedding: 'ollama pull {model}    # 语义记忆用的 embedding 模型',
   nonTty: '检测到非交互式环境（stdin 不是 TTY），无法逐项提问。改用非交互的写法：',
   nonTtyYes:
     '  npm create aalis@latest <名> -- --yes             # 全取默认：探到本机 Ollama 时对话模型与语义记忆都用它，否则 DeepSeek、不装语义记忆；平台是 WebUI',
   nonTtyTier: '  npm create aalis@latest <名> -- --tier minimal    # 按某一档的默认装：bare、minimal、standard、full',
+  nonTtyServer:
+    '  npm create aalis@latest <名> -- --yes --webui-host 0.0.0.0    # 服务器与容器：WebUI 监听这个地址，启动时不打开浏览器',
   nonTtyKeys: '要密钥的插件，生成后在 data/aalis.config.yaml 里填，或启动后在 WebUI 插件区填。',
   cancelled: '已取消，没有生成任何文件。',
+  downloading: '正在下载模板…',
+  templateFallback:
+    '模板包 {name} 没按 {channel} 渠道定下版本（标签查询失败，或标签上没有够成熟的版本），用的是 latest。',
+  templateFailed: '没能取到模板包 {name}：{reason}',
+  templateBroken: '模板包 {name} 装上了，却读不进来：{reason}',
+  templateRetry:
+    '重试：重新运行刚才的命令；要换一个源，加 --registry <源地址>（官方源是 https://registry.npmjs.org）。',
+  templateFormat: '这个脚手架太旧，认不出源上的模板。改用最新的：npm create aalis@latest',
   catalogOffline: '（无法连接 npm，full 档回退离线静态表）',
   catalogEmpty:
     '（{registry} 的插件检索没有返回官方插件，full 档只装了 standard 档的插件与各问的全部选项；这个源可能不支持检索，可以加 --registry https://registry.npmjs.org 重试）',
@@ -83,19 +85,9 @@ const SOURCE = {
   channelFallback:
     '这些包没按 {channel} 渠道定下版本（标签查询失败，或标签上没有够成熟的版本），package.json 里写的是 latest：{names, list}',
   installing: '正在 npm install（可能需要几分钟）…',
-  nextSteps: '下一步：',
-  indented: '  {line}',
-  unfilledKeys: '还没填的密钥（填好之前对应的插件无法启动）：',
-  unfilledKey: '  {plugin} 的 {key}',
-  keyWhereWebui: '  填法：启动后在 WebUI 插件区打开该插件填写，或填进 data/aalis.config.yaml 里 plugins 下该插件的段',
-  keyWhere: '  填法：填进 data/aalis.config.yaml 里 plugins 下该插件的段',
-  fullOthers: '其余要填凭据、地址或路径的插件：启动后在 WebUI 的「需要处理」里标待配置或失败，照着去配置。',
-  firstRun: '第一次运行：{url}',
-  morePluginsWebui:
-    '更多插件：启动后在 WebUI 的插件市场搜索安装；或 npm install @aalis/plugin-<名>，装好后重启实例或在插件区点「重新扫描」。',
-  morePlugins: '更多插件：npm install @aalis/plugin-<名>，装好后重启实例才会加载。',
   startFailed: '无法启动 npm（{error}）。请检查 PATH 中是否有 npm 以及你是否有执行权限。',
   installFailed: 'npm install 失败：{reason}',
+  timeoutReason: '2 分钟内没有下载完，源没有回应，或网络太慢。',
   diskReason: '磁盘空间不够（ENOSPC）。',
   diskFix: '  腾出空间后再装。',
   permissionReason: '没有写入权限（EACCES）。',

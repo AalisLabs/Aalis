@@ -11,28 +11,38 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
   askPicks,
-  CHAT_MODELS,
   createPrompter,
-  defaultPicks,
-  EMBEDDINGS,
-  MEMORY_BACKENDS,
   ollamaHost,
-  PLATFORMS,
   type Prompter,
   parseYesNo,
   probeOllama,
-  VECTORSTORES,
   validateNpmName,
 } from '../../packages/create-aalis/src/cli.js';
 import { parseYesNo as parsePluginYesNo } from '../../packages/create-aalis-plugin/src/cli.js';
 import { resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import template from '../../packages/template/src/index.js';
+import {
+  CHAT_MODELS,
+  defaultPicks,
+  EMBEDDINGS,
+  MEMORY_BACKENDS,
+  PLATFORMS,
+  VECTORSTORES,
+} from '../../packages/template/src/plugins.js';
+import { scaffoldPath } from '../fixtures/scaffold-npm.js';
 
 // create-aalis 的提问流程：默认只问对话模型、接入平台与要不要语义记忆；--advanced 另问记忆后端、embedding 与向量库。
 // 只问装哪些插件，选了要 key 的也不问 key。默认答案看本机有没有 Ollama。
 
 const run = promisify(execFile);
 /** 启动真 CLI 时系统语言固定为中文：LANG 定，清掉会盖过它的 LC_ALL 与 LC_MESSAGES */
-const ZH_ENV = { ...process.env, LANG: 'zh_CN.UTF-8', LC_ALL: undefined, LC_MESSAGES: undefined };
+const ZH_ENV = {
+  ...process.env,
+  LANG: 'zh_CN.UTF-8',
+  LC_ALL: undefined,
+  LC_MESSAGES: undefined,
+  PATH: scaffoldPath(),
+};
 const cli = fileURLToPath(new URL('../../packages/create-aalis/src/cli.ts', import.meta.url));
 const tsx = createRequire(import.meta.url).resolve('tsx');
 
@@ -93,7 +103,12 @@ describe('默认流程的提问', () => {
 
   it('没探到 Ollama：问对话模型（默认 DeepSeek）、平台（默认 WebUI）、语义记忆（默认不要）', async () => {
     const { prompter, calls } = scripted();
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
+    const picks = await askPicks(prompter, template, {
+      tier: 'standard',
+      advanced: false,
+      ollama: false,
+      lancedb: true,
+    });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(calls[0]).toMatchObject({ options: names(CHAT_MODELS), def: DEEPSEEK });
     expect(calls[1]).toMatchObject({
@@ -110,7 +125,12 @@ describe('默认流程的提问', () => {
     CLAUDE,
   ])('选了要 key 的 %s 不问 key；答「要」语义记忆又没有 Ollama 时用 OpenAI Embedding，同样不问 key', async chat => {
     const { prompter, calls } = scripted([chat, undefined, true]);
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
+    const picks = await askPicks(prompter, template, {
+      tier: 'standard',
+      advanced: false,
+      ollama: false,
+      lancedb: true,
+    });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(picks.chat).toBe(chat);
     expect(picks.semantic).toEqual({ embedding: OPENAI_EMBEDDING, vectorstore: FLAT });
@@ -118,7 +138,12 @@ describe('默认流程的提问', () => {
 
   it('探到 Ollama：对话模型默认它，语义记忆默认要并用 Ollama Embedding', async () => {
     const { prompter, calls } = scripted();
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: true, lancedb: true });
+    const picks = await askPicks(prompter, template, {
+      tier: 'standard',
+      advanced: false,
+      ollama: true,
+      lancedb: true,
+    });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(calls[0].def).toBe(OLLAMA);
     expect(calls[2].def).toBe(true);
@@ -131,7 +156,7 @@ describe('默认流程的提问', () => {
     [false, OLLAMA],
   ] as const)('探测结果为 %s、对话模型为 %s，任一指向本机模型时语义记忆默认用本机模型', async (ollama, chat) => {
     const { prompter, calls } = scripted([chat, undefined, true]);
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama, lancedb: true });
+    const picks = await askPicks(prompter, template, { tier: 'standard', advanced: false, ollama, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
   });
@@ -140,7 +165,12 @@ describe('默认流程的提问', () => {
 describe('--advanced 的提问', () => {
   it('standard：多问记忆后端、embedding 与向量库，不问 key；没有 LanceDB 预编译件的平台不列它', async () => {
     const { prompter, calls } = scripted([undefined, undefined, undefined, true]);
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: true, ollama: false, lancedb: false });
+    const picks = await askPicks(prompter, template, {
+      tier: 'standard',
+      advanced: true,
+      ollama: false,
+      lancedb: false,
+    });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'choose', 'confirm', 'choose', 'choose']);
     expect(calls[2]).toMatchObject({ options: names(MEMORY_BACKENDS), def: '@aalis/plugin-memory-sqlite' });
     expect(calls[4]).toMatchObject({ options: names(EMBEDDINGS), def: OPENAI_EMBEDDING });
@@ -150,14 +180,19 @@ describe('--advanced 的提问', () => {
 
   it('有预编译件的平台列出 LanceDB，选了就装它；embedding 照选的装', async () => {
     const { prompter, calls } = scripted([undefined, undefined, undefined, true, OLLAMA_EMBEDDING, LANCEDB]);
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: true, ollama: false, lancedb: true });
+    const picks = await askPicks(prompter, template, {
+      tier: 'standard',
+      advanced: true,
+      ollama: false,
+      lancedb: true,
+    });
     expect(calls[5].options).toEqual(names(VECTORSTORES));
     expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: LANCEDB });
   });
 
   it('minimal：问对话模型、平台与记忆后端，不问语义记忆', async () => {
     const { prompter, calls } = scripted([undefined, undefined, '@aalis/plugin-memory-inmemory']);
-    const picks = await askPicks(prompter, { tier: 'minimal', advanced: true, ollama: true, lancedb: true });
+    const picks = await askPicks(prompter, template, { tier: 'minimal', advanced: true, ollama: true, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'choose']);
     expect(picks).toEqual({ ...defaultPicks('minimal', true), memory: '@aalis/plugin-memory-inmemory' });
     expect(picks.semantic).toBeUndefined();
@@ -420,7 +455,7 @@ describe('create-aalis --yes', () => {
   }
 
   /** 真 CLI 跑一遍 --yes，返回生成的依赖、配置与终端输出 */
-  async function create(ollamaHostValue: string) {
+  async function create(ollamaHostValue: string, ...args: string[]) {
     dir = await mkdtemp(join(tmpdir(), 'aalis-yes-'));
     const registry = await serve((request, response) => {
       response.setHeader('content-type', 'application/json');
@@ -428,7 +463,7 @@ describe('create-aalis --yes', () => {
     });
     const { stdout } = await run(
       process.execPath,
-      ['--import', tsx, cli, 'my-bot', '--yes', '--no-install', '--registry', `http://127.0.0.1:${registry}`],
+      ['--import', tsx, cli, 'my-bot', '--yes', '--no-install', '--registry', `http://127.0.0.1:${registry}`, ...args],
       { cwd: dir, timeout: 10_000, env: { ...ZH_ENV, OLLAMA_HOST: ollamaHostValue } },
     );
     const pkg = JSON.parse(await readFile(join(dir, 'my-bot', 'package.json'), 'utf-8'));
@@ -458,6 +493,25 @@ describe('create-aalis --yes', () => {
     expect(config.plugins[OLLAMA]).toEqual({ baseUrl: `http://127.0.0.1:${port}` });
     expect(config.plugins[OLLAMA_EMBEDDING]).toEqual({ baseUrl: `http://127.0.0.1:${port}` });
   });
+  it('--webui-host 0.0.0.0：写进 WebUI 服务的配置，同时打开网络服务监听本机以外地址的开关', async () => {
+    const { config } = await create('127.0.0.1:9', '--webui-host', '0.0.0.0');
+    expect(config.plugins['@aalis/plugin-webui-server']).toEqual({ host: '0.0.0.0', autoOpen: false });
+    expect(config.plugins['@aalis/plugin-network']).toEqual({ inbound: { listenBeyondLoopback: true } });
+  });
+
+  it.each([
+    ['--webui-host', '0.0.0.0:3000', '--webui-host 的值「0.0.0.0:3000」不是主机名或 IP 地址'],
+    ['--registry', 'registry.example.com', '--registry 的值「registry.example.com」不是源的地址'],
+    ['--registry', 'https://someone:secret@registry.example.com', '--registry 的地址里不要带用户名和口令'],
+  ])('%s 写成 %s：下载模板之前就退出，写明写法', async (flag, value, problem) => {
+    await expect(create('127.0.0.1:9', flag, value)).rejects.toMatchObject({
+      code: 1,
+      stdout: '',
+      stderr: expect.stringContaining(problem),
+    });
+    expect(await readdir(dir)).toEqual([]);
+  });
+
   it('--channel beta：依赖按这个渠道写，各包取 beta、rc 与正式版里最高的', async () => {
     dir = await mkdtemp(join(tmpdir(), 'aalis-yes-'));
     const tags: Record<string, string | undefined> = { latest: '0.23.3', beta: '0.24.0-beta.2' };
@@ -499,6 +553,8 @@ describe('create-aalis --yes', () => {
 describe('提问时按 Ctrl+C', () => {
   const projectArgs = ['--no-install'];
   const advancedArgs = ['demo', '--advanced', '--lang', 'zh-CN', ...projectArgs];
+  /** 装模板包时一直不退出的 npm */
+  const STUCK = scaffoldPath({ template: 'exec sleep 60' });
   const plugin = fileURLToPath(new URL('../../packages/create-aalis-plugin/src/cli.ts', import.meta.url));
   let dir: string;
   afterEach(async () => {
@@ -508,6 +564,7 @@ describe('提问时按 Ctrl+C', () => {
   it.each([
     ['项目脚手架第一问', cli, ['安装界面的语言'], projectArgs, '\x03'],
     ['项目脚手架答完最后一问的同一批输入', cli, ['模板档'], advancedArgs, '1\r\x03'],
+    ['下载模板包', cli, ['正在下载模板'], advancedArgs, '\x03', STUCK],
     ['等待插件目录', cli, ['模板档'], advancedArgs, '4\r'],
     ['插件脚手架询问包名', plugin, ['包名'], [], '\x03'],
     [
@@ -517,7 +574,7 @@ describe('提问时按 Ctrl+C', () => {
       ['demo', '--lang', 'zh-CN'],
       '\r\x03',
     ],
-  ] as const)('%s时取消，退出码 130，不打堆栈、不生成文件', async (_when, entry, prompts, args, keys) => {
+  ] as const)('%s时取消，退出码 130，不打堆栈、不生成文件', async (_when, entry, prompts, args, keys, PATH = ZH_ENV.PATH) => {
     dir = await mkdtemp(join(tmpdir(), 'aalis-cancel-'));
     // 预加载把 stdin 标成终端：提问照终端模式读键，Ctrl+C 经管道送进去
     const preload = join(dir, 'tty.mjs');
@@ -537,7 +594,7 @@ describe('提问时按 Ctrl+C', () => {
     const child = spawn(process.execPath, ['--import', preload, '--import', tsx, entry, ...args], {
       cwd: dir,
       timeout: 5000,
-      env: { ...ZH_ENV, OLLAMA_HOST: '127.0.0.1:9' },
+      env: { ...ZH_ENV, PATH, OLLAMA_HOST: '127.0.0.1:9' },
     });
     let out = '';
     let err = '';

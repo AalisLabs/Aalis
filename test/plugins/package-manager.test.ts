@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
 import {
   App,
@@ -44,8 +44,9 @@ import packageManagerPlugin, {
   stripVersion,
   validatePackageSpec,
 } from '../../packages/plugin-package-manager/src/index.js';
+import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
-import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { isTextRef, resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -802,8 +803,8 @@ const NETWORK_DOWN = [
   'npm error network request to https://registry.npmjs.org/@scope%2ffoo failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org',
   'npm error A complete log of this run can be found in: /home/u/.npm/_logs/2026-10-09T00_00_00_000Z-debug-0.log',
 ].join('\n');
-const NETWORK_REASON =
-  '连不上 npm 源（ENOTFOUND）：检查网络与代理后重试；默认源不通时在终端执行 npm config set registry <源地址> 换一个源';
+const NETWORK_FIX = '检查网络与代理后重试；默认源不通时在终端执行 npm config set registry <源地址> 换一个源';
+const NETWORK_REASON = `连不上 npm 源（ENOTFOUND）：${NETWORK_FIX}`;
 
 describe('npm 失败的回执：写认出的原因与修法，整段输出进日志', () => {
   const rootPkg = `${ROOT}/package.json`;
@@ -847,8 +848,17 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
       '源上没有这个包或这个版本（ETARGET）：核对包名与版本；用的是镜像源时它可能还没同步，稍后重试',
     ],
     [NETWORK_DOWN, NETWORK_REASON],
+    [
+      // 告警里点到编译用的包，出错的是网络
+      `npm warn deprecated prebuild-install@7.1.3: No longer maintained.\n${NETWORK_DOWN}`,
+      NETWORK_REASON,
+    ],
     ['npm error code ETIMEDOUT\nnpm error errno ETIMEDOUT', NETWORK_REASON.replace('ENOTFOUND', 'ETIMEDOUT')],
     ['npm error code ECONNRESET', NETWORK_REASON.replace('ENOTFOUND', 'ECONNRESET')],
+    [
+      'npm error code FETCH_ERROR\nnpm error errno FETCH_ERROR\nnpm error network timeout at: https://registry.npmjs.org/foo',
+      NETWORK_REASON.replace('ENOTFOUND', 'FETCH_ERROR'),
+    ],
   ])('认出的类别 %#', (output, reason) => {
     expect(toSource(describeNpmFailure(output))).toBe(reason);
   });
@@ -889,7 +899,12 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
       'npm warn deprecated inflight@1.0.6: This module is not supported\n退出码 null (signal SIGKILL)',
     ],
     ['', 'execFile npm 退出码 null (signal SIGKILL):', 'execFile npm 退出码 null (signal SIGKILL):'],
-  ])('install：npm 被信号终止（超时整组杀掉）、stderr 为 %j 时，回执与日志写出退出码与信号，不拿告警当原因', async (stderr, status, logged) => {
+  ])('install：npm 跑了 5 分钟、没到时限就被信号终止，stderr 为 %j 时，回执与日志写出退出码与信号，不拿告警当原因', async (stderr, status, logged) => {
+    const passed = AbortSignal.abort();
+    const spy = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation(ms => (ms <= 300_000 ? passed : new AbortController().signal));
+    onTestFinished(() => spy.mockRestore());
     const errors: string[] = [];
     const h = makeHarness({ errors, json: { [rootPkg]: {} } });
     const execute = h.deps.proc.execFile;
@@ -927,7 +942,7 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
 
   const updateText = {
     [`${ROOT}/package.json`]: '{"dependencies":{"foo":"^1.0.0"}}',
-    [`${ROOT}/node_modules/foo/package.json`]: '{"name":"foo","version":"1.0.0"}',
+    [`${ROOT}/node_modules/foo/package.json`]: '{"name":"foo","version":"1.0.0","keywords":["aalis-plugin"]}',
   };
 
   it.each([
@@ -975,6 +990,44 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.0.1' }]);
     expect(toSource(r)).toEqual({ ok: false, message: `安装失败（工程未重启，可重试）：${NETWORK_REASON}` });
     expect(h.deps.restartApp).not.toHaveBeenCalled();
+  });
+
+  type Manager = ReturnType<typeof createPackageManager>;
+  it.each<[string, string, number, string, (pm: Manager) => ReturnType<Manager['install']>]>([
+    ['install 查类型的 npm view', 'view', 2, '', pm => pm.install('bar')],
+    ['install', 'install', 10, '', pm => pm.install('bar')],
+    ['uninstall', 'uninstall', 10, '', pm => pm.uninstall('foo')],
+    ['update 的预检', '--dry-run', 10, '依赖预检没跑成：', pm => pm.update([{ name: 'foo', version: '1.0.1' }])],
+    [
+      'update 的安装',
+      '--save',
+      10,
+      '安装失败（工程未重启，可重试）：',
+      pm => pm.update([{ name: 'foo', version: '1.0.1' }]),
+    ],
+  ])('%s：npm 到了时限还没做完 → 回执写等了几分钟、已停下与连不上源的修法，不拿它的告警当原因；退出码与信号进日志', async (_where, arg, minutes, prefix, run) => {
+    const errors: string[] = [];
+    const h = makeHarness({ errors, text: updateText });
+    // 参数里有 arg 的那条 npm 由真的进程服务启动，打一行告警后不退出；时限按千分之一算
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => limit(ms / 1000));
+    onTestFinished(() => spy.mockRestore());
+    const processes = new LocalProcessService({} as never);
+    const execute = h.deps.proc.execFile;
+    const stalled = "echo 'npm warn deprecated prebuild-install@7.1.3: No longer maintained' >&2; exec /bin/sleep 30";
+    h.deps.proc.execFile = (cmd, args, o = {}) =>
+      cmd === 'npm' && args.includes(arg)
+        ? processes.execFile('/bin/sh', ['-c', stalled], { ...o, cwd: tmpdir(), timeout: (o.timeout ?? 0) / 1000 })
+        : execute(cmd, args, o);
+    const r = await run(createPackageManager(h.deps));
+    expect(toSource(r)).toEqual({
+      ok: false,
+      message: `${prefix}等了 ${minutes} 分钟还没做完，已停下：${NETWORK_FIX}`,
+    });
+    expect(resolveText(r.message as TextRef, ['en'])).toContain(
+      `Not finished after ${minutes} minutes, so it was stopped: check `,
+    );
+    expect(errors.join('\n')).toContain('退出码 null (signal SIGKILL)');
   });
 });
 

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveDepRanges, writeProject } from '../../packages/create-aalis/src/cli.js';
+import template from '../../packages/template/src/index.js';
 
 // create-aalis 写进生成项目的版本：没给 --channel 时只取 latest 标签指的那一版。给了时另查成熟度不低于所给档的标签，在 latest
 // 与这些标签指的版本里只取成熟度不低于所给档（alpha < beta < rc < 正式版，预发布号的第一段认不出的不收）的，取 semver 最高的。
@@ -197,7 +198,7 @@ it('写项目时按依赖的次序交回写成 latest 的包：查询失败的�
   const dir = await mkdtemp(join(tmpdir(), 'aalis-latest-'));
   try {
     const latest = await writeProject(
-      { projectName: 'my-bot', plan: { tier: 'bare' }, enabled: new Set([plugin]), probe: null, ui: 'zh-CN' },
+      { template, projectName: 'my-bot', plan: { tier: 'bare' }, enabled: new Set([plugin]), probe: null, ui: 'zh-CN' },
       { dir, registry: source.url, channel: 'rc' },
     );
     expect(latest).toEqual(['@aalis/core', '@aalis/runtime']);

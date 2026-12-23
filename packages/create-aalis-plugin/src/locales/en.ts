@@ -31,6 +31,10 @@ export default defineLocale<Source>()({
     'The name may contain only lowercase letters, digits, - . and _, and must start with a letter or digit (such as my-plugin).',
   badPackageName: 'Invalid package name “{name}”: {error}',
   dirExists: 'The directory already exists: {dir}; choose another plugin name or move that directory away first',
+  badRegistry:
+    '--registry “{registry}” is not a registry address: write a full address starting with http:// or https://, such as https://registry.npmmirror.com',
+  registryCredentials:
+    'Do not put a user name or password in the --registry address: write it like https://registry.example.com. Versions are looked up without logging in, so use a registry that can be read without a login',
   versionUnreachable: 'Cannot find the latest version of {pkg}: cannot reach {url} ({error})',
   versionStatus: 'Cannot find the latest version of {pkg}: {url} answered {status}',
   versionNotJson: 'Cannot find the latest version of {pkg}: the response from {url} is not JSON ({error})',

@@ -134,8 +134,8 @@
 - **`create-aalis-plugin`** — `node:fs`（`existsSync`）+ `node:fs/promises`（`mkdir`/`writeFile`）
   `npm create aalis-plugin` 的 CLI，在工作区外生成新插件目录，无法、也不应通过 storage 服务。
 
-- **`create-aalis`** — `node:fs`（`existsSync` / `mkdirSync` / `writeFileSync` / `readdirSync` / `realpathSync`）+ `node:child_process`（`spawn`，用于 `npm install`）+ `node:url`（`fileURLToPath`）
-  `npm create aalis` 的 CLI，在工作区外脚手架一个可运行的独立项目（生成目录、`aalis.config.yaml`、安装依赖），同样无法、也不应通过 storage 服务。
+- **`create-aalis`** — `node:fs`（`existsSync` / `mkdirSync` / `mkdtempSync` / `writeFileSync` / `chmodSync` / `readdirSync` / `realpathSync` / `rmSync`）+ `node:child_process`（`spawn`，用于 `npm install`）+ `node:module`（`createRequire`）+ `node:net`（`isIP`）+ `node:os`（`tmpdir`）+ `node:url`（`fileURLToPath` / `pathToFileURL`）
+  `npm create aalis` 的 CLI，在工作区外脚手架一个可运行的独立项目（生成目录、`aalis.config.yaml`、安装依赖），同样无法、也不应通过 storage 服务。模板包用 npm 装进系统临时目录里新建的目录，用 `createRequire` 找到它的入口、`import` 之后删掉这个目录。
 
 ### 浏览器自动化
 

@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { collect, ollamaHost, resolveDepRanges, writeProject } from '../../packages/create-aalis/src/cli.js';
 import { renderIndexTs, validateNpmName } from '../../packages/create-aalis-plugin/src/cli.js';
+import template from '../../packages/template/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
 it('插件名排除加载器明令不收的名字', () => {
@@ -55,9 +56,9 @@ it.each(['notes.txt', 'package.json'])('查询版本期间出现 %s 时项目脚
     tier: 'bare',
     advanced: false,
     force: false,
-    lancedb: false,
     system: 'zh-CN',
     registry,
+    loadTemplate: async () => template,
   });
   const gate = deferred();
   vi.stubGlobal('fetch', async () => {
@@ -90,7 +91,15 @@ it.skipIf(process.platform === 'win32')('强制生成时已有的数据目录与
   await Promise.all([data, ...files].map(path => chmod(path, path === data ? 0o755 : 0o644)));
   vi.stubGlobal('fetch', async () => Response.json({ version: '0.1.0' }));
   await writeProject(
-    { projectName: 'example', force: true, enabled: new Set(), plan: { tier: 'bare' }, probe: null, ui: 'zh-CN' },
+    {
+      template,
+      projectName: 'example',
+      force: true,
+      enabled: new Set(),
+      plan: { tier: 'bare' },
+      probe: null,
+      ui: 'zh-CN',
+    },
     { dir, registry: 'https://example.invalid' },
   );
   const modes = await Promise.all([data, ...files].map(async path => (await stat(path)).mode & 0o777));

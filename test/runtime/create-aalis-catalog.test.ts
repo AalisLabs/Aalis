@@ -1,42 +1,26 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { collect, pluginSet, toPluginCatalog } from '../../packages/create-aalis/src/cli.js';
+import { collect } from '../../packages/create-aalis/src/cli.js';
+import template from '../../packages/template/src/index.js';
+import { officialPlugins, pluginSet } from '../../packages/template/src/plugins.js';
 
 const plugin = (name: string) => ({ package: { name, keywords: ['aalis-plugin'] } });
 
-describe('full 档的插件目录', () => {
+describe('full 档要装的官方插件', () => {
   it('只保留官方作用域里的插件名，顺序与检索结果一致', () => {
-    expect(
-      toPluginCatalog([
-        plugin('@aalis/plugin-z'),
-        plugin('community'),
-        plugin('@example/plugin-a'),
-        plugin('@aalis/plugin-a'),
-      ]),
-    ).toEqual(['@aalis/plugin-z', '@aalis/plugin-a']);
+    expect(officialPlugins(['@aalis/plugin-z', 'community', '@example/plugin-a', '@aalis/plugin-a'])).toEqual([
+      '@aalis/plugin-z',
+      '@aalis/plugin-a',
+    ]);
   });
 
-  it('检索成功但没有结果时返回空数组', () => {
-    expect(toPluginCatalog([])).toEqual([]);
+  it('没有检索到插件时返回空数组', () => {
+    expect(officialPlugins([])).toEqual([]);
   });
 
   it('排除随模板安装的系统沙箱包', () => {
     expect(
-      toPluginCatalog([
-        plugin('@aalis/plugin-sandbox-os'),
-        plugin('@aalis/plugin-code-sandbox-os'),
-        plugin('@aalis/plugin-mcp-client'),
-      ]),
+      officialPlugins(['@aalis/plugin-sandbox-os', '@aalis/plugin-code-sandbox-os', '@aalis/plugin-mcp-client']),
     ).toEqual(['@aalis/plugin-mcp-client']);
-  });
-
-  it('按条目的关键词确认插件身份，包名和检索条件不能代替关键词', () => {
-    expect(
-      toPluginCatalog([
-        { package: { name: '@aalis/plugin-example' } },
-        { package: { name: '@aalis/plugin-fake', keywords: ['aalis-plugin-other'] } },
-        { package: { name: '@aalis/api-example', keywords: ['extra', 'aalis-plugin'] } },
-      ]),
-    ).toEqual(['@aalis/api-example']);
   });
 });
 
@@ -45,9 +29,9 @@ const fullOptions = {
   tier: 'full',
   advanced: false,
   force: false,
-  lancedb: false,
   system: 'zh-CN',
   registry: 'https://example.invalid',
+  loadTemplate: async () => ({ ...template, lancedbSupported: () => false }),
 } as const;
 
 function stubSearch(fetchPage: (url: string) => Promise<Response>) {
@@ -56,6 +40,19 @@ function stubSearch(fetchPage: (url: string) => Promise<Response>) {
     vi.unstubAllGlobals();
   });
 }
+
+it('full 按条目的关键词确认插件身份，包名和检索条件不能代替关键词', async () => {
+  stubSearch(async () =>
+    Response.json({
+      objects: [
+        { package: { name: '@aalis/plugin-example' } },
+        { package: { name: '@aalis/plugin-fake', keywords: ['aalis-plugin-other'] } },
+        { package: { name: '@aalis/api-example', keywords: ['extra', 'aalis-plugin'] } },
+      ],
+    }),
+  );
+  expect((await collect(undefined, fullOptions)).plan).toEqual({ tier: 'full', catalog: ['@aalis/api-example'] });
+});
 
 it('full 按原始条数翻过部分重叠的页，按所有包的不同名称判断收齐', async () => {
   const pages = [

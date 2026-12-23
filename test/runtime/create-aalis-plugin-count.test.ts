@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { countPlugins, renderReadme } from '../../packages/create-aalis/src/cli.js';
+import { renderReadme } from '../../packages/template/src/files.js';
+import { countPlugins } from '../../packages/template/src/plugins.js';
 
 function keywordsOf(pkgDir: string): string[] {
   const raw = readFileSync(new URL(`../../packages/${pkgDir}/package.json`, import.meta.url), 'utf-8');
@@ -25,7 +26,7 @@ describe('create-aalis 插件计数', () => {
     expect(countPlugins(['@aalis/plugin-gateway', '@aalis/plugin-agent'])).toBe(2);
   });
 
-  // 脚手架里的排除表是手抄的，真实判据却是加载器的关键词硬门（declaresPlugin）。
+  // 模板里的排除表是手抄的，真实判据却是加载器的关键词硬门（declaresPlugin）。
   // 两边同源漂移就会一起错，所以把手抄表钉到真实 package.json 上。
   it('排除表里的包，在真实 package.json 里确实不带 aalis-plugin 关键词', () => {
     expect(keywordsOf('plugin-webui-client')).not.toContain('aalis-plugin');

@@ -18,18 +18,18 @@ Aalis 要 Node.js 24.15.0 起。`npm create aalis` 一开头检查版本，不�
 
 ## `npm install` 失败
 
-`npm create aalis` 装依赖失败时，按 npm 的报错认出下面几类，写明原因、修法、重试命令与 npm 日志的位置；认不出的写「原因见上面 npm 的报错」。插件市场的安装、更新与卸载认同样几类，回执里只写原因与修法。
+`npm create aalis` 装依赖失败时，按 npm 的报错认出下面几类，写明原因、修法、重试命令与 npm 日志的位置；认不出的写「原因见上面 npm 的报错」。它问完安装界面的语言与项目目录名之后下载模板包（给了 `--yes` 或 `--tier` 时一开头就下载），下载失败时认同样几类，写明是哪一类原因，2 分钟还没下载完的写明没有下载完，重试时重新运行刚才的命令，要换一个源就加 `--registry <源地址>`。插件市场的安装、更新与卸载认同样几类，回执里只写原因与修法；npm 装、卸与更新前的预检 10 分钟还没做完，或查包 2 分钟还没查完的，停掉它，回执写「等了 N 分钟还没做完，已停下」，修法同下面的「网络与源」。
 
 ### 网络与源
 
-报错含 `ENOTFOUND`、`ETIMEDOUT`、`ECONNRESET`、`ECONNREFUSED` 或 `EAI_AGAIN`：连不上 npm 源。检查网络与代理设置后重试；默认源不通时换一个能访问的源，再重新安装：
+报错含 `ENOTFOUND`、`ETIMEDOUT`、`ECONNRESET`、`ECONNREFUSED`、`EAI_AGAIN`、`EIDLETIMEOUT`（源回到一半停住，npm 等到超时）或 `network timeout at:`（npm 等到超时也没等到源回应，错误码写的是 `FETCH_ERROR`）：连不上 npm 源。插件市场的回执写「等了 N 分钟还没做完，已停下」时也先按这里查：源收下请求却不回应时，npm 按缺省设置要等约 16 分钟才报错，市场的时限先到。检查网络与代理设置后重试；默认源不通时换一个能访问的源，再重新安装：
 
 ```bash
 npm config set registry <源地址>
 npm install
 ```
 
-`npm config get registry` 查看当前用的源。脚手架查插件版本与插件市场检索默认用官方源，与 `npm install` 用的源分开：脚手架用 `--registry <源地址>` 指定，市场检索在 WebUI 服务端的 `marketplaceRegistry` 里改（不少镜像不支持检索接口，检索不到时市场只列已装的包，并在页面上写明）。
+`npm config get registry` 查看当前用的源。脚手架查插件版本与插件市场检索默认用官方源，与 `npm install` 用的源分开（脚手架下载模板包时，没给 `--registry` 就与 `npm install` 用同一个源）：脚手架用 `--registry <源地址>` 指定，市场检索在 WebUI 服务端的 `marketplaceRegistry` 里改（不少镜像不支持检索接口，检索不到时市场只列已装的包，并在页面上写明）。
 
 ### 源上没有这个包或版本
 

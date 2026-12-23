@@ -1008,6 +1008,9 @@ importers:
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../util-dep-spec
     devDependencies:
+      '@aalis/template':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../template
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -4880,6 +4883,19 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/template:
+    dependencies:
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+      '@aalis/util-net-address':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-net-address
+    devDependencies:
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

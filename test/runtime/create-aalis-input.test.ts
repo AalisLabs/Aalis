@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   parseChannel,
   parseIndexSelection,
+  parseRegistry,
+  parseWebuiHost,
   positionalArgs,
   validateNpmName,
 } from '../../packages/create-aalis/src/cli.js';
 import {
   parseYesNo,
+  parseRegistry as pluginParseRegistry,
   positionalArgs as pluginPositionalArgs,
   renderIndexTs,
   validateNpmName as validatePluginName,
@@ -161,6 +164,11 @@ describe('positionalArgs（flag 取值不当位置参数）', () => {
     expect(positionalArgs(['--yes'])).toEqual([]);
   });
 
+  it('`--webui-host <地址>` 的值不当项目名', () => {
+    expect(positionalArgs(['--webui-host', '0.0.0.0', 'my-bot'])).toEqual(['my-bot']);
+    expect(positionalArgs(['--webui-host=::', 'my-bot'])).toEqual(['my-bot']);
+  });
+
   it('`--channel beta` 与 `--channel=rc` 的值不当项目名', () => {
     expect(positionalArgs(['--channel', 'beta', 'my-bot'])).toEqual(['my-bot']);
     expect(positionalArgs(['--channel=rc', 'my-bot'])).toEqual(['my-bot']);
@@ -176,6 +184,74 @@ describe('parseChannel（--channel 的值）', () => {
 
   it.each(['latest', 'Latest', 'stable', ''])('认不出 %j 时报错，写明可选的几个', value => {
     expect(() => parseChannel(value)).toThrow(`未知渠道「${value}」，请输入 rc / beta / alpha。`);
+  });
+});
+
+describe('parseWebuiHost（--webui-host 的值）', () => {
+  it('IP 地址与主机名照原样收，没给时为 undefined', () => {
+    for (const host of ['0.0.0.0', '192.0.2.1', '::', 'fe80::1%en0', 'my_bot.example', 'web-1', '主机.example']) {
+      expect(parseWebuiHost(host), host).toBe(host);
+    }
+    expect(parseWebuiHost(undefined)).toBeUndefined();
+  });
+
+  it.each([
+    '0.0.0.0:3000',
+    'bot.example:3000',
+    '[::]',
+    '[::]:3000',
+    'http://0.0.0.0',
+    ' 0.0.0.0',
+  ])('%j 带端口、方括号、协议或空白：报错，写明写法', value => {
+    expect(() => parseWebuiHost(value)).toThrow(
+      `--webui-host 的值「${value}」不是主机名或 IP 地址：写成 0.0.0.0、:: 或 bot.example 这样，不带协议、端口与方括号`,
+    );
+  });
+});
+
+describe.each([
+  ['create-aalis', parseRegistry],
+  ['create-aalis-plugin', pluginParseRegistry],
+])('%s 的 parseRegistry（--registry 的值）', (_cli, parseRegistry) => {
+  it('http 与 https 的完整网址照原样收，没给时为 undefined', () => {
+    for (const url of [
+      'https://registry.example.com',
+      'http://127.0.0.1:4873/',
+      'HTTPS://npm.example.com/repo/npm/',
+      'https://npm.example.com/@group/npm/',
+    ]) {
+      expect(parseRegistry(url), url).toBe(url);
+    }
+    expect(parseRegistry(undefined)).toBeUndefined();
+  });
+
+  it.each([
+    'registry.example.com',
+    'registry.example.com:4873',
+    '//registry.example.com',
+    'ftp://registry.example.com',
+    'https:registry.example.com',
+    'https://',
+    'https:///registry.example.com',
+    'https://registry.example.com:port',
+    'see https://registry.example.com',
+    'npm:https://registry.example.com',
+  ])('%j 不是 http 或 https 的完整网址：报错，写明是哪个值与写法', value => {
+    expect(() => parseRegistry(value)).toThrow(
+      `--registry 的值「${value}」不是源的地址：写成 https://registry.npmmirror.com 这样，以 http:// 或 https:// 开头的完整网址`,
+    );
+  });
+
+  it.each([
+    ['带用户名与口令', 'https://someone:secret@registry.example.com'],
+    ['只带用户名（令牌写在这里）', 'https://secret@registry.example.com'],
+    ['只带口令', 'https://:secret@registry.example.com'],
+    ['带口令又少写了协议', 'someone:secret@registry.example.com'],
+    ['口令里有斜杠、拼不成网址', 'https://someone:sec/ret@registry.example.com'],
+  ])('地址里%s：报错写明写法，不打出给的值', (_what, value) => {
+    const said = /^--registry 的地址里不要带用户名和口令：写成 https:\/\/registry\.example\.com 这样/;
+    expect(() => parseRegistry(value)).toThrow(said);
+    expect(() => parseRegistry(value)).not.toThrow(/sec(ret|\/ret)/);
   });
 });
 
@@ -221,6 +297,6 @@ it.each([
   for (const parse of [positionalArgs, pluginPositionalArgs])
     expect(() => parse(['demo', ...args])).toThrow(args[0].split('=')[0]);
 });
-it('模板档参数缺值时报错', () => {
-  expect(() => positionalArgs(['demo', '--yes', '--tier'])).toThrow('--tier');
+it.each(['--tier', '--webui-host'])('%s 缺值时报错', flag => {
+  expect(() => positionalArgs(['demo', '--yes', flag])).toThrow(flag);
 });

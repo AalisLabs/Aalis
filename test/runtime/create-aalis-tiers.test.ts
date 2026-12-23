@@ -1,16 +1,17 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { parse } from 'yaml';
+import { askPicks, collect, type Prompter } from '../../packages/create-aalis/src/cli.js';
+import template from '../../packages/template/src/index.js';
 import {
-  askPicks,
   CHAT_MODELS,
   defaultPicks,
   EMBEDDINGS,
@@ -18,10 +19,10 @@ import {
   MEMORY_BACKENDS,
   type Picks,
   PLATFORMS,
-  type Prompter,
   pluginSet,
   VECTORSTORES,
-} from '../../packages/create-aalis/src/cli.js';
+} from '../../packages/template/src/plugins.js';
+import { scaffoldPath } from '../fixtures/scaffold-npm.js';
 
 const run = promisify(execFile);
 const PACKAGES = fileURLToPath(new URL('../../packages/', import.meta.url));
@@ -66,6 +67,7 @@ const CLI_ENV = {
   LANG: 'zh_CN.UTF-8',
   LC_ALL: undefined,
   LC_MESSAGES: undefined,
+  PATH: scaffoldPath(),
   OLLAMA_HOST: '127.0.0.1:9',
 };
 const tsx = createRequire(import.meta.url).resolve('tsx');
@@ -92,7 +94,64 @@ const answering = (a: { chat: string; platforms: string[]; semantic: boolean }):
 
 const WEBUI = '@aalis/plugin-webui-server';
 const SERPER = '@aalis/plugin-websearch-serper';
+const DEEPSEEK = '@aalis/plugin-llm-deepseek';
 const LANCEDB = '@aalis/plugin-vectorstore-lancedb';
+
+describe('下载模板包与 --tier', () => {
+  const options = { name: 'unwritten-demo', advanced: false, force: false, system: 'zh-CN', registry: '' };
+  const loadTemplate = async () => template;
+
+  it.each([
+    ['BARE', 'bare'],
+    ['bare', 'bare'],
+  ])('--tier %s 照模板的档认，不分大小写', async (tier, expected) => {
+    expect((await collect(undefined, { ...options, tier, loadTemplate })).plan).toEqual({ tier: expected });
+  });
+
+  it('模板没有的档报错，写明可选的几个', async () => {
+    await expect(collect(undefined, { ...options, tier: 'huge', loadTemplate })).rejects.toThrow(
+      '未知模板档「huge」，请输入 bare / minimal / standard / full。',
+    );
+  });
+
+  it('目录已存在且非空时，不下载模板就报错', async () => {
+    const dir = await mkdtemp(join(process.cwd(), 'zz-scaffold-'));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(join(dir, 'notes.txt'), '');
+    const load = vi.fn(loadTemplate);
+    await expect(
+      collect(undefined, { ...options, name: basename(dir), tier: 'bare', loadTemplate: load }),
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(load).not.toHaveBeenCalled();
+  });
+});
+
+describe('--webui-host 只给 WebUI 服务用', () => {
+  const options = {
+    name: 'unwritten-demo',
+    advanced: false,
+    force: false,
+    host: 'http://127.0.0.1:9',
+    system: 'zh-CN',
+    languages: ['zh-CN'],
+    registry: '',
+    webuiHost: '0.0.0.0',
+    loadTemplate: async () => template,
+  };
+  const refused = '--webui-host 定的是 WebUI 服务的监听地址，要装的插件里却没有它。';
+
+  it('这一档不装 WebUI 服务时报错', async () => {
+    await expect(collect(undefined, { ...options, tier: 'bare' })).rejects.toThrow(refused);
+  });
+
+  it('提问时没选 WebUI 的报错，选了的照常往下走', async () => {
+    const chat = DEEPSEEK;
+    const without = answering({ chat, platforms: ['@aalis/plugin-adapter-onebot'], semantic: false });
+    await expect(collect(without, options)).rejects.toThrow(refused);
+    const { enabled } = await collect(answering({ chat, platforms: [WEBUI], semantic: false }), options);
+    expect(enabled.has(WEBUI)).toBe(true);
+  });
+});
 
 describe('create-aalis 生成的项目', () => {
   it.each(['minimal', 'standard'])('%s 档：真 CLI 生成文件，安装并启用归档和记忆后端，依赖闭合', async tier => {
@@ -293,7 +352,7 @@ describe('create-aalis 生成的项目', () => {
       for (const chat of names(CHAT_MODELS)) {
         for (const platforms of subsets(names(PLATFORMS))) {
           for (const semantic of [false, true]) {
-            const picks = await askPicks(answering({ chat, platforms, semantic }), {
+            const picks = await askPicks(answering({ chat, platforms, semantic }), template, {
               tier: 'standard',
               advanced: false,
               ollama,

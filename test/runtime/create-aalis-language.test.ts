@@ -10,16 +10,17 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { parse } from 'yaml';
 import {
   collect,
-  type Option,
   type Prompter,
   packSearchMiss,
   parseLanguages,
   systemLanguage,
-  type UiLanguage,
   uiLanguage,
   writeProject,
 } from '../../packages/create-aalis/src/cli.js';
 import { resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import type { Option, UiLanguage } from '../../packages/template/src/index.js';
+import template from '../../packages/template/src/index.js';
+import { scaffoldPath } from '../fixtures/scaffold-npm.js';
 import { withSystemLocale } from '../fixtures/system-locale.js';
 
 // ════════════════════════════════════════════════════════════
@@ -32,6 +33,7 @@ import { withSystemLocale } from '../fixtures/system-locale.js';
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL('../../packages/create-aalis/src/cli.ts', import.meta.url));
 const tsx = createRequire(import.meta.url).resolve('tsx');
+const PATH = scaffoldPath();
 const I18N = '@aalis/plugin-i18n';
 /** 中日韩文字 */
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -91,9 +93,9 @@ function scripted(language: UiLanguage, replies: unknown[] = []) {
 const BASE = {
   advanced: false,
   force: false,
-  lancedb: true,
   host: 'http://127.0.0.1:9',
   registry: 'http://127.0.0.1:9',
+  loadTemplate: async () => template,
 };
 
 /** collect 打到终端的提示：只看 console.warn，console.log 静音 */
@@ -427,7 +429,8 @@ describe('真 CLI 的终端文字', () => {
 
   /** 跑真 CLI：系统语言由 env 的 LANG 定（清掉会盖过它的 LC_ALL 与 LC_MESSAGES），stdin 是管道（不是终端） */
   async function create(lang: string, args: string[]) {
-    const env = { ...process.env, LANG: lang, LC_ALL: undefined, LC_MESSAGES: undefined, OLLAMA_HOST: '127.0.0.1:9' };
+    const locale = { LANG: lang, LC_ALL: undefined, LC_MESSAGES: undefined };
+    const env = { ...process.env, ...locale, PATH, OLLAMA_HOST: '127.0.0.1:9' };
     return run(process.execPath, ['--import', tsx, cli, ...args], { cwd: dir, timeout: 10_000, env }).then(
       ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
       (error: { code?: number; stdout?: string; stderr?: string }) => ({
@@ -504,7 +507,7 @@ describe('真 CLI 的终端文字', () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
-  it('给了 --channel 时，终端提示一行列出写成 latest 的包（这里是标签查询失败的）；没给 --channel 时不提示', async () => {
+  it('给了 --channel 时，终端提示模板包没按渠道定下版本，并用一行列出写成 latest 的包（这里都是标签查询失败的）；没给 --channel 时不提示', async () => {
     // 源指向本机不监听的端口：每个标签的查询都连不上
     const registry = ['--registry', 'http://127.0.0.1:9'];
     const withChannel = await create('en_US.UTF-8', [
@@ -516,19 +519,21 @@ describe('真 CLI 的终端文字', () => {
       'beta',
       ...registry,
     ]);
-    const notice =
-      'These packages got no version from the beta channel (a tag lookup failed, or none of their tags points to a mature enough version), so package.json uses latest for them: @aalis/core, @aalis/runtime';
+    const notices = [
+      'The template package @aalis/template got no version from the beta channel (a tag lookup failed, or none of its tags points to a mature enough version), so latest is used.',
+      'These packages got no version from the beta channel (a tag lookup failed, or none of their tags points to a mature enough version), so package.json uses latest for them: @aalis/core, @aalis/runtime',
+    ];
     expect(withChannel.code).toBe(0);
-    expect(withChannel.stdout.split('\n')).toContain(notice);
+    expect(withChannel.stdout.split('\n').filter(line => notices.includes(line))).toEqual(notices);
     const pkg = JSON.parse(await readFile(join(dir, 'with-channel', 'package.json'), 'utf-8'));
     expect(pkg.dependencies).toEqual({ '@aalis/core': 'latest', '@aalis/runtime': 'latest' });
     const without = await create('en_US.UTF-8', ['without', '--tier', 'bare', '--no-install', ...registry]);
     expect(without.code).toBe(0);
-    // 两次的输出只差这一行（项目名换过）：没给渠道时多出任何一行都算错，提示文字渲染失败时也一样
+    // 两次的输出只差这两行（项目名换过）：没给渠道时多出任何一行都算错，提示文字渲染失败时也一样
     expect(without.stdout.split('\n')).toEqual(
       withChannel.stdout
         .split('\n')
-        .filter(line => line !== notice)
+        .filter(line => !notices.includes(line))
         .map(line => line.replaceAll('with-channel', 'without')),
     );
   });

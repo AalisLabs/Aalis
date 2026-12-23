@@ -22,8 +22,9 @@ const SOURCE = {
   npmNativeUnknown:
     '有一个原生模块编译失败：本机缺 C/C++ 编译工具。macOS 执行 xcode-select --install；Linux 装 build-essential 与 python3；Windows 装 Visual Studio 的「使用 C++ 的桌面开发」，装好后重试',
   npmMissing: '源上没有这个包或这个版本（{code}）：核对包名与版本；用的是镜像源时它可能还没同步，稍后重试',
-  npmNetwork:
-    '连不上 npm 源（{code}）：检查网络与代理后重试；默认源不通时在终端执行 npm config set registry <源地址> 换一个源',
+  npmNetwork: '连不上 npm 源（{code}）：{fix}',
+  npmTimedOut: '等了 {minutes} 分钟还没做完，已停下：{fix}',
+  npmNetworkFix: '检查网络与代理后重试；默认源不通时在终端执行 npm config set registry <源地址> 换一个源',
   npmOther: 'npm 出错：{error}。完整输出在日志里，常见原因与修法见 https://aalis.acenyan.com/guide/troubleshooting',
   needsPeer: '{dependent} 需要 {peer}',
   busy: '有包管理操作正在进行中（{operation}），请稍候重试',

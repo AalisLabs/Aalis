@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { checkNodeVersion } from '../../packages/create-aalis/src/cli.js';
 import { resolveText } from '../../packages/schema-i18n/src/index.js';
+import template from '../../packages/template/src/index.js';
 
 // 最低 Node 版本是 24.15.0：从这一版起，默认记忆后端用的 node:sqlite 不再打印实验特性警告。
 // 脚手架一开头就检查，不够时写明需要的版本、当前版本与文档站升级一节的地址后退出，不生成任何文件。
@@ -98,5 +99,9 @@ describe('最低 Node 版本的声明', () => {
   ])('%s 的 engines 写 Node 24.15.0 起', path => {
     const manifest = JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf-8'));
     expect(manifest.engines).toEqual({ node: '>=24.15.0' });
+  });
+
+  it('模板要的也是 24.15.0', () => {
+    expect(template.minNode).toBe('24.15.0');
   });
 });

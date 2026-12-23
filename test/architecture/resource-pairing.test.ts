@@ -34,7 +34,7 @@ const WHITELIST = new Map<string, string>([
   ['spawn runtime/restart.ts', '进程自重生与回滚安装：寿命由用户/外部决定，不设超时'],
   [
     'spawn create-aalis/cli.ts',
-    '脚手架在终端前台跑 npm install：输出直通终端，用户看着进度、按 Ctrl+C 中止，耗时随网络与包量变，没有合理上限',
+    '脚手架在终端前台跑 npm install：装项目依赖时输出直通终端，用户看着进度；取模板包时写明正在下载。两处都按 Ctrl+C 中止，耗时随网络与包量变，没有合理上限',
   ],
   ['spawn plugin-asr-whisper-cpp/index.ts', '时限经中止信号给（AbortSignal.timeout），到时由进程服务按进程组停掉'],
   ['spawn plugin-webui-server/auth.ts', '以 detached 方式启动浏览器，fire-and-forget 不等其结束'],

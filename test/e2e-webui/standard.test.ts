@@ -9,14 +9,9 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import type { WebuiRestResponse } from '../../packages/api-webui/src/index.js';
 import type { ConfigDocument, PluginDefinition } from '../../packages/core/src/index.js';
-import {
-  defaultPicks,
-  MINIMAL_BASE,
-  pluginSet,
-  pluginSettings,
-  renderConfig,
-} from '../../packages/create-aalis/src/cli.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
+import { pluginSettings, renderConfig } from '../../packages/template/src/files.js';
+import { defaultPicks, MINIMAL_BASE, pluginSet } from '../../packages/template/src/plugins.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { lastSaid } from '../fixtures/turn-input.js';
 import {

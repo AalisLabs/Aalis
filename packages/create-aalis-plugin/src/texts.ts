@@ -30,6 +30,10 @@ const SOURCE = {
   nameChars: '名称只能含小写字母、数字、- . _，且以字母或数字开头（如 my-plugin）。',
   badPackageName: '非法包名「{name}」：{error}',
   dirExists: '目录已存在：{dir}：换一个插件名，或先移走这个目录',
+  badRegistry:
+    '--registry 的值「{registry}」不是源的地址：写成 https://registry.npmmirror.com 这样，以 http:// 或 https:// 开头的完整网址',
+  registryCredentials:
+    '--registry 的地址里不要带用户名和口令：写成 https://registry.example.com 这样。查版本时不登录，要用不登录就能读的源',
   versionUnreachable: '查不到 {pkg} 的最新版本：连不上 {url}（{error}）',
   versionStatus: '查不到 {pkg} 的最新版本：{url} 回应 {status}',
   versionNotJson: '查不到 {pkg} 的最新版本：{url} 的回应读不出 JSON（{error}）',

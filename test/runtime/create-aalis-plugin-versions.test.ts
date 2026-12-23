@@ -520,6 +520,28 @@ it.each([
   expect(existsSync(join(dir, 'demo'))).toBe(false);
 });
 
+it.each([
+  [
+    '带了用户名与口令',
+    'https://someone:secret@registry.example.com',
+    '--registry 的地址里不要带用户名和口令：写成 https://registry.example.com 这样。查版本时不登录，要用不登录就能读的源',
+  ],
+  [
+    '少写了协议',
+    'registry.example.com',
+    '--registry 的值「registry.example.com」不是源的地址：写成 https://registry.npmmirror.com 这样，以 http:// 或 https:// 开头的完整网址',
+  ],
+])('--registry %s：查版本之前就退出，只写写法，不生成目录', async (_what, registry, message) => {
+  const dir = await mkdtemp(join(tmpdir(), 'aalis-plugin-registry-'));
+  dirs.push(dir);
+  const args = ['--import', tsx, cli, 'demo', '--yes', '--lang', 'zh-CN', '--registry', registry];
+  await expect(run(process.execPath, args, { cwd: dir })).rejects.toMatchObject({
+    code: 1,
+    stderr: `${message}\n`,
+  });
+  expect(existsSync(join(dir, 'demo'))).toBe(false);
+});
+
 it.each(['', 'notes.txt', 'tsconfig.json'])('插件脚手架拒绝写入已存在的目录，目录内容保持不变（%j）', async file => {
   const dir = await mkdtemp(join(tmpdir(), 'aalis-plugin-file-'));
   dirs.push(dir);

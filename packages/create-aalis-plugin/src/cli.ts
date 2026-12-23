@@ -126,6 +126,17 @@ function systemLanguage(): Language {
 
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 
+/**
+ * `--registry` 的值：http 或 https 的完整网址照原样，没给时为 undefined，别的抛出写明写法的错误。带用户名或口令的 fetch 不收；
+ * 写错又带 @ 的可能写着口令，报错里不写出给的值
+ */
+export function parseRegistry(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const url = /^https?:\/\/[^/]/i.test(value) ? URL.parse(value) : null;
+  if (url && !url.username && !url.password) return value;
+  throw new TextError(value.includes('@') ? t('registryCredentials') : t('badRegistry', { registry: value }));
+}
+
 /** 向源查一个包的最新版本；查不到时抛 TextError，写明是哪个包、为什么 */
 async function latestVersion(registry: string, pkg: string): Promise<string> {
   const url = `${registry.replace(/\/+$/, '')}/${pkg}/latest`;
@@ -172,15 +183,16 @@ function fail(message: string): never {
 async function main(): Promise<void> {
   const args = argv.slice(2);
   const skipPrompts = args.some(isYes);
-  const registry = argValue(args, '--registry') ?? DEFAULT_REGISTRY;
   const langFlag = argValue(args, '--lang');
   const lang = langFlag === undefined ? undefined : languageOf(langFlag);
   // 显示语言：--lang 给的原文语言，没给时按系统语言；不合法的 --lang 按系统语言报错
   const display = lang ?? systemLanguage();
   const show = (text: string | TextRef) => (typeof text === 'string' ? text : resolveText(text, [display]));
   let cliName: string | undefined;
+  let registry: string;
   try {
     cliName = positionalArgs(args)[0];
+    registry = parseRegistry(argValue(args, '--registry')) ?? DEFAULT_REGISTRY;
   } catch (err) {
     fail(show(textOf(err)));
   }

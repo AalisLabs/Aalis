@@ -52,9 +52,19 @@ const PROJECT_FILES = [MANIFEST, 'package-lock.json', 'npm-shrinkwrap.json'];
  */
 const STRICT_PEERS_ENV = { npm_config_legacy_peer_deps: 'false' };
 
+/** 命令到了时限还没做完、被停下；message 与别的失败一样是整段输出 */
+class TimedOut extends Error {
+  constructor(
+    output: string,
+    readonly minutes: number,
+  ) {
+    super(output);
+  }
+}
+
 /**
- * npm 的诊断写在 stderr。未指定环境时继承宿主。失败时退出码与信号写在 stderr 之后的最后一行：超时被整组杀掉时 stderr 里常常只有
- * 告警、没有 npm error 行，这时回执取的是最后一行（见 describeNpmFailure）
+ * npm 的诊断写在 stderr。未指定环境时继承宿主。失败时退出码与信号写在 stderr 之后的最后一行：被信号终止时 stderr 里常常只有
+ * 告警、没有 npm error 行，这时回执取的是最后一行（见 describeNpmFailure）。到了 timeout 被停下的抛 {@link TimedOut}
  */
 async function execProc(
   proc: ProcessService,
@@ -65,6 +75,8 @@ async function execProc(
   env: Record<string, string | undefined> | undefined,
   signal: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
+  // 进程服务到点只管停，不说是它停的。这里同长、先起算的计时先到点：命令失败时它已到点，就是到了时限被停下的
+  const deadline = AbortSignal.timeout(timeout);
   try {
     return await proc.execFile(cmd, args, {
       cwd,
@@ -74,10 +86,10 @@ async function execProc(
     });
   } catch (err) {
     const { result, message } = err as { result?: ExecResult } & Error;
-    if (!result?.stderr) throw new Error(message);
-    throw new Error(
-      `${result.stderr.trimEnd()}\n退出码 ${result.code}${result.signal ? ` (signal ${result.signal})` : ''}`,
-    );
+    const output = result?.stderr
+      ? `${result.stderr.trimEnd()}\n退出码 ${result.code}${result.signal ? ` (signal ${result.signal})` : ''}`
+      : message;
+    throw deadline.aborted ? new TimedOut(output, timeout / 60_000) : new Error(output);
   }
 }
 
@@ -504,7 +516,7 @@ const NPM_FAILURES: Array<{
     describe: () => t('npmBrowser'),
   },
   {
-    match: /gyp ERR!|node-gyp|prebuild-install/,
+    match: /^npm (?:error|ERR!) .*(?:gyp ERR!|node-gyp|prebuild-install)/m,
     describe: output => {
       const pkg = /^npm (?:error|ERR!) path \S*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m.exec(output)?.[1];
       return pkg === undefined ? t('npmNativeUnknown') : t('npmNative', { pkg });
@@ -516,8 +528,10 @@ const NPM_FAILURES: Array<{
     describe: (_output, [, code]) => t('npmMissing', { code }),
   },
   {
-    match: /\b(ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)\b/,
-    describe: (_output, [, code]) => t('npmNetwork', { code }),
+    // FETCH_ERROR 也用在回应不合格式（如回了网页）等源连得上的错上，只认等不到回应的那一种
+    match:
+      /\b(ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|EIDLETIMEOUT|FETCH_ERROR(?=[\s\S]*network timeout at:))\b/,
+    describe: (_output, [, code]) => t('npmNetwork', { code, fix: t('npmNetworkFix') }),
   },
 ];
 
@@ -536,6 +550,12 @@ export function describeNpmFailure(output: string): TextRef {
     .filter((line): line is string => !!line && !line.startsWith('A complete log of this run'));
   const last = errors.at(-1) ?? output.trim().split('\n').at(-1)!.trim();
   return t('npmOther', { error: last });
+}
+
+/** 一条 npm 失败时给用户看的一句：到了时限被停下的写等了几分钟与连不上源的修法，别的按输出归类 */
+function npmFailure(err: unknown, output: string): TextRef {
+  if (err instanceof TimedOut) return t('npmTimedOut', { minutes: err.minutes, fix: t('npmNetworkFix') });
+  return describeNpmFailure(output);
 }
 
 /**
@@ -726,7 +746,7 @@ export function createPackageManager(
     return execProc(proc, 'npm', args, cwd, timeout, { ...deps.npmEnv(), ...extraEnv }, signal);
   }
 
-  /** 跑一条 npm 命令：失败时整段输出记进日志，抛出的错误只带 {@link describeNpmFailure} 认出的原因与修法 */
+  /** 跑一条 npm 命令：失败时整段输出记进日志，抛出的错误只带 {@link npmFailure} 给的原因与修法 */
   async function npm(
     args: string[],
     cwd: string,
@@ -740,7 +760,7 @@ export function createPackageManager(
       if (signal.aborted) throw err;
       const output = err instanceof Error ? err.message : String(err);
       log.error(`npm ${args.join(' ')} 失败: ${output}`);
-      throw new TextError(describeNpmFailure(output));
+      throw new TextError(npmFailure(err, output));
     }
   }
 
@@ -1108,7 +1128,7 @@ export function createPackageManager(
         const raw = err instanceof Error ? err.message : String(err);
         if (NPM_PEER_FAILURE.test(raw)) return extractPeerConflicts(raw);
         log.error(`更新预检失败: ${raw}`);
-        throw new TextError(describeNpmFailure(raw));
+        throw new TextError(npmFailure(err, raw));
       }
       const unmet = findUnmetPeers(`${output.stderr}\n${output.stdout}`, specs.map(stripVersion));
       return unmet.length > 0 ? unmet : undefined;

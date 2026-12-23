@@ -24,8 +24,10 @@ export default defineLocale<Source>()({
     'A native module failed to compile: this machine lacks C/C++ build tools. On macOS run xcode-select --install; on Linux install build-essential and python3; on Windows install Visual Studio “Desktop development with C++”; then retry',
   npmMissing:
     'The registry has no such package or version ({code}): check the name and version; if you use a mirror it may not have synced yet, so retry later',
-  npmNetwork:
-    'Cannot reach the npm registry ({code}): check the network and proxy and retry; if the default registry is unreachable, run npm config set registry <registry URL> in a terminal to switch',
+  npmNetwork: 'Cannot reach the npm registry ({code}): {fix}',
+  npmTimedOut: 'Not finished after {minutes} minutes, so it was stopped: {fix}',
+  npmNetworkFix:
+    'check the network and proxy and retry; if the default registry is unreachable, run npm config set registry <registry URL> in a terminal to switch',
   npmOther:
     'npm failed: {error}. The full output is in the logs; see https://aalis.acenyan.com/guide/troubleshooting for common causes and fixes',
   needsPeer: '{dependent} needs {peer}',

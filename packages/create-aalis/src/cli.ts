@@ -7,26 +7,36 @@
 //   npm create aalis@latest my-bot -- --yes       → 非交互：上面几问全取默认
 //   npm create aalis@latest my-bot -- --tier minimal --no-install
 //   npm create aalis@latest my-bot -- --yes --lang zh-CN,en → 指定 Aalis 的语言列表（安装界面也按它显示）
-//   npm create aalis@latest my-bot -- --yes --channel beta → 各包装 beta、rc 与正式版里最新的（不给时装各包 latest 标签上的）
+//   npm create aalis@latest my-bot -- --yes --channel beta → 模板与各包装 beta、rc 与正式版里最新的（不给时装各自 latest 标签上的）
+//   npm create aalis@latest my-bot -- --yes --webui-host 0.0.0.0 → WebUI 监听这个地址、启动时不打开浏览器（服务器与容器用）
 //
-// 产出一个独立项目目录：package.json（依赖 @aalis/core + @aalis/runtime + 所选插件）、
-// index.mjs（一行 start 启动）、数据目录 data/（aalis.config.yaml 与 secrets.yaml）、README、.gitignore，装了 WebUI 服务的
-// 再依赖终端客户端（npm run aalis 调它的 aalis 命令）；随后自动 npm install，失败时按 npm 的报错写明是哪一类、怎么修。
-// 启动：cd my-bot && npm start。
+// 装哪些插件、有哪些选项、生成哪些文件都在模板包 @aalis/template 里，它随框架发版。脚手架问完项目名后从源上下载它，照它提问、
+// 写出项目，再 npm install，失败时按 npm 的报错写明是哪一类、怎么修。本包不写任何插件的包名（用例守着）。
 //
-// 默认装 standard 档的常用一套；本机有 Ollama（认 OLLAMA_HOST）时对话模型默认用它，零 key 可用。
-// 所选插件即写入 dependencies，由 @aalis/runtime 的 node_modules 加载器在启动时发现并加载。
-// 终端里的文字取自本包的字典（中文、英文），按系统语言或 --lang 显示；生成的文件按安装界面的语言写。
+// 本机有 Ollama（认 OLLAMA_HOST）时对话模型默认用它，零 key 可用。
+// 终端里的文字取自本包与模板包的字典（中文、英文），按系统语言或 --lang 显示；生成的文件按安装界面的语言写。
 // ============================================================
 
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { arch, argv, cwd, env, exit, platform, stderr, stdin, stdout, version } from 'node:process';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  isTextError,
   matchLanguage,
   normalizeLanguages,
   resolveText,
@@ -36,70 +46,9 @@ import {
   textLines,
   textOf,
 } from '@aalis/schema-i18n';
+import type { Option, Picks, Plan, Template, UiLanguage } from '@aalis/template';
 import { compareVersions, versionMaturity } from '@aalis/util-dep-spec';
 import { t } from './texts.js';
-
-/** 模板档：bare 只有 core 与 runtime，full 为全部官方插件 */
-type Tier = 'bare' | 'minimal' | 'standard' | 'full';
-
-// 基础设施 + agent 套件：minimal 起步的自洽依赖闭包（网关路由 → 指令/agent →
-// 会话 → 权限 → 消息归档 + 跨会话历史）。会话服务提供会话协议与审批：没有它，需要确认的工具调用一律被拒。
-// 对话模型、平台与记忆后端由提问选。事件、钩子与贡献点由插件提供（core 不内置），
-// gateway / agent / 指令等都 required 它们，缺了整个机器人挂起，故排在最前。多语言让各出口按读者的语言显示，没装时一律显示原文。
-// 网络服务给各插件的出站连接选出口、判不可信的目标。
-export const MINIMAL_BASE = [
-  '@aalis/plugin-events',
-  '@aalis/plugin-hooks',
-  '@aalis/plugin-contributions',
-  '@aalis/plugin-i18n',
-  '@aalis/plugin-storage-local',
-  '@aalis/plugin-process-local',
-  '@aalis/plugin-network',
-  '@aalis/plugin-gateway',
-  '@aalis/plugin-commands',
-  '@aalis/plugin-flow-control',
-  '@aalis/plugin-agent',
-  '@aalis/plugin-tools',
-  '@aalis/plugin-prompt-budget',
-  '@aalis/plugin-authority',
-  '@aalis/plugin-session-manager',
-  '@aalis/plugin-session-settings',
-  '@aalis/plugin-session-server',
-  '@aalis/plugin-message-archive',
-  '@aalis/plugin-memory-history',
-];
-
-// standard 在 minimal 之上增加的常用能力（人设 / 记忆增强 / 常用工具 / 调度套件 / 技能、用户技能与用户工具 / 会话增强 / 诊断）。
-// 平台与语义记忆由提问选；联网搜索要 key，默认不装，需要时在插件市场装（full 档带它）。
-// 触及按一次工具调用签发凭据（这次调用能碰本机的什么），与系统工具同在这一档；隔离执行的 OS 沙箱也在这一档。
-// 聊天审批让 IM 的群与私聊里能批的人在那个窗口里批准那里发起的事，没选 IM 平台时它不接入。
-// 数据目录里的插件把 self/custom-plugins 下的插件包交给宿主装载，与人设、技能同在这一档。
-const STANDARD_EXTRA = [
-  '@aalis/plugin-persona',
-  '@aalis/plugin-memory-summary',
-  '@aalis/plugin-user-profile',
-  '@aalis/plugin-user-relation',
-  '@aalis/plugin-file-reader',
-  '@aalis/plugin-tool-system',
-  '@aalis/plugin-reach',
-  '@aalis/plugin-sandbox-os',
-  '@aalis/plugin-tool-search',
-  '@aalis/plugin-media',
-  '@aalis/plugin-scheduler',
-  '@aalis/plugin-cron-engine',
-  '@aalis/plugin-trigger-policy',
-  '@aalis/plugin-todo-list',
-  '@aalis/plugin-checkpoint',
-  '@aalis/plugin-skills',
-  '@aalis/plugin-custom-skills',
-  '@aalis/plugin-custom-tools',
-  '@aalis/plugin-custom-plugins',
-  '@aalis/plugin-subagent',
-  '@aalis/plugin-tool-session',
-  '@aalis/plugin-doctor',
-  '@aalis/plugin-mcp-client',
-  '@aalis/plugin-chat-approval',
-];
 
 /** 终端里显示的文字：字典里的句子按显示语言渲染，品牌名、包名与命令这类原样 */
 type Shown = string | TextRef;
@@ -109,74 +58,10 @@ function shown(text: Shown, language: UiLanguage): string {
   return typeof text === 'string' ? text : resolveText(text, [language]);
 }
 
-/** 一个选项：插件包名（模板档的选项是档名）与终端里显示的说明 */
-export interface Option {
-  name: string;
-  label: Shown;
-}
-
-const DEEPSEEK = '@aalis/plugin-llm-deepseek';
-const OLLAMA_LLM = '@aalis/plugin-llm-ollama';
-const OPENAI_EMBEDDING = '@aalis/plugin-embedding-openai';
-const OLLAMA_EMBEDDING = '@aalis/plugin-embedding-ollama';
-const SQLITE = '@aalis/plugin-memory-sqlite';
-const FLAT = '@aalis/plugin-vectorstore-flat';
-const LANCEDB = '@aalis/plugin-vectorstore-lancedb';
-const WEBUI = '@aalis/plugin-webui-server';
-/** 语义记忆：向量记忆加一个 embedding 提供者与一个向量库 */
-const SEMANTIC_MEMORY = '@aalis/plugin-memory-vector';
-/** 语义记忆用 Ollama Embedding 时的模型：那个插件的默认值 */
-const OLLAMA_EMBEDDING_MODEL = 'nomic-embed-text';
-
-/** 对话模型：单选，多装几个以后在插件市场装 */
-export const CHAT_MODELS: Option[] = [
-  { name: DEEPSEEK, label: 'DeepSeek' },
-  { name: '@aalis/plugin-llm-openai', label: 'OpenAI' },
-  { name: '@aalis/plugin-llm-anthropic', label: 'Claude' },
-  { name: OLLAMA_LLM, label: t('localNoKey', { name: 'Ollama' }) },
-];
-
-export const PLATFORMS: Option[] = [
-  { name: WEBUI, label: t('platformWebui') },
-  { name: '@aalis/plugin-adapter-onebot', label: t('platformOnebot') },
-];
-const DEFAULT_PLATFORMS = [WEBUI];
-
-export const MEMORY_BACKENDS: Option[] = [
-  { name: SQLITE, label: t('memorySqlite') },
-  { name: '@aalis/plugin-memory-inmemory', label: t('memoryInMemory') },
-  { name: '@aalis/plugin-memory-mongodb', label: t('memoryMongodb') },
-  { name: '@aalis/plugin-memory-files', label: t('memoryFiles') },
-];
-
-export const EMBEDDINGS: Option[] = [
-  { name: OPENAI_EMBEDDING, label: 'OpenAI Embedding' },
-  { name: OLLAMA_EMBEDDING, label: t('localNoKey', { name: 'Ollama Embedding' }) },
-];
-
-export const VECTORSTORES: Option[] = [
-  { name: FLAT, label: t('vectorstoreFlat') },
-  { name: LANCEDB, label: t('vectorstoreLancedb') },
-];
-
-const TIER_OPTIONS: Array<{ name: Tier; label: TextRef }> = [
-  { name: 'bare', label: t('tierBare') },
-  { name: 'minimal', label: t('tierMinimal') },
-  { name: 'standard', label: t('tierStandard') },
-  { name: 'full', label: t('tierFull') },
-];
-
 // ── 语言 ──────────────────────────────────────────────────
 
 /** 安装界面的语言：本包字典有的语言（原文与译文） */
-const UI_LANGUAGES = ['zh-CN', 'en'] as const;
-export type UiLanguage = (typeof UI_LANGUAGES)[number];
-
-/** 第一方插件提供的语言：第一方字典都是原文 zh-CN、带 en */
-const FIRST_PARTY_LANGUAGES = ['zh-CN', 'en'];
-
-/** 按读者语言显示的插件：这批插件里有它时才排语言列表、写它的配置段 */
-const I18N = '@aalis/plugin-i18n';
+const UI_LANGUAGES = ['zh-CN', 'en'] as const satisfies readonly UiLanguage[];
 
 /**
  * 识别系统语言：Node 的 Intl 默认 locale（跟 LANG），规范化；认不出（und）时按 en-US。
@@ -187,7 +72,7 @@ export function systemLanguage(): string {
   return tag === undefined || tag.split('-')[0] === 'und' ? 'en-US' : tag;
 }
 
-/** --lang 的值：逗号分隔的语言列表，每项是认得的语言标签（判据同 plugin-i18n），规范化、去重；不合法时写明是哪一项 */
+/** --lang 的值：逗号分隔的语言列表，每项是认得的语言标签，规范化、去重；不合法时写明是哪一项 */
 export function parseLanguages(raw: string): { ok: true; languages: string[] } | { ok: false; error: TextRef } {
   const languages: string[] = [];
   for (const item of raw.split(',').map(part => part.trim())) {
@@ -204,99 +89,31 @@ export function uiLanguage(system: string, languages: readonly string[] = []): U
   return at === undefined ? 'en' : UI_LANGUAGES[at];
 }
 
-// 要密钥的插件与它的键：配置里写成空项，让改配置文件的人看得到填在哪，结尾的「下一步」点名它们。提问不问密钥，
-// 由用户在 WebUI 或 data/aalis.config.yaml 里填（data/ 不入库，见 .gitignore），启动时宿主把密钥移进
-// secrets.yaml、配置里换成引用。不走 `.env` + `${VAR}` 插值：配置文件本身已被 ignore，那一层纯属多余。
-const KNOWN_CONFIG: Record<string, string[]> = {
-  [DEEPSEEK]: ['apiKey'],
-  '@aalis/plugin-llm-openai': ['apiKey'],
-  '@aalis/plugin-llm-anthropic': ['apiKey'],
-  [OPENAI_EMBEDDING]: ['apiKey'],
-  '@aalis/plugin-websearch-serper': ['apiKey'],
-  '@aalis/plugin-image-generation': ['apiKey'],
-};
-
-/** minimal 与 standard 档里选的插件 */
-export interface Picks {
-  chat: string;
-  platforms: string[];
-  memory: string;
-  /** 语义记忆（只在 standard 档）：不要时没有 */
-  semantic?: { embedding: string; vectorstore: string };
-}
-
-/** 装哪些插件：full 档另带实时查到的官方插件（查不到为 null，回退离线表） */
-type Plan =
-  | { tier: 'bare' }
-  | { tier: 'full'; catalog: string[] | null }
-  | { tier: 'minimal' | 'standard'; picks: Picks };
-
-const semanticFor = (local: boolean) => ({ embedding: local ? OLLAMA_EMBEDDING : OPENAI_EMBEDDING, vectorstore: FLAT });
-
-/** 各问的默认答案（--yes、--tier 与回车）：探到 Ollama 时对话模型与语义记忆都用它，否则 DeepSeek、不装语义记忆 */
-export function defaultPicks(tier: 'minimal' | 'standard', ollama: boolean): Picks {
-  const picks: Picks = { chat: ollama ? OLLAMA_LLM : DEEPSEEK, platforms: [...DEFAULT_PLATFORMS], memory: SQLITE };
-  if (tier === 'standard' && ollama) picks.semantic = semanticFor(ollama);
-  return picks;
-}
-
 /**
  * 逐项提问：对话模型、接入平台、要不要语义记忆（standard 档）；advanced 另问记忆后端、embedding 与向量库。只问装哪些插件，
  * 密钥、地址这类设置在 WebUI 或配置文件里填。没有 LanceDB 预编译件的平台不列它
  */
 export async function askPicks(
   p: Prompter,
+  template: Template,
   o: { tier: 'minimal' | 'standard'; advanced: boolean; ollama: boolean; lancedb: boolean },
 ): Promise<Picks> {
-  const { chat, platforms, memory, semantic } = defaultPicks(o.tier, o.ollama);
+  const { chat, platforms, memory, semantic } = template.defaultPicks(o.tier, o.ollama);
   const picks: Picks = {
-    chat: (await p.choose(t('chatTitle'), CHAT_MODELS, chat)).name,
-    platforms: await p.chooseMany(t('platformsTitle'), PLATFORMS, platforms),
-    memory: o.advanced ? (await p.choose(t('memoryTitle'), MEMORY_BACKENDS, memory)).name : memory,
+    chat: (await p.choose(t('chatTitle'), template.chatModels, chat)).name,
+    platforms: await p.chooseMany(t('platformsTitle'), template.platforms, platforms),
+    memory: o.advanced ? (await p.choose(t('memoryTitle'), template.memoryBackends, memory)).name : memory,
   };
   if (o.tier === 'standard' && (await p.confirm(t('semanticQuestion'), semantic !== undefined))) {
-    picks.semantic = semantic ?? semanticFor(picks.chat === OLLAMA_LLM);
+    picks.semantic = semantic ?? template.semanticFor(picks.chat);
     if (o.advanced) {
-      const stores = VECTORSTORES.filter(v => o.lancedb || v.name !== LANCEDB);
-      picks.semantic.embedding = (await p.choose(t('embeddingTitle'), EMBEDDINGS, picks.semantic.embedding)).name;
+      const { embeddings, vectorstores, lancedb } = template;
+      const stores = vectorstores.filter(v => o.lancedb || v.name !== lancedb);
+      picks.semantic.embedding = (await p.choose(t('embeddingTitle'), embeddings, picks.semantic.embedding)).name;
       picks.semantic.vectorstore = (await p.choose(t('vectorstoreTitle'), stores, picks.semantic.vectorstore)).name;
     }
   }
   return picks;
-}
-
-/** @lancedb/lancedb 带预编译件的平台（它 optionalDependencies 里的平台包）：别的平台装上也无法启动 */
-const LANCEDB_PLATFORMS = new Set(['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64', 'win32-arm64']);
-
-export function lancedbSupported(os: string, cpu: string): boolean {
-  return LANCEDB_PLATFORMS.has(`${os}-${cpu}`);
-}
-
-/** 要装的插件：档的基础集加所选，再带上伴生包。lancedb 为 false 时 full 档也不装 LanceDB */
-export function pluginSet(plan: Plan, lancedb: boolean): Set<string> {
-  const set = new Set<string>();
-  if (plan.tier === 'full') {
-    const options = [CHAT_MODELS, PLATFORMS, MEMORY_BACKENDS, EMBEDDINGS, VECTORSTORES].flat().map(o => o.name);
-    for (const name of [...MINIMAL_BASE, ...STANDARD_EXTRA, SEMANTIC_MEMORY, ...options]) set.add(name);
-    for (const name of plan.catalog ?? STATIC_OTHERS) set.add(name);
-    if (!lancedb) set.delete(LANCEDB);
-  } else if (plan.tier !== 'bare') {
-    const { picks } = plan;
-    for (const name of [...MINIMAL_BASE, picks.chat, ...picks.platforms, picks.memory]) set.add(name);
-    if (plan.tier === 'standard') {
-      for (const name of STANDARD_EXTRA) set.add(name);
-      if (picks.semantic) for (const name of [SEMANTIC_MEMORY, ...Object.values(picks.semantic)]) set.add(name);
-    }
-  }
-  // 选了 WebUI 后端就自动带上前端 + 安装引擎：
-  // - webui-client：webui-server 仅托管前端静态资源，自身不含；缺它会 404
-  //   「请安装 webui-client 插件」。它非运行时插件（无 apply），装上即被自动发现挂载。
-  // - package-manager：为市场页提供安装服务，webui-server 只声明可选的服务依赖。
-  if (set.has(WEBUI)) {
-    set.add('@aalis/plugin-webui-client');
-    set.add('@aalis/plugin-package-manager');
-  }
-  return set;
 }
 
 // ── Ollama ──────────────────────────────────────────────
@@ -394,65 +211,14 @@ async function ollamaCapabilities(base: string, model: string, signal: AbortSign
   }
 }
 
-/** 用到 Ollama 时启动前要拉的模型（命令带说明）：探不到时不知道里面有什么，照样提示 */
-export function ollamaSteps(picks: Picks, probe: OllamaProbe | null): TextRef[] {
-  const models = probe?.models ?? [];
-  const steps: TextRef[] = [];
-  if (picks.chat === OLLAMA_LLM && !probe?.chat) steps.push(t('pullChat'));
-  if (
-    picks.semantic?.embedding === OLLAMA_EMBEDDING &&
-    !models.some(m => m === OLLAMA_EMBEDDING_MODEL || m.startsWith(`${OLLAMA_EMBEDDING_MODEL}:`))
-  ) {
-    steps.push(t('pullEmbedding', { model: OLLAMA_EMBEDDING_MODEL }));
-  }
-  return steps;
-}
-
 // ── live 插件目录（full 档枚举） ────────────
 //
 // 搜索走官方源（keyword:aalis-plugin，同市场页约定）；npm 镜像（淘宝等）多不支持
 // search API，故这里固定官方源、可 --registry 覆盖。生成项目的 npm install 仍用
-// 用户自己的 npm 配置（与此解耦）。离线/失败回退到静态 STATIC_OTHERS。
+// 用户自己的 npm 配置（与此解耦）。离线/失败回退到模板的离线表。
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 const registryBase = (registry: string) => registry.replace(/\/+$/, '') || DEFAULT_REGISTRY;
 const AALIS_KEYWORD = 'aalis-plugin';
-
-/**
- * 装进依赖、但不是「可加载插件」的伴生包。
- *
- * webui-client 带的是 `aalis-interface` 关键词（纯前端静态资源，无 apply），
- * 加载器不加载静态资源包，插件计数也排除它。
- */
-const NON_PLUGIN_COMPANIONS = new Set(['@aalis/plugin-webui-client']);
-
-/** 依赖集里真正会被加载器发现的插件数 */
-export function countPlugins(enabled: Iterable<string>): number {
-  let n = 0;
-  for (const pkg of enabled) if (!NON_PLUGIN_COMPANIONS.has(pkg)) n++;
-  return n;
-}
-
-// 离线回退：已发布、但不在基础集与各问选项里的其他官方插件。
-const STATIC_OTHERS = [
-  'asr-openai',
-  'asr-whisper-cpp',
-  'draw',
-  'image-generation',
-  'image-sender',
-  'llm-openai-account',
-  'maimai',
-  'mcp-server',
-  'office',
-  'okx-trading',
-  'publish-cloudflare',
-  'publish-review',
-  'tool-browser',
-  'tool-math',
-  'tool-onebot',
-  'trigger-laya',
-  'usage-stats',
-  'websearch-serper',
-].map(s => `@aalis/plugin-${s}`);
 
 /** 检索结果里的一个包 */
 interface Found {
@@ -461,13 +227,6 @@ interface Found {
 
 function namesWithKeyword(objects: Found[], keyword: string): string[] {
   return objects.filter(o => o.package.keywords?.includes(keyword)).map(o => o.package.name);
-}
-
-/** full 档只枚举官方功能插件，系统沙箱随模板安装。 */
-export function toPluginCatalog(objects: Found[]): string[] {
-  return namesWithKeyword(objects, AALIS_KEYWORD).filter(
-    name => name.startsWith('@aalis/') && !/^@aalis\/plugin-(code-)?sandbox-/.test(name),
-  );
 }
 
 // ── 输入校验（纯函数，便于单测；交互层在出错时重问而非静默吞）──────────
@@ -530,16 +289,18 @@ export function validateNpmName(name: string): ValidationResult {
   return { ok: true };
 }
 
-/** 最低 Node 版本：从这一版起，默认记忆后端用的 node:sqlite 不再打印实验特性警告。生成的项目同样写进 engines。 */
+const DOCS = 'https://aalis.acenyan.com';
+
+/** 脚手架自己要的最低 Node 版本，同 package.json 的 engines */
 const MIN_NODE = '24.15.0';
 
-/** 当前 Node（`process.version`，如 v24.15.0）够不够新；不够时写明需要的版本、当前版本与文档站升级一节的地址。 */
-export function checkNodeVersion(current: string): ValidationResult {
-  if (compareVersions(current.slice(1), MIN_NODE)! >= 0) return { ok: true };
+/** 当前 Node（`process.version`，如 v24.15.0）够不够 need；不够时写明需要的版本、当前版本与文档站升级一节的地址。 */
+export function checkNodeVersion(current: string, need = MIN_NODE): ValidationResult {
+  if (compareVersions(current.slice(1), need)! >= 0) return { ok: true };
   return {
     ok: false,
     error: textLines([
-      t('nodeTooOld', { need: MIN_NODE, current }),
+      t('nodeTooOld', { need, current }),
       t('upgradeNode', { url: `${DOCS}/guide/first-run#upgrade-node` }),
     ]),
   };
@@ -685,10 +446,10 @@ async function search(registry: string, keyword: string, cancel?: AbortSignal): 
   }
 }
 
-/** 实时查 npm 的 aalis-plugin 目录；失败返回 null（调用方回退静态表）。 */
+/** 实时查 npm 的 aalis-plugin 目录，交回带这个关键词的包名；失败返回 null（调用方回退静态表）。 */
 async function fetchCatalog(registry: string, cancel?: AbortSignal): Promise<string[] | null> {
   const objects = await search(registry, AALIS_KEYWORD, cancel);
-  return objects && toPluginCatalog(objects);
+  return objects && namesWithKeyword(objects, AALIS_KEYWORD);
 }
 
 /**
@@ -728,9 +489,14 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
  * 查 {registry}/{pkg}/{tag}，即这个标签指向的版本；源上没有这个标签（回 404）时返回 null。查询本身失败时抛错：连不上、超时、
  * 回别的非 2xx，或回的内容不合格式（不是 JSON、版本号认不出写法，见 VERSION）
  */
-async function fetchTagVersion(registry: string, pkg: string, tag: string): Promise<string | null> {
+async function fetchTagVersion(
+  registry: string,
+  pkg: string,
+  tag: string,
+  cancel?: AbortSignal,
+): Promise<string | null> {
   const base = registryBase(registry);
-  const r = await fetch(`${base}/${pkg}/${tag}`, { signal: AbortSignal.timeout(8000) });
+  const r = await fetch(`${base}/${pkg}/${tag}`, { signal: requestSignal(8000, cancel) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const j = (await r.json()) as { version?: unknown };
@@ -759,8 +525,8 @@ export function parseChannel(value: string | undefined): Channel | undefined {
 }
 
 /**
- * 逐包解析写入生成项目 package.json 的版本范围：一律实时查源上的标签（{registry}/{pkg}/<标签>）。检索结果只用来列出有哪些插件，
- * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
+ * 逐包解析要装的版本范围（写进生成项目的 package.json 的，与模板包自己的）：一律实时查源上的标签（{registry}/{pkg}/<标签>）。
+ * 检索结果只用来列出有哪些插件，它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
  * 没给渠道时只查 latest 标签，取它指的那一版：发布者挂在 latest 上的，就是给不选渠道的人装的。给了渠道时另查成熟度不低于它的
  * 那几个标签，在 latest 与这几个标签指的版本里只取成熟度不低于它的（latest 指着更不成熟的版本时也不取），取按 semver 最高的那个；
  * 成熟度按 versionMaturity 判：看预发布号的第一段（不分大小写），正式版最高，第一段不是 rc、beta、alpha 的认不出、不取。
@@ -773,6 +539,7 @@ export async function resolveDepRanges(
   registry: string,
   names: readonly string[],
   channel?: Channel,
+  cancel?: AbortSignal,
 ): Promise<Map<string, string>> {
   const accepted: readonly string[] = channel ? CHANNELS.slice(0, CHANNELS.indexOf(channel) + 1) : [];
   const ripe = (version: string) => {
@@ -783,7 +550,7 @@ export async function resolveDepRanges(
   const ranges = await Promise.all(
     [...new Set(names)].map(async name => {
       // 有一个标签查询失败时当作都没取到，同样回退 latest
-      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag))).catch(
+      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag, cancel))).catch(
         (): (string | null)[] => [],
       );
       const highest = found
@@ -797,235 +564,15 @@ export async function resolveDepRanges(
   return new Map(ranges);
 }
 
-// ── 生成的文件 ──────────────────────────────────────────────
-
-const DOCS = 'https://aalis.acenyan.com';
-const FIRST_RUN_URL = `${DOCS}/guide/first-run`;
-const TROUBLESHOOTING_URL = `${DOCS}/guide/troubleshooting`;
-const TERMINAL_URL = `${DOCS}/guide/terminal`;
-/** webui-server 的默认监听地址与端口 */
-const WEBUI_URL = 'http://127.0.0.1:3000';
-
-/** 生成的文件里按安装界面的语言写的说明（普通字符串，不经字典：生成的文件没有读者语言一说） */
-interface Copy {
-  /** package.json 的 description */
-  description(projectName: string): string;
-  /** 入口 index.mjs 的注释 */
-  entry: string;
-  /** 配置里没有插件段时 plugins 上方的注释 */
-  config: string;
-  readme(o: { projectName: string; hasWebui: boolean; plugins: number }): string;
-}
-
-const COPY: Record<UiLanguage, Copy> = {
-  'zh-CN': {
-    description: projectName => `${projectName} —— 基于 Aalis 的 AI 助手`,
-    entry: `// 从本目录的 node_modules 加载已装的 @aalis 插件。数据目录（配置、密钥、数据、日志）缺省是本目录下的 data/，
-// 用 npm start -- --profile <名> 另开的实例在 data-<名>/；设 AALIS_DATA 或用 npm start -- --data <目录> 可换到别处
-// （npm 要在 -- 之后才把参数传给脚本）。默认开启控制台彩色日志 + data/logs/latest.log 文件日志（无 TTY 时自动关闭染色）。`,
-    config:
-      '# 启用的插件用默认配置启动；需要密钥/地址的在下方 plugins 段填写（密钥在启动时移进同目录的 secrets.yaml，本处换成引用；data/ 已在 .gitignore 里，不入库）。',
-    readme: ({ projectName, hasWebui, plugins }) => `# ${projectName}
-
-基于 [Aalis](${DOCS}) 的 AI 助手项目，由 create-aalis 生成。
-
-## 启动
-
-\`\`\`bash
-npm install        # 生成时跳过了安装的话
-npm start
-\`\`\`
-
-- 第一次运行要做什么：${FIRST_RUN_URL}
-- 安装或启动失败：${TROUBLESHOOTING_URL}
-${hasWebui ? `- 在终端里聊天：实例跑着时，另开一个终端运行 \`npm run aalis\`（用法见 ${TERMINAL_URL}）\n` : ''}
-## 配置
-
-- 数据目录是 \`data/\`：配置、密钥、数据与日志都在里面（已在 \`.gitignore\` 里，不会入库）。设 \`AALIS_DATA\` 或用 \`npm start -- --data <目录>\` 可换到别处。
-- 在同一个项目里另开一个实例：\`npm start -- --profile <名>\`（第一次加 \`--init\`），它的数据目录是 \`data-<名>/\`。
-- 编辑 \`data/aalis.config.yaml\` 调整插件与参数。
-- 密钥/令牌：填进 \`data/aalis.config.yaml\` 里该插件的段${hasWebui ? '，或启动后在 WebUI 插件区打开该插件填写' : ''}。启动时它们会被移进 \`data/secrets.yaml\`（0600），配置文件里换成引用；备份数据目录时连同 \`secrets.yaml\` 一起备份。
-${hasWebui ? `- WebUI 管理界面默认 ${WEBUI_URL} 。\n` : ''}
-## 装更多插件
-
-\`\`\`bash
-npm install @aalis/plugin-<name>
-\`\`\`
-
-装好后重启实例${hasWebui ? '，或在 WebUI 插件区点「重新扫描」' : ''}，新插件才会加载。${hasWebui ? '也可以在 WebUI 的插件市场里搜索安装。' : ''}
-
-> 启用集：${plugins} 个插件。完整生态见 npm 上的 \`aalis-plugin\` 关键词。
-`,
-  },
-  en: {
-    description: projectName => `${projectName} — an AI assistant based on Aalis`,
-    entry: `// Loads the installed @aalis plugins from this directory's node_modules. The data directory (config, secrets, data, logs)
-// defaults to data/ here, and an instance started with npm start -- --profile <name> uses data-<name>/; set AALIS_DATA or
-// use npm start -- --data <directory> to move it (npm passes arguments to the script only after --).
-// Colored console logs and the data/logs/latest.log file log are on by default (coloring turns off without a TTY).`,
-    config:
-      '# Enabled plugins start with their default configuration; fill in keys and addresses in the plugins section below (on start, keys move into secrets.yaml in this directory and are replaced by references here; data/ is in .gitignore and not committed).',
-    readme: ({ projectName, hasWebui, plugins }) => `# ${projectName}
-
-An AI assistant project based on [Aalis](${DOCS}), generated by create-aalis.
-
-## Start
-
-\`\`\`bash
-npm install        # if installing was skipped when generating
-npm start
-\`\`\`
-
-- What to do on the first run: ${FIRST_RUN_URL}
-- If it fails to install or start: ${TROUBLESHOOTING_URL}
-${hasWebui ? `- Chat in the terminal: while the instance is running, run \`npm run aalis\` in another terminal (usage: ${TERMINAL_URL})\n` : ''}
-## Configuration
-
-- The data directory is \`data/\`: configuration, secrets, data and logs all live there (it is in \`.gitignore\` and not committed). Set \`AALIS_DATA\` or use \`npm start -- --data <directory>\` to move it elsewhere.
-- To run another instance in the same project: \`npm start -- --profile <name>\` (add \`--init\` the first time); its data directory is \`data-<name>/\`.
-- Edit \`data/aalis.config.yaml\` to adjust plugins and settings.
-- Keys and tokens: fill them into the plugin's section in \`data/aalis.config.yaml\`${hasWebui ? ', or open the plugin in the WebUI plugin area after starting' : ''}. On start they are moved into \`data/secrets.yaml\` (0600) and replaced by references in the config file; back up \`secrets.yaml\` together with the data directory.
-${hasWebui ? `- The WebUI admin console is at ${WEBUI_URL} by default.\n` : ''}
-## More plugins
-
-\`\`\`bash
-npm install @aalis/plugin-<name>
-\`\`\`
-
-New plugins load after you restart the instance${hasWebui ? ' or use Rescan plugin folders in the WebUI plugin area' : ''}.${hasWebui ? ' You can also search for and install them in the WebUI plugin market.' : ''}
-
-> Enabled plugins: ${plugins}. See the \`aalis-plugin\` keyword on npm for the whole ecosystem.
-`,
-  },
-};
-
-/** 终端客户端经 WebUI 服务连上实例：装了 WebUI 服务的项目才带它（依赖，与调它的 aalis 命令的 npm run aalis） */
-const CLIENT = '@aalis/cli';
-
-/** 写进 package.json 的依赖：内核、runtime、所选插件，装了 WebUI 服务的再加终端客户端 */
-export function dependencyNames(enabled: Set<string>): string[] {
-  return ['@aalis/core', '@aalis/runtime', ...[...enabled].sort(), ...(enabled.has(WEBUI) ? [CLIENT] : [])];
-}
-
-export function renderPackageJson(projectName: string, versions: Map<string, string>, ui: UiLanguage): string {
-  return `${JSON.stringify(
-    {
-      name: projectName,
-      version: '0.1.0',
-      private: true,
-      type: 'module',
-      description: COPY[ui].description(projectName),
-      engines: { node: `>=${MIN_NODE}` },
-      scripts: {
-        start: 'node index.mjs',
-        ...(versions.has(WEBUI) ? { aalis: 'aalis' } : {}),
-      },
-      dependencies: Object.fromEntries(versions),
-    },
-    null,
-    2,
-  )}\n`;
-}
-
-/** 入口：注释跟安装界面的语言，启动报错与仓库根的入口同一句英文 */
-export function renderEntry(ui: UiLanguage): string {
-  return `import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { start } from '@aalis/runtime';
-
-${COPY[ui].entry}
-const here = dirname(fileURLToPath(import.meta.url));
-start({ name: 'Aalis', appDir: here }).catch(err => {
-  console.error('Aalis failed to start:', err);
-  process.exit(1);
-});
-`;
-}
-
-/** Ollama 的两个插件：设了 OLLAMA_HOST 时写上它的 baseUrl */
-const OLLAMA_PLUGINS = new Set([OLLAMA_LLM, OLLAMA_EMBEDDING]);
-
-/** 写进配置的插件段：要密钥的插件留空项，设了 OLLAMA_HOST 时 Ollama 插件写上它 */
-export function pluginSettings(enabled: Set<string>, ollama?: string): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
-  for (const name of [...enabled].sort()) {
-    const stub = KNOWN_CONFIG[name]?.map(key => [key, '']) ?? [];
-    const host = ollama !== undefined && OLLAMA_PLUGINS.has(name) ? [['baseUrl', ollama]] : [];
-    if (stub.length + host.length > 0) out[name] = Object.fromEntries([...stub, ...host]);
-  }
-  return out;
-}
-
-/**
- * 配置文档：插件段（pluginSettings 的结果），给了语言列表时另写 plugin-i18n 的 language（调用方只在这批插件里有它时给）；
- * 没有插件段时的注释跟安装界面的语言
- */
-export function renderConfig(
-  settings: Record<string, Record<string, string>>,
-  ui: UiLanguage,
-  languages?: readonly string[],
-): string {
-  const plugins: Record<string, Record<string, string | readonly string[]>> = languages
-    ? { ...settings, [I18N]: { language: languages } }
-    : settings;
-  const lines = ['logLevel: info'];
-  const configured = Object.keys(plugins);
-  if (configured.length > 0) {
-    lines.push('plugins:');
-    for (const name of configured) {
-      lines.push(`  "${name}":`);
-      // 值写成 JSON（字符串与字符串数组），同时也是合法的 YAML 双引号串与流式序列：引号、反斜杠、冒号与 # 原样读回
-      for (const [key, value] of Object.entries(plugins[name])) lines.push(`    ${key}: ${JSON.stringify(value)}`);
-    }
-  } else {
-    lines.push(COPY[ui].config, 'plugins: {}');
-  }
-  lines.push('disabledPlugins: []');
-  return `${lines.join('\n')}\n`;
-}
-
-export function renderReadme(projectName: string, enabled: Set<string>, ui: UiLanguage): string {
-  return COPY[ui].readme({ projectName, hasWebui: enabled.has(WEBUI), plugins: countPlugins(enabled) });
-}
-
-/** 结尾的「下一步」：进目录、Ollama 要拉的模型、启动，再点名要密钥的插件还要填的键与去哪填 */
-export function renderNextSteps(o: {
-  dir: string;
-  installed: boolean;
-  enabled: Set<string>;
-  /** ollamaSteps 算出的命令 */
-  ollama: TextRef[];
-  tier: Tier;
-}): TextRef {
-  const hasWebui = o.enabled.has(WEBUI);
-  const lines: Shown[] = [
-    t('nextSteps'),
-    `  cd ${o.dir}${o.installed ? '' : ' && npm install'}`,
-    ...o.ollama.map(step => t('indented', { line: step })),
-    '  npm start',
-  ];
-  const unfilled = [...o.enabled]
-    .sort()
-    .flatMap(name => (KNOWN_CONFIG[name] ?? []).map(key => t('unfilledKey', { plugin: name, key })));
-  if (unfilled.length > 0) {
-    lines.push('', t('unfilledKeys'), ...unfilled, t(hasWebui ? 'keyWhereWebui' : 'keyWhere'));
-  }
-  // full 档另装了不少要手配的插件（OneBot 的连接、MongoDB 的 uri 等），上面点名的不是全部
-  if (o.tier === 'full') lines.push('', t('fullOthers'));
-  lines.push('', t('firstRun', { url: FIRST_RUN_URL }));
-  if (o.tier !== 'full') lines.push(t(hasWebui ? 'morePluginsWebui' : 'morePlugins'));
-  return textLines([...lines, '']);
-}
-
 // ── npm install ───────────────────────────────────────────
 
 /**
  * npm install 失败的几类原因：按 npm 的报错认，第一行是原因，其余是修法。浏览器下载与原生编译先于网络认：它们的输出里也可能
- * 带网络错误码，但修法不同
+ * 带网络错误码，但修法不同。project 为在装项目的依赖：装模板包时还没有项目，要在项目目录里跑的修法不写，换源的办法见 templateRetry
  */
 const INSTALL_FAILURES: Array<{
   match: RegExp;
-  explain(stderr: string, found: RegExpExecArray): TextRef[];
+  explain(stderr: string, found: RegExpExecArray, project: boolean): TextRef[];
 }> = [
   {
     match: /\bENOSPC\b/,
@@ -1053,7 +600,7 @@ const INSTALL_FAILURES: Array<{
     explain: () => [t('browserReason'), t('browserMirror'), t('browserSkip')],
   },
   {
-    match: /gyp ERR!|node-gyp|prebuild-install/,
+    match: /^npm (?:error|ERR!) .*(?:gyp ERR!|node-gyp|prebuild-install)/m,
     explain: stderr => {
       const pkg = /^npm (?:error|ERR!) path \S*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m.exec(stderr)?.[1];
       if (!pkg) return [t('nativeReasonUnknown'), t('nativeTools'), t('nativeReplaceUnknown')];
@@ -1062,60 +609,202 @@ const INSTALL_FAILURES: Array<{
   },
   {
     match: /\b(E404|ETARGET)\b/,
-    explain: (_stderr, [, code]) => [t('missingReason', { code }), t('missingFix')],
+    explain: (_stderr, [, code], project) => [t('missingReason', { code }), ...(project ? [t('missingFix')] : [])],
   },
   {
-    match: /\b(ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)\b/,
-    explain: (_stderr, [, code]) => [t('networkReason', { code }), t('networkFix')],
+    // FETCH_ERROR 也用在回应不合格式（如回了网页）等源连得上的错上，只认等不到回应的那一种
+    match:
+      /\b(ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|EIDLETIMEOUT|FETCH_ERROR(?=[\s\S]*network timeout at:))\b/,
+    explain: (_stderr, [, code], project) => [t('networkReason', { code }), ...(project ? [t('networkFix')] : [])],
   },
 ];
 
-/** 安装失败时说明原因和修法，认不出的错误指向 npm 的报错。都给出重试命令，有日志位置时附上。 */
-export function describeInstallFailure(failure: string | Error, dir: string): TextRef {
+/**
+ * 安装失败时说明原因和修法，认不出的错误指向 npm 的报错。都给出怎么重试，有日志位置时附上。failure 是 npm 的报错、起不来时的错误，
+ * 或到了时限时 AbortSignal.timeout 给的 TimeoutError。dir 是装依赖的项目目录，没给时装的是模板包
+ */
+export function describeInstallFailure(failure: string | Error, dir?: string): TextRef {
+  const project = dir !== undefined;
   let explanation: TextRef[] | undefined;
   let log: string | undefined;
   if (typeof failure === 'string') {
     for (const rule of INSTALL_FAILURES) {
       const found = rule.match.exec(failure);
       if (!found) continue;
-      explanation = rule.explain(failure, found);
+      explanation = rule.explain(failure, found, project);
       break;
     }
-    log = /A complete log of this run can be found in:\s*(\S+)/.exec(failure)?.[1];
+    log = /A complete log of this run can be found in:\s*(.+)/.exec(failure)?.[1];
   } else {
-    explanation = [t('startFailed', { error: failure.message })];
+    explanation = [failure.name === 'TimeoutError' ? t('timeoutReason') : t('startFailed', { error: failure.message })];
   }
   const [reason, ...fixes] = explanation ?? [t('unknownReason')];
   return textLines([
-    t('installFailed', { reason }),
+    project ? t('installFailed', { reason }) : t('templateFailed', { name: TEMPLATE, reason }),
     ...fixes,
-    t('retry', { dir }),
+    project ? t('retry', { dir }) : t('templateRetry'),
     ...(log ? [t('npmLog', { log })] : []),
-    t('troubleshooting', { url: TROUBLESHOOTING_URL }),
+    t('troubleshooting', { url: `${DOCS}/guide/troubleshooting` }),
   ]);
 }
 
 /** 失败时留下的 stderr 末尾长度：npm 的报错在最后，前面多是告警 */
 const STDERR_TAIL = 32 * 1024;
 
-/** 装依赖：npm 的输出照常显示在终端，stderr 另留末尾一段，失败时据此认原因 */
-export async function npmInstall(dir: string): Promise<TextRef | undefined> {
-  const failure = await new Promise<string | undefined>((done, fail) => {
-    const child = spawn('npm', ['install'], {
-      cwd: resolve(dir),
-      stdio: ['inherit', 'inherit', 'pipe'],
-      shell: process.platform === 'win32',
+/**
+ * 起 npm 的命令与垫在前面的参数。Windows 上的 npm 是 npm.cmd，只能经 shell 起，要停它时停掉的是 shell、npm 接着跑；所以用当前的
+ * Node 跑它的入口脚本：npm create 起本进程时在 npm_execpath 里给了位置，别的办法起的（那里是别的包管理器或没有）取 Node 自带的那份
+ */
+export function npmCommand(
+  on: { platform: string; execPath: string; npmExecPath?: string } = {
+    platform,
+    execPath: process.execPath,
+    npmExecPath: env.npm_execpath,
+  },
+): [command: string, args: string[]] {
+  if (on.platform !== 'win32') return ['npm', []];
+  const given = on.npmExecPath;
+  const script = given?.endsWith('npm-cli.js') ? given : join(dirname(on.execPath), 'node_modules/npm/bin/npm-cli.js');
+  return [on.execPath, [script]];
+}
+
+/**
+ * 在 dir 里跑一次 npm install，等它退出：成功时为 undefined，失败时是 stderr 末尾一段（据此认原因），起不来时是那个错误。没给 signal
+ * 时 npm 的输出照常显示；给了的在提问中途跑，不碰终端，中止时当场停掉它
+ */
+function runNpmInstall(dir: string, flags: string[] = [], signal?: AbortSignal): Promise<string | Error | undefined> {
+  return new Promise(done => {
+    const terminal = signal ? 'ignore' : 'inherit';
+    const [command, args] = npmCommand();
+    // npm 可能是启动器、外壳再起真正的 npm：自成进程组，停的时候整组一起停。Windows 上起的就是 Node 自己，自成一组还会另开窗口
+    const group = signal !== undefined && platform !== 'win32';
+    const child = spawn(command, [...args, 'install', ...flags], {
+      cwd: dir,
+      stdio: [terminal, terminal, 'pipe'],
+      detached: group,
     });
+    // 等着源回应的 npm 收到 SIGTERM 只记下、不退出；给了 signal 的装在用完就删的目录里，不需要它收拾
+    const stop = () => {
+      try {
+        if (group && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        /* 没起来，或已经退出 */
+      }
+    };
+    signal?.addEventListener('abort', stop);
     let tail = '';
+    let error: Error | undefined;
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
-      stderr.write(chunk);
+      if (!signal) stderr.write(chunk);
       tail = (tail + chunk).slice(-STDERR_TAIL);
     });
-    child.on('error', fail);
-    child.on('close', code => done(code === 0 ? undefined : tail));
-  }).catch((err: Error) => err);
+    child.on('error', err => {
+      error = err;
+    });
+    child.on('close', code => {
+      signal?.removeEventListener('abort', stop);
+      done(error ?? (code === 0 ? undefined : tail));
+    });
+  });
+}
+
+/** 装项目的依赖 */
+export async function npmInstall(dir: string): Promise<TextRef | undefined> {
+  const failure = await runNpmInstall(resolve(dir));
   return failure === undefined ? undefined : describeInstallFailure(failure, dir);
+}
+
+// ── 模板包 ──────────────────────────────────────────────────
+
+const TEMPLATE = '@aalis/template';
+/** 认得的模板格式号 */
+const TEMPLATE_FORMAT: Template['format'] = 1;
+
+/**
+ * npm 装模板包最多用多久（毫秒）。模板包连它的依赖一共不到 80 KB，用得完只会是源没有回应或网络太慢。npm 的 fetch-timeout 管不到
+ * 连接建立不了的情形（握手的包被防火墙丢掉），那时要等系统的 TCP 时限，重试完要好几分钟
+ */
+const DOWNLOAD_LIMIT = 120_000;
+
+/** 下载模板包时当成取消的信号：Ctrl+C、被停掉、终端关掉 */
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/**
+ * 下载模板包：给了渠道的按它挑一版，没给的装 latest；在临时目录里用 npm 装上，导入后就删掉这个目录（失败、取消时也删）。没给
+ * registry 时不替 npm 指定源，它照用户自己的配置取。取不到、到了时限、读不进来、格式号不认或当前 Node 不够它要的版本时抛 TextError，
+ * 取消时抛 AbortError。say 把进度与提示显示出来
+ */
+export async function downloadTemplate(
+  o: { registry?: string; channel?: Channel },
+  say: (text: TextRef) => void,
+  cancel?: AbortSignal,
+): Promise<Template> {
+  say(t('downloading'));
+  // 提问时终端按读键模式，Ctrl+C 由提问收下（cancel）；不提问时它是进程信号。收下信号才来得及停 npm、删临时目录；经 npm 起时一次
+  // Ctrl+C 会收到两次（终端发一次，npm 再转一次），所以删完才撤下
+  const interrupt = new AbortController();
+  const onSignal = () => interrupt.abort();
+  for (const name of STOP_SIGNALS) process.on(name, onSignal);
+  const signal = cancel ? AbortSignal.any([cancel, interrupt.signal]) : interrupt.signal;
+  const dir = mkdtempSync(join(tmpdir(), 'create-aalis-'));
+  try {
+    let range = 'latest';
+    if (o.channel) {
+      // 查标签不经 npm，只看得到环境变量里的源：npm create 起本进程时把命令行与 .npmrc 里的源写进小写的那个
+      const registry = o.registry || env.npm_config_registry || env.NPM_CONFIG_REGISTRY || DEFAULT_REGISTRY;
+      range = (await resolveDepRanges(registry, [TEMPLATE], o.channel, signal)).get(TEMPLATE)!;
+      signal.throwIfAborted();
+      if (range === 'latest') say(t('templateFallback', { name: TEMPLATE, channel: o.channel }));
+    }
+    // 写成依赖再装：dir 自己有 package.json，npm 不会往上找到别的项目去装，版本范围也不经命令行
+    const manifest = join(dir, 'package.json');
+    writeFileSync(manifest, JSON.stringify({ private: true, dependencies: { [TEMPLATE]: range } }));
+    const flags = [
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      // 用户把 npm 配成静默时它不写报错，就认不出原因
+      '--loglevel=error',
+      // 缓存里的旧清单先向源核过，latest 才是现在的那一版
+      '--prefer-online',
+      // npm 缺省隔 10 秒、60 秒各重试一次，断网时一分多钟才报出来
+      '--fetch-retry-mintimeout=1000',
+      '--fetch-retry-maxtimeout=5000',
+      // 源收下请求却不回应时，npm 缺省等 5 分钟才换下一次
+      '--fetch-timeout=30000',
+      ...(o.registry ? ['--registry', o.registry] : []),
+    ];
+    const limited = requestSignal(DOWNLOAD_LIMIT, signal);
+    const failure = await runNpmInstall(dir, flags, limited);
+    signal.throwIfAborted();
+    if (failure !== undefined) {
+      if (typeof failure === 'string') stderr.write(failure);
+      throw new TextError(describeInstallFailure(limited.aborted ? limited.reason : failure));
+    }
+    let template: Template | undefined;
+    try {
+      const entry = pathToFileURL(createRequire(manifest).resolve(TEMPLATE)).href;
+      ({ default: template } = (await import(entry)) as { default?: Template });
+    } catch (err) {
+      const [reason] = String(err).split('\n');
+      throw new TextError(textLines([t('templateBroken', { name: TEMPLATE, reason }), t('templateRetry')]));
+    }
+    signal.throwIfAborted();
+    if (template?.format !== TEMPLATE_FORMAT) throw new TextError(t('templateFormat'));
+    const node = checkNodeVersion(version, template.minNode);
+    if (!node.ok) throw new TextError(node.error);
+    return template;
+  } finally {
+    try {
+      // Windows 上刚停掉的进程可能还占着文件，删不掉时隔一会儿再试
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    } catch {
+      /* 不影响结果：模板已经读进内存，留下的只是系统临时目录里不到 1 MB 的一份，由系统清理 */
+    }
+    for (const name of STOP_SIGNALS) process.off(name, onSignal);
+  }
 }
 
 // ── 主流程 ──────────────────────────────────────────────────
@@ -1132,7 +821,7 @@ function argValue(flag: string): string | undefined {
 }
 
 /** 带取值的 flag：紧随其后的一个 token 是它的值，不得再当位置参数。 */
-const VALUE_FLAGS = new Set(['--tier', '--registry', '--lang', '--channel']);
+const VALUE_FLAGS = new Set(['--tier', '--registry', '--lang', '--channel', '--webui-host']);
 const YES_FLAGS = ['--yes', '-y'];
 const SWITCHES = new Set([...YES_FLAGS, '--advanced', '--force', '--no-install']);
 
@@ -1158,6 +847,23 @@ export function positionalArgs(args: string[]): string[] {
   return out;
 }
 
+/** `--webui-host` 的值：IP 地址或主机名照原样，没给时为 undefined，别的（带端口、方括号、协议的）抛出写明写法的错误 */
+export function parseWebuiHost(value: string | undefined): string | undefined {
+  if (value === undefined || isIP(value) || /^[\p{L}\p{N}._-]+$/u.test(value)) return value;
+  throw new TextError(t('badWebuiHost', { host: value }));
+}
+
+/**
+ * `--registry` 的值：http 或 https 的完整网址照原样，没给时为 undefined，别的抛出写明写法的错误。少写协议的，npm 只告警、改用别的源；
+ * 带用户名或口令的，npm 认，fetch 却不收，各包的版本就都查不到。写错又带 @ 的可能写着口令，报错里不写出给的值
+ */
+export function parseRegistry(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const url = /^https?:\/\/[^/]/i.test(value) ? URL.parse(value) : null;
+  if (url && !url.username && !url.password) return value;
+  throw new TextError(value.includes('@') ? t('registryCredentials') : t('badRegistry', { registry: value }));
+}
+
 function fail(message: string): never {
   console.error(message);
   exit(1);
@@ -1165,7 +871,15 @@ function fail(message: string): never {
 
 // 非交互终端（管道 / 某些 IDE 终端 / CI）下进交互模式会在 readline 遇 EOF 时静默空退
 // （exit 0、无项目、无报错）。提前拦截并给可操作指引，避免「看着像用不了」。
-const NON_TTY_GUIDE = textLines(['', t('nonTty'), t('nonTtyYes'), t('nonTtyTier'), t('nonTtyKeys'), '']);
+const NON_TTY_GUIDE = textLines([
+  '',
+  t('nonTty'),
+  t('nonTtyYes'),
+  t('nonTtyTier'),
+  t('nonTtyServer'),
+  t('nonTtyKeys'),
+  '',
+]);
 
 /** 选语言包时不装的那一项 */
 const NO_PACK = '';
@@ -1178,6 +892,7 @@ function checkTargetDir(dir: string, ui: UiLanguage, force?: boolean): void {
 
 /** 提问得到的答案 */
 interface Answers {
+  template: Template;
   force?: boolean;
   projectName: string;
   plan: Plan;
@@ -1187,28 +902,34 @@ interface Answers {
   probe: OllamaProbe | null;
   /** 安装界面的语言：终端与生成的文件按它写 */
   ui: UiLanguage;
-  /** 写进 plugin-i18n 配置的语言列表；这批插件里没有它时没有 */
+  /** WebUI 服务的监听地址：给了 --webui-host 时才有 */
+  webuiHost?: string;
+  /** Aalis 的语言列表；这批插件里没有按读者语言显示的那个（template.i18n）时没有 */
   languages?: string[];
 }
 
 /**
- * 逐项定下装什么：安装界面的语言（没给 --lang 时第一问）、项目名、档与各档的所选；这批插件里有 plugin-i18n 时，没给 --lang 而
- * 系统语言没有插件提供的，交互模式去源上找语言包、非交互只提示，最后排语言列表（给了 --lang 时照它写）。没有终端提问时一律取默认
+ * 逐项定下装什么：安装界面的语言（没给 --lang 时第一问）、项目名，下载模板包后照它问档与各档的所选；这批插件里有按读者语言显示的
+ * 那个时，没给 --lang 而系统语言没有插件提供的，交互模式去源上找语言包、非交互只提示，最后排语言列表（给了 --lang 时照它写）。没有
+ * 终端提问时一律取默认
  */
 export async function collect(
   prompter: Prompter | undefined,
   o: {
     name?: string;
-    tier?: Tier;
+    /** --tier 的值，不分大小写 */
+    tier?: string;
     advanced: boolean;
     force: boolean;
     host?: string;
-    lancedb: boolean;
     /** 识别到的系统语言（systemLanguage） */
     system: string;
     /** --lang 给的语言列表 */
     languages?: readonly string[];
     registry: string;
+    /** --webui-host 的值 */
+    webuiHost?: string;
+    loadTemplate: (say: (text: TextRef) => void, cancel?: AbortSignal) => Promise<Template>;
   },
 ): Promise<Answers> {
   const signal = prompter?.signal;
@@ -1223,17 +944,26 @@ export async function collect(
   const projectName =
     o.name ?? (prompter ? await prompter.text(t('projectName'), 'my-aalis-bot', validateNpmName) : 'my-aalis-bot');
   checkTargetDir(resolve(cwd(), projectName), ui, o.force);
+  const template = await o.loadTemplate(text => console.log(show(text)), signal);
+  const { tiers } = template;
+  let tier = template.defaultTier;
+  if (o.tier !== undefined) {
+    const given = tiers.find(({ name }) => name === o.tier?.toLowerCase());
+    if (!given)
+      throw new TextError(t('unknownTier', { tier: o.tier, tiers: tiers.map(({ name }) => name).join(' / ') }));
+    tier = given.name;
+  }
   if (prompter && !o.advanced) console.log(show(t('advancedHint')));
-  const tier =
-    o.tier ??
-    (prompter && o.advanced ? (await prompter.choose(t('tierTitle'), TIER_OPTIONS, 'standard')).name : 'standard');
+  if (prompter && o.advanced) tier = (await prompter.choose(t('tierTitle'), tiers, tier)).name;
+  const lancedb = template.lancedbSupported(platform, arch);
 
   let plan: Plan = { tier: 'bare' };
   let probe: OllamaProbe | null = null;
   if (tier === 'full') {
     // 插件目录：只有 full 档用它枚举全部官方插件，其余各档的插件是固定的
-    const official = await fetchCatalog(o.registry, signal);
+    const found = await fetchCatalog(o.registry, signal);
     signal?.throwIfAborted();
+    const official = found && template.officialPlugins(found);
     if (!official) console.warn(show(t('catalogOffline')));
     // 镜像源多不支持检索，却照样回 200 与空结果：不提示的话 full 档会悄悄少装
     else if (official.length === 0) console.warn(show(t('catalogEmpty', { registry: o.registry })));
@@ -1244,17 +974,18 @@ export async function collect(
     if (probe) console.log(show(t(probe.chat ? 'ollamaFound' : 'ollamaFoundNoChat', { base: probe.base })));
     const ollama = probe !== null;
     const picks = prompter
-      ? await askPicks(prompter, { tier, advanced: o.advanced, ollama, lancedb: o.lancedb })
-      : defaultPicks(tier, ollama);
+      ? await askPicks(prompter, template, { tier, advanced: o.advanced, ollama, lancedb })
+      : template.defaultPicks(tier, ollama);
     plan = { tier, picks };
   }
-  const enabled = pluginSet(plan, o.lancedb);
-  const answers = { projectName, plan, enabled, probe, ui, force: o.force };
-  if (!enabled.has(I18N)) return answers;
+  const enabled = template.pluginSet(plan, lancedb);
+  if (o.webuiHost !== undefined && !enabled.has(template.webui)) throw new TextError(t('noWebui'));
+  const answers = { template, projectName, plan, enabled, probe, ui, webuiHost: o.webuiHost, force: o.force };
+  if (!enabled.has(template.i18n)) return answers;
 
   // 没给 --lang、系统语言又没有插件提供时：交互模式按关键词找语言包，问是否一起装；非交互不检索，只提示
   if (o.languages) return { ...answers, languages: [...o.languages] };
-  const provided = [...FIRST_PARTY_LANGUAGES];
+  const provided = [...template.languages];
   let at = matchLanguage([o.system], provided);
   const language = { name: selfName(o.system), tag: o.system };
   if (at === undefined) {
@@ -1291,36 +1022,37 @@ async function orderLanguages(p: Prompter, defaults: readonly string[]): Promise
 }
 
 /**
- * 写出项目：package.json、入口（含 WebUI 服务时用 npm 脚本调用 aalis 命令）、数据目录（配置与空的密钥文件）、.gitignore 与 README。生成物的语言只取 answers.ui（第一问选的
- * 安装界面语言），不看识别到的系统语言。按依赖的次序交回版本写成 latest 的包（都取不到或查询失败的，见 resolveDepRanges）
+ * 写出项目：模板渲染的全部文件，照它给的先后。生成物的语言只取 answers.ui（第一问选的安装界面语言），不看识别到的系统语言。按依赖的
+ * 次序交回版本写成 latest 的包（都取不到或查询失败的，见 resolveDepRanges）
  */
 export async function writeProject(
   answers: Answers,
   o: { dir: string; registry: string; host?: string; channel?: Channel },
 ): Promise<string[]> {
-  const { projectName, enabled, ui } = answers;
-  const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), o.channel);
-  checkTargetDir(o.dir, ui, answers.force);
+  const { template, projectName, enabled, ui, languages, webuiHost, force } = answers;
+  const versions = await resolveDepRanges(o.registry, template.dependencyNames(enabled), o.channel);
+  checkTargetDir(o.dir, ui, force);
   mkdirSync(o.dir, { recursive: true });
-  const flag = answers.force ? 'w' : 'wx';
-  writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, versions, ui), { flag });
-  writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), { flag });
-  // 数据目录：配置文件存在即算初始化过（runtime 的判据）。目录与两个文件都收紧权限：mode 只对新建的生效，已有的另外改
-  const homeDir = resolve(o.dir, 'data');
-  mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-  chmodSync(homeDir, 0o700);
-  const config = renderConfig(pluginSettings(enabled, o.host), ui, answers.languages);
-  for (const [name, text] of [
-    ['secrets.yaml', ''],
-    ['aalis.config.yaml', config],
-  ]) {
-    const path = resolve(homeDir, name);
-    writeFileSync(path, text, { flag, mode: 0o600 });
-    chmodSync(path, 0o600);
+  for (const { path, text, mode } of template.render({
+    projectName,
+    versions,
+    enabled,
+    ui,
+    languages,
+    ollama: o.host,
+    webuiHost,
+  })) {
+    const file = resolve(o.dir, path);
+    const parent = dirname(file);
+    if (parent !== o.dir) {
+      // 给了权限的文件，所在的子目录跟着收紧：读得到它的人才进得去。mode 只对新建的生效，已有的另外改
+      const dirMode = mode === undefined ? undefined : mode | ((mode & 0o444) >> 2);
+      mkdirSync(parent, { recursive: true, mode: dirMode });
+      if (dirMode !== undefined) chmodSync(parent, dirMode);
+    }
+    writeFileSync(file, text, { flag: force ? 'w' : 'wx', mode });
+    if (mode !== undefined) chmodSync(file, mode);
   }
-  // 配置和密钥都在数据目录里，只忽略项目根下的 data/ 和 data-<名>/。
-  writeFileSync(resolve(o.dir, '.gitignore'), 'node_modules/\n/data/\n/data-*/\n*.log\ndist/\n', { flag });
-  writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), { flag });
   return [...versions].filter(([, range]) => range === 'latest').map(([name]) => name);
 }
 
@@ -1343,26 +1075,26 @@ async function main(): Promise<void> {
     fail(show(textOf(err)));
   }
   if (parsed && !parsed.ok) fail(show(parsed.error));
-  const tierFlag = argValue('--tier');
-  const interactive = tierFlag === undefined && !YES_FLAGS.some(flag => args.includes(flag));
-  const registry = argValue('--registry') ?? DEFAULT_REGISTRY;
+  const tier = argValue('--tier');
+  const interactive = tier === undefined && !YES_FLAGS.some(flag => args.includes(flag));
   if (interactive && !stdin.isTTY) fail(show(NON_TTY_GUIDE));
   if (name !== undefined) {
     const r = validateNpmName(name);
     if (!r.ok) fail(show(t('badProjectName', { name, error: r.error })));
   }
-  const tier =
-    tierFlag === undefined ? undefined : TIER_OPTIONS.find(option => option.name === tierFlag.toLowerCase())?.name;
-  if (tierFlag !== undefined && tier === undefined) fail(show(t('unknownTier', { tier: tierFlag })));
   let host: string | undefined;
   let channel: Channel | undefined;
+  let webuiHost: string | undefined;
+  let given: string | undefined;
   try {
     host = ollamaHost(env.OLLAMA_HOST);
     channel = parseChannel(argValue('--channel'));
+    webuiHost = parseWebuiHost(argValue('--webui-host'));
+    given = parseRegistry(argValue('--registry'));
   } catch (err) {
     fail(show(textOf(err)));
   }
-  const lancedb = lancedbSupported(platform, arch);
+  const registry = given ?? DEFAULT_REGISTRY;
 
   // 问完就关掉终端提问：装依赖期间 Ctrl+C 要照常能中止 npm
   const prompter = interactive ? createPrompter(stdin, stdout, ui) : undefined;
@@ -1374,26 +1106,29 @@ async function main(): Promise<void> {
       advanced: args.includes('--advanced'),
       force: args.includes('--force'),
       host,
-      lancedb,
       system,
       languages,
       registry,
+      webuiHost,
+      loadTemplate: (say, cancel) => downloadTemplate({ registry: given, channel }, say, cancel),
     });
   } catch (err) {
-    // 收齐答案前按 Ctrl+C：结束提问，不写文件
-    if ((err as Error).name !== 'AbortError') throw err;
-    console.error(`\n${shown(t('cancelled'), prompter?.language ?? ui)}`);
-    process.exitCode = 130;
+    // 收齐答案前按 Ctrl+C，或取不到模板、--tier 认不出、--webui-host 用不上：写明后结束，不写文件
+    const cancelled = (err as Error).name === 'AbortError';
+    if (!cancelled && !isTextError(err)) throw err;
+    const lines = cancelled ? textLines(['', t('cancelled')]) : textOf(err);
+    console.error(shown(lines, prompter?.language ?? ui));
+    process.exitCode = cancelled ? 130 : 1;
     return;
   } finally {
     prompter?.close();
   }
-  const { projectName, plan, enabled } = answers;
+  const { template, projectName, plan, enabled } = answers;
   const say = (text: Shown) => shown(text, answers.ui);
 
   const targetDir = resolve(cwd(), projectName);
   const latest = await writeProject(answers, { dir: targetDir, registry, host, channel });
-  console.log(`\n${say(t('generated', { dir: targetDir, count: countPlugins(enabled) }))}`);
+  console.log(`\n${say(t('generated', { dir: targetDir, count: template.countPlugins(enabled) }))}`);
   if (channel && latest.length > 0) console.log(say(t('channelFallback', { channel, names: latest })));
 
   const install = !args.includes('--no-install');
@@ -1402,8 +1137,10 @@ async function main(): Promise<void> {
     const failure = await npmInstall(projectName);
     if (failure) fail(`\n${say(failure)}`);
   }
-  const ollama = plan.tier === 'minimal' || plan.tier === 'standard' ? ollamaSteps(plan.picks, answers.probe) : [];
-  console.log(`\n${say(renderNextSteps({ dir: projectName, installed: install, enabled, ollama, tier: plan.tier }))}`);
+  const ollama =
+    plan.tier === 'minimal' || plan.tier === 'standard' ? template.ollamaSteps(plan.picks, answers.probe) : [];
+  const next = template.nextSteps({ dir: projectName, installed: install, enabled, ollama, tier: plan.tier });
+  console.log(`\n${say(next)}`);
 }
 
 // 仅在作为 CLI 直接执行时运行 main；被 import（单测纯函数）时不自动跑。
