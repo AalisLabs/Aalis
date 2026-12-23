@@ -171,6 +171,10 @@ it('按时间区间读时，结果写明读的是哪一段，写成本地时间�
   const [since, until] = [new Date(2026, 11, 22, 8, 0), new Date(2026, 11, 22, 9, 30)].map(at => at.toISOString());
   expect((await readHistory({ since, until })).range).toEqual({ from: '12/22 08:00', to: '12/22 09:30' });
   expect((await readHistory({ until })).range).toEqual({ to: '12/22 09:30' });
+  expect((await readHistory({ since: '2026-12-22', until: '2026-12-22' })).range).toEqual({
+    from: '12/22 00:00',
+    to: '12/22 23:59',
+  });
   expect(await readHistory({})).not.toHaveProperty('range');
 });
 

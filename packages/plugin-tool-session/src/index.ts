@@ -7,7 +7,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { type BoundOf, config, definePlugin, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, formatTimeLabel, type Message } from '@aalis/schema-message';
+import { CONTROL_KINDS, formatTimeLabel, type Message, parseTime } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
@@ -59,32 +59,21 @@ type SessionHistoryResult = Extract<SessionHistoryReadResult, { ok: true }>;
 
 /**
  * 把一个时间值解析为毫秒时间戳。接受：
- * - number：直接当毫秒时间戳（有限值）。
- * - 纯数字字符串：当毫秒时间戳。
- * - ISO 8601 等可被 `Date.parse` 识别、写明年份的字符串。
+ * - 数或纯数字字符串：毫秒时间戳，0 是从头。别的早于 1973 年 3 月的不收，多半是别的写法（不带分隔的日期 20261222、按秒的时间戳）。
+ * - ISO 8601 等写明年月日的字符串，读法见 schema-message 的 parseTime：没写时区的按进程的时区，只写日期的取那天的 timeOfDay。
  * 无法解析时返回 `null`。
  */
-export function parseTimestamp(value: unknown): number | null {
-  if (value == null || value === '') return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed === '') return null;
-    if (/^\d+$/.test(trimmed)) {
-      const n = Number(trimmed);
-      return Number.isFinite(n) ? n : null;
-    }
-    // 没写年份的（如历史里的时间标注 12/22 12:30）会被 Date.parse 读成 2001 年
-    if (!/^\d{4}[-/]/.test(trimmed)) return null;
-    const parsed = Date.parse(trimmed);
-    return Number.isNaN(parsed) ? null : parsed;
+export function parseTimestamp(value: unknown, timeOfDay?: string): number | null {
+  if (typeof value === 'number' || (typeof value === 'string' && /^\s*\d+\s*$/.test(value))) {
+    const ms = Number(value);
+    return ms === 0 || (Number.isFinite(ms) && ms >= 1e11) ? ms : null;
   }
-  return null;
+  return typeof value === 'string' ? (parseTime(value, timeOfDay) ?? null) : null;
 }
 
 /**
  * 根据工具入参解析出时间区间 [fromTs, toTs]（毫秒）。
- * - 给定 `since`/`until`（ISO 或毫秒）→ 绝对区间；`until` 省略时取 `now`。
+ * - 给定 `since`/`until`（ISO 或毫秒）→ 绝对区间；`until` 省略时取 `now`。只写日期的，`since` 从那天零点起，`until` 到那天的最后一刻。
  * - 否则给定 `within_minutes`（正数）→ 相对区间 [now - N 分钟, now]。
  * - 都没给 → 返回 `null`（调用方退回纯条数检索）。
  * 解析失败或区间非法时返回 `{ error }`。
@@ -102,15 +91,15 @@ export function resolveTimeRange(
     if (hasSince) {
       const parsed = parseTimestamp(args.since);
       if (parsed == null) {
-        return { error: `无法解析 since 时间：${String(args.since)}（请用 ISO 8601 或毫秒时间戳）` };
+        return { error: `无法解析 since 时间：${String(args.since)}（请用写明年月日的 ISO 8601 或毫秒时间戳）` };
       }
       fromTs = parsed;
     }
     let toTs = now;
     if (hasUntil) {
-      const parsed = parseTimestamp(args.until);
+      const parsed = parseTimestamp(args.until, '23:59:59.999');
       if (parsed == null) {
-        return { error: `无法解析 until 时间：${String(args.until)}（请用 ISO 8601 或毫秒时间戳）` };
+        return { error: `无法解析 until 时间：${String(args.until)}（请用写明年月日的 ISO 8601 或毫秒时间戳）` };
       }
       toTs = parsed;
     }
@@ -334,11 +323,12 @@ function registerSessionHistoryTools(
             since: {
               type: 'string',
               description:
-                '时间区间下界，ISO 8601（如 2026-06-15T08:00:00Z）或毫秒时间戳。给定 since/until 即进入区间模式。',
+                '时间区间下界，ISO 8601（如 2026-06-15T08:00，没写时区的按服务所在的时区，只写日期的从那天 0 点起）或毫秒时间戳。给定 since/until 即进入区间模式。',
             },
             until: {
               type: 'string',
-              description: '时间区间上界，ISO 8601 或毫秒时间戳。省略时默认取「现在」。',
+              description:
+                '时间区间上界，ISO 8601（只写日期的到那天结束，要一整天就两头写同一天）或毫秒时间戳。省略时默认取「现在」。',
             },
           },
           required: ['sessionId'],

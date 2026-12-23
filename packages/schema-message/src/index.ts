@@ -416,6 +416,23 @@ export function formatTimeLabel(ts: number, now: number): string {
   return `${prefix}${d.getMonth() + 1}/${d.getDate()} ${hours}:${mins}`;
 }
 
+/** 年月日，后面可以有时分（秒与毫秒）与时区（Z 或 ±HH:MM） */
+const WRITTEN_TIME =
+  /^((\d{4})[-/](\d{1,2})[-/](\d{1,2}))([T\s]\s*\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+/**
+ * 把人或模型写的时间读成毫秒时间戳，没写时区的与 {@link formatTimeLabel} 同按进程的时区；只写日期的取那天的 timeOfDay，缺省零点。
+ * 写法不是 WRITTEN_TIME 的、没有那一天的（如 2 月 30 日）、读不成的交回 undefined：Date.parse 把没写年份的（如同年的时间标注
+ * 12/22 12:30）读成 2001 年，把月末之后的日子推进下个月，把 CST 当成美国中部时间
+ */
+export function parseTime(text: string, timeOfDay = '00:00'): number | undefined {
+  const [written, date, year, month, day, clock] = WRITTEN_TIME.exec(text.trim()) ?? [];
+  if (!written || new Date(Date.UTC(+year, +month - 1, +day)).getUTCMonth() !== +month - 1) return undefined;
+  // 只写日期的 ISO 串会被 Date.parse 按 UTC 零点读
+  const at = Date.parse(clock ? written : `${date} ${timeOfDay}`);
+  return Number.isNaN(at) ? undefined : at;
+}
+
 /**
  * 交给模型的历史与摘要输入共用的正文。用户消息有时间戳和正文时加上 {@link formatTimeLabel} 的时间标注，
  * 补回的消息在括号里注明「漏收」，让模型区分漏收与已读未回。开头已有相同标注或不需标注时原样返回。

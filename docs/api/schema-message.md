@@ -242,6 +242,7 @@ quoted(text: string): string;                   // 别人说的一段话引在�
 arrivalTag(message: Pick<IncomingMessage, 'arrival'>): string;
 placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOver'>): number | undefined;
 formatTimeLabel(ts: number, now: number): string;
+parseTime(text: string, timeOfDay?: string): number | undefined;
 modelContent(m: Message, now: number): Message['content'];
 afterCut(m: Pick<Message, 'timestamp' | 'metadata'>, cut: number): boolean;
 settledBefore(messages: readonly Pick<Message, 'metadata'>[]): number;
@@ -266,7 +267,7 @@ interface MessageUnit {
 
 `wireFunctionName` 与 `originalFunctionNames` 是各家模型服务适配共用的函数名写法。模型服务收的函数名只含字母、数字、`_` 与 `-`，至少 1 个字符，另有长度上限，各家不同，由适配按自己的上限传 `limit`（不小于 9）：`wireFunctionName` 把不超过上限、非空、只含这几种字符的名字原样交回，别的（超过上限的、空的、含别的字符的）把字母、数字、`_` 与 `-` 以外的每个 UTF-16 码元换成 `_`，取前 `limit - 9` 个字符，接 `_` 与整个原名的 `fingerprint`（见 [schema-i18n](./schema-i18n.md)，8 位小写十六进制），至多 `limit` 个字符；散列取的是原名，`a.b` 与 `a_b` 发出去不同。适配发出工具声明与历史里助手的工具调用时用它。`originalFunctionNames` 按这一次请求发出的函数名（`request` 的工具声明 `tools` 与历史 `messages` 里助手的工具调用，传整个 `ChatModelRequest` 即可）与同一个上限，交回把发出去的写法换回原名的函数，这次没有发出的名字原样交回，适配取回模型的调用时用它；两个不同的名字发出去是同一个写法时抛 `clash` 交回的错（交给它两个原名 `first`、`second` 与发出的写法 `name`，错误的文字由调用方写），适配据此不发这次请求。服务商回给、原样带回下一轮的内容（`replay`）里是发出的写法，换写是确定的，与同一份声明对得上。
 
-`formatTimeLabel(ts, now)` 按本地时间把毫秒时间戳 `ts` 写成 `M/D HH:mm`，与 `now` 不同年时写成 `YYYY/M/D HH:mm`。同一天也写月日，避免过了零点就改写整段历史的标注。
+`formatTimeLabel(ts, now)` 按本地时间把毫秒时间戳 `ts` 写成 `M/D HH:mm`，与 `now` 不同年时写成 `YYYY/M/D HH:mm`。同一天也写月日，避免过了零点就改写整段历史的标注。`parseTime(text, timeOfDay)` 把人或模型写的时间读成毫秒时间戳：要写明年月日，后面可以有时分秒与时区（`Z` 或 `±HH:MM`）；没写全的（如同年的标注没有年份）、没有那一天的（如 2 月 30 日）、后面跟着别的字的（如 `CST`）与读不成的给 `undefined`；没写时区的同样按本地时间，只写日期的取那天的 `timeOfDay`，缺省 `00:00`。会话工具的时间区间与工作流 `once` 触发器的 `runAt` 用它。
 
 `modelContent(m, now)` 返回模型历史与摘要文字稿共用的正文。用户消息有非零时间戳和非空正文时，函数在正文前加上带括号的时间和一个空格，如 `(12/7 21:56) 在吗`。存档补回的消息（`metadata[WellKnownMetadataKeys.Backfilled] === true`）写成 `(12/7 21:56 漏收) 在吗`。正文以相同的带括号标注开头时不重复加。其他角色、没有时间戳或没有正文时，函数原样返回 `m.content`。
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseTimestamp, resolveTimeRange } from '../../packages/plugin-tool-session/src/index.js';
 
 // ════════════════════════════════════════════════════════════
@@ -21,11 +21,54 @@ describe('parseTimestamp', () => {
     expect(parseTimestamp('12/22 12:30')).toBeNull();
     expect(parseTimestamp('2025/12/22 12:30')).toBe(new Date(2025, 11, 22, 12, 30).getTime());
   });
+  it('写了年份没写到日的不收：说不清是哪一刻', () => {
+    expect(parseTimestamp('2026-12')).toBeNull();
+    expect(parseTimestamp('2026/12')).toBeNull();
+  });
+  // Date.parse 把月末之后的那几天推进下个月，2 月 30 日读成 3 月 2 日
+  it.each([
+    '2026-11-31',
+    '2026-02-30T09:00',
+    '2027-02-29 09:00',
+    '2026/11/31 09:00',
+    '2026-11-31T09:00+08:00',
+    '2026-13-01',
+    '2026-00-10',
+  ])('没有这一天的不收：%s', text => {
+    expect(parseTimestamp(text)).toBeNull();
+    expect(parseTimestamp(text, '23:59:59.999')).toBeNull();
+  });
+  it.each([
+    ['2028-02-29', new Date(2028, 1, 29).getTime()],
+    ['2026-1-5 9:00', new Date(2026, 0, 5, 9).getTime()],
+    ['2026-12-22T15:00:30.5', new Date(2026, 11, 22, 15, 0, 30, 500).getTime()],
+    ['2026-12-22 15:00 +08:00', Date.UTC(2026, 11, 22, 7)],
+    ['2026-12-22T15:00-0500', Date.UTC(2026, 11, 22, 20)],
+    ['2026-12-22t15:00z', Date.UTC(2026, 11, 22, 15)],
+  ])('有这一天的照收：%s', (text, at) => {
+    expect(parseTimestamp(text)).toBe(at);
+  });
+  // CST 在这里多半说的是北京时间，Date.parse 按美国中部时间读
+  it.each([
+    '2026-12-22 15:00 CST',
+    '2026-12-22 15:00 左右',
+    '2026-12-22 上午',
+  ])('时刻后面跟着别的字的不收：%s', text => {
+    expect(parseTimestamp(text)).toBeNull();
+  });
+  it('太小的数不是毫秒时间戳（不带分隔的日期、按秒的时间戳），不当成 1970 年', () => {
+    for (const value of ['20261222', 20261222, '1782000000', 1_782_000_000, 1, -1])
+      expect(parseTimestamp(value)).toBeNull();
+  });
+  it('0 是从头', () => {
+    expect([parseTimestamp(0), parseTimestamp('0')]).toEqual([0, 0]);
+  });
   it('空 / null / 非法字符串返回 null', () => {
     expect(parseTimestamp('')).toBeNull();
     expect(parseTimestamp(null)).toBeNull();
     expect(parseTimestamp(undefined)).toBeNull();
     expect(parseTimestamp('not-a-date')).toBeNull();
+    expect(parseTimestamp('2026-13-01')).toBeNull();
     expect(parseTimestamp(Number.NaN)).toBeNull();
   });
 });
@@ -90,5 +133,29 @@ describe('resolveTimeRange', () => {
     const from = NOW - 60 * 60_000;
     const r = resolveTimeRange({ since: String(from), until: String(NOW) }, NOW);
     expect(r).toEqual({ fromTs: from, toTs: NOW });
+  });
+});
+
+describe('只写日期', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  // 与历史里每句话前的时间标注、易变块里的当前时间同一个时区
+  it.each([
+    'Asia/Shanghai',
+    'America/New_York',
+  ])('按进程的时区算：since 从那天零点起，until 到那天的最后一刻，两头写同一天就是那一整天；TZ 为 %s', tz => {
+    vi.stubEnv('TZ', tz);
+    const day = { fromTs: new Date(2026, 11, 24).getTime(), toTs: new Date(2026, 11, 25).getTime() - 1 };
+    const now = new Date(2026, 11, 26, 10, 0).getTime();
+    expect(resolveTimeRange({ since: '2026-12-24' }, now)).toEqual({ fromTs: day.fromTs, toTs: now });
+    expect(resolveTimeRange({ since: '2026-12-24', until: '2026-12-24' }, now)).toEqual(day);
+    expect(resolveTimeRange({ since: ' 2026/12/24 ', until: '2026/12/24' }, now)).toEqual(day);
+  });
+
+  it('写到时分的不受影响：until 就是那一刻', () => {
+    expect(resolveTimeRange({ until: '2026-12-24T18:00' }, NOW)).toEqual({
+      fromTs: 0,
+      toTs: new Date(2026, 11, 24, 18, 0).getTime(),
+    });
   });
 });
