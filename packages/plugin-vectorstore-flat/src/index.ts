@@ -54,22 +54,25 @@ export class FlatVectorStore implements VectorStoreService {
   private readonly storage: StorageService;
   private readonly dataUri: string;
   private dirty = false;
+  /** 盘上的不是现在这份库的原因：最近一次写盘失败（下一次开始写时清掉），或 init 读不懂数据文件 */
+  private failure: unknown;
   /** 维度不匹配只告警一次，避免每次召回刷屏 */
   private warnedDimMismatch = false;
   /**
    * 整库写盘。并发索引（默认 concurrency=10）会并发调 save()，裸 writeFile 同路径并发写可交错损坏 JSON，下次 init 只能按空库
    * 启动，写链让同一时刻只有一个写在跑。写失败（含库里混进 BigInt、循环引用这类序列化不了的值，或库涨到字符串上限）重标脏，
-   * 下次 save 重试。init 读不懂数据文件（不是「文件不存在」的读失败、解析失败、不是数组）时拒写（clear 也不例外），原文件留在
-   * 原位等人修；本次运行只在内存里工作
+   * 等着它的 save 抛出原因，下次 save 重试。init 读不懂数据文件（不是「文件不存在」的读失败、解析失败、不是数组）时拒写（clear 也
+   * 不例外），原文件留在原位等人修；本次运行只在内存里工作
    */
   private readonly writes = createWriteChain({
     write: () => {
       this.dirty = false; // 先清脏；写着时新 add 会重新置脏，由下一次 save 再写
+      this.failure = undefined;
       return this.storage.writeFile(this.dataUri, JSON.stringify(this.entries));
     },
     onError: err => {
       this.dirty = true;
-      this.logger?.warn(`向量数据保存失败: ${err instanceof Error ? err.message : String(err)}`);
+      this.failure = err;
     },
   });
 
@@ -90,7 +93,7 @@ export class FlatVectorStore implements VectorStoreService {
     } catch (err) {
       // 文件不存在 = 冷启动，照常落盘
       if (isStorageNotFound(err)) return;
-      this.writes.refuse();
+      this.refuse();
       this.logger?.warn(`读取向量数据文件失败，本次运行从空库开始且不再写入该文件: ${this.dataUri}: ${err}`);
       return t('loadFailedReading', { error: textOf(err) });
     }
@@ -101,10 +104,15 @@ export class FlatVectorStore implements VectorStoreService {
       if (!Array.isArray(parsed)) throw new TextError(t('badShape'));
       this.entries = parsed;
     } catch (err) {
-      this.writes.refuse();
+      this.refuse();
       this.logger?.warn(`向量数据文件无法解析，本次运行从空库开始且不再写入该文件: ${this.dataUri}: ${err}`);
       return t('loadFailedContent', { error: textOf(err) });
     }
+  }
+
+  private refuse() {
+    this.writes.refuse();
+    this.failure = new TextError(t('loadFailedTitle', { uri: this.dataUri }));
   }
 
   async size(): Promise<number> {
@@ -158,10 +166,14 @@ export class FlatVectorStore implements VectorStoreService {
     return scored.slice(0, Math.min(topK, scored.length));
   }
 
-  /** 有改动时排一次整库写盘，等到此前排上的写都落定；不抛 */
+  /**
+   * 有改动时排一次整库写盘，等到此前排上的写都落定。盘上的不是现在这份库时抛出原因：等的那次写失败了，或数据文件读不懂、这次运行
+   * 不写。等着一次写的在排着的下一次开始之前先接着跑，读到的是自己等的那次的结果
+   */
   async save(): Promise<void> {
     if (this.dirty) this.writes.request();
     await this.writes.flushed();
+    if (this.failure !== undefined) throw this.failure;
   }
 }
 

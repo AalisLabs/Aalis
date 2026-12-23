@@ -25,7 +25,7 @@ export interface VectorStoreService {
   clear(): Promise<void>;
   /** 按 metadata 字段过滤删除（如 { sessionId: 'xxx' }），匹配规则见 search */
   deleteByFilter?(filter: Record<string, unknown>): Promise<number>;
-  /** 持久化（由调用方或 dispose 触发） */
+  /** 持久化（由调用方或 dispose 触发）。交回时此刻库里的都已存下，没存下的抛出原因 */
   save(): Promise<void>;
 }
 

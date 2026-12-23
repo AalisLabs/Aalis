@@ -1,0 +1,211 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { embedding } from '../../packages/api-embedding/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
+import type {} from '../../packages/api-message-archive/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
+import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
+import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
+import vectorstoreFlat from '../../packages/plugin-vectorstore-flat/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+// ════════════════════════════════════════════════════════════
+// 向量没存进盘的那段时间：自带的平面向量库、SQLite 记忆与向量记忆装在一起，数据都在一个临时目录里，停下再启动读的是同一份。
+// 盘写满由 storage 替身的 writeFile 报 ENOSPC（只管 vectors.json，SQLite 自己开文件）；向量化是定值替身。
+// 看的都是 vectors.json 里最后有什么：它就是下次启动召回得到的
+// ════════════════════════════════════════════════════════════
+
+const S = 'webui:s';
+const FILE = 'vectors.json';
+const REWRITES = 'memory-vector-rewrites';
+
+let dir: string;
+const disk = { full: false };
+const apps: App[] = [];
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'zz-vector-disk-'));
+  disk.full = false;
+});
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const local = (uri: string) => join(dir, uri.split('/').pop()!);
+const diskStorage = {
+  readFile: (uri: string) => readFile(local(uri), 'utf-8'),
+  async writeFile(uri: string, data: string) {
+    if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    await writeFile(local(uri), data);
+  },
+  resolveLocalPath: async (uri: string) => local(uri),
+} as unknown as StorageService;
+
+/** 盘上各条向量的正文，按时间排 */
+const saved = () =>
+  (JSON.parse(readFileSync(join(dir, FILE), 'utf-8')) as { metadata: { timestamp: number; content: string } }[])
+    .sort((a, b) => a.metadata.timestamp - b.metadata.timestamp)
+    .map(({ metadata }) => metadata.content);
+
+async function start() {
+  const app = new App({ logger: silentLogger() });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, events, hooks, services, memory });
+  host.provide.use(storage, diskStorage);
+  await app.plugins.register(memorySqlite);
+  const mem = host.services.use.get(memory)!;
+  if (!(await mem.getMetadata('memory-vector', 'progress-floor')))
+    await mem.saveMetadata('memory-vector', 'progress-floor', { at: 1 });
+  host.provide.use(embedding, { modelId: 'zz:a', embed: async () => [1, 0] });
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(vectorstoreFlat);
+  await app.plugins.register(memoryVector);
+  const bus = host.events.use;
+  /** 收录闲下来：后台的读写都落定 */
+  const idle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setTimeout(resolve, 20));
+  };
+  await idle();
+  return {
+    app,
+    mem,
+    idle,
+    async say(timestamp: number, content: string) {
+      const message = { role: 'assistant' as const, content, timestamp };
+      await mem.saveMessage(S, message);
+      await bus.emit('message-archive:written', { sessionId: S, message });
+      await idle();
+    },
+    async rewrite(timestamp: number, content: string) {
+      await mem.replaceMessageAt(S, timestamp, content, {});
+      await bus.emit('memory:messages-rewritten', {
+        sessionId: S,
+        messages: [{ role: 'assistant', content, timestamp }],
+      });
+      await idle();
+    },
+    async clear(scope: 'all' | 'session') {
+      const results: HookContextMap['memory:clear']['results'] = [];
+      await host.hooks.use.run('memory:clear', { scope, sessionId: S, types: ['vector'], results });
+      return results.map(({ success, message }) => ({ success, message: toSource(message) }));
+    },
+    redos: async () => (await mem.listMetadata(REWRITES)).map(({ data }) => data),
+    async stop() {
+      await app.stop();
+      apps.splice(apps.indexOf(app), 1);
+    },
+  };
+}
+
+it('盘写满时说的话：停下、腾出空间再启动，补进向量库，补完不留重做记录', async () => {
+  const w = await start();
+  await w.say(2, '写满前');
+  disk.full = true;
+  await w.say(3, '写满时');
+  await w.stop();
+  expect(saved()).toEqual(['写满前']);
+
+  disk.full = false;
+  const again = await start();
+  expect(saved()).toEqual(['写满前', '写满时']);
+  expect(await again.redos()).toEqual([]);
+});
+
+it('盘写满时改写的一条：停下、腾出空间再启动，换成改写后的正文', async () => {
+  const w = await start();
+  await w.say(2, '原文');
+  disk.full = true;
+  await w.rewrite(2, '改写后');
+  await w.stop();
+  expect(saved()).toEqual(['原文']);
+
+  disk.full = false;
+  await start();
+  expect(saved()).toEqual(['改写后']);
+});
+
+it('盘写满时说的话，不重启就腾出了空间：下一句收录时一起存下，不重复', async () => {
+  const w = await start();
+  disk.full = true;
+  await w.say(2, '写满时');
+  disk.full = false;
+  await w.say(3, '腾出之后');
+  expect(saved()).toEqual(['写满时', '腾出之后']);
+  expect(await w.redos()).toEqual([]);
+});
+
+it('盘写满时说的话，腾出空间之后直接停下：停下时存进盘，再启动不重复', async () => {
+  const w = await start();
+  disk.full = true;
+  await w.say(2, '写满时');
+  disk.full = false;
+  await w.stop();
+  expect(saved()).toEqual(['写满时']);
+  const again = await start();
+  expect(await again.redos()).toEqual([]);
+  expect(saved()).toEqual(['写满时']);
+});
+
+it.each(['all', 'session'] as const)('盘写满时清空向量（%s）：报没清成，写明原因', async scope => {
+  const w = await start();
+  await w.say(2, '原文');
+  disk.full = true;
+  expect(await w.clear(scope)).toEqual([
+    { success: false, message: '向量清空失败：ENOSPC: no space left on device, write' },
+  ]);
+  expect(saved()).toEqual(['原文']);
+});
+
+// 数据文件读不懂的这次运行：文件原样留着等人修，这段时间说的、改的都要在修好重载之后补上
+const BROKEN = '[{"vector":[1,0';
+async function unreadable() {
+  const before = await start();
+  await before.say(2, '原有的');
+  await before.say(3, '要改写的');
+  await before.stop();
+  const intact = readFileSync(join(dir, FILE), 'utf-8');
+  writeFileSync(join(dir, FILE), BROKEN);
+  const w = await start();
+  return {
+    w,
+    /** 把文件修好，重载向量库（向量记忆随之重来），等重做做完 */
+    async repair() {
+      writeFileSync(join(dir, FILE), intact);
+      await w.app.plugins.reload(vectorstoreFlat.name);
+      await pluginsSettled(w.app);
+      await vi.waitFor(async () => expect(await w.redos()).toEqual([]));
+    },
+  };
+}
+
+it('数据文件读不懂期间说的与改写的：修好文件重载之后都补上', async () => {
+  const { w, repair } = await unreadable();
+  await w.say(4, '期间说的');
+  await w.rewrite(3, '改写后');
+  expect(readFileSync(join(dir, FILE), 'utf-8')).toBe(BROKEN);
+  await repair();
+  expect(saved()).toEqual(['原有的', '改写后', '期间说的']);
+});
+
+it.each(['all', 'session'] as const)('数据文件读不懂时清空向量（%s）：报没清成，不报成功', async scope => {
+  const { w } = await unreadable();
+  expect(await w.clear(scope)).toEqual([
+    {
+      success: false,
+      message: '向量清空失败：向量库文件 data:/vectorstore/vectors.json 读不出来，里面的内容没有加载',
+    },
+  ]);
+  expect(readFileSync(join(dir, FILE), 'utf-8')).toBe(BROKEN);
+});

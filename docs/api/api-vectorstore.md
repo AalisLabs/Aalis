@@ -60,6 +60,8 @@ export default definePlugin({
 
 ## 持久化
 
+`save()` 交回时此刻库里的都已存下，没存下（如盘写满）时抛出原因，调用方据此留着重做。
+
 - `flat` —— 进程内 + 启动时全量加载 JSON / 关停时 `save()` 落盘
 - `lancedb` —— LanceDB 列存，每次 `add` 即可见
 

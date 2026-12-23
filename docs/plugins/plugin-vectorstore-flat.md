@@ -24,7 +24,7 @@ export default definePlugin({
 });
 ```
 
-向量全部存在 storage 上的 `vectors.json` 里，没有 storage 既读不出也写不进，故 storage 是必需依赖。本插件关完之前它必需的 storage 不会开始关，因此 `onDispose` 里 `await store.save()` 时 storage 仍在。单独停用或热重载 storage 而没有别的 storage 提供者时，本插件随之被定下要关、先关完，保存同样成立。落盘由调用方调用 `save()` 触发（见 api-vectorstore 契约），dispose 时的保存是最后一次冲刷。
+向量全部存在 storage 上的 `vectors.json` 里，没有 storage 既读不出也写不进，故 storage 是必需依赖。本插件关完之前它必需的 storage 不会开始关，因此 `onDispose` 里 `await store.save()` 时 storage 仍在。单独停用或热重载 storage 而没有别的 storage 提供者时，本插件随之被定下要关、先关完，保存同样成立。落盘由调用方调用 `save()` 触发（见 api-vectorstore 契约），写盘失败时 `save()` 抛出原因，下次 `save()` 再写整份。dispose 时的保存是最后一次冲刷，没存下时记一条告警。
 
 ## 配置
 
@@ -39,7 +39,7 @@ export default definePlugin({
 - 支持 `add` / `search` / `clear` / `save` / `size`
 - `search` 给了 `filter` 时先按 metadata 各字段相等（给一组值时等于其中之一）筛出条目再打分取 topK，没有匹配的交回空数组；`deleteByFilter` 用同一个匹配
 - dispose 时自动保存，并 `await` 落盘完成后才结束拆卸（必需依赖：本插件关完 storage 才开始关；必须 await，void 化会让停机时最后一批向量来不及落盘）
-- 数据文件读不出（不存在以外的读取错误，如权限不足）、解析失败或内容不是数组时告警并按空库启动，本次运行不再写入 `vectors.json`（`clear` 也不写），新增向量只在内存中生效，原文件保持原样；修复或移走该文件后重载本插件即恢复落盘。同时发一条「需要处理」（id `vectors-load`，级别 `error`），写明文件、后果、修法与原因：读不出的写去查 `path` 的根名与读取权限，内容不对的写修好或移走文件。提示随重载撤回；WebUI 不在时只记日志。文件不存在视为冷启动，照常写入
+- 数据文件读不出（不存在以外的读取错误，如权限不足）、解析失败或内容不是数组时告警并按空库启动，本次运行不再写入 `vectors.json`（`clear` 也不写），新增向量只在内存中生效，原文件保持原样，`save()` 与 `clear()` 都抛出原因：向量记忆据此留着重做，修复或移走该文件后重载本插件，这段时间说的话与改写补收进来。同时发一条「需要处理」（id `vectors-load`，级别 `error`），写明文件、后果、修法与原因：读不出的写去查 `path` 的根名与读取权限，内容不对的写修好或移走文件。提示随重载撤回；WebUI 不在时只记日志。文件不存在视为冷启动，照常写入
 - 适合开发调试和小规模数据，大规模场景建议使用 plugin-vectorstore-lancedb
 
 ## 配置校验

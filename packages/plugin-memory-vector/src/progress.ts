@@ -233,7 +233,12 @@ export function createProgress(deps: ProgressDeps) {
         if (rewrite) active = AbortSignal.any([deps.backendSignal, job.controller.signal]);
         const deleted = await store.deleteByFilter({ sessionId, timestamp });
         if (rewrite && !rewrite.insert) {
-          if (!deleted || job.controller.signal.aborted) return;
+          if (!deleted) {
+            // 没收录过的不收。库没存进盘的（数据文件读不懂、没加载）说不准收没收录过，这里抛出，留着重做
+            await store.save();
+            return;
+          }
+          if (job.controller.signal.aborted) return;
           // 删除确认了这个位置需要替换。即使切换后端，恢复时也必须写入，不再依赖下一次的删除条数。
           await Object.assign(rewrite, saveRewrite(s, timestamp, true, rewrite.key)).saved;
         }

@@ -1171,7 +1171,8 @@
 - @aalis/plugin-scheduler（破坏性）、@aalis/plugin-subagent（破坏性）：`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` 与 `workflow_remove` 没做成时交回 `{ error }`，工具卡与后台任务据此记为失败；原先回 `{ ok: false, message }`。
 - @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里每条的时刻写成同年 `12/22 12:30`、跨年带年份，与消息上的时间标注同一写法；原先写到秒、总带年份。
 - @aalis/plugin-flow-control：激活时禁言表 `data:/flow-control-mutes.json` 读不出、不是完好的 JSON 或顶层不是对象，在「需要处理」里提示：写明文件、里面的禁言没有生效、修好之前设与解除的禁言只在本次运行生效，以及怎么修。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
-- @aalis/plugin-vectorstore-flat：激活时 `vectors.json` 读不出、解析失败或内容不是数组，在「需要处理」里提示：写明文件、里面的内容没有加载、修好之前新收录的内容重启后丢失，以及怎么修（读不出的查配置项 `path` 的根名与读取权限，内容不对的修好或移走）。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
+- @aalis/plugin-vectorstore-flat、@aalis/api-vectorstore、@aalis/plugin-memory-vector：盘写满等向量没存进文件的那段时间说的话与改写，恢复之后补进向量记忆：平面向量库的 `save()` 没存下时抛出原因，向量记忆据此留下重做记录。原先只记一条告警、照样算存好了，停下再启动，这些话再也召回不到，改写过的召回的还是旧文。数据文件读不懂期间的同样在修好、重载之后补上。这两种时候清空向量报没清成，原先报「已清空」，重启后又都回来了。`VectorStoreService` 的 `save()` 写明没存下时抛出；自己提供向量库的照着做，自己调它的要接住。
+- @aalis/plugin-vectorstore-flat：激活时 `vectors.json` 读不出、解析失败或内容不是数组，在「需要处理」里提示：写明文件、里面的内容没有加载、修好之前新收录的内容存不下来，以及怎么修（读不出的查配置项 `path` 的根名与读取权限，内容不对的修好或移走）。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
 - @aalis/plugin-skills：没登记上的 `SKILL.md`（读不出、超过大小上限、经链接指到技能文件夹外、没有文件头或它不是 YAML 键值、缺 `name` 或 `description`、名字与别的技能的名字或 alias 冲突）在「需要处理」里各列一条，写明文件、原因与怎么改；插件包里带的写明是哪个插件。改好、删掉或来源撤下之后撤回。原先只记一条告警。
 - @aalis/plugin-subagent：没载入的子代理类型文件（读不出、名字不合规、没有前置块、前置块不是 YAML 映射、缺 `description`、`groups` 或 `model` 写法不对）在「需要处理」里各列一条，写明文件、原因与怎么改。改好、改名或删掉之后撤回。原先只记一条告警。
 - @aalis/plugin-reach（破坏性）、@aalis/plugin-tools（破坏性）：按会话设的管放行的几项读到不合法的值时按最严的算，不再当没设、落到更宽的一层：档位按关闭，免确认按否，要人批时按直接拒绝，联网按关，工具分组按一组不开；单个工具的开关里不是 `on` 的按 `off`，整份不是映射的按一个工具都不开。子会话建立时照抄的不合法的值同样按最严的算。

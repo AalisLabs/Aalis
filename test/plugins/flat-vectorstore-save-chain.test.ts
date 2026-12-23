@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // save 串行链一旦 reject 就永久中毒：`.then(onFulfilled)` 在已 rejected 的链上只原样传递
@@ -26,8 +27,7 @@ function recordingStorage(): { storage: StorageService; writes: string[] } {
 describe('flat 向量库：序列化失败不得毒死 save 链', () => {
   it('一次序列化失败后，链仍可用，后续 save 照常落盘', async () => {
     const { storage, writes } = recordingStorage();
-    const warns: string[] = [];
-    const store = new FlatVectorStore(storage, 'ws:/vectors.json', { warn: (m: string) => warns.push(m) });
+    const store = new FlatVectorStore(storage, 'ws:/vectors.json');
 
     await store.add([1, 0], { tag: 'good' });
     await store.save();
@@ -35,12 +35,8 @@ describe('flat 向量库：序列化失败不得毒死 save 链', () => {
 
     // BigInt 无法被 JSON.stringify 序列化 —— 与库超过字符串上限时同一条失败路径
     await store.add([0, 1], { tag: 'bad', n: 1n as unknown as number });
-    await expect(store.save(), 'save 不该把失败抛给调用方').resolves.toBeUndefined();
+    await expect(store.save()).rejects.toThrow('BigInt');
     expect(writes.length, '这一次确实没写出去').toBe(1);
-    expect(
-      warns.some(w => w.includes('保存失败')),
-      '应留下告警',
-    ).toBe(true);
 
     // 去掉坏条目后必须能恢复 —— 链中毒时这一步会静默失败（再也不写盘）
     expect(await store.deleteByFilter({ tag: 'bad' })).toBe(1);
@@ -51,14 +47,37 @@ describe('flat 向量库：序列化失败不得毒死 save 链', () => {
 
   it('clear() 在一次序列化失败之后仍能把空库写出去', async () => {
     const { storage, writes } = recordingStorage();
-    const store = new FlatVectorStore(storage, 'ws:/vectors.json', { warn: () => {} });
+    const store = new FlatVectorStore(storage, 'ws:/vectors.json');
 
     await store.add([1, 0], { n: 1n as unknown as number });
-    await store.save();
+    await expect(store.save()).rejects.toThrow('BigInt');
     expect(writes.length).toBe(0);
 
     await store.clear();
     expect(writes.length, '用户唯一的自救手段不能也被堵死').toBe(1);
     expect(JSON.parse(writes[0])).toEqual([]);
   });
+});
+
+it('同时在等的几次保存各按自己等的那次写盘报：前一次写不进的抛出，随后写进了的不抛', async () => {
+  const { storage } = recordingStorage();
+  const writes: ReturnType<typeof deferred<void>>[] = [];
+  storage.writeFile = () => {
+    const write = deferred();
+    writes.push(write);
+    return write.promise;
+  };
+  const store = new FlatVectorStore(storage, 'ws:/vectors.json');
+  await store.add([1, 0], { tag: '甲' });
+  const first = store.save();
+  const sameWrite = store.save();
+  await store.add([0, 1], { tag: '乙' });
+  const second = store.save();
+  const outcomes = Promise.allSettled([first, sameWrite, second]);
+  writes[0].reject(new Error('写不进'));
+  await vi.waitFor(() => expect(writes).toHaveLength(2));
+  writes[1].resolve();
+  expect((await outcomes).map(({ status }) => status)).toEqual(['rejected', 'rejected', 'fulfilled']);
+  await expect(store.save(), '都存下之后没有要写的').resolves.toBeUndefined();
+  expect(writes).toHaveLength(2);
 });

@@ -100,12 +100,12 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
     expect(readFileSync(join(dir, 'vectors.json'), 'utf-8')).toBe(seeded);
   });
 
-  it('数据文件损坏（截断 JSON）：add + save + 停机都不覆盖原文件', async () => {
+  it('数据文件损坏（截断 JSON）：add + save + 停机都不覆盖原文件，save 抛出原因', async () => {
     const broken = '[{"vector":[1,0';
     writeFileSync(join(dir, 'vectors.json'), broken);
     const store = await loadFlat();
     await store.add([1, 0, 0], { id: 'c' });
-    await store.save();
+    await expect(store.save()).rejects.toThrow('读不出来');
 
     await app.stop();
     expect(readFileSync(join(dir, 'vectors.json'), 'utf-8')).toBe(broken);
@@ -117,7 +117,7 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
     level: 'error',
     title: '向量库文件 ws:/vectorstore/vectors.json 读不出来，里面的内容没有加载',
   };
-  const ONLY_THIS_RUN = '修好之前新收录的内容重启后丢失。';
+  const REINDEXED = '修好之前新收录的内容存不下来，重载之后补收。';
 
   it.each([
     ['不是数组', '{"entries":{}}', '向量库文件的内容不是数组'],
@@ -132,7 +132,7 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
     const [advice, cause] = String(notice.detail).split('原因：');
     expect({ ...notice, detail: advice }).toEqual({
       ...NOTICE,
-      detail: `修好这个文件后重载本插件；不要里面的内容就把它移走再重载。${ONLY_THIS_RUN}`,
+      detail: `修好这个文件后重载本插件；不要里面的内容就把它移走再重载。${REINDEXED}`,
     });
     expect(cause).toEqual(reason);
 
@@ -154,7 +154,7 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
       {
         ...NOTICE,
         detail: expect.stringMatching(
-          new RegExp(`^确认配置项 path 的根名写对、这个文件能读取，然后重载本插件。${ONLY_THIS_RUN}原因：EISDIR`),
+          new RegExp(`^确认配置项 path 的根名写对、这个文件能读取，然后重载本插件。${REINDEXED}原因：EISDIR`),
         ),
       },
     ]);
@@ -187,14 +187,15 @@ describe('FlatVectorStore 读失败拒写', () => {
   };
   const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-  it('非 ENOENT 的读失败（EACCES，文案含 not found）：add / save / clear 都不写', async () => {
+  it('非 ENOENT 的读失败（EACCES，文案含 not found）：add / save / clear 都不写，没有要存的 save 也抛出原因', async () => {
     const { store, writes } = storeWith(async () => {
       throw coded('EACCES', 'EACCES: credentials not found');
     });
     await store.init();
+    await expect(store.save()).rejects.toThrow('读不出来');
     await store.add([1, 0, 0], { id: 'a' });
-    await store.save();
-    await store.clear();
+    await expect(store.save()).rejects.toThrow('读不出来');
+    await expect(store.clear()).rejects.toThrow('读不出来');
     expect(writes()).toBe(0);
     expect(await store.size()).toBe(0);
   });
