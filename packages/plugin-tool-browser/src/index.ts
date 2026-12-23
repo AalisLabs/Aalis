@@ -1146,13 +1146,21 @@ const listedUrl = (url: string) => (url.length > 2000 ? `${url.slice(0, 2000)}�
  */
 const clippedLinks = (max: number) => {
   const xlink = 'http://www.w3.org/1999/xlink';
+  /** SVG 链接的属性是原文，相对的补全，同普通链接的 href */
+  const full = (href: string) => {
+    try {
+      return new URL(href, document.baseURI).href;
+    } catch {
+      return href;
+    }
+  };
   return Array.from(document.querySelectorAll<Element>('a'))
     .filter(a => a.hasAttribute('href') || a.hasAttributeNS(xlink, 'href'))
     .slice(0, max)
     .map(a => {
       const html = a instanceof HTMLAnchorElement;
       const text = html ? a.innerText : a.textContent;
-      const href = html ? a.href : (a.getAttribute('href') ?? a.getAttributeNS(xlink, 'href')!);
+      const href = html ? a.href : full(a.getAttribute('href') ?? a.getAttributeNS(xlink, 'href')!);
       const head = (whole: string, max: number) =>
         Array.from(whole.slice(0, max * 2))
           .slice(0, max)

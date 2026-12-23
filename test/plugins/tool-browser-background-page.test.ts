@@ -290,13 +290,13 @@ describe('网页改写了内建', () => {
 });
 
 describe('SVG 链接', () => {
-  it('只写了 xlink:href 的也取得到，两样都写的取 href；没有地址的不列、不占上限', async () => {
+  it('只写了 xlink:href 的也取得到，两样都写的取 href，相对地址补全；没有地址的不列、不占上限', async () => {
     const pageId = await openPage('/svg');
     const list = async (limit: number) =>
       JSON.parse(String((await call('browser_get_links', { pageId, limit })).links).split('\n---\n')[1]);
     const svg = [
-      { text: 'old', href: '/old' },
-      { text: 'new', href: '/new' },
+      { text: 'old', href: `${origin}/old` },
+      { text: 'new', href: `${origin}/new` },
     ];
     expect(await list(50)).toEqual([...svg, { text: 'html', href: `${origin}/landing` }]);
     expect(await list(1)).toEqual(svg.slice(0, 1));

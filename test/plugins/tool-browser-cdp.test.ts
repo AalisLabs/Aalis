@@ -165,7 +165,7 @@ class FakeChrome {
     executionContextId: number;
     arguments: { value: unknown }[];
   }) {
-    const world = createContext({ document: this.document, HTMLAnchorElement: Anchor });
+    const world = createContext({ document: this.document, HTMLAnchorElement: Anchor, URL: globalThis.URL });
     if (params.executionContextId === PAGE_WORLD) runInContext(this.tamper, world);
     try {
       const fn = runInContext(`(${params.functionDeclaration}\n)`, world) as (...args: unknown[]) => unknown;

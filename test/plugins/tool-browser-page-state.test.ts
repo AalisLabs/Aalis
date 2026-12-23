@@ -237,14 +237,30 @@ it('导航完成后等选择器超时，读取的正文仍标注跳转地址', a
   expect(text).toContain(`正文 ${b}`);
   expect(text).not.toContain(a);
 });
+it('SVG 链接的相对地址按网页的地址补全，补不出的原样给', async () => {
+  const { call, pageId } = await setup();
+  document.head.innerHTML = '<base href="https://a.invalid/dir/">';
+  onTestFinished(() => document.head.replaceChildren());
+  const hrefs = ['next?q=1', '/top', '#part', 'https://b.invalid/x', 'data:,ok', 'http://['];
+  document.body.innerHTML = hrefs.map(href => `<svg><a href="${href}"/></svg>`).join('');
+  const { links } = await call('get_links', { pageId });
+  expect(JSON.parse(links.split('\n---\n')[1]).map((link: { href: string }) => link.href)).toEqual([
+    'https://a.invalid/dir/next?q=1',
+    'https://a.invalid/top',
+    'https://a.invalid/dir/#part',
+    'https://b.invalid/x',
+    'data:,ok',
+    'http://[',
+  ]);
+});
 it('读取 SVG 的两种链接属性，同一元素优先使用 href', async () => {
   const { call, pageId } = await setup();
   document.body.innerHTML =
     '<svg><a xlink:href="/first"><text>一</text></a><a href="/second" xlink:href="/other">二</a></svg>';
   const { links } = await call('get_links', { pageId });
   expect(JSON.parse(links.split('\n---\n')[1])).toEqual([
-    { text: '一', href: '/first' },
-    { text: '二', href: '/second' },
+    { text: '一', href: new URL('/first', document.baseURI).href },
+    { text: '二', href: new URL('/second', document.baseURI).href },
   ]);
 });
 it('SVG 链接按 XLink 命名空间认，前缀写什么都一样；没有地址的不列，也不占上限', async () => {
@@ -257,8 +273,9 @@ it('SVG 链接按 XLink 命名空间认，前缀写什么都一样；没有地�
     const { links } = await call('get_links', { pageId, limit });
     return JSON.parse(links.split('\n---\n')[1]).map((link: { href: string }) => link.href);
   };
-  expect(await list(50)).toEqual(['/1', '/2', document.baseURI]);
-  expect(await list(1)).toEqual(['/1']);
+  const [first, second] = ['/1', '/2'].map(path => new URL(path, document.baseURI).href);
+  expect(await list(50)).toEqual([first, second, document.baseURI]);
+  expect(await list(1)).toEqual([first]);
 });
 it('截图超时换代后关掉迟到的页面，只登记新浏览器的页面', async () => {
   const { call, pageId, newPage, resume, close, browser } = await setup({ maxPages: 2, defaultTimeout: 20 });
