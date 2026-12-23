@@ -511,11 +511,10 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
         else upper = count - 1;
       }
 
-      if (stableDispatch)
-        discoveredRegistry.absorb(
-          callCtx.sessionId,
-          allResults.slice(offset, offset + fits).map(tool => tool.name),
-        );
+      discoveredRegistry.absorb(
+        callCtx.sessionId,
+        allResults.slice(offset, offset + fits).map(tool => tool.name),
+      );
       logger.use.debug(`搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${fits} 条 (offset=${offset})`);
 
       return page(fits);

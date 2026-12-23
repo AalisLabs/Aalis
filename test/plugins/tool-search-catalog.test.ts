@@ -73,9 +73,9 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
       handler: async () => '{}',
     });
   }
-  async function visible(groups: string[]) {
+  async function visible(groups: string[], messages: HookContextMap['agent:llm:before']['messages'] = []) {
     const data: HookContextMap['agent:llm:before'] = {
-      messages: [],
+      messages,
       tools: service.getDefinitions({ selection: { groups, switches: {} } }),
       acceptsImages: false,
       sessionId: 'room-1',
@@ -236,28 +236,48 @@ describe('search_tools 可用能力目录', () => {
     }
   });
 
-  it('第一个工具自己就超过单条结果的上限时，从尾部截掉之后仍看得到还有几个、从哪里接着取', async () => {
-    const h = await world();
-    for (const name of ['zz_long', 'zz_next'])
-      h.service.register({
-        groups: ['canvas'],
-        definition: {
-          type: 'function',
-          function: { name, description: '很长的说明'.repeat(400), parameters: { type: 'object', properties: {} } },
-        },
-        handler: async () => '{}',
-      });
-    const resultMaxTokens = 300;
-    const { content } = await h.service.execute(
-      'search_tools',
-      { query: 'zz' },
-      toolRequest({ sessionId: 'room-1', selection: { groups: ['canvas'], switches: {} }, resultMaxTokens }),
-    );
-    expect(estimateTextTokens(content)).toBeGreaterThan(resultMaxTokens);
-    const seen = content.slice(0, tokenPrefixLength(content, resultMaxTokens));
-    expect(seen).toContain('"found":2');
-    expect(seen).toContain('还有 1 个没给：用 offset=1 查看下一页');
-    expect(seen).toContain('zz_long');
+  describe('第一个工具自己就超过单条结果的上限，结果从尾部截掉', () => {
+    /** 两个说明很长的工具里只给得出第一个；seen 是截到上限之后模型看到的 */
+    async function searchLong() {
+      const h = await world();
+      for (const name of ['zz_long', 'zz_next'])
+        h.service.register({
+          groups: ['canvas'],
+          definition: {
+            type: 'function',
+            function: { name, description: '很长的说明'.repeat(400), parameters: { type: 'object', properties: {} } },
+          },
+          handler: async () => '{}',
+        });
+      const resultMaxTokens = 300;
+      const { content } = await h.service.execute(
+        'search_tools',
+        { query: 'zz' },
+        toolRequest({ sessionId: 'room-1', selection: { groups: ['canvas'], switches: {} }, resultMaxTokens }),
+      );
+      expect(estimateTextTokens(content)).toBeGreaterThan(resultMaxTokens);
+      return { ...h, seen: content.slice(0, tokenPrefixLength(content, resultMaxTokens)) };
+    }
+
+    it('仍看得到给出的是哪一个、还有几个、从哪里接着取', async () => {
+      const { seen } = await searchLong();
+      expect(seen).toContain('"found":2');
+      expect(seen).toContain('还有 1 个没给：用 offset=1 查看下一页');
+      expect(seen).toContain('zz_long');
+    });
+
+    it('固定入口关着时，给出的照样激活：下一次请求带上它的定义，没给的不带', async () => {
+      const { seen, visible } = await searchLong();
+      const call = { id: 's', type: 'function' as const, function: { name: 'search_tools', arguments: '{}' } };
+      const given = await visible(
+        ['canvas'],
+        [
+          { role: 'assistant', content: null, toolCalls: [call] },
+          { role: 'tool', content: seen, toolCallId: 's' },
+        ],
+      );
+      expect(given.map(def => def.function.name)).toEqual(['search_tools', 'zz_long']);
+    });
   });
 
   it('登记时声明 direct 的工具不折进搜索：在本轮工具里就带完整定义直接给，分组没开的照旧不给', async () => {
