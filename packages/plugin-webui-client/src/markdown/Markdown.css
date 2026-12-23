@@ -22,8 +22,12 @@
   margin-top: var(--space-1);
 }
 
-.markdown blockquote {
+/* 只清掉浏览器自带的外边距：用 :where 不加优先级，上面统一的段距照常生效 */
+:where(.markdown blockquote) {
   margin: 0;
+}
+
+.markdown blockquote {
   padding-left: var(--space-3);
   border-left: 2px solid var(--color-border);
   color: var(--color-text-2);
@@ -58,6 +62,16 @@
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--color-border);
   text-align: left;
+}
+
+/* 单元格里的词与数字不从中间折开，放不下时表格在自己的框里横向滚动；有长串的照旧折在格子里，免得把旁边的列压扁 */
+.markdown :is(th, td):not([data-long]) {
+  overflow-wrap: break-word;
+}
+
+/* 字多的格子每行留得下六个字：旁边几列放不下时由表格横向滚动，不把它压成一行两个字 */
+.markdown :is(th, td)[data-wide] {
+  min-width: 8em;
 }
 
 .markdown :not(pre) > code {

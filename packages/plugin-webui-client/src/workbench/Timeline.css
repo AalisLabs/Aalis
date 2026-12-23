@@ -26,10 +26,11 @@
   color: var(--color-text-3);
 }
 
-/* 一段：条目排在第一列，回滚占第二列的第一行，不另占一行 */
+/* 一段：回滚在第一行的右端，那里一直给它留着位置，它比第一行高时也不撑高这一行，出现时谁都不挪动。提问之后的条目占满整行，靠右的提问除外（右边对齐）；提问之前的、
+   没有提问的一段都留：她先找工具再回复时，找工具的那一步到这一轮结束才占第一行，回复那时换到第二行 */
 .turn {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--hit);
   gap: var(--space-3) var(--space-2);
 }
 
@@ -38,9 +39,19 @@
   min-width: 0;
 }
 
+.turn > :where(.message[data-from="user"]) ~ * {
+  grid-column: 1 / -1;
+}
+
+.turn > .message[data-from="user"]:not([data-room]) {
+  grid-column: 1;
+}
+
 .turn > .turn-rewind {
   grid-column: 2;
   grid-row: 1;
+  align-self: start;
+  margin-bottom: calc(-1 * var(--hit));
 }
 
 .turn-outcome {

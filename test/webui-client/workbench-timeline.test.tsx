@@ -7,6 +7,7 @@ import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-cl
 import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import {
+  applyClientStyles,
   type Harness,
   HOME_WORKSPACE,
   INIT,

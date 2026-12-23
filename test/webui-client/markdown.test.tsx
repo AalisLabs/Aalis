@@ -547,6 +547,31 @@ describe('分隔行的列数与表头对不上', () => {
     expect([view.querySelectorAll('th').length, view.querySelectorAll('td').length]).toEqual([3, 3]);
   });
 
+  it('表格里连着 21 个以上英文、数字与符号的单元格标成长串，表头也认；到不了的（英文词、金额、时刻、短路径）与中文不标，对齐照留', () => {
+    const view = show(
+      '| `src/abcd/efgh/ijk.tsx` | 说明说明说明说明说明说明说明说明说明说明说明 |\n|--:|---|\n| `src/abcd/efgh/ijkl.ts` | internationalization |\n| `src/abcd/efgh/ijk.ts` | 见 `src/abcd/efgh/ijkl.ts` |\n| 2026-12-24T09:30:00Z | Authentication, 1,234,567.89 |',
+    );
+    const cells = [...view.querySelectorAll<HTMLElement>('th, td')];
+    expect(cells.map(cell => 'long' in cell.dataset)).toEqual([true, false, true, false, false, true, false, false]);
+    expect(cells[2].style.textAlign).toBe('right');
+  });
+
+  it('公式只按画出来的字数算：短公式的单元格不标成长串', () => {
+    const cells = [
+      ...show('| $x^2+y^2=z^2$ | 1,234.56 时 $v^2=u^2+2as$ |\n|---|---|').querySelectorAll<HTMLElement>('th'),
+    ];
+    expect(cells.map(cell => 'long' in cell.dataset)).toEqual([false, false]);
+  });
+
+  it('多于 12 个字的单元格标出来，留够宽度；短的与长串一样按字数', () => {
+    const cells = [
+      ...show(
+        `| ${'说'.repeat(12)} | ${'说'.repeat(13)} | \`src/shell/Shell.tsx\` | ${'a'.repeat(30)} |\n|---|---|---|---|`,
+      ).querySelectorAll<HTMLElement>('th'),
+    ];
+    expect(cells.map(cell => 'wide' in cell.dataset)).toEqual([false, true, true, true]);
+  });
+
   it('对齐照留', () => {
     const cells = [...show('| A | B |\n|:-:|--:|:--|').querySelectorAll('th')];
     expect(cells.map(cell => cell.style.textAlign)).toEqual(['center', 'right']);

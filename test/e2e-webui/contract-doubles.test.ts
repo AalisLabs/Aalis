@@ -8,7 +8,7 @@ import { compression } from '../../packages/api-memory/src/index.js';
 import { type TodoItem, todoList } from '../../packages/api-todo-list/src/index.js';
 import { type BackgroundTask, backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
 import { definePlugin, provide, services } from '../../packages/core/src/index.js';
-import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import {
   aria,
   onViewport,
@@ -21,6 +21,7 @@ import {
   VIEWPORTS,
   webuiStack,
 } from '../fixtures/webui-e2e.js';
+import { deferred } from '../helpers/deferred.js';
 import { waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -40,10 +41,37 @@ const LAST_LINE = '整理到第 3 节';
 const PLAN: TodoItem[] = [{ id: 1, title: '核对替身的计划', status: 'in-progress' }];
 const AUTO_COMPRESS = 0.8;
 
-/** 假模型：没带工具定义的辅助调用回固定标题；「发布」叫发起审批的测试工具，工具返回之后照结果收尾 */
+/** 排版用的回复：长到要折行的一段、代码块后面紧跟引用、手机上放不下的表格 */
+const LAYOUT = '排版';
+const LAYOUT_REPLY = `${'这一段长到在桌面与手机上都要折行，用来看正文的宽。'.repeat(6)}
+
+\`\`\`sh
+npm test
+\`\`\`
+
+> 引用的一段
+
+| 环节 | 耗时 | 占比 | 说明 |
+| --- | ---: | ---: | --- |
+| 取列表 | 420 ms | 61% | 没走索引，全表扫，数据越多越慢 |
+| 取作者 | 180 ms | 26% | 一行一次查询 |
+| 渲染 | 90 ms | 13% | 首屏多画了 400 行 |
+
+| 校验和 | 说明 |
+| --- | --- |
+| ${'0123456789abcdef'.repeat(4)} | 这一格的说明有二十个字用来看每行几个 |
+
+| 文件 | 函数 | 说明 |
+| --- | --- | --- |
+| \`src/shell/Shell.tsx\` | \`useNewSessionPath\` | 这一格的说明有二十个字用来看每行几个 |
+
+最后一段。`;
+
+/** 假模型：没带工具定义的辅助调用回固定标题；「排版」回排版用的回复，别的叫发起审批的测试工具，工具返回之后照结果收尾 */
 function script(request: ChatModelRequest): ChatResponse {
   if (!request.tools) return { content: '替身会话' };
   const last = request.messages.at(-1);
+  if (last?.role === 'user' && String(last.content).includes(LAYOUT)) return { content: LAYOUT_REPLY };
   if (last?.role === 'tool') return { content: last.content === '已发布' ? '发布好了。' : '没有发布。' };
   return {
     content: null,
@@ -230,13 +258,13 @@ function backgroundDouble() {
 const e2e = useWebuiE2E();
 const { cleanups } = e2e;
 
-/** 启动运行时：共用的 minimal 档组合加三个测试插件，后台任务登记偏好替身那一份 */
-async function startDoubles() {
+/** 启动运行时：共用的 minimal 档组合加三个测试插件，后台任务登记偏好替身那一份；hold 是假模型流出第一段后的闸门 */
+async function startDoubles(hold?: MockLLMOptions['hold']) {
   const contract = doubles();
   const background = backgroundDouble();
   const { app, port } = await webuiStack({
     clientDir: e2e.clientDir,
-    model: createMockLLMPlugin({ responses: script, latencyMs: 20 }),
+    model: createMockLLMPlugin({ responses: script, latencyMs: hold ? 0 : 20, hold }),
     extra: [contract.plugin, requester, background.plugin],
     cleanups,
   });
@@ -307,6 +335,61 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     // 运行状况的「正在运行」列出这个会话与它在跑的任务
     await page.goto(`${stack.origin}/health`);
     await page.waitForSelector(`main ${aria('正在运行', 'list')} ${aria('在跑的后台任务', 'list')} ${text(LONG_TASK)}`);
+    expect(problems).toEqual([]);
+  }, 90_000);
+
+  it('排版：回滚入口出现时回复的宽窄高低与提问的位置都不动，入口在提问旁边、不压住字；引用与前后各隔一段的距离；表格里的数字不拆成两行，长串与标识符不把旁边的说明压窄', async () => {
+    const rest = deferred();
+    const stack = await startDoubles(request => (request.tools ? rest.promise : undefined));
+    // 中途没过时也放行，免得停机等着这一轮
+    cleanups.push(async () => rest.resolve());
+    const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups);
+    await newSession(page);
+    await send(page, LAYOUT);
+    const sides = () =>
+      page.evaluate(() => {
+        const box = (selector: string) => (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
+        const [turn, asked, reply] = ['.turn', '.message[data-from="user"]', '.message[data-from="agent"]'].map(box);
+        return {
+          turn: [turn.left, turn.right],
+          asked: [asked.left, asked.right],
+          reply: [reply.left, reply.right],
+          gap: reply.top - turn.top,
+        };
+      });
+    await page.waitForSelector('.message[data-from="agent"]');
+    const running = await sides();
+    expect(running.reply, '回复占满这一段的宽').toEqual(running.turn);
+    rest.resolve();
+    await page.waitForSelector('.turn-rewind');
+    await page.waitForSelector('.message[aria-busy="true"]', { hidden: true });
+    expect(await sides()).toEqual(running);
+
+    const measured = await page.evaluate(() => {
+      const box = (element: Element) => element.getBoundingClientRect();
+      const quote = document.querySelector('.markdown blockquote') as HTMLElement;
+      const button = document.querySelector('.turn-rewind button') as HTMLElement;
+      const asked = document.querySelector('.message[data-from="user"]') as HTMLElement;
+      const lines = (cell: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+      };
+      return {
+        above: box(quote).top - box(quote.previousElementSibling as Element).bottom,
+        below: box(quote.nextElementSibling as Element).top - box(quote).bottom,
+        beside: box(button).left >= box(asked).right && box(button).top < box(asked).bottom,
+        inside: box(button).right <= box(document.querySelector('.turn') as Element).right,
+        broken: [...document.querySelectorAll('.markdown td')]
+          .filter(cell => /^\d+%$/.test(cell.textContent ?? '') && lines(cell) > 1)
+          .map(cell => cell.textContent),
+        // 二十个字的说明旁边是一格长串，或是两列放不下的标识符：手机上每行至少五个字
+        squeezed: [...document.querySelectorAll('.markdown td')].some(
+          cell => cell.textContent?.startsWith('这一格的说明') && lines(cell) > 4,
+        ),
+      };
+    });
+    expect(measured).toEqual({ above: 12, below: 12, beside: true, inside: true, broken: [], squeezed: false });
     expect(problems).toEqual([]);
   }, 90_000);
 });
