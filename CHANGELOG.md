@@ -44,6 +44,7 @@
 - @aalis/plugin-tool-browser：`browser_get_links` 给的 SVG 链接，相对地址按网页的地址补全，可以直接交给 `browser_navigate`。原先是属性里的原文（如 `/old`），拿去打开报「URL 格式不合法」。
 - @aalis/plugin-tool-browser：`browser_screenshot` 整页与按元素的截图最多 1600 万像素（视口宽 1280 时高 12500 像素），超过的只截上面一截，结果的 `warnings` 写明原来多大、截到哪。原先没有上限，很长的网页会截出一张极大的图。
 - @aalis/plugin-process-local：Windows 上起命令不再弹控制台窗口。原先以服务方式（没有控制台）运行时，每起一条命令闪出一个黑窗。
+- @aalis/plugin-tool-onebot：五组工具的开关（`groupManagement.enabled` 等）写成不是真假的值时拒绝启动、写明是哪一项，与系统工具的开关一致。原先记一条告警、当成打开：想关掉的一组照样在。
 - @aalis/api-reach、@aalis/plugin-storage-local：macOS 上，文件工具整份写时用的临时文件沙箱里的命令碰不得，名字由 api-reach 的 `stagedName` 给。原先批准写一次 `.envrc`、`.env` 这类受保护的文件，沙箱里在跑的命令能趁临时文件还在时给它另起一个名字，之后不经批准一直改得动它。
 - @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-storage-local：凭据的 `allows` 换成 `permitted`，许的交回判的那个真实路径，不许的交回 `undefined`；本机文件视图按交回的路径读写。原先判的与去碰的各自取一次路径，沙箱里的命令在判的那一瞬间把上级目录换成链接、判完再换回来，文件工具就能不经批准碰到 `.env`、`.git/hooks` 这类受保护的文件。在断掉的链接的位置建目录报 `EEXIST`，原先在链接指到的地方建。
 - @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，本插件重载过（如改了它的配置）的，开轮时照样按那时的实情重写：已经用 `subagent_wait` 取走、停下、删掉的不再说，一件不剩就不开这一轮。原先重载之后认不出排着的通知，取走过的结果又说一遍、多开一轮。

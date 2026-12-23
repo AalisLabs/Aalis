@@ -14,6 +14,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import office from '../../packages/plugin-office/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import todo from '../../packages/plugin-todo-list/src/index.js';
+import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import flat from '../../packages/plugin-vectorstore-flat/src/index.js';
 import lancedb from '../../packages/plugin-vectorstore-lancedb/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
@@ -112,6 +113,11 @@ describe('配置解析先于资源访问与工具注册', () => {
   it.each([
     { plugin: lancedb, config: { tableName: '' }, field: 'tableName' },
     { plugin: office, config: { docx: { enabled: 'false' } }, field: 'docx.enabled' },
+    ...['groupManagement', 'groupInfo', 'account', 'interaction', 'sessionHistory'].map(group => ({
+      plugin: toolOnebot,
+      config: { [group]: { enabled: 'false' } },
+      field: `${group}.enabled`,
+    })),
   ])('$plugin.name：后置语义与分组开关拒绝无效值', async ({ plugin, config, field }) => {
     const { entry, calls } = await activate(plugin, config);
     expect(entry?.state).toBe('error');
