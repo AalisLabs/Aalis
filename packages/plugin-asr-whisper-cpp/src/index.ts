@@ -11,7 +11,7 @@
 import { Buffer } from 'node:buffer';
 import { type ASRService, asr, type TranscribeInput, type TranscribeResult } from '@aalis/api-asr';
 import { type Network, network } from '@aalis/api-network';
-import type { ProcessService } from '@aalis/api-process';
+import type { ProcessService, TempDirHandle } from '@aalis/api-process';
 import { processService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import { isStorageUri, isWebUrl, storage as storageService } from '@aalis/api-storage';
@@ -93,42 +93,31 @@ async function downloadAudio(network: Network, url: string, signal: AbortSignal)
   return Buffer.concat(chunks);
 }
 
-/** 解码或下载到的音频写进临时目录：一律叫 audio.bin，转码时 ffmpeg 按内容探测格式，扩展名不参与 */
-async function writeTempAudio(
-  proc: ProcessService,
-  storage: StorageService,
-  bytes: Buffer,
-): Promise<{ path: string; cleanup: () => Promise<void> }> {
-  const tmp = await proc.makeTempDir('whisper-in');
-  await storage.writeFile(`${tmp.uri}/audio.bin`, bytes);
-  return { path: `${tmp.path}/audio.bin`, cleanup: tmp.cleanup };
-}
-
 /**
- * 把附件 data 解析为本地可读路径；返回路径 + 清理函数（仅对下载/解码出的临时文件有意义）。
- * 与 plugin-media 的规范实现 ffmpeg.ts:materializeAttachment 对齐：base64 data URL、file://、
+ * 把附件 data 解析为本地可读路径。解码或下载到的音频写进这次转写的临时目录 work：一律叫 audio.bin，转码时 ffmpeg 按内容探测
+ * 格式，扩展名不参与。与 plugin-media 的规范实现 ffmpeg.ts:materializeAttachment 对齐：base64 data URL、file://、
  * http(s)、storage URI（scheme:/）都支持。网址的下载随 signal 停下
  */
 async function materializeAudio(
-  proc: ProcessService,
+  work: TempDirHandle,
   storage: StorageService,
   network: Network,
   data: string,
   signal: AbortSignal,
-): Promise<{ path: string; cleanup: () => Promise<void> }> {
+): Promise<string> {
+  const written = async (bytes: Buffer) => {
+    await storage.writeFile(`${work.uri}/audio.bin`, bytes);
+    return `${work.path}/audio.bin`;
+  };
   // base64 data URL（必须带 ;base64,，借此与 storage URI `data:/...` 区分）
   const dataUri = data.match(/^data:[^;]+;base64,(.+)$/);
-  if (dataUri) return writeTempAudio(proc, storage, Buffer.from(dataUri[1], 'base64'));
-  if (data.startsWith('file://')) {
-    return { path: data.slice('file://'.length), cleanup: async () => {} };
-  }
-  if (isWebUrl(data)) {
-    return writeTempAudio(proc, storage, await downloadAudio(network, data, signal));
-  }
+  if (dataUri) return written(Buffer.from(dataUri[1], 'base64'));
+  if (data.startsWith('file://')) return data.slice('file://'.length);
+  if (isWebUrl(data)) return written(await downloadAudio(network, data, signal));
   // storage URI（scheme:/...）解析到本地路径
   if (isStorageUri(data)) {
     const local = await storage.resolveLocalPath?.(data, 'read');
-    if (local) return { path: local, cleanup: async () => {} };
+    if (local) return local;
   }
   throw new Error(`不支持的附件来源：${data.slice(0, 32)}`);
 }
@@ -189,13 +178,13 @@ function buildAsrService(
   return {
     async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
       const signal = input.signal ? AbortSignal.any([input.signal, activation]) : activation;
-      const src = await materializeAudio(proc, storage, network, input.attachment.data, signal);
-      // ffmpeg 与 whisper-cli 的产物统一落在专用临时目录，避免污染输入所在的数据目录
+      // 解码与下载到的音频、ffmpeg 与 whisper-cli 的产物都落在这一个临时目录，不污染输入所在的数据目录，成没成都一起清
       const work = await proc.makeTempDir('whisper');
       try {
+        const source = await materializeAudio(work, storage, network, input.attachment.data, signal);
         const wavLocal = `${work.path}/audio.16k.wav`;
         // 转码给一半预算，识别拿完整预算：两段子进程都卡住时上界是 1.5 × timeoutMs（远程下载另有 15 秒上限）
-        await toWav16k(proc, src.path, wavLocal, Math.max(0, Math.floor(cfg.timeoutMs / 2)), signal);
+        await toWav16k(proc, source, wavLocal, Math.max(0, Math.floor(cfg.timeoutMs / 2)), signal);
         const lang = input.language ?? cfg.language;
         const args = [
           '-m',
@@ -227,7 +216,6 @@ function buildAsrService(
         return { text };
       } finally {
         await work.cleanup();
-        await src.cleanup();
       }
     },
   };

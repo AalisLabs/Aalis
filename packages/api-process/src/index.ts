@@ -160,17 +160,23 @@ export async function makeTempDirViaStorage(storage: StorageService, prefix: str
   const rand = Math.random().toString(36).slice(2, 10);
   const rel = `${safePrefix}-${Date.now()}-${rand}`;
   const uri = `tmp:/${rel}`;
-  // 通过写一个占位文件保证目录存在（storage.writeFile 自动 mkdir）
-  await storage.writeFile(`${uri}/.keep`, '');
-  await storage.delete(`${uri}/.keep`).catch(() => {});
-  const path = await storage.resolveLocalPath(uri, 'write');
-  return {
-    path,
-    uri,
-    cleanup: async () => {
-      await storage.delete(uri).catch(() => {});
-    },
+  const cleanup = async () => {
+    try {
+      await storage.delete(uri);
+    } catch {
+      // 删不掉的留着，不抛：清理在调用方的 finally 里，抛了会盖掉原来的错误。存储已经不在时是当场抛错，不是交回拒绝的 Promise
+    }
   };
+  try {
+    // 通过写一个占位文件保证目录存在（storage.writeFile 自动 mkdir）
+    await storage.writeFile(`${uri}/.keep`, '');
+    await storage.delete(`${uri}/.keep`).catch(() => {});
+    return { path: await storage.resolveLocalPath(uri, 'write'), uri, cleanup };
+  } catch (err) {
+    // 目录可能已经建了（盘满时写不下占位文件）：调用方拿不到句柄、清不了，在这里清掉
+    await cleanup();
+    throw err;
+  }
 }
 
 /** `process` 是普通调用型服务：业务层就是提供者的形状，每次调用打到选中的那一家。 */
