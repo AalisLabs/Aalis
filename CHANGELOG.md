@@ -34,6 +34,7 @@
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
 - @aalis/plugin-adapter-onebot：宿主重启或适配器重载之后，补存档不再把执行过的指令、审批的应答与回滚掉的话当成漏收的补进历史。适配器给每个群与私聊在记忆元数据里记着最后收到的一条的消息号与发送时间（namespace `onebot:received`），取到它就停，随清空历史与删会话去掉；离线时漏收的、收到了却没能记进历史的照补。只敲过指令的群也认得出从哪接，离线时漏收的同样补得回来。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-image-sender：实现端回返回码 1504（TeaHare 用它说「可能已经发出去了，说不准」）的发消息、转发与传文件按结果未知处理，与超时、回执前断线同一种：不当成没发出，聊天记录写明是哪一条，撤回记录里占着位置，不会撤到它之前的一条。原先按确定没发成记，她再发一遍，群里出现两句一样的。结果未知时给她的话由「不要重发」改成「先查聊天记录再决定要不要重发」，工具转发的报错同样写明。
+- @aalis/plugin-asr-openai：接口回 200 却没有 `text` 的，报「Whisper API 的应答里没有 text」，带上应答的前 200 个字。原先当成转写出了空文字：网关把错误写在 200 的应答里时，写成没有人声，看不到真正的原因。
 - @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-websearch-serper、@aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp、@aalis/plugin-webui-server：请求回错误码、图片代理的图报的大小超过上限时，不读的应答正文当场取消，连接随即放开。原先正文大的（如整页的错误页）一直占着连接，到超时或内存回收时才放。
 - @aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：别名与禁言关键词的全角逗号、顿号也算分隔，与会话设置里写列表时一样。原先 `闭嘴，安静` 整串当成一个关键词，两个都不起作用，也没有提示。
 - @aalis/util-cron：cron 表达式一栏里有一项写错或超出范围（如 `1,FRI` 里的 `FRI`、小时里的 `24`、`9am`）就整条不收，原因写明是第几栏的哪一项，多打了逗号的（如 `9,18,`）写明多了逗号；全角逗号也当逗号认。原先认不出的那一项悄悄丢掉、照样收下，任务少触发，没有任何提示。已存的定时任务与工作流里有这样写的，载入时不再排上，按写错的提示，改对之后照常。

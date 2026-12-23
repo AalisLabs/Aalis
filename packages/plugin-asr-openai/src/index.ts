@@ -185,11 +185,15 @@ function buildAsrService(
         throw new Error(`Whisper API 失败 ${resp.status}：${text.slice(0, 200)}`);
       }
       const data = (await resp.json()) as {
-        text: string;
+        text?: unknown;
         segments?: Array<{ start: number; end: number; text: string }>;
-      };
+      } | null;
+      // 有的网关把错误写在 200 的应答里。空串是没有人声，不在此列
+      if (typeof data?.text !== 'string') {
+        throw new Error(`Whisper API 的应答里没有 text：${JSON.stringify(data).slice(0, 200)}`);
+      }
       const segments = data.segments?.map(s => ({ start: s.start, end: s.end, text: s.text }));
-      return { text: data.text ?? '', segments };
+      return { text: data.text, segments };
     },
   };
 }
