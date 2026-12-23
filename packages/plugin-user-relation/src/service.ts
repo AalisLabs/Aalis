@@ -2925,6 +2925,7 @@ export class RelationService {
 
     let eventDuplicateCandidates = 0;
     let eventDuplicatesMerged = 0;
+    let eventDuplicatesPartial = false;
     if (opts.autoLink && llmModel) {
       await breathe();
       const r = await this._consolidateEventDuplicates({
@@ -2934,6 +2935,7 @@ export class RelationService {
       });
       eventDuplicateCandidates = r.candidateCount;
       eventDuplicatesMerged = r.merged;
+      eventDuplicatesPartial = r.partial;
       llmVerified += r.llmVerified;
       llmRejected += r.llmRejected;
       llmRejectCacheHits += r.llmRejectCacheHits;
@@ -2949,6 +2951,7 @@ export class RelationService {
       lateralEdgesCreated,
       eventDuplicateCandidates,
       eventDuplicatesMerged,
+      eventDuplicatesPartial,
     };
     const consolidateResult = {
       aliasCandidates,

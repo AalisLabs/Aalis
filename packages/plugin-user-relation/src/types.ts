@@ -500,6 +500,8 @@ export interface ConsolidateCounts {
   lateralEdgesCreated: number;
   eventDuplicateCandidates: number;
   eventDuplicatesMerged: number;
+  /** 找重复事件时结构分的扩展上限用完了，有的对没看全，候选可能没列全 */
+  eventDuplicatesPartial: boolean;
   llm?: { verified: number; rejected: number; cacheHits: number; summariesRewritten: number };
 }
 

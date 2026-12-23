@@ -32,6 +32,7 @@
 - @aalis/util-file-signature、@aalis/plugin-session-manager、@aalis/plugin-file-reader：ZIP 按末尾的中央目录认是不是 DOCX。原先在整份字节里找，不压缩的压缩包里装着一份 DOCX 时，压缩包被存成 `.docx`、按文档去读。截断了、末尾没有目录的 DOCX 现在读不出的原因写「不是 UTF-8 文本，也不是 PDF 或完整的 DOCX」，原先写「DOCX 解析失败」。
 - @aalis/plugin-office：PowerPoint 工具的颜色参数收十六进制的 `RRGGBB` 与简写的 `RGB`（可带 `#`，写成六位），别的写法报错、不改文稿。原先 `white`、`#FFF`、`rgb(255,0,0)` 这类写法一律变成黑色，工具照样回成功，深色底上的字看不见。
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
+- @aalis/plugin-user-relation：整理时有的事件对路径太多、重复事件的候选可能没列全的，`/relation consolidate`、`/relation maintain` 与 `/relation consolidation-status` 的回执多一句写明，与 `/relation event-duplicates` 一致。原先只写候选几对、合并几个，看着像都找过了。
 - @aalis/plugin-user-relation：合并事件或实体之后，同一事件对同一实体的几条关系当即折成最强的一条（part-of > related > about，别的都更弱），证据都并进来，与整理同一折法。原先合并只并关系类型相同的，不同的都留着，要等下一次整理才折。
 - @aalis/plugin-user-relation：整理或事件查重途中清空了关系图的，照常收尾：不再写入，也不再问模型、不再算向量。原先看清空落在哪一步，有的照常收尾，有的报「关系图已清空或来源会话已删除，取消写入」、指令回失败；剩下的候选照样一对一对问完模型。
 - @aalis/plugin-user-relation：整理关系图时各步共用一份图，改过图或等过模型的一步之后才重读，读之前让出；推断共同父实体时判否的一簇不再读图，判是的一簇只读一次。原先每簇读一遍整图，判是的另按成员数各读一遍：接近默认上限的图上，这一步一口气占住进程约 5 秒，别的会话的收发跟着停。

@@ -3187,6 +3187,17 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(candidates).toHaveLength(182);
     expect(Math.min(...candidates.map(c => c.structuralScore))).toBeGreaterThan(0.9);
     expect(logged()).toContain(USED_UP);
+    // 整理找重复事件也带出这一项，记进最近一次整理；没配模型时整理不找
+    const answer = async () => ({ content: '{"isSame":false}' });
+    const instance = { id: 'stub', capabilities: ['chat'], chat: answer } as unknown as LLMModel;
+    const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
+    for (const [opts, eventDuplicatesPartial] of [
+      [{ autoLink: true, llm }, true],
+      [{ autoLink: true }, false],
+    ] as const) {
+      expect(await service.consolidate(opts)).toMatchObject({ eventDuplicatesPartial });
+      expect(service.getLastConsolidateInfo()?.counts).toMatchObject({ eventDuplicatesPartial });
+    }
   });
 
   it('sessionScope 隔离：相同 title 跨 scope 不进同一池 → 无候选', async () => {

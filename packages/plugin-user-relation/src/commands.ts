@@ -341,6 +341,7 @@ export function registerRelationCommands(
             edges: r.lateralEdgesCreated,
           }),
           t('consolidatedDuplicates', { candidates: r.eventDuplicateCandidates, merged: r.eventDuplicatesMerged }),
+          ...(r.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
         ];
         if (useLlm) {
           lines.push(
@@ -570,7 +571,12 @@ export function registerRelationCommands(
             edges2: s2.edges.length,
           };
           const compressLine = useQuota ? t('maintainCompressed', sizes) : t('maintainOrphansOnly', sizes);
-          return textLines([t('maintained'), consolidateLine, compressLine]);
+          return textLines([
+            t('maintained'),
+            consolidateLine,
+            ...(cr.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
+            compressLine,
+          ]);
         } finally {
           releaseCommand('relation.maintain');
         }
@@ -585,11 +591,14 @@ export function registerRelationCommands(
     .action(async () => {
       const last = service.getLastConsolidateInfo();
       if (!last) return t('notConsolidatedYet', { prefix: cmds.prefix });
-      return t('lastConsolidation', {
-        at: last.at,
-        trigger: TRIGGER_NAMES[last.trigger],
-        summary: consolidateSummary(last.counts),
-      });
+      return textLines([
+        t('lastConsolidation', {
+          at: last.at,
+          trigger: TRIGGER_NAMES[last.trigger],
+          summary: consolidateSummary(last.counts),
+        }),
+        ...(last.counts.eventDuplicatesPartial ? [t('duplicatesPartial')] : []),
+      ]);
     });
 }
 

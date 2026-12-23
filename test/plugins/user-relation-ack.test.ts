@@ -44,6 +44,7 @@ const CONSOLIDATED = {
   lateralEdgesCreated: 8,
   eventDuplicateCandidates: 12,
   eventDuplicatesMerged: 13,
+  eventDuplicatesPartial: false,
   llmVerified: 9,
   llmRejected: 10,
   summariesRewritten: 11,
@@ -70,6 +71,7 @@ const COUNTS = {
   lateralEdgesCreated: 8,
   eventDuplicateCandidates: 0,
   eventDuplicatesMerged: 0,
+  eventDuplicatesPartial: false,
 };
 
 /**
@@ -404,6 +406,24 @@ it.each([
   expect(await run(GROUP, 'onebot', 'event-duplicates')).toBe(counted);
   service.findEventDuplicates = async () => ({ ...report, partial: true });
   expect(await run(GROUP, 'onebot', 'event-duplicates')).toBe(`${counted}\n${note}`);
+});
+
+it.each([
+  ['看全时没有', false],
+  ['没看全', true],
+])('整理时重复事件的结构分没看全的，整理、体检与最近一次整理的回执都多一句写明（%s）', async (_, partial) => {
+  const note = '有的事件对路径太多，只看了一部分：后面的只按共同邻居算，结构分（struct）比看全时低，候选可能没列全';
+  const { run, service } = world({
+    snapshots: [graphOf(4, 4, 4, 4), graphOf(3, 3, 3, 3), graphOf(2, 2, 2, 2)],
+    // 一对候选也没有时照样写
+    lastConsolidations: [{ at: AT, trigger: 'manual', counts: { ...COUNTS, eventDuplicatesPartial: partial } }],
+  });
+  service.consolidate = async () => ({ ...CONSOLIDATED, eventDuplicatesPartial: partial }) as never;
+  const lines = async (command: string) => String(await run(GROUP, 'onebot', command)).split('\n');
+  const after = (reply: string[], start: string) => reply[reply.findIndex(line => line.startsWith(start)) + 1];
+  expect(after(await lines('consolidate'), '- 重复事件候选') === note).toBe(partial);
+  expect(after(await lines('maintain'), '[1/2] 整理') === note).toBe(partial);
+  expect((await lines('consolidation-status')).at(-1) === note).toBe(partial);
 });
 
 describe('/relation consolidation-status 按会话的语言', () => {
