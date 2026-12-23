@@ -191,8 +191,9 @@ function sameName<T extends EventNode | EntityNode>(expected: T, live: T | undef
 }
 
 function evidenceHash(node: EntityNode | EventNode) {
-  // 名称也算：核验的是当时的名称，改名之后旧的否决不再适用。衰减不影响证据。证据满额后替换一条仍要重新核验。
-  return hash64x2(JSON.stringify([nodeName(node), node.evidence.map(e => [evidenceKey(e), e.quote])]));
+  // 名称与实体的类别也算：核验的是当时的名称与类别，更正之后旧的否决不再适用。衰减不影响证据。证据满额后替换一条仍要重新核验。
+  const kind = 'title' in node ? undefined : node.entityKind;
+  return hash64x2(JSON.stringify([nodeName(node), kind, node.evidence.map(e => [evidenceKey(e), e.quote])]));
 }
 
 function rejectionEvidence(a: EntityNode | EventNode, b: EntityNode | EventNode) {
@@ -2778,7 +2779,7 @@ export class RelationService {
       entityHierarchyCandidates = hierarchyCandidates.length;
 
       if (llmModel) {
-        // 判过不从属、两端的名称与证据都没变的不再问
+        // 判过不从属、两端的名称、类别与证据都没变的不再问
         const unjudged: typeof hierarchyCandidates = [];
         for (const { parent, child } of hierarchyCandidates) {
           await breathe();

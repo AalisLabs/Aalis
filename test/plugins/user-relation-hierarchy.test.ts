@@ -18,7 +18,7 @@ import { ev, makeStore } from '../fixtures/user-relation.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 整理里的实体层级推断：名字互相包含的候选分批问模型，一批没判成不牵连别的批；判了不从属的记进否决缓存，两端的名称与证据都没变时
+// 整理里的实体层级推断：名字互相包含的候选分批问模型，一批没判成不牵连别的批；判了不从属的记进否决缓存，两端的名称、类别与证据都没变时
 // 不再问。
 // ════════════════════════════════════════════════════════════
 
@@ -285,6 +285,20 @@ describe('判了不从属的记进否决缓存', () => {
     await service.consolidate(options);
     expect(asked).toHaveLength(1);
     expect(await rejects()).toEqual([]);
+  });
+
+  it('问的期间改了类别的一对，这次的否决照旧类别记，下次再问', async () => {
+    const { service, rejects } = await world(childNames(1));
+    const first = judging(async children => {
+      await service.changeEntityKind({ entityId: childId(0), newKind: 'thing', reason: '类别认错了' });
+      return deny(children);
+    });
+    await service.consolidate(first.options);
+    expect(await rejects()).toHaveLength(1);
+    const second = judging(deny);
+    await service.consolidate(second.options);
+    await service.consolidate(second.options);
+    expect(second.asked).toEqual([childNames(1)]);
   });
 
   it('不从属不等于不是同一个：与别名核验的否决各记各的，两问互不顶替', async () => {

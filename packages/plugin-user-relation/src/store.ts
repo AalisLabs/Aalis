@@ -67,7 +67,7 @@ function vectorKey(kind: 'entity' | 'event', nodeId: string): string {
 }
 /**
  * mergeReject 持久化缓存的 key：把两端 id 排序，得到对称稳定键。
- * 用于 consolidate LLM 判否的去重缓存：双方的名称与证据都没变时，下次整理不再问模型。衰减回写不影响否决记录。
+ * 用于 consolidate LLM 判否的去重缓存：双方的名称、实体的类别与证据都没变时，下次整理不再问模型。衰减回写不影响否决记录。
  *
  * 「是不是同一个」与「是不是从属」（partOf）各记各的：不从属的两个仍可能是同一个，共用一条会让别名核验不再问。
  */

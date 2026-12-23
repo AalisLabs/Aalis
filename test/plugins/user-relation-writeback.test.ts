@@ -414,6 +414,24 @@ it.each(['entity', 'event'] as const)('判否的一对 %s 没变时不再问，�
   expect(asked).toEqual([1, 0, 1, 0]);
 });
 
+it('判否之后改了类别的实体重新核验', async () => {
+  const { app, service } = await setup();
+  const create = (name: string, entityKind: 'work' | 'topic') =>
+    service.createEntity({ name, aliases: ['共名'], entityKind, evidence: evidence(1) });
+  await create('夏日祭', 'work');
+  const { id: entityId } = await create('夏祭', 'topic');
+  const chat = vi.fn(async () => ({ content: '{"verdict":"different"}' }));
+  const asked: number[] = [];
+  for (const change of [false, true, false]) {
+    if (change) await service.changeEntityKind({ entityId, newKind: 'work', reason: '类别认错了' });
+    chat.mockClear();
+    await service.consolidate(consolidationOptions(chat));
+    asked.push(chat.mock.calls.length);
+  }
+  await app.stop();
+  expect(asked).toEqual([1, 1, 0]);
+});
+
 it.each(['{"verdict":"same"}', '{"verdict":'])('核验输出被截断 %s 不能真合并或永久否决', async content => {
   const { app, service, store, a, b, reply, done } = await pair();
   reply.resolve({ content, finishReason: 'length' });
