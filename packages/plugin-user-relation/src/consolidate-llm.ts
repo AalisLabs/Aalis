@@ -6,6 +6,8 @@
 import { type ChatModelRequest, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { getSenderLabel } from '@aalis/schema-message';
+import { parseLLMJsonObject } from '@aalis/util-json-repair';
+
 import type { EntityNode, EventNode, PersonNode } from './types.js';
 import { stringifyErr } from './utils.js';
 
@@ -186,7 +188,7 @@ export async function verifyAliasPair(
   ];
   try {
     const raw = await chatText(model, prompt, 0, signal);
-    const parsed = tryParseJson(raw) as { verdict?: unknown; reason?: unknown; parent?: unknown } | undefined;
+    const { parsed } = parseLLMJsonObject(raw);
     if (!parsed) return { isSame: false, failed: true, reason: 'LLM 输出无法解析' };
     const reason = typeof parsed.reason === 'string' ? parsed.reason : '';
     if (parsed.verdict === 'same') return { isSame: true, reason };
@@ -255,7 +257,7 @@ export async function verifyEventPair(
   ];
   try {
     const raw = await chatText(model, prompt, 0, signal);
-    const parsed = tryParseJson(raw) as { isSame?: unknown; reason?: unknown } | undefined;
+    const { parsed } = parseLLMJsonObject(raw);
     if (!parsed || typeof parsed.isSame !== 'boolean')
       return { isSame: false, failed: true, reason: 'LLM 输出无法解析' };
     return { isSame: parsed.isSame, reason: typeof parsed.reason === 'string' ? parsed.reason : '' };
@@ -347,7 +349,7 @@ export async function inferEntityHierarchy(
       content:
         '你是一个实体层级推断助手。对每对实体，判断「子实体候选」是否确实属于「父实体」（part-of 关系：子是父的具体版本、模式、章节、关卡、地点分支等），而非仅仅名字字符串上包含父的名称。' +
         '注意区分类别隶属（is-a）：子只是父类目下的一个实例/一种（如「滑稽表情包」之于「表情包」、「某长篇小说」之于「书籍」）不算 part-of，应判 false——part-of 仅限构成部分（部分-整体）。' +
-        '只输出 JSON 数组，不要带 markdown 代码块。格式：[{"index":0,"isPartOf":true,"reason":"20 字以内的说明"},…]',
+        '只输出 JSON，不要带 markdown 代码块。格式：{"pairs":[{"index":0,"isPartOf":true,"reason":"20 字以内的说明"},…]}',
     },
     {
       role: 'user' as const,
@@ -356,13 +358,15 @@ export async function inferEntityHierarchy(
   ];
   try {
     const raw = await chatText(model, prompt, 0, signal);
-    const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown; reason?: unknown }> | undefined;
-    if (!Array.isArray(parsed)) {
-      logger.warn('[user-relation] inferEntityHierarchy: LLM 输出无法解析为数组');
+    const pairs = parseLLMJsonObject(raw).parsed?.pairs as
+      | Array<{ index?: unknown; isPartOf?: unknown; reason?: unknown }>
+      | undefined;
+    if (!Array.isArray(pairs)) {
+      logger.warn('[user-relation] inferEntityHierarchy: LLM 输出里没有 pairs 数组');
       return [];
     }
     return candidates.flatMap((c, i) => {
-      const { isPartOf, reason } = parsed.find(x => x.index === i) ?? {};
+      const { isPartOf, reason } = pairs.find(x => x.index === i) ?? {};
       return typeof isPartOf === 'boolean'
         ? [{ ...c, isPartOf, reason: typeof reason === 'string' ? reason : '' }]
         : [];
@@ -414,7 +418,7 @@ export async function inferMissingParent(
   ];
   try {
     const raw = await chatText(model, prompt, 0, signal);
-    const parsed = tryParseJson(raw) as { accept?: unknown; suggestedName?: unknown; reason?: unknown } | undefined;
+    const { parsed } = parseLLMJsonObject(raw);
     if (!parsed || typeof parsed.accept !== 'boolean') {
       return { accept: false, reason: 'LLM 输出解析失败' };
     }
@@ -430,28 +434,5 @@ export async function inferMissingParent(
     const message = stringifyErr(err);
     logger.warn(`[user-relation] inferMissingParent LLM 调用失败: ${message}`);
     return { accept: false, reason: `LLM 失败：${message}` };
-  }
-}
-
-function tryParseJson(text: string): unknown {
-  if (!text) return undefined;
-  const trimmed = text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const s = trimmed.indexOf('{');
-    const e = trimmed.lastIndexOf('}');
-    if (s >= 0 && e > s) {
-      try {
-        return JSON.parse(trimmed.slice(s, e + 1));
-      } catch {
-        return undefined;
-      }
-    }
-    return undefined;
   }
 }

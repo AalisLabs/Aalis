@@ -287,6 +287,77 @@ it('重写摘要时的相关人物：名字带账号，里面的换行与括号�
   expect(prompts[0]).toMatch(/^相关人物：主人（40001） 当前摘要：<编的摘要>\(30001\), 乙\(30002\)$/m);
 });
 
+// 四种要 JSON 的提问（另一种是摘要重写，回的是文字）用同一个取法：前后多写的话、代码围栏、理由里没转义的引号都不碍事
+describe('整理从模型的答复里取 JSON', () => {
+  const [a, b] = [entity('<甲>', 'thing'), entity('<乙>', 'thing')];
+  const [x, y] = [event('<事件甲>'), event('<事件乙>')];
+  /** 依次问别名、事件、层级、共同父实体，答复各经 wrap；交回四次的结论与层级那次的告警 */
+  async function ask(wrap: (json: string) => string, reason: string) {
+    const replying = (json: string) =>
+      ({ chat: async () => ({ content: wrap(json.replace('<理由>', reason)) }) }) as unknown as LLMModel;
+    const warn = vi.fn();
+    const logger = { ...silentLogger(), warn };
+    const pairs = [
+      { parent: a, child: b },
+      { parent: b, child: a },
+    ];
+    const answers =
+      '{"pairs":[{"index":0,"isPartOf":true,"reason":"<理由>"},{"index":1,"isPartOf":false,"reason":"无关"}]}';
+    return {
+      alias: await verifyAliasPair(replying('{"verdict":"same","reason":"<理由>"}'), a, b),
+      event: await verifyEventPair(replying('{"isSame":true,"reason":"<理由>"}'), x, y),
+      hierarchy: (await inferEntityHierarchy(logger, replying(answers), pairs)).map(p => [p.isPartOf, p.reason]),
+      parent: await inferMissingParent(silentLogger(), replying('{"accept":true,"reason":"<理由>"}'), {
+        parentName: '<父>',
+        kind: 'thing',
+        siblings: [a, b],
+      }),
+      warns: warn.mock.calls.flat(),
+    };
+  }
+  const judged = (reason: string) => ({
+    alias: { isSame: true, reason },
+    event: { isSame: true, reason },
+    hierarchy: [
+      [true, reason],
+      [false, '无关'],
+    ],
+    parent: { accept: true, reason },
+    warns: [],
+  });
+
+  it.each<[string, (json: string) => string]>([
+    ['只有 JSON', json => json],
+    ['前面多一句', json => `好的，判断如下：\n${json}`],
+    ['后面多一句', json => `${json}\n以上按聊天内容判断。`],
+    ['前后各多一句', json => `好的：\n${json}\n以上。`],
+    ['代码围栏包着', json => `\`\`\`json\n${json}\n\`\`\``],
+    ['代码围栏前后各多一句', json => `好的：\n\`\`\`json\n${json}\n\`\`\`\n以上。`],
+    ['前面的话里带括号', json => `候选 {A,B} [共两个] 的判断：${json}`],
+  ])('%s：照样判成', async (_, wrap) => {
+    expect(await ask(wrap, '群里写的是[开服]{第二天}')).toEqual(judged('群里写的是[开服]{第二天}'));
+  });
+
+  it('理由里的引号没转义：照样判成', async () => {
+    expect(await ask(json => json, '他说"就是它"才对')).toEqual(judged('他说"就是它"才对'));
+  });
+
+  it.each([
+    ['说不好', 'LLM 输出无法解析'],
+    ['[]', 'LLM 输出无法解析'],
+    ['', 'LLM 输出无法解析'],
+    ['{"pairs":"都是"}', 'LLM verdict 字段非法：「undefined」'],
+  ])('认不出的答复 %s：都算没判成，层级那次告警', async (reply, reason) => {
+    expect(await ask(() => reply, '')).toMatchObject({
+      alias: { isSame: false, failed: true, reason },
+      event: { isSame: false, failed: true },
+      hierarchy: [],
+      parent: { accept: false },
+      warns: [expect.stringContaining('没有 pairs 数组')],
+    });
+  });
+});
+
 describe('整理的思考档位', () => {
   it('五种模型调用都是后台调用：带模型的后台调用档位（故意不是最浅的一档）', async () => {
     const thinks: Array<string | undefined> = [];

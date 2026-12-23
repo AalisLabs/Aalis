@@ -1988,7 +1988,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const infer = (reply: string | StubChat) => inferEntityHierarchy(silentLogger(), stubLLM(reply).use, pairs);
     expect(
       await infer(
-        '[{"index":3,"isPartOf":true,"reason":7},{"index":1,"isPartOf":false,"reason":"只是同名"},{"index":0,"isPartOf":true},{"index":2,"isPartOf":"true"}]',
+        '{"pairs":[{"index":3,"isPartOf":true,"reason":7},{"index":1,"isPartOf":false,"reason":"只是同名"},{"index":0,"isPartOf":true},{"index":2,"isPartOf":"true"}]}',
       ),
     ).toEqual([
       { ...pairs[0], isPartOf: true, reason: '' },

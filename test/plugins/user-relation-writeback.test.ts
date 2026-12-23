@@ -357,7 +357,7 @@ it.each([
         newName: change === '改名后仍包含' ? '博物馆北馆' : '植物园',
       });
     }
-    return { content: '[{"index":0,"isPartOf":true}]' };
+    return { content: '{"pairs":[{"index":0,"isPartOf":true}]}' };
   });
   const report = await service.consolidate({ ...options, autoLink: false });
   const { edges } = await service.loadAll();

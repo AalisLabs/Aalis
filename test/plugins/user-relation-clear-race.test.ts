@@ -270,7 +270,7 @@ describe('user-relation: 整理与事件查重途中清空了关系图：照常�
       if (clearing) late++;
       if (prompt.startsWith('实体名称')) return '新摘要';
       if (prompt.startsWith('候选父实体名')) return '{"accept":true}';
-      if (/^请判断以下 \d/.test(prompt)) return '[{"index":0,"isPartOf":true},{"index":1,"isPartOf":false}]';
+      if (/^请判断以下 \d/.test(prompt)) return '{"pairs":[{"index":0,"isPartOf":true},{"index":1,"isPartOf":false}]}';
       if (prompt.startsWith('判断以下两个事件')) return JSON.stringify({ isSame: !prompt.includes('标题：不同') });
       const [a, b] = [...prompt.matchAll(/^名称：(星图|方舟|.*)/gm)].map(([, name]) => name);
       return JSON.stringify({ verdict: a === b ? 'same' : 'different' });

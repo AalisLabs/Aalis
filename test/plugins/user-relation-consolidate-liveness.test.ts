@@ -381,7 +381,7 @@ it('整理各步看得到前一步改的：重写摘要按折叠后的边，推�
     const prompt = String(messages[1].content);
     asked.push(prompt);
     if (prompt.startsWith('实体名称')) return { content: '新摘要' };
-    return { content: JSON.stringify([0, 1].map(index => ({ index, isPartOf: true }))) };
+    return { content: JSON.stringify({ pairs: [0, 1].map(index => ({ index, isPartOf: true })) }) };
   };
   const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
   const result = await service.consolidate({

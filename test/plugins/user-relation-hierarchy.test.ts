@@ -46,7 +46,7 @@ const isLevel = (name: string) => name.includes('关卡');
 /** 提示要求 20 字以内，照两倍长写 */
 const REASON = '占'.repeat(40);
 const verdicts = (children: string[], isPartOf: (name: string) => unknown = isLevel) =>
-  JSON.stringify(children.map((name, index) => ({ index, isPartOf: isPartOf(name), reason: REASON })));
+  JSON.stringify({ pairs: children.map((name, index) => ({ index, isPartOf: isPartOf(name), reason: REASON })) });
 
 /** 层级推断的替身，asked 记每次提问的各对；answer 换掉回话，缺省照 isLevel 判 */
 function judging(answer: (children: string[], turn: number) => unknown = children => verdicts(children)) {
@@ -158,7 +158,7 @@ describe('分批问', () => {
 
   it.each([
     ['抛错', () => Promise.reject(new Error('模型服务暂时不可用'))],
-    ['回的不是数组', () => '说不好'],
+    ['认不出答复', () => '说不好'],
   ])('一批%s：别的批照常落下，下次只再问这一批', async (_, fail) => {
     const names = childNames(HIERARCHY_BATCH * 2 + 1);
     const { service, warn, linked } = await world(names);
@@ -256,7 +256,7 @@ describe('判了不从属的记进否决缓存', () => {
     const { service, rejects } = await world(names);
     // 第二对没有答，第三对的判定是字符串
     const first = judging(
-      () => '[{"index":0,"isPartOf":false},{"index":2,"isPartOf":"false"},{"index":3,"isPartOf":false}]',
+      () => '{"pairs":[{"index":0,"isPartOf":false},{"index":2,"isPartOf":"false"},{"index":3,"isPartOf":false}]}',
     );
     await service.consolidate(first.options);
     expect(await rejects()).toHaveLength(2);

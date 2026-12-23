@@ -261,7 +261,9 @@ describe('两两比的循环按时让出事件循环', () => {
     const chat = async () => {
       asked++;
       setImmediate(() => turned.add(asked));
-      return { content: JSON.stringify(Array.from({ length: count }, (_, index) => ({ index, isPartOf: false }))) };
+      return {
+        content: JSON.stringify({ pairs: Array.from({ length: count }, (_, index) => ({ index, isPartOf: false })) }),
+      };
     };
     const instance = { id: 'stub', capabilities: ['chat'], chat } as unknown as LLMModel;
     const llm = { models: ref([{ contextId: 'stub/consolidate', instance }]), modelRef: {} };
