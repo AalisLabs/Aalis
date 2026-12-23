@@ -611,6 +611,16 @@ it('幻灯片表格的表头或数据行较短时补空格子，列数按最长�
   expect(slide.match(/<a:gridCol /g), '两张表各自的列数').toHaveLength(3 + 2);
   expect(rows[0].match(/ABCDEF/g), '补的表头格子同样有底色').toHaveLength(3);
 });
+it('幻灯片表格的表头颜色没给时是蓝底白字', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  await run('add_table', { headers: ['商品'], rows: [['茶']] });
+  await run('save', {});
+  const [header] = xml(/slide1\.xml$/).match(/<a:tc>.*?<\/a:tc>/s)!;
+  expect(Array.from(header.matchAll(/<a:srgbClr val="([^"]+)"/g), m => m[1])).toEqual(
+    expect.arrayContaining(['FFFFFF', '4472C4']),
+  );
+});
 it('幻灯片表格一列也没有（没有表头，数据行都是空的）时拒绝，不写表格', async () => {
   const { run, xml } = await start('ppt');
   await run('add_slide', {});
@@ -1272,4 +1282,29 @@ it('Excel 的颜色收 RRGGBB 与 AARRGGBB（可带 #），按 8 位 ARGB 写；
   expect([a2.fill, a2.font]).toEqual([undefined, undefined]);
   expect(workbook.worksheets[0].conditionalFormattings).toHaveLength(1);
   expect(workbook.getWorksheet('Cred')).toBeUndefined();
+});
+
+it.each<[place: string, tool: string, args: (color: string) => Record<string, unknown>]>([
+  ['幻灯片背景', 'add_slide', color => ({ background: { color } })],
+  ['文本框文字', 'add_text', color => ({ text: '甲', color })],
+  ['富文本片段', 'add_text', color => ({ richText: [{ text: '甲', color }] })],
+  ['形状填充', 'add_shape', color => ({ shape: 'rect', fill: color })],
+  ['形状边线', 'add_shape', color => ({ shape: 'rect', line: { color, width: 1 } })],
+  ['表头底色', 'add_table', color => ({ headers: ['甲'], rows: [['1']], headerColor: color })],
+  ['表头文字', 'add_table', color => ({ headers: ['甲'], rows: [['1']], headerFontColor: color })],
+  ['母版背景', 'set_master', color => ({ name: color, background: { color } })],
+  ['母版文字', 'set_master', color => ({ name: color, objects: [{ type: 'text', text: '甲', color }] })],
+  ['母版色块', 'set_master', color => ({ name: color, objects: [{ type: 'rect', fill: color }] })],
+])('PPT 的颜色参数（%s）收 RRGGBB 与简写的 RGB，可带 #，写成六位；别的写法报错、不改文稿', async (_place, tool, args) => {
+  const write = async (wrong: string[]) => {
+    const { run, xml } = await start('ppt');
+    await run('add_slide', {});
+    for (const color of wrong) await expect(run(tool, args(color)), color).rejects.toThrow(/颜色要写成.*RRGGBB/);
+    for (const color of ['a1b2c3', '#D4E5F6', '1b3', '#C5d']) await run(tool, args(color));
+    await run('save', {});
+    return xml(/ppt\/(slides|slideLayouts|slideMasters)\/[^/]*\.xml$/);
+  };
+  const saved = await write(['white', 'rgb(255,0,0)', '#12345', 'A1B2C3FF', 'accent1']);
+  for (const color of ['A1B2C3', 'D4E5F6', '11BB33', 'CC55DD']) expect(saved).toContain(`<a:srgbClr val="${color}"`);
+  expect(saved).toBe(await write([]));
 });

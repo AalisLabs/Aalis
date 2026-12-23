@@ -8,6 +8,7 @@ import {
   cellRow,
   checkImageSize,
   documentPath,
+  hexColor,
   loadImage,
   type OfficeLocal,
   saveLocal,
@@ -43,7 +44,17 @@ type Bounds = { x: number; y: number; w: number; h: number };
 type TextStyle = Pick<PptxGenJS.TextPropsOptions, 'color' | 'fontSize' | 'bold'>;
 type ElementArgs = { docId: string; slideNumber?: number } & Partial<Bounds>;
 
-const textStyle = ({ color, fontSize, bold }: TextStyle) => ({ color, fontSize, bold });
+/** 颜色参数的写法，各个颜色参数的说明共用 */
+const COLOR_FORMAT = '十六进制 RRGGBB（如 "4472C4"）或简写 RGB（如 "FFF"），可带 #';
+
+/** 库只认六位十六进制，别的一律写成黑色、不报错。简写的每位重复一次；没给或给空串的为 undefined，由库用默认色 */
+function rrggbb(color: string | undefined): string | undefined {
+  if (!color) return undefined;
+  const hex = hexColor(color, /^([0-9A-F]{3}|[0-9A-F]{6})$/, COLOR_FORMAT);
+  return hex.length === 3 ? hex.replace(/./g, '$&$&') : hex;
+}
+
+const textStyle = ({ color, fontSize, bold }: TextStyle) => ({ color: rrggbb(color), fontSize, bold });
 
 // 库直接拼接母版名和字体名，正文、图表文字和文档属性由库转义。
 function xmlAttribute(name: string) {
@@ -414,7 +425,7 @@ export function registerPptTools(
               type: 'object',
               description: '幻灯片背景',
               properties: {
-                color: { type: 'string', description: '背景色（十六进制如 "003366"）' },
+                color: { type: 'string', description: `背景色：${COLOR_FORMAT}` },
               },
             },
             count: {
@@ -435,11 +446,12 @@ export function registerPptTools(
       if (masterName !== undefined && !state.masterNames.has(masterName))
         throw new Error(`未定义母版「${masterName}」`);
       const opts = masterName === undefined ? {} : { masterName: xmlAttribute(masterName) };
+      const color = rrggbb(background?.color);
 
       const added: number[] = [];
       for (let i = 0; i < count; i++) {
         const slide = state.pptx.addSlide(opts);
-        if (background?.color) slide.background = { color: background.color };
+        if (color) slide.background = { color };
         state.slides.push(slide);
         added.push(state.slides.length);
       }
@@ -479,7 +491,7 @@ export function registerPptTools(
                   italic: { type: 'boolean' },
                   fontSize: { type: 'number', description: '字号（磅）' },
                   fontFace: { type: 'string' },
-                  color: { type: 'string', description: '十六进制颜色' },
+                  color: { type: 'string', description: `颜色：${COLOR_FORMAT}` },
                   breakLine: { type: 'boolean', description: '后跟换行' },
                 },
               },
@@ -492,7 +504,7 @@ export function registerPptTools(
             valign: { type: 'string', enum: ['top', 'middle', 'bottom'], description: '垂直对齐' },
             fontSize: { type: 'number', description: '默认字号' },
             fontFace: { type: 'string', description: '默认字体' },
-            color: { type: 'string', description: '默认颜色' },
+            color: { type: 'string', description: `默认颜色：${COLOR_FORMAT}` },
             bold: { type: 'boolean' },
           },
           required: ['docId'],
@@ -610,8 +622,14 @@ export function registerPptTools(
             y: { type: 'number', description: 'Y 位置（英寸），默认 1' },
             w: { type: 'number', description: '宽度（英寸），默认 2' },
             h: { type: 'number', description: '高度（英寸），默认 2' },
-            fill: { type: 'string', description: '填充色（十六进制）' },
-            line: { type: 'object', properties: { color: { type: 'string' }, width: { type: 'number' } } },
+            fill: { type: 'string', description: `填充色：${COLOR_FORMAT}` },
+            line: {
+              type: 'object',
+              properties: {
+                color: { type: 'string', description: `边线颜色：${COLOR_FORMAT}` },
+                width: { type: 'number' },
+              },
+            },
             text: { type: 'string', description: '形状内的文字' },
           },
           required: ['docId', 'shape'],
@@ -633,8 +651,8 @@ export function registerPptTools(
       const bounds = clampBounds(state, position, { x: 1, y: 1, w: 2, h: 2 });
       const opts: PptxGenJS.ShapeProps = {
         ...bounds,
-        fill: fill ? { color: fill } : undefined,
-        line: line ? { color: line.color || undefined, width: line.width || undefined } : undefined,
+        fill: fill ? { color: rrggbb(fill) } : undefined,
+        line: line ? { color: rrggbb(line.color), width: line.width || undefined } : undefined,
       };
       slide.addShape(shapeType, opts);
 
@@ -761,8 +779,8 @@ export function registerPptTools(
             x: { type: 'number', description: 'X 位置（英寸），默认 0.5' },
             y: { type: 'number', description: 'Y 位置（英寸），默认 1' },
             w: { type: 'number', description: '宽度（英寸），默认 9' },
-            headerColor: { type: 'string', description: '表头背景色' },
-            headerFontColor: { type: 'string', description: '表头文字颜色，默认白色' },
+            headerColor: { type: 'string', description: `表头背景色：${COLOR_FORMAT}` },
+            headerFontColor: { type: 'string', description: `表头文字颜色，默认白色：${COLOR_FORMAT}` },
             fontSize: { type: 'number', description: '字号' },
           },
           required: ['docId', 'rows'],
@@ -804,8 +822,8 @@ export function registerPptTools(
             text,
             options: {
               bold: true,
-              fill: { color: headerColor || '4472C4' },
-              color: headerFontColor || 'FFFFFF',
+              fill: { color: rrggbb(headerColor) ?? '4472C4' },
+              color: rrggbb(headerFontColor) ?? 'FFFFFF',
             },
           })),
         );
@@ -857,7 +875,10 @@ export function registerPptTools(
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             name: { type: 'string', description: '母版名称' },
-            background: { type: 'object', properties: { color: { type: 'string' } } },
+            background: {
+              type: 'object',
+              properties: { color: { type: 'string', description: `背景色：${COLOR_FORMAT}` } },
+            },
             objects: {
               type: 'array',
               description: '母版上的固定元素',
@@ -870,10 +891,10 @@ export function registerPptTools(
                   y: { type: 'number' },
                   w: { type: 'number' },
                   h: { type: 'number' },
-                  color: { type: 'string' },
+                  color: { type: 'string', description: `文字颜色：${COLOR_FORMAT}` },
                   fontSize: { type: 'number' },
                   bold: { type: 'boolean' },
-                  fill: { type: 'string' },
+                  fill: { type: 'string', description: `色块颜色：${COLOR_FORMAT}` },
                 },
               },
             },
@@ -914,7 +935,7 @@ export function registerPptTools(
             masterObjects.push({
               rect: {
                 ...b,
-                fill: obj.fill ? { color: obj.fill } : undefined,
+                fill: obj.fill ? { color: rrggbb(obj.fill) } : undefined,
               },
             });
           }
@@ -923,7 +944,7 @@ export function registerPptTools(
 
       state.pptx.defineSlideMaster({
         title: xmlAttribute(name),
-        background: background?.color ? { color: background.color } : undefined,
+        background: background?.color ? { color: rrggbb(background.color) } : undefined,
         objects: masterObjects.length > 0 ? masterObjects : undefined,
       });
       state.masterNames.add(name);

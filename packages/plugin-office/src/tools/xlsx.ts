@@ -5,6 +5,7 @@ import {
   type CellValue,
   cellRow,
   documentPath,
+  hexColor,
   type OfficeLocal,
   saveLocal,
   saveParameters,
@@ -140,8 +141,7 @@ const COLOR_FORMAT = '十六进制 RRGGBB（如 "4472C4"）或带透明度的 AA
  * AARRGGBB，六位的补上不透明的 FF；别的写法报错
  */
 function argb(color: string): string {
-  const hex = /^#?([0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1].toUpperCase();
-  if (!hex) throw new Error(`颜色要写成${COLOR_FORMAT}：${color}`);
+  const hex = hexColor(color, /^([0-9A-F]{6}|[0-9A-F]{8})$/, COLOR_FORMAT);
   return hex.length === 6 ? `FF${hex}` : hex;
 }
 

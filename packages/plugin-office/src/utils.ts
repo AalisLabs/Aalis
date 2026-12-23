@@ -12,6 +12,16 @@ export function xmlText(text: string): string {
   );
 }
 
+/**
+ * 核对十六进制颜色，交回去掉 #、换成大写的写法。hex 是收的位数，format 是写给模型的说法；颜色名、rgb() 等别的写法报错，
+ * 不交给库去猜：写错的颜色库会照写进文件或换成黑色
+ */
+export function hexColor(color: string, hex: RegExp, format: string): string {
+  const digits = color.replace(/^#/, '').toUpperCase();
+  if (!hex.test(digits)) throw new Error(`颜色要写成${format}：${color}`);
+  return digits;
+}
+
 export type CellValue = string | number | boolean | null;
 export const cellRow = { type: 'array', items: { type: ['string', 'number', 'boolean', 'null'] } };
 
