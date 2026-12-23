@@ -1,10 +1,11 @@
+import { IMAGE_PROXY_HEADER } from '@aalis/api-webui';
 import { decodeUtf8Text } from '@aalis/util-file-signature';
 import { FileText } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Disclosure } from '../components/Disclosure';
-import { Picture } from '../components/Picture';
+import { Picture, PictureMissing } from '../components/Picture';
 import { download } from '../download';
 import { tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
@@ -64,9 +65,9 @@ export function Attachments({ attachments, sessionId, itemId, fold }: Attachment
 function AttachmentView({ attachment, sessionId }: { attachment: Attachment; sessionId: string }) {
   const { kind, src, name } = attachment;
   const media = src === undefined ? undefined : mediaUrl(src);
-  if (kind === 'image' && src !== undefined && (media || isWebUrl(src))) {
-    const url = media ?? `/api/proxy/image?${new URLSearchParams({ url: src })}`;
-    return <Picture className="attachment-image" src={url} alt={name ?? tr('image')} />;
+  if (kind === 'image' && media) return <Picture className="attachment-image" src={media} alt={name ?? tr('image')} />;
+  if (kind === 'image' && src !== undefined && isWebUrl(src)) {
+    return <WebPicture key={src} src={src} alt={name ?? tr('image')} />;
   }
   // biome-ignore lint/a11y/useMediaCaption: 会话里收发的音视频没有字幕文件可配
   if (kind === 'audio' && media) return <audio className="attachment-media" controls src={media} />;
@@ -92,6 +93,45 @@ function AttachmentView({ attachment, sessionId }: { attachment: Attachment; ses
       <FileLine name={name ?? src ?? tr('attachment')} />
     </span>
   );
+}
+
+/**
+ * 外站图片：图片代理要带请求头，<img> 自己带不了，由这里取回来做成对象地址。进了视野才取（同别的图片的 loading="lazy"），
+ * 卸下时停下没取完的、释放取回来的
+ */
+function WebPicture({ src, alt }: { src: string; alt: string }) {
+  const image = useRef<HTMLImageElement>(null);
+  const [url, setUrl] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let made: string | undefined;
+    const load = async () => {
+      const response = await fetch(`/api/proxy/image?${new URLSearchParams({ url: src })}`, {
+        headers: { [IMAGE_PROXY_HEADER]: '1' },
+        signal,
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      const blob = await response.blob();
+      if (signal.aborted) return;
+      made = URL.createObjectURL(blob);
+      setUrl(made);
+    };
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      load().catch(() => setFailed(true));
+    });
+    observer.observe(image.current!);
+    return () => {
+      observer.disconnect();
+      controller.abort();
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [src]);
+  if (failed) return <PictureMissing alt={alt} />;
+  return <img ref={image} className="attachment-image" src={url} alt={alt} onError={() => setFailed(true)} />;
 }
 
 /** 一行：图标、名字与类型（扩展名，没有时写「文件」） */

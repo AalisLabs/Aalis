@@ -1,4 +1,5 @@
 import type { Network } from '@aalis/api-network';
+import { IMAGE_PROXY_HEADER } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { textOf, toSource } from '@aalis/schema-i18n';
 import { FILE_HEAD_BYTES } from '@aalis/util-file-signature';
@@ -47,7 +48,7 @@ export function waitWritable(res: DrainTarget): Promise<boolean> {
 
 /**
  * 图片代理：浏览器直连第三方图片常因 hotlink 防护 / referer / CORS / mixed content 失败；
- * 由服务端代为 fetch 后回吐字节流，前端始终从 `/api/proxy/image?url=...` 读取。
+ * 由服务端代为 fetch 后回吐字节流，前端始终从 `/api/proxy/image?url=...` 读取。只答应前端代码发的请求（带着 IMAGE_PROXY_HEADER）。
  *
  * 不缓存到磁盘，不重写 EXIF，流式转发。auth 中间件已在外层挂载，未登录请求拿不到 cookie 自然过不来。网址是网页给的，经网络服务
  * 取不可信网址（按出口策略判目标、逐跳判跳转、走本实例的出口）；这里管体积与超时，以及只转发图片：先读够文件头，与 /api/media
@@ -59,6 +60,10 @@ export function registerProxyRoutes(
   network: Pick<Network, 'fetchUntrusted'>,
 ): void {
   route(expressApp, 'GET /api/proxy/image', async (req, res) => {
+    if (req.headers[IMAGE_PROXY_HEADER] === undefined) {
+      res.status(403).json({ error: t('proxyHeaderRequired', { header: IMAGE_PROXY_HEADER }) });
+      return;
+    }
     const raw = req.query.url;
     if (typeof raw !== 'string' || !raw) {
       res.status(400).json({ error: t('urlRequired') });
@@ -128,7 +133,7 @@ export function registerProxyRoutes(
       res.setHeader('cache-control', 'private, max-age=86400');
       // 防止浏览器把响应当 HTML 渲染
       res.setHeader('x-content-type-options', 'nosniff');
-      // 顶层导航打开本代理 URL 时按沙箱渲染（禁脚本）；sandbox 指令仅作用于文档级加载，<img> 子资源渲染不受影响。
+      // 顶层导航打开本代理 URL（浏览器缓存里有的不再经上面那道请求头）时按沙箱渲染（禁脚本）；sandbox 指令仅作用于文档级加载，<img> 子资源渲染不受影响。
       res.setHeader('content-security-policy', 'sandbox');
 
       // 已读的文件头先写出，后面的照旧流式转发

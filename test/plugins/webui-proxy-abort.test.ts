@@ -3,16 +3,19 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Network } from '../../packages/api-network/src/index.js';
+import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { registerProxyRoutes } from '../../packages/plugin-webui-server/src/routes/proxy.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
-// 图片代理替浏览器的那次请求取图：客户端断开（换页、图片滚出视野被取消）时，连上游与读文件头这一段也随之停下，不等满
+// 图片代理替浏览器的那次请求取图：客户端断开（换页、切走会话）时，连上游与读文件头这一段也随之停下，不等满
 // 15 秒时限；客户端已经不在，不记「图片代理失败」的告警。上游拒绝（不是 2xx）时状态码转给浏览器，并记一条带网址与状态码的告警。
 // 上游是本机桩，经网络服务取（只放行公网地址这一条为此关掉）；客户端断开用路由夹具的连接事件源 emit('close') 模拟。
 // ════════════════════════════════════════════════════════════
+
+const HEADERS = { [IMAGE_PROXY_HEADER]: '1' };
 
 let network: Network;
 let stopNetwork: () => Promise<void>;
@@ -69,7 +72,7 @@ describe('图片代理随客户端断开中止', () => {
     const up = await upstream(head);
     const { warns, invoke } = mount();
     const connection = new EventEmitter();
-    const reply = invoke('GET /api/proxy/image', { query: { url: up.url } }, connection);
+    const reply = invoke('GET /api/proxy/image', { query: { url: up.url }, headers: HEADERS }, connection);
     await expect.poll(() => up.seen.requested).toBe(true);
     connection.emit('close');
     await expect.poll(() => up.seen.closed).toBe(true);
@@ -91,7 +94,7 @@ describe('图片代理遇上游拒绝', () => {
     });
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/a.png`;
     const { warns, invoke } = mount();
-    const reply = await invoke('GET /api/proxy/image', { query: { url } });
+    const reply = await invoke('GET /api/proxy/image', { query: { url }, headers: HEADERS });
     expect(reply.status).toBe(403);
     expect(warns).toEqual([`图片代理失败 url=${url} err=上游返回 403`]);
   });

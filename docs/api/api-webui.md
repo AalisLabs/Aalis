@@ -606,7 +606,7 @@ admin.send(JSON.stringify({ type: 'log.subscribe', filter: { level: 'warn' } } s
 
 ## 管理面 REST
 
-webui-server 的全部 HTTP 路由，第三方前端照它实现；路由表与请求、回应的类型在 `packages/api-webui/src/rest.ts`，只有类型。先标 experimental，终端客户端接入后只做加法。WebSocket 端点不在这里：`/session` 见 [api-session-protocol](./api-session-protocol.md)，`/admin` 见上文「管理面推送」。
+webui-server 的全部 HTTP 路由，第三方前端照它实现；路由表与请求、回应的类型在 `packages/api-webui/src/rest.ts`，另有前端要照着写的两个名字：图片代理的请求头 `IMAGE_PROXY_HEADER` 与页面里放初始语言的元素 id `PAGE_LANGUAGE_ID`。先标 experimental，终端客户端接入后只做加法。WebSocket 端点不在这里：`/session` 见 [api-session-protocol](./api-session-protocol.md)，`/admin` 见上文「管理面推送」。
 
 - **路由表**：`WebuiRestRoutes` 是回 JSON 的路由，每项写 `query`（查询参数）、`body`（请求体）与 2xx 时的 `response`；`WebuiFileRoutes` 是回文件或页面的路由，写请求与 2xx 时的响应头（小写，不含 `Date`、`ETag` 这类传输层的头）。键是「方法 路径」，路径照 webui-server 登记的写法：`:name` 是一段路径参数，要 `encodeURIComponent`（实例 id 可能带 `@`、`/` 与 `:`）；`{*path}` 是其后的任意多段。`WebuiRestResponse<K>` 取一条 JSON 路由的回应。
 - **登录**：不要登录的只有 `/api/auth/` 下的四条与 `/frames/` 下的文件。其余的带登录 cookie，没登录的 `/api/` 请求回 401，页面回登录页。
@@ -883,7 +883,7 @@ interface DependencyNode {
 | `GET /api/session-file` | 查询参数 `sessionId`、`handle`（会话服务签发的句柄，条目附件的 `src`） | 当附件下发：`application/octet-stream`、`Content-Disposition: attachment`、`Content-Length`、`nosniff` |
 | `GET /api/page-file` | 查询参数 `handle`（`FileCell.handle`） | 同上 |
 | `GET /api/media` | 查询参数 `uri`：存储地址 | 按文件头判定的图片、视频或音频类型，`Content-Disposition: inline`、`Content-Length`、`nosniff`、`Content-Security-Policy: sandbox; default-src 'none'`、`Cache-Control: private, max-age=3600` |
-| `GET /api/proxy/image` | 查询参数 `url`：外站图片，按文件头认图（PNG、JPEG、GIF、WebP），判不出或不是图片的回 415 | `image/*`（取判定结果，不看上游的 Content-Type）、`nosniff`、`Content-Security-Policy: sandbox`、`Cache-Control: private, max-age=86400` |
+| `GET /api/proxy/image` | 要带请求头 `x-aalis-image-proxy`（`IMAGE_PROXY_HEADER`，值不限），不带的回 403：`<img>` 直接写这个地址取不到，由前端代码 `fetch` 回来再显示。查询参数 `url`：外站图片，按文件头认图（PNG、JPEG、GIF、WebP），判不出或不是图片的回 415 | `image/*`（取判定结果，不看上游的 Content-Type）、`nosniff`、`Content-Security-Policy: sandbox`、`Cache-Control: private, max-age=86400` |
 
 ### 插件前端的文件
 

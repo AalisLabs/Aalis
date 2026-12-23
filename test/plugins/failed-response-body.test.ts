@@ -8,6 +8,7 @@ import { type Network, network } from '../../packages/api-network/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import { App, type PluginDefinition, provide, services } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
@@ -61,7 +62,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   const host = app.bind({ provide, services });
   const handlers = new Map<string, (args: object, ctx: ToolCallContext) => Promise<string>>();
   host.provide.use(network, net as never);
-  host.provide.use(processService, {} as never);
+  host.provide.use(processService, { makeTempDir: async () => ({ cleanup: async () => {} }) } as never);
   host.provide.use(storage, {} as never);
   host.provide.use(tools, {
     register: (tool: never) => {
@@ -134,9 +135,8 @@ describe('请求失败时取消应答正文', () => {
     respond = reply;
     const { expressApp, invoke } = captureRoutes();
     registerProxyRoutes(expressApp as never, silentLogger(), net);
-    expect((await invoke('GET /api/proxy/image', { query: { url: 'https://example.invalid/a.png' } })).status).toBe(
-      status,
-    );
+    const req = { headers: { [IMAGE_PROXY_HEADER]: '1' }, query: { url: 'https://example.invalid/a.png' } };
+    expect((await invoke('GET /api/proxy/image', req)).status).toBe(status);
     expectReleased();
   });
 

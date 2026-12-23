@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
@@ -138,7 +139,7 @@ describe('WebUI 媒体路由', () => {
 
     const proxied = (path: string) =>
       fetch(`http://127.0.0.1:${port}/api/proxy/image?url=${encodeURIComponent(`${origin}${path}`)}`, {
-        headers: { cookie: webuiCookie(port, TOKEN) },
+        headers: { cookie: webuiCookie(port, TOKEN), [IMAGE_PROXY_HEADER]: '1' },
       });
 
     it('安全：上游类型头写着 image/png、内容是 SVG：415，不转发', async () => {

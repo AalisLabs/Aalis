@@ -4,7 +4,7 @@
 // 路径参数（要 encodeURIComponent），`{*path}` 是其后的任意多段。回 JSON 的在 WebuiRestRoutes，写请求（query 是查询参数，
 // body 是请求体）与 2xx 时的回应；回文件或页面的在 WebuiFileRoutes，写请求与 2xx 时的响应头。失败一律回 4xx 或 5xx 与
 // ErrorResponse。WebSocket 端点 /session（会话协议，见 api-session-protocol）与 /admin（管理面推送，见 index.ts）不在这里。
-// 只有类型：服务端按它约束自己的回应，测试核对实际的回应与它对得上。
+// 服务端按这里的类型约束自己的回应，测试核对实际的回应与它对得上。
 //
 // 不要登录的只有 /api/auth/ 下的四条与 /frames/ 下的文件；其余要登录（cookie），没登录的 /api/ 请求回 401，页面回登录页。
 // 改状态的请求（非 GET）另校验来源：带 Origin 的要与本服务同源。登记表里没有的 /api/ 路径回 404 与 ErrorResponse。
@@ -660,6 +660,12 @@ interface DocumentHeaders<T extends string> {
   'content-security-policy': string;
 }
 
+/**
+ * 取 GET /api/proxy/image 要带的请求头，值不限。这条路由会替来的人对外发请求，而它的地址写在哪里浏览器都会照着去取：消息里的
+ * 图片、图自带的样式、同一台机器别的端口上的网页，都带着登录 cookie。自定义的请求头只有前端自己的代码带得上
+ */
+export const IMAGE_PROXY_HEADER = 'x-aalis-image-proxy';
+
 /** 回文件或页面的路由：写请求与 2xx 时的响应头（小写，不含 Date、ETag 这类传输层的头） */
 export interface WebuiFileRoutes {
   'GET /api/auth/login.js': { headers: DocumentHeaders<'application/javascript'> };
@@ -679,7 +685,7 @@ export interface WebuiFileRoutes {
       'cache-control': 'private, max-age=3600';
     };
   };
-  /** 代为取外站的图片 */
+  /** 代为取外站的图片：要带请求头 {@link IMAGE_PROXY_HEADER}，不带的回 403 */
   'GET /api/proxy/image': {
     query: { url: string };
     headers: {

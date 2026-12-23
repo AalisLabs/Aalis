@@ -15,6 +15,7 @@ import { type SessionInfo, sessionManager } from '../../packages/api-session-man
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import {
+  IMAGE_PROXY_HEADER,
   type PageListResponse,
   THEME_FILE_FORMAT,
   THEME_FILE_VERSION,
@@ -452,12 +453,19 @@ describe('管理面 REST 的回应与契约', () => {
 
     const base = `http://127.0.0.1:${port}`;
     /** cookie 为真时带 TOKEN 的登录 cookie，是字符串时带它 */
-    const send = (key: string, path: string, body?: unknown, cookie: boolean | string = true) =>
+    const send = (
+      key: string,
+      path: string,
+      body?: unknown,
+      cookie: boolean | string = true,
+      given: Record<string, string> = {},
+    ) =>
       fetch(`${base}${path}`, {
         method: key.slice(0, key.indexOf(' ')),
         headers: {
           ...(cookie ? { Cookie: cookie === true ? webuiCookie(port, TOKEN) : cookie } : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...given,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -467,8 +475,8 @@ describe('管理面 REST 的回应与契约', () => {
       json.push(sample);
       return sample.body as Record<string, unknown>;
     };
-    const file = async (key: string, path: string, cookie = true) => {
-      const res = await send(key, path, undefined, cookie);
+    const file = async (key: string, path: string, cookie = true, given: Record<string, string> = {}) => {
+      const res = await send(key, path, undefined, cookie, given);
       await res.arrayBuffer();
       const headers = Object.fromEntries([...res.headers].filter(([name]) => !TRANSPORT_HEADERS.has(name)));
       files.push({ key, status: res.status, headers });
@@ -527,7 +535,7 @@ describe('管理面 REST 的回应与契约', () => {
     await file('GET /api/page-file', `/api/page-file?handle=${enc(cell.handle)}`);
     await file('GET /api/session-file', '/api/session-file?sessionId=s-1&handle=zz');
     await file('GET /api/media', `/api/media?uri=${enc('data:/zz.png')}`);
-    await file('GET /api/proxy/image', `/api/proxy/image?url=${enc(IMAGE)}`);
+    await file('GET /api/proxy/image', `/api/proxy/image?url=${enc(IMAGE)}`, true, { [IMAGE_PROXY_HEADER]: '1' });
     const frame = pages.find(page => page.key === 'canvas')?.frame?.src ?? '';
     await file('GET /frames/:token/{*path}', frame, false);
     await file('GET /frames/_base/frame.js', '/frames/_base/frame.js', false);

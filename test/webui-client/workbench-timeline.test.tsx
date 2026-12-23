@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
+import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
-import { stubViewport } from '../helpers/browser.js';
+import { stubIntersection, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import {
   applyClientStyles,
@@ -1745,14 +1746,13 @@ describe('时间线', () => {
     expect(log.queryByRole('button', { name: '继续' })).toBeNull();
   });
 
-  it('附件：图片走媒体地址，外站图片经代理，取不到时显示替代；文件一行写名字与类型，有句柄的是按钮，网址的文件链到网址，没有句柄的只写名字', async () => {
+  it('附件：图片走媒体地址，取不到时显示替代；文件一行写名字与类型，有句柄的是按钮，网址的文件链到网址，没有句柄的只写名字', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
           agentMessage('a1', '', {
             attachments: [
               { kind: 'image', src: 'data:/images/x.png', name: 'x.png' },
-              { kind: 'image', src: 'https://example.com/a.png', name: 'a.png' },
               { kind: 'file', src: 'handle-1', name: '报告.pdf' },
               { kind: 'file', name: '只有名字.txt' },
               { kind: 'file', src: 'handle-3', name: 'Makefile' },
@@ -1762,12 +1762,9 @@ describe('时间线', () => {
         ]),
     });
     const log = within(await timeline());
-    const images = log.getAllByRole('img');
-    expect(images.map(img => img.getAttribute('src'))).toEqual([
-      '/api/media?uri=data%3A%2Fimages%2Fx.png',
-      '/api/proxy/image?url=https%3A%2F%2Fexample.com%2Fa.png',
-    ]);
-    fireEvent.error(images[0]);
+    const image = log.getByRole('img');
+    expect(image.getAttribute('src')).toBe('/api/media?uri=data%3A%2Fimages%2Fx.png');
+    fireEvent.error(image);
     expect(log.getByRole('img', { name: 'x.png（取不到）' }).textContent).toBe('图片取不到');
     expect(log.getByRole('button', { name: /报告\.pdf/ }).textContent).toBe('报告.pdfPDF');
     expect(log.getByText('只有名字.txt').closest('a, button')).toBeNull();
@@ -1776,6 +1773,100 @@ describe('时间线', () => {
     expect(log.getByRole('link', { name: /手册\.pdf/ }).getAttribute('href')).toBe(
       'https://example.invalid/manual.pdf',
     );
+  });
+
+  describe('附件里的外站图片', () => {
+    const PROXIED = '/api/proxy/image?url=https%3A%2F%2Fexample.com%2Fa.png';
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([input]) => input === PROXIED);
+    const open = async (answer: unknown) => {
+      app = await renderApp(
+        '/s/s1',
+        {
+          'session/subscribe': () =>
+            snapshot([
+              agentMessage('a1', '', {
+                attachments: [{ kind: 'image', src: 'https://example.com/a.png', name: 'a.png' }],
+              }),
+            ]),
+        },
+        { [PROXIED]: answer },
+      );
+      return within(await timeline());
+    };
+
+    it('进了视野才取，经图片代理、带着请求头，取回来做成对象地址显示；离开这个会话时释放', async () => {
+      const view = stubIntersection();
+      const made = stubObjectURLs();
+      const log = await open(() => new Response('zz', { headers: { 'Content-Type': 'image/png' } }));
+      const image = log.getByRole('img', { name: 'a.png' });
+      expect(image.getAttribute('src')).toBeNull();
+      expect(asked()).toEqual([]);
+
+      view.reveal();
+      await vi.waitFor(() => expect(image.getAttribute('src')).toMatch(/^blob:/));
+      expect(asked()).toHaveLength(1);
+      expect(new Headers(asked()[0][1]?.headers).has(IMAGE_PROXY_HEADER)).toBe(true);
+      expect(view.watched()).toEqual([]);
+      expect([...made.keys()]).toEqual([image.getAttribute('src')]);
+
+      cleanup();
+      expect([...made.keys()]).toEqual([]);
+    });
+
+    it.each<[string, () => unknown]>([
+      ['代理回失败', () => Response.json({ error: '上游返回 404' }, { status: 404 })],
+      ['连不上', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ])('%s：显示替代；这一格换成另一张时重新取', async (_what, answer) => {
+      const view = stubIntersection();
+      stubObjectURLs();
+      const log = await open(answer);
+      view.reveal();
+      expect((await log.findByRole('img', { name: 'a.png（取不到）' })).textContent).toBe('图片取不到');
+
+      const next = { kind: 'image' as const, src: 'https://example.com/b.png', name: 'b.png' };
+      act(() => push('completed', agentMessage('a1', '', { attachments: [next] })));
+      expect(view.watched()).toEqual([log.getByRole('img', { name: 'b.png' })]);
+    });
+
+    it('取回来的浏览器显示不了：显示替代', async () => {
+      const view = stubIntersection();
+      stubObjectURLs();
+      const log = await open(() => new Response('zz'));
+      view.reveal();
+      const image = log.getByRole('img', { name: 'a.png' });
+      await vi.waitFor(() => expect(image.getAttribute('src')).toBeTruthy());
+      fireEvent.error(image);
+      expect(log.getByRole('img', { name: 'a.png（取不到）' }).textContent).toBe('图片取不到');
+    });
+
+    it('离开这个会话时图刚取完：不再做对象地址', async () => {
+      const view = stubIntersection();
+      const made = stubObjectURLs();
+      const read = deferred<Blob>();
+      const blob = vi.fn(() => read.promise);
+      await open(() => Object.assign(new Response(), { blob }));
+      view.reveal();
+      await vi.waitFor(() => expect(blob).toHaveBeenCalled());
+      cleanup();
+      read.resolve(new Blob(['zz']));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(made.size).toBe(0);
+    });
+
+    it('离开这个会话时还在取的停下，没进视野的不再看着', async () => {
+      const view = stubIntersection();
+      await open(() => new Promise(() => {}));
+      view.reveal();
+      expect(asked()[0][1]?.signal?.aborted).toBe(false);
+      cleanup();
+      expect(asked()[0][1]?.signal?.aborted).toBe(true);
+
+      app?.close();
+      await open(() => new Promise(() => {}));
+      expect(view.watched()).toHaveLength(1);
+      cleanup();
+      expect(view.watched()).toEqual([]);
+    });
   });
 
   it('附件的描述（识图识别出的、发出时带的）：附件下面一行「描述」，默认收起，点开是描述，开合跟着「全部展开」「全部折叠」；没有描述的不画这一行', async () => {

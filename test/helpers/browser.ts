@@ -45,6 +45,31 @@ export function stubViewport(
   };
 }
 
+/** jsdom 不排版，没有 IntersectionObserver：观察着的元素什么时候进视野由用例给 */
+export function stubIntersection(): { watched(): Element[]; reveal(): void } {
+  const observers = new Map<object, { target: Element; notify: IntersectionObserverCallback }>();
+  const report = (isIntersecting: boolean) => {
+    for (const [observer, { target, notify }] of [...observers]) {
+      notify([{ target, isIntersecting } as IntersectionObserverEntry], observer as IntersectionObserver);
+    }
+  };
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(readonly notify: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observers.set(this, { target, notify: this.notify });
+        // 浏览器开始观察时先报一次现状：还没进视野
+        this.notify([{ target, isIntersecting: false } as IntersectionObserverEntry], this as never);
+      }
+      disconnect() {
+        observers.delete(this);
+      }
+    },
+  );
+  return { watched: () => [...observers.values()].map(({ target }) => target), reveal: () => report(true) };
+}
+
 /** 按平台取快捷键：Mac 上是 ⌘，其余是 Ctrl */
 export function stubPlatform(platform: 'MacIntel' | 'Win32' | 'Linux x86_64'): void {
   vi.spyOn(Navigator.prototype, 'platform', 'get').mockReturnValue(platform);

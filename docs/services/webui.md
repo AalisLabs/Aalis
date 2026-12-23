@@ -152,7 +152,7 @@ export default definePlugin({
 
 ### SSRF：图片代理经网络服务取
 
-`/api/proxy/image` 经网络服务的 `fetchUntrusted` 取网页给的网址（`packages/plugin-webui-server/src/routes/proxy.ts`，见 [network 服务](./network.md)）：目标按网络服务的出口策略判，跳转手动跟随、每跳重判，按本实例的出口走。只转发按文件头认出的图片（PNG、JPEG、GIF、WebP，与 `/api/media` 同一份格式），`content-type` 取判定结果、不看上游写的，另有 20MB 上限、15s 超时、`x-content-type-options: nosniff` + `content-security-policy: sandbox`。取用户或外来消息给的网址一律经 `fetchUntrusted`，别直接 `fetch`。
+`/api/proxy/image` 只答应前端代码发的请求（带请求头 `x-aalis-image-proxy`，不带的回 403：地址写在内容里浏览器也会照着去取，不能因此替写的人发请求），经网络服务的 `fetchUntrusted` 取网页给的网址（`packages/plugin-webui-server/src/routes/proxy.ts`，见 [network 服务](./network.md)）：目标按网络服务的出口策略判，跳转手动跟随、每跳重判，按本实例的出口走。只转发按文件头认出的图片（PNG、JPEG、GIF、WebP，与 `/api/media` 同一份格式），`content-type` 取判定结果、不看上游写的，另有 20MB 上限、15s 超时、`x-content-type-options: nosniff` + `content-security-policy: sandbox`。取用户或外来消息给的网址一律经 `fetchUntrusted`，别直接 `fetch`。
 
 ### 入站：主机名与来源
 

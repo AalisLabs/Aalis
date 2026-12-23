@@ -169,6 +169,8 @@ export default defineLocale<Source>()({
     'No package manager service, so the market cannot uninstall plugins: enable a plugin that provides it in the plugin area, or run npm uninstall <package> in the project directory and restart',
   noPackageManagerUpdate:
     'No package manager service, so the market cannot update: enable a plugin that provides it in the plugin area',
+  proxyHeaderRequired:
+    'The image proxy only answers requests made by the frontend’s own code: the {header} header is missing',
   urlRequired: 'The url parameter is missing',
   upstreamStatus: 'Upstream returned {status}',
   notImage: 'Upstream did not return a displayable image',

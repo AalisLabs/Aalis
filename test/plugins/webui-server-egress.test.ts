@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { IMAGE_PROXY_HEADER } from '../../packages/api-webui/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -47,7 +48,9 @@ it('WebUI 的插件市场与图片代理经它的出口', async () => {
   await waitListening(port);
 
   const get = (path: string) =>
-    fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      headers: { cookie: webuiCookie(port, TOKEN), [IMAGE_PROXY_HEADER]: '1' },
+    });
   // 本地没有的包：依赖图向插件源取它的清单
   expect((await get('/api/marketplace/depgraph?name=zz-remote-plugin')).status).toBe(200);
   // 假出口答的不是图片

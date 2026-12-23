@@ -159,6 +159,7 @@ const SOURCE = {
   noPackageManagerUninstall:
     '没有包管理服务，市场无法卸载插件：在插件区启用提供它的插件，或在项目目录执行 npm uninstall <包名> 后重启',
   noPackageManagerUpdate: '没有包管理服务，市场无法更新：在插件区启用提供它的插件',
+  proxyHeaderRequired: '图片代理只答应前端代码发的请求：缺请求头 {header}',
   urlRequired: '缺少 url 参数',
   upstreamStatus: '上游返回 {status}',
   notImage: '上游返回的不是能显示的图片',
