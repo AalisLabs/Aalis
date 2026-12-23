@@ -197,7 +197,10 @@ class OllamaEmbeddingService implements EmbeddingService {
       const res = await this.network.fetchFixed(`${this.baseUrl}/api/tags`, {
         signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), this.activation]),
       });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        await res.body?.cancel();
+        return [];
+      }
       const data = (await res.json()) as { models: { name: string }[] };
       // 原样返回本机全部模型，不按名字筛。曾改成「筛出名称含 embed 的、筛空回退全量」，
       // 判否：混合场景（同时有 nomic-embed-text 与 bge-m3）会把后者从下拉里剔掉，而本字段

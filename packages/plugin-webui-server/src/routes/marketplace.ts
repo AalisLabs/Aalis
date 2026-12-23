@@ -493,8 +493,9 @@ async function fetchPackageDoc(
   const r = await network.fetchFixed(`${base}/${name}${latest ? '/latest' : ''}`, {
     signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
   });
-  if (r.status === 404) return null;
-  return r.ok ? ((await r.json()) as RegistryDoc) : undefined;
+  if (r.ok) return (await r.json()) as RegistryDoc;
+  await r.body?.cancel().catch(() => {});
+  return r.status === 404 ? null : undefined;
 }
 
 /**
@@ -680,7 +681,10 @@ export function registerMarketplaceRoutes(
               value: current?.value,
             });
           }
-          if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
+          if (!r.ok) {
+            await r.body?.cancel().catch(() => {});
+            throw new TextError(t('registryStatus', { status: r.status }));
+          }
           const body = (await r.json()) as { objects?: unknown; total?: unknown };
           if (!Array.isArray(body?.objects)) throw new TextError(t('marketIndexMalformed'));
           const batch = body.objects;

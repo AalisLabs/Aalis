@@ -442,7 +442,10 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
           body: JSON.stringify({ q: query, num: numResults }),
           signal: callCtx.signal ? AbortSignal.any([timeout, callCtx.signal]) : timeout,
         });
-        if (!res.ok) return JSON.stringify({ error: `Serper images API 错误 ${res.status}` });
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          return JSON.stringify({ error: `Serper images API 错误 ${res.status}` });
+        }
         const data = (await res.json()) as { images?: Array<Record<string, unknown>> };
         const images = (data.images ?? []).slice(0, numResults).map(it => ({
           title: it.title as string,

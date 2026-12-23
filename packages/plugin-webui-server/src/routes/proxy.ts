@@ -81,6 +81,7 @@ export function registerProxyRoutes(
         },
       });
       if (!upstream.ok) {
+        await upstream.body?.cancel().catch(() => {});
         const error = t('upstreamStatus', { status: upstream.status });
         logger.warn(`图片代理失败 url=${raw} err=${toSource(error)}`);
         res.status(upstream.status).json({ error });
@@ -90,6 +91,7 @@ export function registerProxyRoutes(
       if (lenHeader) {
         const len = Number(lenHeader);
         if (Number.isFinite(len) && len > MAX_IMAGE_BYTES) {
+          await upstream.body?.cancel().catch(() => {});
           res.status(413).json({ error: t('imageTooLarge', { size: len, max: MAX_IMAGE_BYTES }) });
           return;
         }

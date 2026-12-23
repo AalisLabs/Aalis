@@ -61,7 +61,10 @@ async function downloadAudio(network: Network, url: string, signal: AbortSignal)
   const resp = await network.fetchUntrusted(url, {
     signal: AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), signal]),
   });
-  if (!resp.ok) throw new Error(`下载失败 ${resp.status}`);
+  if (!resp.ok) {
+    await resp.body?.cancel().catch(() => {});
+    throw new Error(`下载失败 ${resp.status}`);
+  }
   const declared = Number(resp.headers.get('content-length'));
   if (declared > DOWNLOAD_MAX_BYTES) {
     await resp.body?.cancel().catch(() => {});

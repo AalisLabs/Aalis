@@ -85,6 +85,7 @@ class OpenAIEmbeddingService implements EmbeddingService {
       signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal]),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       throw new Error(`OpenAI embedding 请求失败：${res.status} ${res.statusText}`);
     }
     const data = (await res.json()) as { data: { embedding: number[] }[] };
@@ -98,7 +99,10 @@ class OpenAIEmbeddingService implements EmbeddingService {
         headers: { Authorization: `Bearer ${this.apiKey}` },
         signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), this.activation]),
       });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        await res.body?.cancel();
+        return [];
+      }
       const data = (await res.json()) as { data: { id: string }[] };
       return data.data.map(m => m.id);
     } catch {
