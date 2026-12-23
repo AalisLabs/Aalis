@@ -1,4 +1,4 @@
-import { errJson, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
+import { errJson, need, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
 
 /** 永续与交割合约的产品 ID 以 SWAP 或六位到期日结尾，如 BTC-USDT-SWAP、BTC-USD-250926；期权以 C 或 P 结尾，现货与杠杆只有交易对 */
 const CONTRACT_ID = /-(SWAP|\d{6})$/;
@@ -22,22 +22,26 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
       type: 'function',
       function: {
         name: 'okx_place_algo_order',
-        description: `策略委托下单 (${modeLabel})。支持止盈止损(conditional)、双向止盈止损(oco)、计划委托(trigger)`,
+        description: `策略委托下单 (${modeLabel})。支持只止盈或只止损(conditional)、止盈与止损一起挂(oco)、计划委托(trigger)`,
         parameters: {
           type: 'object',
           properties: {
             instId: { type: 'string', description: '产品 ID' },
             tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
             side: { type: 'string', description: '方向：buy / sell' },
-            ordType: { type: 'string', description: '策略类型：conditional / oco / trigger' },
+            ordType: {
+              type: 'string',
+              description:
+                '策略类型：conditional（只止盈或只止损）/ oco（止盈与止损一起挂，一边触发另一边撤掉）/ trigger',
+            },
             sz: { type: 'string', description: SZ_DESCRIPTION },
             posSide: { type: 'string', description: '持仓方向' },
-            tpTriggerPx: { type: 'string', description: '止盈触发价' },
+            tpTriggerPx: { type: 'string', description: '止盈触发价，与 tpOrdPx 一起给' },
             tpOrdPx: { type: 'string', description: '止盈委托价（-1 表示市价）' },
-            slTriggerPx: { type: 'string', description: '止损触发价' },
+            slTriggerPx: { type: 'string', description: '止损触发价，与 slOrdPx 一起给' },
             slOrdPx: { type: 'string', description: '止损委托价（-1 表示市价）' },
-            triggerPx: { type: 'string', description: '计划委托触发价' },
-            orderPx: { type: 'string', description: '计划委托委托价（-1 表示市价）' },
+            triggerPx: { type: 'string', description: '计划委托触发价，ordType 为 trigger 时必填' },
+            orderPx: { type: 'string', description: '计划委托委托价（-1 表示市价），ordType 为 trigger 时必填' },
             reduceOnly: {
               type: 'boolean',
               description:
@@ -60,7 +64,23 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
           '计划委托(trigger)不收 reduceOnly 与 cxlOnClosePos，触发后仓位不在时会开出新仓，这次没有下单；给仓位挂止盈止损用 conditional 或 oco',
         );
       }
+      const reduceOnly = (args.reduceOnly as boolean | undefined) ?? (reducesByDefault(args) || undefined);
       try {
+        if (args.ordType === 'trigger') {
+          need(args.triggerPx && args.orderPx, 'ordType 为 trigger 时必须给 triggerPx 与 orderPx');
+        } else if (args.ordType === 'conditional' || args.ordType === 'oco') {
+          need(!args.tpTriggerPx === !args.tpOrdPx, 'tpTriggerPx 与 tpOrdPx 必须一起给');
+          need(!args.slTriggerPx === !args.slOrdPx, 'slTriggerPx 与 slOrdPx 必须一起给');
+          need(
+            args.tpTriggerPx || args.slTriggerPx,
+            `ordType 为 ${args.ordType} 时必须给止盈（tpTriggerPx 与 tpOrdPx）或止损（slTriggerPx 与 slOrdPx）`,
+          );
+          need(
+            args.ordType === 'oco' || !args.tpTriggerPx || !args.slTriggerPx,
+            'ordType 为 conditional 时止盈与止损只能给一边：两边都给时 OKX 只执行止损、忽略止盈。这次没有下单，两边都要就用 oco',
+          );
+          need(!args.cxlOnClosePos || reduceOnly, 'cxlOnClosePos 为 true 时 reduceOnly 也要是 true');
+        }
         const r = await client.placeAlgoOrder({
           instId: args.instId as string,
           tdMode: args.tdMode as 'cash' | 'cross' | 'isolated',
@@ -74,7 +94,7 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
           slOrdPx: args.slOrdPx as string | undefined,
           triggerPx: args.triggerPx as string | undefined,
           orderPx: args.orderPx as string | undefined,
-          reduceOnly: (args.reduceOnly as boolean | undefined) ?? (reducesByDefault(args) || undefined),
+          reduceOnly,
           cxlOnClosePos: args.cxlOnClosePos as boolean | undefined,
         });
         return JSON.stringify(r.data);
@@ -171,10 +191,8 @@ export function registerAlgoTools(reg: RegFn, modeLabel: string, pageLimit: Page
       },
     },
     handler: async (args, client) => {
-      if (!args.state && !args.algoId) {
-        return errJson('state（effective / canceled / order_failed）与 algoId 必须给一个，这次没有查询');
-      }
       try {
+        need(args.state || args.algoId, 'state（effective / canceled / order_failed）与 algoId 必须给一个');
         const limit = pickLimit(args, pageLimit);
         const r = await client.getAlgoOrderHistory(
           args.ordType as string,

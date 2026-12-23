@@ -36,6 +36,11 @@ export function truncate(data: unknown, maxItems = 20): unknown {
   return data;
 }
 
+/** 看参数就定得了的条件必填：没给全时抛出缺哪个，在处理函数的 try 里、发请求之前调。要看账户设置才知道的（如双向持仓的 posSide）由接口报 */
+export function need(given: unknown, text: string): void {
+  if (!given) throw new Error(`${text}，这次没有发请求`);
+}
+
 export function errJson(e: unknown): string {
   return JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
 }

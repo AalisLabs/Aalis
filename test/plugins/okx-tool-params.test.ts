@@ -95,6 +95,75 @@ describe('接口要的参数', () => {
     expect(Object.fromEntries(requests[0].url.searchParams)).toEqual({ quoteCcy: 'USDT' });
   });
 
+  const order = { instId: 'BTC-USDT', tdMode: 'cash', side: 'buy', sz: '1' };
+  const limitOrder = { ...order, ordType: 'limit', px: '1' };
+  const algo = { ...order, ordType: 'conditional' };
+  const both = { tpTriggerPx: '2', tpOrdPx: '-1', slTriggerPx: '1', slOrdPx: '-1' };
+
+  it.each<[what: string, name: string, args: Record<string, unknown>, missing: string[]]>([
+    ['查期权的产品列表没给交易品种', 'okx_get_instruments', { instType: 'OPTION' }, ['instFamily']],
+    ['查期权的持仓总量没给交易品种', 'okx_get_open_interest', { instType: 'OPTION' }, ['instFamily']],
+    ['查订单没说哪一笔', 'okx_get_order_detail', { instId: 'BTC-USDT' }, ['ordId', 'clOrdId']],
+    ['撤单没说哪一笔', 'okx_cancel_order', { instId: 'BTC-USDT' }, ['ordId', 'clOrdId']],
+    ['改单没说哪一笔', 'okx_amend_order', { instId: 'BTC-USDT', newPx: '2' }, ['ordId', 'clOrdId']],
+    ['改单没说改成什么', 'okx_amend_order', { instId: 'BTC-USDT', ordId: '1' }, ['newSz', 'newPx']],
+    [
+      '批量撤单有一笔没说哪一笔',
+      'okx_batch_cancel_orders',
+      { orders: [{ instId: 'BTC-USDT', ordId: '1' }, { instId: 'BTC-USDT' }] },
+      ['第 2 笔', 'ordId', 'clOrdId'],
+    ],
+    ['限价单没给价格', 'okx_place_order', { ...order, ordType: 'limit' }, ['px']],
+    ['只做挂单的没给价格', 'okx_place_order', { ...order, ordType: 'post_only' }, ['px']],
+    ['全部成交或取消的没给价格', 'okx_place_order', { ...order, ordType: 'fok' }, ['px']],
+    ['立即成交并取消剩余的没给价格', 'okx_place_order', { ...order, ordType: 'ioc' }, ['px']],
+    [
+      '批量下单有一笔限价单没给价格',
+      'okx_batch_place_orders',
+      { orders: [limitOrder, { ...order, ordType: 'limit' }] },
+      ['第 2 笔', 'px'],
+    ],
+    ['计划委托没给触发价', 'okx_place_algo_order', { ...algo, ordType: 'trigger', orderPx: '1' }, ['triggerPx']],
+    ['计划委托没给委托价', 'okx_place_algo_order', { ...algo, ordType: 'trigger', triggerPx: '1' }, ['orderPx']],
+    ['单向止盈止损两边都没给', 'okx_place_algo_order', algo, ['tpTriggerPx', 'slTriggerPx']],
+    ['双向止盈止损两边都没给', 'okx_place_algo_order', { ...algo, ordType: 'oco' }, ['tpTriggerPx', 'slTriggerPx']],
+    ['止盈只给了触发价', 'okx_place_algo_order', { ...algo, tpTriggerPx: '1' }, ['tpOrdPx']],
+    ['止盈只给了委托价', 'okx_place_algo_order', { ...algo, tpOrdPx: '-1' }, ['tpTriggerPx']],
+    [
+      '止损只给了触发价',
+      'okx_place_algo_order',
+      { ...algo, tpTriggerPx: '1', tpOrdPx: '-1', slTriggerPx: '1' },
+      ['slOrdPx'],
+    ],
+    ['止损只给了委托价', 'okx_place_algo_order', { ...algo, slOrdPx: '-1' }, ['slTriggerPx']],
+    ['单向止盈止损给了两边', 'okx_place_algo_order', { ...algo, ...both }, ['只执行止损', '没有下单', 'oco']],
+  ])('%s：不发请求，回缺哪个', async (_what, name, args, missing) => {
+    const { error } = await call(name, args);
+
+    for (const key of missing) expect(error).toContain(key);
+    expect(requests).toEqual([]);
+  });
+
+  it.each<[what: string, name: string, args: Record<string, unknown>]>([
+    ['别的产品不用交易品种', 'okx_get_instruments', { instType: 'SWAP' }],
+    ['别的产品不用交易品种', 'okx_get_open_interest', { instType: 'SWAP' }],
+    ['按客户自定义订单 ID 查', 'okx_get_order_detail', { instId: 'BTC-USDT', clOrdId: 'c1' }],
+    ['按订单 ID 撤', 'okx_cancel_order', { instId: 'BTC-USDT', ordId: '1' }],
+    ['按客户自定义订单 ID 撤一批', 'okx_batch_cancel_orders', { orders: [{ instId: 'BTC-USDT', clOrdId: 'c1' }] }],
+    ['只改数量', 'okx_amend_order', { instId: 'BTC-USDT', ordId: '1', newSz: '2' }],
+    ['只改价格', 'okx_amend_order', { instId: 'BTC-USDT', clOrdId: 'c1', newPx: '2' }],
+    ['市价单不用价格', 'okx_place_order', { ...order, ordType: 'market' }],
+    ['给了价格的限价单', 'okx_place_order', limitOrder],
+    ['给了价格的一批', 'okx_batch_place_orders', { orders: [limitOrder, { ...order, ordType: 'market' }] }],
+    ['计划委托两个都给了', 'okx_place_algo_order', { ...algo, ordType: 'trigger', triggerPx: '1', orderPx: '-1' }],
+    ['只止盈', 'okx_place_algo_order', { ...algo, tpTriggerPx: '1', tpOrdPx: '-1' }],
+    ['只止损', 'okx_place_algo_order', { ...algo, slTriggerPx: '1', slOrdPx: '-1' }],
+    ['双向止盈止损给了两边', 'okx_place_algo_order', { ...algo, ordType: 'oco', ...both }],
+  ])('%s（%s）：照发', async (_what, name, args) => {
+    expect(await call(name, args)).toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
   it('近 3 个月的成交明细请求 fills-history', async () => {
     await call('okx_get_fills_archive', { instType: 'SPOT' });
     expect(requests[0].url.pathname).toBe('/api/v5/trade/fills-history');
@@ -154,6 +223,22 @@ describe('只减仓', () => {
       cxlOnClosePos: true,
     };
     expect(await place(args)).toEqual({ ...stop, ...args });
+  });
+
+  // OKX 要求两样一起是 true；单向持仓的合约上不写 reduceOnly 时自动带上，另几种要自己写
+  it.each([
+    ['双向持仓没写 reduceOnly', { instId: 'BTC-USDT-SWAP', ordType: 'conditional', posSide: 'long' }],
+    ['杠杆没写 reduceOnly', { instId: 'BTC-USDT', ordType: 'oco' }],
+    ['写明 reduceOnly 为 false', { instId: 'BTC-USDT-SWAP', ordType: 'conditional', reduceOnly: false }],
+  ])('写了 cxlOnClosePos 而这张单不是只减仓的不发请求，说明要一起给：%s', async (_label, args) => {
+    const reply = await call('okx_place_algo_order', { ...stop, ...args, cxlOnClosePos: true });
+    expect(reply.error).toMatch(/cxlOnClosePos.*reduceOnly/);
+    expect(requests).toEqual([]);
+  });
+
+  it('单向持仓的合约上只写 cxlOnClosePos：只减仓自动带上，照发', async () => {
+    const args = { instId: 'BTC-USDT-SWAP', ordType: 'conditional', cxlOnClosePos: true };
+    expect(await place(args)).toEqual({ ...stop, ...args, reduceOnly: true });
   });
 
   it.each(['reduceOnly', 'cxlOnClosePos'])('计划委托不收 %s：写了 true 就不下单，说明改用哪种', async key => {

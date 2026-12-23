@@ -1,4 +1,4 @@
-import { errJson, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
+import { errJson, need, type PageLimitCfg, pickLimit, type RegFn, SZ_DESCRIPTION, truncate } from './_shared.js';
 
 /** 单笔与批量下单的 tgtCcy 的说明 */
 const TGT_CCY_DESCRIPTION =
@@ -7,6 +7,18 @@ const TGT_CCY_DESCRIPTION =
 /** 单笔与批量下单的 reduceOnly 的说明 */
 const REDUCE_ONLY_DESCRIPTION =
   '只减仓：只减少已有的仓位，不会反向开出新仓，数量超过仓位时 OKX 可能整单拒绝；默认 false。只适用于合约模式与跨币种保证金模式的账户里的杠杆与单向持仓的永续、交割合约（双向持仓的平仓单本来就只减仓）';
+
+/** 单笔与批量下单的 px 的说明 */
+const PX_DESCRIPTION = '价格：ordType 为 limit、post_only、fok、ioc 时必填';
+
+const PRICED_ORDERS = new Set<unknown>(['limit', 'post_only', 'fok', 'ioc']);
+
+/** which 写明是批量里的第几笔 */
+const needPrice = (order: { ordType?: unknown; px?: unknown }, which = '') =>
+  need(!PRICED_ORDERS.has(order.ordType) || order.px, `${which}ordType 为 ${order.ordType} 时必须给 px`);
+
+const needOrderId = (order: { ordId?: unknown; clOrdId?: unknown }, which = '') =>
+  need(order.ordId || order.clOrdId, `${which}ordId 与 clOrdId 必须给一个`);
 
 export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: PageLimitCfg): void {
   reg({
@@ -23,7 +35,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
             side: { type: 'string', description: '方向：buy / sell' },
             ordType: { type: 'string', description: '订单类型：market(市价) / limit(限价) / post_only / fok / ioc' },
             sz: { type: 'string', description: SZ_DESCRIPTION },
-            px: { type: 'string', description: '价格（限价单必填）' },
+            px: { type: 'string', description: PX_DESCRIPTION },
             posSide: { type: 'string', description: '持仓方向：long / short / net（双向持仓时需指定）' },
             tgtCcy: { type: 'string', description: TGT_CCY_DESCRIPTION },
             reduceOnly: { type: 'boolean', description: REDUCE_ONLY_DESCRIPTION },
@@ -35,6 +47,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
     },
     handler: async (args, client) => {
       try {
+        needPrice(args);
         const r = await client.placeOrder({
           instId: args.instId as string,
           tdMode: args.tdMode as 'cash' | 'cross' | 'isolated',
@@ -73,6 +86,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
     },
     handler: async (args, client) => {
       try {
+        needOrderId(args);
         const r = await client.cancelOrder(
           args.instId as string,
           args.ordId as string | undefined,
@@ -90,7 +104,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
       type: 'function',
       function: {
         name: 'okx_amend_order',
-        description: '修改未成交订单的价格或数量',
+        description: '修改未成交订单的价格或数量。需提供 instId + ordId 或 clOrdId，newSz 与 newPx 至少给一个',
         parameters: {
           type: 'object',
           properties: {
@@ -107,6 +121,8 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
     },
     handler: async (args, client) => {
       try {
+        needOrderId(args);
+        need(args.newSz || args.newPx, 'newSz 与 newPx 至少给一个');
         const r = await client.amendOrder({
           instId: args.instId as string,
           ordId: args.ordId as string | undefined,
@@ -233,7 +249,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
                   side: { type: 'string' },
                   ordType: { type: 'string' },
                   sz: { type: 'string', description: SZ_DESCRIPTION },
-                  px: { type: 'string' },
+                  px: { type: 'string', description: PX_DESCRIPTION },
                   posSide: { type: 'string' },
                   tgtCcy: { type: 'string', description: TGT_CCY_DESCRIPTION },
                   reduceOnly: { type: 'boolean', description: REDUCE_ONLY_DESCRIPTION },
@@ -261,6 +277,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
           reduceOnly?: boolean;
           clOrdId?: string;
         }>;
+        for (const [i, order] of orders.entries()) needPrice(order, `第 ${i + 1} 笔：`);
         const r = await client.batchPlaceOrders(orders);
         return JSON.stringify(r.data);
       } catch (e) {
@@ -274,7 +291,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
       type: 'function',
       function: {
         name: 'okx_batch_cancel_orders',
-        description: `批量撤单 (${modeLabel})，一次最多 20 笔`,
+        description: `批量撤单 (${modeLabel})，一次最多 20 笔，每笔需提供 instId + ordId 或 clOrdId`,
         parameters: {
           type: 'object',
           properties: {
@@ -299,9 +316,9 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
     },
     handler: async (args, client) => {
       try {
-        const r = await client.batchCancelOrders(
-          args.orders as Array<{ instId: string; ordId?: string; clOrdId?: string }>,
-        );
+        const orders = args.orders as Array<{ instId: string; ordId?: string; clOrdId?: string }>;
+        for (const [i, order] of orders.entries()) needOrderId(order, `第 ${i + 1} 笔：`);
+        const r = await client.batchCancelOrders(orders);
         return JSON.stringify(r.data);
       } catch (e) {
         return errJson(e);
@@ -361,6 +378,7 @@ export function registerTradeTools(reg: RegFn, modeLabel: string, pageLimit: Pag
     },
     handler: async (args, client) => {
       try {
+        needOrderId(args);
         const r = await client.getOrderDetail(
           args.instId as string,
           args.ordId as string | undefined,

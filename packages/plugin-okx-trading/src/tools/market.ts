@@ -1,4 +1,4 @@
-import { errJson, type RegFn, truncate } from './_shared.js';
+import { errJson, need, type RegFn, truncate } from './_shared.js';
 
 export function registerMarketTools(reg: RegFn): void {
   reg({
@@ -128,6 +128,7 @@ export function registerMarketTools(reg: RegFn): void {
     },
     handler: async (args, client) => {
       try {
+        need(args.instType !== 'OPTION' || args.instFamily, 'instType 为 OPTION 时必须给 instFamily');
         const r = await client.getInstruments(
           args.instType as string,
           args.instId as string | undefined,
@@ -262,6 +263,7 @@ export function registerMarketTools(reg: RegFn): void {
     },
     handler: async (args, client) => {
       try {
+        need(args.instType !== 'OPTION' || args.instFamily, 'instType 为 OPTION 时必须给 instFamily');
         const r = await client.getOpenInterest(
           args.instType as string,
           args.instId as string | undefined,
@@ -353,8 +355,8 @@ export function registerMarketTools(reg: RegFn): void {
       },
     },
     handler: async (args, client) => {
-      if (!args.instId && !args.quoteCcy) return errJson('instId 与 quoteCcy 必须给一个，这次没有查询');
       try {
+        need(args.instId || args.quoteCcy, 'instId 与 quoteCcy 必须给一个');
         const r = await client.getIndexTickers(args.instId as string | undefined, args.quoteCcy as string | undefined);
         return JSON.stringify(truncate(r.data, 30));
       } catch (e) {

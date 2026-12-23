@@ -86,6 +86,18 @@ okx_place_algo_order   okx_cancel_algo_order   okx_transfer
 
 默认值与适用范围依据 OKX 接口文档的 [策略委托下单](https://www.okx.com/docs-v5/zh/#order-book-trading-algo-trading-post-place-algo-order)与[下单](https://www.okx.com/docs-v5/zh/#order-book-trading-trade-post-place-order)两节。
 
+## 缺条件必填的参数
+
+有的参数在接口那边是有条件才必填的，参数表的 `required` 写不出来。看参数就定得了的，缺了不发请求，回缺哪个：
+
+- `okx_get_instruments`、`okx_get_open_interest`：`instType` 为 `OPTION` 时要给 `instFamily`；
+- `okx_get_index_tickers`：`instId` 与 `quoteCcy` 给一个；`okx_get_algo_order_history`：`state` 与 `algoId` 给一个；
+- `okx_get_order_detail`、`okx_cancel_order`、`okx_amend_order` 与批量撤单的每一笔：`ordId` 与 `clOrdId` 给一个；改单的 `newSz` 与 `newPx` 至少给一个；
+- `okx_place_order` 与批量下单的每一笔：`ordType` 为 `limit`、`post_only`、`fok`、`ioc` 时要给 `px`；
+- `okx_place_algo_order`：`trigger` 要给 `triggerPx` 与 `orderPx`；`conditional` 与 `oco` 要给止盈或止损，触发价与委托价一起给；`conditional` 只能给一边（两边都给时 OKX 只执行止损、忽略止盈，不报错），两边都要用 `oco`；`cxlOnClosePos: true` 要同时是只减仓。
+
+批量的有一笔缺，整批都不发，写明是第几笔。要看账户设置才知道的（如双向持仓时的 `posSide`）照发，由接口报。
+
 ## 请求的超时与中止
 
 每个请求带 `timeoutMs` 超时，另接执行器给这次工具调用的中止信号（回合中止时停下），谁先到按谁停。查询类请求中止或超时了就是没查到，回中止原因或超时。改变状态的请求（POST：下单、撤单、改单、平仓、杠杆与仓位模式、保证金、策略委托、划转）发出之后被中止或超时的，OKX 可能已经执行，回「请求已发出后中止，OKX 是否已执行未知：先查询订单、持仓或资金状态，确认之后再决定是否重试」，不报成失败；发出之前已中止的不发请求，回中止原因。改变状态的请求没拿到确切结果的（连接出错、读到一半断开、2xx 而响应体不是 OKX 的回执（截断的 JSON、中转或代理回的网页等）、网关或服务端报 5xx、OKX 的业务码 50004 即它那边的接口超时）同样可能已经执行，回「请求没拿到 OKX 的确切结果（出错原因），是否已执行未知」并提示先查询，连接出错时出错原因带上连接层的错误码（如 `fetch failed: ECONNRESET`）；别的照常报失败。不按连接错误的错误码猜请求发没发出：误报结果未知只多一次查询，误报失败可能让模型重下一单。
