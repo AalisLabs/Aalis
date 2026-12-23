@@ -4,7 +4,9 @@
 // 前台调用的结果一样谁在场谁看得到；停与 /stop 停这个会话在跑的一轮同一规则。结束通知开的那一轮仍按发起它的人的身份运行。
 // ════════════════════════════════════════════════════════════
 
+import { estimateTextTokens } from '@aalis/api-llm';
 import type { BackgroundTask, RegisteredTool, ToolCallContext, ToolExecutionResult } from '@aalis/api-tools';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, viewOf } from './background.js';
 
 type Tool = Omit<RegisteredTool, 'pluginName'>;
@@ -63,8 +65,8 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
 
     tool(
       'background_output',
-      '取一个后台任务的输出（只保留最近 64 KiB）。返回的 end 是至今的输出总字数，下次带作 after 只取新增的部分；' +
-        '早于保留范围的取不到时 truncated 为 true。结束的任务一并给出工具的结果。',
+      '取一个后台任务的输出（只保留最近 64 KiB）。返回的 end 是给到的位置，下次带作 after 只取它之后的部分；' +
+        '早于保留范围的取不到时 truncated 为 true。结束的任务一并给出工具的结果。一次放不下时先给前面一段、写明 hint，结果跟最后一段给。',
       { taskId, after: { type: 'integer', description: '只取这个位置之后的输出（上次返回的 end）' } },
       ['taskId'],
       async (args, ctx) => {
@@ -73,12 +75,29 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         const task = find(ctx, args.taskId);
         if (!task) return missing(args.taskId);
         // 刚同步找到的任务，记录同一拍还在
-        const output = tasks.output(task.id, after)!;
-        return withResults(
-          { ...viewOf(task), output: output.text, end: output.end, truncated: output.truncated, ...resultOf(task) },
-          [task],
-          ctx,
-        );
+        const { text, end, truncated } = tasks.output(task.id, after)!;
+        // 整个结果不超过调用方给模型的上限（resultMaxTokens）：超过的会从尾部截掉，模型看到的就到不了 end，结果也看不到
+        const fits = (content: string) => estimateTextTokens(content) <= (ctx.resultMaxTokens ?? Infinity);
+        const whole = withResults({ ...viewOf(task), end, truncated, output: text, ...resultOf(task) }, [task], ctx);
+        if (text === '' || fits(whole.content)) return whole;
+        const part = (chars: number) => {
+          const output = truncateChars(text, chars);
+          return JSON.stringify({
+            ...viewOf(task),
+            end: end - text.length + output.length,
+            truncated,
+            hint: '一次放不下，后面还有没给的：把 end 带作 after 接着取',
+            output,
+          });
+        };
+        // 至少两个字：一个代理对放得下，接着取总能往前走
+        let given = 2;
+        for (let most = text.length; given < most; ) {
+          const chars = Math.ceil((given + most) / 2);
+          if (fits(part(chars))) given = chars;
+          else most = chars - 1;
+        }
+        return part(given);
       },
     ),
 

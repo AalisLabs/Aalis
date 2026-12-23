@@ -129,7 +129,7 @@ WebUI 设置里的「工具」一节（`key: 'tools'`，位置 `settings`）：�
 | 工具 | 作用 |
 |---|---|
 | `background_list` | 列出本会话的任务：id、工具、状态、开始与结束时间、最后一行、最后输出时间、原因、命令的退出码；时刻写成服务所在时区的本地时间，精确到分钟 |
-| `background_output` | 取一个任务的输出，带 `after` 只取新增的；结束的带工具的结果（调用方能看图时带上结果里的图） |
+| `background_output` | 取一个任务的输出，带 `after` 只取这个位置之后的，返回的 `end` 是给到的位置；结束的带工具的结果（调用方能看图时带上结果里的图）。放不进单条工具结果的上限（`resultMaxTokens`）时先给前面一段，`hint` 写明把 `end` 带作 `after` 接着取，工具的结果跟最后一段给 |
 | `background_wait` | 等列出的任务都结束，最多等 `waitSeconds`（默认 30，上限同 `background.maxWaitSeconds`），回合中止即返回 |
 | `background_stop` | 停一个任务，等它落定（宽限 3 秒）再如实回报；被停的不通知 |
 

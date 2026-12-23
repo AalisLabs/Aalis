@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionGuardContext, Judgment } from '../../packages/api-authority/src/index.js';
+import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -15,6 +16,7 @@ import { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
 import { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { type FromTurn, formatTimeLabel, type IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { toWellFormedText } from '../../packages/util-text-normalize/src/index.js';
 import { ownView } from '../fixtures/own-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
@@ -1626,6 +1628,77 @@ describe('四个后台任务工具', () => {
     await flush();
     const done = parse(await w.registry.execute('background_output', { taskId }, turn().ctx));
     expect(done).toMatchObject({ status: 'completed', result: 'zz-final', endedAt: at });
+  });
+
+  it('background_output 放不进单条结果的上限时先给前面一段，照 end 接着取，一个字不漏；结果与图跟最后一段给', async () => {
+    const w = world();
+    // 星字在辅助平面，占两个码元，一段在它中间断开就成了两个孤代理
+    const text = `${'占位输出'.repeat(20)}𠮷\n`.repeat(20);
+    const images = ['data:image/png;base64,AA=='];
+    w.plain(
+      'zz_long',
+      async (_args, ctx) => {
+        ctx.output?.(text);
+        return { content: 'zz-final', images };
+      },
+      { background: {} },
+    );
+    const { taskId } = parse(await w.registry.execute('zz_long', { runInBackground: true }, turn().ctx));
+    await flush();
+    const take = (after: number, resultMaxTokens?: number) =>
+      w.registry.execute('background_output', { taskId, after }, turn({ resultMaxTokens }).ctx);
+
+    const whole = await take(0);
+    expect(parse(whole)).toMatchObject({ output: text, end: text.length, truncated: false, result: 'zz-final' });
+    expect(parse(whole).hint).toBeUndefined();
+    const tokens = estimateTextTokens(whole.content);
+    // 正好放得下就一次给完
+    expect(await take(0, tokens)).toEqual(whole);
+
+    for (const bound of [tokens - 1, Math.ceil(tokens / 5), 1]) {
+      let got = '';
+      for (;;) {
+        const { content, images: seen } = await take(got.length, bound);
+        const page = parse({ content });
+        const output = String(page.output);
+        expect(toWellFormedText(output)).toBe(output);
+        got += output;
+        expect(page).toMatchObject({ end: got.length, truncated: false });
+        // 位置写在正文前面，正文再长也看得到
+        expect(content.indexOf('"end"')).toBeLessThan(content.indexOf('"output"'));
+        if (page.result !== undefined) {
+          expect(seen).toEqual(images);
+          expect(page.hint).toBeUndefined();
+          break;
+        }
+        expect(seen).toBeUndefined();
+        expect(page.hint).toContain('把 end 带作 after 接着取');
+        expect(output).not.toBe('');
+        if (bound > 1) expect(estimateTextTokens(content)).toBeLessThanOrEqual(bound);
+        else expect(output.length).toBeLessThanOrEqual(2);
+        // 放得下的都给：再多一个字就放不下
+        const [next] = text.slice(got.length);
+        if (next) {
+          const wider = JSON.stringify({ ...page, end: got.length + next.length, output: output + next });
+          expect(estimateTextTokens(wider)).toBeGreaterThan(bound);
+        }
+      }
+      expect(got).toBe(text);
+    }
+  });
+
+  it('background_output 从保留范围的开头给起时，end 从那里算，truncated 照写', async () => {
+    const w = world();
+    w.slow();
+    const { taskId } = parse(await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx));
+    const kept = `${'留'.repeat(64 * 1024 - 3)}\n末行`;
+    w.runs[0].ctx.output?.(`${'丢'.repeat(1000)}${kept}`);
+    const given = await w.registry.execute('background_output', { taskId }, turn({ resultMaxTokens: 500 }).ctx);
+    expect(estimateTextTokens(given.content)).toBeLessThanOrEqual(500);
+    const page = parse(given);
+    const { length } = String(page.output);
+    expect(length).toBeGreaterThan(100);
+    expect(page).toMatchObject({ output: kept.slice(0, length), end: 1000 + length, truncated: true });
   });
 
   it('结束的任务带图的结果：能看图的调用方拿到图，不能的只拿文字', async () => {

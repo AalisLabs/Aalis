@@ -32,6 +32,7 @@
 - @aalis/util-file-signature、@aalis/plugin-session-manager、@aalis/plugin-file-reader：ZIP 按末尾的中央目录认是不是 DOCX。原先在整份字节里找，不压缩的压缩包里装着一份 DOCX 时，压缩包被存成 `.docx`、按文档去读。截断了、末尾没有目录的 DOCX 现在读不出的原因写「不是 UTF-8 文本，也不是 PDF 或完整的 DOCX」，原先写「DOCX 解析失败」。
 - @aalis/plugin-office：PowerPoint 工具的颜色参数收十六进制的 `RRGGBB` 与简写的 `RGB`（可带 `#`，写成六位），别的写法报错、不改文稿。原先 `white`、`#FFF`、`rgb(255,0,0)` 这类写法一律变成黑色，工具照样回成功，深色底上的字看不见。
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
+- @aalis/plugin-tools：`background_output` 的输出放不进单条工具结果的上限时先给前面一段，`end` 写给到的位置，加 `hint` 写明接着取，工具的结果跟最后一段给；`end` 与 `truncated` 排在输出前面。原先整份交回，后半截连同 `end` 与结果一起截掉：她不知道看到了哪里、从哪里接着取，也看不到命令的结果。
 - @aalis/plugin-user-relation、@aalis/plugin-tool-search：关系图工具与 `search_tools` 的一页放不进单条工具结果的上限时少给几条（至少一条），写明的下一页位置跟着往前，接着取不漏。原先照条数给，结果的后半截被截掉：中间几条她看不到，翻到下一页也没有；`search_tools` 还把截掉的工具算作已发现，再搜到时不给参数定义。
 - @aalis/plugin-user-relation：整理时有的事件对路径太多、重复事件的候选可能没列全的，`/relation consolidate`、`/relation maintain` 与 `/relation consolidation-status` 的回执多一句写明，与 `/relation event-duplicates` 一致。原先只写候选几对、合并几个，看着像都找过了。
 - @aalis/plugin-user-relation：合并事件或实体之后，同一事件对同一实体的几条关系当即折成最强的一条（part-of > related > about，别的都更弱），证据都并进来，与整理同一折法。原先合并只并关系类型相同的，不同的都留着，要等下一次整理才折。
