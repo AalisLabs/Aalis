@@ -86,15 +86,17 @@ describe('trigger-policy 按会话的参数（全局层）', () => {
   });
 });
 
+const CHAT = { platform: 'onebot', type: 'group', multiParty: true, targetId: '20001' };
+
 describe('trigger-policy state', () => {
   it('calculateScoreIncrement 默认权重 = 1/fixedInterval', () => {
-    const s = createState('p');
+    const s = createState(CHAT);
     const inc = calculateScoreIncrement(s, defaultTriggerPolicySettings);
     expect(inc).toBeCloseTo(1 / defaultTriggerPolicySettings.fixedInterval, 5);
   });
 
   it('calculateScoreIncrement 用户高频时权重抬升', () => {
-    const s = createState('p');
+    const s = createState(CHAT);
     s.userInteractions.set('u1', 20);
     const incHigh = calculateScoreIncrement(s, defaultTriggerPolicySettings, 'u1');
     const incBase = calculateScoreIncrement(s, defaultTriggerPolicySettings);
@@ -104,7 +106,7 @@ describe('trigger-policy state', () => {
   });
 
   it('applyScoreDecay 在 scoreDecayMinutes=0 时不衰减', () => {
-    const s = createState('p');
+    const s = createState(CHAT);
     s.activityScore = 0.8;
     s.lastMessageTime = Date.now() - 60_000;
     applyScoreDecay(s, defaultTriggerPolicySettings);
@@ -113,7 +115,7 @@ describe('trigger-policy state', () => {
 
   it('applyScoreDecay 时间过去半周期 ≈ 半值', () => {
     const cfg = { ...defaultTriggerPolicySettings, scoreDecayMinutes: 10 };
-    const s = createState('p');
+    const s = createState(CHAT);
     s.activityScore = 1.0;
     s.lastMessageTime = Date.now() - 5 * 60 * 1000; // 半个衰减周期
     applyScoreDecay(s, cfg);
@@ -123,7 +125,7 @@ describe('trigger-policy state', () => {
 
   it('applyScoreDecay 超过周期清零', () => {
     const cfg = { ...defaultTriggerPolicySettings, scoreDecayMinutes: 1 };
-    const s = createState('p');
+    const s = createState(CHAT);
     s.activityScore = 1.0;
     s.lastMessageTime = Date.now() - 10 * 60 * 1000;
     applyScoreDecay(s, cfg);
@@ -131,12 +133,12 @@ describe('trigger-policy state', () => {
   });
 
   it('getCurrentThreshold 首次触发前 = lower', () => {
-    const s = createState('p');
+    const s = createState(CHAT);
     expect(getCurrentThreshold(s, defaultTriggerPolicySettings)).toBe(defaultTriggerPolicySettings.activityScoreLower);
   });
 
   it('getCurrentThreshold 刚触发后 ≈ upper；bot 开口不影响阈值', () => {
-    const s = createState('p');
+    const s = createState(CHAT);
     s.lastBotActivityAt = Date.now();
     expect(getCurrentThreshold(s, defaultTriggerPolicySettings)).toBe(defaultTriggerPolicySettings.activityScoreLower);
     s.lastTriggerTime = Date.now();
@@ -148,12 +150,12 @@ describe('trigger-policy state', () => {
 describe('trigger-policy TTL 清扫', () => {
   it('超过 TTL 无活动且无 idle 定时器的会话被删；bot 开口算活动；有定时器的保留', () => {
     const now = Date.now();
-    const stale = createState('onebot');
+    const stale = createState(CHAT);
     stale.lastMessageTime = now - SESSION_TTL_MS - 1;
-    const botSpoke = createState('onebot');
+    const botSpoke = createState(CHAT);
     botSpoke.lastMessageTime = now - SESSION_TTL_MS - 1;
     botSpoke.lastBotActivityAt = now - 60_000;
-    const scheduled = createState('onebot');
+    const scheduled = createState(CHAT);
     scheduled.lastMessageTime = now - SESSION_TTL_MS - 1;
     scheduled.idleTimer = setTimeout(() => {}, 0);
     clearTimeout(scheduled.idleTimer);

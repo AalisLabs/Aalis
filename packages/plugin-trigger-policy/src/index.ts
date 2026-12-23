@@ -110,17 +110,25 @@ function run(caps: Caps): void {
   }
 
   /**
-   * 房间类别是 owner-only 的会话（判法与网关相同，子会话取根会话的）删掉状态、交回 true。网关对这类会话跳过触发相位，它的状态是
-   * 网关还判不出时（会话管理或 authority 未到位）进来的消息建的；闲置的两个入口注入之前问这里
+   * 此刻许不许主动往这个会话里开口，不许时交回原因；闲置的两档排定、挑选与注入之前都问这里。不许的三种：
+   * - 房间类别是 owner-only（判法与网关相同，子会话取根会话的），它的状态随之删掉：网关对这类会话跳过触发相位，状态是网关还判
+   *   不出时（会话管理或 authority 未到位）进来的消息建的；
+   * - 不在生效范围内，同入站那一侧；
+   * - 一对一的对方被封禁（等级低于 0）：他说的话 authority 在指令相位截下，也不主动找他。
    */
-  function dropIfOwnerOnly(sessionId: string): boolean {
+  function idleBarred(sessionId: string, { chat }: TriggerSessionState): string | undefined {
+    const authority = caps.authority.present ? caps.authority.use : undefined;
     const lookup = (id: string) => (caps.sessionManager.present ? caps.sessionManager.use.getSession(id) : undefined);
-    const isOwner = (platform: string, userId: string) =>
-      caps.authority.present && caps.authority.use.isOwner(platform, userId);
-    if (roomClass(lookup(sessionId), lookup, isOwner) !== 'owner-only') return false;
-    logger.use.debug(`[trigger] 受众只有 owner，不做闲置注入，状态已删: session=${sessionId}`);
-    dropState(sessionId);
-    return true;
+    const isOwner = (platform: string, userId: string) => authority?.isOwner(platform, userId) === true;
+    if (roomClass(lookup(sessionId), lookup, isOwner) === 'owner-only') {
+      logger.use.debug(`[trigger] 受众只有 owner，不做闲置注入，状态已删: session=${sessionId}`);
+      dropState(sessionId);
+      return '受众只有 owner';
+    }
+    if (!audienceIncludes(settingsOf(sessionId, chat.platform).audience, chat.multiParty)) return '不在生效范围内';
+    const peer = { platform: chat.platform, userId: chat.targetId };
+    if (!chat.multiParty && authority && !authority.meetsLevel([peer], 0)) return '对方被封禁';
+    return undefined;
   }
 
   const idleCaps: IdleCaps = {
@@ -129,7 +137,7 @@ function run(caps: Caps): void {
     flowControl,
     isActive,
     settingsOf,
-    dropIfOwnerOnly,
+    idleBarred,
   };
   const platformIdle = new PlatformIdleScheduler(idleCaps, cfg.idleTriggerStrategy, states);
 
@@ -221,7 +229,11 @@ function run(caps: Caps): void {
     const e = settingsOf(sessionId, message.platform);
     // 不在生效范围内（默认只管多方房间）：直接放行。
     // 必须在 mute 检查之前进行，否则群里的 mute 关键词会泄漏到私聊等不在范围内的会话。
-    if (!audienceIncludes(e.audience, chat.multiParty)) return next();
+    // 之前在范围内时建的状态随之删掉：不在范围内的话不记活动，留着的话改回来时会把刚还在聊的群当成久没人说话。
+    if (!audienceIncludes(e.audience, chat.multiParty)) {
+      dropState(sessionId);
+      return next();
+    }
 
     const flow = flowControl.present ? flowControl.use : undefined;
     // 范围内的真人消息都是会话活动，禁言期内的也是：会话还没有状态（如平台禁言先于任何消息）就在这里建。删过的会话不建：它的状态
@@ -229,7 +241,7 @@ function run(caps: Caps): void {
     let s = states.get(sessionId);
     if (!s) {
       if (caps.sessionManager.present && caps.sessionManager.use.isRetired(sessionId)) return next();
-      s = createState(message.platform);
+      s = createState(chat);
       states.set(sessionId, s);
     }
 

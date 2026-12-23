@@ -56,14 +56,16 @@ function setup(global: Record<string, unknown>, sessions: Record<string, Record<
     flowControl: fixedRef(service),
     isActive: () => trigger.active,
     settingsOf: sessionId => resolveTriggerPolicySettings({ ...global, ...(sessionId ? sessions[sessionId] : {}) }),
-    dropIfOwnerOnly: () => false,
+    idleBarred: () => undefined,
   };
   return { app, caps, seen, flow, gw, trigger };
 }
 
+const CHAT = { platform: 'onebot', type: 'group', multiParty: true, targetId: '20001' };
+
 /** 造一个「很久没动过」的状态（满足 all-quiet） */
 function quietState(minutesAgo = 10): TriggerSessionState {
-  const s = createState('onebot');
+  const s = createState(CHAT);
   s.lastMessageTime = Date.now() - minutesAgo * 60_000;
   return s;
 }
@@ -110,7 +112,7 @@ describe('PlatformIdleScheduler：无候选 / 无活动记录时不得 1 Hz 死�
     });
     const strategy = 'all-quiet';
     const states = new Map<string, TriggerSessionState>();
-    states.set('S1', createState('onebot')); // lastMessageTime/lastBotActivityAt 全 0
+    states.set('S1', createState(CHAT)); // lastMessageTime/lastBotActivityAt 全 0
     const sched = new PlatformIdleScheduler(caps, strategy, states);
     sched.start();
 

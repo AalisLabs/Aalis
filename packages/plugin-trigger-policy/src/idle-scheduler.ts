@@ -4,7 +4,7 @@
 // platform 范围：跨平台一个 tick，挑"最久未联系"的 session 主动开聊。
 // 参数不在这里存：每次排定时器与到点时都现读，改了随即重排；platform 范围的开关与间隔取全局层。
 // 到点时本插件不是生效的触发插件（trigger 服务胜者）就不开口：不注入，也不记为 bot 开口。
-// 受众只有 owner 的会话两档都不开口，它的状态随之删掉。
+// 此刻不许开口的会话（受众只有 owner、不在生效范围内、一对一的对方被封禁）两档都不排、不挑、不注入。
 
 import type { FlowControlService } from '@aalis/api-flow-control';
 import type { GatewayService } from '@aalis/api-gateway';
@@ -13,7 +13,7 @@ import type { IncomingMessage } from '@aalis/schema-message';
 import type { TriggerPolicyConfig, TriggerPolicySettings } from './config.js';
 import { lastActivityOf, type TriggerSessionState } from './state.js';
 
-/** 调度器用到的能力：日志、网关与流控闸门（只读当前提供者）、本插件此刻是否生效，按会话现读参数，以及按房间类别删状态 */
+/** 调度器用到的能力：日志、网关与流控闸门（只读当前提供者）、本插件此刻是否生效，按会话现读参数，以及会话此刻许不许开口 */
 export interface IdleCaps {
   logger: Logger;
   gateway: Pick<ServiceSelection<GatewayService>, 'present' | 'use'>;
@@ -21,8 +21,8 @@ export interface IdleCaps {
   isActive(): boolean;
   /** 一个会话此刻的参数；不给会话时取全局层 */
   settingsOf(sessionId?: string, platform?: string): TriggerPolicySettings;
-  /** 会话的受众只有 owner（房间类别 owner-only）时清掉它的定时器、删掉它的状态，交回 true：不往里注入 */
-  dropIfOwnerOnly(sessionId: string): boolean;
+  /** 此刻不许主动往这个会话里开口时交回原因 */
+  idleBarred(sessionId: string, state: TriggerSessionState): string | undefined;
 }
 
 /** 闲置间隔的下限，两档同一个 */
@@ -83,9 +83,10 @@ export function wakeSessionIdle(
 function scheduleSessionIdle(caps: IdleCaps, state: TriggerSessionState, sessionId: string, restart: () => void): void {
   clearSessionIdle(state);
   if (state.idleSpeaking) return;
-  const cfg = caps.settingsOf(sessionId, state.platform);
+  const cfg = caps.settingsOf(sessionId, state.chat.platform);
   if (cfg.idleTriggerScope !== 'session') return;
   if (cfg.idleTriggerMinutes <= 0) return;
+  if (caps.idleBarred(sessionId, state)) return;
 
   let delayMs: number;
   if (cfg.idleTriggerStyle === 'exponential') {
@@ -100,14 +101,14 @@ function scheduleSessionIdle(caps: IdleCaps, state: TriggerSessionState, session
     async () => {
       state.idleSpeaking = true;
       try {
-        // 受众只有 owner 的会话不注入：状态删掉，不再重排
-        if (caps.dropIfOwnerOnly(sessionId)) return;
-        // 本插件不生效、或禁言期（flow 相位也会吞，这里省掉一次注入）不开口：跳过本次并按原退避重排
-        const skip = !caps.isActive()
-          ? '触发策略未生效'
-          : (caps.flowControl.present ? caps.flowControl.use.isMuted(sessionId) : undefined)
-            ? '禁言中'
-            : '';
+        // 排着的时候变成不许开口的，本插件不生效、或禁言期（flow 相位也会吞，这里省掉一次注入）的，都跳过本次并按原退避重排
+        const skip =
+          caps.idleBarred(sessionId, state) ??
+          (!caps.isActive()
+            ? '触发策略未生效'
+            : (caps.flowControl.present ? caps.flowControl.use.isMuted(sessionId) : undefined)
+              ? '禁言中'
+              : '');
         if (skip) {
           caps.logger.debug(`[trigger] 空闲触发跳过（${skip}）: session=${sessionId}`);
           return;
@@ -117,7 +118,7 @@ function scheduleSessionIdle(caps: IdleCaps, state: TriggerSessionState, session
           state.idleBackoff = Math.min(state.idleBackoff * 2, 64);
         }
         state.lastBotActivityAt = Date.now();
-        await injectIdle(caps, buildIdleMessage(sessionId, state.platform, cfg.idleTriggerPrompt));
+        await injectIdle(caps, buildIdleMessage(sessionId, state.chat.platform, cfg.idleTriggerPrompt));
       } catch (err) {
         caps.logger.warn(`空闲触发执行失败: ${err}`);
       } finally {
@@ -192,11 +193,11 @@ export class PlatformIdleScheduler {
     const flow = this.caps.flowControl.present ? this.caps.flowControl.use : undefined;
     let best: { sessionId: string; state: TriggerSessionState; lastActivity: number; prompt: string } | null = null;
     for (const [sid, s] of this.states) {
-      // 受众只有 owner 的会话不挑，状态当场删掉（遍历中删掉当前这一项不影响往下走）
-      if (this.caps.dropIfOwnerOnly(sid)) continue;
+      // 受众只有 owner 的随之删掉状态：遍历中删掉当前这一项不影响往下走
+      if (this.caps.idleBarred(sid, s)) continue;
       // 禁言会话选了也会被 flow 相位吞掉；冷却对闲置注入只在这里把关（flow 相位对内部注入不查冷却），限速在 flow 相位（生效范围内）还会再查一次
       if (flow?.isMuted(sid) || flow?.isCoolingDown(sid) || flow?.isRateLimited(sid)) continue;
-      const e = this.caps.settingsOf(sid, s.platform);
+      const e = this.caps.settingsOf(sid, s.chat.platform);
       // 按会话单独关掉（'off'）或改成 session 档的会话不能被 platform 档抓来开聊
       if (e.idleTriggerScope !== 'platform') continue;
       const lastActivity = lastActivityOf(s);
@@ -227,7 +228,7 @@ export class PlatformIdleScheduler {
       );
       // 注入即记为 bot 开口：agent 对闲置提示沉默时，下一轮也不会再挑中同一会话
       target.state.lastBotActivityAt = Date.now();
-      await injectIdle(this.caps, buildIdleMessage(target.sessionId, target.state.platform, target.prompt));
+      await injectIdle(this.caps, buildIdleMessage(target.sessionId, target.state.chat.platform, target.prompt));
     } catch (err) {
       this.caps.logger.warn(`[trigger] platform idle tick 失败: ${err}`);
     } finally {

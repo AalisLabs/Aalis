@@ -1,10 +1,11 @@
 // ----- 触发会话状态 + 衰减/计数算法 + TTL 清扫 -----
 
+import type { ChatScope } from '@aalis/api-gateway';
 import type { TriggerPolicySettings } from './config.js';
 
 export interface TriggerSessionState {
-  /** 该 session 所属 platform（按会话读参数时的入口平台，idle 注入也用它） */
-  platform: string;
+  /** 会话的聊天窗口：平台是按会话读参数时的入口平台，idle 注入也用它；闲置开口之前据多方标记与对端账号判还许不许 */
+  chat: ChatScope;
   messageCount: number;
   activityScore: number;
   lastMessageTime: number;
@@ -23,9 +24,9 @@ export interface TriggerSessionState {
   idleBackoff: number;
 }
 
-export function createState(platform: string): TriggerSessionState {
+export function createState(chat: ChatScope): TriggerSessionState {
   return {
-    platform,
+    chat,
     messageCount: 0,
     activityScore: 0,
     lastMessageTime: 0,
