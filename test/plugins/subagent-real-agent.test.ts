@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin } from '../../packages/core/src/index.js';
@@ -93,7 +93,7 @@ async function setup({
   }
   await plugins.register(agentPlugin, config);
   await plugins.register(gatewayPlugin);
-  const host = hub.app.bind({ agent, gateway });
+  const host = hub.app.bind({ agent, gateway, hooks });
   const outbound: string[] = [];
   hub.host.events.use.on('outbound:message', ({ content }) => void outbound.push(String(content)));
 
@@ -627,6 +627,88 @@ it('刚开轮就被新来的话打断、还没走到本插件，这时把子代�
   await h.quiet();
   expect(h.turnsOf(h.child)).toEqual(['人 aborted']);
   expect(h.turnsOf(ROOM)).toEqual([]);
+});
+
+describe('清空会话的消息历史：之前派出的不再为它开一轮', () => {
+  type Clearing = Partial<Pick<HookContextMap['memory:clear'], 'scope' | 'types' | 'sessionId'>> & { failed?: boolean };
+  /** 清理链，消息历史由默认动作清 */
+  const chain = (h: Awaited<ReturnType<typeof setup>>, { failed = false, ...given }: Clearing = {}) => {
+    const data: HookContextMap['memory:clear'] = { scope: 'session', sessionId: ROOM, results: [], ...given };
+    return h.host.hooks.use.run('memory:clear', data, async () => {
+      if (!data.types) data.results.push({ source: 'memory', type: 'context', success: !failed, message: '<清理>' });
+    });
+  };
+  /** 照 /clear 做的：先按住会话，再跑清理链 */
+  const clear = (h: Awaited<ReturnType<typeof setup>>, given?: Clearing) =>
+    h.host.agent.use.clearing([given?.sessionId ?? ROOM], () => chain(h, given));
+
+  it('子代理还在跑：随会话删掉，不说它被停下了', async () => {
+    const h = await setup({ holds: ['<子代理的活>'] });
+    await h.send(ROOM, h.child, '<子代理的活>');
+    await h.running(h.child);
+    await clear(h);
+    await h.quiet();
+    expect(h.turnsOf(h.child)).toEqual(['subagent:message aborted']);
+    expect(h.turnsOf(ROOM)).toEqual([]);
+  });
+
+  it('会话在跑一轮，子代理做完了的结果攒着：不再说', async () => {
+    const h = await setup({ holds: ['<长活>'] });
+    h.say(ROOM, '<长活>');
+    await h.running(ROOM);
+    await h.send(ROOM, h.child, '<短活>');
+    await vi.waitFor(() => expect(h.turnsOf(h.child)).toHaveLength(1));
+    await clear(h);
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual(['人 aborted']);
+  });
+
+  it('传给别的群的话还在跑、订了那边空闲：那一轮照旧跑完，结果与空闲通知都不交来；之后再传的照样交', async () => {
+    const h = await setup({ holds: ['<对方的活>'] });
+    await h.send(ROOM, ROOM_B, '<对方的活>');
+    await h.running(ROOM_B);
+    await h.subscribe(ROOM, ROOM_B);
+    await clear(h);
+    h.release('<对方的活>');
+    await h.quiet();
+    expect(h.turnsOf(ROOM_B)).toEqual(['subagent:message replied']);
+    expect(h.turnsOf(ROOM)).toEqual([]);
+    await h.send(ROOM, ROOM_B, '<又一件>');
+    await vi.waitFor(() => expect(h.turnsOf(ROOM)).toEqual([RESULT]));
+  });
+
+  it('通知已经注入、网关留着等 agent 回来：回来也不开', async () => {
+    const h = await setup({ holds: ['<长活>', '<问一句>'] });
+    h.say(ROOM, '<长活>');
+    await h.running(ROOM);
+    await h.send(ROOM, ROOM_B, '<短活>');
+    h.say(ROOM, '<问一句>');
+    await h.quiet();
+    h.release('<长活>');
+    await vi.waitFor(() => expect(h.turnsOf(ROOM)).toEqual(['人 replied']));
+    await h.running(ROOM);
+    await h.hub.app.plugins.disable(agentPlugin.name);
+    await chain(h);
+    await h.hub.app.plugins.enable(agentPlugin.name);
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual(['人 replied', '人 interrupted']);
+  });
+
+  it.each<[string, Clearing, string[]]>([
+    ['清空全部会话', { scope: 'all', sessionId: '<别的会话>' }, []],
+    ['清的是别的会话', { sessionId: '<别的会话>' }, [RESULT]],
+    ['只清了别的类型', { types: ['vector'] }, [RESULT]],
+    ['消息历史没清成', { failed: true }, [RESULT]],
+  ])('%s', async (_what, given, turns) => {
+    const h = await setup({ holds: ['<对方的活>'] });
+    await h.send(ROOM, ROOM_B, '<对方的活>');
+    await h.running(ROOM_B);
+    await clear(h, given);
+    h.release('<对方的活>');
+    await vi.waitFor(() => expect(h.turnsOf(ROOM_B)).toEqual(['subagent:message replied']));
+    await h.quiet();
+    expect(h.turnsOf(ROOM)).toEqual(turns);
+  });
 });
 
 describe('本插件停用、重载', () => {

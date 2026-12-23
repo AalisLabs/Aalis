@@ -3715,6 +3715,9 @@ importers:
       '@aalis/api-llm':
         specifier: workspace:>=0.16.1 <1.0.0
         version: link:../api-llm
+      '@aalis/api-memory':
+        specifier: workspace:>=0.10.1 <1.0.0
+        version: link:../api-memory
       '@aalis/api-reach':
         specifier: workspace:>=0.4.1 <1.0.0
         version: link:../api-reach

@@ -5,6 +5,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { type OriginTurn, originTurnOf, type TurnPeople } from '@aalis/api-authority';
 import type { ModelRef } from '@aalis/api-llm';
+import { historyCleared } from '@aalis/api-memory';
 import {
   accessOf,
   sessionManager as managerKey,
@@ -525,7 +526,7 @@ export function registerSubagents(
     inject(sm, envelope, held, group, wordResults);
   }
 
-  // 只标记叫停时还在途的结果。送达与独立回合都可能晚于停止回执落定。
+  // 还没落定、落定时要交回的：叫停时标上 stopped（送达与独立回合都可能晚于停止回执落定），清空收件会话时去掉，去掉的不再交
   const returning = new Set<{ session: string; to: string; stopped: boolean }>();
   function returnTo(session: string, to: string, fromTurn: FromTurn, group?: string, stopped = false) {
     // 这几样派活时就记下：交回时会话管理可能正在重载、会话可能已删，都问不出
@@ -538,8 +539,7 @@ export function registerSubagents(
     const pending = { session, to, stopped };
     returning.add(pending);
     return (result?: TurnResult) => {
-      returning.delete(pending);
-      if (!result) return;
+      if (!returning.delete(pending) || !result) return;
       // 锚会话不跑回合：节点自己等，等不到的结果不交给谁
       if (workflow !== undefined) {
         logger.use.info(`工作流 ${workflow} 的节点子代理这一轮结束了，没人等，结果不交回`);
@@ -590,6 +590,16 @@ export function registerSubagents(
     for (const pending of returning) if (told(pending)) pending.stopped = true;
     drop(held, item => told(item) && halted(item.result));
   }
+
+  // 清了消息历史的会话，之前派出的活、传的话与订的空闲通知都不再交来：再开一轮说的是清掉的事。对方那一轮照旧跑完
+  hooks.use.middleware('memory:clear', async (data, next) => {
+    await next();
+    if (!historyCleared(data)) return;
+    const cleared = (id: string) => data.scope === 'all' || id === data.sessionId;
+    drop(held, item => cleared(item.to));
+    drop(returning, pending => cleared(pending.to));
+    drop(idleWatch, watch => cleared(watch.subscriber));
+  });
 
   /** to 此刻收得下：没有回合在飞，网关与 agent 都在 */
   const receptive = (to: string) => !inTurn(to) && gateway.present && agent.present;
