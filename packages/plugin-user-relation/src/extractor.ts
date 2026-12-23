@@ -277,6 +277,8 @@ export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
   private readonly running = new Set<Promise<void>>();
+  /** 提取之后的维护（孤儿清理，或整理与淘汰）在跑：整张图同一时刻只跑一份 */
+  private maintaining = false;
   /** 上一次提取取不到模型：连着取不到的只告警第一次 */
   private modelMissing = false;
 
@@ -458,8 +460,15 @@ export class RelationExtractor {
         graphPersons,
       });
     }, true);
-    // 维护是整张图的事，不跑在这个会话的提取里：会话删掉不让它停在半路，只随清空关系图与本插件停用而停
-    if (!this.service.cleared && this.cfg.evictionEnabled) await this.service.detached(() => this.maintain());
+    // 维护是整张图的事，不跑在这个会话的提取里：会话删掉不让它停在半路，只随清空关系图与本插件停用而停。别的会话提取完起的
+    // 那一份没跑完时不再起：同一批候选会各问一遍模型。这一批写下的，那一份淘汰时读得到，赶不上的留给下一次提取
+    if (this.service.cleared || !this.cfg.evictionEnabled || this.maintaining) return true;
+    this.maintaining = true;
+    try {
+      await this.service.detached(() => this.maintain());
+    } finally {
+      this.maintaining = false;
+    }
     return true;
   }
 

@@ -1590,6 +1590,40 @@ it('删除会话后丢弃模型迟到的建图结果且不触发配额检查', a
   await ctx.app.stop();
 });
 
+it('几个会话的提取先后写完、都看到超配额：在跑的自动整理与老化只有一份，跑完（失败也算）之后才再起', async () => {
+  const ctx = await setup(
+    [1, 2, 3].map(i => ({ content: eventReply(`m${i}`).replace('测试事件', `测试事件${i}`) })),
+    { triggerEveryNMessages: 1, evictionEnabled: true, consolidateAfterEviction: true, maxEvents: 1 },
+  );
+  for (const title of ['早先的事件', '又一件'])
+    await ctx.service.createEvent({ title, sessionScope: 'global', evidence: [] });
+  const entered = deferred(),
+    resume = deferred();
+  const consolidate = vi.spyOn(ctx.service, 'consolidate').mockImplementationOnce(async () => {
+    entered.resolve();
+    await resume.promise;
+    throw new Error('<占位整理错误>');
+  });
+  const kept = { deletedPersons: 0, deletedEvents: 0, deletedEntities: 0, deletedEdges: 0 };
+  const evict = vi.spyOn(ctx.service, 'evictByQuota').mockResolvedValue(kept);
+  await say(ctx, 's1', line(1));
+  await entered.promise;
+  await say(ctx, 's2', line(2));
+  // s2 的提取落定，只剩 s1 停在整理里
+  await vi.waitFor(() => expect(ctx.infos.filter(message => message.includes('关系图已更新'))).toHaveLength(2));
+  await vi.waitFor(() => expect((ctx.extractor as unknown as { running: Set<unknown> }).running.size).toBe(1));
+  expect(consolidate).toHaveBeenCalledTimes(1);
+  expect(evict).not.toHaveBeenCalled();
+  resume.resolve();
+  await ctx.extractor.settled();
+  expect(evict).toHaveBeenCalledTimes(1);
+
+  await say(ctx, 's3', line(3));
+  await ctx.extractor.settled();
+  expect(consolidate).toHaveBeenCalledTimes(2);
+  await ctx.app.stop();
+});
+
 it('首批失败后只收到更早的迟到消息，重试窗口仍包含失败的批尾', async () => {
   const ctx = await setup([{ content: '非 JSON' }, { content: '非 JSON' }, { content: eventReply('m3') }], {
     triggerEveryNMessages: 1,
