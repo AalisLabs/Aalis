@@ -147,6 +147,8 @@ describe('录几帧，每秒 15 帧', () => {
     ['结束后回到原样的不多一帧', [css(2000, 1, 0, 'none')], undefined, 30],
     ['结束那一刻不正好在一帧上的，定格在它后面的一帧', [css(1500, 1, 510)], undefined, 32],
     ['给了时长、正好到它结束的同样', [css(2000)], 2000, 31],
+    ['给了时长、正好到时长为零的换上那一刻的同样', [css(0, 1, 2000)], 2000, 31],
+    ['时长为零、换上又回到原样的不多一帧', [css(0, 1, 2000, 'none')], 2000, 30],
     ['给的时长不到它结束的照给的', [css(2000)], 1000, 15],
     ['给的时长正好到前一个结束、后一个还没结束的，照前一个', [css(1000), css(2000)], 1000, 16],
     ['给的时长过了它结束的照给的', [css(2000)], 3000, 45],
@@ -166,6 +168,13 @@ describe('录几帧，每秒 15 帧', () => {
     const limits = { fps: 15, maxDurationMs: 8000, maxFrames: 160 };
     expect(planFrames(probe([smil('dur="2s" fill="freeze"', 0)]), limits).frameCount).toBe(31);
     expect(planFrames(probe([smil('dur="2s"', 0)]), limits).frameCount).toBe(30);
+  });
+
+  it('SMIL 没有单次时长的（没写 dur 的 set）换上就不变，给的时长正好到那一刻也录得到；没有尽头的循环不算', () => {
+    const limits = { fps: 15, maxDurationMs: 8000, maxFrames: 160, durationMs: 2000 };
+    expect(planFrames(probe([smil('', 2, 'set')]), limits).frameCount).toBe(31);
+    const loop = smil('dur="1s" repeatCount="indefinite" fill="freeze"', 2);
+    expect(planFrames(probe([loop]), limits).frameCount).toBe(30);
   });
 
   it('帧数受上限收口时按帧数算时长', () => {

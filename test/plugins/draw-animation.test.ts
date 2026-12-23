@@ -129,6 +129,11 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
   }, 60_000);
 });
 
+const svg = (body: string) => `<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+const circle = (attrs: string) => `<circle r="9"><animate attributeName="cx" from="0" to="90" ${attrs}/></circle>`;
+const box = (css: string) =>
+  `<style>@keyframes s{to{transform:rotate(1turn)}}@keyframes v{to{opacity:1}}i{display:block;width:40px;height:40px;background:red;${css}}</style><i></i>`;
+
 describe('缺省时长（真浏览器）', () => {
   it('接续的几段 SMIL 动画：录到最晚结束的那一段为止，按前一段结束接上的与有限次的都算进去', async () => {
     const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
@@ -153,10 +158,6 @@ describe('缺省时长（真浏览器）', () => {
     }
   }, 60_000);
 
-  const svg = (body: string) => `<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
-  const circle = (attrs: string) => `<circle r="9"><animate attributeName="cx" from="0" to="90" ${attrs}/></circle>`;
-  const box = (css: string) =>
-    `<style>@keyframes s{to{transform:rotate(1turn)}}@keyframes v{to{opacity:1}}i{display:block;width:40px;height:40px;background:red;${css}}</style><i></i>`;
   it.each([
     [
       '没写 dur 的 set 生效之后留 1 秒',
@@ -190,6 +191,33 @@ describe('缺省时长（真浏览器）', () => {
         });
         expect(drawn.durationMs).toBe(durationMs);
         expect(Buffer.from(drawn.frames[0]).equals(Buffer.from(drawn.frames.at(-1)!))).toBe(false);
+      } finally {
+        await renderer.dispose();
+      }
+    },
+    60_000,
+  );
+});
+
+describe('给的时长正好到没有单次时长的换上那一刻（真浏览器）', () => {
+  it.each([
+    ['CSS 时长为零的', box('opacity:0;animation:v 0s 2s forwards')],
+    [
+      '没写 dur 的 set',
+      svg(
+        '<rect width="50" height="50" visibility="hidden"><set attributeName="visibility" to="visible" begin="2s"/></rect>',
+      ),
+    ],
+  ])(
+    '%s，换上之后的样子录得到',
+    async (_label, source) => {
+      const renderer = new OfflineRenderer({ sandbox: false, idleShutdownSec: 0, logger });
+      try {
+        const plan = resolveCanvas(source, 200, caps);
+        const limits = { fps: 4, maxDurationMs: 8000, maxFrames: 160, durationMs: 2000 };
+        const { frames } = await renderer.renderFrames(renderRequest(plan, 1, caps.maxPixels), limits);
+        expect(frames).toHaveLength(9);
+        expect(Buffer.from(frames[7]).equals(Buffer.from(frames[8]))).toBe(false);
       } finally {
         await renderer.dispose();
       }

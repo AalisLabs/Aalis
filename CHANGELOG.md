@@ -34,6 +34,7 @@
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
 - @aalis/plugin-adapter-onebot：宿主重启或适配器重载之后，补存档不再把执行过的指令、审批的应答与回滚掉的话当成漏收的补进历史。适配器给每个群与私聊在记忆元数据里记着最后收到的一条的消息号与发送时间（namespace `onebot:received`），取到它就停，随清空历史与删会话去掉；离线时漏收的、收到了却没能记进历史的照补。只敲过指令的群也认得出从哪接，离线时漏收的同样补得回来。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-image-sender：实现端回返回码 1504（TeaHare 用它说「可能已经发出去了，说不准」）的发消息、转发与传文件按结果未知处理，与超时、回执前断线同一种：不当成没发出，聊天记录写明是哪一条，撤回记录里占着位置，不会撤到它之前的一条。原先按确定没发成记，她再发一遍，群里出现两句一样的。结果未知时给她的话由「不要重发」改成「先查聊天记录再决定要不要重发」，工具转发的报错同样写明。
+- @aalis/plugin-draw、@aalis/util-chromium：给 `draw_animation` 的 `duration_seconds` 正好到时长为零的 CSS 动画（`0s 2s forwards`）或没写 `dur` 的 `<set>` 换上那一刻时，换上之后的样子录得到。原先差一帧，逐字出现这类写法里最后一个字看不到。
 - @aalis/plugin-draw、@aalis/util-chromium：动图被时长或帧数的上限截短时，`draw_animation` 结果的 `warnings` 写明原来多长、录了多长。原先照报成功、不提。`renderFrames` 的结果多一项 `truncatedFrom`，是截短之前的时长。
 - @aalis/plugin-tool-browser：`browser_get_links` 没把链接列全时，结果带 `total` 写明一共有几个；链接文字超过 100 字被截断的写明已截断。原先都不提，默认只列前 50 个，模型会当成全部。
 - @aalis/plugin-tool-browser：`browser_get_links` 给的 SVG 链接，相对地址按网页的地址补全，可以直接交给 `browser_navigate`。原先是属性里的原文（如 `/old`），拿去打开报「URL 格式不合法」。

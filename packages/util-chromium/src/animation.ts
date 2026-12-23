@@ -32,7 +32,7 @@ export interface FramesResult {
   clippedFrom?: number;
 }
 
-/** 探测交回的：动画数、声明的时长、结束后停在最后样子的（写了 fill）各几时结束、时长没算准的动画数 */
+/** 探测交回的：动画数、声明的时长、停在最后样子的（写了 fill，或生效之后不变的）各从几时起是那个样子、时长没算准的动画数 */
 export interface Probe {
   count: number;
   durationMs: number;
@@ -57,7 +57,8 @@ export const PAUSE_AND_PROBE = `(() => {
   const include = (start, once, total, stays) => {
     const end = total < Infinity ? start + Math.max(total, 1000) : Math.max(0, start) + (once < Infinity ? once : 1000);
     max = Math.max(max, end);
-    if (stays && total < Infinity) settled.push(Math.round(start + total));
+    // 没有单次时长的一生效就是最后的样子；循环没有最后的样子，记零等于不记
+    if (stays) settled.push(Math.round(total < Infinity ? start + total : once < Infinity ? 0 : start));
   };
   const simple = el => {
     try { return el.getSimpleDuration() * 1000; } catch { return Infinity; }
@@ -75,7 +76,7 @@ export const PAUSE_AND_PROBE = `(() => {
       const repeatDur = el.cloneNode();
       repeatDur.setAttribute('dur', el.getAttribute('repeatDur'));
       const total = Math.min(once * (repeat > 0 ? repeat : endless ? Infinity : 1), simple(repeatDur));
-      include(start, once, total, el.getAttribute('fill') === 'freeze');
+      include(start, once, total, el.getAttribute('fill') === 'freeze' || total === Infinity);
       if (el.getAttribute('end') || /;\\s*[^\\s;]/.test(el.getAttribute('begin'))) inexactCount += 1;
     } catch {}
   }
@@ -107,7 +108,7 @@ export function seekScript(t: number): string {
 
 /**
  * 时长：指定 > 探测 > 缺省，受 maxDurationMs 收口；帧数至少 2，受 maxFrames 收口（超出按帧数反推时长）。第 i 帧定格在 i / fps。停在
- * 最后样子的，录到结束的各个在结束那一刻也要有一帧：到结尾才换上的（steps() 的最后一格）只在那时有。别的不多这一帧：循环的会首尾
+ * 最后样子的，录到那一刻的各个在那一刻也要有一帧：到结尾才换上的（steps() 的最后一格）只在那时有。别的不多这一帧：循环的会首尾
  * 重复，不停住的会闪回原样
  */
 export function planFrames(
