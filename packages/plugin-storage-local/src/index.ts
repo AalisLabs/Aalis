@@ -1,13 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import {
-  type BigIntStats,
-  constants,
-  createReadStream,
-  existsSync,
-  watch as fsWatch,
-  type Stats,
-  statSync,
-} from 'node:fs';
+import { type BigIntStats, constants, createReadStream, existsSync, type Stats } from 'node:fs';
 import {
   chmod,
   type FileHandle,
@@ -55,6 +47,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { definePlugin, type Logger, lifecycle, logger, optional, provide, type Services, services } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
+import { watchPath } from './watch.js';
 
 const PLUGIN_NAME = '@aalis/plugin-storage-local';
 /**
@@ -404,11 +397,8 @@ class ScopedStorageService implements StorageService {
   }
 
   /**
-   * 监听某个 URI 下的变化。基于 fs.watch + 50ms 去抖。
-   *
-   * - 目录 URI：递归监听整个子树。
-   * - 文件 URI：监听其父目录并按文件名过滤（只报该文件的事件；不直接 watch 文件本身，见实现处说明）。
-   * - 事件路径会归一化为相对该 URI 的 storage URI 路径并去抖（同一相对路径 50ms 内只触发一次）。
+   * 监听某个 URI 下的变化（见 watchPath）：目录看整个子树，文件只报它自己的事件。事件路径相对存储根，去抖：同一路径 50ms 内只
+   * 触发一次。
    */
   watch(uri: string, listener: StorageWatchListener): StorageUnwatch {
     const baseRelToRoot = this.parseSelfUri(uri);
@@ -440,32 +430,13 @@ class ScopedStorageService implements StorageService {
       pending.set(eventRelToRoot, timer);
     };
 
-    // 文件 URI：监听父目录并按文件名过滤，不直接 watch 文件本身——后者回调给的 filename 是文件自己的
-    // 名字（拼到 baseRelToRoot 后路径翻倍），且绑定 inode，原子写（临时文件 rename 覆盖）之后再无事件
-    const fileName = statSync(absBase).isFile() ? basename(absBase) : null;
-    const handle = (name: string | null): void => {
-      if (fileName !== null) {
-        if (name === null || name === fileName) emit(baseRelToRoot);
-        return;
-      }
-      if (name === null) {
-        emit(baseRelToRoot);
-        return;
-      }
-      // fs.watch 给的 filename 是相对被监听路径的相对路径
-      const rel = baseRelToRoot ? `${baseRelToRoot}/${name.split(sep).join('/')}` : name.split(sep).join('/');
-      emit(rel);
-    };
-
-    const watcher =
-      fileName !== null
-        ? fsWatch(dirname(absBase), (_event, filename) => handle(filename))
-        : fsWatch(absBase, { recursive: true }, (_event, filename) => handle(filename));
-    this.logger.debug(
-      `storage.watch ${toUri(this.root.name, baseRelToRoot)} ${fileName !== null ? '(file)' : '(recursive)'}`,
+    const stop = watchPath(
+      this.root.realPath,
+      absBase,
+      path => emit(relative(this.root.realPath, path).split(sep).join('/')),
+      e => this.logger.warn(`storage.watch 错误 ${toUri(this.root.name, baseRelToRoot)}: ${e}`),
     );
-
-    watcher.on('error', e => this.logger.warn(`storage.watch 错误 ${toUri(this.root.name, baseRelToRoot)}: ${e}`));
+    this.logger.debug(`storage.watch ${toUri(this.root.name, baseRelToRoot)}`);
 
     // 调用方先退订时撤销登记；已关闭的提供者上登记会就地执行，此时 offDispose 尚未赋值
     let offDispose: (() => void) | undefined;
@@ -475,7 +446,7 @@ class ScopedStorageService implements StorageService {
       offDispose?.();
       for (const timer of pending.values()) clearTimeout(timer);
       pending.clear();
-      watcher.close();
+      stop();
       this.logger.debug(`storage.watch 已停止 ${toUri(this.root.name, baseRelToRoot)}`);
     };
     offDispose = this.onDispose(unwatch, `storage.watch ${toUri(this.root.name, baseRelToRoot)}`);
