@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
@@ -125,14 +124,18 @@ it('宽召回先按类别再跨类配对，两档余弦阈值均含边界，每�
 describe('两两比的循环按时让出事件循环', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  /** 每看一次事件循环又忙了 step 毫秒；让出的那一段不真等，转一圈就回来 */
-  const clock = (step: number) => {
+  /** 每看一次事件循环又忙了 step 毫秒；让出的那一段不真等，转 turnsFor(毫秒数) 圈就回来，缺省一圈 */
+  const clock = (step: number, turnsFor: (ms: number) => number = () => 1) => {
     let active = 0;
     vi.spyOn(performance, 'eventLoopUtilization').mockImplementation(from => {
       active += step;
       return { active: active - (from?.active ?? 0), idle: 0, utilization: 1 };
     });
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => setImmediate(run)) as never);
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms = 0) => {
+      let left = turnsFor(ms);
+      const turn = () => (--left > 0 ? setImmediate(turn) : run());
+      setImmediate(turn);
+    }) as never);
   };
 
   /** 跑 work，数期间事件循环转了几圈；onTurn 在 ready 之后的第一圈时跑一次 */
@@ -330,7 +333,7 @@ describe('两两比的循环按时让出事件循环', () => {
     }
   });
 
-  it('让出的一段够别的会话走完一串读写：合并期间三十次磁盘来回，并完两个之内走完', async () => {
+  it('让出的一段够别的会话走完一串读写：合并期间三十次来回，并完两个之内走完', async () => {
     const { store, service } = await setup();
     for (let i = 0; i < 8; i++) await store.upsertEvent({ ...at, id: `v${i}`, title: '周末爬山', sessionScope: 's' });
     const merge = service.mergeAlias.bind(service);
@@ -338,29 +341,43 @@ describe('两两比的循环按时让出事件循环', () => {
     let others: Promise<number> | undefined;
     vi.spyOn(service, 'mergeAlias').mockImplementation(opts => {
       others ??= (async () => {
-        for (let i = 0; i < 30; i++) await stat('.');
+        for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve));
         return merged;
       })();
-      const until = performance.now() + 60;
-      while (performance.now() < until);
       merged++;
       return merge(opts);
     });
+    // 让出的一毫秒当一圈，别的会话每圈走一次来回：不看机器多忙
+    clock(50, ms => ms);
     await service.consolidate({ autoLink: true, llm: agreeing().llm });
     expect(merged).toBe(7);
     expect(await others).toBeLessThanOrEqual(2);
   });
 
   it('等向量服务回来的时间不算占住进程，不为它让出', async () => {
+    // 每算一条向量过去 60 毫秒，事件循环都闲着
+    let elapsed = 0;
+    const embed = vi.fn(async () => {
+      elapsed += 60;
+      return [1, 0];
+    });
     const { store } = await makeStore();
-    const embed = () => new Promise<number[]>(resolve => setTimeout(resolve, 60, [1, 0]));
     const embedding = ref<EmbeddingService>([{ contextId: 'vector', instance: { modelId: 'm', embed } }]);
     const service = new RelationService(store, silentLogger(), embedding);
     for (let i = 0; i < 4; i++)
       await store.upsertEntity({ ...at, id: `e${i}`, name: '甲乙丙丁'[i], entityKind: 'topic' });
+    const start = Date.now();
+    vi.spyOn(performance, 'eventLoopUtilization').mockImplementation(from => ({
+      active: 0,
+      idle: elapsed - (from?.idle ?? 0),
+      utilization: 0,
+    }));
+    vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+    vi.spyOn(Date, 'now').mockImplementation(() => start + elapsed);
     const waits = vi.spyOn(globalThis, 'setTimeout');
     await service.consolidate({ autoLink: true, llm: DISAGREEING_LLM });
-    expect(waits.mock.calls.map(([, ms]) => ms)).toEqual([60, 60, 60, 60]);
+    expect(embed).toHaveBeenCalledTimes(4);
+    expect(waits).not.toHaveBeenCalled();
   });
 
   it.each([
