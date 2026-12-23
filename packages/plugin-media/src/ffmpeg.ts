@@ -93,21 +93,12 @@ export async function extractFrames(filePath: string, frameIndices: number[], si
   const { proc, storage } = getMediaRuntime();
   const tmp = await proc.makeTempDir('media-frames');
   try {
-    const selectExpr = frameIndices.map(i => `eq(n\\,${i})`).join('+');
+    // 选出的帧重新按每秒 25 帧排时刻，写出时一帧正好一张：按原来的时刻写，隔开的地方会补上重复的帧。不用叫它别补的参数：`-vsync`
+    // 在 FFmpeg 9.0 里删掉了，`-fps_mode` 到 5.1 才有
+    const picked = `select='${frameIndices.map(i => `eq(n\\,${i})`).join('+')}',settb=1/25,setpts=N`;
     await proc.execFile(
       'ffmpeg',
-      [
-        '-i',
-        filePath,
-        '-vf',
-        `select='${selectExpr}'`,
-        '-vsync',
-        'vfr',
-        '-f',
-        'image2',
-        '-y',
-        `${tmp.path}/frame_%04d.png`,
-      ],
+      ['-i', filePath, '-vf', picked, '-r', '25', '-f', 'image2', '-y', `${tmp.path}/frame_%04d.png`],
       { timeout: 60000, signal },
     );
     const results: string[] = [];

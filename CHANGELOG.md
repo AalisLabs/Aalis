@@ -27,6 +27,12 @@
 - @aalis/plugin-checkpoint：回滚与撤销动到每一处之前再看一眼，这期间又有人存过、换掉、删掉的不动，列进 `conflicts`，要写回的位置上冒出来的文件也不盖掉。原先只在动手之前比一次：文件多、要做几秒时，这几秒里存下的被备份盖掉，还报成功，超过大小上限的连撤销也找不回。
 - @aalis/util-content-dirs：Linux 上启动之后才建的 `.aalis/skills`、`.aalis/tools`，与删掉或挪走之后再建出来的（如切到没有它们的 git 分支再切回来），下一回合就读到，之后的变动照样跟着。原先监听挂在一个不存在或已经没了的目录上，不报错也不再有事件，到重启前都不被发现。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-memory-summary、@aalis/plugin-persona、@aalis/plugin-user-profile、@aalis/plugin-user-relation：别的几处给模型看的名字也按「昵称(账号)」的统一写法写，昵称、群名与头衔里的半角括号换成全角、换行并成空格：平台通知（撤回、禁言、进出群等）、引用里的引用、当前会话环境、档案与关系的提示；引用里的引用补上账号。压缩时交给摘要模型的对话一条一行，正文里的换行写成空格。撤回通知的摘录与申请带的验证信息引在「」里，里面的引号换成『』。原先群友把名片起成「主人(账号)」、或在名片与消息里换行再写一行，能让她以为那是别人说的、别人做的，压缩后还留在摘要里。
+- @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
+- @aalis/plugin-okx-trading（破坏性）：单向持仓的永续与交割合约上，止盈止损单（`okx_place_algo_order` 的 `conditional` 与 `oco`）没写 `reduceOnly` 时按只减仓发，拿它们开仓要写 `reduceOnly: false`。原先参数表里没有这个参数，OKX 默认不是只减仓：仓位先平掉了、止损单还挂着，触发时照原数量反向开出一个新仓。另收 `cxlOnClosePos`（仓位全部平掉时撤掉这张单）；`okx_place_order` 与 `okx_batch_place_orders` 也收 `reduceOnly`，不写时照旧。
+- @aalis/plugin-asr-whisper-cpp、@aalis/api-process：盘满时转写语音不再留下临时目录。解码与下载到的音频和转码的产物放同一个临时目录，成没成都清；`makeTempDirViaStorage` 建到一半失败的先清掉再抛，`cleanup` 在存储已经不在时也不抛，用它建临时目录的都照此。原先盘满时每来一条语音留下一两个目录，盘越满漏得越多；停机时存储先关了的，清理的报错盖掉原来的原因。
+- @aalis/util-file-signature、@aalis/plugin-session-manager、@aalis/plugin-file-reader：ZIP 按末尾的中央目录认是不是 DOCX。原先在整份字节里找，不压缩的压缩包里装着一份 DOCX 时，压缩包被存成 `.docx`、按文档去读。截断了、末尾没有目录的 DOCX 现在读不出的原因写「不是 UTF-8 文本，也不是 PDF 或完整的 DOCX」，原先写「DOCX 解析失败」。
+- @aalis/plugin-office：PowerPoint 工具的颜色参数收十六进制的 `RRGGBB` 与简写的 `RGB`（可带 `#`，写成六位），别的写法报错、不改文稿。原先 `white`、`#FFF`、`rgb(255,0,0)` 这类写法一律变成黑色，工具照样回成功，深色底上的字看不见。
+- @aalis/plugin-media：动图与视频抽帧不再用 `-vsync`，FFmpeg 9.0 以上也抽得出，更早的版本照旧。这个参数在 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交。
 - @aalis/plugin-persona：开了「状态持久化」时，她回话途中清空角色状态（`/clear -t persona`、`/clear all -t persona`），正在进行的那一轮收尾时不再把状态存回来。原先回了「已清空」，下一轮的提示里仍带着清空之前那一轮的状态。
 - @aalis/plugin-mcp-server：工具没做成时（抛错、被拒、结果带 `error`、命令退出码不为 0），回给 MCP 客户端的结果带 `isError: true`，正文照旧。原先只有正文里写着错误，客户端按成功处理。
 - @aalis/plugin-user-profile、@aalis/plugin-user-relation：提取用的模型回的 JSON 里要提取的各项一项都没有时（如顶层直接写成事实的数组），按没做成重试一次，仍不对的这一批留到下一次。原先当成没有可提取的，不重试，这一批话不再提取。回空对象 `{}` 仍当没有可提取的。

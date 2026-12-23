@@ -110,6 +110,10 @@ export default definePlugin({
 
 未触发回复的图片按[后台识图规则](#看图方式与识图模型)处理。生成描述和后台识图都开启、看图方式允许识别且后台模型可用时，识别出的描述写入历史。识图与转写都是后台调用，带所用模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。后台档位的出厂值各模型插件不同：Ollama 与 DeepSeek 插件是 `off`（Ollama 的识图写 `think: false`，音频走兼容接口时传 `reasoning_effort: "none"`），OpenAI 兼容与 Anthropic 插件是 `low`；要识别时不思考，把所用模型插件的后台档位设成 `off`。`vision.prompt` 留空时，auto 档用内置的自路由 prompt（模型看图自判类型、给相应详略），casual 档用内置简洁模板。动图抽帧后，到达识别另附 `video.framesHint`，按需识图可附调用方的提示。动图信息量较低，`animatedImage.maxFrames` 默认 5 已足够。
 
+## 系统依赖
+
+- **ffmpeg 与 ffprobe**：动图与视频的抽帧、视频的音轨、语音转码都用它们，需在 `PATH` 中可用（Debian / Ubuntu：`apt install ffmpeg`，macOS：`brew install ffmpeg`）。
+
 ## 相关
 
 - `media` 服务契约与参考实现对照：[services/media.md](../services/media.md)
