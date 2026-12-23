@@ -8,6 +8,7 @@ import {
   countCols,
   type Disguise,
   hide,
+  leadOf,
   lineAt,
   nextDisplay,
   type Page,
@@ -60,13 +61,24 @@ export interface Row {
   under: number;
   /** 有几格。没有竖线的、正在输出还没写完的是 0 */
   cols: number;
-  /** 末尾的空格子不算，有几格。正在输出还没写完的是 0；只有横线的里面没有内容，也是 0 */
+  /** 末尾的空格子不算，有几格。只有横线的里面没有内容，是 0；正在输出还没写完的，也是 0 */
   filled: number;
+  /** 下一行是占位的，不是分隔行 */
+  isAboveFiller: boolean;
   /** 下一行是对得上它的分隔行，它是另一张的表头：那一张有几列 */
   heads: number;
   /** 下一行是对不上它的分隔行：那里写了几列 */
   written?: number;
 }
+
+/**
+ * 一张表格前 n 行之后的一行是紧接着的另一张的表头：下一行是对得上它的分隔行，列数与这一张不同。这一条与这一张的分隔行写得一样宽、前面的
+ * 表身也有这么宽的不算，那是又写了一遍
+ */
+const isNext = (table: Row[], { heads }: Row, n = table.length): boolean => {
+  const [{ cols, written }] = table;
+  return heads > 0 && heads !== cols && !(heads === written && table.slice(1, n).some(row => row.cols === heads));
+};
 
 /**
  * 第 n 行起的一张照表头修，修错了：表身的宽度说明错的是表头。
@@ -76,18 +88,25 @@ export interface Row {
 const isWrong = (rows: Row[], n: number): boolean => {
   const { cols, written } = rows[n];
   if (written === undefined) return false;
-  let [width, most] = [0, 0];
   // 表身里的一张，下一行是它的分隔行
-  for (const row of rows.slice(n ? n + 2 : 1)) {
-    if (row.heads && row.heads !== cols) break;
-    [width, most] = [Math.max(width, row.cols), Math.max(most, row.filled)];
+  const table = [rows[n], ...rows.slice(n ? n + 2 : 1)];
+  let [width, most] = [0, 0];
+  for (let k = 1; k < table.length && !isNext(table, table[k], k); k++) {
+    [width, most] = [Math.max(width, table[k].cols), Math.max(most, table[k].filled)];
   }
   return most > cols || (cols > written && width > 0 && width <= written);
 };
 
-/** 一张修了的表格修错了的话，要不修的各分隔行从哪里起：它自己的，与它退成文字之后，表身里露出来的另几张里也修错了的 */
-export const wrongIn = (rows: Row[]): number[] =>
-  isWrong(rows, 0) ? rows.flatMap((row, n) => (isWrong(rows, n) ? [row.under] : [])) : [];
+/**
+ * 一张修了的表格修错了的话，要不修的各分隔行从哪里起：它自己的，与它退成文字之后露出来的：占位的，又写了一遍的，与表身里的另几张里也修
+ * 错了的
+ */
+export const wrongIn = (rows: Row[]): number[] => {
+  const isAgain = ({ heads }: Row) => heads > 0 && heads !== rows[0].cols;
+  return isWrong(rows, 0)
+    ? rows.flatMap((row, n) => (row.isAboveFiller || isAgain(row) || isWrong(rows, n) ? [row.under] : []))
+    : [];
+};
 
 /**
  * 表格的替身。分隔行的列数对不上表头的按表头修好：模型常多打或少打一根竖线，渲染器遇到列数不等会把整张表当成一段文字。多的截断，少的补
@@ -109,6 +128,7 @@ export function tables(page: Page): Disguise {
       under,
       cols: isCounted ? countCols(line) : 0,
       filled: isCounted && !SEPARATOR.test(line) ? filled(line) : 0,
+      isAboveFiller: SEPARATOR.test(separator) && !isRule(separator),
       heads: isRule(separator) ? right : 0,
       written: isCounted && !right && SEPARATOR.test(separator) ? marksOf(separator).length : undefined,
     };
@@ -132,10 +152,14 @@ export function tables(page: Page): Disguise {
       if (!SEPARATOR.test(separator)) return undefined;
       table = undefined;
       page.barred = line.startsWith('|');
-      if (matching(line, separator)) return line;
       // 不修的分隔行不是下一行的表头
-      if (row.written === undefined || page.refused.has(at)) page.refused.add(row.under);
+      if (page.refused.has(at - leadOf(page.source, at).length)) page.refused.add(row.under);
       if (page.refused.has(row.under)) return undefined;
+      if (matching(line, separator)) return line;
+      if (row.written === undefined) {
+        page.refused.add(row.under);
+        return undefined;
+      }
       table = [row];
       page.mended.push(table);
       return line;
@@ -143,8 +167,7 @@ export function tables(page: Page): Disguise {
     apart: next => {
       if (!table) return false;
       quoteNext(page, next);
-      const { heads } = rowOf(next, read(page, next, inside));
-      return heads > 0 && heads !== table[0].cols;
+      return isNext(table, rowOf(next, read(page, next, inside)));
     },
   };
 }
