@@ -19,6 +19,7 @@ import {
   gif,
   jpeg,
   le32,
+  minimalDocx,
   png,
   riffChunk,
   segment,
@@ -137,18 +138,115 @@ describe('detectDocumentFormat：按内容认文档', () => {
     expect(detectDocumentFormat(storedZip({ '[Content_Types].xml': '', 'word/document.xml': '' }))).toBe('DOCX');
   });
 
+  // 有的 Word 网页版与文档库存出来的，主文档带个序号
+  it.each(['word/document2.xml', 'word/document12.xml'])('主文档叫 %s 的也是 DOCX', name => {
+    expect(detectDocumentFormat(storedZip({ '[Content_Types].xml': '', [name]: '' }))).toBe('DOCX');
+  });
+
   it('复合文档魔数（旧版 doc、xls、ppt）是 OLE', () => {
     expect(detectDocumentFormat(bytes([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], [0, 0, 0, 0]))).toBe('OLE');
   });
 
   it.each([
     ['没有 word/document.xml 的 ZIP（如 xlsx）', storedZip({ '[Content_Types].xml': '', 'xl/workbook.xml': '' })],
+    ['条目名只有开头是 word/document.xml 的 ZIP', storedZip({ 'word/document.xml.bak': '' })],
+    ['条目名只有结尾是 word/document.xml 的 ZIP', storedZip({ '备份/word/document.xml': '' })],
+    ['只有 word/documentA.xml 的 ZIP', storedZip({ 'word/documentA.xml': '' })],
     ['不是 ZIP、正文里写着 word/document.xml 的文本', bytes('see word/document.xml\n')],
     ['PDF 魔数不全', bytes('%PD')],
     ['空文件', new Uint8Array(0)],
     ['PNG', HEADS[0][4]],
   ])('%s：不是文档', (_label, data) => {
     expect(detectDocumentFormat(data)).toBeNull();
+  });
+});
+
+/** ZIP64 的目录结束记录与定位记录，另把末尾 22 字节的目录结束记录里的条目数、大小与偏移写成「见 ZIP64」的全 1 */
+function zip64(zip: Buffer): Buffer {
+  const body = zip.subarray(0, -22);
+  const end = Buffer.from(zip.subarray(-22));
+  const record = Buffer.alloc(56);
+  record.writeUInt32LE(0x06064b50, 0);
+  record.writeBigUInt64LE(44n, 4);
+  record.writeBigUInt64LE(BigInt(end.readUInt16LE(8)), 24);
+  record.writeBigUInt64LE(BigInt(end.readUInt16LE(10)), 32);
+  record.writeBigUInt64LE(BigInt(end.readUInt32LE(12)), 40);
+  record.writeBigUInt64LE(BigInt(end.readUInt32LE(16)), 48);
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(0x07064b50, 0);
+  locator.writeBigUInt64LE(BigInt(body.length), 8);
+  locator.writeUInt32LE(1, 16);
+  end.fill(0xff, 8, 20);
+  return Buffer.concat([body, record, locator, end]);
+}
+
+/** 整个压缩包的注释：长度记在最后两字节，注释接在后面 */
+function commented(zip: Buffer, comment: string): Buffer {
+  const out = Buffer.concat([zip, Buffer.from(comment)]);
+  out.writeUInt16LE(Buffer.byteLength(comment), zip.length - 2);
+  return out;
+}
+
+/** 目录的位置：记在末尾 22 字节的目录结束记录里 */
+const directoryOf = (zip: Buffer) => zip.readUInt32LE(zip.length - 6);
+
+/** 目录里第一条带 6 字节扩展字段与 2 字节注释 */
+function annotatedFirst(zip: Buffer): Buffer {
+  const at = directoryOf(zip);
+  const nameEnd = at + 46 + zip.readUInt16LE(at + 28);
+  const out = Buffer.concat([zip.subarray(0, nameEnd), Buffer.alloc(8), zip.subarray(nameEnd)]);
+  out.writeUInt16LE(6, at + 30);
+  out.writeUInt16LE(2, at + 32);
+  out.writeUInt32LE(zip.readUInt32LE(zip.length - 10) + 8, out.length - 10);
+  return out;
+}
+
+/** 改写 zip 里 at 处的 4 字节，不动原来的 */
+function patched(zip: Buffer, at: number, value: number): Buffer {
+  const out = Buffer.from(zip);
+  out.writeUInt32LE(value, at);
+  return out;
+}
+
+describe('ZIP 按末尾的中央目录找条目', () => {
+  const docx = minimalDocx(['正文']);
+
+  it('不压缩的压缩包里装着一份 DOCX：不是 DOCX', () => {
+    expect(detectDocumentFormat(storedZip({ '说明.txt': '文字', '报告.docx': docx, 'z.txt': '' }))).toBeNull();
+    expect(detectDocumentFormat(commented(storedZip({ '报告.docx': docx }), 'word/document.xml'))).toBeNull();
+  });
+
+  it('正文在五千个条目之后的 DOCX 认得出', () => {
+    const others = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`word/media/${i}.png`, '']));
+    expect(detectDocumentFormat(storedZip({ ...others, 'word/document.xml': '' }))).toBe('DOCX');
+  });
+
+  it.each([
+    ['带注释，注释是最长的 65535 字节', commented(docx, 'x'.repeat(65535))],
+    ['目录写成 ZIP64', zip64(docx)],
+    ['目录写成 ZIP64 又带注释', commented(zip64(docx), '注释')],
+    ['目录里前面的条目带扩展字段与注释', annotatedFirst(docx)],
+    ['里面又嵌着一份不压缩的 DOCX', storedZip({ 'word/document.xml': '', 'word/embeddings/内嵌.docx': docx })],
+  ])('%s的 DOCX 认得出', (_label, zip) => {
+    expect(detectDocumentFormat(zip)).toBe('DOCX');
+  });
+
+  // 没有目录结束记录的，不拿别处的字节当目录的位置：第二份在那些字节上恰好写着目录的位置
+  it.each([
+    ['末尾缺了目录结束记录', docx.subarray(0, -22)],
+    ['末尾缺了目录结束记录、开头的字节恰好像目录的位置', patched(docx, 15, directoryOf(docx)).subarray(0, -22)],
+    ['只剩开头四字节', docx.subarray(0, 4)],
+    ['开头不是本地文件头', patched(docx, 0, 0)],
+    ['目录的位置写到文件之外', patched(docx, docx.length - 6, 0xfffffff0)],
+  ])('%s：不是 DOCX', (_label, zip) => {
+    expect(detectDocumentFormat(zip)).toBeNull();
+  });
+
+  it('目录的位置上不是目录的条目：不拿那里的字节当条目，不是 DOCX', () => {
+    const lookalike = Buffer.concat([Buffer.alloc(46), Buffer.from('word/document.xml')]);
+    lookalike.writeUInt16LE('word/document.xml'.length, 28);
+    const zip = storedZip({ 'a.bin': lookalike });
+    expect(detectDocumentFormat(patched(zip, zip.length - 6, zip.indexOf(lookalike)))).toBeNull();
   });
 });
 

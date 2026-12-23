@@ -398,7 +398,7 @@ async function run(caps: Caps): Promise<void> {
         },
       };
     }
-    return { extraction: { unreadable: '不是 UTF-8 文本，也不是 PDF 或 DOCX' } };
+    return { extraction: { unreadable: '不是 UTF-8 文本，也不是 PDF 或完整的 DOCX' } };
   }
 
   /** 按判过的格式提取：只看字节就有结论的直接用，PDF 与 DOCX 解析；signal 交给解析，中止时抛中止原因 */

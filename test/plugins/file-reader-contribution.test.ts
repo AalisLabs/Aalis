@@ -1088,7 +1088,7 @@ describe('plugin-file-reader: 受众里有别人的会话不内联', () => {
       );
       // 「中文」的 GBK 编码
       const gbk = await fx.upload(GROUP, 'gbk.txt', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]));
-      expect(gbk.desc).toBe(`[文件: gbk.txt — 读不出内容：不是 UTF-8 文本，也不是 PDF 或 DOCX | ref:${gbk.ref}]`);
+      expect(gbk.desc).toBe(`[文件: gbk.txt — 读不出内容：不是 UTF-8 文本，也不是 PDF 或完整的 DOCX | ref:${gbk.ref}]`);
       expect(JSON.parse(String(await fx.store.readFile(`${ref}.json`, 'utf-8'))).format).toBe('OLE');
       const read = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: GROUP }));
       expect(toolFailed(read.content)).toBe(true);

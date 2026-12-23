@@ -438,12 +438,42 @@ describe('read_uploaded_file 在子进程里解析 DOCX', () => {
     expect(children.running).toBe(0);
   });
 
-  it('DOCX 坏了（ZIP 没有中央目录）：子进程交回原因，写读不出「DOCX 解析失败」并记告警', async () => {
-    const read = await uploaded(minimalDocx(['zz-正文']).subarray(0, -22), { name: 'zz.docx' });
+  it('DOCX 坏了（目录还在，一个条目的本地文件头毁了）：子进程交回原因，写读不出「DOCX 解析失败」并记告警', async () => {
+    const docx = minimalDocx(['zz-正文']);
+    docx.fill(0, docx.indexOf('PK\x03\x04', 4), docx.indexOf('PK\x03\x04', 4) + 4);
+    const read = await uploaded(docx, { name: 'zz.docx' });
 
     await expect(read()).rejects.toThrow('读不出 zz.docx 的内容：DOCX 解析失败：');
     expect(warns.join('\n')).toContain('DOCX 解析失败');
     expect(children.ended.map(({ code }) => code)).toEqual([0]);
+  });
+
+  it.each([
+    ['截断了、末尾没有目录的 DOCX', 'zz.docx', () => minimalDocx(['zz-正文']).subarray(0, -22)],
+    ['不压缩、装着一份 DOCX 的压缩包', 'zz.zip', () => storedZip({ '报告.docx': minimalDocx(['zz-正文']) })],
+  ])('%s：写读不出，不起子进程', async (_label, name, data) => {
+    const before = children.started;
+    const read = await uploaded(data(), { name });
+
+    await expect(read()).rejects.toThrow(`读不出 ${name} 的内容：不是 UTF-8 文本，也不是 PDF 或完整的 DOCX`);
+    expect(children.started).toBe(before);
+  });
+
+  // 有的网页版 Word 与文档库这样存，主文档由包的关系文件指到
+  it('主文档叫 word/document2.xml 的：正文与内嵌图片都取得出', async () => {
+    const renamed = minimalDocx(['zz-正文'], { 'image1.png': jpeg() }, entries =>
+      storedZip({
+        ...Object.fromEntries(
+          Object.entries(entries).map(([name, content]) => [name.replace('document.xml', 'document2.xml'), content]),
+        ),
+        '_rels/.rels':
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" ' +
+          'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document2.xml"/></Relationships>',
+      }),
+    );
+    const text = await (await uploaded(renamed, { name: 'zz.docx', describeImage: async () => 'zz-图' }))();
+    expect(text).toContain('zz-正文');
+    expect(text).toContain('zz-图');
   });
 
   // 脚注引用指向不在的脚注：取正文时不读脚注，转 HTML 取图片时读它才出错

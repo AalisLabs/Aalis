@@ -30,6 +30,7 @@ import {
   parseAttachmentRefs,
 } from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
+import { minimalDocx, storedZip } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
@@ -316,6 +317,14 @@ describe('写入（write）', () => {
       expect(Buffer.byteLength(`${file}.json`)).toBeLessThanOrEqual(255);
       expect(file).toBe(`${'文'.repeat(61)}𠮷${'件'.repeat(kept)}.${hash(bytes)}.${ext}`);
     }
+  });
+
+  it('不压缩的压缩包里装着一份 DOCX：照原名存成 zip，格式不写 DOCX', async () => {
+    const { attachments, files } = await boot();
+    const bytes = storedZip({ '说明.txt': '文字', '报告.docx': minimalDocx(['正文']) });
+    const uri = await attachments.write(GROUP, { kind: 'file', bytes, name: '资料.zip' }, { from: 'onebot' });
+    expect(uri).toBe(`${dirOf(GROUP)}/资料.${hash(bytes)}.zip`);
+    expect(metaOf(files, uri)).not.toHaveProperty('format');
   });
 
   it('原文件名带右方括号的换掉：存储地址写进正文的附件引用后能原样认回来', async () => {

@@ -168,17 +168,21 @@ export type DocumentFormat = 'PDF' | 'DOCX' | 'OLE';
 
 /** 复合文档（OLE2）的魔数 */
 const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-/** ZIP 本地文件头的签名 PK\x03\x04 */
+/** ZIP 各结构的签名：本地文件头 PK\x03\x04、中央目录的一条 PK\x01\x02、目录结束记录 PK\x05\x06 */
 const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
+const ZIP_DIRECTORY_ENTRY = [0x50, 0x4b, 0x01, 0x02];
+const ZIP_DIRECTORY_END = [0x50, 0x4b, 0x05, 0x06];
+/** DOCX 的主文档：名字由包里的关系文件定，通常不带序号，网页版 Word 与文档库存出来的有带的（document2.xml） */
+const WORD_MAIN = /^word\/document\d*\.xml$/;
 
 /**
- * 按内容认定文档格式；不是这几种时返回 null。PDF 认 `%PDF-`，OLE 认复合文档魔数；DOCX 是 ZIP，要整份字节：本地文件头里
- * 有 `word/document.xml` 条目才算（xlsx、pptx 与普通压缩包都是 ZIP）。
+ * 按内容认定文档格式；不是这几种时返回 null。PDF 认 `%PDF-`，OLE 认复合文档魔数；DOCX 是 ZIP，要整份字节：末尾的中央
+ * 目录里有主文档才算（xlsx、pptx 与普通压缩包都是 ZIP，压缩包里装着的 DOCX 不算）；截断了、没有目录的认不出。
  */
 export function detectDocumentFormat(bytes: Uint8Array): DocumentFormat | null {
   if (hasAscii(bytes, 0, '%PDF-')) return 'PDF';
   if (hasBytes(bytes, 0, OLE_MAGIC)) return 'OLE';
-  if (hasBytes(bytes, 0, ZIP_LOCAL_HEADER) && zipHasEntry(bytes, 'word/document.xml')) return 'DOCX';
+  if (hasBytes(bytes, 0, ZIP_LOCAL_HEADER) && zipHasEntry(bytes, WORD_MAIN)) return 'DOCX';
   return null;
 }
 
@@ -375,13 +379,22 @@ function webpHasAnimation(h: Uint8Array): boolean {
 }
 
 /**
- * ZIP 里有没有这个条目：逐个找本地文件头，比对偏移 30 处的文件名；条目大小可能记在数据之后（数据描述符），
- * 所以不按大小跳
+ * ZIP 里有没有这个名字的条目，只看末尾的中央目录：不压缩的条目原样装在前面，里面的文件自己是 ZIP 时也有本地文件头，在整份字节里找
+ * 会认成这一层的。目录结束记录 22 字节，偏移 16 处是目录的位置，之后至多有 65535 字节的注释，从末尾往前找。目录的位置写成全 1 的
+ * 是 ZIP64：结束记录之前紧挨着 20 字节的定位记录，偏移 8 处指到 ZIP64 的结束记录，那里偏移 48 处是目录的位置；两处都是 8 字节，
+ * 整份字节装在内存里，只取低 4 字节。目录里一条 46 字节，后面依次是文件名、扩展字段与注释
  */
-function zipHasEntry(h: Uint8Array, name: string): boolean {
-  for (let i = 0; i + 30 <= h.length; i++) {
-    if (hasBytes(h, i, ZIP_LOCAL_HEADER) && (h[i + 26] | (h[i + 27] << 8)) === name.length && hasAscii(h, i + 30, name))
-      return true;
+function zipHasEntry(h: Uint8Array, name: RegExp): boolean {
+  let end = h.length - 22;
+  const first = Math.max(0, end - 0xffff);
+  while (end >= first && !hasBytes(h, end, ZIP_DIRECTORY_END)) end--;
+  if (end < first) return false;
+  let at = readUint32LE(h, end + 16);
+  if (at === 0xffffffff) at = readUint32LE(h, readUint32LE(h, end - 12) + 48);
+  while (hasBytes(h, at, ZIP_DIRECTORY_ENTRY)) {
+    const nameLength = readUint16LE(h, at + 28);
+    if (name.test(ascii(h, at + 46, nameLength))) return true;
+    at += 46 + nameLength + readUint16LE(h, at + 30) + readUint16LE(h, at + 32);
   }
   return false;
 }
