@@ -129,7 +129,7 @@ function killTree(child: ChildProcess): void {
       }
     };
     try {
-      const killer = nodeSpawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+      const killer = nodeSpawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
       killer.on('error', fallback); // spawn 失败（ENOENT 等）是异步 'error'，无监听器会崩宿主
       killer.unref();
     } catch {
@@ -240,6 +240,8 @@ export class LocalProcessService implements ProcessService {
       // POSIX 一律 detached：让子进程自成进程组组长，超时/停机才能对整组发信号（见 killGroup）。
       // opts.detached 的 fire-and-forget 语义仍由调用方的 stdio:'ignore' + unref() 兑现。
       detached: isWindows ? opts.detached === true : true,
+      // Windows 上宿主没有控制台时，每起一条命令系统会弹一个控制台窗口。显式 detached 的本来就没有，它开的可能是要给人看的窗口（浏览器）
+      windowsHide: opts.detached !== true,
     });
     // 中止管这个子进程的整个进程组：登记了的撤登记时才摘监听（POSIX 等组空，Windows 在退出时），直接子进程先退出、`cmd &` 留下的
     // 后台进程还在时，中止照样整组停（组号要等组空才会被复用，这之前负 pid 只指向这个组；组空到撤登记至多隔一次 sweep，与停机收组
