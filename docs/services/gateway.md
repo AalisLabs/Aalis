@@ -104,9 +104,10 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
   - `packages/plugin-trigger-policy/src/idle-scheduler.ts`：idle 触发，`gateway.use.ingressMessage(msg)`（gateway 是 trigger-policy 的必需依赖，缺席的瞬间放弃这次注入）。
   - `packages/plugin-commands/src/index.ts`：指令结果与意图确认的提示经 `gateway.use.dispatchOutbound` 回到会话。
 - **注册到相位 hook（不经服务接口；hook 键后期绑定，注册与 gateway 的加载先后无关）** —— 各中间件占据一个语义相位：
-  - `plugin-commands` → `INBOUND_PHASE.COMMAND`（`packages/plugin-commands/src/index.ts`）
+  - `plugin-authority`（吞掉被封禁的人的话）、`plugin-chat-approval`（回审批的消息）与 `plugin-commands` → `INBOUND_PHASE.COMMAND`
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
   - `plugin-flow-control` → `INBOUND_PHASE.FLOW`
+  - `plugin-session-server`（叫到她的别的话把在等的审批卡按拒绝结算，不截下）→ `INBOUND_PHASE.COMMAND` 与 `INBOUND_PHASE.FLOW`
 
 **平台适配器不调网关的接口、也不注册相位**：它与网关之间只经事件总线，往上发 `inbound:message`、监听 `outbound:message`（会话向会话管理取，见 §5）。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器与网关只经事件总线交互，gateway 接管编排」是有意的解耦：适配器不调 gateway 的接口，加载顺序也无所谓（事件是后期绑定的）。但交出的入站只有 gateway 收，它不在时消息没人收：QQ 适配器把 `gateway` 写进 `uses` 声明成必需、不调用，网关不在的那段时间跟着停下。
 

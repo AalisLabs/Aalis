@@ -490,6 +490,11 @@ export function saidToSelf({
   return AT_SELF_PATTERN.test(content) || (replyTo?.userId !== undefined && replyTo.userId === selfId);
 }
 
+/** 去掉正文里对她的各个 @（{@link AT_SELF_PATTERN}），在哪个位置都去，各换成一个空格：认审批的应答词时它们不算正文 */
+export function withoutAtSelf(text: string): string {
+  return text.replace(new RegExp(AT_SELF_PATTERN.source, 'g'), ' ');
+}
+
 /**
  * 一段文字 @ 了哪些账号：`<at id="…">` 与 `<at self id="…">` 标记里的账号，按出现先后去重，引号单双都认（适配器写下的是双引号，
  * 她的回复里两种都有）；@全体不是账号，
@@ -507,6 +512,13 @@ export function extractMentions(text: string): string[] {
  */
 export function readableMentions(text: string): string {
   return text.replace(/<at(?:\s+self)?(?:\s+id="[^"]+")?>([\s\S]*?)<\/at>/g, '@$1');
+}
+
+/**
+ * 别人说的一段话引在给模型看的一行里：带上「」，换行与连着的空白并成一个空格，里面的「」换成『』。引号外面的字总是写这一行的一方的
+ */
+export function quoted(text: string): string {
+  return `「${text.replace(/\s+/g, ' ').trim().replaceAll('「', '『').replaceAll('」', '』')}」`;
 }
 
 /**

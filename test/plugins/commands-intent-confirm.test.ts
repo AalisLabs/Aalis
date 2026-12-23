@@ -327,7 +327,7 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
       '权限不足：「command:probe」需等级 1（当前 0）',
       (s: Setup) => s.config.set('authorityOverrides', { 'command:probe': { level: 1 } }),
     ],
-  ])('等确认时 owner %s：这一问当即作废，回此刻重判的拒绝语；之后回的 y 是普通消息，不执行', async (_label, reason, act) => {
+  ])('等确认时 owner %s：这一问当即作废，回此刻重判的拒绝语；之后回的 y 是普通消息，不执行', async (label, reason, act) => {
     const s = await setup();
     await s.say({ content: '/probe' });
     await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
@@ -335,7 +335,10 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
     expect(s.to(DM)[1]).toContain(reason);
     await s.say({ content: 'y' });
-    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    await s.say({ content: '<别人的话>', userId: 'other' });
+    // 被封禁的人说的话不往下走
+    const passed = label === '把发出者封禁' ? ['<别人的话>'] : ['y', '<别人的话>'];
+    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(passed));
     expect(s.runs()).toBe(0);
   });
 

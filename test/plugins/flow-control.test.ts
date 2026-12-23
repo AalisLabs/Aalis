@@ -8,6 +8,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import { configSchema, type FlowControlSettings } from '../../packages/plugin-flow-control/src/config.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import {
+  countCall,
   createState,
   rateLimitUsedNow,
   SESSION_TTL_MS,
@@ -25,16 +26,15 @@ const settingsOf = (raw: Record<string, unknown>) =>
   resolveFields(configSchema, raw, { parts: [] }, () => {}).values as FlowControlSettings;
 
 describe('flow-control 按会话的参数', () => {
-  it('四项都可按会话设，只适用于房间；缺省取 schema 默认值，生效范围默认只管多方房间', () => {
-    expect(Object.keys(configSchema).sort()).toEqual(
-      ['audience', 'cooldownSeconds', 'rateLimitMaxReplies', 'rateLimitWindow'].sort(),
-    );
+  it('各项都可按会话设，只适用于房间；缺省取 schema 默认值，生效范围默认只管多方房间', () => {
     for (const field of Object.values(configSchema)) expect(field.session.appliesTo).toEqual(['room']);
     expect(settingsOf({})).toEqual({
       audience: 'multiParty',
       cooldownSeconds: 10,
       rateLimitWindow: 0,
       rateLimitMaxReplies: 10,
+      callLimitWindow: 10,
+      callLimitMaxCalls: 6,
     });
   });
 
@@ -80,6 +80,19 @@ describe('flow-control state', () => {
     const now = Date.now();
     s.replyTimestamps = [now - 90_000, now - 30_000, now - 10_000];
     expect(rateLimitUsedNow(s, cfg)).toBe(2);
+  });
+
+  it('点名各人分开数，只留窗口内的：出了窗口的人不再占着', () => {
+    const s = createState('p');
+    expect(countCall(s, '甲', 1000, 0)).toBe(1);
+    expect(countCall(s, '甲', 2000, 500)).toBe(2);
+    expect(countCall(s, '乙', 2500, 1000)).toBe(1);
+    expect([...s.calls]).toEqual([
+      ['甲', [2000]],
+      ['乙', [2500]],
+    ]);
+    expect(countCall(s, '乙', 4000, 2000)).toBe(2);
+    expect([...s.calls.keys()]).toEqual(['乙']);
   });
 });
 

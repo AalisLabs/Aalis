@@ -304,7 +304,7 @@ interface DiffHunk {
 ```ts
 interface ApprovalSettlement {
   state: 'approved' | 'denied' | 'expired' | 'cancelled';
-  source: 'answer' | 'unqualified' | 'absent' | 'subtask' | 'timeout' | 'next-message' | 'settings-changed' | 'turn-ended' | 'shutdown'; // unqualified：这一轮的那个人批不了却批准，按拒绝结算；subtask：子会话里不出卡；next-message：卡在等时这个会话里来了真人发的、要她回的别的消息，按拒绝结算；settings-changed：会话的档位、审批设置或权限变了，发起方撤卡
+  source: 'answer' | 'unqualified' | 'absent' | 'subtask' | 'timeout' | 'next-message' | 'settings-changed' | 'turn-ended' | 'shutdown'; // unqualified：这一轮的那个人批不了却批准，按拒绝结算；subtask：子会话里不出卡；next-message：卡在等时这个会话里来了真人发的、叫到她的别的消息，按拒绝结算；settings-changed：会话的档位、审批设置或权限变了，发起方撤卡
   at: number;   // 结算的时刻
   by?: { platform: string; userId?: string; nickname?: string; owner: boolean }; // 应答人（source 为 answer 时有），同 user-message 的说话人：客户端据 owner 判是不是 owner 批的
   forTurn?: true; // 按「这一轮都批」批准的：点的那一张，与之后因它免卡的（来源都是 answer，应答人是点的人）

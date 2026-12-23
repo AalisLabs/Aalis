@@ -1,12 +1,12 @@
 # @aalis/plugin-flow-control
 
-> 平台无关的节流硬闸 —— 禁言 / 回复后冷却 / 限速
+> 平台无关的节流硬闸 —— 禁言 / 回复后冷却 / 限速 / 同一个人叫得太勤
 
 ## 定位
 
 只回答「现在能不能说」：会话处于禁言期、回复后冷却期或限速窗口已满时，把消息挡下。「要不要开口」（@、名字、计数与评分、闲置主动开口）由生效的触发插件（见 [trigger 服务](../services/trigger.md)，如 [plugin-trigger-policy](./plugin-trigger-policy.md)）决定，本插件不参与。
 
-逻辑实现为 `inbound:flow` 相位的 handler 与 `flow-control` 服务，不依赖具体平台。「生效范围」`audience`（api-gateway 的 `REPLY_AUDIENCE_FIELD`：不生效、多方房间、一对一房间、全部房间，默认多方房间）决定哪些房间受冷却与限速约束：入站过闸与回复计数都只对生效范围内的房间，闲置选会话读的是这份计数，因此同样只对它们生效；禁言不看生效范围。生效范围只按聊天窗口的多方标记判，onebot 的群与频道都是多方房间，默认就受管；WebUI、终端与子会话没有聊天窗口，不是房间（子会话的输出交回父会话、不直接发到房间，所以也不按根会话的房间算），不在任何生效范围里。房间类别为 `owner-only` 的会话（owner 自己的会话）入站不经本相位：plugin-gateway 跳过它（[结构性放行](./plugin-gateway.md#结构性放行)）。生效范围与三个参数都可按会话覆盖（见「配置」）。
+逻辑实现为 `inbound:flow` 相位的 handler 与 `flow-control` 服务，不依赖具体平台。「生效范围」`audience`（api-gateway 的 `REPLY_AUDIENCE_FIELD`：不生效、多方房间、一对一房间、全部房间，默认多方房间）决定哪些房间受冷却与限速约束：入站过闸与回复计数都只对生效范围内的房间，闲置选会话读的是这份计数，因此同样只对它们生效；禁言不看生效范围。生效范围只按聊天窗口的多方标记判，onebot 的群与频道都是多方房间，默认就受管；WebUI、终端与子会话没有聊天窗口，不是房间（子会话的输出交回父会话、不直接发到房间，所以也不按根会话的房间算），不在任何生效范围里。房间类别为 `owner-only` 的会话（owner 自己的会话）入站不经本相位：plugin-gateway 跳过它（[结构性放行](./plugin-gateway.md#结构性放行)）。生效范围与各项参数都可按会话覆盖（见「配置」）。
 
 ## 插件声明
 
@@ -25,6 +25,7 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     sessionFields: optional(sessionFields),
     agent: optional(agent),
+    authority: optional(authority), // 认 owner：他叫多少次都不算太勤
     document: optional(ownHostConfig),
     webui: optional(webuiServer),   // 禁言表读不懂时的「需要处理」
   },
@@ -38,7 +39,7 @@ export default definePlugin({
 
 | 服务名 | 接口 | 方法 |
 |---|---|---|
-| `flow-control` | `FlowControlService`（来自 `@aalis/api-flow-control`） | `isMuted` / `isCoolingDown` / `isRateLimited` / `setMuted` |
+| `flow-control` | `FlowControlService`（来自 `@aalis/api-flow-control`） | `isMuted` / `isCoolingDown` / `isRateLimited` / `setMuted` / `noteCall` |
 
 ## 接入相位
 
@@ -68,10 +69,19 @@ inbound:flow   （由 plugin-gateway 在 inbound:trigger 之后、inbound:dispat
 ## 禁言
 
 - `setMuted(sessionId, sec, platform)`：`sec > 0` 禁言到 `now + sec`，同时经 agent 的 `abort(sessionId, { queued: true })` 停下这个会话在跑的一轮（不外发、不落库回复），排着的不再开轮（在那一轮收尾时归档）；`sec <= 0` 解除，不停什么。会话尚无状态时须给出 `platform` 才会建立状态。agent 不在时禁言只挡之后的消息。
-- 调用方：触发插件命中禁言关键词时；OneBot 适配器收到 bot 自身被禁言/解禁的 notice，或重连后按 `shut_up_timestamp` 恢复时。关键词禁言不看说话人的等级：群里任何人（0 级也算）说出禁言关键词，都会停下这个会话在跑的一轮（不论是谁开的，执行中的工具收到中止信号）并放掉排着的输入（记进历史，不再回）。
+- 调用方：触发插件命中禁言关键词时；OneBot 适配器收到 bot 自身被禁言/解禁的 notice，或重连后按 `shut_up_timestamp` 恢复时。关键词禁言不看说话人的等级：群里任何没被封禁的人（0 级也算）说出禁言关键词，都会停下这个会话在跑的一轮（不论是谁开的，执行中的工具收到中止信号）并放掉排着的输入（记进历史，不再回）。
 - 禁言状态落盘到 `data:/flow-control-mutes.json`，重启后恢复未过期的禁言。冷却与限速是秒级短期状态，不落盘。
 - 这个文件读不出（不存在以外的读取错误）、解析失败或顶层不是对象时，本次运行不再写入它：里面的禁言没有生效，新设与解除的禁言只在内存里，原文件保持原样。本插件记一条告警，并发一条「需要处理」（id `mutes-load`，级别 `error`），写明文件、后果、修法与原因：修好它，或不要里面的禁言就把它移走，再重载本插件。提示随重载撤回，重读仍读不懂的再发；WebUI 不在时只记日志，WebUI 晚上线或重载后提示照样在。
 - storage 是必需依赖：没装 storage 时本插件不激活；唯一的 storage 提供者停用或重载期间本插件随之停下，禁言、冷却、限速都不生效，重新上线后从文件读回禁言，冷却与限速计数清零。
+
+## 同一个人叫得太勤
+
+触发插件认出一条点名她的话（@、叫名字、戳一戳）时调 `noteCall(message, multiParty)` 记一次。同一个人在同一个会话里，`callLimitWindow` 分钟内点名她超过 `callLimitMaxCalls` 次的，之后的点名交回 `true`：触发插件把那一条按没点名她的判，照计数、评分或模型决定回不回，放行时触发类型写 `interval`，与别的消息一样受冷却与限速。窗口是滑动的，一直叫的一直算太勤，停下来等次数掉回上限以内就恢复。
+
+- 只管生效范围内的房间。owner 不计（`authority` 缺席时认不出，一样计）。没有账号的消息不计。
+- 只看点名，不看在场别的人：别人 @ 她照旧马上回。被压下的话照样记进聊天记录。
+- 指令接着走的那条（预设 `immediate`）不算点名，不计。
+- 任一项设成 0 就不限。计数只在内存里，重启后从零计。
 
 ## 配置
 
@@ -81,8 +91,10 @@ inbound:flow   （由 plugin-gateway 在 inbound:trigger 之后、inbound:dispat
 | `cooldownSeconds` | number | `10` | 回复后冷却（秒） |
 | `rateLimitWindow` | number | `0` | 限速窗口（秒，0=关闭） |
 | `rateLimitMaxReplies` | number | `10` | 窗口内最大回复数 |
+| `callLimitWindow` | number | `10` | 同一个人叫她的计数窗口（分钟，0=不限） |
+| `callLimitMaxCalls` | number | `6` | 窗口内最多叫几次，再叫按普通消息算（0=不限） |
 
-四项都是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），只适用于房间，只有 owner 能改：全局层是这里的插件配置，另可按平台档、平台类型档、群（场所）与单个会话设，例如在 onebot 的 `private` 平台类型档上把生效范围设成一对一房间、冷却设成 10 秒。每条消息按会话现读，改了不重载插件，下一条消息起生效。会话设置不在场时只取插件配置里的值。
+六项都是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），只适用于房间，只有 owner 能改：全局层是这里的插件配置，另可按平台档、平台类型档、群（场所）与单个会话设，例如在 onebot 的 `private` 平台类型档上把生效范围设成一对一房间、冷却设成 10 秒。每条消息按会话现读，改了不重载插件，下一条消息起生效。会话设置不在场时只取插件配置里的值。
 
 ## 状态清理
 

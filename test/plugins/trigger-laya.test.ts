@@ -259,6 +259,8 @@ async function setup(opts: SetupOptions = {}) {
   const flow = {
     muted: new Set<string>(),
     setMuted: [] as Array<[sessionId: string, seconds: number, platform?: string]>,
+    /** 叫得太勤的账号 */
+    overcalling: new Set<string>(),
   };
   host.provide.use(flowControl, {
     isMuted: sid => flow.muted.has(sid),
@@ -268,6 +270,7 @@ async function setup(opts: SetupOptions = {}) {
       flow.muted.add(sid);
       flow.setMuted.push([sid, seconds, platform]);
     },
+    noteCall: ({ userId }) => flow.overcalling.has(userId as string),
   });
   // doctor 替身：收下登记的检查项
   const checks: CheckSpec[] = [];
@@ -604,6 +607,16 @@ describe('plugin-trigger-laya：判定各步骤', () => {
     expect(spoke.reached).toBe(true);
     expect(spoke.message.triggerType).toBe('immediate');
     expect(spoke.message.people).toBeUndefined();
+  });
+
+  it('叫得太勤的人 @ 她：照常问模型，判回时记 interval；模型不可用时不按点名放行', async () => {
+    sidecar.reply = () => score(1);
+    const { send, flow } = await setup();
+    flow.overcalling.add('30001');
+    const spoke = await send(groupMsg(`${AT}在吗`));
+    expect([spoke.reached, spoke.message.triggerType]).toEqual([true, 'interval']);
+    sidecar.reply = () => ({ status: 503, body: {} });
+    expect((await send(groupMsg(`${AT}还在吗`))).reached).toBe(false);
   });
 
   it('没点名、模型判回：记 interval，这一轮的人是发言者；判不回：归档后吞掉', async () => {

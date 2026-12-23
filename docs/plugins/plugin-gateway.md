@@ -42,9 +42,9 @@ export default definePlugin({
 
 | 相位（钩子键） | 数据 | 占据者 | 默认动作 |
 |---|---|---|---|
-| `inbound:command` | `InboundPhaseData` | plugin-commands；plugin-chat-approval（回审批的消息） | （无）|
+| `inbound:command` | `InboundPhaseData` | plugin-authority（吞掉被封禁的人的话）；plugin-chat-approval（回审批的消息）；plugin-commands；plugin-session-server（叫到她的别的话把在等的审批卡按拒绝结算） | （无）|
 | `inbound:trigger` | `InboundPhaseData` | 生效的触发插件（如 plugin-trigger-policy） | （无）|
-| `inbound:flow` | `InboundPhaseData` | plugin-flow-control | （无）|
+| `inbound:flow` | `InboundPhaseData` | plugin-flow-control；plugin-session-server（同上，群里没 @ 她的） | （无）|
 | `inbound:dispatch` | `InboundPhaseData` | — | `agent.handleMessage(message)`；agent 缺失时回复「没有 agent 服务」的提示；会话删除之前的一代放掉 |
 
 `inbound:command` 排在最前：指令意图确认的回复（发出者本人对确认提示的下一条消息）在这里命中后被吞掉，不进入后续相位，也就不会被当成输入插进 agent 在跑的一轮。

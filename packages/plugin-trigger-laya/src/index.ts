@@ -496,7 +496,7 @@ function run(caps: Caps): void {
     if (message.triggerType === 'immediate') return next();
 
     const names = botNames(cfg.triggerNames, message);
-    const addressed = isAddressed(message, names, cfg);
+    const addressed = isAddressed(message, names, cfg) && !flow?.noteCall(message, chat.multiParty);
 
     const started = Date.now();
     let verdict: Verdict;

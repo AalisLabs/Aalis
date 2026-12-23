@@ -1,4 +1,5 @@
 import { agent } from '@aalis/api-agent';
+import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { type FlowControlService, flowControl } from '@aalis/api-flow-control';
 import { audienceIncludes, INBOUND_PHASE } from '@aalis/api-gateway';
@@ -13,7 +14,7 @@ import { TextError, textOf } from '@aalis/schema-i18n';
 import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { configSchema } from './config.js';
-import { createState, type MutableFlowSessionState, rateLimitUsedNow, sweepStaleStates } from './state.js';
+import { countCall, createState, type MutableFlowSessionState, rateLimitUsedNow, sweepStaleStates } from './state.js';
 import { t } from './texts.js';
 
 // ----- 入口 -----
@@ -40,6 +41,8 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 禁言时停下这个会话在跑的一轮、放掉排着的；缺席时禁言只挡之后的消息 */
   agent: optional(agent),
+  /** 认 owner：他叫多少次都不算太勤；缺席时一样计 */
+  authority: optional(authority),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   /** 禁言表读不懂时的「需要处理」 */
@@ -219,6 +222,23 @@ async function run(caps: Caps): Promise<void> {
       // 禁言真的停下在跑的一轮（不外发、不落库回复），排着的不再开轮（在那一轮落定之后归档）
       if (caps.agent.present) caps.agent.use.abort(sessionId, { queued: true, reason: '禁言' });
     },
+    noteCall({ sessionId, platform = '', userId }, multiParty) {
+      const { callLimitWindow, callLimitMaxCalls } = settingsOf(sessionId, platform);
+      // 窗口设成 0 的每次都只数到这一次，同样不限
+      if (!userId || callLimitMaxCalls <= 0) return false;
+      if (!inAudience(sessionId, { platform, multiParty })) return false;
+      if (caps.authority.present && caps.authority.use.isOwner(platform, userId)) return false;
+      const now = Date.now();
+      const count = countCall(
+        getOrCreate(sessionId, platform, multiParty),
+        userId,
+        now,
+        now - callLimitWindow * 60_000,
+      );
+      if (count <= callLimitMaxCalls) return false;
+      logger.use.debug(`[flow] ${callLimitWindow} 分钟里第 ${count} 次叫她 → 按没点名的判 | session=${sessionId}`);
+      return true;
+    },
   };
 
   provide.use(flowControl, service);
@@ -227,7 +247,8 @@ async function run(caps: Caps): Promise<void> {
   const global = fields.get();
   logger.use.info(
     `[flow] 已启用 (生效范围=${global.audience}, 冷却=${global.cooldownSeconds}s, ` +
-      `限速=${global.rateLimitWindow}s/${global.rateLimitMaxReplies}次)`,
+      `限速=${global.rateLimitWindow}s/${global.rateLimitMaxReplies}次, ` +
+      `同一个人=${global.callLimitWindow}min/${global.callLimitMaxCalls}次)`,
   );
 
   // ===== inbound:flow 相位：节流硬闸 =====

@@ -6,7 +6,7 @@
 // 卡还没结的算在场，上报离开时推给它、还没结的卡对它算没收到，变为在场时补推。聊天窗口那一份（登记审批面时给了 windows 的）
 // 覆盖聊天窗口的会话里的审批，不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。子会话里不出卡，
 // 发起时当场按拒绝结算；发起时没有覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设
-// 频率上限。轮到时没有覆盖它的在场接入的直接拒绝；推出之后不再看在场。等满 30 秒、卡在等时这个会话里来了要她回的别的消息、
+// 频率上限。轮到时没有覆盖它的在场接入的直接拒绝；推出之后不再看在场。等满 30 秒、卡在等时这个会话里来了叫到她的别的话、
 // 发起方撤卡、回合结束或中止、服务停止时结算。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
 // 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外：不要求他能批，算他拒绝，来源 answer），内容哈希一致。
@@ -40,8 +40,9 @@ import type { Events } from '@aalis/api-events';
 import type { ToolDisplay } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import { onePerson, sameIdentity } from '@aalis/schema-message';
+import { onePerson, quoted, readableMentions, sameIdentity } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { failure, type MethodHandlers } from './connection.js';
 import { otherArgs, resolveDisplay } from './display.js';
 import { t } from './texts.js';
@@ -52,6 +53,8 @@ const APPROVAL_WAIT_MS = 30_000;
 const PRESENCE_WINDOW_MS = 10 * 60_000;
 /** 记住最近结算的这么多个 id：后到的应答回 approval-settled，更早的按不认识的 id 处理 */
 const SETTLED_MEMORY = 1000;
+/** 卡在等时来的别的话写进回给模型的原因时留的字数 */
+const SAID_MAX = 200;
 
 interface SurfaceRecord {
   name: string;
@@ -157,8 +160,8 @@ const REASONS: Record<Exclude<ApprovalSource, 'answer' | 'unqualified'>, [reason
   ],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
   'next-message': [
-    '卡还在等的时候，这个会话里来了别的消息，按拒绝算',
-    '先看那条消息说了什么；要做的话可以再申请，不要换别的办法绕过',
+    '卡还在等的时候，这个会话里来了别的话，按拒绝算',
+    '照对方的意思调整，还要做的话可以再申请；不要换别的办法绕过',
   ],
   'settings-changed': ['这个会话的档位、审批设置或权限变了，这张卡已撤掉', '可以按新的设置再申请'],
   'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
@@ -170,16 +173,26 @@ const OUTCOMES: Record<SettledState, string> = { approved: '批准', denied: '�
 
 const UNQUALIFIED = '要的人自己批不了这一张，回的批准按拒绝算';
 
-function denialFor(source: ApprovalSource, note: string | undefined, approver: number | 'owner'): string {
+/**
+ * 卡在等时来的别的话写进回给模型的原因：谁说了什么，排成一行、@ 写成「@名字」、长的截断。那句话还可能在判定、排着，或没让她回，
+ * 模型在这里就看得到它。没有写说话人的（受众只有 owner 的会话）写「对方」，没写文字的（只有附件）写发了别的内容
+ */
+function supersededBy(speaker: string | undefined, content: string): string {
+  const said = truncateChars(readableMentions(content).trim(), SAID_MAX, '…');
+  return `卡还在等的时候，${speaker ?? '对方'}${said ? `说了${quoted(said)}` : '发了别的内容'}，按拒绝算`;
+}
+
+/** detail：应答时附的说明；卡在等时来了别的话的是写明那句话的原因（{@link supersededBy}） */
+function denialFor(source: ApprovalSource, detail: string | undefined, approver: number | 'owner'): string {
   const [reason, again] =
     source === 'answer'
-      ? [`被拒绝了${note ? `，说明：「${note}」` : ''}`, '不要原样再申请，按拒绝的意思调整']
+      ? [`被拒绝了${detail ? `，说明：「${detail}」` : ''}`, '不要原样再申请，按拒绝的意思调整']
       : source === 'unqualified'
         ? [
             UNQUALIFIED,
             `要${approver === 'owner' ? ' owner ' : ` ${approver} 级以上的人`}批准；有能批的人在场时可以再申请`,
           ]
-        : REASONS[source];
+        : [detail ?? REASONS[source][0], REASONS[source][1]];
   return `需要批准的操作没有执行。原因：${reason}。能否再申请：${again}。`;
 }
 
@@ -292,7 +305,14 @@ export function createApprovals(deps: ApprovalDeps) {
     tell('推出', () => attendee.sink.requested(approval));
   }
 
-  function settle(pending: Pending, state: SettledState, source: ApprovalSource, by?: Answered): void {
+  /** detail 见 {@link denialFor}，应答的取它附的说明 */
+  function settle(
+    pending: Pending,
+    state: SettledState,
+    source: ApprovalSource,
+    by?: Answered,
+    detail = by && !('grant' in by) ? by.note : undefined,
+  ): void {
     pending.offAbort?.();
     clearTimeout(pending.timer);
     const { sessionId } = pending.req;
@@ -350,7 +370,7 @@ export function createApprovals(deps: ApprovalDeps) {
             approvalId: pending.id,
             approved: false,
             source,
-            message: denialFor(source, by && !('grant' in by) ? by.note : undefined, pending.req.approver),
+            message: denialFor(source, detail, pending.req.approver),
           },
     );
     if (index === 0 && queue.length > 0) show(queue[0]);
@@ -537,9 +557,14 @@ export function createApprovals(deps: ApprovalDeps) {
   }
 
   /** 结算一批：从队尾往前，队首最后结，免得排在后面的同批审批先被推出来 */
-  function settleAll(match: (pending: Pending) => boolean, state: SettledState, source: ApprovalSource): void {
+  function settleAll(
+    match: (pending: Pending) => boolean,
+    state: SettledState,
+    source: ApprovalSource,
+    detail?: string,
+  ): void {
     for (const queue of [...queues.values()]) {
-      for (const pending of queue.filter(match).reverse()) settle(pending, state, source);
+      for (const pending of queue.filter(match).reverse()) settle(pending, state, source, undefined, detail);
     }
   }
 
@@ -559,9 +584,15 @@ export function createApprovals(deps: ApprovalDeps) {
       grants.delete(turnId);
       settleAll(pending => pending.req.turnId === turnId, 'cancelled', 'turn-ended');
     },
-    /** 这个会话里来了要她回的别的消息：在等的（推出的与排着的）按拒绝结算 */
-    supersede: (sessionId: string) =>
-      settleAll(pending => pending.req.sessionId === sessionId, 'denied', 'next-message'),
+    /** 这个会话里此刻在等的（推出的与排着的） */
+    waiting(sessionId: string) {
+      const cards = new Set([...queues.values()].flat().filter(pending => pending.req.sessionId === sessionId));
+      return {
+        /** 来了叫到她的别的话，speaker 说了 content：里面还没结的按拒绝结算，那句话写进回给模型的原因 */
+        supersede: (speaker: string | undefined, content: string) =>
+          settleAll(pending => cards.has(pending), 'denied', 'next-message', supersededBy(speaker, content)),
+      };
+    },
     /** 服务停止：没结的全部按 cancelled 结算，之后的请求直接拒绝 */
     close() {
       closed = true;

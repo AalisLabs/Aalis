@@ -4,15 +4,19 @@ import { authority as authorityService, DEFAULT_AUTHORITY, withinScope } from '@
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
+import { INBOUND_PHASE } from '@aalis/api-gateway';
+import { hooks as hooksService } from '@aalis/api-hooks';
+import { messageArchive } from '@aalis/api-message-archive';
 import { reach } from '@aalis/api-reach';
 import { layerLabel, SETTINGS_ABSENT, sessionFieldLevel, sessionSettings } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { APPROVAL_PARAM, tools as toolsService } from '@aalis/api-tools';
+import { archiveSwallowed } from '@aalis/api-trigger';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, definePlugin, type HostConfig, hostConfig, lifecycle, logger, optional, provide } from '@aalis/core';
 import { isUnsafeConfigKey, readFieldValue, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { onePerson, sameIdentity } from '@aalis/schema-message';
+import { arrivalTag, onePerson, sameIdentity } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
 import { identityOfKey, isGrantEntry, isGroupName, originKind } from './authority-model.js';
 import { t } from './texts.js';
@@ -40,6 +44,10 @@ const uses = {
   reach: optional(reach),
   sessionSettings: optional(sessionSettings),
   contributions: optional(contributionsService),
+  /** 不理被封禁的人的话；缺席时没有入站可挡 */
+  hooks: optional(hooksService),
+  /** 不理的话照样存下 */
+  messageArchive: optional(messageArchive),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -148,6 +156,15 @@ async function run(caps: Caps): Promise<void> {
     await loaded;
   } while (loaded !== loading);
   caps.provide.use(authorityService, manager);
+
+  // 被封禁的人说的话到此为止：不跑指令、不当成审批的应答（钩子按插件名排，本插件在它们前面），不开轮、不计进触发、碰不到禁言关键词，
+  // 话照样存下。带来源的注入不是谁说的话，照常往下走
+  caps.hooks.use.middleware(INBOUND_PHASE.COMMAND, async ({ message }, next) => {
+    const { source, platform, userId } = message;
+    if (source || !userId || manager.meetsLevel([{ platform, userId }], 0)) return next();
+    logger.use.debug(`[authority] 说话的人被封禁，不理${arrivalTag(message)} | session=${message.sessionId}`);
+    await archiveSwallowed(message, caps.messageArchive, logger.use, '[authority]');
+  });
 
   // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要确认 → 直接做，或要人批 =====
   // 判这一轮的人（守卫上下文的 people）：名单里每个人此刻的等级与组都现查，人人都过才算。声明了 touches 的工具经 approveFor 交来

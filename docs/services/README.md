@@ -24,7 +24,7 @@
 | [message](message.md) | 契约（Message role×kind 模型）——详见[概念层 message-llm-pipeline](../concepts/message-llm-pipeline.md)，本篇为类型速查。 |
 | [message-archive](message-archive.md) | shadow 归档服务；串行归档契约。 |
 | [trigger](trigger.md) | 要不要开口：选出当前生效的触发插件（规则 plugin-trigger-policy 或模型 plugin-trigger-laya，二选一），由它在 inbound:trigger 相位判定。 |
-| [flow-control](flow-control.md) | 会话级节流硬闸：禁言、回复后冷却、限速；要不要开口由生效的触发插件判定。 |
+| [flow-control](flow-control.md) | 会话级节流硬闸：禁言、回复后冷却、限速，同一个人叫得太勤时收掉点名的优先；要不要开口由生效的触发插件判定。 |
 
 ## 智能体核心
 | 服务 | 定位 |

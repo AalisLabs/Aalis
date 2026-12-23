@@ -93,10 +93,12 @@ export default definePlugin({
       const { message, chat } = data;
       // 内部注入（网关不给 chat）与从别的平台插话不经判定；生效范围（这里只管多方房间）之外的直接放行
       if (!chat || fromElsewhere(message, caps.sessionManager) || !chat.multiParty) return next();
-      if (caps.flowControl.present && caps.flowControl.use.isMuted(message.sessionId)) return next(); // 禁言期交给 flow 相位吞
+      const flow = caps.flowControl.present ? caps.flowControl.use : undefined;
+      if (flow?.isMuted(message.sessionId)) return next(); // 禁言期交给 flow 相位吞
       if (message.triggerType === 'immediate') return next(); // 指令接着走的那条：已定为点名她，不再判
       const opts = { triggerOnAt: true, triggerOnPoke: true };
-      const addressed = isAddressed(message, botNames([], message), opts);
+      // 同一个人叫得太勤的，按没点名的判
+      const addressed = isAddressed(message, botNames([], message), opts) && !flow?.noteCall(message, chat.multiParty);
       const speak = await myJudge(message, addressed); // 自带超时，不抛错
       if (!speak) {
         await archiveSwallowed(message, caps.messageArchive, caps.logger.use, '[my-trigger]');
@@ -115,6 +117,7 @@ export default definePlugin({
 - 带 `source` 的内部注入（闲置触发、定时任务、工作流）直接放行，不改 `triggerType`（工作流 agent 节点的 `proactive` 原样保留）。
 - 预设了 `triggerType = 'immediate'` 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设（这个人敲了指令、要她答，见 [api-commands 的「接着走」](../api/api-commands.md#接着走)），平台适配器仍不设。不再判要不要开口：按点名放行，不按正文识别点名，按模型判定的不问模型；禁言期与禁言关键词照查（配了禁言关键词的，查完再放行）。
 - 生效范围判断先于禁言关键词：否则群聊的禁言关键词会作用到私聊等生效范围外的会话。第一方触发插件的生效范围是 api-gateway 导出的「生效范围」字段，可按会话设。
+- 认出点名的那条调 flow-control 的 `noteCall`（[同一个人叫得太勤](../plugins/plugin-flow-control.md#同一个人叫得太勤)），交回 `true` 时按没点名的判。被封禁的人（等级为负）说的话到不了触发插件：权限插件在指令相位就吞掉（见 [plugin-authority](../plugins/plugin-authority.md#被封禁的人)）。
 - 名字表取自在用的人设，按会话取：会话改用别的角色卡时，算点名的是那张卡的名字、昵称，主卡的不算，别的会话不受影响。同时装了多个人设插件时，只有触发插件按服务偏好选出的那一家的名字算点名；给 agent 单设了人设偏好时，触发插件要设同一个。人设读名字出错不影响判定：只剩别名。
 - 放行顺序：api-trigger 不要求触发插件按到达先后放行，也不提供共用的顺序处理。判定要等外部（附件识别、模型服务）时，同一会话先到的消息可能晚于后到的判完；交给 agent 的先后由网关按过了指令相位的先后排（[gateway](./gateway.md)），后到的判完了也等先到的判完，后果见 §6。之后由 agent 的通道层按交进的先后叠加或排队。
 - 读聊天记录当判定上下文时按消息的 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`）：群里不带来源的话过了指令相位就记进了聊天记录，判定时读到的记录里已有这一条与之后到的话。没有 `recordedAt` 的（agent 不在、没记成）照读到的用。

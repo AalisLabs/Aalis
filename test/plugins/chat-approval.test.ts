@@ -47,8 +47,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 聊天审批：IM 的聊天窗口作审批面，群与私聊同一条规则：这个窗口发起的审批直接发在这个窗口里，不看那里有谁、
 // 谁最近说过话，不转到别的窗口；子会话里不出卡。回复「同意」（或「这一轮都同意」）即批：引用审批消息的批那一张；不引用的批这个
-// 窗口里在等的那张，私聊里直接回就算，群里要 @ 她；能不能批按回复的人核，回复不交给 agent。别的话不截下，照常交给这一轮；卡在等时
-// 交给她的别的话由审批服务按拒绝结算。真实的网关、会话管理、权限与会话服务，一个记录
+// 窗口里在等的那张，私聊里直接回就算，群里要 @ 她；能不能批按回复的人核，回复不交给 agent。别的话不截下，照常往下走；卡在等时
+// 叫到她的别的话由会话服务按拒绝结算。真实的网关、会话管理、权限与会话服务，一个记录
 // 出站的假平台适配器（每条出站回一个平台消息 id，可选改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面
 // 代表 WebUI 与终端。房间预置进会话表（来源字段与 OneBot 的声明相同）。工具调用按 agent 工具循环的填法构造：确认探针人人可用、
 // 声明需要确认，执行守卫发只有 owner 能批的审批；能批的人是 1 级以上的那种直接向审批服务发起，这一轮的人是 owner。
@@ -118,8 +118,8 @@ const addressedOnly = definePlugin({
 
 /** 审批服务回给模型的话（见 plugin-session-server 的 approvals.ts） */
 const ABSENT = '没人在场';
-/** 卡在等时交给她的别的话：审批服务按拒绝结算时回给模型的原因 */
-const NEXT_MESSAGE = '卡还在等的时候，这个会话里来了别的消息';
+/** 卡在等时叫到她的别的话：审批服务按拒绝结算时回给模型的原因，后面接那句话（私聊里只有 owner，不写谁说的） */
+const NEXT_MESSAGE = '卡还在等的时候，对方说了「';
 /** 本插件的实例名与它的话（字典原文） */
 const CHAT_APPROVAL = '@aalis/plugin-chat-approval';
 const REQUEST = '需要批准：';
@@ -729,6 +729,7 @@ describe('应答：回复「同意」', () => {
     '同意之前先说明一下',
     '先别批',
     atInside('同意', '吗'),
+    atInside('同', '意'),
   ])('引用审批消息、但不是应答词的「%s」：不批，照常交给这一轮、不回提示；卡按拒绝结算', async text => {
     const s = await setup();
     await s.say('帮我清一下');
@@ -1157,7 +1158,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     });
     expect(s.received.map(m => m.messageId)).toContain(fromWebui.messageId);
     expect(s.outbound, '不回提示').toHaveLength(before);
-    expect(r.outcome?.approved).not.toBe(true);
+    expect(r.outcome).toBeUndefined();
   });
 
   it('owner 在群里引用它回「同意」同样算，批的人是 owner', async () => {
@@ -1200,10 +1201,9 @@ describe('1 级以上的人能批的审批（群里）', () => {
   });
 
   it.each<[string, (s: Setup, id: string) => Promise<IncomingMessage>]>([
-    ['引用的不是审批消息、也没 @ 她', s => s.reply('同意', 'in-1', inGroup(L1))],
     ['引用了审批消息、但不是应答词', (s, id) => s.reply('同意吗？', id, inGroup(L1))],
     ['@ 她说别的', s => s.say(atInside('', ' 等等，我看看'), inGroup(L1))],
-  ])('%s：不截下、不回提示，作为普通消息交给这一轮；她要回这条，卡按拒绝结算', async (_name, send) => {
+  ])('%s：不截下、不回提示，作为普通消息交给这一轮；叫到了她，卡按拒绝结算', async (_name, send) => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
     const r = s.ask();
@@ -1213,6 +1213,194 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(s.received.map(m => m.messageId)).toContain(said.messageId);
     expect(await r.result).toMatchObject({ approved: false, source: 'next-message' });
     await settle();
+    expect(s.outbound, '不回提示').toHaveLength(before);
+  });
+
+  it('@ 她说别的，没让她回的也算：叫得太勤的人说「不要了」，卡按拒绝结算，之后的「同意」不作数', async () => {
+    const s = await setup();
+    const over: string[] = [];
+    // 流控判这个人叫得太勤，触发判定吞掉这一条
+    const overcalled = definePlugin({
+      name: '@test/overcalled',
+      uses: { hooks },
+      apply: ({ hooks }) => {
+        hooks.use.middleware(INBOUND_PHASE.TRIGGER, async ({ message }) => void over.push(message.content));
+      },
+    });
+    await s.app.plugins.register(overcalled);
+    const r = s.ask();
+    await s.posted();
+    const said = await s.say(quotingWithAt('不要了'), inGroup(L0));
+    expect(over).toEqual([said.content]);
+    await s.say(quotingWithAt('同意'), inGroup(L1));
+    expect(await r.result).toMatchObject({ approved: false, source: 'next-message' });
+  });
+
+  it('没 @ 她、引用她的话说「不行」，触发判定没让她回的也算：卡按拒绝结算；引用别人的不算，卡照旧等', async () => {
+    const s = await setup();
+    const ignored = definePlugin({
+      name: '@test/ignored',
+      uses: { hooks },
+      apply: ({ hooks }) => {
+        hooks.use.middleware(INBOUND_PHASE.TRIGGER, async () => {});
+      },
+    });
+    await s.app.plugins.register(ignored);
+    const r = s.ask();
+    const { id } = await s.posted();
+    await s.say('不行', { ...inGroup(L1), replyTo: { messageId: 'zz-别人的', userId: L0.userId } });
+    expect(r.outcome).toBeUndefined();
+    await s.say('不行，别清', { ...inGroup(L1), replyTo: { messageId: id, userId: SELF } });
+    expect(r.outcome).toMatchObject({ approved: false, source: 'next-message' });
+  });
+
+  /** 触发判定的替身：每条放行，触发类型写 type（direct 是叫到了她，interval 是按频率挑中的） */
+  const triggeredAs = (type: IncomingMessage['triggerType']) =>
+    definePlugin({
+      name: '@test/triggered',
+      uses: { hooks },
+      apply: ({ hooks }) => {
+        hooks.use.middleware(INBOUND_PHASE.TRIGGER, async ({ message }, next) => {
+          message.triggerType = type;
+          await next();
+        });
+      },
+    });
+
+  it('没 @ 她的话交给了她，按触发判定分：叫了她名字的把卡按拒绝结算，频率挑中的闲聊不算、卡照旧等', async () => {
+    const s = await setup();
+    await s.app.plugins.register(triggeredAs('interval'));
+    const r = s.ask();
+    await s.posted();
+    const chatter = await s.say('哈哈', inGroup(L0));
+    expect(s.received.map(m => m.messageId)).toContain(chatter.messageId);
+    expect(r.outcome).toBeUndefined();
+    await s.app.plugins.unload('@test/triggered');
+    await s.app.plugins.register(triggeredAs('direct'));
+    await s.say('小助手先别弄', { ...inGroup(L1), nickname: '小李' });
+    expect(await r.result).toMatchObject({
+      approved: false,
+      source: 'next-message',
+      message: expect.stringContaining('卡还在等的时候，小李(30002)说了「小助手先别弄」，按拒绝算。'),
+    });
+  });
+
+  it('触发判定要一会儿的 @ 她的话：一到就把在等的卡按拒绝结算，回给模型的话带着这一句；判定期间新出的卡它不再拒', async () => {
+    const s = await setup();
+    let judged = () => {};
+    const judging = definePlugin({
+      name: '@test/judging',
+      uses: { hooks },
+      apply: ({ hooks }) => {
+        hooks.use.middleware(INBOUND_PHASE.TRIGGER, async (_data, next) => {
+          await new Promise<void>(resolve => (judged = resolve));
+          await next();
+        });
+      },
+    });
+    await s.app.plugins.register(judging);
+    const first = s.ask();
+    await s.posted();
+    const said = await s.say(quotingWithAt('先别清，\n只清缓存'), { ...inGroup(L1), nickname: '小李' });
+    expect(first.outcome).toMatchObject({
+      approved: false,
+      source: 'next-message',
+      message: expect.stringContaining('卡还在等的时候，小李(30002)说了「@10000 先别清， 只清缓存」，按拒绝算。'),
+    });
+    expect(s.received, '还在判定，没交给她').toEqual([]);
+    const second = s.ask(GROUP, { command: 'rm -rf cache' });
+    await s.posted(2);
+    judged();
+    await settle();
+    expect(s.received.map(m => m.messageId)).toEqual([said.messageId]);
+    expect(second.outcome).toBeUndefined();
+  });
+
+  it('叫她名字的话判定要一会儿：判出来时把它到之前就在等的卡按拒绝结算，判定期间新出的卡它不拒', async () => {
+    const s = await setup();
+    let judged = () => {};
+    const judging = definePlugin({
+      name: '@test/judging',
+      uses: { hooks },
+      apply: ({ hooks }) => {
+        hooks.use.middleware(INBOUND_PHASE.TRIGGER, async ({ message }, next) => {
+          await new Promise<void>(resolve => (judged = resolve));
+          message.triggerType = 'immediate';
+          await next();
+        });
+      },
+    });
+    await s.app.plugins.register(judging);
+    const first = s.ask();
+    await s.posted();
+    await s.say('小助手看看这张图', inGroup(L1));
+    const second = s.ask(GROUP, { command: 'rm -rf cache' });
+    judged();
+    await vi.waitFor(() => expect(first.outcome).toMatchObject({ approved: false, source: 'next-message' }));
+    await settle();
+    expect(second.outcome).toBeUndefined();
+  });
+
+  it('私聊里前面排着一条还没处理完的指令：之后说的「不要了」一到就把卡按拒绝结算，不等指令', async () => {
+    const s = await setup();
+    let ran = () => {};
+    // 指令插件的替身：/status 等前面的都处理完再执行
+    const queued = definePlugin({
+      name: '@aalis/plugin-commands',
+      uses: { hooks },
+      apply: ({ hooks }) => {
+        hooks.use.middleware(INBOUND_PHASE.COMMAND, async ({ message, preceding }, next) => {
+          if (message.content !== '/status') return next();
+          await preceding();
+          await new Promise<void>(resolve => (ran = resolve));
+        });
+      },
+    });
+    await s.app.plugins.register(queued);
+    const r = s.call();
+    await s.requested();
+    await s.say('/status');
+    expect(r.content).toBeUndefined();
+    const said = await s.say('不要了');
+    expect(r.content).toContain(`${NEXT_MESSAGE}不要了」，按拒绝算。`);
+    expect(s.received, '指令没处理完，还没交给她').toEqual([]);
+    ran();
+    await settle();
+    expect(s.received.map(m => m.messageId)).toEqual([said.messageId]);
+  });
+
+  it('两张卡排着，接连两句「@她 同意」：第一句批了第一张，第二句到时下一张还没送达，不当成别的话拒掉它', async () => {
+    let delivered = () => {};
+    let cards = 0;
+    const s = await setup({
+      deliver: (id, message) =>
+        message.content.includes(REQUEST) && ++cards === 2
+          ? new Promise(resolve => (delivered = () => resolve({ ok: true, messageIds: [id] })))
+          : { ok: true, messageIds: [id] },
+    });
+    const first = s.ask(GROUP, { command: 'ls a' });
+    const second = s.ask(GROUP, { command: 'ls b' });
+    await s.posted();
+    await s.say(atInside('', ' 同意'), inGroup(L1));
+    expect((await first.result).approved).toBe(true);
+    await s.posted(2);
+    const again = await s.say(atInside('', ' 同意'), inGroup(L0));
+    expect(s.received.map(m => m.messageId)).toContain(again.messageId);
+    expect(second.outcome).toBeUndefined();
+    delivered();
+    await settle();
+    await s.say(atInside('', ' 同意'), inGroup(L1));
+    expect((await second.result).approved).toBe(true);
+  });
+
+  it('引用了别的消息回「同意」、没 @ 她：认不出回的是哪一张，不批也不当成别的话拒掉，照常交给这一轮', async () => {
+    const s = await setup();
+    const r = s.ask();
+    await s.posted();
+    const before = s.outbound.length;
+    const said = await s.reply('同意', 'in-1', inGroup(L1));
+    expect(s.received.map(m => m.messageId)).toContain(said.messageId);
+    expect(r.outcome).toBeUndefined();
     expect(s.outbound, '不回提示').toHaveLength(before);
   });
 

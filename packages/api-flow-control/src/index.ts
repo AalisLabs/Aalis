@@ -10,6 +10,7 @@
 //   - 禁言（禁言关键词或平台禁言事件写入，落盘，重启后恢复）
 //   - 回复后冷却
 //   - 限速窗口
+//   - 同一个人叫得太勤（触发插件认出点名时记一次）
 // 冷却与限速按 agent 的真实回复（outbound:message，source=agent）计。
 // "要不要开口"由触发插件决定（trigger 服务的胜者，判据如 @、名字、计数评分、闲置主动开口）。
 //
@@ -32,6 +33,11 @@ export interface FlowControlService {
    * 会话尚无流控状态时，只有同时给出 platform 才会建立状态并禁言。
    */
   setMuted(sessionId: string, durationSec: number, platform?: string): void;
+  /**
+   * 触发插件认出一条点名她的话（@、叫名字、戳一戳）时记一次，交回这个人在这个会话里是不是叫得太勤：true 时这一条按没点名她的判，
+   * 放行的话触发类型写 interval，与别的消息一样受冷却与限速。multiParty 是这个聊天窗口的多方标记
+   */
+  noteCall(message: { sessionId: string; platform?: string; userId?: string }, multiParty: boolean): boolean;
 }
 
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----

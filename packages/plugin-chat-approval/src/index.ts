@@ -29,6 +29,7 @@ import {
   getSenderLabel,
   type IncomingMessage,
   type OutgoingMessage,
+  withoutAtSelf,
 } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';
@@ -51,9 +52,6 @@ const MEMORY = 1000;
 
 /** 写回执时各应答的说法 */
 const WORDS = { approve: 'wordApprove', 'approve-turn': 'wordApproveTurn' } as const;
-
-/** 正文里对她的各个 @（AT_SELF_PATTERN）：在哪个位置都不算应答的正文 */
-const AT_SELF = new RegExp(AT_SELF_PATTERN.source, 'g');
 
 /**
  * 一项事实：续行缩进两格（同 paramsForCard），由模型写的值里的换行冒充不了卡上别的行，顶格的行都是卡自己写的；再清洗并截断，
@@ -256,7 +254,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     const { message } = data;
     const who = handOf(message);
     const address = who && windowOf(message);
-    const decision = address && answerWordOf(message.content.replace(AT_SELF, ' '));
+    const decision = address && answerWordOf(withoutAtSelf(message.content));
     if (!who || !address || !decision) return next();
     const { replyTo } = message;
     const approvalId =

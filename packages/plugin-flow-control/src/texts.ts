@@ -7,6 +7,8 @@ const SOURCE = {
   cooldownSecondsLabel: '回复后冷却（秒）',
   rateLimitWindowLabel: '限速窗口（秒，0=关闭）',
   rateLimitMaxRepliesLabel: '窗口内最大回复数',
+  callLimitWindowLabel: '同一个人叫她的计数窗口（分钟）',
+  callLimitMaxCallsLabel: '窗口内最多叫几次，再叫按普通消息算（0=不限）',
   badShape: '禁言表顶层不是 JSON 对象',
   loadFailedTitle: '禁言表 {uri} 读不出来，里面的禁言没有生效',
   loadFailedDetail:

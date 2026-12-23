@@ -4,6 +4,7 @@ import { App, provide } from '@aalis/core';
 import type { IncomingMessage } from '@aalis/schema-message';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
+import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type FlowControlService, flowControl } from '../../packages/api-flow-control/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -108,6 +109,8 @@ interface SetupOptions {
   rooms?: string[];
   /** 会话设置的替身：会话 id → 本会话层的值 */
   sessions?: Record<string, Record<string, unknown>>;
+  /** owner 的账号（权限服务的替身，只用 isOwner） */
+  owner?: string;
 }
 
 function memoryStorage(files: Map<string, string>): never {
@@ -170,6 +173,9 @@ async function setup(opts: SetupOptions = {}): Promise<Harness> {
   }
 
   if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions), {});
+  if (opts.owner) {
+    host.provide.use(authority, { isOwner: (_: string, userId?: string) => userId === opts.owner } as never);
+  }
 
   const plugins = [gatewayPlugin, flowControlPlugin, triggerPolicyPlugin];
   await app.plugins.register(gatewayPlugin, {});
@@ -1499,5 +1505,99 @@ describe('影子归档', () => {
     await h.send(groupMsg('20001', '冷却中'));
     expect(h.contents()).not.toContain('冷却中');
     expect(archived.map(m => m.content)).toContain('冷却中');
+  });
+});
+
+// ────────────────────────────────────────────────────────────
+// 同一个人叫得太勤：@、叫名字、戳一戳都算叫她，窗口内超过上限的那几次按没点名她的判，之后照常受冷却与限速
+// ────────────────────────────────────────────────────────────
+describe('同一个人在一个群里叫得太勤', () => {
+  /** 没点名她的不开口：到得了 agent 的都是按点名放行的 */
+  const trigger = { intervalMode: 'fixed', fixedInterval: 1000, triggerNames: '小艾' };
+  const MIN = 60_000;
+  const G = '20001';
+
+  it('默认 10 分钟里前 6 次照常，之后的不再按点名放行，话照样存下；别的人与别的群不受影响；窗口过去又照常', async () => {
+    const archived: IncomingMessage[] = [];
+    const h = await setup({ trigger, archived });
+    const calls = [
+      groupMsg(G, `${AT}一`),
+      groupMsg(G, '小艾二'),
+      pokeMsg(G, '群友'),
+      groupMsg(G, `${AT}四`),
+      groupMsg(G, `${AT}五`),
+      groupMsg(G, `${AT}六`),
+    ];
+    for (const call of calls) {
+      await h.send(call);
+      await advance(MIN);
+    }
+    expect(h.received).toHaveLength(6);
+    await h.send(groupMsg(G, `${AT}七`));
+    await h.send(pokeMsg(G, '群友'));
+    expect(h.received).toHaveLength(6);
+    expect(archived.map(m => m.content)).toContain(`${AT}七`);
+
+    await h.send(groupMsg(G, `${AT}别人`, '30002'));
+    await h.send(groupMsg('20002', `${AT}别的群`));
+    expect(h.contents().slice(6)).toEqual([`${AT}别人`, `${AT}别的群`]);
+
+    // 最早的几次出了窗口：10 分钟里连这一次不超过 6 次
+    await advance(7 * MIN);
+    await h.send(groupMsg(G, `${AT}又来`));
+    expect(h.contents().at(-1)).toBe(`${AT}又来`);
+  });
+
+  it('按没点名的判时到了间隔照样放行，触发类型是 interval：受冷却管', async () => {
+    const h = await setup({
+      trigger: { ...trigger, fixedInterval: 1 },
+      flow: { callLimitMaxCalls: 1, cooldownSeconds: 30 },
+      autoReply: () => true,
+    });
+    await h.send(groupMsg(G, `${AT}一`));
+    await h.send(groupMsg(G, `${AT}二`));
+    expect(h.contents(), '回过之后在冷却').toEqual([`${AT}一`]);
+    await advance(31_000);
+    await h.send(groupMsg(G, `${AT}三`));
+    expect(h.received.map(m => [m.content, m.triggerType])).toEqual([
+      [`${AT}一`, 'immediate'],
+      [`${AT}三`, 'interval'],
+    ]);
+  });
+
+  it('次数按群设，设成 0 不限；owner 不算', async () => {
+    const h = await setup({
+      trigger,
+      rooms: [sid(G), sid('20002')],
+      sessions: { [sid(G)]: { callLimitMaxCalls: 1 }, [sid('20002')]: { callLimitMaxCalls: 0 } },
+      owner: '30009',
+    });
+    for (const content of [`${AT}一`, `${AT}二`]) await h.send(groupMsg(G, content));
+    for (let i = 0; i < 8; i++) await h.send(groupMsg('20002', `${AT}不限${i}`));
+    for (let i = 0; i < 8; i++) await h.send(groupMsg(G, `${AT}主人${i}`, '30009'));
+    expect(h.contents().filter(text => !/不限|主人/.test(text))).toEqual([`${AT}一`]);
+    expect(h.contents().filter(text => text.includes('不限'))).toHaveLength(8);
+    expect(h.contents().filter(text => text.includes('主人'))).toHaveLength(8);
+  });
+
+  it('只计点名她的：同一个人平常说的话不计；没有账号的认不出是谁，不计', async () => {
+    const h = await setup({ trigger, flow: { callLimitMaxCalls: 1 } });
+    for (let i = 0; i < 3; i++) await h.send(groupMsg(G, `闲聊${i}`));
+    await h.send(groupMsg(G, `${AT}一`));
+    for (let i = 0; i < 3; i++) await h.send({ ...groupMsg(G, `${AT}无名${i}`), userId: undefined });
+    expect(h.contents()).toEqual([`${AT}一`, `${AT}无名0`, `${AT}无名1`, `${AT}无名2`]);
+  });
+
+  it('流控不管的房间（生效范围外）不限', async () => {
+    const h = await setup({ trigger, flow: { audience: 'off', callLimitMaxCalls: 1 } });
+    for (let i = 0; i < 3; i++) await h.send(groupMsg(G, `${AT}${i}`));
+    expect(h.received).toHaveLength(3);
+  });
+
+  it('敲指令接着走的（预设了 immediate）不算叫她，也不受限', async () => {
+    const h = await setup({ trigger, flow: { callLimitMaxCalls: 1 } });
+    for (let i = 0; i < 3; i++) await h.send({ ...groupMsg(G, `指令${i}`), triggerType: 'immediate' });
+    await h.send(groupMsg(G, `${AT}一`));
+    expect(h.received).toHaveLength(4);
   });
 });

@@ -33,7 +33,7 @@
 | [api-doctor](../services/doctor.md) | `doctor` 描述符 + `BoundDoctor`（`registerCheck`）；检查结果 `CheckResult` 与报告 `DoctorReport` | plugin-doctor |
 | [api-embedding](./api-embedding.md) | `embedding` 描述符 | plugin-embedding-openai / plugin-embedding-ollama |
 | [api-events](./api-events.md) | `events` 描述符 + `Events`（`on` / `emit`）+ 扩展点 `EventMap` | plugin-events |
-| [api-flow-control](../services/flow-control.md) | `flowControl` 描述符（服务名 `flow-control`）+ `FlowControlService`：按会话的禁言、冷却与限速 | plugin-flow-control |
+| [api-flow-control](../services/flow-control.md) | `flowControl` 描述符（服务名 `flow-control`）+ `FlowControlService`：按会话的禁言、冷却与限速，记同一个人叫了几次 | plugin-flow-control |
 | [api-gateway](./api-gateway.md) | `gateway` 描述符 | plugin-gateway |
 | [api-hooks](./api-hooks.md) | `hooks` 描述符 + `Hooks`（`middleware` / `run`）+ 扩展点 `HookContextMap` | plugin-hooks |
 | [api-host-paths](./api-host-paths.md) | `hostPaths` 描述符（服务名 `host-paths`）+ `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径 | 宿主提供（`@aalis/runtime`） |

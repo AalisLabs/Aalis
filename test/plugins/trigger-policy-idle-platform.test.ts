@@ -40,6 +40,7 @@ function setup(global: Record<string, unknown>, sessions: Record<string, Record<
     isCoolingDown: sid => flow.cooling.has(sid),
     isRateLimited: sid => flow.limited.has(sid),
     setMuted: () => {},
+    noteCall: () => false,
   };
   // gateway 用记录型替身：注入走它的 ingressMessage（与生产同一条路），hold 可卡住注入
   const seen: IncomingMessage[] = [];

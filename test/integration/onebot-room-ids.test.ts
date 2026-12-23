@@ -113,6 +113,7 @@ function flowControlDouble() {
     isMuted,
     isCoolingDown: () => false,
     isRateLimited: () => false,
+    noteCall: () => false,
     setMuted: (sessionId: string, durationSec: number) => {
       if (durationSec > 0) muted.set(sessionId, Date.now() + durationSec * 1000);
       else muted.delete(sessionId);

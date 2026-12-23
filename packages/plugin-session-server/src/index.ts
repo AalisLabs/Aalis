@@ -1,5 +1,5 @@
 import { agent } from '@aalis/api-agent';
-import { approvals } from '@aalis/api-approval';
+import { answerWordOf, approvals } from '@aalis/api-approval';
 import { authority } from '@aalis/api-authority';
 import { checkpoint } from '@aalis/api-checkpoint';
 import { commands } from '@aalis/api-commands';
@@ -10,6 +10,7 @@ import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { sessionAttachments } from '@aalis/api-media';
 import { compression, historyCleared, memory } from '@aalis/api-memory';
+import { speakerOf } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
@@ -20,16 +21,8 @@ import { storage } from '@aalis/api-storage';
 import { todoList } from '@aalis/api-todo-list';
 import { backgroundTasks, tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import {
-  type BoundOf,
-  definePlugin,
-  lifecycle,
-  logger,
-  optional,
-  ownHostConfig,
-  pluginsService,
-  provide,
-} from '@aalis/core';
+import { type BoundOf, definePlugin, lifecycle, logger, optional, ownHostConfig, pluginsService, provide } from '@aalis/core';
+import { getSenderLabel, type IncomingMessage, saidToSelf, wasAddressed, withoutAtSelf } from '@aalis/schema-message';
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';
 import { createChanges } from './changes.js';
@@ -403,9 +396,28 @@ async function run(caps: Caps): Promise<void> {
     }
     await next();
   });
-  // 卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发与流控，就要交给 agent）：在等的卡按拒绝结算，消息照常交出
-  hooks.use.middleware(INBOUND_PHASE.DISPATCH, async ({ message }, next) => {
-    if (message.source === undefined && message.userId) approval.supersede(message.sessionId);
+  // 卡在等时这个会话里来了真人发的、叫到她的别的话：在等的卡按拒绝结算，话照常往下走。应答词不算别的话：认得出回哪一张的已在指令
+  // 相位截下。每条只算一次，一认出是叫她的就算：私聊与 owner 自己的会话里的、群里 @ 她的、引用她的话的，过了指令相位就认得出，不等前面排着的，
+  // 叫得太勤、禁言期里判下来不让她回的也作数；群里别的（叫她名字的、戳她的），过了触发判定与流控才知道，频率挑中的不算叫她。判定要
+  // 一会儿，期间新出的卡不是这句话说的：只拒它到的时候在等的
+  const waiting = new WeakMap<IncomingMessage, ReturnType<typeof approval.waiting>>();
+  const supersede = (message: IncomingMessage, cards: ReturnType<typeof approval.waiting>) => {
+    if (message.source !== undefined || !message.userId || answerWordOf(withoutAtSelf(message.content))) return;
+    const speaker = speakerOf(message, {
+      sessionManager: sm,
+      authority: caps.authority.present ? caps.authority.use : undefined,
+    });
+    cards.supersede(getSenderLabel(speaker?.nickname, speaker?.userId), message.content);
+  };
+  hooks.use.middleware(INBOUND_PHASE.COMMAND, async ({ message, chat }, next) => {
+    const cards = approval.waiting(message.sessionId);
+    if (!chat?.multiParty || saidToSelf(message)) supersede(message, cards);
+    else waiting.set(message, cards);
+    await next();
+  });
+  hooks.use.middleware(INBOUND_PHASE.FLOW, async ({ message }, next) => {
+    const cards = waiting.get(message);
+    if (cards && wasAddressed(message)) supersede(message, cards);
     await next();
   });
   hooks.use.middleware('agent:llm:after', async (_data, next) => {

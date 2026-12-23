@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-`flow-control` 是会话级的**节流硬闸**：禁言、回复后冷却、限速窗口。它只回答「现在能不能说」，不参与「要不要开口」——后者由前一相位生效的触发插件判定（见 [trigger](./trigger.md)；规则版 `@aalis/plugin-trigger-policy` 看 @ / 名字 / 计数与评分，另有闲置主动开口）。
+`flow-control` 是会话级的**节流硬闸**：禁言、回复后冷却、限速窗口，另记同一个人叫得是不是太勤。它只回答「现在能不能说」，不参与「要不要开口」——后者由前一相位生效的触发插件判定（见 [trigger](./trigger.md)；规则版 `@aalis/plugin-trigger-policy` 看 @ / 名字 / 计数与评分，另有闲置主动开口）。
 
 - 服务注册名：`'flow-control'`（描述符 `flowControl`，消费方经 `flowControl.use` 调用）
 - 契约包：`@aalis/api-flow-control`
@@ -28,13 +28,18 @@ export interface FlowControlService {
    * 会话尚无流控状态时，只有同时给出 platform 才会建立状态并禁言。
    */
   setMuted(sessionId: string, durationSec: number, platform?: string): void;
+  /**
+   * 触发插件认出一条点名她的话（@、叫名字、戳一戳）时记一次，交回这个人在这个会话里是不是叫得太勤：true 时这一条按没点名她的判，
+   * 放行的话触发类型写 interval，与别的消息一样受冷却与限速。multiParty 是这个聊天窗口的多方标记
+   */
+  noteCall(message: { sessionId: string; platform?: string; userId?: string }, multiParty: boolean): boolean;
 }
 ```
 
 要点：
 
 - 三个查询方法对未知会话返回 `false`（无状态即不限制）。
-- 冷却与限速按 agent 的真实回复（`outbound:message` 且 `source === 'agent'`）计，由实现自己监听，契约不暴露计数方法。
+- 冷却与限速按 agent 的真实回复（`outbound:message` 且 `source === 'agent'`）计，由实现自己监听，契约不暴露计数方法。点名由触发插件认，所以经 `noteCall` 交进来记。
 - 类型随描述符走：下游 `import { flowControl } from '@aalis/api-flow-control'` 写进 `uses` 即可，不必依赖实现包。
 
 ## 3. 谁提供 / 谁消费
@@ -43,8 +48,8 @@ export interface FlowControlService {
 
 **消费点**（全部 `optional`，缺席即不设闸）：
 
-- `@aalis/plugin-trigger-policy`：`isMuted` 决定禁言期不计数、不识别关键词；命中禁言关键词时 `setMuted`；session 档闲置到点前查 `isMuted`，platform 档挑候选时排除 `isMuted` / `isCoolingDown` / `isRateLimited` 为真的会话（`packages/plugin-trigger-policy/src/index.ts`、`packages/plugin-trigger-policy/src/idle-scheduler.ts`）。
-- `@aalis/plugin-trigger-laya`：`isMuted` 为真时放行给 flow 相位吞掉，不识别关键词；命中禁言关键词时 `setMuted`（`packages/plugin-trigger-laya/src/index.ts`）。
+- `@aalis/plugin-trigger-policy`：`isMuted` 决定禁言期不计数、不识别关键词；命中禁言关键词时 `setMuted`；认出点名时 `noteCall`；session 档闲置到点前查 `isMuted`，platform 档挑候选时排除 `isMuted` / `isCoolingDown` / `isRateLimited` 为真的会话（`packages/plugin-trigger-policy/src/index.ts`、`packages/plugin-trigger-policy/src/idle-scheduler.ts`）。
+- `@aalis/plugin-trigger-laya`：`isMuted` 为真时放行给 flow 相位吞掉，不识别关键词；命中禁言关键词时 `setMuted`；认出点名时 `noteCall`（`packages/plugin-trigger-laya/src/index.ts`）。
 - `@aalis/plugin-adapter-onebot`：bot 自身被禁言/解禁的 notice、重连后按 `shut_up_timestamp` 恢复时调 `setMuted`（`packages/plugin-adapter-onebot/src/index.ts`）。
 
 ## 4. 写一个 provider
@@ -56,7 +61,7 @@ export interface FlowControlService {
 ```json
 { "aalis": { "service": {
   "required": ["config", "events", "hooks", "lifecycle", "logger", "provide", "storage"],
-  "optional": ["message-archive", "session-manager", "session-settings", "host-config", "agent", "webui-server"],
+  "optional": ["message-archive", "session-manager", "session-settings", "host-config", "agent", "authority", "webui-server"],
   "provides": ["flow-control"]
 } } }
 ```
@@ -85,6 +90,7 @@ export default definePlugin({
         if (sec > 0) mutedUntil.set(sid, Date.now() + sec * 1000);
         else mutedUntil.delete(sid);
       },
+      noteCall: () => false, // 不限同一个人叫几次
     };
     provide.use(flowControl, service);
 
@@ -123,6 +129,7 @@ for (const [sid, s] of this.states) {
 - **owner 自己的会话不经本相位**。房间类别为 `owner-only` 的会话由 plugin-gateway 跳过 `inbound:flow`（[结构性放行](../plugins/plugin-gateway.md#结构性放行)），禁言、冷却与限速对它们的入站都不起作用；出站照常计数，只是不挡消息。
 - **禁言不看生效范围、不看来源**。`inbound:flow` 先查禁言：闲置触发、定时任务注入的消息在禁言期同样被吞。禁言状态只由关键词或平台禁言针对具体会话写入，所以不会误伤生效范围外的会话。禁言在入站挡之后的消息，同时经 agent 停下这个会话在跑的一轮、放掉排着的：禁言写入时正在生成的回复不外发、不落库，提交点之后已在外发的那一条照常发出（见插件页「已知局限」）。
 - **immediate 穿透冷却与限速**。被 @、戳一戳、叫名字与指令接着走的那条即使处于冷却或限速窗口也放行；禁言期除外。带 `source` 的内部注入（闲置触发、定时任务、工作流）不受冷却约束，但仍受禁言与限速约束（限速只在生效范围内时）。内部注入没有网关算的聊天窗口，判生效范围与回复计数同一口径：先取会话管理记下的聊天窗口，没有再用流控状态里记下的，所以 bot 在某个群的限速窗口已满时，发往该群的内部注入同样被挡下。
+- **叫得太勤只收掉点名的优先**。`noteCall` 交回 `true` 的那一条不是不许回：触发插件照没点名的判，放行时不写 `immediate`，因此受冷却与限速。owner 不受限，别人的点名不受影响。
 - **生效范围先于关键词**。生效范围是 api-gateway 导出的「生效范围」字段（`REPLY_AUDIENCE_FIELD`，默认多方房间），按聊天窗口的多方标记判（`audienceIncludes`），可按会话设。触发插件在识别禁言关键词之前先判生效范围，否则群聊的禁言关键词会作用到私聊等不在生效范围内的会话。
 - **禁言态要持久化**。禁言可能是小时级的用户意图，参考实现把 `mutedUntil` 落盘到 `data:/flow-control-mutes.json`，冷却与限速不落盘。该文件读不懂（不存在以外的读取错误、解析失败、顶层不是对象）时，本次运行不再整表回写，禁言改动只在内存生效，下次激活（含 storage 重载引起的重新激活）时重新判定。换 provider 时若不持久化，重启会让被禁言的群立即恢复发言。
 - **限速是防刷屏与平台风控的护栏**。冷却与限速记在 agent 真实回复上，只对生效范围内的房间计数：先取会话管理记下的出生平台与聊天窗口（`originPlatform`、`originChat` 的多方标记），没有再用流控状态里记下的，结果只写进流控自己的状态、不回写消息，入站带 `source` 的内部注入判生效范围也用这一口径；没有聊天窗口的会话（WebUI、终端、子会话）不是房间，不计入。自建主动发送通道应发 `source: 'agent'` 的 `outbound:message`，才能被计入。
