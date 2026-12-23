@@ -6,7 +6,7 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, SessionStepMessage } from '../../packages/schema-message/src/index.js';
-import { fixedRef, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
+import { fixedRef, pngMediaRuntime, recognitionCaps, videoFiles } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -27,8 +27,10 @@ interface Options {
   gate?: Promise<void>;
   /** 识别模型抛错 */
   broken?: boolean;
-  /** 语音没转写出字 */
+  /** 语音识别服务回空文字：没有人声 */
   mute?: boolean;
+  /** 转写抛错 */
+  misheard?: boolean;
   /** 没有能听语音的模型 */
   deaf?: boolean;
   /** 转写在它落定前不返回 */
@@ -84,6 +86,7 @@ function makeSvc(over: Options = {}) {
       ? undefined
       : () => {
           log.push('transcribe');
+          if (over.misheard) throw new Error('语音服务不在');
           const text = over.mute ? '' : '你好';
           return over.hearGate ? over.hearGate.then(() => text) : text;
         },
@@ -250,7 +253,7 @@ describe('识别的进度', () => {
 
   it.each([
     ['识别模型出错', { broken: true }, [image('step-8')]],
-    ['语音没转写出字', { mute: true }, [voice('step-9')]],
+    ['语音转写出错', { misheard: true }, [voice('step-9')]],
   ] as const)('%s：结束报成出错，写「有附件没识别出来」', async (_name, over, attachments) => {
     const { svc, steps } = makeSvc(over);
     await svc.processMessage(message([...attachments]), IN_TURN);
@@ -258,8 +261,18 @@ describe('识别的进度', () => {
     expect(said(steps.at(-1) as SessionStepMessage)).toBe('有附件没识别出来');
   });
 
-  it('图识别出来、语音没转写出字：语音那一步报成出错，识图那一步报完成', async () => {
-    const { svc, steps } = makeSvc({ mute: true });
+  it.each([
+    ['语音', voice('step-20')],
+    ['只转写音轨的视频', { kind: 'video' as const, data: 'data:video/mp4;name=step-20.mp4;base64,YQ==' }],
+  ])('%s里没有人声：识别做完了，结束报「附件识别完成」', async (_what, attachment) => {
+    videoFiles();
+    const { svc, steps } = makeSvc({ mute: true, blind: true, video: 'frames+asr' });
+    await svc.processMessage(message([attachment]), IN_TURN);
+    expect(steps.map(said)).toEqual(['正在识别附件', '附件识别完成']);
+  });
+
+  it('图识别出来、语音转写出错：语音那一步报成出错，识图那一步报完成', async () => {
+    const { svc, steps } = makeSvc({ misheard: true });
     await svc.processMessage(message([image('step-10'), voice('step-10')]), IN_TURN);
     const ended = steps.filter(step => step.status !== 'start').map(step => [step.status, said(step)]);
     expect(ended.sort()).toEqual(
@@ -305,6 +318,16 @@ describe('识别的进度', () => {
     const { svc, steps, log } = makeSvc({ blind: true, video: 'frames-only' });
     await svc.processMessage(message([voice('step-16'), { kind: 'video', data: 'data:/videos/step-16.mp4' }]), IN_TURN);
     expect(log).toContain('transcribe');
+    expect(steps.map(said)).toEqual(['正在识别附件', '附件识别完成']);
+  });
+
+  it('没有能转写的处理器时，语音不算没识别出来：同一条里的视频认出来，结束报「附件识别完成」', async () => {
+    videoFiles();
+    const { svc, steps } = makeSvc({ deaf: true, video: 'frames-only' });
+    await svc.processMessage(
+      message([voice('step-18'), { kind: 'video', data: 'data:video/mp4;name=step-18.mp4;base64,YQ==' }]),
+      IN_TURN,
+    );
     expect(steps.map(said)).toEqual(['正在识别附件', '附件识别完成']);
   });
 

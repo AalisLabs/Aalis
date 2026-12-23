@@ -217,7 +217,7 @@ process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实�
 - **asr-openai 转写 POST 用 fetchFixed**：只有附件下载用 fetchUntrusted（详见 §5）。
 - **whisper-cpp 是重外部依赖**：需 `brew install whisper-cpp` + ffmpeg + 下载 GGML 模型（`plugin-asr-whisper-cpp/src/index.ts`），缺 `modelPath` 直接抛错。
 - **whisper-cpp 时间戳被丢**：它命令行带 `-nt`（no timestamps）只取纯文本（`plugin-asr-whisper-cpp/src/index.ts`），`TranscribeInput.withTimestamps` 在该后端**无效**，`TranscribeResult.segments` 永远为空。需要分段的消费方应优先选 openai 后端（`verbose_json`，`plugin-asr-openai/src/index.ts`）。
-- **空文本 ≠ 非语音**：whisper-cpp 静音返回空串；media 把空 `text` 当「识别失败」补占位（`plugin-media/src/service.ts`），消费方不应把空串解释成「确定无内容」。
+- **空文本是「没有人声」，不是出错**：静音时返回空串，media 据此在描述位写「没有转写出文字，可能没有人声」（`plugin-media/src/service.ts`）。取不到音频、接口的应答认不出这类要抛错，不要返回空串：返回空串的话，出错的原因谁都看不到。
 
 ---
 

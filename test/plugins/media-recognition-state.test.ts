@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -832,14 +832,72 @@ it('能数帧但抽帧报错时，到达识别退回整图', async () => {
   expect(result.items[0].description).toContain('整图描述');
 });
 
-it('空白转写不计成功，语音描述位写识别失败', async () => {
-  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { hear: () => '  \n' }), {
+it.each<[what: string, hear: (() => string) | undefined, description: string, error?: string]>([
+  ['没有人声', () => '  \n', '[音频] 没有转写出文字，可能没有人声'],
+  [
+    '没有能转写的处理器',
+    undefined,
+    '[音频] 识别失败（没有能转写音频的模型或语音识别服务）',
+    '没有能转写音频的模型或语音识别服务',
+  ],
+  [
+    '转写出错',
+    () => {
+      throw new Error('音频转码失败');
+    },
+    '[音频：获取或识别失败，内容未知]',
+    '音频转码失败',
+  ],
+])('语音没转写出文字时，描述位分开写：%s', async (_what, hear, description, error) => {
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { hear }), { ...cfg, audio: { mode: 'enabled' } });
+  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'audio', data: 'attachments:/s/a.wav' }] };
+  const report = await svc.processMessage(msg);
+  expect(msg._attachmentDescriptions).toEqual([description]);
+  expect(report.successCount).toBe(0);
+  expect(report.items[0].error).toBe(error);
+});
+
+describe('视频没识别出来时按原因写，抽出了音轨或帧的不写成缺 ffmpeg', () => {
+  const failing = () => {
+    throw new Error('语音服务回 401');
+  };
+  const caps = (logger = silentLogger()) => ({
+    没有人声: recognitionCaps(logger, { hear: () => '' }),
+    转写出错: recognitionCaps(logger, { hear: failing }),
+    听语音的模型没返回内容: visionMediaCaps(logger, [visionLLM('p/ear', () => '', ['audio'])]),
+    识图模型没返回内容: recognitionCaps(logger, { see: () => '' }),
+    '识图模型没返回内容、转写出错': recognitionCaps(logger, { see: () => '', hear: failing }),
+  });
+  const video = 'data:video/mp4;name=c.mp4;base64,Yw==';
+  const cfgAsr: MediaConfigResolved = {
     ...cfg,
     audio: { mode: 'enabled' },
+    video: { ...cfg.video, mode: 'frames+asr' },
+  };
+  beforeEach(
+    () => void videoFiles().set('tmp:/virtual/audio.mp3', Buffer.concat([Buffer.from('ID3\x04'), Buffer.alloc(256)])),
+  );
+
+  it.each([
+    ['没有人声', '[视频] 画面没有识别，声音里没有转写出文字（可能没有音轨或没有人声）', undefined],
+    ['转写出错', '[视频：获取或识别失败，内容未知]', '语音服务回 401'],
+    ['听语音的模型没返回内容', '[视频] 识别失败（识别模型没有返回内容）', '识别模型没有返回内容'],
+    ['识图模型没返回内容', '[视频：获取或识别失败，内容未知]', '识别模型没有返回内容'],
+    ['识图模型没返回内容、转写出错', '[视频：获取或识别失败，内容未知]', '识别模型没有返回内容'],
+  ] as const)('到达识别：%s', async (what, description, error) => {
+    const msg: IncomingMessage = { ...base, attachments: [{ kind: 'video', data: video }] };
+    const report = await new MediaServiceImpl(caps()[what], cfgAsr).processMessage(msg);
+    expect(msg._attachmentDescriptions).toEqual([description]);
+    expect(report.items[0].error).toBe(error);
+    expect(report.successCount).toBe(0);
   });
-  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'audio', data: 'attachments:/s/a.wav' }] };
-  expect((await svc.processMessage(msg)).successCount).toBe(0);
-  expect(msg._attachmentDescriptions?.[0]).toContain('识别失败');
+
+  it('describeVideo：转写出错时告警写真正的原因', async () => {
+    const logger = silentLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    expect(await new MediaServiceImpl(caps(logger).转写出错, cfgAsr).describeVideo(video)).toBe('');
+    expect(warn.mock.calls).toEqual([['音频识别失败: 语音服务回 401']]);
+  });
 });
 
 it('没有落盘别名的网址取图失败时只请求一次，成功后按网址缓存', async () => {

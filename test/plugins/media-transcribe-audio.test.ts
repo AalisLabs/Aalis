@@ -359,7 +359,7 @@ describe('转写失败与中止', () => {
     });
     const msg = { content: '', sessionId: 's', platform: 'p', attachments: [audioOf(TRACK)] } as IncomingMessage;
     await svc.processMessage(msg);
-    expect(msg._attachmentDescriptions).toEqual(['[音频] 识别失败（模型未返回内容，详见日志）']);
+    expect(msg._attachmentDescriptions).toEqual(['[音频] 识别失败（识别模型没有返回内容）']);
   });
 
   it('调用已经中止时不交审批也不读文件', async () => {

@@ -324,10 +324,10 @@ describe('报告里的成功数', () => {
 
     expect(msg._attachmentDescriptions).toEqual([
       expect.stringMatching(/^\[图片 \| ref:[^\]]+\]$/),
-      '[音频] 识别失败（模型未返回内容，详见日志）',
-      '[视频] 已收到视频文件但未能抽取关键帧或音轨（可能缺少 ffmpeg/ffprobe，或视频解码失败）',
+      '[音频] 没有转写出文字，可能没有人声',
+      '[视频：获取或识别失败，内容未知]',
     ]);
-    expect(report.items[2].description).toBe(msg._attachmentDescriptions?.[2]);
+    expect(report.items[2].error).toBe('识别模型没有返回内容');
     expect(msg.attachments?.[2].description).toBeUndefined();
     expect(report.successCount).toBe(0);
   });

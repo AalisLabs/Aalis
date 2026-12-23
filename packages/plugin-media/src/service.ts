@@ -85,9 +85,10 @@ class NoSpeech extends NoTranscript {}
 
 /**
  * processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试）。画面与音轨里有一段这一次没识别出来时，
- * 文字是另一段的，cacheable 为假；没有音轨、没有人声（NoSpeech）的不算缺。framed：抽出了帧，识图模型没返回内容
+ * 文字是另一段的，cacheable 为假；没有音轨、没有人声（NoSpeech）的不算缺。error：抽出了帧或音轨，识图模型没返回内容或转写没成的原因。
+ * framed：抽出了帧，识图模型没返回内容
  */
-type VideoResult = { text: string; cacheable: boolean } | { failure: string; framed?: boolean };
+type VideoResult = { text: string; cacheable: boolean } | { failure: string; error?: unknown; framed?: boolean };
 
 /** 看图方式与两个识图模型在一个会话里的生效值（会话设置字段，见 index.ts） */
 export interface VisionSettings {
@@ -771,27 +772,26 @@ export class MediaServiceImpl implements MediaService {
         if (att.kind === 'image') continue;
         const item: MediaProcessReport['items'][number] = { kind: att.kind };
         result.items.set(i, item);
-        /** 这个附件要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错 */
+        /** 这个附件要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错，没有人声的不算 */
         const waits = att.kind === 'audio' ? hears : att.kind === 'video' && !!plan && (!!vision || hears);
         /** 这个附件的处理接的信号：要等模型的受这条消息的识别上限管，不要模型的照旧只随停用停下 */
         const limit = waits ? within : signal;
         try {
           limit.throwIfAborted();
           if (att.kind === 'audio') {
-            // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。空串补上占位让主 LLM 知情有附件但未能识别，避免幻觉。
+            // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。没有文字的补上占位，让主 LLM 知情有附件但未能识别，
+            // 避免幻觉。
             // passthrough：保留原始音频，跳过自动转写，仍可按需转写
             if (this.cfg.audio.mode !== 'enabled') continue;
             if (waits) working();
             const text = await settleBy(
-              this.transcribe(att, { context: ctxText, sessionId: msg.sessionId, signal: limit }),
+              this.transcribeOrThrow({ attachment: att, context: ctxText, sessionId: msg.sessionId, signal: limit }),
               limit,
             );
             item.cap = 'audio';
-            if (text) result.success++;
-            else if (waits) unrecognized = true;
-            // 空响应不等于「非语音」：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
-            item.description = text ? `[音频] ${escapeMarkup(text)}` : '[音频] 识别失败（模型未返回内容，详见日志）';
+            item.description = `[音频] ${escapeMarkup(text)}`;
             result.outcomes.set(i, { text: item.description });
+            result.success++;
           } else if (waits) {
             working();
             const video = await settleBy(
@@ -799,18 +799,25 @@ export class MediaServiceImpl implements MediaService {
               limit,
             );
             const recognized = 'text' in video;
+            if (!recognized && video.error) throw video.error;
             const text = recognized ? escapeMarkup(video.text) : video.failure;
             item.description = text;
             result.outcomes.set(i, { text, ...(recognized ? { description: text } : {}) });
             if (recognized) result.success++;
-            else unrecognized = true;
+            else if (video.failure !== VIDEO_FAILURE_TEXTS.noSpeech) unrecognized = true;
             item.cap = 'vision';
           }
         } catch (err) {
-          if (waits) unrecognized = true;
-          item.error = failureReason(err, waits);
-          // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」
-          if (!signal.aborted) {
+          const silent = err instanceof NoSpeech;
+          if (waits && !silent) unrecognized = true;
+          if (!silent) item.error = failureReason(err, waits);
+          if (err instanceof NoTranscript) {
+            // 没有文字的写明是哪一种；为什么没有已由识别的一方写进日志
+            const reason = silent ? err.message : `识别失败（${err.message}）`;
+            item.description = `[${ATTACHMENT_REF_KINDS[att.kind]}] ${reason}`;
+            result.outcomes.set(i, { text: item.description });
+          } else if (!signal.aborted) {
+            // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」
             this.logger.warn(`附件处理失败${arrivalTag(msg)} [${att.kind}]: ${item.error}（session=${msg.sessionId}）`);
             // 把失败如实写进描述位：留空的话渲染出来只是个裸占位，LLM 无从区分「这里有个附件但没识别出来」和「这条消息本来就没有」
             result.outcomes.set(i, { text: unrecognizedText(att.kind, null) });
@@ -1110,6 +1117,8 @@ export class MediaServiceImpl implements MediaService {
     let audioDataUrl: string | null = null;
     /** 画面与音轨里有一段这一次没识别出来 */
     let partial = false;
+    /** 抽出来了、没识别成的第一个原因 */
+    let error: unknown;
     try {
       frames = vision ? await this.framesFromLocal(local.path, maxFrames, signal) : [];
       if (transcribe) {
@@ -1138,6 +1147,7 @@ export class MediaServiceImpl implements MediaService {
         if (text) {
           frameTexts.push(`${this.cfg.video.framePrefix}${text}`);
         } else {
+          error = new Error('识别模型没有返回内容');
           this.logger.warn(
             `[video] vision 综合描述返回空：${frames.length} 帧未产出文本（详见上方 vision.describe 日志）`,
           );
@@ -1158,13 +1168,16 @@ export class MediaServiceImpl implements MediaService {
         if (err instanceof NoSpeech) this.logger.info(`[video] 音轨抽取成功但没有转写: ${err.message}`);
         else {
           partial = true;
+          error ??= err;
           this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
         }
       }
     }
 
     this.logger.info(`[video] 完成 ${Date.now() - t0}ms：产出 ${frameTexts.length} 段（帧综合 + 音轨转写）`);
-    if (frameTexts.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noFrames, framed: frames.length > 0 };
+    if (frameTexts.length === 0) {
+      return { failure: VIDEO_FAILURE_TEXTS[partial ? 'noFrames' : 'noSpeech'], error, framed: frames.length > 0 };
+    }
     return { text: frameTexts.join('\n'), cacheable: cacheable && !partial };
   }
 
@@ -1274,7 +1287,8 @@ export class MediaServiceImpl implements MediaService {
       const result = await this.processVideo(videoUrl, signal, vision?.describer, transcribe, opts);
       signal.throwIfAborted();
       if ('failure' in result) {
-        this.logger.warn(result.failure);
+        // 有 error 的已在识别时告警
+        if (!result.error) this.logger.warn(result.failure);
         return '';
       }
       if (cacheModel && result.cacheable)
