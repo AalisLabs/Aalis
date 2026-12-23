@@ -161,10 +161,10 @@ describe('工具插件的分组带文字对象的概述', () => {
   });
 
   it('session-history 由 tool-session 与 memory-history 各登记一份，名字与说明相同：只列一个，停用哪一家都照样在', async () => {
-    // tool-session 有两个工具，memory-history 有一个
+    // tool-session 有三个工具，memory-history 有一个
     for (const [first, second, left] of [
       [sessionToolPlugin, memoryHistoryPlugin, 1],
-      [memoryHistoryPlugin, sessionToolPlugin, 2],
+      [memoryHistoryPlugin, sessionToolPlugin, 3],
     ] as const) {
       let app: App | undefined;
       const registry = await plugins.boot(
@@ -186,7 +186,7 @@ describe('工具插件的分组带文字对象的概述', () => {
         });
       const both = shown();
       expect(both).toHaveLength(1);
-      expect(registry.getAll().filter(tool => tool.groups.includes('session-history'))).toHaveLength(3);
+      expect(registry.getAll().filter(tool => tool.groups.includes('session-history'))).toHaveLength(4);
       await app?.plugins.disable(first.name);
       expect(registry.getAll().filter(tool => tool.groups.includes('session-history'))).toHaveLength(left);
       expect(shown(), `停用 ${first.name}`).toEqual(both);

@@ -6,6 +6,7 @@ import {
   estimateMsgTokens,
   estimateTextTokens,
   idleTimeout,
+  largestFitting,
   MODEL_REF_TEXT,
   modelRefOf,
   type ReplyDelta,
@@ -295,4 +296,12 @@ describe('思考内容的拆分', () => {
     expect(split.push({ content: '<thi' })).toEqual({ content: '<thi', reasoning: '' });
     expect(split.end()).toEqual({ content: '', reasoning: '' });
   });
+});
+
+it('largestFitting：文字照原文估、别的按 JSON 估，取放得下的最大一份；都放不下取最小的，不写上限取最大的', () => {
+  // 每份七个引号：照原文两个 token，写成 JSON 要转义，多一倍
+  expect(largestFitting(0, 9, n => '"'.repeat(7 * n), 10)).toHaveLength(35);
+  expect(largestFitting(0, 9, n => ({ n, text: '字'.repeat(n) }), 14).n).toBe(5);
+  expect(largestFitting(2, 9, n => '字'.repeat(n), 1)).toHaveLength(2);
+  expect(largestFitting(0, 9, n => '字'.repeat(n))).toHaveLength(9);
 });

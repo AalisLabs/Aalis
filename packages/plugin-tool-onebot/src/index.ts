@@ -2388,7 +2388,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
             },
             message_id: {
               type: 'string',
-              description: '要转的消息的 ID：引用标记里的 id，或历史里那条的 metadata.messageId',
+              description: '要转的消息的 ID：引用标记里的 id，或历史里那条的 messageId',
             },
             group_id: { type: 'string', description: '可选：转到这个群。' },
             user_id: { type: 'string', description: '可选：转到这个 QQ 号的私聊。' },
@@ -2507,6 +2507,7 @@ function registerSessionHistoryTools(
         description: [
           '按 QQ 群号或 QQ 号读取对应 OneBot 会话最近若干条历史消息。',
           '适用场景：用户明确要求你回忆某个群/私聊最近说过什么，或需要核实另一个 OneBot 会话的原文上下文。',
+          '截短了的一条带 at、total、to：用 session_read_message 带上结果的 sessionId 与它的 at，from 写它的 to，接着看后面的。',
           '能读哪些会话按会话管理的跨会话规则；如需语义搜索历史，请优先使用 memory_recall。',
         ].join('\n'),
         parameters: {

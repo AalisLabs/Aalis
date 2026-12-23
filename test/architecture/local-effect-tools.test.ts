@@ -118,7 +118,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-tool-session/src/index.ts': {
     kinds: ['reach'],
-    why: 'session_get_history 取别的会话的历史按读别的会话交判定，不碰本机',
+    why: '读历史与搜原话的工具取别的会话的按读别的会话交判定，不碰本机',
   },
   'plugin-tool-system/src/diff.ts': {
     kinds: ['process'],

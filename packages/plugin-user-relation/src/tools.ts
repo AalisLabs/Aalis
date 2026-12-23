@@ -31,7 +31,7 @@
  */
 
 import type { OperationPolicy } from '@aalis/api-authority';
-import { estimateTextTokens } from '@aalis/api-llm';
+import { largestFitting } from '@aalis/api-llm';
 import { SESSIONS_PARAM, type SessionManagerService, sessionsToSearch } from '@aalis/api-session-manager';
 import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -1584,13 +1584,7 @@ function pageOf<T>(
     };
     return JSON.stringify(render(items.slice(off, next), pagination), null, 2);
   };
-  // 先看整页放不放得下
-  let fits = Math.min(1, most);
-  for (let upper = most, count = most; fits < upper; count = Math.ceil((fits + upper) / 2)) {
-    if (estimateTextTokens(page(count)) <= maxTokens) fits = count;
-    else upper = count - 1;
-  }
-  return page(fits);
+  return largestFitting(Math.min(1, most), most, page, maxTokens);
 }
 
 /**

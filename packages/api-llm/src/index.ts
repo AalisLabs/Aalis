@@ -908,6 +908,47 @@ export function estimateTextTokens(text: string): number {
   return Math.ceil(tokens);
 }
 
+/**
+ * part(n) 里 n 最大、估出来又不超过 maxTokens（缺省不限）的那一份，n 从 least 到 most，都放不下时取 least。工具的结果据
+ * ToolCallContext 的 resultMaxTokens 定给多少：超过的会从尾部截掉，模型看不到给到了哪里
+ */
+export function largestFitting<T>(least: number, most: number, part: (n: number) => T, maxTokens = Infinity): T {
+  const fits = (result: T) =>
+    estimateTextTokens(typeof result === 'string' ? result : JSON.stringify(result)) <= maxTokens;
+  let given = least;
+  // 先试 most：多半放得下，一次就够
+  for (let upper = most, n = most; given < upper; n = Math.ceil((given + upper) / 2)) {
+    if (fits(part(n))) given = n;
+    else upper = n - 1;
+  }
+  return part(given);
+}
+
+/** 几条合成一个结果放不下时，长的一条至少留这么多个字 */
+const BRIEF_CHARS = 240;
+
+/**
+ * 按时间排好的几条写成一个不超过 maxTokens（缺省不限）的结果：放不下时长的各条先一起截短，都截到 BRIEF_CHARS 个字还放不下才少给几条
+ * （至少一条），留 keep 那一头的。lengthOf 是一条有几个字，write 拿留下的几条与每条至多几个字来写
+ */
+export function fitEntries<E, T>(
+  entries: readonly E[],
+  keep: 'earliest' | 'latest',
+  lengthOf: (entry: E) => number,
+  write: (given: readonly E[], maxChars: number) => T,
+  maxTokens?: number,
+): T {
+  const total = entries.length;
+  const longest = Math.max(BRIEF_CHARS, ...entries.map(lengthOf));
+  // n 先数条数，条数够了再数每条在 BRIEF_CHARS 之外多给几个字
+  const part = (n: number) => {
+    const count = Math.min(n, total);
+    const given = keep === 'latest' ? entries.slice(total - count) : entries.slice(0, count);
+    return write(given, BRIEF_CHARS + n - count);
+  };
+  return largestFitting(1, total + longest - BRIEF_CHARS, part, maxTokens);
+}
+
 /** 单张图片的保守 token 估算（实测 800×600 静图经 ViT 编码为 500–800 visual token）。 */
 const IMAGE_TOKENS_ESTIMATE = 800;
 

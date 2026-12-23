@@ -4,7 +4,7 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'Session tools',
   sessionHistory: 'Session history reading',
-  groupSummary: 'Read recent session history by sessionId to verify cross-session context',
+  groupSummary: 'Read session history, and find exact wording by text, speaker or time, to check what was said before',
   enabledLabel: 'Enable the session history reading tool',
   maxLimitLabel: 'Max messages per read',
   maxLimitDescription:

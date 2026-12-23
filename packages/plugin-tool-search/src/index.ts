@@ -2,7 +2,7 @@ import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging �
 import type {} from '@aalis/api-checkpoint'; // 加载 checkpoint:state 贡献点的键
 import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
-import { estimateTextTokens } from '@aalis/api-llm';
+import { largestFitting } from '@aalis/api-llm';
 import type {} from '@aalis/api-memory'; // declaration merging：memory:clear 钩子类型
 import type { ToolCallContext, ToolDefinition, ToolGroupInfo, ToolSummary } from '@aalis/api-tools';
 import { tools } from '@aalis/api-tools';
@@ -480,7 +480,7 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
           }
         }
 
-        return JSON.stringify({
+        return {
           found: allResults.length,
           hint:
             count > 0
@@ -499,25 +499,22 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
                 related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
               }
             : {}),
-        });
+        };
       };
 
       // 整个结果不超过调用方给模型的上限（resultMaxTokens）：超过的会从尾部截掉，模型看不到排在后面的工具，也看不到怎样接着取。
-      // 先看整页放不放得下；放不下时少给几个，一个也放不下时给一个，接着取总能往前走。这一个自己就超过上限时照样会截掉尾部，
-      // 所以 hint 排在工具前面
-      let fits = Math.min(1, most);
-      for (let upper = most, count = most; fits < upper; count = Math.ceil((fits + upper) / 2)) {
-        if (estimateTextTokens(page(count)) <= (callCtx.resultMaxTokens ?? Infinity)) fits = count;
-        else upper = count - 1;
-      }
+      // 放不下时少给几个，一个也放不下时给一个，接着取总能往前走。这一个自己就超过上限时照样会截掉尾部，所以 hint 排在工具前面
+      const result = largestFitting(Math.min(1, most), most, page, callCtx.resultMaxTokens);
 
       discoveredRegistry.absorb(
         callCtx.sessionId,
-        allResults.slice(offset, offset + fits).map(tool => tool.name),
+        result.tools.map(tool => tool.name),
       );
-      logger.use.debug(`搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${fits} 条 (offset=${offset})`);
+      logger.use.debug(
+        `搜索工具「${query}」 → 匹配 ${allResults.length} 条，给出 ${result.tools.length} 条 (offset=${offset})`,
+      );
 
-      return page(fits);
+      return JSON.stringify(result);
     },
   });
 

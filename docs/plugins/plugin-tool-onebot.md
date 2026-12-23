@@ -124,7 +124,7 @@ export default definePlugin({
 | 工具 | 说明 |
 |---|---|
 | `onebot_resolve_session_id` | 查（self_id, target_type, target_id）这个群或私聊的会话 ID；还没有会话时报错 |
-| `onebot_get_session_history` | 按 QQ 群/私聊号读取最近若干条历史 |
+| `onebot_get_session_history` | 按 QQ 群/私聊号读取最近若干条历史。截短了的一条带 `at`、`total`、`to`，用 [plugin-tool-session](plugin-tool-session.md) 的 `session_read_message` 接着看（`from` 写它的 `to`） |
 
 这两个工具可从任意会话调用。`onebot_resolve_session_id` 只查会话 id、不读历史；`onebot_get_session_history` 读别的会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛：`onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级；`onebot_get_session_history` 与 `session_get_history` 相同，普通门槛只有 owner、范围内门槛 1 级，范围内不确认，范围外要确认，目标在范围内时按范围内门槛。「能读到的会话」缺省是全部：别的群在范围内；别的场所的私聊在范围外，读要 owner 在卡上批。要挡就在会话设置里收窄这个群的「能读到的会话」，一项不勾时本会话树与同一个场所以外的都在范围外。
 

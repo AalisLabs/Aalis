@@ -25,17 +25,19 @@ function withResults(
 
 const resultOf = (task: BackgroundTask) => (task.result ? { result: task.result.content } : {});
 
-/** 几个任务一起列：整份放不下时，各段长文字（最后一行、原因与 rest 给的）各自最多给同样多的字，取放得下的最多，任务一个不少 */
+/**
+ * 几个任务一起列：整份放不进单条结果的上限（resultMaxTokens）时，各段长文字（最后一行、原因与 rest 给的）各自最多给同样多的字，取放得
+ * 下的最多，任务一个不少
+ */
 function listed(
   tasks: BackgroundTask[],
   ctx: ToolCallContext,
   rest: (task: BackgroundTask, chars: number) => Record<string, unknown> = () => ({}),
 ): Record<string, unknown> {
   const upTo = (chars: number) => ({ tasks: tasks.map(task => ({ ...viewOf(task, chars), ...rest(task, chars) })) });
-  const whole = upTo(Number.POSITIVE_INFINITY);
-  const content = JSON.stringify(whole);
-  if (fits(content, ctx)) return whole;
-  return upTo(widest(0, content.length, chars => fits(JSON.stringify(upTo(chars)), ctx)));
+  // 每一段都不长过整份，照整份的长度给就是全给
+  const longest = JSON.stringify(upTo(Number.POSITIVE_INFINITY)).length;
+  return largestFitting(0, longest, upTo, ctx.resultMaxTokens);
 }
 
 function tool(
@@ -89,7 +91,7 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         // 刚同步找到的任务，记录同一拍还在
         const { text, end, truncated } = tasks.output(task.id, after)!;
         const whole = withResults({ ...viewOf(task), end, truncated, output: text, ...resultOf(task) }, [task], ctx);
-        if (text === '' || fits(whole.content, ctx)) return whole;
+        if (text === '' || estimateTextTokens(whole.content) <= (ctx.resultMaxTokens ?? Infinity)) return whole;
         const part = (chars: number) => {
           const output = truncateChars(text, chars);
           return JSON.stringify({
@@ -101,7 +103,7 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
           });
         };
         // 至少两个字：一个代理对放得下，接着取总能往前走
-        return part(widest(2, text.length, chars => fits(part(chars), ctx)));
+        return largestFitting(2, text.length, part, ctx.resultMaxTokens);
       },
     ),
 

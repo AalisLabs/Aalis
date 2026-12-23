@@ -47,7 +47,7 @@ export default definePlugin({
 
 取值是一组「平台:类型」：IM 房间是出生平台与聊天窗口的类型名（如 `onebot:group`、`onebot:private`），owner 的面是创建来源与 `private`（WebUI 与经它连进来的终端客户端建的会话都是 `webui:private`）；`*` 是全部，含以后才接上的平台与类型。缺省都是全部。「全部」含网页、终端上 owner 的会话与一对一私聊：在 QQ 群里，她会自动带进 owner 在网页上聊的内容（跨会话历史的最近消息、向量召回与关系图的注入），要收窄就在会话设置里改这个群（或它的平台档、平台类型档）的「自动带进来的会话」。设置项本身不带说明，后果写在这里。填错时不回落到更宽的层，按一项不勾。
 
-读东西指读会话历史的工具、按消息 id 取消息、跨会话历史的 `recent_messages`、向量召回的 `memory_recall`、关系图的工具与 `/relation` 查看指令（按事件、实体与关系的证据记的来源会话判）、取别的会话的文件与媒体与按群号查群资料；用不用某种取法由提供它的一方各自开关（工具分组，或提供它的插件里按会话的开关），能读哪些会话只看这两项。范围按场所生效：在哪个场所放宽，那里的每一轮都按放宽的范围算。哪些会话不看这两项、总在范围内，范围外的怎样判，操作怎样判，见 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)的规则。会话设置的层与存放见 [plugin-session-settings](./plugin-session-settings.md)。
+读东西指读会话历史的工具、搜原话的 `session_search_messages`、按消息 id 取消息、跨会话历史的 `recent_messages`、向量召回的 `memory_recall`、关系图的工具与 `/relation` 查看指令（按事件、实体与关系的证据记的来源会话判）、取别的会话的文件与媒体与按群号查群资料；用不用某种取法由提供它的一方各自开关（工具分组，或提供它的插件里按会话的开关），能读哪些会话只看这两项。范围按场所生效：在哪个场所放宽，那里的每一轮都按放宽的范围算。哪些会话不看这两项、总在范围内，范围外的怎样判，操作怎样判，见 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)的规则。会话设置的层与存放见 [plugin-session-settings](./plugin-session-settings.md)。
 
 两项的可选项经贡献点 `webui:options`（[api-webui](../api/api-webui.md)）交出，来源分别是 `session-types-multi-party` 与 `session-types`：「全部」在最前；平台按名字排，适配器声明了类型的按声明的先后列各类型、归在适配器名下（设置里组名一格三态，点它把组里的各项全勾或全去掉），没声明类型的平台与会话表里带创建来源而没有适配器的整个平台一项（类型按 `private`）；同一平台有几个适配器时按先登记的。
 

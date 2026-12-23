@@ -133,6 +133,27 @@ describe('plugin-memory-summary: agent:prompt 贡献', () => {
     expect(unable).not.toContain('session_read_message');
   });
 
+  it('摘要后面写明原文还在、这一轮有的工具怎么找回；没有的不提，一个都没有时没有这句', async () => {
+    const { assembly, memory } = await setup();
+    await seedSummary(memory, 's-a', 'SUM-BODY');
+    const blockWith = async (tools: string[]) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(assembly, { messages, sessionId: 's-a', tools }, []);
+      return String(findSummaryBlock(messages)?.content);
+    };
+    const [SEARCH, HISTORY] = ['session_search_messages', 'session_get_history'];
+
+    const both = await blockWith([SEARCH, HISTORY, 'load_skill']);
+    expect(both).toContain('SUM-BODY\n\n压缩掉的原文都还在会话记录里');
+    expect(both).toContain(`按字、按人找用 ${SEARCH}`);
+    expect(both).toContain(`按时间取用 ${HISTORY}`);
+    const one = await blockWith([HISTORY]);
+    expect(one).toContain(`按时间取用 ${HISTORY}。`);
+    expect(one).not.toContain(SEARCH);
+    const none = await blockWith(['load_skill']);
+    expect(none.endsWith('SUM-BODY')).toBe(true);
+  });
+
   it('摘要为空串 → 不注入', async () => {
     const { assembly, memory } = await setup();
     await seedSummary(memory, 's-a', '');

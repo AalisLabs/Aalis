@@ -21,8 +21,10 @@ export type SessionHistoryReadResult =
       includeArchived: boolean;
       /** 若按时间区间检索，回显实际生效的 [fromTs, toTs]（毫秒）；纯条数检索时缺省。 */
       range?: { fromTs: number; toTs: number };
-      /** 区间模式：窗口内消息多于返回条数（被 limit/后端上限截断）时为 true。 */
+      /** 还有没给的时为 true：区间模式是窗口内更晚的（超过 limit 或整个结果放不下），条数模式是放不下的更早的。 */
       truncated?: boolean;
+      /** 区间模式还有没给的时，接着读的记号：给到的最后一条的毫秒时刻与那一毫秒里给过几条，写作「时刻#条数」。拆开写进 sinceTs 与 skip */
+      next?: string;
       /**
        * 条数模式：返回不满 limit 条时，读到的记录里略去的非对话记录（事件标记，如指令的回复、压缩分隔线）条数；没略去时缺省。
        */
@@ -38,7 +40,8 @@ export type SessionHistoryReadResult =
 export interface SessionHistoryService {
   /**
    * 读 options.sessionId 的历史。callCtx 的会话是取的一方，会话管理给的取用判定经 callCtx 的 approveFor 交出（每次调用一次）；
-   * 不放行时回 `{ error: 原因 }`
+   * 不放行时回 `{ error: 原因 }`。整个结果不超过 callCtx 的 resultMaxTokens，还留出 100 token 给调用方再添几项：放不下时先把长的各条
+   * 一起截短，还放不下就少给几条
    */
   getHistory(
     options: {
@@ -49,6 +52,8 @@ export interface SessionHistoryService {
       sinceTs?: number;
       /** 时间区间上界（毫秒）。区间模式下省略时默认取「现在」。 */
       untilTs?: number;
+      /** 区间模式：sinceTs 那一毫秒里跳过前几条（上一页给过的） */
+      skip?: number;
     },
     callCtx: ToolCallContext,
   ): Promise<SessionHistoryReadResult>;

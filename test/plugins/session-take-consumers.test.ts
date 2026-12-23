@@ -52,8 +52,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   那个群还没有会话的报错，不取
 // - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
 //   id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
-// - 跨会话历史与向量召回：两种被动注入同一种判法，只取被动的取法能取的（passive，在范围外的私聊也可能能取）；recent_messages 与
-//   memory_recall 搜参数 sessions 写明的会话、不写按范围内的，点名的各会话的判定一并交出。查询超取后逐条过规则，被拒的再多也不占名额
+// - 跨会话历史与向量召回：两种被动注入同一种判法，只取被动的取法能取的（passive，在范围外的私聊也可能能取）；recent_messages、
+//   session_search_messages 与 memory_recall 搜参数 sessions 写明的会话、不写按范围内的，点名的各会话的判定一并交出。查询超取后逐条过规则，被拒的再多也不占名额
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10000';
@@ -501,6 +501,13 @@ describe('跨会话历史与召回过规则', () => {
     [G3, '<群三记忆>'],
   ].map(([sessionId, content], i) => ({ score: 0.9 - i * 0.01, metadata: { sessionId, timestamp: i + 1, content } }));
 
+  /** 一次搜很多会话的工具与各自必给的参数 */
+  const SEARCHES = {
+    recent_messages: {},
+    session_search_messages: { text: '原文' },
+    memory_recall: { query: '<查>' },
+  };
+
   /** config 是历史记忆的配置；sessionValues 是各会话本会话层的会话管理设置（会话设置的替身） */
   async function setup(
     config: Record<string, unknown> = {},
@@ -542,12 +549,13 @@ describe('跨会话历史与召回过规则', () => {
     await app.plugins.register(sessionValuesPlugin(sessionValues, SAME_PLATFORM));
     await app.plugins.register(sessionManagerPlugin);
     await app.plugins.register(memoryHistory, { maxAgeMinutes: 0, ...config });
+    await app.plugins.register(sessionTools);
     await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: false },
       recallRoles: 'all',
     });
-    for (const name of [sessionManagerPlugin.name, memoryHistory.name, memoryVector.name]) {
+    for (const name of [sessionManagerPlugin.name, memoryHistory.name, sessionTools.name, memoryVector.name]) {
       const state = app.plugins.getPlugin(name)?.state;
       if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
     }
@@ -567,13 +575,13 @@ describe('跨会话历史与召回过规则', () => {
       recorder.call('recent_messages', {}, toolContext({ sessionId: G1, platform: 'onebot', ...ctx }));
     /** 这个人在群一里调一次工具：回结果与交给取用判定的判定；approveFor 换掉取用判定的结论，args 是另加的参数 */
     const search = async (
-      name: 'recent_messages' | 'memory_recall',
+      name: keyof typeof SEARCHES,
       userId: string,
       approveFor?: ToolCallContext['approveFor'],
       args: Record<string, unknown> = {},
     ) => {
       const { callCtx, judged } = judgedContext(userId, approveFor);
-      const out = await recorder.call(name, name === 'memory_recall' ? { query: '<查>', ...args } : args, callCtx);
+      const out = await recorder.call(name, { ...SEARCHES[name], ...args }, callCtx);
       return { out, judged };
     };
     return { save, passive, recent, search };
@@ -602,7 +610,7 @@ describe('跨会话历史与召回过规则', () => {
     expect(out).not.toContain('<没记会话记忆>');
   });
 
-  it('recent_messages 与 memory_recall 搜的会话：不写只交在范围内的，不交判定，owner 与别人一样（群看能读到的会话，别的场所的私聊不在范围内，对端本人来取也一样）；点名的交它们的判定、过了连范围外的也交；判不出来历的谁都不交', async () => {
+  it('recent_messages、session_search_messages 与 memory_recall 搜的会话：不写只交在范围内的，不交判定，owner 与别人一样（群看能读到的会话，别的场所的私聊不在范围内，对端本人来取也一样）；点名的交它们的判定、过了连范围外的也交；判不出来历的谁都不交', async () => {
     const { save, search } = await setup();
     await save(G2, '<群二原文>');
     await save(PB, '<B 私聊原文>');
@@ -622,6 +630,7 @@ describe('跨会话历史与召回过规则', () => {
     ];
     for (const [tool, suffix] of [
       ['recent_messages', '原文'],
+      ['session_search_messages', '原文'],
       ['memory_recall', '记忆'],
     ] as const) {
       for (const userId of [A.userId, '30002', OWNER.userId]) {
@@ -646,11 +655,11 @@ describe('跨会话历史与召回过规则', () => {
     expect(out).toContain('<群三记忆>');
   });
 
-  it('recent_messages 与 memory_recall 的取用判定拒绝时照它拒绝：回它给的原因，不交原文', async () => {
+  it('recent_messages、session_search_messages 与 memory_recall 的取用判定拒绝时照它拒绝：回它给的原因，不交原文', async () => {
     const { save, search } = await setup();
     await save(G2, '<群二原文>');
     const refuse = async () => ({ ok: false as const, reason: '<取用判定给的原因>' });
-    for (const tool of ['recent_messages', 'memory_recall'] as const) {
+    for (const tool of ['recent_messages', 'session_search_messages', 'memory_recall'] as const) {
       expect(JSON.parse((await search(tool, OWNER.userId, refuse)).out), tool).toEqual({
         error: '<取用判定给的原因>',
       });

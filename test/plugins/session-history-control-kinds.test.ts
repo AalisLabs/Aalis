@@ -61,7 +61,10 @@ async function readHistory(
   host.provide.use(memory, {
     getHistory: async (_sessionId: string, limit: number) => stored.slice(-limit),
     getFullHistory: async (_sessionId: string, limit: number) => [...archived, ...stored].slice(-limit),
-    getMessagesBySessionRange: async () => [...archived, ...stored],
+    readEntries: async (_sessionId: string, { after = 0 }: { after?: number }) =>
+      [...archived, ...stored]
+        .filter(({ timestamp }) => (timestamp ?? Infinity) > after)
+        .map(message => ({ message, archived: false })),
   } as never);
   await app.plugins.register(sessionTools, config);
   const handler = handlers.get('session_get_history');

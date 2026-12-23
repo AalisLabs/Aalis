@@ -12,7 +12,7 @@
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "会话工具：按 sessionId 读取会话历史，按字数取一条长消息的一段，提供 session_get_history、session_read_message 工具与 session-history 服务",
+  "description": "会话工具：按 sessionId 读取会话历史，按字数取一条长消息的一段，按字、按人、按时间找原话，提供 session_get_history、session_read_message、session_search_messages 工具与 session-history 服务",
   "displayName": "会话工具",
   "type": "module",
   "keywords": [

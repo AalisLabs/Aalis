@@ -259,6 +259,18 @@ function parseSummary(text: string): { summary: string; keep?: string } {
 /** 按字数取一条消息的工具（plugin-tool-session） */
 const READ_TOOL = 'session_read_message';
 
+/** 找回原文的工具（plugin-tool-session）与各自怎么找 */
+const LOOKUPS = [
+  ['session_search_messages', '按字、按人找用 session_search_messages（只找本会话时 sessions 写 ["current"]）'],
+  ['session_get_history', '按时间取用 session_get_history'],
+] as const;
+
+/** 接在摘要后面的一句：原文还在、用哪个工具找回；这一轮没有这样的工具时没有这句 */
+function lookupNote(tools: ReadonlySet<string>): string | undefined {
+  const ways = LOOKUPS.filter(([name]) => tools.has(name)).map(([, how]) => how);
+  return ways.length > 0 ? `压缩掉的原文都还在会话记录里，摘要里没写的细节别猜：${ways.join('；')}。` : undefined;
+}
+
 /** 接在摘要后面的一段：哪几条只有开头进了摘要；这一轮有按字数取消息的工具时，各写上接着取的参数 */
 function clippedNote(clipped: readonly Clipped[], canRead: boolean): string {
   const now = Date.now();
@@ -1120,8 +1132,13 @@ async function run(caps: Caps): Promise<void> {
       try {
         const data = await new SummaryStore(memory.use).getSummary(view.sessionId);
         if (!data?.summary || read.cleared) return null;
-        const text = `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${data.summary}`;
-        return data.clipped?.length ? `${text}\n\n${clippedNote(data.clipped, view.tools.has(READ_TOOL))}` : text;
+        return [
+          `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${data.summary}`,
+          lookupNote(view.tools),
+          data.clipped?.length ? clippedNote(data.clipped, view.tools.has(READ_TOOL)) : undefined,
+        ]
+          .filter(part => part !== undefined)
+          .join('\n\n');
       } finally {
         reads.delete(read);
       }
