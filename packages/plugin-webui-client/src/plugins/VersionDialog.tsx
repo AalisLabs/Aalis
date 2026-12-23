@@ -5,10 +5,12 @@ import { useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Select } from '../components/Select';
+import { Tabs } from '../components/Tabs';
 import { fullTime, partsText } from '../format';
 import { text, tr } from '../language';
 import { useJson } from '../rest';
 import { t } from '../texts';
+import { Readme, useReadme } from './Readme';
 
 type VersionRow = WebuiRestResponse<'GET /api/marketplace/versions'>['versions'][number];
 /** 版本下拉里每一版后面写的成熟度 */
@@ -64,11 +66,14 @@ export function VersionDialog({
   const selected =
     row(picked) ?? row(installed) ?? row(pkg.version) ?? versions.find(each => each.upgradable) ?? versions[0];
   const published = Date.parse(selected?.publishedAt ?? '');
+  const [tab, setTab] = useState('readme');
+  // 两个标签页的内容都在这里取：来回切换时不重取
+  const readme = useReadme(selected && { name: pkg.name, version: selected.version });
   return (
     <Dialog
       open
       title={tr('marketVersionsFor', { name: pkg.name })}
-      size="form"
+      size="read"
       onClose={onClose}
       footer={
         <>
@@ -107,28 +112,44 @@ export function VersionDialog({
         />
       )}
       {selected && (
-        <div className="market-version-details" aria-live="polite">
-          <section className="market-version-section">
-            <h3>{tr('marketPublishedAt')}</h3>
-            <p>
-              {Number.isFinite(published) ? (
-                <time dateTime={selected.publishedAt}>{fullTime(published)}</time>
-              ) : (
-                tr('marketPublishedUnknown')
-              )}
-            </p>
-          </section>
-          <DetailList label={tr('marketDependencies')} items={selected.dependencies} />
-          <DetailList label={tr('marketPeerDependencies')} items={selected.peerDependencies} />
-          <DetailList label={tr('marketOptionalDependencies')} items={selected.optionalDependencies} />
-          <DetailList label={tr('marketRequires')} items={selected.service?.required ?? []} />
-          <DetailList label={tr('marketOptionalServices')} items={selected.service?.optional ?? []} />
-          <DetailList label={tr('marketProvides')} items={selected.service?.provides ?? []} />
-          {Object.keys(selected.dependencies).length +
-            Object.keys(selected.peerDependencies).length +
-            Object.keys(selected.optionalDependencies).length ===
-            0 && <p>{tr('marketNoDependencies')}</p>}
-        </div>
+        <Tabs
+          label={tr('marketDetails')}
+          items={[
+            { key: 'readme', title: tr('readme') },
+            { key: 'version', title: tr('marketVersionTab') },
+          ]}
+          value={tab}
+          onChange={setTab}
+        >
+          <div className="market-version-pane">
+            {tab === 'readme' ? (
+              <Readme readme={readme} level={3} />
+            ) : (
+              <div className="market-version-details" aria-live="polite">
+                <section className="market-version-section">
+                  <h3>{tr('marketPublishedAt')}</h3>
+                  <p>
+                    {Number.isFinite(published) ? (
+                      <time dateTime={selected.publishedAt}>{fullTime(published)}</time>
+                    ) : (
+                      tr('marketPublishedUnknown')
+                    )}
+                  </p>
+                </section>
+                <DetailList label={tr('marketDependencies')} items={selected.dependencies} />
+                <DetailList label={tr('marketPeerDependencies')} items={selected.peerDependencies} />
+                <DetailList label={tr('marketOptionalDependencies')} items={selected.optionalDependencies} />
+                <DetailList label={tr('marketRequires')} items={selected.service?.required ?? []} />
+                <DetailList label={tr('marketOptionalServices')} items={selected.service?.optional ?? []} />
+                <DetailList label={tr('marketProvides')} items={selected.service?.provides ?? []} />
+                {Object.keys(selected.dependencies).length +
+                  Object.keys(selected.peerDependencies).length +
+                  Object.keys(selected.optionalDependencies).length ===
+                  0 && <p>{tr('marketNoDependencies')}</p>}
+              </div>
+            )}
+          </div>
+        </Tabs>
       )}
     </Dialog>
   );

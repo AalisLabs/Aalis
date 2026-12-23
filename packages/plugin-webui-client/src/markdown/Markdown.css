@@ -17,6 +17,17 @@
   line-height: var(--leading-xl);
 }
 
+/* 整篇文档：四级起的标题与正文同号（最低两级浏览器另带下边距，去掉），一节与上一节之间多留白 */
+.markdown[data-article] :is(h4, h5, h6) {
+  margin-bottom: 0;
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+}
+
+.markdown[data-article] > :is(h3, h4, h5, h6):not(:first-child) {
+  margin-top: var(--space-6);
+}
+
 .markdown :is(ul, ol) {
   margin-bottom: 0;
   padding-left: var(--space-6);
@@ -76,6 +87,11 @@
 /* 字多的格子每行留得下六个字：旁边几列放不下时由表格横向滚动，不把它压成一行两个字 */
 .markdown :is(th, td)[data-wide] {
   min-width: 8em;
+}
+
+/* 中文能在任意两个字之间折行：不给最小宽度，列多的表格会挤到一列一个字宽，而不是横向滚动 */
+.markdown[data-article] :is(th, td) {
+  min-width: 5em;
 }
 
 .markdown :not(pre) > code {

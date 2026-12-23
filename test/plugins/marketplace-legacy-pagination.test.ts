@@ -40,7 +40,10 @@ function market(offline: boolean) {
       },
     } as never,
     'https://search.invalid',
-    () => new Map(names.map(name => [name, { version: '1.0.0', keywords: ['aalis-plugin'], provides: [], deps: [] }])),
+    () =>
+      new Map(
+        names.map(name => [name, { dir: '/zz', version: '1.0.0', keywords: ['aalis-plugin'], provides: [], deps: [] }]),
+      ),
     () => {},
   );
   return async (page?: string, publisher?: string) => {

@@ -769,7 +769,7 @@ export function createPackageManager(
   function registry(): Promise<string> {
     if (!registryUrl) {
       // 与 install / update 同一 cwd：项目根的 .npmrc 一并生效
-      registryUrl = runNpm(['config', 'get', 'registry'], deps.projectRoot()).then(({ stdout: out }) => {
+      registryUrl = npm(['config', 'get', 'registry'], deps.projectRoot()).then(out => {
         const url = out.trim().replace(/\/+$/, '');
         if (!/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url)) {
           throw new Error(`npm config get registry 的输出不是 http(s) 地址：${JSON.stringify(out.trim())}`);

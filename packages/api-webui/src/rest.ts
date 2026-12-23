@@ -591,6 +591,14 @@ export interface WebuiRestRoutes {
       installed?: string;
     };
   };
+  /**
+   * 包根目录的 README：不给 version、或给的就是本机已装的那一版时读本机这份，别的版本从安装源的压缩包里取。没有 README 时两样都
+   * 没有；太长的只给开头一段，带 truncated
+   */
+  'GET /api/marketplace/readme': {
+    query: { name: string; version?: string };
+    response: { markdown?: string; truncated?: true };
+  };
   'GET /api/marketplace/depgraph': { query: { name: string; version?: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */
   'POST /api/marketplace/install': { body: PackageRequest; response: InstallResult };

@@ -132,6 +132,7 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
     expect(map.get('@aalis/api-webui')?.deps).toEqual([]); // 无依赖 → 空数组
     expect(map.get('@aalis/plugin-foo')?.version).toBe('0.9.0');
     expect(map.get('@aalis/api-webui')?.version, '无 version 字段则 undefined').toBeUndefined();
+    expect(map.get('@aalis/core')?.dir).toBe('/nm/@aalis/core');
   });
 
   it('本地扫描只接受全是字符串的关键词数组', () => {

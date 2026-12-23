@@ -2739,9 +2739,9 @@ describe('registry()：安装实际使用的 npm 源', () => {
     expect(calls).toEqual([{ cmd: 'npm', args: ['config', 'get', 'registry'], cwd: ROOT }]);
   });
 
-  it('查询失败时拒绝且不缓存：下一次调用重查', async () => {
-    const { pm, calls } = withNpmConfig([new Error('npm: command not found'), 'https://registry.npmjs.org/']);
-    await expect(pm.registry()).rejects.toThrow('npm: command not found');
+  it('查询失败时拒绝且不缓存：写认出的原因与修法，不带 npm 的整段输出；下一次调用重查', async () => {
+    const { pm, calls } = withNpmConfig([new Error(NETWORK_DOWN), 'https://registry.npmjs.org/']);
+    await expect(pm.registry()).rejects.toThrow(new Error(NETWORK_REASON));
     expect(await pm.registry()).toBe('https://registry.npmjs.org');
     expect(calls).toHaveLength(2);
   });

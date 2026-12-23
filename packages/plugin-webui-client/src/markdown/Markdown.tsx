@@ -17,11 +17,13 @@ import './Markdown.css';
 // 链接只许 http、https 与 mailto；公式不信任输入（\href 等不生效）。裸换行照写的换行显示。
 // 单个 ~ 不是删除线（常用来写「约」）；公式的写法见 latex.ts。
 // plain 只认段落与列表，其余写法在解析时关掉（micromark 的 disable），按原文显示；分隔线的检查也随之关掉，单独一行的
-// `- - -` 会成为空的嵌套列表（指令回复不这样写）
+// `- - -` 会成为空的嵌套列表（指令回复不这样写）。
+// article 是整篇文档的写法：段内的换行并成一段，原始 HTML 不显示；链接与图片都只认网址，别的（指包里文件的相对地址、媒体地址）只留文字；
+// 这样排出来看得到的一样都没有时写一句话
 
-const remarkPlugins = (streaming: boolean): Options['remarkPlugins'] => [
+const remarkPlugins = (streaming: boolean, breaks: boolean): Options['remarkPlugins'] => [
   [remarkGfm, { singleTilde: false }],
-  remarkBreaks,
+  ...(breaks ? [remarkBreaks] : []),
   [mathAndTables, { streaming }],
 ];
 const PLAIN_DISABLED = [
@@ -51,7 +53,7 @@ const PLAIN_REMARK_PLUGINS: Options['remarkPlugins'] = [
   },
   remarkBreaks,
 ];
-const REHYPE_PLUGINS: Options['rehypePlugins'] = [
+const REHYPE_PLUGINS: NonNullable<Options['rehypePlugins']> = [
   [rehypeHighlight, { plainText: ['mermaid'] }],
   [
     rehypeKatex,
@@ -62,7 +64,42 @@ const REHYPE_PLUGINS: Options['rehypePlugins'] = [
 type Element = NonNullable<ExtraProps['node']>;
 type ElementContent = Element['children'][number];
 
-const urlTransform: UrlTransform = (url, key) => (key !== 'href' || /^(https?|mailto):/i.test(url) ? url : '');
+const isLink = (url: string) => /^(https?|mailto):/i.test(url);
+const urlTransform: UrlTransform = (url, key) => (key !== 'href' || isLink(url) ? url : '');
+const articleUrlTransform: UrlTransform = url => (isLink(url) ? url : '');
+
+const headingsIn = (node: Pick<Element, 'children'>): Element[] =>
+  node.children.flatMap(child =>
+    child.type !== 'element' ? [] : /^h[1-6]$/.test(child.tagName) ? [child] : headingsIn(child),
+  );
+
+/** 整篇文档的标题：开头的一级标题去掉（外面已经有标题），其余最高的一级挪到 top 级，往下依次 */
+const articleHeadings = (top: number) => (tree: Pick<Element, 'children'>) => {
+  const start = tree.children.findIndex(node => node.type === 'element');
+  if ((tree.children[start] as Element | undefined)?.tagName === 'h1') tree.children.splice(start, 1);
+  const headings = headingsIn(tree);
+  const levels = headings.map(heading => Number(heading.tagName[1]));
+  const shift = top - Math.min(...levels);
+  for (const [i, heading] of headings.entries()) heading.tagName = `h${Math.min(6, levels[i] + shift)}`;
+};
+
+/** 不当图片显示的图片写成什么字：替代文字；没写、只有空白的，外站图片写网址，别的没有字 */
+const imageText = (src: string, alt = '') => alt.trim() || (isWebUrl(src) ? src : '');
+
+/** 排出来看不看得到：字（代码、图、公式、表格里的都是），与图片写成的字；原始 HTML 与分隔线都不算 */
+const isVisible = (node: ElementContent): boolean => {
+  if (node.type === 'text') return node.value.trim() !== '';
+  if (node.type !== 'element') return false;
+  const { src, alt } = node.properties;
+  return node.tagName === 'img' ? imageText(String(src), String(alt)) !== '' : node.children.some(isVisible);
+};
+
+/** 看得到的一样都没有的整篇文档换成一句话 */
+const blankArticle = () => (tree: Pick<Element, 'children'>) => {
+  if (tree.children.some(isVisible)) return;
+  const text = { type: 'text' as const, value: tr('readmeBlank') };
+  tree.children = [{ type: 'element', tagName: 'p', properties: { className: 'page-empty' }, children: [text] }];
+};
 
 /** 看得见的文字：公式另有给读屏的一份（katex-mathml，带着源码），不算 */
 function textOf(node: ElementContent | undefined): string {
@@ -109,7 +146,7 @@ const COMPONENTS: Components = {
     if (typeof src === 'string' && isWebUrl(src)) {
       return (
         <a href={src} target="_blank" rel="noopener noreferrer">
-          {alt || src}
+          {imageText(src, alt)}
         </a>
       );
     }
@@ -148,6 +185,8 @@ interface MarkdownProps {
   streaming?: boolean;
   /** 只认段落与列表：转述了别人原话的文字（如指令的回复）用它，写法照原文显示 */
   plain?: boolean;
+  /** 整篇文档（如包的 README）用它，值是正文里最高一级标题的级数：接在所在那一块的标题下面，读屏能按标题跳 */
+  article?: number;
 }
 
 interface SourceProps {
@@ -175,16 +214,20 @@ class SourceOnError extends Component<SourceProps, SourceState> {
 }
 
 /** 一段 Markdown：字号与行高跟着外面 */
-export const Markdown = memo(function Markdown({ text, streaming = false, plain = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, streaming = false, plain = false, article }: MarkdownProps) {
+  const isArticle = article !== undefined;
   return (
-    <div className="markdown">
+    <div className="markdown" data-article={isArticle || undefined}>
       <Streaming.Provider value={streaming}>
         <SourceOnError text={text}>
           <ReactMarkdown
-            remarkPlugins={plain ? PLAIN_REMARK_PLUGINS : remarkPlugins(streaming)}
-            rehypePlugins={plain ? [] : REHYPE_PLUGINS}
+            remarkPlugins={plain ? PLAIN_REMARK_PLUGINS : remarkPlugins(streaming, !isArticle)}
+            rehypePlugins={
+              plain ? [] : isArticle ? [...REHYPE_PLUGINS, [articleHeadings, article], blankArticle] : REHYPE_PLUGINS
+            }
             components={COMPONENTS}
-            urlTransform={urlTransform}
+            urlTransform={isArticle ? articleUrlTransform : urlTransform}
+            skipHtml={isArticle}
           >
             {text}
           </ReactMarkdown>

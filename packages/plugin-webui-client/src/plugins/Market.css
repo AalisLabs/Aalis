@@ -154,12 +154,16 @@
   padding-inline: var(--space-4);
 }
 
+.market-version-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
 .market-version-details {
   display: grid;
   gap: var(--space-3);
-  margin-top: var(--space-4);
-  max-height: 45dvh;
-  overflow-y: auto;
 }
 
 .market-version-section h3 {

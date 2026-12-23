@@ -288,7 +288,11 @@ describe('classifyPackage（按类型关键词分类）', () => {
 
 describe('resolveLocalInfo（三路信号汇总；两种部署形态各有陷阱）', () => {
   it('脚手架形态：根声明了 semver + 装在 node_modules → registry，可更新', () => {
-    const info = resolveLocalInfo('^0.9.1', { version: '0.9.1', keywords: ['aalis-plugin'], provides: [] }, undefined);
+    const info = resolveLocalInfo(
+      '^0.9.1',
+      { dir: '/zz', version: '0.9.1', keywords: ['aalis-plugin'], provides: [] },
+      undefined,
+    );
     expect(info?.origin).toBe('registry');
     expect(info?.version).toBe('0.9.1');
     expect(info?.request).toBe('^0.9.1');
@@ -297,19 +301,21 @@ describe('resolveLocalInfo（三路信号汇总；两种部署形态各有陷阱
   it('脚手架形态：装在 node_modules 但不在根 dependencies → transitive（父包拉进来的）', () => {
     // 实测：@aalis/api-memory 由 plugin-memory-inmemory 引入，与直装包路径同形，
     // 只有「不在根 dependencies」这一条能把它们分开。
-    expect(resolveLocalInfo(undefined, { version: '0.9.0', provides: [] }, undefined)?.origin).toBe('transitive');
+    expect(resolveLocalInfo(undefined, { dir: '/zz', version: '0.9.0', provides: [] }, undefined)?.origin).toBe(
+      'transitive',
+    );
   });
 
   it('只扫描到时，来源为工作区，版本来自扫描', () => {
-    const info = resolveLocalInfo(undefined, undefined, { version: '0.9.0', provides: [] });
+    const info = resolveLocalInfo(undefined, undefined, { dir: '/zz', version: '0.9.0', provides: [] });
     expect(info).toMatchObject({ origin: 'workspace', version: '0.9.0' });
   });
 
   it('安装集与扫描都有时优先使用安装集，来源按根声明判定', () => {
     const info = resolveLocalInfo(
       'workspace:*',
-      { version: '0.9.1', provides: [] },
-      { version: '0.9.0', provides: [] },
+      { dir: '/zz', version: '0.9.1', provides: [] },
+      { dir: '/zz', version: '0.9.0', provides: [] },
     );
     expect(info).toMatchObject({ origin: 'workspace', version: '0.9.1' });
   });
@@ -319,15 +325,21 @@ describe('resolveLocalInfo（三路信号汇总；两种部署形态各有陷阱
   });
 
   it('显示名取本地那份 package.json 的：装在 node_modules 的取解析到的，工作区的取扫描读到的', () => {
-    expect(resolveLocalInfo('^1.0.0', { displayName: '本地', provides: [] }, undefined)?.displayName).toBe('本地');
-    expect(resolveLocalInfo(undefined, undefined, { displayName: '工作区', provides: [] })?.displayName).toBe('工作区');
+    expect(resolveLocalInfo('^1.0.0', { dir: '/zz', displayName: '本地', provides: [] }, undefined)?.displayName).toBe(
+      '本地',
+    );
+    expect(
+      resolveLocalInfo(undefined, undefined, { dir: '/zz', displayName: '工作区', provides: [] })?.displayName,
+    ).toBe('工作区');
   });
 
   it('提供的服务取本地那份 package.json 声明的：装在 node_modules 的取解析到的，工作区的取扫描读到的', () => {
-    expect(resolveLocalInfo('^1.0.0', { version: '1.0.0', provides: ['llm'] }, undefined)?.provides).toEqual(['llm']);
-    expect(resolveLocalInfo(undefined, undefined, { version: '1.0.0', provides: ['embedding'] })?.provides).toEqual([
-      'embedding',
-    ]);
+    expect(
+      resolveLocalInfo('^1.0.0', { dir: '/zz', version: '1.0.0', provides: ['llm'] }, undefined)?.provides,
+    ).toEqual(['llm']);
+    expect(
+      resolveLocalInfo(undefined, undefined, { dir: '/zz', version: '1.0.0', provides: ['embedding'] })?.provides,
+    ).toEqual(['embedding']);
   });
 });
 
@@ -335,14 +347,21 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
   const local = new Map<string, LocalPkgInfo>([
     [
       '@aalis/plugin-b',
-      { version: '0.9.0', request: '^0.9.0', origin: 'registry', keywords: ['aalis-plugin'], provides: [] },
+      { dir: '/zz', version: '0.9.0', request: '^0.9.0', origin: 'registry', keywords: ['aalis-plugin'], provides: [] },
     ],
     [
       '@aalis/plugin-a',
-      { version: '0.9.1', request: 'workspace:*', origin: 'workspace', keywords: ['aalis-plugin'], provides: [] },
+      {
+        dir: '/zz',
+        version: '0.9.1',
+        request: 'workspace:*',
+        origin: 'workspace',
+        keywords: ['aalis-plugin'],
+        provides: [],
+      },
     ],
-    ['express', { version: '4.0.0', request: '^4', origin: 'registry', keywords: ['http'], provides: [] }],
-    ['@aalis/api-c', { version: '0.9.0', origin: 'transitive', keywords: ['aalis-api'], provides: [] }],
+    ['express', { dir: '/zz', version: '4.0.0', request: '^4', origin: 'registry', keywords: ['http'], provides: [] }],
+    ['@aalis/api-c', { dir: '/zz', version: '0.9.0', origin: 'transitive', keywords: ['aalis-api'], provides: [] }],
   ]);
 
   it('只收带 Aalis 类型关键词的包，剔除普通第三方库后按名排序', () => {
@@ -369,8 +388,11 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
 
   it('卡片带上本地 package.json 的显示名，没有的不带', () => {
     const shown = new Map<string, LocalPkgInfo>([
-      ['@aalis/plugin-a', { origin: 'registry', keywords: ['aalis-plugin'], displayName: '甲插件', provides: [] }],
-      ['@aalis/plugin-b', { origin: 'registry', keywords: ['aalis-plugin'], provides: [] }],
+      [
+        '@aalis/plugin-a',
+        { dir: '/zz', origin: 'registry', keywords: ['aalis-plugin'], displayName: '甲插件', provides: [] },
+      ],
+      ['@aalis/plugin-b', { dir: '/zz', origin: 'registry', keywords: ['aalis-plugin'], provides: [] }],
     ]);
     expect(toLocalPackages(shown, '').map(p => [p.name, p.displayName])).toEqual([
       ['@aalis/plugin-a', '甲插件'],
@@ -386,10 +408,16 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
     const described = new Map<string, LocalPkgInfo>([
       [
         '@aalis/plugin-a',
-        { origin: 'registry', keywords: ['aalis-plugin'], description: 'Vector memory', provides: ['embedding'] },
+        {
+          dir: '/zz',
+          origin: 'registry',
+          keywords: ['aalis-plugin'],
+          description: 'Vector memory',
+          provides: ['embedding'],
+        },
       ],
-      ['@aalis/plugin-b', { origin: 'registry', keywords: ['aalis-plugin', 'browser'], provides: [] }],
-      ['@aalis/api-c', { origin: 'transitive', keywords: ['aalis-api'], provides: [] }],
+      ['@aalis/plugin-b', { dir: '/zz', origin: 'registry', keywords: ['aalis-plugin', 'browser'], provides: [] }],
+      ['@aalis/api-c', { dir: '/zz', origin: 'transitive', keywords: ['aalis-api'], provides: [] }],
     ]);
     const names = (q: string) => toLocalPackages(described, q).map(p => p.name);
     expect(names('plugin-a')).toEqual(['@aalis/plugin-a']);
@@ -411,7 +439,9 @@ describe('toMarketplacePackages 的本地实况注入', () => {
   };
 
   const localX = (name: string): LocalPkgInfo | undefined =>
-    name === '@aalis/plugin-x' ? { version: '1.0.0', request: '^1.0.0', origin: 'registry', provides: [] } : undefined;
+    name === '@aalis/plugin-x'
+      ? { dir: '/zz', version: '1.0.0', request: '^1.0.0', origin: 'registry', provides: [] }
+      : undefined;
   const latest = (version: string) => () => ({ version, provides: [] });
 
   it('version 是安装源上的 latest，resolved 才是本地已装版本——两者不可混同', () => {
@@ -445,7 +475,7 @@ describe('toMarketplacePackages 的本地实况注入', () => {
         ? { version: '1.0.0', provides: ['embedding'] }
         : { version: '1.2.0', provides: ['zz-new'] };
     const local = (name: string): LocalPkgInfo | undefined =>
-      name === '@aalis/plugin-x' ? { version: '1.0.0', origin: 'registry', provides: ['llm'] } : undefined;
+      name === '@aalis/plugin-x' ? { dir: '/zz', version: '1.0.0', origin: 'registry', provides: ['llm'] } : undefined;
     const byName = new Map(
       toMarketplacePackages(data, new Set(['@aalis/plugin-x']), remote, local).map(p => [p.name, p.provides]),
     );
@@ -460,7 +490,9 @@ describe('toMarketplacePackages 的本地实况注入', () => {
         ? { version: '1.0.0', displayName: '乙插件', provides: [] }
         : { version: '1.2.0', displayName: '甲插件（新版）', provides: [] };
     const local = (displayName?: string) => (name: string) =>
-      name === '@aalis/plugin-x' ? ({ origin: 'registry', displayName, provides: [] } as LocalPkgInfo) : undefined;
+      name === '@aalis/plugin-x'
+        ? ({ dir: '/zz', origin: 'registry', displayName, provides: [] } as LocalPkgInfo)
+        : undefined;
     const shown = (localOf: (name: string) => LocalPkgInfo | undefined) =>
       toMarketplacePackages(data, new Set(['@aalis/plugin-x']), remote, localOf).map(p => [p.name, p.displayName]);
     expect(shown(local('甲插件'))).toEqual([

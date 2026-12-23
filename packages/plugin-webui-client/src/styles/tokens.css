@@ -63,6 +63,8 @@
   --menu-w: 13.5rem;
   --dialog-w: 25rem;
   --dialog-form-w: 35rem;
+  --dialog-read-w: 44rem;
+  --dialog-read-h: 45rem;
   --toast-w: 22.5rem;
 
   /* 卡片（代码块、工具卡的细节、自己的气泡、审批卡）的填充色下面垫的底：平时不垫，铺着壁纸时外壳换成实底 */

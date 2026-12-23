@@ -127,15 +127,8 @@ describe('请求失败时取消应答正文', () => {
 
   it.each([
     ['检索', 'GET /api/marketplace', { q: '' }, 503, 200, '返回 503'],
-    [
-      '取一个包的版本表',
-      'GET /api/marketplace/versions',
-      { name: 'zz-demo' },
-      503,
-      503,
-      '暂时无法读取安装源的版本信息',
-    ],
-    ['源上没有这个包', 'GET /api/marketplace/versions', { name: 'zz-demo' }, 404, 503, '暂时无法读取安装源的版本信息'],
+    ['取一个包的版本表', 'GET /api/marketplace/versions', { name: 'zz-demo' }, 503, 503, '返回 503'],
+    ['源上没有这个包', 'GET /api/marketplace/versions', { name: 'zz-demo' }, 404, 404, '安装源上没有 zz-demo'],
   ] as const)('插件市场：%s', async (_what, path, query, upstream, status, said) => {
     respond = failing(upstream);
     const appDir = mkdtempSync(join(tmpdir(), 'aalis-market-body-'));

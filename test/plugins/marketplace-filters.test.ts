@@ -49,7 +49,10 @@ function market(fetchFixed: (url: string) => Promise<Response>, local: typeof PA
     'https://search.invalid',
     () =>
       new Map(
-        local.map(({ name, keywords }) => [name, { version: '1.0.0', keywords, provides: [], deps: [] as string[] }]),
+        local.map(({ name, keywords }) => [
+          name,
+          { dir: '/zz', version: '1.0.0', keywords, provides: [], deps: [] as string[] },
+        ]),
       ),
     () => {},
   );

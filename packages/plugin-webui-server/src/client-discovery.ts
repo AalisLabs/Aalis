@@ -86,6 +86,8 @@ export function dependencyNames(pkg: Record<string, unknown>): string[] {
 
 /** 本地扫到的一个包：它自身的元数据 + 它依赖了谁。 */
 export interface LocalScanEntry {
+  /** 包目录 */
+  dir: string;
   /** 该包 package.json 的 version。缺字段则 undefined。 */
   version?: string;
   /** 该包的 keywords。离线降级路径靠它筛出 aalis 组件——缺了这些包就整批看不见。 */
@@ -112,9 +114,11 @@ export function collectLocalPackageDeps(
   for (const base of scanDirs) {
     if (!env.existsSync(base)) continue;
     for (const entry of env.readdirSync(base)) {
-      const pkg = env.readJson(env.join(base, entry, 'package.json'));
+      const dir = env.join(base, entry);
+      const pkg = env.readJson(env.join(dir, 'package.json'));
       if (!isRecord(pkg) || typeof pkg.name !== 'string') continue;
       out.set(pkg.name, {
+        dir,
         version: typeof pkg.version === 'string' ? pkg.version : undefined,
         keywords: keywordsOf(pkg.keywords),
         description: typeof pkg.description === 'string' ? pkg.description : undefined,

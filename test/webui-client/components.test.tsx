@@ -703,6 +703,21 @@ describe('Tabs', () => {
     expect(plan.getAttribute('aria-selected')).toBe('true');
   });
 
+  it('换了标签，内容从顶上开始，不接着上一个标签滚到的地方', () => {
+    const items = ['a', 'b'].map(key => ({ key, title: key }));
+    const show = (value: string) => (
+      <Tabs label="测试" items={items} value={value} onChange={() => {}}>
+        内容
+      </Tabs>
+    );
+    const { rerender } = render(show('a'));
+    screen.getByRole('tabpanel').scrollTop = 300;
+    rerender(show('a'));
+    expect(screen.getByRole('tabpanel').scrollTop).toBe(300);
+    rerender(show('b'));
+    expect(screen.getByRole('tabpanel').scrollTop).toBe(0);
+  });
+
   it('可以关闭时：标签列表里只有标签；列表之后是关闭选中标签的按钮，在 Tab 顺序与读屏树里，提示写出 Delete；选中的标签按 Delete 也能关', () => {
     stubPlatform('Win32');
     const onClose = vi.fn();

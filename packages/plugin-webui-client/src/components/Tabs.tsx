@@ -104,8 +104,15 @@ export function Tabs({ label, items, value, onChange, onClose, trailing, childre
         )}
         {trailing}
       </div>
+      {/* 换了标签就换一个元素：滚动位置随之归零 */}
       {selectedIndex >= 0 && (
-        <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${selectedIndex}`} className="tabs-panel">
+        <div
+          key={value}
+          role="tabpanel"
+          id={`${id}-panel`}
+          aria-labelledby={`${id}-${selectedIndex}`}
+          className="tabs-panel"
+        >
           {children}
         </div>
       )}

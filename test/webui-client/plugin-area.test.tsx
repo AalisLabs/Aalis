@@ -819,6 +819,46 @@ describe('详情', () => {
     expect(await detail().findByText('这一家现在不在，现在用：看图（全局偏好）')).toBeTruthy();
   });
 
+  it('说明：缺省收起、不取；展开时读本机这份，标题接在这一块下面；收起后不显示。放在头部之后、配置之前', async () => {
+    const readme = '/api/marketplace/readme?name=zz-mongo';
+    const rows = [plugin('zz-mongo', { configSchema: { level: { type: 'number', label: '级别' } } })];
+    app = await renderApp(
+      '/plugins/zz-mongo',
+      {},
+      pluginRest(rows, { [readme]: { markdown: '# 文档库\n\n## 要先准备什么\n\n一个数据库' } }),
+    );
+    const heading = await detail().findByRole('heading', { level: 3, name: '说明' });
+    const block = within(heading.closest('section') as HTMLElement);
+    const toggle = block.getByRole('button', { name: '说明' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(restCalls().some(call => call.path.startsWith('/api/marketplace/readme'))).toBe(false);
+    const follows = (a: Node, b: Node) => a.compareDocumentPosition(b) === Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(follows(detail().getByRole('button', { name: '重载' }), heading)).toBe(true);
+    expect(follows(heading, document.getElementById('config') as HTMLElement)).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(await block.findByRole('heading', { level: 4, name: '要先准备什么' })).toBeTruthy();
+    expect(restCalls().filter(call => call.path === readme)).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(block.queryByText('一个数据库')).toBeNull();
+  });
+
+  it('说明：其余实例按包名取同一份；取不到时写原因、可以重试，「查看日志」链到提供界面的实例', async () => {
+    const replies = [Response.json({ error: '安装目录里没有 zz-model' }, { status: 404 }), {}];
+    app = await renderApp(
+      `/plugins/${encodeURIComponent('zz-model:backup')}`,
+      {},
+      pluginRest(undefined, { '/api/marketplace/readme?name=zz-model': () => replies.shift() }),
+    );
+    fireEvent.click(await detail().findByRole('button', { name: '说明' }));
+    const alert = within(await detail().findByRole('alert'));
+    expect(alert.getByText('说明没取到')).toBeTruthy();
+    expect(alert.getByText('安装目录里没有 zz-model')).toBeTruthy();
+    expect(alert.getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe('/health/logs?plugin=zz-ui');
+    fireEvent.click(alert.getByRole('button', { name: '重试' }));
+    expect(await detail().findByText('这个包没有说明')).toBeTruthy();
+  });
+
   it('页面：只列页面名，插件页面与设置里的一节可以点开，会话面板只写名字；没有页面时整块不出现', async () => {
     const pages = [
       { ...BOARD, instance: 'zz-mongo' },

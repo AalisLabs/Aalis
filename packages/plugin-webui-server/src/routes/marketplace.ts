@@ -11,7 +11,7 @@ import {
   type ServiceSelection,
   type Services,
 } from '@aalis/core';
-import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { isTextError, TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {
   classifyDepSpec,
   compareVersions,
@@ -23,6 +23,7 @@ import {
 import type express from 'express';
 import { dependencyNames, keywordsOf, type LocalScanEntry, manifestDisplay } from '../client-discovery.js';
 import { isRecord } from '../is-record.js';
+import { readmeInDir, readmeInTarball } from '../readme.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
 import { mapMarketplace } from './marketplace-concurrency.js';
@@ -263,6 +264,7 @@ export function localPackageLookup(
     try {
       const pkg = JSON.parse(readFileSync(path, 'utf-8')) as Pick<LocalMeta, 'version' | 'keywords' | 'description'>;
       return {
+        dir: dirname(path),
         version: pkg.version,
         keywords: keywordsOf(pkg.keywords),
         description: pkg.description,
@@ -460,12 +462,29 @@ interface RegistryDoc {
 }
 
 /**
+ * 向源取东西没成功时往外交的错误。超时与断开时运行时给的是英文原话：超时换成 timedOut 这一句，断开与其他网络错误写成 interrupted、
+ * 带上原话，不给 interrupted 的由外面的话写明没连上，照原样。已经写明原因的（TextError，如出口策略拒绝、压缩包损坏）与客户端自己
+ * 断开的照原样
+ */
+function sourceError(
+  err: unknown,
+  timedOut: 'registryTimeout' | 'marketDownloadTimeout',
+  interrupted?: 'marketVersionsInterrupted' | 'marketDownloadInterrupted',
+): unknown {
+  // 时限到了与客户端断开都是中止，中止的原因是 DOMException
+  if (err instanceof DOMException) {
+    return err.name === 'TimeoutError' ? new TextError(t(timedOut, { seconds: SEARCH_TIMEOUT_MS / 1000 })) : err;
+  }
+  return interrupted && !isTextError(err) ? new TextError(t(interrupted, { reason: textOf(err) })) : err;
+}
+
+/**
  * 按包名向源取一份文档：整份 packument（`{源}/{包}`），`latest` 时取 latest 标签那一版的清单（`{源}/{包}/latest`）。向源取包信息
  * 一律经这里，包名拼进地址只有一种写法：带作用域的包名原样带着斜杠（`@scope/name`），两种请求一致，一个源要么都认、要么都不认。
  * 不用转义的写法（npm 客户端取整份 packument 时把斜杠写成 `%2f`）：`/latest` 这一条 npm 客户端不用，转义写法在它上面没有客户端
  * 的用法可依，原样斜杠是它在官方源上的写法。包名由调用方先过 {@link PKG_NAME_RE}。带时限，客户端断开时随 signal 停下（见
- * route.ts 的 clientGone）。回 404 时为 null（源上没有这个包；取 latest 时也可能只是没有这个标签），回别的非 2xx 时为 undefined；
- * 连不上、超时、被中止、回的不是 JSON 时抛错
+ * route.ts 的 clientGone）。回 404 时为 null（源上没有这个包；取 latest 时也可能只是没有这个标签）；回别的非 2xx、连不上、超时、
+ * 被中止、回的不是 JSON 时抛错
  */
 async function fetchPackageDoc(
   network: Pick<Network, 'fetchFixed'>,
@@ -473,13 +492,18 @@ async function fetchPackageDoc(
   name: string,
   signal: AbortSignal,
   latest = false,
-): Promise<RegistryDoc | null | undefined> {
-  const r = await network.fetchFixed(`${base}/${name}${latest ? '/latest' : ''}`, {
-    signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
-  });
-  if (r.ok) return (await r.json()) as RegistryDoc;
-  await r.body?.cancel().catch(() => {});
-  return r.status === 404 ? null : undefined;
+): Promise<RegistryDoc | null> {
+  try {
+    const r = await network.fetchFixed(`${base}/${name}${latest ? '/latest' : ''}`, {
+      signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
+    });
+    if (r.ok) return (await r.json()) as RegistryDoc;
+    await r.body?.cancel().catch(() => {});
+    if (r.status === 404) return null;
+    throw new TextError(t('registryStatus', { status: r.status }));
+  } catch (err) {
+    throw sourceError(err, 'registryTimeout', 'marketVersionsInterrupted');
+  }
 }
 
 /**
@@ -498,7 +522,6 @@ async function fetchLatest(
   if (!PKG_NAME_RE.test(name)) return undefined;
   try {
     const body = await fetchPackageDoc(network, base, name, signal, channel === 'stable');
-    if (body === undefined) return undefined;
     if (
       channel === 'stable' &&
       typeof body?.version === 'string' &&
@@ -527,8 +550,8 @@ interface MarketplaceRoutesCaps {
   packageManager: Pick<ServiceSelection<PackageManagerService>, 'present' | 'use'>;
   /** 宿主的安装集目录（host-paths）；宿主不提供时市场列表与系统组件页回 503 */
   appDir?: string;
-  /** 检索源与安装源是配置里的固定服务，经网络服务按本实例的出口连 */
-  network: Pick<Network, 'fetchFixed'>;
+  /** 检索源与安装源是配置里的固定服务，经网络服务按本实例的出口连；源上写的别处的包地址按不可信网址取 */
+  network: Pick<Network, 'fetchFixed' | 'fetchUntrusted'>;
 }
 
 /** 注册插件市场 REST 路由 */
@@ -572,7 +595,7 @@ export function registerMarketplaceRoutes(
   };
   /**
    * 查版本用的源。package-manager 在场时是它报告的安装源，最新版与「可更新」才与真正装到的一致；
-   * 不在场时装卸更新都不可用，退回检索源只作展示。安装源查不到时返回 error：调用方不查最新版，并如实说明。
+   * 不在场时装卸更新都不可用，退回检索源只作展示。安装源查不到时返回 error，写明原因。
    */
   const versionSource = async (): Promise<{ base: string } | { error: TextRef }> => {
     if (!caps.packageManager.present) return { base: searchBase };
@@ -585,7 +608,7 @@ export function registerMarketplaceRoutes(
       return { error: t('noInstallSource', { error: reason }) };
     }
   };
-  /** 调用方先校验包名。安装源查不到时为 undefined；源回非 2xx 时的值与连接失败等抛错同 fetchPackageDoc。 */
+  /** 调用方先校验包名。安装源查不到时为 undefined，别的同 fetchPackageDoc */
   const fetchPackument = async (name: string, signal: AbortSignal) => {
     const source = await versionSource();
     if ('error' in source) return undefined;
@@ -672,7 +695,7 @@ export function registerMarketplaceRoutes(
         return value;
       } catch (error) {
         const last = indexCache.get(kw);
-        if (gone.aborted || !last) throw error;
+        if (gone.aborted || !last) throw sourceError(error, 'registryTimeout');
         return { ...last.value, stale: true };
       }
     };
@@ -768,7 +791,7 @@ export function registerMarketplaceRoutes(
             warning: textClauses([
               ...(stale ? [t('searchStale')] : []),
               ...(failed ? [t('searchPartial', { error: textOf(failed.reason) })] : []),
-              ...('error' in source ? [source.error] : []),
+              ...('error' in source ? [t('latestHidden', { reason: source.error })] : []),
             ]),
           }
         : {}),
@@ -846,19 +869,32 @@ export function registerMarketplaceRoutes(
     });
   });
 
+  /**
+   * 安装源的地址与它上面这个包的文档。查不到安装源、源上没有这个包时写明原因回应、交回 undefined；别的同 fetchPackageDoc
+   */
+  const packumentOrError = async (name: string, res: express.Response<{ error: TextRef }>, signal: AbortSignal) => {
+    const source = await versionSource();
+    if ('error' in source) {
+      res.status(503).json({ error: source.error });
+      return undefined;
+    }
+    const packument = await fetchPackageDoc(caps.network, source.base, name, signal);
+    if (packument) return { base: source.base, packument };
+    res.status(404).json({ error: t('marketPackageMissing', { name }) });
+    return undefined;
+  };
+
   // 安装源上这一档收的各版，每一版带发布日期、依赖范围与服务声明；远端清单是外来数据，不成形的不给
   route(expressApp, 'GET /api/marketplace/versions', async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name : '';
     if (!PKG_NAME_RE.test(name)) {
       res.status(400).json({ error: t('packageNameInvalid') });
-      return;
+      return undefined;
     }
     try {
-      const packument = await fetchPackument(name, clientGone(res));
-      if (!packument) {
-        res.status(503).json({ error: t('marketVersionsUnavailable') });
-        return;
-      }
+      const found = await packumentOrError(name, res, clientGone(res));
+      if (!found) return;
+      const { packument } = found;
       const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(name) : undefined;
       const channel = channelOf(req.query.channel);
       const latest = latestTag(packument);
@@ -896,6 +932,50 @@ export function registerMarketplaceRoutes(
         })
         .sort((a, b) => compareVersions(b.version, a.version) ?? 0);
       res.json({ versions, installed: local?.version });
+    } catch (err) {
+      res.status(503).json({ error: textOf(err) });
+    }
+  });
+
+  // 说明：不给版本、或给的就是本机已装的那一版时读本机包目录里的，不联网；别的版本按源上这一版的包地址下载，边下边解，不写盘、不缓存。
+  // 清单里的 readme 字段不用：官方源不带它，别的源只给最新一版的。
+  route(expressApp, 'GET /api/marketplace/readme', async (req, res) => {
+    const { name, version } = req.query;
+    if (typeof name !== 'string' || !PKG_NAME_RE.test(name)) {
+      res.status(400).json({ error: t('packageNameInvalid') });
+      return;
+    }
+    if (version !== undefined && (typeof version !== 'string' || compareVersions(version, version) === undefined)) {
+      res.status(400).json({ error: t('marketVersionInvalid') });
+      return;
+    }
+    const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages(), {})(name) : undefined;
+    try {
+      if (version === undefined || version === local?.version) {
+        if (local) res.json(await readmeInDir(local.dir));
+        else res.status(404).json({ error: t('marketPackageNotLocal', { name }) });
+        return;
+      }
+      const gone = clientGone(res);
+      const found = await packumentOrError(name, res, gone);
+      if (!found) return;
+      const manifest = found.packument.versions?.[version];
+      if (!isRecord(manifest)) {
+        res.status(404).json({ error: t('marketVersionMissing') });
+        return;
+      }
+      // 包地址是远端给的：与安装源同源的是配置里的固定服务（跳转到它自己的 CDN 也跟过去），别的当不可信网址取，不是网址的在那里被拒
+      const url = String(isRecord(manifest.dist) ? manifest.dist.tarball : undefined);
+      const trusted = URL.canParse(url) && new URL(url).origin === new URL(found.base).origin;
+      try {
+        const download = await caps.network[trusted ? 'fetchFixed' : 'fetchUntrusted'](url, {
+          signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
+        });
+        if (!download.ok || !download.body) throw new TextError(t('registryStatus', { status: download.status }));
+        res.json(await readmeInTarball(download.body));
+      } catch (err) {
+        throw sourceError(err, 'marketDownloadTimeout', 'marketDownloadInterrupted');
+      }
     } catch (err) {
       res.status(503).json({ error: textOf(err) });
     }

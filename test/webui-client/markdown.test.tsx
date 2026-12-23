@@ -10,7 +10,8 @@ import { serveMermaid } from './mermaid-frame.js';
 
 // ════════════════════════════════════════════════════════════
 // Markdown：不渲染原始 HTML；图片只认媒体地址（/api/media 与存储地址），外站图片显示成链接、不发请求；链接只许 http、https、
-// mailto；公式渲染不信任输入；代码块按语法色令牌高亮，剪贴板不可用时没有复制按钮；Mermaid 用严格安全级别；plain 只认段落与列表
+// mailto；公式渲染不信任输入；代码块按语法色令牌高亮，剪贴板不可用时没有复制按钮；Mermaid 用严格安全级别；plain 只认段落与列表；
+// article 是整篇文档的写法（换行并成一段、不显示 HTML、相对地址只留文字、标题接在所在的那一块下面）
 // ════════════════════════════════════════════════════════════
 
 const mermaid = {
@@ -41,6 +42,14 @@ describe('Markdown', () => {
     const link = screen.getByRole('link', { name: '追踪' });
     expect(link.getAttribute('href')).toBe('https://tracker.example/p.png');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
+  it('外站图片没写替代文字、只写了空白的，链接的字是网址', () => {
+    const view = show('![](https://a.example/a.png) ![ ](https://a.example/b.png)');
+    expect([...view.querySelectorAll('a')].map(a => a.textContent)).toEqual([
+      'https://a.example/a.png',
+      'https://a.example/b.png',
+    ]);
   });
 
   it('图片取不到时显示替代：图标加「图片取不到」，读屏名字是替代文字，不留破图', () => {
@@ -367,4 +376,97 @@ describe('Markdown', () => {
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.queryByText(/图没能画出来/)).toBeNull();
   });
+});
+
+describe('整篇文档（article）', () => {
+  const read = (text: string, article = 3) => render(<Markdown text={text} article={article} />).container;
+  const headingsOf = (view: Element) =>
+    [...view.querySelectorAll('h1, h2, h3, h4, h5, h6')].map(each => `${each.tagName} ${each.textContent}`);
+
+  it('段内换行并成一段，写明的换行（行尾两个空格、反斜杠）照样换行；有公式的段落一样', () => {
+    const view = read('第一行\n第二行  \n第三行\\\n第四行\n\n设 $x$\n为数');
+    const [first, second] = view.querySelectorAll('p');
+    expect(first.innerHTML).toBe('第一行\n第二行<br>\n第三行<br>\n第四行');
+    expect(second.querySelector('.katex')).not.toBeNull();
+    expect(second.querySelector('br')).toBeNull();
+  });
+
+  it('原始 HTML 不显示：整块的、夹在字里的与注释都是，夹在标签之间的字留着', () => {
+    const view = read(
+      '<!-- 目录 -->\n\n<div align="center"><img src="https://a.example/x.png"></div>\n\n甲<b>乙</b>丙',
+    );
+    expect(view.textContent?.trim()).toBe('甲乙丙');
+    expect(view.querySelector('img, b')).toBeNull();
+  });
+
+  it('相对地址的链接与图片只留文字（页内的锚、本机的媒体地址与存储地址也是），网址的照常；外站图片显示成链接、不发请求', () => {
+    const view = read(
+      [
+        '[文档](docs/a.md) [锚](#用法) [根](/LICENSE) [同协议](//a.example/x) [官网](https://a.example) [信](mailto:x@a.example)',
+        '![相对图](./a.png) ![媒体](/api/media?uri=workspace%3A%2Fb.png) ![存储](workspace:/b.png) ![外站](https://a.example/b.png)',
+      ].join('\n\n'),
+    );
+    expect(view.querySelector('img')).toBeNull();
+    expect([...view.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['官网', 'https://a.example'],
+      ['信', 'mailto:x@a.example'],
+      ['外站', 'https://a.example/b.png'],
+    ]);
+    expect(view.textContent).toContain('文档 锚 根 同协议 官网 信');
+    expect(view.textContent).toContain('相对图 媒体 存储 外站');
+  });
+
+  it('开头的一级标题去掉，其余最高的一级接在 article 那一级、往下依次，最低到六级', () => {
+    const text = '# 插件\n\n一句话\n\n## 用法\n\n### 细节\n\n## 注意';
+    expect(headingsOf(read(text))).toEqual(['H3 用法', 'H4 细节', 'H3 注意']);
+    expect(headingsOf(read(text, 4))).toEqual(['H4 用法', 'H5 细节', 'H4 注意']);
+    expect(headingsOf(read('## 一\n\n### 二\n\n#### 三\n\n##### 四', 5))).toEqual(['H5 一', 'H6 二', 'H6 三', 'H6 四']);
+  });
+
+  it('标题前面只有 HTML 的也算开头；前面有正文的、不是第一个的一级标题留着；引用与列表里的标题一起挪', () => {
+    expect(headingsOf(read('<p align="center">徽标</p>\n\n标题\n===\n\n### 甲'))).toEqual(['H3 甲']);
+    expect(headingsOf(read('先说一句\n\n# 甲\n\n## 乙'))).toEqual(['H3 甲', 'H4 乙']);
+    expect(headingsOf(read('# 甲\n\n# 乙\n\n> ## 丙\n\n- ### 丁'))).toEqual(['H3 乙', 'H4 丙', 'H5 丁']);
+    expect(headingsOf(read('一个标题都没有'))).toEqual([]);
+  });
+
+  const BLANK = '说明里没有能在这里显示的内容：只有标题、HTML 或包里的图片';
+  it.each([
+    ['开头的标题', '# zz-plugin\n'],
+    ['HTML 与注释', '<h1 align="center">天气</h1>\n\n<p align="center">要填密钥</p>\n\n<!-- 目录 -->'],
+    ['没写替代文字的包内图片与分隔线', '# zz\n\n![](./a.png) ![ ](workspace:/b.png)\n\n> ![](/c.png)\n\n---'],
+  ])('只有%s的，看得到的一样都没有：写一句话', (_name, text) => {
+    const view = read(text);
+    expect(view.textContent).toBe(BLANK);
+    expect(view.querySelector('hr')).toBeNull();
+  });
+
+  it.each([
+    ['一段代码', '```\nnpm i\n```'],
+    ['一张 Mermaid 图', '```mermaid\nflowchart TD\n```'],
+    ['一张外站图片', '![ ](https://a.example/b.png)'],
+    ['一个公式', '$$x^2$$'],
+    ['一个表格', '| 甲 |\n|---|'],
+    ['包内图片的替代文字', '![截图](./a.png)'],
+    ['开头标题之后的标题', '# zz\n\n## 用法'],
+    ['夹在 HTML 标签之间的字', '<b>甲</b>'],
+  ])('只有%s的照常显示', (_name, text) => {
+    const { textContent } = read(text);
+    expect(textContent?.trim()).not.toBe('');
+    expect(textContent).not.toContain(BLANK);
+  });
+
+  it('不给 article 时照旧：换行、HTML、媒体地址的图片与标题都原样', () => {
+    const view = show('# 甲\n\n乙\n丙 <b>丁</b> ![图](workspace:/b.png)');
+    expect(headingsOf(view)).toEqual(['H1 甲']);
+    expect(view.querySelector('br')).not.toBeNull();
+    expect(view.textContent).toContain('<b>丁</b>');
+    expect(view.querySelector('img')).not.toBeNull();
+  });
+});
+
+it('整篇文档嵌套得太深、解析不了的，照原文显示', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const text = `${'>'.repeat(20_000)} x`;
+  expect(render(<Markdown text={text} article={3} />).container.textContent).toBe(text);
 });

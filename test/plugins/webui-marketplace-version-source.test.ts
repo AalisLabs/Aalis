@@ -180,6 +180,7 @@ function mount(
         local.map(name => [
           name,
           {
+            dir: join(project, 'node_modules', name),
             deps: name === 'zz-plugin-a' ? ['@aalis/local-dep'] : [],
             provides: [...(LOCAL.find(([n]) => n === name)?.[3] ?? [])],
           },
@@ -207,6 +208,8 @@ const systemOf = async (get: ReturnType<typeof mount>['get'], query: Record<stri
   (await get('/api/marketplace', { kind: 'system', ...query })).body as { packages: Card[]; warning?: string };
 
 const installSource = { registry: async () => INSTALL, serviceDependents: () => [] };
+/** 时限到了时 fetch 抛的错 */
+const timedOut = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
 
 describe('市场类型目录限流', () => {
   it('检索结果逐条核对，坏条目各告警一次，缓存中只留下匹配类别的正常包', async () => {
@@ -916,11 +919,24 @@ describe('市场的版本来源与安装源一致', () => {
     expect(detail.versions.map(row => row.version)).toEqual(['0.2.0']);
     expect(requested).toEqual([`${INSTALL}/@zz/api-b`]);
   });
-  it('版本列表：安装源回非 2xx 时按取不到处理，回带的 JSON 正文（如 404 的 `{ error }`）不当包信息读', async () => {
-    vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({ error: 'Not found' }, { status: 404 }));
+  it.each([
+    [404, 404, '安装源上没有 zz-plugin-c'],
+    [429, 503, 'npm registry 返回 429'],
+  ])('版本列表：安装源回 %i 时写明原因，回带的 JSON 正文（如 `{ error }`）不当包信息读', async (code, status, error) => {
+    vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({ error: 'zz' }, { status: code }));
+    expect(await mount(installSource).get('/api/marketplace/versions', { name: 'zz-plugin-c' })).toEqual({
+      status,
+      body: { error },
+    });
+  });
+  it.each([
+    ['超时', timedOut, 'npm registry 没有在 8 秒内答完'],
+    ['连不上', new TypeError('fetch failed'), '没有读到安装源的版本信息（fetch failed）'],
+  ])('版本列表：安装源%s时写明是怎么回事', async (_name, error, text) => {
+    vi.mocked(globalThis.fetch).mockRejectedValue(error);
     expect(await mount(installSource).get('/api/marketplace/versions', { name: 'zz-plugin-c' })).toEqual({
       status: 503,
-      body: { error: '暂时无法读取安装源的版本信息' },
+      body: { error: text },
     });
   });
   it('每一版带发布日期、依赖区间与服务声明，远端清单里不成形的不给', async () => {
@@ -947,7 +963,7 @@ describe('市场的版本来源与安装源一致', () => {
       optionalDependencies: {},
     });
   });
-  it('安装源不可用时给可读错误，不把故障说成包名无效', async () => {
+  it('版本列表：查不到安装源时写明原因', async () => {
     const { get } = mount({
       registry: async () => {
         throw new Error('registry down');
@@ -956,7 +972,7 @@ describe('市场的版本来源与安装源一致', () => {
     });
     const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c' });
     expect(reply.status).toBe(503);
-    expect(reply.body).toEqual({ error: '暂时无法读取安装源的版本信息' });
+    expect(reply.body).toEqual({ error: '无法确定安装源（registry down）' });
   });
   it('版本表里的依赖区间不静默截断', async () => {
     const manifest = (
@@ -1284,7 +1300,10 @@ describe('市场的版本来源与安装源一致', () => {
         network,
       },
       SEARCH,
-      () => new Map([['@zz/api-src', { version: '0.1.0', keywords: ['aalis', 'aalis-api'], provides: [], deps: [] }]]),
+      () =>
+        new Map([
+          ['@zz/api-src', { dir: '/zz', version: '0.1.0', keywords: ['aalis', 'aalis-api'], provides: [], deps: [] }],
+        ]),
       () => {},
     );
     const { packages } = (await invoke('GET /api/marketplace', { query: { kind: 'system' } })).body as {
@@ -1471,6 +1490,16 @@ describe('市场的版本来源与安装源一致', () => {
     expect(packages[0].provides).toEqual(['zz-local']);
     const byService = (await get('/api/marketplace', { q: 'zz-local' })).body as { packages: Card[] };
     expect(byService.packages.map(p => p.name)).toEqual(['zz-plugin-a']);
+  });
+
+  it('检索源超时：全部类型目录都超时的与只有一类超时的，提示里都写明没有答完', async () => {
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation() as typeof fetch;
+    const warning = async () =>
+      ((await mount(installSource).get('/api/marketplace')).body as { warning?: string }).warning;
+    vi.mocked(globalThis.fetch).mockRejectedValue(timedOut);
+    expect(await warning()).toBe('无法连接 npm 仓库（npm registry 没有在 8 秒内答完），暂时只能管理本地已装插件');
+    vi.mocked(globalThis.fetch).mockImplementation(answer).mockRejectedValueOnce(timedOut);
+    expect(await warning()).toBe('部分 npm 类型目录检索失败（npm registry 没有在 8 秒内答完），结果可能不完整');
   });
 
   it('安装源查不到：不给最新版与可更新，响应带 warning 说明，并记一条告警', async () => {

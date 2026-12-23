@@ -226,7 +226,7 @@ apply({ lifecycle }) {
 npm publish --access public
 ```
 
-发布前的清单（关键词、依赖归类、`aalis.service`）见 [插件作者指南「发布到插件市场」](../plugin-author-guide.md#发布到插件市场)。
+发布前的清单（关键词、依赖归类、`aalis.service`）见 [插件作者指南「发布到插件市场」](../plugin-author-guide.md#发布到插件市场)。市场显示包里的 README，它是写给使用者看的：装之前要让人知道的事（要填什么、数据发到哪、要另装什么）写在那里。
 
 用户在 WebUI 的插件市场里安装，装上立即加载；或在 Aalis 项目目录里安装：
 

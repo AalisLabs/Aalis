@@ -116,6 +116,10 @@
 - @aalis/plugin-message-archive、@aalis/api-message-archive：群里的话还在判要不要回，这时别处敲了 `/clear all`，判下来不回的不再写回刚清空的历史。`archiveIncoming` 收到一到就记过、那一条已被删掉、又没给回合的，交回 `undefined`、不另记，自己实现这个服务的照做。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/util-content-dirs：删工具、技能的附属文件，那里是符号链接的，批了就删掉链接本身。原先看的是它指到的地方：指到不在了的，`custom_tool_update` 说已更新、`skill_remove_file` 说文件不存在，链接都还在；指到她读不得的，批了删不掉，回的话里写着它指到哪；指到目录的当成目录拒绝。util-content-dirs 加 `itemAt`。
 - @aalis/api-session-manager（破坏性）、@aalis/plugin-session-manager：去掉 `SessionManagerService.generationOf`。会话删没删过用 `isRetired(sessionId)` 问，按会话表此刻的样子答。
+- @aalis/plugin-webui-client、@aalis/plugin-webui-server、@aalis/api-webui：插件市场的「详情」显示包里的 README，没装的也看得到：对话框放宽，版本下拉下面分「说明」与「版本与依赖」两个标签，说明随所选的版本换，多长都只在标签页里滚动。插件详情加一块「说明」，缺省收起，展开时读本机装着的这份。看不到说明时写明为什么：包里没有、README 里没有能显示的、插件不在安装目录里、安装源上没有这个包、查不到安装源、下载超时或中断。市场检索与查版本超时时也写明源没有在时限内答完，原先原样给出英文报错；查版本时安装源上没有这个包、查不到安装源、源回的是哪个错误码也写明，原先都写成暂时读不到。替代文字只有空白的外站图片显示成网址，聊天里也是，原先看不见。插件作者把装之前要让人知道的事写在 README 里。加 `GET /api/marketplace/readme`。
+- @aalis/plugin-package-manager：查不到安装源时，市场里只写认出的原因与修法，整段输出进日志；原先带着 npm 的多行原文。
+- @aalis/plugin-webui-client：文字里嵌套得太深（如几千个 `>`）、Markdown 解析不了的，照原文显示。原先整个界面变成空白。
+- @aalis/plugin-webui-client：换标签页后，内容从顶上开始。原先接着上一个标签滚到的位置。
 - @aalis/plugin-checkpoint、@aalis/api-checkpoint、@aalis/api-session-protocol、@aalis/plugin-webui-client：几轮回滚过之后再撤销，动过同一处的几轮要从最晚回滚的撤起，先撤别的一轮时什么都不动，写明先撤哪一轮（结果的 `blockedBy`），网页的提示上有「连它一起撤销」。原先先撤哪一轮都照做：两轮改过同一个文件、回滚到会话末尾，再从后往前一轮一轮撤销，后一轮写的那一份没了，或者文件写进改名之前的目录，多报「之后又被改过」。没动过同一处的几轮，先撤哪一轮都行。一轮回滚之后新跑的一轮又改了同一处、也回滚了的，两份里要哪一份都换得过来，提示写明怎么换。一个会话的回滚与撤销同一时刻只跑一个，原先牵涉同一轮的才挡。
 - @aalis/plugin-checkpoint、@aalis/plugin-webui-client：撤销「回滚到会话末尾」时有一轮写不了，停在那里，修好之后再点提示上的「撤销这次回滚」接着撤完。原先更早的几轮照撤，恢复记录也删掉了：同一个文件几轮都改过的，修好之后后一轮写的拿不回来。
 - @aalis/plugin-checkpoint：撤销回滚时，放回去的地方已经有了别的东西的，写明原因，不再留着等下一次，同之后又被改过的一样；要放回去的那一份在旧版本里，她恢复得了。原先那一轮一直列着「撤销文件回滚」，不能再回滚文件，不挪开那样东西每次都报同一个错。

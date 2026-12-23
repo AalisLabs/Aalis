@@ -33,12 +33,13 @@ import { changePackage, type PluginAction, usePluginAction } from './action';
 import { ConfigForm } from './ConfigForm';
 import { Lines, UninstallDialog } from './disclosure';
 import { labelOf, PluginListError, type PluginRow, useFindPlugin, usePackageManager, usePlugins } from './list';
+import { Readme, useReadme } from './Readme';
 import { type SessionPlaces, useSessionMarks, useSessionPlaces } from './session-marks';
 import { markerOf, pluginName, reasonOf, restartedWith, rootAction, rootText, statusOf, unmetText } from './status';
 import './PluginDetail.css';
 
 // 插件详情，由宿主拼装，自上而下：头部（包名、版本、状态与原因、重载连带重启哪些，启停、重载、查看日志，主实例卸载、其余实例移除）、需要处理（这个插件的
-// 提示）、配置、依赖与贡献（缺的服务写链与根）、服务偏好（本插件偏好）、页面、实例。没有内容的块不出现。管理动作写进去了就看头部的状态，出错用 Toast 报；
+// 提示）、说明（包里的 README）、配置、依赖与贡献（缺的服务写链与根）、服务偏好（本插件偏好）、页面、实例。没有内容的块不出现。管理动作写进去了就看头部的状态，出错用 Toast 报；
 // 无论成败都重取插件列表
 
 const enc = encodeURIComponent;
@@ -101,6 +102,7 @@ function Detail({ row }: { row: PluginRow }) {
       <div className="page-screen plugin-detail">
         <Summary row={row} affected={affected} />
         <Notices row={row} />
+        <ReadmeSection name={row.name} />
         {schema && <ConfigSection row={row} schema={schema} places={places} affected={affected.length} />}
         <Relations row={row} />
         <ServicePreferences row={row} places={places} />
@@ -231,6 +233,23 @@ function Notices({ row }: { row: PluginRow }) {
   return (
     <Block title={tr('needsAttention')}>
       <AttentionList items={own} named={false} />
+    </Block>
+  );
+}
+
+/** 说明：缺省收起，展开时才取，读本机装着的这份；一个包的几个实例是同一份 */
+function ReadmeSection({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const readme = useReadme(open ? { name } : undefined);
+  return (
+    <Block
+      title={
+        <Disclosure expanded={open} onToggle={() => setOpen(!open)}>
+          {tr('readme')}
+        </Disclosure>
+      }
+    >
+      {open && <Readme readme={readme} level={4} />}
     </Block>
   );
 }

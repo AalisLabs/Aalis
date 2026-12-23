@@ -101,7 +101,7 @@ service?: { required?: string[]; optional?: string[]; provides?: string[] };
 }
 ```
 
-用户在 WebUI 市场点开一个还没安装的包时，前端展示「装它会新增哪些服务、需要哪些、可选用哪些」。安装之前 core 拿不到运行时定义，只能靠这份静态声明。
+用户在 WebUI 市场点开一个还没安装的包时，前端展示「装它会新增哪些服务、需要哪些、可选用哪些」。安装之前 core 拿不到运行时定义，只能靠这份静态声明。市场另显示包里的 README，它是写给使用者看的：装之前要让人知道的事（要填什么、数据发到哪、要另装什么）写在那里。
 
 > `aalis.service` 与「安装后」披露不是一回事。插件装好并运行之后，它依赖什么以 core 状态里的 `uses` 为准（`PluginStatusEntry.uses`，每项标明 required 或 optional），它在提供什么以服务的登记为准。`aalis.service` 与它们一旦漂移，「安装前 / 安装后」的披露就不一致。
 

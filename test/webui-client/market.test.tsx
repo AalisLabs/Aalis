@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -46,6 +46,9 @@ const EMPTY_GRAPH = {
   serviceDependents: [],
 };
 
+/** 详情里「版本与依赖」那一页：打开时先是说明 */
+const showVersion = async () => fireEvent.click(await screen.findByRole('tab', { name: '版本与依赖' }));
+
 const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
 const second = first.replace('page=1', 'page=2');
 const all = first.replace('kind=plugin', 'kind=all');
@@ -79,6 +82,7 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
   expect((screen.getByRole('button', { name: '上一页' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '详情' }));
   expect(await screen.findByRole('dialog', { name: '「first」详情' })).toBeTruthy();
+  await showVersion();
   await vi.waitFor(() => expect(document.querySelector('time[datetime="2026-05-01T00:00:00Z"]')).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   fireEvent.click(screen.getByRole('button', { name: '下一页' }));
@@ -161,6 +165,7 @@ it('版本表取数时显示加载环，取到后写所选那一版的依赖', a
     versions.resolve({ versions: [{ version: '1.0.0', maturity: 'stable', upgradable: true, ...NO_DEPS }] }),
   );
   expect(dialog.getByRole('combobox', { name: '选择版本' })).toBeTruthy();
+  await showVersion();
   expect(dialog.getByText('此版本未声明 npm 包依赖')).toBeTruthy();
   expect(dialog.queryByRole('status')).toBeNull();
 });
@@ -189,6 +194,7 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
     },
   );
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  await showVersion();
   expect(await screen.findByText('react')).toBeTruthy();
   expect(screen.getByText('^19.0.0')).toBeTruthy();
   expect(screen.getByText('storage')).toBeTruthy();
@@ -322,6 +328,7 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
     },
   );
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  await showVersion();
   expect(await screen.findByText('lodash')).toBeTruthy();
   expect(
     within(screen.getByRole('dialog')).getByRole('button', { name: '更新到此版本' }).hasAttribute('disabled'),
@@ -418,6 +425,7 @@ it('由依赖管理的契约包在版本详情里也不提供独立安装', asyn
   choose(screen.getByRole('combobox', { name: '类型' }), '全部');
   await screen.findByText('随依赖管理');
   fireEvent.click(screen.getByRole('button', { name: '详情' }));
+  await showVersion();
   await screen.findByText('此版本未声明 npm 包依赖');
   const install = within(screen.getByRole('dialog')).queryByRole('button', { name: '安装' });
   expect(install?.matches(':enabled') ?? false).toBe(false);
@@ -882,14 +890,122 @@ it('切换市场包时只取新包的版本表', async () => {
   }
   app = await renderApp('/market', {}, rest);
   fireEvent.click((await screen.findAllByRole('button', { name: '详情' }))[0]);
+  await showVersion();
   await screen.findByText('zz-a-dep');
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   fireEvent.click(screen.getAllByRole('button', { name: '详情' })[1]);
+  await showVersion();
   await screen.findByText('zz-b-dep');
   const paths = restCalls().map(call => call.path);
   expect(paths.filter(path => path.startsWith(route))).toEqual(
     ['zz-a', 'zz-b'].map(name => `${route}${name}&channel=stable`),
   );
+});
+
+describe('详情里的说明', () => {
+  const readmeOf = (version: string, name = 'pkg-a') => `/api/marketplace/readme?name=${name}&version=${version}`;
+  const dialog = () => within(screen.getByRole('dialog'));
+  const tab = (name: string) => dialog().getByRole('tab', { name });
+  /** 打开 pkg-a 的详情：已装 1.0.0，另有 2.0.0 */
+  async function open(readmes: Record<string, unknown>) {
+    app = await renderApp(
+      '/market',
+      {},
+      {
+        [first]: { packages: [marketRow('pkg-a'), marketRow('pkg-b')], total: 2 },
+        ...versionsOf('pkg-a'),
+        ...versionsOf('pkg-b'),
+        ...readmes,
+      },
+    );
+    fireEvent.click((await screen.findAllByRole('button', { name: '详情' }))[0]);
+    await dialog().findByRole('combobox', { name: '选择版本' });
+  }
+  const readmeCalls = () =>
+    vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith('/api/marketplace/readme'));
+
+  it('打开时先是说明，取所选的那一版：开头的标题去掉，其余接在对话框的标题下面；切到「版本与依赖」再切回来不重取', async () => {
+    await open({ [readmeOf('1.0.0')]: { markdown: '# 甲插件\n\n一句话\n\n## 要填什么\n\n密钥' } });
+    expect(await dialog().findByRole('heading', { level: 3, name: '要填什么' })).toBeTruthy();
+    expect(dialog().queryByText('甲插件')).toBeNull();
+    expect(tab('说明').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tab('版本与依赖'));
+    expect(await dialog().findByText('此版本未声明 npm 包依赖')).toBeTruthy();
+    expect(dialog().queryByText('密钥')).toBeNull();
+    expect(dialog().getByRole('button', { name: '更新到此版本' })).toBeTruthy();
+    fireEvent.click(tab('说明'));
+    expect(dialog().getByText('密钥')).toBeTruthy();
+    expect(readmeCalls()).toHaveLength(1);
+  });
+
+  it('换版本：上一版还在取的作废，只显示新的一版', async () => {
+    const slow = deferred<unknown>();
+    await open({ [readmeOf('1.0.0')]: () => slow.promise, [readmeOf('2.0.0')]: { markdown: '新的一版' } });
+    expect(dialog().getByRole('status').textContent).toBe('正在加载');
+    await vi.waitFor(() => expect(readmeCalls()).toHaveLength(1));
+    const [[, init]] = readmeCalls();
+    choose(dialog().getByRole('combobox', { name: '选择版本' }), /2\.0\.0/);
+    expect(await dialog().findByText('新的一版')).toBeTruthy();
+    expect(init?.signal?.aborted).toBe(true);
+    await act(async () => slow.resolve({ markdown: '旧的一版' }));
+    expect(dialog().queryByText('旧的一版')).toBeNull();
+    expect(dialog().queryByRole('status')).toBeNull();
+  });
+
+  it.each([
+    ['没有 README', {}, '这个包没有说明'],
+    ['README 是空白的', { markdown: ' \n' }, '这个包没有说明'],
+    ['README 里没有能显示的', { markdown: '# 甲插件\n' }, '说明里没有能在这里显示的内容：只有标题、HTML 或包里的图片'],
+  ])('%s：说明那一页写明', async (_name, reply, text) => {
+    await open({ [readmeOf('1.0.0')]: reply });
+    expect((await dialog().findByText(text)).closest('[role=tabpanel]')?.textContent).toBe(text);
+  });
+
+  it('只给了开头一段的，末尾写明；完整的不写', async () => {
+    await open({
+      [readmeOf('1.0.0')]: { markdown: '开头一段', truncated: true },
+      [readmeOf('2.0.0')]: { markdown: '完整的' },
+    });
+    const note = await dialog().findByText('说明太长，只显示了前一部分');
+    expect(note.compareDocumentPosition(dialog().getByText('开头一段'))).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+    choose(dialog().getByRole('combobox', { name: '选择版本' }), /2\.0\.0/);
+    await dialog().findByText('完整的');
+    expect(dialog().queryByText('说明太长，只显示了前一部分')).toBeNull();
+  });
+
+  it('取不到：写明原因，可以重试', async () => {
+    const replies = [Response.json({ error: '这个包的压缩包已损坏' }, { status: 503 }), { markdown: '好了' }];
+    await open({ [readmeOf('1.0.0')]: () => replies.shift() });
+    const alert = within(await dialog().findByRole('alert'));
+    expect(alert.getByText('说明没取到')).toBeTruthy();
+    expect(alert.getByText('这个包的压缩包已损坏')).toBeTruthy();
+    expect(dialog().queryByRole('status')).toBeNull();
+    fireEvent.click(dialog().getByRole('button', { name: '重试' }));
+    expect(await dialog().findByText('好了')).toBeTruthy();
+    expect(dialog().queryByRole('alert')).toBeNull();
+  });
+
+  it('管理连接断开重连后重取，没取到时留着上一次的、另写一行原因', async () => {
+    const replies = [{ markdown: '上一次的' }, Response.json({ error: '安装源连不上' }, { status: 503 })];
+    await open({ [readmeOf('1.0.0')]: () => replies.shift() });
+    await dialog().findByText('上一次的');
+    act(() => FakeWebSocket.at('/admin').drop());
+    await reconnectAdmin();
+    expect((await dialog().findByRole('alert')).textContent).toContain('说明没刷新成功：安装源连不上');
+    expect(dialog().getByText('上一次的')).toBeTruthy();
+  });
+
+  it('打开另一个包时回到说明那一页，取它的', async () => {
+    await open({
+      [readmeOf('1.0.0')]: { markdown: '甲的' },
+      [readmeOf('1.0.0', 'pkg-b')]: { markdown: '乙的' },
+    });
+    fireEvent.click(tab('版本与依赖'));
+    fireEvent.click(dialog().getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '详情' })[1]);
+    expect(await dialog().findByText('乙的')).toBeTruthy();
+    expect(dialog().queryByText('甲的')).toBeNull();
+  });
 });
 
 it('在插件详情里发起卸载后回到市场，回执到达前不能再提交；回执只写通知，不带走当前页', async () => {
