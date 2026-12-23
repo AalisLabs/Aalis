@@ -482,12 +482,6 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
 
         return JSON.stringify({
           found: allResults.length,
-          tools: toolDetails,
-          ...(relatedNames.size > 0
-            ? {
-                related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
-              }
-            : {}),
           hint:
             count > 0
               ? (next < allResults.length
@@ -499,11 +493,18 @@ function registerToolSearch({ tools, contributions, hooks, logger, config }: Cap
               : allResults.length > 0
                 ? `offset 超出匹配数 ${allResults.length}。`
                 : '未找到匹配的工具，请尝试其他关键词。',
+          tools: toolDetails,
+          ...(relatedNames.size > 0
+            ? {
+                related: `同组相关工具：${[...relatedNames].join(', ')}。如需使用，请先用 search_tools 激活。`,
+              }
+            : {}),
         });
       };
 
       // 整个结果不超过调用方给模型的上限（resultMaxTokens）：超过的会从尾部截掉，模型看不到排在后面的工具，也看不到怎样接着取。
-      // 先看整页放不放得下；放不下时少给几个，一个也放不下时给一个，接着取总能往前走
+      // 先看整页放不放得下；放不下时少给几个，一个也放不下时给一个，接着取总能往前走。这一个自己就超过上限时照样会截掉尾部，
+      // 所以 hint 排在工具前面
       let fits = Math.min(1, most);
       for (let upper = most, count = most; fits < upper; count = Math.ceil((fits + upper) / 2)) {
         if (estimateTextTokens(page(count)) <= (callCtx.resultMaxTokens ?? Infinity)) fits = count;
