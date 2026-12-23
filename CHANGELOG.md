@@ -34,6 +34,7 @@
 - @aalis/plugin-media（破坏性）：动图与视频抽帧用的 ffmpeg 要 5.1 以上，9.0 起也抽得出。抽帧参数由 `-vsync vfr` 改成 `-fps_mode vfr`：前者在 FFmpeg 9.0 里删掉了，原先装着 9.0 以上的，视频看不到画面，动图退回整图识别，交原图给主模型时整张不交；后者从 5.1 起才有，更旧的（如 Ubuntu 22.04 自带的 4.4）抽不出帧。
 - @aalis/plugin-adapter-onebot：宿主重启或适配器重载之后，补存档不再把执行过的指令、审批的应答与回滚掉的话当成漏收的补进历史。适配器给每个群与私聊在记忆元数据里记着最后收到的一条的消息号与发送时间（namespace `onebot:received`），取到它就停，随清空历史与删会话去掉；离线时漏收的、收到了却没能记进历史的照补。只敲过指令的群也认得出从哪接，离线时漏收的同样补得回来。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-image-sender：实现端回返回码 1504（TeaHare 用它说「可能已经发出去了，说不准」）的发消息、转发与传文件按结果未知处理，与超时、回执前断线同一种：不当成没发出，聊天记录写明是哪一条，撤回记录里占着位置，不会撤到它之前的一条。原先按确定没发成记，她再发一遍，群里出现两句一样的。结果未知时给她的话由「不要重发」改成「先查聊天记录再决定要不要重发」，工具转发的报错同样写明。
+- @aalis/plugin-okx-trading：`okx_get_max_size` 与 `okx_get_max_avail_size` 加 `ccy`（保证金币种），查逐仓杠杆、合约模式下查全仓杠杆时要给。原先参数表里没有，要给也给不了。
 - @aalis/plugin-okx-trading：有条件必填的参数缺了就不发请求，回缺哪个：查期权的产品列表与持仓总量要 `instFamily`；查订单、撤单、改单与批量撤单的每一笔，`ordId` 与 `clOrdId` 要给一个，改单的 `newSz` 与 `newPx` 至少给一个；`limit`、`post_only`、`fok`、`ioc` 单要 `px`；计划委托要 `triggerPx` 与 `orderPx`；止盈、止损的触发价与委托价一起给、至少给一边。批量的有一笔缺，整批都不发，写明是第几笔。原先照样发出一次注定失败的请求，回的是交易所的报错。
 - @aalis/api-network：加 `readCapped(response, maxBytes)`，边读边计地读完应答的正文，超过上限就断开、交回 `undefined`，没有正文时是零字节。取图片给服务商、收发附件、语音识别、文件读取、识图、Office 插图与 `http_request`、`http_download` 的下载都改用它。
 - @aalis/api-llm、@aalis/plugin-adapter-onebot、@aalis/plugin-file-reader、@aalis/plugin-tool-system：下载超过上限或对方回错误状态时，断开正文失败（对方的流已经坏了）的，照样报超限或状态码。原先报的是断开时的那句错，看不出是文件太大还是取不到。

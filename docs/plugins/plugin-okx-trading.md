@@ -96,7 +96,7 @@ okx_place_algo_order   okx_cancel_algo_order   okx_transfer
 - `okx_place_order` 与批量下单的每一笔：`ordType` 为 `limit`、`post_only`、`fok`、`ioc` 时要给 `px`；
 - `okx_place_algo_order`：`trigger` 要给 `triggerPx` 与 `orderPx`；`conditional` 与 `oco` 要给止盈或止损，触发价与委托价一起给；`conditional` 只能给一边（两边都给时 OKX 只执行止损、忽略止盈，不报错），两边都要用 `oco`；`cxlOnClosePos: true` 要同时是只减仓。
 
-批量的有一笔缺，整批都不发，写明是第几笔。要看账户设置才知道的（如双向持仓时的 `posSide`）照发，由接口报。
+批量的有一笔缺，整批都不发，写明是第几笔。要看账户设置才知道的（如双向持仓时的 `posSide`，`okx_get_max_size` 与 `okx_get_max_avail_size` 查杠杆时的保证金币种 `ccy`）照发，由接口报。
 
 ## 请求的超时与中止
 

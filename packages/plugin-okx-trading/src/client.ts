@@ -210,13 +210,13 @@ export class OkxClient {
   }
 
   /** 查询最大可交易数量 */
-  async getMaxSize(instId: string, tdMode: string, px?: string) {
-    return this.request('GET', '/api/v5/account/max-size', { instId, tdMode, px });
+  async getMaxSize(instId: string, tdMode: string, ccy?: string, px?: string) {
+    return this.request('GET', '/api/v5/account/max-size', { instId, tdMode, ccy, px });
   }
 
   /** 查询最大可用余额 */
-  async getMaxAvailSize(instId: string, tdMode: string) {
-    return this.request('GET', '/api/v5/account/max-avail-size', { instId, tdMode });
+  async getMaxAvailSize(instId: string, tdMode: string, ccy?: string) {
+    return this.request('GET', '/api/v5/account/max-avail-size', { instId, tdMode, ccy });
   }
 
   /** 调整保证金 */

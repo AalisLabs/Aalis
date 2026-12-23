@@ -164,6 +164,18 @@ describe('接口要的参数', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it.each([
+    'okx_get_max_size',
+    'okx_get_max_avail_size',
+  ])('%s：保证金币种 ccy 在参数表里，带进请求；没给时不带', async name => {
+    const given = { instId: 'BTC-USDT', tdMode: 'isolated' };
+    await call(name, { ...given, ccy: 'USDT' });
+    await call(name, given);
+
+    expect(requests.map(({ url }) => Object.fromEntries(url.searchParams))).toEqual([{ ...given, ccy: 'USDT' }, given]);
+    expect(propertiesOf(name).ccy.description).toMatch(/逐仓杠杆.*合约模式.*全仓杠杆/);
+  });
+
   it('近 3 个月的成交明细请求 fills-history', async () => {
     await call('okx_get_fills_archive', { instType: 'SPOT' });
     expect(requests[0].url.pathname).toBe('/api/v5/trade/fills-history');

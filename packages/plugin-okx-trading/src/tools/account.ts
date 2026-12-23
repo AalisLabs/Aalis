@@ -3,6 +3,9 @@ import { errJson, type PageLimitCfg, pickLimit, type RegFn, truncate } from './_
 /** 近 7 天与近 3 个月账单流水的 type 的说明 */
 const BILL_TYPE_DESCRIPTION = '账单类型：1=划转 2=交易 3=交割 4=自动换币 5=强平 6=保证金划转 7=扣息 8=资金费 等';
 
+/** 查最大可开与最大可用的 ccy 的说明 */
+const MARGIN_CCY_DESCRIPTION = '保证金币种，如 USDT；查逐仓杠杆，或账户是合约模式时查全仓杠杆，要给';
+
 export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void {
   reg({
     definition: {
@@ -134,6 +137,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           properties: {
             instId: { type: 'string', description: '产品 ID' },
             tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
+            ccy: { type: 'string', description: MARGIN_CCY_DESCRIPTION },
             px: { type: 'string', description: '可选，委托价格（用于计算限价单最大量）' },
           },
           required: ['instId', 'tdMode'],
@@ -143,7 +147,12 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
     },
     handler: async (args, client) => {
       try {
-        const r = await client.getMaxSize(args.instId as string, args.tdMode as string, args.px as string | undefined);
+        const r = await client.getMaxSize(
+          args.instId as string,
+          args.tdMode as string,
+          args.ccy as string | undefined,
+          args.px as string | undefined,
+        );
         return JSON.stringify(r.data);
       } catch (e) {
         return errJson(e);
@@ -163,6 +172,7 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
           properties: {
             instId: { type: 'string', description: '产品 ID' },
             tdMode: { type: 'string', description: '交易模式：cash / cross / isolated' },
+            ccy: { type: 'string', description: MARGIN_CCY_DESCRIPTION },
           },
           required: ['instId', 'tdMode'],
           additionalProperties: false,
@@ -171,7 +181,11 @@ export function registerAccountTools(reg: RegFn, pageLimit: PageLimitCfg): void 
     },
     handler: async (args, client) => {
       try {
-        const r = await client.getMaxAvailSize(args.instId as string, args.tdMode as string);
+        const r = await client.getMaxAvailSize(
+          args.instId as string,
+          args.tdMode as string,
+          args.ccy as string | undefined,
+        );
         return JSON.stringify(r.data);
       } catch (e) {
         return errJson(e);
